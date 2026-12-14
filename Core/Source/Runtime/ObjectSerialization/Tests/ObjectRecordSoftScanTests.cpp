@@ -1,3 +1,4 @@
+#include <Base/Endian.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <ObjectSerialization/ObjectRecord.h>
 #include <Serialization/Archive.h>
@@ -76,6 +77,18 @@ Result<void> CountSoft(AssetId asset, StringView path, void* user) noexcept {
 
     tally.other += known ? 0 : 1;
     return Result<void>::Success();
+}
+
+// 다시 쓰기 콜백이다: 짝수 번째 asset(A·C·E·G)은 SoftCount만큼 뒤 asset으로, 나머지는 그대로다.
+AssetId ShiftEvenAssets(void* user, AssetId asset) noexcept {
+    ++*static_cast<usize*>(user);
+    for (usize index = 0; index < SoftCount; index += 2) {
+        if (asset.value == AssetOf(index)) {
+            return AssetId{AssetOf(index + SoftCount)};
+        }
+    }
+
+    return asset;
 }
 
 Result<void> CountAnyNumber(uint32, void* user) noexcept {
@@ -211,6 +224,77 @@ TEST(ObjectRecord_ScanWireSoftReferencesErrors) {
         CHECK(ScanWireSoftReferences(allocator, Tag(WireType::Record), record.Value().View(),
                                      &CountSoft, &failing)
                   .Error() == ErrorCode::Overflow);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 다시 쓰기(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G5): 모든 자리(Set 원소·Map 키
+// 포함)의 Soft asset을 제자리에서 바꾸고 byte 수·경로·다른 byte는 그대로다. null은 콜백에 넘기지
+// 않는다. 바꾼 뒤 걸으면 새 asset이 나오고 옛 짝수 asset은 없다. remap null은 InvalidArgument다.
+TEST(ObjectRecord_RewriteWireSoftReferencesAllPositions) {
+    SystemAllocator allocator;
+    {
+        auto record = AllPositions(allocator);
+        REQUIRE(record);
+        auto before = AllPositions(allocator);
+        REQUIRE(before);
+        usize asked = 0;
+        auto rewritten = RewriteWireSoftReferences(allocator, Tag(WireType::Record),
+                                                   record.Value().View(), &ShiftEvenAssets, &asked);
+        REQUIRE(rewritten);
+        constexpr usize Visits = 9;
+        // 짝수 asset 자리: A 둘(필드·Set 원소), C(Set 원소), E(ValueArray), G(Record 목록).
+        constexpr usize Shifted = 5;
+        CHECK(asked == Visits);
+        CHECK(rewritten.Value().rewritten == Shifted);
+        CHECK(rewritten.Value().opaque == 1);
+        REQUIRE(record.Value().Size() == before.Value().Size());
+        usize differing = 0;
+        for (usize index = 0; index < record.Value().Size(); ++index) {
+            differing += record.Value()[index] != before.Value()[index] ? 1 : 0;
+        }
+
+        // 바뀐 byte는 Guid low 칸 안뿐이다(low 차이 SoftCount — 한 byte씩).
+        CHECK(differing == Shifted);
+
+        // 다시 걸으면 홀수 asset은 그대로, 짝수 asset 자리는 경로째 다른 값(other)이다.
+        SoftTally tally;
+        auto scanned = ScanWireSoftReferences(allocator, Tag(WireType::Record),
+                                              record.Value().View(), &CountSoft, &tally);
+        REQUIRE(scanned);
+        CHECK(scanned.Value().values == Visits);
+        for (usize index = 0; index < SoftCount; ++index) {
+            CHECK(tally.byAsset[index] == (index % 2 == 0 ? 0u : 1u));
+        }
+
+        CHECK(tally.other == Shifted);
+
+        // 바꿀 것이 없는 두 번째 다시 쓰기는 byte를 바꾸지 않는다.
+        auto again = RewriteWireSoftReferences(allocator, Tag(WireType::Record),
+                                               record.Value().View(), &ShiftEvenAssets, &asked);
+        REQUIRE(again);
+        CHECK(again.Value().rewritten == 0);
+
+        // 단위 값 입구와 오류.
+        ArchiveWriter single(allocator);
+        REQUIRE(AppendSoft(single, 2));
+        Array<uint8> unit(allocator);
+        REQUIRE(unit.TryAppend(single.View()));
+        auto one = RewriteWireSoftReferences(allocator, Tag(WireType::SoftObjectReference),
+                                             unit.View(), &ShiftEvenAssets, &asked);
+        REQUIRE(one);
+        CHECK(one.Value().rewritten == 1);
+        const Guid written{LoadLittleEndian<uint64>(unit.Data()),
+                           LoadLittleEndian<uint64>(unit.Data() + sizeof(uint64))};
+        CHECK(written == AssetOf(2 + SoftCount));
+        CHECK(RewriteWireSoftReferences(allocator, Tag(WireType::SoftObjectReference), unit.View(),
+                                        nullptr, nullptr)
+                  .Error() == ErrorCode::InvalidArgument);
+        REQUIRE(unit.TryResize(unit.Size() - 1));
+        CHECK(RewriteWireSoftReferences(allocator, Tag(WireType::SoftObjectReference), unit.View(),
+                                        &ShiftEvenAssets, &asked)
+                  .Error() == ErrorCode::CorruptData);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

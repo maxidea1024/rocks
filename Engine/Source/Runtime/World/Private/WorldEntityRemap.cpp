@@ -743,7 +743,8 @@ Result<void> RemapImpl(const RemapSite& site, TypeRegistry& types, Span<const Ob
 
         InstancedStruct<>& element =
             detail::EntityRemapAccess::Placements(*pointer.Value())[plan.element];
-        if (auto applied = plan.hook->apply(allocator, element, plan.fresh, issued.View());
+        if (auto applied =
+                plan.hook->apply(allocator, callbacks.assets, element, plan.fresh, issued.View());
             !applied) {
             return applied;
         }

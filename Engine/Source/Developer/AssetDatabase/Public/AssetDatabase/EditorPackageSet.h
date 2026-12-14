@@ -6,6 +6,7 @@
 #include <AssetDatabase/EditorPackageCloseGuard.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetDatabase/ProjectLayout.h>
+#include <AssetRuntime/AssetDuplicateGroup.h>
 #include <AssetRuntime/FilePackageBulkStore.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/PackageLoad.h>
@@ -535,13 +536,21 @@ public:
     // 함께 복사한 에셋을 가리키는 import·Soft 값을 사본 id로)을 더한 것이다. remap 규칙 위반은
     // writer의 InvalidArgument다(진단 None). 다른 검사·오류는 같다.
     //
+    // group은 묶음 복제 문맥이다(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G4 — null이면
+    // 묶음 없음). 복제 hook 문맥에 넘기고(값 그래프 본문·override payload의 Soft 값이 묶음 표를
+    // 따른다), remap은 group 표와 같아야 한다(다르면 InvalidArgument, 진단 None). 값 그래프 사본이
+    // 함께 복사한 에셋을 가리키면 Unsupported(진단 related = 그 사본 id)다: 묶음이 없으면 모든
+    // 의존, 묶음이 있으면 값 그래프 에셋(prefab·레벨) 사본을 가리키는 Hard 의존만(16.39.3절 PA1f3a
+    // — 프리팹 기록 전).
+    //
     // 사용 예:
     //   const PackageAssetRemap remap[] = {{texture, textureCopy}};
     //   (void)set.Duplicate(material, target, materialCopy, remap, lock, &warnings, &failure);
     Result<void> Duplicate(AssetId source, const LogicalPath& target, AssetId newId,
                            Span<const PackageAssetRemap> remap, const AssetDatabaseLock& lock,
                            Array<EditorWarning>* warnings = nullptr,
-                           AssetDiagnostic* failure = nullptr) noexcept;
+                           AssetDiagnostic* failure = nullptr,
+                           AssetDuplicateGroup* group = nullptr) noexcept;
 
     // fileName(Content 상대 이름 — 색인 항목이 같은 id 둘 이상인 DuplicateAssetId 파일)의 패키지를
     // newId로 다시 쓴다(7.1절 17 A2e4b — asset-fix-duplicate-id). 그 파일을 이름으로 열고(의존
@@ -806,7 +815,13 @@ private:
         Span<const AssetId> openedBefore{};
         // 참조 바꾸기 표다(A2k — 비면 바꾸지 않는다).
         Span<const PackageAssetRemap> remap{};
+        // 묶음 복제 문맥이다(null이면 묶음 없음 — remap과 같은 표).
+        AssetDuplicateGroup* group = nullptr;
     };
+    // remap이 묶음 사본(값 그래프 에셋 — prefab·레벨)으로 바꾼 id인지다(16.39.3절 PA1f3a 거부).
+    // 원본은 열려 있어야 한다(세션이 묶음 원본을 연다 — G2). 오류: 원본이 열리지 않음 NotFound,
+    // 대표 에셋·타입 조회 오류.
+    Result<bool> IsValueGraphCopy(Span<const PackageAssetRemap> remap, AssetId copy) noexcept;
     Result<void> PlanSave(EditorPackageInfo& info, const EditorSaveOptions& options, SavePlan& plan,
                           AssetDiagnostic& diagnostic) noexcept;
     // 파일이 있는 열린 패키지(unsaved 아님)의 대상 경로를 target에 두고 디스크와

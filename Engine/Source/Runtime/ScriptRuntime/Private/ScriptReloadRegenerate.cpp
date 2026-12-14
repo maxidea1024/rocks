@@ -2,7 +2,9 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
+#include <Meta/TypeSchema.h>
 #include <Object/EditObjects.h>
+#include <Object/ObjectOrigin.h>
 #include <Object/ObjectRegistry.h>
 #include "ScriptClasses.h"
 #include "ScriptRegenerationWork.h"
@@ -52,11 +54,176 @@ void ScriptRuntime::DropRegeneration(detail::ScriptRegeneration& work) noexcept 
         if (InstanceState* state = instances_.Find(item.vm)) {
             state->regenerating = false;
         }
+
+        for (detail::ScriptRegenerationPart& part : item.parts) {
+            session_.ReleaseSavedValues(part.saved);
+            InstanceState* const state = part.script ? instances_.Find(part.vm) : nullptr;
+            if (state != nullptr) {
+                state->regenerating = false;
+            }
+        }
     }
 
     work.items.Clear();
     if (regenerationHandler_ != nullptr) {
         regenerationHandler_->Reset();
+    }
+}
+
+Result<ObjectHandle> ScriptRuntime::RegenerationRoot(ObjectHandle object) noexcept {
+    ObjectRegistry& registry = host_.Registry();
+    ObjectHandle at = object;
+    while (true) {
+        auto origin = registry.GetOrigin(host_.Access(), at);
+        if (!origin) {
+            return Result<ObjectHandle>::Failure(origin.Error());
+        }
+
+        if (origin.Value() != ObjectOrigin::ClassSubobject) {
+            return Result<ObjectHandle>::Success(at);
+        }
+
+        auto outer = registry.GetOuter(host_.Access(), at);
+        if (!outer) {
+            return Result<ObjectHandle>::Failure(outer.Error());
+        }
+
+        if (outer.Value().IsNull()) {
+            return Result<ObjectHandle>::Success(at);
+        }
+
+        at = outer.Value();
+    }
+}
+
+Result<void> ScriptRuntime::ListRegenerationParts(detail::ScriptRegenerationItem& item) noexcept {
+    ObjectRegistry& registry = host_.Registry();
+    DeclaredSubobjectValue declared[MaxClassSubobjects];
+    // 너비 우선: 뿌리 아래를 먼저 담고 담은 부분마다 그 아래를 잇는다.
+    uint32 parent = detail::NoRegenerationParent;
+    ObjectHandle owner = item.old;
+    usize cursor = 0;
+    while (true) {
+        auto read = registry.ReadDeclaredSubobjects(host_.Access(), owner, declared);
+        if (!read) {
+            return Result<void>::Failure(read.Error());
+        }
+
+        for (usize index = 0; index < read.Value(); ++index) {
+            if (declared[index].object.IsNull()) {
+                continue;
+            }
+
+            auto type = registry.AcquireType(host_.Access(), declared[index].object);
+            auto encoded = host_.ToVm(declared[index].object);
+            if (!type || !encoded) {
+                return Result<void>::Failure(!type ? type.Error() : encoded.Error());
+            }
+
+            detail::ScriptRegenerationPart part(*allocator_);
+            part.parent = parent;
+            part.id = declared[index].id;
+            part.type = type.Value().Id();
+            part.old = declared[index].object;
+            part.vm = encoded.Value();
+            InstanceState* const state = instances_.Find(part.vm);
+            part.script = state != nullptr;
+            if (!item.parts.TryPushBack(Move(part))) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            if (state != nullptr) {
+                state->regenerating = true;
+            }
+        }
+
+        if (cursor >= item.parts.Size()) {
+            return Result<void>::Success();
+        }
+
+        parent = static_cast<uint32>(cursor);
+        owner = item.parts[cursor].old;
+        ++cursor;
+    }
+}
+
+void ScriptRuntime::CarryRegenerationParts(detail::ScriptRegenerationItem& item,
+                                           Array<ScriptRegenerationPair>& pairs,
+                                           sparks::VmRestoreReport& values,
+                                           uint32& dropped) noexcept {
+    ObjectRegistry& registry = host_.Registry();
+    DeclaredSubobjectValue declared[MaxClassSubobjects];
+    const auto partLost = [&](const detail::ScriptRegenerationPart& part, const char* step,
+                              ErrorCode error) noexcept {
+        Log::Error(LogScriptRegenerate,
+                   "The script values of declared component #{Part} of a regenerated Sparks "
+                   "object of class {Class} were lost: {Step} failed ({Error})",
+                   part.old.slot,
+                   item.record != nullptr ? item.record->name.View() : StringView("?"), step,
+                   error == ErrorCode::None ? StringView("script fault")
+                                            : StringView(ErrorCodeName(error)));
+    };
+    for (detail::ScriptRegenerationPart& part : item.parts) {
+        part.fresh = ObjectHandle{};
+        const ObjectHandle owner = part.parent == detail::NoRegenerationParent
+                                       ? item.fresh
+                                       : item.parts[part.parent].fresh;
+        // 새 owner의 같은 SubobjectGuid·같은 타입 subobject가 짝이다(c5-D4).
+        auto read = owner.IsNull()
+                        ? Result<usize>::Success(0)
+                        : registry.ReadDeclaredSubobjects(host_.Access(), owner, declared);
+        for (usize index = 0; read && index < read.Value() && part.fresh.IsNull(); ++index) {
+            if (declared[index].id != part.id || declared[index].object.IsNull()) {
+                continue;
+            }
+
+            auto type = registry.AcquireType(host_.Access(), declared[index].object);
+            if (type && type.Value().Id() == part.type) {
+                part.fresh = declared[index].object;
+            }
+        }
+
+        if (part.fresh.IsNull()) {
+            session_.ReleaseSavedValues(part.saved);
+            ++dropped;
+            continue;
+        }
+
+        static_cast<void>(pairs.TryPushBack(ScriptRegenerationPair{part.old, part.fresh})); // 예약
+        if (!part.script) {
+            continue;
+        }
+
+        auto encoded = host_.ToVm(part.fresh);
+        const uint32 instance = encoded ? session_.Find(encoded.Value()) : sparks::NoBytecodeIndex;
+        InstanceState* const state = encoded ? instances_.Find(encoded.Value()) : nullptr;
+        if (instance == sparks::NoBytecodeIndex || state == nullptr) {
+            session_.ReleaseSavedValues(part.saved);
+            partLost(part, "finding the new script instance",
+                     encoded ? ErrorCode::NotFound : encoded.Error());
+            continue;
+        }
+
+        if (!state->record->captured) {
+            auto ran = session_.RunInit(instance);
+            if (!ran || ran.Value().outcome == sparks::VmOutcome::Faulted) {
+                session_.ReleaseSavedValues(part.saved);
+                partLost(part, "running the field initializers",
+                         ran ? ErrorCode::None : ran.Error());
+                continue;
+            }
+        }
+
+        state->initialized = true;
+        sparks::VmRestoreReport restored;
+        auto written = session_.RestoreInstanceValues(instance, part.saved, restored);
+        session_.ReleaseSavedValues(part.saved);
+        if (!written) {
+            partLost(part, "restoring the script values", written.Error());
+            continue;
+        }
+
+        RegenerateAddValues(values, restored);
     }
 }
 
@@ -92,6 +259,25 @@ Result<void> ScriptRuntime::BeginRegeneration(detail::ScriptRegeneration& work,
             DropRegeneration(work);
             return saved;
         }
+
+        // 선언 subobject 부분 중 이 runtime의 Sparks instance도 담는다(32.47절 c5-D4).
+        for (detail::ScriptRegenerationPart& part : item.parts) {
+            const uint32 at = part.script ? session_.Find(part.vm) : sparks::NoBytecodeIndex;
+            if (!part.script) {
+                continue;
+            }
+
+            auto kept = at != sparks::NoBytecodeIndex
+                            ? session_.SaveInstanceValues(at, part.saved)
+                            : Result<void>::Failure(ErrorCode::InvalidArgument);
+            if (!kept) {
+                reason.AppendFormat("the script values of a declared component of a Sparks object "
+                                    "of class '{}' could not be kept for regeneration ({})",
+                                    item.record->name.View(), ErrorCodeName(kept.Error()));
+                DropRegeneration(work);
+                return kept;
+            }
+        }
     }
 
     ending_ = work.frozen.View();
@@ -112,6 +298,13 @@ Result<void> ScriptRuntime::BeginRegeneration(detail::ScriptRegeneration& work,
             session_.Find(item.vm) != sparks::NoBytecodeIndex) {
             ForgetInstance(item.vm);
         }
+
+        for (const detail::ScriptRegenerationPart& part : item.parts) {
+            if (part.script && (instances_.Find(part.vm) != nullptr ||
+                                session_.Find(part.vm) != sparks::NoBytecodeIndex)) {
+                ForgetInstance(part.vm);
+            }
+        }
     }
 
     return Result<void>::Success();
@@ -121,13 +314,25 @@ void ScriptRuntime::FinishRegeneration(detail::ScriptRegeneration& work,
                                        ScriptReloadReport* report) noexcept {
     uint32 made = 0;
     uint32 lost = 0;
+    uint32 carried = 0;
+    uint32 dropped = 0;
     sparks::VmRestoreReport values;
+    usize partCount = 0;
+    for (const detail::ScriptRegenerationItem& item : work.items) {
+        partCount += item.parts.Size();
+    }
+
     Array<ScriptRegenerationPair> pairs(*allocator_);
-    const bool room = static_cast<bool>(pairs.TryReserve(work.items.Size()));
-    // 객체 하나를 잃는다(만든 새 객체는 버린다).
+    const bool room = static_cast<bool>(pairs.TryReserve(work.items.Size() + partCount));
+    // 객체 하나를 잃는다(만든 새 객체는 버린다 — 그 선언 subobject도 함께 끝난다).
     const auto lose = [&](detail::ScriptRegenerationItem& item, const char* step, ErrorCode error,
                           bool discard) noexcept {
         RegenerateLogLost(item.record, item.old, step, error);
+        for (detail::ScriptRegenerationPart& part : item.parts) {
+            session_.ReleaseSavedValues(part.saved);
+            part.fresh = ObjectHandle{};
+        }
+
         if (discard && !item.fresh.IsNull()) {
             regenerationHandler_->Discard(item.fresh);
         }
@@ -190,15 +395,18 @@ void ScriptRuntime::FinishRegeneration(detail::ScriptRegeneration& work,
 
         RegenerateAddValues(values, restored);
         static_cast<void>(pairs.TryPushBack(ScriptRegenerationPair{item.old, item.fresh})); // 예약
+        CarryRegenerationParts(item, pairs, values, dropped);
     }
 
-    // 엔진 상태(owner·부착 등)를 되쓴다. 실패한 객체는 버리고 쌍에서 뺀다.
+    // 엔진 상태(엔진 필드·owner·부착 등)를 되쓴다. 실패한 객체는 버리고 쌍에서 뺀다.
+    ScriptRegenerationRestoreReport restoredFields;
     for (detail::ScriptRegenerationItem& item : work.items) {
         if (item.fresh.IsNull()) {
             continue;
         }
 
-        if (auto restored = regenerationHandler_->Restore(item.old, item.fresh, pairs.View());
+        if (auto restored =
+                regenerationHandler_->Restore(item.old, item.fresh, pairs.View(), restoredFields);
             !restored) {
             lose(item, "restoring its engine state", restored.Error(), true);
         }
@@ -206,16 +414,30 @@ void ScriptRuntime::FinishRegeneration(detail::ScriptRegeneration& work,
 
     pairs.Clear();
     Array<sparks::VmObjectRemap> remaps(*allocator_);
-    const bool remapRoom = static_cast<bool>(remaps.TryReserve(work.items.Size()));
+    bool remapFull = static_cast<bool>(remaps.TryReserve(work.items.Size() + partCount));
+    const auto remap = [&](uint64 from, ObjectHandle fresh) noexcept {
+        auto encoded = host_.ToVm(fresh);
+        if (remapFull && encoded) {
+            static_cast<void>(remaps.TryPushBack(sparks::VmObjectRemap{from, encoded.Value()}));
+        } else {
+            remapFull = false;
+        }
+    };
     for (const detail::ScriptRegenerationItem& item : work.items) {
         if (item.fresh.IsNull()) {
             continue;
         }
 
         static_cast<void>(pairs.TryPushBack(ScriptRegenerationPair{item.old, item.fresh}));
-        auto encoded = host_.ToVm(item.fresh);
-        if (remapRoom && encoded) {
-            static_cast<void>(remaps.TryPushBack(sparks::VmObjectRemap{item.vm, encoded.Value()}));
+        remap(item.vm, item.fresh);
+        // 짝 지은 선언 subobject(32.47절 c5-D5 — 엔진 component도 VM Ref 값이 가리킬 수 있다).
+        for (const detail::ScriptRegenerationPart& part : item.parts) {
+            if (part.fresh.IsNull()) {
+                continue;
+            }
+
+            static_cast<void>(pairs.TryPushBack(ScriptRegenerationPair{part.old, part.fresh}));
+            remap(part.vm, part.fresh);
         }
     }
 
@@ -247,7 +469,7 @@ void ScriptRuntime::FinishRegeneration(detail::ScriptRegeneration& work,
 
     if (!pairs.IsEmpty()) {
         Result<void> remapped = Result<void>::Failure(ErrorCode::OutOfMemory);
-        if (remapRoom && remaps.Size() == pairs.Size()) {
+        if (remapFull) {
             sparks::VmRemapReport remapReport;
             remapped = session_.RemapObjects(remaps.View(), remapReport);
         }
@@ -280,12 +502,19 @@ void ScriptRuntime::FinishRegeneration(detail::ScriptRegeneration& work,
             continue;
         }
 
+        // 끝내기 전에 짝 수를 센다(실패한 Finish가 새 객체와 그 부분을 정리하고 lose가 지운다).
+        uint32 parts = 0;
+        for (const detail::ScriptRegenerationPart& part : item.parts) {
+            parts += part.fresh.IsNull() ? 0 : 1;
+        }
+
         if (auto finished = regenerationHandler_->Finish(item.fresh); !finished) {
             lose(item, "finishing the new object", finished.Error(), false);
             continue;
         }
 
         ++made;
+        carried += parts;
     }
 
     regenerationHandler_->Reset();
@@ -295,13 +524,18 @@ void ScriptRuntime::FinishRegeneration(detail::ScriptRegeneration& work,
         report->regenerated = made;
         report->regenerationLost = lost;
         report->regenerationValues = values;
+        report->regeneratedParts = carried;
+        report->regenerationDroppedParts = dropped;
+        report->regenerationFields = restoredFields.fields;
+        report->regenerationFieldsDropped = restoredFields.droppedFields;
         return;
     }
 
     Log::Warning(LogScriptRegenerate,
                  "A refused Sparks reload had already ended the objects to regenerate; {Made} were "
-                 "made again with the previous revision and {Lost} were lost",
-                 made, lost);
+                 "made again with the previous revision and {Lost} were lost ({Dropped} declared "
+                 "components dropped)",
+                 made, lost, dropped);
 }
 
 } // namespace rocks

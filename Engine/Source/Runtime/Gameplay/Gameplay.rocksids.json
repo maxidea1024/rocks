@@ -444,6 +444,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::CharacterMovementSettings::avoidanceConsiderationRadius",
+      "id": "3e61c1f74a9f4b9f8e37b72db9dd4993",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::avoidanceGroup",
+      "id": "674f6d7a915941e2aee8beeacb488d83",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::avoidanceWeight",
+      "id": "9f427283c85f498a8a6900ba3074fba6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::CharacterMovementSettings::brakingDecelerationFalling",
       "id": "f3c799fabc1544e3a2e7422cc3596a80",
       "aliases": [],
@@ -607,6 +628,20 @@
       "kind": "field",
       "name": "rocks::CharacterMovementSettings::groundFriction",
       "id": "c37959a5d3954312aca73f834cd29fc4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::groupsToAvoid",
+      "id": "ba75eef5dd5b49c686b78bcd5287ff17",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::groupsToIgnore",
+      "id": "68b6ce78459c49a19266d7bf8830e0b1",
       "aliases": [],
       "retired": false
     },
@@ -943,6 +978,20 @@
       "kind": "field",
       "name": "rocks::CharacterMovementSettings::useFlatBaseForFloorChecks",
       "id": "dd581519d52c48beb6fa4798e03aabec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::useRvoAvoidance",
+      "id": "30229c279fa14cd8a01fb805f7876cda",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::useRvoPostProcess",
+      "id": "78240a0a5ee24e65ae62424c1d4e5896",
       "aliases": [],
       "retired": false
     },

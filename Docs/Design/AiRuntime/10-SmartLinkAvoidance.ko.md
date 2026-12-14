@@ -245,3 +245,23 @@ Gameplay CMC에 UE RVO 몫을 더한다. CMC가 `IRvoAvoidance`를 구현한다.
   - `Avoidance_ManagerIds`: id 풀·TTL 정리 주기·`RemoveAvoidanceObject`·`OverrideToMaxWeight` 보존.
   - `Avoidance_VelocityCones`: 막힘 없음은 그대로, 마주 오는 상대는 옆으로 — RVO 가중식과 VO(max weight) 값이 다른 golden, 멀어지는 상대 무시, 겹친 상대(`TowardB` 0) 건너뜀, 장애물 둘 이상의 `AvoidCones` 재귀, 그룹·높이·시험 반경 거르기, edge 제공자가 막는 방향 건너뜀, CVar·manager 꺼짐.
   - `CharacterMovement_RvoAvoidance`: 마주 걷는 두 Character가 비켜 지나감(충돌 없이), 잠금 시간, 회피 없는 frame 뒤 방향을 바꾸면 다음 frame 속도가 새 방향(Tick 끝 `UpdateDefaultAvoidance`), 시간 인자 `deltaTimeToPredict`, 공중에선 안 함, `SetAvoidanceEnabled`(자동 정리면 TTL 동안 남음), weight 1 무동작.
+
+### 10.13 AI6b 구현 반영(개정 40)
+
+- **관리자 자리**: `AvoidanceManager`(`World/Navigation/AvoidanceManager.h`)는 World Subsystem이고 World 모듈이 Subsystem catalog에 올린다(`LineBatchSubsystem`과 같다 — 모듈 catalog를 받는 Game World는 기본으로 갖는다, 시험·도구 World는 목록에 넣는다). `World::AvoidanceManager()` 대신 `world.GetSubsystem<AvoidanceManager>()`이고 없으면 캐릭터 회피는 무동작이다(UE 관리자 없음과 같다). AID60의 "World가 기본으로 가진다"를 이렇게 이룬다.
+- **설정·CVar**: `AvoidanceSettings`(Engine 갈래 `Avoidance`, Validate — 비유한·음수 거부)와 CVar `ai.avoidance.enabled`를 World 모듈 `RegisterSettings`가 올린다. CVar 이름 영역 `ai`는 기본 표에 없어 `RegisterConsoleRegion("ai")`로 더한다(EngineAssets `asset`과 같은 방식). CVar는 그 World 범위 값(`Get(world.CVarScope())`)이고, 설정 문맥이 없는 World(시험·도구)는 CVar가 없어 기본값(켬)이다. 실행 중 설정은 `SetSettings`(UE 속성 대입 자리)다.
+- **자료 차례**: UE `TMap<int32, FNavAvoidanceData>`는 키를 지우지 않아 넣은 차례가 계산 차례다 — Rocks는 넣은 차례 배열이고 id가 자리 번호와 같으면 바로 찾는다(원뿔 차례가 `AvoidCones` 결과를 정하므로 차례를 지킨다).
+- **정리 시계**: UE timer 대신 Subsystem `OnTick`(LateUpdate TickableSubsystems — 일시정지 중 멈춤)이 World 게임 시각이 예약 시각을 넘었는지 본다. 시각은 `Clock().GameTimeSeconds()`(UE `TimeSeconds`)다 — `OverrideToMaxWeight`와 RVO 판정도 같은 시각이다.
+- **그룹**: `NavAvoidanceMask`는 Flags enum(그룹 32개 bit — EditorMetadata 2장 체크 목록)이다. 10.8절의 "World 값 struct"를 Flags enum으로 바꿨다(UE bool 32개와 같은 편집, `uint32` 하나).
+- **캐릭터 이동**: 회피 속성 일곱은 `CharacterMovementSettings`에 든다(UE 이름·기본값, 범주 "Character Movement: Avoidance"). `SetSettings`로 `useRvoAvoidance`를 바꾸면 `SetAvoidanceEnabled`를 거친다(등록·해제). 회피 몫은 `CharacterMovementAvoidance.cpp`다.
+- **들이지 않은 것**: 부딪힌 Pawn 알림의 잠금 풀기(UE `NotifyBumpedPawn` — Rocks 캐릭터 이동에 그 알림이 아직 없다, 생기면 `avoidanceLockTimer_ = 0`), 네트워크 역할 검사(CR28).
+- **시험**: `Avoidance_ManagerIds`, `Avoidance_VelocityCones`(손계산 golden — 정지 상대 −40°, RVO 상대 무게 0 −23°, max weight −55°, 오른쪽 둘째 상대로 재귀 +40°, 경계 선분 +40°), `CharacterMovement_RvoAvoidance`(마주 걷기 통과·잠금, 회피 없음·무게 1·짧은 예측은 막힘, 끄기와 자동 정리). 시험 fixture `AvoidanceAgentFixture`·`EdgeProviderFixture`(WorldTestFixtures).
+- **미룸(시험)**: CVar 끄기(설정 문맥 World), 공중에서 회피 안 함, 회피 없는 frame 뒤 방향 바꾸기. 원뿔의 "겹친 상대(TowardB 0)" 갈래는 속도 z가 0이라 앞선 멀어짐 거르기에서 이미 빠져 닿지 않는다(UE도 같다).
+
+### 10.14 AI6b 리뷰 반영(개정 41)
+
+- **등록 표지**(Rocks 개선): 캐릭터 이동은 관리자가 id를 넣었을 때만 등록된 것으로 보고, 등록 전에는 자료 갱신·max weight를 하지 않는다(UE는 기본 id 0이라 등록 전 캐릭터가 남의 0번 자료를 덮는다). 켜져 있는데 등록되지 않았으면 갱신 대상이 있을 때 회피 계산·기본 갱신이 등록한다(원점 없는 자료를 넣지 않는다). 관리자가 없는 World에서 회피를 켜면 component마다 Warning 한 번이다.
+- **다시 등록**(Rocks 개선): 갱신 대상을 다시 정하면 옛 id 자료를 지운 뒤 등록한다(UE는 옛 자료가 수명 동안 유령으로 남아 다른 캐릭터가 그 자리를 피한다). 지운 id는 풀에서 바로 되받는다.
+- **주의(UE와 같음)**: Tick이 꺼진 캐릭터는 자료를 갱신하지 않아 정리가 만료시키고 id를 풀에 넣는다. 다른 캐릭터가 그 id를 받은 뒤 원래 캐릭터가 Tick을 재개하면 한 자료를 나눠 쓴다.
+- **시험 보강**: 여덟 방향이 모두 원뿔에 걸려 잘린 점이 답인 golden(가까이 앞서 멀어지는 상대 — −85°가 0.5219배로 잘린 (4.5485, −51.9898), `AvoidCones` 가중 판별), 잠금 중 속도가 잠금 속도로 유지됨, 서로 피할 그룹이 아니면 막힘, 다시 등록 뒤 살아 있는 자료 수 그대로.
+- **미룸(시험)**: 10.13절에 더해 원뿔 둘을 거치는 잘림 재귀와 swap이 다음 후보를 바꾸는 경우, `useRvoPostProcess` hook(캐릭터 이동 파생 시험 타입이 필요), 관리자 없음 Warning.

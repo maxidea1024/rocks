@@ -1,3 +1,4 @@
+#include <Base/Guid.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <LevelAssets/LevelAdopt.h>
@@ -140,6 +141,100 @@ TEST(LevelBody_EncodeWorldLevel) {
         CHECK(target.Shutdown(target.OwnerAccess()));
     }
 
+    REQUIRE(world.Shutdown());
+}
+
+// Soft 다시 쓰기 표(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G3): 표가 항목 둘이면 두
+// 값이 각자의 to로 바뀌고 표 밖 값은 그대로다. 객체 경로는 그대로다. 같은 표로 두 번 인코딩하면
+// 같은 byte다. 빈 표는 바꾸지 않는다(본문이 표 없는 인코딩과 같다).
+TEST(WorldBody_SoftRewriteTable) {
+    constexpr AssetId ArmAsset{Guid{0x0a55e7000000aa02ull, 0x2}};
+    constexpr AssetId LegAsset{Guid{0x0a55e7000000aa03ull, 0x3}};
+    constexpr AssetId MeshCopy{Guid{0x0c0b1e000000bb01ull, 0x11}};
+    constexpr AssetId ArmCopy{Guid{0x0c0b1e000000bb02ull, 0x12}};
+    constexpr usize SoftActors = 3;
+    EncodeWorld fixture;
+    REQUIRE(fixture.registered && fixture.world.Get() != nullptr);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto level = world.CreateLevel("Rewritten");
+    REQUIRE(level);
+    SpawnParams params;
+    params.level = level.Value();
+    const AssetId targets[SoftActors] = {MeshAsset, ArmAsset, LegAsset};
+    const char* paths[SoftActors] = {"Body", "Arm", "Leg"};
+    for (usize index = 0; index < SoftActors; ++index) {
+        auto actor = world.SpawnActorDeferred<SaveActor>(params);
+        REQUIRE(actor);
+        REQUIRE(world.With<SaveActor>(actor.Value(), [&](SaveActor& value) noexcept {
+            return value.asset.TryAssign(targets[index], paths[index]);
+        }));
+    }
+
+    PackageAssetRemap table[] = {{MeshAsset, MeshCopy}, {ArmAsset, ArmCopy}};
+    if (GuidLess(table[1].from.value, table[0].from.value)) {
+        const PackageAssetRemap first = table[0];
+        table[0] = table[1];
+        table[1] = first;
+    }
+
+    LevelBodyEncodeResult rewritten(fixture.allocator);
+    REQUIRE(EncodeLevelBody(fixture.allocator, world.Objects(), fixture.types, world.Access(),
+                            level.Value(), LevelSaveConfig::Editor, rewritten,
+                            WorldBodySoftRewrite{table}));
+    LevelBodyEncodeResult again(fixture.allocator);
+    REQUIRE(EncodeLevelBody(fixture.allocator, world.Objects(), fixture.types, world.Access(),
+                            level.Value(), LevelSaveConfig::Editor, again,
+                            WorldBodySoftRewrite{table}));
+    CHECK(
+        again.bytes.Size() == rewritten.bytes.Size() &&
+        platform::MemoryEquals(again.bytes.Data(), rewritten.bytes.Data(), rewritten.bytes.Size()));
+    LevelBodyEncodeResult plain(fixture.allocator);
+    REQUIRE(EncodeLevelBody(fixture.allocator, world.Objects(), fixture.types, world.Access(),
+                            level.Value(), LevelSaveConfig::Editor, plain));
+    LevelBodyEncodeResult empty(fixture.allocator);
+    REQUIRE(EncodeLevelBody(fixture.allocator, world.Objects(), fixture.types, world.Access(),
+                            level.Value(), LevelSaveConfig::Editor, empty, WorldBodySoftRewrite{}));
+    CHECK(empty.bytes.Size() == plain.bytes.Size() &&
+          platform::MemoryEquals(empty.bytes.Data(), plain.bytes.Data(), plain.bytes.Size()));
+
+    // 다시 읽은 값: Mesh·Arm은 사본 id, Leg는 그대로, 경로는 모두 그대로다.
+    ObjectRegistry target(fixture.allocator, fixture.types, {0x4c4245ull, 3});
+    {
+        WorldBodyLoadOptions options;
+        options.configuration = ClassDefaultsConfiguration::Editor;
+        auto stage = BeginLevelBody(fixture.allocator, target, fixture.types, target.OwnerAccess(),
+                                    rewritten.bytes.View(),
+                                    WorldBodyTables{rewritten.description.types.View(),
+                                                    rewritten.description.subobjects.View()},
+                                    options);
+        REQUIRE(stage);
+        REQUIRE(ValidateWorldBody(*stage.Value()));
+        ConstructionContext transaction(target, target.OwnerAccess());
+        auto root = CommitLevelBody(*stage.Value(), transaction, {});
+        REQUIRE(root);
+        auto loaded = target.Resolve<Level>(target.OwnerAccess(), root.Value().Handle());
+        REQUIRE(loaded);
+        const Span<const ObjectHandle> actors = loaded.Value().Get().Value()->Actors();
+        REQUIRE(actors.Size() == SoftActors);
+        usize mesh = 0;
+        usize arm = 0;
+        usize leg = 0;
+        for (const ObjectHandle actor : actors) {
+            auto value = target.Resolve<SaveActor>(target.OwnerAccess(), actor);
+            REQUIRE(value);
+            const SoftObjectRef<>& soft = value.Value().Get().Value()->asset;
+            mesh += soft.asset == MeshCopy && soft.objectPath.View() == "Body" ? 1 : 0;
+            arm += soft.asset == ArmCopy && soft.objectPath.View() == "Arm" ? 1 : 0;
+            leg += soft.asset == LegAsset && soft.objectPath.View() == "Leg" ? 1 : 0;
+        }
+
+        CHECK(mesh == 1);
+        CHECK(arm == 1);
+        CHECK(leg == 1);
+    }
+
+    CHECK(target.Shutdown(target.OwnerAccess()));
     REQUIRE(world.Shutdown());
 }
 

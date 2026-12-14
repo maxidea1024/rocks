@@ -40,6 +40,13 @@ Result<void> SetPathMemberReference(PathCursor& cursor, ObjectRef<T>& field,
 
 } // namespace detail
 
+// 살아 있는 객체의 선언 subobject 하나다(ObjectRegistry::ReadDeclaredSubobjects의 결과): 펼친
+// subobject 표 항목의 SubobjectGuid와 그 소유 필드 값(비웠으면 null)이다.
+struct DeclaredSubobjectValue {
+    Guid id{};
+    ObjectHandle object{};
+};
+
 // 강한 간선으로 대상을 가리키는 객체 하나다(ObjectRegistry::FindStrongReferrers의 결과).
 // edgeCount는 그 객체의 Trace가 대상 집합의 handle을 방문한 횟수다(같은 대상을 두 번 가리키면 2).
 struct StrongReferrer {
@@ -399,6 +406,20 @@ public:
     //   if (!cleared) { /* owner가 이미 파괴 요청됨 등 */ }
     Result<bool> ClearSubobjectField(const ObjectAccessContext& access, ObjectHandle owner,
                                      ObjectHandle subobject) noexcept;
+
+    // owner의 선언 subobject를 펼친 subobject 표 순서로 out에 쓰고 그 수를 돌려준다(Docs/Design/
+    // ScriptRuntime/28-EI6-Plan.ko.md 32.47절 c5-D7 — reload 재생성이 옛·새 객체의 subobject를
+    // SubobjectGuid로 짝 짓는다). 항목마다 SubobjectGuid와 소유 필드 값(비웠으면 null)이다. 표가
+    // 없는 타입은 0이다. 읽기만 한다. out은 표 크기 이상이어야 한다(MaxClassSubobjects면 넉넉하다).
+    // 오류: owner handle 규칙(Resolve와 같다), 타입 조회 오류, out이 표보다 작음(InvalidArgument —
+    // out은 그대로).
+    //
+    // 사용 예:
+    //   DeclaredSubobjectValue parts[MaxClassSubobjects];
+    //   auto read = registry.ReadDeclaredSubobjects(access, actor, parts);
+    //   for (usize index = 0; read && index < read.Value(); ++index) { /* parts[index] */ }
+    Result<usize> ReadDeclaredSubobjects(const ObjectAccessContext& access, ObjectHandle owner,
+                                         Span<DeclaredSubobjectValue> out) noexcept;
 
     // ObjectRefArray의 live 변경 API다(ObjectRefArray.h). 공통 규칙:
     // - owner는 게시된 생존 객체(Alive — 제거·비우기는 DestroyRequested도)이고 호출자가 owner의

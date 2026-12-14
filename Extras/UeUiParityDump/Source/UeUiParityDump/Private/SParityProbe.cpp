@@ -11,6 +11,25 @@ namespace ParityProbePrivate
 	static const TCHAR* const ResultUnhandled = TEXT("Unhandled");
 	static const TCHAR* const ResultNone = TEXT("None");
 
+	static const TCHAR* RuleName(EUINavigationRule Rule)
+	{
+		switch (Rule)
+		{
+			case EUINavigationRule::Stop:
+				return TEXT("Stop");
+			case EUINavigationRule::Wrap:
+				return TEXT("Wrap");
+			case EUINavigationRule::Explicit:
+				return TEXT("Explicit");
+			case EUINavigationRule::Custom:
+				return TEXT("Custom");
+			case EUINavigationRule::CustomBoundary:
+				return TEXT("CustomBoundary");
+			default:
+				return TEXT("Escape");
+		}
+	}
+
 	static void Record(const FString& Node, const TCHAR* Event, const TCHAR* Phase, const TCHAR* Result)
 	{
 		if (FParityRecorder* Recorder = FParityRecorder::Active())
@@ -29,6 +48,7 @@ void SParityProbe::Construct(const FArguments& Args)
 	PreviewHandles = Args._PreviewHandles;
 	Captures = Args._Captures;
 	Releases = Args._Releases;
+	bKeyNavigation = Args._KeyNavigation;
 	ChildSlot[Args._Content.Widget];
 }
 
@@ -112,8 +132,8 @@ FReply SParityProbe::OnKeyDown(const FGeometry& Geometry, const FKeyEvent& Event
 	}
 
 	// 처리하지 않는 키는 SWidget 기본 동작을 따른다. 초점 가능한 위젯은 Tab·방향키를 navigation 응답으로 바꾼다
-	// (SWidget.cpp 416-429행, 47.3절).
-	const FReply Reply = SCompoundWidget::OnKeyDown(Geometry, Event);
+	// (SWidget.cpp 416-429행, 47.3절). KeyNavigation이 거짓이면 기본 동작을 부르지 않는다(47.3.5절).
+	const FReply Reply = bKeyNavigation ? SCompoundWidget::OnKeyDown(Geometry, Event) : FReply::Unhandled();
 	ParityProbePrivate::Record(Id, TEXT("KeyDown"), ParityProbePrivate::PhaseBubble,
 		Reply.IsEventHandled() ? ParityProbePrivate::ResultHandled : ParityProbePrivate::ResultUnhandled);
 	return Reply;
@@ -134,4 +154,46 @@ FReply SParityProbe::OnFocusReceived(const FGeometry&, const FFocusEvent&)
 void SParityProbe::OnFocusLost(const FFocusEvent&)
 {
 	ParityProbePrivate::Record(Id, TEXT("FocusLost"), ParityProbePrivate::PhaseDirect, ParityProbePrivate::ResultNone);
+}
+
+void SParityProbe::SetNavigation(EUINavigation Direction, EUINavigationRule Rule, TSharedPtr<SWidget> Target)
+{
+	const int32 Index = static_cast<int32>(Direction);
+	check(Index >= 0 && Index < DirectionCount);
+	Rules[Index] = Rule;
+	Targets[Index] = Target;
+}
+
+FNavigationReply SParityProbe::OnNavigation(const FGeometry&, const FNavigationEvent& Event)
+{
+	const int32 Index = static_cast<int32>(Event.GetNavigationType());
+	EUINavigationRule Rule = EUINavigationRule::Escape;
+	TWeakPtr<SWidget> Target;
+	if (Index >= 0 && Index < DirectionCount)
+	{
+		Rule = Rules[Index];
+		Target = Targets[Index];
+	}
+
+	ParityProbePrivate::Record(Id, TEXT("Navigation"), ParityProbePrivate::PhaseBubble, ParityProbePrivate::RuleName(Rule));
+	// UE FNavigationMetaData와 같다: Explicit는 받는 위젯, Custom·CustomBoundary는 대상을 돌려주는 위임이다(SWidget.cpp 653-661행).
+	const FNavigationDelegate Delegate = FNavigationDelegate::CreateLambda([Target](EUINavigation)
+	{
+		return Target.Pin();
+	});
+	switch (Rule)
+	{
+		case EUINavigationRule::Explicit:
+			return FNavigationReply::Explicit(Target.Pin());
+		case EUINavigationRule::Custom:
+			return FNavigationReply::Custom(Delegate);
+		case EUINavigationRule::CustomBoundary:
+			return FNavigationReply::CustomBoundary(Delegate);
+		case EUINavigationRule::Wrap:
+			return FNavigationReply::Wrap();
+		case EUINavigationRule::Stop:
+			return FNavigationReply::Stop();
+		default:
+			return FNavigationReply::Escape();
+	}
 }

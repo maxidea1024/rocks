@@ -1,0 +1,119 @@
+# prefab 설계 — 묶음 복제의 값 그래프 본문 참조(PA1f3)
+
+[목차](README.ko.md)
+
+### 16.39 묶음 복제 상세(개정 149)
+
+Advanced Copy(Rocks Strata 36장 36.3절 23 STD210)는 에셋 여럿을 한 번에 복제하고, 사본끼리의 참조를 사본으로 고친다(AssetSystem 7.1절 26 A2k). writer는 대표 칸의 import와 Soft 값을 바꾼다. 하지만 값 그래프 본문 bulk(레벨·prefab 본문) 안의 값은 바꾸지 못한다. 그래서 지금은 레벨·prefab 사본이 함께 복사한 다른 사본을 가리키면 집합이 `Unsupported`로 거부한다(A2k 2). 이 절은 그 거부를 없애는 길이다.
+
+바꿔야 하는 값은 다섯 가지다.
+- 본문 Soft 값(Actor 칸의 에셋 참조, 레벨 배치 `PrefabPlacement::prefab`)과 override payload 안 Soft 값이 함께 복사한 원본을 가리킨다.
+- 함께 복사한 prefab P를 배치·중첩·기준으로 쓰는 값이 있다. P 사본 P'는 본문 NodeGuid·중첩 틀을 사본 id에서 파생한 값으로 다시 매긴다(16.34절 D1·D2). 그래서 P 안을 가리키는 Entity 값(SoftEntityId, 펼친 노드 Entity)이 P' 기준으로 바뀌어야 한다.
+- P 노드를 가리키는 override 주소(`PrefabNodeAddress::node`)와 `crossReferences` 대상 node도 P' NodeGuid로 바뀌어야 한다(아니면 override가 고아가 된다).
+- 배치의 `baseRevision`은 원형의 해석 키(`resolvedRevision`)다. P'의 키는 P와 다르다. 사본 자신의 `contentRevision`도 바뀐 값으로 세야 한다.
+- 함께 복사한 다른 레벨의 Entity를 가리키는 값(`entityLevels` 행)도 그 레벨 사본의 다시 매긴 Entity로 바뀌어야 한다.
+
+#### 16.39.1 UE 근거
+
+UE 5.8(로컬 클론 release, commit f45729c0b6f097038e72b52d366a62baeca3275b)이다.
+- `UAssetToolsImpl::AdvancedCopyPackages`(Engine/Source/Developer/AssetTools/Private/AssetTools.cpp)는 사본을 만든 뒤 사본 사이의 참조를 고친다. 기본 길은 메모리 `ObjectTools::ConsolidateObjects`이고, 헤더 패치 길(`FAssetHeaderPatcher`)은 import 이름 표와 Soft 경로 표를 고친다.
+- UE 레벨이 Blueprint·Level Instance를 놓으면 본문 객체가 클래스·에셋 경로를 직접 가리킨다. 그래서 경로를 고치면 끝이다. UE에는 원형에서 파생한 Entity 값과 해석 키가 없다.
+- Rocks는 본문이 값 그래프라 경로 외에 원형 기준 Entity 값과 키가 있다. 같은 결과(사본 레벨이 사본 prefab의 인스턴스를 놓고, 그 안을 가리키는 값이 사본 인스턴스를 가리킴)를 내려면 이 절의 다시 매기기가 필요하다.
+
+#### 16.39.2 결정
+
+**G1 — 묶음 문맥과 기록(AssetRuntime).** `AssetDuplicateGroup`(AssetRuntime 공개, 새 헤더 `AssetDuplicateGroup.h`)이다.
+- 한 번의 묶음 복제가 쓰는 remap 표(`Span<const PackageAssetRemap>` — A2k 1의 표, `from` 정렬)를 가진다. `AssetId CopyOf(AssetId original)`은 표에 있으면 사본 id, 없으면 null이다.
+- 기록은 필요할 때 만든다: `Result<const AssetDuplicateRecord*> Record(AssetId original, Guid kind)`.
+  - 처음 찾으면 원본 대표 객체(묶음이 열어 둔 원본 — G2)의 타입에서 기록 hook(`AssetTypeHooks::duplicateRecord` — 새 칸, base 사슬로 찾음)을 불러 만들고 담아 둔다. 다음부터는 담아 둔 것을 준다.
+  - 만드는 중에 같은 열쇠를 다시 찾으면(순환) `Unsupported`와 Error 로그(그 원본 id)다. prefab 구성은 순환할 수 없고, 레벨 기록은 다른 레벨 기록을 읽지 않으므로(G7) 정상 경로에는 없다.
+  - 표에 없는 원본은 `InvalidArgument`, hook이 없는 타입은 `NotFound`다.
+  - `AssetDuplicateRecord`는 가상 소멸자만 가진 기반이고, 형식은 `kind`를 정한 모듈이 정한다.
+  - 기록 hook은 원본만 읽는다. 같은 입력이면 같은 기록이다(결정성 — 복제 hook이 같은 계산을 다시 해도 같다).
+- `AssetTypeHookContext::group`(`AssetDuplicateGroup*`)이다. 평범한 복제(Duplicate·Copy Here)는 null이고, hook은 그때 자기만 있는 묶음(표 = 원본 → 사본 하나)처럼 동작한다.
+- 수명: 세션 `AdvancedCopy`가 쓰기 구간 동안 쥔다. hook 호출 동안만 hook이 본다.
+- 구현 꼴(PA1f3a): 생성자 `(allocator, registry, access, hooks, table, lookup, user)`, 원본 찾기 `AssetDuplicateSourceLookup`(원본 id → 열린 대표 객체, 열리지 않았으면 NotFound). 표 테이블 쪽은 `AssetTypeHookTable::MakeDuplicateRecord(…, group, kind)`(기록 hook 없음 NotFound). hook이 null 기록을 주면 Error 로그와 InvalidArgument다. 실패한 기록은 담아 두지 않는다.
+
+**G2 — 원본 열어 두기(EditorBackend 세션).** 기록은 아직 쓰지 않은 원본도 읽으므로, `AdvancedCopy`는 쓰기 전에 묶음의 원본을 모두 연다(이미 열린 것은 그대로). 끝에서 이 호출이 연 것만 닫는다(성공·실패 모두 — A2k 4 "이 호출이 연 원본은 끝에서 닫는다"를 묶음 전체로 넓힌다).
+- 묶음은 원본 id로 열린 대표 객체를 찾는 길을 가진다(집합 조회 — 세션이 만든다).
+- 여는 중 실패하면 그때까지 연 것을 닫고 그 오류다(report.path는 그 원본).
+- 쓰기 차례는 요청 차례 그대로다(기록이 필요할 때 만들어지므로 차례가 필요 없다). `report.copied`·기록 단계도 요청 차례다.
+
+**G3 — Soft 다시 쓰기 표(WorldBody).** `WorldBodySoftRewrite { Span<const PackageAssetRemap> table; }`(`from` 정렬, 하위호환 없음)이다.
+- 인코딩은 Soft 값의 id가 표의 `from`이면 `to`로 쓴다. 객체 경로는 그대로다.
+- 평범한 복제는 원소 하나인 표(원본 → 사본), prefab revision은 self → `PrefabSelfReference`이고, 묶음 복제 hook은 묶음 표 전체를 넘긴다.
+- 표 조회는 공용 `RemapPackageAssetId`(AssetRuntime `PackageAssetRemap.h`)다. writer도 같은 함수를 쓴다.
+
+**G4 — 집합·서비스(AssetDatabase).** `EditorPackageSet::Duplicate`가 묶음 문맥을 받아(`AssetDuplicateGroup*` — null이면 지금과 같음) hook 문맥에 넘긴다.
+- 서비스 `AssetDuplicateRequest`에 `group`을 더한다. `group`이 있으면 `remap`은 그 표여야 한다(다르면 InvalidArgument).
+- 값 그래프 본문 대표의 `Unsupported` 거부(A2k 2)는 단계마다 좁히고 PA1f3c에서 없앤다(16.39.3절).
+- 집합의 거부 판정(PA1f3a): 묶음이 없으면 지금처럼 함께 복사한 에셋을 가리키는 모든 의존이다. 묶음이 있으면 Hard 의존 대상이 값 그래프 대표(prefab·레벨) 사본일 때만이다(원본 대표 타입으로 판정 — 원본은 G2로 열려 있다). Soft 의존은 받는다(G3).
+
+**G5 — override payload 안 Soft 값(Prefab).** override 값·key·추가 record payload는 wire byte라 writer도 G3도 그 안을 보지 못한다(PrefabOverride.h — "리플렉션 인코딩은 payload byte 안을 보지 못한다").
+- `RewritePrefabOverrideSoftValues(set, table)`를 더한다(`CollectPrefabOverrideSoftValues`의 짝 — 같은 걷기로 payload 안 Soft 값의 AssetId 16 byte를 제자리에서 바꾼다).
+- 복제 hook은 사본 칸의 override 집합(prefab 자기 `overrides`, `nested[i].overrides`, 레벨 배치 `overrides`)에 묶음 표로 부른다.
+- **빈틈 고침**: 평범한 복제도 원소 하나인 표로 부른다. 지금은 payload 안 자기 참조가 원본을 가리킨 채 남는다(의존 표는 writer가 사본으로 바꾸므로 값과 의존이 어긋난다).
+- 바꾸기 부품(PA1f3a):
+  - ObjectSerialization `RewriteWireSoftReferences(scratch, wireType, Span<uint8>, remap, user)`: `ScanWireSoftReferences`와 같은 곳(Set 원소·Map 키 포함)의 Soft asset 16 byte를 제자리에서 바꾼다(byte 수 그대로). 컨테이너 원소 차례는 옛 값 기준으로 남는다(wire는 차례를 요구하지 않는다).
+  - 바꾸기 콜백은 모두 `(user, asset)` 차례다(ObjectSerialization `WireSoftRemap`, `EntityRemapAssets::softAsset`). Prefab 콜백 꼴도 `WireSoftRemap`을 그대로 받는다(옮기는 adapter가 없다).
+  - Prefab `RewritePrefabOverrideSoftValues`는 표 꼴과 콜백 꼴 둘이다. Soft 종류 key가 바뀌면 `keys`를 다시 정렬하고, 같은 항목 둘이 되면 InvalidArgument다(차례 비교는 모듈 안 `ComparePrefabKeyOverride` 하나).
+  - 레벨 배치 overrides는 배치 hook `apply`가 고친다: `EntityRemapPlacementHook::apply(scratch, const EntityRemapAssets*, element, fresh, table)`로 바꾸고(G9의 `assets` 인자를 PA1f3a로 당김), `EntityRemapAssets::softAsset(user, asset)`(null이면 바꾸지 않음)을 레벨 복제 hook이 채운다.
+  - prefab 복제 hook은 사본 칸에 자기 `overrides`를 더한다(`PrefabCopyFields`). variant·빈 prefab도 payload를 바꿨으면 본문 없는 길(칸·revision만)로 쓴다. payload를 바꾼 variant에 본문이 있으면(설계상 없다) Error 로그와 Unsupported다.
+
+**G6 — prefab 기록(PrefabEditor).** `PrefabDuplicateRecordKind`, 형식 `PrefabDuplicateRecord`(PrefabEditor 공개)다. 기록 hook이 원본 prefab에서 센다. 복제 hook(16.34.2절 D8)과 같은 계산 부품을 쓴다.
+- `nodes`: 원형 NodeGuid 대응(옛 → 새, 선언 subobject 포함 — D5의 노드 대응). variant는 비었다(variant 주 층은 다시 매기지 않는다 — D2).
+- `entities`: 원형 지역 Entity 대응(옛 → 새, `from` 정렬)이다. 본문 Actor(D1)와 중첩 펼친 값(D2·D3)이다(D3의 `issued` — 더한 Component 노드는 Entity가 없어 들지 않는다). 본문 없는(중첩만) prefab은 틀 대응에서 센 중첩 펼친 값이다. variant는 비었다.
+- `resolvedRevision`: 사본의 Editor 구성 해석 키(`ComputePrefabResolvedRevision`)다.
+  - 입력은 사본 `contentRevision`(G8), 표(원본과 같다 — D5), 기준 키·참조 키다. 참조 키 차례는 구성 구조 차례(nested 차례 → overrides.added 차례 → nested[i].overrides.added 차례 — PrefabRevision.h)라 사본 id로 바뀌지 않는다.
+  - 기준·참조 prefab이 묶음에 있으면 그 기록의 키, 없으면 지금 원형 키다(PrefabResolve의 키 걷기를 그대로 쓴다 — 새로 짜지 않는다).
+
+**G7 — 층별 바꾸기 규칙(PrefabEditor·Prefab 배치 hook).** 묶음 prefab을 쓰는 곳은 셋이다: prefab의 중첩 배치(`nested[i]`), variant 자기 집합, 레벨 배치. 원형 구성 걷기(`AddPrefabPlacementEntities` — 14.9절·15.27절)는 층마다 그 층 prefab X를 안다(원형 층, 기준 사슬, 집합이 더한 중첩 인스턴스 층 — 머리는 추가 노드 Guid). 걷기의 층마다 X가 묶음에 있으면 기록 X로 다음을 바꾼다.
+- Entity: 층 접두 F의 값 `Derive(F, e)` → `Derive(F', MapX(e))`다(F'는 바뀐 배치의 새 틀 — 레벨 배치는 새 instanceGuid, prefab 중첩은 D2 새 틀, 추가 중첩 층은 바깥 새 틀 ++ 추가 노드 Guid). MapX에 없는 e는 그대로다.
+- override 집합 값(SoftEntityId): 층 지역 값을 MapX로 바꾼다. 바깥 값 대응(D4·레벨 `issued`)과 층 대응을 from이 겹치지 않는지 본 합친 표로 한 번에 고친다(겹치면 InvalidArgument — 원본에 이미 frame 겹침이 있다).
+- override 주소 `(path, node)`와 `crossReferences[].target.node`: 그 주소의 층 prefab X가 묶음에 있으면 `node` → NodesX(node)다. path(instanceGuid)는 그대로다. 노드 별칭의 `from`은 이미 풀린 층이라 그대로다.
+- 배치 `baseRevision`: 원본 배치의 `baseRevision`이 원본 원형의 지금 키와 같으면 기록 X의 `resolvedRevision`으로 쓴다. 이미 낡았으면(다르면) 옛 값 그대로 둔다(원형 바뀜 Warning을 지킨다).
+- 배치 `prefab`·`added[k].prefab`·`base` Soft 칸은 writer가 묶음 표로 쓴다(리플렉션 Soft 칸).
+- 기록을 만들 수 없으면(순환·조회 실패) 복제가 그 오류로 실패한다(조용히 옛 값을 두지 않는다).
+
+**G8 — 사본 revision(PrefabEditor).** 사본 `contentRevision`(D6)은 쓰일 값으로 센다.
+- 대표 칸은 원본 id로 둔다(writer가 바꾼다 — 칸에 사본 id를 미리 쓰면 writer가 "to가 바꾸지 않은 import id"로 거부한다, A2k 1). 셀 때만 묶음 표·기록을 적용한 임시 구성(기준 id, nested `prefab`·`baseRevision`·틀·집합, `overrides.added` prefab, payload)을 쓴다.
+- 정규화(`ComputePrefabNormalizedRevision`)는 self 대신 표를 받는다: 원본 → `PrefabSelfReference`, 다른 묶음 원본 → 그 사본 id다(G3와 같은 표 꼴).
+  - 꼴(PA1f3a로 당김): 끝 인자 `Span<const PackageAssetRemap> group = {}`다. 비었으면 지금처럼 `{self → PrefabSelfReference}`다. 있으면 묶음 표를 복사해 `from == self` 행의 `to`를 `PrefabSelfReference`로 바꾼다(self가 표에 없으면 `from` 정렬 자리에 넣는다).
+  - 복제 hook은 사본 revision을 셀 때 본문 인코딩과 같은 표(`softTable`)를 넘긴다. 그래서 본문 Soft 값이 묶음의 다른 사본을 가리켜도 사본 revision이 사본을 열어 다시 센 값과 같다(다시 복제할 때 DuplicateStale이 아니다).
+- 그래서 사본을 열어 다시 저장해도 revision이 그대로이고, 사본을 다시 복제할 수 있다. 이 계산은 기준·중첩이 묶음에 없어도 본문 Soft 값·추가 중첩·payload가 묶음을 가리키면 필요하다(variant 조기 반환도 그때는 건너뛰지 않는다).
+
+**G9 — 레벨 사본(LevelAssetsEditor).** 레벨 기록 `LevelDuplicateRecordKind`(`LevelDuplicateRecord` — LevelAssetsEditor 공개)는 `entities`(그 레벨 복제의 Entity 대응 `issued` — Actor D4.2·배치 펼친 값)다. 기록 hook이 원본 레벨에서 센다(prefab 기록만 읽는다).
+- 배치 다시 매기기(G7)는 배치 hook API로 한다. `EntityRemapPlacementHook::apply`가 `const EntityRemapAssets*`를 받고, `EntityRemapAssets`에 묶음 조회 콜백(`record(user, AssetId prototype)` — 불투명 user, World는 AssetRuntime을 모른다)을 더한다.
+- 다른 레벨 Entity 값(같은 레벨 값이 아닌 SoftEntityId): 대상은 `entityLevels` 행의 `level`이 정한다. 행의 레벨이 묶음에 있으면 값 E를 그 레벨 기록의 대응으로 바꾸고(MapL(E) — 없으면 그대로), `entityLevels`를 바꾼 값으로 다시 만들어 정렬해 `ReplaceFields`로 쓴다(행 `level`은 writer가 쓴다). UE는 경로를 고치고 Actor 이름을 지키므로 참조가 사본 Actor로 이어진다 — 같은 결과다. 행이 묶음 밖이면 지금처럼 그대로다.
+- 본문 Soft 값은 G3 묶음 표다.
+
+**G10 — 바뀌지 않는 것.**
+- 주소 경로(instanceGuid 사슬)·별칭 `from`·`pathAliases`는 그대로다(사본 원형도 주소 경로가 같다 — D2).
+- `layerRevisions`(편집기 저장은 빈 값 — 레벨 쿠커만 채운다)와 cooked 칸(편집 패키지는 빈 값, writer가 쿠킹 패키지 복제를 거부)은 바꿀 것이 없다.
+- 묶음 밖 대상(레벨 행·원형)은 지금 동작이다. ID 수정(`FixDuplicateId`)은 지금처럼 hook을 부르지 않는다.
+
+#### 16.39.3 단계
+
+- **PA1f3a**: G1(묶음 문맥·필요할 때 기록·기록 hook 칸), G2(원본 열어 두기), G3(Soft 표), G4(집합·서비스 문맥), G5(payload Soft — 평범한 복제의 빈틈 고침 포함, 배치 hook `apply`의 `assets` 인자). 레벨·prefab 본문의 Soft 값이 묶음을 따른다. 아직 다음을 `Unsupported`로 거부한다: 값 그래프 사본이 묶음 prefab·레벨을 Hard 의존으로 가리킴(집합 — PA1f3b·c 전), 레벨 사본의 `entityLevels` 행이 묶음 레벨을 가리킴(레벨 복제 hook과 Error 로그 — 행 대상은 Soft 의존이라 집합이 다른 Soft 값과 가를 수 없다, PA1f3c 전). G8 중 정규화가 표를 받는 부분은 PA1f3a다(리뷰 반영 — 본문 Soft 값이 묶음 사본을 가리키면 사본 revision이 어긋났다). 임시 구성(중첩·기준·추가 중첩·payload를 묶음 기록으로 바꾼 구성)으로 세는 나머지는 PA1f3b다.
+- **PA1f3b**: G6·G7(prefab 쪽 — 중첩·variant·추가 중첩 층), G8 나머지. prefab → 묶음 prefab을 받는다.
+- **PA1f3c**: G9(레벨 기록·배치·다른 레벨 값). 남은 거부를 없앤다.
+
+#### 16.39.4 시험
+
+- AssetRuntime `AssetDuplicateGroup_*`: `CopyOf`, 필요할 때 기록(한 번만 hook), 순환 `Unsupported`, 표 밖 원본 `InvalidArgument`, hook 없음 `NotFound`.
+- WorldBody `WorldBody_SoftRewriteTable`: Soft 다시 쓰기 표(여러 항목, 표 밖 값 그대로, 객체 경로 그대로, 결정성).
+- Prefab `PrefabOverride_RewriteSoftValues`: 값·key·추가 record payload 안 Soft 값, 표 밖 값 그대로, 손상 payload CorruptData, Soft key 다시 정렬.
+- ObjectSerialization `ObjectRecord_RewriteWireSoft*`: Record 안·Set 원소·Map 키 Soft 값을 바꾸고 경로·byte 수는 그대로, remap null InvalidArgument.
+- AssetDatabase `AssetDuplicate_Group*`: 묶음 문맥이 hook에 닿는다. `remap`과 묶음 표가 다르면 InvalidArgument. 레벨 사본이 묶음의 다른 레벨·일반 에셋을 Soft로 가리키면 사본 본문이 사본 id다. 평범한 prefab 복제의 payload 자기 참조가 사본 id다(G5). 단계별 거부(PA1f3a의 레벨 → 묶음 prefab·묶음 레벨 행은 `Unsupported`, 뒤 단계에서 받음으로 바뀜).
+- EditorBackend `EditorAssetSession_AdvancedCopyOpensSources`: 닫힌 원본 여럿이 쓰기 동안 열리고 끝에서 닫힌다(성공, 연 뒤 복제 실패, 여는 중 실패 — report.path는 그 원본). 열려 있던 것은 그대로다.
+- PrefabEditor `PrefabAsset_GroupDuplicateBodySoft`(PA1f3a): 본문 Actor의 Soft 칸이 B를 가리키는 P와 B를 함께 복사한다. P' 본문은 B'를 가리키고, P' revision이 P' 본문을 다시 정규화해 센 값과 같고, P'를 다시 복제할 수 있다. 평범한 복제 payload 자기 참조(G5)는 `PrefabSoftValues_DuplicateRewritesSelfPayload`다. 사본 revision은 `PrefabSoftValues_*` 시험에서 구성으로 다시 센 값과 맞춘다.
+- PrefabEditor `PrefabAsset_GroupDuplicate*`(PA1f3b):
+  - 바깥 O가 안쪽 I를 중첩하고 둘을 함께 복사한다. O' 중첩의 `prefab`은 I', `baseRevision`은 I' 원형의 키(열어 센 값과 같다). O' 본문에서 중첩 안을 가리키는 SoftEntityId와 집합 frame 값이 O'를 놓은 인스턴스의 I' 층 객체를 가리킨다. I' 노드를 주소로 둔 override(값·삭제·추가 parent)가 고아 없이 적용된다. `crossReferences` 대상 node도 I' 노드다.
+  - variant V와 기준 B를 함께 복사한다. V' 기준은 B', B 노드 주소·값 override가 B' 노드에 적용된다.
+  - 집합이 더한 중첩 X를 함께 복사한다. 그 층 값·주소가 X' 기준이다.
+  - 셋 사슬(O → I → J)과 I만 빠진 묶음(O·J — O의 중첩 I는 원본 그대로, I 안의 J도 원본 그대로).
+  - O'·V'를 열어 다시 저장해도 revision이 그대로이고, 다시 복제할 수 있다. 원본 배치 `baseRevision`이 이미 낡았으면 사본도 옛 값이다.
+- LevelAssetsEditor·PrefabEditor `LevelDuplicate_Group*`(PA1f3c):
+  - 레벨 L이 P를 놓고 본문 값이 P 인스턴스 안을 가리킨다. L·P를 함께 복사하면 L'를 열었을 때 배치가 P'를 펼치고(원형 바뀜 Warning 없음), 값·주소 override가 P' 인스턴스 객체에 적용된다. P만 빠지면 지금 동작이다.
+  - L1이 L2의 Actor와 펼친 노드를 가리키고 둘을 함께 복사한다(서로 가리키는 순환 포함). L1' 값이 L2' 사본 Actor·펼친 노드를 가리키고 `entityLevels` 행이 L2'다. L2만 빠지면 지금 동작이다.
+- `EditorAssetSession_AdvancedCopy*`에 레벨·prefab 묶음 하나를 더한다(undo·redo).

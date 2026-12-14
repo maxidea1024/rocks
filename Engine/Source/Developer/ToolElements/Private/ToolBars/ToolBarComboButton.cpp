@@ -15,6 +15,7 @@ namespace rocks::ui {
 
 ToolBarComboButton::ToolBarComboButton(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
     : MenuAnchor(allocator), allocator_(allocator), shaper_(Move(shaper)) {
+    OpenOnMousePress();
 }
 
 Result<void> ToolBarComboButton::Initialize(InitArgs&& args) noexcept {

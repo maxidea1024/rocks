@@ -12,6 +12,11 @@ constexpr char32_t LiteralFormatGap = U' ';
 constexpr char32_t LiteralApostrophe = U'\'';
 constexpr char32_t LiteralRightQuote = U'’';
 
+// 공백 글자 가운데 ASCII 밖의 것이다.
+constexpr char32_t LiteralNoBreakSpace = 0x00A0;
+constexpr char32_t LiteralNarrowNoBreakSpace = 0x202F;
+constexpr char32_t LiteralIdeographicSpace = 0x3000;
+
 // 서식 파서 검사 모드의 처리기다: 인자 모음(파서가 요구한다)에 글자 구간 hook을 더한다.
 struct LiteralPieceCollector : detail::TextPatternArgumentSet {
     struct Piece {
@@ -151,6 +156,12 @@ usize CountSourceWords(Span<const char32_t> literals) noexcept {
     }
 
     return words;
+}
+
+bool IsSourceSpace(char32_t point) noexcept {
+    return point == U' ' || point == U'\t' || point == U'\r' || point == U'\n' ||
+           point == LiteralNoBreakSpace || point == LiteralNarrowNoBreakSpace ||
+           point == LiteralIdeographicSpace;
 }
 
 } // namespace rocks

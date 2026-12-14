@@ -54,6 +54,7 @@ public:
     void OnFocusLost(uint32 user) noexcept override;
     bool OnPreviewKeyDown(uint32 user, const input::InputEvent& event) noexcept override;
     KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
+    NavigationBoundary OnNavigation(uint32 user, FocusDirection direction) noexcept override;
 
 private:
     PointerReply Respond(ParityEvent event, uint32 handled, ParityPhase phase) noexcept;

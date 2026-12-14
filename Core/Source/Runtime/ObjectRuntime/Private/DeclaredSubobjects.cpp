@@ -604,4 +604,36 @@ Result<bool> ObjectRegistry::ClearSubobjectField(const ObjectAccessContext& acce
     return Result<bool>::Success(cleared);
 }
 
+Result<usize> ObjectRegistry::ReadDeclaredSubobjects(const ObjectAccessContext& access,
+                                                     ObjectHandle owner,
+                                                     Span<DeclaredSubobjectValue> out) noexcept {
+    auto borrow = Resolve<Object>(access, owner);
+    if (!borrow) {
+        return Result<usize>::Failure(borrow.Error());
+    }
+
+    auto object = borrow.Value().Get();
+    if (!object) {
+        return Result<usize>::Failure(object.Error());
+    }
+
+    auto type = object.Value()->TryGetType();
+    if (!type) {
+        return Result<usize>::Failure(type.Error());
+    }
+
+    const Span<const SubobjectSchema> schema = type.Value().Schema().subobjects;
+    const Span<const RuntimeSubobjectOps> ops = type.Value().Ops().subobjects;
+    if (out.Size() < ops.Size() || schema.Size() != ops.Size()) {
+        return Result<usize>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize index = 0; index < ops.Size(); ++index) {
+        out[index].id = schema[index].id;
+        out[index].object = *SubobjectFieldAddress(type.Value(), ops[index], *object.Value());
+    }
+
+    return Result<usize>::Success(ops.Size());
+}
+
 } // namespace rocks

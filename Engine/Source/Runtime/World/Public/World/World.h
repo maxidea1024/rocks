@@ -748,9 +748,12 @@ public:
 
     // actor의 재생성 기록을 record에 채운다(읽기 — 아무것도 바꾸지 않는다). 기록은 타입·level·
     // Entity Guid·owner·instigator·켜짐, root의 상대 transform과 부모(다른 Actor의 component)·
-    // socket·자리, 그리고 이 Actor의 component에 붙은 다른 Actor의 component다. 오류: 이 World의
-    // Actor가 아니면 StaleHandle, 파괴 대기면 Destroyed, FinishSpawning 전이면 InvalidArgument,
-    // 할당 실패 OutOfMemory(record는 비워진다).
+    // socket·자리, 이 Actor의 component에 붙은 다른 Actor의 component, 그리고 에디터 데이터
+    // 빌드에서 Actor와 그 선언 subobject의 옮길 엔진 필드다(ScriptRuntime 28장 32.52절 — 기준과
+    // 다른 최상위 필드, 스크립트·Transient·이벤트·소유 구조·엔진이 유지하는 상태 필드 제외). 분리할
+    // 수 없는 모양의 필드는 Warning 뒤 record.unrecordedFields로 센다. 오류: 이 World의 Actor가
+    // 아니면 StaleHandle, 파괴 대기면 Destroyed, FinishSpawning 전이면 InvalidArgument, 할당 실패
+    // OutOfMemory, 기준·필드 분리의 오류(record는 비워진다).
     Result<void> CaptureActorRegeneration(ObjectHandle actor,
                                           ActorRegenerationRecord& record) noexcept;
 
@@ -772,14 +775,19 @@ public:
                                                    const ActorRegenerationRecord& record) noexcept;
 
     // Constructed인 새 Actor actor에 record를 되쓴다. remap(user, old)은 같은 재생성 묶음의 옛 →
-    // 새 객체(Actor·component)를 돌려준다(묶음 밖이면 old 그대로). owner·instigator를 옮겨 쓰고,
-    // 꺼져 있었으면 끄고, 새 root를 옮긴 부모(없으면 뗀 채)에 기록한 socket·상대 transform·자리로
-    // 붙인다. 자식 항목은 자식이 묶음 안이면 건너뛰고(그 Actor의 기록이 맡는다), 아니면 옮긴 옛
-    // 부모 component(묶음에 없으면 새 root, 새 root도 없으면 Warning 뒤 뗀 채)에 다시 붙인다. 오류:
-    // Constructed가 아니면 InvalidArgument, 그 밖에는 각 연산의 오류다(그때까지 쓴 것은 남는다 —
-    // 호출자가 새 Actor를 끝내 되돌린다).
-    Result<void> RestoreActorRegeneration(ObjectHandle actor, const ActorRegenerationRecord& record,
-                                          ActorRegenerationRemap remap, void* user) noexcept;
+    // 새 객체(Actor·component)를 돌려준다(묶음 밖이면 old 그대로). 먼저 기록한 엔진 필드를 remap한
+    // 새 객체마다 쓴다(에디터 데이터 빌드 — 32.52절 c5b-D3: 참조 기록의 묶음 객체는 새 객체로
+    // 바꾸고, 새 객체가 없거나 새 타입에 같은 모양 필드가 없으면 버리고, 쓰기 실패는 Error 로그로
+    // 그 객체의 필드만 잃는다 — fields가 있으면 결과를 더한다, record의 상자는 쓰고 나면 쓰기 전
+    // 값을 담는다). 이어 owner·instigator를 옮겨 쓰고, 꺼져 있었으면 끄고, 새 root를 옮긴
+    // 부모(없으면 뗀 채)에 기록한 socket·상대 transform·자리로 붙인다. 자식 항목은 자식이 묶음
+    // 안이면 건너뛰고(그 Actor의 기록이 맡는다), 아니면 옮긴 옛 부모 component(묶음에 없으면 새
+    // root, 새 root도 없으면 Warning 뒤 뗀 채)에 다시 붙인다. 오류: Constructed가 아니면
+    // InvalidArgument, 그 밖에는 각 연산의 오류다(그때까지 쓴 것은 남는다 — 호출자가 새 Actor를
+    // 끝내 되돌린다).
+    Result<void> RestoreActorRegeneration(ObjectHandle actor, ActorRegenerationRecord& record,
+                                          ActorRegenerationRemap remap, void* user,
+                                          ActorRegenerationFieldOutcome* fields = nullptr) noexcept;
 
     // 되살릴 수 있게 파괴를 요청한다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.7절 —
     // 에디터 삭제의 undo). 요청 때 CollectSubtree(actor) 목록을 빈 hold에 등록하고, 정리 단계의

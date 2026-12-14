@@ -109,6 +109,10 @@ TEST(CatalogInspection_EntryStatuses) {
         CHECK(moved.sources[index].key == sourceKeys[index]);
     }
 
+    // 거부한 원문 항목의 키는 따로 있다(옮긴 결과의 storage를 가리킨다).
+    REQUIRE(moved.rejectedSources.Size() == 1);
+    CHECK(moved.rejectedSources[0] == "Edit.Bad");
+
     CHECK(moved.sources[1].source == "Cut {Name}");
     CHECK(moved.files[moved.sources[0].file].View().EndsWith("Engine/en/Edit.json5",
                                                              StringComparison::CaseSensitive));

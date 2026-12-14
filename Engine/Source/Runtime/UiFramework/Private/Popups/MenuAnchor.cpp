@@ -9,14 +9,14 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogMenuAnchor{"UiFramework.MenuAnchor"};
-// 하위 메뉴를 따라 올라가는 상한이다(메뉴 안 anchor가 연 메뉴 — 실제 깊이는 몇 단계다).
-constexpr usize MaxMenuChainDepth = 64;
 
 } // namespace
 
 MenuAnchor::MenuAnchor(Allocator& allocator) noexcept : Button(allocator), allocator_(allocator) {
-    // 마우스는 누를 때 열고 닫는다(UE SComboButton ClickMethod MouseDown — 20.15절). 터치는 끌어
-    // 스크롤과 겹치지 않게 뗄 때다.
+}
+
+void MenuAnchor::OpenOnMousePress() noexcept {
+    // 세 값 모두 유효한 조합이라 실패하지 않는다.
     (void)SetInputMethods(ButtonClickMethod::Down, ButtonClickMethod::DownAndUp,
                           ButtonPressMethod::DownAndUp);
 }
@@ -225,13 +225,15 @@ void MenuAnchor::WatchOutsidePresses() noexcept {
     Application* app = Application::Find(*this);
     if (app == nullptr) {
         // Application 밖 트리(시험) — 바깥 누름 닫기만 빠진다(Esc·Close로는 닫힌다).
+        Log::Info(LogMenuAnchor,
+                  "The menu is not under an application; clicking elsewhere does not close it");
         return;
     }
 
     auto weak = app->WeakContext();
     auto observer = app->AddPressObserver(Application::PressObserver::CreateLambda(
-        [this](const PointerEvent&, Element* hit) noexcept {
-            if (hit == nullptr || !IsInMenuStack(*hit)) {
+        [this](const PointerEvent&, Span<const SharedPtr<Element>> path) noexcept {
+            if (!IsInPressPath(path)) {
                 Close();
             }
         }));
@@ -264,27 +266,15 @@ void MenuAnchor::StopWatchingPresses() noexcept {
     pressApp_ = {};
 }
 
-bool MenuAnchor::IsInMenuStack(const Element& element) const noexcept {
-    const Element* at = &element;
-    for (usize depth = 0; at != nullptr && depth < MaxMenuChainDepth; ++depth) {
-        if (at->IsWithin(*this) || (layer_ && at->IsWithin(*layer_))) {
+bool MenuAnchor::IsInPressPath(Span<const SharedPtr<Element>> path) const noexcept {
+    // 경로가 팝업 층에서 연 요소로 건너가므로, 여기서 연 하위 메뉴 안 누름도 이 메뉴 층을 지난다.
+    for (const SharedPtr<Element>& element : path) {
+        if (element.Get() == this || (layer_ && element.Get() == layer_.Get())) {
             return true;
         }
-
-        at = FindMenuOwner(*at);
     }
 
     return false;
-}
-
-MenuAnchor* MenuAnchor::FindMenuOwner(const Element& element) noexcept {
-    for (const Element* at = &element; at != nullptr; at = at->Parent()) {
-        if (const auto* layer = ElementCast<MenuPopupLayer>(at)) {
-            return layer->Anchor();
-        }
-    }
-
-    return nullptr;
 }
 
 void MenuAnchor::SetKeepOpenWhileHidden(bool keep) noexcept {
