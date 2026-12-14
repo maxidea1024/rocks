@@ -219,3 +219,8 @@ MS2b는 네 묶음으로 나눈다. 묶음마다 시험을 함께 넣고, 리뷰
 | SpeedTree | `MATERIAL_NUM_TEXCOORDS`를 8로 올린다(UE `AllocateSlot(AllocatedUserVertexTexCoords, 2, 6)` — UV 2–7). 정점 단계 전용 값 SpeedTreeVertexOffset(Float3(Geometry, Wind, LOD — 연결 없으면 속성 enum 값), Float3(billboardThreshold, 이전 프레임(이전 정점 문맥 ∧ accurateWindVelocities면 1), ExtraBend 연결 여부), ExtraBend(연결 없으면 0 벡터)). UE의 skeletal mesh 사용 검사는 사용 플래그가 오는 쿠킹(MS3 — 19.10절)에서 한다 | ME:20130–20140, HT:14699–14720 |
 
 - 문맥 값 표에 더하는 값: DecalDerivativeX·Y, DynamicParameter, MainDirectionalLightIlluminance·Direction, PostProcessVolumeFlagTest, DistanceToNearestSurface·DistanceFieldGradient·DistanceFieldApproxAo(공급 기능 distancefield, 공급하지 않으면 UE 대체값 — gradient (0, 0, 0.001)·AO 1·거리 0(UE는 view의 최대 cone 거리)), Hair 값 14개(픽셀 단계, Depth만 정점도), RuntimeVirtualTextureCustomData, 물리장 값 여섯, SpeedTreeVertexOffset(정점 단계). 기존 값의 인자 수를 위 표에 맞춘다(DepthOfFieldFunction 2 등).
+
+**Plume 입자 공급 확인(개정 127 — Plume PUR2).** Plume 10.8절이 정점 입력 타입으로 채우는 입자 값은 모두 문맥 값 표에 있다. 더할 값은 없다. 값 이름은 다음과 같다.
+- ParticleColor·ParticlePositionAbsolute·ParticlePositionTranslated·ParticleRadius·ParticleSize·ParticleSpriteRotation·ParticleSubUvCoords0·1·ParticleSubUvLerp·ParticleRelativeTime·ParticleRandom·ParticleDirection·ParticleSpeed·ParticleMotionBlurFade·ParticleMacroUv·SphericalParticleOpacity·DynamicParameter(번호 0–3)·ParticleToWorld·WorldToParticle이다.
+- 모두 공급 기능 `Particle` 하나에 묶인다. Plume 정점 입력 타입은 이 기능을 선언하고 `MATERIAL_SUPPLY_PARTICLE` 칸을 채운다(이 절 "공급 표지"). 공급하지 않는 칸은 UE 기본값이다(예: ParticleMotionBlurFade 1).
+- 값과 입자 속성의 대응은 Plume이 UE Niagara 정점 팩터리를 따라 정한다(Plume 10.8절). 머티리얼 쪽 원문은 바뀌지 않는다.
