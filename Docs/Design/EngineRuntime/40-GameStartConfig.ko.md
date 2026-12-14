@@ -192,7 +192,7 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
   - `StringView engineDirectory`·`projectDirectory`
   - `Span<const StringView> pluginDirectories`
 - `class GameStartConfig`:
-  - `explicit GameStartConfig(Allocator&)`. 복사·이동 금지다.
+  - `GameStartConfig()`는 Gameplay 모듈의 기본 할당자를 쓴다(쓰는 쪽이 할당자를 넘기지 않는다). `explicit GameStartConfig(Allocator&)`는 할당 실패 주입 시험·전용 할당자 호스트용이다. 복사·이동 금지다.
   - `GameInstanceConfig& Game()`·`const GameInstanceConfig& Game() const`.
   - 맵 이름·클래스 이름·액션 폴더 문자열을 소유한다.
   - `Game()`을 받은 client(`GameInstanceClient`의 설정 사본)가 살아 있는 동안 같은 `GameStartConfig`로 `BuildGameStartConfig`를 다시 부르면 안 된다. out을 비우는 순간 client가 쥔 StringView·Span이 매달린다. 다시 만들려면 새 `GameStartConfig`를 쓴다.
@@ -206,12 +206,13 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
   3. **액션 이름 폴더.** 비어 있지 않은 폴더마다 `<폴더>/Config/InputActions`를 엔진 → 프로젝트 → 플러그인(넘긴 순서) 순으로 넣는다. InputActions 8.3절대로 모두 합치고 이름·id 충돌은 오류다(나중 폴더가 덮지 않는다).
 - 오류:
   - 설정 문맥이 있는데 `MapsSettings` 또는 `GameplayClassesSettings`가 등록되지 않음: `NotFound`와 Error 로그(빠진 struct 이름). LevelAssets·Gameplay 모듈이 HostSettings에 없는 호스트다. 설정 문맥을 넘기지 않으면 된다.
-  - 할당 실패.
+  - 할당 실패: 그 오류(`OutOfMemory` 등).
+  - 실패하면 out은 빈 상태다(반쯤 채운 칸을 남기지 않는다 — `moduleSubsystems`도 거짓).
 - 맵이 비어도 실패하지 않는다. Tryout은 맵 이름을 덮는다. 게임은 `StartGameInstance`가 지금처럼 `InvalidArgument`다.
 - 사용 예(Tryout):
 
   ```cpp
-  GameStartConfig start(allocator);
+  GameStartConfig start;
   BuildGameStartConfig({&tryoutSettings, NetMode::Standalone, engineDir, projectDir}, start);
   args.game = start.Game();  // start는 세션보다 오래 산다
   ```
@@ -239,7 +240,7 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
 |---|---|---|
 | GM1a | `ParseClassReferenceText`(ObjectRuntime)와 ReflectionText `ParseClass` 이전, `MapsSettings` 칸, `GameplayClassesSettings`·Gameplay 모듈 `RegisterSettings`, `GameInstanceConfig` 이름 칸·`OnEngineStart` 해석(ERD131–ERD134) | `ClassRef_ParseText`, ReflectionText ClassRef 시험 회귀, `GameStart_ResolvesClassNames`, `GameStart_UnresolvedClassFailsStart`, `GameStart_HostSettingsReadsGameSections` |
 | GM1b | `SubsystemCatalog`·World·Gameplay catalog 서비스, 엔진 모듈 World Subsystem 올리기, `moduleSubsystems`와 `OnEngineStart` 수집(ERD135) | `SubsystemCatalog_AddRemoveCollect`, `SubsystemCatalog_DuplicateKeyRejected`, `GameStart_EngineModulesOfferWorldSubsystems`, `GameStart_ModuleSubsystemsCollected`, `GameStart_ModuleSubsystemsRejected`, `GameStart_ModuleSubsystemsAfterRestart` |
-| GM1c | `GameStartConfig`·`BuildGameStartConfig`(ERD136), Strata에 알림(Tryout 연결은 Strata 몫) | `GameStart_BuildFromSettings`, `GameStart_ServerUsesServerFields`, `GameStart_BuildWithoutSources`, `GameStart_BuiltConfigStartsEngine` |
+| GM1c | `GameStartConfig`·`BuildGameStartConfig`(ERD136), Strata에 알림(Tryout 연결은 Strata 몫) | `GameStart_BuildFromSettings`, `GameStart_ServerUsesServerFields`, `GameStart_BuildWithoutSources`, `GameStart_BuildAllocationFailure`, `GameStart_BuiltConfigStartsEngine` |
 
 ### 40.6 시험
 
@@ -288,7 +289,7 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
 
 - `GameStart_BuildFromSettings`:
   - 설정으로 만든 설명의 맵·Director·클래스 이름·`moduleSubsystems`·액션 폴더(엔진 → 프로젝트 → 플러그인 순)가 기대와 같다.
-  - 두 번 부르면 앞 결과를 비우고 같은 값이다.
+  - 두 번 부르면 앞 결과를 비우고 같은 값이다. 같은 객체로 설정 없이 다시 부르면 앞 칸이 남지 않는다.
 - `GameStart_ServerUsesServerFields`:
   - `DedicatedServer`면 서버 맵·서버 Director다.
   - 서버 Director가 비면 기본 Director다.
@@ -296,4 +297,5 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
 - `GameStart_BuildWithoutSources`:
   - 설정 없이 부르면 칸이 빈다.
   - 설정 문맥에 `MapsSettings` 또는 `GameplayClassesSettings`가 없으면 `NotFound`와 Error 로그다.
-- `GameStart_BuiltConfigStartsEngine`: 만든 설명(populate는 시험이 줌)으로 `GameInstanceClient`를 돌리면 GameInstance가 설정의 클래스이고, 게임 World에 catalog의 World Subsystem이 있다.
+- `GameStart_BuildAllocationFailure`: n번째 할당을 실패시키면(실패가 없을 때까지 n을 늘린다) `OutOfMemory`이고 out이 빈다.
+- `GameStart_BuiltConfigStartsEngine`: 만든 설명(populate는 시험이 줌)으로 `GameInstanceClient`를 돌리면 GameInstance·첫 LocalPlayer·맵 Director가 설정의 클래스이고, 게임 World에 catalog의 World Subsystem이 있다. 엔진 폴더 `Config/InputActions`의 원천이 액션 이름 사전에 들어간다.

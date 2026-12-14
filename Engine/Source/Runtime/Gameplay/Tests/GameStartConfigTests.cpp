@@ -1,3 +1,5 @@
+#include <Config/ConfigContext.h>
+#include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Guid.h>
@@ -11,6 +13,7 @@
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstanceClient.h>
 #include <Gameplay/GameInstanceSubsystemCatalog.h>
+#include <Gameplay/GameStartConfig.h>
 #include <Gameplay/GameState.generated.h>
 #include <Gameplay/GameState.h>
 #include <Gameplay/GameplayClassesSettings.generated.h>
@@ -19,6 +22,7 @@
 #include <Gameplay/LocalPlayer.generated.h>
 #include <Gameplay/LocalPlayerSubsystemCatalog.h>
 #include <HostConfig/HostSettings.h>
+#include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssets/MapsSettings.generated.h>
 #include <LevelAssets/MapsSettings.h>
 #include <ModuleLoader/HostServices.h>
@@ -318,6 +322,28 @@ struct StartEngineTree {
                file.WriteAll(text.Data(), text.ByteCount()).status && file.Close();
     }
 
+    // <root>/Engine/Config/InputActions/Start.json5에 text를 쓴다(폴더를 만든다).
+    bool WriteActionNames(StringView text) const noexcept {
+        char folder[PathBytes];
+        FixedStringBuilder folderText{Span<char>(folder)};
+        if (!folderText.TryAppendFormat("{}/Config/InputActions", EngineDir()) ||
+            !platform::MakeDirectoryTree(platform::PhysicalFileSystem(), folder,
+                                         folderText.ByteCount())) {
+            return false;
+        }
+
+        char path[PathBytes];
+        FixedStringBuilder pathText{Span<char>(path)};
+        if (!pathText.TryAppendFormat("{}/Start.json5",
+                                      StringView(folder, folderText.ByteCount()))) {
+            return false;
+        }
+
+        platform::File file;
+        return file.Open(path, platform::FileOpenMode::CreateAlways) &&
+               file.WriteAll(text.Data(), text.ByteCount()).status && file.Close();
+    }
+
     StringView EngineDir() const noexcept {
         return StringView(engineDir, engineBytes);
     }
@@ -424,6 +450,80 @@ struct TestOffers {
     SubsystemCatalogOffer<WorldSubsystemCatalog> worlds;
     bool ready = false;
 };
+
+// 엔진 층 Engine.json5에 text를 쓰고 시험 모듈 로더 전체로 HostSettings를
+// 부팅한다(BuildGameStartConfig 입력 — 설정 문맥은 Context()).
+struct StartSettingsHost {
+    explicit StartSettingsHost(StringView text) noexcept : settings(allocator) {
+        HostSettingsOptions options;
+        options.modules = &test::ProcessModules();
+        options.engineDir = tree.EngineDir();
+        ready = tree.ready && tree.WriteEngineFile(text) && settings.Initialize(options) &&
+                settings.LoadFiles() && settings.CompleteStartup();
+    }
+
+    const config::ConfigContext& Context() noexcept {
+        return settings.Context();
+    }
+
+    StartEngineTree tree;
+    SystemAllocator allocator;
+    HostSettings settings;
+    bool ready = false;
+};
+
+// 게임 시작 칸 다섯·localPlayerClass를 모두 채운 설정이다.
+constexpr StringView FullStartSettings = R"({
+    "Maps": {
+        "gameDefaultMap": "/Game/Maps/Arena",
+        "serverDefaultMap": "/Game/Maps/ServerArena",
+        "globalDefaultDirector": "ArenaDirector",
+        "globalDefaultServerDirector": "ServerDirector",
+        "gameInstanceClass": "ArenaGame"
+    },
+    "DefaultClasses": { "localPlayerClass": "ArenaPlayer" }
+})";
+
+bool SameViews(Span<const StringView> actual, Span<const StringView> expected) noexcept {
+    if (actual.Size() != expected.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < actual.Size(); ++index) {
+        if (actual[index] != expected[index]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// failAt번째 할당을 실패시키는 할당자다(BuildGameStartConfig 할당 실패 경로).
+class FailingStartAllocator final : public Allocator {
+public:
+    Result<void*> Allocate(usize bytes, usize alignment, uint32 tag = 0) noexcept override {
+        ++allocations;
+        if (allocations == failAt) {
+            return Result<void*>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return inner.Allocate(bytes, alignment, tag);
+    }
+
+    Result<void> Deallocate(void* address) noexcept override {
+        return inner.Deallocate(address);
+    }
+
+    SystemAllocator inner;
+    uint64 allocations = 0;
+    uint64 failAt = 0;
+};
+
+// 시험이 주는 populate다(호출 수를 센다 — populate는 BuildGameStartConfig가 아니라 호출자 몫).
+Result<void> CountingPopulate(World&, void* context) noexcept {
+    ++*static_cast<uint32*>(context);
+    return Result<void>::Success();
+}
 
 } // namespace
 
@@ -546,29 +646,9 @@ TEST(GameStart_UnresolvedClassFailsStart) {
 // "Maps"·"DefaultClasses" 섹션을 안다(UnknownSection 없음 — Gameplay RegisterSettings의 타입
 // closure 등록 경로, 40장 GM1a). 값이 그대로 읽힌다.
 TEST(GameStart_HostSettingsReadsGameSections) {
-    StartEngineTree tree;
-    REQUIRE(tree.ready);
-    REQUIRE(tree.WriteEngineFile(R"({
-        "Maps": {
-            "gameDefaultMap": "/Game/Maps/Arena",
-            "serverDefaultMap": "/Game/Maps/ServerArena",
-            "globalDefaultDirector": "ArenaDirector",
-            "globalDefaultServerDirector": "ServerDirector",
-            "gameInstanceClass": "ArenaGame"
-        },
-        "DefaultClasses": { "localPlayerClass": "ArenaPlayer" }
-    })"));
-
-    SystemAllocator allocator;
-    HostSettings settings(allocator);
-    HostSettingsOptions options;
-    options.modules = &test::ProcessModules();
-    options.engineDir = tree.EngineDir();
-    REQUIRE(settings.Initialize(options));
-    REQUIRE(settings.LoadFiles());
-    REQUIRE(settings.CompleteStartup());
-
-    config::ConfigContext& context = settings.Context();
+    StartSettingsHost host(FullStartSettings);
+    REQUIRE(host.ready);
+    const config::ConfigContext& context = host.Context();
     const auto& maps = context.Get<MapsSettings>();
     CHECK(maps.gameDefaultMap.View() == StringView("/Game/Maps/Arena"));
     CHECK(maps.serverDefaultMap.View() == StringView("/Game/Maps/ServerArena"));
@@ -770,6 +850,225 @@ TEST(GameStart_ModuleSubsystemsAfterRestart) {
         CHECK(catalog->OwnerOf(SubsystemKeyOf<PhysicsWorldSubsystem>()) == StringView("Physics"));
         REQUIRE(fixture.engine->Shutdown());
         CHECK(fixture.Services().Find<WorldSubsystemCatalog>() == nullptr);
+    }
+}
+
+// 설정으로 만든 설명의 맵·Director·클래스 이름·moduleSubsystems·액션 폴더(엔진 → 프로젝트 →
+// 플러그인, 빈 폴더 건너뜀)가 설정과 같다. 두 번 부르면 앞 결과를 비우고 같은 값이다. 같은
+// 객체로 설정 없이 다시 부르면 앞 칸이 남지 않는다(덮어쓰기가 아니라 비우기).
+TEST(GameStart_BuildFromSettings) {
+    StartSettingsHost host(FullStartSettings);
+    REQUIRE(host.ready);
+    const StringView plugins[] = {"Plugins/Alpha", "", "Plugins/Beta"};
+    GameStartSources sources;
+    sources.settings = &host.Context();
+    sources.engineDirectory = "EngineRoot";
+    sources.projectDirectory = "ProjectRoot";
+    sources.pluginDirectories = Span<const StringView>(plugins);
+    const StringView expectedFolders[] = {
+        "EngineRoot/Config/InputActions", "ProjectRoot/Config/InputActions",
+        "Plugins/Alpha/Config/InputActions", "Plugins/Beta/Config/InputActions"};
+
+    GameStartConfig start;
+    constexpr int Calls = 2;
+    for (int call = 0; call < Calls; ++call) {
+        REQUIRE(BuildGameStartConfig(sources, start));
+        const GameInstanceConfig& game = start.Game();
+        CHECK(game.defaultMap.name == StringView("/Game/Maps/Arena"));
+        CHECK(game.defaultDirectorClass == StringView("ArenaDirector"));
+        CHECK(game.gameInstanceClass == StringView("ArenaGame"));
+        CHECK(game.localPlayerClass == StringView("ArenaPlayer"));
+        CHECK(game.netMode == NetMode::Standalone);
+        CHECK(game.moduleSubsystems);
+        CHECK(game.subsystems.IsEmpty());
+        CHECK(game.localPlayerSubsystems.IsEmpty());
+        CHECK(game.worldSubsystems.IsEmpty());
+        CHECK(game.gameInstanceType == TypeId{});
+        CHECK(game.localPlayerType == TypeId{});
+        CHECK(game.defaultDirectorType == TypeId{});
+        CHECK(game.defaultMap.populate == nullptr);
+        CHECK(game.actionNameFiles == nullptr);
+        CHECK(SameViews(game.actionNameDirectories, Span<const StringView>(expectedFolders)));
+    }
+
+    GameStartSources engineOnly;
+    engineOnly.engineDirectory = "EngineRoot";
+    REQUIRE(BuildGameStartConfig(engineOnly, start));
+    CHECK(start.Game().defaultMap.name.IsEmpty());
+    CHECK(start.Game().defaultDirectorClass.IsEmpty());
+    CHECK(start.Game().gameInstanceClass.IsEmpty());
+    CHECK(start.Game().localPlayerClass.IsEmpty());
+    const StringView engineFolder[] = {"EngineRoot/Config/InputActions"};
+    CHECK(SameViews(start.Game().actionNameDirectories, Span<const StringView>(engineFolder)));
+}
+
+// DedicatedServer면 서버 맵·서버 Director다. 서버 Director가 비면 기본 Director이고, 서버 맵이 비면
+// 맵 이름이 빈다(게임 맵으로 대신하지 않는다 — UE와 같다).
+TEST(GameStart_ServerUsesServerFields) {
+    GameStartSources sources;
+    sources.netMode = NetMode::DedicatedServer;
+    {
+        StartSettingsHost host(FullStartSettings);
+        REQUIRE(host.ready);
+        sources.settings = &host.Context();
+        GameStartConfig start;
+        REQUIRE(BuildGameStartConfig(sources, start));
+        CHECK(start.Game().defaultMap.name == StringView("/Game/Maps/ServerArena"));
+        CHECK(start.Game().defaultDirectorClass == StringView("ServerDirector"));
+        CHECK(start.Game().gameInstanceClass == StringView("ArenaGame"));
+        CHECK(start.Game().netMode == NetMode::DedicatedServer);
+    }
+
+    StartSettingsHost host(R"({
+        "Maps": { "gameDefaultMap": "/Game/Maps/Arena", "globalDefaultDirector": "ArenaDirector" }
+    })");
+    REQUIRE(host.ready);
+    sources.settings = &host.Context();
+    GameStartConfig start;
+    REQUIRE(BuildGameStartConfig(sources, start));
+    CHECK(start.Game().defaultMap.name.IsEmpty());
+    CHECK(start.Game().defaultDirectorClass == StringView("ArenaDirector"));
+    sources.netMode = NetMode::Standalone;
+    GameStartConfig client;
+    REQUIRE(BuildGameStartConfig(sources, client));
+    CHECK(client.Game().defaultMap.name == StringView("/Game/Maps/Arena"));
+}
+
+// 설정 없이 부르면 칸이 빈다(moduleSubsystems만 참). 설정 문맥에 MapsSettings 또는
+// GameplayClassesSettings가 없으면 NotFound와 Error 로그(빠진 struct 이름)이고 out은 빈다.
+TEST(GameStart_BuildWithoutSources) {
+    {
+        GameStartConfig start;
+        REQUIRE(BuildGameStartConfig(GameStartSources{}, start));
+        const GameInstanceConfig& game = start.Game();
+        CHECK(game.defaultMap.name.IsEmpty());
+        CHECK(game.defaultDirectorClass.IsEmpty());
+        CHECK(game.gameInstanceClass.IsEmpty());
+        CHECK(game.localPlayerClass.IsEmpty());
+        CHECK(game.actionNameDirectories.IsEmpty());
+        CHECK(game.moduleSubsystems);
+    }
+
+    StartLogs logs;
+    LogInstallScope installed(logs.logs);
+    StartSettingsHost host(FullStartSettings);
+    REQUIRE(host.ready);
+    GameStartSources full;
+    full.settings = &host.Context();
+    full.engineDirectory = "EngineRoot";
+    GameStartConfig start;
+    REQUIRE(BuildGameStartConfig(full, start));
+    REQUIRE(!start.Game().defaultMap.name.IsEmpty());
+
+    // 설정 struct가 하나도 없는 문맥: MapsSettings가 먼저 빠진다. 앞 결과는 비워진다.
+    rocks::test::config::ConfigFixture bare;
+    GameStartSources sources;
+    sources.settings = &bare.Context();
+    sources.engineDirectory = "EngineRoot";
+    CHECK(BuildGameStartConfig(sources, start).Error() == ErrorCode::NotFound);
+    CHECK(logs.AnyErrorHas("BuildGameStartConfig", "MapsSettings", "LevelAssets"));
+    CHECK(start.Game().defaultMap.name.IsEmpty());
+    CHECK(start.Game().actionNameDirectories.IsEmpty());
+    CHECK(!start.Game().moduleSubsystems);
+
+    // MapsSettings만 등록한 문맥: GameplayClassesSettings가 빠진다.
+    rocks::test::config::ConfigFixture mapsOnly;
+    REQUIRE(RegisterLevelAssetsTypes(mapsOnly.registration));
+    REQUIRE(mapsOnly.Context().RegisterSettings<MapsSettings>());
+    sources.settings = &mapsOnly.Context();
+    CHECK(BuildGameStartConfig(sources, start).Error() == ErrorCode::NotFound);
+    CHECK(logs.AnyErrorHas("BuildGameStartConfig", "GameplayClassesSettings", "Gameplay module"));
+    CHECK(start.Game().actionNameDirectories.IsEmpty());
+}
+
+// 할당이 실패하면 그 오류(OutOfMemory)이고 out은 빈다(반쯤 채운 칸이 남지 않는다). 몇 번째 할당이
+// 실패해도 같고, 실패가 없으면 성공한다.
+TEST(GameStart_BuildAllocationFailure) {
+    StartSettingsHost host(FullStartSettings);
+    REQUIRE(host.ready);
+    const StringView plugins[] = {"Plugins/Alpha"};
+    GameStartSources sources;
+    sources.settings = &host.Context();
+    sources.engineDirectory = "EngineRoot";
+    sources.projectDirectory = "ProjectRoot";
+    sources.pluginDirectories = Span<const StringView>(plugins);
+
+    constexpr uint64 MaxFailAt = 64;
+    bool succeeded = false;
+    uint64 failures = 0;
+    for (uint64 failAt = 1; failAt <= MaxFailAt && !succeeded; ++failAt) {
+        FailingStartAllocator allocator;
+        allocator.failAt = failAt;
+        GameStartConfig start(allocator);
+        auto built = BuildGameStartConfig(sources, start);
+        if (built) {
+            succeeded = true;
+            CHECK(start.Game().defaultMap.name == StringView("/Game/Maps/Arena"));
+            CHECK(start.Game().actionNameDirectories.Size() == 3);
+            continue;
+        }
+
+        ++failures;
+        CHECK(built.Error() == ErrorCode::OutOfMemory);
+        CHECK(start.Game().defaultMap.name.IsEmpty());
+        CHECK(start.Game().defaultDirectorClass.IsEmpty());
+        CHECK(start.Game().gameInstanceClass.IsEmpty());
+        CHECK(start.Game().localPlayerClass.IsEmpty());
+        CHECK(start.Game().actionNameDirectories.IsEmpty());
+        CHECK(!start.Game().moduleSubsystems);
+    }
+
+    CHECK(succeeded);
+    CHECK(failures > 0);
+}
+
+// 만든 설명(populate는 시험이 준다)으로 GameInstanceClient를 돌리면 GameInstance·첫 LocalPlayer·맵
+// Director가 설정의 클래스이고, 게임 World에 catalog의 World Subsystem이 있다. 엔진 폴더의
+// Config/InputActions 원천이 GameInstance 액션 이름 사전에 들어간다.
+TEST(GameStart_BuiltConfigStartsEngine) {
+    SystemAllocator allocator;
+    const String game = IdText(allocator, ObjectTypeIdOf<StartGame>());
+    const String player = IdText(allocator, ObjectTypeIdOf<StartPlayer>());
+    const String director = IdText(allocator, ObjectTypeIdOf<StartDirector>());
+    auto text = TryFormat(allocator,
+                          "{{ \"Maps\": {{ \"gameDefaultMap\": \"Arena\", "
+                          "\"globalDefaultDirector\": \"{}\", \"gameInstanceClass\": \"{}\" }}, "
+                          "\"DefaultClasses\": {{ \"localPlayerClass\": \"{}\" }} }}",
+                          director.View(), game.View(), player.View());
+    REQUIRE(text);
+    StartEngineTree actions;
+    REQUIRE(actions.ready);
+    REQUIRE(actions.WriteActionNames(
+        R"({ actions: [ { name: "Start.Jump", id: "6f1c0a3e9b2d4c58a7e1f0d2c3b4a597" } ] })"));
+    GameStartConfig start;
+    {
+        StartSettingsHost host(text.Value().View());
+        REQUIRE(host.ready);
+        GameStartSources sources;
+        sources.settings = &host.Context();
+        sources.engineDirectory = actions.EngineDir();
+        REQUIRE(BuildGameStartConfig(sources, start));
+    }
+
+    uint32 populated = 0;
+    start.Game().defaultMap.populate = &CountingPopulate;
+    start.Game().defaultMap.populateContext = &populated;
+    StartFixture fixture;
+    fixture.game = start.Game();
+    REQUIRE(fixture.Start());
+    CHECK(populated == 1);
+    auto jump = fixture.client->WithInstance([](GameInstance& instance) noexcept {
+        return instance.ActionNames().Find("Start.Jump") != input::NoActionName;
+    });
+    CHECK(jump && jump.Value());
+    CHECK(fixture.TypeOf(fixture.client->Instance()) == ObjectTypeIdOf<StartGame>());
+    CHECK(fixture.FirstPlayerType() == ObjectTypeIdOf<StartPlayer>());
+    CHECK(fixture.DirectorType() == ObjectTypeIdOf<StartDirector>());
+    CHECK(fixture.WorldHas<PhysicsWorldSubsystem>());
+    CHECK(fixture.WorldHas<GameplayWorldSubsystem>());
+    const Span<const WorldSubsystemType> worlds = fixture.client->WorldSubsystemTypes();
+    for (const char* name : EngineOfferedWorldSubsystems) {
+        CHECK(CountName(worlds, name) == 1);
     }
 }
 
