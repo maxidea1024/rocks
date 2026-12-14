@@ -150,8 +150,10 @@ int Run(launch::ApplicationContext& context) noexcept {
         "--set=render.voxel_gi.integration_mode=1",
         room ? "--set=render.voxel_gi.bounces=2" : "--set=render.voxel_gi.bounces=1",
         "--set=render.voxel_gi.injection_multiplier=0.318309886",
-        "--set=render.voxel_gi.min_voxel_size=25", "--set=render.voxel_gi.cone_max_length=2400",
-        // 비교실은 최소 단계에서 16m, 마지막 단계에서 128m를 덮는다.
+        room ? "--set=render.voxel_gi.min_voxel_size=20"
+             : "--set=render.voxel_gi.min_voxel_size=25",
+        "--set=render.voxel_gi.cone_max_length=2400",
+        // 비교실은 최소 단계에서 12.8m, 마지막 단계에서 102.4m를 덮는다.
         room ? "--set=render.voxel_gi.pages_per_axis=4" : "--set=render.voxel_gi.pages_per_axis=8",
         room ? "--set=render.voxel_gi.brick_pool=128" : "--set=render.voxel_gi.brick_pool=256",
         "--set=render.voxel_gi.brick_updates_per_frame=2"};
