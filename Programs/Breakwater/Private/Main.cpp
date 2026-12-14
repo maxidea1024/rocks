@@ -35,7 +35,7 @@ Result<void> RegisterSettingsTypes(ModuleRegistration& registration) noexcept {
 }
 
 bool RunStation(Allocator& allocator, ModuleLoader& modules, HostSettings& settings,
-                render::EngineShaderHost& shaders, bool capture) noexcept {
+                render::EngineShaderHost& shaders, bool capture, bool gi, bool benchmark) noexcept {
     platform::WindowDesc desc;
     desc.title = "Rocks | Breakwater 07";
     desc.width = capture ? breakwater::Capture::Width : 1920;
@@ -54,7 +54,7 @@ bool RunStation(Allocator& allocator, ModuleLoader& modules, HostSettings& setti
         return false;
     }
 
-    breakwater::Host host(allocator, capture);
+    breakwater::Host host(allocator, capture, gi, benchmark);
     Engine engine(allocator);
     const EngineSubsystemType systems[] = {EngineAssetsSubsystemType(),
                                            RenderSceneEngineSubsystemType()};
@@ -140,7 +140,7 @@ int Run(launch::ApplicationContext& context) noexcept {
                                    "--set=render.voxel_gi.min_voxel_size=25",
                                    "--set=render.voxel_gi.cone_max_length=2400",
                                    "--set=render.voxel_gi.brick_pool=256",
-                                   "--set=render.voxel_gi.brick_updates_per_frame=6"};
+                                   "--set=render.voxel_gi.brick_updates_per_frame=2"};
     if (!settings.Initialize(boot) || !settings.LoadFiles() ||
         !settings.ApplyCommandLine(Span<const StringView>(defaults)) ||
         !settings.ApplyCommandLine(context.Arguments()) || !settings.CompleteStartup()) {
@@ -159,16 +159,22 @@ int Run(launch::ApplicationContext& context) noexcept {
     }
 
     bool capture = false;
+    bool gi = true;
+    bool benchmark = false;
     for (const auto argument : context.Arguments()) {
         if (argument == "--capture-shutter") {
             capture = true;
+        } else if (argument == "--no-gi") {
+            gi = false;
+        } else if (argument == "--benchmark") {
+            benchmark = true;
         }
     }
 
     bool success = false;
     if (shaders.Attach(services)) {
         if (modules.StartPhase(LoadingPhase::PostConfigInit).IsOk()) {
-            success = RunStation(allocator, modules, settings, shaders, capture);
+            success = RunStation(allocator, modules, settings, shaders, capture, gi, benchmark);
         }
 
         modules.ShutdownGroup(ModuleGroup::Host);

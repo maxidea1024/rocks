@@ -76,6 +76,10 @@ blender -b Programs/Breakwater/Station/Station.blend --python-exit-code 1 -P Pro
 
 인자는 가로 픽셀, 샘플 수, 촬영 시점 목록이다. 결과는 Station/Saved/Review에 남긴다. Cycles의 광원과 숏별 수동 노출을 사용한다. Rocks의 눈순응, GI, 안개, 프레임 성능은 Windows 실행 화면에서 별도로 판정한다.
 
+같은 경로를 GI 없이 비교하려면 실행 인자에 `--no-gi`를 추가한다. 포그와 눈순응은 그대로 유지된다. 기본 실행은 GI를 켜고, 새로 그린 복셀은 즉시 조명을 계산하며 주변 그림자는 여러 프레임에 나누어 갱신한다.
+
+자동 재생 성능을 기록하려면 `--benchmark`를 추가한다. 로딩 후 자동 재생 중 게임 스레드의 프레임 간격을 마이크로초 단위로 로그에 남긴다. 창 크기를 동일하게 맞추고 `--benchmark --no-gi`와 비교한다. 촬영 모드는 고정 시간으로 진행하므로 성능 측정에서 제외한다.
+
 ## D3D12 화면을 GIF로 촬영
 
 Windows Development 빌드와 쿠킹이 끝났고 FFmpeg가 PATH에 있으면 저장소 루트에서 다음 명령을 실행한다.

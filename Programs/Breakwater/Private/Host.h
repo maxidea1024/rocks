@@ -18,7 +18,7 @@ namespace breakwater {
 // Start는 Engine 초기화 뒤 한 번만 부른다. 중간에 실패해도 Engine::Shutdown이 열린 단계만 닫는다.
 class Host final : public rocks::EngineLoopHooks {
 public:
-    Host(rocks::Allocator& allocator, bool capture) noexcept;
+    Host(rocks::Allocator& allocator, bool capture, bool gi, bool benchmark) noexcept;
 
     bool Start(rocks::Engine& engine, rocks::platform::Window& window,
                rocks::graphics::Device& device, rocks::render::EngineShaderHost& shaders) noexcept;
@@ -72,6 +72,7 @@ private:
     bool ready_ = false;
     bool pointerLocked_ = false;
     bool gi_ = true;
+    bool benchmark_ = false;
     bool fixedExposure_ = false;
 };
 

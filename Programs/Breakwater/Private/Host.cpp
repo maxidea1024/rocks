@@ -31,8 +31,9 @@ bool Make(Allocator& allocator, UniquePtr<T>& out, Args&&... args) noexcept {
 
 } // namespace
 
-Host::Host(Allocator& allocator, bool capture) noexcept
-    : allocator_(allocator), queue_(allocator), notices_(allocator), capture_(capture) {
+Host::Host(Allocator& allocator, bool capture, bool gi, bool benchmark) noexcept
+    : allocator_(allocator), queue_(allocator), notices_(allocator), capture_(capture), gi_(gi),
+      benchmark_(benchmark) {
 }
 
 bool Host::Start(Engine& engine, platform::Window& window, graphics::Device& device,
@@ -63,7 +64,7 @@ bool Host::Start(Engine& engine, platform::Window& window, graphics::Device& dev
     desc.nativeInstance = native.instance;
     desc.width = window.Width();
     desc.height = window.Height();
-    desc.vsync = true;
+    desc.vsync = false;
     auto surface = surfaces_->CreateWindowSurface(desc);
     if (!surface) {
         return false;
@@ -211,6 +212,11 @@ void Host::BeginFrame(Engine& engine) noexcept {
     }
 
     const bool touring = camera_.Playing();
+    if (benchmark_ && touring) {
+        Log::Info(LogHostLoop, "Tour frame {Frame} delta_us {Delta}", frame_,
+                  static_cast<uint64>(engine.Time().deltaSeconds * 1000000.0 + 0.5));
+    }
+
     sampleSeconds_ += engine.Time().deltaSeconds;
     if (sampleSeconds_ >= 2.0) {
         const auto tenths =
