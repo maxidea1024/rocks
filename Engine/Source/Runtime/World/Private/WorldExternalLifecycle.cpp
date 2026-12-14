@@ -352,4 +352,37 @@ Result<void> World::StopExternalTicks(ObjectHandle object) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> World::RestoreExternalTicks(ObjectHandle object) noexcept {
+    ObjectAccessScope scope(Access());
+    if (ActorRecord* record = FindActorRecord(object)) {
+        if (record->externalTicksStopped) {
+            record->externalTicksStopped = false;
+            RefreshTicks(object);
+        }
+
+        return Result<void>::Success();
+    }
+
+    auto cleared = With<Component>(object, [this](Component& value) noexcept {
+        if (value.world_ != this) {
+            return Result<bool>::Failure(ErrorCode::StaleHandle);
+        }
+
+        const bool changed = value.externalTicksStopped_;
+        value.externalTicksStopped_ = false;
+        return Result<bool>::Success(changed);
+    });
+    if (!cleared) {
+        return Result<void>::Failure(cleared.Error() == ErrorCode::Destroyed
+                                         ? ErrorCode::Destroyed
+                                         : ErrorCode::StaleHandle);
+    }
+
+    if (cleared.Value()) {
+        RefreshTicks(object);
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace rocks
