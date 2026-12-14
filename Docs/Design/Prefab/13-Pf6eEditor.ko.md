@@ -145,7 +145,7 @@ struct PrefabEditOpenInput {
 
 개정 37: 아래 개요의 "spawn이 층으로 함께 Stage"는 "편집기가 만든 층 원형을 평범한 추적 spawn"으로 바뀌었다(15.29.15절이 정본).
 
-- 편집기 추적 spawn은 NestedInstance 추가 노드를 받는다(P6-D8은 게임 spawn·레벨 배치 몫으로 남는다): spawn이 추가 중첩 G마다 그 펼친 원형을 원형 공급으로 얻어 층(접두 `[G]`)으로 함께 Stage하고 펼치기와 같은 층 plan으로 적용한다. 층 Entity는 적용이 `Derive(G, ·)`로 만들고 spawn이 instanceGuid로 한 번 더 유도한다(`Derive(I, Derive(G, X))` — 수집 되돌림 표가 그대로 원형 frame으로 되돌린다). 추적 항목은 층 표(원형·접두·노드 범위)를 지닌다.
+- 편집기 추적 spawn은 NestedInstance 추가 노드를 받는다(P6-D8은 게임 spawn·레벨 배치 몫으로 남는다 — 레벨 배치는 PF8b2가 해제, 29장 16.37.3절 B9): spawn이 추가 중첩 G마다 그 펼친 원형을 원형 공급으로 얻어 층(접두 `[G]`)으로 함께 Stage하고 펼치기와 같은 층 plan으로 적용한다. 층 Entity는 적용이 `Derive(G, ·)`로 만들고 spawn이 instanceGuid로 한 번 더 유도한다(`Derive(I, Derive(G, X))` — 수집 되돌림 표가 그대로 원형 frame으로 되돌린다). 추적 항목은 층 표(원형·접두·노드 범위)를 지닌다.
 - 수집은 층째 주소 표 하나(주 원형 노드 → 층마다 `[G]` 접두 노드)로 번호를 매겨 payload 참조가 바로 그 표 번호다. 층 노드는 그 층 원형 값과 비교한다. 층 안 추가 노드·층 안 추가 중첩은 형식이 담지 못하므로(추가 노드 주소는 그 집합 층 — 15.3절) 수집 거부다.
 - 착수 때 추적 항목 소비자 전부(노드 조회 `FindPrefabNode`·되돌리기·명시 override·레벨 복제 remap·`DuplicatePrefabPlacement`·수집)의 층 표 대응 목록을 먼저 쓴다.
 - 세션은 variant·중첩 인스턴스 아래 추가 중첩 G를 더하고 빼는 편집(추가 중첩 인스턴스 transform = 바깥 인스턴스 공간)을 준다. `nested[i].overrides`의 추가 중첩도 같은 층 인스턴스로 연다.

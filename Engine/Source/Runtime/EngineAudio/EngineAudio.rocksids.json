@@ -17,6 +17,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AudioComponent::autoDestroy",
+      "id": "f1c5270a2c27418197c20e45c4b780cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AudioComponent::enableHighPassFilter",
       "id": "72fc45a074e94ed491d75aa2fba6a765",
       "aliases": [],
@@ -115,13 +122,6 @@
     },
     {
       "kind": "field",
-      "name": "rocks::ReverbZoneComponent::zoneEnabled",
-      "id": "e09ceff705b44bf3ae6030a2bbf7c906",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
       "name": "rocks::ReverbZoneComponent::interior",
       "id": "d1898144f5c043afad58cd9f1a2e466e",
       "aliases": [],
@@ -145,6 +145,13 @@
       "kind": "field",
       "name": "rocks::ReverbZoneComponent::reverbVolume",
       "id": "f0a7d220519941bfbe21a89ab9cab45a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ReverbZoneComponent::zoneEnabled",
+      "id": "e09ceff705b44bf3ae6030a2bbf7c906",
       "aliases": [],
       "retired": false
     },

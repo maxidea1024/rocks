@@ -15,10 +15,13 @@ public sealed class Ai : EngineModuleRules
 
     // World: components and the world subsystem. Gameplay: AiController and BrainComponent (the blackboard sync decision, section 2.5).
     // AssetRuntime: the BlackboardData asset base. CoreTypeBindings: the reflected Vec3d and Rotator key defaults. Tags: the dynamic
-    // subtree injection tag (section 6.3). GameplayTasks: the AI tasks (AiTask, AiTaskMoveTo, section 7.7).
-    protected override string[] PublicDependencies => ["ObjectRuntime", "CoreTypeBindings", "AssetRuntime", "World", "Gameplay", "Tags", "GameplayTasks"];
+    // subtree injection tag (section 6.3). GameplayTasks: the AI tasks (AiTask, AiTaskMoveTo, section 7.7). Animation and AudioAssets: the
+    // PlayAnimation clip reference and the PlaySound sound reference (section 8.21).
+    protected override string[] PublicDependencies => ["ObjectRuntime", "CoreTypeBindings", "AssetRuntime", "World", "Gameplay", "Tags", "GameplayTasks", "Animation", "AudioAssets"];
 
     // Not used by the public headers (Docs/Design/AiRuntime section 2.11): EngineAssets loads the default blackboard asset through the
     // ComponentAssetLoader, ObjectSerialization compares Struct key values by their struct Record bytes and ReflectionText describes them.
-    protected override string[] PrivateDependencies => ["EngineAssets", "ObjectSerialization", "ReflectionText"];
+    // WorldIntegration and EngineAudio: the skeletal mesh clip playback and the attached sound that PlayAnimation and PlaySound drive
+    // (section 8.21).
+    protected override string[] PrivateDependencies => ["EngineAssets", "ObjectSerialization", "ReflectionText", "WorldIntegration", "EngineAudio"];
 }

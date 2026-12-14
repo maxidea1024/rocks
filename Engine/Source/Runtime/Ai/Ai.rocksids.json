@@ -787,6 +787,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::BtTaskPlayAnimation::animationToPlay",
+      "id": "a49ccf67434b47bc83d709994f6730e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskPlayAnimation::looping",
+      "id": "553934a9901e475db7899ac9fd18565a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskPlayAnimation::nonBlocking",
+      "id": "55f5accd58f343afbad8f39e4a0290c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskPlaySound::soundToPlay",
+      "id": "1cb5c01984dd4224af13a01981fffdf5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::BtTaskRotateToFaceBlackboardEntry::precision",
       "id": "40f10d504cf04d13acbccc57e55d2de3",
       "aliases": [],
@@ -1510,6 +1538,20 @@
       "kind": "type",
       "name": "rocks::BtTaskNode",
       "id": "97cec51881aa451085dcdb28fbd8a6d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtTaskPlayAnimation",
+      "id": "3a0b832c400c49939d8d5062f081ae31",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtTaskPlaySound",
+      "id": "192d5bfcd710487abab6db925b47a778",
       "aliases": [],
       "retired": false
     },

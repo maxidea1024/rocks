@@ -65,6 +65,16 @@ bool UnderLayer(Span<const Guid> path, const Guid& layer) noexcept {
 
 } // namespace
 
+// 추가 중첩 편집 한 번의 대상이다(세션 인스턴스 또는 레벨 인스턴스 — Docs/Design/Prefab/
+// 29-Pf8Cook.ko.md 16.37.3절 B9 1). input은 세션이면 호출자 입력, 레벨이면 sync Capture로 채운
+// 사본이다. asset은 로그·진단 주체다(세션 asset 또는 레벨 인스턴스 prefab).
+struct PrefabNestedEditTarget {
+    // null이면 레벨 인스턴스다(세션 갱신 콜백·순환 검사 없음).
+    PrefabEditSession* session = nullptr;
+    AssetId asset{};
+    const PrefabInstanceEditInput* input = nullptr;
+};
+
 // 세션 인스턴스 다시 spawn의 세션 몫이다(15.29.20절 공통 절차 — 몸통은 공용 부품).
 struct PrefabNestedEditAccess {
     static bool Contains(const PrefabEditSession& session, PrefabInstanceId id,
@@ -109,16 +119,18 @@ struct PrefabNestedEditAccess {
         static_cast<PrefabEditSession*>(user)->Forget(handle);
     }
 
-    // 1. 입력 검사 → (공용 준비) Settle → 추적 항목 → 지금 상태 Capture(상태 불변).
-    static Result<void> Prepare(PrefabEditSession& session, const PrefabInstanceEditInput& input,
-                                PrefabRespawnPrepared& out, AssetDiagnostic* failure) noexcept {
-        const AssetId asset = session.Asset();
+    // 1. 입력 검사 → (공용 준비) Settle → 추적 항목 → 지금 상태 Capture(상태 불변). 레벨 대상은
+    // 대상 검사를 BeginLevelNestedEdit가 먼저 했다.
+    static Result<void> Prepare(const PrefabNestedEditTarget& target, PrefabRespawnPrepared& out,
+                                AssetDiagnostic* failure) noexcept {
+        const PrefabInstanceEditInput& input = *target.input;
+        const AssetId asset = target.asset;
         bool variant = false;
-        if (input.placements == nullptr || !Contains(session, input.instance, variant) ||
-            input.capture.guids.nodeGuid == nullptr) {
+        if (input.placements == nullptr || input.capture.guids.nodeGuid == nullptr ||
+            (target.session != nullptr && !Contains(*target.session, input.instance, variant))) {
             Log::Error(LogPrefabNestedEdit,
-                       "Prefab {Prefab} nested edit needs placements, a session instance and the "
-                       "session node guids",
+                       "Prefab {Prefab} nested edit needs placements, a target instance and the "
+                       "capture node guids",
                        asset.value);
             (void)PrefabEditFail(failure, ErrorCode::InvalidArgument, asset);
             return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -129,14 +141,14 @@ struct PrefabNestedEditAccess {
     }
 
     // 2–8. 행 훑기 → (공용 다시 spawn) before → 파괴·Settle → spawn(실패면 되돌림) → 행 다시 잇기 →
-    // 세션 갱신. nextIssues는 다음 원형 spawn이 성공했을 때만 붙인다(더하기 Capture 진단, 빼기
-    // 수집·S1 진단). 되돌리면 S Capture 진단을 붙인다(15.29.22절 R1).
+    // 세션 갱신(레벨 대상은 없음). nextIssues는 다음 원형 spawn이 성공했을 때만 붙인다(더하기
+    // Capture 진단, 빼기 수집·S1 진단). 되돌리면 S Capture 진단을 붙인다(15.29.22절 R1).
     static Result<PrefabInstanceId>
-    Respawn(PrefabEditSession& session, const PrefabInstanceEditInput& input,
-            PrefabRespawnPrepared& prepared, const SharedPtr<const PrefabArchetype>& next,
-            const PrefabPlacement& placement, Span<const PrefabOverrideIssue> nextIssues,
-            AssetDiagnostic* failure) noexcept {
-        const AssetId asset = session.Asset();
+    Respawn(const PrefabNestedEditTarget& target, PrefabRespawnPrepared& prepared,
+            const SharedPtr<const PrefabArchetype>& next, const PrefabPlacement& placement,
+            Span<const PrefabOverrideIssue> nextIssues, AssetDiagnostic* failure) noexcept {
+        const PrefabInstanceEditInput& input = *target.input;
+        const AssetId asset = target.asset;
         PrefabRespawnRows rows(prepared.prefabs->GetAllocator());
         PrefabRespawnPrepared* const instances[] = {&prepared};
         if (auto walked =
@@ -153,7 +165,10 @@ struct PrefabNestedEditAccess {
         respawn.issues = input.issues;
         respawn.before = input.before;
         respawn.current = input.current;
-        Hooks(session, respawn);
+        if (target.session != nullptr) {
+            Hooks(*target.session, respawn);
+        }
+
         return RespawnPrefabInstance(prepared, rows, 0, respawn, next, placement, nextIssues,
                                      failure);
     }
@@ -279,7 +294,8 @@ Result<PrefabInstanceId> RespawnPrefabEditInstance(PrefabEditSession& session,
                                ? input.placements->Prefabs().GetAllocator()
                                : state.placement.overrides.addresses.GetAllocator();
     PrefabRespawnPrepared prepared(allocator);
-    if (auto begun = PrefabNestedEditAccess::Prepare(session, input, prepared, failure); !begun) {
+    const PrefabNestedEditTarget target{&session, asset, &input};
+    if (auto begun = PrefabNestedEditAccess::Prepare(target, prepared, failure); !begun) {
         return Result<PrefabInstanceId>::Failure(begun.Error());
     }
 
@@ -330,38 +346,27 @@ Result<PrefabInstanceId> RespawnPrefabEditInstance(PrefabEditSession& session,
         return PrefabEditFail(failure, ErrorCode::InvalidArgument, asset);
     }
 
-    return PrefabNestedEditAccess::Respawn(session, input, prepared, state.archetype,
-                                           state.placement, {}, failure);
+    return PrefabNestedEditAccess::Respawn(target, prepared, state.archetype, state.placement, {},
+                                           failure);
 }
 
-Result<PrefabInstanceId> AddPrefabAddedNested(PrefabEditSession& session,
-                                              const PrefabInstanceEditInput& input, Guid node,
-                                              AssetId prefab, const Transform& transform,
-                                              AssetDiagnostic* failure) noexcept {
+namespace {
+
+// 추가 중첩 더하기 몸통이다(세션·레벨 공용 — 대상 꼴 검사와 Start는 부르는 쪽 몫). 세션 대상만
+// 순환 검사를 한다(16.37.3절 B9 1).
+Result<PrefabInstanceId> AddNestedLayer(const PrefabNestedEditTarget& target, Guid node,
+                                        AssetId prefab, const Transform& transform,
+                                        AssetDiagnostic* failure) noexcept {
     using Out = Result<PrefabInstanceId>;
-    const AssetId asset = session.Asset();
-    Start(input, failure);
-    if (prefab.IsNull() || input.set == nullptr) {
-        Log::Error(LogPrefabNestedEdit,
-                   "Prefab {Prefab} add nested instance needs a prefab and a package set",
-                   asset.value);
-        return PrefabEditFail(failure, ErrorCode::InvalidArgument, asset);
-    }
-
-    if (prefab == asset) {
-        Log::Error(LogPrefabNestedEdit, "Prefab {Prefab} cannot add an instance of itself",
-                   asset.value);
-        return PrefabEditFail(failure, ErrorCode::InvalidArgument, asset,
-                              AssetDiagnosticCode::PrefabCycle);
-    }
-
+    const PrefabInstanceEditInput& input = *target.input;
+    const AssetId asset = target.asset;
     if (input.placements == nullptr) {
         return PrefabEditFail(failure, ErrorCode::InvalidArgument, asset);
     }
 
     Allocator& allocator = input.placements->Prefabs().GetAllocator();
     PrefabRespawnPrepared prepared(allocator);
-    if (auto begun = PrefabNestedEditAccess::Prepare(session, input, prepared, failure); !begun) {
+    if (auto begun = PrefabNestedEditAccess::Prepare(target, prepared, failure); !begun) {
         return Out::Failure(begun.Error());
     }
 
@@ -382,12 +387,14 @@ Result<PrefabInstanceId> AddPrefabAddedNested(PrefabEditSession& session,
                               AssetDiagnosticCode::PrefabDuplicateNodeGuid);
     }
 
-    if (auto checked = CheckCycle(input, prepared, asset, node, prefab, transform, failure);
-        !checked) {
-        Log::Error(LogPrefabNestedEdit,
-                   "Prefab {Prefab} cannot add nested prefab {Nested}: {Error}", asset.value,
-                   prefab.value, ErrorCodeName(checked.Error()));
-        return PrefabEditFail(failure, checked.Error(), asset);
+    if (target.session != nullptr) {
+        if (auto checked = CheckCycle(input, prepared, asset, node, prefab, transform, failure);
+            !checked) {
+            Log::Error(LogPrefabNestedEdit,
+                       "Prefab {Prefab} cannot add nested prefab {Nested}: {Error}", asset.value,
+                       prefab.value, ErrorCodeName(checked.Error()));
+            return PrefabEditFail(failure, checked.Error(), asset);
+        }
     }
 
     // 새 G 원형 공급(MakePlacementLayeredArchetype와 같은 계약).
@@ -455,23 +462,23 @@ Result<PrefabInstanceId> AddPrefabAddedNested(PrefabEditSession& session,
     }
 
     // P' = S + G라 S Capture 진단이 새 상태의 진단이다.
-    return PrefabNestedEditAccess::Respawn(session, input, prepared, made.Value(), next,
+    return PrefabNestedEditAccess::Respawn(target, prepared, made.Value(), next,
                                            prepared.captureIssues.View(), failure);
 }
 
-Result<PrefabInstanceId> RemovePrefabAddedNested(PrefabEditSession& session,
-                                                 const PrefabInstanceEditInput& input, Guid node,
-                                                 AssetDiagnostic* failure) noexcept {
+// 추가 중첩 빼기 몸통이다(세션·레벨 공용 — 대상 꼴 검사와 Start는 부르는 쪽 몫).
+Result<PrefabInstanceId> RemoveNestedLayer(const PrefabNestedEditTarget& target, Guid node,
+                                           AssetDiagnostic* failure) noexcept {
     using Out = Result<PrefabInstanceId>;
-    const AssetId asset = session.Asset();
-    Start(input, failure);
+    const PrefabInstanceEditInput& input = *target.input;
+    const AssetId asset = target.asset;
     if (input.placements == nullptr) {
         return PrefabEditFail(failure, ErrorCode::InvalidArgument, asset);
     }
 
     Allocator& allocator = input.placements->Prefabs().GetAllocator();
     PrefabRespawnPrepared prepared(allocator);
-    if (auto begun = PrefabNestedEditAccess::Prepare(session, input, prepared, failure); !begun) {
+    if (auto begun = PrefabNestedEditAccess::Prepare(target, prepared, failure); !begun) {
         return Out::Failure(begun.Error());
     }
 
@@ -758,8 +765,193 @@ Result<PrefabInstanceId> RemovePrefabAddedNested(PrefabEditSession& session,
         return PrefabEditFail(failure, ErrorCode::OutOfMemory, asset);
     }
 
-    return PrefabNestedEditAccess::Respawn(session, input, prepared, next, placement,
-                                           nextIssues.View(), failure);
+    return PrefabNestedEditAccess::Respawn(target, prepared, next, placement, nextIssues.View(),
+                                           failure);
+}
+
+// 레벨 대상 편집 입력의 사본이다(sync Capture로 채운 세션 꼴 입력과 addedRoots 사본).
+struct LevelNestedEdit {
+    explicit LevelNestedEdit(Allocator& allocator) noexcept : roots(allocator) {
+    }
+
+    PrefabInstanceEditInput edit;
+    Array<ObjectHandle> roots;
+    PrefabNestedEditTarget target;
+};
+
+// 레벨 대상 공개 함수 첫머리다: failure를 비우고 current에 지금 id를 둔다.
+void StartLevel(const PrefabLevelInstanceEditInput& input, AssetDiagnostic* failure) noexcept {
+    if (failure != nullptr) {
+        *failure = AssetDiagnostic{};
+    }
+
+    if (input.current != nullptr) {
+        *input.current = input.instance;
+    }
+}
+
+// sync 없는 레벨 대상 입력이다(InvalidArgument와 Error 로그).
+Result<PrefabInstanceId> LevelSyncMissing(const PrefabLevelInstanceEditInput& input,
+                                          AssetDiagnostic* failure) noexcept {
+    StartLevel(input, failure);
+    Log::Error(LogPrefabNestedEdit, "Prefab level instance nested edit needs the placement sync");
+    return PrefabEditFail(failure, ErrorCode::InvalidArgument, AssetId{});
+}
+
+// 레벨 대상 앞부분이다(16.37.3절 B9 1): failure 비우기·current → 세션 null 검사 → 편집
+// World 검사·Settle → 추적 항목 → 세션 원소 아님 → sync fill로 Capture 입력. 전파의
+// FindLevelTarget·RespawnPrefabPlacementInstance와 같은 판정이다.
+Result<void> BeginLevelNestedEdit(const PrefabLevelInstanceEditInput& input, LevelNestedEdit& out,
+                                  AssetDiagnostic* failure) noexcept {
+    StartLevel(input, failure);
+    auto fail = [&](ErrorCode error, AssetId asset) noexcept {
+        (void)PrefabEditFail(failure, error, asset);
+        return Result<void>::Failure(error);
+    };
+
+    bool nullSession = false;
+    for (const PrefabEditSession* session : input.sessions) {
+        nullSession = nullSession || session == nullptr;
+    }
+
+    if (nullSession) {
+        Log::Error(LogPrefabNestedEdit,
+                   "Prefab level instance nested edit got a null editing session");
+        return fail(ErrorCode::InvalidArgument, AssetId{});
+    }
+
+    PrefabLevelPlacements& placements = input.sync->Placements();
+    PrefabWorld& prefabs = placements.Prefabs();
+    World& world = prefabs.GetWorld();
+    if (world.Kind() != WorldKind::Editor ||
+        prefabs.Configuration() != ClassDefaultsConfiguration::Editor) {
+        Log::Error(LogPrefabNestedEdit,
+                   "Prefab level instance nested edit runs only in an editor world with the "
+                   "editor configuration");
+        return fail(ErrorCode::Unsupported, AssetId{});
+    }
+
+    if (auto settled = world.Settle(); !settled) {
+        Log::Error(LogPrefabNestedEdit,
+                   "Prefab level instance nested edit could not settle the editor world: {Error}",
+                   ErrorCodeName(settled.Error()));
+        return fail(settled.Error(), AssetId{});
+    }
+
+    const PrefabInstanceRecord* record = prefabs.FindInstance(input.instance);
+    if (record == nullptr || record->archetype.Get() == nullptr) {
+        Log::Error(LogPrefabNestedEdit,
+                   "Prefab level instance nested edit target is not a tracked prefab instance");
+        return fail(ErrorCode::StaleHandle, AssetId{});
+    }
+
+    for (const PrefabEditSession* session : input.sessions) {
+        bool variant = false;
+        if (PrefabNestedEditAccess::Contains(*session, input.instance, variant)) {
+            Log::Error(LogPrefabNestedEdit,
+                       "Prefab {Prefab} instance {Instance} belongs to an editing session; add or "
+                       "remove its nested instances through the session",
+                       record->asset.value, record->instanceGuid);
+            return fail(ErrorCode::InvalidArgument, record->asset);
+        }
+    }
+
+    PrefabInstanceEditInput& edit = out.edit;
+    if (auto filled = input.sync->FillCaptureInput(input.instance, *record, edit.capture);
+        !filled) {
+        Log::Error(LogPrefabNestedEdit,
+                   "Prefab {Prefab} instance {Instance} could not fill its capture input: {Error}",
+                   record->asset.value, record->instanceGuid, ErrorCodeName(filled.Error()));
+        return fail(filled.Error(), record->asset);
+    }
+
+    // fill이 준 addedRoots는 fill 쪽 임시 칸일 수 있어 사본을 쓴다(전파 OwnRoots와 같다).
+    if (auto copied = out.roots.TryAppend(edit.capture.addedRoots); !copied) {
+        return fail(copied.Error(), record->asset);
+    }
+
+    edit.capture.addedRoots = out.roots.View();
+    edit.placements = &placements;
+    edit.instance = input.instance;
+    edit.issues = input.issues;
+    edit.before = input.before;
+    edit.current = input.current;
+    out.target.session = nullptr;
+    out.target.asset = record->asset;
+    out.target.input = &edit;
+    return Result<void>::Success();
+}
+
+} // namespace
+
+Result<PrefabInstanceId> AddPrefabAddedNested(PrefabEditSession& session,
+                                              const PrefabInstanceEditInput& input, Guid node,
+                                              AssetId prefab, const Transform& transform,
+                                              AssetDiagnostic* failure) noexcept {
+    const AssetId asset = session.Asset();
+    Start(input, failure);
+    if (prefab.IsNull() || input.set == nullptr) {
+        Log::Error(LogPrefabNestedEdit,
+                   "Prefab {Prefab} add nested instance needs a prefab and a package set",
+                   asset.value);
+        return PrefabEditFail(failure, ErrorCode::InvalidArgument, asset);
+    }
+
+    if (prefab == asset) {
+        Log::Error(LogPrefabNestedEdit, "Prefab {Prefab} cannot add an instance of itself",
+                   asset.value);
+        return PrefabEditFail(failure, ErrorCode::InvalidArgument, asset,
+                              AssetDiagnosticCode::PrefabCycle);
+    }
+
+    const PrefabNestedEditTarget target{&session, asset, &input};
+    return AddNestedLayer(target, node, prefab, transform, failure);
+}
+
+Result<PrefabInstanceId> RemovePrefabAddedNested(PrefabEditSession& session,
+                                                 const PrefabInstanceEditInput& input, Guid node,
+                                                 AssetDiagnostic* failure) noexcept {
+    Start(input, failure);
+    const PrefabNestedEditTarget target{&session, session.Asset(), &input};
+    return RemoveNestedLayer(target, node, failure);
+}
+
+Result<PrefabInstanceId> AddLevelInstanceAddedNested(const PrefabLevelInstanceEditInput& input,
+                                                     Guid node, AssetId prefab,
+                                                     const Transform& transform,
+                                                     AssetDiagnostic* failure) noexcept {
+    if (input.sync == nullptr) {
+        return LevelSyncMissing(input, failure);
+    }
+
+    // 인자 검사는 Settle·fill 전이다(어기면 상태 불변 — 세션 판과 같은 순서).
+    if (prefab.IsNull()) {
+        StartLevel(input, failure);
+        Log::Error(LogPrefabNestedEdit, "Prefab level instance add nested instance needs a prefab");
+        return PrefabEditFail(failure, ErrorCode::InvalidArgument, AssetId{});
+    }
+
+    LevelNestedEdit level(input.sync->Placements().Prefabs().GetAllocator());
+    if (auto begun = BeginLevelNestedEdit(input, level, failure); !begun) {
+        return Result<PrefabInstanceId>::Failure(begun.Error());
+    }
+
+    return AddNestedLayer(level.target, node, prefab, transform, failure);
+}
+
+Result<PrefabInstanceId> RemoveLevelInstanceAddedNested(const PrefabLevelInstanceEditInput& input,
+                                                        Guid node,
+                                                        AssetDiagnostic* failure) noexcept {
+    if (input.sync == nullptr) {
+        return LevelSyncMissing(input, failure);
+    }
+
+    LevelNestedEdit level(input.sync->Placements().Prefabs().GetAllocator());
+    if (auto begun = BeginLevelNestedEdit(input, level, failure); !begun) {
+        return Result<PrefabInstanceId>::Failure(begun.Error());
+    }
+
+    return RemoveNestedLayer(level.target, node, failure);
 }
 
 } // namespace rocks
