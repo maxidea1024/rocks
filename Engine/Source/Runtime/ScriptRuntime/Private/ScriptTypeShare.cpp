@@ -102,6 +102,7 @@ void ScriptTypeShare::ReleaseKept() noexcept {
     bool released = true;
     while (released) {
         released = false;
+        static_cast<void>(types_->CollectRetired());
         for (usize at = kept_.Size(); at > 0; --at) {
             if (!types_->HasRevision(kept_[at - 1].id, kept_[at - 1].revision)) {
                 static_cast<void>(kept_.TryRemoveAt(at - 1));

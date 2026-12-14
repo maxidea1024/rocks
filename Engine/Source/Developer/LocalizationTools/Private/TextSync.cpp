@@ -15,26 +15,28 @@
 #include <Localization/TextPatternOutline.h>
 #include <TextCatalog/CatalogFiles.h>
 
+#include "TextFileWriting.h"
+
 namespace rocks {
 
 namespace {
 
 // 파일 머리·항목 필드 이름이다(7.2절).
-constexpr StringView SyncFormatField = "format";
-constexpr StringView SyncCultureField = "culture";
-constexpr StringView SyncDomainField = "domain";
-constexpr StringView SyncTextsField = "texts";
+constexpr StringView SyncFormatField = TextFileFormatField;
+constexpr StringView SyncCultureField = TextFileCultureField;
+constexpr StringView SyncDomainField = TextFileDomainField;
+constexpr StringView SyncTextsField = TextFileTextsField;
 constexpr StringView SyncSourceField = "source";
 constexpr StringView SyncNoteField = "note";
 constexpr StringView SyncArgsField = "args";
 constexpr StringView SyncMaxCharsField = "maxChars";
-constexpr StringView SyncTextField = "text";
-constexpr StringView SyncTranslatedFromField = "translatedFrom";
-constexpr StringView SyncStateField = "state";
-constexpr StringView SyncAcceptedField = "accepted";
+constexpr StringView SyncTextField = TextFileTextField;
+constexpr StringView SyncTranslatedFromField = TextFileTranslatedFromField;
+constexpr StringView SyncStateField = TextFileStateField;
+constexpr StringView SyncAcceptedField = TextFileAcceptedField;
 constexpr StringView SyncDateField = "date";
 constexpr StringView SyncStateNew = "new";
-constexpr StringView SyncStateNeedsReview = "needs-review";
+constexpr StringView SyncStateNeedsReview = TextCatalogStateNeedsReview;
 constexpr StringView SyncArgNumber = "number";
 constexpr StringView SyncArgText = "text";
 
@@ -43,9 +45,6 @@ constexpr StringView SyncArgText = "text";
 constexpr usize SyncLanguageHeaderFields = 4;
 constexpr usize SyncRetiredHeaderFields = 3;
 
-// 항목에서 정한 순서로 먼저 쓰는 필드다(나머지는 이름 순).
-constexpr StringView SyncLanguageFieldOrder[] = {SyncTextField, SyncTranslatedFromField,
-                                                 SyncStateField, SyncAcceptedField};
 // Retired 항목은 source·date 다음 언어 항목 순서다(새로 옮긴 항목과 남은 항목이 같은 순서).
 constexpr StringView SyncRetiredFieldOrder[] = {SyncSourceField, SyncDateField,
                                                 SyncTextField,   SyncTranslatedFromField,
@@ -985,125 +984,6 @@ private:
         return SyncStringField(value, SyncTextField, text);
     }
 
-    // 정한 순서 필드 다음 나머지 필드를 이름 순으로 쓴다. skip은 쓰지 않을 필드다.
-    Result<void> WriteFields(JsonWriter& writer, JsonValue value, Span<const StringView> order,
-                             StringView state, Span<const StringView> skip) const noexcept {
-        for (const StringView field : order) {
-            if (field == SyncStateField && !state.IsEmpty()) {
-                if (auto written = writer.Key(field); !written) {
-                    return written;
-                }
-
-                if (auto written = writer.String(state); !written) {
-                    return written;
-                }
-
-                continue;
-            }
-
-            const JsonValue member = value.IsValid() ? value.Find(field) : JsonValue();
-            if (member.IsValid()) {
-                if (auto written = writer.Key(field); !written) {
-                    return written;
-                }
-
-                if (auto written = writer.Value(member); !written) {
-                    return written;
-                }
-            }
-        }
-
-        if (!value.IsValid()) {
-            return Result<void>::Success();
-        }
-
-        Array<usize> rest(allocator_);
-        for (usize index = 0; index < value.Size(); ++index) {
-            const StringView name = value.KeyAt(index);
-            bool listed = false;
-            for (const StringView field : order) {
-                listed = listed || field == name;
-            }
-
-            for (const StringView field : skip) {
-                listed = listed || field == name;
-            }
-
-            if (!listed) {
-                if (auto pushed = rest.TryPushBack(index); !pushed) {
-                    return pushed;
-                }
-            }
-        }
-
-        algo::Sort(rest.View(), [&value](usize left, usize right) noexcept {
-            return StringView::CompareBytes(value.KeyAt(left), value.KeyAt(right)) < 0;
-        });
-        for (const usize index : rest) {
-            if (auto written = writer.Key(value.KeyAt(index)); !written) {
-                return written;
-            }
-
-            if (auto written = writer.Value(value.ValueAt(index)); !written) {
-                return written;
-            }
-        }
-
-        return Result<void>::Success();
-    }
-
-    // 파일 머리를 쓰고 항목 객체를 연다.
-    static Result<void> BeginFile(JsonWriter& writer, StringView culture, StringView domain,
-                                  StringView entriesField) noexcept {
-        if (auto written = writer.BeginObject(); !written) {
-            return written;
-        }
-
-        if (auto written = writer.Key(SyncFormatField); !written) {
-            return written;
-        }
-
-        if (auto written = writer.Int64(TextCatalogFileFormat); !written) {
-            return written;
-        }
-
-        if (auto written = writer.Key(SyncCultureField); !written) {
-            return written;
-        }
-
-        if (auto written = writer.String(culture); !written) {
-            return written;
-        }
-
-        if (!domain.IsEmpty()) {
-            if (auto written = writer.Key(SyncDomainField); !written) {
-                return written;
-            }
-
-            if (auto written = writer.String(domain); !written) {
-                return written;
-            }
-        }
-
-        if (auto written = writer.Key(entriesField); !written) {
-            return written;
-        }
-
-        return writer.BeginObject();
-    }
-
-    static Result<void> EndFile(JsonWriter& writer) noexcept {
-        if (auto written = writer.EndObject(); !written) {
-            return written;
-        }
-
-        if (auto written = writer.EndObject(); !written) {
-            return written;
-        }
-
-        return writer.Finish();
-    }
-
     // 쓸 파일을 계획에 더한다.
     Result<void> Plan(StringView directory, StringView name, StringView text) noexcept {
         SyncPlannedFile file;
@@ -1141,7 +1021,8 @@ private:
         JsonWriterOptions options;
         options.mode = JsonNumberMode::Preserve;
         JsonWriter writer(text, options);
-        if (auto begun = BeginFile(writer, SourceCultureFolder, domain, SyncTextsField); !begun) {
+        if (auto begun = BeginTextFile(writer, SourceCultureFolder, domain, SyncTextsField);
+            !begun) {
             return begun;
         }
 
@@ -1243,7 +1124,7 @@ private:
             }
         }
 
-        return EndFile(writer);
+        return EndTextFile(writer);
     }
 
     // 번역이 있고 원문이 바뀌었는데 아직 needs-review가 아니면 needs-review로 바꿀 항목이다.
@@ -1436,7 +1317,7 @@ private:
         JsonWriterOptions options;
         options.mode = JsonNumberMode::Preserve;
         JsonWriter writer(text, options);
-        if (auto begun = BeginFile(writer, culture, domain, SyncTextsField); !begun) {
+        if (auto begun = BeginTextFile(writer, culture, domain, SyncTextsField); !begun) {
             return begun;
         }
 
@@ -1451,10 +1332,14 @@ private:
 
             const StringView state =
                 !entry.value.IsValid() && entry.state.IsEmpty() ? SyncStateNew : entry.state;
-            if (auto written = WriteFields(
-                    writer, entry.value, Span<const StringView>(SyncLanguageFieldOrder), state,
+            const TextFieldOverride stateOverride[] = {{SyncStateField, state}};
+            if (auto written = WriteTextEntryFields(
+                    writer, entry.value, Span<const StringView>(TextLanguageFieldOrder),
+                    state.IsEmpty() ? Span<const TextFieldOverride>()
+                                    : Span<const TextFieldOverride>(stateOverride),
                     entry.revived ? Span<const StringView>(SyncRetiredOwnFields)
-                                  : Span<const StringView>());
+                                  : Span<const StringView>(),
+                    allocator_);
                 !written) {
                 return written;
             }
@@ -1464,7 +1349,7 @@ private:
             }
         }
 
-        return EndFile(writer);
+        return EndTextFile(writer);
     }
 
     Result<void> BuildRetiredFile(StringView culture, const Array<SyncRetiredOut>& entries,
@@ -1472,7 +1357,8 @@ private:
         JsonWriterOptions options;
         options.mode = JsonNumberMode::Preserve;
         JsonWriter writer(text, options);
-        if (auto begun = BeginFile(writer, culture, StringView(), TextSyncRetiredMember); !begun) {
+        if (auto begun = BeginTextFile(writer, culture, StringView(), TextSyncRetiredMember);
+            !begun) {
             return begun;
         }
 
@@ -1504,15 +1390,16 @@ private:
                     return written;
                 }
 
-                if (auto written = WriteFields(
-                        writer, entry.value, Span<const StringView>(SyncLanguageFieldOrder),
-                        StringView(), Span<const StringView>(SyncRetiredOwnFields));
+                if (auto written = WriteTextEntryFields(
+                        writer, entry.value, Span<const StringView>(TextLanguageFieldOrder),
+                        Span<const TextFieldOverride>(),
+                        Span<const StringView>(SyncRetiredOwnFields), allocator_);
                     !written) {
                     return written;
                 }
-            } else if (auto written = WriteFields(writer, entry.value,
-                                                  Span<const StringView>(SyncRetiredFieldOrder),
-                                                  StringView(), Span<const StringView>());
+            } else if (auto written = WriteTextEntryFields(
+                           writer, entry.value, Span<const StringView>(SyncRetiredFieldOrder),
+                           Span<const TextFieldOverride>(), Span<const StringView>(), allocator_);
                        !written) {
                 return written;
             }
@@ -1522,7 +1409,7 @@ private:
             }
         }
 
-        return EndFile(writer);
+        return EndTextFile(writer);
     }
 
     // domain 목록(키 순 rootKeys에서 이름 순, 중복 없음)이다.

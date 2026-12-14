@@ -1,0 +1,141 @@
+#pragma once
+
+#include "EditorAssetSourceInternal.h"
+
+#include <AssetCooker/CookKeys.h>
+#include <AssetCooker/CookPublish.h>
+#include <AssetCooker/CookRootLock.h>
+#include <AssetCooker/CookTargets.h>
+#include <AssetDatabase/EditorPackageSet.h>
+#include <AssetRuntime/AssetPackagePreparer.h>
+#include <Core/Memory/UniquePtr.h>
+#include <EditorAssetSource/EditorAssetSource.h>
+#include <EditorAssetSource/EditorAssetSourceClient.h>
+
+// 원천 상태와 준비 표다(Docs/Design/AssetSystem 22.4절 5 "AS5d2 세부").
+namespace rocks {
+
+// 준비 기록의 상태다.
+enum class EditorPrepareRecordState : uint8 {
+    // 쿠킹을 기다린다(Begin이 붙을 수 있다).
+    Pending,
+    // 쿠킹이 끝났다(결과 항목 — 넘기기 전이면 handle은 Pending).
+    Cooked,
+    // 기록이 실패했다(기록 error·diagnostic — 비어 있으면 handle마다 실패가 있다).
+    Failed
+};
+
+// 준비 기록 하나다(기록 표 칸). handle만 칸 번호를 가리키고, 붙은 handle이 0이 되면 버린다.
+struct EditorPrepareRecord {
+    explicit EditorPrepareRecord(Allocator& allocator) noexcept
+        : closure(allocator), entries(allocator) {
+    }
+
+    bool live = false;
+    // 처음 Begin의 에셋이다.
+    AssetId root{};
+    // Begin 때 폐포(셸 색인의 Hard·bundle 구성원, id 오름차순)다.
+    Array<AssetId> closure;
+    // 붙은 handle의 우선순위 최댓값과 Begin 순번이다(Tick이 고르는 순서).
+    LoadPriority priority = LoadPriority::Low;
+    uint64 sequence = 0;
+    EditorPrepareRecordState state = EditorPrepareRecordState::Pending;
+    // 쿠킹 결과 항목이다(폐포 전체, id 오름차순 — AS5d2b가 채운다).
+    Array<CookedManifestEntry> entries;
+    ErrorCode error = ErrorCode::None;
+    AssetDiagnostic diagnostic{};
+    usize handles = 0;
+};
+
+// handle 표 칸이다(원천에 하나 — 기록이 여러 client의 handle을 가진다).
+struct EditorPrepareHandleSlot {
+    // 칸을 쓸 때마다 1씩 오른다(1부터, 넘치면 0을 건너뛴다).
+    uint32 generation = 0;
+    bool live = false;
+    const EditorAssetSourceClient* client = nullptr;
+    uint32 record = 0;
+    AssetId asset{};
+    LoadPriority priority = LoadPriority::Low;
+    // handle만의 실패다(쿠킹 1단계 — 없으면 None).
+    ErrorCode error = ErrorCode::None;
+    AssetDiagnostic diagnostic{};
+};
+
+// 원천 상태다(Initialize가 만들고 원천이 파괴할 때 놓는다). 멤버 순서가 파괴 순서를 정한다: client·
+// 패키지 집합이 루트 잠금보다 먼저 파괴된다(선언의 역순).
+struct EditorAssetSource::Impl {
+    explicit Impl(Allocator& owner) noexcept
+        : allocator(owner), profile(owner), settings(owner), header(owner), record(owner),
+          root(owner), verified(owner), classDefaults(owner), judge(owner), handles(owner),
+          freeHandles(owner), records(owner), freeRecords(owner), clients(owner) {
+    }
+
+    Allocator& allocator;
+    EditorAssetSourceConfig config;
+    uint64 ownerThread = 0;
+    TargetProfile profile;
+    CookSettings settings;
+    CookedManifest header;
+    // 재사용 후보 기록이다(머리 칸은 원천 머리와 같다).
+    CookedManifest record;
+    String root;
+    // 기록 항목마다 이번 세션에 확인했는지다(비면 모두 아님 — AS5d2b가 채운다).
+    Array<uint8> verified;
+    CookClassDefaultsTable classDefaults;
+    // PrimaryAsset 판정기다(원천 설정 — 폐포·PrimaryInfo).
+    CookPrimaryAssetJudge judge;
+    // handle 표·빈 칸 목록(용량은 칸 수만큼 미리 잡는다 — Release는 할당하지 않는다)이다.
+    Array<EditorPrepareHandleSlot> handles;
+    Array<uint32> freeHandles;
+    // 기록 표·빈 칸 목록이다.
+    Array<EditorPrepareRecord> records;
+    Array<uint32> freeRecords;
+    uint64 nextSequence = 0;
+    // 원천 고장 상태의 오류다(None이면 정상 — AS5d2b).
+    ErrorCode broken = ErrorCode::None;
+    // 누계와 마지막 준비다(Describe).
+    EditorAssetSourceStats totals;
+    CookRootLock cookLock;
+    UniquePtr<EditorPackageSet> packages;
+    Array<UniquePtr<EditorAssetSourceClient>> clients;
+};
+
+namespace detail {
+
+// 지금 스레드가 원천 소유 스레드인지다.
+bool OnEditorSourceThread(const EditorAssetSource::Impl& impl) noexcept;
+
+// 소유 스레드가 아니면 platform::Fatal이다(값을 돌려주지 않는 함수·접근자).
+void RequireEditorSourceThread(const EditorAssetSource::Impl& impl) noexcept;
+
+// client Begin 본문이다(22.4절 5 "AS5d2 세부" Begin 순서).
+Result<AssetPrepareHandle> BeginEditorPrepare(EditorAssetSource::Impl& impl,
+                                              const EditorAssetSourceClient& client, AssetId asset,
+                                              LoadPriority priority) noexcept;
+
+// client Status·Release 본문이다(모르는 handle은 platform::Fatal).
+AssetPrepareStatus EditorPrepareStatus(const EditorAssetSource::Impl& impl,
+                                       const EditorAssetSourceClient& client,
+                                       AssetPrepareHandle handle) noexcept;
+void ReleaseEditorPrepare(EditorAssetSource::Impl& impl, const EditorAssetSourceClient& client,
+                          AssetPrepareHandle handle) noexcept;
+
+// client의 살아 있는 handle 수다.
+usize CountEditorClientHandles(const EditorAssetSource::Impl& impl,
+                               const EditorAssetSourceClient& client) noexcept;
+
+// 표의 수(client·handle·상태별 기록)를 out에 채운다(누계는 impl.totals에서 온다).
+void DescribeEditorPrepareTables(const EditorAssetSource::Impl& impl,
+                                 EditorAssetSourceStats& out) noexcept;
+
+// 원천 머리(impl.header) 값의 게시기 설정이다(Initialize 정리·쿠킹이 같이 쓴다 — 빌림).
+CookPublishConfig EditorPublishConfigOf(const EditorAssetSource::Impl& impl) noexcept;
+
+// Tick 본문이다(22.4절 5 "AS5d2b 쿠킹 세부"): 고장 상태면 그 오류, Pending 기록이 없으면 무동작,
+// 아니면 우선순위 → Begin 순번으로 고른 기록 하나를 쿠킹한다. 기록 하나의 실패는 그 기록의
+// Failed이고, 오류는 원천 단위 오류(패키지 닫기 실패 — 고장 상태)뿐이다.
+Result<void> TickEditorSource(EditorAssetSource::Impl& impl) noexcept;
+
+} // namespace detail
+
+} // namespace rocks

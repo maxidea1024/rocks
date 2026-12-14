@@ -12,9 +12,8 @@
 #include <TargetProfiles/TargetProfile.h>
 
 // 에디터 패키지 원천이다(Docs/Design/AssetSystem 22장 SP-AS5, 22.4절 5). 셸이 하나 만들어
-// AssetManager 마다 준비자 client를 내준다(AS5d2·AS5d3). 원천은 요청한 에디터 패키지를 그때 원천
-// 쿠킹 루트
-// `<Saved>/EditorCooked/<호스트 id>`에 쿠킹하고, 세션 사이 재사용을 위해 기록 파일
+// AssetManager마다 준비자 client(CreateClient)를 내준다. 원천은 요청한 에디터 패키지를 그때 원천
+// 쿠킹 루트 `<Saved>/EditorCooked/<호스트 id>`에 쿠킹하고, 세션 사이 재사용을 위해 기록 파일
 // `EditorCookedManifest.rman`을 둔다.
 //
 // 사용 예(셸):
@@ -27,13 +26,19 @@
 //   config.engineConfigDirectory = engineConfig; config.projectConfigDirectory = projectConfig;
 //   EditorAssetSource source;
 //   if (auto ready = source.Initialize(config); !ready) { ... }   // Busy: 다른 에디터가 루트를 씀
+//   auto client = source.CreateClient();                          // AssetManager마다 하나
+//   ...
+//   source.DestroyClient(*client.Value());                        // AssetManager가 끝난 뒤
 //
-// 스레드: 공개 함수는 Initialize한 스레드에서만 부른다(아니면 WrongThread — Game 스레드).
-// 수명: 설정이 가리키는 것은 모두 원천보다 오래 산다.
+// 스레드: 공개 함수는 Initialize한 스레드에서만 부른다. Result를 돌려주는 함수는 다른 스레드면
+// WrongThread, 그 밖(DestroyClient·접근자)은 platform::Fatal이다(Game 스레드).
+// 수명: 설정이 가리키는 것은 모두 원천보다 오래 산다. client가 남았는데 원천을 파괴하면
+// platform::Fatal이다.
 namespace rocks {
 
 class AssetDatabaseLock;
 class AssetIndex;
+class EditorAssetSourceClient;
 class AssetTypeHookTable;
 class CookProcessorTable;
 class NuggetCache;
@@ -77,8 +82,34 @@ struct EditorAssetSourceConfig {
     usize maxOpenPackages = CookMaxOpenPackages;
     // 기록 파일 크기 상한이다(넘으면 깨진 기록 — 시험이 낮춘다).
     uint64 recordLimitBytes = CookedManifestMaxFileBytes;
+    // Describe 시간의 시계다(ns, 단조). null이면 platform::MonotonicNanoseconds다(시험은 고정
+    // 시계).
+    uint64 (*clock)(void* context) noexcept = nullptr;
+    void* clockContext = nullptr;
     // 원천이 소유하는 메모리의 allocator다(null이면 모듈 기본 allocator — 시험의 실패 주입용).
     Allocator* allocator = nullptr;
+};
+
+// 원천 상태다(Describe — 도구·시험).
+struct EditorAssetSourceStats {
+    // 살아 있는 client·handle 수다.
+    usize clients = 0;
+    usize handles = 0;
+    // 상태별 준비 기록 수다.
+    usize pendingRecords = 0;
+    usize cookedRecords = 0;
+    usize failedRecords = 0;
+    // 누계: 쿠킹 한 번을 돈 수(실패 포함)·쿠킹한 패키지 수·재사용한 패키지 수다.
+    uint64 preparations = 0;
+    uint64 cookedPackages = 0;
+    uint64 reusedPackages = 0;
+    // 마지막 준비: 그 기록의 뿌리(처음 Begin의 에셋 — 쿠킹 뿌리가 여럿이어도 대표 하나)·대상 수·
+    // 쿠킹 수·재사용 수·걸린 ns(설정 시계)다.
+    AssetId lastRoot{};
+    usize lastTargets = 0;
+    uint64 lastCooked = 0;
+    uint64 lastReused = 0;
+    uint64 lastNanoseconds = 0;
 };
 
 // 기록 파일 이름이다(원천 루트 바로 아래).
@@ -87,7 +118,9 @@ inline constexpr StringView EditorCookRecordFileName = "EditorCookedManifest.rma
 class ROCKS_EDITORASSETSOURCE_API EditorAssetSource final {
 public:
     EditorAssetSource() noexcept;
-    // 쿠킹 루트 잠금을 풀고 원천 패키지 집합을 파괴한다(Initialize한 스레드에서).
+    // 쿠킹 루트 잠금을 풀고 원천 패키지 집합을 파괴한다. Initialize한 원천을 다른 스레드에서
+    // 파괴하거나 client가 남았으면 platform::Fatal이다("EditorAssetSource destroyed while {Count}
+    // clients remain").
     ~EditorAssetSource();
     EditorAssetSource(const EditorAssetSource&) = delete;
     EditorAssetSource& operator=(const EditorAssetSource&) = delete;
@@ -107,6 +140,30 @@ public:
     Result<void> Initialize(const EditorAssetSourceConfig& config) noexcept;
 
     bool IsInitialized() const noexcept;
+
+    // AssetManager 하나의 준비자 client를 만든다(원천이 소유 — DestroyClient로 놓는다). 오류:
+    // Initialize 전 InvalidArgument, 다른 스레드 WrongThread, 할당 실패.
+    Result<EditorAssetSourceClient*> CreateClient() noexcept;
+
+    // client를 파괴한다(그 client를 쓰는 AssetManager가 먼저 끝나야 한다). 계약 위반은
+    // platform::Fatal이다: 그 client의 handle이 남음("EditorAssetSourceClient destroyed while
+    // {Count} prepare handles remain"), 이 원천의 client가 아님, 다른 스레드.
+    void DestroyClient(EditorAssetSourceClient& client) noexcept;
+
+    // Pending 준비 기록 하나를 쿠킹한다(없으면 무동작 — 셸이 프레임마다 부른다). 고르는 순서는 기록
+    // 우선순위(붙은 handle의 최댓값)가 높은 것 → Begin 순번이 이른 것이다. 쿠킹은 그 기록에 붙은
+    // handle들의 에셋을 뿌리로 원천 루트에 게시하고(재사용 포함) 기록 파일을 갱신한다.
+    // - 기록 하나의 실패(지운 에셋·EditorOnly로 바뀐 에셋은 그 handle만, 쿠킹 오류 진단·IO·할당
+    //   실패·색인 낡음은 기록 전체)는 그 handle·기록의 Failed이고 Tick 오류가 아니다(Status로
+    //   본다).
+    // - 기록 파일 쓰기 실패는 Warning 로그이고 준비는 계속된다.
+    // 오류: Initialize 전 InvalidArgument, 다른 스레드 WrongThread, 쿠킹 뒤 열린 패키지 닫기
+    // 실패(그 오류 — 원천은 고장 상태가 되어 이후 Tick·Begin이 같은 오류로 실패하고 남은 Pending
+    // 기록은 Failed다. 복구는 원천 재생성이다).
+    Result<void> Tick() noexcept;
+
+    // 원천 상태를 out에 채운다. 오류: Initialize 전 InvalidArgument, 다른 스레드 WrongThread.
+    Result<void> Describe(EditorAssetSourceStats& out) const noexcept;
 
     // 아래 접근자는 Initialize 뒤에만 부른다(전이면 platform::Fatal — 계약 위반).
     // 원천 쿠킹 프로필·설정이다(MakeEditorSourceProfile 결과).

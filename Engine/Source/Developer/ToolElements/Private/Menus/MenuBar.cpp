@@ -36,7 +36,9 @@ MenuBar::MenuBar(Allocator& allocator, const SharedPtr<MenuContext>& context,
         Application& app = context_->GetApplication();
         auto weak = app.WeakContext();
         auto observer = app.AddPressObserver(Application::PressObserver::CreateLambda(
-            [this](const PointerEvent&, Element* hit) noexcept { CloseIfOutside(hit); }));
+            [this](const PointerEvent&, Span<const SharedPtr<Element>> path) noexcept {
+                CloseIfOutside(path);
+            }));
         if (weak && observer) {
             app_ = Move(weak.Value());
             pressObserver_ = observer.Value();
@@ -65,11 +67,17 @@ MenuBar::~MenuBar() noexcept {
     }
 }
 
-void MenuBar::CloseIfOutside(const Element* hit) noexcept {
-    if (OpenIndex() == IndexNone ||
-        (hit && (hit->IsWithin(*this) || context_->IsInOpenMenus(*hit)))) {
-        // 막대 위 누름은 막대 버튼이, 메뉴 안 누름은 그 메뉴가 처리한다.
+void MenuBar::CloseIfOutside(Span<const SharedPtr<Element>> path) noexcept {
+    if (OpenIndex() == IndexNone) {
         return;
+    }
+
+    // 막대 위 누름은 막대 버튼이, 메뉴 안 누름은 그 메뉴가 처리한다. 경로는 라우팅 전에 잡았고
+    // 팝업 층에서 연 요소로 건너가므로 하위 메뉴 안 누름은 열린 메뉴 안 행을 지난다(20.15절).
+    for (const SharedPtr<Element>& element : path) {
+        if (element.Get() == this || context_->IsInOpenMenus(*element)) {
+            return;
+        }
     }
 
     // 누름은 이미 아래 요소에 갔다(UE 메뉴 stack이 누름 뒤 초점 바뀜으로 닫는 것).

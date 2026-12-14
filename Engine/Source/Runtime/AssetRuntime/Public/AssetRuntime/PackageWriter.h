@@ -2,6 +2,7 @@
 
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <AssetRuntime/BulkData.h>
+#include <AssetRuntime/PackageAssetRemap.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Core/Build/EngineVersion.h>
 #include <Object/ObjectRegistry.h>
@@ -161,13 +162,6 @@ public:
 
 protected:
     ~PackageBulkReplacement() = default;
-};
-
-// 복제 쓰기의 참조 바꾸기 한 쌍이다(AssetSystem 7.1절 26 A2k — Advanced Copy). from을 가리키는
-// import·Soft 값을 to로 쓴다.
-struct PackageAssetRemap {
-    AssetId from{};
-    AssetId to{};
 };
 
 struct PackageWriteOptions {

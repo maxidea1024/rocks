@@ -83,14 +83,18 @@ struct TextFindingInspection {
 // 안다). findingErrors는 Error 발견 수다.
 struct TextCatalogInspection {
     TextCatalogInspection() noexcept
-        : files(TextAllocator()), sources(TextAllocator()), entries(TextAllocator()),
-          findings(TextAllocator()), diagnostics(TextAllocator()), storage(TextAllocator()) {
+        : files(TextAllocator()), sources(TextAllocator()), rejectedSources(TextAllocator()),
+          entries(TextAllocator()), findings(TextAllocator()), diagnostics(TextAllocator()),
+          storage(TextAllocator()) {
     }
 
     // 읽은 파일 경로다(원문 언어 파일 → 언어 파일, 읽은 순 — 거부한 파일 포함).
     Array<String> files;
     // 합친 원문 항목이다(키 byte 순, 키마다 하나 — 필드 검사에서 거부한 원문 항목은 없다).
     Array<TextSourceInspection> sources;
+    // 필드 검사에서 거부한 원문 항목의 키다(키 byte 순 — 두 원문 파일에서 거부했으면 두 번 있다).
+    // 그 키의 언어 항목이 없거나 다른 까닭으로 거부돼도 원문이 거부됐음을 안다.
+    Array<StringView> rejectedSources;
     // 언어 항목이다(읽은 순 — 파일 순, 파일 안은 적힌 순).
     Array<TextEntryInspection> entries;
     // 항목 검사 발견이다(항목 순, 항목 안은 규칙 순).

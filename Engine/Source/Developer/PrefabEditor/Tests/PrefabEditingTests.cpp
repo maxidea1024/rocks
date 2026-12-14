@@ -2,6 +2,7 @@
 #include "../../AssetDatabase/Tests/EditorPackageSetTestSupport.h"
 
 #include <AssetDatabase/AssetDatabaseLock.h>
+#include <AssetRuntime/AssetDuplicateGroup.h>
 #include <Base/Compiler.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Object/ConstructionContext.h>
@@ -10,6 +11,7 @@
 #include <Prefab/PrefabModule.h>
 #include <Prefab/PrefabRevision.h>
 #include <PrefabEditor/PrefabAssetHooks.h>
+#include <PrefabEditor/PrefabDuplicateRecord.h>
 #include <PrefabEditor/PrefabCook.h>
 #include <PrefabEditor/PrefabEditSession.h>
 #include <PrefabEditor/PrefabEditing.h>
@@ -324,6 +326,29 @@ bool HasTag(const AssetIndexEntry& entry, StringView key, StringView value) noex
     }
 
     return false;
+}
+
+// 묶음 원본 찾기다(세션과 같은 꼴 — 열린 패키지의 대표 객체).
+Result<ObjectHandle> FindGroupBodySource(void* user, AssetId original) noexcept {
+    auto& packages = *static_cast<EditorPackageSet*>(user);
+    const EditorPackageInfo* info = packages.Find(original);
+    if (info == nullptr) {
+        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+    }
+
+    return packages.Registry().FindChild(packages.Access(), info->package, StringView());
+}
+
+// 묶음 원본 bulk 읽기다(세션과 같은 꼴 — 열린 패키지 저장소).
+Result<Span<const uint8>> ReadGroupBodyBulk(void* user, AssetId original,
+                                            const BulkDataRef& ref) noexcept {
+    auto& packages = *static_cast<EditorPackageSet*>(user);
+    const EditorPackageInfo* info = packages.Find(original);
+    if (info == nullptr || info->store == nullptr) {
+        return Result<Span<const uint8>>::Failure(ErrorCode::NotFound);
+    }
+
+    return info->store->ReadBulk(ref);
 }
 
 PackageDependencyKind DependencyOf(const AssetIndexEntry& entry, uint64 id) noexcept {
@@ -786,11 +811,189 @@ TEST(PrefabAsset_DuplicateRewritesSelfReference) {
 
     CHECK(rewritten && kept && bound && subobjects);
     PrefabBodyEncodeResult normalized(scene.env.allocator);
+    const PackageAssetRemap selfRewrite[] = {{FixedId(CopyId), PrefabSelfReference}};
     REQUIRE(EncodePrefabBody(scene.env.allocator, committed.registry, scene.env.types, access,
                              handles.View(), probe.Guids(), normalized, nullptr,
-                             WorldBodySoftRewrite{FixedId(CopyId), PrefabSelfReference}));
+                             WorldBodySoftRewrite{selfRewrite}));
     CHECK(ComputePrefabContentRevision(normalized.bytes.View(), copy->nodeInfo.View()) ==
           copy->contentRevision);
+}
+
+// 묶음 복제 기록(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G6 — PA1f3b1): 본문 Actor
+// 둘(SaveActor에 더한 Component 하나, 선언 subobject가 있는 SubobjectActor)인 prefab의 기록은
+// 사본을 쓰기 전에 센다. nodes는 원본 노드마다 하나이고 사본 nodeInfo의 같은 kind 행을
+// 가리킨다(선언 subobject 포함). entities는 본문 Actor 둘이다(Actor Entity는 NodeGuid라 nodes
+// 대응과 같다). 같은 묶음에서 두 번 물으면 같은 기록이다. 모르는 kind는 NotFound, 원본 bulk 읽기
+// 길이 없으면 NotFound다.
+TEST(PrefabDuplicateRecord_BodyNodesAndEntities) {
+    PrefabScene scene("prefab-duplicate-record");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.NewPrefab(PrefabId, PrefabPath));
+    const ObjectHandle self = scene.Spawn<SaveActor>();
+    const ObjectHandle owner = scene.Spawn<SubobjectActor>();
+    auto publisher = scene.world->AddComponent<PrefabEventComponent>(self);
+    REQUIRE(publisher);
+    OneGuid guids{publisher.Value(), ProbeNode};
+    const ObjectHandle roots[] = {self, owner};
+    REQUIRE(scene.Save(roots, guids.Guids()));
+    Allocator& allocator = scene.env.allocator;
+    Array<PrefabNodeInfo> before(allocator);
+    REQUIRE(before.TryAppend(scene.Asset()->nodeInfo.View()));
+    REQUIRE(before.Size() == 2 + ActorSubobjects + 1);
+
+    EditorPackageSet& set = *scene.set;
+    const PackageAssetRemap table[] = {{FixedId(PrefabId), FixedId(CopyId)}};
+    REQUIRE(set.Open(FixedId(PrefabId)));
+    const ObjectAccessContext setAccess = set.Access();
+    {
+        AssetDuplicateGroup blind(allocator, set.Registry(), setAccess, scene.hooks, table,
+                                  &FindGroupBodySource, &set);
+        auto unread = blind.Record(FixedId(PrefabId), PrefabDuplicateRecordKind);
+        REQUIRE(!unread);
+        CHECK(unread.Error() == ErrorCode::NotFound);
+    }
+
+    AssetDuplicateGroup group(allocator, set.Registry(), setAccess, scene.hooks, table,
+                              &FindGroupBodySource, &set, &ReadGroupBodyBulk);
+    constexpr Guid UnknownRecordKind{0x554e4b4e4f574e00ull, 1};
+    auto unknown = group.Record(FixedId(PrefabId), UnknownRecordKind);
+    REQUIRE(!unknown);
+    CHECK(unknown.Error() == ErrorCode::NotFound);
+    auto found = group.Record(FixedId(PrefabId), PrefabDuplicateRecordKind);
+    REQUIRE(found);
+    auto again = group.Record(FixedId(PrefabId), PrefabDuplicateRecordKind);
+    REQUIRE(again);
+    CHECK(again.Value() == found.Value());
+    const auto& record = static_cast<const PrefabDuplicateRecord&>(*found.Value());
+
+    auto copyPath = ParseLogicalPath(allocator, "/Game/Prefabs/CrateCopy");
+    REQUIRE(copyPath);
+    REQUIRE(set.Duplicate(FixedId(PrefabId), copyPath.Value(), FixedId(CopyId), table, scene.lock,
+                          nullptr, nullptr, &group));
+    const PrefabAsset* copy = scene.Asset(CopyId);
+    REQUIRE(copy != nullptr);
+    REQUIRE(copy->nodeInfo.Size() == before.Size());
+    REQUIRE(record.nodes.Size() == before.Size());
+    for (usize index = 1; index < record.nodes.Size(); ++index) {
+        CHECK(GuidLess(record.nodes[index - 1].from, record.nodes[index].from));
+    }
+
+    for (const PrefabNodeInfo& row : before) {
+        usize mapped = 0;
+        for (const EntityRemap& node : record.nodes) {
+            if (!(node.from == row.node)) {
+                continue;
+            }
+
+            ++mapped;
+            usize rows = 0;
+            for (const PrefabNodeInfo& made : copy->nodeInfo) {
+                rows += made.node == node.to && made.kind == row.kind ? 1 : 0;
+            }
+
+            CHECK(rows == 1);
+        }
+
+        CHECK(mapped == 1);
+    }
+
+    REQUIRE(record.entities.Size() == 2);
+    for (const EntityRemap& entity : record.entities) {
+        bool same = false;
+        for (const EntityRemap& node : record.nodes) {
+            same = same || (node.from == entity.from && node.to == entity.to);
+        }
+
+        CHECK(same);
+    }
+}
+
+// 묶음 복제의 본문 Soft 값(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G3·G8): 본문 Actor
+// 둘이 자기 자신과 Base를 Soft로 가리키는 프리팹과 Base를 한 묶음으로 복제한다. 사본 본문은 사본
+// 자신과 Base 사본을 가리키고 의존 표도 Base 사본이다. 사본 contentRevision은 사본 본문을 사본 id로
+// 다시 정규화한 값과 같다(정규화가 묶음 표를 받는다 — 본문 인코딩과 같은 표). 그래서 사본을
+// 평범하게 다시 복제할 수 있다(낡은 revision Unsupported가 아니다).
+TEST(PrefabAsset_GroupDuplicateBodySoft) {
+    constexpr uint64 BaseCopyId = 5604;
+    constexpr uint64 AgainId = 5605;
+    PrefabScene scene("prefab-group-body-soft");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.NewPrefab(PrefabId, PrefabPath));
+    const ObjectHandle self = scene.Spawn<SaveActor>();
+    const ObjectHandle other = scene.Spawn<SaveActor>();
+    REQUIRE(scene.world->With<SaveActor>(self, [&](SaveActor& value) noexcept {
+        return value.asset.TryAssign(FixedId(PrefabId), "").IsOk();
+    }));
+    REQUIRE(scene.world->With<SaveActor>(other, [&](SaveActor& value) noexcept {
+        return value.asset.TryAssign(FixedId(BaseId), "").IsOk();
+    }));
+    const ObjectHandle roots[] = {self, other};
+    REQUIRE(scene.Save(roots, {}));
+    const ContentHash revision = scene.Asset()->contentRevision;
+
+    Allocator& allocator = scene.env.allocator;
+    EditorPackageSet& set = *scene.set;
+    PackageAssetRemap table[] = {{FixedId(BaseId), FixedId(BaseCopyId)},
+                                 {FixedId(PrefabId), FixedId(CopyId)}};
+    if (GuidLess(table[1].from.value, table[0].from.value)) {
+        const PackageAssetRemap first = table[0];
+        table[0] = table[1];
+        table[1] = first;
+    }
+
+    REQUIRE(set.Open(FixedId(BaseId)));
+    REQUIRE(set.Open(FixedId(PrefabId)));
+    const ObjectAccessContext setAccess = set.Access();
+    AssetDuplicateGroup group(allocator, set.Registry(), setAccess, scene.hooks, table,
+                              &FindGroupBodySource, &set);
+    auto basePath = ParseLogicalPath(allocator, "/Game/BaseCopy");
+    auto copyPath = ParseLogicalPath(allocator, "/Game/Prefabs/CrateCopy");
+    auto againPath = ParseLogicalPath(allocator, "/Game/Prefabs/CrateAgain");
+    REQUIRE(basePath && copyPath && againPath);
+    REQUIRE(set.Duplicate(FixedId(BaseId), basePath.Value(), FixedId(BaseCopyId), table, scene.lock,
+                          nullptr, nullptr, &group));
+    REQUIRE(set.Duplicate(FixedId(PrefabId), copyPath.Value(), FixedId(CopyId), table, scene.lock,
+                          nullptr, nullptr, &group));
+    CHECK(scene.Asset()->contentRevision == revision);
+
+    const PrefabAsset* copy = scene.Asset(CopyId);
+    REQUIRE(copy != nullptr);
+    auto copyEntry = scene.project.index.FindById(FixedId(CopyId));
+    REQUIRE(copyEntry);
+    CHECK(DependencyOf(*copyEntry.Value(), BaseCopyId) == PackageDependencyKind::Hard);
+    CHECK(DependencyOf(*copyEntry.Value(), BaseId) == NoDependency);
+    auto body = scene.Body(CopyId);
+    REQUIRE(body);
+    Committed committed(allocator, scene.env.types);
+    REQUIRE(CommitBody(allocator, scene.env.types, *copy, body.Value(), committed));
+    const ObjectAccessContext access = committed.registry.OwnerAccess();
+    usize toSelf = 0;
+    usize toBaseCopy = 0;
+    Array<ObjectHandle> handles(allocator);
+    for (const RootRef<Object>& held : committed.roots) {
+        REQUIRE(handles.TryPushBack(held.Handle()));
+        auto value = committed.registry.Resolve<SaveActor>(access, held.Handle());
+        REQUIRE(value);
+        const AssetId target = value.Value().Get().Value()->asset.asset;
+        toSelf += target == FixedId(CopyId) ? 1 : 0;
+        toBaseCopy += target == FixedId(BaseCopyId) ? 1 : 0;
+    }
+
+    CHECK(toSelf == 1);
+    CHECK(toBaseCopy == 1);
+    auto counted = ComputePrefabNormalizedRevision(
+        allocator, committed.registry, scene.env.types, access, handles.View(), {}, FixedId(CopyId),
+        copy->nodeInfo.View(), MakePrefabCompositionView(*copy));
+    REQUIRE(counted);
+    CHECK(counted.Value().selfReference);
+    CHECK(counted.Value().contentRevision == copy->contentRevision);
+
+    REQUIRE(set.Duplicate(FixedId(CopyId), againPath.Value(), FixedId(AgainId), scene.lock));
+    const PrefabAsset* again = scene.Asset(AgainId);
+    REQUIRE(again != nullptr);
+    auto againEntry = scene.project.index.FindById(FixedId(AgainId));
+    REQUIRE(againEntry);
+    CHECK(DependencyOf(*againEntry.Value(), BaseCopyId) == PackageDependencyKind::Hard);
 }
 
 // 복제는 contentRevision 불변식을 확인한다(11.4절·16.34.2절 D6): 원형의 본문이 저장된

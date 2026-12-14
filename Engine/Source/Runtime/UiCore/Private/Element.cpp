@@ -113,6 +113,10 @@ Result<void> Element::AttachPopupLayer(const PopupRequest& popup) noexcept {
     return parent_ ? parent_->AttachPopupLayer(popup) : Result<void>::Failure(ErrorCode::NotFound);
 }
 
+SharedPtr<Element> Element::HostedPopupOwner(const Element&) const noexcept {
+    return {};
+}
+
 bool Element::IsHostedPopupLayer(const Element&) const noexcept {
     return false;
 }

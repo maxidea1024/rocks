@@ -1,6 +1,8 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
+#include <Input/InputEvent.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Application/InputAdapter.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 
@@ -193,6 +195,38 @@ TEST(UiFramework_PointerSynthesisFollowsPaintOnlyChange) {
     REQUIRE(again);
     CHECK(!again.Value());
     CHECK(app.SecondsUntilNextTimer() != pointer_synthesis_tests_file::NoWait);
+    // 합성 뒤 그리기로 쉼에 돌아온다(그리기 자체가 판을 올리지 않는다 — UP2c 리뷰 L6).
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({200, 50}, {}), 1));
+    CHECK(app.SecondsUntilNextTimer() != pointer_synthesis_tests_file::NoWait);
+}
+
+// 창이 포인터를 잃으면(PointerCaptureLost) capture만 풀고 기억은 다시 구함으로 남는다 — 커서가
+// 창 안에 남았으면 다음 합성 이동이 captor 경로로 줄였던 hover를 고친다(20.14절, UP2c 리뷰 L5).
+TEST(UiFramework_PointerSynthesisRefreshesAfterCaptureLost) {
+    SystemAllocator allocator;
+    auto row = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
+    auto first =
+        SharedPtr<pointer_synthesis_tests_file::MoveCounter>::TryMake(allocator, allocator, true);
+    auto second =
+        SharedPtr<pointer_synthesis_tests_file::MoveCounter>::TryMake(allocator, allocator);
+    REQUIRE(row && first && second);
+    REQUIRE(row.Value()->TryAddChild(first.Value()));
+    REQUIRE(row.Value()->TryAddChild(second.Value()));
+    Application app(allocator);
+    app.SetRoot(row.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({200, 50}, {}), 1));
+    InputAdapter adapter(app);
+    REQUIRE(adapter.Route(input::InputEvent::MouseMove(25, 25)));
+    REQUIRE(adapter.Route(input::InputEvent::MouseDown(input::MouseButton::Left, 25, 25)));
+    REQUIRE(adapter.Route(input::InputEvent::MouseMove(75, 25)));
+    CHECK(second.Value()->enters == 0);
+
+    REQUIRE(adapter.Route(input::InputEvent::CaptureLost()));
+    CHECK(app.SecondsUntilNextTimer() == pointer_synthesis_tests_file::NoWait);
+    auto sent = app.SynthesizePointerMoves();
+    REQUIRE(sent);
+    CHECK(sent.Value());
+    CHECK(second.Value()->enters == 1);
 }
 
 // 커서가 창을 떠나면(MouseLeave — 어댑터가 ClearHover·ForgetPointer를 부른다) 창 밖 커서로 합성하지

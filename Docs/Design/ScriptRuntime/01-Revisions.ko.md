@@ -3,6 +3,14 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 290(2026-12-15): EI6c5b2 c5a2·c5b 리뷰 반영(28장 32.56절 — 참조 필드 단위 쓰기·잃은 필드 수·생성 끝 집계·다시 묶기 되돌리기, EI6c5b3 기본값 레코드 남김).
+- 개정 289(2026-12-15): EI6c5c1 구현(28장 32.55절 — World component 재생성 API·AddComponentAt 자리 삽입).
+- 개정 288(2026-12-15): EI6c5c 상세(28장 32.54절 — 실행 중 더한 component: 단독 재생성(UE ReplaceObjectHelper)·World component 재생성 API·Actor graph의 실행 중 부분, c5c1–c5c3).
+- 개정 287(2026-12-15): EI6c5b 구현(28장 32.53절 — Core `AssignDetachedValues`(상자 다시 묶기), World 재생성 기록의 엔진 필드 분리·쓰기, 보고).
+- 개정 286(2026-12-15): EI6c5b 정정(28장 32.52절 — 엔진 필드 분리·쓰기는 World 재생성 기록, 엔진 상태·이벤트 필드 제외, Core `AssignDetachedValues` 대상 하나, 보고 경로).
+- 개정 285(2026-12-15): EI6c5a2 리뷰 반영(28장 32.51절 — 제자리 R2의 소유 Ref 옮김, 보관 놓기 수거, 표지 정리, 새 클래스 동결, 짝 보고).
+- 개정 284(2026-12-15): EI6c5b 상세(28장 32.50절 — 엔진 필드 옮기기: 기준과 다른 최상위 필드, 시작에 분리·끝에 Core `AssignDetachedValues`, 보고).
+- 개정 283(2026-12-15): EI6c5a 구현(28장 32.49절 — Core `ReadDeclaredSubobjects`, 소유 component 판정·Actor graph 부분 짝·값·참조·보고, c5a-D1 VM 기본값 합성의 component 초안).
 - 개정 282(2026-12-15): EI6c4e — EI6c4c·c4d 리뷰 반영(28장 32.48절 — `$init` fault, 넘긴 기록의 runtime·key, `ReleaseKept` 되풀이, 새 클래스 frozen).
 - 개정 281(2026-12-15): EI6c5 상세(28장 32.47절 — 소유 component 판정, Actor graph 재생성 단위, 부분 짝·값·참조, Core `ReadDeclaredSubobjects`, c5a–c5e 나눔).
 - 개정 280(2026-12-15): EI6c4d — EI6c4a·c4b 리뷰 반영(28장 32.46절 — null 블록·종료 hook 블록·`$init` 순서·집합 검사 비용·값 보고 로그, 문서 정정, 남은 시험 목록).

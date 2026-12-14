@@ -1,3 +1,4 @@
+#include <World/Navigation/AvoidanceManager.h>
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -175,12 +176,21 @@ Result<void> RegisterTestTypes(TypeRegistry& types) noexcept {
 }
 
 struct Fixture {
-    explicit Fixture(bool withPhysics) noexcept {
+    // withAvoidance면 RVO 회피 관리자도 넣는다(Docs/Design/AiRuntime 10.9절).
+    explicit Fixture(bool withPhysics, bool withAvoidance = false) noexcept {
         game.timeStep = {FrameSeconds, 0.25, 8};
         game.defaultMap.name = "Field";
+        usize count = 0;
         if (withPhysics) {
-            subsystems[0] = PhysicsWorldSubsystem::Type();
-            game.worldSubsystems = Span<const WorldSubsystemType>(subsystems, 1);
+            subsystems[count++] = PhysicsWorldSubsystem::Type();
+        }
+
+        if (withAvoidance) {
+            subsystems[count++] = AvoidanceManager::Type();
+        }
+
+        if (count != 0) {
+            game.worldSubsystems = Span<const WorldSubsystemType>(subsystems, count);
         }
 
         config.modules = &test::ProcessModules();
@@ -300,7 +310,7 @@ struct Fixture {
     SystemAllocator allocator;
     GameInstanceConfig game;
     EngineConfig config;
-    WorldSubsystemType subsystems[1];
+    WorldSubsystemType subsystems[2];
     UniquePtr<GameInstanceClient> client;
     UniquePtr<Engine> engine;
     ObjectHandle controller;
@@ -652,6 +662,188 @@ TEST(CharacterMovement_WalksAndBrakesOnFloor) {
     constexpr int BrakeFrames = 40;
     fixture.Frames(BrakeFrames);
     CHECK(NearVector(VelocityOf(world, movement), Vec3d()));
+}
+
+namespace {
+
+// 마주 걷는 두 Character 장면(Docs/Design/AiRuntime 10.9절): x ±400에서 서로를 향해 걷는다.
+constexpr double HeadOnStartX = 400.0;
+constexpr int HeadOnFrames = 150;
+// 이보다 작은 deltaTimeToPredict는 2D 이동이 0.01 cm 미만이라 피하지 않는다.
+constexpr float TinyPrediction = 1.0e-6f;
+
+struct HeadOnResult {
+    double firstX = 0.0;
+    double secondX = 0.0;
+    double maxSide = 0.0;
+    bool sawAvoidLock = false;
+    // 회피 잠금 중 속도가 잠금 속도인 frame 수다.
+    int lockHeldFrames = 0;
+};
+
+// configure(movement)로 두 이동을 고친 뒤 마주 걷는다.
+template <class Configure>
+HeadOnResult WalkHeadOn(Fixture& fixture, Configure&& configure) noexcept {
+    HeadOnResult result;
+    World& world = fixture.Current();
+    ObjectHandle first;
+    ObjectHandle firstMove;
+    ObjectHandle second;
+    ObjectHandle secondMove;
+    if (fixture.Floor().IsNull() ||
+        !fixture.SpawnCharacter(Vec3d(-HeadOnStartX, 0.0, StandHeight), first, firstMove) ||
+        !fixture.SpawnCharacter(Vec3d(HeadOnStartX, 0.0, StandHeight), second, secondMove)) {
+        return result;
+    }
+
+    CHECK(WithMovement(world, firstMove, configure));
+    CHECK(WithMovement(world, secondMove, configure));
+    fixture.Frames(2);
+    for (int frame = 0; frame < HeadOnFrames; ++frame) {
+        Push(world, first, Vec3d(1.0, 0.0, 0.0));
+        Push(world, second, Vec3d(-1.0, 0.0, 0.0));
+        fixture.Frames(1);
+        result.maxSide = math::Max(result.maxSide, math::Abs(LocationOf(world, first).y));
+        (void)WithMovement(world, firstMove, [&](CharacterMovementComponent& value) noexcept {
+            const bool locked =
+                value.AvoidanceLockTimer() > AvoidanceSettings::DefaultLockTimeAfterClean;
+            result.sawAvoidLock = result.sawAvoidLock || locked;
+            if (locked && NearVector(value.Velocity(), value.AvoidanceLockVelocity(), 1.0)) {
+                ++result.lockHeldFrames;
+            }
+        });
+    }
+
+    result.firstX = LocationOf(world, first).x;
+    result.secondX = LocationOf(world, second).x;
+    return result;
+}
+
+} // namespace
+
+// RVO 회피(Docs/Design/AiRuntime 10.9절 — UE CalcAvoidanceVelocity·UpdateDefaultAvoidance·
+// SetAvoidanceEnabled): 회피를 켠 두 Character는 옆으로 비켜 서로 지나가고(회피 잠금이 걸린다),
+// 회피가 없거나 무게 1이거나 예측 시간이 아주 짧으면(시간 인자가 frame dt가 아니라
+// deltaTimeToPredict) 마주 막힌다. 끄면 자동 정리 관리자는 자료를 수명 동안 남기고, 자동 정리가
+// 아니면 바로 지운다.
+TEST(CharacterMovement_RvoAvoidance) {
+    {
+        Fixture fixture(true, true);
+        REQUIRE(fixture.Start());
+        const HeadOnResult passed =
+            WalkHeadOn(fixture, [](CharacterMovementComponent& value) noexcept {
+                value.SetAvoidanceEnabled(true);
+            });
+        CHECK(passed.firstX > passed.secondX);
+        CHECK(passed.maxSide > 1.0);
+        CHECK(passed.sawAvoidLock);
+        CHECK(passed.lockHeldFrames > 1);
+        AvoidanceManager* avoidance = fixture.Current().GetSubsystem<AvoidanceManager>();
+        REQUIRE(avoidance != nullptr);
+        CHECK(avoidance->ObjectCount() == 2u);
+    }
+
+    {
+        Fixture fixture(true, true);
+        REQUIRE(fixture.Start());
+        const HeadOnResult blocked =
+            WalkHeadOn(fixture, [](CharacterMovementComponent&) noexcept {});
+        CHECK(blocked.firstX < blocked.secondX);
+    }
+
+    {
+        Fixture fixture(true, true);
+        REQUIRE(fixture.Start());
+        const HeadOnResult heavy =
+            WalkHeadOn(fixture, [](CharacterMovementComponent& value) noexcept {
+                CharacterMovementSettings settings = value.Settings();
+                settings.useRvoAvoidance = true;
+                settings.avoidanceWeight = 1.0f;
+                CHECK(value.SetSettings(settings));
+            });
+        CHECK(heavy.firstX < heavy.secondX);
+        CHECK(!heavy.sawAvoidLock);
+    }
+
+    {
+        // 서로 피할 그룹이 아니면 막힌다(그룹 bit가 관리자 거르기로 간다).
+        Fixture fixture(true, true);
+        REQUIRE(fixture.Start());
+        const HeadOnResult apart =
+            WalkHeadOn(fixture, [](CharacterMovementComponent& value) noexcept {
+                value.SetAvoidanceGroupMask(NavAvoidanceMask::Group1);
+                value.SetGroupsToAvoidMask(NavAvoidanceMask::Group2);
+                value.SetAvoidanceEnabled(true);
+            });
+        CHECK(apart.firstX < apart.secondX);
+    }
+
+    {
+        Fixture fixture(true, true);
+        REQUIRE(fixture.Start());
+        AvoidanceManager* avoidance = fixture.Current().GetSubsystem<AvoidanceManager>();
+        REQUIRE(avoidance != nullptr);
+        AvoidanceSettings tuning = avoidance->Settings();
+        tuning.deltaTimeToPredict = TinyPrediction;
+        REQUIRE(avoidance->SetSettings(tuning));
+        const HeadOnResult shortSight =
+            WalkHeadOn(fixture, [](CharacterMovementComponent& value) noexcept {
+                value.SetAvoidanceEnabled(true);
+            });
+        CHECK(shortSight.firstX < shortSight.secondX);
+    }
+
+    {
+        Fixture fixture(true, true);
+        REQUIRE(fixture.Start());
+        World& world = fixture.Current();
+        REQUIRE(!fixture.Floor().IsNull());
+        ObjectHandle character;
+        ObjectHandle movement;
+        REQUIRE(fixture.SpawnCharacter(Vec3d(0.0, 0.0, StandHeight), character, movement));
+        AvoidanceManager* avoidance = world.GetSubsystem<AvoidanceManager>();
+        REQUIRE(avoidance != nullptr);
+        int32 uid = -1;
+        CHECK(WithMovement(world, movement, [&](CharacterMovementComponent& value) noexcept {
+            value.SetAvoidanceEnabled(true);
+            uid = value.RvoAvoidanceUid();
+        }));
+        REQUIRE(avoidance->AvoidanceObject(uid) != nullptr);
+        CHECK(WithMovement(world, movement, [&](CharacterMovementComponent& value) noexcept {
+            value.SetAvoidanceEnabled(false);
+            CHECK(value.RvoAvoidanceUid() == 0);
+        }));
+        CHECK(!avoidance->AvoidanceObject(uid)->ShouldBeIgnored());
+        // 갱신 대상을 다시 정하면 옛 자료를 지우고 다시 등록한다 — 살아 있는 자료는 하나다(유령
+        // 없음, 10.13절 — UE는 옛 id 자료가 수명 동안 남는다).
+        auto liveObjects = [avoidance]() noexcept {
+            usize live = 0;
+            for (usize i = 0; i < avoidance->ObjectCount(); ++i) {
+                const NavAvoidanceData* data = avoidance->AvoidanceObject(static_cast<int32>(i));
+                live += data != nullptr && !data->ShouldBeIgnored() ? 1u : 0u;
+            }
+
+            return live;
+        };
+        CHECK(WithMovement(world, movement, [&](CharacterMovementComponent& value) noexcept {
+            value.SetAvoidanceEnabled(true);
+        }));
+        const usize liveBefore = liveObjects();
+        CHECK(WithMovement(world, movement, [&](CharacterMovementComponent& value) noexcept {
+            CHECK(value.SetUpdatedComponent(value.UpdatedComponent()));
+        }));
+        CHECK(liveObjects() == liveBefore);
+        CHECK(WithMovement(world, movement, [&](CharacterMovementComponent& value) noexcept {
+            value.SetAvoidanceEnabled(false);
+        }));
+        avoidance->SetAutoPurgeOutdatedObjects(false);
+        CHECK(WithMovement(world, movement, [&](CharacterMovementComponent& value) noexcept {
+            value.SetAvoidanceEnabled(true);
+            uid = value.RvoAvoidanceUid();
+            value.SetAvoidanceEnabled(false);
+        }));
+        CHECK(avoidance->AvoidanceObject(uid)->ShouldBeIgnored());
+    }
 }
 
 // 35.7절: 45 cm 이하 계단은 오르고, 그보다 높은 벽에는 막힌다.

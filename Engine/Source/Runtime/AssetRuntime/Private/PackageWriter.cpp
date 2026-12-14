@@ -46,23 +46,6 @@ Result<T> InvalidOption() noexcept {
     return Result<T>::Failure(ErrorCode::InvalidArgument);
 }
 
-// 참조 바꾸기 표(from 오름차순 — AssetSystem 7.1절 26 A2k)에서 asset의 쓸 id다. 표에 없으면
-// asset 그대로다.
-AssetId RemappedReferenceId(Span<const PackageAssetRemap> remap, AssetId asset) noexcept {
-    usize low = 0;
-    usize high = remap.Size();
-    while (low < high) {
-        const usize middle = low + (high - low) / 2;
-        if (GuidLess(remap[middle].from.value, asset.value)) {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-
-    return low < remap.Size() && remap[low].from == asset ? remap[low].to : asset;
-}
-
 // 저장 전 bulk ref 하나와 새 번호다(첫 출현 순 = 새 id 순).
 struct BulkDraft {
     BulkDataRef original{};
@@ -83,7 +66,7 @@ public:
 
     Result<AssetId> SubstituteSoftReference(const SoftReferenceInfo& info) noexcept override {
         return Result<AssetId>::Success(
-            info.asset == source_ ? self_ : RemappedReferenceId(remap_, info.asset));
+            info.asset == source_ ? self_ : RemapPackageAssetId(remap_, info.asset));
     }
 
     Result<void> CollectSoftReference(const SoftReferenceInfo& info) noexcept override {
@@ -512,7 +495,7 @@ private:
         ROCKS_ASSERT(type.IsOk());
 
         // 함께 복사한 에셋을 가리키면 사본 id로 쓴다(A2k — 객체 경로는 그대로다).
-        const ImportPackage package{RemappedReferenceId(remap_, asset.Value()),
+        const ImportPackage package{RemapPackageAssetId(remap_, asset.Value()),
                                     representative.Value(), type.Value().Id()};
         // 바꾸기로 두 패키지가 한 id가 되면(to가 바꾸지 않은 다른 참조 대상의 id) 거부한다.
         if (!remap_.IsEmpty() && types_.Contains(package.asset.value)) {
@@ -1221,7 +1204,7 @@ Result<void> ValidateOptions(Allocator& scratch, const PackageWriteOptions& opti
         }
 
         // to는 표의 어느 from도 아니다(바뀐 id가 다른 패키지의 지금 id와 겹치지 않게).
-        if (!(RemappedReferenceId(options.referenceRemap, entry.to) == entry.to)) {
+        if (!(RemapPackageAssetId(options.referenceRemap, entry.to) == entry.to)) {
             return InvalidOption<void>();
         }
     }
@@ -2069,6 +2052,21 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
     }
 
     return Result<Out>::Success(Move(result));
+}
+
+AssetId RemapPackageAssetId(Span<const PackageAssetRemap> table, AssetId asset) noexcept {
+    usize low = 0;
+    usize high = table.Size();
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        if (GuidLess(table[middle].from.value, asset.value)) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return low < table.Size() && table[low].from == asset ? table[low].to : asset;
 }
 
 } // namespace rocks

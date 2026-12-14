@@ -11,6 +11,7 @@
 #include <Localization/CultureTag.h>
 #include <LocalizationTools/TextSync.h>
 #include <Platform/File.h>
+#include <TextCatalog/CatalogFiles.h>
 
 // text-* 명령이 함께 쓰는 부분이다(Docs/Design/Localization 7.7절 "LZ3i 구현 규칙" — 도구 명령
 // 공통, 7.3절 "루트와 모듈 찾기"). 인자 `--root`·`--project`, 저장소·프로젝트의 루트와 모듈 찾기,
@@ -38,6 +39,9 @@ public:
     // name은 명령 이름(출력 줄 머리 — "text-sync"), usage는 사용법 줄(끝에 줄바꿈)이다. 둘 다
     // 정적 문자열이다.
     TextToolCommand(StringView name, StringView usage, CommandletOutput& output) noexcept;
+    // files로 읽고 쓴다(시험이 파일 시스템을 바꿔 끼운다). files는 이 객체보다 오래 산다.
+    TextToolCommand(StringView name, StringView usage, CommandletOutput& output,
+                    platform::FileSystem& files) noexcept;
     TextToolCommand(const TextToolCommand&) = delete;
     TextToolCommand& operator=(const TextToolCommand&) = delete;
 
@@ -83,6 +87,10 @@ public:
     // 모은다. 오류: IO 실패(FailedAt으로 경로를 기억한다)·할당 실패·출력 실패.
     Result<void> Collect(bool invariants) noexcept;
 
+    // Collect처럼 루트(엔진, 엔진 플러그인, 프로젝트, 프로젝트 플러그인 순)만 찾는다(코드는 읽지
+    // 않는다 — 번역 파일만 다루는 text-accept·text-status). 오류: IO 실패(FailedAt)·할당 실패.
+    Result<void> CollectRoots() noexcept;
+
     // 진단 한 줄을 표준 오류에 쓴다(`<경로>:<행>:<열>: error|warning: <메시지>`, 행 0이면
     // `<경로>: …`). 경로는 Shown으로 줄인다.
     Result<void> PrintDiagnostic(bool error, StringView file, uint32 line, uint32 column,
@@ -93,6 +101,11 @@ public:
     // `KO`)는 out에 넣지 않고 그 경로를 skipped에 담는다(알리는 것은 부른 쪽 — text-sync 비교가
     // 이미 경고했을 수 있다). 오류: IO 실패(FailedAt)·할당 실패.
     Result<void> ListCultures(Array<CultureTag>& out, Array<String>& skipped) noexcept;
+
+    // 언어 파일 진단이 이 명령에서 처음인지 보고, 처음이면 기억한다(참). 원문 언어 파일은 언어마다
+    // 다시 읽으므로 그 진단은 언어마다 같다 — text-check·text-status가 한 번만
+    // 낸다(수준·파일·행·열·메시지가 모두 같으면 같은 진단). 오류: 할당 실패.
+    Result<bool> FirstDiagnostic(const TextCatalogDiagnostic& diagnostic) noexcept;
 
     // 저장소·프로젝트 폴더 가운데 path를 담는 가장 긴 폴더 기준의 상대 경로다(없으면 그대로).
     StringView Shown(StringView path) const noexcept;
@@ -138,6 +151,8 @@ private:
     static constexpr usize LineBytes = 512;
 
     Result<void> JoinPath(StringView directory, StringView name, String& out) const noexcept;
+    // 루트를 찾고 walkCode_면 코드 문구도 모은다(Collect·CollectRoots).
+    Result<void> Gather() noexcept;
     Result<void> AddRoot(StringView localization, StringView plugin) noexcept;
     Result<void> CollectPlugins(StringView folder) noexcept;
     Result<void> TooDeep(StringView relative) noexcept;
@@ -159,9 +174,13 @@ private:
     // 지금 걷는 루트의 기준 폴더(저장소 또는 프로젝트)다.
     StringView base_;
     bool collectInvariants_ = false;
+    // 루트를 찾으며 코드도 걷는지다(CollectRoots는 걷지 않는다).
+    bool walkCode_ = true;
     Array<TextSyncRoot> roots_;
     Array<String> pluginNames_;
     Array<TextToolInvariant> invariants_;
+    // 낸 언어 파일 진단(정렬 — FirstDiagnostic)이다.
+    Array<String> shownDiagnostics_;
     Array<uint8> bytes_;
     usize modules_ = 0;
     usize texts_ = 0;

@@ -43,9 +43,9 @@ constexpr StringView CatalogTranslatedFromField = "translatedFrom";
 constexpr StringView CatalogStateField = "state";
 constexpr StringView CatalogAcceptedField = "accepted";
 constexpr StringView CatalogStateNew = "new";
-constexpr StringView CatalogStateTranslated = "translated";
-constexpr StringView CatalogStateReviewed = "reviewed";
-constexpr StringView CatalogStateNeedsReview = "needs-review";
+constexpr StringView CatalogStateTranslated = TextCatalogStateTranslated;
+constexpr StringView CatalogStateReviewed = TextCatalogStateReviewed;
+constexpr StringView CatalogStateNeedsReview = TextCatalogStateNeedsReview;
 
 // 확정 해시의 16진수 글자다.
 constexpr char CatalogHexDigits[] = "0123456789abcdef";
@@ -498,6 +498,14 @@ public:
             (void)out.sources.TryPushBack(TextSourceInspection{
                 StoredView(out.storage, record.key), StoredView(out.storage, record.source),
                 record.file, record.position.line, record.position.column});
+        }
+
+        if (auto reserved = out.rejectedSources.TryReserve(rejectedSources_.Size()); !reserved) {
+            return reserved;
+        }
+
+        for (const CatalogTextRange& key : rejectedSources_) {
+            (void)out.rejectedSources.TryPushBack(StoredView(out.storage, key));
         }
 
         out.files = Move(paths_);

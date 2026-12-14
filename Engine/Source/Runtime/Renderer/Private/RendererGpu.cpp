@@ -6709,10 +6709,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 output.shadingModelMask, !output.gbufferD.IsNull());
             const DeferredLightingShaders& directLighting =
                 output.deferredLightingDefaultLit ? defaultLitLighting_ : deferredLighting_;
-            if (auto added =
-                    AddDeferredLightingPass(graph, cache, *shaders_, directLighting, lighting);
-                !added) {
-                return added;
+            // Reflections 보기 모드는 직접광 pass를 그리지 않는다(42.5b절 RN6b).
+            if (view.view.directLighting) {
+                if (auto added =
+                        AddDeferredLightingPass(graph, cache, *shaders_, directLighting, lighting);
+                    !added) {
+                    return added;
+                }
             }
 
             // screen-space 반사(34.2절 RS10b — UE RenderScreenSpaceReflections, 조명 뒤·반사 합성
@@ -7320,6 +7323,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     volumetricFogHistoryEntry != nullptr &&
                         !volumetricFogHistoryEntry->conservativeDepth.IsNull(),
                     fogConstants);
+                // 반사·sky capture는 삼선형이다(43.5g절 BW6a — UE RenderingReflectionCaptureMask).
+                if (view.reflectionCapture || view.skyLightCapture) {
+                    fogConstants.volumetricFogTemporal.w = 0;
+                }
             }
 
             if (auto set = fogBlock.Value()->SetStruct(fogConstants); !set) {

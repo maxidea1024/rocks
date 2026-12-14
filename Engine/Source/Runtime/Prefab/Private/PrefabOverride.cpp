@@ -1,3 +1,4 @@
+#include "PrefabOverrideOrder.h"
 #include <Base/Guid.h>
 #include <Core/Algorithms.h>
 #include <Meta/PropertyPathSchema.h>
@@ -231,21 +232,6 @@ bool ValidKeyOverride(const PrefabKeyOverride& key, uint32 count) noexcept {
     return key.valueWireType == 0 ? key.value.Size() == 0 : KnownOverrideWire(key.valueWireType);
 }
 
-// (주소, 사슬, keyKind, key) 비교다.
-int CompareKeyOverride(const PrefabKeyOverride& left, const PrefabKeyOverride& right) noexcept {
-    const int unit =
-        CompareOverrideUnit(left.address, left.path.View(), right.address, right.path.View());
-    if (unit != 0) {
-        return unit;
-    }
-
-    if (left.keyKind != right.keyKind) {
-        return left.keyKind < right.keyKind ? -1 : 1;
-    }
-
-    return CompareOverrideBytes(left.key.View(), right.key.View());
-}
-
 // key 항목 규칙과 값 항목과의 공존 규칙이다.
 bool ValidKeyOverrides(const PrefabOverrideSet& set) noexcept {
     const uint32 count = static_cast<uint32>(set.addresses.Size());
@@ -253,7 +239,7 @@ bool ValidKeyOverrides(const PrefabOverrideSet& set) noexcept {
     for (usize index = 0; index < set.keys.Size(); ++index) {
         const PrefabKeyOverride& key = set.keys[index];
         if (!ValidKeyOverride(key, count) ||
-            (index != 0 && CompareKeyOverride(set.keys[index - 1], key) >= 0)) {
+            (index != 0 && ComparePrefabKeyOverride(set.keys[index - 1], key) >= 0)) {
             return false;
         }
 
@@ -693,6 +679,21 @@ Result<void> CopyPrefabOverrideSet(const PrefabOverrideSet& source,
     }
 
     return Result<void>::Success();
+}
+
+int ComparePrefabKeyOverride(const PrefabKeyOverride& left,
+                             const PrefabKeyOverride& right) noexcept {
+    const int unit =
+        CompareOverrideUnit(left.address, left.path.View(), right.address, right.path.View());
+    if (unit != 0) {
+        return unit;
+    }
+
+    if (left.keyKind != right.keyKind) {
+        return left.keyKind < right.keyKind ? -1 : 1;
+    }
+
+    return CompareOverrideBytes(left.key.View(), right.key.View());
 }
 
 } // namespace rocks

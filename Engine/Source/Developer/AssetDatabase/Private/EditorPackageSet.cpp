@@ -14,6 +14,7 @@
 #include <Core/Algorithms.h>
 #include <Core/Assert.h>
 #include <Core/Build/BuildInfo.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
 #include <Core/Optional.h>
 #include <Object/ConstructionContext.h>
@@ -30,6 +31,8 @@ using asset_database_detail::EditorIsOrphanTempName;
 using asset_database_detail::EditorTempSuffix;
 using asset_database_detail::IsSameOrUnder;
 using asset_database_detail::LogicalComponents;
+
+constexpr LogCategory LogEditorPackageSet{"Asset.Edit"};
 
 // object import를 만드는 의존 종류인지다(5.7절 5 — 닫힘을 넓히는 종류).
 bool OpensWith(PackageDependencyKind kind) noexcept {
@@ -1673,8 +1676,8 @@ Result<void> EditorPackageSet::Save(AssetId id, const AssetDatabaseLock& lock,
 Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& target, AssetId newId,
                                          Span<const PackageAssetRemap> remap,
                                          const AssetDatabaseLock& lock,
-                                         Array<EditorWarning>* warnings,
-                                         AssetDiagnostic* failure) noexcept {
+                                         Array<EditorWarning>* warnings, AssetDiagnostic* failure,
+                                         AssetDuplicateGroup* group) noexcept {
     Allocator& allocator = *allocator_;
     auto fail = [&](AssetDiagnosticCode code, ErrorCode error, AssetId related = {}) noexcept {
         AssetDiagnostic diagnostic = editor_package_detail::EditorDiagnostic(code, error, source);
@@ -1684,6 +1687,23 @@ Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& targ
     if (registry_.Get() == nullptr || config_.hooks == nullptr ||
         !lock.IsHeldFor(*config_.layout) || newId.IsNull()) {
         return fail(AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+    }
+
+    // 묶음 문맥의 표는 remap과 같아야 한다(hook과 writer가 같은 표를 본다 — G4).
+    if (group != nullptr) {
+        const Span<const PackageAssetRemap> table = group->Table();
+        bool same = table.Size() == remap.Size();
+        for (usize index = 0; same && index < table.Size(); ++index) {
+            same = table[index].from == remap[index].from && table[index].to == remap[index].to;
+        }
+
+        if (!same) {
+            Log::Error(LogEditorPackageSet,
+                       "Duplicate of {Asset} got a group whose remap table differs from the "
+                       "request remap",
+                       source.value);
+            return fail(AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+        }
     }
 
     if (creating_) {
@@ -1832,6 +1852,7 @@ Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& targ
 
     DuplicateWrite duplicate{newId, record.View()};
     duplicate.remap = remap;
+    duplicate.group = group;
     if (auto written = WriteAndReplace(info, plan, warnings, diagnostic, &duplicate); !written) {
         return editor_package_detail::EditorFail<void>(failure, diagnostic);
     }
@@ -2860,6 +2881,46 @@ Result<void> EditorPackageSet::WriteVerified(const EditorPackageInfo& info,
     return Result<void>::Success();
 }
 
+Result<bool> EditorPackageSet::IsValueGraphCopy(Span<const PackageAssetRemap> remap,
+                                                AssetId copy) noexcept {
+    AssetId original{};
+    for (const PackageAssetRemap& entry : remap) {
+        if (entry.to == copy) {
+            original = entry.from;
+        }
+    }
+
+    if (original.IsNull()) {
+        return Result<bool>::Success(false);
+    }
+
+    const EditorPackageInfo* source = Find(original);
+    if (source == nullptr) {
+        Log::Error(LogEditorPackageSet,
+                   "Group duplicate source {Asset} is not open; the group opens every source "
+                   "before writing",
+                   original.value);
+        return Result<bool>::Failure(ErrorCode::NotFound);
+    }
+
+    auto representative = registry_->FindChild(Access(), source->package, StringView());
+    if (!representative) {
+        return Result<bool>::Failure(representative.Error());
+    }
+
+    TypeId type{};
+    {
+        auto lease = registry_->AcquireType(Access(), representative.Value());
+        if (!lease) {
+            return Result<bool>::Failure(lease.Error());
+        }
+
+        type = lease.Value().Id();
+    }
+
+    return config_.hooks->IsValueGraphRepresentative(type);
+}
+
 Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan& plan,
                                                Array<EditorWarning>* warnings,
                                                AssetDiagnostic& diagnostic,
@@ -2941,9 +3002,9 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
             valueGraph = graph.Value();
         }
 
-        if (auto prepared =
-                config_.hooks->PrepareDuplicate(*registry_, Access(), representative.Value(),
-                                                type.Value().Id(), duplicate->id, duplicateBulk);
+        if (auto prepared = config_.hooks->PrepareDuplicate(
+                *registry_, Access(), representative.Value(), type.Value().Id(), duplicate->id,
+                duplicateBulk, duplicate->group);
             !prepared) {
             discard();
             return fail(AssetDiagnosticCode::None, prepared.Error());
@@ -2990,14 +3051,29 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
         return written;
     }
 
-    // 값 그래프 본문(bulk) 안의 Soft 값과 본문 revision은 바꾸기 표를 따르지 않는다(AssetSystem
-    // 7.1절 26 A2k 한계 — Docs/Design/RocksStrata 36.5절 PA1f3). 사본이 함께 복사한 다른 에셋을
-    // 참조하면 본문이 원본을 가리킨 채 남으므로 쓰지 않는다.
+    // 값 그래프 본문(bulk) 안의 값은 묶음 문맥이 있을 때만 바꾸기 표를 따른다(Docs/Design/Prefab/
+    // 31-GroupDuplicate.ko.md 16.39.2절 G3·G4). 묶음이 없으면 함께 복사한 다른 에셋을 가리키는
+    // 사본을 쓰지 않는다(본문이 원본을 가리킨 채 남는다). 묶음이 있어도 prefab·레벨 사본을 가리키는
+    // Hard 의존(배치·중첩 — 원형 기준 Entity 값과 해석 키를 다시 매겨야 한다)은 프리팹 기록 전에는
+    // 받지 않는다(16.39.3절 PA1f3a).
     if (valueGraph) {
         for (const PackageDependencyEntry& dependency : reread.contents.dependencies) {
             bool copied = false;
             for (const PackageAssetRemap& entry : duplicate->remap) {
                 copied = copied || (entry.to == dependency.asset && !(entry.to == duplicate->id));
+            }
+
+            if (copied && duplicate->group != nullptr) {
+                copied = false;
+                if (dependency.kind == PackageDependencyKind::Hard) {
+                    auto graph = IsValueGraphCopy(duplicate->remap, dependency.asset);
+                    if (!graph) {
+                        discard();
+                        return fail(AssetDiagnosticCode::None, graph.Error());
+                    }
+
+                    copied = graph.Value();
+                }
             }
 
             if (copied) {

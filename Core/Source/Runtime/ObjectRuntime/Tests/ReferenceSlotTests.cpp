@@ -315,6 +315,60 @@ TEST(ReferenceSlot_DeclaredSubobjectInSlot) {
     CHECK(after && after.Value().IsNull());
 }
 
+// 살아 있는 객체의 선언 subobject 읽기(ScriptRuntime 28장 32.47절 c5-D7): 펼친 표 순서의
+// SubobjectGuid와 소유 필드 값(칸 필드 포함), 비운 필드는 null, 표 없는 타입은 0, out이 모자라면
+// InvalidArgument(out 그대로), null owner는 Resolve 오류다.
+TEST(ReferenceSlot_ReadDeclaredSubobjects) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    RootRef<Object> owner;
+    ObjectHandle parts[MaxClassSubobjects];
+    {
+        ConstructionContext transaction(fixture.registry, fixture.access);
+        auto made = transaction.Create<SubobjectOwner>(SlotOwnerType);
+        REQUIRE(made);
+        auto created = transaction.CreateDeclaredSubobjects(made.Value(), parts);
+        REQUIRE(created && created.Value() == 4);
+        auto committed = transaction.Commit();
+        REQUIRE(committed);
+        owner = Move(committed.Value());
+    }
+
+    auto type = fixture.registry.AcquireType(fixture.access, owner.Handle());
+    REQUIRE(type);
+    const Span<const SubobjectSchema> table = type.Value().Schema().subobjects;
+    REQUIRE(table.Size() == 4);
+    DeclaredSubobjectValue read[MaxClassSubobjects];
+    auto count = fixture.registry.ReadDeclaredSubobjects(fixture.access, owner.Handle(), read);
+    REQUIRE(count && count.Value() == 4);
+    for (usize index = 0; index < 4; ++index) {
+        CHECK(read[index].id == table[index].id);
+        CHECK(read[index].object == parts[index]);
+    }
+
+    // 비운 소유 필드는 null로 읽는다.
+    auto cleared = fixture.registry.ClearSubobjectField(fixture.access, owner.Handle(), parts[3]);
+    REQUIRE(cleared && cleared.Value());
+    count = fixture.registry.ReadDeclaredSubobjects(fixture.access, owner.Handle(), read);
+    REQUIRE(count && count.Value() == 4);
+    CHECK(read[3].object.IsNull());
+    CHECK(read[2].object == parts[2]);
+
+    // 표 없는 타입은 0이다.
+    count = fixture.registry.ReadDeclaredSubobjects(fixture.access, parts[0], read);
+    CHECK(count && count.Value() == 0);
+
+    // out이 표보다 작으면 InvalidArgument이고 out은 그대로다.
+    DeclaredSubobjectValue small[3];
+    count = fixture.registry.ReadDeclaredSubobjects(fixture.access, owner.Handle(), small);
+    CHECK(!count && count.Error() == ErrorCode::InvalidArgument);
+    CHECK(small[0].object.IsNull());
+
+    count = fixture.registry.ReadDeclaredSubobjects(fixture.access, ObjectHandle{}, read);
+    CHECK(!count);
+}
+
 // 칸만이 붙잡은 객체가 GC에 살아남고, 칸 주인이 사라지면 회수된다(참조 위치 표 켬·끔 — XF-D34).
 // 같은 trace의 두 타입(SubobjectPart·칸 2개 파생)이 GC 항목을 나눈다.
 void CheckSlotKeepsAlive(bool tables) noexcept {

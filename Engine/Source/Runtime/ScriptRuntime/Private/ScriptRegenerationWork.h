@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Object/ObjectHandle.h>
+#include <ScriptRuntime/ScriptRegeneration.h>
 #include <SparksVm/VmSession.h>
 
 // R3 재생성 한 묶음의 작업 기록이다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.42절 c4b-D2·
@@ -11,10 +12,31 @@ namespace rocks::detail {
 
 struct ScriptClassRecord;
 
+inline constexpr uint32 NoRegenerationParent = ~uint32{0};
+
+// 재생성 뿌리의 선언 subobject 하나다(32.47절 c5-D3 — 펼친 표 순서, 엔진 component의 중첩 선언
+// subobject는 너비 우선): 부모 부분 번호(뿌리 바로 아래면 NoRegenerationParent), SubobjectGuid, 옛
+// 객체 타입, 옛 객체, 이 runtime의 Sparks instance인지와 그 열쇠·보관한 VM 값, 짝 지은 새 객체.
+struct ScriptRegenerationPart {
+    explicit ScriptRegenerationPart(Allocator& allocator) noexcept : saved(allocator) {
+    }
+
+    uint32 parent = NoRegenerationParent;
+    Guid id{};
+    TypeId type{};
+    ObjectHandle old;
+    bool script = false;
+    uint64 vm = 0;
+    sparks::VmSavedValues saved;
+    ObjectHandle fresh;
+};
+
 // 재생성할 객체 하나다: 옛 instance 열쇠(instances_ key — VM 참조 교체의 from), 옛 객체, 옛 클래스
-// 기록(로그 이름 — 확정 뒤에도 SettleReload까지 retired로 산다), 보관한 VM 값, 만든 새 객체.
+// 기록(로그 이름 — 확정 뒤에도 SettleReload까지 retired로 산다), 보관한 VM 값, 만든 새 객체,
+// 선언 subobject 부분(c5-D3).
 struct ScriptRegenerationItem {
-    explicit ScriptRegenerationItem(Allocator& allocator) noexcept : saved(allocator) {
+    explicit ScriptRegenerationItem(Allocator& allocator) noexcept
+        : saved(allocator), parts(allocator) {
     }
 
     uint64 vm = 0;
@@ -22,6 +44,9 @@ struct ScriptRegenerationItem {
     const ScriptClassRecord* record = nullptr;
     sparks::VmSavedValues saved;
     ObjectHandle fresh;
+    Array<ScriptRegenerationPart> parts;
+    // 처리기 Restore의 엔진 필드 결과다(생성을 끝내야 보고에 옮긴 수로 센다 — 32.56절 c5b2-D3).
+    ScriptRegenerationRestoreReport fields;
 };
 
 struct ScriptRegeneration {

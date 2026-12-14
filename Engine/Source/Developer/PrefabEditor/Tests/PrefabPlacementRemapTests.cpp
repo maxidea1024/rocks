@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
@@ -183,7 +184,7 @@ TEST(PrefabPlacementRemap_ApplyRewritesPayloadKinds) {
         added.record = Move(built.Value());
         REQUIRE(set.added.TryPushBack(Move(added)));
 
-        REQUIRE(hook.apply(allocator, element, FreshInstance, Table));
+        REQUIRE(hook.apply(allocator, nullptr, element, FreshInstance, Table));
         CHECK(placement.instanceGuid == FreshInstance);
         CHECK(ReadGuid(set.values[0].payload.View()) == LevelActorNew);
         CHECK(ReadGuid(set.values[1].payload.View()) == OwnNode);
@@ -225,7 +226,7 @@ TEST(PrefabPlacementRemap_ApplyRewritesPayloadKinds) {
         value.wireType = static_cast<uint32>(WireType::RecordList);
         value.payload = Move(list);
         REQUIRE(placement.overrides.values.TryPushBack(Move(value)));
-        CHECK(ErrorOf(hook.apply(allocator, element, FreshInstance, Table)) ==
+        CHECK(ErrorOf(hook.apply(allocator, nullptr, element, FreshInstance, Table)) ==
               ErrorCode::CorruptData);
     }
 
@@ -235,8 +236,77 @@ TEST(PrefabPlacementRemap_ApplyRewritesPayloadKinds) {
         CHECK(ErrorOf(hook.instance(wrong)) == ErrorCode::TypeMismatch);
         Array<EntityRemap> out(allocator);
         CHECK(ErrorOf(hook.derive(nullptr, wrong, FreshInstance, out)) == ErrorCode::TypeMismatch);
-        CHECK(ErrorOf(hook.apply(allocator, wrong, FreshInstance, Table)) ==
+        CHECK(ErrorOf(hook.apply(allocator, nullptr, wrong, FreshInstance, Table)) ==
               ErrorCode::TypeMismatch);
+    }
+}
+
+namespace {
+
+// apply Soft 시험의 원본·사본 asset이다(16.39.2절 G5).
+constexpr AssetId SoftOriginal{Guid{0x50534f46ull, 1}};
+constexpr AssetId SoftCopy{Guid{0x50534f46ull, 2}};
+constexpr AssetId SoftOutside{Guid{0x50534f46ull, 3}};
+
+AssetId MapSoftOriginal(void*, AssetId asset) noexcept {
+    return asset == SoftOriginal ? SoftCopy : asset;
+}
+
+// Soft 값 wire byte(asset + 빈 경로)다.
+Array<uint8> SoftWire(Allocator& allocator, AssetId asset) noexcept {
+    ArchiveWriter writer(allocator);
+    CHECK(writer.WriteGuid(asset.value));
+    CHECK(writer.WriteString(""));
+    Array<uint8> out(allocator);
+    CHECK(out.TryAppend(writer.View()));
+    return out;
+}
+
+} // namespace
+
+// apply의 Soft 바꾸기(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G5): assets의
+// softAsset이 있으면 override 값 payload의 Soft asset을 그것으로 고치고 표 밖 값은 그대로다.
+// assets가 없거나 softAsset이 null이면 Soft 값을 바꾸지 않는다(Entity 다시 매기기는 그대로 한다).
+TEST(PrefabPlacementRemap_ApplyRewritesSoftPayload) {
+    RemapScene scene;
+    REQUIRE(scene.registered);
+    Allocator& allocator = scene.allocator;
+    const EntityRemapPlacementHook& hook = PrefabPlacementRemapHook();
+    const auto make = [&](InstancedStruct<>& element) noexcept {
+        REQUIRE(element.Emplace<PrefabPlacement>(scene.types, allocator));
+        PrefabPlacement& placement = *element.Get<PrefabPlacement>();
+        placement.instanceGuid = OldInstance;
+        for (const AssetId asset : {SoftOriginal, SoftOutside}) {
+            PrefabValueOverride value(allocator);
+            value.address = 1;
+            REQUIRE(value.path.TryPushBack(UnitField));
+            value.wireType = static_cast<uint32>(WireType::SoftObjectReference);
+            value.payload = SoftWire(allocator, asset);
+            REQUIRE(placement.overrides.values.TryPushBack(Move(value)));
+        }
+    };
+
+    EntityRemapAssets assets;
+    assets.softAsset = &MapSoftOriginal;
+    const EntityRemapAssets noSoft;
+    {
+        InstancedStruct<> element;
+        make(element);
+        REQUIRE(hook.apply(allocator, &assets, element, FreshInstance, Table));
+        const PrefabPlacement& placement = *element.Get<PrefabPlacement>();
+        CHECK(placement.instanceGuid == FreshInstance);
+        CHECK(ReadGuid(placement.overrides.values[0].payload.View()) == SoftCopy.value);
+        CHECK(ReadGuid(placement.overrides.values[1].payload.View()) == SoftOutside.value);
+    }
+
+    for (const EntityRemapAssets* without : {static_cast<const EntityRemapAssets*>(nullptr),
+                                             static_cast<const EntityRemapAssets*>(&noSoft)}) {
+        InstancedStruct<> element;
+        make(element);
+        REQUIRE(hook.apply(allocator, without, element, FreshInstance, Table));
+        const PrefabPlacement& placement = *element.Get<PrefabPlacement>();
+        CHECK(placement.instanceGuid == FreshInstance);
+        CHECK(ReadGuid(placement.overrides.values[0].payload.View()) == SoftOriginal.value);
     }
 }
 
@@ -443,7 +513,7 @@ TEST(PrefabPlacementRemap_FramedPlacementClearsFrame) {
             CHECK(!HasRemap(out.View(), DerivePrefabEntityId(OldInstance, NodeA),
                             DerivePrefabEntityId(FreshInstance, NodeA)));
 
-            REQUIRE(hook.apply(allocator, element, FreshInstance, out.View()));
+            REQUIRE(hook.apply(allocator, nullptr, element, FreshInstance, out.View()));
             CHECK(placement.instanceGuid == FreshInstance);
             CHECK(placement.entityFrame.IsEmpty());
         }

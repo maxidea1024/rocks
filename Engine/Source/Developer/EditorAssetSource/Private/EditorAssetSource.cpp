@@ -1,4 +1,4 @@
-#include "EditorAssetSourceInternal.h"
+#include "EditorAssetSourceImpl.h"
 #include "EditorCookRecord.h"
 
 #include <AssetCooker/CookKeys.h>
@@ -18,32 +18,9 @@
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 
-// 에디터 패키지 원천의 Initialize다(Docs/Design/AssetSystem 22.4절 5 "AS5d 세부" — AS5d1).
+// 에디터 패키지 원천의 Initialize·client 관리·Describe다(Docs/Design/AssetSystem 22.4절 5 "AS5d
+// 세부"· "AS5d2 세부").
 namespace rocks {
-
-// 원천 상태다(Initialize가 만들고 원천이 파괴할 때 놓는다). 멤버 순서가 파괴 순서를 정한다: 패키지
-// 집합이 루트 잠금보다 먼저 파괴된다.
-struct EditorAssetSource::Impl {
-    explicit Impl(Allocator& owner) noexcept
-        : allocator(owner), profile(owner), settings(owner), header(owner), record(owner),
-          root(owner), verified(owner), classDefaults(owner) {
-    }
-
-    Allocator& allocator;
-    EditorAssetSourceConfig config;
-    uint64 ownerThread = 0;
-    TargetProfile profile;
-    CookSettings settings;
-    CookedManifest header;
-    // 재사용 후보 기록이다(항목만 뜻이 있다 — 머리는 header).
-    CookedManifest record;
-    String root;
-    // 기록 항목마다 이번 세션에 확인했는지다(비면 모두 아님 — AS5d2가 채운다).
-    Array<uint8> verified;
-    CookClassDefaultsTable classDefaults;
-    CookRootLock cookLock;
-    UniquePtr<EditorPackageSet> packages;
-};
 
 namespace {
 
@@ -166,10 +143,14 @@ Result<void> FilterEditorCookRecord(EditorAssetSource::Impl& impl) noexcept {
         drop[at] = same.Value() ? 0 : 1;
     }
 
-    const usize removed = detail::DropCookRecordEntries(impl.record, drop.View(), impl.verified);
-    if (removed != 0) {
+    auto removed = detail::DropCookRecordEntries(impl.record, drop.View(), impl.verified);
+    if (!removed) {
+        return Result<void>::Failure(removed.Error());
+    }
+
+    if (removed.Value() != 0) {
         Log::Info(detail::LogEditorAssetSource, "Editor cook record dropped {Count} stale entries",
-                  removed);
+                  removed.Value());
     }
 
     return Result<void>::Success();
@@ -178,21 +159,7 @@ Result<void> FilterEditorCookRecord(EditorAssetSource::Impl& impl) noexcept {
 // 원천 루트를 정리한다(게시기 Begin — `.staging` 고아 — 뒤 기록이 가리키지 않는 패키지 파일을
 // 지운다). 못 지운 파일은 Warning 로그다. 오류: 디렉터리 만들기·열거 IO 오류, 할당 실패.
 Result<void> CleanEditorCookRoot(EditorAssetSource::Impl& impl) noexcept {
-    const CookedManifest& header = impl.header;
-    CookPublishConfig config;
-    config.files = impl.config.files;
-    config.savedDirectory = impl.config.layout->SavedDirectory();
-    config.rootKind = CookRootKind::EditorSource;
-    config.profileId = header.profileId.View();
-    config.profileSettings = header.profileSettings;
-    config.cookSettings = header.cookSettings;
-    config.engineContentSettings = header.engineContentSettings;
-    config.shaderSettings = header.shaderSettings;
-    config.cookerVersion = header.cookerVersion;
-    config.cookedBy = header.cookedBy;
-    config.backends =
-        Span<const CookedManifestBackend>(header.backends.Data(), header.backends.Size());
-    CookPublisher publisher(impl.allocator, config);
+    CookPublisher publisher(impl.allocator, detail::EditorPublishConfigOf(impl));
     Result<void> cleaned = publisher.Begin(impl.cookLock);
     if (cleaned) {
         cleaned = publisher.RemoveUnreferenced(impl.record);
@@ -271,6 +238,10 @@ Result<void> InitializeEditorAssetSource(EditorAssetSource::Impl& impl) noexcept
         return built;
     }
 
+    if (auto judged = impl.judge.Initialize(*config.types, impl.settings); !judged) {
+        return judged;
+    }
+
     const CookConfigContext context{&allocator,
                                     config.files,
                                     &impl.packages->Registry(),
@@ -296,6 +267,11 @@ Result<void> InitializeEditorAssetSource(EditorAssetSource::Impl& impl) noexcept
         return filtered;
     }
 
+    // 기록 머리를 원천 머리로 맞춘다(cookedBy·backends도 — 빈 기록도 그대로 쓸 수 있게).
+    if (auto aligned = detail::AlignCookRecordHeader(impl.record, impl.header); !aligned) {
+        return aligned;
+    }
+
     return CleanEditorCookRoot(impl);
 }
 
@@ -305,14 +281,44 @@ RequireInitialized(const UniquePtr<EditorAssetSource::Impl>& impl) noexcept {
         platform::Fatal("EditorAssetSource used before Initialize");
     }
 
+    detail::RequireEditorSourceThread(*impl);
     return *impl;
 }
 
 } // namespace
 
+CookPublishConfig detail::EditorPublishConfigOf(const EditorAssetSource::Impl& impl) noexcept {
+    const CookedManifest& header = impl.header;
+    CookPublishConfig config;
+    config.files = impl.config.files;
+    config.savedDirectory = impl.config.layout->SavedDirectory();
+    config.rootKind = CookRootKind::EditorSource;
+    config.profileId = header.profileId.View();
+    config.profileSettings = header.profileSettings;
+    config.cookSettings = header.cookSettings;
+    config.engineContentSettings = header.engineContentSettings;
+    config.shaderSettings = header.shaderSettings;
+    config.cookerVersion = header.cookerVersion;
+    config.cookedBy = header.cookedBy;
+    config.backends =
+        Span<const CookedManifestBackend>(header.backends.Data(), header.backends.Size());
+    return config;
+}
+
 EditorAssetSource::EditorAssetSource() noexcept = default;
 
-EditorAssetSource::~EditorAssetSource() = default;
+EditorAssetSource::~EditorAssetSource() {
+    if (impl_ == nullptr) {
+        return;
+    }
+
+    detail::RequireEditorSourceThread(*impl_);
+    if (!impl_->clients.IsEmpty()) {
+        Log::Fatal(detail::LogEditorAssetSource,
+                   "EditorAssetSource destroyed while {Count} clients remain",
+                   impl_->clients.Size());
+    }
+}
 
 Result<void> EditorAssetSource::Initialize(const EditorAssetSourceConfig& config) noexcept {
     if (impl_ != nullptr) {
@@ -345,6 +351,81 @@ Result<void> EditorAssetSource::Initialize(const EditorAssetSourceConfig& config
 
 bool EditorAssetSource::IsInitialized() const noexcept {
     return impl_ != nullptr;
+}
+
+Result<EditorAssetSourceClient*> EditorAssetSource::CreateClient() noexcept {
+    if (impl_ == nullptr) {
+        return Result<EditorAssetSourceClient*>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!detail::OnEditorSourceThread(*impl_)) {
+        return Result<EditorAssetSourceClient*>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (auto reserved = impl_->clients.TryReserve(impl_->clients.Size() + 1); !reserved) {
+        return Result<EditorAssetSourceClient*>::Failure(reserved.Error());
+    }
+
+    auto made = UniquePtr<EditorAssetSourceClient>::TryMake(
+        impl_->allocator, EditorAssetSourceClient::CreationKey(), *impl_);
+    if (!made) {
+        return Result<EditorAssetSourceClient*>::Failure(made.Error());
+    }
+
+    EditorAssetSourceClient* client = made.Value().Get();
+    (void)impl_->clients.TryPushBack(Move(made.Value()));
+    return Result<EditorAssetSourceClient*>::Success(client);
+}
+
+void EditorAssetSource::DestroyClient(EditorAssetSourceClient& client) noexcept {
+    if (impl_ == nullptr) {
+        platform::Fatal("EditorAssetSourceClient does not belong to this EditorAssetSource");
+    }
+
+    detail::RequireEditorSourceThread(*impl_);
+    for (usize at = 0; at < impl_->clients.Size(); ++at) {
+        if (impl_->clients[at].Get() != &client) {
+            continue;
+        }
+
+        const usize handles = detail::CountEditorClientHandles(*impl_, client);
+        if (handles != 0) {
+            Log::Fatal(detail::LogEditorAssetSource,
+                       "EditorAssetSourceClient destroyed while {Count} prepare handles remain",
+                       handles);
+        }
+
+        // 줄이기라 할당하지 않는다.
+        (void)impl_->clients.TryRemoveAt(at, 1);
+        return;
+    }
+
+    platform::Fatal("EditorAssetSourceClient does not belong to this EditorAssetSource");
+}
+
+Result<void> EditorAssetSource::Tick() noexcept {
+    if (impl_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!detail::OnEditorSourceThread(*impl_)) {
+        return Result<void>::Failure(ErrorCode::WrongThread);
+    }
+
+    return detail::TickEditorSource(*impl_);
+}
+
+Result<void> EditorAssetSource::Describe(EditorAssetSourceStats& out) const noexcept {
+    if (impl_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!detail::OnEditorSourceThread(*impl_)) {
+        return Result<void>::Failure(ErrorCode::WrongThread);
+    }
+
+    detail::DescribeEditorPrepareTables(*impl_, out);
+    return Result<void>::Success();
 }
 
 const TargetProfile& EditorAssetSource::Profile() const noexcept {

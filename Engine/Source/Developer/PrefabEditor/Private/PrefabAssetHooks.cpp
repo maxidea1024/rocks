@@ -1,6 +1,7 @@
 #include "PrefabOverrideEntityRemap.h"
 #include "PrefabPlacementEntities.h"
 
+#include <AssetRuntime/AssetDuplicateGroup.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Algorithms.h>
 #include <Core/Containers/HashMap.h>
@@ -11,10 +12,12 @@
 #include <Platform/Fatal.h>
 #include <Prefab/PrefabAsset.generated.h>
 #include <Prefab/PrefabBody.h>
+#include <Prefab/PrefabOverride.h>
 #include <Prefab/PrefabPlacement.generated.h>
 #include <Prefab/PrefabRevision.h>
 #include <Prefab/PrefabSpawn.h>
 #include <PrefabEditor/PrefabAssetHooks.h>
+#include <PrefabEditor/PrefabDuplicateRecord.h>
 #include <World/EntityRemap.h>
 
 // PrefabAsset 에셋 hook이다(Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md 11.4절, 복제는
@@ -148,7 +151,8 @@ void SwapPrefabCopyValue(T& left, T& right) noexcept {
 class PrefabCopyFields final : public AssetDuplicateFields {
 public:
     explicit PrefabCopyFields(Allocator& allocator) noexcept
-        : nodeInfo(allocator), nested(allocator), aliases(allocator), crossReferences(allocator) {
+        : nodeInfo(allocator), overrides(allocator), nested(allocator), aliases(allocator),
+          crossReferences(allocator) {
     }
 
     Result<void> Write(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -170,6 +174,7 @@ public:
 
     Array<PrefabNodeInfo> nodeInfo;
     ContentHash contentRevision{};
+    PrefabOverrideSet overrides;
     Array<PrefabPlacement> nested;
     Array<PrefabNodeAlias> aliases;
     Array<PrefabCrossReference> crossReferences;
@@ -191,6 +196,7 @@ private:
         PrefabAsset& prefab = *pointer.Value();
         SwapPrefabCopyValue(prefab.nodeInfo, nodeInfo);
         SwapPrefabCopyValue(prefab.contentRevision, contentRevision);
+        SwapPrefabCopyValue(prefab.overrides, overrides);
         SwapPrefabCopyValue(prefab.nested, nested);
         SwapPrefabCopyValue(prefab.aliases, aliases);
         SwapPrefabCopyValue(prefab.crossReferences, crossReferences);
@@ -519,16 +525,40 @@ Result<void> DuplicateStale(AssetId original) noexcept {
     return Result<void>::Failure(ErrorCode::Unsupported);
 }
 
-// PrefabAsset 복제 hook이다(16.34.2절 D8). 원본 본문을 정책 없는 임시 Registry로 해석하고(모든
-// root) 옛 정규화 revision을 대조한 뒤(어긋나면 Unsupported와 "다시 저장" 로그), 본문
-// NodeGuid·Actor entityGuid(D1)와 중첩 배치 Entity 틀(D2)을 사본 id에서 파생한 값으로 바꾸고,
-// 본문·중첩 집합의 SoftEntityId(D3·D4)와 노드를 가리키는 칸(D5)을 따라 고친다. 원본 자신을 가리키는
-// Soft 값은 사본 id로 바꿔 다시 인코딩한다. 사본 bulk는 ReplaceBulk, 사본 칸은 ReplaceFields로
-// 준다(원본 패키지· 메모리 칸은 바뀌지 않는다). 모르는 타입은 건너뛰지 않는다(NotFound). variant와
-// 빈 prefab(본문·중첩 모두 없음)은 바꿀 것이 없다. 본문 없이 중첩만 있는 prefab은 틀·집합 값과
-// revision만 바꾼다.
-Result<void> DuplicatePrefab(const AssetTypeHookContext& context,
-                             AssetDuplicateSink& sink) noexcept {
+// 원본 패키지 bulk 읽기다(복제 hook은 sink, 기록 hook은 묶음 — 31-GroupDuplicate.ko.md 16.39.2절
+// G6). user는 read가 해석한다.
+struct PrefabCopyBulk {
+    AssetDuplicateBulkReader read = nullptr;
+    void* user = nullptr;
+};
+
+// 복제 계산 결과다(쓰기 없음 — 16.34.2절 D8·16.39.2절 G6). fields가 null이면 바꿀 것이
+// 없다(variant· 빈 prefab에 payload Soft 값도 없음). hasBody면 bytes가 사본 본문이다(body ref
+// 자리에 쓴다). nodes는 원본 NodeGuid → 사본 NodeGuid(선언 subobject 포함), entities는 본문 Actor
+// Entity와 중첩 펼친 값의 옛 → 새 대응이다(둘 다 from 정렬·중복 없음).
+struct PrefabCopyPlan {
+    explicit PrefabCopyPlan(Allocator& allocator) noexcept
+        : bytes(allocator), nodes(allocator), entities(allocator) {
+    }
+
+    UniquePtr<PrefabCopyFields> fields;
+    BulkDataRef body{};
+    bool hasBody = false;
+    Array<uint8> bytes;
+    Array<EntityRemap> nodes;
+    Array<EntityRemap> entities;
+};
+
+// PrefabAsset 복제 계산이다(16.34.2절 D8 — 쓰기는 부르는 쪽이 한다). 원본 본문을 정책 없는 임시
+// Registry로 해석하고(모든 root) 옛 정규화 revision을 대조한 뒤(어긋나면 Unsupported와 "다시 저장"
+// 로그), 본문 NodeGuid·Actor entityGuid(D1)와 중첩 배치 Entity 틀(D2)을 사본 id에서 파생한 값으로
+// 바꾸고, 본문·중첩 집합의 SoftEntityId(D3·D4)와 노드를 가리키는 칸(D5)을 따라 고친다. 원본 자신을
+// 가리키는 Soft 값은 사본 id로 바꿔 다시 인코딩한다. 사본 bulk는 ReplaceBulk, 사본 칸은
+// ReplaceFields로 준다(원본 패키지· 메모리 칸은 바뀌지 않는다). 모르는 타입은 건너뛰지
+// 않는다(NotFound). variant와 빈 prefab(본문·중첩 모두 없음)은 바꿀 것이 없다. 본문 없이 중첩만
+// 있는 prefab은 틀·집합 값과 revision만 바꾼다. 원본 본문은 bulk로 읽는다.
+Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBulk bulk,
+                               PrefabCopyPlan& out) noexcept {
     ObjectRegistry& registry = context.registry;
     Allocator& allocator = registry.ObjectAllocator();
     auto fields = UniquePtr<PrefabCopyFields>::TryMake(allocator, allocator);
@@ -575,6 +605,7 @@ Result<void> DuplicatePrefab(const AssetTypeHookContext& context,
                       subobjects.TryAppend(prefab.bodySubobjects.View()) &&
                       references.TryAppend(prefab.assetReferences.View()) &&
                       CopyPrefabOverrideSet(prefab.overrides, overrides) &&
+                      CopyPrefabOverrideSet(prefab.overrides, copy.overrides) &&
                       nested.TryReserve(prefab.nested.Size()) &&
                       copy.nested.TryReserve(prefab.nested.Size()) &&
                       crossReferences.TryReserve(prefab.crossReferences.Size()) &&
@@ -625,16 +656,53 @@ Result<void> DuplicatePrefab(const AssetTypeHookContext& context,
         }
     }
 
-    // variant(본문·중첩 없음 — D2)와 빈 프리팹(본문·중첩 모두 없음)은 바꿀 것이 없다.
+    // Soft 값 바꾸기 표다(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G3·G5): 묶음 복제는
+    // 묶음 표, 평범한 복제는 원본 → 사본 하나다.
+    const PackageAssetRemap selfTable[] = {{original, context.asset}};
+    const Span<const PackageAssetRemap> softTable = context.group != nullptr
+                                                        ? context.group->Table()
+                                                        : Span<const PackageAssetRemap>(selfTable);
+    // 사본 칸 override 집합 payload 안 Soft 값(writer·리플렉션 인코딩이 보지 못한다 — G5).
+    usize rewritten = 0;
+    {
+        auto own = RewritePrefabOverrideSoftValues(allocator, copy.overrides, softTable);
+        if (!own) {
+            return DuplicateFailed(original, "rewriting the override soft values", own.Error());
+        }
+
+        rewritten += own.Value();
+        for (PrefabPlacement& placement : copy.nested) {
+            auto inner = RewritePrefabOverrideSoftValues(allocator, placement.overrides, softTable);
+            if (!inner) {
+                return DuplicateFailed(original, "rewriting the nested override soft values",
+                                       inner.Error());
+            }
+
+            rewritten += inner.Value();
+        }
+    }
+
+    // variant(본문·중첩 없음 — D2)와 빈 프리팹(본문·중첩 모두 없음)은 다시 매길 것이 없다. payload
+    // Soft 값을 바꿨으면 칸과 revision만 바꾼다(아래 본문 없는 길).
     if (!base.IsNull() || (info.IsEmpty() && nested.IsEmpty())) {
-        return Result<void>::Success();
+        if (rewritten == 0) {
+            return Result<void>::Success();
+        }
+
+        if (!info.IsEmpty()) {
+            Log::Error(LogPrefabDuplicate,
+                       "Prefab variant {Prefab} has a body; a variant copy does not renumber "
+                       "body nodes",
+                       original.value);
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
     }
 
     const PrefabCompositionView composition{base,           &overrides,
                                             nested.View(),  crossReferences.View(),
                                             aliases.View(), pathAliases.View()};
     const PrefabCompositionView copyComposition{base,
-                                                &overrides,
+                                                &copy.overrides,
                                                 copy.nested.View(),
                                                 copy.crossReferences.View(),
                                                 copy.aliases.View(),
@@ -704,10 +772,19 @@ Result<void> DuplicatePrefab(const AssetTypeHookContext& context,
         }
 
         copy.contentRevision = counted.Value();
-        return sink.ReplaceFields(UniquePtr<AssetDuplicateFields>(Move(fields.Value())));
+        if (!out.entities.TryAppend(frames.View())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        out.fields = Move(fields.Value());
+        return Result<void>::Success();
     }
 
-    auto bytes = sink.ReadBulk(body);
+    if (bulk.read == nullptr) {
+        return DuplicateFailed(original, "reading the body", ErrorCode::InvalidArgument);
+    }
+
+    auto bytes = bulk.read(bulk.user, original, body);
     if (!bytes) {
         return DuplicateFailed(original, "reading the body", bytes.Error());
     }
@@ -814,8 +891,8 @@ Result<void> DuplicatePrefab(const AssetTypeHookContext& context,
                             step = "encoding the copy body";
                             if (auto encodedBody = EncodePrefabBody(
                                     allocator, temporary, context.types, access, roots.View(),
-                                    copyLookup, encoded, nullptr,
-                                    WorldBodySoftRewrite{original, context.asset}, nestedTargets);
+                                    copyLookup, encoded, nullptr, WorldBodySoftRewrite{softTable},
+                                    nestedTargets);
                                 !encodedBody) {
                                 error = encodedBody.Error();
                             }
@@ -846,6 +923,8 @@ Result<void> DuplicatePrefab(const AssetTypeHookContext& context,
                                                                        issued.View());
                                        !sets) {
                                 error = sets.Error();
+                            } else if (!out.entities.TryAppend(issued.View())) {
+                                error = ErrorCode::OutOfMemory;
                             }
                         }
 
@@ -856,7 +935,7 @@ Result<void> DuplicatePrefab(const AssetTypeHookContext& context,
                             auto counted = ComputePrefabNormalizedRevision(
                                 allocator, temporary, context.types, access, roots.View(),
                                 copyLookup, original, encoded.nodeInfo.View(), copyComposition,
-                                nullptr, nestedTargets);
+                                nullptr, nestedTargets, softTable);
                             if (!counted) {
                                 error = counted.Error();
                             } else {
@@ -894,12 +973,93 @@ Result<void> DuplicatePrefab(const AssetTypeHookContext& context,
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    if (auto replaced = sink.ReplaceBulk(body, Move(encoded.bytes)); !replaced) {
-        return replaced;
+    // 원본 NodeGuid → 사본 NodeGuid다(G6 기록 nodes — 노드마다 하나).
+    if (!out.nodes.TryReserve(info.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
+    for (usize index = 0; index < info.Size(); ++index) {
+        (void)out.nodes.TryPushBack(EntityRemap{info[index].node, renamed[index]});
+    }
+
+    algo::Sort(out.nodes.View(), &PrefabCopyRemapLess);
+    out.body = body;
+    out.hasBody = true;
+    out.bytes = Move(encoded.bytes);
     copy.nodeInfo = Move(encoded.nodeInfo);
-    return sink.ReplaceFields(UniquePtr<AssetDuplicateFields>(Move(fields.Value())));
+    out.fields = Move(fields.Value());
+    return Result<void>::Success();
+}
+
+// 복제 sink의 bulk 읽기다(원본 패키지 — original은 sink가 안다).
+Result<Span<const uint8>> ReadPrefabCopySinkBulk(void* user, AssetId,
+                                                 const BulkDataRef& ref) noexcept {
+    return static_cast<AssetDuplicateSink*>(user)->ReadBulk(ref);
+}
+
+// PrefabAsset 복제 hook이다(16.34.2절 D8): 복제 계산 결과를 sink에 쓴다(사본 bulk는 ReplaceBulk,
+// 사본 칸은 ReplaceFields — 원본 패키지·메모리 칸은 바뀌지 않는다).
+Result<void> DuplicatePrefab(const AssetTypeHookContext& context,
+                             AssetDuplicateSink& sink) noexcept {
+    PrefabCopyPlan plan(context.registry.ObjectAllocator());
+    if (auto prepared =
+            PreparePrefabCopy(context, PrefabCopyBulk{&ReadPrefabCopySinkBulk, &sink}, plan);
+        !prepared) {
+        return prepared;
+    }
+
+    if (plan.fields.Get() == nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (plan.hasBody) {
+        if (auto replaced = sink.ReplaceBulk(plan.body, Move(plan.bytes)); !replaced) {
+            return replaced;
+        }
+    }
+
+    return sink.ReplaceFields(UniquePtr<AssetDuplicateFields>(Move(plan.fields)));
+}
+
+// 묶음의 원본 bulk 읽기다(user는 묶음 — 기록 hook에는 sink가 없다, 16.39.2절 G1).
+Result<Span<const uint8>> ReadPrefabRecordBulk(void* user, AssetId original,
+                                               const BulkDataRef& ref) noexcept {
+    return static_cast<AssetDuplicateGroup*>(user)->ReadSourceBulk(original, ref);
+}
+
+// PrefabAsset 묶음 복제 기록 hook이다(16.39.2절 G6): 복제 hook과 같은 계산으로 노드·Entity 대응을
+// 센다(쓰지 않는다). 오류: 모르는 kind NotFound, 묶음 없음 InvalidArgument(Error 로그), 복제 계산의
+// 오류, 할당 실패.
+Result<UniquePtr<AssetDuplicateRecord>>
+MakePrefabDuplicateRecord(const AssetTypeHookContext& context, Guid kind) noexcept {
+    using Out = UniquePtr<AssetDuplicateRecord>;
+    if (!(kind == PrefabDuplicateRecordKind)) {
+        return Result<Out>::Failure(ErrorCode::NotFound);
+    }
+
+    if (context.group == nullptr) {
+        Log::Error(LogPrefabDuplicate,
+                   "Prefab duplicate record for copy {Copy} was requested without a group",
+                   context.asset.value);
+        return Result<Out>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Allocator& allocator = context.registry.ObjectAllocator();
+    PrefabCopyPlan plan(allocator);
+    if (auto prepared =
+            PreparePrefabCopy(context, PrefabCopyBulk{&ReadPrefabRecordBulk, context.group}, plan);
+        !prepared) {
+        return Result<Out>::Failure(prepared.Error());
+    }
+
+    auto record = UniquePtr<PrefabDuplicateRecord>::TryMake(allocator, allocator);
+    if (!record) {
+        return Result<Out>::Failure(record.Error());
+    }
+
+    record.Value()->nodes = Move(plan.nodes);
+    record.Value()->entities = Move(plan.entities);
+    return Result<Out>::Success(Out(Move(record.Value())));
 }
 
 } // namespace
@@ -908,6 +1068,7 @@ Result<AssetTypeHookRegistration> RegisterPrefabAssetHooks(AssetTypeHookTable& t
     AssetTypeHooks hooks;
     hooks.tags = &PrefabTags;
     hooks.duplicate = &DuplicatePrefab;
+    hooks.duplicateRecord = &MakePrefabDuplicateRecord;
     hooks.valueGraphRepresentative = true;
     return table.Register(GeneratedType<PrefabAsset>::Id(), hooks);
 }

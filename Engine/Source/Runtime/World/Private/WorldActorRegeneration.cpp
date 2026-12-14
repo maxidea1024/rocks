@@ -8,6 +8,11 @@
 #include <Core/Diagnostics/LogContext.h>
 #include <Platform/Fatal.h>
 
+#if ROCKS_WITH_EDITOR_DATA
+#include <Meta/EditorMetadata.h>
+#include <ObjectSerialization/ClassDefaults.h>
+#endif
+
 // Actor 재생성 도우미다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.38절 EI6c3 — hot reload R3,
 // UE FActorReplacementHelper·ReplaceActorHelper·ApplyAttachments 대응).
 namespace rocks {
@@ -24,6 +29,302 @@ usize RegenerationChildPosition(Span<const ObjectHandle> children, ObjectHandle 
 
     return children.Size();
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 재생성이 옮기는 엔진 필드인지다(ScriptRuntime 28장 32.50절 c5b-D1·32.52절 정정): 스크립트 외부
+// 필드(VM이 옮긴다)·Transient·이벤트·소유 구조 필드(선언 subobject 소유·목록·Root·부착 — 새
+// graph가 만든다)·엔진이 유지하는 상태 필드(ReadOnly이고 편집 노출이 Edit가 아님)는 뺀다.
+bool RegenerationCarriesField(const TypeLease& lease, usize index) noexcept {
+    const TypeSchema& schema = lease.Schema();
+    const FieldSchema& field = schema.fields[index];
+    const RuntimeFieldOps* ops = lease.FieldOps(index);
+    if (field.kind == FieldKind::Event || ops == nullptr || ops->external != nullptr ||
+        HasFlag(field.flags, FieldFlags::Transient)) {
+        return false;
+    }
+
+    if (field.id == schema.subobjectListField || field.id == schema.subobjectRootField ||
+        field.id == schema.subobjectAttachField) {
+        return false;
+    }
+
+    for (const SubobjectSchema& subobject : schema.subobjects) {
+        if (subobject.id == field.id) {
+            return false;
+        }
+    }
+
+    const bool edited = field.editor != nullptr && field.editor->exposure == EditExposure::Edit;
+    return edited || !HasFlag(field.flags, FieldFlags::ReadOnly);
+}
+
+ActorRegenerationFieldShape RegenerationShapeOf(const FieldSchema& field) noexcept {
+    ActorRegenerationFieldShape shape;
+    shape.id = field.id;
+    shape.kind = field.kind;
+    shape.value = field.value;
+    shape.element = field.element;
+    shape.key = field.key;
+    shape.maxElements = field.maxElements;
+    return shape;
+}
+
+bool RegenerationSameValueType(const ValueType& left, const ValueType& right) noexcept {
+    return left.kind == right.kind && left.type == right.type;
+}
+
+// lease 타입에 shape와 같은 FieldId·같은 모양의 옮길 필드가 있는지다(c5b-D2).
+bool RegenerationFieldFits(const TypeLease& lease,
+                           const ActorRegenerationFieldShape& shape) noexcept {
+    const usize index = lease.FieldIndex(shape.id);
+    if (index == TypeLease::NoField || !RegenerationCarriesField(lease, index)) {
+        return false;
+    }
+
+    const FieldSchema& field = lease.Schema().fields[index];
+    return field.kind == shape.kind && RegenerationSameValueType(field.value, shape.value) &&
+           RegenerationSameValueType(field.element, shape.element) &&
+           RegenerationSameValueType(field.key, shape.key) &&
+           field.maxElements == shape.maxElements;
+}
+
+// object 하나의 옮길 엔진 필드를 분리한다(기준과 다른 최상위 필드 — 기준이 없으면 옮길 필드 전부).
+// 옮길 필드가 있으면 out 끝에 붙인다(분리할 수 없는 필드는 unrecorded로 센다).
+Result<void> RegenerationCaptureObject(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                       ObjectHandle object, Array<ActorRegenerationFields>& out,
+                                       uint32& unrecorded, StringView world) noexcept {
+    Allocator& allocator = out.GetAllocator();
+    auto lease = registry.AcquireType(access, object);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    auto baseline = AcquireObjectBaseline(registry, access, object,
+                                          ClassDefaultsConfiguration::Editor, allocator);
+    if (!baseline) {
+        return Result<void>::Failure(baseline.Error());
+    }
+
+    Array<PropertyPathBuffer> changed(allocator);
+    const bool compared = baseline.Value().baseline.present;
+    if (compared) {
+        if (auto found = FindChangedFields(registry, access, object, baseline.Value().baseline,
+                                           allocator, changed);
+            !found) {
+            return found;
+        }
+    }
+
+    ActorRegenerationFields entry(allocator);
+    entry.object = object;
+    const TypeSchema& schema = lease.Value().Schema();
+    for (usize index = 0; index < schema.fields.Size(); ++index) {
+        const FieldSchema& field = schema.fields[index];
+        if (!RegenerationCarriesField(lease.Value(), index)) {
+            continue;
+        }
+
+        const PathStep step{field.id, 0, PathSelector::None};
+        if (compared &&
+            !ChangedFieldsTouch(changed.View(), PropertyPath{Span<const PathStep>(&step, 1), {}})) {
+            continue;
+        }
+
+        auto box = UniquePtr<DetachedValue>::TryMake(allocator, registry.ObjectAllocator());
+        if (!box) {
+            return Result<void>::Failure(box.Error());
+        }
+
+        auto captured = CaptureUndoValue(registry, access, object, field.id, *box.Value());
+        if (captured) {
+            if (!entry.valueShapes.TryPushBack(RegenerationShapeOf(field)) ||
+                !entry.values.TryPushBack(Move(box.Value()))) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            continue;
+        }
+
+        if (captured.Error() != ErrorCode::Unsupported) {
+            return captured;
+        }
+
+        auto references =
+            UniquePtr<UndoReferenceValue>::TryMake(allocator, registry.ObjectAllocator());
+        if (!references) {
+            return Result<void>::Failure(references.Error());
+        }
+
+        auto recorded =
+            CaptureUndoReferences(registry, access, object, field.id, *references.Value());
+        if (recorded) {
+            if (!entry.referenceShapes.TryPushBack(RegenerationShapeOf(field)) ||
+                !entry.references.TryPushBack(Move(references.Value()))) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            continue;
+        }
+
+        if (recorded.Error() != ErrorCode::Unsupported) {
+            return recorded;
+        }
+
+        ++unrecorded;
+        Log::Warning(
+            LogWorld,
+            "Field {Field} of object #{Object} in World {World} cannot be carried to its "
+            "regenerated object (it holds strong references inside a value); the new object "
+            "keeps its default",
+            StringView(field.name.Data(), field.name.Size()), object.slot, world);
+    }
+
+    if (entry.values.IsEmpty() && entry.references.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    return out.TryPushBack(Move(entry)) ? Result<void>::Success()
+                                        : Result<void>::Failure(ErrorCode::OutOfMemory);
+}
+
+// actor와 그 선언 subobject(너비 우선 — 선언 subobject의 선언 subobject 포함)의 엔진 필드를
+// 분리한다.
+Result<void> RegenerationCaptureFields(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                       ObjectHandle actor, Array<ActorRegenerationFields>& out,
+                                       uint32& unrecorded, StringView world) noexcept {
+    Allocator& allocator = out.GetAllocator();
+    Array<ObjectHandle> graph(allocator);
+    Array<DeclaredSubobjectValue> parts(allocator);
+    if (!graph.TryPushBack(actor) || !parts.TryResize(MaxClassSubobjects)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize at = 0; at < graph.Size(); ++at) {
+        auto read = registry.ReadDeclaredSubobjects(access, graph[at], parts.View());
+        if (!read) {
+            return Result<void>::Failure(read.Error());
+        }
+
+        for (usize index = 0; index < read.Value(); ++index) {
+            if (!parts[index].object.IsNull() && !graph.TryPushBack(parts[index].object)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+    }
+
+    for (const ObjectHandle object : graph) {
+        if (auto captured =
+                RegenerationCaptureObject(registry, access, object, out, unrecorded, world);
+            !captured) {
+            return captured;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 기록한 엔진 필드를 remap한 새 객체마다 쓴다(c5b-D3·D5, 32.56절 c5b2-D1·D2): 값 필드는 한
+// 묶음으로, 강한 참조 필드는 필드마다 따로 쓴다 — 참조 대상이 끝난 객체(짝 없는 부분)인 필드는 그
+// 필드만 버리고(Warning) 나머지는 옮긴다. 쓰기 실패는 그 필드들을 잃는다(Error).
+void RegenerationAssignFields(ObjectRegistry& registry, const ObjectAccessContext& access,
+                              Array<ActorRegenerationFields>& fields, ActorRegenerationRemap remap,
+                              void* user, ActorRegenerationFieldOutcome& outcome,
+                              StringView world) noexcept {
+    Allocator& allocator = fields.GetAllocator();
+    Array<Guid> valueIds(allocator);
+    Array<DetachedValue*> boxes(allocator);
+    for (ActorRegenerationFields& entry : fields) {
+        const uint32 total = static_cast<uint32>(entry.values.Size() + entry.references.Size());
+        const ObjectHandle target = remap(user, entry.object);
+        if (target.IsNull() || target == entry.object) {
+            outcome.dropped += total;
+            continue;
+        }
+
+        auto lease = registry.AcquireType(access, target);
+        valueIds.Clear();
+        boxes.Clear();
+        const bool reserved = lease && valueIds.TryReserve(entry.values.Size()) &&
+                              boxes.TryReserve(entry.values.Size());
+        if (!reserved) {
+            outcome.lost += total;
+            Log::Error(LogWorld,
+                       "Engine fields of regenerated object #{Object} in World {World} were not "
+                       "carried from #{Old} ({Error}); it keeps its defaults",
+                       target.slot, world, entry.object.slot,
+                       StringView(ErrorCodeName(lease ? ErrorCode::OutOfMemory : lease.Error())));
+            continue;
+        }
+
+        for (usize index = 0; index < entry.values.Size(); ++index) {
+            if (!RegenerationFieldFits(lease.Value(), entry.valueShapes[index])) {
+                ++outcome.dropped;
+                continue;
+            }
+
+            static_cast<void>(valueIds.TryPushBack(entry.valueShapes[index].id)); // 예약했다
+            static_cast<void>(boxes.TryPushBack(entry.values[index].Get()));
+        }
+
+        if (!valueIds.IsEmpty()) {
+            const UndoTarget written{target, valueIds.View(), boxes.View(), {}, {}};
+            if (auto assigned = AssignDetachedValues(registry, access, written); !assigned) {
+                outcome.lost += static_cast<uint32>(valueIds.Size());
+                Log::Error(LogWorld,
+                           "Engine value fields of regenerated object #{Object} in World {World} "
+                           "were not carried from #{Old} ({Error}); they keep their defaults",
+                           target.slot, world, entry.object.slot,
+                           StringView(ErrorCodeName(assigned.Error())));
+            } else {
+                outcome.written += static_cast<uint32>(valueIds.Size());
+            }
+        }
+
+        for (usize index = 0; index < entry.references.Size(); ++index) {
+            const ActorRegenerationFieldShape& shape = entry.referenceShapes[index];
+            if (!RegenerationFieldFits(lease.Value(), shape)) {
+                ++outcome.dropped;
+                continue;
+            }
+
+            // 묶음의 옛 객체(끝났다)는 새 객체로 — 게시가 새 대상을 다시 확인한다.
+            UndoReferenceValue* const record = entry.references[index].Get();
+            static_cast<void>(record->ReplaceTargets(remap, user));
+            const UndoTarget written{target,
+                                     {},
+                                     {},
+                                     Span<const Guid>(&shape.id, 1),
+                                     Span<UndoReferenceValue* const>(&record, 1)};
+            auto assigned = AssignDetachedValues(registry, access, written);
+            if (assigned) {
+                ++outcome.written;
+                continue;
+            }
+
+            const Span<const char> name =
+                lease.Value().Schema().fields[lease.Value().FieldIndex(shape.id)].name;
+            const ErrorCode error = assigned.Error();
+            if (error == ErrorCode::StaleHandle || error == ErrorCode::Destroyed) {
+                ++outcome.dropped;
+                Log::Warning(LogWorld,
+                             "Field {Field} of regenerated object #{Object} in World {World} "
+                             "refers to an ended object that was not regenerated; it keeps its "
+                             "default ({Error})",
+                             StringView(name.Data(), name.Size()), target.slot, world,
+                             StringView(ErrorCodeName(error)));
+                continue;
+            }
+
+            ++outcome.lost;
+            Log::Error(LogWorld,
+                       "Field {Field} of regenerated object #{Object} in World {World} was not "
+                       "carried from #{Old} ({Error}); it keeps its default",
+                       StringView(name.Data(), name.Size()), target.slot, world, entry.object.slot,
+                       StringView(ErrorCodeName(error)));
+        }
+    }
+}
+#endif
 
 } // namespace
 
@@ -150,6 +451,14 @@ Result<void> World::CaptureActorRegeneration(ObjectHandle actor,
         }
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    if (auto carried = RegenerationCaptureFields(objects_, Access(), actor, record.fields,
+                                                 record.unrecordedFields, Name());
+        !carried) {
+        return fail(carried.Error());
+    }
+#endif
+
     return Result<void>::Success();
 }
 
@@ -267,9 +576,9 @@ World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& rec
     return SpawnActorDeferred(type, params);
 }
 
-Result<void> World::RestoreActorRegeneration(ObjectHandle actor,
-                                             const ActorRegenerationRecord& record,
-                                             ActorRegenerationRemap remap, void* user) noexcept {
+Result<void> World::RestoreActorRegeneration(ObjectHandle actor, ActorRegenerationRecord& record,
+                                             ActorRegenerationRemap remap, void* user,
+                                             ActorRegenerationFieldOutcome* fields) noexcept {
     const ActorRecord* entry = FindActorRecord(actor);
     if (entry == nullptr) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
@@ -282,6 +591,19 @@ Result<void> World::RestoreActorRegeneration(ObjectHandle actor,
     auto map = [remap, user](ObjectHandle old) noexcept {
         return old.IsNull() ? old : remap(user, old);
     };
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 엔진 필드가 먼저다 — World 기록(owner·켜짐·부착)이 그 뒤에 덮는다(c5b-D3).
+    ActorRegenerationFieldOutcome carried;
+    RegenerationAssignFields(objects_, Access(), record.fields, remap, user, carried, Name());
+    if (fields != nullptr) {
+        fields->written += carried.written;
+        fields->dropped += carried.dropped + record.unrecordedFields;
+        fields->lost += carried.lost;
+    }
+#else
+    static_cast<void>(fields);
+#endif
 
     const ObjectHandle owner = map(record.owner);
     const ObjectHandle instigator = map(record.instigator);
@@ -355,6 +677,360 @@ Result<void> World::RestoreActorRegeneration(ObjectHandle actor,
     }
 
     return Result<void>::Success();
+}
+
+Result<void> World::CaptureComponentRegeneration(ObjectHandle component,
+                                                 ComponentRegenerationRecord& record) noexcept {
+    record.Clear();
+    const ComponentRecord* entry = componentRecords_.Find(component.slot);
+    if (entry == nullptr || entry->component != component) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    const ObjectHandle actor = entry->actor;
+    const ActorRecord* owner = FindActorRecord(actor);
+    if (owner == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (entry->pendingDestroy || owner->state == ActorState::PendingDestroy) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    auto fail = [&record](ErrorCode error) noexcept {
+        record.Clear();
+        return Result<void>::Failure(error);
+    };
+
+    ObjectAccessScope scope(Access());
+    auto state = ReadComponentState(component);
+    if (!state) {
+        return fail(state.Error());
+    }
+
+    if (state.Value() == ComponentState::PendingDestroy) {
+        return fail(ErrorCode::Destroyed);
+    }
+
+    if (state.Value() == ComponentState::Constructed) {
+        return fail(ErrorCode::InvalidArgument);
+    }
+
+    auto type = objects_.AcquireType(Access(), component);
+    if (!type) {
+        return fail(type.Error());
+    }
+
+    record.component = component;
+    record.type = type.Value().Id();
+    record.actor = actor;
+    const usize position = owner->components.Find(component);
+    record.position =
+        position != Array<ObjectHandle>::NotFound ? position : owner->components.Size();
+    auto rooted = With<Actor>(
+        actor, [component](Actor& value) noexcept { return value.RootComponent() == component; });
+    if (!rooted) {
+        return fail(rooted.Error());
+    }
+
+    record.root = rooted.Value();
+    auto enabled =
+        With<Component>(component, [](Component& value) noexcept { return value.IsEnabled(); });
+    if (!enabled) {
+        return fail(enabled.Error());
+    }
+
+    record.enabled = enabled.Value();
+    // SceneComponent면 부착 자리와 자식 목록이다. 자식 목록을 먼저 옮겨 두고(빌린 부모를 쥔 채
+    // 자식을 빌리지 않는다) 자식마다 socket·상대 값을 읽는다.
+    Array<ObjectHandle> children(allocator_);
+    auto placed = With<SceneComponent>(component, [&](SceneComponent& scene) noexcept {
+        record.relative = scene.RelativeTransform();
+        record.parent = scene.Parent();
+        if (auto socket = record.parentSocket.TryAssign(scene.AttachSocketName()); !socket) {
+            return socket;
+        }
+
+        for (const ObjectHandle child : scene.Children()) {
+            if (auto pushed = children.TryPushBack(child); !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
+    });
+    if (!placed && placed.Error() != ErrorCode::TypeMismatch) {
+        return fail(placed.Error());
+    }
+
+    record.scene = static_cast<bool>(placed);
+    if (record.scene && !record.parent.IsNull()) {
+        auto index =
+            With<SceneComponent>(record.parent, [component](SceneComponent& scene) noexcept {
+                return RegenerationChildPosition(scene.Children(), component);
+            });
+        if (!index) {
+            return fail(index.Error());
+        }
+
+        record.parentIndex = index.Value();
+    }
+
+    for (usize position = 0; position < children.Size(); ++position) {
+        auto added = record.children.TryEmplaceBack(record.children.GetAllocator());
+        if (!added) {
+            return fail(added.Error());
+        }
+
+        ActorChildAttachment& attachment = *added.Value();
+        attachment.child = children[position];
+        attachment.parent = component;
+        attachment.index = position;
+        auto copied =
+            With<SceneComponent>(attachment.child, [&attachment](SceneComponent& scene) noexcept {
+                attachment.relative = scene.RelativeTransform();
+                return attachment.socket.TryAssign(scene.AttachSocketName());
+            });
+        if (!copied) {
+            return fail(copied.Error());
+        }
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    if (auto carried = RegenerationCaptureFields(objects_, Access(), component, record.fields,
+                                                 record.unrecordedFields, Name());
+        !carried) {
+        return fail(carried.Error());
+    }
+#endif
+
+    return Result<void>::Success();
+}
+
+Result<void> World::EndComponentsForRegeneration(Span<const ObjectHandle> components) noexcept {
+    // 허용 자리는 EndActorsForRegeneration과 같다(스크립트 프레임 끝 단계는 Tick 안이어도 된다).
+    const bool frameEnd = frameEndHookDepth_ != NoFrameEndStage && hookDepth_ == frameEndHookDepth_;
+    if (!frameEnd && (inTick_ || hookDepth_ != 0)) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    // 먼저 모두 검사한다(하나라도 틀리면 아무것도 바꾸지 않는다).
+    for (const ObjectHandle component : components) {
+        const ComponentRecord* entry = componentRecords_.Find(component.slot);
+        if (entry == nullptr || entry->component != component) {
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+
+        const ActorRecord* owner = FindActorRecord(entry->actor);
+        if (owner == nullptr) {
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+
+        if (entry->pendingDestroy || owner->state == ActorState::PendingDestroy) {
+            return Result<void>::Failure(ErrorCode::Destroyed);
+        }
+    }
+
+    HookScope hooks(*this);
+    ChangeWindow window(*this);
+    ObjectAccessScope scope(Access());
+    Array<ObjectHandle> children(allocator_);
+    for (const ObjectHandle component : components) {
+        // 목록의 중복이나 앞 component의 hook이 이미 끝낸 component는 건너뛴다.
+        const ComponentRecord* entry = componentRecords_.Find(component.slot);
+        if (entry == nullptr || entry->component != component) {
+            continue;
+        }
+
+        const ObjectHandle actor = entry->actor;
+        // 붙은 component는 모두(같은 Actor 것도 — 이 component만 끝난다) 월드 transform을 지키며
+        // 뗀다(UE FActorReplacementHelper와 같은 KeepWorld — 정리의 DetachForDestroy는 상대 값을
+        // 월드 값으로 둔다).
+        children.Clear();
+        auto listed = With<SceneComponent>(component, [&children](SceneComponent& scene) noexcept {
+            for (const ObjectHandle child : scene.Children()) {
+                if (auto pushed = children.TryPushBack(child); !pushed) {
+                    return pushed;
+                }
+            }
+
+            return Result<void>::Success();
+        });
+        if (!listed && listed.Error() != ErrorCode::TypeMismatch) {
+            LogContextScope context("World", Name());
+            Log::Warning(LogWorld,
+                         "Regeneration could not list the children of component #{Slot}; attached "
+                         "components keep their relative transform as world transform ({Error})",
+                         component.slot, ErrorCodeName(listed.Error()));
+        }
+
+        if (!listed) {
+            children.Clear();
+        }
+
+        for (const ObjectHandle child : children) {
+            auto detached = With<SceneComponent>(child, [](SceneComponent& scene) noexcept {
+                return scene.Detach(AttachmentRule::KeepWorld);
+            });
+            if (!detached) {
+                LogContextScope context("World", Name());
+                Log::Warning(LogWorld,
+                             "Regeneration could not detach component #{Child} from #{Parent} "
+                             "keeping its world transform; it keeps its relative transform as "
+                             "world transform ({Error})",
+                             child.slot, component.slot, ErrorCodeName(detached.Error()));
+            }
+        }
+
+        if (auto requested = MarkComponentDestroy(component); !requested) {
+            // 큐 용량은 AddComponent에서 확보했으므로 실패하지 않는다.
+            platform::Fatal("World could not request a component regeneration destroy");
+        }
+
+        DestroyComponentNow(actor, component, false);
+        const usize queued = destroyComponents_.Find(component);
+        if (queued != Array<ObjectHandle>::NotFound) {
+            if (auto removed = destroyComponents_.TryRemoveAt(queued); !removed) {
+                platform::Fatal("World could not drop a component regeneration destroy request");
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<ObjectHandle>
+World::AddComponentForRegeneration(ObjectHandle actor, TypeId type,
+                                   const ComponentRegenerationRecord& record) noexcept {
+    return AddComponentAt(actor, type, record.position, false);
+}
+
+Result<void> World::RestoreComponentRegeneration(ObjectHandle component,
+                                                 ComponentRegenerationRecord& record,
+                                                 ActorRegenerationRemap remap, void* user,
+                                                 ActorRegenerationFieldOutcome* fields) noexcept {
+    const ComponentRecord* entry = componentRecords_.Find(component.slot);
+    if (entry == nullptr || entry->component != component) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    const ObjectHandle actor = entry->actor;
+    ObjectAccessScope scope(Access());
+    auto state = ReadComponentState(component);
+    if (!state) {
+        return Result<void>::Failure(state.Error());
+    }
+
+    if (state.Value() != ComponentState::Constructed || remap == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto map = [remap, user](ObjectHandle old) noexcept {
+        return old.IsNull() ? old : remap(user, old);
+    };
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 엔진 필드가 먼저다 — World 기록(켜짐·root·부착)이 그 뒤에 덮는다(c5b-D3와 같다).
+    ActorRegenerationFieldOutcome carried;
+    RegenerationAssignFields(objects_, Access(), record.fields, remap, user, carried, Name());
+    if (fields != nullptr) {
+        fields->written += carried.written;
+        fields->dropped += carried.dropped + record.unrecordedFields;
+        fields->lost += carried.lost;
+    }
+#else
+    static_cast<void>(fields);
+#endif
+
+    if (!record.enabled) {
+        auto disabled = With<Component>(
+            component, [](Component& value) noexcept { return value.SetEnabled(false); });
+        if (!disabled) {
+            return disabled;
+        }
+    }
+
+    const bool scene =
+        static_cast<bool>(With<SceneComponent>(component, [](SceneComponent&) noexcept {}));
+    if (record.scene && !scene) {
+        LogContextScope context("World", Name());
+        Log::Warning(LogWorld,
+                     "Regenerated component #{Component} is no longer a SceneComponent; it is not "
+                     "attached where #{Old} was and {Children} attached components stay detached",
+                     component.slot, record.component.slot, record.children.Size());
+        return Result<void>::Success();
+    }
+
+    if (!scene) {
+        return Result<void>::Success();
+    }
+
+    if (record.root) {
+        auto rooted = With<Actor>(actor, [component](Actor& value) noexcept {
+            return value.SetRootComponent(component);
+        });
+        if (!rooted) {
+            return rooted;
+        }
+    }
+
+    // 새 component를 옛 자리(옮긴 부모·socket·상대 transform·자리)에 둔다. 부모가 없으면 상대 값이
+    // 월드 값이다.
+    if (record.scene) {
+        const ObjectHandle parent = map(record.parent);
+        auto placed = With<SceneComponent>(component, [&](SceneComponent& value) noexcept {
+            return value.RestoreAttachment(parent, record.parentSocket.View(), record.relative,
+                                           record.parentIndex);
+        });
+        if (!placed) {
+            return placed;
+        }
+    }
+
+    for (const ActorChildAttachment& attachment : record.children) {
+        // 같이 재생성되는 자식은 그 기록이 다시 붙인다.
+        if (map(attachment.child) != attachment.child) {
+            continue;
+        }
+
+        auto attached = With<SceneComponent>(attachment.child, [&](SceneComponent& value) noexcept {
+            return value.RestoreAttachment(component, attachment.socket.View(), attachment.relative,
+                                           attachment.index);
+        });
+        if (!attached) {
+            return attached;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> World::FinishComponentRegeneration(ObjectHandle component) noexcept {
+    const ComponentRecord* entry = componentRecords_.Find(component.slot);
+    if (entry == nullptr || entry->component != component) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    const ObjectHandle actor = entry->actor;
+    ObjectAccessScope scope(Access());
+    auto state = ReadComponentState(component);
+    if (!state) {
+        return Result<void>::Failure(state.Error());
+    }
+
+    if (state.Value() != ComponentState::Constructed) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 소유 Actor가 아직 깨지 않았으면 그 FinishSpawning이 OnAwake 뒤에 진행한다(AddComponent와
+    // 같다).
+    const ActorRecord* owner = FindActorRecord(actor);
+    if (owner == nullptr || !(owner->awake || owner->registeredOnly)) {
+        return Result<void>::Success();
+    }
+
+    HookScope hooks(*this);
+    return AdvanceComponent(actor, component);
 }
 
 } // namespace rocks

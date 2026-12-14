@@ -1517,18 +1517,45 @@ bool SameNodeInfo(Span<const PrefabNodeInfo> left, Span<const PrefabNodeInfo> ri
 
 } // namespace
 
-Result<PrefabNormalizedRevision>
-ComputePrefabNormalizedRevision(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
-                                const ObjectAccessContext& access, Span<const ObjectHandle> roots,
-                                const PrefabNodeGuids& guids, AssetId self,
-                                Span<const PrefabNodeInfo> expectedNodeInfo,
-                                const PrefabCompositionView& composition, AssetDiagnostic* failure,
-                                const PrefabNestedTargets* nested) noexcept {
+Result<PrefabNormalizedRevision> ComputePrefabNormalizedRevision(
+    Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
+    const ObjectAccessContext& access, Span<const ObjectHandle> roots, const PrefabNodeGuids& guids,
+    AssetId self, Span<const PrefabNodeInfo> expectedNodeInfo,
+    const PrefabCompositionView& composition, AssetDiagnostic* failure,
+    const PrefabNestedTargets* nested, Span<const PackageAssetRemap> group) noexcept {
     using Out = PrefabNormalizedRevision;
     PrefabBodyEncodeResult normalized(allocator);
-    if (auto made =
-            EncodePrefabBody(allocator, objects, types, access, roots, guids, normalized, failure,
-                             WorldBodySoftRewrite{self, PrefabSelfReference}, nested);
+    const PackageAssetRemap selfRewrite[] = {{self, PrefabSelfReference}};
+    Span<const PackageAssetRemap> rewrite(selfRewrite);
+    // 묶음 표가 있으면 self 행만 표지로 바꾼 표다(from 차례 그대로 — 16.39.2절 G8).
+    Array<PackageAssetRemap> merged(allocator);
+    if (!group.IsEmpty()) {
+        if (auto reserved = merged.TryReserve(group.Size() + 1); !reserved) {
+            return PrefabFail<Out>(failure, AssetDiagnosticCode::None, reserved.Error());
+        }
+
+        bool placed = false;
+        for (const PackageAssetRemap& row : group) {
+            if (!placed && !PrefabGuidLess(row.from.value, self.value)) {
+                (void)merged.TryPushBack(selfRewrite[0]);
+                placed = true;
+                if (row.from == self) {
+                    continue;
+                }
+            }
+
+            (void)merged.TryPushBack(row);
+        }
+
+        if (!placed) {
+            (void)merged.TryPushBack(selfRewrite[0]);
+        }
+
+        rewrite = merged.View();
+    }
+
+    if (auto made = EncodePrefabBody(allocator, objects, types, access, roots, guids, normalized,
+                                     failure, WorldBodySoftRewrite{rewrite}, nested);
         !made) {
         return Result<Out>::Failure(made.Error());
     }
