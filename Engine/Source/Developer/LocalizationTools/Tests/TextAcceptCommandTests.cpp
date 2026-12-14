@@ -3,8 +3,6 @@
 #include <LocalizationTools/TextAcceptCommandlet.h>
 #include <Platform/File.h>
 
-#include <initializer_list>
-
 // text-accept(Docs/Design/Localization 7.7절 "LZ3i 구현 규칙" — text-accept, 10.3절
 // "text-accept(LZ3i4)"): 확정 전 항목과 needs-review 항목만 대상, 거절 까닭, 항목 검사 오류는 거절·
 // 경고는 통과, 확정 필드 셋과 나머지 보존, text-sync 모양, --all-unaccepted, 검사 뒤 바뀐 번역문,
@@ -541,7 +539,8 @@ TEST(TextAccept_UsageErrors) {
     for (const Misuse& misuse : misuses) {
         StringView args[UsageArgsCapacity] = {root.View()};
         usize count = 1;
-        for (const StringView arg : {misuse.first, misuse.second, misuse.third}) {
+        const StringView given[] = {misuse.first, misuse.second, misuse.third};
+        for (const StringView arg : given) {
             if (!arg.IsEmpty()) {
                 args[count] = arg;
                 ++count;
