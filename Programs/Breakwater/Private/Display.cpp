@@ -33,6 +33,7 @@ render::RendererDesc DescribeRenderer(WorkerScheduler& scheduler, bool room) noe
 render::RendererGpuDesc DescribeGpu(render::EngineRenderResources& resources, bool room) noexcept {
     render::RendererGpuDesc desc;
     desc.builtinResources = &resources.Builtins();
+    desc.screenSpaceReflectionTemporal = room;
     desc.voxelConeTracing = render::VoxelConeTracingSettingsFromCVars();
     desc.voxelConeTracing.relightBudget = 8;
     desc.voxelConeTracing.directional = true;

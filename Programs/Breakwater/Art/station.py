@@ -37,7 +37,7 @@ def material(name, rgb, rough, metal=0, glow=False):
     return mat
 
 
-def weather(mat, seed, strength):
+def weather(mat, seed, strength, pattern=None):
     # 타일 경계가 이어지는 주기 노이즈로 표면 색의 얼룩과 거칠기를 서로 다르게 만든다.
     rand = np.random.default_rng(seed)
     size = 512
@@ -52,7 +52,46 @@ def weather(mat, seed, strength):
         high = grid[(j + 1) % h, i] * (1 - dx) + grid[(j + 1) % h, (i + 1) % w] * dx
         return low * (1 - dy) + high * dy
 
-    if mat == wall:
+    if pattern == "leaf":
+        v, u = np.mgrid[0:size, 0:size] / size
+        width = abs(u - 0.5) * 2
+        rib = np.exp(-1500 * width**2)
+        phase = v * 13 - width * (1.4 + 0.7 * v) - width**2 * 0.65
+        veins = np.exp(-80 * np.sin(math.pi * phase) ** 2) * (1 - width**3)
+        variation = 0.79 * rib + 0.28 * veins + 0.44 * v - 0.29 * width**3
+        variation += strength * (layer(25, 42) + 0.45 * layer(136, 240))
+        roughness = 0.11 * rib - 0.094 * veins + 0.037 * layer(48, 72)
+    elif pattern == "brushed":
+        lines = layer(7, 448)
+        variation = strength * (lines + 0.24 * layer(26, 12))
+        roughness = 0.023 * lines + 0.008 * layer(32, 24)
+    elif pattern == "leather":
+        grain = layer(174, 162) + 0.45 * layer(392, 390)
+        crease = np.exp(-5 * (layer(56, 44) + 0.1 * grain) ** 2)
+        variation = strength * (0.41 * grain - crease + 0.36 * layer(10, 9))
+        roughness = 0.056 * grain + 0.095 * crease
+    elif pattern == "oak":
+        # 섬유를 따라 휘어진 연륜과 가느다란 도관을 같은 좌표에서 만든다.
+        v = np.arange(size)[:, None] / size
+        grain = 41 * v + 0.55 * layer(4, 7) + 0.12 * layer(7, 18)
+        ring = np.cos(tau * grain)
+        pores = np.maximum(layer(27, 341) - 0.85, 0)
+        variation = strength * (0.37 * ring + 0.36 * layer(9, 147) - 0.57 * pores + 0.2 * layer(4, 22))
+        roughness = 0.034 * ring + 0.064 * pores
+    elif pattern == "weave":
+        y, x = np.mgrid[0:size, 0:size]
+        warp = np.cos(tau * x / 4)
+        weft = np.cos(tau * y / 4)
+        over = np.cos(tau * (x + y) / 8)
+        yarn = (warp + weft + (warp - weft) * over) * 0.5
+        variation = strength * (yarn + 0.42 * layer(256, 256) + 0.17 * layer(9, 13))
+        roughness = -0.044 * yarn + 0.024 * layer(128, 128)
+    elif pattern == "stone":
+        mottling = 0.43 * layer(6, 6) + 0.25 * layer(28, 35) + 0.23 * layer(120, 120)
+        chips = np.maximum(layer(310, 325) - 0.93, 0)
+        variation = strength * (mottling - 1.6 * chips)
+        roughness = 0.04 * mottling + 0.09 * chips
+    elif mat == wall:
         # 벽 UV의 가로는 벽을 따라가고 세로는 높이다. 4m 타일에 거푸집 네 장을 둔다.
         x = np.arange(size)[None, :]
         panel = x // (size // 4)
@@ -507,7 +546,7 @@ def landscape():
 def gi_room():
     # 간접광 비교실. 창을 제외한 외벽 두께는 50 cm, 계단 옆 칸막이는 25 cm다.
     plaster = material("Limewash", (0.72, 0.71, 0.68), 0.88)
-    floor = material("Sandstone", (0.43, 0.41, 0.39), 0.81)
+    floor = material("Sandstone", (0.32, 0.30, 0.28), 0.23)
     timber = material("Oak", (0.30, 0.15, 0.064), 0.58)
     clay = material("Terracotta", (0.57, 0.13, 0.05), 0.76)
     g = Batch("SM_GiRoom")
@@ -548,29 +587,9 @@ def gi_room():
         if i:
             profile.append((y, 2.36 * i / 14))
     g.loft([(-0.18, y, z) for y, z in profile], [(1.1, y, z) for y, z in profile], plaster)
-    g.box((-1.75, 4.86, 1.75), (1.7, 0.14, 1.65), plaster)
-    for x, y, s in [(-3.72, 4.2, 1.25), (-2.74, 3.6, 0.64), (-3.53, 2.7, 0.85)]:
-        g.box((x, y, s / 2), (s, s, s), plaster, 0.09)
-    g.box((-1.74, -0.38, 0.81), (2.34, 1.18, 0.09), timber)
-    for x in (-2.78, -0.70):
-        for y in (-0.84, 0.08):
-            g.box((x, y, 0.385), (0.09, 0.09, 0.77), timber)
-    for i in range(7):
-        x = -2.52 + 0.268 * i
-        y = -0.15 - (i % 3) * 0.23
-        h = 0.15 + (i * 3 % 5) * 0.055
-        g.tube((x, y, 0.855), (x, y, 0.855 + h), 0.10, clay if i % 3 == 0 else plaster, 32)
-    for x in (-1.96, -1.1):
-        g.box((x, -1.28, 0.44), (0.5, 0.49, 0.07), timber)
-        g.box((x, -1.51, 0.82), (0.5, 0.055, 0.24), timber)
-        for side in (-1, 1):
-            g.box((x + side * 0.21, -1.50, 0.45), (0.05, 0.05, 0.9), timber)
-            g.box((x + side * 0.21, -1.07, 0.22), (0.05, 0.05, 0.44), timber)
-    g.box((2.5, -1.66, 0.29), (2.24, 1.14, 0.58), floor)
-    g.box((2.5, -1.19, 0.85), (2.24, 0.24, 0.54), plaster)
-    for x in (1.55, 3.45):
-        g.box((x, -1.76, 0.72), (0.31, 0.9, 0.28), plaster)
-    return g.finish(0.012)
+    from office import furnish
+
+    return furnish(g, Batch, material, weather, plaster, floor, timber, clay)
 
 
 def export():
@@ -606,12 +625,12 @@ if __name__ == "__main__":
     station()
     equipment()
     landscape()
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
     room = gi_room()
     export()
     # 별도 월드의 비교실이 관측소 원본과 겹치지 않게 한다.
     room.hide_render = True
     room.hide_set(True)
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
     from keeper import keeper
 
     keeper(Batch, material, OUTPUT)

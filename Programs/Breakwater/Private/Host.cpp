@@ -168,10 +168,22 @@ void Host::Control(double seconds) noexcept {
     if (room_) {
         if (input_.WasPressed(Key::R)) {
             camera_.ResetRoom();
+        } else if (input_.WasPressed(Key::Digit1)) {
+            camera_.InspectDesk();
         } else if (input_.WasPressed(Key::Digit2)) {
             camera_.InspectStairs();
         } else if (input_.WasPressed(Key::Digit3)) {
             camera_.InspectWindow();
+        } else if (input_.WasPressed(Key::Digit4)) {
+            camera_.InspectCeramics();
+        } else if (input_.WasPressed(Key::Digit5)) {
+            camera_.InspectLounge();
+        } else if (input_.WasPressed(Key::Digit6)) {
+            camera_.InspectFinishes();
+        } else if (input_.WasPressed(Key::Digit7)) {
+            camera_.InspectChair();
+        } else if (input_.WasPressed(Key::Digit8)) {
+            camera_.InspectPlant();
         }
     } else if (input_.WasPressed(Key::R)) {
         camera_.Seek(0, true);
@@ -279,7 +291,7 @@ void Host::BeginFrame(Engine& engine) noexcept {
                       static_cast<uint64>(dt * 1000000.0 + 0.5), window_->Width(),
                       window_->Height());
             if (roomBenchmarkSeconds_ >= Warmup + Duration) {
-                camera_.InspectWindow();
+                camera_.ResetRoom();
                 Log::Info(LogHostLoop, "Room benchmark complete");
             }
         }
@@ -346,8 +358,8 @@ uint32 Host::View(void* user, World&, Span<render::ViewDesc> views) noexcept {
     out.post.fxaaAfterTemporal = host.room_;
     if (host.room_) {
         // 고정 노출에서 햇빛을 받는 디딤판과 그늘진 가구의 명암을 함께 보존한다.
-        out.post.filmSlope = 0.69f;
-        out.post.filmToe = 0.50f;
+        out.post.filmSlope = 0.60f;
+        out.post.filmToe = 0.39f;
         out.post.filmWhiteClip = 0.02f;
     }
 
@@ -356,8 +368,8 @@ uint32 Host::View(void* user, World&, Span<render::ViewDesc> views) noexcept {
         // f/2, 1/64초, ISO 100으로 EV100 8을 고정해 문 개방 전후를 비교한다.
         out.post.applyPhysicalCameraExposure = true;
         out.post.cameraFstop = 2;
-        // 비교실은 실내 그림자의 차이를 보기 위해 한 단계 더 노출한다(EV100 7).
-        out.post.cameraShutterSpeed = host.room_ ? 32 : 64;
+        // 쇼룸은 EV100 6으로 고정한다.
+        out.post.cameraShutterSpeed = host.room_ ? 16 : 64;
         out.post.cameraIso = 100;
         out.post.exposureBias = 0;
     }

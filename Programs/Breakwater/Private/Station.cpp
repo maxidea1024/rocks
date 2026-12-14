@@ -16,6 +16,8 @@
 #include <World/Lights/PointLightComponent.generated.h>
 #include <World/Lights/SkyLight.generated.h>
 #include <World/Lights/SkyLightComponent.generated.h>
+#include <World/Lights/SpotLight.generated.h>
+#include <World/Lights/SpotLightComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <WorldIntegration/Actors/SkeletalMeshActor.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
@@ -111,6 +113,46 @@ Result<void> Lamp(World& world, Vec3d position, LinearColor color, float lumens,
         });
 }
 
+// 아래쪽을 비추는 펜던트는 원뿔 하나로 직접광과 그림자의 범위를 일치시킨다.
+Result<void> Pendant(World& world, Vec3d position, LinearColor color, float lumens, float radius,
+                     double pitch, double yaw) noexcept {
+    return Spawn<SpotLight, SpotLightComponent>(
+        world, position, [&](SpotLightComponent& light) noexcept {
+            light.SetMobility(ComponentMobility::Movable);
+            if (auto rotation =
+                    light.SetRelativeRotation(Rotator<double>(pitch, yaw, 0).ToQuaternion());
+                !rotation) {
+                return rotation;
+            }
+
+            if (auto units = light.SetIntensityUnits(LightUnits::Lumens); !units) {
+                return units;
+            }
+
+            if (auto tint = light.SetLightColor(color); !tint) {
+                return tint;
+            }
+
+            if (auto range = light.SetAttenuationRadius(radius); !range) {
+                return range;
+            }
+
+            if (auto outer = light.SetOuterConeAngle(58); !outer) {
+                return outer;
+            }
+
+            if (auto inner = light.SetInnerConeAngle(32); !inner) {
+                return inner;
+            }
+
+            if (auto shadow = light.SetCastShadows(true); !shadow) {
+                return shadow;
+            }
+
+            return light.SetIntensity(lumens);
+        });
+}
+
 Result<void> Lighting(World& world, ObjectHandle& fogHandle, bool room) noexcept {
     auto atmosphere = world.SpawnActor<SkyAtmosphere>(SpawnParams::At(Transform::Identity()));
     if (!atmosphere) {
@@ -120,10 +162,10 @@ Result<void> Lighting(World& world, ObjectHandle& fogHandle, bool room) noexcept
     // 셔터 너머의 해안선과 실내 광선을 함께 볼 수 있게 지면의 소광계수를 0.006/m로 둔다.
     auto fog = Spawn<HeightFog, HeightFogComponent>(
         world, Vec3d{},
-        [](HeightFogComponent& value) noexcept {
+        [room](HeightFogComponent& value) noexcept {
             HeightFogSettings settings;
             settings.enableVolumetricFog = true;
-            settings.fogDensity = 0.04f;
+            settings.fogDensity = room ? 0.024f : 0.04f;
             settings.volumetricFogExtinctionScale = 3.0f;
             settings.volumetricFogScatteringDistribution = 0.12f;
             return value.SetSettings(settings);
@@ -133,9 +175,9 @@ Result<void> Lighting(World& world, ObjectHandle& fogHandle, bool room) noexcept
         return fog;
     }
 
-    auto sky =
-        Spawn<SkyLight, SkyLightComponent>(world, Vec3d{}, [](SkyLightComponent& value) noexcept {
-            if (auto intensity = value.SetIntensity(0.15f); !intensity) {
+    auto sky = Spawn<SkyLight, SkyLightComponent>(
+        world, Vec3d{}, [room](SkyLightComponent& value) noexcept {
+            if (auto intensity = value.SetIntensity(room ? 0.42f : 0.15f); !intensity) {
                 return intensity;
             }
 
@@ -176,14 +218,27 @@ Result<void> Lighting(World& world, ObjectHandle& fogHandle, bool room) noexcept
                 return slope;
             }
 
-            return value.SetIntensity(room ? 5200.0f : 18000.0f);
+            return value.SetIntensity(room ? 3650.0f : 18000.0f);
         });
     if (!sun) {
         return sun;
     }
 
     if (room) {
-        return Lamp(world, Vec3d(345, 295, 325), LinearColor(1.0f, 0.39f, 0.13f), 5600, 560, true);
+        // 펜던트 하부에 배광 중심을 둔다. 업무등은 중성광, 휴게 공간은 따뜻한 빛이다.
+        if (auto desk = Pendant(world, Vec3d(-19, -218, 234), LinearColor(1, 0.96f, 0.91f), 8150,
+                                390, -73, 180);
+            !desk) {
+            return desk;
+        }
+
+        if (auto lounge = Pendant(world, Vec3d(-341, 239, 262), LinearColor(1, 0.91f, 0.80f), 14800,
+                                  415, -67, 29);
+            !lounge) {
+            return lounge;
+        }
+
+        return Lamp(world, Vec3d(345, 295, 325), LinearColor(1.0f, 0.78f, 0.55f), 9200, 560, true);
     }
 
     // 낮은 색온도의 경고등과 천장 작업등을 분리한다. 태양만 그림자를 만든다.

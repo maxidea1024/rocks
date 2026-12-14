@@ -20,7 +20,37 @@ public:
 
     void ResetRoom() noexcept {
         Seek(0);
-        view_ = {-425, -15, 166, 2, 0, 88};
+        view_ = {-473, -22, 155, -2, 5, 96};
+    }
+
+    void InspectDesk() noexcept {
+        Seek(0);
+        view_ = {-248, -370, 143, -9, 31, 78};
+    }
+
+    void InspectCeramics() noexcept {
+        Seek(0);
+        view_ = {-357, 265, 73, -24, 11, 48};
+    }
+
+    void InspectLounge() noexcept {
+        Seek(0);
+        view_ = {-443, 51, 143, -4, 42, 71};
+    }
+
+    void InspectFinishes() noexcept {
+        Seek(0);
+        view_ = {108, -294, 131, -4, -5, 73};
+    }
+
+    void InspectChair() noexcept {
+        Seek(0);
+        view_ = {-78, -21, 113, -17, -107, 64};
+    }
+
+    void InspectPlant() noexcept {
+        Seek(0);
+        view_ = {-86, -301, 148, -8, -34, 65};
     }
 
     void InspectWindow() noexcept {
