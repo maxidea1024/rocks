@@ -199,6 +199,8 @@ void Host::Control(double seconds) noexcept {
             camera_.Square();
         } else if (input_.WasPressed(Key::K)) {
             camera_.Paving();
+        } else if (input_.WasPressed(Key::C)) {
+            camera_.Clouds();
         } else if (input_.WasPressed(Key::J)) {
             camera_.TrackDragon();
         }
@@ -477,7 +479,7 @@ bool Host::Submit() noexcept {
 
             if (scene_ == Scene::Citadel) {
                 Log::Info(LogHostLoop, "Citadel. R restart, Space flight, 0-9 views, B bridge, M "
-                                       "market, K paving, J dragon, G GI, V fog");
+                                       "market, K paving, C clouds, J dragon, G GI, V fog");
             } else if (scene_ == Scene::Showroom) {
                 Log::Info(LogHostLoop,
                           "GI room. R reset, G GI, F exposure, V volumetric fog, Esc exit");

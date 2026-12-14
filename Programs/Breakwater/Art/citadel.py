@@ -2499,29 +2499,50 @@ def sky():
     shader = sky_mat.node_tree.nodes.get("Principled BSDF")
     shader.inputs["Emission Strength"].default_value = 1450
     texture(sky_mat, "Emission Color", packed("Alps", data**1.18 * (0.65, 0.91, 1.29)))
+    # HDR에서 산 능선만 잘라 남긴다. 그 위는 실제 대기 패스의 태양과 구름이 보이는 빈 공간이다.
+    # 이 파노라마의 하늘과 바위가 나뉘는 휘도는 94백분위로 정규화한 뒤 약 0.3이다.
+    height, width = data.shape[:2]
+    band = data[height // 2 : height * 2 // 3] @ np.float32([0.213, 0.715, 0.072])
+    ridge = np.max(np.where(band < 0.30, np.arange(len(band))[:, None], 0), axis=0)
+    ridge = np.median([np.roll(ridge, i) for i in range(-3, 4)], axis=0)
+    count = width // 2
+    crest = []
+    for i in range(count):
+        col = (width // 2 - 2 * i) % width
+        h = max(1, min(ridge[col], ridge[col - 1]) - 2)
+        crest.append(float(h / height))
+
     last = None
-    for j in range(33):
-        t = -0.17 + j * (pi / 2 + 0.169) / 32
-        row = g.points(
-            [
-                (345 * cos(t) * cos(tau * i / 128), 345 * cos(t) * sin(tau * i / 128), 345 * sin(t))
-                for i in range(128)
-            ]
-        )
+    for j in range(9):
+        row = []
+        for i, top in enumerate(crest):
+            v = -0.065 + (top + 0.065) * j / 8
+            # 원본 파노라마의 수직 화각을 유지한다.
+            t = v * pi
+            for _ in range(4):
+                t = v * pi - 0.12 * sin(2 * t)
+            a = tau * i / count
+            row.append((345 * cos(t) * cos(a), 345 * cos(t) * sin(a), 345 * sin(t)))
+        indices = g.points(row)
         if last:
-            for i in range(128):
-                k = (i + 1) % 128
-                v = 0.5 + (t + 0.12 * sin(2 * t)) / pi
-                u = 0.5 - i / 128
-                prev = t - (pi / 2 + 0.169) / 32
-                dv = v - 0.5 - (prev + 0.12 * sin(2 * prev)) / pi
+            for i, top in enumerate(crest):
+                k = (i + 1) % count
+                u = 0.5 - i / count
+                du = 1 / count
+                dv = (top + 0.065) / 8
+                dw = (crest[k] + 0.065) / 8
                 g.face(
-                    [last[i], row[i], row[k], last[k]],
+                    [last[i], indices[i], indices[k], last[k]],
                     sky_mat,
-                    [(u, v - dv), (u, v), (u - 1 / 128, v), (u - 1 / 128, v - dv)],
+                    [
+                        (u, 0.435 + (j - 1) * dv),
+                        (u, 0.435 + j * dv),
+                        (u - du, 0.435 + j * dw),
+                        (u - du, 0.435 + (j - 1) * dw),
+                    ],
                     True,
                 )
-        last = row
+        last = indices
 
 
 def stag(x, y, a, scale, antlers):

@@ -45,6 +45,11 @@ render::RendererGpuDesc DescribeGpu(render::EngineRenderResources& resources,
     desc.builtinResources = &resources.Builtins();
     desc.screenSpaceReflectionTemporal = scene != Scene::Station;
     desc.reuseUnchangedSkyCapture = room;
+    if (scene == Scene::Citadel) {
+        desc.volumetricClouds.baseHeightCm = 8800;
+        desc.volumetricClouds.thicknessCm = 4800;
+        desc.volumetricClouds.coverage = 0.52f;
+    }
     desc.voxelConeTracing = render::VoxelConeTracingSettingsFromCVars();
     desc.voxelConeTracing.relightBudget = 8;
     desc.voxelConeTracing.directional = true;

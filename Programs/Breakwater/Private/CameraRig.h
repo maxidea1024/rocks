@@ -65,6 +65,11 @@ public:
         view_ = {-3460, -3670, 497, -5, 82, 83};
     }
 
+    void Clouds() noexcept {
+        Citadel(18, false);
+        view_ = {-9300, -4050, 2040, 13, 24, 83};
+    }
+
     void Paving() noexcept {
         Citadel(18, false);
         view_ = {-3595, -3570, 475, -22, 97, 79};

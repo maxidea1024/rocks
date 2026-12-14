@@ -339,12 +339,12 @@ Result<void> Lighting(World& world, ObjectHandle& fogHandle, Scene scene) noexce
             settings.volumetricFogExtinctionScale = 3.0f;
             settings.volumetricFogScatteringDistribution = 0.12f;
             if (castle) {
-                settings.fogDensity = 0.048f;
+                settings.fogDensity = 0.023f;
                 settings.fogHeightFalloff = 0.13f;
                 settings.volumetricFogDistance = 21000;
                 settings.volumetricFogExtinctionScale = 1.25f;
                 settings.volumetricFogScatteringDistribution = 0.18f;
-                settings.fogInscatteringLuminance = LinearColor(310, 525, 805);
+                settings.fogInscatteringLuminance = LinearColor(285, 485, 770);
             }
             return value.SetSettings(settings);
         },
