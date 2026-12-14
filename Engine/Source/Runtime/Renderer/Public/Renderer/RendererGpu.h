@@ -804,6 +804,11 @@ private:
         RenderHandle skyCube;
         RenderHandle skyIrradiance;
         uint32 skyCubeSize = 0;
+        // 실시간 capture 시간 분할(43.5e절 BW4)의 상태와 이어 쓰는 cube다: capture cube(mip 사슬)와
+        // work convolved cube(skyCube가 ready cube — 한 바퀴가 끝나면 바꾼다).
+        SkyLightTimeSliceState skyTimeSlice;
+        RenderHandle skyCaptureCube;
+        RenderHandle skyWorkCube;
         // 반사 capture cube array(30.3절 RS7b2 — 장면 수명, 키울 때 새 배열에 옛 층 복사)다.
         RenderHandle reflectionArray;
         uint32 reflectionArrayCubes = 0;
@@ -986,6 +991,16 @@ private:
                                  SceneBuffers& buffers, Array<RenderHandle>& retired,
                                  SkyAtmosphereSceneLuts& luts, bool& lutsReady,
                                  SkyLightGraphResources& out) noexcept;
+    // 시간 분할 실시간 capture의 이번 프레임 일(Full 말고)을 넣고 셰이딩이 읽을 ready cube·
+    // irradiance를 준다(43.5e절 BW4 — RendererSkyLightTimeSlice.cpp). 한 바퀴가 끝났으면 먼저
+    // ready·work cube를 바꾼다.
+    Result<void> AddSkyLightTimeSlicePasses(RenderGraph& graph, PipelineCache& cache,
+                                            SceneBuffers& buffers,
+                                            const SkyLightTimeSliceWork& work,
+                                            const SkyLightCaptureInputs& inputs,
+                                            const SharedConstantBindings& bindings, uint32 size,
+                                            Array<RenderHandle>& retired, GraphTexture& cube,
+                                            GraphTexture& irradiance) noexcept;
     // 장면 capture sky의 face view 장면 색을 sky capture cube로 옮기고, 마지막 face 뒤 필터·SH
     // 결과를 export해 sky의 셰이딩 자원으로 바꾼다(30.3절 RS7b5c2 — 뒤에 기록하는 view가 읽는다).
     Result<void> AddSkyLightCaptureFace(RenderGraph& graph, PipelineCache& cache,

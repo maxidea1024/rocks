@@ -333,4 +333,53 @@
   - ScriptRuntime `ScriptReload_EventRevision`: Rang 앞에 Tolled를 더한 R2(타입 revision 1, b는 Borrow로 교체 대기) 뒤 a의 구독이 새 함수표 발행에 닿는다, 교체 대기 b의 옛 함수표 발행이 FieldId로 Rang을 찾아 닿는다, 새 이벤트 Tolled 구독·발행, 프레임 끝 교체 뒤에도 닿는다. 매개변수 형식만 바꾼 revision은 R2(타입 revision 1)이고 Rang 구독은 release·Warning, 교체 대기 b의 옛 함수표 발행은 WrongContext·Error, Tolled 구독은 남는다. 이벤트 삭제는 Warning 뒤 release, 옛 기록 회수 0. 엔진 쪽 발행(`broadcastFromFrame`)으로 본다 — VM `EMIT`의 C++ 구독 전달은 기존 `ScriptClassEvent` 시험이 같은 블록 경로로 본다.
   - `RefusesOtherChanges`는 struct 거부만 본다. ScriptWorld `ScriptWorld_ReloadRefusalKeepsRevision`은 struct를 더한 revision(EI6b4)으로 바꿨다.
 - 결과: FrameEvent 14, Event_ 66, ScriptReload 13, ScriptClassEvent 10, ScriptWorld_Reload 6, ScriptWorldServices 9, ExternalLifecycle 26, ExternalField 35, Revision 51, Script 332, Sparks 417 통과.
-- 다음: EI6b4(Sparks enum·struct 선언 변경).
+- 다음: EI6b4(Sparks enum·struct 선언 변경 — 32.13절).
+
+### 32.13 EI6b4 상세 — Sparks enum·struct 선언 변경(개정 247)
+
+2026-12-14 코드 확인:
+
+- Sparks enum·struct는 모듈 등록에서 TypeRegistry 값 타입으로 등록한다(`RegisterEnums` — native 키는 `ScriptEnumRecord` 주소, struct 등록 — `RegisterStruct`, native 키는 기록의 `ErasedStructLayout`, 함수표는 `MakeErasedStructOps`). 기록은 runtime의 `enums_`·`structs_`가 쥐고, struct 기록은 멤버 struct lease·값 연산(`inners`)·상자 멤버 기록·host 배치 번호(`host_.AddStructLayout` — 배치 표는 지우지 않고 `retired` 표시만 한다)·기본 이미지를 가진다.
+- `TypeRegistry::RegisterRevision`은 클래스만 받는다(TR-D2 — 다른 종류는 Unsupported). 필드 대상(값·원소·key) 레코드 포인터와 의존 계수는 등록 때 정해진 revision을 가리킨다(TR-D7). `TypeStats::boundToRetired`는 base·subobject만 센다.
+- 판정은 모듈 단위다: 등록 서명이 다르고 선언 타입 서명(`ReloadAppendDeclaredTypes`)도 다르면 EI6b4로 거부한다. 다른 모듈의 클래스가 바뀐 struct를 필드로 써도 그 모듈의 등록 서명은 타입 표기(이름)만 담아 같을 수 있다.
+- VM(SparksReload K4 형식 v6)은 필드의 형태 표기(struct 배치·enum case를 펼친 글자)가 다르면 그 필드를 "손실"(새 기본값)로 둔다. struct 재귀 migration·enum case 대응은 EI 몫으로 남겨 두었다(SparksReload 5절 한계).
+
+결정:
+
+- **b4-D1 나눔:** 셋으로 나눈다.
+
+  | 단계 | 내용 |
+  |---|---|
+  | EI6b4a | Core: TypeRegistry enum·struct revision(TR-D2 확장), `boundToRetired`가 필드 대상도 센다 |
+  | EI6b4b | ScriptRuntime: 선언 enum·struct 교체, 그것을 쓰는 struct·클래스의 R2, 옛 기록 수명, 되돌리기 |
+  | EI6b4c | VM 값 migration: struct 멤버 재귀 대응, enum case 이름 대응(SL 12.4 보존 규칙 — 그전에는 VM의 지금 규칙대로 새 기본값과 손실 보고) |
+- **b4-D2 Core API(EI6b4a):** `RegisterRevision`에 두 overload를 더한다 — `RegisterRevision(current, const TypeSchema&, RuntimeStructOps)`, `RegisterRevision(current, const EnumSchema&, RuntimeEnumOps)`.
+  - 검사는 `RegisterStruct`·`RegisterEnum`과 같다(같은 본문을 교체 모드로 쓴다). `current`는 그 ID의 현재 token이어야 하고(아니면 StaleHandle) 현재 레코드의 종류가 overload의 종류와 같아야 한다(아니면 Unsupported — 클래스 overload와 같은 규칙).
+  - ID·도구 이름·native 키 충돌은 옛 revision 자신을 빼고 본다. 성공하면 같은 잠금 안에서 옛 레코드를 세 색인에서 떼고 새 레코드를 넣는다(native 키가 바뀌어도 둘이 공존하거나 비는 순간이 없다). 옛 레코드는 retired, 옛 token은 무효다.
+  - 옛 revision을 필드 대상·base로 가리키는 현재 레코드(클래스·struct)는 그대로 옛 레코드를 붙잡는다(TR-D7). host가 같은 묶음에서 그들도 revision으로 다시 등록한다. `TypeStats::boundToRetired`가 필드 대상(값·원소·key)이 retired인 현재 레코드도 센다(묶음 뒤 0 단언).
+  - 문서: TypeRevision TR-D2·TR-D7 개정.
+- **b4-D3 판정(EI6b4b):** 묶음 모듈의 선언 enum·struct마다 옛·새 선언 서명(한 타입 몫 — ID·종류·기본값 본문·멤버 이름·배치·타입 표기·ID)을 견준다.
+  - 다르면 "바뀐 값 타입"이다. 바뀐 값 타입을 멤버(값·원소·key·Optional 안)로 쓰는 Sparks struct도 바뀐 값 타입이다(새 기록이 새 멤버 lease를 쥐어야 한다 — 고정점).
+  - 바뀐 값 타입을 필드(값·원소·key·Optional 안)나 노출 이벤트 매개변수로 쓰는 클래스는 R2다. 그 모듈의 등록 서명이 같아도 그 클래스를 준비한다(파생 규칙과 같은 확장 — 32.8절 준비).
+  - 새 선언은 등록, 없어진 선언은 쓰는 곳(다른 기록의 의존)이 없을 때 해제다. 쓰는 곳이 남으면(다시 빌드되지 않은 모듈) 원인과 함께 거부한다.
+  - 공유 등록(다른 runtime이 합류한 모듈)의 선언 변경은 EI6b5까지 거부다(지금 b5 거부 경로).
+- **b4-D4 준비와 적용 순서:**
+  - 준비: 바뀐 값 타입마다 새 기록(enum — 값 표, struct — 멤버 schema·배치·함수표·상자 기록)을 만든다. struct 기본 이미지는 새 revision의 기본값 함수를 새 링크 모듈로 불러 준비에서 만든다(등록 때와 같은 경로 — 실패는 거부). host 배치는 새로 더한다(되돌리면 `retired` 표시).
+  - TypeRegistry: enum → struct(멤버 먼저 — 의존 순) → 클래스 순으로 `RegisterRevision`·`Register`. 실패하면 역순으로 옛 입력을 다시 revision으로 등록해 되돌린다(b-D5와 같다).
+  - 확정: `enums_`·`structs_`의 기록을 새 기록으로 바꾸고, 옛 기록은 retired 목록에 둔다(아래). 클래스 기록의 필드 기록(상자 형식의 struct lease·host 배치 번호)은 새 클래스 기록이 새 값 타입으로 만든 것이다.
+- **b4-D5 옛 기록 수명:** 옛 enum·struct 기록은 그 TypeRegistry revision이 회수될 때까지 둔다(`HasRevision` — b-D6과 같은 retired 목록에 종류를 더한다). 옛 struct 기록의 host 배치는 기록을 놓을 때 `retired` 표시한다(옛 함수표의 교체 대기 객체가 그동안 쓴다).
+- **b4-D6 VM 값(EI6b4c 전):** 형태가 바뀐 필드는 VM의 지금 규칙대로 새 기본값과 "손실"로 보고한다(`ScriptReloadReport`·적용 로그). EI6b4c가 이것을 보존 규칙으로 바꾼다 — 그 상세는 EI6b4c 착수 때 이 장에 적는다.
+- **시험:**
+  - EI6b4a Core `TypeRevision_ValueTypes`: struct·enum revision 등록(새 레코드가 현재, 옛 lease 계속 사용, 옛 token StaleHandle), native 키 교체(새 native 조회가 새 레코드, 옛 native 키는 없음), 도구 이름 유지, 종류가 다른 overload Unsupported, 현재가 아닌 token StaleHandle, 검사 실패(InvalidArgument), 옛 struct를 필드 대상으로 쓰는 클래스가 `boundToRetired`에 잡히고 그 클래스의 revision 뒤 0, 옛 레코드 회수(lease·의존 0 뒤).
+  - EI6b4b ScriptRuntime `ScriptReload_StructRevision`: struct 멤버 추가 → struct·그것을 쓰는 클래스 R2(타입 revision 수), 새 객체의 기본값이 새 struct 기본 이미지, 다른 모듈 클래스가 그 struct를 쓰면 그 클래스도 R2, struct를 멤버로 쓰는 struct도 revision, `boundToRetired` 0, 옛 기록 회수. enum case 추가도 같다. 없어진 struct를 쓰는 곳이 남으면 거부. 할당 실패 전수(R2 할당 실패 시험에 struct 사례).
+  - `RefusesOtherChanges`·ScriptWorld 거부 시험은 다른 runtime과 함께 쓰는 등록(EI6b5) 또는 소유 component 변경(EI6c)으로 바꾼다.
+
+### 32.14 EI6b4a 구현 — Core enum·struct revision(개정 248)
+
+2026-12-14 구현. 32.13절 b4-D2 그대로다.
+
+- **API:** `TypeRegistry::RegisterRevision`의 struct·enum overload. 본문은 `RegisterStructRecord`·`RegisterEnumRecord`(교체 모드 — `RegisterStruct`·`RegisterEnum`은 replacing 없이 부른다). 교체 대상 확인은 `FindReplacedLocked`(token·종류 — 클래스 본문도 쓴다), 색인 교체는 `RetireLocked`(ID·도구 이름·native 키를 떼고 retired·revision 번호 — 세 본문 공용). 충돌 검사는 옛 revision 자신을 뺀다(native 키·도구 이름).
+- **Stats:** `boundToRetired`가 필드 대상(값·원소·key)이 retired인 현재 레코드도 센다.
+- **시험:** `TypeRevision_ValueTypes`(생성 fixture DefaultsMode·DefaultsPoint·DefaultsNest·DefaultsPair) — struct revision의 현재·옛 lease, 옛 token StaleHandle(revision·Unregister), Nest가 `boundToRetired` 1 → Nest revision 뒤 0, 옛 lease 반환 뒤 회수, 종류 다른 overload Unsupported, 검사 실패·다른 ID InvalidArgument, native 키를 바꾼 struct revision(옛 키 NotFound·새 키 revision 2), native 키를 바꾼 enum revision 뒤 옛 키로 다른 enum 등록 성공. `TypeRevision_Rejections`의 클래스 overload Unsupported는 그대로다.
+- 결과: TypeRevision 7, TypeRegistry 10, Enum 45, Struct 204, Reflection 106, Script 332 통과.
+- 다음: EI6b4b(ScriptRuntime 선언 enum·struct 교체).

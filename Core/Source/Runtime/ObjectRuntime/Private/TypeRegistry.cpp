@@ -573,6 +573,12 @@ TypeStats TypeRegistry::Stats() const noexcept {
             bound = bound || isRetired(record->subobjectTypes[index]);
         }
 
+        // 필드 대상(값·원소·key — TR-D7 개정 5). 자기 대상 칸은 자기 레코드다.
+        for (usize index = 0; record->fieldTypes && index < record->schema.fields.Size(); ++index) {
+            bound = bound || isRetired(record->fieldTypes[index]) ||
+                    (record->fieldKeyTypes != nullptr && isRetired(record->fieldKeyTypes[index]));
+        }
+
         stats.boundToRetired += bound ? 1 : 0;
     }
 

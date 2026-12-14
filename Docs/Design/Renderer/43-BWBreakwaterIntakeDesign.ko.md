@@ -259,6 +259,15 @@ UE 근거는 UE/Source/Runtime/Renderer/Private/ReflectionEnvironmentRealTimeCap
   - 면 범위 상수는 `SkyLightPass.target`의 빈 칸 y(첫 면)를 쓴다(상수 크기 그대로). 면 수는 dispatch z다.
 - **BW4a 구현 기록(개정 376).** 설계대로다. 상태 기계는 상태 번호 −1·0–11과 면 단계를 UE 순서로 나아가고, 일을 `SkyLightTimeSliceTask`(Full·Idle·Sky·CaptureMips·Filter·Irradiance)로 돌려준다.
   - 단위 `SkyLightTimeSlice_CycleFollowsTheUnrealStateOrder`(16프레임 한 바퀴·둘째 바퀴 첫 프레임 교대)·`_FacesPerFrameClamps`·`_DisabledAndResizedCaptureFully`·`_SmallCubeSkipsMissingMips`와 `RendererSettings_SkyLightTimeSliceDefaultsAndAssignment`가 통과한다. GPU 동작은 BW4b까지 그대로다.
+- **BW4b 구현 기록(개정 377).** 설계대로다.
+  - 셰이더: capture·필터 CS의 면은 `SkyLightPass.target.y`(첫 면) + id.z다. `SkyWriteCube`도 y를 더한다(다른 CS는 0).
+  - `SkyLightCaptureInputs`에 `captureTarget`·`firstFace`·`faceCount`를 더했고, `AddSkyCubeFilterRange`(mip·면 범위)를 새로 두었다. `AddSkyCubeFilterPasses`는 이것을 전체 범위로 부른다.
+  - `SceneBuffers`에 `skyTimeSlice`·`skyCaptureCube`·`skyWorkCube`를 두었다. `PrepareSkyLight`는 실시간 capture sky(지정 cube 아님)만 시간 분할한다.
+    - Full이면 지금처럼 찍고, capture cube를 export해 이어 쓴다.
+    - 그 밖은 `RendererGpu::AddSkyLightTimeSlicePasses`(RendererSkyLightTimeSlice.cpp)가 상태별 pass를 넣는다. 교대, 하늘 면 capture, capture mip, work cube 필터(첫 필터가 만들어 export), irradiance(바로 셰이딩)다.
+    - 시간 분할이 아닌 sky가 되면 두 cube를 놓고 상태를 처음으로 둔다.
+    - 이어 쓸 cube가 없으면(장치 자원 끊김 — 교대·irradiance 때 work cube 없음 포함) Warning 뒤 그 프레임에 모두 찍는다.
+  - 장면 SK(32 cube, 해 회전, 프레임 열여덟)는 형식 넷에서 통과한다. 켬 run은 한 바퀴 동안 cube 16프레임·irradiance 15프레임을 그대로 두고, 상태 11 프레임의 irradiance와 교대 프레임의 cube가 끔 run과 byte가 같다.
 
 ### 43.6 완료 기준과 알림
 

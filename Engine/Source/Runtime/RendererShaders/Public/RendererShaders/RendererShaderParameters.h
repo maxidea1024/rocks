@@ -892,8 +892,9 @@ struct alignas(16) SkyLightPassConstants {
     // 지정 cube 복사(30.3절 RS7b5b): (sin, cos — 원본 cube의 Z축 회전, 0, 0)이다(UE
     // SinCosSourceCubemapRotation).
     shader::ShaderFloat4 sourceRotation;
-    // cubeTarget 쓰기: (쓰기 view의 기준 slice — TextureViewBaseSlice, 0, 0, 0)이다. 셰이더는 쓰기
-    // 층 번호에 x를 더한다(30.3절 RS-T21 해결).
+    // cubeTarget 쓰기: (쓰기 view의 기준 slice — TextureViewBaseSlice, 첫 면, 0, 0)이다. 셰이더는
+    // 쓰기 층 번호에 x를 더한다(30.3절 RS-T21 해결). y는 capture·필터 CS의 첫 면(dispatch z가 면 수
+    // — 43.5e절 BW4 시간 분할)이고 다른 CS는 0이다.
     shader::ShaderUint4 target;
 };
 
