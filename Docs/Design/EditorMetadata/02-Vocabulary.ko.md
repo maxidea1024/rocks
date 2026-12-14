@@ -181,10 +181,10 @@ UE 근거: `Editor/PropertyEditor/Private/PropertyEditorHelpers.cpp` 1191행(`Ge
 8. 진단은 RMC3419다.
 
 저장·전달:
-- `FieldEditorMeta::allowedValues`·`excludedValues`(`Span<const int64>` — 열거자 값, 선언 순서). enum 별칭은 금지라(`TypeSchema.h` 1012행) 값이 열거자 하나를 가리킨다.
+- `FieldEditorMeta::allowedValues`·`excludedValues`(`Span<const int64>` — 열거자 값, 지정자에 쓴 순서). enum 별칭은 금지라(`TypeSchema.h` 1012행) 값이 열거자 하나를 가리킨다.
 - 파생 모듈은 상속 필드의 편집 블록을 descriptor 값으로 다시 내고(`CppEmitter.cs` 2095–2125행), 등록이 상속 필드 블록을 깊게 대조한다(`SameFieldEditorMeta`). 그래서 descriptor 20의 필드 편집 키에 `allowedValues`·`excludedValues`(열거자 도구 이름 목록 — import enum의 열거자 항목으로 다시 푼다)를 더한다.
 - 등록(MetaSchema `TypeRegistry`)은 블록의 Validate·Copy·Same 세 곳에 두 span을 넣는다. 의미 검사(1.5절 — Sparks·수동 발급자가 있다): 대상 종류가 Flags 아닌 enum(Map 키 아님), 값마다 그 enum의 숨기지 않은 열거자, 중복 없음, 두 목록 중 하나만, 실효 후보가 비지 않음, 상한 이하. 어기면 InvalidArgument다.
-- 소비 함수 `IsEnumValueOffered(const FieldEditorMeta&, const EnumSchema&, int64)`(MetaSchema)가 규칙 3·4를 한 곳에서 판정한다. Inspector 콤보는 Hidden 열거자를 거르는 같은 자리(`ValueEditorSupport.cpp` 190행)에서 부른다.
+- 소비 함수 `IsEnumValueOffered(const FieldEditorMeta*, const EnumSchema&, int64)`(MetaSchema — 블록이 null이면 거름 없음)가 규칙 3·4를 한 곳에서 판정한다. Inspector 콤보는 Hidden 열거자를 거르는 같은 자리(`ValueEditorSupport.cpp` 190행)에서 부른다.
 
 ### 2.12 하위 클래스 필드 숨김·여러 줄(CU1g)
 

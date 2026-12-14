@@ -199,7 +199,7 @@ private:
 // transform, level, 비지 않은 overrides)한다: 공급 lease가 있으면 SpawnPrefab(lease — 장부가 사본을
 // 쥔다), 없으면 SpawnPrefabArchetype이다. Editor 구성이면 원형 revision이 baseRevision과 다를 때
 // Warning(PrefabPlacementRevisionChanged) 뒤 지금 원형으로 계속한다(revisionChanged는 spawn이
-// 성공한 배치만 센다). Cooked 구성은 비교하지 않는다(baseRevision은 Editor 구성 값 — 14.7절 PF5e3).
+// 성공한 배치만 센다). Cooked 구성은 ResolvePrefabPlacement가 쿠킹 키로 대조해 다르면 거부한다.
 // issues는 SpawnPrefabArchetype과 같고 failure는 들어올 때 비운 뒤 resolve·spawn의 진단을 받는다
 // (진단 없는 실패도 error·asset을 채운다). 성공·실패는 Stats에 센다. overrides에 NestedInstance
 // 추가 노드가 있고 Editor 구성이면 MakePlacementLayeredArchetype으로 층 원형을 만들어 그 원형으로
@@ -234,9 +234,11 @@ struct PrefabPlacementResolved {
 
 // SpawnPrefabPlacement가 spawn 전에 하는 원형 해석이다(Docs/Design/Prefab/15-Pf7Propagation.ko.md
 // 16.18절 — 편집기 전파가 같은 길로 다음 원형을 얻는다): 빈 instanceGuid·빈 prefab 검사 → 공급
-// resolve → 공급 계약(null 원형·다른 에셋의 원형·lease) → 집합에 NestedInstance 추가 노드가 있고
-// PrefabWorld가 Editor 구성이면 상주 lease 거부와 MakePlacementLayeredArchetype. Stats는 세지 않고
-// revision 비교도 하지 않는다(SpawnPrefabPlacement 몫). failure는 들어올 때 비운다.
+// resolve → 공급 계약(null 원형·다른 에셋의 원형·lease) → Cooked 구성 원형이면 ResolvedRevision과
+// baseRevision 대조(레벨 쿠커가 쿠킹 키로 맞춘다 — Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절
+// B4) → 집합에 NestedInstance 추가 노드가 있고 PrefabWorld가 Editor 구성이면 상주 lease 거부와
+// MakePlacementLayeredArchetype. Stats는 세지 않고 Editor 구성 revision 비교도 하지 않는다
+// (SpawnPrefabPlacement 몫). failure는 들어올 때 비운다.
 //
 // 사용 예(편집기 전파 — 지금 기록 S로 다음 원형):
 //   auto resolved = ResolvePrefabPlacement(placements, captured, &failure);
@@ -244,8 +246,9 @@ struct PrefabPlacementResolved {
 //   const SharedPtr<const PrefabArchetype>& next = resolved.Value().Spawned();
 //
 // 오류: 빈 instanceGuid·빈 prefab·null 원형 InvalidArgument, 공급 원형·lease의 에셋이 배치 에셋과
-// 다름 InvalidArgument(Error 로그), resolve 오류 그대로, 추가 중첩 + 상주 lease Unsupported(Error
-// 로그), MakePlacementLayeredArchetype의 오류.
+// 다름 InvalidArgument(Error 로그), resolve 오류 그대로, Cooked 원형 키와 baseRevision 다름
+// Unsupported·PrefabCookedRevisionMismatch(Error 로그 — 레벨을 다시 쿠킹), 추가 중첩 + 상주 lease
+// Unsupported(Error 로그), MakePlacementLayeredArchetype의 오류.
 ROCKS_PREFAB_API Result<PrefabPlacementResolved>
 ResolvePrefabPlacement(PrefabLevelPlacements& placements, const PrefabPlacement& placement,
                        AssetDiagnostic* failure = nullptr) noexcept;

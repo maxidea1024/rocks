@@ -239,6 +239,32 @@ MakePrefabLayeredArchetype(Allocator& allocator, TypeRegistry& types, NamePool* 
                            Span<const SharedPtr<const PrefabArchetype>> nested,
                            AssetDiagnostic* failure = nullptr) noexcept;
 
+// 집합 펼치기 가상 뿌리 항목 id의 DeriveGuid 도메인이다(해석 입력 색인 열쇠로만 쓴다 — 결과 원형은
+// 기준 표지를 지닌다, Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B6).
+inline constexpr StringView PrefabExpandSetDomain = "Rocks.Prefab.Expand.v1";
+
+// base(평범한 펼친 원형 — 구성은 base의 것) 위에 set 전부를 적용한 원형 하나다(Docs/Design/Prefab/
+// 29-Pf8Cook.ko.md 16.37.3절 B6 — 레벨 배치 쿠커가 배치 집합을 편집기·쿠킹 원형 위에서 미리 펼쳐
+// 본다). "기준 base·overrides set인 가상 variant"를 ResolvePrefabResolveInput으로 펼치므로 적용
+// 규칙은 같은 구성의 spawn과 같다(Cooked면 고아·검토 항목 거부 — Docs/Design/Prefab 13.6.4절).
+// 결과는 base의 (Asset, ResolvedRevision)을 지니고 VariantBase()는 base 에셋이다. ResolveIssues()가
+// 적용 진단이다. 결과를 캐시에 넣지 않는다. names는 base를 만든 공급과 같은 pool이어야 한다.
+// 쿠킹 실행기 또는 Game 스레드에서 부른다(types를 쓰는 스레드).
+//
+// 사용 예(레벨 배치 쿠커):
+//   auto checked = ExpandPrefabOverrideSet(allocator, types, names, cookedArchetype,
+//                                          placement.overrides, &diagnostic);
+//   if (!checked) { ... diagnostic.code ... }
+//
+// 오류(failure 진단 — asset은 base 에셋): base·names null·층 원형 base InvalidArgument와 Error
+// 로그, set의 NestedInstance 추가 노드 Unsupported·PrefabOverridePathInvalid와 Error 로그(층
+// 원형은 MakePrefabLayeredArchetype), ResolvePrefabResolveInput의 오류(Cooked 적용의 거부 진단,
+// 노드 수 PrefabNodeLimit 등 — 실패하면 Error 로그 한 줄 더), 할당 실패.
+ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>>
+ExpandPrefabOverrideSet(Allocator& allocator, TypeRegistry& types, NamePool* names,
+                        const SharedPtr<const PrefabArchetype>& base, const PrefabOverrideSet& set,
+                        AssetDiagnostic* failure = nullptr) noexcept;
+
 // set의 NestedInstance 추가 노드 목록(순서·NodeGuid·prefab·transform — transform은 성분이 정확히
 // 같아야 한다)이 층 표 layered(층 원형 LayeredNested())와 같은지다(Docs/Design/Prefab 15.29.15절 —
 // spawn·수집이 층 원형과 집합을 맞춘다). layered가 비면 set에 NestedInstance가 없어야 같다. 다르면

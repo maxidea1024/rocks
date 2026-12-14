@@ -240,7 +240,7 @@ internal static class Specifiers
                 "ScriptExtensible" or "NotScriptExtensible" or "HiddenInPicker" or "NotPlaceable";
             bool number = key is "Version";
             bool label = key is "Name" or "Within" or "SubobjectList" or "SubobjectRoot" or "SubobjectAttach" or "DisplayName" or "Category" or "Help" ||
-                EditorSpecifiers.TypeListKeys.Contains(key);
+                EditorSpecifiers.TypeListKeys.Contains(key) || EditorSpecifiers.FieldListKeys.Contains(key);
             if ((!flag && !number && !label) || (flag && value is not null) || (number && value?.Number is null) || (label && value?.Text is null))
             {
                 throw new MetadataException($"{symbol}: unsupported CLASS specifier/value {key}");
@@ -715,7 +715,8 @@ internal static class Specifiers
     // 타입 편집 지정자(EditorMetadata 2.9절)를 읽는다. 받는 키는 호출자의 지정자 표가 이미 걸렀다.
     private static TypeEditorSpec TypeEditor(Dictionary<string, Value?> values, string symbol) =>
         EditorSpecifiers.ParseType(
-            values.Where(pair => pair.Key is "DisplayName" or "Category" or "Help" || EditorSpecifiers.TypeListKeys.Contains(pair.Key))
+            values.Where(pair => pair.Key is "DisplayName" or "Category" or "Help" || EditorSpecifiers.TypeListKeys.Contains(pair.Key) ||
+                    EditorSpecifiers.FieldListKeys.Contains(pair.Key))
                 .ToDictionary(pair => pair.Key, pair => pair.Value?.Text),
             values.Keys.Where(key => key is "HiddenInPicker" or "NotPlaceable").ToHashSet(), symbol);
 

@@ -47,6 +47,82 @@ Result<void> RenumberNoteNumber(uint32 value, void* user) noexcept {
     return Result<void>::Success();
 }
 
+// owner(TypeLease 또는 StructView)의 record에서 EditorOnly 필드를
+// 뺀다(StripPrefabRecordEditorOnlyFields).
+template <class Owner>
+Result<bool> StripRecordEditorOnly(Allocator& allocator, const Owner& owner,
+                                   Span<const uint8> record, Array<uint8>& out) noexcept {
+    out.Clear();
+    auto header = ReadRecordHeader(record);
+    if (!header) {
+        return Result<bool>::Failure(header.Error());
+    }
+
+    auto opened = RecordReader::Open(allocator, record, header.Value().schema,
+                                     header.Value().schemaVersion, header.Value().schemaVersion);
+    if (!opened) {
+        return Result<bool>::Failure(opened.Error());
+    }
+
+    RecordReader& reader = opened.Value();
+    RecordBuilder builder(allocator, header.Value().schema, header.Value().schemaVersion);
+    const TypeSchema& schema = owner.Schema();
+    bool stripped = false;
+    Array<uint8> nested(allocator);
+    while (true) {
+        auto field = reader.Next();
+        if (!field) {
+            if (field.Error() == ErrorCode::NotFound) {
+                break;
+            }
+
+            return Result<bool>::Failure(field.Error());
+        }
+
+        const FieldView& view = field.Value();
+        const usize index = owner.FieldIndex(view.id);
+        if (index == TypeLease::NoField
+                ? IsEditorOnlyFieldId(schema, view.id)
+                : HasFlag(schema.fields[index].flags, FieldFlags::EditorOnly)) {
+            stripped = true;
+            continue;
+        }
+
+        Span<const uint8> payload = view.payload;
+        if (index != TypeLease::NoField && view.wireType == RenumberRecordWire &&
+            !payload.IsEmpty()) {
+            const StructView member = owner.FieldStruct(index);
+            if (!member.IsEmpty()) {
+                auto inner = StripRecordEditorOnly(allocator, member, payload, nested);
+                if (!inner) {
+                    return inner;
+                }
+
+                if (inner.Value()) {
+                    stripped = true;
+                    payload = nested.View();
+                }
+            }
+        }
+
+        if (auto added = builder.AddField(view.id, view.wireType, payload); !added) {
+            return Result<bool>::Failure(added.Error());
+        }
+    }
+
+    if (!stripped) {
+        return Result<bool>::Success(false);
+    }
+
+    auto built = builder.Build();
+    if (!built) {
+        return Result<bool>::Failure(built.Error());
+    }
+
+    out = Move(built.Value());
+    return Result<bool>::Success(true);
+}
+
 // 스키마로 풀 수 없는 byte에 바뀔 번호가 없는지 wire만 본다.
 Result<bool> RenumberPlainSafe(Allocator& allocator, uint32 wire, Span<const uint8> payload,
                                Span<const uint32> map) noexcept {
@@ -220,6 +296,17 @@ Result<bool> RenumberPrefabRecordReferences(Allocator& allocator, TypeRegistry& 
     }
 
     return RenumberPlainSafe(allocator, RenumberRecordWire, original, map);
+}
+
+Result<bool> StripPrefabRecordEditorOnlyFields(Allocator& allocator, const TypeLease& lease,
+                                               Span<const uint8> record,
+                                               Array<uint8>& out) noexcept {
+    out.Clear();
+    if (record.IsEmpty() || !lease.IsValid()) {
+        return Result<bool>::Success(false);
+    }
+
+    return StripRecordEditorOnly(allocator, lease, record, out);
 }
 
 } // namespace rocks::prefab_editor_detail

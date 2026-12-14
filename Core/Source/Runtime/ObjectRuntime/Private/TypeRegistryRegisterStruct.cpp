@@ -159,6 +159,11 @@ Result<void> TypeRegistry::ResolveValueTypes(Span<const FieldSchema> fields,
             return Result<void>::Failure(ErrorCode::TypeMismatch);
         }
 
+        // enum 거름(Docs/Design/EditorMetadata 2.11절)은 등록된 enum 레코드로 본다.
+        if (enumeration && !detail::ValidateFieldEnumFilter(field, target->enumSchema)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
         if (!ownerWorldOnly && target->requiresWorldOnlyOwner) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }

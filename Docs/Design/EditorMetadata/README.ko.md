@@ -1,6 +1,6 @@
 # 편집 메타데이터(CU1)
 
-기준일: 2026-12-14 · 개정 21 · 상태: **설계 확정**(교차 검증 반영)
+기준일: 2026-12-14 · 개정 22 · 상태: **설계 확정**(교차 검증 반영)
 
 리플렉션 필드·타입이 Inspector(디테일 패널)·프로젝트 설정·선택 목록에 어떻게 보이고 편집되는지를 정하는 데이터다. UiToolkit [7장](../UiToolkit/07-CorePrerequisites.ko.md) CU1과 7.3절(편집 위치·도움말·타입 표시·분류 계층·타입 단위 지정자)의 세부 설계이고, Strata [SP-RF3](../RocksStrata/08-Prerequisites.ko.md)의 내용이다. 소비처는 Strata Inspector(ST6 — UiToolkit 35장 PropertyGrid에 원본 서술을 넘긴다), UiDemo 프로젝트 설정 창, 클래스·자산 선택 목록, Sparks 언어 서버다.
 
@@ -65,4 +65,5 @@ UE 기준은 5.8.4(로컬 클론 `C:\github\UnrealEngine`, commit `f45729c0b6f09
 | 19 | 2026-12-11 | CU1f UiWidget Lists·Scrolling·Numeric·Text(5.36절, UiToolkit 46장 WM4): Carousel·DynamicEntryBox(방사 설정 struct)·ListView·TileView·ScrollBox·SpinBox·NumericEntryBox·VectorInputBox·TextLayout·TextLabel·RichText·Markdown·EditableText. 숫자 최소·최대 토글은 `InlineToggle`, 막대 설정은 `showScrollbar` 조건, 윤곽은 `Appearance|Outline`. TextLayout `clipText`를 지우고 기반 `clipping` 하나로. **요구 기록:** 필드별 enum 거름(2장 마지막 표 `ValidEnumValues`) — ListView 막대 가시성이 첫 사용처다(지금은 Help·setter 거부). 하위 클래스별 메타 재정의 요구도 같은 표에 적었다(EditableText `errorText`·`text`) |
 | 20 | 2026-12-11 | CU1f UiWidget·UiScreens·UiWorld 마지막 몫(5.37절, UiToolkit 46장 WM5): BackgroundBlur(반경 -1 표지를 `InlineToggle` 토글 + 값으로)·GlassSurface·OffscreenLayer·PostBufferUpdate·ShadowBox·Viewport·WindowTitleBarArea, HardwareVisibility·Screen·`ScreenInputConfig`, WorldWidgetComponent. WidgetAsset·애니메이션·뷰 상태·탭 장부는 노출 안 함(Designer·Sequencer·함수 몫). UI 모듈 CU1f 끝 |
 | 21 | 2026-12-14 | CU1g 설계: 필드별 enum 거름 2.11절(`AllowedValues`·`ExcludedValues` — UE `ValidEnumValues`·`InvalidEnumValues`, 빌드 때 풀기, RMC3419), 하위 클래스 필드 숨김·여러 줄 2.12절(ROCKS_CLASS `HideFields`·`ShowFields`·`MultiLineFields` — 범주 병합과 같은 모양, RMC3420, descriptor 20), 2.10절 두 행을 옮김. 교차검증 반영(높음 2·중간 4·낮음 5): 자기 필드 숨김 허용, enum 거름도 descriptor 20·등록 Validate·Copy·Same, Allowed·Excluded 함께 쓰기 금지(UE 경로마다 엇갈림), 열거자는 도구 이름, 등록 의미 검사·상한 상수, Sparks 하위는 가장 가까운 조상 블록, 여러 대상은 하나라도 숨기면 숨김 |
+| 22 | 2026-12-14 | CU1g 구현 기록(4장 CU1g 행): MetaCompiler 지정자·RMC3419·RMC3420·생성·descriptor 20, MetaSchema 블록 칸·`IsEnumValueOffered`·`IsFieldHiddenByType`·`FieldEditFlagsFor`, 등록 의미 검사, Sparks 범주 병합이 부모의 숨김·여러 줄 목록을 잇는다. UiWidget ListView·TileView `scrollbarVisibility`, UiScreens HardwareVisibility `hiddenMode`, EditableText 넷에 적용하고 Help 우회를 지웠다(5.36·5.37절). 리뷰 반영(중간 2·낮음 5): Sparks 병합에 own 목록이 오면 거부, 값 순서는 지정자 순서로 표기, 소비 함수 시그니처 정정, Hidden 열거자 등록 거부 시험. Inspector 소비와 편집기 쓰기 경로 거부(규칙 6)는 Strata 후속(4장 CU1g 행) |
 | 1 | 2026-12-04 | 초안: UE 5.8 Details 메타 조사(키 목록·소비처·UHT 검증·빈도)와 Rocks 현재 상태(`FieldSchema`의 `category`·`displayName`만, `Specifiers.cs:364-368`) 대조 |

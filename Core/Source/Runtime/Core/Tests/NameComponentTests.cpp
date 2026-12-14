@@ -301,4 +301,40 @@ TEST(NameComponentClean_RewritesToTheRules) {
     CHECK(out.View() == View("x:a_b"));
     CHECK(system.Stats().liveAllocations == 0);
 }
+
+// 이름 경로 키(29.34절 c5-D2): 구성 요소마다 '/'와 구성 요소 키, 구성 요소 수. '/' 없음·빈 구성
+// 요소·규칙 위반은 InvalidArgument다.
+TEST(NameComponentPath_KeyAndComponents) {
+    SystemAllocator system;
+    StringBuilder<128> key(system);
+    auto made = TryMakeNamePathKey(View("/Game/Props/Door"), system, key);
+    REQUIRE(made);
+    CHECK(made.Value() == 3);
+    CHECK(key.View() == View("/game/props/door"));
+
+    StringBuilder<128> one(system);
+    auto single = TryMakeNamePathKey(View("/Game"), system, one);
+    REQUIRE(single);
+    CHECK(single.Value() == 1);
+    CHECK(one.View() == View("/game"));
+
+    // 비ASCII 구성 요소는 caseless 키다(Å와 å는 같은 키).
+    StringBuilder<128> upper(system);
+    StringBuilder<128> lower(system);
+    REQUIRE(TryMakeNamePathKey(View("/Game/\xC3\x85x"), system, upper));
+    REQUIRE(TryMakeNamePathKey(View("/game/\xC3\xA5X"), system, lower));
+    CHECK(upper.View() == lower.View());
+
+    const char* rejected[] = {"",          "Game/Door", "/",
+                              "/Game/",    "//Door",    "/Game//Door",
+                              "/Game/a b", "/Game/CON", "/Game/\xFF"};
+    for (const char* path : rejected) {
+        StringBuilder<128> out(system);
+        auto failed = TryMakeNamePathKey(View(path), system, out);
+        CHECK(!failed && failed.Error() == ErrorCode::InvalidArgument);
+    }
+
+    CHECK(system.Stats().liveAllocations == 0);
+}
+
 } // namespace name_component_tests_file

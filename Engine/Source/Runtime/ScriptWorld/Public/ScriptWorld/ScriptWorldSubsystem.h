@@ -4,6 +4,7 @@
 #include <Core/TypeKey.h>
 #include <Object/ObjectRefs.h>
 #include <Object/RuntimeTypeOps.h>
+#include <ScriptWorld/ScriptInputSystem.h>
 #include <ScriptWorld/ScriptWorldContext.h>
 #include <World/World.h>
 
@@ -21,8 +22,9 @@ class ScriptSession;
 //   Advance(game, ui, paused) → SettleStarts (프레임마다 정확히 한 번) ScriptFrameEnd     남은 VM
 //   요청 확인(처음 한 번 Error)
 //
-// 묶을 때 그 World Registry에 문맥 객체(ScriptWorldContext — Sparks `World`)를 하나 만들어 runtime
-// 문맥으로 두고, World BeginPlay에 그 gameStarted를 발행한다(15-EI3f 19.1절 f1-D3·D4).
+// 묶을 때 그 World Registry에 문맥 객체(ScriptWorldContext — Sparks `World`, ScriptInputSystem —
+// Sparks `Input`, 20장 24.13절 c4b-D1)를 하나씩 만들어 runtime 문맥으로 두고, World BeginPlay에 그
+// gameStarted를 발행한다(15-EI3f 19.1절 f1-D3·D4).
 //
 // WorldService 호스트다(15-EI3f 19.3·19.5절): Initialize가 runtime의 service 클래스마다 instance를
 // 만들어 Awake·Enable을, BeginPlay가 Start를, 프레임마다 Tick(TickableSubsystems)·FixedTick
@@ -80,6 +82,11 @@ public:
     // 묶은 World의 `World` 문맥 객체다(Initialize 전·Deinitialize 뒤 null).
     ObjectHandle Context() const noexcept {
         return context_.Handle();
+    }
+
+    // 묶은 World의 `Input` 문맥 객체다(Initialize 전·Deinitialize 뒤 null).
+    ObjectHandle InputContext() const noexcept {
+        return inputContext_.Handle();
     }
 
     // 묶은 session이다(Initialize 전·Deinitialize 뒤 nullptr).
@@ -159,6 +166,8 @@ private:
     Array<ServiceState> services_;
     // `World` 문맥 객체의 생성 루트다(묶은 동안).
     RootRef<ScriptWorldContext> context_;
+    // `Input` 문맥 객체의 생성 루트다(묶은 동안).
+    RootRef<ScriptInputSystem> inputContext_;
     // 쌓인 물리 통지와 전달 중인 batch, batch 대상 handle 작업 칸이다(f3-D5 — 칸은 재사용한다).
     Array<ExternalPhysicsNotice> physicsQueue_;
     Array<ExternalPhysicsNotice> physicsBatch_;

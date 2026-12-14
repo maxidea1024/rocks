@@ -1249,11 +1249,7 @@ Result<void> OverrideApply::AddIssue(AssetDiagnosticCode code, EntryRef entry,
 
     // Cooked는 고아·검토를 spawn 실패로 바꾼다(13.6.4절 — 진단은 붙인 뒤다). 고치기(이름 겹침)·
     // 경고(참조)는 진단만이다.
-    const bool rejected = code == AssetDiagnosticCode::PrefabOverrideOrphaned ||
-                          code == AssetDiagnosticCode::PrefabOverrideTypeMismatch ||
-                          code == AssetDiagnosticCode::PrefabOverrideNeedsReview ||
-                          code == AssetDiagnosticCode::PrefabAddedNodeParentMissing ||
-                          code == AssetDiagnosticCode::PrefabAliasCollision;
+    const bool rejected = IsPrefabCookedRejectedIssue(code);
     // 같은 묶음이 적용하지 못한 항목 표다(16.6절 — 수집이 옮긴다). 자손 추가 노드·검토 노드의
     // 자손은 저마다 진단을 받으므로 같은 항목이 두 번 올 수 있다(표는 집합). 노드를 만든 추가
     // 항목의 Record 실패(사라진 필드·형식 불일치)는 넣지 않는다 — 노드가 있어 수집이 그 노드를

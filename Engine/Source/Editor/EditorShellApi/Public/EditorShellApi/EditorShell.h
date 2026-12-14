@@ -49,6 +49,11 @@ struct ShellProjectRebuild {
     StringView configuration{};
 };
 
+// 시작 레벨 명령줄 옵션 머리다(`--level=<논리 경로>` — 38장 STD204). 호스트가 값을
+// EditorShellArgs::startupLevel에 넣고, 다른 프로젝트로 다시 띄울 때는 뺀다(다른 프로젝트의
+// 경로다).
+inline constexpr StringView StartupLevelArgument = "--level=";
+
 // 셸 실행 인자다(Docs/Design/RocksStrata 16.2·16.5절). 호스트가 채운다. splash 콜백은 시작 화면이
 // 없으면 비어 있다(self-test·snapshot): canHideSplash가 참을 돌려줄 때(최소 표시 시간 — 16.3절)
 // hideSplash로 닫는다.
@@ -63,6 +68,11 @@ struct EditorShellArgs {
     // 30.4절 9 ST7e2, 프로젝트 인자와 함께 준다). 비면 그 검사를 하지 않는다. RunShell이 끝날
     // 때까지 산다.
     StringView selfTestType{};
+    // 시작 때 열 레벨의 논리 경로다(`--level=/Game/Maps/Arena` — Docs/Design/RocksStrata 38장
+    // STD204, UE 명령줄 맵 토큰). Load Level at Startup 설정보다 먼저 본다. 비면 설정을 따른다.
+    // 사람 없는 실행·엔진 전용·게임 모듈을 붙이지 못한 실행은 Warning과 함께 무시한다. RunShell이
+    // 끝날 때까지 산다.
+    StringView startupLevel{};
     // 창마다 단계별 프레임 시간을 로그로 남긴다(UI 툴킷 19.5절).
     bool frameStats = false;
     // 셸이 장치를 만들 그래픽 backend다. 호스트가 그 backend 모듈을 적재해 등록부

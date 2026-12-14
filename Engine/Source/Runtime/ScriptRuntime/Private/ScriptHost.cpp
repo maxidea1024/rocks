@@ -43,7 +43,7 @@ constexpr uint8 BufBank = 2;
 constexpr uint8 NoBank = NumericLimits<uint8>::Max();
 
 // 문맥 종류의 Sparks 이름이다(ScriptContextKind 순서 — 19.1절 f1-D1).
-constexpr StringView ContextNames[] = {"World"};
+constexpr StringView ContextNames[] = {"World", "Input"};
 static_assert(sizeof(ContextNames) / sizeof(ContextNames[0]) ==
                   static_cast<usize>(ScriptContextKind::Count),
               "ContextNames must name every ScriptContextKind");
@@ -1160,7 +1160,7 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
 
         if (kind == static_cast<usize>(ScriptContextKind::Count)) {
             return refuse(ErrorCode::Unsupported,
-                          "the context is not available yet (Session and Input: EI5; Caller: "
+                          "the context is not available yet (Session: EI5; Caller: "
                           "networking; Time has no context object)");
         }
 

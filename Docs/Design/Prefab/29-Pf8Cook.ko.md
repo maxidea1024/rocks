@@ -16,7 +16,7 @@
 
 - **PF8a 쿠킹 평탄화(그래프 하나)**: 쿠커가 편집기 해석으로 기준 사슬·중첩을 펼친다. 고아·타입 진단은 쿠킹 오류다. EditorOnly 노드를 뺀 뒤 Cooked 구성으로 다시 인코딩하고, 경로 표·주소 별칭과 함께 쿠킹 `PrefabAsset`에 쓴다. 게임 해석은 그 칸을 그대로 원형으로 만든다(사슬을 걷지 않는다). 의존은 펼친 본문 Soft 값을 다시 분류해 정하고, Hard 닫힘 크기 예산을 검사한다.
 - **PF8b 레벨 쿠킹 연결**(PF8b1 — 16.37.3절 B1–B8, PF8b2 — 추가 중첩 배치 B9): 다음을 한다.
-  - 레벨 쿠킹이 배치 기록 `baseRevision`을 그 prefab의 cooked revision으로 바꾸고, 게임 로드가 대조한다(다르면 `UnsupportedVersion`).
+  - 레벨 쿠킹이 배치 기록 `baseRevision`을 그 prefab의 cooked revision으로 바꾸고, 게임 로드가 대조한다(다르면 `Unsupported`·`PrefabCookedRevisionMismatch`).
   - 배치 override payload 안 Soft 값을 쿠킹 의존으로 넣는다(N6 Warning을 없앤다).
   - 배치 override가 cooked 원형에 없는 노드를 가리키면 쿠킹 오류다. EditorOnly로 빠진 노드를 가리키는 항목은 쿠킹 집합에서 뺀다.
   - 기준·중첩 변경이 쓰는 prefab과 배치 레벨을 다시 쿠킹하는지(cookKey 전이)를 시험으로 고정한다.
@@ -213,7 +213,8 @@ PF8b는 레벨 쿠킹이 배치 기록을 쿠킹 prefab에 맞춘다. 레벨 쿠
   - `CookPlacement(CookContext& context, InstancedStruct<>& element) const → Result<void>`: Strip한 임시 Registry Level의 배치 원소 하나를 쿠킹 값으로 고친다(B3). context는 레벨 쿠킹 문맥이다. 실패하면 진단은 `context.failure`다.
 - `LevelCookProcessor::AddPlacementCooker(TypeId elementType, const LevelPlacementCooker& cooker) → Result<void>`. 쿠커는 처리기보다 오래 산다. 오류: 0 타입·같은 타입 두 번 `InvalidArgument`·`AlreadyExists`, 할당 실패.
 - PrefabEditor `PrefabCookProcessor`가 `LevelPlacementCooker`도 구현한다. 원형 캐시·지문 행·평탄화 판을 함께 쓰기 위해서다. 등록은 `RegisterPrefabPlacementCooker(LevelCookProcessor&, PrefabCookProcessor&)`(PrefabEditor)이고 제품 `RegisterProductCookProcessors`가 부른다.
-- 쿠커가 없는 원소 타입은 그대로 쓴다. 타입마다 Warning 한 줄을 남긴다(`... are copied as saved; a cooked game may not spawn them` — prefab 배치는 B4 대조로 게임에서 펼쳐지지 않는다).
+- 쿠커가 없는 원소 타입은 그대로 쓴다. 타입마다 Warning 한 줄을 남긴다(`... they are copied as saved and a cooked game may not spawn them` — prefab 배치는 B4 대조로 게임에서 펼쳐지지 않는다).
+- 재인코드는 임시 Registry 접근 scope 안에서 dispatch를 부른다. dispatch는 쿠커마다 편집기 Registry 문맥(`context.access`) scope를 열고 부른다(쿠커는 편집기 Registry를 쓴다 — 바깥 scope가 남으면 `WrongContext`다).
 
 **B2 레벨 쿠킹 흐름.** `RecodeLevelBodyCooked`(LevelRecode)의 Strip 뒤·인코딩 전에 배치 기록을 고친다.
 
@@ -231,17 +232,20 @@ Tryout 복제(같은 함수)는 배치 고치기 입력 없이 부른다. 꺼내
 3. 쿠킹 원천을 얻는다(prefab마다 기억 — 아래 "기억"). 편집기 원형 E(C4 2 — 레벨 쿠킹 문맥의 쿠커 공급), 쿠킹 키 K(C5 6), 쿠킹 원형 C(C5)다. E의 고아·타입 진단은 쿠킹 오류다(C4 3과 같다 — related = 그 prefab).
 4. `baseRevision`을 K로 바꾼다.
 5. `overrides`가 비었으면 끝이다.
-6. NestedInstance 추가 노드가 있으면 PF8b1에서는 쿠킹 오류다. `Unsupported`·`PrefabOverridePathInvalid`와 Error 로그(`... adds a nested prefab instance, which cooked levels support from PF8b2`)다. 게임 spawn이 아직 층 원형을 만들지 않으므로(P6-D8) 게임에서 조용히 빠지는 대신 쿠킹에서 막는다. PF8b2가 이 거부를 지운다(B9).
+6. ~~NestedInstance 추가 노드가 있으면 PF8b1에서는 쿠킹 오류다.~~ PF8b2(B9)가 이 거부를 지웠다. NestedInstance 추가 노드가 있으면 B9 2의 층 원형으로 7–10을 한다.
 7. 편집기 검사: E 위에 집합 S를 Editor 구성으로 펼친다(`ExpandPrefabOverrideSet` — B6).
    - 그 원형의 `ResolveIssues()`는 진단마다 Warning 로그로 남긴다. 거부는 9의 Cooked 검사가 정한다(게임이 받는 경고성 진단 — `PrefabReferenceToRemovedNode`·이름 겹침 고치기 — 은 쿠킹을 막지 않는다, B8).
    - 그다음 그 원형에 `CheckPrefabArchetypeEditorOnly`(C5 1–2만 — 임시 Registry에 올려 `ValidateEditorOnlyObjects`, B8)를 불러 EditorOnly 검증을 한다. 집합이 바꾼 부착·참조도 본다(EditorOnlyRoot·EditorOnlyAttachment·EditorOnlyStrongReference — 쿠킹 오류).
-8. 빠진 노드 항목 빼기: 원형 주소 k(1..archetypeNodes)는 E에서 찾히고(`FindNode` — 별칭 포함) C에서 찾히지 않으면 빠진 주소다. 추가 노드는 부모가 빠진 주소면 빠진다(부모 사슬로 — 끝날 때까지 되풀이). 쓰는 규칙은 다음과 같다.
+8. 빠진 노드 항목 빼기: 원형 주소 k(1..archetypeNodes)는 E에서 찾히고(`FindNode` — 별칭 포함) C에서 찾히지 않으면 빠진 주소다. EditorOnly 타입 추가 노드(Object)도 빠진 주소다. 추가 노드는 부모가 빠진 주소면 빠진다(부모 사슬로 — 끝날 때까지 되풀이). 쓰는 규칙은 다음과 같다.
    - 빠진 주소의 값·key 항목과 빠진 추가 노드를 뺀다. 원형 주소 행은 그대로 둔다(번호가 바뀌지 않는다 — 항목 없는 사라진 주소는 계획이 MissingNode로 두고 진단하지 않는다).
    - 남는 추가 노드의 주소 번호를 앞으로 당긴다. 값 payload·추가 record 안 참조 번호를 새 번호로 다시 쓰고, 빠진 주소를 가리키던 참조는 0(null)으로 쓴다(PrefabEditor `RenumberPrefabValueReferences`·`RenumberPrefabRecordReferences`). 스키마로 믿을 수 없는 자리에 바뀔 번호가 있으면 쿠킹 오류 `PrefabOverrideNeedsReview`다.
    - 빠진 주소의 `removed` 항목은 그대로 둔다(계획이 사라진 노드 삭제를 목적 달성으로 넘긴다).
    - 강한 참조로 빠진 노드를 가리키던 값은 7의 EditorOnly 검증이 이미 막았다. 그래서 null로 쓰는 참조는 weak뿐이다(C5 4와 같다). Cooked 적용은 사라진 주소 참조를 null과 경고 진단으로 받으므로(`PrefabReferenceToRemovedNode`), 0으로 쓰는 것은 spawn마다 나는 그 진단을 없앤다.
    - `typeVersions`는 남은 값·key 항목 대상 노드 타입의 행만 남긴다(원형 노드 타입은 E 본문 NodeTable, 추가 노드는 그 type).
-   - EditorOnly 타입 추가 노드와 그 자손은 다루지 않는다. 게임 Cooked 계획이 이미 진단 없이 걷어 낸다(13.6.4절 — EditorOnly 클래스는 게임 빌드에도 등록된다).
+   - 경로가 EditorOnly 필드를 지나는 값·key 항목(남는 노드의 것)도 뺀다(스키마에 없는 단계는 EditorOnly 필드 ID면 같다).
+   - 남는 추가 노드 record에서 EditorOnly 필드를 뺀다(PrefabEditor `StripPrefabRecordEditorOnlyFields` — 최상위 필드와 Record 필드 struct 안을 되풀이해 걷는다. 컨테이너 원소 안은 걷지 않는다 — 게임 적용이 스키마로 걸러 읽는다). record를 못 읽으면 쿠킹 오류다.
+   - EditorOnly 타입 추가 노드·EditorOnly 필드 항목은 게임 Cooked 계획도 진단 없이 걷어 낸다(13.6.4절). 그래도 쿠커가 빼는 까닭은 그 payload·record 안 Soft 값이 쿠킹 레벨 의존이 되지 않게 하기 위해서다(레벨 본문의 Cooked 인코딩, prefab 쿠킹의 "EditorOnly 필드에만 있는 대상은 의존이 아니다"와 같은 규칙).
+   - 편집기 원형에도 없는 원형 주소(고아)의 항목은 번호를 다시 쓰지 않고 그대로 둔다. 9의 쿠킹 검사가 고아로 판정한다(빠진 주소가 있든 없든 같은 진단).
    - 이 빼기는 쿠커만 한다. 쿠커 없이 쓴 배치는 B4 대조로 어차피 펼쳐지지 않는다. 쿠킹 prefab에 뺀 주소 표를 두고 게임 계획이 넘기는 대안은 주소 별칭·접두 별칭을 실행 중에 다시 정규화해야 해서 택하지 않는다(쿠커는 E·C의 `FindNode`로 정확히 가른다).
 9. 쿠킹 검사: C 위에 고친 집합 S'를 Cooked 구성으로 펼친다(`ExpandPrefabOverrideSet`). 실패하면 쿠킹 오류다(그 진단 — Cooked 적용은 고아·검토 항목을 거부한다, 13.6.4절). 게임 spawn과 같은 적용 부품이라 여기서 지나면 게임도 지난다.
 10. 원소 `overrides`를 S'로 바꾼다. 뺀 항목이 있으면 Debug 로그로 수를 남긴다.
@@ -250,7 +254,7 @@ Tryout 복제(같은 함수)는 배치 고치기 입력 없이 부른다. 꺼내
 
 **기억.** 처리기는 쿠킹 원천을 (prefab, E의 `ResolvedRevision()`)마다 기억한다(K·C·E). E 키가 기준·중첩 내용과 Editor 지문을 모두 담고, 타입 레코드는 실행 중 바뀌지 않으므로 같은 E 키면 K·C도 같다. prefab 자신의 `Cook`도 같은 기억을 쓴다. 같은 명령에서 prefab 쿠킹과 그 prefab을 둔 레벨 쿠킹이 한 번만 평탄화한다. `SetTestLimits`·등록소 바뀜은 기억을 비운다.
 
-**B4 게임 대조.** `ResolvePrefabPlacement`는 Cooked 구성 원형이면 `archetype->ResolvedRevision()`과 `placement.baseRevision`을 대조한다. 다르면 그 배치는 펼치지 않는다. `UnsupportedVersion`과 failure 진단 `PrefabCookedRevisionMismatch`(asset = 배치 prefab)이고 Error 로그(`... was cooked against another revision of the prefab; recook the level`)다. 레벨 로드는 실패한 배치로 센다(`FailedPlacements`). Editor 구성은 지금처럼 Warning 뒤 지금 원형으로 펼친다(14.7절). 14.8절의 "Cooked면 대조하지 않음"을 이것으로 바꾼다.
+**B4 게임 대조.** `ResolvePrefabPlacement`는 Cooked 구성 원형이면 `archetype->ResolvedRevision()`과 `placement.baseRevision`을 대조한다. 다르면 그 배치는 펼치지 않는다. `Unsupported`와 failure 진단 `PrefabCookedRevisionMismatch`(asset = 배치 prefab)이고 Error 로그(`... was cooked against another revision of the prefab; recook the level`)다. 레벨 로드는 실패한 배치로 센다(`FailedPlacements`). Editor 구성은 지금처럼 Warning 뒤 지금 원형으로 펼친다(14.7절). 14.8절의 "Cooked면 대조하지 않음"을 이것으로 바꾼다.
 
 **B5 레벨 유도 키.**
 
@@ -263,7 +267,7 @@ Tryout 복제(같은 함수)는 배치 고치기 입력 없이 부른다. 꺼내
   - 레벨 태그 `Level.BodyType`은 `bodyTypes`에 더해 `placementTypes` 가운데 `bodyTypes`에 없는 것을 낸다.
 - `LevelCookProcessorId` 판을 3으로 올린다(배치 기록 쿠킹·payload Soft 의존 — 출력 의미가 바뀐다).
 
-**B6 `ExpandPrefabOverrideSet`(Prefab 공개 — `PrefabResolve.h`).** `(allocator, types, names, base, set, failure) → Result<SharedPtr<const PrefabArchetype>>`. base(평범한 펼친 원형 — 구성은 base의 것) 위에 set 전부를 적용한 원형 하나다. 가상 variant(뿌리 입력 = 기준 base·overrides set, 항목 = 가상 뿌리와 캐시 원형 base)를 `ResolvePrefabResolveInput`으로 펼친다. `MakePrefabLayeredArchetype`과 같은 꼴이다(가상 뿌리 id 도메인 `Rocks.Prefab.Expand.v1` — layeredBase는 두지 않는다). 결과는 base의 (Asset, `ResolvedRevision`)을 지니고 `VariantBase()`는 base 에셋이다(가상 variant의 기준). 캐시에 넣지 않는다. set의 NestedInstance 추가 노드는 거부한다(층 원형은 `MakePrefabLayeredArchetype`). 오류: base·names null·층 원형 base `InvalidArgument`와 Error 로그, NestedInstance `Unsupported`·`PrefabOverridePathInvalid`, `ResolvePrefabResolveInput`의 오류(Cooked 적용의 고아·검토 거부, 노드 수 `PrefabNodeLimit` 등 — 가상 뿌리 귀속은 base 에셋으로 돌린다), 할당 실패.
+**B6 `ExpandPrefabOverrideSet`(Prefab 공개 — `PrefabResolve.h`).** `(allocator, types, names, base, set, failure) → Result<SharedPtr<const PrefabArchetype>>`. base(평범한 펼친 원형 — 구성은 base의 것) 위에 set 전부를 적용한 원형 하나다. 가상 variant(뿌리 입력 = 기준 base·overrides set, 항목 = 가상 뿌리와 캐시 원형 base)를 `ResolvePrefabResolveInput`으로 펼친다. `MakePrefabLayeredArchetype`과 같은 꼴이다(가상 뿌리 id 도메인 `Rocks.Prefab.Expand.v1` — layeredBase는 두지 않는다). 결과는 base의 (Asset, `ResolvedRevision`)을 지니고 `VariantBase()`는 base 에셋이다(가상 variant의 기준). 캐시에 넣지 않는다. ~~set의 NestedInstance 추가 노드는 거부한다.~~ 개정 144: B9 5가 `nested` 인자(G 원형)를 더해 NestedInstance를 펼친다. 오류: base·names null·층 원형 base `InvalidArgument`와 Error 로그, NestedInstance `Unsupported`·`PrefabOverridePathInvalid`, `ResolvePrefabResolveInput`의 오류(Cooked 적용의 고아·검토 거부, 노드 수 `PrefabNodeLimit` 등 — 가상 뿌리 귀속은 base 에셋으로 돌린다), 할당 실패. 펼치기(`ResolvePrefabResolveInput`의 다시 인코딩)와 쿠킹 평탄화는 자기 임시 Registry 접근 scope를 연다. 그래서 다른 Registry scope 안(레벨 쿠킹 재인코드)에서 불러도 된다.
 
 **B7 한계.**
 
@@ -273,17 +277,54 @@ Tryout 복제(같은 함수)는 배치 고치기 입력 없이 부른다. 꺼내
 - `placementTypes`는 저장이 채운다. 이 판 전에 저장한 레벨은 다시 저장할 때까지 비어 있어 그동안 키가 덜 바뀐다(하위호환을 두지 않는다 — 주의).
 - 배치 prefab 쿠킹이 실패하면 그 레벨 쿠킹도 실패한다(B3 3 — 같은 원인 진단이 prefab과 레벨에 하나씩, 레벨 쪽 related = 그 prefab).
 - 쿠킹 원천 기억은 처리기 수명(제품 호스트는 명령 하나) 동안 쥔다.
+- B3 8의 EditorOnly 필드 빼기는 추가 record의 최상위·Record 필드 struct와 값·key 항목 경로까지만 본다. 컨테이너 원소(배열·Map·Optional·InstancedStruct) 안 struct의 EditorOnly 멤버, 경로가 struct 값에서 끝나는 값 항목 payload 안 EditorOnly 멤버의 Soft 값은 쿠킹 레벨 의존으로 남는다(게임 적용은 스키마로 걸러 읽어 값은 쓰지 않는다 — 대상 에셋이 쿠킹 집합에 더 들어갈 뿐이다. 주의).
 
 **B8 쿠킹 거부 코드(PF8a C4 3 바로잡음).** Prefab 공개 `IsPrefabCookedRejectedIssue(AssetDiagnosticCode)`(`PrefabOverrideIssue.h`)가 Cooked 적용이 거부하는 진단 코드(`PrefabOverrideOrphaned`·`PrefabOverrideTypeMismatch`·`PrefabOverrideNeedsReview`·`PrefabAddedNodeParentMissing`·`PrefabAliasCollision`)를 판정한다. Cooked 적용(OverrideApply)이 같은 함수를 쓴다.
 - prefab 쿠킹(C4 3)은 `ResolveIssues()` 가운데 이 코드만 쿠킹 오류로 하고 나머지는 Warning 로그다(게임이 받는 경고성 진단으로 쿠킹을 막지 않는다).
 - B3 7·9도 같은 기준이다.
-- `CheckPrefabArchetypeEditorOnly(allocator, types, names, archetype, failure)`(Prefab 공개 — `PrefabCookFlatten.h`)는 C5 1–2만 한다. `CookPrefabArchetype`이 그것을 먼저 부른다(같은 진단).
+- `CheckPrefabArchetypeEditorOnly(allocator, types, names, archetype, failure)`(Prefab 공개 — `PrefabCookFlatten.h`)는 C5 1–2만 한다. `CookPrefabArchetype`의 1–2단계와 같은 코드다(같은 진단).
 
-**B9 PF8b2 — 쿠킹 레벨의 추가 중첩 배치.** NestedInstance 추가 노드가 있는 배치를 게임 Cooked 구성에서 펼친다(B3 6의 거부를 지운다 — PF8b1 바로 뒤, PF8c 전). 요지는 다음과 같고 상세는 PF8b1 뒤에 쓴다.
-- `MakePrefabLayeredArchetype`이 Cooked 구성(base·층이 모두 Cooked)도 받는다.
-- 게임 `ResolvePrefabPlacement`가 Cooked 구성에서 기준과 G prefab의 상주 원형으로 층 원형을 만들고, spawn은 그 lease들을 추적 항목에 쥔다(상주 수명 — 15.29.19절 R3의 거부를 푼다).
-- 레벨 쿠커는 E·C 대신 Editor 층 원형·Cooked 층 원형으로 B3 7–9를 한다. G prefab은 payload Soft 값이라 레벨의 Hard 의존이고, B5 닫힘이 G prefab 타입 행을 덮는다.
-- UE Level Instance override는 LI를 더하지 않는다. Rocks 편집기는 더하게 했으므로(PF6e3) 게임까지 잇는다.
+**B9 PF8b2 — 레벨 배치의 추가 중첩(개정 144).** 레벨 배치 집합의 NestedInstance 추가 노드(편집기에서 레벨 인스턴스 안에 더한 중첩 인스턴스)를 저장·쿠킹·게임까지 잇는다. P6-D8(12장)의 "레벨 배치 집합은 추가 중첩을 담지 않는다"를 레벨 배치에서 해제한다. 실행 중 spawn(추적 아님)의 거부는 그대로다.
+
+- **까닭.** 편집기는 추적 spawn·Tryout 복제에서 이미 층 원형을 받는다(PF6e3 — 받는 쪽). 만드는 쪽은 세션 인스턴스뿐이라 B9 1이 레벨 인스턴스로 넓힌다. 둘 다 없으면 레벨 인스턴스 안 중첩을 남길 길이 variant 만들기뿐이다. UE Level Instance는 인스턴스 안에 LI를 더하지 못한다(UE보다 넓다). 쿠킹은 펼친 결과를 레벨에 굽지 않고 층 원형 재료(기준·G prefab)를 게임이 다시 쌓는다. 배치 하나의 노드 수 한도와 공유 원형 캐시는 평범한 배치와 같다.
+
+1. **만들기·저장.**
+   - **레벨 인스턴스 편집.** PrefabEditor에 `AddLevelInstanceAddedNested(PrefabLevelPlacements&, const PrefabInstanceEditInput&, Guid node, AssetId prefab, const Transform&, AssetDiagnostic*) → Result<PrefabInstanceId>`·`RemoveLevelInstanceAddedNested(…, Guid node, …)`·`RespawnLevelPrefabInstance(PrefabLevelPlacements&, input, const PrefabInstanceEditState&, failure)`(undo·redo)를 둔다. 세션 함수(15.29.20절)와 몸통을 나눠 쓴다(공용 다시 spawn 부품 `PrefabInstanceRespawn` — 레벨 인스턴스는 PrefabRebase가 이미 쓴다). 세션 함수와 다른 점은 다음뿐이다.
+     - 대상은 세션 원소가 아니라 `placements`의 추적 레벨 인스턴스다(편입한 Level 소속). 세션 원소 id면 `InvalidArgument`다(세션 함수를 쓴다).
+     - 행 모으기(15.29.20절 3)는 `addedRoots`가 비어(세션 본문 없음) 레벨 행만 다시 잇는다. 세션 갱신 콜백(8)은 없다(새 id만 돌려준다).
+     - 순환 검사(`CheckCycle` — 세션 asset 뿌리)는 하지 않는다. 레벨 인스턴스 안 G는 prefab 저장물에 들지 않으므로 순환이 생기지 않는다. G 자신의 사슬·깊이는 공급 해석과 `MakePrefabLayeredArchetype` 깊이 검사가 본다.
+     - undo 기록은 세션과 같은 `PrefabInstanceEditState`(before·current)다. 레벨 dirty 표시는 호출자(Strata 편집 명령) 몫이다.
+   - **저장.** 배치 sync의 `RejectAddedNested`(15.29.19절 M1, 16.23절 보관 원소 R2)를 없앤다. 저장 sync도 Tryout처럼 NestedInstance 추가 노드를 그대로 쓴다. 캡처는 `layerRevisions`를 비운다(편집기 저장은 비워 둔다 — B9 4).
+   - **의존.** NestedInstance의 `prefab`은 `placement.prefab`과 같은 배치 원소 본문의 Soft 값이라 저장 의존 분류가 레벨 Hard 의존으로 넣는다(N4 payload 걷기가 아니다 — 그것은 values·keys·추가 record만 본다).
+   - **복제.** 레벨 복제 다시 매기기(`PrefabPlacementRemap`)는 이미 집합의 NestedInstance를 층 접두 `[G]`로 걷는다(prefab 복제와 같은 걷기). 레벨 배치에도 그대로 쓴다.
+2. **층 원형 구성.** `MakePrefabLayeredArchetype`이 Cooked 구성도 받는다. 기준과 층이 모두 같은 구성이어야 하고(평범한 원형), 그 구성으로 해석한다. 섞이면 계약 위반 `InvalidArgument`다.
+3. **층 원형이 lease를 쥔다.** `MakePrefabLayeredArchetype`에 `Array<AssetLease>&& leases`(비어도 된다 — 호출 뒤 비워진다)를 더한다. 층 원형이 그 lease들을 원형 수명 동안 쥔다. 상주 공급의 기준 lease와 G lease가 여기 든다.
+   - 자리: 뿌리 입력(`PrefabArchetypeInput`)에 lease 배열을 옮기고, `ResolvePrefabResolveInput`이 원형을 동결하기 전에 원형의 private 칸으로 옮긴다. 공개 접근은 수만이다(`HeldLeaseCount()` — 시험·진단). 원형이 lease를 쥐어도 상주 G를 다시 해석하거나 캐시에 넣지 않는다(층 원형은 캐시에 들지 않는다).
+   - 수명 계약: `AssetLease`는 AssetManager를 날포인터로 쥔다. 그래서 lease를 쥔 층 원형은 **게임 형태 PrefabWorld(`Assets()` 있음)의 추적 항목만** 쥔다. World·PrefabSubsystem이 AssetManager보다 먼저 닫힌다(`SpawnPrefab` 장부 lease 사본과 같은 계약). 소멸은 어느 스레드에서도 된다.
+   - 추적 항목이 층 원형을 쥐므로 lease는 인스턴스 수명을 따른다. 떼기·나누기는 원형 SharedPtr를 옮기므로 새 칸이 없다.
+   - 편집기 쪽 거부는 남긴다. 편집기 형태 PrefabWorld에 lease 있는 공급이 오면 지금처럼 `Unsupported`다(15.29.19절 R3 — undo 기록·Rebase staged가 원형을 AssetManager 수명 밖으로 들고 다닐 수 있다). PrefabRebase 준비의 상주 lease 거부(16.23 S1)도 그대로다.
+   - 게임 형태에서는 R3 거부(상주 lease 공급 + NestedInstance, lease 있는 G 공급)를 없앤다. `MakePlacementLayeredArchetype`은 기준 lease를 받아(옮김) G 공급 lease와 함께 넘긴다.
+4. **게임 해석.** `ResolvePrefabPlacement`는 구성과 무관하게 NestedInstance가 있으면 층 원형을 만든다(Editor 구성만이던 조건을 지운다). Cooked 구성이면 B4 기준 대조 뒤 층 대조도 한다.
+   - `PrefabPlacement`에 `layerRevisions`(`Array<ContentHash>`)를 더한다. NestedInstance 추가 노드 순서로 G의 쿠킹 키다. 편집기 저장은 비워 두고 레벨 쿠커가 채운다(B9 6).
+   - Cooked 구성이면 수가 NestedInstance 수와 같고, i번째가 그 G 원형의 `ResolvedRevision()`이어야 한다. 아니면 그 배치는 펼치지 않는다. `Unsupported`·`PrefabCookedRevisionMismatch`(asset = 그 G prefab, 수가 다르면 배치 prefab)와 Error 로그(`... was cooked against another revision of its added nested prefab {Nested}; recook the level`)다.
+   - Editor 구성은 이 칸을 보지 않는다(지금 원형으로 다시 쌓는다).
+   - 까닭: B3 8의 빠진 노드 판정은 `[G, …]` 주소를 G의 쿠킹 원형으로 갈랐다. G만 다른 키로 다시 쿠킹되면 기준과 같은 어긋남이 생긴다.
+5. **`ExpandPrefabOverrideSet`의 층.** 인자 `Span<const SharedPtr<const PrefabArchetype>> nested`를 더한다(B6을 바꾼다). NestedInstance 추가 노드 순서의 G 원형이다(base와 같은 구성의 평범한 원형, 에셋 = 그 노드 `prefab`).
+   - 가상 variant 항목에 G 원형들을 캐시 원형으로 더하고 뿌리 overrides에 set 전부를 둔다. variant의 게임 펼침과 같은 길이다. `PrefabLayered_SpawnMatchesExpansion`이 층 원형 + S spawn과 같은 값임을 본다.
+   - 수가 다르거나 G가 없거나 층 원형이거나 구성·에셋이 다르면 계약 위반 `InvalidArgument`다. NestedInstance가 없으면 nested는 비어야 한다.
+   - 같은 에셋 G가 둘이면 같은 원형이어야 한다(`MakePrefabLayeredArchetype`과 같은 규칙).
+6. **레벨 쿠커.** B3를 다음처럼 바꾼다.
+   - 3: NestedInstance 추가 노드마다 그 G의 쿠킹 원천(E_G·K_G·C_G — 같은 기억)을 얻는다. G가 쿠킹 색인에 없으면 그 원소는 그대로 둔다(2와 같다). Warning 로그로 G를 적는다. `baseRevision`도 편집기 키로 남으므로 게임 진단은 B4 기준 불일치(asset = 배치 prefab)다. G는 쿠킹 Warning이 알린다.
+   - 모든 노드가 EditorOnly인 G(PF8a — 노드 0개 쿠킹)는 노드 0개 층이다. C_L에 그 층 노드가 없으므로 `[G, …]` 주소 항목은 모두 빠지고 NestedInstance 추가 노드는 남는다. 게임은 그 층에 아무것도 만들지 않는다.
+   - 7: `ExpandPrefabOverrideSet(E, S, [E_G…])`(Editor)로 편집기 검사를 한다.
+   - 8: 빠진 노드 판정은 E·C 대신 층 원형 E_L = `MakePrefabLayeredArchetype(E, S, [E_G…])`(Editor)과 C_L = `MakePrefabLayeredArchetype(C, S, [C_G…])`(Cooked)의 `FindNode`로 한다. 그래서 `[G, …]` 주소(G 안 EditorOnly 노드)도 같은 규칙으로 빠진다. 노드 타입(EditorOnly 필드 경로 판정)도 E_L에서 읽는다. NestedInstance 추가 노드 자신은 빠지지 않는다(부모 0 — Object가 아니다).
+   - 9: `ExpandPrefabOverrideSet(C, S', [C_G…])`(Cooked)로 쿠킹 검사를 한다. 게임은 층 원형 + spawn inline 층 적용이라 같은 부품이 아니다. 두 길이 같은 판정을 낸다는 것을 Editor·Cooked 두 구성의 같음 시험(16.37.5절)이 고정한다.
+   - 10: `layerRevisions`를 [K_G…]로 쓴다. NestedInstance가 없으면 비운다(저장 값이 남아 있어도).
+   - 층 원형 만들기 실패는 그 진단으로 쿠킹 오류다(related = 배치 prefab, G 공급 실패면 G).
+   - 유도 키는 그대로다. G는 레벨의 Hard 의존이라 B5 닫힘 걷기가 G의 본문 타입 행을 덮는다.
+7. **나누기.**
+   - PF8b2a(Prefab 런타임): 2·3·4·5와 그 시험.
+   - PF8b2b(PrefabEditor·LevelAssetsEditor): 1·6, 16.37.5절 PF8b2 시험, 다른 자리의 P6-D8 문구 표시 — 14장 57·59줄 표(복제 "해당 없음"·저장 거부)·186줄, 15장 16.23 R2(보관 원소), 17장 110줄(Apply "세션 인스턴스에서 왔을 때만"), `PrefabRebase.cpp`·`PrefabPlacementSync.cpp` 주석.
 
 #### 16.37.4 PF8c 결정(요지 — PF8b 뒤 상세)
 
@@ -337,24 +378,40 @@ PF8a(PrefabEditor `PrefabCookTests.cpp`, World `WorldLevelPackageTests.cpp`). `P
 PF8b(PrefabEditor `PrefabLevelCookTests.cpp` — 배치 장면 `PrefabPlacementTestScene.h`로 레벨과 prefab을 함께 쿠킹한다, 게임 로드는 `PrefabSubsystemTests.cpp`):
 
 - `PrefabSubsystem_*` 기존 시험: 손으로 쓴 쿠킹 prefab(`WriteCookedPrefab` — 키 표지)을 prefab 쿠킹 처리기 출력으로 바꾸고, 레벨 쿠킹에 prefab 배치 쿠커를 건다(B1). 배치 기록 키가 쿠킹 키와 같아야 게임이 펼친다.
-- `PrefabSubsystem_CookedRevisionMismatchSkipsPlacement`: 레벨을 쿠킹한 뒤 prefab만 다른 키로 쿠킹하면(평탄화 판을 바꾼 처리기), 게임 로드에서 그 배치가 펼쳐지지 않고 실패 배치 1이다. 진단은 `UnsupportedVersion`·`PrefabCookedRevisionMismatch`이고 같은 키면 펼친다.
-- `LevelCook_PlacementBaseRevisionIsCookedKey`: 쿠킹 레벨 배치의 `baseRevision`이 그 prefab의 `ComputePrefabCookedRevision` 값이다. 같은 명령에서 prefab을 먼저 쿠킹하면 평탄화를 다시 하지 않는다(기억 — 원형 캐시 적중 수).
-- `LevelCook_PlacementPayloadSoftValuesAreDependencies`: 배치 override payload 안 Soft 값이 쿠킹 레벨 `softReferences`에 들고 Warning이 없다(`PrefabSubsystem_LevelCookWarnsPlacementSoftValues`를 바꾼다). 빠진 노드 항목의 Soft 값은 들지 않는다.
+- `PrefabSubsystem_CookedRevisionMismatchSkipsPlacement`: 레벨을 쿠킹한 뒤 prefab만 다른 키로 쿠킹하면(평탄화 판을 바꾼 처리기), 게임 로드에서 그 배치가 펼쳐지지 않고 실패 배치 1이다. 진단은 `Unsupported`·`PrefabCookedRevisionMismatch`이고 같은 키면 펼친다.
+- `LevelCook_PlacementBaseRevisionIsCookedKey`: 쿠킹 레벨 배치의 `baseRevision`이 그 prefab의 `ComputePrefabCookedRevision` 값이다. 같은 처리기로 prefab을 먼저 쿠킹하면 레벨 쿠킹이 평탄화를 다시 하지 않는다(쿠킹 원천 기억 수가 1 그대로).
+- `LevelCook_PlacementPayloadSoftValuesAreDependencies`: 배치 추가 노드 payload 안 Soft 값이 쿠킹 레벨의 Hard 의존에 들고 Warning이 없다(`PrefabSubsystem_LevelCookWarnsPlacementSoftValues`를 바꾼다). 빠진 노드 항목의 Soft 값이 들지 않는 것은 `LevelCook_EditorOnlyNodeOverridesDropped`가 본다.
 - `LevelCook_PlacementOrphanOverrideFails`: 원형에 없는 노드를 가리키는 배치 항목은 쿠킹 오류(`PrefabOverrideOrphaned`)다. 집합이 일반 Component를 EditorOnly Component에 붙이면 `EditorOnlyAttachment`다.
-- `LevelCook_EditorOnlyNodeOverridesDropped`: EditorOnly Component의 값 항목, 그 아래 추가 Component(부모 사슬), 그 노드를 가리키는 다른 노드의 weak 참조가 있는 배치를 쿠킹한다.
-  - 쿠킹은 성공한다. 쿠킹 집합에 앞의 둘이 없고 weak 참조는 0이다. 남은 추가 노드 번호는 당겨진다.
-  - 게임 로드가 그 배치를 진단 없이 펼친다.
-- `LevelCook_PlacementNestedInstanceFails`: NestedInstance 추가 노드가 있는 배치는 쿠킹 오류(`Unsupported`·`PrefabOverridePathInvalid`)다(PF8b2가 성공 시험으로 바꾼다).
-- `LevelCook_PlacementWithoutCookerWarns`: 배치 쿠커를 걸지 않은 레벨 쿠킹은 Warning 한 줄과 함께 저장 기록 그대로 쓴다(`baseRevision`이 편집기 값 그대로).
-- `LevelCook_PlacementWarningIssuesCook`: 배치 집합이 prefab에서 지운 노드를 weak로 가리키면(경고성 `PrefabReferenceToRemovedNode`) 쿠킹은 성공하고 게임이 그 배치를 펼친다.
-- `PrefabCook_WarningIssuesDoNotFail`: variant 집합의 경고성 진단만 있는 prefab은 쿠킹된다(B8).
+- `LevelCook_EditorOnlyNodeOverridesDropped`: 원형에 EditorOnly Actor 뿌리와 EditorOnly Component를 두고, 다음이 있는 배치를 쿠킹한다.
+  - EditorOnly Component의 값 항목(Soft 값 포함), EditorOnly Actor 뿌리에 더한 일반 Component(부모 사슬), EditorOnly Component를 weak로 가리키는 남는 추가 노드, EditorOnly Component에 붙인 EditorOnly 타입 추가 노드, 남는 노드의 EditorOnly 필드 값 항목(Soft 값).
+  - 쿠킹은 성공한다. 쿠킹 집합에 남는 추가 노드는 일반 Component·probe·EditorOnly 필드가 있는 Component 셋이고(그 record에 EditorOnly 필드가 없다), 값 항목이 없으며, 원형 주소 행은 그대로다. 남은 추가 노드 번호는 당겨진다. 빠진 Soft 값은 쿠킹 레벨 의존이 아니다.
+  - 게임 로드(`PrefabSubsystem_EditorOnlyNodeOverridesSpawn`)가 그 배치를 진단 없이 펼치고 weak 값은 null이며 EditorOnly 타입 추가 노드가 없다.
+- ~~`LevelCook_PlacementNestedInstanceFails`~~: PF8b2가 아래 `LevelCook_PlacementNestedInstanceCooks`로 바꾼다.
+- `LevelCook_PlacementWithoutCookerWarns`: 배치 쿠커를 걸지 않은 레벨 쿠킹은 Warning 한 줄과 함께 저장 기록 그대로 쓴다(prefab 원천을 준비하지 않는다). 쿠커를 걸면 경고가 없다. 저장 기록 그대로의 편집기 키는 게임 대조가 막는다(`PrefabSubsystem_CookedRevisionMismatchSkipsPlacement`와 같은 길).
+- `LevelCook_PlacementWarningIssuesCook`: 배치 집합이 prefab에서 지운 노드를 weak로 가리키면(경고성 `PrefabReferenceToRemovedNode`) 쿠킹은 성공하고, 게임(`PrefabSubsystem_WarningIssuePlacementSpawns`)이 그 배치를 펼치며 weak 값은 null이다.
+- `PrefabCook_WarningIssuesDoNotFail`(`PrefabCookTests.cpp`): variant 집합의 경고성 진단만 있는 prefab은 쿠킹된다(B8).
 - `PrefabCook_BaseChangeRecooksDependents`: 다음을 본다.
-  - 기준·중첩 원천을 바꾸면 쓰는 prefab과 배치 레벨의 cookKey가 바뀐다.
-  - 중첩 본문 타입 기본값만 바꿔도(유도 키 행 — 시험은 태그 집합을 바꿔 본다, PF8a와 같은 까닭) 레벨 유도 키가 바뀐다.
-  - 배치 집합이 새 타입 노드를 더하면(`placementTypes`) 레벨 유도 키가 바뀐다.
-  - 아무것도 바꾸지 않으면 그대로다.
-- `PrefabExpand_OverrideSetMatchesSpawn`(Prefab): `ExpandPrefabOverrideSet(E, S)` 원형이 E + S 추적 spawn과 같은 노드 값을 내고 `VariantBase()`가 E 에셋이다. Cooked base에 고아 항목이면 실패(`PrefabOverrideOrphaned`)이고, NestedInstance는 `Unsupported`, 층 원형 base는 `InvalidArgument`다.
-- `LevelStrip_ExchangeUnadoptedPlacements`(World): 임시 Level 배치 기록을 맞바꾼다. 편입한 Level은 `InvalidArgument`이고 그대로다.
+  - 아무것도 바꾸지 않으면 prefab·배치 레벨 유도 키가 그대로다.
+  - 배치 prefab 본문 타입이 바뀌면(타입 기본값 변경과 같은 유도 키 행 — 시험은 태그 집합을 바꿔 본다, PF8a와 같은 까닭) prefab과 배치 레벨 유도 키가 모두 바뀐다. 중첩 원천 변경이 바깥 prefab 키를 바꾸는 것은 `PrefabCook_DerivedKeyFollowsBodyTypes`가 본다.
+  - 배치 집합이 새 타입 노드를 더하면(`placementTypes`) 레벨 유도 키만 바뀐다.
+- `PrefabExpand_OverrideSetMatchesSpawn`(Prefab): `ExpandPrefabOverrideSet(E, S)` 원형이 E + S 추적 spawn과 같은 노드 값을 내고 `VariantBase()`가 E 에셋이다. 이름 pool 없음·층 원형 base는 `InvalidArgument`, NestedInstance는 `Unsupported`·`PrefabOverridePathInvalid`다. `PrefabExpand_OverrideSetCookedOrphanFails`: Cooked base에 고아 항목이면 실패(`PrefabOverrideOrphaned`, 귀속은 base 에셋)다.
+- `LevelStrip_ExchangeUnadoptedPlacements`(World): 임시 Level 배치 기록을 맞바꾸고 다시 맞바꾸면 처음 그대로다. 편입한 Level은 `InvalidArgument`이고 기록도 배열도 그대로다.
+
+PF8b2(B9):
+
+- `PrefabLayered_CookedArchetype`(Prefab): Cooked 기준·층으로 만든 층 원형의 노드 수·경로 머리·`NodeEntity`가 Editor 층 원형과 같은 모양이다(EditorOnly 노드 제외). 기준·층 구성이 섞이면 `InvalidArgument`다.
+- `PrefabLayered_HoldsLeases`(PrefabEditor 게임 장면): 층 원형에 넘긴 lease가 원형이 살아 있는 동안 유효하고(`HeldLeaseCount`), 원형을 놓으면 반납된다(다음 Pump 뒤 상주 해제 가능). 넘긴 배열은 호출 뒤 빈다. 편집기 형태 PrefabWorld의 lease 있는 공급은 `Unsupported` 그대로다.
+- `PrefabExpand_OverrideSetNestedMatchesLayeredSpawn`(Prefab): `ExpandPrefabOverrideSet(E, S, [G])` 원형을 집합 없이 spawn한 값이 `MakePrefabLayeredArchetype(E, S, [G])` + S 추적 spawn과 같다(노드 순서·값·Entity). Editor 구성과 Cooked 구성(C, S, [C_G] 대 Cooked 층 원형 + S) 둘 다 본다. nested 수 다름·층 원형 G·구성 다름은 `InvalidArgument`다.
+- `PrefabEditing_LevelInstanceAddedNested`: 편입한 레벨의 추적 인스턴스에 G를 더하면 층 인스턴스로 다시 spawn되고(층 노드 Entity `Derive(I, Derive(G, X))`), 레벨 행(다른 Actor의 참조·부착)이 다시 이어진다. 빼면 처음 원형으로 돌아간다. before 상태로 `RespawnLevelPrefabInstance`를 부르면 되돌아간다. 세션 원소 id는 `InvalidArgument`다.
+- `PrefabEditing_LevelSaveKeepsNestedInstance`(`PrefabEditing_LevelSaveRejectsNestedInstance`를 바꾼다): NestedInstance가 있는 배치를 가진 레벨이 저장되고, 다시 열면 층 인스턴스(층 노드 Entity 같음)로 펼친다. G가 레벨 Hard 의존에 든다. 보관 원소도 같다.
+- `PrefabPlacementRemap_NestedInstanceLayerEntities`: 레벨 복제가 NestedInstance 배치의 층 노드 `SoftEntityId`를 새 instanceGuid 기준으로 다시 매긴다.
+- `LevelCook_PlacementNestedInstanceCooks`: NestedInstance 추가 노드가 있는 배치를 쿠킹한다.
+  - `baseRevision` = K, `layerRevisions` = [K_G]다.
+  - G 안 EditorOnly 노드의 값 항목(`[G, …]` 주소)은 빠지고 G 안 남는 노드의 값 항목은 남는다.
+  - G가 쿠킹 색인에 없으면 원소가 그대로이고 Warning이다.
+  - 모든 노드가 EditorOnly인 G면 `[G, …]` 항목이 모두 빠지고 NestedInstance 노드는 남는다. 게임 로드가 그 배치를 실패 없이 펼친다.
+- `PrefabSubsystem_NestedInstancePlacementSpawns`: 쿠킹한 레벨을 게임에서 로드하면 층 인스턴스로 펼친다. 층 Actor Entity가 편집기 spawn과 같고, 값 항목이 적용되며, 실패 배치 0이다.
+  - G만 다른 평탄화 판으로 다시 쿠킹하면 그 배치는 펼치지 않는다(`PrefabCookedRevisionMismatch`, asset = G).
 
 PF8c:
 

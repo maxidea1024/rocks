@@ -87,7 +87,8 @@ enum class LspCompletionSource : uint8 {
     Tag,
     Action,
     EngineCVar, // 사전의 CVar
-    ScriptCVar  // 같은 컴파일의 `@cvar`
+    ScriptCVar, // 같은 컴파일의 `@cvar`
+    Asset       // 사전의 에셋 경로(text는 대표 타입 이름 — 25장 29.34절 c5-D6)
 };
 
 // 자동완성 후보 하나다. 글자는 compilation·원문·정적 표를 가리킨다(그것들이 사는 동안 유효).
@@ -108,7 +109,8 @@ Result<bool> LspCollectCompletions(Allocator& allocator, const Compilation& comp
                                    const SourceSet& sources, uint32 module, uint32 hole,
                                    StringView prefix, Array<LspCompletionItem>& items) noexcept;
 
-// 검증 리터럴 호출(`Tag`·`Action`·`CVar`)의 첫 인자 문자열 하나다(ScriptRuntime 24장 28.8절).
+// 검증 리터럴 호출(`Tag`·`Action`·`CVar`·`Asset`)의 첫 인자 문자열 하나다(ScriptRuntime 24장
+// 28.8절, 25장 29.34절 c5-D6).
 struct LspLiteralArgument {
     uint32 call = NoNode;
     uint32 value = NoNode; // 문자열 노드

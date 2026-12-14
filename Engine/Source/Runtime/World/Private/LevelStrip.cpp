@@ -4,6 +4,7 @@
 #include <World/LevelSaveChecks.h>
 #include <World/LevelStrip.h>
 
+#include <Core/Move.h>
 #include <Object/ObjectAccessContext.h>
 
 namespace rocks {
@@ -26,6 +27,10 @@ struct LevelStripAccess {
 
     static Array<LevelExpandedReference>& References(Level& level) noexcept {
         return level.expandedReferences_;
+    }
+
+    static Array<InstancedStruct<>>& Placements(Level& level) noexcept {
+        return level.placements_;
     }
 };
 
@@ -339,6 +344,32 @@ Result<uint32> StripEditorOnlyComponents(ObjectRegistry& registry,
     }
 
     return StripComponents(registry, access, actor, *object.Value());
+}
+
+Result<void> ExchangeUnadoptedLevelPlacements(ObjectRegistry& registry,
+                                              const ObjectAccessContext& access, ObjectHandle level,
+                                              Array<InstancedStruct<>>& placements) noexcept {
+    ObjectAccessScope scope(access);
+    auto borrowed = registry.Resolve<Level>(access, level);
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    auto owner = borrowed.Value().Get();
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
+    // 편입한 Level의 배치 기록은 World 장부(배치 hook 표·기록 판)가 따라간다.
+    if (owner.Value()->IsAdopted()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Array<InstancedStruct<>>& held = detail::LevelStripAccess::Placements(*owner.Value());
+    Array<InstancedStruct<>> swap = Move(held);
+    held = Move(placements);
+    placements = Move(swap);
+    return Result<void>::Success();
 }
 
 } // namespace rocks

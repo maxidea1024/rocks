@@ -1,13 +1,12 @@
 #include "../../../Runtime/AssetRuntime/Tests/GateStreamedIoTestSupport.h"
 #include "../../../Runtime/AssetRuntime/Tests/ManagerTestSupport.h"
 #include "PrefabLayeredTestScene.h"
+#include "PrefabLevelCookTestRig.h"
 #include "PrefabPlacementTestScene.h"
 
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
-#include <AssetCooker/EditorDependencyOpener.h>
 #include <LevelAssets/LevelLoader.h>
-#include <LevelAssetsEditor/LevelCook.h>
 #include <Prefab/PrefabInstance.h>
 #include <Prefab/PrefabLimits.h>
 #include <Prefab/PrefabRevision.h>
@@ -19,21 +18,17 @@
 // 편집기에서 배치와 펼친 Actor를 SoftEntityId로 가리키는 본문 Actor를 저장한 레벨을 쿠킹하고, Game
 // World의 PrefabSubsystem·LevelLoader로 레벨 인스턴스 둘을 로드한다. 둘 다 펼치고 펼친 Actor의
 // World 안 ID가 다르며 본문 값은 자기 인스턴스의 펼친 Actor로 풀린다. 장부 lease가 prefab 상주를
-// 펼친 Actor 수명에 묶는다. 프리팹 쿠킹은 PF8 전까지 Unsupported라 시험이 PrefabAsset 쿠킹 패키지를
-// Cooked 표로 직접 쓴다. 펼친 노드를 가리키던 weak 값은 인스턴스마다 자기 펼친 객체로 되살아난다
-// (14.8절 PF5f2).
+// 펼친 Actor 수명에 묶는다. 레벨과 prefab은 제품과 같은 처리기 묶음(prefab 배치 쿠커를 건 레벨
+// 처리기 — Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절)으로 쿠킹한다. 펼친 노드를 가리키던 weak
+// 값은 인스턴스마다 자기 펼친 객체로 되살아난다(14.8절 PF5f2).
 
 namespace rocks::prefab_subsystem_tests_file {
 
 using namespace prefab_placement_test;
+using namespace prefab_level_cook_test;
 
 namespace {
 
-constexpr uint64 CookedPrefabContextHigh = 0x50465343ull;
-constexpr uint32 BodyBulkId = 1;
-// 손으로 쓴 쿠킹 패키지의 쿠킹 키 표지다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C1 — 구성
-// 칸과 EditorOnly 노드가 없는 평범한 prefab은 평탄화해도 같은 본문이라 쿠킹 칸은 키만 둔다).
-constexpr uint8 CookedRevisionMark = 0x43;
 // 로드할 레벨 인스턴스 Guid다.
 constexpr Guid NorthInstance{0x4e4f5254ull, 1};
 constexpr Guid SouthInstance{0x534f5554ull, 1};
@@ -126,129 +121,6 @@ bool SaveReferencingLevel(PlacementScene& scene) noexcept {
     return pointed && pointed.Value() && editorPointed && side.Save().IsOk();
 }
 
-// 저장한 레벨 패키지를 레벨 쿠킹 처리기로 쿠킹한다(패키지·sidecar byte).
-bool CookLevelPackage(PlacementScene& scene, Array<uint8>& package,
-                      Array<uint8>& sidecar) noexcept {
-    AssetEnv& env = scene.env;
-    EditorPackageSet& set = *scene.set;
-    auto opened = set.Open(FixedId(LevelId));
-    auto entry = scene.project.index.FindById(FixedId(LevelId));
-    const EditorPackageInfo* info = set.Find(FixedId(LevelId));
-    if (!opened || !entry || info == nullptr) {
-        return false;
-    }
-
-    const PackageWriteOptions expected = CookedOptions();
-    TargetProfile profile(env.allocator);
-    if (!profile.id.TryAssign(expected.profileId)) {
-        return false;
-    }
-
-    LevelCookProcessor processor(env.allocator);
-    DefaultCookProcessor fallback;
-    CookProcessorTable table(env.allocator, env.types, fallback);
-    uint64 opens = 0;
-    EditorDependencyOpener opener(set, opens);
-    MemoryPackageSink sink(env.allocator);
-    MemoryPackageSink side(env.allocator);
-    AssetDiagnostic failure;
-    CookContext context;
-    context.allocator = &env.allocator;
-    context.registry = &set.Registry();
-    context.access = set.Access();
-    context.package = opened.Value();
-    context.entry = entry.Value();
-    context.index = &scene.project.index;
-    context.hooks = &scene.hooks;
-    context.profile = &profile;
-    context.profileSettings = expected.profileSettings;
-    context.cookerVersion = expected.cookerVersion;
-    context.bulkSource = info->store;
-    context.sink = &sink;
-    context.sidecar = &side;
-    context.failure = &failure;
-    context.dependencies = &opener;
-    if (!RegisterLevelCookProcessor(&processor, table) || !processor.Cook(context)) {
-        return false;
-    }
-
-    return package.TryAppend(sink.Bytes()) && sidecar.TryAppend(side.Bytes());
-}
-
-// 편집기 PrefabAsset(본문·노드 정보)으로 PrefabAsset 쿠킹 패키지를 쓴다. 타입 표는 Cooked 구성으로
-// 다시 센다(쿠킹 본문의 표와 같다 — 프리팹 쿠킹은 PF8).
-bool WriteCookedPrefab(PlacementScene& scene, Array<uint8>& out) noexcept {
-    AssetEnv& env = scene.env;
-    EditorPackageSet& set = *scene.set;
-    auto opened = set.Open(FixedId(PrefabId));
-    const EditorPackageInfo* info = set.Find(FixedId(PrefabId));
-    if (!opened || info == nullptr || info->store == nullptr) {
-        return false;
-    }
-
-    auto representative = set.Registry().FindChild(set.Access(), opened.Value(), StringView());
-    const PrefabAsset* source =
-        representative ? Pointer<PrefabAsset>(set.Registry(), representative.Value()) : nullptr;
-    if (source == nullptr) {
-        return false;
-    }
-
-    auto body = info->store->ReadBulk(source->body);
-    if (!body) {
-        return false;
-    }
-
-    Array<uint8> bytes(env.allocator);
-    WorldBodyDescription description(env.allocator);
-    World& author = *scene.author;
-    if (!bytes.TryAppend(body.Value()) ||
-        !DescribeWorldBody(env.allocator, author.Objects(), env.types, author.Access(),
-                           bytes.View(), ClassDefaultsConfiguration::Cooked,
-                           MakePrefabGraphLimits(), description)) {
-        return false;
-    }
-
-    RegistryOptions options;
-    options.names = &env.names;
-    options.policy.packageNativeType = NativeTypeKey<Package>();
-    options.policy.rejectWorldOnly = true;
-    auto registry =
-        UniquePtr<ObjectRegistry>::TryMake(env.allocator, env.allocator, env.types,
-                                           ContextId{CookedPrefabContextHigh, PrefabId}, options);
-    if (!registry) {
-        return false;
-    }
-
-    ObjectRegistry& objects = *registry.Value();
-    auto made = NewPackage(objects, objects.OwnerAccess(), FixedId(PrefabId), PackageKind::Cooked);
-    if (!made) {
-        return false;
-    }
-
-    const ObjectHandle asset =
-        Make<PrefabAsset>(objects, GeneratedType<PrefabAsset>::Id(), made.Value().Handle(), "");
-    PrefabAsset* prefab = Pointer<PrefabAsset>(objects, asset);
-    if (prefab == nullptr) {
-        return false;
-    }
-
-    TestBulkSource bulk;
-    prefab->body = bulk.Add(BodyBulkId, bytes.View(), PackageBulkPlacement::Package);
-    prefab->objectCount = description.objectCount;
-    prefab->contentRevision = source->contentRevision;
-    prefab->cookedRevision.bytes[0] = CookedRevisionMark;
-    if (!prefab->nodeInfo.TryAppend(source->nodeInfo.View()) ||
-        !prefab->bodyTypes.TryAppend(description.types.View()) ||
-        !prefab->bodySubobjects.TryAppend(description.subobjects.View())) {
-        return false;
-    }
-
-    PackageWriteOptions write = CookedOptions();
-    write.bulkSource = &bulk;
-    Array<uint8> written = Write(env.allocator, objects, made.Value().Handle(), write);
-    return !written.IsEmpty() && out.TryAppend(written.View());
-}
-
 // PrefabSubsystem에 의존하는 시험 Subsystem이다: Initialize 안에서 BindManager를 부른다
 // (EngineAssetsSubsystem이 있을 때 PrefabSubsystem::Initialize가 붙는 것과 같은 HookScope 경로 —
 // 실제 EngineAssetsSubsystem 갈래는 이 Subsystem으로 흉내 낸다). bindTarget이 null이면 붙지 않는다.
@@ -284,7 +156,8 @@ Result<uint32> NoSpawn(World&, ObjectHandle, Span<const uint32> elements, void*)
 struct GameScene {
     explicit GameScene(PlacementScene& owner) noexcept
         : scene(owner), level(owner.env.allocator), sidecar(owner.env.allocator),
-          prefab(owner.env.allocator), rig(owner.env), io(owner.env.allocator) {
+          prefab(owner.env.allocator), prefabSidecar(owner.env.allocator), rig(owner.env),
+          io(owner.env.allocator) {
     }
 
     ~GameScene() {
@@ -296,17 +169,48 @@ struct GameScene {
         bindTarget = nullptr;
     }
 
+    // 레벨과 prefab을 제품 처리기 묶음으로 쿠킹한다. prefabFlattenVersion이 기본 판과 다르면
+    // prefab만 그 판의 둘째 처리기로 다시 쿠킹한다(레벨 배치 기록의 쿠킹 키와 어긋난다).
+    bool Cook(uint32 prefabFlattenVersion) noexcept {
+        Allocator& allocator = scene.env.allocator;
+        CookRig cook(allocator, scene.env.types);
+        CookOutput prefabOut(allocator);
+        CookOutput levelOut(allocator);
+        if (!cook.ready || !CookAsset(scene, cook.prefab, PrefabId, prefabOut) ||
+            !CookAsset(scene, cook.level, LevelId, levelOut) ||
+            !level.TryAppend(levelOut.sink.Bytes()) ||
+            !sidecar.TryAppend(levelOut.sidecar.Bytes())) {
+            return false;
+        }
+
+        if (prefabFlattenVersion == PrefabCookFlattenVersion) {
+            return prefab.TryAppend(prefabOut.sink.Bytes()) &&
+                   prefabSidecar.TryAppend(prefabOut.sidecar.Bytes());
+        }
+
+        CookRig other(allocator, scene.env.types);
+        other.prefab.SetTestLimits(prefabFlattenVersion, MaxPrefabCookClosure,
+                                   PrefabCookHardDependencyBudget);
+        CookOutput otherOut(allocator);
+        return other.ready && CookAsset(scene, other.prefab, PrefabId, otherOut) &&
+               prefab.TryAppend(otherOut.sink.Bytes()) &&
+               prefabSidecar.TryAppend(otherOut.sidecar.Bytes());
+    }
+
     // bindInInitialize가 false면 PrefabSubsystem을 붙이지 않은 채 둔다(BindManager는 시험이
     // 부른다).
-    bool Start(bool bindInInitialize = true) noexcept {
-        if (!CookLevelPackage(scene, level, sidecar) || !WriteCookedPrefab(scene, prefab)) {
+    bool Start(bool bindInInitialize = true,
+               uint32 prefabFlattenVersion = PrefabCookFlattenVersion) noexcept {
+        if (!Cook(prefabFlattenVersion)) {
             return false;
         }
 
         LoaderNode& node = rig.scene.Add(LevelId);
         node.cookedPackage = level.View();
         node.cookedSidecar = sidecar.View();
-        rig.scene.Add(PrefabId).cookedPackage = prefab.View();
+        LoaderNode& prefabNode = rig.scene.Add(PrefabId);
+        prefabNode.cookedPackage = prefab.View();
+        prefabNode.cookedSidecar = prefabSidecar.View();
         if (!rig.Cook()) {
             return false;
         }
@@ -427,6 +331,7 @@ struct GameScene {
     Array<uint8> level;
     Array<uint8> sidecar;
     Array<uint8> prefab;
+    Array<uint8> prefabSidecar;
     asset_test::ManagerRig rig;
     asset_test::GateStreamedIo io;
     WorldSubsystemType subsystems[3];
@@ -438,7 +343,8 @@ struct GameScene {
 } // namespace
 
 // 레벨 인스턴스 둘: 같은 쿠킹 레벨을 서로 다른 levelInstanceGuid로 로드하면 둘 다 배치를 펼치고
-// (failedPlacements 0, Cooked 구성은 Editor baseRevision과 비교하지 않아 revisionChanged 0) 펼친
+// (failedPlacements 0 — 레벨 쿠킹이 배치 기록 키를 쿠킹 prefab 키로 맞춰 대조를 지난다, Cooked
+// 구성은 Editor 비교를 하지 않아 revisionChanged 0) 펼친
 // Actor의 World 안 ID가 다르며, 본문 SaveActor의 SoftEntityId(지역 값)는 자기 인스턴스의 펼친
 // Actor로 풀린다. 하나를 내려도 장부 lease가 prefab 단위를 남기고, 둘 다 내리면 다음 Pump가
 // Discard한다. PrefabSubsystem은 Subsystem Initialize 안의 BindManager로 붙는다(HookScope 경로).
@@ -620,43 +526,104 @@ TEST(PrefabSubsystem_GameWorldOnly) {
     }
 }
 
-// 레벨 쿠킹(Docs/Design/Prefab/28-Pf7gOverrideMigration.ko.md 16.36.3절 N6): 배치 override
-// payload 안 Soft 값은 PF8 전까지 쿠킹 의존 표에 들지 않으므로 그 수를 Warning으로 남긴다. 배치
-// override에 Soft 값이 없는 레벨은 경고가 없다.
-TEST(PrefabSubsystem_LevelCookWarnsPlacementSoftValues) {
-    constexpr const char* needle = "soft references inside override payloads";
-    {
-        PlacementScene scene("prefab-subsystem-cook-plain");
-        REQUIRE(scene.ready);
-        Guid local;
-        REQUIRE(SaveEditorLevel(scene, local));
-        layered_test::LogCount warnings(needle);
-        REQUIRE(warnings.started);
-        Array<uint8> package(scene.env.allocator);
-        Array<uint8> sidecar(scene.env.allocator);
-        REQUIRE(CookLevelPackage(scene, package, sidecar));
-        CHECK(warnings.Count() == 0);
-    }
-
-    PlacementScene scene("prefab-subsystem-cook-soft");
+// 쿠킹 키 대조(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B4): 레벨을 쿠킹한 뒤 prefab만 다른
+// 평탄화 판으로 쿠킹하면 게임 로드가 그 배치를 펼치지 않는다 — 인스턴스마다 실패 배치 1이고 진단은
+// Unsupported·PrefabCookedRevisionMismatch다. 같은 판이면 펼친다(LoadsTwoLevelInstances).
+TEST(PrefabSubsystem_CookedRevisionMismatchSkipsPlacement) {
+    PlacementScene scene("prefab-subsystem-mismatch");
     REQUIRE(scene.ready);
-    {
-        EditorSide side(scene);
-        REQUIRE(side.Start(2));
-        REQUIRE(side.Open());
-        PrefabPlacement placement(scene.env.allocator);
-        REQUIRE(side.Placement(FirstInstance, PrefabId, At(FirstX, 0.0, 0.0), placement));
-        REQUIRE(MakeSoftOrphanSet(FixedId(BaseId), placement.overrides));
-        REQUIRE(SpawnPrefabPlacement(*side.placements, side.level, placement));
-        REQUIRE(side.Save());
-    }
+    Guid local;
+    REQUIRE(SaveEditorLevel(scene, local));
 
-    layered_test::LogCount warnings(needle);
-    REQUIRE(warnings.started);
-    Array<uint8> package(scene.env.allocator);
-    Array<uint8> sidecar(scene.env.allocator);
-    REQUIRE(CookLevelPackage(scene, package, sidecar));
-    CHECK(warnings.Count() == 1);
+    layered_test::LogCount mismatch("Unsupported, PrefabCookedRevisionMismatch");
+    REQUIRE(mismatch.started);
+    GameScene game(scene);
+    REQUIRE(game.Start(true, PrefabCookFlattenVersion + 1));
+    LoadRecord north;
+    LoadRecord south;
+    auto northTicket = game.Request(north, NorthInstance);
+    auto southTicket = game.Request(south, SouthInstance);
+    REQUIRE(northTicket && southTicket);
+    REQUIRE(game.Run(north, south));
+    REQUIRE(north.error == ErrorCode::None);
+    REQUIRE(south.error == ErrorCode::None);
+    CHECK(north.level.FailedPlacements() == 1 && south.level.FailedPlacements() == 1);
+    const PrefabPlacementStats& stats = game.prefabs->Placements()->Stats();
+    CHECK(stats.spawned == 0 && stats.failed == 2);
+    CHECK(game.ExpandedOf(NorthInstance).IsNull() && game.ExpandedOf(SouthInstance).IsNull());
+    CHECK(mismatch.Count() == 2);
+
+    REQUIRE(game.loader->UnloadLevel(Move(north.level)));
+    REQUIRE(game.loader->UnloadLevel(Move(south.level)));
+}
+
+// 쿠킹 prefab에서 빠진 노드의 항목(16.37.3절 B3 8): EditorOnly 노드의 값 항목, 그 아래 EditorOnly
+// 타입 추가 노드, 그 노드를 weak로 가리키는 남는 추가 노드가 있는 배치를 쿠킹해 로드하면 배치가
+// 진단 없이 펼쳐지고(실패·사라진 노드 참조 경고 없음) 남는 추가 노드가 펼친 Actor에 있다.
+// EditorOnly 타입 추가 노드는 없고 weak 값은 null이다.
+TEST(PrefabSubsystem_EditorOnlyNodeOverridesSpawn) {
+    PlacementScene scene("prefab-subsystem-editor-only");
+    REQUIRE(scene.ready);
+    REQUIRE(AuthorMarkedPrefab(scene, false, true));
+    REQUIRE(SaveDroppedOverridesLevel(scene));
+
+    layered_test::LogCount removed("PrefabReferenceToRemovedNode");
+    REQUIRE(removed.started);
+    GameScene game(scene);
+    REQUIRE(game.Start());
+    LoadRecord north;
+    LoadRecord south;
+    auto northTicket = game.Request(north, NorthInstance);
+    auto southTicket = game.Request(south, SouthInstance);
+    REQUIRE(northTicket && southTicket);
+    REQUIRE(game.Run(north, south));
+    REQUIRE(north.error == ErrorCode::None);
+    CHECK(north.level.FailedPlacements() == 0 && south.level.FailedPlacements() == 0);
+    CHECK(removed.Count() == 0);
+    const ObjectHandle actor = game.ExpandedOf(NorthInstance);
+    REQUIRE(!actor.IsNull());
+    CHECK(FindComponent<SaveComponent>(*game.world, actor) != ObjectHandle{});
+    CHECK(FindComponent<EditorMarkerScene>(*game.world, actor).IsNull());
+    const ObjectHandle probe = FindComponent<ReferenceProbeComponent>(*game.world, actor);
+    REQUIRE(!probe.IsNull());
+    auto weak = game.world->With<ReferenceProbeComponent>(
+        probe, [](ReferenceProbeComponent& value) noexcept { return value.weak.Handle(); });
+    REQUIRE(weak);
+    CHECK(weak.Value().IsNull());
+
+    REQUIRE(game.loader->UnloadLevel(Move(north.level)));
+    REQUIRE(game.loader->UnloadLevel(Move(south.level)));
+}
+
+// 경고성 적용 진단(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B3 7): 배치 probe가 prefab에서
+// 지운 노드를 weak로 가리켜도 레벨 쿠킹은 성공하고 게임 로드가 그 배치를 펼친다(실패 배치 0).
+// probe는 펼친 Actor에 있고 weak 값은 null이다.
+TEST(PrefabSubsystem_WarningIssuePlacementSpawns) {
+    PlacementScene scene("prefab-subsystem-warning-issue");
+    REQUIRE(scene.ready);
+    REQUIRE(SaveRemovedReferenceLevel(scene));
+
+    GameScene game(scene);
+    REQUIRE(game.Start());
+    LoadRecord north;
+    LoadRecord south;
+    auto northTicket = game.Request(north, NorthInstance);
+    auto southTicket = game.Request(south, SouthInstance);
+    REQUIRE(northTicket && southTicket);
+    REQUIRE(game.Run(north, south));
+    REQUIRE(north.error == ErrorCode::None);
+    CHECK(north.level.FailedPlacements() == 0 && south.level.FailedPlacements() == 0);
+    const ObjectHandle actor = game.ExpandedOf(NorthInstance);
+    REQUIRE(!actor.IsNull());
+    const ObjectHandle probe = FindComponent<ReferenceProbeComponent>(*game.world, actor);
+    REQUIRE(!probe.IsNull());
+    auto weak = game.world->With<ReferenceProbeComponent>(
+        probe, [](ReferenceProbeComponent& value) noexcept { return value.weak.Handle(); });
+    REQUIRE(weak);
+    CHECK(weak.Value().IsNull());
+
+    REQUIRE(game.loader->UnloadLevel(Move(north.level)));
+    REQUIRE(game.loader->UnloadLevel(Move(south.level)));
 }
 
 } // namespace rocks::prefab_subsystem_tests_file
