@@ -384,12 +384,6 @@ Result<void> Derive(const EntityRemapAssets* assets, const InstancedStruct<>& el
     return Result<void>::Success();
 }
 
-// payload Soft 다시 쓰기 콜백이다(user는 EntityRemapAssets 사본 — softAsset(user, asset)로 잇는다).
-AssetId CallPlacementSoftAsset(AssetId asset, void* user) noexcept {
-    const auto* assets = static_cast<const EntityRemapAssets*>(user);
-    return assets->softAsset(assets->user, asset);
-}
-
 Result<void> Apply(Allocator& scratch, const EntityRemapAssets* assets, InstancedStruct<>& element,
                    Guid fresh, Span<const EntityRemap> table) noexcept {
     PrefabPlacement* placement = element.Get<PrefabPlacement>();
@@ -410,9 +404,8 @@ Result<void> Apply(Allocator& scratch, const EntityRemapAssets* assets, Instance
         return Result<void>::Success();
     }
 
-    EntityRemapAssets call = *assets;
     auto rewritten = RewritePrefabOverrideSoftValues(scratch, placement->overrides,
-                                                     &CallPlacementSoftAsset, &call);
+                                                     assets->softAsset, assets->user);
     return rewritten ? Result<void>::Success() : Result<void>::Failure(rewritten.Error());
 }
 

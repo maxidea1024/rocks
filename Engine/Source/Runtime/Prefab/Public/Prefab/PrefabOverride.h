@@ -12,6 +12,7 @@
 #include <Meta/Annotations.h>
 #include <Meta/TypeSchema.h>
 #include <Object/SoftObjectRef.h>
+#include <ObjectSerialization/ObjectRecord.h>
 
 // 프리팹 인스턴스 override 집합 형식이다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.3절 PF4c — UE
 // 인스턴스 property override·추가·삭제 컴포넌트 대응). 원형과 다른 값(단위 경로 + 값), Map·Set key
@@ -294,11 +295,12 @@ ROCKS_PREFAB_API Result<usize>
 RewritePrefabOverrideSoftValues(Allocator& scratch, PrefabOverrideSet& set,
                                 Span<const PackageAssetRemap> table) noexcept;
 
-// 위와 같되 새 id를 remap(asset, user — 바꾸지 않으면 asset 그대로)으로 묻는다(표를 모르는
-// 쪽 — 레벨 배치 hook이 EntityRemapAssets::softAsset으로 부른다). remap null은 InvalidArgument다.
-ROCKS_PREFAB_API Result<usize>
-RewritePrefabOverrideSoftValues(Allocator& scratch, PrefabOverrideSet& set,
-                                AssetId (*remap)(AssetId asset, void* user) noexcept,
-                                void* user) noexcept;
+// 위와 같되 새 id를 remap(user, asset — 바꾸지 않으면 asset 그대로)으로 묻는다(표를 모르는
+// 쪽 — 레벨 배치 hook이 EntityRemapAssets의 softAsset·user를 그대로 넘긴다). remap null은
+// InvalidArgument다.
+ROCKS_PREFAB_API Result<usize> RewritePrefabOverrideSoftValues(Allocator& scratch,
+                                                               PrefabOverrideSet& set,
+                                                               WireSoftRemap remap,
+                                                               void* user) noexcept;
 
 } // namespace rocks

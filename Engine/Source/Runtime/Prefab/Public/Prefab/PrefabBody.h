@@ -189,12 +189,18 @@ struct PrefabNormalizedRevision {
 //
 // nested: EncodePrefabBody에 그대로 넘긴다(저장 — 처음 인코딩과 같은 표, 복제 — TrustSoftEntities
 // 표). 인코딩한 행은 버린다(revision은 composition의 crossReferences로 센다).
+//
+// group: 묶음 복제의 Soft 다시 쓰기 표(from 오름차순 — PackageAssetRemap 계약, Docs/Design/
+// Prefab/31-GroupDuplicate.ko.md 16.39.2절 G8)다. 비면 본문 Soft 값 중 self만 PrefabSelfReference로
+// 바꾼다. 있으면 그 표를 따르되 from == self 행은 PrefabSelfReference로 바꾼다(self가 표에 없으면
+// 그 행을 더한다). 복제 hook이 사본 revision을 셀 때 본문 인코딩과 같은 표를 넘겨, 본문 Soft 값이
+// 묶음의 다른 사본을 가리켜도 사본을 열어 다시 센 값과 같게 한다.
 ROCKS_PREFAB_API Result<PrefabNormalizedRevision> ComputePrefabNormalizedRevision(
     Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
     const ObjectAccessContext& access, Span<const ObjectHandle> roots, const PrefabNodeGuids& guids,
     AssetId self, Span<const PrefabNodeInfo> expectedNodeInfo,
     const PrefabCompositionView& composition, AssetDiagnostic* failure = nullptr,
-    const PrefabNestedTargets* nested = nullptr) noexcept;
+    const PrefabNestedTargets* nested = nullptr, Span<const PackageAssetRemap> group = {}) noexcept;
 
 // nodeInfo가 body NodeTable과 맞는지 본다(registry 없이 — ReadGraphNodeTable). 종류 0 노드의
 // NodeGuid는 registry 없이 대조할 수 없다(Actor 행을 맞바꿔도 통과 — 본문 Actor entityGuid 대조는

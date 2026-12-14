@@ -59,7 +59,7 @@ bool SoftValueLess(const SoftObjectRef<>& left, const SoftObjectRef<>& right) no
 }
 
 // 다시 쓰기 표 조회다(RewriteWireSoftReferences 콜백 — user는 표 Span).
-AssetId RemapOverrideSoftValue(AssetId asset, void* user) noexcept {
+AssetId RemapOverrideSoftValue(void* user, AssetId asset) noexcept {
     return RemapPackageAssetId(*static_cast<const Span<const PackageAssetRemap>*>(user), asset);
 }
 
@@ -191,8 +191,7 @@ Result<usize> RewritePrefabOverrideSoftValues(Allocator& scratch, PrefabOverride
 }
 
 Result<usize> RewritePrefabOverrideSoftValues(Allocator& scratch, PrefabOverrideSet& set,
-                                              AssetId (*remap)(AssetId asset, void* user) noexcept,
-                                              void* user) noexcept {
+                                              WireSoftRemap remap, void* user) noexcept {
     if (remap == nullptr) {
         return Result<usize>::Failure(ErrorCode::InvalidArgument);
     }
@@ -206,7 +205,7 @@ Result<usize> RewritePrefabOverrideSoftValues(Allocator& scratch, PrefabOverride
     }
 
     const uint32 softWire = static_cast<uint32>(WireType::SoftObjectReference);
-    usize keysBefore = walk.rewritten;
+    const usize keysBefore = walk.rewritten;
     for (PrefabKeyOverride& key : set.keys) {
         // Soft 종류 key의 PathKey 정규형 byte는 그 wire payload와 같다(Object/PathKey.h).
         if (key.keyKind == static_cast<uint32>(ValueKind::SoftObjectReference)) {

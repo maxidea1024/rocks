@@ -1,5 +1,6 @@
 #include <AssetRuntime/AssetDuplicateGroup.h>
 #include <Core/Diagnostics/Log.h>
+#include <Platform/Fatal.h>
 
 // 묶음 복제 문맥 구현이다(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G1).
 namespace rocks {
@@ -96,7 +97,11 @@ Result<const AssetDuplicateRecord*> AssetDuplicateGroup::Record(AssetId original
                        original);
         }
 
-        (void)entries_.TryRemoveAt(at);
+        // at은 위에서 더한 항목이라 지우기가 실패할 수 없다(실패면 표가 깨졌다).
+        if (!entries_.TryRemoveAt(at)) {
+            platform::Fatal("AssetDuplicateGroup lost its building record entry");
+        }
+
         return Result<Out>::Failure(error);
     }
 

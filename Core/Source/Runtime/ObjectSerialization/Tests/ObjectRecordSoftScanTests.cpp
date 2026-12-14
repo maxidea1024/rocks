@@ -80,7 +80,7 @@ Result<void> CountSoft(AssetId asset, StringView path, void* user) noexcept {
 }
 
 // 다시 쓰기 콜백이다: 짝수 번째 asset(A·C·E·G)은 SoftCount만큼 뒤 asset으로, 나머지는 그대로다.
-AssetId ShiftEvenAssets(AssetId asset, void* user) noexcept {
+AssetId ShiftEvenAssets(void* user, AssetId asset) noexcept {
     ++*static_cast<usize*>(user);
     for (usize index = 0; index < SoftCount; index += 2) {
         if (asset.value == AssetOf(index)) {
