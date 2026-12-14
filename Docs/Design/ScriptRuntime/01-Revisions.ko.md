@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 251(2026-12-15): EI6b4b2 구현(28장 32.17절 — 값 타입 준비·확정·옛 기록 수명·되돌리기, 클래스 R2 강제, 필드 dispatch 형식 검사, 확정 때 바뀐 기록도 범위 끝으로).
 - 개정 250(2026-12-15): EI6b4b1 구현(28장 32.16절 — Core `RevertRevision`·`IndexLocked`, 클래스 되돌리기를 `RevertRevision`으로, `registeredSchema`·`registeredOps` 삭제).
 - 개정 249(2026-12-14): EI6b4b 상세(28장 32.15절 — Core `RevertRevision`과 정확한 되돌리기, 값 타입 준비·host 배치 대체, 확정·옛 기록 수명, 필드 dispatch 형식 검사, b4b1·b4b2 나눔).
 - 개정 248(2026-12-14): EI6b4a 구현(28장 32.14절 — TypeRegistry struct·enum `RegisterRevision`, 색인 교체 공용화, `boundToRetired`의 필드 대상).

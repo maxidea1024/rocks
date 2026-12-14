@@ -31,9 +31,9 @@ ScriptRuntime::ScriptRuntime(Allocator& allocator, ObjectRegistry& registry,
     : allocator_(&allocator), types_(&registry.Types()), ownShare_(allocator, registry.Types()),
       share_(share != nullptr ? share : &ownShare_), shared_(allocator),
       registeredModules_(allocator), host_(allocator, registry, access), modules_(allocator),
-      retired_(allocator), retiredClasses_(allocator), pendingReplacements_(allocator),
-      classes_(allocator), enums_(allocator), structs_(allocator), instances_(allocator),
-      eventKeys_(allocator), eventScalars_(allocator), eventRefs_(allocator),
+      retired_(allocator), retiredClasses_(allocator), retiredValues_(allocator),
+      pendingReplacements_(allocator), classes_(allocator), enums_(allocator), structs_(allocator),
+      instances_(allocator), eventKeys_(allocator), eventScalars_(allocator), eventRefs_(allocator),
       eventBuffers_(allocator), dirty_(allocator), flushing_(allocator), notifying_(allocator),
       starts_(allocator), startsDone_(allocator), listeners_(allocator),
       session_(allocator, &host_) {
@@ -328,14 +328,16 @@ void ScriptRuntime::NotifyFrameEnd() noexcept {
         return;
     }
 
-    // R2 reload의 남은 일(28장 32.7절 b-D5·b-D6): 교체 대기 객체와 회수된 옛 클래스 기록.
+    // R2 reload의 남은 일(28장 32.7절 b-D5·b-D6, 32.15절 b4b-D5): 교체 대기 객체와 회수된 옛
+    // 클래스· enum·struct 기록.
     if (!pendingReplacements_.IsEmpty()) {
         RetryReplacements();
     }
 
-    if (!retiredClasses_.IsEmpty()) {
+    if (!retiredClasses_.IsEmpty() || !retiredValues_.IsEmpty()) {
         static_cast<void>(types_->CollectRetired());
         ReleaseRetiredClasses();
+        ReleaseRetiredValues();
     }
 
     for (const ScriptRuntimeListener& listener : listeners_) {
