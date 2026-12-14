@@ -53,20 +53,31 @@ def furnish(shell, Batch, material, weather, wall, floor, oak, clay):
     def rod(a, b, r, mat=graphite, n=8):
         detail.tube(a, b, r, mat, n)
 
+    curved_uv = {}
+
     def disc(x, y, z, r, h, mat, n=32):
+        if r > 0.1:
+            n = max(n, 96)
+        start = len(detail.verts)
         rod((x, y, z), (x, y, z + h), r, mat, n)
+        for j in range(n):
+            curved_uv[start + j] = (j / n, 0)
+            curved_uv[start + n + j] = (j / n, h / (tau * r))
 
     def sphere(x, y, z, r, mat):
         # 극점을 공유하고 UV 이음매에 관계없이 정점 법선을 매끄럽게 잇는다.
         start = len(detail.verts)
         detail.verts.append((x, y, z - r))
-        n = 64
+        curved_uv[start] = (None, 0)
+        n = 128
         for i in range(1, n // 2):
             a = math.pi * (2 * i / n - 0.5)
             for j in range(n):
                 t = tau * j / n
+                curved_uv[len(detail.verts)] = (j / n, 2 * i / n)
                 detail.verts.append((x + r * cos(a) * cos(t), y + r * cos(a) * sin(t), z + r * sin(a)))
         end = len(detail.verts)
+        curved_uv[end] = (None, 1)
         detail.verts.append((x, y, z + r))
         for j in range(n):
             u, v = start + 1 + j, start + 1 + (j + 1) % n
@@ -463,7 +474,8 @@ def furnish(shell, Batch, material, weather, wall, floor, oak, clay):
     for obj in (couch, plates):
         for face in obj.data.polygons:
             face.use_smooth = True
-    objects = [room, wood.finish(0.008), couch, plates, detail.finish(), *cups]
+    fittings = detail.finish()
+    objects = [room, wood.finish(0.008), couch, plates, fittings, *cups]
     # 목재 셸과 가죽 패널을 같은 곡면으로 휘고 등받이를 뒤로 기울인다.
     for obj in (trim.finish(0.014), pads.finish(0.024), stitching.finish()):
         for vertex in obj.data.vertices:
@@ -500,8 +512,21 @@ def furnish(shell, Batch, material, weather, wall, floor, oak, clay):
                 scale = 4 if m in (fabric, linen) else 1.5
                 for j in face.loop_indices:
                     mesh.uv_layers.active.data[j].uv *= scale
-            if 2.6 < face.center.y < 3.14 and face.center.z > 0.94 and face.center.x < -1.8:
+            if obj == fittings and mesh.loops[face.loop_start].vertex_index in curved_uv:
+                coords = [curved_uv[mesh.loops[j].vertex_index] for j in face.loop_indices]
+                if len({v for _, v in coords}) == 1:
+                    continue  # 원통의 평평한 뚜껑은 평면 투영과 분리된 법선을 유지한다.
                 face.use_smooth = True
+                # 마지막 열은 U=0 대신 1로 잇고 극점은 양옆 경도의 중간에 둔다.
+                columns = [u for u, _ in coords if u is not None]
+                wrap = max(columns) - min(columns) > 0.5
+                columns = [1 if wrap and u == 0 else u for u in columns]
+                for j, (u, v) in zip(face.loop_indices, coords):
+                    if u is None:
+                        u = sum(columns) / len(columns)
+                    elif wrap and u == 0:
+                        u = 1
+                    mesh.uv_layers.active.data[j].uv = (u, v)
     bpy.ops.object.select_all(action="DESELECT")
     for obj in objects:
         obj.select_set(True)
