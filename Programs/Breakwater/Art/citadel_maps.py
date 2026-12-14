@@ -8,6 +8,7 @@ from urllib.request import Request, urlopen
 
 TARGET = Path(__file__).resolve().parents[1] / "Station" / "Sources" / "Rowan"
 SETS = {
+    "brown_mud_leaves_01": "2k",
     "cobblestone_floor_07": "2k",
     "weathered_brown_planks": "1k",
     "rough_plaster_brick_02": "1k",
@@ -31,6 +32,7 @@ SETS = {
 
 
 HEIGHTS = {
+    "brown_mud_leaves_01",
     "cobblestone_floor_07",
     "grass_ground",
     "grassy_cobblestone",

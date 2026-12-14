@@ -688,7 +688,77 @@ alleys = ((-19, -84, -40), (-40, 22, 48), (31, -76, -58), (-35, -78, -55))
 courts = []
 
 
+def cartway():
+    # 돌 사이의 흙과 빗물이 고이는 낮은 자국을 같은 높이장에서 구워낸다.
+    def read(name, channel):
+        image = bpy.data.images.load(
+            str(MAPS / (name + "_" + channel + ".jpg")), check_existing=True
+        )
+        if channel != "Diffuse":
+            image.colorspace_settings.name = "Non-Color"
+        return pixels(image)[:, :, :3]
+
+    stone_map = "cobblestone_floor_07"
+    dirt_map = "brown_mud_leaves_01"
+    n = 2048
+    u = np.arange(n, dtype=np.float32)[None, :] / n
+    v = np.arange(n, dtype=np.float32)[:, None] / n
+
+    def height(name):
+        data = read(name, "Displacement")[:, :, 0]
+        low, high = np.percentile(data, (2, 98))
+        return np.clip((data - low) / (high - low), 0, 1).astype(np.float32)
+
+    relief = height(stone_map)
+    mud = height(dirt_map)
+    bend = 0.052 * np.sin(u * tau) + 0.013 * np.sin(5 * u * tau)
+    dist = np.abs((v - 0.5) * 3.36 - bend)
+    wheels = np.exp(-(((dist - 0.74) / 0.139) ** 2))
+    drain = np.exp(-(((dist - 1.42) / 0.16) ** 2))
+    irregular = (
+        0.24 * np.sin(tau * (u + v * 2))
+        + 0.16 * np.sin(tau * (u * 4 - v * 5))
+        + 0.18 * np.cos(tau * (u * 3 + v))
+    )
+    coverage = 0.15 + 0.46 * wheels + 0.83 * drain + 0.38 * irregular + 0.39 * (mud - 0.5)
+    mask = np.clip((coverage - relief) * 3.8 + 0.47, 0, 1)
+    wet = np.clip(0.71 * drain + 0.53 * wheels + irregular * 0.39, 0, 1)
+    height_map = np.clip(
+        0.24 + 0.51 * relief * (1 - mask) + mask * (0.16 + 0.31 * mud) - 0.13 * wet, 0.06, 0.95
+    )
+
+    def mix(channel):
+        return (
+            read(stone_map, channel) * (1 - mask[:, :, None])
+            + read(dirt_map, channel) * mask[:, :, None]
+        )
+
+    albedo = mix("Diffuse") * (1 - 0.51 * wet[:, :, None]) * (0.45, 0.405, 0.38)
+    mat = material("Wainway", (1, 1, 1), 0.85)
+    scales[mat] = 3.36
+    relief_materials.add(mat.name)
+    tex = texture(mat, "Base Color", packed("RuttedPaving", albedo, height_map))
+    mat.node_tree.links.new(
+        tex.outputs["Alpha"], mat.node_tree.nodes.get("Principled BSDF").inputs["Alpha"]
+    )
+    normal = mix("nor_gl") * 2 - 1
+    for i in range(2):
+        normal[:, :, i] += 0.62 * (np.roll(height_map, 1, 1 - i) - np.roll(height_map, -1, 1 - i))
+    normal /= np.maximum(np.linalg.norm(normal, axis=2, keepdims=True), 0.001)
+    rough = np.clip(mix("Rough") * (1 - 0.82 * wet[:, :, None]), 0.16, 0.96)
+    for channel, values in (("Normal", normal * 0.5 + 0.5), ("Roughness", rough)):
+        image = bpy.data.images.new("Wainway" + channel, n, n)
+        image.colorspace_settings.name = "Non-Color"
+        rgba = np.ones((n, n, 4), np.float32)
+        rgba[:, :, :3] = values
+        image.pixels.foreach_set(rgba.ravel())
+        image.pack()
+        texture(mat, channel, image)
+    return mat
+
+
 def land():
+    rut = cartway()
     # 거리와 집 앞마당은 지형 자체의 재질을 바꿔 경사면에서도 표면이 겹치지 않는다.
     coords = (
         list(range(-110, -69, 2)) + [i * 0.84 for i in range(-82, 48)] + list(range(41, 111, 2))
@@ -703,6 +773,8 @@ def land():
             cx, cy = (x + coords[i]) * 0.5, (y + coords[j]) * 0.5
             if 4.3 < z < 11.5 and hypot(x, y - 11) < 30:
                 mat = rock
+            elif abs(cy + 36.96) < 1.68 and -51 < cx < -13:
+                mat = rut
             elif abs(cy + 37) < 2.3 and -65 < cx < -7:
                 mat = setts
             elif any(
@@ -716,7 +788,15 @@ def land():
                 mat = setts
             else:
                 mat = moor if hypot(x, y) > 64 else moss
-            g.face(ids, mat, smooth=True)
+            if mat == rut:
+                g.face(
+                    ids,
+                    mat,
+                    [(g.vertices[k][0] / 3.36, (g.vertices[k][1] + 38.64) / 3.36) for k in ids],
+                    True,
+                )
+            else:
+                g.face(ids, mat, smooth=True)
     block(0, 0, -0.25, 240, 240, 0.5, water)
 
 
@@ -2084,6 +2164,170 @@ def overlook():
     rng.setstate(state)
 
 
+def pushcart(x, y):
+    z = elevation(x, y)
+    hub = z + 0.508
+    beam((x, y - 0.94, hub), (x, y + 0.94, hub), 0.077, iron, 10)
+    for sign in (-1, 1):
+        v = y + sign * 0.76
+        beam((x, v - 0.131, hub), (x, v + 0.131, hub), 0.126, wood, 10)
+
+        def rim(t, r):
+            return (x + r * cos(t), v, hub + r * sin(t))
+
+        for i in range(24):
+            a, b = pi * i / 12, pi * (i + 1) / 12
+            beam(rim(a, 0.457), rim(b, 0.457), 0.058, cedar, 6)
+            beam(rim(a, 0.511), rim(b, 0.511), 0.024, iron, 6)
+            if i % 2 == 0:
+                beam(rim(a, 0.094), rim(a, 0.45), 0.029, boards, 5)
+        for j in range(3):
+            block(x, y + sign * 0.563, z + 0.774 + j * 0.158, 2.13, 0.066, 0.147, boards)
+            block(x + sign * 1.038, y, z + 0.774 + j * 0.158, 0.06, 1.038, 0.142, wood)
+        for dx in (-0.91, 0.91):
+            block(x + dx, y + sign * 0.603, z + 0.924, 0.096, 0.071, 0.645, cedar)
+        beam(
+            (x + 0.88, y + sign * 0.43, z + 0.635),
+            (x - 2.12, y + sign * 0.41, z + 0.38),
+            0.063,
+            wood,
+            6,
+        )
+        block(x - 1.18, y + sign * 0.416, z + 0.21, 0.11, 0.11, 0.57, wood)
+    for j in range(7):
+        block(x, y + (j - 3) * 0.15, z + 0.646, 2.11, 0.143, 0.108, boards)
+    for i in range(6):
+        u = x + (i % 3 - 1) * 0.602
+        v = y + (-0.24 if i < 3 else 0.24)
+        lathe(
+            u,
+            v,
+            [
+                (z + 0.69, 0.156),
+                (z + 0.86, 0.24),
+                (z + 1.18, 0.212),
+                (z + 1.28, 0.085),
+                (z + 1.38, 0.148),
+                (z + 1.37, 0.012),
+            ],
+            reed,
+            12,
+        )
+        lathe(u, v, [(z + 1.268, 0.103), (z + 1.307, 0.104)], wine, 10)
+
+
+def street_life():
+    state = rng.getstate()
+    rng.seed(12061)
+    pushcart(-26.43, -39.56)
+    pushcart(-16.2, -32.76)
+    # 집 앞의 낮은 석재 경계, 장작, 빗물받이, 도기와 화단.
+    for x, y in [
+        (-13.61, -31.66),
+        (-20.27, -29.64),
+        (-35.23, -40.59),
+        (-41.7, -32.52),
+        (-10.09, -27.7),
+        (-16.4, -41.25),
+        (-24.27, -56.8),
+    ]:
+        z = elevation(x, y)
+        for j in range(5):
+            u = x + (j - 2) * 0.425
+            b = elevation(u, y)
+            cut_stone(u, y, b + rand(0.205, 0.29), 0.417, 0.382, 0.405, stone, rand(-0.025, 0.025))
+            cut_stone(u, y, b + rand(0.301, 0.33), 0.416, 0.411, 0.162, trim)
+        for j in range(49):
+            u, v = x + rand(-1.33, 1.33), y + rand(0.24, 0.74)
+            b = elevation(u, v)
+            thicket(u, v, b - 0.034, rand(0.23, 0.58))
+            if j % 4 == 0:
+                flower(u, v, b + rand(0.14, 0.2), rand(0.033, 0.062), choice((wine, ivory, gold)))
+        for j in range(3):
+            u = x - 0.82 + 0.51 * j
+            v = y - 0.48 + rand(-0.04, 0.04)
+            b = elevation(u, v) - 0.027
+            h = rand(0.35, 0.61)
+            lathe(
+                u,
+                v,
+                [
+                    (b, 0.12),
+                    (b + h * 0.48, 0.207),
+                    (b + h * 0.77, 0.183),
+                    (b + h * 0.93, 0.117),
+                    (b + h, 0.133),
+                    (b + h, 0.108),
+                    (b + h * 0.61, 0.123),
+                    (b + h * 0.6, 0.001),
+                ],
+                (wine, green, ochre)[j],
+                16,
+            )
+        for j in range(9):
+            layer = 0 if j < 4 else 1 if j < 7 else 2
+            v = y - 0.35 - (j - (0, 4, 7)[layer] + layer * 0.5) * 0.158
+            u = x + 0.64
+            b = elevation(u, v) + 0.057 + 0.136 * layer
+            beam((u - 0.32, v, b), (u + rand(0.23, 0.41), v, b + 0.025), 0.079, wood, 8)
+    # 벽과 포장 사이, 강둑 통로, 나무뿌리에 쌓인 돌 조각과 낙엽.
+    for j in range(124):
+        if j < 70:
+            x = rand(-45, -14)
+            y = choice((-33.04, -35.12, -38.84, -40.27)) + rand(-0.26, 0.26)
+        else:
+            x, y = choice(
+                [
+                    (-18, -31),
+                    (-13, -30),
+                    (-20, -27),
+                    (-11, -27),
+                    (-34, -42),
+                    (-23, -57),
+                    (-22, -73),
+                    (-29, -33),
+                ]
+            )
+            x += rand(-1.9, 1.9)
+            y += rand(-1.6, 1.6)
+        for k in range(23):
+            a = rand(0, tau)
+            r = rand(0.03, 1.26) ** 1.64
+            u, v = x + cos(a) * r, y + sin(a) * r * 0.46
+            b = elevation(u, v)
+            if k % 4 == 0:
+                size = rand(0.017, 0.074)
+                ring = [
+                    (
+                        u + size * cos(i * tau / 4),
+                        v + size * rand(0.48, 0.9) * sin(i * tau / 4),
+                        b - 0.015,
+                    )
+                    for i in range(4)
+                ]
+                prism(ring, (0.008, 0, 0.017 + 0.38 * size), choice((rock, damp, ashlar)))
+            else:
+                l = rand(0.047, 0.15)
+                dx, dy = l * cos(a), l * sin(a)
+                h = b + 0.009
+                ids = g.points(
+                    [
+                        (u, v, h),
+                        (u + 0.4 * dx - 0.26 * dy, v + 0.4 * dy + 0.26 * dx, h + 0.011),
+                        (u + dx, v + dy, h + 0.006),
+                        (u + 0.4 * dx + 0.26 * dy, v + 0.4 * dy - 0.26 * dx, h + 0.014),
+                    ]
+                )
+                g.face(ids[::-1], choice((rust, cedar, wood, moss)))
+    for j in range(54):
+        x = rand(-40.4, -22)
+        y = choice((-32.45, -32.85, -33.18)) + rand(-0.16, 0.16)
+        b = elevation(x, y)
+        r = rand(0.036, 0.075)
+        fruit(x, y, b + r * 0.69, r, choice((wine, rust, gold)))
+    rng.setstate(state)
+
+
 def market_lane():
     # 비에 젖은 적갈색 발판과 가판대 사이의 풀. 길 한가운데는 마차가 다닐 수 있게 비운다.
     state = rng.getstate()
@@ -2385,7 +2629,10 @@ def fauna():
 
 # glTF 파일 안에서 같은 재질과 텍스처를 공유한다. 하늘은 그림자 설정이 별도다.
 for name, makers in (
-    ("Citadel", (castle, borough, land, horizon, overlook, market_lane, square, shade_trees)),
+    (
+        "Citadel",
+        (castle, borough, land, horizon, overlook, market_lane, square, shade_trees, street_life),
+    ),
     ("Wilds", (woodland,)),
     ("Vault", (sky,)),
 ):
