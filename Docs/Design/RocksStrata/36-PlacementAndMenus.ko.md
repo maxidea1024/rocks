@@ -13,7 +13,7 @@
 - Outliner 우클릭이나 추가 단추로 Actor를 더할 길이 없다.
 - 에셋을 폴더로 끌어 놓으면 묻지 않고 옮긴다(UE는 Move Here·Copy Here를 묻는다 — 2026-12-14 사용자 지시 "언리얼 방식대로"). 기본 조작(옮기기·복사·이름 바꾸기·복제·삭제·되돌리기)을 실제 UI 경로로 확인하는 검사가 없다.
 
-상태: 개정 15(2026-12-14 — PA1d 리뷰 반영: 폴더 복사에 저장 안 한 새 패키지, 있는 대상 폴더 철자, 거르기 함수·시험, 36.6절 24–27). 개정 14(2026-12-14 — 끌어 놓기 Move/Copy 메뉴 PA1d, 에셋 기본 조작 self-check PA1e, Advanced Copy PA1f). 개정 13(2026-12-14 — PA4a 리뷰 반영). 개정 12(2026-12-14 — PA4 세부, PA4a·PA4b·PA4c로 나눔). 개정 11(2026-12-14 — PA3b 리뷰 반영). 개정 10(2026-12-14 — PA3b 구현 세부). 개정 9(2026-12-14 — PA3a 리뷰 반영). 개정 8(2026-12-14 — PA3 세부, PA3a·PA3b로 나눔). 개정 7(2026-12-14 — PA2b 리뷰 반영: 빈 label은 타입 이름, label 한 번 훑기, Recent 전용 층 태그). 개정 6(2026-12-14 — PA2b 범위 제목 "Create Actor"·label 세부). 개정 5(2026-12-14 — PA2 모양, PA2a·PA2b로 나눔). 개정 4(2026-12-14 — 폴더 삭제 확인 문구를 UE에 맞춤). 개정 3(2026-12-14 — 폴더 지우기 백엔드·폴더 삭제 흐름·Save All 세부). 개정 2(2026-12-13 — 설계 리뷰 반영).
+상태: 개정 16(2026-12-15 — PA1e 구현 세부: 이름 편집기 키 경로, 휴지통 확인, 정리 범위). 개정 15(2026-12-14 — PA1d 리뷰 반영: 폴더 복사에 저장 안 한 새 패키지, 있는 대상 폴더 철자, 거르기 함수·시험, 36.6절 24–27). 개정 14(2026-12-14 — 끌어 놓기 Move/Copy 메뉴 PA1d, 에셋 기본 조작 self-check PA1e, Advanced Copy PA1f). 개정 13(2026-12-14 — PA4a 리뷰 반영). 개정 12(2026-12-14 — PA4 세부, PA4a·PA4b·PA4c로 나눔). 개정 11(2026-12-14 — PA3b 리뷰 반영). 개정 10(2026-12-14 — PA3b 구현 세부). 개정 9(2026-12-14 — PA3a 리뷰 반영). 개정 8(2026-12-14 — PA3 세부, PA3a·PA3b로 나눔). 개정 7(2026-12-14 — PA2b 리뷰 반영: 빈 label은 타입 이름, label 한 번 훑기, Recent 전용 층 태그). 개정 6(2026-12-14 — PA2b 범위 제목 "Create Actor"·label 세부). 개정 5(2026-12-14 — PA2 모양, PA2a·PA2b로 나눔). 개정 4(2026-12-14 — 폴더 삭제 확인 문구를 UE에 맞춤). 개정 3(2026-12-14 — 폴더 지우기 백엔드·폴더 삭제 흐름·Save All 세부). 개정 2(2026-12-13 — 설계 리뷰 반영).
 
 ### 36.1 확인한 사실
 
@@ -260,6 +260,14 @@
       6. 복제(Ctrl+D): `<이름>1`이 생기고 이름 편집 중, Esc → 이름 그대로 남음, Undo → 없음.
       7. 삭제(Delete → 확인 Yes): 파일이 휴지통으로, 보기에서 사라짐, Undo → 되살아남.
     - 정리: 검사가 만든 폴더·에셋(`SelfTestFolder`·`SelfTestTreeFolder`·`NewFolder`·`A`·`B`·사본)은 Asset Browser 검사 끝에 폴더 Delete 흐름으로 지운다(디스크에 남지 않는지 본다). 만든 프로젝트를 사람이 다시 열어도 검사 흔적이 없다.
+    - 구현 세부(개정 16 — `AssetBrowserViewBasicChecks.cpp`):
+      - 폴더 `A`·`B`는 세션 `AddFolder`로 준비한다(폴더 만들기 UI는 33.12절·36.4절 검사가 본다).
+      - 끌기는 고른 행의 `BeginAssetDrag`가 만든 끌기로 `DragOverFolder`가 Accept인지 본 뒤 `DropOnFolder`로 메뉴를 연다. 열린 메뉴의 그린 머리·행을 모아(`AssetBrowserMenuProbe.h` — 끌어 놓기 메뉴 검사와 같이 쓴다) 머리 "Move/Copy to {Folder}"와 보일 행을 본 뒤 그 행을 `MenuRow::Invoke`로 누른다.
+      - 이름 편집기 글·Enter·Esc는 창 입력과 같은 길(`Application::RouteKey` — 글자 Text 이벤트, KeyDown·KeyUp)로 보낸다. 편집기는 배치 끝 대기 동작을 마친 행에서 찾는다.
+      - 화면: 에셋은 지금 폴더 보기 원본 줄(`shown_`), 폴더는 트리 부모 아래 행이다. 옛 경로 별칭은 `/Game` 별칭 표에서 그 경로 키가 같은 id를 가리키는지다.
+      - 삭제의 휴지통은 세션 `HasTrash(Game)`로 본다(휴지통 안 배치는 세션 내부 — 22장).
+      - 확인 대화상자는 Asset Browser 물음 대화상자(`AssetBrowserDialogPrompter::OpenDialog`)의 첫 단추(Delete·Yes)를 누른다. 정리는 폴더 물음과 이어지는 에셋 삭제 확인 둘까지만 답한다.
+      - 정리 범위: 차례 1의 Redo로 `SelfTestRock`이 `A` 안에 있으므로 `A`와 함께 지워진다(임포트 검사가 만든 에셋 — 뒤에 쓰는 검사가 없다). 원본 `Sources/SelfTestRock.tga`는 콘텐츠가 아니라 남는다. 다른 패널 검사가 만든 `Maps` 레벨(`SelfTestLevel`·`InspectorSelfTest`·`TryoutSelfTest`·`NewLevel`)은 그 패널 검사 몫이라 PA1e 정리에 넣지 않는다(36.6절 28).
 
 ### 36.4 시험
 
@@ -373,11 +381,13 @@
 25. **복사 대상은 `/Game`만이다.** UE는 옮김·복사가 같은 쓰기 가능 판정(`CanModifyPath`)을 쓴다. Rocks는 폴더·콘텐츠를 만드는 곳을 `/Game`으로 둔 결정(23장 STD51 — 임포트·New Folder·New Asset)을 따라 복사 대상은 `/Game`이고, 옮김은 22.5절 ST8a5c대로 같은 마운트 안이다(`/Engine` 안 정리는 엔진 개발 조작으로 남긴다).
 26. **폴더 복사는 빈 하위 폴더도 만든다.** UE `CopyFolders`는 뿌리 경로만 더하고 하위 폴더는 에셋 경로로 생긴다(빈 하위 폴더는 빠진다). Rocks 폴더는 디스크 디렉터리라 툴팁 "preserving the structure of any copied folders"대로 빈 것까지 만든다.
 27. **건너뛴 항목 알림 글.** UE는 데이터 소스가 돌려주는 이유 글(예: "Can't move Item inside the same location")을 보인다. Rocks 판정은 이유를 돌려주지 않아 "Cannot move '{Name}' to '{Folder}'"·"Cannot copy …" 한 가지 글이고 원인은 Warning 로그에 둔다.
+28. **self-test 레벨은 PA1e 정리 밖이다.** 다른 패널 검사(Level·Inspector·Tryout)가 만든 `Maps` 레벨은 self-test 프로젝트에 남는다(self-test 프로젝트는 실행마다 새로 만든다). 그 패널 검사가 스스로 지우는 것은 그 단계 몫이다.
 
 ### 36.7 개정 이력
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 16 | 2026-12-15 | PA1e 구현 세부(36.3절 22 — `A`·`B` 준비, 메뉴 행 찾기·누르기, 이름 편집기 키 경로, 화면·별칭·휴지통 확인, 대화상자 첫 단추, 정리 범위), 36.6절 28 |
 | 15 | 2026-12-14 | PA1d 리뷰 반영: 폴더 복사에 저장 안 한 새 패키지, 이미 있는 대상 폴더 철자·확인 뒤 생긴 폴더, 뿌리 먼저 고름, 거르기 `AssetBrowserDropVerdict::Filter`·대상 없음 알림 하나, 36.4절 시험·self-check 메뉴 행, 36.6절 24 보탬·25–27 |
 | 14 | 2026-12-14 | 끌어 놓기를 UE처럼 Move/Copy 메뉴로(STD189, 36.3절 21 — 항목별 판정·판정 글·결과 알림, 세션 `Copy`·폴더 복사), 에셋 기본 조작 self-check(36.3절 22 — 디스크·색인·화면, 검사 흔적 정리), 36.4절 시험, 단계 PA1d·PA1e·PA1f, 36.6절 21–24 |
 | 13 | 2026-12-14 | PA4a 리뷰 반영: 켜짐 판정 `LevelSelection::CanApply` 하나, 대상 레벨에 고른 것이 없으면 NoTargets, Tryout 중 PlayWorld 키 양보(Escape Stop 회귀), 셋 없음 Warning 한 번, 36.4절 self-check를 실제 막대 메뉴·Hierarchy 하위 메뉴·단축키 칸·`OnKeyEvent`로, `CanApply` 시험, 36.6절 19·20 보탬 |
