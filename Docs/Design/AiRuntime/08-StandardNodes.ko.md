@@ -404,3 +404,14 @@ AI4c2:
 |---|---|
 | `BtTaskPlayAnimation` | 길이 뒤 Succeeded(로드 대기 포함)·모드 되돌림, looping은 중단까지 InProgress, nonBlocking 즉시, 0 길이, 중단 정리, mesh·클립 없음 Failed, 로드 실패 Failed |
 | `BtTaskPlaySound_SpawnSoundAttached` | root에 붙은 AudioComponent·autoDestroy 파괴, 오디오 없음 Failed, 잘못된 attachTo·빈 사운드 오류 |
+
+### 8.24 AI4c1 구현 세부
+
+구현에서 정한 것이다(개정 23).
+
+- **cooldown 표.** `BehaviorTreeComponentTagCooldowns.cpp`. `AddCooldownTagDuration`은 World 밖이면 `NotReady`다(지금 시각이 없다). 시험·진단용 `TagCooldownCount()`를 둔다.
+- **공용 도우미.** SelfActor 기본 key 풀기를 Private `BehaviorTree/BtSelectorRules.h`(`bt_selector::ResolveSelectorOrSelf`)로 옮겨 AI4b2 공간 decorator와 같이 쓴다. 태그 글자는 `BehaviorTree/BtTagText.h`(`bt_tag_text::AppendTagId` — 안정 id, `AppendTagName` — World 사전 이름, 없으면 id)다.
+- **노드 파일.** decorator 셋은 `Decorators/BtTagDecorators.cpp`, task 둘은 `Tasks/BtTagTasks.cpp`다. task SetTagCooldown 실행 노드는 decorator 실행 노드와 이름이 겹치지 않게 `BtRuntimeSetTagCooldownTask`다.
+- **실패 로그.** decorator 비활성 알림의 cooldown 실패는 Warning `Behavior tree ({Asset}) node ({Node}) could not set the tag cooldown ({Error})`(결과를 바꿀 수 없다), task는 `... task ({Node}) could not set the tag cooldown ({Error})` 뒤 Failed다. MakeNoise 실패는 `... task ({Node}) could not make noise ({Error})` 뒤 Failed다.
+- **실행 값 설명.** TagCooldown은 `tag: {이름}`과 잠긴 동안 `, {unlock|restart} in {s}s`, CheckGameplayTagsOnActor는 `tags: {이름, ...}`다.
+- **시험.** `Ai/Tests/BtTagNodeTests.cpp` 5개(8.23절 AI4c1 표). 시험 태그는 C++ 선언(`AiTagTest.*`)이다. `ITagOwner` 시험 Actor는 리플렉션 fixture `AiTestFixtures/TestTagOwnerActor`다(native 파생은 새 interface를 더할 수 없다 — 조상 표만 복사한다, 7.11절). 그래서 그 시험의 Engine은 `registerModuleTypes`로 fixture 모듈 타입을 등록한다. 사전이 없는 World는 Engine이 늘 사전을 만들어 시험하지 않았다(코드는 거짓을 돌려준다).

@@ -59,6 +59,30 @@ Result<void> Actor::SetLifeSpan(double seconds) noexcept {
     return world_->SetActorLifeSpan(Handle(), seconds);
 }
 
+Result<void> Actor::MakeNoise(float loudness, ObjectHandle instigator, Optional<Vec3d> location,
+                              float maxRange, Name tag) noexcept {
+    if (world_ == nullptr || !math::IsFinite(loudness) || loudness < 0.0f ||
+        !math::IsFinite(maxRange) || maxRange < 0.0f) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // UE AActor::MakeNoise: instigator가 없으면 GetInstigator(), 그래도 없으면 보내지 않는다.
+    ActorNoise noise;
+    noise.noiseMaker = Handle();
+    noise.instigator = instigator.IsNull() ? instigator_ : instigator;
+    if (noise.instigator.IsNull()) {
+        Log::Warning(LogWorld, "Noise from actor #{Slot} ignored: no instigator", Handle().slot);
+        return Result<void>::Success();
+    }
+
+    noise.location = location.HasValue() ? location.Value() : ActorLocation();
+    noise.loudness = loudness;
+    noise.maxRange = maxRange;
+    noise.tag = tag;
+    world_->ReportNoise(noise);
+    return Result<void>::Success();
+}
+
 Result<void> Actor::SetEnabled(bool enabled) noexcept {
     // 실행 중 API는 생성 setter를 지나고(통지 지점 하나) 활성 전환을 바로 한다(Docs/Design/
     // WorldEditing.ko.md 3.1절 2·3항).
