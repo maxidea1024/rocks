@@ -1013,3 +1013,33 @@
 - **c5b3-D6 나눔:**
   - EI6c5b3a — Core: D1·D2·D3, 시험(칸 있는 손 함수표 타입의 클래스·subobject 레코드, 칸 필드 null encode, Raw 경로 쓰기 — 값·ReadOnly·null 참조·non-null 거부·객체 밖 Unsupported).
   - EI6c5b3b — ScriptRuntime: D4·D5, 시험(ScriptWorld — 소유 component 인자 기본값을 바꾼 reload가 기존 instance에 새 기본값, 바꾼 값은 옮김, 옮긴 수 갱신, Sparks 필드 인자 클래스는 기준 없음, 저장 왕복).
+
+### 32.58 EI6c5b3a·c5b3b 구현 — 소유 component가 있는 Sparks 클래스의 기본값 레코드(개정 292)
+
+구현하며 정한 것(32.57절 결정의 정정 포함):
+
+- **D1 정정 — 기반 위치는 기록하지 않는다.** 임시 인스턴스(`ConstructDefaultsInstance`)는 `ObjectStorageSize`·`ObjectStorageAlignment`로 할당하고 칸을 null로 채운다. 타입 레코드의 기반 위치(`RecordObjectOffset`)는 쓰지 않는다. 첫 기록은 Registry 첫 생성이 GC 참조 위치 표를 다시 정하는 신호라서, 레코드 만들기가 먼저 기록하면 그 신호가 사라진다. 이미 기록된 위치와 다르면 Registry 생성과 같은 Fatal이다. 칸 주소는 저장소 시작 + `ReferenceSlotStart`로 직접 계산한다.
+- **D2:** 칸 필드 함수표에 전용 encode(`EncodeSlot`)를 둔다. 원본 모드에서는 null 참조 FieldValue를 쓰고, 그 밖에서는 범용 경로를 탄다.
+- **D3 정정 — Raw의 참조 쓰기는 모두 Unsupported다.** 강한·weak 참조 필드와 강한·weak 참조를 담은 struct 쓰기가 해당한다. null도 받지 않는다. 경로 thunk로 참조를 쓰려면 Registry 간선이 필요하기 때문이다. 다음도 Unsupported(NoPathAccess)다:
+  - 객체 밖 필드(읽기 포함)
+  - 런타임 참조 칸 필드(경로 thunk 없음)
+  - 참조 자리·준비 사본·원소 준비물
+
+  ReadOnly 쓰기는 받는다. setter·통지·생존 검사는 없다.
+- **새 진단 `ClassDefaultsReason::SubobjectHookUnsupported`:** 기록 모드 hook이 Unsupported를 돌려주면 선언 subobject 레코드가 없는 정상 소유 클래스로 본다(`IsClassWithoutDefaults` 참, 기억함). 진단 타입은 소유 클래스다. 이 경우 기준이 없으므로 차이 대신 전부 저장한다.
+- **D4 보완:**
+  - 기록 모드 기록은 `ClassForRegistry(declared, nullptr, true)`로 고른다. 클래스 기본값 원본 load와 같은 "클래스를 가진 첫 runtime" 기록이다. 등록 문맥 기록에는 캡처 초안이 없을 수 있다.
+  - 기록 모드 검사는 `ClassForHandle`보다 먼저 한다. 임시 소유 객체에는 handle이 없다.
+  - `ReplayFieldWrite`는 `PathTarget`을 받아 Staged와 Raw 둘 다 다룬다.
+  - host의 종류별 쓰기(컨테이너·Optional·수학·struct·aggregate)는 Raw를 Staged와 같은 생성 쓰기로 처리한다(`ScriptHost::IsConstructionTarget`).
+  - Raw에서 단일 참조 인자가 null이면 쓸 것이 없어 성공이다. 임시 인스턴스의 참조는 처음부터 null이다.
+  - non-null 참조, 참조 원소·키 값은 로그 없이 Unsupported를 돌려준다. hook이 원인 Info 한 줄을 남기고 그 클래스는 레코드가 없다. Sparks 필드 인자도 같다.
+- **D5:** `ProbeDefaults`에서 소유 component 클래스를 건너뛰던 분기를 없앴다.
+- **효과(시험으로 확인):**
+  - 재생성이 옮기는 엔진 필드는 기준과 다른 것뿐이다. c5b 시험의 기대값이 Actor 4·Component 3에서 각 1로 바뀌었다(label·enabled만 바꿈).
+  - 기준과 같던 인자 값은 새 revision의 인자 기본값을 받는다.
+  - 새 Actor의 차이에는 정체성·구조 필드(entityGuid·components·소유 칸)만 남는다.
+- 시험:
+  - Core: `ClassDefaults_ReferenceSlotTypeHasRecord`(vfptr base 포함, Registry 그래프 저장 byte와 같음, 기반 위치 미기록), `ClassDefaults_ReferenceSlotOwnerSubobjectRecords`(Raw hook), `ClassDefaults_RefusingSubobjectHookHasNoRecord`, `PropertyPath_RawTargetRules`, `ExternalFieldPath_RawTargetUnsupported`.
+  - ScriptWorld: `ScriptWorld_OwnedComponentDefaultsRecords`, `ScriptWorld_RegenerationAppliesNewComponentArgumentDefault`.
+- 함께 고친 것: `ClassDefaults_FingerprintGolden` 표에 EI6c2c(WeakObjectRefFixture)와 CU1g(EditorMetaFixture)가 더한 fixture 클래스 줄을 반영했다.

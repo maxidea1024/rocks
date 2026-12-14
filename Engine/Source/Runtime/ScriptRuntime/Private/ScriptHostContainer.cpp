@@ -601,8 +601,7 @@ sparks::VmFaultKind ScriptHost::SetContainerField(sparks::VmHostCall& call, cons
 
     // 원소 수가 필드 상한을 넘으면 상자를 분리하기 전에 거부한다(B33 경고·값 유지 — 엔진의 데이터
     // 상한, 12절 EI2f6).
-    if (binding.maxElements != 0 && count > binding.maxElements &&
-        target.GetKind() == PathTarget::Kind::Staged) {
+    if (binding.maxElements != 0 && count > binding.maxElements && IsConstructionTarget(target)) {
         Log::Error(LogScriptHostContainer,
                    "Script component argument '{Member}' has {Count} elements, over its limit "
                    "{Limit}",
@@ -782,7 +781,7 @@ sparks::VmFaultKind ScriptHost::WriteRegistryContainer(sparks::VmHostCall& call,
 
     // 비우기는 파괴 요청된 owner에도 되지만 넣기는 Alive가 필요하다 — Clear 전에 본다(넣기 실패로
     // 필드가 빈 채로 남지 않게). staged 객체(EI2f9 재생)는 공개 전이라 통지 묶음도 없다.
-    const bool staged = target.GetKind() == PathTarget::Kind::Staged;
+    const bool staged = IsConstructionTarget(target);
     if (!staged) {
         auto lifecycle = registry_->InspectLifecycle(access_, target.Object());
         if (!lifecycle || lifecycle.Value() != ObjectLifecycle::Alive) {

@@ -1845,9 +1845,9 @@ sparks::VmFaultKind ScriptHost::WriteReferenceStruct(sparks::VmHostCall& call,
     PathStep steps[MaxPropertyPathSteps];
     steps[0] = PathStep{binding.member};
     Result<void> written = Result<void>::Success();
-    const bool staged = target.GetKind() == PathTarget::Kind::Staged;
+    const bool staged = IsConstructionTarget(target);
     if (staged) {
-        // 공개 전 객체는 통지하지 않는다(EI2f9 재생).
+        // 공개 전·Registry 밖 객체는 통지하지 않는다(EI2f9 재생·기록 모드).
         written = WriteStructMembers(target, steps, 1, binding.structLayout, value);
     } else {
         auto group = registry_->BeginNotifyGroup(access_);
