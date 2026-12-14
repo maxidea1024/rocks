@@ -204,6 +204,9 @@ bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     expect(session != nullptr && session->Adoption().adopted.actors == TryoutSelfTestActors,
            "the Tryout world adopted the level actors");
     expect(!tryout.CanPlay() && tryout.CanStop(), "Stop is enabled and Play is disabled in Tryout");
+    // 레벨을 바꾸는 New Level·Open Level은 Tryout 중 꺼진다(38장 세부 4).
+    expect(levels.IsTryoutRunning() && !levels.CanNewLevel() && !levels.CanOpenLevelDialog(),
+           "New Level and Open Level are disabled during Tryout");
     if (session != nullptr) {
         CheckTryoutPause(windows, app, *commands, tryout, expect);
     }

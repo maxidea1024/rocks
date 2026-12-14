@@ -1,3 +1,4 @@
+#include <initializer_list>
 #include "PrefabRebaseTestScene.h"
 
 // 전파의 가장자리 시험이다(Docs/Design/Prefab/15-Pf7Propagation.ko.md 16.22절 — PF7a2a·PF7a2b 리뷰
@@ -19,7 +20,7 @@ constexpr Guid AddedRootNode{0x524f4f54ull, 1};
 constexpr uint64 LayerFailureSalt = 81;
 // 보관 시험 World salt다.
 constexpr uint64 KeepSalt = 82;
-// 보관 추가 중첩 거부 시험 World salt다.
+// 보관 추가 중첩 저장 시험 World salt다.
 constexpr uint64 KeptNestedSalt = 83;
 // 보관 시험 배치 X다.
 constexpr double KeptX = 250.0;
@@ -515,9 +516,9 @@ TEST(PrefabPlacement_KeepLostPlacement) {
     CHECK(side.prefabs->FindInstanceByGuid(SecondInstance).IsValid());
 }
 
-// 보관한 잃은 기록이 추가 중첩(NestedInstance)을 품으면 저장 sync가 거부하고(살아 있는 인스턴스와
-// 같은 규칙 — P6-D8) Tryout 복제는 받는다.
-TEST(PrefabPlacement_KeptNestedRejectedOnSave) {
+// 보관한 잃은 기록이 추가 중첩(NestedInstance)을 품어도 저장 sync와 Tryout 복제가 그대로 낸다
+// (살아 있는 인스턴스와 같은 규칙 — 29장 16.37.3절 B9 1, P6-D8을 레벨 배치에서 해제).
+TEST(PrefabPlacement_KeptNestedSavedAsIs) {
     PlacementScene scene("prefab-placement-kept-nested");
     REQUIRE(scene.ready);
     EditorSide side(scene);
@@ -530,18 +531,22 @@ TEST(PrefabPlacement_KeptNestedRejectedOnSave) {
     REQUIRE(placement.overrides.added.TryPushBack(Move(nested)));
     REQUIRE(side.placements->KeepPlacement(side.level, placement));
 
-    Array<InstancedStruct<>> saved(scene.env.allocator);
-    CHECK(side.sync->Collect(side.level, LevelPlacementSyncPurpose::Save, saved).Error() ==
-          ErrorCode::InvalidArgument);
-    CHECK(saved.Size() == 0);
-    Array<InstancedStruct<>> tryout(scene.env.allocator);
-    REQUIRE(side.sync->Collect(side.level, LevelPlacementSyncPurpose::Tryout, tryout));
-    usize keptFound = 0;
-    for (const InstancedStruct<>& element : tryout) {
-        keptFound += element.Get<PrefabPlacement>()->instanceGuid == SecondInstance ? 1 : 0;
-    }
+    for (const LevelPlacementSyncPurpose purpose :
+         {LevelPlacementSyncPurpose::Save, LevelPlacementSyncPurpose::Tryout}) {
+        Array<InstancedStruct<>> records(scene.env.allocator);
+        REQUIRE(side.sync->Collect(side.level, purpose, records));
+        usize keptFound = 0;
+        for (const InstancedStruct<>& element : records) {
+            const PrefabPlacement& record = *element.Get<PrefabPlacement>();
+            keptFound +=
+                record.instanceGuid == SecondInstance && record.overrides.added.Size() == 1 &&
+                        record.overrides.added[0].kind == PrefabAddedNodeKind::NestedInstance
+                    ? 1
+                    : 0;
+        }
 
-    CHECK(keptFound == 1);
+        CHECK(keptFound == 1);
+    }
 }
 
 } // namespace rocks::prefab_placement_test::rebase_edge_file

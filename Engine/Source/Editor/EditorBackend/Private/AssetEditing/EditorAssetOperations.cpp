@@ -608,6 +608,21 @@ Result<void> EditorAssetSession::FindFreePath(StringView path, Span<const String
     return Result<void>::Failure(ErrorCode::AlreadyExists);
 }
 
+Result<bool> EditorAssetSession::IsPathAvailable(StringView path,
+                                                 AssetOperationReport& report) noexcept {
+    report.Clear();
+    if (!open_) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto parsed = ParsePath(*allocator_, path, report);
+    if (!parsed) {
+        return Result<bool>::Failure(parsed.Error());
+    }
+
+    return IsPathFree(parsed.Value());
+}
+
 Result<void> EditorAssetSession::DuplicateCore(StringView source,
                                                AssetOperationReport& report) noexcept {
     report.Clear();

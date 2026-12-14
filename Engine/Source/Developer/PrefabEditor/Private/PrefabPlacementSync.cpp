@@ -12,30 +12,6 @@ namespace prefab_placement_sync {
 
 constexpr LogCategory LogPrefabPlacementSync{"Prefab"};
 
-// 레벨 에셋은 추가 중첩을 담지 않는다(P6-D8 — 편집 World 층 인스턴스는 세션 몫,
-// Docs/Design/Prefab 15.29.15·15.29.19절). 저장 sync면 placement의 NestedInstance 추가 노드를
-// 거부한다. Tryout 복제는 같은 구성으로 다시 spawn하므로 받는다. 추적 기록과 보관 원소(잃은
-// 레벨 인스턴스의 편집 World 기록 — 16.23절) 모두에 쓴다.
-Result<void> RejectAddedNested(const PrefabPlacement& placement,
-                               LevelPlacementSyncPurpose purpose) noexcept {
-    if (purpose != LevelPlacementSyncPurpose::Save) {
-        return Result<void>::Success();
-    }
-
-    for (const PrefabAddedNode& node : placement.overrides.added) {
-        if (node.kind == PrefabAddedNodeKind::NestedInstance) {
-            Log::Error(LogPrefabPlacementSync,
-                       "Prefab {Prefab} instance {Instance} adds a nested prefab instance, "
-                       "which a level placement cannot store; make a variant instead "
-                       "(PrefabOverridePathInvalid)",
-                       placement.prefab.asset.value, placement.instanceGuid);
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-    }
-
-    return Result<void>::Success();
-}
-
 } // namespace prefab_placement_sync
 
 Result<void> CapturePrefabPlacement(PrefabWorld& prefabs, PrefabInstanceId instance,
@@ -73,6 +49,8 @@ Result<void> CapturePrefabPlacement(PrefabWorld& prefabs, PrefabInstanceId insta
 
     out.baseRevision = record->resolvedRevision;
     out.transform = record->transform;
+    // 층 쿠킹 키는 레벨 쿠커만 채운다(편집기 저장은 비운다 — 29-Pf8Cook.ko.md 16.37.3절 B9 4).
+    out.layerRevisions.Clear();
     out.entityFrame.Clear();
     if (!out.entityFrame.TryAppend(record->entityFrame.View())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -181,6 +159,8 @@ Result<void> PrefabPlacementSync::FillCaptureInput(PrefabInstanceId instance,
 
 Result<void> PrefabPlacementSync::Collect(ObjectHandle level, LevelPlacementSyncPurpose purpose,
                                           Array<InstancedStruct<>>& out) noexcept {
+    // 저장·Tryout 복제가 같은 기록을 쓴다(29장 16.37.3절 B9 1 — 목적별 거부 없음).
+    (void)purpose;
     PrefabPlacementSync& self = *this;
     PrefabWorld& prefabs = placements_->Prefabs();
     Array<PrefabInstanceId> ids(self.allocator_);
@@ -217,30 +197,18 @@ Result<void> PrefabPlacementSync::Collect(ObjectHandle level, LevelPlacementSync
             return captured;
         }
 
-        if (auto rejected = prefab_placement_sync::RejectAddedNested(placement, purpose);
-            !rejected) {
-            return rejected;
-        }
-
         if (auto pushed = made.TryPushBack(Move(element)); !pushed) {
             return pushed;
         }
     }
 
-    // spawn에 실패해 보관한 원소를 원래 byte 그대로 함께 낸다(Docs/Design/Prefab 16.6a절). 잃은
-    // 레벨 인스턴스의 보관 기록은 편집 World 기록이라 추가 중첩을 품을 수 있으므로 같은 검사를
-    // 한다(16.23절 — 레벨에서 읽은 원소가 품었으면 P6-D8을 어긴 레벨이라 역시 거부한다).
+    // spawn에 실패해 보관한 원소를 원래 byte 그대로 함께 낸다(Docs/Design/Prefab 16.6a절). 레벨
+    // 배치는 NestedInstance 추가 노드를 담을 수 있다(29장 16.37.3절 B9 1 — P6-D8을 레벨 배치에서
+    // 해제). 추적 기록과 보관 원소(잃은 레벨 인스턴스의 편집 World 기록 — 16.23절) 모두 그대로
+    // 쓴다.
     Array<InstancedStruct<>> kept(self.allocator_);
     if (auto listed = placements_->CollectFailed(level, kept); !listed) {
         return listed;
-    }
-
-    for (const InstancedStruct<>& element : kept) {
-        if (auto rejected =
-                prefab_placement_sync::RejectAddedNested(*element.Get<PrefabPlacement>(), purpose);
-            !rejected) {
-            return rejected;
-        }
     }
 
     if (!out.TryReserve(out.Size() + made.Size() + kept.Size())) {

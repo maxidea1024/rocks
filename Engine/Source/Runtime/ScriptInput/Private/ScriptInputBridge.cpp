@@ -1,5 +1,6 @@
 #include <ScriptInput/ScriptInputBridge.h>
 
+#include <AssetRuntime/AssetManager.h>
 #include <Base/NumericLimits.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
@@ -12,8 +13,11 @@
 #include <InputActions/ActionNameDictionary.h>
 #include <InputActions/InputActionBindings.h>
 #include <Platform/Memory.h>
+#include <ScriptAssets/ScriptAssetBridge.h>
 #include <ScriptRuntime/ScriptHost.h>
 #include <ScriptRuntime/ScriptRuntime.h>
+#include <ScriptWorld/ScriptInputSystem.generated.h>
+#include <ScriptWorld/ScriptInputSystem.h>
 #include <SparksVm/Vm.h>
 #include <SparksVm/VmBuffer.h>
 #include <SparksVm/VmHost.h>
@@ -24,7 +28,7 @@
 #include "ScriptInputLog.h"
 
 // Sparks 입력 bridge 구현이다(Docs/Design/ScriptRuntime/20-EI5c.ko.md 24.5절 c2-D5·24.8절 c3-D4·
-// 24.11절 c4-D2).
+// 24.11절 c4-D2·24.13절 c4b-D2–D4).
 namespace rocks {
 
 namespace {
@@ -42,6 +46,26 @@ constexpr StringView NoActionDictionaryReason =
     "no action name dictionary is given to the script input bridge";
 // phase 언어 이벤트의 서술자다(수신자 `x` Ref 1, 인자·결과 없음 — c3-D4).
 constexpr StringView PhaseEventDescriptor = "x>void";
+constexpr StringView StartContextName = "Input.StartContext";
+// `Input.StartContext(context, priority)`의 서술자다(수신자 Input Ref, context 에셋 값 Ref,
+// priority Scalar i64 — 결과 `?<x>` Ref 1, null은 획득 실패, c4b-D2).
+constexpr StringView StartContextDescriptor = "x,x,i64>?<x>";
+// 창 자리다: Ref 0 수신자, 1 context. Scalar 0 priority.
+constexpr usize StartContextAssetRef = 1;
+constexpr usize StartContextRefs = 2;
+// 유지 자원 칸 번호의 칸 bit 수다(번호 = 세대 << 칸 bit | 칸 — ScriptInputMaxContextHolds가
+// 들어간다).
+constexpr uint32 HoldSlotBits = 16;
+constexpr uint64 HoldSlotMask = (uint64(1) << HoldSlotBits) - 1;
+// 칸 세대의 폭이다(24비트 — 0을 건너뛴다).
+constexpr uint32 HoldGenerationMask = (uint32(1) << 24) - 1;
+static_assert(ScriptInputMaxContextHolds <= (uint32(1) << HoldSlotBits),
+              "context hold slots must fit their bit field");
+
+uint32 NextHoldGeneration(uint32 generation) noexcept {
+    const uint32 next = (generation + 1) & HoldGenerationMask;
+    return next == 0 ? 1 : next;
+}
 
 // phase 언어 이벤트 이름과 그 ActionEvent bit다(c3-D4 — 값 = bit).
 struct InputPhaseEvent {
@@ -357,8 +381,10 @@ ObjectHandle PlayerControllerFor(World& world, ObjectHandle actor) noexcept {
 
 } // namespace
 
-ScriptInputBridge::ScriptInputBridge(const input::ActionNameDictionary* actions) noexcept
-    : actions_(actions), bindings_(detail::ScriptInputAllocator()) {
+ScriptInputBridge::ScriptInputBridge(const input::ActionNameDictionary* actions,
+                                     ScriptAssetBridge* assets) noexcept
+    : actions_(actions), assets_(assets), bindings_(detail::ScriptInputAllocator()),
+      holds_(detail::ScriptInputAllocator()) {
 }
 
 ScriptSessionExtension ScriptInputBridge::Extension() noexcept {
@@ -375,6 +401,13 @@ Result<void> ScriptInputBridge::Install(void* context, ScriptSession& session,
                    "session)");
         reason.Append("the script input bridge already serves another script session");
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 에셋 값의 lease는 에셋 bridge가 쥔다(c4b-D6 — 같은 session에 먼저 install).
+    if (bridge.assets_ != nullptr && bridge.assets_->Session() != &session) {
+        reason.Append("the script input bridge needs the script asset bridge installed first in "
+                      "the same session");
+        return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
 
     const ScriptLiteralProvider literal{ActionLiteralKind, &bridge, &BindActionLiteral,
@@ -422,8 +455,238 @@ Result<void> ScriptInputBridge::Install(void* context, ScriptSession& session,
         return registered;
     }
 
+    // 입력 context 유지 자원(c4b-D2·D4): host 정의 함수와 유지 자원 host 값 종류다.
+    ScriptHostFunctionDesc start;
+    start.owner = TypeIdOf<ScriptInputSystem>();
+    start.id = ScriptInputStartContextFunctionId;
+    start.name = StartContextName;
+    start.context = &bridge;
+    start.bind = &ScriptInputBridge::BindStartContext;
+    start.call = &ScriptInputBridge::CallStartContext;
+    if (auto defined = runtime.DefineHostFunction(start); !defined) {
+        reason.AppendFormat("the host function '{}' could not be defined ({})", StartContextName,
+                            ErrorCodeName(defined.Error()));
+        return defined;
+    }
+
+    ScriptHostValueOps holdOps;
+    holdOps.release = &ScriptInputBridge::ReleaseHold;
+    if (auto registered =
+            runtime.RegisterHostValueKind(ScriptHostValueKind::InputContextHold,
+                                          &ScriptInputBridge::IsHoldAlive, &bridge, holdOps);
+        !registered) {
+        reason.AppendFormat("the input context host value kind could not be registered ({})",
+                            ErrorCodeName(registered.Error()));
+        return registered;
+    }
+
+    // 다시 묶기(같은 session의 다음 World)는 옛 World의 칸을 버린다 — VM이 끝난 session의 유지
+    // 자원을 이미 놓았다.
+    bridge.holds_.Clear();
+    bridge.liveHolds_ = 0;
     bridge.session_ = &session;
     return Result<void>::Success();
+}
+
+Result<uint64> ScriptInputBridge::BindStartContext(void* context, StringView, StringView descriptor,
+                                                   TypeId typeArgument,
+                                                   StringBuilderBase& reason) noexcept {
+    if (typeArgument != TypeId{}) {
+        reason.AppendFormat("'{}' takes no type argument", StartContextName);
+        return Result<uint64>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (descriptor != StartContextDescriptor) {
+        reason.AppendFormat("'{}' is declared as '{}', but the bridge implements '{}' "
+                            "(context: InputContext, priority: int -> InputContextHold?)",
+                            StartContextName, descriptor, StartContextDescriptor);
+        return Result<uint64>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    if (static_cast<ScriptInputBridge*>(context)->assets_ == nullptr) {
+        reason.Append("the script input bridge has no script asset bridge (Input.StartContext "
+                      "takes an InputContext asset value)");
+        return Result<uint64>::Failure(ErrorCode::WrongContext);
+    }
+
+    return Result<uint64>::Success(0);
+}
+
+sparks::VmFaultKind ScriptInputBridge::CallStartContext(void* context, uint64,
+                                                        sparks::VmHostCall& call) noexcept {
+    ScriptInputBridge& bridge = *static_cast<ScriptInputBridge*>(context);
+    if (bridge.assets_ == nullptr || bridge.session_ == nullptr ||
+        call.Refs().Size() < StartContextRefs || call.Scalars().Size() < 1) {
+        return sparks::VmFaultKind::ContractViolation; // 묶을 때 맞췄다 — 계약 위반
+    }
+
+    // 결과 창이 인자 창과 겹치므로 인자를 먼저 읽는다.
+    const uint64 value = call.Refs()[StartContextAssetRef];
+    const int64 priority = static_cast<int64>(call.Scalars()[0]);
+    if (value == 0) {
+        // 비 Optional 매개변수라 컴파일러가 막는다.
+        Log::Error(LogScriptInput,
+                   "Sparks '{Function}' received a null input context; the call faults",
+                   StartContextName);
+        return sparks::VmFaultKind::ContractViolation;
+    }
+
+    const AssetLease* lease = bridge.assets_->LeaseOf(value);
+    const AssetId asset = bridge.assets_->AssetOf(value);
+    if (lease == nullptr && asset.IsNull()) {
+        Log::Error(LogScriptInput,
+                   "Sparks '{Function}' received a value the script asset bridge does not hold; "
+                   "the call faults",
+                   StartContextName);
+        return sparks::VmFaultKind::ContractViolation;
+    }
+
+    if (lease == nullptr) {
+        // 하드 리터럴의 해석 실패다(원인은 에셋 bridge의 Error 로그 — 25장 29.32절 c4-D5).
+        return bridge.FailStartContext(call, "the input context asset is not resident");
+    }
+
+    if (priority < NumericLimits<int32>::Min() || priority > NumericLimits<int32>::Max()) {
+        return bridge.FailStartContext(call, "the priority is outside the 32-bit integer range");
+    }
+
+    World* world = bridge.session_->BoundWorld();
+    ScriptRuntime* runtime = bridge.session_->Runtime();
+    AssetManager* manager = bridge.assets_->Assets();
+    if (world == nullptr || runtime == nullptr || manager == nullptr) {
+        return bridge.FailStartContext(
+            call, "the script session is not bound to a World with an AssetManager");
+    }
+
+    const ObjectHandle self =
+        call.Viewer() != 0 ? runtime->Host().FromVm(call.Viewer()) : ObjectHandle{};
+    const ObjectHandle actor = self.IsNull() ? ObjectHandle{} : world->GetOwningActor(self);
+    const ObjectHandle controller =
+        actor.IsNull() ? ObjectHandle{} : PlayerControllerFor(*world, actor);
+    if (controller.IsNull()) {
+        return bridge.FailStartContext(
+            call, "the calling script instance has no player (it is not on a PlayerController "
+                  "or on a Pawn that a PlayerController possesses)");
+    }
+
+    auto copy = manager->DuplicateLease(*lease);
+    if (!copy) {
+        StringBuilder<96> why(detail::ScriptInputAllocator());
+        why.AppendFormat("the input context lease could not be duplicated ({})",
+                         ErrorCodeName(copy.Error()));
+        return bridge.FailStartContext(call, why.View());
+    }
+
+    // 칸을 먼저 잡는다(넣은 뒤 기록을 못 하면 뺄 길이 없다).
+    auto taken = bridge.TakeHold(controller, asset);
+    if (!taken) {
+        return bridge.FailStartContext(call, taken.Error() == ErrorCode::CapacityExceeded
+                                                 ? StringView("too many input contexts are held "
+                                                              "by scripts")
+                                                 : StringView("out of memory"));
+    }
+
+    const int32 order = static_cast<int32>(priority);
+    auto added = world->With<PlayerController>(controller, [&](PlayerController& player) noexcept {
+        return player.AddInputContext(*manager, Move(copy.Value()), order);
+    });
+    if (!added) {
+        ContextHold* hold = bridge.FindHold(taken.Value());
+        hold->live = false;
+        hold->generation = NextHoldGeneration(hold->generation);
+        --bridge.liveHolds_;
+        StringBuilder<96> why(detail::ScriptInputAllocator());
+        why.AppendFormat("the player controller refused it ({})", ErrorCodeName(added.Error()));
+        return bridge.FailStartContext(call, why.View());
+    }
+
+    call.Refs()[0] = MakeScriptHostValue(ScriptHostValueKind::InputContextHold, taken.Value());
+    return sparks::VmFaultKind::None;
+}
+
+sparks::VmFaultKind ScriptInputBridge::FailStartContext(sparks::VmHostCall& call,
+                                                        StringView why) noexcept {
+    Log::Warning(LogScriptInput,
+                 "Sparks '{Function}' could not start an input context: {Reason}; it returns null",
+                 StartContextName, why);
+    ++contextFailures_;
+    call.Refs()[0] = 0;
+    return sparks::VmFaultKind::None;
+}
+
+Result<uint64> ScriptInputBridge::TakeHold(ObjectHandle controller, AssetId asset) noexcept {
+    usize slot = holds_.Size();
+    for (usize at = 0; at < holds_.Size(); ++at) {
+        if (!holds_[at].live) {
+            slot = at;
+            break;
+        }
+    }
+
+    if (slot == holds_.Size()) {
+        if (holds_.Size() >= ScriptInputMaxContextHolds) {
+            return Result<uint64>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        if (auto pushed = holds_.TryPushBack(ContextHold{}); !pushed) {
+            return Result<uint64>::Failure(pushed.Error());
+        }
+    }
+
+    ContextHold& hold = holds_[slot];
+    hold.controller = controller;
+    hold.asset = asset;
+    hold.live = true;
+    ++liveHolds_;
+    return Result<uint64>::Success((uint64(hold.generation) << HoldSlotBits) | slot);
+}
+
+ScriptInputBridge::ContextHold* ScriptInputBridge::FindHold(uint64 index) noexcept {
+    const usize slot = static_cast<usize>(index & HoldSlotMask);
+    const uint64 generation = index >> HoldSlotBits;
+    if (slot >= holds_.Size() || !holds_[slot].live || holds_[slot].generation != generation) {
+        return nullptr;
+    }
+
+    return &holds_[slot];
+}
+
+bool ScriptInputBridge::IsHoldAlive(void* context, uint64 index) noexcept {
+    return static_cast<ScriptInputBridge*>(context)->FindHold(index) != nullptr;
+}
+
+void ScriptInputBridge::ReleaseHold(void* context, uint64 index) noexcept {
+    ScriptInputBridge& bridge = *static_cast<ScriptInputBridge*>(context);
+    ContextHold* hold = bridge.FindHold(index);
+    if (hold == nullptr) {
+        return; // 이미 놓은 번호(계약 — 받는다)
+    }
+
+    const ObjectHandle controller = hold->controller;
+    const AssetId asset = hold->asset;
+    hold->live = false;
+    hold->generation = NextHoldGeneration(hold->generation);
+    --bridge.liveHolds_;
+    World* world = bridge.session_ != nullptr ? bridge.session_->BoundWorld() : nullptr;
+    if (world == nullptr) {
+        return;
+    }
+
+    // 컨트롤러가 이미 끝났거나(Destroyed·StaleHandle — 그 컨텍스트도 함께 없다) 다른 원천이 이미
+    // 뺐으면(NotFound) 조용하다 — UE RemoveMappingContext와 같다(c4b-D4).
+    auto removed =
+        world->With<PlayerController>(controller, [&](PlayerController& player) noexcept {
+            return player.RemoveInputContext(asset);
+        });
+    const bool ended = !removed && (removed.Error() == ErrorCode::Destroyed ||
+                                    removed.Error() == ErrorCode::StaleHandle ||
+                                    removed.Error() == ErrorCode::NotFound);
+    if (!removed && !ended) {
+        Log::Warning(LogScriptInput,
+                     "Sparks input context {Asset} could not be removed from its player "
+                     "controller ({Error})",
+                     asset.value, ErrorCodeName(removed.Error()));
+    }
 }
 
 usize ScriptInputBridge::FindBinding(uint64 subscriber, uint64 publisher,

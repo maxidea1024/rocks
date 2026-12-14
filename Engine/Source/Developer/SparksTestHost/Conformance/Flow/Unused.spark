@@ -210,3 +210,13 @@ class Button : ScriptableComponent, Pressable {
 
 fn Top(unused: int) {
 }
+
+class HeldLocal : ScriptableComponent {
+    @edit var Cue: SoundAsset;
+
+    @skipWhileBusy
+    on Owner.Damaged(_: float) {
+        let loop = World.Audio.StartLoop(Cue);
+        await NextTick();
+    }
+}

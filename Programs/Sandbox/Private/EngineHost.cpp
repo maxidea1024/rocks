@@ -1398,9 +1398,12 @@ struct SandboxSplash {
 // internationalization.culture이고(설정 시작 뒤), 사람 없는 실행(창 없음, --frames·--capture가
 // 있는 창 실행, 입력을 무시하는 실행)은 결과가 기계의 OS 언어에 따라 달라지지 않게 OS 언어 목록을
 // 쓰지 않는다. 엔진 폴더를 찾지 못했으면 엔진 번역 없이 시작한다(Warning — 코드 기본값 실행).
+// 개발 빌드는 번역 파일을 감시해 엔진 프레임의 설정 sync 지점에서 다시 게시한다(8.3절 "파일
+// 감시와 재게시").
 Result<UniquePtr<TextService>> StartSandboxTextService(LogHost& host,
                                                        const EngineHostOptions& options,
-                                                       StringView engineDirectory) noexcept {
+                                                       StringView engineDirectory,
+                                                       config::ConfigContext& config) noexcept {
     LogInstallScope installed(host.System());
     HostTextServiceDesc desc;
     desc.engineDir = engineDirectory;
@@ -1408,6 +1411,7 @@ Result<UniquePtr<TextService>> StartSandboxTextService(LogHost& host,
     desc.setting = ReadCultureSetting();
     desc.useOsLanguages = options.window && options.frames == 0 && options.capturePath == nullptr &&
                           !options.ignoreInput;
+    desc.config = &config;
     // 실패 원인은 StartHostTextService가 Error로 남겼다.
     return StartHostTextService(desc);
 }
@@ -1581,7 +1585,7 @@ int RunEngineHost(launch::ApplicationContext& context, const EngineHostOptions& 
     // 6b) 실행 중 언어(Docs/Design/Localization 8.3절 "호스트 연결"): 설정·로그 뒤, 시작 화면 전에
     // 만든다. 만들 수 없으면(명령줄 --culture= 값을 쓸 수 없음, catalog 문제) 시작 실패다.
     Result<UniquePtr<TextService>> textService =
-        StartSandboxTextService(host, options, boot.engineDir);
+        StartSandboxTextService(host, options, boot.engineDir, settings.Context());
     int exitCode = textService ? 0 : 1;
     if (textService) {
         LogInstallScope installed(host.System());
@@ -2236,9 +2240,9 @@ constexpr uint32 ShowcaseFrames = 300;
 
 // 쇼케이스 색 표본이다(20.24절): 전시물 하나를 `--showcase-focus`로 바로 보고(구체 중심이 화면
 // 가운데), 구체 중심 ShowcaseProbeDrop 아래(하이라이트를 피한다)를 바로 보기 카메라로 투영한 자리의
-// 정사각형 평균에서 high 채널이 low 채널의 ratio배 이상이고 high가 minHigh 이상이어야 한다. 같은 부모
-// M_ShowcaseStandard의 인스턴스가 빨강·파랑·금색으로 갈리면 인스턴스 override가 그려진 것이다(엔진 기본
-// 머티리얼은 회색이다). 문턱은 HDRI 하늘 300프레임에서 잰 값의 약 80%다.
+// 정사각형 평균에서 high 채널이 low 채널의 ratio배 이상이고 high가 minHigh 이상이어야 한다. 같은
+// 부모 M_ShowcaseStandard의 인스턴스가 빨강·파랑·금색으로 갈리면 인스턴스 override가 그려진
+// 것이다(엔진 기본 머티리얼은 회색이다). 문턱은 HDRI 하늘 300프레임에서 잰 값의 약 80%다.
 struct ShowcaseProbe {
     const char* name;
     const char* focus;
@@ -2401,8 +2405,8 @@ uint32 CheckMaterialShowcase() noexcept {
             continue;
         }
 
-        // 탑승 경로 검사(20.24절)는 맵을 채울 때마다 같은 줄을 남긴다 — 첫 실행에서 본다(한계를 넘으면
-        // Error 줄이라 위에서 이미 실패다).
+        // 탑승 경로 검사(20.24절)는 맵을 채울 때마다 같은 줄을 남긴다 — 첫 실행에서 본다(한계를
+        // 넘으면 Error 줄이라 위에서 이미 실패다).
         if (!rideChecked) {
             rideChecked = true;
             const StringView ride = LogLineAfter(
@@ -2416,7 +2420,8 @@ uint32 CheckMaterialShowcase() noexcept {
 
         const raster::RasterImage& image = decoded.image;
         const int32 cx = static_cast<int32>(0.5 * image.width);
-        const int32 cy = static_cast<int32>(ShowcaseProbeY(image.width, image.height) * image.height);
+        const int32 cy =
+            static_cast<int32>(ShowcaseProbeY(image.width, image.height) * image.height);
         uint64 sums[3]{};
         uint64 count = 0;
         for (int32 y = cy - ShowcaseProbeRadius; y <= cy + ShowcaseProbeRadius; ++y) {
@@ -2473,8 +2478,8 @@ constexpr double TunnelSkyY = 0.33;
 constexpr int32 TunnelRegionRadius = 24;
 
 // 문턱(RGB 평균 0–255)이다. 잰 값(20.24절 역, 출구에서 약 950 cm 안쪽)은 벽 68·하늘 254·출구 하늘
-// 211(노출 볼륨이 없으면 벽이 약 120으로 열린다)이다. 벽 문턱은 잰 값의 1.25배, 출구에 닿을 때 하늘은
-// 터널 안의 0.9배 이하로 가라앉는다(노출이 따라 내려간다).
+// 211(노출 볼륨이 없으면 벽이 약 120으로 열린다)이다. 벽 문턱은 잰 값의 1.25배, 출구에 닿을 때
+// 하늘은 터널 안의 0.9배 이하로 가라앉는다(노출이 따라 내려간다).
 constexpr double TunnelWallMax = 85.0;
 constexpr double TunnelSkyMin = 200.0;
 constexpr double TunnelSkySettleRatio = 0.9;

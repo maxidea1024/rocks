@@ -54,9 +54,9 @@ ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>> MakePrefabLayeredArche
 | `PrefabExplicitOverrides` | 주소 열쇠 `[G, …]` — 그대로 |
 | 수집·`CapturePrefabPlacement` | `spawned`(위) |
 | `SetPrefabInstanceTransform` | 층 root 앵커 frame에 G transform — 그대로 |
-| 레벨 복제 배치 다시 매기기(`PrefabPlacementRemap`) | 레벨 배치는 NestedInstance를 담지 않는다(P6-D8) — 해당 없음 |
+| 레벨 복제 배치 다시 매기기(`PrefabPlacementRemap`) | ~~레벨 배치는 NestedInstance를 담지 않는다(P6-D8) — 해당 없음~~ PF8b2b(29장 16.37.3절 B9 1): 레벨 배치도 담는다 — prefab 복제와 같은 걷기로 층 노드 `SoftEntityId`를 새 instanceGuid 기준으로 다시 매긴다 |
 | `SpawnPrefabPlacement` 길(편집 undo 되살리기·배치 sync → Tryout 복제 spawn hook·`DuplicatePrefabPlacement`·중첩 열기) | 개정 38: Editor 구성 추적 spawn이고 집합에 NestedInstance가 있으면 안에서 층 원형을 만들어 `SpawnPrefabArchetype`(아래 열기) — 다섯 길이 한 곳 |
-| 레벨 저장의 배치 수집 | NestedInstance가 있는 배치 기록은 저장 거부(`InvalidArgument`·`PrefabOverridePathInvalid`, P6-D8 — 레벨 에셋은 추가 중첩을 담지 않는다). 개정 41: sync 용도 `Save`에서만 — Tryout 복제 전 sync는 받는다(15.29.19절) |
+| 레벨 저장의 배치 수집 | ~~NestedInstance가 있는 배치 기록은 저장 거부(`InvalidArgument`·`PrefabOverridePathInvalid`, P6-D8 — 레벨 에셋은 추가 중첩을 담지 않는다). 개정 41: sync 용도 `Save`에서만 — Tryout 복제 전 sync는 받는다(15.29.19절)~~ PF8b2b(29장 16.37.3절 B9 1): 저장도 Tryout처럼 배치째 쓴다. G는 레벨 Hard 의존이다 |
 | `FindAddedSubobject`·추적 항목 `added` | NestedInstance 자리 handle null(건너뜀) — 그대로 |
 | 저장 중첩 대상 표·shear | 층 노드 주소 `[N, G, …]`·Entity `Derive(N, Derive(G, X))`, 층 root frame — 그대로 |
 
@@ -99,7 +99,7 @@ PF6e3a 시험:
 
 - 필수 하나(M1): 펼치기 순서는 `RemapAddedLayers` → `ApplyBundles`라 층 원형 spawn과 같은 순서다 — "펼치기는 층 지역 값 X도 받는다"는 틀렸다(두 길 모두 X를 따로 받지 않는다). spawn 넷째 항목을 고쳤다.
 - 권장 다섯:
-  - R1: `SpawnPrefabPlacement`가 Editor 구성 추적 spawn이면 층 원형을 만든다(undo·sync·복사·중첩 열기가 한 곳), 레벨 저장은 NestedInstance 배치 기록을 거부(P6-D8 유지).
+  - R1: `SpawnPrefabPlacement`가 Editor 구성 추적 spawn이면 층 원형을 만든다(undo·sync·복사·중첩 열기가 한 곳), 레벨 저장은 NestedInstance 배치 기록을 거부(P6-D8 유지 — PF8b2b가 해제, 29장 16.37.3절 B9 1).
   - R2: 인스턴스 원형은 늘 `record->archetype`(다시 찾지 않음), 층 원형의 캐시 Insert·lease spawn 거부.
   - R3: 가상 뿌리 id를 진단에서 기준 에셋으로 바꾸고 실패 Error 로그.
   - R4: PF6e3b 다시 spawn 전제(Settle·다시 잇기)를 표에 적고, 세션 밖 추적 인스턴스 저장 Warning을 PF6e3a에 넣었다.
@@ -183,7 +183,7 @@ RemovePrefabAddedNested(PrefabEditSession& session, const PrefabInstanceEditInpu
 
 - variant 세션은 본문이 없어 행이 없다. 중첩 세션의 다른 중첩 인스턴스는 이 인스턴스를 강한 참조로 가리킬 수 없다(수집이 인스턴스 밖 참조를 거부) — `SoftEntityId`는 Entity가 그대로라 다시 잇지 않는다(뺀 G 노드 제외).
 - G 안에 G'를 더하는 것(층 안 추가 중첩)은 형식이 담지 못한다(15.29.5) — instance는 세션의 바깥 인스턴스뿐이다.
-- 레벨 배치는 추가 중첩을 담지 않는다(P6-D8 — 레벨 저장 거부 15.29.15) — 이 API는 세션 인스턴스만 받는다.
+- ~~레벨 배치는 추가 중첩을 담지 않는다(P6-D8 — 레벨 저장 거부 15.29.15) — 이 API는 세션 인스턴스만 받는다.~~ PF8b2b: 이 API는 세션 인스턴스만 받고, 레벨 인스턴스는 `AddLevelInstanceAddedNested`·`RemoveLevelInstanceAddedNested`(29장 16.37.3절 B9 1)가 같은 몸통으로 받는다.
 
 **시험**(`PrefabEditor/Tests/PrefabNestedEditTests.cpp`):
 

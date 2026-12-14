@@ -11,7 +11,8 @@
 #include "PrefabCookShared.h"
 #include "PrefabOverrideRenumber.h"
 
-// 레벨 배치 prefab 쿠킹이다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B1·B3·B5).
+// 레벨 배치 prefab 쿠킹이다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B1·B3·B5, 추가 중첩
+// 배치는 B9 6).
 namespace rocks {
 
 namespace prefab_placement_cook {
@@ -571,7 +572,8 @@ Result<void> PrefabCookProcessor::CookPlacement(CookContext& context,
         return Result<void>::Success();
     }
 
-    // 3: 쿠킹 원천(prefab 쿠킹과 같은 기억).
+    // 3: 쿠킹 원천(prefab 쿠킹과 같은 기억 — 돌려준 포인터는 다음 PrepareSource까지라 값을 옮겨
+    // 둔다).
     auto prepared = PrepareSource(context, prefab);
     if (!prepared) {
         AttributeToLevel(context, prefab);
@@ -580,34 +582,102 @@ Result<void> PrefabCookProcessor::CookPlacement(CookContext& context,
 
     const SharedPtr<const PrefabArchetype> editor = prepared.Value()->editor;
     const SharedPtr<const PrefabArchetype> cooked = prepared.Value()->cooked;
+    const ContentHash baseKey = prepared.Value()->cookedKey;
 
-    // 4: 기준 키는 쿠킹 키다(게임 대조 — B4).
-    placement->baseRevision = prepared.Value()->cookedKey;
+    // 3(B9 6): NestedInstance 추가 노드마다 G의 쿠킹 원천(E_G·K_G·C_G). G가 색인에 없으면 원소를
+    // 그대로 둔다(게임 진단은 기준 불일치 — 여기 Warning이 G를 적는다).
+    PrefabOverrideSet& set = placement->overrides;
+    Array<SharedPtr<const PrefabArchetype>> editorLayers(allocator);
+    Array<SharedPtr<const PrefabArchetype>> cookedLayers(allocator);
+    Array<ContentHash> layerKeys(allocator);
+    for (const PrefabAddedNode& node : set.added) {
+        if (node.kind != PrefabAddedNodeKind::NestedInstance) {
+            continue;
+        }
+
+        const AssetId nested = node.prefab.asset;
+        if (nested.IsNull()) {
+            Log::Error(prefab_cook::LogPrefabCook,
+                       "Level {Level} placement {Placement} of prefab {Prefab} has a nested "
+                       "instance without a prefab",
+                       level.value, placement->instanceGuid, prefab.value);
+            return Fail(context, AssetDiagnosticCode::PrefabOverridePathInvalid,
+                        ErrorCode::InvalidArgument, prefab);
+        }
+
+        if (auto found = context.index->FindById(nested); !found) {
+            if (found.Error() != ErrorCode::NotFound) {
+                return Fail(context, AssetDiagnosticCode::None, found.Error(), nested);
+            }
+
+            Log::Warning(
+                prefab_cook::LogPrefabCook,
+                "Level {Level} placement {Placement} of prefab {Prefab} adds nested prefab "
+                "{Nested}, which is not in the cook index; the placement is copied as "
+                "saved and the game will not spawn it",
+                level.value, placement->instanceGuid, prefab.value, nested.value);
+            return Result<void>::Success();
+        }
+
+        auto layer = PrepareSource(context, nested);
+        if (!layer) {
+            AttributeToLevel(context, nested);
+            return Result<void>::Failure(layer.Error());
+        }
+
+        if (!editorLayers.TryPushBack(layer.Value()->editor) ||
+            !cookedLayers.TryPushBack(layer.Value()->cooked) ||
+            !layerKeys.TryPushBack(layer.Value()->cookedKey)) {
+            return Fail(context, AssetDiagnosticCode::None, ErrorCode::OutOfMemory, prefab);
+        }
+    }
+
+    // 4: 기준 키는 쿠킹 키다(게임 대조 — B4). 층 키는 NestedInstance 순서의 G 쿠킹 키다(B9 4 —
+    // NestedInstance가 없으면 저장 값이 남아 있어도 비운다).
+    placement->baseRevision = baseKey;
+    placement->layerRevisions.Clear();
+    if (!placement->layerRevisions.TryAppend(layerKeys.View())) {
+        return Fail(context, AssetDiagnosticCode::None, ErrorCode::OutOfMemory, prefab);
+    }
 
     // 5.
-    PrefabOverrideSet& set = placement->overrides;
     if (IsEmptyPrefabOverrideSet(set)) {
         return Result<void>::Success();
     }
 
-    // 6: 층 원형(추가 중첩 배치)은 PF8b2다.
-    for (const PrefabAddedNode& node : set.added) {
-        if (node.kind == PrefabAddedNodeKind::NestedInstance) {
+    // 6(B9 6): 추가 중첩이 있으면 빠진 노드 판정·노드 타입은 층 원형 E_L·C_L로 한다(`[G, …]` 주소가
+    // 같은 규칙으로 빠진다 — 모든 노드가 EditorOnly인 G는 C_L에 노드 0개 층).
+    NamePool* names = context.registry->Names();
+    AssetDiagnostic diagnostic;
+    SharedPtr<const PrefabArchetype> editorPruneSource = editor;
+    SharedPtr<const PrefabArchetype> cookedPruneSource = cooked;
+    if (!editorLayers.IsEmpty()) {
+        auto editorLayered = MakePrefabLayeredArchetype(allocator, *types_, names, editor, set,
+                                                        editorLayers.View(), nullptr, &diagnostic);
+        auto cookedLayered =
+            editorLayered
+                ? MakePrefabLayeredArchetype(allocator, *types_, names, cooked, set,
+                                             cookedLayers.View(), nullptr, &diagnostic)
+                : Result<SharedPtr<const PrefabArchetype>>::Failure(editorLayered.Error());
+        if (!cookedLayered) {
             Log::Error(prefab_cook::LogPrefabCook,
-                       "Level {Level} placement {Placement} of prefab {Prefab} adds a nested "
-                       "prefab instance, which cooked levels support from PF8b2",
-                       level.value, placement->instanceGuid, prefab.value);
-            return Fail(context, AssetDiagnosticCode::PrefabOverridePathInvalid,
-                        ErrorCode::Unsupported, prefab);
+                       "Level {Level} placement {Placement} of prefab {Prefab} could not build "
+                       "its layered archetype for nested prefabs ({Code})",
+                       level.value, placement->instanceGuid, prefab.value,
+                       AssetDiagnosticName(diagnostic.code));
+            (void)Forward(context, diagnostic, cookedLayered.Error());
+            AttributeToLevel(context, prefab);
+            return Result<void>::Failure(cookedLayered.Error());
         }
+
+        editorPruneSource = Move(editorLayered.Value());
+        cookedPruneSource = Move(cookedLayered.Value());
     }
 
     // 7: 편집기 검사 — 적용 진단은 Warning, EditorOnly 검증은 오류다.
-    NamePool* names = context.registry->Names();
-    AssetDiagnostic diagnostic;
     {
-        auto expanded =
-            ExpandPrefabOverrideSet(allocator, *types_, names, editor, set, &diagnostic);
+        auto expanded = ExpandPrefabOverrideSet(allocator, *types_, names, editor, set,
+                                                editorLayers.View(), &diagnostic);
         if (!expanded) {
             (void)Forward(context, diagnostic, expanded.Error());
             AttributeToLevel(context, prefab);
@@ -638,7 +708,8 @@ Result<void> PrefabCookProcessor::CookPlacement(CookContext& context,
     }
 
     // 8: 쿠킹 원형에서 빠진 노드의 항목 빼기.
-    prefab_placement_cook::PlacementPruner pruner(allocator, *types_, *editor, *cooked, set);
+    prefab_placement_cook::PlacementPruner pruner(allocator, *types_, *editorPruneSource,
+                                                  *cookedPruneSource, set);
     auto classified = pruner.Classify();
     if (!classified) {
         return Fail(context, AssetDiagnosticCode::None, classified.Error(), prefab);
@@ -662,8 +733,8 @@ Result<void> PrefabCookProcessor::CookPlacement(CookContext& context,
 
     // 9: 쿠킹 검사 — 게임 spawn과 같은 적용 부품이다.
     {
-        auto expanded =
-            ExpandPrefabOverrideSet(allocator, *types_, names, cooked, checkedSet, &diagnostic);
+        auto expanded = ExpandPrefabOverrideSet(allocator, *types_, names, cooked, checkedSet,
+                                                cookedLayers.View(), &diagnostic);
         if (!expanded) {
             Log::Error(prefab_cook::LogPrefabCook,
                        "Level {Level} placement {Placement} does not apply to the cooked prefab "

@@ -1,7 +1,10 @@
 #include <TextCatalog/TextService.h>
 #include "TextCatalogLog.h"
 #include "TranslationMissLog.h"
+#include <Base/Compiler.h>
+#include <Config/ConfigContext.h>
 #include <Core/Algorithms.h>
+#include <Core/FileError.h>
 #include <Core/FileRead.h>
 #include <Core/Text/StringBuilder.h>
 #include <Localization/TextMemory.h>
@@ -17,9 +20,58 @@ bool DiffersOnlyInServiceCase(StringView name, StringView expected) noexcept {
            name.StartsWith(expected, StringComparison::IgnoreAsciiCase);
 }
 
-// 읽기 진단을 그 무게로 로그에 남긴다(8.3절 — 파일:행:열: 메시지).
-void LogServiceDiagnostics(const TextCatalogReadResult& read, const CultureTag& folder) noexcept {
-    for (const TextCatalogDiagnostic& diagnostic : read.diagnostics) {
+// folder가 language의 언어 폴더인지다(같거나 "<language>-"로 시작 — ASCII 대소문자 무시, 대소문자만
+// 다른 폴더도 다시 읽어 Error로 알리려고).
+bool IsLanguageFolderOf(StringView folder, StringView language) noexcept {
+    if (language.IsEmpty() || folder.ByteCount() < language.ByteCount() ||
+        !folder.StartsWith(language, StringComparison::IgnoreAsciiCase)) {
+        return false;
+    }
+
+    return folder.ByteCount() == language.ByteCount() || folder.Data()[language.ByteCount()] == '-';
+}
+
+// 감시 Poll 한 번의 문맥이다.
+struct ServiceWatchPoll {
+    TextService* service = nullptr;
+    bool rootRemoved = false;
+};
+
+bool VisitServiceChange(const platform::DirectoryChange& change, void* context) noexcept {
+    ServiceWatchPoll& poll = *static_cast<ServiceWatchPoll*>(context);
+    if (change.kind == platform::DirectoryChangeKind::RootRemoved) {
+        poll.rootRemoved = true;
+    }
+
+    poll.service->NoteFileChange(change);
+    return true;
+}
+
+// 두 진단이 같은지다(사슬 단계마다 다시 읽는 원문 언어 파일의 진단).
+bool IsSameServiceDiagnostic(const TextCatalogDiagnostic& left,
+                             const TextCatalogDiagnostic& right) noexcept {
+    return left.severity == right.severity && left.line == right.line &&
+           left.column == right.column && left.fileRejected == right.fileRejected &&
+           left.file.View() == right.file.View() && left.message.View() == right.message.View();
+}
+
+// 읽기 진단을 그 무게로 로그에 남기고 kept로 옮긴다(8.3절 — 파일:행:열: 메시지). 앞 단계에서 이미
+// 남긴 같은 진단(원문 언어 파일은 단계마다 다시 읽는다)은 다시 남기지 않는다. 오류: 할당 실패.
+Result<void> ReportServiceDiagnostics(TextCatalogReadResult& read, const CultureTag& folder,
+                                      Array<TextCatalogDiagnostic>& kept) noexcept {
+    for (TextCatalogDiagnostic& diagnostic : read.diagnostics) {
+        bool reported = false;
+        for (const TextCatalogDiagnostic& earlier : kept) {
+            if (IsSameServiceDiagnostic(earlier, diagnostic)) {
+                reported = true;
+                break;
+            }
+        }
+
+        if (reported) {
+            continue;
+        }
+
         if (diagnostic.severity == TextCatalogSeverity::Error) {
             Log::Error(textcatalog::LogTextCatalog, "{File}:{Line}:{Column}: {Message}",
                        diagnostic.file.View(), diagnostic.line, diagnostic.column,
@@ -29,6 +81,10 @@ void LogServiceDiagnostics(const TextCatalogReadResult& read, const CultureTag& 
                          diagnostic.file.View(), diagnostic.line, diagnostic.column,
                          diagnostic.message.View());
         }
+
+        if (auto pushed = kept.TryPushBack(Move(diagnostic)); !pushed) {
+            return pushed;
+        }
     }
 
     if (read.omittedDiagnostics != 0) {
@@ -36,6 +92,8 @@ void LogServiceDiagnostics(const TextCatalogReadResult& read, const CultureTag& 
                      "{Count} more diagnostics of culture folder '{Culture}' were not kept",
                      read.omittedDiagnostics, folder.View());
     }
+
+    return Result<void>::Success();
 }
 
 } // namespace
@@ -96,11 +154,21 @@ TextService::TextService(ConstructionKey, const TextServiceDesc& desc) noexcept
     : files_(desc.files != nullptr ? *desc.files : platform::PhysicalFileSystem()),
       mode_(desc.mode), roots_(TextAllocator()), rootViews_(TextAllocator()),
       changed_(TextAllocator()), current_(TextContextSnapshot::Source()),
-      missLogs_(TextAllocator()) {
+      missLogs_(TextAllocator()), languages_(TextAllocator()), rejections_(TextAllocator()),
+      rejected_(TextAllocator()), watchers_(TextAllocator()) {
 }
 
-// 서비스보다 오래 사는 문맥이 있어도 카운터는 더 바꾸지 않는다.
+// 서비스보다 오래 사는 문맥이 있어도 카운터는 더 바꾸지 않는다. sync hook은 먼저 뺀다.
 TextService::~TextService() noexcept {
+    if (syncConfig_ != nullptr) {
+        if (auto removed = syncConfig_->RemoveSyncHook(&TextService::OnConfigSync, this);
+            !removed) {
+            // 남은 hook은 사라진 서비스를 부른다(hook·리스너 안이나 다른 스레드의 파괴 — 계약
+            // 위반).
+            platform::Fatal("The text service could not remove its config sync hook");
+        }
+    }
+
     if (activeMissLog_) {
         activeMissLog_->Deactivate();
     }
@@ -139,16 +207,59 @@ Result<void> TextService::SetCulture(StringView culture) noexcept {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
+    // 감시 이벤트의 관련 판정에 쓰는 사슬의 언어 부분 태그다(nb면 nb·no — 게시가 확정되면 바꾼다).
+    auto cultureChain = BuildCultureChain(requested.Value());
+    if (!cultureChain) {
+        return Result<void>::Failure(cultureChain.Error());
+    }
+
+    Array<String> languages(TextAllocator());
+    for (usize step = 0; step < cultureChain.Value().count; ++step) {
+        const StringView language = cultureChain.Value().steps[step].Language();
+        bool known = false;
+        for (const String& existing : languages) {
+            known = known || existing.View() == language;
+        }
+
+        if (known) {
+            continue;
+        }
+
+        String copy(TextAllocator());
+        if (auto assigned = copy.TryAssign(language); !assigned) {
+            return assigned;
+        }
+
+        if (auto pushed = languages.TryPushBack(Move(copy)); !pushed) {
+            return pushed;
+        }
+    }
+
     CatalogSnapshot chain[MaxTextCultureChain];
+    Array<TextCatalogDiagnostic> diagnostics(TextAllocator());
     for (usize step = 0; step < order.count; ++step) {
         const CultureTag& folder = folders[order.folders[step]];
-        auto read = ReadCultureCatalog(files_, rootViews_.View(), folder, mode_);
+        auto read = ReadCultureCatalog(files_, rootViews_.View(), folder, mode_, &memory_);
         if (!read) {
             return Result<void>::Failure(read.Error());
         }
 
-        LogServiceDiagnostics(read.Value(), folder);
+        if (auto reported = ReportServiceDiagnostics(read.Value(), folder, diagnostics);
+            !reported) {
+            return reported;
+        }
+
         chain[step] = Move(read.Value().catalog);
+    }
+
+    // 파일 거부 진단은 게시가 확정된 뒤 알린다(실패한 읽기로 알리지 않게).
+    Array<TextCatalogDiagnostic> rejections(TextAllocator());
+    for (TextCatalogDiagnostic& diagnostic : diagnostics) {
+        if (diagnostic.fileRejected) {
+            if (auto pushed = rejections.TryPushBack(Move(diagnostic)); !pushed) {
+                return pushed;
+            }
+        }
     }
 
     // 원문 언어가 아니면 그 언어의 번역 누락 진단을 붙인다(8.7절 — 언어마다 하나, 돌아와도 같은
@@ -210,7 +321,13 @@ Result<void> TextService::SetCulture(StringView culture) noexcept {
 
     activeMissLog_ = Move(missLog);
     culture_ = requested.Value();
+    languages_ = Move(languages);
+    rejections_ = Move(rejections);
     changed_.Broadcast(revision);
+    for (const TextCatalogDiagnostic& rejection : rejections_) {
+        rejected_.Broadcast(rejection);
+    }
+
     return Result<void>::Success();
 }
 
@@ -236,6 +353,166 @@ TextContextSnapshot TextService::Acquire() const noexcept {
 
 MulticastDelegate<void(uint64)>& TextService::OnTextRevisionChanged() noexcept {
     return changed_;
+}
+
+Result<void> TextService::StartWatching() noexcept {
+    // 출시 빌드는 이진 catalog만 읽으므로 감시할 파일이 없다.
+    if (IsReleaseBuild) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (watching_) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    if (auto reserved = watchers_.TryReserve(rootViews_.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const StringView root : rootViews_) {
+        auto watcher = UniquePtr<platform::DirectoryWatcher>::TryMake(TextAllocator());
+        if (!watcher) {
+            watchers_.Clear();
+            return Result<void>::Failure(watcher.Error());
+        }
+
+        const platform::FileStatus opened = watcher.Value()->Open(root.Data(), root.ByteCount());
+        if (!opened) {
+            if (opened.code == platform::FileCode::NotFound) {
+                Log::Info(textcatalog::LogTextCatalog,
+                          "Localization root '{Root}' does not exist; it is not watched", root);
+            } else {
+                Log::Warning(textcatalog::LogTextCatalog,
+                             "Localization root '{Root}' could not be watched ({Error})", root,
+                             ErrorCodeName(FileErrorCode(opened)));
+            }
+
+            watcher.Value().Reset();
+        }
+
+        // 자리를 잡아 두었으므로 실패하지 않는다.
+        (void)watchers_.TryPushBack(Move(watcher.Value()));
+    }
+
+    watching_ = true;
+    return Result<void>::Success();
+}
+
+void TextService::NoteFileChange(const platform::DirectoryChange& change) noexcept {
+    if (change.kind == platform::DirectoryChangeKind::Overflow ||
+        change.kind == platform::DirectoryChangeKind::RootRemoved) {
+        reloadPending_ = true;
+        return;
+    }
+
+    if (IsWatchedPath(StringView(change.path, change.pathBytes)) ||
+        (change.kind == platform::DirectoryChangeKind::Renamed &&
+         IsWatchedPath(StringView(change.oldPath, change.oldPathBytes)))) {
+        reloadPending_ = true;
+    }
+}
+
+Result<bool> TextService::ReloadChangedFiles() noexcept {
+    for (usize index = 0; index < watchers_.Size(); ++index) {
+        platform::DirectoryWatcher* watcher = watchers_[index].Get();
+        if (watcher == nullptr) {
+            continue;
+        }
+
+        ServiceWatchPoll poll{this, false};
+        const platform::FileStatus polled = watcher->Poll(&VisitServiceChange, &poll);
+        if (!polled) {
+            Log::Warning(textcatalog::LogTextCatalog,
+                         "Localization root '{Root}' changes could not be read ({Error}); it stays "
+                         "watched",
+                         rootViews_[index], ErrorCodeName(FileErrorCode(polled)));
+        }
+
+        if (poll.rootRemoved) {
+            Log::Warning(textcatalog::LogTextCatalog,
+                         "Localization root '{Root}' was removed; it is no longer watched",
+                         rootViews_[index]);
+            watchers_[index].Reset();
+        }
+    }
+
+    if (!reloadPending_) {
+        return Result<bool>::Success(false);
+    }
+
+    reloadPending_ = false;
+    // SetCulture가 끝에 culture_를 바꾸므로 사본으로 부른다.
+    const CultureTag culture = culture_;
+    if (auto reloaded = SetCulture(culture.View()); !reloaded) {
+        Log::Error(textcatalog::LogTextCatalog,
+                   "The culture '{Culture}' could not be reloaded ({Error}); the previous text "
+                   "stays",
+                   culture.View(), ErrorCodeName(reloaded.Error()));
+        return Result<bool>::Failure(reloaded.Error());
+    }
+
+    return Result<bool>::Success(true);
+}
+
+Result<void> TextService::ReloadAtConfigSync(config::ConfigContext& config) noexcept {
+    if (syncConfig_ != nullptr) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    if (auto added = config.AddSyncHook(&TextService::OnConfigSync, this); !added) {
+        return added;
+    }
+
+    syncConfig_ = &config;
+    return Result<void>::Success();
+}
+
+MulticastDelegate<void(const TextCatalogDiagnostic&)>& TextService::OnFileRejected() noexcept {
+    return rejected_;
+}
+
+Span<const TextCatalogDiagnostic> TextService::FileRejections() const noexcept {
+    return rejections_.View();
+}
+
+// 실패는 ReloadChangedFiles가 로그로 남겼다(sync 지점은 계속 돈다).
+void TextService::OnConfigSync(void* context, config::ConfigContext&) noexcept {
+    (void)static_cast<TextService*>(context)->ReloadChangedFiles();
+}
+
+bool TextService::IsWatchedPath(StringView path) const noexcept {
+    usize slash = path.ByteCount();
+    for (usize index = 0; index < path.ByteCount(); ++index) {
+        if (path.Data()[index] == '/') {
+            slash = index;
+            break;
+        }
+    }
+
+    const StringView folder = path.SliceBytes(0, slash);
+    bool watched = IsLanguageFolderOf(folder, SourceCultureFolder);
+    for (const String& language : languages_) {
+        watched = watched || IsLanguageFolderOf(folder, language.View());
+    }
+
+    if (!watched) {
+        return false;
+    }
+
+    // 루트 바로 아래 언어 폴더 자체다(새 폴더가 사슬을 바꿀 수 있다).
+    if (slash == path.ByteCount()) {
+        return true;
+    }
+
+    // 폴더 바로 아래 번역 파일만 읽는다(하위 폴더·다른 확장자는 읽지 않는다).
+    const StringView name = path.SliceBytes(slash + 1, path.ByteCount() - slash - 1);
+    for (usize index = 0; index < name.ByteCount(); ++index) {
+        if (name.Data()[index] == '/') {
+            return false;
+        }
+    }
+
+    return name.EndsWith(TextCatalogFileExtension, StringComparison::CaseSensitive);
 }
 
 Result<void> TextService::FindCultureFolders(Array<CultureTag>& folders) const noexcept {

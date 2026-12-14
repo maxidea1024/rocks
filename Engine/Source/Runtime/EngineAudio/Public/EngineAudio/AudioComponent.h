@@ -55,6 +55,10 @@ public:
     // 켜면 one-shot도 voice를 잃을 때 끝나지 않고 남아 다시 경쟁한다(UE
     // bShouldRemainActiveIfDropped).
     ROCKS_PROPERTY() bool remainActiveIfDropped = false;
+    // 켜면 재생이 끝날 때(자연 끝·Stop 등 모든 끝) component를 파괴한다(UE bAutoDestroy —
+    // Docs/Design/AudioSystem 3.35.8절). 그 사이 새 Play가 시작됐으면 남긴다.
+    // AudioWorldSubsystem::SpawnSoundAttached가 켠다.
+    ROCKS_PROPERTY() bool autoDestroy = false;
     // 분류 값과 OR한다(UE bAlwaysPlay·bIsUISound — 3.43.4절).
     ROCKS_PROPERTY() bool alwaysPlay = false;
     ROCKS_PROPERTY(Edit, Advanced, Category = "Sound", DisplayName = "Is UISound",
@@ -166,7 +170,11 @@ protected:
 
 private:
     AudioWorldSubsystem* Subsystem() const noexcept;
+    // autoDestroy 재생 끝 콜백이 부른다: handle이 지금 재생이거나 재생이 없으면 파괴한다.
+    void OnPlaybackEnded(PlaybackHandle handle) noexcept;
 
+    // 생성 allocator다(autoDestroy 재생 끝 콜백을 만든다).
+    ROCKS_NATIVE() Allocator* allocator_ = nullptr;
     ROCKS_NATIVE() SoundSourceRef sound_;
     ROCKS_NATIVE() PlaybackHandle playback_;
     ROCKS_NATIVE() AudioEmitterId emitter_;

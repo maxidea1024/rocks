@@ -2,6 +2,7 @@
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Math/Transform.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
@@ -140,5 +141,53 @@ AddPrefabAddedNested(PrefabEditSession& session, const PrefabInstanceEditInput& 
 ROCKS_PREFABEDITOR_API Result<PrefabInstanceId>
 RemovePrefabAddedNested(PrefabEditSession& session, const PrefabInstanceEditInput& input, Guid node,
                         AssetDiagnostic* failure = nullptr) noexcept;
+
+// 레벨 배치 인스턴스 추가 중첩 편집 입력이다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B9 1).
+// 포인터·Span은 호출이 돌아올 때까지 산다.
+struct PrefabLevelInstanceEditInput {
+    // 편집 World 배치 서비스의 편집기 sync다(대상은 sync->Placements()의 추적 인스턴스, Capture
+    // 입력은 sync->FillCaptureInput — 전파와 같다).
+    PrefabPlacementSync* sync = nullptr;
+    // 그 World에 열린 편집 세션이다(대상이 세션 원소면 거부 — 세션 함수를 쓴다).
+    Span<PrefabEditSession* const> sessions{};
+    // 레벨 배치 인스턴스다.
+    PrefabInstanceId instance;
+    // PrefabInstanceEditInput의 같은 칸과 같다(결과 진단, undo 입력, 살아 있는 id).
+    Array<PrefabOverrideIssue>* issues = nullptr;
+    PrefabInstanceEditState* before = nullptr;
+    PrefabInstanceId* current = nullptr;
+};
+
+// 레벨 배치 인스턴스에 추가 중첩 G를 더한다(16.37.3절 B9 1 — AddPrefabAddedNested의 레벨 판, 같은
+// 몸통). 세션 함수와 다른 점: 세션 갱신 콜백이 없고(새 id를 돌려줄 뿐), 순환 검사가 없다(레벨
+// 인스턴스 안 G는 prefab 저장물에 들지 않는다 — G가 인스턴스 prefab 자신이어도 된다). 레벨 dirty
+// 표시는 호출자 몫이다. 다음 저장의 sync가 NestedInstance 추가 노드를 그대로 쓴다.
+//
+// undo·redo: before를 RespawnPrefabPlacementInstance(PrefabRebase.h — 층 원형 state를 받는다)에
+// 넘긴다.
+//
+// 사용 예(Strata — 레벨 인스턴스에 문 prefab을 더하고 undo):
+//   PrefabInstanceEditState before(allocator);
+//   PrefabLevelInstanceEditInput input;
+//   input.sync = sync; input.sessions = sessions; input.instance = id; input.before = &before;
+//   auto added = AddLevelInstanceAddedNested(input, Guid{}, doorPrefab, at);
+//   ...
+//   PrefabRebaseResult undo(allocator);
+//   (void)RespawnPrefabPlacementInstance(*sync, sessions, added.Value(), before, {}, undo);
+//
+// 오류: sync null·null 세션·세션 원소·prefab 0 InvalidArgument(Error 로그), 편집 World·Editor
+// 구성 아님 Unsupported(Error 로그), Settle 오류, 추적 항목 없음 StaleHandle, sync fill 오류(Error
+// 로그), 그 밖은 AddPrefabAddedNested와 같다(순환 오류 없음).
+ROCKS_PREFABEDITOR_API Result<PrefabInstanceId>
+AddLevelInstanceAddedNested(const PrefabLevelInstanceEditInput& input, Guid node, AssetId prefab,
+                            const Transform& transform,
+                            AssetDiagnostic* failure = nullptr) noexcept;
+
+// 레벨 배치 인스턴스에서 추가 중첩 G를 뺀다(16.37.3절 B9 1 — RemovePrefabAddedNested의 레벨 판,
+// 같은 몸통). undo·오류는 AddLevelInstanceAddedNested와 같은 입력 규칙에 RemovePrefabAddedNested의
+// 오류다.
+ROCKS_PREFABEDITOR_API Result<PrefabInstanceId>
+RemoveLevelInstanceAddedNested(const PrefabLevelInstanceEditInput& input, Guid node,
+                               AssetDiagnostic* failure = nullptr) noexcept;
 
 } // namespace rocks

@@ -2,22 +2,35 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Guid.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Result.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 #include <InputActions/ActionBindingHandle.h>
+#include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <ScriptWorld/ScriptSession.h>
 #include <SparksVm/VmHost.h>
 
 namespace rocks {
 
+class ScriptAssetBridge;
 class ScriptRuntime;
 
 namespace input {
 class ActionNameDictionary;
 }
+
+// `Input.StartContext`의 schema 함수 ID다(Docs/Design/ScriptRuntime/20-EI5c.ko.md 24.13절 c4b-D2 —
+// schema의 Input 문맥 타입 `InputSystem`이 이 ID로 선언한다:
+// `StartContext(context: InputContext, priority: int): InputContextHold?`).
+inline constexpr Guid ScriptInputStartContextFunctionId{0x53494e50ull, 0x5354435801ull};
+// 결과 타입 `InputContextHold`의 schema ID다(schema `held` 객체 타입 — 엔진 클래스가 없는 host 값
+// 타입이다, c4b-D2).
+inline constexpr Guid ScriptInputContextHoldTypeId{0x53494e50ull, 0x484f4c4401ull};
+// 동시에 쥘 수 있는 입력 context 유지 자원 수 상한이다(c4b-D3 — 넘는 획득은 null과 Warning).
+inline constexpr uint32 ScriptInputMaxContextHolds = 4096;
 
 // Sparks 입력 bridge다(Docs/Design/ScriptRuntime/20-EI5c.ko.md 24.5절 c2-D5): ScriptSession 하나의
 // 확장으로 runtime에 `InputAction` 리터럴 공급자(`Action("Jump")`), host 언어 함수
@@ -36,17 +49,34 @@ class ActionNameDictionary;
 //   ScriptInputBridge input(&gameInstance.ActionNames());
 //   (void)session.AddExtension(input.Extension());   // session BindWorld 전에
 //
-// 수명: 사전과 bridge는 session보다 오래 산다. 한 bridge는 session 하나 전용이다(다른 session의
-// install은 InvalidArgument — 같은 session의 다시 묶기는 된다). 스레드: session과 같은 게임 스레드
-// 전용이다.
+// 입력 context 유지 자원(24.13절 c4b-D2–D4): host 정의 엔진 함수
+// `Input.StartContext(context, priority)`가 부른 instance의 플레이어(위 `Value`와 같은 규칙)
+// PlayerController에 InputContext 에셋을 넣고(`AddInputContext` — UE `AddMappingContext`) 유지 자원
+// host 값 `InputContextHold`를 돌려준다. 그 값이 끝나면(블록 끝·필드 덮어쓰기·instance 비활성)
+// `RemoveInputContext`로 뺀다. 획득 실패(플레이어 없음·에셋 해석 실패·priority가 int32 밖 등)는
+// null과 원인 Warning이다. 에셋 bridge(assets)가 없으면 `StartContext`를 쓰는 모듈의 링크가
+// WrongContext로 실패한다.
+//
+// 사용 예:
+//   ScriptAssetBridge assets(&assetManager);
+//   ScriptInputBridge input(&gameInstance.ActionNames(), &assets);
+//   (void)session.AddExtension(assets.Extension());   // 에셋 bridge 먼저
+//   (void)session.AddExtension(input.Extension());    // session BindWorld 전에
+//
+// 수명: 사전·에셋 bridge와 이 bridge는 session보다 오래 산다. 한 bridge는 session 하나 전용이다
+// (다른 session의 install은 InvalidArgument — 같은 session의 다시 묶기는 된다). 스레드: session과
+// 같은 게임 스레드 전용이다.
 class ROCKS_SCRIPTINPUT_API ScriptInputBridge final {
 public:
     // session 확장 이름이다(ScriptSessionExtension::name).
     static constexpr StringView ExtensionName = "ScriptInput";
 
     // actions가 null이면 사전이 없다(액션 리터럴·`InputAction.Value`를 쓰는 모듈의 링크가
-    // WrongContext로 실패한다 — 원인 사유).
-    explicit ScriptInputBridge(const input::ActionNameDictionary* actions) noexcept;
+    // WrongContext로 실패한다 — 원인 사유). assets가 null이면 에셋 bridge가
+    // 없다(`Input.StartContext`를 쓰는 모듈의 링크가 WrongContext로 실패한다). 있으면 같은
+    // session에 먼저 install해야 한다.
+    explicit ScriptInputBridge(const input::ActionNameDictionary* actions,
+                               ScriptAssetBridge* assets = nullptr) noexcept;
     ScriptInputBridge(const ScriptInputBridge&) = delete;
     ScriptInputBridge& operator=(const ScriptInputBridge&) = delete;
 
@@ -65,6 +95,16 @@ public:
     // 살아 있는 phase 이벤트 묶음 수다(c3-D4 — (구독자, 발행자, phase)마다 하나, 시험·진단).
     usize BindingCount() const noexcept {
         return bindings_.Size();
+    }
+
+    // 살아 있는 입력 context 유지 자원 수다(c4b-D4 — 시험·진단).
+    usize ContextHoldCount() const noexcept {
+        return liveHolds_;
+    }
+
+    // null로 끝난 `Input.StartContext` 획득 수다(c4b-D3 — 시험·진단).
+    uint64 ContextFailures() const noexcept {
+        return contextFailures_;
     }
 
     // 확장 install이다(ScriptSessionInstall): 리터럴 공급자·언어 함수 둘·언어 이벤트 다섯·host
@@ -101,9 +141,36 @@ private:
     // 입력 바인딩에서 지운다(대상이 이미 없거나 World가 없으면 아무 일도 하지 않는다).
     void RemoveInputBinding(const PhaseBinding& binding) noexcept;
 
+    // 입력 context 유지 자원 칸이다(c4b-D3). host 값 번호 = 세대 << 칸 bit | 칸.
+    struct ContextHold {
+        ObjectHandle controller;
+        AssetId asset;
+        uint32 generation = 1;
+        bool live = false;
+    };
+
+    // `Input.StartContext` host 정의 함수다(c4b-D2·D3).
+    static Result<uint64> BindStartContext(void* context, StringView name, StringView descriptor,
+                                           TypeId typeArgument, StringBuilderBase& reason) noexcept;
+    static sparks::VmFaultKind CallStartContext(void* context, uint64 data,
+                                                sparks::VmHostCall& call) noexcept;
+    // host 값 종류 `InputContextHold`의 생존 질의·해제다(c4b-D4).
+    static bool IsHoldAlive(void* context, uint64 index) noexcept;
+    static void ReleaseHold(void* context, uint64 index) noexcept;
+    // 획득을 null로 끝낸다(원인 Warning 한 줄 — c4b-D3).
+    sparks::VmFaultKind FailStartContext(sparks::VmHostCall& call, StringView why) noexcept;
+    // 빈 칸을 잡아 쥔다. 상한이면 CapacityExceeded, 할당 실패는 OutOfMemory다.
+    Result<uint64> TakeHold(ObjectHandle controller, AssetId asset) noexcept;
+    // 번호가 가리키는 살아 있는 칸이다(없으면 null).
+    ContextHold* FindHold(uint64 index) noexcept;
+
     const input::ActionNameDictionary* actions_ = nullptr;
+    ScriptAssetBridge* assets_ = nullptr;
     ScriptSession* session_ = nullptr;
     Array<PhaseBinding> bindings_;
+    Array<ContextHold> holds_;
+    usize liveHolds_ = 0;
+    uint64 contextFailures_ = 0;
 };
 
 } // namespace rocks

@@ -39,7 +39,7 @@ struct PrefabArchetypeParts {
     explicit PrefabArchetypeParts(Allocator& allocator) noexcept
         : body(allocator), nodeInfo(allocator), bodyTypes(allocator), bodySubobjects(allocator),
           judged(allocator), nodePaths(allocator), paths(allocator), issues(allocator),
-          layered(allocator), aliases(allocator), pathAliases(allocator) {
+          layered(allocator), leases(allocator), aliases(allocator), pathAliases(allocator) {
     }
 
     AssetId asset{};
@@ -62,6 +62,8 @@ struct PrefabArchetypeParts {
     Array<PrefabLayeredNested> layered;
     // 편집기 층 원형의 기준 원형이다(layered와 함께 — 15.29.20절 층 재료).
     SharedPtr<const PrefabArchetype> layeredBase;
+    // 층 원형이 쥘 상주 lease다(16.37.3절 B9 3).
+    Array<AssetLease> leases;
     // 주소 별칭이다(from 경로는 비지 않고 MaxPrefabNestingDepth 이하 — 호출자가 거른다).
     Array<PrefabArchetypePartAlias> aliases;
     // 참이면 대상 없는 별칭이 손상(CorruptData·PrefabNodeTableMismatch)이다(본문만 있는 해석 —

@@ -760,7 +760,8 @@ TEST(PrefabUnpack_Rejects) {
     CHECK(UnpackErrorOf(RestoreOf(scene.save, empty, restored)) == ErrorCode::InvalidArgument);
 }
 
-// 추가 중첩(층 원형) 인스턴스는 레벨 저장이 거부하지만 풀면 본문 객체가 되어 저장된다.
+// 추가 중첩(층 원형) 인스턴스는 레벨 저장이 배치째 쓰고(Docs/Design/Prefab/29-Pf8Cook.ko.md
+// 16.37.3절 B9 1), 풀면 본문 객체가 되어 저장된다(층 Entity 그대로).
 TEST(PrefabUnpack_LayeredInstance) {
     SaveScene save("prefab-unpack-layered");
     REQUIRE(save.ready);
@@ -768,7 +769,7 @@ TEST(PrefabUnpack_LayeredInstance) {
     REQUIRE(AuthorPairAndDuo(save, nodes));
     auto placed = PlaceLayered(save, UnpackFirst, PairId);
     REQUIRE(placed);
-    CHECK(!save.side.Save());
+    CHECK(save.side.Save());
     auto layered = LayerNodeOf(*save.side.prefabs, placed.Value(), nodes.extra);
     REQUIRE(layered);
     const Guid layeredEntity = EntityOf(*save.side.world, layered.Value());

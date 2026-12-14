@@ -6,6 +6,7 @@
 #include <AssetRuntime/PackageWriter.h>
 #include <LevelAssetsEditor/LevelCook.h>
 #include <PrefabEditor/PrefabCook.h>
+#include <PrefabEditor/PrefabNestedEdit.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
 
 // 레벨·프리팹 쿠킹 시험 장치다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.5절 PF8b): 제품 등록과
@@ -355,6 +356,98 @@ inline bool SaveRemovedReferenceLevel(PlacementScene& scene) noexcept {
     }
 
     return RemoveExtraPart(scene);
+}
+
+// 추가 중첩 배치(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B9 6)의 기준 prefab(SaveActor
+// 하나)과 노드가 모두 EditorOnly인 prefab(EditorMarkerActor 하나)이다.
+constexpr uint64 HolderId = 5704;
+constexpr const char* HolderPath = "/Game/Prefabs/Holder";
+constexpr uint64 EditorOnlyPrefabId = 5705;
+constexpr const char* EditorOnlyPrefabPath = "/Game/Prefabs/EditorOnlyMarker";
+// 배치에 더한 추가 중첩 G의 NodeGuid와 층 원점이다.
+constexpr Guid NestedLayerNode{0x4e4c4159ull, 1};
+constexpr double NestedLayerY = 300.0;
+
+// T 하나를 뿌리로 id prefab을 저작 World에 저장한다(node = 그 뿌리 NodeGuid).
+template <class T>
+bool AuthorSingleActorPrefab(PlacementScene& scene, uint64 id, const char* path,
+                             Guid& node) noexcept {
+    World& world = *scene.author;
+    auto level =
+        world.With<Actor>(scene.authored, [](Actor& value) noexcept { return value.GetLevel(); });
+    auto logical = ParseLogicalPath(scene.env.allocator, path);
+    if (!level || !logical ||
+        !scene.set->Create(logical.Value(), GeneratedType<PrefabAsset>::Id(), FixedId(id))) {
+        return false;
+    }
+
+    SpawnParams params;
+    params.level = level.Value();
+    auto spawned = world.SpawnActor<T>(params);
+    if (!spawned) {
+        return false;
+    }
+
+    node = EntityOf(world, spawned.Value());
+    const ObjectHandle roots[] = {spawned.Value()};
+    return SavePrefab(scene.env.allocator, *scene.set, scene.lock, world,
+                      MakePrefabBodySaveInput(roots), FixedId(id))
+        .IsOk();
+}
+
+// 추가 중첩 배치 레벨을 저장한다(B9 1·6): Holder 배치 하나에 G(nested — 층 뿌리 NodeGuid
+// layerRoot)를 레벨 인스턴스 편집(AddLevelInstanceAddedNested)으로 더한다. layerValues면(G = Lamp,
+// AuthorMarkedPrefab 뒤) G 층 EditorValueScene(EditorOnly 노드)에 MarkerValue, G 층 part(남는
+// 노드)에 ChangedSetting을 둔다. layerComponent면 G 층 뿌리 Actor에 SaveComponent를 더한다(부모가
+// [G, …] 원형 주소인 추가 노드).
+inline bool SaveNestedPlacementLevel(PlacementScene& scene, uint64 nested, Guid layerRoot,
+                                     bool layerValues, bool layerComponent) noexcept {
+    EditorSide side(scene);
+    if (!side.Start(2) || !side.Open()) {
+        return false;
+    }
+
+    PrefabPlacement placement(scene.env.allocator);
+    if (!side.Placement(FirstInstance, HolderId, At(FirstX, 0.0, 0.0), placement)) {
+        return false;
+    }
+
+    auto placed = SpawnPrefabPlacement(*side.placements, side.level, placement);
+    if (!placed) {
+        return false;
+    }
+
+    PrefabLevelInstanceEditInput input;
+    input.sync = side.sync.Get();
+    input.instance = placed.Value();
+    auto added = AddLevelInstanceAddedNested(input, NestedLayerNode, FixedId(nested),
+                                             At(0.0, NestedLayerY, 0.0));
+    if (!added) {
+        return false;
+    }
+
+    World& world = *side.world;
+    const Guid layer[] = {NestedLayerNode};
+    auto layerActor = FindPrefabNode(*side.prefabs, added.Value(), layer, layerRoot);
+    if (!layerActor) {
+        return false;
+    }
+
+    if (layerValues) {
+        const ObjectHandle marker = FindComponent<EditorValueScene>(world, layerActor.Value());
+        auto valued = world.With<EditorValueScene>(
+            marker, [&](EditorValueScene& value) noexcept { value.value = MarkerValue; });
+        if (marker.IsNull() || !valued ||
+            !SetPartSetting(world, layerActor.Value(), ChangedSetting)) {
+            return false;
+        }
+    }
+
+    if (layerComponent && !world.AddComponent<SaveComponent>(layerActor.Value())) {
+        return false;
+    }
+
+    return side.Save().IsOk();
 }
 
 // 저장한 레벨의 첫 배치 기록 원소를 out에 복사한다(편집기 World — 배치 쿠커 직접 호출 입력).

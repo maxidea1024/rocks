@@ -107,7 +107,7 @@ SoftEntityId 값은 바꾸지 않는다. S의 SoftEntityId는 A 주소 Entity로
 
 - **variant**: 기준 원형을 `Merge(V, S_V)`로 추적 spawn한다.
 - **중첩 i**: `SpawnPrefabPlacement`의 overrides를 `Merge(O_i, S_i)`로 바꾼다.
-- **추가 중첩 항목**(NestedInstance — S가 세션 인스턴스에서 왔을 때만 있다. 레벨 배치 집합은 spawn이 거부한다, P6-D8):
+- **추가 중첩 항목**(NestedInstance — ~~S가 세션 인스턴스에서 왔을 때만 있다. 레벨 배치 집합은 spawn이 거부한다, P6-D8~~ PF8b2b부터 레벨 인스턴스 집합에도 있다(29장 16.37.3절 B9 1) — 처리는 같다. 레벨 인스턴스의 G가 P 자신이면 P가 P를 품어 저장 순환 검사가 `PrefabCycle`로 거부한다):
   - variant면 V의 추가 항목이다(병합 그대로).
   - 비variant이고 본문 층(`parent` 0)이면 P의 새 중첩 배치가 된다. NodeGuid는 그 추가 노드 NodeGuid이고, transform은 그대로다. 그 안 노드 항목(경로 머리 = 그 NodeGuid)이 새 배치의 overrides다. 열기는 새 배치를 다른 중첩처럼 spawn하고 `Nested()`에 더한다. 저장은 `nested`에 그 배치를 쓴다.
 - **본문**: `PlacePrefabArchetype`에 `overrides`(본문 층 S_B)와 `added` 출력을 더한다.

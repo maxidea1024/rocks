@@ -269,6 +269,7 @@ struct VoxelInjectLight {
     double falloffExponent = 0.0;
     double cosOuterCone = 0.0;
     double invCosConeDifference = 0.0;
+    bool operator==(const VoxelInjectLight&) const noexcept = default;
 };
 
 // 광원 기술과 그 행의 조명 색(RenderLightTable::LightingColor)으로 주입 광원을 만든다.
@@ -319,6 +320,11 @@ public:
     // 점유 경계와 겹치는 페이지를 점유로 표시한다(새로 점유된 페이지는 dirty, 점유가 풀린 페이지는
     // brick을 돌려준다).
     void Update(const Vec3d& camera, Span<const VoxelBounds> occupied) noexcept;
+
+    // 마지막 Update에서 창이 이동하거나 할당된 페이지가 사라진 단계의 비트다.
+    uint32 ChangedLevels() const noexcept {
+        return changedLevels_;
+    }
 
     // 상자와 겹친 창 안 점유 페이지를 dirty로 둔다(인스턴스 추가·삭제·변환 — 옛·새 경계 둘 다).
     void MarkDirty(const Vec3d& min, const Vec3d& max) noexcept;
@@ -374,6 +380,7 @@ private:
     Array<uint8> occupiedScratch_;
     Vec3d camera_;
     bool configured_ = false;
+    uint32 changedLevels_ = 0;
     uint64 brickOverflow_ = 0;
 };
 
