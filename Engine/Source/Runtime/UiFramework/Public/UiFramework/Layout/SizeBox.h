@@ -29,6 +29,10 @@ public:
 
     Result<void> Arrange(const Geometry& geometry) noexcept override;
 
+protected:
+    // UE SBox는 흐름 방향 없이 정렬한다(SBox.cpp 196–197행 — 47.3.2절).
+    FlowDirection SlotFlowDirection() const noexcept override;
+
 private:
     Vec2 minimum_{};
     Vec2 maximum_{NumericLimits<float>::Max(), NumericLimits<float>::Max()};

@@ -5,7 +5,6 @@
 namespace rocks::ui {
 
 Result<void> StackPanel::Construct(const Args& args) noexcept {
-    SetFlowDirection(args.flow);
     SetAllowShrink(args.allowShrink);
     for (const auto& slot : args.slots) {
         if (slot.content.error != ErrorCode::None) {
@@ -167,13 +166,6 @@ void StackPanel::SetDirection(StackDirection direction) noexcept {
     }
 }
 
-void StackPanel::SetFlowDirection(FlowDirection flow) noexcept {
-    if (flow_ != flow) {
-        flow_ = flow;
-        InvalidateArrangement();
-    }
-}
-
 void StackPanel::SetAllowShrink(bool allowShrink) noexcept {
     if (allowShrink_ != allowShrink) {
         allowShrink_ = allowShrink;
@@ -204,7 +196,8 @@ Result<void> StackPanel::Arrange(const Geometry& geometry) noexcept {
     }
 
     const bool vertical = direction_ == StackDirection::Vertical;
-    const bool rightToLeft = flow_ == FlowDirection::RightToLeft;
+    // 흐름 방향은 Element 계산값이다(UE SBoxPanel이 GSlateFlowDirection을 읽음 — 47.3.2절).
+    const bool rightToLeft = ComputeFlowDirection() == FlowDirection::RightToLeft;
     for (usize n = 0; n < slots_.Size(); ++n) {
         const usize i = rightToLeft && !vertical ? slots_.Size() - 1 - n : n;
         if (ChildAt(i)->GetVisibility() == Visibility::Collapsed) {
@@ -264,16 +257,25 @@ Result<void> StackPanel::Arrange(const Geometry& geometry) noexcept {
         const StackPlacement& placement = placements[i];
         const StackSlot& slot = visibleSlots[i];
         Element* child = ChildAt(visibleIndices[i]);
-        const SlotPlacement content{vertical ? Vec4{slot.crossBefore, 0, slot.crossAfter, 0}
-                                             : Vec4{0, slot.crossBefore, 0, slot.crossAfter},
+        // 칸은 주축 여백을 포함한다. UE AlignChild는 여백을 포함한 칸 기준으로 정렬하므로(가운데가
+        // 여백 차이에 따라 움직인다 — 47.6절) 주축 여백도 slot 배치에 넣는다. 자식 사이
+        // 간격(spacing_)은 UE에 없는 Rocks 값이라 여백에 넣지 않는다.
+        const float before = slot.before - (i > 0 ? spacing_ : 0.0f);
+        const float after = slot.after;
+        const SlotPlacement content{vertical
+                                        ? Vec4{slot.crossBefore, before, slot.crossAfter, after}
+                                        : Vec4{before, slot.crossBefore, after, slot.crossAfter},
                                     vertical ? slot.alignment : slot.mainAlignment,
                                     vertical ? slot.mainAlignment : slot.alignment};
-        const Vec2 size = vertical ? Vec2{geometry.size.x, placement.size}
-                                   : Vec2{placement.size, geometry.size.y};
+        const float extent = placement.size + before + after;
+        const Vec2 size = vertical ? Vec2{geometry.size.x, extent} : Vec2{extent, geometry.size.y};
+        const float start = placement.offset - before;
         const AffineTransform2D offset{
-            1, 0, 0, 1, vertical ? 0.0f : placement.offset, vertical ? placement.offset : 0.0f};
+            1, 0, 0, 1, vertical ? 0.0f : start, vertical ? start : 0.0f};
+        // slot 여백·정렬은 위에서 이미 흐름 방향대로 뒤집었다.
         auto childResult = child->ArrangeInSlot(content.PlaceChild(
-            child->SlotDesiredSize(), GetGeometry().MakeChild(size, offset, {}, {})));
+            child->SlotDesiredSize(), GetGeometry().MakeChild(size, offset, {}, {}),
+            FlowDirection::LeftToRight));
         if (!childResult) {
             return childResult;
         }

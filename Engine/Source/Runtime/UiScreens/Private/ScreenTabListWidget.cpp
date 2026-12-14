@@ -5,6 +5,7 @@
 #include <UiWidget/Layout/WidgetSwitcherWidget.generated.h>
 #include <UiWidget/Core/WidgetSlot.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 #include <UiWidget/Text/WidgetFontSize.h>
 #include <UiFramework/Layout/HorizontalStack.h>
@@ -393,19 +394,16 @@ Result<SharedPtr<Button>> ScreenTabListWidget::MakeButton(ObjectRegistry& object
         return Result<SharedPtr<Button>>::Failure(ErrorCode::NotReady);
     }
 
-    Text text = Text::FromValue(name.Value().View());
-    auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    // 탭 이름은 값이지만 묶는다 — 단추 안(트리 안)이라 글꼴 언어가 바뀌면 스스로 다시
+    // 셰이핑한다(Docs/Design/Localization 9.3절 LZ3f4). Text 할당 실패는 InvalidArgument로 온다.
+    auto label = MakePlainLabel(allocator, tree.Value().Get().Value()->GetTextShaper(),
+                                Text::FromValue(name.Value().View()), DefaultWidgetFontSize);
     auto button = SharedPtr<Button>::TryMake(allocator, allocator);
     if (!label || !button) {
         return Result<SharedPtr<Button>>::Failure(!label ? label.Error() : button.Error());
     }
 
-    auto result = tree.Value().Get().Value()->GetTextShaper()->Shape(*label.Value(), text,
-                                                                     DefaultWidgetFontSize);
-    if (result) {
-        result = button.Value()->SetPadding(TabButtonPadding);
-    }
-
+    auto result = button.Value()->SetPadding(TabButtonPadding);
     if (result) {
         result = button.Value()->TryAddChild(label.Value());
     }

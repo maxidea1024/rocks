@@ -251,8 +251,9 @@ class Counter : Base {
 }
 )";
 
-// Sparks struct Pair를 필드로 쓰는 프로그램이다(EI6b4b2): v1, Pair에 B를 더한 v2, Pair를 지운
-// gone, Pair 변경과 기반 변경(거부)을 함께 한 rebased.
+// Sparks struct Pair를 필드로 쓰는 프로그램이다(EI6b4b2): v1(Tick이 P.A를 쓴다 — reload 값
+// 변환 EI6b4c1이 쓴 값을 옮긴다), Pair에 B를 더한 v2, Pair를 지운 gone, Pair 변경과 기반
+// 변경(거부)을 함께 한 rebased.
 constexpr StringView MainPairV1 = R"(import Lib;
 
 struct Pair {
@@ -264,6 +265,7 @@ class Counter : Actor {
     var P = Pair();
 
     on Tick() {
+        P.A = P.A + 1;
         Score = Score + Step() + P.A;
     }
 }
@@ -318,7 +320,8 @@ class Counter : Base {
 }
 )";
 
-// Sparks enum Mode를 필드로 쓰는 프로그램이다(EI6b4b2): v2는 case Odd를 더한다.
+// Sparks enum Mode를 필드로 쓰는 프로그램이다(EI6b4b2): v1 Tick은 M을 Calm으로 쓴다(EI6b4c1 —
+// reload가 case 이름으로 옮긴다). v2는 case Odd를 앞에 더해 Calm의 번호가 바뀐다.
 constexpr StringView MainModeV1 = R"(import Lib;
 
 enum Mode {
@@ -334,6 +337,8 @@ class Counter : Actor {
         if (M == Mode.Wild) {
             Score = Score + Step();
         }
+
+        M = Mode.Calm;
     }
 }
 )";
@@ -341,9 +346,9 @@ class Counter : Actor {
 constexpr StringView MainModeV2 = R"(import Lib;
 
 enum Mode {
+    Odd,
     Calm,
-    Wild,
-    Odd
+    Wild
 }
 
 class Counter : Actor {
@@ -351,6 +356,10 @@ class Counter : Actor {
     var M: Mode = Mode.Wild;
 
     on Tick() {
+        if (M == Mode.Calm) {
+            Score = Score + 10;
+        }
+
         if (M == Mode.Wild) {
             Score = Score + Step() * 2;
         }
@@ -1661,8 +1670,8 @@ TEST(ScriptReload_StructRevision) {
     const ObjectHandle counter = bench.Spawn();
     REQUIRE(!counter.IsNull());
     REQUIRE(bench.Tick(counter));
-    CHECK(bench.Score(counter) == 2);
-    CHECK(bench.Member(counter, PairFieldId, PairAId) == 1);
+    CHECK(bench.Score(counter) == 3);
+    CHECK(bench.Member(counter, PairFieldId, PairAId) == 2);
     CHECK(bench.Member(counter, PairFieldId, PairBId) == -1);
     CHECK(bench.ValueRevision(PairType, TypeKind::Struct) == 1);
     const uint32 registered = scene.types.Stats().registeredTypes;
@@ -1679,10 +1688,11 @@ TEST(ScriptReload_StructRevision) {
     CHECK(scene.types.Stats().boundToRetired == 0);
     CHECK(bench.runtime.RetiredClassRecords() == 0);
     CHECK(bench.runtime.RetiredValueRecords() == 0);
-    CHECK(bench.Score(counter) == 2);
+    CHECK(bench.Score(counter) == 3);
+    CHECK(bench.Member(counter, PairFieldId, PairAId) == 2);
     CHECK(bench.Member(counter, PairFieldId, PairBId) == 20);
     REQUIRE(bench.Tick(counter));
-    CHECK(bench.Score(counter) == 24);
+    CHECK(bench.Score(counter) == 26);
     const ObjectHandle fresh = bench.Spawn();
     REQUIRE(!fresh.IsNull());
     CHECK(bench.Member(fresh, PairFieldId, PairAId) == 1);
@@ -1697,7 +1707,7 @@ TEST(ScriptReload_StructRevision) {
     CHECK(bench.runtime.RetiredValueRecords() == 0);
     CHECK(bench.Member(counter, PairFieldId, PairAId) == -1);
     REQUIRE(bench.Tick(counter));
-    CHECK(bench.Score(counter) == 25);
+    CHECK(bench.Score(counter) == 27);
 }
 
 // 교체 대기 중 struct revision(b4b-D5·D7): Borrow 중 객체는 옛 클래스 revision이라 형식이 바뀐
@@ -1729,21 +1739,23 @@ TEST(ScriptReload_StructRevisionPending) {
 
     CHECK(bench.CurrentRevision(counter) == 0);
     CHECK(bench.Member(counter, PairFieldId, PairAId) == -1);
-    CHECK(bench.Score(counter) == 2);
+    CHECK(bench.Score(counter) == 3);
     bench.runtime.NotifyFrameEnd();
     CHECK(bench.runtime.PendingReplacements() == 0);
     CHECK(bench.runtime.RetiredClassRecords() == 0);
     CHECK(bench.runtime.RetiredValueRecords() == 0);
     CHECK(scene.types.Stats().retiredTypes == 0);
     CHECK(bench.CurrentRevision(counter) == 2);
+    CHECK(bench.Member(counter, PairFieldId, PairAId) == 2);
     CHECK(bench.Member(counter, PairFieldId, PairBId) == 20);
-    CHECK(bench.Score(counter) == 2);
+    CHECK(bench.Score(counter) == 3);
     logs.Pump();
     CHECK(CapturedScriptLogs.Contains("Sparks field P of class Counter changed its type"));
 }
 
 // Sparks enum revision(EI6b4b2): case를 더하면 enum이 새 revision이 되고 그것을 쓰는 클래스도
-// R2다. 옛 기록은 회수되고 필드는 그대로 돈다.
+// R2다. 옛 기록은 회수되고, 쓴 필드 값은 case 이름으로 옮겨진다(EI6b4c1 — Calm의 번호가 0에서
+// 1로 바뀌어도 Calm이다).
 TEST(ScriptReload_EnumRevision) {
     SystemAllocator allocator;
     Scene scene(allocator);
@@ -1768,7 +1780,7 @@ TEST(ScriptReload_EnumRevision) {
     CHECK(scene.types.Stats().boundToRetired == 0);
     CHECK(bench.runtime.RetiredValueRecords() == 0);
     REQUIRE(bench.Tick(counter));
-    CHECK(bench.Score(counter) == 3);
+    CHECK(bench.Score(counter) == 11);
 }
 
 // 값 타입 되돌리기(b4b-D6): struct 변경과 받지 않는 기반 변경을 함께 하면 거부되고 struct는 옛
@@ -1796,7 +1808,7 @@ TEST(ScriptReload_StructRevisionRollback) {
     CHECK(bench.runtime.RetiredValueRecords() == 0);
     CHECK(bench.Member(counter, PairFieldId, PairBId) == -1);
     REQUIRE(bench.Tick(counter));
-    CHECK(bench.Score(counter) == 2);
+    CHECK(bench.Score(counter) == 3);
 
     auto revised = bench.Reload(second);
     REQUIRE(Applied(revised, bench));
@@ -1821,6 +1833,7 @@ TEST(ScriptReload_StructAllocationFailures) {
         REQUIRE(bench.Start(first));
         const ObjectHandle counter = bench.Spawn();
         REQUIRE(!counter.IsNull());
+        REQUIRE(bench.Tick(counter));
         failing.FailOnAttempt(attempt);
         auto report = bench.Reload(second);
         failing.DisableFailure();
@@ -1829,6 +1842,7 @@ TEST(ScriptReload_StructAllocationFailures) {
         if (report) {
             applied = true;
             CHECK(bench.ValueRevision(PairType, TypeKind::Struct) == 2);
+            CHECK(bench.Member(counter, PairFieldId, PairAId) == 2);
             CHECK(bench.Member(counter, PairFieldId, PairBId) == 20);
             CHECK(bench.Member(fresh, PairFieldId, PairBId) == 20);
             continue;
@@ -1842,8 +1856,9 @@ TEST(ScriptReload_StructAllocationFailures) {
         CHECK(bench.Member(fresh, PairFieldId, PairBId) == -1);
         CHECK(scene.types.Stats().retiredTypes == 0);
         CHECK(bench.runtime.RetiredValueRecords() == 0);
+        CHECK(bench.Member(counter, PairFieldId, PairAId) == 2);
         REQUIRE(bench.Tick(counter));
-        CHECK(bench.Score(counter) == 2);
+        CHECK(bench.Score(counter) == 7);
     }
 
     CHECK(applied);

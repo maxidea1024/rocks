@@ -242,7 +242,29 @@ Result<void> OutputLog::UpdateRowHeight() noexcept {
     }
 
     rowHeight_ = height;
+    rowGeneration_ = shaper_->ShapingGeneration();
     return Result<void>::Success();
+}
+
+void OutputLog::ApplyTextContext(const UiHostServices& host) noexcept {
+    Element::ApplyTextContext(host);
+    if (!initialized_ || shaper_->ShapingGeneration() == rowGeneration_) {
+        return;
+    }
+
+    // 글꼴 언어가 바뀌었다(9.3절 LZ3f4) — 줄 높이가 달라질 수 있으므로 다시 재고, 보이는 행을 다시
+    // 묶어 새 글리프로 셰이핑한다(범위 기준·끝 따라가기는 그대로 — 줄 높이가 커져도 끝에 붙어
+    // 있던 로그는 끝을 보인다). 재기가 실패하면 옛 높이로 두고 세대도 그대로라 다음 문구 적용 때
+    // 다시 시도한다(행은 그래도 새 글리프로 다시 셰이핑한다).
+    const Optional<uint64> anchor = list_->RangeAnchorKey();
+    if (auto measured = UpdateRowHeight(); !measured) {
+        Log::Warning(LogToolElements,
+                     "The output log row height could not be measured in the new font language: "
+                     "{Error}",
+                     ErrorCodeName(measured.Error()));
+    }
+
+    RefreshRows(anchor);
 }
 
 Result<void> OutputLog::BuildTopBar(VerticalStack& stack) noexcept {
@@ -609,6 +631,16 @@ void OutputLog::Refilter(bool forceTail) noexcept {
                      failures, ErrorCodeName(lastFailure));
     }
 
+    // 거르기를 바꿨거나 사용자가 위로 스크롤하지 않았으면 끝으로 간다(UE RequestForceScroll·
+    // bIsUserScrolled).
+    if (forceTail) {
+        followTail_ = true;
+    }
+
+    RefreshRows(anchor);
+}
+
+void OutputLog::RefreshRows(Optional<uint64> anchor) noexcept {
     list_->Refresh();
     if (anchor) {
         if (auto kept = list_->SetRangeAnchorKey(*anchor); !kept) {
@@ -616,12 +648,6 @@ void OutputLog::Refilter(bool forceTail) noexcept {
             Log::Debug(LogToolElements, "The output log range anchor was filtered out: {Error}",
                        ErrorCodeName(kept.Error()));
         }
-    }
-
-    // 거르기를 바꿨거나 사용자가 위로 스크롤하지 않았으면 끝으로 간다(UE RequestForceScroll·
-    // bIsUserScrolled).
-    if (forceTail) {
-        followTail_ = true;
     }
 
     if (followTail_) {
@@ -860,6 +886,7 @@ void OutputLog::ApplyOutputStyle(const OutputLogStyle& style) noexcept {
         }
     }
 
+    const Optional<uint64> anchor = list_ ? list_->RangeAnchorKey() : Optional<uint64>{};
     const OutputLogStyle previous = style_;
     style_ = style;
     if (initialized_ && !(previous.text.font == style.text.font)) {
@@ -878,7 +905,7 @@ void OutputLog::ApplyOutputStyle(const OutputLogStyle& style) noexcept {
     }
 
     if (list_) {
-        list_->Refresh();
+        RefreshRows(anchor);
     }
 
     InvalidateLayout();

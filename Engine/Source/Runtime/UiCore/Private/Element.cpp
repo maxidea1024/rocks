@@ -989,6 +989,49 @@ void Element::SetClipToBounds(bool enabled) noexcept {
     InvalidatePaintPlan();
 }
 
+void Element::SetFlowDirectionPreference(FlowDirectionPreference preference) noexcept {
+    if (flowPreference_ == preference) {
+        return;
+    }
+
+    flowPreference_ = preference;
+    // Inherit 자손은 기하가 같아도 자기 자식을 다르게 놓으므로 자손 배치도 다시 한다.
+    MarkSubtreeArrangeDirty(*this);
+    InvalidateArrangement();
+}
+
+FlowDirectionPreference Element::GetFlowDirectionPreference() const noexcept {
+    return flowPreference_;
+}
+
+FlowDirection Element::ComputeFlowDirection() const noexcept {
+    for (const Element* current = this; current; current = current->parent_) {
+        switch (current->flowPreference_) {
+        case FlowDirectionPreference::LeftToRight:
+            return FlowDirection::LeftToRight;
+        case FlowDirectionPreference::RightToLeft:
+            return FlowDirection::RightToLeft;
+        case FlowDirectionPreference::Culture:
+            return GetLocalizedLayoutDirection();
+        case FlowDirectionPreference::Inherit:
+            break;
+        }
+    }
+
+    return GetLocalizedLayoutDirection();
+}
+
+FlowDirection Element::SlotFlowDirection() const noexcept {
+    return ComputeFlowDirection();
+}
+
+void Element::MarkSubtreeArrangeDirty(Element& root) noexcept {
+    root.arrangeDirty_ = true;
+    for (usize i = 0; i < root.ChildCount(); ++i) {
+        MarkSubtreeArrangeDirty(*root.ChildAt(i));
+    }
+}
+
 Geometry Element::ClipGeometry() const noexcept {
     return geometry_;
 }

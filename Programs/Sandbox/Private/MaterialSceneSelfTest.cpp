@@ -8555,6 +8555,33 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             Check(out.contactPresent, "scene T shadowed frame depth reads back");
         }
 
+        // voxel 반사 history다. 반사를 추적하지 않는 Forward+ view는 1×1 0이다(36.6a절 BW5a):
+        // 그 값을 읽어 0인지 보고 화면 크기 0으로 채운다(대조 함수는 두 경로를 같은 크기로 본다).
+        const auto readVoxelSpecular = [&](uint32 path, render::RenderHandle handle, usize pixels,
+                                           Array<uint8>& specularOut) noexcept {
+            if (path != VoxelSceneForwardPath) {
+                return ReadExported(device, handles, handle, pixels * 8, specularOut);
+            }
+
+            uint8 single[8] = {};
+            auto texture = handles.Texture(handle);
+            bool zero =
+                texture && device.ReadTexture(texture.Value(), 0, 0, Span<uint8>(single, 8)).IsOk();
+            for (const uint8 byte : single) {
+                zero = zero && byte == 0;
+            }
+
+            Check(zero, "scene V Forward+ voxel specular target is a 1x1 zero (not traced)");
+            if (!zero || !specularOut.TryResize(pixels * 8)) {
+                return false;
+            }
+
+            for (uint8& byte : specularOut) {
+                byte = 0;
+            }
+
+            return true;
+        };
         // 장면 V 시간 필터 run(36.4e절 VC7b)의 첫 프레임 history(irradiance·반사·device Z)다.
         if (ok && voxelScene && out.voxelSettings.temporalFilter && frame == FirstFrame) {
             const usize temporalPixels = static_cast<usize>(out.size.x) * out.size.y;
@@ -8569,8 +8596,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                     !info.historyDepth.IsNull() &&
                     ReadExported(device, handles, info.historyLighting, temporalPixels * 8,
                                  voxel.temporalFirstLighting) &&
-                    ReadExported(device, handles, info.historySpecular, temporalPixels * 8,
-                                 voxel.temporalFirstSpecular) &&
+                    readVoxelSpecular(path, info.historySpecular, temporalPixels,
+                                      voxel.temporalFirstSpecular) &&
                     ReadExported(device, handles, info.historyDepth, temporalPixels * sizeof(float),
                                  voxel.temporalFirstDepth);
                 Check(read, "scene V temporal first frame history reads back");
@@ -8612,8 +8639,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                                       !info.historySpecular.IsNull() &&
                                       ReadExported(device, handles, info.historyLighting,
                                                    directPixels * 8, temporal.irradiance) &&
-                                      ReadExported(device, handles, info.historySpecular,
-                                                   directPixels * 8, temporal.specular);
+                                      readVoxelSpecular(path, info.historySpecular, directPixels,
+                                                        temporal.specular);
                     temporal.temporalFrame = info.temporalFrame;
                     for (const render::RenderViewResult& result : renderer.Views()) {
                         if (result.view.id == id && !result.reflectionCapture &&

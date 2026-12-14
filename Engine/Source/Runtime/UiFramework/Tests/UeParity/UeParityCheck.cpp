@@ -41,6 +41,41 @@ StringView NodeName(const SceneDesc& scene, uint16 node) noexcept {
     return node == WindowIndex ? StringView("window") : scene.nodes[node].id;
 }
 
+const LayoutLine* FindLine(Span<const LayoutLine> lines, uint16 node) noexcept {
+    for (const LayoutLine& line : lines) {
+        if (line.node == node) {
+            return &line;
+        }
+    }
+
+    return nullptr;
+}
+
+void AppendLine(StringBuilder<ValueBytes>& text, const LayoutLine* line) noexcept {
+    if (line == nullptr) {
+        text.Append("absent");
+        return;
+    }
+
+    text.AppendFormat("{} {} {} {} {}", line->x, line->y, line->w, line->h, line->scale);
+}
+
+constexpr StringView Wildcard = "*";
+
+// 차이 표 패턴이다: "*"은 모두, "*"로 끝나면 앞부분으로 시작하는 값이다(UeParityDifferences.h).
+bool Matches(StringView pattern, StringView value) noexcept {
+    if (pattern == Wildcard) {
+        return true;
+    }
+
+    if (pattern.EndsWith(Wildcard, StringComparison::CaseSensitive)) {
+        return value.StartsWith(pattern.SliceBytes(0, pattern.ByteCount() - Wildcard.ByteCount()),
+                                StringComparison::CaseSensitive);
+    }
+
+    return pattern == value;
+}
+
 bool HasScene(StringView id) noexcept {
     for (const SceneDesc& scene : Scenes) {
         if (scene.id == id) {
@@ -66,8 +101,8 @@ public:
     void Report(StringView item, StringView ue, StringView rocks) noexcept {
         for (usize i = 0; i < KnownDifferences.Size(); ++i) {
             const ParityDifference& difference = KnownDifferences[i];
-            if (difference.scene == scene_.id && difference.item == item && difference.ue == ue &&
-                difference.rocks == rocks) {
+            if (Matches(difference.scene, scene_.id) && Matches(difference.item, item) &&
+                difference.ue == ue && difference.rocks == rocks) {
                 used_[i] = true;
                 return;
             }
@@ -82,41 +117,28 @@ public:
         passed_ = false;
     }
 
+    // 마디마다 줄을 비교한다. 접혀 줄이 없는 마디는 absent다(47.3절).
     void CompareLayout(Span<const LayoutLine> rocks) noexcept {
-        if (rocks.Size() != scene_.layout.Size()) {
-            Log::Error(LogUeParityCheck,
-                       "Scene {Scene}: {Rocks} Rocks layout lines for {Ue} UE lines", scene_.id,
-                       rocks.Size(), scene_.layout.Size());
-            passed_ = false;
-            return;
-        }
-
-        for (usize i = 0; i < rocks.Size(); ++i) {
-            const LayoutLine& expected = scene_.layout[i];
-            const LayoutLine& actual = rocks[i];
-            if (expected.node != actual.node) {
-                Log::Error(LogUeParityCheck,
-                           "Scene {Scene}: layout line {Line} is node {Ue} in UE, {Rocks} in Rocks",
-                           scene_.id, i, NodeName(scene_, expected.node),
-                           NodeName(scene_, actual.node));
-                passed_ = false;
+        for (usize node = 0; node < scene_.nodes.Size(); ++node) {
+            const LayoutLine* expected = FindLine(scene_.layout, static_cast<uint16>(node));
+            const LayoutLine* actual = FindLine(rocks, static_cast<uint16>(node));
+            if (expected == nullptr && actual == nullptr) {
                 continue;
             }
 
-            if (NearlyEqual(expected.x, actual.x) && NearlyEqual(expected.y, actual.y) &&
-                NearlyEqual(expected.w, actual.w) && NearlyEqual(expected.h, actual.h) &&
-                NearlyEqual(expected.scale, actual.scale)) {
+            if (expected != nullptr && actual != nullptr && NearlyEqual(expected->x, actual->x) &&
+                NearlyEqual(expected->y, actual->y) && NearlyEqual(expected->w, actual->w) &&
+                NearlyEqual(expected->h, actual->h) &&
+                NearlyEqual(expected->scale, actual->scale)) {
                 continue;
             }
 
             StringBuilder<ItemBytes> item(allocator_);
             StringBuilder<ValueBytes> ue(allocator_);
             StringBuilder<ValueBytes> rock(allocator_);
-            item.AppendFormat("layout.{}", NodeName(scene_, expected.node));
-            ue.AppendFormat("{} {} {} {} {}", expected.x, expected.y, expected.w, expected.h,
-                            expected.scale);
-            rock.AppendFormat("{} {} {} {} {}", actual.x, actual.y, actual.w, actual.h,
-                              actual.scale);
+            item.AppendFormat("layout.{}", scene_.nodes[node].id);
+            AppendLine(ue, expected);
+            AppendLine(rock, actual);
             Report(item.View(), ue.View(), rock.View());
         }
     }
@@ -213,7 +235,8 @@ bool CheckUeParitySuite(Allocator& allocator, ParitySuite suite) noexcept {
     bool passed = true;
     // 장면이 없어진 차이 항목은 어느 묶음에도 안 걸려 조용히 남으므로 묶음마다 실패로 본다.
     for (const ParityDifference& difference : KnownDifferences) {
-        if (!ue_parity_check_file::HasScene(difference.scene)) {
+        if (difference.scene != ue_parity_check_file::Wildcard &&
+            !ue_parity_check_file::HasScene(difference.scene)) {
             Log::Error(ue_parity_check_file::LogUeParityCheck,
                        "Known difference {Scene} {Item} names an unknown scene; remove it",
                        difference.scene, difference.item);
@@ -243,6 +266,8 @@ bool CheckUeParitySuite(Allocator& allocator, ParitySuite suite) noexcept {
 
     for (usize i = 0; i < KnownDifferences.Size(); ++i) {
         const ParityDifference& difference = KnownDifferences[i];
+        // 모든 장면 항목("*")은 쓰임 검사에서 빠진다. 같은 원인의 고정 장면 항목 하나가 대신
+        // 검사된다.
         bool inSuite = false;
         for (const SceneDesc& scene : Scenes) {
             inSuite = inSuite || (scene.suite == suite && scene.id == difference.scene);

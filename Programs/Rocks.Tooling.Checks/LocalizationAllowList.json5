@@ -354,6 +354,7 @@
     {symbol: "TextFilterTarget::TestText", name: "value", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "TextLabel::GetText", name: "return", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "TextLabel::SetShapedText", name: "source", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
+    {symbol: "TextLabel::ShapeValue", name: "value", reason: "runtime value (number, file name, measured amount) shaped as Text::FromValue; a StringView keeps the per-frame unchanged check free of allocation"},
     {symbol: "TextShaper::FindWordBoundaries", name: "utf8", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "TextShaper::ShapeRuns", name: "plain", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "TextShaper::ShapeStyled", name: "resolved", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},

@@ -4,6 +4,7 @@
 #include <Localization/RichTextMarkup.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Text/PlainLabel.h>
 
 #include "RichTextLinkTarget.h"
 #include "RichTextObjectText.h"
@@ -164,7 +165,7 @@ Result<void> RichText::SetOverflow(TextOverflow overflow) noexcept {
     }
 
     if (overflow != TextOverflow::Clip) {
-        auto marker = shaper_->ShapeEllipsis(allocator_, style_.font.size);
+        auto marker = MakeEllipsisMarker(allocator_, shaper_, style_.font.size);
         if (!marker) {
             return Result<void>::Failure(marker.Error());
         }

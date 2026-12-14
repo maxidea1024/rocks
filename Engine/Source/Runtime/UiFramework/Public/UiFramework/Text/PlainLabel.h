@@ -46,5 +46,18 @@ ROCKS_UIFRAMEWORK_API Text BlankIfEmpty(const Text& text) noexcept;
 ROCKS_UIFRAMEWORK_API Result<SharedPtr<TextLabel>>
 MakeStyledLabel(Allocator& allocator, const SharedPtr<TextShaper>& shaper, const Text& text,
                 const FontStyle& style) noexcept;
+// 말줄임 표지("…")를 본문과 같은 셰이퍼·글꼴 크기로 만든다(TextLabel::SetEllipsisMarker에 넘긴다
+// — UE도 같은 글꼴로 표지를 셰이핑한다). 표지는 Invariant("…")에 묶인 트리 밖 레이블이라, 표지를
+// 쓰는 레이블이 측정 때 다시 풀어 글꼴 언어가 바뀌면 새 글리프로 다시 셰이핑한다(Docs/Design/
+// Localization 9.3절 LZ3f4). 표지 자신은 그리지 않는다(쓰는 레이블이 글리프를 빌려 그린다). 여러
+// 레이블이 공유해도 된다. 오류: null shaper·잘못된 크기 InvalidArgument, 셰이핑 오류, 한 줄·폭 있는
+// "…"가 아니면 InvalidArgument다. allocator는 표지보다 오래 살아야 한다.
+//
+// 사용 예:
+//   auto marker = MakeEllipsisMarker(allocator, shaper, fontSize);
+//   if (marker) { label->SetEllipsisMarker(marker.Value()); }
+ROCKS_UIFRAMEWORK_API Result<SharedPtr<TextLabel>>
+MakeEllipsisMarker(Allocator& allocator, const SharedPtr<TextShaper>& shaper,
+                   float fontSize) noexcept;
 
 } // namespace rocks::ui

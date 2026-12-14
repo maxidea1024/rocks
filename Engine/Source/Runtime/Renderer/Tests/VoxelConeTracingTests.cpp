@@ -536,6 +536,52 @@ TEST(VoxelConeTracing_InjectionReference) {
                                        1200.0) == 1.0);
 }
 
+// 가시성 광선은 세밀한 단계 창을 벗어나면 더 넓은 단계에서 같은 점부터 이어 걷는다(36.6a절 BW5a).
+// 단계 0(voxel 10 cm, 창 x 0–320)은 비었고 단계 1(voxel 20 cm, 창 x 0–640)의 페이지 (1, 0, 0)이
+// 꽉 찼다: (100, 100, 100)에서 +X 광선은 단계 0 창 밖 x 320부터 단계 1의 벽을 만난다.
+TEST(VoxelConeTracing_VisibilityContinuesOutsideFineWindow) {
+    render::VoxelConeTracingSettings settings;
+    settings.levels = 2;
+    settings.pagesPerAxis = 2;
+    settings.minVoxelSize = 10.0f;
+    SystemAllocator allocator;
+    Array<uint8> atlas(allocator);
+    REQUIRE(atlas.TryResize(128u * 128u * 128u * 4u));
+    for (usize index = 0; index < atlas.Size(); ++index) {
+        atlas[index] = 0;
+    }
+
+    for (uint32 z = 0; z < 16; ++z) {
+        for (uint32 y = 0; y < 16; ++y) {
+            for (uint32 x = 0; x < 16; ++x) {
+                SetAtlasVoxel(atlas, settings, 1, x, y, z, 255);
+            }
+        }
+    }
+
+    // 표는 단계마다 페이지 2³(단계 0 칸 0–7, 단계 1 칸 8–15)이고, 단계 1 칸 (1, 0, 0)만 brick
+    // 1이다.
+    uint32 table[16];
+    for (uint32& texel : table) {
+        texel = render::VoxelNoBrick;
+    }
+
+    table[8 + 1] = 1;
+    const IntVec3 origins[2] = {IntVec3(0, 0, 0), IntVec3(0, 0, 0)};
+    const render::VoxelOpacitySource source{settings, Span<const uint32>(table, 16), atlas.View(),
+                                            Span<const IntVec3>(origins, 2)};
+    CHECK(render::SampleVoxelOpacity(source, 0, Vec3d(330.0, 100.0, 100.0)) == -1.0);
+    CHECK(render::SampleVoxelOpacity(source, 1, Vec3d(400.0, 100.0, 100.0)) == 1.0);
+    // 창 밖에서 이어 걸어 벽에 막힌다(예전에는 창 밖에서 멈춰 1이었다).
+    CHECK(render::VoxelLightVisibility(source, 0, Vec3d(100.0, 100.0, 100.0), Vec3d(1, 0, 0),
+                                       1200.0) < 0.01);
+    // 벽 앞에서 끝나는 광선과 반대 방향(단계 1도 비었다)은 열려 있다.
+    CHECK(render::VoxelLightVisibility(source, 0, Vec3d(100.0, 100.0, 100.0), Vec3d(1, 0, 0),
+                                       200.0) == 1.0);
+    CHECK(render::VoxelLightVisibility(source, 0, Vec3d(100.0, 100.0, 100.0), Vec3d(-1, 0, 0),
+                                       1200.0) == 1.0);
+}
+
 // GI 요청은 계획 14.3절 순서에서 다음 쓸 수 있는 방식으로 내려간다: VoxelConeTracing을 쓸 수 있으면
 // Radia·RayTraced 요청이 그것이 되고, 장치가 못 하면 사유 NoDeviceSupport로 None이 된다.
 TEST(VoxelConeTracing_LoweringOrder) {

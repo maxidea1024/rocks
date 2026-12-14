@@ -29,6 +29,11 @@
 // - 직전 다시 만들기가 실패했으면 의존 지도에 없는 원문 변경도 다시 시도한다(없던 include 파일을
 // 만든
 //   경우 — 실패한 전처리는 폐포를 남기지 않는다).
+// - 머티리얼 묶음(Project 라이브러리 — Docs/Design/MaterialSystem 11.6절 "MDS-1 세부"): Rebuild가
+//   형식의 묶음을 바꾼다. 머티리얼 job 실패·묶음 정규화 문제(Collision·Inconsistent·
+//   UnknownVertexInput)는 그 묶음만 빼고 다시 묶는다(머티리얼 하나가 깨져도 나머지는 라이브러리에
+//   남는다 — 너겟 적중이라 컴파일은 처음 한 번뿐). 엔진 job 실패만 형식 전체 실패다(이전 유지).
+//   받아들인 묶음은 형식에 저장되고 원문 변경 Reload도 그 묶음으로 같은 규칙대로 다시 만든다.
 //
 // 사용 예:
 //   ShaderLibraryReloaderDesc desc;
@@ -45,6 +50,11 @@
 //   const StringView changed[] = {"/Engine/Private/Tonemap.rsf"};
 //   ShaderReloadReport reload(allocator);
 //   (void)libraries.Reload(changed, false, reload);
+//   ...
+//   // Project reloader: 머티리얼 묶음을 바꾼다(빌린 값 — 호출 동안 산다).
+//   ShaderBundleRebuildReport rebuilt(allocator);
+//   (void)projectLibraries.Rebuild("D3D12_SM6", bundles, rebuilt);
+//   for (const ShaderDroppedBundle& dropped : rebuilt.dropped) { ... dropped.asset ... }
 //
 // 스레드: Build·Reload는 내부 잠금으로 차례로 돈다(관리자 Compile을 겹쳐 부르지 않는다).
 // CopyLibrary·Revision·FormatCount는 어느 스레드에서나 부를 수 있고 다시 만드는 동안에도 짧은
@@ -86,10 +96,30 @@ enum class ShaderReloadOutcome : uint8 {
 
 ROCKS_SHADERCOMPILER_API const char* ShaderReloadOutcomeName(ShaderReloadOutcome outcome) noexcept;
 
+// 라이브러리에서 뺀 머티리얼 묶음의 이유다.
+enum class ShaderBundleDropReason : uint8 {
+    // 그 묶음의 job이 실패했다.
+    JobFailed,
+    // 묶음 정규화 문제다(ShaderLibraryBundleProblemKind와 같은 뜻).
+    Collision,
+    Inconsistent,
+    UnknownVertexInput
+};
+
+ROCKS_SHADERCOMPILER_API const char* ShaderBundleDropReasonName(ShaderBundleDropReason reason) noexcept;
+
+// 뺀 머티리얼 묶음 하나다(묶음 id마다 한 번 — asset은 그 묶음의 첫 머티리얼).
+struct ShaderDroppedBundle {
+    uint64 bundleId = EngineShaderBundleId;
+    AssetId asset{};
+    ShaderBundleDropReason reason = ShaderBundleDropReason::JobFailed;
+};
+
 // 다시 만들기 한 번의 결과다.
 struct ShaderReloadReport {
     explicit ShaderReloadReport(Allocator& allocator) noexcept
-        : diagnostics(allocator), failedType(allocator), failedFormat(allocator) {
+        : diagnostics(allocator), failedType(allocator), failedFormat(allocator),
+          dropped(allocator) {
     }
 
     ShaderReloadOutcome outcome = ShaderReloadOutcome::NoShaderAffected;
@@ -105,6 +135,25 @@ struct ShaderReloadReport {
     // 첫 실패 job의 타입 이름과 형식 id다(없으면 빈 값).
     String failedType;
     String failedFormat;
+    // 이번에 뺀 머티리얼 묶음이다(Project — 형식 순). failedJobs·diagnostics에는 뺀 묶음의 실패도
+    // 들어간다.
+    Array<ShaderDroppedBundle> dropped;
+};
+
+// Rebuild 한 번의 결과다. outcome은 Unchanged·Rebuilt·Failed(엔진 job 실패 — 이전 유지)다.
+struct ShaderBundleRebuildReport {
+    explicit ShaderBundleRebuildReport(Allocator& allocator) noexcept
+        : dropped(allocator), diagnostics(allocator), failedType(allocator) {
+    }
+
+    ShaderReloadOutcome outcome = ShaderReloadOutcome::Unchanged;
+    // 실패한 job 수(뺀 묶음의 job 포함)다.
+    uint32 failedJobs = 0;
+    Array<ShaderDroppedBundle> dropped;
+    // 위치를 해석해 합친 실패 진단이다(SSD72).
+    Array<ShaderDiagnostic> diagnostics;
+    // 첫 실패 job의 타입 이름이다(없으면 빈 값).
+    String failedType;
 };
 
 class ROCKS_SHADERCOMPILER_API ShaderLibraryReloader final {
@@ -137,6 +186,22 @@ public:
     // 그대로)만 Result 실패이고 job 실패는 report.outcome Failed다.
     Result<void> Reload(Span<const StringView> changed, bool everything, ShaderReloadReport& report,
                         const ShaderCompileControl& control = {}) noexcept;
+
+    // formatId 라이브러리의 머티리얼 묶음을 bundles(그 형식 id의 것만 쓴다 — 빌린 값, 호출 동안
+    // 산다)로 바꿔 다시 만든다(위 설명의 빼기 규칙). byte가 바뀌면 revision을 올린다. report는 먼저
+    // 비운다. 오류: Engine reloader·형식 id가 빔 InvalidArgument, 만들지 않은 형식 NotFound, 취소
+    // Cancelled(이전 유지), 그 밖은 CompileShaderLibrary의 실행 오류(할당·관리자). 엔진 job 실패는
+    // Result 성공에 report.outcome Failed다.
+    Result<void> Rebuild(StringView formatId, Span<const MaterialShaderBundle> bundles,
+                         ShaderBundleRebuildReport& report,
+                         const ShaderCompileControl& control = {}) noexcept;
+
+    // formatId 라이브러리에 든 머티리얼 묶음 id(받아들인 것 — 정렬 없음, 중복 없음)를 out에 둔다(out은
+    // 먼저 비운다). 만들지 않은 형식이면 빈 목록이다. 짧은 잠금만 잡는다. 할당 실패만 OutOfMemory다.
+    Result<void> ReadyBundles(StringView formatId, Array<uint64>& out) const noexcept;
+
+    // bundleId가 formatId 라이브러리에 든 머티리얼 묶음인가(할당 없음, 짧은 잠금).
+    bool ContainsReadyBundle(StringView formatId, uint64 bundleId) const noexcept;
 
     // virtualPath에 의존하는 셰이더 타입 이름 해시를 out에 둔다(out은 먼저 비운다 — 시험·진단).
     Result<void> DependentTypes(StringView virtualPath, Array<uint64>& out) const noexcept;

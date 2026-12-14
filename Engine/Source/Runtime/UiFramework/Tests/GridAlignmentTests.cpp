@@ -24,7 +24,9 @@ TEST(UiFramework_GridNudgeOffsetsContentWithoutChangingTrackSize) {
     CHECK(grid.GetDesiredSize() == Vec2(18, 18));
     REQUIRE(grid.Arrange(Geometry::Root({64, 40}, {})));
     CHECK(item.Value()->GetGeometry().size == Vec2(10, 6));
-    CHECK(item.Value()->GetGeometry().layout.Apply({0, 0}) == Vec2(45, 16));
+    // 세로 가운데는 UE AlignChild 가운데: 여백 차이(앞 - 뒤)의 절반만큼 더 민다(LayoutUtils.h
+    // 664행).
+    CHECK(item.Value()->GetGeometry().layout.Apply({0, 0}) == Vec2(45, 16 + (4 - 8) / 2));
     auto other = SharedPtr<SizeBox>::TryMake(allocator, allocator);
     REQUIRE(other && grid.TryAddSlot(other.Value(), {.layer = 1}));
     REQUIRE(!grid.SetSlot(*item.Value(), {.rowSpan = 0}));
@@ -42,7 +44,7 @@ TEST(UiFramework_GridNudgeOffsetsContentWithoutChangingTrackSize) {
     CHECK(uniform.GetDesiredSize() == Vec2(36, 18));
     REQUIRE(uniform.Arrange(Geometry::Root({128, 40}, {})));
     CHECK(item.Value()->GetGeometry().size == Vec2(10, 6));
-    CHECK(item.Value()->GetGeometry().layout.Apply({0, 0}) == Vec2(112, 15));
+    CHECK(item.Value()->GetGeometry().layout.Apply({0, 0}) == Vec2(112, 15 + (4 - 8) / 2));
 }
 
 } // namespace rocks::ui

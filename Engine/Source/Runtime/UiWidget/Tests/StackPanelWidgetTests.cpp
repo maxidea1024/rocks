@@ -69,7 +69,9 @@ TEST(UiWidget_StackAndAlignedSlotsSurviveTemplateInstantiation) {
     REQUIRE(icon && icon->GetSlotPlacement());
     CHECK(*icon->GetSlotPlacement() == placement);
     CHECK(icon->GetGeometry().size == Vec2(12, 8));
-    CHECK(icon->GetGeometry().layout.Apply({0, 0}) == Vec2(82, 25));
+    // 세로 가운데는 UE AlignChild 가운데: 여백 차이(앞 - 뒤)의 절반만큼 더 민다(LayoutUtils.h
+    // 664행).
+    CHECK(icon->GetGeometry().layout.Apply({0, 0}) == Vec2(82, 25 + (2 - 4) / 2));
     auto live = content->TakeElement(objects);
     REQUIRE(live && live.Value()->ChildCount() == 1);
     REQUIRE(content->RemoveChild(objects, item.Value().Handle()));

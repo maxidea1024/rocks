@@ -362,12 +362,19 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
                                   ? math::Min(settings.brickUpdatesPerFrame, materialUpdateLimit)
                                   : settings.brickUpdatesPerFrame,
                               state.updates);
-    // 직접광의 가시성 광선은 같은 단계만 읽는다. 다른 페이지의 그림자까지 바뀔 수 있어
-    // 갱신한 페이지와 같은 단계 전체를 무효화한다. 다중 반사는 단계 사이를 추적한다.
-    state.validRadianceLevels &= ~state.clipmap.ChangedLevels();
+    // 직접광의 가시성 광선은 창을 벗어나면 더 넓은 단계를 읽는다(36.6a절 BW5a). 다른 페이지의
+    // 그림자까지 바뀔 수 있어 갱신한 단계와 그보다 세밀한 단계 전체를 무효화한다. 다중 반사는
+    // 단계 사이를 추적한다.
+    uint32 changedLevels = state.clipmap.ChangedLevels();
     for (const VoxelPageUpdate& update : state.updates) {
-        state.validRadianceLevels &= ~(1u << update.level);
+        changedLevels |= 1u << update.level;
     }
+
+    for (uint32 coarser = changedLevels >> 1; coarser != 0; coarser >>= 1) {
+        changedLevels |= coarser;
+    }
+
+    state.validRadianceLevels &= ~changedLevels;
 
     // 이번 프레임 atlas(처음이면 새로 만들어 끝에 export, 아니면 import해 이어 쓴다)다. 새로 만들
     // 차례인데 voxel화할 페이지가 없으면(점유 없음) 만들지 않는다(쓰지 않은 텍스처를 내보내지

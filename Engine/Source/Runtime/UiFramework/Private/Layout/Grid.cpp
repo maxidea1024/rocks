@@ -272,8 +272,8 @@ Result<void> Grid::Arrange(const Geometry& geometry) noexcept {
 
         const AffineTransform2D offset{1, 0, 0, 1, position.x, position.y};
         const SlotPlacement placement{slot.padding, slot.horizontal, slot.vertical};
-        auto arranged =
-            placement.ArrangeChild(*child, GetGeometry().MakeChild(size, offset, {}, {}));
+        auto arranged = placement.ArrangeChild(
+            *child, GetGeometry().MakeChild(size, offset, {}, {}), FlowDirection::LeftToRight);
         if (!arranged) {
             return arranged;
         }

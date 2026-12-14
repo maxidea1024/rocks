@@ -208,7 +208,7 @@ ProgressWindowView::MakeItem(const ProgressWindowItem& item) noexcept {
     }
 
     // 주 글은 넘치면 말줄임과 전체 글 툴팁이다(UE는 줄바꿈·글자 줄임).
-    auto marker = shaper_->ShapeEllipsis(allocator_, ProgressWindowMainFontSize);
+    auto marker = ui::MakeEllipsisMarker(allocator_, shaper_, ProgressWindowMainFontSize);
     if (!marker) {
         return Result<ItemParts>::Failure(marker.Error());
     }

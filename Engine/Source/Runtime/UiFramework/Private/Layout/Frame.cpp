@@ -137,9 +137,10 @@ void Frame::SetContentAlignment(StackAlignment horizontal, StackAlignment vertic
 
 namespace {
 
-// 한 축에서 내용의 크기와 시작 위치를 정한다(Fill은 칸 전체).
-void PlaceAxis(StackAlignment alignment, float area, float desired, float& size,
-               float& start) noexcept {
+// 한 축에서 내용의 크기와 시작 위치를 정한다(Fill은 칸 전체). 가운데는 UE AlignChild와 같이 여백
+// 차이(before - after)의 절반만큼 더 민다(LayoutUtils.h 664행 — 47.6절).
+void PlaceAxis(StackAlignment alignment, float area, float desired, float before, float after,
+               float& size, float& start) noexcept {
     if (alignment == StackAlignment::Fill) {
         size = area;
         start = 0;
@@ -148,7 +149,7 @@ void PlaceAxis(StackAlignment alignment, float area, float desired, float& size,
 
     size = math::Min(area, desired);
     start = alignment == StackAlignment::Start    ? 0.0f
-            : alignment == StackAlignment::Center ? (area - size) * 0.5f
+            : alignment == StackAlignment::Center ? (area - size + before - after) * 0.5f
                                                   : area - size;
 }
 
@@ -158,14 +159,26 @@ Result<void> Frame::Arrange(const Geometry& geometry) noexcept {
     SetGeometry(geometry);
     Element* child = ChildAt(0);
     if (child != nullptr && child->GetVisibility() != Visibility::Collapsed) {
+        // RTL이면 여백 좌우와 가로 Start·End를 바꾼다(UE SBorder
+        // ArrangeSingleChild(GSlateFlowDirection) — 47.3.2절).
+        const bool rightToLeft = ComputeFlowDirection() == FlowDirection::RightToLeft;
+        const float left = rightToLeft ? padding_.z : padding_.x;
+        const float right = rightToLeft ? padding_.x : padding_.z;
+        StackAlignment horizontal = horizontal_;
+        if (rightToLeft && horizontal == StackAlignment::Start) {
+            horizontal = StackAlignment::End;
+        } else if (rightToLeft && horizontal == StackAlignment::End) {
+            horizontal = StackAlignment::Start;
+        }
+
         const Vec2 area(math::Max(0.0f, geometry.size.x - padding_.x - padding_.z),
                         math::Max(0.0f, geometry.size.y - padding_.y - padding_.w));
         const Vec2 desired = child->SlotDesiredSize();
         Vec2 size;
         Vec2 start;
-        PlaceAxis(horizontal_, area.x, desired.x, size.x, start.x);
-        PlaceAxis(vertical_, area.y, desired.y, size.y, start.y);
-        const AffineTransform2D offset{1, 0, 0, 1, padding_.x + start.x, padding_.y + start.y};
+        PlaceAxis(horizontal, area.x, desired.x, left, right, size.x, start.x);
+        PlaceAxis(vertical_, area.y, desired.y, padding_.y, padding_.w, size.y, start.y);
+        const AffineTransform2D offset{1, 0, 0, 1, left + start.x, padding_.y + start.y};
         return child->ArrangeInSlot(GetGeometry().MakeChild(size, offset, {}, {}));
     }
 

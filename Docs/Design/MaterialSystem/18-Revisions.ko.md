@@ -4,6 +4,8 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 130(초안) | 2026-12-15 | 11.6절 MDS-1 구현 기록(b330d626f), MDS-2 세부 — AssetSystem 22장 EPS11 listener(`OnPrepared`는 (AssetId, cookKey) 처음 보는 머티리얼만 Collect, `OnEntriesChanged`가 보유 기준 snapshot을 공유 묶음 객체 목록으로 바로 올림) |
+| 129(초안) | 2026-12-15 | 11.6절 MDS-1 세부: `DevelopmentMaterialBundles` 표 API, reloader `Rebuild`·빼기 규칙·`ReadyBundles`, 공급자 다시 만들기 스레드·`MaterialBundleState`, MDS3을 binding 함수 `CollectMaterialShaderBundles`로(셰이더 시스템 Collect 서명·원천 표는 그대로), 시험 |
 | 128(초안) | 2026-12-15 | 11.6절 SP-AS6 개발 머티리얼 셰이더 공급 설계(엔진 런타임 세션 요청 — AssetSystem EPS9): `ShaderProvider` `Project` 종류·이번 준비 패키지만 Collect해 불변 snapshot `DevelopmentMaterialBundles`·묶음 원천 잠금·요청 형식만·reloader `Rebuild`와 실패 묶음 빼기·기본 머티리얼은 장면 연결이 채택 묶음 게시를 기다림(무한 대기 대신 Fatal)·재진입 Collect binding·첫 요청은 빈 묶음·묶음 상태 Pending/Ready/Failed·로더 항목 기준 묶음 유지(교체·로더 파괴), 요청 MSR21·MRB10·MRD19·MAS14, 단계 MDS-1–4(리뷰 2차 반영) |
 | 127(초안) | 2026-12-14 | Plume 요청 반영: PUR2 — 6.9절 입자 공급 값 확인(빠진 값 없음), 8.4절 Plume 사용 대상 `PlumeSprite`·`PlumeRibbon`·`PlumeMesh`(UE bUsedWithNiagara*, 태그 유도, 자동 켜기 없음). PUR13 — 16절 MSR20 `ShaderMathSemantics`는 셰이더 시스템 소유 |
 | 126(초안) | 2026-12-14 | 8.4절: 스킨 사용 대상의 기본 입력 — 최종 정점 입력에 SkinnedMesh·SkinnedMeshMorph가 있으면 Record에 StaticMesh를 더한다(UE LocalVertexFactory skin cache passthrough, 렌더러 기본 pass 완전성 검사), 처리기 버전 Guid Material 2·인스턴스 4, 렌더 breakwater 78c593929 반입 |

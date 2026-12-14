@@ -123,13 +123,16 @@ public:
     float LineStride() const noexcept;
     Result<void> SetMinDesiredWidth(float width) noexcept;
     Result<void> CopyParagraphTo(TextLabel& target) const noexcept;
-    // 말줄임 표지(보통 "…")다. 넘침 정책(SetOverflow)이 표지를 쓸 때만 그린다. 표시는 전용
-    // 셰이핑 결과를 공유한다.
-    void SetEllipsisMarker(SharedPtr<const TextLabel> marker) noexcept;
+    // 말줄임 표지(보통 "…" — MakeEllipsisMarker)다. 넘침 정책(SetOverflow)이 표지를 쓸 때만
+    // 그린다. 표시는 전용 셰이핑 결과를 공유한다(여러 레이블이 같은 표지를 쓸 수 있다). 묶인
+    // 표지(BindText)는 이 레이블이 문구 적용 훅(ApplyTextContext)에서 다시 풀어 글꼴 언어가 바뀌면
+    // 새 글리프로 다시 셰이핑한다(Docs/Design/Localization 9.3절 LZ3f4) — 묶이지 않은 표지는
+    // 만든 쪽이 다시 셰이핑한다.
+    void SetEllipsisMarker(SharedPtr<TextLabel> marker) noexcept;
     // 넘침 정책이다(기본 Clip — UE와 같다). 표지가 없으면 정책과 상관없이 Clip이다.
     //
     // 사용 예(경로 — 끝이 중요한 글자):
-    //   label->SetEllipsisMarker(shape("…"));
+    //   label->SetEllipsisMarker(MakeEllipsisMarker(allocator, shaper, fontSize).Value());
     //   label->SetOverflow(TextOverflow::Start);   // "…/Content/Maps/Level_01.rmap"
     //   label->SetFullTextToolTip(true);            // 잘렸을 때만 전체 글자 툴팁
     void SetOverflow(TextOverflow overflow) noexcept;
@@ -141,8 +144,10 @@ public:
     bool IsElided() const noexcept;
     Span<const LabelVisibleRun> VisibleRuns() const noexcept;
     // 켜면 잘렸을 때만 글자 전체를 담은 글자 툴팁을 띄운다(UE보다 개선 — UE는 잘린 글자를 볼
-    // 방법이 없다). 이미 shaping한 결과를 복사하므로 다시 shaping하지 않는다. 끄면 이 레이블의
-    // 툴팁 factory를 지운다(다른 툴팁과 함께 쓰지 않는다).
+    // 방법이 없다). 묶이지 않은 레이블은 이미 shaping한 결과를 복사하므로 다시 shaping하지 않는다.
+    // 묶인 레이블은 같은 문구·양식·변환으로 묶은 레이블이라, 열린 채 언어·글꼴 언어가 바뀌어도
+    // 따라간다(Docs/Design/Localization 9.3절 LZ3f4). 끄면 이 레이블의 툴팁 factory를 지운다(다른
+    // 툴팁과 함께 쓰지 않는다).
     Result<void> SetFullTextToolTip(bool enabled) noexcept;
     // 글자 전체를 담은 툴팁(복사한 레이블 — 툴팁 줄바꿈 폭)을 만든다. 잘리지 않았으면 NotFound다.
     // 글자를 감싼 요소(RichText)가 자기 툴팁 칸에서 쓴다(27.9절).
@@ -204,6 +209,19 @@ public:
     // 원문 패턴을 보이고, 셰이핑 실패는 Error 로그와 함께 이전 글자를 둔다 — 어느 쪽이든 묶음은
     // 남는다.
     Result<void> RefreshText(const TextContextSnapshot& context) noexcept;
+    // value를 묶지 않고 fontSize의 보통 양식(Regular·자간 0)으로 셰이핑한다(shaper.Shape — owner가
+    // 트리 밖에서 그리는 값 레이블: 차트 눈금·상자 글자). 같은 shaper로 같은 크기·같은 글자를
+    // 셰이퍼 세대(TextShaper::ShapingGeneration)가 그대로일 때 이미 보이면 셰이핑하지 않는다 — 값이
+    // 자주 바뀌는 레이블을 매번 불러도 비용이 없고, 글꼴 언어가 바뀌면 같은 글자도 새 글리프로 다시
+    // 셰이핑한다(Docs/Design/Localization 9.3절 LZ3f4). 다른 경로(SetShapedText·BindText)로 글자를
+    // 바꾸면 기억이 지워진다. 묶여 있었으면 묶음이 풀린다(SetShapedText와 같다). 트리 안 레이블은
+    // 이것 대신 BindText(Text::FromValue(value))로 묶는다(언어가 바뀌면 스스로 다시 셰이핑한다).
+    // 오류: shaper.Shape의 오류(실패는 기억하지 않는다 — 다음 호출이 다시 셰이핑한다). Text::
+    // FromValue 할당 실패는 OutOfMemory다.
+    //
+    // 사용 예:
+    //   (void)label.ShapeValue(*shaper, "12.5 ms", fontSize);
+    Result<void> ShapeValue(TextShaper& shaper, StringView value, float fontSize) noexcept;
     // BindText로 묶인 문구가 있으면 참이다.
     bool IsTextBound() const noexcept;
     // 묶인 글자를 보일 때의 대소문자 변환이다(UE STextBlock::SetTransformPolicy — Docs/Design/
@@ -298,7 +316,7 @@ private:
     text::TextLayoutModel layout_;
     Array<PaintGlyph> positioned_;
     Array<usize> visualGlyphStarts_;
-    SharedPtr<const TextLabel> ellipsisMarker_;
+    SharedPtr<TextLabel> ellipsisMarker_;
     TextOverflow overflow_ = TextOverflow::Clip;
     bool fullTextToolTip_ = false;
     Array<LabelDecoration> decorations_;
@@ -330,9 +348,13 @@ private:
     Text boundText_;
     SharedPtr<TextShaper> boundShaper_;
     FontStyle boundStyle_{};
-    // 묶은 글자를 마지막으로 셰이핑한 셰이퍼 세대다(TextShaper::ShapingGeneration — 다르면 같은
-    // 글자도 다시 셰이핑한다).
+    // 묶은 글자(또는 ShapeValue 값)를 마지막으로 셰이핑한 셰이퍼 세대다(TextShaper::
+    // ShapingGeneration — 다르면 같은 글자도 다시 셰이핑한다).
     uint64 shapedGeneration_ = 0;
+    // ShapeValue로 지금 글자를 셰이핑한 shaper(비교에만 쓴다)와 글꼴 크기다. 다른 경로로 글자가
+    // 바뀌면 null이다.
+    const TextShaper* valueShaper_ = nullptr;
+    float valueSize_ = 0;
     // 묶인 글자를 보일 때의 대소문자 변환이다.
     TextTransformPolicy transformPolicy_ = TextTransformPolicy::None;
     // 묶인 문구를 셰이핑하는 동안 참이다(그동안의 SetShapedText는 묶음을 풀지 않는다).
