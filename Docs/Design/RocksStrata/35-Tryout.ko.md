@@ -123,6 +123,7 @@ Rocks:
 | ST10b3 | 셸 `ShellTryout`: 명령·툴바·알림·셸 동작(35.5절 6) — 끝(35.13절 8) | self-test |
 | ST10c | Pause·Resume·Toggle·Skip(ST10b3 뒤 — 셸 명령이 있어야 self-test가 된다) | EditorTests PI02, self-test |
 | ST10d | 여러 세션·Apply Simulation Changes·Outliner Tryout World 보기, 입력 scope(SP-IN1), 렌더 세션 영역(SP-RN5) | PI03·PI04·PI05 |
+| ST10f | 게임 시작 설명 연결(SP-GM1 — `BuildGameStartConfig`, 35.15절) | self-test |
 | ST10e | Tryout 게임 viewport(개정 10 — 맡는 쪽을 적음): Strata가 한다. 레벨 편집 viewport(ST9b)를 Tryout 동안 Tryout World 보기로 바꿔 그 자리에서 보이고(UE 기본 Play In "Selected Viewport" — Level Editor viewport 안, 새 창 보기는 후속), 게임 입력은 그 viewport 초점일 때만 세션에 준다(SP-IN1, Shift+F1 마우스 풀기 — UE). 장면을 render target에 그리는 경로는 렌더 세션 몫(SP-RN1 — 화면 마일스톤 진행 중)이고 세션별 렌더 캐시 영역은 SP-RN5다. 선행: ST9b(SP-RN1), SP-IN1 | self-test 캡처 |
 
 ### 35.10 ST10b1 구현 기록(개정 3)
@@ -167,7 +168,20 @@ Rocks:
 5. **시험.** EditorTests PI02는 `TryoutSession_PauseAndSingleStep`(ST10b2)이 본다. self-test Tryout 검사에 더한다: Pause 키 → 세션 pause·World pause·Pause 숨김·Resume 보임 → 셸 프레임 뒤 게임 시간 그대로 → Skip → 셸 프레임 뒤 `LastStep().singleStep` 한 번 → Resume → 게임 시간 다시 진행. 툴바 검사: 레벨 없을 때 블록 Play·Resume·Pause·Skip·Stop 가운데 보이는 것은 Play·Skip·Stop. 입력: EngineTests 키 이름 왕복, Win64·Android·iOS 매핑 시험이 있으면 Pause를 더한다.
 6. **구현 기록(ST10c).** 입력 `Key::Pause`(Win64 스캔코드 0x45 확장 아님·Android `AKEYCODE_BREAK`·iOS HID 0x48, 이름 "Pause"), `GenericCommandIds.h` 명령 3–6과 `PlayWorldTogglePauseChord`, `ShellTryout`의 `Pause`·`Resume`·`TogglePause`·`Skip`·`IsPaused`와 보임·켜짐 매핑(Toggle은 Running일 때 보이고 켜짐 — 키 전용), 툴바 항목 다섯(Resume은 Play 아이콘 — UE "PlayWorld.ResumePlaySession"도 재생 삼각형, UiCore `icons::Pause`·`icons::Skip` — `Common/Skip.svg`는 Rocks가 그린 삼각형과 막대). 무시(세션 없음·이미 그 상태)는 Info, Busy는 Warning이다. 시험: EngineTests 키 이름(`InputStateTests`의 Back과 같은 자리 — `Input_TouchIndexAllocator` 안 `KeyName` 검사, 표 크기는 `Input_KeyNamesCoverEveryKey`)·`InputActionKey_NamesRoundTrip` 기대표·iOS 매핑 표, 셸 self-test 툴바 검사(블록 8, 레벨 없이 Play 묶음 모두 꺼짐·Play·Skip·Stop만 보임)와 Tryout 검사(Pause 키 → pause·Resume 보임·Skip 켜짐 → 셸 프레임 셋 동안 게임 시간 그대로 → Skip → 다음 셸 프레임에 `singleStep`·고정 스텝 1 → 그다음 프레임 pause 유지 → Resume → 게임 시간 진행). `ToolBar.ppm` 캡처에서 Play·Skip·Stop만 꺼진 모양으로 보이는 것을 확인했다.
 
-### 35.15 개정 이력
+### 35.15 ST10f — 게임 시작 설명 연결(개정 11, SP-GM1 회신 — 런타임 GM1c cafe904d4)
+
+게임 실행 파일과 같은 설정으로 Tryout 게임을 시작한다(EngineRuntime 40장 ERD136·40.3절 — `Gameplay/GameStartConfig.h`).
+
+1. **만들기.** `ShellTryout`은 시작마다 새 `GameStartConfig`를 만들어 세션과 같은 수명으로 쥔다(세션을 부순 뒤 부순다 — `Game()`의 문자열을 `GameInstanceClient`가 가리킨다, 살아 있는 동안 같은 객체로 다시 Build하지 않는다). `BuildGameStartConfig` 입력:
+   - `settings`: 셸 설정 문맥(`EditorShellArgs::settings` — HostSettings 문맥). 읽기만 한다. STD180 2의 Tryout 전용 설정 문맥(Engine `settings`)은 여전히 후속이다(35.13절 7).
+   - `netMode`: Standalone(여러 세션·NetMode 고르기는 ST10d).
+   - `engineDirectory`: 에셋 배치의 엔진 디렉터리. `projectDirectory`: 게임 마운트가 있을 때 프로젝트 뿌리(없으면 빈 칸 — 건너뛴다). 플러그인 폴더는 아직 없다.
+2. **덮어쓰기(호출자 몫).** 기본 맵 이름은 비운다 — 세션이 편집 레벨 이름(`mapName`)으로 연다(UE PIE는 지금 편집 맵을 연다, 설정의 기본 맵이 아니다). `kind`·`populate`는 지금처럼 세션이 덮어쓴다. Director·GameInstance·LocalPlayer 클래스 이름, 액션 이름 폴더, `moduleSubsystems = true`는 설정 그대로다(게임 실행 파일과 같다 — 적재된 엔진 모듈의 World·GameInstance·LocalPlayer Subsystem catalog가 Tryout World에도 들어간다).
+3. **수동 Subsystem.** Tryout은 World Subsystem을 직접 넣지 않는다 — catalog와 키가 겹칠 것이 없다. `ScriptWorldSubsystem`은 게임 실행 파일도 넣지 않아 Tryout도 넣지 않는다(넣게 되면 게임 실행 파일과 함께 바꾼다).
+4. **실패.** Build가 실패하면(설정 문맥에 MapsSettings·GameplayClassesSettings가 없음 NotFound — Build가 Error를 남긴다, 할당 실패) 세션을 시작하지 않고 실패 알림이다(시작 실패와 같은 `NotifyStartFailed` — 다시 기록하지 않는다).
+5. **시험.** self-test Tryout 흐름(ST10b3·ST10c)이 이 경로로 시작한다 — 셸 설정 문맥에 두 설정 절이 등록돼 있어야 한다(LevelAssets·Gameplay 모듈). 설정 화면의 클래스 칸 선택 목록·Base 클래스 표지는 후속(EngineRuntime 40.4절).
+
+### 35.16 개정 이력
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
@@ -181,3 +195,4 @@ Rocks:
 | 8 | 2026-12-12 | ST10c 구현 기록(35.14절 6), ST10b3 리뷰 반영(35.13절 9 — 셸 유휴 대기·self-test 키 경로·재진입·툴바 명령 찾기 순서), 35.5절 1·2·6과 STD180 5 문구를 구현에 맞춤 |
 | 9 | 2026-12-12 | 런타임 회신 반영(badfd7315): Tryout Engine `publishProcessState` 거짓·셸이 로그 프레임 번호를 알림(STD180 3·35.13절 7), 35.6절 World 문맥·PendingWork 위험 해소와 세션 없을 때 셸 `ApplyCompleted`. ST10c 리뷰 반영: Toggle 보임(UE), Play 요청 때 메시지 대기 깨우기, 재진입 Error 구간당 한 번·STD180 5 문구(중첩 Step), 35.6절 pause 하나 주의, 시험 기록 정정 |
 | 10 | 2026-12-12 | ST10e 행: Tryout 게임 viewport는 Strata가 한다(레벨 viewport를 Tryout World 보기로 — UE Selected Viewport), 그리기 경로는 렌더 SP-RN1, 입력 SP-IN1 |
+| 11 | 2026-12-15 | ST10f(35.15절): SP-GM1 회신 — 셸 설정 문맥으로 `BuildGameStartConfig`, 맵 이름은 편집 레벨, 설정의 클래스·액션 폴더·모듈 Subsystem은 그대로, 수동 World Subsystem 없음, 실패 알림. 개정 이력 절 번호 35.16 |
