@@ -6738,11 +6738,9 @@ Result<void> ScriptRuntime::RegisterClasses(const sparks::VmLinkedModule& linked
     entry.classEnd = classes_.Size();
     entry.structEnd = structs_.Size();
     entry.enumEnd = enums_.Size();
-    entry.registrant = shared == nullptr || created;
     static_cast<void>(registeredModules_.TryPushBack(entry)); // 예약했다
     if (shared != nullptr) {
         ++shared->providers;
-        shared->registrant = created ? this : shared->registrant;
     }
 
     return Result<void>::Success();
