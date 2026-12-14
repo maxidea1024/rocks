@@ -143,6 +143,8 @@
 - **단일 자식 slot(UE `FSimpleSlot`).**
   - UiFramework 단일 자식 Element(`Frame`·`Button`·`SizeBox`·`ScaleLayer`·`SafeArea`·`BackgroundBlur`·`Switcher` slot·`WindowTitleBarArea`·`Overlay` slot·`ScrollView` 내용)가 `SlotPlacement`(여백·정렬)를 직접 든다.
   - 배치는 지금 `SlotPlacement::ArrangeChild`를 쓴다(UE `ArrangeSingleChild`).
+  - 가운데 정렬은 UE `AlignChild`와 같다: 여백을 포함한 칸 기준 `(칸 - 자식) / 2 + 앞 여백 - 뒤 여백`(`LayoutUtils.h` 664행). 여백이 비대칭이면 여백 안쪽의 가운데에서 여백 차이의 절반만큼 더 민다. `Frame`과 stack slot(주축·가로지르는 축)도 같은 공식이다(47.6절 — UP1a 덤프가 찾음).
+  - 흐름 방향이 오른쪽→왼쪽이면 여백 좌우와 가로 `Start`·`End`를 바꾼다(47.3.2절).
   - Widget 층 `AlignedWidgetSlot`은 wrapper 대신 그 값을 Element에 넘긴다. `SlotPresenter` Element는 지운다. `SlotPlacement`는 mixin으로 남긴다.
   - `ScrollBoxWidget`은 이미 `StackSlot` 여백으로 대체할 수 있다.
 - **형식 정보(CB2).**

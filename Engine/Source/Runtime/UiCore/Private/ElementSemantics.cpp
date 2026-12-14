@@ -89,7 +89,14 @@ Vec2 Element::MeasureInSlot(float width) noexcept {
 
 Result<void> Element::ArrangeInSlot(const Geometry& area) noexcept {
     const SlotPlacement* slot = GetSlotPlacement();
-    return slot ? slot->ArrangeChild(*this, area) : ArrangeIfNeeded(area);
+    if (!slot) {
+        return ArrangeIfNeeded(area);
+    }
+
+    // 좌우 뒤집기는 이 slot을 가진 호스트가 정한다(UE ArrangeSingleChild(GSlateFlowDirection) —
+    // 47.3.2절).
+    const FlowDirection flow = parent_ ? parent_->SlotFlowDirection() : ComputeFlowDirection();
+    return slot->ArrangeChild(*this, area, flow);
 }
 
 Result<void> Element::BindVisibility(Delegate<Visibility()>&& getter) noexcept {

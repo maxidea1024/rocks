@@ -147,8 +147,8 @@ Result<void> UniformGrid::Arrange(const Geometry& geometry) noexcept {
                                        cell.x * static_cast<float>(slots_[i].column),
                                        cell.y * static_cast<float>(slots_[i].row)};
         const SlotPlacement placement{padding_, slots_[i].horizontal, slots_[i].vertical};
-        auto arranged =
-            placement.ArrangeChild(*child, GetGeometry().MakeChild(cell, offset, {}, {}));
+        auto arranged = placement.ArrangeChild(
+            *child, GetGeometry().MakeChild(cell, offset, {}, {}), FlowDirection::LeftToRight);
         if (!arranged) {
             return arranged;
         }

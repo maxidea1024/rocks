@@ -201,8 +201,8 @@ Result<void> WrapStack::Arrange(const Geometry& geometry) noexcept {
             }
 
             const AffineTransform2D offset{1, 0, 0, 1, position.x, position.y};
-            auto arranged =
-                slot.placement.ArrangeChild(*child, GetGeometry().MakeChild(size, offset, {}, {}));
+            auto arranged = slot.placement.ArrangeChild(
+                *child, GetGeometry().MakeChild(size, offset, {}, {}), ComputeFlowDirection());
             if (!arranged) {
                 return arranged;
             }
