@@ -3,7 +3,9 @@
 #include "../AssetBrowserLog.h"
 #include "../Model/AssetBrowserIcons.h"
 #include "AssetBrowserClipboard.h"
-#include "AssetBrowserView.h"
+#include "../Model/AssetBrowserModel.h"
+#include "../Model/AssetBrowserViewEntry.h"
+#include "AssetBrowserRowHost.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <ToolElements/Controls/InlineEditableText.h>
@@ -35,7 +37,8 @@ Result<void> PlaceFolderCell(ui::Element& child, const ui::Geometry& row, float 
 
 } // namespace
 
-AssetBrowserFolderRow::AssetBrowserFolderRow(Allocator& allocator, AssetBrowserView& view) noexcept
+AssetBrowserFolderRow::AssetBrowserFolderRow(Allocator& allocator,
+                                             AssetBrowserRowHost& view) noexcept
     : Element(allocator), allocator_(allocator), view_(view) {
 }
 

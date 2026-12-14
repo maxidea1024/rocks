@@ -17,6 +17,7 @@
 #include <World/Component.h>
 #include <World/EntityRef.h>
 #include <World/Level.h>
+#include <World/ActorNoise.h>
 #include <World/Physics/ExternalPhysicsNotice.h>
 #include <World/Subsystem.h>
 
@@ -1003,6 +1004,23 @@ public:
     void NotifyExternalPhysics(const ExternalPhysicsNotice& notice) noexcept {
         if (physicsObserver_ != nullptr) {
             physicsObserver_(physicsObserverContext_, notice);
+        }
+    }
+
+    // 소음 처리기를 둔다(UE AActor::SetMakeNoiseDelegate — Docs/Design/AiRuntime 8.20절, 하나,
+    // null이면 끈다). AI perception의 hearing 감각이 Initialize에서 걸고 Deinitialize에서 뗀다.
+    // 처리기가 없으면 소음은 아무도 듣지 않는다(정상 상태).
+    //   world.SetNoiseHandler(&OnNoise, this);    // Initialize
+    //   world.SetNoiseHandler(nullptr, nullptr);  // Deinitialize
+    void SetNoiseHandler(NoiseHandler handler, void* context) noexcept {
+        noiseHandler_ = handler;
+        noiseHandlerContext_ = context;
+    }
+
+    // 처리기가 있으면 noise를 넘긴다(Actor::MakeNoise가 부른다 — 검사한 값).
+    void ReportNoise(const ActorNoise& noise) noexcept {
+        if (noiseHandler_ != nullptr) {
+            noiseHandler_(noiseHandlerContext_, noise);
         }
     }
 
@@ -2474,6 +2492,9 @@ private:
     // 외부 물리 관찰자와 그 context다(SetExternalPhysicsObserver).
     ExternalPhysicsObserver physicsObserver_ = nullptr;
     void* physicsObserverContext_ = nullptr;
+    // 소음 처리기와 그 context다(SetNoiseHandler).
+    NoiseHandler noiseHandler_ = nullptr;
+    void* noiseHandlerContext_ = nullptr;
     // 시스템 상태를 다시 만들 Component다(MarkSystemStateDirty — 23.2절).
     Array<ObjectHandle> systemStateUpdates_{allocator_};
     // 기본이 아닌 물리 볼륨이다(AddPhysicsVolume — 35.14절).

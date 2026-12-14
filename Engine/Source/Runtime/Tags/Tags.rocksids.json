@@ -17,8 +17,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::tags::ITagOwner",
+      "id": "c300b6098e454f8bb1993ee7540152b9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::tags::Tag",
       "id": "9a640d6cb5bd4ba7b52206e648a01a80",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::tags::TagMatchType",
+      "id": "486aa7de1a724e409b50de880520a34e",
       "aliases": [],
       "retired": false
     },

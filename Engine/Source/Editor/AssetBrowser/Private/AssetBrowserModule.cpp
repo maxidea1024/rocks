@@ -1,5 +1,6 @@
 #include "AssetBrowserCommands.h"
 #include "AssetBrowserLog.h"
+#include "Picker/AssetPathPicker.h"
 #include "Picker/AssetPicker.h"
 #include "ReferenceViewer/ReferenceViewerPanel.h"
 #include "ReferenceViewer/ReferenceViewerTexts.h"
@@ -110,6 +111,30 @@ Result<SharedPtr<ui::Element>> MakeAssetPicker(const AssetPickerArgs& args,
     return Result<SharedPtr<ui::Element>>::Success(picker.Value());
 }
 
+Result<SharedPtr<ui::Element>> MakePathPicker(const AssetPickerArgs& args,
+                                              PathPickerConfig&& config) noexcept {
+    if (args.allocator == nullptr || args.assets == nullptr || !args.shaper) {
+        Log::Error(LogAssetBrowser,
+                   "The path picker needs an allocator, the shell asset session and a text shaper");
+        return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
+    }
+
+    auto picker = SharedPtr<AssetPathPicker>::TryMake(
+        *args.allocator, *args.allocator, *args.assets, args.types, args.kinds, args.shaper);
+    if (!picker) {
+        return Result<SharedPtr<ui::Element>>::Failure(picker.Error());
+    }
+
+    picker.Value()->KeepModule(args.lease);
+    if (auto ready = picker.Value()->Initialize(Move(config)); !ready) {
+        Log::Error(LogAssetBrowser, "The path picker could not be built ({Error})",
+                   ErrorCodeName(ready.Error()));
+        return Result<SharedPtr<ui::Element>>::Failure(ready.Error());
+    }
+
+    return Result<SharedPtr<ui::Element>>::Success(picker.Value());
+}
+
 bool CheckAssetBrowserPanel(ui::Element& content, const PanelSelfCheckContext& context) noexcept {
     if (&content.GetType() != &AssetBrowserView::StaticType()) {
         Log::Error(LogAssetBrowser, "Shell self-test check failed: the Asset Browser content is an "
@@ -193,6 +218,17 @@ public:
         menus_ = Move(menus.Value());
         picker_ = Move(picker.Value());
         shell_ = shell;
+        // 경로 선택기(38장 세부 5 — New Level·Import Content 경로 대화상자 내용)다.
+        auto pathPicker = shell->Extensions().RegisterPathPicker(
+            {.make = PathPickerFactory::CreateStatic(&MakePathPicker), .lease = context.Lease()});
+        if (!pathPicker) {
+            Log::Error(LogAssetBrowser, "The path picker could not be registered ({Error})",
+                       ErrorCodeName(pathPicker.Error()));
+            Shutdown();
+            return Result<void>::Failure(pathPicker.Error());
+        }
+
+        pathPicker_ = Move(pathPicker.Value());
         if (auto viewer = RegisterReferenceViewer(context); !viewer) {
             Shutdown();
             return viewer;
@@ -210,6 +246,7 @@ public:
         commandsToken_.Reset();
         viewerShow_.Reset();
         viewer_.Reset();
+        pathPicker_.Reset();
         picker_.Reset();
         menus_.Reset();
         token_.Reset();
@@ -366,6 +403,7 @@ private:
     ShellExtensionToken token_;
     MenuOwnerToken menus_;
     ShellExtensionToken picker_;
+    ShellExtensionToken pathPicker_;
     ShellExtensionToken viewer_;
     ShellExtensionToken viewerShow_;
     WeakPtr<ReferenceViewerPanel> live_;

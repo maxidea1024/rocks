@@ -1,14 +1,18 @@
+#include "AudioEngineSettingsInternal.h"
 #include "ValueRange.h"
 
 #include <AudioAssets/AudioObjectKey.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
 #include <EngineAudio/AudioComponent.generated.h>
 #include <EngineAudio/AudioWorldSubsystem.h>
 
 // AudioComponent 수명과 재생이다(Docs/Design/AudioSystem 3.35.8절).
 namespace rocks {
 
-AudioComponent::AudioComponent(Allocator& allocator) noexcept : SceneComponent(allocator) {
+AudioComponent::AudioComponent(Allocator& allocator) noexcept
+    : SceneComponent(allocator), allocator_(&allocator) {
 }
 
 AudioWorldSubsystem* AudioComponent::Subsystem() const noexcept {
@@ -67,6 +71,28 @@ Result<void> AudioComponent::Play(uint32 startFrame) noexcept {
     }
 
     options.occlusionCheckInterval = occlusionCheckInterval;
+    // UE bAutoDestroy: 재생 끝 결과로 파괴한다(콜백은 scene이 끝나면 오지 않는다 — World·handle을
+    // 잡아도 된다, 3.35.4절).
+    if (autoDestroy) {
+        World* world = &GetWorld();
+        const ObjectHandle self = Handle();
+        auto callback = PlaybackEventCallback::TryCreate(
+            *allocator_, [world, self](const PlaybackEvent& event) noexcept {
+                if (event.kind != PlaybackEventKind::Ended) {
+                    return;
+                }
+
+                (void)world->With<AudioComponent>(self, [&](AudioComponent& audio) noexcept {
+                    audio.OnPlaybackEnded(event.handle);
+                });
+            });
+        if (!callback) {
+            return Result<void>::Failure(callback.Error());
+        }
+
+        options.onEvent = Move(callback.Value());
+    }
+
     // 동시 발음 소유자는 소유 Actor다(UE owner — limitToOwner 그룹, 3.41.2절).
     if (!GetOwner().IsNull()) {
         options.owner = AudioObjectKey(GetOwner());
@@ -160,6 +186,18 @@ Result<void> AudioComponent::SetConcurrency(Span<const SoundConcurrencyEntry> en
     }
 
     return Result<void>::Success();
+}
+
+void AudioComponent::OnPlaybackEnded(PlaybackHandle handle) noexcept {
+    if (!autoDestroy || (playback_.IsValid() && !(playback_ == handle))) {
+        return;
+    }
+
+    playback_ = PlaybackHandle{};
+    if (auto destroyed = Destroy(); !destroyed) {
+        Log::Warning(LogEngineAudio, "Audio component #{Slot} could not auto destroy ({Error})",
+                     Handle().slot, ErrorCodeName(destroyed.Error()));
+    }
 }
 
 void AudioComponent::Stop(uint32 fadeFrames) noexcept {

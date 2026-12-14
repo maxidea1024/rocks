@@ -23,7 +23,7 @@ namespace rocks {
 
 class ObjectRegistry;
 
-ROCKS_CLASS(Abstract)
+ROCKS_CLASS(Abstract, ScriptType)
 class ROCKS_AUDIOASSETS_API SoundSource : public Asset {
     ROCKS_GENERATED_BODY()
 

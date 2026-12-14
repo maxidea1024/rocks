@@ -19,6 +19,7 @@
 #include <Ai/BehaviorTree/Composites/BtSimpleParallel.generated.h>
 #include <Ai/BehaviorTree/Decorators/BtDecoratorBlackboard.generated.h>
 #include <Ai/BehaviorTree/Decorators/BtDecoratorBlackboardBase.generated.h>
+#include <Ai/BehaviorTree/Decorators/BtDecoratorCheckGameplayTagsOnActor.generated.h>
 #include <Ai/BehaviorTree/Decorators/BtDecoratorCompareBlackboardEntries.generated.h>
 #include <Ai/BehaviorTree/Decorators/BtDecoratorConditionalLoop.generated.h>
 #include <Ai/BehaviorTree/Decorators/BtDecoratorConeCheck.generated.h>
@@ -31,14 +32,19 @@
 #include <Ai/BehaviorTree/Decorators/BtDecoratorLoop.generated.h>
 #include <Ai/BehaviorTree/Decorators/BtDecoratorLoopUntil.generated.h>
 #include <Ai/BehaviorTree/Decorators/BtDecoratorReachedMoveGoal.generated.h>
+#include <Ai/BehaviorTree/Decorators/BtDecoratorSetTagCooldown.generated.h>
+#include <Ai/BehaviorTree/Decorators/BtDecoratorTagCooldown.generated.h>
 #include <Ai/BehaviorTree/Decorators/BtDecoratorTimeLimit.generated.h>
 #include <Ai/BehaviorTree/Services/BtServiceBlackboardBase.generated.h>
 #include <Ai/BehaviorTree/Services/BtServiceDefaultFocus.generated.h>
 #include <Ai/BehaviorTree/Tasks/BtTaskBlackboardBase.generated.h>
 #include <Ai/BehaviorTree/Tasks/BtTaskFinishWithResult.generated.h>
 #include <Ai/BehaviorTree/Tasks/BtTaskGameplayTaskBase.generated.h>
+#include <Ai/BehaviorTree/Tasks/BtTaskMakeNoise.generated.h>
 #include <Ai/BehaviorTree/Tasks/BtTaskMoveDirectlyToward.generated.h>
 #include <Ai/BehaviorTree/Tasks/BtTaskMoveTo.generated.h>
+#include <Ai/BehaviorTree/Tasks/BtTaskPlayAnimation.generated.h>
+#include <Ai/BehaviorTree/Tasks/BtTaskPlaySound.generated.h>
 #include <Ai/BehaviorTree/Tasks/BtTaskRotateToFaceBlackboardEntry.generated.h>
 #include <Ai/BehaviorTree/Tasks/BtTaskRunBehavior.generated.h>
 #include <Ai/BehaviorTree/Tasks/BtTaskRunBehaviorDynamic.generated.h>
@@ -53,6 +59,7 @@
 #include <Ai/BehaviorTree/Tasks/BtTaskSetKeyValueString.generated.h>
 #include <Ai/BehaviorTree/Tasks/BtTaskSetKeyValueStruct.generated.h>
 #include <Ai/BehaviorTree/Tasks/BtTaskSetKeyValueVector.generated.h>
+#include <Ai/BehaviorTree/Tasks/BtTaskSetTagCooldown.generated.h>
 #include <Ai/BehaviorTree/Tasks/BtTaskWait.generated.h>
 #include <Ai/BehaviorTree/Tasks/BtTaskWaitBlackboardTime.generated.h>
 #include <Ai/BehaviorTree/Values/ValueOrBlackboardKeyBool.generated.h>
