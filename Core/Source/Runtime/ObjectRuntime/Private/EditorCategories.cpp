@@ -139,6 +139,12 @@ Result<void> MergeTypeCategories(const TypeEditorMeta* parent, const TypeEditorM
                                  MergedTypeCategories& out) noexcept {
     const TypeEditorMeta empty{};
     const TypeEditorMeta& base = parent != nullptr ? *parent : empty;
+    // own의 필드 숨김·여러 줄은 병합하지 않는다(Sparks가 받지 않는 지정자 — EditorMetadata 2.12절
+    // 규칙 9). 조용히 버리지 않게 거부한다.
+    if (own.hiddenFields.Size() != 0 || own.multiLineFields.Size() != 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     const Span<const char> lists[] = {own.hideCategories,          own.showCategories,
                                       own.autoExpandCategories,    own.autoCollapseCategories,
                                       own.prioritizeCategories,    base.hideCategories,
@@ -206,6 +212,10 @@ Result<void> MergeTypeCategories(const TypeEditorMeta* parent, const TypeEditorM
                      ((own.flags | base.flags) & static_cast<uint32>(TypeEditFlags::NotPlaceable));
     // 선언 순서 목록은 상속하지 않는다(own의 view를 빌린다).
     out.meta.fieldOrder = own.fieldOrder;
+    // 필드 숨김·여러 줄은 Sparks가 지정자를 받지 않으므로 부모의 병합 값을 그대로 잇는다(base의
+    // view를 빌린다 — EditorMetadata 2.12절 규칙 9).
+    out.meta.hiddenFields = base.hiddenFields;
+    out.meta.multiLineFields = base.multiLineFields;
     return Result<void>::Success();
 }
 

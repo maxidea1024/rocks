@@ -15,7 +15,9 @@ namespace rocks::ui {
 // SetText는 프로그램에 의한 교체이며, 사용자 입력으로 바뀔 때만 OnChanged를 보낸다.
 // Enter로 입력을 확정하거나 포커스를 잃으면 OnCommitted가 현재 원문과 확정 사유를 전달한다.
 // 콜백의 StringView는 호출 동안만 빌린다. 보관하려면 소유 문자열에 복사한다.
-ROCKS_CLASS()
+// errorText는 상자 있는 하위에만 보인다(Inspector — HideFields, 상자 하위가 ShowFields로 다시
+// 보인다. EditorMetadata 2.12절).
+ROCKS_CLASS(HideFields = "errorText")
 class ROCKS_UIWIDGET_API EditableTextWidget : public TextLayoutWidget {
     ROCKS_GENERATED_BODY()
 public:
@@ -62,8 +64,7 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "hintText", Notify, Edit, Category = "Content", MultiLine)
     Text hintText_;
     ROCKS_PROPERTY(ReadOnly, Name = "errorText", Notify, Edit, Category = "Content",
-                   Help = "Message shown under the box; empty shows none. Only text box widgets "
-                          "accept it; plain editable text rejects it.")
+                   Help = "Message shown under the box; empty shows none.")
     Text errorText_;
     ROCKS_PROPERTY(ReadOnly, Name = "selectAllOnFocus", Notify, Edit, Category = "Behavior",
                    Advanced, DisplayName = "Select All Text When Focused")

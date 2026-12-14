@@ -335,6 +335,74 @@ bool NonZeroGuids(Span<const Guid> ids) noexcept {
     return true;
 }
 
+// enum 거름 값 목록(EditorMetadata 2.11절)이다: MaxEditEnumFilters 이하이고 겹치지 않는다.
+bool DistinctValues(Span<const int64> values) noexcept {
+    if (values.Size() > MaxEditEnumFilters) {
+        return false;
+    }
+
+    for (usize index = 0; index < values.Size(); ++index) {
+        for (usize earlier = 0; earlier < index; ++earlier) {
+            if (values[earlier] == values[index]) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+bool SameValues(Span<const int64> left, Span<const int64> right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (left[index] != right[index]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 타입 필드 목록(숨김·여러 줄 — 2.12절)이다: MaxTypeFieldOverrides 이하, 겹치지 않음, 모든 ID가
+// fields의 노출된 필드(여러 줄이면 대상 종류가 문자열·Text)다.
+bool ValidFieldOverrides(Span<const Guid> ids, Span<const FieldSchema> fields,
+                         bool multiLine) noexcept {
+    if (ids.Size() > MaxTypeFieldOverrides) {
+        return false;
+    }
+
+    for (usize index = 0; index < ids.Size(); ++index) {
+        const FieldSchema* found = nullptr;
+        for (const FieldSchema& field : fields) {
+            if (field.id == ids[index]) {
+                found = &field;
+                break;
+            }
+        }
+
+        if (found == nullptr || found->editor == nullptr ||
+            found->editor->exposure == EditExposure::None) {
+            return false;
+        }
+
+        const ValueKind target = FieldTargetType(*found).kind;
+        if (multiLine && target != ValueKind::Utf8String && target != ValueKind::Text) {
+            return false;
+        }
+
+        for (usize earlier = 0; earlier < index; ++earlier) {
+            if (ids[earlier] == ids[index]) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 // ';'로 이은 범주 경로 목록이다(비면 참, 빈 항목 없음).
 bool IsCategoryList(Span<const char> list) noexcept {
     usize start = 0;
@@ -379,6 +447,16 @@ EditConditionProgram CopyProgram(const EditConditionProgram& program, EditCondit
     copy.ops = {ops, program.ops.Size()};
     ops += program.ops.Size();
     copy.text = CopyText(program.text, text);
+    return copy;
+}
+
+Span<const int64> CopyValues(Span<const int64> values, int64*& cursor) noexcept {
+    for (usize index = 0; index < values.Size(); ++index) {
+        cursor[index] = values[index];
+    }
+
+    const Span<const int64> copy(cursor, values.Size());
+    cursor += values.Size();
     return copy;
 }
 
@@ -446,6 +524,8 @@ usize EditorMetaBlockLayout::Place(usize offset) noexcept {
     usize end = metaOffset + metas * metaSize;
     guidOffset = AlignEditorMetaOffset(end, alignof(Guid));
     end = guidOffset + guids * sizeof(Guid);
+    valueOffset = AlignEditorMetaOffset(end, alignof(int64));
+    end = valueOffset + values * sizeof(int64);
     opOffset = AlignEditorMetaOffset(end, alignof(EditConditionOp));
     end = opOffset + ops * sizeof(EditConditionOp);
     viewOffset = AlignEditorMetaOffset(end, alignof(Span<const char>));
@@ -528,8 +608,21 @@ Result<EditorMetaBlockLayout> ValidateFieldEditorMetas(Span<const FieldSchema> f
             }
         }
 
+        // enum 거름(2.11절): 대상 종류가 enum(Map 키 아님 — 대상은 값)이고 둘 중 하나만, 겹치지
+        // 않는 값. Flags 아님·열거자 소속·Hidden·실효 후보는 enum 레코드를 아는 ResolveValueTypes가
+        // 본다.
+        const bool filtered = meta->allowedValues.Size() != 0 || meta->excludedValues.Size() != 0;
+        if (filtered &&
+            (target.kind != ValueKind::Enum ||
+             (meta->allowedValues.Size() != 0 && meta->excludedValues.Size() != 0) ||
+             !DistinctValues(meta->allowedValues) || !DistinctValues(meta->excludedValues))) {
+            return RejectFieldMeta(field, "enum value filter on a non-enum field, both lists, "
+                                          "repeated values or too many values");
+        }
+
         ++layout.metas;
         layout.guids += meta->allowedTypes.Size() + meta->excludedTypes.Size();
+        layout.values += meta->allowedValues.Size() + meta->excludedValues.Size();
         layout.ops += meta->enableIf.ops.Size() + meta->showIf.ops.Size();
         if (!AddText(layout, meta->category) || !AddText(layout, meta->help) ||
             !AddText(layout, meta->elementTitle) || !AddText(layout, meta->assetBundles) ||
@@ -546,6 +639,7 @@ void CopyFieldEditorMetas(const EditorMetaBlockLayout& layout, uint8* block,
                           uint8*& text) noexcept {
     auto* metas = reinterpret_cast<FieldEditorMeta*>(block + layout.metaOffset);
     auto* guids = reinterpret_cast<Guid*>(block + layout.guidOffset);
+    auto* values = reinterpret_cast<int64*>(block + layout.valueOffset);
     auto* ops = reinterpret_cast<EditConditionOp*>(block + layout.opOffset);
     for (usize index = 0; index < source.Size(); ++index) {
         const FieldEditorMeta* meta = source[index].editor;
@@ -564,8 +658,44 @@ void CopyFieldEditorMetas(const EditorMetaBlockLayout& layout, uint8* block,
         copy->showIf = CopyProgram(meta->showIf, ops, text);
         copy->allowedTypes = CopyGuids(meta->allowedTypes, guids);
         copy->excludedTypes = CopyGuids(meta->excludedTypes, guids);
+        copy->allowedValues = CopyValues(meta->allowedValues, values);
+        copy->excludedValues = CopyValues(meta->excludedValues, values);
         fields[index].editor = copy;
     }
+}
+
+bool ValidateFieldEnumFilter(const FieldSchema& field, const EnumSchema& schema) noexcept {
+    const FieldEditorMeta* meta = field.editor;
+    if (meta == nullptr || (meta->allowedValues.Size() == 0 && meta->excludedValues.Size() == 0)) {
+        return true;
+    }
+
+    bool valid = !HasFlag(schema.flags, EnumFlags::Flags);
+    const auto visible = [&schema](Span<const int64> values) noexcept {
+        for (const int64 value : values) {
+            if (!IsEnumValueOffered(nullptr, schema, value)) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    valid = valid && visible(meta->allowedValues) && visible(meta->excludedValues);
+    bool offered = false;
+    for (const EnumeratorSchema& item : schema.values) {
+        offered = offered || IsEnumValueOffered(meta, schema, item.value);
+    }
+
+    if (valid && offered) {
+        return true;
+    }
+
+    // 등록 잠금 안에서 부른다(ResolveValueTypes). 입력이 같으면 결과가 같은 결정적 검사라 원인을
+    // 바로 남긴다.
+    const Result<EditorMetaBlockLayout> rejected =
+        RejectFieldMeta(field, "the enum value filter names a value that is not a visible "
+                               "enumerator, targets a Flags enum or leaves no value");
+    return static_cast<bool>(rejected);
 }
 
 bool SameFieldEditorMeta(const FieldEditorMeta* left, const FieldEditorMeta* right) noexcept {
@@ -587,7 +717,9 @@ bool SameFieldEditorMeta(const FieldEditorMeta* left, const FieldEditorMeta* rig
            left->mustImplement == right->mustImplement &&
            left->displayAfter == right->displayAfter &&
            SameText(left->elementTitle, right->elementTitle) &&
-           SameText(left->assetBundles, right->assetBundles);
+           SameText(left->assetBundles, right->assetBundles) &&
+           SameValues(left->allowedValues, right->allowedValues) &&
+           SameValues(left->excludedValues, right->excludedValues);
 }
 
 Result<EditorMetaBlockLayout> ValidateTypeEditorMeta(const TypeEditorMeta* meta,
@@ -609,7 +741,8 @@ Result<EditorMetaBlockLayout> ValidateTypeEditorMeta(const TypeEditorMeta* meta,
     const bool classOnly =
         meta->flags != 0 || meta->hideCategories.Size() != 0 || meta->showCategories.Size() != 0 ||
         meta->autoExpandCategories.Size() != 0 || meta->autoCollapseCategories.Size() != 0 ||
-        meta->prioritizeCategories.Size() != 0;
+        meta->prioritizeCategories.Size() != 0 || meta->hiddenFields.Size() != 0 ||
+        meta->multiLineFields.Size() != 0;
     if (isStruct && classOnly) {
         return reject("a struct has only DisplayName, Category and Help");
     }
@@ -650,8 +783,16 @@ Result<EditorMetaBlockLayout> ValidateTypeEditorMeta(const TypeEditorMeta* meta,
         }
     }
 
+    // 필드 숨김·여러 줄(2.12절): 그 타입(기반 포함) 필드 표의 노출된 필드만.
+    if (!ValidFieldOverrides(meta->hiddenFields, fields, false) ||
+        !ValidFieldOverrides(meta->multiLineFields, fields, true)) {
+        return reject("hidden or multi-line fields name an unknown, unexposed or repeated field, "
+                      "a multi-line field that is not text, or too many fields");
+    }
+
     layout.metas = 1;
-    layout.guids = meta->fieldOrder.Size();
+    layout.guids =
+        meta->fieldOrder.Size() + meta->hiddenFields.Size() + meta->multiLineFields.Size();
     if (!AddText(layout, meta->displayName) || !AddText(layout, meta->category) ||
         !AddText(layout, meta->help) || !AddText(layout, meta->hideCategories) ||
         !AddText(layout, meta->showCategories) || !AddText(layout, meta->autoExpandCategories) ||
@@ -680,6 +821,8 @@ const TypeEditorMeta* CopyTypeEditorMeta(const EditorMetaBlockLayout& layout, ui
     copy->prioritizeCategories = CopyText(meta->prioritizeCategories, text);
     auto* guids = reinterpret_cast<Guid*>(block + layout.guidOffset);
     copy->fieldOrder = CopyGuids(meta->fieldOrder, guids);
+    copy->hiddenFields = CopyGuids(meta->hiddenFields, guids);
+    copy->multiLineFields = CopyGuids(meta->multiLineFields, guids);
     return copy;
 }
 

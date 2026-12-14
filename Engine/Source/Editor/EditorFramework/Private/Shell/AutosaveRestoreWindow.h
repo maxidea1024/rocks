@@ -73,6 +73,13 @@ public:
 
     bool IsOpen() const noexcept;
 
+    // 복구 결정이 끝났는지다(38장 세부 1 — 시작 레벨이 기다린다): 창이 닫혀 있고, 자동 저장이
+    // 없거나(물을 것이 없다) 첫 Tick이 지났다(열 항목이 없었거나 열지 못했거나 사용자가
+    // Restore·Skip·창 닫기로 닫았다).
+    bool IsSettled() const noexcept {
+        return !IsOpen() && (tried_ || autosave_ == nullptr);
+    }
+
     // 행 수와 고르기 상태다(시험·self-test — 범위 밖은 거짓·NotFound).
     usize RowCount() const noexcept {
         return rows_.Size();

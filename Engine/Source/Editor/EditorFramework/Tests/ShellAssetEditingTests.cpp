@@ -5,7 +5,7 @@
 #include <Core/Time/TimeSpan.h>
 #include <EditorBackend/AssetEditing/AssetDocument.h>
 #include <EditorBackend/Documents/AutosaveService.h>
-#include <EditorBackend/Documents/AutosaveSettings.generated.h>
+#include <EditorBackend/Documents/LoadingSavingSettings.generated.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <Platform/File.h>
 #include <TestSupport/Test.h>
@@ -68,7 +68,7 @@ TEST(ShellAssetEditing_OpenSaveClose) {
     levelConfig.types = &env.types;
     EditorLevelSession levels(env.allocator, levelConfig);
 
-    editor::AutosaveSettings settings;
+    editor::LoadingSavingSettings settings;
     settings.intervalMinutes = ShellEditAutosaveMinutes;
     editor::AutosaveService autosave(env.allocator, set, platform::PhysicalFileSystem(),
                                      scene.session.Layout(), settings);

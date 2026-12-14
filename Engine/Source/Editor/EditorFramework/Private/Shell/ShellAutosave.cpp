@@ -7,7 +7,7 @@
 
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
-#include <EditorBackend/Documents/AutosaveSettings.generated.h>
+#include <EditorBackend/Documents/LoadingSavingSettings.generated.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAsset.h>
@@ -343,7 +343,7 @@ void ShellAutosave::ApplySettings() noexcept {
         return;
     }
 
-    const void* value = settings_->FindSettings(GeneratedType<AutosaveSettings>::Id());
+    const void* value = settings_->FindSettings(GeneratedType<LoadingSavingSettings>::Id());
     if (value == nullptr) {
         Log::Warning(LogEditorFramework,
                      "The autosave settings are not registered in the settings context; the "
@@ -351,11 +351,11 @@ void ShellAutosave::ApplySettings() noexcept {
         return;
     }
 
-    service_.SetSettings(*static_cast<const AutosaveSettings*>(value));
+    service_.SetSettings(*static_cast<const LoadingSavingSettings*>(value));
 }
 
 void ShellAutosave::OnSynced(const config::SyncChanges& changes) noexcept {
-    const TypeId type = GeneratedType<AutosaveSettings>::Id();
+    const TypeId type = GeneratedType<LoadingSavingSettings>::Id();
     for (const TypeId changed : changes.settings) {
         if (changed == type) {
             ApplySettings();

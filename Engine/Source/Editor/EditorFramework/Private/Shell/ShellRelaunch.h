@@ -18,7 +18,8 @@ Result<uint32> RelaunchStrata(Allocator& allocator, StringView executablePath,
                               Span<const StringView> arguments) noexcept;
 
 // 다른 프로젝트로 다시 띄울 인자를 짓는다(30.4절 8 ST7c2). original 중 `--`로 시작하는 옵션을
-// 순서대로 두고 descriptorPath 하나를 끝에 더한다. 원래 위치 인자(지금 프로젝트)는 뺀다. Launch는
+// 순서대로 두고(시작 레벨 `--level=`은 지금 프로젝트의 경로라 뺀다 — 38장 세부 8)
+// descriptorPath 하나를 끝에 더한다. 원래 위치 인자(지금 프로젝트)는 뺀다. Launch는
 // `--`로 시작하지 않는 인자를 프로젝트로 읽고 옵션 값은 `--키=값` 한 칸이기 때문이다. out은 먼저
 // 비우고 original·descriptorPath를 빌린다.
 //

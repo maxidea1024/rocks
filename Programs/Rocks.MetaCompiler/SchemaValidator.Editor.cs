@@ -210,7 +210,7 @@ internal static partial class SchemaValidator
                 }
             }
 
-            model.EffectiveEditor = merged;
+            model.EffectiveEditor = MergeFieldOverrides(model, merged, parent?.EffectiveEditor ?? TypeEditorSpec.None);
         }
 
         foreach (ClassModel model in classes.Values.OrderBy(model => model.Name, StringComparer.Ordinal))
@@ -236,6 +236,87 @@ internal static partial class SchemaValidator
                 typeSpellings.TryAdd(path, (path, model));
             }
         }
+    }
+
+    // 하위 클래스 필드 숨김·여러 줄(EditorMetadata 2.12절 — RMC3420)을 검사하고 부모의 병합 값과 합친 필드 ID 목록을 merged에 채운다.
+    // 숨김 = 부모 숨김 − 자기 ShowFields ∪ 자기 HideFields, 여러 줄 = 부모 여러 줄 ∪ 자기 MultiLineFields(부모 순서 뒤 자기 선언 순서).
+    private static TypeEditorSpec MergeFieldOverrides(ClassModel model, TypeEditorSpec merged, TypeEditorSpec parent)
+    {
+        TypeEditorSpec own = model.Editor;
+        FieldModel Find(string name, string key, bool ancestorOnly)
+        {
+            FieldModel? field = model.Fields.FirstOrDefault(candidate => string.Equals(candidate.EffectiveToolName, name, StringComparison.Ordinal));
+            if (field is null)
+            {
+                throw new MetadataException($"{model.Name}: {key} entry {name} is not a field tool name of {model.Name} or its bases", "RMC3420").At(model.Site);
+            }
+
+            if (ancestorOnly && field.Owner == model.Name)
+            {
+                throw new MetadataException($"{model.Name}: {key} entry {name} is a field of {model.Name} itself", "RMC3420",
+                    key == "MultiLineFields"
+                        ? "Put the MultiLine specifier on the field instead (Docs/Design/EditorMetadata section 2.12)."
+                        : "ShowFields re-shows a field hidden by a base class (Docs/Design/EditorMetadata section 2.12).").At(model.Site);
+            }
+
+            // 자기 행이 있는 필드만 받는다: 노출(Edit·DisplayOnly)되고 이벤트·InlineToggle bool(짝 필드 행 안의 토글)이 아니다.
+            FieldEditorSpec editor = field.Spec.Editor;
+            if (editor.Exposure.Length == 0 || field.IsEvent || editor.HasFlag("InlineToggle"))
+            {
+                throw new MetadataException($"{model.Name}: {key} entry {name} has no Inspector row of its own (not exposed, an event, or an InlineToggle bool)", "RMC3420",
+                    "Hide the field whose row holds the toggle instead (Docs/Design/EditorMetadata section 2.12).").At(model.Site);
+            }
+
+            return field;
+        }
+
+        List<string> hidden = [.. parent.HiddenFieldIds];
+        foreach (string name in own.ShowFields)
+        {
+            if (!hidden.Remove(Find(name, "ShowFields", ancestorOnly: true).Id))
+            {
+                throw new MetadataException($"{model.Name}: ShowFields entry {name} shows nothing (no base class hides it)", "RMC3420").At(model.Site);
+            }
+        }
+
+        foreach (string name in own.HideFields)
+        {
+            string id = Find(name, "HideFields", ancestorOnly: false).Id;
+            if (hidden.Contains(id))
+            {
+                throw new MetadataException($"{model.Name}: HideFields entry {name} hides nothing (a base class already hides it)", "RMC3420").At(model.Site);
+            }
+
+            hidden.Add(id);
+        }
+
+        List<string> multiLine = [.. parent.MultiLineFieldIds];
+        foreach (string name in own.MultiLineFields)
+        {
+            FieldModel field = Find(name, "MultiLineFields", ancestorOnly: true);
+            if (field.TargetKind is not ("Utf8String" or "Text"))
+            {
+                throw new MetadataException($"{model.Name}: MultiLineFields entry {name} is not a string or Text field", "RMC3420",
+                    "MultiLine applies to string and Text fields and their containers (Docs/Design/EditorMetadata section 2.12).").At(model.Site);
+            }
+
+            if (field.Spec.Editor.HasFlag("MultiLine") || multiLine.Contains(field.Id))
+            {
+                throw new MetadataException($"{model.Name}: MultiLineFields entry {name} is already multi-line", "RMC3420").At(model.Site);
+            }
+
+            multiLine.Add(field.Id);
+        }
+
+        foreach ((string key, List<string> list) in new[] { ("hidden field", hidden), ("multi-line field", multiLine) })
+        {
+            if (list.Count > EditorSpecifiers.MaxTypeFieldOverrides)
+            {
+                throw new MetadataException($"{model.Name}: the merged {key} list has more than {EditorSpecifiers.MaxTypeFieldOverrides} fields", "RMC3420").At(model.Site);
+            }
+        }
+
+        return merged with { HiddenFieldIds = hidden, MultiLineFieldIds = multiLine };
     }
 
     // name이 baseName이거나 그 파생인지다(기반 사슬 — rocks::Object는 모든 클래스의 기반).
@@ -280,6 +361,60 @@ internal static partial class SchemaValidator
         return null;
     }
 
+    // 필드별 enum 거름(EditorMetadata 2.11절 — RMC3419)이다. 대상은 Flags 아닌 enum(원소·Optional 값·Map 값 — Map 키는 미룬다)이고
+    // 이름은 숨기지 않은 열거자의 도구 이름이다. 실효 후보가 비면 거부한다. 함께 쓰기·중복·상한은 EditorSpecifiers가 이미 봤다.
+    // 값 목록은 생성 코드가 EditorEnumFilterValues로 다시 푼다.
+    private static void ValidateEditorEnumFilter(FieldModel field, string where, Func<string, ClassModel?> tryFind)
+    {
+        FieldEditorSpec editor = field.Spec.Editor;
+        IReadOnlyList<string> names = editor.AllowedValues.Count != 0 ? editor.AllowedValues : editor.ExcludedValues;
+        if (names.Count == 0)
+        {
+            return;
+        }
+
+        string key = editor.AllowedValues.Count != 0 ? "AllowedValues" : "ExcludedValues";
+        if (editor.Exposure.Length == 0)
+        {
+            throw new MetadataException($"{where}: {key} needs Edit or DisplayOnly", "RMC3401").At(field.Site);
+        }
+
+        ClassModel? type = field.TargetKind == "Enum" && field.Reference is string enumName ? tryFind(enumName) : null;
+        if (type is not { IsEnum: true } || type.FlagsEnum)
+        {
+            throw new MetadataException($"{where}: {key} applies only to fields of a non-Flags enum (also as an array, set or map value or optional value)", "RMC3419",
+                "Flags enums are edited as a check list; map keys are not filtered yet (Docs/Design/EditorMetadata section 2.11).").At(field.Site);
+        }
+
+        foreach (string name in names)
+        {
+            EnumeratorModel? value = type.Enumerators.FirstOrDefault(candidate => string.Equals(candidate.EffectiveToolName, name, StringComparison.Ordinal));
+            if (value is null)
+            {
+                throw new MetadataException($"{where}: {key} entry {name} is not an enumerator tool name of {type.Name}", "RMC3419",
+                    "Write the enumerator tool name without the enum ToolPrefix (the same spelling as Enum::Value in EnableIf conditions).").At(field.Site);
+            }
+
+            if (value.Hidden)
+            {
+                throw new MetadataException($"{where}: {key} entry {name} is a Hidden enumerator of {type.Name}", "RMC3419",
+                    "Hidden enumerators are never offered; remove the entry (Docs/Design/EditorMetadata section 2.11).").At(field.Site);
+            }
+        }
+
+        if (editor.ExcludedValues.Count != 0 && type.Enumerators.All(value => value.Hidden || editor.ExcludedValues.Contains(value.EffectiveToolName)))
+        {
+            throw new MetadataException($"{where}: ExcludedValues leaves no enumerator of {type.Name} to offer", "RMC3419").At(field.Site);
+        }
+    }
+
+    // 필드별 enum 거름 목록의 열거자 값이다(지정자에 쓴 순서 — 런타임 FieldEditorMeta::allowedValues·excludedValues). 이 모듈 필드는 검사를 통과한
+    // 이름이고, 상속 필드는 descriptor 이름이라 enum이 그 뒤 바뀌었으면 여기서 거부한다(기반 모듈을 다시 생성해야 한다).
+    internal static IReadOnlyList<long> EditorEnumFilterValues(IReadOnlyList<string> names, ClassModel type) =>
+        [.. names.Select(name => (type.Enumerators.FirstOrDefault(value => string.Equals(value.EffectiveToolName, name, StringComparison.Ordinal)) ??
+            throw new MetadataException($"enum filter entry {name} is no longer an enumerator tool name of {type.Name}", "RMC3419",
+                "Regenerate the module that declares the field so its descriptor matches the enum.")).Value)];
+
     // 객체·클래스 필터와 후보 함수(EditorMetadata 2.5·2.6절 — RMC3408·RMC3414·RMC3415).
     private static void ValidateEditorFilters(ClassModel model, FieldModel field, Func<string, ClassModel?> tryFind)
     {
@@ -323,6 +458,7 @@ internal static partial class SchemaValidator
             throw new MetadataException($"{where}: MustImplement {editor.MustImplement} is not a reflected interface usable on this field", "RMC3415").At(field.Site);
         }
 
+        ValidateEditorEnumFilter(field, where, tryFind);
         if (editor.HasFlag("AllowAbstract") && target != "ClassReference")
         {
             throw new MetadataException($"{where}: AllowAbstract applies only to class reference fields", "RMC3408").At(field.Site);

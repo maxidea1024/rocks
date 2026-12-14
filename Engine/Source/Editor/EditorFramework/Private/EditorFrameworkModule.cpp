@@ -29,6 +29,7 @@
 #include "Shell/ShellSaveContent.h"
 #include "Shell/ShellSelfTestProject.h"
 #include "Shell/ShellSparksDictionary.h"
+#include "Shell/ShellStartupLevel.h"
 #include "Shell/ShellToolBar.h"
 #include "Shell/ShellTryout.h"
 
@@ -42,8 +43,10 @@
 #include <Core/ScopeExit.h>
 #include <Config/ConfigContext.h>
 #include <Core/Time/DateTime.h>
-#include <EditorBackend/Documents/AutosaveSettings.generated.h>
-#include <EditorBackend/Documents/AutosaveSettings.h>
+#include <EditorBackend/Documents/EditorStartupSettings.generated.h>
+#include <EditorBackend/Documents/EditorStartupSettings.h>
+#include <EditorBackend/Documents/LoadingSavingSettings.generated.h>
+#include <EditorBackend/Documents/LoadingSavingSettings.h>
 #include <Graphics/GraphicsBackendRegistry.h>
 #include <HostConfig/HostSettings.h>
 #include <ModuleLoader/HostServices.h>
@@ -536,6 +539,15 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 시작 때 자동 저장 복구 창이다(32장 STD144 — 지난 세션 항목이 있으면 첫 프레임 뒤 연다).
     // 프레임 갱신이 가리키므로 창 집합보다 먼저 만들고, 창 집합이 부서지기 전에 뗀다.
     AutosaveRestoreWindow restoreWindow(allocator, shaper.Value(), autosave.Get(), &levels);
+    // 시작 레벨과 마지막 레벨 기록이다(38장 STD204 세부 1·2). 프레임 갱신이 가리키므로 창 집합보다
+    // 먼저 만든다. 사람 없는 실행은 lastLevel을 쓰지 않는다(파일 없음 — STD36).
+    ShellStartupLevel startupLevel(allocator, levels.Session(),
+                                   ShellStartupLevel::OpenFunction::CreateLambda(
+                                       [&levels](AssetId id, AssetDiagnostic* failure) noexcept {
+                                           return levels.OpenLevelQuiet(id, failure);
+                                       }),
+                                   assets.Session(), notifications, args.settings,
+                                   headless ? nullptr : &platform::PhysicalFileSystem());
 
     // 게임 모듈을 붙이지 못한 프로젝트의 다시 빌드 창이다(30장 30.4절 7 ST7d3 — 사람이 보는
     // 실행만, 사람 없는 실행은 호스트가 이미 끝냈다). 창 단추가 가리키므로 창 집합보다 먼저 만들어
@@ -623,6 +635,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         ProjectRebuildWindow* rebuild;
         ShellAutosave* autosave;
         AutosaveRestoreWindow* restore;
+        ShellStartupLevel* startup;
         ShellAssetWindows* assetWindows;
         ui::UiWindowSet* windows;
         ShellSparksDictionary* sparks;
@@ -634,6 +647,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                               .rebuild = rebuildWindow.Get(),
                               .autosave = autosave.Get(),
                               .restore = &restoreWindow,
+                              .startup = &startupLevel,
                               .assetWindows = &assetWindows,
                               .windows = &windows,
                               .sparks = &sparksDictionary};
@@ -654,6 +668,12 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         }
 
         frame->restore->Tick();
+        // 복구 결정이 끝나면 미룬 시작 레벨을 연다(38장 세부 1 — 복구가 레벨을 열었으면 건너뛴다).
+        if (frame->startup->IsWaiting() && frame->restore->IsSettled()) {
+            frame->startup->Resume();
+        }
+
+        frame->startup->Tick();
 
         if (frame->autosave != nullptr) {
             // 바쁨은 모달 창·진행 창·열린 메뉴다(32장 STD142). 열린 메뉴는 창 트리를 돌므로
@@ -962,6 +982,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     panels.SetWindowHost(&panelWindows);
 
+    if (headless && !args.startupLevel.IsEmpty()) {
+        Log::Warning(LogEditorFramework, "The startup level option is ignored ({Reason})",
+                     args.selfTest ? StringView("self-test") : StringView("snapshot"));
+    }
+
     if (args.selfTest) {
         return RunShellSelfTest(allocator, windows, *primary.Value(), content.Value(), panels,
                                 layout, outputLog, args.logs, menuBar, menus, extensions, assets,
@@ -975,6 +1000,19 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     if (args.snapshot) {
         return WriteShellSnapshot(allocator, windows, *primary.Value());
+    }
+
+    // 시작 레벨이다(38장 STD204 세부 1 — 알림을 붙인 뒤, 창을 보이기 전). 엔진 전용과 게임 모듈을
+    // 붙이지 못한 실행은 열지 않는다. 자동 저장 복구가 기다리면 복구 창이 닫힌 뒤 연다.
+    if (projectDirectory.IsEmpty() || args.projectRebuild.failed) {
+        if (!args.startupLevel.IsEmpty()) {
+            Log::Warning(LogEditorFramework, "The startup level option is ignored ({Reason})",
+                         projectDirectory.IsEmpty()
+                             ? StringView("no project is open")
+                             : StringView("the game modules are not loaded"));
+        }
+    } else {
+        startupLevel.Begin(args.startupLevel, autosave && autosave->HasPendingRestore());
     }
 
     if (splash) {
@@ -1157,7 +1195,11 @@ EditorFrameworkModule::EditorFrameworkModule() noexcept
 }
 
 Result<void> EditorFrameworkModule::RegisterSettings(config::ConfigContext& context) noexcept {
-    return context.RegisterSettings<AutosaveSettings>();
+    if (auto registered = context.RegisterSettings<LoadingSavingSettings>(); !registered) {
+        return registered;
+    }
+
+    return context.RegisterSettings<EditorStartupSettings>();
 }
 
 Result<void> EditorFrameworkModule::Startup(ModuleStartContext&) noexcept {
