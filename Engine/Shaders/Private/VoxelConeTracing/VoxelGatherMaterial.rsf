@@ -1,5 +1,5 @@
 // VoxelConeTracing 재질 모으기 CS다(Docs/Design/Renderer 36.4b절 VC4a). brick voxel마다 세 축 slice 타일 값(VoxelizeMaterial
-// MRT 셋 — 가산 합)을 더해 덮음으로 나눠 albedo(RGBA8 — rgb, a = opacity)·법선(RGBA8 — xyz × 0.5 + 0.5, a = 방향 있음)·
+// MRT 셋 — 가산 합)을 더해 덮음으로 나눠 albedo(RGBA8 — rgb, a = 주축 slice 깊이)·법선(RGBA8 — xyz × 0.5 + 0.5, a = 방향 있음)·
 // emissive(RGBA16Float)를 쓴다. 덮음이 0인데 opacity가 있으면(분리축이 잡았지만 래스터 표본이 비켜감) albedo 0.5·법선 없음이다.
 // slice 대상 배치: 갱신 u의 축 a 타일 행은 3u + a, slice k는 열 k(16 × 16 타일). 축 X는 slice x·픽셀 (y, z), 축 Y는 slice y·
 // 픽셀 (z, x), 축 Z는 slice z·픽셀 (x, y)다(Renderer VoxelMaterialSliceToClip과 같은 축 순서).
@@ -26,13 +26,21 @@ void VoxelGatherMaterialCompute(uint3 id : SV_DispatchThreadID) {
     float3 normal = float3(0.0, 0.0, 0.0);
     float3 emissive = float3(0.0, 0.0, 0.0);
     uint faces = 0u;
+    float strongest = 0.0;
+    float surfaceDepth = 0.5;
     [unroll] for (uint axis = 0u; axis < 3u; ++axis) {
         const float4 surface = voxelSliceBaseColor.Load(int3(pixels[axis], 0));
-        const float3 sum = voxelSliceNormal.Load(int3(pixels[axis], 0)).xyz;
+        const float4 sampleNormal = voxelSliceNormal.Load(int3(pixels[axis], 0));
+        const float3 sum = sampleNormal.xyz;
         base += surface;
         normal += sum;
         // 투영마다 앞·뒷면을 기록한다. 법선 합이 상쇄된 얇은 벽은 양면으로 둔다.
         if (surface.a > 0.0) {
+            if (abs(sum[axis]) > strongest) {
+                strongest = abs(sum[axis]);
+                surfaceDepth = sampleNormal.w / surface.a;
+            }
+
             const float limit = 0.1 * surface.a;
             faces |= ((sum[axis] >= -limit ? 1u : 0u) | (sum[axis] <= limit ? 2u : 0u)) << (2u * axis);
         }
@@ -53,7 +61,7 @@ void VoxelGatherMaterialCompute(uint3 id : SV_DispatchThreadID) {
     const float lengthSquared = dot(normal, normal);
     const bool directed = lengthSquared > 0.0;
     const float3 unitNormal = directed ? normal * rsqrt(lengthSquared) : float3(0.0, 0.0, 0.0);
-    voxelAlbedoAtlas[texel] = float4(saturate(albedo), opacity);
+    voxelAlbedoAtlas[texel] = float4(saturate(albedo), surfaceDepth);
     voxelNormalAtlas[texel] = float4(unitNormal * 0.5 + 0.5, directed ? 1.0 : 0.0);
     voxelEmissiveAtlas[texel] = float4(averagedEmissive, float(faces));
 }

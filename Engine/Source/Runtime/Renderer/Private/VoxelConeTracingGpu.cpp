@@ -7,6 +7,7 @@
 #include <Platform/Atomics.h>
 #include <RenderBase/ComputeDispatch.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/ShadowSetup.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -413,8 +414,7 @@ Result<GraphTexture> AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& 
     // 단계 표·광원 표(RGBA32Float typed — 광원이 없으면 0 한 줄)다.
     const VoxelConeTracingSettings& settings = inputs.settings;
     const usize levelFloats = static_cast<usize>(settings.levels) * VoxelLevelFloats;
-    const usize lightFloats =
-        math::Max<usize>(inputs.lights.Size(), 1) * VoxelInjectLightFloat4s * 4;
+    const usize lightFloats = (inputs.lights.Size() + 1) * VoxelInjectLightFloat4s * 4;
     auto levelValues = graph.Arena().TryNewArray<float>(levelFloats);
     auto lightValues = graph.Arena().TryNewArray<float>(lightFloats);
     if (!levelValues || !lightValues ||
@@ -449,6 +449,25 @@ Result<GraphTexture> AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& 
         for (usize value = 0; value < 16; ++value) {
             row[value] = values[value];
         }
+    }
+
+    // 마지막 네 행은 직교 그림자 투영의 세 열과 atlas 타일이다.
+    if (inputs.sun != nullptr && inputs.sunIndex < inputs.lights.Size()) {
+        const auto& sun = *inputs.sun;
+        const Mat4d matrix = TranslatedWorldToShadowClip(sun, inputs.camera);
+        float* values = lightValues.Value().Data();
+        values[inputs.sunIndex * 16 + 14] = 1.0f;
+        float* projection = values + inputs.lights.Size() * 16;
+        for (int32 column = 0; column < 3; ++column) {
+            for (int32 row = 0; row < 4; ++row) {
+                projection[column * 4 + row] = static_cast<float>(matrix.At(row, column));
+            }
+        }
+
+        projection[12] = static_cast<float>(sun.atlasX);
+        projection[13] = static_cast<float>(sun.atlasY);
+        projection[14] = static_cast<float>(sun.tileResolution);
+        projection[15] = static_cast<float>(sun.innerResolution);
     }
 
     const auto uploadTable = [&](Span<float> values,
@@ -506,6 +525,7 @@ Result<GraphTexture> AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& 
     parameters->voxelPageTable.texture = inputs.pageTable;
     parameters->voxelLevels.view = levels.Value();
     parameters->voxelLights.view = lights.Value();
+    parameters->voxelSunDepth.texture = inputs.sunDepth;
     parameters->voxelRadianceAtlas.view = write.Value();
     // 주입 entry도 radiance 읽기 자리를 묶는다(cone 함수가 같은 원문 — 값은 쓰지 않는다).
     parameters->voxelRadianceRead.texture = bounce ? inputs.previousRadiance : inputs.opacity;
@@ -529,6 +549,7 @@ Result<GraphTexture> AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& 
 
     GraphPassAccesses accesses(graph);
     accesses.Texture(inputs.opacity, graphics::ResourceAccess::SrvCompute)
+        .Texture(inputs.sunDepth, graphics::ResourceAccess::SrvCompute)
         .Texture(inputs.materials[0], graphics::ResourceAccess::SrvCompute)
         .Texture(inputs.materials[1], graphics::ResourceAccess::SrvCompute)
         .Texture(inputs.materials[2], graphics::ResourceAccess::SrvCompute)

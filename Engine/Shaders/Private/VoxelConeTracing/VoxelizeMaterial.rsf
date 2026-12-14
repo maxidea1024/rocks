@@ -1,6 +1,6 @@
 // VoxelConeTracing 재질 voxel화다(머티리얼 셰이더 타입 VoxelMaterialVertex·VoxelMaterialPixel — Docs/Design/Renderer
 // 36.4b절 VC4a). 갱신 brick마다 세 축 × 16 slice를 직교 투영(slice 상수 VoxelMaterial — z가 slice 두께 [0, 1])으로 그리고,
-// 픽셀은 표면을 평가해 MRT 셋(RGBA16Float, 가산 블렌드)에 (기본색, 1)·(법선, 0)·(emissive, 0)을 쓴다. 겹친 조각은 모으기
+// 픽셀은 표면을 평가해 MRT 셋(RGBA16Float, 가산 블렌드)에 (기본색, 1)·(법선, slice 깊이)·(emissive, 0)을 쓴다. 겹친 조각은 모으기
 // CS가 덮음으로 나눠 평균한다. View 블록은 view 0의 것이다(그림자 pass와 같다 — 화면 위치·카메라 벡터를 쓰는 머티리얼은
 // view 0 기준이다). 경로를 가리지 않는 pass라 렌더 경로 조건은 둘 다 거짓이다.
 
@@ -25,6 +25,6 @@ void VoxelMaterialPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
     MeshPassClipMask(inputs);
     const SurfaceAttributes surface = ApplyShadingModelSurfaceRules(EvaluateMaterialSurface(inputs));
     baseColor = float4(saturate(surface.baseColor), 1.0);
-    normal = float4(inputs.pixelNormal, 0.0);
+    normal = float4(inputs.pixelNormal, varyings.position.z);
     emissive = float4(max(surface.emissive, float3(0.0, 0.0, 0.0)), 0.0);
 }

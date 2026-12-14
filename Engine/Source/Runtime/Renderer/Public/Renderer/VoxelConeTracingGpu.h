@@ -37,6 +37,8 @@ class Device;
 //   render::AddVoxelizeOpacityPass(graph, cache, engineSet, shaders, atlas, sections, &failures);
 namespace rocks::render {
 
+struct ShadowViewSetup;
+
 // brick atlas(r = opacity — 36.2절)와 페이지 표(brick 번호 또는 VoxelNoBrick)의 형식이다.
 inline constexpr graphics::PixelFormat VoxelBrickAtlasFormat = graphics::PixelFormat::RGBA8Unorm;
 inline constexpr graphics::PixelFormat VoxelPageTableFormat = graphics::PixelFormat::R32Uint;
@@ -153,6 +155,8 @@ struct VoxelConeTracingViewState {
     Array<IntVec3> origins;
     Array<VoxelInjectLight> injectedLights;
     uint32 validRadianceLevels = 0;
+    uint64 sunDepthRevision = 0;
+    bool usesSunDepth = false;
     // 물리 brick마다 대기 중인 world 페이지 하나를 둔다. 재할당 시 새 페이지가 덮어쓴다.
     Array<VoxelPageUpdate> relight;
     uint32 relightCursor = 0;
@@ -202,6 +206,9 @@ struct VoxelInjectBrick {
 
 // 주입 pass 입력이다(그래프 자원 — 같은 그래프의 것).
 struct VoxelInjectInputs {
+    GraphTexture sunDepth;
+    const ShadowViewSetup* sun = nullptr;
+    usize sunIndex = 0;
     // 단일 반사의 부분 갱신 대상이다. null이면 새 atlas를 만든다.
     GraphTexture destination;
     GraphTexture opacity;

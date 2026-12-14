@@ -1,4 +1,5 @@
 #include <Renderer/RendererGpu.h>
+#include <Renderer/ShadowSetup.h>
 
 #include "RendererMaterialDraw.h"
 
@@ -839,14 +840,31 @@ Result<void> RendererGpu::AddVoxelAmbientOcclusion(
 
 Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& cache,
                                             const RenderScene& scene,
-                                            VoxelConeTracingViewState& state,
+                                            VoxelConeTracingViewState& state, GraphTexture sunDepth,
+                                            const ShadowViewSetup* sun,
                                             Array<RenderHandle>& retired) noexcept {
     const VoxelConeTracingSettings& settings = state.settings;
+    if (!settings.directional || !settings.fixedVolume) {
+        sun = nullptr;
+    }
+
+    if (state.usesSunDepth != (sun != nullptr) ||
+        (sun != nullptr && state.sunDepthRevision != renderer_->PathTracingInvalidation())) {
+        state.validRadianceLevels = 0;
+    }
+
+    state.usesSunDepth = sun != nullptr;
+    state.sunDepthRevision = renderer_->PathTracingInvalidation();
+    usize sunIndex = 0;
     Array<VoxelInjectLight> lights(*allocator_);
     const RenderLightTable& table = scene.Lights();
     for (uint32 row = 0; row < table.RowCount(); ++row) {
         if (!table.IsRowAlive(row)) {
             continue;
+        }
+
+        if (sun != nullptr && sun->lightRow == row) {
+            sunIndex = lights.Size();
         }
 
         const auto light = VoxelInjectLightFrom(table.Desc(row), table.LightingColor(row));
@@ -1008,6 +1026,9 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
     inputs.clipmap = &state.clipmap;
     inputs.settings = settings;
     inputs.camera = state.camera;
+    inputs.sunDepth = sunDepth;
+    inputs.sun = sun;
+    inputs.sunIndex = sunIndex;
     inputs.lights = lights.View();
     inputs.bricks = bricks.View();
     inputs.bindFailures = &voxelInjectBindFailures_;

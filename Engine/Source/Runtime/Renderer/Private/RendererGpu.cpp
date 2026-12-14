@@ -4841,6 +4841,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     // 재질 모으기 뒤에 복셀 직접광을 주입한다. 단일 반사는 변경된 단계만 갱신한다.
+    const ShadowViewSetup* sun = nullptr;
+    if (fixedShadow) {
+        for (const auto& setup : shadowFrame.views) {
+            if (setup.placed && setup.kind == ShadowViewKind::Cascade && setup.index == 0) {
+                sun = &setup;
+                break;
+            }
+        }
+    }
+
     if (voxelInjectOpen_) {
         for (UniquePtr<VoxelConeTracingViewState>& voxelEntry : buffers.voxelViews) {
             VoxelConeTracingViewState& voxelState = *voxelEntry;
@@ -4849,7 +4859,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 continue;
             }
 
-            if (auto injected = AddVoxelInjection(graph, cache, *renderScene, voxelState, retired);
+            if (auto injected = AddVoxelInjection(graph, cache, *renderScene, voxelState,
+                                                  sampledAtlas, sun, retired);
                 !injected) {
                 return injected;
             }

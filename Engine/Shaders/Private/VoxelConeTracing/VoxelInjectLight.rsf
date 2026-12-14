@@ -51,6 +51,40 @@ float VoxelLayerOpacity(uint3 texel, out uint3 source) {
     return opacity;
 }
 
+// 고정 직교 그림자의 실제 표면 깊이를 비교한다. 타일 밖에서는 복셀 광선으로 돌아간다.
+float VoxelSunVisibility(float3 center, float3 normal, float sliceDepth, float voxel) {
+    const int base = int(VoxelInjectPass.grid.w * VoxelInjectLightFloat4s);
+    const float4 x = voxelLights.Load(base);
+    const float4 y = voxelLights.Load(base + 1);
+    const float4 z = voxelLights.Load(base + 2);
+    const float4 tile = voxelLights.Load(base + 3);
+    const float3 n = abs(normal);
+    const uint axis = n.x >= max(n.y, n.z) ? 0u : (n.y >= n.z ? 1u : 2u);
+    const float3 plane = axis == 0u ? normal.yzx : (axis == 1u ? normal.zxy : normal);
+    float sum = 0.0;
+    float count = 0.0;
+    for (uint i = 0u; i < 16u; ++i) {
+        const float2 uv = (float2(i & 3u, i >> 2u) - 1.5) * 0.25;
+        const float3 local = float3(uv, sliceDepth - 0.5 - dot(plane.xy, uv) / plane.z);
+        const float3 offset = axis == 0u ? local.zxy : (axis == 1u ? local.yzx : local);
+        if (abs(local.z) > 0.501) {
+            continue;
+        }
+
+        const float4 p = float4(center + voxel * offset, 1.0);
+        const float3 clip = float3(dot(p, x), dot(p, y), dot(p, z));
+        if (any(abs(clip.xy) * tile.z >= tile.w) || clip.z < 0.0 || clip.z > 1.0) {
+            return -1.0;
+        }
+
+        const float2 texel = tile.xy + (clip.xy * float2(0.5, -0.5) + 0.5) * tile.z;
+        sum += clip.z <= voxelSunDepth.Load(int3(int2(texel), 0)) ? 1.0 : 0.0;
+        count += 1.0;
+    }
+
+    return count > 0.0 ? sum / count : -1.0;
+}
+
 [numthreads(4, 4, 4)]
 void VoxelInjectLightCompute(uint3 id : SV_DispatchThreadID) {
     if (id.x >= VoxelTraceBrickSize || id.y >= VoxelTraceBrickSize || id.z >= VoxelTraceBrickSize) {
@@ -71,7 +105,8 @@ void VoxelInjectLightCompute(uint3 id : SV_DispatchThreadID) {
     const uint level = VoxelInjectPass.brick.w;
     const float voxel = VoxelTraceLoadLevel(level).voxelSize;
     const float3 position = VoxelInjectPass.pageMin.xyz + (float3(id) + 0.5) * voxel;
-    const float3 albedo = voxelAlbedoRead.Load(int4(source, 0)).rgb;
+    const float4 material = voxelAlbedoRead.Load(int4(source, 0));
+    const float3 albedo = material.rgb;
     const float4 encoded = voxelNormalRead.Load(int4(source, 0));
     const bool directed = encoded.a > 0.5;
     float3 normal = encoded.xyz * 2.0 - 1.0;
@@ -121,7 +156,16 @@ void VoxelInjectLightCompute(uint3 id : SV_DispatchThreadID) {
         if (mask > 0.0 && (lambert > 0.0 || split)) {
             // 표면 중심에서 반 셀을 벗어나 비스듬한 입사광이 자기 셀에 가려지는 현상을 줄인다.
             const float3 start = VOXEL_DIRECTIONAL && directed && !split ? position + normal * (0.5 * voxel) : position;
-            const float3 flux = color.rgb * (mask * VoxelLightVisibility(level, start, toLight, distance));
+            float visibility = -1.0;
+            if (cone.z > 0.5 && directed && !split) {
+                visibility = VoxelSunVisibility(position, normal, material.a, voxel);
+            }
+
+            if (visibility < 0.0) {
+                visibility = VoxelLightVisibility(level, start, toLight, distance);
+            }
+
+            const float3 flux = color.rgb * (mask * visibility);
             irradiance += flux * lambert;
             if (split) {
                 [unroll] for (uint f = 0u; f < 6u; ++f) {

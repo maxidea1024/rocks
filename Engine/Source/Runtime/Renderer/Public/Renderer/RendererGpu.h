@@ -890,6 +890,7 @@ private:
     // export·직전 것 retire). brick이 없으면 아무것도 하지 않는다.
     Result<void> AddVoxelInjection(RenderGraph& graph, PipelineCache& cache,
                                    const RenderScene& scene, VoxelConeTracingViewState& state,
+                                   GraphTexture sunDepth, const ShadowViewSetup* sun,
                                    Array<RenderHandle>& retired) noexcept;
     // 장면의 VoxelConeTracing view 상태 handle을 retired로 넘기고 버린다.
     void ReleaseVoxelViews(SceneBuffers& buffers, Array<RenderHandle>& retired) noexcept;
