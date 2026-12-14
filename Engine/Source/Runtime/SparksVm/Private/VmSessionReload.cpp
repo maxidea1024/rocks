@@ -1236,7 +1236,10 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan, VmReloadGate g
     }
 
     // 새 클래스의 기본값 레코드를 만든다(새 `$init`을 그 클래스 임시 저장소로 — 5절). 실패는
-    // 할당자 오류, fault는 기본값 레코드 재합성 실패라 InvalidArgument다.
+    // 할당자 오류, fault는 기본값 레코드 재합성 실패라 InvalidArgument다. 소유 component 생성
+    // (`let X = Component(...)`)은 초기값 캡처처럼 초안으로 받고 그 자리는 null로
+    // 둔다(ScriptRuntime 28장 32.49절 c5a-D1 — 소유 필드는 두 revision에 다 있어 옮겨지고 기본값을
+    // 쓰지 않는다, 구성이 바뀐 클래스의 instance는 재생성된다).
     auto defaultsOf = [&](const VmLinkedModule* fresh, uint32 classIndex,
                           uint64 handle) noexcept -> Result<const Defaults*> {
         for (const Defaults& entry : defaults) {
@@ -1281,10 +1284,20 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan, VmReloadGate g
             staging_.sizes[bank] = entry.slots[bank];
         }
 
+        VmInitialValues drafts(*allocator_);
+        capturing_ = true;
+        capture_ = &drafts;
         const uint64 self[] = {handle};
         auto called = execution_.Call(*fresh, entry.initializer, {}, Span<const uint64>(self, 1),
                                       {}, FragmentLimits(false));
+        for (uint64& value : stored.refs) {
+            value = DraftIndex(value) != NoBytecodeIndex ? 0 : value;
+        }
+
         staging_ = Staging();
+        capturing_ = false;
+        capture_ = nullptr;
+        ReleaseInitialValues(drafts);
         if (!called) {
             return Result<const Defaults*>::Failure(called.Error());
         }
