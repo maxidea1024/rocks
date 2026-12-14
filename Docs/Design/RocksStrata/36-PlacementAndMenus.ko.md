@@ -12,7 +12,7 @@
 - 새 폴더가 이름 편집 없이 만들어진다.
 - Outliner 우클릭이나 추가 단추로 Actor를 더할 길이 없다.
 
-상태: 개정 11(2026-12-14 — PA3b 리뷰 반영). 개정 10(2026-12-14 — PA3b 구현 세부). 개정 9(2026-12-14 — PA3a 리뷰 반영). 개정 8(2026-12-14 — PA3 세부, PA3a·PA3b로 나눔). 개정 7(2026-12-14 — PA2b 리뷰 반영: 빈 label은 타입 이름, label 한 번 훑기, Recent 전용 층 태그). 개정 6(2026-12-14 — PA2b 범위 제목 "Create Actor"·label 세부). 개정 5(2026-12-14 — PA2 모양, PA2a·PA2b로 나눔). 개정 4(2026-12-14 — 폴더 삭제 확인 문구를 UE에 맞춤). 개정 3(2026-12-14 — 폴더 지우기 백엔드·폴더 삭제 흐름·Save All 세부). 개정 2(2026-12-13 — 설계 리뷰 반영).
+상태: 개정 12(2026-12-14 — PA4 세부, PA4a·PA4b·PA4c로 나눔). 개정 11(2026-12-14 — PA3b 리뷰 반영). 개정 10(2026-12-14 — PA3b 구현 세부). 개정 9(2026-12-14 — PA3a 리뷰 반영). 개정 8(2026-12-14 — PA3 세부, PA3a·PA3b로 나눔). 개정 7(2026-12-14 — PA2b 리뷰 반영: 빈 label은 타입 이름, label 한 번 훑기, Recent 전용 층 태그). 개정 6(2026-12-14 — PA2b 범위 제목 "Create Actor"·label 세부). 개정 5(2026-12-14 — PA2 모양, PA2a·PA2b로 나눔). 개정 4(2026-12-14 — 폴더 삭제 확인 문구를 UE에 맞춤). 개정 3(2026-12-14 — 폴더 지우기 백엔드·폴더 삭제 흐름·Save All 세부). 개정 2(2026-12-13 — 설계 리뷰 반영).
 
 ### 36.1 확인한 사실
 
@@ -196,6 +196,32 @@
       - 밖에서 바뀐 선택: Outliner가 자기 트리 선택을 문서로 보내는 동안(`applyingSelection_` 표지)이 아닌 문서 선택 바뀜이면 다음 프레임 일(다시 만들기 뒤)로 마지막 고른 항목을 보이게 굴린다. 접힌 조상은 펼친다(UE `ScrollItemIntoView`). 탭이 숨어 프레임 일을 걸 수 없으면 요청을 남긴다(다음 프레임 일·`FlushRebuild`가 한다 — UE도 요청으로 남긴다). 미룬 다시 만들기를 지금 하는 `FlushRebuild`도 이 일을 한다(self-check).
       - 설정에 붙지 못하면(설정 struct 미등록·다른 문맥) 붙이기 Warning은 한 번이고 그 뒤로는 메모리 값만 쓴다(Info 한 번 — 메뉴를 열 때마다 되풀이하지 않는다).
 
+18. **선택 명령·주 메뉴 Select(PA4a — STD188 주 메뉴, 36.3절 7).**
+    - 선택 계산 `LevelSelection`(LevelEditor `Private/Selection`): 대상 레벨(`OutlinerEditTarget::level`)의 Actor만 본다(Outliner 행과 같은 거름 — 파괴 대기 제외, `Actor::GetLevel()`이 그 레벨). 결과는 새 선택 목록이고 `OutlinerActions::Select`(Replace) 한 번으로 적용한다(기록 "Select" 하나, 선택이 같으면 기록 없음 — `EditCommands::Select`).
+      - All: 레벨 Actor 전부(UE `edactSelectAll`).
+      - None: 빈 목록.
+      - Invert: 레벨 Actor 가운데 고르지 않은 것(UE `edactSelectInvert`).
+      - Children(recurse): 지금 선택 + 고른 Actor들에 붙은 자식(recurse면 자손 전부 — UE `edactSelectAllChildren`, 지금 선택을 남기고 더한다).
+      - SameClass: 지금 선택 + 고른 Actor들의 타입과 정확히 같은 타입 Actor(UE `edactSelectOfClass` — 하위 타입은 넣지 않는다, 더한다).
+      - 순서: 지금 선택 순서를 먼저 두고 새로 더한 것은 레벨 훑기 순서(`World::ForEachActor`)다.
+    - 명령 셋 `LevelEditor`(UE binding context `LevelEditor`): LevelEditor 모듈이 Startup에 셋을 만들어 셸 명령 등록부에 등록한다(부모 `Strata.Generic` — 충돌 범위, 범주 "Level Editor"). id 도메인은 `LevelEditorIds.h`의 `LevelEditorCommandDomain`이다.
+      | 명령 | 글 | 설명 | 기본 단축키 |
+      |---|---|---|---|
+      | `LevelEditorSelectNoneCommand` | Unselect All | Unselects all actors | Escape |
+      | `LevelEditorInvertSelectionCommand` | Invert Selection | Inverts the current selection | 없음 |
+      | `LevelEditorSelectImmediateChildrenCommand` | Select Immediate Children | Selects immediate children of the current selection | Ctrl+Alt+D |
+      | `LevelEditorSelectAllDescendantsCommand` | Select All Descendants | Selects all descendants of the current selection | Ctrl+Shift+D |
+      | `LevelEditorSelectAllOfSameClassCommand` | Select All Actors of Same Class | Selects all the actors that have the same class | Ctrl+Shift+A |
+      글·설명·단축키는 UE `FLevelEditorCommands`(LevelEditorActions.cpp 4597–4602행)와 같다. Select All은 Generic `GenericSelectAllCommand`(Ctrl+A)다.
+    - 켜짐: 열린 레벨이 있어야 한다(전부). Children·Descendants·Same Class는 고른 Actor가 있어야 한다(UE `CanSelectAllActorsOfClass`). Tryout 중에도 켜진다(고르기는 레벨을 바꾸지 않는다 — UE도 PIE 중 편집 월드 선택이 된다).
+    - 주 메뉴 `Select`: LevelEditor 모듈이 메뉴 `LevelEditor.MainMenu.Select`를 등록하고 `Shell.MainMenu`에 하위 메뉴 항목 "Select"를 Before `Help`로 더한다(UE `ExtendMenuBar` — Build·Select는 Help 앞). 막대는 File·Edit·Window·Select·Help다.
+      - 한 동적 묶음(이름 `Select`, 머리 없음 — UE 이름 없는 묶음)이 채운다: Select All, Unselect All, Invert Selection, Hierarchy 하위 메뉴(머리 "Hierarchy": Select Immediate Children·Select All Descendants), 구분선, All of Same Class(UE 메뉴 글 "All of Same Class").
+      - 항목은 메뉴 동작(채우기 문맥의 `LevelEditorMenuContext` — 레벨 세션으로 대상을 만든다)이고 단축키 칸은 명령 바인딩에서 읽는다(재지정을 따른다). 문맥이 없으면 묶음이 비고 Warning은 없다(셸 밖 시험 메뉴).
+      - 셸 주 메뉴 막대 채우기 문맥에 `LevelEditorMenuContext`를 넣는다(`ShellMenuBar::AddMenuContext` — 툴바와 같은 값).
+    - 단축키: Outliner가 `LevelEditor` 셋의 명령 목록을 하나 더 쥐고(Generic 목록 다음으로 키를 넘긴다) 다섯 명령을 자기 대상으로 매핑한다. Generic Select All(Ctrl+A)도 Outliner Generic 목록에서 레벨 Select All이다(검색과 상관없음 — 36.3절 7). 문맥 메뉴 채우기 문맥에도 넣는다(PA4b 명령 항목). 셋이 없으면 Warning 뒤 그 키만 빠진다.
+19. **Actor Options 묶음(PA4b — STD188 `ActorOptions`).** Outliner 문맥 메뉴 동적 묶음 `ActorOptions`(머리 "Actor Options", ActorEdit 뒤·PlaceActors 앞): Select Immediate Children(고른 Actor에 붙은 자식이 있을 때만 — `LevelEditor` 명령 항목), Attach To 하위 메뉴(36.3절 8), Detach(고른 것 가운데 붙은 것이 있을 때 — `LevelEditorDetachCommand` "Detach", UE `DetachFromParent`). 세부는 PA4b 착수 때 적는다.
+20. **Asset Options 묶음(PA4c — STD188 `ActorAsset`).** Browse to Asset(Ctrl+B)·Edit {Asset}(Ctrl+E — UE `EditAsset`). 세부(참조 필드 훑기·열기 경로)는 PA4c 착수 때 적는다.
+
 ### 36.4 시험
 
 - **EditorTests — 폴더:**
@@ -213,8 +239,10 @@
   - `OutlinerActions_PlaceActor*`(PA2b): 범위 제목·고름·Empty Actor 루트·undo 하나, Tryout·빈 이름·낡은 revision·레벨 없음 거부, 중간 실패(Actor가 아닌 타입)면 범위를 취소하고 기록이 늘지 않으며 다음 배치가 된다.
   - `PlacementRecent_*`·`PlacementPreferences_*`(PA2b): 20개 자르기·중복 제거(앞으로, 새 철자)·Assign 빼기, 설정 왕복(저장한 사용자 파일을 새 문맥이 읽어 되살림)·여러 번 쓰기·사용자 층 없음(Info, 메모리 값)·붙지 않은 값.
 - **EditorTests — 선택·붙이기(PA4):**
-  - `OutlinerActions_SelectRelatives`: 자식, 자손, 같은 타입, 반전.
-  - Attach To 목록(자기·자손 제외), Detach 보임 조건, Browse to Asset 대상.
+  - `LevelSelection_*`(PA4a): All·None·Invert(대상 레벨만 — 다른 레벨 Actor·파괴 대기 제외), Children(직접 자식만, 지금 선택 남김, 중복 없음)·Descendants(손자까지), SameClass(정확한 타입 — 하위 타입 빠짐, 여러 타입 고름), 적용이 기록 하나·같으면 기록 없음.
+  - `LevelEditorCommands_*`(PA4a): 셋 정의(글·단축키), 켜짐 조건(레벨 없음·선택 없음).
+  - Attach To 목록(자기·자손 제외), Detach 보임 조건(PA4b), Browse to Asset 대상(PA4c).
+- **self-check — 주 메뉴 Select(PA4a):** 막대가 File·Edit·Window·Select·Help 차례다. Select 메뉴 `Outline` 항목 차례(Select All·Unselect All·Invert Selection·Hierarchy·All of Same Class). Outliner 레벨 흐름에서 부모·자식 Actor로 Select 메뉴 항목(Select All → 둘, Unselect All → 0, 부모 고르고 Select Immediate Children → 둘)과 Outliner 키(Escape → 0)를 부른다. Select 메뉴 열림 캡처 `MainMenuSelect.ppm`.
 - **Asset Browser self-check:**
   - 폴더 메뉴 묶음 순서. All 메뉴에 New Folder·Rename이 없음.
   - 트리 New Folder: 트리 임시 행이 이름 편집 중이고, Esc면 디스크에 없고, 다시 만들어 Enter면 있고 그 폴더로 간다.
@@ -252,7 +280,9 @@
 | PA2b | `PlaceActor` 흐름, label 규칙, Recent·`PlacementUserSettings`(36.3절 15) | EditorTests |
 | PA3a | `ShellTryoutState`·`LevelEditorMenuContext`, 주 툴바 Add 콤보·AddQuickMenu Get Content, Import Content(경로 대화상자 → `ImportInto`), 36.3절 16 | EditorTests, self-check, snapshot |
 | PA3b | Add 메뉴 Place Actors·Recent 묶음, Outliner 메뉴 Place Actor, 밖에서 바뀐 선택 보이기(36.3절 17) | self-check, snapshot |
-| PA4 | Outliner Actor 메뉴(STD188 — Asset Options·Actor Options), 주 메뉴 Select | EditorTests, self-check, snapshot |
+| PA4a | 선택 계산 `LevelSelection`, 명령 셋 `LevelEditor`, 주 메뉴 Select, Outliner 선택 단축키(36.3절 18) | EditorTests, self-check, snapshot |
+| PA4b | Outliner Actor Options 묶음: Select Immediate Children·Attach To·Detach(36.3절 19) | EditorTests, self-check, snapshot |
+| PA4c | Outliner Asset Options 묶음: Browse to Asset·Edit {Asset}(36.3절 20) | EditorTests, self-check |
 | PA5 | Place Actors 패널: 분류 탭·검색·목록·누르면 배치(UE `SPlacementModeTools`, 배치 판 20장 왼쪽 닫힌 자리) | self-check, snapshot |
 | PA6 | Actor 복제·복사·잘라내기·붙여넣기(WorldCommands 복제 명령 + 클립보드 글 형식 — UE `edactCopySelected` T3D 대응, 스펙 먼저). Outliner 빈 자리 Edit 하위 메뉴 | EditorTests |
 | PA7a | 폴더 Set Color·Favorites, 배치 Favorites 분류 | EditorTests, snapshot |
@@ -285,11 +315,14 @@
 16. **Add 메뉴 순서·Place Actors 묶음 모양.** UE는 Basic 분류를 "Place Actors" 묶음 첫 하위 메뉴로 두고 나머지 분류를 같은 묶음에 동적으로 이어 붙이며(`PMQCreateMenu`·`CreateAllCategories`) 그 묶음을 맨 앞에 넣는다. Rocks는 한 동적 묶음이 Basic부터 All까지 차례로 하위 메뉴를 두고, Get Content 뒤에 둔다(셸 묶음이 먼저 등록되고 모듈 묶음은 뒤에 붙는다). 모듈이 내려갈 때 묶음이 빠지는지는 self-test 대신 메뉴 등록부 소유자 시험이 본다.
 17. **배치 분류 하위 메뉴에 아이콘이 없다.** UE는 분류 하위 메뉴에 분류 아이콘(`Category->DisplayIcon`)을 둔다. Rocks에는 분류 아이콘이 아직 없어(SVG) 글만 둔다. 분류 아이콘은 Place Actors 패널(PA5)과 함께 만들고 그때 하위 메뉴에도 단다(`ui::MenuBuilder::AddSubMenu` 아이콘 인자 포함).
 18. **선택 보이기 설정이 없다.** UE는 `bAlwaysFrameSelection`(기본 참)이 거짓이면 굴리지 않는다. Rocks Outliner는 그 설정이 없어 늘 굴린다(UE 기본과 같다).
+19. **Select 메뉴 범위·확인.** UE Select 메뉴의 By Type 묶음(BSP·Emitters·Geometry Collections 등)과 Same Archetype은 대응 기능이 없어 두지 않는다. UE는 Actor가 5000개 이상이면 Select All·Invert 전에 묻는다(`MaxActorsToSelectBeforeWarning`) — Rocks는 묻지 않는다(엔진이 많은 Actor를 감당하고 고르기는 undo 하나다). 숨긴 Actor(`IsHiddenEd`)를 빼는 규칙은 편집기 숨김이 없어 없다.
+20. **선택 단축키 범위.** UE `LevelEditor` 명령은 레벨 편집기(viewport·Outliner)에 초점이 있을 때 키로 돈다. Rocks는 viewport(ST9b)가 아직 없어 Outliner에 초점이 있을 때만 돈다(주 메뉴 항목은 늘 된다). 선택 계산은 대상 레벨의 Actor만 본다(UE는 World 전체 — Rocks 레벨 편집 문서는 편집 중인 레벨 하나다).
 
 ### 36.7 개정 이력
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 12 | 2026-12-14 | 36.3절 18–20(PA4: 선택 계산 `LevelSelection`, 명령 셋 `LevelEditor`·UE 글·단축키, 주 메뉴 Select 자리·항목, Outliner 선택 단축키, Actor Options·Asset Options 자리), PA4를 PA4a·PA4b·PA4c로 나눔, 36.4절 시험, 36.6절 19·20 |
 | 11 | 2026-12-14 | PA3b 리뷰 반영: Add 메뉴 묶음 이름은 `ShellMenuNames.h`, 툴팁은 Help, 선택 보이기는 접힌 조상을 펼치고 숨은 탭이면 요청을 남김, 설정에 붙지 못하면 한 번만 알림, self-check는 메뉴 행을 실제로 누름·Recent 행, `PlaceActorUsesTargetLevel` 시험, 36.6절 17·18 |
 | 10 | 2026-12-14 | 36.3절 17 구현 세부(`PlacementMenus`, 남긴 이름 집합 공유, `PlacementItem::help`, 정적 `PlaceActor`, `MakeOutlinerLevelTarget`, Outliner `SetMenuContext`·`applyingSelection_`), 36.4절 PA3b 세부, 36.6절 16 |
 | 9 | 2026-12-14 | PA3a 리뷰 반영: `ImportInto`가 형식 필터도 풂, 임포트할 수 없는 세션 NotReady(Warning)와 Busy를 나눔, Add 메뉴 `Outline`·채우기 문맥·패널 Tryout 재료 self-check, 실제 보기 `ImportInto` 오류 self-check, 툴바 소멸 때 오류 대화상자 닫기 |
