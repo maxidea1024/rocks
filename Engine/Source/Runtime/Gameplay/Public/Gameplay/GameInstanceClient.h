@@ -48,6 +48,25 @@ public:
     // game.dumpframework가 쓴다. 오류: 시작 전·종료 뒤 StaleHandle, 할당 실패.
     Result<void> DumpFramework(String& out) noexcept;
 
+    // OnEngineStart가 정한 Subsystem 목록이다(Docs/Design/EngineRuntime 40장 ERD135 — 설정 목록 +
+    // moduleSubsystems면 모듈 catalog, World 목록 끝에 GameplayWorldSubsystem). 시작 전에는 비고
+    // 다음 OnEngineStart까지 그대로다(Engine 종료 뒤에도 — Editor·Inactive World가 Shutdown까지
+    // World 목록 Span을 쥔다). 진단·시험용이다.
+    Span<const WorldSubsystemType> WorldSubsystemTypes() const noexcept {
+        return Span<const WorldSubsystemType>(services_.worldSubsystems.Data(),
+                                              services_.worldSubsystems.Size());
+    }
+
+    Span<const GameInstanceSubsystemType> InstanceSubsystemTypes() const noexcept {
+        return Span<const GameInstanceSubsystemType>(services_.instanceSubsystems.Data(),
+                                                     services_.instanceSubsystems.Size());
+    }
+
+    Span<const LocalPlayerSubsystemType> LocalPlayerSubsystemTypes() const noexcept {
+        return Span<const LocalPlayerSubsystemType>(services_.localPlayerSubsystems.Data(),
+                                                    services_.localPlayerSubsystems.Size());
+    }
+
     // GameInstance handle이다(엔진 Registry, 시작 전·종료 뒤에는 null).
     ObjectHandle Instance() const noexcept {
         return instance_.Handle();

@@ -21,6 +21,8 @@ inline constexpr StringView AssetBrowserNewAdvancedAssetSection = "NewAdvancedAs
 inline constexpr StringView AssetBrowserFolderNewSection = "AssetFolderNew";
 inline constexpr StringView AssetBrowserFolderOptionsSection = "AssetFolderOptions";
 inline constexpr StringView AssetBrowserFolderBulkSection = "AssetFolderBulk";
+// 끌어 놓기 메뉴 묶음 이름이다(36장 STD189 — UE MoveCopy).
+inline constexpr StringView AssetBrowserMoveCopySection = "MoveCopy";
 
 // Asset Browser 문맥 메뉴 묶음이다(AssetBrowserView::FillMenuSection이 채운다).
 enum class AssetBrowserMenuSection : uint8 {
@@ -45,12 +47,14 @@ enum class AssetBrowserMenuSection : uint8 {
     // 폴더 메뉴: Add/Import Content·Show in Explorer·Copy Path·Rename.
     FolderOptions,
     // 폴더 메뉴: Reference Viewer(폴더 삭제·Save All은 PA1c).
-    FolderBulk
+    FolderBulk,
+    // 끌어 놓기 메뉴: 머리 "Move/Copy to {Folder}"·Move Here·Copy Here(36장 STD189).
+    MoveCopy
 };
 
 // AssetBrowser 소유자로 `AssetBrowser.ItemContextMenu`·`AssetBrowser.AddNewContextMenu`·
 // `AssetBrowser.AreaContextMenu`(부모 AddNew — 그 묶음 뒤에 History)·
-// `AssetBrowser.FolderContextMenu`와 묶음마다 동적 묶음을
+// `AssetBrowser.FolderContextMenu`·`AssetBrowser.DragDropContextMenu`와 묶음마다 동적 묶음을
 // 등록한다(문맥 객체 AssetBrowserView를 찾아 FillMenuSection — 없으면 NotFound로 그 묶음만
 // 빠진다). lease는 소유자가 남은 동안 이 모듈 코드를 보존한다. 오류는 등록부의 것이다.
 Result<MenuOwnerToken> RegisterAssetBrowserMenus(MenuRegistry& registry,

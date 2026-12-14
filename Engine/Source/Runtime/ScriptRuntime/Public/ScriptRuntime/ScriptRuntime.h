@@ -220,8 +220,10 @@ public:
     // — 바뀐 클래스는 TypeSchema revision을 등록하고 붙은 객체의 revision을 바꾼다, 더한 클래스는
     // 등록하고 instance 없는 지운 클래스는 해제한다). 수명 hook·`@tick` 변경도 R2다(EI6b2 — 바뀐
     // 객체마다 revision 관찰자가 불린다). 끝에 Tick 중지가 풀린 객체를 알리고, Start가 없어져
-    // 실행이 취소된 객체의 Start를 끝낸다(SettleStarts). executions는 정지 실행 처리다(Tryout 기본
-    // Cancel — SL 12.4절).
+    // 실행이 취소된 객체의 Start를 끝낸다(SettleStarts). 노출 이벤트 변경도 R2다(EI6b3 — instance의
+    // 엔진 구독·바인딩은 같은 FieldId·같은 배치의 이벤트로 옮기고, 매개변수가 바뀌거나 지운
+    // 이벤트의 바인딩은 Warning 뒤 버린다). executions는 정지 실행 처리다(Tryout 기본 Cancel —
+    // SL 12.4절).
     //
     // 사용 예(reload 경계 — VM 실행 밖):
     //   StringBuilder<256> reason(allocator);
@@ -229,9 +231,9 @@ public:
     //   if (!report) { /* reason: 원인, 이전 revision 유지 */ }
     //
     // 실패(reason에 영어 한 줄): VM 실행 중·수명 진입 안 WrongContext, 경로 없는 모듈·모듈 목록
-    // 변경(추가·삭제 — EI6b6) InvalidArgument, 아직 받지 않는 R2(노출 이벤트 EI6b3, Sparks
-    // enum·struct 선언 EI6b4, 다른 runtime과 함께 쓰는 모듈 EI6b5, 기반·소유 component·엔진 배치
-    // 변경 EI6c — reason이 단계를 말한다) Unsupported, 링크·import 풀기·VM 계획
+    // 변경(추가·삭제 — EI6b6) InvalidArgument, 바뀐 클래스의 이벤트 발행 중 WrongContext, 아직 받지
+    // 않는 R2(Sparks enum·struct 선언 EI6b4, 다른 runtime과 함께 쓰는 모듈 EI6b5, 기반·소유
+    // component·엔진 배치 변경 EI6c — reason이 단계를 말한다) Unsupported, 링크·import 풀기·VM 계획
     // 거부·TypeRegistry 거부는 그 오류, 할당 실패 OutOfMemory.
     Result<ScriptReloadReport> ReloadModules(Span<const sparks::BytecodeModule* const> modules,
                                              sparks::VmReloadExecutions executions,

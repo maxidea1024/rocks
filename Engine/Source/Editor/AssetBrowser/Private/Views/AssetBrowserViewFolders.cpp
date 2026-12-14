@@ -468,6 +468,7 @@ void AssetBrowserView::OpenTreeMenu(Vec2 window, uint32 user) noexcept {
     }
 
     menuFromTree_ = true;
+    dropMenu_ = false;
     menuKey_ =
         current == AssetBrowserNoFolder ? AssetBrowserAllViewKey : model_.Folder(current)->viewKey;
     menuUser_ = user;
@@ -1019,6 +1020,7 @@ bool AssetBrowserView::CheckFolderTree(const PanelSelfCheckContext& context) noe
     menuUser_ = 0;
     expect(MakeContextMenu().IsOk(), "the folder menu is built from the tree");
     if (context.capture.IsBound()) {
+        dropMenu_ = false;
         expect(contextMenu_->OpenAt(FolderMenuCaptureOffset, 0, ui::FocusCause::Pointer).IsOk(),
                "the folder menu opens");
         expect(context.capture.Execute(FolderMenuCaptureFileName),
@@ -1148,6 +1150,7 @@ bool AssetBrowserView::CheckFolderTree(const PanelSelfCheckContext& context) noe
     menuKey_ = model_.Folder(target)->viewKey;
     expect(MakeContextMenu().IsOk(), "the folder menu is built for a deletable folder");
     if (context.capture.IsBound()) {
+        dropMenu_ = false;
         expect(contextMenu_->OpenAt(FolderMenuCaptureOffset, 0, ui::FocusCause::Pointer).IsOk(),
                "the deletable folder menu opens");
         expect(context.capture.Execute(FolderDeleteMenuCaptureFileName),

@@ -2,6 +2,7 @@
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <Core/Error.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Object/FunctionBinding.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
@@ -272,6 +273,56 @@ class Counter : Actor {
 }
 )";
 
+// 이벤트 Tolled를 Rang 앞에 더한 revision이다(EI6b3 — Rang의 번호가 바뀐다).
+constexpr StringView MainEventTwo = R"(import Lib;
+
+class Counter : Actor {
+    var Score: int = 0;
+
+    event Tolled(times: int32);
+
+    event Rang(count: int32);
+
+    on Tick() {
+        Score = Score + Step() + Local();
+    }
+
+    fn Local(): int {
+        return 0;
+    }
+
+    async fn Later() {
+        await NextTick();
+        Score = Score + Step() * 1000;
+    }
+}
+)";
+
+// Rang의 매개변수 형식만 바꾼 revision이다(EI6b3 — 바인딩을 옮길 수 없다).
+constexpr StringView MainEventWide = R"(import Lib;
+
+class Counter : Actor {
+    var Score: int = 0;
+
+    event Tolled(times: int32);
+
+    event Rang(count: float);
+
+    on Tick() {
+        Score = Score + Step() + Local();
+    }
+
+    fn Local(): int {
+        return 0;
+    }
+
+    async fn Later() {
+        await NextTick();
+        Score = Score + Step() * 1000;
+    }
+}
+)";
+
 // 클래스를 더한 revision이다(Counter는 그대로 — R1로 남는다).
 constexpr StringView MainAdd = R"(import Lib;
 
@@ -337,6 +388,8 @@ constexpr Guid ExtraId{0, 0x712};
 constexpr Guid BonusId{0, 0x713};
 constexpr Guid MarkId{0, 0x714};
 constexpr Guid LeadId{0, 0x717};
+constexpr Guid RangId{0, 0x716};
+constexpr Guid TolledId{0, 0x718};
 
 constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Counter", "id": "00000000000000000000000000000701", "aliases": [], "retired": false },
@@ -368,6 +421,13 @@ constexpr StringView EventManifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Counter", "id": "00000000000000000000000000000701", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Counter.Score", "id": "00000000000000000000000000000711", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Counter.Rang", "id": "00000000000000000000000000000716", "aliases": [], "retired": false }
+] })json";
+
+constexpr StringView EventTwoManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Counter", "id": "00000000000000000000000000000701", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Counter.Score", "id": "00000000000000000000000000000711", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Counter.Rang", "id": "00000000000000000000000000000716", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Counter.Tolled", "id": "00000000000000000000000000000718", "aliases": [], "retired": false }
 ] })json";
 
 constexpr StringView AddManifest = R"json({ "schema": 1, "entries": [
@@ -465,6 +525,39 @@ void ObserveRevision(void* user, ObjectHandle handle,
     revised->previous = previous;
 }
 
+// 엔진 이벤트 구독자다(전달·release 수와 마지막 int32 첫 칸).
+struct EventProbe {
+    uint32 delivered = 0;
+    uint32 released = 0;
+    int32 last = 0;
+
+    static bool Alive(const void*, uint64) noexcept {
+        return true;
+    }
+
+    static void Deliver(void* state, uint64, const void* frame, ErrorCode error) noexcept {
+        EventProbe& probe = *static_cast<EventProbe*>(state);
+        ++probe.delivered;
+        if (frame != nullptr && error == ErrorCode::None) {
+            probe.last = *static_cast<const int32*>(frame);
+        }
+    }
+
+    static void Release(void* state, uint64) noexcept {
+        ++static_cast<EventProbe*>(state)->released;
+    }
+
+    EventSubscriber Subscriber() noexcept {
+        static constexpr EventSubscriberOps Ops{&Alive, &Deliver, &Release};
+        return EventSubscriber{&Ops, this, 0};
+    }
+};
+
+// 발행 frame 저장소다.
+struct EventFrame {
+    alignas(16) unsigned char bytes[64] = {};
+};
+
 // Start 완료 관찰자의 횟수다.
 void ObserveStart(void* user, ObjectHandle) noexcept {
     ++*static_cast<uint32*>(user);
@@ -549,6 +642,56 @@ struct Bench {
     ExternalTickDefaults TickDefaults(ObjectHandle handle) noexcept {
         auto lease = registry.AcquireType(access, handle);
         return lease ? lease.Value().Ops().externalInstance.tickDefaults : ExternalTickDefaults{};
+    }
+
+    // 객체 지금 revision(교체 대기면 옛 revision)의 이벤트 함수표다(없으면 null — lease는 객체가 쥔
+    // revision이 산다).
+    const RuntimeEventOps* EventOps(ObjectHandle handle, Guid id) noexcept {
+        auto lease = registry.AcquireType(access, handle);
+        if (!lease) {
+            return nullptr;
+        }
+
+        for (const RuntimeEventOps& ops : lease.Value().Ops().events) {
+            if (ops.fieldId == id) {
+                return &ops;
+            }
+        }
+
+        return nullptr;
+    }
+
+    bool Subscribe(ObjectHandle handle, Guid id, EventProbe& probe) noexcept {
+        const RuntimeEventOps* ops = EventOps(handle, id);
+        if (ops == nullptr) {
+            return FailWith("event", "no event ops");
+        }
+
+        auto subscribed = ops->subscribe(*ops, registry, access, handle, probe.Subscriber());
+        return subscribed || FailWith("subscribe", ErrorCodeName(subscribed.Error()));
+    }
+
+    // ops로 int32 첫 칸 frame을 엔진 쪽에서 발행한다.
+    Result<void> Raise(const RuntimeEventOps& ops, ObjectHandle handle, int32 value) noexcept {
+        EventFrame frame;
+        if (auto made = ops.construct(ops, frame.bytes, memory); !made) {
+            return made;
+        }
+
+        *reinterpret_cast<int32*>(frame.bytes + ops.frameLayout->slots[0].offset) = value;
+        auto sent = ops.broadcastFromFrame(ops, registry, access, handle, frame.bytes);
+        ops.destroy(ops, frame.bytes);
+        return sent;
+    }
+
+    bool Raise(ObjectHandle handle, Guid id, int32 value) noexcept {
+        const RuntimeEventOps* ops = EventOps(handle, id);
+        if (ops == nullptr) {
+            return FailWith("event", "no event ops");
+        }
+
+        auto sent = Raise(*ops, handle, value);
+        return sent || FailWith("raise", ErrorCodeName(sent.Error()));
     }
 
     uint32 Hooks(ObjectHandle handle) noexcept {
@@ -684,7 +827,7 @@ TEST(ScriptReload_BodyChangeKeepsFields) {
     CHECK(bench.Score(fresh) == 110);
 }
 
-// 아직 받지 않는 R2(노출 이벤트 EI6b3, Sparks struct 선언 EI6b4)는 Unsupported와
+// 아직 받지 않는 R2(Sparks struct 선언 EI6b4)는 Unsupported와
 // 단계 이름, 모듈 목록 변경은 InvalidArgument이고 이전 revision이 그대로 돈다(원인 로그). 거부
 // 뒤에도 R1 reload는 된다.
 TEST(ScriptReload_RefusesOtherChanges) {
@@ -694,18 +837,15 @@ TEST(ScriptReload_RefusesOtherChanges) {
     Scene scene(allocator);
     REQUIRE(scene.Prepare());
     Program first(allocator, scene, LibV1, MainV1);
-    Program event(allocator, scene, LibV1, MainEvent, EventManifest);
     Program pair(allocator, scene, LibV1, MainStruct, StructManifest);
     Program lib(allocator, scene, LibV2, MainV1);
-    REQUIRE(first.built && event.built && pair.built && lib.built);
+    REQUIRE(first.built && pair.built && lib.built);
     Bench bench(allocator, scene);
     REQUIRE(bench.Start(first));
     const ObjectHandle counter = bench.Spawn();
     REQUIRE(!counter.IsNull());
     const usize types = scene.types.Stats().registeredTypes;
 
-    CHECK(bench.Reload(event).Error() == ErrorCode::Unsupported);
-    CHECK(bench.ReasonHas("has exposed events; EI6b3 handles their revision"));
     CHECK(bench.Reload(pair).Error() == ErrorCode::Unsupported);
     CHECK(bench.ReasonHas("'Main' changes a Sparks enum or struct declaration; EI6b4 handles "
                           "that"));
@@ -1189,8 +1329,99 @@ TEST(ScriptReload_StartRemovedWhilePending) {
     CHECK(bench.Score(counter) == 0);
 }
 
+// 노출 이벤트 변경(32.11절 EI6b3): Rang 앞에 Tolled를 더하면 instance의 엔진 구독이 새 사슬의 같은
+// FieldId 이벤트로 옮겨 가 발행이 닿고, 교체 대기 객체의 옛 함수표는 FieldId로 맞는 이벤트를
+// 찾는다. 새 이벤트도 구독할 수 있다. 매개변수 형식만 바꾼 Rang은 R2로 판정되고 그 구독은
+// Warning 뒤 버려진다. 이벤트를 지우면 남은 구독을 Warning 뒤 버린다.
+TEST(ScriptReload_EventRevision) {
+    ManualScriptLogs logs;
+    LogInstallScope installed(logs.logs);
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.Prepare());
+    Program first(allocator, scene, LibV1, MainEvent, EventManifest);
+    Program two(allocator, scene, LibV1, MainEventTwo, EventTwoManifest);
+    Program wide(allocator, scene, LibV1, MainEventWide, EventTwoManifest);
+    Program none(allocator, scene, LibV1, MainV1);
+    REQUIRE(first.built && two.built && wide.built && none.built);
+    EventProbe rang;
+    EventProbe waiting;
+    EventProbe tolled;
+    {
+        Bench bench(allocator, scene);
+        REQUIRE(bench.Start(first));
+        const ObjectHandle a = bench.Spawn();
+        const ObjectHandle b = bench.Spawn();
+        REQUIRE(!a.IsNull() && !b.IsNull());
+        REQUIRE(bench.Subscribe(a, RangId, rang));
+        REQUIRE(bench.Subscribe(b, RangId, waiting));
+        REQUIRE(bench.Raise(a, RangId, 5));
+        CHECK(rang.delivered == 1 && rang.last == 5);
+
+        // Tolled 추가: a는 바로, b는 Borrow 중이라 교체 대기다.
+        {
+            auto held = bench.registry.Resolve<MathTarget>(bench.access, b);
+            REQUIRE(held);
+            auto added = bench.Reload(two);
+            REQUIRE(Applied(added, bench));
+            CHECK(added.Value().typeRevisions == 1);
+            CHECK(added.Value().replacedObjects == 1);
+            CHECK(added.Value().pendingReplacements == 1);
+        }
+
+        REQUIRE(bench.Raise(a, RangId, 6));
+        CHECK(rang.delivered == 2 && rang.last == 6);
+        CHECK(bench.CurrentRevision(b) == 0);
+        REQUIRE(bench.Raise(b, RangId, 7)); // 옛 함수표 — FieldId로 Rang을 찾는다
+        CHECK(waiting.delivered == 1 && waiting.last == 7);
+        REQUIRE(bench.Subscribe(a, TolledId, tolled));
+        REQUIRE(bench.Raise(a, TolledId, 8));
+        CHECK(tolled.delivered == 1 && tolled.last == 8);
+        CHECK(rang.delivered == 2);
+        bench.runtime.NotifyFrameEnd();
+        CHECK(bench.CurrentRevision(b) == 2);
+        REQUIRE(bench.Raise(b, RangId, 9));
+        CHECK(waiting.delivered == 2 && waiting.last == 9);
+        CHECK(rang.released == 0 && waiting.released == 0);
+
+        // 매개변수 형식만 바꿈: R2이고 Rang 구독은 버려진다(Tolled는 남는다). 교체 대기 b의 옛
+        // 함수표는 int32 frame이라 바뀐 Rang에 넘기지 않는다(WrongContext).
+        {
+            auto held = bench.registry.Resolve<MathTarget>(bench.access, b);
+            REQUIRE(held);
+            auto widened = bench.Reload(wide);
+            REQUIRE(Applied(widened, bench));
+            CHECK(widened.Value().typeRevisions == 1);
+            CHECK(widened.Value().pendingReplacements == 1);
+        }
+
+        CHECK(rang.released == 1 && waiting.released == 1);
+        const RuntimeEventOps* stale = bench.EventOps(b, RangId);
+        REQUIRE(stale != nullptr);
+        CHECK(bench.Raise(*stale, b, 11).Error() == ErrorCode::WrongContext);
+        bench.runtime.NotifyFrameEnd();
+        CHECK(bench.CurrentRevision(b) == 3);
+        REQUIRE(bench.Raise(a, TolledId, 10));
+        CHECK(tolled.delivered == 2 && tolled.last == 10);
+        CHECK(tolled.released == 0);
+
+        // 이벤트 삭제: Tolled 구독은 Warning 뒤 버려진다.
+        REQUIRE(Applied(bench.Reload(none), bench));
+        CHECK(tolled.released == 1);
+        CHECK(bench.EventOps(a, RangId) == nullptr);
+        CHECK(bench.runtime.RetiredClassRecords() == 0);
+        CHECK(scene.types.Stats().retiredTypes == 0);
+    }
+
+    logs.Pump();
+    CHECK(CapturedScriptLogs.Contains("Sparks event 'Counter.Rang' changed its parameters"));
+    CHECK(CapturedScriptLogs.Contains("Sparks event 'Counter.Tolled' was removed by the reload"));
+    CHECK(CapturedScriptLogs.Contains("Sparks event Rang of class Counter changed its parameters"));
+}
+
 // R2 할당 실패 전수: n번째 할당이 실패하면 OutOfMemory와 이전 revision 그대로(새 객체도 옛
-// schema — Extra 없음, 옛 기록을 쥐지 않는다), 상한 안에서 성공한다.
+// schema — Extra 없음, 옛 기록을 쥐지 않는다, 되돌리기가 revision 번호를 쓰지 않는다 — 32.15절
+// b4b-D2), 상한 안에서 성공한다.
 TEST(ScriptReload_RevisionAllocationFailures) {
     SystemAllocator allocator;
     test::NFailAllocator failing(allocator);
@@ -1217,6 +1448,7 @@ TEST(ScriptReload_RevisionAllocationFailures) {
         if (report) {
             applied = true;
             CHECK(report.Value().typeRevisions == 1);
+            CHECK(bench.CurrentRevision(counter) == 2);
             CHECK(bench.Field(counter, ExtraId) == 0);
             CHECK(bench.Field(fresh, ExtraId) == 0);
             continue;
@@ -1226,6 +1458,9 @@ TEST(ScriptReload_RevisionAllocationFailures) {
         CHECK(report.Error() == ErrorCode::OutOfMemory);
         CHECK(bench.Field(counter, ExtraId) == -1);
         CHECK(bench.Field(fresh, ExtraId) == -1);
+        CHECK(bench.CurrentRevision(counter) == 1);
+        CHECK(bench.CurrentRevision(fresh) == 1);
+        CHECK(scene.types.Stats().retiredTypes == 0);
         CHECK(bench.runtime.RetiredClassRecords() == 0);
         CHECK(bench.runtime.RetiredModules() == 0);
     }

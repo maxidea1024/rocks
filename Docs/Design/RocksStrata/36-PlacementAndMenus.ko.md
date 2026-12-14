@@ -11,8 +11,9 @@
 - 폴더 트리를 우클릭해도 메뉴가 없다.
 - 새 폴더가 이름 편집 없이 만들어진다.
 - Outliner 우클릭이나 추가 단추로 Actor를 더할 길이 없다.
+- 에셋을 폴더로 끌어 놓으면 묻지 않고 옮긴다(UE는 Move Here·Copy Here를 묻는다 — 2026-12-14 사용자 지시 "언리얼 방식대로"). 기본 조작(옮기기·복사·이름 바꾸기·복제·삭제·되돌리기)을 실제 UI 경로로 확인하는 검사가 없다.
 
-상태: 개정 13(2026-12-14 — PA4a 리뷰 반영). 개정 12(2026-12-14 — PA4 세부, PA4a·PA4b·PA4c로 나눔). 개정 11(2026-12-14 — PA3b 리뷰 반영). 개정 10(2026-12-14 — PA3b 구현 세부). 개정 9(2026-12-14 — PA3a 리뷰 반영). 개정 8(2026-12-14 — PA3 세부, PA3a·PA3b로 나눔). 개정 7(2026-12-14 — PA2b 리뷰 반영: 빈 label은 타입 이름, label 한 번 훑기, Recent 전용 층 태그). 개정 6(2026-12-14 — PA2b 범위 제목 "Create Actor"·label 세부). 개정 5(2026-12-14 — PA2 모양, PA2a·PA2b로 나눔). 개정 4(2026-12-14 — 폴더 삭제 확인 문구를 UE에 맞춤). 개정 3(2026-12-14 — 폴더 지우기 백엔드·폴더 삭제 흐름·Save All 세부). 개정 2(2026-12-13 — 설계 리뷰 반영).
+상태: 개정 15(2026-12-14 — PA1d 리뷰 반영: 폴더 복사에 저장 안 한 새 패키지, 있는 대상 폴더 철자, 거르기 함수·시험, 36.6절 24–27). 개정 14(2026-12-14 — 끌어 놓기 Move/Copy 메뉴 PA1d, 에셋 기본 조작 self-check PA1e, Advanced Copy PA1f). 개정 13(2026-12-14 — PA4a 리뷰 반영). 개정 12(2026-12-14 — PA4 세부, PA4a·PA4b·PA4c로 나눔). 개정 11(2026-12-14 — PA3b 리뷰 반영). 개정 10(2026-12-14 — PA3b 구현 세부). 개정 9(2026-12-14 — PA3a 리뷰 반영). 개정 8(2026-12-14 — PA3 세부, PA3a·PA3b로 나눔). 개정 7(2026-12-14 — PA2b 리뷰 반영: 빈 label은 타입 이름, label 한 번 훑기, Recent 전용 층 태그). 개정 6(2026-12-14 — PA2b 범위 제목 "Create Actor"·label 세부). 개정 5(2026-12-14 — PA2 모양, PA2a·PA2b로 나눔). 개정 4(2026-12-14 — 폴더 삭제 확인 문구를 UE에 맞춤). 개정 3(2026-12-14 — 폴더 지우기 백엔드·폴더 삭제 흐름·Save All 세부). 개정 2(2026-12-13 — 설계 리뷰 반영).
 
 ### 36.1 확인한 사실
 
@@ -46,6 +47,7 @@
 | STD186 | **배치 동작 `PlaceActor(type)`.**<br>조건: 열린 레벨이 있어야 한다(없으면 메뉴 항목 꺼짐 — 툴팁 "Open a level to place actors."). Tryout 실행 중에는 꺼짐이다(툴팁 "Stop the tryout to place actors." — 36.6절 5).<br>위치: viewport가 없는 동안 World 원점(0,0,0)·회전 0이다. ST9b 뒤에는 UE처럼 viewport 앞이다(36.6절 3).<br>흐름: `BeginTransaction("Create Actor")`(UE `SPlacementModeTools.cpp` 603행) 안에서 `SpawnActor(type, select = true)`를 부르고, 이어서 label을 쓴다. undo는 하나다.<br>label: UE `SetActorLabelUnique`와 같은 규칙이다. 타입 이름을 쓰고, World 전체에서 겹치면 끝 숫자를 올린다(없으면 2부터, 있으면 그 숫자 다음부터).<br>`Actor`(Empty Actor)는 루트 `SceneComponent`를 하나 붙여 만든다(UE EmptyActor 팩토리와 같다 — 루트가 없으면 원점에 놓을 수 없고 Attach도 거부된다, 24장 4).<br>끝나면 Recent 맨 앞에 넣고(같은 타입은 앞으로 옮긴다), Outliner가 새 Actor를 보이게 굴린다. 이름 편집은 열지 않는다(UE와 같다) | 각 진입점이 따로 Spawn — 이름 규칙·기록이 갈린다 | 확정(권장안) |
 | STD187 | **진입점 셋.**<br>(1) 주 툴바 Add 콤보. 자리는 Browse Level 뒤 묶음 `Content`다(Rocks에는 EditorModes 툴바가 아직 없다). 메뉴 `Shell.MainToolBar.AddQuickMenu`의 순서는 다음과 같다.<br>- Get Content: Import Content — 경로 고르기 대화상자(UE "Choose a location to import the content into" — `/Game` 폴더 트리) 뒤 그 폴더로 임포트 대화상자를 연다.<br>- Place Actors: Basic을 포함한 모든 분류를 하위 메뉴로 둔다.<br>- Place Actors Panel.<br>- Recent: 5개, 없으면 묶음이 보이지 않는다.<br>(2) Outliner 문맥 메뉴의 Place Actor 하위 메뉴. 빈 자리와 Actor 위 모두에 있고, 분류별 하위 메뉴다.<br>(3) Place Actors 패널(PA5): 분류 탭·검색·목록. 항목을 누르면 배치한다. viewport로 끌어 놓기는 ST9b 뒤다.<br>메뉴 항목은 모두 같은 `PlacementCatalog`의 분류 항목이다 | Outliner 위 줄에 단추 — UE Outliner에는 배치 단추가 없다(주 툴바가 맡는다) | 확정(권장안) |
 | STD188 | **Outliner 메뉴와 주 메뉴 Select.**<br>메뉴는 하나다(`LevelEditor.Outliner.ContextMenu`). 동적 묶음이 선택에 따라 채운다.<br>Actor 위 묶음 순서:<br>- `ActorAsset`("Asset Options"): Browse to Asset(Ctrl+B — Actor가 참조하는 에셋을 Asset Browser에서 고름), Edit {Asset}(그 에셋을 종류 등록부 `AssetKindRegistry`로 연다). 참조가 없으면 항목이 없다.<br>- `ActorEdit`: Rename·Delete — 지금 있다.<br>- `ActorOptions`("Actor Options"): Select Immediate Children(붙은 자식이 있을 때만), Attach To 하위 메뉴(판정은 `CheckAttach` 글), Detach(부모가 있을 때).<br>- `PlaceActors`: Place Actor 하위 메뉴.<br>- `History`: Undo·Redo — 지금 있다.<br>빈 자리 묶음: `PlaceActors`, `History`. UE 빈 자리 메뉴의 Edit 하위 메뉴(Cut·Copy·Paste)는 PA6, Create Folder는 PA7c에서 더한다.<br>주 메뉴 `Select`(UE `LevelEditor.MainMenu.Select` — LevelEditor 모듈이 셸 주 메뉴에 더한다): Select All(Generic `GenericSelectAllCommand`, Ctrl+A), Select None, Invert Selection, Hierarchy 하위 메뉴(Immediate Children·All Descendants), Select All of Same Class | UE 메뉴 전체를 한 번에 — Visibility·Transform·Pivot·Snapping은 viewport(ST9b·c)가 있어야 뜻이 있다. 선택 명령을 Actor 메뉴에 — UE 구조와 다르다 | 확정(권장안) |
+| STD189 | **끌어 놓기 Move/Copy 메뉴 `AssetBrowser.DragDropContextMenu`(UE `DragDropHandler::HandleDragDropOnItem`).**<br>Asset Browser 항목(에셋·폴더 카드)을 폴더(트리 행·폴더 카드)에 놓으면 바로 옮기지 않고 놓은 자리에 메뉴를 연다. 묶음 `MoveCopy`(머리 "Move/Copy to {Folder}"): Move Here(옮길 수 있는 항목이 하나라도 있을 때), Copy Here(복사할 수 있는 항목이 하나라도 있을 때). Advanced Copy Here는 PA1f다.<br>Copy Here는 다른 폴더로의 복제다(세션 `Copy` — 사본은 새 id, 같은 이름이 있으면 22.3절 복제 이름 규칙). 폴더는 대상 아래 같은 이름 폴더로 하위 구조째 복사한다(UE `AssetViewUtils::CopyFolders`). `/Engine` 에셋을 `/Game`으로 복사할 수 있다.<br>22장 "끌어 놓기는 이동만"을 이 결정이 바꾼다 | 끌어 놓기는 이동, Ctrl을 누르면 복사(Windows 탐색기 방식) — UE와 다르고 실수로 옮겨도 알기 어렵다 | 확정(사용자 지시) |
 
 ### 36.3 세부
 
@@ -224,6 +226,40 @@
       - 셋이 없을 때 Warning은 주 메뉴 Select 채우기에서 모듈 수명 동안 한 번이다(메뉴를 열 때마다 되풀이하지 않는다). Generic 셋이 없을 때 모듈 Startup Error는 한 번이다.
 19. **Actor Options 묶음(PA4b — STD188 `ActorOptions`).** Outliner 문맥 메뉴 동적 묶음 `ActorOptions`(머리 "Actor Options", ActorEdit 뒤·PlaceActors 앞): Select Immediate Children(고른 Actor에 붙은 자식이 있을 때만 — `LevelEditor` 명령 항목), Attach To 하위 메뉴(36.3절 8), Detach(고른 것 가운데 붙은 것이 있을 때 — `LevelEditorDetachCommand` "Detach", UE `DetachFromParent`). 세부는 PA4b 착수 때 적는다.
 20. **Asset Options 묶음(PA4c — STD188 `ActorAsset`).** Browse to Asset(Ctrl+B)·Edit {Asset}(Ctrl+E — UE `EditAsset`). 세부(참조 필드 훑기·열기 경로)는 PA4c 착수 때 적는다.
+21. **끌어 놓기 Move/Copy 메뉴(PA1d — STD189).**
+    - 놓을 곳: 폴더 트리 행·자산 보기 폴더 카드(이름 짓는 중인 임시 폴더는 아니다 — 36.3절 3). 자산 판 빈 자리는 지금처럼 OS 파일만 받는다.
+    - 항목별 판정(UE `CanMoveItem`·`CanCopyItem`): 끄는 경로마다 따로 본다.
+      - 옮김(`AssetBrowserActions::CanMoveItem`): 지금 규칙 그대로다 — 같은 마운트, 부모가 대상이 아님, 자기 자신이 아님, 폴더를 자기 아래로 옮기지 않음, 마운트 뿌리가 아님.
+      - 복사(`CanCopyItem`): 대상이 `/Game` 아래(쓸 수 있는 폴더 — 임포트·New Folder와 같다), 마운트 뿌리가 아님, 폴더면 대상이 그 폴더 자신·자손·부모가 아님. 에셋은 지금 폴더로도 복사된다(고유 이름).
+    - 끄는 동안 판정(UE `ValidateGenericDragEvent` 글): 끄는 항목이 하나이고 그 경로가 대상이면 거부 "Cannot move or copy a folder onto itself". 옮기거나 복사할 수 있는 항목이 없으면 거부 "Cannot move or copy to this folder". 아니면 받음이고 이유 글은 "Move or copy '{Name}'"·"Copy '{Name}'"·"Move '{Name}'"(여럿이면 "… '{Name}' and {Count} other(s)"), 일부만 되면 뒤에 빈 줄과 "{Count} item(s) will be ignored as they cannot be moved or copied"를 붙인다. 글은 `EditorDragOperation::SetVerdict`의 이유 글이다.
+    - 놓기: 받음이면 놓은 자리(포인터 위치)에 메뉴를 연다. 메뉴는 경로들과 대상 폴더 경로를 복사해 쥔다(모델이 다시 만들어져도 된다). 항목은 UE 글·툴팁이다.
+      | 항목 | 툴팁 | 보이는 조건 |
+      |---|---|---|
+      | Move Here | Move the dragged items to this folder, preserving the structure of any copied folders. | 옮길 수 있는 항목이 하나라도 |
+      | Copy Here | Copy the dragged items to this folder, preserving the structure of any copied folders. | 복사할 수 있는 항목이 하나라도 |
+      메뉴를 그냥 닫으면 아무것도 하지 않는다. 동작 중(`IsBusy`)이면 놓기를 받지 않는다.
+    - 실행: 고를 때 지금 모델로 항목별 판정을 다시 한다. 안 되는 항목은 건너뛰고 항목마다 Warning 로그와 실패 알림(UE `ShowErrorNotifcation`)을 남긴다. 건너뛴 항목 알림 글은 "Cannot move '{Name}' to '{Folder}'"·"Cannot copy '{Name}' to '{Folder}'"다(36.6절 27). 대상 폴더가 그 사이 사라졌으면 Warning 하나와 실패 알림 하나로 끝낸다(항목마다 되풀이하지 않는다). 거르기는 `AssetBrowserDropVerdict::Filter(model, paths, folder, copy, allowed, skipped)`다(시험할 수 있게 화면 밖 정적 함수). 되는 항목은 한 묶음(기록 하나)으로 옮기거나 복사한다. 끝나면 결과 알림 "{Count} item(s) moved to '.../{Folder}'" 또는 "copied to"(하나 이상이면 성공 상태, 없으면 정보 상태 — UE `DisplayMessage`)를 띄우고, 결과 항목이 지금 보기에 있으면 고른다(지금과 같은 `OnActionDone`).
+    - 복사(`AssetBrowserActions::CopyTo` → 세션 `Copy`):
+      - 세션 `EditorAssetSession::Copy(source, targetDirectory, report)`: `Duplicate`와 같은 흐름(원본 메모리 상태 — 열려 있으면 편집 포함, 새 id, 원본을 이 호출이 열었으면 닫음)으로 `targetDirectory` 안에 쓴다. 이름은 원래 이름부터 22.3절 복제 이름 규칙으로 첫 빈 이름이다. 기록 종류는 `Duplicate`다(undo는 사본을 휴지통으로, redo는 같은 id로 되살림). `Duplicate(source)`는 `Copy(source, 원본 디렉터리)`와 같다. 오류는 `Duplicate`와 같고 대상 디렉터리 경로 규칙 InvalidPath가 더해진다.
+      - 폴더: 대상 아래 `<대상>/<폴더 이름>`을 만들고(있으면 그대로 쓴다) 하위 폴더를 빈 것까지 같은 상대 경로로 만든 뒤(세션 `AddFolder` — 기록 없음, STD183과 같다) 그 아래 에셋마다 같은 상대 디렉터리로 `Copy`한다. 폴더 순서는 얕은 것부터, 에셋은 색인 경로 순서 뒤에 색인에 없는 저장 안 한 새 패키지(열린 패키지 표 — 원본 폴더 아래 논리 경로) 순서다. 새 패키지는 메모리 상태로 복사된다(UE `CopyFolders`가 메모리 에셋도 복사하는 것과 같다).
+      - 대상 폴더(뿌리·하위)가 이미 있으면(비교 키가 같음) 그 기록의 철자를 쓴다 — 에셋도 그 철자 아래로 복사한다(대소문자만 다른 폴더가 둘로 갈리지 않는다). 확인과 만들기 사이에 바깥에서 생긴 폴더(`AddFolder`의 AlreadyExists)는 다시 본 기록이 있으면 그것을 쓰고, 없으면 그 오류로 멈춘다. 에셋 디렉터리는 원본 폴더 기록 가운데 가장 깊은 같거나 조상인 것의 대상 철자에 나머지 상대 경로를 붙인다(원본 폴더 앞부분이 아니면 Warning과 InvalidArgument).
+      - 뿌리 폴더는 정하자마자 결과 고르기에 넣는다(중간에 실패해도 결과 알림 수에 든다).
+      - 참조는 고치지 않는다: 사본끼리의 참조도 원본을 가리킨다(UE `ObjectTools::DuplicateObjects`와 같다 — 참조를 사본으로 고치는 것은 Advanced Copy, PA1f).
+      - 중간 실패는 그 자리에서 멈추고 22.5절 실패 대화상자로 알린다. 앞서 된 사본은 남고 묶음 기록에 들어 있다(undo로 지운다).
+    - 옮김은 지금 `MoveTo`(묶음 하나)에 걸러진 경로를 넘긴다.
+22. **에셋 기본 조작 self-check(PA1e — 2026-12-14 사용자 지시: 기본 조작은 지시 없이도 빠짐없이).** 만든 프로젝트(`scratchProject`)에서만 돈다. 조작은 사람이 쓰는 길로 부른다: 끌기는 `BeginAssetDrag` → `DragOverFolder` → `DropOnFolder` → 열린 메뉴 행 누름, 이름 바꾸기는 Rename chord → 이름 편집기 글 → Enter, 복제·삭제·되돌리기·다시 하기는 각 chord를 명령 목록에 `Process`, 삭제 확인은 대화상자 단추다. 조작마다 셋을 함께 본다.
+    - 디스크: 그 경로의 `.rasset` 파일이 있는지·없는지(휴지통 포함).
+    - 색인: `FindByPath`가 그 id를 돌려주는지, 옛 경로가 없는지.
+    - 화면: 지금 폴더 보기 원본 줄과 폴더 트리에 그 항목이 있는지·없는지, 고른 것.
+    - 차례: 새 에셋 하나(`SelfTestRock` — 33.12절 검사가 만든 것)와 폴더 둘(`A`·`B`)로 시작한다.
+      1. 에셋을 `A`에 끌어 놓음 → 메뉴 머리 "Move/Copy to A"·Move Here·Copy Here 행 → Move Here: 옛 자리 없음·`A`에 있음·같은 id·옛 경로 별칭. Undo → 제자리, Redo → 다시 `A`.
+      2. `A`의 에셋을 `B`에 끌어 Copy Here: 둘 다 있음·다른 id. Undo → 사본만 없음.
+      3. 지금 폴더에 끌어 놓기: 받음(Copy만) — 메뉴에 Move Here가 없고 Copy Here가 고유 이름 사본을 만든다. Undo.
+      4. 폴더 `A`를 `B`에 끌어 Move Here → `B/A` 아래 에셋, Undo.
+      5. 이름 바꾸기(F2·글·Enter): 새 이름 파일·옛 이름 별칭, Undo.
+      6. 복제(Ctrl+D): `<이름>1`이 생기고 이름 편집 중, Esc → 이름 그대로 남음, Undo → 없음.
+      7. 삭제(Delete → 확인 Yes): 파일이 휴지통으로, 보기에서 사라짐, Undo → 되살아남.
+    - 정리: 검사가 만든 폴더·에셋(`SelfTestFolder`·`SelfTestTreeFolder`·`NewFolder`·`A`·`B`·사본)은 Asset Browser 검사 끝에 폴더 Delete 흐름으로 지운다(디스크에 남지 않는지 본다). 만든 프로젝트를 사람이 다시 열어도 검사 흔적이 없다.
 
 ### 36.4 시험
 
@@ -246,6 +282,12 @@
   - `LevelEditorCommands_*`(PA4a): 셋 정의(글·단축키).
   - `LevelSelection_CanApply*`(PA4a): 문서 없음 거짓, 열린 레벨·선택 없음이면 All·None·Invert만 참, 선택이 있으면 전부 참. 적용 거부: 지금 선택이 모두 다른 레벨이면 Children·SameClass가 NoTargets이고 선택·기록이 그대로다.
   - Attach To 목록(자기·자손 제외), Detach 보임 조건(PA4b), Browse to Asset 대상(PA4c).
+- **EditorTests — 끌어 놓기 Move/Copy(PA1d):**
+  - `EditorAssetSession_Copy*`: 다른 폴더로 같은 이름·새 id, 대상에 같은 이름이 있으면 `<이름>1`, 열린 dirty 원본은 편집 포함(사본을 열어 편집 값을 본다)·열림 유지, 이 호출이 연 원본은 닫힘, undo·redo(같은 id), `/Engine` → `/Game`, 대상 경로 규칙 오류.
+  - `AssetBrowserActions_CanMoveCopyItem`: 항목별 옮김·복사 판정(제자리 옮김 거부·복사 허용, 폴더를 자기·자손·부모로 복사 거부, `/Engine` 대상 복사 거부, 마운트 뿌리 거부).
+  - `AssetBrowserActions_CopyTo`: 에셋 둘, 폴더(하위 빈 폴더·에셋 상대 경로·저장 안 한 새 패키지), 이미 있는 대상 폴더(대소문자 다름)에 합침과 고유 이름, `/Engine` 폴더 → `/Game`, 기록 하나·undo, 중간 실패(실패 경로·뿌리는 고름).
+  - `AssetBrowserDropMenu_*`: 판정 글(하나·여럿·일부 무시·자기 자신·없음), 메뉴 항목 보이는 조건(move·copy), `Filter`(고른 동작으로 거름 — 건너뛸 항목, 대상 없음).
+- **self-check — 끌어 놓기·기본 조작(PA1d·PA1e):** 36.3절 22 차례. 메뉴 열림 캡처 `AssetBrowserDropMenu.ppm`. 엔진 콘텐츠(사용자 프로젝트)에서는 끌기 판정·메뉴 항목만 본다(놓지 않는다): 엔진 에셋을 `/Engine` 뿌리에 놓아 연 메뉴의 그린 항목이 머리 "Move/Copy to Engine"(그린 글은 대문자 — 대소문자 무시 비교)과 Move Here 한 행이다(Copy Here 없음).
 - **self-check — 주 메뉴 Select(PA4a):** 막대가 File·Edit·Window·Select·Help 차례다. 셸 주 메뉴 막대(`ui::MenuBar`)에서 Select 메뉴를 실제로 열어 그린 행을 본다: 차례 Select All·Unselect All·Invert Selection·Hierarchy·구분선·All of Same Class, 단축키 칸이 지금 바인딩의 첫 chord 글자(Invert는 빈 칸). Hierarchy 행으로 하위 메뉴를 열어 머리 "Hierarchy"와 Select Immediate Children·Select All Descendants 행(단축키 칸 포함)을 본다. Outliner 레벨 흐름에서 부모·자식 Actor로 열린 Select 메뉴 행을 눌러(Select All → 둘, 다시 열어 Unselect All → 0) 고르고, Outliner 키는 `OnKeyEvent`로 보낸다(부모만 고르고 Ctrl+Alt+D → 둘, Escape → 0). Tryout 키 양보: 시험용 Tryout 상태(도는 중)를 메뉴 문맥에 잠시 두면 Escape는 처리되지 않고 선택이 그대로이며 Ctrl+Alt+D는 여전히 돈다. Select 메뉴 열림 캡처 `MainMenuSelect.ppm`(셸 검사가 기능 모듈 막대 메뉴마다 연다). 셸 픽셀 표본(16.14절)의 "메뉴 막대 가운데 화소가 창 바탕이 아님" 검사는 뺀다 — 막대는 제목 줄 위에 제 바탕 없이 놓여 막대 메뉴가 다섯이 되면 가운데가 글자 사이에 온다. 막대는 메뉴 이름 글자 검사로 본다.
 - **Asset Browser self-check:**
   - 폴더 메뉴 묶음 순서. All 메뉴에 New Folder·Rename이 없음.
@@ -280,6 +322,9 @@
 | PA1c0 | 폴더 지우기 백엔드: 세션·색인 `RemoveFolder`, 단계 종류, undo·redo(스펙 먼저 — 22.5절·33.12절) | EditorTests |
 | PA1c1 | 폴더 삭제(STD185 — 확인 대화상자, 36.3절 12) | EditorTests, self-check, snapshot |
 | PA1c2 | 폴더 Save All(셸 확장 `PanelContext` 저장 길 — 그 폴더 아래 dirty 레벨 포함, 36.3절 13) | EditorTests, self-check |
+| PA1d | 끌어 놓기 Move/Copy 메뉴, 세션 `Copy`·`CopyTo`, 판정 글, 결과 알림(STD189, 36.3절 21) | EditorTests, self-check, snapshot |
+| PA1e | 에셋 기본 조작 self-check(실제 UI 경로 — 디스크·색인·화면), 검사 흔적 정리(36.3절 22) | self-check |
+| PA1f | Advanced Copy Here(UE `AssetTools::BeginAdvancedCopyPackages` — 의존 목록·고르기 대화상자, 사본으로 참조 고침). 스펙 먼저 | EditorTests, self-check, snapshot |
 | PA2a | 추상 `Volume` 기반, `PlacementCatalog`, 클래스 아이콘 SVG(36.3절 4·14) | EditorTests |
 | PA2b | `PlaceActor` 흐름, label 규칙, Recent·`PlacementUserSettings`(36.3절 15) | EditorTests |
 | PA3a | `ShellTryoutState`·`LevelEditorMenuContext`, 주 툴바 Add 콤보·AddQuickMenu Get Content, Import Content(경로 대화상자 → `ImportInto`), 36.3절 16 | EditorTests, self-check, snapshot |
@@ -293,7 +338,7 @@
 | PA7b | 기본 도형 `/Engine/BasicShapes`(Cube·Sphere·Cylinder·Cone·Plane 메시 에셋 — 메시 세션과 조율)와 Shapes 분류 | 스펙 |
 | PA7c | Actor 폴더(UE `FolderPath` — World EditorOnly 필드, 24.7절), Outliner Create Folder | 스펙 |
 
-막힌 것이 없는 단계: PA1–PA4, PA7a.
+막힌 것이 없는 단계: PA1–PA4, PA7a. 차례는 PA1d → PA1e → PA4b → PA4c → PA1f다.
 선행이 있는 단계:
 - PA5는 PA2 뒤다.
 - PA6은 backend 설계가 먼저다.
@@ -321,11 +366,20 @@
 18. **선택 보이기 설정이 없다.** UE는 `bAlwaysFrameSelection`(기본 참)이 거짓이면 굴리지 않는다. Rocks Outliner는 그 설정이 없어 늘 굴린다(UE 기본과 같다).
 19. **Select 메뉴 범위·확인.** UE Select 메뉴의 By Type 묶음(BSP·Emitters·Geometry Collections 등)과 Same Archetype은 대응 기능이 없어 두지 않는다. UE 막대의 Tools·Build·Actions 메뉴(`ExtendMenuBar`)는 대응 기능이 생길 때 더한다. 막대 항목 툴팁("Level Selection")·Hierarchy 툴팁("Hierarchy selection tools")·Hierarchy와 All of Same Class 아이콘은 `ui::MenuBuilder::AddSubMenu`·막대 항목에 툴팁·아이콘 인자가 생길 때 단다(36.6절 17과 함께). All of Same Class 결과의 새 Actor 순서는 레벨 훑기 순서다(UE는 고른 타입마다 차례로 더한다 — 선택 집합은 같다). UE는 Actor가 5000개 이상이면 Select All·Invert 전에 묻는다(`MaxActorsToSelectBeforeWarning`) — Rocks는 묻지 않는다(엔진이 많은 Actor를 감당하고 고르기는 undo 하나다). 숨긴 Actor(`IsHiddenEd`)를 빼는 규칙은 편집기 숨김이 없어 없다.
 20. **선택 단축키 범위.** UE `LevelEditor` 명령은 레벨 편집기(viewport·Outliner)에 초점이 있을 때 키로 돈다. Rocks는 viewport(ST9b)가 아직 없어 Outliner에 초점이 있을 때만 돈다(주 메뉴 항목은 늘 된다). 선택 계산은 대상 레벨의 Actor만 본다(UE는 World 전체 — Rocks 레벨 편집 문서는 편집 중인 레벨 하나다). Tryout 중 Tryout 키 양보는 Outliner 목록에서 한다(UE는 viewport가 PlayWorld 목록을 먼저 본다 — 같은 결과: Escape는 Stop).
+21. **끌어 놓기 결과 알림 자리.** UE는 커서 옆 작은 알림(`ContentBrowserUtils::DisplayMessage`)이고, Rocks는 셸 알림 목록(27장 STD93)이다. 글은 같다.
+22. **Advanced Copy Here는 PA1f에서 더한다.** 그 전까지 끌어 놓기 메뉴는 Move Here·Copy Here 둘이다.
+23. **Copy Here undo는 사본만 지운다.** 복사가 만든 폴더는 New Folder처럼 기록이 없어 남는다(UE는 콘텐츠 복사를 되돌리지 않는다).
+24. **폴더를 제 부모·자기 아래에 복사하지 않는다.** 제 부모는 대상 `<부모>/<이름>`이 원본 자신이라 거부한다(UE `CopyFolders`는 막지 않고 같은 폴더 안에 고유 이름 사본을 만든다). 자기 아래는 복사하는 동안 원본이 자라 끝이 없어 거부한다(UE `CanCopyItem`은 자기 자신만 거부한다).
+25. **복사 대상은 `/Game`만이다.** UE는 옮김·복사가 같은 쓰기 가능 판정(`CanModifyPath`)을 쓴다. Rocks는 폴더·콘텐츠를 만드는 곳을 `/Game`으로 둔 결정(23장 STD51 — 임포트·New Folder·New Asset)을 따라 복사 대상은 `/Game`이고, 옮김은 22.5절 ST8a5c대로 같은 마운트 안이다(`/Engine` 안 정리는 엔진 개발 조작으로 남긴다).
+26. **폴더 복사는 빈 하위 폴더도 만든다.** UE `CopyFolders`는 뿌리 경로만 더하고 하위 폴더는 에셋 경로로 생긴다(빈 하위 폴더는 빠진다). Rocks 폴더는 디스크 디렉터리라 툴팁 "preserving the structure of any copied folders"대로 빈 것까지 만든다.
+27. **건너뛴 항목 알림 글.** UE는 데이터 소스가 돌려주는 이유 글(예: "Can't move Item inside the same location")을 보인다. Rocks 판정은 이유를 돌려주지 않아 "Cannot move '{Name}' to '{Folder}'"·"Cannot copy …" 한 가지 글이고 원인은 Warning 로그에 둔다.
 
 ### 36.7 개정 이력
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 15 | 2026-12-14 | PA1d 리뷰 반영: 폴더 복사에 저장 안 한 새 패키지, 이미 있는 대상 폴더 철자·확인 뒤 생긴 폴더, 뿌리 먼저 고름, 거르기 `AssetBrowserDropVerdict::Filter`·대상 없음 알림 하나, 36.4절 시험·self-check 메뉴 행, 36.6절 24 보탬·25–27 |
+| 14 | 2026-12-14 | 끌어 놓기를 UE처럼 Move/Copy 메뉴로(STD189, 36.3절 21 — 항목별 판정·판정 글·결과 알림, 세션 `Copy`·폴더 복사), 에셋 기본 조작 self-check(36.3절 22 — 디스크·색인·화면, 검사 흔적 정리), 36.4절 시험, 단계 PA1d·PA1e·PA1f, 36.6절 21–24 |
 | 13 | 2026-12-14 | PA4a 리뷰 반영: 켜짐 판정 `LevelSelection::CanApply` 하나, 대상 레벨에 고른 것이 없으면 NoTargets, Tryout 중 PlayWorld 키 양보(Escape Stop 회귀), 셋 없음 Warning 한 번, 36.4절 self-check를 실제 막대 메뉴·Hierarchy 하위 메뉴·단축키 칸·`OnKeyEvent`로, `CanApply` 시험, 36.6절 19·20 보탬 |
 | 12 | 2026-12-14 | 36.3절 18–20(PA4: 선택 계산 `LevelSelection`, 명령 셋 `LevelEditor`·UE 글·단축키, 주 메뉴 Select 자리·항목, Outliner 선택 단축키, Actor Options·Asset Options 자리), PA4를 PA4a·PA4b·PA4c로 나눔, 36.4절 시험, 36.6절 19·20 |
 | 11 | 2026-12-14 | PA3b 리뷰 반영: Add 메뉴 묶음 이름은 `ShellMenuNames.h`, 툴팁은 Help, 선택 보이기는 접힌 조상을 펼치고 숨은 탭이면 요청을 남김, 설정에 붙지 못하면 한 번만 알림, self-check는 메뉴 행을 실제로 누름·Recent 행, `PlaceActorUsesTargetLevel` 시험, 36.6절 17·18 |

@@ -1679,12 +1679,25 @@ Result<void> AssetIndex::PrepareRefreshPaths(platform::FileSystem& files,
         }
     }
 
-    // 이름 바꾸기: 지금 from의 내용을 to 이름으로 읽는다(이동 전 준비).
+    // 이름 바꾸기: 지금 from의 내용을 to 이름으로 읽는다(이동 전 준비). 읽은 것이 있으면 to의
+    // 조상 디렉터리도 폴더다(새 디렉터리로 옮긴 것 — 다시 읽은 파일과 같은 규칙, 7.1절 25 3).
     for (const AssetIndexMove& move : paths.moves) {
+        const usize entriesBefore = plan.added_.Size();
+        const usize diagnosticsBefore = plan.fileDiagnostics_.Size();
+        const usize foldersBefore = plan.foundFolders_.Size();
         if (auto scanned = ScanTree(files, editor, nullptr, paths.mount, move.from, move.to,
                                     plan.added_, plan.fileDiagnostics_, plan.foundFolders_);
             !scanned) {
             return scanned;
+        }
+
+        if (plan.added_.Size() != entriesBefore ||
+            plan.fileDiagnostics_.Size() != diagnosticsBefore ||
+            plan.foundFolders_.Size() != foldersBefore) {
+            if (auto recorded = RecordAncestorFolders(paths.mount, move.to, plan.foundFolders_);
+                !recorded) {
+                return recorded;
+            }
         }
     }
 

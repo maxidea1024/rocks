@@ -225,12 +225,6 @@ struct ScriptClassRecord {
     Array<const ScriptEventRecord*> chainEvents;
     Array<RuntimeEventOps> eventOps;
     sparks::VmInitialValues initial;
-    // TypeRegistry에 넘긴 등록 입력이다(R2 reload의 되돌리기가 다시 넘긴다 — 28장 32.8절: 등록
-    // 사본은 객체 밖 필드 칸을 dispatcher로 채워 다시 넘길 수 없다). 배열은 이 기록의 것이고, 기반
-    // schema에서 온 span은 이 클래스 revision이 의존으로 쥔 기반 revision 레코드를 가리킨다(합류한
-    // 기록은 비었다).
-    TypeSchema registeredSchema;
-    RuntimeTypeOps registeredOps;
 };
 
 // 클래스 등록·instance hook·객체 밖 함수표의 구현이다(ScriptRuntime의 friend — ScriptClasses.cpp).
@@ -252,6 +246,20 @@ Result<void> BuildScriptEvents(ScriptClassRecord& record, const sparks::Bytecode
                                const sparks::BytecodeClass& entry,
                                Span<const RuntimeEventOps> baseEvents,
                                StringBuilderBase& reason) noexcept;
+
+// R2 reload의 instance 이벤트 블록 이전이다(28장 32.11절 b3-D4 — ScriptClassEvents.cpp).
+// MakeScriptEventBlock: record(새 revision) 사슬 이벤트의 빈 블록을 만든다(할당 실패).
+// ScriptEventBlockBusy: 블록이 발행 중인지다.
+// MoveScriptEventBlock: from(old 사슬)의 이벤트 상태를 to(fresh 사슬)의 같은 FieldId 이벤트로
+// 옮긴다. 배치가 달라 옮길 수 없거나 fresh에 없는 이벤트의 바인딩은 Warning 뒤 버린다. 끝나면
+// from을 놓는다(from은 발행 중이 아니어야 한다).
+// FreeScriptEventBlock: 쓰지 않은 블록을 놓는다.
+Result<ScriptEventBlock*> MakeScriptEventBlock(ScriptRuntime& runtime,
+                                               const ScriptClassRecord& record) noexcept;
+bool ScriptEventBlockBusy(const ScriptEventBlock* block) noexcept;
+void MoveScriptEventBlock(ScriptEventBlock* from, const ScriptClassRecord& old,
+                          ScriptEventBlock* to, const ScriptClassRecord& fresh) noexcept;
+void FreeScriptEventBlock(ScriptEventBlock* block) noexcept;
 
 // VM이 바꾼 스크립트 필드(record 사슬의 FieldId field)의 값을 엔진 필드가 담을 수 없으면(Color의
 // float 범위 밖 성분 — 12절 EI2f8a) 필드 이름과 함께 원인 경고를 남긴다. 엔진 load(저장·경로

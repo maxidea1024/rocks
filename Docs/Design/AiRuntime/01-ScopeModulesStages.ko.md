@@ -163,9 +163,10 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | AID56 | perception 통지는 delegate 목록 하나와 통지 종류 넷이다(9.11절) | UE dynamic multicast 넷. blackboard 관찰자와 같은 모양 |
 | AID57 | `LineOfSightTo` view point는 `Optional`, `ActorEyesViewPoint`는 bool을 돌려준다(9.3·9.4절) | UE는 0 벡터를 "없음"으로 써서 원점의 시점이 실패한다 |
 | AID58 | smart link 경로 추종 접점(`INavLinkCustom`·`NavLinkId`·경로 점 link id·`CustomLink`)은 World에 두고 link 모양·area는 Navigation `NavLinkCustomComponent`만 낸다(10.2절) | Gameplay는 Navigation을 모른다(ERD122) |
-| AID59 | smart link id는 32비트이고 component에 저장한다. 등록이 중복을 새 id로 바꾼다(10.3절) | Detour 원본 `userId`가 32비트, 구운 tile과 맞춘다 |
+| AID59 | smart link id는 32비트이고 저장한 `auxiliaryId`와 Actor World Entity ID로 정한다. 등록이 충돌을 새 id + tile 다시 짓기로 바꾼다(10.2·10.3절) | Detour 원본 `userId`가 32비트, 레벨 인스턴스·prefab 배치마다 다른 id |
 | AID60 | `AvoidanceManager`는 World가 기본으로 가지고 설정은 Engine 갈래 `Avoidance` 절이다(10.7절) | UE `UWorld` 소유·config=Engine |
-| AID61 | 질의 주인마다의 link 허락(`IsLinkPathfindingAllowed`)은 들이지 않는다(10.11절) | 비동기 경로 질의는 게임 객체를 부를 수 없다. UE 기본도 늘 참 |
+| AID61 | 질의 주인마다의 link 허락(`IsLinkPathfindingAllowed`)은 들이지 않고 주인 없는 smart link는 Null로 칠한다(10.3절) | 비동기 경로 질의는 게임 객체를 부를 수 없다. UE 기본도 늘 참 |
+| AID62 | Navigation의 smart link 수신은 World `Actor::PathFollowingAgent()`·`PathFollowingAgentComponent::MovingActor`·`FinishUsingCustomLink` virtual로 경로 추종을 찾는다(10.2절) | Navigation은 Gameplay를 모른다. UE는 `ANavLinkProxy`가 AIModule |
 
 ### 1.7 개정 이력
 
@@ -183,6 +184,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 - 개정 32(2026-12-14): AI4 리뷰 반영 — DoesPathExist navmesh 기본 filter, ConeCheck 풀리지 않은 방향 거짓, CheckGameplayTagsOnActor 상한 만들기 실패·Warning 한 번, MakeNoise 음수 전달, 값 또는 key 번호 고정 주의, SetKeyValue·PlayAnimation 차이(8.26절).
 - 개정 33(2026-12-14): AI5 리뷰 반영 — sight·LineOfSightTo complex trace, aging이 죽은 정보 지움, 통지 사이 표 변경 대비, 중복 원천 주의, aging·잊기·sight 통지·범위 옮김·alternateChecks 시험(9.20절).
 - 개정 34(2026-12-14): AI6 설계 — AI6a(smart link: World 접점·Navigation custom link 표·`NavLinkCustomComponent`·`NavLinkProxy`·경로 추종·crowd)·AI6b(RVO: `AvoidanceManager`·`IRvoAvoidance`·CMC), 결정 AID58–AID61(10장).
+- 개정 35(2026-12-14): AI6 설계 리뷰 반영 — 경로 추종 찾기 World virtual(AID62), crowd link 끝(`OnAgentFinishedCustomLink`), link id = auxiliaryId + Entity ID·충돌 때 tile 다시 짓기, tile 붙일 때 주인 없는 link Null, CMC 회피 Tick 위치·`deltaTimeToPredict`, 모르는 area 그대로, 자동 정리·CVar 규칙, 시험 보강(10장).
 - 개정 29(2026-12-14): AI5c 구현 — 구현에서 정한 세부를 9.19절에 반영(파일, Sight 0 등록, `IAiSightTarget` World 인자, 보임 판정 Owner 사슬, 파괴 요청 대상, 점수 나이, 시험), UE와 다른 점 14. AI5 끝.
 - 개정 28(2026-12-14): AI5b 구현 — 구현에서 정한 세부를 9.18절에 반영(파일, AI5b 감각 번호, 감각 이름 상수·이름 pool, 표와 handle 해시, 뒤늦은 설정 등록, Pawn instigator, 로그, 시험), UE와 다른 점 13.
 - 개정 27(2026-12-14): AI5a 구현 — 구현에서 정한 세부를 9.17절에 반영(파일, `TeamAttitudeTowards(World&, ObjectHandle)`, 시야 공통부, World 관찰자 표지·자리 확인 함수, 설정 검사, 시험).

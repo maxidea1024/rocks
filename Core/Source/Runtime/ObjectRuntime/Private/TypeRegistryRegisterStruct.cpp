@@ -205,6 +205,12 @@ Result<void> TypeRegistry::ResolveValueTypes(Span<const FieldSchema> fields,
 
 Result<TypeRegistrationToken> TypeRegistry::RegisterStruct(const TypeSchema& schema,
                                                            RuntimeStructOps ops) noexcept {
+    return RegisterStructRecord(schema, Move(ops), nullptr);
+}
+
+Result<TypeRegistrationToken>
+TypeRegistry::RegisterStructRecord(const TypeSchema& schema, RuntimeStructOps ops,
+                                   const TypeRegistrationToken* replacing) noexcept {
     if (platform::CurrentThreadId() != ownerThread_) {
         return Result<TypeRegistrationToken>::Failure(ErrorCode::WrongThread);
     }
@@ -335,6 +341,8 @@ Result<TypeRegistrationToken> TypeRegistry::RegisterStruct(const TypeSchema& sch
     uint32 depth = 1;
     bool requiresWorldOnlyOwner = ops.requiresWorldOnlyOwner;
     Record* base = nullptr;
+    // 새 revision이 대신할 현재 레코드다(TR-D2 개정 5).
+    Record* replaced = nullptr;
     {
         platform::LockGuard lock(gate_);
         if (closed_ || mutating_ || nextGeneration_ == 0) {
@@ -343,10 +351,22 @@ Result<TypeRegistrationToken> TypeRegistry::RegisterStruct(const TypeSchema& sch
                                                                       : ErrorCode::Overflow);
         }
 
+        if (replacing != nullptr) {
+            auto found = FindReplacedLocked(*replacing, TypeKind::Struct);
+            if (!found) {
+                return Result<TypeRegistrationToken>::Failure(found.Error());
+            }
+
+            replaced = found.Value();
+        }
+
         // 같은 C++ struct를 다른 ID로 다시 등록하지 않는다(생성 thunk는 생성 ID 하나만 받는다).
-        if (FindLocked(schema.id) != nullptr ||
-            FindNativeLocked(ops.nativeType, TypeKind::Struct) != nullptr ||
-            FindToolNameLocked(schema.toolName) != nullptr) {
+        // revision 등록은 옛 revision 자신과의 겹침을 보지 않는다.
+        const Record* sameNative = FindNativeLocked(ops.nativeType, TypeKind::Struct);
+        const Record* sameName = FindToolNameLocked(schema.toolName);
+        if ((replacing == nullptr && FindLocked(schema.id) != nullptr) ||
+            (sameNative != nullptr && sameNative != replaced) ||
+            (sameName != nullptr && sameName != replaced)) {
             return Result<TypeRegistrationToken>::Failure(ErrorCode::AlreadyExists);
         }
 
@@ -561,6 +581,10 @@ Result<TypeRegistrationToken> TypeRegistry::RegisterStruct(const TypeSchema& sch
     record->structOps.fields = {fieldOps, schema.fields.Size()};
 
     platform::LockGuard lock(gate_);
+    if (replaced != nullptr) {
+        RetireLocked(replaced, record);
+    }
+
     PublishLocked(record, growth);
     if (base) {
         ++base->dependents;

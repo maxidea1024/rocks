@@ -173,6 +173,55 @@ struct ScriptEventOps {
         }
     }
 
+    // ---- R2 reload 블록 이전(28장 32.11절 b3-D4) ----
+
+    static Result<ScriptEventBlock*> MakeFor(ScriptRuntime& runtime,
+                                             const ScriptClassRecord& record) noexcept {
+        return MakeBlock(*runtime.allocator_, record);
+    }
+
+    static void MoveBlock(ScriptEventBlock* from, const ScriptClassRecord& old,
+                          ScriptEventBlock* to, const ScriptClassRecord& fresh) noexcept {
+        FrameEvent* const before = from->Events();
+        FrameEvent* const after = to->Events();
+        for (usize next = 0; next < fresh.chainEvents.Size(); ++next) {
+            const ScriptEventRecord& event = *fresh.chainEvents[next];
+            for (usize previous = 0; previous < old.chainEvents.Size(); ++previous) {
+                if (old.chainEvents[previous]->id != event.id) {
+                    continue;
+                }
+
+                FrameEvent& source = before[previous];
+                const usize bindings = source.BindingCount();
+                if (auto taken = after[next].TakeState(source); !taken) {
+                    // 배치(매개변수)가 바뀐 이벤트다: 옛 배치의 바인딩은 새 frame을 받을 수 없다.
+                    Log::Warning(LogScriptEvent,
+                                 "Sparks event '{Class}.{Event}' changed its parameters; the "
+                                 "reload dropped its engine subscriptions and {Bindings} bindings",
+                                 fresh.name.View(), event.name, bindings);
+                    source.Clear();
+                }
+            }
+        }
+
+        for (usize previous = 0; previous < old.chainEvents.Size(); ++previous) {
+            bool kept = false;
+            for (const ScriptEventRecord* event : fresh.chainEvents) {
+                kept = kept || event->id == old.chainEvents[previous]->id;
+            }
+
+            if (!kept && before[previous].IsBound()) {
+                Log::Warning(LogScriptEvent,
+                             "Sparks event '{Class}.{Event}' was removed by the reload; its engine "
+                             "subscriptions and {Bindings} bindings were dropped",
+                             old.name.View(), old.chainEvents[previous]->name,
+                             before[previous].BindingCount());
+            }
+        }
+
+        FreeBlock(from);
+    }
+
     // ---- 등록 ----
 
     static Result<void> Build(ScriptClassRecord& record, const sparks::BytecodeModule& bytecode,
@@ -414,7 +463,45 @@ struct ScriptEventOps {
             return nullptr;
         }
 
-        return record->events[context.index].Get();
+        // 번호 칸이 다른 이벤트면 FieldId로 찾는다(28장 32.11절 b3-D2 — 교체 대기 객체의 옛
+        // revision 함수표).
+        const ScriptEventRecord* found = nullptr;
+        if (context.index < record->events.Size() &&
+            record->events[context.index]->id == context.id) {
+            found = record->events[context.index].Get();
+        } else {
+            for (const UniquePtr<ScriptEventRecord>& candidate : record->events) {
+                if (candidate->id == context.id) {
+                    found = candidate.Get();
+                    break;
+                }
+            }
+        }
+
+        if (found == nullptr) {
+            Log::Error(LogScriptEvent,
+                       "Sparks event {Event} of class {Class} is no longer declared (the object "
+                       "still uses an older class revision)",
+                       context.name, record->name.View());
+            return nullptr;
+        }
+
+        // 옛 함수표의 frame은 옛 배치다 — 매개변수가 바뀐 이벤트에 넘기지 않는다.
+        if (found != &context && !SameEventFrame(found->layout, context.layout)) {
+            Log::Error(LogScriptEvent,
+                       "Sparks event {Event} of class {Class} changed its parameters (the object "
+                       "still uses an older class revision)",
+                       context.name, record->name.View());
+            return nullptr;
+        }
+
+        return found;
+    }
+
+    static bool SameEventFrame(const FrameLayout& left, const FrameLayout& right) noexcept {
+        return left.size == right.size && left.alignment == right.alignment &&
+               left.count == right.count && left.errorOffset == right.errorOffset &&
+               left.digest == right.digest;
     }
 
     // 발행자를 빌려(Write면 쓰기 Borrow) instance의 이벤트 상태를 찾고 callable(FrameEvent* —
@@ -817,6 +904,24 @@ Result<void> BuildScriptEvents(ScriptClassRecord& record, const sparks::Bytecode
                                Span<const RuntimeEventOps> baseEvents,
                                StringBuilderBase& reason) noexcept {
     return ScriptEventOps::Build(record, bytecode, entry, baseEvents, reason);
+}
+
+Result<ScriptEventBlock*> MakeScriptEventBlock(ScriptRuntime& runtime,
+                                               const ScriptClassRecord& record) noexcept {
+    return ScriptEventOps::MakeFor(runtime, record);
+}
+
+bool ScriptEventBlockBusy(const ScriptEventBlock* block) noexcept {
+    return block->broadcasting != 0;
+}
+
+void MoveScriptEventBlock(ScriptEventBlock* from, const ScriptClassRecord& old,
+                          ScriptEventBlock* to, const ScriptClassRecord& fresh) noexcept {
+    ScriptEventOps::MoveBlock(from, old, to, fresh);
+}
+
+void FreeScriptEventBlock(ScriptEventBlock* block) noexcept {
+    ScriptEventOps::FreeBlock(block);
 }
 
 Result<StringView> InternScriptKeyName(ScriptRuntime& runtime, StringView owner,
