@@ -153,6 +153,15 @@ Result<void> Lighting(World& world, ObjectHandle& fogHandle) noexcept {
                 return turned;
             }
 
+            // 낮게 비치는 해가 얇은 셔터 패킹을 지나지 않도록 깊이와 경사 보정을 줄인다.
+            if (auto bias = value.SetShadowBias(0.12f); !bias) {
+                return bias;
+            }
+
+            if (auto slope = value.SetShadowSlopeBias(0.12f); !slope) {
+                return slope;
+            }
+
             return value.SetIntensity(18000.0f);
         });
     if (!sun) {

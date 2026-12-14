@@ -52,21 +52,39 @@ def weather(mat, seed, strength):
         high = grid[(j + 1) % h, i] * (1 - dx) + grid[(j + 1) % h, (i + 1) % w] * dx
         return low * (1 - dy) + high * dy
 
-    noise = layer(6, 6) * 0.55 + layer(42, 6) * 0.28 + layer(96, 96) * 0.25 + layer(512, 512) * 0.16
+    if mat == wall:
+        # 벽 UV의 가로는 벽을 따라가고 세로는 높이다. 4m 타일에 거푸집 네 장을 둔다.
+        x = np.arange(size)[None, :]
+        panel = x // (size // 4)
+        pitch = size // 4
+        seam = np.minimum(x % pitch, pitch - x % pitch)
+        tone = rand.uniform(-0.025, 0.025, 4)[panel]
+        grain = layer(160, 12)
+        streaks = np.maximum(layer(55, 3) - 0.6, 0.0)
+        pores = np.maximum(layer(size, size) - 1.4, 0.0)
+        variation = tone - 0.12 * np.exp(-0.5 * seam * seam)
+        variation = variation + 0.035 * grain + 0.03 * layer(84, 84)
+        variation -= 0.055 * streaks + 0.15 * pores
+        variation *= strength
+        roughness = 0.025 * layer(32, 20) + 0.018 * layer(256, 256) - 0.022 * streaks
+    else:
+        noise = layer(6, 6) * 0.55 + layer(42, 6) * 0.28 + layer(96, 96) * 0.25 + layer(512, 512) * 0.16
+        variation = strength * noise
+        roughness = 0.11 * noise
     node = mat.node_tree.nodes.get("Principled BSDF")
     rgba = np.ones((size, size, 4), dtype=np.float32)
     base = np.array(mat.diffuse_color[:3])
     for channel in ("Base Color", "Roughness"):
         image = bpy.data.images.new(mat.name + "_" + channel, size, size, alpha=False)
         if channel == "Base Color":
-            color = np.clip(base * np.maximum(0.18, 1 + strength * noise[:, :, None]), 0, 1)
+            color = np.clip(base * np.maximum(0.18, 1 + variation[:, :, None]), 0, 1)
             rgba[:, :, :3] = np.where(
                 color < 0.0031308, 12.92 * color, 1.055 * color ** (1 / 2.4) - 0.055
             )
         else:
             image.colorspace_settings.name = "Non-Color"
             rough = node.inputs[channel].default_value
-            rgba[:, :, :3] = np.clip(rough + 0.11 * noise[:, :, None], 0.065, 0.95)
+            rgba[:, :, :3] = np.clip(rough + roughness[:, :, None], 0.065, 0.95)
         image.pixels.foreach_set(rgba.ravel())
         image.pack()
         tex = mat.node_tree.nodes.new("ShaderNodeTexImage")
@@ -87,7 +105,7 @@ amber = material("Pilot", (1, 0.105, 0.014), 0.26, glow=True)
 stone = material("Basalt", (0.047, 0.053, 0.057), 0.37)
 sea = material("Atlantic", (0.012, 0.066, 0.08), 0.14, 0.27)
 for i, mat in enumerate([wall, slab, iron, primer, stone]):
-    weather(mat, i, [0.38, 0.62, 0.34, 0.29, 0.58][i])
+    weather(mat, i, [1.0, 0.62, 0.34, 0.29, 0.58][i])
 
 
 class Batch:
@@ -164,7 +182,10 @@ class Batch:
             a = max(range(3), key=lambda i: abs(face.normal[i]))
             for idx in face.loop_indices:
                 co = data.vertices[data.loops[idx].vertex_index].co
-                uv.data[idx].uv = (co[(a + 1) % 3] / 4, co[(a + 2) % 3] / 4)
+                if data.materials[face.material_index] == wall and a != 2:
+                    uv.data[idx].uv = (co[1 - a] / 4, co.z / 4)
+                else:
+                    uv.data[idx].uv = (co[(a + 1) % 3] / 4, co[(a + 2) % 3] / 4)
         return obj
 
 
@@ -179,30 +200,49 @@ def rail(g, a, b, z):
         g.tube((*a, z + h), (*b, z + h), 0.035, gold)
 
 
-def portal(g, outer, inner, depth, width, mat, square=False):
-    # 원형 개구부에 실제 두께를 주어 GI 가림과 문턱 그림자를 검사한다.
-    def point(i, r, y, expand=False):
-        angle = tau * i / 128
-        x, z = cos(angle), sin(angle)
-        radius = r / max(abs(x), abs(z)) if expand else r
-        return (x * radius, y, 8.4 + z * radius)
+def portal(g, profile, side=1, segments=128, square_rows=()):
+    # 단면의 각 고리는 이웃 면과 정점을 공유한다. 평평한 벽에 방사형 베벨이 생기지 않는다.
+    start = len(g.verts)
+    for row, (radius, depth, _) in enumerate(profile):
+        for i in range(segments):
+            t = tau * i / segments
+            x, z = cos(t), sin(t)
+            r = radius / max(abs(x), abs(z)) if row in square_rows else radius
+            g.verts.append((r * x, side * depth, 8.4 + r * z))
+    for row, (_, _, mat) in enumerate(profile):
+        a = start + row * segments
+        b = start + ((row + 1) % len(profile)) * segments
+        for i in range(segments):
+            j = (i + 1) % segments
+            face = (a + i, a + j, b + j, b + i)
+            g.poly(face if side > 0 else face[::-1], mat)
 
-    for i in range(128):
 
-        def edge(y):
-            return [
-                point(i, inner, y),
-                point(i, outer, y, square),
-                point(i + 1, outer, y, square),
-                point(i + 1, inner, y),
-            ]
-
-        g.loft(edge(depth + width / 2), edge(depth - width / 2), mat)
+def shutter_seat(g, side):
+    # 바깥쪽에서 실내로 갈수록 넓어지는 패킹과 금속 테를 한 단면으로 잇는다.
+    # 얇은 원통 여러 개를 포개면 역광에서 모서리 사이로 밝은 면이 번갈아 드러난다.
+    front = 7.60 if side < 0 else 8.08
+    back = 7.78 if side < 0 else 7.90
+    profile = [
+        (front, 1.03, steel),
+        (front + 0.17, 1.03, iron),
+        (front + 0.21, 0.945, primer),
+        (8.90, 0.945, iron),
+        (8.98, 0.945, primer),
+        (9.00, 0.91, primer),
+        (9.00, 0.61, primer),
+        (back, 0.61, rubber),
+    ]
+    portal(g, profile, side, 256)
 
 
 def station():
     g = Batch("SM_Shell")
-    portal(g, 8.4, 8, 0, 1.45, wall, True)
+    portal(
+        g,
+        [(8, 0.725, wall), (8.4, 0.725, wall), (8.4, -0.725, wall), (8, -0.725, wall)],
+        square_rows=(1, 2),
+    )
     for x, w in [(-15.7, 14.6), (9.95, 3.1), (19.25, 7.5)]:
         g.box((x, 0, 8.4), (w, 1.45, 16.8), wall)
     g.box((13.5, 0, 12.15), (4, 1.45, 9.3), wall)
@@ -235,11 +275,7 @@ def station():
 
     g = Batch("SM_Collar")
     for side in (-1, 1):
-        # 문짝 레일과 바깥 테 사이의 틈을 가리는 안쪽 고무 패킹이다.
-        portal(g, 8.12, 7.80, side * 0.69, 0.16, rubber)
-        portal(g, 9.0, 7.96, side * 0.8, 0.29, primer)
-        portal(g, 8.05, 7.91, side * 0.97, 0.12, steel)
-        portal(g, 8.97, 8.91, side * 0.965, 0.09, iron)
+        shutter_seat(g, side)
         for i in range(96):
             t = tau * i / 96
             x, z = 8.68 * cos(t), 8.4 + 8.68 * sin(t)
@@ -286,6 +322,11 @@ def station():
         # 레일 간격 40cm로 생기는 사선 시야를 막는다. 오른쪽으로만 연장해 개방 끝점은 유지한다.
         overlap = 1.05 if index < 2 else 0.0
         g.box((center + overlap / 2, depth, 8.4), (width + overlap, 0.16, 16.4), iron)
+        if index == 0:
+            # 동쪽 선단은 햇빛이 스치는 좁은 수직 단면 대신 경사진 압착 패킹을 쓴다.
+            # 가장 바깥 끝도 완전히 열리면 8.11m까지 물러나 안쪽 테(8.08m)를 벗어난다.
+            lip = [(-0.14, 0.205), (0.06, 0.205), (0.06, 0.59), (-0.015, 0.59)]
+            g.loft([(x, y, 0.2) for x, y in lip], [(x, y, 16.6) for x, y in lip], rubber)
         for face in (-1, 1):
             for j in range(8):
                 z = 1.26 + j * 2.04
