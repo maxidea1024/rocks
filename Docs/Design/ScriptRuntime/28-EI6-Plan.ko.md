@@ -967,3 +967,12 @@
   - EI6c5c2 — 처리기·runtime의 component 단독 재생성(c5c-D1·D3·D5) — 소유 Actor도 집합에 있으면 c5c3 전까지 Unsupported.
   - EI6c5c3 — Actor graph의 실행 중 component(c5c-D4).
 - **시험:** World — component 기록(부착·자식·root·자리·필드), 즉시 종료(hook·자식 월드 위치 유지·root 비움), 지연 추가(hook 없음·자리), 되쓰기(부모·자식·root·켜짐·필드), 끝내기(hook·Tick 참여), 검사 오류(불변). ScriptWorld — native Actor에 더한 Sparks component의 기반 변경(단독 재생성 — 같은 Actor, 값·부착·참조 이동·보고), Sparks Actor에 더한 Sparks·엔진 component가 Actor 재생성 뒤 새 Actor에 다시 생김(값·부착·쌍).
+
+### 32.55 EI6c5c1 구현 — World component 재생성 API(개정 289)
+
+2026-12-15 구현(c5c-D2):
+
+- **World(`World.h`·`ActorRegeneration.h`·`WorldActorRegeneration.cpp`):** `ComponentRegenerationRecord`(옛 component·타입·소유 Actor·자리·켜짐·root·scene·부착 부모·socket·상대·자리·붙은 component 전부, 에디터 데이터 빌드의 엔진 필드)와 `CaptureComponentRegeneration`·`EndComponentsForRegeneration`·`AddComponentForRegeneration`·`RestoreComponentRegeneration`·`FinishComponentRegeneration`. 엔진 필드 도우미(c5b)는 기록 대신 필드 배열·버린 수를 받게 나눠 Actor·component 기록이 같이 쓴다.
+- **`AddComponentAt`(비공개):** `AddComponent` 본체를 옮겨 자리와 hook 진행 여부를 받는다. 레코드 목록 자리로 옮기고 Actor 배열에는 그 뒤 레코드 원소 바로 앞에 넣는다(Actor 배열엔 로드된 null 원소가 더 있을 수 있다 — 끝이면 `AddReference` 그대로).
+- **정한 것:** 끝내기는 붙은 component를 같은 Actor 것까지 KeepWorld로 뗀다(이 component만 끝난다). 새 타입이 SceneComponent가 아니면 root·부착·자식 다시 붙이기를 건너뛰고 Warning이다(성공). 생성 끝은 소유 Actor가 깨지 않았으면 아무것도 하지 않는다(`FinishSpawning`이 진행한다).
+- **시험(World):** `ActorRegeneration_ComponentRoundTrip`(꺼진 arm — 자리 1, 같은 Actor 자식 tip·다른 Actor root rider, Destroy hook만, 자식 월드 위치 유지, 같은 자리 Constructed 생성, 부모·socket·자식 순서·상대 값·꺼짐·필드, 생성 끝 Initialized·hook 없음, 정리 대기 없음), `ActorRegeneration_ComponentRootRestored`(다른 Actor socket에 붙은 root — root 비움·되쓰기·OnEnable), `ActorRegeneration_ComponentChecksLeaveWorldUnchanged`(StaleHandle·Destroyed·Constructed, 목록 검사 불변, Constructed 아닌 되쓰기·생성 끝, remap 없음, 깨지 않은 Actor는 `FinishSpawning`이 진행).

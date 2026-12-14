@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 289(2026-12-15): EI6c5c1 구현(28장 32.55절 — World component 재생성 API·AddComponentAt 자리 삽입).
 - 개정 288(2026-12-15): EI6c5c 상세(28장 32.54절 — 실행 중 더한 component: 단독 재생성(UE ReplaceObjectHelper)·World component 재생성 API·Actor graph의 실행 중 부분, c5c1–c5c3).
 - 개정 287(2026-12-15): EI6c5b 구현(28장 32.53절 — Core `AssignDetachedValues`(상자 다시 묶기), World 재생성 기록의 엔진 필드 분리·쓰기, 보고).
 - 개정 286(2026-12-15): EI6c5b 정정(28장 32.52절 — 엔진 필드 분리·쓰기는 World 재생성 기록, 엔진 상태·이벤트 필드 제외, Core `AssignDetachedValues` 대상 하나, 보고 경로).

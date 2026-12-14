@@ -100,6 +100,11 @@ Result<void> CheckMissing(const bool* missing, usize count) noexcept {
 // --- Component ---
 
 Result<ObjectHandle> World::AddComponent(ObjectHandle actor, TypeId type) noexcept {
+    return AddComponentAt(actor, type, AppendComponentPosition, true);
+}
+
+Result<ObjectHandle> World::AddComponentAt(ObjectHandle actor, TypeId type, usize position,
+                                           bool advance) noexcept {
     if (!CanMutate()) {
         return Result<ObjectHandle>::Failure(
             state_ == WorldState::Created ? ErrorCode::InvalidArgument : ErrorCode::ShuttingDown);
@@ -185,9 +190,32 @@ Result<ObjectHandle> World::AddComponent(ObjectHandle actor, TypeId type) noexce
         return rollback(recorded.Error());
     }
 
+    // 레코드 목록과 Actor 배열은 같은 순서다(Actor 배열엔 로드된 null 원소가 더 있을 수 있다).
+    // RecordComponent가 끝에 넣은 것을 자리로 옮기고(용량 안의 이동이라 실패하지 않는다) Actor
+    // 배열에는 그 뒤 레코드 원소 바로 앞에 넣는다.
+    record = FindActorRecord(actor);
+    const usize last = record->components.Size() - 1;
+    const usize at = position < last ? position : last;
+    ObjectHandle next;
+    if (at != last) {
+        (void)record->components.TryRemoveAt(last);
+        (void)record->components.TryInsert(handle, at);
+        next = record->components[at + 1];
+    }
+
     // Actor의 강한 간선으로 소유를 넘긴다. 이후 임시 루트를 놓아도 Actor가 살아 있는 동안 보존된다.
     auto owned = With<Actor>(actor, [&](Actor& owner) noexcept {
-        return objects_.AddReference(Access(), actor, owner.components_, handle);
+        if (next.IsNull()) {
+            return objects_.AddReference(Access(), actor, owner.components_, handle);
+        }
+
+        const Span<const ObjectHandle> listed = owner.Components();
+        usize index = 0;
+        while (index < listed.Size() && listed[index] != next) {
+            ++index;
+        }
+
+        return objects_.InsertReferenceAt(Access(), actor, owner.components_, index, handle);
     });
     if (!owned) {
         ForgetRecordedComponent(actor, handle);
@@ -199,7 +227,7 @@ Result<ObjectHandle> World::AddComponent(ObjectHandle actor, TypeId type) noexce
     // Actor가 이미 깨어 있으면(OnAwake 이후) 지금 Actor 단계까지 진행한다. 아직 Constructed이거나
     // OnAwake 실행 중이면 FinishSpawning이 OnAwake 뒤에 진행한다.
     record = FindActorRecord(actor);
-    if (record != nullptr && (record->awake || record->registeredOnly)) {
+    if (advance && record != nullptr && (record->awake || record->registeredOnly)) {
         HookScope hooks(*this);
         auto advanced = AdvanceComponent(actor, handle);
         if (!advanced) {
@@ -871,10 +899,10 @@ Result<ComponentAnchorFrame> MakeComponentAnchorFrame(Span<const Transform> chai
 
 Result<Transform> BakeAnchoredRelative(const Transform& relative, const ComponentAnchorFrame* frame,
                                        const Transform& transform) noexcept {
-    auto baked = frame != nullptr && !frame->identity
-                     ? Transform::TryFromMatrix(relative.ToMatrix() * frame->matrix *
-                                                transform.ToMatrix())
-                     : Transform::TryMultiply(relative, transform);
+    auto baked =
+        frame != nullptr && !frame->identity
+            ? Transform::TryFromMatrix(relative.ToMatrix() * frame->matrix * transform.ToMatrix())
+            : Transform::TryMultiply(relative, transform);
     if (!baked) {
         return Result<Transform>::Failure(ErrorCode::Unsupported);
     }
