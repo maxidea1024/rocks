@@ -168,7 +168,12 @@ struct VoxelConeTracingViewState {
     RenderHandle directionalEven;
     GraphTexture frameDirectionalOdd;
     GraphTexture frameDirectionalEven;
-    IntVec3 directionalWindows[8];
+    IntVec3 directionalWindows[VoxelMaxLevels];
+    // voxel 전용 태양 그림자(36.6e절 BW5e): 마지막 주입의 켬 여부, 장면 무효화 값, 단계별 world
+    // 자료(바뀐 단계를 고른다 — 행렬·해상도)다.
+    bool sunActive = false;
+    uint64 sunInvalidation = 0;
+    VoxelSunLevel sunWorld[VoxelMaxLevels];
 };
 
 // 열린 재질 모으기 CS다(36.4b절 VC4a).
@@ -229,6 +234,12 @@ struct VoxelInjectInputs {
     // bounce 전파(36.4c절 VC5)면 직접 주입 radiance R₀와 직전 radiance를 준다(주입이면 null).
     GraphTexture directRadiance;
     GraphTexture previousRadiance;
+    // voxel 전용 태양 그림자(36.6e절 BW5e): 장면 그림자 atlas(없어도 1×1 대체 — 늘 묶는다),
+    // 단계마다 자료(camera 기준 translated — 비었거나 resolution 0이면 그 단계 맵 없음), 광원
+    // 목록의 태양 번호다.
+    GraphTexture sunDepth;
+    Span<const VoxelSunLevel> sunLevels;
+    uint32 sunLightIndex = 0;
 };
 
 // 엔진 집합에서 직접광 주입 CS를 연다. 실패: 셰이더가 없음 NotFound — 로그 없음, 자원 지도 실패 —

@@ -52,6 +52,23 @@ enum class TranslatedTextIssue : uint8 {
     TooLong             // 12. 글자 수 한도 초과(거부)
 };
 
+// 발견 종류의 이름이다(kebab-case — Waivers.json5와 도구 출력이 쓴다, Docs/Design/Localization
+// 7.7절 "LZ3i 구현 규칙"). 열거 밖 값은 계약 위반이라 Fatal이다.
+//
+// 사용 예:
+//   TranslatedTextIssueName(TranslatedTextIssue::UntranslatedCopy);  // "untranslated-copy"
+ROCKS_TEXTCATALOG_API StringView TranslatedTextIssueName(TranslatedTextIssue issue) noexcept;
+
+// name(TranslatedTextIssueName의 값 — 대소문자 구분)의 종류다. 모르는 이름이면 거짓이고 out은
+// 그대로다.
+ROCKS_TEXTCATALOG_API bool TryParseTranslatedTextIssue(StringView name,
+                                                       TranslatedTextIssue& out) noexcept;
+
+// 종류의 수준이다(종류마다 정해져 있다 — Error는 거부, Warning은 Waivers로 승인할 수 있다). 모르는
+// 값(열거 밖)은 Fatal이다.
+ROCKS_TEXTCATALOG_API TextCatalogSeverity
+TranslatedTextIssueSeverity(TranslatedTextIssue issue) noexcept;
+
 // 찾은 것 하나다. severity가 Error면 그 번역을 쓰지 않는다. message는 영어 술부다 — 부르는 쪽이
 // 주어를 붙인다(예: "text 'File.Open' " + message).
 struct TranslatedTextFinding {
@@ -104,8 +121,7 @@ public:
 
 private:
     template <typename... Args>
-    Result<void> Add(TranslatedTextIssue issue, TextCatalogSeverity severity, StringView format,
-                     const Args&... args) noexcept;
+    Result<void> Add(TranslatedTextIssue issue, StringView format, const Args&... args) noexcept;
 
     Result<void> CheckCharacters(StringView text) noexcept;
     Result<void> CheckArguments(const TranslatedTextSource& source) noexcept;

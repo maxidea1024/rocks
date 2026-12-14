@@ -80,14 +80,14 @@ Navigation 문서 6.11절(개정 79 — 결정 ND46–ND50)에 옮겨 적었다.
 
 ### 10.4 `NavLinkCustomComponent`(AI6a)
 
-Navigation 모듈, UE `UNavLinkCustomComponent`. `PrimitiveComponent` 파생(`NavLinkComponent`처럼 충돌 없음 — 관여 통지가 Primitive 단위, ND29) + `INavLinkCustom`.
+Navigation 모듈, UE `UNavLinkCustomComponent`. `NavLinkSourceComponent`(`PrimitiveComponent` 파생 공통 부모 — `NavLinkComponent`처럼 충돌 없음, 관여 통지가 Primitive 단위, ND29 — Navigation 6.11.5절) + `INavLinkCustom`. area 이름 기본값은 빈 이름이고 쓸 때 World name pool의 "Default"·"Null"로 푼다(생성자에는 pool이 없다).
 
 - **좌표**: 점은 component 공간이다. UE는 주인 Actor 공간이다(UE component가 scene component가 아니다 — 10.11절 차이 3). 기본 component를 Actor root에 붙이면 같다.
 - **속성**(ROCKS_PROPERTY, 기본은 UE 생성자):
-  - smart link: `linkRelativeStart`(70, 0, 0), `linkRelativeEnd`(−70, 0, 0), `linkDirection`(BothWays), `enabledArea`("Default"), `disabledArea`("Null"), `supportedAgents`(agent 고르기 — `NavAgentSelection`), `linkEnabled`(참)
-  - 장애물: `createBoxObstacle`(거짓), `obstacleOffset`(0), `obstacleExtent`(50, 50, 50), `obstacleArea`("Null")
+  - smart link: `linkRelativeStart`(70, 0, 0), `linkRelativeEnd`(−70, 0, 0), `linkDirection`(BothWays), `enabledArea`(비면 Default), `disabledArea`(비면 Null), `supportedAgents`(agent bit 마스크 `uint32` — `NavLink`와 같다, 기본 전부), `linkEnabled`(참)
+  - 장애물: `createBoxObstacle`(거짓), `obstacleOffset`(0), `obstacleExtent`(50, 50, 50), `obstacleArea`(비면 Null)
   - 알림: `notifyWhenEnabled`·`notifyWhenDisabled`(거짓), `broadcastRadius`(0), `broadcastInterval`(0 — 한 번), `broadcastChannel`(Pawn)
-  - `auxiliaryId`(Guid, 편집 불가 저장 값 — 비어 있으면 깨어날 때 새로 정하고 저장된다. UE `AuxiliaryCustomLinkId`)
+  - `auxiliaryId`(Guid, 편집 불가 저장 값 — 비어 있으면 등록 때 객체 이름의 결정적 hash(`DeriveGuid`)로 정한다. 저장하지 않은 레벨·prefab template도 실행마다 같다. 이름 없는 실행 중 컴포넌트만 무작위다. UE `AuxiliaryCustomLinkId` = 경로 이름 hash)
   - 실행 값 `linkId_`(저장하지 않음 — 깨어날 때 `Derive(auxiliaryId, Actor Entity ID)`, 충돌 때 등록이 바꾼다)
 - **관여**: `SetNavigationRelevancy(bool)`(UE `UNavRelevantComponent`). 끄면 link를 내지 않는다(등록은 남는다 — 경로 추종 hook은 그대로).
 - **함수**(UE 같은 이름):
@@ -103,11 +103,11 @@ Navigation 모듈, UE `UNavLinkCustomComponent`. `PrimitiveComponent` 파생(`Na
   - `OnLinkMoveFinished`: 목록에서 뺀다
   - `HasMovingAgents`: 목록에 살아 있는 agent가 있는지
   - 주의(UE와 같음): delegate가 없으면 agent를 목록에 넣고 거짓을 돌려준다. 경로 추종은 link를 비우므로 `OnLinkMoveFinished`가 오지 않고 `HasMovingAgents`는 그 agent가 사는 동안 참이다.
-- **수명**: 깨어날 때 id를 정하고(위) navigation에 `RegisterCustomLink`. 성공하면 표지를 두고, 잠들 때 표지가 있을 때만 `UnregisterCustomLink`(Navigation 6.11절 ND46 — 실패한 등록은 해제하지 않는다). navigation이 없으면 Info 뒤 hook만 동작한다.
+- **수명**(구현은 등록 hook `OnRegister`·`OnUnregister` — UE와 같다): 등록 때 id를 정하고(위) navigation에 `RegisterCustomLink`. 성공하면 표지를 두고, 잠들 때 표지가 있을 때만 `UnregisterCustomLink`(Navigation 6.11절 ND46 — 실패한 등록은 해제하지 않는다). navigation이 없으면 Info 뒤 hook만 동작한다.
 - **알림**(UE `BroadcastStateChange`·`CollectNearbyAgents`):
   - `broadcastRadius`가 작으면(1e-4 미만) 아무도 모으지 않는다.
   - 시작·끝 거리²가 (반경 × 0.25)²보다 크면 두 끝에서, 아니면 중점에서 반경 구 겹침 질의를 `broadcastChannel`로 한다(주인 Actor 무시).
-  - 겹친 Actor의 `PathFollowingAgent()`를 목록에 모은다(Pawn이면 Controller의 것 — UE `Pawn->GetController()->GetPathFollowingAgent()`, AID62). 겹치기 둘에서 같은 agent는 두 번 들어간다(UE 그대로).
+  - 겹친 Actor의 `PathFollowingAgent()`를 목록에 모은다(Pawn이면 자기 것, 없으면 Controller의 것 — UE는 Pawn만 보고 Controller의 것만 모은다, 10.11절 차이 7, AID62). 겹치기 둘에서 같은 agent는 두 번 들어간다(UE 그대로).
   - filter delegate를 부른다. 간격이 0보다 크면 Tick으로 다시 부른다. UE World timer 자리이고, Rocks World에는 timer가 없다 — 10.11절 차이 4.
   - Tick은 간격 대기 중에만 켠다.
 
@@ -135,6 +135,7 @@ Gameplay `PathFollowingComponent`(39장)에 UE 몫을 더한다.
   - 시작 점(`PathPt0`)이 smart link면 `StartUsingCustomLink(CustomLink(id), segmentEnd)`. 찾지 못한 null도 넘긴다 — 이전 link를 강제로 끝낸다(UE PFC:959–963).
 - **도착 판정**(UE `HasReachedCurrentTarget`): 캐시가 사용자 조건이면 `HasReachedLinkStart(this, current, linkStart, linkEnd)`가 판정한다. `linkStart`는 건너뛰기 **뒤의** 끝 번호 점, `linkEnd`는 그다음 점이다(UE PFC:1278).
   - link 끝 점이 없으면 Error `Navigation link {Id} has a start but no end; the custom reach condition was skipped` 뒤 기본 판정이다(UE `UE_LOGF Error`).
+- **새 요청 시작 점이 smart link**이면 처리기가 `RequestMove` 안에서 새 요청·중단을 할 수 있다 — `SetMoveSegment` 뒤 요청 id를 다시 보고 바뀌었으면 옛 요청 뒤처리(관찰·목표 관찰)를 하지 않는다.
 - **`StartUsingCustomLink(link, destination)`**(UE):
   - 이전 link가 있으면 Info `Force finish custom move using navlink #{Slot}` 뒤 `OnLinkMoveFinished`.
   - 새 link를 두고 `OnLinkMoveStarted`가 거짓이면 다시 비운다. Info로 사용자 이동인지 알림인지 적는다.
@@ -143,7 +144,7 @@ Gameplay `PathFollowingComponent`(39장)에 UE 몫을 더한다.
 - **주의 — 사용자 이동 중 속도**: UE 경로 추종은 사용자 이동 중에도 속도를 따로 멈추지 않는다(interface 주석과 달리 코드는 알림만 한다). Rocks도 같다 — 멈추려면 link 처리기가 `PauseMove`를 부른다.
 - **crowd**(UE `CrowdManager::UpdateAgentPaths`): link 애니메이션이 막 시작했으면(`t == 0`) 그 다각형의 `CustomLinkIdOf`로 smart link를 찾는다.
   - 있으면 `setAgentWaiting`·`resetAgentVelocity`(Rocks Detour는 `Rocks.patch`로 이미 있다 — `DetourCrowd.h`, `PauseAgent`가 쓴다) 뒤 crowd 경로 추종 agent의 `StartUsingCustomLink(link, 끝 점)`을 부른다.
-  - World `NavCrowdAgent`에 `OnCrowdCustomLinkStarted(ObjectHandle link, const Vec3d& end)` hook을 더한다(기본 무동작). crowd 경로 추종(CM16)이 덮는다.
+  - World `NavCrowdAgent`에 `OnCrowdCustomLinkStarted(ObjectHandle link, const Vec3d& end) → bool` hook을 더한다(기본 거짓 — 맡지 않으면 crowd가 기다리지 않는다, Navigation 6.11.4절 58). crowd 경로 추종(CM16)이 덮어 사용자 이동이면 참을 돌려준다.
 - **link 끝**: 사용자 이동을 끝낸 쪽이 `FinishUsingCustomLink`를 부른다(`NavLinkProxy::ResumePathFollowing` 등).
   - crowd: World `NavCrowd::OnAgentFinishedCustomLink(NavCrowdAgentId)`(→ `setAgentBackOnLink`, OFFMESH 상태로 되돌림 — UE `CrowdManager::OnAgentFinishedCustomLink`)를 더한다. crowd 경로 추종의 `FinishUsingCustomLink`는 이전 link가 있다가 없어지면 그것을 부른다(UE `UCrowdFollowingComponent::FinishUsingCustomLink`의 `bPrevCustomLink && !bCurrentCustomLink`).
   - 주의(UE와 같음): 알림만 하는 link(`OnLinkMoveStarted` 거짓)에서는 crowd agent가 WAITING에 남는다 — 처리기가 `FinishUsingCustomLink`를 불러야 한다.
@@ -227,6 +228,8 @@ Gameplay CMC에 UE RVO 몫을 더한다. CMC가 `IRvoAvoidance`를 구현한다.
 4. 알림 간격 반복은 component Tick이다(UE World timer).
 5. smart link를 받는 `NavLinkProxy`가 Navigation 모듈이라 Controller·Pawn을 World virtual로 찾는다(AID62 — 결과는 UE와 같다).
 6. 회피 켜고 끄기는 전역 CVar와 manager 값의 논리곱이다(UE 정적 `bSystemActive` 하나). 디버그 그리기·명령이 없다.
+7. 알림 대상은 겹친 Actor의 `PathFollowingAgent()`다 — Pawn이 아닌 Actor와 Pawn 자기 경로 추종도 든다(UE는 Pawn의 Controller 것만).
+8. crowd가 맡지 않은 smart link에서 기다리지 않는다(Navigation 6.11.4절 58). 레벨 인스턴스의 구운 smart link는 닫힌 채다(59 — UE와 같은 한계).
 
 ### 10.12 시험
 

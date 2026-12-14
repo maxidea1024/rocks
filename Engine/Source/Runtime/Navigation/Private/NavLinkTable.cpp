@@ -11,8 +11,8 @@
 #include <Navigation/NavAreaTable.h>
 #include <Navigation/NavGeometry.h>
 #include <Navigation/NavLink.generated.h>
-#include <Navigation/NavLinkComponent.generated.h>
-#include <Navigation/NavLinkComponent.h>
+#include <Navigation/NavLinkSourceComponent.generated.h>
+#include <Navigation/NavLinkSourceComponent.h>
 #include <Navigation/NavigationSettings.h>
 #include <World/Physics/WorldCollision.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
@@ -122,6 +122,19 @@ StringView DroppedLinkProblem(NavDroppedLinkReason reason) noexcept {
     return StringView("it was dropped");
 }
 
+// 로컬 상자를 toWorld로 옮긴 꼭짓점 8개의 월드 AABB다(link 표 경계 — dirty 영역).
+Box<double> LinkObstacleWorldBounds(const Box<double>& local, const Transform& toWorld) noexcept {
+    Box<double> bounds = Box<double>::Empty();
+    for (uint32 corner = 0; corner < 8; ++corner) {
+        const Vec3d point((corner & 1u) != 0 ? local.max.x : local.min.x,
+                          (corner & 2u) != 0 ? local.max.y : local.min.y,
+                          (corner & 4u) != 0 ? local.max.z : local.min.z);
+        bounds = bounds.ExpandedToInclude(toWorld.TransformPoint(point));
+    }
+
+    return bounds;
+}
+
 } // namespace
 
 usize LinkEntrySlot(const NavLinkTable& table, ObjectHandle component) noexcept {
@@ -181,18 +194,24 @@ Result<void> QueueLinkProjection(NavLinkTable& table, ObjectHandle component,
 }
 
 Result<void> ProjectLinkComponent(World& world, const NavAreaTable& areas, double boundsHeight,
-                                  const NavLinkComponent& component, const NavLinkEntry* previous,
-                                  NavLinkTable& table, NavLinkEntry& out) noexcept {
+                                  const NavLinkSourceComponent& component,
+                                  const NavLinkEntry* previous, NavLinkTable& table,
+                                  NavLinkEntry& out) noexcept {
     const ObjectHandle self = component.Handle();
-    const Span<const NavLink> links = component.Links();
     out.component = self;
     out.source.Clear();
     out.links.Clear();
     out.warnedAgents.Clear();
     out.warnedValues.Clear();
     out.bounds = Box<double>::Empty();
-    if (!out.source.TryAppend(links) || !out.links.TryReserve(links.Size()) ||
-        !out.warnedAgents.TryResize(links.Size()) || !out.warnedValues.TryResize(links.Size())) {
+    out.hasObstacle = false;
+    if (Result<void> collected = component.AppendNavigationLinks(out.source); !collected) {
+        return collected;
+    }
+
+    const Span<const NavLink> links = out.source.View();
+    if (!out.links.TryReserve(links.Size()) || !out.warnedAgents.TryResize(links.Size()) ||
+        !out.warnedValues.TryResize(links.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -249,6 +268,7 @@ Result<void> ProjectLinkComponent(World& world, const NavAreaTable& areas, doubl
         projected.bidirectional = link.direction == NavLinkDirection::BothWays;
         projected.agentMask = link.supportedAgents;
         projected.owner = out.firstOwner + static_cast<uint32>(i);
+        projected.userId = component.NavigationLinkUserId();
         if (!IsFiniteVector(projected.start) || !IsFiniteVector(projected.end)) {
             if (out.warnedValues[i] == 0) {
                 out.warnedValues[i] = 1;
@@ -283,18 +303,52 @@ Result<void> ProjectLinkComponent(World& world, const NavAreaTable& areas, doubl
         (void)out.links.TryPushBack(projected);
     }
 
+    // 상자 obstacle(UE FAreaNavModifier(box, LocalToWorld)) — 모르는 area는 link와 같은 Warning
+    // 뒤 내지 않는다(Null 상자를 기본 area로 바꾸면 막으려던 곳이 열린다).
+    Box<double> obstacleBox = Box<double>::Empty();
+    Name obstacleAreaName;
+    if (component.NavigationLinkObstacle(obstacleBox, obstacleAreaName)) {
+        const int area = areas.Find(obstacleAreaName);
+        if (area < 0) {
+            if (!out.areaWarned) {
+                out.areaWarned = true;
+                Log::Warning(LogNavigation,
+                             "Navigation link component #{Slot} names an obstacle area that is not "
+                             "in the navigation area table; the obstacle is not built",
+                             self.slot);
+            }
+        } else {
+            out.hasObstacle = true;
+            out.obstacleBox = obstacleBox;
+            out.obstacleToWorld = toWorld;
+            out.obstacleArea = static_cast<uint8>(area);
+            const Vec3d grow(0.0, 0.0, boundsHeight);
+            out.bounds =
+                out.bounds.Union(LinkObstacleWorldBounds(obstacleBox, toWorld).ExpandedBy(grow));
+        }
+    }
+
     return Result<void>::Success();
 }
 
 Result<void> AppendTableLinks(const NavLinkTable& table, const Box<double>* range,
                               NavGeometry& geometry) noexcept {
     for (const NavLinkEntry& entry : table.entries) {
-        if (entry.links.IsEmpty() || (range != nullptr && !LinkBoundsTouch(entry.bounds, *range))) {
+        if ((entry.links.IsEmpty() && !entry.hasObstacle) ||
+            (range != nullptr && !LinkBoundsTouch(entry.bounds, *range))) {
             continue;
         }
 
         for (const NavOffMeshLink& link : entry.links) {
             if (Result<void> added = geometry.AddLink(link); !added) {
+                return added;
+            }
+        }
+
+        if (entry.hasObstacle) {
+            if (Result<void> added = geometry.AddBoxModifier(
+                    entry.obstacleBox, entry.obstacleToWorld, entry.obstacleArea);
+                !added) {
                 return added;
             }
         }

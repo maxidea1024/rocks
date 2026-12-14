@@ -1,5 +1,6 @@
 #include "ShellFolderSaving.h"
 
+#include "ShellExitPrompts.h"
 #include "ShellSaveContent.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -31,6 +32,16 @@ ShellFolderSaving::ShellFolderSaving(Allocator& allocator, ShellSaveContent* con
                                      const EditorLevelSession& level,
                                      SaveLevelCallback&& saveLevel) noexcept
     : allocator_(allocator), content_(content), level_(level), saveLevel_(Move(saveLevel)) {
+}
+
+void ShellFolderSaving::ConfirmSaveDirty(Continuation&& next) noexcept {
+    if (prompts_ == nullptr) {
+        Log::Error(LogEditorFramework,
+                   "The save prompt has no shell prompt chain; the request is canceled");
+        return;
+    }
+
+    prompts_->ConfirmDiscard(Move(next));
 }
 
 Result<void> ShellFolderSaving::Collect(Span<const StringView> folders, Array<AssetId>& assets,

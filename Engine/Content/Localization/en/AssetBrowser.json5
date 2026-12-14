@@ -43,6 +43,39 @@
     "AssetBrowser.AddToolTip": {
       "source": "Create new content in {Folder}..."
     },
+    "AssetBrowser.AdvancedCopy.AssetColumn": {
+      "source": "Asset"
+    },
+    "AssetBrowser.AdvancedCopy.Dependencies": {
+      "source": "Generate Dependencies to Copy"
+    },
+    "AssetBrowser.AdvancedCopy.DependenciesToolTip": {
+      "source": "Toggle whether or not to search for dependencies. Toggling this will rebuild the destination list."
+    },
+    "AssetBrowser.AdvancedCopy.DestinationColumn": {
+      "source": "Relative Destination"
+    },
+    "AssetBrowser.AdvancedCopy.Done": {
+      "source": "Advanced content copy completed successfully!"
+    },
+    "AssetBrowser.AdvancedCopy.Find": {
+      "source": "Find..."
+    },
+    "AssetBrowser.AdvancedCopy.Message": {
+      "source": "The following files will be copied to {Folder} and references to copied files will be fixed up."
+    },
+    "AssetBrowser.AdvancedCopy.NoSources": {
+      "source": "You have not selected any valid sources for advanced copying."
+    },
+    "AssetBrowser.AdvancedCopy.Replace": {
+      "source": "Replace..."
+    },
+    "AssetBrowser.AdvancedCopy.SourceColumn": {
+      "source": "Source"
+    },
+    "AssetBrowser.AdvancedCopy.Title": {
+      "source": "Advanced Copy Asset Report"
+    },
     "AssetBrowser.All": {
       "source": "All"
     },
@@ -156,6 +189,12 @@
     },
     "AssetBrowser.Drop.OntoSelf": {
       "source": "Cannot move or copy a folder onto itself"
+    },
+    "AssetBrowser.DropMenu.AdvancedCopyHere": {
+      "source": "Advanced Copy Here"
+    },
+    "AssetBrowser.DropMenu.AdvancedCopyHereToolTip": {
+      "source": "Copy the dragged items and any specified dependencies to this folder, afterwards fixing up any dependencies on copied files to the new files."
     },
     "AssetBrowser.DropMenu.CannotCopy": {
       "source": "Cannot copy ''{Name}'' to ''{Folder}''"

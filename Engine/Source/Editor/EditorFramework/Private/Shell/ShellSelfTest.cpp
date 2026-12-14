@@ -2314,6 +2314,22 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
                Capture(windows, WindowOfSubject(allocator, windows, primary, subject), image) &&
                WriteCapture(allocator, image, fileName);
     };
+    // 패널 검사가 연 대화상자는 활성 모달 창이다(36장 36.3절 23 — Advanced Copy 보고).
+    const auto captureModal = [&allocator, &windows](StringView fileName) noexcept {
+        if (!DrawShellFrames(windows)) {
+            return false;
+        }
+
+        ui::UiWindow* modal = windows.ActiveModalWindow();
+        if (modal == nullptr) {
+            Log::Error(LogEditorFramework,
+                       "The modal capture '{File}' was asked with no modal window open", fileName);
+            return false;
+        }
+
+        ShellImage image(allocator);
+        return Capture(windows, *modal, image) && WriteCapture(allocator, image, fileName);
+    };
     // 패널 검사가 연 에셋 창은 그 검사가 닫는다(36장 36.3절 20 — 뒤 CheckAssetWindows가 새로 연다).
     const auto editorOpen = [assetWindows](AssetId asset) noexcept {
         return assetWindows != nullptr && assetWindows->FindWindow(asset) != nullptr;
@@ -2326,6 +2342,7 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
                *content.area,
                {.scratchProject = scratchProject,
                 .capture = PanelSelfCheckCapture::CreateLambda(capture),
+                .captureModal = PanelSelfCheckCapture::CreateLambda(captureModal),
                 .selfTestType = selfTestType,
                 .assetEditorOpen = PanelSelfCheckAssetEditor::CreateLambda(editorOpen),
                 .closeAssetEditor = PanelSelfCheckAssetEditor::CreateLambda(closeEditor)}),

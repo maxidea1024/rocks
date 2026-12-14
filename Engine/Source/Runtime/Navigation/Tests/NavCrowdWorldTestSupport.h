@@ -199,6 +199,17 @@ public:
         lastGoal = updated;
     }
 
+    bool OnCrowdCustomLinkStarted(ObjectHandle link, const Vec3d& end) noexcept override {
+        ++customLinkStarts;
+        lastCustomLink = link;
+        lastCustomLinkEnd = end;
+        if (onCustomLinkStarted != nullptr) {
+            onCustomLinkStarted(*this);
+        }
+
+        return handlesCustomLink;
+    }
+
     void OnCrowdPolyChanged(NavPolyRef newPoly, NavPolyRef previous,
                             int32 corridorCount) noexcept override {
         ++polyChanges;
@@ -237,6 +248,13 @@ public:
     uint32 rejects = 0;
     AgentHook onPolyChanged = nullptr;
     AgentHook onApplied = nullptr;
+    // smart link 시작 알림 기록이다(Docs/Design/Navigation 6.11절 ND50).
+    uint32 customLinkStarts = 0;
+    ObjectHandle lastCustomLink;
+    Vec3d lastCustomLinkEnd = Vec3d::Zero();
+    AgentHook onCustomLinkStarted = nullptr;
+    // smart link 이동을 맡는지다(거짓이면 crowd가 기다리지 않는다).
+    bool handlesCustomLink = true;
     // 참이면 받은 속도로 위치를 옮긴다(Tick 길이만큼).
     bool moves = false;
     // 움직이는 목표다(tracksGoal이면 crowd가 매 Tick 읽는다).

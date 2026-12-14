@@ -26,6 +26,8 @@ constexpr char VoxelRadianceTargetName[] = "voxelRadianceAtlas";
 constexpr char VoxelLightsName[] = "voxelLights";
 // 광원 하나의 float4 수(셰이더 VoxelInjectLightFloat4s)다.
 constexpr usize VoxelInjectLightFloat4s = 4;
+// 태양 그림자 맵 한 단계의 float4 수(셰이더 VoxelInjectSunLevelFloat4s — 36.6e절 BW5e)다.
+constexpr usize VoxelInjectSunLevelFloat4s = 4;
 // 모으기 CS 자원 이름(VoxelGatherParameters 쓰기 멤버)이다.
 constexpr const char* VoxelGatherTargetNames[VoxelMaterialAtlasCount] = {
     "voxelAlbedoAtlas", "voxelNormalAtlas", "voxelEmissiveAtlas"};
@@ -388,7 +390,8 @@ Result<GraphTexture> AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& 
     bool valid = (bounce ? opened.bounceEntry : opened.entry) != NoShaderSetEntry &&
                  (!bounce || !inputs.directRadiance.IsNull()) && inputs.clipmap != nullptr &&
                  !inputs.opacity.IsNull() && !inputs.pageTable.IsNull() &&
-                 !inputs.bricks.IsEmpty() && inputs.bindFailures != nullptr;
+                 !inputs.sunDepth.IsNull() && !inputs.bricks.IsEmpty() &&
+                 inputs.bindFailures != nullptr;
     for (const GraphTexture& material : inputs.materials) {
         valid = valid && !material.IsNull();
     }
@@ -411,11 +414,16 @@ Result<GraphTexture> AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& 
         return Result<GraphTexture>::Failure(pipeline.Error());
     }
 
-    // 단계 표·광원 표(RGBA32Float typed — 광원이 없으면 0 한 줄)다.
+    // 단계 표·광원 표(RGBA32Float typed — 광원이 없으면 0 한 줄)다. 광원 표 뒤에 태양 그림자
+    // 머리(태양 광원 번호, 단계 마스크, 0, 0)와 단계마다 float4 넷(안쪽 clip x·y·z 식, 타일
+    // — 36.6e절 BW5e)을 붙인다.
     const VoxelConeTracingSettings& settings = inputs.settings;
     const usize levelFloats = static_cast<usize>(settings.levels) * VoxelLevelFloats;
+    const usize sunFloat4s = 1 + static_cast<usize>(settings.levels) * VoxelInjectSunLevelFloat4s;
     const usize lightFloats =
-        math::Max<usize>(inputs.lights.Size(), 1) * VoxelInjectLightFloat4s * 4;
+        math::Max<usize>(inputs.lights.Size() * VoxelInjectLightFloat4s + sunFloat4s,
+                         VoxelInjectLightFloat4s) *
+        4;
     auto levelValues = graph.Arena().TryNewArray<float>(levelFloats);
     auto lightValues = graph.Arena().TryNewArray<float>(lightFloats);
     if (!levelValues || !lightValues ||
@@ -451,6 +459,32 @@ Result<GraphTexture> AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& 
             row[value] = values[value];
         }
     }
+
+    float* sun = lightValues.Value().Data() + inputs.lights.Size() * VoxelInjectLightFloat4s * 4;
+    uint32 sunMask = 0;
+    for (uint32 level = 0; level < settings.levels && level < inputs.sunLevels.Size(); ++level) {
+        const VoxelSunLevel& map = inputs.sunLevels[level];
+        if (map.resolution == 0) {
+            continue;
+        }
+
+        sunMask |= 1u << level;
+        float* row = sun + (1 + static_cast<usize>(level) * VoxelInjectSunLevelFloat4s) * 4;
+        // 행 벡터 clip = p·M의 열 j가 clip 성분 j의 식(p, 1)·열이다.
+        for (int32 column = 0; column < 3; ++column) {
+            for (int32 component = 0; component < 4; ++component) {
+                row[column * 4 + component] = static_cast<float>(map.toClip.At(component, column));
+            }
+        }
+
+        row[12] = static_cast<float>(map.innerX);
+        row[13] = static_cast<float>(map.innerY);
+        row[14] = static_cast<float>(map.resolution);
+        row[15] = static_cast<float>(map.texelSize);
+    }
+
+    sun[0] = static_cast<float>(inputs.sunLightIndex);
+    sun[1] = static_cast<float>(sunMask);
 
     const auto uploadTable = [&](Span<float> values,
                                  const char* name) noexcept -> Result<GraphBufferView> {
@@ -507,6 +541,7 @@ Result<GraphTexture> AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& 
     // 주입 entry도 radiance 읽기 자리를 묶는다(cone 함수가 같은 원문 — 값은 쓰지 않는다).
     parameters->voxelRadianceRead.texture = bounce ? inputs.previousRadiance : inputs.opacity;
     parameters->voxelDirectRadianceRead.texture = bounce ? inputs.directRadiance : inputs.opacity;
+    parameters->voxelSunDepth.texture = inputs.sunDepth;
     for (usize index = 0; index < inputs.bricks.Size(); ++index) {
         const VoxelInjectBrick& brick = inputs.bricks[index];
         const IntVec3 origin = VoxelBrickOrigin(settings, brick.brick);
@@ -529,6 +564,7 @@ Result<GraphTexture> AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& 
         .Texture(inputs.materials[1], graphics::ResourceAccess::SrvCompute)
         .Texture(inputs.materials[2], graphics::ResourceAccess::SrvCompute)
         .Texture(inputs.pageTable, graphics::ResourceAccess::SrvCompute)
+        .Texture(inputs.sunDepth, graphics::ResourceAccess::SrvCompute)
         .BufferView(levels.Value(), graphics::ResourceAccess::SrvCompute)
         .BufferView(lights.Value(), graphics::ResourceAccess::SrvCompute)
         .TextureView(write.Value(), graphics::ResourceAccess::UavCompute);

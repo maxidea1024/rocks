@@ -26,6 +26,8 @@ namespace rocks::render {
 
 // brick 한 변의 voxel 수(CE VOX_BRICK_TEXRES 16)다.
 inline constexpr uint32 VoxelBrickSize = 16;
+// clipmap 단계 수 상한(ValidateVoxelConeTracingSettings)이다.
+inline constexpr uint32 VoxelMaxLevels = 8;
 
 // 설정이다(CVar render.voxel_gi.* — 단위 cm, 기본은 CE 기본을 Rocks 단위로 옮긴 값, 36.2절).
 struct VoxelConeTracingSettings {

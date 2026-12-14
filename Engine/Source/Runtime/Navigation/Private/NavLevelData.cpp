@@ -553,8 +553,9 @@ bool WriteTile(ByteWriter& writer, const dtMeshTile& tile, Array<float>& verts) 
     }
 
     for (int i = 0; i < header.polyCount; ++i) {
-        dtPoly poly = ReadAt<dtPoly>(data, layout.polys + static_cast<uint64>(i) * sizeof(dtPoly));
-        poly.firstLink = 0;
+        // firstLink 0, smart link 다각형은 Null(6.11절 ND49).
+        dtPoly poly;
+        navigation::CanonicalTilePoly(tile, i, poly);
         if (!writer.Bytes(&poly, sizeof(poly))) {
             return false;
         }

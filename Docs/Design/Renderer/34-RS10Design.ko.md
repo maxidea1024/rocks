@@ -174,3 +174,9 @@
 - **CPU 참조**: `ContactShadowReferenceInputs::positions`(반투명 표면 — 비면 깊이에서 다시 만든다)·`materialRule`.
 - **장면 T 반투명 판**: 시험 머티리얼 `M_TranslucentContact`·`M_TranslucentContactOff`(DefaultLit Additive, base 0.6, opacity 0.5 — `asset-import`로 만든 TestContent 에셋). 반투명 판들은 따로 꾸몄다: 바닥 둘·뒤 벽·그림자 맵 없는 선반 위에 카메라를 보는 세로 판(장면 T 기본 directional은 먼 쪽이라 카메라 쪽 면이 어둡고, 바닥 위 가로 판은 화면에서 38픽셀뿐이었다), directional은 카메라 쪽 위(−0.5, 0.2, 0.84). 판은 배경·광원 끈 배경·끈 머티리얼·광원 끈 + 끈 머티리얼·켬 머티리얼 다섯이고 장면 T 모든 판에서 point 배율 0이다.
 - **시험**: `MaterialSurface_TranslucentContactShadowsDefine`(blend 여섯·traits 칸), `MaterialShaderTraits` 48번 byte, `ContactShadows_ReferenceMaterialRule`, `RenderView` deferredShading. self-test 장면 T 반투명 판은 D3D12에서 판 828픽셀, 가림 528, 경계 18, 보임 528, 어긋남 0이다(D3D11·Vulkan software·OpenGL ES 같은 값, 모두 PASS). 불투명 판 수치는 RS10e2와 같다(point 배율 0으로 보임만 354·291로 바뀜).
+
+### 34.6 주의(43.5f절 BW6 C1)
+
+- **HZB 셀 단위 교차.** 추적은 furthest HZB·시작 mip 1이고 교차 뒤 이분 탐색이 없다(UE SSRTRayCast.ush:511·572 꺼짐). 얇은 물체 가장자리의 계단은 UE와 같은 한계다.
+- **뒷면·깊이 한 겹.** 화면 깊이 한 겹만 보므로 물체 뒤를 지나는 광선이 앞면에 맞은 것으로 본다. UE도 뒷면 검사를 껐다(SSRTReflections.usf:298–306). 보이는 문제는 반사 capture 배치로 다룬다.
+- **후속 선택지.** 이전 장면 색 bilinear 읽기는 UE `r.SSR.HalfResSceneColor`(기본 0) 대응으로만 들인다.
