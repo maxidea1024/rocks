@@ -34,7 +34,15 @@ float2 SsrBufferUv(float2 viewportUv) {
 
 // 맞은 곳의 이전 프레임 색 × vignette다(UE ReprojectHit — velocity가 있으면 그것으로 이전 화면을 정한다,
 // SampleScreenColor — NaN·음수 0, a = 1).
-float4 SsrHitColor(float3 hitUvz) {
+float4 SsrHitColor(float3 hitUvz, float3 direction) {
+    // 깊이 버퍼에는 카메라에서 보이는 앞면만 있다. 그 면의 뒤쪽을 통과한 광선은
+    // 유효한 교점이 아니므로 스치는 각도부터 환경 반사로 부드럽게 넘긴다.
+    uint normalWidth, normalHeight;
+    gbufferA.GetDimensions(normalWidth, normalHeight);
+    const int2 hitPixel = SsrTexel(SsrBufferUv(hitUvz.xy), int2(normalWidth, normalHeight));
+    const float3 hitNormal = gbufferA.Load(int3(hitPixel, 0)).xyz * 2.0 - 1.0;
+    const float facing = smoothstep(0.0, 0.25, -dot(direction, hitNormal));
+
     const float2 screen = float2(hitUvz.x * 2.0 - 1.0, 1.0 - hitUvz.y * 2.0);
     const float4 prevClip = mul(float4(screen, hitUvz.z, 1.0), ScreenSpaceReflections.clipToPrevClip);
     float2 prevScreen = prevClip.xy / prevClip.w;
@@ -68,7 +76,7 @@ float4 SsrHitColor(float3 hitUvz) {
 #else
     const float3 color = sceneColor.Load(int3(SsrTexel(prevUv, int2(width, height)), 0)).rgb;
 #endif
-    return float4(-min(-color, 0.0), 1.0) * vignette;
+    return float4(-min(-color, 0.0), 1.0) * (vignette * facing);
 }
 
 // ---- 여러 ray 품질의 GGX 표본(UE MonteCarlo.ush·RandomPCG.ush) ----
@@ -156,6 +164,14 @@ float4 ScreenSpaceReflectionsPixel(float4 svPosition : SV_Position) : SV_Target0
     const bool orthographic = viewToClip[3][3] >= 1.0;
     const float3 v = orthographic ? -viewForward : normalize(-position);
     const float3 n = gbuffer.normal;
+    // 시선에 역행하는 광선은 앞쪽 깊이 한 겹으로 가려진 물체의 뒷면을 복원할 수 없다.
+    // 반사 방향이 카메라로 향할수록 환경 반사에 맡기고 완전히 역행하면 추적도 생략한다.
+    const float3 mirrorDirection = reflect(-v, n);
+    const float visibility = smoothstep(-0.45, 0.05, dot(mirrorDirection, viewForward));
+    if (visibility <= 0.0) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+
     const float a = roughness * roughness;
 
 #if SSR_QUALITY == 1
@@ -195,7 +211,7 @@ float4 ScreenSpaceReflectionsPixel(float4 svPosition : SV_Position) : SV_Target0
             float3 hitUvz;
             if (SsrRayCast(position, l, roughness, sceneDepthValue, steps, stepOffset,
                            ScreenSpaceReflections.hzbUvFactor, hitUvz)) {
-                float4 sampleColor = SsrHitColor(hitUvz);
+                float4 sampleColor = SsrHitColor(hitUvz, l);
                 sampleColor.rgb *= 1.0 / (1.0 + SsrLuminance(sampleColor.rgb));
                 color += sampleColor;
             }
@@ -206,9 +222,9 @@ float4 ScreenSpaceReflectionsPixel(float4 svPosition : SV_Position) : SV_Target0
     } else {
         const float stepOffset = SSR_QUALITY == 2 ? 0.0 : ScreenRayInterleavedGradientNoise(svPosition.xy, frameIndexMod8) - 0.5;
         float3 hitUvz;
-        if (SsrRayCast(position, reflect(-v, n), roughness, sceneDepthValue, steps, stepOffset,
+        if (SsrRayCast(position, mirrorDirection, roughness, sceneDepthValue, steps, stepOffset,
                        ScreenSpaceReflections.hzbUvFactor, hitUvz)) {
-            color = SsrHitColor(hitUvz);
+            color = SsrHitColor(hitUvz, mirrorDirection);
 #if SSR_QUALITY == 2
             // 단일 광선이 거친 면의 넓은 반사 원뿔을 대표하지 못하면 환경광으로 연속 전환한다.
             // 화면에서 먼 발광체의 반사와 직접광의 면 광원 하이라이트가 중복되는 것도 줄인다.
@@ -218,7 +234,7 @@ float4 ScreenSpaceReflectionsPixel(float4 svPosition : SV_Position) : SV_Target0
         }
     }
 
-    color *= fade;
+    color *= fade * visibility;
     color *= ScreenSpaceReflections.parameters.x;
     color.rgb *= ScreenSpaceReflections.parameters.z;
     return color;
