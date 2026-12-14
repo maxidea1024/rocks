@@ -119,6 +119,8 @@ public:
     // 그린 구간 이름 글자의 글자(cluster) 수다(진단 — 상자 폭 − 들여쓰기에 맞게 자른 뒤, 범위 밖은
     // 0).
     usize DrawnTextClusterCount(usize index) const noexcept;
+    // 그린 구간 이름 글자의 레이블이다(진단 — 다음 화면 다시 짓기까지 유효, 범위 밖은 null).
+    const TextLabel* DrawnText(usize index) const noexcept;
     // 제목 레이블(시험 — 글자 들여쓰기는 활성 "Chart" 항목, 42.7절 UWS4c)이다.
     const TextLabel* Title() const noexcept;
     // 트랙 머리 이름 레이블(시험 — 범위 밖은 null)이다.
@@ -149,7 +151,9 @@ private:
     // 제목·트랙 이름 레이블은 트리 밖이라 측정 훅을 받지 않는다 — 붙은 창의 문맥으로 다시 푼다.
     void ApplyTextContext(const UiHostServices& host) noexcept override;
     // 실행 중 값(눈금자·구간 이름·길이) 레이블이다. 트리 밖에서 차트가 직접 재고 그리므로
-    // 묶지 않고 셰이핑한다(언어와 무관한 값).
+    // 묶지 않고 셰이핑한다(언어와 무관한 값). TextLabel::ShapeValue라 같은 글자·셰이퍼 세대면
+    // 건너뛰고, 글꼴 언어가 바뀌면 문구 적용 훅(ApplyTextContext)이 화면을 다시 지어 새 글리프로
+    // 다시 셰이핑한다(Localization 9.3절 LZ3f4).
     Result<SharedPtr<TextLabel>> MakeValueLabel(StringView text) noexcept;
     Result<void> ShapeValueLabel(TextLabel& label, StringView text) noexcept;
     // 고정 문구(제목·트랙 이름) 레이블이다: 묶고, 붙은 창이 있으면 바로 그 문맥으로 푼다(아니면

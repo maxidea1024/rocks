@@ -862,7 +862,17 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     irradianceDesc.format = graphics::PixelFormat::RGBA16Float;
     irradianceDesc.usage = graphics::TextureUsage::Storage;
     auto irradiance = graph.CreateTexture(irradianceDesc, "VoxelIrradiance");
-    auto specular = graph.CreateTexture(irradianceDesc, "VoxelSpecular");
+    // 반사를 추적하지 않으면(모드 0·1 — 36.6a절 BW5a) 반사 대상은 1×1이다(셰이더가 쓰지 않고
+    // history 반사도 읽지 않는다 — Deferred 조명은 크기로 잘라 읽는다).
+    const bool traceRadiance = inputs.traceRadiance && !inputs.radiance.IsNull();
+    const bool traceSpecular = inputs.traceSpecular && !inputs.gbufferB.IsNull() && traceRadiance;
+    graphics::TextureDesc specularDesc = irradianceDesc;
+    if (!traceSpecular) {
+        specularDesc.width = 1;
+        specularDesc.height = 1;
+    }
+
+    auto specular = graph.CreateTexture(specularDesc, "VoxelSpecular");
     // 이번 device Z(36.4e절 VC7b — 다음 프레임 history)다.
     graphics::TextureDesc depthDesc = irradianceDesc;
     depthDesc.format = graphics::PixelFormat::R32Float;
@@ -903,7 +913,6 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     }
 
     GraphTexture radiance = inputs.radiance;
-    const bool traceRadiance = inputs.traceRadiance && !radiance.IsNull();
     if (radiance.IsNull()) {
         graphics::TextureDesc emptyDesc;
         emptyDesc.dimension = graphics::TextureDimension::Texture3D;
@@ -953,7 +962,6 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     parameters->voxelOcclusionTarget.view = write.Value();
     parameters->voxelRadianceRead.texture = radiance;
     parameters->voxelIrradianceTarget.view = irradianceWrite.Value();
-    const bool traceSpecular = inputs.traceSpecular && !inputs.gbufferB.IsNull() && traceRadiance;
     parameters->voxelGBufferB.texture = inputs.gbufferB.IsNull() ? inputs.white : inputs.gbufferB;
     parameters->voxelSpecularTarget.view = specularWrite.Value();
     parameters->voxelHistoryLighting.texture = historyLighting;

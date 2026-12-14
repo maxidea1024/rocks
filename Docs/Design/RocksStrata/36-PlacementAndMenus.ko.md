@@ -13,7 +13,7 @@
 - Outliner 우클릭이나 추가 단추로 Actor를 더할 길이 없다.
 - 에셋을 폴더로 끌어 놓으면 묻지 않고 옮긴다(UE는 Move Here·Copy Here를 묻는다 — 2026-12-14 사용자 지시 "언리얼 방식대로"). 기본 조작(옮기기·복사·이름 바꾸기·복제·삭제·되돌리기)을 실제 UI 경로로 확인하는 검사가 없다.
 
-상태: 개정 15(2026-12-14 — PA1d 리뷰 반영: 폴더 복사에 저장 안 한 새 패키지, 있는 대상 폴더 철자, 거르기 함수·시험, 36.6절 24–27). 개정 14(2026-12-14 — 끌어 놓기 Move/Copy 메뉴 PA1d, 에셋 기본 조작 self-check PA1e, Advanced Copy PA1f). 개정 13(2026-12-14 — PA4a 리뷰 반영). 개정 12(2026-12-14 — PA4 세부, PA4a·PA4b·PA4c로 나눔). 개정 11(2026-12-14 — PA3b 리뷰 반영). 개정 10(2026-12-14 — PA3b 구현 세부). 개정 9(2026-12-14 — PA3a 리뷰 반영). 개정 8(2026-12-14 — PA3 세부, PA3a·PA3b로 나눔). 개정 7(2026-12-14 — PA2b 리뷰 반영: 빈 label은 타입 이름, label 한 번 훑기, Recent 전용 층 태그). 개정 6(2026-12-14 — PA2b 범위 제목 "Create Actor"·label 세부). 개정 5(2026-12-14 — PA2 모양, PA2a·PA2b로 나눔). 개정 4(2026-12-14 — 폴더 삭제 확인 문구를 UE에 맞춤). 개정 3(2026-12-14 — 폴더 지우기 백엔드·폴더 삭제 흐름·Save All 세부). 개정 2(2026-12-13 — 설계 리뷰 반영).
+상태: 개정 18(2026-12-15 — PA1e 리뷰 반영: 휴지통·고른 것·정리 조건 확인). 개정 17(2026-12-15 — PA4b Actor Options 세부: 묶음 자리·Select Immediate Children·Attach To 선택기·Detach 명령). 개정 16(2026-12-15 — PA1e 구현 세부: 이름 편집기 키 경로, 휴지통 확인, 정리 범위). 개정 15(2026-12-14 — PA1d 리뷰 반영: 폴더 복사에 저장 안 한 새 패키지, 있는 대상 폴더 철자, 거르기 함수·시험, 36.6절 24–27). 개정 14(2026-12-14 — 끌어 놓기 Move/Copy 메뉴 PA1d, 에셋 기본 조작 self-check PA1e, Advanced Copy PA1f). 개정 13(2026-12-14 — PA4a 리뷰 반영). 개정 12(2026-12-14 — PA4 세부, PA4a·PA4b·PA4c로 나눔). 개정 11(2026-12-14 — PA3b 리뷰 반영). 개정 10(2026-12-14 — PA3b 구현 세부). 개정 9(2026-12-14 — PA3a 리뷰 반영). 개정 8(2026-12-14 — PA3 세부, PA3a·PA3b로 나눔). 개정 7(2026-12-14 — PA2b 리뷰 반영: 빈 label은 타입 이름, label 한 번 훑기, Recent 전용 층 태그). 개정 6(2026-12-14 — PA2b 범위 제목 "Create Actor"·label 세부). 개정 5(2026-12-14 — PA2 모양, PA2a·PA2b로 나눔). 개정 4(2026-12-14 — 폴더 삭제 확인 문구를 UE에 맞춤). 개정 3(2026-12-14 — 폴더 지우기 백엔드·폴더 삭제 흐름·Save All 세부). 개정 2(2026-12-13 — 설계 리뷰 반영).
 
 ### 36.1 확인한 사실
 
@@ -224,7 +224,15 @@
     - 단축키: Outliner가 `LevelEditor` 셋의 명령 목록을 하나 더 쥐고(Generic 목록 다음으로 키를 넘긴다) 다섯 명령을 자기 대상으로 매핑한다. Outliner의 Ctrl+A는 트리 자체의 모두 고르기(보이는 행 — UE `STreeView`와 같다)이고, 레벨 전부는 주 메뉴 Select All이다. 문맥 메뉴 채우기 문맥에도 넣는다(PA4b 명령 항목). 셋이 없으면 Warning 뒤 그 키만 빠진다.
       - Tryout 키 양보: Tryout이 도는 동안(`ShellTryoutState::IsTryoutInProgress`) `Strata.PlayWorld` 셋에 지금 묶인 chord(`BindingManager::FindByChord`의 결과 셋이 PlayWorld)는 `LevelEditor` 목록이 보지 않고 위로 넘긴다 — 창 단위 Tryout 목록이 받는다(Escape는 Stop). UE는 PlayWorld 목록을 레벨 편집 목록 앞에 둔다(`SLevelViewport.cpp` 809행, `SLevelEditor.cpp` 154행). 셋이 없거나 Tryout이 아니면 양보하지 않는다.
       - 셋이 없을 때 Warning은 주 메뉴 Select 채우기에서 모듈 수명 동안 한 번이다(메뉴를 열 때마다 되풀이하지 않는다). Generic 셋이 없을 때 모듈 Startup Error는 한 번이다.
-19. **Actor Options 묶음(PA4b — STD188 `ActorOptions`).** Outliner 문맥 메뉴 동적 묶음 `ActorOptions`(머리 "Actor Options", ActorEdit 뒤·PlaceActors 앞): Select Immediate Children(고른 Actor에 붙은 자식이 있을 때만 — `LevelEditor` 명령 항목), Attach To 하위 메뉴(36.3절 8), Detach(고른 것 가운데 붙은 것이 있을 때 — `LevelEditorDetachCommand` "Detach", UE `DetachFromParent`). 세부는 PA4b 착수 때 적는다.
+19. **Actor Options 묶음(PA4b — STD188 `ActorOptions`).** Outliner 문맥 메뉴 동적 묶음 `ActorOptions`(머리 "Actor Options", ActorEdit 뒤·PlaceActors 앞): Select Immediate Children(고른 Actor에 붙은 자식이 있을 때만 — `LevelEditor` 명령 항목), Attach To 하위 메뉴(36.3절 8), Detach(고른 것 가운데 붙은 것이 있을 때 — `LevelEditorDetachCommand` "Detach", UE `DetachFromParent`). 세부(개정 17 — UE `LevelEditorContextMenu.cpp` 497–556·1353–1440·1843–1867행, `LevelEditorActions.cpp` 820–880·1755–1815·4539행):
+    - 묶음 자리: Outliner 메뉴 동적 묶음 `ActorOptions`(`OutlinerMenuSection::ActorOptions`, 머리 "Actor Options")를 `ActorEdit` 뒤에 넣는다(`MenuInsertPosition::After` — 그 뒤 `PlaceActors`·`History`). 문서 선택에 대상 레벨 Actor가 하나라도 있을 때만 채운다(빈 자리 메뉴에는 없다 — STD188). 대상은 지금 문서 선택(대상 레벨 Actor만 — 36.6절 20과 같다)이다.
+    - Select Immediate Children: `LevelEditor` 셋 `LevelEditorSelectImmediateChildrenCommand` 명령 항목(글·단축키는 범위 목록 — PA4a). 고른 Actor 가운데 붙은 자식 Actor(루트에 붙은 Actor — `AttachParentActor`가 그것인 Actor)가 있을 때만 둔다(UE `AddSelectChildrenEntry` — 메뉴가 붐비지 않게).
+    - Attach To 하위 메뉴(글 "Attach To" — 36.3절 8): 늘 둔다(UE와 같다).
+      - 고른 것 가운데 붙은 Actor가 있으면 맨 위에 "None" 행(Detach 명령 — UE `FillActorMenu`의 `DetachFromParent` "None")을 둔다.
+      - 그 아래 Actor 선택기(`OutlinerActorPicker` — UE `SceneOutlinerModule::CreateActorPicker`, 메뉴 위젯 항목 `MenuBuilder::AddWidget`): 맨 위 검색 상자(열릴 때 초점 — UE `bFocusSearchBoxWhenOpened`), 아래 후보 목록(클래스 아이콘 + 보이는 이름 — Outliner 행과 같은 이름 규칙, 높이 상한 400 — UE `MaxHeight(400)`, 넘으면 굴림). 너비는 내용에 맞추되 줄지 않는다(UE `SOnlyExpandsBox` — 처음 400).
+      - 후보: 대상 레벨의 살아 있는 Actor 가운데 고른 Actor 모두에 대해 `CheckAttachActor(world, 고른 것, 후보)`가 Allowed인 것(UE `IsAttachableActor` — 자기·자손·루트 없음·이미 그 부모·Mobility 거부가 빠진다)이다. 보이는 이름 순(ASCII 대소문자 무시, 같으면 handle 순)이다. 검색은 보이는 이름의 대소문자 무시 부분 글이다(빈 검색은 전부). 계산은 `OutlinerActions::AttachCandidates(world, level, selected, filter, out)`(시험할 수 있게 화면 밖 정적 함수)다.
+      - 후보를 누르면(또는 키보드로 고르고 Enter) 메뉴 전체를 닫고 `OutlinerActions::Attach(고른 것, 후보)`(범위 "Attach actors" — UE `AttachToSocketSelection`)를 한다. 실패는 Warning 로그다(Outliner 끌어 놓기와 같다). 후보가 없으면 목록이 빈다(UE와 같다 — 빈 글 없음).
+    - Detach: `LevelEditor` 셋 명령 `LevelEditorDetachCommand`({`LevelEditorCommandDomain`, 6}, 글 "Detach", 설명 "Detach the actor from its parent", 단축키 없음 — UE 4539행). 묶음에 늘 두고 켜짐은 고른 것 가운데 붙은 것이 있을 때다(`OutlinerActions::CheckDetach` Allowed — UE `DetachActor_CanExecute`). 실행은 `OutlinerActions::Detach`(범위 "Detach actors")다. 명령은 Outliner 레벨 명령 목록(`levelCommands_`)에 매핑한다.
 20. **Asset Options 묶음(PA4c — STD188 `ActorAsset`).** Browse to Asset(Ctrl+B)·Edit {Asset}(Ctrl+E — UE `EditAsset`). 세부(참조 필드 훑기·열기 경로)는 PA4c 착수 때 적는다.
 21. **끌어 놓기 Move/Copy 메뉴(PA1d — STD189).**
     - 놓을 곳: 폴더 트리 행·자산 보기 폴더 카드(이름 짓는 중인 임시 폴더는 아니다 — 36.3절 3). 자산 판 빈 자리는 지금처럼 OS 파일만 받는다.
@@ -260,6 +268,16 @@
       6. 복제(Ctrl+D): `<이름>1`이 생기고 이름 편집 중, Esc → 이름 그대로 남음, Undo → 없음.
       7. 삭제(Delete → 확인 Yes): 파일이 휴지통으로, 보기에서 사라짐, Undo → 되살아남.
     - 정리: 검사가 만든 폴더·에셋(`SelfTestFolder`·`SelfTestTreeFolder`·`NewFolder`·`A`·`B`·사본)은 Asset Browser 검사 끝에 폴더 Delete 흐름으로 지운다(디스크에 남지 않는지 본다). 만든 프로젝트를 사람이 다시 열어도 검사 흔적이 없다.
+    - 구현 세부(개정 16 — `AssetBrowserViewBasicChecks.cpp`):
+      - 폴더 `A`·`B`는 세션 `AddFolder`로 준비한다(폴더 만들기 UI는 33.12절·36.4절 검사가 본다).
+      - 끌기는 고른 행의 `BeginAssetDrag`가 만든 끌기로 `DragOverFolder`가 Accept인지 본 뒤 `DropOnFolder`로 메뉴를 연다. 열린 메뉴의 그린 머리·행을 모아(`AssetBrowserMenuProbe.h` — 끌어 놓기 메뉴 검사와 같이 쓴다) 머리 "Move/Copy to {Folder}"와 보일 행을 본 뒤 그 행을 `MenuRow::Invoke`로 누른다.
+      - 이름 편집기 글·Enter·Esc는 창 입력과 같은 길(`Application::RouteKey` — 글자 Text 이벤트, KeyDown·KeyUp)로 보낸다. 편집기는 배치 끝 대기 동작을 마친 행에서 찾는다.
+      - 화면: 에셋은 지금 폴더 보기 원본 줄(`shown_`), 폴더는 트리 부모 아래 행이다. 옛 경로 별칭은 `/Game` 별칭 표에서 그 경로 키가 같은 id를 가리키는지다.
+      - 삭제의 휴지통은 세션 `TrashDirectory(Game)`(이 실행 휴지통)의 `<id>.rasset`(22.6절 — `AssetService::DeleteToTrash` 이름)이 삭제 전에 없고, 삭제 뒤 있고, Undo 뒤 다시 없는지로 본다.
+      - 고른 것: 동작 결과가 지금 보기에 있으면 그것이 골라진다(Undo는 되돌린 원래 경로 — 이동·이름 바꾸기·폴더 이동·삭제의 Undo, 이름 바꾸기·같은 폴더 사본·복제는 그 결과).
+      - 정리는 동작이 쉬고 대화상자가 없을 때만 시작하고(앞 검사가 남긴 물음에 답하지 않는다), 물음이 정확히 둘(폴더 물음·에셋 삭제 확인)인지 본다. 검사 끝에는 동작·대화상자·메뉴가 남지 않았는지 보고, 바꾼 `pointerInTree_`를 되돌린다.
+      - 확인 대화상자는 Asset Browser 물음 대화상자(`AssetBrowserDialogPrompter::OpenDialog`)의 첫 단추(Delete·Yes)를 누른다. 정리는 폴더 물음과 이어지는 에셋 삭제 확인 둘까지만 답한다.
+      - 정리 범위: 차례 1의 Redo로 `SelfTestRock`이 `A` 안에 있으므로 `A`와 함께 지워진다(임포트 검사가 만든 에셋 — 뒤에 쓰는 검사가 없다). 원본 `Sources/SelfTestRock.tga`는 콘텐츠가 아니라 남는다. 다른 패널 검사가 만든 `Maps` 레벨(`SelfTestLevel`·`InspectorSelfTest`·`TryoutSelfTest`·`NewLevel`)은 그 패널 검사 몫이라 PA1e 정리에 넣지 않는다(36.6절 28).
 
 ### 36.4 시험
 
@@ -281,7 +299,10 @@
   - `LevelSelection_*`(PA4a): All·None·Invert(대상 레벨만 — 다른 레벨 Actor·파괴 대기 제외), Children(직접 자식만, 지금 선택 남김, 중복 없음)·Descendants(손자까지), SameClass(정확한 타입 — 하위 타입 빠짐, 여러 타입 고름), 적용이 기록 하나·같으면 기록 없음.
   - `LevelEditorCommands_*`(PA4a): 셋 정의(글·단축키).
   - `LevelSelection_CanApply*`(PA4a): 문서 없음 거짓, 열린 레벨·선택 없음이면 All·None·Invert만 참, 선택이 있으면 전부 참. 적용 거부: 지금 선택이 모두 다른 레벨이면 Children·SameClass가 NoTargets이고 선택·기록이 그대로다.
-  - Attach To 목록(자기·자손 제외), Detach 보임 조건(PA4b), Browse to Asset 대상(PA4c).
+  - `OutlinerActions_AttachCandidates`(PA4b): 고른 것·자손·이미 부모인 Actor·루트 없는 Actor·Static 아래 Movable이 아닌 경우 빠짐, 여럿 고르면 모두에 되는 것만, 다른 레벨·파괴 대기 빠짐, 보이는 이름 순(대소문자 무시, 빈 label은 타입 이름), 검색(대소문자 무시 부분 글·빈 검색 전부).
+  - `LevelEditorCommands_*`(PA4b): Detach 정의(글·설명·단축키 없음).
+  - Browse to Asset 대상(PA4c).
+- **self-check — Actor Options(PA4b):** Outliner 레벨 흐름에서 부모·자식 Actor로 Outliner 문맥 메뉴를 실제로 연다. 자식을 고르면 "Actor Options" 머리, Attach To·Detach 행(Detach 켜짐)이 있고 Select Immediate Children은 없다. 부모를 고르면 Select Immediate Children 행이 있고 Detach는 꺼져 있다. 자식에서 Detach 행을 눌러 떼어지고(Undo로 되돌림), Attach To 하위 메뉴를 열어 "None" 행과 선택기 후보(자기·자손 빠짐)를 보고, 검색 글을 넣어 거른 뒤 후보를 눌러 붙는다(Undo). 하위 메뉴 열림 캡처 `OutlinerAttachToMenu.ppm`.
 - **EditorTests — 끌어 놓기 Move/Copy(PA1d):**
   - `EditorAssetSession_Copy*`: 다른 폴더로 같은 이름·새 id, 대상에 같은 이름이 있으면 `<이름>1`, 열린 dirty 원본은 편집 포함(사본을 열어 편집 값을 본다)·열림 유지, 이 호출이 연 원본은 닫힘, undo·redo(같은 id), `/Engine` → `/Game`, 대상 경로 규칙 오류.
   - `AssetBrowserActions_CanMoveCopyItem`: 항목별 옮김·복사 판정(제자리 옮김 거부·복사 허용, 폴더를 자기·자손·부모로 복사 거부, `/Engine` 대상 복사 거부, 마운트 뿌리 거부).
@@ -373,11 +394,16 @@
 25. **복사 대상은 `/Game`만이다.** UE는 옮김·복사가 같은 쓰기 가능 판정(`CanModifyPath`)을 쓴다. Rocks는 폴더·콘텐츠를 만드는 곳을 `/Game`으로 둔 결정(23장 STD51 — 임포트·New Folder·New Asset)을 따라 복사 대상은 `/Game`이고, 옮김은 22.5절 ST8a5c대로 같은 마운트 안이다(`/Engine` 안 정리는 엔진 개발 조작으로 남긴다).
 26. **폴더 복사는 빈 하위 폴더도 만든다.** UE `CopyFolders`는 뿌리 경로만 더하고 하위 폴더는 에셋 경로로 생긴다(빈 하위 폴더는 빠진다). Rocks 폴더는 디스크 디렉터리라 툴팁 "preserving the structure of any copied folders"대로 빈 것까지 만든다.
 27. **건너뛴 항목 알림 글.** UE는 데이터 소스가 돌려주는 이유 글(예: "Can't move Item inside the same location")을 보인다. Rocks 판정은 이유를 돌려주지 않아 "Cannot move '{Name}' to '{Folder}'"·"Cannot copy …" 한 가지 글이고 원인은 Warning 로그에 둔다.
+28. **self-test 레벨은 PA1e 정리 밖이다.** 다른 패널 검사(Level·Inspector·Tryout)가 만든 `Maps` 레벨은 self-test 프로젝트에 남는다(self-test 프로젝트는 실행마다 새로 만든다). 그 패널 검사가 스스로 지우는 것은 그 단계 몫이다.
+29. **Attach To 선택기 범위.** UE 선택기 오른쪽의 대화형 고르기 단추(`AttachActorIteractive` — viewport에서 눌러 고름)는 viewport(ST9b)가 생길 때 더한다. 부모 루트에 소켓이 있을 때의 소켓 고르기 팝업(`SSocketChooserPopup`)은 SceneComponent 소켓이 생길 때 더한다(그 전까지 소켓 없이 루트에 붙는다 — UE의 소켓 없는 길과 같다). 선택기 목록은 UE Scene Outliner 전체(열 머리 없음·계층 트리)가 아니라 이름 순 평면 목록이다 — 고르는 데 계층이 필요 없고 Outliner 트리 표기는 Outliner 패널이 맡는다. 하위 메뉴 행 툴팁 "Attach Actor as child"는 36.6절 19처럼 `AddSubMenu`에 툴팁 인자가 생길 때 단다.
 
 ### 36.7 개정 이력
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 18 | 2026-12-15 | PA1e 리뷰 반영(36.3절 22): 휴지통은 실행 휴지통의 `<id>.rasset`, 고른 것·Undo 색인 확인, 정리 전 조건·물음 수, 끝 상태 확인 |
+| 17 | 2026-12-15 | PA4b 세부(36.3절 19 — `ActorOptions` 묶음 자리·조건, Select Immediate Children 보임, Attach To "None"·`OutlinerActorPicker`·`AttachCandidates`, `LevelEditorDetachCommand`), 36.4절 시험·self-check, 36.6절 29 |
+| 16 | 2026-12-15 | PA1e 구현 세부(36.3절 22 — `A`·`B` 준비, 메뉴 행 찾기·누르기, 이름 편집기 키 경로, 화면·별칭·휴지통 확인, 대화상자 첫 단추, 정리 범위), 36.6절 28 |
 | 15 | 2026-12-14 | PA1d 리뷰 반영: 폴더 복사에 저장 안 한 새 패키지, 이미 있는 대상 폴더 철자·확인 뒤 생긴 폴더, 뿌리 먼저 고름, 거르기 `AssetBrowserDropVerdict::Filter`·대상 없음 알림 하나, 36.4절 시험·self-check 메뉴 행, 36.6절 24 보탬·25–27 |
 | 14 | 2026-12-14 | 끌어 놓기를 UE처럼 Move/Copy 메뉴로(STD189, 36.3절 21 — 항목별 판정·판정 글·결과 알림, 세션 `Copy`·폴더 복사), 에셋 기본 조작 self-check(36.3절 22 — 디스크·색인·화면, 검사 흔적 정리), 36.4절 시험, 단계 PA1d·PA1e·PA1f, 36.6절 21–24 |
 | 13 | 2026-12-14 | PA4a 리뷰 반영: 켜짐 판정 `LevelSelection::CanApply` 하나, 대상 레벨에 고른 것이 없으면 NoTargets, Tryout 중 PlayWorld 키 양보(Escape Stop 회귀), 셋 없음 Warning 한 번, 36.4절 self-check를 실제 막대 메뉴·Hierarchy 하위 메뉴·단축키 칸·`OnKeyEvent`로, `CanApply` 시험, 36.6절 19·20 보탬 |

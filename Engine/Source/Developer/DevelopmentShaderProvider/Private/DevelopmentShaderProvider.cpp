@@ -97,6 +97,21 @@ constexpr TextLiteral CompilingShadersTitle =
     Loc("DevelopmentShaderProvider.Progress.Compiling", "Compiling shaders");
 constexpr TextLiteral RecompilingShadersTitle =
     Loc("DevelopmentShaderProvider.Progress.Recompiling", "Recompiling shaders");
+constexpr TextLiteral CompilingMaterialShadersTitle =
+    Loc("DevelopmentShaderProvider.Progress.CompilingMaterials", "Compiling material shaders");
+
+// 다시 만들기 스레드가 묶음 표 변경이 없을 때 기다리는 시간(ms)이다(정지 반응 지연 상한 — 판정에
+// 쓰지 않는다).
+constexpr uint32 MaterialRebuildIdleMilliseconds = 100;
+
+// 빠진 묶음 하나다(형식 id와 묶음 id — MaterialBundleState의 Failed).
+struct FailedMaterialBundle {
+    explicit FailedMaterialBundle(Allocator& allocator) noexcept : formatId(allocator) {
+    }
+
+    String formatId;
+    uint64 bundleId = 0;
+};
 
 // 진행 중계로 넘어가는 Text(작업 제목 — 중계의 사건 기록이 Clone으로 노드를 붙잡는다)와 대기 작업
 // 취소 상태(연결 취소의 부모 — 중계 작업 source가 참조한다)의 저장소다. 중계는 이 모듈보다 오래 살
@@ -281,7 +296,9 @@ struct DevelopmentShaderProvider::State {
         : allocator(allocator), host(shaderHost), options(providerOptions), tree(allocator),
           reflection(allocator), cache(allocator, platform::PhysicalFileSystem(), clock),
           scheduler(allocator), root(allocator), workRoot(allocator), symbolRoot(allocator),
-          diagnostics(allocator) {
+          diagnostics(allocator), projectFormats(allocator), failedMaterials(allocator) {
+        bundleTable = providerOptions.materialBundles != nullptr ? providerOptions.materialBundles
+                                                                 : &DevelopmentMaterialBundles();
     }
 
     ~State() noexcept {
@@ -298,12 +315,23 @@ struct DevelopmentShaderProvider::State {
         watchStarted = false;
     }
 
+    void StopMaterialRebuild() noexcept {
+        if (!materialRebuildStarted) {
+            return;
+        }
+
+        stopMaterialRebuild.Signal();
+        (void)materialRebuildThread.Join();
+        materialRebuildStarted = false;
+    }
+
     // 대기 작업 종류와 진행 문구를 만든다(TryCreate). 오류는 그 오류다.
     Result<void> Initialize() noexcept {
         Allocator& progress = ProgressAllocator();
         Text shaders = ShadersDisplayName;
         compilingTitle = CompilingShadersTitle;
         recompilingTitle = RecompilingShadersTitle;
+        compilingMaterialsTitle = CompilingMaterialShadersTitle;
         if (auto initialized = pendingWork.Initialize(progress, ShadersPendingWorkName, shaders,
                                                       Span<const StringView>(ShadersRunBefore));
             !initialized) {
@@ -333,6 +361,7 @@ struct DevelopmentShaderProvider::State {
         // 진행 중 컴파일을 취소하고 끝날 때까지 기다린다(대기 작업 Shutdown — 엔진 종료가 먼저
         // 불렀으면 기다리기만 한다). 그 뒤 감시 스레드를 멈추고 관리자를 멈춘다.
         pendingWork.Shutdown();
+        StopMaterialRebuild();
         StopWatch();
         for (usize kind = 0; kind < LibraryKindCount; ++kind) {
             platform::AtomicStore<platform::MemoryOrder::Release>(
@@ -685,6 +714,223 @@ struct DevelopmentShaderProvider::State {
         }
     }
 
+    // Project 형식을 처음 만들었다(gate 아래): 형식을 기록하고 다시 만들기 스레드를 띄우거나 깨운다
+    // (이미 올라온 snapshot도 그 스레드가 맡는다 — 첫 요청은 묶음 없이 만든다).
+    void ProjectFormatBuilt(StringView formatId) noexcept {
+        {
+            platform::LockGuard lock(materialGate);
+            bool known = false;
+            for (const String& format : projectFormats) {
+                known = known || format.View() == formatId;
+            }
+
+            if (!known) {
+                auto added = projectFormats.TryEmplaceBack(allocator);
+                if (!added || !added.Value()->TryAssign(formatId)) {
+                    Log::Error(LogDevelopmentShaderProvider,
+                               "The {Format} Project shader library cannot track material shaders "
+                               "(out of memory); materials stay on the default material",
+                               formatId);
+                    return;
+                }
+            }
+        }
+
+        platform::AtomicStore<platform::MemoryOrder::Release>(&materialRebuildRequested, 1u);
+        if (materialRebuildStarted || shutDown) {
+            return;
+        }
+
+        platform::ThreadOptions threadOptions;
+        threadOptions.name = "MaterialShaderRebuild";
+        stopMaterialRebuild.Reset();
+        if (materialRebuildThread.Start(&State::MaterialRebuildEntry, this, threadOptions) !=
+            platform::ThreadStatus::Success) {
+            Log::Error(LogDevelopmentShaderProvider,
+                       "The material shader rebuild thread could not start; materials stay on "
+                       "the default material");
+            return;
+        }
+
+        materialRebuildStarted = true;
+    }
+
+    static void MaterialRebuildEntry(void* context) noexcept {
+        static_cast<State*>(context)->MaterialRebuildLoop();
+    }
+
+    // 다시 만들기 스레드 본체다: 표 세대가 오르거나 새 Project 형식이 생기면 그때 snapshot으로
+    // 다시 만든다.
+    void MaterialRebuildLoop() noexcept {
+        uint64 done = 0;
+        while (stopMaterialRebuild.Wait(0) != platform::WaitResult::Signaled) {
+            const bool changed =
+                bundleTable->WaitForChange(done, MaterialRebuildIdleMilliseconds);
+            const bool requested = platform::AtomicExchange<platform::MemoryOrder::AcquireRelease>(
+                                       &materialRebuildRequested, 0u) != 0;
+            if (!changed && !requested) {
+                continue;
+            }
+
+            const DevelopmentMaterialBundleCurrent current = bundleTable->Current();
+            RebuildMaterials(current);
+            done = current.generation;
+        }
+    }
+
+    // snapshot으로 만든 Project 형식을 모두 다시 만들고 로그·통지를 낸다(MDS5).
+    void RebuildMaterials(const DevelopmentMaterialBundleCurrent& current) noexcept {
+        platform::LockGuard lock(reloadGate);
+        ShaderLibraryReloader* project = Published(ShaderLibraryKind::Project);
+        Array<String> formatIds(allocator);
+        {
+            platform::LockGuard material(materialGate);
+            for (const String& format : projectFormats) {
+                auto added = formatIds.TryEmplaceBack(allocator);
+                if (!added || !added.Value()->TryAssign(format.View())) {
+                    Log::Error(LogDevelopmentShaderProvider,
+                               "Material shaders were not rebuilt (out of memory)");
+                    return;
+                }
+            }
+        }
+
+        if (project == nullptr || formatIds.IsEmpty()) {
+            return;
+        }
+
+        CountedPendingWork::WorkScope work = pendingWork.BeginWork();
+        CompileProgress progress(pendingWork, host, compilingMaterialsTitle,
+                                 ProgressCancel::UserCancellable);
+        const uint64 started = platform::MonotonicNanoseconds();
+        render::ShaderReloadNotice notice;
+        notice.succeeded = true;
+        Array<FailedMaterialBundle> failed(allocator);
+        Array<MaterialShaderBundle> views(allocator);
+        bool cancelled = false;
+        uint64 dropped = 0;
+        for (const String& format : formatIds) {
+            views.Clear();
+            if (current.snapshot && !current.snapshot->Views(format.View(), views)) {
+                Log::Error(LogDevelopmentShaderProvider,
+                           "Material shaders for {Format} were not rebuilt (out of memory)",
+                           format.View());
+                notice.succeeded = false;
+                continue;
+            }
+
+            ShaderBundleRebuildReport report(allocator);
+            auto rebuilt = project->Rebuild(format.View(), views.View(), report, progress.Control());
+            if (!rebuilt) {
+                notice.succeeded = false;
+                if (rebuilt.Error() == ErrorCode::Cancelled) {
+                    cancelled = true;
+                    Log::Info(LogDevelopmentShaderProvider,
+                              "Material shader compile was cancelled; the previous shaders stay "
+                              "and the pending materials wait for the next change");
+                    break;
+                }
+
+                Log::Error(LogDevelopmentShaderProvider,
+                           "Material shaders for {Format} could not be rebuilt ({Error}); the "
+                           "previous shaders stay",
+                           format.View(), ErrorCodeName(rebuilt.Error()));
+                continue;
+            }
+
+            notice.failedJobs += report.failedJobs;
+            if (report.outcome == ShaderReloadOutcome::Rebuilt) {
+                ++notice.changedFormats;
+            }
+
+            if (!report.diagnostics.IsEmpty()) {
+                LogDiagnostics(report.diagnostics);
+                if (notice.path[0] == '\0' && notice.message[0] == '\0') {
+                    const ShaderDiagnostic& first = report.diagnostics[0];
+                    CopyText(notice.path, sizeof(notice.path), first.virtualPath.View());
+                    CopyText(notice.message, sizeof(notice.message), first.message.View());
+                    notice.line = first.line;
+                    notice.column = first.column;
+                }
+            }
+
+            if (report.outcome == ShaderReloadOutcome::Failed) {
+                notice.succeeded = false;
+                Log::Error(LogDevelopmentShaderProvider,
+                           "Material shader rebuild for {Format} failed: {Jobs} job(s) failed "
+                           "(first {Type}) and an engine shader is among them; the previous "
+                           "shaders stay",
+                           format.View(), static_cast<uint64>(report.failedJobs),
+                           report.failedType.View());
+            }
+
+            for (const ShaderDroppedBundle& drop : report.dropped) {
+                notice.succeeded = false;
+                ++dropped;
+                Log::Error(LogDevelopmentShaderProvider,
+                           "Material {Asset} shaders for {Format} were left out ({Reason}); it "
+                           "draws with the default material until it compiles",
+                           drop.asset, format.View(), ShaderBundleDropReasonName(drop.reason));
+                auto added = failed.TryEmplaceBack(allocator);
+                if (!added || !added.Value()->formatId.TryAssign(format.View())) {
+                    continue;
+                }
+
+                added.Value()->bundleId = drop.bundleId;
+            }
+        }
+
+        {
+            platform::LockGuard material(materialGate);
+            failedMaterials = Move(failed);
+            processedGeneration = current.generation;
+        }
+
+        notice.elapsedMilliseconds =
+            (platform::MonotonicNanoseconds() - started) / NanosecondsPerMillisecond;
+        const usize bundles = current.snapshot ? current.snapshot->Bundles().Size() : 0;
+        if (!cancelled) {
+            Log::Info(LogDevelopmentShaderProvider,
+                      "Material shaders rebuilt in {Milliseconds} ms for generation {Generation}: "
+                      "{Bundles} bundle(s), {Dropped} left out, {Changed} of {Formats} format "
+                      "librar(ies) changed",
+                      notice.elapsedMilliseconds, current.generation, static_cast<uint64>(bundles),
+                      dropped, static_cast<uint64>(notice.changedFormats),
+                      static_cast<uint64>(formatIds.Size()));
+        }
+
+        progress.Finish(cancelled            ? ProgressOutcome::Cancelled
+                        : notice.succeeded ? ProgressOutcome::Succeeded
+                                           : ProgressOutcome::Failed);
+        Publish(notice);
+    }
+
+    DevelopmentMaterialBundleState BundleState(StringView formatId,
+                                               uint64 bundleId) const noexcept {
+        if (ShaderLibraryReloader* project = Published(ShaderLibraryKind::Project);
+            project != nullptr && project->ContainsReadyBundle(formatId, bundleId)) {
+            return DevelopmentMaterialBundleState::Ready;
+        }
+
+        const DevelopmentMaterialBundleCurrent current = bundleTable->Current();
+        {
+            platform::LockGuard material(materialGate);
+            if (processedGeneration == current.generation) {
+                for (const FailedMaterialBundle& failed : failedMaterials) {
+                    if (failed.bundleId == bundleId && failed.formatId.View() == formatId) {
+                        return DevelopmentMaterialBundleState::Failed;
+                    }
+                }
+            }
+        }
+
+        if (current.snapshot && current.snapshot->Contains(formatId, bundleId)) {
+            return DevelopmentMaterialBundleState::Pending;
+        }
+
+        return DevelopmentMaterialBundleState::Unknown;
+    }
+
     // 바뀐 원문으로 만든 라이브러리를 다시 만들고 로그·통지를 낸다(SSD70·SSD71).
     Result<void> Reload(Span<const StringView> changed, bool everything) noexcept {
         platform::LockGuard lock(reloadGate);
@@ -797,6 +1043,19 @@ struct DevelopmentShaderProvider::State {
     CountedPendingWork pendingWork;
     Text compilingTitle;
     Text recompilingTitle;
+    Text compilingMaterialsTitle;
+    // 머티리얼 묶음(MDS-1): 표, 만든 Project 형식, 마지막 다시 만들기에서 빠진 묶음과 그 세대
+    // (materialGate), 다시 만들기 스레드와 깨우기 표지다.
+    DevelopmentMaterialBundleTable* bundleTable = nullptr;
+    mutable platform::Mutex materialGate;
+    Array<String> projectFormats;
+    Array<FailedMaterialBundle> failedMaterials;
+    uint64 processedGeneration = 0;
+    platform::Thread materialRebuildThread;
+    platform::ManualResetEvent stopMaterialRebuild;
+    bool materialRebuildStarted = false;
+    // 새 Project 형식이 생겨 snapshot을 다시 넣어야 한다(0·1 — 원자 교환).
+    uint32 materialRebuildRequested = 0;
     char worker[ProviderPathBytes] = {};
     char formats[ProviderPathBytes] = {};
     char prepareProblem[ProviderNoteBytes] = {};
@@ -938,6 +1197,10 @@ DevelopmentShaderProvider::RequestLibrary(const render::ShaderProvisionRequest& 
 
     progress.Finish(ProgressOutcome::Succeeded);
     state.StartWatch();
+    if (request.library == ShaderLibraryKind::Project) {
+        state.ProjectFormatBuilt(request.formatId);
+    }
+
     set.CompleteProvision(Result<void>::Success(), Move(copy), StringView());
     return Result<void>::Success();
 }
@@ -983,6 +1246,7 @@ void DevelopmentShaderProvider::Shutdown() noexcept {
     // 진행 중 컴파일을 먼저 취소하고 기다린다(gate를 쥔 첫 만들기가 빨리 끝나게). 감시 스레드는
     // gate 밖에서 멈춘다(그 재컴파일은 gate를 잡지 않지만 Shutdown은 둘 다 정리한다).
     state_->pendingWork.Shutdown();
+    state_->StopMaterialRebuild();
     state_->StopWatch();
     platform::LockGuard lock(state_->gate);
     state_->Shutdown();
@@ -1002,6 +1266,32 @@ usize DevelopmentShaderProvider::BuiltLibraryCount() const noexcept {
     }
 
     return count;
+}
+
+DevelopmentMaterialBundleState
+DevelopmentShaderProvider::MaterialBundleState(StringView formatId,
+                                               uint64 bundleId) const noexcept {
+    return state_->BundleState(formatId, bundleId);
+}
+
+uint64 DevelopmentShaderProvider::ProcessedMaterialGeneration() const noexcept {
+    platform::LockGuard lock(state_->materialGate);
+    return state_->processedGeneration;
+}
+
+const char* DevelopmentMaterialBundleStateName(DevelopmentMaterialBundleState state) noexcept {
+    switch (state) {
+    case DevelopmentMaterialBundleState::Unknown:
+        return "Unknown";
+    case DevelopmentMaterialBundleState::Pending:
+        return "Pending";
+    case DevelopmentMaterialBundleState::Ready:
+        return "Ready";
+    case DevelopmentMaterialBundleState::Failed:
+        return "Failed";
+    }
+
+    return "unknown";
 }
 
 } // namespace rocks::shader

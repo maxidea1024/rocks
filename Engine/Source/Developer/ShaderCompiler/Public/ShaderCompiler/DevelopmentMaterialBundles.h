@@ -1,0 +1,133 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Hash/ContentHash.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Result.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
+#include <Platform/Sync.h>
+#include <ShaderCompiler/MaterialShaderBundleSource.h>
+
+// 개발 실행의 머티리얼 셰이더 묶음 표다(Docs/Design/MaterialSystem 11.6절 SP-AS6 MDS2·"MDS-1 세부",
+// ShaderSystem 16.3절). 에디터 패키지 원천 모드에서 머티리얼 쪽(MaterialCook 원천 구독자)이 준비한
+// 머티리얼의 묶음을 불변 snapshot으로 올리고, Development 셰이더 공급자가 그 snapshot으로 Project
+// 라이브러리를 다시 만든다(UE 에디터가 로드한 머티리얼의 셰이더 맵을 셰이더 컴파일 관리자로
+// 비동기 컴파일하는 것에 대응). 셰이더 시스템은 머티리얼을 모르므로 표는 여기 두고 머티리얼 쪽이
+// 채운다(16.5절 SSD87과 같은 방향).
+//
+// 사용 예(올리는 쪽 — 머티리얼 원천 구독자):
+//   auto made = SharedPtr<DevelopmentMaterialBundleSnapshot>::TryMake(allocator, allocator);
+//   if (!made) { return made.Error(); }
+//   for (const shader::MaterialShaderBundle& bundle : collected) {
+//       if (auto added = made.Value()->Add(bundle); !added) { return added; }
+//   }
+//   (void)shader::DevelopmentMaterialBundles().Publish(Move(made.Value()));
+//   ... 모듈 종료 ...
+//   shader::DevelopmentMaterialBundles().Reset();     // 올린 쪽 allocator가 사라지기 전
+//
+// 사용 예(읽는 쪽 — 공급자 다시 만들기 스레드):
+//   uint64 done = 0;
+//   while (!stopping) {
+//       if (!table.WaitForChange(done, IdleMilliseconds)) { continue; }
+//       DevelopmentMaterialBundleCurrent current = table.Current();
+//       Array<MaterialShaderBundle> views(allocator);
+//       (void)current.snapshot->Views("D3D12_SM6", views);   // 빌린 값 — snapshot이 사는 동안
+//       ... Rebuild ...
+//       done = current.generation;
+//   }
+//
+// 스레드: 표의 모든 함수는 어느 스레드에서나 부르고 짧은 잠금만 잡는다. snapshot은 올린 뒤 바꾸지
+// 않으므로 여러 스레드가 함께 읽는다.
+namespace rocks::shader {
+
+// 묶음 하나의 소유 사본이다(MaterialShaderBundle의 빌린 값을 복사한다).
+struct DevelopmentMaterialBundle {
+    explicit DevelopmentMaterialBundle(Allocator& allocator) noexcept
+        : formatId(allocator), source(allocator), traits(allocator), vertexInputTypes(allocator) {
+    }
+
+    String formatId;
+    ContentHash shaderSetId{};
+    // 생성 원문(/Engine/Generated/Material.rsh 텍스트)이다.
+    String source;
+    // MaterialShaderTraits 정규 바이트다.
+    Array<uint8> traits;
+    Array<VertexInputTypeId> vertexInputTypes;
+    AssetId asset{};
+
+    // 빌린 값이다(이 사본이 사는 동안 유효하다).
+    MaterialShaderBundle View() const noexcept;
+};
+
+// 올린 뒤 바꾸지 않는 묶음 목록이다.
+class ROCKS_SHADERCOMPILER_API DevelopmentMaterialBundleSnapshot final {
+public:
+    explicit DevelopmentMaterialBundleSnapshot(Allocator& allocator) noexcept
+        : bundles_(allocator) {
+    }
+
+    DevelopmentMaterialBundleSnapshot(const DevelopmentMaterialBundleSnapshot&) = delete;
+    DevelopmentMaterialBundleSnapshot& operator=(const DevelopmentMaterialBundleSnapshot&) = delete;
+
+    // 묶음 하나를 복사해 끝에 더한다(올리기 전에만). 오류: 형식 id가 비었거나 원문이 빔
+    // InvalidArgument, 할당 실패 OutOfMemory.
+    Result<void> Add(const MaterialShaderBundle& bundle) noexcept;
+
+    // formatId의 묶음을 빌린 값으로 out 끝에 더한다(out은 먼저 비운다 — 이 snapshot이 사는 동안
+    // 유효하다). 오류: 할당 실패.
+    Result<void> Views(StringView formatId, Array<MaterialShaderBundle>& out) const noexcept;
+
+    // 묶음 id(MaterialShaderBundleId)가 formatId 묶음 가운데 있는가.
+    bool Contains(StringView formatId, uint64 bundleId) const noexcept;
+
+    Span<const DevelopmentMaterialBundle> Bundles() const noexcept {
+        return bundles_.View();
+    }
+
+private:
+    Array<DevelopmentMaterialBundle> bundles_;
+};
+
+// 표의 지금 값이다(snapshot은 처음엔 null, 세대는 Publish마다 1씩 오른다 — 처음 0).
+struct DevelopmentMaterialBundleCurrent {
+    SharedPtr<const DevelopmentMaterialBundleSnapshot> snapshot;
+    uint64 generation = 0;
+};
+
+class ROCKS_SHADERCOMPILER_API DevelopmentMaterialBundleTable final {
+public:
+    DevelopmentMaterialBundleTable() noexcept = default;
+    DevelopmentMaterialBundleTable(const DevelopmentMaterialBundleTable&) = delete;
+    DevelopmentMaterialBundleTable& operator=(const DevelopmentMaterialBundleTable&) = delete;
+
+    // snapshot을 지금 값으로 두고 세대를 1 올린 뒤 기다리는 쪽을 깨운다. 올린 세대를 돌려준다.
+    // 오류: null snapshot InvalidArgument.
+    Result<uint64> Publish(SharedPtr<const DevelopmentMaterialBundleSnapshot> snapshot) noexcept;
+
+    DevelopmentMaterialBundleCurrent Current() const noexcept;
+
+    uint64 Generation() const noexcept;
+
+    // 세대가 afterGeneration보다 커질 때까지 timeoutMilliseconds까지 기다린다. 커졌으면 true다(시간
+    // 초과는 기다림의 상한일 뿐 — 판정에 쓰지 않는다).
+    bool WaitForChange(uint64 afterGeneration, uint32 timeoutMilliseconds) const noexcept;
+
+    // snapshot을 놓는다(세대는 그대로). 올린 쪽이 자기 allocator가 사라지기 전에 부른다(프로세스
+    // 표는 정적 수명이라 종료 때 남은 snapshot을 놓을 allocator가 없다).
+    void Reset() noexcept;
+
+private:
+    mutable platform::Mutex gate_;
+    mutable platform::ConditionVariable changed_;
+    SharedPtr<const DevelopmentMaterialBundleSnapshot> snapshot_;
+    uint64 generation_ = 0;
+};
+
+// 프로세스 표 하나다(ShaderCompiler 모듈 소유 — 머티리얼 쪽이 올리고 공급자가 읽는다).
+ROCKS_SHADERCOMPILER_API DevelopmentMaterialBundleTable& DevelopmentMaterialBundles() noexcept;
+
+} // namespace rocks::shader

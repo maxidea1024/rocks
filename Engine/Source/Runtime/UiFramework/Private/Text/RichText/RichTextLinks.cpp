@@ -7,6 +7,7 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Popups/ToolTip.h>
+#include <UiFramework/Text/PlainLabel.h>
 
 #include "RichTextLinkTarget.h"
 
@@ -322,19 +323,20 @@ Result<SharedPtr<Element>> RichText::MakeLinkToolTip() noexcept {
         return MakeFullTextToolTip();
     }
 
+    // href는 값이지만 묶는다 — 툴팁 안(트리 안)이라 열린 채 글꼴 언어가 바뀌어도 스스로 다시
+    // 셰이핑한다(Docs/Design/Localization 9.3절 LZ3f4).
     Text text = Text::FromValue(href);
-    auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
-    if (!text.IsValid() || !label || !tip) {
+    if (!text.IsValid() || !tip) {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
     }
 
-    auto made = shaper_->Shape(*label.Value(), text, ToolTipTextSize(*this));
-    if (made) {
-        made = tip.Value()->Construct({.text = Move(label.Value())});
+    auto label = MakePlainLabel(allocator_, shaper_, text, ToolTipTextSize(*this));
+    if (!label) {
+        return Result<SharedPtr<Element>>::Failure(label.Error());
     }
 
-    if (!made) {
+    if (auto made = tip.Value()->Construct({.text = Move(label.Value())}); !made) {
         return Result<SharedPtr<Element>>::Failure(made.Error());
     }
 
