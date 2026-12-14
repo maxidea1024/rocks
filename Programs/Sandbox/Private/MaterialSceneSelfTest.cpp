@@ -13,6 +13,7 @@
 #include "MaterialSceneSubsurfaceSeparable.h"
 #include "MaterialSceneSupply.h"
 #include "MaterialSceneShadowCache.h"
+#include "MaterialSceneSkyTimeSlice.h"
 #include "MaterialSceneViewModes.h"
 #include "MaterialSceneViewportTarget.h"
 #include "SceneLaneSelfTest.h"
@@ -6438,6 +6439,180 @@ void RunShadowCacheScene(graphics::Device& device, Allocator& allocator,
         }
 
         out.present = step + 1 == ShadowCacheSceneFrames;
+    }
+
+    close();
+}
+
+// 장면 SK(실시간 sky light capture 시간 분할 — 43.5e절 BW4)다: 대기와 대기 광원(해 — 장면 E의
+// 일곱째 프레임 광원)이 있는 실시간 capture sky만 있는 장면을 그린다(메시 없음 — sky 자원만 본다).
+// sliced가 거짓이면 시간 분할을 끈 렌더러다. 프레임 1에 해를 돌린다. 프레임마다 렌더러의 ready
+// cube와 irradiance를 읽는다.
+constexpr render::RenderSceneId SkyTimeSliceSceneId{19, 1, 0};
+constexpr uint32 SkyTimeSliceSceneResolution = 32;
+constexpr uint32 SkyTimeSliceSceneSunTurnFrame = 1;
+const Vec3d SkyTimeSliceSceneSunTurned(1.0, -0.35, 0.45);
+
+void RunSkyTimeSliceScene(graphics::Device& device, Allocator& allocator,
+                          render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                          render::ShaderSet& projectShaders,
+                          const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                          bool sliced, Array<render::RenderHandle>& removals,
+                          SkyTimeSliceSceneReadback& out) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 16;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.skyLightTimeSlice.enabled = sliced;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene SK renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderLightAdd lights[] = {
+        {render::RenderLightId{SlotHandle{0, 1}}, SceneEAtmosphereLight()}};
+    render::RenderLightTransform turned;
+    turned.id = lights[0].id;
+    turned.direction = SkyTimeSliceSceneSunTurned.TryNormalize().Value();
+    turned.tangent =
+        (Vec3d(0.0, 0.0, 1.0) - turned.direction * Dot(Vec3d(0.0, 0.0, 1.0), turned.direction))
+            .TryNormalize()
+            .Value();
+    render::RenderSkyLightDesc sky;
+    sky.present = true;
+    sky.color = Vec3d(1.0, 1.0, 1.0);
+    sky.capturePosition = Vec3d(CameraX, 0.0, 0.0);
+    sky.realTimeCapture = true;
+    sky.cubemapResolution = SkyTimeSliceSceneResolution;
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    view.renderSize = IntVec2(SceneSize, SceneSize);
+    view.bufferSize = view.renderSize;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    out.frames.Clear();
+    for (uint32 step = 0; step < SkyTimeSliceSceneFrames; ++step) {
+        if (!out.frames.TryPushBack(SkyTimeSliceSceneReadback::Frame(allocator))) {
+            Check(false, "scene SK reserves its frame readbacks");
+            close();
+            return;
+        }
+    }
+
+    for (uint32 step = 0; step < SkyTimeSliceSceneFrames; ++step) {
+        const uint64 frame = FirstFrame + step;
+        render::RendererFramePacket packet;
+        packet.scene = SkyTimeSliceSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(lights, 1);
+            packet.changes.skyAtmosphereChanged = true;
+            packet.changes.skyAtmosphere = SceneEAtmosphere();
+            packet.changes.skyLightChanged = true;
+            packet.changes.skyLight = sky;
+        } else if (step == SkyTimeSliceSceneSunTurnFrame) {
+            packet.changes.lightTransforms = Span<const render::RenderLightTransform>(&turned, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, SkyTimeSliceSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, SkyTimeSliceSceneId, outputs,
+                                    frameRetired)
+                     .IsOk();
+            Check(ok, "scene SK applies, uploads and adds the scene passes");
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene SK graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene SK frame");
+        if (ok) {
+            const render::RendererGpu::SkyLightHandles skyHandles =
+                gpu.LatestSkyLight(SkyTimeSliceSceneId);
+            auto skyCube = handles.Texture(skyHandles.cube);
+            auto skyIrradiance = handles.Texture(skyHandles.irradiance);
+            SkyTimeSliceSceneReadback::Frame& record = out.frames[step];
+            ok = skyCube && skyIrradiance && skyHandles.size == SkyTimeSliceSceneResolution;
+            usize cubeBytes = 0;
+            const uint32 mips = render::SkyLightCubeMipCount(SkyTimeSliceSceneResolution);
+            for (uint32 mip = 0; mip < mips; ++mip) {
+                cubeBytes += usize{render::CubeFaceCount} * (SkyTimeSliceSceneResolution >> mip) *
+                             (SkyTimeSliceSceneResolution >> mip) * 4 * sizeof(uint16);
+            }
+
+            ok = ok && record.cube.TryResize(cubeBytes) &&
+                 record.irradiance.TryResize(render::SkyIrradianceElementCount * 4 * sizeof(float));
+            usize offset = 0;
+            for (uint32 mip = 0; ok && mip < mips; ++mip) {
+                const usize bytes = usize{render::CubeFaceCount} *
+                                    (SkyTimeSliceSceneResolution >> mip) *
+                                    (SkyTimeSliceSceneResolution >> mip) * 4 * sizeof(uint16);
+                ok = device
+                         .ReadTexture(skyCube.Value(), mip, 0,
+                                      Span<uint8>(record.cube.Data() + offset, bytes))
+                         .IsOk();
+                offset += bytes;
+            }
+
+            ok = ok &&
+                 device.ReadTexture(skyIrradiance.Value(), 0, 0, record.irradiance.View()).IsOk();
+            Check(ok, "scene SK sky cube and irradiance read back");
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+
+        out.present = step + 1 == SkyTimeSliceSceneFrames;
     }
 
     close();
@@ -14086,6 +14261,22 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 CheckShadowCacheScene(cachedRun, uncachedRun, &Check);
+            }
+
+            // 장면 SK(실시간 sky light capture 시간 분할 — 43.5e절 BW4): 한 바퀴 뒤 시간 분할
+            // cube가 한 프레임 capture와 같다.
+            if (testContent) {
+                SkyTimeSliceSceneReadback slicedRun(allocator);
+                SkyTimeSliceSceneReadback wholeRun(allocator);
+                SkyTimeSliceSceneReadback* const skyRuns[] = {&slicedRun, &wholeRun};
+                for (SkyTimeSliceSceneReadback* skyRun : skyRuns) {
+                    RunSkyTimeSliceScene(device, allocator, handles, *resources.Shaders(),
+                                         *resources.ProjectShaders(),
+                                         cooked.Host().SharedConstantSlots(), content,
+                                         skyRun == &slicedRun, removals, *skyRun);
+                }
+
+                CheckSkyTimeSliceScene(slicedRun, wholeRun, &Check);
             }
 
             // noise LUT 장면을 그려 UE 식과 대조한다(MaterialSystem 6.13절 MS2f3).

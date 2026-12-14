@@ -87,7 +87,7 @@ float4 SkyLightPositive(float4 value) {
 // cubeTarget 쓰기다. 쓰기 view가 층 일부이고 장치에 범위 view가 없으면 level의 모든 층이 묶이므로
 // 기준 slice(TextureViewBaseSlice — 아니면 0)를 층 번호에 더한다(Renderer 30.3절 RS-T21 해결).
 void SkyWriteCube(uint3 id, float4 value) {
-    cubeTarget[uint3(id.xy, id.z + SkyLightPass.target.x)] = value;
+    cubeTarget[uint3(id.xy, id.z + SkyLightPass.target.x + SkyLightPass.target.y)] = value;
 }
 
 // point 샘플러 cube 표본(view 기준 mip + lod)이다.
@@ -102,9 +102,11 @@ void SkyCaptureCompute(uint3 id : SV_DispatchThreadID) {
         return;
     }
 
+    // 면은 첫 면(target.y — 시간 분할, Renderer 43.5e절 BW4) + dispatch z다.
+    const uint face = id.z + SkyLightPass.target.y;
     const float exposure = SkyLightPass.capture.y;
     const float2 scaledUv = (float2(id.xy) + 0.5) / float(size) * 2.0 - 1.0;
-    const float3 direction = normalize(SkyCubemapVector(scaledUv, id.z));
+    const float3 direction = normalize(SkyCubemapVector(scaledUv, face));
     float3 color = float3(0.0, 0.0, 0.0);
     if (SkyLightPass.capture.w > 0.0) {
         // capture 위치(atmosphereCameraPlanetKm — 이 pass용 상수)에서 ray march한다.
@@ -133,7 +135,7 @@ void SkyCaptureCompute(uint3 id : SV_DispatchThreadID) {
         color = SkyLightPass.lowerHemisphere.rgb * exposure * amount + color * (1.0 - amount);
     }
 
-    captureTarget[id] = SkyLightPositive(float4(color, 1.0));
+    captureTarget[uint3(id.xy, face)] = SkyLightPositive(float4(color, 1.0));
 }
 
 [numthreads(SKY_LIGHT_GROUP_SIDE, SKY_LIGHT_GROUP_SIDE, 1)]
@@ -194,7 +196,7 @@ void SkyCubeFilterCompute(uint3 id : SV_DispatchThreadID) {
 
     const uint mipCount = SkyLightPass.mip.y;
     const float2 scaledUv = (float2(id.xy) + 0.5) / float(mipSize) * 2.0 - 1.0;
-    const float3 cubeCoordinates = SkyCubemapVector(scaledUv, id.z);
+    const float3 cubeCoordinates = SkyCubemapVector(scaledUv, id.z + SkyLightPass.target.y);
     const float3 normal = normalize(cubeCoordinates);
     const float3x3 tangentToWorld = SkyTangentBasis(normal);
     const float roughness = SkyRoughnessFromMip(float(SkyLightPass.mip.x), float(mipCount - 1u));
