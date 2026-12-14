@@ -18,5 +18,7 @@ public sealed class Physics : EngineModuleRules
 
     // Jolt: the solver. Task: the worker scheduler that runs the Jolt jobs.
     // DeterministicMath: the mass power rule (UE RaiseMassToPower) without the host libm, so every platform builds the same body mass.
-    protected override string[] PrivateDependencies => ["Jolt", "Task", "DeterministicMath", "ContentHashing"];
+    // ModuleLoader: the module object offers its World subsystem in the World subsystem catalog (Docs/Design/EngineRuntime
+    // chapter 40 ERD135).
+    protected override string[] PrivateDependencies => ["Jolt", "Task", "DeterministicMath", "ContentHashing", "ModuleLoader"];
 }

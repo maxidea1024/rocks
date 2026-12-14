@@ -10,20 +10,27 @@
 #include <Gameplay/GameDirector.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstanceClient.h>
+#include <Gameplay/GameInstanceSubsystemCatalog.h>
 #include <Gameplay/GameState.generated.h>
 #include <Gameplay/GameState.h>
 #include <Gameplay/GameplayClassesSettings.generated.h>
 #include <Gameplay/GameplayClassesSettings.h>
 #include <Gameplay/GameplayWorldSubsystem.h>
 #include <Gameplay/LocalPlayer.generated.h>
+#include <Gameplay/LocalPlayerSubsystemCatalog.h>
 #include <HostConfig/HostSettings.h>
 #include <LevelAssets/MapsSettings.generated.h>
 #include <LevelAssets/MapsSettings.h>
+#include <ModuleLoader/HostServices.h>
+#include <ModuleLoader/ModuleLoader.h>
+#include <Physics/PhysicsWorldSubsystem.h>
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 #include <Platform/File.h>
 #include <Platform/Process.h>
 #include <TestSupport/Test.h>
+#include <World/SubsystemCatalogOffer.h>
+#include <World/WorldSubsystemCatalog.h>
 #include <string.h>
 
 // 시험 실행기(Programs/FoundationTests/Private/Main.cpp)가 정의한다.
@@ -34,7 +41,8 @@ ModuleLoader& ProcessModules() noexcept;
 // 게임 시작 설명 시험이다(Docs/Design/EngineRuntime 40장 SP-GM1): 설정의 클래스 이름 칸(타입 도구
 // 이름·TypeId 텍스트·none)을 GameInstanceClient가 Engine 시작 때 엔진 TypeRegistry로 해석하고
 // (ERD133), 해석하지 못하면 엔진 초기화가 실패한다(ERD134). 호스트 설정 부트가 게임 시작 섹션
-// ("Maps"·"DefaultClasses")을 안다.
+// ("Maps"·"DefaultClasses")을 안다. 엔진 모듈이 World Subsystem을 catalog에 올리고
+// moduleSubsystems로 시작한 게임이 그것을 모은다(ERD135).
 using namespace rocks;
 namespace gameplay_game_start_config_tests_file {
 
@@ -63,6 +71,23 @@ public:
     explicit StartDirector(Allocator& allocator) noexcept : GameDirector(allocator) {
     }
 };
+
+class OfferedGameSubsystem final : public GameInstanceSubsystem {};
+
+class OfferedPlayerSubsystem final : public LocalPlayerSubsystem {};
+
+class OfferedWorldSubsystem final : public WorldSubsystem {};
+
+// 목록 어디에도 없는 Subsystem에 필수로 기대는 World Subsystem이다.
+class UnlistedWorldSubsystem final : public WorldSubsystem {};
+
+class NeedyWorldSubsystem final : public WorldSubsystem {};
+
+class LateWorldSubsystem final : public WorldSubsystem {};
+
+class NeedyGameSubsystem final : public GameInstanceSubsystem {};
+
+class NeedyPlayerSubsystem final : public LocalPlayerSubsystem {};
 
 Result<void> RegisterStartTypes(TypeRegistry& types) noexcept {
     auto game = RegisterNativeClass<StartGame>(types);
@@ -212,6 +237,38 @@ struct StartFixture {
         return type ? type.Value() : TypeId{};
     }
 
+    HostServices& Services() noexcept {
+        return engine->Modules()->Services();
+    }
+
+    // 현재 게임 World에 T가 있는지다.
+    template <class T>
+    bool WorldHas() noexcept {
+        auto found = client->WithInstance([](GameInstance& instance) noexcept {
+            World* world = instance.CurrentWorld();
+            return world != nullptr && world->GetSubsystem<T>() != nullptr;
+        });
+        return found && found.Value();
+    }
+
+    template <class T>
+    bool InstanceHas() noexcept {
+        auto found = client->WithInstance(
+            [](GameInstance& instance) noexcept { return instance.GetSubsystem<T>() != nullptr; });
+        return found && found.Value();
+    }
+
+    template <class T>
+    bool FirstPlayerHas() noexcept {
+        auto found = client->WithInstance([](GameInstance& instance) noexcept {
+            auto inner = instance.WithLocalPlayer(
+                instance.LocalPlayerAt(0),
+                [](LocalPlayer& player) noexcept { return player.GetSubsystem<T>() != nullptr; });
+            return inner && inner.Value();
+        });
+        return found && found.Value();
+    }
+
     SystemAllocator allocator;
     GameInstanceConfig game;
     EngineConfig config;
@@ -269,6 +326,102 @@ struct StartEngineTree {
     usize rootBytes = 0;
     char engineDir[160]{};
     usize engineBytes = 0;
+    bool ready = false;
+};
+
+// 엔진 모듈이 World catalog에 올리는 World Subsystem 이름이다(40.3절 표의 "넣음").
+constexpr const char* EngineOfferedWorldSubsystems[] = {"Physics",
+                                                        "BodyMaterialResolver",
+                                                        "RenderScene",
+                                                        "Audio",
+                                                        "ComponentAssetLoader",
+                                                        "Navigation",
+                                                        "LineBatch",
+                                                        "AiSystem",
+                                                        "AiPerceptionSystem",
+                                                        "LevelLoader",
+                                                        "Prefab"};
+
+template <class Types>
+uint32 CountName(const Types& types, StringView name) noexcept {
+    uint32 count = 0;
+    for (const auto& type : types) {
+        count += StringView(type.name) == name ? 1 : 0;
+    }
+
+    return count;
+}
+
+template <class Base>
+bool SameNames(Span<const SubsystemType<Base>> left,
+               Span<const SubsystemType<Base>> right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (StringView(left[index].name) != StringView(right[index].name)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 서비스 표에서 World catalog를 잠시 뗐다가 소멸 때 다시 올린다(시험 중단에도 되돌린다).
+struct DetachedWorldCatalog {
+    explicit DetachedWorldCatalog(HostServices& table) noexcept
+        : services(table), catalog(table.Find<WorldSubsystemCatalog>()) {
+        detached = catalog != nullptr && services.Unregister(*catalog);
+    }
+
+    ~DetachedWorldCatalog() {
+        if (detached) {
+            CHECK(services.Register(*catalog));
+        }
+    }
+
+    DetachedWorldCatalog(const DetachedWorldCatalog&) = delete;
+    DetachedWorldCatalog& operator=(const DetachedWorldCatalog&) = delete;
+
+    HostServices& services;
+    WorldSubsystemCatalog* catalog;
+    bool detached = false;
+};
+
+bool HasName(const Array<WorldSubsystemType>& types, StringView name) noexcept {
+    for (const WorldSubsystemType& type : types) {
+        if (StringView(type.name) == name) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 시험 owner가 세 catalog에 올리는 설명이다.
+const GameInstanceSubsystemType OfferedGameTypes[] = {
+    MakeSubsystemType<GameInstanceSubsystem, OfferedGameSubsystem>("OfferedGame")};
+const LocalPlayerSubsystemType OfferedPlayerTypes[] = {
+    MakeSubsystemType<LocalPlayerSubsystem, OfferedPlayerSubsystem>("OfferedPlayer")};
+const WorldSubsystemType OfferedWorldTypes[] = {
+    MakeSubsystemType<WorldSubsystem, OfferedWorldSubsystem>("OfferedWorld")};
+
+// 실행 중인 엔진(host)의 catalog에 시험 owner "StartTests"로 세 설명을 올린다(소멸 때 뺀다).
+struct TestOffers {
+    explicit TestOffers(StartFixture& host) noexcept {
+        HostServices& services = host.Services();
+        ready = games.Offer(services.Find<GameInstanceSubsystemCatalog>(), "StartTests",
+                            Span<const GameInstanceSubsystemType>(OfferedGameTypes)) &&
+                players.Offer(services.Find<LocalPlayerSubsystemCatalog>(), "StartTests",
+                              Span<const LocalPlayerSubsystemType>(OfferedPlayerTypes)) &&
+                worlds.Offer(services.Find<WorldSubsystemCatalog>(), "StartTests",
+                             Span<const WorldSubsystemType>(OfferedWorldTypes));
+    }
+
+    SubsystemCatalogOffer<GameInstanceSubsystemCatalog> games;
+    SubsystemCatalogOffer<LocalPlayerSubsystemCatalog> players;
+    SubsystemCatalogOffer<WorldSubsystemCatalog> worlds;
     bool ready = false;
 };
 
@@ -424,6 +577,200 @@ TEST(GameStart_HostSettingsReadsGameSections) {
     CHECK(maps.gameInstanceClass.View() == StringView("ArenaGame"));
     const auto& classes = context.Get<GameplayClassesSettings>();
     CHECK(classes.localPlayerClass.View() == StringView("ArenaPlayer"));
+}
+
+// 시험 모듈 로더의 엔진 묶음이 시작하면 World catalog에 엔진 모듈의 World Subsystem 열한 개가 있고
+// Script는 없다(호스트 연결이 필요해 올리지 않는다 — 40.3절 표).
+TEST(GameStart_EngineModulesOfferWorldSubsystems) {
+    StartFixture fixture;
+    REQUIRE(fixture.Start());
+    const WorldSubsystemCatalog* catalog = fixture.Services().Find<WorldSubsystemCatalog>();
+    REQUIRE(catalog != nullptr);
+    CHECK(fixture.Services().Find<GameInstanceSubsystemCatalog>() != nullptr);
+    CHECK(fixture.Services().Find<LocalPlayerSubsystemCatalog>() != nullptr);
+    Array<WorldSubsystemType> types(fixture.allocator);
+    REQUIRE(catalog->Collect(types));
+    for (const char* name : EngineOfferedWorldSubsystems) {
+        CHECK(HasName(types, name));
+    }
+
+    CHECK(!HasName(types, "Script"));
+    CHECK(catalog->OwnerOf(SubsystemKeyOf<PhysicsWorldSubsystem>()) == StringView("Physics"));
+}
+
+// moduleSubsystems로 시작하면 게임 World에 엔진 모듈·시험 owner의 World Subsystem이 있고, 시험
+// owner가 올린 GameInstance·LocalPlayer Subsystem이 초기화된다. 두 Engine이 같은 catalog에서 각자
+// 같은 목록을 얻는다. 끄면(기본) 설정 목록만이다.
+TEST(GameStart_ModuleSubsystemsCollected) {
+    StartFixture host;
+    REQUIRE(host.Start());
+    TestOffers offers(host);
+    REQUIRE(offers.ready);
+    {
+        StartFixture first;
+        first.game.moduleSubsystems = true;
+        REQUIRE(first.Start());
+        StartFixture second;
+        second.game.moduleSubsystems = true;
+        REQUIRE(second.Start());
+        StartFixture* const fixtures[] = {&first, &second};
+        for (StartFixture* fixture : fixtures) {
+            CHECK(fixture->WorldHas<PhysicsWorldSubsystem>());
+            CHECK(fixture->WorldHas<OfferedWorldSubsystem>());
+            CHECK(fixture->WorldHas<GameplayWorldSubsystem>());
+            CHECK(fixture->InstanceHas<OfferedGameSubsystem>());
+            CHECK(fixture->FirstPlayerHas<OfferedPlayerSubsystem>());
+            const Span<const WorldSubsystemType> worlds = fixture->client->WorldSubsystemTypes();
+            for (const char* name : EngineOfferedWorldSubsystems) {
+                CHECK(CountName(worlds, name) == 1);
+            }
+
+            CHECK(CountName(worlds, "OfferedWorld") == 1);
+            CHECK(CountName(worlds, GameplayWorldSubsystem::Type().name) == 1);
+            CHECK(CountName(fixture->client->InstanceSubsystemTypes(), "OfferedGame") == 1);
+            CHECK(CountName(fixture->client->LocalPlayerSubsystemTypes(), "OfferedPlayer") == 1);
+        }
+
+        CHECK(SameNames(first.client->WorldSubsystemTypes(), second.client->WorldSubsystemTypes()));
+        CHECK(SameNames(first.client->InstanceSubsystemTypes(),
+                        second.client->InstanceSubsystemTypes()));
+        CHECK(SameNames(first.client->LocalPlayerSubsystemTypes(),
+                        second.client->LocalPlayerSubsystemTypes()));
+
+        // 시작 뒤 catalog에 더한 항목은 이미 시작한 Engine 목록에 없고 새 Engine 목록에만 있다.
+        static const WorldSubsystemType late[] = {
+            MakeSubsystemType<WorldSubsystem, LateWorldSubsystem>("LateWorld")};
+        SubsystemCatalogOffer<WorldSubsystemCatalog> lateOffer;
+        REQUIRE(lateOffer.Offer(host.Services().Find<WorldSubsystemCatalog>(), "LateTests",
+                                Span<const WorldSubsystemType>(late)));
+        CHECK(CountName(first.client->WorldSubsystemTypes(), "LateWorld") == 0);
+        StartFixture third;
+        third.game.moduleSubsystems = true;
+        REQUIRE(third.Start());
+        CHECK(CountName(third.client->WorldSubsystemTypes(), "LateWorld") == 1);
+        CHECK(third.WorldHas<LateWorldSubsystem>());
+    }
+
+    CHECK(CountName(host.client->WorldSubsystemTypes(), "Physics") == 0);
+
+    CHECK(!host.WorldHas<PhysicsWorldSubsystem>());
+    CHECK(!host.WorldHas<OfferedWorldSubsystem>());
+    CHECK(!host.InstanceHas<OfferedGameSubsystem>());
+    CHECK(!host.FirstPlayerHas<OfferedPlayerSubsystem>());
+}
+
+// moduleSubsystems 시작 실패(각각 Error 로그): catalog가 없는 서비스 표 NotFound, 설정 목록과
+// catalog의 키 중복 InvalidArgument, catalog 항목의 필수 의존이 합친 목록에 없음 InvalidArgument.
+TEST(GameStart_ModuleSubsystemsRejected) {
+    StartFixture host;
+    REQUIRE(host.Start());
+    {
+        StartLogs logs;
+        LogInstallScope installed(logs.logs);
+        DetachedWorldCatalog detached(host.Services());
+        REQUIRE(detached.detached);
+        StartFixture missing;
+        missing.game.moduleSubsystems = true;
+        CHECK(missing.Start().Error() == ErrorCode::NotFound);
+        CHECK(missing.client->Instance().IsNull());
+        CHECK(logs.AnyErrorHas("moduleSubsystems", "World", "catalog"));
+    }
+
+    {
+        StartLogs logs;
+        LogInstallScope installed(logs.logs);
+        static const WorldSubsystemType listed[] = {PhysicsWorldSubsystem::Type()};
+        StartFixture overlap;
+        overlap.game.moduleSubsystems = true;
+        overlap.game.worldSubsystems = Span<const WorldSubsystemType>(listed);
+        CHECK(overlap.Start().Error() == ErrorCode::InvalidArgument);
+        CHECK(overlap.client->Instance().IsNull());
+        CHECK(logs.AnyErrorHas("World subsystem Physics", "GameInstanceConfig", "module Physics"));
+    }
+
+    {
+        StartLogs logs;
+        LogInstallScope installed(logs.logs);
+        static const SubsystemKey needs[] = {SubsystemKeyOf<UnlistedWorldSubsystem>()};
+        static const WorldSubsystemType needy[] = {
+            MakeSubsystemType<WorldSubsystem, NeedyWorldSubsystem>(
+                "Needy", Span<const SubsystemKey>(needs))};
+        SubsystemCatalogOffer<WorldSubsystemCatalog> offer;
+        REQUIRE(offer.Offer(host.Services().Find<WorldSubsystemCatalog>(), "NeedyTests",
+                            Span<const WorldSubsystemType>(needy)));
+        StartFixture dependent;
+        dependent.game.moduleSubsystems = true;
+        CHECK(dependent.Start().Error() == ErrorCode::InvalidArgument);
+        CHECK(dependent.client->Instance().IsNull());
+        CHECK(logs.AnyErrorHas("World subsystem Needy", "module NeedyTests", "requires"));
+    }
+
+    {
+        StartLogs logs;
+        LogInstallScope installed(logs.logs);
+        static const SubsystemKey needs[] = {SubsystemKeyOf<UnlistedWorldSubsystem>()};
+        static const GameInstanceSubsystemType needy[] = {
+            MakeSubsystemType<GameInstanceSubsystem, NeedyGameSubsystem>(
+                "NeedyGame", Span<const SubsystemKey>(needs))};
+        SubsystemCatalogOffer<GameInstanceSubsystemCatalog> offer;
+        REQUIRE(offer.Offer(host.Services().Find<GameInstanceSubsystemCatalog>(), "NeedyTests",
+                            Span<const GameInstanceSubsystemType>(needy)));
+        StartFixture dependent;
+        dependent.game.moduleSubsystems = true;
+        CHECK(dependent.Start().Error() == ErrorCode::InvalidArgument);
+        CHECK(dependent.client->Instance().IsNull());
+        CHECK(
+            logs.AnyErrorHas("GameInstance subsystem NeedyGame", "module NeedyTests", "requires"));
+    }
+
+    {
+        StartLogs logs;
+        LogInstallScope installed(logs.logs);
+        static const SubsystemKey needs[] = {SubsystemKeyOf<UnlistedWorldSubsystem>()};
+        static const LocalPlayerSubsystemType needy[] = {
+            MakeSubsystemType<LocalPlayerSubsystem, NeedyPlayerSubsystem>(
+                "NeedyPlayer", Span<const SubsystemKey>(needs))};
+        SubsystemCatalogOffer<LocalPlayerSubsystemCatalog> offer;
+        REQUIRE(offer.Offer(host.Services().Find<LocalPlayerSubsystemCatalog>(), "NeedyTests",
+                            Span<const LocalPlayerSubsystemType>(needy)));
+        StartFixture dependent;
+        dependent.game.moduleSubsystems = true;
+        CHECK(dependent.Start().Error() == ErrorCode::InvalidArgument);
+        CHECK(dependent.client->Instance().IsNull());
+        CHECK(
+            logs.AnyErrorHas("LocalPlayer subsystem NeedyPlayer", "module NeedyTests", "requires"));
+    }
+}
+
+// 엔진 묶음을 내렸다 다시 시작하면(마지막 Engine 종료 → 새 Engine) catalog가 다시 채워지고 새
+// OnEngineStart가 같은 World 목록(이름 순서까지)을 모은다. 멈춘 동안 catalog 서비스가 없다.
+TEST(GameStart_ModuleSubsystemsAfterRestart) {
+    constexpr int Rounds = 2;
+    SystemAllocator allocator;
+    Array<WorldSubsystemType> firstRound(allocator);
+    for (int round = 0; round < Rounds; ++round) {
+        StartFixture fixture;
+        fixture.game.moduleSubsystems = true;
+        REQUIRE(fixture.Start());
+        CHECK(fixture.WorldHas<PhysicsWorldSubsystem>());
+        const Span<const WorldSubsystemType> worlds = fixture.client->WorldSubsystemTypes();
+        for (const char* name : EngineOfferedWorldSubsystems) {
+            CHECK(CountName(worlds, name) == 1);
+        }
+
+        if (round == 0) {
+            REQUIRE(firstRound.TryAppend(worlds));
+        } else {
+            CHECK(SameNames(Span<const WorldSubsystemType>(firstRound.Data(), firstRound.Size()),
+                            worlds));
+        }
+
+        const WorldSubsystemCatalog* catalog = fixture.Services().Find<WorldSubsystemCatalog>();
+        REQUIRE(catalog != nullptr);
+        CHECK(catalog->OwnerOf(SubsystemKeyOf<PhysicsWorldSubsystem>()) == StringView("Physics"));
+        REQUIRE(fixture.engine->Shutdown());
+        CHECK(fixture.Services().Find<WorldSubsystemCatalog>() == nullptr);
+    }
 }
 
 } // namespace gameplay_game_start_config_tests_file
