@@ -1,6 +1,7 @@
 #include <Core/Move.h>
 #include <SparksVm/Opcode.h>
 #include <SparksVm/VmSession.h>
+#include "VmReloadConvert.h"
 
 // hot reload의 구현이다(Docs/Design/SparksReload.ko.md — LC7a·LC7b): 새 revision 계획·적용(필드
 // migration·구독 연결 재구성 — R2), 이전 revision 코드(Keep 실행)의 필드 위치 번역, revision 참조
@@ -14,6 +15,9 @@ namespace {
 constexpr uint8 VmFieldRemoved = 0; // 어느 새 필드의 원천도 아니다
 constexpr uint8 VmFieldMoved = 1;   // 타입·형태·배치가 같은 새 필드로 옮긴다
 constexpr uint8 VmFieldLost = 2;    // 새 필드의 원천이지만 형식이 바뀌었다(새 기본값)
+// 새 필드의 원천이고 표기·배치는 같지만 Sparks enum·struct 배치가 바뀌었다(값 변환 — ScriptRuntime
+// 28장 32.18절 EI6b4c). 옛 코드의 필드 번역은 닿지 않는다(fieldMap 없음 — 손실처럼 필드 깨짐).
+constexpr uint8 VmFieldConverted = 3;
 
 // 문자열 번호의 글자다(NoIndex면 빈 글자).
 StringView VmText(const BytecodeModule& module, uint32 index) noexcept {
@@ -367,10 +371,19 @@ Result<void> VmSession::PlanModule(VmReloadPlan::Entry& entry, StringBuilderBase
 
             const BytecodeTypeField& was = before.classFields[source];
             const BytecodeTypeField& now = after.classFields[field];
-            const bool same = VmText(after, now.type) == VmText(before, was.type) &&
-                              VmText(after, now.shape) == VmText(before, was.shape) &&
-                              now.bank == was.bank && now.slots == was.slots;
-            entry.fate[source] = same ? VmFieldMoved : VmFieldLost;
+            const bool layout = VmText(after, now.type) == VmText(before, was.type) &&
+                                now.bank == was.bank && now.slots == was.slots;
+            const bool same = layout && VmText(after, now.shape) == VmText(before, was.shape);
+            // 형태만 다르면(Sparks enum·struct 배치) 단일 값은 변환한다(EI6b4c1 — 컨테이너는 c2).
+            bool convert = false;
+            if (layout && !same) {
+                const VmReloadConverter probe(execution_, before, *entry.fresh, *allocator_);
+                const VmConvertKind kind = probe.Classify(VmText(after, now.type));
+                convert = kind == VmConvertKind::Enum || kind == VmConvertKind::OptionalEnum ||
+                          kind == VmConvertKind::Struct || kind == VmConvertKind::OptionalStruct;
+            }
+
+            entry.fate[source] = same ? VmFieldMoved : convert ? VmFieldConverted : VmFieldLost;
             entry.fieldMap[source] = same ? field : NoBytecodeIndex;
         }
 
@@ -1235,6 +1248,7 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan) noexcept {
     uint32 moved = 0;
     uint32 defaulted = 0;
     uint32 lost = 0;
+    uint32 converted = 0;
     uint32 removed = 0;
     for (uint32 instance = 0; instance < instances_.Size(); ++instance) {
         const Instance& entry = instances_[instance];
@@ -1416,8 +1430,50 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan) noexcept {
                     }
 
                     ++defaulted;
+                } else if (source != NoBytecodeIndex && pair.fate[source] == VmFieldConverted) {
+                    // 변환(32.18절 c-D3): 쓴 필드만 옛 값을 새 배치로 옮긴다(쓰지 않았으면 새
+                    // 기본값). 변환 버퍼는 새 저장소가 쥔다 — 실패면 준비 전체를 버린다.
+                    const BytecodeTypeField& previous = before.classFields[source];
+                    const usize from = usize(oldStart[at][previous.bank]) + previous.offset;
+                    if (VmBitOf(entry.written, oldBase[previous.bank] + from)) {
+                        VmReloadConverter converter(execution_, before, *pair.fresh, *allocator_);
+                        const StringView text = VmText(after, declared.type);
+                        const VmConvertKind kind = converter.Classify(text);
+                        if (kind == VmConvertKind::Enum) {
+                            target.scalars[to] = converter.Enum(text, entry.scalars[from]);
+                        } else if (kind == VmConvertKind::OptionalEnum) {
+                            target.scalars[to] = entry.scalars[from];
+                            target.scalars[to + 1] =
+                                entry.scalars[from] != 0
+                                    ? converter.Enum(text, entry.scalars[from + 1])
+                                    : entry.scalars[from + 1];
+                        } else if (kind == VmConvertKind::OptionalStruct &&
+                                   entry.buffers[from] == nullptr) {
+                            target.buffers[to] = nullptr;
+                        } else {
+                            VmBuffer* made =
+                                converter.Struct(text, entry.buffers[from],
+                                                 chainDefaults[at]->buffers[declared.offset]);
+                            if (made == nullptr) {
+                                discard();
+                                return Outcome::Failure(converter.Error());
+                            }
+
+                            target.buffers[to] = made;
+                        }
+
+                        for (uint32 index = 0; index < declared.slots; ++index) {
+                            VmSetBit(target.written, newBase[declared.bank] + to + index);
+                        }
+
+                        converted += converter.Lossy() ? 0 : 1;
+                        lost += converter.Lossy() ? 1 : 0;
+                        continue;
+                    }
+
+                    ++defaulted;
                 } else if (source != NoBytecodeIndex) {
-                    ++lost; // 형식이 바뀌었다(무손실 변환은 EI — 새 기본값)
+                    ++lost; // 형식이 바뀌었다(변환 범위 밖 — 새 기본값)
                 } else {
                     ++defaulted; // 새 필드
                 }
@@ -1564,6 +1620,7 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan) noexcept {
     report.moved = moved;
     report.defaulted = defaulted;
     report.lost = lost;
+    report.converted = converted;
     report.removed = removed;
     // 옮기지 않은 유지 자원 필드(손실·삭제)를 선언 역순(파생 → 기반, 뒤 필드부터)으로 멈추고 옛
     // 저장소의 Buf를 놓는다(옮긴 값은 새 저장소가 자기 참조를 쥐었다).

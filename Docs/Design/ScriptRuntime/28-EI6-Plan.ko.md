@@ -456,3 +456,15 @@
 - **c-D5 보고:** `VmReloadReport::converted`(손실 없이 변환한 필드)를 더한다. 일부라도 손실이면(삭제된 case·바뀐 멤버 표기·c2 몫) `lost`로 센다(값은 변환한 만큼 남는다). `.run`·ScriptRuntime 적용 로그에 converted를 더한다.
 - **c-D6 엔진 쪽:** ScriptRuntime은 VM 저장소를 새 클래스 revision 함수표로 읽으므로 변경이 없다(로그·시험만).
 - **시험:** VM conformance `ReloadFields`(Stats 멤버 추가 뒤 쓴 Level 유지, enum case 순서 변경 뒤 이름 대응), 새 `ReloadConvert` 사례(enum case 추가·삭제(첫 case·손실)·재배열, `E?` 있음·없음, struct 멤버 추가·삭제·재배열·표기 변경(손실)·`@formerly` 이름 변경, 중첩 struct, `S?` null·값, 쓰지 않은 필드는 기본값, 변환 필드를 참조하는 Keep 실행 취소, `$default`로 바탕을 만드는 `S?`), 할당 실패 전수. ScriptRuntime `ScriptReload_StructRevision`·`ScriptReload_EnumRevision`이 쓴 값 유지를 본다.
+
+### 32.19 EI6b4c1 구현 — 단일 값 변환(개정 253)
+
+2026-12-15 구현. 32.18절 c-D1–c-D6이고 아래만 더 정했다.
+
+- **변환기(`SparksVm/Private/VmReloadConvert.h`·`.cpp` `VmReloadConverter`):** 옛 bytecode 모듈과 새 연결 모듈의 TYPE 표로 동작한다. `Classify(표기)`는 `Plain`(Sparks enum·struct를 담지 않은 표기 — 표기를 `<>,? `로 끊어 TYPE 이름과 대조), `Enum`·`OptionalEnum`·`Struct`·`OptionalStruct`, 그 밖(컨테이너 안 Sparks 형식 — c2)은 `Other`다. struct는 옛·새 배치가 같으면(멤버 수·이름·표기·bank·slot, 재귀 깊이 32에서 같다고 본다) 판정이 "옮김"이고 변환하지 않는다. 결과 버퍼는 `VmExecution::NewStruct`로 만든다(새 저장소의 Buf처럼 자기 참조). 손실은 `Lossy()`로 모은다(값은 변환한 만큼 남는다 — c-D5).
+- **계획:** 계획 단계가 같은 변환기(시험용)로 형식을 가르고, 형태 표기만 다른 c1 필드를 `VmFieldConverted`(3)로 둔다.
+- **적용:** 새 저장소 채우기에서 변환 필드는 쓰기 bit가 있으면 변환하고(바탕은 그 클래스 기본값 레코드의 필드 값 — null `S?`면 `$default`), bit를 옮긴 뒤 손실이 없으면 converted, 있으면 lost로 센다. 쓰기 bit가 없으면 defaulted다. 실패(할당·`$default`)는 새 저장소를 버리고 오류를 돌려준다(c-D4 — 아무것도 바뀌지 않는다).
+- **보고:** `VmReloadReport::converted`, `.run` reload 줄 `lost N, converted N, removed N`, ScriptRuntime 적용 로그 `{Converted} fields converted, {Lost} fields lost`.
+- **시험:** conformance 새 `Run/ReloadConvert`(enum case 추가·삭제·재배열, `E?` 있음·없음, struct 멤버 추가·삭제·재배열·표기 변경(손실)·`@formerly`, 중첩 struct, `S?` null·값, 쓰지 않은 필드 기본값, 변환 필드를 읽는 Keep 실행 취소 — `converted 5, lost 2, cancelled 1`), `ReloadFields` golden 갱신(converted 2), `SparksConformance_RunGoldenAllocationFailureReloadConvert`(할당 실패 전수 — 실패면 OutOfMemory·누수 0·다음 시도 기대값 같음). ScriptRuntime `ScriptReload_StructRevision`·`…Pending`·`…Rollback`·`…AllocationFailures`가 Tick이 쓴 `P.A`의 유지를, `ScriptReload_EnumRevision`이 case를 앞에 더해 번호가 바뀐 `Calm`의 이름 대응을 본다.
+- 결과: SparksConformance 22, ScriptReload 18, Sparks 418, Script 337 통과.
+- 다음: EI6b4c2(컨테이너 원소·키·값 변환 — Set·Map 색인 재구성).
