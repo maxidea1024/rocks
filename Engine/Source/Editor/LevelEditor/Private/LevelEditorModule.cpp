@@ -42,6 +42,7 @@ Result<SharedPtr<ui::Element>> MakeOutlinerPanel(const PanelContext& context) no
 
     panel.Value()->SetMenus(context.menus);
     panel.Value()->SetCommands(context.commands);
+    panel.Value()->SetMainFrameCommands(context.mainFrameCommands);
     if (auto ready = panel.Value()->Initialize(); !ready) {
         Log::Error(LogLevelEditor, "The Outliner panel could not be built ({Error})",
                    ErrorCodeName(ready.Error()));

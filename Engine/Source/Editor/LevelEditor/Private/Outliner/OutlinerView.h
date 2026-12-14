@@ -15,8 +15,10 @@
 #include <UiFramework/Lists/ColumnSortMode.h>
 
 namespace rocks::ui {
+class Button;
 class CommandList;
 class HeaderRow;
+class HorizontalStack;
 class MenuAnchor;
 class MenuBuilder;
 class SearchBox;
@@ -92,6 +94,14 @@ public:
     // 간다(Rename·Delete 키와 명령 항목이 빠진다).
     void SetCommands(EditorCommands* commands) noexcept {
         shellCommands_ = commands;
+    }
+
+    // 셸 창 단위 명령 목록이다(셸 PanelContext::mainFrameCommands — Initialize 전에 준다,
+    // Docs/Design/RocksStrata 38장 STD207·세부 6). 있으면 레벨이 없을 때 안내 글 아래에 New
+    // Level...·Open Level... 단추를 두고 그 명령을 실행한다(켜짐은 명령을 따른다). null이면 단추를
+    // 두지 않는다(셸 밖 시험).
+    void SetMainFrameCommands(SharedPtr<const ui::CommandList> commands) noexcept {
+        mainFrameCommands_ = Move(commands);
     }
 
     // 범위 명령 목록이다(없을 수 있다 — self-test·문맥 메뉴).
@@ -171,6 +181,15 @@ private:
     Result<void> BuildTopBar() noexcept;
     Result<void> BuildHeader() noexcept;
     Result<void> BuildTree() noexcept;
+    // 레벨이 없을 때의 자리(안내 글·New Level·Open Level 단추)를 만들어 붙인다(38장 세부 6 —
+    // OutlinerViewEmpty.cpp).
+    Result<void> BuildEmptyArea() noexcept;
+    // 명령 id의 빈 화면 단추를 단추 줄에 더한다. 정의가 없으면 Error 뒤 빼고 Success다.
+    Result<void> AddEmptyAction(Guid id) noexcept;
+    // 빈 화면 간격을 테마 값으로 맞춘다(ApplyStyles).
+    void ApplyEmptySpacing(float gap) noexcept;
+    // 명령 목록이 있으면 단추 둘이 있는지 본다(SelfCheck).
+    bool CheckEmptyArea() const noexcept;
     // 지금 레벨 문서(revision·선택)를 구독한다(앞 문서는 이미 닫혔다 — 풀지 않고 잊는다).
     void WatchDocument() noexcept;
     // 프레임 타이머를 건다(이미 있으면 그대로). 화면 트리에 붙지 않았으면 NotReady다.
@@ -229,6 +248,11 @@ private:
     SharedPtr<ui::TreeView> tree_;
     SharedPtr<ui::TextLabel> footer_;
     SharedPtr<ui::TextLabel> empty_;
+    // 레벨이 없을 때 가운데에 보이는 자리다(안내 글 + 단추 줄).
+    SharedPtr<ui::VerticalStack> emptyArea_;
+    SharedPtr<ui::HorizontalStack> emptyRow_;
+    SharedPtr<const ui::CommandList> mainFrameCommands_;
+    Array<SharedPtr<ui::Button>> emptyButtons_;
     SharedPtr<ui::MenuAnchor> contextMenu_;
     MenuRegistry* menus_ = nullptr;
     EditorCommands* shellCommands_ = nullptr;

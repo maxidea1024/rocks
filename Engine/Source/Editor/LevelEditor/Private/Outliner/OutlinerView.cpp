@@ -12,6 +12,7 @@
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/Styles/MetricStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Application/UiTimer.h>
@@ -66,7 +67,8 @@ ui::StackSlot OutlinerPaddedSlot() noexcept {
 OutlinerView::OutlinerView(Allocator& allocator, EditorLevelSession& session,
                            SharedPtr<ui::TextShaper> shaper, EditorAssetSession* assets) noexcept
     : Element(allocator), allocator_(allocator), session_(session), assets_(assets),
-      shaper_(Move(shaper)), model_(allocator), expandedBeforeFilter_(allocator) {
+      shaper_(Move(shaper)), model_(allocator), emptyButtons_(allocator),
+      expandedBeforeFilter_(allocator) {
 }
 
 OutlinerView::~OutlinerView() noexcept {
@@ -142,7 +144,7 @@ Result<void> OutlinerView::Initialize() noexcept {
     }
 
     if (built) {
-        built = TryAddChild(empty_);
+        built = BuildEmptyArea();
     }
 
     if (built) {
@@ -452,11 +454,11 @@ void OutlinerView::Rebuild() noexcept {
 
 void OutlinerView::ShowLevel(bool open) noexcept {
     const ui::Visibility stack = open ? ui::Visibility::Visible : ui::Visibility::Collapsed;
-    const ui::Visibility empty =
-        open ? ui::Visibility::Collapsed : ui::Visibility::HitTestInvisible;
-    if (stack_->GetVisibility() != stack || empty_->GetVisibility() != empty) {
+    // 빈 자리는 단추를 누를 수 있어야 한다(38장 STD207).
+    const ui::Visibility empty = open ? ui::Visibility::Collapsed : ui::Visibility::Visible;
+    if (stack_->GetVisibility() != stack || emptyArea_->GetVisibility() != empty) {
         stack_->SetVisibility(stack);
-        empty_->SetVisibility(empty);
+        emptyArea_->SetVisibility(empty);
         InvalidateLayout();
     }
 }
@@ -561,8 +563,12 @@ bool OutlinerView::SelfCheck(const PanelSelfCheckContext& context) noexcept {
     };
     const bool open = session_.IsOpen();
     if (open != (stack_->GetVisibility() == ui::Visibility::Visible) ||
-        open == (empty_->GetVisibility() != ui::Visibility::Collapsed)) {
+        open == (emptyArea_->GetVisibility() != ui::Visibility::Collapsed)) {
         fail("the Outliner shows its tree only while a level is open");
+    }
+
+    if (!CheckEmptyArea()) {
+        fail("the Outliner empty view has the New Level and Open Level buttons");
     }
 
     if (!open && model_.ItemCount() != 0) {
@@ -621,9 +627,9 @@ Result<void> OutlinerView::Arrange(const ui::Geometry& geometry) noexcept {
         arranged =
             stack_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {1, 0, 0, 1, 0, 0}, {}, {}));
     } else {
-        // 안내 글은 가운데에 둔다(UE SSceneOutliner 빈 목록 글).
-        const Vec2 size = empty_->GetDesiredSize();
-        arranged = empty_->ArrangeIfNeeded(geometry.MakeChild(
+        // 안내 글·단추는 가운데에 둔다(UE SSceneOutliner 빈 목록 글).
+        const Vec2 size = emptyArea_->GetDesiredSize();
+        arranged = emptyArea_->ArrangeIfNeeded(geometry.MakeChild(
             size,
             {1, 0, 0, 1, (geometry.size.x - size.x) * 0.5f, (geometry.size.y - size.y) * 0.5f}, {},
             {}));
@@ -648,6 +654,7 @@ Result<void> OutlinerView::OnPaintOverlay(ui::PaintList& list, int32 layer) cons
 
 void OutlinerView::ApplyStyles(const ui::UiHostServices& host) noexcept {
     areaHint_.ApplyStyles(host);
+    ApplyEmptySpacing(host.Metric(ui::CustomDialogButtonGapMetric));
 }
 
 } // namespace rocks::editor

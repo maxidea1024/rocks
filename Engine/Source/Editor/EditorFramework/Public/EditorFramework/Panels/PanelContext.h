@@ -6,6 +6,7 @@
 
 namespace rocks::ui {
 
+class CommandList;
 class TextShaper;
 
 } // namespace rocks::ui
@@ -62,6 +63,10 @@ struct PanelContext {
     // 셸 명령 등록부다(패널 범위 명령 목록의 Generic 정의·바인딩 — 26장 STD88, 셸 모듈 수명).
     // 패널보다 오래 산다. 없을 수 있다(그때 패널은 Warning 뒤 명령 키·명령 항목 없이 돈다).
     EditorCommands* commands = nullptr;
+    // 셸 창 단위 명령 목록이다(File New Level·Open Level 등 — Docs/Design/RocksStrata 38장
+    // STD207·세부 6, 셸 수명). 쥐어도 된다. 패널은 Execute·IsEnabled·정의 문구만 쓴다(매핑을 바꾸지
+    // 않는다). 없을 수 있다(셸 밖 시험 패널 — 그때 이 명령을 부르는 단추가 없다).
+    SharedPtr<const ui::CommandList> mainFrameCommands{};
     // 셸 알림 서비스다(27장 STD93 — 셸 모듈 수명). 패널보다 오래 산다. 없을 수 있다(셸 밖 시험
     // 패널).
     EditorNotifications* notifications = nullptr;

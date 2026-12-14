@@ -458,6 +458,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .levels = &levels.Session(),
                                        .menus = &menus,
                                        .commands = &commands,
+                                       .mainFrameCommands = levels.MainFrameCommandList(),
                                        .notifications = &notifications,
                                        .assetBrowsing = &assetBrowsing,
                                        .saving = &folderSaving,
