@@ -4,7 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <Meta/Annotations.h>
 #include <Navigation/NavLink.h>
-#include <World/Primitives/PrimitiveComponent.h>
+#include <Navigation/NavLinkSourceComponent.h>
 
 namespace rocks {
 
@@ -27,24 +27,20 @@ namespace rocks {
 //
 // 스레드: World의 게임 스레드 전용이다.
 ROCKS_CLASS()
-class ROCKS_NAVIGATION_API NavLinkComponent : public PrimitiveComponent {
+class ROCKS_NAVIGATION_API NavLinkComponent : public NavLinkSourceComponent {
     ROCKS_GENERATED_BODY()
 
 public:
-    // 클래스 기본 충돌 profile이다(UE UNavLinkComponent — 충돌 없음).
-    static constexpr const char* LinkCollisionProfileName = "NoCollision";
-
     // 기본 link 하나로 만든다(할당 실패면 link가 없다).
     explicit NavLinkComponent(Allocator& allocator) noexcept;
-
-    StringView DefaultCollisionProfileName() const noexcept override {
-        return StringView(LinkCollisionProfileName);
-    }
 
     // link 목록이다(컴포넌트 공간).
     Span<const NavLink> Links() const noexcept {
         return links.View();
     }
+
+    // links를 그대로 붙인다.
+    Result<void> AppendNavigationLinks(Array<NavLink>& out) const noexcept override;
 
     // link 목록을 바꾸고 DataChanged를 알린다(UE UpdateNavigationData). 오류: OutOfMemory(목록은
     // 그대로다).
@@ -58,9 +54,6 @@ protected:
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
 
 private:
-    // 경계를 다시 계산하게 하고 navigation에 DataChanged를 알린다.
-    void NotifyLinksChanged() noexcept;
-
     ROCKS_PROPERTY(Edit, Category = "Navigation", Help = "Point links in the component space.")
     Array<NavLink> links;
 };

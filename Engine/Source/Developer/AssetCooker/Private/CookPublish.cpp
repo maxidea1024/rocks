@@ -123,6 +123,31 @@ Result<void> HashPath(platform::FileSystem& files, StringView path, Allocator& a
     return hashed;
 }
 
+// 기록 항목의 파일 하나가 디스크에 그대로 있는지 본다(재사용 판정). 확인 표지가 있으면 존재·
+// 크기만(SHA 생략 — 22.4절 5 "AS5d 세부"), 없으면 크기·SHA-256까지 본다. 없거나 읽을 수 없거나
+// 다르면 same은 거짓이다. 오류: 할당 실패뿐이다(IO 오류는 다시 쿠킹 사유).
+Result<void> SameReusedFile(platform::FileSystem& files, StringView path, Allocator& allocator,
+                            bool verified, uint64 expectedBytes, const ContentHash& expectedSha,
+                            bool& same) noexcept {
+    if (verified) {
+        platform::FileInfo info;
+        const platform::FileStatus status = files.Stat(path.Data(), path.ByteCount(), info);
+        same = static_cast<bool>(status) && info.type == platform::FileType::File &&
+               info.size == expectedBytes;
+        return Result<void>::Success();
+    }
+
+    ContentHash digest;
+    uint64 bytes = 0;
+    auto hashed = HashPath(files, path, allocator, digest, bytes);
+    if (!hashed && hashed.Error() == ErrorCode::OutOfMemory) {
+        return hashed;
+    }
+
+    same = hashed && bytes == expectedBytes && digest == expectedSha;
+    return Result<void>::Success();
+}
+
 // 디렉터리 열거 문맥이다(파일 이름·디렉터리 이름을 모은다 — 링크는 따라가지 않는다).
 struct Listing {
     explicit Listing(Allocator& allocator) noexcept : files(allocator), directories(allocator) {
@@ -775,6 +800,14 @@ Result<void> CookPublisher::SyncDirectories() noexcept {
 }
 
 Result<void> CookPublisher::RemoveUnreferenced(const CookedManifest& manifest) noexcept {
+    if (!begun_ || finished_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return RemoveFiles(manifest);
+}
+
+Result<void> CookPublisher::RemoveFiles(const CookedManifest& manifest) noexcept {
     platform::FileSystem& files = *config_.files;
     // 새 매니페스트가 가리키는 파일 경로(쿠킹 루트 기준) 목록이다(정렬 — 이진 탐색).
     Array<String> referenced(*allocator_);
@@ -1064,7 +1097,7 @@ Result<void> CookPublisher::Finish(const CookedManifest* merge,
 
     published_ = true;
     if (merge == nullptr) {
-        if (auto cleaned = RemoveUnreferenced(manifest); !cleaned) {
+        if (auto cleaned = RemoveFiles(manifest); !cleaned) {
             return cleaned;
         }
     }
@@ -1080,6 +1113,13 @@ Result<void> PlanCookReuse(Allocator& allocator, const CookReuseRequest& request
     out.count = 0;
     if (request.files == nullptr || request.targets == nullptr || request.keys == nullptr ||
         request.keys->keys.Size() != request.targets->targets.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 확인 표지는 existing 항목과 같은 수다(비면 없음 — 22.4절 5 "AS5d 세부").
+    if (!request.verified.IsEmpty() &&
+        (request.existing == nullptr ||
+         request.verified.Size() != request.existing->entries.Size())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -1111,6 +1151,10 @@ Result<void> PlanCookReuse(Allocator& allocator, const CookReuseRequest& request
             continue;
         }
 
+        // 이번 세션에 확인한 파일은 SHA를 다시 재지 않는다(존재·크기는 본다).
+        const bool verified =
+            !request.verified.IsEmpty() &&
+            request.verified[static_cast<usize>(entry - existing->entries.Data())] != 0;
         PathBuilder path(allocator);
         const StringView pieces[] = {request.cookedRoot, "/"};
         Result<void> built = AppendAll(path, pieces);
@@ -1122,15 +1166,14 @@ Result<void> PlanCookReuse(Allocator& allocator, const CookReuseRequest& request
             return built;
         }
 
-        ContentHash digest;
-        uint64 bytes = 0;
-        auto hashed = HashPath(*request.files, path.View(), allocator, digest, bytes);
-        if (!hashed && hashed.Error() == ErrorCode::OutOfMemory) {
-            return hashed;
+        // 없거나 읽을 수 없거나 다르면 다시 쿠킹한다(시나리오 27).
+        bool same = false;
+        if (auto checked = SameReusedFile(*request.files, path.View(), allocator, verified,
+                                          entry->packageBytes, entry->packageHash, same);
+            !checked) {
+            return checked;
         }
 
-        // 없거나 읽을 수 없거나 다르면 다시 쿠킹한다(시나리오 27).
-        bool same = hashed && bytes == entry->packageBytes && digest == entry->packageHash;
         // sidecar·선택 sidecar도 같아야 한다(AS 20.5 5·21.1 6 — 그 파일만 지워지거나 바뀌어도 다시
         // 쿠킹, 쿠킹 루트는 만드는 쪽이라 선택 파일도 있어야 한다).
         for (uint32 file = 0; same && file < SidecarKindCount; ++file) {
@@ -1154,15 +1197,11 @@ Result<void> PlanCookReuse(Allocator& allocator, const CookReuseRequest& request
                 return sidecarBuilt;
             }
 
-            ContentHash sidecarDigest;
-            uint64 sidecarBytes = 0;
-            auto sidecarHashed =
-                HashPath(*request.files, sidecar.View(), allocator, sidecarDigest, sidecarBytes);
-            if (!sidecarHashed && sidecarHashed.Error() == ErrorCode::OutOfMemory) {
-                return sidecarHashed;
+            if (auto checked = SameReusedFile(*request.files, sidecar.View(), allocator, verified,
+                                              expectedBytes, expectedSha, same);
+                !checked) {
+                return checked;
             }
-
-            same = sidecarHashed && sidecarBytes == expectedBytes && sidecarDigest == expectedSha;
         }
 
         if (same) {

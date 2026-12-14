@@ -401,6 +401,8 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
       simpleSpriteFailedReports_(allocator) {
+    // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
+    renderer.SetVoxelConeTracingSettings(desc.voxelConeTracing);
 }
 
 RendererGpu::~RendererGpu() = default;
@@ -5047,7 +5049,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 continue;
             }
 
-            if (auto injected = AddVoxelInjection(graph, cache, *renderScene, voxelState, retired);
+            if (auto injected = AddVoxelInjection(graph, cache, *renderScene, voxelState,
+                                                  sampledAtlas, retired);
                 !injected) {
                 return injected;
             }

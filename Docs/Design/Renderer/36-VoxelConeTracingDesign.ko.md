@@ -369,3 +369,9 @@ C11 9절은 최세밀 단계를 무방향으로 두고, 위 단계는 6 주방�
   - `VoxelConeTracingSettings::sunShadowMap`·CVar `render.voxel_gi.sun_shadow_map`(0), `ShadowViewKind::VoxelSun`·`IsOrthographicShadow`(투영·caster 판정·linear 깊이·전이 배율·수신 bias·깊이 pass 광원 쪽 clamp), `MakeVoxelSunShadow`·`MakeVoxelSunLevel`, VoxelSun은 캐시·정적 몫 나눔·광원 그림자 칸에서 뺀다.
   - 재질 voxel화가 slice 깊이를 법선 MRT a에, 모으기 CS가 표면 깊이를 albedo a·깊이 축을 emissive a에 쓴다. `VoxelSunVisibilityReference`와 `InjectVoxelRadianceReference`의 선택 인자 `VoxelSunShadowSource`를 두었다(주입 GPU는 BW5e2까지 그대로 — 결과 byte 그대로).
   - 단위 `ShadowSetup_VoxelSunProjection`·`VoxelConeTracing_SunShadowVisibility`가 통과한다. 장면 V 재질 대조는 깊이 축(0–3 정수, 축이 있으면 방향 법선·축 정렬 법선의 주축)을 보고 형식 넷 모두 방향 voxel 4,794개 전부 축이 있고 어긋남 0이다.
+- **BW5e2 구현 기록(개정 393).** 설계대로다.
+  - `Renderer::SetVoxelConeTracingSettings`(RendererGpu 생성 때), `BuildShadows`가 VCT view마다 단계마다 VoxelSun view를 목록 끝에 붙인다. 주입 CS는 `voxelSunDepth`(장면 그림자 atlas — 없으면 1×1 대체)와 광원 표 뒤 태양 자료를 읽는다. `AddVoxelInjection`이 단계별 world 자료·`PathTracingInvalidation`·켬 여부로 바뀐 단계를 고른다.
+  - `VoxelMaxLevels`를 공개 상수로 옮겼다(view 상태 단계 배열).
+  - 단위 `RendererShadows_VoxelSunViews`(VCT view만 단계마다, CSM 뒤, 광원 칸 단 넷 그대로, 끄면 없음)가 통과한다.
+  - 장면 V 태양 맵 run(모드 1, `sunShadowMap` 켬 — directional이 처음부터 그림자를 드리운다)은 직접광 프레임 그림자 atlas(D16)·VoxelSun 자료를 읽어 CPU 주입과 대조한다(D3D12 5,210 voxel 어긋남 0). 맵을 쓴 voxel 2,401개 가운데 voxel 광선과 다른 값이 1,956개이고, 두 방식 CPU 가시성이 같은 빛 받은 voxel 2,198개는 voxel 광선 run과 radiance가 같다(어긋남 0).
+- **BW5 끝.** BW5a–BW5e를 모두 들였다(36.6절 표).

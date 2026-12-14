@@ -67,7 +67,8 @@ struct NavRecastInput {
           triangleBounds(NavigationAllocator()), linkVerts(NavigationAllocator()),
           linkRadii(NavigationAllocator()), linkFlags(NavigationAllocator()),
           linkAreas(NavigationAllocator()), linkDirections(NavigationAllocator()),
-          linkOwners(NavigationAllocator()), linkSkips(NavigationAllocator()) {
+          linkUserIds(NavigationAllocator()), linkOwners(NavigationAllocator()),
+          linkSkips(NavigationAllocator()) {
     }
 
     Array<float> vertices;
@@ -80,6 +81,8 @@ struct NavRecastInput {
     Array<unsigned short> linkFlags;
     Array<unsigned char> linkAreas;
     Array<unsigned char> linkDirections;
+    // smart link id다(NavOffMeshLink::userId — Detour offMeshConUserID, 6.11절).
+    Array<unsigned int> linkUserIds;
     Array<uint32> linkOwners;
     // 0이 아니면 어느 tile에도 넣지 않고 보고하는 link다(NavLinkSkip — 6.3.1절 개정 54·55).
     Array<uint8> linkSkips;
@@ -208,8 +211,8 @@ Result<void> ConvertLinks(const NavGeometry& geometry, const Vec3d& origin,
 
     if (!input.linkVerts.TryReserve(count * NavLinkFloats) || !input.linkRadii.TryReserve(count) ||
         !input.linkFlags.TryReserve(count) || !input.linkAreas.TryReserve(count) ||
-        !input.linkDirections.TryReserve(count) || !input.linkOwners.TryReserve(count) ||
-        !input.linkSkips.TryReserve(count)) {
+        !input.linkDirections.TryReserve(count) || !input.linkUserIds.TryReserve(count) ||
+        !input.linkOwners.TryReserve(count) || !input.linkSkips.TryReserve(count)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -253,6 +256,7 @@ Result<void> ConvertLinks(const NavGeometry& geometry, const Vec3d& origin,
         (void)input.linkFlags.TryPushBack(areas.Flags(link.area));
         (void)input.linkAreas.TryPushBack(link.area);
         (void)input.linkDirections.TryPushBack(link.bidirectional ? 1 : 0);
+        (void)input.linkUserIds.TryPushBack(link.userId);
         (void)input.linkOwners.TryPushBack(link.owner);
         const double startHeight = static_cast<double>(points[1]);
         NavLinkSkip skip = NavLinkSkip::Kept;
@@ -610,7 +614,8 @@ struct NavTileBuffers {
         : triangles(NavigationAllocator()), areas(NavigationAllocator()),
           boxes(NavigationAllocator()), linkVerts(NavigationAllocator()),
           linkRadii(NavigationAllocator()), linkFlags(NavigationAllocator()),
-          linkAreas(NavigationAllocator()), linkDirections(NavigationAllocator()) {
+          linkAreas(NavigationAllocator()), linkDirections(NavigationAllocator()),
+          linkUserIds(NavigationAllocator()) {
     }
 
     Array<int> triangles;
@@ -622,6 +627,7 @@ struct NavTileBuffers {
     Array<unsigned short> linkFlags;
     Array<unsigned char> linkAreas;
     Array<unsigned char> linkDirections;
+    Array<unsigned int> linkUserIds;
 };
 
 // 점이 Recast x·z 범위(경계 포함) 안인지다.
@@ -638,6 +644,7 @@ ErrorCode SelectTileLinks(const NavRecastInput& input, const float* bmin, const 
     buffers.linkFlags.Clear();
     buffers.linkAreas.Clear();
     buffers.linkDirections.Clear();
+    buffers.linkUserIds.Clear();
     for (usize i = 0; i < input.linkOwners.Size(); ++i) {
         const float* points = &input.linkVerts[i * NavLinkFloats];
         if (input.linkSkips[i] != static_cast<uint8>(NavLinkSkip::Kept) ||
@@ -649,7 +656,8 @@ ErrorCode SelectTileLinks(const NavRecastInput& input, const float* bmin, const 
             !buffers.linkRadii.TryPushBack(input.linkRadii[i]) ||
             !buffers.linkFlags.TryPushBack(input.linkFlags[i]) ||
             !buffers.linkAreas.TryPushBack(input.linkAreas[i]) ||
-            !buffers.linkDirections.TryPushBack(input.linkDirections[i])) {
+            !buffers.linkDirections.TryPushBack(input.linkDirections[i]) ||
+            !buffers.linkUserIds.TryPushBack(input.linkUserIds[i])) {
             return ErrorCode::OutOfMemory;
         }
     }
@@ -842,6 +850,7 @@ ErrorCode BuildTile(NavTileTask& task, const navigation::NavBuildPlan& plan,
     params.offMeshConFlags = buffers.linkFlags.Data();
     params.offMeshConAreas = buffers.linkAreas.Data();
     params.offMeshConDir = buffers.linkDirections.Data();
+    params.offMeshConUserID = buffers.linkUserIds.Data();
     params.offMeshConCount = static_cast<int>(buffers.linkRadii.Size());
 
     if (!dtCreateNavMeshData(&params, &task.data, &task.dataSize)) {

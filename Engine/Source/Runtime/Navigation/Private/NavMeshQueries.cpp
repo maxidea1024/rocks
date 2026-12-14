@@ -439,9 +439,20 @@ NavPathResult FindPathIn(NavMesh::State* navState, navigation::NavQueryContext* 
 
     for (int i = 0; i < pointCount; ++i) {
         const usize index = static_cast<usize>(i);
+        // off-mesh 점은 그 연결의 userId를 link id로 둔다(6.11절 ND50 — UE
+        // PImplRecastNavMesh.cpp:1684 CustomNavLinkId).
+        NavLinkId customLinkId;
+        if ((context.straightFlags[index] & DT_STRAIGHTPATH_OFFMESH_CONNECTION) != 0) {
+            if (const dtOffMeshConnection* connection =
+                    state.mesh->getOffMeshConnectionByRef(context.straightRefs[index])) {
+                customLinkId = NavLinkId{connection->userId};
+            }
+        }
+
         (void)out.path.points.TryPushBack(NavPathPoint{
             navigation::FromRecastPoint(&context.straightPoints[index * 3], state.origin),
-            context.straightRefs[index], PathPointFlags(context.straightFlags[index])});
+            context.straightRefs[index], PathPointFlags(context.straightFlags[index]),
+            customLinkId});
     }
 
     // 경로 비용(3.2절): A* 누적 filter 비용(끝 node — 부분 경로는 가장 가까운 node). corridor가

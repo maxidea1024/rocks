@@ -225,20 +225,13 @@ private:
             return true;
         }
 
-        if (entry.type == TypeId{}) {
+        auto editorOnly = IsCookEditorOnlyType(*request_.types, entry.type);
+        if (!editorOnly) {
+            Keep(Result<void>::Failure(editorOnly.Error()));
             return false;
         }
 
-        auto type = request_.types->Acquire(entry.type);
-        if (!type) {
-            if (type.Error() != ErrorCode::NotFound) {
-                Keep(Result<void>::Failure(type.Error()));
-            }
-
-            return false;
-        }
-
-        return HasFlag(type.Value().Schema().flags, TypeFlags::EditorOnly);
+        return editorOnly.Value();
     }
 
     // PrimaryAsset 규칙에 맞는 항목을 모은다(전체·부분 모두 — PrimaryAsset 표시에 쓴다).
@@ -762,6 +755,64 @@ private:
 };
 
 } // namespace
+
+Result<bool> IsCookEditorOnlyType(TypeRegistry& types, TypeId type) noexcept {
+    if (type == TypeId{}) {
+        return Result<bool>::Success(false);
+    }
+
+    auto acquired = types.Acquire(type);
+    if (!acquired) {
+        // 이 프로세스에 없는 타입(로드되지 않은 모듈)은 판정하지 않는다(키 단계가
+        // UnsupportedVersion을 낸다).
+        return acquired.Error() == ErrorCode::NotFound ? Result<bool>::Success(false)
+                                                       : Result<bool>::Failure(acquired.Error());
+    }
+
+    return Result<bool>::Success(HasFlag(acquired.Value().Schema().flags, TypeFlags::EditorOnly));
+}
+
+Result<bool> IsCookPrimaryAsset(Allocator& scratch, TypeRegistry& types,
+                                const CookSettings& settings,
+                                const AssetIndexEntry& entry) noexcept {
+    // 대상 계산(MarkPrimaryAssets)처럼 모든 규칙의 타입·디렉터리를 본다 — 앞 규칙이 맞아도 뒤
+    // 규칙의 설정 위반은 오류다(같은 설정에 같은 오류).
+    bool primary = false;
+    for (const PrimaryAssetRule& rule : settings.primaryAssets) {
+        const StringView name = rule.type.View();
+        auto wanted = types.AcquireByToolName(Span<const char>(name.Data(), name.ByteCount()));
+        if (!wanted) {
+            return Result<bool>::Failure(wanted.Error() == ErrorCode::NotFound
+                                             ? ErrorCode::InvalidArgument
+                                             : wanted.Error());
+        }
+
+        Array<PathMatcher> directories(scratch);
+        if (auto made = MakeMatchers(scratch, rule.directories.View(), directories); !made) {
+            return Result<bool>::Failure(made.Error());
+        }
+
+        if (primary) {
+            continue;
+        }
+
+        // AssetIndex::ListByType와 같은 판정이다(같은 타입, 또는 등록된 타입의 파생).
+        bool typed = entry.type == wanted.Value().Id();
+        if (!typed && entry.type != TypeId{}) {
+            auto derived = types.IsA(entry.type, wanted.Value().Id());
+            if (derived) {
+                typed = derived.Value();
+            } else if (derived.Error() != ErrorCode::NotFound &&
+                       derived.Error() != ErrorCode::TypeMismatch) {
+                return Result<bool>::Failure(derived.Error());
+            }
+        }
+
+        primary = typed && AnyMatches(directories.View(), entry.key.View());
+    }
+
+    return Result<bool>::Success(primary);
+}
 
 Result<void> ComputeCookTargets(Allocator& allocator, const CookTargetRequest& request,
                                 CookTargetSet& out) noexcept {

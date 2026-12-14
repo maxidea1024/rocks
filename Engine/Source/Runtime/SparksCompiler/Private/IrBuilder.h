@@ -31,8 +31,8 @@ public:
     static IrLayout Layout(TypeChecker& checker, uint32 type) noexcept;
 
     // 내린 함수의 구조 불변식을 본다(끝 명령·분기 대상·레지스터 범위·묶음 크기). false는 내림의
-    // 결함이다.
-    bool Validate() const noexcept;
+    // 결함이고 failed가 깨진 명령 번호(블록 끝 명령이 없으면 그 블록의 첫 명령 번호)다.
+    bool Validate(uint32& failed) const noexcept;
 
 private:
     bool Failed() const noexcept;

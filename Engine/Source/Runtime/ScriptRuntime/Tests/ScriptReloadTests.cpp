@@ -1137,7 +1137,8 @@ TEST(ScriptReload_RefusesOtherChanges) {
 
     CHECK(bench.Reload(rebased).Error() == ErrorCode::Unsupported);
     CHECK(bench.ReasonHas("Sparks class 'Counter' changes its base class; that needs an R3 reload "
-                          "(EI6c)"));
+                          "(EI6c) while it has 1 live objects; regenerating them needs a "
+                          "regeneration handler (bind the script session to a World)"));
     CHECK(scene.types.Stats().registeredTypes == types);
     CHECK(bench.CurrentRevision(counter) == 1);
 

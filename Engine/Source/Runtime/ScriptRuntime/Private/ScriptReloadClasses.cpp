@@ -8,6 +8,7 @@
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
 #include "ScriptClasses.h"
+#include "ScriptRegenerationWork.h"
 
 // R2 제자리 migration의 클래스 쪽이다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.7절 b-D2–b-D7
 // — EI6b1, 32.9절 EI6b2, 32.11절 EI6b3): 등록 서명이 바뀐 모듈의 클래스를 새 기록·TypeSchema로
@@ -159,12 +160,14 @@ bool R2SameClass(const detail::ScriptClassRecord& left,
 
 } // namespace
 
-Result<void>
-ScriptRuntime::ReloadClasses(Span<const uint8> r2, Span<sparks::VmLinkedModule* const> linkedFor,
-                             Span<const sparks::VmReloadModule> pairs,
-                             sparks::VmReloadExecutions executions, ScriptReloadReport& report,
-                             StringBuilderBase& reason, const detail::ScriptReloadStep* step,
-                             Span<const uint8> joins, Span<const uint8> dropped) noexcept {
+Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
+                                          Span<sparks::VmLinkedModule* const> linkedFor,
+                                          Span<const sparks::VmReloadModule> pairs,
+                                          sparks::VmReloadExecutions executions,
+                                          ScriptReloadReport& report, StringBuilderBase& reason,
+                                          const detail::ScriptReloadStep* step,
+                                          Span<const uint8> joins, Span<const uint8> dropped,
+                                          detail::ScriptRegeneration* regeneration) noexcept {
     using Out = Result<void>;
     const usize count = modules_.Size();
     detail::ScriptReloadChain* const chain = step != nullptr ? step->chain : nullptr;
@@ -242,16 +245,37 @@ ScriptRuntime::ReloadClasses(Span<const uint8> r2, Span<sparks::VmLinkedModule* 
         });
         return live;
     };
+    // R3 재생성을 받지 못하는 까닭이다(28장 32.42절 c4b-D7 — 받으면 null).
+    const auto regenerationGap = [&]() noexcept -> const char* {
+#if ROCKS_WITH_EDITOR_DATA
+        if (regenerationHandler_ == nullptr || regeneration == nullptr) {
+            return "regenerating them needs a regeneration handler (bind the script session to a "
+                   "World)";
+        }
+
+        return nullptr;
+#else
+        return "regenerating them needs an editor data build";
+#endif
+    };
+    // 기반이 바뀌고 instance가 있어 재생성하는 옛 클래스 기록이다(c4b-D2 — 기록 사슬에 이것이 있는
+    // instance가 재생성 집합이다).
+    Array<const detail::ScriptClassRecord*> rebased(*allocator_);
     // 방금 준비한 클래스(stage 끝)를 판정한다(b-D2): 바뀌지 않았으면 준비를 버리고(R1), 범위 밖
     // 변경이면 reason과 Unsupported다.
     const auto judge = [&]() noexcept -> Out {
         detail::ScriptStagedClass& last = stage.classes[stage.classes.Size() - 1];
         const detail::ScriptClassRecord& fresh = *last.record;
         const detail::ScriptClassRecord* old = last.previous;
-        const auto outOfScope = [&](const char* why, usize live = 0) noexcept {
+        const auto outOfScope = [&](const char* why, usize live = 0,
+                                    const char* gap = nullptr) noexcept {
             reason.AppendFormat("Sparks class '{}' {}", fresh.name.View(), why);
             if (live != 0) {
                 reason.AppendFormat(" while it has {} live objects", live);
+            }
+
+            if (gap != nullptr) {
+                reason.AppendFormat("; {}", gap);
             }
 
             return Out::Failure(ErrorCode::Unsupported);
@@ -270,10 +294,18 @@ ScriptRuntime::ReloadClasses(Span<const uint8> r2, Span<sparks::VmLinkedModule* 
             return Out::Success();
         }
 
-        // R3 모양(기반·소유 component)은 instance가 있으면 재생성이 필요하다(EI6c4까지 거부).
+        // R3 모양(기반·소유 component)은 instance가 있으면 재생성이 필요하다(32.42절 c4b-D2 —
+        // 기반 변경은 조건이 맞으면 재생성 집합에 넣는다, 소유 component 구성은 EI6c5).
         const usize live = liveOf(old, nullptr);
         if (live != 0 && !R2SameBase(*old, fresh)) {
-            return outOfScope("changes its base class; that needs an R3 reload (EI6c)", live);
+            if (const char* gap = regenerationGap(); gap != nullptr) {
+                return outOfScope("changes its base class; that needs an R3 reload (EI6c)", live,
+                                  gap);
+            }
+
+            if (!rebased.TryPushBack(old)) {
+                return Out::Failure(ErrorCode::OutOfMemory);
+            }
         }
 
         if (live != 0 && (!old->owned.IsEmpty() || !fresh.owned.IsEmpty())) {
@@ -438,10 +470,59 @@ ScriptRuntime::ReloadClasses(Span<const uint8> r2, Span<sparks::VmLinkedModule* 
         }
     }
 
+    // 재생성 집합(c4b-D2): 기록 사슬에 기반이 바뀐 클래스가 있는 instance 전부다(VM 계획이 세는
+    // 것과 같다 — 파생 포함). 첫 계획은 그들을 떠날 instance로 보는 검사다.
+    const auto regenerating = [&](uint64 key) noexcept {
+        if (regeneration == nullptr) {
+            return false;
+        }
+
+        for (const detail::ScriptRegenerationItem& item : regeneration->items) {
+            if (item.vm == key) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    // instance 하나를 재생성 집합에 더한다(이미 있으면 그대로).
+    const auto regenerate = [&](uint64 key, const InstanceState& state) noexcept {
+        if (regenerating(key)) {
+            return true;
+        }
+
+        detail::ScriptRegenerationItem item(*allocator_);
+        item.vm = key;
+        item.old = state.object;
+        item.record = state.record;
+        return static_cast<bool>(regeneration->items.TryPushBack(Move(item)));
+    };
+    Array<uint32> leaving(*allocator_);
+    if (!rebased.IsEmpty()) {
+        bool listed = true;
+        instances_.ForEach([&](const uint64& key, InstanceState& state) noexcept {
+            bool hit = false;
+            for (const detail::ScriptClassRecord* chain = state.record; chain != nullptr;
+                 chain = chain->base) {
+                for (const detail::ScriptClassRecord* marked : rebased) {
+                    hit = hit || marked == chain;
+                }
+            }
+
+            if (hit) {
+                listed = listed && regenerate(key, state) &&
+                         static_cast<bool>(leaving.TryPushBack(session_.Find(key)));
+            }
+        });
+        if (!listed) {
+            return refuse(ErrorCode::OutOfMemory);
+        }
+    }
+
     sparks::VmReloadPlan plan(*allocator_);
     if (!pairs.IsEmpty()) {
-        if (auto planned =
-                session_.PlanReload(pairs, executions, plan, reason, droppedLinks.View());
+        if (auto planned = session_.PlanReload(pairs, executions, plan, reason, droppedLinks.View(),
+                                               leaving.View());
             !planned) {
             return refuse(planned.Error());
         }
@@ -462,7 +543,11 @@ ScriptRuntime::ReloadClasses(Span<const uint8> r2, Span<sparks::VmLinkedModule* 
     const usize added = stage.classes.Size() - changed;
     usize affected = 0;
     bool reserved = true;
-    instances_.ForEach([&](const uint64&, InstanceState& state) noexcept {
+    instances_.ForEach([&](const uint64& key, InstanceState& state) noexcept {
+        if (regenerating(key)) {
+            return;
+        }
+
         for (const detail::ScriptStagedClass& staged : stage.classes) {
             if (staged.previous != nullptr && staged.previous == state.record) {
                 ++affected;
@@ -486,7 +571,7 @@ ScriptRuntime::ReloadClasses(Span<const uint8> r2, Span<sparks::VmLinkedModule* 
     // 옮길 수 없다(reload는 발행 밖이어야 한다).
     ErrorCode blocked = ErrorCode::None;
     instances_.ForEach([&](const uint64& key, InstanceState& state) noexcept {
-        if (state.events == nullptr || blocked != ErrorCode::None) {
+        if (state.events == nullptr || blocked != ErrorCode::None || regenerating(key)) {
             return;
         }
 
@@ -569,61 +654,161 @@ ScriptRuntime::ReloadClasses(Span<const uint8> r2, Span<sparks::VmLinkedModule* 
             *staged.holder.token = back.Value();
         }
     };
-    for (detail::ScriptStagedClass& staged : stage.classes) {
-        const StringView name = staged.record->name.View();
-        if (!staged.joined) {
-            RuntimeTypeOps ops = staged.ops;
-            auto token =
-                staged.previous != nullptr
-                    ? types_->RegisterRevision(*staged.holder.token, staged.schema, Move(ops))
-                    : types_->Register(staged.schema, Move(ops));
-            if (!token) {
+    // 새 revision 등록과 배치 비교다(실패는 등록을 걷고 오류를 돌려준다).
+    const auto registerTypes = [&]() noexcept -> ErrorCode {
+        for (detail::ScriptStagedClass& staged : stage.classes) {
+            const StringView name = staged.record->name.View();
+            if (!staged.joined) {
+                RuntimeTypeOps ops = staged.ops;
+                auto token =
+                    staged.previous != nullptr
+                        ? types_->RegisterRevision(*staged.holder.token, staged.schema, Move(ops))
+                        : types_->Register(staged.schema, Move(ops));
+                if (!token) {
+                    reason.AppendFormat(
+                        "Sparks class '{}': the type registry refused its new revision ({})", name,
+                        ErrorCodeName(token.Error()));
+                    undoTypes();
+                    return token.Error();
+                }
+
+                staged.token = token.Value();
+                staged.registered = true;
+                if (chain != nullptr && staged.previous != nullptr) {
+                    static_cast<void>(chain->revised.TryPushBack(detail::ScriptReloadChain::Revised{
+                        staged.record->id, staged.previousLease.Revision()})); // 예약했다
+                }
+            }
+
+            auto lease = types_->Acquire(staged.record->id);
+            if (!lease) {
                 reason.AppendFormat(
-                    "Sparks class '{}': the type registry refused its new revision ({})", name,
-                    ErrorCodeName(token.Error()));
+                    "Sparks class '{}': its new revision could not be acquired ({})", name,
+                    ErrorCodeName(lease.Error()));
                 undoTypes();
-                return refuse(token.Error());
+                return lease.Error();
             }
 
-            staged.token = token.Value();
-            staged.registered = true;
-            if (chain != nullptr && staged.previous != nullptr) {
-                static_cast<void>(chain->revised.TryPushBack(detail::ScriptReloadChain::Revised{
-                    staged.record->id, staged.previousLease.Revision()})); // 예약했다
+            // 엔진 배치가 바뀌면 instance를 제자리에서 바꿀 수 없다(R3 — 32.30절 EI6c1: instance가
+            // 없으면 받는다). 합류 runtime은 옛 revision lease가 없어 자기 instance 객체의 lease로
+            // 본다.
+            ObjectHandle one;
+            const usize live = staged.previous != nullptr ? liveOf(staged.previous, &one) : 0;
+            bool sameLayout = true;
+            if (live != 0 && !staged.joined) {
+                sameLayout = lease.Value().HasSameObjectLayout(staged.previousLease);
+            } else if (live != 0) {
+                auto held = host_.Registry().AcquireType(host_.Access(), one);
+                sameLayout = held && lease.Value().HasSameObjectLayout(held.Value());
+            }
+
+            // 배치가 바뀐 클래스의 instance는 조건이 맞으면 재생성 집합이다(c4b-D2 — VM은 그들을
+            // 거부하지 않으므로 떠날 instance가 아니어도 된다, 시작 뒤 계획을 다시 세운다).
+            const char* const gap = sameLayout ? nullptr : regenerationGap();
+            if (!sameLayout && gap != nullptr) {
+                reason.AppendFormat(
+                    "Sparks class '{}' changes the engine object layout; that needs an "
+                    "R3 reload (EI6c) while it has {} live objects; {}",
+                    name, live, gap);
+                lease.Value().Reset(); // 되돌리기 전에 새 revision을 놓는다
+                undoTypes();
+                return ErrorCode::Unsupported;
+            }
+
+            if (!sameLayout) {
+                bool listed = true;
+                instances_.ForEach([&](const uint64& key, InstanceState& state) noexcept {
+                    if (state.record == staged.previous) {
+                        listed = listed && regenerate(key, state);
+                    }
+                });
+                if (!listed) {
+                    lease.Value().Reset();
+                    undoTypes();
+                    return ErrorCode::OutOfMemory;
+                }
+            }
+
+            static_cast<void>(leases.TryPushBack(Move(lease.Value()))); // 예약했다
+        }
+
+        return ErrorCode::None;
+    };
+    if (const ErrorCode registered = registerTypes(); registered != ErrorCode::None) {
+        return refuse(registered);
+    }
+
+    // 재생성 시작(c4b-D2 — 되돌릴 수 없는 첫 단계): 옛 객체를 기록·값 보관·종료하고 VM에서 뗀다.
+    // 그 뒤 실패는 호출자가 옛 revision으로 새 객체를 만든다(c4-D6). 종료 동안 바뀌는 클래스(준비의
+    // 옛 기록·지울 기록)의 새 객체는 Attach가 거부한다(32.44절 c4c-D1 — 새 revision lease를 쥔
+    // 객체가 생기면 되돌릴 수 없다). 그래도 생존 instance 수가 바뀌면 계약 위반으로 거부한다.
+    // 계획은 언제나 다시 세운다.
+    sparks::VmReloadPlan replanned(*allocator_);
+    sparks::VmReloadPlan* active = &plan;
+    if (regeneration != nullptr && !regeneration->items.IsEmpty()) {
+        const auto survivors = [&]() noexcept {
+            usize count = 0;
+            instances_.ForEach([&](const uint64& key, InstanceState& state) noexcept {
+                for (const detail::ScriptStagedClass& staged : stage.classes) {
+                    if (staged.previous != nullptr && staged.previous == state.record &&
+                        !regenerating(key)) {
+                        ++count;
+                    }
+                }
+            });
+            return count;
+        };
+        regeneration->frozen.Clear();
+        bool frozen = static_cast<bool>(
+            regeneration->frozen.TryReserve(stage.classes.Size() + removed.Size()));
+        for (const detail::ScriptStagedClass& staged : stage.classes) {
+            if (frozen && staged.previous != nullptr) {
+                static_cast<void>(regeneration->frozen.TryPushBack(staged.previous)); // 예약했다
             }
         }
 
-        auto lease = types_->Acquire(staged.record->id);
-        if (!lease) {
-            reason.AppendFormat("Sparks class '{}': its new revision could not be acquired ({})",
-                                name, ErrorCodeName(lease.Error()));
+        for (const detail::ScriptClassRecord* gone : removed) {
+            if (frozen) {
+                static_cast<void>(regeneration->frozen.TryPushBack(gone)); // 예약했다
+            }
+        }
+
+        if (!frozen) {
             undoTypes();
-            return refuse(lease.Error());
+            return refuse(ErrorCode::OutOfMemory);
         }
 
-        // 엔진 배치가 바뀌면 instance를 제자리에서 바꿀 수 없다(R3 — 32.30절 EI6c1: instance가
-        // 없으면 받는다). 합류 runtime은 옛 revision lease가 없어 자기 instance 객체의 lease로
-        // 본다.
-        ObjectHandle one;
-        const usize live = staged.previous != nullptr ? liveOf(staged.previous, &one) : 0;
-        bool sameLayout = true;
-        if (live != 0 && !staged.joined) {
-            sameLayout = lease.Value().HasSameObjectLayout(staged.previousLease);
-        } else if (live != 0) {
-            auto held = host_.Registry().AcquireType(host_.Access(), one);
-            sameLayout = held && lease.Value().HasSameObjectLayout(held.Value());
-        }
-
-        if (!sameLayout) {
-            reason.AppendFormat("Sparks class '{}' changes the engine object layout; that needs an "
-                                "R3 reload (EI6c) while it has {} live objects",
-                                name, live);
-            lease.Value().Reset(); // 되돌리기 전에 새 revision을 놓는다
+        const usize before = survivors();
+        if (auto begun = BeginRegeneration(*regeneration, reason); !begun) {
             undoTypes();
-            return refuse(ErrorCode::Unsupported);
+            return refuse(begun.Error());
         }
 
-        static_cast<void>(leases.TryPushBack(Move(lease.Value()))); // 예약했다
+        // 사라진 instance 몫으로 만든 이벤트 블록을 놓는다(종료가 떼었다).
+        for (BlockMove& move : blockMoves) {
+            if (move.fresh != nullptr && instances_.Find(move.instance) == nullptr) {
+                detail::FreeScriptEventBlock(move.fresh);
+                move.fresh = nullptr;
+            }
+        }
+
+        if (survivors() != before) {
+            reason.Append("a script hook made an object of a changed Sparks class while objects "
+                          "were ended for regeneration");
+            undoTypes();
+            return refuse(ErrorCode::Busy);
+        }
+
+        if (!pairs.IsEmpty()) {
+            if (auto planned =
+                    session_.PlanReload(pairs, executions, replanned, reason, droppedLinks.View());
+                !planned) {
+                undoTypes();
+                return refuse(planned.Error());
+            }
+
+            active = &replanned;
+        }
     }
 
     // VM 적용(b-D5 2). 공유 요청이면 진행 문이 다음 runtime을 reload한다(32.22절 b5-D3 — 모두 임시
@@ -642,7 +827,7 @@ ScriptRuntime::ReloadClasses(Span<const uint8> r2, Span<sparks::VmLinkedModule* 
             return refuse(proceeded);
         }
     } else {
-        auto applied = session_.ApplyReload(plan, gate);
+        auto applied = session_.ApplyReload(*active, gate);
         if (!applied) {
             if (reason.View().IsEmpty()) {
                 reason.Append("the VM could not apply the reload");
@@ -920,6 +1105,8 @@ void ScriptRuntime::ReleaseRetiredClasses() noexcept {
 
         static_cast<void>(retiredClasses_.TryRemoveAt(at - 1));
     }
+
+    share_->ReleaseKept();
 }
 
 Result<void> ScriptRuntime::ReplaceObjectRevision(ObjectHandle object,

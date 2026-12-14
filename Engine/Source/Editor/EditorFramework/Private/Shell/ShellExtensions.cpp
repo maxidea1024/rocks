@@ -230,6 +230,13 @@ bool ShellExtensions::RunSelfChecks(ui::DockManager& area,
             [source](StringView fileName) noexcept { return source->capture.Execute(fileName); });
     }
 
+    if (context.captureModal.IsBound()) {
+        checkContext.captureModal =
+            PanelSelfCheckCapture::CreateLambda([source](StringView fileName) noexcept {
+                return source->captureModal.Execute(fileName);
+            });
+    }
+
     if (context.assetEditorOpen.IsBound() && context.closeAssetEditor.IsBound()) {
         checkContext.assetEditorOpen = PanelSelfCheckAssetEditor::CreateLambda(
             [source](AssetId asset) noexcept { return source->assetEditorOpen.Execute(asset); });

@@ -42,6 +42,21 @@ public:
     virtual bool IsFollowingNavLink() const noexcept {
         return false;
     }
+
+    // 경로를 따라 실제로 움직이는 Actor다(Docs/Design/AiRuntime 10.2절 AID62 — UE
+    // PathFollowingComponent의 MovementComp 주인). 기본은 이 컴포넌트의 주인 Actor다. Gameplay 경로
+    // 추종은 주인이 Controller면 그 Pawn을 돌려준다. smart link 처리기(NavLinkProxy)가 알림 대상
+    // Actor로 쓴다.
+    virtual ObjectHandle MovingActor() const noexcept {
+        return GetOwner();
+    }
+
+    // smart link 사용자 이동이 끝났다(UE FinishUsingCustomLink —
+    // NavLinkProxy::ResumePathFollowing이 부른다). link는 INavLinkCustom 객체다. 지금 쓰는 link가
+    // 아니면 아무것도 하지 않는다. 기본은 아무것도 하지 않는다.
+    virtual void FinishUsingCustomLink(ObjectHandle link) noexcept {
+        (void)link;
+    }
 };
 
 } // namespace rocks

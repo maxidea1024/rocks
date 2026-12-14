@@ -16,7 +16,8 @@ constexpr LogCategory LogScriptTypeShare{"ScriptTypeShare"};
 } // namespace
 
 ScriptTypeShare::ScriptTypeShare(Allocator& allocator, TypeRegistry& types) noexcept
-    : allocator_(&allocator), types_(&types), classes_(allocator), modules_(allocator) {
+    : allocator_(&allocator), types_(&types), classes_(allocator), modules_(allocator),
+      kept_(allocator) {
 }
 
 ScriptTypeShare::~ScriptTypeShare() noexcept {
@@ -26,6 +27,51 @@ ScriptTypeShare::~ScriptTypeShare() noexcept {
                    "and {Modules} shared modules left",
                    runtimes_, liveClasses_, modules_.Size());
         platform::Fatal("ScriptTypeShare destroyed while runtimes or classes still use it");
+    }
+}
+
+void ScriptTypeShare::KeepRetired(ScriptRuntime& runtime) noexcept {
+    const auto keep = [&](KeptRecord&& kept, uint32 revision) noexcept {
+        if (!kept_.TryPushBack(Move(kept))) {
+            Log::Error(LogScriptTypeShare,
+                       "The retired record of a Sparks type (revision {Revision}) could not be "
+                       "kept after its runtime left (out of memory); objects of that revision "
+                       "would use freed function tables",
+                       revision);
+            platform::Fatal("A retired Sparks type record could not outlive its runtime");
+        }
+    };
+    for (ScriptRuntime::RetiredClass& retired : runtime.retiredClasses_) {
+        if (retired.unregister || !types_->HasRevision(retired.record->id, retired.revision)) {
+            continue;
+        }
+
+        KeptRecord kept;
+        kept.id = retired.record->id;
+        kept.revision = retired.revision;
+        kept.classRecord = Move(retired.record);
+        keep(Move(kept), kept.revision);
+    }
+
+    for (ScriptRuntime::RetiredValue& retired : runtime.retiredValues_) {
+        if (retired.unregister || !types_->HasRevision(retired.id, retired.revision)) {
+            continue;
+        }
+
+        KeptRecord kept;
+        kept.id = retired.id;
+        kept.revision = retired.revision;
+        kept.enumRecord = Move(retired.enumRecord);
+        kept.structRecord = Move(retired.structRecord);
+        keep(Move(kept), kept.revision);
+    }
+}
+
+void ScriptTypeShare::ReleaseKept() noexcept {
+    for (usize at = kept_.Size(); at > 0; --at) {
+        if (!types_->HasRevision(kept_[at - 1].id, kept_[at - 1].revision)) {
+            static_cast<void>(kept_.TryRemoveAt(at - 1));
+        }
     }
 }
 

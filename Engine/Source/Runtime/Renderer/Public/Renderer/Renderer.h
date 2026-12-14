@@ -386,6 +386,17 @@ public:
         return indirectLightingCaps_;
     }
 
+    // voxel 전용 태양 그림자 view(36.6e절 BW5e — VoxelSun)를 만들 VoxelConeTracing 설정이다.
+    // RendererGpu가 생성 때 RendererGpuDesc::voxelConeTracing을 넣는다. sunShadowMap이 꺼졌거나
+    // 설정이 잘못되면(ValidateVoxelConeTracingSettings) VoxelSun view를 만들지 않는다.
+    void SetVoxelConeTracingSettings(const VoxelConeTracingSettings& settings) noexcept {
+        voxelConeTracing_ = settings;
+    }
+
+    const VoxelConeTracingSettings& GetVoxelConeTracingSettings() const noexcept {
+        return voxelConeTracing_;
+    }
+
     // 장치 기본 이방성으로 줄 값이다(33.2절 — 설정 render.max_anisotropy, UE r.MaxAnisotropy).
     // 호스트가 프레임마다 준다(RendererLaneScenes::SetMaxAnisotropy). RendererGpu가 장면 pass
     // 앞에서 장치에 준다. 0(시작 값 — 주지 않음)이면 장치 값을 건드리지 않는다. 그래서 설정을
@@ -620,6 +631,7 @@ private:
     // 한 번 — 35.2절 RS11a)다.
     uint32 indirectLoweringReported_ = 0;
     IndirectLightingCaps indirectLightingCaps_{};
+    VoxelConeTracingSettings voxelConeTracing_{};
     // 장면 무효화 값과 그리지 않은 PathTracing view 수, 그것을 알렸는가(Error 한 번)다(35.2절
     // RS11b).
     uint64 pathTracingInvalidation_ = 0;
