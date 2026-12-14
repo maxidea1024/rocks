@@ -2,6 +2,7 @@
 
 #include <EditorFramework/Shell/AssetPickerDialogArgs.h>
 #include <EditorFramework/Shell/AssetPickerExtension.h>
+#include <EditorFramework/Shell/ShellPathDialogArgs.h>
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -13,6 +14,12 @@
 #include <Core/Text/String.h>
 #include <Object/AssetId.h>
 
+namespace rocks::ui {
+
+class CustomDialog;
+
+} // namespace rocks::ui
+
 namespace rocks::editor {
 
 class AssetBrowsingProvider;
@@ -22,6 +29,9 @@ class ShellExtensions;
 // 에셋 선택기 대화상자의 client 크기다(Docs/Design/RocksStrata 33.13절 4 — 경로 트리가 없어
 // UE 1152×648보다 작다).
 inline constexpr Vec2 AssetPickerDialogSize{800.0f, 560.0f};
+// 경로 대화상자의 client 크기다(Docs/Design/RocksStrata 38장 세부 5 — UE SDlgPickPath·
+// SDlgPickAssetPath 450×450).
+inline constexpr Vec2 PathDialogSize{450.0f, 450.0f};
 
 // 셸의 에셋 브라우저 연결이다(Docs/Design/RocksStrata 29장 ST6b3d 세부 5, 20.10절 STD162 — UE
 // GEditor->GetContentBrowserSelections·SyncBrowserToObjects, FContentBrowserSingleton의 주
@@ -102,6 +112,24 @@ public:
     // 대화상자 오류(모달 서비스 없음 NotReady 등) — 실패하면 아무 콜백도 부르지 않는다.
     Result<void> OpenAssetPicker(const ui::Element& owner, AssetPickerDialogArgs&& args) noexcept;
 
+    // 경로 대화상자를 열 수 있는지다(선택기 재료와 경로 선택기 공장이 있고 열려 있지 않음 —
+    // Docs/Design/RocksStrata 38장 세부 5).
+    bool CanOpenPathDialog() const noexcept;
+
+    // 경로 대화상자가 열려 있는지다.
+    bool IsPathDialogOpen() const noexcept {
+        return pathDialogOpen_;
+    }
+
+    // owner가 붙은 창 위에 경로 대화상자를 연다(UE SDlgPickPath·SDlgPickAssetPath): 제목, 경로
+    // 선택기(args.mode — 폴더 트리, 이름 방식이면 이름 상자), 단추 "OK"(선택기가 ready일 때만
+    // 켬)·"Cancel"이고 크기는 PathDialogSize다. 이름 상자 Enter·폴더 두 번 누르기는 OK다. done은
+    // OK로 닫힐 때만 고른 경로로 한 번 부른다(Cancel·창 닫기는 부르지 않는다). 오류: 이미 열림
+    // AlreadyExists, 재료·공장 없음 NotReady, 선택기 오류, 대화상자 오류 — 실패하면 done을
+    // 부르지 않는다.
+    Result<void> OpenPathDialog(const ui::Element& owner, const ShellPathDialogArgs& args,
+                                PathDialogCallback&& done) noexcept;
+
     // Reference Viewer를 열 수 있는지다(확장 등록부와 열기 확장이 있음 — 33.14절 4).
     bool CanShowReferences() const noexcept;
 
@@ -124,6 +152,10 @@ private:
     usize IndexOf(const AssetBrowsingProvider& provider) const noexcept;
     // index 자리를 끝(주 provider)으로 옮긴다.
     void MoveToFront(usize index) noexcept;
+    // 경로 선택기 바뀜을 받는다(고른 경로·OK 단추 켜짐).
+    void KeepPathChoice(StringView path, bool ready) noexcept;
+    // 경로 대화상자가 닫혔다(OK면 done).
+    void HandlePathDialogClosed(int32 result) noexcept;
 
     Allocator& allocator_;
     // 걸린 순서다 — 끝이 주 provider다.
@@ -131,6 +163,12 @@ private:
     FallbackRevealer fallback_;
     ShellExtensions* extensions_ = nullptr;
     AssetPickerArgs pickerArgs_{};
+    // 열린 경로 대화상자와 그 결과 받는 쪽·지금 고른 경로다.
+    WeakPtr<ui::CustomDialog> pathDialog_{};
+    PathDialogCallback pathDone_{};
+    String pathChoice_;
+    bool pathReady_ = false;
+    bool pathDialogOpen_ = false;
 };
 
 } // namespace rocks::editor

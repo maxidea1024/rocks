@@ -12,12 +12,13 @@ ShellExtensions::ShellExtensions(Allocator& allocator) noexcept
 ShellExtensions::~ShellExtensions() noexcept {
     // 토큰은 이 객체보다 먼저 놓여야 한다(기능 모듈이 셸 모듈보다 먼저 내려간다).
     const uint32 factories = (detailsHandle_ != 0 ? 1u : 0u) + (pickerHandle_ != 0 ? 1u : 0u) +
+                             (pathPickerHandle_ != 0 ? 1u : 0u) +
                              (referenceViewerHandle_ != 0 ? 1u : 0u);
     if (!entries_.IsEmpty() || !pages_.IsEmpty() || factories != 0) {
         Log::Error(LogEditorFramework,
                    "The shell extension registry is destroyed with {Count} panel extension(s), "
-                   "{Pages} gallery page(s) and {Factories} asset details, picker or reference "
-                   "viewer factories still registered",
+                   "{Pages} gallery page(s) and {Factories} asset details, picker, path picker or "
+                   "reference viewer factories still registered",
                    entries_.Size(), pages_.Size(), factories);
     }
 }
@@ -409,6 +410,37 @@ ShellExtensions::MakeAssetPicker(AssetPickerArgs args, AssetPickerConfig&& confi
 }
 
 Result<ShellExtensionToken>
+ShellExtensions::RegisterPathPicker(PathPickerExtension&& extension) noexcept {
+    if (!extension.make.IsBound()) {
+        return Result<ShellExtensionToken>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (pathPickerHandle_ != 0) {
+        return Result<ShellExtensionToken>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    pathPicker_ = Move(extension);
+    pathPickerHandle_ = nextHandle_++;
+    return Result<ShellExtensionToken>::Success(ShellExtensionToken(*this, pathPickerHandle_));
+}
+
+Result<SharedPtr<ui::Element>> ShellExtensions::MakePathPicker(AssetPickerArgs args,
+                                                               PathPickerConfig&& config) noexcept {
+    if (!pathPicker_.make.IsBound()) {
+        return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotFound);
+    }
+
+    args.lease = pathPicker_.lease;
+    auto made = pathPicker_.make.Execute(args, Move(config));
+    if (made && !made.Value()) {
+        Log::Error(LogEditorFramework, "The path picker factory returned no element");
+        return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return made;
+}
+
+Result<ShellExtensionToken>
 ShellExtensions::RegisterReferenceViewer(ReferenceViewerExtension&& extension) noexcept {
     if (!extension.show.IsBound()) {
         return Result<ShellExtensionToken>::Failure(ErrorCode::InvalidArgument);
@@ -445,6 +477,12 @@ void ShellExtensions::Release(uint64 handle) noexcept {
     if (handle != 0 && handle == pickerHandle_) {
         picker_ = {};
         pickerHandle_ = 0;
+        return;
+    }
+
+    if (handle != 0 && handle == pathPickerHandle_) {
+        pathPicker_ = {};
+        pathPickerHandle_ = 0;
         return;
     }
 

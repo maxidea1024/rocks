@@ -41,6 +41,8 @@ inline constexpr Guid MainFrameContentDrawerCommand{MainFrameCommandDomain, 3};
 inline constexpr Guid MainFrameOutputLogDrawerCommand{MainFrameCommandDomain, 4};
 // File › Open Level...이다(UE FGlobalEditorCommonCommands::OpenLevel — RocksStrata 33.13절 4).
 inline constexpr Guid MainFrameOpenLevelCommand{MainFrameCommandDomain, 5};
+// File › New Level...이다(UE FLevelEditorCommands::NewLevel — RocksStrata 38장 세부 4).
+inline constexpr Guid MainFrameNewLevelCommand{MainFrameCommandDomain, 6};
 
 // Strata.AssetEditor 명령이다(UE FAssetEditorCommonCommands::SaveAsset — 창의 에셋을 저장한다).
 inline constexpr Guid AssetEditorSaveCommand{AssetEditorCommandDomain, 1};

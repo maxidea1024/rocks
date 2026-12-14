@@ -69,6 +69,10 @@ public:
     // 허용). 실패하면 error에 현지화 문구를 담고 거짓이다. path는 바꿀 항목의 논리 경로다.
     static bool ValidateName(Allocator& allocator, const AssetBrowserModel& model, StringView path,
                              StringView name, Text& error) noexcept;
+    // 새 이름 검사다(38장 세부 5 — 경로 선택기 이름 방식): ValidateName과 같은 규칙·문구이고 자기
+    // 자신 허용만 없다. folder는 넣을 폴더의 논리 경로다.
+    static bool ValidateNewName(Allocator& allocator, const AssetBrowserModel& model,
+                                StringView folder, StringView name, Text& error) noexcept;
     // 실패를 오류 대화상자 갈래로 나눈다(22.5절 ST8a5b 6).
     static AssetBrowserFailureKind Classify(AssetBrowserActionKind action, ErrorCode error,
                                             const AssetOperationReport& report) noexcept;

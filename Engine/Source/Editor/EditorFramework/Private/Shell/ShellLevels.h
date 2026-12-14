@@ -27,6 +27,7 @@ class UiWindowSet;
 namespace rocks::editor {
 
 class ShellAssetBrowsing;
+class ShellTryout;
 
 // 창 제목의 제품 이름이다(번역하지 않는다 — 레벨이 열리면 " - <이름>"이 붙는다).
 inline constexpr StringView ShellProductTitle = "Rocks Strata";
@@ -119,6 +120,25 @@ public:
         return choosingLevel_;
     }
 
+    // Tryout 재료를 건다(38장 세부 4 — New Level·Open Level 켜짐 판정, null이면 뗀다). Tryout
+    // 재료가 만들 때 걸고 소멸 때 뗀다.
+    void SetTryout(const ShellTryout* tryout) noexcept {
+        tryout_ = tryout;
+    }
+
+    // Tryout 세션이나 시작 요청이 있는지다(ShellTryout::NeedsFrames).
+    bool IsTryoutRunning() const noexcept;
+
+    // File › New Level...이다(38장 STD206·세부 4 — UE FLevelEditorActionCallbacks::NewLevel):
+    // 경로 대화상자(이름 방식, 기본 폴더 = 열린 레벨의 폴더 또는 /Game/Maps, 기본 이름 = 비운
+    // NewLevel)를 열고, OK면 저장 물음(dirty면) 뒤 점유를 다시 보고 열린 레벨을 닫고 만들어 연다.
+    // 오류: 이미 열림 AlreadyExists, 경로 대화상자·창 없음·Tryout 중 NotReady, 기본 이름 찾기·
+    // 대화상자 오류.
+    Result<void> NewLevelDialog() noexcept;
+    bool CanNewLevel() const noexcept;
+    // 경로 대화상자가 열려 있는지다(self-test — 셸에서 경로 대화상자를 여는 것은 New Level이다).
+    bool IsChoosingNewLevel() const noexcept;
+
     // 열린 레벨을 저장한다(Save Current Level). 실패는 오류 대화상자를 띄우고 거짓이다.
     bool SaveLevel() noexcept;
     void Undo() noexcept;
@@ -175,6 +195,10 @@ private:
     Result<void> BuildTitle(String& out) const noexcept;
     // Undo·Redo 공용 실행이다.
     void Step(bool undo) noexcept;
+    // New Level 대화상자의 기본 폴더·이름을 정한다(38장 세부 4).
+    Result<void> NewLevelDefaults(String& folder, String& name) noexcept;
+    // 물음 뒤 newLevelPath_에 레벨을 만들어 연다(점유 재확인 → 닫기 → 만들기 → 열기).
+    void CreateNewLevel() noexcept;
 
     Allocator& allocator_;
     ShellAssets& assets_;
@@ -199,6 +223,9 @@ private:
     // 저장 물음에서 나가기를 확인했다(Save 성공·Don't Save).
     bool exitConfirmed_ = false;
     bool choosingLevel_ = false;
+    // New Level 대화상자에서 고른 경로다(물음 뒤 만든다).
+    String newLevelPath_;
+    const ShellTryout* tryout_ = nullptr;
     uint64 requestId_ = 0;
 };
 

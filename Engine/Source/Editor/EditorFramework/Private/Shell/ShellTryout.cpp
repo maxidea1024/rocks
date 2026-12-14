@@ -33,9 +33,12 @@ constexpr float TryoutStartFailedExpire = 6.0f;
 ShellTryout::ShellTryout(Allocator& allocator, ModuleLoader& modules, ShellLevels& levels,
                          EditorNotifications& notifications) noexcept
     : allocator_(allocator), modules_(modules), levels_(levels), notifications_(notifications) {
+    // 레벨 재료의 New Level·Open Level 켜짐이 Tryout 상태를 본다(38장 세부 4).
+    levels_.SetTryout(this);
 }
 
 ShellTryout::~ShellTryout() noexcept {
+    levels_.SetTryout(nullptr);
     if (listening_) {
         levels_.Session().RemoveListener(*this);
     }
