@@ -226,10 +226,14 @@ float4 ScreenSpaceReflectionsPixel(float4 svPosition : SV_Position) : SV_Target0
                        ScreenSpaceReflections.hzbUvFactor, hitUvz)) {
             color = SsrHitColor(hitUvz, mirrorDirection);
 #if SSR_QUALITY == 2
-            // 단일 광선이 거친 면의 넓은 반사 원뿔을 대표하지 못하면 환경광으로 연속 전환한다.
-            // 화면에서 먼 발광체의 반사와 직접광의 면 광원 하이라이트가 중복되는 것도 줄인다.
-            const float2 footprint = (hitUvz.xy - viewUv) * a;
-            color *= rcp(1.0 + 2400.0 * dot(footprint, footprint));
+            // 화면 UV 거리는 줌에 따라 달라진다. 월드 공간에서 반사 원뿔의 반경이
+            // 3 cm를 넘으면 단일 표본보다 거칠기에 맞게 필터링한 환경 반사를 우선한다.
+            const float2 hitScreen = hitUvz.xy * float2(2.0, -2.0) + float2(-1.0, 1.0);
+            const float4 hit = mul(float4(hitScreen, hitUvz.z, 1.0), clipToTranslatedWorld);
+            const float3 delta = hit.xyz - position * hit.w;
+            const float radiusSquared = dot(delta, delta) * a * a;
+            const float reference = 9.0 * hit.w * hit.w;
+            color *= reference / max(reference + radiusSquared, 1e-12);
 #endif
         }
     }

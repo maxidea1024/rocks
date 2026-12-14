@@ -343,6 +343,25 @@ Result<void> Station::Populate(World& world, const AssetLoader& loader, bool roo
             return probe;
         }
 
+        // 상판에 가려지는 바닥은 책상 아래에서 별도로 캡처한다. 윗면을 상판 하단에
+        // 맞추고 의자 바깥에서 방 전체의 반사로 서서히 전환한다.
+        const Vec3d deskCenter(-69, -218, 4);
+        auto desk = Spawn<BoxReflectionCapture, BoxReflectionCaptureComponent>(
+            world, deskCenter, [&](BoxReflectionCaptureComponent& capture) noexcept {
+                if (auto size = capture.SetRelativeScale(Vec3d(165, 205, 69.75)); !size) {
+                    return size;
+                }
+
+                if (auto offset = capture.SetCaptureOffset(Vec3d(44, 0, 30)); !offset) {
+                    return offset;
+                }
+
+                return capture.SetBoxTransitionDistance(96);
+            });
+        if (!desk) {
+            return desk;
+        }
+
         return Lighting(world, fog_, true);
     }
 
