@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 227(2026-12-14): EI5c4b2 구현(20장 24.15절 — host 정의 함수 `Input.StartContext`(`effects: acquire`), host 값 종류 `InputContextHold`, 해제 `RemoveInputContext`, 컴파일러 S0710에서 유지 자원 지역 값 제외(SL 3.11절), 시험 `ScriptInput_StartContext*`). EI5c4 끝.
 - 개정 226(2026-12-14): EI5c4b1 구현(20장 24.14절 — `ScriptContextKind::Input`, ScriptWorld `ScriptInputSystem` 문맥 객체, `InputContext` ScriptType).
 - 개정 225(2026-12-14): EI5c4b 상세(20장 24.13절 — 문맥 `Input` 객체 `ScriptInputSystem`(ScriptWorld), host 정의 엔진 함수 `Input.StartContext(context, priority)`, 유지 자원 host 값 종류 `InputContextHold`·해제는 `RemoveInputContext`, SL 6.1절 예에 priority 인자).
 - 개정 224(2026-12-14): EI4c5c 구현(25장 29.37절 — 언어 서버 `Asset` 경로 자동완성, 기대 타입 판정 `Compilation::AssetTypeFits`·`TypeFacts::AssetFits`로 컴파일 대조와 공용, golden 사례). EI4c5 끝.
