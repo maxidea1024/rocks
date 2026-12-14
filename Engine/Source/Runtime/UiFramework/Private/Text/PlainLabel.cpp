@@ -1,5 +1,6 @@
 #include <UiFramework/Text/PlainLabel.h>
 
+#include <Localization/Loc.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -34,6 +35,23 @@ Result<SharedPtr<TextLabel>> MakeStyledLabel(Allocator& allocator,
     }
 
     return label;
+}
+
+Result<SharedPtr<TextLabel>> MakeEllipsisMarker(Allocator& allocator,
+                                                const SharedPtr<TextShaper>& shaper,
+                                                float fontSize) noexcept {
+    auto marker = MakePlainLabel(allocator, shaper, Invariant("…"), fontSize);
+    if (!marker) {
+        return marker;
+    }
+
+    const TextLabel& shaped = *marker.Value();
+    if (shaped.GetText() != "…" || shaped.Layout().Lines().Size() != 1 ||
+        shaped.Layout().Lines()[0].width <= 0) {
+        return Result<SharedPtr<TextLabel>>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return marker;
 }
 
 } // namespace rocks::ui

@@ -451,4 +451,65 @@ TEST(ToolElements_OutputLogFollowsTheHostLanguage) {
     CHECK(label->GetText() == "Filtern");
 }
 
+// 행은 묶지 않은 값 레이블이지만 글꼴 언어가 바뀌면(셰이퍼 세대) 행 높이를 새 글꼴로 다시 재고
+// 보이는 행을 새 글리프로 다시 셰이핑한다(Docs/Design/Localization 9.3절 LZ3f4). 세대가 그대로인
+// 다음 문구 적용은 행 높이를 다시 재지 않는다.
+TEST(ToolElements_OutputLogRowsFollowTheFontLanguage) {
+    SystemAllocator providerAllocator;
+    SwitchingTextContextProvider provider(providerAllocator);
+    OutputLogBench bench;
+    bench.bench.app.SetTextContextProvider(&provider);
+    REQUIRE(bench.Make(false));
+    REQUIRE(bench.Write(LogLevel::Info, "Test", "Hello"));
+    const float size = bench.log->GetStyle().text.font.size;
+    const TextLabel* row = bench.RowWithText("[Test] Hello");
+    REQUIRE(row && !row->ShapedClusters().IsEmpty());
+    CHECK(row->ShapedClusters()[0].advance == size * DefaultTestAdvanceScale);
+    CHECK(bench.log->RowHeight() == size * DefaultTestLineHeightScale);
+
+    SwitchTestFontLanguage(bench.bench.app, *bench.bench.shaper);
+    REQUIRE(bench.bench.Frame());
+    row = bench.RowWithText("[Test] Hello");
+    REQUIRE(row && !row->ShapedClusters().IsEmpty());
+    CHECK(row->ShapedClusters()[0].advance == size * SwitchedTestAdvanceScale);
+    CHECK(bench.log->RowHeight() == size * SwitchedTestLineHeightScale);
+
+    // 세대가 그대로면 행 높이를 다시 재지 않는다(재기 셰이핑이 없다 — 행 다시 묶기도 없다).
+    const uint32 after = bench.bench.shaper->shapeCalls;
+    bench.bench.app.InvalidateTextShaping();
+    REQUIRE(bench.bench.Frame());
+    CHECK(bench.bench.shaper->shapeCalls == after);
+}
+
+// 끝에 붙어 있던 로그는 글꼴 언어가 바뀌어 줄 높이가 커져도 끝을 보이고, 범위 선택 기준도
+// 남는다(행 다시 묶기가 목록 Refresh로 지운 기준·끝 요청을 되살린다 — 9.3절 LZ3f4).
+TEST(ToolElements_OutputLogKeepsTailAndAnchorAcrossTheFontLanguage) {
+    SystemAllocator providerAllocator;
+    SwitchingTextContextProvider provider(providerAllocator);
+    OutputLogBench bench;
+    bench.bench.app.SetTextContextProvider(&provider);
+    REQUIRE(bench.Make(false));
+    for (int i = 0; i < OutputLogOverflowLines; ++i) {
+        REQUIRE(bench.Write(LogLevel::Info, "Engine", "line"));
+    }
+
+    ListView& list = *bench.log->List();
+    REQUIRE(list.MaxScrollOffset() > 0);
+    REQUIRE(list.ScrollOffset() == list.MaxScrollOffset() && bench.log->IsFollowingTail());
+    // 둘째 줄을 범위 기준으로 둔다(줄 키는 모두 고르기로 읽는다).
+    REQUIRE(list.SelectAll());
+    REQUIRE(list.SelectedKeys().Size() > 1);
+    const uint64 anchorKey = list.SelectedKeys()[1];
+    REQUIRE(list.SetRangeAnchorKey(anchorKey));
+    const double before = list.MaxScrollOffset();
+
+    SwitchTestFontLanguage(bench.bench.app, *bench.bench.shaper);
+    REQUIRE(bench.bench.Frame());
+    REQUIRE(bench.bench.Frame());
+    CHECK(list.MaxScrollOffset() > before);
+    CHECK(bench.log->IsFollowingTail() && list.ScrollOffset() == list.MaxScrollOffset());
+    REQUIRE(list.RangeAnchorKey());
+    CHECK(*list.RangeAnchorKey() == anchorKey);
+}
+
 } // namespace rocks::ui

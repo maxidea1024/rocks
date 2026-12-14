@@ -120,16 +120,28 @@ Result<SharedPtr<Element>> TextLabel::MakeFullTextToolTip() noexcept {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound);
     }
 
-    // 이미 shaping한 원문·클러스터·글리프를 복사해 툴팁 줄바꿈 폭으로 다시 나눈다.
     auto copy = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
     if (!copy || !tip) {
         return Result<SharedPtr<Element>>::Failure(!copy ? copy.Error() : tip.Error());
     }
 
-    auto made =
-        copy.Value()->SetShapedText(source_.View(), clusters_.View(), glyphs_.View(), lineHeight_,
-                                    rightToLeft_, decorations_.View(), baseline_);
+    // 묶인 레이블은 같은 문구·양식·변환으로 묶는다 — 툴팁(트리 안)이 열린 채 언어·글꼴 언어가
+    // 바뀌어도 스스로 다시 풀어 셰이핑한다(Docs/Design/Localization 9.3절 LZ3f4). 묶이지 않은
+    // 레이블은 이미 셰이핑한 원문·클러스터·글리프를 복사한다(셰이퍼를 모른다 — 열 때의 글리프다).
+    // 어느 쪽이든 툴팁 줄바꿈 폭으로 다시 나눈다.
+    Result<void> made = Result<void>::Success();
+    if (boundText_.IsValid()) {
+        made = copy.Value()->SetTransformPolicy(transformPolicy_);
+        if (made) {
+            made = copy.Value()->BindText(boundText_, boundShaper_, boundStyle_);
+        }
+    } else {
+        made =
+            copy.Value()->SetShapedText(source_.View(), clusters_.View(), glyphs_.View(),
+                                        lineHeight_, rightToLeft_, decorations_.View(), baseline_);
+    }
+
     if (made) {
         made = copy.Value()->SetLayoutOptions(0, alignment_, true, policy_);
     }

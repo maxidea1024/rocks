@@ -63,8 +63,14 @@ inline constexpr LevelEditorSelectionCommand LevelEditorSelectionCommands[] = {
      LevelSelectionKind::SameClass},
 };
 
-// set에 선택 명령을 정의한다(이미 정의돼 있으면 그대로 — 모듈을 다시 시작해도 같은 정의). 오류는
-// ui::CommandSet::Add의 것이다.
+// Detach 명령 글·설명이다(36.3절 19 — UE LevelEditorActions.cpp 4539행, 단축키 없음).
+inline constexpr TextLiteral LevelEditorDetachLabelText =
+    Loc("LevelEditor.Commands.DetachFromParent", "Detach");
+inline constexpr TextLiteral LevelEditorDetachDescriptionText =
+    Loc("LevelEditor.Commands.DetachFromParentToolTip", "Detach the actor from its parent");
+
+// set에 선택 명령과 Detach를 정의한다(이미 정의돼 있으면 그대로 — 모듈을 다시 시작해도 같은
+// 정의). 오류는 ui::CommandSet::Add의 것이다.
 Result<void> DefineLevelEditorCommands(ui::CommandSet& set) noexcept;
 
 } // namespace rocks::editor

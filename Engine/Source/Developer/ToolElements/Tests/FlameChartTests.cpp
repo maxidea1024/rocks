@@ -24,6 +24,8 @@ namespace rocks::ui {
 namespace {
 
 constexpr Vec2 FlameViewport{600, 260};
+// 시험대 차트의 글꼴 크기다.
+constexpr float FlameBenchFontSize = 8;
 constexpr uint32 DarkRed = 0xFF200000u;
 constexpr uint32 LightGray = 0xFFF0F0F0u;
 constexpr uint32 Green = 0xFF00C000u;
@@ -60,6 +62,8 @@ struct FlameBench {
     SystemAllocator allocator;
     Application app{allocator};
     SharedPtr<FlameChart> chart;
+    // 차트의 셰이퍼다(글꼴 언어 변경 시험이 세대를 올린다).
+    SharedPtr<RichTestShaper> fonts;
     // 깊이 0: F(화면 밖 왼쪽) A(빈 구간) B(A 화소 직후 1 px) C(넓음) D·E(이어진 1 px 같은 색)
     // G(오른쪽 끝 넘음). 깊이 1: H(C 아래).
     FlameEvent depth0[7] = {{-100, -50, Green, 0},   {10, 10, Green, 0}, {10.4, 11, Green, 0},
@@ -75,10 +79,12 @@ struct FlameBench {
         auto made = shaper ? SharedPtr<FlameChart>::TryMake(allocator, allocator, shaper.Value(),
                                                             Platform{nullptr, WriteFlameClipboard})
                            : Result<SharedPtr<FlameChart>>::Failure(shaper.Error());
+        fonts = shaper ? shaper.Value() : SharedPtr<RichTestShaper>{};
         const StringView names[] = {"Sim"};
         if (!host || !made ||
-            !made.Value()->Initialize(
-                {.title = Text::FromValue("Frame"), .fontSize = 8, .layout = layout}) ||
+            !made.Value()->Initialize({.title = Text::FromValue("Frame"),
+                                       .fontSize = FlameBenchFontSize,
+                                       .layout = layout}) ||
             !made.Value()->SetNames(names) || !host.Value()->TryAddChild(made.Value())) {
             return false;
         }
@@ -148,6 +154,31 @@ TEST(ToolElements_FlameChartFollowsUeDrawRules) {
     // 깊이 1(H, 6 px)은 글자 없이 테두리·안쪽이다.
     CHECK(boxes[6].depth == 1 && boxes[6].kind == FlameBoxKind::Border);
     CHECK(bench.chart->EventCount() == 8);
+}
+
+// 상자 글자는 묶지 않은 값 레이블이지만 글꼴 언어가 바뀌면(셰이퍼 세대) 같은 이름도 새 글리프로
+// 다시 셰이핑한다(Docs/Design/Localization 9.3절 LZ3f4 — 넓어진 글자라 상자 C에 들어가는 글자 수가
+// 줄어도 글자는 남는다). 잘린 글자는 다시 지을 때마다 전체 이름부터 다시 재므로 셰이핑 횟수는
+// 보지 않는다.
+TEST(ToolElements_FlameChartTextFollowsTheFontLanguage) {
+    FlameBench bench;
+    REQUIRE(bench.Make());
+    constexpr float size = FlameBenchFontSize;
+    REQUIRE(bench.chart->DrawnTextCount() == 2);
+    for (usize i = 0; i < bench.chart->DrawnTextCount(); ++i) {
+        const TextLabel* text = bench.chart->DrawnText(i);
+        REQUIRE(text && !text->ShapedClusters().IsEmpty());
+        CHECK(text->ShapedClusters()[0].advance == size * DefaultTestAdvanceScale);
+    }
+
+    SwitchTestFontLanguage(bench.app, *bench.fonts);
+    REQUIRE(bench.Paint());
+    REQUIRE(bench.chart->DrawnTextCount() == 2);
+    for (usize i = 0; i < bench.chart->DrawnTextCount(); ++i) {
+        const TextLabel* text = bench.chart->DrawnText(i);
+        REQUIRE(text && !text->ShapedClusters().IsEmpty());
+        CHECK(text->ShapedClusters()[0].advance == size * SwitchedTestAdvanceScale);
+    }
 }
 
 // 맞힘: 1 px로 그린 빈 구간도 그 화소에서 맞고, 다른 깊이는 그 행이다. hover는 툴팁을 바꾼다.

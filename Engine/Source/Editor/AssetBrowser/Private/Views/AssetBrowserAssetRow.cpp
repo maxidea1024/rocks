@@ -157,7 +157,7 @@ Result<void> AssetBrowserAssetRow::Initialize() noexcept {
              [self]() noexcept { self->label_->SetReadOnly(true); })});
     if (ready && tile) {
         ui::TextLabel* name = label.Value()->Label();
-        auto marker = shaper->ShapeEllipsis(allocator_, ui::NormalFontSize);
+        auto marker = ui::MakeEllipsisMarker(allocator_, shaper, ui::NormalFontSize);
         if (!marker) {
             return Result<void>::Failure(marker.Error());
         }
