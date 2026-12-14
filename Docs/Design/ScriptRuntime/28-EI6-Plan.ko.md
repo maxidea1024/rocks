@@ -796,10 +796,30 @@
 
 ### 32.43 EI6c4b 구현 — 조율·ScriptWorld 처리기(개정 277)
 
-- **c4b-D9 두 번 등록(구현에서 정함):** 배치 비교는 새 revision 레코드가 있어야 하므로 먼저 등록해 재생성 집합을 정한다. 그 뒤 종료 hook이 새 revision을 보면(예: `on Disable`에서 바뀐 클래스 Actor를 만들면 그 객체가 새 revision lease를 쥔다) 거부 때 `RevertRevision`이 Busy가 되어 되돌릴 수 없다. 그래서 집합이 있으면 새 등록을 모두 걷고(`undoTypes`) 시작(Capture·값 보관·End·Forget)한 뒤 다시 등록한다. 종료한 instance는 이미 없으므로 두 번째 등록은 집합을 늘리지 않는다. hook이 바뀐 클래스 객체를 만들면 옛 revision 객체라 등록 전 거부(Busy)가 그대로 되돌린다.
+- **c4b-D9 두 번 등록(구현에서 정함 — 32.44절 c4c-D1이 대신한다):** 배치 비교는 새 revision 레코드가 있어야 하므로 먼저 등록해 재생성 집합을 정한다. 그 뒤 종료 hook이 새 revision을 보면(예: `on Disable`에서 바뀐 클래스 Actor를 만들면 그 객체가 새 revision lease를 쥔다) 거부 때 `RevertRevision`이 Busy가 되어 되돌릴 수 없다. 그래서 집합이 있으면 새 등록을 모두 걷고(`undoTypes`) 시작(Capture·값 보관·End·Forget)한 뒤 다시 등록한다. 종료한 instance는 이미 없으므로 두 번째 등록은 집합을 늘리지 않는다. hook이 바뀐 클래스 객체를 만들면 옛 revision 객체라 등록 전 거부(Busy)가 그대로 되돌린다.
 - **c4b-D2 정정:** 시작 뒤 실패(다시 등록·다시 계획·VM 적용)는 모두 `refuse`로 돌아가고, 호출자(`ReloadModulesIn`의 `fail`)가 `ended`면 `FinishRegeneration(work, nullptr)`로 옛 revision 객체를 되살린다.
 - **hook 규칙:** `on Destroy()`는 spawn을 금지하므로(Sparks 규칙) 종료 중 spawn 시험은 `on Disable()`을 쓴다.
 - **남은 것(EI6c5):** Actor의 `owner_`·`instigator_`는 `ROCKS_NATIVE()` handle이라 `ReplaceReferences`가 옮기지 않는다 — 재생성된 Actor를 owner로 가리키는 다른 Actor는 옛 handle을 쥔다. 재생성 Actor 자신의 owner는 Capture 기록이 옮긴다. Sparks component 객체 재생성도 c5다.
 - **컴파일러 정정(S0321):** schema가 문맥 이름의 타입(예: `World`)을 선언하지 않으면 그 이름이 진단 없이 Error 종류가 되어 IR 불변 검사 Fatal로 이어졌다. `CheckIdentifier`가 S0321 `ContextNameUnavailable`을 내고, IR 불변 위반 Fatal은 명령 번호·op·byte offset을 로그에 남긴다(`IrBuilder::Validate(uint32& failed)`). 시험 `SparksNames_ContextWithoutSchemaType`.
 - **시험 실제:** `ScriptWorld_RegenerationRebasesActors`(기반 변경 — 파생 포함 셋 재생성, 값 7개 이동, 새 기반 필드 기본값, owner 유지, 다른 Actor의 Sparks 참조 이동, 다음 tick `Start` 다시), `ScriptWorld_RegenerationRollsBackWhenEndSpawns`(종료 hook spawn → Busy, 옛 revision으로 되살림·Warning 로그·다음 tick 동작), World `ActorRegeneration_EndsAtScriptFrameEnd`, 처리기 없는 직접 runtime 문구는 `ScriptReload_*`, `ScriptWorld_ReloadRefusalKeepsRevision`은 instance가 있는 클래스 삭제 거부. Capture 거부(Actor 아닌 객체) 시험은 component 재생성과 함께 c5로 미룬다.
 - 이 문서는 500줄을 넘었다(장별 폴더 분리는 EI6c 끝에 이동 커밋으로 한다).
+
+### 32.44 EI6c4c 상세 — 공유 요청의 재생성, 종료 중 생성 막기(개정 278)
+
+2026-12-15 코드 확인: 공유 요청(`ScriptTypeShare::ReloadModules`)은 runtime 사슬이다. runtime i의 `ReloadClasses`가 VM 적용 진행 문 안에서 runtime i+1의 `ReloadModulesIn`을 부르므로, 안쪽 runtime의 판정·재생성 시작은 바깥 runtime(모듈 lead)이 새 revision을 등록한 뒤에 돈다. 안쪽이 먼저 확정하고 바깥이 이어 확정하며, 사슬이 끝난 뒤 `ScriptTypeShare`가 runtime마다 `SettleReload`를 부른다. 객체 생성의 외부 instance `Attach`는 객체 Registry를 묶은 runtime의 기록(`ClassForHandle`)으로 간다 — 확정 전이면 옛 기록이다. Attach 실패는 객체 생성 실패다(Registry가 거둔다).
+
+결정:
+
+- **c4c-D1 종료 중 생성 막기(c4b-D9를 대신한다):** 재생성 시작의 `End` 동안 runtime은 이번 reload에서 바뀌는 클래스 기록(준비의 옛 기록 — 재생성·제자리 R2 모두 — 과 지울 클래스 기록) 목록을 건다. 그 동안 `Attach`가 목록의 기록으로 새 객체를 붙이려 하면 Busy이고 Warning 로그를 남긴다("Sparks object of class {Class} cannot be made while objects of changed Sparks classes are ended for a reload"). 종료 hook(`on Disable` 등)의 생성은 실패 결과를 받고 reload는 이어진다. 까닭: 사슬의 안쪽 runtime은 바깥이 등록한 새 revision 아래에서 `End`가 돌므로 c4b-D9(등록을 걷고 시작한 뒤 다시 등록)로는 hook이 새 revision 객체를 만드는 것을 막을 수 없다 — 그 객체가 새 revision lease를 쥐면 거부 때 `RevertRevision`이 Busy라 되돌릴 수 없다. 생성 거부는 단일·사슬 공통 규칙이고 등록은 한 번이다. 생존 instance 수 검사는 계약 검사로 남긴다(Busy).
+- **c4c-D2 사슬의 재생성 작업:** `ScriptReloadChain.regenerations[i]`가 runtime i의 작업을 쥔다(`ScriptTypeShare`가 runtime마다 만든다). 받을 조건은 runtime마다(처리기·편집 데이터 빌드)이고 공유 요청 조건은 없앤다.
+- **c4c-D3 사슬 끝·되살리기:** 사슬이 성공하면(모든 runtime 확정) `ScriptTypeShare`가 runtime 순서로 `FinishRegeneration(work, &reports[i])`를 부른 뒤 `SettleReload`를 부른다. 사슬이 실패하면(모든 runtime이 되돌렸고 lead의 TypeRegistry도 옛 revision이다) 끝낸 작업마다 `FinishRegeneration(work, nullptr)`(옛 revision으로 되살림 — Warning), 끝내지 않은 작업은 `DropRegeneration`이다. `ReloadModulesIn`의 거부 정리는 사슬 요청이면 작업을 건드리지 않는다(안쪽 runtime이 혼자 되살리면 새 revision이 아직 현재라 그 객체가 lead의 되돌리기를 막는다).
+- **c4c-D4 보고:** `ReloadAddReport`가 `regenerated`·`regenerationLost`·`regenerationValues`를 더하고 공유 적용 로그 한 줄에 낸다.
+- **시험:** 단일 — 종료 hook의 생성 거부(reload 성공, hook 결과 없음, Warning). 공유(`ScriptWorld/Tests/ScriptWorldShareRegenerationTests.cpp`) — 두 World의 기반 변경 재생성(두 World 모두 새 Actor·값·보고 합), 바깥 runtime이 끝낸 뒤 안쪽 runtime 거부(instance 있는 클래스 삭제) → 바깥 World Actor가 옛 revision으로 되살아남(Warning), 두 World 모두 다음 tick 동작.
+
+### 32.45 EI6c4c 구현 — 사슬 재생성, 떠난 runtime의 옛 기록, 고아 해제 순서(개정 279)
+
+- 32.44절 c4c-D1–D4대로 구현했다. 등록은 한 번이고(c4b-D9 걷음), 종료 동안 `ScriptRuntime::ending_`(작업의 `frozen` — 준비의 옛 기록·지울 기록)이 걸려 `Attach`가 Busy·Warning이다. 값 보관은 종료 앞이므로 종료 hook이 쓴 값은 새 객체로 가지 않는다.
+- **c4c-D5 떠난 runtime의 옛 revision 기록(구현에서 정함):** 재생성으로 끝낸 객체는 GC 회수까지 옛 revision이고 그 함수표 문맥·필드 연산표는 그 revision을 등록한 runtime의 옛 클래스 기록이다. 그 runtime이 먼저 떠나면(다른 World의 끝낸 객체가 남았다) 기록이 해제되어 회수 때 해제된 기록을 읽었다. `~ScriptRuntime`은 공유 객체가 남의 것이면 `CollectRetired` 뒤 아직 회수되지 않은 revision의 옛 기록(클래스·enum·struct, 해제 대기 아님)을 `ScriptTypeShare::KeepRetired`로 넘기고, 공유 객체는 `ReleaseKept`(runtime의 `ReleaseRetiredClasses`가 부른다)로 회수된 것을 놓는다. 넘기기 할당 실패는 Fatal이다(원인 로그). `UnregisterClasses`는 먼저 회수된 옛 기록을 놓는다(그것이 쥔 lease가 해제를 막는다).
+- **c4c-D6 고아 등록 해제 순서(기존 버그 정정):** 등록 runtime이 먼저 떠나며 넘긴 기록은 클래스 목록의 끝부터 쌓이므로(파생·의존자가 앞) `UnregisterOrphans`는 앞에서부터 푼다. 뒤에서 풀면 기반이 파생보다 먼저라 Busy였다(한 모듈에 기반·파생이 있고 등록 runtime이 먼저 떠난 경우 — 기존 시험은 클래스 하나였다).
+- 시험: `ScriptWorld_RegenerationRefusesSpawnWhileEnding`(옛 `RollsBackWhenEndSpawns`를 바꿈), `ScriptWorld_ShareRegenerationRebasesBothWorlds`(두 World 재생성·보고 합·lead 먼저 떠남·등록 모두 풀림), `ScriptWorld_ShareRegenerationRollsBackWhenInnerRefuses`. 공유 시험은 session을 거치지 않고 `ScriptTypeShare::ReloadModules`를 직접 부른다(session의 공유 요청 경로는 아직 없다 — runtime 단독 `ReloadModules`를 부른다).
+- 리뷰(EI6c4a·c4b, 2026-12-15) 지적은 EI6c4d(리뷰 반영)로 다룬다: 사라진 instance의 null 블록 해제, 종료 hook이 만든 지연 이벤트 블록, `$init`이 복원 값을 덮음, 값 타입 revision, 재생성 집합 검사 비용, 버린 새 Actor를 가리키는 부착, 로그·Capture 오류·문서 정정, 빠진 시험.

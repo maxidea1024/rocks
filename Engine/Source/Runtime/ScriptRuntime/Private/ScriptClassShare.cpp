@@ -210,6 +210,11 @@ void ScriptRuntime::RollbackClasses(usize first) noexcept {
 }
 
 Result<void> ScriptRuntime::UnregisterClasses() noexcept {
+    // 회수된 옛 revision 기록(자기 것과 떠난 runtime이 공유 객체에 넘긴 것 — 28장 32.44절 c4c-D5)을
+    // 먼저 놓는다: 그것이 쥔 lease가 등록 해제를 막는다(World가 끝나 객체가 회수됐다).
+    static_cast<void>(types_->CollectRetired());
+    ReleaseRetiredClasses();
+    ReleaseRetiredValues();
     // 넣은 모듈의 역순이다(16장 20.3절 g2-D5 — import 순서로 넣었으므로 의존하는 모듈이 먼저).
     while (!registeredModules_.IsEmpty()) {
         if (auto left = LeaveModule(); !left) {
@@ -222,20 +227,22 @@ Result<void> ScriptRuntime::UnregisterClasses() noexcept {
 
 Result<void> ScriptRuntime::UnregisterOrphans(detail::ScriptSharedModule& module,
                                               uint32 phase) noexcept {
+    // 넘길 때 기록의 역순(파생·의존자 먼저)으로 쌓았으므로 앞에서부터 푼다(28장 32.44절 c4c-D6 —
+    // 뒤에서 풀면 기반이 파생보다 먼저라 Busy다).
     TypeRegistry& types = *types_;
     if (phase == 0) {
         while (!module.classes.IsEmpty()) {
-            const detail::ScriptClassRecord& record = *module.classes[module.classes.Size() - 1];
+            const detail::ScriptClassRecord& record = *module.classes[0];
             if (auto removed = types.Unregister(record.token); !removed) {
                 return removed;
             }
 
             share_->RemoveClass(record.shared);
-            static_cast<void>(module.classes.TryRemoveAt(module.classes.Size() - 1));
+            static_cast<void>(module.classes.TryRemoveAt(0));
         }
     } else if (phase == 1) {
         while (!module.structs.IsEmpty()) {
-            detail::ScriptStructRecord& record = *module.structs[module.structs.Size() - 1];
+            detail::ScriptStructRecord& record = *module.structs[0];
             detail::ReleaseScriptStructSelfLeases(record);
             if (auto removed = types.Unregister(record.token); !removed) {
                 detail::AcquireScriptStructSelfLeases(types, record);
@@ -246,11 +253,11 @@ Result<void> ScriptRuntime::UnregisterOrphans(detail::ScriptSharedModule& module
                 return removed;
             }
 
-            static_cast<void>(module.structs.TryRemoveAt(module.structs.Size() - 1));
+            static_cast<void>(module.structs.TryRemoveAt(0));
         }
     } else {
         while (!module.enums.IsEmpty()) {
-            const detail::ScriptEnumRecord& record = *module.enums[module.enums.Size() - 1];
+            const detail::ScriptEnumRecord& record = *module.enums[0];
             if (auto removed = types.Unregister(record.token); !removed) {
                 Log::Error(LogScriptClassLeave,
                            "Sparks enum {Enum} could not be unregistered ({Error}); something "
@@ -259,7 +266,7 @@ Result<void> ScriptRuntime::UnregisterOrphans(detail::ScriptSharedModule& module
                 return removed;
             }
 
-            static_cast<void>(module.enums.TryRemoveAt(module.enums.Size() - 1));
+            static_cast<void>(module.enums.TryRemoveAt(0));
         }
     }
 

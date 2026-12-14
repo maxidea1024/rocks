@@ -82,7 +82,10 @@ Result<void> ScriptRuntime::BeginRegeneration(detail::ScriptRegeneration& work,
         }
     }
 
-    if (auto ended = regenerationHandler_->End(objects.View()); !ended) {
+    ending_ = work.frozen.View();
+    auto ended = regenerationHandler_->End(objects.View());
+    ending_ = Span<const detail::ScriptClassRecord* const>();
+    if (!ended) {
         reason.AppendFormat("the objects to regenerate could not be ended ({})",
                             ErrorCodeName(ended.Error()));
         DropRegeneration(work);
