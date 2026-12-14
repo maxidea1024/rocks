@@ -12,7 +12,7 @@ inline constexpr usize PlacementRecentMax = 20;
 // 메뉴 Recent 묶음에 보이는 수다(UE AddQuickMenu Recent 5개 — PA3).
 inline constexpr usize PlacementRecentVisible = 5;
 
-// 최근 배치한 타입 이름 목록이다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md 36.3절 15 — UE
+// 최근 배치한 타입 이름 목록이다(Docs/Design/RocksStrata 36.3절 15 — UE
 // FPlacementModeModule::AddToRecentlyPlaced). 앞이 최근이다. 이름은 타입 도구 이름이고 비교는 ASCII
 // 대소문자 무시다(도구 이름 규칙과 같다). 설정 읽기·쓰기는 PlacementPreferences 몫이다.
 //

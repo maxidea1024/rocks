@@ -3,6 +3,8 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 275(2026-12-15): EI6c4a 구현(28장 32.41절 — VM `SaveInstanceValues`·`RestoreInstanceValues`·`ReleaseSavedValues`, `PlanReload` leaving, golden `save`·`restore`·`reload … leaving|stay`).
+- 개정 274(2026-12-15): EI6c4 상세(28장 32.40절 — R3 재생성 조율: VM 값 보관·복원, 계획의 떠날 instance, 재생성 처리기, 순서·되살리기, c4a–c4c 나눔).
 - 개정 273(2026-12-15): EI6c3 구현(28장 32.39절 — `ActorRegeneration.h`, World 기록·즉시 종료·지연 생성·되쓰기, c3-D4·D5 transform 정정).
 - 개정 272(2026-12-15): EI6c3 상세(28장 32.38절 — World Actor 재생성 도우미: 기록·즉시 종료·지연 생성·되쓰기).
 - 개정 271(2026-12-15): EI6c2c 구현(28장 32.37절 — `CollectObjects`, weak 값 상자 경로 교체, `ReplaceReferences` owner 합치기, `WeakMixedHolder` fixture).

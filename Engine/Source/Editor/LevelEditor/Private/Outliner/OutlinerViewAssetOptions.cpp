@@ -19,7 +19,7 @@
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <World/World.h>
 
-// Outliner 문맥 메뉴의 Asset Options 묶음이다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md
+// Outliner 문맥 메뉴의 Asset Options 묶음이다(Docs/Design/RocksStrata
 // 36.3절 20 — UE LevelEditorContextMenu.cpp 284–333행, LevelEditorActions.cpp EditAsset_Clicked·
 // FindInContentBrowser_Clicked). Browse to Asset(s)와 Edit {Name}·Edit Multiple Assets다.
 namespace rocks::editor {

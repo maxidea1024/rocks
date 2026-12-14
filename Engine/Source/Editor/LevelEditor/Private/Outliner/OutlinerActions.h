@@ -61,7 +61,7 @@ public:
     static constexpr StringView RenameTitle = "Rename Actor";
     static constexpr StringView AttachTitle = "Attach actors";
     static constexpr StringView DetachTitle = "Detach actors";
-    // 배치 범위 제목이다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md STD186 — UE
+    // 배치 범위 제목이다(Docs/Design/RocksStrata STD186 — UE
     // SPlacementModeTools.cpp 603행 "Create Actor").
     static constexpr StringView PlaceTitle = "Create Actor";
     // label 끝 숫자로 읽는 최대 자릿수다(넘으면 끝 숫자가 없는 것으로 본다 — UE Atoi의 int32

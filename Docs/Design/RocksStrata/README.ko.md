@@ -59,6 +59,6 @@ Rocks Strata는 게임과 같은 UI 툴킷으로 지은 프로세스 안 네이�
 - [33. 에셋 종류 등록·선택기·참조 찾기(ST8d 상세 설계)](33-AssetKinds.ko.md)
 - [34. Sparks 리터럴 사전 내보내기(ST13a 상세 설계)](34-SparksDictionary.ko.md)
 - [35. Tryout(ST10 상세 설계)](35-Tryout.ko.md)
-- [36. 폴더 트리 메뉴·Actor 배치·Outliner 메뉴(PA 상세 설계)](36-PlacementAndMenus.ko.md)
+- [36. 폴더 트리 메뉴·Actor 배치·Outliner 메뉴(PA 상세 설계)](36-PlacementAndMenus/README.ko.md)
 - [37. 레벨 viewport(ST9b 상세 설계)](37-LevelViewport.ko.md)
 - [38. 시작 레벨·새 레벨(SL 상세 설계)](38-StartupLevel.ko.md)

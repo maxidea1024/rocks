@@ -253,6 +253,17 @@ struct AssetDuplicateResult {
     String path;
 };
 
+// 참조를 고쳐 쓰는 복제 요청이다(7.1절 26 A2k — Advanced Copy). source는 `<path|AssetId>`(열기와
+// 같다 — 별칭을 따른다), target은 새 논리 경로다. id가 null이면 새로 발급하고, 아니면 그 id로 쓴다
+// (부르는 쪽이 여러 사본의 id를 미리 정해 서로의 참조를 remap으로 잇는다). remap은
+// PackageWriteOptions::referenceRemap 규칙이다. 문자열·표는 부르는 동안만 읽는다.
+struct AssetDuplicateRequest {
+    StringView source{};
+    StringView target{};
+    AssetId id{};
+    Span<const PackageAssetRemap> remap{};
+};
+
 class ROCKS_ASSETDATABASE_API AssetService {
 public:
     // layout은 초기화한 프로젝트 배치다(빌림 — 서비스보다 오래 산다).
@@ -579,6 +590,22 @@ public:
     // 대상), 원본 열기의 오류(OpenTarget), id 발급 실패(진단 None), EditorPackageSet::Duplicate의
     // 오류, 할당 실패.
     Result<void> Duplicate(const AssetDatabaseLock& lock, StringView source, StringView target,
+                           AssetDuplicateResult& result, Array<EditorWarning>* warnings = nullptr,
+                           AssetDiagnostic* failure = nullptr) noexcept {
+        return Duplicate(lock, AssetDuplicateRequest{source, target, {}, {}}, result, warnings,
+                         failure);
+    }
+
+    // 요청 복제다(7.1절 26 A2k). 위 Duplicate와 같되 request.id가 null이 아니면 그 id로 쓰고(열려
+    // 있거나 색인에 있으면 DuplicateAssetId / AlreadyExists — 집합 검사, related = 그 id),
+    // request.remap을 집합에 넘긴다(규칙 위반은 InvalidArgument). 다른 오류는 위와 같다.
+    //
+    // 사용 예:
+    //   const PackageAssetRemap remap[] = {{texture, textureCopy}};
+    //   AssetDuplicateRequest request{"/Game/M", "/Game/Copy/M", materialCopy, remap};
+    //   AssetDuplicateResult result(allocator);
+    //   if (service.Duplicate(lock, request, result, &warnings, &failure)) { /* result.id */ }
+    Result<void> Duplicate(const AssetDatabaseLock& lock, const AssetDuplicateRequest& request,
                            AssetDuplicateResult& result, Array<EditorWarning>* warnings = nullptr,
                            AssetDiagnostic* failure = nullptr) noexcept;
 

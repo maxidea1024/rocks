@@ -9,7 +9,7 @@
 #include <World/Actor.generated.h>
 #include <World/Volume.generated.h>
 
-// 배치 목록이다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md STD184·36.3절 14).
+// 배치 목록이다(Docs/Design/RocksStrata STD184·36.3절 14).
 namespace rocks::editor {
 
 namespace {

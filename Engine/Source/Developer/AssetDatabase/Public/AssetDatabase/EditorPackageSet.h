@@ -9,6 +9,7 @@
 #include <AssetRuntime/FilePackageBulkStore.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/PackageLoad.h>
+#include <AssetRuntime/PackageWriter.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Memory/UniquePtr.h>
@@ -526,6 +527,20 @@ public:
     // 같다), 할당 실패.
     Result<void> Duplicate(AssetId source, const LogicalPath& target, AssetId newId,
                            const AssetDatabaseLock& lock, Array<EditorWarning>* warnings = nullptr,
+                           AssetDiagnostic* failure = nullptr) noexcept {
+        return Duplicate(source, target, newId, {}, lock, warnings, failure);
+    }
+
+    // 위 Duplicate에 참조 바꾸기 표 remap(7.1절 26 A2k — PackageWriteOptions::referenceRemap 규칙,
+    // 함께 복사한 에셋을 가리키는 import·Soft 값을 사본 id로)을 더한 것이다. remap 규칙 위반은
+    // writer의 InvalidArgument다(진단 None). 다른 검사·오류는 같다.
+    //
+    // 사용 예:
+    //   const PackageAssetRemap remap[] = {{texture, textureCopy}};
+    //   (void)set.Duplicate(material, target, materialCopy, remap, lock, &warnings, &failure);
+    Result<void> Duplicate(AssetId source, const LogicalPath& target, AssetId newId,
+                           Span<const PackageAssetRemap> remap, const AssetDatabaseLock& lock,
+                           Array<EditorWarning>* warnings = nullptr,
                            AssetDiagnostic* failure = nullptr) noexcept;
 
     // fileName(Content 상대 이름 — 색인 항목이 같은 id 둘 이상인 DuplicateAssetId 파일)의 패키지를
@@ -789,6 +804,8 @@ private:
         Span<const uint8> importRecord{};
         bool closeSource = false;
         Span<const AssetId> openedBefore{};
+        // 참조 바꾸기 표다(A2k — 비면 바꾸지 않는다).
+        Span<const PackageAssetRemap> remap{};
     };
     Result<void> PlanSave(EditorPackageInfo& info, const EditorSaveOptions& options, SavePlan& plan,
                           AssetDiagnostic& diagnostic) noexcept;

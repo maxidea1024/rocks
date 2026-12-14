@@ -20,7 +20,7 @@
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
-// 레벨 선택 계산 시험이다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md 36.4절 PA4a): All·
+// 레벨 선택 계산 시험이다(Docs/Design/RocksStrata 36.4절 PA4a): All·
 // None·Invert(대상 레벨만 — 다른 레벨·파괴 대기 제외), Children(직접 자식만·지금 선택 남김·중복
 // 없음)·Descendants(손자까지), SameClass(정확한 타입 — 하위 타입 빠짐, 여러 타입), 적용이 기록
 // 하나·같으면 기록 없음·고른 것 없음 거부. 명령 셋 정의(글·단축키)와 메뉴 켜짐 조건.
