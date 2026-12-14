@@ -7,10 +7,10 @@
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
 
+#include <AssetDatabase/ProjectLayout.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
-#include <AssetDatabase/ProjectLayout.h>
 #include <Engine/PendingWorkRegistry.h>
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <LevelAssetsEditor/TryoutLevelCopy.h>
@@ -61,6 +61,7 @@ ShellTryout::~ShellTryout() noexcept {
         // 남기지 않는다.
         (void)session_->Step();
         session_.Reset();
+        start_.Reset();
     }
 
     if (engineGroupHeld_) {
@@ -293,7 +294,10 @@ void ShellTryout::TickSession() noexcept {
             (void)session_->Step();
             const TryoutState state = session_->State();
             if (state == TryoutState::Stopped || state == TryoutState::Failed) {
+                // 게임 시작 설명은 세션을 부순 뒤 놓는다(client가 그 문자열을 가리켰다 — 35.15절
+                // 1).
                 session_.Reset();
+                start_.Reset();
             }
 
             return;
@@ -323,6 +327,14 @@ void ShellTryout::ApplyPendingWork() noexcept {
 }
 
 void ShellTryout::StartSession() noexcept {
+    // 세션이 없을 때만 시작한다(게임 시작 설명을 바꾸면 살아 있는 client가 가리키는 문자열이
+    // 매달린다 — 35.15절 1). Play는 세션이 없을 때만 켜지므로 여기 오면 호출 순서 오류다.
+    if (session_) {
+        Log::Error(LogEditorFramework, "Play is ignored: Tryout session {Id} is still running",
+                   session_->Id());
+        return;
+    }
+
     EditorLevelSession& level = levels_.Session();
     World* edit = level.GetWorld();
     if (!level.IsOpen() || edit == nullptr) {
@@ -393,7 +405,7 @@ void ShellTryout::StartSession() noexcept {
     }
 
     // 게임 시작 설명이다(35장 35.15절 ST10f — 게임 실행 파일과 같은 BuildGameStartConfig). 세션이
-    // 없을 때만 여기 오므로 앞 설명을 바꿔도 가리키는 client가 없다.
+    // 없으므로(맨 앞에서 확인) 앞 설명을 바꿔도 가리키는 client가 없다.
     auto start = UniquePtr<GameStartConfig>::TryMake(allocator_, allocator_);
     if (!start) {
         Log::Error(LogEditorFramework,
@@ -406,7 +418,8 @@ void ShellTryout::StartSession() noexcept {
     start_ = Move(start.Value());
     const StringView projectDirectory =
         layout_.HasMount(AssetMount::Game) ? layout_.Root() : StringView();
-    // 실패는 BuildGameStartConfig가 Error로 남긴다(설정 절 없음 — 다시 기록하지 않는다).
+    // 설정 절이 없는 NotFound는 BuildGameStartConfig가 Error로 남긴다(다시 기록하지 않는다). 그
+    // 밖의 오류(할당 실패)는 Build가 기록하지 않아 여기서 남긴다(35.15절 4).
     if (auto built = BuildGameStartConfig({.settings = settings_,
                                            .netMode = NetMode::Standalone,
                                            .engineDirectory = layout_.EngineDirectory(),
@@ -415,6 +428,12 @@ void ShellTryout::StartSession() noexcept {
                                            .pluginDirectories = {}},
                                           *start_);
         !built) {
+        if (built.Error() != ErrorCode::NotFound) {
+            Log::Error(LogEditorFramework,
+                       "The Tryout game start description could not be built ({Error})",
+                       ErrorCodeName(built.Error()));
+        }
+
         start_.Reset();
         NotifyStartFailed(built.Error());
         return;
@@ -445,6 +464,7 @@ void ShellTryout::StartSession() noexcept {
         // 실패 정리가 남았으면(Stopping) Tick이 마저 돌린다.
         if (session_->State() != TryoutState::Stopping) {
             session_.Reset();
+            start_.Reset();
         }
     }
 }
