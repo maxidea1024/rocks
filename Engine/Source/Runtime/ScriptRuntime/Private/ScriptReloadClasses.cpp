@@ -45,7 +45,8 @@ bool R2SameField(const FieldSchema& left, const FieldSchema& right) noexcept {
            left.eventParameters.Size() == right.eventParameters.Size();
 }
 
-// 수명 hook 비트와 `@tick` 값이 같은지다(바뀌면 EI6b2 — 살아 있는 객체의 World 등록이 바뀐다).
+// 수명 hook 비트와 `@tick` 값이 같은지다(바뀌면 R2 — 32.9절 b2-D1, 살아 있는 객체의 World 등록은
+// revision 관찰자가 맞춘다).
 bool R2SameHooks(const detail::ScriptClassRecord& left,
                  const detail::ScriptClassRecord& right) noexcept {
     const ExternalTickDefaults& a = left.tickDefaults;
@@ -200,10 +201,6 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
 
         if (!R2SameBase(*old, fresh)) {
             return outOfScope("changes its base class; that needs an R3 reload (EI6c)");
-        }
-
-        if (!R2SameHooks(*old, fresh)) {
-            return outOfScope("changes its lifecycle hooks or @tick settings; EI6b2 handles that");
         }
 
         if (!old->chainEvents.IsEmpty() || !fresh.chainEvents.IsEmpty()) {
@@ -551,24 +548,31 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
         }
     }
 
-    // instance 교체(b-D5 5): Busy·할당 실패면 교체 대기다(b-D3 덕에 그동안도 필드가 맞다).
+    // instance 교체(b-D5 5): Busy·할당 실패면 교체 대기다(b-D3 덕에 그동안도 필드가 맞다). 이미
+    // 기다리는 객체는 항목을 하나만 둔다.
     if (host_.Bound()) {
-        ObjectRegistry& registry = host_.Registry();
-        const ObjectAccessContext& access = host_.Access();
         instances_.ForEach([&](const uint64&, InstanceState& state) noexcept {
             for (usize at = 0; at < fresh.Size(); ++at) {
                 if (state.record != fresh[at]) {
                     continue;
                 }
 
-                auto replaced = registry.ReplaceRevision(access, state.object, leases[at]);
+                auto replaced = ReplaceObjectRevision(state.object, leases[at]);
                 if (replaced) {
                     ++report.replacedObjects;
                     continue;
                 }
 
-                static_cast<void>(pendingReplacements_.TryPushBack(
-                    PendingReplacement{state.object, state.record->id})); // 예약했다
+                bool waiting = false;
+                for (const PendingReplacement& pending : pendingReplacements_) {
+                    waiting = waiting || pending.object == state.object;
+                }
+
+                if (!waiting) {
+                    static_cast<void>(pendingReplacements_.TryPushBack(
+                        PendingReplacement{state.object, state.record->id})); // 예약했다
+                }
+
                 Log::Warning(LogScriptReloadClasses,
                              "Sparks object of class {Class} keeps its old type revision until a "
                              "later frame end ({Error})",
@@ -606,18 +610,42 @@ void ScriptRuntime::ReleaseRetiredClasses() noexcept {
     }
 }
 
+Result<void> ScriptRuntime::ReplaceObjectRevision(ObjectHandle object,
+                                                  const TypeLease& revision) noexcept {
+    ObjectRegistry& registry = host_.Registry();
+    const ObjectAccessContext& access = host_.Access();
+    ExternalTickDefaults previous;
+    {
+        auto current = registry.AcquireType(access, object);
+        if (!current) {
+            return Result<void>::Failure(current.Error());
+        }
+
+        previous = current.Value().Ops().externalInstance.tickDefaults;
+    }
+
+    if (auto replaced = registry.ReplaceRevision(access, object, revision); !replaced) {
+        return Result<void>::Failure(replaced.Error());
+    }
+
+    if (revisionObserver_ != nullptr) {
+        revisionObserver_(revisionObserverUser_, object, previous);
+    }
+
+    return Result<void>::Success();
+}
+
 void ScriptRuntime::RetryReplacements() noexcept {
     if (!host_.Bound()) {
         pendingReplacements_.Clear();
         return;
     }
 
-    ObjectRegistry& registry = host_.Registry();
     for (usize at = pendingReplacements_.Size(); at > 0; --at) {
         const PendingReplacement pending = pendingReplacements_[at - 1];
         auto lease = types_->Acquire(pending.type);
         if (lease) {
-            auto replaced = registry.ReplaceRevision(host_.Access(), pending.object, lease.Value());
+            auto replaced = ReplaceObjectRevision(pending.object, lease.Value());
             if (!replaced && (replaced.Error() == ErrorCode::Busy ||
                               replaced.Error() == ErrorCode::OutOfMemory)) {
                 continue;

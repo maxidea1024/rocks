@@ -446,8 +446,10 @@ struct Fixture {
 
     // native 기반 위에 수명 칸을 채운 파생 타입을 등록한다(ScriptRuntime의 Sparks 클래스 등록과
     // 같은 모양 — 같은 C++ 객체, 기반 필드·subobject 표, 바뀐 instance hook).
-    bool Derive(Kind kind, TypeId base, uint32 hooks,
-                const ExternalTickDefaults& tickDefaults = {}) noexcept {
+    // revise면 그 kind의 새 revision으로 등록한다(Sparks R2 reload의 모양 — ScriptRuntime 28장
+    // 32.9절).
+    bool Derive(Kind kind, TypeId base, uint32 hooks, const ExternalTickDefaults& tickDefaults = {},
+                bool revise = false) noexcept {
         auto lease = types.Acquire(base);
         if (!lease) {
             return false;
@@ -492,8 +494,36 @@ struct Fixture {
         ops.externalInstance.lifecycleHooks = hooks;
         ops.externalInstance.lifecycle = &Lifecycle;
         ops.externalInstance.tickDefaults = tickDefaults;
+        if (revise) {
+            auto next = types.RegisterRevision(tokens[kindTokens[index]], schema, Move(ops));
+            if (next) {
+                tokens[kindTokens[index]] = next.Value();
+            }
+
+            return static_cast<bool>(next);
+        }
+
+        kindTokens[index] = tokenCount;
         auto token = types.Register(schema, Move(ops));
         return token && Keep(token.Value());
+    }
+
+    // object를 kind의 지금 revision으로 바꾸고 World 통로 상태를 맞춘다(previous는 옛 revision의
+    // Tick 기본값 — 스크립트 bridge가 하는 일).
+    Result<void> Replace(ObjectHandle object, Kind kind,
+                         const ExternalTickDefaults& previous) noexcept {
+        auto lease = types.Acquire(KindId(kind));
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        if (auto replaced =
+                world->Objects().ReplaceRevision(world->Access(), object, lease.Value());
+            !replaced) {
+            return Result<void>::Failure(replaced.Error());
+        }
+
+        return world->ApplyExternalRevision(object, previous);
     }
 
     bool Start() noexcept {
@@ -556,6 +586,8 @@ struct Fixture {
     ModuleRegistration modules;
     TypeRegistrationToken tokens[MaxTokens];
     uint32 tokenCount = 0;
+    // kind마다 tokens 안 자리다.
+    uint32 kindTokens[KindCount] = {};
     char names[KindCount][24] = {};
     bool registered = false;
     UniquePtr<World> world;
@@ -1453,6 +1485,94 @@ TEST(ExternalLifecycle_StopExternalTicksInsideTick) {
     const TickSettings stored = StoredTicks(world, pathOnly.Value());
     CHECK(!stored.tick && !stored.fixedTick && !stored.lateTick && !stored.tickWhenPaused);
     CHECK(stored.priority == 5 && stored.intervalSeconds == Frame);
+    REQUIRE(world.Shutdown());
+}
+
+// 타입 revision 교체(ScriptRuntime 28장 32.9절 EI6b2 — ApplyExternalRevision): Tick hook을 지우면
+// 통로 Tick 등록이 빠지고 되살리면 다시 등록된다. 클래스 Tick 기본값은 값마다 저장 값이 옛
+// 실효값이면 새 실효값을 따르고 실행 중 바꾼 값은 둔다(유효하지 않은 지정은 TypeRegistry가 등록에서
+// 거부한다 — Warning 갈래는 방어다). Component도 같다. 회수된 객체·World 밖 handle은 거부한다.
+TEST(ExternalLifecycle_RevisionHooksAndDefaults) {
+    LifecycleLogCounter counter;
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(counter));
+    LogInstallScope installed(logs);
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(fixture.Start());
+    const uint32 base = world.Stats().ticks.registered;
+    auto actor = fixture.Spawn(Kind::ActorTick, 'a');
+    REQUIRE(actor);
+    const ObjectHandle a = actor.Value();
+    REQUIRE(fixture.Tick());
+    CHECK(world.Stats().ticks.registered == base + 1);
+
+    // Tick 삭제 → 등록이 빠진다.
+    const TypeId actorBase = ObjectTypeIdOf<LifeActor>();
+    REQUIRE(fixture.Derive(Kind::ActorTick, actorBase, SetupHooks, {}, true));
+    REQUIRE(fixture.Replace(a, Kind::ActorTick, {}));
+    CHECK(world.Stats().ticks.registered == base);
+    ResetLog();
+    REQUIRE(fixture.Tick());
+    CHECK(!Logged('a', 'U'));
+
+    // Tick과 기본값(PostPhysics·0.5초·7) 추가 → 저장 값(기본값)이 새 지정을 따르고 다시 등록된다.
+    REQUIRE(fixture.Derive(Kind::ActorTick, actorBase,
+                           SetupHooks | Bit(ExternalLifecycleHook::Tick), ActorTickDefaults, true));
+    REQUIRE(fixture.Replace(a, Kind::ActorTick, {}));
+    CHECK(world.Stats().ticks.registered == base + 1);
+    TickSettings stored = StoredTicks(world, a);
+    CHECK(stored.phase == TickPhase::PostPhysics);
+    CHECK(stored.intervalSeconds == 0.5);
+    CHECK(stored.priority == 7);
+    auto phase = world.GetTickEffectivePhase(TickPoint{a, TickHook::Update});
+    REQUIRE(phase);
+    CHECK(phase.Value() == TickPhase::PostPhysics);
+
+    // 실행 중 바꾼 priority는 둔다. 지정이 빠진 phase·interval은 기본값으로 돌아간다.
+    REQUIRE(world.SetTickPriority(a, 9));
+    REQUIRE(fixture.Derive(Kind::ActorTick, actorBase,
+                           SetupHooks | Bit(ExternalLifecycleHook::Tick), PriorityTickDefaults,
+                           true));
+    REQUIRE(fixture.Replace(a, Kind::ActorTick, ActorTickDefaults));
+    stored = StoredTicks(world, a);
+    CHECK(stored.phase == TickPhase::PrePhysics);
+    CHECK(stored.intervalSeconds == 0.0);
+    CHECK(stored.priority == 9);
+    REQUIRE(fixture.Tick()); // 등록의 phase 변경은 다음 프레임 경계에 보인다
+    phase = world.GetTickEffectivePhase(TickPoint{a, TickHook::Update});
+    REQUIRE(phase);
+    CHECK(phase.Value() == TickPhase::PrePhysics);
+
+    CHECK(world.Stats().ticks.registered == base + 1);
+    (void)logs.Pump();
+    CHECK(counter.tickDefaults == 0);
+
+    // Component: Tick 삭제 → 등록이 빠진다.
+    auto part = fixture.AddComponent(a, Kind::ComponentTick, 'c');
+    REQUIRE(part);
+    REQUIRE(fixture.Tick());
+    CHECK(world.Stats().ticks.registered == base + 2);
+    REQUIRE(
+        fixture.Derive(Kind::ComponentTick, ObjectTypeIdOf<LifeComponent>(), SetupHooks, {}, true));
+    REQUIRE(fixture.Replace(part.Value(), Kind::ComponentTick, {}));
+    CHECK(world.Stats().ticks.registered == base + 1);
+    ResetLog();
+    REQUIRE(fixture.Tick());
+    CHECK(Logged('a', 'U'));
+    CHECK(!Logged('c', 'U'));
+
+    // 회수된 객체·World 밖 handle.
+    REQUIRE(world.DestroyActor(a));
+    REQUIRE(fixture.Tick());
+    const ErrorCode gone = world.ApplyExternalRevision(a, {}).Error();
+    CHECK(gone == ErrorCode::StaleHandle || gone == ErrorCode::Destroyed);
+    CHECK(world.ApplyExternalRevision(ObjectHandle{}, {}).Error() == ErrorCode::StaleHandle);
     REQUIRE(world.Shutdown());
 }
 
