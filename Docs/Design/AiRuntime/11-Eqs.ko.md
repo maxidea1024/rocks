@@ -279,3 +279,13 @@ AI8a를 둘로 나눠 커밋한다: AI8a1(형식·data provider·item 형식·co
 - **`AsInt` 변환**: NaN은 0, int32 밖은 끝 값이다.
 - **주의(UE와 같다)**: SingleResult 마지막 거름 탐색이 시간 부족으로 item을 하나도 보지 못하고 끝나면 고르기를 건너뛰어 여러 item이 남은 채 Success다.
 - **시험 보강**: 중첩 context 준비, delegate 안 앞 질의 `AbortQuery`, 정리 중 `RunQuery` 거절, 파괴한 주인 `OwnerLost`, SingleResult 시간 부족, Registry별 template 캐시, RandomBest seed 여럿(두 item이 모두 나온다), 시험 context 등록 RAII. 저장 실패(`FailStorage`) 경로는 할당 실패 주입 접점이 없어 미룬다.
+
+### 11.20 AI8a2 구현 반영(개정 46)
+
+- **파일**: 생성기 에셋 `Ai/Eqs/Generators/`(여덟), 시험 노드 `Ai/Eqs/EnvQueryTestDistance.h`·`EnvQueryTestDot.h`(폴더 이름 `Tests`는 시험 소스로 보아 메타 스캔에서 빠지므로 쓰지 않는다), 실행 몸통 `Private/Eqs/EnvQueryGenerators.cpp`·`EnvQueryTestNodes.cpp`(실행 클래스는 cpp 안 — BT 표준 노드와 같다). enum `EnvTestDistanceMode`·`EnvTestDotMode`는 `EnvQueryTypes.h`.
+- **값 struct 필드**: data provider 값 필드에는 `Units`를 붙이지 않는다(RMC3408 — 수 필드만). 단위는 설명 주석에 적는다.
+- **ActorsOfClass `ProcessItems`**(UE 파생 hook)는 실행 클래스가 cpp 안이라 두지 않는다 — 파생 생성기는 자기 실행 생성기를 쓴다.
+- **회전**: UE `RotateAngleAxis(deg, Up)`은 Z축 회전식(x' = c·x − s·y, y' = s·x + c·y)이고, 방향 안전 정규화는 World `component_checks::SafeNormal`(UE GetSafeNormal), Actor 앞 방향·위치는 BT 공간 도우미다.
+- **Composite**: 자식 null·무효 item 형식은 무효 생성기(option이 빠진다), 형식이 다르면 만들기 오류(Error 이름은 두 형식).
+- **IsAtLocation**: `useParametrizedRadius`·`parametrizedAcceptableRadius`를 더하고 실행 노드가 binding째 복사한다. 이동 시험 World(`MoveFixture`)에 AiSystem을 더했다(provider가 AiSystem을 쓴다).
+- **시험**(`EqsGeneratorTests.cpp` 9개 + BT IsAtLocation 매개변수 반경 두 경우): CurrentLocation, SimpleGrid(점 차례·간격 0·넘침), OnCircle(기본 127점·점 수·호·offset·Z·방향 Warning·범위 밖), Donut(바퀴살·나선·간격·UE 호 비교·무효), Cone(기본·context 위치·clamp·거리 0 Error), ActorsOfClass(반경 경계·전체·클래스·파괴·Actor 아닌 클래스), Composite(같은 형식·다른 형식 오류·빈 것), Distance 넷, Dot(3D·2D·절대값).

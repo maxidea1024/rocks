@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Ai/AiDistanceType.h>
+#include <Ai/DataProviders/AiDataProviderFloatValue.h>
 #include <Ai/BehaviorTree/Runtime/BtRuntimeDecorator.h>
 #include <Ai/BehaviorTree/Values/ValueOrBlackboardKeyBool.h>
 #include <Ai/Blackboard/BlackboardTypes.h>
@@ -22,7 +23,16 @@ public:
                                     uint8* memory) const noexcept override;
     Result<void> StaticDescription(String& out) const noexcept override;
 
+    // provider 반경을 쓴다(UE bUseParametrizedRadius — 11.12절). 오류: binding 복사 할당 실패.
+    Result<void> SetParametrizedRadius(bool use, const AiDataProviderFloatValue& radius,
+                                       Allocator& allocator) noexcept {
+        useParametrizedRadius_ = use;
+        return parametrizedRadius_.TryCopyFrom(radius, allocator);
+    }
+
 private:
+    bool useParametrizedRadius_ = false;
+    AiDataProviderFloatValue parametrizedRadius_;
     BlackboardKey key_;
     BlackboardKeyKind kind_;
     float radius_;

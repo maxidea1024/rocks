@@ -9,6 +9,8 @@
 #include <Ai/BehaviorTree/Decorators/BtDecoratorDoesPathExist.h>
 #include <Ai/BehaviorTree/Decorators/BtDecoratorIsAtLocation.generated.h>
 #include <Ai/BehaviorTree/Decorators/BtDecoratorIsAtLocation.h>
+#include <Ai/DataProviders/AiDataProviderRandom.generated.h>
+#include <Ai/DataProviders/AiDataProviderRandom.h>
 #include <Ai/BehaviorTree/Decorators/BtDecoratorKeepInCone.generated.h>
 #include <Ai/BehaviorTree/Decorators/BtDecoratorKeepInCone.h>
 #include <Ai/BehaviorTree/Decorators/BtDecoratorReachedMoveGoal.generated.h>
@@ -33,6 +35,8 @@ constexpr BlackboardKey FacingKey{3};
 constexpr double SpatialAhead = 300.0;
 // 시험 회전(도)이다.
 constexpr double SpatialTurnYaw = 90.0;
+// IsAtLocation 매개변수 반경 시험의 provider 반경(cm)이다(목표까지 600보다 크다).
+constexpr float ParametrizedRadius = 700.0f;
 
 ObjectHandle SpatialBoard(ai_bt_test::TreeEnv& scene) noexcept {
     const ObjectHandle board = scene.Board(1);
@@ -311,6 +315,26 @@ TEST(BtDecoratorIsAtLocation_ReachedMoveGoal) {
     auto flat = atLocation(2, false, AiDistanceType::Distance2D);
     auto full = atLocation(3, false, AiDistanceType::Distance3D);
     auto height = atLocation(4, false, AiDistanceType::DistanceZ);
+    // 매개변수 반경(11.12절): Random min = max = 700 provider. use가 꺼지면 provider를 무시한다.
+    auto parametrized = [&](uint64 id, bool use) noexcept {
+        return DecoratedTree<BtDecoratorIsAtLocation>(
+            scene, board, id, [&](BtDecoratorIsAtLocation& data) noexcept {
+                data.blackboardKey.selectedKeyName = scene.N("Goal");
+                data.pathFindingBasedTest.defaultValue = false;
+                data.geometricDistanceType = AiDistanceType::Distance2D;
+                data.useParametrizedRadius = use;
+                if (data.parametrizedAcceptableRadius.binding
+                        .Emplace<AiDataProviderRandom>(scene.registry.Types(), scene.env.allocator)
+                        .IsOk()) {
+                    auto* random =
+                        data.parametrizedAcceptableRadius.binding.Get<AiDataProviderRandom>();
+                    random->min = ParametrizedRadius;
+                    random->max = ParametrizedRadius;
+                }
+            });
+    };
+    auto wide = parametrized(7, true);
+    auto ignored = parametrized(8, false);
     auto reached = DecoratedTree<BtDecoratorReachedMoveGoal>(
         scene, board, 5, [](BtDecoratorReachedMoveGoal&) noexcept {});
     // Root(sequence) [Move(Goal), Done(ReachedMoveGoal, 끝나지 않음)]
@@ -361,6 +385,11 @@ TEST(BtDecoratorIsAtLocation_ReachedMoveGoal) {
     expect(flat.Value(), start, "Yes");
     expect(full.Value(), start, "No");
     expect(height.Value(), start, "No");
+    // 600 떨어진 목표: provider 반경 700이면 안이고, provider를 쓰지 않으면 기본 50 밖이다.
+    REQUIRE(wide);
+    REQUIRE(ignored);
+    expect(wide.Value(), far, "Yes");
+    expect(ignored.Value(), far, "No");
 
     // 이동 전에는 ReachedMoveGoal이 거짓이다.
     expect(reached.Value(), start, "No");

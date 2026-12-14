@@ -201,6 +201,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 - 개정 39(2026-12-15): AI6a 리뷰 반영 — 저장 id 결정적(객체 이름 hash), 알림 대상 차이 7, crowd hook bool·레벨 인스턴스 한계 차이 8, RequestMove 재진입 확인.
 - 개정 40(2026-12-15): AI6b 구현 반영(10.13절) — 관리자는 World 모듈 catalog Subsystem, CVar 영역 `ai`·World 범위, 넣은 차례 배열, 정리는 Subsystem Tick, `NavAvoidanceMask` Flags enum, 회피 속성은 CharacterMovementSettings.
 - 개정 41(2026-12-15): AI6b 리뷰 반영(10.14절) — 등록 표지·관리자 없음 Warning, 다시 등록 때 옛 자료 지움, Tick 꺼진 캐릭터 id 주의, 잘린 속도 golden.
+- 개정 46(2026-12-15): AI8a2 구현 반영(11.20절) — 생성기 7·Distance·Dot·IsAtLocation 매개변수 반경, Tests 폴더 이름 피함, 값 struct Units 없음, ProcessItems 없음, Composite 무효 규칙.
 - 개정 45(2026-12-15): AI8a1 리뷰 반영(11.19절) — context 캐시 중첩 준비, 실패 context 한 번, template 캐시 열쇠에 Registry, 정리 중 질의 거절, 파괴 대기 주인 OwnerLost, 전역 표 해제 계약, AsInt 범위, SingleResult 시간 부족 주의.
 - 개정 44(2026-12-15): AI8a1 구현 반영(11.18절) — AI8a를 AI8a1·AI8a2로 커밋, 내장 provider·context는 표 밖, template 이름 pool, AiSystem 난수, manager Tick 공개·delegate 꺼내 부르기, 시험 값 표, 저장 실패, CollectEnvQueryParams·StoreInBlackboard 시험은 AI8c, AI7 FR3 = EI10.
 - 개정 43(2026-12-15): AI8 설계 리뷰 반영 — context는 형식 id·provider는 InstancedStruct 그대로 두고 실행 표를 프로세스 전역으로(AID66·AID67), template 만들기 형식 검사, manager template 캐시, 난수 AiSystem stream 하나(AID69), Average 강제 조건, 매개변수 읽기 변환·없는 이름 Warning, Cone clamp·0 거리 Error, ActorsOfClass 파괴 대기 제외, delegate 재진입 규칙, 시간 부족 처리 0개 주의, AI7 FR3 배정 요청·착수 전 결정(11장).
