@@ -37,11 +37,12 @@ class TagDictionary;
 
 } // namespace tags
 
-// Sparks 문맥 이름의 종류다(ScriptRuntime 19.1절 f1-D1). 지금은 World뿐이다(Session·Input·Time은
-// EI5, Caller는 네트워크 단계). host의 Context 묶기가 참조 이름으로 종류를 찾고, 종류마다 문맥
-// 객체를 하나 둔다(ScriptHost::SetContext).
+// Sparks 문맥 이름의 종류다(ScriptRuntime 19.1절 f1-D1). World와 Input(20장 24.13절
+// c4b-D1)이다(Session은 EI5, Caller는 네트워크 단계, Time은 문맥 객체가 없다). host의 Context
+// 묶기가 참조 이름으로 종류를 찾고, 종류마다 문맥 객체를 하나 둔다(ScriptHost::SetContext).
 enum class ScriptContextKind : uint8 {
     World,
+    Input,
     Count
 };
 

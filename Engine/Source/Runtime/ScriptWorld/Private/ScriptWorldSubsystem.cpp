@@ -5,6 +5,7 @@
 #include <Base/InitializerList.h>
 
 #include <ScriptWorld/ScriptSession.h>
+#include <ScriptWorld/ScriptInputSystem.generated.h>
 #include <ScriptWorld/ScriptWorldContext.generated.h>
 #include <ScriptWorld/ScriptWorldSubsystem.h>
 #include <ScriptWorld/WorldService.generated.h>
@@ -133,11 +134,25 @@ Result<void> ScriptWorldSubsystem::Initialize(World& world) noexcept {
         placed = session->Runtime()->Host().SetContext(ScriptContextKind::World, context_.Handle());
     }
 
+    // `Input` 문맥 객체(20장 24.13절 c4b-D1)도 같은 자리·같은 수명이다.
+    StringView failed = "World";
+    if (placed) {
+        failed = "Input";
+        auto input = world.Objects().NewObject<ScriptInputSystem>(
+            world.Access(), ObjectTypeIdOf<ScriptInputSystem>());
+        placed = input ? Result<void>::Success() : Result<void>::Failure(input.Error());
+        if (input) {
+            inputContext_ = Move(input.Value());
+            placed = session->Runtime()->Host().SetContext(ScriptContextKind::Input,
+                                                           inputContext_.Handle());
+        }
+    }
+
     if (!placed) {
         Log::Error(LogScriptWorld,
-                   "World {World} could not create its 'World' script context ({Error}); the "
+                   "World {World} could not create its '{Context}' script context ({Error}); the "
                    "session stays bound until EndWorld",
-                   world.Name(), ErrorCodeName(placed.Error()));
+                   world.Name(), failed, ErrorCodeName(placed.Error()));
         Unwind(world);
         return placed;
     }
@@ -180,9 +195,11 @@ void ScriptWorldSubsystem::ReleaseContext() noexcept {
         runtime != nullptr) {
         // null은 늘 받는다(Registry 검사 없음).
         static_cast<void>(runtime->Host().SetContext(ScriptContextKind::World, ObjectHandle{}));
+        static_cast<void>(runtime->Host().SetContext(ScriptContextKind::Input, ObjectHandle{}));
     }
 
     context_.Reset();
+    inputContext_.Reset();
 }
 
 void ScriptWorldSubsystem::Unwind(World& world) noexcept {
