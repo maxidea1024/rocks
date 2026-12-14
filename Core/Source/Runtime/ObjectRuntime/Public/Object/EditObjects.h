@@ -485,13 +485,14 @@ struct ObjectReplacement {
     ObjectHandle to{};
 };
 
-// ReplaceReferences의 결과다. owners·fields·handles는 쓴 owner·필드 수와 바꾼 handle 수,
-// externalFields는 바꾸지 않은 객체 밖 필드 항목 수(host 교체 몫 — Sparks는 VM), unreverted는 실패
-// 뒤 되돌리지 못한 owner 수다.
+// ReplaceReferences의 결과다. owners·fields·handles는 쓴 owner·필드 수와 바꾼 handle 수(강한·weak
+// 합), weakHandles는 그중 weak 수, externalFields는 바꾸지 않은 객체 밖 강한 참조 필드 항목 수(host
+// 교체 몫 — Sparks는 VM), unreverted는 실패 뒤 되돌리지 못한 owner 수다.
 struct ReferenceReplaceOutcome {
     uint32 owners = 0;
     uint32 fields = 0;
     uint32 handles = 0;
+    uint32 weakHandles = 0;
     uint32 externalFields = 0;
     uint32 unreverted = 0;
 };
@@ -500,18 +501,25 @@ struct ReferenceReplaceOutcome {
 using ReferenceFieldFilter = bool (*)(void* user, ObjectHandle owner, Guid field) noexcept;
 
 // replacements의 from을 강한 참조로 가리키는 살아 있는 객체의 최상위 참조 필드(ObjectRef·
-// ObjectRefArray·ObjectRefMap 값)를 to로 바꾼다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md
-// 32.32절 c2-D4 — 클래스 재생성의 참조 교체, UE FArchiveReplaceObjectRef·FindAndReplaceReferences
-// 대응). CollectStrongReferrers로 찾고, from 집합 자신인 owner(곧 사라진다)와 filter(nullptr이면
-// 모두 받는다)가 거른 필드는 두고, 객체 밖 필드는 바꾸지 않고 outcome.externalFields로 센다(host
-// 교체 몫). 바꿀 필드는 기록을 찍어 ReplaceTargets로 바꾼 뒤 ApplyUndo 한 번으로 강제 되쓴다
-// (ReadOnly·Required 포함 — 필드 통지와 관찰자 OnUndoApplied(origin Undo)가 나간다, c2-D5). 그동안
-// from·to 객체를 고정한다.
+// ObjectRefArray·ObjectRefMap 값)와 weak 참조(WeakObjectRef — 최상위·배열 원소·Map 값·struct 멤버,
+// 32.36절 c2c)를 to로 바꾼다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.32절 c2-D4 — 클래스
+// 재생성의 참조 교체, UE FArchiveReplaceObjectRef·FindAndReplaceReferences 대응). 강한 참조는
+// CollectStrongReferrers로 찾고, weak는 GC 간선이 아니므로 살아 있는 객체를 모두
+// 돌며(ObjectRegistry::CollectObjects) weak를 담을 수 있는 최상위 필드를 값
+// 상자(CaptureUndoValue)로 분리해 경로 연산으로 찾아 바꾼다(비용은 살아 있는 객체 수에 비례 — 편집
+// 동작용). from 집합 자신인 owner(곧 사라진다)와 filter(nullptr이면 모두 받는다)가 거른 필드는
+// 두고, 객체 밖 강한 참조 필드는 바꾸지 않고 outcome.externalFields로 센다(host 교체 몫 — 객체 밖
+// 필드의 weak는 보지 않는다). owner마다 강한 참조 기록(ReplaceTargets로 바꾼 것)과 weak 값 기록을
+// 한 대상으로 묶어 ApplyUndo 한 번으로 강제 되쓴다(ReadOnly·Required 포함 — 필드 통지와 관찰자
+// OnUndoApplied(origin Undo)가 나간다, c2-D5). 그동안 from·to 객체를 고정한다.
 //
 // 오류: 빈 replacements·null handle·from 중복·from = to·to가 from 집합에 있음 InvalidArgument,
-// 필드로 설명되지 않은 간선(struct 멤버·StructRefArray·정적 배열·수동 Trace — 모양 None)이 남으면
-// Unsupported(owner를 Warning 로그로 남기고 아무것도 쓰지 않는다), CollectStrongReferrers·
-// CaptureUndoReferences·ApplyUndo의 오류(쓰기 전 실패는 아무것도 쓰지 않는다). 대상별 쓰기
+// 필드로 설명되지 않은 강한 간선(struct 멤버·StructRefArray·정적 배열·수동 Trace — 모양 None)이나
+// 기록할 수 없는 필드(강한 참조를 담은 struct) 안의 weak가 from을 가리키면 Unsupported(owner를
+// Warning 로그로 남기고 아무것도 쓰지 않는다), weak 자리의 기대 타입이 아닌 to는
+// TypeMismatch(아무것도 쓰지 않는다), CollectStrongReferrers·CollectObjects(생성 트랜잭션 진행 중
+// Busy)·CaptureUndoReferences·CaptureUndoValue·경로 연산·ApplyUndo의 오류(쓰기 전 실패는 아무것도
+// 쓰지 않는다). 대상별 쓰기
 // 실패(예: to가 그 필드의 기대 타입이 아님 — TypeMismatch)는 쓴 owner를 같은 기록으로 되돌리고 첫
 // 오류다(되돌리지 못한 owner는 Error 로그와 outcome.unreverted). outcome은 호출마다 처음부터
 // 채운다(실패면 unreverted만 — 나머지는 0).
