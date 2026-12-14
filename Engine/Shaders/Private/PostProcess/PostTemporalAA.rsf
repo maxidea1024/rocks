@@ -176,6 +176,7 @@ void TemporalAAOutputPixel(uint3 id, bool upsampling) {
     // 깊이 cross(UE AA_CROSS — 대각 넷 중 가장 가까운 쪽, 엄격 부등호)다.
     const int crossDistance = upsampling ? TemporalUpsampleCross : TemporalMainCross;
     float3 posN = float3(screenPos, SceneDepth.Load(TemporalEdgeTexel(nearest, sceneExtent)));
+    const float centerDepth = posN.z;
     int2 velocityOffset = int2(0, 0);
     {
         const float4 depths = float4(SceneDepth.Load(TemporalEdgeTexel(nearest + int2(-crossDistance, -crossDistance), sceneExtent)),
@@ -207,6 +208,13 @@ void TemporalAAOutputPixel(uint3 id, bool upsampling) {
     }
 
     // 재투영: 카메라 이동분(clipToPrevClip) 또는 동적 velocity(Rocks (이전 − 현재) viewport UV → UE BackN)다.
+    // 정적 표면과 동적 실루엣이 만나는 곳에서는 이웃의 이동으로 배경 이력을 끌어오지 않는다.
+    const bool dynamic4 = TemporalIsDynamic(nearest, sceneExtent, hasVelocity);
+    if (!dynamic4 && TemporalIsDynamic(nearest + velocityOffset, sceneExtent, hasVelocity)) {
+        velocityOffset = int2(0, 0);
+        posN.z = centerDepth;
+    }
+
     const float4 prevClip = mul(float4(posN.xy, posN.z, 1.0), PostTemporalAA.clipToPrevClip);
     float2 backN = posN.xy - prevClip.xy / prevClip.w;
     const float4 encoded = SceneVelocity.Load(TemporalEdgeTexel(nearest + velocityOffset, sceneExtent));
@@ -256,7 +264,6 @@ void TemporalAAOutputPixel(uint3 id, bool upsampling) {
     float3 history = TemporalRgbToYCoCg(rawHistory.rgb * PostTemporalAA.history.z);
 
     // antighost: + 모양 다섯이 모두 정적이고 history가 동적이었으면 history를 버린다.
-    const bool dynamic4 = TemporalIsDynamic(nearest, sceneExtent, hasVelocity);
     const bool dynamicAny = TemporalIsDynamic(nearest + int2(0, -1), sceneExtent, hasVelocity) ||
                             TemporalIsDynamic(nearest + int2(-1, 0), sceneExtent, hasVelocity) || dynamic4 ||
                             TemporalIsDynamic(nearest + int2(1, 0), sceneExtent, hasVelocity) ||
