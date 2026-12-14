@@ -132,7 +132,7 @@ Characters/PlayerCharacter.spark:42:5: error S0731: Cannot assign to a function 
 | S0318 | `unknown-type` | 타입 이름을 찾지 못했다(별칭 아닌 한정 경로 `Weapons.Sword` 포함) | import 추가, 짧은 이름, 비슷한 이름 |
 | S0319 | `not-a-type` | 타입 자리의 이름이 타입이 아니다(prelude 값·문맥 이름·const·fn·멤버 등) | 그 대상의 타입을 쓴다 |
 | S0320 | `type-argument-count` | 제네릭 타입의 타입 인자 수가 틀리거나 제네릭이 아닌 타입에 타입 인자가 있다 | `Map<string, int>`처럼 정한 수로 |
-| S0321 | `context-name-unavailable` | 그 위치에서 쓸 수 없는 문맥 이름(§3.9 — struct·최상위 fn·필드 초기값의 `World`, `WorldService`의 `Input`, 서버 RPC 밖의 `Caller`) | 문맥 이름이 있는 class 함수로 옮긴다 |
+| S0321 | `context-name-unavailable` | 그 위치에서 쓸 수 없는 문맥 이름(§3.9 — struct·최상위 fn·필드 초기값의 `World`, `WorldService`의 `Input`, 서버 RPC 밖의 `Caller`), 또는 엔진 schema가 그 타입을 선언하지 않은 문맥 이름 | 문맥 이름이 있는 class 함수로 옮긴다(schema가 없으면 그 타입을 선언한 엔진 schema로 빌드한다) |
 | S0322 | `invalid-base` | 첫 기반이 상속할 수 있는 엔진 타입(`scriptExtensible`)이나 `open class`가 아니거나, 나머지 기반이 interface가 아니거나 거듭된다 | 기반 타입을 고친다 |
 | S0323 | `inheritance-cycle` | Sparks 클래스 상속이 순환한다(순환 하나에 하나) | 순환을 끊는다 |
 | S0324 | `interface-not-implemented` | class가 기반 interface의 메서드를 같은 이름·시그니처로 구현하지 않았다 | 그 시그니처의 `fn`을 더한다 |

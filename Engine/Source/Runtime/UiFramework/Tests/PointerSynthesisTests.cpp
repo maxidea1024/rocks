@@ -33,6 +33,10 @@ public:
     void OnMouseEnter(uint32 user) noexcept override {
         Frame::OnMouseEnter(user);
         ++enters;
+        // 통지 안에서 입력을 끊는다(합성 이동 재진입 시험).
+        if (resetOnEnter) {
+            resetOnEnter->ResetInput();
+        }
     }
 
     void OnMouseLeave(uint32 user) noexcept override {
@@ -43,12 +47,14 @@ public:
     int enters = 0;
     int leaves = 0;
     int moves = 0;
+    Application* resetOnEnter = nullptr;
 
 private:
     bool captures_;
 };
 
 constexpr double NoWait = 0;
+constexpr uint32 SecondUser = 1;
 
 } // namespace pointer_synthesis_tests_file
 
@@ -158,6 +164,173 @@ TEST(UiFramework_PointerSynthesisSkipsCaptorAndRefreshesAfterRelease) {
     CHECK(sent.Value());
     CHECK(app.IsHovered(*spacer.Value()));
     CHECK(first.Value()->leaves == 1);
+}
+
+// grid는 그대로이고 그리기만 바뀌어도 합성한다(자기 Move 처리기에서 안쪽 hit test로 hover를 정하는
+// 요소 — 20.14절). 합성 이동이 부른 다시 그리기로는 다시 합성하지 않는다.
+TEST(UiFramework_PointerSynthesisFollowsPaintOnlyChange) {
+    SystemAllocator allocator;
+    auto row = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
+    auto first =
+        SharedPtr<pointer_synthesis_tests_file::MoveCounter>::TryMake(allocator, allocator);
+    REQUIRE(row && first);
+    REQUIRE(row.Value()->TryAddChild(first.Value()));
+    Application app(allocator);
+    app.SetRoot(row.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({200, 50}, {}), 1));
+    REQUIRE(app.RoutePointer({PointerEventType::Move, {25, 25}}));
+    CHECK(app.SecondsUntilNextTimer() != pointer_synthesis_tests_file::NoWait);
+
+    first.Value()->InvalidatePaint();
+    CHECK(app.SecondsUntilNextTimer() == pointer_synthesis_tests_file::NoWait);
+    auto sent = app.SynthesizePointerMoves();
+    REQUIRE(sent);
+    CHECK(sent.Value());
+    CHECK(first.Value()->moves == 2);
+    CHECK(first.Value()->enters == 1);
+
+    auto again = app.SynthesizePointerMoves();
+    REQUIRE(again);
+    CHECK(!again.Value());
+    CHECK(app.SecondsUntilNextTimer() != pointer_synthesis_tests_file::NoWait);
+}
+
+// 커서가 창을 떠나면(MouseLeave — 어댑터가 ClearHover·ForgetPointer를 부른다) 창 밖 커서로 합성하지
+// 않는다. Win32는 capture가 없으면 창 밖 이동을 보내지 않는다(20.14절).
+TEST(UiFramework_PointerSynthesisForgetsPointerThatLeftWindow) {
+    SystemAllocator allocator;
+    auto row = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
+    auto first =
+        SharedPtr<pointer_synthesis_tests_file::MoveCounter>::TryMake(allocator, allocator);
+    auto second =
+        SharedPtr<pointer_synthesis_tests_file::MoveCounter>::TryMake(allocator, allocator);
+    REQUIRE(row && first && second);
+    REQUIRE(row.Value()->TryAddChild(first.Value()));
+    REQUIRE(row.Value()->TryAddChild(second.Value()));
+    Application app(allocator);
+    app.SetRoot(row.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({200, 50}, {}), 1));
+    REQUIRE(app.RoutePointer({PointerEventType::Move, {25, 25}}));
+    app.ClearHover(0);
+    app.ForgetPointer(0);
+    CHECK(first.Value()->leaves == 1);
+
+    first.Value()->SetVisibility(Visibility::Collapsed);
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({200, 50}, {}), 1));
+    CHECK(app.SecondsUntilNextTimer() != pointer_synthesis_tests_file::NoWait);
+    auto sent = app.SynthesizePointerMoves();
+    REQUIRE(sent);
+    CHECK(!sent.Value());
+    CHECK(second.Value()->enters == 0);
+}
+
+// 입력 끊김(ResetInput — 모달로 막힌 창 등)은 모든 기억을 지운다.
+TEST(UiFramework_PointerSynthesisForgetsOnResetInput) {
+    SystemAllocator allocator;
+    auto row = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
+    auto first =
+        SharedPtr<pointer_synthesis_tests_file::MoveCounter>::TryMake(allocator, allocator);
+    auto second =
+        SharedPtr<pointer_synthesis_tests_file::MoveCounter>::TryMake(allocator, allocator);
+    REQUIRE(row && first && second);
+    REQUIRE(row.Value()->TryAddChild(first.Value()));
+    REQUIRE(row.Value()->TryAddChild(second.Value()));
+    Application app(allocator);
+    app.SetRoot(row.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({200, 50}, {}), 1));
+    REQUIRE(app.RoutePointer({PointerEventType::Move, {25, 25}}));
+    app.ResetInput();
+
+    first.Value()->SetVisibility(Visibility::Collapsed);
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({200, 50}, {}), 1));
+    auto sent = app.SynthesizePointerMoves();
+    REQUIRE(sent);
+    CHECK(!sent.Value());
+    CHECK(second.Value()->enters == 0);
+}
+
+// 범위(RoutePointerWithin의 scope)가 사라진 기억은 지우고 보내지 않는다. 그 뒤 앱은 다시 잠든다.
+TEST(UiFramework_PointerSynthesisDropsExpiredScope) {
+    SystemAllocator allocator;
+    auto row = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
+    auto panel = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
+    auto inner =
+        SharedPtr<pointer_synthesis_tests_file::MoveCounter>::TryMake(allocator, allocator);
+    REQUIRE(row && panel && inner);
+    REQUIRE(panel.Value()->TryAddChild(inner.Value()));
+    REQUIRE(row.Value()->TryAddChild(panel.Value()));
+    Application app(allocator);
+    app.SetRoot(row.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({200, 50}, {}), 1));
+    REQUIRE(app.RoutePointerWithin({PointerEventType::Move, {25, 25}}, panel.Value()));
+    CHECK(inner.Value()->enters == 1);
+
+    REQUIRE(row.Value()->RemoveChild(*panel.Value()));
+    panel.Value().Reset();
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({200, 50}, {}), 1));
+    auto sent = app.SynthesizePointerMoves();
+    REQUIRE(sent);
+    CHECK(!sent.Value());
+    CHECK(app.SecondsUntilNextTimer() != pointer_synthesis_tests_file::NoWait);
+}
+
+// 통지 안에서 입력을 끊어도(들어옴 처리기의 ResetInput) 합성이 안전하게 끝나고 기억이 남지 않는다.
+TEST(UiFramework_PointerSynthesisSurvivesResetDuringNotification) {
+    SystemAllocator allocator;
+    auto row = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
+    auto first =
+        SharedPtr<pointer_synthesis_tests_file::MoveCounter>::TryMake(allocator, allocator);
+    auto second =
+        SharedPtr<pointer_synthesis_tests_file::MoveCounter>::TryMake(allocator, allocator);
+    REQUIRE(row && first && second);
+    REQUIRE(row.Value()->TryAddChild(first.Value()));
+    REQUIRE(row.Value()->TryAddChild(second.Value()));
+    Application app(allocator);
+    app.SetRoot(row.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({200, 50}, {}), 1));
+    REQUIRE(app.RoutePointer({PointerEventType::Move, {25, 25}}));
+    REQUIRE(app.RoutePointer(
+        {PointerEventType::Move, {25, 25}, 0, pointer_synthesis_tests_file::SecondUser}));
+    second.Value()->resetOnEnter = &app;
+
+    first.Value()->SetVisibility(Visibility::Collapsed);
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({200, 50}, {}), 1));
+    auto sent = app.SynthesizePointerMoves();
+    REQUIRE(sent);
+    CHECK(second.Value()->enters == 1);
+    CHECK(app.SecondsUntilNextTimer() != pointer_synthesis_tests_file::NoWait);
+}
+
+// 사용자마다 자기 자리로 합성한다.
+TEST(UiFramework_PointerSynthesisPerUser) {
+    SystemAllocator allocator;
+    auto row = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
+    auto first =
+        SharedPtr<pointer_synthesis_tests_file::MoveCounter>::TryMake(allocator, allocator);
+    auto second =
+        SharedPtr<pointer_synthesis_tests_file::MoveCounter>::TryMake(allocator, allocator);
+    REQUIRE(row && first && second);
+    REQUIRE(row.Value()->TryAddChild(first.Value()));
+    REQUIRE(row.Value()->TryAddChild(second.Value()));
+    Application app(allocator);
+    app.SetRoot(row.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({200, 50}, {}), 1));
+    REQUIRE(app.RoutePointer({PointerEventType::Move, {25, 25}}));
+    REQUIRE(app.RoutePointer(
+        {PointerEventType::Move, {75, 25}, 0, pointer_synthesis_tests_file::SecondUser}));
+    CHECK(second.Value()->enters == 1);
+
+    // 앞 칸을 접으면 사용자 0은 뒤 칸 위로 오고, 사용자 1 자리에는 아무것도 없다.
+    first.Value()->SetVisibility(Visibility::Collapsed);
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({200, 50}, {}), 1));
+    auto sent = app.SynthesizePointerMoves();
+    REQUIRE(sent);
+    CHECK(sent.Value());
+    CHECK(first.Value()->leaves == 1);
+    CHECK(second.Value()->enters == 2);
+    CHECK(second.Value()->leaves == 1);
+    CHECK(app.IsHovered(*second.Value(), 0));
+    CHECK(!app.IsHovered(*second.Value(), pointer_synthesis_tests_file::SecondUser));
 }
 
 } // namespace rocks::ui

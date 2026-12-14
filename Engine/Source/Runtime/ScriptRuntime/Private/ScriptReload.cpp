@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Platform/Memory.h>
+#include "ScriptRegenerationWork.h"
 #include "ScriptClasses.h"
 #include "ScriptTraceRecorder.h"
 
@@ -479,6 +480,8 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
     Array<const sparks::VmLinkedModule*> targets(*allocator_);
     Array<sparks::VmReloadModule> pairs(*allocator_);
     usize appended = 0;
+    // R3 재생성 작업(28장 32.42절 c4b-D3): 공유 요청은 받지 않는다(c4c).
+    detail::ScriptRegeneration regeneration(*allocator_);
     const auto fail = [&](ErrorCode error) noexcept {
         while (appended > 0) {
             const usize at = count + appended - 1;
@@ -502,6 +505,13 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
         addedLinks.Clear();
         host_.TruncateBindings(bindings);
         host_.TruncateScriptClasses(scriptClasses);
+        // 옛 객체를 이미 끝냈으면 옛 revision(지금 현재)으로 다시 만든다(c4-D6 — 거부 정리 뒤).
+        if (regeneration.ended) {
+            FinishRegeneration(regeneration, nullptr);
+        } else if (!regeneration.items.IsEmpty()) {
+            DropRegeneration(regeneration);
+        }
+
         return refuse(error);
     };
     if (!fresh.TryReserve(report.modules) || !addedLinks.TryReserve(adding) ||
@@ -627,7 +637,8 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
         // R2(32.7절 b-D4·b-D5): 클래스 준비·VM 계획·TypeRegistry·VM 적용·기록 교체. 지울 모듈의
         // 클래스·값 타입도 여기서 지우고 VM 모듈을 뺀다(b6-D3).
         if (auto classes = ReloadClasses(r2.View(), linkedFor.View(), pairs.View(), executions,
-                                         report, reason, step, joins.View(), dropped.View());
+                                         report, reason, step, joins.View(), dropped.View(),
+                                         step == nullptr ? &regeneration : nullptr);
             !classes) {
             return fail(classes.Error());
         }
@@ -728,6 +739,12 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
         }
     }
 
+    // 재생성 끝(c4b-D3): 모듈 확정 뒤라 새 객체의 Awake·Enable이 만드는 객체도 새 revision으로
+    // 붙는다. 보관 값의 옛 링크는 retired로 SettleReload까지 산다.
+    if (regeneration.ended) {
+        FinishRegeneration(regeneration, &report);
+    }
+
     // 공유 요청은 모든 runtime이 확정한 뒤 끝 정리와 로그를 한 번에 한다(32.22절 b5-D3 — 옛
     // revision이 다른 runtime의 기록을 함수표 context로 쥘 수 있다).
     if (step != nullptr) {
@@ -742,11 +759,12 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
               "{RemovedModules} removed modules, {Instances} instances, {Cancelled} cancelled "
               "executions, {Restarted} restarted starts, {Revisions} class revisions, {Added} "
               "added and {Removed} removed classes, {Replaced} objects replaced, {Pending} "
-              "pending, {Converted} fields converted, {Lost} fields lost",
+              "pending, {Converted} fields converted, {Lost} fields lost, {Regenerated} objects "
+              "regenerated, {RegenerationLost} lost",
               report.modules, report.addedModules, report.removedModules, report.vm.instances,
               report.vm.cancelled, report.vm.restarted, report.typeRevisions, report.addedClasses,
               report.removedClasses, report.replacedObjects, report.pendingReplacements,
-              report.vm.converted, report.vm.lost);
+              report.vm.converted, report.vm.lost, report.regenerated, report.regenerationLost);
     return Out::Success(report);
 }
 

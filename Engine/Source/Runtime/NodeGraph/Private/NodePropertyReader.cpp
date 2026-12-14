@@ -226,6 +226,28 @@ Result<StringView> NodePropertyReader::ReadText(StringView field) noexcept {
     return value.Value().ReadStringView();
 }
 
+Result<Span<const uint8>> NodePropertyReader::ReadBytes(StringView field) noexcept {
+    auto found = Find(field);
+    if (!found) {
+        return Result<Span<const uint8>>::Failure(found.Error());
+    }
+
+    if (!found.Value()) {
+        return Result<Span<const uint8>>::Success(Span<const uint8>());
+    }
+
+    if (found.Value()->wireType != static_cast<uint32>(WireType::Bytes)) {
+        return Result<Span<const uint8>>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    auto value = record_->OpenValue(*found.Value());
+    if (!value) {
+        return Result<Span<const uint8>>::Failure(value.Error());
+    }
+
+    return value.Value().ReadBytes();
+}
+
 Result<NodePropertyList> NodePropertyReader::OpenStructArray(StringView field,
                                                              const TypeSchema& element) noexcept {
     auto found = Find(field);

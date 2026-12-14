@@ -20,10 +20,11 @@ PlumeIrType IrComponentType(PlumeVmComponentKind kind) noexcept {
     return kind == PlumeVmComponentKind::Int32 ? PlumeIrType::Int : PlumeIrType::Float;
 }
 
-// (dataSet, 형, 성분, noAdvance) 열쇠다.
-uint64 IrComponentKey(uint16 dataSet, PlumeVmComponentKind kind, uint16 component,
-                      bool noAdvance) noexcept {
+// (dataSet, 형, 성분, noAdvance, Bool 읽기) 열쇠다.
+uint64 IrComponentKey(uint16 dataSet, PlumeVmComponentKind kind, uint16 component, bool noAdvance,
+                      bool asBool = false) noexcept {
     return (static_cast<uint64>(dataSet) << 32) | (static_cast<uint64>(kind) << 24) |
+           (static_cast<uint64>(asBool ? 1 : 0) << 17) |
            (static_cast<uint64>(noAdvance ? 1 : 0) << 16) | component;
 }
 
@@ -317,18 +318,30 @@ PlumeIrValue PlumeIrBuilder::Compute(PlumeVmOp op, Span<const PlumeIrValue> oper
 
 PlumeIrValue PlumeIrBuilder::Input(uint16 dataSet, PlumeVmComponentKind kind, uint16 component,
                                    bool noAdvance) noexcept {
+    return AppendInput(dataSet, kind, component, noAdvance, IrComponentType(kind));
+}
+
+PlumeIrValue PlumeIrBuilder::InputBool(uint16 dataSet, uint16 component, bool noAdvance) noexcept {
+    return AppendInput(dataSet, PlumeVmComponentKind::Int32, component, noAdvance,
+                       PlumeIrType::Bool);
+}
+
+PlumeIrValue PlumeIrBuilder::AppendInput(uint16 dataSet, PlumeVmComponentKind kind,
+                                         uint16 component, bool noAdvance,
+                                         PlumeIrType type) noexcept {
     if (error_ != ErrorCode::None || !CheckComponent(dataSet, kind, component, false)) {
         return {};
     }
 
-    const uint64 key = IrComponentKey(dataSet, kind, component, noAdvance);
+    const uint64 key =
+        IrComponentKey(dataSet, kind, component, noAdvance, type == PlumeIrType::Bool);
     if (const uint32* existing = inputs_.Find(key)) {
         return PlumeIrValue{*existing};
     }
 
     PlumeIrInstruction instruction;
     instruction.kind = PlumeIrKind::Input;
-    instruction.type = IrComponentType(kind);
+    instruction.type = type;
     instruction.dataSet = dataSet;
     instruction.componentKind = kind;
     instruction.immediate = component;
@@ -489,7 +502,9 @@ void PlumeIrBuilder::Output(uint16 dataSet, PlumeVmComponentKind kind, uint16 co
         return;
     }
 
-    if (!IsValueInstruction(value) || TypeOf(value) != IrComponentType(kind)) {
+    const PlumeIrType valueType = TypeOf(value);
+    const bool boolToInt32 = kind == PlumeVmComponentKind::Int32 && valueType == PlumeIrType::Bool;
+    if (!IsValueInstruction(value) || (valueType != IrComponentType(kind) && !boolToInt32)) {
         Fail(ErrorCode::InvalidArgument, "output value type differs from the component");
         return;
     }

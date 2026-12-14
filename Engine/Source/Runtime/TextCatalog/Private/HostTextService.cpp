@@ -100,6 +100,19 @@ Result<UniquePtr<TextService>> StartHostTextService(const HostTextServiceDesc& d
         }
     }
 
+    // 저장된 CodeLiteral이 지금 원문을 보이게 등록부를 채운다(7.3절). 원문 파일 문제는
+    // FillCodeTextRegistry가 Error로 남겼고 시작은 계속한다(언어 고르기와 같은 규칙). 소유 서비스
+    // 둘은 호스트 구성 오류다.
+    if (desc.fillsCodeTextRegistry) {
+        if (auto filled = service.Value()->FillCodeTextRegistry();
+            !filled && filled.Error() == ErrorCode::AlreadyRegistered) {
+            Log::Error(textcatalog::LogTextCatalog,
+                       "Another text service already fills the code text registry; only one "
+                       "host text service may set fillsCodeTextRegistry");
+            return Result<UniquePtr<TextService>>::Failure(filled.Error());
+        }
+    }
+
     if (previewsGame) {
         return service;
     }

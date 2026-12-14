@@ -45,11 +45,15 @@ Result<bool> InputAdapter::RouteWithin(const input::InputEvent& event,
     if (event.type == input::InputEventType::MouseLeave) {
         hasPosition_ = false;
         application_.ClearHover(event.userId);
+        // 창 밖 커서로 합성 이동을 보내지 않는다(Win32는 capture가 없으면 창 밖 이동을 보내지
+        // 않는다 — 20.14절).
+        application_.ForgetPointer(event.userId);
         return Result<bool>::Success(false);
     }
 
     if (event.type == input::InputEventType::PointerCaptureLost) {
         application_.CancelPointers(PointerSource::Mouse);
+        application_.ForgetPointer(event.userId);
         return Result<bool>::Success(false);
     }
 

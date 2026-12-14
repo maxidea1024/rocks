@@ -67,18 +67,6 @@ bool WriteKoreanTexts(const CatalogScratchDirectory& folder, StringView copy,
     return WriteCatalog(folder, "Engine", "ko", "ko", "Edit", entries.View());
 }
 
-// 루트 기준 경로의 변경 하나다. path·oldPath는 정적 수명 글자다.
-platform::DirectoryChange MakeChange(platform::DirectoryChangeKind kind, StringView path,
-                                     StringView oldPath = {}) noexcept {
-    platform::DirectoryChange change;
-    change.kind = kind;
-    change.path = path.Data();
-    change.pathBytes = path.ByteCount();
-    change.oldPath = oldPath.IsEmpty() ? "" : oldPath.Data();
-    change.oldPathBytes = oldPath.ByteCount();
-    return change;
-}
-
 // 재게시 알림과 파일 거부 알림을 센다.
 struct ReloadWatch {
     explicit ReloadWatch(TextService& watched) noexcept : service(watched) {
