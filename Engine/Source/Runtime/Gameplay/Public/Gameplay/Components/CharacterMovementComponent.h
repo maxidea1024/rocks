@@ -438,8 +438,10 @@ public:
     }
 
     // IRvoAvoidance(UE IRVOAvoidanceInterface — 원점은 발, 반경·높이는 capsule, 속도는 Velocity).
+    // 관리자가 등록하며 부른다 — 이 id로 등록된 것으로 둔다.
     void SetRvoAvoidanceUid(int32 uid) noexcept override {
         avoidanceUid_ = uid;
+        avoidanceRegistered_ = true;
     }
 
     void SetRvoAvoidanceWeight(float weight) noexcept override {
@@ -887,6 +889,10 @@ protected:
     // 지금 속도를 duration(초) 동안 잠그고 관리자에 max weight로 알린다(UE
     // SetAvoidanceVelocityLock).
     void SetAvoidanceVelocityLock(AvoidanceManager& avoidance, double duration) noexcept;
+    // 등록된 관리자다(10.13절 — 등록 전이면 갱신 대상이 있을 때 등록한다). 관리자가 없으면
+    // component마다 한 번 Warning 뒤 null, 갱신 대상이 없어 등록하지 못하면 null이다(남의 id 0
+    // 자료를 덮지 않는다 — UE는 id 0을 그대로 쓴다).
+    AvoidanceManager* RegisteredAvoidance() noexcept;
 
     // 소유 Character capsule의 크기(cm — scale 적용)다. 없으면 거짓.
     bool CapsuleSize(double& radius, double& halfHeight) const noexcept;
@@ -963,6 +969,9 @@ private:
     ROCKS_NATIVE() Vec3d avoidanceLockVelocity_;
     ROCKS_NATIVE() float avoidanceLockTimer_ = 0.0f;
     ROCKS_NATIVE() bool wasAvoidanceUpdated_ = false;
+    // 관리자에 지금 id로 등록되었는지·관리자 없음 Warning을 냈는지다.
+    ROCKS_NATIVE() bool avoidanceRegistered_ = false;
+    ROCKS_NATIVE() bool avoidanceManagerWarned_ = false;
 };
 
 } // namespace rocks

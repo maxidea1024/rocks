@@ -677,6 +677,8 @@ struct HeadOnResult {
     double secondX = 0.0;
     double maxSide = 0.0;
     bool sawAvoidLock = false;
+    // 회피 잠금 중 속도가 잠금 속도인 frame 수다.
+    int lockHeldFrames = 0;
 };
 
 // configure(movement)로 두 이동을 고친 뒤 마주 걷는다.
@@ -703,9 +705,12 @@ HeadOnResult WalkHeadOn(Fixture& fixture, Configure&& configure) noexcept {
         fixture.Frames(1);
         result.maxSide = math::Max(result.maxSide, math::Abs(LocationOf(world, first).y));
         (void)WithMovement(world, firstMove, [&](CharacterMovementComponent& value) noexcept {
-            result.sawAvoidLock =
-                result.sawAvoidLock ||
+            const bool locked =
                 value.AvoidanceLockTimer() > AvoidanceSettings::DefaultLockTimeAfterClean;
+            result.sawAvoidLock = result.sawAvoidLock || locked;
+            if (locked && NearVector(value.Velocity(), value.AvoidanceLockVelocity(), 1.0)) {
+                ++result.lockHeldFrames;
+            }
         });
     }
 
@@ -732,6 +737,7 @@ TEST(CharacterMovement_RvoAvoidance) {
         CHECK(passed.firstX > passed.secondX);
         CHECK(passed.maxSide > 1.0);
         CHECK(passed.sawAvoidLock);
+        CHECK(passed.lockHeldFrames > 1);
         AvoidanceManager* avoidance = fixture.Current().GetSubsystem<AvoidanceManager>();
         REQUIRE(avoidance != nullptr);
         CHECK(avoidance->ObjectCount() == 2u);
@@ -757,6 +763,19 @@ TEST(CharacterMovement_RvoAvoidance) {
             });
         CHECK(heavy.firstX < heavy.secondX);
         CHECK(!heavy.sawAvoidLock);
+    }
+
+    {
+        // 서로 피할 그룹이 아니면 막힌다(그룹 bit가 관리자 거르기로 간다).
+        Fixture fixture(true, true);
+        REQUIRE(fixture.Start());
+        const HeadOnResult apart =
+            WalkHeadOn(fixture, [](CharacterMovementComponent& value) noexcept {
+                value.SetAvoidanceGroupMask(NavAvoidanceMask::Group1);
+                value.SetGroupsToAvoidMask(NavAvoidanceMask::Group2);
+                value.SetAvoidanceEnabled(true);
+            });
+        CHECK(apart.firstX < apart.secondX);
     }
 
     {
@@ -795,6 +814,28 @@ TEST(CharacterMovement_RvoAvoidance) {
             CHECK(value.RvoAvoidanceUid() == 0);
         }));
         CHECK(!avoidance->AvoidanceObject(uid)->ShouldBeIgnored());
+        // 갱신 대상을 다시 정하면 옛 자료를 지우고 다시 등록한다 — 살아 있는 자료는 하나다(유령
+        // 없음, 10.13절 — UE는 옛 id 자료가 수명 동안 남는다).
+        auto liveObjects = [avoidance]() noexcept {
+            usize live = 0;
+            for (usize i = 0; i < avoidance->ObjectCount(); ++i) {
+                const NavAvoidanceData* data = avoidance->AvoidanceObject(static_cast<int32>(i));
+                live += data != nullptr && !data->ShouldBeIgnored() ? 1u : 0u;
+            }
+
+            return live;
+        };
+        CHECK(WithMovement(world, movement, [&](CharacterMovementComponent& value) noexcept {
+            value.SetAvoidanceEnabled(true);
+        }));
+        const usize liveBefore = liveObjects();
+        CHECK(WithMovement(world, movement, [&](CharacterMovementComponent& value) noexcept {
+            CHECK(value.SetUpdatedComponent(value.UpdatedComponent()));
+        }));
+        CHECK(liveObjects() == liveBefore);
+        CHECK(WithMovement(world, movement, [&](CharacterMovementComponent& value) noexcept {
+            value.SetAvoidanceEnabled(false);
+        }));
         avoidance->SetAutoPurgeOutdatedObjects(false);
         CHECK(WithMovement(world, movement, [&](CharacterMovementComponent& value) noexcept {
             value.SetAvoidanceEnabled(true);
