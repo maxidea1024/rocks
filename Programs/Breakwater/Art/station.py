@@ -235,6 +235,8 @@ def station():
 
     g = Batch("SM_Collar")
     for side in (-1, 1):
+        # 문짝 레일과 바깥 테 사이의 틈을 가리는 안쪽 고무 패킹이다.
+        portal(g, 8.12, 7.80, side * 0.69, 0.16, rubber)
         portal(g, 9.0, 7.96, side * 0.8, 0.29, primer)
         portal(g, 8.05, 7.91, side * 0.97, 0.12, steel)
         portal(g, 8.97, 8.91, side * 0.965, 0.09, iron)
@@ -254,7 +256,7 @@ def station():
     g.finish()
     side = -1
     g = Batch("SM_ShutterWest")
-    g.box((side * 4.1, 0, 8.4), (8.2, 0.51, 16.4), iron)
+    g.box((side * 4.06, 0, 8.4), (8.28, 0.51, 16.4), iron)
     for i in range(4):
         for j in range(8):
             x, z = side * (1.03 + i * 2.04), 1.26 + j * 2.04
@@ -281,7 +283,9 @@ def station():
         g = Batch("SM_Shutter" + name)
         center = width * (index + 0.5)
         depth = (1 - index) * 0.40
-        g.box((center, depth, 8.4), (width, 0.16, 16.4), iron)
+        # 레일 간격 40cm로 생기는 사선 시야를 막는다. 오른쪽으로만 연장해 개방 끝점은 유지한다.
+        overlap = 1.05 if index < 2 else 0.0
+        g.box((center + overlap / 2, depth, 8.4), (width + overlap, 0.16, 16.4), iron)
         for face in (-1, 1):
             for j in range(8):
                 z = 1.26 + j * 2.04
