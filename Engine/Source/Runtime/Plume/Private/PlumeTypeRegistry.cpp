@@ -170,7 +170,8 @@ bool SameEnum(const UserType& existing, Span<const PlumeEnumValue> values) noexc
 
     for (usize index = 0; index < values.Size(); ++index) {
         if (!EqualsIgnoringAsciiCase(existing.enumValues[index].name, values[index].name) ||
-            existing.enumValues[index].value != values[index].value) {
+            existing.enumValues[index].value != values[index].value ||
+            existing.enumValues[index].hidden != values[index].hidden) {
             return false;
         }
     }
@@ -263,7 +264,8 @@ Result<void> BuildEnum(UserType& entry, Span<const PlumeEnumValue> values) noexc
             return Result<void>::Failure(name.Error());
         }
 
-        if (auto pushed = entry.enumValues.TryPushBack({name.Value(), value.value}); !pushed) {
+        if (auto pushed = entry.enumValues.TryPushBack({name.Value(), value.value, value.hidden});
+            !pushed) {
             return pushed;
         }
     }

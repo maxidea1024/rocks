@@ -1,0 +1,90 @@
+#include <PlumeCompiler/PlumeCompileMessageCode.h>
+
+// 컴파일 메시지 영어 문구 틀이다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.4절). UE에
+// 같은 결함 문구가 있으면 그 문구를 따른다.
+namespace rocks {
+
+StringView PlumeCompileMessageText(PlumeCompileMessageCode code) noexcept {
+    switch (code) {
+    case PlumeCompileMessageCode::UnsupportedRole:
+        return "This script usage can't be compiled from a stage graph yet";
+    case PlumeCompileMessageCode::UnsupportedTarget:
+        return "This simulation target isn't supported yet";
+    case PlumeCompileMessageCode::OutputNodeMissing:
+        return "The script has no output node for this stage";
+    case PlumeCompileMessageCode::GraphCycle:
+        return "The graph contains a cycle";
+    case PlumeCompileMessageCode::DisabledNodeUsed:
+        return "A disabled node's output is used but the node can't pass it through";
+    case PlumeCompileMessageCode::UnsupportedNode:
+        return "Node {Name} can't be compiled yet";
+    case PlumeCompileMessageCode::UnsupportedType:
+        return "Cannot handle type {Name}";
+    case PlumeCompileMessageCode::UnsupportedFeature:
+        return "{Name} isn't supported here yet";
+    case PlumeCompileMessageCode::InvalidNodeProperties:
+        return "The node's properties can't be read {Name}";
+    case PlumeCompileMessageCode::InvalidPinValue:
+        return "The pin value doesn't match its type {Name}";
+    case PlumeCompileMessageCode::InvalidReadNamespace:
+        return "Variable {Name} is in a namespace that isn't valid for reading";
+    case PlumeCompileMessageCode::ConstantTypeMismatch:
+        return "Variable {Name} is a system constant, but its type is different!";
+    case PlumeCompileMessageCode::AttributeNotWritten:
+        return "Variable {Name} is read but no script writes it";
+    case PlumeCompileMessageCode::ExternalConstantWrite:
+        return "Variable {Name} is an external constant and can't be written";
+    case PlumeCompileMessageCode::InvalidWriteNamespace:
+        return "Variable {Name} is in a namespace that isn't valid for writing in this stage";
+    case PlumeCompileMessageCode::EngineManagedWrite:
+        return "Variable {Name} is managed by the engine and can't be written";
+    case PlumeCompileMessageCode::TypeMismatch:
+        return "Variable {Name} is used with a different type";
+    case PlumeCompileMessageCode::IncompatiblePinType:
+        return "A {Name} value can't be converted to this pin's type";
+    case PlumeCompileMessageCode::UnresolvedConversion:
+        return "The conversion types can't be resolved. Connect both sides";
+    case PlumeCompileMessageCode::InvalidComponent:
+        return "The conversion component {Name} doesn't exist";
+    case PlumeCompileMessageCode::UnresolvedNumeric:
+        return "A numeric pin was not resolved to a known type.  Numeric pins must be connected or "
+               "must be converted to an explicitly typed pin in order to compile.";
+    case PlumeCompileMessageCode::IncompatibleOperandTypes:
+        return "The operand type {Name} doesn't match the other operands";
+    case PlumeCompileMessageCode::StaticNotResolved:
+        return "The static value can't be resolved at compile time";
+    case PlumeCompileMessageCode::StaticSwitchOutOfRange:
+        return "The static switch value {Name} has no matching case; the nearest case is used";
+    case PlumeCompileMessageCode::PositionOperand:
+        return "This operation cannot be used to for position types, as it would break large "
+               "world coordinates. To resolve this error, you can explicitly truncate the "
+               "position to vectors first.";
+    case PlumeCompileMessageCode::AddPositions:
+        return "The add operation cannot be used to add two positions. If this is intended, "
+               "convert one or all of them to vectors first.";
+    case PlumeCompileMessageCode::SubtractPositions:
+        return "The subtract operation cannot be used for more than two positions.";
+    case PlumeCompileMessageCode::ScriptTooLarge:
+        return "The script is too large for the VM ({Name})";
+    case PlumeCompileMessageCode::InternalError:
+        return "Internal compiler error in {Name}";
+    }
+
+    return StringView();
+}
+
+PlumeCompileSeverity PlumeCompileMessageSeverity(PlumeCompileMessageCode code) noexcept {
+    switch (code) {
+    case PlumeCompileMessageCode::StaticSwitchOutOfRange:
+    case PlumeCompileMessageCode::PositionOperand:
+    case PlumeCompileMessageCode::AddPositions:
+    case PlumeCompileMessageCode::SubtractPositions:
+        return PlumeCompileSeverity::Warning;
+    default:
+        break;
+    }
+
+    return PlumeCompileSeverity::Error;
+}
+
+} // namespace rocks

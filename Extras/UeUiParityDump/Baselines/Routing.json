@@ -1,8 +1,8 @@
 {
   "engine": "5.8.4",
   "changelist": 58902052,
-  "sceneHash": "7cee49a1c67bebb939b836bbedcaaef60ae57bb8234047bb061ff7c577f122eb",
-  "dumpHash": "06eaf7ffe353810309167a45a4a637ba20b2b5504193c2896726835c9baf52ac",
+  "sceneHash": "c5551ba137596f4acb24438cac9ee00bfff72e9ab901c499181f537c84f2518e",
+  "dumpHash": "e1002c7e87012749cf00a85ad980ee2d9d89bc2b24310971214588b215e69e0e",
   "date": "2026-12-15",
   "scenes": [
     {
@@ -3338,6 +3338,889 @@
               "user": 0,
               "capture": "none",
               "node": "window",
+              "cause": "Mouse"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "PreprocessorMoveFrame",
+      "layout": [
+        {
+          "node": "root",
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100,
+          "scale": 1
+        },
+        {
+          "node": "a",
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100,
+          "scale": 1
+        }
+      ],
+      "records": [
+        {
+          "step": "move",
+          "node": "preprocessor",
+          "event": "PointerMove",
+          "phase": "Preview",
+          "result": "Handled"
+        },
+        {
+          "step": "frame",
+          "node": "a",
+          "event": "PointerEnter",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "frame",
+          "node": "root",
+          "event": "PointerEnter",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "frame",
+          "node": "a",
+          "event": "PointerMove",
+          "phase": "Bubble",
+          "result": "Handled"
+        }
+      ],
+      "states": [
+        {
+          "step": "register",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "none",
+              "cause": ""
+            }
+          ]
+        },
+        {
+          "step": "move",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "none",
+              "cause": ""
+            }
+          ]
+        },
+        {
+          "step": "frame",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "none",
+              "cause": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "FrameVisibility",
+      "layout": [
+        {
+          "node": "root",
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100,
+          "scale": 1
+        },
+        {
+          "node": "layers",
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100,
+          "scale": 1
+        },
+        {
+          "node": "bottom",
+          "x": 0,
+          "y": 0,
+          "w": 50,
+          "h": 50,
+          "scale": 1
+        },
+        {
+          "node": "top",
+          "x": 0,
+          "y": 0,
+          "w": 50,
+          "h": 50,
+          "scale": 1
+        }
+      ],
+      "records": [
+        {
+          "step": "move",
+          "node": "top",
+          "event": "PointerEnter",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "move",
+          "node": "root",
+          "event": "PointerEnter",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "move",
+          "node": "top",
+          "event": "PointerMove",
+          "phase": "Bubble",
+          "result": "Handled"
+        },
+        {
+          "step": "frameHidden",
+          "node": "top",
+          "event": "PointerLeave",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "frameHidden",
+          "node": "bottom",
+          "event": "PointerEnter",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "frameHidden",
+          "node": "bottom",
+          "event": "PointerMove",
+          "phase": "Bubble",
+          "result": "Handled"
+        },
+        {
+          "step": "frameShown",
+          "node": "bottom",
+          "event": "PointerLeave",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "frameShown",
+          "node": "top",
+          "event": "PointerEnter",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "frameShown",
+          "node": "top",
+          "event": "PointerMove",
+          "phase": "Bubble",
+          "result": "Handled"
+        }
+      ],
+      "states": [
+        {
+          "step": "move",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "none",
+              "cause": ""
+            }
+          ]
+        },
+        {
+          "step": "hideTop",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "none",
+              "cause": ""
+            }
+          ]
+        },
+        {
+          "step": "frameHidden",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "none",
+              "cause": ""
+            }
+          ]
+        },
+        {
+          "step": "showTop",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "none",
+              "cause": ""
+            }
+          ]
+        },
+        {
+          "step": "frameShown",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "none",
+              "cause": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "FrameUnchanged",
+      "layout": [
+        {
+          "node": "a",
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100,
+          "scale": 1
+        }
+      ],
+      "records": [
+        {
+          "step": "move",
+          "node": "a",
+          "event": "PointerEnter",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "move",
+          "node": "a",
+          "event": "PointerMove",
+          "phase": "Bubble",
+          "result": "Handled"
+        },
+        {
+          "step": "frame",
+          "node": "a",
+          "event": "PointerMove",
+          "phase": "Bubble",
+          "result": "Handled"
+        }
+      ],
+      "states": [
+        {
+          "step": "move",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "none",
+              "cause": ""
+            }
+          ]
+        },
+        {
+          "step": "frame",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "none",
+              "cause": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "FrameEnabled",
+      "layout": [
+        {
+          "node": "root",
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100,
+          "scale": 1
+        },
+        {
+          "node": "a",
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100,
+          "scale": 1
+        },
+        {
+          "node": "inner",
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100,
+          "scale": 1
+        }
+      ],
+      "records": [
+        {
+          "step": "move",
+          "node": "inner",
+          "event": "PointerEnter",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "move",
+          "node": "a",
+          "event": "PointerEnter",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "move",
+          "node": "root",
+          "event": "PointerEnter",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "move",
+          "node": "inner",
+          "event": "PointerMove",
+          "phase": "Bubble",
+          "result": "Unhandled"
+        },
+        {
+          "step": "move",
+          "node": "a",
+          "event": "PointerMove",
+          "phase": "Bubble",
+          "result": "Handled"
+        },
+        {
+          "step": "frameDisabled",
+          "node": "inner",
+          "event": "PointerLeave",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "frameDisabled",
+          "node": "a",
+          "event": "PointerLeave",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "frameDisabled",
+          "node": "root",
+          "event": "PointerMove",
+          "phase": "Bubble",
+          "result": "Handled"
+        },
+        {
+          "step": "frameEnabled",
+          "node": "inner",
+          "event": "PointerEnter",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "frameEnabled",
+          "node": "a",
+          "event": "PointerEnter",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "frameEnabled",
+          "node": "inner",
+          "event": "PointerMove",
+          "phase": "Bubble",
+          "result": "Unhandled"
+        },
+        {
+          "step": "frameEnabled",
+          "node": "a",
+          "event": "PointerMove",
+          "phase": "Bubble",
+          "result": "Handled"
+        }
+      ],
+      "states": [
+        {
+          "step": "move",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "none",
+              "cause": ""
+            }
+          ]
+        },
+        {
+          "step": "disable",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "none",
+              "cause": ""
+            }
+          ]
+        },
+        {
+          "step": "frameDisabled",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "none",
+              "cause": ""
+            }
+          ]
+        },
+        {
+          "step": "enable",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "none",
+              "cause": ""
+            }
+          ]
+        },
+        {
+          "step": "frameEnabled",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "none",
+              "cause": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "FrameDuringCapture",
+      "layout": [
+        {
+          "node": "root",
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100,
+          "scale": 1
+        },
+        {
+          "node": "layers",
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100,
+          "scale": 1
+        },
+        {
+          "node": "a",
+          "x": 0,
+          "y": 0,
+          "w": 50,
+          "h": 50,
+          "scale": 1
+        },
+        {
+          "node": "cover",
+          "x": 0,
+          "y": 0,
+          "w": 50,
+          "h": 50,
+          "scale": 1
+        }
+      ],
+      "records": [
+        {
+          "step": "move",
+          "node": "a",
+          "event": "PointerEnter",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "move",
+          "node": "root",
+          "event": "PointerEnter",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "move",
+          "node": "a",
+          "event": "PointerMove",
+          "phase": "Bubble",
+          "result": "Handled"
+        },
+        {
+          "step": "down",
+          "node": "root",
+          "event": "PointerDown",
+          "phase": "Preview",
+          "result": "Unhandled"
+        },
+        {
+          "step": "down",
+          "node": "a",
+          "event": "PointerDown",
+          "phase": "Preview",
+          "result": "Unhandled"
+        },
+        {
+          "step": "down",
+          "node": "a",
+          "event": "PointerDown",
+          "phase": "Bubble",
+          "result": "Handled"
+        },
+        {
+          "step": "frameCovered",
+          "node": "a",
+          "event": "PointerLeave",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "up",
+          "node": "a",
+          "event": "PointerUp",
+          "phase": "Bubble",
+          "result": "Handled"
+        },
+        {
+          "step": "frameAfter",
+          "node": "a",
+          "event": "PointerLeave",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "frameAfter",
+          "node": "cover",
+          "event": "PointerEnter",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "frameAfter",
+          "node": "cover",
+          "event": "PointerMove",
+          "phase": "Bubble",
+          "result": "Handled"
+        }
+      ],
+      "states": [
+        {
+          "step": "move",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "none",
+              "cause": ""
+            }
+          ]
+        },
+        {
+          "step": "down",
+          "users": [
+            {
+              "user": 0,
+              "capture": "a",
+              "node": "window",
+              "cause": "Mouse"
+            }
+          ]
+        },
+        {
+          "step": "showCover",
+          "users": [
+            {
+              "user": 0,
+              "capture": "a",
+              "node": "window",
+              "cause": "Mouse"
+            }
+          ]
+        },
+        {
+          "step": "frameCovered",
+          "users": [
+            {
+              "user": 0,
+              "capture": "a",
+              "node": "window",
+              "cause": "Mouse"
+            }
+          ]
+        },
+        {
+          "step": "up",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "window",
+              "cause": "Mouse"
+            }
+          ]
+        },
+        {
+          "step": "frameAfter",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "window",
+              "cause": "Mouse"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "DisableHolder",
+      "layout": [
+        {
+          "node": "root",
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100,
+          "scale": 1
+        },
+        {
+          "node": "a",
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100,
+          "scale": 1
+        }
+      ],
+      "records": [
+        {
+          "step": "move",
+          "node": "a",
+          "event": "PointerEnter",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "move",
+          "node": "root",
+          "event": "PointerEnter",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "move",
+          "node": "a",
+          "event": "PointerMove",
+          "phase": "Bubble",
+          "result": "Handled"
+        },
+        {
+          "step": "down",
+          "node": "root",
+          "event": "PointerDown",
+          "phase": "Preview",
+          "result": "Unhandled"
+        },
+        {
+          "step": "down",
+          "node": "a",
+          "event": "PointerDown",
+          "phase": "Preview",
+          "result": "Unhandled"
+        },
+        {
+          "step": "down",
+          "node": "a",
+          "event": "PointerDown",
+          "phase": "Bubble",
+          "result": "Handled"
+        },
+        {
+          "step": "down",
+          "node": "a",
+          "event": "FocusReceived",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "keyDown",
+          "node": "root",
+          "event": "KeyDown",
+          "phase": "Preview",
+          "result": "Unhandled"
+        },
+        {
+          "step": "keyDown",
+          "node": "root",
+          "event": "KeyDown",
+          "phase": "Bubble",
+          "result": "Handled"
+        },
+        {
+          "step": "keyUp",
+          "node": "root",
+          "event": "KeyUp",
+          "phase": "Bubble",
+          "result": "Unhandled"
+        },
+        {
+          "step": "moveWhile",
+          "node": "a",
+          "event": "PointerLeave",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "moveWhile",
+          "node": "a",
+          "event": "PointerMove",
+          "phase": "Bubble",
+          "result": "Handled"
+        },
+        {
+          "step": "up",
+          "node": "a",
+          "event": "PointerUp",
+          "phase": "Bubble",
+          "result": "Handled"
+        },
+        {
+          "step": "frame",
+          "node": "a",
+          "event": "PointerMove",
+          "phase": "Bubble",
+          "result": "Handled"
+        }
+      ],
+      "states": [
+        {
+          "step": "move",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "none",
+              "cause": ""
+            }
+          ]
+        },
+        {
+          "step": "down",
+          "users": [
+            {
+              "user": 0,
+              "capture": "a",
+              "node": "a",
+              "cause": "Mouse"
+            }
+          ]
+        },
+        {
+          "step": "disable",
+          "users": [
+            {
+              "user": 0,
+              "capture": "a",
+              "node": "a",
+              "cause": "Mouse"
+            }
+          ]
+        },
+        {
+          "step": "keyDown",
+          "users": [
+            {
+              "user": 0,
+              "capture": "a",
+              "node": "a",
+              "cause": "Mouse"
+            }
+          ]
+        },
+        {
+          "step": "keyUp",
+          "users": [
+            {
+              "user": 0,
+              "capture": "a",
+              "node": "a",
+              "cause": "Mouse"
+            }
+          ]
+        },
+        {
+          "step": "moveWhile",
+          "users": [
+            {
+              "user": 0,
+              "capture": "a",
+              "node": "a",
+              "cause": "Mouse"
+            }
+          ]
+        },
+        {
+          "step": "up",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "a",
+              "cause": "Mouse"
+            }
+          ]
+        },
+        {
+          "step": "enable",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "a",
+              "cause": "Mouse"
+            }
+          ]
+        },
+        {
+          "step": "frame",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "a",
               "cause": "Mouse"
             }
           ]

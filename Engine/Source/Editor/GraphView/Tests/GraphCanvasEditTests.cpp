@@ -699,7 +699,7 @@ TEST(GraphView_EditPasteRejects) {
 }
 
 // 붙이는 자리: 처음은 패널 가운데, 포인터 이동은 그 그래프 점, 오른쪽 pan 중이면 패널 가운데,
-// SetGraph는 지운다.
+// SetGraph는 지우고, 커서가 패널 위면 합성 이동이 새 그래프의 커서 점을 다시 알린다.
 TEST(GraphView_EditPastePoint) {
     EditBench edit;
     REQUIRE(edit.ok);
@@ -717,8 +717,12 @@ TEST(GraphView_EditPastePoint) {
     REQUIRE(edit.MoveTo({150, 50}));
     CHECK(canvas.PastePoint() == canvas.View().PanelToGraph({150, 50}));
     REQUIRE(canvas.SetGraph(SampleCollapsed));
-    REQUIRE(edit.bench.Paint());
     CHECK(canvas.PastePoint() == canvas.View().PanelToGraph(center));
+    // 커서는 그대로 패널 위다. 합성 이동(20.14절)이 새 그래프의 커서 점을 다시 알린다. 합성은 배치
+    // 전이라 새 view를 배치한 다음 프레임에 맞는다(UE도 앞 프레임 기준으로 합성한다).
+    REQUIRE(edit.bench.Paint());
+    REQUIRE(edit.bench.Paint());
+    CHECK(canvas.PastePoint() == canvas.View().PanelToGraph({150, 50}));
 }
 
 // Cut: 복제할 수 있고 지울 수 있는 노드만 지우고(제목 "Cut"), 남은 노드는 선택에 남는다. 클립보드는

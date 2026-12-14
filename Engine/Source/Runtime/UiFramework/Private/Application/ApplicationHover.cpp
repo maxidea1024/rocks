@@ -136,9 +136,14 @@ Result<void> Application::NarrowHoverToCaptor(uint32 user, const Element& captor
             continue;
         }
 
-        // 경로는 잎이 먼저다. captor를 품는 가장 깊은 조상까지 올린다(captor가 경로에 없으면 경로
-        // 전체가 나간다 — UE도 지난 경로를 끝까지 돈다).
-        const auto leaf = entry.path[0].Lock();
+        // 경로는 잎이 먼저다. 살아 있는 첫 항목부터 captor를 품는 가장 깊은 조상까지 올린다. 누름이
+        // hover를 먼저 고치므로 captor는 늘 경로에 있다(UE는 captor가 경로에 없으면 창까지 모두
+        // 나감을 보낸다 — Rocks는 그 경우에도 captor와의 공통 조상은 남긴다).
+        SharedPtr<Element> leaf;
+        for (usize i = 0; i < entry.path.Size() && !leaf; ++i) {
+            leaf = entry.path[i].Lock();
+        }
+
         Element* hovered = leaf.Get();
         while (hovered && !captor.IsWithin(*hovered)) {
             hovered = hovered->Parent();

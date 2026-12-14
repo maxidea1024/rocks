@@ -27,8 +27,8 @@ bool IsModifierKey(input::Key key) noexcept {
 Application::Application(Allocator& allocator) noexcept
     : dragCandidates_(allocator), dragCandidateIndex_(allocator), dragDetects_(allocator),
       drags_(allocator), allocator_(allocator), cache_(allocator), hitGrid_(allocator),
-      timers_(allocator), toolTips_(allocator), hover_(allocator), captures_(allocator),
-      pointerButtons_(allocator), focus_(allocator), modifiers_(allocator),
+      timers_(allocator), toolTips_(allocator), hover_(allocator), pointerMemory_(allocator),
+      captures_(allocator), pointerButtons_(allocator), focus_(allocator), modifiers_(allocator),
       commandScopes_(allocator), pressObservers_(allocator), inputPreprocessors_(allocator),
       windowCommands_(allocator), navigationConfigs_(allocator), appStyleName_(allocator),
       deferredFocus_(allocator), deferredCaptures_(allocator) {
@@ -640,6 +640,8 @@ void Application::ResetInput() noexcept {
 
     modifiers_.Clear();
     CancelAllPointers();
+    // 입력이 끊겼으니 합성 이동도 다음 실제 사건까지 보내지 않는다(20.14절).
+    pointerMemory_.Clear();
     while (!hover_.IsEmpty()) {
         ClearHover(hover_[hover_.Size() - 1].user);
     }
@@ -1515,8 +1517,143 @@ Result<bool> Application::RoutePointer(const PointerEvent& event) noexcept {
     return RoutePointerWithin(event, {});
 }
 
-Result<bool> Application::RoutePointerWithin(const PointerEvent& routed,
+Result<bool> Application::RoutePointerWithin(const PointerEvent& event,
                                              const SharedPtr<Element>& scope) noexcept {
+    return RoutePointerImpl(event, scope, false);
+}
+
+Result<bool> Application::SynthesizePointerMoves() noexcept {
+    if (!root_ || !hitGrid_.HasSnapshot()) {
+        return Result<bool>::Success(false);
+    }
+
+    bool sent = false;
+    // 보내는 동안 콜백이 기억을 바꿀 수 있어(입력 끊김 등) 매번 앞에서부터 남은 항목을 찾는다.
+    // 처리한 항목은 판을 맞추므로 다시 고르지 않는다. 처음 항목 수를 상한으로 둔다.
+    const usize limit = pointerMemory_.Size();
+    for (usize pass = 0; pass < limit; ++pass) {
+        usize i = 0;
+        while (i < pointerMemory_.Size() && !pointerMemory_[i].stale &&
+               pointerMemory_[i].gridRevision == hitGrid_.Revision() &&
+               pointerMemory_[i].paintRevision == PointerPaintRevision(pointerMemory_[i])) {
+            ++i;
+        }
+
+        if (i == pointerMemory_.Size()) {
+            break;
+        }
+
+        // 보내기 전에 맞춰 둔다(보내다 실패하거나 일찍 끝나도 같은 항목을 다시 고르지 않는다).
+        ResolvePointer(pointerMemory_[i].user);
+        const PointerMemory memory = pointerMemory_[i];
+        auto scope = memory.scope.Lock();
+        if (memory.scoped && !scope) {
+            (void)pointerMemory_.TryRemoveAt(i);
+            continue;
+        }
+
+        // 끌어 놓기 중이면 DT2(36.10절)가 경로를 다시 구한다.
+        if (IsDragging(memory.user)) {
+            continue;
+        }
+
+        PointerEvent event{PointerEventType::Move, memory.position, memory.pointerId, memory.user};
+        auto routed = RoutePointerImpl(event, scope, true);
+        if (!routed) {
+            return routed;
+        }
+
+        // 합성 이동이 부른 Move 처리기의 다시 그리기로는 다시 합성하지 않는다(20.14절 — 이동마다
+        // 다시 그리는 요소가 프레임마다 합성을 되풀이하지 않게).
+        ResolvePointer(memory.user);
+        sent = true;
+    }
+
+    return Result<bool>::Success(sent);
+}
+
+bool Application::HasPendingPointerSynthesis() const noexcept {
+    if (!root_ || !hitGrid_.HasSnapshot()) {
+        return false;
+    }
+
+    for (const auto& memory : pointerMemory_) {
+        if (memory.stale || memory.gridRevision != hitGrid_.Revision() ||
+            memory.paintRevision != PointerPaintRevision(memory)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+uint64 Application::PointerPaintRevision(const PointerMemory& memory) const noexcept {
+    if (memory.scoped) {
+        const auto scope = memory.scope.Lock();
+        return scope ? scope->SubtreePaintRevision() : 0;
+    }
+
+    return root_ ? root_->SubtreePaintRevision() : 0;
+}
+
+void Application::ResolvePointer(uint32 user) noexcept {
+    for (auto& memory : pointerMemory_) {
+        if (memory.user == user) {
+            memory.gridRevision = hitGrid_.Revision();
+            memory.paintRevision = PointerPaintRevision(memory);
+            memory.stale = false;
+            return;
+        }
+    }
+}
+
+void Application::ForgetPointer(uint32 user) noexcept {
+    for (usize i = 0; i < pointerMemory_.Size(); ++i) {
+        if (pointerMemory_[i].user == user) {
+            (void)pointerMemory_.TryRemoveAt(i);
+            return;
+        }
+    }
+}
+
+Result<void> Application::RememberPointer(const PointerEvent& event,
+                                          const SharedPtr<Element>& scope) noexcept {
+    if (event.source != PointerSource::Mouse) {
+        return Result<void>::Success();
+    }
+
+    usize index = 0;
+    while (index < pointerMemory_.Size() && pointerMemory_[index].user != event.userId) {
+        ++index;
+    }
+
+    if (event.type == PointerEventType::Cancel) {
+        if (index < pointerMemory_.Size()) {
+            (void)pointerMemory_.TryRemoveAt(index);
+        }
+
+        return Result<void>::Success();
+    }
+
+    const PointerMemory memory{event.userId,
+                               event.pointerId,
+                               event.position,
+                               WeakPtr<Element>(scope),
+                               static_cast<bool>(scope),
+                               0,
+                               0,
+                               true};
+    if (index < pointerMemory_.Size()) {
+        pointerMemory_[index] = memory;
+        return Result<void>::Success();
+    }
+
+    return pointerMemory_.TryPushBack(memory);
+}
+
+Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
+                                           const SharedPtr<Element>& scope,
+                                           bool synthetic) noexcept {
     // 잠근 capture면 이동량을 채운다(아래 capture 찾기). 그 밖에는 이동량이 없다.
     PointerEvent event = routed;
     event.hasDelta = false;
@@ -1531,8 +1668,19 @@ Result<bool> Application::RoutePointerWithin(const PointerEvent& routed,
         return Result<bool>::Failure(ErrorCode::Busy);
     }
 
-    // 입력 전처리기가 먼저 본다(44.2절 — 소비하면 아무 상태도 바꾸지 않는다).
-    if (PreviewInput(InputPreview{.pointer = &event, .key = nullptr, .user = event.userId})) {
+    // 입력 전처리기가 먼저 본다(44.2절 — 소비하면 아무 상태도 바꾸지 않는다). 합성 이동은
+    // 전처리기를 거치지 않는다(UE ProcessMouseMoveEvent 6399행, 20.14절). 실제 사건은 먼저 "다시
+    // 구함"으로 기억하고 hover를 구한 직후 판을 적는다. 삼킨 사건이나 경로로 보내기 전에 끝난
+    // 사건은 다음 합성 이동이 hover를 구한다.
+    if (!synthetic) {
+        auto remembered = RememberPointer(event, scope);
+        if (!remembered) {
+            return Result<bool>::Failure(remembered.Error());
+        }
+    }
+
+    if (!synthetic &&
+        PreviewInput(InputPreview{.pointer = &event, .key = nullptr, .user = event.userId})) {
         return Result<bool>::Success(true);
     }
 
@@ -1548,8 +1696,8 @@ Result<bool> Application::RoutePointerWithin(const PointerEvent& routed,
     }
 
     // 감지는 라우팅보다 먼저다(UE SlateApplication.cpp 5705–5728행). 시작하지 않으면 그 이동은
-    // 평소대로 captor에 간다.
-    if (event.type == PointerEventType::Move) {
+    // 평소대로 captor에 간다. 합성 이동은 감지하지 않는다(5705행).
+    if (event.type == PointerEventType::Move && !synthetic) {
         auto detected = DetectDrag(event, root);
         if (!detected) {
             return Result<bool>::Failure(detected.Error());
@@ -1637,6 +1785,9 @@ Result<bool> Application::RoutePointerWithin(const PointerEvent& routed,
             return Result<bool>::Failure(updated.Error());
         }
 
+        // 이 자리의 hover를 지금 판으로 구했다(들어옴·나감 통지의 다시 그리기까지 든다).
+        ResolvePointer(event.userId);
+
         if (!root_ || (scope ? !IsFocusablePath(scope.Get()) : root != root_)) {
             return Result<bool>::Success(false);
         }
@@ -1682,6 +1833,11 @@ Result<bool> Application::RoutePointerWithin(const PointerEvent& routed,
     // 소비해야 한다(맞은 요소가 트리에서 떨어졌을 수 있다).
     if (event.type == PointerEventType::Down && !captured && NotifyPressObservers(event, hit)) {
         return Result<bool>::Success(true);
+    }
+
+    // 합성 이동은 captor에 보내지 않는다(UE 5873–5878행 — hover만 위에서 고쳤다).
+    if (synthetic && captured) {
+        return Result<bool>::Success(false);
     }
 
     if (captured && captured->IsInputPathActive(*root, true)) {
@@ -2090,6 +2246,16 @@ void Application::ReleaseCapture(PointerSource source, uint32 userId, uint32 poi
             (void)captures_.TryRemoveAt(i);
             if (cursor) {
                 cursor->UnlockPointer(releaseAt);
+            }
+
+            // capture 중 hover는 captor 경로로 줄였으니, 풀린 뒤 프레임의 합성 이동이 커서 아래
+            // 경로를 다시 구한다(UE도 다음 합성 이동에서 고친다 — 20.14절).
+            if (source == PointerSource::Mouse) {
+                for (auto& memory : pointerMemory_) {
+                    if (memory.user == userId) {
+                        memory.stale = true;
+                    }
+                }
             }
 
             if (target) {

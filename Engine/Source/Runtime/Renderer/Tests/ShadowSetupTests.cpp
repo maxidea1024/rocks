@@ -185,6 +185,68 @@ TEST(ShadowSetup_CascadeProjection) {
     CHECK(Near(Dot(shifted.origin, nearest.axisY), Dot(nearest.origin, nearest.axisY), 1e-9));
 }
 
+// VoxelSun 그림자 view(36.6e절 BW5e): 창 외접구 반폭, 깊이 ±max(R, 5000), 기본 설정 타일 512(2R ÷
+// voxel × 2 + 2·border를 올림), bias 0, texel snap, 창 꼭짓점이 snap 여유 안, 행렬 = CPU 식, 배치된
+// view의 안쪽 clip 사상(타일 clip × tile ÷ inner).
+TEST(ShadowSetup_VoxelSunProjection) {
+    const RenderLightDesc sun = Sun();
+    const render::VoxelConeTracingSettings voxels;
+    const Vec3d camera(1234.0, -567.0, 89.0);
+    for (uint32 level = 0; level < voxels.levels; ++level) {
+        const ShadowViewSetup setup = render::MakeVoxelSunShadow(sun, 2, 1, level, voxels, camera);
+        CHECK(setup.kind == ShadowViewKind::VoxelSun && setup.lightRow == 2 &&
+              setup.viewIndex == 1 && setup.index == level);
+        const double pageSize = render::VoxelPageSizeOfLevel(voxels, level);
+        const double window = voxels.pagesPerAxis * pageSize;
+        const IntVec3 page = render::VoxelPageOf(voxels, level, camera);
+        const int32 half = static_cast<int32>(voxels.pagesPerAxis / 2);
+        const Vec3d windowMin((page.x - half) * pageSize, (page.y - half) * pageSize,
+                              (page.z - half) * pageSize);
+        CHECK(Near(setup.halfWidth, window * math::Sqrt(3.0) * 0.5));
+        CHECK(Near(setup.depthRange, math::Max(setup.halfWidth, render::ShadowMinDepthRange)));
+        CHECK(setup.tileResolution == 512 &&
+              setup.innerResolution == 512 - 2 * render::ShadowBorder);
+        CHECK(setup.depthBias == 0.0f && setup.slopeBias == 0.0f);
+        const double step = 2.0 * setup.halfWidth / setup.innerResolution;
+        const double snappedX = Dot(setup.origin, setup.axisX) / step;
+        const double snappedY = Dot(setup.origin, setup.axisY) / step;
+        CHECK(math::Abs(snappedX - math::Floor(snappedX + 0.5)) < 1e-6);
+        CHECK(math::Abs(snappedY - math::Floor(snappedY + 0.5)) < 1e-6);
+        CheckMatrixMatches(setup, camera);
+        // 창 꼭짓점 여덟은 안쪽 영역 + snap 1 texel 안, 깊이 [0, 1] 안이다.
+        const double scale = static_cast<double>(setup.innerResolution) / setup.tileResolution;
+        const double limit = (setup.halfWidth + step) / setup.halfWidth * scale;
+        for (uint32 corner = 0; corner < 8; ++corner) {
+            const Vec3d point = windowMin + Vec3d((corner & 1) != 0 ? window : 0.0,
+                                                  (corner & 2) != 0 ? window : 0.0,
+                                                  (corner & 4) != 0 ? window : 0.0);
+            const Vector4<double> clip = render::ShadowClipOf(setup, point);
+            CHECK(math::Abs(clip.x) <= limit && math::Abs(clip.y) <= limit);
+            CHECK(clip.z >= 0.0 && clip.z <= 1.0);
+        }
+    }
+
+    ShadowViewSetup placed = render::MakeVoxelSunShadow(sun, 0, 0, 0, voxels, camera);
+    CHECK(render::MakeVoxelSunLevel(placed, camera).resolution == 0);
+    placed.placed = true;
+    placed.atlasX = 1024;
+    placed.atlasY = 512;
+    const render::VoxelSunLevel level = render::MakeVoxelSunLevel(placed, camera);
+    CHECK(level.innerX == 1024 + render::ShadowBorder &&
+          level.innerY == 512 + render::ShadowBorder);
+    CHECK(level.resolution == placed.innerResolution);
+    CHECK(Near(level.texelSize, 2.0 * placed.halfWidth / placed.innerResolution));
+    const double stretch = static_cast<double>(placed.tileResolution) / placed.innerResolution;
+    const Vec3d point =
+        placed.origin + placed.axisX * 700.0 - placed.axisY * 300.0 + placed.axisZ * 150.0;
+    const Vec3d translated = point - camera;
+    const Vector4<double> inner =
+        Vector4<double>(translated.x, translated.y, translated.z, 1.0) * level.toClip;
+    const Vector4<double> direct = render::ShadowClipOf(placed, point);
+    CHECK(Near(inner.x, direct.x * stretch, 1e-9) && Near(inner.y, direct.y * stretch, 1e-9) &&
+          Near(inner.z, direct.z, 1e-9));
+}
+
 // spot·point: 원뿔 경계 구의 near·far(UE ComputeBoundingSphereForCone), point 면 축, 행렬 = CPU 식,
 // bias(spot 식 — 0.1 상한).
 TEST(ShadowSetup_LocalProjections) {

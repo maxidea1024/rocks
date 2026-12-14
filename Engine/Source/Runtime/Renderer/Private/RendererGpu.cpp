@@ -4593,10 +4593,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             ShadowDepthConstants constants;
             constants.shadowTranslatedWorldToClip =
                 ToShaderMatrix(TranslatedWorldToShadowClip(setup, camera));
-            constants.shadowLightAxis = {static_cast<float>(setup.axisZ.x),
-                                         static_cast<float>(setup.axisZ.y),
-                                         static_cast<float>(setup.axisZ.z),
-                                         setup.kind == ShadowViewKind::Cascade ? 1.0f : 0.0f};
+            constants.shadowLightAxis = {
+                static_cast<float>(setup.axisZ.x), static_cast<float>(setup.axisZ.y),
+                static_cast<float>(setup.axisZ.z), IsOrthographicShadow(setup.kind) ? 1.0f : 0.0f};
             // point 면은 저장 깊이에 bias를 넣지 않는다(UE — 투영 때 수신 쪽, 32.7.6절).
             const bool pointFace = setup.kind == ShadowViewKind::PointFace;
             constants.shadowDepthBias = {pointFace ? 0.0f : setup.depthBias,

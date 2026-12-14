@@ -1,6 +1,7 @@
 #include "TextServiceTestSupport.h"
 
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/CodeTextRegistry.h>
 #include <TextCatalog/HostTextService.h>
 
 using namespace rocks;
@@ -17,6 +18,14 @@ constexpr const char* CommandLineTemplate =
 constexpr const char* ChosenTemplate = "Culture '{Culture}' was chosen from the {Source}";
 constexpr const char* LoadFailedTemplate =
     "The culture '{Culture}' from the {Source} could not be loaded ({Error})";
+constexpr const char* OwnerTemplate =
+    "Another text service already fills the code text registry; only one host text service may "
+    "set fillsCodeTextRegistry";
+constexpr const char* FillFailedTemplate =
+    "The code text registry could not be filled from the source text files ({Error}); saved code "
+    "texts show their stored source";
+constexpr const char* NoSourceFilesTemplate =
+    "No source text files were found; the code text registry stays empty";
 // 렌더한 메시지에서 출처를 본다(출처 이름은 템플릿이 아니라 인자 값이다).
 constexpr const char* FromOsText = "from the OS";
 constexpr const char* FromSourceText = "from the source language";
@@ -37,12 +46,14 @@ bool WriteHostCatalogs(const CatalogScratchDirectory& folder) noexcept {
            WriteCatalog(folder, "Project/Content/Localization", "ko", "ko", "Game", project.View());
 }
 
-// OS 목록을 쓰지 않는 기술자다(시험 결과가 기계의 OS 언어에 따라 달라지지 않게).
+// OS 목록을 쓰지 않는 기술자다(시험 결과가 기계의 OS 언어에 따라 달라지지 않게). 코드 문구
+// 등록부는 채우지 않는다(한 시험이 서비스를 여럿 함께 만든다 — 소유 서비스는 하나다).
 HostTextServiceDesc FixedDesc(StringView engineDir, StringView projectDir) noexcept {
     HostTextServiceDesc desc;
     desc.engineDir = engineDir;
     desc.projectDir = projectDir;
     desc.useOsLanguages = false;
+    desc.fillsCodeTextRegistry = false;
     return desc;
 }
 
@@ -183,6 +194,55 @@ TEST(HostTextService_Failures) {
     auto conflicted = StartHostTextService(clash);
     CHECK(!conflicted && conflicted.Error() == ErrorCode::AlreadyExists);
     CHECK(logs.Count(LogLevel::Error, LoadFailedTemplate) == 1);
+}
+
+// 기본 기술자는 엔진·프로젝트 원문 파일로 코드 문구 등록부를 채운다(7.3절 LZ3h4). 채우는 서비스가
+// 이미 있으면 시작 실패, 채우지 않는 서비스는 함께 뜬다, 원문 충돌은 Error만 남기고 시작한다.
+TEST(HostTextService_FillsTheCodeTextRegistry) {
+    ServiceLogs logs;
+    LogInstallScope installed(logs.logs);
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteHostCatalogs(folder));
+    const String engine = CatalogRootPath(folder, "Engine");
+    const String project = CatalogRootPath(folder, "Project");
+    CHECK(HostTextServiceDesc{}.fillsCodeTextRegistry);
+    HostTextServiceDesc desc = FixedDesc(engine.View(), project.View());
+    desc.fillsCodeTextRegistry = true;
+    {
+        auto owner = StartHostTextService(desc);
+        REQUIRE(owner);
+        CHECK(CodeTextRegistrySize() == 2);
+        CHECK(RegisteredSource("Edit.Copy").View() == "Copy");
+        CHECK(RegisteredSource("Game.Start").View() == "Start");
+
+        auto second = StartHostTextService(desc);
+        CHECK(!second && second.Error() == ErrorCode::AlreadyRegistered);
+        CHECK(logs.Count(LogLevel::Error, OwnerTemplate) == 1);
+        auto quiet = StartHostTextService(FixedDesc(engine.View(), {}));
+        CHECK(quiet);
+        CHECK(CodeTextRegistrySize() == 2);
+    }
+
+    // 소유 서비스가 사라지면 등록부가 비고, 원문 충돌은 시작을 막지 않는다.
+    CHECK(CodeTextRegistrySize() == 0);
+    REQUIRE(WriteCatalog(folder, "Project/Content/Localization", "en", "en", "Clash",
+                         "    \"Edit.Copy\": { source: \"Duplicate\" },\n"));
+    auto clashed = StartHostTextService(desc);
+    REQUIRE(clashed);
+    CHECK(clashed.Value()->Culture() == "en");
+    CHECK(logs.Count(LogLevel::Error, FillFailedTemplate) == 1);
+    CHECK(CodeTextRegistrySize() == 0);
+    clashed.Value().Reset();
+
+    // 원문 언어 파일이 하나도 없으면(엔진 폴더 없는 호스트) Info 뒤 채우지 않은 상태로 둔다.
+    HostTextServiceDesc bare = FixedDesc({}, {});
+    bare.fillsCodeTextRegistry = true;
+    auto empty = StartHostTextService(bare);
+    REQUIRE(empty);
+    CHECK(logs.Count(LogLevel::Info, NoSourceFilesTemplate) == 1);
+    CHECK(CodeTextRegistrySize() == 0);
+    CHECK(RegisteredSource("Edit.Copy").View() == "<missing>");
 }
 
 } // namespace host_text_service_tests_file

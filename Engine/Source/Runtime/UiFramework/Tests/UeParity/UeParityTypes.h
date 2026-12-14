@@ -54,7 +54,10 @@ enum class StepKind : uint8 {
     KeyUp,
     Focus,
     SetDpi,
-    Preprocessor
+    Preprocessor,
+    SetVisibility,
+    SetEnabled,
+    Frame
 };
 
 enum class ParityButton : uint8 {
@@ -278,13 +281,16 @@ struct StepDesc {
     ParityButton button;
     // UE FKey 이름이다(키 단계만).
     StringView key;
-    // focus 단계의 대상 마디다(NoIndex는 없음).
+    // focus·setVisibility·setEnabled 단계의 대상 마디다(NoIndex는 없음).
     uint16 node;
     uint8 user;
     // setDpi 단계의 새 창 DPI다.
     float dpi;
     // preprocessor 단계의 전처리기가 처리할 사건(EventBit 합)이다.
     uint32 handles;
+    // setVisibility·setEnabled 단계의 새 값이다.
+    ParityVisibility visibility;
+    bool enabled;
 };
 
 struct LayoutLine {

@@ -74,7 +74,8 @@ void CheckRejected(PlumeSchemaDocument& doc, Guid node) noexcept {
 }
 
 PlumeTypeId PinsTestEnum() noexcept {
-    const PlumeEnumValue values[] = {{"Low", 0}, {"Mid", 1}, {"High", 2}};
+    // Legacy는 숨긴 값이다(UE UMETA(Hidden)) — 분기 경우가 아니다.
+    const PlumeEnumValue values[] = {{"Low", 0}, {"Mid", 1}, {"High", 2}, {"Legacy", 3, true}};
     auto registered = PlumeTypeRegistry::RegisterEnum("PlumeSchemaPinsQuality", values);
     if (!registered) {
         platform::Fatal("Plume schema pins test enum was not registered");

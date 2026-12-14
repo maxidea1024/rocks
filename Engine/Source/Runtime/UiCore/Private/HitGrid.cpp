@@ -54,10 +54,15 @@ void HitGrid::Reset() noexcept {
     extent_ = {};
     numCells_[0] = 1;
     numCells_[1] = 1;
+    ++revision_;
 }
 
 bool HitGrid::HasSnapshot() const noexcept {
     return static_cast<bool>(root_.Lock());
+}
+
+uint64 HitGrid::Revision() const noexcept {
+    return revision_;
 }
 
 Result<void> HitGrid::Update(const SharedPtr<Element>& root) noexcept {
@@ -84,6 +89,8 @@ Result<void> HitGrid::Update(const SharedPtr<Element>& root) noexcept {
 
     next.root_ = WeakPtr<Element>(root);
     next.plan_ = root->planRevision_;
+    // 판은 옛 grid에서 이어 센다(새 grid는 0에서 시작한다).
+    next.revision_ = revision_ + 1;
 
     *this = Move(next);
     return Result<void>::Success();

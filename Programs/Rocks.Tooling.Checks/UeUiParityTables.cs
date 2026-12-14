@@ -77,6 +77,9 @@ public static class UeUiParityTables
         ["focus"] = ["id", "kind", "node", "user"],
         ["setDpi"] = ["id", "kind", "dpi"],
         ["preprocessor"] = ["id", "kind", "handles"],
+        ["setVisibility"] = ["id", "kind", "node", "visibility"],
+        ["setEnabled"] = ["id", "kind", "node", "enabled"],
+        ["frame"] = ["id", "kind"],
     };
 
     private static readonly string[] RecordEvents =
@@ -99,6 +102,9 @@ public static class UeUiParityTables
         ["focus"] = "Focus",
         ["setDpi"] = "SetDpi",
         ["preprocessor"] = "Preprocessor",
+        ["setVisibility"] = "SetVisibility",
+        ["setEnabled"] = "SetEnabled",
+        ["frame"] = "Frame",
     };
 
     // UE EFocusCause → Rocks FocusCause(47.3절). 표에 없는 원인은 차이 처리 대상이라 생성이 실패한다.
@@ -132,7 +138,8 @@ public static class UeUiParityTables
         SortedDictionary<string, object?>? Slot,
         string? ParentType);
 
-    // Handles는 preprocessor 단계가 처리할 사건 이름이다(다른 단계는 비어 있다).
+    // Handles는 preprocessor 단계가 처리할 사건 이름이다(다른 단계는 비어 있다). Visibility·Enabled는
+    // setVisibility·setEnabled 단계의 값이다(다른 단계는 기본값 Visible·참).
     private sealed record StepModel(
         string Id,
         string Kind,
@@ -143,7 +150,9 @@ public static class UeUiParityTables
         string Node,
         int User,
         double Dpi,
-        List<string> Handles);
+        List<string> Handles,
+        string Visibility,
+        bool Enabled);
 
     private sealed record SceneModel(
         string Id,
@@ -412,6 +421,7 @@ public static class UeUiParityTables
             writer.WriteStartObject();
             writer.WriteString("button", step.Button);
             writer.WriteNumber("dpi", step.Dpi);
+            writer.WriteBoolean("enabled", step.Enabled);
             writer.WriteStartArray("handles");
             foreach (string handle in step.Handles)
             {
@@ -425,6 +435,7 @@ public static class UeUiParityTables
             writer.WriteString("node", step.Node);
             WritePair(writer, "pos", step.X, step.Y);
             writer.WriteNumber("user", step.User);
+            writer.WriteString("visibility", step.Visibility);
             writer.WriteEndObject();
         }
 
@@ -604,7 +615,8 @@ public static class UeUiParityTables
                 int target = step.Node.Length == 0 ? NoneIndex : Node(step.Node, allowReserved: false);
                 string handles = step.Handles.Count == 0 ? "0" : string.Join(" | ", step.Handles.Select(handle => $"EventBit(ParityEvent::{handle})"));
                 text.Append($"    {{\"{step.Id}\", StepKind::{StepKinds[step.Kind]}, {Float(step.X)}, {Float(step.Y)}, ParityButton::{step.Button}, " +
-                            $"\"{step.Key}\", {Index(target)}, {step.User}, {Float(step.Dpi)}, {handles}}},\n");
+                            $"\"{step.Key}\", {Index(target)}, {step.User}, {Float(step.Dpi)}, {handles}, " +
+                            $"ParityVisibility::{step.Visibility}, {(step.Enabled ? "true" : "false")}}},\n");
             }
 
             text.Append("};\n");
@@ -625,12 +637,14 @@ public static class UeUiParityTables
         }
 
         // 줄이 없는 마디는 정확히 접힌 마디와 그 자손이어야 한다(47.3절). 지금 마디 종류는 모두 자식을
-        // 전부 배치하므로, 다르면 덤프 걸음의 잘못이다(차이 표로 흘려보내지 않는다).
+        // 전부 배치하므로, 다르면 덤프 걸음의 잘못이다(차이 표로 흘려보내지 않는다). 기하는 단계를 모두
+        // 돈 뒤에 읽으므로 보이기는 마지막 setVisibility 값이다.
         var absent = new bool[scene.Nodes.Count];
         for (int index = 0; index < scene.Nodes.Count; ++index)
         {
             NodeModel model = scene.Nodes[index];
-            absent[index] = model.Visibility == "Collapsed" || (model.Parent >= 0 && absent[model.Parent]);
+            string visibility = scene.Steps.LastOrDefault(step => step.Kind == "setVisibility" && step.Node == model.Id)?.Visibility ?? model.Visibility;
+            absent[index] = visibility == "Collapsed" || (model.Parent >= 0 && absent[model.Parent]);
             if (absent[index] == layout.ContainsKey(index))
             {
                 throw new ParityDataException($"{where}: node '{model.Id}' " +
@@ -974,7 +988,7 @@ public static class UeUiParityTables
 
         private StepModel ReadStep(JsonElement element, string scene, List<NodeModel> nodes, int users)
         {
-            Object(element, $"{scene} step", ["id", "kind", "pos", "button", "key", "node", "user", "dpi", "handles"]);
+            Object(element, $"{scene} step", ["id", "kind", "pos", "button", "key", "node", "user", "dpi", "handles", "visibility", "enabled"]);
             string id = String(element, "id", $"{scene} step", required: true);
             string where = $"{scene} step '{id}'";
             if (!NodeIdPattern.IsMatch(id))
@@ -1004,7 +1018,7 @@ public static class UeUiParityTables
                 throw Fail($"{where}: key '{key}' must match {KeyPattern} (a UE FKey name)");
             }
 
-            string node = String(element, "node", where, required: kind == "focus");
+            string node = String(element, "node", where, required: kind is "focus" or "setVisibility" or "setEnabled");
             if (node.Length != 0 && nodes.All(model => model.Id != node))
             {
                 throw Fail($"{where}: unknown node '{node}'");
@@ -1026,7 +1040,23 @@ public static class UeUiParityTables
                 handles = (List<string>)UeUiParitySchema.ReadFields(element, [PreprocessorHandles], where, Fail)["handles"]!;
             }
 
-            return new StepModel(id, kind, x, y, button, key, node, user, dpi, handles);
+            // 장면 중 보이기·활성 바꿈이다(47.3.3절). 이름은 마디 visibility와 같은 표다.
+            string visibility = kind == "setVisibility" ? String(element, "visibility", where, required: true) : "Visible";
+            if (!UeUiParitySchema.Visibilities.Contains(visibility))
+            {
+                throw Fail($"{where}: unknown visibility '{visibility}' (expected {string.Join(", ", UeUiParitySchema.Visibilities)})");
+            }
+
+            bool enabled = true;
+            if (kind == "setEnabled")
+            {
+                enabled = element.TryGetProperty("enabled", out JsonElement enabledValue) &&
+                          enabledValue.ValueKind is JsonValueKind.True or JsonValueKind.False
+                    ? enabledValue.GetBoolean()
+                    : throw Fail($"{where}: 'enabled' must be a boolean");
+            }
+
+            return new StepModel(id, kind, x, y, button, key, node, user, dpi, handles, visibility, enabled);
         }
 
         private string String(JsonElement owner, string key, string where, bool required)

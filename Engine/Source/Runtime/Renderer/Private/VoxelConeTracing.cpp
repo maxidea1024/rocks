@@ -843,11 +843,71 @@ double VoxelLightVisibility(const VoxelOpacitySource& source, uint32 level, cons
     return 1.0 - alpha;
 }
 
+double VoxelSunVisibilityReference(const VoxelSunShadowSource& sun, uint32 level,
+                                   const Vec3d& center, const Vec3d& normal, uint32 axis,
+                                   double depth, double voxelSize) noexcept {
+    constexpr uint32 Axes = 3;
+    if (level >= sun.levels.Size() || axis >= Axes || sun.atlasSize == 0 ||
+        sun.depth.Size() < static_cast<usize>(sun.atlasSize) * sun.atlasSize) {
+        return -1.0;
+    }
+
+    const VoxelSunLevel& map = sun.levels[level];
+    const double n[Axes] = {normal.x, normal.y, normal.z};
+    if (map.resolution == 0 || n[axis] == 0.0) {
+        return -1.0;
+    }
+
+    // 깊이 축 a의 두 수직 축(slice 투영과 같은 순서)이다.
+    const uint32 u = (axis + 1) % Axes;
+    const uint32 v = (axis + 2) % Axes;
+    const double side = static_cast<double>(VoxelSunSampleSide);
+    const double half = (side - 1.0) * 0.5;
+    const Vec3d lift = normal * (VoxelSunNormalOffsetTexels * map.texelSize);
+    double lit = 0.0;
+    uint32 count = 0;
+    for (uint32 j = 0; j < VoxelSunSampleSide; ++j) {
+        for (uint32 i = 0; i < VoxelSunSampleSide; ++i) {
+            const double su = (i - half) / side;
+            const double sv = (j - half) / side;
+            const double w = depth - 0.5 - (n[u] * su + n[v] * sv) / n[axis];
+            if (math::Abs(w) > 0.5) {
+                continue;
+            }
+
+            double offset[Axes];
+            offset[axis] = w;
+            offset[u] = su;
+            offset[v] = sv;
+            const Vec3d point = center + Vec3d(offset[0], offset[1], offset[2]) * voxelSize + lift;
+            const Vector4<double> clip =
+                Vector4<double>(point.x, point.y, point.z, 1.0) * map.toClip;
+            if (math::Abs(clip.x) >= 1.0 || math::Abs(clip.y) >= 1.0 || clip.z < 0.0 ||
+                clip.z > 1.0) {
+                return -1.0;
+            }
+
+            const uint32 x = map.innerX + static_cast<uint32>(
+                                              math::Floor((clip.x * 0.5 + 0.5) * map.resolution));
+            const uint32 y = map.innerY + static_cast<uint32>(
+                                              math::Floor((0.5 - clip.y * 0.5) * map.resolution));
+            if (x >= sun.atlasSize || y >= sun.atlasSize) {
+                return -1.0;
+            }
+
+            lit += clip.z <= sun.depth[static_cast<usize>(y) * sun.atlasSize + x] ? 1.0 : 0.0;
+            ++count;
+        }
+    }
+
+    return count > 0 ? lit / count : -1.0;
+}
+
 Vec3d InjectVoxelRadianceReference(const VoxelOpacitySource& source,
                                    const VoxelMaterialSource& material,
                                    Span<const VoxelInjectLight> lights, uint32 level,
-                                   const IntVec3& page, uint32 brick,
-                                   const IntVec3& voxel) noexcept {
+                                   const IntVec3& page, uint32 brick, const IntVec3& voxel,
+                                   const VoxelSunShadowSource* sun) noexcept {
     const VoxelConeTracingSettings& settings = source.settings;
     const IntVec3 origin = VoxelBrickOrigin(settings, brick);
     const usize resolution = settings.brickPoolResolution;
@@ -877,8 +937,22 @@ Vec3d InjectVoxelRadianceReference(const VoxelOpacitySource& source,
         normal = normal * (1.0 / normalLength);
     }
 
+    uint16 halves[4];
+    for (int channel = 0; channel < 4; ++channel) {
+        halves[channel] =
+            static_cast<uint16>(material.emissive[texel * 8 + channel * 2] |
+                                (material.emissive[texel * 8 + channel * 2 + 1] << 8));
+    }
+
+    // 표면 깊이(albedo a)와 깊이 축(emissive a — 36.6e절 BW5e)이다.
+    const double surfaceDepth = albedoBytes[3] / 255.0;
+    const double axisValue = Float16{halves[3]}.ToFloat();
+    const uint32 surfaceAxis = axisValue >= 0.0 && axisValue < VoxelSurfaceAxisNone
+                                   ? static_cast<uint32>(axisValue)
+                                   : VoxelSurfaceAxisNone;
     Vec3d irradiance(0.0, 0.0, 0.0);
-    for (const VoxelInjectLight& light : lights) {
+    for (usize lightIndex = 0; lightIndex < lights.Size(); ++lightIndex) {
+        const VoxelInjectLight& light = lights[lightIndex];
         Vec3d toLight = light.direction;
         double distance = settings.coneMaxLength;
         double mask = 1.0;
@@ -913,17 +987,21 @@ Vec3d InjectVoxelRadianceReference(const VoxelOpacitySource& source,
         const double lambert = directed ? math::Max(Dot(normal, toLight), 0.0)
                                         : VoxelInjectUndirectedLambertPercent / 100.0;
         if (mask * lambert > 0.0) {
-            irradiance = irradiance + light.color * (mask * lambert *
-                                                     VoxelLightVisibility(source, level, position,
-                                                                          toLight, distance));
-        }
-    }
+            // 태양 그림자 맵(36.6e절 BW5e)이 맡지 못하면(−1) voxel 광선이다.
+            double visibility = -1.0;
+            if (sun != nullptr && lightIndex == sun->lightIndex &&
+                light.kind == VoxelInjectKindDirectional && directed &&
+                surfaceAxis != VoxelSurfaceAxisNone) {
+                visibility = VoxelSunVisibilityReference(*sun, level, position, normal, surfaceAxis,
+                                                         surfaceDepth, voxelSize);
+            }
 
-    uint16 halves[4];
-    for (int channel = 0; channel < 4; ++channel) {
-        halves[channel] =
-            static_cast<uint16>(material.emissive[texel * 8 + channel * 2] |
-                                (material.emissive[texel * 8 + channel * 2 + 1] << 8));
+            if (visibility < 0.0) {
+                visibility = VoxelLightVisibility(source, level, position, toLight, distance);
+            }
+
+            irradiance = irradiance + light.color * (mask * lambert * visibility);
+        }
     }
 
     const Vec3d emissive(Float16{halves[0]}.ToFloat(), Float16{halves[1]}.ToFloat(),
