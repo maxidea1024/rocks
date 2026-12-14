@@ -48,63 +48,57 @@ Result<void> ReloadAppendString(Array<uint8>& out, const sparks::BytecodeModule&
     return ReloadAppendBytes(out, text.Data(), bytes);
 }
 
-// 모듈이 선언한 Sparks struct·enum의 서명을 더한다(TypeId·종류·기본값 본문 hash·멤버 — 이름·
-// bank·slot·위치·타입 표기·ID·대상). 바뀌면 enum·struct revision이 필요하다(28장 32.7절 b4).
-Result<void> ReloadAppendDeclaredTypes(Array<uint8>& out,
-                                       const sparks::BytecodeModule& module) noexcept {
-    for (const sparks::BytecodeType& type : module.types) {
-        if ((type.flags & sparks::BytecodeTypeDeclared) == 0) {
-            continue;
+// 선언 Sparks struct·enum 하나의 서명을 더한다(TypeId·종류·기본값 본문 hash·멤버 — 이름·
+// bank·slot·위치·타입 표기·ID·대상). 바뀌면 enum·struct revision이 필요하다(28장 32.13절 b4).
+Result<void> ReloadAppendTypeSignature(Array<uint8>& out, const sparks::BytecodeModule& module,
+                                       const sparks::BytecodeType& type) noexcept {
+    const uint8 kind = static_cast<uint8>(type.kind);
+    if (auto id = ReloadAppendId(out, type.id); !id) {
+        return id;
+    }
+
+    if (auto added = ReloadAppendBytes(out, &kind, sizeof(kind)); !added) {
+        return added;
+    }
+
+    if (auto body = ReloadAppendBody(out, module, type.defaultFunction); !body) {
+        return body;
+    }
+
+    if (auto counted = ReloadAppendBytes(out, &type.fieldCount, sizeof(type.fieldCount));
+        !counted) {
+        return counted;
+    }
+
+    for (uint32 at = type.firstField; at < type.firstField + type.fieldCount; ++at) {
+        const sparks::BytecodeTypeField& field = module.typeFields[at];
+        const uint8 shape[] = {field.bank, field.slots, field.flags};
+        if (auto name = ReloadAppendString(out, module, field.name); !name) {
+            return name;
         }
 
-        const uint8 kind = static_cast<uint8>(type.kind);
-        if (auto id = ReloadAppendId(out, type.id); !id) {
-            return id;
-        }
-
-        if (auto added = ReloadAppendBytes(out, &kind, sizeof(kind)); !added) {
+        if (auto added = ReloadAppendBytes(out, shape, sizeof(shape)); !added) {
             return added;
         }
 
-        if (auto body = ReloadAppendBody(out, module, type.defaultFunction); !body) {
-            return body;
+        if (auto added = ReloadAppendBytes(out, &field.offset, sizeof(field.offset)); !added) {
+            return added;
         }
 
-        if (auto counted = ReloadAppendBytes(out, &type.fieldCount, sizeof(type.fieldCount));
-            !counted) {
-            return counted;
+        if (auto written = ReloadAppendString(out, module, field.type); !written) {
+            return written;
         }
 
-        for (uint32 at = type.firstField; at < type.firstField + type.fieldCount; ++at) {
-            const sparks::BytecodeTypeField& field = module.typeFields[at];
-            const uint8 shape[] = {field.bank, field.slots, field.flags};
-            if (auto name = ReloadAppendString(out, module, field.name); !name) {
-                return name;
-            }
+        if (auto id = ReloadAppendId(out, field.id); !id) {
+            return id;
+        }
 
-            if (auto added = ReloadAppendBytes(out, shape, sizeof(shape)); !added) {
-                return added;
-            }
+        if (auto target = ReloadAppendId(out, field.targetId); !target) {
+            return target;
+        }
 
-            if (auto added = ReloadAppendBytes(out, &field.offset, sizeof(field.offset)); !added) {
-                return added;
-            }
-
-            if (auto written = ReloadAppendString(out, module, field.type); !written) {
-                return written;
-            }
-
-            if (auto id = ReloadAppendId(out, field.id); !id) {
-                return id;
-            }
-
-            if (auto target = ReloadAppendId(out, field.targetId); !target) {
-                return target;
-            }
-
-            if (auto target = ReloadAppendId(out, field.valueTargetId); !target) {
-                return target;
-            }
+        if (auto target = ReloadAppendId(out, field.valueTargetId); !target) {
+            return target;
         }
     }
 
@@ -206,7 +200,22 @@ Result<void> RegistrationSignature(const sparks::BytecodeModule& module,
         }
     }
 
-    return ReloadAppendDeclaredTypes(out, module);
+    for (const sparks::BytecodeType& type : module.types) {
+        if ((type.flags & sparks::BytecodeTypeDeclared) == 0) {
+            continue;
+        }
+
+        if (auto added = ReloadAppendTypeSignature(out, module, type); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AppendDeclaredTypeSignature(Array<uint8>& out, const sparks::BytecodeModule& module,
+                                         const sparks::BytecodeType& type) noexcept {
+    return ReloadAppendTypeSignature(out, module, type);
 }
 
 } // namespace detail
@@ -306,7 +315,7 @@ ScriptRuntime::ReloadModules(Span<const sparks::BytecodeModule* const> modules,
     }
 
     ScriptReloadReport report;
-    // R1·R2 판정(a-D2·b-D2): 등록 서명이 다른 모듈은 R2다. 선언 enum·struct가 바뀌면 EI6b4다.
+    // R1·R2 판정(a-D2·b-D2): 등록 서명(선언 enum·struct 포함)이 다른 모듈은 R2다.
     Array<uint8> before(*allocator_);
     Array<uint8> after(*allocator_);
     Array<uint8> r2(*allocator_);
@@ -332,21 +341,7 @@ ScriptRuntime::ReloadModules(Span<const sparks::BytecodeModule* const> modules,
             continue;
         }
 
-        before.Clear();
-        after.Clear();
-        if (!ReloadAppendDeclaredTypes(before, modules_[at]->Module()) ||
-            !ReloadAppendDeclaredTypes(after, *modules[next[at]])) {
-            return Out::Failure(ErrorCode::OutOfMemory);
-        }
-
-        if (before.Size() != after.Size() ||
-            !platform::MemoryEquals(before.Data(), after.Data(), before.Size())) {
-            reason.AppendFormat("'{}' changes a Sparks enum or struct declaration; EI6b4 handles "
-                                "that",
-                                ReloadModulePath(modules_[at]->Module()));
-            return refuse(ErrorCode::Unsupported);
-        }
-
+        // 선언 enum·struct 변경도 R2다(32.13절 — ReloadClasses가 값 타입을 먼저 준비한다).
         r2[at] = 1;
         anyR2 = true;
     }
@@ -476,6 +471,7 @@ ScriptRuntime::ReloadModules(Span<const sparks::BytecodeModule* const> modules,
     if (anyR2) {
         static_cast<void>(types_->CollectRetired());
         ReleaseRetiredClasses();
+        ReleaseRetiredValues();
     }
 
     // Tick 중지가 풀린 instance를 알린다(a-D7 — World가 외부 Tick을 되살린다).
