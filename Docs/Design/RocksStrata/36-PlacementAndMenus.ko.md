@@ -218,7 +218,7 @@
       - 한 동적 묶음(이름 `Select`, 머리 없음 — UE 이름 없는 묶음)이 채운다: Select All, Unselect All, Invert Selection, Hierarchy 하위 메뉴(머리 "Hierarchy": Select Immediate Children·Select All Descendants), 구분선, All of Same Class(UE 메뉴 글 "All of Same Class").
       - 항목은 메뉴 동작(채우기 문맥의 `LevelEditorMenuContext` — 레벨 세션으로 대상을 만든다)이고 단축키 칸은 명령 바인딩에서 읽는다(재지정을 따른다). 문맥이 없으면 묶음이 비고 Warning은 없다(셸 밖 시험 메뉴).
       - 셸 주 메뉴 막대 채우기 문맥에 `LevelEditorMenuContext`를 넣는다(`ShellMenuBar::AddMenuContext` — 툴바와 같은 값).
-    - 단축키: Outliner가 `LevelEditor` 셋의 명령 목록을 하나 더 쥐고(Generic 목록 다음으로 키를 넘긴다) 다섯 명령을 자기 대상으로 매핑한다. Generic Select All(Ctrl+A)도 Outliner Generic 목록에서 레벨 Select All이다(검색과 상관없음 — 36.3절 7). 문맥 메뉴 채우기 문맥에도 넣는다(PA4b 명령 항목). 셋이 없으면 Warning 뒤 그 키만 빠진다.
+    - 단축키: Outliner가 `LevelEditor` 셋의 명령 목록을 하나 더 쥐고(Generic 목록 다음으로 키를 넘긴다) 다섯 명령을 자기 대상으로 매핑한다. Outliner의 Ctrl+A는 트리 자체의 모두 고르기(보이는 행 — UE `STreeView`와 같다)이고, 레벨 전부는 주 메뉴 Select All이다. 문맥 메뉴 채우기 문맥에도 넣는다(PA4b 명령 항목). 셋이 없으면 Warning 뒤 그 키만 빠진다.
 19. **Actor Options 묶음(PA4b — STD188 `ActorOptions`).** Outliner 문맥 메뉴 동적 묶음 `ActorOptions`(머리 "Actor Options", ActorEdit 뒤·PlaceActors 앞): Select Immediate Children(고른 Actor에 붙은 자식이 있을 때만 — `LevelEditor` 명령 항목), Attach To 하위 메뉴(36.3절 8), Detach(고른 것 가운데 붙은 것이 있을 때 — `LevelEditorDetachCommand` "Detach", UE `DetachFromParent`). 세부는 PA4b 착수 때 적는다.
 20. **Asset Options 묶음(PA4c — STD188 `ActorAsset`).** Browse to Asset(Ctrl+B)·Edit {Asset}(Ctrl+E — UE `EditAsset`). 세부(참조 필드 훑기·열기 경로)는 PA4c 착수 때 적는다.
 
