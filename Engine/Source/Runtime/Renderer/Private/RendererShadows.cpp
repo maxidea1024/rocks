@@ -35,7 +35,15 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
     // 그림자 directional(26.2절): view에 보이는 것 가운데 castShadows인 것 하나.
     Array<uint32> directional(*allocator_);
     Array<LocalCandidate> locals(*allocator_);
-    const bool fixed = shadowSettings_.fixedRadius > 0 && views.Size() == 1;
+    // 반사 캡처 여섯 면은 주 화면 뒤에 붙는다. 고정 월드 투영은 모든 면에
+    // 동일하므로 면 수만큼 atlas 타일을 다시 할당하지 않는다.
+    bool fixed = shadowSettings_.fixedRadius > 0 && !views.IsEmpty() &&
+                 !views[0].reflectionCapture && !views[0].skyLightCapture;
+    for (usize i = 1; fixed && i < views.Size(); ++i) {
+        fixed = views[i].reflectionCapture;
+    }
+
+    shadows_.fixedProjection = fixed;
     if (fixed) {
         // 광원이 시야 밖으로 나가도 타일 배치와 투영을 고정한다.
         for (uint32 row = 0; row < lights.RowCount(); ++row) {
@@ -121,7 +129,8 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
     // view별 CSM(26.3절 — view 순서, 가까운 단 먼저).
     if (hasDirectional) {
         const RenderLightDesc& sun = lights.Desc(chosen);
-        for (usize viewIndex = 0; viewIndex < views.Size(); ++viewIndex) {
+        const usize projectionCount = fixed ? 1 : views.Size();
+        for (usize viewIndex = 0; viewIndex < projectionCount; ++viewIndex) {
             CsmCascade cascades[MaxShadowCascades];
             uint32 count =
                 ComputeCsmCascades(views[viewIndex].view, sun, shadowSettings_, cascades);
@@ -315,7 +324,7 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             float fade = 1.0f;
             for (const ShadowViewSetup& setup : shadows_.views) {
                 const bool mine = setup.lightRow == row && (setup.kind != ShadowViewKind::Cascade ||
-                                                            setup.viewIndex == viewIndex);
+                                                            fixed || setup.viewIndex == viewIndex);
                 if (!mine) {
                     continue;
                 }

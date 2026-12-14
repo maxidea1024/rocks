@@ -189,6 +189,8 @@ struct ShadowFrame {
     Array<InstanceBatch> batches;
     Array<ShadowViewBatches> ranges;
     ShadowAtlasStats atlas;
+    // 고정 투영을 주 화면과 반사 캡처가 공유한다.
+    bool fixedProjection = false;
     // 그림자를 켠 가시 directional 가운데 고르지 않은 수와 local 상한으로 뺀 수다.
     uint32 droppedDirectional = 0;
     uint32 droppedLocal = 0;

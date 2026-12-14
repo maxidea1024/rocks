@@ -4428,8 +4428,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
     // 고정 투영은 시점 변화와 무관하다. 장면 변경 카운터에는 광원, 메시, 재질,
     // 변환 변경이 포함된다. 로딩 중이거나 애니메이션이 있는 경우에는 재사용하지 않는다.
-    const bool fixedShadow = anyShadow && views.Size() == 1 &&
-                             renderer_->ShadowConfig().fixedRadius > 0 &&
+    const bool fixedShadow = anyShadow && shadowFrame.fixedProjection &&
                              renderScene->PendingLoads() == 0 && skinValues.IsEmpty();
     const uint64 revision = renderer_->PathTracingInvalidation();
     if (!buffers.fixedShadowAtlas.IsNull()) {
