@@ -138,7 +138,7 @@ internal static class UeUiParitySchema
     // UE SConstraintCanvas slot 기본값이다(SConstraintCanvas.h). zOrder는 UE에서 float이라 Overlay zOrder와 다른 멤버다.
     private static readonly Field[] CanvasSlot =
     [
-        new("anchors", FieldKind.Margin, new double[] { 0, 0, 0, 0 }),
+        new("anchors", FieldKind.Margin, new double[] { 0, 0, 0, 0 }, AllowNegative: true),
         new("offset", FieldKind.Margin, new double[] { 0, 0, 1, 1 }, AllowNegative: true),
         new("alignment", FieldKind.Pair, new double[] { 0.5, 0.5 }, AllowNegative: true),
         new("autoSize", FieldKind.Bool, false),

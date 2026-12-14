@@ -106,4 +106,27 @@ TEST(UiFramework_GridShortSpaceOverlapsFollowingTracks) {
     CHECK(last->GetGeometry().layout.Apply({0, 0}) == Vec2(90, 0));
 }
 
+// 칸 수와 같은 번호(끝 경계)의 비중은 보이지 않는 빈 칸처럼 몫을 가져가고, 그보다 큰 번호의 비중은
+// 쓰지 않는다(UE SGridPanel 칸 배열은 끝 번호 + 1 — 기준값 GridFillEnd).
+TEST(UiFramework_GridFillOnEndBoundaryTakesShare) {
+    SystemAllocator allocator;
+    auto first = grid_alignment_tests_file::MakeFixedBox(allocator, 30, 10);
+    auto filled = grid_alignment_tests_file::MakeFixedBox(allocator, 20, 10);
+    auto last = grid_alignment_tests_file::MakeFixedBox(allocator, 10, 10);
+    REQUIRE(first && filled && last);
+
+    Grid grid(allocator);
+    REQUIRE(grid.SetColumnFill(1, 1));
+    REQUIRE(grid.SetColumnFill(3, 1));
+    REQUIRE(grid.SetColumnFill(6, 5));
+    REQUIRE(grid.TryAddSlot(first, {.column = 0}));
+    REQUIRE(grid.TryAddSlot(filled, {.column = 1}));
+    REQUIRE(grid.TryAddSlot(last, {.column = 2}));
+    REQUIRE(grid.Prepass(1));
+    REQUIRE(grid.Arrange(Geometry::Root({200, 40}, {})));
+    // 비중 열 폭 = (200 - 30 - 10) / 2 = 80. 나머지 80은 끝 경계가 가져간다.
+    CHECK(filled->GetGeometry().size == Vec2(80, 10));
+    CHECK(last->GetGeometry().layout.Apply({0, 0}) == Vec2(110, 0));
+}
+
 } // namespace rocks::ui

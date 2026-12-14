@@ -377,7 +377,7 @@
       },
     },
     {
-      // Canvas 늘어남의 여백이 공간보다 클 때.
+      // Canvas 음수 크기: 늘어나는 축의 여백이 공간보다 클 때, 점 축의 offset 크기가 음수일 때.
       id: 'CanvasStretchShort',
       window: [100, 50],
       root: {
@@ -386,8 +386,34 @@
         children: [
           {id: 'wide', type: 'Probe', slot: {anchors: [0, 0, 1, 0], offset: [60, 10, 60, 10], alignment: [0, 0]}},
           {id: 'tall', type: 'Probe', slot: {anchors: [0, 0, 0, 1], offset: [10, 30, 10, 30], alignment: [0, 0]}},
+          {id: 'point', type: 'Probe', slot: {anchors: [0.5, 0, 0.5, 0], offset: [20, 5, -10, 8], alignment: [0.5, 0]}},
         ],
       },
+    },
+    {
+      // Canvas zOrder: 작은 값이 아래, 같은 값은 넣은 순서(뒤가 위)다. 겹친 자리를 눌러 맨 위 자식을 본다.
+      id: 'CanvasZOrder',
+      window: [100, 60],
+      root: {
+        id: 'canvas',
+        type: 'Canvas',
+        children: [
+          {id: 'first', type: 'Probe', props: {handles: ['PointerDown', 'PointerUp']}, slot: {offset: [10, 10, 40, 40], alignment: [0, 0], zOrder: 1}},
+          {id: 'second', type: 'Probe', props: {handles: ['PointerDown', 'PointerUp']}, slot: {offset: [10, 10, 20, 40], alignment: [0, 0], zOrder: 1}},
+          {id: 'below', type: 'Probe', props: {handles: ['PointerDown', 'PointerUp']}, slot: {offset: [0, 0, 60, 60], alignment: [0, 0], zOrder: -1.5}},
+        ],
+      },
+      steps: [
+        {id: 'moveSame', kind: 'move', pos: [15, 20]},
+        {id: 'downSame', kind: 'down', pos: [15, 20]},
+        {id: 'upSame', kind: 'up', pos: [15, 20]},
+        {id: 'moveFirst', kind: 'move', pos: [40, 20]},
+        {id: 'downFirst', kind: 'down', pos: [40, 20]},
+        {id: 'upFirst', kind: 'up', pos: [40, 20]},
+        {id: 'moveBelow', kind: 'move', pos: [55, 20]},
+        {id: 'downBelow', kind: 'down', pos: [55, 20]},
+        {id: 'upBelow', kind: 'up', pos: [55, 20]},
+      ],
     },
     {
       // Canvas 자동 크기: 점 축은 원하는 크기, 늘어나는 축은 anchor·offset. zOrder는 같은 값이면 넣은 순서다.
@@ -457,7 +483,8 @@
       },
     },
     {
-      // Grid 채움 비중: 비중이 있는 열·행이 남는 공간을 비중대로 나눈다. 칸 수보다 큰 번호의 비중은 칸을 만들지 않는다.
+      // Grid 채움 비중: 비중이 있는 열·행이 남는 공간을 비중대로 나눈다. 칸 수보다 큰 번호의 비중은 칸을 만들지 않는다
+      // (칸 수와 같은 번호는 GridFillEnd).
       id: 'GridFill',
       window: [200, 100],
       root: {
@@ -484,12 +511,57 @@
           {id: 'a', type: 'Probe', props: {size: [120, 50]}, slot: {column: 0, row: 0}},
           {id: 'b', type: 'Probe', props: {size: [10, 10]}, slot: {column: 1, row: 1}},
           {id: 'c', type: 'Probe', props: {size: [10, 10]}, slot: {column: 2, row: 2, hAlign: 'Center', vAlign: 'End'}},
-          {id: 'across', type: 'Probe', props: {size: [5, 5]}, slot: {column: 1, row: 0, columnSpan: 2, rowSpan: 3}},
+          {id: 'across', type: 'Probe', props: {size: [5, 5]}, slot: {column: 1, row: 0, columnSpan: 2, rowSpan: 3, hAlign: 'Center'}},
         ],
       },
     },
     {
-      // Grid slot 정렬·padding·nudge(nudge는 정렬 뒤에 더한다). layer는 배치를 바꾸지 않는다.
+      // Grid 끝 경계 번호(칸 수와 같은 번호)의 비중: UE는 보이지 않는 빈 칸처럼 공간을 나눠 가진다(SGridPanel.cpp 410행의 + 1).
+      id: 'GridFillEnd',
+      window: [200, 40],
+      root: {
+        id: 'grid',
+        type: 'Grid',
+        props: {columnFill: [[1, 1], [3, 1]], rowFill: [[1, 1]]},
+        children: [
+          {id: 'a', type: 'Probe', props: {size: [30, 10]}, slot: {column: 0, row: 0}},
+          {id: 'b', type: 'Probe', props: {size: [20, 10]}, slot: {column: 1, row: 0}},
+          {id: 'c', type: 'Probe', props: {size: [10, 10]}, slot: {column: 2, row: 0}},
+        ],
+      },
+    },
+    {
+      // Grid layer: 작은 layer가 아래, 같은 layer는 넣은 순서(뒤가 위)다. 한 칸에 겹친 자식을 눌러 맨 위를 본다.
+      id: 'GridLayer',
+      window: [100, 60],
+      root: {
+        id: 'grid',
+        type: 'Grid',
+        props: {columnFill: [[0, 1]], rowFill: [[0, 1]]},
+        children: [
+          {id: 'upper', type: 'Probe', props: {size: [60, 40], handles: ['PointerDown', 'PointerUp']}, slot: {layer: 1, hAlign: 'Start', vAlign: 'Start'}},
+          {id: 'base', type: 'Probe', props: {size: [80, 50], handles: ['PointerDown', 'PointerUp']}, slot: {hAlign: 'Start', vAlign: 'Start'}},
+          {id: 'lower', type: 'Probe', props: {handles: ['PointerDown', 'PointerUp']}, slot: {layer: -1}},
+          {id: 'upperLater', type: 'Probe', props: {size: [30, 40], handles: ['PointerDown', 'PointerUp']}, slot: {layer: 1, hAlign: 'Start', vAlign: 'Start'}},
+        ],
+      },
+      steps: [
+        {id: 'moveLater', kind: 'move', pos: [10, 10]},
+        {id: 'downLater', kind: 'down', pos: [10, 10]},
+        {id: 'upLater', kind: 'up', pos: [10, 10]},
+        {id: 'moveUpper', kind: 'move', pos: [45, 10]},
+        {id: 'downUpper', kind: 'down', pos: [45, 10]},
+        {id: 'upUpper', kind: 'up', pos: [45, 10]},
+        {id: 'moveBase', kind: 'move', pos: [70, 45]},
+        {id: 'downBase', kind: 'down', pos: [70, 45]},
+        {id: 'upBase', kind: 'up', pos: [70, 45]},
+        {id: 'moveLower', kind: 'move', pos: [90, 55]},
+        {id: 'downLower', kind: 'down', pos: [90, 55]},
+        {id: 'upLower', kind: 'up', pos: [90, 55]},
+      ],
+    },
+    {
+      // Grid slot 정렬·padding·nudge(nudge는 정렬 뒤에 더한다). layer는 배치를 바꾸지 않는다(순서는 GridLayer).
       id: 'GridAlignNudge',
       window: [200, 100],
       root: {

@@ -414,13 +414,81 @@ inline constexpr NodeDesc CanvasStretchShortNodes[] = {
     {.id = "canvas", .type = NodeType::Canvas, .parent = NoIndex, .visibility = ParityVisibility::Visible},
     {.id = "wide", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {0.0f, 0.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.anchors = {0.0f, 0.0f, 1.0f, 0.0f}, .offset = {60.0f, 10.0f, 60.0f, 10.0f}, .alignment = {0.0f, 0.0f}, .autoSize = false, .canvasZOrder = 0.0f}},
     {.id = "tall", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {0.0f, 0.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.anchors = {0.0f, 0.0f, 0.0f, 1.0f}, .offset = {10.0f, 30.0f, 10.0f, 30.0f}, .alignment = {0.0f, 0.0f}, .autoSize = false, .canvasZOrder = 0.0f}},
+    {.id = "point", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {0.0f, 0.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.anchors = {0.5f, 0.0f, 0.5f, 0.0f}, .offset = {20.0f, 5.0f, -10.0f, 8.0f}, .alignment = {0.5f, 0.0f}, .autoSize = false, .canvasZOrder = 0.0f}},
 };
 inline constexpr LayoutLine CanvasStretchShortLayout[] = {
     {0, 0.0f, 0.0f, 100.0f, 50.0f, 1.0f},
     {1, 60.0f, 10.0f, -20.0f, 10.0f, 1.0f},
     {2, 10.0f, 30.0f, 10.0f, -10.0f, 1.0f},
+    {3, 75.0f, 5.0f, -10.0f, 8.0f, 1.0f},
 };
 inline constexpr SceneDesc CanvasStretchShortScene = {"CanvasStretchShort", ParitySuite::Layout, 100.0f, 50.0f, 1.0f, 1.0f, 1, CanvasStretchShortNodes, {}, CanvasStretchShortLayout, {}, {}};
+
+inline constexpr NodeDesc CanvasZOrderNodes[] = {
+    {.id = "canvas", .type = NodeType::Canvas, .parent = NoIndex, .visibility = ParityVisibility::Visible},
+    {.id = "first", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {0.0f, 0.0f}, .focusable = false, .handles = EventBit(ParityEvent::PointerDown) | EventBit(ParityEvent::PointerUp), .previewHandles = 0, .captures = 0}, .slot = {.anchors = {0.0f, 0.0f, 0.0f, 0.0f}, .offset = {10.0f, 10.0f, 40.0f, 40.0f}, .alignment = {0.0f, 0.0f}, .autoSize = false, .canvasZOrder = 1.0f}},
+    {.id = "second", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {0.0f, 0.0f}, .focusable = false, .handles = EventBit(ParityEvent::PointerDown) | EventBit(ParityEvent::PointerUp), .previewHandles = 0, .captures = 0}, .slot = {.anchors = {0.0f, 0.0f, 0.0f, 0.0f}, .offset = {10.0f, 10.0f, 20.0f, 40.0f}, .alignment = {0.0f, 0.0f}, .autoSize = false, .canvasZOrder = 1.0f}},
+    {.id = "below", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {0.0f, 0.0f}, .focusable = false, .handles = EventBit(ParityEvent::PointerDown) | EventBit(ParityEvent::PointerUp), .previewHandles = 0, .captures = 0}, .slot = {.anchors = {0.0f, 0.0f, 0.0f, 0.0f}, .offset = {0.0f, 0.0f, 60.0f, 60.0f}, .alignment = {0.0f, 0.0f}, .autoSize = false, .canvasZOrder = -1.5f}},
+};
+inline constexpr StepDesc CanvasZOrderSteps[] = {
+    {"moveSame", StepKind::Move, 15.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
+    {"downSame", StepKind::Down, 15.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
+    {"upSame", StepKind::Up, 15.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
+    {"moveFirst", StepKind::Move, 40.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
+    {"downFirst", StepKind::Down, 40.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
+    {"upFirst", StepKind::Up, 40.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
+    {"moveBelow", StepKind::Move, 55.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
+    {"downBelow", StepKind::Down, 55.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
+    {"upBelow", StepKind::Up, 55.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
+};
+inline constexpr LayoutLine CanvasZOrderLayout[] = {
+    {0, 0.0f, 0.0f, 100.0f, 60.0f, 1.0f},
+    {1, 10.0f, 10.0f, 40.0f, 40.0f, 1.0f},
+    {2, 10.0f, 10.0f, 20.0f, 40.0f, 1.0f},
+    {3, 0.0f, 0.0f, 60.0f, 60.0f, 1.0f},
+};
+inline constexpr RecordLine CanvasZOrderRecords[] = {
+    {0, 2, ParityEvent::PointerEnter, ParityPhase::Direct, ParityResult::None},
+    {0, 2, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {1, 2, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {1, 2, ParityEvent::PointerDown, ParityPhase::Bubble, ParityResult::Handled},
+    {2, 2, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Handled},
+    {3, 2, ParityEvent::PointerLeave, ParityPhase::Direct, ParityResult::None},
+    {3, 1, ParityEvent::PointerEnter, ParityPhase::Direct, ParityResult::None},
+    {3, 1, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {4, 1, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {4, 1, ParityEvent::PointerDown, ParityPhase::Bubble, ParityResult::Handled},
+    {5, 1, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Handled},
+    {6, 1, ParityEvent::PointerLeave, ParityPhase::Direct, ParityResult::None},
+    {6, 3, ParityEvent::PointerEnter, ParityPhase::Direct, ParityResult::None},
+    {6, 3, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {7, 3, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {7, 3, ParityEvent::PointerDown, ParityPhase::Bubble, ParityResult::Handled},
+    {8, 3, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Handled},
+};
+inline constexpr UserLine CanvasZOrderUsers[] = {
+    {0, NoIndex, NoIndex, ParityFocusCause::None},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+};
+inline constexpr StateLine CanvasZOrderStates[] = {
+    {0, Span<const UserLine>(CanvasZOrderUsers + 0, 1)},
+    {1, Span<const UserLine>(CanvasZOrderUsers + 1, 1)},
+    {2, Span<const UserLine>(CanvasZOrderUsers + 2, 1)},
+    {3, Span<const UserLine>(CanvasZOrderUsers + 3, 1)},
+    {4, Span<const UserLine>(CanvasZOrderUsers + 4, 1)},
+    {5, Span<const UserLine>(CanvasZOrderUsers + 5, 1)},
+    {6, Span<const UserLine>(CanvasZOrderUsers + 6, 1)},
+    {7, Span<const UserLine>(CanvasZOrderUsers + 7, 1)},
+    {8, Span<const UserLine>(CanvasZOrderUsers + 8, 1)},
+};
+inline constexpr SceneDesc CanvasZOrderScene = {"CanvasZOrder", ParitySuite::Layout, 100.0f, 60.0f, 1.0f, 1.0f, 1, CanvasZOrderNodes, CanvasZOrderSteps, CanvasZOrderLayout, CanvasZOrderRecords, CanvasZOrderStates};
 
 inline constexpr NodeDesc CanvasAutoSizeNodes[] = {
     {.id = "canvas", .type = NodeType::Canvas, .parent = NoIndex, .visibility = ParityVisibility::Visible},
@@ -508,16 +576,113 @@ inline constexpr NodeDesc GridFillShortNodes[] = {
     {.id = "a", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {120.0f, 50.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.column = 0, .row = 0, .columnSpan = 1, .rowSpan = 1, .layer = 0, .nudge = {0.0f, 0.0f}, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
     {.id = "b", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {10.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.column = 1, .row = 1, .columnSpan = 1, .rowSpan = 1, .layer = 0, .nudge = {0.0f, 0.0f}, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
     {.id = "c", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {10.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.column = 2, .row = 2, .columnSpan = 1, .rowSpan = 1, .layer = 0, .nudge = {0.0f, 0.0f}, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Center, .vAlign = ParityAlign::End}},
-    {.id = "across", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {5.0f, 5.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.column = 1, .row = 0, .columnSpan = 2, .rowSpan = 3, .layer = 0, .nudge = {0.0f, 0.0f}, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "across", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {5.0f, 5.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.column = 1, .row = 0, .columnSpan = 2, .rowSpan = 3, .layer = 0, .nudge = {0.0f, 0.0f}, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Center, .vAlign = ParityAlign::Fill}},
 };
 inline constexpr LayoutLine GridFillShortLayout[] = {
     {0, 0.0f, 0.0f, 100.0f, 40.0f, 1.0f},
     {1, 0.0f, 0.0f, 120.0f, 50.0f, 1.0f},
     {2, 120.0f, 50.0f, 0.0f, 0.0f, 1.0f},
     {3, 90.0f, 30.0f, 10.0f, 10.0f, 1.0f},
-    {4, 120.0f, 0.0f, 0.0f, 40.0f, 1.0f},
+    {4, 110.0f, 0.0f, 0.0f, 40.0f, 1.0f},
 };
 inline constexpr SceneDesc GridFillShortScene = {"GridFillShort", ParitySuite::Layout, 100.0f, 40.0f, 1.0f, 1.0f, 1, GridFillShortNodes, {}, GridFillShortLayout, {}, {}};
+
+inline constexpr NodeDesc GridFillEndNodes[] = {
+    {.id = "grid", .type = NodeType::Grid, .parent = NoIndex, .visibility = ParityVisibility::Visible, .grid = {.columnFill = {0.0f, 1.0f, 0.0f, 1.0f}, .rowFill = {0.0f, 1.0f}}},
+    {.id = "a", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {30.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.column = 0, .row = 0, .columnSpan = 1, .rowSpan = 1, .layer = 0, .nudge = {0.0f, 0.0f}, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "b", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {20.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.column = 1, .row = 0, .columnSpan = 1, .rowSpan = 1, .layer = 0, .nudge = {0.0f, 0.0f}, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "c", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {10.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.column = 2, .row = 0, .columnSpan = 1, .rowSpan = 1, .layer = 0, .nudge = {0.0f, 0.0f}, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+};
+inline constexpr LayoutLine GridFillEndLayout[] = {
+    {0, 0.0f, 0.0f, 200.0f, 40.0f, 1.0f},
+    {1, 0.0f, 0.0f, 30.0f, 10.0f, 1.0f},
+    {2, 30.0f, 0.0f, 80.0f, 10.0f, 1.0f},
+    {3, 110.0f, 0.0f, 10.0f, 10.0f, 1.0f},
+};
+inline constexpr SceneDesc GridFillEndScene = {"GridFillEnd", ParitySuite::Layout, 200.0f, 40.0f, 1.0f, 1.0f, 1, GridFillEndNodes, {}, GridFillEndLayout, {}, {}};
+
+inline constexpr NodeDesc GridLayerNodes[] = {
+    {.id = "grid", .type = NodeType::Grid, .parent = NoIndex, .visibility = ParityVisibility::Visible, .grid = {.columnFill = {1.0f}, .rowFill = {1.0f}}},
+    {.id = "upper", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {60.0f, 40.0f}, .focusable = false, .handles = EventBit(ParityEvent::PointerDown) | EventBit(ParityEvent::PointerUp), .previewHandles = 0, .captures = 0}, .slot = {.column = 0, .row = 0, .columnSpan = 1, .rowSpan = 1, .layer = 1, .nudge = {0.0f, 0.0f}, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Start, .vAlign = ParityAlign::Start}},
+    {.id = "base", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {80.0f, 50.0f}, .focusable = false, .handles = EventBit(ParityEvent::PointerDown) | EventBit(ParityEvent::PointerUp), .previewHandles = 0, .captures = 0}, .slot = {.column = 0, .row = 0, .columnSpan = 1, .rowSpan = 1, .layer = 0, .nudge = {0.0f, 0.0f}, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Start, .vAlign = ParityAlign::Start}},
+    {.id = "lower", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {0.0f, 0.0f}, .focusable = false, .handles = EventBit(ParityEvent::PointerDown) | EventBit(ParityEvent::PointerUp), .previewHandles = 0, .captures = 0}, .slot = {.column = 0, .row = 0, .columnSpan = 1, .rowSpan = 1, .layer = -1, .nudge = {0.0f, 0.0f}, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "upperLater", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {30.0f, 40.0f}, .focusable = false, .handles = EventBit(ParityEvent::PointerDown) | EventBit(ParityEvent::PointerUp), .previewHandles = 0, .captures = 0}, .slot = {.column = 0, .row = 0, .columnSpan = 1, .rowSpan = 1, .layer = 1, .nudge = {0.0f, 0.0f}, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Start, .vAlign = ParityAlign::Start}},
+};
+inline constexpr StepDesc GridLayerSteps[] = {
+    {"moveLater", StepKind::Move, 10.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
+    {"downLater", StepKind::Down, 10.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
+    {"upLater", StepKind::Up, 10.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
+    {"moveUpper", StepKind::Move, 45.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
+    {"downUpper", StepKind::Down, 45.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
+    {"upUpper", StepKind::Up, 45.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
+    {"moveBase", StepKind::Move, 70.0f, 45.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
+    {"downBase", StepKind::Down, 70.0f, 45.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
+    {"upBase", StepKind::Up, 70.0f, 45.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
+    {"moveLower", StepKind::Move, 90.0f, 55.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
+    {"downLower", StepKind::Down, 90.0f, 55.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
+    {"upLower", StepKind::Up, 90.0f, 55.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
+};
+inline constexpr LayoutLine GridLayerLayout[] = {
+    {0, 0.0f, 0.0f, 100.0f, 60.0f, 1.0f},
+    {1, 0.0f, 0.0f, 60.0f, 40.0f, 1.0f},
+    {2, 0.0f, 0.0f, 80.0f, 50.0f, 1.0f},
+    {3, 0.0f, 0.0f, 100.0f, 60.0f, 1.0f},
+    {4, 0.0f, 0.0f, 30.0f, 40.0f, 1.0f},
+};
+inline constexpr RecordLine GridLayerRecords[] = {
+    {0, 4, ParityEvent::PointerEnter, ParityPhase::Direct, ParityResult::None},
+    {0, 4, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {1, 4, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {1, 4, ParityEvent::PointerDown, ParityPhase::Bubble, ParityResult::Handled},
+    {2, 4, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Handled},
+    {3, 4, ParityEvent::PointerLeave, ParityPhase::Direct, ParityResult::None},
+    {3, 1, ParityEvent::PointerEnter, ParityPhase::Direct, ParityResult::None},
+    {3, 1, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {4, 1, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {4, 1, ParityEvent::PointerDown, ParityPhase::Bubble, ParityResult::Handled},
+    {5, 1, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Handled},
+    {6, 1, ParityEvent::PointerLeave, ParityPhase::Direct, ParityResult::None},
+    {6, 2, ParityEvent::PointerEnter, ParityPhase::Direct, ParityResult::None},
+    {6, 2, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {7, 2, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {7, 2, ParityEvent::PointerDown, ParityPhase::Bubble, ParityResult::Handled},
+    {8, 2, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Handled},
+    {9, 2, ParityEvent::PointerLeave, ParityPhase::Direct, ParityResult::None},
+    {9, 3, ParityEvent::PointerEnter, ParityPhase::Direct, ParityResult::None},
+    {9, 3, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {10, 3, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {10, 3, ParityEvent::PointerDown, ParityPhase::Bubble, ParityResult::Handled},
+    {11, 3, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Handled},
+};
+inline constexpr UserLine GridLayerUsers[] = {
+    {0, NoIndex, NoIndex, ParityFocusCause::None},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+};
+inline constexpr StateLine GridLayerStates[] = {
+    {0, Span<const UserLine>(GridLayerUsers + 0, 1)},
+    {1, Span<const UserLine>(GridLayerUsers + 1, 1)},
+    {2, Span<const UserLine>(GridLayerUsers + 2, 1)},
+    {3, Span<const UserLine>(GridLayerUsers + 3, 1)},
+    {4, Span<const UserLine>(GridLayerUsers + 4, 1)},
+    {5, Span<const UserLine>(GridLayerUsers + 5, 1)},
+    {6, Span<const UserLine>(GridLayerUsers + 6, 1)},
+    {7, Span<const UserLine>(GridLayerUsers + 7, 1)},
+    {8, Span<const UserLine>(GridLayerUsers + 8, 1)},
+    {9, Span<const UserLine>(GridLayerUsers + 9, 1)},
+    {10, Span<const UserLine>(GridLayerUsers + 10, 1)},
+    {11, Span<const UserLine>(GridLayerUsers + 11, 1)},
+};
+inline constexpr SceneDesc GridLayerScene = {"GridLayer", ParitySuite::Layout, 100.0f, 60.0f, 1.0f, 1.0f, 1, GridLayerNodes, GridLayerSteps, GridLayerLayout, GridLayerRecords, GridLayerStates};
 
 inline constexpr NodeDesc GridAlignNudgeNodes[] = {
     {.id = "grid", .type = NodeType::Grid, .parent = NoIndex, .visibility = ParityVisibility::Visible, .grid = {.columnFill = {1.0f, 1.0f}, .rowFill = {1.0f}}},
@@ -642,12 +807,15 @@ inline constexpr SceneDesc Scenes[] = {
     CanvasPointScene,
     CanvasStretchScene,
     CanvasStretchShortScene,
+    CanvasZOrderScene,
     CanvasAutoSizeScene,
     CanvasDesiredScene,
     GridMeasureScene,
     GridSpanScene,
     GridFillScene,
     GridFillShortScene,
+    GridFillEndScene,
+    GridLayerScene,
     GridAlignNudgeScene,
     GridCollapsedColumnScene,
     GridDesiredScene,

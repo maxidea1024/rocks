@@ -229,8 +229,13 @@ void Grid::ArrangeTracks(Array<Track>& tracks, usize count, float available) noe
         }
     }
 
-    // 공간이 모자라면 비중 칸은 음수 폭이 되어 뒤 칸이 앞으로 겹친다(UE CalculateStretchedCellSizes).
-    // 자식에게 주는 칸 크기만 0에서 자른다(Arrange).
+    // 끝 경계(번호 count)의 비중도 보이지 않는 빈 칸처럼 몫을 가진다. UE는 칸 배열을 끝 번호 + 1로
+    // 만들고 그 마지막 칸까지 비중을 나눈 뒤 부분합에서 버린다(SGridPanel.cpp 410·185–215·361행).
+    // PrepareSlot이 끝 경계 자리를 늘 확보한다.
+    weights += tracks[count].weight;
+
+    // 공간이 모자라면 비중 칸은 음수 폭이 되어 뒤 칸이 앞으로 겹친다(UE
+    // CalculateStretchedCellSizes). 자식에게 주는 칸 크기만 0에서 자른다(Arrange).
     const double unit = weights == 0 ? 0 : (available - fixed) / weights;
     double offset = 0;
     for (usize i = 0; i < count; ++i) {
