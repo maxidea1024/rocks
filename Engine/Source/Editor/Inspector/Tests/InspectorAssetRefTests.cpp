@@ -75,9 +75,10 @@ public:
         return out.TryAppend(selected.View());
     }
 
-    Result<void> ShowAsset(AssetId asset) noexcept override {
+    Result<void> ShowAssets(Span<const AssetId> assets) noexcept override {
         ++shows;
-        shown = asset;
+        shown = assets[0];
+        shownCount = assets.Size();
         return Result<void>::Success();
     }
 
@@ -99,6 +100,7 @@ public:
     Array<AssetId> selected;
     uint32 shows = 0;
     AssetId shown{};
+    usize shownCount = 0;
 };
 
 // 시험 장면이다: 에셋 세션(EditableAsset 셋)과 셸 브라우저 연결, Inspector World(에셋 형 등록 —

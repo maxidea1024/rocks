@@ -3,6 +3,41 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::world_fixture::AssetReferenceComponent::icon",
+      "id": "d0efbdc6d260462db41e21586433df4b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::AssetReferenceComponent::keyed",
+      "id": "170deaf99eed448dbda9383a19419d75",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::AssetReferenceComponent::list",
+      "id": "2c8cbdf5a38343d496dd7110dfec784d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::AssetReferenceEntry::note",
+      "id": "fb1af6b50da94bbd8d5629eac3b3c373",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::AssetReferenceEntry::weight",
+      "id": "9272c8f3ac114e1893d0f42cebd9b72a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::AssetValueScene::asset",
       "id": "3b008cba71dc4293b397f0b7c27bdea0",
       "aliases": [],
@@ -1596,6 +1631,20 @@
       "kind": "subobject",
       "name": "rocks::world_fixture::TunableActor::logic",
       "id": "3e653827219845dcb11bc80f857c6cb8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::AssetReferenceComponent",
+      "id": "93c5722e6455456dae6971f78c3e13fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::AssetReferenceEntry",
+      "id": "c8af9a52d2274c6a901862d76374c97a",
       "aliases": [],
       "retired": false
     },

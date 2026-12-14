@@ -217,12 +217,12 @@ inline constexpr NodeDesc OverlayZOrderNodes[] = {
     {.id = "middle", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {20.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Center, .vAlign = ParityAlign::Center}},
 };
 inline constexpr StepDesc OverlayZOrderSteps[] = {
-    {"move", StepKind::Move, 20.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"down", StepKind::Down, 20.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"up", StepKind::Up, 20.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"moveLow", StepKind::Move, 5.0f, 5.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"downLow", StepKind::Down, 5.0f, 5.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"upLow", StepKind::Up, 5.0f, 5.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
+    {"move", StepKind::Move, 20.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"down", StepKind::Down, 20.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"up", StepKind::Up, 20.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"moveLow", StepKind::Move, 5.0f, 5.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"downLow", StepKind::Down, 5.0f, 5.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"upLow", StepKind::Up, 5.0f, 5.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
 };
 inline constexpr LayoutLine OverlayZOrderLayout[] = {
     {0, 0.0f, 0.0f, 100.0f, 100.0f, 1.0f},
@@ -267,9 +267,9 @@ inline constexpr NodeDesc DpiOneHalfNodes[] = {
     {.id = "b", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {10.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.rule = SlotRule::Fill, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Center}},
 };
 inline constexpr StepDesc DpiOneHalfSteps[] = {
-    {"move", StepKind::Move, 20.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"down", StepKind::Down, 20.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"up", StepKind::Up, 20.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
+    {"move", StepKind::Move, 20.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"down", StepKind::Down, 20.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"up", StepKind::Up, 20.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
 };
 inline constexpr LayoutLine DpiOneHalfLayout[] = {
     {0, 0.0f, 0.0f, 100.0f, 60.0f, 1.5f},
@@ -313,9 +313,9 @@ inline constexpr NodeDesc AppScaleNodes[] = {
     {.id = "b", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {10.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.rule = SlotRule::Fill, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {4.0f, 4.0f, 4.0f, 4.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
 };
 inline constexpr StepDesc AppScaleSteps[] = {
-    {"move", StepKind::Move, 45.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"down", StepKind::Down, 45.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"up", StepKind::Up, 45.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
+    {"move", StepKind::Move, 45.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"down", StepKind::Down, 45.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"up", StepKind::Up, 45.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
 };
 inline constexpr LayoutLine AppScaleLayout[] = {
     {0, 0.0f, 0.0f, 160.0f, 80.0f, 1.25f},
@@ -347,10 +347,10 @@ inline constexpr NodeDesc SetDpiStepNodes[] = {
     {.id = "b", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {10.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.rule = SlotRule::Fill, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
 };
 inline constexpr StepDesc SetDpiStepSteps[] = {
-    {"grow", StepKind::SetDpi, 0.0f, 0.0f, ParityButton::Left, "", NoIndex, 0, 2.0f},
-    {"move", StepKind::Move, 25.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"down", StepKind::Down, 25.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"up", StepKind::Up, 25.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
+    {"grow", StepKind::SetDpi, 0.0f, 0.0f, ParityButton::Left, "", NoIndex, 0, 2.0f, 0},
+    {"move", StepKind::Move, 25.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"down", StepKind::Down, 25.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"up", StepKind::Up, 25.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
 };
 inline constexpr LayoutLine SetDpiStepLayout[] = {
     {0, 0.0f, 0.0f, 100.0f, 60.0f, 2.0f},
@@ -431,15 +431,15 @@ inline constexpr NodeDesc CanvasZOrderNodes[] = {
     {.id = "below", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {0.0f, 0.0f}, .focusable = false, .handles = EventBit(ParityEvent::PointerDown) | EventBit(ParityEvent::PointerUp), .previewHandles = 0, .captures = 0}, .slot = {.anchors = {0.0f, 0.0f, 0.0f, 0.0f}, .offset = {0.0f, 0.0f, 60.0f, 60.0f}, .alignment = {0.0f, 0.0f}, .autoSize = false, .canvasZOrder = -1.5f}},
 };
 inline constexpr StepDesc CanvasZOrderSteps[] = {
-    {"moveSame", StepKind::Move, 15.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"downSame", StepKind::Down, 15.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"upSame", StepKind::Up, 15.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"moveFirst", StepKind::Move, 40.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"downFirst", StepKind::Down, 40.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"upFirst", StepKind::Up, 40.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"moveBelow", StepKind::Move, 55.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"downBelow", StepKind::Down, 55.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"upBelow", StepKind::Up, 55.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
+    {"moveSame", StepKind::Move, 15.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"downSame", StepKind::Down, 15.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"upSame", StepKind::Up, 15.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"moveFirst", StepKind::Move, 40.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"downFirst", StepKind::Down, 40.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"upFirst", StepKind::Up, 40.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"moveBelow", StepKind::Move, 55.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"downBelow", StepKind::Down, 55.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"upBelow", StepKind::Up, 55.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
 };
 inline constexpr LayoutLine CanvasZOrderLayout[] = {
     {0, 0.0f, 0.0f, 100.0f, 60.0f, 1.0f},
@@ -609,18 +609,18 @@ inline constexpr NodeDesc GridLayerNodes[] = {
     {.id = "upperLater", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {30.0f, 40.0f}, .focusable = false, .handles = EventBit(ParityEvent::PointerDown) | EventBit(ParityEvent::PointerUp), .previewHandles = 0, .captures = 0}, .slot = {.column = 0, .row = 0, .columnSpan = 1, .rowSpan = 1, .layer = 1, .nudge = {0.0f, 0.0f}, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Start, .vAlign = ParityAlign::Start}},
 };
 inline constexpr StepDesc GridLayerSteps[] = {
-    {"moveLater", StepKind::Move, 10.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"downLater", StepKind::Down, 10.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"upLater", StepKind::Up, 10.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"moveUpper", StepKind::Move, 45.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"downUpper", StepKind::Down, 45.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"upUpper", StepKind::Up, 45.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"moveBase", StepKind::Move, 70.0f, 45.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"downBase", StepKind::Down, 70.0f, 45.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"upBase", StepKind::Up, 70.0f, 45.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"moveLower", StepKind::Move, 90.0f, 55.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"downLower", StepKind::Down, 90.0f, 55.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"upLower", StepKind::Up, 90.0f, 55.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
+    {"moveLater", StepKind::Move, 10.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"downLater", StepKind::Down, 10.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"upLater", StepKind::Up, 10.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"moveUpper", StepKind::Move, 45.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"downUpper", StepKind::Down, 45.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"upUpper", StepKind::Up, 45.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"moveBase", StepKind::Move, 70.0f, 45.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"downBase", StepKind::Down, 70.0f, 45.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"upBase", StepKind::Up, 70.0f, 45.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"moveLower", StepKind::Move, 90.0f, 55.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"downLower", StepKind::Down, 90.0f, 55.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"upLower", StepKind::Up, 90.0f, 55.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
 };
 inline constexpr LayoutLine GridLayerLayout[] = {
     {0, 0.0f, 0.0f, 100.0f, 60.0f, 1.0f},
@@ -1175,12 +1175,12 @@ inline constexpr NodeDesc PointerDownUpNodes[] = {
     {.id = "b", .type = NodeType::Probe, .parent = 1, .visibility = ParityVisibility::Visible, .probe = {.size = {50.0f, 50.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.rule = SlotRule::Auto, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
 };
 inline constexpr StepDesc PointerDownUpSteps[] = {
-    {"moveB", StepKind::Move, 75.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"downB", StepKind::Down, 75.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"upB", StepKind::Up, 75.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"moveA", StepKind::Move, 25.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"downA", StepKind::Down, 25.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
-    {"upA", StepKind::Up, 25.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f},
+    {"moveB", StepKind::Move, 75.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"downB", StepKind::Down, 75.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"upB", StepKind::Up, 75.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"moveA", StepKind::Move, 25.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"downA", StepKind::Down, 25.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"upA", StepKind::Up, 25.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
 };
 inline constexpr LayoutLine PointerDownUpLayout[] = {
     {0, 0.0f, 0.0f, 200.0f, 100.0f, 1.0f},
@@ -1225,6 +1225,589 @@ inline constexpr StateLine PointerDownUpStates[] = {
     {5, Span<const UserLine>(PointerDownUpUsers + 5, 1)},
 };
 inline constexpr SceneDesc PointerDownUpScene = {"PointerDownUp", ParitySuite::Routing, 200.0f, 100.0f, 1.0f, 1.0f, 1, PointerDownUpNodes, PointerDownUpSteps, PointerDownUpLayout, PointerDownUpRecords, PointerDownUpStates};
+
+inline constexpr NodeDesc TunnelBubbleNodes[] = {
+    {.id = "outer", .type = NodeType::Probe, .parent = NoIndex, .visibility = ParityVisibility::Visible, .probe = {.size = {0.0f, 0.0f}, .focusable = false, .handles = EventBit(ParityEvent::PointerUp) | EventBit(ParityEvent::KeyUp), .previewHandles = 0, .captures = 0}},
+    {.id = "middle", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {0.0f, 0.0f}, .focusable = false, .handles = EventBit(ParityEvent::PointerDown), .previewHandles = 0, .captures = 0}},
+    {.id = "inner", .type = NodeType::Probe, .parent = 1, .visibility = ParityVisibility::Visible, .probe = {.size = {40.0f, 40.0f}, .focusable = true, .handles = 0, .previewHandles = 0, .captures = 0}},
+};
+inline constexpr StepDesc TunnelBubbleSteps[] = {
+    {"move", StepKind::Move, 20.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"down", StepKind::Down, 20.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"up", StepKind::Up, 20.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"focus", StepKind::Focus, 0.0f, 0.0f, ParityButton::Left, "", 2, 0, 0.0f, 0},
+    {"keyDown", StepKind::KeyDown, 0.0f, 0.0f, ParityButton::Left, "A", NoIndex, 0, 0.0f, 0},
+    {"keyUp", StepKind::KeyUp, 0.0f, 0.0f, ParityButton::Left, "A", NoIndex, 0, 0.0f, 0},
+};
+inline constexpr LayoutLine TunnelBubbleLayout[] = {
+    {0, 0.0f, 0.0f, 100.0f, 100.0f, 1.0f},
+    {1, 0.0f, 0.0f, 100.0f, 100.0f, 1.0f},
+    {2, 0.0f, 0.0f, 100.0f, 100.0f, 1.0f},
+};
+inline constexpr RecordLine TunnelBubbleRecords[] = {
+    {0, 2, ParityEvent::PointerEnter, ParityPhase::Direct, ParityResult::None},
+    {0, 1, ParityEvent::PointerEnter, ParityPhase::Direct, ParityResult::None},
+    {0, 0, ParityEvent::PointerEnter, ParityPhase::Direct, ParityResult::None},
+    {0, 2, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {0, 1, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {0, 0, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {1, 0, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {1, 1, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {1, 2, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {1, 2, ParityEvent::PointerDown, ParityPhase::Bubble, ParityResult::Unhandled},
+    {1, 1, ParityEvent::PointerDown, ParityPhase::Bubble, ParityResult::Handled},
+    {1, 2, ParityEvent::FocusReceived, ParityPhase::Direct, ParityResult::None},
+    {2, 2, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Unhandled},
+    {2, 1, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Unhandled},
+    {2, 0, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Handled},
+    {4, 0, ParityEvent::KeyDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {4, 1, ParityEvent::KeyDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {4, 2, ParityEvent::KeyDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {4, 2, ParityEvent::KeyDown, ParityPhase::Bubble, ParityResult::Unhandled},
+    {4, 1, ParityEvent::KeyDown, ParityPhase::Bubble, ParityResult::Unhandled},
+    {4, 0, ParityEvent::KeyDown, ParityPhase::Bubble, ParityResult::Unhandled},
+    {5, 2, ParityEvent::KeyUp, ParityPhase::Bubble, ParityResult::Unhandled},
+    {5, 1, ParityEvent::KeyUp, ParityPhase::Bubble, ParityResult::Unhandled},
+    {5, 0, ParityEvent::KeyUp, ParityPhase::Bubble, ParityResult::Handled},
+};
+inline constexpr UserLine TunnelBubbleUsers[] = {
+    {0, NoIndex, NoIndex, ParityFocusCause::None},
+    {0, NoIndex, 2, ParityFocusCause::Pointer},
+    {0, NoIndex, 2, ParityFocusCause::Pointer},
+    {0, NoIndex, 2, ParityFocusCause::Pointer},
+    {0, NoIndex, 2, ParityFocusCause::Pointer},
+    {0, NoIndex, 2, ParityFocusCause::Pointer},
+};
+inline constexpr StateLine TunnelBubbleStates[] = {
+    {0, Span<const UserLine>(TunnelBubbleUsers + 0, 1)},
+    {1, Span<const UserLine>(TunnelBubbleUsers + 1, 1)},
+    {2, Span<const UserLine>(TunnelBubbleUsers + 2, 1)},
+    {3, Span<const UserLine>(TunnelBubbleUsers + 3, 1)},
+    {4, Span<const UserLine>(TunnelBubbleUsers + 4, 1)},
+    {5, Span<const UserLine>(TunnelBubbleUsers + 5, 1)},
+};
+inline constexpr SceneDesc TunnelBubbleScene = {"TunnelBubble", ParitySuite::Routing, 100.0f, 100.0f, 1.0f, 1.0f, 1, TunnelBubbleNodes, TunnelBubbleSteps, TunnelBubbleLayout, TunnelBubbleRecords, TunnelBubbleStates};
+
+inline constexpr NodeDesc PreviewStopsNodes[] = {
+    {.id = "outer", .type = NodeType::Probe, .parent = NoIndex, .visibility = ParityVisibility::Visible, .probe = {.size = {0.0f, 0.0f}, .focusable = false, .handles = 0, .previewHandles = EventBit(ParityEvent::PointerDown) | EventBit(ParityEvent::KeyDown), .captures = 0}},
+    {.id = "middle", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {0.0f, 0.0f}, .focusable = false, .handles = EventBit(ParityEvent::PointerDown) | EventBit(ParityEvent::PointerUp), .previewHandles = 0, .captures = 0}},
+    {.id = "inner", .type = NodeType::Probe, .parent = 1, .visibility = ParityVisibility::Visible, .probe = {.size = {40.0f, 40.0f}, .focusable = true, .handles = EventBit(ParityEvent::KeyDown), .previewHandles = 0, .captures = 0}},
+};
+inline constexpr StepDesc PreviewStopsSteps[] = {
+    {"move", StepKind::Move, 20.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"down", StepKind::Down, 20.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"up", StepKind::Up, 20.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"focus", StepKind::Focus, 0.0f, 0.0f, ParityButton::Left, "", 2, 0, 0.0f, 0},
+    {"keyDown", StepKind::KeyDown, 0.0f, 0.0f, ParityButton::Left, "A", NoIndex, 0, 0.0f, 0},
+    {"keyUp", StepKind::KeyUp, 0.0f, 0.0f, ParityButton::Left, "A", NoIndex, 0, 0.0f, 0},
+};
+inline constexpr LayoutLine PreviewStopsLayout[] = {
+    {0, 0.0f, 0.0f, 100.0f, 100.0f, 1.0f},
+    {1, 0.0f, 0.0f, 100.0f, 100.0f, 1.0f},
+    {2, 0.0f, 0.0f, 100.0f, 100.0f, 1.0f},
+};
+inline constexpr RecordLine PreviewStopsRecords[] = {
+    {0, 2, ParityEvent::PointerEnter, ParityPhase::Direct, ParityResult::None},
+    {0, 1, ParityEvent::PointerEnter, ParityPhase::Direct, ParityResult::None},
+    {0, 0, ParityEvent::PointerEnter, ParityPhase::Direct, ParityResult::None},
+    {0, 2, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {0, 1, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {0, 0, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {1, 0, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Handled},
+    {1, 2, ParityEvent::FocusReceived, ParityPhase::Direct, ParityResult::None},
+    {2, 2, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Unhandled},
+    {2, 1, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Handled},
+    {4, 0, ParityEvent::KeyDown, ParityPhase::Preview, ParityResult::Handled},
+    {5, 2, ParityEvent::KeyUp, ParityPhase::Bubble, ParityResult::Unhandled},
+    {5, 1, ParityEvent::KeyUp, ParityPhase::Bubble, ParityResult::Unhandled},
+    {5, 0, ParityEvent::KeyUp, ParityPhase::Bubble, ParityResult::Unhandled},
+};
+inline constexpr UserLine PreviewStopsUsers[] = {
+    {0, NoIndex, NoIndex, ParityFocusCause::None},
+    {0, NoIndex, 2, ParityFocusCause::Pointer},
+    {0, NoIndex, 2, ParityFocusCause::Pointer},
+    {0, NoIndex, 2, ParityFocusCause::Pointer},
+    {0, NoIndex, 2, ParityFocusCause::Pointer},
+    {0, NoIndex, 2, ParityFocusCause::Pointer},
+};
+inline constexpr StateLine PreviewStopsStates[] = {
+    {0, Span<const UserLine>(PreviewStopsUsers + 0, 1)},
+    {1, Span<const UserLine>(PreviewStopsUsers + 1, 1)},
+    {2, Span<const UserLine>(PreviewStopsUsers + 2, 1)},
+    {3, Span<const UserLine>(PreviewStopsUsers + 3, 1)},
+    {4, Span<const UserLine>(PreviewStopsUsers + 4, 1)},
+    {5, Span<const UserLine>(PreviewStopsUsers + 5, 1)},
+};
+inline constexpr SceneDesc PreviewStopsScene = {"PreviewStops", ParitySuite::Routing, 100.0f, 100.0f, 1.0f, 1.0f, 1, PreviewStopsNodes, PreviewStopsSteps, PreviewStopsLayout, PreviewStopsRecords, PreviewStopsStates};
+
+inline constexpr NodeDesc CaptureOutsideNodes[] = {
+    {.id = "root", .type = NodeType::Probe, .parent = NoIndex, .visibility = ParityVisibility::Visible, .probe = {.size = {0.0f, 0.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}},
+    {.id = "row", .type = NodeType::HStack, .parent = 0, .visibility = ParityVisibility::Visible, .stack = {.flow = ParityFlow::Inherit}},
+    {.id = "a", .type = NodeType::Probe, .parent = 1, .visibility = ParityVisibility::Visible, .probe = {.size = {50.0f, 50.0f}, .focusable = false, .handles = EventBit(ParityEvent::PointerDown) | EventBit(ParityEvent::PointerUp) | EventBit(ParityEvent::PointerMove), .previewHandles = 0, .captures = EventBit(ParityEvent::PointerDown)}, .slot = {.rule = SlotRule::Auto, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "b", .type = NodeType::Probe, .parent = 1, .visibility = ParityVisibility::Visible, .probe = {.size = {50.0f, 50.0f}, .focusable = false, .handles = EventBit(ParityEvent::PointerDown) | EventBit(ParityEvent::PointerUp) | EventBit(ParityEvent::PointerMove), .previewHandles = 0, .captures = 0}, .slot = {.rule = SlotRule::Auto, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+};
+inline constexpr StepDesc CaptureOutsideSteps[] = {
+    {"moveA", StepKind::Move, 25.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"downA", StepKind::Down, 25.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"moveB", StepKind::Move, 75.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"moveOut", StepKind::Move, 150.0f, 80.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"moveBack", StepKind::Move, 75.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"upB", StepKind::Up, 75.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"moveAfter", StepKind::Move, 70.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+};
+inline constexpr LayoutLine CaptureOutsideLayout[] = {
+    {0, 0.0f, 0.0f, 200.0f, 100.0f, 1.0f},
+    {1, 0.0f, 0.0f, 200.0f, 100.0f, 1.0f},
+    {2, 0.0f, 0.0f, 50.0f, 100.0f, 1.0f},
+    {3, 50.0f, 0.0f, 50.0f, 100.0f, 1.0f},
+};
+inline constexpr RecordLine CaptureOutsideRecords[] = {
+    {0, 2, ParityEvent::PointerEnter, ParityPhase::Direct, ParityResult::None},
+    {0, 0, ParityEvent::PointerEnter, ParityPhase::Direct, ParityResult::None},
+    {0, 2, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Handled},
+    {1, 0, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {1, 2, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {1, 2, ParityEvent::PointerDown, ParityPhase::Bubble, ParityResult::Handled},
+    {2, 2, ParityEvent::PointerLeave, ParityPhase::Direct, ParityResult::None},
+    {2, 2, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Handled},
+    {3, 2, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Handled},
+    {4, 2, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Handled},
+    {5, 2, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Handled},
+    {6, 2, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Handled},
+};
+inline constexpr UserLine CaptureOutsideUsers[] = {
+    {0, NoIndex, NoIndex, ParityFocusCause::None},
+    {0, 2, WindowIndex, ParityFocusCause::Pointer},
+    {0, 2, WindowIndex, ParityFocusCause::Pointer},
+    {0, 2, WindowIndex, ParityFocusCause::Pointer},
+    {0, 2, WindowIndex, ParityFocusCause::Pointer},
+    {0, 2, WindowIndex, ParityFocusCause::Pointer},
+    {0, 2, WindowIndex, ParityFocusCause::Pointer},
+};
+inline constexpr StateLine CaptureOutsideStates[] = {
+    {0, Span<const UserLine>(CaptureOutsideUsers + 0, 1)},
+    {1, Span<const UserLine>(CaptureOutsideUsers + 1, 1)},
+    {2, Span<const UserLine>(CaptureOutsideUsers + 2, 1)},
+    {3, Span<const UserLine>(CaptureOutsideUsers + 3, 1)},
+    {4, Span<const UserLine>(CaptureOutsideUsers + 4, 1)},
+    {5, Span<const UserLine>(CaptureOutsideUsers + 5, 1)},
+    {6, Span<const UserLine>(CaptureOutsideUsers + 6, 1)},
+};
+inline constexpr SceneDesc CaptureOutsideScene = {"CaptureOutside", ParitySuite::Routing, 200.0f, 100.0f, 1.0f, 1.0f, 1, CaptureOutsideNodes, CaptureOutsideSteps, CaptureOutsideLayout, CaptureOutsideRecords, CaptureOutsideStates};
+
+inline constexpr NodeDesc CaptureRepressNodes[] = {
+    {.id = "root", .type = NodeType::Probe, .parent = NoIndex, .visibility = ParityVisibility::Visible, .probe = {.size = {0.0f, 0.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}},
+    {.id = "row", .type = NodeType::HStack, .parent = 0, .visibility = ParityVisibility::Visible, .stack = {.flow = ParityFlow::Inherit}},
+    {.id = "a", .type = NodeType::Probe, .parent = 1, .visibility = ParityVisibility::Visible, .probe = {.size = {50.0f, 50.0f}, .focusable = false, .handles = EventBit(ParityEvent::PointerDown) | EventBit(ParityEvent::PointerUp), .previewHandles = 0, .captures = EventBit(ParityEvent::PointerDown)}, .slot = {.rule = SlotRule::Auto, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "b", .type = NodeType::Probe, .parent = 1, .visibility = ParityVisibility::Visible, .probe = {.size = {50.0f, 50.0f}, .focusable = false, .handles = EventBit(ParityEvent::PointerDown) | EventBit(ParityEvent::PointerUp), .previewHandles = 0, .captures = 0}, .slot = {.rule = SlotRule::Auto, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+};
+inline constexpr StepDesc CaptureRepressSteps[] = {
+    {"moveA", StepKind::Move, 25.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"downLeft", StepKind::Down, 25.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"moveB", StepKind::Move, 75.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"downRight", StepKind::Down, 75.0f, 25.0f, ParityButton::Right, "", NoIndex, 0, 0.0f, 0},
+    {"upRight", StepKind::Up, 75.0f, 25.0f, ParityButton::Right, "", NoIndex, 0, 0.0f, 0},
+    {"upLeft", StepKind::Up, 75.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+};
+inline constexpr LayoutLine CaptureRepressLayout[] = {
+    {0, 0.0f, 0.0f, 200.0f, 100.0f, 1.0f},
+    {1, 0.0f, 0.0f, 200.0f, 100.0f, 1.0f},
+    {2, 0.0f, 0.0f, 50.0f, 100.0f, 1.0f},
+    {3, 50.0f, 0.0f, 50.0f, 100.0f, 1.0f},
+};
+inline constexpr RecordLine CaptureRepressRecords[] = {
+    {0, 2, ParityEvent::PointerEnter, ParityPhase::Direct, ParityResult::None},
+    {0, 0, ParityEvent::PointerEnter, ParityPhase::Direct, ParityResult::None},
+    {0, 2, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {0, 0, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {1, 0, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {1, 2, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {1, 2, ParityEvent::PointerDown, ParityPhase::Bubble, ParityResult::Handled},
+    {2, 2, ParityEvent::PointerLeave, ParityPhase::Direct, ParityResult::None},
+    {2, 2, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {3, 2, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {3, 2, ParityEvent::PointerDown, ParityPhase::Bubble, ParityResult::Handled},
+    {4, 2, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Handled},
+    {5, 2, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Handled},
+};
+inline constexpr UserLine CaptureRepressUsers[] = {
+    {0, NoIndex, NoIndex, ParityFocusCause::None},
+    {0, 2, WindowIndex, ParityFocusCause::Pointer},
+    {0, 2, WindowIndex, ParityFocusCause::Pointer},
+    {0, 2, WindowIndex, ParityFocusCause::Pointer},
+    {0, 2, WindowIndex, ParityFocusCause::Pointer},
+    {0, 2, WindowIndex, ParityFocusCause::Pointer},
+};
+inline constexpr StateLine CaptureRepressStates[] = {
+    {0, Span<const UserLine>(CaptureRepressUsers + 0, 1)},
+    {1, Span<const UserLine>(CaptureRepressUsers + 1, 1)},
+    {2, Span<const UserLine>(CaptureRepressUsers + 2, 1)},
+    {3, Span<const UserLine>(CaptureRepressUsers + 3, 1)},
+    {4, Span<const UserLine>(CaptureRepressUsers + 4, 1)},
+    {5, Span<const UserLine>(CaptureRepressUsers + 5, 1)},
+};
+inline constexpr SceneDesc CaptureRepressScene = {"CaptureRepress", ParitySuite::Routing, 200.0f, 100.0f, 1.0f, 1.0f, 1, CaptureRepressNodes, CaptureRepressSteps, CaptureRepressLayout, CaptureRepressRecords, CaptureRepressStates};
+
+inline constexpr NodeDesc VisibilityKindsNodes[] = {
+    {.id = "root", .type = NodeType::Probe, .parent = NoIndex, .visibility = ParityVisibility::Visible, .probe = {.size = {0.0f, 0.0f}, .focusable = false, .handles = EventBit(ParityEvent::PointerDown), .previewHandles = 0, .captures = 0}},
+    {.id = "row", .type = NodeType::HStack, .parent = 0, .visibility = ParityVisibility::Visible, .stack = {.flow = ParityFlow::Inherit}},
+    {.id = "visible", .type = NodeType::Probe, .parent = 1, .visibility = ParityVisibility::Visible, .probe = {.size = {40.0f, 40.0f}, .focusable = false, .handles = EventBit(ParityEvent::PointerDown), .previewHandles = 0, .captures = 0}, .slot = {.rule = SlotRule::Auto, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "visibleChild", .type = NodeType::Probe, .parent = 2, .visibility = ParityVisibility::Visible, .probe = {.size = {0.0f, 0.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}},
+    {.id = "hidden", .type = NodeType::Probe, .parent = 1, .visibility = ParityVisibility::Hidden, .probe = {.size = {40.0f, 40.0f}, .focusable = false, .handles = EventBit(ParityEvent::PointerDown), .previewHandles = 0, .captures = 0}, .slot = {.rule = SlotRule::Auto, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "hiddenChild", .type = NodeType::Probe, .parent = 4, .visibility = ParityVisibility::Visible, .probe = {.size = {0.0f, 0.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}},
+    {.id = "noHit", .type = NodeType::Probe, .parent = 1, .visibility = ParityVisibility::HitTestInvisible, .probe = {.size = {40.0f, 40.0f}, .focusable = false, .handles = EventBit(ParityEvent::PointerDown), .previewHandles = 0, .captures = 0}, .slot = {.rule = SlotRule::Auto, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "noHitChild", .type = NodeType::Probe, .parent = 6, .visibility = ParityVisibility::Visible, .probe = {.size = {0.0f, 0.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}},
+    {.id = "selfNoHit", .type = NodeType::Probe, .parent = 1, .visibility = ParityVisibility::SelfHitTestInvisible, .probe = {.size = {40.0f, 40.0f}, .focusable = false, .handles = EventBit(ParityEvent::PointerDown), .previewHandles = 0, .captures = 0}, .slot = {.rule = SlotRule::Auto, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "selfNoHitChild", .type = NodeType::Probe, .parent = 8, .visibility = ParityVisibility::Visible, .probe = {.size = {0.0f, 0.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}},
+    {.id = "collapsed", .type = NodeType::Probe, .parent = 1, .visibility = ParityVisibility::Collapsed, .probe = {.size = {40.0f, 40.0f}, .focusable = false, .handles = EventBit(ParityEvent::PointerDown), .previewHandles = 0, .captures = 0}, .slot = {.rule = SlotRule::Auto, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "last", .type = NodeType::Probe, .parent = 1, .visibility = ParityVisibility::Visible, .probe = {.size = {40.0f, 40.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.rule = SlotRule::Auto, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+};
+inline constexpr StepDesc VisibilityKindsSteps[] = {
+    {"moveVisible", StepKind::Move, 20.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"downVisible", StepKind::Down, 20.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"upVisible", StepKind::Up, 20.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"moveHidden", StepKind::Move, 60.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"downHidden", StepKind::Down, 60.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"upHidden", StepKind::Up, 60.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"moveNoHit", StepKind::Move, 100.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"downNoHit", StepKind::Down, 100.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"upNoHit", StepKind::Up, 100.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"moveSelfNoHit", StepKind::Move, 140.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"downSelfNoHit", StepKind::Down, 140.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"upSelfNoHit", StepKind::Up, 140.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"moveLast", StepKind::Move, 180.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"downLast", StepKind::Down, 180.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"upLast", StepKind::Up, 180.0f, 20.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+};
+inline constexpr LayoutLine VisibilityKindsLayout[] = {
+    {0, 0.0f, 0.0f, 240.0f, 60.0f, 1.0f},
+    {1, 0.0f, 0.0f, 240.0f, 60.0f, 1.0f},
+    {2, 0.0f, 0.0f, 40.0f, 60.0f, 1.0f},
+    {3, 0.0f, 0.0f, 40.0f, 60.0f, 1.0f},
+    {4, 40.0f, 0.0f, 40.0f, 60.0f, 1.0f},
+    {5, 40.0f, 0.0f, 40.0f, 60.0f, 1.0f},
+    {6, 80.0f, 0.0f, 40.0f, 60.0f, 1.0f},
+    {7, 80.0f, 0.0f, 40.0f, 60.0f, 1.0f},
+    {8, 120.0f, 0.0f, 40.0f, 60.0f, 1.0f},
+    {9, 120.0f, 0.0f, 40.0f, 60.0f, 1.0f},
+    {11, 160.0f, 0.0f, 40.0f, 60.0f, 1.0f},
+};
+inline constexpr RecordLine VisibilityKindsRecords[] = {
+    {0, 3, ParityEvent::PointerEnter, ParityPhase::Direct, ParityResult::None},
+    {0, 2, ParityEvent::PointerEnter, ParityPhase::Direct, ParityResult::None},
+    {0, 0, ParityEvent::PointerEnter, ParityPhase::Direct, ParityResult::None},
+    {0, 3, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {0, 2, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {0, 0, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {1, 0, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {1, 2, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {1, 3, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {1, 3, ParityEvent::PointerDown, ParityPhase::Bubble, ParityResult::Unhandled},
+    {1, 2, ParityEvent::PointerDown, ParityPhase::Bubble, ParityResult::Handled},
+    {2, 3, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Unhandled},
+    {2, 2, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Unhandled},
+    {2, 0, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Unhandled},
+    {3, 3, ParityEvent::PointerLeave, ParityPhase::Direct, ParityResult::None},
+    {3, 2, ParityEvent::PointerLeave, ParityPhase::Direct, ParityResult::None},
+    {3, 0, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {4, 0, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {4, 0, ParityEvent::PointerDown, ParityPhase::Bubble, ParityResult::Handled},
+    {5, 0, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Unhandled},
+    {6, 0, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {7, 0, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {7, 0, ParityEvent::PointerDown, ParityPhase::Bubble, ParityResult::Handled},
+    {8, 0, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Unhandled},
+    {9, 9, ParityEvent::PointerEnter, ParityPhase::Direct, ParityResult::None},
+    {9, 8, ParityEvent::PointerEnter, ParityPhase::Direct, ParityResult::None},
+    {9, 9, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {9, 8, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {9, 0, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {10, 0, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {10, 8, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {10, 9, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {10, 9, ParityEvent::PointerDown, ParityPhase::Bubble, ParityResult::Unhandled},
+    {10, 8, ParityEvent::PointerDown, ParityPhase::Bubble, ParityResult::Handled},
+    {11, 9, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Unhandled},
+    {11, 8, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Unhandled},
+    {11, 0, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Unhandled},
+    {12, 9, ParityEvent::PointerLeave, ParityPhase::Direct, ParityResult::None},
+    {12, 8, ParityEvent::PointerLeave, ParityPhase::Direct, ParityResult::None},
+    {12, 11, ParityEvent::PointerEnter, ParityPhase::Direct, ParityResult::None},
+    {12, 11, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {12, 0, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {13, 0, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {13, 11, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {13, 11, ParityEvent::PointerDown, ParityPhase::Bubble, ParityResult::Unhandled},
+    {13, 0, ParityEvent::PointerDown, ParityPhase::Bubble, ParityResult::Handled},
+    {14, 11, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Unhandled},
+    {14, 0, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Unhandled},
+};
+inline constexpr UserLine VisibilityKindsUsers[] = {
+    {0, NoIndex, NoIndex, ParityFocusCause::None},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+};
+inline constexpr StateLine VisibilityKindsStates[] = {
+    {0, Span<const UserLine>(VisibilityKindsUsers + 0, 1)},
+    {1, Span<const UserLine>(VisibilityKindsUsers + 1, 1)},
+    {2, Span<const UserLine>(VisibilityKindsUsers + 2, 1)},
+    {3, Span<const UserLine>(VisibilityKindsUsers + 3, 1)},
+    {4, Span<const UserLine>(VisibilityKindsUsers + 4, 1)},
+    {5, Span<const UserLine>(VisibilityKindsUsers + 5, 1)},
+    {6, Span<const UserLine>(VisibilityKindsUsers + 6, 1)},
+    {7, Span<const UserLine>(VisibilityKindsUsers + 7, 1)},
+    {8, Span<const UserLine>(VisibilityKindsUsers + 8, 1)},
+    {9, Span<const UserLine>(VisibilityKindsUsers + 9, 1)},
+    {10, Span<const UserLine>(VisibilityKindsUsers + 10, 1)},
+    {11, Span<const UserLine>(VisibilityKindsUsers + 11, 1)},
+    {12, Span<const UserLine>(VisibilityKindsUsers + 12, 1)},
+    {13, Span<const UserLine>(VisibilityKindsUsers + 13, 1)},
+    {14, Span<const UserLine>(VisibilityKindsUsers + 14, 1)},
+};
+inline constexpr SceneDesc VisibilityKindsScene = {"VisibilityKinds", ParitySuite::Routing, 240.0f, 60.0f, 1.0f, 1.0f, 1, VisibilityKindsNodes, VisibilityKindsSteps, VisibilityKindsLayout, VisibilityKindsRecords, VisibilityKindsStates};
+
+inline constexpr NodeDesc OverlayLayersNodes[] = {
+    {.id = "root", .type = NodeType::Probe, .parent = NoIndex, .visibility = ParityVisibility::Visible, .probe = {.size = {0.0f, 0.0f}, .focusable = false, .handles = EventBit(ParityEvent::PointerDown), .previewHandles = 0, .captures = 0}},
+    {.id = "layers", .type = NodeType::Overlay, .parent = 0, .visibility = ParityVisibility::Visible},
+    {.id = "top", .type = NodeType::Probe, .parent = 1, .visibility = ParityVisibility::Visible, .probe = {.size = {20.0f, 20.0f}, .focusable = false, .handles = EventBit(ParityEvent::PointerDown), .previewHandles = 0, .captures = 0}, .slot = {.padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Start, .vAlign = ParityAlign::Start, .hasZOrder = true, .zOrder = 2}},
+    {.id = "bottom", .type = NodeType::Probe, .parent = 1, .visibility = ParityVisibility::Visible, .probe = {.size = {60.0f, 60.0f}, .focusable = false, .handles = EventBit(ParityEvent::PointerDown), .previewHandles = 0, .captures = 0}, .slot = {.padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Start, .vAlign = ParityAlign::Start, .hasZOrder = true, .zOrder = 0}},
+    {.id = "middle", .type = NodeType::Probe, .parent = 1, .visibility = ParityVisibility::Visible, .probe = {.size = {40.0f, 40.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Start, .vAlign = ParityAlign::Start, .hasZOrder = true, .zOrder = 1}},
+};
+inline constexpr StepDesc OverlayLayersSteps[] = {
+    {"moveTop", StepKind::Move, 10.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"downTop", StepKind::Down, 10.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"upTop", StepKind::Up, 10.0f, 10.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"moveMiddle", StepKind::Move, 30.0f, 30.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"downMiddle", StepKind::Down, 30.0f, 30.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"upMiddle", StepKind::Up, 30.0f, 30.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"moveBottom", StepKind::Move, 50.0f, 50.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"downBottom", StepKind::Down, 50.0f, 50.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"upBottom", StepKind::Up, 50.0f, 50.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+};
+inline constexpr LayoutLine OverlayLayersLayout[] = {
+    {0, 0.0f, 0.0f, 100.0f, 100.0f, 1.0f},
+    {1, 0.0f, 0.0f, 100.0f, 100.0f, 1.0f},
+    {2, 0.0f, 0.0f, 20.0f, 20.0f, 1.0f},
+    {3, 0.0f, 0.0f, 60.0f, 60.0f, 1.0f},
+    {4, 0.0f, 0.0f, 40.0f, 40.0f, 1.0f},
+};
+inline constexpr RecordLine OverlayLayersRecords[] = {
+    {0, 2, ParityEvent::PointerEnter, ParityPhase::Direct, ParityResult::None},
+    {0, 0, ParityEvent::PointerEnter, ParityPhase::Direct, ParityResult::None},
+    {0, 2, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {0, 0, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {1, 0, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {1, 2, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {1, 2, ParityEvent::PointerDown, ParityPhase::Bubble, ParityResult::Handled},
+    {2, 2, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Unhandled},
+    {2, 0, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Unhandled},
+    {3, 2, ParityEvent::PointerLeave, ParityPhase::Direct, ParityResult::None},
+    {3, 4, ParityEvent::PointerEnter, ParityPhase::Direct, ParityResult::None},
+    {3, 4, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {3, 0, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {4, 0, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {4, 4, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {4, 4, ParityEvent::PointerDown, ParityPhase::Bubble, ParityResult::Unhandled},
+    {4, 0, ParityEvent::PointerDown, ParityPhase::Bubble, ParityResult::Handled},
+    {5, 4, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Unhandled},
+    {5, 0, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Unhandled},
+    {6, 4, ParityEvent::PointerLeave, ParityPhase::Direct, ParityResult::None},
+    {6, 3, ParityEvent::PointerEnter, ParityPhase::Direct, ParityResult::None},
+    {6, 3, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {6, 0, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {7, 0, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {7, 3, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {7, 3, ParityEvent::PointerDown, ParityPhase::Bubble, ParityResult::Handled},
+    {8, 3, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Unhandled},
+    {8, 0, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Unhandled},
+};
+inline constexpr UserLine OverlayLayersUsers[] = {
+    {0, NoIndex, NoIndex, ParityFocusCause::None},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+};
+inline constexpr StateLine OverlayLayersStates[] = {
+    {0, Span<const UserLine>(OverlayLayersUsers + 0, 1)},
+    {1, Span<const UserLine>(OverlayLayersUsers + 1, 1)},
+    {2, Span<const UserLine>(OverlayLayersUsers + 2, 1)},
+    {3, Span<const UserLine>(OverlayLayersUsers + 3, 1)},
+    {4, Span<const UserLine>(OverlayLayersUsers + 4, 1)},
+    {5, Span<const UserLine>(OverlayLayersUsers + 5, 1)},
+    {6, Span<const UserLine>(OverlayLayersUsers + 6, 1)},
+    {7, Span<const UserLine>(OverlayLayersUsers + 7, 1)},
+    {8, Span<const UserLine>(OverlayLayersUsers + 8, 1)},
+};
+inline constexpr SceneDesc OverlayLayersScene = {"OverlayLayers", ParitySuite::Routing, 100.0f, 100.0f, 1.0f, 1.0f, 1, OverlayLayersNodes, OverlayLayersSteps, OverlayLayersLayout, OverlayLayersRecords, OverlayLayersStates};
+
+inline constexpr NodeDesc DisabledPathNodes[] = {
+    {.id = "root", .type = NodeType::Probe, .parent = NoIndex, .visibility = ParityVisibility::Visible, .probe = {.size = {0.0f, 0.0f}, .focusable = false, .handles = EventBit(ParityEvent::PointerDown) | EventBit(ParityEvent::PointerUp), .previewHandles = 0, .captures = 0}},
+    {.id = "row", .type = NodeType::HStack, .parent = 0, .visibility = ParityVisibility::Visible, .stack = {.flow = ParityFlow::Inherit}},
+    {.id = "off", .type = NodeType::Probe, .parent = 1, .visibility = ParityVisibility::Visible, .enabled = false, .probe = {.size = {0.0f, 0.0f}, .focusable = false, .handles = EventBit(ParityEvent::PointerDown) | EventBit(ParityEvent::PointerUp), .previewHandles = 0, .captures = 0}, .slot = {.rule = SlotRule::Auto, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "offChild", .type = NodeType::Probe, .parent = 2, .visibility = ParityVisibility::Visible, .probe = {.size = {50.0f, 50.0f}, .focusable = true, .handles = 0, .previewHandles = 0, .captures = 0}},
+    {.id = "offLeaf", .type = NodeType::Probe, .parent = 1, .visibility = ParityVisibility::Visible, .enabled = false, .probe = {.size = {50.0f, 50.0f}, .focusable = true, .handles = EventBit(ParityEvent::PointerDown) | EventBit(ParityEvent::PointerUp), .previewHandles = 0, .captures = 0}, .slot = {.rule = SlotRule::Auto, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+};
+inline constexpr StepDesc DisabledPathSteps[] = {
+    {"moveChild", StepKind::Move, 25.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"downChild", StepKind::Down, 25.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"upChild", StepKind::Up, 25.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"moveLeaf", StepKind::Move, 75.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"downLeaf", StepKind::Down, 75.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"upLeaf", StepKind::Up, 75.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"focusChild", StepKind::Focus, 0.0f, 0.0f, ParityButton::Left, "", 3, 0, 0.0f, 0},
+    {"keyDown", StepKind::KeyDown, 0.0f, 0.0f, ParityButton::Left, "A", NoIndex, 0, 0.0f, 0},
+    {"keyUp", StepKind::KeyUp, 0.0f, 0.0f, ParityButton::Left, "A", NoIndex, 0, 0.0f, 0},
+};
+inline constexpr LayoutLine DisabledPathLayout[] = {
+    {0, 0.0f, 0.0f, 200.0f, 100.0f, 1.0f},
+    {1, 0.0f, 0.0f, 200.0f, 100.0f, 1.0f},
+    {2, 0.0f, 0.0f, 50.0f, 100.0f, 1.0f},
+    {3, 0.0f, 0.0f, 50.0f, 100.0f, 1.0f},
+    {4, 50.0f, 0.0f, 50.0f, 100.0f, 1.0f},
+};
+inline constexpr RecordLine DisabledPathRecords[] = {
+    {0, 0, ParityEvent::PointerEnter, ParityPhase::Direct, ParityResult::None},
+    {0, 0, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {1, 0, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {1, 0, ParityEvent::PointerDown, ParityPhase::Bubble, ParityResult::Handled},
+    {2, 0, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Handled},
+    {3, 0, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {4, 0, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {4, 0, ParityEvent::PointerDown, ParityPhase::Bubble, ParityResult::Handled},
+    {5, 0, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Handled},
+    {6, 3, ParityEvent::FocusReceived, ParityPhase::Direct, ParityResult::None},
+    {7, 0, ParityEvent::KeyDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {7, 3, ParityEvent::KeyDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {7, 3, ParityEvent::KeyDown, ParityPhase::Bubble, ParityResult::Unhandled},
+    {7, 0, ParityEvent::KeyDown, ParityPhase::Bubble, ParityResult::Unhandled},
+    {8, 3, ParityEvent::KeyUp, ParityPhase::Bubble, ParityResult::Unhandled},
+    {8, 0, ParityEvent::KeyUp, ParityPhase::Bubble, ParityResult::Unhandled},
+};
+inline constexpr UserLine DisabledPathUsers[] = {
+    {0, NoIndex, NoIndex, ParityFocusCause::None},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, 3, ParityFocusCause::Direct},
+    {0, NoIndex, 3, ParityFocusCause::Direct},
+    {0, NoIndex, 3, ParityFocusCause::Direct},
+};
+inline constexpr StateLine DisabledPathStates[] = {
+    {0, Span<const UserLine>(DisabledPathUsers + 0, 1)},
+    {1, Span<const UserLine>(DisabledPathUsers + 1, 1)},
+    {2, Span<const UserLine>(DisabledPathUsers + 2, 1)},
+    {3, Span<const UserLine>(DisabledPathUsers + 3, 1)},
+    {4, Span<const UserLine>(DisabledPathUsers + 4, 1)},
+    {5, Span<const UserLine>(DisabledPathUsers + 5, 1)},
+    {6, Span<const UserLine>(DisabledPathUsers + 6, 1)},
+    {7, Span<const UserLine>(DisabledPathUsers + 7, 1)},
+    {8, Span<const UserLine>(DisabledPathUsers + 8, 1)},
+};
+inline constexpr SceneDesc DisabledPathScene = {"DisabledPath", ParitySuite::Routing, 200.0f, 100.0f, 1.0f, 1.0f, 1, DisabledPathNodes, DisabledPathSteps, DisabledPathLayout, DisabledPathRecords, DisabledPathStates};
+
+inline constexpr NodeDesc PreprocessorPointerKeyNodes[] = {
+    {.id = "a", .type = NodeType::Probe, .parent = NoIndex, .visibility = ParityVisibility::Visible, .probe = {.size = {50.0f, 50.0f}, .focusable = true, .handles = EventBit(ParityEvent::PointerDown) | EventBit(ParityEvent::PointerUp) | EventBit(ParityEvent::KeyDown) | EventBit(ParityEvent::KeyUp), .previewHandles = 0, .captures = 0}},
+};
+inline constexpr StepDesc PreprocessorPointerKeySteps[] = {
+    {"register", StepKind::Preprocessor, 0.0f, 0.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, EventBit(ParityEvent::PointerDown) | EventBit(ParityEvent::KeyUp)},
+    {"move", StepKind::Move, 25.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"down", StepKind::Down, 25.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"up", StepKind::Up, 25.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"focus", StepKind::Focus, 0.0f, 0.0f, ParityButton::Left, "", 0, 0, 0.0f, 0},
+    {"keyDown", StepKind::KeyDown, 0.0f, 0.0f, ParityButton::Left, "A", NoIndex, 0, 0.0f, 0},
+    {"keyUp", StepKind::KeyUp, 0.0f, 0.0f, ParityButton::Left, "A", NoIndex, 0, 0.0f, 0},
+};
+inline constexpr LayoutLine PreprocessorPointerKeyLayout[] = {
+    {0, 0.0f, 0.0f, 100.0f, 100.0f, 1.0f},
+};
+inline constexpr RecordLine PreprocessorPointerKeyRecords[] = {
+    {1, PreprocessorIndex, ParityEvent::PointerMove, ParityPhase::Preview, ParityResult::Unhandled},
+    {1, 0, ParityEvent::PointerEnter, ParityPhase::Direct, ParityResult::None},
+    {1, 0, ParityEvent::PointerMove, ParityPhase::Bubble, ParityResult::Unhandled},
+    {2, PreprocessorIndex, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Handled},
+    {3, PreprocessorIndex, ParityEvent::PointerUp, ParityPhase::Preview, ParityResult::Unhandled},
+    {3, 0, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Handled},
+    {4, 0, ParityEvent::FocusReceived, ParityPhase::Direct, ParityResult::None},
+    {5, PreprocessorIndex, ParityEvent::KeyDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {5, 0, ParityEvent::KeyDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {5, 0, ParityEvent::KeyDown, ParityPhase::Bubble, ParityResult::Handled},
+    {6, PreprocessorIndex, ParityEvent::KeyUp, ParityPhase::Preview, ParityResult::Handled},
+};
+inline constexpr UserLine PreprocessorPointerKeyUsers[] = {
+    {0, NoIndex, NoIndex, ParityFocusCause::None},
+    {0, NoIndex, NoIndex, ParityFocusCause::None},
+    {0, NoIndex, NoIndex, ParityFocusCause::None},
+    {0, NoIndex, NoIndex, ParityFocusCause::None},
+    {0, NoIndex, 0, ParityFocusCause::Direct},
+    {0, NoIndex, 0, ParityFocusCause::Direct},
+    {0, NoIndex, 0, ParityFocusCause::Direct},
+};
+inline constexpr StateLine PreprocessorPointerKeyStates[] = {
+    {0, Span<const UserLine>(PreprocessorPointerKeyUsers + 0, 1)},
+    {1, Span<const UserLine>(PreprocessorPointerKeyUsers + 1, 1)},
+    {2, Span<const UserLine>(PreprocessorPointerKeyUsers + 2, 1)},
+    {3, Span<const UserLine>(PreprocessorPointerKeyUsers + 3, 1)},
+    {4, Span<const UserLine>(PreprocessorPointerKeyUsers + 4, 1)},
+    {5, Span<const UserLine>(PreprocessorPointerKeyUsers + 5, 1)},
+    {6, Span<const UserLine>(PreprocessorPointerKeyUsers + 6, 1)},
+};
+inline constexpr SceneDesc PreprocessorPointerKeyScene = {"PreprocessorPointerKey", ParitySuite::Routing, 100.0f, 100.0f, 1.0f, 1.0f, 1, PreprocessorPointerKeyNodes, PreprocessorPointerKeySteps, PreprocessorPointerKeyLayout, PreprocessorPointerKeyRecords, PreprocessorPointerKeyStates};
+
+inline constexpr NodeDesc PreprocessorMoveNodes[] = {
+    {.id = "root", .type = NodeType::Probe, .parent = NoIndex, .visibility = ParityVisibility::Visible, .probe = {.size = {0.0f, 0.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}},
+    {.id = "a", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {50.0f, 50.0f}, .focusable = false, .handles = EventBit(ParityEvent::PointerDown) | EventBit(ParityEvent::PointerUp), .previewHandles = 0, .captures = 0}},
+};
+inline constexpr StepDesc PreprocessorMoveSteps[] = {
+    {"register", StepKind::Preprocessor, 0.0f, 0.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, EventBit(ParityEvent::PointerMove)},
+    {"move", StepKind::Move, 25.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"down", StepKind::Down, 25.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+    {"up", StepKind::Up, 25.0f, 25.0f, ParityButton::Left, "", NoIndex, 0, 0.0f, 0},
+};
+inline constexpr LayoutLine PreprocessorMoveLayout[] = {
+    {0, 0.0f, 0.0f, 100.0f, 100.0f, 1.0f},
+    {1, 0.0f, 0.0f, 100.0f, 100.0f, 1.0f},
+};
+inline constexpr RecordLine PreprocessorMoveRecords[] = {
+    {1, PreprocessorIndex, ParityEvent::PointerMove, ParityPhase::Preview, ParityResult::Handled},
+    {2, PreprocessorIndex, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {2, 0, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {2, 1, ParityEvent::PointerDown, ParityPhase::Preview, ParityResult::Unhandled},
+    {2, 1, ParityEvent::PointerDown, ParityPhase::Bubble, ParityResult::Handled},
+    {3, PreprocessorIndex, ParityEvent::PointerUp, ParityPhase::Preview, ParityResult::Unhandled},
+    {3, 1, ParityEvent::PointerUp, ParityPhase::Bubble, ParityResult::Handled},
+};
+inline constexpr UserLine PreprocessorMoveUsers[] = {
+    {0, NoIndex, NoIndex, ParityFocusCause::None},
+    {0, NoIndex, NoIndex, ParityFocusCause::None},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+    {0, NoIndex, WindowIndex, ParityFocusCause::Pointer},
+};
+inline constexpr StateLine PreprocessorMoveStates[] = {
+    {0, Span<const UserLine>(PreprocessorMoveUsers + 0, 1)},
+    {1, Span<const UserLine>(PreprocessorMoveUsers + 1, 1)},
+    {2, Span<const UserLine>(PreprocessorMoveUsers + 2, 1)},
+    {3, Span<const UserLine>(PreprocessorMoveUsers + 3, 1)},
+};
+inline constexpr SceneDesc PreprocessorMoveScene = {"PreprocessorMove", ParitySuite::Routing, 100.0f, 100.0f, 1.0f, 1.0f, 1, PreprocessorMoveNodes, PreprocessorMoveSteps, PreprocessorMoveLayout, PreprocessorMoveRecords, PreprocessorMoveStates};
 
 inline constexpr SceneDesc Scenes[] = {
     StackAutoFillMaxScene,
@@ -1283,6 +1866,15 @@ inline constexpr SceneDesc Scenes[] = {
     FitIgnoreInheritedModesScene,
     ScaleLayerScene,
     PointerDownUpScene,
+    TunnelBubbleScene,
+    PreviewStopsScene,
+    CaptureOutsideScene,
+    CaptureRepressScene,
+    VisibilityKindsScene,
+    OverlayLayersScene,
+    DisabledPathScene,
+    PreprocessorPointerKeyScene,
+    PreprocessorMoveScene,
 };
 // clang-format on
 

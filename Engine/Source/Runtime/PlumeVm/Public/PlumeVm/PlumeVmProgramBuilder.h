@@ -24,6 +24,13 @@
 
 namespace rocks {
 
+// 조립기가 낼 수 있는 프로그램 상수 수의 상한이다(LiteralBits 표지 칸, 7.10절). 넘으면 Finish가
+// CapacityExceeded다. 프로그램 상수와 호출자 상수를 합친 수는 PlumeVmMaxConstants 이하다.
+inline constexpr uint32 PlumeVmBuilderMaxLiterals = 0x4000;
+
+// Uniform index의 상한(이 값 미만)이다. 0x3FFF는 표지가 버림 피연산자(0xFFFF)와 같아져 쓸 수 없다.
+inline constexpr uint32 PlumeVmBuilderMaxUniforms = 0x3FFF;
+
 class ROCKS_PLUMEVM_API PlumeVmProgramBuilder {
 public:
     PlumeVmProgramBuilder() noexcept;

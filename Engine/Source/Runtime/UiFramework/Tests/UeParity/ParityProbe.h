@@ -52,6 +52,8 @@ public:
     void OnMouseLeave(uint32 user) noexcept override;
     void OnFocusReceived(uint32 user) noexcept override;
     void OnFocusLost(uint32 user) noexcept override;
+    bool OnPreviewKeyDown(uint32 user, const input::InputEvent& event) noexcept override;
+    KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
 
 private:
     PointerReply Respond(ParityEvent event, uint32 handled, ParityPhase phase) noexcept;

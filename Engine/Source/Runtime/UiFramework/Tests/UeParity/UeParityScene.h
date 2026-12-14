@@ -39,6 +39,8 @@ private:
     Result<SharedPtr<Element>> MakeNode(const NodeDesc& node, uint16 index) noexcept;
     Result<void> AttachNode(const NodeDesc& node, const SharedPtr<Element>& element) noexcept;
     Result<void> RunStep(const StepDesc& step) noexcept;
+    Result<void> RouteKey(const StepDesc& step) noexcept;
+    Result<void> AddPreprocessor(const StepDesc& step) noexcept;
     Result<void> Draw() noexcept;
     // 배치 걸음 결과가 두 번 연달아 같을 때까지 그린다(47.3절). 끝나면 layout_이 마지막 걸음이다.
     Result<void> DrawUntilStable() noexcept;

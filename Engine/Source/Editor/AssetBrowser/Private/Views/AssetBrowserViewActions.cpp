@@ -14,9 +14,11 @@
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
+#include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/AssetReferenceText.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
+#include <Localization/Loc.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiCore/DragEvent.h>
@@ -26,6 +28,7 @@
 #include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Lists/TileView.h>
 #include <UiFramework/Lists/TreeView.h>
+#include <UiFramework/Notifications/NotificationInfo.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 
 // Asset Browser 본체의 조작 부분이다(Docs/Design/RocksStrata 22.5절 ST8a5b 2·3·4·5·7·8): 단축키,
@@ -39,6 +42,17 @@ constexpr Vec2 SelfTestArrangeSize{960, 640};
 
 // Copy Reference 줄 사이 구분이다(UE처럼 에셋마다 한 줄).
 constexpr StringView AssetReferenceLineBreak = "\n";
+
+// 찾아가기가 켠 설정 알림이다(UE SContentBrowser::PrepareToSyncItems AssetRequiresFilterChanges —
+// 에셋 하나·여럿).
+constexpr TextLiteral EngineContentShownOneText =
+    Loc("AssetBrowser.Sync.EngineContentShownOne",
+        "To show this asset, the following setting has been changed for the active Asset "
+        "Browser:\n    Show Engine Content");
+constexpr TextLiteral EngineContentShownManyText =
+    Loc("AssetBrowser.Sync.EngineContentShownMany",
+        "To show these assets, the following setting has been changed for the active Asset "
+        "Browser:\n    Show Engine Content");
 
 // 동작을 시작하지 못한 이유를 경고한다(진행 중 Busy 포함 — 조용히 버리지 않는다).
 void WarnStart(const Result<void>& started, StringView action) noexcept {
@@ -467,15 +481,43 @@ uint64 AssetBrowserView::AssetKeyAt(Vec2 window) const noexcept {
     return 0;
 }
 
-void AssetBrowserView::ShowInFolder(uint64 key) noexcept {
-    const AssetBrowserViewEntry entry = model_.FindEntryByViewKey(key);
-    if (!entry.IsValid()) {
-        return;
+Result<void> AssetBrowserView::ShowInFolder(Span<const uint64> keys) noexcept {
+    if (keys.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 검색을 비우고 그 폴더로 간다(UE SyncToItems — 숨기는 형식 필터도 끈다).
-    const uint32 folder =
-        entry.folder ? model_.Folder(entry.index)->parent : model_.ItemAt(entry.index).folder;
+    // 항목이 든 폴더다(폴더 카드는 부모 폴더 — 모델에 없으면 AssetBrowserNoFolder).
+    const auto folderOf = [this](uint64 key) noexcept {
+        const AssetBrowserViewEntry entry = model_.FindEntryByViewKey(key);
+        if (!entry.IsValid()) {
+            return AssetBrowserNoFolder;
+        }
+
+        return entry.folder ? model_.Folder(entry.index)->parent
+                            : model_.ItemAt(entry.index).folder;
+    };
+    const uint64 key = keys[0];
+    if (!model_.FindEntryByViewKey(key).IsValid()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 검색을 비우고 그 폴더로 간다(UE SyncToItems — 숨기는 형식 필터도 끈다). 다른 폴더의 항목은
+    // 이 폴더 목록에 없어 고르지 않는다(36장 36.6절 31).
+    const uint32 folder = folderOf(key);
+    usize sameFolder = 0;
+    for (const uint64 shown : keys) {
+        sameFolder += folderOf(shown) == folder ? 1 : 0;
+    }
+
+    // 엔진 콘텐츠를 숨긴 채면 켜고 알린다(UE SContentBrowser::PrepareToSyncItems — Show Engine
+    // Content를 켜고 바뀐 설정을 알림으로 보인다). 고를 항목은 모두 그 폴더에 든다.
+    const AssetBrowserFolder* target =
+        folder != AssetBrowserNoFolder ? model_.Folder(folder) : nullptr;
+    if (target != nullptr && !showEngine_ && target->mount == AssetMount::Engine) {
+        SetShowEngineContent(true);
+        NotifyEngineContentShown(sameFolder);
+    }
+
     query_.Clear();
     if (auto cleared = search_->SetText(StringView()); !cleared) {
         Log::Warning(LogAssetBrowser, "The Asset Browser could not clear the search ({Error})",
@@ -484,21 +526,67 @@ void AssetBrowserView::ShowInFolder(uint64 key) noexcept {
 
     Navigate(folder, true);
     ui::ListView* view = AssetView();
-    if (!view->FindIndex(key) && !typeFilter_.IsEmpty()) {
+    // 그 폴더의 항목 중 하나라도 형식 필터에 가려졌으면 필터를 푼다(UE
+    // DisableFiltersThatHideItems는 항목 전부를 본다).
+    const auto hidden = [&]() noexcept {
+        for (const uint64 shown : keys) {
+            if (folderOf(shown) == folder && !view->FindIndex(shown)) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    if (!typeFilter_.IsEmpty() && hidden()) {
         typeFilter_.Clear();
         RefreshAssets(false);
     }
 
-    // 찾아간 항목만 고른다(UE SyncToItems — 같은 폴더에 남은 이전 선택을 지운다).
+    // 찾아간 항목만 고른다(UE SyncToItems — 같은 폴더에 남은 이전 선택을 지운다). 하나를 고르지
+    // 못해도 나머지를 고르고 꼬리말·보이기는 늘 한다.
     view->ClearSelection();
-    if (auto selected = view->SetItemSelection(key, true); !selected) {
-        Log::Warning(LogAssetBrowser, "The Asset Browser could not select item {Key} ({Error})",
-                     key, ErrorCodeName(selected.Error()));
-        return;
+    Result<void> outcome = Result<void>::Success();
+    for (const uint64 shown : keys) {
+        if (folderOf(shown) != folder) {
+            continue;
+        }
+
+        if (!view->FindIndex(shown)) {
+            Log::Warning(LogAssetBrowser,
+                         "The Asset Browser item {Key} is not listed in its folder after the "
+                         "filters were cleared",
+                         shown);
+            outcome = Result<void>::Failure(ErrorCode::NotFound);
+            continue;
+        }
+
+        if (auto selected = view->SetItemSelection(shown, true); !selected) {
+            Log::Warning(LogAssetBrowser, "The Asset Browser could not select item {Key} ({Error})",
+                         shown, ErrorCodeName(selected.Error()));
+            outcome = Result<void>::Failure(selected.Error());
+        }
     }
 
     UpdateFooter();
     RequestReveal(key, false, 0);
+    return outcome;
+}
+
+void AssetBrowserView::NotifyEngineContentShown(usize count) noexcept {
+    if (notifications_ == nullptr) {
+        Log::Info(LogAssetBrowser,
+                  "Show Engine Content was turned on to show {Count} Asset Browser items", count);
+        return;
+    }
+
+    ui::NotificationInfo info(allocator_);
+    info.text = Text(count == 1 ? EngineContentShownOneText : EngineContentShownManyText);
+    if (auto added = notifications_->Add(Move(info)); !added) {
+        Log::Warning(LogAssetBrowser,
+                     "The Show Engine Content notification could not be shown ({Error}); Show "
+                     "Engine Content was turned on to show {Count} Asset Browser items",
+                     ErrorCodeName(added.Error()), count);
+    }
 }
 
 void AssetBrowserView::CopyPath(uint64 key) noexcept {

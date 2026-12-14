@@ -226,6 +226,9 @@ bool OutlinerView::CheckLevelFlow(const PanelSelfCheckContext& context) noexcept
     expect(CheckActorOptions(parent, child, context),
            "the Actor Options section attaches and detaches the selected actors");
     FlushRebuild();
+    expect(CheckAssetOptions(child, context),
+           "the Asset Options section browses to and edits the referenced assets");
+    FlushRebuild();
 
     // 하나 고름 → Rename 켜짐(재지정 가능한 바인딩 — 26장 STD88).
     expect(commands_ && commands_->IsEnabled(GenericRenameCommand),

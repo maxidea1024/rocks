@@ -162,6 +162,13 @@ struct VoxelConeTracingViewState {
     VoxelRelightQueue relight;
     uint32 relightLevels = 0;
     uint32 injectedBricks = 0;
+    // 6방향 radiance·opacity(36.6d절 BW5d — 단계 홀짝 텍스처 export handle, 이번 그래프 값, 마지막
+    // 축소의 창 원점)다.
+    RenderHandle directionalOdd;
+    RenderHandle directionalEven;
+    GraphTexture frameDirectionalOdd;
+    GraphTexture frameDirectionalEven;
+    IntVec3 directionalWindows[8];
 };
 
 // 열린 재질 모으기 CS다(36.4b절 VC4a).
@@ -272,6 +279,10 @@ struct VoxelAmbientOcclusionInputs {
     GraphTexture historyDepth;
     IntVec2 historyRectMin;
     IntVec2 historyRectSize;
+    // 6방향 표본(36.6d절 BW5d — 켬이면 홀짝 방향 텍스처를 읽는다)이다.
+    bool directional = false;
+    GraphTexture directionalOdd;
+    GraphTexture directionalEven;
     // clipmap(창 원점)과 설정, view 카메라 위치(translated world 원점)다.
     const VoxelClipmap* clipmap = nullptr;
     VoxelConeTracingSettings settings;
@@ -284,6 +295,43 @@ struct VoxelAmbientOcclusionInputs {
     const SharedConstantBindings* bindings = nullptr;
     uint32* bindFailures = nullptr;
 };
+
+// 열린 6방향 축소 CS다(36.6d절 BW5d).
+struct VoxelReduceShaders {
+    uint32 entry = NoShaderSetEntry;
+    UniquePtr<ShaderResourceMap> resources;
+};
+
+// 6방향 축소 pass 입력이다(그래프 자원 — 같은 그래프의 것): opacity atlas·페이지 표·radiance atlas,
+// clipmap·설정·카메라(translated world 원점), 쓸 홀짝 방향 텍스처(VoxelDirectionalDesc)다.
+struct VoxelReduceInputs {
+    GraphTexture opacity;
+    GraphTexture pageTable;
+    GraphTexture radiance;
+    const VoxelClipmap* clipmap = nullptr;
+    VoxelConeTracingSettings settings;
+    Vec3d camera;
+    GraphTexture odd;
+    GraphTexture even;
+    uint32* bindFailures = nullptr;
+};
+
+// 방향 텍스처 기술이다(RGBA16Float 3D S × S × (S × 6 × slab 수 — 홀수 단계 단계 수 ÷ 2, 짝수 단계
+// (단계 수 − 1) ÷ 2, 최소 1), Storage).
+ROCKS_RENDERER_API graphics::TextureDesc
+VoxelDirectionalDesc(const VoxelConeTracingSettings& settings, bool odd) noexcept;
+
+// 엔진 집합에서 축소 CS를 연다. 실패: 셰이더가 없음(옛 쿠킹) NotFound — 로그 없음, 자원 지도 실패 —
+// Log Error와 그 오류.
+ROCKS_RENDERER_API Result<void> OpenVoxelReduce(Allocator& allocator, ShaderSet& shaders,
+                                                VoxelReduceShaders& out) noexcept;
+
+// 단계 1부터 단계마다 축소 dispatch를 넣는다. 실패: 열리지 않음·입력 없음·단계 1개
+// InvalidArgument, 그래프·파이프라인 오류.
+ROCKS_RENDERER_API Result<void>
+AddVoxelReduceDirectionalPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                                const VoxelReduceShaders& opened,
+                                const VoxelReduceInputs& inputs) noexcept;
 
 // voxel AO의 단계 표 값이다(단계마다 float4 둘 — (창 최소 translated world, voxel 크기), (창 원점
 // mod P, 페이지 크기)). 창 위치는 double로 카메라 기준을 만든 뒤 float로 반올림한다. out 크기는

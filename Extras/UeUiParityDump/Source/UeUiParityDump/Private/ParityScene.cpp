@@ -3,6 +3,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "Layout/ArrangedChildren.h"
 #include "Layout/FlowDirection.h"
+#include "ParityPreprocessor.h"
 #include "ParityRecorder.h"
 #include "Rendering/DrawElements.h"
 #include "SParityProbe.h"
@@ -356,6 +357,8 @@ TSharedPtr<SWidget> FParityScene::BuildNode(const TSharedPtr<FJsonObject>& Node,
 	}
 
 	Widget->SetVisibility(Visibility);
+	// 활성은 모든 마디에 있다(47.3.3절).
+	Widget->SetEnabled(Node->GetBoolField(TEXT("enabled")));
 	Nodes.Emplace(Id, Widget);
 	RootWidget = Widget;
 	return Widget;
@@ -1066,6 +1069,27 @@ bool FParityScene::RunStep(const TSharedPtr<FJsonObject>& Step, FString& OutErro
 		return false;
 	}
 
+	if (Kind == TEXT("preprocessor"))
+	{
+		// 장면에 하나다(생성기가 확인한다). 맨 뒤에 붙인다(47.3절).
+		uint32 Handles = 0;
+		if (Preprocessor.IsValid() || !ReadEventBits(Step, TEXT("handles"), Handles, OutError))
+		{
+			OutError = Preprocessor.IsValid() ? TEXT("a scene registers at most one preprocessor") : OutError;
+			return false;
+		}
+
+		Preprocessor = MakeShared<FParityPreprocessor>(Handles);
+		if (!App.RegisterInputPreProcessor(Preprocessor))
+		{
+			Preprocessor.Reset();
+			OutError = TEXT("RegisterInputPreProcessor failed");
+			return false;
+		}
+
+		return true;
+	}
+
 	if (Kind == TEXT("setDpi"))
 	{
 		// 실제 모니터를 옮길 때처럼 배율과 물리 크기가 함께 바뀐다(47.3절).
@@ -1258,6 +1282,13 @@ TSharedPtr<FJsonObject> FParityScene::Execute(FString& OutError)
 	}
 
 	Recorder.End();
+	// 전처리기가 정리 사건을 소비하지 않게 먼저 뗀다.
+	if (Preprocessor.IsValid())
+	{
+		App.UnregisterInputPreProcessor(Preprocessor);
+		Preprocessor.Reset();
+	}
+
 	TSharedRef<FJsonObject> Result = MakeShared<FJsonObject>();
 	Result->SetStringField(TEXT("id"), SceneId);
 	Result->SetArrayField(TEXT("layout"), LayoutLines());

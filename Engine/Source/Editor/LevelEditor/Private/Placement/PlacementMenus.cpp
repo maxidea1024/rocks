@@ -218,10 +218,16 @@ Result<void> PlacementMenus::FillOutliner(ui::MenuBuilder& menu,
 
     PlacementMenus* self = this;
     const LevelEditorMenuContext captured = *context;
-    menu.AddSubMenu(Text(PlacementOutlinerSubMenu),
-                    ui::MenuFill::CreateLambda([self, captured](ui::MenuBuilder& sub) noexcept {
-                        return self->FillCategories(sub, captured);
-                    }));
+    // 모듈 객체·문맥 값은 inline 한도를 넘는다 — allocator에 만든다.
+    auto categories =
+        ui::MenuFill::TryCreateLambda(allocator_, [self, captured](ui::MenuBuilder& sub) noexcept {
+            return self->FillCategories(sub, captured);
+        });
+    if (!categories) {
+        return Result<void>::Failure(categories.Error());
+    }
+
+    menu.AddSubMenu(Text(PlacementOutlinerSubMenu), Move(categories.Value()));
     return Result<void>::Success();
 }
 
@@ -283,10 +289,15 @@ Result<void> PlacementMenus::AddItems(ui::MenuBuilder& menu, const LevelEditorMe
             return Result<void>::Failure(execute.Error());
         }
 
+        auto canExecute = Delegate<bool()>::TryCreateLambda(
+            allocator_, [captured]() noexcept { return CanPlace(captured); });
+        if (!canExecute) {
+            return Result<void>::Failure(canExecute.Error());
+        }
+
         menu.AddEntry(Text::FromValue(item.displayName.View()),
                       ui::MenuAction{.execute = Move(execute.Value()),
-                                     .canExecute = Delegate<bool()>::CreateLambda(
-                                         [captured]() noexcept { return CanPlace(captured); }),
+                                     .canExecute = Move(canExecute.Value()),
                                      .icon = item.icon,
                                      .toolTip = PlacementItemToolTip(context, item)});
     }

@@ -11,6 +11,7 @@
 #include <Localization/Loc.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Controls/InlineEditableText.h>
+#include <ToolElements/Dialogs/MessageDialog.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/Styles/MetricStyles.h>
 #include <UiFramework/Application/Application.h>
@@ -72,6 +73,7 @@ OutlinerView::OutlinerView(Allocator& allocator, EditorLevelSession& session,
 
 OutlinerView::~OutlinerView() noexcept {
     frameTimer_.Reset();
+    CloseEditConfirm();
     if (contextMenu_) {
         contextMenu_->DisconnectMenu();
     }

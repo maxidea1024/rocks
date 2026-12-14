@@ -6,12 +6,6 @@
 // 3·4).
 namespace rocks {
 
-namespace {
-
-constexpr LogCategory LogAssetManager{"AssetManager"};
-
-} // namespace
-
 Result<uint32> AssetManager::Impl::TakeUnit() noexcept {
     if (freeUnit == ManagerNoIndex) {
         if (auto added = units.TryEmplaceBack(); !added) {

@@ -21,7 +21,8 @@ public sealed class LevelEditor : EngineModuleRules
     // UiFramework, UiCore and ToolElements: the search box, header row, tree and rows. PlatformWindow: the search box clipboard.
     // ObjectRuntime and MetaSchema (public): actor type names. ModuleLoader: the start context. Localization: the panel text.
     // Config: the placement user settings (registered by the module and written to the user layer - section 36.3 item 15).
+    // ReflectionText: the value walk that collects the asset references of the selected actors (Asset Options - section 36.3 item 20).
     protected override string[] PrivateDependencies =>
         ["EditorFramework", "EditorShellApi", "EditorBackend", "World", "UiFramework", "UiCore", "ModuleLoader", "Localization", "ToolElements",
-         "PlatformWindow", "Config"];
+         "PlatformWindow", "Config", "ReflectionText"];
 }

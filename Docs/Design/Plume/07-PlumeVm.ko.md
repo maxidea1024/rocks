@@ -100,7 +100,7 @@ struct PlumeVmBoundExternal {
 - 공개 헤더(`Public/PlumeVm/`, 클래스당 파일):
   - `PlumeVmOpcode.h` — 연산 열거(98개, UE 번호와 같은 순서)와 연산 정보 표(이름, 입력 수, 출력 수, 명령 꼴).
   - `PlumeVmProgram.h` — 불변 프로그램(로드·검증 결과, 스레드 사이 공유), `Load`·`Save`, 세부 오류 `PlumeVmLoadError`, 상한 상수.
-  - `PlumeVmProgramBuilder.h` — 명령을 쌓아 바이트코드를 만드는 조립기(컴파일러 백엔드 PU4와 시험이 쓴다). 피연산자는 `Emit(op, {a, b, c})`(배열 참조 — `std::initializer_list` 이름을 쓰지 않는다) 또는 `Span`이다.
+  - `PlumeVmProgramBuilder.h` — 명령을 쌓아 바이트코드를 만드는 조립기(컴파일러 백엔드 PU4와 시험이 쓴다). 피연산자는 `Emit(op, {a, b, c})`(배열 참조 — `std::initializer_list` 이름을 쓰지 않는다) 또는 `Span`이다. 조립기 칸 상한은 공개 상수다: 프로그램 상수 `PlumeVmBuilderMaxLiterals`(0x4000 — uniform 표지 bit 아래), uniform 번호 `PlumeVmBuilderMaxUniforms`(0x3FFF 미만 — 0x3FFF 표지는 버림 word와 같다). 넘으면 `Finish`가 `CapacityExceeded`다(컴파일러 백엔드는 미리 검사해 칸을 Error 로그로 알린다 — 6.12.2절).
   - `PlumeVmIdTable.h`·`PlumeVmDataSetBinding.h`·`PlumeVmExternal.h`·`PlumeVmExecution.h` — 실행 인자, `ExecutePlumeVm`(7.14절), 공용 `PlumeVmHash`·`PlumeVmRandom01`(7.13절 — `Plume`의 CPU 쪽 같은 난수와 시험이 쓴다).
 - 내부: lane 헤더(스칼라·SSE2·AVX2·NEON — 같은 이름·같은 뜻의 기본 연산 모음), kernel 본문 헤더 `PlumeVmKernelBody.h`(반올림·초월 함수·noise·해시와 계산 명령 분기 — 7.13절), 데이터·ID·외부 함수·통계 명령의 폭 무관 구현(`PlumeVmChunkOps.cpp`), 실행 진입(`PlumeVmExecution.cpp`), 폭마다 해석기 번역 단위.
 - 해석기 번역 단위는 첫 `#include` 앞에서 kernel 매크로(namespace 이름·함수 속성·진입 함수 이름)를 정의하고 `PlumeVmKernelBody.h`를 한 번 포함한다. 그래서 unity 묶음에서 빠진다(UnityBuildPch 6.1절). 매크로 정의 바로 뒤에 `Base/Compiler.h`를 포함한다(정책 `target-macro-order` — `ROCKS_ARCH_*` 앞).

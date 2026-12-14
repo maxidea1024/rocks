@@ -22,7 +22,7 @@ constexpr usize ValueBytes = 256;
 
 constexpr StringView EventNames[] = {"PointerEnter",  "PointerLeave", "PointerMove", "PointerDown",
                                      "PointerUp",     "KeyDown",      "KeyUp",       "Navigation",
-                                     "FocusReceived", "FocusLost",    "Preprocessor"};
+                                     "FocusReceived", "FocusLost"};
 constexpr StringView PhaseNames[] = {"Preview", "Bubble", "Direct"};
 constexpr StringView ResultNames[] = {"Handled", "Unhandled", "None"};
 constexpr StringView CauseNames[] = {"None", "Pointer", "Navigation", "Direct"};
@@ -32,10 +32,14 @@ bool NearlyEqual(float a, float b) noexcept {
     return delta <= LayoutTolerance;
 }
 
-// none·window는 장면 마디 id로 못 쓰는 예약 이름이다(47.6절).
+// none·window·preprocessor는 장면 마디 id로 못 쓰는 예약 이름이다(47.6절).
 StringView NodeName(const SceneDesc& scene, uint16 node) noexcept {
     if (node == NoIndex) {
         return "none";
+    }
+
+    if (node == PreprocessorIndex) {
+        return StringView("preprocessor");
     }
 
     return node == WindowIndex ? StringView("window") : scene.nodes[node].id;
