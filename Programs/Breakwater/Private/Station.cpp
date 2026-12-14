@@ -117,15 +117,15 @@ Result<void> Lighting(World& world, ObjectHandle& fogHandle) noexcept {
         return Result<void>::Failure(atmosphere.Error());
     }
 
-    // 바닥의 소광계수는 0.015/m다. 20m 수평 구간에서 직진광이 약 74% 남는다.
+    // 셔터 너머의 해안선과 실내 광선을 함께 볼 수 있게 지면의 소광계수를 0.006/m로 둔다.
     auto fog = Spawn<HeightFog, HeightFogComponent>(
         world, Vec3d{},
         [](HeightFogComponent& value) noexcept {
             HeightFogSettings settings;
             settings.enableVolumetricFog = true;
             settings.fogDensity = 0.04f;
-            settings.volumetricFogExtinctionScale = 7.5f;
-            settings.volumetricFogScatteringDistribution = 0.42f;
+            settings.volumetricFogExtinctionScale = 3.0f;
+            settings.volumetricFogScatteringDistribution = 0.12f;
             return value.SetSettings(settings);
         },
         &fogHandle);
@@ -135,6 +135,10 @@ Result<void> Lighting(World& world, ObjectHandle& fogHandle) noexcept {
 
     auto sky =
         Spawn<SkyLight, SkyLightComponent>(world, Vec3d{}, [](SkyLightComponent& value) noexcept {
+            if (auto intensity = value.SetIntensity(0.15f); !intensity) {
+                return intensity;
+            }
+
             return value.SetRealTimeCapture(true);
         });
     if (!sky) {

@@ -259,6 +259,11 @@ uint32 Host::View(void* user, World&, Span<render::ViewDesc> views) noexcept {
         host.gi_ ? render::DynamicGiMethod::VoxelConeTracing : render::DynamicGiMethod::None;
     constexpr float MinimumEv = -2.0f;
     out.post.exposureMinEv100 = MinimumEv;
+    // 밝은 출입구도 측광에 포함해 셔터의 역광과 실내 조명의 대비를 유지한다.
+    out.post.exposureBias = -1.0f;
+    out.post.exposureLowPercent = 30.0f;
+    out.post.exposureHighPercent = 98.0f;
+    out.post.bloomIntensity = 0.2f;
     if (host.fixedExposure_) {
         out.post.exposureMethod = render::AutoExposureMethod::Manual;
         // f/2, 1/64초, ISO 100으로 EV100 8을 고정해 문 개방 전후를 비교한다.
