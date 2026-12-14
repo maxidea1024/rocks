@@ -470,6 +470,7 @@ A2는 에디터 쪽 에셋 데이터베이스다(4·5.4·5.5·7·8·13·16절). 
        - 되돌리기가 실패하면 Error 로그(원인 오류·진단 코드·경로)를 남기고 남은 단계를 기록으로 둔다(사용자가 undo로 지울 수 있게). 이때 `report.copied`는 되돌리지 못한 사본이고 `report.recorded`는 참이다. 사전 검사의 조회 오류도 report.path가 그 경로다.
        - 성공하면 `report.copied`(새 필드 — `AssetCopyResult { String path; AssetId id; }` 목록, 항목 차례)와 `report.recorded`다.
     5. 원본 열기·닫기·ImportRecord·DuplicateTransient·bulk 대체는 A2e3b 복제 그대로다.
+    7. **값 그래프 본문 참조(PA1f3 — [Prefab 16.39절](../Prefab/31-GroupDuplicate.ko.md))**: 2의 `Unsupported`를 단계별로 없앤다. 묶음 문맥 `AssetDuplicateGroup`(AssetRuntime — 묶음 remap 표, `CopyOf`, 원본 id 열쇠의 hook 기록)을 `AssetTypeHookContext::group`으로 넘기고, 집합 `Duplicate`·서비스 요청이 그것을 받는다(remap은 묶음 표와 같아야 한다). 세션 `AdvancedCopy`는 묶음 안 prefab을 의존 차례(기준·안쪽 먼저)로 먼저 쓰고 나머지를 요청 차례로 쓴다(`report.copied`는 요청 차례). 본문 Soft 값은 WorldBody Soft 다시 쓰기 표로 묶음 표 전체를 따른다. prefab 기록(사본 해석 키·원형 Entity 대응)으로 prefab 중첩·variant·레벨 배치가 사본 원형 기준으로 다시 매겨진다.
     6. 시험(EngineTests — 1절 원칙대로 과하게):
        - `AssetPackage_ReferenceRemap*`: Hard·EditorOnly·Soft 참조가 `from`이면 `to`로 쓰인다(ObjectImports와 그 Outer 사슬·Soft 값·Dependencies·import 차례). remap에 없는 참조는 그대로다. 옵션 거부(정렬 아님·중복·null·`from == to`·지금 id 항목의 `to`가 `duplicateId`가 아님·다른 항목의 `to`가 `duplicateId`·`duplicateId` 없음·쿠킹)는 모두 InvalidArgument이고, 지금 id → `duplicateId` 항목은 받는다. 결정성(같은 입력이면 같은 byte).
        - `AssetPackage_ReferenceRemap*`에 더해: `to` 겹침·`to`가 다른 `from`·`to`가 지금 id 거부, `to`가 바꾸지 않은 import 대상 id면 쓰기 InvalidArgument, 표에 없는 Soft는 그대로, 공유 표의 자기 Soft 값은 사본 id, 바꾼 id가 원본 id 사이에 끼어도 import 차례는 바꾼 id 순.
