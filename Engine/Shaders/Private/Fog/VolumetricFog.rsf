@@ -101,7 +101,8 @@ void VolumetricFogApplyDepthConstraint(uint3 cell, inout float3 offset) {
     const float2 uv = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
     const float depthSlice = VolumetricFogSliceFromDepth(VolumetricFogSceneViewDepth(uv * renderSize)) - centerOffset;
     const float delta = depthSlice - (float(cell.z) + offset.z);
-    if (delta < 0.0 && -delta < volumetricFogHistory.w) {
+    // 깊이 보간에 참여하는 다음 셀의 먼 쪽 표본도 벽을 넘지 않게 한다.
+    if (delta < 0.0 && -delta < volumetricFogHistory.w + centerOffset) {
         offset.z += delta;
     }
 }
