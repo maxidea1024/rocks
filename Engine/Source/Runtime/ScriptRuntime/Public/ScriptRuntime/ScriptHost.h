@@ -102,12 +102,17 @@ inline constexpr uint64 ScriptHostValueIndexMask = (uint64(1) << ScriptHostValue
 // host 값의 종류다(c2-D1 — 번호는 고정이라 같은 값이 실행마다 같다). InputAction은 액션 이름 사전
 // 번호(20장), CVar는 `cvar::Index` 값(21장 d-D2 — Sparks `CVarRef<T>`)이다. Asset은 로드한 에셋
 // 값(에셋 표 칸 — 25장 29.5절 a1-D3), LoadRequest는 로드 요청 handle(유지 자원)이다.
+// InputContextHold는 `Input.StartContext`가 얻은 입력 context(유지 자원 — 20장 24.13절 c4b-D2)다.
+// AudioLoop은 `World.Audio.StartLoop`이 얻은 loop 재생(유지 자원 `LoopHandle` — 26장 30.1절
+// f-D5)다.
 enum class ScriptHostValueKind : uint8 {
     None,
     InputAction,
     CVar,
     Asset,
     LoadRequest,
+    InputContextHold,
+    AudioLoop,
     Count
 };
 

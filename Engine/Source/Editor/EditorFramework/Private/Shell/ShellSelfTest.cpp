@@ -27,6 +27,7 @@
 #include "ShellSparksDictionary.h"
 #include "ShellSelfTestTryout.h"
 #include "ShellToolBar.h"
+#include "ShellTryout.h"
 #include "StatusBarProgressArea.h"
 #include "ToolPartsGallery.h"
 
@@ -120,12 +121,18 @@ constexpr StringView SaveContentFileName = "SaveContent.ppm";
 constexpr StringView AssetPropertiesFileName = "AssetProperties.ppm";
 // Open Level 대화상자 캡처다(Docs/Design/RocksStrata 33.13절 4 ST8d5b).
 constexpr StringView OpenLevelFileName = "OpenLevel.ppm";
+// New Level 경로 대화상자 캡처다(38장 38.4절).
+constexpr StringView NewLevelDialogFileName = "NewLevelDialog.ppm";
+// Import Content 경로 대화상자 캡처다(36장 36.4절).
+constexpr StringView ImportContentDialogFileName = "ImportContentDialog.ppm";
 constexpr StringView ContentDrawerFileName = "ContentDrawer.ppm";
 constexpr StringView OutputLogDrawerFileName = "OutputLogDrawer.ppm";
-// 주 툴바 캡처 파일과 셸 항목 블록 수다(20.11절 — Save·Browse Level·구분선·Play·Resume·Pause·
-// Skip·Stop).
+// 주 툴바 캡처 파일과 셸 항목 블록 수다(20.11절 — Save·Browse Level·구분선·Add 콤보(36장 36.3절
+// 16)·구분선·Play·Resume·Pause·Skip·Stop).
 constexpr StringView ToolBarFileName = "ToolBar.ppm";
-constexpr usize ToolBarSelfTestBlockCount = 8;
+constexpr usize ToolBarSelfTestBlockCount = 10;
+// Add 콤보 블록 번호다.
+constexpr usize ToolBarAddBlock = 3;
 // 일반 에셋 창 검사가 여는 엔진 머티리얼이다(여는 함수 없는 종류 — 33.10절 6).
 constexpr StringView AssetWindowSelfTestPath = "/Engine/Materials/M_DefaultSurface";
 constexpr StringView AssetWindowSelfTestName = "M_DefaultSurface";
@@ -1662,6 +1669,142 @@ void CheckOpenLevelDialog(Allocator& allocator, ui::UiWindowSet& windows, ui::Ui
            "cancelling Open Level closes the dialog without opening a level");
 }
 
+// New Level 대화상자 검사다(38장 38.4절 — SL2): Tryout 없이 명령이 켜져 있고, 열면 한 번만 열리며
+// 활성 모달 창에 경로 선택기가 그려지고(NewLevelDialog.ppm), Escape가 Cancel로 닫는다 — 레벨은
+// 만들지도 열지도 않는다.
+void CheckNewLevelDialog(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                         ShellLevels& levels, const auto& expect) noexcept {
+    expect(!levels.IsTryoutRunning() && levels.CanNewLevel(),
+           "New Level is enabled with the path picker and no Tryout");
+    const bool opened = levels.NewLevelDialog().IsOk();
+    expect(opened && levels.IsChoosingNewLevel() &&
+               levels.NewLevelDialog().Error() == ErrorCode::AlreadyExists && !levels.CanNewLevel(),
+           "the New Level dialog opens once");
+    if (!opened || !DrawShellFrames(windows)) {
+        expect(false, "the New Level dialog is shown");
+        return;
+    }
+
+    ui::UiWindow* modal = windows.ActiveModalWindow();
+    expect(modal != nullptr && windows.IsInputBlocked(primary),
+           "the New Level dialog is the active modal window");
+    if (modal == nullptr) {
+        return;
+    }
+
+    ShellImage image(allocator);
+    if (Capture(windows, *modal, image)) {
+        const PixelRect body{.left = 0, .top = 0, .right = image.width, .bottom = image.height};
+        expect(HasMarksOnOwnBackground(image.View(), body), "the New Level dialog is drawn");
+        expect(WriteCapture(allocator, image, NewLevelDialogFileName),
+               "the New Level dialog capture is written");
+    } else {
+        expect(false, "the New Level dialog is captured");
+    }
+
+    const input::InputEvent escape = input::InputEvent::KeyDown(input::Key::Escape);
+    auto escaped = modal->App().RouteKey(0, escape);
+    expect(escaped && escaped.Value() && !levels.IsChoosingNewLevel(),
+           "Escape cancels the New Level dialog");
+    (void)DrawShellFrames(windows);
+    expect(windows.ActiveModalWindow() == nullptr && !levels.Session().IsOpen(),
+           "cancelling New Level closes the dialog without creating a level");
+}
+
+// Add 메뉴 검사다(36장 36.4절 — PA3a): Add 메뉴 첫 묶음이 Get Content이고 그 항목이 Import Content
+// 동작이며, 툴바 채우기 문맥의 LevelEditorMenuContext와 패널 셸 재료가 셸 레벨·타입·Tryout 상태를
+// 가리킨다(Tryout 중 참인지는 Tryout 검사가 본다 — 같은 객체).
+void CheckAddMenu(Allocator& allocator, PanelRegistry& panels, ShellToolBar& toolBar,
+                  MenuRegistry& menus, ShellLevels& levels, ShellTryout& tryout,
+                  const auto& expect) noexcept {
+    Array<MenuOutlineItem> outline(allocator);
+    const bool outlined = menus.Outline(ShellAddQuickMenuName, outline).IsOk();
+    expect(outlined && outline.Size() >= 2 && outline[0].kind == MenuOutlineKind::Section &&
+               outline[0].name == ShellAddGetContentSection &&
+               outline[1].kind == MenuOutlineKind::Entry &&
+               outline[1].name == ShellAddImportContentEntry &&
+               outline[1].entry == MenuEntryKind::Action,
+           "the Add menu starts with Get Content and its Import Content action");
+
+    const ShellTryoutState* state = &tryout;
+    const LevelEditorMenuContext* context = toolBar.MenuContext();
+    expect(context != nullptr && context->levels == &levels.Session() &&
+               context->types != nullptr && context->tryout == state &&
+               !state->IsTryoutInProgress(),
+           "the tool bar fill context has the level editor menu context");
+    expect(panels.Services().tryout == state, "panels receive the shell Tryout state");
+}
+
+// Import Content 검사다(36장 36.4절 — PA3a): Add 메뉴의 Import Content가 켜져 있고, 누르면 폴더
+// 방식 경로 대화상자가 모달로 열리며(캡처 ImportContentDialog.ppm) Escape가 Cancel로 닫는다(임포트
+// 파일 대화상자는 열지 않는다).
+void CheckImportContentDialog(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                              ShellToolBar& toolBar, const auto& expect) noexcept {
+    expect(toolBar.CanImportContent(), "Import Content is enabled with the path picker");
+    const bool opened = toolBar.ImportContent().IsOk();
+    expect(opened && toolBar.IsChoosingImportFolder() && !toolBar.CanImportContent() &&
+               toolBar.ImportContent().Error() == ErrorCode::NotReady,
+           "Import Content opens the path dialog once");
+    if (!opened || !DrawShellFrames(windows)) {
+        expect(false, "the Import Content dialog is shown");
+        return;
+    }
+
+    ui::UiWindow* modal = windows.ActiveModalWindow();
+    expect(modal != nullptr && windows.IsInputBlocked(primary),
+           "the Import Content dialog is the active modal window");
+    if (modal == nullptr) {
+        return;
+    }
+
+    ShellImage image(allocator);
+    if (Capture(windows, *modal, image)) {
+        const PixelRect body{.left = 0, .top = 0, .right = image.width, .bottom = image.height};
+        expect(HasMarksOnOwnBackground(image.View(), body), "the Import Content dialog is drawn");
+        expect(WriteCapture(allocator, image, ImportContentDialogFileName),
+               "the Import Content dialog capture is written");
+    } else {
+        expect(false, "the Import Content dialog is captured");
+    }
+
+    const input::InputEvent escape = input::InputEvent::KeyDown(input::Key::Escape);
+    auto escaped = modal->App().RouteKey(0, escape);
+    expect(escaped && escaped.Value() && !toolBar.IsChoosingImportFolder(),
+           "Escape cancels the Import Content dialog");
+    (void)DrawShellFrames(windows);
+    expect(windows.ActiveModalWindow() == nullptr && toolBar.CanImportContent(),
+           "cancelling Import Content closes the dialog");
+}
+
+// New Level 만들기 검사다(38장 38.4절 — SL2, self-test 프로젝트에서만 — 레벨을 만든다): 열린 레벨
+// 없이 대화상자를 열고 이름 상자(처음 초점, 비운 NewLevel)에서 Enter를 누르면 OK로 닫히고 그 경로에
+// 레벨을 만들어 연다. 확인 뒤 닫는다(끝 검사는 열린 레벨이 없음을 본다).
+void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ShellLevels& levels,
+                         const auto& expect) noexcept {
+    const bool opened =
+        !levels.Session().IsOpen() && levels.NewLevelDialog().IsOk() && DrawShellFrames(windows);
+    ui::UiWindow* modal = opened ? windows.ActiveModalWindow() : nullptr;
+    expect(modal != nullptr, "the New Level dialog opens for creating a level");
+    if (modal == nullptr) {
+        return;
+    }
+
+    const input::InputEvent enter = input::InputEvent::KeyDown(input::Key::Enter);
+    auto entered = modal->App().RouteKey(0, enter);
+    (void)DrawShellFrames(windows);
+    String name(allocator);
+    const bool named = levels.LevelName(name).IsOk();
+    expect(entered && entered.Value() && !levels.IsChoosingNewLevel() &&
+               levels.Session().IsOpen() && named && name.View().StartsWith("NewLevel"),
+           "Enter in the New Level name box creates and opens the level");
+    expect(windows.ActiveModalWindow() == nullptr, "the New Level dialog is closed after OK");
+    if (levels.Session().IsOpen()) {
+        expect(levels.Session().Close(true).IsOk(), "the new self-test level closes");
+        // 창 제목은 프레임 갱신이 맞춘다(끝 검사가 제품 이름만인지 본다).
+        (void)DrawShellFrames(windows);
+    }
+}
+
 // Save Content 물음 검사다(33.10절 10 ST8d2c). 에셋 창 검사가 열어 둔 엔진 머티리얼 패키지를
 // dirty로 표시하고(저장하지 않는다 — 엔진 콘텐츠) 나가기 사슬을 부른다. 물음이 활성 모달이고 행
 // 하나(고름 켬)를 보이는지 보고 캡처를 SaveContent.ppm에 쓴다. Cancel은 다음 할 일을 부르지 않고,
@@ -1928,13 +2071,16 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
                blockIs(0, ui::ToolBarBlockKind::Button, ui::icons::Save) &&
                blockIs(1, ui::ToolBarBlockKind::Button, ui::icons::BrowseContent) &&
                blockIs(2, ui::ToolBarBlockKind::Separator, {}) &&
-               blockIs(3, ui::ToolBarBlockKind::Button, ui::icons::Play) &&
-               blockIs(4, ui::ToolBarBlockKind::Button, ui::icons::Play) &&
-               blockIs(5, ui::ToolBarBlockKind::Button, ui::icons::Pause) &&
-               blockIs(6, ui::ToolBarBlockKind::Button, ui::icons::Skip) &&
-               blockIs(7, ui::ToolBarBlockKind::Button, ui::icons::Stop),
-           "the main tool bar has Save, Browse Level, a separator, Play, Resume, Pause, Skip "
-           "and Stop in order");
+               blockIs(ToolBarAddBlock, ui::ToolBarBlockKind::ComboButton, ShellAddContentIcon) &&
+               main->BlockAt(ToolBarAddBlock)->fill &&
+               blockIs(4, ui::ToolBarBlockKind::Separator, {}) &&
+               blockIs(5, ui::ToolBarBlockKind::Button, ui::icons::Play) &&
+               blockIs(6, ui::ToolBarBlockKind::Button, ui::icons::Play) &&
+               blockIs(7, ui::ToolBarBlockKind::Button, ui::icons::Pause) &&
+               blockIs(8, ui::ToolBarBlockKind::Button, ui::icons::Skip) &&
+               blockIs(9, ui::ToolBarBlockKind::Button, ui::icons::Stop),
+           "the main tool bar has Save, Browse Level, Add, Play, Resume, Pause, Skip and Stop in "
+           "order");
     // Play 묶음은 PlayWorld 명령이고 레벨이 없으면 모두 꺼지며 Play·Skip·Stop만 보인다(35.14절 4).
     struct PlayBlockExpectation {
         Guid command;
@@ -1946,7 +2092,7 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
                                                    {PlayWorldPauseCommand, false},
                                                    {PlayWorldSkipCommand, true},
                                                    {PlayWorldStopCommand, true}};
-    constexpr usize playFirstBlock = 3;
+    constexpr usize playFirstBlock = 5;
     usize blockIndex = playFirstBlock;
     bool playCommandsMatch = true;
     bool playDisabled = true;
@@ -2182,6 +2328,7 @@ int32 RunShellSelfTest(
     CheckPanelPlaces(allocator, windows, primary, content, panels, expect);
     CheckDrawers(allocator, windows, primary, content, panels, layout, drawers, expect);
     CheckToolBar(allocator, windows, primary, content, toolBar, menus, expect);
+    CheckAddMenu(allocator, panels, toolBar, menus, levels, tryout, expect);
     CheckSparksDictionary(allocator, sparksDictionary, settings, expect);
     CheckAssets(allocator, windows, primary, content, panels, extensions, assets, scratchProject,
                 selfTestType, expect);
@@ -2202,6 +2349,8 @@ int32 RunShellSelfTest(
     CheckSettings(allocator, settings, scratchProject, expect);
     CheckAssetWindows(allocator, windows, primary, assets, kinds, assetWindows, expect);
     CheckOpenLevelDialog(allocator, windows, primary, levels, expect);
+    CheckNewLevelDialog(allocator, windows, primary, levels, expect);
+    CheckImportContentDialog(allocator, windows, primary, toolBar, expect);
     if (saveContent != nullptr) {
         CheckSaveContent(allocator, windows, assets, exits, *saveContent, expect);
     } else {
@@ -2215,6 +2364,7 @@ int32 RunShellSelfTest(
         // Tryout 검사는 레벨을 만들므로 self-test 프로젝트에서만 한다(35.13절 6).
         expect(RunTryoutSelfTest(allocator, windows, primary, assets, levels, tryout),
                "the Tryout checks pass");
+        CheckNewLevelCreate(allocator, windows, levels, expect);
     } else {
         Log::Info(LogEditorFramework,
                   "The Open Project window checks are skipped on a user project");

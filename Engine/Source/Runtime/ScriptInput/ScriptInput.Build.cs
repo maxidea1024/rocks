@@ -15,5 +15,5 @@ public sealed class ScriptInput : EngineModuleRules
 
     // ScriptWorld for the session extension, ScriptRuntime and SparksVm for the provider and host call types, InputActions for the action
     // name dictionary, Gameplay (with World) for the PlayerController and Pawn lookups.
-    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "SparksVm", "ScriptRuntime", "ScriptWorld", "InputActions", "World", "Gameplay"];
+    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "SparksVm", "ScriptRuntime", "ScriptWorld", "InputActions", "World", "Gameplay", "AssetRuntime", "ScriptAssets"];
 }

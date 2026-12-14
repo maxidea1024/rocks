@@ -81,7 +81,7 @@ ShellLevels::ShellLevels(Allocator& allocator, ShellAssets& assets,
                          SharedPtr<ui::TextShaper> shaper) noexcept
     : allocator_(allocator), assets_(assets), shaper_(Move(shaper)),
       session_(allocator, {.assets = &assets.Session(), .types = &assets.Types()}),
-      title_(allocator) {
+      title_(allocator), newLevelPath_(allocator) {
     // 에셋 흐름(삭제·이름 바꾸기·임포트 교체)이 열린 레벨 패키지를 세션 쪽으로 닫는다(24.4절).
     assets_.Session().SetPackageCloser(&session_);
 }
@@ -139,6 +139,20 @@ Result<void> ShellLevels::Initialize(const ui::CommandSet& generic, const ui::Co
         {.execute = Delegate<void()>::CreateLambda([self]() noexcept { (void)self->SaveLevel(); }),
          .canExecute =
              Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanSave(); })});
+    if (added) {
+        added = mainFrameList.Value()->Map(
+            MainFrameNewLevelCommand,
+            {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
+                 if (auto opened = self->NewLevelDialog(); !opened) {
+                     Log::Warning(LogEditorFramework,
+                                  "The New Level dialog could not be opened ({Error})",
+                                  ErrorCodeName(opened.Error()));
+                 }
+             }),
+             .canExecute = Delegate<bool()>::CreateLambda(
+                 [self]() noexcept { return self->CanNewLevel(); })});
+    }
+
     if (added) {
         added = mainFrameList.Value()->Map(
             MainFrameOpenLevelCommand,
@@ -333,7 +347,8 @@ Result<AssetId> ShellLevels::CreateLevel(const AssetCreateArgs& args) noexcept {
 }
 
 bool ShellLevels::CanOpenLevelDialog() const noexcept {
-    return !choosingLevel_ && anchor_ && browsing_ != nullptr && browsing_->CanMakeAssetPicker();
+    return !choosingLevel_ && anchor_ && browsing_ != nullptr && browsing_->CanMakeAssetPicker() &&
+           !IsTryoutRunning();
 }
 
 Result<void> ShellLevels::OpenLevelDialog() noexcept {

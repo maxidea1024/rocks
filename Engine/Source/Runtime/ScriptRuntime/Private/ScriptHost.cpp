@@ -2506,10 +2506,17 @@ Result<void> ScriptHost::BindComputed(const sparks::VmBindRequest& request, Bind
         return Result<void>::Failure(expected.Status().Error());
     }
 
+    // 객체 참조 getter는 `?<x>`와 null 금지 `x`(ScriptNonNull getter — SparksBinding B32 개정 14)를
+    // 모두 받는다. null 금지면 결과 null은 계약 위반이다(WriteFunctionResult — 26장 30.3절 f-D11).
     if (expected.View() != request.descriptor) {
-        reason.AppendFormat("'{}': descriptor '{}' differs from the engine getter '{}'",
-                            request.name, request.descriptor, expected.View());
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+        binding.nonNull = (value.kind == ValueKind::ObjectReference ||
+                           value.kind == ValueKind::WeakObjectReference) &&
+                          request.descriptor == StringView(">x");
+        if (!binding.nonNull) {
+            reason.AppendFormat("'{}': descriptor '{}' differs from the engine getter '{}'",
+                                request.name, request.descriptor, expected.View());
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
     }
 
     const FunctionSchema* set = nullptr;

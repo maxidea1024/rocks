@@ -678,6 +678,73 @@ TEST(ShellExtensions_AssetPickerFactory) {
     CHECK(!gone && gone.Error() == ErrorCode::NotFound);
 }
 
+// 경로 선택기 공장이다(Docs/Design/RocksStrata 38장 세부 5): 없으면 NotFound, 빈 공장
+// InvalidArgument, 하나만(AlreadyExists), 설정은 공장으로 옮겨 가고 빈 element는 InvalidArgument다.
+// 셸 연결은 재료가 없거나 공장이 없으면 대화상자를 열 수 없다(NotReady). 토큰을 놓으면 빠진다.
+TEST(ShellExtensions_PathPicker) {
+    SystemAllocator allocator;
+    ShellExtensions extensions(allocator);
+    uint32 made = 0;
+    bool empty = false;
+    editor::PathPickerMode seen = editor::PathPickerMode::Folder;
+    Allocator* memory = &allocator;
+    const auto makeExtension = [memory, &made, &empty, &seen]() noexcept {
+        return editor::PathPickerExtension{
+            .make = editor::PathPickerFactory::CreateLambda(
+                [memory, &made, &empty, &seen](const editor::AssetPickerArgs&,
+                                               editor::PathPickerConfig&& config) noexcept {
+                    ++made;
+                    seen = config.mode;
+                    if (empty) {
+                        return Result<SharedPtr<ui::Element>>::Success(SharedPtr<ui::Element>());
+                    }
+
+                    auto frame = SharedPtr<ui::Frame>::TryMake(*memory, *memory);
+                    if (!frame) {
+                        return Result<SharedPtr<ui::Element>>::Failure(frame.Error());
+                    }
+
+                    return Result<SharedPtr<ui::Element>>::Success(
+                        SharedPtr<ui::Element>(frame.Value()));
+                }),
+            .lease = {}};
+    };
+
+    CHECK(!extensions.HasPathPicker());
+    auto missing = extensions.MakePathPicker({}, {});
+    CHECK(!missing && missing.Error() == ErrorCode::NotFound);
+    auto unbound = extensions.RegisterPathPicker({});
+    CHECK(!unbound && unbound.Error() == ErrorCode::InvalidArgument);
+
+    auto token = extensions.RegisterPathPicker(makeExtension());
+    REQUIRE(token);
+    CHECK(extensions.HasPathPicker());
+    auto second = extensions.RegisterPathPicker(makeExtension());
+    CHECK(!second && second.Error() == ErrorCode::AlreadyExists);
+
+    auto picker = extensions.MakePathPicker({}, {.mode = editor::PathPickerMode::AssetName});
+    REQUIRE(picker);
+    CHECK(picker.Value() && made == 1 && seen == editor::PathPickerMode::AssetName);
+    empty = true;
+    auto blank = extensions.MakePathPicker({}, {});
+    CHECK(!blank && blank.Error() == ErrorCode::InvalidArgument && made == 2);
+
+    // 셸 연결: 재료(세션·셰이퍼)가 없으면 공장이 있어도 열지 않는다(대화상자 창도 없다).
+    editor::ShellAssetBrowsing browsing(allocator);
+    CHECK(!browsing.CanOpenPathDialog() && !browsing.IsPathDialogOpen());
+    auto frame = SharedPtr<ui::Frame>::TryMake(allocator, allocator);
+    REQUIRE(frame);
+    browsing.SetPickerSource(&extensions, {.allocator = &allocator});
+    CHECK(!browsing.CanOpenPathDialog());
+    auto unready = browsing.OpenPathDialog(*frame.Value(), {}, {});
+    CHECK(!unready && unready.Error() == ErrorCode::NotReady && made == 2);
+
+    token.Value().Reset();
+    CHECK(!extensions.HasPathPicker());
+    auto gone = extensions.MakePathPicker({}, {});
+    CHECK(!gone && gone.Error() == ErrorCode::NotFound);
+}
+
 // Reference Viewer 열기 연결이다(Docs/Design/RocksStrata/33-AssetKinds.ko.md 33.14절 4·5): 없으면
 // ShowReferences NotFound, 빈 함수 InvalidArgument, 하나만(AlreadyExists), 빈 목록
 // InvalidArgument(함수를 부르지 않는다), 함수 오류는 그대로다. 셸 연결(ShellAssetBrowsing)은 확장

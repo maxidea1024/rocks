@@ -207,6 +207,29 @@ TEST(PrefabLayered_CookedArchetype) {
     auto refused = LayerOf(scene, base, builder.set, mixed, &failure);
     CHECK(!refused && refused.Error() == ErrorCode::InvalidArgument);
     CHECK(failure.asset == CookedLayerBase);
+
+    // 노드 0개 층(모든 노드가 EditorOnly인 G의 쿠킹 원형 — 16.37.3절 B9 6)도 받는다. 층에 노드가
+    // 없고 추적 spawn은 기준 노드만 놓는다.
+    PrefabArchetypeInput emptyInput(scene.allocator);
+    emptyInput.asset = InnerAsset;
+    emptyInput.resolvedRevision = inner->ResolvedRevision();
+    auto empty = ResolvePrefabArchetype(scene.allocator, scene.types,
+                                        ClassDefaultsConfiguration::Cooked, Move(emptyInput));
+    REQUIRE(empty);
+    REQUIRE(empty.Value()->NodeCount() == 0);
+    const SharedPtr<const PrefabArchetype> emptyLayers[] = {empty.Value()};
+    auto hollow = LayerOf(scene, base, builder.set, emptyLayers, &failure);
+    REQUIRE(hollow);
+    CHECK(hollow.Value()->LayeredNested().Size() == 1);
+    REQUIRE(hollow.Value()->NodeCount() == 1);
+    CHECK(hollow.Value()->NodeEntity(0) == keptNode);
+    Array<ObjectHandle> hollowNodes(scene.allocator);
+    REQUIRE(hollowNodes.TryResize(1));
+    const Guid hollowInstance{CookedLayerInstance.high, CookedLayerInstance.low + 1};
+    auto hollowSpawned =
+        TrackedSpawn(scene, hollow.Value(), &builder.set, hollowNodes.View(), hollowInstance);
+    REQUIRE(hollowSpawned);
+    CHECK(!hollowNodes[0].IsNull());
 }
 
 // 층 있는 집합 펼치기(B9 5): ExpandPrefabOverrideSet(E, S, [G])를 집합 없이 spawn한 값이 층 원형

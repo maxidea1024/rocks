@@ -5,6 +5,7 @@
 #include <Base/InitializerList.h>
 
 #include <ScriptWorld/ScriptSession.h>
+#include <ScriptWorld/ScriptAudioSystem.generated.h>
 #include <ScriptWorld/ScriptInputSystem.generated.h>
 #include <ScriptWorld/ScriptWorldContext.generated.h>
 #include <ScriptWorld/ScriptWorldSubsystem.h>
@@ -134,8 +135,14 @@ Result<void> ScriptWorldSubsystem::Initialize(World& world) noexcept {
         placed = session->Runtime()->Host().SetContext(ScriptContextKind::World, context_.Handle());
     }
 
-    // `Input` 문맥 객체(20장 24.13절 c4b-D1)도 같은 자리·같은 수명이다.
+    // `World.Audio` 객체(26장 30.1절 f-D1)는 문맥 객체의 강한 참조로 산다.
     StringView failed = "World";
+    if (placed) {
+        failed = "World.Audio";
+        placed = PlaceAudio(world);
+    }
+
+    // `Input` 문맥 객체(20장 24.13절 c4b-D1)도 같은 자리·같은 수명이다.
     if (placed) {
         failed = "Input";
         auto input = world.Objects().NewObject<ScriptInputSystem>(
@@ -332,6 +339,29 @@ Result<void> ScriptWorldSubsystem::CreateServices(World& world) noexcept {
     }
 
     return Result<void>::Success();
+}
+
+Result<void> ScriptWorldSubsystem::PlaceAudio(World& world) noexcept {
+    const ObjectAccessContext access = world.Access();
+    auto audio =
+        world.Objects().NewObject<ScriptAudioSystem>(access, ObjectTypeIdOf<ScriptAudioSystem>());
+    if (!audio) {
+        return Result<void>::Failure(audio.Error());
+    }
+
+    auto owner = world.Objects().ResolveForWrite<ScriptWorldContext>(access, context_.Handle());
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
+    auto pointer = owner.Value().Get();
+    if (!pointer) {
+        return Result<void>::Failure(pointer.Error());
+    }
+
+    // 참조를 넣으면 RootRef(audio)를 놓아도 문맥 객체가 쥔다.
+    return world.Objects().SetReference(access, context_.Handle(), pointer.Value()->audio,
+                                        audio.Value().Handle());
 }
 
 Result<void> ScriptWorldSubsystem::HoldService(World& world, ObjectHandle object,

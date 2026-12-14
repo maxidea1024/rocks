@@ -317,6 +317,10 @@
           "id": "5a7e00000000000000000000000002e2",
           "returns": "bool",
           "pure": true
+        },
+        {
+          "name": "Stop",
+          "id": "5a7e00000000000000000000000002e3"
         }
       ],
       "base": "HandleBase"
@@ -326,6 +330,17 @@
       "id": "5a7e000000000000000000000000000f",
       "kind": "object",
       "functions": [
+        {
+          "name": "Play2D",
+          "id": "5a7e00000000000000000000000002f3",
+          "parameters": [
+            {
+              "name": "sound",
+              "type": "SoundAsset"
+            }
+          ],
+          "oneShot": true
+        },
         {
           "name": "PlayAt",
           "id": "5a7e00000000000000000000000002f1",

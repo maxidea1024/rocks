@@ -22,17 +22,6 @@ bool SavePlacedLevel(PlacementScene& scene) noexcept {
            side.Save().IsOk();
 }
 
-// 배치 원소 하나를 손으로 만든다(PrefabId 원형, 편집기 revision 없음 — 쿠커가 고친다).
-bool MakePlacementElement(PlacementScene& scene, InstancedStruct<>& out) noexcept {
-    if (!out.Emplace<PrefabPlacement>(scene.env.types, scene.env.allocator)) {
-        return false;
-    }
-
-    PrefabPlacement* placement = out.Get<PrefabPlacement>();
-    placement->instanceGuid = FirstInstance;
-    return placement->prefab.TryAssign(FixedId(PrefabId), StringView()).IsOk();
-}
-
 // 쿠킹 패키지 의존 표에 asset이 kind로 있는가.
 bool LevelCookDependsOn(const PackageContents& contents, uint64 asset,
                         PackageDependencyKind kind) noexcept {
@@ -366,34 +355,105 @@ TEST(LevelCook_EditorOnlyNodeOverridesDropped) {
     CHECK(LevelCookDependsOn(contents.Value(), PrefabId, PackageDependencyKind::Hard));
 }
 
-// 층 원형(B3 6): NestedInstance 추가 노드가 있는 배치는 쿠킹 오류다(Unsupported·
-// PrefabOverridePathInvalid — PF8b2가 성공 시험으로 바꾼다).
-TEST(LevelCook_PlacementNestedInstanceFails) {
+// 추가 중첩 배치(B9 6): Holder 배치에 G = Lamp(EditorValueScene은 EditorOnly 노드)를 레벨 인스턴스
+// 편집으로 더하고 G 층 EditorValueScene·part에 값을 둔 레벨을 쿠킹하면 baseRevision = K(Holder),
+// layerRevisions = [K_G]이고 [G, EditorValueScene] 값 항목은 빠지고 [G, part] 값 항목과
+// NestedInstance 노드는 남는다. G가 쿠킹 색인에 없으면 원소가 그대로이고 Warning이다. 모든 노드가
+// EditorOnly인 G면 [G, …] 주소를 부모로 둔 추가 노드가 빠지고 NestedInstance 노드는 남는다.
+TEST(LevelCook_PlacementNestedInstanceCooks) {
     PlacementScene scene("level-cook-nested");
     REQUIRE(scene.ready);
-    REQUIRE(SavePlacedLevel(scene));
+    REQUIRE(AuthorMarkedPrefab(scene));
+    Guid holderNode{};
+    REQUIRE(AuthorSingleActorPrefab<SaveActor>(scene, HolderId, HolderPath, holderNode));
+    const Guid lampNode = EntityOf(*scene.author, scene.authored);
+    REQUIRE(SaveNestedPlacementLevel(scene, PrefabId, lampNode, true, false));
     InstancedStruct<> element;
-    REQUIRE(MakePlacementElement(scene, element));
-    PrefabOverrideSet& set = element.Get<PrefabPlacement>()->overrides;
-    PrefabAddedNode nested(scene.env.allocator);
-    nested.kind = PrefabAddedNodeKind::NestedInstance;
-    REQUIRE(nested.prefab.TryAssign(FixedId(PrefabId), StringView()));
-    REQUIRE(set.added.TryPushBack(Move(nested)));
+    REQUIRE(SavedPlacement(scene, element));
+    {
+        const PrefabPlacement& saved = *element.Get<PrefabPlacement>();
+        REQUIRE(saved.overrides.added.Size() == 1);
+        CHECK(saved.overrides.added[0].kind == PrefabAddedNodeKind::NestedInstance);
+        CHECK(saved.layerRevisions.IsEmpty());
+        CHECK(AddressesNode(saved.overrides, ValueMarkerNode));
+        CHECK(saved.overrides.values.Size() == 2);
+    }
 
-    LogCount logged("support from PF8b2");
-    REQUIRE(logged.started);
+    EditorSide side(scene);
+    REQUIRE(side.Start(4));
+    const PrefabResolveSources sources = MakeEditorPrefabResolveSources(side.source);
+    auto holderKey = ComputePrefabCookedRevision(sources, scene.env.allocator, scene.env.types,
+                                                 FixedId(HolderId));
+    auto lampKey = ComputePrefabCookedRevision(sources, scene.env.allocator, scene.env.types,
+                                               FixedId(PrefabId));
+    REQUIRE(holderKey && lampKey);
+
     CookRig cook(scene.env.allocator, scene.env.types);
     REQUIRE(cook.ready);
-    CookOutput out(scene.env.allocator);
-    CookCall call(scene, out);
+    {
+        InstancedStruct<> missing;
+        auto cloned = element.TryClone(scene.env.allocator);
+        REQUIRE(cloned);
+        missing = Move(cloned.Value());
+        PrefabPlacement& edited = *missing.Get<PrefabPlacement>();
+        REQUIRE(edited.overrides.added[0].prefab.TryAssign(FixedId(MissingPrefabId), StringView()));
+        const ContentHash editorRevision = edited.baseRevision;
+        LogCount warned("which is not in the cook index");
+        REQUIRE(warned.started);
+        CookOutput out(scene.env.allocator);
+        CookCall call(scene, out);
+        REQUIRE(call.Prepare(LevelId));
+        REQUIRE(cook.prefab.CookPlacement(call.context, missing));
+        CHECK(warned.Count() == 1);
+        CHECK(edited.baseRevision == editorRevision);
+        CHECK(edited.layerRevisions.IsEmpty());
+        CHECK(edited.overrides.values.Size() == 2);
+    }
+
+    {
+        CookOutput out(scene.env.allocator);
+        CookCall call(scene, out);
+        REQUIRE(call.Prepare(LevelId));
+        REQUIRE(cook.prefab.CookPlacement(call.context, element));
+        CHECK(out.failure.code == AssetDiagnosticCode::None);
+        const PrefabPlacement& cooked = *element.Get<PrefabPlacement>();
+        CHECK(cooked.baseRevision == holderKey.Value());
+        REQUIRE(cooked.layerRevisions.Size() == 1);
+        CHECK(cooked.layerRevisions[0] == lampKey.Value());
+        const PrefabOverrideSet& set = cooked.overrides;
+        REQUIRE(set.added.Size() == 1);
+        CHECK(set.added[0].kind == PrefabAddedNodeKind::NestedInstance);
+        CHECK(set.added[0].prefab.asset == FixedId(PrefabId));
+        // [G, EditorValueScene] 값은 빠지고 [G, part] 값 하나가 남는다.
+        REQUIRE(set.values.Size() == 1);
+        const PrefabNodeAddress& kept = set.addresses[set.values[0].address - 1];
+        REQUIRE(kept.instancePath.Size() == 1);
+        CHECK(kept.instancePath[0] == NestedLayerNode);
+        CHECK(kept.node != ValueMarkerNode);
+        CHECK(ValidatePrefabOverrideSet(scene.env.allocator, set, PrefabOverrideSource::Caller));
+    }
+
+    // 모든 노드가 EditorOnly인 G.
+    PlacementScene marked("level-cook-nested-editor-only");
+    REQUIRE(marked.ready);
+    Guid markerNode{};
+    REQUIRE(AuthorSingleActorPrefab<SaveActor>(marked, HolderId, HolderPath, holderNode));
+    REQUIRE(AuthorSingleActorPrefab<EditorMarkerActor>(marked, EditorOnlyPrefabId,
+                                                       EditorOnlyPrefabPath, markerNode));
+    REQUIRE(SaveNestedPlacementLevel(marked, EditorOnlyPrefabId, markerNode, false, true));
+    InstancedStruct<> onlyEditor;
+    REQUIRE(SavedPlacement(marked, onlyEditor));
+    REQUIRE(onlyEditor.Get<PrefabPlacement>()->overrides.added.Size() == 2);
+    CookRig markedCook(marked.env.allocator, marked.env.types);
+    REQUIRE(markedCook.ready);
+    CookOutput out(marked.env.allocator);
+    CookCall call(marked, out);
     REQUIRE(call.Prepare(LevelId));
-    auto cooked = cook.prefab.CookPlacement(call.context, element);
-    REQUIRE(!cooked);
-    CHECK(cooked.Error() == ErrorCode::Unsupported);
-    CHECK(out.failure.code == AssetDiagnosticCode::PrefabOverridePathInvalid);
-    CHECK(out.failure.asset == FixedId(LevelId));
-    CHECK(out.failure.related == FixedId(PrefabId));
-    CHECK(logged.Count() == 1);
+    REQUIRE(markedCook.prefab.CookPlacement(call.context, onlyEditor));
+    const PrefabPlacement& cooked = *onlyEditor.Get<PrefabPlacement>();
+    REQUIRE(cooked.overrides.added.Size() == 1);
+    CHECK(cooked.overrides.added[0].kind == PrefabAddedNodeKind::NestedInstance);
+    CHECK(cooked.layerRevisions.Size() == 1);
 }
 
 // 배치 쿠커 없음(B1): 배치 쿠커를 걸지 않은 레벨 쿠킹은 저장 기록 그대로 쓰고 타입마다 Warning 한

@@ -5970,6 +5970,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::ComputedTarget::GetPartner",
+      "id": "47413c1e76a84e0b945cd288d7c5121b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::ComputedTarget::GetSpot",
       "id": "ce73d1de488a4ba992dff97a36647ad7",
       "aliases": [],

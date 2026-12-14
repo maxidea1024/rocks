@@ -135,8 +135,12 @@ AssetBrowserActions::AssetBrowserActions(Allocator& allocator, EditorAssetSessio
 
 AssetBrowserActions::~AssetBrowserActions() noexcept = default;
 
-bool AssetBrowserActions::ValidateName(Allocator& allocator, const AssetBrowserModel& model,
-                                       StringView path, StringView name, Text& error) noexcept {
+namespace {
+
+// 이름 검사 본체다(ValidateName·ValidateNewName 공용). selfKey는 허용할 자기 자신의 비교 키다(새
+// 이름이면 빈 값).
+bool CheckBrowserName(Allocator& allocator, const AssetBrowserModel& model, StringView directory,
+                      StringView selfKey, StringView name, Text& error) noexcept {
     if (name.IsEmpty()) {
         error = EmptyNameText;
         return false;
@@ -147,10 +151,9 @@ bool AssetBrowserActions::ValidateName(Allocator& allocator, const AssetBrowserM
         return false;
     }
 
-    auto source = ParseLogicalPath(allocator, path);
     String candidate(allocator);
-    const bool joined = source && candidate.TryAssign(source.Value().Directory()) &&
-                        candidate.TryAppend("/") && candidate.TryAppend(name);
+    const bool joined =
+        candidate.TryAssign(directory) && candidate.TryAppend("/") && candidate.TryAppend(name);
     auto parsed = joined ? ParseLogicalPath(allocator, candidate.View())
                          : Result<LogicalPath>::Failure(ErrorCode::InvalidArgument);
     if (!parsed) {
@@ -160,7 +163,7 @@ bool AssetBrowserActions::ValidateName(Allocator& allocator, const AssetBrowserM
 
     // 자기 자신(대소문자만 바꾸기)은 허용한다 — 이동이 이름을 바꾼다.
     const StringView key = parsed.Value().Key();
-    if (key == source.Value().Key()) {
+    if (!selfKey.IsEmpty() && key == selfKey) {
         return true;
     }
 
@@ -171,6 +174,22 @@ bool AssetBrowserActions::ValidateName(Allocator& allocator, const AssetBrowserM
     }
 
     return true;
+}
+
+} // namespace
+
+bool AssetBrowserActions::ValidateName(Allocator& allocator, const AssetBrowserModel& model,
+                                       StringView path, StringView name, Text& error) noexcept {
+    // 바꿀 항목 경로가 규칙 밖이면(계약 위반) 빈 디렉터리로 합친 후보가 경로 규칙에서 거부된다.
+    auto source = ParseLogicalPath(allocator, path);
+    return CheckBrowserName(allocator, model, source ? source.Value().Directory() : StringView(),
+                            source ? source.Value().Key() : StringView(), name, error);
+}
+
+bool AssetBrowserActions::ValidateNewName(Allocator& allocator, const AssetBrowserModel& model,
+                                          StringView folder, StringView name,
+                                          Text& error) noexcept {
+    return CheckBrowserName(allocator, model, folder, {}, name, error);
 }
 
 AssetBrowserFailureKind AssetBrowserActions::Classify(AssetBrowserActionKind action,

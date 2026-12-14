@@ -143,7 +143,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | AID44 | 태그 cooldown은 `BehaviorTreeComponent`가 태그 안정 id → 끝 시각 표로 갖고 component 수명 동안 둔다(8.19절) | UE `CooldownTagsMap`. 정확 일치라 사전 번호가 필요 없다 |
 | AID45 | 태그 소유 interface `ITagOwner`(Tags 모듈, `ROCKS_INTERFACE(NativeOnly)`)는 객체가 쥔 `TagIdSet` 포인터를 주고 판정 셋은 virtual이다(8.19절) | UE `IGameplayTagAssetInterface`. 복사하면 할당이다 |
 | AID46 | 소음은 `Actor::MakeNoise`가 World 처리기 자리 하나(`SetNoiseHandler`)로 보내고 AI5 hearing이 처리기를 건다(8.20절) | UE 정적 delegate를 World마다로. 내는 쪽과 듣는 쪽을 나눠 AI4c가 AI5를 기다리지 않는다 |
-| AID47 | PlayAnimation·PlaySound의 에셋은 상수 soft 참조다(값 또는 key 아님 — 8.21절) | blackboard Object key는 World handle이다(AID4) |
+| AID47 | PlayAnimation·PlaySound의 에셋은 값 또는 key가 아닌 상수다. PlayAnimation은 soft 참조(`SkeletalMeshComponent::PlayAnimation`이 받는 꼴), PlaySound는 BT 에셋의 hard 참조 `ObjectRef<SoundSource>`이고 template을 만들 때 `MakePlayable`로 재생 스냅숏을 만든다(8.21절, 개정 24) | blackboard Object key는 World handle이다(AID4). 에셋 → 에셋 hard 참조는 UE `USoundCue*`처럼 BT 에셋과 함께 적재된다. 실행 노드는 Registry 없이 스냅숏만 쓴다 |
 | AID48 | PlayAnimation 길이는 Tick이 지난 시간을 세고 클립 로드 뒤 `playLength`와 비교한다. PlaySound는 EngineAudio `SpawnSoundAttached`(autoDestroy component)를 더해 쓴다(8.21절) | 클립이 비동기 로드다. UE `SpawnSoundAttached`와 같은 수명(재생이 끝나면 사라지는 component) |
 
 ### 1.7 개정 이력
@@ -154,6 +154,9 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 - 개정 20(2026-12-14): AI4b1 구현 — 구현에서 정한 세부를 8.16절에 반영(노드 몫 task 끝내기, task 찾기, AutonomousAi task 대기열, MoveTo filter·로그, 설정 읽기, 시험).
 - 개정 21(2026-12-14): AI4b2 구현 — 구현에서 정한 세부를 8.17절에 반영(기본 key SelfActor, 공용 도우미, KeepInCone 중단, DoesPathExist·RotateToFace·DefaultFocus 세부, 시험).
 - 개정 22(2026-12-14): AI4c 설계 — AI4c1·AI4c2 나눔, 태그 cooldown 저장소·`ITagOwner`·태그 노드 4, 소음 보고(World 처리기)·MakeNoise, PlayAnimation·PlaySound·`SpawnSoundAttached`(8.18–8.23절), 결정 AID43–AID48, 이름 대응, AI5 선행.
+- 개정 23(2026-12-14): AI4c1 구현 — 구현에서 정한 세부를 8.24절에 반영(World 밖 cooldown, 공용 도우미, 노드 파일, 실패 로그, 실행 값 설명, 시험 fixture).
+- 개정 24(2026-12-14): AI4c2 설계 바로잡음 — PlaySound 사운드를 hard 참조 `ObjectRef<SoundSource>`와 만들 때 재생 스냅숏으로(8.21절, AID47). 처음 설계의 soft 참조는 BT 실행 노드에 적재 경로가 없었다.
+- 개정 25(2026-12-14): AI4c2 구현 — 구현에서 정한 세부를 8.25절에 반영(파일·모듈 의존, PlayAnimation 첫 Tick과 loader 없는 World, 설명, 스냅숏 allocator, EngineAudio autoDestroy 콜백, 시험). AI4 끝.
 - 개정 16(2026-12-12): AI3b 구현 — 구현에서 정한 세부를 7.12절에 반영(`OwnerController`, `AiMoveDefaults` 헤더, `AiOptionFlag` 리플렉션, 구독 실패 처리, 연속 추적 Tick 표지 시점).
 - 개정 15(2026-12-12): AI3a 구현 — 구현에서 정한 세부를 7.11절에 반영(task 할당기, component 수명·끊기, Tick 단계, native 파생 interface 표, AiController getter 이름).
 - 개정 14(2026-12-12): AI3 설계 — AI3a·AI3b 나눔, `GameplayTasks` 모듈 형식·자원 집합·owner interface·`GameplayTask`·`GameplayTasksComponent`·`GameplayTaskClaimResource`, Gameplay 연결(AiController owner·Possess 때 component·주장 자원 잠금·`ClaimTaskResource`, 경로 추종 자원 잠금), `AiTask`·`AiTaskMoveTo`(7장), 결정 AID31–AID35, 이름 대응.

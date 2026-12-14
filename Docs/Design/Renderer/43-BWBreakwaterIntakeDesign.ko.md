@@ -70,7 +70,7 @@ UE 근거(UE/Source/Runtime/Renderer/Private/ShadowSetup.cpp, Shadows/CSMSceneEx
 
 Rocks 결정:
 
-- **BW3a local 광원 캐시.** `RenderInstanceDesc`에 이동성(정적·움직임)을 둔다(호스트가 컴포넌트 Mobility로 채운다 — 기본 움직임). 렌더러는 광원별 항목(정적 깊이 텍스처·투영·크기·마지막 사용 프레임)을 두고 위 UE 규칙대로 정한다. CVar `render.shadow.cache_whole_scene`(기본 1)·`render.shadow.whole_scene_cache_mb`(기본 150).
+- **BW3a local 광원 캐시.** 이동성은 기존 `RenderInstanceMovable` 플래그다(RenderSceneSubsystem이 컴포넌트 Mobility Movable로 채운다). 렌더러는 광원별 항목(정적 깊이 텍스처·투영·크기·마지막 사용 프레임)을 두고 위 UE 규칙대로 정한다. CVar `render.shadow.cache_whole_scene`(기본 1)·`render.shadow.whole_scene_cache_mb`(기본 150).
 - **BW3b CSM 캐시.** UE처럼 CVar `render.shadow.csm_caching` 기본 0으로 넣고 단별 항목·완전 일치 재사용까지만 한다. scrolling은 후속(주의).
 - BW 고정 영역(`fixedCenter`·`fixedRadius`)은 들이지 않는다. Breakwater 비교실은 BW3a(local)와 BW3b(CSM 캐시 켬, 카메라 정지 구간 재사용)로 같은 이득을 얻는다.
 
@@ -124,6 +124,61 @@ BW4 뒤 36장 개정 절을 따로 쓴다(BW5 설계). 들일 후보는 정적·
   - 주의: 주입 상수의 페이지 위치는 카메라 상대(translated world)다. 창이 그대로인 채 카메라만 움직이면 이어 쓴 radiance는 새 카메라 기준 재계산과 부동소수 반올림만큼 다를 수 있다(값은 같은 world 위치의 같은 식).
   - 형식 넷 PASS다: 장면 V radiance 최대 차 0.0041(Vulkan 0.0010 — B4 하드웨어 삼선형 뒤에도 기존 허용 안), 반사 1회 run의 직접광 프레임 재주입 단계 0x0이고 이어 쓴 radiance가 CPU 주입 참조와 맞는다. 장면 Y 보수 깊이 끔 첫 프레임 차 0(병렬 최소가 기존과 같다).
 - **시험.** 기존 대조가 그대로다(직접광 장면들, 장면 Y 보수 깊이, 장면 V). B3 단위 시험: `ChangedLevels`(같은 입력 0, 점유 해제·창 이동 시 그 단계). B3 Sandbox: 장면 V의 변경 없는 둘째 프레임 radiance = 전체 재주입 결과(byte).
+
+#### 43.5b BW2 세부(개정 368)
+
+- **셰이더.** `DeferredLighting.rsf`에 셋째 진입점 `DeferredDefaultLitPixel`을 둔다(BW/8cba48c72). 범용 `DeferredLightingPixel`과 같은 해독 뒤 shading model을 상수 DefaultLit으로 두어, 컴파일러가 다른 모델 분기(투과·hair·clear coat 등)와 그 레지스터를 지운다. 출력 알파(산란 휘도)는 0이다. Unlit 픽셀은 두 진입점 모두 `DeferredPixelSkipped`가 먼저 거른다.
+- **타입.** `DeferredDefaultLitPixelType`("DeferredDefaultLitPixel") — 경로 Deferred, 퍼뮤테이션은 범용 조명 PS와 같다(ClearCoat 아래 법선·Eye 홍채 법선 — 넷). 엔진 타입 수 110 → 111, Deferred 전용 조합 +4.
+- **열기.** 같은 원문이라 Deferred 쿠킹에 늘 함께 있다. 범용 PS가 열렸는데 이 PS가 없으면 옛 쿠킹이다. 그러면 반사 합성 PS와 같은 규칙으로 Error 로그를 남기고 `Open`이 Unsupported로 실패한다(BW의 "범용 PS 유지" 대체는 들이지 않는다).
+- **선택.** 공개 순수 함수 `DeferredLightingUsesDefaultLitPixel(shadingModelMask, hasGBufferD)`(DeferredLightingGpu.h)다. mask가 0이 아니고 DefaultLit·Unlit 비트만 있으며 GBuffer D가 없으면 참이다. mask는 view base pass 묶음의 shading model OR(32.6.13절 — UE `ShadingModelMaskInView`)이다. 근거는 UE 모바일 Deferred "DefaultLit만" 경로다(43.3.3절). 진단으로 `RendererSceneOutput::deferredLightingDefaultLit`을 둔다.
+- **시험.** 단위: 선택 함수 표(0·DefaultLit·DefaultLit|Unlit·Unlit만·DefaultLit|Subsurface·GBuffer D 있음). 타입 시험의 수 갱신. Sandbox: 장면 G의 DefaultLit만 보는 Deferred view(`ShadingModelLoneView`)가 전용 PS를 쓰고(진단 참) 기존 대조가 그대로이고, 여러 모델을 보는 Deferred view는 범용 PS(진단 거짓)다.
+
+- **BW2 구현 기록(개정 369).** 설계대로다. 전용 PS가 없는 옛 쿠킹은 Error 로그 뒤 `Open`이 Unsupported로 실패한다. 단위 `RendererGBuffer_DefaultLitLightingSelection`(7경우)과 타입 수 시험이 통과한다. 장면 G에서 DefaultLit만 보는 Deferred view는 전용 PS를 쓰고, D 모델을 그린 Deferred view는 범용 PS를 쓴다. GLES는 렌더 타깃이 5 미만이라 D 모델을 Deferred에서 그리지 않으므로 그 view도 전용 PS다(맞는 동작 — 시험 기대값을 형식 능력에 맞춤). 기존 픽셀 대조가 그대로다(형식 넷 PASS).
+
+#### 43.5c BW3a 세부(개정 370)
+
+- **캐시 단위.** local 그림자 view 하나(spot 하나, point 면 여섯 — `ShadowViewSetup`)마다 항목 하나를 둔다. 키는 (광원 행, 면 번호)다. 항목은 다음을 갖는다.
+  - 정적 깊이 텍스처(타일 한 변 `tileResolution`², atlas 형식 — export handle)
+  - 투영 서명(origin·축 셋·cotHalfFov·near·far·안쪽·타일 해상도·깊이 bias 셋)
+  - 정적 시전 서명(아래), 마지막 사용 시각(초 — view 0 realTime)
+- **자주 움직이는 물체.** UE "often moving"(Movable ∨ 캐시 후보 아님 — WPO 머티리얼은 후보 아님)이다. Rocks는 `RenderInstanceMovable`, skinned 인스턴스, WPO 머티리얼 section이 있는 행(`RenderScene::OcclusionExempt`)이 자주 움직이는 물체다. 나머지 그림자 시전 물체가 정적이다.
+  - `Renderer::BuildShadows`는 local view마다 시전 행을 정적 먼저, 움직임 뒤로 이어 붙여 묶음을 만든다. 범위(`ShadowViewBatches`)에 정적 depth·material 묶음 수를 더한다. 캐시를 쓰지 않으면 지금처럼 범위 전체를 그린다.
+  - CSM 단은 나누지 않는다(BW3b).
+- **정적 시전 서명.** local view마다 정적 시전 행과 그 행의 `RenderScene::DirtyFrame` 쌍의 목록(행 순)을 `ShadowFrame`에 둔다. 항목은 만들 때의 목록을 그대로 저장하고 다음 프레임에 정확히 비교한다(해시 아님 — 충돌 없음).
+  - 목록이 다르면 정적 시전 물체가 추가·제거·이동됐거나, 메시·플래그·section 머티리얼이 바뀌었거나, 광원 영향 밖으로 나갔다는 뜻이다. UE 광원-물체 interaction 생성·파괴의 flush와 같은 범위다.
+  - 머티리얼 내용 변경은 행 변경 프레임을 바꾸지 않는다. 그래서 `Renderer` 머티리얼 revision(머티리얼 추가·갱신·제거·판정 문맥 변경 때 오른다)을 함께 비교한다.
+  - 자주 움직이는 물체의 변화는 목록에 없으니 캐시를 깨지 않는다(UE와 같다).
+- **프레임 판정.** UE `ComputeWholeSceneShadowCacheModes`와 같다. 순수 함수 `ChooseShadowCacheMode`가 정한다. CVar `render.shadow.cache_whole_scene`이 끔이면 전부 캐시 없음이다.
+  - 항목 없음: 예산(`render.shadow.whole_scene_cache_mb`, 기본 150) 안이면 "정적 그림 + 복사 + 움직임"(항목을 만든다)이다. 넘으면 캐시 없음(범위 전체)이다.
+  - 항목 있음 + 투영 서명·정적 시전 서명·머티리얼 revision 같음 + 텍스처 Ready: "복사 + 움직임"이다.
+  - 투영 서명이 다름(광원 이동·회전·반경, 해상도 변경): 항목을 버리고 같은 프레임에 다시 만든다(예산 안이면 — 위 "항목 없음"과 같다).
+    - 주의: UE는 해상도만 줄어든 경우 0.5 guard band 안이면 옛 맵을 쓴다. Rocks는 atlas 타일 크기가 맞아야 해서 다시 만든다.
+  - 정적 시전 서명·머티리얼 revision만 다름: 다시 정적 그림이다.
+- **그리기.**
+  - 정적 그림: 그 항목 텍스처를 깊이 대상(지우기 1)으로 정적 범위를 그린다(항목마다 pass 하나 — atlas pass 앞).
+  - 복사: atlas pass 안에서 타일 viewport에 새 엔진 PS `ShadowCacheCopyPixel`을 그린다. 전체 화면 삼각형으로 캐시 텍스처를 Load해 `SV_Depth`로 쓴다(UE `CopyCachedShadowMap`). 그 뒤 움직임 범위를 그린다.
+  - 같은 프레임에 만든 항목도 같은 경로로 복사한다(atlas 결과가 캐시 없음과 같다).
+- **해제.** 다음 경우 항목을 retire한다(UE `CSMSceneExtension`).
+  - 그 광원의 그림자 view가 이번 프레임에 없음이 2초(`ShadowCacheUnusedSeconds`) 이어짐
+  - 광원 행 제거
+  - 장면 해제
+  - CVar 끔
+- **시험.**
+  - 단위(EngineTests):
+    - 판정 함수 표: 없음·예산 초과·유효·투영 다름·시전 다름·revision 다름·텍스처 미준비·CVar 끔
+    - 정적·움직임 분류: Movable·skinned·WPO는 움직임
+    - `BuildShadows` 범위: 정적 먼저, 정적 묶음 수, 서명 목록
+  - Sandbox 장면 SC(그림자 캐시 — 바닥·정적 상자·Movable 상자·spot과 point 하나씩, 프레임 넷), 캐시 켬 run과 끔 run:
+    - (1) 첫 프레임: 정적 그림
+    - (2) 변경 없음: 복사 + 움직임
+    - (3) Movable 상자 이동: 복사 + 움직임
+    - (4) 정적 상자 이동: 정적 그림
+  - 프레임마다 장면 색 byte가 두 run에서 같다. 캐시 방식은 진단 `RendererGpu::LastFrameShadowCacheModes`로 단언한다.
+- **나눔.** BW3a1(CPU — 분류·범위·서명·머티리얼 revision, GPU 동작 그대로)과 BW3a2(GPU 캐시·복사 PS·판정·설정·장면 SC)로 나눈다.
+- **BW3a1 구현 기록(개정 371).** `ShadowCasterOftenMoving`·`ShadowStaticCaster`·`ShadowFrame::staticCasters`·`ShadowViewBatches` 정적 몫·`Renderer::MaterialRevision`을 넣었다.
+  - local view의 묶음은 정적 몫 → 움직임 몫 순이다. 그리기는 아직 범위 전체다. 깊이만 쓰는 pass라 묶음 순서가 바뀌어도 atlas가 같다(D3D12 self-test 그대로).
+  - 단위 `RenderScene_ShadowCasterOftenMoving`이 통과한다. 범위·서명은 BW3a2 장면 SC가 GPU 결과로 본다.
+- **설정.** `ShadowSettings::cacheWholeScene`(기본 참)·`wholeSceneCacheMb`(기본 150 — UE 기본)다. CVar `render.shadow.cache_whole_scene`·`render.shadow.whole_scene_cache_mb`와 `ShadowCacheSettingsFromCVars`를 둔다. 호스트 연결은 다른 렌더 설정처럼 RS-T6에서 한다.
 
 ### 43.6 완료 기준과 알림
 

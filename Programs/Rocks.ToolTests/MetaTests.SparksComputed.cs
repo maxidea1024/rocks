@@ -5,7 +5,7 @@ namespace Rocks.ToolTests;
 
 // meta 시험 중 Sparks binding schema의 계산 속성(Docs/Design/SparksBinding.ko.md EI1d B30–B38) 시험이다: ScriptGetter·ScriptSetter 접근자
 // 쌍의 `fields` 항목(리플렉션 필드 뒤 getter 선언 순서, key 순서, readWrite·읽기 전용, Notify getter의 changed, 접근자는 functions에 없음),
-// descriptor schema 11의 flag·scriptName, 거부 사례마다 RMC2603–RMC2609.
+// descriptor schema 11의 flag·scriptName, ScriptNonNull getter의 `?` 없는 타입(개정 14), 거부 사례마다 RMC2603–RMC2609.
 internal static partial class MetaTests
 {
     private const string LevelGetter = "ROCKS_FUNCTION(Pure, ScriptGetter = \"Level\") rocks::int32 GetLevel() const noexcept;\n";
@@ -30,6 +30,7 @@ internal static partial class MetaTests
                 "ROCKS_FUNCTION(ScriptSetter = \"Title\") void SetTitle(const rocks::String& value) noexcept;\n" +
                 LevelSetter +
                 "ROCKS_FUNCTION(Pure, ScriptGetter = \"Owner\") rocks::WeakObjectRef<Thing> GetOwner() const noexcept;\n" +
+                "ROCKS_FUNCTION(Pure, ScriptGetter = \"Root\", ScriptNonNull) rocks::WeakObjectRef<Thing> GetRoot() const noexcept;\n" +
                 "ROCKS_FUNCTION(ScriptCallable) void Jump() noexcept;"));
             using (JsonDocument schema = JsonDocument.Parse(File.ReadAllBytes(probe.BindingSchema)))
             {
@@ -46,7 +47,8 @@ internal static partial class MetaTests
                     $"name=\"Score\",id=\"{score}\",type=\"int32\"",
                     $"name=\"Level\",type=\"int32\",access=\"readWrite\",computed=true,getter=\"{Id("GetLevel")}\",setter=\"{Id("SetLevel")}\"",
                     $"name=\"Title\",type=\"string\",access=\"readWrite\",computed=true,getter=\"{Id("GetTitle")}\",setter=\"{Id("SetTitle")}\",changed=true",
-                    $"name=\"Owner\",type=\"Thing?\",computed=true,getter=\"{Id("GetOwner")}\""
+                    $"name=\"Owner\",type=\"Thing?\",computed=true,getter=\"{Id("GetOwner")}\"",
+                    $"name=\"Root\",type=\"Thing\",computed=true,getter=\"{Id("GetRoot")}\""
                 ];
                 Verify.That(shapes.SequenceEqual(expected.Select(Compact)), "fields:\n" + string.Join("\n", shapes));
                 string[] exposed = [.. thing.GetProperty("functions").EnumerateArray().Select(function => function.GetProperty("name").GetString() ?? "")];
@@ -62,11 +64,13 @@ internal static partial class MetaTests
             Verify.Equal(0, compiled.ExitCode, "generated code compiles: " + compiled.StdOut + compiled.StdErr);
         });
 
-        // 지정자 조합(RMC2603): 함수 노출과 함께, 부속 지정자, getter와 setter 함께.
+        // 지정자 조합(RMC2603): 함수 노출과 함께, 부속 지정자, getter와 setter 함께, 객체 참조가 아닌 ScriptNonNull getter, ScriptNonNull setter.
         AddRejectGroup(context, "Meta.SparksComputedSpecifiers", [
             SparksFunctionThing("ROCKS_FUNCTION(Pure, ScriptCallable, ScriptGetter = \"Level\") rocks::int32 GetLevel() const noexcept;"),
             SparksFunctionThing("ROCKS_FUNCTION(Pure, ScriptName = \"Lv\", ScriptGetter = \"Level\") rocks::int32 GetLevel() const noexcept;"),
-            SparksFunctionThing("ROCKS_FUNCTION(ScriptGetter = \"Level\", ScriptSetter = \"Level\") void SetLevel(rocks::int32 value) noexcept;")],
+            SparksFunctionThing("ROCKS_FUNCTION(ScriptGetter = \"Level\", ScriptSetter = \"Level\") void SetLevel(rocks::int32 value) noexcept;"),
+            SparksFunctionThing("ROCKS_FUNCTION(Pure, ScriptGetter = \"Level\", ScriptNonNull) rocks::int32 GetLevel() const noexcept;"),
+            SparksFunctionThing(LevelGetter + "ROCKS_FUNCTION(ScriptSetter = \"Level\", ScriptNonNull) rocks::Result<void> SetLevel(rocks::int32 value) noexcept;")],
             "RMC2603", "");
         // 속성 이름 형식(RMC2604).
         AddRejectGroup(context, "Meta.SparksComputedNames", [
@@ -108,7 +112,9 @@ internal static partial class MetaTests
             SparksFunctionThing(LevelSetter),
             SparksFunctionThing(LevelGetter + "ROCKS_FUNCTION(Pure, ScriptGetter = \"Level\") rocks::int32 Peek() const noexcept;"),
             SparksFunctionThing(LevelGetter + LevelSetter + "ROCKS_FUNCTION(ScriptSetter = \"Level\") void Poke(rocks::int32 value) noexcept;"),
-            ComputedChild(LevelGetter, LevelSetter)],
+            ComputedChild(LevelGetter, LevelSetter),
+            SparksFunctionThing("ROCKS_FUNCTION(Pure, ScriptGetter = \"Level\", ScriptNonNull) rocks::WeakObjectRef<Thing> GetLevel() const noexcept;\n" +
+                "ROCKS_FUNCTION(ScriptSetter = \"Level\") void SetLevel(rocks::WeakObjectRef<Thing> value) noexcept;")],
             "RMC2609", "Level");
     }
 }

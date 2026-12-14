@@ -10,6 +10,8 @@ inline constexpr usize ShellCommandSetCount = 4;
 inline constexpr ui::KeyChord SaveLevelChord{.key = input::Key::S, .control = true};
 // Open Level 기본 단축키다(UE FGlobalEditorCommonCommands::OpenLevel과 같은 Ctrl+O).
 inline constexpr ui::KeyChord OpenLevelChord{.key = input::Key::O, .control = true};
+// New Level 단축키다(UE FLevelEditorCommands::NewLevel Ctrl+N — 38장 세부 4).
+inline constexpr ui::KeyChord NewLevelChord{.key = input::Key::N, .control = true};
 // 에셋 창 Save 기본 단축키다(UE FAssetEditorCommonCommands::SaveAsset과 같은 Ctrl+S — MainFrame과
 // 관계없는 셋이라 충돌하지 않는다).
 inline constexpr ui::KeyChord SaveAssetChord{.key = input::Key::S, .control = true};

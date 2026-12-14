@@ -161,6 +161,20 @@ float4 DeferredLightingPixel(float4 svPosition : SV_Position) : SV_Target0 {
     return float4(LightingSplitSum(direct) * preExposure, scatter);
 }
 
+// DefaultLit 전용 직접광이다(Renderer 43.5b절 BW2 — view의 base pass 모델이 DefaultLit·Unlit뿐일 때, UE 모바일 Deferred
+// "DefaultLit만" 경로). 같은 해독 뒤 shading model을 상수로 두어 다른 모델의 분기·레지스터를 지운다. Unlit 픽셀은
+// DeferredPixelSkipped가 거르고 산란 알파는 0이다.
+float4 DeferredDefaultLitPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    if (DeferredPixelSkipped(svPosition)) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+
+    DirectLightingSurface lit = DecodeDeferredPixel(svPosition).lit;
+    lit.shading.shadingModel = ShadingModelDefaultLit;
+    const LightingSplit direct = EvaluateDirectLighting(lit);
+    return float4(LightingSplitSum(direct) * preExposure, 0.0);
+}
+
 // SSR 텍스처 texel이다(SSR 없는 view는 1×1 0 — 크기 안으로 자른다).
 int2 DeferredSsrTexel(float4 svPosition) {
     uint width = 0u;
