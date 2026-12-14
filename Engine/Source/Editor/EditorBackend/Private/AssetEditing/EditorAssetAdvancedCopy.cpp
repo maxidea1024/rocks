@@ -1,4 +1,5 @@
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetRuntime/AssetDiagnostic.h>
 #include <Base/Guid.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
@@ -99,6 +100,7 @@ Result<void> EditorAssetSession::AdvancedCopy(Span<const AssetCopyRequest> items
         } else {
             auto owner = Packages().FindPathOwner(entry.source, AssetId{});
             if (!owner) {
+                (void)report.path.TryAssign(entry.source.Text());
                 return Result<void>::Failure(owner.Error());
             }
 
@@ -119,6 +121,7 @@ Result<void> EditorAssetSession::AdvancedCopy(Span<const AssetCopyRequest> items
 
         auto free = IsPathFree(entry.target);
         if (!free) {
+            (void)report.path.TryAssign(entry.target.Text());
             return Result<void>::Failure(free.Error());
         }
 
@@ -149,6 +152,12 @@ Result<void> EditorAssetSession::AdvancedCopy(Span<const AssetCopyRequest> items
     });
 
     if (auto reserved = report.copied.TryReserve(entries.Size()); !reserved) {
+        return reserved;
+    }
+
+    // 이번에 만든 사본 id다(되돌리기 peers — 사본끼리의 참조가 휴지통 삭제를 막지 않게).
+    Array<AssetId> made(*allocator_);
+    if (auto reserved = made.TryReserve(entries.Size()); !reserved) {
         return reserved;
     }
 
@@ -183,39 +192,72 @@ Result<void> EditorAssetSession::AdvancedCopy(Span<const AssetCopyRequest> items
             break;
         }
 
+        (void)made.TryPushBack(result.id);
         step.Clear();
         step.id = result.id;
-        if (auto assigned = step.path.TryAssign(result.path.View()); !assigned) {
-            Log::Warning(LogEditorBackend,
-                         "The advanced copy of '{Path}' succeeded but could not be recorded for "
-                         "undo ({Error})",
-                         entry.source.Text(), ErrorCodeName(assigned.Error()));
-        } else {
+        bool kept = static_cast<bool>(step.path.TryAssign(result.path.View()));
+        if (kept) {
             Record(AssetOperationKind::Duplicate, entry.source.Text(), false, step);
-            recorded += step.recorded ? 1 : 0;
+            kept = step.recorded;
         }
 
+        if (!kept) {
+            // 되돌릴 단계가 없는 사본은 바로 지우고 묶음 전체를 실패로 되돌린다(기록 하나 계약).
+            Log::Error(LogEditorBackend,
+                       "The advanced copy of '{Path}' could not be recorded for undo; the copy is "
+                       "rolled back",
+                       entry.source.Text());
+            AssetOperationReport removal(*allocator_);
+            if (auto removed =
+                    DeleteCore(result.path.View(), AssetDeleteMode::Normal, removal, made.View());
+                !removed) {
+                Log::Error(LogEditorBackend,
+                           "The unrecorded copy '{Path}' could not be removed ({Error}, "
+                           "{Diagnostic}); it stays and is not in the undo history",
+                           result.path.View(), ErrorCodeName(removed.Error()),
+                           AssetDiagnosticName(removal.diagnostic.code));
+            }
+
+            outcome = Result<void>::Failure(ErrorCode::OutOfMemory);
+            report.path.Clear();
+            (void)report.path.TryAssign(entry.source.Text());
+            break;
+        }
+
+        ++recorded;
+        // 자리는 미리 잡았다.
         auto copied = report.copied.TryEmplaceBack(*allocator_);
-        if (copied) {
-            copied.Value()->id = result.id;
-            (void)copied.Value()->path.TryAssign(result.path.View());
+        copied.Value()->id = result.id;
+        if (auto assigned = copied.Value()->path.TryAssign(result.path.View()); !assigned) {
+            outcome = Result<void>::Failure(assigned.Error());
+            report.path.Clear();
+            (void)report.path.TryAssign(entry.source.Text());
+            break;
         }
     }
 
-    // 실패하면 이번에 남긴 단계를 뒤에서부터 되돌린다(없는 id를 가리키는 사본이 남지 않게).
+    // 실패하면 이번에 남긴 단계를 뒤에서부터 되돌린다(없는 id를 가리키는 사본이 남지 않게 —
+    // 이번 사본들이 peers라 앞 사본이 뒤 사본을 참조해도 지운다).
     if (!outcome) {
         AssetOperationReport revert(*allocator_);
         for (; recorded != 0; --recorded) {
-            if (auto reverted = RevertGroupStep(revert); !reverted) {
+            if (auto reverted = RevertGroupStep(revert, made.View()); !reverted) {
                 Log::Error(LogEditorBackend,
                            "{Count} advanced copy result(s) could not be removed after the copy "
-                           "failed ({Error}); undo removes them",
-                           recorded, ErrorCodeName(reverted.Error()));
+                           "failed ({Error}, {Diagnostic} '{Path}'); they stay and undo removes "
+                           "them",
+                           recorded, ErrorCodeName(reverted.Error()),
+                           AssetDiagnosticName(revert.diagnostic.code), revert.path.View());
                 break;
             }
         }
 
-        report.copied.Clear();
+        // 남은 사본(되돌리지 못한 앞 단계 — 기록에 있다)만 결과에 둔다.
+        while (report.copied.Size() > recorded) {
+            (void)report.copied.TryPopBack();
+        }
+
+        report.recorded = recorded != 0;
     }
 
     group.Value().End();

@@ -514,6 +514,11 @@ private:
         // 함께 복사한 에셋을 가리키면 사본 id로 쓴다(A2k — 객체 경로는 그대로다).
         const ImportPackage package{RemappedReferenceId(remap_, asset.Value()),
                                     representative.Value(), type.Value().Id()};
+        // 바꾸기로 두 패키지가 한 id가 되면(to가 바꾸지 않은 다른 참조 대상의 id) 거부한다.
+        if (!remap_.IsEmpty() && types_.Contains(package.asset.value)) {
+            return Result<ImportPackage>::Failure(ErrorCode::InvalidArgument);
+        }
+
         if (auto inserted = packages_.Insert(outermost, package); !inserted) {
             return Result<ImportPackage>::Failure(inserted.Error());
         }
@@ -1214,6 +1219,31 @@ Result<void> ValidateOptions(Allocator& scratch, const PackageWriteOptions& opti
             !GuidLess(options.referenceRemap[index - 1].from.value, entry.from.value)) {
             return InvalidOption<void>();
         }
+
+        // to는 표의 어느 from도 아니다(바뀐 id가 다른 패키지의 지금 id와 겹치지 않게).
+        if (!(RemappedReferenceId(options.referenceRemap, entry.to) == entry.to)) {
+            return InvalidOption<void>();
+        }
+    }
+
+    // to끼리 겹치지 않는다(두 패키지가 한 id로 합쳐지지 않게).
+    if (options.referenceRemap.Size() > 1) {
+        Array<Guid> targets(scratch);
+        if (auto reserved = targets.TryReserve(options.referenceRemap.Size()); !reserved) {
+            return reserved;
+        }
+
+        for (const PackageAssetRemap& entry : options.referenceRemap) {
+            (void)targets.TryPushBack(entry.to.value);
+        }
+
+        targets.Sort(
+            [](const Guid& left, const Guid& right) noexcept { return GuidLess(left, right); });
+        for (usize index = 1; index < targets.Size(); ++index) {
+            if (targets[index - 1] == targets[index]) {
+                return InvalidOption<void>();
+            }
+        }
     }
 
     for (usize index = 1; index < options.customVersions.Size(); ++index) {
@@ -1414,7 +1444,8 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
     // 바꾸기 표(A2k): 지금 id 항목은 사본 id로만 갈 수 있고(여러 사본이 같은 표를 쓴다 — 자기
     // 참조는 duplicateId가 바꾼다), 다른 항목은 사본 id로 갈 수 없다(사본이 자기를 import한다).
     for (const PackageAssetRemap& entry : options.referenceRemap) {
-        if ((entry.from == self.Value()) != (entry.to == options.duplicateId)) {
+        if ((entry.from == self.Value()) != (entry.to == options.duplicateId) ||
+            entry.to == self.Value()) {
             return InvalidOption<Out>();
         }
     }

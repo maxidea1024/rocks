@@ -10,6 +10,7 @@
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/FilePackageBulkStore.h>
 #include <AssetRuntime/PackageReader.h>
+#include <Core/Algorithms.h>
 #include <Core/Time/DateTime.h>
 #include <TestSupport/NFailAllocator.h>
 
@@ -1038,9 +1039,10 @@ TEST(AssetDuplicate_RealDisk) {
 // 참조를 고쳐 쓰는 복제(Docs/Design/AssetSystem 7.1절 26 A2k): 지정 id로 Base를 먼저 복사하고
 // Hero를 같은 바꾸기 표(Base → 사본, 자기 항목 Hero → 사본)로 복사하면, 사본 Hero의 Hard
 // 의존·import는 Base 사본이고 표에 없는 EditorOnly Derived·Soft SoftOnly는 그대로다. 색인 의존도
-// 같다. 사본을 열면 Hard 닫힘이 Base 사본을 열고 원래 Base는 열지 않는다. 원본 파일은 그대로다.
-// 지정 id가 색인에 있으면 DuplicateAssetId(related = 그 id), 표 규칙 위반은 InvalidArgument이고 둘
-// 다 아무것도 쓰지 않는다.
+// 같다. 사본을 열면 Hard 닫힘이 Base 사본을 열고 원래 Base는 열지 않는다. 원본 파일·열린 원본
+// 정보(지문·dirty)는 그대로다. 지정 id가 색인에 있거나 집합에 열려 있으면(저장하지 않은 새
+// 패키지) DuplicateAssetId(related = 그 id), 표 규칙 위반은 InvalidArgument이고 모두 아무것도 쓰지
+// 않는다.
 TEST(AssetDuplicate_RemapsReferences) {
     constexpr uint64 BaseCopyId = 0xf50;
     constexpr uint64 HeroCopyId = 0xf51;
@@ -1071,6 +1073,13 @@ TEST(AssetDuplicate_RemapsReferences) {
         scene.lock, AssetDuplicateRequest{"/Game/Dir/Hero", "/Game/Kit/Hero", heroCopy, remap},
         result));
     CHECK(result.id == heroCopy);
+
+    // 열린 원본 정보는 그대로다(복제는 원본을 dirty로 만들지 않고 지문도 색인 항목 그대로다).
+    const EditorPackageInfo* heroInfo = service.Packages().Find(FixedId(HeroId));
+    auto heroEntry = service.Index().FindById(FixedId(HeroId));
+    REQUIRE(heroInfo != nullptr && heroEntry);
+    CHECK(!heroInfo->dirty && !heroInfo->unsaved &&
+          heroInfo->fingerprint == heroEntry.Value()->fingerprint);
 
     auto copied = ReadFile(env, scene, "Content/Kit/Hero.rasset");
     REQUIRE(copied);
@@ -1128,12 +1137,87 @@ TEST(AssetDuplicate_RemapsReferences) {
           failure.code == AssetDiagnosticCode::DuplicateAssetId &&
           failure.related == FixedId(VillainId) && !scene.files.Has("Content/Kit/Leaf.rasset"));
 
+    // 지정 id가 집합에 열린 저장하지 않은 새 패키지의 id: DuplicateAssetId, 아무것도 쓰지 않는다.
+    constexpr uint64 UnsavedId = 0xf52;
+    auto unsavedPath = ParseLogicalPath(env.allocator, "/Game/Kit/Fresh");
+    REQUIRE(unsavedPath);
+    REQUIRE(service.Packages().Create(unsavedPath.Value(), IdOf<TestAsset>(), FixedId(UnsavedId)));
+    failure = AssetDiagnostic{};
+    auto opened = service.Duplicate(
+        scene.lock, AssetDuplicateRequest{"/Game/Leaf", "/Game/Kit/Leaf", FixedId(UnsavedId), {}},
+        result, nullptr, &failure);
+    CHECK(!opened && opened.Error() == ErrorCode::AlreadyExists &&
+          failure.code == AssetDiagnosticCode::DuplicateAssetId &&
+          failure.related == FixedId(UnsavedId) && !scene.files.Has("Content/Kit/Leaf.rasset"));
+
     // 표 규칙 위반(정렬 아님): InvalidArgument, 아무것도 쓰지 않는다.
     const PackageAssetRemap unsorted[] = {remap[1], remap[0]};
     auto rejected = service.Duplicate(
         scene.lock, AssetDuplicateRequest{"/Game/Leaf", "/Game/Kit/Leaf", {}, unsorted}, result);
     CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument &&
           !scene.files.Has("Content/Kit/Leaf.rasset"));
+    CHECK(Matches(env, scene, service.Index()));
+}
+
+// 값 그래프 본문 대표의 바꾸기 복제(A2k 2 — 본문 안 참조는 아직 바꾸지 못한다, Strata PA1f3):
+// 대표 타입이 valueGraphRepresentative(여기서는 TestAsset에 단다)이고 사본이 함께 복사한 다른
+// 사본을 참조하면 Unsupported(related = 그 사본 id)이고 파일·색인 항목이 없다. 같은 표라도 다른
+// 사본을 참조하지 않는 원본(Hero — Base·Derived·SoftOnly는 표에 없다)은 쓴다. 표지 없는
+// 타입(BaseGameAsset)은 표를 그대로 따른다.
+TEST(AssetDuplicate_RemapRejectsValueGraphBody) {
+    constexpr uint64 HeroCopyId = 0xf61;
+    constexpr uint64 VillainCopyId = 0xf62;
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    DuplicateScene scene(env, sources, "duplicate-remap-value-graph");
+    REQUIRE(scene.ready);
+    AssetService service(env.allocator, scene.layout, scene.Config(env));
+    REQUIRE(service.Initialize());
+    AssetTypeHooks flag;
+    flag.valueGraphRepresentative = true;
+    auto registration = scene.hooks.Register(IdOf<TestAsset>(), flag);
+    REQUIRE(registration);
+
+    const AssetId heroCopy = FixedId(HeroCopyId);
+    const AssetId villainCopy = FixedId(VillainCopyId);
+    PackageAssetRemap remap[] = {{FixedId(HeroId), heroCopy}, {FixedId(VillainId), villainCopy}};
+    if (GuidLess(remap[1].from.value, remap[0].from.value)) {
+        const PackageAssetRemap first = remap[0];
+        remap[0] = remap[1];
+        remap[1] = first;
+    }
+
+    // Villain 사본은 Hero 사본을 참조한다: Unsupported, 아무것도 쓰지 않는다.
+    AssetDuplicateResult result(env.allocator);
+    AssetDiagnostic failure;
+    auto refused = service.Duplicate(
+        scene.lock, AssetDuplicateRequest{"/Game/Villain", "/Game/Kit/Villain", villainCopy, remap},
+        result, nullptr, &failure);
+    CHECK(!refused && refused.Error() == ErrorCode::Unsupported && failure.related == heroCopy &&
+          !scene.files.Has("Content/Kit/Villain.rasset"));
+    CHECK(!service.Index().FindById(villainCopy));
+    CHECK(Matches(env, scene, service.Index()));
+
+    // Hero 사본은 표의 다른 사본을 참조하지 않는다: 쓴다.
+    REQUIRE(service.Duplicate(
+        scene.lock, AssetDuplicateRequest{"/Game/Dir/Hero", "/Game/Kit/Hero", heroCopy, remap},
+        result));
+    CHECK(result.id == heroCopy && scene.files.Has("Content/Kit/Hero.rasset"));
+
+    // 표지 없는 타입은 다른 사본을 가리켜도 쓴다(Base는 참조가 없지만 표의 영향을 받지 않음을
+    // 본다).
+    constexpr uint64 BaseCopyId = 0xf63;
+    PackageAssetRemap withBase[] = {{FixedId(BaseId), FixedId(BaseCopyId)}, remap[0], remap[1]};
+    algo::Sort(Span<PackageAssetRemap>(withBase, 3),
+               [](const PackageAssetRemap& left, const PackageAssetRemap& right) noexcept {
+                   return GuidLess(left.from.value, right.from.value);
+               });
+    REQUIRE(service.Duplicate(
+        scene.lock,
+        AssetDuplicateRequest{"/Game/Base", "/Game/Kit/Base", FixedId(BaseCopyId), withBase},
+        result));
     CHECK(Matches(env, scene, service.Index()));
 }
 

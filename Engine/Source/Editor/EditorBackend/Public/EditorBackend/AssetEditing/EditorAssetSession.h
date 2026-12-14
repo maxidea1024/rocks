@@ -221,10 +221,14 @@ public:
     // NotFound, 대상 점유(IsPathAvailable과 같은 판정) AlreadyExists다(report.path = 그 경로).
     // 그다음 항목마다 새 id를 미리 정하고(원본 id → 새 id 바꾸기 표) 한 쓰기 구간에서 차례로
     // 복제해 단계마다 Duplicate 단계를 기록 하나에 남긴다(undo는 사본 모두를 휴지통으로, redo는
-    // 같은 id로 — 사본끼리의 참조가 다시 맞는다). 실패하면 이번에 만든 사본을 모두 되돌리고 기록
-    // 없이 그 오류다(report.path = 실패한 원본, report.diagnostic). 되돌리기가 실패하면 Error
-    // 로그와 남은 단계를 기록으로 둔다(undo로 지운다). 성공하면 report.copied가 사본(항목
-    // 차례)이다.
+    // 같은 id로 — 사본끼리의 참조가 다시 맞는다). 실패하면 이번에 만든 사본을 모두 되돌리고(이번
+    // 사본들이 서로의 peers다) 기록 없이 그 오류다(report.path = 실패한 원본, report.diagnostic,
+    // report.copied 빔). 사본의 단계를 기록하지 못하면 그 사본을 바로 지우고 실패(OutOfMemory)로
+    // 되돌린다. 레벨·prefab(값 그래프 본문) 사본이 함께 복사한 다른 에셋을 참조하면 Unsupported다
+    // (본문 안 참조는 아직 고치지 못한다 — PA1f3, diagnostic.related = 그 사본 id). 되돌리기가
+    // 실패하면 Error 로그(원인 진단·경로)를 남기고 되돌리지 못한 사본을 report.copied에,
+    // report.recorded를 참으로 둔다(그 단계는 기록 하나로 남아 undo로 지운다). 성공하면
+    // report.copied가 사본(항목 차례)이다.
     //
     // 사용 예:
     //   const AssetCopyRequest items[] = {{"/Game/Props/Rock", "/Game/Kit/Rock"},
@@ -345,12 +349,15 @@ public:
     // 열리지 않음 InvalidArgument.
     Result<AssetOperationGroup> BeginGroup() noexcept;
 
-    // 열린 묶음 대기 기록의 마지막 단계를 되돌리고(Undo의 단계 하나와 같다 — Normal, peers 없음)
-    // 기록에서 뺀다. Asset Browser Replace가 새 임포트에 실패하면 지운 옛 에셋을 휴지통에서
-    // 되살린다 (23장 STD53 — 옛 에셋만 사라지지 않게). 되돌리기가 실패하면 단계는 대기 기록에
-    // 남는다(묶음이 끝나면 기록된다). 오류: 열리지 않음 InvalidArgument, 묶음이 없음 NotReady, 대기
-    // 단계가 없음 NotFound, 단계 되돌리기의 오류(Undo와 같다 — report.staleRecord 포함).
-    Result<void> RevertGroupStep(AssetOperationReport& report) noexcept;
+    // 열린 묶음 대기 기록의 마지막 단계를 되돌리고(Undo의 단계 하나와 같다 — Normal) 기록에서
+    // 뺀다. Asset Browser Replace가 새 임포트에 실패하면 지운 옛 에셋을 휴지통에서 되살린다(23장
+    // STD53 — 옛 에셋만 사라지지 않게). peers는 같은 동작에서 함께 지우는 에셋 id다(참조자가 모두
+    // peers면 휴지통 삭제가 Force로 오른다 — Undo의 peers와 같다, AdvancedCopy 롤백). 되돌리기가
+    // 실패하면 단계는 대기 기록에 남는다(묶음이 끝나면 기록된다). 오류: 열리지 않음
+    // InvalidArgument, 묶음이 없음 NotReady, 대기 단계가 없음 NotFound, 단계 되돌리기의 오류(Undo와
+    // 같다 — report.staleRecord 포함).
+    Result<void> RevertGroupStep(AssetOperationReport& report,
+                                 Span<const AssetId> peers = {}) noexcept;
 
     // 열린 묶음 수다(0이면 단계마다 기록 하나다).
     uint32 GroupDepth() const noexcept {

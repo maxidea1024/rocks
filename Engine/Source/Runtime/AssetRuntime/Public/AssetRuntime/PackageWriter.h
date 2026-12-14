@@ -216,12 +216,15 @@ struct PackageWriteOptions {
     AssetId duplicateId{};
     // 복제 쓰기의 참조 바꾸기 표다(AssetSystem 7.1절 26 A2k — 함께 복사한 에셋을 가리키는 참조를
     // 사본으로). ObjectImports의 패키지 id(Hard·EditorOnly 외부 참조와 그 Outer 사슬)와 Soft 값의
-    // id가 from이면 to로 쓰고 Dependencies도 바꾼 id로 만든다(import 차례도 바꾼 id로 정렬한다).
-    // 객체 경로는 그대로다. 바꾼 id의 패키지가 아직 없어도 쓴다. duplicateId와 함께만 주고, from
-    // 오름차순(GuidLess)·중복 없음·null 없음·from != to여야 한다. 패키지 지금 id 항목은 to가
+    // id가 from이면 to로 쓰고 그 Dependencies(Hard·Soft·EditorOnly)도 바꾼 id로 만든다(import
+    // 차례도 바꾼 id로 정렬한다). 객체 경로는 그대로다. 일반 AssetId 필드, 그것을 따르는 Build
+    // 의존(extraDependencies), 값 그래프 본문 bulk 안의 Soft 값은 바꾸지 않는다. 바꾼 id의
+    // 패키지가 아직 없어도 쓴다. duplicateId와 함께만 주고, from 오름차순(GuidLess)·중복 없음·null
+    // 없음·from != to, to끼리 겹치지 않고 어느 from도 아니어야 한다. 패키지 지금 id 항목은 to가
     // duplicateId여야 하고(함께 복사하는 사본들이 표 하나를 같이 쓴다 — 자기 참조는 duplicateId가
-    // 바꾼다), 다른 항목의 to는 duplicateId가 아니어야 한다(사본이 자기를 import한다). 어기면
-    // InvalidArgument다.
+    // 바꾼다), 다른 항목의 to는 duplicateId도 지금 id도 아니어야 한다. 어기면 InvalidArgument다.
+    // to가 이 패키지가 바꾸지 않고 import하는 다른 패키지의 id와 같으면(두 패키지가 한 id가 됨)
+    // InvalidArgument다. Soft 값끼리의 겹침은 보지 않는다(to는 새 id여야 한다 — 부르는 쪽 계약).
     //
     // 사용 예:
     //   const PackageAssetRemap remap[] = {{texture, textureCopy}};   // from 정렬

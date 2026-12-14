@@ -36,7 +36,6 @@ constexpr bool ForcesDelete(AssetDeleteMode mode) noexcept {
     return mode == AssetDeleteMode::Force || mode == AssetDeleteMode::ForceDiscardChanges;
 }
 
-// 조작 하나의 결과다. 조작마다 처음에 비운다(Clear). 실패해도 그때까지 안 것(진단·참조자)을 담는다.
 // AdvancedCopy가 만든 사본 하나다(Docs/Design/AssetSystem 7.1절 26 A2k).
 struct AssetCopyResult {
     explicit AssetCopyResult(Allocator& allocator) noexcept : path(allocator) {
@@ -47,6 +46,7 @@ struct AssetCopyResult {
     AssetId id{};
 };
 
+// 조작 하나의 결과다. 조작마다 처음에 비운다(Clear). 실패해도 그때까지 안 것(진단·참조자)을 담는다.
 struct AssetOperationReport {
     explicit AssetOperationReport(Allocator& allocator) noexcept
         : warnings(allocator), path(allocator), imported(allocator), copied(allocator),
