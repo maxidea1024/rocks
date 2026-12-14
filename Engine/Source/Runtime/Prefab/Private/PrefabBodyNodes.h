@@ -1,11 +1,13 @@
 #pragma once
 
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Object/ClassDefaults.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
+#include <Prefab/PrefabArchetype.h>
 #include <Prefab/PrefabBody.h>
 
 // 노드 집합을 호출자가 정하는 프리팹 본문 인코딩이다(Docs/Design/Prefab 15.16절 PF6c1 — 펼치기가
@@ -53,5 +55,46 @@ EncodePrefabNodes(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& t
                   Span<const ObjectHandle> nodes, Span<const PrefabNodeInfo> nodeInfo,
                   Span<const Guid> nodeEntities, PrefabBodyEncodeResult& out,
                   AssetDiagnostic* failure, const PrefabOmittedNodes* omitted = nullptr) noexcept;
+
+// 같은 원형의 다른 부분 그래프다(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E3·E4 —
+// 그래프 하나를 인코딩할 때 집합 밖 대상 가운데 import로 쓸 노드). 가리키는 값이 인코딩 동안 살아
+// 있어야 한다.
+struct PrefabGraphPeers {
+    // 원형 전체 노드 handle → 원형 노드 번호다.
+    const HashMap<ObjectHandle, uint32>* nodes = nullptr;
+    // 원형 전체 Actor 노드의 entityGuid다(GuidLess 순 — 다른 그래프 Actor를 가리키는 SoftEntityId
+    // 허용).
+    Span<const Guid> actorEntities;
+};
+
+// nodes를 graphStarts가 정한 이어진 구간(그래프 g = [graphStarts[g], 다음 시작 또는 끝))마다 따로
+// 인코딩한다(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E3·E4). 그래프가 하나면
+// EncodePrefabNodes와 같은 byte이고 import가 없다. 둘 이상이면 다른 그래프 노드를 가리키는 강한
+// 참조는 import(Admit Import)이고 weak 값은 weak Import 정책으로 import다(저장 때 회수된 weak
+// 대상은 PrefabGraphImportNone, 살아 있는 원형 밖 weak 대상은 그래프 하나일 때처럼 거부 —
+// PrefabExternalReference). SoftEntityId는 모든 그래프의 Actor entity를 가리킬 수 있다. 그
+// 밖의 검사는 그래프마다 EncodePrefabNodes와 같다(노드 정보·Entity는 그 구간을 넘긴다). out은
+// 들어올 때 비우고 그래프마다 body·firstNode·nodeCount·types·subobjects·imports를
+// 채운다(judged·importTypes는 호출자·원형 마무리 몫). 소유 스레드 전용이다. failure는 들어올 때
+// 비운다.
+//
+// 사용 예(펼치기 — 노드 순서를 그래프 순으로 놓은 뒤):
+//   Array<PrefabArchetypeGraph> graphs(allocator);
+//   auto done = EncodePrefabGraphs(allocator, registry, types, access, configuration, nodes.View(),
+//                                  nodeInfo.View(), entities.View(), starts.View(), graphs,
+//                                  failure);
+//
+// 오류(failure 진단): graphStarts 모양 위반(비었음·0에서 시작하지 않음·늘지 않음·범위 밖) 또는
+// nodeInfo·nodeEntities 길이 다름 InvalidArgument와 Error 로그, 살아 있는 원형 밖 weak 대상
+// InvalidArgument·PrefabExternalReference와 Error 로그, 그래프마다 EncodePrefabNodes의 오류, 할당
+// 실패.
+//
+// 시험이 직접 부르므로 내보낸다(공개 헤더에는 없다).
+ROCKS_PREFAB_API Result<void>
+EncodePrefabGraphs(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
+                   const ObjectAccessContext& access, ClassDefaultsConfiguration configuration,
+                   Span<const ObjectHandle> nodes, Span<const PrefabNodeInfo> nodeInfo,
+                   Span<const Guid> nodeEntities, Span<const uint32> graphStarts,
+                   Array<PrefabArchetypeGraph>& out, AssetDiagnostic* failure) noexcept;
 
 } // namespace rocks

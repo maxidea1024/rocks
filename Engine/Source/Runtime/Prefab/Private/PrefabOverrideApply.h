@@ -5,6 +5,7 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Text/String.h>
+#include "PrefabGraphStage.h"
 #include <Object/ConstructionContext.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <Prefab/PrefabArchetype.h>
@@ -170,11 +171,14 @@ public:
     // 여럿이어도). 오류: node가 실효 노드 밖이면 InvalidArgument, 할당 실패.
     Result<void> AddBodyIssue(usize node) noexcept;
 
-    // stage(층 layer를 삭제 표지로 Stage한 본문)에서 삭제 노드를 가리키던 값이 있는 남은 노드마다
-    // 본문 진단을 남긴다(GraphNodeSummary::removedReferences — 이벤트 바인딩 대상 포함, 실효 노드
-    // 번호는 층 시작 번호를 더한 값). 오류: layer가 층 수 밖이거나 stage 노드 수가 그 층 원형 노드
-    // 수와 다르면 InvalidArgument(계약 위반), 요약 조회, 할당 실패.
-    Result<void> ReportBodyReferences(const WorldBodyStage& stage, uint32 layer = 0) noexcept;
+    // stage(층 layer 원형을 삭제 표지로 올린 그래프들)에서 삭제 노드를 가리키던 값이 있는 남은
+    // 노드마다 본문 진단을 남긴다(PrefabGraphStage::RemovedReferences — 그래프 안 참조와 삭제
+    // 노드를 가리키는 import, 이벤트 바인딩 대상 포함, 실효 노드 번호는 층 시작 번호를 더한 원형
+    // 번호 — Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E5). 오류: layer가 층 수
+    // 밖이거나 stage 노드 수가 그 층 원형 노드 수와 다르면 InvalidArgument(계약 위반), 요약 조회,
+    // 할당 실패.
+    Result<void> ReportBodyReferences(const prefab_graph_stage::PrefabGraphStage& stage,
+                                      uint32 layer = 0) noexcept;
 
     // afterApply 밖에서 적용한다(펼치기 — 묶음의 층이 모두 staged인 뒤, 15.16절): nodes는 층
     // 순서대로 이어 붙인 층 Stage 노드(plan.archetypeCount 개)다. AfterApply와 같은 일을 한다.

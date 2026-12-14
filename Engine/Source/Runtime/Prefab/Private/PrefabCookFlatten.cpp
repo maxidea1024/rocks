@@ -4,6 +4,7 @@
 
 #include "PrefabArchetypeFinish.h"
 #include "PrefabBodyNodes.h"
+#include "PrefabGraphStage.h"
 #include <Base/Guid.h>
 #include <Core/Algorithms.h>
 #include <Core/Containers/HashSet.h>
@@ -100,34 +101,42 @@ public:
     // 남은 노드로 원형 부품을 만들어 마무리한다(Registry를 닫은 뒤).
     Result<void> Finish(const ContentHash& cookedRevision) noexcept {
         PrefabArchetypeParts parts(allocator_);
-        AssetDiagnosticCode code = AssetDiagnosticCode::None;
-        WorldBodyTableOptions options;
-        options.configuration = ClassDefaultsConfiguration::Cooked;
-        options.label = "Prefab body";
-        options.diagnostic = &code;
-        const WorldBodyTables tables{encoded_.description.types.View(),
-                                     encoded_.description.subobjects.View()};
-        if (auto judged = CheckWorldBodyTables(allocator_, types_, tables, options, parts.judged);
-            !judged) {
-            return CookFail(failure_, code, judged.Error(), Asset());
-        }
-
         Array<GraphNodeTableEntry> table(allocator_);
+        // 쿠킹 본문은 그래프 하나다(남은 노드 0개면 그래프가 없다 — 부분 그래프 쿠킹 형식은
+        // Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.2절 PF8c3).
         if (!encoded_.bytes.IsEmpty()) {
-            if (auto read = ReadGraphNodeTable(allocator_, encoded_.bytes.View(),
-                                               MakePrefabGraphLimits(), table);
-                !read) {
+            PrefabArchetypeGraph graph(allocator_);
+            AssetDiagnosticCode code = AssetDiagnosticCode::None;
+            WorldBodyTableOptions options;
+            options.configuration = ClassDefaultsConfiguration::Cooked;
+            options.label = "Prefab body";
+            options.diagnostic = &code;
+            const WorldBodyTables tables{encoded_.description.types.View(),
+                                         encoded_.description.subobjects.View()};
+            if (auto judged =
+                    CheckWorldBodyTables(allocator_, types_, tables, options, graph.judged);
+                !judged) {
+                return CookFail(failure_, code, judged.Error(), Asset());
+            }
+
+            graph.body = Move(encoded_.bytes);
+            graph.nodeCount = static_cast<uint32>(encoded_.nodeInfo.Size());
+            graph.types = Move(encoded_.description.types);
+            graph.subobjects = Move(encoded_.description.subobjects);
+            if (auto read = AppendPrefabGraphNodeTable(allocator_, graph, table); !read) {
                 return CookFail(failure_, AssetDiagnosticCode::None, read.Error(), Asset());
+            }
+
+            if (!parts.graphs.TryPushBack(Move(graph))) {
+                return CookFail(failure_, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
+                                Asset());
             }
         }
 
         parts.asset = Asset();
         parts.resolvedRevision = cookedRevision;
         parts.configuration = ClassDefaultsConfiguration::Cooked;
-        parts.body = Move(encoded_.bytes);
         parts.nodeInfo = Move(encoded_.nodeInfo);
-        parts.bodyTypes = Move(encoded_.description.types);
-        parts.bodySubobjects = Move(encoded_.description.subobjects);
         if (auto filled = FillLayout(parts); !filled) {
             return CookFail(failure_, AssetDiagnosticCode::None, filled.Error(), Asset());
         }
@@ -154,7 +163,8 @@ public:
     }
 
 private:
-    using WorldBodyStagePtr = UniquePtr<WorldBodyStage>;
+    // 편집기 원형 부분 그래프를 함께 올린다(16.38.1절 E5·E7).
+    using WorldBodyStagePtr = UniquePtr<prefab_graph_stage::PrefabGraphStage>;
 
     AssetId Asset() const noexcept {
         return editor_.Asset();
@@ -218,30 +228,39 @@ private:
         load.configuration = ClassDefaultsConfiguration::Editor;
         // 함수 없는 이벤트 바인딩은 게임에서 버려지므로 쿠킹 본문에도 두지 않는다.
         load.keepUnresolvedEventBindings = false;
-        load.judged = &editor_.Judged();
         load.label = "Prefab body";
         load.diagnostic = &code;
-        const WorldBodyTables tables{editor_.BodyTypes(), editor_.BodySubobjects()};
-        auto begun =
-            BeginWorldBody(allocator_, registry, types_, access, editor_.Body(), tables, load);
-        if (!begun) {
+        auto made = WorldBodyStagePtr::TryMake(allocator_, allocator_);
+        if (!made) {
+            return CookFail(failure_, AssetDiagnosticCode::None, made.Error(), Asset());
+        }
+
+        stage = Move(made.Value());
+        if (auto begun = stage->Begin(registry, types_, access, editor_, load, {}); !begun) {
             return CookFail(failure_, code, begun.Error(), Asset());
         }
 
-        stage = Move(begun.Value());
-        if (auto valid = ValidateWorldBody(*stage); !valid) {
-            return CookFail(failure_, code, valid.Error(), Asset());
+        auto staged = stage->Stage(transaction, nullptr, nullptr);
+        if (!staged) {
+            return CookFail(failure_, code, staged.Error(), Asset());
         }
 
         const Span<const uint32> roots = editor_.Roots();
-        if (!held.TryResize(roots.Size())) {
+        Array<ObjectHandle> rootHandles(allocator_);
+        if (!held.TryResize(roots.Size()) || !rootHandles.TryReserve(roots.Size())) {
             return CookFail(failure_, AssetDiagnosticCode::None, ErrorCode::OutOfMemory, Asset());
         }
 
-        if (auto committed =
-                CommitWorldBody(*stage, transaction, roots, held.View(), WorldBodyPrepare{});
-            !committed) {
+        for (const uint32 root : roots) {
+            (void)rootHandles.TryPushBack(staged.Value()[root]);
+        }
+
+        if (auto committed = transaction.Commit(rootHandles.View(), held.View()); !committed) {
             return CookFail(failure_, code, committed.Error(), Asset());
+        }
+
+        if (auto bound = stage->Finish(); !bound) {
+            return CookFail(failure_, code, bound.Error(), Asset());
         }
 
         if (stage->Nodes().Size() != editor_.NodeCount()) {
@@ -590,9 +609,19 @@ Result<void> MakePrefabCookedFields(const PrefabArchetype& cooked,
     }
 
     Allocator& allocator = out.nodeInfo.GetAllocator();
+    // 쿠킹 원형은 그래프 하나 이하다(부분 그래프 쿠킹 형식은 16.38.2절 PF8c3).
+    const Span<const PrefabArchetypeGraph> graphs = cooked.Graphs();
+    if (graphs.Size() > 1) {
+        Log::Error(LogPrefabCook,
+                   "Prefab {Prefab} cooked archetype has {Count} partial graphs; the cooked format "
+                   "holds one body",
+                   cooked.Asset().value, graphs.Size());
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (!out.nodeInfo.TryAppend(cooked.NodeInfo()) ||
-        !out.bodyTypes.TryAppend(cooked.BodyTypes()) ||
-        !out.bodySubobjects.TryAppend(cooked.BodySubobjects()) ||
+        (!graphs.IsEmpty() && (!out.bodyTypes.TryAppend(graphs[0].types.View()) ||
+                               !out.bodySubobjects.TryAppend(graphs[0].subobjects.View()))) ||
         !out.cookedNodePaths.TryAppend(cooked.NodePaths()) ||
         !out.cookedPaths.TryReserve(cooked.Paths().Size()) ||
         !out.cookedAliases.TryReserve(cooked.Aliases().Size()) ||

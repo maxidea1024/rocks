@@ -32,7 +32,7 @@ inline constexpr usize RecordHeaderBytes = 44;
 // 강한 참조 wire는 U32다: 0 = null, 1..nodeCount = 노드(local ID), ExternalReferenceBit | i(1 ≤ i ≤
 // externalCount) = 외부 참조 i. 고정 4 byte라 외부 번호 재배정이 제자리 덮어쓰기다(5.3절).
 inline constexpr uint32 ReferenceWire = static_cast<uint32>(WireType::U32);
-inline constexpr uint32 ExternalReferenceBit = 0x80000000u;
+inline constexpr uint32 ExternalReferenceBit = GraphExternalReferenceBit;
 // local ID가 외부 참조 비트와 겹치지 않는 노드 수 상한이다(maxObjects가 넘으면 옵션 오류
 // InvalidArgument).
 inline constexpr uint32 MaxNodeCount = ExternalReferenceBit - 1;

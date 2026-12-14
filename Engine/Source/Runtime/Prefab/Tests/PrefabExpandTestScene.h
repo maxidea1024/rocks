@@ -70,8 +70,8 @@ constexpr int32 AddedScore = 7;
 // 중첩 transform의 이동 값이다(cm).
 constexpr double NestedOffset = 100.0;
 constexpr double InnerOffset = 10.0;
-// 노드 한도 시험의 중첩 수다(안쪽 2노드 × 2049 = 4098 > MaxPrefabNodes).
-constexpr uint32 LimitPlacements = MaxPrefabNodes / 2 + 1;
+// 노드 합 한도 시험의 중첩 수다(MaxPrefabNodes 노드 prefab × 17 = 69632 > MaxPrefabInstanceNodes).
+constexpr uint32 LimitPlacements = MaxPrefabInstanceNodes / MaxPrefabNodes + 1;
 
 template <class T>
 Guid FieldOf(StringView name) noexcept {

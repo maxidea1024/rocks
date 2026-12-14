@@ -580,9 +580,9 @@ struct PrefabPlaceOptions {
 // null).
 //
 // 사용 예:
-//   ObjectHandle nodes[MaxPrefabNodes];
-//   auto placed = PlacePrefabArchetype(prefabs, archetype, level,
-//                                      Span<ObjectHandle>(nodes, archetype->NodeInfo().Size()));
+//   Array<ObjectHandle> nodes(allocator);  // 원형 노드는 MaxPrefabInstanceNodes까지다
+//   if (auto sized = nodes.TryResize(archetype->NodeCount()); !sized) { return sized; }
+//   auto placed = PlacePrefabArchetype(prefabs, archetype, level, nodes.View());
 //
 // options->overrides가 있으면 spawn과 같은 적용 부품으로 Stage 안에서 적용한다(16.29.12절 PF7c2a):
 // 추가 Actor Entity ID·entityGuid는 NodeGuid(빈 경로 주소 Entity)이고, 집합이 지운 노드·만들지 않은

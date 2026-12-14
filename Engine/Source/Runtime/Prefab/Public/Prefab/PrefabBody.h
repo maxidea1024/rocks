@@ -92,7 +92,9 @@ struct PrefabBodyEncodeResult {
           crossReferences(allocator) {
     }
 
-    // graph v2 Editor 본문(NodeTable 있음, BaseOuter 없음, 외부 참조 0)이다.
+    // graph v2 Editor 본문(NodeTable 있음, BaseOuter 없음, 외부 참조 0)이다. 여러 그래프 원형의
+    // 그래프 본문은 다른 그래프 노드를 import로 가리키며 이 결과가 아니라 PrefabArchetypeGraph다
+    // (Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E3·E4).
     Array<uint8> bytes;
     // 본문 노드 순서의 노드 정보다.
     Array<PrefabNodeInfo> nodeInfo;

@@ -183,8 +183,11 @@ bool CookSameArchetype(Allocator& allocator, const PrefabArchetype& a,
         return false;
     }
 
-    const Span<const uint8> leftBody = a.Body();
-    const Span<const uint8> rightBody = b.Body();
+    // 쿠킹 원형은 그래프 하나 이하다(PF8c2).
+    const Span<const uint8> leftBody =
+        a.Graphs().IsEmpty() ? Span<const uint8>() : a.Graphs()[0].body.View();
+    const Span<const uint8> rightBody =
+        b.Graphs().IsEmpty() ? Span<const uint8>() : b.Graphs()[0].body.View();
     if (!(left.cookedRevision == right.cookedRevision) || leftBody.Size() != rightBody.Size() ||
         (!leftBody.IsEmpty() && memcmp(leftBody.Data(), rightBody.Data(), leftBody.Size()) != 0) ||
         left.objectCount != right.objectCount || left.nodeInfo.Size() != right.nodeInfo.Size() ||
@@ -682,7 +685,8 @@ TEST(PrefabCook_EditorOnlyStripped) {
     REQUIRE(game.Get() != nullptr);
     // 빠지는 노드: EditorMarkerComponent, EditorMarkerActor, 그 아래 SubobjectSceneComponent.
     CHECK(game->NodeInfo().Size() + 3 == editor->NodeInfo().Size());
-    for (const WorldBodyType& row : game->BodyTypes()) {
+    REQUIRE(game->Graphs().Size() == 1);
+    for (const WorldBodyType& row : game->Graphs()[0].types) {
         CHECK(row.type != GeneratedType<EditorMarkerComponent>::Id());
         CHECK(row.type != GeneratedType<EditorMarkerActor>::Id());
     }
@@ -830,7 +834,7 @@ TEST(PrefabCook_OnlyEditorOnlyNodesCooksEmpty) {
         SharedPtr<const PrefabArchetype> game = scene.Game(out.sink.Bytes(), id);
         REQUIRE(game.Get() != nullptr);
         CHECK(game->NodeInfo().IsEmpty());
-        CHECK(game->Body().IsEmpty());
+        CHECK(game->Graphs().IsEmpty());
     }
 }
 
@@ -1159,7 +1163,8 @@ TEST(PrefabCook_DerivedKeyFollowsAddedTypes) {
     SharedPtr<const PrefabArchetype> game = scene.Game(out.sink.Bytes(), CookStrongId);
     REQUIRE(game.Get() != nullptr);
     bool listed = false;
-    for (const WorldBodyType& row : game->BodyTypes()) {
+    REQUIRE(game->Graphs().Size() == 1);
+    for (const WorldBodyType& row : game->Graphs()[0].types) {
         listed = listed || row.type == GeneratedType<SaveActor>::Id();
     }
 

@@ -391,4 +391,66 @@ TEST(PrefabPlacementRemap_DeriveWalkLimitsAndBranchErrors) {
     }
 }
 
+// 4096을 넘는 배치(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E2 — 펼침이 부분
+// 그래프로 나뉜다): 3000 노드 Leaf를 넷 중첩한 prefab(12000 노드 — 옛 상한 MaxPrefabNodes * 2를
+// 넘는다)도 모든 노드 주소 Entity를 새 instanceGuid로 대응한다(경고·걷기 중단 없음).
+TEST(PrefabPlacementRemap_Over4096) {
+    constexpr uint32 WideLeafNodes = 3000;
+    constexpr AssetId WideLeafAsset{Guid{0x574c574944450000ull, 9}};
+    constexpr AssetId WideAsset{Guid{0x5757494445000000ull, 10}};
+    constexpr Guid WideNests[] = {{0x5731000000000000ull, 1},
+                                  {0x5732000000000000ull, 2},
+                                  {0x5733000000000000ull, 3},
+                                  {0x5734000000000000ull, 4}};
+    constexpr uint64 WideNodeHigh = 0x574e4f4445000000ull;
+    WalkScene scene;
+    REQUIRE(scene.registered);
+    Allocator& allocator = scene.allocator;
+    const EntityRemapPlacementHook& hook = PrefabPlacementRemapHook();
+    {
+        ObjectRegistry registry(allocator, scene.types, WalkContext);
+        const ObjectAccessContext access = registry.OwnerAccess();
+        {
+            Catalog catalog;
+            catalog.ids[0] = WideLeafAsset;
+            catalog.objects[0] = MakePrefab(registry, access, [&](PrefabAsset& leaf) noexcept {
+                for (uint32 index = 0; index < WideLeafNodes; ++index) {
+                    AddInfo(leaf, Guid{WideNodeHigh, index + 1});
+                }
+            });
+            catalog.ids[1] = WideAsset;
+            catalog.objects[1] = MakePrefab(registry, access, [&](PrefabAsset& wide) noexcept {
+                for (const Guid& nest : WideNests) {
+                    REQUIRE(wide.nested.TryPushBack(PlacementOf(allocator, nest, WideLeafAsset)));
+                }
+            });
+            catalog.count = 2;
+
+            EntityRemapAssets assets;
+            assets.registry = &registry;
+            assets.access = &access;
+            assets.find = &FindInCatalog;
+            assets.user = &catalog;
+
+            InstancedStruct<> element;
+            REQUIRE(element.Emplace<PrefabPlacement>(scene.types, allocator));
+            PrefabPlacement& placement = *element.Get<PrefabPlacement>();
+            placement.instanceGuid = OldInstance;
+            placement.prefab.asset = WideAsset;
+            Array<EntityRemap> out(allocator);
+            REQUIRE(hook.derive(&assets, element, FreshInstance, out));
+            const usize nodes = usize{WideLeafNodes} * (sizeof(WideNests) / sizeof(WideNests[0]));
+            REQUIRE(nodes > usize{MaxPrefabNodes} * 2);
+            CHECK(out.Size() == nodes);
+            for (const Guid& nest : WideNests) {
+                const Guid step[] = {nest};
+                CHECK(HasAddress(out.View(), step, Guid{WideNodeHigh, 1}));
+                CHECK(HasAddress(out.View(), step, Guid{WideNodeHigh, WideLeafNodes}));
+            }
+        }
+
+        CHECK(registry.Shutdown(access));
+    }
+}
+
 } // namespace rocks::prefab_placement_remap_walk_tests_file
