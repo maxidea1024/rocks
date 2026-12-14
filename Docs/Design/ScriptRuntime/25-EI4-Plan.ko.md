@@ -1,6 +1,6 @@
 # ScriptRuntime 설계 — EI4 에셋·생성
 
-## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204, EI4b 상세 205 … EI4b2 구현 207, EI4b3 상세 208·구현 209, EI4b4 상세 210·구현 211, EI4b5 상세 212·구현 213, EI4c 상세 214, EI4c1 구현 215, EI4c2 구현 216)
+## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204, EI4b 상세 205 … EI4b2 구현 207, EI4b3 상세 208·구현 209, EI4b4 상세 210·구현 211, EI4b5 상세 212·구현 213, EI4c 상세 214, EI4c1 구현 215, EI4c2 구현 216, EI4c3 상세 217·구현 218)
 
 [연동 목록](../SparksEngineIntegration.ko.md) 3절의 EI4는 에셋 로드와 생성을 스크립트에 잇는 묶음이다: `Load`·`LoadAll`, 하드·소프트 참조, `World.Spawn(prefab, at)`, 데이터 에셋·테이블, 스트리밍(SE-A1·A2·A3·A5, SE-W7). 연동 단계는 순서가 아니라 묶음이므로 엔진 쪽 선행이 갖춰진 하위 단계부터 더한다. EI5가 EI4로 넘긴 것도 여기서 맡는다:
 
@@ -621,7 +621,7 @@
   - 레코드 지문은 Soft 참조를 담은 byte 그대로다. 기본값 에셋이 바뀌면 지문이 바뀌고, 쿠킹 패키지는 다시 쿠킹한다(기존 규칙).
 - **c-D4 비 Optional `Soft<T>` 필드:**
   - 엔진 칸은 대상 `T`의 `SoftObjectReference`에 `FieldFlags::Required`를 단 것이다. 빈 값을 엔진이 쓰면 거부한다(`T` 자리와 같은 a2-D5 규칙 — InvalidArgument).
-  - 초기값은 `Asset(...)` Soft 리터럴이다(컴파일러가 기본값 없는 필드를 막는다 — SL 3.2절). 리터럴 make는 AssetId만 만들어 캡처된다. 레코드에 non-null Soft로 들어간다(c-D3).
+  - 초기값은 `Asset(...)` Soft 리터럴이거나 `@edit` 지정이다(SL 3.2절 — 지정 누락은 쿡 오류, 29.30절 c3-D1). 리터럴 make는 AssetId만 만들어 캡처된다. 레코드에 non-null Soft로 들어간다(c-D3).
   - 지연 표지(c-D2)를 단다.
 - **c-D5 하드 `Asset(...)` 리터럴:** 기대 타입이 에셋 `T`·`T?`인 `Asset(...)`은 ScriptAssets가 묶는다.
   - bind는 Soft 리터럴과 같다: 경로 조회(caseless — a3c-D2), 대상 타입 대조, 거부 사유. 값 번호는 (AssetId, 대상 타입) 표의 칸이고, VM 배치는 Ref 1 slot이다.
@@ -668,3 +668,52 @@
   - `ClassDefaults_ConstructorContractViolations` — Soft 필드·struct 멤버·배열 원소 레코드가 이제 성공하고 Soft 목록(대상·경로)을 확인, Soft 없는 타입은 빈 목록.
   - `ClassDefaultsGolden` — 세 행(Soft 기본값 타입)이 실패에서 레코드 지문으로 바뀌었다.
 - **확인:** AssetPackage_ 87, ClassDefaults 29, Graph 824, Asset 636, Prefab 674, Level 224, Script 293 — 모두 통과.
+
+### 29.30 EI4c3 상세(개정 217)
+
+c-D4를 구현 기준으로 좁히고 한 곳을 바로잡는다.
+
+- **c3-D1 바로잡음 — 초기값 없는 `@edit` 필드:** 컴파일러는 기본값 없는 클래스 필드를 막지 않는다. SL 3.2절대로 `@edit`로 지정하거나 초기값을 두며, 지정 누락은 쿡 오류다. 그래서 c-D4의 "컴파일러가 막는다"는 틀렸다.
+  - 초기값 없는 `@edit var Icon: Soft<T>;`는 VM에서 모든 slot이 0이다. 엔진에서는 빈 `SoftObjectRef`로 읽힌다(편집기가 지정하기 전).
+  - 칸의 `FieldFlags::Required`가 쿡 오류를 만든다. 레코드 인코딩은 Required 검사를 끄므로 레코드는 null을 담는다. 패키지 저장·쿠킹은 `rejectMissingRequired`라 지정하지 않은 값이 저장 실패가 된다(RequiredMissing — 필드 경로).
+- **c3-D2 배치:**
+  - VM `Soft<T>`는 Scalar 2(`[AssetLo, AssetHi]`), `Soft<T>?`는 Scalar 3(`[있음, AssetLo, AssetHi]`)이다.
+  - 클래스 필드와 Sparks struct 멤버는 bytecode 칸 수로 가른다(`Class<T>`·`Class<T>?`의 1·2와 같은 방식 — 23장 27.9절 g4c1-D3).
+  - host 변환은 한 쌍이 맡는다:
+    - `ScriptHost::SoftSlotsOf(asset, count, member, slots)`(엔진 → VM).
+    - `SoftOfSlots(slots, count, member, out)`(VM → 엔진).
+    - count 3은 지금 규칙 그대로다(없음은 모든 slot 0, VM이 만들 수 없는 값은 원인 로그 뒤 거부).
+    - count 2: 엔진 → VM의 빈 id는 원인 로그 뒤 InvalidArgument다. VM → 엔진의 `[0, 0]`은 빈 참조다(c3-D1 미지정).
+- **c3-D3 클래스 필드:**
+  - 타입 표기 `Soft<…>`(끝이 `?`가 아님)·Scalar 2인 필드를 등록한다. 대상 규칙은 `Soft<T>?` 필드와 같다(대상 TypeId 있음, interface 아님, 등록됨).
+  - 엔진 칸은 대상의 `SoftObjectReference`이고 플래그는 `Required`·`LazyLoad`(c-D2)를 더한다.
+  - 엔진 쓰기의 빈 값은 Error 로그("… is a required Soft field; an empty soft reference cannot be written") 뒤 InvalidArgument이고, 값은 그대로 둔다.
+  - 등록 거부 사유 "Row and non-optional Soft: EI5"에서 Soft를 뺀다.
+- **c3-D4 Sparks struct 멤버:**
+  - `Soft<T>` 멤버(Scalar 2)를 받는다. 멤버 칸에는 `Required`를 단다.
+  - 엔진 → VM 변환과 VM → 엔진 읽기는 c3-D2의 한 쌍이다. 빈 값을 담은 엔진 struct 값을 스크립트로 넘기면 InvalidArgument다.
+- **c3-D5 기본값:**
+  - `Asset(...)` 초기값은 Soft 리터럴 make(EI4a3)가 AssetId만 만든다. 생성자가 그 값을 칸에 둔다.
+  - 레코드는 non-null Soft로 받는다(c-D3 — `ClassDefaults::SoftReferences`에 그 필드가 있다).
+- **c3-D6 시험 `ScriptAssets_RequiredSoftFields`:**
+  - 등록 표지: `Required`·`LazyLoad`.
+  - `Asset(...)` 초기값 필드: 엔진 읽기와 레코드 Soft 목록.
+  - 초기값 없는 `@edit` 필드: 빈 읽기.
+  - 쓰기: 빈 값 거부(값 유지), 다른 에셋 쓰기와 VM 읽기.
+  - struct 멤버 `Soft<T>`: 등록, 엔진 경로 읽기·쓰기, 빈 값 거부.
+
+### 29.31 EI4c3 구현(개정 218)
+
+- **SparksCompiler(`BcClasses.cpp`):** `FieldTargets`가 `Soft<T>`(Scalar 2) 필드·멤버에도 대상 TypeId를 싣는다(지금까지 3 slot만 — 2 slot 필드는 대상 없음으로 등록이 거부됐다).
+- **ScriptRuntime:**
+  - `ScriptHost.h`에 상수 `ScriptSoftSlots`(2)·`ScriptOptionalSoftSlots`(3)와 정적 `SoftSlotsOf`·`SoftOfSlots`를 더했다(c3-D2). 최상위 엔진 Soft 읽기(`FromScalars`)도 `SoftOfSlots`(count 3)를 쓴다.
+  - `ScriptClasses.cpp`:
+    - 필드 분류가 `Soft<…>` 표기·Scalar 2를 받는다(`IsRequiredSoftFieldType`). 필드 칸에 `Required`를 단다.
+    - 필드 get·set은 `field.location.slots`로 한 쌍을 부른다. 빈 쓰기는 "… is a required Soft field; an empty soft reference cannot be written to it" 뒤 InvalidArgument다.
+    - struct 멤버 칸에도 `Soft<T>`(Scalar 2)면 `Required`를 단다.
+  - `ScriptHostStruct.cpp`:
+    - 멤버 모양 검사가 Soft 멤버 2·3 slot을 받는다.
+    - 엔진 → VM은 경로 거부 뒤 `SoftSlotsOf`(멤버 slot 수)로 바꾼다. `MemberFromScalars`는 `SoftOfSlots`로 읽는다.
+- **시험:** `ScriptAssets_RequiredSoftFields`(c3-D6) — 레코드에 들어가도록 필드는 `@edit`다(`@edit`·`@save`가 없는 필드는 Transient라 레코드 밖이다).
+- **함께 고침:** `SparksBinding_WidgetEventsCompile`의 멤버 이름 `Volume`이 병합으로 생긴 엔진 `Volume` 타입과 겹쳐(S0312) `Loudness`로 바꿨다(별도 커밋).
+- **확인:** ScriptAssets_RequiredSoftFields, Script 294, Sparks 411(코퍼스 포함, 위 이름 수정 뒤 WidgetEventsCompile 재확인) — 모두 통과.
