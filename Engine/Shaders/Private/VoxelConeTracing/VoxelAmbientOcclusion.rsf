@@ -16,10 +16,13 @@
 #define VOXEL_TRACE_CONE_MAX VoxelAmbientOcclusionPass.trace.y
 #define VOXEL_TRACE_FALLOFF VoxelAmbientOcclusionPass.trace.z
 #define VOXEL_TRACE_RADIANCE 1
+// 6방향 표본(36.6d절 BW5d)은 grid.w 비트 1이 켜졌을 때다(비트 0은 법선 출처).
+#define VOXEL_TRACE_DIRECTIONAL 1
+#define VOXEL_TRACE_DIRECTIONAL_ON ((VoxelAmbientOcclusionPass.grid.w & 2u) != 0u)
 #include "/Engine/Private/VoxelConeTracing/VoxelConeTrace.rsh"
 #include "/Engine/Private/VoxelConeTracing/VoxelTranslucencyVolume.rsh"
 
-// 법선 출처 표지(VoxelAmbientOcclusionPass.grid.w)다.
+// 법선 출처 표지(VoxelAmbientOcclusionPass.grid.w 비트 0)다.
 static const uint VoxelNormalFromDepth = 1u;
 // 재투영 device Z 상대 허용(CPU VoxelTemporalDepthTolerance)과 단계 표 뒤 시간 필터 행 수(clipToPrevClip 넷)다.
 static const float VoxelTemporalDepthTolerance = 0.05;
@@ -131,7 +134,7 @@ void VoxelAmbientOcclusionCompute(uint3 id : SV_DispatchThreadID) {
     if (deviceZ > 0.0) {
         const float3 position = VoxelSvPositionToTranslatedWorld(float2(pixel) + 0.5, deviceZ);
         float3 normal;
-        if (VoxelAmbientOcclusionPass.grid.w == VoxelNormalFromDepth) {
+        if ((VoxelAmbientOcclusionPass.grid.w & 1u) == VoxelNormalFromDepth) {
             normal = VoxelReconstructNormal(pixel, maximum);
         } else {
             const int2 gbufferSize = VoxelTextureSize(voxelGBufferA);

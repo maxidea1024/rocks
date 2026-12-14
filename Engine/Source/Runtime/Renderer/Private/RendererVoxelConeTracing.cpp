@@ -121,6 +121,8 @@ void RendererGpu::ReleaseVoxelViews(SceneBuffers& buffers, Array<RenderHandle>& 
 
         RetireVoxelHandle(state->radianceAtlas, retired);
         RetireVoxelHandle(state->directRadianceAtlas, retired);
+        RetireVoxelHandle(state->directionalOdd, retired);
+        RetireVoxelHandle(state->directionalEven, retired);
         RetireVoxelHandle(state->historyLighting, retired);
         RetireVoxelHandle(state->historySpecular, retired);
         RetireVoxelHandle(state->historyDepth, retired);
@@ -170,6 +172,8 @@ Result<void> RendererGpu::AddVoxelConeTracingPasses(graphics::Device& device,
 
         RetireVoxelHandle(state.radianceAtlas, retired);
         RetireVoxelHandle(state.directRadianceAtlas, retired);
+        RetireVoxelHandle(state.directionalOdd, retired);
+        RetireVoxelHandle(state.directionalEven, retired);
         RetireVoxelHandle(state.historyLighting, retired);
         RetireVoxelHandle(state.historySpecular, retired);
         RetireVoxelHandle(state.historyDepth, retired);
@@ -714,6 +718,10 @@ Result<void> RendererGpu::AddVoxelAmbientOcclusion(
     inputs.gbufferB = deferred ? gbufferB : GraphTexture{};
     // 반투명 GI 볼륨(36.4e절 VC7a — 모드 ≥ 1, 두 경로)이다.
     inputs.translucencyVolume = state->settings.translucencyVolume;
+    // 6방향 표본(36.6d절 BW5d — 이번 프레임 축소·이어 쓴 홀짝 텍스처가 있을 때)이다.
+    inputs.directional = state->settings.directional && !state->frameDirectionalOdd.IsNull();
+    inputs.directionalOdd = state->frameDirectionalOdd;
+    inputs.directionalEven = state->frameDirectionalEven;
     // 시간 필터(36.4e절 VC7b): 직전 view 프레임의 같은 extent·사각형·모드 history만 이어
     // 쓴다(historyReset이면 끊는다). 이어 쓴 프레임 수가 회전 kernel의 n이다.
     const bool temporalOn = state->settings.temporalFilter;
@@ -1027,6 +1035,88 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
     return Result<void>::Success();
 }
 
+Result<void> RendererGpu::AddVoxelDirectional(RenderGraph& graph, PipelineCache& cache,
+                                              VoxelConeTracingViewState& state,
+                                              Array<RenderHandle>& retired) noexcept {
+    state.frameDirectionalOdd = GraphTexture{};
+    state.frameDirectionalEven = GraphTexture{};
+    const VoxelConeTracingSettings& settings = state.settings;
+    const bool wanted = settings.directional && settings.levels >= 2 &&
+                        !state.frameRadiance.IsNull() && !state.frameAtlas.IsNull() &&
+                        !state.framePageTable.IsNull();
+    if (!wanted || !voxelReduceOpen_) {
+        if (wanted && !voxelReduceMissingReported_) {
+            voxelReduceMissingReported_ = true;
+            Log::Error(LogRenderer, "Voxel cone tracing directional voxels are requested but the "
+                                    "engine shader set has no reduction shader (an old cook); "
+                                    "cones use isotropic voxels");
+        }
+
+        RetireVoxelHandle(state.directionalOdd, retired);
+        RetireVoxelHandle(state.directionalEven, retired);
+        return Result<void>::Success();
+    }
+
+    bool windowsSame = !state.directionalOdd.IsNull() && !state.directionalEven.IsNull();
+    for (uint32 level = 0; windowsSame && level < settings.levels && level < 8; ++level) {
+        windowsSame = state.directionalWindows[level] == state.clipmap.WindowOrigin(level);
+    }
+
+    if (windowsSame && state.injectedBricks == 0) {
+        auto odd = graph.ImportTexture(state.directionalOdd, "VoxelDirectionalOdd");
+        auto even = graph.ImportTexture(state.directionalEven, "VoxelDirectionalEven");
+        if (!odd || !even) {
+            return Result<void>::Failure(!odd ? odd.Error() : even.Error());
+        }
+
+        state.frameDirectionalOdd = odd.Value();
+        state.frameDirectionalEven = even.Value();
+        return Result<void>::Success();
+    }
+
+    auto odd = graph.CreateTexture(VoxelDirectionalDesc(settings, true), "VoxelDirectionalOdd");
+    auto even = graph.CreateTexture(VoxelDirectionalDesc(settings, false), "VoxelDirectionalEven");
+    if (!odd || !even) {
+        return Result<void>::Failure(!odd ? odd.Error() : even.Error());
+    }
+
+    VoxelReduceInputs inputs;
+    inputs.opacity = state.frameAtlas;
+    inputs.pageTable = state.framePageTable;
+    inputs.radiance = state.frameRadiance;
+    inputs.clipmap = &state.clipmap;
+    inputs.settings = settings;
+    inputs.camera = state.camera;
+    inputs.odd = odd.Value();
+    inputs.even = even.Value();
+    inputs.bindFailures = &voxelReduceBindFailures_;
+    if (auto added = AddVoxelReduceDirectionalPasses(graph, cache, *shaders_, voxelReduce_, inputs);
+        !added) {
+        return added;
+    }
+
+    // 단계가 둘이면 짝수 텍스처는 쓰지 않은 자리다(표본이 읽지 않는다 — 이어 쓰기 판정을 위해 같이
+    // 내보낸다).
+    auto exportedOdd = graph.ExportTexture(odd.Value());
+    auto exportedEven = graph.ExportTexture(even.Value());
+    if (!exportedOdd || !exportedEven) {
+        return Result<void>::Failure(!exportedOdd ? exportedOdd.Error() : exportedEven.Error());
+    }
+
+    RetireVoxelHandle(state.directionalOdd, retired);
+    RetireVoxelHandle(state.directionalEven, retired);
+    state.directionalOdd = exportedOdd.Value();
+    state.directionalEven = exportedEven.Value();
+
+    for (uint32 level = 0; level < settings.levels && level < 8; ++level) {
+        state.directionalWindows[level] = state.clipmap.WindowOrigin(level);
+    }
+
+    state.frameDirectionalOdd = odd.Value();
+    state.frameDirectionalEven = even.Value();
+    return Result<void>::Success();
+}
+
 Result<void> RendererGpu::BuildVoxelMaterialBatches(
     const RenderScene& scene, const GpuScene& gpuScene, const VoxelConeTracingViewState& state,
     Array<uint32>& indices, Array<InstanceBatch>& batches, Array<uint32>& ranges) noexcept {
@@ -1095,6 +1185,8 @@ RendererGpu::VoxelConeTracingInfo RendererGpu::LatestVoxelConeTracing(RenderScen
                 info.historyLighting = state->historyLighting;
                 info.historySpecular = state->historySpecular;
                 info.historyDepth = state->historyDepth;
+                info.directionalOdd = state->directionalOdd;
+                info.directionalEven = state->directionalEven;
                 info.temporalFrame = state->temporalFrame;
                 info.injectedLevels = state->injectedLevels;
                 info.relightPending = state->relight.Pending();
