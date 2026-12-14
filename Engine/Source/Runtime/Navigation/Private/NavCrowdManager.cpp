@@ -935,10 +935,16 @@ void NavCrowdManager::UpdateAgentPaths(dtCrowd& crowd) noexcept {
             if (!link.IsNull()) {
                 (void)crowd.setAgentWaiting(record.index);
                 (void)crowd.resetAgentVelocity(record.index);
-                record.agent->OnCrowdCustomLinkStarted(link, FromRecastPoint(anim.endPos, origin_));
+                const bool handled = record.agent->OnCrowdCustomLinkStarted(
+                    link, FromRecastPoint(anim.endPos, origin_));
                 // 알림 안에서 해제했으면 더 부르지 않는다.
                 if (record.agent == nullptr) {
                     continue;
+                }
+
+                // 맡지 않았으면 기다리지 않고 link를 지난다.
+                if (!handled) {
+                    (void)crowd.setAgentBackOnLink(record.index);
                 }
             }
         }

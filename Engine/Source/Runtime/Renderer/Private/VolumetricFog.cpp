@@ -16,6 +16,37 @@ constexpr double VolumetricFogHeightFogMatchFactor = 0.5;
 constexpr double VolumetricFogMinExtinction = 1.0e-5;
 constexpr double VolumetricFogFourPi = 4.0 * 3.14159265358979323846;
 
+// 셰이더 LoadTrilinear3D와 같은 Load 삼선형(clamp)이다.
+Vec4d VolumetricFogLoadTrilinearReference(Span<const Vec4d> values, const IntVec3& grid,
+                                          const Vec3d& uvw) noexcept {
+    const double position[3] = {uvw.x * grid.x - 0.5, uvw.y * grid.y - 0.5, uvw.z * grid.z - 0.5};
+    const int32 size[3] = {grid.x, grid.y, grid.z};
+    int32 low[3];
+    int32 high[3];
+    double fraction[3];
+    for (int32 axis = 0; axis < 3; ++axis) {
+        const double base = math::Floor(position[axis]);
+        fraction[axis] = position[axis] - base;
+        low[axis] = math::Clamp(static_cast<int32>(base), 0, size[axis] - 1);
+        high[axis] = math::Clamp(static_cast<int32>(base) + 1, 0, size[axis] - 1);
+    }
+
+    const auto at = [&](int32 x, int32 y, int32 z) noexcept {
+        return values[(static_cast<usize>(z) * grid.y + y) * grid.x + x];
+    };
+    const auto lerp = [](const Vec4d& a, const Vec4d& b, double t) noexcept {
+        return a + (b - a) * t;
+    };
+    const Vec4d front = lerp(
+        lerp(at(low[0], low[1], low[2]), at(high[0], low[1], low[2]), fraction[0]),
+        lerp(at(low[0], high[1], low[2]), at(high[0], high[1], low[2]), fraction[0]), fraction[1]);
+    const Vec4d back =
+        lerp(lerp(at(low[0], low[1], high[2]), at(high[0], low[1], high[2]), fraction[0]),
+             lerp(at(low[0], high[1], high[2]), at(high[0], high[1], high[2]), fraction[0]),
+             fraction[1]);
+    return lerp(front, back, fraction[2]);
+}
+
 } // namespace
 
 VolumetricFogView ComputeVolumetricFogView(const RenderHeightFogDesc& fog,
@@ -121,17 +152,90 @@ void ApplyVolumetricFogTemporalConstants(const VolumetricFogSettings& settings,
                  : 0u;
     const uint32 supersamples =
         temporal ? SnapVolumetricFogSupersampleCount(settings.historyMissSupersampleCount) : 1u;
-    constants.volumetricFogTemporal = shader::ShaderUint4{view.frameIndex, supersamples, flags, 0u};
+    constants.volumetricFogTemporal =
+        shader::ShaderUint4{view.frameIndex, supersamples, flags,
+                            math::Min(settings.filteringQuality, VolumetricFogMaxFilteringQuality)};
     const float exposureRatio =
         historyUsable && historyPreExposure > 0.0f ? view.preExposure / historyPreExposure : 1.0f;
     constants.volumetricFogHistory = shader::ShaderFloat4{
         historyUsable ? settings.historyWeight : 0.0f, exposureRatio,
-        VolumetricFogGridCenterOffsetFromDepth, VolumetricFogDepthOffsetThreshold};
+        settings.gridCenterOffsetFromDepth, settings.offsetThresholdToAcceptDepthOffset};
     const double coveredX = static_cast<double>(volume.grid.x) * volume.pixelSize;
     const double coveredY = static_cast<double>(volume.grid.y) * volume.pixelSize;
     constants.volumetricFogHistoryUv =
         shader::ShaderFloat4{static_cast<float>(view.renderSize.x / coveredX),
                              static_cast<float>(view.renderSize.y / coveredY), 0.0f, 0.0f};
+}
+
+double VolumetricFogConstrainDepthOffset(const VolumetricFogSettings& settings, double cellZ,
+                                         double offsetZ, double depthSlice) noexcept {
+    if (settings.gridCenterOffsetFromDepth < 0.0f) {
+        return offsetZ;
+    }
+
+    const double delta = depthSlice - settings.gridCenterOffsetFromDepth - (cellZ + offsetZ);
+    return delta < 0.0 && -delta < settings.offsetThresholdToAcceptDepthOffset ? offsetZ + delta
+                                                                               : offsetZ;
+}
+
+Vec4d SampleVolumetricFogFilteredReference(Span<const Vec4d> values, const IntVec3& grid,
+                                           const Vec3d& uvw, double uvMaxX, double uvMaxY,
+                                           uint32 quality) noexcept {
+    if (grid.x <= 0 || grid.y <= 0 || grid.z <= 0 ||
+        values.Size() < static_cast<usize>(grid.x) * grid.y * grid.z) {
+        return Vec4d(0.0, 0.0, 0.0, 1.0);
+    }
+
+    if (quality == 0) {
+        return VolumetricFogLoadTrilinearReference(values, grid, uvw);
+    }
+
+    // UE SampleVolumetricFogFiltered: 3차 B-스플라인 가중을 삼선형 두 탭(축마다)으로 나눈다.
+    const double size[3] = {static_cast<double>(grid.x), static_cast<double>(grid.y),
+                            static_cast<double>(grid.z)};
+    const double coordinate[3] = {uvw.x, uvw.y, uvw.z};
+    double h0[3];
+    double h1[3];
+    double g0[3];
+    for (int32 axis = 0; axis < 3; ++axis) {
+        const double pixel = coordinate[axis] * size[axis] + 0.5;
+        const double base = math::Floor(pixel);
+        const double t = pixel - base;
+        const double s = 1.0 - t;
+        const double w0 = 1.0 / 6.0 * s * s * s;
+        const double w1 = 2.0 / 3.0 - 0.5 * t * t * (2.0 - t);
+        const double w2 = 2.0 / 3.0 - 0.5 * s * s * (2.0 - s);
+        const double w3 = 1.0 / 6.0 * t * t * t;
+        g0[axis] = w0 + w1;
+        const double g1 = w2 + w3;
+        h0[axis] = ((w1 / g0[axis]) - 1.5 + base) / size[axis];
+        h1[axis] = ((w3 / g1) + 0.5 + base) / size[axis];
+    }
+
+    h1[0] = math::Min(h1[0], uvMaxX);
+    h1[1] = math::Min(h1[1], uvMaxY);
+    h0[2] = uvw.z;
+    const auto sample = [&](double x, double y, double z) noexcept {
+        return VolumetricFogLoadTrilinearReference(values, grid, Vec3d(x, y, z));
+    };
+    const auto lerp = [](const Vec4d& a, const Vec4d& b, double t) noexcept {
+        return a + (b - a) * t;
+    };
+    Vec4d tex000 = sample(h0[0], h0[1], h0[2]);
+    tex000 = lerp(sample(h1[0], h0[1], h0[2]), tex000, g0[0]);
+    Vec4d tex010 = sample(h0[0], h1[1], h0[2]);
+    tex010 = lerp(sample(h1[0], h1[1], h0[2]), tex010, g0[0]);
+    tex000 = lerp(tex010, tex000, g0[1]);
+    if (quality == 1) {
+        return tex000;
+    }
+
+    Vec4d tex001 = sample(h0[0], h0[1], h1[2]);
+    tex001 = lerp(sample(h1[0], h0[1], h1[2]), tex001, g0[0]);
+    Vec4d tex011 = sample(h0[0], h1[1], h1[2]);
+    tex011 = lerp(sample(h1[0], h1[1], h1[2]), tex011, g0[0]);
+    tex001 = lerp(tex011, tex001, g0[1]);
+    return lerp(tex001, tex000, g0[2]);
 }
 
 double VolumetricFogPhase(double g, double cosTheta) noexcept {

@@ -273,11 +273,14 @@ TEST(NavCustomLink_RegisterAndArea) {
         link, [](NavLinkCustomComponent& value) noexcept { value.SetEnabledArea(Name()); }));
     CHECK(SmartLinkCrosses(navigation, AgentY));
 
-    // 주인이 사라지면 표에서 빠지고 link는 닫힌다(Static은 다시 짓지 않는다).
+    // 주인이 사라지면 표에서 빠지고(파괴를 처리하는 Tick 끝) 다음 Tick 처음에 link를
+    // 닫는다(Static은 다시 짓지 않는다 — 칠하기는 모아서 한다, 개정 82).
     REQUIRE(world.DestroyActor(proxy));
     REQUIRE(fixture.Tick());
     CHECK(navigation.CustomLinkCount() == 0u);
     CHECK(navigation.CustomLink(id).IsNull());
+    CHECK(navMesh.PolyFlags(linkPoly).Value() == openFlags);
+    REQUIRE(fixture.Tick());
     CHECK(navMesh.IsValidPolyRef(linkPoly));
     CHECK(navMesh.PolyFlags(linkPoly).Value() == 0u);
     CHECK(!SmartLinkCrosses(navigation, AgentY));
@@ -593,6 +596,46 @@ TEST(NavCrowd_CustomLink) {
     CHECK(agent.customLinkStarts == 1u);
     CHECK(!crowd->OnAgentFinishedCustomLink(InvalidNavCrowdAgentId));
     REQUIRE(crowd->UnregisterAgent(id));
+    REQUIRE(world.Shutdown());
+}
+
+// crowd agent가 smart link를 맡지 않으면(알림만) 기다리지 않고 지나 목표에 닿는다(6.11.4절 58). 끈
+// smart link는 닫혀 있어 알림 없이 건너지 못한다(6.11절 ND47).
+TEST(NavCrowd_CustomLinkNotHandledAndClosed) {
+    CrowdFixture fixture;
+    REQUIRE(fixture.registered);
+    REQUIRE(SmartLinkScene(fixture));
+    World& world = *fixture.world;
+    const ObjectHandle link = SmartLinkSpawn(fixture, AgentY, true);
+    REQUIRE(!link.IsNull());
+    REQUIRE(world.BeginPlay().IsOk());
+    NavCrowd* crowd = fixture.Crowd();
+    REQUIRE(crowd != nullptr);
+    const Vec3d start = At(-SmartLinkPathX);
+    const Vec3d target = At(SmartLinkPathX);
+
+    TestAgent passer(start);
+    passer.moves = true;
+    passer.handlesCustomLink = false;
+    const NavCrowdAgentId passerId = crowd->RegisterAgent(passer);
+    REQUIRE(passerId != InvalidNavCrowdAgentId);
+    REQUIRE(fixture.Tick());
+    REQUIRE(crowd->SetAgentMoveTarget(passerId, target));
+    CHECK(TickUntilArrived(fixture, passer, target));
+    CHECK(passer.customLinkStarts == 1u);
+    REQUIRE(crowd->UnregisterAgent(passerId));
+
+    SmartLinkSetEnabled(world, link, false);
+    TestAgent blocked(start);
+    blocked.moves = true;
+    const NavCrowdAgentId blockedId = crowd->RegisterAgent(blocked);
+    REQUIRE(blockedId != InvalidNavCrowdAgentId);
+    REQUIRE(fixture.Tick());
+    REQUIRE(crowd->SetAgentMoveTarget(blockedId, target));
+    CHECK(!TickUntilArrived(fixture, blocked, target));
+    CHECK(blocked.customLinkStarts == 0u);
+    CHECK(blocked.location.x < 0.0);
+    REQUIRE(crowd->UnregisterAgent(blockedId));
     REQUIRE(world.Shutdown());
 }
 

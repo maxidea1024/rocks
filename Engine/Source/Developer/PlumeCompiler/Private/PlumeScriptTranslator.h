@@ -8,6 +8,8 @@
 #include "PlumeFrontNode.h"
 #include "PlumeFrontSource.h"
 #include "PlumeFrontAttribute.h"
+#include "PlumeOpDomainForms.h"
+#include "PlumeOpLowering.h"
 
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
@@ -161,8 +163,48 @@ private:
     bool CaseValues(PlumeTypeId selectorType, usize cases, Array<int32>& out) noexcept;
     uint32 SelectValues(uint32 condition, uint32 whenTrue, uint32 whenFalse, PlumeTypeId type,
                         Guid node, Name pin) noexcept;
-    uint32 Arithmetic(const PlumeOp& op, Span<const uint32> inputs, PlumeTypeId outputType,
-                      Guid node, Name pin) noexcept;
+
+    // 연산(PlumeScriptTranslatorOps.cpp — 6.12.5절).
+    uint32 LowerOpForm(const PlumeOpLowering& lowering, Span<const uint32> inputs,
+                       PlumeTypeId outputType, Guid node, Name pin) noexcept;
+    // 출력 타입의 성분 형이다(하나 이상, 모두 같은 형). 아니면 UnsupportedType을 남기고 false.
+    bool OpOutputComponents(PlumeTypeId type, Guid node, Name pin,
+                            Array<PlumeIrType>& out) noexcept;
+    // 입력들의 가장 큰 성분 수다.
+    usize OpWidth(Span<const uint32> inputs) noexcept;
+    // 입력 성분을 count개로 맞춰 out[입력 × count + 성분]에 둔다(성분 하나인 입력은 퍼진다). 성분
+    // 수가 다른 입력은 IncompatibleOperandTypes를 남기고 false.
+    bool OpOperands(Span<const uint32> inputs, usize count, Guid node, Name pin,
+                    Array<PlumeIrValue>& out) noexcept;
+    // 계산 꼴을 정하고(6.12.5절 공통 순서 6) 실수 꼴이면 피연산자를 Float로 바꾼다. 받지 않는
+    // 성분 형이면 IncompatibleOperandTypes를 남기고 false.
+    bool OpDomain(Span<const uint32> inputs, Array<PlumeIrValue>& operands, usize count,
+                  const PlumeOpDomainForms& forms, PlumeIrType outComponent, Guid node, Name pin,
+                  PlumeIrType& domain) noexcept;
+    // 결과 성분을 출력 성분 형으로 바꿔 값을 만든다(결과가 하나면 모든 성분에 퍼진다).
+    uint32 OpResult(PlumeTypeId outputType, Span<const PlumeIrType> outTypes,
+                    Array<PlumeIrValue>& results) noexcept;
+    uint32 OpElementwise(const PlumeOpLowering& lowering, Span<const uint32> inputs,
+                         PlumeTypeId outputType, Guid node, Name pin) noexcept;
+    uint32 OpConstant(const PlumeOpLowering& lowering, PlumeTypeId outputType, Guid node,
+                      Name pin) noexcept;
+    PlumeIrValue OpDot(Span<const PlumeIrValue> a, Span<const PlumeIrValue> b,
+                       bool integer) noexcept;
+    uint32 OpReduce(const PlumeOpLowering& lowering, Span<const uint32> inputs,
+                    PlumeTypeId outputType, Guid node, Name pin) noexcept;
+    uint32 OpCompare(const PlumeOpLowering& lowering, Span<const uint32> inputs,
+                     PlumeTypeId outputType, Guid node, Name pin) noexcept;
+    // UE rand3(width ≤ 3)·rand4(width 4)의 [0, 1) 성분들이다.
+    void OpRand(PlumeIrValue seed1, PlumeIrValue seed2, PlumeIrValue seed3, int32 counter,
+                usize width, PlumeIrValue (&out)[PlumeOpRandLanes]) noexcept;
+    uint32 OpSeededRandom(const PlumeOpLowering& lowering, Span<const uint32> inputs,
+                          PlumeTypeId outputType, Guid node, Name pin) noexcept;
+    // UE hash(a, b)다.
+    PlumeIrValue OpHashPair(PlumeIrValue a, PlumeIrValue b) noexcept;
+    uint32 OpHash(const PlumeOpLowering& lowering, Span<const uint32> inputs,
+                  PlumeTypeId outputType, Guid node, Name pin) noexcept;
+    uint32 OpMatrix(const PlumeOpLowering& lowering, Span<const uint32> inputs,
+                    PlumeTypeId outputType, Guid node, Name pin) noexcept;
 
     const PlumeScriptCompileRequest& request_;
     Allocator& allocator_;
@@ -186,6 +228,8 @@ private:
     Array<uint32> stack_;
     uint32 pendingNode_ = FrontNone;
     bool outOfMemory_ = false;
+    // 낮춘 seed 난수 연산 수다(UE RandomCounterDeterministic — 번역마다 0부터, PUD60).
+    uint32 seededCalls_ = 0;
     // 고정 핀 이름(등록표 pool에서 찾는다 — 없으면 None).
     Name sourcePin_;
     Name destPin_;

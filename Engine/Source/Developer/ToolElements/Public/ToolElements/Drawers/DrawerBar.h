@@ -106,7 +106,8 @@ private:
     // 몸체 닫기 애니메이션이 끝났다 — 층에서 뗀다.
     void OnOverlayDismissed(Entry& entry) noexcept;
     void Detach(Entry& entry) noexcept;
-    bool DismissIfOutside(const Element* hit) noexcept;
+    // 누름(이미 아래 요소에 감)이 막대·서랍·서랍에서 연 메뉴 밖이면 서랍을 닫는다(20.15절).
+    void DismissIfOutside(Span<const SharedPtr<Element>> path) noexcept;
     void StartObserving() noexcept;
     void StopObserving() noexcept;
 

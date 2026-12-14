@@ -513,5 +513,165 @@
         {id: 'frame', kind: 'frame'},
       ],
     },
+    {
+      // 메뉴가 열린 채 바깥의 초점 받는 요소를 누른다: 누름은 아래 요소에 닿고 메뉴는 닫힌다(20.15절). 메뉴 내용은 누르지 않는다(47.3.4절).
+      id: 'MenuOutsidePress',
+      window: [200, 200],
+      root: {
+        id: 'root',
+        type: 'Probe',
+        props: {handles: ['PointerMove']},
+        children: [
+          {
+            id: 'layers',
+            type: 'Overlay',
+            children: [
+              {
+                id: 'menu',
+                type: 'Menu',
+                slot: {hAlign: 'Start', vAlign: 'Start', zOrder: 0},
+                children: [
+                  {id: 'anchorContent', type: 'Probe', props: {size: [40, 20]}},
+                  {id: 'menuContent', type: 'Probe', props: {size: [60, 40], focusable: true, handles: ['PointerDown', 'PointerUp', 'PointerMove']}},
+                ],
+              },
+              {
+                id: 'other',
+                type: 'Probe',
+                props: {size: [50, 50], focusable: true, handles: ['PointerDown', 'PointerUp', 'PointerMove']},
+                slot: {hAlign: 'End', vAlign: 'End', zOrder: 1},
+              },
+            ],
+          },
+        ],
+      },
+      steps: [
+        {id: 'enter', kind: 'move', pos: [100, 100]},
+        {id: 'open', kind: 'openMenu', node: 'menu'},
+        {id: 'moveOther', kind: 'move', pos: [175, 175]},
+        {id: 'down', kind: 'down', pos: [175, 175]},
+        {id: 'up', kind: 'up', pos: [175, 175]},
+      ],
+    },
+    {
+      // 메뉴 내용 안을 누른다: 메뉴는 열린 채 남는다(20.15절).
+      id: 'MenuInsidePress',
+      window: [200, 200],
+      root: {
+        id: 'root',
+        type: 'Probe',
+        props: {handles: ['PointerMove']},
+        children: [
+          {
+            id: 'layers',
+            type: 'Overlay',
+            children: [
+              {
+                id: 'menu',
+                type: 'Menu',
+                slot: {hAlign: 'Start', vAlign: 'Start', zOrder: 0},
+                children: [
+                  {id: 'anchorContent', type: 'Probe', props: {size: [40, 20]}},
+                  {id: 'menuContent', type: 'Probe', props: {size: [60, 40], focusable: true, handles: ['PointerDown', 'PointerUp', 'PointerMove']}},
+                ],
+              },
+              {
+                id: 'other',
+                type: 'Probe',
+                props: {size: [50, 50], focusable: true, handles: ['PointerDown', 'PointerUp', 'PointerMove']},
+                slot: {hAlign: 'End', vAlign: 'End', zOrder: 1},
+              },
+            ],
+          },
+        ],
+      },
+      steps: [
+        {id: 'enter', kind: 'move', pos: [100, 100]},
+        {id: 'open', kind: 'openMenu', node: 'menu'},
+        {id: 'moveInside', kind: 'move', pos: [30, 40]},
+        {id: 'down', kind: 'down', pos: [30, 40]},
+        {id: 'up', kind: 'up', pos: [30, 40]},
+      ],
+    },
+    {
+      // 초점 받는 요소가 없는 빈 자리를 누른다: UE는 창이 초점을 받아 메뉴가 닫힌다(20.15절).
+      id: 'MenuOutsideEmpty',
+      window: [200, 200],
+      root: {
+        id: 'root',
+        type: 'Probe',
+        props: {handles: ['PointerMove', 'PointerDown', 'PointerUp']},
+        children: [
+          {
+            id: 'layers',
+            type: 'Overlay',
+            children: [
+              {
+                id: 'menu',
+                type: 'Menu',
+                slot: {hAlign: 'Start', vAlign: 'Start', zOrder: 0},
+                children: [
+                  {id: 'anchorContent', type: 'Probe', props: {size: [40, 20]}},
+                  {id: 'menuContent', type: 'Probe', props: {size: [60, 40], focusable: true, handles: ['PointerDown', 'PointerUp', 'PointerMove']}},
+                ],
+              },
+              {
+                id: 'other',
+                type: 'Probe',
+                props: {size: [50, 50], focusable: true, handles: ['PointerDown', 'PointerUp', 'PointerMove']},
+                slot: {hAlign: 'End', vAlign: 'End', zOrder: 1},
+              },
+            ],
+          },
+        ],
+      },
+      steps: [
+        {id: 'enter', kind: 'move', pos: [100, 100]},
+        {id: 'open', kind: 'openMenu', node: 'menu'},
+        {id: 'moveEmpty', kind: 'move', pos: [150, 50]},
+        {id: 'down', kind: 'down', pos: [150, 50]},
+        {id: 'up', kind: 'up', pos: [150, 50]},
+      ],
+    },
+    {
+      // 초점 없이 연 메뉴의 바깥을 누른다: UE는 초점 변화가 없어 열린 채 남고 Rocks는 누른 자리로 닫는다(의도한 차이 — 20.15절).
+      id: 'MenuOpenUnfocused',
+      window: [200, 200],
+      root: {
+        id: 'root',
+        type: 'Probe',
+        props: {handles: ['PointerMove', 'PointerDown', 'PointerUp']},
+        children: [
+          {
+            id: 'layers',
+            type: 'Overlay',
+            children: [
+              {
+                id: 'menu',
+                type: 'Menu',
+                slot: {hAlign: 'Start', vAlign: 'Start', zOrder: 0},
+                children: [
+                  {id: 'anchorContent', type: 'Probe', props: {size: [40, 20]}},
+                  {id: 'menuContent', type: 'Probe', props: {size: [60, 40], focusable: true, handles: ['PointerDown', 'PointerUp', 'PointerMove']}},
+                ],
+              },
+              {
+                id: 'other',
+                type: 'Probe',
+                props: {size: [50, 50], focusable: true, handles: ['PointerDown', 'PointerUp', 'PointerMove']},
+                slot: {hAlign: 'End', vAlign: 'End', zOrder: 1},
+              },
+            ],
+          },
+        ],
+      },
+      steps: [
+        {id: 'enter', kind: 'move', pos: [100, 100]},
+        {id: 'open', kind: 'openMenu', node: 'menu', focus: false},
+        {id: 'moveEmpty', kind: 'move', pos: [150, 50]},
+        {id: 'down', kind: 'down', pos: [150, 50]},
+        {id: 'up', kind: 'up', pos: [150, 50]},
+      ],
+    },
   ],
 }

@@ -416,6 +416,15 @@ private:
     double LinkBoundsHeight() const noexcept;
     // custom link 표에서 죽은 handle 칸을 지운다(6.11절 ND46).
     void PruneDeadCustomLinks() noexcept;
+    // 등록·해제로 미룬 칠하기를 모든 agent navmesh에 한 번 한다(OnTick 처음 — 비동기 질의를 멈춘
+    // 뒤, 6.11절 ND46 개정 82).
+    void PaintDirtyCustomLinks() noexcept;
+    // id link 다각형 가운데 paint와 다른 것이 올라온 tile에 있는지다(칠할 것이 없으면 비동기
+    // 질의를 멈추지 않는다).
+    bool CustomLinkNeedsPaint(NavLinkId id, const navigation::NavLinkPaint& paint) const noexcept;
+    // 편입을 마친 level의 tile에 표에 없는 smart link id가 있으면 id마다 Warning이다(6.11절 ND48 —
+    // 레벨 인스턴스의 구운 smart link는 닫힌 채다, UE와 같은 한계).
+    void WarnUnregisteredLevelLinks(ObjectHandle level) noexcept;
     // id link 다각형에 칠할 값이다(등록·살아 있음이면 link area의 area 표 값, 아니면 Null·flags
     // 0). warn이면 모르는 area를 Warning한다(UpdateCustomLink — 붙이기 칠하기는 되풀이하지 않는다).
     navigation::NavLinkPaint ResolveLinkPaint(NavLinkId id, bool warn) const noexcept;
@@ -490,6 +499,8 @@ private:
     UniquePtr<navigation::NavLinkTable> links_;
     // smart link 표다(6.11절 ND46 — Initialize가 만든다).
     UniquePtr<navigation::NavCustomLinkTable> customLinks_;
+    // 등록·해제 뒤 칠하기가 남았다(다음 OnTick 처음에 모아 칠한다).
+    bool customLinksDirty_ = false;
     // 경로 관찰 목록이다(6.4절 — Initialize가 만든다).
     UniquePtr<navigation::NavPathWatchList> watches_;
     // 비동기 경로 요청 목록이다(6.5절 — Initialize가 만든다).

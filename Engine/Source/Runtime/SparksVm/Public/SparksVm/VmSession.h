@@ -1536,10 +1536,10 @@ private:
     };
 
     Array<Retired> retired_;
-    // module 클래스(기반 사슬 포함)의 instance가 있는지다.
-    // leaving의 instance는 보지 않는다(R3 재생성 — PlanReload leaving).
+    // module 클래스(기반 사슬 포함)의 instance가 있는지다. leaving(instance 번호 bit 표 — null이면
+    // 없음)의 instance는 보지 않는다(R3 재생성 — PlanReload leaving).
     bool HasInstancesOf(const VmLinkedModule& module, uint32 classIndex,
-                        Span<const uint32> leaving = {}) const noexcept;
+                        const Array<uint64>* leaving = nullptr) const noexcept;
     // 이전 revision 필드(module·classIndex·bank·offset)를 다음 revision 위치로 한 단계 옮긴다.
     bool TranslateField(const VmLinkedModule*& module, uint32& classIndex, uint32 bank,
                         uint32 slots, uint32& offset) const noexcept;
@@ -1555,7 +1555,7 @@ private:
     // 쌍 하나의 대응표를 만든다(entry.old·fresh가 정해져 있다 — 판정 실패는 reason과
     // InvalidArgument).
     Result<void> PlanModule(VmReloadPlan::Entry& entry, StringBuilderBase& reason,
-                            Span<const uint32> leaving) noexcept;
+                            const Array<uint64>& leaving) noexcept;
     // link의 function이 같은 모듈 호출이나 import 호출로 flags(links[i]의 함수는 starts[i]부터)에
     // 표지된 함수를 부르는지다(LC7c 리뷰 2).
     bool CallsFlagged(const VmLinkedModule& link, uint32 function,

@@ -13,7 +13,9 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/NamePool.h>
+#include <ContentHashing/DeriveGuid.h>
 #include <Core/Guid.h>
+#include <Core/Text/String.h>
 #include <Core/Math/Transform.h>
 #include <Navigation/NavAreaTable.h>
 #include <Navigation/NavigationAllocator.h>
@@ -25,6 +27,13 @@
 #include <string.h>
 
 namespace rocks {
+
+namespace {
+
+// 객체 이름에서 저장 id를 만드는 DeriveGuid 도메인이다(형식을 바꾸면 버전을 올린다).
+constexpr const char* NavLinkAuxiliaryDomain = "Rocks.Navigation.LinkAuxiliary.v1";
+
+} // namespace
 
 NavLinkCustomComponent::NavLinkCustomComponent(Allocator& allocator) noexcept
     : NavLinkSourceComponent(allocator), movingAgents_(allocator) {
@@ -230,19 +239,30 @@ Result<void> NavLinkCustomComponent::OnRegister() noexcept {
     }
 
     (void)SetTickEnabled(false);
-    // 저장 id가 없으면 새로 정한다(UE 생성자 GenerateUniqueAuxiliaryId — 저장된다).
+    World& world = GetWorld();
+    // 저장 id가 없으면 객체 이름으로 결정적으로 정한다(UE 생성자 GenerateUniqueAuxiliaryId(경로
+    // 이름) — 저장하지 않은 레벨·prefab template도 실행마다 같다). 이름 없는 실행 중 컴포넌트는
+    // 구운 tile이 없으므로 무작위다.
     if (auxiliaryId == Guid{}) {
-        Result<Guid> issued = TryNewGuid();
-        if (!issued) {
-            return Result<void>::Failure(issued.Error());
-        }
+        String name(NavigationAllocator());
+        if (world.Objects().GetName(world.Access(), Handle(), name) && !name.IsEmpty()) {
+            const StringView text = name.View();
+            const Span<const uint8> parts[] = {
+                Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount())};
+            auxiliaryId = DeriveGuid(StringView(NavLinkAuxiliaryDomain),
+                                     Span<const Span<const uint8>>(parts));
+        } else {
+            Result<Guid> issued = TryNewGuid();
+            if (!issued) {
+                return Result<void>::Failure(issued.Error());
+            }
 
-        auxiliaryId = issued.Value();
+            auxiliaryId = issued.Value();
+        }
     }
 
     // id는 저장 id와 주인 Actor Entity ID로 정한다(UE OnRegister GenerateUniqueId — 레벨 인스턴스·
     // prefab 배치마다 다르다, AiRuntime AID59).
-    World& world = GetWorld();
     linkId_ = NavLinkId::Derive(auxiliaryId, world.GetEntityId(GetOwner()));
     NavigationSystem* navSystem = world.GetNavigationSystem();
     if (navSystem == nullptr) {

@@ -80,4 +80,48 @@ usize DropCookRecordEntries(CookedManifest& record, Span<uint8> drop,
     return removed;
 }
 
+Result<void> AlignCookRecordHeader(CookedManifest& record, const CookedManifest& header) noexcept {
+    if (auto assigned = record.profileId.TryAssign(header.profileId.View()); !assigned) {
+        return assigned;
+    }
+
+    record.profileSettings = header.profileSettings;
+    record.cookSettings = header.cookSettings;
+    record.engineContentSettings = header.engineContentSettings;
+    record.shaderSettings = header.shaderSettings;
+    record.cookerVersion = header.cookerVersion;
+    record.cookedBy = header.cookedBy;
+    Allocator& allocator = record.entries.GetAllocator();
+    Array<CookedManifestBackend> backends(allocator);
+    if (auto reserved = backends.TryReserve(header.backends.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const CookedManifestBackend& source : header.backends) {
+        CookedManifestBackend copy(allocator);
+        copy.preview = source.preview;
+        if (auto assigned = copy.name.TryAssign(source.name.View()); !assigned) {
+            return assigned;
+        }
+
+        if (auto reserved = copy.formats.TryReserve(source.formats.Size()); !reserved) {
+            return reserved;
+        }
+
+        for (const String& format : source.formats) {
+            String formatCopy(allocator);
+            if (auto assigned = formatCopy.TryAssign(format.View()); !assigned) {
+                return assigned;
+            }
+
+            (void)copy.formats.TryPushBack(Move(formatCopy));
+        }
+
+        (void)backends.TryPushBack(Move(copy));
+    }
+
+    record.backends = Move(backends);
+    return Result<void>::Success();
+}
+
 } // namespace rocks::detail

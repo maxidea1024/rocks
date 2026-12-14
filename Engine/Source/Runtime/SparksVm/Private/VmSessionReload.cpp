@@ -110,14 +110,9 @@ void VmSetBit(Array<uint64>& bits, usize index) noexcept {
 } // namespace
 
 bool VmSession::HasInstancesOf(const VmLinkedModule& module, uint32 classIndex,
-                               Span<const uint32> leaving) const noexcept {
+                               const Array<uint64>* leaving) const noexcept {
     for (uint32 instance = 0; instance < instances_.Size(); ++instance) {
-        bool left = false;
-        for (const uint32 gone : leaving) {
-            left = left || gone == instance;
-        }
-
-        if (!instances_[instance].attached || left) {
+        if (!instances_[instance].attached || (leaving != nullptr && VmBitOf(*leaving, instance))) {
             continue;
         }
 
@@ -158,11 +153,23 @@ Result<void> VmSession::PlanReload(Span<const VmReloadModule> modules,
         return VmReject(reason, "the reload set is empty");
     }
 
-    // 떠날 instance(R3 재생성 — ScriptRuntime 28장 32.40절 c4-D3)는 붙어 있어야 한다.
+    // 떠날 instance(R3 재생성 — ScriptRuntime 28장 32.40절 c4-D3)는 붙어 있어야 한다. 판정은 bit
+    // 표로 본다(instance·클래스 수에 비례 — 32.46절 c4d-D4).
+    Array<uint64> leavingBits(*allocator_);
+    if (!leaving.IsEmpty() && !leavingBits.TryResize(instances_.Size() / VmWrittenWordBits + 1)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (uint64& word : leavingBits) {
+        word = 0;
+    }
+
     for (const uint32 instance : leaving) {
         if (instance >= instances_.Size() || !instances_[instance].attached) {
             return VmReject(reason, "a leaving instance is not attached");
         }
+
+        VmSetBit(leavingBits, instance);
     }
 
     // 아직 참조되는 이전 revision 객체로 되돌리면 이전 revision 기록이 순환한다(LC7a 리뷰 3).
@@ -278,7 +285,7 @@ Result<void> VmSession::PlanReload(Span<const VmReloadModule> modules,
         VmReloadPlan::Entry entry(*plan.allocator_);
         entry.old = pair.old;
         entry.fresh = pair.fresh;
-        if (auto planned = PlanModule(entry, reason, leaving); !planned) {
+        if (auto planned = PlanModule(entry, reason, leavingBits); !planned) {
             plan.entries_.Clear();
             return planned;
         }
@@ -297,7 +304,7 @@ Result<void> VmSession::PlanReload(Span<const VmReloadModule> modules,
 }
 
 Result<void> VmSession::PlanModule(VmReloadPlan::Entry& entry, StringBuilderBase& reason,
-                                   Span<const uint32> leaving) noexcept {
+                                   const Array<uint64>& leaving) noexcept {
     const BytecodeModule& before = entry.old->Module();
     const BytecodeModule& after = entry.fresh->Module();
     if (!entry.classMap.TryResize(before.classes.Size()) ||
@@ -335,7 +342,7 @@ Result<void> VmSession::PlanModule(VmReloadPlan::Entry& entry, StringBuilderBase
         const BytecodeClass& oldEntry = before.classes[oldClass];
         const StringView name = before.String(oldEntry.name);
         const uint32 newClass = VmFindClass(after, name);
-        const bool used = HasInstancesOf(*entry.old, oldClass, leaving);
+        const bool used = HasInstancesOf(*entry.old, oldClass, &leaving);
         if (newClass == NoBytecodeIndex) {
             if (used) {
                 return VmReject(reason,

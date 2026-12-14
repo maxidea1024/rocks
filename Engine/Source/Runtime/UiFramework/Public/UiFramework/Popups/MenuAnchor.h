@@ -25,7 +25,9 @@ enum class MenuPlacement : uint8 {
 
 // 버튼에 붙여 둔 내용을 기준으로 메뉴를 연다. 메뉴는 가장 바깥 Overlay에서 그리므로
 // 스크롤·패널 클리핑을 벗어날 수 있다. 아래쪽 공간이 좁으면 위쪽을 사용한다.
-// 메뉴 밖의 누름이나 Escape로 닫으며, Close는 닫힌 상태에서도 호출할 수 있다.
+// 메뉴 밖의 누름이나 Escape로 닫으며, Close는 닫힌 상태에서도 호출할 수 있다. 메뉴 밖 누름은
+// 아래 요소에 그대로 간 뒤 닫는다(Docs/Design/UiToolkit 20.15절). 활성 방식은 Button 기본(누르고
+// 뗌)이다. 콤보처럼 누르면 여는 버튼은 OpenOnMousePress로 마우스 누를 때 연다.
 class ROCKS_UIFRAMEWORK_API MenuAnchor : public Button {
     ROCKS_UI_ELEMENT(MenuAnchor, Button)
 
@@ -70,10 +72,11 @@ public:
     // 부모가 정한다.
     static Result<SharedPtr<MenuAnchor>> MakeContextAnchor(Allocator& allocator) noexcept;
     void SetPlacement(MenuPlacement placement) noexcept;
-    // 메뉴 층이 메뉴 밖 누름을 받아 닫을지다(기본 켬). 하위 메뉴·메뉴 막대 버튼은 끈다 — 층이 창
-    // 전체를 덮으면 부모 메뉴나 막대의 hover·누름을 가로챈다. 끄면 층은 메뉴 영역만 받고, 바깥
-    // 누름은 루트 메뉴 층이나 Application 누름 관찰자(메뉴 막대)가 처리한다.
-    void SetCatchOutsidePresses(bool catchOutside) noexcept;
+    // 메뉴 밖 누름으로 닫을지다(기본 켬 — 20.15절). 켜면 열린 동안 Application 누름 관찰자를
+    // 붙여, 누름이 아래 요소에 간 뒤 누름 경로에 anchor도 메뉴 층도 없으면(메뉴 stack 밖 — 거기서
+    // 연 하위 메뉴 안 누름은 안이다) 닫는다. 메뉴 막대 버튼은 끈다(막대가 닫는다). 초점을 받지
+    // 않는 팝업(편집 상자 오류 표지·제안 목록)도 끈다. 다음 Open부터 쓴다.
+    void SetCloseOnOutsidePress(bool close) noexcept;
     // anchor가 숨어도(고르지 않은 탭 등) 닫지 않고 층만 접는다(기본 끔 — 숨으면 닫는다). 초점을
     // 받지 않는 팝업(편집 상자 오류 팝업)만 켠다(Docs/Design/UiToolkit 22.6절).
     void SetKeepOpenWhileHidden(bool keep) noexcept;
@@ -97,6 +100,10 @@ public:
     KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
 
 protected:
+    // 여는 버튼(콤보·툴바 콤보·메뉴 막대 버튼)이 생성자에서 부른다: 마우스는 누를 때 열고
+    // 닫는다(UE SComboButton ClickMethod MouseDown — 20.15절). 터치는 끌어 스크롤과 겹치지 않게
+    // 뗄 때다.
+    void OpenOnMousePress() noexcept;
     void OnActivated() noexcept override;
 
 private:
@@ -107,7 +114,12 @@ private:
     friend class MenuPopupLayer;
     MenuPlacement placement_ = MenuPlacement::Below;
     bool fit_ = true;
-    bool catchOutside_ = true;
+    bool closeOnOutside_ = true;
+    // 바깥 누름 관찰자다(열린 동안, closeOnOutside_일 때 — 20.15절).
+    WeakPtr<Application*> pressApp_;
+    uint64 pressObserver_ = 0;
+    // 누름 경로에 anchor나 메뉴 층이 있는지다(메뉴 stack 안 — 20.15절).
+    bool IsInPressPath(Span<const SharedPtr<Element>> path) const noexcept;
     bool keepWhileHidden_ = false;
     bool focusOnOpen_ = false;
     Vec2 menuOffset_{};
@@ -119,6 +131,9 @@ private:
 
     Delegate<void(bool)> openChanged_;
     bool opening_ = false;
+
+    void WatchOutsidePresses() noexcept;
+    void StopWatchingPresses() noexcept;
 };
 
 } // namespace rocks::ui

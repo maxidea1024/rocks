@@ -1,8 +1,8 @@
 {
   "engine": "5.8.4",
   "changelist": 58902052,
-  "sceneHash": "c5551ba137596f4acb24438cac9ee00bfff72e9ab901c499181f537c84f2518e",
-  "dumpHash": "e1002c7e87012749cf00a85ad980ee2d9d89bc2b24310971214588b215e69e0e",
+  "sceneHash": "2dba3dc6f8606d6b1b777553183dfd8a7709183cb1f3daed96c7e544af37d073",
+  "dumpHash": "5c5091ee8b8bfc3d35ae05a761a63d1f6bdf3b5732889e74eba637d6abbd06e0",
   "date": "2026-12-15",
   "scenes": [
     {
@@ -179,7 +179,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "downB",
@@ -190,7 +191,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "upB",
@@ -201,7 +203,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "moveA",
@@ -212,7 +215,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "downA",
@@ -223,7 +227,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "upA",
@@ -234,7 +239,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         }
       ]
     },
@@ -446,7 +452,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "down",
@@ -457,7 +464,8 @@
               "node": "inner",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "up",
@@ -468,7 +476,8 @@
               "node": "inner",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "focus",
@@ -479,7 +488,8 @@
               "node": "inner",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "keyDown",
@@ -490,7 +500,8 @@
               "node": "inner",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "keyUp",
@@ -501,7 +512,8 @@
               "node": "inner",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         }
       ]
     },
@@ -643,7 +655,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "down",
@@ -654,7 +667,8 @@
               "node": "inner",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "up",
@@ -665,7 +679,8 @@
               "node": "inner",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "focus",
@@ -676,7 +691,8 @@
               "node": "inner",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "keyDown",
@@ -687,7 +703,8 @@
               "node": "inner",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "keyUp",
@@ -698,7 +715,8 @@
               "node": "inner",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         }
       ]
     },
@@ -834,7 +852,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "downA",
@@ -845,7 +864,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "moveB",
@@ -856,7 +876,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "moveOut",
@@ -867,7 +888,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "moveBack",
@@ -878,7 +900,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "upB",
@@ -889,7 +912,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "moveAfter",
@@ -900,7 +924,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         }
       ]
     },
@@ -1043,7 +1068,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "downLeft",
@@ -1054,7 +1080,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "moveB",
@@ -1065,7 +1092,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "downRight",
@@ -1076,7 +1104,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "upRight",
@@ -1087,7 +1116,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "upLeft",
@@ -1098,7 +1128,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         }
       ]
     },
@@ -1326,7 +1357,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "downInner",
@@ -1337,7 +1369,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "moveWithin",
@@ -1348,7 +1381,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "moveB",
@@ -1359,7 +1393,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "moveBack",
@@ -1370,7 +1405,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "upInner",
@@ -1381,7 +1417,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "moveAfter",
@@ -1392,7 +1429,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "moveAway",
@@ -1403,7 +1441,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         }
       ]
     },
@@ -1560,7 +1599,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "downA",
@@ -1571,7 +1611,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "moveB",
@@ -1582,7 +1623,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "upB",
@@ -1593,7 +1635,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "moveAfter",
@@ -1604,7 +1647,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "moveOut",
@@ -1615,7 +1659,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         }
       ]
     },
@@ -1730,7 +1775,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "downA",
@@ -1741,7 +1787,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "upA",
@@ -1752,7 +1799,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "moveB",
@@ -1763,7 +1811,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         }
       ]
     },
@@ -2207,7 +2256,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "downVisible",
@@ -2218,7 +2268,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "upVisible",
@@ -2229,7 +2280,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "moveHidden",
@@ -2240,7 +2292,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "downHidden",
@@ -2251,7 +2304,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "upHidden",
@@ -2262,7 +2316,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "moveNoHit",
@@ -2273,7 +2328,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "downNoHit",
@@ -2284,7 +2340,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "upNoHit",
@@ -2295,7 +2352,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "moveSelfNoHit",
@@ -2306,7 +2364,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "downSelfNoHit",
@@ -2317,7 +2376,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "upSelfNoHit",
@@ -2328,7 +2388,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "moveLast",
@@ -2339,7 +2400,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "downLast",
@@ -2350,7 +2412,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "upLast",
@@ -2361,7 +2424,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         }
       ]
     },
@@ -2617,7 +2681,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "downTop",
@@ -2628,7 +2693,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "upTop",
@@ -2639,7 +2705,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "moveMiddle",
@@ -2650,7 +2717,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "downMiddle",
@@ -2661,7 +2729,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "upMiddle",
@@ -2672,7 +2741,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "moveBottom",
@@ -2683,7 +2753,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "downBottom",
@@ -2694,7 +2765,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "upBottom",
@@ -2705,7 +2777,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         }
       ]
     },
@@ -2877,7 +2950,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "downChild",
@@ -2888,7 +2962,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "upChild",
@@ -2899,7 +2974,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "moveLeaf",
@@ -2910,7 +2986,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "downLeaf",
@@ -2921,7 +2998,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "upLeaf",
@@ -2932,7 +3010,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "focusChild",
@@ -2943,7 +3022,8 @@
               "node": "offChild",
               "cause": "SetDirectly"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "keyDown",
@@ -2954,7 +3034,8 @@
               "node": "offChild",
               "cause": "SetDirectly"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "keyUp",
@@ -2965,7 +3046,8 @@
               "node": "offChild",
               "cause": "SetDirectly"
             }
-          ]
+          ],
+          "menu": "none"
         }
       ]
     },
@@ -3029,7 +3111,8 @@
               "node": "root",
               "cause": "SetDirectly"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "keyDown",
@@ -3040,7 +3123,8 @@
               "node": "root",
               "cause": "SetDirectly"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "keyUp",
@@ -3051,7 +3135,8 @@
               "node": "root",
               "cause": "SetDirectly"
             }
-          ]
+          ],
+          "menu": "none"
         }
       ]
     },
@@ -3156,7 +3241,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "move",
@@ -3167,7 +3253,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "down",
@@ -3178,7 +3265,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "up",
@@ -3189,7 +3277,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "focus",
@@ -3200,7 +3289,8 @@
               "node": "a",
               "cause": "SetDirectly"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "keyDown",
@@ -3211,7 +3301,8 @@
               "node": "a",
               "cause": "SetDirectly"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "keyUp",
@@ -3222,7 +3313,8 @@
               "node": "a",
               "cause": "SetDirectly"
             }
-          ]
+          ],
+          "menu": "none"
         }
       ]
     },
@@ -3307,7 +3399,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "move",
@@ -3318,7 +3411,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "down",
@@ -3329,7 +3423,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "up",
@@ -3340,7 +3435,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         }
       ]
     },
@@ -3404,7 +3500,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "move",
@@ -3415,7 +3512,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "frame",
@@ -3426,7 +3524,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         }
       ]
     },
@@ -3541,7 +3640,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "hideTop",
@@ -3552,7 +3652,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "frameHidden",
@@ -3563,7 +3664,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "showTop",
@@ -3574,7 +3676,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "frameShown",
@@ -3585,7 +3688,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         }
       ]
     },
@@ -3634,7 +3738,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "frame",
@@ -3645,7 +3750,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         }
       ]
     },
@@ -3773,7 +3879,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "disable",
@@ -3784,7 +3891,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "frameDisabled",
@@ -3795,7 +3903,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "enable",
@@ -3806,7 +3915,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "frameEnabled",
@@ -3817,7 +3927,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         }
       ]
     },
@@ -3946,7 +4057,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "down",
@@ -3957,7 +4069,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "showCover",
@@ -3968,7 +4081,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "frameCovered",
@@ -3979,7 +4093,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "up",
@@ -3990,7 +4105,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "frameAfter",
@@ -4001,7 +4117,8 @@
               "node": "window",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         }
       ]
     },
@@ -4135,7 +4252,8 @@
               "node": "none",
               "cause": ""
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "down",
@@ -4146,7 +4264,8 @@
               "node": "a",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "disable",
@@ -4157,7 +4276,8 @@
               "node": "a",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "keyDown",
@@ -4168,7 +4288,8 @@
               "node": "a",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "keyUp",
@@ -4179,7 +4300,8 @@
               "node": "a",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "moveWhile",
@@ -4190,7 +4312,8 @@
               "node": "a",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "up",
@@ -4201,7 +4324,8 @@
               "node": "a",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "enable",
@@ -4212,7 +4336,8 @@
               "node": "a",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
         },
         {
           "step": "frame",
@@ -4223,7 +4348,682 @@
               "node": "a",
               "cause": "Mouse"
             }
-          ]
+          ],
+          "menu": "none"
+        }
+      ]
+    },
+    {
+      "id": "MenuOutsidePress",
+      "layout": [
+        {
+          "node": "root",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 200,
+          "scale": 1
+        },
+        {
+          "node": "layers",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 200,
+          "scale": 1
+        },
+        {
+          "node": "menu",
+          "x": 0,
+          "y": 0,
+          "w": 40,
+          "h": 20,
+          "scale": 1
+        },
+        {
+          "node": "anchorContent",
+          "x": 0,
+          "y": 0,
+          "w": 40,
+          "h": 20,
+          "scale": 1
+        },
+        {
+          "node": "other",
+          "x": 150,
+          "y": 150,
+          "w": 50,
+          "h": 50,
+          "scale": 1
+        }
+      ],
+      "records": [
+        {
+          "step": "enter",
+          "node": "root",
+          "event": "PointerEnter",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "enter",
+          "node": "root",
+          "event": "PointerMove",
+          "phase": "Bubble",
+          "result": "Handled"
+        },
+        {
+          "step": "open",
+          "node": "menuContent",
+          "event": "FocusReceived",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "moveOther",
+          "node": "other",
+          "event": "PointerEnter",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "moveOther",
+          "node": "other",
+          "event": "PointerMove",
+          "phase": "Bubble",
+          "result": "Handled"
+        },
+        {
+          "step": "down",
+          "node": "root",
+          "event": "PointerDown",
+          "phase": "Preview",
+          "result": "Unhandled"
+        },
+        {
+          "step": "down",
+          "node": "other",
+          "event": "PointerDown",
+          "phase": "Preview",
+          "result": "Unhandled"
+        },
+        {
+          "step": "down",
+          "node": "other",
+          "event": "PointerDown",
+          "phase": "Bubble",
+          "result": "Handled"
+        },
+        {
+          "step": "down",
+          "node": "menuContent",
+          "event": "FocusLost",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "down",
+          "node": "other",
+          "event": "FocusReceived",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "up",
+          "node": "other",
+          "event": "PointerUp",
+          "phase": "Bubble",
+          "result": "Handled"
+        }
+      ],
+      "states": [
+        {
+          "step": "enter",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "none",
+              "cause": ""
+            }
+          ],
+          "menu": "none"
+        },
+        {
+          "step": "open",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "menuContent",
+              "cause": "SetDirectly"
+            }
+          ],
+          "menu": "menu"
+        },
+        {
+          "step": "moveOther",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "menuContent",
+              "cause": "SetDirectly"
+            }
+          ],
+          "menu": "menu"
+        },
+        {
+          "step": "down",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "other",
+              "cause": "Mouse"
+            }
+          ],
+          "menu": "none"
+        },
+        {
+          "step": "up",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "other",
+              "cause": "Mouse"
+            }
+          ],
+          "menu": "none"
+        }
+      ]
+    },
+    {
+      "id": "MenuInsidePress",
+      "layout": [
+        {
+          "node": "root",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 200,
+          "scale": 1
+        },
+        {
+          "node": "layers",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 200,
+          "scale": 1
+        },
+        {
+          "node": "menu",
+          "x": 0,
+          "y": 0,
+          "w": 40,
+          "h": 20,
+          "scale": 1
+        },
+        {
+          "node": "anchorContent",
+          "x": 0,
+          "y": 0,
+          "w": 40,
+          "h": 20,
+          "scale": 1
+        },
+        {
+          "node": "other",
+          "x": 150,
+          "y": 150,
+          "w": 50,
+          "h": 50,
+          "scale": 1
+        }
+      ],
+      "records": [
+        {
+          "step": "enter",
+          "node": "root",
+          "event": "PointerEnter",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "enter",
+          "node": "root",
+          "event": "PointerMove",
+          "phase": "Bubble",
+          "result": "Handled"
+        },
+        {
+          "step": "open",
+          "node": "menuContent",
+          "event": "FocusReceived",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "moveInside",
+          "node": "menuContent",
+          "event": "PointerEnter",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "moveInside",
+          "node": "menuContent",
+          "event": "PointerMove",
+          "phase": "Bubble",
+          "result": "Handled"
+        },
+        {
+          "step": "down",
+          "node": "root",
+          "event": "PointerDown",
+          "phase": "Preview",
+          "result": "Unhandled"
+        },
+        {
+          "step": "down",
+          "node": "menuContent",
+          "event": "PointerDown",
+          "phase": "Preview",
+          "result": "Unhandled"
+        },
+        {
+          "step": "down",
+          "node": "menuContent",
+          "event": "PointerDown",
+          "phase": "Bubble",
+          "result": "Handled"
+        },
+        {
+          "step": "up",
+          "node": "menuContent",
+          "event": "PointerUp",
+          "phase": "Bubble",
+          "result": "Handled"
+        }
+      ],
+      "states": [
+        {
+          "step": "enter",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "none",
+              "cause": ""
+            }
+          ],
+          "menu": "none"
+        },
+        {
+          "step": "open",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "menuContent",
+              "cause": "SetDirectly"
+            }
+          ],
+          "menu": "menu"
+        },
+        {
+          "step": "moveInside",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "menuContent",
+              "cause": "SetDirectly"
+            }
+          ],
+          "menu": "menu"
+        },
+        {
+          "step": "down",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "menuContent",
+              "cause": "SetDirectly"
+            }
+          ],
+          "menu": "menu"
+        },
+        {
+          "step": "up",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "menuContent",
+              "cause": "SetDirectly"
+            }
+          ],
+          "menu": "menu"
+        }
+      ]
+    },
+    {
+      "id": "MenuOutsideEmpty",
+      "layout": [
+        {
+          "node": "root",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 200,
+          "scale": 1
+        },
+        {
+          "node": "layers",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 200,
+          "scale": 1
+        },
+        {
+          "node": "menu",
+          "x": 0,
+          "y": 0,
+          "w": 40,
+          "h": 20,
+          "scale": 1
+        },
+        {
+          "node": "anchorContent",
+          "x": 0,
+          "y": 0,
+          "w": 40,
+          "h": 20,
+          "scale": 1
+        },
+        {
+          "node": "other",
+          "x": 150,
+          "y": 150,
+          "w": 50,
+          "h": 50,
+          "scale": 1
+        }
+      ],
+      "records": [
+        {
+          "step": "enter",
+          "node": "root",
+          "event": "PointerEnter",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "enter",
+          "node": "root",
+          "event": "PointerMove",
+          "phase": "Bubble",
+          "result": "Handled"
+        },
+        {
+          "step": "open",
+          "node": "menuContent",
+          "event": "FocusReceived",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "moveEmpty",
+          "node": "root",
+          "event": "PointerMove",
+          "phase": "Bubble",
+          "result": "Handled"
+        },
+        {
+          "step": "down",
+          "node": "root",
+          "event": "PointerDown",
+          "phase": "Preview",
+          "result": "Unhandled"
+        },
+        {
+          "step": "down",
+          "node": "root",
+          "event": "PointerDown",
+          "phase": "Bubble",
+          "result": "Handled"
+        },
+        {
+          "step": "down",
+          "node": "menuContent",
+          "event": "FocusLost",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "up",
+          "node": "root",
+          "event": "PointerUp",
+          "phase": "Bubble",
+          "result": "Handled"
+        }
+      ],
+      "states": [
+        {
+          "step": "enter",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "none",
+              "cause": ""
+            }
+          ],
+          "menu": "none"
+        },
+        {
+          "step": "open",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "menuContent",
+              "cause": "SetDirectly"
+            }
+          ],
+          "menu": "menu"
+        },
+        {
+          "step": "moveEmpty",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "menuContent",
+              "cause": "SetDirectly"
+            }
+          ],
+          "menu": "menu"
+        },
+        {
+          "step": "down",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "window",
+              "cause": "Mouse"
+            }
+          ],
+          "menu": "none"
+        },
+        {
+          "step": "up",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "window",
+              "cause": "Mouse"
+            }
+          ],
+          "menu": "none"
+        }
+      ]
+    },
+    {
+      "id": "MenuOpenUnfocused",
+      "layout": [
+        {
+          "node": "root",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 200,
+          "scale": 1
+        },
+        {
+          "node": "layers",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 200,
+          "scale": 1
+        },
+        {
+          "node": "menu",
+          "x": 0,
+          "y": 0,
+          "w": 40,
+          "h": 20,
+          "scale": 1
+        },
+        {
+          "node": "anchorContent",
+          "x": 0,
+          "y": 0,
+          "w": 40,
+          "h": 20,
+          "scale": 1
+        },
+        {
+          "node": "other",
+          "x": 150,
+          "y": 150,
+          "w": 50,
+          "h": 50,
+          "scale": 1
+        }
+      ],
+      "records": [
+        {
+          "step": "enter",
+          "node": "root",
+          "event": "PointerEnter",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "enter",
+          "node": "root",
+          "event": "PointerMove",
+          "phase": "Bubble",
+          "result": "Handled"
+        },
+        {
+          "step": "moveEmpty",
+          "node": "root",
+          "event": "PointerMove",
+          "phase": "Bubble",
+          "result": "Handled"
+        },
+        {
+          "step": "down",
+          "node": "root",
+          "event": "PointerDown",
+          "phase": "Preview",
+          "result": "Unhandled"
+        },
+        {
+          "step": "down",
+          "node": "root",
+          "event": "PointerDown",
+          "phase": "Bubble",
+          "result": "Handled"
+        },
+        {
+          "step": "up",
+          "node": "root",
+          "event": "PointerUp",
+          "phase": "Bubble",
+          "result": "Handled"
+        }
+      ],
+      "states": [
+        {
+          "step": "enter",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "none",
+              "cause": ""
+            }
+          ],
+          "menu": "none"
+        },
+        {
+          "step": "open",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "none",
+              "cause": ""
+            }
+          ],
+          "menu": "menu"
+        },
+        {
+          "step": "moveEmpty",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "none",
+              "cause": ""
+            }
+          ],
+          "menu": "menu"
+        },
+        {
+          "step": "down",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "window",
+              "cause": "Mouse"
+            }
+          ],
+          "menu": "menu"
+        },
+        {
+          "step": "up",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "window",
+              "cause": "Mouse"
+            }
+          ],
+          "menu": "menu"
         }
       ]
     }

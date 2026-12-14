@@ -3838,6 +3838,17 @@ struct ScriptClassOps {
 
         ScriptClassRecord& record = *resolved;
         ScriptRuntime& runtime = *record.runtime;
+        // 재생성 종료 동안 바뀌는 클래스의 새 객체는 만들지 않는다(28장 32.44절 c4c-D1).
+        for (const ScriptClassRecord* frozen : runtime.ending_) {
+            if (frozen == &record) {
+                Log::Warning(LogScriptClass,
+                             "Sparks object of class {Class} cannot be made while objects of "
+                             "changed Sparks classes are ended for a reload",
+                             record.name.View());
+                return Result<void>::Failure(ErrorCode::Busy);
+            }
+        }
+
         auto encoded = runtime.host_.ToVm(handle);
         if (!encoded) {
             return Result<void>::Failure(encoded.Error());

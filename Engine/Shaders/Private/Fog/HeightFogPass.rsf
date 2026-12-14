@@ -19,6 +19,8 @@
 #include "/Engine/Private/Fog/HeightFog.rsh"
 // 볼륨 안개 적분 볼륨(Renderer 40.5b절 VF2 — 끄면 1×1×1, 적용 표지 0)이다.
 #define VOLUMETRIC_FOG_INTEGRATED volumetricFogIntegrated
+// 적분 결과 필터 품질(43.5g절 BW6a — volumetricFogTemporal.w)을 쓴다.
+#define VOLUMETRIC_FOG_FILTERED 1
 #include "/Engine/Private/Fog/VolumetricFogCommon.rsh"
 
 // 근평면 device 깊이(reversed-Z)다.

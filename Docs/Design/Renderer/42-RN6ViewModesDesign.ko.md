@@ -93,3 +93,27 @@ Rocks Strata 요청 SP-RN6(ST9b3 뒤 View Modes 메뉴)이다. 에디터 viewpor
   - Forward+ 불투명은 조명을 계산한 뒤 Unlit이면 결과를 바꾼다(UE도 lerp로 둘 다 계산한다). GBuffer pass는 `MakeShadingParameters`로 확산·F0를 구해 장면 색에 더한다.
   - 기대 색은 Sandbox CPU 참조 `ReferenceUnlitViewColor`(ForwardLightingReference — 셰이더와 같은 F0 규칙)가 구한다. 장면 VM은 장면 id 17이다(16은 장면 lane 시험).
   - 형식 넷 PASS다: Unlit 기대 byte (219, 178, 143)에 Forward+·Deferred 모두 최대 차 1(Vulkan 0), Lit 가운데 (49, 49, 49)(Vulkan 50)이다. 기존 장면 대조가 모두 그대로라 Lit 결과는 바뀌지 않았다(42.4절 (b)).
+
+#### 42.5b RN6b 세부(개정 396)
+
+- **적용 위치(UE와 같다).**
+  - 확산·반사율: UE는 확산색·반사율을 만드는 두 곳(base pass BasePassPixelShader.usf:1277–1281, GBuffer 해독 DeferredShadingCommon.ush:850–856·1160–1165)에서 확산 = 확산·D.w + D.xyz, 반사율 = 반사율·S.w + S.xyz를 건다. GBuffer에 저장하는 base color·metallic·specular는 그대로다.
+    - Rocks는 둘 다 `MakeShadingParameters`가 만든다. 그래서 `Common/ViewMode.rsh`에 `MakeViewShadingParameters`(= `MakeShadingParameters` 뒤 재정의)를 두고, View 상수가 있는 호출자가 이것을 부른다: Forward 조명, Deferred 조명, 반투명, single layer water(base·합성).
+    - Eye·Hair 같은 shading model 갈래가 확산을 정한 뒤에 건다(UE도 shading model 조정 뒤다).
+  - 법선: UE `GetMaterialNormal`(MaterialTemplate.ush:3712–3729)이 머티리얼 법선 출력에 N·Nw + Nxyz를 건다. tangent 공간 법선이면 (0, 0, 1)이 되어 정점 법선이고, world 공간 법선 머티리얼은 정점 법선(TangentToWorld[2])이다.
+    - Rocks는 정점 입력이 `EvaluateMaterialNormal` 바로 뒤에 `pixelNormal`을 정점 법선(정규화한 tangent 기저 z)으로 바꾼다(StaticMeshVertexInput.rsh — skinned 포함). 반사 벡터도 그 법선으로 다시 구한다.
+    - decal은 바꾸지 않는다. 주의: UE decal도 `GetMaterialNormal`을 거치지만 Rocks는 1차 범위에서 뺀다.
+  - 거칠기: UE `GetMaterialRoughness`(:3810–3822)가 머티리얼 출력에 건다(GBuffer에 저장되고 SSR도 본다). Rocks는 표면 속성을 만든 직후(base pass·GBuffer pass·Forward·반투명 공통 경로) `surface.roughness` = saturate(r)·R.y + R.x다.
+- **값.** 셰이더가 `viewMode`로 정한다(상수를 더하지 않는다 — 42.5a절). 42.1절 값 그대로다.
+  - Detail Lighting: D = (0.3, 0.3, 0.3, 0), S = (0.1, 0.1, 0.1, 0)
+  - Lighting Only: D = (0.3, 0.3, 0.3, 0), S = 0, 법선 재정의
+  - Reflections: D = 0, S = (1, 1, 1, 0), 법선 재정의, R = (0, 0)
+  - 나머지 모드는 항등이다(Lit 결과 byte 그대로 — 42.4절 (b)).
+- **Reflections 직접광.** `RenderView::directLighting`(Reflections면 거짓)을 둔다. 거짓이면 Deferred 직접광 pass(광원 pass·contact shadow)를 그리지 않고, Forward 직접광 루프(directional·local·rect)는 `viewMode`로 건너뛴다(UE LightRendering.cpp:1458–1460). 그림자 깊이 pass는 장면 단위라 그대로다(주의 — RN6a와 같다).
+- **Lighting Only 한계(주의).** UE는 대체 머티리얼(`LevelColorationLitMaterial`)로 바꿔 WPO·마스크를 잃을 수 있다. Rocks는 머티리얼을 그대로 두고 재정의만 건다(42.2절 VM4). 결과 색은 UE와 같다.
+- **시험.**
+  - 단위: 모드 → `directLighting` 표(Reflections만 거짓).
+  - Sandbox 장면 VO(보기 모드 재정의 — 장면 id 20, 형식 넷). 안개·sky·반사 capture 없는 장면에 directional 광원 하나를 둔다. 같은 방향을 보는 상자 둘(왼쪽 M_LitConstant, 오른쪽 엔진 기본 머티리얼)을 view 여섯으로 그린다: Lit(Forward+), Detail Lighting(Forward+·Deferred), Lighting Only(Forward+), Reflections(Forward+·Deferred).
+    - Detail Lighting·Lighting Only: 두 상자 앞면 가운데 픽셀이 같다(±1 — 머티리얼과 무관). Lit은 두 상자가 다르다.
+    - Detail Lighting의 Forward+와 Deferred가 같다(±1).
+    - Reflections: 두 상자 앞면이 검정이다(직접광 없음, 반사 환경 없음, 확산 0). Lit은 검정이 아니다.

@@ -402,15 +402,17 @@ TEST(ToolElements_MenuBarOpensSwitchesAndClosesOnExecute) {
     REQUIRE(bench.bar->OpenIndex() == 0);
     MenuPanel* panel = bench.FilePanel();
     REQUIRE(panel);
-    REQUIRE(bench.Click(*RowAt(*panel, 0)));
+    // 항목은 뗄 때 실행한다(UE 닫히는 메뉴 항목 MouseUp — 누름에서 닫으면 뗌이 아래로 간다).
+    REQUIRE(bench.Press(*RowAt(*panel, 0)));
+    CHECK(bench.saved == 0 && bench.bar->OpenIndex() == 0);
+    REQUIRE(bench.Release(*RowAt(*panel, 0)));
     CHECK(bench.saved == 1 && bench.bar->OpenIndex() == IndexNone);
-    // 바깥 누름은 메뉴를 닫는다.
+    // 바깥 누름은 아래 요소에 간 뒤 메뉴를 닫는다(20.15절).
     REQUIRE(bench.Click(file));
     REQUIRE(bench.Frame());
     auto outside = bench.app.RoutePointer({PointerEventType::Down, {350, 250}});
     REQUIRE(outside);
-    // 바깥 누름은 메뉴만 닫고 아래 요소로 가지 않는다(소비).
-    CHECK(outside.Value() && bench.bar->OpenIndex() == IndexNone);
+    CHECK(bench.bar->OpenIndex() == IndexNone);
 }
 
 TEST(ToolElements_MenuWindowChromeHostsMenuBarPopups) {
@@ -495,6 +497,12 @@ TEST(ToolElements_MenuSubMenuOpensOnHoverAndClobbersAfterDelay) {
     REQUIRE(bench.Frame());
     REQUIRE(bench.Frame());
     CHECK(!recent.IsOpen() && other.IsOpen());
+    // 부모 메뉴의 다른 항목을 누르면 하위 메뉴만 닫힌다(UE OnMenuContentLostFocus — 20.15절).
+    REQUIRE(bench.Press(*RowAt(*panel, 0)));
+    CHECK(!other.IsOpen() && bench.bar->OpenIndex() == 0);
+    REQUIRE(
+        bench.app.RoutePointer({PointerEventType::Cancel, MenuBench::Center(*RowAt(*panel, 0))}));
+    CHECK(bench.saved == 0);
     // 하위 메뉴 항목 실행도 메뉴 전체를 닫는다.
     REQUIRE(bench.Hover(recent));
     menuClock += SubMenuClobberDelay + 0.1;

@@ -261,4 +261,53 @@ TEST(TextPatternOutline_HooksOnlyInCheckModeAndStop) {
     CHECK(choiceStop.offset == pattern.Find("{Count", StringComparison::CaseSensitive));
 }
 
+// 검사 모드 글자 hook(OnCheckedLiteral)이 받은 조각이다.
+struct LiteralHookRecorder : OutlineHookCounter {
+    static constexpr usize Capacity = 16;
+
+    bool OnCheckedLiteral(StringView bytes, usize offset) noexcept {
+        if (count == Capacity || count == stopAfter) {
+            return false;
+        }
+
+        pieces[count] = bytes;
+        offsets[count] = offset;
+        ++count;
+        return true;
+    }
+
+    StringView pieces[Capacity];
+    usize offsets[Capacity] = {};
+    usize count = 0;
+    usize stopAfter = Capacity;
+};
+
+// 글자 hook은 검사 모드에서 따옴표 규칙을 푼 글자 구간을 모든 case 본문까지 문구 순으로 받는다
+// (offset은 조각 첫 byte). false면 그 조각 위치로 Stopped다. 출력 모드는 부르지 않는다.
+TEST(TextPatternOutline_LiteralHookGetsUnquotedPieces) {
+    const StringView pattern = "a'{'b''c {N} {C, plural, one {#y} other {z'#'}}";
+    LiteralHookRecorder checked;
+    detail::TextPatternParser<LiteralHookRecorder> parser(pattern, checked, false, false);
+    usize chars = 0;
+    CHECK(!parser.Run(chars).Failed());
+    const StringView expectedPieces[] = {"a", "{", "b'", "c ", " ", "y", "z", "#"};
+    const usize expectedOffsets[] = {0, 2, 4, 7, 12, 31, 41, 43};
+    REQUIRE(checked.count == 8);
+    for (usize index = 0; index < checked.count; ++index) {
+        CHECK(checked.pieces[index] == expectedPieces[index]);
+        CHECK(checked.offsets[index] == expectedOffsets[index]);
+    }
+
+    LiteralHookRecorder stopped;
+    stopped.stopAfter = 2;
+    detail::TextPatternParser<LiteralHookRecorder> stopParser(pattern, stopped, false, false);
+    const TextPatternFailure stop = stopParser.Run(chars);
+    CHECK(stop.error == TextPatternError::Stopped);
+    CHECK(stop.offset == 4);
+
+    LiteralHookRecorder rendered;
+    CHECK(!RenderTextPattern(pattern, rendered).Failed());
+    CHECK(rendered.count == 0);
+}
+
 } // namespace text_pattern_outline_tests_file

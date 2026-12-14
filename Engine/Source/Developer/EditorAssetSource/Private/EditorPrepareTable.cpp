@@ -1,0 +1,378 @@
+#include "EditorAssetSourceImpl.h"
+
+#include <AssetDatabase/AssetIndex.h>
+#include <Base/NumericLimits.h>
+#include <Core/Algorithms.h>
+#include <Core/Containers/HashSet.h>
+#include <Core/Move.h>
+#include <Platform/Clock.h>
+
+// 원천의 준비 기록·handle 표다(Docs/Design/AssetSystem 22.4절 5 "AS5d2 세부" — AS5d2a).
+namespace rocks {
+
+namespace {
+
+bool PrepareIdLess(AssetId left, AssetId right) noexcept {
+    return GuidLess(left.value, right.value);
+}
+
+bool PrepareClosureHas(const EditorPrepareRecord& record, AssetId asset) noexcept {
+    return algo::BinarySearch(record.closure.View(), asset, PrepareIdLess) != algo::NotFound;
+}
+
+LoadPriority PrepareHigher(LoadPriority left, LoadPriority right) noexcept {
+    return static_cast<uint8>(left) >= static_cast<uint8>(right) ? left : right;
+}
+
+// 폐포 탐색이다: 셸 색인에서 뿌리부터 Hard 의존과(PrimaryAsset이면) bundle 구성원을 따라간다.
+// 색인에서 찾을 수 없는 대상(없음·같은 id 둘)은 넣지 않는다(쿠킹 진단이 답한다).
+class PrepareClosureWalk {
+public:
+    PrepareClosureWalk(EditorAssetSource::Impl& impl, Array<AssetId>& out) noexcept
+        : impl_(impl), out_(out), seen_(impl.allocator), queue_(impl.allocator) {
+    }
+
+    Result<void> Run(const AssetIndexEntry& root) noexcept {
+        if (auto added = seen_.Add(root.id); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        if (auto pushed = queue_.TryPushBack(&root); !pushed) {
+            return pushed;
+        }
+
+        for (usize at = 0; at < queue_.Size(); ++at) {
+            const AssetIndexEntry& entry = *queue_[at];
+            if (auto pushed = out_.TryPushBack(entry.id); !pushed) {
+                return pushed;
+            }
+
+            for (const PackageDependencyEntry& dependency : entry.dependencies) {
+                if (dependency.kind != PackageDependencyKind::Hard) {
+                    continue;
+                }
+
+                if (auto visited = Visit(dependency.asset); !visited) {
+                    return visited;
+                }
+            }
+
+            if (auto followed = FollowBundles(entry); !followed) {
+                return followed;
+            }
+        }
+
+        algo::Sort(out_.View(), PrepareIdLess);
+        return Result<void>::Success();
+    }
+
+private:
+    Result<void> FollowBundles(const AssetIndexEntry& entry) noexcept {
+        auto primary = impl_.judge.Judge(entry);
+        if (!primary) {
+            return Result<void>::Failure(primary.Error());
+        }
+
+        if (!primary.Value()) {
+            return Result<void>::Success();
+        }
+
+        // 형식이 틀린 태그는 건너뛴다(쿠킹이 CorruptPackage로 Failed).
+        Array<CookTargetBundle> bundles(impl_.allocator);
+        if (auto collected = CollectCookBundles(impl_.allocator, entry, bundles); !collected) {
+            return collected;
+        }
+
+        for (const CookTargetBundle& bundle : bundles) {
+            for (const AssetId member : bundle.members) {
+                if (auto visited = Visit(member); !visited) {
+                    return visited;
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> Visit(AssetId asset) noexcept {
+        auto added = seen_.Add(asset);
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        if (added.Value() != InsertOutcome::Inserted) {
+            return Result<void>::Success();
+        }
+
+        auto found = impl_.config.index->FindById(asset);
+        if (!found) {
+            return Result<void>::Success();
+        }
+
+        return queue_.TryPushBack(found.Value());
+    }
+
+    EditorAssetSource::Impl& impl_;
+    Array<AssetId>& out_;
+    HashSet<AssetId, SeededHash<AssetId>> seen_;
+    Array<const AssetIndexEntry*> queue_;
+};
+
+// 붙을 Pending 기록이다(폐포에 asset이 든 것 중 Begin 순번이 가장 이른 것 — 없으면 null).
+EditorPrepareRecord* FindPrepareRecordFor(EditorAssetSource::Impl& impl, AssetId asset,
+                                          uint32& index) noexcept {
+    EditorPrepareRecord* best = nullptr;
+    for (usize at = 0; at < impl.records.Size(); ++at) {
+        EditorPrepareRecord& record = impl.records[at];
+        if (!record.live || record.state != EditorPrepareRecordState::Pending ||
+            !PrepareClosureHas(record, asset)) {
+            continue;
+        }
+
+        if (best == nullptr || record.sequence < best->sequence) {
+            best = &record;
+            index = static_cast<uint32>(at);
+        }
+    }
+
+    return best;
+}
+
+// 칸 하나를 더 쓸 용량을 잡는다(표와 빈 칸 목록 — 빈 칸 목록은 칸 수만큼이라 놓기가 할당하지
+// 않는다). 표가 uint32 번호를 넘으면 CapacityExceeded다.
+template <typename Slot>
+Result<void> ReservePrepareSlot(Array<Slot>& table, Array<uint32>& free) noexcept {
+    if (!free.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    if (table.Size() >= static_cast<usize>(NumericLimits<uint32>::Max())) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    if (auto reserved = table.TryReserve(table.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    return free.TryReserve(table.Size() + 1);
+}
+
+const EditorPrepareHandleSlot& RequirePrepareHandle(const EditorAssetSource::Impl& impl,
+                                                    const EditorAssetSourceClient& client,
+                                                    AssetPrepareHandle handle) noexcept {
+    detail::RequireEditorSourceThread(impl);
+    if (handle.index >= impl.handles.Size()) {
+        Log::Fatal(detail::LogEditorAssetSource,
+                   "EditorAssetSourceClient got an unknown prepare handle");
+    }
+
+    const EditorPrepareHandleSlot& slot = impl.handles[handle.index];
+    if (!slot.live || slot.generation != handle.generation || slot.client != &client) {
+        Log::Fatal(detail::LogEditorAssetSource,
+                   "EditorAssetSourceClient got an unknown prepare handle");
+    }
+
+    return slot;
+}
+
+// 기록 우선순위를 남은 handle의 최댓값으로 다시 정한다.
+void RecomputePreparePriority(EditorAssetSource::Impl& impl, uint32 index) noexcept {
+    LoadPriority highest = LoadPriority::Low;
+    for (const EditorPrepareHandleSlot& slot : impl.handles) {
+        if (slot.live && slot.record == index) {
+            highest = PrepareHigher(highest, slot.priority);
+        }
+    }
+
+    impl.records[index].priority = highest;
+}
+
+} // namespace
+
+namespace detail {
+
+bool OnEditorSourceThread(const EditorAssetSource::Impl& impl) noexcept {
+    return platform::CurrentThreadId() == impl.ownerThread;
+}
+
+void RequireEditorSourceThread(const EditorAssetSource::Impl& impl) noexcept {
+    if (!OnEditorSourceThread(impl)) {
+        Log::Fatal(LogEditorAssetSource, "EditorAssetSource used from another thread");
+    }
+}
+
+Result<AssetPrepareHandle> BeginEditorPrepare(EditorAssetSource::Impl& impl,
+                                              const EditorAssetSourceClient& client, AssetId asset,
+                                              LoadPriority priority) noexcept {
+    if (!OnEditorSourceThread(impl)) {
+        return Result<AssetPrepareHandle>::Failure(ErrorCode::WrongThread);
+    }
+
+    // 범위 밖 값은 우선순위 비교를 흐리므로 받지 않는다.
+    if (static_cast<uint32>(priority) >= LoadPriorityCount) {
+        return Result<AssetPrepareHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (impl.broken != ErrorCode::None) {
+        return Result<AssetPrepareHandle>::Failure(impl.broken);
+    }
+
+    auto found = impl.config.index->FindById(asset);
+    if (!found) {
+        return Result<AssetPrepareHandle>::Failure(found.Error());
+    }
+
+    auto editorOnly = IsCookEditorOnlyType(*impl.config.types, found.Value()->type);
+    if (!editorOnly) {
+        return Result<AssetPrepareHandle>::Failure(editorOnly.Error());
+    }
+
+    if (editorOnly.Value()) {
+        return Result<AssetPrepareHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto reserved = ReservePrepareSlot(impl.handles, impl.freeHandles); !reserved) {
+        return Result<AssetPrepareHandle>::Failure(reserved.Error());
+    }
+
+    uint32 recordIndex = 0;
+    EditorPrepareRecord* record = FindPrepareRecordFor(impl, asset, recordIndex);
+    if (record == nullptr) {
+        EditorPrepareRecord created(impl.allocator);
+        PrepareClosureWalk walk(impl, created.closure);
+        if (auto walked = walk.Run(*found.Value()); !walked) {
+            return Result<AssetPrepareHandle>::Failure(walked.Error());
+        }
+
+        if (auto reserved = ReservePrepareSlot(impl.records, impl.freeRecords); !reserved) {
+            return Result<AssetPrepareHandle>::Failure(reserved.Error());
+        }
+
+        created.live = true;
+        created.root = asset;
+        created.priority = priority;
+        created.sequence = impl.nextSequence++;
+        if (impl.freeRecords.IsEmpty()) {
+            recordIndex = static_cast<uint32>(impl.records.Size());
+            (void)impl.records.TryPushBack(Move(created));
+        } else {
+            recordIndex = impl.freeRecords.TryPopBack().Value();
+            impl.records[recordIndex] = Move(created);
+        }
+
+        record = &impl.records[recordIndex];
+    } else {
+        record->priority = PrepareHigher(record->priority, priority);
+    }
+
+    uint32 handleIndex = 0;
+    if (impl.freeHandles.IsEmpty()) {
+        handleIndex = static_cast<uint32>(impl.handles.Size());
+        (void)impl.handles.TryPushBack(EditorPrepareHandleSlot{});
+    } else {
+        handleIndex = impl.freeHandles.TryPopBack().Value();
+    }
+
+    EditorPrepareHandleSlot& slot = impl.handles[handleIndex];
+    const uint32 generation = slot.generation + 1 == 0 ? 1 : slot.generation + 1;
+    slot = EditorPrepareHandleSlot{};
+    slot.generation = generation;
+    slot.live = true;
+    slot.client = &client;
+    slot.record = recordIndex;
+    slot.asset = asset;
+    slot.priority = priority;
+    ++record->handles;
+    return Result<AssetPrepareHandle>::Success(AssetPrepareHandle{handleIndex, generation});
+}
+
+AssetPrepareStatus EditorPrepareStatus(const EditorAssetSource::Impl& impl,
+                                       const EditorAssetSourceClient& client,
+                                       AssetPrepareHandle handle) noexcept {
+    const EditorPrepareHandleSlot& slot = RequirePrepareHandle(impl, client, handle);
+    AssetPrepareStatus status;
+    if (slot.error != ErrorCode::None) {
+        status.state = AssetPrepareState::Failed;
+        status.error = slot.error;
+        status.diagnostic = slot.diagnostic;
+        return status;
+    }
+
+    const EditorPrepareRecord& record = impl.records[slot.record];
+    if (record.state == EditorPrepareRecordState::Failed) {
+        status.state = AssetPrepareState::Failed;
+        status.error = record.error;
+        status.diagnostic = record.diagnostic;
+    }
+
+    return status;
+}
+
+void ReleaseEditorPrepare(EditorAssetSource::Impl& impl, const EditorAssetSourceClient& client,
+                          AssetPrepareHandle handle) noexcept {
+    const uint32 recordIndex = RequirePrepareHandle(impl, client, handle).record;
+    EditorPrepareHandleSlot& slot = impl.handles[handle.index];
+    slot.live = false;
+    slot.client = nullptr;
+    // 용량은 Begin이 잡았다(빈 칸 목록은 칸 수만큼).
+    (void)impl.freeHandles.TryPushBack(handle.index);
+    EditorPrepareRecord& record = impl.records[recordIndex];
+    --record.handles;
+    if (record.handles != 0) {
+        RecomputePreparePriority(impl, recordIndex);
+        return;
+    }
+
+    // 붙은 handle이 모두 놓였다 — 기록을 버린다(쿠킹 전이면 쿠킹하지 않는다).
+    record = EditorPrepareRecord(impl.allocator);
+    (void)impl.freeRecords.TryPushBack(recordIndex);
+}
+
+usize CountEditorClientHandles(const EditorAssetSource::Impl& impl,
+                               const EditorAssetSourceClient& client) noexcept {
+    usize count = 0;
+    for (const EditorPrepareHandleSlot& slot : impl.handles) {
+        if (slot.live && slot.client == &client) {
+            ++count;
+        }
+    }
+
+    return count;
+}
+
+void DescribeEditorPrepareTables(const EditorAssetSource::Impl& impl,
+                                 EditorAssetSourceStats& out) noexcept {
+    out = impl.totals;
+    out.clients = impl.clients.Size();
+    out.handles = 0;
+    out.pendingRecords = 0;
+    out.cookedRecords = 0;
+    out.failedRecords = 0;
+    for (const EditorPrepareHandleSlot& slot : impl.handles) {
+        if (slot.live) {
+            ++out.handles;
+        }
+    }
+
+    for (const EditorPrepareRecord& record : impl.records) {
+        if (!record.live) {
+            continue;
+        }
+
+        switch (record.state) {
+        case EditorPrepareRecordState::Pending:
+            ++out.pendingRecords;
+            break;
+        case EditorPrepareRecordState::Cooked:
+            ++out.cookedRecords;
+            break;
+        case EditorPrepareRecordState::Failed:
+            ++out.failedRecords;
+            break;
+        }
+    }
+}
+
+} // namespace detail
+
+} // namespace rocks
