@@ -13,7 +13,7 @@
 - Outliner 우클릭이나 추가 단추로 Actor를 더할 길이 없다.
 - 에셋을 폴더로 끌어 놓으면 묻지 않고 옮긴다(UE는 Move Here·Copy Here를 묻는다 — 2026-12-14 사용자 지시 "언리얼 방식대로"). 기본 조작(옮기기·복사·이름 바꾸기·복제·삭제·되돌리기)을 실제 UI 경로로 확인하는 검사가 없다.
 
-상태: 개정 19(2026-12-15 — PA4b 구현 세부: 검색 상자 Enter, 레벨 Actor 거름 공용, 선택기 초점·크기·아이콘). 개정 18(2026-12-15 — PA1e 리뷰 반영: 휴지통·고른 것·정리 조건 확인). 개정 17(2026-12-15 — PA4b Actor Options 세부: 묶음 자리·Select Immediate Children·Attach To 선택기·Detach 명령). 개정 16(2026-12-15 — PA1e 구현 세부: 이름 편집기 키 경로, 휴지통 확인, 정리 범위). 개정 15(2026-12-14 — PA1d 리뷰 반영: 폴더 복사에 저장 안 한 새 패키지, 있는 대상 폴더 철자, 거르기 함수·시험, 36.6절 24–27). 개정 14(2026-12-14 — 끌어 놓기 Move/Copy 메뉴 PA1d, 에셋 기본 조작 self-check PA1e, Advanced Copy PA1f). 개정 13(2026-12-14 — PA4a 리뷰 반영). 개정 12(2026-12-14 — PA4 세부, PA4a·PA4b·PA4c로 나눔). 개정 11(2026-12-14 — PA3b 리뷰 반영). 개정 10(2026-12-14 — PA3b 구현 세부). 개정 9(2026-12-14 — PA3a 리뷰 반영). 개정 8(2026-12-14 — PA3 세부, PA3a·PA3b로 나눔). 개정 7(2026-12-14 — PA2b 리뷰 반영: 빈 label은 타입 이름, label 한 번 훑기, Recent 전용 층 태그). 개정 6(2026-12-14 — PA2b 범위 제목 "Create Actor"·label 세부). 개정 5(2026-12-14 — PA2 모양, PA2a·PA2b로 나눔). 개정 4(2026-12-14 — 폴더 삭제 확인 문구를 UE에 맞춤). 개정 3(2026-12-14 — 폴더 지우기 백엔드·폴더 삭제 흐름·Save All 세부). 개정 2(2026-12-13 — 설계 리뷰 반영).
+상태: 개정 20(2026-12-15 — PA4b 리뷰 반영: 검색 늦춤·힌트 Outliner와 같음, Detach 아이콘, self-check 붙이는 길 셋·빈 자리 메뉴). 개정 19(2026-12-15 — PA4b 구현 세부: 검색 상자 Enter, 레벨 Actor 거름 공용, 선택기 초점·크기·아이콘). 개정 18(2026-12-15 — PA1e 리뷰 반영: 휴지통·고른 것·정리 조건 확인). 개정 17(2026-12-15 — PA4b Actor Options 세부: 묶음 자리·Select Immediate Children·Attach To 선택기·Detach 명령). 개정 16(2026-12-15 — PA1e 구현 세부: 이름 편집기 키 경로, 휴지통 확인, 정리 범위). 개정 15(2026-12-14 — PA1d 리뷰 반영: 폴더 복사에 저장 안 한 새 패키지, 있는 대상 폴더 철자, 거르기 함수·시험, 36.6절 24–27). 개정 14(2026-12-14 — 끌어 놓기 Move/Copy 메뉴 PA1d, 에셋 기본 조작 self-check PA1e, Advanced Copy PA1f). 개정 13(2026-12-14 — PA4a 리뷰 반영). 개정 12(2026-12-14 — PA4 세부, PA4a·PA4b·PA4c로 나눔). 개정 11(2026-12-14 — PA3b 리뷰 반영). 개정 10(2026-12-14 — PA3b 구현 세부). 개정 9(2026-12-14 — PA3a 리뷰 반영). 개정 8(2026-12-14 — PA3 세부, PA3a·PA3b로 나눔). 개정 7(2026-12-14 — PA2b 리뷰 반영: 빈 label은 타입 이름, label 한 번 훑기, Recent 전용 층 태그). 개정 6(2026-12-14 — PA2b 범위 제목 "Create Actor"·label 세부). 개정 5(2026-12-14 — PA2 모양, PA2a·PA2b로 나눔). 개정 4(2026-12-14 — 폴더 삭제 확인 문구를 UE에 맞춤). 개정 3(2026-12-14 — 폴더 지우기 백엔드·폴더 삭제 흐름·Save All 세부). 개정 2(2026-12-13 — 설계 리뷰 반영).
 
 ### 36.1 확인한 사실
 
@@ -234,10 +234,11 @@
       - 후보를 누르면(또는 목록에서 키보드로 고르고 Enter, 또는 글이 있는 검색 상자에서 Enter를 눌렀는데 맞는 후보가 하나뿐이면 그것 — UE `SSceneOutliner::OnFilterTextCommitted`·`FActorPickingMode::OnFilterTextCommited`) 메뉴 전체를 닫고 `OutlinerActions::Attach(고른 것, 후보)`(범위 "Attach actors" — UE `AttachToSocketSelection`)를 한다. 실패는 Warning 로그다(Outliner 끌어 놓기와 같다). 후보가 없으면 목록이 빈다(UE와 같다 — 빈 글 없음).
     - 구현 세부(개정 19):
       - 레벨 Actor 거름은 `OutlinerActions::IsLevelActor(world, level, actor)`(빈 level은 영구 Level — 빈 handle·파괴 대기·다른 레벨 거짓) 하나를 `AttachCandidates`·`LevelSelection`·Outliner 메뉴가 같이 쓴다.
-      - 선택기 검색 상자는 글자마다 바로 거른다(UE `SSearchBox` 기본 — 늦춤 없음). 화면 트리에 붙은 다음 프레임에 한 번 검색 상자에 초점을 준다(프레임 타이머 — self-check는 `RunPendingFocus`로 그 일을 바로 한다).
+      - 선택기 검색 상자는 Outliner 검색 상자와 같다(개정 20): 힌트 "Search..."(`OutlinerSearchHintText` — 키 `Outliner.SearchHint`, UE `SSceneOutliner` "Search..."), 글자 바뀜은 늦춰 알린다(UE `DelayChangeNotificationsWhileTyping` 0.2초 — Rocks `SearchBox` 기본 0.25초, Enter 확정은 늦춘 바뀜을 먼저 알린다). 화면 트리에 붙은 다음 프레임에 한 번 검색 상자에 초점을 준다(프레임 타이머 — self-check는 `RunPendingFocus`로 그 일을 바로 한다).
       - 높이는 검색 줄 + 행 수 × Outliner 행 높이(22)를 400으로 자른다. 너비는 검색 줄·그려진 행의 바라는 너비 가운데 가장 큰 것과 지금까지의 너비 중 큰 것(처음 400)이다.
       - 행 아이콘은 배치 목록과 같은 클래스 아이콘 표다(`PlacementCatalog::ClassIconName` → `ClassIconKey` — 표에 없는 이름은 계약 위반 Error 뒤 Actor 아이콘). 타입 등록부가 없으면 Warning 뒤 모두 Actor 아이콘이다.
-      - 고르면 선택기가 자신을 쥔 채 onPicked를 부른다(메뉴를 닫아 트리에서 떨어져도 부르는 동안 산다).
+      - 고르면 선택기가 자신을 쥔 채 onPicked를 부른다(메뉴를 닫아 트리에서 떨어져도 부르는 동안 산다). 열린 레벨이 없어 붙이지 못하면 Warning이다.
+      - Detach 행과 Attach To "None" 행 아이콘은 `Engine/Content/Editor/Icons/Actors/Detach.svg`(끊긴 고리 — UE `Actors.Detach`)다(개정 20).
     - Detach: `LevelEditor` 셋 명령 `LevelEditorDetachCommand`({`LevelEditorCommandDomain`, 6}, 글 "Detach", 설명 "Detach the actor from its parent", 단축키 없음 — UE 4539행). 묶음에 늘 두고 켜짐은 고른 것 가운데 붙은 것이 있을 때다(`OutlinerActions::CheckDetach` Allowed — UE `DetachActor_CanExecute`). 실행은 `OutlinerActions::Detach`(범위 "Detach actors")다. 명령은 Outliner 레벨 명령 목록(`levelCommands_`)에 매핑한다.
 20. **Asset Options 묶음(PA4c — STD188 `ActorAsset`).** Browse to Asset(Ctrl+B)·Edit {Asset}(Ctrl+E — UE `EditAsset`). 세부(참조 필드 훑기·열기 경로)는 PA4c 착수 때 적는다.
 21. **끌어 놓기 Move/Copy 메뉴(PA1d — STD189).**
@@ -305,10 +306,10 @@
   - `LevelSelection_*`(PA4a): All·None·Invert(대상 레벨만 — 다른 레벨 Actor·파괴 대기 제외), Children(직접 자식만, 지금 선택 남김, 중복 없음)·Descendants(손자까지), SameClass(정확한 타입 — 하위 타입 빠짐, 여러 타입 고름), 적용이 기록 하나·같으면 기록 없음.
   - `LevelEditorCommands_*`(PA4a): 셋 정의(글·단축키).
   - `LevelSelection_CanApply*`(PA4a): 문서 없음 거짓, 열린 레벨·선택 없음이면 All·None·Invert만 참, 선택이 있으면 전부 참. 적용 거부: 지금 선택이 모두 다른 레벨이면 Children·SameClass가 NoTargets이고 선택·기록이 그대로다.
-  - `OutlinerActions_AttachCandidates`(PA4b): 고른 것·자손·이미 부모인 Actor·루트 없는 Actor·Static 아래 Movable이 아닌 경우 빠짐, 여럿 고르면 모두에 되는 것만, 다른 레벨·파괴 대기 빠짐, 보이는 이름 순(대소문자 무시, 빈 label은 타입 이름), 검색(대소문자 무시 부분 글·빈 검색 전부).
+  - `OutlinerActions_AttachCandidates`(PA4b): 고른 것·자손·이미 부모인 Actor·루트 없는 Actor·Static 아래 Movable이 아닌 경우 빠짐, 여럿 고르면 모두에 되는 것만, 다른 레벨·파괴 대기 빠짐, 빈 level은 영구 Level·하위 레벨 대상은 그 레벨 Actor만(`IsLevelActor` 포함), 보이는 이름 순(대소문자 무시, 빈 label은 타입 이름), 검색(대소문자 무시 부분 글·빈 검색 전부).
   - `LevelEditorCommands_*`(PA4b): Detach 정의(글·설명·단축키 없음).
   - Browse to Asset 대상(PA4c).
-- **self-check — Actor Options(PA4b):** Outliner 레벨 흐름에서 부모·자식 Actor로 Outliner 문맥 메뉴를 실제로 연다. 자식을 고르면 "Actor Options" 머리, Attach To·Detach 행(Detach 켜짐)이 있고 Select Immediate Children은 없다. 부모를 고르면 Select Immediate Children 행이 있고 Detach는 꺼져 있다. 자식에서 Detach 행을 눌러 떼어지고(Undo로 되돌림), Attach To 하위 메뉴를 열어 "None" 행과 선택기 후보(자기·자손 빠짐)를 보고, 검색 글을 넣어 거른 뒤 후보를 눌러 붙는다(Undo). 하위 메뉴 열림 캡처 `OutlinerAttachToMenu.ppm`.
+- **self-check — Actor Options(PA4b):** Outliner 레벨 흐름에서 부모·자식 Actor로 Outliner 문맥 메뉴를 실제로 연다. 고른 것이 없으면 "Actor Options" 머리가 없다. 자식을 고르면 "Actor Options" 머리, Attach To·Detach 행(Detach 켜짐)이 있고 Select Immediate Children은 없다. 부모를 고르면 Select Immediate Children 행이 있고 Detach는 꺼져 있다. 자식에서 Detach 행을 눌러 떼어지고(Undo로 되돌림), Attach To 하위 메뉴를 열어 "None" 행과 선택기 후보(자기·자손 빠짐)를 본다. 붙지 않은 셋째 Actor로 검색 상자 초점·글자 입력으로 거른 뒤 붙이는 길 셋 — 캡처로 배치된 행을 포인터로 누름, 후보 하나 남은 검색 상자 Enter, 목록에서 고르고 Enter — 을 하나씩 해 메뉴가 닫히고 범위 하나로 붙는지 보고 되돌린다(개정 20). 하위 메뉴 열림 캡처 `OutlinerAttachToMenu.ppm`.
 - **EditorTests — 끌어 놓기 Move/Copy(PA1d):**
   - `EditorAssetSession_Copy*`: 다른 폴더로 같은 이름·새 id, 대상에 같은 이름이 있으면 `<이름>1`, 열린 dirty 원본은 편집 포함(사본을 열어 편집 값을 본다)·열림 유지, 이 호출이 연 원본은 닫힘, undo·redo(같은 id), `/Engine` → `/Game`, 대상 경로 규칙 오류.
   - `AssetBrowserActions_CanMoveCopyItem`: 항목별 옮김·복사 판정(제자리 옮김 거부·복사 허용, 폴더를 자기·자손·부모로 복사 거부, `/Engine` 대상 복사 거부, 마운트 뿌리 거부).
@@ -401,12 +402,13 @@
 26. **폴더 복사는 빈 하위 폴더도 만든다.** UE `CopyFolders`는 뿌리 경로만 더하고 하위 폴더는 에셋 경로로 생긴다(빈 하위 폴더는 빠진다). Rocks 폴더는 디스크 디렉터리라 툴팁 "preserving the structure of any copied folders"대로 빈 것까지 만든다.
 27. **건너뛴 항목 알림 글.** UE는 데이터 소스가 돌려주는 이유 글(예: "Can't move Item inside the same location")을 보인다. Rocks 판정은 이유를 돌려주지 않아 "Cannot move '{Name}' to '{Folder}'"·"Cannot copy …" 한 가지 글이고 원인은 Warning 로그에 둔다.
 28. **self-test 레벨은 PA1e 정리 밖이다.** 다른 패널 검사(Level·Inspector·Tryout)가 만든 `Maps` 레벨은 self-test 프로젝트에 남는다(self-test 프로젝트는 실행마다 새로 만든다). 그 패널 검사가 스스로 지우는 것은 그 단계 몫이다.
-29. **Attach To 선택기 범위.** UE 선택기 오른쪽의 대화형 고르기 단추(`AttachActorIteractive` — viewport에서 눌러 고름)는 viewport(ST9b)가 생길 때 더한다. 부모 루트에 소켓이 있을 때의 소켓 고르기 팝업(`SSocketChooserPopup`)은 SceneComponent 소켓이 생길 때 더한다(그 전까지 소켓 없이 루트에 붙는다 — UE의 소켓 없는 길과 같다). 선택기 목록은 UE Scene Outliner 전체(열 머리 없음·계층 트리)가 아니라 이름 순 평면 목록이다 — 고르는 데 계층이 필요 없고 Outliner 트리 표기는 Outliner 패널이 맡는다. 하위 메뉴 행 툴팁 "Attach Actor as child"는 36.6절 19처럼 `AddSubMenu`에 툴팁 인자가 생길 때 단다.
+29. **Attach To 선택기 범위.** UE 선택기 오른쪽의 대화형 고르기 단추(`AttachActorIteractive` — viewport에서 눌러 고름)는 viewport(ST9b)가 생길 때 더한다. 부모 루트에 소켓이 있을 때의 소켓 고르기 팝업(`SSocketChooserPopup`)은 SceneComponent 소켓이 생길 때 더한다(그 전까지 소켓 없이 루트에 붙는다 — UE의 소켓 없는 길과 같다). 선택기 목록은 UE Scene Outliner 전체(열 머리 없음·계층 트리)가 아니라 이름 순 평면 목록이다 — 고르는 데 계층이 필요 없고 Outliner 트리 표기는 Outliner 패널이 맡는다. 하위 메뉴 행 툴팁 "Attach Actor as child"와 아이콘(UE `Actors.Attach`)은 36.6절 19처럼 `AddSubMenu`에 툴팁·아이콘 인자가 생길 때 단다.
 
 ### 36.7 개정 이력
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 20 | 2026-12-15 | PA4b 리뷰 반영(36.3절 19 — 검색 늦춤·힌트를 Outliner·UE와 같게, Detach 아이콘, 붙이지 못한 Warning), 36.4절 시험(빈 level·하위 레벨)·self-check(빈 자리 메뉴, 붙이는 길 셋), 36.6절 29 Attach To 아이콘 |
 | 19 | 2026-12-15 | PA4b 구현 세부(36.3절 19): 검색 상자 Enter(맞는 후보 하나), `OutlinerActions::IsLevelActor` 공용, 선택기 초점·크기·아이콘·고름 수명 |
 | 18 | 2026-12-15 | PA1e 리뷰 반영(36.3절 22): 휴지통은 실행 휴지통의 `<id>.rasset`, 고른 것·Undo 색인 확인, 정리 전 조건·물음 수, 끝 상태 확인 |
 | 17 | 2026-12-15 | PA4b 세부(36.3절 19 — `ActorOptions` 묶음 자리·조건, Select Immediate Children 보임, Attach To "None"·`OutlinerActorPicker`·`AttachCandidates`, `LevelEditorDetachCommand`), 36.4절 시험·self-check, 36.6절 29 |
