@@ -80,10 +80,12 @@ Result<void> TransformRowValue::Initialize(TransformRow row,
                                                     : TransformScaleSpinDelta);
         }
 
-        // 위치는 cm로 저장한다(UE 단위 규칙 — 표시는 선택). 배율은 단위가 없다.
-        if (made && row == TransformRow::Location && options.displayLocationUnits) {
+        // 위치는 cm로 저장한다(UE 단위 규칙 — 표시는 선택). 표시를 꺼도 기호만 숨기고 "1m" 입력은
+        // 받는다(Docs/Design/UiToolkit 24.4절 단위 숨김, 34.3절). 배율은 단위가 없다.
+        if (made && row == TransformRow::Location) {
             NumericUnitOptions units;
             units.underlying = NumericUnit::Centimeters;
+            units.hideUnits = !options.displayLocationUnits;
             made = vector.Value()->SetUnits(units);
         }
 
