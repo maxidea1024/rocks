@@ -632,3 +632,30 @@
 - **c1-D3 클래스 순서:** 새 클래스는 모듈 범위 끝에 들어간다. 이미 있던 클래스가 새 클래스를 기반으로 삼게 되면 기반이 파생 뒤에 놓여 역순 해제(`LeaveModule`)가 기반을 먼저 해제하려다 Busy가 된다 — 확정 뒤 새 클래스를 그 첫 파생 앞으로 옮긴다(할당 없는 회전).
 - **시험:** `ScriptReload_R3WithoutInstances`(instance 없는 기반 변경 — 새 기반 클래스 추가, 새 revision으로 spawn·Tick, instance가 생긴 뒤 되돌리기는 instance 수와 함께 Unsupported·이전 revision), `ScriptOwnedComponent_ReloadWithoutInstances`(소유 component 추가와 새 소유 클래스 — subobject 표·참조 칸 수·생성 인자 재생, instance가 생긴 뒤 소유 component 변경은 Unsupported).
 - **결과:** Script 354, Sparks 422 통과. 다음: EI6c2(Core `ReplaceReferences`·VM `RemapObjects`).
+
+### 32.32 EI6c2 상세 — 참조 교체(개정 266)
+
+2026-12-15 코드·UE 확인:
+
+- 참조자 찾기는 있다: `ObjectRegistry::FindStrongReferrers`(강한 간선 수 — GC 방문), `CollectStrongReferrers`(EditObjects, 편집 데이터 — 최상위 ObjectRef·ObjectRefArray·ObjectRefMap 필드 대응, 그 밖은 모양 None), `UndoReferenceValue::NullTargets`(기록의 handle 끊기), `ApplyUndo`(강제 되쓰기 — ReadOnly 포함, 필드 통지, 대상별 결과는 관찰자 `OnUndoApplied`로만). Strata 삭제의 `TransactionHistory::CutStrongReferences`가 이 셋을 묶는다.
+- 참조 위치 표(`ReferenceLayout`)는 Single·Array만 싣고 Map·struct 안은 Trace에 남는다 — 일반 교체에 쓸 수 없다. `WeakObjectRef`는 handle 값이고(GC가 보지 않는다) 찾기 API가 없다.
+- Sparks 스크립트 필드의 객체 참조는 객체 밖 저장소(VM instance 저장소의 Ref 칸)에 있다.
+- UE 5.8: `FArchiveReplaceObjectRef`(`CoreUObject/Public/Serialization/ArchiveReplaceObjectRef.h`)가 리플렉션 직렬화로 객체의 모든 `UObject*`(약한 참조 포함)를 바꾸고, reinstancing(`KismetReinstanceUtilities.cpp` — UnrealEd 모듈)은 에디터 전용이다. 바꾼 뒤 `FCoreUObjectDelegates::OnObjectsReplaced`로 편집기가 갱신한다.
+
+결정:
+
+- **c2-D1 층(c-D2 정정):** 참조 교체는 `ObjectRegistry` 멤버가 아니라 EditObjects 함수 `ReplaceReferences`다(편집 데이터 빌드 — UE reinstancing이 에디터 전용인 것과 같다). 편집 데이터가 없는 빌드에서 instance가 있는 R3는 Unsupported 그대로다(c4 판정).
+- **c2-D2 기록 교체 연산:** `UndoReferenceValue::NullTargets(match)`를 `ReplaceTargets(replace)`로 일반화한다 — `replace(user, handle)`가 돌려준 handle로 바꾸고 바뀐 수를 낸다(null을 돌려주면 끊기). Map 연산표 `nullMatching`은 `replaceMatching`이다(키는 그대로). Strata 끊기는 대상이면 null을 돌려주는 replace다.
+- **c2-D3 대상별 결과:** `ApplyUndo`에 선택 출력 `Span<ErrorCode> results`를 더한다(비었거나 대상 수와 같아야 한다 — 다르면 InvalidArgument). 쓴 대상은 None, 준비 실패는 그 오류다.
+- **c2-D4 `ReplaceReferences(registry, access, replacements, filter, user, outcome)`:**
+  1. 검사: 빈 목록, null handle, 옛 handle 중복, 옛 = 새, 새 handle이 옛 집합에 있음은 InvalidArgument다.
+  2. `CollectStrongReferrers(옛 집합)`. owner가 옛 집합이면 뺀다(곧 사라진다). `filter(user, owner, field)`가 거짓이면 뺀다(World 장부 간선 — Level `actors` 등은 재생성이 따로 맞춘다). 객체 밖 필드(`RuntimeFieldOps::external`)는 Core가 바꾸지 않고 `outcome.externalFields`로 센다(host 교체 — Sparks는 VM `RemapObjects`, c2b).
+  3. 남은 항목에 모양 None이 있으면 아무것도 쓰지 않고 Unsupported다(owner를 Warning 로그로 남긴다 — 끊지 못한 참조를 남긴 채 바꾸지 않는다).
+  4. owner마다 필드 기록(`CaptureUndoReferences`) → `ReplaceTargets`(정렬 표 이진 검색) → 바뀐 필드만 대상으로 `ApplyUndo` 한 번(ReadOnly·Required 포함 강제 되쓰기 — 새 handle은 null이 아니다).
+  5. 대상별 실패가 있으면 쓴 대상을 같은 기록으로 다시 `ApplyUndo`해 되돌리고(기록은 적용 전 내용을 담는다) 첫 오류로 실패한다. 되돌리지 못한 owner는 Error 로그와 `outcome.unreverted`다.
+  6. `outcome`: 쓴 owner·필드·바꾼 handle 수.
+- **c2-D5 통지(c-D2 정정):** 바꾼 필드는 `ApplyUndo`대로 필드 통지와 관찰자 `OnUndoApplied`(origin Undo)가 나간다. 참조 대상이 실제로 바뀌었으므로 handle을 쥔 관찰자(편집기 패널·바인딩)가 갱신해야 한다(UE `OnObjectsReplaced`와 같은 목적). reload 보존 규칙(Changed 없음)은 값을 그대로 옮기는 경우다. 기록부(`TransactionHistory`)는 자기 적용이 아닌 결과를 무시하고 문서는 dirty를 센다.
+- **c2-D6 VM `RemapObjects`(c2b):** VM이 쥔 객체 참조(instance 저장소의 Ref 칸, 정지 실행 frame, 실행 큐·대기 항목)를 옛→새 VM handle 표로 바꾼다. 상세는 c2b에서 정한다.
+- **c2-D7 약한 참조(c2c):** `WeakObjectRef`(단일·컨테이너 원소·struct 멤버)도 바꾼다(UE `FArchiveReplaceObjectRef`와 같다). 찾기는 살아 있는 객체의 필드 형식에 약한 참조가 있는 것만 읽는다. 상세는 c2c에서 정한다.
+- **나눔:** EI6c2a — Core(`ReplaceTargets`·`ApplyUndo` 대상별 결과·`ReplaceReferences` 강한 참조), EI6c2b — VM `RemapObjects`, EI6c2c — 약한 참조.
+- **시험(c2a):** Single·Array·Map 교체, 옛 집합 owner 제외, filter, 모양 None이면 Unsupported·불변, 검사 오류, 새 대상 타입이 기대 타입이 아니면 실패·되돌림, ReadOnly 필드, 통지, `ApplyUndo` 대상별 결과 길이 검사. Strata 끊기 시험은 `ReplaceTargets`로 바꾼다.
