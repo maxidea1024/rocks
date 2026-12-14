@@ -103,7 +103,7 @@ Navigation 모듈, UE `UNavLinkCustomComponent`. `PrimitiveComponent` 파생(`Na
   - `OnLinkMoveFinished`: 목록에서 뺀다
   - `HasMovingAgents`: 목록에 살아 있는 agent가 있는지
   - 주의(UE와 같음): delegate가 없으면 agent를 목록에 넣고 거짓을 돌려준다. 경로 추종은 link를 비우므로 `OnLinkMoveFinished`가 오지 않고 `HasMovingAgents`는 그 agent가 사는 동안 참이다.
-- **수명**: 깨어날 때 id를 정하고(위) navigation에 `RegisterCustomLink`. 잠들 때 `UnregisterCustomLink`. navigation이 없으면 Info 뒤 hook만 동작한다.
+- **수명**: 깨어날 때 id를 정하고(위) navigation에 `RegisterCustomLink`. 성공하면 표지를 두고, 잠들 때 표지가 있을 때만 `UnregisterCustomLink`(Navigation 6.11절 ND46 — 실패한 등록은 해제하지 않는다). navigation이 없으면 Info 뒤 hook만 동작한다.
 - **알림**(UE `BroadcastStateChange`·`CollectNearbyAgents`):
   - `broadcastRadius`가 작으면(1e-4 미만) 아무도 모으지 않는다.
   - 시작·끝 거리²가 (반경 × 0.25)²보다 크면 두 끝에서, 아니면 중점에서 반경 구 겹침 질의를 `broadcastChannel`로 한다(주인 Actor 무시).
