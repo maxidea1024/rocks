@@ -382,7 +382,7 @@ void IrBuilder::BindLocal(uint32 symbol, uint32 first) noexcept {
     }
 }
 
-bool IrBuilder::Validate() const noexcept {
+bool IrBuilder::Validate(uint32& failed) const noexcept {
     // 내림의 구조 불변식이다: 내용 있는 블록은 끝 명령으로 닫히고, 분기 대상은 내용 있는 블록이며,
     // 레지스터·피연산자 번호가 범위 안이고, 이동·비교의 묶음이 맞다.
     const IrFunction& f = function_;
@@ -412,6 +412,7 @@ bool IrBuilder::Validate() const noexcept {
             continue;
         }
 
+        failed = block.first;
         if (block.first + block.count > f.instructions.Size()) {
             return false;
         }
@@ -505,6 +506,7 @@ bool IrBuilder::Validate() const noexcept {
         }
 
         if (!ok) {
+            failed = static_cast<uint32>(&i - f.instructions.Data());
             return false;
         }
     }

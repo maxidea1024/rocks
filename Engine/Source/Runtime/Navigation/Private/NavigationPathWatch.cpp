@@ -40,14 +40,15 @@ navigation::NavPathWatch* FindPathWatch(navigation::NavPathWatchList& list,
                                                                     : nullptr;
 }
 
-// 통로 다각형이 모두 살아 있는지다(빌드 번호가 다르면 모두 죽었다).
+// 통로 다각형이 모두 살아 있는지다(빌드 번호가 다르면 모두 죽었다). 칠하기로 닫힌 smart link
+// 다각형(off-mesh flags 0)도 죽은 것으로 본다 — ref는 그대로라 salt로는 모른다(6.11절 ND47).
 bool PathWatchAlive(const navigation::NavPathWatch& watch, const NavMesh& navMesh) noexcept {
     if (!navMesh.IsValid() || navMesh.BuildSerial() != watch.buildSerial) {
         return false;
     }
 
     for (const NavPolyRef ref : watch.corridor) {
-        if (!navMesh.IsValidPolyRef(ref)) {
+        if (!navMesh.IsValidPolyRef(ref) || navMesh.IsClosedLinkPoly(ref)) {
             return false;
         }
     }

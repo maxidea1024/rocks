@@ -26,6 +26,8 @@ namespace rocks::render {
 
 // brick 한 변의 voxel 수(CE VOX_BRICK_TEXRES 16)다.
 inline constexpr uint32 VoxelBrickSize = 16;
+// clipmap 단계 수 상한(ValidateVoxelConeTracingSettings)이다.
+inline constexpr uint32 VoxelMaxLevels = 8;
 
 // 설정이다(CVar render.voxel_gi.* — 단위 cm, 기본은 CE 기본을 Rocks 단위로 옮긴 값, 36.2절).
 struct VoxelConeTracingSettings {
@@ -56,6 +58,9 @@ struct VoxelConeTracingSettings {
     uint32 relightBudget = 0;
     // 위 단계의 6방향 radiance·opacity(36.6d절 BW5d — 축소 영역)를 cone 추적이 쓰는가다.
     bool directional = false;
+    // 장면 그림자 directional의 주입 가시성을 voxel 전용 태양 그림자 맵(36.6e절 BW5e — 단계마다
+    // 직교 VoxelSun 그림자 view)으로 보는가다. 끄면 voxel 광선이다.
+    bool sunShadowMap = false;
 };
 
 // 설정이 쓸 수 있는가다(단계 1–8, 페이지 2–32 짝수, pool 128·256, 크기·길이 양수 유한, 모드 0–2,
@@ -361,20 +366,62 @@ ROCKS_RENDERER_API double VoxelLightVisibility(const VoxelOpacitySource& source,
                                                const Vec3d& position, const Vec3d& direction,
                                                double distance) noexcept;
 
-// 재질 atlas byte다(albedo·법선 RGBA8, emissive RGBA16Float — opacity atlas와 같은 배치).
+// 재질 atlas byte다(albedo·법선 RGBA8, emissive RGBA16Float — opacity atlas와 같은 배치). albedo
+// a는 표면 깊이(깊이 축 방향 voxel 최소 면부터 0–1), emissive a는 깊이 축(0·1·2,
+// VoxelSurfaceAxisNone은 없음 — 36.6e절 BW5e)이다.
 struct VoxelMaterialSource {
     Span<const uint8> albedo;
     Span<const uint8> normal;
     Span<const uint8> emissive;
 };
 
+// 표면 깊이 축이 없음(방향 없는 voxel·깊이 축 투영의 덮음 없음 — 36.6e절 BW5e)이다.
+inline constexpr uint32 VoxelSurfaceAxisNone = 3;
+// voxel 전용 태양 그림자(36.6e절 BW5e)의 voxel당 texel 수, 표면 점 격자 한 변(4 × 4), 표면 점의
+// 법선 offset(texel)이다.
+inline constexpr double VoxelSunTexelsPerVoxel = 2.0;
+inline constexpr uint32 VoxelSunSampleSide = 4;
+inline constexpr double VoxelSunNormalOffsetTexels = 1.5;
+
+// 태양 그림자 맵 한 단계다(MakeVoxelSunLevel — ShadowSetup.h). 안쪽 영역이 clip ±1이다.
+struct VoxelSunLevel {
+    // world(또는 translated world) → 안쪽 clip 행렬(행 벡터 clip = p·M — z는 저장 깊이 0–1)이다.
+    Mat4d toClip;
+    // atlas 안 안쪽 영역 왼쪽 위 texel, 안쪽 해상도(0이면 이 단계 맵 없음), texel 한 변(cm)이다.
+    uint32 innerX = 0;
+    uint32 innerY = 0;
+    uint32 resolution = 0;
+    double texelSize = 0.0;
+};
+
+// 주입 CPU 참조의 태양 그림자 입력이다(36.6e절 BW5e). depth는 그림자 atlas 깊이(0–1, 행 우선
+// atlasSize²), levels는 clipmap 단계마다(world 행렬), lightIndex는 주입 광원 목록에서 태양의
+// 번호다.
+struct VoxelSunShadowSource {
+    Span<const float> depth;
+    uint32 atlasSize = 0;
+    Span<const VoxelSunLevel> levels;
+    uint32 lightIndex = 0;
+};
+
+// 태양 그림자 맵 가시성이다(셰이더 VoxelSunVisibility와 같은 식 — 36.6e절 BW5e). center는 voxel
+// 중심(levels 행렬과 같은 공간), normal은 단위 법선, axis는 깊이 축(0–2), depth는 표면 깊이(0–1),
+// voxelSize는 그 단계 voxel 한 변이다. 깊이 축의 두 수직 축 (u, v) = ((i − 1.5) ÷ 4, (j − 1.5) ÷ 4)
+// voxel 점을 평면 식으로 깊이 축에 올리고(voxel 밖은 뺀다) 법선으로 VoxelSunNormalOffsetTexels
+// texel 옮겨 clip z ≤ 저장 깊이 비율을 낸다. 맵이 없거나, 한 점이라도 안쪽 밖·깊이 [0, 1] 밖이거나,
+// 남은 점이 없으면 −1(voxel 광선으로 돌아간다)이다.
+ROCKS_RENDERER_API double VoxelSunVisibilityReference(const VoxelSunShadowSource& sun, uint32 level,
+                                                      const Vec3d& center, const Vec3d& normal,
+                                                      uint32 axis, double depth,
+                                                      double voxelSize) noexcept;
+
 // voxel 하나의 주입 radiance CPU 참조다(셰이더 VoxelInjectLightCompute와 같은 식 — 36.4b절 VC4b).
-// level·page·brick의 voxel(0–15)이고 opacity가 0이면 0이다.
-ROCKS_RENDERER_API Vec3d InjectVoxelRadianceReference(const VoxelOpacitySource& source,
-                                                      const VoxelMaterialSource& material,
-                                                      Span<const VoxelInjectLight> lights,
-                                                      uint32 level, const IntVec3& page,
-                                                      uint32 brick, const IntVec3& voxel) noexcept;
+// level·page·brick의 voxel(0–15)이고 opacity가 0이면 0이다. sun이 있으면 그 태양 광원은 방향
+// 법선과 깊이 축이 있는 voxel에서 태양 그림자 맵 가시성을 쓴다(36.6e절 BW5e — −1이면 voxel 광선).
+ROCKS_RENDERER_API Vec3d InjectVoxelRadianceReference(
+    const VoxelOpacitySource& source, const VoxelMaterialSource& material,
+    Span<const VoxelInjectLight> lights, uint32 level, const IntVec3& page, uint32 brick,
+    const IntVec3& voxel, const VoxelSunShadowSource* sun = nullptr) noexcept;
 
 // bounce 전파 voxel 하나의 CPU 참조다(36.4c절 VC5 — 셰이더 VoxelBounceCompute와 같은 식): R₀ +
 // albedo × E × injectionMultiplier, E는 previous radiance의 cone 모으기(원점 voxel 중심 + 법선 × 그

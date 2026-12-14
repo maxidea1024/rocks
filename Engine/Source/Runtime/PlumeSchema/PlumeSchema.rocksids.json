@@ -339,6 +339,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumePinValue::value",
+      "id": "107ab8249bfa46dea288093bd6da9ad0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeSelectNodeProperties::caseCount",
       "id": "af431c7454f542b2915f3a5359929dba",
       "aliases": [],
@@ -509,6 +516,13 @@
       "kind": "type",
       "name": "rocks::PlumePinListProperties",
       "id": "946311c56cf34bf18373f9b5726b65be",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumePinValue",
+      "id": "5e3b65fcbdec4908aebdc5f4e5c0d516",
       "aliases": [],
       "retired": false
     },

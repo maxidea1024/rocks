@@ -293,6 +293,20 @@ BW 커밋을 각 부모와 비교하고 UE 5.8과 대조했다. 현재 Rocks의 
   - 시험: 단위 — CVar 기본값, 문턱 1.5에서 offset을 당기는 CPU 단언, 3차 B-스플라인 가중 합 1·균일 볼륨 불변. Sandbox 장면 Y — 품질 1 run을 CPU 참조(같은 가중)와 대조한다. 품질 0은 지금과 byte가 같다.
 - **문서 주의.** 34장(SSR)에 C1 주의 둘(HZB 교차·뒷면)과 HalfResSceneColor 후속을, 40장에 froxel 누수 주의를, TAA 절에 C3 주의를 적는다(BW6a와 같은 커밋).
 
+#### 43.5g BW6a 세부(개정 394 — 볼륨 안개 CVar 셋)
+
+- **설정.** `VolumetricFogSettings`에 `gridCenterOffsetFromDepth`(0.5), `offsetThresholdToAcceptDepthOffset`(1.0), `filteringQuality`(0)를 둔다. CVar는 `render.volumetric_fog.grid_center_offset_from_depth`(음수면 깊이 제약 끔 — UE와 같다), `render.volumetric_fog.offset_threshold_to_accept_depth_offset`(0 이상), `render.volumetric_fog.filtering_quality`(0 삼선형·1 bicubic·2 tricubic)다. 상수 `VolumetricFogGridCenterOffsetFromDepth`·`VolumetricFogDepthOffsetThreshold`는 기본값 이름으로 남긴다.
+- **깊이 제약.** `ApplyVolumetricFogTemporalConstants`가 설정 값을 `volumetricFogHistory.zw`에 넣는다(셰이더 식 그대로). CPU 짝 `VolumetricFogConstrainDepthOffset(cell z, offset z, 장면 깊이 slice, 설정)`을 공개해 단위 시험이 문턱을 본다.
+- **적분 결과 필터.**
+  - 품질은 `volumetricFogTemporal.w`에 넣는다(UE처럼 반사·sky capture view는 0 — RendererGpu가 capture view면 0으로 둔다).
+  - `VolumetricFogCommon.rsh`에 `SampleVolumetricFogFiltered(uvw, 품질)`을 둔다: UE `SampleVolumetricFogFiltered`의 3차 B-스플라인 가중(w0–w3), g0·g1, h0·h1(`+ 0.5` 위치·h1.xy 상한·`h0.z = uvw.z` 그대로)을 `LoadTrilinear3D` 위에 둔다. 품질 1은 4탭, 2는 8탭이다.
+  - 높이 안개 pass(`HeightFogPass.rsf`)만 `VOLUMETRIC_FOG_FILTERED`를 정의해 이 함수를 쓴다. 반투명 pass는 삼선형 그대로다(UE Forward shading과 같다).
+  - CPU 짝 `SampleVolumetricFogFilteredReference(값 배열, 격자, uvw, UV 상한, 품질)`을 공개한다.
+- **시험.**
+  - 단위: CVar 기본값과 범위, 깊이 제약 문턱(1.0에서 당기지 않는 −1.2 slice 차를 1.5는 당긴다, offset 음수면 끔), 필터 참조(품질 0 = 삼선형, 균일 볼륨 불변, x 선형 경사 볼륨은 안쪽에서 경사 그대로 — 3차 B-스플라인은 1차식을 보존한다, 품질 2의 z는 품질 1과 다르다).
+  - 장면 Y: 품질 1·2 run의 그림자 밖 하늘·투명 판 픽셀이 CPU 열 참조와 허용 안(필터는 매끄러운 영역을 보존한다)이고, 품질 1·2는 품질 0과 다른 픽셀이 있다(그림자 경계 — 필터가 실제로 돈다). 품질 0은 지금과 byte가 같다(기존 run).
+  - 적분 볼륨 readback이 없어 GPU 필터 가중의 칸별 대조는 단위 시험의 CPU 참조와 셰이더 원문 대응으로 갈음한다(주의 — 적분 볼륨 export가 생기면 칸별 대조를 더한다).
+
 ### 43.6 완료 기준과 알림
 
 - (a) 형식 넷 PASS. (b) BW 스위치 셋(`fixedCenter`·`fixedRadius`, `reuseUnchangedSkyCapture`, `fixedVolume`)과 `fxaaAfterTemporal`은 엔진에 없다. (c) breakwater가 rebase 뒤 엔진 커밋 없이 같은 장면을 그린다.

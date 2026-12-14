@@ -5,6 +5,7 @@
 #include <Meta/TypeSchema.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <NodeGraph/NodeTypeDescriptor.h>
+#include <PlumeSchema/PlumePinNames.h>
 #include <PlumeSchema/PlumePinTypeRef.h>
 
 // 스크립트 그래프 노드의 동적 핀 함수와 공용 도우미다(Docs/Design/Plume/
@@ -17,21 +18,21 @@
 // (NodeGraph 10장 경계 핀과 같은 규칙).
 namespace rocks::plume_schema_pins {
 
-// 고정 핀 이름이다(UE 핀 이름과 같다).
-inline constexpr StringView SourcePinName = "Source";
-inline constexpr StringView DestPinName = "Dest";
-inline constexpr StringView IterationCountPinName = "Iteration Count";
-inline constexpr StringView ConditionPinName = "Condition";
-inline constexpr StringView SelectorPinName = "Selector";
-inline constexpr StringView InputMapPinName = "InputMap";
-inline constexpr StringView OutputMapPinName = "OutputMap";
-inline constexpr StringView AutoConvertInPinName = "In";
-inline constexpr StringView AutoConvertOutPinName = "Out";
-inline constexpr StringView InputNodeOutputPinName = "Output";
+// 고정 핀 이름이다(공개 정의는 PlumePinNames.h).
+inline constexpr StringView SourcePinName = PlumeSourcePinName;
+inline constexpr StringView DestPinName = PlumeDestPinName;
+inline constexpr StringView IterationCountPinName = PlumeIterationCountPinName;
+inline constexpr StringView ConditionPinName = PlumeConditionPinName;
+inline constexpr StringView SelectorPinName = PlumeSelectorPinName;
+inline constexpr StringView InputMapPinName = PlumeInputMapPinName;
+inline constexpr StringView OutputMapPinName = PlumeOutputMapPinName;
+inline constexpr StringView AutoConvertInPinName = PlumeAutoConvertInPinName;
+inline constexpr StringView AutoConvertOutPinName = PlumeAutoConvertOutPinName;
+inline constexpr StringView InputNodeOutputPinName = PlumeInputNodeOutputPinName;
 // 단독 스크립트 선택 매개변수의 기본값 입력 핀이다(UE "Default").
-inline constexpr StringView InputNodeDefaultPinName = "Default";
+inline constexpr StringView InputNodeDefaultPinName = PlumeInputNodeDefaultPinName;
 // MapGet 기본값 입력 핀 키의 접미다("<출력> Default").
-inline constexpr StringView DefaultPinSuffix = " Default";
+inline constexpr StringView DefaultPinSuffix = PlumeDefaultPinSuffix;
 
 // 노드 속성을 연다(빈 byte면 기본값 reader). 읽기 오류는 할당 실패만 그대로, 나머지는
 // InvalidArgument다.

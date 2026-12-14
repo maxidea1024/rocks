@@ -236,4 +236,6 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
 - **시험.** 장면 Y 광원 함수 run: directional에 상수 광원 함수(M_LightFunctionConstant 0.25 — atlas 값 round(√0.25 × 255)/255의 제곱)를 건다. 그림자 밖 하늘 = CPU 열(광원 색 × 광원 함수 값) + 해석 안개 꼬리(5%)다.
 - **VF4 구현 기록(개정 362).** 셰이더는 산란 루프의 곱 하나이고, 상수·자원 추가는 없다(광원 함수 atlas는 VF2부터 묶여 있다). 형식 넷 PASS다: 광원 함수 run의 그림자 밖 하늘은 0.0404(CPU 0.0404, 광원 함수 값 0.2520, 없을 때 0.1184)다.
 
+- **froxel 누수 주의(43.5f절 BW6 C4).** froxel 해상도(기본 16 px·128 slice)로 벽 너머의 빛이 새는 것은 UE와 같은 한계다. 깊이 제약(`render.volumetric_fog.grid_center_offset_from_depth`·`offset_threshold_to_accept_depth_offset`)은 첫 층만 당긴다.
+
 (그 뒤 단계는 구현 전에 덧붙인다.)

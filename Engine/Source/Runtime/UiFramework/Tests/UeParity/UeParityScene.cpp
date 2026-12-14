@@ -624,6 +624,23 @@ Result<void> UeParityScene::RunStep(const StepDesc& step) noexcept {
         return RouteKey(step);
     case StepKind::Preprocessor:
         return AddPreprocessor(step);
+    case StepKind::SetVisibility:
+        // 커서를 옮기지 않는다 — hover는 다음 frame 단계의 합성 이동까지 그대로다(47.3절).
+        elements_[step.node]->SetVisibility(ue_parity_scene_file::ToVisibility(step.visibility));
+        return Result<void>::Success();
+    case StepKind::SetEnabled:
+        elements_[step.node]->SetEnabled(step.enabled);
+        return Result<void>::Success();
+    case StepKind::Frame: {
+        // 앞 단계 뒤 그리기가 hit grid를 고쳤다. UE 덤프는 사용자마다 마지막 이동 자리로 합성
+        // 이동을 보낸다(47.3.3절, 20.14절).
+        auto synthesized = app_.SynthesizePointerMoves();
+        if (!synthesized) {
+            return Result<void>::Failure(synthesized.Error());
+        }
+
+        return Result<void>::Success();
+    }
     }
 
     auto routed = app_.RoutePointer(event);

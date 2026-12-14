@@ -343,8 +343,8 @@ C11 9절은 최세밀 단계를 무방향으로 두고, 위 단계는 6 주방�
 - **설정.** `VoxelConeTracingSettings::sunShadowMap`·CVar `render.voxel_gi.sun_shadow_map`(기본 0 — CE "Sun RSM Inject"처럼 선택)이다. 켜면 장면 그림자 directional(26.2절 — CSM과 같은 선택, `castShadows`·우선순위·밝기·행)의 directional 주입 가시성을 voxel 전용 태양 그림자 맵으로 본다. 다른 directional·local 광원은 voxel 광선 그대로다.
 - **그림자 view.** 그림자 view 종류 `ShadowViewKind::VoxelSun`을 더한다. 장면 그림자 frame(26.3절)에 붙여 같은 atlas·같은 depth pass(`MeshPass::ShadowDepth`·`ShadowMaterial`)로 그린다(새 그리기 경로를 만들지 않는다).
   - VCT를 쓰는 view(36.4a절 결정)마다, clipmap 단계 k마다 하나다(`viewIndex` = view 번호, `index` = 단계). 단계마다 voxel 크기가 두 배라 맵도 단계마다 둔다(voxel당 texel 수를 같게).
-  - 직교 투영이다(cascade와 같은 식 — 투영·caster 판정·깊이 pass 상수는 "직교 그림자" 판정으로 cascade와 함께 쓴다). 중심은 단계 k 창(`VoxelPageOf(camera) − P/2` 페이지부터 P 페이지) 중심이고, 반폭 R은 창 외접구 반지름(창 한 변 × √3 ÷ 2)이다. 깊이 범위는 ±(R + `coneMaxLength`)다(창 밖 caster가 창 안을 가리는 거리 = voxel 가시성 광선 길이).
-  - 안쪽 해상도는 2R ÷ voxel 크기 × `VoxelSunTexelsPerVoxel`(2)을 2의 거듭제곱으로 올린 값이다(기본 설정 P 8 → 512). 광원 공간 x·y는 그 texel 크기로 snap한다(view 방향과 무관 — 창은 페이지 단위로만 움직인다).
+  - 직교 투영이다(cascade와 같은 식 — 투영·caster 판정·깊이 pass 상수는 "직교 그림자" 판정으로 cascade와 함께 쓴다). 중심은 단계 k 창(`VoxelPageOf(camera) − P/2` 페이지부터 P 페이지) 중심이고, 반폭 R은 창 외접구 반지름(창 한 변 × √3 ÷ 2)이다. 깊이 범위는 ±max(R, `ShadowMinDepthRange`)다(cascade와 같다 — 광원 쪽 범위 밖 caster는 깊이 pass가 깊이 0으로 눌러 그대로 가린다).
+  - 타일은 2R ÷ voxel 크기 × `VoxelSunTexelsPerVoxel`(2) + 2·border를 2의 거듭제곱으로 올린 값이고 안쪽은 타일 − 2·border다(기본 설정 P 8 → 타일 512, 안쪽 504). 광원 공간 x·y는 그 texel 크기로 snap한다(view 방향과 무관 — 창은 페이지 단위로만 움직인다).
   - 저장 깊이 bias는 0이다(수신 쪽 법선 offset이 맡는다). 캐시는 쓰지 않는다(정적·움직임 몫으로 나누지 않는 cascade와 같다 — 매 프레임 그린다).
   - atlas 배치는 기존 `PackShadowAtlas`가 한다(VoxelSun view는 목록 끝). 강등·생략도 기존 규칙과 Warning을 따른다. 배치 안 된 단계는 voxel 광선으로 돌아간다.
   - 광원 데이터의 그림자 칸(26.7절)에는 넣지 않는다(화면 조명은 VoxelSun view를 읽지 않는다).
@@ -356,7 +356,7 @@ C11 9절은 최세밀 단계를 무방향으로 두고, 위 단계는 6 주방�
 - **주입 가시성.** 주입 CS는 그 광원이 태양이고 voxel에 방향 법선과 깊이 축(< 3)이 있으면, 표면 평면 위 4 × 4 점을 태양 맵과 비교한 평균을 가시성으로 쓴다.
   - 점: 깊이 축 a의 두 수직 축 (u, v) = ((i − 1.5) ÷ 4, (j − 1.5) ÷ 4) voxel, a 성분은 평면 식 d − 0.5 − (n_u·u + n_v·v) ÷ n_a(voxel 중심 기준)다. |a 성분| > 0.5인 점(voxel 밖)은 뺀다. 각 점을 법선으로 `VoxelSunNormalOffsetTexels`(1.5) texel만큼 옮긴다.
   - 비교: 그 단계 VoxelSun 행렬(voxel view 카메라 기준 translated world)로 clip을 구해 타일 안쪽(border 제외) texel을 `Load`하고 clip z ≤ 저장 깊이면 보인다. 한 점이라도 안쪽 밖이거나 clip z가 [0, 1] 밖이면 맵을 쓰지 않는다(−1 → voxel 광선). 남은 점이 없어도 voxel 광선이다.
-  - 자료: 광원 표 버퍼(`voxelLights`) 뒤에 머리 float4(태양 광원 번호, 단계 마스크, atlas 크기, 0)와 단계마다 float4 넷(clip 행 x·y·z, 타일 (atlasX + border, atlasY + border, 안쪽 해상도, 0))을 붙인다. 태양이 없거나 꺼지면 머리의 단계 마스크가 0이다. 그림자 atlas는 `voxelSunDepth`(SRV)로 묶는다(없으면 1×1 대체 atlas).
+  - 자료: 광원 표 버퍼(`voxelLights`) 뒤에 머리 float4(태양 광원 번호, 단계 마스크, atlas 크기, 0)와 단계마다 float4 넷(안쪽 clip x·y·z 식 — voxel view 카메라 기준 translated world → 안쪽 영역 ±1 행렬 `MakeVoxelSunLevel`의 열, 타일 (안쪽 x, 안쪽 y, 안쪽 해상도, texel 한 변 cm))을 붙인다. 태양이 없거나 꺼지면 머리의 단계 마스크가 0이다. 그림자 atlas는 `voxelSunDepth`(SRV)로 묶는다(없으면 1×1 대체 atlas).
 - **무효화.** 켬일 때 단계 k의 VoxelSun 투영(행렬·해상도·배치 여부)이 바뀌거나 `PathTracingInvalidation`(장면 변경)이 바뀌면 단계 k와 그보다 세밀한 단계를 바뀐 단계로 둔다(36.6a절 규칙 — 창 밖 caster도 그림자를 바꾼다). 시간 분할 재조명이면 대기 표로 간다(36.6b절). 설정 켬·끔이 바뀌면 전 단계다.
 - **CPU 참조.** `VoxelSunShadowSource`(atlas 깊이 float 배열·크기, 단계별 행렬·타일, 태양 광원 번호)를 `InjectVoxelRadianceReference`가 선택 인자로 받아 같은 식으로 가시성을 구한다(없거나 −1이면 voxel 광선). `VoxelSunVisibilityReference`를 공개해 단위 시험이 직접 부른다.
 - **나눔.**
@@ -365,3 +365,13 @@ C11 9절은 최세밀 단계를 무방향으로 두고, 위 단계는 6 주방�
 - **시험.**
   - 단위: `MakeVoxelSunShadow`(중심·반폭·깊이 범위·해상도·snap), `VoxelSunVisibilityReference`(평평한 바닥 위 열린 하늘 1, 가리개 아래 0, 반쯤 걸친 가리개는 점 비율, 타일 밖 −1, voxel 밖 점 제외), 그림자 frame이 VoxelSun view를 광원 칸에 넣지 않음.
   - 장면 V 태양 맵 run(모드 1, `sunShadowMap` 켬): radiance atlas를 readback 그림자 atlas·재질 atlas로 만든 CPU 주입과 대조하고, 맵을 쓴 voxel 수가 0보다 크며, 두 방식 모두 가시성 1인 열린 바닥 voxel은 voxel 광선 run과 radiance가 같다(허용 안). 재질 대조는 albedo a를 깊이(0–1)·emissive a를 축(0–3)으로 본다.
+- **BW5e1 구현 기록(개정 392).** 설계대로다.
+  - `VoxelConeTracingSettings::sunShadowMap`·CVar `render.voxel_gi.sun_shadow_map`(0), `ShadowViewKind::VoxelSun`·`IsOrthographicShadow`(투영·caster 판정·linear 깊이·전이 배율·수신 bias·깊이 pass 광원 쪽 clamp), `MakeVoxelSunShadow`·`MakeVoxelSunLevel`, VoxelSun은 캐시·정적 몫 나눔·광원 그림자 칸에서 뺀다.
+  - 재질 voxel화가 slice 깊이를 법선 MRT a에, 모으기 CS가 표면 깊이를 albedo a·깊이 축을 emissive a에 쓴다. `VoxelSunVisibilityReference`와 `InjectVoxelRadianceReference`의 선택 인자 `VoxelSunShadowSource`를 두었다(주입 GPU는 BW5e2까지 그대로 — 결과 byte 그대로).
+  - 단위 `ShadowSetup_VoxelSunProjection`·`VoxelConeTracing_SunShadowVisibility`가 통과한다. 장면 V 재질 대조는 깊이 축(0–3 정수, 축이 있으면 방향 법선·축 정렬 법선의 주축)을 보고 형식 넷 모두 방향 voxel 4,794개 전부 축이 있고 어긋남 0이다.
+- **BW5e2 구현 기록(개정 393).** 설계대로다.
+  - `Renderer::SetVoxelConeTracingSettings`(RendererGpu 생성 때), `BuildShadows`가 VCT view마다 단계마다 VoxelSun view를 목록 끝에 붙인다. 주입 CS는 `voxelSunDepth`(장면 그림자 atlas — 없으면 1×1 대체)와 광원 표 뒤 태양 자료를 읽는다. `AddVoxelInjection`이 단계별 world 자료·`PathTracingInvalidation`·켬 여부로 바뀐 단계를 고른다.
+  - `VoxelMaxLevels`를 공개 상수로 옮겼다(view 상태 단계 배열).
+  - 단위 `RendererShadows_VoxelSunViews`(VCT view만 단계마다, CSM 뒤, 광원 칸 단 넷 그대로, 끄면 없음)가 통과한다.
+  - 장면 V 태양 맵 run(모드 1, `sunShadowMap` 켬 — directional이 처음부터 그림자를 드리운다)은 직접광 프레임 그림자 atlas(D16)·VoxelSun 자료를 읽어 CPU 주입과 대조한다(D3D12 5,210 voxel 어긋남 0). 맵을 쓴 voxel 2,401개 가운데 voxel 광선과 다른 값이 1,956개이고, 두 방식 CPU 가시성이 같은 빛 받은 voxel 2,198개는 voxel 광선 run과 radiance가 같다(어긋남 0).
+- **BW5 끝.** BW5a–BW5e를 모두 들였다(36.6절 표).

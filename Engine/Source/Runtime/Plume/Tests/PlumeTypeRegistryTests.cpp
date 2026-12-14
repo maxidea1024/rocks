@@ -134,6 +134,15 @@ TEST(Plume_RegisterEnum) {
     const PlumeEnumValue changed[] = {{"Off", 0}, {"Low", 2}, {"High", 7}};
     CHECK(PlumeTypeRegistry::RegisterEnum("PlumeTestQuality", changed).Error() ==
           ErrorCode::AlreadyExists);
+    // 숨김 표지도 정의다(UE UMETA(Hidden)) — 다르면 다른 정의다.
+    CHECK(!stored[0].hidden);
+    const PlumeEnumValue hidden[] = {{"Off", 0}, {"Low", 1}, {"High", 7, true}};
+    CHECK(PlumeTypeRegistry::RegisterEnum("PlumeTestQuality", hidden).Error() ==
+          ErrorCode::AlreadyExists);
+    auto hiddenType = PlumeTypeRegistry::RegisterEnum("PlumeTestHiddenQuality", hidden);
+    REQUIRE(static_cast<bool>(hiddenType));
+    CHECK(PlumeTypeRegistry::EnumValues(hiddenType.Value())[2].hidden);
+    CHECK(!PlumeTypeRegistry::EnumValues(hiddenType.Value())[1].hidden);
     CHECK(PlumeTypeRegistry::RegisterEnum("float", values).Error() == ErrorCode::AlreadyExists);
     CHECK(PlumeTypeRegistry::RegisterEnum("", values).Error() == ErrorCode::InvalidArgument);
     CHECK(PlumeTypeRegistry::RegisterEnum("PlumeTestEmptyEnum", Span<const PlumeEnumValue>())

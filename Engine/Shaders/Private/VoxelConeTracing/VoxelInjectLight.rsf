@@ -1,7 +1,8 @@
 // VoxelConeTracing 직접광 주입 CS다(Docs/Design/Renderer 36.4b절 VC4b — CPU 짝 Renderer/VoxelConeTracing.cpp
 // InjectVoxelRadianceReference). brick voxel마다 opacity가 있으면 광원 표의 Lambert 확산(점 근사 감쇠 × max(0, N·L) — 법선 없는
 // voxel은 0.5) × voxel 광선 가시성을 더해 radiance = albedo × E × injectionMultiplier + emissive × emissiveMultiplier를 radiance
-// atlas(RGBA16Float, a = opacity)에 쓴다. 위치는 translated world(view 카메라 기준)다.
+// atlas(RGBA16Float, a = opacity)에 쓴다. 위치는 translated world(view 카메라 기준)다. 태양 그림자 맵이 있으면(36.6e절 BW5e —
+// 광원 표 뒤 머리의 단계 마스크) 태양 광원은 방향 법선·깊이 축이 있는 voxel에서 맵 가시성을 쓴다(맵 밖이면 voxel 광선).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/VoxelInjectConstants.rsh"
 #include "/Engine/Generated/RendererShaders/VoxelInjectParameters.rsh"
@@ -21,6 +22,55 @@ static const uint VoxelInjectKindSpot = 2u;
 static const uint VoxelInjectKindRect = 3u;
 static const uint VoxelInjectLightFloat4s = 4u;
 static const float VoxelInjectUndirectedLambert = 0.5;
+// 태양 그림자 맵(36.6e절 BW5e — Renderer VoxelSunSampleSide·VoxelSunNormalOffsetTexels·VoxelSurfaceAxisNone)이다: 단계 자료
+// float4 수, 표면 점 격자 한 변, 법선 offset(texel), 깊이 축 없음.
+static const uint VoxelInjectSunLevelFloat4s = 4u;
+static const uint VoxelInjectSunSampleSide = 4u;
+static const float VoxelInjectSunNormalOffsetTexels = 1.5;
+static const uint VoxelInjectSurfaceAxisNone = 3u;
+
+// 태양 그림자 맵 가시성이다(CPU 짝 VoxelSunVisibilityReference). center는 voxel 중심(translated), axis는 깊이 축(0–2), depth는
+// 표면 깊이(0–1)다. 깊이 축의 두 수직 축 (u, v) = ((i − 1.5) ÷ 4, (j − 1.5) ÷ 4) voxel 점을 평면 식으로 깊이 축에 올리고(voxel
+// 밖은 뺀다) 법선으로 offset해 clip z ≤ 저장 깊이 비율을 낸다. 한 점이라도 안쪽 밖·깊이 [0, 1] 밖이거나 남은 점이 없으면 −1이다.
+float VoxelSunVisibility(uint level, float3 center, float3 normal, uint axis, float depth, float voxel) {
+    const int at = int(VoxelInjectPass.grid.w * VoxelInjectLightFloat4s + 1u + level * VoxelInjectSunLevelFloat4s);
+    const float4 clipX = voxelLights.Load(at);
+    const float4 clipY = voxelLights.Load(at + 1);
+    const float4 clipZ = voxelLights.Load(at + 2);
+    const float4 tile = voxelLights.Load(at + 3);
+    const float na = axis == 0u ? normal.x : (axis == 1u ? normal.y : normal.z);
+    const float nu = axis == 0u ? normal.y : (axis == 1u ? normal.z : normal.x);
+    const float nv = axis == 0u ? normal.z : (axis == 1u ? normal.x : normal.y);
+    const float3 lift = normal * (VoxelInjectSunNormalOffsetTexels * tile.w);
+    const float side = float(VoxelInjectSunSampleSide);
+    const float middle = (side - 1.0) * 0.5;
+    float lit = 0.0;
+    uint count = 0u;
+    bool outside = na == 0.0;
+    [loop] for (uint j = 0u; j < VoxelInjectSunSampleSide && !outside; ++j) {
+        [loop] for (uint i = 0u; i < VoxelInjectSunSampleSide && !outside; ++i) {
+            const float su = (float(i) - middle) / side;
+            const float sv = (float(j) - middle) / side;
+            const float w = depth - 0.5 - (nu * su + nv * sv) / na;
+            if (abs(w) <= 0.5) {
+                // 깊이 축 a에 w, (a + 1) % 3에 u, (a + 2) % 3에 v다.
+                const float3 offset = axis == 0u ? float3(w, su, sv) : (axis == 1u ? float3(sv, w, su) : float3(su, sv, w));
+                const float4 surfacePoint = float4(center + offset * voxel + lift, 1.0);
+                const float3 clip =
+                    float3(dot(surfacePoint, clipX), dot(surfacePoint, clipY), dot(surfacePoint, clipZ));
+                outside = abs(clip.x) >= 1.0 || abs(clip.y) >= 1.0 || clip.z < 0.0 || clip.z > 1.0;
+                if (!outside) {
+                    const int2 texel = int2(int(tile.x + floor((clip.x * 0.5 + 0.5) * tile.z)),
+                                            int(tile.y + floor((0.5 - clip.y * 0.5) * tile.z)));
+                    lit += clip.z <= voxelSunDepth.Load(int3(texel, 0)).r ? 1.0 : 0.0;
+                    count += 1u;
+                }
+            }
+        }
+    }
+
+    return outside || count == 0u ? -1.0 : lit / float(count);
+}
 
 [numthreads(4, 4, 4)]
 void VoxelInjectLightCompute(uint3 id : SV_DispatchThreadID) {
@@ -38,12 +88,19 @@ void VoxelInjectLightCompute(uint3 id : SV_DispatchThreadID) {
     const uint level = VoxelInjectPass.brick.w;
     const float voxel = VoxelTraceLoadLevel(level).voxelSize;
     const float3 position = VoxelInjectPass.pageMin.xyz + (float3(id) + 0.5) * voxel;
-    const float3 albedo = voxelAlbedoRead.Load(int4(texel, 0)).rgb;
+    const float4 material = voxelAlbedoRead.Load(int4(texel, 0));
+    const float3 albedo = material.rgb;
     const float4 encoded = voxelNormalRead.Load(int4(texel, 0));
     const bool directed = encoded.a > 0.5;
     float3 normal = encoded.xyz * 2.0 - 1.0;
     const float normalLengthSquared = dot(normal, normal);
     normal = normalLengthSquared > 0.0 ? normal * rsqrt(normalLengthSquared) : normal;
+    // 표면 깊이(albedo a)·깊이 축(emissive a)과 태양 그림자 머리(태양 광원 번호, 단계 마스크 — 36.6e절 BW5e)다.
+    const float4 emissiveSample = voxelEmissiveRead.Load(int4(texel, 0));
+    const uint surfaceAxis = min(uint(max(emissiveSample.a, 0.0)), VoxelInjectSurfaceAxisNone);
+    const float4 sunHeader = voxelLights.Load(int(VoxelInjectPass.grid.w * VoxelInjectLightFloat4s));
+    const uint sunIndex = uint(sunHeader.x);
+    const bool sunLevel = ((uint(sunHeader.y) >> level) & 1u) != 0u;
     float3 irradiance = float3(0.0, 0.0, 0.0);
     [loop] for (uint index = 0u; index < VoxelInjectPass.grid.w; ++index) {
         const float4 placement = voxelLights.Load(int(index * VoxelInjectLightFloat4s));
@@ -78,11 +135,21 @@ void VoxelInjectLightCompute(uint3 id : SV_DispatchThreadID) {
 
         const float lambert = directed ? max(dot(normal, toLight), 0.0) : VoxelInjectUndirectedLambert;
         if (mask * lambert > 0.0) {
-            irradiance += color.rgb * (mask * lambert * VoxelLightVisibility(level, position, toLight, distance));
+            float visibility = -1.0;
+            if (sunLevel && index == sunIndex && kind == VoxelInjectKindDirectional && directed &&
+                surfaceAxis != VoxelInjectSurfaceAxisNone) {
+                visibility = VoxelSunVisibility(level, position, normal, surfaceAxis, material.a, voxel);
+            }
+
+            if (visibility < 0.0) {
+                visibility = VoxelLightVisibility(level, position, toLight, distance);
+            }
+
+            irradiance += color.rgb * (mask * lambert * visibility);
         }
     }
 
-    const float3 emissive = voxelEmissiveRead.Load(int4(texel, 0)).rgb;
+    const float3 emissive = emissiveSample.rgb;
     const float3 radiance = albedo * irradiance * VoxelInjectPass.trace.z + emissive * VoxelInjectPass.trace.w;
     voxelRadianceAtlas[texel] = float4(radiance, opacity);
 }

@@ -554,7 +554,9 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
 
     NoteCarriedDestroys(emptied);
     // 그 프레임의 수명 hook은 여기까지다. 이 자리에서 요청한 파괴는 다음 프레임 정리 몫이다.
+    frameEndHookDepth_ = hookDepth_;
     auto ended = RunEngineStage(EngineStage::ScriptFrameEnd, TickPhase::PreRender, frame);
+    frameEndHookDepth_ = NoFrameEndStage;
     if (!ended && outcome) {
         outcome = Move(ended);
     }

@@ -7,6 +7,8 @@
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
+#include <World/Movement/PathFollowingAgentComponent.generated.h>
+#include <World/Movement/PathFollowingAgentComponent.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/Primitives/PrimitiveComponent.h>
 #include <World/SceneComponent.generated.h>
@@ -247,6 +249,15 @@ Vec3d Actor::Velocity() const noexcept {
     auto velocity = world_->With<SceneComponent>(
         root, [](SceneComponent& scene) noexcept { return scene.ComponentVelocity(); });
     return velocity ? velocity.Value() : Vec3d();
+}
+
+ObjectHandle Actor::PathFollowingAgent() const noexcept {
+    // UE FindComponentByClass<UPathFollowingComponent>.
+    if (world_ == nullptr) {
+        return {};
+    }
+
+    return world_->FindComponent<PathFollowingAgentComponent>(Handle());
 }
 
 Result<void> Actor::SetRootComponent(ObjectHandle component) noexcept {

@@ -28,6 +28,9 @@ struct PanelSelfCheckContext {
     bool scratchProject = false;
     // 화면 캡처다(29장 29.5절 — 패널이 보이는 상태를 파일로 남긴다). 비어 있으면 캡처하지 않는다.
     PanelSelfCheckCapture capture{};
+    // 활성 모달 창(패널이 연 대화상자)을 그려 캡처한다(36장 36.3절 23 — 열린 모달이 없으면 Error와
+    // 거짓). 비어 있으면 캡처하지 않는다.
+    PanelSelfCheckCapture captureModal{};
     // 셸 패널 등록부다(29장 ST6d3b — 검사가 다른 패널의 등록·열림을 본다). 셸 검사가 채우고
     // 검사 동안 산다.
     const PanelRegistry* panels = nullptr;

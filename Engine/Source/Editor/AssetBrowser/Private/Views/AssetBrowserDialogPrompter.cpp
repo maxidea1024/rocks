@@ -1,6 +1,8 @@
 #include "AssetBrowserDialogPrompter.h"
 
 #include "../AssetBrowserLog.h"
+#include "../Actions/AssetAdvancedCopyPlan.h"
+#include "AssetAdvancedCopyReport.h"
 #include "AssetBrowserClipboard.h"
 
 #include <AssetDatabase/LogicalPath.h>
@@ -134,6 +136,12 @@ constexpr TextLiteral LeftInTrashReasonText =
     Loc("AssetBrowser.ImportFailures.LeftInTrash",
         "the import failed and the replaced asset stays in the trash at {Trash}");
 constexpr TextLiteral OkButtonText = ui::CommonText::Ok;
+// UE SAdvancedCopyReportDialog 제목·크기다(36장 36.3절 23).
+constexpr TextLiteral AdvancedCopyTitleText =
+    Loc("AssetBrowser.AdvancedCopy.Title", "Advanced Copy Asset Report");
+constexpr Vec2 AdvancedCopyDialogSize{800.0f, 600.0f};
+// 보고의 OK 단추 번호다([OK][Cancel]).
+constexpr usize AdvancedCopyOkButton = 0;
 
 Text ActionText(AssetBrowserActionKind action) noexcept {
     switch (action) {
@@ -159,6 +167,7 @@ Text ActionText(AssetBrowserActionKind action) noexcept {
         // 폴더 삭제 흐름의 실패는 안의 에셋이나 폴더 하나를 지우다 난다(경로가 그것이다).
         return DeleteActionText;
     case AssetBrowserActionKind::Copy:
+    case AssetBrowserActionKind::AdvancedCopy:
         return CopyActionText;
     }
 
@@ -675,6 +684,82 @@ void AssetBrowserDialogPrompter::HandleMessageClosed(bool yes) noexcept {
     open_.Reset();
     ConfirmCallback answer = Move(pendingConfirm_);
     (void)answer.ExecuteIfBound(yes);
+}
+
+void AssetBrowserDialogPrompter::ReviewAdvancedCopy(const AssetBrowserAdvancedCopyReview& review,
+                                                    AdvancedCopyCallback&& onAnswer) noexcept {
+    CloseOpen();
+    advancedCopy_.Reset();
+    // Shift는 주 사용자로 읽는다(물음은 사용자를 받지 않는다 — 다른 물음과 같다).
+    auto report = SharedPtr<AssetAdvancedCopyReport>::TryMake(allocator_, allocator_, shaper_, 0);
+    Result<void> shown = !report          ? Result<void>::Failure(report.Error())
+                         : !EnsureToken() ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                                          : Result<void>::Success();
+    if (shown) {
+        shown = report.Value()->Initialize(review);
+    }
+
+    if (shown) {
+        ui::CustomDialogButton buttons[] = {
+            {.text = OkButtonText,
+             .role = ui::CustomDialogButtonRole::Confirm,
+             .primary = true,
+             .enabled = review.plan->HasChecked()},
+            {.text = CancelButtonText, .role = ui::CustomDialogButtonRole::Cancel}};
+        pendingAdvancedCopy_ = Move(onAnswer);
+        advancedCopy_ = report.Value();
+        shown = ShowCustom(
+            {.title = AdvancedCopyTitleText,
+             .content = report.Value(),
+             .buttons = buttons,
+             .useScrollBox = false,
+             .clientSize = AdvancedCopyDialogSize},
+            ui::CustomDialog::ClosedCallback::CreateWeakLambda(
+                token_, [this](int32 result) noexcept { HandleAdvancedCopyClosed(result); }));
+        if (!shown) {
+            onAnswer = Move(pendingAdvancedCopy_);
+            advancedCopy_.Reset();
+        }
+    }
+
+    if (!shown) {
+        Log::Warning(LogAssetBrowser,
+                     "The Asset Browser could not show the Advanced Copy report ({Error}); the "
+                     "copy is canceled",
+                     ErrorCodeName(shown.Error()));
+        (void)onAnswer.ExecuteIfBound(false, StringView(), StringView());
+        return;
+    }
+
+    // 켠 행이 없으면 OK를 끈다(36.6절 39).
+    report.Value()->SetOnCheckedChanged(
+        Delegate<void(bool)>::CreateWeakLambda(token_, [this](bool hasChecked) noexcept {
+            if (!open_) {
+                return;
+            }
+
+            if (auto enabled = open_->SetButtonEnabled(AdvancedCopyOkButton, hasChecked);
+                !enabled) {
+                Log::Warning(LogAssetBrowser,
+                             "The Advanced Copy OK button could not be updated ({Error})",
+                             ErrorCodeName(enabled.Error()));
+            }
+        }));
+}
+
+void AssetBrowserDialogPrompter::HandleAdvancedCopyClosed(int32 result) noexcept {
+    open_.Reset();
+    AdvancedCopyCallback answer = Move(pendingAdvancedCopy_);
+    const SharedPtr<AssetAdvancedCopyReport> report = Move(advancedCopy_);
+    // 단추 순서: [OK][Cancel] — 그 밖(창 닫기)은 Cancel이다. 글은 답하는 동안 내용이 쥔다(창이
+    // 내용을 쥔 채 다음 프레임에 빠진다 — report도 쥔다).
+    const bool ok = result == static_cast<int32>(AdvancedCopyOkButton) && report;
+    (void)answer.ExecuteIfBound(ok, ok ? report->FindText() : StringView(),
+                                ok ? report->ReplaceText() : StringView());
+}
+
+AssetAdvancedCopyReport* AssetBrowserDialogPrompter::OpenAdvancedCopyReport() const noexcept {
+    return open_ ? advancedCopy_.Get() : nullptr;
 }
 
 } // namespace rocks::editor

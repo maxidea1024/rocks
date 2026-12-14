@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AssetAdvancedCopyPlan.h"
 #include "AssetBrowserActionKind.h"
 #include "AssetBrowserActionResult.h"
 #include "AssetBrowserImportItem.h"
@@ -146,6 +147,25 @@ public:
     // 색인 폴더 기록에 없으면 실패 알림(NotFound)이다.
     Result<void> CopyTo(Span<const StringView> paths, StringView targetFolder,
                         DoneCallback&& onDone) noexcept;
+    // paths(에셋·폴더 논리 경로 — 끌어 놓기 Filter를 통과한 것)를 targetFolder(`/Game` 아래 논리
+    // 폴더)로 Advanced Copy한다(36장 36.3절 23 — 끌어 놓기 Advanced Copy Here, UE
+    // BeginAdvancedCopyPackages 뒤쪽 — 저장 물음은 부르는 쪽이 먼저 한다): 계획을 만들고(Generate
+    // Dependencies 켬) prompter ReviewAdvancedCopy로 보고 대화상자를 연다(열린 동안 Busy). OK면 켠
+    // 행의 대상을 풀고(AssetAdvancedCopyPlan::ResolveRequests — 빈 이름·앞 행 대상 예약) 세션
+    // AdvancedCopy를 한 번 부른다(기록 하나). 결과 select는 사본 경로들이고 changed가 참이다.
+    // Cancel이면 아무것도 하지 않고 끝난다(changed 거짓).
+    //
+    // 사용 예(끌어 놓기 메뉴 — 저장 물음 뒤):
+    //   StringView paths[] = {"/Game/Props/Rock"};
+    //   (void)actions.AdvancedCopy(paths, "/Game/Kit", DoneCallback::CreateRaw(this,
+    //   &View::OnDone));
+    //
+    // 오류(동작을 시작하지 못함)는 Rename과 같다. paths가 비었거나 targetFolder가 `/Game` 밖이면
+    // 실패 알림(InvalidArgument), 계획을 만들지 못하면 실패 알림(첫 경로), 대상이 경로 규칙을
+    // 어기면 실패 알림(그 대상 — InvalidPath 진단), 세션 AdvancedCopy 실패는 실패 알림(실패한 원본
+    // — 사본은 남지 않는다)이다.
+    Result<void> AdvancedCopy(Span<const StringView> paths, StringView targetFolder,
+                              DoneCallback&& onDone) noexcept;
     // 세션 Undo·Redo다(삭제 단계가 열린 dirty로 멈추면 편집 버리기를 묻고 다시 한다). 결과 select는
     // 되돌린 뒤 있는 경로다(undo: 이동 before·삭제 before, redo: 이동·복제 after). 할 것이 없으면
     // 조용히 끝난다(changed 거짓). 오류는 Rename과 같다.
@@ -195,6 +215,8 @@ private:
     void Fail(ErrorCode error, StringView path) noexcept;
     Result<void> AddSelect(StringView path) noexcept;
     Result<void> CopyPaths(Span<const StringView> paths) noexcept;
+    // Advanced Copy 보고 답이다(OK면 대상을 풀어 세션 AdvancedCopy).
+    void AnswerAdvancedCopy(bool ok, StringView find, StringView replace) noexcept;
     // 지울 대상의 id·열린 dirty 수·고른 것 밖 참조자를 모으고 참조자 먼저 순서로 줄 세운다.
     Result<usize> PrepareDelete() noexcept;
     // paths_를 지울 순서로 준비하고 편집 버리기를 물은 뒤 AskDelete로 간다(Delete·DeleteFolders).
@@ -268,6 +290,10 @@ private:
     Array<AssetBrowserImportFailure> importFailures_;
     // 재임포트의 새 원본이다(비면 기록 원본).
     String reimportFile_;
+    // Advanced Copy 계획·입력 경로(paths_를 가리킨다)·대상 폴더다(보고 답까지 산다).
+    AssetAdvancedCopyPlan advancedPlan_;
+    Array<StringView> advancedPaths_;
+    String advancedTarget_;
     // applyToAll로 기억한 답과 그 갈래(Overwrite 갈래인지)다.
     AssetBrowserImportChoice allChoice_ = AssetBrowserImportChoice::Skip;
     bool allSet_ = false;

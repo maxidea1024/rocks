@@ -140,8 +140,9 @@ double VoxelSceneAlbedoDistance(const double (&albedo)[3]) noexcept {
 }
 
 // 재질 atlas를 대조한다(36.4b절 VC4a): opacity가 있는 voxel의 albedo는 장면 머티리얼 기본색(또는
-// 둘 사이·회색 대체)이고 a는 opacity, 방향 있는 법선은 대부분 축 정렬(상자 면), emissive는
-// 머티리얼 값 안이다.
+// 둘 사이·회색 대체), 방향 있는 법선은 대부분 축 정렬(상자 면), emissive는 머티리얼 값 안이다.
+// 표면 깊이 축(emissive a — 36.6e절 BW5e)은 0–3 정수이고, 축이 있으면 법선이 방향 있고 축 정렬
+// 법선이면 그 주축이다(albedo a는 표면 깊이 0–1이라 byte 범위 그대로).
 void CheckVoxelMaterialAtlases(const char* label, const ShadingModelSceneReadback& run,
                                const VoxelSceneViewReadback& voxel,
                                ShadingModelSceneCheck check) noexcept {
@@ -190,6 +191,8 @@ void CheckVoxelMaterialAtlases(const char* label, const ShadingModelSceneReadbac
     rocks::uint32 directed = 0;
     rocks::uint32 axisAligned = 0;
     rocks::uint32 emissiveWrong = 0;
+    rocks::uint32 surfaced = 0;
+    rocks::uint32 surfaceWrong = 0;
     for (rocks::usize texel = 0; texel < texels; ++texel) {
         if (assigned[texel] == 0 || voxel.atlas[texel * 4] == 0) {
             continue;
@@ -216,7 +219,20 @@ void CheckVoxelMaterialAtlases(const char* label, const ShadingModelSceneReadbac
             ++wrong;
         }
 
-        wrong += albedo[3] != voxel.atlas[texel * 4] ? 1u : 0u;
+        rocks::uint16 halves[4];
+        memcpy(halves, voxel.emissive.Data() + texel * 8, sizeof(halves));
+        for (int channel = 0; channel < 3; ++channel) {
+            const double e = rocks::Float16{halves[channel]}.ToFloat();
+            emissiveWrong += !(e >= 0.0 && e <= VoxelSceneMaxEmissive) ? 1u : 0u;
+        }
+
+        const double axisValue = rocks::Float16{halves[3]}.ToFloat();
+        const bool axisValid = axisValue >= 0.0 &&
+                               axisValue <= rocks::render::VoxelSurfaceAxisNone &&
+                               axisValue == rocks::math::Floor(axisValue);
+        const rocks::uint32 surfaceAxis =
+            axisValid ? static_cast<rocks::uint32>(axisValue) : rocks::render::VoxelSurfaceAxisNone;
+        surfaceWrong += axisValid ? 0u : 1u;
         const rocks::uint8* normal = voxel.normal.Data() + texel * 4;
         if (normal[3] != 0) {
             ++directed;
@@ -225,20 +241,25 @@ void CheckVoxelMaterialAtlases(const char* label, const ShadingModelSceneReadbac
             const double largest =
                 rocks::math::Max(rocks::math::Abs(n[0]),
                                  rocks::math::Max(rocks::math::Abs(n[1]), rocks::math::Abs(n[2])));
-            axisAligned += largest >= VoxelSceneAxisComponent ? 1u : 0u;
+            const bool aligned = largest >= VoxelSceneAxisComponent;
+            axisAligned += aligned ? 1u : 0u;
+            if (aligned && surfaceAxis != rocks::render::VoxelSurfaceAxisNone) {
+                surfaceWrong += rocks::math::Abs(n[surfaceAxis]) == largest ? 0u : 1u;
+            }
+        } else {
+            surfaceWrong += surfaceAxis == rocks::render::VoxelSurfaceAxisNone ? 0u : 1u;
         }
 
-        rocks::uint16 halves[4];
-        memcpy(halves, voxel.emissive.Data() + texel * 8, sizeof(halves));
-        for (int channel = 0; channel < 3; ++channel) {
-            const double e = rocks::Float16{halves[channel]}.ToFloat();
-            emissiveWrong += !(e >= 0.0 && e <= VoxelSceneMaxEmissive) ? 1u : 0u;
-        }
+        surfaced += surfaceAxis != rocks::render::VoxelSurfaceAxisNone ? 1u : 0u;
     }
 
     printf("    %s scene V voxel material: opaque %u, albedo matched %u, gray %u, wrong %u, "
-           "directed normals %u (axis aligned %u), emissive out of range %u\n",
-           label, opaque, matched, fallback, wrong, directed, axisAligned, emissiveWrong);
+           "directed normals %u (axis aligned %u), emissive out of range %u, surface depth %u "
+           "(wrong axis %u)\n",
+           label, opaque, matched, fallback, wrong, directed, axisAligned, emissiveWrong, surfaced,
+           surfaceWrong);
+    check(surfaced > 0 && surfaceWrong == 0,
+          "scene V voxel surface depth axes follow the voxel normals");
     check(matched >= VoxelSceneMinMaterialVoxels && wrong == 0,
           "scene V voxel albedo is the scene material base color");
     check(directed > 0 &&
@@ -288,6 +309,12 @@ void CheckVoxelRelightRadiance(const char* label,
         rocks::Span<const rocks::IntVec3>(voxel.origins, settings.levels)};
     const rocks::render::VoxelMaterialSource material{voxel.albedo.View(), voxel.normal.View(),
                                                       voxel.emissive.View()};
+    // 태양 그림자 맵 run(36.6e절 BW5e)이면 readback 그림자 atlas·단계 자료로 태양 가시성을 낸다.
+    const rocks::render::VoxelSunShadowSource sun{
+        voxel.sunDepth.View(), voxel.sunAtlasSize,
+        rocks::Span<const rocks::render::VoxelSunLevel>(voxel.sunLevels, settings.levels),
+        voxel.sunLightIndex};
+    const rocks::render::VoxelSunShadowSource* sunSource = voxel.sunShadowMap ? &sun : nullptr;
     const rocks::int32 pages = static_cast<rocks::int32>(settings.pagesPerAxis);
     rocks::uint32 compared = 0;
     rocks::uint32 mismatches = 0;
@@ -333,7 +360,7 @@ void CheckVoxelRelightRadiance(const char* label,
 
                             const rocks::Vec3d expected =
                                 rocks::render::InjectVoxelRadianceReference(
-                                    source, material, lights, level, page, brick, cell);
+                                    source, material, lights, level, page, brick, cell, sunSource);
                             rocks::uint16 halves[4];
                             memcpy(halves, injected.Data() + texel * 8, sizeof(halves));
                             const double gpu[3] = {rocks::Float16{halves[0]}.ToFloat(),
@@ -788,6 +815,179 @@ void CheckVoxelSpecularScene(const char* label, const ShadingModelSceneReadback&
            label, changed, strayChange, forwardSame ? "yes" : "no");
     check(changed > 0 && strayChange == 0 && forwardSame,
           "scene V reflections change only Deferred pixels with a reflection hit");
+}
+
+void CheckVoxelSunShadowScene(const char* label, const ShadingModelSceneReadback& sunRun,
+                              const ShadingModelSceneReadback& rayRun,
+                              ShadingModelSceneCheck check) noexcept {
+    const VoxelSceneViewReadback& voxel = sunRun.voxel[VoxelSceneDeferredPath];
+    const VoxelSceneViewReadback& ray = rayRun.voxel[VoxelSceneDeferredPath];
+    const rocks::render::VoxelConeTracingSettings& settings = sunRun.voxelSettings;
+    check(voxel.sunShadowMap, "scene V sun shadow map run has placed sun maps");
+    if (!voxel.sunShadowMap) {
+        return;
+    }
+
+    // readback 그림자 atlas로 만든 CPU 주입과 대조한다(CheckVoxelRelightRadiance가 태양 자료를
+    // 쓴다).
+    CheckVoxelRelightRadiance(label, settings, voxel, VoxelSceneMinLitVoxels, check);
+    const rocks::usize resolution = settings.brickPoolResolution;
+    const rocks::usize texels = resolution * resolution * resolution;
+    const rocks::Array<rocks::uint8>& injected =
+        voxel.directRadiance.IsEmpty() ? voxel.radiance : voxel.directRadiance;
+    const rocks::Array<rocks::uint8>& rayInjected =
+        ray.directRadiance.IsEmpty() ? ray.radiance : ray.directRadiance;
+    bool sameLayout = injected.Size() == texels * 8 && rayInjected.Size() == texels * 8 &&
+                      voxel.atlas.Size() == texels * 4 && voxel.albedo.Size() == texels * 4 &&
+                      voxel.normal.Size() == texels * 4 && voxel.emissive.Size() == texels * 8 &&
+                      voxel.pageTable.Size() == ray.pageTable.Size() &&
+                      voxel.sunLightIndex < voxel.lights.Size();
+    for (rocks::usize index = 0; sameLayout && index < voxel.pageTable.Size(); ++index) {
+        sameLayout = voxel.pageTable[index] == ray.pageTable[index];
+    }
+
+    for (rocks::uint32 level = 0; sameLayout && level < settings.levels; ++level) {
+        sameLayout = voxel.origins[level] == ray.origins[level];
+    }
+
+    check(sameLayout, "scene V sun shadow map run has the voxel ray run's bricks");
+    if (!sameLayout) {
+        return;
+    }
+
+    const rocks::Span<const rocks::render::VoxelInjectLight> lights = voxel.lights.View();
+    const rocks::render::VoxelOpacitySource source{
+        settings, voxel.pageTable.View(), voxel.atlas.View(),
+        rocks::Span<const rocks::IntVec3>(voxel.origins, settings.levels)};
+    const rocks::render::VoxelMaterialSource material{voxel.albedo.View(), voxel.normal.View(),
+                                                      voxel.emissive.View()};
+    const rocks::render::VoxelSunShadowSource sun{
+        voxel.sunDepth.View(), voxel.sunAtlasSize,
+        rocks::Span<const rocks::render::VoxelSunLevel>(voxel.sunLevels, settings.levels),
+        voxel.sunLightIndex};
+    const rocks::Vec3d sunDirection = lights[voxel.sunLightIndex].direction;
+    const rocks::int32 pages = static_cast<rocks::int32>(settings.pagesPerAxis);
+    rocks::uint32 used = 0;
+    rocks::uint32 differed = 0;
+    rocks::uint32 sameLit = 0;
+    rocks::uint32 sameMismatches = 0;
+    double largest = 0.0;
+    for (rocks::uint32 level = 0; level < settings.levels; ++level) {
+        const rocks::IntVec3 origin = voxel.origins[level];
+        const double voxelSize = rocks::render::VoxelSizeOfLevel(settings, level);
+        const double pageSize = rocks::render::VoxelPageSizeOfLevel(settings, level);
+        for (rocks::int32 z = 0; z < pages; ++z) {
+            for (rocks::int32 y = 0; y < pages; ++y) {
+                for (rocks::int32 x = 0; x < pages; ++x) {
+                    const rocks::IntVec3 page(origin.x + x, origin.y + y, origin.z + z);
+                    const auto wrap = [pages](rocks::int32 value) noexcept {
+                        const rocks::int32 r = value % pages;
+                        return r < 0 ? r + pages : r;
+                    };
+                    const rocks::usize slot =
+                        ((static_cast<rocks::usize>(level) * pages + wrap(page.z)) * pages +
+                         wrap(page.y)) *
+                            pages +
+                        wrap(page.x);
+                    const rocks::uint32 entry = voxel.pageTable[slot];
+                    const rocks::uint32 layerBricks[2] = {
+                        rocks::render::VoxelStaticBrickOf(entry),
+                        rocks::render::VoxelDynamicBrickOf(entry)};
+                    for (const rocks::uint32 brick : layerBricks) {
+                        if (brick == rocks::render::VoxelNoBrick) {
+                            continue;
+                        }
+
+                        const rocks::IntVec3 brickOrigin =
+                            rocks::render::VoxelBrickOrigin(settings, brick);
+                        for (rocks::uint32 index = 0; index < 4096; ++index) {
+                            const rocks::IntVec3 cell(index % 16, (index / 16) % 16, index / 256);
+                            const rocks::usize texel =
+                                ((static_cast<rocks::usize>(brickOrigin.z + cell.z) * resolution +
+                                  (brickOrigin.y + cell.y)) *
+                                     resolution +
+                                 (brickOrigin.x + cell.x));
+                            if (voxel.atlas[texel * 4] == 0) {
+                                continue;
+                            }
+
+                            // 맵을 쓴 voxel: 태양을 향한 방향 법선·깊이 축이 있고 맵 안이다.
+                            const rocks::uint8* normalBytes = voxel.normal.Data() + texel * 4;
+                            rocks::Vec3d normal(normalBytes[0] / 255.0 * 2.0 - 1.0,
+                                                normalBytes[1] / 255.0 * 2.0 - 1.0,
+                                                normalBytes[2] / 255.0 * 2.0 - 1.0);
+                            const double length = normal.Length();
+                            normal = length > 0.0 ? normal * (1.0 / length) : normal;
+                            rocks::uint16 axisHalf = 0;
+                            memcpy(&axisHalf, voxel.emissive.Data() + texel * 8 + 6,
+                                   sizeof(axisHalf));
+                            const double axisValue = rocks::Float16{axisHalf}.ToFloat();
+                            const rocks::Vec3d position(
+                                page.x * pageSize + (cell.x + 0.5) * voxelSize,
+                                page.y * pageSize + (cell.y + 0.5) * voxelSize,
+                                page.z * pageSize + (cell.z + 0.5) * voxelSize);
+                            if (normalBytes[3] >= 128 && axisValue >= 0.0 &&
+                                axisValue < rocks::render::VoxelSurfaceAxisNone &&
+                                rocks::Dot(normal, sunDirection) > 0.0) {
+                                const double visibility =
+                                    rocks::render::VoxelSunVisibilityReference(
+                                        sun, level, position, normal,
+                                        static_cast<rocks::uint32>(axisValue),
+                                        voxel.albedo[texel * 4 + 3] / 255.0, voxelSize);
+                                used += visibility >= 0.0 ? 1u : 0u;
+                            }
+
+                            // 두 방식의 CPU 주입이 같은 voxel은 두 run의 GPU radiance가 같아야
+                            // 한다.
+                            const rocks::Vec3d expected =
+                                rocks::render::InjectVoxelRadianceReference(
+                                    source, material, lights, level, page, brick, cell, &sun);
+                            const rocks::Vec3d rayExpected =
+                                rocks::render::InjectVoxelRadianceReference(
+                                    source, material, lights, level, page, brick, cell);
+                            if (expected.x != rayExpected.x || expected.y != rayExpected.y ||
+                                expected.z != rayExpected.z) {
+                                ++differed;
+                                continue;
+                            }
+
+                            const double brightest = rocks::math::Max(
+                                expected.x, rocks::math::Max(expected.y, expected.z));
+                            if (!(brightest > VoxelSceneLitRadiance)) {
+                                continue;
+                            }
+
+                            ++sameLit;
+                            rocks::uint16 mapped[4];
+                            rocks::uint16 rayed[4];
+                            memcpy(mapped, injected.Data() + texel * 8, sizeof(mapped));
+                            memcpy(rayed, rayInjected.Data() + texel * 8, sizeof(rayed));
+                            bool same = true;
+                            for (int channel = 0; channel < 3; ++channel) {
+                                const double a = rocks::Float16{mapped[channel]}.ToFloat();
+                                const double b = rocks::Float16{rayed[channel]}.ToFloat();
+                                const double error = rocks::math::Abs(a - b);
+                                largest = rocks::math::Max(largest, error);
+                                same = same && error <= VoxelSceneRadianceAbsolute +
+                                                            VoxelSceneRadianceRelative *
+                                                                rocks::math::Abs(b);
+                            }
+
+                            sameMismatches += same ? 0u : 1u;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    printf("    %s scene V sun shadow map: map-shaded voxels %u, differ from rays %u, same lit %u "
+           "(mismatches against the ray run %u, largest %.4f)\n",
+           label, used, differed, sameLit, sameMismatches, largest);
+    check(used > 0, "scene V sun shadow map shades sun-facing voxels");
+    check(sameLit > 0 && sameMismatches <= static_cast<rocks::uint32>(
+                                               sameLit * VoxelSceneRadianceMismatchFraction),
+          "scene V sun shadow map matches the voxel ray run where both see the same light");
 }
 
 void CheckVoxelDirectionalAtlas(const char* label, const ShadingModelSceneReadback& run,

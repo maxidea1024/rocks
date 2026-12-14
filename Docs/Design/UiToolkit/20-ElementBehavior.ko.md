@@ -74,6 +74,8 @@
   - 영역 지도(UW7f)는 구조 판정이라 true다. 비활성 최대화 버튼도 그 자리는 버튼 영역이다.
 - 키 라우팅은 지금처럼 초점 경로에서 비활성 Element를 건너뛴다(UE `RouteAlongFocusPath`의 `IsEnabled` 검사, SlateApplication.cpp 5049행).
 - **초점은 비활성 하위 트리에 주지 않는다(UE와 다르게 정함, 47장 UP2a).** `SetFocus`는 대상과 조상이 모두 활성이어야 받는다(`IsFocusablePath`). UE `SetUserFocus`는 활성을 보지 않아(SlateApplication.cpp 2984–3032행) 비활성 부모 아래의 활성 자식에 초점을 줄 수 있고, 그 뒤 키는 비활성 부모만 건너뛰고 그 자식에 간다. UE도 포인터 경로(위 자름)와 그리기 효과(9장 UW3c `bParentEnabled`)는 조상의 비활성을 물려받는다. 키만 자기 활성을 보는 것은 UE 안의 불일치로 보고, Rocks는 비활성 하위 트리를 포인터·키·초점 모두에서 막는다. 47.6절 차이 표 `DisabledPath`가 이 차이를 고정한다.
+  - 같은 규칙으로, 초점이나 capture를 가진 요소(또는 그 조상)가 비활성이 되면 Rocks는 둘을 놓는다(입력 경로 바뀜 통지). UE는 둘을 그대로 둔다. 그래서 UE에서는 비활성 위젯이 capture로 이동·뗌을 계속 받고, 키 초점은 그 위젯에 남은 채 키만 그 위젯을 건너뛴다(47장 UP2b 장면 DisableHolder).
+  - 결과: Rocks에서 초점이 놓이면 초점이 없으므로, UE에서 비활성 위젯을 건너뛰고 키를 받던 활성 조상(대화상자의 Esc 처리 같은 위젯 키 처리기)도 키를 받지 않는다. 초점이 없을 때 키 누름은 위젯 경로로 가지 않고 전역·창 단위 명령 목록(`ProcessCommands(nullptr)` — 메뉴 막대 가속키 등)만 본다. 누르면 스스로 비활성이 되는 버튼(적용 등) 뒤에 초점을 어디로 넘길지는 47장 UP3(초점·탐색)에서 정한다.
 
 ### 20.6 속성 갱신과 보이기 묶기(UW8d)
 
@@ -229,7 +231,7 @@
     - **capture는 잡은 버튼의 뗌에서 풀린다.** UE는 위젯이 `FReply::ReleaseMouseCapture`를 돌려줄 때까지 capture를 쥔다(뗌을 처리해도 풀지 않는다). 풀기를 잊은 위젯이 다음 입력을 모두 가두는 일을 막으려고 Rocks는 잡은 버튼의 뗌에서 푼다(`PointerReply::capture` 계약). 뗌 reply가 capture를 다시 요청하면 쥔 채 둔다(25.8절 스포이드). 그래서 뗌 뒤에도 쥐는 UE 동작이 필요한 요소는 뗌 reply에서 capture를 요청한다.
     - **이미 초점을 가진 요소에 다시 `SetFocus`하면 원인·외곽선을 새 원인으로 바꾼다.** UE `SetUserFocus`는 같은 위젯이면 아무것도 바꾸지 않는다(SlateApplication.cpp 3026–3032행). Rocks 외곽선은 마지막 입력을 따르기로 정했다(9장 UW4f1 — 빈 곳·초점 요소를 누르면 외곽선을 끄고, 키보드로 연 메뉴는 복원에 외곽선을 잇는다).
     - **이동 없이 온 누름에서도 hover를 갱신한다.** UE는 누름에서 hover를 바꾸지 않고 다음 프레임의 합성 이동에서 바꾼다(47.3절). 실제 마우스는 누르기 전에 늘 이동을 보내므로 차이는 전처리기가 이동을 삼킨 경우 같은 때만 드러난다.
-    - **capture가 풀린 뒤 captor에 나감을 두 번 보내지 않는다(들어옴·나감이 늘 짝을 이룬다).** UE는 capture 중 커서가 captor를 떠날 때 captor에 나감을 보내고, 풀린 뒤 첫 이동에서 같은 captor에 나감을 또 보낸다(47장 덤프 장면 CaptureReleaseOver). Rocks hover 경로에는 들어옴을 받고 아직 나감을 받지 않은 요소만 있다.
+    - **capture가 풀린 뒤 captor에 나감을 두 번 보내지 않는다(들어옴·나감이 늘 짝을 이룬다).** UE는 capture 중 커서가 captor를 떠날 때 captor에 나감을 보내고, 풀린 뒤 첫 이동에서 같은 captor에 나감을 또 보낸다(47장 덤프 장면 CaptureReleaseOver). 원인은 UE `FSlateUser::ReleaseCapture`가 지난 hover 경로를 captor 경로로 덮어쓰는 것이다(SlateUser.cpp 299–303행). 같은 원인으로, capture 중 captor 위로 돌아온 뒤 풀리면 UE captor는 들어옴 없이 이동만 받는다(47장 장면 DisableHolder `records.frame`). Rocks는 두 경우 모두 들어옴·나감 짝을 지킨다. Rocks hover 경로에는 들어옴을 받고 아직 나감을 받지 않은 요소만 있다.
     - **초점을 받을 수 없는 요소에 `SetFocus`하면 거절한다(`InvalidArgument`).** UE `SetUserFocus`는 경로를 잎에서 루트로 올라가 처음 만나는 초점 가능한 위젯(없으면 창)에 초점을 준다(SlateApplication.cpp 3017–3037행). Rocks는 그 요소와 `FocusDelegate`로 정한 안쪽 대상만 보고, 없으면 다른 요소에 조용히 주지 않고 실패를 돌려준다(조용한 대체 금지 — 받을 요소는 호출자가 고른다, 47장 장면 FocusNonFocusable).
   - UE에 맞춘 것(47장 UP2a와 그 리뷰):
     - capture 중에는 captor와 그 조상만 들어옴·나감을 받는다(UE `RoutePointerMoveEvent` 5800–5832행 — 맞은 요소와 captor의 가장 깊은 공통 조상까지가 hover 경로다).
@@ -261,3 +263,32 @@
 | UW8h1 | `StyleRegistry`·앱 스타일·조회 시점·집합 revision 무효화, `CoreStyle` 지금 값 | 집합 교체 시험(측정·그리기 같은 값), snapshot 회귀 없음 |
 | UW8h2 | 세 집합 값(UE 출처) | UE 출처 대조 시험 |
 | UW8i | UV2·UV3·UV4 시험 묶음(20.12절) | 8장 장면 구성 중 구현된 항목 전부가 시험으로 있음 |
+
+### 20.14 합성 포인터 이동(47장 UP2b)
+
+커서가 가만히 있어도 UI가 바뀌면(보이기·배치·활성 변경, 스크롤, 요소 추가·제거) 커서 아래 요소가 달라진다. OS는 이동 사건을 보내지 않는다. 그래서 UE는 합성 이동으로 hover를 고친다(47.3.3절). Rocks도 같은 사건을 만든다. 없으면 hover·툴팁이 다음 실제 이동까지 낡은 채 남는다.
+
+- **기억.** `Application`은 사용자마다 마지막 실제 마우스 사건(이동·누름·뗌·휠)의 자리·포인터 번호·범위(`RoutePointerWithin`의 scope, 약한 참조)를 기억한다. 전처리기가 삼킨 사건도 기억한다(UE에서도 OS 커서는 그 자리로 간다).
+  - 터치는 기억하지 않는다(hover가 없다 — UE도 커서 사용자만 합성한다).
+  - 취소(`Cancel` — 입력 끊김)는 그 사용자의 기억을 지운다. 다음 실제 사건까지 합성하지 않는다.
+  - 창이 커서를 잃으면 기억을 지운다(`Application::ForgetPointer`). 입력 어댑터가 `MouseLeave`에서 hover를 지우고 기억도 지우며, `PointerCaptureLost`에서 capture를 푼 뒤 기억을 지운다. Win32는 capture가 없으면 창 밖 이동을 보내지 않고 `MouseLeave`만 보낸다. 기억이 남으면 UI가 바뀔 때 창 밖 커서로 창 가장자리 요소가 들어옴·툴팁을 받는다(UE는 합성 이동이 실제 커서 자리로 창을 찾고, 툴팁도 커서가 Slate 창 바로 위일 때만 띄운다 — SlateUser.cpp 1345행 부근). 월드 위젯은 광선이 빗나가면 `Cancel`을 보내 같은 결과다.
+  - 범위 요소가 사라졌으면 그 기억을 지운다.
+- **언제 보내나.** hit grid나 범위 루트의 그리기 판이 바뀐 뒤에만 보낸다.
+  - `HitGrid::Revision()`은 grid를 다시 걸을 때(`Update`가 plan revision이 바뀌어 다시 만들 때)와 `Reset`마다 1 오른다.
+  - 그리기 판은 범위 루트(scope, 없으면 `Application` 루트)의 `SubtreePaintRevision()`이다. 자기 Move 처리기에서 안쪽 hit test로 hover를 정하는 요소(FlameChart의 사건 강조·툴팁)는 휠 확대나 실시간 데이터 추가 뒤 geometry가 그대로라 grid 판이 오르지 않고 그리기만 바뀐다. grid 판만 보면 다음 실제 이동까지 강조가 엉뚱한 자리에 남는다(UE는 깨어 있는 다음 프레임의 합성 이동으로 고친다 — SlateApplication.cpp 1799–1803행).
+  - 기억마다 마지막으로 hover를 구한 grid 판과 그리기 판을 둔다. 실제 사건은 기억에 "다시 구함"으로 적고, hover를 구한 직후(들어옴·나감 통지 뒤) 지금 두 판을 적는다. 경로로 보내기 전에 끝난 사건(전처리기가 삼킴, 범위가 비활성, 끌어 놓기 라우팅, 잠근 capture)은 "다시 구함"으로 남는다.
+  - 합성 이동은 보낸 뒤의 그리기 판을 적는다. 합성 이동이 부른 Move 처리기의 다시 그리기로는 다시 합성하지 않는다(이동마다 다시 그리는 요소가 프레임마다 합성을 되풀이하지 않게 한다).
+  - 호스트는 프레임마다 입력 묶음을 보낸 뒤, 배치 전에 `Application::SynthesizePointerMoves()`를 부른다(UE `SynthesizeCursorMoveIfNeeded`도 입력 처리 뒤·위젯 갱신 전이다 — SlateApplication.cpp 1727–1731행). 판이 다르거나 "다시 구함"인 기억에만 합성 이동을 보내고 판을 맞춘다. 콜백이 기억을 바꿀 수 있어 매번 앞에서부터 남은 항목을 찾고, 처음 항목 수를 상한으로 둔다(콜백이 같은 사용자를 다시 "다시 구함"으로 만들면 다른 사용자는 다음 프레임으로 밀리지만, 그동안 `SecondsUntilNextTimer`가 0이라 곧 처리된다). 그 프레임의 바뀐 grid는 그리기 뒤에 만들어지므로 다음 프레임에 반영된다(UE도 앞 프레임 grid로 합성한다).
+  - `UiWindowSet`은 `RouteBatch` 뒤에, 월드 위젯 `WorldWidgetPresenter::Prepare`는 `BeginFrame` 뒤에 부른다.
+  - `SecondsUntilNextTimer`는 보낼 합성 이동이 남았으면 0이다(UE도 합성 이동이 있으면 Slate를 깨워 둔다 — 1799–1803행). 바뀐 grid를 그린 뒤 앱이 잠들어 hover가 낡는 일을 막는다.
+- **사건.** `PointerEventType::Move`, 기억한 자리·포인터 번호·사용자, `PointerSource::Mouse`다. 누른 버튼 상태는 `Application`의 버튼 추적이 그대로 든다. 실제 이동과 다른 점은 UE와 같다.
+  - 전처리기를 부르지 않는다(UE `ProcessMouseMoveEvent` 6399행).
+  - 끌기 감지를 하지 않는다(UE 5705행).
+  - capture 중이면 hover만 captor 경로로 갱신하고(20.12절) captor에 `OnPointerEvent`를 보내지 않는다(UE 5873–5878행).
+  - capture가 없으면 hover 갱신, 툴팁 관찰, `OnPointerEvent(Move)` bubble을 실제 이동과 같이 한다. 툴팁은 같은 소유자 위면 지연을 다시 시작하지 않는다(지금 `ObserveToolTip` 규칙).
+  - 끌어 놓기 중인 사용자와 잠근 capture(23.5절)는 건너뛴다. 끌어 놓기는 바뀐 grid로 경로를 다시 구하는 `RefreshStaleDragPaths`(36.10절 DT2)가 이미 맡고, 잠근 capture는 커서가 숨고 hover가 멈춘 상태다.
+  - Element는 합성 여부를 모른다(UE `FPointerEvent`에도 표시가 없다). 합성은 `Application` 안쪽 경로 인자다.
+- **capture가 풀린 뒤.** capture 중 hover는 captor 경로로 줄였으므로(20.12절), 마우스 capture가 풀리면 그 사용자의 기억을 "다시 구함"으로 표시한다. 다음 프레임 합성 이동이 커서 아래 경로를 다시 구한다(UE도 다음 합성 이동에서 고친다 — 47장 장면 FrameDuringCapture). 창이 포인터를 잃어(`PointerCaptureLost`) 풀린 capture는 위 규칙대로 기억을 지운다.
+- **UE와 다르게 정한 것.**
+  - UE는 입력이 있었던 뒤 두 프레임과 Slate가 깨어 있는 프레임마다 합성 이동을 보낸다(`QueueSyntheticCursorMove` — 판을 보지 않는다). 그래서 UI가 바뀌지 않아도 커서 아래 위젯이 `OnMouseMove`를 한 번 더 받는다. Rocks는 grid나 그리기 판이 바뀐 때만 보낸다. 그리기 판까지 보므로 그리기만 바뀐 요소의 hover도 고친다. 아무것도 바뀌지 않은 프레임에서 빠지는 것은 중복 `OnPointerEvent(Move)`뿐이다(47장 장면 FrameUnchanged).
+  - 이동 없이 온 누름의 hover 갱신(20.12절)은 그대로 둔다. UE는 그 hover를 다음 프레임 합성 이동으로 고치는데, Rocks는 누름에서 바로 고쳐 한 프레임 앞선다. 누름 처리기가 낡은 hover를 보는 일이 없어 남긴다.

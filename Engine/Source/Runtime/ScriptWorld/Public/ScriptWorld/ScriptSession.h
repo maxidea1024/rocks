@@ -12,6 +12,7 @@ namespace rocks {
 
 namespace detail {
 class ScriptCVarSupport;
+class ScriptWorldRegeneration;
 } // namespace detail
 
 class World;
@@ -275,6 +276,9 @@ private:
     // 내장 CVar 지원이다(21-EI5d 25절 d-D3 — 처음 BindWorld가 만든다). runtime이 이 객체를 함수
     // 문맥으로 쥐므로 runtime보다 먼저 선언한다(runtime이 먼저 소멸한다).
     UniquePtr<detail::ScriptCVarSupport> cvars_;
+    // R3 재생성 처리기다(28장 32.42절 c4b-D5 — 처음 World에 묶을 때 만든다). runtime이 쥐므로
+    // runtime보다 먼저 선언한다.
+    UniquePtr<detail::ScriptWorldRegeneration> regeneration_;
     UniquePtr<ScriptRuntime> runtime_;
     World* world_ = nullptr;
     // BindWorld가 묶는 동안의 World다(끝나면 nullptr — SettingsWorld).

@@ -823,14 +823,45 @@ Result<void> RendererGpu::AddVoxelAmbientOcclusion(
 Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& cache,
                                             const RenderScene& scene,
                                             VoxelConeTracingViewState& state,
+                                            GraphTexture shadowAtlas,
                                             Array<RenderHandle>& retired) noexcept {
     const VoxelConeTracingSettings& settings = state.settings;
     state.injectedLevels = 0;
+    // voxel 전용 태양 그림자(36.6e절 BW5e): 이 view의 VoxelSun view(단계마다 — CPU 그림자 frame이
+    // 만들고 배치했다)다. 주입 자료는 camera 기준, 바뀐 단계 판정은 world 자료로 한다.
+    VoxelSunLevel sunLevels[VoxelMaxLevels] = {};
+    VoxelSunLevel sunWorld[VoxelMaxLevels] = {};
+    bool sunViews = false;
+    uint32 sunRow = 0;
+    const Span<const RenderViewResult> views = renderer_->Views();
+    for (usize viewIndex = 0; viewIndex < views.Size(); ++viewIndex) {
+        if (views[viewIndex].view.id != state.view) {
+            continue;
+        }
+
+        for (const ShadowViewSetup& setup : renderer_->Shadows().views) {
+            if (setup.kind == ShadowViewKind::VoxelSun && setup.viewIndex == viewIndex &&
+                setup.index < settings.levels) {
+                sunLevels[setup.index] = MakeVoxelSunLevel(setup, state.camera);
+                sunWorld[setup.index] = MakeVoxelSunLevel(setup, Vec3d(0.0, 0.0, 0.0));
+                sunViews = true;
+                sunRow = setup.lightRow;
+            }
+        }
+    }
+
+    bool sunFound = false;
+    uint32 sunLightIndex = 0;
     Array<VoxelInjectLight> lights(*allocator_);
     const RenderLightTable& table = scene.Lights();
     for (uint32 row = 0; row < table.RowCount(); ++row) {
         if (!table.IsRowAlive(row)) {
             continue;
+        }
+
+        if (sunViews && row == sunRow) {
+            sunFound = true;
+            sunLightIndex = static_cast<uint32>(lights.Size());
         }
 
         const auto light = VoxelInjectLightFrom(table.Desc(row), table.LightingColor(row));
@@ -849,6 +880,34 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
     }
 
     const uint32 allLevels = (1u << settings.levels) - 1u;
+    // 태양 맵이 바뀐 단계와 그보다 세밀한 단계를 바뀐 단계로 둔다(36.6e절 BW5e — 켬·끔이 바뀌거나
+    // 장면이 바뀌면 전 단계, 아니면 단계별 투영·해상도). 시간 분할 재조명이면 대기 표로 간다.
+    const bool sunActive = sunViews && sunFound;
+    const uint64 invalidation = renderer_->PathTracingInvalidation();
+    uint32 sunChanged = 0;
+    if (sunActive != state.sunActive || (sunActive && invalidation != state.sunInvalidation)) {
+        sunChanged = allLevels;
+    } else if (sunActive) {
+        for (uint32 level = 0; level < settings.levels; ++level) {
+            if (sunWorld[level].resolution != state.sunWorld[level].resolution ||
+                !(sunWorld[level].toClip == state.sunWorld[level].toClip)) {
+                sunChanged |= (2u << level) - 1u;
+            }
+        }
+    }
+
+    state.sunActive = sunActive;
+    state.sunInvalidation = invalidation;
+    for (uint32 level = 0; level < VoxelMaxLevels; ++level) {
+        state.sunWorld[level] = sunWorld[level];
+    }
+
+    if (settings.relightBudget != 0 && state.validRadianceLevels != 0) {
+        state.relightLevels |= sunChanged & state.validRadianceLevels;
+    } else {
+        state.validRadianceLevels &= ~sunChanged;
+    }
+
     state.injectedBricks = 0;
     if (state.validRadianceLevels != 0) {
         auto previous = graph.ImportTexture(state.radianceAtlas, "VoxelRadianceAtlas");
@@ -978,6 +1037,12 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
     inputs.lights = lights.View();
     inputs.bricks = bricks.View();
     inputs.bindFailures = &voxelInjectBindFailures_;
+    inputs.sunDepth = shadowAtlas;
+    if (sunActive) {
+        inputs.sunLevels = Span<const VoxelSunLevel>(sunLevels, settings.levels);
+        inputs.sunLightIndex = sunLightIndex;
+    }
+
     auto radiance = AddVoxelInjectLightPass(graph, cache, *shaders_, voxelInject_, inputs);
     if (!radiance) {
         return Result<void>::Failure(radiance.Error());

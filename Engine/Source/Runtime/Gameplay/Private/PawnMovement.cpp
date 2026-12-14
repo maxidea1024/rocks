@@ -138,6 +138,18 @@ Vec3d Pawn::NavAgentLocation() const noexcept {
     return ActorLocation() - Vec3d(0.0, 0.0, EyeHeight());
 }
 
+ObjectHandle Pawn::PathFollowingAgent() const noexcept {
+    // UE NavLinkProxy·NavLinkCustomComponent: 자기 경로 추종, 없으면 Controller의 것.
+    const ObjectHandle own = Actor::PathFollowingAgent();
+    if (!own.IsNull() || controller_.IsNull() || !HasWorld()) {
+        return own;
+    }
+
+    auto found = GetWorld().With<Controller>(
+        controller_, [](Controller& value) noexcept { return value.PathFollowingAgent(); });
+    return found ? found.Value() : ObjectHandle();
+}
+
 void Pawn::MoveGoalReachTest(ObjectHandle movingActor, const Vec3d& moveOffset, Vec3d& goalOffset,
                              double& goalRadius, double& goalHalfHeight) const noexcept {
     // UE GetMoveGoalReachTest(Pawn.cpp:1203).

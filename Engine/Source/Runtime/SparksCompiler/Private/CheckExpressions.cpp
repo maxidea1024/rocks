@@ -553,6 +553,24 @@ ExpressionValue TypeChecker::CheckIdentifier(const CheckContext& context, uint32
         return ExpressionValue{};
     }
 
+    // 엔진 schema가 문맥 타입을 선언하지 않았다(3.9절 — 타입 없는 값으로 넘기면 뒤 단계가 그 식을
+    // 내리지 못한다).
+    if (named.kind == SymbolKind::ContextName && named.type == NoType) {
+        StringBuilder<CompilationMessageInlineBytes> message(allocator_);
+        message.AppendFormat("The context name '{}' is not available: the engine schema declares "
+                             "no type for it.",
+                             named.name);
+        if (binder_.Succeeded(message)) {
+            Report(context, DiagnosticCode::ContextNameUnavailable, node, message.View(),
+                   "Context names take their type from the engine binding schema: 'World' from "
+                   "'World', 'Session' from 'PlaySession', 'Input' from 'InputSystem' and "
+                   "'Caller' from 'Connection'.",
+                   "Build with the engine binding schema that declares that type.");
+        }
+
+        return ExpressionValue{};
+    }
+
     ExpressionValue value = ValueOfSymbol(context, symbol, context.thisType, true);
     // await 뒤 상태로 읽는 객체 지역 이름은 `T?`다(3.11절).
     if (value.kind == ExpressionValue::Kind::Typed && context.module == staleModule_ &&

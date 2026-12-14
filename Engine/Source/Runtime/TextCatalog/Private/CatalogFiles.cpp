@@ -2,6 +2,7 @@
 
 #include "TextCatalogLog.h"
 
+#include <TextCatalog/CatalogInspection.h>
 #include <TextCatalog/TranslatedTextCheck.h>
 
 #include <ContentHashing/Blake3Hasher.h>
@@ -10,7 +11,10 @@
 #include <Core/Text/Json.h>
 #include <Core/Text/StringBuilder.h>
 #include <Localization/CodeTextId.h>
+#include <Localization/Loc.h>
+#include <Localization/TextKey.h>
 #include <Platform/Atomics.h>
+#include <Platform/Memory.h>
 
 namespace rocks {
 
@@ -93,8 +97,11 @@ struct CatalogLanguageRecord {
     CatalogTextRange text;
     CatalogTextRange translatedFrom;
     CatalogTextRange accepted;
+    // state 값이다(검사용 읽기만 담는다).
+    CatalogTextRange state;
     bool hasText = false;
     bool hasAccepted = false;
+    bool hasState = false;
     // state: reviewed다(원문 복사 경고를 끈다).
     bool reviewed = false;
     // Included이고 지금 원문 기준이다(항목 검사 대상 — 낡은 확정 항목은 원문이 보인다).
@@ -148,6 +155,33 @@ public:
           bytes_(allocator_), document_(allocator_), declarations_(allocator_) {
     }
 
+    // 모든 루트의 원문 언어 폴더를 읽어 키로 합치고, culture가 비어 있지 않으면 모든 루트의 그
+    // 언어 폴더를 읽는다(ReadCultureCatalog·ReadSourceTexts·InspectCultureFiles가 같은 순서로
+    // 읽는다).
+    Result<void> ReadRoots(Span<const StringView> roots, StringView culture) noexcept {
+        for (const StringView root : roots) {
+            if (auto read = ReadFolder(root, SourceCultureFolder, true); !read) {
+                return read;
+            }
+        }
+
+        if (auto merged = MergeSources(); !merged) {
+            return merged;
+        }
+
+        if (culture.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        for (const StringView root : roots) {
+            if (auto read = ReadFolder(root, culture, false); !read) {
+                return read;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
     // root/folder의 번역 파일을 이름 순으로 읽는다. 폴더가 없으면 아무것도 하지 않는다.
     Result<void> ReadFolder(StringView root, StringView folder, bool sourceFolder) noexcept {
         StringBuilder<256> directory(allocator_);
@@ -168,6 +202,10 @@ public:
                                              paths, exists);
             !listed) {
             return listed;
+        }
+
+        if (sourceFolder) {
+            sourceFiles_ += paths.Size();
         }
 
         for (String& path : paths) {
@@ -233,6 +271,81 @@ public:
             if (auto pushed = sourceOrder_.TryPushBack(index); !pushed) {
                 return pushed;
             }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 읽은 원문 언어 파일 수다(ReadFolder의 sourceFolder 읽기 — 거부한 파일 포함).
+    usize SourceFileCount() const noexcept {
+        return sourceFiles_;
+    }
+
+    // 원문 항목이 코드 문구 등록부(SetCodeTextRegistry — Loc 원문과 같은 규칙)에 들어갈 수 없는
+    // 까닭이다. 들어갈 수 있으면 빈 값이다.
+    static StringView CodeTextProblem(StringView key, StringView source) noexcept {
+        if (!IsValidTextKey(key)) {
+            return "the key is not a valid code text key";
+        }
+
+        if (source.IsEmpty()) {
+            return "the source text is empty";
+        }
+
+        if (source.ByteCount() > MaxTextLiteralBytes) {
+            return "the source text is longer than the code text limit";
+        }
+
+        if (platform::FindByte(source.Data(), '\0', source.ByteCount()) != nullptr) {
+            return "the source text contains NUL";
+        }
+
+        if (!source.ValidateUtf8()) {
+            return "the source text is not valid UTF-8";
+        }
+
+        return StringView();
+    }
+
+    // 합친 원문 항목(MergeSources 뒤)을 out의 texts·storage로 옮긴다(키 byte 순). 등록부에 들어갈
+    // 수 없는 항목은 Error 진단 뒤 뺀다(하나 때문에 등록부 전체가 거부되지 않게 — 7.3절).
+    Result<void> CollectSources(TextSourceReadResult& out) noexcept {
+        usize bytes = 0;
+        for (const usize index : sourceOrder_) {
+            bytes += sources_[index].key.length + sources_[index].source.length;
+        }
+
+        if (auto reserved = out.storage.TryReserve(bytes); !reserved) {
+            return reserved;
+        }
+
+        if (auto reserved = out.texts.TryReserve(sourceOrder_.Size()); !reserved) {
+            return reserved;
+        }
+
+        // 자리를 먼저 잡았으므로 storage는 옮겨지지 않는다(뷰가 그대로 유효하다).
+        for (const usize index : sourceOrder_) {
+            const CatalogSourceRecord& record = sources_[index];
+            const usize keyOffset = out.storage.Size();
+            const StringView key = View(record.key);
+            const StringView source = View(record.source);
+            if (const StringView problem = CodeTextProblem(key, source); !problem.IsEmpty()) {
+                if (auto reported =
+                        Diagnose(TextCatalogSeverity::Error, record.file, record.position,
+                                 "text '{}' cannot be a code text: {}", key, problem);
+                    !reported) {
+                    return reported;
+                }
+
+                continue;
+            }
+
+            (void)out.storage.TryAppend(Span<const char>(key.Data(), key.ByteCount()));
+            (void)out.storage.TryAppend(Span<const char>(source.Data(), source.ByteCount()));
+            const char* stored = out.storage.Data() + keyOffset;
+            (void)out.texts.TryPushBack(
+                CodeTextSource{StringView(stored, key.ByteCount()),
+                               StringView(stored + key.ByteCount(), source.ByteCount())});
         }
 
         return Result<void>::Success();
@@ -311,7 +424,162 @@ public:
         return Result<void>::Success();
     }
 
+    // 검사용 읽기로 쓴다(ReadFolder 전에 부른다): 언어 항목의 state를 담고 확정 전 진단을 내지
+    // 않는다.
+    void SetInspecting() noexcept {
+        inspecting_ = true;
+    }
+
+    // 언어 항목마다 상태와 항목 검사 발견을 out에 담는다(검사용 읽기 — catalog는 만들지 않는다).
+    // 끝나면 reader의 byte·경로는 out으로 옮겨진다(더 쓰지 않는다).
+    Result<void> Inspect(const CultureTag& culture, TextCatalogInspection& out) noexcept {
+        if (auto judged = Judge(TextCatalogReadMode::Accepted); !judged) {
+            return judged;
+        }
+
+        if (auto reserved = out.entries.TryReserve(languages_.Size()); !reserved) {
+            return reserved;
+        }
+
+        for (const CatalogLanguageRecord& record : languages_) {
+            TextEntryInspection entry;
+            entry.status = InspectedStatus(record);
+            entry.source = FindSourcePosition(View(record.key));
+            entry.file = record.file;
+            entry.line = record.position.line;
+            entry.column = record.position.column;
+            entry.hasText = record.hasText;
+            if (record.hasText) {
+                entry.textLine = record.textPosition.line;
+                entry.textColumn = record.textPosition.column;
+                entry.stale = entry.source != IndexNone &&
+                              View(record.translatedFrom) !=
+                                  View(sources_[sourceOrder_[entry.source]].source);
+            }
+
+            entry.firstFinding = out.findings.Size();
+            if (entry.status == TextEntryStatus::Current ||
+                entry.status == TextEntryStatus::Unaccepted) {
+                if (auto checked = AddFindings(record, culture, out.entries.Size(), out, entry);
+                    !checked) {
+                    return checked;
+                }
+            }
+
+            if (auto reported = Report(record); !reported) {
+                return reported;
+            }
+
+            (void)out.entries.TryPushBack(entry);
+        }
+
+        // 뷰는 옮긴 뒤의 byte를 가리킨다(Array를 옮겨도 버퍼는 그대로다).
+        out.storage = Move(pool_);
+        for (usize index = 0; index < languages_.Size(); ++index) {
+            const CatalogLanguageRecord& record = languages_[index];
+            TextEntryInspection& entry = out.entries[index];
+            entry.key = StoredView(out.storage, record.key);
+            if (record.hasText) {
+                entry.text = StoredView(out.storage, record.text);
+                entry.translatedFrom = StoredView(out.storage, record.translatedFrom);
+            }
+
+            if (record.hasState) {
+                entry.state = StoredView(out.storage, record.state);
+            }
+        }
+
+        if (auto reserved = out.sources.TryReserve(sourceOrder_.Size()); !reserved) {
+            return reserved;
+        }
+
+        for (const usize index : sourceOrder_) {
+            const CatalogSourceRecord& record = sources_[index];
+            (void)out.sources.TryPushBack(TextSourceInspection{
+                StoredView(out.storage, record.key), StoredView(out.storage, record.source),
+                record.file, record.position.line, record.position.column});
+        }
+
+        out.files = Move(paths_);
+        return Result<void>::Success();
+    }
+
 private:
+    static StringView StoredView(const Array<char>& storage, CatalogTextRange range) noexcept {
+        return StringView(storage.Data() + range.offset, range.length);
+    }
+
+    // 판정(Judge — Accepted 방식)을 검사용 읽기의 상태로 바꾼다.
+    static TextEntryStatus InspectedStatus(const CatalogLanguageRecord& record) noexcept {
+        switch (record.verdict) {
+        case CatalogVerdict::Rejected:
+            return TextEntryStatus::Rejected;
+        case CatalogVerdict::NoText:
+            return TextEntryStatus::NoText;
+        case CatalogVerdict::Duplicate:
+            return TextEntryStatus::Duplicate;
+        case CatalogVerdict::UnknownKey:
+            return TextEntryStatus::UnknownKey;
+        case CatalogVerdict::SourceRejected:
+            return TextEntryStatus::SourceRejected;
+        case CatalogVerdict::NotAccepted:
+            return TextEntryStatus::Unaccepted;
+        case CatalogVerdict::Included:
+            break;
+        }
+
+        return record.current ? TextEntryStatus::Current : TextEntryStatus::Stale;
+    }
+
+    // 합친 원문 항목 목록(sourceOrder_)에서 key의 자리다. 없으면 IndexNone이다.
+    usize FindSourcePosition(StringView key) const noexcept {
+        const usize position = algo::LowerBound(
+            sourceOrder_.View(), key, [this](usize index, StringView wanted) noexcept {
+                return StringView::CompareBytes(View(sources_[index].key), wanted) < 0;
+            });
+        if (position == sourceOrder_.Size() || View(sources_[sourceOrder_[position]].key) != key) {
+            return IndexNone;
+        }
+
+        return position;
+    }
+
+    // 항목 하나를 지금 원문으로 검사해 발견을 out.findings에 더하고 entry의 구간·오류 수를 채운다.
+    Result<void> AddFindings(const CatalogLanguageRecord& record, const CultureTag& culture,
+                             usize entryIndex, TextCatalogInspection& out,
+                             TextEntryInspection& entry) noexcept {
+        if (auto checked = RunItemCheck(record, culture); !checked) {
+            return checked;
+        }
+
+        const StringView key = View(record.key);
+        for (const TranslatedTextFinding& finding : checker_.Findings()) {
+            TextFindingInspection added;
+            added.entry = entryIndex;
+            added.issue = finding.issue;
+            added.severity = finding.severity;
+            StringBuilder<256> message(allocator_);
+            if (auto formatted =
+                    message.TryAppendFormat("text '{}' {}", key, finding.message.View());
+                !formatted) {
+                return formatted;
+            }
+
+            if (auto assigned = added.message.TryAssign(message.View()); !assigned) {
+                return assigned;
+            }
+
+            if (auto pushed = out.findings.TryPushBack(Move(added)); !pushed) {
+                return pushed;
+            }
+        }
+
+        entry.findingCount = checker_.Findings().Size();
+        entry.findingErrors = checker_.ErrorCount();
+        out.findingErrors += checker_.ErrorCount();
+        return Result<void>::Success();
+    }
+
     StringView View(CatalogTextRange range) const noexcept {
         return StringView(pool_.Data() + range.offset, range.length);
     }
@@ -869,6 +1137,16 @@ private:
 
         record.verdict = CatalogVerdict::NoText;
         record.reviewed = state.IsValid() && state.GetString() == CatalogStateReviewed;
+        if (inspecting_ && state.IsValid()) {
+            auto storedState = Store(state.GetString());
+            if (!storedState) {
+                return Result<void>::Failure(storedState.Error());
+            }
+
+            record.hasState = true;
+            record.state = storedState.Value();
+        }
+
         if (!text.IsValid()) {
             return Result<void>::Success();
         }
@@ -903,15 +1181,8 @@ private:
 
     // 원문 키로 합친 원문 항목을 찾는다. 없으면 nullptr다.
     const CatalogSourceRecord* FindSource(StringView key) const noexcept {
-        const usize position = algo::LowerBound(
-            sourceOrder_.View(), key, [this](usize index, StringView wanted) noexcept {
-                return StringView::CompareBytes(View(sources_[index].key), wanted) < 0;
-            });
-        if (position == sourceOrder_.Size() || View(sources_[sourceOrder_[position]].key) != key) {
-            return nullptr;
-        }
-
-        return &sources_[sourceOrder_[position]];
+        const usize position = FindSourcePosition(key);
+        return position == IndexNone ? nullptr : &sources_[sourceOrder_[position]];
     }
 
     // 언어 항목마다 verdict를 정한다(키 순으로 묶어 언어 파일 사이 중복을 본다).
@@ -990,8 +1261,9 @@ private:
         }
     }
 
-    // 넣을 항목에 항목 검사(7.9절)를 하고 찾은 것마다 진단을 낸다. 오류가 있으면 넣지 않는다.
-    Result<void> CheckItem(CatalogLanguageRecord& record, const CultureTag& culture) noexcept {
+    // 항목의 번역문을 원문 항목(record.source — Decide가 정함)과 대조한다. 발견은 checker_에 있다.
+    Result<void> RunItemCheck(const CatalogLanguageRecord& record,
+                              const CultureTag& culture) noexcept {
         const CatalogSourceRecord& source = sources_[record.source];
         declarations_.Clear();
         for (usize index = 0; index < source.argumentCount; ++index) {
@@ -1005,8 +1277,12 @@ private:
 
         const TranslatedTextSource original{View(source.source), declarations_.View(),
                                             source.maxChars};
-        if (auto checked = checker_.Check(original, View(record.text), culture, record.reviewed);
-            !checked) {
+        return checker_.Check(original, View(record.text), culture, record.reviewed);
+    }
+
+    // 넣을 항목에 항목 검사(7.9절)를 하고 찾은 것마다 진단을 낸다. 오류가 있으면 넣지 않는다.
+    Result<void> CheckItem(CatalogLanguageRecord& record, const CultureTag& culture) noexcept {
+        if (auto checked = RunItemCheck(record, culture); !checked) {
             return checked;
         }
 
@@ -1040,6 +1316,11 @@ private:
                             "text '{}' has no usable source entry (the source entry was rejected)",
                             key);
         case CatalogVerdict::NotAccepted:
+            // 검사용 읽기는 상태(Unaccepted)로 알린다 — 도구가 자기 말로 안내한다.
+            if (inspecting_) {
+                break;
+            }
+
             return Diagnose(TextCatalogSeverity::Warning, record.file, record.position,
                             record.hasAccepted
                                 ? StringView("text '{}' is not accepted ('accepted' does not "
@@ -1072,6 +1353,10 @@ private:
     Array<CatalogLanguageRecord> languages_;
     // 거부한 원문 항목의 키다. MergeSources 뒤 키 byte 순이다.
     Array<CatalogTextRange> rejectedSources_;
+    // 읽은 원문 언어 파일 수다(SourceFileCount).
+    usize sourceFiles_ = 0;
+    // 검사용 읽기다(SetInspecting).
+    bool inspecting_ = false;
     Array<uint8> bytes_;
     JsonDocument document_;
     // 항목 검사의 원문 서식 검사·대조에 다시 쓴다.
@@ -1151,38 +1436,40 @@ TextAcceptance TextAcceptanceHash(StringView text) noexcept {
     return acceptance;
 }
 
+namespace {
+
+// 언어 하나를 읽는 함수의 인자가 맞는지다(빈 언어·원문 언어 폴더·빈 루트는 InvalidArgument).
+bool CatalogHasValidReadArguments(Span<const StringView> roots,
+                                  const CultureTag& culture) noexcept {
+    if (culture.IsEmpty() || culture.View() == SourceCultureFolder) {
+        return false;
+    }
+
+    for (const StringView root : roots) {
+        if (root.IsEmpty()) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+} // namespace
+
 Result<TextCatalogReadResult> ReadCultureCatalog(platform::FileSystem& files,
                                                  Span<const StringView> roots,
                                                  const CultureTag& culture,
                                                  TextCatalogReadMode mode,
                                                  TextCatalogFileMemory* memory) noexcept {
-    if (culture.IsEmpty() || culture.View() == SourceCultureFolder) {
+    if (!CatalogHasValidReadArguments(roots, culture)) {
         return Result<TextCatalogReadResult>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    for (const StringView root : roots) {
-        if (root.IsEmpty()) {
-            return Result<TextCatalogReadResult>::Failure(ErrorCode::InvalidArgument);
-        }
     }
 
     TextCatalogReadResult result;
     {
         CatalogFileReader reader(files, result, memory);
-        for (const StringView root : roots) {
-            if (auto read = reader.ReadFolder(root, SourceCultureFolder, true); !read) {
-                return Result<TextCatalogReadResult>::Failure(read.Error());
-            }
-        }
-
-        if (auto merged = reader.MergeSources(); !merged) {
-            return Result<TextCatalogReadResult>::Failure(merged.Error());
-        }
-
-        for (const StringView root : roots) {
-            if (auto read = reader.ReadFolder(root, culture.View(), false); !read) {
-                return Result<TextCatalogReadResult>::Failure(read.Error());
-            }
+        if (auto loaded = reader.ReadRoots(roots, culture.View()); !loaded) {
+            return Result<TextCatalogReadResult>::Failure(loaded.Error());
         }
 
         if (auto built = reader.Build(culture, mode); !built) {
@@ -1191,6 +1478,65 @@ Result<TextCatalogReadResult> ReadCultureCatalog(platform::FileSystem& files,
     }
 
     return Result<TextCatalogReadResult>::Success(Move(result));
+}
+
+Result<TextSourceReadResult> ReadSourceTexts(platform::FileSystem& files,
+                                             Span<const StringView> roots,
+                                             TextCatalogFileMemory* memory) noexcept {
+    for (const StringView root : roots) {
+        if (root.IsEmpty()) {
+            return Result<TextSourceReadResult>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    // 진단은 읽기 결과 꼴로 모은 뒤 옮긴다(catalog는 만들지 않는다).
+    TextCatalogReadResult read;
+    TextSourceReadResult result;
+    {
+        CatalogFileReader reader(files, read, memory);
+        if (auto loaded = reader.ReadRoots(roots, StringView()); !loaded) {
+            return Result<TextSourceReadResult>::Failure(loaded.Error());
+        }
+
+        if (auto collected = reader.CollectSources(result); !collected) {
+            return Result<TextSourceReadResult>::Failure(collected.Error());
+        }
+
+        result.sourceFiles = reader.SourceFileCount();
+    }
+
+    result.diagnostics = Move(read.diagnostics);
+    result.omittedDiagnostics = read.omittedDiagnostics;
+    result.errorCount = read.errorCount;
+    return Result<TextSourceReadResult>::Success(Move(result));
+}
+
+Result<TextCatalogInspection> InspectCultureFiles(platform::FileSystem& files,
+                                                  Span<const StringView> roots,
+                                                  const CultureTag& culture) noexcept {
+    if (!CatalogHasValidReadArguments(roots, culture)) {
+        return Result<TextCatalogInspection>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 진단은 읽기 결과 꼴로 모은 뒤 옮긴다(catalog는 만들지 않는다).
+    TextCatalogReadResult read;
+    TextCatalogInspection result;
+    {
+        CatalogFileReader reader(files, read, nullptr);
+        reader.SetInspecting();
+        if (auto loaded = reader.ReadRoots(roots, culture.View()); !loaded) {
+            return Result<TextCatalogInspection>::Failure(loaded.Error());
+        }
+
+        if (auto inspected = reader.Inspect(culture, result); !inspected) {
+            return Result<TextCatalogInspection>::Failure(inspected.Error());
+        }
+    }
+
+    result.diagnostics = Move(read.diagnostics);
+    result.omittedDiagnostics = read.omittedDiagnostics;
+    result.errorCount = read.errorCount;
+    return Result<TextCatalogInspection>::Success(Move(result));
 }
 
 } // namespace rocks

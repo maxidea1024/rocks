@@ -401,6 +401,8 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
       simpleSpriteFailedReports_(allocator) {
+    // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
+    renderer.SetVoxelConeTracingSettings(desc.voxelConeTracing);
 }
 
 RendererGpu::~RendererGpu() = default;
@@ -4593,10 +4595,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             ShadowDepthConstants constants;
             constants.shadowTranslatedWorldToClip =
                 ToShaderMatrix(TranslatedWorldToShadowClip(setup, camera));
-            constants.shadowLightAxis = {static_cast<float>(setup.axisZ.x),
-                                         static_cast<float>(setup.axisZ.y),
-                                         static_cast<float>(setup.axisZ.z),
-                                         setup.kind == ShadowViewKind::Cascade ? 1.0f : 0.0f};
+            constants.shadowLightAxis = {
+                static_cast<float>(setup.axisZ.x), static_cast<float>(setup.axisZ.y),
+                static_cast<float>(setup.axisZ.z), IsOrthographicShadow(setup.kind) ? 1.0f : 0.0f};
             // point 면은 저장 깊이에 bias를 넣지 않는다(UE — 투영 때 수신 쪽, 32.7.6절).
             const bool pointFace = setup.kind == ShadowViewKind::PointFace;
             constants.shadowDepthBias = {pointFace ? 0.0f : setup.depthBias,
@@ -5048,7 +5049,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 continue;
             }
 
-            if (auto injected = AddVoxelInjection(graph, cache, *renderScene, voxelState, retired);
+            if (auto injected = AddVoxelInjection(graph, cache, *renderScene, voxelState,
+                                                  sampledAtlas, retired);
                 !injected) {
                 return injected;
             }

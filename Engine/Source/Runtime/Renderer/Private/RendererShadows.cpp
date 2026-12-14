@@ -178,6 +178,29 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
         }
     }
 
+    // voxel 전용 태양 그림자(36.6e절 BW5e): VoxelConeTracing view마다 clipmap 단계마다 VoxelSun
+    // view 하나(목록 끝 — 강등·생략 우선순위가 가장 낮다). 광원은 CSM과 같은 그림자
+    // directional이다.
+    if (hasDirectional && voxelConeTracing_.sunShadowMap &&
+        ValidateVoxelConeTracingSettings(voxelConeTracing_) == nullptr) {
+        const RenderLightDesc& sun = lights.Desc(chosen);
+        for (usize viewIndex = 0; viewIndex < views.Size(); ++viewIndex) {
+            if (ResolveIndirectLightingMethods(views[viewIndex].view.post, indirectLightingCaps_)
+                    .gi != DynamicGiMethod::VoxelConeTracing) {
+                continue;
+            }
+
+            for (uint32 level = 0; level < voxelConeTracing_.levels; ++level) {
+                if (auto pushed = shadows_.views.TryPushBack(MakeVoxelSunShadow(
+                        sun, chosen, static_cast<uint32>(viewIndex), level, voxelConeTracing_,
+                        views[viewIndex].view.cameraLocation));
+                    !pushed) {
+                    return pushed;
+                }
+            }
+        }
+    }
+
     auto packed = PackShadowAtlas(*allocator_, shadows_.views.View(), shadowSettings_.atlasMaxSize,
                                   shadowSettings_.minResolution);
     if (!packed) {
@@ -248,8 +271,10 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
 
         // local view(와 CSM 캐시를 켠 CSM 단)는 정적 시전 물체를 앞에, 자주 움직이는 물체를 뒤에
         // 둔다(43.5c절 BW3a·43.5d절 BW3b — 그림자 캐시가 앞 몫만 캐시한다).
-        const bool split =
-            setup.kind != ShadowViewKind::Cascade || shadowSettings_.cache.csmCaching;
+        // VoxelSun은 캐시하지 않아 나누지 않는다(36.6e절 BW5e).
+        const bool split = setup.kind == ShadowViewKind::Cascade
+                               ? shadowSettings_.cache.csmCaching
+                               : setup.kind != ShadowViewKind::VoxelSun;
         casters.Clear();
         movingCasters.Clear();
         range.staticCasterOffset = static_cast<uint32>(shadows_.staticCasters.Size());
@@ -338,8 +363,10 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             uint32 count = 0;
             float fade = 1.0f;
             for (const ShadowViewSetup& setup : shadows_.views) {
-                const bool mine = setup.lightRow == row && (setup.kind != ShadowViewKind::Cascade ||
-                                                            setup.viewIndex == viewIndex);
+                // VoxelSun은 voxel 주입만 읽는다(36.6e절 BW5e — 화면 조명 칸에 넣지 않는다).
+                const bool mine =
+                    setup.lightRow == row && setup.kind != ShadowViewKind::VoxelSun &&
+                    (setup.kind != ShadowViewKind::Cascade || setup.viewIndex == viewIndex);
                 if (!mine) {
                     continue;
                 }

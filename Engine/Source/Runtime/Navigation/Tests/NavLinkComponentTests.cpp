@@ -23,6 +23,9 @@
 #include <Navigation/NavLink.generated.h>
 #include <Navigation/NavLinkComponent.generated.h>
 #include <Navigation/NavLinkComponent.h>
+#include <Navigation/NavLinkCustomComponent.generated.h>
+#include <Navigation/NavLinkCustomComponent.h>
+#include <Navigation/NavLinkSourceComponent.generated.h>
 #include <Navigation/NavLinkProxy.generated.h>
 #include <Navigation/NavLinkProxy.h>
 #include <Navigation/NavMeshBoundsVolume.generated.h>
@@ -35,6 +38,9 @@
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
+#include <World/Movement/PathFollowingAgentComponent.generated.h>
+#include <World/Movement/PathFollowingAgentComponent.h>
+#include <World/Navigation/INavLinkCustom.generated.h>
 #include <World/Navigation/NavPathPoint.h>
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/BoxComponent.h>
@@ -90,6 +96,15 @@ constexpr double FarAboveZ = 1500.0;
 constexpr double FarAboveY = 200.0;
 constexpr double TickSeconds = 1.0 / 60.0;
 constexpr int MaxSettleTicks = 64;
+// smart link 알림 장면: 반경 200, 간격 0.5초(30 Tick), Actor 상자 높이·반 크기, 먼 Actor y다.
+constexpr double BroadcastRadius = 200.0;
+constexpr double BroadcastInterval = 0.5;
+constexpr double BroadcastAgentZ = 50.0;
+const Vec3d BroadcastAgentHalf(20.0, 20.0, 20.0);
+constexpr double BroadcastFarY = 800.0;
+constexpr uint32 BroadcastBeforeTicks = 29;
+constexpr uint32 BroadcastAfterTicks = 2;
+constexpr uint32 BroadcastQuietTicks = 40;
 
 // 엔진 기본과 같은 이름의 충돌 profile이다(경계 volume·link 컴포넌트 NoCollision, 상자는 클래스
 // 기본 OverlapAllDynamic에서 BlockAll로 바꾼다 — 떨어짐 trace가 상자만 맞는다).
@@ -123,6 +138,17 @@ class NavLinkTestActor final : public Actor {
 
 public:
     explicit NavLinkTestActor(Allocator& allocator) noexcept : Actor(allocator) {
+    }
+};
+
+// smart link 알림 대상이 되는 경로 추종 컴포넌트다(hook 없음).
+class BroadcastPathAgent final : public PathFollowingAgentComponent {
+    ROCKS_NATIVE_TYPE(BroadcastPathAgent, PathFollowingAgentComponent, 0x62636173746167ull,
+                      0x4f81d26ca03b97e5ull)
+
+public:
+    explicit BroadcastPathAgent(Allocator& allocator) noexcept
+        : PathFollowingAgentComponent(allocator) {
     }
 };
 
@@ -735,6 +761,92 @@ TEST(NavLinkComponent_WarnsOncePerAgent) {
     CHECK(counter.offNavmesh == 4u);
     CHECK(counter.noPolygon == 4u);
     CHECK(counter.unknownArea == 2u);
+}
+
+// smart link 켬·끔 알림(AiRuntime 10.4절 — UE BroadcastStateChange·CollectNearbyAgents): 끄면
+// 두 끝의 반경 구 겹침(Pawn 채널, 주인 무시)으로 모은 Actor 경로 추종을 filter에 넘긴다(가운데·먼
+// Actor는 빠진다). 간격이 있으면 Tick이 다시 알리고, 상태를 바꾸면 예약이 지워진다.
+TEST(NavLinkCustomComponent_Broadcast) {
+    LinkWorldFixture fixture;
+    auto agentType = RegisterNativeClass<BroadcastPathAgent>(fixture.types);
+    REQUIRE(agentType);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    auto proxy = world.SpawnActor<NavLinkProxy>();
+    REQUIRE(proxy);
+    auto smart = world.With<NavLinkProxy>(proxy.Value(), [](NavLinkProxy& value) noexcept {
+        return value.SmartLinkComponentHandle();
+    });
+    REQUIRE(smart);
+    const ObjectHandle link = smart.Value();
+
+    // 시작 끝 옆·끝 끝 옆·가운데·먼 자리 Actor마다 상자와 경로 추종이다.
+    const Vec3d spots[] = {
+        Vec3d(LinkLeftX, 0.0, BroadcastAgentZ), Vec3d(LinkRightX, 0.0, BroadcastAgentZ),
+        Vec3d(0.0, 0.0, BroadcastAgentZ), Vec3d(0.0, BroadcastFarY, BroadcastAgentZ)};
+    ObjectHandle agents[4];
+    for (usize i = 0; i < 4; ++i) {
+        auto actor = world.SpawnActor<NavLinkTestActor>();
+        REQUIRE(actor);
+        REQUIRE(!fixture.AddBox(spots[i], BroadcastAgentHalf, actor.Value(), false).IsNull());
+        auto added = world.AddComponent<BroadcastPathAgent>(actor.Value());
+        REQUIRE(added);
+        agents[i] = added.Value();
+    }
+
+    struct Received {
+        uint32 calls = 0;
+        ObjectHandle agents[8];
+        usize count = 0;
+    } received;
+    Received* const sink = &received;
+    CHECK(world.With<NavLinkCustomComponent>(link, [&](NavLinkCustomComponent& value) noexcept {
+        value.SetLinkData(Vec3d(LinkLeftX, 0.0, LinkLowZ), Vec3d(LinkRightX, 0.0, LinkLowZ),
+                          NavLinkDirection::BothWays);
+        value.SetBroadcastData(BroadcastRadius, CollisionChannel::Pawn, BroadcastInterval);
+        value.SendBroadcastWhenDisabled(true);
+        value.SetBroadcastFilter(NavLinkBroadcastFilterDelegate::CreateLambda(
+            [sink](NavLinkCustomComponent&, Array<ObjectHandle>& list) noexcept {
+                ++sink->calls;
+                sink->count = list.Size();
+                for (usize i = 0; i < list.Size() && i < 8; ++i) {
+                    sink->agents[i] = list[i];
+                }
+            }));
+    }));
+    REQUIRE(world.BeginPlay().IsOk());
+    REQUIRE(world.Tick(TickSeconds).IsOk());
+
+    CHECK(world.With<NavLinkCustomComponent>(
+        link, [](NavLinkCustomComponent& value) noexcept { value.SetEnabled(false); }));
+    CHECK(received.calls == 1u);
+    CHECK(received.count == 2u);
+    CHECK(received.count == 2u &&
+          ((received.agents[0] == agents[0] && received.agents[1] == agents[1]) ||
+           (received.agents[0] == agents[1] && received.agents[1] == agents[0])));
+
+    // 간격(0.5초 = 30 Tick)마다 다시 알린다.
+    for (uint32 i = 0; i < BroadcastBeforeTicks; ++i) {
+        REQUIRE(world.Tick(TickSeconds).IsOk());
+    }
+
+    CHECK(received.calls == 1u);
+    for (uint32 i = 0; i < BroadcastAfterTicks; ++i) {
+        REQUIRE(world.Tick(TickSeconds).IsOk());
+    }
+
+    CHECK(received.calls == 2u);
+    // 켜면(켬 알림 꺼짐) 예약이 지워져 더 알리지 않는다.
+    CHECK(world.With<NavLinkCustomComponent>(
+        link, [](NavLinkCustomComponent& value) noexcept { value.SetEnabled(true); }));
+    for (uint32 i = 0; i < BroadcastQuietTicks; ++i) {
+        REQUIRE(world.Tick(TickSeconds).IsOk());
+    }
+
+    CHECK(received.calls == 2u);
+    REQUIRE(world.Shutdown());
+    fixture.world.Reset();
+    CHECK(fixture.types.Unregister(agentType.Value()).IsOk());
 }
 
 } // namespace rocks::test::nav_link_component_tests_file

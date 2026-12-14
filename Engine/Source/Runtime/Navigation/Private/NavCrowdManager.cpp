@@ -918,9 +918,10 @@ void NavCrowdManager::PostMovePointUpdate(dtCrowd& crowd) noexcept {
 }
 
 void NavCrowdManager::UpdateAgentPaths(dtCrowd& crowd) noexcept {
-    // 시뮬레이션 agent의 현재 다각형 바뀜을 알린다(UE UpdateAgentPaths — 사용자 link 시작 알림은
-    // ND42로 미룬다).
+    // 시뮬레이션 agent마다 막 시작한 smart link를 알리고(UE 차례 — 6.11절 ND50) 현재 다각형 바뀜을
+    // 알린다(UE UpdateAgentPaths).
     const dtCrowdAgentAnimation* anims = crowd.getAgentAnims();
+    const NavMesh& navMesh = owner_.AgentNavMesh(0);
     for (Record& record : records_) {
         if (record.agent == nullptr || record.index == NavCrowdNoIndex || !record.simulated) {
             continue;
@@ -928,6 +929,20 @@ void NavCrowdManager::UpdateAgentPaths(dtCrowd& crowd) noexcept {
 
         const dtCrowdAgent* agent = crowd.getAgent(record.index);
         const dtCrowdAgentAnimation& anim = anims[record.index];
+        if (anim.active && anim.t == 0.0f) {
+            const NavLinkId linkId = navMesh.CustomLinkIdOf(anim.polyRef);
+            const ObjectHandle link = linkId.IsValid() ? owner_.CustomLink(linkId) : ObjectHandle();
+            if (!link.IsNull()) {
+                (void)crowd.setAgentWaiting(record.index);
+                (void)crowd.resetAgentVelocity(record.index);
+                record.agent->OnCrowdCustomLinkStarted(link, FromRecastPoint(anim.endPos, origin_));
+                // 알림 안에서 해제했으면 더 부르지 않는다.
+                if (record.agent == nullptr) {
+                    continue;
+                }
+            }
+        }
+
         const NavPolyRef poly = anim.active ? anim.polyRef : agent->corridor.getFirstPoly();
         if (poly != record.previousPoly) {
             const NavPolyRef previous = record.previousPoly;
@@ -1373,6 +1388,17 @@ bool NavCrowdManager::ResumeAgent(NavCrowdAgentId id, bool replan) noexcept {
     }
 
     return crowd->updateAgentState(record->index, replan);
+}
+
+bool NavCrowdManager::OnAgentFinishedCustomLink(NavCrowdAgentId id) noexcept {
+    // UE OnAgentFinishedCustomLink: 대기 중 link 이동을 OFFMESH로 되돌린다.
+    dtCrowd* crowd = nullptr;
+    Record* record = RequestTarget(id, "finish a custom link", crowd);
+    if (record == nullptr) {
+        return false;
+    }
+
+    return crowd->setAgentBackOnLink(record->index);
 }
 
 bool NavCrowdManager::IsAgentValid(NavCrowdAgentId id) const noexcept {

@@ -46,6 +46,8 @@ Gameplay(경로 추종)와 Navigation(crowd)이 smart link를 부르므로 접�
   - `OnLinkMoveFinished(ObjectHandle pathFollowing)`
   - `IsLinkUsingCustomReachCondition(ObjectHandle pathFollowing) const → bool`(기본 거짓)
   - `HasReachedLinkStart(ObjectHandle pathFollowing, const Vec3d& current, const NavPathPoint& linkStart, const NavPathPoint& linkEnd) const → bool`(기본 참)
+  - `LinkAreaName() const → Name`: 지금 쓰는 area(켬이면 켠 area — UE `GetLinkAreaClass`). Navigation이 칠할 때 묻는다.
+  - `UpdateLinkId(NavLinkId)`: 등록이 id 충돌로 새 id를 정했을 때 되돌려 쓴다(UE `UpdateLinkId`). 구현은 DataChanged를 낸다.
   - 인자의 경로 추종은 handle이다. 구현은 World에서 빌려 쓴다(Gameplay를 모른다).
 - **`NavPathPoint::customLinkId`**(`NavLinkId`): link 시작 점에 그 off-mesh 칸 `userId`를 둔다(UE `FNavPathPoint::CustomNavLinkId`). 0이면 smart link가 아니다.
 - **`NavigationSystem::CustomLink(NavLinkId) const → ObjectHandle`**(virtual, 기본 null — UE `GetCustomLink`): 등록된 smart link 객체다.
@@ -55,7 +57,7 @@ Gameplay(경로 추종)와 Navigation(crowd)이 smart link를 부르므로 접�
 
 ### 10.3 Navigation 몫(AI6a)
 
-Navigation 문서 6장(link)에 개정 79로 옮겨 적는다. ND42(crowd 사용자 link 시작 알림 미룸)를 푼다.
+Navigation 문서 6.11절(개정 79 — 결정 ND46–ND50)에 옮겨 적었다. ND42(crowd 사용자 link 시작 알림 미룸)를 푼다. 세부가 다르면 Navigation 6.11절이 기준이다(두 번 등록·등록 안 된 해제는 InvalidArgument, 정규형 byte의 smart link는 Null — ND49).
 
 - **custom link 표**(`NavigationWorldSubsystem` — UE `CustomNavLinksMap`):
   - `RegisterCustomLink(ObjectHandle link)`: `INavLinkCustom`이 아니면 InvalidArgument.
@@ -78,12 +80,12 @@ Navigation 문서 6장(link)에 개정 79로 옮겨 적는다. ND42(crowd 사용
 
 ### 10.4 `NavLinkCustomComponent`(AI6a)
 
-Navigation 모듈, UE `UNavLinkCustomComponent`. `PrimitiveComponent` 파생(`NavLinkComponent`처럼 충돌 없음 — 관여 통지가 Primitive 단위, ND29) + `INavLinkCustom`.
+Navigation 모듈, UE `UNavLinkCustomComponent`. `NavLinkSourceComponent`(`PrimitiveComponent` 파생 공통 부모 — `NavLinkComponent`처럼 충돌 없음, 관여 통지가 Primitive 단위, ND29 — Navigation 6.11.5절) + `INavLinkCustom`. area 이름 기본값은 빈 이름이고 쓸 때 World name pool의 "Default"·"Null"로 푼다(생성자에는 pool이 없다).
 
 - **좌표**: 점은 component 공간이다. UE는 주인 Actor 공간이다(UE component가 scene component가 아니다 — 10.11절 차이 3). 기본 component를 Actor root에 붙이면 같다.
 - **속성**(ROCKS_PROPERTY, 기본은 UE 생성자):
-  - smart link: `linkRelativeStart`(70, 0, 0), `linkRelativeEnd`(−70, 0, 0), `linkDirection`(BothWays), `enabledArea`("Default"), `disabledArea`("Null"), `supportedAgents`(agent 고르기 — `NavAgentSelection`), `linkEnabled`(참)
-  - 장애물: `createBoxObstacle`(거짓), `obstacleOffset`(0), `obstacleExtent`(50, 50, 50), `obstacleArea`("Null")
+  - smart link: `linkRelativeStart`(70, 0, 0), `linkRelativeEnd`(−70, 0, 0), `linkDirection`(BothWays), `enabledArea`(비면 Default), `disabledArea`(비면 Null), `supportedAgents`(agent bit 마스크 `uint32` — `NavLink`와 같다, 기본 전부), `linkEnabled`(참)
+  - 장애물: `createBoxObstacle`(거짓), `obstacleOffset`(0), `obstacleExtent`(50, 50, 50), `obstacleArea`(비면 Null)
   - 알림: `notifyWhenEnabled`·`notifyWhenDisabled`(거짓), `broadcastRadius`(0), `broadcastInterval`(0 — 한 번), `broadcastChannel`(Pawn)
   - `auxiliaryId`(Guid, 편집 불가 저장 값 — 비어 있으면 깨어날 때 새로 정하고 저장된다. UE `AuxiliaryCustomLinkId`)
   - 실행 값 `linkId_`(저장하지 않음 — 깨어날 때 `Derive(auxiliaryId, Actor Entity ID)`, 충돌 때 등록이 바꾼다)
@@ -101,7 +103,7 @@ Navigation 모듈, UE `UNavLinkCustomComponent`. `PrimitiveComponent` 파생(`Na
   - `OnLinkMoveFinished`: 목록에서 뺀다
   - `HasMovingAgents`: 목록에 살아 있는 agent가 있는지
   - 주의(UE와 같음): delegate가 없으면 agent를 목록에 넣고 거짓을 돌려준다. 경로 추종은 link를 비우므로 `OnLinkMoveFinished`가 오지 않고 `HasMovingAgents`는 그 agent가 사는 동안 참이다.
-- **수명**: 깨어날 때 id를 정하고(위) navigation에 `RegisterCustomLink`. 잠들 때 `UnregisterCustomLink`. navigation이 없으면 Info 뒤 hook만 동작한다.
+- **수명**(구현은 등록 hook `OnRegister`·`OnUnregister` — UE와 같다): 등록 때 id를 정하고(위) navigation에 `RegisterCustomLink`. 성공하면 표지를 두고, 잠들 때 표지가 있을 때만 `UnregisterCustomLink`(Navigation 6.11절 ND46 — 실패한 등록은 해제하지 않는다). navigation이 없으면 Info 뒤 hook만 동작한다.
 - **알림**(UE `BroadcastStateChange`·`CollectNearbyAgents`):
   - `broadcastRadius`가 작으면(1e-4 미만) 아무도 모으지 않는다.
   - 시작·끝 거리²가 (반경 × 0.25)²보다 크면 두 끝에서, 아니면 중점에서 반경 구 겹침 질의를 `broadcastChannel`로 한다(주인 Actor 무시).

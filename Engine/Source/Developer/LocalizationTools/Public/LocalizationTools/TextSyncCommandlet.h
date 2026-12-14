@@ -1,0 +1,41 @@
+#pragma once
+
+#include <Core/Commandlet/Commandlet.h>
+#include <Core/Containers/Span.h>
+#include <Core/Result.h>
+#include <Core/Text/StringView.h>
+
+// text-sync 명령이다(Docs/Design/Localization 7.3절 "LZ3h 구현 규칙" — 루트와 모듈 찾기·명령,
+// LZ3h3). 저장소(엔진·엔진 플러그인)와 선택한 프로젝트(프로젝트·프로젝트 플러그인)의 모듈 소스에서
+// `Loc` 호출을 모아(ScanCodeTexts) 번역 파일을 맞춘다(SyncTextFiles). RocksCommandlet이 등록하고,
+// 시험은 프로세스 안에서 부른다.
+//
+// 사용법: text-sync [--root=<저장소 폴더>] [--project=<프로젝트 폴더>] [--date=YYYY-MM-DD]
+//                   [--check]
+//   --root    없으면 엔진 폴더(FindEngineDirectory)의 부모다. 그 아래 `Engine` 폴더가 있어야 한다.
+//   --project 프로젝트 폴더(`Source`·`Plugins`·`Content/Localization`)다.
+//   --date    Retired에 적는 날짜다. 없으면 오늘 UTC 날짜다.
+//   --check   파일을 쓰지 않고 바꿀 파일만 알린다(바뀔 것이 있으면 종료 1).
+//
+// 출력: 진단은 표준 오류에 `<경로>:<행>:<열>: error|warning: <메시지>`(경로는 저장소·프로젝트 폴더
+// 기준 상대), 표준 출력에 바꾼 파일(`wrote`·`removed`, check면 `would write`·`would remove`),
+// 언어별 바뀐 항목 수, 끝줄 요약이다.
+//
+// 사용 예(호스트):
+//   registry.Register({"text-sync", "Synchronize the translation files with the Loc calls.",
+//                      &RunTextSyncCommand, nullptr});
+namespace rocks {
+
+// 종료 코드다. Failed는 문구·번역 파일 오류, check의 바뀜, IO·할당 실패(`text-sync: failed (<오류
+// 이름>)` — IO 실패면 ` at <경로>`)다. Usage는 모르는 인자·같은 인자 두 번·빈 값·틀린 날짜·`Engine`
+// 폴더가 없는 저장소 폴더·없는 프로젝트 폴더·엔진 폴더를 찾지 못함이다.
+inline constexpr int32 TextSyncCommandSuccess = 0;
+inline constexpr int32 TextSyncCommandFailed = 1;
+inline constexpr int32 TextSyncCommandUsage = 2;
+
+// 명령 본체다. context는 쓰지 않는다(nullptr). 파일은 물리 파일 시스템에서 읽고 쓴다. Result 실패는
+// 출력 실패(그 오류)와 output.write가 없음(InvalidArgument)뿐이다.
+ROCKS_LOCALIZATIONTOOLS_API Result<int32>
+RunTextSyncCommand(void* context, Span<const StringView> args, CommandletOutput& output) noexcept;
+
+} // namespace rocks

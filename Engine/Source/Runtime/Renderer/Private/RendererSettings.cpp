@@ -412,6 +412,13 @@ constinit CVar<int32> VoxelGiDirectionalVar =
               "finer level (anisotropic voxels, Crassin et al. 2011).")
         .Range(0, 1);
 
+// voxel 전용 태양 그림자 맵(Renderer 36.6e절 BW5e — CE Sun RSM Inject)이다. 끄면 voxel 광선이다.
+constinit CVar<int32> VoxelGiSunShadowMapVar =
+    cvar::Var("render.voxel_gi.sun_shadow_map", 0)
+        .Help("Inject the shadowing directional light into voxels through a voxel-only sun shadow "
+              "map per clipmap level instead of voxel visibility rays.")
+        .Range(0, 1);
+
 } // namespace renderer_settings_detail
 
 Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
@@ -463,7 +470,9 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VoxelGiTranslucencyVolumeVar,
         renderer_settings_detail::VoxelGiTemporalFilterVar,
         renderer_settings_detail::VoxelGiRelightBudgetVar,
-        renderer_settings_detail::VoxelGiDirectionalVar, renderer_settings_detail::VolumetricFogVar,
+        renderer_settings_detail::VoxelGiDirectionalVar,
+        renderer_settings_detail::VoxelGiSunShadowMapVar,
+        renderer_settings_detail::VolumetricFogVar,
         renderer_settings_detail::VolumetricFogGridPixelSizeVar,
         renderer_settings_detail::VolumetricFogGridSizeZVar,
         renderer_settings_detail::VolumetricFogDepthDistributionScaleVar,
@@ -538,6 +547,7 @@ VoxelConeTracingSettings VoxelConeTracingSettingsFromCVars() noexcept {
     settings.temporalFilter = VoxelGiTemporalFilterVar.Get() != 0;
     settings.relightBudget = static_cast<uint32>(VoxelGiRelightBudgetVar.Get());
     settings.directional = VoxelGiDirectionalVar.Get() != 0;
+    settings.sunShadowMap = VoxelGiSunShadowMapVar.Get() != 0;
     return settings;
 }
 

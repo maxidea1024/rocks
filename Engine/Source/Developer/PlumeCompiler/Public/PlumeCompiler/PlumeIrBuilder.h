@@ -90,6 +90,10 @@ public:
     PlumeIrValue Input(uint16 dataSet, PlumeVmComponentKind kind, uint16 component,
                        bool noAdvance = false) noexcept;
 
+    // bool 속성(int32 성분, 저장 표현이 mask −1·0) 읽기다. 결과 형은 Bool이고 변환 명령이 없다
+    // (bit가 같다 — 6.12.1절). 같은 성분의 Input(Int)과는 다른 값이다. 오류는 Input과 같다.
+    PlumeIrValue InputBool(uint16 dataSet, uint16 component, bool noAdvance = false) noexcept;
+
     // 실행 안 행 번호(Int)다. 오류는 할당 실패(OutOfMemory)뿐이다.
     PlumeIrValue ExecIndex() noexcept;
 
@@ -112,7 +116,8 @@ public:
 
     // 효과 명령. AcquireIndex·UpdateId는 dataSet마다 한 번이고, Output·UpdateId는 그 dataSet의
     // AcquireIndex 뒤에만 온다. 같은 (dataSet, 형, 성분) Output은 한 번이다. Output 값 형은 float·
-    // half 성분이면 Float, int32면 Int다. 어긋나면(선언하지 않은 dataSet 포함) InvalidArgument.
+    // half 성분이면 Float, int32면 Int 또는 Bool이다. 어긋나면(선언하지 않은 dataSet 포함)
+    // InvalidArgument.
     void AcquireIndex(uint16 dataSet, PlumeIrValue mask) noexcept;
     void Output(uint16 dataSet, PlumeVmComponentKind kind, uint16 component,
                 PlumeIrValue value) noexcept;
@@ -141,6 +146,8 @@ private:
     bool Fail(ErrorCode error, const char* reason) noexcept;
     bool CheckName(StringView name, const char* emptyReason, const char* longReason) noexcept;
     bool IsValueInstruction(PlumeIrValue value) const noexcept;
+    PlumeIrValue AppendInput(uint16 dataSet, PlumeVmComponentKind kind, uint16 component,
+                             bool noAdvance, PlumeIrType type) noexcept;
     PlumeIrValue Append(const PlumeIrInstruction& instruction,
                         Span<const PlumeIrValue> operands) noexcept;
     bool CheckComponent(uint16 dataSet, PlumeVmComponentKind kind, uint16 component,
