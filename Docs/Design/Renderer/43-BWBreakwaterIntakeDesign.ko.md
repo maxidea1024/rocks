@@ -227,6 +227,39 @@ BW4 뒤 36장 개정 절을 따로 쓴다(BW5 설계). 들일 후보는 정적·
   - 장면 SC(directional 단 넷 포함, 프레임 여덟)는 형식 넷에서 방식이 기대와 같고 켬·끔 화면 byte가 같다. atlas는 D3D12·D3D11·GLES에서 byte가 같다.
   - 주의: Vulkan software(lavapipe)에서는 atlas의 1,700–1,900 texel이 D16 한 단계 다르다. 캐시는 정적 깊이를 캐시 텍스처 원점에 그려 타일로 복사한다. 이 래스터라이저는 깊이 보간 반올림이 화면 위치에 따라 달라 같은 삼각형이 한 단계 갈린다(directional 방향을 바꿔 단을 캐시 없이 그린 프레임에도 local 타일에서 남는다). UE도 캐시 깊이를 따로 그려 복사하는 같은 구조다. 그래서 장면 SC는 atlas를 한 단계 안으로 보고(`SceneScAtlasToleranceSteps`), 캐시 오류(상자 이동 40 cm)는 큰 차이로 잡는다.
 
+#### 43.5e BW4 세부(개정 375)
+
+UE 근거는 UE/Source/Runtime/Renderer/Private/ReflectionEnvironmentRealTimeCapture.cpp다.
+
+- **범위.** 실시간 capture sky(`RenderSkyLightDesc::realTimeCapture`)만 나눈다. 지정 cube·장면 capture sky·비실시간 다시 찍기(값이 바뀔 때)는 지금처럼 한 프레임에 찍는다(UE도 비실시간은 dirty 때 한 번).
+- **설정.** CVar `render.sky_light.real_time_capture.time_slice`(기본 1 — UE `r.SkyLight.RealTimeReflectionCapture.TimeSlice` :40–43)와 `render.sky_light.real_time_capture.faces_per_frame`(기본 2, 범위 1–6 — UE `.TimeSlice.SkyCloudCubeFacePerFrame` :45)다. `SkyLightTimeSliceSettings`와 `SkyLightTimeSliceSettingsFromCVars`로 `RendererGpuDesc`에 준다.
+- **자원(장면별).** capture cube(mip 사슬 — 상태 사이에 남는다), convolved cube 둘(ready·work — UE `ConvolvedSkyRenderTarget[2]`), irradiance 텍스처 하나다. 셰이딩은 ready cube와 irradiance를 읽는다.
+- **상태 기계.** 순수 함수 `AdvanceSkyLightTimeSlice(state, settings)`가 이번 프레임의 일을 정한다(UE :1227–1350).
+  - 첫 프레임(상태 Init), 시간 분할 끔, cube 크기 변경, 실시간 capture를 새로 켬: 한 프레임에 전부 찍어 ready(0)에 쓴다. 그 뒤 상태 −1, 면 단계 0이다.
+    - 주의: UE는 크기 변경 때 첫 프레임 상태를 되돌리지 않는다(:419 TODO). Rocks는 되돌린다(새 크기의 빈 cube를 읽지 않게).
+  - 그 밖(시간 분할): 상태 0·1은 면을 `faces_per_frame`개씩 처리하고 여섯 면이 끝나야 다음 상태로 간다. 상태가 12에 이르면 ready·work를 바꾸고 0부터 다시 한다.
+  - 상태별 일은 UE와 같다.
+    - 0: 하늘 면 [s, e) → capture cube mip 0
+    - 1: 구름 면 — Rocks에는 부피 구름이 없어 일이 없다(면 단계만 센다. 구름 장에서 채운다)
+    - 2: capture cube mip 1..
+    - 3·4·5: work cube mip 0의 면 (0,1)·(2,3)·(4,5) 필터
+    - 6·7·8: work cube mip 1·2·3(여섯 면)
+    - 9: mip 4–5(마지막 mip이 4면 4만)
+    - 10: mip 6..마지막
+    - 11: work cube에서 irradiance
+  - 주의(UE와 같음): irradiance는 상태 11에 바로 바뀌고 specular cube는 다음 프레임에 바뀐다(한 프레임 차이). 면마다 찍힌 프레임이 달라 해가 빨리 움직이면 면 사이 밝기가 어긋날 수 있다. 기본 2면은 UE 60 Hz 권장값이다.
+- **셰이더.** `SkyLightPass` 상수에 면 범위(첫 면, 면 수)를 더한다. capture·필터 CS는 면 = 첫 면 + id.z로 방향과 쓰기 면을 정하고, dispatch z는 면 수다. 다른 sky CS는 첫 면 0·면 수 6이다.
+- **시험.**
+  - 단위: 상태 기계 표 — 첫 프레임 전체, 면 단계(2면이면 상태 0·1이 각 3프레임), 한 바퀴 16프레임 뒤 ready 교대, 끔·크기 변경 때 전체, `faces_per_frame` 1·6.
+  - Sandbox 장면 SK(하늘 시간 분할): 대기와 대기 광원이 있는 실시간 sky를 시간 분할 켬 렌더러와 끔 렌더러로 그린다. 둘째 프레임에 해 방향을 바꾼다.
+    - 켬 run의 ready cube는 교대 전까지 첫 프레임 cube와 byte가 같다.
+    - 교대한 프레임의 ready cube는 끔 run(같은 해 — 한 프레임 전부)의 cube와 같다. 같은 셰이더·같은 입력이라 허용차는 0이다.
+    - 교대 전 irradiance는 상태 11 프레임에 끔 run의 irradiance와 같아진다.
+- **나눔.** BW4a(CPU — `SkyLightTimeSlice.h`의 설정·상태·`AdvanceSkyLightTimeSlice`, CVar 둘, `RendererGpuDesc::skyLightTimeSlice`, 단위 시험)와 BW4b(GPU — 면 범위 상수, 장면별 cube 셋, 상태별 pass, 장면 SK)로 나눈다.
+  - 면 범위 상수는 `SkyLightPass.target`의 빈 칸 y(첫 면)를 쓴다(상수 크기 그대로). 면 수는 dispatch z다.
+- **BW4a 구현 기록(개정 376).** 설계대로다. 상태 기계는 상태 번호 −1·0–11과 면 단계를 UE 순서로 나아가고, 일을 `SkyLightTimeSliceTask`(Full·Idle·Sky·CaptureMips·Filter·Irradiance)로 돌려준다.
+  - 단위 `SkyLightTimeSlice_CycleFollowsTheUnrealStateOrder`(16프레임 한 바퀴·둘째 바퀴 첫 프레임 교대)·`_FacesPerFrameClamps`·`_DisabledAndResizedCaptureFully`·`_SmallCubeSkipsMissingMips`와 `RendererSettings_SkyLightTimeSliceDefaultsAndAssignment`가 통과한다. GPU 동작은 BW4b까지 그대로다.
+
 ### 43.6 완료 기준과 알림
 
 - (a) 형식 넷 PASS. (b) BW 스위치 셋(`fixedCenter`·`fixedRadius`, `reuseUnchangedSkyCapture`, `fixedVolume`)과 `fxaaAfterTemporal`은 엔진에 없다. (c) breakwater가 rebase 뒤 엔진 커밋 없이 같은 장면을 그린다.

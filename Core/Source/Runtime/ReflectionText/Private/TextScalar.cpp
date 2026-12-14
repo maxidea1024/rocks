@@ -174,75 +174,32 @@ Result<bool> ParseReference(TextCodecContext& context, const TextScalarType& typ
     return Fail(failure, TextDiagnosticCode::Unsupported, "references need a resolver");
 }
 
-// TypeId 텍스트(36자 소문자 하이픈 — Guid 표기, 또는 rocksids의 32자 소문자 16진)인지 보고 읽는다.
-bool ParseTypeIdText(StringView text, TypeId& out) noexcept {
-    const usize size = text.ByteCount();
-    if (size != rocks::detail::GuidTextBytes && size != 32) {
-        return false;
-    }
-
-    for (usize index = 0; index < size; ++index) {
-        const char c = text.Data()[index];
-        const bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
-        if (!hex && !(c == '-' && size == rocks::detail::GuidTextBytes)) {
-            return false;
-        }
-    }
-
-    auto parsed = TryParseGuid(text);
-    if (!parsed) {
-        return false;
-    }
-
-    out = parsed.Value();
-    return true;
-}
-
 // ClassRef: `none`(대소문자 무시)은 null, TypeId 텍스트, 그 밖은 타입 도구 이름. 등록·클래스·Base
-// 파생을 본다(Deprecated 클래스는 여기서 거부하지 않는다 — 같은 값 재대입이 무동작이어야 하므로
-// 쓰기 단계가 지금 값과 대조해 정한다, 9.2절).
+// 파생을 본다(공용 규칙 ParseClassReferenceText — Deprecated 클래스는 여기서 거부하지 않는다. 같은
+// 값 재대입이 무동작이어야 하므로 쓰기 단계가 지금 값과 대조해 정한다, 9.2절).
 Result<bool> ParseClass(TextCodecContext& context, const TextScalarType& type, StringView text,
                         FieldValue& out, ScalarFailure& failure) noexcept {
     out.guid = Guid{};
-    if (TextEqualsIgnoringCase(text, "none")) {
-        return Result<bool>::Success(true);
-    }
-
-    TypeRegistry& types = context.Types();
-    TypeId id{};
-    if (!ParseTypeIdText(text, id)) {
-        const Span<const char> name(text.Data(), text.ByteCount());
-        if (!IsTypeToolName(name)) {
+    ClassReferenceTextFailure why = ClassReferenceTextFailure::None;
+    auto parsed = ParseClassReferenceText(context.Types(), text, type.type.type, &why);
+    if (!parsed) {
+        switch (why) {
+        case ClassReferenceTextFailure::NotATypeName:
             return Fail(failure, TextDiagnosticCode::InvalidValue, "not a type name or TypeId");
-        }
-
-        auto named = types.AcquireByToolName(name);
-        if (!named) {
-            if (named.Error() == ErrorCode::NotFound) {
-                return Fail(failure, TextDiagnosticCode::UnknownType, "unknown type");
-            }
-
-            return Result<bool>::Failure(named.Error());
-        }
-
-        id = named.Value().Schema().id;
-    }
-
-    auto checked =
-        rocks::detail::CheckClassReferenceLease(types.Acquire(id), type.type.type, nullptr);
-    if (!checked) {
-        switch (checked.Error()) {
-        case ErrorCode::NotFound:
+        case ClassReferenceTextFailure::UnknownClass:
             return Fail(failure, TextDiagnosticCode::UnknownType, "unknown type");
-        case ErrorCode::InvalidArgument:
+        case ClassReferenceTextFailure::NotAClass:
+        case ClassReferenceTextFailure::NotDerived:
             return Fail(failure, TextDiagnosticCode::InvalidValue,
                         "not a class derived from the base class");
-        default:
-            return Result<bool>::Failure(checked.Error());
+        case ClassReferenceTextFailure::None:
+            break;
         }
+
+        return Result<bool>::Failure(parsed.Error());
     }
 
-    out.guid = id;
+    out.guid = parsed.Value();
     return Result<bool>::Success(true);
 }
 

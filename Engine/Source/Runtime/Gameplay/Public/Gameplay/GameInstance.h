@@ -50,6 +50,11 @@ struct GameInstanceServices {
     }
 
     Engine* engine = nullptr;
+    // OnEngineStart가 정한 클래스다(TypeId 칸 또는 이름 칸 해석 — Docs/Design/EngineRuntime 40장
+    // ERD133, 비면 기본 클래스).
+    TypeId gameInstanceType;
+    TypeId localPlayerType;
+    TypeId defaultDirectorType;
     GameInstanceSubsystems subsystems;
     // OpenWorld가 만드는 World의 Subsystem 목록이다(설정 목록 + GameplayWorldSubsystem). World가
     // Shutdown까지 Span을 쥐므로 client가 소유한다.
@@ -71,6 +76,16 @@ struct GameInstanceConfig {
     TypeId localPlayerType;
     // 맵이 GameDirector 타입을 정하지 않을 때의 프로젝트 기본이다(비면 GameDirector — 19.3절).
     TypeId defaultDirectorType;
+    // 위 세 클래스의 이름 칸이다(프로젝트 설정 값 — 타입 도구 이름 또는 TypeId 텍스트,
+    // Docs/Design/EngineRuntime 40장 ERD133, UE FSoftClassPath). OnEngineStart가 GameInstance를
+    // 만들기 전에 엔진 TypeRegistry로 해석한다(Base: GameInstance·LocalPlayer·GameDirector,
+    // `none`은 기본 클래스). 같은 클래스의 TypeId 칸과 이름 칸이 함께 차 있으면 InvalidArgument,
+    // 미등록 NotFound, 이름 형식·클래스 아님·Base 파생 아님 InvalidArgument이고 Error
+    // 로그(칸·값·이유)와 함께 엔진 초기화가 실패한다(ERD134 — 기본 클래스로 대신하지 않는다). 비면
+    // TypeId 칸을 쓴다.
+    StringView gameInstanceClass;
+    StringView localPlayerClass;
+    StringView defaultDirectorClass;
     NetMode netMode = NetMode::Standalone;
     Span<const GameInstanceSubsystemType> subsystems;
     Span<const LocalPlayerSubsystemType> localPlayerSubsystems;

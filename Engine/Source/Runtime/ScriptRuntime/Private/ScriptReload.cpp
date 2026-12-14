@@ -480,6 +480,8 @@ ScriptRuntime::ReloadModules(Span<const sparks::BytecodeModule* const> modules,
 
     // Tick 중지가 풀린 instance를 알린다(a-D7 — World가 외부 Tick을 되살린다).
     NotifyTickStates();
+    // Start가 없어져 실행이 취소된 객체의 Start를 끝낸다(32.9절 b2-D4 — 엔진 Start 보류가 풀린다).
+    SettleStarts();
     Log::Info(LogScriptReload,
               "Sparks reload applied: {Modules} modules, {Instances} instances, {Cancelled} "
               "cancelled executions, {Restarted} restarted starts, {Revisions} class revisions, "

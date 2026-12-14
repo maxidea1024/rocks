@@ -17,8 +17,9 @@
 // ScriptSession reload(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.4절 EI6a2 — a-D6·a-D7, 32.7절
 // EI6b1)의 시험이다: World에서 요청하면 프레임 끝에 적용된다(그 프레임 Tick은 옛 본문, 다음 프레임
 // 새 본문), 묶이지 않은 session은 BindWorld가 묶기 전에 적용한다, fault로 멈춘 외부 Tick이 reload
-// 뒤 되살아난다, 기본값 변경(R2)은 World Actor의 revision을 바꾼다, 거부는 이전 revision을 두고
-// 결과·관찰자·로그로 알린다.
+// 뒤 되살아난다, 기본값 변경(R2)은 World Actor의 revision을 바꾼다, 수명 hook·`@tick` 변경(32.9절
+// EI6b2)은 외부 Tick 등록·설정을 새 revision에 맞춘다, 거부는 이전 revision을 두고 결과·관찰자·
+// 로그로 알린다.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using namespace rocks::test::script_world;
@@ -90,15 +91,13 @@ constexpr StringView ProgramDefault = R"(class Walker : Actor {
 }
 )";
 
-// `on Start`를 더한 revision이다(수명 hook 변경 — EI6b2라 거부).
-constexpr StringView ProgramHook = R"(class Walker : Actor {
+// 노출 이벤트를 더한 revision이다(EI6b3이라 거부).
+constexpr StringView ProgramEvent = R"(class Walker : Actor {
     var Steps: int = 0;
     var Zero: int = 0;
     var Fail = false;
 
-    on Start() {
-        Steps = Steps + 100;
-    }
+    event Rang(count: int32);
 
     on Tick() {
         Steps = Steps + Step();
@@ -113,11 +112,51 @@ constexpr StringView ProgramHook = R"(class Walker : Actor {
 }
 )";
 
+// `on Tick`을 지운 revision이다(EI6b2).
+constexpr StringView ProgramNoTick = R"(class Walker : Actor {
+    var Steps: int = 0;
+    var Zero: int = 0;
+    var Fail = false;
+
+    fn Step(): int {
+        return 1;
+    }
+}
+)";
+
+// Tick에 `@tick` Interval을 준 revision이다(EI6b2).
+constexpr StringView ProgramSlow = R"(class Walker : Actor {
+    var Steps: int = 0;
+    var Zero: int = 0;
+    var Fail = false;
+
+    @tick(Interval: 0.5)
+    on Tick() {
+        Steps = Steps + Step();
+        if (Fail) {
+            Steps = Math.Div(Steps, Zero);
+        }
+    }
+
+    fn Step(): int {
+        return 1;
+    }
+}
+)";
+
 constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Walker", "id": "00000000000000000000000000000c01", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Walker.Steps", "id": "00000000000000000000000000000c11", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Walker.Zero", "id": "00000000000000000000000000000c12", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Walker.Fail", "id": "00000000000000000000000000000c13", "aliases": [], "retired": false }
+] })json";
+
+constexpr StringView EventManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Walker", "id": "00000000000000000000000000000c01", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Walker.Steps", "id": "00000000000000000000000000000c11", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Walker.Zero", "id": "00000000000000000000000000000c12", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Walker.Fail", "id": "00000000000000000000000000000c13", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Walker.Rang", "id": "00000000000000000000000000000c14", "aliases": [], "retired": false }
 ] })json";
 
 constexpr TypeId WalkerType{0, 0xc01};
@@ -145,8 +184,8 @@ void ObserveReload(void* context, const ScriptSessionReload& result) noexcept {
 struct Fixture {
     Fixture() noexcept
         : types(allocator), modules(types, allocator), schema(allocator), first(allocator),
-          second(allocator), defaults(allocator), hook(allocator), session(allocator),
-          reason(allocator) {
+          second(allocator), defaults(allocator), event(allocator), noTick(allocator),
+          slow(allocator), session(allocator), reason(allocator) {
         prepared = Prepare();
     }
 
@@ -176,12 +215,15 @@ struct Fixture {
         v1 = first.Build(schema.View(), ProgramV1, "Main.spark", Manifest);
         v2 = second.Build(schema.View(), ProgramV2, "Main.spark", Manifest);
         changed = defaults.Build(schema.View(), ProgramDefault, "Main.spark", Manifest);
-        hooked = hook.Build(schema.View(), ProgramHook, "Main.spark", Manifest);
-        if (v1 == nullptr || v2 == nullptr || changed == nullptr || hooked == nullptr) {
-            return FailWith("compile", v1 == nullptr        ? first.FirstDiagnostic()
-                                       : v2 == nullptr      ? second.FirstDiagnostic()
-                                       : changed == nullptr ? defaults.FirstDiagnostic()
-                                                            : hook.FirstDiagnostic());
+        evented = event.Build(schema.View(), ProgramEvent, "Main.spark", EventManifest);
+        untick = noTick.Build(schema.View(), ProgramNoTick, "Main.spark", Manifest);
+        slowed = slow.Build(schema.View(), ProgramSlow, "Main.spark", Manifest);
+        const Compiled* const all[] = {&first, &second, &defaults, &event, &noTick, &slow};
+        const sparks::BytecodeModule* const built[] = {v1, v2, changed, evented, untick, slowed};
+        for (usize at = 0; at < sizeof(built) / sizeof(built[0]); ++at) {
+            if (built[at] == nullptr) {
+                return FailWith("compile", all[at]->FirstDiagnostic());
+            }
         }
 
         session.SetReloadObserver(&ObserveReload, &observed);
@@ -240,6 +282,13 @@ struct Fixture {
         return true;
     }
 
+    // Actor의 저장된 Tick 간격이다(닿지 못하면 -1).
+    double Interval(ObjectHandle actor) noexcept {
+        auto read = world->With<Actor>(
+            actor, [](Actor& value) noexcept { return value.GetTickSettings().intervalSeconds; });
+        return read ? read.Value() : -1.0;
+    }
+
     int64 Steps(ObjectHandle object) noexcept {
         FieldValue value(allocator);
         const PathStep step{StepsId};
@@ -264,11 +313,15 @@ struct Fixture {
     Compiled first;
     Compiled second;
     Compiled defaults;
-    Compiled hook;
+    Compiled event;
+    Compiled noTick;
+    Compiled slow;
     const sparks::BytecodeModule* v1 = nullptr;
     const sparks::BytecodeModule* v2 = nullptr;
     const sparks::BytecodeModule* changed = nullptr;
-    const sparks::BytecodeModule* hooked = nullptr;
+    const sparks::BytecodeModule* evented = nullptr;
+    const sparks::BytecodeModule* untick = nullptr;
+    const sparks::BytecodeModule* slowed = nullptr;
     ScriptSession session;
     UniquePtr<World> world;
     StringBuilder<256> reason;
@@ -390,7 +443,67 @@ TEST(ScriptWorld_ReloadRevisionInWorld) {
     CHECK(logs.Warnings() == 0);
 }
 
-// 거부: 수명 hook을 바꾼 revision은 Unsupported(원인 — EI6b2, 관찰자·Error 로그)이고 이전
+// 수명 hook·`@tick` 변경(32.9절 EI6b2): Tick을 지운 revision은 프레임 끝에 외부 Tick 등록을 빼고,
+// 되살린 revision은 다시 등록한다(그 프레임은 돌지 않고 다음 프레임부터). `@tick` Interval은 바꾸지
+// 않은 저장 값을 따라가고, 실행 중 바꾼 값은 둔다.
+TEST(ScriptWorld_ReloadHookRevision) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Open());
+    World& world = *fixture.world;
+    const uint32 base = world.Stats().ticks.registered;
+    auto walker = world.SpawnActor(WalkerType);
+    REQUIRE(walker);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.StepsAre(walker.Value(), 1));
+    CHECK(world.Stats().ticks.registered == base + 1);
+
+    REQUIRE(fixture.Request(fixture.untick));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.session.LastReload().error == ErrorCode::None);
+    CHECK(fixture.session.LastReload().report.typeRevisions == 1);
+    CHECK(fixture.session.LastReload().report.replacedObjects == 1);
+    CHECK(fixture.StepsAre(walker.Value(), 2));
+    CHECK(world.Stats().ticks.registered == base);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.StepsAre(walker.Value(), 2));
+
+    REQUIRE(fixture.Request(fixture.v1));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.session.LastReload().error == ErrorCode::None);
+    CHECK(world.Stats().ticks.registered == base + 1);
+    CHECK(fixture.StepsAre(walker.Value(), 2));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.StepsAre(walker.Value(), 3));
+
+    // `@tick` Interval: 저장 값(기본 0)이 옛 실효값이라 새 값을 따라간다. 새 Actor도 같다.
+    REQUIRE(fixture.Request(fixture.slowed));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.session.LastReload().error == ErrorCode::None);
+    CHECK(fixture.Interval(walker.Value()) == 0.5);
+    CHECK(world.Stats().ticks.registered == base + 1);
+    auto other = world.SpawnActor(WalkerType);
+    REQUIRE(other);
+    CHECK(fixture.Interval(other.Value()) == 0.5);
+
+    // 실행 중 바꾼 값은 둔다. 바꾸지 않은 Actor는 지정이 빠지면 기본값으로 돌아간다.
+    REQUIRE(world.SetTickInterval(walker.Value(), 0.25));
+    REQUIRE(fixture.Request(fixture.v1));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.session.LastReload().error == ErrorCode::None);
+    CHECK(fixture.session.LastReload().report.replacedObjects == 2);
+    CHECK(fixture.Interval(walker.Value()) == 0.25);
+    CHECK(fixture.Interval(other.Value()) == 0.0);
+    CHECK(world.Stats().ticks.registered == base + 2);
+    const int64 steps = fixture.Steps(other.Value());
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.StepsAre(other.Value(), steps + 1));
+    CHECK(fixture.types.Stats().retiredTypes == 0);
+    CHECK(logs.Warnings() == 0);
+}
+
+// 거부: 노출 이벤트를 더한 revision은 Unsupported(원인 — EI6b3, 관찰자·Error 로그)이고 이전
 // revision이 돈다. 요청은 비워져 다음 프레임에 되풀이하지 않는다. 빈 요청·모듈 목록 변경도
 // 거부한다.
 TEST(ScriptWorld_ReloadRefusalKeepsRevision) {
@@ -400,12 +513,13 @@ TEST(ScriptWorld_ReloadRefusalKeepsRevision) {
     REQUIRE(fixture.Open());
     auto walker = fixture.world->SpawnActor(WalkerType);
     REQUIRE(walker);
-    REQUIRE(fixture.Request(fixture.hooked));
+    REQUIRE(fixture.Request(fixture.evented));
     REQUIRE(fixture.Tick());
     CHECK(fixture.observed.count == 1);
     CHECK(fixture.observed.error == ErrorCode::Unsupported);
-    CHECK(fixture.session.LastReload().reason.Find(
-              "EI6b2 handles that", StringComparison::CaseSensitive) != StringView::NotFound);
+    CHECK(fixture.session.LastReload().reason.Find("EI6b3 handles their revision",
+                                                   StringComparison::CaseSensitive) !=
+          StringView::NotFound);
     CHECK(!fixture.session.ReloadPending());
     REQUIRE(fixture.Tick());
     CHECK(fixture.observed.count == 1);

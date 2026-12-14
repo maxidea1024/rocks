@@ -67,6 +67,34 @@ TEST(RendererSettings_ShadowCacheDefaultsAndCsmCaching) {
     CHECK(render::ShadowCacheSettingsFromCVars().csmCaching);
 }
 
+// 실시간 sky light capture 시간 분할(43.5e절 BW4)은 켬·2면이 기본(UE 기본)이고 범위 안 값을 따른다.
+TEST(RendererSettings_SkyLightTimeSliceDefaultsAndAssignment) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        const render::SkyLightTimeSliceSettings slice =
+            render::SkyLightTimeSliceSettingsFromCVars();
+        CHECK(slice.enabled);
+        CHECK(slice.facesPerFrame == render::SkyLightTimeSliceDefaultFacesPerFrame);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.sky_light.real_time_capture.time_slice", "0"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.sky_light.real_time_capture.faces_per_frame", "6"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    const render::SkyLightTimeSliceSettings slice = render::SkyLightTimeSliceSettingsFromCVars();
+    CHECK(!slice.enabled);
+    CHECK(slice.facesPerFrame == 6);
+}
+
 // depth prepass는 기본 켬이고 0을 주면 끈다.
 TEST(RendererSettings_DepthPrepassDefaultsOnAndCanBeTurnedOff) {
     {

@@ -14,6 +14,41 @@ namespace rocks {
 
 namespace {
 
+// 클래스 Tick 기본값의 단계다(범위 밖은 읽기 계약 위반).
+TickPhase ExternalTickPhaseOf(ExternalTickPhase phase) noexcept {
+    switch (phase) {
+    case ExternalTickPhase::PrePhysics:
+        return TickPhase::PrePhysics;
+    case ExternalTickPhase::PostPhysics:
+        return TickPhase::PostPhysics;
+    case ExternalTickPhase::PreRender:
+        return TickPhase::PreRender;
+    case ExternalTickPhase::Count:
+        break;
+    }
+
+    platform::Fatal("World read an out-of-range external tick phase");
+}
+
+// 클래스 지정이 만드는 phase·interval·priority다: 지정하지 않은 값은 TickSettings 기본값이다
+// (ScriptRuntime 28장 32.9절 b2-D3 — 엔진 C++ 클래스는 이 세 기본값을 바꾸지 않는다).
+TickSettings ExternalRevisionTicksOf(const ExternalTickDefaults& defaults) noexcept {
+    TickSettings settings;
+    if ((defaults.set & ExternalTickPhaseSet) != 0) {
+        settings.phase = ExternalTickPhaseOf(defaults.phase);
+    }
+
+    if ((defaults.set & ExternalTickIntervalSet) != 0) {
+        settings.intervalSeconds = defaults.intervalSeconds;
+    }
+
+    if ((defaults.set & ExternalTickPrioritySet) != 0) {
+        settings.priority = defaults.priority;
+    }
+
+    return settings;
+}
+
 const char* ExternalHookName(ExternalLifecycleHook hook) noexcept {
     switch (hook) {
     case ExternalLifecycleHook::Awake:
@@ -90,19 +125,7 @@ void World::ApplyExternalTickDefaults(const Object& value, ObjectHandle object,
 
     TickSettings changed = settings;
     if ((defaults.set & ExternalTickPhaseSet) != 0) {
-        switch (defaults.phase) {
-        case ExternalTickPhase::PrePhysics:
-            changed.phase = TickPhase::PrePhysics;
-            break;
-        case ExternalTickPhase::PostPhysics:
-            changed.phase = TickPhase::PostPhysics;
-            break;
-        case ExternalTickPhase::PreRender:
-            changed.phase = TickPhase::PreRender;
-            break;
-        case ExternalTickPhase::Count:
-            platform::Fatal("World read an out-of-range external tick phase");
-        }
+        changed.phase = ExternalTickPhaseOf(defaults.phase);
     }
 
     if ((defaults.set & ExternalTickIntervalSet) != 0) {
@@ -379,6 +402,115 @@ Result<void> World::RestoreExternalTicks(ObjectHandle object) noexcept {
     }
 
     if (cleared.Value()) {
+        RefreshTicks(object);
+    }
+
+    return Result<void>::Success();
+}
+
+template <class Target>
+uint16 World::ReviseExternalTicks(Target& value, ObjectHandle object,
+                                  const ExternalTickDefaults& previous) noexcept {
+    // 함수표는 타입 레코드에 있고 그 타입의 객체가 사는 동안 해제되지 않는다.
+    const TypeLease type = value.GetType();
+    const TickSettings before = ExternalRevisionTicksOf(previous);
+    const TickSettings after = ExternalRevisionTicksOf(type.Ops().externalInstance.tickDefaults);
+    const TickSettings stored = value.tickSettings_;
+    TickSettings changed = stored;
+    if (stored.phase == before.phase) {
+        changed.phase = after.phase;
+    }
+
+    if (stored.intervalSeconds == before.intervalSeconds) {
+        changed.intervalSeconds = after.intervalSeconds;
+    }
+
+    if (stored.priority == before.priority) {
+        changed.priority = after.priority;
+    }
+
+    const bool differs = changed.phase != stored.phase ||
+                         changed.intervalSeconds != stored.intervalSeconds ||
+                         changed.priority != stored.priority;
+    if (differs && !IsValidTickSettings(changed)) {
+        LogContextScope context("World", Name());
+        Log::Warning(LogWorld,
+                     "The new revision of {Type} (object #{Slot}) gives tick defaults that do not "
+                     "make valid tick settings (phase {Phase}, interval {Interval}); the object "
+                     "keeps its own (phase {OwnPhase}, interval {OwnInterval}) ({Code})",
+                     StringView(type.Schema().toolName.Data(), type.Schema().toolName.Size()),
+                     object.slot, TickPhaseName(changed.phase), changed.intervalSeconds,
+                     TickPhaseName(stored.phase), stored.intervalSeconds,
+                     DiagExternalTickDefaultsInvalid);
+    } else if (differs) {
+        // 생성 setter로 쓴다(변경 통지 하나). 다시 등록은 호출자가 바로 한다(편집 효과는 잡아
+        // 둔다).
+        const bool held = value.HoldEditEffect(EditEffect::Ticks);
+        auto assigned = value.AssignTickSettings(changed);
+        if (!held) {
+            value.ReleaseEditEffect(EditEffect::Ticks);
+        }
+
+        if (!assigned) {
+            LogContextScope context("World", Name());
+            Log::Warning(LogWorld,
+                         "Object #{Slot} could not take the tick defaults of its new type revision "
+                         "({Error})",
+                         object.slot, ErrorCodeName(assigned.Error()));
+        }
+    }
+
+    return ExternalHooksOf(value);
+}
+
+Result<void> World::ApplyExternalRevision(ObjectHandle object,
+                                          const ExternalTickDefaults& previous) noexcept {
+    ObjectAccessScope scope(Access());
+    if (ActorRecord* record = FindActorRecord(object)) {
+        if (record->state == ActorState::PendingDestroy) {
+            return Result<void>::Success();
+        }
+
+        auto hooks = With<Actor>(object, [&](Actor& value) noexcept {
+            return ReviseExternalTicks(value, object, previous);
+        });
+        record = FindActorRecord(object);
+        if (!hooks || record == nullptr) {
+            return Result<void>::Failure(ErrorCode::Destroyed);
+        }
+
+        // 깨기 전이면 Awake가 지금 타입에서 읽는다.
+        if (record->awake) {
+            record->externalHooks = hooks.Value();
+        }
+
+        RefreshTicks(object);
+        return Result<void>::Success();
+    }
+
+    auto revised = With<Component>(object, [&](Component& value) noexcept {
+        if (value.world_ != this) {
+            return Result<bool>::Failure(ErrorCode::StaleHandle);
+        }
+
+        if (value.state_ == ComponentState::PendingDestroy) {
+            return Result<bool>::Success(false);
+        }
+
+        const uint16 hooks = ReviseExternalTicks(value, object, previous);
+        if (value.awake_) {
+            value.externalHooks_ = hooks;
+        }
+
+        return Result<bool>::Success(true);
+    });
+    if (!revised) {
+        return Result<void>::Failure(revised.Error() == ErrorCode::Destroyed
+                                         ? ErrorCode::Destroyed
+                                         : ErrorCode::StaleHandle);
+    }
+
+    if (revised.Value()) {
         RefreshTicks(object);
     }
 
