@@ -9,6 +9,8 @@
 #include <Ai/Perception/AiSenseConfigHearing.h>
 #include <Ai/Perception/AiSenseConfigPrediction.generated.h>
 #include <Ai/Perception/AiSenseConfigPrediction.h>
+#include <Ai/Perception/AiSenseConfigSight.generated.h>
+#include <Ai/Perception/AiSenseConfigSight.h>
 #include <Ai/Perception/AiSenseConfigTeam.generated.h>
 #include <Ai/Perception/AiSenseConfigTeam.h>
 #include <Ai/Perception/AiSenseConfigTouch.generated.h>
@@ -16,6 +18,7 @@
 #include <Ai/Perception/AiSenseDamage.h>
 #include <Ai/Perception/AiSenseHearing.h>
 #include <Ai/Perception/AiSensePrediction.h>
+#include <Ai/Perception/AiSenseSight.h>
 #include <Ai/Perception/AiSenseTeam.h>
 #include <Ai/Perception/AiSenseTouch.h>
 #include <Core/Algorithms.h>
@@ -83,12 +86,7 @@ Result<void> AiPerceptionSystem::Initialize(World& world) noexcept {
     world_ = &world;
     // 설정(9.7절): 설정 문맥이 없으면 기본 상수다.
     const AiSettings* settings = AiSettings::Find(world);
-    const AiSettings defaults;
-    const AiSettings& values = settings != nullptr ? *settings : defaults;
-    forgetStaleActors_ = values.forgetStaleActors;
-    perceptionAgingRate_ = values.perceptionAgingRate;
-    hearingSpeedOfSoundSq_ = values.hearingSpeedOfSoundSq;
-    sightCollisionChannel_ = values.defaultSightCollisionChannel;
+    settings_ = settings != nullptr ? *settings : AiSettings();
 
     if (auto registered = RegisterBuiltInSenses(); !registered) {
         return registered;
@@ -141,8 +139,9 @@ void AiPerceptionSystem::Deinitialize(World& world) noexcept {
 }
 
 Result<void> AiPerceptionSystem::RegisterBuiltInSenses() noexcept {
-    // 내장 감각 순서다(Docs/Design/AiRuntime 9.9절 — sight는 AI5c가 맨 앞에 더한다).
+    // 내장 감각 순서다(Docs/Design/AiRuntime 9.9절 — Sight 0 … Prediction 5).
     const AiSenseTypeInfo builtIns[] = {
+        AiSenseTypeInfo::Of<AiSenseSight, AiSenseConfigSight>(AiSenseSight::SenseTypeName),
         AiSenseTypeInfo::Of<AiSenseHearing, AiSenseConfigHearing>(AiSenseHearing::SenseTypeName),
         AiSenseTypeInfo::Of<AiSenseDamage, AiSenseConfigDamage>(AiSenseDamage::SenseTypeName),
         AiSenseTypeInfo::Of<AiSenseTouch, AiSenseConfigTouch>(AiSenseTouch::SenseTypeName),
@@ -739,8 +738,8 @@ void AiPerceptionSystem::OnTick(World& world, const TickContext& context) noexce
     bool aged = false;
     if (nextStimuliAgingTick_ <= currentTime_) {
         const float late = static_cast<float>(currentTime_ - nextStimuliAgingTick_);
-        aged = AgeStimuli(perceptionAgingRate_ + late);
-        nextStimuliAgingTick_ = currentTime_ + static_cast<double>(perceptionAgingRate_);
+        aged = AgeStimuli(settings_.perceptionAgingRate + late);
+        nextStimuliAgingTick_ = currentTime_ + static_cast<double>(settings_.perceptionAgingRate);
     }
 
     bool needsUpdate = false;
