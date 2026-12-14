@@ -480,6 +480,7 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     // Deferred 조명 pass(25.4절 RS2b): 엔진 집합이 Deferred를 쿠킹했을 때만 열린다(NotFound면
     // Deferred view를 만날 때 알린다).
     DeferredLightingShaders deferred;
+    DeferredLightingShaders defaultLit;
     bool deferredOpen = false;
     // 반사 합성 pass(34.2절 RS10a)는 같은 원문이라 함께 쿠킹된다(둘 다 있어야 Deferred가 열린다).
     DeferredLightingShaders reflection;
@@ -499,6 +500,14 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
             }
 
             return Result<void>::Failure(reflected.Error());
+        }
+
+        // 이전 쿠킹에는 전용 진입점이 없으므로 기존 범용 셰이더를 유지한다.
+        if (auto simple =
+                OpenDeferredLighting(*allocator_, shaders, slots, desc_.clearCoatBottomNormal,
+                                     desc_.irisNormal, defaultLit, DeferredDefaultLitPixelType);
+            !simple && simple.Error() != ErrorCode::NotFound) {
+            return simple;
         }
 
         deferredOpen = true;
@@ -770,6 +779,7 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     sceneColorCopy_ = Move(sceneColorCopy);
     translucencyCompose_ = Move(translucencyCompose);
     deferredLighting_ = Move(deferred);
+    defaultLitLighting_ = Move(defaultLit);
     reflectionEnvironment_ = Move(reflection);
     screenSpaceReflections_ = Move(ssr);
     screenSpaceReflectionsOpen_ = ssrOpen;
@@ -1547,6 +1557,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     lightGrid_ = LightGridPipelines{};
     instanceCulling_ = InstanceCullingPipelines{};
     deferredLighting_ = DeferredLightingShaders{};
+    defaultLitLighting_ = DeferredLightingShaders{};
     reflectionEnvironment_ = DeferredLightingShaders{};
     screenSpaceReflections_ = ScreenSpaceReflectionShaders{};
     screenSpaceReflectionsOpen_ = false;
@@ -3029,9 +3040,15 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
     const bool cubeReady = !buffers.skyCube.IsNull() && !buffers.skyIrradiance.IsNull() &&
                            ready(buffers.skyCube) && ready(buffers.skyIrradiance) &&
                            buffers.skyCubeSize == frame.resolution;
-    const bool recapture = frame.present && !sceneCapture &&
-                           (frame.desc.realTimeCapture || !cubeReady ||
-                            !SameSkyLightCapture(buffers.skyCaptured, frame.desc));
+    // 실시간 하늘의 고정 노출과 capture 위치는 카메라에 종속되지 않는다.
+    // 광원·안개·대기 변경은 같은 장면 변경 번호에 반영된다.
+    const uint64 captureRevision = renderer_->PathTracingInvalidation();
+    const bool refreshSky =
+        frame.desc.realTimeCapture &&
+        (!desc_.reuseUnchangedSkyCapture || buffers.skyCaptureRevision != captureRevision);
+    const bool recapture =
+        frame.present && !sceneCapture &&
+        (refreshSky || !cubeReady || !SameSkyLightCapture(buffers.skyCaptured, frame.desc));
     // 지정 cube(30.3절 RS7b5b)는 게임 lane이 Ready만 보낸다 — 아니면 계약 밖이라 그 handle에
     // Warning 한 번 뒤 sky light 없음으로 둔다. 다시 찍을 때만 import한다.
     const bool specified =
@@ -3207,6 +3224,7 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
             buffers.skyIrradiance = irradianceHandle.Value();
             buffers.skyCubeSize = frame.resolution;
             buffers.skyCaptured = frame.desc;
+            buffers.skyCaptureRevision = captureRevision;
             out.cube = captured.Value().convolved;
             out.irradiance = captured.Value().irradiance;
         } else {
@@ -6505,8 +6523,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             lighting.viewRectMin = view.view.viewRectMin;
             lighting.renderSize = view.view.renderSize;
             lighting.bindings = &bindings;
+            constexpr uint32 simpleModels = (1u << static_cast<uint32>(ShadingModel::DefaultLit)) |
+                                            (1u << static_cast<uint32>(ShadingModel::Unlit));
+            const bool simple = defaultLitLighting_.resourceMap && output.shadingModelMask != 0 &&
+                                (output.shadingModelMask & ~simpleModels) == 0 &&
+                                output.gbufferD.IsNull();
+            const auto& directLighting = simple ? defaultLitLighting_ : deferredLighting_;
             if (auto added =
-                    AddDeferredLightingPass(graph, cache, *shaders_, deferredLighting_, lighting);
+                    AddDeferredLightingPass(graph, cache, *shaders_, directLighting, lighting);
                 !added) {
                 return added;
             }

@@ -34,6 +34,7 @@ render::RendererGpuDesc DescribeGpu(render::EngineRenderResources& resources, bo
     render::RendererGpuDesc desc;
     desc.builtinResources = &resources.Builtins();
     desc.screenSpaceReflectionTemporal = room;
+    desc.reuseUnchangedSkyCapture = room;
     desc.voxelConeTracing = render::VoxelConeTracingSettingsFromCVars();
     desc.voxelConeTracing.relightBudget = 8;
     desc.voxelConeTracing.directional = true;

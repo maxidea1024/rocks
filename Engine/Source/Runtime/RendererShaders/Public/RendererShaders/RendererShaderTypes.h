@@ -38,6 +38,7 @@ ROCKS_SHADER_TYPE_NAME(GBufferPixelType, "GBufferPixel");
 // 타입, 렌더 경로 Deferred일 때만). VS는 엔진 FullscreenTriangleVertex, 파라미터는
 // View·DeferredLighting, 출력은 SceneColor 가산이다.
 ROCKS_SHADER_TYPE_NAME(DeferredLightingPixelType, "DeferredLightingPixel");
+ROCKS_SHADER_TYPE_NAME(DeferredDefaultLitPixelType, "DeferredDefaultLitPixel");
 // Deferred 반사 합성 PS(34.2절 RS10a — 같은 원문의 둘째 진입점, UE ReflectionEnvironmentAndSky):
 // sky light·반사 capture(RS10b부터 SSR)를 조명 pass 뒤 장면 색에 가산한다. 파라미터·퍼뮤테이션은
 // DeferredLightingPixel과 같다.

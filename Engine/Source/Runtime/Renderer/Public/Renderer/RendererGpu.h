@@ -385,6 +385,8 @@ struct RendererGpuDesc {
     // SSR 시간 필터를 시간 AA view에도 돌리는가다(34.2절 RS10c — UE r.SSR.Temporal 기본 0: 시간
     // AA가 아닌 view만).
     bool screenSpaceReflectionTemporal = false;
+    // 실시간 대기·안개 capture의 입력이 장면 변경으로만 달라지는 경우에만 켠다.
+    bool reuseUnchangedSkyCapture = false;
     // VoxelConeTracing 설정이다(36.5절 VC2b — 호스트가 VoxelConeTracingSettingsFromCVars로 채운다).
     // view가 GI VoxelConeTracing을 요청하면 이 배치로 voxel화한다.
     VoxelConeTracingSettings voxelConeTracing{};
@@ -776,6 +778,7 @@ private:
         uint32 reflectionArrayCubes = 0;
         uint32 reflectionArraySize = 0;
         RenderSkyLightDesc skyCaptured;
+        uint64 skyCaptureRevision = 0;
         // subsurface profile atlas(32.6.10절 RS9b1b2b — export handle, 그 높이, 올린 값의 cache
         // revision)다. 값은 렌더러 전역이고 장면마다 텍스처 하나다(한 그래프에 장면 여럿 — 장면마다
         // 자기 handle을 import한다).
@@ -1276,6 +1279,7 @@ private:
     uint32 refusedMaxAnisotropy_ = 0;
     // Deferred 조명 pass 셰이더(25.4절 — 엔진 집합에 Deferred가 없으면 열리지 않는다)다.
     DeferredLightingShaders deferredLighting_;
+    DeferredLightingShaders defaultLitLighting_;
     // Deferred 반사 합성 pass(34.2절 RS10a — deferredLightingOpen_과 같이 열린다)다.
     DeferredLightingShaders reflectionEnvironment_;
     // screen-space 반사 PS(34.2절 RS10b — Deferred와 같이 쿠킹된다)다.
