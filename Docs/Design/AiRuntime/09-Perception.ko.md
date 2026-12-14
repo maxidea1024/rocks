@@ -25,8 +25,8 @@ Gameplay `Gameplay/Ai/`에 둔다(AID50 — `AiController`가 구현한다).
   - `static TeamAttitude Attitude(GenericTeamId a, GenericTeamId b)`: 판정 함수로 계산한다. 판정 함수가 비었으면 Neutral(UE).
   - `static void SetAttitudeSolver(TeamAttitudeSolver)`·`ResetAttitudeSolver()`(UE): `TeamAttitudeSolver = TeamAttitude (*)(GenericTeamId, GenericTeamId) noexcept`. 기본 판정은 다르면 Hostile, 같으면 Friendly(UE `DefaultTeamAttitudeSolver` — NoTeam끼리도 Friendly). 판정 함수는 프로세스 하나에 하나이고 atomic 포인터다(AID51). 게임 모듈이 시작할 때 건다.
   - `static GenericTeamId TeamIdentifier(World&, ObjectHandle actor)`(UE `GetTeamIdentifier`): actor가 `IGenericTeamAgent`면 그 `TeamId()`, 아니면(없음·죽음 포함) NoTeam.
-  - `static TeamAttitude Attitude(World&, ObjectHandle a, ObjectHandle b)`(UE `GetAttitude(const AActor*, const AActor*)`): a가 agent가 아니거나 b가 살아 있지 않으면 Neutral, 아니면 `a.TeamAttitudeTowards(b)`.
-- **`IGenericTeamAgent`**(`ROCKS_INTERFACE(NativeOnly)`, UE `IGenericTeamAgentInterface`): `virtual void SetTeamId(GenericTeamId)`(기본 아무것도 안 함), `virtual GenericTeamId TeamId() const`(기본 NoTeam), `virtual TeamAttitude TeamAttitudeTowards(const Actor& other) const`(기본: other가 agent면 `Attitude(TeamId(), other.TeamId())`, 아니면 Neutral — UE).
+  - `static TeamAttitude Attitude(World&, ObjectHandle a, ObjectHandle b)`(UE `GetAttitude(const AActor*, const AActor*)`): a가 agent가 아니거나 b가 살아 있지 않으면 Neutral, 아니면 `a.TeamAttitudeTowards(world, b)`.
+- **`IGenericTeamAgent`**(`ROCKS_INTERFACE(NativeOnly)`, UE `IGenericTeamAgentInterface`): `virtual void SetTeamId(GenericTeamId)`(기본 아무것도 안 함), `virtual GenericTeamId TeamId() const`(기본 NoTeam), `virtual TeamAttitude TeamAttitudeTowards(World&, ObjectHandle other) const`(기본: other가 살아 있는 agent면 `Attitude(TeamId(), other.TeamId())`, 아니면 Neutral — UE. interface 찾기가 Borrow를 받으므로 UE `const AActor&` 대신 handle이다).
 - **`AiController`**가 구현한다(UE `AAIController::TeamID` — native 필드 `teamId_`, NoTeam). `SetTeamId`는 값만 바꾼다(UE도 perception에 알리지 않는다 — `@todo`).
 
 ### 9.3 Actor 시점·target 위치·속도(AI5a)
@@ -194,3 +194,16 @@ Ai `Ai/Perception/`에 둔다. 로그 범주 `LogAiPerception`.
 | `AiSenseSight_Basic` | 보임·벽 뒤 안 보임·lose 반경·주변 시야각·near clipping·back offset·affiliation |
 | `AiSenseSight_Budget` | `maxTracesPerTick`으로 나뉜 처리, 범위 안·밖 엇갈림 |
 | `AiSenseSight_AutoSuccessAndInterface` | 마지막 본 위치 자동 성공, `IAiSightTarget`(component·Actor), 원천 해제 때 실패 자극, 잊기 |
+
+### 9.17 AI5a 구현 세부
+
+구현(개정 27)에서 정한 것이다.
+
+- **파일**: Gameplay `Gameplay/Ai/TeamAttitude.h`·`GenericTeamId.h`·`IGenericTeamAgent.h`·`IAiPerceptionListener.h`, 구현 `Private/Ai/GenericTeamId.cpp`(판정 함수 칸은 `constinit platform::Atomic<TeamAttitudeSolver>` — Acquire 읽기·Release 쓰기), 눈 시점·시야 `Private/ControllerSight.cpp`. World `World/ActorPlayObserver.h`. Ai `Ai/AiPerceptionDefaults.h`, 로그 범주 `LogAiPerception`("AiPerception" — `Private/AiLog.h`).
+- **interface 판정**: `ObjectCast`가 Borrow를 받으므로 `TeamAttitudeTowards`는 `(World&, ObjectHandle other)`다(9.2절). `GenericTeamId::Attitude(World&, a, b)`는 a를 빌린 채 b를 다시 빌린다(다른 객체 — a와 b가 같으면 둘째 Borrow가 실패해 Neutral이다. UE는 Friendly).
+- **Pawn 눈 회전**: Controller가 있으면 그 control rotation, 없으면 root 회전(`Actor::ActorEyesViewPoint`)이다. `Pawn::TryGetViewRotation`(non-const)과 값은 같다.
+- **시야 공통부**: `Controller`의 protected `ProbeLineOfSight`(시점·첫 trace·Pawn·capsule·거리 검사 → `SightProbe::Visible`·`Hidden`·`Continue`)와 `IsSightBlocked`(조종 Pawn·대상 무시, trace 이름 `LineOfSight`)를 기반·AiController가 같이 쓴다. other가 살아 있는 Actor가 아니면 첫 trace 전에 거짓이다.
+- **AiController 옆 점**: 반경² / 거리² 비 검사는 거리가 0보다 클 때만 한다(UE는 0으로 나눠 무한대가 되어 옆을 본다 — 같은 결과). `losFlag`는 편집 표시 없는 `ROCKS_PROPERTY()`(UE `UPROPERTY()`), `skipExtraLosChecks`는 `Edit`이다.
+- **World 관찰자**: `ActorRecord::playObserved`가 Started를 보낸 Actor를 표시하고 정리(`DestroyActorNow`) 첫머리에서 Ending을 한 번 보낸다(관찰자를 나중에 끄면 Ending도 오지 않는다). 관찰자가 Actor를 파괴하면 그 Actor의 나머지 시작 처리를 건너뛴다. 자리 확인용 `CurrentActorPlayObserver()`·`CurrentNoiseHandler()`를 더했다(9.10절 `AlreadyRegistered` 판정).
+- **설정 검사**: 수 값 6개가 비유한이거나 aging·소리 속도·시간 조각·고중요도 거리·한계 중요도가 음수, 중요도 상한 ≤ 0, trace·질의 간격 < 1이면 Warning `AI settings rejected: perception values must be finite, not negative and trace and query counts at least one` 뒤 `InvalidArgument`. aging 0은 받는다(매 Tick aging).
+- **시험**: Gameplay `Tests/ControllerSightTests.cpp`(`GenericTeamId_Attitude`·`Actor_EyesViewPointTargetVelocity`·`Controller_LineOfSightTo`·`World_ActorPlayObserver`·`AiController_PerceptionLink`), Ai `Tests/AiPerceptionSettingsTests.cpp`(`AiSettings_PerceptionValidate`). 시야 시험은 PhysicsWorldSubsystem World에서 Visibility를 막는 상자로 가리고, 관찰자 줄마다 y를 띄워 capsule이 겹치지 않게 한다(설정 문맥 없는 World에서 Pawn capsule은 사용자 값이라 Visibility를 막는다 — 주어진 시점은 다른 capsule을 비킨다). `ActorsPerceptionUpdated` 호출은 AI5b 시험이 본다.

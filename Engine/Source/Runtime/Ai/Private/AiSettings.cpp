@@ -16,6 +16,26 @@ Result<void> AiSettings::Validate(const AiSettings& settings) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // perception 값(9.7절).
+    const bool finite = math::IsFinite(settings.perceptionAgingRate) &&
+                        math::IsFinite(settings.hearingSpeedOfSoundSq) &&
+                        math::IsFinite(settings.sightMaxTimeSlicePerTick) &&
+                        math::IsFinite(settings.sightHighImportanceQueryDistanceThreshold) &&
+                        math::IsFinite(settings.sightMaxQueryImportance) &&
+                        math::IsFinite(settings.sightLimitQueryImportance);
+    const bool negative = settings.perceptionAgingRate < 0.0f ||
+                          settings.hearingSpeedOfSoundSq < 0.0f ||
+                          settings.sightMaxTimeSlicePerTick < 0.0 ||
+                          settings.sightHighImportanceQueryDistanceThreshold < 0.0f ||
+                          settings.sightLimitQueryImportance < 0.0f;
+    if (!finite || negative || settings.sightMaxQueryImportance <= 0.0f ||
+        settings.sightMaxTracesPerTick < 1 || settings.sightMinQueriesPerTimeSliceCheck < 1) {
+        Log::Warning(LogAiPerception,
+                     "AI settings rejected: perception values must be finite, not negative and "
+                     "trace and query counts at least one");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     return Result<void>::Success();
 }
 

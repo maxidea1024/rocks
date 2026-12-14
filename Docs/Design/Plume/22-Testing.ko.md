@@ -12,10 +12,11 @@
 
 | 묶음 | 내용 | 판정 |
 |---|---|---|
-| VM 연산 | 연산마다 무작위 입력 1만 행 + 특수값(0, −0, ±inf, NaN, denormal, INT_MIN, INT_MAX)을 스칼라 C++ 기준 구현과 비교 | 산술 bitwise, 초월 함수 ulp 허용치(연산 표에 적음) |
-| VM 폭 | 같은 바이트코드를 SSE4.1·AVX2·스칼라 경로(x64), NEON·스칼라 경로(Arm64 CI)로 실행 | 같은 아키텍처 안 bitwise 동일, x64↔Arm64는 허용 오차(PUO2) |
-| VM 검증기 | 잘못된 register·범위 밖 상수·타입 섞임·끝 없는 명령열 | 실행 전 거부, 오류 코드 |
-| UE 대조 값 | 정수 나눗셈(0·INT_MIN/−1), 시드 난수 해시 식(`Seeded Random` 계열) | UE 5.8 식으로 만든 golden 표와 일치. `random`(UE는 batch별 xorwow 상태)은 대조하지 않고 분포·범위 성질로 시험 |
+| VM 연산 | 연산마다 무작위 입력 1만 행 + 특수값(0, −0, ±inf, NaN, denormal, INT_MIN, INT_MAX)을 7.12절 표를 그대로 옮긴 독립 스칼라 C++ 기준 구현과 비교. 초월 함수는 `DeterministicMath` double 값과 ulp 거리 | 산술 bitwise, 초월 함수는 7.13절 상한 |
+| VM 폭 | 같은 바이트코드를 스칼라·SSE2·AVX2(x64), 스칼라·NEON(Arm64 CI)로 실행. 고정 프로그램·입력의 출력 해시 golden | 모든 경로 bitwise 동일, 해시 golden이 x64·Arm64에서 같음(PUD48) |
+| VM 분할 | chunk 크기 8·128·1024, 병렬 켬·끔으로 같은 실행(출력 압축·`acquire_id`·`update_id`·`random` 포함) | 출력·ID 표·free 목록 bitwise 동일(PUD42·PUD46·PUD47) |
+| VM 검증기 | 7.11절 규칙마다 음성 시험(magic·버전·잘림·남는 byte·opcode·피연산자 범위·쓰기 전 읽기·`acquireindex` 순서·중복 출력·scope 짝·외부 함수 수), 바인딩 검사 음성 시험 | 실행 전 거부, `ErrorCode`와 세부 오류·offset 일치 |
+| UE 대조 값 | 정수 나눗셈(0·INT_MIN/−1), 시드 난수 해시 식(UE `rand3`를 정수 연산 프로그램으로 짜 C++ 기준과 대조 — PU1, 컴파일러 대응은 PU4) | UE 5.8 식으로 만든 golden 표와 일치. `random`(UE는 batch별 xorwow 상태)은 대조하지 않고 분포·범위 성질로 시험 |
 | noise | 1–3D simplex 기준 식(7.4절, UE는 0을 돌려줌 — 대조 안 함) | Plume golden 표, CPU·GPU 일치, 값 범위·연속성 |
 | 컴파일 | 그래프 텍스트 → 컴파일 → 실행 → 속성 값 golden. 맵 이력 오류(쓰지 않은 속성 읽기·이름공간 권한·타입 불일치)마다 음성 시험 | golden 일치, 오류 메시지·노드 위치 일치 |
 | 즉시 상수 | 값 바꾸기가 재컴파일 없이 반영, static 값 바꾸기는 재컴파일 | 컴파일 횟수 계측 |
