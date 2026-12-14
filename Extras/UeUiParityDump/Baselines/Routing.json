@@ -1,0 +1,242 @@
+{
+  "engine": "5.8.4",
+  "changelist": 58902052,
+  "sceneHash": "04c3720959db8815f9d210a7e398167211f5259f42ed44ca63536e642eb741e8",
+  "dumpHash": "0ff55dd8b40738301fa091a6ea8fef5cd2a3d9b1da8052baf511244b83a62e72",
+  "date": "2026-12-15",
+  "scenes": [
+    {
+      "id": "PointerDownUp",
+      "layout": [
+        {
+          "node": "a",
+          "x": 0,
+          "y": 0,
+          "w": 50,
+          "h": 100,
+          "scale": 1
+        },
+        {
+          "node": "b",
+          "x": 50,
+          "y": 0,
+          "w": 50,
+          "h": 100,
+          "scale": 1
+        },
+        {
+          "node": "row",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 100,
+          "scale": 1
+        },
+        {
+          "node": "root",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 100,
+          "scale": 1
+        }
+      ],
+      "records": [
+        {
+          "step": "moveB",
+          "node": "b",
+          "event": "PointerEnter",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "moveB",
+          "node": "root",
+          "event": "PointerEnter",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "moveB",
+          "node": "b",
+          "event": "PointerMove",
+          "phase": "Bubble",
+          "result": "Unhandled"
+        },
+        {
+          "step": "moveB",
+          "node": "root",
+          "event": "PointerMove",
+          "phase": "Bubble",
+          "result": "Unhandled"
+        },
+        {
+          "step": "downB",
+          "node": "root",
+          "event": "PointerDown",
+          "phase": "Preview",
+          "result": "Unhandled"
+        },
+        {
+          "step": "downB",
+          "node": "b",
+          "event": "PointerDown",
+          "phase": "Preview",
+          "result": "Unhandled"
+        },
+        {
+          "step": "downB",
+          "node": "b",
+          "event": "PointerDown",
+          "phase": "Bubble",
+          "result": "Unhandled"
+        },
+        {
+          "step": "downB",
+          "node": "root",
+          "event": "PointerDown",
+          "phase": "Bubble",
+          "result": "Unhandled"
+        },
+        {
+          "step": "upB",
+          "node": "b",
+          "event": "PointerUp",
+          "phase": "Bubble",
+          "result": "Unhandled"
+        },
+        {
+          "step": "upB",
+          "node": "root",
+          "event": "PointerUp",
+          "phase": "Bubble",
+          "result": "Unhandled"
+        },
+        {
+          "step": "moveA",
+          "node": "b",
+          "event": "PointerLeave",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "moveA",
+          "node": "a",
+          "event": "PointerEnter",
+          "phase": "Direct",
+          "result": "None"
+        },
+        {
+          "step": "moveA",
+          "node": "a",
+          "event": "PointerMove",
+          "phase": "Bubble",
+          "result": "Unhandled"
+        },
+        {
+          "step": "moveA",
+          "node": "root",
+          "event": "PointerMove",
+          "phase": "Bubble",
+          "result": "Unhandled"
+        },
+        {
+          "step": "downA",
+          "node": "root",
+          "event": "PointerDown",
+          "phase": "Preview",
+          "result": "Unhandled"
+        },
+        {
+          "step": "downA",
+          "node": "a",
+          "event": "PointerDown",
+          "phase": "Preview",
+          "result": "Unhandled"
+        },
+        {
+          "step": "downA",
+          "node": "a",
+          "event": "PointerDown",
+          "phase": "Bubble",
+          "result": "Handled"
+        },
+        {
+          "step": "upA",
+          "node": "a",
+          "event": "PointerUp",
+          "phase": "Bubble",
+          "result": "Handled"
+        }
+      ],
+      "states": [
+        {
+          "step": "moveB",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "none",
+              "cause": ""
+            }
+          ]
+        },
+        {
+          "step": "downB",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "window",
+              "cause": "Mouse"
+            }
+          ]
+        },
+        {
+          "step": "upB",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "window",
+              "cause": "Mouse"
+            }
+          ]
+        },
+        {
+          "step": "moveA",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "window",
+              "cause": "Mouse"
+            }
+          ]
+        },
+        {
+          "step": "downA",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "window",
+              "cause": "Mouse"
+            }
+          ]
+        },
+        {
+          "step": "upA",
+          "users": [
+            {
+              "user": 0,
+              "capture": "none",
+              "node": "window",
+              "cause": "Mouse"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

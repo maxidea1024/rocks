@@ -1,0 +1,33 @@
+// UV3 입력 라우팅 장면(Docs/Design/UiToolkit/47-UeParityDump.ko.md 47.3절·47.7절).
+// 고친 뒤에는 Rocks.ToolTests ue-ui-parity-dump로 기준값을 다시 받는다.
+{
+  scenes: [
+    {
+      id: 'PointerDownUp',
+      window: [200, 100],
+      dpi: 1,
+      root: {
+        id: 'root',
+        type: 'Probe',
+        children: [
+          {
+            id: 'row',
+            type: 'HStack',
+            children: [
+              {id: 'a', type: 'Probe', props: {size: [50, 50], handles: ['PointerDown', 'PointerUp']}, slot: {rule: 'Auto'}},
+              {id: 'b', type: 'Probe', props: {size: [50, 50]}, slot: {rule: 'Auto'}},
+            ],
+          },
+        ],
+      },
+      steps: [
+        {id: 'moveB', kind: 'move', pos: [75, 25]},
+        {id: 'downB', kind: 'down', pos: [75, 25]},
+        {id: 'upB', kind: 'up', pos: [75, 25]},
+        {id: 'moveA', kind: 'move', pos: [25, 25]},
+        {id: 'downA', kind: 'down', pos: [25, 25]},
+        {id: 'upA', kind: 'up', pos: [25, 25]},
+      ],
+    },
+  ],
+}

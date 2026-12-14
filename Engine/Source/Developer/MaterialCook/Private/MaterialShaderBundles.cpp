@@ -327,28 +327,33 @@ Result<void> MaterialShaderBundles::Bind(MaterialShaderBundleTable* table,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    table_ = table;
-    rebuilder_ = rebuilder;
-    formats_ = formats;
-    jobs_ = jobs;
+    binding_.table = table;
+    binding_.rebuilder = rebuilder;
+    binding_.formats = formats;
+    binding_.jobs = jobs;
+    binding_.rebuilt = 0;
     bound_ = true;
     return Result<void>::Success();
 }
 
 void MaterialShaderBundles::Unbind() noexcept {
-    table_ = nullptr;
-    rebuilder_ = nullptr;
-    formats_ = {};
-    jobs_ = nullptr;
+    binding_ = MaterialShaderBundleBinding{};
     bound_ = false;
 }
 
 Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
                                             const shader::ShaderTypeRegistry& shaderTypes,
                                             shader::MaterialShaderBundleSink& sink) noexcept {
-    rebuilt_ = 0;
-    if (jobs_ != nullptr) {
-        jobs_->Clear();
+    return CollectMaterialShaderBundles(binding_, request, shaderTypes, sink);
+}
+
+Result<void> CollectMaterialShaderBundles(MaterialShaderBundleBinding& binding,
+                                          const CookArtifactRequest& request,
+                                          const shader::ShaderTypeRegistry& shaderTypes,
+                                          shader::MaterialShaderBundleSink& sink) noexcept {
+    binding.rebuilt = 0;
+    if (binding.jobs != nullptr) {
+        binding.jobs->Clear();
     }
 
     if (request.allocator == nullptr || request.profile == nullptr) {
@@ -400,7 +405,7 @@ Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
 
         // 실행 안 표 → 너겟 Record → 다시 만들기 순이다.
         const MaterialShaderBundleRecord* record =
-            table_ != nullptr ? table_->Find(package->asset, package->cookKey) : nullptr;
+            binding.table != nullptr ? binding.table->Find(package->asset, package->cookKey) : nullptr;
         MaterialShaderBundleRecord loaded(allocator);
         if (record == nullptr && request.nuggets != nullptr) {
             auto key = MaterialShaderBundleKey(request.nuggets->ProjectGeneration(), package->asset,
@@ -455,9 +460,9 @@ Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
 
         MaterialShaderBundleRecord rebuilt(allocator);
         bool attempted = false;
-        if ((record == nullptr || request.verifyNuggets) && rebuilder_ != nullptr) {
+        if ((record == nullptr || request.verifyNuggets) && binding.rebuilder != nullptr) {
             attempted = true;
-            auto made = rebuilder_->Rebuild(request, *package, rebuilt);
+            auto made = binding.rebuilder->Rebuild(request, *package, rebuilt);
             if (!made) {
                 return Result<void>::Failure(made.Error());
             }
@@ -475,7 +480,7 @@ Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
             }
 
             if (made.Value()) {
-                ++rebuilt_;
+                ++binding.rebuilt;
                 if (record != nullptr && !SameSets(*record, rebuilt)) {
                     Log::Error(LogMaterialCook,
                                "Material {Asset} shader sets differ from the rebuilt translation",
@@ -498,7 +503,7 @@ Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
             }
         }
 
-        if (record != nullptr && request.verifyNuggets && rebuilder_ == nullptr) {
+        if (record != nullptr && request.verifyNuggets && binding.rebuilder == nullptr) {
             Log::Error(
                 LogMaterialCook,
                 "Material {Asset} shader bundle cannot be verified: no rebuild hook is bound",
@@ -548,7 +553,7 @@ Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
 
             for (const String& format : list->formats) {
                 counter.BeginFormat();
-                const shader::ShaderFormatFacts* listed = FormatFacts(formats_, format.View());
+                const shader::ShaderFormatFacts* listed = FormatFacts(binding.formats, format.View());
                 shader::ShaderFormatFacts cookFacts;
                 if (listed != nullptr) {
                     cookFacts = *listed;
@@ -666,8 +671,8 @@ Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
         ++materials;
         totalJobs += counts.Value().jobs;
         largest = counts.Value().jobs > largest.jobs ? counts.Value() : largest;
-        if (jobs_ != nullptr) {
-            if (auto pushed = jobs_->TryPushBack(counts.Value()); !pushed) {
+        if (binding.jobs != nullptr) {
+            if (auto pushed = binding.jobs->TryPushBack(counts.Value()); !pushed) {
                 return pushed;
             }
         }

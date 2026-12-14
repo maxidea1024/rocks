@@ -46,13 +46,24 @@ namespace detail {
 // 닫힌 묶음만 보게 한다(Docs/Design/EngineRuntime 18.6절).
 struct GameInstanceServices {
     explicit GameInstanceServices(Allocator& allocator) noexcept
-        : subsystems(allocator), worldSubsystems(allocator), actionNames(allocator) {
+        : subsystems(allocator), instanceSubsystems(allocator), localPlayerSubsystems(allocator),
+          worldSubsystems(allocator), actionNames(allocator) {
     }
 
     Engine* engine = nullptr;
+    // OnEngineStart가 정한 클래스다(TypeId 칸 또는 이름 칸 해석 — Docs/Design/EngineRuntime 40장
+    // ERD133, 비면 기본 클래스).
+    TypeId gameInstanceType;
+    TypeId localPlayerType;
+    TypeId defaultDirectorType;
     GameInstanceSubsystems subsystems;
-    // OpenWorld가 만드는 World의 Subsystem 목록이다(설정 목록 + GameplayWorldSubsystem). World가
-    // Shutdown까지 Span을 쥐므로 client가 소유한다.
+    // GameInstance·LocalPlayer Subsystem 목록이다(설정 목록 + moduleSubsystems면 모듈 catalog —
+    // Docs/Design/EngineRuntime 40장 ERD135). OnEngineStart가 채우고 묶음
+    // 초기화·CreateLocalPlayer가 본다.
+    Array<GameInstanceSubsystemType> instanceSubsystems;
+    Array<LocalPlayerSubsystemType> localPlayerSubsystems;
+    // OpenWorld가 만드는 World의 Subsystem 목록이다(설정 목록 + moduleSubsystems면 모듈 catalog +
+    // GameplayWorldSubsystem). World가 Shutdown까지 Span을 쥐므로 client가 소유한다.
     Array<WorldSubsystemType> worldSubsystems;
     // 액션 이름 사전이다(Docs/Design/InputActions 8.5절 —
     // GameInstanceConfig::actionNameDirectories로 OnEngineStart가 GameInstance 생성 전에 빌드한다).
@@ -71,11 +82,29 @@ struct GameInstanceConfig {
     TypeId localPlayerType;
     // 맵이 GameDirector 타입을 정하지 않을 때의 프로젝트 기본이다(비면 GameDirector — 19.3절).
     TypeId defaultDirectorType;
+    // 위 세 클래스의 이름 칸이다(프로젝트 설정 값 — 타입 도구 이름 또는 TypeId 텍스트,
+    // Docs/Design/EngineRuntime 40장 ERD133, UE FSoftClassPath). OnEngineStart가 GameInstance를
+    // 만들기 전에 엔진 TypeRegistry로 해석한다(Base: GameInstance·LocalPlayer·GameDirector,
+    // `none`은 기본 클래스). 같은 클래스의 TypeId 칸과 이름 칸이 함께 차 있으면 InvalidArgument,
+    // 미등록 NotFound, 이름 형식·클래스 아님·Base 파생 아님 InvalidArgument이고 Error
+    // 로그(칸·값·이유)와 함께 엔진 초기화가 실패한다(ERD134 — 기본 클래스로 대신하지 않는다). 비면
+    // TypeId 칸을 쓴다.
+    StringView gameInstanceClass;
+    StringView localPlayerClass;
+    StringView defaultDirectorClass;
     NetMode netMode = NetMode::Standalone;
     Span<const GameInstanceSubsystemType> subsystems;
     Span<const LocalPlayerSubsystemType> localPlayerSubsystems;
     // OpenWorld가 만드는 World의 WorldSubsystem 목록과 시간 정책이다.
     Span<const WorldSubsystemType> worldSubsystems;
+    // 참이면 OnEngineStart가 적재된 모듈의 Subsystem catalog(WorldSubsystemCatalog·
+    // GameInstanceSubsystemCatalog·LocalPlayerSubsystemCatalog — 엔진 모듈 로더의 호스트 서비스)를
+    // 위 세 목록 뒤에 붙인다(Docs/Design/EngineRuntime 40장 ERD135 — UE처럼 적재된 모듈의
+    // Subsystem 전부). catalog가 없으면 NotFound, 설정 목록과 catalog의 키가 겹치거나 catalog
+    // 항목의 필수 의존이 합친 목록에 없으면 InvalidArgument이고 Error 로그와 함께 엔진 초기화가
+    // 실패한다. 거짓(기본)이면 설정 목록만 쓴다. 수집은 OnEngineStart 한 번이다(그 뒤 catalog가
+    // 바뀌어도 이 Engine은 그대로).
+    bool moduleSubsystems = false;
     TimeStepPolicy timeStep;
     // StartGameInstance가 여는 기본 맵이다(이름이 비면 시작이 InvalidArgument — UE도 기본 맵이
     // 없으면 실패한다). 첫 LocalPlayer의 입력 장치 번호는 0이다.

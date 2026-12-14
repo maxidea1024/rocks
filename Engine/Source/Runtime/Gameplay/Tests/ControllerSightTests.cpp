@@ -236,10 +236,10 @@ struct SightFixture {
         return possessed ? controller.Value() : ObjectHandle();
     }
 
-    bool Sees(ObjectHandle controller, ObjectHandle target,
-              Optional<Vec3d> viewPoint = {}) noexcept {
+    bool Sees(ObjectHandle controller, ObjectHandle target, Optional<Vec3d> viewPoint = {},
+              bool alternateChecks = false) noexcept {
         auto seen = Current().With<Controller>(controller, [&](Controller& value) noexcept {
-            return value.LineOfSightTo(target, viewPoint);
+            return value.LineOfSightTo(target, viewPoint, alternateChecks);
         });
         return seen && seen.Value();
     }
@@ -247,6 +247,11 @@ struct SightFixture {
     void SetSkipExtraLosChecks(ObjectHandle controller, bool skip) noexcept {
         (void)Current().With<AiController>(
             controller, [skip](AiController& value) noexcept { value.skipExtraLosChecks = skip; });
+    }
+
+    void SetLosFlag(ObjectHandle controller, bool flag) noexcept {
+        (void)Current().With<AiController>(
+            controller, [flag](AiController& value) noexcept { value.losFlag = flag; });
     }
 
     SystemAllocator allocator;
@@ -477,6 +482,18 @@ TEST(Controller_LineOfSightTo) {
     CHECK(!fixture.Sees(aiPillar.controller, aiPillar.target));
     fixture.SetSkipExtraLosChecks(aiPillar.controller, false);
     CHECK(fixture.Sees(aiPillar.controller, aiPillar.target));
+
+    // alternateChecks: losFlag가 거짓이면 머리만 보고 옆 점은 보지 않는다(기둥은 거짓). 참이면
+    // 머리를 건너뛰고 옆 점을 본다(기둥은 참, 낮은 벽은 머리를 보지 않아 거짓).
+    constexpr bool Alternate = true;
+    CHECK(!fixture.Sees(aiPillar.controller, aiPillar.target, {}, Alternate));
+    fixture.SetLosFlag(aiPillar.controller, true);
+    CHECK(fixture.Sees(aiPillar.controller, aiPillar.target, {}, Alternate));
+    CHECK(fixture.Sees(aiLow.controller, aiLow.target, {}, Alternate));
+    fixture.SetLosFlag(aiLow.controller, true);
+    fixture.SetSkipExtraLosChecks(aiLow.controller, false);
+    CHECK(!fixture.Sees(aiLow.controller, aiLow.target, {}, Alternate));
+    CHECK(fixture.Sees(aiLow.controller, aiLow.target));
 
     // FarSightThreshold 너머 Pawn은 머리를 보지 않는다.
     const ObjectHandle farSeer = fixture.Observer<Controller>(LaneOrigin(4));

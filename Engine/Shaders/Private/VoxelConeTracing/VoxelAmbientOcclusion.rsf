@@ -171,12 +171,21 @@ void VoxelAmbientOcclusionCompute(uint3 id : SV_DispatchThreadID) {
         const float4 history = voxelHistoryLighting.Load(int3(historyTexel, 0));
         irradiance = lerp(history.rgb, irradiance, blend);
         visibility = lerp(history.a, visibility, blend);
-        specular = lerp(voxelHistorySpecular.Load(int3(historyTexel, 0)), specular, blend);
+        // 반사를 추적하지 않으면 history 반사는 1×1이라 읽지 않는다(36.6a절 BW5a).
+        if (VoxelAmbientOcclusionPass.options.y != 0u) {
+            specular = lerp(voxelHistorySpecular.Load(int3(historyTexel, 0)), specular, blend);
+        }
     }
 
     const float result = visibility * lerp(1.0, inputOcclusion, VoxelAmbientOcclusionPass.trace.w);
     voxelOcclusionTarget[pixel] = float4(result, 0.0, 0.0, 0.0);
     voxelIrradianceTarget[pixel] = float4(irradiance, visibility);
-    voxelSpecularTarget[pixel] = specular;
+    // 반사 대상은 반사를 추적할 때만 화면 크기다(아니면 1×1 — 0을 한 번 쓴다).
+    if (VoxelAmbientOcclusionPass.options.y != 0u) {
+        voxelSpecularTarget[pixel] = specular;
+    } else if (all(pixel == int2(0, 0))) {
+        voxelSpecularTarget[int2(0, 0)] = float4(0.0, 0.0, 0.0, 0.0);
+    }
+
     voxelDepthTarget[pixel] = deviceZ;
 }

@@ -1,6 +1,7 @@
 #include "AssetBrowserView.h"
 
 #include "../Actions/AssetBrowserActions.h"
+#include "../Actions/AssetBrowserDropVerdict.h"
 #include "../AssetBrowserLog.h"
 #include "AssetBrowserDragOperation.h"
 #include "AssetBrowserScrollPanel.h"
@@ -141,11 +142,18 @@ ui::DragOverReply AssetBrowserView::DragOverFolder(uint64 key,
         return ui::DragOverReply::Unhandled;
     }
 
-    const bool accepted = actions_ && !actions_->IsBusy() &&
-                          AssetBrowserActions::CanMoveTo(model_, operation->Paths(), folder);
+    // 항목마다 옮김·복사를 따로 보고 UE 문구를 장식에 보인다(36장 36.3절 21). 동작 중이면
+    // 받지 않는다(이유 글 없음 — 끝나면 다음 OnDragOver가 다시 정한다).
+    if (!actions_ || actions_->IsBusy()) {
+        operation->SetVerdict(ui::DragOverReply::Reject);
+        return ui::DragOverReply::Reject;
+    }
+
+    AssetBrowserDropVerdict judged =
+        AssetBrowserDropVerdict::Judge(model_, operation->Paths(), folder);
     const ui::DragOverReply verdict =
-        accepted ? ui::DragOverReply::Accept : ui::DragOverReply::Reject;
-    operation->SetVerdict(verdict);
+        judged.accepted ? ui::DragOverReply::Accept : ui::DragOverReply::Reject;
+    operation->SetVerdict(verdict, Move(judged.hint));
     return verdict;
 }
 
@@ -169,15 +177,23 @@ bool AssetBrowserView::DropOnFolder(uint64 key, const ui::DragEvent& event) noex
         return false;
     }
 
+    // 바로 옮기지 않고 놓은 자리에 Move Here·Copy Here 메뉴를 연다(36장 STD189 — UE
+    // HandleDragDropOnItem).
     bool asset = false;
     const uint32 folder = DropFolderOfKey(key, asset);
-    actionUser_ = event.pointer.userId;
-    if (auto started = actions_->MoveTo(
-            operation->Paths(), model_.Folder(folder)->path.View(),
-            AssetBrowserActions::DoneCallback::CreateRaw(this, &AssetBrowserView::OnActionDone));
-        !started) {
-        Log::Warning(LogAssetBrowser, "The Asset Browser could not start to move ({Error})",
-                     ErrorCodeName(started.Error()));
+    ui::AffineTransform2D inverse;
+    if (!GetGeometry().render.TryInverse(inverse)) {
+        Log::Warning(LogAssetBrowser,
+                     "The Asset Browser drop menu could not open (the panel transform cannot be "
+                     "inverted)");
+        return true;
+    }
+
+    if (auto opened = OpenDropMenu(inverse.Apply(event.pointer.position), folder,
+                                   operation->Paths(), event.pointer.userId);
+        !opened) {
+        Log::Warning(LogAssetBrowser, "The Asset Browser drop menu could not open ({Error})",
+                     ErrorCodeName(opened.Error()));
     }
 
     return true;

@@ -18,10 +18,11 @@ public sealed class DevelopmentShaderProvider : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     // Engine: the "Shaders" pending work kind (CountedPendingWork) that the module registers with the engine's pending work registry service
-    // (Docs/Design/ProgressReporting section 8 PG5). Progress: the compile progress tasks and counters.
-    protected override string[] PublicDependencies => ["RenderBase", "Engine", "Core"];
+    // (Docs/Design/ProgressReporting section 8 PG5). Progress: the compile progress tasks and counters. ShaderCompiler: the material
+    // bundle table type in the provider options (Docs/Design/MaterialSystem section 11.6 SP-AS6).
+    protected override string[] PublicDependencies => ["RenderBase", "Engine", "Core", "ShaderCompiler"];
 
     // Not used by the public headers, so dependents do not see them (Docs/Design/BuildTargets section 3.5 BS3b).
-    protected override string[] PrivateDependencies => ["ShaderCompiler", "ShaderCompilerCommon", "ShaderCore", "AssetNugget", "ObjectRuntime", "Task", "HostConfig",
+    protected override string[] PrivateDependencies => ["ShaderCompilerCommon", "ShaderCore", "AssetNugget", "ObjectRuntime", "Task", "HostConfig",
         "ModuleLoader", "PlatformBase", "Config", "Progress", "Localization"];
 }

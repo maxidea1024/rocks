@@ -7,6 +7,7 @@
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
 
+#include <AssetDatabase/ProjectLayout.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
@@ -33,9 +34,10 @@ constexpr float TryoutStartFailedExpire = 6.0f;
 } // namespace
 
 ShellTryout::ShellTryout(Allocator& allocator, ModuleLoader& modules, ShellLevels& levels,
-                         EditorNotifications& notifications, TextService* preview) noexcept
+                         EditorNotifications& notifications, const config::ConfigContext* settings,
+                         const ProjectLayout& layout, TextService* preview) noexcept
     : allocator_(allocator), modules_(modules), levels_(levels), notifications_(notifications),
-      preview_(preview) {
+      preview_(preview), settings_(settings), layout_(layout) {
     // 레벨 재료의 New Level·Open Level 켜짐이 Tryout 상태를 본다(38장 세부 4).
     levels_.SetTryout(this);
 }
@@ -59,6 +61,7 @@ ShellTryout::~ShellTryout() noexcept {
         // 남기지 않는다.
         (void)session_->Step();
         session_.Reset();
+        start_.Reset();
     }
 
     if (engineGroupHeld_) {
@@ -291,7 +294,10 @@ void ShellTryout::TickSession() noexcept {
             (void)session_->Step();
             const TryoutState state = session_->State();
             if (state == TryoutState::Stopped || state == TryoutState::Failed) {
+                // 게임 시작 설명은 세션을 부순 뒤 놓는다(client가 그 문자열을 가리켰다 — 35.15절
+                // 1).
                 session_.Reset();
+                start_.Reset();
             }
 
             return;
@@ -321,6 +327,14 @@ void ShellTryout::ApplyPendingWork() noexcept {
 }
 
 void ShellTryout::StartSession() noexcept {
+    // 세션이 없을 때만 시작한다(게임 시작 설명을 바꾸면 살아 있는 client가 가리키는 문자열이
+    // 매달린다 — 35.15절 1). Play는 세션이 없을 때만 켜지므로 여기 오면 호출 순서 오류다.
+    if (session_) {
+        Log::Error(LogEditorFramework, "Play is ignored: Tryout session {Id} is still running",
+                   session_->Id());
+        return;
+    }
+
     EditorLevelSession& level = levels_.Session();
     World* edit = level.GetWorld();
     if (!level.IsOpen() || edit == nullptr) {
@@ -390,6 +404,38 @@ void ShellTryout::StartSession() noexcept {
         mapName.Clear();
     }
 
+    // 게임 시작 설명이다(35장 35.15절 ST10f — 게임 실행 파일과 같은 BuildGameStartConfig). 세션이
+    // 없으므로(맨 앞에서 확인) 앞 설명을 바꿔도 가리키는 client가 없다.
+    auto start = UniquePtr<GameStartConfig>::TryMake(allocator_, allocator_);
+    if (!start) {
+        Log::Error(LogEditorFramework,
+                   "The Tryout game start description could not be made ({Error})",
+                   ErrorCodeName(start.Error()));
+        NotifyStartFailed(start.Error());
+        return;
+    }
+
+    start_ = Move(start.Value());
+    const StringView projectDirectory =
+        layout_.HasMount(AssetMount::Game) ? layout_.Root() : StringView();
+    // 실패는 BuildGameStartConfig가 단계 이름과 함께 Error로 남긴다(엔진 런타임 40장 ERD136 —
+    // 호출자는 다시 기록하지 않는다, 35.15절 4).
+    if (auto built = BuildGameStartConfig({.settings = settings_,
+                                           .netMode = NetMode::Standalone,
+                                           .engineDirectory = layout_.EngineDirectory(),
+                                           .projectDirectory = projectDirectory,
+                                           // 플러그인 폴더는 아직 없다(35.15절 1).
+                                           .pluginDirectories = {}},
+                                          *start_);
+        !built) {
+        start_.Reset();
+        NotifyStartFailed(built.Error());
+        return;
+    }
+
+    // 편집 레벨을 연다(UE PIE는 설정의 기본 맵이 아니라 지금 편집 맵이다 — 세션이 mapName을 쓴다).
+    start_->Game().defaultMap.name = StringView();
+
     auto made = UniquePtr<TryoutSession>::TryMake(allocator_, allocator_);
     if (!made) {
         Log::Error(LogEditorFramework, "The Tryout session could not be made ({Error})",
@@ -403,6 +449,7 @@ void ShellTryout::StartSession() noexcept {
     args.modules = &modules_;
     // Tryout 설정 문맥은 아직 없다(35.13절 7 — CVar·프로젝트 설정 기본값으로 돈다).
     args.settings = nullptr;
+    args.game = start_->Game();
     args.fixedFrameDeltaSeconds = fixedFrameDeltaSeconds_;
     args.sessionId = nextSessionId_++;
     args.mapName = mapName.View();
@@ -411,6 +458,7 @@ void ShellTryout::StartSession() noexcept {
         // 실패 정리가 남았으면(Stopping) Tick이 마저 돌린다.
         if (session_->State() != TryoutState::Stopping) {
             session_.Reset();
+            start_.Reset();
         }
     }
 }

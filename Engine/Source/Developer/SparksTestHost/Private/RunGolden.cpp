@@ -2132,9 +2132,9 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                         }
 
                         actual.AppendFormat("instances {}, moved {}, defaulted {}, lost {}, "
-                                            "removed {}, ",
+                                            "converted {}, removed {}, ",
                                             report.instances, report.moved, report.defaulted,
-                                            report.lost, report.removed);
+                                            report.lost, report.converted, report.removed);
                         actual.AppendFormat("cancelled {}, restarted {}, previous {})",
                                             report.cancelled, report.restarted, report.previous);
                         for (usize at = 0; at < next.Size(); ++at) {

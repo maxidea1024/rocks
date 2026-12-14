@@ -59,6 +59,13 @@ constexpr uint64 StoneOneId = 2973;
 constexpr uint64 EngineProbeId = 2974;
 // 폴더 지우기 시험의 저장하지 않은 새 패키지 id다.
 constexpr uint64 PendingPackageId = 2975;
+// 다른 폴더로 복사 시험의 원본 id다(36장 36.3절 21).
+constexpr uint64 CopyRockId = 2976;
+constexpr uint64 CopyStoreRockId = 2977;
+constexpr uint64 CopyEngineId = 2978;
+constexpr uint64 CopyDirtyId = 2979;
+// 복사 시험에서 dirty 원본에 넣는 저장하지 않은 편집 값이다.
+constexpr int32 CopyEditedLevel = 37;
 
 template <class T>
 ErrorCode ErrorOf(const Result<T>& result) noexcept {
@@ -124,6 +131,27 @@ bool TouchFile(StringView path) noexcept {
 
 bool RemoveFile(StringView path) noexcept {
     return static_cast<bool>(platform::PhysicalFileSystem().Delete(path.Data(), path.ByteCount()));
+}
+
+// 열린 패키지 id의 대표 EditableAsset이다(없으면 null — 다음 Open까지 쓴다).
+EditableAsset* OpenEditable(EditorPackageSet& set, AssetId id) noexcept {
+    const EditorPackageInfo* info = set.Find(id);
+    if (info == nullptr) {
+        return nullptr;
+    }
+
+    auto child = set.Registry().FindChild(set.Access(), info->package, StringView());
+    if (!child) {
+        return nullptr;
+    }
+
+    auto borrowed = set.Registry().Resolve<EditableAsset>(set.Access(), child.Value());
+    if (!borrowed) {
+        return nullptr;
+    }
+
+    auto value = borrowed.Value().Get();
+    return value ? value.Value() : nullptr;
 }
 
 // root + child.
@@ -480,6 +508,74 @@ TEST(EditorAssetSession_DuplicateNames) {
     CHECK(ErrorOf(session.Duplicate("/Game/Names/Missing", report)) == ErrorCode::NotFound);
     CHECK(ErrorOf(session.Duplicate("Names/Rock", report)) == ErrorCode::InvalidArgument &&
           report.diagnostic.code == AssetDiagnosticCode::InvalidPath);
+}
+
+// 다른 폴더로 복사(36장 36.3절 21 — 끌어 놓기 Copy Here): 같은 이름·새 id, 기록 Duplicate와
+// undo·redo(같은 id), 겹치면 복제 이름, 마운트 뿌리, `/Engine` → `/Game`, 이 호출이 연 원본은
+// 닫히고 열린 dirty 원본은 그대로, 경로 규칙 오류.
+TEST(EditorAssetSession_Copy) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SessionScene scene(env, "session-copy", "session-copy-engine");
+    REQUIRE(scene.Prepare(env, nullptr));
+    REQUIRE(scene.Open(env));
+    EditorAssetSession& session = scene.session;
+    const editor::AssetOperationHistory& history = session.History();
+    EditorPackageSet& set = session.Packages();
+    REQUIRE(scene.CreateSaved("/Game/Kit/Rock", CopyRockId));
+    REQUIRE(scene.CreateSaved("/Game/Store/Rock", CopyStoreRockId));
+    REQUIRE(scene.CreateSaved("/Engine/Granite", CopyEngineId));
+    REQUIRE(scene.CreateSaved("/Game/Kit/Dirty", CopyDirtyId));
+    const bool rockOpen = set.Find(FixedId(CopyRockId)) != nullptr;
+    AssetOperationReport report(env.allocator);
+
+    // 다른 폴더: 같은 이름, 새 id, 기록 하나(Duplicate).
+    const usize before = history.UndoCount();
+    REQUIRE(session.Copy("/Game/Kit/Rock", "/Game/Shelf", report));
+    const AssetIndexEntry* copy = scene.Entry("/Game/Shelf/Rock");
+    REQUIRE(copy != nullptr);
+    const AssetId copyId = copy->id;
+    CHECK(report.path.View() == "/Game/Shelf/Rock" && report.id == copyId &&
+          copyId != FixedId(CopyRockId) && scene.Entry("/Game/Kit/Rock") != nullptr);
+    REQUIRE(history.UndoCount() == before + 1 && history.PeekUndo()->steps.Size() == 1);
+    CHECK(history.PeekUndo()->steps[0].kind == editor::AssetOperationKind::Duplicate);
+    CHECK((set.Find(FixedId(CopyRockId)) != nullptr) == rockOpen);
+
+    // undo는 사본을 지우고 redo는 같은 id로 되살린다.
+    REQUIRE(session.Undo(report));
+    CHECK(scene.Entry("/Game/Shelf/Rock") == nullptr && scene.Entry("/Game/Kit/Rock") != nullptr);
+    REQUIRE(session.Redo(report));
+    copy = scene.Entry("/Game/Shelf/Rock");
+    CHECK(copy != nullptr && copy->id == copyId);
+
+    // 대상에 같은 이름이 있으면 복제 이름이다. 마운트 뿌리와 `/Engine` → `/Game`도 된다.
+    REQUIRE(session.Copy("/Game/Kit/Rock", "/Game/Store", report));
+    CHECK(report.path.View() == "/Game/Store/Rock1" && scene.Entry("/Game/Store/Rock1") != nullptr);
+    REQUIRE(session.Copy("/Game/Kit/Rock", "/Game", report));
+    CHECK(report.path.View() == "/Game/Rock" && scene.Entry("/Game/Rock") != nullptr);
+    REQUIRE(session.Copy("/Engine/Granite", "/Game/Kit", report));
+    CHECK(report.path.View() == "/Game/Kit/Granite" &&
+          scene.Entry("/Game/Kit/Granite") != nullptr && scene.Entry("/Engine/Granite") != nullptr);
+
+    // 열린 dirty 원본은 열린 채 dirty이고, 사본은 그 메모리 상태다(저장하지 않은 편집 포함 —
+    // Duplicate와 같다).
+    REQUIRE(set.Open(FixedId(CopyDirtyId)));
+    EditableAsset* edited = OpenEditable(set, FixedId(CopyDirtyId));
+    REQUIRE(edited != nullptr);
+    edited->level = CopyEditedLevel;
+    REQUIRE(set.MarkDirty(FixedId(CopyDirtyId)));
+    REQUIRE(session.Copy("/Game/Kit/Dirty", "/Game/Shelf", report));
+    const EditorPackageInfo* dirty = set.Find(FixedId(CopyDirtyId));
+    CHECK(report.path.View() == "/Game/Shelf/Dirty" && dirty != nullptr && dirty->dirty);
+    const AssetId dirtyCopy = report.id;
+    REQUIRE(!dirtyCopy.IsNull() && set.Open(dirtyCopy));
+    const EditableAsset* copiedValue = OpenEditable(set, dirtyCopy);
+    CHECK(copiedValue != nullptr && copiedValue->level == CopyEditedLevel);
+
+    // 경로 규칙: 대상 디렉터리, 없는 원본.
+    CHECK(ErrorOf(session.Copy("/Game/Kit/Rock", "Kit", report)) == ErrorCode::InvalidArgument &&
+          report.diagnostic.code == AssetDiagnosticCode::InvalidPath);
+    CHECK(ErrorOf(session.Copy("/Game/Kit/Missing", "/Game/Shelf", report)) == ErrorCode::NotFound);
 }
 
 // 실행별 휴지통: 시작이 잠금을 잡을 수 있는 옛 실행 폴더만 지우고(다른 실행이 쥔 폴더는 둔다),

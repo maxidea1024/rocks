@@ -244,4 +244,227 @@
   - ScriptWorld `ScriptWorld_ReloadRevisionInWorld`: World Actor의 기본값 변경 R2가 프레임 끝에 적용되고 외부 Tick 등록은 그대로다. 거부 시험은 hook 변경(EI6b2)으로 바꿨다.
   - Core `TypeRevision_RegistersAndRetires`에 `HasRevision`(현재·retired·회수 뒤·해제 뒤·없는 ID).
 - 결과: ScriptReload 10, ScriptWorld_Reload 5, TypeRevision 6, Script 327, Sparks 417 통과.
-- 다음: EI6b2(수명 hook·`@tick` 변경).
+- 다음: EI6b2(수명 hook·`@tick` 변경 — 32.9절).
+
+### 32.9 EI6b2 상세 — 수명 hook·`@tick` 변경(개정 243)
+
+2026-12-14 코드 확인:
+
+- World는 외부 통로 hook 비트를 객체에 캐시한다: Actor는 `ActorRecord::externalHooks`(Awake 직전), Component는 `externalHooks_`(OnAwake 앞). Tick 등록·실효 설정(`EffectiveTickSettings`)·Start 보류·Tick 의존 판정이 이 캐시를 본다. hook 호출 자체(`ExternalLifecycleOf`)는 객체의 지금 타입 함수표를 본다.
+- 클래스 `@tick` 기본값(`ExternalTickDefaults`)은 생성 경로가 객체의 저장 Tick 설정에 한 번 쓴다(`ApplyExternalTickDefaults` — decode 경로는 쓰지 않는다). 등록은 `RefreshTicks`가 캐시 비트와 저장 설정으로 다시 맞춘다(Playing일 때만 — 시작 전이면 시작 등록이 지금 값을 본다).
+- VM R2는 hook 본문을 옮기고, 취소된 Start는 새 클래스에 Start가 있을 때만 다시 부른다(SparksReload K6). Start가 없어지면 그 실행은 취소만 되고 runtime Start 상태는 Running으로 남는다(실행 0).
+- ScriptWorld service(`WorldService`)는 서비스 상태에 hook 비트·함수표 포인터·이름(클래스 기록 문자열)을 캐시한다. R2 교체 뒤 옛 revision이 회수되면 함수표·이름이 매달린다(EI6b1의 빈틈 — 서비스 클래스의 필드 변경도 해당).
+- 엔진 C++ 클래스 중 생성자가 Tick phase·interval·priority 기본값을 바꾸는 것은 없다(시험 접근자뿐).
+
+결정:
+
+- **b2-D1 판정:** hook 비트·`@tick` 차이는 더는 거부하지 않는다(R2 클래스의 한 갈래다). 이벤트·기반·소유 component 등 다른 범위 밖 거부는 그대로다.
+- **b2-D2 revision 관찰자:** `ScriptRuntime::SetRevisionObserver(fn(user, ObjectHandle, const ExternalTickDefaults& previous), user)`를 더한다. 객체의 TypeSchema revision을 바꾼 직후(reload의 즉시 교체와 프레임 끝 교체 대기 처리 모두) 객체마다 한 번 부른다. `previous`는 교체 **직전 객체 revision**의 `@tick` 기본값이다(`ObjectRegistry::AcquireType`으로 읽는다 — 교체 대기 중 reload가 또 와도 객체가 실제로 가졌던 값이다). hook·`@tick`이 같아도 부른다(서비스 함수표 갱신 — b2-D5). 교체를 직접 하는 도우미 `ReplaceObjectRevision`이 조회·교체·알림을 묶는다. 조회 실패는 교체 실패와 같게 다룬다(Busy·할당 실패는 대기, 없어진 객체는 뺀다). 콜백은 VM을 부르거나 instance를 붙이고 떼지 않는다(Tick 상태 관찰자와 같다).
+- **b2-D3 World 적용:** `World::ApplyExternalRevision(ObjectHandle object, const ExternalTickDefaults& previous)`를 더한다(Actor·Component).
+  - 캐시 hook 비트를 객체의 지금 타입에서 다시 읽는다(시작 전 객체면 Awake가 어차피 다시 읽는다).
+  - `@tick` 값은 필드(phase·interval·priority)마다 UE CDO 전파와 같은 규칙이다: 옛 실효값(옛 지정, 없으면 `TickSettings{}` 기본값)과 객체의 저장 값이 같으면(사용자가 바꾸지 않았다) 새 실효값(새 지정, 없으면 기본값)으로 바꾼다. 다르면 둔다. 바꾼 결과가 유효하지 않으면 원인 Warning 뒤 저장 값을 그대로 둔다. 쓰기는 생성 setter(`AssignTickSettings` — 변경 통지)이고 편집 효과(Tick 다시 등록 표지)는 잡아 둔다.
+  - 끝에 `RefreshTicks`로 등록을 맞춘다(Tick 추가면 등록, 삭제면 해제, 값 변경이면 제자리 갱신). 멈춘 Tick(`StopExternalTicks`)은 그대로 멈춘 채다.
+  - 파괴 대기면 할 일이 없다(성공). 다른 World·없는 객체는 StaleHandle·Destroyed다.
+- **b2-D4 Start:** reload 끝(Tick 상태 알림 뒤)에 `SettleStarts()`를 부른다: Start가 없어져 실행이 취소된 객체는 Start 완료로 알린다(World의 Start 보류가 풀린다). 이미 시작한 객체에 새로 생긴 Start는 부르지 않는다(UE에서도 BeginPlay는 다시 돌지 않는다). 아직 Start 전인 객체는 World 시작이 지금 캐시 비트로 판단한다.
+- **b2-D5 서비스:** ScriptWorld subsystem은 관찰자로 받은 객체가 서비스면 서비스 상태의 hook 비트·함수표·이름을 객체의 지금 타입에서 다시 읽는다(이름은 그 revision schema의 이름). 새 revision이 서비스가 받지 않는 것(LateTick·`@tick`)을 선언하면 Error 로그를 남기고 그것은 무시한다(서비스 생성 거부와 같은 이유 — 이미 적용된 reload라 되돌리지 않는다). 서비스가 아니면 `ScriptSession::OnRevision`이 `World::ApplyExternalRevision`을 부른다(StaleHandle·Destroyed 밖의 실패는 Warning).
+- **시험(EI6b2):**
+  - World `World_ExternalRevision*`: Tick 추가 → 등록, Tick 삭제 → 해제, `@tick` interval 변경이 저장 값을 따라감(사용자가 바꾼 값은 유지), 유효하지 않은 결과는 Warning 뒤 유지, 파괴 대기·StaleHandle.
+  - ScriptRuntime `ScriptReload_HookRevision`: hook 추가·삭제·`@tick` 변경 reload가 적용되고 관찰자가 객체마다 옛 기본값과 함께 불린다, 교체 대기 객체는 프레임 끝 교체 때 불린다.
+  - ScriptRuntime `ScriptReload_StartRemovedWhilePending`: 정지한 Start의 hook을 지우면 reload 끝에 Start 완료 관찰자가 불린다.
+  - ScriptWorld `ScriptWorld_ReloadHookRevision`: World Actor에 Tick 추가 reload 뒤 프레임마다 Tick이 돈다, Tick 삭제 뒤 돌지 않는다, `@tick` interval 변경이 등록에 반영된다.
+  - 거부 시험(`RefusesOtherChanges`·`ScriptWorld_ReloadRefusalKeepsRevision`)은 이벤트 변경(EI6b3)으로 바꾼다.
+
+### 32.10 EI6b2 구현 — 수명 hook·`@tick` 변경(개정 244)
+
+2026-12-14 구현. 32.9절 결정대로이고, 구현하며 바꾼 것은 "결정 변경"에 적는다.
+
+- **판정(b2-D1):** `ReloadClasses`의 hook·`@tick` 거부를 뺐다. 차이는 R2 클래스 판정(`R2SameClass`)에만 쓴다.
+- **revision 관찰자(b2-D2):** `ScriptRuntime::SetRevisionObserver`와 도우미 `ReplaceObjectRevision`(교체 직전 `AcquireType`으로 옛 `@tick` 기본값을 읽고 `ReplaceRevision` 뒤 관찰자를 부른다). reload의 즉시 교체와 `RetryReplacements`가 이 도우미를 쓴다. 이미 교체 대기인 객체는 다음 reload가 항목을 더하지 않는다(대기 항목은 객체마다 하나).
+- **World(b2-D3):** `World::ApplyExternalRevision(object, previous)`와 Borrow 안 도우미 `ReviseExternalTicks`(`WorldExternalLifecycle.cpp`). 깬 객체(`ActorRecord::awake`·`Component::awake_`)만 캐시 hook 비트를 바꾸고, Tick 기본값은 필드마다 옛 실효값과 같을 때 새 실효값으로 생성 setter(`AssignTickSettings` — 편집 효과 잡음)로 쓴 뒤 `RefreshTicks`다. 클래스 phase 변환은 `ExternalTickPhaseOf` 하나로 모았다(`ApplyExternalTickDefaults`도 쓴다).
+- **Start(b2-D4):** `ReloadModules` 끝 `NotifyTickStates` 뒤 `SettleStarts()`.
+- **ScriptWorld(b2-D5):** `ScriptSession::OnRevision`(World 적용 — StaleHandle·Destroyed 밖은 Warning)을 `SetWorldCallbacks`가 붙이고 뗀다. `ScriptWorldSubsystem::OnRevision`은 서비스면 함수표·hook 비트·이름(새 revision schema 이름)을 다시 읽고, 읽지 못하면 Error 뒤 hook 비트·함수표를 비워 더 부르지 않는다. LateTick·`@tick`은 Error 뒤 무시(LateTick 비트를 지운다). 서비스가 아니면 `ScriptSession::OnRevision`으로 넘긴다. Bind·Unwind가 붙이고 뗀다.
+- **결정 변경:**
+  - b2-D3의 "결과가 유효하지 않으면 Warning"은 방어 갈래다: TypeRegistry가 유효하지 않은 Tick 기본값(음수 interval 등)을 등록에서 거부하므로 새 revision의 실효값은 늘 유효하다. 갈래는 남기고(원인 Warning) 시험하지 않는다.
+  - 깨기 전 객체의 캐시 hook 비트는 바꾸지 않는다(Awake 경로가 지금 타입에서 읽는다 — Component의 Awake 통로 판정이 캐시를 본다).
+- **시험:**
+  - World `ExternalLifecycle_RevisionHooksAndDefaults`: fixture가 kind별 revision을 등록(`Derive(..., revise)`)하고 객체를 교체(`Replace`). Tick 삭제 → 등록 빠짐·통로 Tick 없음, Tick·기본값 추가 → PostPhysics·0.5·7과 재등록, 실행 중 바꾼 priority 유지·지정 빠진 phase·interval은 기본값, Component Tick 삭제, 회수·World 밖 handle 거부.
+  - ScriptRuntime `ScriptReload_HookRevision`(Interval 추가·Tick 삭제·대기 중 reload 두 번의 옛 기본값·새로 생긴 Start는 돌지 않음), `ScriptReload_StartRemovedWhilePending`(정지한 Start hook 삭제 → 취소 1·재시작 0·reload 끝 Start 완료 관찰자 1회). `RefusesOtherChanges`는 이벤트·struct 거부만 본다.
+  - ScriptWorld `ScriptWorld_ReloadHookRevision`(Tick 삭제·되살림의 등록 수와 프레임, `@tick` Interval 따라가기·실행 중 바꾼 값 유지·새 Actor, 옛 revision 회수), `ScriptWorldServices_ReloadRefreshesHooks`(service Beta에 FixedTick을 더한 revision이 돈다, LateTick revision은 Error 뒤 무시되고 Tick이 멈춘다, 옛 revision 회수). 거부 시험은 이벤트(EI6b3)로 바꿨다.
+- 결과: ExternalLifecycle 26, ScriptReload 12, ScriptWorld_Reload 6, ScriptWorldServices 9, Script 331, Sparks 417, Tick 124 통과.
+- 다음: EI6b3(노출 이벤트 변경 — 32.11절).
+
+### 32.11 EI6b3 상세 — 노출 이벤트 변경(개정 245)
+
+2026-12-14 코드 확인:
+
+- 노출 이벤트(`ScriptEventRecord`)는 클래스 기록이 쥐고, 이벤트 함수표의 context가 그 기록이다. 함수표는 공유 번호로 지금 클래스 기록을 찾은 뒤 **번호(`events[index]`)로** 이벤트를 고른다(필드 b-D3 전과 같은 빈틈).
+- instance 이벤트 상태(`ScriptEventBlock`)는 사슬 노출 이벤트 수만큼의 `FrameEvent`이고 `chainIndex`로 고른다. `FrameEvent`는 이동 금지이며 배치(`FrameLayout`)를 포인터로 쥔다(이벤트 기록의 것 — 옛 기록이 회수되면 매달린다). 상태(`FrameEvent::State` — native 구독·리플렉션 바인딩·미해결 레코드)는 힙에 있고 delegate 항목은 상태 주소를 쥔다.
+- R2 클래스 판정(`R2SameClass`)은 이벤트 수와 등록 필드만 본다. 등록 필드 비교(`R2SameField`)는 이벤트 매개변수의 **수**만 봐서, 매개변수 형식만 바뀐 이벤트를 R1로 잘못 판정한다.
+- VM 쪽 `on 발행자.이벤트` 연결과 `EMIT` key(`클래스.이벤트` — runtime 저장소 글자)는 VM R2(LC7b)가 다시 잇는다.
+
+결정:
+
+- **b3-D1 판정:** 노출 이벤트(옛·새·사슬·새 클래스)의 거부를 뺀다. `R2SameClass`는 사슬 이벤트마다 FieldId·이름·배치(크기·정렬·칸 수·digest)·매개변수 이름을 견준다.
+- **b3-D2 이벤트 dispatch를 FieldId로:** 함수표가 지금 기록의 `events[index]`의 FieldId가 자기 FieldId와 다르면 FieldId로 찾는다. 없으면(지운 이벤트) 원인 Error 로그 뒤 WrongContext다(교체 대기 객체가 옛 함수표로 지운 이벤트를 부르는 경우).
+- **b3-D3 Core `FrameEvent::TakeState(FrameEvent& source)`:** source의 상태(native 구독·리플렉션 바인딩·미해결 레코드)를 이 이벤트로 옮긴다. 이 이벤트는 상태가 없어야 하고 배치가 같아야 한다(크기·정렬·칸 수·오류 칸 offset·digest — 바인딩이 배치 digest로 frame을 대조한다). 옮긴 상태는 이 이벤트의 배치를 쓴다. source에 상태가 없으면 할 일이 없다. 실패: 배치가 다르거나 이 이벤트에 상태가 있음 InvalidArgument, source가 발행 중 Busy.
+- **b3-D4 instance 이벤트 블록 이전:**
+  - 예약(아무것도 바꾸기 전)에서 R2 클래스 instance 중 블록이 있는 것마다 새 기록의 블록을 만든다. 할당 실패는 OutOfMemory 거부, 발행 중인 블록이 있으면 WrongContext 거부다(reload는 발행 밖이어야 한다). 되돌리기는 만든 블록을 놓는다.
+  - 확정의 기록 교체에서 새 사슬 이벤트마다 같은 FieldId의 옛 사슬 이벤트를 찾아 `TakeState`로 옮긴다. 배치가 달라 옮길 수 없으면 그 바인딩을 버리고 Warning(클래스·이벤트·버린 바인딩 수)이다. 옛 사슬에만 있는(지운) 이벤트에 바인딩이 있었으면 Warning 뒤 버린다. 옛 블록은 놓는다.
+- **b3-D5 VM:** `on` 연결·`EMIT`은 VM R2와 기록의 key가 맞춘다(엔진 쪽 할 일 없음). 엔진 쪽 발행(`broadcastFromFrame`)은 지금 기록의 이벤트로 Sparks handler에 넘긴다.
+- **시험(EI6b3):**
+  - Core `FrameEvent_TakeState`: 구독·바인딩·미해결 레코드가 옮겨져 발행이 닿는다, 원본은 빈다, 배치 다름·상태 있음 InvalidArgument, 발행 중 Busy, 빈 원본은 성공.
+  - ScriptRuntime `ScriptReload_EventRevision`: 이벤트를 둔 클래스의 필드 추가 R2 뒤 C++ 구독·바인딩이 남아 `EMIT`이 닿는다, 이벤트 추가(새 이벤트 구독 가능), 매개변수 형식 변경은 바인딩을 버리고 Warning, 이벤트 삭제는 Warning, 교체 대기 객체의 옛 함수표 구독이 FieldId로 맞는 이벤트에 닿는다, 매개변수 형식만 바꾼 revision이 R2로 판정된다.
+  - 거부 시험(`RefusesOtherChanges`·ScriptWorld 거부)은 struct 선언 변경(EI6b4)으로 바꾼다.
+
+### 32.12 EI6b3 구현 — 노출 이벤트 변경(개정 246)
+
+2026-12-14 구현. 32.11절 결정대로이고, 구현하며 바꾼 것은 "결정 변경"에 적는다.
+
+- **판정(b3-D1):** `ReloadClasses`의 이벤트 거부 둘을 뺐다. `R2SameEvents`(`ScriptReloadClasses.cpp`)가 사슬 이벤트마다 FieldId·이름·배치(크기·정렬·칸 수·오류 칸 offset·digest)·매개변수 이름을 견주고 `R2SameClass`가 쓴다.
+- **dispatch(b3-D2):** `ScriptEventOps::EventFor`가 번호 칸의 FieldId가 다르면 FieldId로 찾는다. 없으면 Error("no longer declared") 뒤 null → 부른 쪽 WrongContext.
+- **Core(b3-D3):** `FrameEvent::TakeState`(`FrameEvent.cpp` — 배치 비교 `SameFrameEventLayout`).
+- **블록 이전(b3-D4):** 예약 검사 뒤, 서명 단계 전에 R2 클래스 instance마다 새 블록을 만든다(`MakeScriptEventBlock` — 발행 중이면 `ScriptEventBlockBusy`로 WrongContext 거부, 원인 "reload outside the event broadcast"). 거부·되돌리기는 `FreeScriptEventBlock`. 확정의 기록 교체에서 `MoveScriptEventBlock`(`ScriptEventOps::MoveBlock`)이 같은 FieldId 이벤트의 상태를 `TakeState`로 옮기고, 배치가 달라 옮기지 못한 상태·지운 이벤트의 상태는 Warning(클래스·이벤트·버린 바인딩 수) 뒤 버린다. 쓰지 못한 새 블록이 남으면 Error 뒤 놓는다(계약 위반 갈래). instance 상태의 기록은 교체 대기 객체도 새 기록으로 바뀐다(블록도 함께 옮긴다).
+- **결정 변경:**
+  - Core `TypeLease::HasSameObjectLayout`(객체 안 필드 비교 `SameInObjectFields`)이 host 이벤트 필드(이벤트 연산표의 context가 있다 — 상태가 host 쪽, 객체 밖)를 객체 안 필드로 세어 이벤트를 더하거나 지운 revision을 "엔진 객체 배치 변경(R3)"으로 거부했다. host 이벤트 필드를 객체 밖 필드로 센다(`IsHostEventAt`). 생성 이벤트(`Event<>` 멤버, context 없음)는 그대로 객체 안이다.
+  - b3-D2에 배치 검사를 더했다: 찾은 이벤트의 배치가 함수표(옛 revision)의 배치와 다르면 Error("changed its parameters") 뒤 WrongContext다. 옛 함수표로 만든 frame을 매개변수가 바뀐 이벤트에 넘기지 않기 위해서다(교체 대기 객체).
+  - 정적 멤버 이름 `Move`가 `rocks::Move`를 가려 `MoveBlock`으로 했다.
+- **시험:**
+  - Core `FrameEvent_TakeState`: 빈 원본 성공, 넓은 배치 InvalidArgument, 상태 있는 대상 InvalidArgument, 구독·미해결 레코드가 옮겨져 발행이 대상에서 닿음, 발행 중 TakeState는 Busy.
+  - ScriptRuntime `ScriptReload_EventRevision`: Rang 앞에 Tolled를 더한 R2(타입 revision 1, b는 Borrow로 교체 대기) 뒤 a의 구독이 새 함수표 발행에 닿는다, 교체 대기 b의 옛 함수표 발행이 FieldId로 Rang을 찾아 닿는다, 새 이벤트 Tolled 구독·발행, 프레임 끝 교체 뒤에도 닿는다. 매개변수 형식만 바꾼 revision은 R2(타입 revision 1)이고 Rang 구독은 release·Warning, 교체 대기 b의 옛 함수표 발행은 WrongContext·Error, Tolled 구독은 남는다. 이벤트 삭제는 Warning 뒤 release, 옛 기록 회수 0. 엔진 쪽 발행(`broadcastFromFrame`)으로 본다 — VM `EMIT`의 C++ 구독 전달은 기존 `ScriptClassEvent` 시험이 같은 블록 경로로 본다.
+  - `RefusesOtherChanges`는 struct 거부만 본다. ScriptWorld `ScriptWorld_ReloadRefusalKeepsRevision`은 struct를 더한 revision(EI6b4)으로 바꿨다.
+- 결과: FrameEvent 14, Event_ 66, ScriptReload 13, ScriptClassEvent 10, ScriptWorld_Reload 6, ScriptWorldServices 9, ExternalLifecycle 26, ExternalField 35, Revision 51, Script 332, Sparks 417 통과.
+- 다음: EI6b4(Sparks enum·struct 선언 변경 — 32.13절).
+
+### 32.13 EI6b4 상세 — Sparks enum·struct 선언 변경(개정 247)
+
+2026-12-14 코드 확인:
+
+- Sparks enum·struct는 모듈 등록에서 TypeRegistry 값 타입으로 등록한다(`RegisterEnums` — native 키는 `ScriptEnumRecord` 주소, struct 등록 — `RegisterStruct`, native 키는 기록의 `ErasedStructLayout`, 함수표는 `MakeErasedStructOps`). 기록은 runtime의 `enums_`·`structs_`가 쥐고, struct 기록은 멤버 struct lease·값 연산(`inners`)·상자 멤버 기록·host 배치 번호(`host_.AddStructLayout` — 배치 표는 지우지 않고 `retired` 표시만 한다)·기본 이미지를 가진다.
+- `TypeRegistry::RegisterRevision`은 클래스만 받는다(TR-D2 — 다른 종류는 Unsupported). 필드 대상(값·원소·key) 레코드 포인터와 의존 계수는 등록 때 정해진 revision을 가리킨다(TR-D7). `TypeStats::boundToRetired`는 base·subobject만 센다.
+- 판정은 모듈 단위다: 등록 서명이 다르고 선언 타입 서명(`ReloadAppendDeclaredTypes`)도 다르면 EI6b4로 거부한다. 다른 모듈의 클래스가 바뀐 struct를 필드로 써도 그 모듈의 등록 서명은 타입 표기(이름)만 담아 같을 수 있다.
+- VM(SparksReload K4 형식 v6)은 필드의 형태 표기(struct 배치·enum case를 펼친 글자)가 다르면 그 필드를 "손실"(새 기본값)로 둔다. struct 재귀 migration·enum case 대응은 EI 몫으로 남겨 두었다(SparksReload 5절 한계).
+
+결정:
+
+- **b4-D1 나눔:** 셋으로 나눈다.
+
+  | 단계 | 내용 |
+  |---|---|
+  | EI6b4a | Core: TypeRegistry enum·struct revision(TR-D2 확장), `boundToRetired`가 필드 대상도 센다 |
+  | EI6b4b | ScriptRuntime: 선언 enum·struct 교체, 그것을 쓰는 struct·클래스의 R2, 옛 기록 수명, 되돌리기 |
+  | EI6b4c | VM 값 migration: struct 멤버 재귀 대응, enum case 이름 대응(SL 12.4 보존 규칙 — 그전에는 VM의 지금 규칙대로 새 기본값과 손실 보고) |
+- **b4-D2 Core API(EI6b4a):** `RegisterRevision`에 두 overload를 더한다 — `RegisterRevision(current, const TypeSchema&, RuntimeStructOps)`, `RegisterRevision(current, const EnumSchema&, RuntimeEnumOps)`.
+  - 검사는 `RegisterStruct`·`RegisterEnum`과 같다(같은 본문을 교체 모드로 쓴다). `current`는 그 ID의 현재 token이어야 하고(아니면 StaleHandle) 현재 레코드의 종류가 overload의 종류와 같아야 한다(아니면 Unsupported — 클래스 overload와 같은 규칙).
+  - ID·도구 이름·native 키 충돌은 옛 revision 자신을 빼고 본다. 성공하면 같은 잠금 안에서 옛 레코드를 세 색인에서 떼고 새 레코드를 넣는다(native 키가 바뀌어도 둘이 공존하거나 비는 순간이 없다). 옛 레코드는 retired, 옛 token은 무효다.
+  - 옛 revision을 필드 대상·base로 가리키는 현재 레코드(클래스·struct)는 그대로 옛 레코드를 붙잡는다(TR-D7). host가 같은 묶음에서 그들도 revision으로 다시 등록한다. `TypeStats::boundToRetired`가 필드 대상(값·원소·key)이 retired인 현재 레코드도 센다(묶음 뒤 0 단언).
+  - 문서: TypeRevision TR-D2·TR-D7 개정.
+- **b4-D3 판정(EI6b4b):** 묶음 모듈의 선언 enum·struct마다 옛·새 선언 서명(한 타입 몫 — ID·종류·기본값 본문·멤버 이름·배치·타입 표기·ID)을 견준다.
+  - 다르면 "바뀐 값 타입"이다. 바뀐 값 타입을 멤버(값·원소·key·Optional 안)로 쓰는 Sparks struct도 바뀐 값 타입이다(새 기록이 새 멤버 lease를 쥐어야 한다 — 고정점).
+  - 바뀐 값 타입을 필드(값·원소·key·Optional 안)나 노출 이벤트 매개변수로 쓰는 클래스는 R2다. 그 모듈의 등록 서명이 같아도 그 클래스를 준비한다(파생 규칙과 같은 확장 — 32.8절 준비).
+  - 새 선언은 등록, 없어진 선언은 쓰는 곳(다른 기록의 의존)이 없을 때 해제다. 쓰는 곳이 남으면(다시 빌드되지 않은 모듈) 원인과 함께 거부한다.
+  - 공유 등록(다른 runtime이 합류한 모듈)의 선언 변경은 EI6b5까지 거부다(지금 b5 거부 경로).
+- **b4-D4 준비와 적용 순서:**
+  - 준비: 바뀐 값 타입마다 새 기록(enum — 값 표, struct — 멤버 schema·배치·함수표·상자 기록)을 만든다. struct 기본 이미지는 새 revision의 기본값 함수를 새 링크 모듈로 불러 준비에서 만든다(등록 때와 같은 경로 — 실패는 거부). host 배치는 새로 더한다(되돌리면 `retired` 표시).
+  - TypeRegistry: enum → struct(멤버 먼저 — 의존 순) → 클래스 순으로 `RegisterRevision`·`Register`. 실패하면 역순으로 옛 입력을 다시 revision으로 등록해 되돌린다(b-D5와 같다).
+  - 확정: `enums_`·`structs_`의 기록을 새 기록으로 바꾸고, 옛 기록은 retired 목록에 둔다(아래). 클래스 기록의 필드 기록(상자 형식의 struct lease·host 배치 번호)은 새 클래스 기록이 새 값 타입으로 만든 것이다.
+- **b4-D5 옛 기록 수명:** 옛 enum·struct 기록은 그 TypeRegistry revision이 회수될 때까지 둔다(`HasRevision` — b-D6과 같은 retired 목록에 종류를 더한다). 옛 struct 기록의 host 배치는 기록을 놓을 때 `retired` 표시한다(옛 함수표의 교체 대기 객체가 그동안 쓴다).
+- **b4-D6 VM 값(EI6b4c 전):** 형태가 바뀐 필드는 VM의 지금 규칙대로 새 기본값과 "손실"로 보고한다(`ScriptReloadReport`·적용 로그). EI6b4c가 이것을 보존 규칙으로 바꾼다 — 그 상세는 EI6b4c 착수 때 이 장에 적는다.
+- **시험:**
+  - EI6b4a Core `TypeRevision_ValueTypes`: struct·enum revision 등록(새 레코드가 현재, 옛 lease 계속 사용, 옛 token StaleHandle), native 키 교체(새 native 조회가 새 레코드, 옛 native 키는 없음), 도구 이름 유지, 종류가 다른 overload Unsupported, 현재가 아닌 token StaleHandle, 검사 실패(InvalidArgument), 옛 struct를 필드 대상으로 쓰는 클래스가 `boundToRetired`에 잡히고 그 클래스의 revision 뒤 0, 옛 레코드 회수(lease·의존 0 뒤).
+  - EI6b4b ScriptRuntime `ScriptReload_StructRevision`: struct 멤버 추가 → struct·그것을 쓰는 클래스 R2(타입 revision 수), 새 객체의 기본값이 새 struct 기본 이미지, 다른 모듈 클래스가 그 struct를 쓰면 그 클래스도 R2, struct를 멤버로 쓰는 struct도 revision, `boundToRetired` 0, 옛 기록 회수. enum case 추가도 같다. 없어진 struct를 쓰는 곳이 남으면 거부. 할당 실패 전수(R2 할당 실패 시험에 struct 사례).
+  - `RefusesOtherChanges`·ScriptWorld 거부 시험은 다른 runtime과 함께 쓰는 등록(EI6b5) 또는 소유 component 변경(EI6c)으로 바꾼다.
+
+### 32.14 EI6b4a 구현 — Core enum·struct revision(개정 248)
+
+2026-12-14 구현. 32.13절 b4-D2 그대로다.
+
+- **API:** `TypeRegistry::RegisterRevision`의 struct·enum overload. 본문은 `RegisterStructRecord`·`RegisterEnumRecord`(교체 모드 — `RegisterStruct`·`RegisterEnum`은 replacing 없이 부른다). 교체 대상 확인은 `FindReplacedLocked`(token·종류 — 클래스 본문도 쓴다), 색인 교체는 `RetireLocked`(ID·도구 이름·native 키를 떼고 retired·revision 번호 — 세 본문 공용). 충돌 검사는 옛 revision 자신을 뺀다(native 키·도구 이름).
+- **Stats:** `boundToRetired`가 필드 대상(값·원소·key)이 retired인 현재 레코드도 센다.
+- **시험:** `TypeRevision_ValueTypes`(생성 fixture DefaultsMode·DefaultsPoint·DefaultsNest·DefaultsPair) — struct revision의 현재·옛 lease, 옛 token StaleHandle(revision·Unregister), Nest가 `boundToRetired` 1 → Nest revision 뒤 0, 옛 lease 반환 뒤 회수, 종류 다른 overload Unsupported, 검사 실패·다른 ID InvalidArgument, native 키를 바꾼 struct revision(옛 키 NotFound·새 키 revision 2), native 키를 바꾼 enum revision 뒤 옛 키로 다른 enum 등록 성공. `TypeRevision_Rejections`의 클래스 overload Unsupported는 그대로다.
+- 결과: TypeRevision 7, TypeRegistry 10, Enum 45, Struct 204, Reflection 106, Script 332 통과.
+- 다음: EI6b4b(ScriptRuntime 선언 enum·struct 교체 — 32.15절).
+
+### 32.15 EI6b4b 상세 — 선언 enum·struct 교체와 정확한 되돌리기(개정 249)
+
+2026-12-14 코드 확인(32.13절에 더해):
+
+- 클래스 준비(`StageScriptClass`)는 필드 분류에서 struct 대상의 **현재** TypeRegistry 레코드(lease·값 연산)와 host 배치 번호(`StructLayoutIndex` — 타입마다 은퇴하지 않은 배치 하나)를 쥔다. 그래서 값 타입의 새 revision은 클래스 준비 **전에** TypeRegistry와 host에 있어야 한다.
+- 지금 되돌리기(32.8절)는 옛 등록 입력을 다시 revision으로 등록한다. 값 타입이 바뀐 뒤에는 이 방법이 성립하지 않는다: 옛 클래스 함수표의 필드 thunk는 옛 struct의 native 키(옛 기록의 배치 주소)를 쥐는데, 다시 등록한 struct는 새 native 키라 `ResolveValueTypes`가 TypeMismatch다. 같은 이유로 struct를 옛 입력으로 다시 등록해도 그 struct를 쓰는 클래스가 옛 revision에 묶인 채 남는다.
+- `RegisterStructs`·`RegisterEnums`·`RegisterStruct`는 등록·host 배치·기본 이미지를 한 번에 하고 기록을 `structs_`·`enums_` 끝에 넣는다(모듈 범위 `structEnd`·`enumEnd`).
+- (EI6b1 빈틈) 객체 밖 필드 dispatch(`FieldFor` — b-D3)는 FieldId만 맞춘다. 교체 대기 객체가 옛 함수표로 형식이 바뀐 필드(int → double, 바뀐 struct)를 부르면 새 필드 기록이 옛 형식 버퍼에 쓴다.
+
+결정:
+
+- **b4b-D1 Core `TypeRegistry::RevertRevision(TypeRegistrationToken current, const TypeLease& previous) -> Result<TypeRegistrationToken>`:** 가장 최근 revision 등록을 정확히 되돌린다. `current`는 그 ID의 현재 token, `previous`는 같은 ID의 retired revision lease(호출자가 쥐어 회수되지 않았다)다. 현재 레코드에 lease·의존이 없어야 한다(Busy — 되돌리는 쪽이 준비 기록의 lease와 파생 등록을 먼저 놓는다). 한 잠금 안에서 현재 레코드를 세 색인(ID·도구 이름·native 키)에서 떼고 `previous` 레코드를 다시 넣어 현재로 둔다(retired 표지를 내린다 — revision 번호는 그대로). 뗀 레코드는 잠금 밖에서 해제한다(의존 대상 계수 내림 — `Unregister`와 같은 경로). 돌려주는 값은 `previous` 레코드의 token(옛 generation — 옛 token이 다시 유효하다)이다. 오류: 소유 스레드 WrongThread, current가 현재 token이 아님 StaleHandle, `previous`가 같은 ID의 retired 레코드가 아님 InvalidArgument, lease·의존 Busy, 옛 도구 이름·native 키를 그사이 다른 레코드가 차지함 AlreadyExists, 색인 할당 실패 OutOfMemory. 클래스·struct·enum 모두 받는다.
+- **b4b-D2 클래스 되돌리기:** `ReloadClasses`의 되돌리기를 `RevertRevision`으로 바꾼다(파생부터 — 역순, 준비 기록의 새 revision lease를 먼저 놓는다, 새 클래스는 지금처럼 `Unregister`). 되돌린 뒤 지금 기록의 token은 옛 token 그대로다. 되돌리기는 revision 번호를 쓰지 않는다(32.8절 "옛 입력 재등록"을 대신한다). 실패는 계약 위반이라 원인 Error 뒤 Fatal(지금과 같다).
+- **b4b-D3 값 타입 준비(클래스 준비 전):**
+  - 바뀐 값 타입 집합(b4-D3 — 선언 서명 비교와 고정점: struct 멤버 대상, 모든 runtime 기록의 `fields` 대상 ID로 본다)을 정한다. 새 선언·없어진 선언도 셈한다.
+  - 등록 본문을 "revision 모드"로 부른다(runtime의 값 타입 준비 문맥): `RegisterEnums`·`RegisterStructs`는 집합 안 타입만 등록하고(집합 밖의 같은 모듈 struct는 등록된 것으로 본다), 지금 기록이 있으면 `RegisterRevision(옛 token, ...)`, 없으면 `Register*`다. 새 기록은 `structs_`·`enums_`가 아니라 준비 목록(지금 기록 번호 또는 새 선언의 모듈)에 넣는다.
+  - host 배치: `ScriptHost::SupersedeStructLayout(type)`이 지금 배치를 "대체됨"으로 둔다(타입 조회·`AddStructLayout` 중복 검사에서 빠지고, 번호로는 계속 쓴다 — 옛 함수표). 되돌리기는 `RestoreStructLayout(번호)`(새 배치를 은퇴, 옛 배치를 다시 현재로).
+  - 집합 안 값 타입을 쓰는 클래스(필드 값·원소·key·Optional 대상, 노출 이벤트 매개변수)는 등록 서명이 같은 모듈에 있어도 준비한다(R2).
+- **b4b-D4 확정:** 준비 목록의 기록을 지금 기록 번호에 바꿔 넣고(모듈 범위 그대로), 새 선언은 그 모듈 범위 끝에 넣는다(뒤 모듈 범위를 민다 — 새 클래스와 같다). 없어진 선언은 `Unregister`, 옛 revision에 묶인 의존이 남아 Busy면 retired 목록의 해제 대기로 두고 프레임 끝에 다시 한다(지운 클래스와 같다).
+- **b4b-D5 옛 기록 수명:** 바꾼·지운 enum·struct 기록은 retired 목록(종류·ID·revision)에 두고 `HasRevision`이 거짓이 되면 놓는다. struct 기록을 놓을 때 그 기록의 host 배치를 은퇴시키고(`RetireStructLayoutAt(번호)`) 기본 이미지 상자를 놓는다(`ReleaseStructImagesAt(번호)`).
+- **b4b-D6 되돌리기 순서:** 클래스 준비 버림 → 클래스 `RevertRevision`(역순) → 값 타입: struct(쓰는 쪽 먼저 — 등록 역순) → enum, 각각 `RevertRevision`(새 선언은 `Unregister`) → host 배치 복원 → 새 기록 해제. 실패는 Fatal.
+- **b4b-D7 필드 dispatch 형식 검사(EI6b1 빈틈):** `FieldFor`가 찾은 필드 기록이 자기와 다르면 schema 형식(값·원소·key의 종류·대상 ID·flag)과 struct 대상 revision(필드 기록의 struct lease)이 같은지 본다. 다르면 원인 Error("changed its type ... older class revision") 뒤 null(부른 쪽 TypeMismatch)이다.
+- **나눔:** EI6b4b1 = b4b-D1·D2(Core `RevertRevision`, 클래스 되돌리기 교체), EI6b4b2 = b4b-D3–D7.
+- **시험:**
+  - EI6b4b1 Core `TypeRevision_Revert`: 클래스·struct·enum revision을 되돌리면 옛 레코드가 현재(revision 번호·schema·native 조회·도구 이름), 옛 token이 다시 유효(`Unregister` 성공), 새 token StaleHandle, 새 레코드에 lease·의존이 있으면 Busy, previous가 다른 ID·현재 레코드면 InvalidArgument, 되돌린 뒤 retired 0. ScriptRuntime: 기존 되돌리기 시험(등록 실패·VM 실패·할당 실패 전수)이 그대로 통과하고, 되돌린 뒤 지금 revision 번호가 옛 번호다.
+  - EI6b4b2 ScriptRuntime `ScriptReload_StructRevision`·`ScriptReload_EnumRevision`(32.13절 시험), 바뀐 struct 뒤 클래스 등록이 거부되는 reload의 되돌리기(옛 struct·클래스가 현재, `boundToRetired` 0), 교체 대기 객체의 옛 함수표로 형식이 바뀐 필드를 읽으면 TypeMismatch·Error.
+
+### 32.16 EI6b4b1 구현 — Core `RevertRevision`, 클래스 되돌리기 교체(개정 250)
+
+2026-12-15 구현. 32.15절 b4b-D1·D2 그대로다.
+
+- **Core:** `TypeRegistry::RevertRevision`(`TypeRegistry.cpp`). 색인 공간을 잠금 밖에서 준비하고(`PrepareIndexes`), 한 잠금 안에서 현재 레코드를 목록·세 색인에서 떼고 되살릴 레코드를 색인에 넣는다. 색인 게시를 `IndexLocked`로 나눴다(`PublishLocked` = 색인 + generation + 목록 — 되살리는 레코드는 목록에 남아 있었고 generation이 그대로라 옛 token이 다시 맞는다). 뗀 레코드는 잠금 밖 `DestroyRecord`.
+- **ScriptRuntime:** `ReloadClasses`의 `undoTypes`가 역순으로 `RevertRevision(staged.token, staged.previousLease)`를 부른다(새 클래스는 `Unregister`). 엔진 배치 검사 실패 갈래는 지역 새 revision lease를 놓고 되돌린다. 되돌리기 입력으로만 쓰던 클래스 기록의 `registeredSchema`·`registeredOps`를 지웠다.
+- **시험:** Core `TypeRevision_Revert`(클래스 — 현재 레코드 previous InvalidArgument, 새 revision lease Busy, 다른 ID InvalidArgument, 되돌린 token의 generation이 옛 것, 두 번째 되돌리기 StaleHandle, revision 1·옛 도구 이름 조회·새 이름 NotFound·retired 0, 옛 token `Unregister` 성공 / native 키를 바꾼 struct와 enum의 되돌리기 — 옛 native 조회 revision 1, 새 키 NotFound / Nest가 새 Point에 묶이면 Point Busy, Nest부터 되돌리면 `boundToRetired`·retired 0). ScriptRuntime `ScriptReload_RevisionAllocationFailures`가 실패 뒤 지금 revision 1(옛 객체·새 객체)·retired 0, 성공 뒤 2를 본다.
+- 결과: TypeRevision 8, ScriptReload 13, ScriptWorld 97, Script 332, TypeRegistry 10, Struct 204 통과.
+- 다음: EI6b4b2(값 타입 준비·확정·옛 기록 수명·필드 dispatch 형식 검사).
+
+### 32.17 EI6b4b2 구현 — 선언 enum·struct 교체(개정 251)
+
+2026-12-15 구현. 32.15절 b4b-D3–D7이고 아래만 다르거나 더 정했다.
+
+- **준비(`ScriptReloadValues.cpp` `StageValueTypes`):** R2 판정은 선언 enum·struct가 바뀐 모듈도 R2로 둔다(거부 삭제). 대상은 R2 모듈의 선언마다 선언 서명(`AppendDeclaredTypeSignature` — 서명 함수를 타입 하나 단위로 나눴다)이 다르거나 새 것, 그리고 바뀐·없어진 타입을 멤버 값·원소·키로 담는 struct(고정점)다. 대상 struct의 모듈이 다시 빌드되지 않았으면 Unsupported, 등록을 함께 쓰는 모듈이면 EI6b5 Unsupported다. 등록 본문(`RegisterEnums`·`RegisterStructs`·`RegisterStruct`)이 `valueRevision_` 동안 revision 모드로 돈다: 대상만 처리하고, 지금 기록이 있으면 그 lease를 먼저 쥔 뒤 `RegisterRevision`(없으면 등록), 준비 목록에 넣은 곧바로 옛 host 배치를 대체됨으로 둔다(`SupersedeStructLayout`). 대상이 아닌 선언 struct는 지금 기록이 있으면 등록됨, 없으면 건너뜀으로 시작한다. 지금 기록이 있는 struct가 새 bytecode에서 건너뛰어지면(멤버 형식 등) 그 사유로 Unsupported, enum case ID 발급 대기도 Unsupported다.
+- **클래스:** 바뀐·없어진 값 타입을 필드 값·원소·키나 이벤트 매개변수로 쓰는 클래스는 필드 schema가 같아도 R2다(`UsesRevisedValueTypes`). R2가 아닌 모듈의 그런 클래스도 준비하고, 그 모듈이 다시 빌드되지 않았으면 Unsupported다.
+- **확정(b4b-D4 정정):** 바뀐 기록도 제자리가 아니라 모듈 범위 끝으로 옮긴다 — 바뀐·새 기록을 등록 순(멤버 타입이 앞)으로 범위 끝에 넣어 모듈을 떠날 때의 역순 해제가 멤버 lease에 막히지 않는다. 바뀌지 않은 선언은 바뀐 타입을 담지 않으므로 앞에 남는다. 옛 기록은 확정 때 자기 lease와 기본 이미지를 놓는다(옛 revision이 회수될 수 있게 — 배치 은퇴는 기록을 놓을 때). 대체된 배치의 기본 이미지는 다시 만들지 않는다(`DefaultImage` StaleHandle — 지금 revision 값과 모양이 다르다).
+- **옛 기록 수명(b4b-D5):** `ReleaseRetiredValues`는 회수·놓기를 놓은 것이 없을 때까지 되풀이한다(struct 기록을 놓으면 멤버 revision이 회수된다). reload 끝과 `NotifyFrameEnd`가 `ReleaseRetiredClasses` 뒤에 부른다.
+- **되돌리기(b4b-D6 정정):** 클래스 되돌리기·준비 버림 뒤 값 타입을 등록 역순으로 struct마다 자기 lease를 놓고 host 배치를 복원(`RestoreStructLayout` — 새 배치 은퇴, 옛 배치를 다시 지금으로)한 다음 `RevertRevision`(새 선언은 `Unregister`)하고 기록을 곧바로 놓는다(그 멤버 lease가 다음 되돌리기를 막지 않게).
+- **필드 dispatch(b4b-D7):** 값·원소·키의 종류·대상 ID와 struct lease revision을 본다(flag는 보지 않는다 — 노출 변경은 등록 비교가 맡는다).
+- **시험:** `ScriptReload_StructRevision`(멤버 추가 → Pair revision 2·클래스 R2·새 멤버 기본값·옛 기록 0·`boundToRetired` 0, struct 삭제 → 등록 해제), `ScriptReload_StructRevisionPending`(Borrow 중 객체의 struct 필드 읽기 실패·Error, 프레임 끝 교체 뒤 옛 클래스·struct 기록 사슬 회수), `ScriptReload_EnumRevision`, `ScriptReload_StructRevisionRollback`(struct 변경 + 기반 변경 거부 → Pair revision 1·옛 배치 그대로, 다음 reload가 revision 2), `ScriptReload_StructAllocationFailures`(할당 실패 전수). 거부 시험(`ScriptReload_RefusesOtherChanges`·`ScriptWorld_ReloadRefusalKeepsRevision`)은 기반 클래스 변경(R3 — EI6c)으로 바꿨다.
+- 결과: ScriptReload 18, ScriptWorld 97, TypeRevision 8, Script 337, Sparks 417, Struct 208, Enum 46, ExternalField 35 통과.
+- 다음: EI6b4c(VM 값 migration — 상세를 먼저 적는다).
+
+### 32.18 EI6b4c 상세 — VM 값 migration(개정 252)
+
+2026-12-15 코드 확인:
+
+- VM reload 계획(`VmSessionReload.cpp` `PlanReload`)은 새 클래스 필드마다 원천 옛 필드(이름, 없으면 `@formerly`)를 찾고 타입 표기·형태 표기·bank·slot이 모두 같으면 "옮김"(`fieldMap_`), 아니면 "손실"(새 기본값)이다. 새 저장소 준비가 옮김 필드만 옛 slot을 복사한다(쓰기 bit가 있을 때 — K5).
+- Sparks enum 값은 Scalar 1(선언 순 case 번호), `E?`는 Scalar 2(있음 표지, case 번호), Sparks struct 값은 Buf 1의 struct 버퍼(Scalar·Ref·Buf 구역 — TYPE 배치), `S?`는 같은 Buf 1이고 없음은 null이다. 컨테이너는 Buf 1의 컨테이너 버퍼(원소 배치 — `valueBank`·`valueSlots`, Map·Set은 해시 색인)다.
+- 클래스 필드·struct 멤버의 Sparks enum·struct 대상은 그 모듈의 TYPE 표에 늘 실린다(`FieldTargets` — 다른 모듈 선언도 `<경로>:` 이름으로). 그래서 옛·새 모듈의 TYPE 표가 옛·새 배치·case 목록·멤버 FieldId를 모두 준다(형태 표기를 파싱하지 않는다).
+- SL 12.4 보존 규칙: 필드 값은 FieldId로 보존, enum은 case 이름으로 다시 대응(삭제된 case는 첫 case와 보고), struct·컨테이너 원소는 FieldId 단위 재귀 migration.
+
+결정:
+
+- **c-D1 나눔:** EI6b4c1 = 단일 값(필드 형식이 `E`·`E?`·`S`·`S?` — Sparks enum·struct, 멤버 재귀), EI6b4c2 = 컨테이너(`Array`·`Set`·`Map`의 원소·키·값과 그 안 Optional의 Sparks enum·struct — Set·Map은 바뀐 키로 색인을 다시 만든다). c1에서 컨테이너 멤버·필드는 지금처럼 손실이다.
+- **c-D2 판정(계획):** 원천 옛 필드가 있고 bank·slot·타입 표기가 같지만 형태 표기가 다르며 필드 형식이 c1 범위면 "변환"(새 운명 `VmFieldConverted`)이다. 변환 필드는 `fieldMap_`에 넣지 않는다 — 옛 revision 코드의 필드 위치 번역이 닿지 않으므로 그 필드를 참조하는 함수는 "필드 깨짐"이고 그 실행은 손실 필드와 같이 취소된다(옛 코드는 옛 배치를 읽는다).
+- **c-D3 값 규칙:** 쓰기 bit가 없으면 새 기본값("기본값" — K5 그대로), 있으면 변환하고 bit를 옮긴다.
+  - enum: 옛 case 번호 → 옛 TYPE의 case 이름 → 새 TYPE의 같은 이름 번호. 없거나 옛 번호가 범위 밖이면 첫 case(0)와 손실이다. `E?`는 있음 표지를 그대로 두고 있을 때만 대응한다.
+  - struct: 결과는 새 배치의 새 버퍼다. 바탕은 새 기본값(필드 기본값 레코드의 그 필드 값 — 없으면(null `S?`) 새 TYPE 기본값 함수 `$default`를 적용 준비에서 한 번 부른 값)이고, 새 멤버마다 옛 멤버를 FieldId(둘 다 있을 때 — `@formerly`는 manifest가 같은 ID로 푼다), 없으면 이름으로 찾는다. 타입 표기가 같고 c1 범위의 Sparks enum·struct(또는 그 Optional)면 재귀 변환, Sparks 형식을 담지 않은 같은 표기·bank·slot이면 slot 복사(Buf는 참조를 더한다), 그 밖(표기가 다름·컨테이너 안 Sparks 형식 — c2)은 바탕 값을 두고 손실이다. 원천이 없는 새 멤버는 바탕 값, 대응이 없는 옛 멤버는 버린다(손실 아님 — 삭제). 엔진 struct는 TYPE에 없고 reload로 바뀌지 않으므로 slot 복사다.
+  - `S?`: 옛 값이 null이면 null, 아니면 위 struct 규칙이다.
+- **c-D4 실패:** 변환 버퍼는 새 저장소 준비에서 만든다(새 저장소의 Buf처럼 자기 참조 — 되돌리기는 새 배열의 Buf를 놓는다). 할당 실패는 OutOfMemory, `$default` fault·없음은 기본값 레코드 재합성 실패와 같이 InvalidArgument이고 둘 다 아무것도 바꾸지 않는다.
+- **c-D5 보고:** `VmReloadReport::converted`(손실 없이 변환한 필드)를 더한다. 일부라도 손실이면(삭제된 case·바뀐 멤버 표기·c2 몫) `lost`로 센다(값은 변환한 만큼 남는다). `.run`·ScriptRuntime 적용 로그에 converted를 더한다.
+- **c-D6 엔진 쪽:** ScriptRuntime은 VM 저장소를 새 클래스 revision 함수표로 읽으므로 변경이 없다(로그·시험만).
+- **시험:** VM conformance `ReloadFields`(Stats 멤버 추가 뒤 쓴 Level 유지, enum case 순서 변경 뒤 이름 대응), 새 `ReloadConvert` 사례(enum case 추가·삭제(첫 case·손실)·재배열, `E?` 있음·없음, struct 멤버 추가·삭제·재배열·표기 변경(손실)·`@formerly` 이름 변경, 중첩 struct, `S?` null·값, 쓰지 않은 필드는 기본값, 변환 필드를 참조하는 Keep 실행 취소, `$default`로 바탕을 만드는 `S?`), 할당 실패 전수. ScriptRuntime `ScriptReload_StructRevision`·`ScriptReload_EnumRevision`이 쓴 값 유지를 본다.
+
+### 32.19 EI6b4c1 구현 — 단일 값 변환(개정 253)
+
+2026-12-15 구현. 32.18절 c-D1–c-D6이고 아래만 더 정했다.
+
+- **변환기(`SparksVm/Private/VmReloadConvert.h`·`.cpp` `VmReloadConverter`):** 옛 bytecode 모듈과 새 연결 모듈의 TYPE 표로 동작한다. `Classify(표기)`는 `Plain`(Sparks enum·struct를 담지 않은 표기 — 표기를 `<>,? `로 끊어 TYPE 이름과 대조), `Enum`·`OptionalEnum`·`Struct`·`OptionalStruct`, 그 밖(컨테이너 안 Sparks 형식 — c2)은 `Other`다. struct는 옛·새 배치가 같으면(멤버 수·이름·표기·bank·slot, 재귀 깊이 32에서 같다고 본다) 판정이 "옮김"이고 변환하지 않는다. 결과 버퍼는 `VmExecution::NewStruct`로 만든다(새 저장소의 Buf처럼 자기 참조). 손실은 `Lossy()`로 모은다(값은 변환한 만큼 남는다 — c-D5).
+- **계획:** 계획 단계가 같은 변환기(시험용)로 형식을 가르고, 형태 표기만 다른 c1 필드를 `VmFieldConverted`(3)로 둔다.
+- **적용:** 새 저장소 채우기에서 변환 필드는 쓰기 bit가 있으면 변환하고(바탕은 그 클래스 기본값 레코드의 필드 값 — null `S?`면 `$default`), bit를 옮긴 뒤 손실이 없으면 converted, 있으면 lost로 센다. 쓰기 bit가 없으면 defaulted다. 실패(할당·`$default`)는 새 저장소를 버리고 오류를 돌려준다(c-D4 — 아무것도 바뀌지 않는다).
+- **보고:** `VmReloadReport::converted`, `.run` reload 줄 `lost N, converted N, removed N`, ScriptRuntime 적용 로그 `{Converted} fields converted, {Lost} fields lost`.
+- **시험:** conformance 새 `Run/ReloadConvert`(enum case 추가·삭제·재배열, `E?` 있음·없음, struct 멤버 추가·삭제·재배열·표기 변경(손실)·`@formerly`, 중첩 struct, `S?` null·값, 쓰지 않은 필드 기본값, 변환 필드를 읽는 Keep 실행 취소 — `converted 5, lost 2, cancelled 1`), `ReloadFields` golden 갱신(converted 2), `SparksConformance_RunGoldenAllocationFailureReloadConvert`(할당 실패 전수 — 실패면 OutOfMemory·누수 0·다음 시도 기대값 같음). ScriptRuntime `ScriptReload_StructRevision`·`…Pending`·`…Rollback`·`…AllocationFailures`가 Tick이 쓴 `P.A`의 유지를, `ScriptReload_EnumRevision`이 case를 앞에 더해 번호가 바뀐 `Calm`의 이름 대응을 본다.
+- 결과: SparksConformance 22, ScriptReload 18, Sparks 418, Script 337 통과.
+- 다음: EI6b4c2(컨테이너 원소·키·값 변환 — Set·Map 색인 재구성).

@@ -40,6 +40,9 @@ namespace rocks {
 
 class WorkerScheduler;
 
+// 항목 표에 없는 칸 번호다(AssetLoader::FindEntryIndex).
+inline constexpr uint32 AssetLoaderNoEntry = NumericLimits<uint32>::Max();
+
 // 로드 우선순위다(11.6절 8, UE TAsyncLoadPriority 대응). 높을수록 먼저 허가·공개한다. 단위의
 // 우선순위는 올라가기만 하고 의존 단위로 전파된다.
 enum class LoadPriority : uint8 {
@@ -384,6 +387,16 @@ public:
     // InvalidArgument, 다른 스레드 WrongThread, 매니페스트에 없는 id NotFound다.
     Result<TypeId> AssetType(AssetId asset) const noexcept;
 
+    // 항목 표 읽기다(AS 22.4절 1 — 로더가 쓰는 항목 표. 원천 모드에서는 매니페스트 항목과 다르다).
+    // 번호는 항목이 바뀌어도 그대로다. 초기화 전·다른 스레드에서 부르면
+    // platform::Fatal이다(AssetManager 내부 조회 — 계약 위반).
+    //   EntryCount: 표의 칸 수(빈 칸 포함).
+    //   FindEntryIndex: asset의 칸 번호(없으면 AssetLoaderNoEntry).
+    //   EntryAt: 칸의 항목(빈 칸이면 null). 다음 항목 바꾸기 전까지 유효하다.
+    uint32 EntryCount() const noexcept;
+    uint32 FindEntryIndex(AssetId asset) const noexcept;
+    const CookedManifestEntry* EntryAt(uint32 index) const noexcept;
+
     // 요청 결과다. 오류: 잘못된·돌려준 handle StaleHandle, 다른 스레드 WrongThread.
     Result<AssetLoadStatus> Status(AssetLoadHandle handle) const noexcept;
 
@@ -447,6 +460,9 @@ public:
 
 private:
     struct Impl;
+
+    // 항목 표 읽기의 전제(초기화·소유 스레드)다. 어기면 platform::Fatal이다.
+    void RequireEntryAccess() const noexcept;
 
     AssetLoaderConfig config_;
     Impl* impl_ = nullptr;

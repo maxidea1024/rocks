@@ -1,0 +1,363 @@
+## 47. UE 실행 기준값 덤프(UP — UD6, UT1 판정)
+
+- 상태: 개정 5(2026-12-15 — UP1 시작: 속성 대응 표(47.3.1절), 기하는 배치 걸음으로 읽고 접힌 마디는 줄이 없음, DPI 장면의 좌표, UP1을 UP1a–c로 나눔). 개정 4(2026-12-15 — UP0 구현 리뷰 반영: 커서 포인터 번호, 창 크기를 DPI로 고정, 사용자별 상태 줄, UE 창 초점을 `window`로 따로 표시, probe 키 기본 동작, 해시는 작업 폴더 복사본·실행 인자 포함, 끌기 들어옴 순서). 개정 3(2026-12-14 — UP0 구현 반영: 키 단계를 `keyDown`·`keyUp`으로 나눔, 단계 구분 정의, UE 창 초점 대응, 사용자를 미리 만들지 않음, 실제 파일 목록). 개정 2(2026-12-14 — 설계 리뷰 반영). 바뀐 점:
+  - 포인터 입력은 `Process*` 경로로 보낸다.
+  - 창 DPI를 고정한다.
+  - UE 프로젝트를 `Extras/`로 옮긴다.
+  - 생성·신선도 검사를 C#과 policy로 한다.
+  - 장면 원본을 `.json5`로 둔다.
+  - 해시는 BLAKE3로 하고 덤프 코드도 덮는다.
+  - 생성 헤더 이름을 `*.generated.h`로 한다.
+  - 단계에도 `id`를 둔다.
+  - 기록 줄 어휘를 한 표로 정한다.
+  - 개정 1(2026-12-14)은 초안이다.
+- 관련: 8장 UV1·UV3·UV4, 11장 UD6, 10장 UR9, 20.12절(소스 근거 기준값), 44장(입력 전처리기), [Unreal 교환](../UnrealExchange/README.ko.md) 11.1절(`Extras/`의 UE 코드).
+
+UT1 완료 판정에 쓸 UE 5.8 실행 기준값을 만든다. 흐름은 다음과 같다.
+
+1. UE 5.8로 빌드한 독립 덤프 프로그램이 장면을 만든다.
+2. 그 장면의 레이아웃·입력 라우팅·초점 결과를 JSON으로 쓴다.
+3. C# 생성기가 그 결과를 Rocks 시험 헤더로 바꾼다.
+4. Rocks 시험은 같은 장면을 Element로 만들어 결과를 비교한다.
+
+덤프 프로그램은 UE API를 부르는 Rocks 자체 코드다. 저장소에는 UE 엔진 코드를 넣지 않는다. 기준값은 그 실행 결과다(UD6).
+
+### 47.1 확인한 사실(2026-12-14 실행)
+
+- 설치본 `C:\Program Files\Epic Games\UE_5.8`은 5.8.4, CL 58902052다. 로컬 클론 `C:\github\UnrealEngine`(5.8.4-release)과 같은 판이다.
+- Editor 모듈 하나짜리 UE 프로젝트를 `Build.bat <Target> Win64 Development -Project=<uproject>`로 빌드했다(약 70초).
+- `UnrealEditor-Cmd.exe <uproject> -ExecCmds="Automation RunTests Rocks.Parity;Quit" -unattended -nullrhi -nosplash -nosound -stdout`로 화면 없이 돌렸다. `FSlateApplication`이 초기화되어 있다.
+- 레이아웃: `SVerticalBox` 높이 200에 Auto(높이 20)·Fill 1·Fill 2(최대 50)를 두면 20·60·50이 나왔다.
+- 입력: `SWindow`를 `AddWindow`로 올리면 `-nullrhi`에서도 OS 창이 생긴다. `PaintWindow`가 hit grid를 채운다.
+  - hit grid의 `GetBubblePath`로 얻은 경로를 `RoutePointerDownEvent`에 넘기면 preview(root→b)와 bubble(b→root) 순서가 기록된다.
+  - `SetUserFocus` 뒤 `ProcessKeyDownEvent(Tab)`을 보내면 초점이 다음 Element로 옮겨진다.
+- `RoutePointer*Event`는 tunnel·bubble만 한다. 실제 입력 경로 `ProcessMouseButtonDownEvent`(`SlateApplication.cpp` 5292행)는 다음을 차례로 거친 뒤 5414행에서 `RoutePointerDownEvent`를 부른다.
+  - 전처리기(약 5320행)
+  - 누른 버튼·drag-drop 처리
+  - capture 중이면 captor 경로(5332–5370행)
+  - 바깥 팝업 정리 `PopupSupport.SendNotifications`(약 5378행)
+
+  up·move도 같은 구조다(`ProcessMouseButtonUpEvent` 6123행, `ProcessMouseMoveEvent` 6385행). 그래서 덤프는 `Process*`로 보낸다(47.3절).
+- 창 그리기 전 prepass 배율은 앱 배율 × OS 창 DPI다(`SlateApplication.cpp` 1362행). 모니터 DPI가 기준값에 섞이지 않게, 창을 `SetManualManageDPIChanges(true)`로 만들고 `SetDPIScaleFactor`(`SWindow.h` 593–596행)로 고정한다.
+
+### 47.2 도구 구성
+
+| 경로 | 내용 |
+|---|---|
+| `Extras/UeUiParityDump/` | UE 프로젝트: `.uproject`, `Source/*.Target.cs`, UE 모듈. UE 코드를 두는 정해진 자리다(`ForeignEngineRoot`, Unreal 교환 11.1절 — Rocks 빌드·정책·서식 검사가 보지 않는다, 선례 `Extras/UnrealExport/RocksExport`). |
+| `Extras/UeUiParityDump/Source/UeUiParityDump/` | 장면 JSON을 Slate 위젯으로 만드는 builder, 기록 위젯 `SParityProbe`, 자동화 시험 `Rocks.Parity.Layout`·`Rocks.Parity.Routing`·`Rocks.Parity.Focus` |
+| `Extras/UeUiParityDump/Scenes/*.json5` | 장면 정의의 단일 원본(47.3절). 사람이 고치므로 JSON5다. |
+| `Extras/UeUiParityDump/Baselines/*.json` | 덤프 결과 원본(도구가 쓴다). 머리에 판·CL·해시를 담는다(47.4절). |
+| `Programs/Rocks.Tooling.Checks/UeUiParityTables.cs` | 생성기와 신선도 검사(47.5절). 선례 `CldrTables`·`MathTables`다. |
+| `Programs/Rocks.ToolTests` 하위 명령 | `ue-ui-parity-dump`(덤프 실행, 47.4절 — `UeUiParityDump.cs`), `ue-ui-parity-tables [--write]`(생성) |
+| `Engine/Source/Runtime/UiFramework/Tests/UeParity/` | Rocks 시험(47.5절) |
+
+- UE 프로젝트는 저장소 안에서 빌드하지 않는다. 덤프 명령이 프로젝트를 작업 폴더(기본 `%LOCALAPPDATA%/Rocks/out/UeUiParityDump`)에 복사해 빌드·실행한다. `Binaries`·`Intermediate`·`Saved`가 저장소에 생기지 않는다.
+
+### 47.3 장면 정의
+
+장면 하나는 다음으로 이루어진다.
+
+- 이름
+- 창 크기
+- 창 DPI 배율
+- 앱 배율(`appScale`, 기본 1 — UE `SetApplicationScale`, Rocks 루트 배율에 곱함)
+- 트리 하나
+- 입력 단계 목록
+
+마디와 단계는 모두 장면 안에서 유일한 `id`를 둔다. 기록과 차이 표는 번호가 아닌 `id`로 가리킨다. 단계를 끼워 넣어도 다른 항목이 밀리지 않는다.
+
+마디 종류는 UE·Rocks 양쪽에 있는 것만 쓴다.
+
+| 마디 | UE 5.8 | Rocks | 장면에서 쓰는 속성 |
+|---|---|---|---|
+| `Probe` | `SParityProbe`(`SCompoundWidget`) | 시험 Element `ParityProbe` | 원하는 크기, 보이기, 활성, focus 가능, 사건별 응답(처리·capture·초점 설정), navigation 규칙, 자식 하나 |
+| `Box` | `SBox` | `SizeBox` | 폭·높이 지정, 최소·최대, 정렬, padding |
+| `VStack`·`HStack` | `SVerticalBox`·`SHorizontalBox` | `VerticalStack`·`HorizontalStack` | slot 규칙 Auto·Fill·FillContent, 비중, 최소·최대, 정렬, padding, 흐름 방향 |
+| `Canvas` | `SConstraintCanvas` | `AnchorCanvas` | anchor, offset, 정렬, 자동 크기, zOrder |
+| `Grid` | `SGridPanel` | `Grid` | 행·열, span, layer, 행·열 채움 비중 |
+| `Wrap`·`VWrap` | `SWrapBox`(가로·세로) | `WrapStack`(가로·세로) | 선호 크기, 안쪽 간격, 새 줄 강제, 채움 임계값, 빈 자리 채움 |
+| `Fit` | `SScaleBox` | `FitBox` | stretch 방식·방향, 사용자 배율 |
+| `Scale` | `SDPIScaler` | `ScaleLayer` | 배율 |
+| `Overlay` | `SOverlay` | `Overlay` | slot 정렬, padding |
+
+- 속성 이름·값의 대응(예: `EStretch` ↔ `FitMode`)은 47.3.1절에 둔다.
+- 어느 쪽에 없는 속성은 장면에서 빼지 않는다. 차이 표(47.6절)에 "기능 없음"으로 올린다.
+
+모든 장면은 창 하나로 돈다. 레이아웃 장면도 같다. 레이아웃·라우팅·초점이 같은 기하에서 나와야 하기 때문이다.
+
+- UE 쪽:
+  - 창 위치는 화면 (0, 0)이다. DPI는 고정한다(47.1절). 창 크기는 `AdjustInitialSizeAndPositionForDPIScale(false)`로 만들고 OS 픽셀 크기를 `장면 크기 × dpi`로 정한다. 만든 뒤 `GetClientSizeInScreen() / dpi`가 장면 크기와 다르면 실패한다. 덤프하는 기계의 모니터 DPI가 섞이지 않게 하기 위해서다(`SWindow.cpp` 335–366행).
+  - 마우스 사건의 포인터 번호는 `FSlateApplication::CursorPointerIndex`다(실제 마우스 경로 `SlateApplication.cpp` 5280행). capture와 커서 상태가 그 번호에 걸린다.
+  - 그리기는 prepass를 포함하는 경로로 한다. 순서: `ProcessWindowInvalidation` → `SlatePrepass(앱 배율 × 고정 DPI)` → `PaintWindow`. 이것이 `PrepassWindowAndChildren`·`PrivateDrawWindows`와 같은 순서다.
+- Rocks 쪽: 같은 창 크기·배율로 프레임을 한 번 돈다. 배율은 창 호스트와 같은 방법으로 준다: 루트 기하는 `Geometry::Root(장면 크기, 배율 dpi 변환)`, prepass 배율은 dpi다(`UiWindowSet.cpp` 758행, 19.2절). Rocks 창 좌표는 client 물리 픽셀이다.
+- 처음 그린 뒤 기록을 비운다. `AddWindow`의 창 활성화(`WindowActivate` 초점 등) 같은 준비 사건은 기준값에 넣지 않는다.
+
+입력 단계와 UE 호출은 다음과 같다. 포인터 좌표는 창 기준 장면 좌표(DPI 적용 전 논리 단위)다. 양쪽 모두 dpi를 곱해 물리 픽셀로 넘기고, UE에는 창 화면 위치를 더한다.
+
+누름·뗌은 같은 사용자의 앞선 `move`가 옮긴 자리에서만 한다. 생성기가 이를 검사한다. 이유는 다음과 같다.
+
+- OS는 누르기 전에 늘 이동 사건을 보낸다.
+- 이동 없는 누름에서 hover를 갱신하는 시점이 둘이 다르다. UE는 다음 프레임의 합성 이동에서 갱신한다(`FSlateUser::SynthesizeCursorMoveIfNeeded`, `SlateUser.cpp` 736행). Rocks는 그 사건에서 바로 갱신한다.
+- 이 차이는 실제 마우스에서는 생기지 않는다.
+
+커서가 가만히 있는데 UI가 바뀌어 hover가 달라지는 경우(합성 이동의 본래 용도)는 UP2에서 `frame` 단계로 따로 비교한다.
+
+| 단계 | UE 호출 | 기록 |
+|---|---|---|
+| `move(x, y, user)` | `ProcessMouseMoveEvent` | 받은 마디·사건(enter·leave·move)·순서 |
+| `down(button, x, y, user)` | `ProcessMouseButtonDownEvent(창 native 창, 사건)` | 전처리기·preview·본 사건 순서, 처리한 마디, capture 소유자, 그 뒤 사용자별 초점 |
+| `up(button, x, y, user)` | `ProcessMouseButtonUpEvent` | 위와 같음, capture 풀림 |
+| `keyDown(key, user)`·`keyUp(key, user)` | `ProcessKeyDownEvent`·`ProcessKeyUpEvent`(`key`는 UE `FKey` 이름) | 전처리기·preview·본 사건 순서, navigation 변환 여부, 사용자별 초점과 원인 |
+| `focus(id, user)` | `SetUserFocus(SetDirectly)` | 사용자별 초점, 받음·잃음 통지 순서 |
+| `preprocessor(handles)` | `RegisterInputPreProcessor` | 이후 단계에서 전처리기가 받은 사건과 처리 여부 |
+| `setDpi(dpi)` | `SetDPIScaleFactor(dpi)` 뒤 창 OS 크기를 `창 크기 × dpi`로 바꿈(`ReshapeWindow`) | 이후 기하·배치(실제 모니터를 옮길 때처럼 물리 크기가 함께 바뀐다). Rocks는 루트 배율만 바꾼다 |
+
+- 단계마다 위의 그리기 순서를 한 번 돌아 hit grid를 갱신한다. 보이기·크기가 바뀐 단계도 prepass를 거친다.
+- 사용자는 미리 만들지 않는다. UE는 입력·초점 호출 때 그 사용자를 만든다(`GetOrCreateUser`는 protected). Rocks도 처음 입력에서 사용자 상태를 만든다.
+- 장면이 끝나면 사용자마다 누른 버튼을 떼고 커서를 창 밖으로 옮긴다. 그다음 capture·초점을 지우고 창을 없앤다. 누른 버튼과 직전 커서 자리는 사용자별로 따로 둔다. 이 사건은 기록하지 않는다. 다음 장면에 hover가 남지 않게 하기 위해서다.
+- 초점 원인은 UE `EFocusCause` 이름 그대로 기록한다(`Events.h` 24행). 생성기가 Rocks `FocusCause`로 바꾼다: Mouse → Pointer, Navigation → Navigation, SetDirectly → Direct. 다른 원인(Cleared·OtherWidgetLostFocus·WindowActivate)이 준비 뒤에 나오면 생성이 실패한다. 그때는 대응을 정하고 차이 표에 올린다.
+- **UE 창 자체의 초점**(`<SWindow>`)은 덤프가 `window`로 따로 표시한다(없음은 `none`). Rocks에는 창 Element가 없어 그 자리가 "초점 없음"이다. 이 둘은 같은 동작이 아니다.
+  - UE `SWindow`는 키보드 초점을 받는다(`SWindow.cpp` 1783행).
+  - 창이 초점을 가지면 키가 창 경로로 가고, `SWidget::OnKeyDown`(`SWidget.cpp` 416–429행)이 Tab·방향키를 navigation으로 바꾼다. 그래서 빈 곳을 누른 뒤 Tab을 치면 안쪽 첫 Element로 초점이 간다.
+  - Rocks는 초점이 없으면 키를 경로로 보내지 않는다.
+
+  그래서 이 경우는 같은 값으로 바꾸지 않고 차이 표에 "기능 없음(창 초점)"으로 둔다. 동작(초점 없음에서 Tab)은 UP3에서 정한다.
+  - 이 초점이 생기는 경로: UE는 처리되지 않은 누름 뒤, 경로에서 가장 안쪽의 초점 가능한 위젯에 Mouse 원인 초점을 준다(`SlateApplication.cpp` 5485–5503행 — 처리기가 초점을 바꾸지 않았을 때). 장면 안에 초점 가능한 마디가 없으면 그 위젯은 창이다(UP0 덤프에서 확인).
+  - 장면 준비의 `ClearAllUserFocus`는 실제 앱(창 활성화로 창이 초점을 받음)과 시작 상태가 다르다. 시작 상태를 Rocks와 같게 두려는 것이고, 창 초점 차이는 위 차이 항목이 다룬다.
+- `SParityProbe`는 처리하지 않는 키에서 `SWidget` 기본 `OnKeyDown`을 부른다. 초점 가능한 위젯이 Tab·방향키를 navigation 응답으로 바꾸는 UE 기본 동작을 지키기 위해서다. 기록 결과는 그 응답의 처리 여부다.
+
+**기록 줄 어휘.** UE `SParityProbe`와 Rocks `ParityProbe`가 같은 정의를 따르도록 기록 줄의 모양을 이 표 하나로 정한다. 생성기는 표에 없는 이름이 나오면 실패한다.
+
+기록 줄 하나는 `(단계 id, 마디 id, 사건, 단계 구분, 결과)`다.
+
+| 칸 | 값 |
+|---|---|
+| 사건 | `PointerEnter`·`PointerLeave`·`PointerMove`·`PointerDown`·`PointerUp`·`KeyDown`·`KeyUp`·`Navigation`·`FocusReceived`·`FocusLost`·`Preprocessor` |
+| 단계 구분 | `Preview`(preview 처리기 — tunnel), `Bubble`(본 처리기 — 경로 bubble과 capture가 받은 사건 모두), `Direct`(응답 없는 통지 — 들어옴·나감·초점 받음·잃음) |
+| 결과 | `Handled`·`Unhandled`·`None`(응답이 없는 통지) |
+
+단계가 끝날 때마다 상태 줄 하나를 더 적는다. 상태 줄에는 사용자마다 capture 소유자, 초점 마디, 초점 원인이 들어간다(UE `FSlateUser::GetCursorCaptor`·`GetUserFocusedWidget`). 아직 입력이 없어 UE가 만들지 않은 사용자는 capture·초점이 없다. 마디 위치·크기 줄(UV1)은 마디 `id`, 창 기준 위치(물리 픽셀), 로컬 크기(논리 단위), 누적 배율(DPI 포함)이다. 마지막 단계의 그리기 뒤(단계가 없으면 처음 그리기 뒤)에 읽는다.
+
+**그리기는 배치가 안정될 때까지 되풀이한다.** 한 번 그려서는 배치가 확정되지 않는 UE 위젯이 있다. `SScaleBox`는 첫 prepass에 배율이 없고, 그리기에서 영역을 기억한 뒤 prepass를 다시 요청한다(`SScaleBox.cpp` 98–128·293–301행). `SWrapBox` `UseAllottedSize`는 Tick에서 선호 크기를 고친다(`SWrapBox.cpp` 47–55행). 그래서 처음 그리기와 단계마다의 그리기를, 양쪽 모두 배치 걸음 결과가 두 번 연달아 같을 때까지 되풀이한다. 상한은 8번이고 넘으면 장면 실패다.
+
+- **배치 걸음으로 읽는다.** UE `GetPaintSpaceGeometry`는 그려진 위젯만 갱신되어, 접히거나 잘려 안 그려진 마디는 옛 값이 남는다. 그래서 그리기 결과가 아니라 배치를 다시 걸어 읽는다. UE는 `SWindow::GetWindowGeometryInWindow()`에서 시작해 `ArrangeChildren(기하, FArrangedChildren(EVisibility::All))`을 재귀로 부른다(hit test 경로가 쓰는 것과 같은 배치 함수). Rocks는 루트에서 자식 순서대로 각 Element의 배치 기하를 읽는다.
+  - UE 걸음은 위젯마다 `TGuardValue<EFlowDirection>(GSlateFlowDirection, 위젯->ComputeFlowDirection())` 안에서 `ArrangeChildren`과 재귀를 한다. UE는 이 전역 값을 `SWidget::Paint`에서만 바꾸는데(`SWidget.cpp` 1603행), 패널 배치가 이 값을 읽는다(`SBoxPanel.cpp` 123·127행, `SOverlay.cpp` 148–149행, `SCompoundWidget.cpp` 73행, `SWrapBox.cpp` 338행). 걸지 않으면 오른쪽→왼쪽 장면이 왼쪽→오른쪽 기하로 덤프된다.
+- **접힌 마디와 그 아래는 줄이 없다.** 자기 보이기가 Collapsed인 마디는 양쪽 모두 걸음을 멈추고 줄을 내지 않는다. UE 패널이 배치에서 빼서 걸음에 나오지 않는 마디도 줄이 없다. `EVisibility::All` 필터는 Collapsed도 통과시키므로(`Visibility.h` 107행) 접힘은 걸음이 위젯 보이기를 직접 본다. Rocks stack은 접힌 자식을 배치하지 않아 그 기하가 낡은 값이므로, 같은 규칙으로 읽지 않는다. 생성기는 줄이 없는 마디를 `absent`로 담고, 시험은 Rocks 쪽도 같은 마디가 빠졌는지 본다.
+- **잘림은 기하를 바꾸지 않는다.** 부모 밖으로 나간 마디도 배치되므로 줄이 있다. 잘림(그리기·hit test 영역)은 UV3에서 입력으로 본다.
+- **장면 루트를 확인한다.** 걸음에서 장면 루트의 기하가 창 영역(위치 0, 크기 = 창 크기 ÷ 앱 배율, 배율 = dpi × 앱 배율)과 다르면 덤프가 실패한다. `SWindow` 안쪽 구성(제목 막대·테두리)이 바뀌어 조용히 어긋나는 것을 막는다.
+- **창 픽셀은 정수다.** 생성기는 장면의 모든 dpi(처음 값과 `setDpi` 값)에서 `창 크기 × dpi`가 정수인지 본다. OS가 반올림하면 덤프 끝의 크기 확인에서야 실패하기 때문이다.
+- **앱 배율은 장면이 정한다.** UE 덤프는 장면마다 `SetApplicationScale(appScale)`을 부르고 끝나면 1로 되돌린다. 시작 때 앱 배율이 1이 아니면 실패한다(에디터 설정이 섞이지 않게).
+
+#### 47.3.1 속성 대응
+
+장면의 속성 이름은 아래 표 하나로 정한다. 생성기는 표에 없는 키를 거부한다. 장면에서 뺀 속성은 UE 기본값을 쓴다(UE가 기준선이므로). 생성기가 그 기본값을 채워 양쪽에 같은 값을 넘긴다.
+
+공통 값의 철자:
+
+- 정렬 `hAlign`·`vAlign`: `Fill`·`Start`·`Center`·`End`. UE `HAlign_Fill·Left·Center·Right`, `VAlign_Fill·Top·Center·Bottom` ↔ Rocks `StackAlignment::Fill·Start·Center·End`. 기본은 `Fill`이다(Fit는 `Center`).
+- 여백 `padding`: `[왼쪽, 위, 오른쪽, 아래]`. UE `FMargin` 순서와 같다.
+- 크기·위치는 논리 단위다.
+
+**모든 마디**
+
+| 장면 키 | UE | Rocks |
+|---|---|---|
+| `visibility`: `Visible`·`Collapsed`·`Hidden`·`HitTestInvisible`·`SelfHitTestInvisible`(기본 `Visible`) | `SWidget::SetVisibility(EVisibility::…)` | `Element::SetVisibility(Visibility::…)` |
+
+**마디 속성(`props`)**
+
+| 마디 | 장면 키 | UE | Rocks |
+|---|---|---|---|
+| `Probe` | `size [w, h]` | `SParityProbe` 원하는 크기 = max(size, 자식) | `ParityProbe` 같은 규칙 |
+| `Box` | `width`·`height`(없으면 지정 없음) | `WidthOverride`·`HeightOverride` | `SetWidthOverride`·`SetHeightOverride` |
+| | `minWidth`·`minHeight`·`maxWidth`·`maxHeight`(없으면 지정 없음) | `MinDesiredWidth`·`MinDesiredHeight`·`MaxDesiredWidth`·`MaxDesiredHeight` | `SetSizeRange(최소, 최대)` — 지정 없음은 0과 float 최대 |
+| | `minAspect`·`maxAspect`(없으면 지정 없음) | `MinAspectRatio`·`MaxAspectRatio` | `SetAspectRatioRange` — 지정 없음은 0 |
+| | `padding`·`hAlign`·`vAlign` | `SBox` `Padding`·`HAlign`·`VAlign` | 자식의 `SlotPlacement`(20.10절) |
+| `VStack`·`HStack` | `flow`: `Inherit`·`LeftToRight`·`RightToLeft`(기본 `Inherit`) | `FlowDirectionPreference`(`EFlowDirectionPreference`, 기본 Inherit — `SWidget.cpp` 244행) | `Element::SetFlowDirectionPreference`(47.3.2절 — UP1a에서 Rocks에 상속을 넣는다) |
+| `Canvas` | 없음 | | |
+| `Grid` | `columnFill`·`rowFill`: `[[번호, 비중], …]` | `SetColumnFill`·`SetRowFill` | `SetColumnFill`·`SetRowFill` |
+| `Wrap`·`VWrap` | 방향은 마디 종류로 정한다 | `Orientation` 가로·세로 | `WrapStack` 생성 방향 |
+| | `preferredSize`(기본 100) | `PreferredSize` | `SetPreferredExtent` |
+| | `innerPadding [x, y]` | `InnerSlotPadding` | `SetSpacing` |
+| | `useAllottedSize` | `UseAllottedSize` | `SetUseAllottedSize` |
+| | `hAlign`(줄 정렬, 기본 `Start` = UE `HAlign_Left` — `SWrapBox.h` 143행) | `SWrapBox` `HAlign` | 없음. 줄 정렬이 없는 Rocks는 `Start`와 같으므로 `Start`가 아닌 값만 차이 항목(기능 없음, 47.6절)이 필요하다 |
+| `Fit` | `stretch`: `None`·`Fill`·`ScaleToFit`·`ScaleToFitX`·`ScaleToFitY`·`ScaleToFill`·`UserSpecified`·`ScaleBySafeZone`·`UserSpecifiedWithClipping`(기본 `None` — Slate `SScaleBox.h` 86행. UMG `UScaleBox` 기본 `ScaleToFit`과 다르지만 덤프는 Slate 위젯이 기준이다) | `EStretch` 같은 이름 | `FitMode` `None`·`Fill`·`Fit`·`FitWidth`·`FitHeight`·`Cover`·`User`. `UserSpecifiedWithClipping`은 배율 계산이 `UserSpecified`와 같고 잘림만 달라 `User`에 대응한다(잘림은 기하를 바꾸지 않음). `ScaleBySafeZone`만 기능 없음 |
+| | `direction`: `Both`·`DownOnly`·`UpOnly` | `EStretchDirection` | `FitDirection` `Both`·`ShrinkOnly`·`GrowOnly` |
+| | `userScale`(기본 1) | `UserSpecifiedScale` | `SetUserScale` |
+| | `hAlign`·`vAlign`(기본 `Center`) | `HAlign`·`VAlign`(`Fill` 포함 — `SScaleBox.cpp` 269–279행) | `SetAlignment`: `Start` 0, `Center` 0.5, `End` 1. `Fill`은 Rocks에 없어 UP1c에서 Rocks에 넣는다 |
+| | `ignoreInheritedScale` | `IgnoreInheritedScale` | 없음 — 기능 없음 |
+| `Scale` | `scale`(기본 1) | `SDPIScaler` `DPIScale` | `ScaleLayer::SetScale` |
+| `Overlay` | 없음 | | |
+
+**slot 속성(`slot`, 부모 종류로 정한다)**
+
+| 부모 | 장면 키 | UE | Rocks |
+|---|---|---|---|
+| `VStack`·`HStack` | `rule`: `Auto`·`Fill`·`FillContent`(필수) | `Auto…`·`Fill…`·`FillContent…`(높이·폭) | `StackSlot::rule` |
+| | `weight`(기본 1)·`shrink`(FillContent 축소 비중, 기본 = `weight` — UE는 지정하지 않으면 늘림 비중을 쓴다, `BasicLayoutWidgetSlot.h` 499–510행) | `Fill…(weight)`·`FillContent…(weight, shrink)` | `weight`·`shrinkWeight` |
+| | `min`·`max`(기본 0 = 제한 없음) | `Min…`·`Max…` | `minSize`·`maxSize`(0은 float 최대) |
+| | `padding` | slot `Padding` | 주축 앞·뒤 = `before`·`after`, 가로지르는 축 앞·뒤 = `crossBefore`·`crossAfter`(VStack은 위·아래가 주축, HStack은 왼쪽·오른쪽) |
+| | `hAlign`·`vAlign` | slot `HAlign`·`VAlign` | VStack: `vAlign` → `mainAlignment`, `hAlign` → `alignment`. HStack: `hAlign` → `mainAlignment`, `vAlign` → `alignment` |
+| `Overlay` | `zOrder`(정수, 기본 지정 없음) | `AddSlot(ZOrder)`. 지정 없음(`INDEX_NONE`)이면 마지막 slot의 zOrder + 1이다(`SOverlay.cpp` 238–244행) | 지정하면 `TryAddSlot(child, zOrder)`, 없으면 `TryAddChild`(같은 규칙인지 덤프로 본다) |
+| | `padding`·`hAlign`·`vAlign` | slot `Padding`·`HAlign`·`VAlign` | 자식의 `SlotPlacement` |
+| `Canvas` | `anchors [minX, minY, maxX, maxY]`(기본 0) | `FAnchors` | `CanvasSlot::anchorMin`·`anchorMax` |
+| | `offset [l, t, r, b]`(기본 `[0, 0, 1, 1]`) | `Offset`(`FMargin`) | `CanvasSlot::offset` |
+| | `alignment [x, y]`(기본 `[0.5, 0.5]`) | `Alignment` | `CanvasSlot::alignment` |
+| | `autoSize`·`zOrder`(기본 거짓·0) | `AutoSize`·`ZOrder` | `autoSize`·`zOrder` |
+| `Grid` | `column`·`row`·`columnSpan`·`rowSpan`·`layer`(기본 0·0·1·1·0) | slot 같은 이름 | `GridSlot` 같은 이름 |
+| | `nudge [x, y]`·`padding`·`hAlign`·`vAlign` | `Nudge`·`Padding`·`HAlign`·`VAlign` | `nudge`·`padding`·`horizontal`·`vertical` |
+| `Wrap`·`VWrap` | `forceNewLine`·`fillEmptySpace`(기본 거짓) | 같은 이름 | `WrapSlot` 같은 이름 |
+| | `fillLineWhenSizeLessThan`(없으면 지정 없음) | `FillLineWhenSizeLessThan`(`TOptional`) | `fillLineWhenSizeLessThan` — 지정 없음은 0 |
+| | `padding`·`hAlign`·`vAlign` | slot `Padding`·`HAlign`·`VAlign` | `WrapSlot::placement` |
+| `Probe`·`Box`·`Fit`·`Scale` | 없음(자식 하나) | | |
+
+- `zOrder`가 같은 Overlay 자식, 기본값만 다른 Canvas `offset`처럼 UE와 Rocks 기본값이 다른 속성은 생성기가 늘 UE 값을 채워 넘긴다. 그래서 Rocks 기본값 차이는 비교에 나오지 않는다. Rocks 기본값을 UE에 맞출지는 해당 장의 일이다.
+- "기능 없음" 속성(`Wrap` `hAlign`, `Fit` 마지막 두 방식·`ignoreInheritedScale`)을 쓴 장면은 Rocks builder가 그 속성을 무시하고 로그를 남긴다. 차이는 차이 표가 받는다. 조용히 건너뛰는 것이 아니라 차이 표 항목이 그 장면을 가리켜야 시험이 통과한다.
+
+#### 47.3.2 흐름 방향 상속(UP1a에서 Rocks에 넣음)
+
+UE는 흐름 방향을 위젯마다 정하고 자손이 물려받는다(3장 "흐름 방향"이 정한 구조). Rocks는 `StackPanel` 하나에만 흐름 방향이 있어 RTL stack 아래의 Overlay·Frame·중첩 stack이 뒤집히지 않았다. 47.6절 원칙(기본은 Rocks를 고친다)에 따라 UP1a에서 UE 구조대로 넣는다.
+
+- **값과 계산(UE `SWidget::ComputeFlowDirection`, `SWidget.h` 1356행):**
+  - `FlowDirection`(`LeftToRight`·`RightToLeft`)과 `FlowDirectionPreference`(`Inherit`·`Culture`·`LeftToRight`·`RightToLeft`)를 UiCore `FlowDirection.h`에 둔다. `StackPanel.h`의 `FlowDirection`을 이리로 옮긴다.
+  - `Element::SetFlowDirectionPreference`·`GetFlowDirectionPreference`. 기본은 `Inherit`(UE `SWidget.cpp` 244행)다. 바꾸면 그 Element의 배치를 다시 한다.
+  - `Element::ComputeFlowDirection()`: `LeftToRight`·`RightToLeft`는 그대로, `Culture`는 `GetLocalizedLayoutDirection()`, `Inherit`는 부모의 계산값, 부모가 없으면 `GetLocalizedLayoutDirection()`이다.
+  - `GetLocalizedLayoutDirection()`·`SetLocalizedLayoutDirection()`: 프로세스 하나의 값이다. UE `FLayoutLocalization::GetLocalizedLayoutDirection`(현재 culture의 RTL 여부)에 대응한다. 기본은 `LeftToRight`다. culture를 바꾸는 현지화 쪽이 RTL culture일 때 알린다(현지화 후속).
+  - `ElementArgs::flowDirection`(기본 `Inherit`)으로 선언형에서도 준다. `StackPanel::Args::flow`는 `FlowDirectionPreference`가 되고, `StackPanel::SetFlowDirection`은 없앤다(쓰는 곳이 없다).
+- **slot 배치:** `SlotPlacement::PlaceChild`·`ArrangeChild`가 흐름 방향을 인자로 받는다. RTL이면 여백 왼쪽·오른쪽과 가로 정렬 `Start`·`End`를 바꾼다(UE `ArrangeSingleChild`·`LayoutPaddingWithFlow`). `Element::ArrangeInSlot`은 부모 호스트가 정한 방향을 쓴다. 호스트는 `virtual FlowDirection SlotFlowDirection() const`로 알리고, 기본은 자기 `ComputeFlowDirection()`이다(UE `SCompoundWidget.cpp` 73행 — compound 위젯은 흐름 방향을 따른다).
+- **UE가 흐름 방향을 읽는 호스트**(`GSlateFlowDirection`을 쓰는 UE 위젯 — SBorder·SBoxPanel·SCompoundWidget·SOverlay·SWidgetSwitcher·SWrapBox·SScrollBox):
+  - `Frame`(SBorder): 자기 여백 좌우와 가로 정렬도 뒤집는다.
+  - `StackPanel`(SBoxPanel): 지금 뒤집기 코드를 `ComputeFlowDirection()`으로 돌린다.
+  - `Overlay`·`Switcher`·compound 컨트롤: 기본값(자기 계산값)을 쓴다.
+  - `WrapStack`(SWrapBox): 같은 기본값. 줄 안 배치의 뒤집기는 UP1c 덤프로 맞춘다.
+- **UE가 흐름 방향을 읽지 않는 호스트**: `SizeBox`(SBox, `SBox.cpp` 196–197행)·`ScaleLayer`(SDPIScaler)는 `SlotFlowDirection`을 `LeftToRight`로 재정의한다. `Grid`(SGridPanel, `SGridPanel.cpp` 267–268행)·`UniformGrid`·`AnchorCanvas`(SConstraintCanvas)는 `LeftToRight`로 놓는다.
+- **이번에 넣지 않는 것**(UV1 기하 밖): 그리기 반전(SImage `bFlipForRightToLeftFlowDirection`·SProgressBar), 팝업 자리(SMenuAnchor), 가로 스크롤(SScrollBox), 컨트롤이 자식을 손으로 놓는 자리(NoticeBox·SectionHeader 등 — UE는 안쪽 stack이 뒤집는다). RTL 컨트롤 단계에서 한다. 9장 후속에 적는다.
+
+### 47.4 덤프 실행
+
+`Rocks.ToolTests ue-ui-parity-dump [--engine <UE 설치 경로>] [--work <작업 폴더>]`
+
+1. 엔진 경로를 정한다. 우선순위는 인자 → `ROCKS_UE_ROOT` → 기본값 `C:\Program Files\Epic Games\UE_5.8`이다.
+2. `Engine/Build/Build.version`이 5.8.4, CL 58902052인지 확인한다. 다르면 이유를 출력하고 실패한다. 다른 판의 기준값은 받지 않는다.
+3. `Scenes/*.json5`를 정규화한 JSON(키 정렬, float는 최단 왕복 표기, LF)으로 바꿔 작업 폴더에 `Scenes.json`으로 쓴다.
+4. `Build.bat`으로 빌드한다.
+5. `UnrealEditor-Cmd.exe`로 `Rocks.Parity` 시험을 돌린다. 시험이 실패하거나 결과 파일이 없으면 로그 위치를 출력하고 실패한다.
+6. 결과를 `Baselines/`에 쓴다.
+7. 생성(`--write`)을 부른다.
+
+- 결과 JSON 머리에 적는 것:
+  - 엔진 판과 CL
+  - 장면 해시: 정규화한 `Scenes.json`의 BLAKE3
+  - 덤프 코드 해시: `Source/**`, `.uproject`, UE 빌드·실행 인자의 BLAKE3다. 경로를 정렬하고 줄 끝을 LF로 맞춘 뒤 잰다.
+  - 두 해시는 작업 폴더에 복사한 바이트로 잰다. 덤프가 도는 몇 분 동안 저장소의 장면이나 소스가 바뀌어도, 실제로 덤프한 입력의 해시가 남는다.
+  - 생성 날짜
+- 덤프는 기준값을 바꿀 때만 돈다. CI는 돌리지 않는다(UE 설치가 필요하다).
+
+### 47.5 생성기와 Rocks 시험
+
+생성기(`UeUiParityTables`)는 `Scenes/*.json5`, `Baselines/*.json`, 덤프 코드를 읽는다.
+
+- 지금 장면 해시나 덤프 코드 해시가 기준값 머리와 다르면 실패하고 "다시 덤프하라"고 알린다. 장면이나 builder·`SParityProbe`·속성 대응을 고치고 덤프하지 않은 상태를 막는다.
+- `Engine/Source/Runtime/UiFramework/Tests/UeParity/UeParityBaselines.generated.h`를 쓴다.
+  - 첫 줄은 영어로 쓴다: `// Generated file. Do not edit by hand: Rocks.ToolTests ue-ui-parity-tables --write`.
+  - 표는 이름 있는 namespace 안의 `inline constexpr`다. 시험 묶음이 unity build로 파일마다 고유 namespace를 쓰기 때문이다.
+  - 출력은 clang-format을 거친 모양 그대로 낸다.
+  - 담는 것: 장면 표(마디 종류·속성·자식 범위, `id` 이름 표), 단계 표, 기대값(UV1 마디 위치·크기·누적 배율, UV3·UV4 기록 줄과 상태 줄).
+- policy 검사 `ue-ui-parity-tables`가 두 가지를 본다.
+  - 저장소의 생성 헤더가 지금 원본으로 만든 결과와 byte 단위로 같은가.
+  - 해시가 맞는가.
+
+  그래서 장면만 고치고 덤프하지 않으면 policy가 실패한다. 하위 명령은 기본으로 차이만 보고하고, `--write`면 파일을 고친다.
+
+Rocks 쪽 파일(`Engine/Source/Runtime/UiFramework/Tests/UeParity/` — 시험 하위 폴더 선례 `ObjectRuntime/Tests/Reflection/`):
+
+| 파일 | 내용 |
+|---|---|
+| `UeParityTypes.h` | 장면·기록 형식(손으로 쓴다). 생성기가 쓰는 열거 이름과 같아야 한다. |
+| `UeParityBaselines.generated.h` | 생성 결과 |
+| `UeParityScene.h/.cpp` | 장면 표로 Element 트리를 만들고 단계를 실행한다. 지원하지 않는 마디·단계·배율이면 로그를 남기고 실패한다(조용히 건너뛰지 않는다). |
+| `ParityProbe.h/.cpp` | 기록 Element. 47.3절 어휘로 적는다. |
+| `UeParityCheck.h/.cpp` | 묶음 비교와 차이 표 적용 |
+| `UeParityDifferences.h` | 알려진 차이 표(47.6절) |
+| `UeParityTests.cpp` | 묶음마다 시험 하나(`UiFramework_UeParityLayout`·`Routing`·`Focus`) |
+
+판정 기준:
+
+- 위치·크기는 차이 허용값 `LayoutTolerance = 0.01f`(px)로 비교한다. 두 쪽 모두 float이고 계산 순서가 같으면 같은 값이 나와야 한다. 허용값은 누적 오차만 받는다.
+- 기록 줄과 상태 줄은 정확히 같아야 한다.
+- 시험 실패 메시지에는 장면 이름, 마디·단계 `id`, UE 값, Rocks 값을 모두 적는다.
+
+### 47.6 차이 처리
+
+UE 기준값과 Rocks 결과가 다르면 다음 순서로 처리한다.
+
+1. **기본은 Rocks를 고친다.** 같은 단계 안에서 UE에 맞추고, 고친 내용은 해당 장(20장 등)에 적는다.
+2. **의도한 차이**만 차이 표에 남긴다. 이미 문서에 결정된 것이어야 한다(예: 26.10절 Space 선택의 Single·None 동작). 새로 의도한 차이를 만들면 그 장에 결정을 먼저 적는다.
+3. **기능 없음**(어느 쪽에 그 속성·사건이 없음)도 차이 표에 남기고, 기능을 만들 단계를 적는다.
+
+`UeParityDifferences.h` 항목에 담는 것: 장면 이름, 항목, UE 값, Rocks 값, 사유와 문서 근거 절. 항목 이름은 `layout.<마디>`·`records.<단계>`·`capture.<단계>.<사용자>`·`focus.<단계>.<사용자>`다. 마디 이름 `none`·`window`는 값 문자열에 쓰므로 장면에서 쓸 수 없다. 값은 비교 실패 로그에 나오는 문자열 그대로다.
+
+시험이 차이 항목을 다루는 방식:
+
+- 항목이 있으면 Rocks 값이 항목의 Rocks 값과 같아야 한다. 기준값도 항목의 UE 값과 같아야 한다. 그래서 기준값이 바뀌면 낡은 항목이 드러난다.
+- 쓰이지 않은 항목이 있으면 실패한다. 어느 장면에도 없는 장면 이름의 항목도 실패한다(장면 이름을 바꾸거나 지운 뒤 남은 항목).
+
+**UE에 맞춰 고친 차이.** 덤프가 찾아 Rocks를 고친 항목이다. 차이 표에는 남기지 않는다.
+
+| 단계 | 항목 | UE 근거 | 고친 곳 |
+|---|---|---|---|
+| UP0 | 마우스 들어옴 통지 순서: UE는 잎→루트(bubble)다. Rocks는 루트→잎이었다. 나감(잎→루트)과 나감 먼저 보내기는 같았다. | `SlateApplication.cpp` 5752행(나감, 경로 끝에서 앞으로), 5910행(들어옴, `FBubblePolicy`) | `Application::UpdateHover`(`ApplicationHover.cpp`) |
+| UP0 | 끌기 들어옴 통지 순서: UE는 `OnDragEnter`도 잎→루트다. Rocks는 바깥부터였다(리뷰가 같은 근거로 찾음). | `SlateApplication.cpp` 5897행(`FBubblePolicy`) | `ApplicationDragDrop.cpp`, 29장 29.3절 |
+
+차이 표 본문은 이 절 아래에 함께 둔다(UP4에서 마저 채운다).
+
+| 장면 | 항목 | UE | Rocks | 사유·근거 |
+|---|---|---|---|---|
+| PointerDownUp | `focus.downB.0`·`focus.upB.0`·`focus.moveA.0`·`focus.downA.0`·`focus.upA.0` | `window Pointer` | `none None` | 기능 없음: Rocks 창 초점. UE는 처리되지 않은 누름에서 초점 받을 마디가 없으면 SWindow에 초점을 준다(`SlateApplication.cpp` 5485–5503행). 창 초점에서의 Tab 동작은 UP3에서 정한다(47.3절). |
+
+### 47.7 장면 범위
+
+8장 장면 구성을 그대로 따른다. 덤프할 수 없는 항목은 이유와 함께 남긴다.
+
+- **UV1 레이아웃:**
+  - 가로·세로 stack의 Auto·Fill·FillContent·최소·최대·축소(공간 부족) 조합.
+  - 흐름 방향 반전(오른쪽→왼쪽).
+  - AnchorCanvas의 anchor(점·늘어남)·offset·정렬·자동 크기.
+  - Grid span과 layer.
+  - WrapStack의 새 줄 강제·채움 임계값.
+  - FitBox 방식 전부.
+  - ScaleLayer.
+  - 창 DPI 1.0·1.5·2.0, 앱 배율, 장면 중 DPI 바꿈(`setDpi` 단계).
+- **UV3 입력 라우팅:**
+  - preview tunnel·bubble.
+  - capture(누름에서 잡고 밖에서 뗌, capture 중 다시 누름).
+  - 보이기 5종.
+  - 겹친 Overlay layer.
+  - 비활성 Element 경로 자름.
+  - 전처리기 처리·미처리(Rocks `Application::AddInputPreprocessor` — 44장).
+  - 팝업 바깥 클릭: UE 메뉴 stack(`PushMenu`)이 화면 없는 실행에서 되는지 UP2에서 본다. 바깥 팝업 정리는 `Process*` 경로에만 있으므로 47.3절 호출로 관찰할 수 있다. 메뉴 창을 만들 수 없으면 소스 근거 기준값(20.12절)을 유지하고 사유를 남긴다.
+  - 넣지 않는 항목은 다음 둘이다. 둘 다 소스 근거 기준값을 유지한다.
+    - modal 창: Rocks에 기능이 없다(20.12절).
+    - IME 조합 중 게임 전처리기: UE 화면 없는 실행에서 IME 조합 상태를 만들 수 없다.
+- **UV4 focus·navigation:**
+  - tab 순서(Shift+Tab 포함).
+  - bubble 중 navigation 변환(처리하지 않은 방향키가 navigation이 됨).
+  - 기하 navigation(엇갈린 배치).
+  - 규칙 6종(Escape·Stop·Wrap·Explicit·Custom·CustomBoundary).
+  - 사용자 2명.
+  - 비활성·접힌 Element 건너뜀.
+
+### 47.8 단계
+
+| 단계 | 범위 | 완료 판정 |
+|---|---|---|
+| UP0 | 도구 뼈대: 덤프 하위 명령(판 확인·정규화·복사·빌드·실행·수집), 생성기와 policy 검사(해시·byte 비교), UE 프로젝트·builder·`SParityProbe`, Rocks builder·`ParityProbe`·차이 표 틀. 장면은 둘이다: 47.1절 stack, 그리고 `Process*` 경로로 누름·뗌 한 번. | 덤프 → 생성 → Rocks 시험 통과까지 한 번에 돈다. 장면을 고치고 덤프하지 않으면 policy가 실패한다. `ProcessMouseButtonDownEvent`가 화면 없는 실행에서 장면 창을 찾는다. |
+| UP1a | 속성 대응 표(47.3.1절), 기하 배치 걸음·접힘 규칙, 양쪽 DPI 장면, 모든 마디 `visibility`, `Box`·`Overlay`·stack slot 속성 전부(정렬·padding·흐름 방향·FillContent 축소). 장면: stack 조합(공간 남음·모자람·최소·최대·오른쪽→왼쪽·접힌 자식), Box, Overlay, 창 DPI 1.5·2.0. | 레이아웃 시험 통과 또는 차이 처리(47.6절) |
+| UP1b | `Canvas`·`Grid` 장면(anchor 점·늘어남, offset·정렬·자동 크기·zOrder, span·layer·채움 비중·nudge) | 같음 |
+| UP1c | `Wrap`·`VWrap`·`Fit`·`Scale` 장면(새 줄 강제·채움 임계값·빈 자리 채움, stretch 방식·방향 전부, 배율) — 기능 없음 속성 포함 | 같음. UV1 장면 전부(47.7절)가 들어갔다. |
+| UP2 | UV3 장면 전부, 팝업 바깥 클릭 가능 여부 | 라우팅 시험 통과 또는 차이 처리 |
+| UP3 | UV4 장면 전부 | 초점 시험 통과 또는 차이 처리 |
+| UP4 | 차이 표 정리, 20.12절·10장 UR9 갱신, UT1 판정 기록(9.1절) | 남은 차이가 모두 의도한 차이·기능 없음이고 근거 절이 있다. UV1–UV4, UV6 CPU 판정을 9.1절에 적는다. |
+
+순서는 UP0 → UP1a → UP1b → UP1c → UP2 → UP3 → UP4다. 단계마다 리뷰어 하나가 확인한다.

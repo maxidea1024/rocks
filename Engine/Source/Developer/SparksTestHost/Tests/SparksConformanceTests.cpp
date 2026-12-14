@@ -1482,11 +1482,13 @@ close -> ok
                 REQUIRE(at + marker.ByteCount() <= failure.ByteCount());
                 const StringView actual(failure.Data() + at + marker.ByteCount(),
                                         failure.ByteCount() - at - marker.ByteCount());
-                // 3 instance × 9 필드: 옮김(쓴 필드·유지 자원)·기본값·손실(Info — struct 형태)·
-                // 삭제(Old·Drop), UseOld는 삭제 필드를 써서 keep이어도 취소된다.
-                CHECK(actual.Contains("reload v2 keep -> ok (instances 3, moved 9, defaulted 15, "
-                                      "lost 3, removed 6, cancelled 1, restarted 0, previous 1)",
-                                      StringComparison::CaseSensitive));
+                // 3 instance × 9 필드: 옮김(쓴 필드·유지 자원)·기본값(쓰지 않은 Info — 형태가
+                // 바뀌어도 변환 전에 새 기본값)· 삭제(Old·Drop), UseOld는 삭제 필드를 써서
+                // keep이어도 취소된다.
+                CHECK(actual.Contains(
+                    "reload v2 keep -> ok (instances 3, moved 9, defaulted 18, "
+                    "lost 0, converted 0, removed 6, cancelled 1, restarted 0, previous 1)",
+                    StringComparison::CaseSensitive));
                 CHECK(actual.Contains("ping v2 1", StringComparison::CaseSensitive));
                 CHECK(actual.Contains("ring v2 1", StringComparison::CaseSensitive));
                 CHECK(!actual.Contains("pong", StringComparison::CaseSensitive));
@@ -1498,6 +1500,205 @@ close -> ok
                     PrintFailures(report);
                 }
 
+                REQUIRE(expected.TryAppend(actual));
+                attempts = used;
+            } else if (!ran) {
+                CHECK(ran.Error() == ErrorCode::OutOfMemory);
+                ++failures;
+            } else {
+                if (!report.Failures().IsEmpty()) {
+                    PrintFailures(report);
+                }
+
+                CHECK(report.Failures().IsEmpty());
+            }
+        }
+
+        CHECK(backing.Stats().liveAllocations == before);
+    }
+
+    CHECK(failures > 0);
+}
+
+TEST(SparksConformance_RunGoldenAllocationFailureReloadConvert) {
+    // reload 값 변환(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.18절 — EI6b4c1)의 모든 할당
+    // 실패 자리: 계획의 변환 판정, 새 저장소의 변환 버퍼(멤버 재귀 — 임시 배열·새 struct 버퍼),
+    // `$default` 바탕. 실패는 OutOfMemory로 돌아오고 새는 할당이 없다(실패면 아무것도 바꾸지
+    // 않는다 — 다음 시도의 기대값이 첫 성공과 같다).
+    SystemAllocator backing;
+    constexpr StringView Source = R"(enum Mode {
+    Calm,
+    Busy,
+    Odd
+}
+
+struct Inner {
+    var X: int = 1;
+    var Y: int = 2;
+}
+
+struct Stats {
+    var Level: int = 1;
+    var Label: string = "s";
+    var Core = Inner();
+    var Mood: Mode = Mode.Calm;
+    var Spare: Mode? = null;
+    var Items: Array<int> = [];
+}
+
+struct Note {
+    var Words: string = "n";
+}
+
+class Probe : ScriptableComponent {
+    var Info = Stats();
+    var Maybe: Stats? = Stats();
+    var Kept: Stats? = null;
+    var State = Mode.Busy;
+    var Gone = Mode.Calm;
+    var Opt: Mode? = null;
+    var Memo = Note();
+    var Unwritten = Stats();
+
+    fn Fill() {
+        Info.Level = 7;
+        Info.Label = "w";
+        Info.Core.X = 5;
+        Info.Mood = Mode.Busy;
+        Info.Spare = Mode.Calm;
+        Info.Items = [3];
+        Kept = Stats(Level: 9);
+        Maybe = null;
+        State = Mode.Calm;
+        Gone = Mode.Odd;
+        Opt = Mode.Busy;
+        Memo = Note(Words: "m");
+    }
+
+    async fn Hold() {
+        await Delay(1.0, Clock.Game);
+        Info.Level += 1;
+    }
+}
+)";
+    constexpr StringView Second = R"(enum Mode {
+    Busy,
+    Calm,
+    Extra
+}
+
+struct Inner {
+    var Y: int = 20;
+    var X: int = 10;
+    var Z: int = 30;
+}
+
+struct Stats {
+    var Bonus: int = 4;
+    var Level: int = 1;
+    var Label: string = "s";
+    var Core = Inner();
+    var Mood: Mode = Mode.Calm;
+    var Spare: Mode? = null;
+    var Items: Array<int> = [];
+}
+
+struct Note {
+    var Words: int = 0;
+}
+
+class Probe : ScriptableComponent {
+    var Info = Stats();
+    var Maybe: Stats? = Stats();
+    var Kept: Stats? = null;
+    var State = Mode.Busy;
+    var Gone = Mode.Calm;
+    var Opt: Mode? = null;
+    var Memo = Note();
+    var Unwritten = Stats();
+
+    async fn Hold() {
+        await Delay(1.0, Clock.Game);
+        Info.Level += 1;
+    }
+}
+)";
+    const CaseFile revisions[] = {{"v2", Second}};
+    constexpr StringView Golden = R"(new #1 Probe -> ok
+new #2 Probe -> ok
+Probe.Fill(#1) -> ok
+Probe.Hold(#1) -> ok
+reload v2 keep -> ok
+fields #1 -> ok
+fields #2 -> ok
+close -> ok
+)";
+    constexpr StringView Schema = R"({
+  "format": 1, "package": "Rocks", "module": "Engine",
+  "types": [
+    {"name": "Actor", "id": "5a7e0000000000000000000000000001", "kind": "object"},
+    {"name": "Component", "id": "5a7e0000000000000000000000000005", "kind": "object",
+     "fields": [{"name": "Owner", "id": "5a7e0000000000000000000000000131", "type": "Actor"}]},
+    {"name": "ScriptableComponent", "id": "5a7e0000000000000000000000000007", "kind": "object",
+     "base": "Component", "scriptExtensible": true}
+  ]
+})";
+    const CaseFile schemas[] = {{"Schema/Engine.sparkbind.json", Schema}};
+    SystemAllocator side; // 기대값은 세는 allocator 밖에 둔다
+    uint64 attempts = 0;
+    uint64 failures = 0;
+    String expected(side);
+    for (uint64 failAt = 0; failAt == 0 || failAt <= attempts; ++failAt) {
+        test::NFailAllocator allocator(backing);
+        const uint64 before = backing.Stats().liveAllocations;
+        {
+            CaseInput input;
+            input.name = "Run/ReloadConvert.spark";
+            input.schemas = schemas;
+            input.source = Source;
+            input.expect = "clean\n";
+            input.hasRun = true;
+            input.revisions = revisions;
+            input.run = failAt == 0 ? Golden : expected.View();
+            Report report(allocator);
+            if (failAt != 0) {
+                allocator.FailOnAttempt(failAt);
+            }
+
+            auto ran = RunCase(allocator, input, report);
+            const uint64 used = allocator.Attempts();
+            allocator.DisableFailure();
+            if (failAt == 0) {
+                REQUIRE(ran);
+                if (report.Failures().Size() != 1) {
+                    PrintFailures(report);
+                }
+
+                REQUIRE(report.Failures().Size() == 1);
+                const StringView failure = report.Failures()[0].View();
+                const StringView marker = "  actual run:\n";
+                usize at = 0;
+                while (at + marker.ByteCount() <= failure.ByteCount() &&
+                       StringView(failure.Data() + at, marker.ByteCount()) != marker) {
+                    ++at;
+                }
+
+                REQUIRE(at + marker.ByteCount() <= failure.ByteCount());
+                const StringView actual(failure.Data() + at + marker.ByteCount(),
+                                        failure.ByteCount() - at - marker.ByteCount());
+                // 2 instance × 8 필드: 변환(쓴 Info·Maybe·Kept·State·Opt)·손실(삭제된 case Gone·
+                // 바뀐 멤버 표기 Memo)·기본값(쓰지 않은 필드), Hold는 변환 필드를 써서 keep이어도
+                // 취소된다.
+                CHECK(actual.Contains("reload v2 keep -> ok (instances 2, moved 0, defaulted 9, "
+                                      "lost 2, converted 5, removed 0, cancelled 1, restarted 0, "
+                                      "previous 0)",
+                                      StringComparison::CaseSensitive));
+                CHECK(actual.Contains("Core: Inner(Y: 2, X: 5, Z: 30)",
+                                      StringComparison::CaseSensitive));
+                CHECK(actual.Contains("Kept: Stats(Bonus: 4, Level: 9",
+                                      StringComparison::CaseSensitive));
+                CHECK(actual.Contains("close -> ok (ledger 0 buffers)",
+                                      StringComparison::CaseSensitive));
                 REQUIRE(expected.TryAppend(actual));
                 attempts = used;
             } else if (!ran) {

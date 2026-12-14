@@ -131,8 +131,7 @@ Result<void> AssetManager::Impl::IngestPublished() noexcept {
             package.handle = record.package;
             package.loaderSlot = record.slot;
             package.unit = unitIndex;
-            const CookedManifestEntry* entry = loaderConfig.manifest->Find(record.asset);
-            package.entry = static_cast<uint32>(entry - loaderConfig.manifest->entries.Data());
+            package.entry = loader->FindEntryIndex(record.asset);
             auto representative = registry->FindObject(access, record.package, "");
             package.assetObject = representative ? representative.Value() : ObjectHandle{};
             (void)packageOf.Insert(record.package, slot);

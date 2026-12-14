@@ -189,6 +189,20 @@ public:
     // 다시 한다. 원본이 호출 전에 열려 있지 않았으면 끝난 뒤 닫는다. 오류: 경로 규칙 InvalidPath,
     // MaxDuplicateNameAttempts를 넘음 AlreadyExists, BeginWrite·서비스의 오류.
     Result<void> Duplicate(StringView source, AssetOperationReport& report) noexcept;
+    // Copy: source를 targetDirectory(논리 디렉터리 — 마운트 뿌리 `/Game` 포함) 안으로 복제한다
+    // (Docs/Design/RocksStrata 36장 36.3절 21 — 끌어 놓기 Copy Here, UE
+    // AssetViewUtils::CopyAssets). 이름은 원래 이름부터 Duplicate와 같은 규칙의 첫 빈 이름이고,
+    // 사본은 새 id다(원본의 메모리 상태 — 열려 있으면 편집 포함). 기록 종류는 Duplicate다(undo는
+    // 사본을 휴지통으로). 다른 마운트로도 복사한다(`/Engine` → `/Game`). Duplicate(source)는
+    // Copy(source, source 디렉터리)와 같다.
+    //
+    // 사용 예:
+    //   AssetOperationReport report(allocator);
+    //   if (session.Copy("/Engine/Rocks/Granite", "/Game/Props", report)) { /* report.path */ }
+    //
+    // 오류는 Duplicate와 같다(targetDirectory가 경로 규칙을 어기면 InvalidPath / InvalidArgument).
+    Result<void> Copy(StringView source, StringView targetDirectory,
+                      AssetOperationReport& report) noexcept;
     // path부터 복제 이름 규칙(DuplicateNameSequence) 후보 중 비었고(색인·별칭·집합·디스크 — 복제와
     // 같은 판정) reserved 비교 키(LogicalPath::Key — 부르는 쪽이 곧 쓸 경로)와 다른 첫 경로를 out에
     // 쓴다(정규화한 텍스트 — path 자체가 비었으면 path, 단 이름이 숫자만이면 첫 후보부터
@@ -371,7 +385,9 @@ private:
                           AssetOperationReport& report) noexcept;
     Result<void> DeleteCore(StringView path, AssetDeleteMode mode, AssetOperationReport& report,
                             Span<const AssetId> peers) noexcept;
-    Result<void> DuplicateCore(StringView source, AssetOperationReport& report) noexcept;
+    // targetDirectory가 비면 source의 디렉터리다(Duplicate).
+    Result<void> CopyCore(StringView source, StringView targetDirectory,
+                          AssetOperationReport& report) noexcept;
     // 폴더 지우기 단계의 본체(열린 패키지 검사 + 색인 RemoveFolder)와 그 되돌리기(색인 AddFolder —
     // 그 자리가 이미 디렉터리면 성공, 파일이면 Warning과 AlreadyExists)다. 둘 다 스스로 쓰기 구간을
     // 연다(묶음 되돌리기도 부른다). replay(다시 하기)면 기록 없음 NotFound를 성공으로 본다(Info —
