@@ -7,6 +7,7 @@
 #include <Core/Math/Vector4.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Renderer/IndirectLighting.h>
+#include <Renderer/ShadowSetup.h>
 #include <Renderer/VoxelConeTracing.h>
 #include <TestSupport/Test.h>
 #include <string.h>
@@ -899,6 +900,68 @@ TEST(VoxelConeTracing_TemporalRotation) {
         CHECK((rotated[ring] - base[next]).Length() < 1.0e-9);
         CHECK(rotatedWeights[ring] == baseWeights[ring]);
     }
+}
+
+// 태양 그림자 맵 가시성(36.6e절 BW5e — 셰이더 VoxelSunVisibility와 같은 식): 바로 위 태양, 창
+// 중심의 voxel(법선 +Z, 깊이 축 z). 맵이 모두 비면 1, 모두 가리면 0, 광원 공간 x 반쪽을 가리면
+// 0.5(점 16개 중 8개 — voxel 중심이 texel 경계), 기울어진 법선은 voxel 밖 점을 빼고 남은 점만 본다,
+// 맵 밖· 맵 없는 단계·축 없음·남은 점 없음은 −1이다.
+TEST(VoxelConeTracing_SunShadowVisibility) {
+    const render::VoxelConeTracingSettings voxels;
+    render::RenderLightDesc sun;
+    sun.kind = render::RenderLightKind::Directional;
+    sun.direction = Vec3d(0.0, 0.0, 1.0);
+    sun.tangent = Vec3d(0.0, 1.0, 0.0);
+    const Vec3d camera(0.0, 0.0, 0.0);
+    render::ShadowViewSetup setup = render::MakeVoxelSunShadow(sun, 0, 0, 0, voxels, camera);
+    setup.placed = true;
+    const uint32 atlasSize = setup.tileResolution;
+    const render::VoxelSunLevel levels[] = {render::MakeVoxelSunLevel(setup, camera)};
+    REQUIRE(levels[0].resolution == setup.innerResolution && levels[0].resolution % 2 == 0);
+    SystemAllocator allocator;
+    Array<float> depth(allocator);
+    REQUIRE(depth.TryResize(static_cast<usize>(atlasSize) * atlasSize));
+    const auto fill = [&](float value, uint32 fromX) noexcept {
+        for (uint32 y = 0; y < atlasSize; ++y) {
+            for (uint32 x = 0; x < atlasSize; ++x) {
+                depth[static_cast<usize>(y) * atlasSize + x] = x >= fromX ? value : 1.0f;
+            }
+        }
+    };
+    render::VoxelSunShadowSource source;
+    source.depth = depth.View();
+    source.atlasSize = atlasSize;
+    source.levels = Span<const render::VoxelSunLevel>(levels, 1);
+    source.lightIndex = 0;
+    const double voxel = render::VoxelSizeOfLevel(voxels, 0);
+    const Vec3d center(0.0, 0.0, voxel * 0.5);
+    const Vec3d up(0.0, 0.0, 1.0);
+    fill(1.0f, 0);
+    CHECK(render::VoxelSunVisibilityReference(source, 0, center, up, 2, 0.5, voxel) == 1.0);
+    fill(0.0f, 0);
+    CHECK(render::VoxelSunVisibilityReference(source, 0, center, up, 2, 0.5, voxel) == 0.0);
+    // 광원 축 x = −world x다: 안쪽 영역 오른쪽 반(world x < 0)만 가린다.
+    fill(0.0f, levels[0].innerX + levels[0].resolution / 2);
+    CHECK(render::VoxelSunVisibilityReference(source, 0, center, up, 2, 0.5, voxel) == 0.5);
+
+    // 기울어진 법선(깊이 0): u = x 성분이 양인 점은 voxel 밖으로 빠지고 남은 점만 본다.
+    const Vec3d tilted(0.6, 0.0, 0.8);
+    fill(1.0f, 0);
+    CHECK(render::VoxelSunVisibilityReference(source, 0, center, tilted, 2, 0.0, voxel) == 1.0);
+    fill(0.0f, 0);
+    CHECK(render::VoxelSunVisibilityReference(source, 0, center, tilted, 2, 0.0, voxel) == 0.0);
+
+    fill(1.0f, 0);
+    const Vec3d far(1.0e6, 0.0, voxel * 0.5);
+    CHECK(render::VoxelSunVisibilityReference(source, 0, far, up, 2, 0.5, voxel) == -1.0);
+    CHECK(render::VoxelSunVisibilityReference(source, 1, center, up, 2, 0.5, voxel) == -1.0);
+    CHECK(render::VoxelSunVisibilityReference(source, 0, center, up, render::VoxelSurfaceAxisNone,
+                                              0.5, voxel) == -1.0);
+    CHECK(render::VoxelSunVisibilityReference(source, 0, center, up, 2, 2.0, voxel) == -1.0);
+    const render::VoxelSunLevel missing[] = {render::VoxelSunLevel{}};
+    render::VoxelSunShadowSource empty = source;
+    empty.levels = Span<const render::VoxelSunLevel>(missing, 1);
+    CHECK(render::VoxelSunVisibilityReference(empty, 0, center, up, 2, 0.5, voxel) == -1.0);
 }
 
 } // namespace voxel_cone_tracing_tests_file
