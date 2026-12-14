@@ -16,6 +16,7 @@
 #include <GameplayTasks/GameplayTaskTypes.h>
 #include <GameplayTasks/IGameplayTaskOwner.h>
 #include <Gameplay/Ai/BrainComponent.h>
+#include <Tags/Tag.h>
 #include <Tags/TagId.h>
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
@@ -293,6 +294,29 @@ public:
         return gameplayTasks_.Size();
     }
 
+    // --- 태그 cooldown(Docs/Design/AiRuntime 8.19절 — UE CooldownTagsMap) ---
+    // 표는 component 수명 동안 남는다(StopTree·Cleanup·다시 시작이 비우지 않는다 — UE). 일치는
+    // 정확한 태그(안정 id)다.
+    //
+    // 사용 예:
+    //   (void)tree.AddCooldownTagDuration(attackTag, 3.0f, false);
+    //   const bool locked = tree.TagCooldownEndTime(attackTag) > now;
+
+    // tag의 cooldown 끝 시각(World 게임 시간 초)이다. 없으면 0이다(UE GetTagCooldownEndTime).
+    double TagCooldownEndTime(const tags::Tag& tag) const noexcept;
+
+    // tag의 cooldown을 늘리거나 정한다(UE AddCooldownTagDuration). addToExisting이고 항목이 있으면
+    // 끝 시각에 duration을 더하고, 아니면 끝 시각 = 지금 + duration이다. 빈 태그는 아무것도 하지
+    // 않고 성공이다(UE IsValid). 오류: duration 비유한 InvalidArgument, World 밖 NotReady, 할당
+    // 실패 OutOfMemory(표 그대로).
+    Result<void> AddCooldownTagDuration(const tags::Tag& tag, float duration,
+                                        bool addToExisting) noexcept;
+
+    // cooldown 표 항목 수다(시험·진단).
+    usize TagCooldownCount() const noexcept {
+        return tagCooldowns_.Size();
+    }
+
     // --- 조회 ---
 
     // node가 든 instance 번호다(없으면 -1 — UE FindInstanceContainingNode).
@@ -475,6 +499,12 @@ private:
         const BtRuntimeTask* task = nullptr;
     };
 
+    // 태그 cooldown 표 한 칸이다(8.19절 — 태그 안정 id → 끝 시각).
+    struct TagCooldownEntry {
+        Guid tag;
+        double endTime = 0.0;
+    };
+
     // 남은 task를 모두 TaskOwnerEnded로 끝내고 표를 비운다(instance stack이 빌 때).
     void EndAllGameplayTasks() noexcept;
     // AI controller의 GameplayTasksComponent handle이다(없으면 null).
@@ -581,6 +611,7 @@ private:
     ROCKS_NATIVE() Array<TaskMessageObserver> taskMessageObservers_;
     ROCKS_NATIVE() Array<GameplayTaskEntry> gameplayTasks_;
     ROCKS_NATIVE() Array<DynamicSubtreeEntry> dynamicSubtrees_;
+    ROCKS_NATIVE() Array<TagCooldownEntry> tagCooldowns_;
     // InstanceTemplates의 범위 밖 결과다(빈 묶음 — 참조를 돌려주려고 둔다).
     ROCKS_NATIVE() SharedPtr<const BehaviorTreeTemplateSet> noTemplates_;
     ROCKS_NATIVE() RandomStream random_;

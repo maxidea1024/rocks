@@ -1,5 +1,6 @@
 #include "../../AiLog.h"
 #include "../BtNodeText.h"
+#include "../BtSelectorRules.h"
 #include "../BtSpatialRules.h"
 #include "../Values/ValueOrBlackboardKeyRules.h"
 #include "BtRuntimeConeCheck.h"
@@ -44,30 +45,6 @@ namespace {
 
 // 각 설명의 소수 자리 없는 형식이다(UE "%.0f").
 constexpr StringView BtConeAngleFormat = "Angle: {:.0f}";
-
-// 선택자를 풀되 이름이 None이면 SelfActor key로 푼다(UE 생성자의 SelectedKeyName =
-// FBlackboard::KeySelf — Rocks 생성자는 Name pool이 없다, 8.17절).
-Result<void> ResolveSelectorOrSelf(BtBuildContext& context, const BlackboardKeySelector& selector,
-                                   BlackboardKeySelector& resolved) noexcept {
-    if (!selector.selectedKeyName.IsNone()) {
-        return context.ResolveKeySelector(selector, resolved);
-    }
-
-    BlackboardKeySelector self(context.NodeAllocator());
-    if (auto copied = self.TryCopyFrom(selector); !copied) {
-        return copied;
-    }
-
-    NamePool* names = context.Assets().Names();
-    auto name = names != nullptr ? names->TryIntern(BlackboardData::SelfKeyName)
-                                 : Result<Name>::Failure(ErrorCode::NotReady);
-    if (!name) {
-        return Result<void>::Failure(name.Error());
-    }
-
-    self.selectedKeyName = name.Value();
-    return context.ResolveKeySelector(self, resolved);
-}
 
 // Actor·Vector만 받는 선택자 filter를 단다(UE AddObjectFilter(AActor)·AddVectorFilter).
 void AddActorOrVectorFilter(BlackboardKeySelector& selector) noexcept {
@@ -290,7 +267,7 @@ BtDecoratorKeepInCone::CreateRuntimeNode(BtBuildContext& context) const noexcept
     using Created = Result<UniquePtr<BtRuntimeNode>>;
     BlackboardKeySelector origin(context.NodeAllocator());
     BlackboardKeySelector target(context.NodeAllocator());
-    Result<void> resolved = ResolveSelectorOrSelf(context, coneOrigin, origin);
+    Result<void> resolved = bt_selector::ResolveSelectorOrSelf(context, coneOrigin, origin);
     if (resolved) {
         resolved = context.ResolveKeySelector(observed, target);
     }
@@ -431,7 +408,7 @@ BtDecoratorDoesPathExist::CreateRuntimeNode(BtBuildContext& context) const noexc
     using Created = Result<UniquePtr<BtRuntimeNode>>;
     BlackboardKeySelector from(context.NodeAllocator());
     BlackboardKeySelector to(context.NodeAllocator());
-    Result<void> resolved = ResolveSelectorOrSelf(context, blackboardKeyA, from);
+    Result<void> resolved = bt_selector::ResolveSelectorOrSelf(context, blackboardKeyA, from);
     if (resolved) {
         resolved = context.ResolveKeySelector(blackboardKeyB, to);
     }
