@@ -848,6 +848,14 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
         sun = nullptr;
     }
 
+    // 고정된 정적 장면의 첫 주입은 모든 페이지가 준비된 뒤에 한다. 일부 페이지만
+    // 채운 직접광을 표시하면 차폐와 방향별 축소가 끝나기 전 유리에 빛이 샌다.
+    if (settings.directional && settings.fixedVolume && settings.bounces >= 2 &&
+        state.radianceAtlas.IsNull() && state.movingOccupied.IsEmpty() &&
+        !state.updates.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
     if (state.usesSunDepth != (sun != nullptr) ||
         (sun != nullptr && state.sunDepthRevision != renderer_->PathTracingInvalidation())) {
         state.validRadianceLevels = 0;
