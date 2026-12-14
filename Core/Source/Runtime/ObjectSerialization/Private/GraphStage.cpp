@@ -178,6 +178,27 @@ Result<GraphNodeSummary> ObjectGraphStage::NodeSummary(usize node) const noexcep
     return Result<GraphNodeSummary>::Success(summary);
 }
 
+Result<uint32>
+ObjectGraphStage::CountImportReferences(usize node, Span<const uint8> importMask) const noexcept {
+    if (!data_ || node >= data_->envelope.nodes.Size() ||
+        importMask.Size() != data_->externalUses.Size()) {
+        return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const LoadNode& source = data_->envelope.nodes[node];
+    uint32 count = 0;
+    if (source.skipped) {
+        return Result<uint32>::Success(count);
+    }
+
+    for (const ReferenceToken& token : source.tokens) {
+        const uint32 external = ExternalIndexOf(token);
+        count += external != 0 && importMask[external - 1] != 0 ? 1u : 0u;
+    }
+
+    return Result<uint32>::Success(count);
+}
+
 Span<const GraphExternalUse> ObjectGraphStage::ExternalUses() const noexcept {
     return data_ ? data_->externalUses.View() : Span<const GraphExternalUse>{};
 }

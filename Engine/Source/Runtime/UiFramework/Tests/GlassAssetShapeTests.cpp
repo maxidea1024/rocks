@@ -15,10 +15,7 @@
 // 여백을 뺀 안쪽 uv·배율·spread로 기록되고 잘못된 값·출처 둘은 거부한다. GlassSurface는 모양 에셋
 // lease로 읽고, 읽는 중·거리장 아님·해석기 없음이면 그리지 않는다(뒤 둘은 Warning 한 번). 화소는
 // UiDemo self-test(VerifyGlassAsset)가 본다.
-using namespace rocks;
-using namespace rocks::ui;
-
-namespace glass_asset_shape_tests_file {
+namespace rocks::ui::glass_asset_shape_tests_file {
 
 constexpr UiAssetKey DropKey{Guid{0xD1, 1}};
 constexpr UiAssetKey PlainKey{Guid{0xD2, 2}};
@@ -215,10 +212,6 @@ GlassPaint TextureGlass(UiTextureId texture, Vec2 content, float spread) noexcep
     return glass;
 }
 
-} // namespace glass_asset_shape_tests_file
-
-using namespace glass_asset_shape_tests_file;
-
 // 텍스처 거리장은 여백을 뺀 안쪽 uv·(rect / 그림) 평균 배율·쿠킹 spread로 기록된다. resolver를
 // 부르지 않는다.
 TEST(UiFramework_GlassTextureShapeRecordsField) {
@@ -405,3 +398,5 @@ TEST(UiFramework_GlassSurfaceShapeImageFailureWarnsOnce) {
     CHECK(warnings.Count() == 2);
     bench.app.SetRoot({});
 }
+
+} // namespace rocks::ui::glass_asset_shape_tests_file

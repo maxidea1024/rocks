@@ -190,6 +190,7 @@ Result<void> EncodeWorldBody(Allocator& allocator, ObjectRegistry& objects, Type
                              WorldBodyEncodeResult& out) noexcept {
     out.bytes.Clear();
     out.softUses.Clear();
+    out.externals.Clear();
     const bool cooked = options.configuration == ClassDefaultsConfiguration::Cooked;
     EncodeHooks hooks(allocator, options.rewrite, options.hooks);
     ObjectGraphSaveOptions graph;
@@ -197,6 +198,7 @@ Result<void> EncodeWorldBody(Allocator& allocator, ObjectRegistry& objects, Type
     graph.hooks = &hooks;
     graph.externals = options.nodes == WorldBodyNodePolicy::Include ? GraphExternalPolicy::Include
                                                                     : GraphExternalPolicy::Admit;
+    graph.weakExternals = options.weakExternals;
     graph.writeNodeTable = true;
     graph.baseline = cooked ? GraphBaseline::Cooked : GraphBaseline::Editor;
     graph.policy.rejectMissingRequired = true;
@@ -212,8 +214,23 @@ Result<void> EncodeWorldBody(Allocator& allocator, ObjectRegistry& objects, Type
     }
 
     out.bytes = saved.Value().TakeBytes();
+    // 외부 참조 대상과 그 선언 타입이다(죽은 weak 대상은 빈 TypeId — 타입 없는 import).
+    if (auto copied = out.externals.TryAppend(saved.Value().Externals()); !copied) {
+        return copied;
+    }
+
+    Array<TypeId> importTypes(allocator);
+    if (auto reserved = importTypes.TryReserve(out.externals.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const GraphExternal& external : out.externals) {
+        (void)importTypes.TryPushBack(external.type);
+    }
+
     if (auto described = DescribeWorldBody(allocator, objects, types, access, out.bytes.View(),
-                                           options.configuration, options.limits, out.description);
+                                           options.configuration, options.limits, out.description,
+                                           importTypes.View());
         !described) {
         return described;
     }
@@ -394,8 +411,8 @@ Result<void> WorldTypeFingerprints(Allocator& allocator, TypeRegistry& types, Ty
 Result<void> DescribeWorldBody(Allocator& allocator, ObjectRegistry& registry, TypeRegistry& types,
                                const ObjectAccessContext& access, Span<const uint8> bytes,
                                ClassDefaultsConfiguration configuration,
-                               const ObjectGraphLimits& limits,
-                               WorldBodyDescription& out) noexcept {
+                               const ObjectGraphLimits& limits, WorldBodyDescription& out,
+                               Span<const TypeId> importTypes) noexcept {
     out.types.Clear();
     out.subobjects.Clear();
     out.objectCount = 0;
@@ -408,6 +425,7 @@ Result<void> DescribeWorldBody(Allocator& allocator, ObjectRegistry& registry, T
     ObjectGraphStage stage(allocator, registry, types, access, options);
     ObjectGraphInput input;
     input.bytes = bytes;
+    input.importTypes = importTypes;
     if (auto valid = stage.Validate(input); !valid) {
         return valid;
     }
@@ -781,6 +799,7 @@ struct WorldBodyAccess {
         made.afterApply_ = options.afterApply;
         made.afterApplyUser_ = options.afterApplyUser;
         made.skipNodes_ = options.skipNodes;
+        made.importTypes_ = options.importTypes;
         made.limits_ = options.limits;
         return Out::Success(Move(stage.Value()));
     }
@@ -815,6 +834,7 @@ struct WorldBodyAccess {
 
         ObjectGraphInput input;
         input.bytes = stage.bytes_;
+        input.importTypes = stage.importTypes_;
         if (auto valid = stage.graph_.Validate(input); !valid) {
             const ErrorCode error = BodyError(valid.Error());
             if (error == ErrorCode::CorruptData) {
@@ -999,26 +1019,59 @@ struct WorldBodyAccess {
     static Result<Span<const ObjectHandle>> Stage(WorldBodyStage& stage,
                                                   ConstructionContext& transaction) noexcept {
         using Out = Result<Span<const ObjectHandle>>;
-        if (!stage.validated_ || stage.staged_) {
-            (void)transaction.Fail(ErrorCode::InvalidArgument);
-            return Out::Failure(ErrorCode::InvalidArgument);
+        auto created = Create(stage, transaction);
+        if (!created) {
+            return created;
         }
 
-        // 실패한 Stage는 다시 쓰지 않는다(객체를 만든 뒤의 graph 실패는 되돌릴 수 없다 — 새
-        // Stage). 실패는 transaction을 고정한다(graph의 사전 확인 실패는 고정하지 않으므로 여기서
-        // 고정한다 — 여러 본문 중 하나가 빠진 채 공개되지 않게, Fail은 먼저 고정된 오류를 덮지
-        // 않는다).
-        stage.staged_ = true;
-        auto fail = [&](ErrorCode error) noexcept {
-            (void)transaction.Fail(error);
-            return Out::Failure(error);
-        };
+        if (auto applied = Apply(stage, transaction, {}); !applied) {
+            return Out::Failure(applied.Error());
+        }
+
+        if (auto checked = Required(stage, transaction); !checked) {
+            return Out::Failure(checked.Error());
+        }
+
+        return Out::Success(stage.graph_.Nodes());
+    }
+
+    // 실패한 Stage는 다시 쓰지 않는다(객체를 만든 뒤의 graph 실패는 되돌릴 수 없다 — 새 Stage).
+    // 실패는 transaction을 고정한다(graph의 사전 확인 실패는 고정하지 않으므로 여기서 고정한다 —
+    // 여러 본문 중 하나가 빠진 채 공개되지 않게, Fail은 먼저 고정된 오류를 덮지 않는다). 단계
+    // 표지는 부르자마자 켠다(실패한 단계도 다시 부를 수 없다). failed_는 어느 단계든 실패하면 켜고,
+    // 그 뒤의 모든 단계와 Finish를 InvalidArgument로 거부한다(afterApply 실패 뒤 Required가
+    // 성공해 Finish 조건이 서지 않게).
+    static Result<void> FailStage(WorldBodyStage& stage, ConstructionContext& transaction,
+                                  ErrorCode error) noexcept {
+        stage.failed_ = true;
+        (void)transaction.Fail(error);
+        return Result<void>::Failure(error);
+    }
+
+    static Result<Span<const ObjectHandle>> Create(WorldBodyStage& stage,
+                                                   ConstructionContext& transaction) noexcept {
+        using Out = Result<Span<const ObjectHandle>>;
+        if (stage.failed_ || !stage.validated_ || stage.created_) {
+            return Out::Failure(FailStage(stage, transaction, ErrorCode::InvalidArgument).Error());
+        }
+
+        stage.created_ = true;
         if (auto created = stage.graph_.CreateObjects(transaction); !created) {
-            return fail(created.Error());
+            return Out::Failure(FailStage(stage, transaction, created.Error()).Error());
         }
 
-        if (auto applied = stage.graph_.ApplyFields(transaction); !applied) {
-            return fail(applied.Error());
+        return Out::Success(stage.graph_.Nodes());
+    }
+
+    static Result<void> Apply(WorldBodyStage& stage, ConstructionContext& transaction,
+                              Span<const ObjectHandle> imports) noexcept {
+        if (stage.failed_ || !stage.created_ || stage.applied_) {
+            return FailStage(stage, transaction, ErrorCode::InvalidArgument);
+        }
+
+        stage.applied_ = true;
+        if (auto applied = stage.graph_.ApplyFields(transaction, imports); !applied) {
+            return FailStage(stage, transaction, applied.Error());
         }
 
         // 필드 적용 뒤·Required 검사 전 콜백(프리팹 override — Docs/Design/Prefab 13.5절).
@@ -1026,19 +1079,33 @@ struct WorldBodyAccess {
             if (auto after =
                     stage.afterApply_(transaction, stage.graph_.Nodes(), stage.afterApplyUser_);
                 !after) {
-                return fail(after.Error());
+                return FailStage(stage, transaction, after.Error());
             }
         }
 
-        if (auto checked = stage.graph_.CheckRequired(transaction); !checked) {
-            return fail(checked.Error());
+        return Result<void>::Success();
+    }
+
+    static Result<void> Required(WorldBodyStage& stage, ConstructionContext& transaction) noexcept {
+        if (stage.failed_ || !stage.applied_ || stage.staged_) {
+            return FailStage(stage, transaction, ErrorCode::InvalidArgument);
         }
 
-        return Out::Success(stage.graph_.Nodes());
+        stage.staged_ = true;
+        if (auto checked = stage.graph_.CheckRequired(transaction); !checked) {
+            return FailStage(stage, transaction, checked.Error());
+        }
+
+        return Result<void>::Success();
+    }
+
+    static Result<uint32> CountImports(const WorldBodyStage& stage, usize node,
+                                       Span<const uint8> importMask) noexcept {
+        return stage.graph_.CountImportReferences(node, importMask);
     }
 
     static Result<void> Finish(WorldBodyStage& stage) noexcept {
-        if (!stage.staged_ || stage.finished_) {
+        if (stage.failed_ || !stage.staged_ || stage.finished_) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -1081,6 +1148,26 @@ Result<void> CommitWorldBody(WorldBodyStage& stage, ConstructionContext& transac
 Result<Span<const ObjectHandle>> StageWorldBodyObjects(WorldBodyStage& stage,
                                                        ConstructionContext& transaction) noexcept {
     return WorldBodyAccess::Stage(stage, transaction);
+}
+
+Result<Span<const ObjectHandle>> CreateWorldBodyObjects(WorldBodyStage& stage,
+                                                        ConstructionContext& transaction) noexcept {
+    return WorldBodyAccess::Create(stage, transaction);
+}
+
+Result<void> ApplyWorldBodyFields(WorldBodyStage& stage, ConstructionContext& transaction,
+                                  Span<const ObjectHandle> imports) noexcept {
+    return WorldBodyAccess::Apply(stage, transaction, imports);
+}
+
+Result<void> CheckWorldBodyRequired(WorldBodyStage& stage,
+                                    ConstructionContext& transaction) noexcept {
+    return WorldBodyAccess::Required(stage, transaction);
+}
+
+Result<uint32> CountWorldBodyImportReferences(const WorldBodyStage& stage, usize node,
+                                              Span<const uint8> importMask) noexcept {
+    return WorldBodyAccess::CountImports(stage, node, importMask);
 }
 
 Result<void> FinishWorldBodyCommit(WorldBodyStage& stage) noexcept {

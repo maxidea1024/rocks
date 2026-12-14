@@ -1,9 +1,11 @@
 #include "LevelEditorLog.h"
 #include "Outliner/OutlinerMenus.h"
 #include "Outliner/OutlinerView.h"
+#include "Placement/PlacementMenus.h"
 
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <Core/Module/ModuleEntry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorShellApi/EditorShell.h>
@@ -49,6 +51,11 @@ Result<SharedPtr<ui::Element>> MakeOutlinerPanel(const PanelContext& context) no
     }
 
     panel.Value()->SetMainFrameCommands(context.mainFrameCommands);
+    // 배치 묶음(Place Actor)이 찾는 레벨 편집 메뉴 문맥이다(36장 36.3절 17).
+    panel.Value()->SetMenuContext({.levels = context.levels,
+                                   .types = context.types,
+                                   .settings = context.settings,
+                                   .tryout = context.tryout});
     if (auto ready = panel.Value()->Initialize(); !ready) {
         Log::Error(LogLevelEditor, "The Outliner panel could not be built ({Error})",
                    ErrorCodeName(ready.Error()));
@@ -107,6 +114,16 @@ public:
             return Result<void>::Failure(menus.Error());
         }
 
+        // 배치 메뉴(Add 메뉴 Place Actors·Recent, Outliner Place Actor — 36장 36.3절 17)는 같은
+        // 소유자로 더한다(모듈이 내려가면 함께 빠진다).
+        if (auto placed = placement_.Register(shell->Menus(), menus.Value()); !placed) {
+            Log::Error(LogLevelEditor, "The placement menus could not be registered ({Error})",
+                       ErrorCodeName(placed.Error()));
+            menus.Value().Reset();
+            token.Value().Reset();
+            return Result<void>::Failure(placed.Error());
+        }
+
         token_ = Move(token.Value());
         menus_ = Move(menus.Value());
         return Result<void>::Success();
@@ -118,6 +135,9 @@ public:
     }
 
 private:
+    SystemAllocator allocator_;
+    // 배치 메뉴다(메뉴 토큰보다 먼저 선언 — 토큰이 묶음을 뺀 뒤 부서진다).
+    PlacementMenus placement_{allocator_};
     ShellExtensionToken token_;
     MenuOwnerToken menus_;
 };

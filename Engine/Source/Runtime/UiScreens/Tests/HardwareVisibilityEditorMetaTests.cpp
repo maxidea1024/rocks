@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <TestSupport/Test.h>
 #include <UiScreens/HardwareVisibilityWidget.generated.h>
 #include <UiWidget/Core/WidgetVisibility.generated.h>

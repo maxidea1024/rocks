@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <TestSupport/Test.h>
 #include <UiWidget/Lists/ListViewWidget.generated.h>
 #include <UiWidget/Lists/TileViewWidget.generated.h>

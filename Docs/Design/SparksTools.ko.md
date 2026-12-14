@@ -2,6 +2,7 @@
 
 이 문서는 Sparks 언어 코어의 LC8(도구)을 정한다: CLI `sparks`(`check`·`dump`·`build`·`ids`·`fmt`·`test`), 공식 formatter, `@test` 실행기, 언어 서버 `sparks-lsp`(진단·의미 강조 → 자동완성·hover·정의 이동·빠른 수정·서식). 언어 의미·진단 형식은 SparksLanguage(SL) §8.1·§13이 정본이고, 이 문서는 그것을 어떤 모듈·프로그램·형식으로 실현하는지 정한다. 선행은 표준 입출력 API(SparksEngineIntegration SE-B7)뿐이며 LC8a가 함께 만든다.
 
+- 개정 21(2026-12-14): 다른 시스템 요청 PUR7(Plume — 효과 자산 User 매개변수 자동완성·형 검사)을 13절에 받아 적음.
 - 개정 20(2026-12-12): 리터럴 인자 자동완성·태그 redirect 수정(ScriptRuntime 24장 28.8·28.9절) — 11.6절 자리·trigger `"`, 11.7절 표 Q11, 13절 EI 항목에서 뺌.
 - 개정 19(2026-11-26): LC8 묶음 끝 문서 리뷰 반영 — 1절 완료 표시, 2절 T2·T4·T9–T13을 구현에 맞춤(표준 스트림 서명, 취소·arena 없음, 리터럴 자동완성은 EI), 5절 정리, 10.3절 최종 capabilities, 단일 파일 모드 결정을 12.3.2절로, 미룬 것을 13절에 모음, 참조 정정(SL 8.2·1.3·3.6절). SL 18.1 모듈 표·18.2 LC8 행과 SparksEngineIntegration 2.6절에 도구 쪽 연동 항목 안내를 함께 고쳤다.
 - 개정 18(2026-11-26): LC8g 구현(12.6절 — 소스 넷(`extension`·`serverController`·`serverLocation`·`serverSlots`), 출력 창은 `LogOutputChannel`(languageclient 11 요구), 정리 지우기는 비동기·재시도이고 칸 만들기와 같은 작업 줄, node 교체 확인).
@@ -466,4 +467,5 @@ LC8은 LC8g의 사람 확인만 남기고 끝났다(2026-11-26 — 묶음 끝 �
 - **엔진 연동(EI) 때:** 작업 공간 설정 파일 `SparksWorkspace.json5`(T3 — 엔진이 schema 위치를 안다), headless World fixture host와 `TestOptions`의 host 선택(9.2절), `@test` 문맥 규칙의 SL 개정(9.7절 — headless에서 `World` 사용), EI host의 enum 표기(9.7절), 에셋 경로 리터럴 자동완성(11.1절 — 에셋 사전, SE-A5·SE-G2 — 태그·액션·CVar는 개정 20), 엔진 schema의 `doc` 칸과 hover 표시(11.3·11.9절 — schema 생성 EI1).
 - **측정 뒤:** 증분 문서 동기화·증분 분석·디스크 결과 보관·문서 버전별 arena(T11, 10.4·11.10절), 덮기 경로 key 색인(10.9절), 서식의 자동 줄바꿈(3절·T9 — 사용자 의견도). SL §13의 응답 목표(진단 p95 300 ms·자동완성 100 ms)를 재는 측정은 증분 분석을 착수할 때 그 단계의 첫 일로 정한다(LC7c3처럼).
 - **요구 시·후속:** 명령 인자 분해를 AppInfoCommandLine 바인더로 옮기기(T5 — SE-B4), Commandlet의 표준 출력을 SE-B7 API로 옮기기(T2 — 그 프로그램의 일), 보간 `${ }` 안 서식(8.1절), `sparks test --verbose`의 Log 출력(9.7절), 편집기 명령의 최상위 진입(9.4절), manifest 잠금의 배타 열기 모드(7.4절 — PlatformBase), stage 지시 corpus 사례의 CLI 비교(6절), hook·attribute·`this`의 hover(11.9절), 빠른 수정의 handler 골격·`Soft` 로드·`@formerly`·rename(L3)(11.7절), 편집의 `documentChanges`(문서 버전 — 11.11절), 단일 파일 모드(12.3.2절), 확장의 자동 시험 하니스(12.5절).
+- **다른 시스템 요청(개정 21):** PUR7([Plume](Plume/README.ko.md) 23.1절 — 필요 시점 Plume PU15): 효과 자산의 User 매개변수 이름 자동완성과 같은 매개변수의 형 검사. 엔진이 효과 자산의 User 매개변수 표를 사전으로 내보내고(ScriptRuntime 24장 EI5h 사전 대조 틀 — 에셋 사전 옆), 언어 서버가 리터럴 인자 자동완성(11.6절)과 진단으로 쓴다. 스크립트 쪽 효과 API(Sparks 노출)는 Plume 단계에서 정한다.
 - **SL §13에 있고 LC8이 하지 않은 것:** hover의 단위·하드 의존 크기·bundle·이벤트 발행 측 표시, 디버거(DAP — SE-B10, EI7), SL 13.1절의 test 패키지 배치(지금은 일반 패키지의 `@test` — EI의 World fixture와 함께 정한다).
