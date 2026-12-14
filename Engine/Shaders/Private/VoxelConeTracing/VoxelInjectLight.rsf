@@ -24,6 +24,11 @@ static const uint VoxelInjectKindRect = 3u;
 static const uint VoxelInjectLightFloat4s = 4u;
 static const float VoxelInjectUndirectedLambert = 0.5;
 
+// 면 법선이 갈라지거나 반대 면이 한 셀에 들어오면 평균 법선으로 빛을 전달하지 않는다.
+bool VoxelSeparateFaces(uint faces) {
+    return (faces & 64u) != 0u || (faces & (faces >> 1u) & 21u) != 0u;
+}
+
 // 직접광과 추가 반사가 같은 정적·동적 층을 선택해야 한다.
 float VoxelLayerOpacity(uint3 texel, out uint3 source) {
     const uint stride = VOXEL_TRACE_POOL / 2u;
@@ -115,7 +120,7 @@ void VoxelInjectLightCompute(uint3 id : SV_DispatchThreadID) {
     float3 irradiance = float3(0.0, 0.0, 0.0);
     const float4 emission = voxelEmissiveRead.Load(int4(source, 0));
     const uint faces = uint(emission.a);
-    const bool split = VOXEL_DIRECTIONAL && (!directed || (faces & (faces >> 1u) & 21u) != 0u);
+    const bool split = VOXEL_DIRECTIONAL && (!directed || VoxelSeparateFaces(faces));
     float3 incident[6];
     [unroll] for (uint f = 0u; f < 6u; ++f) {
         incident[f] = float3(0.0, 0.0, 0.0);
@@ -216,7 +221,7 @@ void VoxelBounceCompute(uint3 id : SV_DispatchThreadID) {
         const float3 raw = encoded.xyz * 2.0 - 1.0;
         const float3 normal = raw * rsqrt(max(dot(raw, raw), 1.0e-8));
         const uint faces = uint(voxelEmissiveRead.Load(int4(source, 0)).a);
-        const bool split = (faces & (faces >> 1u) & 21u) != 0u;
+        const bool split = VoxelSeparateFaces(faces);
         float3 reflected = 0.0;
         // 겹친 양면은 평균 법선으로 반대편 빛을 옮기지 않는다. 직접광과 차폐는 그대로 보존한다.
         if (opacity > 0.0 && encoded.a > 0.5 && !split) {

@@ -135,10 +135,13 @@ float VoxelDiffuseHemisphere(float3 position, float3 normal, uint phase, out flo
     const float b = normal.x * normal.y * a;
     const float3 tangent = float3(1.0 + sign * normal.x * normal.x * a, sign * b, -sign * normal.x);
     const float3 bitangent = float3(b, sign + normal.y * normal.y * a, -normal.y);
-    const float3 origin = position + normal * VOXEL_TRACE_MIN_VOXEL;
+    // 첫 표본은 이미 광선을 따라 한 셀 전진한다. 법선 쪽에는 셀 반폭만 더한다.
+    const float3 origin = position + normal * (0.5 * VOXEL_TRACE_MIN_VOXEL);
     const uint quadrant = phase & 3u;
     const uint ring = ((quadrant * 3u + (phase >> 2u)) & 3u);
-    const float r2 = (float(ring) + 0.5) * 0.25;
+    // 네 타일이 각 반경 구간 안의 서로 다른 지점을 읽어 밝은 반사가 한 띠에 몰리지 않게 한다.
+    const uint subRing = ((phase >> 4u) + 3u * quadrant + ring) & 3u;
+    const float r2 = (float(4u * ring + subRing) + 0.5) / 16.0;
     // 이웃 타일은 22.5도씩 어긋나게 해 한 방향의 고휘도 표본이 번지는 것을 줄인다.
     const float angle = 2.39996323 * float(ring) + 1.57079633 * float(quadrant) + 0.39269908 * (float(phase >> 4u) + 0.5);
     const float3 radial = tangent * cos(angle) + bitangent * sin(angle);
