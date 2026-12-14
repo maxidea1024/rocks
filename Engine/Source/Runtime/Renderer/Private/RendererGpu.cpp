@@ -70,6 +70,7 @@ constexpr graphics::ClearColor SeparatedTranslucencyColorClear{0.0f, 0.0f, 0.0f,
 constexpr graphics::ClearColor SeparatedTranslucencyTransmittanceClear{1.0f, 1.0f, 1.0f, 1.0f};
 TraceScopeName DistortionPassName("Renderer.DistortionAccumulate");
 TraceScopeName ShadowDepthPassName("Renderer.ShadowDepth");
+TraceScopeName ShadowCacheStaticPassName("Renderer.ShadowCacheStatic");
 constexpr uint64 GpuSceneEntryBytes = GpuSceneInstanceFloat4Count * sizeof(shader::ShaderFloat4);
 
 // sky light 아래 반구 덮기 값이다(rgb 색, w 비율 — 덮지 않으면 −1, 30.2절).
@@ -394,9 +395,10 @@ uint32 HzbMipCountFor(IntVec2 hzbSize) noexcept {
 
 RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
                          const RendererGpuDesc& desc) noexcept
-    : allocator_(&allocator), renderer_(&renderer), desc_(desc), decalSkipReports_(allocator),
-      aoRandom_(allocator), outputTargetsWritten_(allocator), preintegratedGf_(allocator),
-      ltcTable_(allocator), subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
+    : allocator_(&allocator), renderer_(&renderer), desc_(desc),
+      lastFrameShadowCacheModes_(allocator), decalSkipReports_(allocator), aoRandom_(allocator),
+      outputTargetsWritten_(allocator), preintegratedGf_(allocator), ltcTable_(allocator),
+      subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
       simpleSpriteFailedReports_(allocator) {
 }
@@ -737,6 +739,14 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
         return opened;
     }
 
+    // 그림자 캐시 복사 PS(43.5c절 BW3a — 두 경로 엔진 타입)다.
+    FullscreenPixelShader shadowCacheCopy;
+    uint32 shadowCacheCopyVertex = NoShaderSetEntry;
+    if (auto opened = OpenShadowCacheCopy(shaders, slots, shadowCacheCopyVertex, shadowCacheCopy);
+        !opened) {
+        return opened;
+    }
+
     // 분리 반투명 합성(28.4.2절 RS5c3)이다.
     TranslucencyComposeShaders translucencyCompose;
     if (auto opened = OpenTranslucencyCompose(*allocator_, shaders, slots, translucencyCompose);
@@ -784,6 +794,8 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     skyLight_ = Move(skyLight);
     distortion_ = Move(distortion);
     sceneColorCopy_ = Move(sceneColorCopy);
+    shadowCacheCopy_ = Move(shadowCacheCopy);
+    shadowCacheCopyVertex_ = shadowCacheCopyVertex;
     translucencyCompose_ = Move(translucencyCompose);
     deferredLighting_ = Move(deferred);
     defaultLitLighting_ = Move(defaultLit);
@@ -978,6 +990,8 @@ Result<void> RendererGpu::InstallMaterialContext(RenderHandleTable& handles,
 
 void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
                                Array<RenderHandle>& retired) noexcept {
+    // 그림자 캐시 항목(43.5c절 BW3a)이다.
+    ReleaseShadowCache(scene, retired);
     scene.sceneConstants->Release(device);
     for (UniquePtr<ConstantBlock>& block : scene.viewConstants) {
         block->Release(device);
@@ -1599,6 +1613,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     post_ = PostChainShaders{};
     distortion_ = DistortionShaders{};
     sceneColorCopy_ = SceneColorCopyShaders{};
+    shadowCacheCopy_ = FullscreenPixelShader{};
+    shadowCacheCopyVertex_ = NoShaderSetEntry;
     translucencyCompose_ = TranslucencyComposeShaders{};
     shaders_ = nullptr;
     project_ = nullptr;
@@ -3276,6 +3292,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     lastFrameEditorComposites_ = 0;
     lastFrameDebugComposites_ = 0;
     lastFrameVolumetricFogHistoryViews_ = 0;
+    lastFrameShadowCacheModes_.Clear();
 
     // view·묶음은 마지막 ApplyFrame 것이다(다른 장면의 버퍼에 쓰지 않게 장면을 맞춘다).
     SceneBuffers* found = FindScene(scene);
@@ -4449,6 +4466,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         shadowAtlas = atlas.Value();
         const Vec3d camera = views[0].view.cameraLocation;
+        // whole-scene 그림자 캐시(43.5c절 BW3a)다: local view마다 방식을 정한다. Refresh view는
+        // 정적 몫을 캐시 텍스처에 새로 그리고, Refresh·Reuse view는 atlas 타일에 캐시를 복사한
+        // 뒤(UE CopyCachedShadowMap) 움직임 몫만 그린다.
+        ShadowCachePlan cachePlan(*allocator_);
+        if (auto planned =
+                PrepareShadowCache(handles, graph, buffers, shadowFrame,
+                                   static_cast<double>(views[0].view.realTime), cachePlan, retired);
+            !planned) {
+            return planned;
+        }
+
+        Array<ShadowCacheCopyDraw> cacheCopies(*allocator_);
         // 장면 그림자를 render pass 하나로 그린다(UE atlas 렌더 — 한 번 열고 그림자마다 viewport만
         // 바꾼다). 그리기마다 타일 viewport·scissor와 그 그림자 view의 상수 묶음을 붙인다.
         GraphPassAccesses shadowAccesses(graph);
@@ -4503,18 +4532,114 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
-            auto depthDraws =
-                recordDraws(MeshPass::ShadowDepth,
-                            batches.Slice(range.depthOffset, range.depthCount), shadowAccesses);
+            // 캐시를 쓰는 view는 정적 몫을 atlas에 그리지 않는다(복사가 채운다).
+            const ShadowCacheMode cacheMode = cachePlan.modes[index];
+            const bool cached = cacheMode != ShadowCacheMode::Uncached;
+            const uint32 depthSkip = cached ? range.depthStaticCount : 0u;
+            const uint32 materialSkip = cached ? range.materialStaticCount : 0u;
+            if (cacheMode == ShadowCacheMode::Refresh) {
+                // 정적 몫을 캐시 텍스처(타일 크기, 지우기 1)에 그린다.
+                GraphPassAccesses staticAccesses(graph);
+                auto staticDepth = recordDraws(
+                    MeshPass::ShadowDepth, batches.Slice(range.depthOffset, range.depthStaticCount),
+                    staticAccesses);
+                if (!staticDepth) {
+                    return Result<void>::Failure(staticDepth.Error());
+                }
+
+                Span<const DrawBatch> staticMaterial;
+                if (materials) {
+                    auto made = recordMaterialDraws(
+                        MeshPass::ShadowMaterial,
+                        batches.Slice(range.materialOffset, range.materialStaticCount),
+                        staticAccesses);
+                    if (!made) {
+                        return Result<void>::Failure(made.Error());
+                    }
+
+                    staticMaterial = made.Value();
+                }
+
+                const usize staticCount = staticDepth.Value().Size() + staticMaterial.Size();
+                auto staticDraws = graph.Arena().TryNewArray<DrawBatch>(staticCount);
+                auto cacheViewport = graph.Arena().TryNew<graphics::Viewport>(
+                    graphics::Viewport{0.0f, 0.0f, static_cast<float>(setup.tileResolution),
+                                       static_cast<float>(setup.tileResolution), 0.0f, 1.0f});
+                auto cacheScissor = graph.Arena().TryNew<graphics::ScissorRect>(
+                    graphics::ScissorRect{0, 0, setup.tileResolution, setup.tileResolution});
+                auto staticFailures = graph.Arena().TryNew<PassFailures>();
+                if (!staticDraws || !cacheViewport || !cacheScissor || !staticFailures) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
+
+                usize written = 0;
+                for (const Span<const DrawBatch> group : {staticDepth.Value(), staticMaterial}) {
+                    for (DrawBatch draw : group) {
+                        draw.viewport = cacheViewport.Value();
+                        draw.scissor = cacheScissor.Value();
+                        draw.bindings = tileBindings.Value();
+                        staticDraws.Value()[written++] = draw;
+                    }
+                }
+
+                GraphDepthTarget cacheTarget;
+                cacheTarget.texture = cachePlan.textures[index];
+                cacheTarget.clearDepth = 1.0f;
+                staticAccesses.DepthTarget(cacheTarget)
+                    .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics);
+                SharedConstantBindings staticPassBindings(*slots_);
+                const MeshPassRecord staticRecord{
+                    Span<const DrawBatch>(staticDraws.Value().Data(), staticCount),
+                    staticPassBindings,
+                    shadowShaders_.slotMap,
+                    shadowShaders_.resourceMap.Get(),
+                    parameters,
+                    *cacheViewport.Value(),
+                    *cacheScissor.Value(),
+                    staticFailures.Value(),
+                    "shadow cache static pass"};
+                if (auto added = graph.AddPass(ShadowCacheStaticPassName, GraphPassKind::Raster,
+                                               GraphPassFlags::None, staticAccesses,
+                                               [staticRecord](GraphPassContext& pass) noexcept {
+                                                   ExecuteMeshPass(pass, staticRecord);
+                                               });
+                    !added) {
+                    return Result<void>::Failure(added.Error());
+                }
+
+                if (auto exported =
+                        ExportShadowCacheEntry(graph, buffers, shadowFrame, cachePlan, index);
+                    !exported) {
+                    return exported;
+                }
+            }
+
+            if (cached) {
+                if (auto pushed = cacheCopies.TryPushBack(
+                        ShadowCacheCopyDraw{setup.atlasX, setup.atlasY, setup.tileResolution,
+                                            cachePlan.textures[index]});
+                    !pushed) {
+                    return pushed;
+                }
+            }
+
+            auto depthDraws = recordDraws(
+                MeshPass::ShadowDepth,
+                batches.Slice(range.depthOffset + depthSkip, range.depthCount - depthSkip),
+                shadowAccesses);
             if (!depthDraws) {
                 return Result<void>::Failure(depthDraws.Error());
             }
 
             Span<const DrawBatch> materialDraws;
             if (materials) {
-                auto made = recordMaterialDraws(
-                    MeshPass::ShadowMaterial,
-                    batches.Slice(range.materialOffset, range.materialCount), shadowAccesses);
+                auto made = recordMaterialDraws(MeshPass::ShadowMaterial,
+                                                batches.Slice(range.materialOffset + materialSkip,
+                                                              range.materialCount - materialSkip),
+                                                shadowAccesses);
                 if (!made) {
                     return Result<void>::Failure(made.Error());
                 }
@@ -4543,9 +4668,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             combined.Value()[index] = shadowDraws[index];
         }
 
+        // 캐시 복사가 있으면 복사 pass가 atlas를 지우고 채운 뒤 이 pass가 이어 그린다(Load).
+        if (!cacheCopies.IsEmpty()) {
+            if (auto copied = AddShadowCacheCopyPass(graph, cache, shadowAtlas, cacheCopies.View());
+                !copied) {
+                return copied;
+            }
+        }
+
         GraphDepthTarget atlasTarget;
         atlasTarget.texture = shadowAtlas;
         atlasTarget.clearDepth = 1.0f;
+        atlasTarget.depthLoad =
+            cacheCopies.IsEmpty() ? GraphLoadAction::Clear : GraphLoadAction::Load;
         shadowAccesses.DepthTarget(atlasTarget)
             .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
             .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)

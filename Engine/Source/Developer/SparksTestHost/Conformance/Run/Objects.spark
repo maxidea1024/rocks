@@ -53,6 +53,14 @@ class Mover : ScriptableComponent {
         let second = Tag("Game.Door");
         return first == second;
     }
+
+    fn Survivors(a: Actor, b: Actor): string {
+        var crowd: Array<Actor> = [a, b];
+        b.RequestDestroy();
+        let before = "${crowd.SlotCount} ${crowd.AliveCount()}";
+        crowd.Compact();
+        return "${before} ${crowd.SlotCount} ${crowd.AliveCount()}";
+    }
 }
 
 open class Speaker : ScriptableComponent {

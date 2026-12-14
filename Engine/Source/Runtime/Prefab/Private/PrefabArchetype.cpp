@@ -1,6 +1,7 @@
 #include "PrefabArchetypeFinish.h"
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
+#include <ObjectSerialization/ObjectRecord.h>
 #include <Platform/Fatal.h>
 #include <Prefab/PrefabArchetype.h>
 #include <Prefab/PrefabAsset.generated.h>
@@ -50,13 +51,22 @@ Result<T> ArchetypeForward(AssetDiagnostic* failure, ErrorCode error, AssetId as
 } // namespace
 
 PrefabArchetype::PrefabArchetype(Allocator& allocator) noexcept
-    : body_(allocator), nodeInfo_(allocator), bodyTypes_(allocator), bodySubobjects_(allocator),
-      nodePaths_(allocator), nodeEntities_(allocator), nodeKeys_(allocator), nodeTypes_(allocator),
-      paths_(allocator), nodeIndex_(allocator), aliases_(allocator), aliasIndex_(allocator),
-      aliasNext_(allocator), pathAliases_(allocator), pathAliasIndex_(allocator),
-      pathAliasNext_(allocator), pathAliasTargetIndex_(allocator), pathAliasTargetNext_(allocator),
-      pathAliasHeads_(allocator), roots_(allocator), issues_(allocator), layered_(allocator),
-      leases_(allocator), types_(allocator), judged_(allocator) {
+    : graphs_(allocator), nodeInfo_(allocator), nodePaths_(allocator), nodeEntities_(allocator),
+      nodeKeys_(allocator), nodeTypes_(allocator), paths_(allocator), nodeIndex_(allocator),
+      aliases_(allocator), aliasIndex_(allocator), aliasNext_(allocator), pathAliases_(allocator),
+      pathAliasIndex_(allocator), pathAliasNext_(allocator), pathAliasTargetIndex_(allocator),
+      pathAliasTargetNext_(allocator), pathAliasHeads_(allocator), roots_(allocator),
+      issues_(allocator), layered_(allocator), leases_(allocator), types_(allocator) {
+}
+
+bool PrefabArchetype::ChangedDefaults() const noexcept {
+    for (const PrefabArchetypeGraph& graph : graphs_) {
+        if (!graph.judged.changedDefaults.IsEmpty()) {
+            return true;
+        }
+    }
+
+    return layerChangedDefaults_;
 }
 
 Guid PrefabArchetype::NodeEntity(uint32 node) const noexcept {
@@ -612,11 +622,23 @@ ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
     parts.asset = asset;
     parts.resolvedRevision = input.resolvedRevision;
     parts.configuration = configuration;
-    parts.judged = Move(check);
-    parts.body = Move(input.body);
+    // 저장 본문은 그래프 하나다(노드 0개면 그래프가 없다 — Docs/Design/Prefab/
+    // 30-Pf8cPartialGraphs.ko.md 16.38.1절 E1). table의 record는 본문 byte를 가리키며 Move는 그
+    // 버퍼를 그대로 옮긴다.
+    if (!input.body.IsEmpty()) {
+        PrefabArchetypeGraph graph(allocator);
+        graph.body = Move(input.body);
+        graph.nodeCount = static_cast<uint32>(table.Size());
+        graph.types = Move(input.bodyTypes);
+        graph.subobjects = Move(input.bodySubobjects);
+        graph.judged = Move(check);
+        if (!parts.graphs.TryPushBack(Move(graph))) {
+            return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
+                                      asset);
+        }
+    }
+
     parts.nodeInfo = Move(input.nodeInfo);
-    parts.bodyTypes = Move(input.bodyTypes);
-    parts.bodySubobjects = Move(input.bodySubobjects);
     if (!cooked) {
         return FinishPrefabArchetype(allocator, types, Move(parts), table.View(), failure);
     }
@@ -674,6 +696,42 @@ PrefabArchetypeAccess::Finish(Allocator& allocator, TypeRegistry& types,
 
     if (table.Size() != count) {
         return contract("node table and node info differ in length");
+    }
+
+    // 그래프 구간은 이어져 노드 전부를 덮는다(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md
+    // 16.38.1절 E1). import는 다른 그래프 노드이거나 PrefabGraphImportNone이다.
+    if (parts.graphs.Size() > MaxPrefabGraphs || (count == 0) != parts.graphs.IsEmpty()) {
+        return contract("the graph count does not fit the node count");
+    }
+
+    uint32 covered = 0;
+    usize leaseRows = 0;
+    bool importing = false;
+    for (const PrefabArchetypeGraph& graph : parts.graphs) {
+        if (graph.firstNode != covered || graph.nodeCount == 0 ||
+            graph.nodeCount > MaxPrefabNodes || graph.body.IsEmpty() ||
+            !graph.importTypes.IsEmpty()) {
+            return contract("a graph range is empty, too large or not contiguous");
+        }
+
+        covered += graph.nodeCount;
+        leaseRows += graph.types.Size();
+        for (const uint32 target : graph.imports) {
+            if (target == PrefabGraphImportNone) {
+                continue;
+            }
+
+            if (target >= count ||
+                (target >= graph.firstNode && target < graph.firstNode + graph.nodeCount)) {
+                return contract("a graph import is out of range or points into its own graph");
+            }
+        }
+
+        importing = importing || !graph.imports.IsEmpty();
+    }
+
+    if (covered != count) {
+        return contract("the graph ranges do not cover every node");
     }
 
     if (parts.paths.IsEmpty() && !parts.paths.TryPushBack(PrefabArchetypePath(allocator))) {
@@ -781,9 +839,9 @@ PrefabArchetypeAccess::Finish(Allocator& allocator, TypeRegistry& types,
     }
 
     PrefabArchetype& archetype = *made.Value();
-    if (!archetype.types_.TryReserve(parts.bodyTypes.Size()) ||
-        !archetype.nodeIndex_.Reserve(count) || !archetype.nodeEntities_.TryReserve(count) ||
-        !archetype.nodeKeys_.TryReserve(count) || !archetype.nodeTypes_.TryReserve(count)) {
+    if (!archetype.types_.TryReserve(leaseRows) || !archetype.nodeIndex_.Reserve(count) ||
+        !archetype.nodeEntities_.TryReserve(count) || !archetype.nodeKeys_.TryReserve(count) ||
+        !archetype.nodeTypes_.TryReserve(count)) {
         return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
                                   asset);
     }
@@ -802,15 +860,17 @@ PrefabArchetypeAccess::Finish(Allocator& allocator, TypeRegistry& types,
                                   asset);
     }
 
-    for (const WorldBodyType& row : parts.bodyTypes) {
-        auto lease = types.Acquire(row.type);
-        if (!lease) {
-            return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, lease.Error(), asset);
-        }
+    for (const PrefabArchetypeGraph& graph : parts.graphs) {
+        for (const WorldBodyType& row : graph.types) {
+            auto lease = types.Acquire(row.type);
+            if (!lease) {
+                return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, lease.Error(), asset);
+            }
 
-        archetype.holdsSoftEntityIds_ =
-            archetype.holdsSoftEntityIds_ || MayHoldSoftEntityIds(lease.Value());
-        (void)archetype.types_.TryPushBack(Move(lease.Value()));
+            archetype.holdsSoftEntityIds_ =
+                archetype.holdsSoftEntityIds_ || MayHoldSoftEntityIds(lease.Value());
+            (void)archetype.types_.TryPushBack(Move(lease.Value()));
+        }
     }
 
     for (usize index = 0; index < count; ++index) {
@@ -868,6 +928,55 @@ PrefabArchetypeAccess::Finish(Allocator& allocator, TypeRegistry& types,
         if (table[index].outer == 0 && !archetype.roots_.TryPushBack(static_cast<uint32>(index))) {
             return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
                                       asset);
+        }
+    }
+
+    // 그래프 import 타입(16.38.1절 E5 1): 그 원형 노드의 객체 타입이다. 선언 subobject 노드는 소유
+    // 노드 타입의 subobject 표로 푼다(소유 노드는 앞 노드라 노드 순서로 한 번 걸으면 된다).
+    if (importing) {
+        Array<TypeId> objectTypes(allocator);
+        if (!objectTypes.TryResize(count)) {
+            return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
+                                      asset);
+        }
+
+        for (usize index = 0; index < count; ++index) {
+            const PrefabArchetypeNodeType& slot = archetype.nodeTypes_[index];
+            if (!(slot.type == TypeId{})) {
+                objectTypes[index] = slot.type;
+                continue;
+            }
+
+            if (slot.owner >= index || objectTypes[slot.owner] == TypeId{}) {
+                return contract("a class subobject node has no typed owner before it");
+            }
+
+            auto lease = types.Acquire(objectTypes[slot.owner]);
+            if (!lease) {
+                return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, lease.Error(), asset);
+            }
+
+            for (const SubobjectSchema& subobject : lease.Value().Schema().subobjects) {
+                if (subobject.id == slot.subobject) {
+                    objectTypes[index] = subobject.type;
+                }
+            }
+
+            if (objectTypes[index] == TypeId{}) {
+                return contract("a class subobject node names a subobject its owner type lacks");
+            }
+        }
+
+        for (PrefabArchetypeGraph& graph : parts.graphs) {
+            if (!graph.importTypes.TryReserve(graph.imports.Size())) {
+                return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None,
+                                          ErrorCode::OutOfMemory, asset);
+            }
+
+            for (const uint32 target : graph.imports) {
+                (void)graph.importTypes.TryPushBack(
+                    target == PrefabGraphImportNone ? TypeId{} : objectTypes[target]);
+            }
         }
     }
 
@@ -1149,10 +1258,7 @@ PrefabArchetypeAccess::Finish(Allocator& allocator, TypeRegistry& types,
     archetype.variantBase_ = parts.variantBase;
     archetype.resolvedRevision_ = parts.resolvedRevision;
     archetype.configuration_ = parts.configuration;
-    archetype.judged_ = Move(parts.judged);
-    archetype.body_ = Move(parts.body);
-    archetype.bodyTypes_ = Move(parts.bodyTypes);
-    archetype.bodySubobjects_ = Move(parts.bodySubobjects);
+    archetype.graphs_ = Move(parts.graphs);
     archetype.issues_ = Move(parts.issues);
     archetype.layered_ = Move(parts.layered);
     archetype.layeredBase_ = Move(parts.layeredBase);
@@ -1181,17 +1287,35 @@ Result<bool> SamePrefabArchetypeShape(Allocator& allocator, const PrefabArchetyp
         }
     }
 
-    // 본문 타입 표(TypeId·스키마 버전)다 — 기본값 지문은 지금 클래스 기본값 판정이라 보지 않는다.
-    const Span<const WorldBodyType> leftTypes = a.BodyTypes();
-    const Span<const WorldBodyType> rightTypes = b.BodyTypes();
-    if (leftTypes.Size() != rightTypes.Size()) {
+    // 그래프 구간·import 표와 그래프마다 본문 타입 표(TypeId·스키마 버전)다(Docs/Design/Prefab/
+    // 30-Pf8cPartialGraphs.ko.md 16.38.1절 E8) — 기본값 지문은 지금 클래스 기본값 판정이라 보지
+    // 않는다.
+    const Span<const PrefabArchetypeGraph> leftGraphs = a.Graphs();
+    const Span<const PrefabArchetypeGraph> rightGraphs = b.Graphs();
+    if (leftGraphs.Size() != rightGraphs.Size()) {
         return Result<bool>::Success(false);
     }
 
-    for (usize index = 0; index < leftTypes.Size(); ++index) {
-        if (!(leftTypes[index].type == rightTypes[index].type) ||
-            leftTypes[index].schemaVersion != rightTypes[index].schemaVersion) {
+    for (usize graph = 0; graph < leftGraphs.Size(); ++graph) {
+        const PrefabArchetypeGraph& left = leftGraphs[graph];
+        const PrefabArchetypeGraph& right = rightGraphs[graph];
+        if (left.firstNode != right.firstNode || left.nodeCount != right.nodeCount ||
+            left.imports.Size() != right.imports.Size() ||
+            left.types.Size() != right.types.Size()) {
             return Result<bool>::Success(false);
+        }
+
+        for (usize slot = 0; slot < left.imports.Size(); ++slot) {
+            if (left.imports[slot] != right.imports[slot]) {
+                return Result<bool>::Success(false);
+            }
+        }
+
+        for (usize index = 0; index < left.types.Size(); ++index) {
+            if (!(left.types[index].type == right.types[index].type) ||
+                left.types[index].schemaVersion != right.types[index].schemaVersion) {
+                return Result<bool>::Success(false);
+            }
         }
     }
 
@@ -1232,16 +1356,14 @@ Result<bool> SamePrefabArchetypeShape(Allocator& allocator, const PrefabArchetyp
         }
     }
 
-    // 본문 NodeTable(타입·Outer·종류·SubobjectGuid)이다.
+    // 본문 NodeTable(타입·Outer·종류·SubobjectGuid — 원형 번호)이다.
     Array<GraphNodeTableEntry> leftTable(allocator);
     Array<GraphNodeTableEntry> rightTable(allocator);
-    if (auto read = ReadGraphNodeTable(allocator, a.Body(), MakePrefabGraphLimits(), leftTable);
-        !read) {
+    if (auto read = ReadPrefabArchetypeNodes(allocator, a, leftTable); !read) {
         return Result<bool>::Failure(read.Error());
     }
 
-    if (auto read = ReadGraphNodeTable(allocator, b.Body(), MakePrefabGraphLimits(), rightTable);
-        !read) {
+    if (auto read = ReadPrefabArchetypeNodes(allocator, b, rightTable); !read) {
         return Result<bool>::Failure(read.Error());
     }
 
@@ -1259,6 +1381,151 @@ Result<bool> SamePrefabArchetypeShape(Allocator& allocator, const PrefabArchetyp
     }
 
     return Result<bool>::Success(true);
+}
+
+Result<void> AppendPrefabGraphNodeTable(Allocator& allocator, const PrefabArchetypeGraph& graph,
+                                        Array<GraphNodeTableEntry>& out) noexcept {
+    Array<GraphNodeTableEntry> table(allocator);
+    if (auto read =
+            ReadGraphNodeTable(allocator, graph.body.View(), MakePrefabGraphLimits(), table);
+        !read) {
+        return read;
+    }
+
+    if (table.Size() != graph.nodeCount) {
+        Log::Error(LogPrefabArchetype,
+                   "Prefab graph at node {First} holds {Read} nodes but its range says {Count}",
+                   graph.firstNode, table.Size(), graph.nodeCount);
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    if (!out.TryReserve(out.Size() + table.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    // 그래프 지역 outer(지역 번호 + 1)를 원형 번호 + 1로 옮긴다(0 = 그래프 밖은 그대로).
+    for (GraphNodeTableEntry entry : table) {
+        if (entry.outer != 0) {
+            entry.outer += graph.firstNode;
+        }
+
+        (void)out.TryPushBack(entry);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ReadPrefabArchetypeNodes(Allocator& allocator, const PrefabArchetype& archetype,
+                                      Array<GraphNodeTableEntry>& out) noexcept {
+    out.Clear();
+    if (!out.TryReserve(archetype.NodeCount())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const PrefabArchetypeGraph& graph : archetype.Graphs()) {
+        if (auto appended = AppendPrefabGraphNodeTable(allocator, graph, out); !appended) {
+            return appended;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+namespace {
+
+// 그래프 지역 참조 번호 → 원형 번호 + 1 표다(RewriteRecordReferences 콜백 user).
+struct ArchetypeRecordNumbers {
+    const PrefabArchetypeGraph* graph = nullptr;
+};
+
+Result<uint32> ArchetypeRecordNumber(uint32 wire, void* user) noexcept {
+    const PrefabArchetypeGraph& graph = *static_cast<ArchetypeRecordNumbers*>(user)->graph;
+    if ((wire & GraphExternalReferenceBit) != 0) {
+        const uint32 slot = wire & ~GraphExternalReferenceBit;
+        if (slot == 0 || slot > graph.imports.Size()) {
+            return Result<uint32>::Failure(ErrorCode::CorruptData);
+        }
+
+        const uint32 target = graph.imports[slot - 1];
+        return Result<uint32>::Success(target == PrefabGraphImportNone ? 0 : target + 1);
+    }
+
+    if (wire > graph.nodeCount) {
+        return Result<uint32>::Failure(ErrorCode::CorruptData);
+    }
+
+    return Result<uint32>::Success(wire + graph.firstNode);
+}
+
+} // namespace
+
+Result<void> ReadPrefabArchetypeRecords(Allocator& allocator, TypeRegistry& types,
+                                        const PrefabArchetype& archetype,
+                                        Array<GraphNodeTableEntry>& out,
+                                        Array<uint8>& storage) noexcept {
+    storage.Clear();
+    if (auto read = ReadPrefabArchetypeNodes(allocator, archetype, out); !read) {
+        return read;
+    }
+
+    // 그래프 하나는 지역 번호가 곧 원형 번호이고 import가 없다(byte 그대로).
+    const Span<const PrefabArchetypeGraph> graphs = archetype.Graphs();
+    if (graphs.Size() <= 1) {
+        return Result<void>::Success();
+    }
+
+    usize total = 0;
+    for (const GraphNodeTableEntry& entry : out) {
+        total += entry.record.Size();
+    }
+
+    // 다 담을 만큼 미리 잡으므로 storage는 더 자라지 않는다(사본 위치가 그대로다).
+    if (!storage.TryReserve(total)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (GraphNodeTableEntry& entry : out) {
+        const usize at = storage.Size();
+        (void)storage.TryAppend(entry.record);
+        entry.record = Span<const uint8>(storage.Data() + at, entry.record.Size());
+    }
+
+    for (const PrefabArchetypeGraph& graph : graphs) {
+        ArchetypeRecordNumbers numbers{&graph};
+        const bool identity = graph.firstNode == 0 && graph.imports.IsEmpty();
+        for (uint32 node = graph.firstNode; node < graph.firstNode + graph.nodeCount; ++node) {
+            const Span<const uint8> record = out[node].record;
+            if (record.IsEmpty()) {
+                continue;
+            }
+
+            const usize at = static_cast<usize>(record.Data() - storage.Data());
+            auto rewritten = RewriteRecordReferences(
+                allocator, types, Span<uint8>(storage.Data() + at, record.Size()),
+                &ArchetypeRecordNumber, &numbers);
+            if (!rewritten) {
+                if (rewritten.Error() == ErrorCode::CorruptData) {
+                    Log::Error(LogPrefabArchetype,
+                               "Prefab {Prefab} node {Node} record holds a reference outside its "
+                               "graph's nodes and imports",
+                               archetype.Asset().value, node);
+                }
+
+                return Result<void>::Failure(rewritten.Error());
+            }
+
+            // 걷지 못한 자리의 번호는 옮길 수 없다 — 항등 표가 아니면 틀린 대상을 읽게 된다.
+            if (rewritten.Value().unknownMembers != 0 && !identity) {
+                Log::Error(LogPrefabArchetype,
+                           "Prefab {Prefab} node {Node} record has {Count} members the schema "
+                           "walk cannot renumber; partial graph references would be misread",
+                           archetype.Asset().value, node, rewritten.Value().unknownMembers);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks

@@ -103,12 +103,12 @@ public:
               Array<PrefabOverrideIssue>& issues) noexcept
         : allocator_(allocator), world_(world), registry_(world.Objects()), access_(world.Access()),
           archetype_(archetype), input_(input), out_(out), issues_(issues), table_(allocator),
-          alive_(allocator), expected_(allocator), numbers_(allocator), entities_(allocator),
-          topRoots_(allocator), detachedRoots_(allocator), instanceIndex_(allocator),
-          bodyIndex_(allocator), baseIndex_(allocator), explicitUsed_(allocator),
-          nodeGuids_(allocator), removedActors_(allocator), excluded_(allocator),
-          addedHandles_(allocator), addedLeases_(allocator), addedRootComponents_(allocator),
-          removedArchetype_(allocator),
+          records_(allocator), alive_(allocator), expected_(allocator), numbers_(allocator),
+          entities_(allocator), topRoots_(allocator), detachedRoots_(allocator),
+          instanceIndex_(allocator), bodyIndex_(allocator), baseIndex_(allocator),
+          explicitUsed_(allocator), nodeGuids_(allocator), removedActors_(allocator),
+          excluded_(allocator), addedHandles_(allocator), addedLeases_(allocator),
+          addedRootComponents_(allocator), removedArchetype_(allocator),
           carry_(allocator, registry_.Types(), archetype, input.carried, input.instanceGuid) {
         entityGuidField_ = FindFieldId(GeneratedType<Actor>::Schema().fields, "entityGuid");
         rootComponentField_ = FindFieldId(GeneratedType<Actor>::Schema().fields, "rootComponent");
@@ -252,6 +252,8 @@ private:
     PrefabOverrideSet& out_;
     Array<PrefabOverrideIssue>& issues_;
     Array<GraphNodeTableEntry> table_;
+    // 원형 번호로 옮긴 record 사본이다(여러 그래프일 때 table_ record가 가리킨다 — 16.38.1절 E8).
+    Array<uint8> records_;
     // 노드마다 살아 있는지(1)다.
     Array<uint8> alive_;
     // 노드마다 원형 노드 타입이다(Object 노드는 NodeTable 타입, 선언 subobject는 소유 타입 표).
@@ -313,7 +315,7 @@ private:
 
 Result<void> Collector::Run(AssetDiagnosticCode& code) noexcept {
     if (auto read =
-            ReadGraphNodeTable(allocator_, archetype_.Body(), MakePrefabGraphLimits(), table_);
+            ReadPrefabArchetypeRecords(allocator_, registry_.Types(), archetype_, table_, records_);
         !read) {
         return read;
     }

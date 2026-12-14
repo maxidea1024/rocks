@@ -31,8 +31,8 @@ ScriptRuntime::ScriptRuntime(Allocator& allocator, ObjectRegistry& registry,
     : allocator_(&allocator), types_(&registry.Types()), ownShare_(allocator, registry.Types()),
       share_(share != nullptr ? share : &ownShare_), shared_(allocator),
       registeredModules_(allocator), host_(allocator, registry, access), modules_(allocator),
-      classes_(allocator), enums_(allocator), structs_(allocator), instances_(allocator),
-      eventKeys_(allocator), eventScalars_(allocator), eventRefs_(allocator),
+      retired_(allocator), classes_(allocator), enums_(allocator), structs_(allocator),
+      instances_(allocator), eventKeys_(allocator), eventScalars_(allocator), eventRefs_(allocator),
       eventBuffers_(allocator), dirty_(allocator), flushing_(allocator), notifying_(allocator),
       starts_(allocator), startsDone_(allocator), listeners_(allocator),
       session_(allocator, &host_) {
@@ -315,6 +315,10 @@ Result<void> ScriptRuntime::AddListener(const ScriptRuntimeListener& listener) n
 void ScriptRuntime::NotifyFrameEnd() noexcept {
     if (listenersClosed_) {
         return;
+    }
+
+    if (!retired_.IsEmpty() && !session_.Running()) {
+        static_cast<void>(ReleaseRetired());
     }
 
     if (InEntry()) {

@@ -51,8 +51,8 @@ PrefabRevertPlanner::PrefabRevertPlanner(Allocator& allocator, World& world,
                                          Span<const ObjectHandle> nodes) noexcept
     : allocator_(allocator), world_(world), registry_(world.Objects()), access_(world.Access()),
       archetype_(archetype), instanceGuid_(instanceGuid), entityFrame_(entityFrame), nodes_(nodes),
-      table_(allocator), expected_(allocator), alive_(allocator), plans_(allocator),
-      planNodes_(allocator), nodeIndex_(allocator), topRootNode_(NoTopRootNode) {
+      table_(allocator), records_(allocator), expected_(allocator), alive_(allocator),
+      plans_(allocator), planNodes_(allocator), nodeIndex_(allocator), topRootNode_(NoTopRootNode) {
     entityGuidField_ = RevertFieldId(GeneratedType<Actor>::Schema().fields, "entityGuid");
     rootComponentField_ = RevertFieldId(GeneratedType<Actor>::Schema().fields, "rootComponent");
     relativeTransformField_ =
@@ -64,7 +64,7 @@ PrefabRevertPlanner::PrefabRevertPlanner(Allocator& allocator, World& world,
 
 Result<void> PrefabRevertPlanner::Begin() noexcept {
     if (auto read =
-            ReadGraphNodeTable(allocator_, archetype_.Body(), MakePrefabGraphLimits(), table_);
+            ReadPrefabArchetypeRecords(allocator_, registry_.Types(), archetype_, table_, records_);
         !read) {
         return read;
     }

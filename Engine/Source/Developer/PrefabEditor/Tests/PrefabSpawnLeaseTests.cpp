@@ -271,8 +271,9 @@ struct LeaseScene {
         }
 
         TestBulkSource bulk;
-        if (!archetype.Body().IsEmpty()) {
-            prefab->body = bulk.Add(BodyBulkId, archetype.Body(), PackageBulkPlacement::Package);
+        if (!archetype.Graphs().IsEmpty()) {
+            prefab->body = bulk.Add(BodyBulkId, archetype.Graphs()[0].body.View(),
+                                    PackageBulkPlacement::Package);
         }
 
         prefab->objectCount = fields.objectCount;

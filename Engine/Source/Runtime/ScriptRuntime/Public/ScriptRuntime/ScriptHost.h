@@ -1241,6 +1241,18 @@ private:
     // 있으면 StructResultBuffer와 같은 그림 경로다. 형식 불일치는 원인 로그 뒤 계약 위반이다.
     sparks::VmFaultKind WriteOptionalStructResult(sparks::VmHostCall& call, const Binding& binding,
                                                   const FunctionCall& invocation) noexcept;
+    // 엔진 Array 반환을 VM 배열로 결과 버퍼 칸에 쓴다(27장 31.4절 i3-D3). 변환 실패는 원인 로그
+    // 뒤 계약 위반, 할당 실패는 call.Fail이다.
+    sparks::VmFaultKind WriteArrayResult(sparks::VmHostCall& call, const Binding& binding,
+                                         const FunctionCall& invocation) noexcept;
+    // 원소 형식 element의 빈 VM 배열을 결과 버퍼 칸에 쓴다(건너뛴 호출의 0 값 — i3-D3).
+    sparks::VmFaultKind WriteEmptyArray(sparks::VmHostCall& call,
+                                        const ValueType& element) noexcept;
+    // 단일 값 원소 value(형식 type — 수·enum·Soft·클래스·참조·문자열)를 VM 원소 slot으로
+    // 바꾼다(컨테이너 필드 읽기와 Array 결과가 같이 쓴다 — 만든 문자열 버퍼는 children에 둔다).
+    Result<void> ElementValueSlots(sparks::VmExecution& execution, const ValueType& type,
+                                   const FieldValue& value, uint64* slots,
+                                   Array<sparks::VmBuffer*>& children) noexcept;
     // 그림 배열을 sizes(images·slots·children·strings 크기)로 되돌린다(임시 그림을 지운다).
     void TruncateImages(const usize (&sizes)[ImageArrays]) noexcept;
     // Sparks struct 상자 멤버 하나를 VM 자식(null = 빈 컨테이너·없음)으로 바꾼다(12절 EI2f8e3e2).

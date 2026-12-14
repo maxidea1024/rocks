@@ -1016,4 +1016,58 @@ TEST(RenderScene_ShadowCasterOftenMoving) {
     CHECK(render::ShadowCasterOftenMoving(*scene, 2));
 }
 
+// 모양 변경 프레임(43.5c절 BW3a — 그림자 캐시 정적 시전 서명)은 추가·변환·section 머티리얼
+// 배정에서 오른다. 직전 이동 행의 이전 = 현재 맞춤은 변경 행이지만 velocity만 바뀌어 오르지 않는다.
+// 머티리얼 배정은 GPU 항목이 그대로라 변경 프레임을 바꾸지 않는다.
+TEST(RenderScene_ShapeFrameSkipsPreviousTransformSync) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
+    renderer_test::TestMaterialContext context;
+    renderer.SetMaterialContext(&context.context);
+    renderer_test::TestMaterial material(allocator, {});
+    REQUIRE(material.ready);
+    const render::RenderMaterialId otherMaterial{SlotHandle{1, 1}};
+    const render::RenderMaterialAdd materialAdds[] = {
+        {renderer_test::DrawMaterialId, material.Desc()}, {otherMaterial, material.Desc()}};
+    TestMesh mesh;
+    const RenderMeshAdd meshAdds[] = {{MeshId(0), mesh.desc}};
+    render::RenderInstanceDesc drawn =
+        InstanceDesc(MeshId(0), Mat4d::Translation(Vec3d(0.0, 0.0, 0.0)));
+    drawn.sectionMaterials = renderer_test::DrawSectionMaterials;
+    const RenderInstanceAdd adds[] = {{Instance(0), drawn}};
+    RendererFramePacket added = Packet(SceneA);
+    added.changes.materialAdds = materialAdds;
+    added.changes.meshAdds = meshAdds;
+    added.changes.adds = adds;
+    const uint64 addedFrame = renderer.FrameNumber() + 1;
+    REQUIRE(renderer.ApplyFrame(added, addedFrame));
+    const RenderScene* scene = renderer.FindScene(SceneA);
+    REQUIRE(scene != nullptr);
+    CHECK(scene->ShapeFrame(0) == addedFrame);
+    CHECK(scene->DirtyFrame(0) == addedFrame);
+
+    const RenderInstanceTransform moves[] = {
+        {Instance(0), Mat4d::Translation(Vec3d(10.0, 0.0, 0.0)), Vec3d(), false}};
+    RendererFramePacket moving = Packet(SceneA);
+    moving.changes.transforms = moves;
+    const uint64 movedFrame = addedFrame + 1;
+    REQUIRE(renderer.ApplyFrame(moving, movedFrame));
+    CHECK(scene->ShapeFrame(0) == movedFrame);
+
+    // 갱신 없는 다음 프레임: 이전 = 현재 맞춤으로 변경 행이 되지만 모양은 그대로다.
+    const uint64 syncFrame = movedFrame + 1;
+    REQUIRE(renderer.ApplyFrame(Packet(SceneA), syncFrame));
+    CHECK(scene->DirtyFrame(0) == syncFrame);
+    CHECK(scene->ShapeFrame(0) == movedFrame);
+
+    const render::RenderMaterialAssignment assignments[] = {{Instance(0), 0, otherMaterial}};
+    RendererFramePacket assigned = Packet(SceneA);
+    assigned.changes.materialAssignments = assignments;
+    const uint64 assignedFrame = syncFrame + 1;
+    REQUIRE(renderer.ApplyFrame(assigned, assignedFrame));
+    CHECK(scene->ShapeFrame(0) == assignedFrame);
+    CHECK(scene->DirtyFrame(0) == syncFrame);
+}
+
 } // namespace render_scene_tests_file

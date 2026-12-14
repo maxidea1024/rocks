@@ -105,7 +105,7 @@ struct PrefabResolveInput {
 // 공급 실패 그 오류·PrefabMissingNested, 공급이 TypeMismatch·CorruptData면 그 오류·CorruptPackage
 // (asset은 그 prefab, related는 가리킨 쪽), ValidatePrefabComposition의 오류, 순환 CorruptData·
 // PrefabCycle, 기준 사슬 MaxPrefabBaseDepth·중첩 깊이 MaxPrefabNestingDepth 초과 CapacityExceeded·
-// PrefabDepthExceeded, 노드 추정 MaxPrefabNodes 초과 CapacityExceeded·PrefabNodeLimit,
+// PrefabDepthExceeded, 노드 추정 MaxPrefabInstanceNodes 초과 CapacityExceeded·PrefabNodeLimit,
 // ComputePrefabResolvedRevision의 오류, 기억한 실패(그 오류·진단 코드), CopyPrefabArchetypeInput의
 // 오류, 다시 걸어도 내용이 키와 어긋남 Busy, 할당 실패.
 ROCKS_PREFAB_API Result<void>
@@ -196,7 +196,9 @@ struct PrefabResolveOutput {
 //   Entity의 펼친 노드 둘 — 15.24·15.25절).
 // - Cooked 해석의 참조 행 고아·타입 진단 InvalidArgument(failure.code가 그 진단)와 Error 로그,
 //   참조 행 배열 index가 본문 길이를 넘음 CorruptData와 Error 로그.
-// - 펼친 노드 수 MaxPrefabNodes 초과 CapacityExceeded·PrefabNodeLimit와 Error 로그.
+// - 펼친 노드 합 MaxPrefabInstanceNodes 초과 또는 부분 그래프 단위 하나가 MaxPrefabNodes 초과
+//   CapacityExceeded·PrefabNodeLimit와 Error 로그(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md
+//   16.38.1절 E2 — 넘지 않으면 펼친 원형을 MaxPrefabNodes 이하 그래프 목록으로 나눈다).
 // - nested 묶음의 다시 매기기 대상 Entity가 바깥 Entity와 겹치고 SoftEntityId를 담을 수 있는 항목이
 //   있음 Unsupported·PrefabDuplicateNodeGuid와 Error 로그.
 // - ResolvePrefabArchetype·BuildOverridePlan(rejection 진단)·WorldBody 단계·OverrideApply

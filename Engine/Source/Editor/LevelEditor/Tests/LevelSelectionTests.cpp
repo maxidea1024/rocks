@@ -1,0 +1,368 @@
+#include "../Private/Selection/LevelEditorCommands.h"
+#include "../Private/Selection/LevelSelectMenu.h"
+#include "../Private/Selection/LevelSelection.h"
+
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <EditorBackend/Commands/EditCommands.h>
+#include <EditorBackend/Documents/EditDocuments.h>
+#include <EditorBackend/Selection/SelectionSet.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
+#include <EditorBackend/WorldEditing/ActorAttachCheck.h>
+#include <EditorBackend/WorldEditing/WorldCommands.h>
+#include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <Object/ModuleRegistration.h>
+#include <Object/TypeRegistry.h>
+#include <TestSupport/Test.h>
+#include <UiFramework/Application/Commands.h>
+#include <World/Actor.generated.h>
+#include <World/Lights/PointLight.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/World.h>
+
+// 레벨 선택 계산 시험이다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md 36.4절 PA4a): All·
+// None·Invert(대상 레벨만 — 다른 레벨·파괴 대기 제외), Children(직접 자식만·지금 선택 남김·중복
+// 없음)·Descendants(손자까지), SameClass(정확한 타입 — 하위 타입 빠짐, 여러 타입), 적용이 기록
+// 하나·같으면 기록 없음·고른 것 없음 거부. 명령 셋 정의(글·단축키)와 메뉴 켜짐 조건.
+#if ROCKS_WITH_EDITOR_DATA
+
+using namespace rocks;
+
+namespace level_selection_tests_file {
+
+using editor::CommandIssue;
+using editor::CommandResult;
+using editor::CommandStatus;
+using editor::EditCommands;
+using editor::EditDocuments;
+using editor::LevelEditorMenuContext;
+using editor::LevelSelection;
+using editor::LevelSelectionKind;
+using editor::LevelSelectMenu;
+using editor::OutlinerActions;
+using editor::OutlinerEditTarget;
+using editor::WorldCommands;
+using editor::WorldDocument;
+
+namespace {
+
+constexpr double FrameSeconds = 1.0 / 60.0;
+
+// 편집 World 하나와 그 문서·명령이다(소멸: 문서 표 해제 → 문서 → World → 등록).
+struct Fixture {
+    Fixture() noexcept
+        : types(allocator), modules(types, allocator), documents(allocator),
+          commands(allocator, documents), structure(allocator, documents) {
+        registered = RegisterWorldTypes(modules).IsOk();
+        WorldDesc desc;
+        desc.name = "LevelSelection";
+        desc.context = {0x4C564C53454Cull, 1u};
+        desc.timeStep = {FrameSeconds, 0.25, 8};
+        desc.kind = WorldKind::Editor;
+        auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
+        if (!created) {
+            return;
+        }
+
+        world = Move(created.Value());
+        auto made = UniquePtr<WorldDocument>::TryMake(allocator, allocator, *world);
+        if (made) {
+            document = Move(made.Value());
+        }
+    }
+
+    ~Fixture() {
+        if (document && started) {
+            documents.Unregister(*document);
+        }
+
+        document.Reset();
+        world.Reset();
+        CHECK(modules.Unregister().IsOk());
+    }
+
+    bool Start() noexcept {
+        if (!registered || !world || !document || !world->Initialize().IsOk() ||
+            !document->Start().IsOk() || !documents.Register(*document).IsOk()) {
+            return false;
+        }
+
+        started = true;
+        return true;
+    }
+
+    OutlinerEditTarget Target() noexcept {
+        return {.allocator = &allocator,
+                .world = world.Get(),
+                .document = document.Get(),
+                .commands = &commands,
+                .structure = &structure};
+    }
+
+    // T Actor를 level에(비면 영구 Level) 루트 SceneComponent와 함께 Spawn한다(기록 없이).
+    template <class T>
+    ObjectHandle Spawn(ObjectHandle level = {}) noexcept {
+        SpawnParams params;
+        params.level = level;
+        auto spawned = world->SpawnActor<T>(params);
+        if (!spawned) {
+            return {};
+        }
+
+        const ObjectHandle actor = spawned.Value();
+        auto added = world->AddComponent<SceneComponent>(actor);
+        if (!added) {
+            return {};
+        }
+
+        auto set = world->With<Actor>(
+            actor, [&](Actor& value) noexcept { return value.SetRootComponent(added.Value()); });
+        return set ? actor : ObjectHandle{};
+    }
+
+    bool Attach(ObjectHandle child, ObjectHandle parent) noexcept {
+        const ObjectHandle one[] = {child};
+        return OutlinerActions::Attach(Target(), document->Revision(), one, parent).IsSuccess();
+    }
+
+    bool Select(Span<const ObjectHandle> actors) noexcept {
+        return OutlinerActions::Select(Target(), actors).IsSuccess();
+    }
+
+    // Collect 결과다(실패면 빈 목록과 false).
+    bool Collect(LevelSelectionKind kind, Span<const ObjectHandle> selected,
+                 Array<ObjectHandle>& out) noexcept {
+        return LevelSelection::Collect(*world, {}, kind, selected, out).IsOk();
+    }
+
+    SystemAllocator allocator;
+    TypeRegistry types;
+    ModuleRegistration modules;
+    EditDocuments documents;
+    EditCommands commands;
+    WorldCommands structure;
+    UniquePtr<World> world;
+    UniquePtr<WorldDocument> document;
+    bool registered = false;
+    bool started = false;
+};
+
+bool SameList(Span<const ObjectHandle> actual, Span<const ObjectHandle> expected) noexcept {
+    if (actual.Size() != expected.Size()) {
+        return false;
+    }
+
+    for (usize i = 0; i < actual.Size(); ++i) {
+        if (actual[i] != expected[i]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+} // namespace
+
+TEST(LevelSelection_AllNoneInvertStayInLevel) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle first = fixture.Spawn<Actor>();
+    const ObjectHandle second = fixture.Spawn<PointLight>();
+    const ObjectHandle doomed = fixture.Spawn<Actor>();
+    auto sub = fixture.world->CreateLevel("SelectionSubLevel");
+    REQUIRE(sub);
+    const ObjectHandle elsewhere = fixture.Spawn<Actor>(sub.Value());
+    REQUIRE(!first.IsNull() && !second.IsNull() && !doomed.IsNull() && !elsewhere.IsNull());
+    REQUIRE(fixture.world->DestroyActor(doomed).IsOk());
+
+    Array<ObjectHandle> out(fixture.allocator);
+    REQUIRE(fixture.Collect(LevelSelectionKind::All, {}, out));
+    const ObjectHandle both[] = {first, second};
+    CHECK(SameList(out.View(), both));
+
+    const ObjectHandle chosen[] = {second, elsewhere};
+    REQUIRE(fixture.Collect(LevelSelectionKind::None, chosen, out));
+    CHECK(out.IsEmpty());
+
+    // 반전: 대상 레벨에서 고르지 않은 것만(다른 레벨 선택은 버린다).
+    REQUIRE(fixture.Collect(LevelSelectionKind::Invert, chosen, out));
+    const ObjectHandle onlyFirst[] = {first};
+    CHECK(SameList(out.View(), onlyFirst));
+
+    // 다른 레벨을 대상으로 하면 그 레벨 Actor뿐이다.
+    REQUIRE(LevelSelection::Collect(*fixture.world, sub.Value(), LevelSelectionKind::All, {}, out));
+    const ObjectHandle onlyElsewhere[] = {elsewhere};
+    CHECK(SameList(out.View(), onlyElsewhere));
+}
+
+TEST(LevelSelection_ChildrenAndDescendants) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle root = fixture.Spawn<Actor>();
+    const ObjectHandle child = fixture.Spawn<Actor>();
+    const ObjectHandle grandchild = fixture.Spawn<Actor>();
+    const ObjectHandle other = fixture.Spawn<Actor>();
+    const ObjectHandle otherChild = fixture.Spawn<Actor>();
+    REQUIRE(fixture.Attach(child, root));
+    REQUIRE(fixture.Attach(grandchild, child));
+    REQUIRE(fixture.Attach(otherChild, other));
+
+    // 직접 자식만, 지금 선택을 앞에 남긴다.
+    Array<ObjectHandle> out(fixture.allocator);
+    const ObjectHandle chosen[] = {root};
+    REQUIRE(fixture.Collect(LevelSelectionKind::ImmediateChildren, chosen, out));
+    const ObjectHandle immediate[] = {root, child};
+    CHECK(SameList(out.View(), immediate));
+
+    // 자손은 손자까지다.
+    REQUIRE(fixture.Collect(LevelSelectionKind::AllDescendants, chosen, out));
+    const ObjectHandle descendants[] = {root, child, grandchild};
+    CHECK(SameList(out.View(), descendants));
+
+    // 부모와 자식을 함께 고르면 중복 없이 더한다.
+    const ObjectHandle pair[] = {root, child, other};
+    REQUIRE(fixture.Collect(LevelSelectionKind::ImmediateChildren, pair, out));
+    const ObjectHandle pairChildren[] = {root, child, other, grandchild, otherChild};
+    CHECK(SameList(out.View(), pairChildren));
+}
+
+TEST(LevelSelection_SameClassIsExact) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle plain = fixture.Spawn<Actor>();
+    const ObjectHandle light = fixture.Spawn<PointLight>();
+    const ObjectHandle plainTwo = fixture.Spawn<Actor>();
+    const ObjectHandle lightTwo = fixture.Spawn<PointLight>();
+    REQUIRE(!plain.IsNull() && !light.IsNull() && !plainTwo.IsNull() && !lightTwo.IsNull());
+
+    // Actor를 골라도 하위 타입 PointLight는 들지 않는다(UE GetClass()==Class).
+    Array<ObjectHandle> out(fixture.allocator);
+    const ObjectHandle onePlain[] = {plain};
+    REQUIRE(fixture.Collect(LevelSelectionKind::SameClass, onePlain, out));
+    const ObjectHandle plains[] = {plain, plainTwo};
+    CHECK(SameList(out.View(), plains));
+
+    // 두 타입을 고르면 둘 다다.
+    const ObjectHandle mixed[] = {lightTwo, plainTwo};
+    REQUIRE(fixture.Collect(LevelSelectionKind::SameClass, mixed, out));
+    const ObjectHandle all[] = {lightTwo, plainTwo, plain, light};
+    CHECK(SameList(out.View(), all));
+}
+
+TEST(LevelSelection_ApplyRecordsOnce) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle first = fixture.Spawn<Actor>();
+    const ObjectHandle second = fixture.Spawn<Actor>();
+    REQUIRE(!first.IsNull() && !second.IsNull());
+    const auto target = fixture.Target();
+    const usize before = fixture.document->History().UndoCount();
+
+    // 고른 것이 없으면 자식·같은 타입은 거부, 기록 없음.
+    auto children = LevelSelection::Apply(target, LevelSelectionKind::ImmediateChildren);
+    CHECK(children.status == CommandStatus::Rejected);
+    CHECK(children.issue == CommandIssue::NoTargets);
+    CHECK(fixture.document->History().UndoCount() == before);
+
+    REQUIRE(LevelSelection::Apply(target, LevelSelectionKind::All).IsSuccess());
+    CHECK(fixture.document->Selection().Count() == 2);
+    CHECK(fixture.document->History().UndoCount() == before + 1);
+
+    // 같은 선택이면 기록하지 않는다.
+    REQUIRE(LevelSelection::Apply(target, LevelSelectionKind::All).IsSuccess());
+    CHECK(fixture.document->History().UndoCount() == before + 1);
+
+    REQUIRE(LevelSelection::Apply(target, LevelSelectionKind::None).IsSuccess());
+    CHECK(fixture.document->Selection().Count() == 0);
+    CHECK(fixture.document->History().UndoCount() == before + 2);
+
+    // 대상이 없으면 UnknownDocument다.
+    auto unknown = LevelSelection::Apply(OutlinerEditTarget{}, LevelSelectionKind::All);
+    CHECK(unknown.status == CommandStatus::Rejected);
+    CHECK(unknown.issue == CommandIssue::UnknownDocument);
+}
+
+TEST(LevelSelection_CanApplyAndNoTargets) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle here = fixture.Spawn<Actor>();
+    auto sub = fixture.world->CreateLevel("CanApplySubLevel");
+    REQUIRE(sub);
+    const ObjectHandle elsewhere = fixture.Spawn<Actor>(sub.Value());
+    REQUIRE(!here.IsNull() && !elsewhere.IsNull());
+
+    // 문서가 없으면 모두 꺼진다.
+    CHECK(!LevelSelection::CanApply(nullptr, LevelSelectionKind::All));
+    CHECK(!LevelSelection::CanApply(nullptr, LevelSelectionKind::None));
+
+    // 열린 레벨·선택 없음이면 All·None·Invert만 켜진다.
+    const WorldDocument* document = fixture.document.Get();
+    CHECK(LevelSelection::CanApply(document, LevelSelectionKind::All));
+    CHECK(LevelSelection::CanApply(document, LevelSelectionKind::None));
+    CHECK(LevelSelection::CanApply(document, LevelSelectionKind::Invert));
+    CHECK(!LevelSelection::CanApply(document, LevelSelectionKind::ImmediateChildren));
+    CHECK(!LevelSelection::CanApply(document, LevelSelectionKind::AllDescendants));
+    CHECK(!LevelSelection::CanApply(document, LevelSelectionKind::SameClass));
+
+    // 다른 레벨 Actor만 고른 경우: 켜지지만 적용은 NoTargets이고 선택·기록이 그대로다.
+    const ObjectHandle onlyElsewhere[] = {elsewhere};
+    REQUIRE(fixture.Select(onlyElsewhere));
+    CHECK(LevelSelection::CanApply(document, LevelSelectionKind::SameClass));
+    const usize before = fixture.document->History().UndoCount();
+    const auto target = fixture.Target();
+    const LevelSelectionKind refused[] = {LevelSelectionKind::ImmediateChildren,
+                                          LevelSelectionKind::SameClass};
+    for (const LevelSelectionKind kind : refused) {
+        const CommandResult result = LevelSelection::Apply(target, kind);
+        CHECK(result.status == CommandStatus::Rejected);
+        CHECK(result.issue == CommandIssue::NoTargets);
+    }
+
+    CHECK(fixture.document->Selection().Count() == 1);
+    CHECK(fixture.document->Selection().Contains(elsewhere));
+    CHECK(fixture.document->History().UndoCount() == before);
+}
+
+TEST(LevelEditorCommands_DefinesSelectionCommands) {
+    SystemAllocator allocator;
+    ui::CommandSet set(allocator);
+    REQUIRE(editor::DefineLevelEditorCommands(set));
+    // 다시 정의해도 그대로다.
+    REQUIRE(editor::DefineLevelEditorCommands(set));
+    CHECK(set.Commands().Size() == 5);
+    const ui::CommandInfo* none = set.Find(editor::LevelEditorSelectNoneCommand);
+    REQUIRE(none != nullptr);
+    CHECK(none->label.SourcePattern() == "Unselect All");
+    CHECK(none->defaults.primary.key == input::Key::Escape);
+    const ui::CommandInfo* same = set.Find(editor::LevelEditorSelectAllOfSameClassCommand);
+    REQUIRE(same != nullptr);
+    CHECK(same->defaults.primary.key == input::Key::A);
+    CHECK(same->defaults.primary.control && same->defaults.primary.shift);
+    const ui::CommandInfo* children = set.Find(editor::LevelEditorSelectImmediateChildrenCommand);
+    REQUIRE(children != nullptr);
+    CHECK(children->defaults.primary.key == input::Key::D);
+    CHECK(children->defaults.primary.control && children->defaults.primary.alt);
+    const ui::CommandInfo* invert = set.Find(editor::LevelEditorInvertSelectionCommand);
+    REQUIRE(invert != nullptr);
+    CHECK(invert->defaults.primary.key == input::Key::None);
+}
+
+TEST(LevelSelectMenu_CanSelectNeedsLevelAndSelection) {
+    // 레벨 세션이 없으면 모두 꺼진다.
+    const LevelEditorMenuContext empty{};
+    CHECK(!LevelSelectMenu::CanSelect(empty, LevelSelectionKind::All));
+    CHECK(!LevelSelectMenu::CanSelect(empty, LevelSelectionKind::None));
+    SystemAllocator allocator;
+    auto rejected = LevelSelectMenu::Select(allocator, empty, LevelSelectionKind::All);
+    CHECK(rejected.status == CommandStatus::Rejected);
+    CHECK(rejected.issue == CommandIssue::UnknownDocument);
+    CHECK(!LevelSelection::NeedsSelection(LevelSelectionKind::All));
+    CHECK(!LevelSelection::NeedsSelection(LevelSelectionKind::Invert));
+    CHECK(LevelSelection::NeedsSelection(LevelSelectionKind::ImmediateChildren));
+    CHECK(LevelSelection::NeedsSelection(LevelSelectionKind::AllDescendants));
+    CHECK(LevelSelection::NeedsSelection(LevelSelectionKind::SameClass));
+}
+
+} // namespace level_selection_tests_file
+
+#endif

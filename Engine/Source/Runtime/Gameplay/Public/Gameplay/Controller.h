@@ -147,7 +147,54 @@ public:
     // 없으면 자신도 파괴한다.
     void PawnPendingDestroy(ObjectHandle pawn) noexcept;
 
+    // --- 시점·시야(Docs/Design/AiRuntime 9.3·9.4절) ---
+
+    // 가까운·먼 시야 거리(cm)다(UE NEARSIGHTTHRESHOLD·FARSIGHTTHRESHOLD —
+    // NetworkingDistanceConstants.h). Pawn이 아닌 대상은 Near, Pawn은 Far 너머를 보지 않는다.
+    static constexpr double NearSightThreshold = 2000.0;
+    static constexpr double FarSightThreshold = 8000.0;
+
+    // 조종 Pawn의 눈 시점이다(UE AController::GetActorEyesViewPoint). Pawn이 없으면 거짓이고 출력은
+    // 그대로다(Controller는 몸이 없다).
+    bool ActorEyesViewPoint(Vec3d& location, Rotator<double>& rotation) const noexcept override;
+
+    // viewPoint(없으면 ActorEyesViewPoint)에서 other가 보이는지다(UE AController::LineOfSightTo —
+    // Visibility 채널 line trace, other와 조종 Pawn은 맞지 않는다). 첫 trace는 other의
+    // TargetLocation(Pawn)이고, 막혔으면 Pawn이거나 root가 CapsuleComponent인 대상만 거리 상한
+    // 안에서 머리(위치 + 반 높이)를 한 번 더 본다. other가 살아 있지 않거나 시점이 없으면 거짓이다.
+    // alternateChecks는 AiController가 쓴다.
+    //
+    // 사용 예:
+    //   world.With<Controller>(ai, [&](Controller& value) noexcept {
+    //       return value.LineOfSightTo(enemy);
+    //   });
+    virtual bool LineOfSightTo(ObjectHandle other, Optional<Vec3d> viewPoint = {},
+                               bool alternateChecks = false) const noexcept;
+
 protected:
+    // LineOfSightTo의 공통 앞부분이다: 시점을 정하고 첫 trace를 한다. 첫 trace가 막히지 않았으면
+    // Visible, 머리·옆 trace를 더 볼 수 있으면 Continue(otherLocation·radius·halfHeight·pawn 여부를
+    // 채운다), 아니면 Hidden이다. other와 조종 Pawn은 맞지 않는다.
+    enum class SightProbe : uint8 {
+        Visible,
+        Hidden,
+        Continue
+    };
+
+    struct SightProbeState {
+        Vec3d viewPoint;
+        Vec3d otherLocation;
+        double radius = 0.0;
+        double halfHeight = 0.0;
+        double distanceSquared = 0.0;
+    };
+
+    SightProbe ProbeLineOfSight(ObjectHandle other, const Optional<Vec3d>& viewPoint,
+                                SightProbeState& state) const noexcept;
+
+    // viewPoint → target이 Visibility 채널에서 막혔는지다(other와 조종 Pawn은 맞지 않는다).
+    bool IsSightBlocked(const Vec3d& viewPoint, const Vec3d& target,
+                        ObjectHandle other) const noexcept;
     // Possess 본문이다(UE OnPossess): 기존 Pawn UnPossess → 대상의 기존 Controller UnPossess →
     // pawn.PossessedBy → SetPawn(Tick 간선) → controlRotation = Pawn 회전 → pawn.Restart. 재정의는
     // Controller::OnPossess를 불러야 한다.

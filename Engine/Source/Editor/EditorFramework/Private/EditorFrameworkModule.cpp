@@ -31,6 +31,7 @@
 #include "Shell/ShellSparksDictionary.h"
 #include "Shell/ShellStartupLevel.h"
 #include "Shell/ShellToolBar.h"
+#include "Shell/ShellTranslationNotices.h"
 #include "Shell/ShellTryout.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
@@ -727,6 +728,14 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         menuCommands = menuBar.AddCommands(*elementTree.commands);
     }
 
+    // 주 메뉴 Select(LevelEditor)가 찾는 레벨 편집 문맥이다(36장 36.3절 18 — 툴바와 같은 값).
+    if (menuCommands) {
+        menuCommands = menuBar.AddMenuContext({.levels = &levels.Session(),
+                                               .types = &assets.Types(),
+                                               .settings = args.settings,
+                                               .tryout = &tryout});
+    }
+
     if (!menuCommands) {
         Log::Error(LogEditorFramework, "The main menu command lists could not be set ({Error})",
                    ErrorCodeName(menuCommands.Error()));
@@ -890,6 +899,18 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ROCKS_ON_SCOPE_EXIT {
         notifications.Detach();
     };
+
+    // 번역 파일 거부를 알림으로 보인다(Localization 8.3절 "화면 알림", LZ3f2). 알림 서비스보다
+    // 먼저 부서진다.
+    ShellTranslationNotices translationNotices(allocator, notifications);
+    if (args.textService != nullptr) {
+        if (auto attached = translationNotices.Attach(*args.textService); !attached) {
+            Log::Warning(LogEditorFramework,
+                         "Translation file notices could not attach ({Error}); rejected "
+                         "translation files are only logged",
+                         ErrorCodeName(attached.Error()));
+        }
+    }
 
     // 독 탭을 창 밖으로 띄우고 창 사이로 옮긴다(UI 툴킷 33.6절). 집합보다 먼저 부서진다.
     ui::DockWindowController docks(allocator, windows);

@@ -75,7 +75,7 @@ TEST(PrefabVariant_ChainAppliesBaseFirst) {
     CHECK(root.NodeEntity(0) == node);
     CHECK(root.ResolveIssues().IsEmpty());
     CHECK(!root.ChangedDefaults());
-    CHECK(root.Judged().changedDefaults.IsEmpty());
+    CHECK(root.Graphs()[0].judged.changedDefaults.IsEmpty());
     CHECK(root.MaxNestingHeight() == 0);
 
     ObjectHandle spawned[1];
@@ -795,12 +795,17 @@ TEST(PrefabResolve_CookedExpansion) {
     CHECK(orphanFailure.code == AssetDiagnosticCode::PrefabOverrideOrphaned);
 }
 
-// 펼친 노드 수가 MaxPrefabNodes를 넘으면 Stage 전에 CapacityExceeded·PrefabNodeLimit다(진단
-// asset은 펼친 prefab).
+// 펼친 노드 합이 MaxPrefabInstanceNodes를 넘으면(MaxPrefabNodes 노드 prefab 17개 중첩) Stage 전에
+// CapacityExceeded·PrefabNodeLimit다(진단 asset은 펼친 prefab — Docs/Design/Prefab/
+// 30-Pf8cPartialGraphs.ko.md 16.38.1절 E2 합 한도).
 TEST(PrefabResolve_NodeLimitAfterExpansion) {
     ExpandScene scene(4);
     REQUIRE(scene.Ready());
-    const ObjectHandle innerRoots[] = {scene.Scored(1), scene.Scored(2)};
+    Array<ObjectHandle> innerRoots(scene.allocator);
+    for (uint32 index = 0; index < MaxPrefabNodes; ++index) {
+        REQUIRE(innerRoots.TryPushBack(scene.Scored(static_cast<int32>(index))));
+    }
+
     auto outerInput = scene.Composite(OuterAsset, 5);
     for (uint32 index = 0; index < LimitPlacements; ++index) {
         REQUIRE(outerInput->nested.TryPushBack(
@@ -809,7 +814,7 @@ TEST(PrefabResolve_NodeLimitAfterExpansion) {
 
     InputBuilder builder(scene, OuterAsset);
     builder.Add(Move(outerInput));
-    builder.Add(scene.PlainInput(innerRoots, InnerAsset));
+    builder.Add(scene.PlainInput(innerRoots.View(), InnerAsset));
     PrefabResolveOutput out(scene.allocator);
     AssetDiagnostic failure;
     auto made = Resolve(scene, builder, out, failure);
@@ -1131,7 +1136,7 @@ TEST(PrefabResolve_ChangedDefaultsPropagate) {
     REQUIRE(out.resolved.Size() == 2);
     CHECK(out.resolved[0]->ChangedDefaults());
     CHECK(out.root->ChangedDefaults());
-    CHECK(out.root->Judged().changedDefaults.IsEmpty());
+    CHECK(out.root->Graphs()[0].judged.changedDefaults.IsEmpty());
 }
 
 // 계약 위반: 항목 0개·원형도 입력도 없는 항목·자식 항목 없음·캐시 원형 구성 다름·이름 pool

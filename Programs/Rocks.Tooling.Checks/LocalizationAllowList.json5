@@ -217,6 +217,7 @@
     {symbol: "MenuRegistry::KindOf", name: "menu", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "MenuRegistry::Outline", name: "menu", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "MenuRegistry::RegisterMenu", name: "name", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
+    {symbol: "MenuRow::KeybindingText", name: "return", reason: "read-back of the formatted chord already shown by the row label (self-checks compare it with FormatKeyChord); not a source of display text"},
     {symbol: "MenuRow::LabelText", name: "return", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "MenuSectionDesc", name: "name", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "MetricKey", name: "name", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},

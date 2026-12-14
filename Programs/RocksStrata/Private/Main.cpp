@@ -241,10 +241,11 @@ ShowStrataSplash(rocks::Allocator& allocator, bool unattended, bool noSplash) no
 }
 
 // 에디터 UI 언어의 TextService를 만든다(Docs/Design/Localization 8.3절 "호스트 연결"). 설정 값은
-// 부팅 CVar internationalization.culture이고(BootStrataSettings 뒤), 사람 없는 실행(self-test·
-// snapshot)은 화면이 기계의 OS 언어에 따라 달라지지 않게 OS 목록을 쓰지 않는다. 엔진 폴더를 찾지
-// 못하거나 만들 수 없으면 Error 로그와 그 오류다. 개발 빌드는 번역 파일을 감시해 셸의 설정 sync
-// 지점(ShellSettingsSync)에서 다시 게시한다(8.3절 "파일 감시와 재게시").
+// 사용자 설정 CVar internationalization.culture이고(BootStrataSettings 뒤), 실행 중 바뀌면 셸의
+// 설정 sync 지점(ShellSettingsSync)에서 따라간다(8.3절 "설정 따르기", LZ3f2). 사람 없는
+// 실행(self-test·snapshot)은 화면이 기계의 OS 언어에 따라 달라지지 않게 OS 목록을 쓰지 않는다.
+// 엔진 폴더를 찾지 못하거나 만들 수 없으면 Error 로그와 그 오류다. 개발 빌드는 번역 파일을 감시해
+// 같은 sync 지점에서 다시 게시한다(8.3절 "파일 감시와 재게시").
 rocks::Result<rocks::UniquePtr<rocks::TextService>>
 StartStrataTextService(rocks::Span<const rocks::StringView> arguments, bool unattended,
                        rocks::config::ConfigContext& config) noexcept {
@@ -401,6 +402,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     }
 
     const rocks::TextContextProviderScope textInstalled(textService.Value().Get());
+    args.textService = textService.Value().Get();
     // 진행 중계를 켠다(Docs/Design/RocksStrata 28장 STD98 — 시작 화면보다 먼저 켜고 셸이 끝난 뒤
     // 끈다). 켜지 못해도 시작은 계속한다(진행만 보이지 않는다).
     StrataProgressHub progressHub(context.DefaultAllocator());

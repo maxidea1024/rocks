@@ -3,6 +3,146 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::AiPerceptionComponent::dominantSense",
+      "id": "3a359bd345cd4dfc81593dc9862265a1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiPerceptionComponent::sensesConfig",
+      "id": "7ee6fa9103df423e86de4242f076de69",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiPerceptionStimuliSourceComponent::autoRegisterAsSource",
+      "id": "ae94c183cf5940b2a057c5b84b84b2ab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiPerceptionStimuliSourceComponent::registerAsSourceForSenses",
+      "id": "f17255c674304c01bae41d65dcf649ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSenseAffiliationFilter::detectEnemies",
+      "id": "988a965878c34afebc202432e6e3707a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSenseAffiliationFilter::detectFriendlies",
+      "id": "e1050e949d514f5ea51de86b8e2fe61b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSenseAffiliationFilter::detectNeutrals",
+      "id": "31712beb17a54855baec9df1bb09860f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSenseConfig::debugColor",
+      "id": "b8d9bf2b9dee4dea9f1f296677c3e4b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSenseConfig::maxAge",
+      "id": "9faa5e1ff4664b8fa1ba5fba8f51eeed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSenseConfig::startsEnabled",
+      "id": "aaa90ea3a5994dbc8b0b90e8ad54d4a8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSenseConfigHearing::detectionByAffiliation",
+      "id": "316dd38f133949dfa51dd083e3321cbb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSenseConfigHearing::hearingRange",
+      "id": "b82cdcb57a0d4cf3b3df4c50a1edb339",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSenseConfigSight::autoSuccessRangeFromLastSeenLocation",
+      "id": "6bc8037a0c0841318663228fd527c843",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSenseConfigSight::detectionByAffiliation",
+      "id": "d637c9fe32764ad7b5f8757b3524cdb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSenseConfigSight::loseSightRadius",
+      "id": "af2b04e7006e40cd867cd15a3d68853a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSenseConfigSight::nearClippingRadius",
+      "id": "dbd281dc29174e89980f185c0270a657",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSenseConfigSight::peripheralVisionAngleDegrees",
+      "id": "a1db7c209c90403895d9b6f653faf31f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSenseConfigSight::pointOfViewBackwardOffset",
+      "id": "0c217cef68a242f199861ea8e67d79c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSenseConfigSight::sightRadius",
+      "id": "2410a54d19664cfeaa393215dbf2b9d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSenseConfigTouch::detectionByAffiliation",
+      "id": "8fbf26158ed34dd28d087e508269f587",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AiSettings::acceptPartialPaths",
       "id": "928ed159310b44c6978f9e600a4ce681",
       "aliases": [],
@@ -24,8 +164,78 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AiSettings::defaultSightCollisionChannel",
+      "id": "d9908e80daec4cb28a4a9c56adce9db1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AiSettings::finishMoveOnGoalOverlap",
       "id": "330744837c9b45cba18243ad8e071cd4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSettings::forgetStaleActors",
+      "id": "ba3723c3e0b744b8873b7802190353c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSettings::hearingSpeedOfSoundSq",
+      "id": "a10317273f4b4349b943a629cd095655",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSettings::perceptionAgingRate",
+      "id": "258a7b0b9f944754a0f1a37691c45abb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSettings::sightHighImportanceQueryDistanceThreshold",
+      "id": "d8fb68062e8045ad879a0b008b000e79",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSettings::sightLimitQueryImportance",
+      "id": "e398fee674b649548b32051d99428982",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSettings::sightMaxQueryImportance",
+      "id": "18aea8eca5c74410b8bf4e7a5a112424",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSettings::sightMaxTimeSlicePerTick",
+      "id": "865a9ce2a8ac4498a204736cc27d0fad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSettings::sightMaxTracesPerTick",
+      "id": "b537470f793149838a41148922d06477",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSettings::sightMinQueriesPerTimeSliceCheck",
+      "id": "d6ab8528c9124a59a36306ad7226043e",
       "aliases": [],
       "retired": false
     },
@@ -1165,6 +1375,83 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AiPerceptionComponent",
+      "id": "8b7b5bf88f7b4bb1b166e10fe820e286",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AiPerceptionStimuliSourceComponent",
+      "id": "6fecf0b39678417485a31bedc838c20f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AiSenseAffiliationFilter",
+      "id": "ccc479c77b3948d5837dd33fe55a4122",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AiSenseConfig",
+      "id": "5d7a76f6352c49a9b717c5bf5b3035d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AiSenseConfigDamage",
+      "id": "81444c312d3241d1ac6dc53218c190ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AiSenseConfigHearing",
+      "id": "6184a9d712ae40739c0fdb6ecb4aa8f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AiSenseConfigPrediction",
+      "id": "8b1d97aa94b140e1ba4e224aa43e65a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AiSenseConfigSight",
+      "id": "f60e6dad82bd4879b0eed091ca6764d5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AiSenseConfigTeam",
+      "id": "823abed8ea564031a6893d984d6cf6c5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AiSenseConfigTouch",
+      "id": "4ece753b5ad548ce86abee9341f74245",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AiSenseNotifyType",
+      "id": "b7b85fd497ad4a97b334320f5787561a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AiSettings",
       "id": "a8d6dfba24eb47dd910c5ff3c8aae068",
       "aliases": [],
@@ -1671,6 +1958,13 @@
       "kind": "type",
       "name": "rocks::BtTaskWaitBlackboardTime",
       "id": "507caee4a1984c72ae70fa86a54aac31",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::IAiSightTarget",
+      "id": "25f85a1985af4245addfcffda409baab",
       "aliases": [],
       "retired": false
     },

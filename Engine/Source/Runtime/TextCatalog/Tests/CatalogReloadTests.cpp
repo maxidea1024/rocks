@@ -1,9 +1,12 @@
 #include "TextServiceTestSupport.h"
+#include "../Private/TextCatalogSettings.h"
 
 #include <Base/Compiler.h>
+#include <Config/CVar.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TextCatalog/HostTextService.h>
+#include <TextCatalog/StartupCulture.h>
 
 using namespace rocks;
 namespace catalog_reload_tests_file {
@@ -13,7 +16,7 @@ using rocks::test::config::ConfigFixture;
 using rocks::test::config::DevelopmentRules;
 
 // 번역 파일 감시와 재게시 시험이다(Docs/Design/Localization 7.8절, 8.3절 "파일 감시와 재게시",
-// LZ3e).
+// LZ3e). 설정 따르기(8.3절 "설정 따르기", LZ3f2)도 여기서 본다.
 
 constexpr StringView PreviousContentText = "the previous content of the file is used";
 constexpr StringView InvalidJsonText = "invalid JSON5";
@@ -23,6 +26,19 @@ constexpr const char* ReloadFailedTemplate =
 constexpr const char* RootMissingTemplate =
     "Localization root '{Root}' does not exist; it is not watched";
 constexpr const char* DiagnosticErrorTemplate = "{File}:{Line}:{Column}: {Message}";
+constexpr const char* SettingChangedTemplate = "The culture setting changed to '{Culture}'";
+constexpr const char* SettingClearedTemplate = "The culture setting was cleared";
+constexpr const char* CultureUnavailableTemplate =
+    "The culture '{Culture}' from the {Source} is not available ({Error}); trying the next "
+    "choice";
+constexpr const char* CultureLoadFailedTemplate =
+    "The culture '{Culture}' from the {Source} could not be loaded ({Error})";
+
+// 언어 설정과 무관한 설정이다(Sync 변경 목록에 다른 변수만 있을 때 다시 고르지 않는지 본다).
+constinit CVar<int32> ReloadUnrelatedSettingVar =
+    cvar::Var("internationalization.reloadtestunrelated", 1)
+        .Help("Test setting that is not the culture")
+        .UserSetting();
 
 // 문법이 깨진 ko 번역 파일이다(번역자가 저장 중 실수한 꼴 — 3행에서 끊김).
 constexpr StringView BrokenKoreanFile = "{\n  format: 1,\n  culture: \"ko\",\n  texts: {\n";
@@ -122,6 +138,7 @@ TEST(CatalogMemory_KeepsPreviousOnRejectedFile) {
     REQUIRE(broken != nullptr);
     CHECK(broken->severity == TextCatalogSeverity::Error);
     CHECK(broken->fileRejected);
+    CHECK(broken->usedPreviousContent);
     CHECK(broken->line > 0);
     const TextCatalogDiagnostic* previous = FindDiagnostic(kept.Value(), PreviousContentText);
     REQUIRE(previous != nullptr);
@@ -134,6 +151,7 @@ TEST(CatalogMemory_KeepsPreviousOnRejectedFile) {
     CHECK(bare.Value().catalog.EntryCount() == 0);
     REQUIRE(FindDiagnostic(bare.Value(), InvalidJsonText) != nullptr);
     CHECK(FindDiagnostic(bare.Value(), InvalidJsonText)->fileRejected);
+    CHECK(!FindDiagnostic(bare.Value(), InvalidJsonText)->usedPreviousContent);
     CHECK(FindDiagnostic(bare.Value(), PreviousContentText) == nullptr);
 
     // 파일 머리 거부(culture가 폴더와 다름)도 이전 내용이다.
@@ -370,6 +388,8 @@ TEST(TextServiceWatch_RejectionsOncePerPublish) {
     REQUIRE(fresh->FileRejections().Size() == 2);
     for (const TextCatalogDiagnostic& rejection : fresh->FileRejections()) {
         CHECK(rejection.fileRejected);
+        // 처음 읽기는 기억이 없어 원문이 보인다.
+        CHECK(!rejection.usedPreviousContent);
         CHECK(rejection.line > 0);
     }
 }
@@ -491,6 +511,8 @@ TEST(TextServiceWatch_HostConfigWiring) {
     REQUIRE(started);
     TextService& service = *started.Value();
     CHECK(ShowWith(service.Acquire(), "Edit.Copy", "Copy").View() == "복사");
+    // 설정 따르기는 출시 빌드에서도 걸려 있다.
+    CHECK(service.FollowCultureSetting(settings, false).Error() == ErrorCode::AlreadyExists);
     if (IsReleaseBuild) {
         return;
     }
@@ -505,6 +527,87 @@ TEST(TextServiceWatch_HostConfigWiring) {
     service.NoteFileChange(MakeChange(platform::DirectoryChangeKind::Modified, "ko/Edit.json5"));
     REQUIRE(settings.Sync());
     CHECK(ShowWith(service.Acquire(), "Edit.Copy", "Copy").View() == "복사됨");
+}
+
+// 설정 internationalization.culture가 Sync에서 바뀌면 같은 고르기 규칙으로 다시 고른다(LZ3f2):
+// 빈 Sync와 다른 설정만 바뀐 Sync는 게시 없음, ko로 바꾸면 ko, 고르기 실패(catalog 같은 키 다른
+// 원문)는 Error 뒤 지금 언어 유지, 없는 언어 fr은 Warning 뒤 원문, 대입을 빼면(빈 값) 비웠다는 Info
+// 뒤 원문. 두 번 걸면 AlreadyExists, 서비스가 사라진 뒤 Sync는 안전하다.
+TEST(TextServiceSetting_FollowsTheCultureSetting) {
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteKorean(folder));
+    const String root = CatalogRootPath(folder, "Engine");
+    const StringView roots[] = {root.View()};
+    ConfigFixture fixture(DevelopmentRules());
+    config::ConfigContext& settings = fixture.Context();
+    REQUIRE(textcatalog::RegisterTextCatalogSettings(settings));
+    REQUIRE(settings.Register(ReloadUnrelatedSettingVar));
+    REQUIRE(settings.Sync());
+    UniquePtr<TextService> service = MakeService(Span<const StringView>(roots));
+    REQUIRE(service->FollowCultureSetting(settings, false));
+    CHECK(service->FollowCultureSetting(settings, false).Error() == ErrorCode::AlreadyExists);
+    ServiceLogs logs;
+    LogInstallScope installed(logs.logs);
+
+    {
+        ReloadWatch watch(*service);
+        // 바뀐 것이 없는 Sync와 다른 설정만 바뀐 Sync는 다시 고르지 않는다.
+        REQUIRE(settings.Sync());
+        REQUIRE(settings.AddAssignment(config::ConfigLayer::Console, "unrelated",
+                                       "internationalization.reloadtestunrelated", "2"));
+        REQUIRE(settings.Sync());
+        CHECK(watch.revisions == 0);
+        CHECK(service->Culture() == "en");
+        CHECK(logs.Count(LogLevel::Info, SettingChangedTemplate) == 0);
+
+        REQUIRE(settings.AddAssignment(config::ConfigLayer::Console, "korean", CultureSettingName,
+                                       "ko"));
+        REQUIRE(settings.Sync());
+        CHECK(watch.revisions == 1);
+        CHECK(service->Culture() == "ko");
+        CHECK(ShowWith(service->Acquire(), "Edit.Copy", "Copy").View() == "복사");
+        CHECK(logs.Count(LogLevel::Info, SettingChangedTemplate) == 1);
+
+        // 고르기 실패(같은 키 다른 원문 — catalog 문제)는 Error 뒤 지금 언어 그대로다.
+        const uint64 before = service->Acquire().Revision();
+        REQUIRE(WriteCatalog(folder, "Engine", "en", "en", "Clash",
+                             "    \"Edit.Copy\": { source: \"Duplicate\" },\n"));
+        REQUIRE(settings.Unset(config::ConfigLayer::Console, "korean"));
+        REQUIRE(settings.AddAssignment(config::ConfigLayer::Console, "regional", CultureSettingName,
+                                       "ko-KR"));
+        REQUIRE(settings.Sync());
+        CHECK(logs.Count(LogLevel::Info, SettingChangedTemplate) == 2);
+        CHECK(logs.Count(LogLevel::Error, CultureLoadFailedTemplate) == 1);
+        CHECK(watch.revisions == 1);
+        CHECK(service->Acquire().Revision() == before);
+        CHECK(service->Culture() == "ko");
+        REQUIRE(WriteCatalog(folder, "Engine", "en", "en", "Clash",
+                             "    \"Edit.Copy\": { source: \"Copy\" },\n"));
+
+        // 없는 언어는 Warning 뒤 다음(OS를 쓰지 않으므로 원문)이다.
+        REQUIRE(settings.Unset(config::ConfigLayer::Console, "regional"));
+        REQUIRE(settings.AddAssignment(config::ConfigLayer::Console, "french", CultureSettingName,
+                                       "fr"));
+        REQUIRE(settings.Sync());
+        CHECK(logs.Count(LogLevel::Warning, CultureUnavailableTemplate) == 1);
+        CHECK(watch.revisions == 2);
+        CHECK(service->Culture() == "en");
+        CHECK(logs.Count(LogLevel::Info, SettingChangedTemplate) == 3);
+
+        // 대입을 빼면 빈 값(없음)이라 원문이다.
+        REQUIRE(settings.Unset(config::ConfigLayer::Console, "french"));
+        REQUIRE(settings.Sync());
+        CHECK(logs.Count(LogLevel::Info, SettingClearedTemplate) == 1);
+        CHECK(logs.Count(LogLevel::Info, SettingChangedTemplate) == 3);
+        CHECK(watch.revisions == 3);
+        CHECK(service->Culture() == "en");
+    }
+
+    service.Reset();
+    REQUIRE(
+        settings.AddAssignment(config::ConfigLayer::Console, "later", CultureSettingName, "ko"));
+    CHECK(settings.Sync());
 }
 
 // 감시를 연다. 없는 루트는 Info 뒤 빼고, 두 번 열면 AlreadyExists다(출시 빌드는 Unsupported).

@@ -759,14 +759,14 @@ struct PrefabSpawnAccess {
         // 편집 열기는 로드다: 함수를 못 찾은 이벤트 바인딩을 버리지 않고 남겨 다시 저장해도 잃지
         // 않는다(ObjectGraph ED24 — 레벨·프리팹 편집기 열기와 같다).
         load.keepUnresolvedEventBindings = placed;
-        load.judged = &archetype.Judged();
         load.label = "Prefab body";
         load.diagnostic = &code;
         // Required 검사 진단을 실패로 바꾼다(13.6절 2 — hooks가 없으면 graph가 검사하지 않는다).
         prefab_override_apply::SpawnRequiredHooks requiredHooks;
         load.hooks = &requiredHooks;
-        const WorldBodyTables tables{archetype.BodyTypes(), archetype.BodySubobjects()};
-        Array<UniquePtr<WorldBodyStage>> stages(allocator);
+        // 인스턴스마다 원형 부분 그래프를 함께 올린다(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md
+        // 16.38.1절 E5 — 판정·import 타입은 그래프마다).
+        Array<UniquePtr<prefab_graph_stage::PrefabGraphStage>> stages(allocator);
         Array<ObjectHandle> roots(allocator);
         Array<UniquePtr<prefab_override_apply::OverrideApply>> applies(allocator);
         // applyOf[instance]는 applies 위치 + 1이고 0은 override 없음이다.
@@ -802,12 +802,11 @@ struct PrefabSpawnAccess {
             return SpawnFail<void>(failure, error, asset, cause);
         };
         for (usize instance = 0; instance < count; ++instance) {
-            load.afterApply = nullptr;
-            load.afterApplyUser = nullptr;
-            load.skipNodes = {};
+            Span<const uint8> skip;
+            prefab_graph_stage::PrefabGraphAfterFields after = nullptr;
             current = nullptr;
             if (planOf[instance] != 0) {
-                load.skipNodes = plans[planOf[instance] - 1]->skip.View();
+                skip = plans[planOf[instance] - 1]->skip.View();
                 auto apply = UniquePtr<prefab_override_apply::OverrideApply>::TryMake(
                     allocator, allocator, world.Objects(), world.Access(),
                     *plans[planOf[instance] - 1], nodeInfo, PrefabSpawnSkippedFlags,
@@ -822,14 +821,13 @@ struct PrefabSpawnAccess {
                 current->SetNodePaths(archetype.NodePaths());
                 (void)applies.TryPushBack(Move(apply.Value()));
                 applyOf[instance] = static_cast<uint32>(applies.Size());
-                load.afterApply = &prefab_override_apply::OverrideApply::AfterApply;
-                load.afterApplyUser = current;
+                after = &prefab_override_apply::OverrideApply::AfterApply;
             }
 
             // 빈 본문(노드 0 원형 — 16.29.12절)은 graph가 노드 0개를 담지 못해 Stage할 본문이
             // 없다: 집합 적용만 afterApply 밖에서 돌려 추가 노드를 만든다(root 검사가 집합 없는 빈
             // 본문을 이미 거부했다). stages 자리는 null로 둔다(Commit 뒤 마무리가 건너뛴다).
-            UniquePtr<WorldBodyStage> stage;
+            UniquePtr<prefab_graph_stage::PrefabGraphStage> stage;
             Span<const ObjectHandle> nodes;
             if (nodeInfo.IsEmpty()) {
                 // 방어 검사다: 집합 없는 빈 본문은 앞의 실효 root 검사가 CorruptData로 이미
@@ -848,25 +846,28 @@ struct PrefabSpawnAccess {
 
                 nodes = current->EffectiveNodes();
             } else {
-                auto begun = BeginWorldBody(allocator, world.Objects(), world.Objects().Types(),
-                                            world.Access(), archetype.Body(), tables, load);
-                if (!begun) {
+                auto made =
+                    UniquePtr<prefab_graph_stage::PrefabGraphStage>::TryMake(allocator, allocator);
+                if (!made) {
+                    return failBody(made.Error());
+                }
+
+                stage = Move(made.Value());
+                if (auto begun = stage->Begin(world.Objects(), world.Objects().Types(),
+                                              world.Access(), archetype, load, skip);
+                    !begun) {
                     return failBody(begun.Error());
                 }
 
-                stage = Move(begun.Value());
-                if (auto valid = ValidateWorldBody(*stage); !valid) {
-                    return failBody(valid.Error());
-                }
-
-                auto staged = StageWorldBodyObjects(*stage, transaction);
+                // 필드 → override 적용(모든 그래프 뒤 한 번) → Required 순서다.
+                auto staged = stage->Stage(transaction, after, current);
                 if (!staged) {
                     return failBody(staged.Error());
                 }
 
                 // 실효 노드 = 원형 Stage 노드 + 추가 노드(13.6.3절).
                 nodes = current != nullptr ? current->EffectiveNodes() : staged.Value();
-                if (current != nullptr && !load.skipNodes.IsEmpty()) {
+                if (current != nullptr && !skip.IsEmpty()) {
                     if (auto reported = current->ReportBodyReferences(*stage); !reported) {
                         (void)transaction.Fail(reported.Error());
                         return failBody(reported.Error());
@@ -914,13 +915,13 @@ struct PrefabSpawnAccess {
             Release(prefabs, slot.Value(), 0);
             return SpawnForward<void>(failure, error, asset);
         };
-        for (const UniquePtr<WorldBodyStage>& stage : stages) {
+        for (const UniquePtr<prefab_graph_stage::PrefabGraphStage>& stage : stages) {
             // 빈 본문 인스턴스는 Stage가 없다(null 자리).
             if (stage.Get() == nullptr) {
                 continue;
             }
 
-            if (auto bound = FinishWorldBodyCommit(*stage); !bound) {
+            if (auto bound = stage->Finish(); !bound) {
                 return discard(bound.Error());
             }
         }

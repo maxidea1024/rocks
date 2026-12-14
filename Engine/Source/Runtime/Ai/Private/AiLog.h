@@ -10,4 +10,7 @@ inline constexpr LogCategory LogBlackboard{"Blackboard"};
 // behavior tree 로그 범주다(UE LogBehaviorTree — Docs/Design/AiRuntime 3장).
 inline constexpr LogCategory LogBehaviorTree{"BehaviorTree"};
 
+// perception 로그 범주다(UE LogAIPerception — Docs/Design/AiRuntime 9장).
+inline constexpr LogCategory LogAiPerception{"AiPerception"};
+
 } // namespace rocks

@@ -141,7 +141,8 @@ public abstract class TestsModule : ModuleRules
         // The blackboard asset tests (Docs/Design/AiRuntime section 2.11) save and load blackboard packages with the asset test scene support,
         // hold the fixture struct ComboPoint in Struct keys and bind the world's ComponentAssetLoader to their AssetManager.
         // The AI move task tests (Docs/Design/AiRuntime section 7.10) put the NavigationWorldSubsystem in the game world.
-        ["Ai"] = ["AiTestFixtures", "AssetTestFixtures", "ContentHashing", "EngineAssets", "ObjectSerialization", "Navigation"],
+        // The sight tests (Docs/Design/AiRuntime section 9.14) put the PhysicsWorldSubsystem in the game world to block line traces.
+        ["Ai"] = ["AiTestFixtures", "AssetTestFixtures", "ContentHashing", "EngineAssets", "ObjectSerialization", "Navigation", "Physics"],
         ["Animation"] = ["AssetTestFixtures", "ContentHashing"],
         ["AnimationTools"] = ["AssetTestFixtures"],
         // The model tests reuse the editor asset session scene (EditorBackend/Tests/EditorAssetSessionTestSupport.h).

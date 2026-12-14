@@ -35,12 +35,14 @@ struct PrefabCookedArchetype {
 
 // 편집기 원형 editor(Editor 구성 — GetPrefabArchetypeById로 펼친 것)를 쿠킹 원형으로 다시 쓴다
 // (16.37.2절 C5):
-//   1. 정책 없는 임시 Registry(names)에 editor 본문을 Editor 구성으로 올린다.
+//   1. 정책 없는 임시 Registry(names)에 editor 그래프 전부를 Editor 구성으로 한 트랜잭션에
+//      올린다(부분 그래프 — Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E5).
 //   2. 쿠킹 EditorOnly 검증(ValidateEditorOnlyObjects — 레벨 쿠킹과 같은 규칙)을 한다.
 //   3. Outer 사슬에 EditorOnly 클래스 객체가 있는 노드를 빼고, 남는 Actor의 components에서 뺀
 //      Component를 순서를 지켜 뺀다(StripEditorOnlyComponents).
 //   4. 남은 노드를 원형 노드 순서로 Cooked 구성 인코딩한다 — 뺀 노드를 가리키는 weak와
-//      SoftEntityId는 빈 값이다.
+//      SoftEntityId는 빈 값이다. 지금은 그래프 하나로 쓴다(남은 노드가 MaxPrefabNodes를 넘으면
+//      PrefabNodeLimit — 그래프 목록 쿠킹은 PF8c3, 16.38.1절 E7).
 //   5. 경로 행·접두 별칭은 모두 남기고, 주소 별칭은 대상이 남은 것만 대상 정규 주소로 남긴다.
 //      FinishPrefabArchetype(Cooked, resolvedRevision = cookedRevision)로 원형을 만든다.
 // 남은 노드가 없으면 노드 0 원형(빈 본문)이고 Warning을 남긴다. 소유 스레드(쿠커 스레드) 전용이다.
@@ -80,7 +82,8 @@ CheckPrefabArchetypeEditorOnly(Allocator& allocator, TypeRegistry& types, NamePo
                                const PrefabArchetype& archetype,
                                AssetDiagnostic* failure = nullptr) noexcept;
 
-// 쿠킹 패키지 PrefabAsset의 원형 칸이다(16.37.2절 C1 — 본문 byte는 원형 Body()가 쥔다). 쿠커가
+// 쿠킹 패키지 PrefabAsset의 원형 칸이다(16.37.2절 C1 — 본문 byte는 원형 Graphs()가 쥔다,
+// PF8c3 전에는 그래프 하나만 — 여러 그래프 원형은 InvalidArgument). 쿠커가
 // 에디터 객체의 같은 칸과 맞바꿔 쓴다.
 struct PrefabCookedFields {
     explicit PrefabCookedFields(Allocator& allocator) noexcept

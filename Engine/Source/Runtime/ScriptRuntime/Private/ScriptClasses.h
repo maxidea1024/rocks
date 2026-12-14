@@ -258,12 +258,14 @@ void WarnUnstorableScriptField(ScriptRuntime& runtime, uint64 handle,
 // 마지막 제공 runtime이 그 token으로 푼다)이다.
 struct ScriptSharedModule {
     explicit ScriptSharedModule(Allocator& allocator) noexcept
-        : path(allocator), classes(allocator), structs(allocator), enums(allocator) {
+        : path(allocator), signature(allocator), classes(allocator), structs(allocator),
+          enums(allocator) {
     }
 
     String path;
-    uint8 contentHash[sparks::BytecodeHashBytes] = {};
-    uint8 interfaceHash[sparks::BytecodeHashBytes] = {};
+    // 등록 서명(RegistrationSignature — 28장 32.4절 a-D3: 같으면 본문만 다른 runtime도
+    // 합류한다)이다.
+    Array<uint8> signature;
     uint32 providers = 0;
     ScriptRuntime* registrant = nullptr;
     Array<UniquePtr<ScriptClassRecord>> classes;
@@ -274,6 +276,12 @@ struct ScriptSharedModule {
 // struct 기록의 자기 상자 멤버 lease를 놓고 다시 얻는다(ScriptClassOps의 것 — 해제 경로가 쓴다).
 void ReleaseScriptStructSelfLeases(ScriptStructRecord& record) noexcept;
 void AcquireScriptStructSelfLeases(TypeRegistry& types, ScriptStructRecord& record) noexcept;
+
+// module의 등록 서명을 out에 쓴다(28장 32.4절 a-D2·a-D3): interface hash, 클래스마다 TypeId·hook
+// 모양·`$init` 본문 hash, 선언 struct·enum마다 TypeId·종류·기본값 함수 본문 hash. 두 모듈의 서명이
+// 같으면 TypeSchema·캡처·이벤트 기록이 같다(R1 — 본문만 다르다). 실패는 할당 실패다.
+Result<void> RegistrationSignature(const sparks::BytecodeModule& module,
+                                   Array<uint8>& out) noexcept;
 
 // 정규 key 이름(`owner.member`)을 runtime key 저장소에서 찾거나 더한다(같은 글자는 하나 — 17.6절,
 // 18절 e2-D2). 등록 때만 부른다(선형 탐색). 실패는 할당 실패다.

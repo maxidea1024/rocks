@@ -1,0 +1,95 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <Object/ConstructionContext.h>
+#include <Prefab/PrefabArchetype.h>
+#include <WorldBody/WorldBody.h>
+
+// 원형 부분 그래프를 한 transaction에 함께 올리는 공용 부품이다(Docs/Design/Prefab/
+// 30-Pf8cPartialGraphs.ko.md 16.38.1절 E5 — spawn·펼치기·쿠킹 평탄화가 쓴다). 그래프마다 Begin·
+// Validate → 모든 그래프 Create → 그래프마다 Apply(import = 같은 transaction의 다른 그래프 handle)
+// → 호출자 콜백(override 적용) 한 번 → 그래프마다 Required 순서다. 그래프 하나인 원형도 같은 순서라
+// StageWorldBodyObjects + afterApply와 결과가 같다. registry 소유 스레드 전용이다.
+namespace rocks::prefab_graph_stage {
+
+// 모든 그래프 필드 적용 뒤·Required 검사 전 콜백이다(nodes는 원형 노드 순서의 handle — 삭제 노드는
+// null). 실패하면 Stage가 transaction을 그 오류로 고정한다.
+using PrefabGraphAfterFields = Result<void> (*)(ConstructionContext& transaction,
+                                                Span<const ObjectHandle> nodes,
+                                                void* user) noexcept;
+
+class PrefabGraphStage {
+public:
+    explicit PrefabGraphStage(Allocator& allocator) noexcept;
+    PrefabGraphStage(const PrefabGraphStage&) = delete;
+    PrefabGraphStage& operator=(const PrefabGraphStage&) = delete;
+
+    // archetype 그래프마다 BeginWorldBody·ValidateWorldBody를 한다. load는 공통 옵션이고 judged·
+    // importTypes·skipNodes·afterApply는 그래프마다 여기서 정한다(호출자 값은 쓰지 않는다). skip은
+    // 원형 전체 삭제 표지다(비면 없음 — 아니면 원형 노드 수 byte, 그래프 구간으로 자른다).
+    // archetype과 skip은 Stage가 사는 동안 살아야 한다. 노드 0개 원형은 그래프가 없어 아무것도 열지
+    // 않는다.
+    //
+    // 사용 예:
+    //   PrefabGraphStage stage(allocator);
+    //   if (auto begun = stage.Begin(registry, types, access, archetype, load, skip); !begun) { ...
+    //   } auto nodes = stage.Stage(transaction, &AfterFields, user);
+    //   ... transaction.Commit(...) ...
+    //   (void)stage.Finish();
+    //
+    // 삭제 노드를 가리키는 import 표지는 모든 그래프를 연 뒤 대상 그래프 요약의 removed로 만든다
+    // (표지 노드의 Outer 자손 포함 — 16.38.1절 E5).
+    // 오류: 두 번 부름·skip 길이가 원형 노드 수와 다름 InvalidArgument(계약 위반 — Error 로그),
+    // BeginWorldBody·ValidateWorldBody의 오류(진단은 load.diagnostic), 할당 실패. 실패한 부품은
+    // 다시 쓰지 못한다(뒤의 Begin·Stage·RemovedReferences는 InvalidArgument).
+    Result<void> Begin(ObjectRegistry& registry, TypeRegistry& types,
+                       const ObjectAccessContext& access, const PrefabArchetype& archetype,
+                       const WorldBodyLoadOptions& load, Span<const uint8> skip) noexcept;
+
+    // 모든 그래프 Create → 그래프마다 Apply(imports — PrefabGraphImportNone·삭제 노드는 null) →
+    // after(있으면) → 그래프마다 Required. 반환 view는 원형 노드 순서의 handle이다(Nodes()와 같다).
+    // 오류: Begin 전·두 번 부름 InvalidArgument(transaction 고정), WorldBody 단계의 오류, after의
+    // 오류(transaction을 그 오류로 고정한다), 할당 실패(transaction 고정).
+    Result<Span<const ObjectHandle>> Stage(ConstructionContext& transaction,
+                                           PrefabGraphAfterFields after, void* user) noexcept;
+
+    // transaction.Commit 성공 뒤 그래프마다 FinishWorldBodyCommit을 부른다. 오류: 첫 실패의 오류.
+    Result<void> Finish() noexcept;
+
+    // 원형 노드 node가 삭제 노드를 가리키는 값 수다(그래프 안 참조 NodeSummary().removedReferences
+    // + 삭제 노드를 가리키는 import 출현 CountWorldBodyImportReferences — 13.6.2절 진단). 건너뛴
+    // 노드는 0이다. 오류: Begin 전·범위 밖 InvalidArgument, 요약 조회의 오류.
+    Result<uint32> RemovedReferences(uint32 node) const noexcept;
+
+    // 원형 노드 순서의 handle이다(Stage 뒤 — 삭제 노드는 null).
+    Span<const ObjectHandle> Nodes() const noexcept {
+        return nodes_.View();
+    }
+
+    // 원형 노드 수다(Begin 뒤).
+    uint32 NodeCount() const noexcept {
+        return archetype_ != nullptr ? archetype_->NodeCount() : 0;
+    }
+
+    // 연 그래프 Stage 수다(Begin 뒤 — 노드 0개 원형은 0).
+    usize GraphCount() const noexcept {
+        return stages_.Size();
+    }
+
+private:
+    Allocator& allocator_;
+    // Begin이 성공하면 둔다(실패하면 null — Stage·RemovedReferences가 거부한다).
+    const PrefabArchetype* archetype_ = nullptr;
+    // Begin을 불렀는지다(실패해도 참 — 다시 Begin하지 못한다).
+    bool begun_ = false;
+    Array<UniquePtr<WorldBodyStage>> stages_;
+    // 그래프마다 삭제 노드를 가리키는 import 표지다(그래프 외부 수 byte — 삭제가 없으면 빈다).
+    Array<Array<uint8>> removedImports_;
+    Array<ObjectHandle> nodes_;
+    Array<ObjectHandle> imports_;
+    bool staged_ = false;
+};
+
+} // namespace rocks::prefab_graph_stage

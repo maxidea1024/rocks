@@ -3,14 +3,14 @@
 #include <Config/ConfigContext.h>
 #include <TextCatalog/StartupCulture.h>
 
-// `internationalization.*` 부팅 CVar 정의다(Docs/Design/Localization 8.2절). 처음 언어 고르기에서
-// 한 번 읽는다(실행 중 언어 바꾸기는 TextService::SetCulture — LZ3f에서 설정과 잇는다).
+// `internationalization.*` CVar 정의다(Docs/Design/Localization 8.2절). 처음 언어 고르기에서 읽고,
+// 실행 중 바뀌면 TextService::FollowCultureSetting이 Sync 변경 목록에서 보고 다시 고른다(LZ3f2).
 namespace rocks::textcatalog {
 
 namespace {
 
-constinit BootCVar<String> CultureSettingVar =
-    cvar::Boot(CultureSettingName, "")
+constinit CVar<String> CultureSettingVar =
+    cvar::Var(CultureSettingName, "")
         .Help("Culture tag of the text language, such as ko or pt-BR. Empty uses the OS UI "
               "languages and then the source language. --culture= on the command line wins.")
         .UserSetting();
@@ -26,6 +26,17 @@ Result<void> RegisterTextCatalogSettings(config::ConfigContext& context) noexcep
     }
 
     return context.Register(CultureSettingVar);
+}
+
+bool IsCultureSettingChange(const config::SyncChanges& changes) noexcept {
+    const cvar::Index culture = CultureSettingVar.Index();
+    for (const cvar::Index changed : changes.variables) {
+        if (changed == culture) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 } // namespace rocks::textcatalog
