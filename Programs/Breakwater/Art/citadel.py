@@ -7,6 +7,7 @@ import sys
 from math import cos, hypot, pi, sin, sqrt, tau
 from pathlib import Path
 
+import bmesh
 import bpy
 import numpy as np
 from mathutils import Vector
@@ -2018,6 +2019,71 @@ def woodland():
             thicket(x, y, elevation(x, y) - 0.15, rand(0.45, 1.9))
 
 
+def seal_scan(data):
+    bm = bmesh.new()
+    bm.from_mesh(data)
+    # 연결이 세 갈래 이상인 스캔 조각은 주변 한 겹까지 들어내 독립 경계로 만든다.
+    for _ in range(8):
+        bad = [v for v in bm.verts if not v.is_manifold]
+        if not bad:
+            break
+        bmesh.ops.delete(bm, geom=bad, context="VERTS")
+    rim = [e for e in bm.edges if e.is_boundary]
+    if rim:
+        seen = set()
+        for edge in rim:
+            if edge in seen:
+                continue
+            loop = []
+            e = edge
+            v = e.link_loops[0].vert
+            while e not in seen:
+                seen.add(e)
+                loop.append(v)
+                v = e.other_vert(v)
+                e = next(k for k in v.link_edges if k.is_boundary and k != e)
+            n = len(loop)
+            if n <= 12:
+                f = bm.faces.new(list(reversed(loop)))
+                f.material_index = 1
+                bmesh.ops.triangulate(bm, faces=[f])
+                continue
+            # 절벽은 열린 정면 스캔이다. 긴 경계는 한 장의 평면으로 메우지 않고,
+            # 뒷면 쪽으로 좁아지는 암반을 만든다. 뒤쪽의 절리는 타일 재질로 이어진다.
+            front = np.array([v.co[:] for v in loop])
+            center = (front.max(0) + front.min(0)) * 0.5
+            depth = np.ptp(front, axis=0)[1]
+            back = front.max(0)[1] + depth * 0.16
+            center[1] = back + 0.22 * depth
+            center[2] -= 0.15 * np.ptp(front, axis=0)[2]
+            avg = front.copy()
+            last = loop
+            for step in range(1, 4):
+                avg = (np.roll(avg, 1, 0) + 2 * avg + np.roll(avg, -1, 0)) * 0.25
+                t = step / 3
+                shoulder = avg + (center - avg) * 0.32 * t * t
+                shoulder[:, 1] = (
+                    front[:, 1] * (1 - t)
+                    + back * t
+                    + depth * 0.035 * np.sin(np.arange(n) * 0.52) * t
+                )
+                ring = [bm.verts.new(tuple(p)) for p in shoulder]
+                for i in range(n):
+                    bm.faces.new((last[i], last[i - 1], ring[i - 1], ring[i])).material_index = 1
+                last = ring
+            tip = bm.verts.new(tuple(center))
+            for i in range(n):
+                bm.faces.new((last[i], last[i - 1], tip)).material_index = 1
+        bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 3])
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+    assert all(e.is_manifold and e.is_contiguous for e in bm.edges)
+    assert all(v.is_manifold for v in bm.verts)
+    assert bm.calc_volume(signed=True) > 0
+    bm.to_mesh(data)
+    bm.free()
+    data.update()
+
+
 def scan_set(asset, faces):
     # 스캔 원본의 UV, 탄젠트 공간 노멀 및 재질을 유지하면서 실시간용으로 단순화한다.
     bpy.ops.object.select_all(action="DESELECT")
@@ -2027,6 +2093,14 @@ def scan_set(asset, faces):
         if obj.type != "MESH":
             continue
         bpy.context.view_layer.objects.active = obj
+        # glTF는 같은 위치라도 UV 이음매에서 정점을 나눈다. 분리된 채로 축소하면
+        # 양쪽이 다른 모서리를 지워 틈이 생긴다. 루프 UV는 보존하고 위치만 용접한다.
+        bm = bmesh.new()
+        bm.from_mesh(obj.data)
+        bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=0.00001)
+        bm.to_mesh(obj.data)
+        bm.free()
+        obj.data.update()
         dec = obj.modifiers.new("Screen budget", "DECIMATE")
         dec.ratio = min(1, faces / len(obj.data.polygons))
         dec.use_collapse_triangulate = True
@@ -2034,11 +2108,17 @@ def scan_set(asset, faces):
         data = obj.data
         mat = data.materials[0]
         mat.name = asset
-        mat.use_backface_culling = asset not in ("coastal_cliff_02", "rock_face_01")
+        mat.use_backface_culling = True
+        data.materials.append(rock)
+        seal_scan(data)
         verts = [tuple(v.co) for v in data.vertices]
         uv = data.uv_layers.active.data
         polys = [
-            (list(f.vertices), [tuple(uv[j].uv) for j in f.loop_indices]) for f in data.polygons
+            (
+                list(f.vertices),
+                None if f.material_index else [tuple(uv[j].uv) for j in f.loop_indices],
+            )
+            for f in data.polygons
         ]
         result.append((verts, polys, mat))
         bpy.data.objects.remove(obj, do_unlink=True)
@@ -2052,7 +2132,7 @@ def place_scan(source, x, y, z, width, depth, height, angle):
     a, b = cos(angle), sin(angle)
     points = g.points([(x + a * i - b * j, y + b * i + a * j, z + k) for i, j, k in v])
     for ids, uv in polys:
-        g.face([points[j] for j in ids], mat, uv, True)
+        g.face([points[j] for j in ids], rock if uv is None else mat, uv, True)
 
 
 def escarpments(rocks, bluff):
@@ -2098,6 +2178,8 @@ def escarpments(rocks, bluff):
                     smooth=True,
                 )
         last = row
+        if j == 0:
+            inner = row
         if j in (2, 5, 8):
             for i, (x, y, z) in enumerate(pts):
                 if j == 5 and i % 13 == 0:
@@ -2120,6 +2202,14 @@ def escarpments(rocks, bluff):
                     )
                 elif sin(i * 0.122 + j) + rand(-0.86, 0.86) > 0.23:
                     spruce(x, y, z - 0.7, rand(4.2, 12.8), False)
+    # 계곡을 감싸는 단구도 안팎을 지면 아래까지 이어서 고리 단면을 닫는다.
+    for target in (last, inner):
+        bottom = g.points([(g.vertices[k][0], g.vertices[k][1], -5) for k in target])
+        for i in range(n):
+            g.face([last[i - 1], bottom[i - 1], bottom[i], last[i]], rock)
+        last = bottom
+    for i in range(n):
+        g.face([last[i - 1], inner[i - 1], inner[i], last[i]], rock)
     rng.setstate(state)
 
 
