@@ -15,9 +15,16 @@ constexpr auto OutputFormat = graphics::PixelFormat::RGBA8UnormSrgb;
 constexpr LogCategory LogDisplay{"Breakwater.Display"};
 
 // 설정 스냅샷은 게임 스레드에서만 읽는다. 렌더 lane에서 CVar를 다시 조회하지 않는다.
-render::RendererDesc DescribeRenderer(WorkerScheduler& scheduler) noexcept {
+render::RendererDesc DescribeRenderer(WorkerScheduler& scheduler, bool room) noexcept {
     render::RendererDesc desc;
     desc.scheduler = &scheduler;
+    if (room) {
+        // 외피를 포함한 실내 전체를 고정 투영한다. 2048² 네 장과 같은 텍셀 수다.
+        desc.shadows.fixedCenter = Vec3d(0, 0, 260);
+        desc.shadows.fixedRadius = 880;
+        desc.shadows.csmResolution = 4096;
+    }
+
     desc.frameSlots = render::DefaultFrameSlots;
     desc.volumetricFog = render::VolumetricFogSettingsFromCVars();
     return desc;
@@ -34,10 +41,10 @@ render::RendererGpuDesc DescribeGpu(render::EngineRenderResources& resources) no
 
 } // namespace
 
-Display::Display(Allocator& allocator, const render::EngineShaderHost& host) noexcept
+Display::Display(Allocator& allocator, const render::EngineShaderHost& host, bool room) noexcept
     : capture_(allocator), allocator_(allocator), host_(host), resources_(allocator),
       ui_(allocator), scheduler_(allocator),
-      scenes_(allocator, DescribeRenderer(scheduler_), DescribeGpu(resources_)),
+      scenes_(allocator, DescribeRenderer(scheduler_, room), DescribeGpu(resources_)),
       retired_(allocator), outputs_(allocator) {
 }
 

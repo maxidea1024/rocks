@@ -31,7 +31,8 @@ struct CloseDisplay {
 // 창 표면은 UI 렌더러가 소유하며, 화면 합성은 엔진의 후처리 사슬에서 직접 끝난다.
 class Display final : public rocks::render::RenderLaneProcessor {
 public:
-    Display(rocks::Allocator& allocator, const rocks::render::EngineShaderHost& host) noexcept;
+    Display(rocks::Allocator& allocator, const rocks::render::EngineShaderHost& host,
+            bool room) noexcept;
 
     // 게임 스레드에서는 LaneUiRenderer를 생성할 때만 주소를 전달한다.
     rocks::ui::UiLaneRenderer& SurfaceOwner() noexcept {

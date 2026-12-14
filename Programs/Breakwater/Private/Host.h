@@ -64,6 +64,7 @@ private:
     CameraRig camera_;
     rocks::uint32 frame_ = 0;
     double loadingSeconds_ = 0;
+    double roomBenchmarkSeconds_ = 0;
     double sampleSeconds_ = 0;
     rocks::uint32 sampleStartFrame_ = 0;
     // 제출이 승인된 프레임만 센다. 최소화와 로딩 중에는 촬영 시계가 멈춘다.

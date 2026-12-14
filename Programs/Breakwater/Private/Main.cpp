@@ -143,16 +143,17 @@ int Run(launch::ApplicationContext& context) noexcept {
         }
     }
 
-    const StringView defaults[] = {root.View(),
-                                   "--set=render.path=1",
-                                   room ? "--set=render.volumetric_fog.grid_pixel_size=10"
-                                        : "--set=render.volumetric_fog.grid_pixel_size=16",
-                                   "--set=render.voxel_gi.integration_mode=1",
-                                   "--set=render.voxel_gi.injection_multiplier=0.318309886",
-                                   "--set=render.voxel_gi.min_voxel_size=25",
-                                   "--set=render.voxel_gi.cone_max_length=2400",
-                                   "--set=render.voxel_gi.brick_pool=256",
-                                   "--set=render.voxel_gi.brick_updates_per_frame=2"};
+    const StringView defaults[] = {
+        root.View(), "--set=render.path=1",
+        room ? "--set=render.volumetric_fog.grid_pixel_size=10"
+             : "--set=render.volumetric_fog.grid_pixel_size=16",
+        "--set=render.voxel_gi.integration_mode=1",
+        "--set=render.voxel_gi.injection_multiplier=0.318309886",
+        "--set=render.voxel_gi.min_voxel_size=25", "--set=render.voxel_gi.cone_max_length=2400",
+        // 비교실은 최소 단계에서 16m, 마지막 단계에서 128m를 덮는다.
+        room ? "--set=render.voxel_gi.pages_per_axis=4" : "--set=render.voxel_gi.pages_per_axis=8",
+        room ? "--set=render.voxel_gi.brick_pool=128" : "--set=render.voxel_gi.brick_pool=256",
+        "--set=render.voxel_gi.brick_updates_per_frame=2"};
     if (!settings.Initialize(boot) || !settings.LoadFiles() ||
         !settings.ApplyCommandLine(Span<const StringView>(defaults)) ||
         !settings.ApplyCommandLine(context.Arguments()) || !settings.CompleteStartup()) {

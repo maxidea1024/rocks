@@ -1,5 +1,7 @@
 #include "Host.h"
 
+#include <cmath>
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -43,7 +45,8 @@ bool Host::Start(Engine& engine, platform::Window& window, graphics::Device& dev
                  render::EngineShaderHost& shaders) noexcept {
     constexpr uint32 InputCapacity = 512;
     window_ = &window;
-    if (!queue_.TryInitialize(InputCapacity) || !Make(allocator_, display_, allocator_, shaders) ||
+    if (!queue_.TryInitialize(InputCapacity) ||
+        !Make(allocator_, display_, allocator_, shaders, room_) ||
         !Make(allocator_, lane_, allocator_, device)) {
         return false;
     }
@@ -165,6 +168,8 @@ void Host::Control(double seconds) noexcept {
     if (room_) {
         if (input_.WasPressed(Key::R)) {
             camera_.ResetRoom();
+        } else if (input_.WasPressed(Key::Digit2)) {
+            camera_.InspectStairs();
         }
     } else if (input_.WasPressed(Key::R)) {
         camera_.Seek(0, true);
@@ -253,6 +258,31 @@ void Host::BeginFrame(Engine& engine) noexcept {
     }
 
     const bool touring = camera_.Playing();
+    if (benchmark_ && room_) {
+        // 8초 예열 뒤 12초 동안 좌우를 둘러보며 전진·후진한다. 시간 간격은 실측값이다.
+        constexpr double Warmup = 8.0;
+        constexpr double Duration = 12.0;
+        constexpr double Rate = 6.283185307179586 / Duration;
+        const double dt = engine.Time().deltaSeconds;
+        const double start = roomBenchmarkSeconds_;
+        roomBenchmarkSeconds_ += dt;
+        if (start >= Warmup && start < Warmup + Duration) {
+            const double t = (start - Warmup) * Rate;
+            const double next = math::Min(roomBenchmarkSeconds_ - Warmup, Duration) * Rate;
+            camera_.Fly(55 * (std::sin(next) - std::sin(t)),
+                        12 * (std::sin(2 * next) - std::sin(2 * t)),
+                        90 * (std::cos(t) - std::cos(next)), 0, 0);
+            Log::Info(LogHostLoop,
+                      "Room frame {Frame} delta_us {Delta} width {Width} height {Height}", frame_,
+                      static_cast<uint64>(dt * 1000000.0 + 0.5), window_->Width(),
+                      window_->Height());
+            if (roomBenchmarkSeconds_ >= Warmup + Duration) {
+                camera_.InspectStairs();
+                Log::Info(LogHostLoop, "Room benchmark complete");
+            }
+        }
+    }
+
     if (benchmark_ && touring) {
         Log::Info(LogHostLoop, "Tour frame {Frame} delta_us {Delta}", frame_,
                   static_cast<uint64>(engine.Time().deltaSeconds * 1000000.0 + 0.5));
@@ -310,15 +340,15 @@ uint32 Host::View(void* user, World&, Span<render::ViewDesc> views) noexcept {
     out.post.exposureBias = -1.0f;
     out.post.exposureLowPercent = 30.0f;
     out.post.exposureHighPercent = 98.0f;
-    out.post.bloomIntensity = 0.2f;
+    out.post.bloomIntensity = host.room_ ? 0.04f : 0.2f;
     out.post.fxaaAfterTemporal = host.room_;
     if (host.fixedExposure_) {
         out.post.exposureMethod = render::AutoExposureMethod::Manual;
         // f/2, 1/64초, ISO 100으로 EV100 8을 고정해 문 개방 전후를 비교한다.
         out.post.applyPhysicalCameraExposure = true;
         out.post.cameraFstop = 2;
-        // 비교실은 실내 그림자의 차이를 보기 위해 두 단계 더 노출한다(EV100 6).
-        out.post.cameraShutterSpeed = host.room_ ? 16 : 64;
+        // 비교실은 실내 그림자의 차이를 보기 위해 한 단계 더 노출한다(EV100 7).
+        out.post.cameraShutterSpeed = host.room_ ? 32 : 64;
         out.post.cameraIso = 100;
         out.post.exposureBias = 0;
     }

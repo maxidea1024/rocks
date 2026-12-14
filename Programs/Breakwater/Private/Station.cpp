@@ -166,12 +166,13 @@ Result<void> Lighting(World& world, ObjectHandle& fogHandle, bool room) noexcept
                 }
             }
 
-            // 낮게 비치는 해가 얇은 셔터 패킹을 지나지 않도록 깊이와 경사 보정을 줄인다.
-            if (auto bias = value.SetShadowBias(0.12f); !bias) {
+            // 비교실은 비스듬한 계단 면에서 PCF 이웃이 자기 면을 가리지 않게 보정한다.
+            // 관측소에서는 얇은 셔터 패킹 때문에 작은 보정값을 유지한다.
+            if (auto bias = value.SetShadowBias(room ? 0.45f : 0.12f); !bias) {
                 return bias;
             }
 
-            if (auto slope = value.SetShadowSlopeBias(0.12f); !slope) {
+            if (auto slope = value.SetShadowSlopeBias(room ? 0.6f : 0.12f); !slope) {
                 return slope;
             }
 

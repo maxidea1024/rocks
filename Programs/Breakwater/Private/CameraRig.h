@@ -23,6 +23,11 @@ public:
         view_ = {-425, -15, 166, 2, 0, 88};
     }
 
+    void InspectStairs() noexcept {
+        Seek(0);
+        view_ = {125, -110, 204, -17, 84, 86};
+    }
+
     const Shot& View() const noexcept {
         return view_;
     }
