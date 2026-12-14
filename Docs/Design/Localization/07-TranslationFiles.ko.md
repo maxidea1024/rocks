@@ -155,18 +155,18 @@ text-sync는 결정적이다(같은 입력 → 같은 파일 byte). 개발자가
 
 번역자는 언어 하나를 파일 하나로 받는다. 모듈·에셋·메타데이터로 흩어진 JSON5를 찾아다니지 않는다.
 
-`RocksCommandlet text-export --culture ko [--format po|xliff|csv] [--only new,needs-review] [--group area|module] --out <파일>`
+`RocksCommandlet text-export --culture=ko --out=<파일> [--format=po|xliff|csv] [--only=todo]`(인자 규칙은 "LZ3j 구현 규칙")
 
 - **PO**(기본, gettext): UE도 번역자 교환에 쓰는 형식이다(`Config/Localization/PortableObjectExport.ini`, `Developer/Localization/Public/PortableObjectFormatDOM.h`). UE 프로젝트를 해 본 업체와 Poedit·Weblate·Crowdin·Lokalise가 바로 읽는다.
   - 항목마다 `msgctxt`에 키, `msgid`에 원문, `msgstr`에 번역.
-  - `#.` 추출 주석에 메모·인자(`Count: number`)·글자 수 한도(`MaxChars: 8`), `#:` 참조에 쓰인 자리(코드 `파일:행`, 에셋 경로·필드, 최대 5개).
+  - `#.` 추출 주석에 메모·인자(`arg Count: number`)·글자 수 한도(`MaxChars: 8`), `#:` 참조에 쓰인 자리(코드 `파일:행`, 최대 5개 — 차례와 표기는 "LZ3j 구현 규칙"). 에셋 문구(경로·필드)의 쓰인 자리는 에셋 단계(LZ5)에서 더한다.
   - 낡은 항목은 `#, fuzzy`와 `#| msgid "옛 원문"`(이전 원문)으로 낸다. 번역자 도구가 차이를 보여 준다.
   - gettext 복수형 문법(`msgid_plural`)은 쓰지 않는다. ICU 복수형을 `msgid`·`msgstr` 안에 그대로 둔다(UE와 같다).
-- **XLIFF**(전문 번역 도구용): 판은 LZ3에서 대상 도구(Trados·memoQ·Phrase 중 실제로 쓸 것)의 지원을 확인해 1.2·2.0 중 고른다. 2.0이면 글자 수 한도는 Size and Length Restriction 모듈(`slr`, 코드포인트 profile), 문맥은 `<note category="...">`, 낡은 항목은 `state="initial"`과 옛 원문·옛 번역 note.
+- **XLIFF**(전문 번역 도구용): 1.2다(LZ3j 결정 — 도구 지원이 가장 넓다). 글자 수 한도는 `maxwidth`·`size-unit="char"`, 문맥은 `<note from="developer">`, 낡은 항목은 `state="needs-review-translation"`과 `<alt-trans>`의 옛 원문·옛 번역.
 - **CSV**(표 계산기용, 작은 팀): 열은 `key, area, source, translation, state, note, args, maxChars, used, previousSource, base`. UTF-8 BOM과 CRLF로 써서 Excel이 바로 연다.
 - **인자 자리는 보호하지 않는다.** 번역자는 원문에 없던 구조를 새로 넣어야 할 때가 있다(한국어 `{Name, josa, 을}`, 러시아어에서 원문의 `{Count}`를 plural 블록으로 펼치기). 보호 요소(`<ph>`)로 잠그면 이것을 못 한다. 대신 가져오기의 항목 검사(7.9절)가 인자 이름·문법·범주를 막는다. ICU 모드가 있는 도구(Crowdin·Lokalise)는 그 모드로 읽어도 된다.
-- **기준 지문**: 내보낼 때 항목마다 (그때의 원문 revision, 그때의 번역문 해시)를 기록한다. 번역 도구가 주석이나 모르는 속성을 버려도 잃지 않도록, 정본은 저장소의 내보내기 기록 `<루트>/Content/Localization/<언어>/Exports/<내보내기 id>.json5`다(커밋해서 가져오는 사람이 달라도 쓴다). 파일에는 내보내기 id 하나만 넣는다(PO 헤더 `X-Rocks-Export-Id`, XLIFF `<file>` 속성, CSV 첫 행 주석). 대부분의 도구가 헤더를 보존한다. 보조로 항목마다 `#. base: ...`(PO)·unit 속성(XLIFF)·`base` 열(CSV)도 넣는다. 7.9절 충돌 판정에 쓴다.
-- `--only new,needs-review`로 할 일만 내보낸다. 기본은 그 언어의 전부다.
+- **기준 지문**: 내보낼 때 항목마다 (그때의 원문 revision, 그때의 번역문 해시)를 기록한다. 번역 도구가 주석이나 모르는 속성을 버려도 잃지 않도록, 정본은 저장소의 내보내기 기록 `<루트>/Content/Localization/<언어>/Exports/<내보내기 id>.json5`다(커밋해서 가져오는 사람이 달라도 쓴다). 파일에는 내보내기 id 하나만 넣는다(PO 헤더 `X-Rocks-Export-Id`, XLIFF `<file>` 속성, CSV 첫 행 주석). 대부분의 도구가 헤더를 보존한다. 보조로 항목마다 `#. rocks-base: ...`(PO)·unit 속성(XLIFF)·`base` 열(CSV)도 넣는다. 7.9절 충돌 판정에 쓴다.
+- `--only=todo`(또는 상태 이름 목록)로 할 일만 내보낸다. 기본은 그 언어의 전부다.
 
 `RocksCommandlet text-import <파일> --culture ko [--apply]`
 
@@ -245,6 +245,74 @@ text-sync는 결정적이다(같은 입력 → 같은 파일 byte). 개발자가
   - 표(표준 출력): 언어마다 `text-status <언어>` 줄, 머리 줄, 영역 줄(영역 byte 순), 합계 줄(영역 이름 `(total)` — 괄호는 키 문법 밖이라 영역 이름과 겹치지 않는다)이고 언어 사이에 빈 줄 하나다. 열은 `area total translated reviewed stale unaccepted new rejected words todo`, 사이는 공백 둘, `area`는 왼쪽 정렬(그 언어 표의 머리 `area`·영역 이름·`(total)` 가운데 가장 긴 폭), 수는 오른쪽 정렬(머리와 값 가운데 가장 긴 폭)이고 줄 끝 공백은 없다. 원문이 없으면 합계 줄만(모두 0)이다. 언어가 하나도 없으면(폴더 없음·`--culture` 없음) 표준 출력에 "text-status: no cultures to report" 한 줄이다.
   - CSV(표준 출력): 머리 `culture,area,total,translated,reviewed,stale,unaccepted,new,rejected,words,todo` 한 번(첫 언어를 읽은 뒤 — 원문 합치기 실패면 표준 출력은 비어 있다), 언어마다 영역 줄과 합계 줄(`(total)`), LF, BOM 없음(언어 태그·영역은 따옴표가 필요 없는 글자다). 언어가 없으면 머리만이다.
   - 진단은 종료 코드를 바꾸지 않는다(현황 보고). 종료 0·1(루트 깊이 초과·원문 합치기 실패·IO·할당)·2(사용법). 둘째 언어부터 IO·할당 실패면 앞 언어의 표·CSV 줄은 이미 나가 있다(종료 1이 그 출력을 믿지 말라는 뜻이다).
+
+**LZ3j 구현 규칙**(`text-export`·`text-import` — LZ3j1–LZ3j5, 7.5·7.9절).
+
+- **결정**(12장):
+  - XLIFF는 1.2다. Trados·memoQ·Phrase·Crowdin·Lokalise·Weblate가 모두 읽고 쓴다. 2.0은 도구마다 지원이 고르지 않다. 1.2의 대응은 이렇다:
+    - 글자 수 한도 → `<trans-unit maxwidth="N" size-unit="char">`
+    - 문맥 → `<note from="developer">`
+    - 낡음 → `state="needs-review-translation"`과 `<alt-trans>`의 옛 원문·옛 번역
+  - `.xlsx`는 만들지 않는다. CSV(BOM·CRLF)를 Excel이 바로 열고, xlsx는 zip·XML 쓰기와 셀 서식 문제만 더한다.
+  - `--group`은 없앤다. 항목은 키 byte 순이라 영역별로 모이고, 모듈은 참조(`#:` 파일 경로)로 보인다.
+- **내보내기 상태**: 원문마다 하나를 고른다(text-status 분류에서 translated를 `needs-review`와 나눈 일곱).
+  - `translated`·`reviewed`·`needs-review`(`Current`이고 `state: needs-review`)·`stale`·`unaccepted`·`new`·`rejected`.
+  - `--only=<상태>,…`가 이 이름을 받는다. `todo`는 `translated`·`reviewed`를 뺀 다섯이다.
+  - 기본은 전부다. 모르는 이름·빈 목록·빈 이름(`new,`)·같은 상태 두 번은 사용법 오류다. 겹치는 이름(`todo,new` — `new`가 `todo`에 든다)도 같은 상태 두 번이다.
+- **내보내기 기록**(LZ3j1). `<기록 루트>/Content/Localization/<언어>/Exports/<id>.json5`.
+  - 기록 루트는 그 언어 폴더가 있는 루트 가운데 첫째다. 차례는 프로젝트(`--project`가 있을 때) → 엔진 → 나머지 루트(루트 순)다.
+  - 어느 루트에도 언어 폴더가 없으면 오류 줄 `text-export: error: no root has the culture folder <태그>; …`를 내고 종료 1이다. 내보내기는 언어를 더하지 않는다(폴더가 생기면 실행 중 언어 목록·text-sync가 그 언어를 쓰기 시작한다). `Exports` 폴더만 없으면 만든다.
+  - 형식: `{ format: 1, culture: "<태그>", id: "<id>", date: "<YYYY-MM-DD>", texts: { "<키>": { sourceRevision: "<16 hex>", translation: "<8 hex 또는 빈 값>" } } }`.
+    - `translation`은 내보낼 때 저장소 번역문의 `TextAcceptanceHash`다. 번역문이 없으면(`new`, 필드 거부) 빈 값이다.
+    - 키는 byte 순이고, 내보낸 항목만 담는다.
+  - `id`는 `<YYYYMMDD>-<8 hex>`다. 8 hex는 id 줄을 뺀 기록 내용(format·culture·date·texts를 쓴 byte)의 `TextAcceptanceHash`다. 같은 날 같은 내용이면 같은 id·같은 파일이 된다(다시 써도 byte가 같다).
+  - 같은 이름의 기록이 이미 있고 byte가 다르면(해시 충돌) 덮어쓰지 않는다. 오류 줄 `text-export: error: the export record <경로> already exists with other content (id collision); nothing was exported`를 내고 종료 1이다(아무것도 쓰지 않는다).
+  - 실행 중 읽기·text-sync·검사용 읽기는 언어 폴더 바로 아래 `.json5`만 읽으므로 `Exports` 폴더를 보지 않는다(시험으로 확인).
+  - 커밋하는 파일이다. 가져오는 사람이 달라도 같은 기준을 쓴다.
+- **text-export**(LZ3j1 — `RunTextExportCommand`, `LocalizationTools/TextExportCommandlet.h`).
+  - 사용법: `text-export --culture=<태그> --out=<파일> [--format=po|xliff|csv] [--only=<상태>,…] [--date=YYYY-MM-DD] [--root=] [--project=]`.
+    - `--culture`·`--out`은 필수다. `--culture`는 정규화하고, 틀리거나 `en`이면 사용법 오류다.
+    - `--format` 기본은 `po`다. `xliff`는 LZ3j4, `csv`는 LZ3j3이 될 때까지 "not supported yet" 사용법 오류다.
+    - `--date`는 text-sync와 같은 검사다(없으면 오늘).
+  - 읽기:
+    - 코드 문구를 모은다(`Collect` — text-check와 같다). 쓰인 자리는 코드에서 얻는다(메모는 `args`·`maxChars`처럼 원문 언어 파일에서).
+    - lexer 오류·루트 깊이 초과가 있으면 내보내지 않는다(종료 1 — 쓰인 자리·메모가 빠진 파일을 주지 않는다).
+    - `InspectCultureFiles`(모든 루트)로 원문과 언어 항목을 읽고 진단을 낸다. 진단은 종료 코드를 바꾸지 않는다(text-check 몫).
+    - 원문 합치기 실패는 text-status와 같은 오류 줄을 내고 종료 1이다.
+    - 원문의 `note`·`args`·`maxChars`는 검사용 읽기 결과(`TextSourceInspection` — LZ3j1에서 `maxChars`·`args`·`note`를 더한다)에서 얻는다. 원문 언어 파일이 정본이다. 같은 키를 원문 파일 여럿이 정의하면(원문·`args`·`maxChars`가 같아 합친 것) 메모는 첫 정의(루트 순)의 것이다. 메모는 합치기 조건이 아니다(번역 결과를 바꾸지 않는다).
+  - 항목: 원문마다 하나, 키 byte 순이다. 내보내기 상태가 `--only`에 든 것만 넣는다. 넣을 항목이 없어도 파일과 기록을 쓴다(빈 내보내기도 id가 있다).
+  - 쓰기: 기록을 쓴 뒤 `--out` 파일을 쓴다(둘 다 `WriteFileAtomically`). `--out`은 명령을 부른 폴더 기준이다(절대 경로면 그대로, `\`는 `/`로 읽는다).
+    - `--out`의 폴더는 있어야 한다. 없으면 읽기 전에 오류 줄 `text-export: error: the folder of --out does not exist: <폴더>`를 내고 종료 1이다(기록도 쓰지 않는다).
+    - 기록을 쓴 뒤 `--out` 쓰기가 IO로 실패하면 기록은 남는다(같은 날 다시 내보내면 같은 id라 그대로 쓰인다).
+  - 출력: 표준 출력에 `text-export <언어>: <N> texts to <out> (export <id>)`. 종료 0·1(위 실패·IO)·2(사용법).
+- **PO 쓰기**(LZ3j1).
+  - 파일: UTF-8(BOM 없음)·LF.
+  - 머리 항목(`msgid ""`·`msgstr` 여러 줄): `Project-Id-Version: Rocks`, `Language: <태그의 - 를 _ 로>`(gettext 꼴 — `pt_BR`), `MIME-Version: 1.0`, `Content-Type: text/plain; charset=UTF-8`, `Content-Transfer-Encoding: 8bit`, `X-Generator: Rocks text-export`, `X-Rocks-Export-Id: <id>`.
+  - 항목마다 차례대로:
+    1. `#. ` 메모 줄들(메모의 줄마다 — 빈 줄은 `#.`).
+    2. 인자마다 `#. arg <이름>: <number|text>`(원문 `args` 선언 순).
+    3. `#. MaxChars: <N>`(한도가 있을 때).
+    4. `#. rocks-state: <내보내기 상태>`.
+    5. 발견마다 `#. <error|warning>: <메시지>`(검사용 읽기의 발견 — 메시지의 줄마다).
+    6. `#. rocks-base: <16 hex> <8 hex 또는 ->`(보조 지문).
+    7. `#: <경로>:<행>` 쓰인 자리. 저장소·프로젝트 기준 상대 경로이고 경로·행 순으로 최대 5개, 같은 자리는 한 번이다. 경로에 공백 문자(공백·탭·줄바꿈 등)가 있으면 gettext가 나누므로 `#: ` 대신 `#. used: <경로>:<행>`로 쓴다.
+    8. `#, fuzzy`: 상태가 `needs-review`·`stale`·`unaccepted`·`rejected`이고 번역문이 있을 때.
+    9. `#| msgid "<translatedFrom>"`: 번역문의 `translatedFrom`이 비어 있지 않고 지금 원문과 다를 때(낡은 번역·낡은 원문 위에서 고친 것). 여러 줄이면 이어지는 줄도 `#| "…"`다.
+    10. `msgctxt "<키>"`, `msgid "<원문>"`, `msgstr "<번역문 — 없으면 빈 값>"`.
+  - 기계 판독 라벨(`rocks-state`·`rocks-base`)은 `rocks-`를 붙여 메모 줄과 나눈다. 인자 줄은 `arg `로 시작한다(인자 이름은 대문자로 시작하므로 소문자 라벨과도 겹치지 않는다). 라벨은 `TextPoFormat.h`의 상수이고 text-import가 같은 상수를 읽는다.
+  - 문자열 이스케이프: `\\`·`\"`·`\n`·`\t`·`\r`이고, 그 밖의 제어 문자와 DEL은 `\ooo`(8진 세 자리)다. 줄바꿈이 끝이 아닌 자리에 있으면 첫 줄을 `""`로 두고 줄바꿈마다 한 줄로 나눈다(gettext 관례).
+  - 주석 줄(`#.`)은 줄바꿈에서 나누고, 탭을 뺀 제어 문자와 DEL을 `\ooo`로 쓴다(단독 `\r`이 범용 줄바꿈 도구에서 줄을 나누지 않게). 주석 안의 `\`는 그대로다.
+  - 항목 사이는 빈 줄 하나다. 결정적이다(같은 입력 → 같은 byte).
+  - 도구 호환은 LZ3j5에서 확인한다: `msgfmt -c` 머리 경고(`PO-Revision-Date`·`Last-Translator`·`Language-Team`), 문자 체계 태그의 `Language`(`zh-Hant` → 지금 `zh_Hant`, gettext 관례는 `@` 변이), polib의 `\ooo` 처리, msgid·msgstr 끝 `\n` 불일치(`msgfmt -c` 오류 — 항목 검사가 막는지).
+- **text-import**(LZ3j2부터 — PO). 7.5·7.9절 규칙을 이렇게 정한다(상세는 LZ3j2 스펙에서 먼저 쓴다):
+  - 기준 지문을 찾는 순서는 셋이다.
+    1. `X-Rocks-Export-Id`로 모든 루트의 `Exports/<id>.json5`를 찾는다.
+    2. 없으면 항목의 마지막 `#. rocks-base:` 줄 가운데 `<16 hex> <8 hex 또는 ->` 꼴인 것을 쓴다.
+    3. 둘 다 없으면 "기준 모름"이다(`--trust-unbased`면 지금 저장소를 기준으로 본다).
+  - 검토 표지가 쓸지 말지를 정한다(PO `#, fuzzy`, XLIFF `state`, CSV `state` 열).
+    - 표지가 "검토 안 됨"이면 쓰지 않는다.
+    - 낡은 번역을 손대지 않고 표지만 지운 것은 번역자의 확정이다(7.5절).
+    - 도구가 표지를 버려 표지가 없는 항목(XLIFF `state` 없음·CSV `state` 빈 칸)이고, 번역문이 저장소의 낡은 번역과 같으면 "검토 안 됨"이다(LD4).
 
 ### 7.8 번역 미리보기
 
