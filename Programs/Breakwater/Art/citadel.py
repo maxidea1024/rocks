@@ -620,7 +620,7 @@ courts = []
 
 def land():
     # 거리와 집 앞마당은 지형 자체의 재질을 바꿔 경사면에서도 표면이 겹치지 않는다.
-    coords = list(range(-110, -87, 2)) + [i * 0.65 for i in range(-133, 113)] + list(range(74, 111, 2))
+    coords = list(range(-110, -69, 2)) + [i * 0.84 for i in range(-82, 48)] + list(range(41, 111, 2))
     rows = []
     for y in coords:
         rows.append(g.points([(x, y, elevation(x, y)) for x in coords]))
@@ -648,38 +648,48 @@ def land():
 
 
 def bridge():
-    # 볼트의 속면과 그 위 석조 스팬을 단면별로 잇는다.
+    # 내측 아치와 그 위 석벽을 한 단면으로 잇는다. 단면 사이의 내부 면은 만들지 않는다.
     for i in range(3):
-        x = 0.4 + i * 11
-        for k in range(22):
-
-            def edge(t):
-                return x + 4.9 * cos(t), 0.18 + 4.08 * sin(t)
-
-            a, b = edge(pi * k / 22), edge(pi * (k + 1) / 22)
-            ring = [(b[0], -39, b[1]), (a[0], -39, a[1]), (a[0], -39, 4.99), (b[0], -39, 4.99)]
-            prism(ring, (0, 4, 0), stone)
-            ring = [
-                (b[0], -39.16, b[1]),
-                (a[0], -39.16, a[1]),
-                (x + (a[0] - x) * 1.106, -39.16, a[1] + 0.48),
-                (x + (b[0] - x) * 1.106, -39.16, b[1] + 0.48),
-            ]
-            prism(ring, (0, 4.32, 0), ashlar if k % 4 else stone)
+        center = 0.4 + i * 11
+        previous = None
+        for k in range(25):
+            t = pi * k / 24
+            x = center - 4.9 * cos(t)
+            z = 0.18 + 4.08 * sin(t)
+            rim = z + 0.48
+            row = g.points(
+                [
+                    (x, -39, 4.99),
+                    (x, -39, rim),
+                    (x, -39.16, rim),
+                    (x, -39.16, z),
+                    (x, -34.84, z),
+                    (x, -34.84, rim),
+                    (x, -35, rim),
+                    (x, -35, 4.99),
+                ]
+            )
+            if previous is not None:
+                for j in range(7):
+                    m = stone if j in (0, 6) else ashlar if k % 4 else trim
+                    g.face([previous[j], previous[j + 1], row[j + 1], row[j]], m)
+            previous = row
     for i in range(4):
         x = -5.1 + i * 11
-        block(x, -37, 2, 1.24, 4.8, 6, damp)
+        block(x, -37, 2.195, 1.2, 4.8, 5.59, damp)
         lathe(x, -37, [(-1, 2.98), (1, 2.74), (2.33, 2.35)], damp, 8, False)
         for s in (-1, 1):
             block(x, -37 + s * 2, 5.67, 1, 1, 1.54, stone)
             block(x, -37 + s * 2, 6.49, 1.21, 1.21, 0.18, trim)
             lantern(x, -37 + s * 2, 6.57)
-    block(11.4, -37, 5, 34, 4, 0.24, road)
+    block(11.4, -37, 5.055, 34.2, 4.166, 0.13, road)
     for s in (-1, 1):
-        block(11.4, -37 + s * 2, 5.51, 34, 0.47, 0.91, stone)
-        block(11.4, -37 + s * 2, 6, 34, 0.58, 0.12, trim)
+        for i in range(3):
+            x = 0.4 + i * 11
+            block(x, -37 + s * 2, 5.53, 10, 0.47, 0.82, stone)
+            block(x, -37 + s * 2, 6, 10, 0.58, 0.12, trim)
         for j in range(13):
-            block(11.4 + s * (17.3 + 0.63 * j), -37, 3.65 - 0.16 * j, 0.63, 4, 2.92, road)
+            block(11.4 + s * (17.415 + 0.63 * j), -37, 3.65 - 0.16 * j, 0.63, 4, 2.92, road)
 
 
 def lump(x, y, z, w, d, h, m, n=9, rough=0.17, smooth=False):
