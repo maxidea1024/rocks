@@ -344,6 +344,13 @@ uint32 Host::View(void* user, World&, Span<render::ViewDesc> views) noexcept {
     out.post.exposureHighPercent = 98.0f;
     out.post.bloomIntensity = host.room_ ? 0.04f : 0.2f;
     out.post.fxaaAfterTemporal = host.room_;
+    if (host.room_) {
+        // 고정 노출에서 햇빛을 받는 디딤판과 그늘진 가구의 명암을 함께 보존한다.
+        out.post.filmSlope = 0.69f;
+        out.post.filmToe = 0.50f;
+        out.post.filmWhiteClip = 0.02f;
+    }
+
     if (host.fixedExposure_) {
         out.post.exposureMethod = render::AutoExposureMethod::Manual;
         // f/2, 1/64초, ISO 100으로 EV100 8을 고정해 문 개방 전후를 비교한다.
