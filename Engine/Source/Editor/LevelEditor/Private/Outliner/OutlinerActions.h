@@ -8,6 +8,7 @@
 #include <Core/Text/String.h>
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
+#include <Object/AssetId.h>
 
 namespace rocks::editor {
 
@@ -123,6 +124,28 @@ public:
     static Result<void> AttachCandidates(Allocator& allocator, World& world, ObjectHandle level,
                                          Span<const ObjectHandle> selected, StringView filter,
                                          Array<OutlinerAttachCandidate>& out) noexcept;
+
+    // 고른 Actor가 참조하는 에셋을 out에 쓴다(36.3절 20 — UE
+    // GetReferencedAssetsForEditorSelection). selected 가운데 level(비면 영구 Level)의 Actor를 고른
+    // 차례로 보고, Actor마다 루트 Component → 나머지 Component(Actor::Components 차례) → Actor
+    // 자신의 리플렉션 값에서 null이 아닌 AssetId 값과 Soft 참조의 asset을 모은다. 유효 플래그가
+    // EditorOnly인 필드와 EditorOnly 타입 객체는 뺀다(편집기 표시용 — 참조 콘텐츠가 아니다). 처음
+    // 본 차례로 중복을 뺀다. 색인에 있는지는 보지 않는다(쓰는 쪽이 거른다).
+    //
+    // 사용 예(Asset Options 묶음):
+    //   Array<AssetId> assets(allocator);
+    //   if (OutlinerActions::ReferencedAssets(allocator, world, level, selected, assets) &&
+    //       !assets.IsEmpty()) {
+    //       ...
+    //   }
+    //
+    // 인자: allocator는 훑는 동안의 임시 값이 쓴다. selected가 비면 결과도 없다.
+    //
+    // 오류: 타입·값을 읽지 못하면 그 오류, 할당 실패는 OutOfMemory다(모두 out은 비어 있다).
+    // 게임 스레드 전용이다.
+    static Result<void> ReferencedAssets(Allocator& allocator, World& world, ObjectHandle level,
+                                         Span<const ObjectHandle> selected,
+                                         Array<AssetId>& out) noexcept;
 
     // world에서 겹치지 않는 label을 out에 쓴다(36.3절 15 — UE FActorLabelUtilities::
     // SetActorLabelUnique·SplitActorLabel). base가 다른 Actor의 보이는 이름(label, 비었으면 타입

@@ -2,6 +2,7 @@
 
 #include <Core/Delegate.h>
 #include <Core/Text/StringView.h>
+#include <Object/AssetId.h>
 
 namespace rocks::editor {
 
@@ -10,6 +11,9 @@ class PanelRegistry;
 // 패널 검사가 화면을 파일로 남기는 함수다: 셸 프레임을 그린 뒤 주 창을 캡처해 self-test 출력
 // 폴더(Saved/RocksStrata)의 fileName(PPM)에 쓴다. 실패는 Error 로그와 거짓이다.
 using PanelSelfCheckCapture = Delegate<bool(StringView fileName)>;
+// 패널 검사가 에셋 편집 창을 보는 함수다(36장 36.3절 20): id의 창이 열렸는지 답하거나, 그 창을
+// 닫고 셸 프레임을 그린다(닫으면 참). 셸 에셋 창(ShellAssetWindows)이 없으면 거짓이다.
+using PanelSelfCheckAssetEditor = Delegate<bool(AssetId asset)>;
 
 // 셸 self-test가 확장 패널 검사(PanelSelfCheck)에 넘기는 문맥이다(Docs/Design/RocksStrata
 // 23-AssetImport.ko.md 23.5절 세부 6).
@@ -31,6 +35,10 @@ struct PanelSelfCheckContext {
     // `--self-test-type=<이름>`). 비면 게임 타입 검사를 하지 않는다. 셸 self-test가 끝날 때까지
     // 산다.
     StringView selfTestType{};
+    // 에셋 편집 창이 열렸는지·닫기다(36장 36.3절 20 — Outliner Edit 검사가 연 창을 뒤 검사 전에
+    // 닫는다). 비어 있으면 그 검사를 하지 않는다.
+    PanelSelfCheckAssetEditor assetEditorOpen{};
+    PanelSelfCheckAssetEditor closeAssetEditor{};
 };
 
 } // namespace rocks::editor
