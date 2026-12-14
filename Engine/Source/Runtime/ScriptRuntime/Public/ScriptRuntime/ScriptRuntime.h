@@ -19,6 +19,9 @@ struct ScriptEventBlock;
 class ScriptEventLinks;
 struct ScriptSharedModule;
 struct ScriptValueRevision;
+struct ScriptReloadStep;
+struct ScriptRegistrationHolder;
+enum class ScriptHolderKind : uint8;
 class ScriptTraceRecorder;
 } // namespace detail
 
@@ -526,6 +529,7 @@ private:
     friend struct detail::ScriptClassOps;
     friend struct detail::ScriptEventOps;
     friend struct ScriptLifecycleEntry;
+    friend class ScriptTypeShare;
 
     // 붙은 instance의 host 상태다(VM Ref 값으로 찾는다): 클래스 기록, 바뀐 필드(attach 때 그 클래스
     // 사슬의 필드 수만큼 잡는다 — hook은 할당하지 않는다), 대기열에 있는지.
@@ -641,10 +645,34 @@ private:
     Result<void> ReplaceObjectRevision(ObjectHandle object, const TypeLease& revision) noexcept;
     // R2 reload(32.7절 b-D2–b-D5 — ScriptReload.cpp): 등록 서명이 바뀐 모듈 표시 r2와 묶음 새
     // revision linkedFor(묶음 밖은 null)로 클래스를 준비·적용·확정한다. plan 세우기·VM 적용도 한다.
+    // 공유 요청(32.22절 b5-D3)이면 step이 있고 joins가 모듈마다 합류인지다(VM 적용 진행 문이 다음
+    // runtime을 부른다).
     Result<void> ReloadClasses(Span<const uint8> r2, Span<sparks::VmLinkedModule* const> linkedFor,
                                Span<const sparks::VmReloadModule> pairs,
                                sparks::VmReloadExecutions executions, ScriptReloadReport& report,
-                               StringBuilderBase& reason) noexcept;
+                               StringBuilderBase& reason, const detail::ScriptReloadStep* step,
+                               Span<const uint8> joins) noexcept;
+    // ReloadModules의 본문이다. step이 있으면 공유 요청의 사슬 자리다(32.22절 b5-D3): 거부 로그와
+    // 끝 정리(SettleReload)는 요청이 맡고, 바뀐 것이 없어도 다음 runtime을 부른다.
+    Result<ScriptReloadReport> ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules,
+                                               sparks::VmReloadExecutions executions,
+                                               StringBuilderBase& reason,
+                                               const detail::ScriptReloadStep* step) noexcept;
+    // VM 적용 진행 문(context는 detail::ScriptReloadStep)이다: 사슬의 다음 runtime을
+    // reload한다(마지막 이면 None).
+    static ErrorCode ProceedReload(void* context) noexcept;
+    // reload 끝 정리다(옛 revision·기록 놓기, Tick·Start 알림 — 32.4절 a-D5, 32.9절 b2-D4).
+    // revised는 TypeRegistry revision을 바꿨을 수 있는지다(회수와 옛 기록 놓기).
+    void SettleReload(ScriptReloadReport& report, bool revised) noexcept;
+    // id 타입의 TypeRegistry 등록을 쥔 기록을 찾는다(32.22절 b5-D4 — 이 runtime, 공유 객체의 다른
+    // runtime, 고아 순). 없으면 거짓이다(계약 위반).
+    bool FindHolder(TypeId id, detail::ScriptHolderKind kind,
+                    detail::ScriptRegistrationHolder& out) noexcept;
+    // 확정에서 lead의 새 기록이 등록을 넘겨받는다(b5-D4): 고아 보유 기록은 이 runtime의 retired
+    // 목록으로 옮기고(옛 revision — 그 함수표 context다, 회수되면 놓는다), 다른 runtime의 기록은
+    // 등록 표지를 내린다. 자기 기록은 할 일이 없다. retired 자리는 미리 잡았다.
+    void AdoptHolder(const detail::ScriptRegistrationHolder& holder, detail::ScriptHolderKind kind,
+                     uint32 revision) noexcept;
 
     Allocator* allocator_;
     // 만든 Registry의 TypeRegistry다(BindRegistry가 같은지 본다 — 클래스 등록이 여기 있다).

@@ -16,7 +16,141 @@ namespace {
 
 constexpr LogCategory LogScriptClassLeave{"ScriptRuntime"};
 
+// list에서 id 등록을 쥔 기록을 찾아 out에 둔다(28장 32.22절 b5-D4).
+template <typename Record>
+bool ShareHolderIn(Array<UniquePtr<Record>>& list, TypeId id,
+                   detail::ScriptRegistrationHolder& out) noexcept {
+    for (UniquePtr<Record>& record : list) {
+        if (record->id == id && record->registration) {
+            out.token = &record->token;
+            out.registration = &record->registration;
+            out.record = record.Get();
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// list에서 record를 꺼낸다(없으면 null — 계약 위반).
+template <typename Record>
+UniquePtr<Record> ShareTakeOrphan(Array<UniquePtr<Record>>& list, const void* record) noexcept {
+    for (usize at = 0; at < list.Size(); ++at) {
+        if (list[at].Get() == record) {
+            UniquePtr<Record> taken = Move(list[at]);
+            static_cast<void>(list.TryRemoveAt(at));
+            return taken;
+        }
+    }
+
+    return UniquePtr<Record>();
+}
+
 } // namespace
+
+bool ScriptRuntime::FindHolder(TypeId id, detail::ScriptHolderKind kind,
+                               detail::ScriptRegistrationHolder& out) noexcept {
+    out = detail::ScriptRegistrationHolder{};
+    const auto search = [&](ScriptRuntime& runtime) noexcept {
+        switch (kind) {
+        case detail::ScriptHolderKind::Class:
+            return ShareHolderIn(runtime.classes_, id, out);
+        case detail::ScriptHolderKind::Struct:
+            return ShareHolderIn(runtime.structs_, id, out);
+        case detail::ScriptHolderKind::Enum:
+            return ShareHolderIn(runtime.enums_, id, out);
+        }
+
+        return false;
+    };
+    if (search(*this)) {
+        out.own = true;
+        return true;
+    }
+
+    for (const ScriptTypeShare::Slot& slot : share_->slots_) {
+        if (slot.runtime != nullptr && slot.runtime != this && search(*slot.runtime)) {
+            return true;
+        }
+    }
+
+    for (const UniquePtr<detail::ScriptSharedModule>& module : share_->modules_) {
+        bool found = false;
+        switch (kind) {
+        case detail::ScriptHolderKind::Class:
+            found = ShareHolderIn(module->classes, id, out);
+            break;
+        case detail::ScriptHolderKind::Struct:
+            found = ShareHolderIn(module->structs, id, out);
+            break;
+        case detail::ScriptHolderKind::Enum:
+            found = ShareHolderIn(module->enums, id, out);
+            break;
+        }
+
+        if (found) {
+            out.orphanModule = module.Get();
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void ScriptRuntime::AdoptHolder(const detail::ScriptRegistrationHolder& holder,
+                                detail::ScriptHolderKind kind, uint32 revision) noexcept {
+    if (holder.own) {
+        return;
+    }
+
+    if (holder.orphanModule == nullptr) {
+        *holder.registration = false;
+        return;
+    }
+
+    // 고아 기록은 옛 revision의 함수표 context다 — 그 revision이 회수되면 놓는다. struct의 host
+    // 배치는 떠난 runtime의 것이라 이 runtime이 은퇴시키지 않는다(자기 lease는 놓아 회수되게 한다).
+    detail::ScriptSharedModule& module = *holder.orphanModule;
+    bool taken = false;
+    switch (kind) {
+    case detail::ScriptHolderKind::Class:
+        if (auto record = ShareTakeOrphan(module.classes, holder.record); record) {
+            static_cast<void>(retiredClasses_.TryPushBack(
+                RetiredClass{Move(record), revision, false})); // 예약했다
+            taken = true;
+        }
+
+        break;
+    case detail::ScriptHolderKind::Struct:
+        if (auto record = ShareTakeOrphan(module.structs, holder.record); record) {
+            detail::ReleaseScriptStructSelfLeases(*record);
+            record->hostLayout = ScriptHost::NoStructLayout;
+            RetiredValue retired;
+            retired.id = record->id;
+            retired.revision = revision;
+            retired.structRecord = Move(record);
+            static_cast<void>(retiredValues_.TryPushBack(Move(retired))); // 예약했다
+            taken = true;
+        }
+
+        break;
+    case detail::ScriptHolderKind::Enum:
+        if (auto record = ShareTakeOrphan(module.enums, holder.record); record) {
+            RetiredValue retired;
+            retired.id = record->id;
+            retired.revision = revision;
+            retired.enumRecord = Move(record);
+            static_cast<void>(retiredValues_.TryPushBack(Move(retired))); // 예약했다
+            taken = true;
+        }
+
+        break;
+    }
+
+    if (!taken) {
+        platform::Fatal("A Sparks orphan registration holder left its shared module");
+    }
+}
 
 void ScriptRuntime::RollbackEnums(usize first) noexcept {
     TypeRegistry& types = *types_;

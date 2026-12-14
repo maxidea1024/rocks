@@ -533,3 +533,17 @@
 - **등록 보유 기록 찾기(b5-D4)**는 쓰는 곳(EI6b5c)과 함께 넣는다.
 - 결과: Script 337, ScriptWorld 97 통과.
 - 다음: EI6b5c(공유 요청·합류 모드·중첩 적용).
+
+### 32.25 EI6b5c 구현 — 공유 요청·합류·중첩 적용(개정 259)
+
+2026-12-15 구현. b5-D1·D3·D4대로이고, 아래를 정했다.
+
+- **lead는 모듈 단위:** 모듈마다 그 경로를 넣은 첫 runtime(자리 순)이 lead다(b5-D3의 "첫 runtime"을 모듈별로 좁혔다 — runtime마다 모듈 집합이 달라도 된다). runtime 본문(`ReloadModulesIn`)이 사슬 앞 runtime의 `modules_` 경로로 모듈마다 합류 표지(`joins`)를 만들고, 값 타입 준비(`ScriptValueRevision::Joins`)·클래스 준비(`ScriptRevisionStage::Joins`)가 그것을 본다.
+- **사슬(`detail::ScriptReloadChain`):** 공유 요청이 runtime(자리 순)마다 고른 모듈(`modules`·`starts`)·보고 칸(`reports`)·lead가 바꾼 타입의 옛 revision(`revised` — 합류 runtime이 옛 기록을 그 번호로 retired에 둔다)을 쥔다. VM 진행 문 context는 `ScriptReloadStep`(사슬·자리)이고 `ScriptRuntime::ProceedReload`가 다음 runtime의 본문을 부른다. 바뀐 것이 없는 runtime도 다음을 부른다.
+- **보유 기록(b5-D4):** `FindHolder`가 이 runtime → 공유 객체의 다른 runtime → 고아 순으로 `registration` 기록을 찾는다(없으면 InvalidArgument — 계약 위반). lead는 바뀐 클래스·값 타입의 `RegisterRevision`과 지운 타입의 `Unregister`에 그 token을 쓰고, 되돌리면 돌아온 token을 그 기록에 쓴다. 확정에서 `AdoptHolder`가 고아 기록을 lead의 retired 목록으로 옮기고(struct는 자기 lease를 놓고 host 배치는 떠난 runtime 것이라 비운다) 다른 runtime 기록은 `registration`을 내린다. 지운 타입 해제가 Busy면 lead의 retired 기록이 그 token을 쥐고 프레임 끝에 다시 해제한다.
+- **합류:** 값 타입은 `AcquireValueType`으로 새 revision(새 선언 포함)을 확인하고 자기 기록·host 배치만 만든다(`registration` 거짓). 클래스는 lease를 쥐지 않고, 새 클래스는 lead가 잡은 공유 번호(`FindClass`)를 쓰며 버릴 때 놓지 않는다. TypeRegistry 단계에서는 새 revision lease만 얻는다(배치 대조는 lead가 했다). 지운 타입은 해제하지 않고 retired로만 둔다(lead가 바깥에서 나중에 해제한다).
+- **끝 정리·로그:** 사슬 안 runtime은 거부·적용 로그와 끝 정리(`SettleReload` — 옛 revision·기록 놓기, Tick·Start 알림)를 하지 않는다. 공유 요청이 모두 확정한 뒤 runtime마다 끝 정리를 하고, 한 runtime이 놓은 옛 기록이 다른 runtime 기록이 쥔 옛 revision을 풀 수 있어(합류 runtime의 옛 클래스 기록이 lead의 옛 값 타입 revision을 쥔다) 놓은 것이 없을 때까지 회수를 되풀이한다. 로그는 요청이 한 줄(적용 합계 또는 거부 사유)을 남긴다.
+- **혼자 하는 R2의 공유 거부 reason:** "'<경로>' is loaded by another runtime on the shared type registry; reload every runtime with ScriptTypeShare::ReloadModules".
+- 시험(ScriptReload): `SharedFieldRevision`(두 runtime 필드 추가·되돌림, 혼자 하는 R2 거부), `SharedRegistrationMoves`(등록 runtime이 사슬 뒤 — lead가 넘겨받고, 두 떠나기 순서 모두 타입 해제), `SharedOrphanRevision`(등록 runtime이 떠난 뒤 둘, 다시 하나와 고아), `SharedRefusalKeepsAll`(합류 runtime의 VM 계획 거부 — 모두 이전 revision, 모듈 목록 검사), `SharedValueRevision`(struct 변경·삭제, enum 변경), `SharedAllocationFailures`(struct·클래스 R2 전수). 결과: ScriptReload 24, Script 343, Sparks 419 통과.
+- 후속(리뷰 때 판단): 쓰던 struct를 지우는 R2는 옛 클래스 기록이 lease를 쥐어 해제가 늘 Busy로 미뤄지고 Error 로그가 남는다(EI6b4b2부터 — 혼자 하는 R2도 같다). 끝 정리에서 다시 해제되므로 동작은 맞다.
+- 다음: EI6b6(모듈 목록 변경).
