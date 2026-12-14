@@ -76,7 +76,7 @@ SE-R8의 파서 확장(새 kind와 Sparks 이름 키)은 LC4d에서 함께 했�
 | SE-G2 | Tag 사전과 `TagSet` | 없음 | Core·Engine 공개 헤더에 없다 | EI5 | SL 3.5절 |
 | SE-G3 | 지역화 `Text`와 catalog, `Loc` 리터럴의 컴파일 시 대조 | 컴파일러 끝 | `Loc`이 원문을 코드에 가져 catalog 사전 내보내기는 필요 없다(현지화 LD6·13장). 컴파일러는 현지화 서식 파서로 원문·인자를 대조한다(EI5b1). 실행 연결은 EI5b2–b4 | EI5 | SL 3.5절 |
 | SE-G4 | CVar 사전 내보내기와 스크립트 읽기 | 일부 | `Config` 모듈에 CVar 구현은 있다. 스크립트 노출은 함수 리플렉션 뒤(CVR8) | EI5 | CVarSystem 14.5절, SL 10.4절 |
-| SE-G5 | 물리 이벤트·`PrimitiveComponent`·`HitResult`·질의 | 일부 | 접촉 이벤트는 EI3f f3에서 끝났다. 장면 질의 `World/Physics/WorldCollision.h`가 있고 `World.Physics.Raycast`가 묶였다(ScriptRuntime 27장 31.3절). `OverlapSphere`는 EI5i3 | EI5 | SL 10.4절, LevelScript 4절 |
+| SE-G5 | 물리 이벤트·`PrimitiveComponent`·`HitResult`·질의 | 일부 | 접촉 이벤트는 EI3f f3에서 끝났다. 장면 질의 `World/Physics/WorldCollision.h`가 있고 `World.Physics.Raycast`·`OverlapSphere`가 묶였다(ScriptRuntime 27장 31.3·31.5절) | EI5 | SL 10.4절, LevelScript 4절 |
 | SE-G6 | UI `WidgetController`·WidgetAsset schema | 설계만 | UiToolkit | EI5 | SL 10.4절 |
 | SE-G7 | 유지 자원을 돌려주는 API(오디오 반복·입력 context·시퀀서 등) | 설계만 | 오디오는 [오디오 시스템](AudioSystem/03-Design/03.17-Sparks.ko.md) 3.17절이 정했다: `StartLoop`의 `LoopHandle?` null은 재생 자리를 얻지 못함, 서버·`--no-sound`는 `Ignored` 상태의 유효 핸들, 스키마에 `World.Audio.Play2D` 추가(AU3b). 입력 context·시퀀서는 해당 모듈이 없다 | EI5 | SL 7.1절 |
 | SE-G8 | 네트워크 복제·RPC | 없음 | 네트워크 모듈이 없다 | EI7 | SL 14절 |
@@ -115,7 +115,7 @@ LC8 도구가 연동 때 더할 것(작업 공간 설정 파일, headless World 
 | EI3 World bridge | `ScriptableComponent`, 수명 hook, 스크립트 단계, 이벤트 연결, 파괴·활성 지연, 격리 | SE-R2·R7, SE-C1–C4, SE-W1–W4·W8, SE-B8 | LC6 |
 | EI4 에셋·생성 | `Load`·`LoadAll`, 하드·소프트 참조, `World.Spawn(prefab, at)`, 데이터 에셋·테이블, 스트리밍 | SE-A1·A2·A3·A5, SE-W7 | LC6 |
 | EI5 게임 시스템 | 입력·Tag·`Loc`·CVar·물리·UI·오디오·게임 프레임 | 시스템별로 SE-G1–G7·G11–G13, SE-R6, SE-W6 | LC6 |
-| EI6 편집기 핫 리로드 | 저장 → compile action → 실행 중 World 적용, R3 instance 재생성 | SE-B1, SE-O2(reload), SE-A3, SE-W5, SE-G10 | LC7 |
+| EI6 편집기 핫 리로드 | 저장 → compile action → 실행 중 World 적용, R3 instance 재생성 — 계획 [ScriptRuntime](ScriptRuntime/28-EI6-Plan.ko.md) 32절(EI6a–f) | SE-B1, SE-O2(reload), SE-A3, SE-W5, SE-G10 | LC7 |
 | EI7 네트워크·저장·결정성·디버거 | `@net`·RPC·R4, `@save`, `@deterministic`, 디버거(DAP) | SE-G8·G9·G11, SE-B3·B10, SE-C6 | LC6·LC7 |
 | EI8 AOT 빌드 편입 | 생성 C++을 target 빌드에 넣는다 | SE-B2·B9 | LC9 |
 | EI9 출시 | 쿡·서명·eval 정책 | SE-A4, SE-B6·B9 | LC4 |

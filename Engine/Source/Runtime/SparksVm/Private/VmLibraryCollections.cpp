@@ -308,6 +308,74 @@ VmFaultKind ArrayReverse(C& call) noexcept {
     return VmFaultKind::None;
 }
 
+// 원소가 파괴된 객체 자리인지다(객체 원소 — Ref 1, SL 4.3절: 파괴된 원소는 자리를 남기고 null로
+// 읽힌다). 다른 원소는 거짓이다.
+bool DeadSlot(C& call, const VmBuffer* buffer, const uint64* element) noexcept {
+    return buffer->valueBank == VmRef && !VmLibrary::Alive(call, element[0]);
+}
+
+// 객체 원소 Array의 살아 있는 원소 수다(SL SD40 `AliveCount()` — `SlotCount`는 파괴된 자리를
+// 포함한 Count다).
+VmFaultKind ArrayAliveCount(C& call) noexcept {
+    if (!Fits(call)) {
+        return VmFaultKind::ContractViolation;
+    }
+
+    VmBuffer* buffer = call.Buffer(0);
+    uint64 alive = 0;
+    if (buffer != nullptr) {
+        const uint32 stride = Stride(buffer);
+        for (uint32 element = 0; element < buffer->count; ++element) {
+            alive += DeadSlot(call, buffer, Slots(buffer) + uint64(element) * stride) ? 0 : 1;
+        }
+    }
+
+    call.s[0] = alive;
+    return VmFaultKind::None;
+}
+
+// 객체 원소 Array에서 파괴된 자리를 빼고 살아 있는 원소를 순서대로 당긴다(SL SD40 `Compact()`).
+VmFaultKind ArrayCompact(C& call) noexcept {
+    if (!Fits(call)) {
+        return VmFaultKind::ContractViolation;
+    }
+
+    VmBuffer* current = call.Buffer(0);
+    if (current == nullptr || current->count == 0) {
+        return VmFaultKind::None;
+    }
+
+    if (const VmFaultKind fault = Own(call, current->count);
+        fault != VmFaultKind::None || call.error != ErrorCode::None) {
+        return fault;
+    }
+
+    // 객체 원소에는 Buf slot이 없어 놓을 것이 없다 — 살아 있는 원소만 앞으로 옮긴다.
+    VmBuffer* buffer = call.Buffer(0);
+    const uint32 stride = Stride(buffer);
+    uint64* slots = Slots(buffer);
+    uint32 kept = 0;
+    for (uint32 element = 0; element < buffer->count; ++element) {
+        const uint64* source = slots + uint64(element) * stride;
+        if (DeadSlot(call, buffer, source)) {
+            continue;
+        }
+
+        if (kept != element) {
+            platform::MemoryMove(slots + uint64(kept) * stride, source, stride * sizeof(uint64));
+        }
+
+        ++kept;
+    }
+
+    if (kept != buffer->count) {
+        buffer->count = kept;
+        VmContainerReindex(buffer);
+    }
+
+    return VmFaultKind::None;
+}
+
 VmFaultKind ArrayContains(C& call) noexcept {
     if (!Fits(call)) {
         return VmFaultKind::ContractViolation;
@@ -615,6 +683,9 @@ VmFaultKind RandomChance(C& call) noexcept {
 
 constexpr VmLibraryEntry VmCollectionTable[] = {
     {"Array.Count", "A<T>>i64", ArrayCount},
+    {"Array.SlotCount", "A<T>>i64", ArrayCount},
+    {"Array.AliveCount", "A<T>>i64", ArrayAliveCount},
+    {"Array.Compact", "A<T>>void", ArrayCompact},
     {"Array.Add", "A<T>,T>void", ArrayAdd},
     {"Array.Insert", "A<T>,i64,T>void", ArrayInsert},
     {"Array.RemoveAt", "A<T>,i64>void", ArrayRemoveAt},

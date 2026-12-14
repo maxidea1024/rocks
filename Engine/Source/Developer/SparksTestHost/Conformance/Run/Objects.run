@@ -32,3 +32,5 @@ Talker.Echo(#30, #34) -> #34 (1 steps)
 Talker.IsPawn(#30, #34) -> true (10 steps)
 Talker.Named(#30) -> "Game.Home" (6 steps)
 Talker.Spawned(#30) -> 5 (10 steps)
+Mover.Survivors(#1, #2, #33) -> "2 1 1 1" (40 steps)
+  host Actor.RequestDestroy(#33) -> void

@@ -702,4 +702,26 @@ Result<ShadowAtlasStats> PackShadowAtlas(Allocator& allocator, Span<ShadowViewSe
     }
 }
 
+ShadowCacheMode ChooseShadowCacheMode(const ShadowCacheQuery& query) noexcept {
+    if (!query.enabled || !query.local) {
+        return ShadowCacheMode::Uncached;
+    }
+
+    if (query.entryExists && query.projectionSame && query.castersSame &&
+        query.materialRevisionSame && query.textureReady) {
+        return ShadowCacheMode::Reuse;
+    }
+
+    return query.withinBudget ? ShadowCacheMode::Refresh : ShadowCacheMode::Uncached;
+}
+
+bool SameShadowCacheProjection(const ShadowViewSetup& a, const ShadowViewSetup& b) noexcept {
+    return a.kind == b.kind && a.lightRow == b.lightRow && a.index == b.index &&
+           a.origin == b.origin && a.axisX == b.axisX && a.axisY == b.axisY && a.axisZ == b.axisZ &&
+           a.cotHalfFov == b.cotHalfFov && a.nearZ == b.nearZ && a.farZ == b.farZ &&
+           a.innerResolution == b.innerResolution && a.tileResolution == b.tileResolution &&
+           a.depthBias == b.depthBias && a.slopeBias == b.slopeBias &&
+           a.maxSlopeBias == b.maxSlopeBias;
+}
+
 } // namespace rocks::render

@@ -52,6 +52,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::ScriptPhysicsSystem::OverlapSphere",
+      "id": "d5489a97f6df4f278cef1839c98a089b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::ScriptPhysicsSystem::Raycast",
       "id": "cafd62ed99fe472a9ec3e18358715b62",
       "aliases": [],

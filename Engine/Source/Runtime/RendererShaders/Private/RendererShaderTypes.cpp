@@ -317,6 +317,20 @@ constexpr shader::ShaderTypeDesc ShadowDepthPositionOnlyVertexDesc = ShadowEngin
 constexpr shader::ShaderTypeDesc ShadowDepthLinearPixelDesc = ShadowEnginePass(
     ShadowDepthLinearPixelType, "ShadowDepthLinearPixel", shader::ShaderStagePixel);
 
+// 그림자 캐시 복사 PS(43.5c절 BW3a)다.
+constexpr shader::ShaderParameterLayout ShadowCacheCopyLayouts[] = {
+    shader::ShaderParameterLayoutOf<ShadowCacheCopyConstants>(),
+    shader::ShaderParameterLayoutOf<ShadowCacheCopyParameters>()};
+constexpr shader::ShaderTypeDesc MakeShadowCacheCopyPixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        ShadowCacheCopyPixelType, "/Engine/Private/Shadow/ShadowCacheCopy.rsf",
+        "ShadowCacheCopyPixel", shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = ShadowCacheCopyLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc ShadowCacheCopyPixelDesc = MakeShadowCacheCopyPixel();
+
 // HZB 형식 퍼뮤테이션 이름이다(HzbFormat 순서).
 constexpr StringView HzbFormatNames[] = {"R16f", "R32f"};
 static_assert(sizeof(HzbFormatNames) / sizeof(HzbFormatNames[0]) == HzbFormatCount,
@@ -1343,6 +1357,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &ShadowDepthPixelDesc,
                                                    &ShadowDepthPositionOnlyVertexDesc,
                                                    &ShadowDepthLinearPixelDesc,
+                                                   &ShadowCacheCopyPixelDesc,
                                                    &InstanceOcclusionCullComputeDesc,
                                                    &InstanceListSelectComputeDesc,
                                                    &InstanceListWriteComputeDesc,

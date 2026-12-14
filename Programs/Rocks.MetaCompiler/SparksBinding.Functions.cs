@@ -161,6 +161,14 @@ internal static partial class SparksBinding
             type = type[..^1];
         }
 
+        // 컨테이너 반환은 값 Array만 열었다(ScriptRuntime 27장 31.4절 i3-D2 — 링크가 같은 것을 거부한다): Map·Set, Tag 원소, Result<Array>는
+        // 쓰는 곳이 생길 때 연다.
+        if (result.Kind is "Map" or "Set" || (result.Kind == "Array" && (function.ReturnsResult || type == "Array<Tag>")))
+        {
+            throw new MetadataException($"{symbol}: {(function.ReturnsResult ? "Result<" + type + ">" : type)} cannot be shown to Sparks yet (container results are value Arrays only)", "RMC2601",
+                "Return an Array of non-tag elements without Result, or remove ScriptCallable.").At(function.Site);
+        }
+
         if (!function.ReturnsResult)
         {
             return type;
