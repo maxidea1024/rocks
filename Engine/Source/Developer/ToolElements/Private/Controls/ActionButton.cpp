@@ -125,6 +125,11 @@ Result<void> ActionButton::Initialize(Args&& args) noexcept {
         return built;
     }
 
+    // 콤보는 누를 때 연다. 누름 모드는 Button 기본(누른 채 벗어나면 취소)이다(20.15절).
+    if (combo) {
+        OpenOnMousePress();
+    }
+
     label_ = label.Value();
     icon_ = iconFrame;
     gap_ = gap.Value();

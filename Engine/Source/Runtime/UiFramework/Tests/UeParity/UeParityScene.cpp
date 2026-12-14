@@ -645,6 +645,20 @@ Result<void> UeParityScene::RunStep(const StepDesc& step) noexcept {
     switch (step.kind) {
     case StepKind::Down:
         event.type = PointerEventType::Down;
+        // Rocks Menu 마디는 누르면 여닫는 단추라 UE SMenuAnchor와 누름 동작이 다르다. anchor 누름
+        // 장면은 거부한다(차이가 동작 차이로 잘못 고정되지 않게 — 47.3.4절).
+        if (const Element* hit = app_.HitTest(event.position)) {
+            for (usize i = 0; i < elements_.Size(); ++i) {
+                if (scene_.nodes[i].type == NodeType::Menu && hit->IsWithin(*elements_[i])) {
+                    Log::Error(ue_parity_scene_file::LogUeParityScene,
+                               "Scene {Scene} step {Step}: presses inside menu anchor {Node}; "
+                               "scenes must not press a Menu node (47.3.4)",
+                               scene_.id, step.id, scene_.nodes[i].id);
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+            }
+        }
+
         break;
     case StepKind::Up:
         event.type = PointerEventType::Up;

@@ -52,8 +52,9 @@ Result<bool> InputAdapter::RouteWithin(const input::InputEvent& event,
     }
 
     if (event.type == input::InputEventType::PointerCaptureLost) {
+        // capture를 풀면 기억은 "다시 구함"이 된다 — 커서가 창 안에 남았으면 다음 합성 이동이
+        // hover를 고치고, 창 밖이면 아무것도 맞히지 않는다(20.14절).
         application_.CancelPointers(PointerSource::Mouse);
-        application_.ForgetPointer(event.userId);
         return Result<bool>::Success(false);
     }
 
