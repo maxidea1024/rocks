@@ -9,6 +9,7 @@
 #include <Navigation/NavAgentSettings.h>
 #include <Navigation/NavAreaTable.h>
 #include <Navigation/NavDroppedLink.h>
+#include <World/Navigation/NavLinkId.h>
 #include <World/Navigation/NavLocation.h>
 #include <Navigation/NavMeshGenerationSettings.h>
 #include <World/Navigation/NavPathQuery.h>
@@ -78,6 +79,12 @@ public:
     // — UE는 Detour prevRef 0 차례라 점이 거꾸로일 수 있다, 7.8절 50). 지면 다각형·무효 ref·빈
     // navmesh는 거짓이고 출력은 그대로다.
     bool LinkEndPoints(NavPolyRef poly, Vec3d& start, Vec3d& end) const noexcept;
+    // poly가 off-mesh 연결 다각형이면 그 연결의 userId(smart link id), 아니면(지면 다각형·무효
+    // ref·빈 navmesh) 0이다(Docs/Design/Navigation 6.11절 ND50 — UE GetNavLinkUserId).
+    NavLinkId CustomLinkIdOf(NavPolyRef poly) const noexcept;
+    // poly가 칠하기로 닫힌 off-mesh 연결 다각형(flags 0)인지다(6.11절 ND47 — 경로 관찰이 판이 바뀐
+    // 통로에서 본다). 지면 다각형·무효 ref·빈 navmesh는 거짓이다.
+    bool IsClosedLinkPoly(NavPolyRef poly) const noexcept;
     // point에 가장 가까운 poly 위 점이다(UE GetClosestPointOnPoly — Detour closestPointOnPoly,
     // 높이는 detail mesh). 실패: InvalidArgument(비유한 point·이 navmesh의 다각형이 아닌 ref),
     // NotReady(빈 navmesh). 로그는 남기지 않는다.

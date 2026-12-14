@@ -2,6 +2,7 @@
 
 #include <Base/NumericLimits.h>
 #include <Core/Math/Vector3.h>
+#include <Object/ObjectHandle.h>
 #include <World/Navigation/NavCrowdAgentParams.h>
 #include <World/Navigation/NavPolyRef.h>
 
@@ -102,6 +103,15 @@ public:
         (void)newPoly;
         (void)previousPoly;
         (void)corridorCount;
+    }
+
+    // smart link(link — INavLinkCustom 객체)를 지나기 시작했다(Docs/Design/Navigation 6.11절 ND50 —
+    // UE CrowdManager UpdateAgentPaths의 StartUsingCustomLink). crowd는 agent를 대기 상태로 두고
+    // 속도를 0으로 했다. end는 link 끝 점(cm)이다. 받는 쪽(crowd 경로 추종)이 link에 이동 시작을
+    // 알리고, 이동이 끝나면 NavCrowd::OnAgentFinishedCustomLink를 부른다.
+    virtual void OnCrowdCustomLinkStarted(ObjectHandle link, const Vec3d& end) noexcept {
+        (void)link;
+        (void)end;
     }
 
     // 움직이는 목표를 따라 crowd 목표를 goal로 옮겼다.

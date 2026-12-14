@@ -19,6 +19,9 @@
 #include <World/Movement/NavMovementComponent.generated.h>
 #include <World/Movement/NavMovementComponent.h>
 #include <World/Movement/PathFollowingAgentComponent.generated.h>
+#include <Object/Interface.h>
+#include <World/Navigation/INavLinkCustom.generated.h>
+#include <World/Navigation/INavLinkCustom.h>
 #include <World/Navigation/NavigationSystem.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
@@ -69,6 +72,33 @@ Quatd PathFollowingActorQuat(World& world, ObjectHandle actor) noexcept {
     auto rotation = world.With<SceneComponent>(
         root.Value(), [](SceneComponent& scene) noexcept { return scene.WorldQuaternion(); });
     return rotation ? rotation.Value() : Quatd::Identity();
+}
+
+// handle의 INavLinkCustom으로 function을 부른다. 살아 있는 smart link가 아니면 거짓이다.
+template <class Function>
+bool WithPathCustomLink(World& world, ObjectHandle link, Function&& function) noexcept {
+    if (link.IsNull()) {
+        return false;
+    }
+
+    auto borrow = world.Resolve<Object>(link);
+    if (!borrow) {
+        return false;
+    }
+
+    auto cast = ObjectCast<INavLinkCustom>(borrow.Value());
+    if (!cast || cast.Value() == nullptr) {
+        return false;
+    }
+
+    function(*cast.Value());
+    return true;
+}
+
+// id의 smart link 객체다(navigation이 없거나 모르면 null — UE GetCustomLink).
+ObjectHandle PathCustomLinkOf(World& world, NavLinkId id) noexcept {
+    NavigationSystem* navSystem = world.GetNavigationSystem();
+    return navSystem != nullptr && id.IsValid() ? navSystem->CustomLink(id) : ObjectHandle();
 }
 
 } // namespace
@@ -532,7 +562,15 @@ AiRequestId PathFollowingComponent::StoreRequestId() noexcept {
 }
 
 void PathFollowingComponent::OnPathFinished(const PathFollowingResult& result) noexcept {
-    // UE OnPathFinished(PFC:578).
+    // UE OnPathFinished(PFC:578): 쓰던 smart link를 먼저 끝낸다.
+    if (!currentCustomLink_.IsNull() && HasWorld()) {
+        const ObjectHandle self = Handle();
+        (void)WithPathCustomLink(
+            GetWorld(), currentCustomLink_,
+            [self](INavLinkCustom& link) noexcept { link.OnLinkMoveFinished(self); });
+        currentCustomLink_ = {};
+    }
+
     lastMoveReachedGoal_ = result.IsSuccess() && !HasPartialPath();
     const AiRequestId finished = currentRequestId_;
     Reset();
@@ -611,6 +649,8 @@ void PathFollowingComponent::Reset() noexcept {
     moveSegmentStartIndex_ = 0;
     moveSegmentStartRef_ = InvalidNavPolyRef;
     moveSegmentEndRef_ = InvalidNavPolyRef;
+    moveSegmentCustomLink_ = {};
+    moveSegmentUsesCustomReach_ = false;
     decelerationSegmentIndex_ = NoPathIndex;
     ResetBlockDetectionData();
     path_.points.Clear();
@@ -733,6 +773,8 @@ void PathFollowingComponent::SetMoveSegment(int64 start) noexcept {
     moveSegmentStartIndex_ = start;
     moveSegmentEndIndex_ = end;
     const NavPathPoint& startPoint = path_.points[static_cast<usize>(start)];
+    // 같은 점 건너뛰기 앞의 다음 점이다(UE PathPt1 — PFC:911).
+    const NavLinkId nextLinkId = path_.points[static_cast<usize>(end)].customLinkId;
     moveSegmentStartRef_ = startPoint.polyRef;
     moveSegmentEndRef_ = path_.points[static_cast<usize>(end)].polyRef;
     const Vec3d segmentStart = startPoint.location;
@@ -745,6 +787,22 @@ void PathFollowingComponent::SetMoveSegment(int64 start) noexcept {
     }
 
     currentDestination_ = segmentEnd;
+    // 다음 구간이 사용자 도착 조건 smart link인지 캐시한다(UE PFC:930–947).
+    World& world = GetWorld();
+    moveSegmentCustomLink_ = {};
+    moveSegmentUsesCustomReach_ = false;
+    if (nextLinkId.IsValid()) {
+        const ObjectHandle nextLink = PathCustomLinkOf(world, nextLinkId);
+        const ObjectHandle self = Handle();
+        bool usesCustomReach = false;
+        if (WithPathCustomLink(world, nextLink, [&](INavLinkCustom& link) noexcept {
+                usesCustomReach = link.IsLinkUsingCustomReachCondition(self);
+            })) {
+            moveSegmentCustomLink_ = nextLink;
+            moveSegmentUsesCustomReach_ = usesCustomReach;
+        }
+    }
+
     const NavPathPoint& endPoint = path_.points[static_cast<usize>(end)];
     if (end + 1 == count) {
         currentAcceptanceRadius_ = FinalAcceptanceRadius();
@@ -756,8 +814,69 @@ void PathFollowingComponent::SetMoveSegment(int64 start) noexcept {
 
     moveSegmentDirection_ = component_checks::SafeNormal(segmentEnd - segmentStart);
     walkingNavLinkStart_ = (startPoint.flags & NavPathPointOffMeshLink) != 0;
+    // smart link를 지나기 시작한다(UE PFC:959–963 — 찾지 못한 null도 넘겨 이전 link를 끝낸다).
+    if (startPoint.customLinkId.IsValid()) {
+        StartUsingCustomLink(PathCustomLinkOf(world, startPoint.customLinkId), segmentEnd);
+    }
+
     UpdateMoveFocus();
     UpdateDecelerationData();
+}
+
+ObjectHandle PathFollowingComponent::MovingActor() const noexcept {
+    // UE NotifySmartLinkReached: 주인이 Controller면 그 Pawn.
+    const ObjectHandle owner = GetOwner();
+    if (!HasWorld()) {
+        return owner;
+    }
+
+    auto controlled = GetWorld().With<Controller>(
+        owner, [](Controller& controller) noexcept { return controller.PawnHandle(); });
+    return controlled ? controlled.Value() : owner;
+}
+
+void PathFollowingComponent::StartUsingCustomLink(ObjectHandle link,
+                                                  const Vec3d& destination) noexcept {
+    // UE StartUsingCustomLink(PFC:1454).
+    World& world = GetWorld();
+    const ObjectHandle self = Handle();
+    if (!currentCustomLink_.IsNull()) {
+        Log::Info(LogGameplay, "Force finish custom move using navlink #{Slot}",
+                  currentCustomLink_.slot);
+        const ObjectHandle previous = currentCustomLink_;
+        currentCustomLink_ = {};
+        (void)WithPathCustomLink(world, previous, [self](INavLinkCustom& custom) noexcept {
+            custom.OnLinkMoveFinished(self);
+        });
+    }
+
+    bool customMove = false;
+    if (!WithPathCustomLink(world, link, [&](INavLinkCustom& custom) noexcept {
+            currentCustomLink_ = link;
+            customMove = custom.OnLinkMoveStarted(self, destination);
+        })) {
+        return;
+    }
+
+    Log::Info(LogGameplay, "{Kind} navlink #{Slot}",
+              customMove ? StringView("Custom move using") : StringView("Notify"), link.slot);
+    if (!customMove && currentCustomLink_ == link) {
+        currentCustomLink_ = {};
+    }
+}
+
+void PathFollowingComponent::FinishUsingCustomLink(ObjectHandle link) noexcept {
+    // UE FinishUsingCustomLink(PFC:1481).
+    if (link.IsNull() || link != currentCustomLink_ || !HasWorld()) {
+        return;
+    }
+
+    Log::Info(LogGameplay, "Finish custom move using navlink #{Slot}", link.slot);
+    currentCustomLink_ = {};
+    const ObjectHandle self = Handle();
+    (void)WithPathCustomLink(GetWorld(), link, [self](INavLinkCustom& custom) noexcept {
+        custom.OnLinkMoveFinished(self);
+    });
 }
 
 void PathFollowingComponent::UpdatePathSegment() noexcept {
@@ -1079,6 +1198,28 @@ bool PathFollowingComponent::HasReachedCurrentTarget(const Vec3d& location) cons
     // UE HasReachedCurrentTarget(PFC:1265).
     if (navMovement_.IsNull() || !currentDestination_.HasValue()) {
         return false;
+    }
+
+    // 다음 구간이 사용자 도착 조건 smart link면 link가 판정한다(UE PFC:1272–1289).
+    if (moveSegmentUsesCustomReach_ && hasPath_ && HasWorld()) {
+        const usize startIndex = static_cast<usize>(moveSegmentEndIndex_);
+        const NavPathPoint& linkStart = path_.points[startIndex];
+        if (startIndex + 1 < path_.points.Size()) {
+            const NavPathPoint& linkEnd = path_.points[startIndex + 1];
+            const ObjectHandle self = Handle();
+            bool reached = false;
+            if (WithPathCustomLink(
+                    GetWorld(), moveSegmentCustomLink_, [&](INavLinkCustom& link) noexcept {
+                        reached = link.HasReachedLinkStart(self, location, linkStart, linkEnd);
+                    })) {
+                return reached;
+            }
+        } else {
+            Log::Error(LogGameplay,
+                       "Navigation link {Id} has a start but no end; the custom reach condition "
+                       "was skipped",
+                       linkStart.customLinkId.value);
+        }
     }
 
     const Vec3d target = currentDestination_.Value();

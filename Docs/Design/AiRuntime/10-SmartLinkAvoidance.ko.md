@@ -80,12 +80,12 @@ Navigation 문서 6.11절(개정 79 — 결정 ND46–ND50)에 옮겨 적었다.
 
 ### 10.4 `NavLinkCustomComponent`(AI6a)
 
-Navigation 모듈, UE `UNavLinkCustomComponent`. `PrimitiveComponent` 파생(`NavLinkComponent`처럼 충돌 없음 — 관여 통지가 Primitive 단위, ND29) + `INavLinkCustom`.
+Navigation 모듈, UE `UNavLinkCustomComponent`. `NavLinkSourceComponent`(`PrimitiveComponent` 파생 공통 부모 — `NavLinkComponent`처럼 충돌 없음, 관여 통지가 Primitive 단위, ND29 — Navigation 6.11.5절) + `INavLinkCustom`. area 이름 기본값은 빈 이름이고 쓸 때 World name pool의 "Default"·"Null"로 푼다(생성자에는 pool이 없다).
 
 - **좌표**: 점은 component 공간이다. UE는 주인 Actor 공간이다(UE component가 scene component가 아니다 — 10.11절 차이 3). 기본 component를 Actor root에 붙이면 같다.
 - **속성**(ROCKS_PROPERTY, 기본은 UE 생성자):
-  - smart link: `linkRelativeStart`(70, 0, 0), `linkRelativeEnd`(−70, 0, 0), `linkDirection`(BothWays), `enabledArea`("Default"), `disabledArea`("Null"), `supportedAgents`(agent 고르기 — `NavAgentSelection`), `linkEnabled`(참)
-  - 장애물: `createBoxObstacle`(거짓), `obstacleOffset`(0), `obstacleExtent`(50, 50, 50), `obstacleArea`("Null")
+  - smart link: `linkRelativeStart`(70, 0, 0), `linkRelativeEnd`(−70, 0, 0), `linkDirection`(BothWays), `enabledArea`(비면 Default), `disabledArea`(비면 Null), `supportedAgents`(agent bit 마스크 `uint32` — `NavLink`와 같다, 기본 전부), `linkEnabled`(참)
+  - 장애물: `createBoxObstacle`(거짓), `obstacleOffset`(0), `obstacleExtent`(50, 50, 50), `obstacleArea`(비면 Null)
   - 알림: `notifyWhenEnabled`·`notifyWhenDisabled`(거짓), `broadcastRadius`(0), `broadcastInterval`(0 — 한 번), `broadcastChannel`(Pawn)
   - `auxiliaryId`(Guid, 편집 불가 저장 값 — 비어 있으면 깨어날 때 새로 정하고 저장된다. UE `AuxiliaryCustomLinkId`)
   - 실행 값 `linkId_`(저장하지 않음 — 깨어날 때 `Derive(auxiliaryId, Actor Entity ID)`, 충돌 때 등록이 바꾼다)
@@ -103,7 +103,7 @@ Navigation 모듈, UE `UNavLinkCustomComponent`. `PrimitiveComponent` 파생(`Na
   - `OnLinkMoveFinished`: 목록에서 뺀다
   - `HasMovingAgents`: 목록에 살아 있는 agent가 있는지
   - 주의(UE와 같음): delegate가 없으면 agent를 목록에 넣고 거짓을 돌려준다. 경로 추종은 link를 비우므로 `OnLinkMoveFinished`가 오지 않고 `HasMovingAgents`는 그 agent가 사는 동안 참이다.
-- **수명**: 깨어날 때 id를 정하고(위) navigation에 `RegisterCustomLink`. 성공하면 표지를 두고, 잠들 때 표지가 있을 때만 `UnregisterCustomLink`(Navigation 6.11절 ND46 — 실패한 등록은 해제하지 않는다). navigation이 없으면 Info 뒤 hook만 동작한다.
+- **수명**(구현은 등록 hook `OnRegister`·`OnUnregister` — UE와 같다): 등록 때 id를 정하고(위) navigation에 `RegisterCustomLink`. 성공하면 표지를 두고, 잠들 때 표지가 있을 때만 `UnregisterCustomLink`(Navigation 6.11절 ND46 — 실패한 등록은 해제하지 않는다). navigation이 없으면 Info 뒤 hook만 동작한다.
 - **알림**(UE `BroadcastStateChange`·`CollectNearbyAgents`):
   - `broadcastRadius`가 작으면(1e-4 미만) 아무도 모으지 않는다.
   - 시작·끝 거리²가 (반경 × 0.25)²보다 크면 두 끝에서, 아니면 중점에서 반경 구 겹침 질의를 `broadcastChannel`로 한다(주인 Actor 무시).
