@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 283(2026-12-15): EI6c5a 구현(28장 32.49절 — Core `ReadDeclaredSubobjects`, 소유 component 판정·Actor graph 부분 짝·값·참조·보고, c5a-D1 VM 기본값 합성의 component 초안).
 - 개정 282(2026-12-15): EI6c4e — EI6c4c·c4d 리뷰 반영(28장 32.48절 — `$init` fault, 넘긴 기록의 runtime·key, `ReleaseKept` 되풀이, 새 클래스 frozen).
 - 개정 281(2026-12-15): EI6c5 상세(28장 32.47절 — 소유 component 판정, Actor graph 재생성 단위, 부분 짝·값·참조, Core `ReadDeclaredSubobjects`, c5a–c5e 나눔).
 - 개정 280(2026-12-15): EI6c4d — EI6c4a·c4b 리뷰 반영(28장 32.46절 — null 블록·종료 hook 블록·`$init` 순서·집합 검사 비용·값 보고 로그, 문서 정정, 남은 시험 목록).

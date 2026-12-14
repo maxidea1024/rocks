@@ -875,3 +875,15 @@
 - **c4e-D3 `ReleaseKept` 되풀이:** 클래스 기록을 놓으면 그 필드의 struct lease가 풀려 struct revision이 회수될 수 있으므로 놓은 것이 없을 때까지 되풀이한다.
 - **c4e-D4 종료 동안 새로 더한 클래스:** 이번 reload가 새로 더한 클래스(옛 기록이 없다)는 종료 앞에 등록되므로 그 새 기록도 `frozen`에 넣는다(엔진 관찰자가 TypeId로 만들면 lease가 거부 되돌리기의 등록 해제를 Busy로 막는다).
 - 남은 빠진 시험(c5e 묶음에 더한다): `RunInit` fault(예산 주입), 넘긴 struct·enum 기록 회수(다른 World가 옛 struct revision 값을 쥔 채 lead가 먼저 떠남), c4c-D6 앞에서부터 해제의 struct·enum 단계(담는 struct와 멤버 struct가 한 모듈).
+
+### 32.49 EI6c5a 구현 — 소유 component와 Actor graph 재생성(개정 283)
+
+- **Core:** `ObjectRegistry::ReadDeclaredSubobjects`·`DeclaredSubobjectValue`(`ObjectRegistry.h`, `DeclaredSubobjects.cpp` — c5-D7). 시험 `ReferenceSlot_ReadDeclaredSubobjects`(표 순서·Guid·칸 필드, 비운 필드 null, 표 없는 타입 0, out 모자람, null owner).
+- **판정(`ScriptReloadClasses.cpp`):** 소유 component 일괄 거부를 지웠다. 집합 추가(`regenerate`)는 `RegenerationRoot`(출처 ClassSubobject면 Outer 사슬)로 뿌리를 찾아 뿌리 item을 만들고 `ListRegenerationParts`로 부분 목록을 채운다. 뿌리가 이 runtime instance가 아니면 Unsupported("… owned by an object that is not a Sparks object of this runtime"), 선언 subobject인데 뿌리 부분 목록에 없으면(소유 필드를 비웠다) Unsupported다. 오류는 ErrorCode로 돌려 거부 정리(`DropRegeneration`)가 표지를 지운다.
+- **작업(`ScriptRegenerationWork.h`):** `ScriptRegenerationPart`(부모 번호·Guid·타입·옛 객체·Sparks instance인지·VM 열쇠·보관 값·새 객체)와 `ScriptRegenerationItem::parts`.
+- **재생성(`ScriptReloadRegenerate.cpp`):** 시작은 Sparks 부분 값을 보관하고 종료 뒤 뗀다. 끝은 뿌리 값 복원 뒤 `CarryRegenerationParts`가 새 뿌리(와 짝 지은 부모)의 선언 subobject를 읽어 (Guid, 같은 타입)으로 짝 짓고 Sparks 부분은 `$init`(캡처하지 않은 클래스 — fault 포함)·`initialized`·값 복원을 한다. 부분 실패는 Error 로그("The script values of declared component #… were lost")로 그 값만 잃는다. 뿌리를 잃으면 부분 보관도 놓는다.
+- **c5a-D1 VM 기본값 합성의 component 생성(구현에서 정함):** 제자리 R2의 새 필드 기본값은 새 `$init`을 클래스 임시 저장소로 돌려 만든다(SparksVm 5절). 소유 component가 있는 클래스의 `$init`은 component를 만들므로(NEWC — 캡처 밖이면 계약 위반 fault) 적용이 InvalidArgument로 실패했다. 기본값 합성도 초기값 캡처처럼 초안으로 받고(임시 캡처 기록 — 끝나면 놓는다) 그 Ref 자리는 null로 둔다. 소유 필드는 두 revision에 다 있어 옮겨지고(구성이 바뀌면 재생성) 기본값을 쓰지 않는다.
+- **c5a-D2 엔진 component 참조:** 부분의 VM 열쇠는 Sparks가 아닌 엔진 component도 갖는다 — 짝 지은 엔진 component를 가리키던 VM Ref 값도 `RemapObjects`가 새 component로 옮긴다.
+- **c5a-D3 처리기 쌍:** `Restore`에 넘기는 쌍에 짝 지은 부분이 들어가므로 다른 Actor component가 옛 component(root 밖)에 붙어 있었으면 새 component에 다시 붙는다(World `WorldRegenerationRemap` 옮김 표).
+- **보고:** `regeneratedParts`·`regenerationDroppedParts`, 재생성 로그 뒤 "Sparks reload carried {Parts} declared components …" Info 줄(있을 때만), 되살리기 Warning에 버린 부분 수. 처리기 `Capture` 거부 문구는 실행 중 더한 component(EI6c5c)를 적는다.
+- **시험(`ScriptWorld/Tests/ScriptWorldComponentRegenerationTests.cpp`):** `ScriptWorld_ReloadKeepsOwnedComponentsInPlace`(필드 추가 — 재생성 0·같은 Actor·같은 Gear·값·새 필드 기본값 5), `ScriptWorld_RegenerationAddsOwnedComponent`(Sparks Spare·엔진 Lamp 추가 — 재생성 1·짝 1·값 이동 2·Gear 값 42·Spare 기본값·Watcher 참조가 새 Gear·다음 tick), `ScriptWorld_RegenerationDropsRemovedComponent`(Gear 삭제 — 버린 부분 1·선언 0), `ScriptWorld_RegenerationRebasesComponentClass`(Counter 기반 변경 — Rig 재생성·Gear 값·새 기반 필드 기본값·참조).

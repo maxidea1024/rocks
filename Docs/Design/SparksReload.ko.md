@@ -3,6 +3,7 @@
 이 문서는 Sparks 언어 코어의 LC7(핫 리로드)을 정한다. 언어 의미는 SparksLanguage(SL) §12.4가 정본이고, 이 문서는 그 중 언어·VM 쪽(R1 본문 교체, R2 제자리 migration의 Sparks 필드·`on`·const, `ReloadExecutions`, 계획·판정·원자적 적용, 증분 재컴파일)을 VM session에서 어떻게 실현하는지 정한다. R3(instance 재생성)·R4(복제 schema)는 엔진 연동(L2·L3)이고, 사전·widget schema의 R2는 EI5다. 실행 모델은 SparksRuntime(LC6) 위에 쌓는다.
 
 - 개정 1(2026-11-22): 첫 판. 하위 단계 LC7a–LC7c, 결정 K1–K10.
+- 개정 17(2026-12-15): 기본값 레코드의 소유 component 생성은 임시 초안·null 자리(ScriptRuntime 28장 32.49절 c5a-D1).
 - 개정 16(2026-12-15): LC7d `PlanReload(…, removing)` — 같은 요청에서 빠지는 모듈은 "묶음 밖 importer" 판정에서 뺀다(6절 끝, ScriptRuntime 28장 32.28절 EI6b6b).
 - 개정 15(2026-12-15): LC7d 구현(6절 끝 — `CheckModuleRemoval`·`ReserveModuleRemoval`·`RemoveModules`·`DropModule`).
 - 개정 14(2026-12-15): LC7d 모듈 제거 설계(6절 끝 — 제거 검사·확정 뒤 제거·방금 더한 모듈 되돌리기, ScriptRuntime 28장 32.26절 EI6b6).
@@ -81,7 +82,7 @@
   - 판정 실패는 instance가 있는 클래스의 삭제·기반 변경(R3)만 남는다. R1의 필드 배치·handler 목록 거부는 없앤다.
 - **실행 처리(K6):** 정책과 무관하게 취소: "필드 깨짐" 함수를 old frame에 가진 실행, 더 오래된 revision frame의 필드 참조가 이전 revision 기록과 이번 대응으로 새 revision까지 번역되지 않는 실행, 삭제된 handler로 시작된 실행. Cancel이면 LC7a대로 "바뀜" 함수의 실행을 더한다. 취소된 Start 루트는 다시 부른다(LC7a).
 - **쓰기 bit:** instance마다 slot별 bit 묶음(Scalar·Ref·Buf 순으로 이은 번호 — 64 bit 단어)을 `CreateInstance`가 할당한다(0). 필드 쓰기 명령(SETF)이 값을 둔 뒤 그 필드의 slot을 표시하고, `CreateInstance`의 `$init`과 reload 기본값 계산의 쓰기는 표시하지 않는다. 필드는 첫 slot의 bit로 판정한다.
-- **기본값 레코드:** 적용 준비에서 영향받는 instance 사슬에 든 새 클래스마다 새 `$init`을 한 번 돌려 그 클래스 구역만의 임시 저장소(자기 slot 수)에 기본값을 만든다. 필드 초기값은 상수식이라(SL §3.11 — 함수 호출·필드 참조 없음) 결과가 instance마다 같다. `this`는 그 클래스를 사슬에 가진 영향 instance 하나의 handle이고(host 생존 검사), 필드 자리는 기본값 계산 중인 (새 revision, 클래스)이면 임시 저장소다(`FieldSlots` — instance 번호 없음: Changed 기록·instance 메모리 예산·쓰기 bit를 건너뛴다). `$init`의 할당 실패는 `OutOfMemory`, fault는 기본값 레코드 재합성 실패라 `InvalidArgument`이고 둘 다 아무것도 바꾸지 않는다(SL 12.4 판정).
+- **기본값 레코드:** 적용 준비에서 영향받는 instance 사슬에 든 새 클래스마다 새 `$init`을 한 번 돌려 그 클래스 구역만의 임시 저장소(자기 slot 수)에 기본값을 만든다. 필드 초기값은 상수식이라(SL §3.11 — 함수 호출·필드 참조 없음) 결과가 instance마다 같다. `this`는 그 클래스를 사슬에 가진 영향 instance 하나의 handle이고(host 생존 검사), 필드 자리는 기본값 계산 중인 (새 revision, 클래스)이면 임시 저장소다(`FieldSlots` — instance 번호 없음: Changed 기록·instance 메모리 예산·쓰기 bit를 건너뛴다). `$init`의 할당 실패는 `OutOfMemory`, fault는 기본값 레코드 재합성 실패라 `InvalidArgument`이고 둘 다 아무것도 바꾸지 않는다(SL 12.4 판정). 소유 component 생성(`let X = Component(...)` — NEWC)은 초기값 캡처처럼 임시 초안으로 받고 그 Ref 자리는 null로 둔다(초안은 기본값을 다 만들면 놓는다 — 소유 필드는 두 revision에 다 있어 옮겨지고, 구성이 바뀐 클래스의 instance는 host가 재생성한다: ScriptRuntime 28장 32.49절 c5a-D1).
 - **새 저장소:** 영향 instance(사슬에 old 클래스가 있다)마다 새 사슬(old 클래스 → 대응 새 클래스, 나머지 그대로 — 다른 모듈 파생 구역도 뒤로 밀린다)의 bank별 크기로 새 배열·쓰기 bit를 만든다. old 밖 구역은 그대로 복사(Buf는 참조를 더한다, bit도 복사). 새 클래스 구역은 필드마다:
   - 옮김: 유지 자원 필드면 handle을 그대로 옮기고 "옮김", 쓰기 bit가 있으면 옛 값(Buf는 참조를 더한다)과 bit를 옮기고 "옮김", 없으면 기본값(Buf 참조를 더한다)이고 "기본값".
   - 손실: 기본값, "손실". 새 필드: 기본값, "기본값". 삭제된 옛 필드는 instance마다 "삭제".
