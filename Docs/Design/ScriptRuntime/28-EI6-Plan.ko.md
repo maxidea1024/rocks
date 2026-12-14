@@ -41,3 +41,34 @@
 - 단계마다 ScriptWorld 시험(실제 World·session·bytecode 두 revision)으로 R 등급 행을 확인한다: 본문 교체 뒤 새 handler 실행, 대기 실행의 Keep·Cancel, 필드 이동·기본값·손실, Tick 재등록, 재생성 뒤 값·subobject·hook 순서, 판정 실패의 이전 revision 유지.
 - 할당 실패 전수(실패 주입 allocator — 기존 ScriptWorld 시험 방식)와 VM G5 롤백 주입을 엔진 쪽 준비까지 넓힌다(EI6a에서 주입 지점 설계).
 - 공유 등록 runtime 둘(두 World)에서 한 요청이 둘 다에 같은 revision으로 닿는지 본다.
+
+### 32.4 EI6a 상세 — R1 본문 교체(개정 238)
+
+2026-12-14 코드 확인:
+
+- 수명 hook·Tick은 instance로 VM에 들어간다(`RunLifecycleHook` — VM이 instance의 revision으로 푼다). 클래스 기록이 모듈을 쓰는 곳은 attach(`AttachInstance(…, *record.module, record.classIndex, …)`) 하나다.
+- `ScriptRuntime::AddModule`은 host 클래스 ID(`AddScriptClasses`) → `LinkModule` → `LinkImports(새 모듈, 지금 모듈들)` → VM `AddModule` 순이고, 실패하면 host 묶음·클래스 ID를 잘라 되돌린다.
+- 이벤트 기록의 key 글자와 struct 등록 이름은 bytecode 문자열을 빌린다. `ScriptSession::AddModule`의 계약이 "bytecode는 session보다 오래 산다"이다.
+- 공유 객체(`ScriptTypeShare`)는 같은 경로·다른 contentHash 합류를 InvalidArgument로 거부한다(16장 g2-D4 — "runtime 사이 revision은 EI6 과제").
+- Tick: VM Tick 중지는 상태 변경 목록(`TakeStateChanges`)으로 ScriptWorld 관찰자(`OnTicksStopped`)에 닿는다. 풀림 쪽 알림은 없다.
+
+결정:
+
+- **a-D1 runtime API:** `ScriptRuntime::ReloadModules(Span<const sparks::BytecodeModule* const> modules, sparks::VmReloadExecutions executions, StringBuilderBase& reason): Result<ScriptReloadReport>`.
+  - `modules`는 새 프로그램의 모듈 전체다. 경로 집합이 지금 모듈과 같아야 한다(추가·삭제는 InvalidArgument "the module list changed" — EI6b).
+  - 묶음은 contentHash가 다른 모듈과, 그것을 함수 import로 (전이적으로) 부르는 지금 모듈이다(VM LC7c2b 규칙 — 묶음 밖 모듈이 묶음의 옛 revision을 import하면 VM 계획이 거부하므로 host가 미리 넣는다). 묶음이 비면 할 일 없이 성공이다(보고 0).
+  - VM 실행 중·수명 진입 안은 WrongContext다.
+- **a-D2 R1 판정(`RegistrationMatches(old, fresh)`):** 묶음 모듈마다 interfaceHash가 같고, 클래스·struct 목록(이름·TypeId 순서)이 같고, 클래스 `$init`·struct 기본값 함수의 bodyHash가 같아야 한다. 어긋나면 Unsupported와 reason "'<경로>' changes its interface or defaults; it needs an R2 reload (EI6b)". 이 판정은 TypeSchema·캡처·이벤트 기록이 그대로임을 보장한다(필드·이벤트·subobject·`@tick`·기본값이 모두 interface 또는 `$init`에 있다).
+- **a-D3 공유 합류 키:** 공유 객체의 모듈 합류 조건을 "같은 경로·같은 contentHash"에서 "같은 경로·`RegistrationMatches`"로 바꾼다. 등록(TypeSchema·캡처)이 같으면 본문만 다른 runtime도 합류한다 — 공유 runtime은 소유자가 같은 요청으로 모두 reload한다(EI6e). 모듈 항목은 contentHash 대신 비교용 bytecode(처음 제공 모듈)를 가리킨다.
+- **a-D4 적용 순서(원자적 — EI6-D4):**
+  1. 판정(a-D1·a-D2) → 묶음 모듈마다 새 `VmLinkedModule`(`AddScriptClasses`는 같은 클래스 ID라 건너뛴다) → `LinkModule` → `LinkImports(새 revision들, 묶음 밖 지금 모듈들)`.
+  2. VM `PlanReload(쌍들, executions)` → `ApplyReload`.
+  3. 확정: 클래스 기록의 `module`·`classIndex`를 새 revision의 같은 이름 클래스로 바꾸고, runtime 모듈 표에 새 revision을 넣는다(지금 모듈 = 경로마다 최신).
+  - 1·2의 실패는 host 묶음을 잘라 되돌리고 새 객체를 놓는다(이전 revision 유지). VM 적용 실패는 VM이 그대로 둔다(LC7b).
+- **a-D5 옛 revision 수명:** 옛 `VmLinkedModule`은 VM이 참조하는 동안(`References` — 정지 실행·import 폐포) 둔다. reload마다 끝에, 그리고 프레임 끝(`NotifyFrameEnd`)에 참조가 없어진 옛 revision을 놓는다. host 묶음 표는 자르지 않는다(번호가 계속 쓰인다 — 묶음 수는 reload 횟수에 비례해 늘고 runtime 끝에 놓인다, 한계로 적는다). bytecode는 계약대로 호출자가 session 끝까지 둔다.
+- **a-D6 session 요청·경계(EI6-D3):** `ScriptSession::RequestReload(modules, executions)`는 요청 한 칸에 둔다(앞 요청을 덮는다). 묶인 World가 있으면 ScriptWorldSubsystem의 프레임 끝 단계(정리 뒤)가 `ApplyPendingReload()`를 부르고, 없으면 다음 `BindWorld`가 묶기 전에 부른다. 성공하면 session 모듈 목록(다시 묶기용)을 새 bytecode로 바꾼다. 결과는 `LastReloadReport()`와 관찰자(`SetReloadObserver(fn, context)` — EI6f 표시)로 알린다.
+- **a-D7 Tick 되돌리기:** VM `ApplyReload`가 Tick 중지를 푼 instance를 상태 변경 목록에 넣고(VM — 지금은 중지 때만 넣는다), 관찰자는 VM 상태가 `Normal`이면 World 외부 Tick 막음을 푼다(`RestoreExternalTicks` — 12장 b2d 계약의 끝). 막음 방식은 b2d 구현을 따른다(저장 값을 바꾸지 않는 막음을 푼다).
+- **a-D8 보고·로그(EI6-D5):** `ScriptReloadReport{modules(묶음 수), vm(VmReloadReport), released(놓은 옛 revision 수)}`. 성공은 Info 한 줄(묶음·instance·취소·다시 시작한 Start·Tick 수), 실패는 Error 한 줄(오류 이름·reason·"previous revision kept")이다.
+- **a-D9 나눔:** EI6a1은 runtime(a-D1–a-D5, a-D8 runtime 몫 — ScriptRuntime 시험), EI6a2는 session·World(a-D6·a-D7 — ScriptWorld 시험)다.
+- **시험(EI6a1 — ScriptRuntime):** 본문을 바꾼 revision으로 reload 뒤 함수 결과가 바뀌고 필드 값은 그대로, 묶음에 import 폐포가 들어감(바뀌지 않은 importer도 새 revision), 바뀐 것 없는 요청은 0, 필드 추가·`$init` 변경은 Unsupported와 이전 revision 유지(함수 결과 그대로), 모듈 목록 변경 InvalidArgument, Keep·Cancel의 정지 실행, 공유 runtime 둘에 차례로 reload(합류 키 — 본문만 다른 모듈 합류), 할당 실패 전수(이전 revision 그대로·누수 없음), 참조 없는 옛 revision 놓기.
+- **시험(EI6a2 — ScriptWorld):** World에서 요청 → 프레임 끝 적용(그 프레임 Tick은 옛 본문, 다음 프레임 새 본문), 묶이지 않은 session은 BindWorld에서 적용, fault로 멈춘 Tick이 reload 뒤 World에서 다시 돈다, 관찰자·보고·로그.

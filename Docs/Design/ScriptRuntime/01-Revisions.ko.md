@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 238(2026-12-14): EI6a 상세(28장 32.4절 — R1 판정 RegistrationMatches·공유 합류 키·적용 순서·옛 revision 수명·session 요청 경계·Tick 되돌리기).
 - 개정 237(2026-12-14): EI6 계획(28장 32절 — 하위 단계 EI6a R1·EI6b R2·EI6c R3·EI6d compile action·EI6e session 소유자·EI6f 편집기 연결, 적용 경계·원자성·보고).
 - 개정 236(2026-12-14): EI5i3 구현(27장 31.5절 — `Array` 함수 결과·`World.Physics.OverlapSphere`, SparksVm 객체 원소 Array의 `SlotCount`·`AliveCount()`·`Compact()` 빈자리 채움) — EI5i 끝.
 - 개정 235(2026-12-14): EI5i3 상세(27장 31.4절 — `RuntimeArrayView`·`Array` 함수 결과·`OverlapSphere`).
