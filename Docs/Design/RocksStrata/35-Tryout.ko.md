@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-ST10(09장)의 기준이다. 편집 World를 복제해 에디터 안에서 게임을 돌리는 Tryout(UE Play In Editor — 전체 계획 22.6절, 이름은 같은 문서 1.15절)을 Strata에 단다. 상태: 개정 12(2026-12-15 — SP-AS5 설계 확정에 맞춤: AssetManager는 Engine마다, 원천 하나 공유). 개정 11(2026-12-15 — ST10f 게임 시작 설명 연결). 개정 10(2026-12-12 — 설계와 교차 검증 반영, ST10b1·ST10b2·ST10b3·ST10c 끝).
+ST10(09장)의 기준이다. 편집 World를 복제해 에디터 안에서 게임을 돌리는 Tryout(UE Play In Editor — 전체 계획 22.6절, 이름은 같은 문서 1.15절)을 Strata에 단다. 상태: 개정 13(2026-12-15 — Build가 모든 실패를 기록, 셸 기록 뺌). 개정 12(2026-12-15 — SP-AS5 설계 확정에 맞춤: AssetManager는 Engine마다, 원천 하나 공유). 개정 11(2026-12-15 — ST10f 게임 시작 설명 연결). 개정 10(2026-12-12 — 설계와 교차 검증 반영, ST10b1·ST10b2·ST10b3·ST10c 끝).
 
 ### 35.1 확인한 사실
 
@@ -179,7 +179,7 @@ Rocks:
    - `engineDirectory`: 에셋 배치의 엔진 디렉터리. `projectDirectory`: 게임 마운트가 있을 때 프로젝트 뿌리(없으면 빈 칸 — 건너뛴다). 플러그인 폴더는 아직 없다.
 2. **덮어쓰기(호출자 몫).** 기본 맵 이름은 비운다 — 세션이 편집 레벨 이름(`mapName`)으로 연다(UE PIE는 지금 편집 맵을 연다, 설정의 기본 맵이 아니다). `kind`·`populate`는 지금처럼 세션이 덮어쓴다. Director·GameInstance·LocalPlayer 클래스 이름, 액션 이름 폴더, `moduleSubsystems = true`는 설정 그대로다(게임 실행 파일과 같다 — 적재된 엔진 모듈의 World·GameInstance·LocalPlayer Subsystem catalog가 Tryout World에도 들어간다).
 3. **수동 Subsystem.** Tryout은 World Subsystem을 직접 넣지 않는다 — catalog와 키가 겹칠 것이 없다. `ScriptWorldSubsystem`은 게임 실행 파일도 넣지 않아 Tryout도 넣지 않는다(넣게 되면 게임 실행 파일과 함께 바꾼다).
-4. **실패.** Build가 실패하면 세션을 시작하지 않고 실패 알림이다(시작 실패와 같은 `NotifyStartFailed`). 설정 절이 없는 NotFound는 Build가 Error를 남기므로 다시 기록하지 않고, 그 밖의 오류(할당 실패 — Build가 기록하지 않는다)는 셸이 Error "The Tryout game start description could not be built ({Error})"를 남긴다.
+4. **실패.** Build가 실패하면 세션을 시작하지 않고 실패 알림이다(시작 실패와 같은 `NotifyStartFailed`). 실패는 Build가 모두 Error로 남긴다(설정 절 없음은 struct·모듈 이름, 그 밖은 단계 이름 — 엔진 런타임 40장 ERD136, a72bf6d84). 셸은 다시 기록하지 않는다.
 5. **시험.** self-test Tryout 흐름(ST10b3·ST10c)이 이 경로로 시작한다 — 셸 설정 문맥에 두 설정 절이 등록돼 있어야 한다(LevelAssets·Gameplay 모듈). 설정 화면의 클래스 칸 선택 목록·Base 클래스 표지는 후속(EngineRuntime 40.4절).
 
 ### 35.16 개정 이력
@@ -197,4 +197,5 @@ Rocks:
 | 9 | 2026-12-12 | 런타임 회신 반영(badfd7315): Tryout Engine `publishProcessState` 거짓·셸이 로그 프레임 번호를 알림(STD180 3·35.13절 7), 35.6절 World 문맥·PendingWork 위험 해소와 세션 없을 때 셸 `ApplyCompleted`. ST10c 리뷰 반영: Toggle 보임(UE), Play 요청 때 메시지 대기 깨우기, 재진입 Error 구간당 한 번·STD180 5 문구(중첩 Step), 35.6절 pause 하나 주의, 시험 기록 정정 |
 | 10 | 2026-12-12 | ST10e 행: Tryout 게임 viewport는 Strata가 한다(레벨 viewport를 Tryout World 보기로 — UE Selected Viewport), 그리기 경로는 렌더 SP-RN1, 입력 SP-IN1 |
 | 11 | 2026-12-15 | ST10f(35.15절): SP-GM1 회신 — 셸 설정 문맥으로 `BuildGameStartConfig`, 맵 이름은 편집 레벨, 설정의 클래스·액션 폴더·모듈 Subsystem은 그대로, 수동 World Subsystem 없음, 실패 알림. 개정 이력 절 번호 35.16 |
+| 13 | 2026-12-15 | 35.15절 4: Build가 모든 실패를 기록하게 됨(런타임 a72bf6d84) — 셸 Error 기록 뺌 |
 | 12 | 2026-12-15 | ST10f 리뷰 반영(35.15절 1·4 — 세션과 함께 놓음·세션 있을 때 시작 거부, NotFound 밖 Build 오류는 셸이 기록, 35.13절 3 문구). SP-AS5 설계 확정(AssetSystem 22장 개정 4, 267f5e20e)에 맞춤: STD177 — `AssetManager`는 Engine마다, 셸은 원천 `EditorAssetSource` 하나를 공유(cook-on-the-fly, Tick·파괴 순서), 35.6절 한계(디스크 상태·상주 에셋 Discard 뒤·머티리얼 셰이더 SP-AS6), 35.7절 SP-AS5·SP-AS6 행 |
