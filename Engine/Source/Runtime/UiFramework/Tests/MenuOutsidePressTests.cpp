@@ -348,4 +348,41 @@ TEST(UiFramework_PressObserverAddedDuringNotifyWatchesNextPress) {
     bench.app.RemovePressObserver(observer.Value());
 }
 
+// 여는 버튼(누를 때 활성)은 capture하지 않아, 누른 채 끌어 메뉴 항목 위에서 떼면 그 항목이
+// 실행된다(UE MouseDown 버튼과 MouseUp 항목 — 20.15절, UP2c 리뷰 M1).
+TEST(UiFramework_MenuDragFromOpenerActivatesItem) {
+    menu_outside_press_tests_file::MenuBench bench;
+    REQUIRE(bench.Build());
+    uint32 itemClicks = 0;
+    bench.anchor->SetMenuFactory(MenuAnchor::MenuFactory::CreateLambda(
+        [&bench, &itemClicks]() noexcept -> Result<SharedPtr<Element>> {
+            auto item = SharedPtr<Button>::TryMake(bench.allocator, bench.allocator);
+            if (!item) {
+                return Result<SharedPtr<Element>>::Failure(item.Error());
+            }
+
+            item.Value()->SetDesiredSize(menu_outside_press_tests_file::MenuSize);
+            if (auto set = item.Value()->SetInputMethods(ButtonClickMethod::Up,
+                                                         ButtonClickMethod::DownAndUp,
+                                                         ButtonPressMethod::DownAndUp);
+                !set) {
+                return Result<SharedPtr<Element>>::Failure(set.Error());
+            }
+
+            item.Value()->SetOnClicked(
+                Delegate<void()>::CreateLambda([&itemClicks]() noexcept { ++itemClicks; }));
+            return Result<SharedPtr<Element>>::Success(item.Value());
+        }));
+    REQUIRE(bench.Press(PointerEventType::Move, menu_outside_press_tests_file::AnchorPoint));
+    REQUIRE(bench.Press(PointerEventType::Down, menu_outside_press_tests_file::AnchorPoint));
+    CHECK(bench.anchor->IsOpen());
+    CHECK(!bench.app.HasAnyPointerCapture());
+    CHECK(bench.anchor->IsPressed());
+    REQUIRE(bench.Press(PointerEventType::Move, menu_outside_press_tests_file::MenuPoint));
+    // 떠나면 여는 버튼의 눌림이 풀린다.
+    CHECK(!bench.anchor->IsPressed());
+    REQUIRE(bench.Press(PointerEventType::Up, menu_outside_press_tests_file::MenuPoint));
+    CHECK(itemClicks == 1);
+}
+
 } // namespace rocks::ui

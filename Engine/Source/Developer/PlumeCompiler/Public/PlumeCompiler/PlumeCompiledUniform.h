@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/String.h>
 #include <Plume/PlumeTypeId.h>
@@ -18,13 +19,18 @@
 namespace rocks {
 
 struct PlumeCompiledUniform {
-    explicit PlumeCompiledUniform(Allocator& allocator) noexcept : name(allocator) {
+    explicit PlumeCompiledUniform(Allocator& allocator) noexcept
+        : name(allocator), defaultValue(allocator) {
     }
 
     String name;
     PlumeTypeId type;
     uint32 firstSlot = 0;
     uint32 slotCount = 0;
+    // 즉시 상수 uniform이면 처음 읽은 곳의 기본값(타입 layout 값 byte — 기본값 핀 저장 값, 없으면
+    // 타입 0)이다. 편집기가 매개변수 저장소에 그 이름 값이 없을 때 처음 채운다(6.12.7절). 외부
+    // 상수(엔진·User·System·Emitter)는 비어 있다.
+    Array<uint8> defaultValue;
 };
 
 } // namespace rocks

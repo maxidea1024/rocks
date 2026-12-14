@@ -123,6 +123,7 @@ public:
     const StyleBrush* FocusOutlineBrush() const noexcept override;
     void OnFocusReceived(uint32 user) noexcept override;
     void OnFocusLost(uint32 user) noexcept override;
+    void OnFocusHolderEnabledChanged(uint32 user, bool enabled) noexcept override;
     bool OnPreviewKeyChord(uint32 user, const input::InputEvent& event,
                            KeyChord chord) noexcept override;
     KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;

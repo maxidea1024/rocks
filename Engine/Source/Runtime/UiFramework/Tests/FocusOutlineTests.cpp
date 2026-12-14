@@ -457,4 +457,86 @@ TEST(UiFramework_DisabledFocusHolderKeepsFocusAndTabs) {
     CHECK(bench.app.GetFocus(0) == bench.first);
 }
 
+namespace focus_outline_tests_file {
+
+// scope 라우팅으로 키 하나를 누르고 뗀다. 누름이 처리됐는지를 돌려준다.
+bool TapKeyWithin(Application& app, input::Key key, const SharedPtr<Element>& scope) noexcept {
+    const auto down = app.RouteKeyWithin(0, input::InputEvent::KeyDown(key), scope);
+    (void)app.RouteKeyWithin(0, input::InputEvent::KeyUp(key), scope);
+    return down && down.Value();
+}
+
+// 보유자 활성 변화 알림을 세는 초점 요소다.
+class EnabledWatcher final : public Frame {
+    ROCKS_UI_ELEMENT(EnabledWatcher, Frame)
+
+public:
+    explicit EnabledWatcher(Allocator& allocator) noexcept : Frame(allocator) {
+        SetDesiredSize({20, 10});
+    }
+
+    bool SupportsKeyboardFocus() const noexcept override {
+        return true;
+    }
+
+    void OnFocusHolderEnabledChanged(uint32 user, bool enabled) noexcept override {
+        ++(enabled ? enables : disables);
+        lastUser = user;
+    }
+
+    uint32 enables = 0;
+    uint32 disables = 0;
+    uint32 lastUser = 0;
+};
+
+} // namespace focus_outline_tests_file
+
+// 창 초점은 scope 없는 라우팅만 만들고 쓴다(20.7절 — 화면·팝업 범위의 주인이 초점 규칙을 정하고
+// GameAndMenu의 게임 입력이 창 단계에 삼켜지지 않는다).
+TEST(UiFramework_WindowFocusOnlyForUnscopedRouting) {
+    FocusBench bench;
+    REQUIRE(bench.Build());
+    const SharedPtr<Element> scope = bench.root;
+    REQUIRE(bench.app.RoutePointerWithin({PointerEventType::Down, {80, 30}}, scope));
+    REQUIRE(bench.app.RoutePointerWithin({PointerEventType::Up, {80, 30}}, scope));
+    CHECK(!bench.app.HasWindowFocus(0) && !bench.app.GetFocus(0));
+    focus_outline_tests_file::PressEmpty(bench.app);
+    REQUIRE(bench.app.HasWindowFocus(0));
+    CHECK(!focus_outline_tests_file::TapKeyWithin(bench.app, input::Key::Tab, scope));
+    CHECK(!focus_outline_tests_file::TapKeyWithin(bench.app, input::Key::Right, scope));
+    CHECK(bench.app.HasWindowFocus(0) && !bench.app.GetFocus(0));
+    // scope 없는 Tab은 창 단계가 첫 대상으로 바꾼다.
+    CHECK(focus_outline_tests_file::TapKey(bench.app, input::Key::Tab));
+    CHECK(bench.app.GetFocus(0) == bench.first);
+}
+
+// 초점을 쥔 보유자에게 활성 변화를 바뀔 때마다 한 번 알린다(20.5절).
+TEST(UiFramework_DisabledFocusHolderIsNotifiedOncePerChange) {
+    FocusBench bench;
+    REQUIRE(bench.Build());
+    auto made = SharedPtr<focus_outline_tests_file::EnabledWatcher>::TryMake(bench.allocator,
+                                                                             bench.allocator);
+    REQUIRE(made);
+    SharedPtr<focus_outline_tests_file::EnabledWatcher> watcher = Move(made.Value());
+    REQUIRE(bench.root->TryAddSlot(watcher, {.offset = {60, 0, 20, 10}, .alignment = {0, 0}}));
+    (void)bench.Outlines();
+    constexpr uint32 Watching = 1;
+    REQUIRE(bench.app.SetFocus(Watching, watcher, FocusCause::Navigation));
+    watcher->SetEnabled(false);
+    (void)bench.Outlines();
+    (void)bench.Outlines();
+    CHECK(watcher->disables == 1 && watcher->enables == 0 && watcher->lastUser == Watching);
+    CHECK(bench.app.GetFocus(Watching) == watcher);
+    watcher->SetEnabled(true);
+    (void)bench.Outlines();
+    CHECK(watcher->disables == 1 && watcher->enables == 1);
+    // 정리 전에 다시 활성이 되어 같은 대상에 초점을 다시 정해도 활성 알림은 한 번이다.
+    watcher->SetEnabled(false);
+    (void)bench.Outlines();
+    watcher->SetEnabled(true);
+    REQUIRE(bench.app.SetFocus(Watching, watcher, FocusCause::Direct));
+    (void)bench.Outlines();
+    CHECK(watcher->disables == 2 && watcher->enables == 2);
+}
+
 } // namespace rocks::ui

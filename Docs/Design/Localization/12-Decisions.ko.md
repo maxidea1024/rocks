@@ -49,3 +49,6 @@
 | ICU i18n vendoring | 바이너리 크기·RTTI 범위·전역 데이터 등록 충돌, 필요한 것은 표 몇 개 |
 | 번역자 형태에서 인자 자리 보호(`<ph>`) | josa·plural을 번역자가 새로 넣어야 하는 경우를 막음(리뷰 중요 17) |
 | 이름 기준 정책 검사(`label`·`title`…) | 로그·진단 API 오탐, `heading`·`description` 미탐 |
+| XLIFF 2.0(LZ3j) | Trados·memoQ·Phrase 등 도구마다 2.0 지원이 고르지 않음 — 1.2로 정함 |
+| `.xlsx` 내보내기(LZ3j) | CSV를 Excel이 바로 열고, xlsx는 zip·XML 쓰기와 셀 서식 문제만 더함 |
+| `text-export --group`(LZ3j) | 키 byte 순이 영역으로 모으고 모듈은 쓰인 자리로 보임 — 인자만 늘림 |

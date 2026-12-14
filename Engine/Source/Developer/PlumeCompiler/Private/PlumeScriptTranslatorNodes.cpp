@@ -137,6 +137,8 @@ bool PlumeScriptTranslator::LowerNode(uint32 node) noexcept {
         return LowerOp(node);
     case PlumeNodeKind::Call:
         return LowerCall(node);
+    case PlumeNodeKind::Assignment:
+        return LowerAssignment(node);
     default:
         break;
     }
@@ -186,10 +188,38 @@ bool PlumeScriptTranslator::LowerInput(uint32 node) noexcept {
         reader ? reader.Value().ReadBool("exposed", true) : Result<bool>::Failure(reader.Error());
     auto required =
         reader ? reader.Value().ReadBool("required", true) : Result<bool>::Failure(reader.Error());
+    auto nameText =
+        reader ? reader.Value().ReadText("name") : Result<StringView>::Failure(reader.Error());
+    auto defaultBytes = reader ? reader.Value().ReadBytes("defaultValue")
+                               : Result<Span<const uint8>>::Failure(reader.Error());
+    auto name = nameText ? request_.registry.Names().TryFind(nameText.Value())
+                         : Result<Name>::Failure(nameText.Error());
+    if (!usage || !exposed || !required || !defaultBytes || !name) {
+        Report(PlumeCompileMessageCode::InvalidNodeProperties, graphNode.id, output->key,
+               nameText ? nameText.Value() : StringView());
+        AddOutput(node, output->key, ErrorValue());
+        return true;
+    }
+
+    // usage가 parameterMap 판정보다 먼저다(6.12.7절 — 번역기 상수·즉시 상수 Input).
+    const auto inputUsage = static_cast<PlumeInputUsage>(usage.Value());
+    if (inputUsage == PlumeInputUsage::TranslatorConstant) {
+        AddOutput(node, output->key,
+                  TranslatorConstantValue(nameText.Value(), type, graphNode.id, output->key));
+        return true;
+    }
+
+    if (inputUsage == PlumeInputUsage::RapidIterationParameter) {
+        AddOutput(node, output->key,
+                  RapidInputValue(node, nameText.Value(), type, defaultBytes.Value(), graphNode.id,
+                                  output->key));
+        return true;
+    }
+
     // 피호출 틀의 노출된 매개변수 입력은 호출 핀 값이다(UE GetFunctionParameter — 6.12.7절).
     const uint32 caller = CallerOf(node);
-    const bool parameter = caller != FrontNone && usage && exposed && exposed.Value() &&
-                           usage.Value() == static_cast<int64>(PlumeInputUsage::Parameter);
+    const bool parameter =
+        caller != FrontNone && exposed.Value() && inputUsage == PlumeInputUsage::Parameter;
     if (type.type == PlumeTypes::ParameterMap) {
         // 맵을 받는 피호출인데 호출에 맵 핀이 없으면 낡은 호출이다(빈 맵으로 대신하지 않는다).
         const nodegraph::PinDescriptor* callerMap =
@@ -207,19 +237,6 @@ bool PlumeScriptTranslator::LowerInput(uint32 node) noexcept {
                   parameter ? InputValue(caller, sourcePin_,
                                          PlumePinTypeRef{PlumeTypes::ParameterMap, false})
                             : MakeMap(FrontNone));
-        return true;
-    }
-
-    auto nameText =
-        reader ? reader.Value().ReadText("name") : Result<StringView>::Failure(reader.Error());
-    auto defaultBytes = reader ? reader.Value().ReadBytes("defaultValue")
-                               : Result<Span<const uint8>>::Failure(reader.Error());
-    auto name = nameText ? request_.registry.Names().TryFind(nameText.Value())
-                         : Result<Name>::Failure(nameText.Error());
-    if (!usage || !exposed || !required || !defaultBytes || !name) {
-        Report(PlumeCompileMessageCode::InvalidNodeProperties, graphNode.id, output->key,
-               nameText ? nameText.Value() : StringView());
-        AddOutput(node, output->key, ErrorValue());
         return true;
     }
 
@@ -291,26 +308,54 @@ bool PlumeScriptTranslator::LowerMapGet(uint32 node) noexcept {
 
         const PlumePinTypeRef type = PlumePinTypeOf(pin.type);
         uint32 defaultValue = FrontNone;
+        Span<const uint8> stored;
+        bool storedValid = false;
+        bool defaultLinked = false;
+        Name defaultPin;
         if (outputIndex < defaults.Size()) {
-            const Name defaultPin = defaults[outputIndex];
+            defaultPin = defaults[outputIndex];
             const FrontSource source = ResolveSource(node, defaultPin);
-            Span<const uint8> stored;
+            defaultLinked = source.kind != FrontSource::Kind::Default;
             bool valid = true;
-            if (source.kind != FrontSource::Kind::Default ||
-                FindStoredValue(node, defaultPin, stored, valid)) {
+            if (defaultLinked) {
                 defaultValue = InputValue(node, defaultPin, type);
+            } else if (FindStoredValue(node, defaultPin, stored, valid)) {
+                // 저장 값은 즉시 상수 길이 아니면 아래에서 값으로 만든다(즉시 상수 길은 byte).
+                storedValid = valid;
+                defaultValue = valid ? FrontNone : ErrorValue();
             }
         }
 
         ++outputIndex;
-        // 맵 이름은 별칭을 푼 이름이다(6.12.7절).
+        // 맵 이름은 별칭을 푼 이름이다(6.12.7절). 즉시 상수 후보: 별칭 전 Module. 이름, 깊이 ≤ 1,
+        // 기본값 핀 연결 없음(타입 조건은 static이 아닌 읽기만).
         const Name name = mapFailed ? Name() : AliasName(node, pin.key, id, pin.key);
+        const bool candidate = IsModuleInputName(pin.key) && DepthOf(node) <= 1 && !defaultLinked;
+        const bool rapidPath = candidate && !type.isStatic && IsRapidIterationType(type.type);
+        if (storedValid && !rapidPath) {
+            defaultValue = BytesValue(type, stored, id, defaultPin);
+        }
+
         uint32 value = FrontNone;
         if (mapFailed || name.IsNone()) {
             value = ErrorValue();
         } else if (type.isStatic) {
-            value = ReadStaticParameter(node, name, type.type, values_[map].map, defaultValue, id,
-                                        pin.key);
+            NameLease lease;
+            StringBuilder<> rapid(allocator_);
+            if (candidate && !RapidName(NameText(name, lease), rapid)) {
+                outOfMemory_ = true;
+                return true;
+            }
+
+            value = ReadStaticParameter(node, name, type.type, values_[map].map, defaultValue,
+                                        rapid.View(), id, pin.key);
+        } else if (rapidPath) {
+            // 읽지 못한 저장 값은 이미 보고했다(InvalidPinValue).
+            value =
+                defaultValue != FrontNone
+                    ? defaultValue
+                    : ReadRapidParameter(name, type.type, values_[map].map,
+                                         storedValid ? stored : Span<const uint8>(), id, pin.key);
         } else {
             value = ReadParameter(name, type.type, values_[map].map, defaultValue, id, pin.key);
         }
