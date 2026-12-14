@@ -135,8 +135,13 @@ float VoxelDiffuseHemisphere(float3 position, float3 normal, uint phase, out flo
     const float b = normal.x * normal.y * a;
     const float3 tangent = float3(1.0 + sign * normal.x * normal.x * a, sign * b, -sign * normal.x);
     const float3 bitangent = float3(b, sign + normal.y * normal.y * a, -normal.y);
-    // 첫 표본은 이미 광선을 따라 한 셀 전진한다. 법선 쪽에는 셀 반폭만 더한다.
-    const float3 origin = position + normal * (0.5 * VOXEL_TRACE_MIN_VOXEL);
+    // 수광점 한 곳에 모든 원뿔을 모으면 셀 경계가 벽 위에 그대로 드러난다.
+    // 4×4마다 접평면의 두 축을 층화하고 이웃 네 타일에서 방향과 위치의 짝을 바꾼다.
+    const uint tile = phase >> 4u;
+    const uint sampleIndex = ((phase & 15u) * 5u + tile * 7u) & 15u;
+    const float2 uv = (float2(sampleIndex & 3u, sampleIndex >> 2u) - 1.5) * 0.5;
+    const float3 footprint = tangent * uv.x + bitangent * uv.y;
+    const float3 origin = position + (normal * 0.5 + footprint) * VOXEL_TRACE_MIN_VOXEL;
     const uint quadrant = phase & 3u;
     const uint ring = ((quadrant * 3u + (phase >> 2u)) & 3u);
     // 네 타일이 각 반경 구간 안의 서로 다른 지점을 읽어 밝은 반사가 한 띠에 몰리지 않게 한다.
@@ -149,7 +154,7 @@ float VoxelDiffuseHemisphere(float3 position, float3 normal, uint phase, out flo
     return 1.0 - VoxelTraceConeLight(origin, direction, irradiance);
 }
 
-// 간접 조도에만 가중 à trous 필터를 쓴다. 화면을 축소하지 않고 표본 간격을 바꿔
+// 반구 표본에서 얻은 간접 조도와 가시도에 같은 가중 à trous 필터를 쓴다. 화면을 축소하지 않고 표본 간격을 바꿔
 // 타일 위상을 합친다. 법선과 접평면 거리가 맞는 이웃만 모은다.
 float4 VoxelFilterSurface(int2 pixel, uint stage) {
     const float4 center = voxelHistoryLighting.Load(int3(pixel, 0));
@@ -165,7 +170,7 @@ float4 VoxelFilterSurface(int2 pixel, uint stage) {
     // 각 축에서 1:2:1로 합치면 한 주기 안의 두 위상이 같은 몫을 갖는다.
     // 8픽셀과 4픽셀 주기를 차례로 상쇄해 격자에 따른 조도 차이를 없앤다.
     const int spacing = stage == 0u ? 4 : 2;
-    float3 sum = 4.0 * center.rgb;
+    float4 sum = 4.0 * center;
     float total = 4.0;
     [unroll] for (int i = 0; i < 9; ++i) {
         if (i == 4) {
@@ -181,11 +186,11 @@ float4 VoxelFilterSurface(int2 pixel, uint stage) {
         const float kernel = offset.x == 0 || offset.y == 0 ? 2.0 : 1.0;
         const float weight = (depth > 0.0 ? kernel : 0.0) * saturate((dot(n, normal) - 0.92) * 12.5) *
                              saturate(1.0 - 15.0 * plane) * saturate(2.0 - dot(delta, delta));
-        sum += weight * voxelHistoryLighting.Load(int3(tap, 0)).rgb;
+        sum += weight * voxelHistoryLighting.Load(int3(tap, 0));
         total += weight;
     }
 
-    return float4(sum / total, center.a);
+    return sum / total;
 }
 
 groupshared float4 VoxelGroupLighting[64];
@@ -207,7 +212,15 @@ void VoxelAmbientOcclusionCompute(uint3 id : SV_DispatchThreadID) {
     const uint mode = VoxelAmbientOcclusionPass.options.w;
     if (mode >= 2u) {
         if (validPixel) {
-            voxelIrradianceTarget[pixel] = VoxelFilterSurface(pixel, mode - 2u);
+            const float4 filtered = VoxelFilterSurface(pixel, mode - 2u);
+            voxelIrradianceTarget[pixel] = filtered;
+            // 입력 AO는 필터에 섞지 않는다. 마지막 단계에서만 원래 픽셀의 AO와 결합한다.
+            if (mode == 3u) {
+                const int2 size = VoxelTextureSize(voxelInputOcclusion);
+                const float ao = voxelInputOcclusion.Load(int3(min(pixel, size - 1), 0)).r;
+                const float result = filtered.a * lerp(1.0, ao, VoxelAmbientOcclusionPass.trace.w);
+                voxelOcclusionTarget[pixel] = float4(result, 0.0, 0.0, 0.0);
+            }
         }
 
         return;
