@@ -88,8 +88,9 @@ public:
         : allocator_(allocator), before_(before), current_(current), record_(record), asset_(asset),
           planner_(allocator, world, after, record.instanceGuid, record.entityFrame.View(),
                    record.nodes.View()),
-          beforeTable_(allocator), beforeIndex_(allocator), afterIndex_(allocator),
-          baseIndex_(allocator), diffKeys_(allocator), units_(allocator) {
+          types_(world.Objects().Types()), beforeTable_(allocator), beforeRecords_(allocator),
+          beforeIndex_(allocator), afterIndex_(allocator), baseIndex_(allocator),
+          diffKeys_(allocator), units_(allocator) {
         entityGuidField_ = InPlaceFieldId(GeneratedType<Actor>::Schema().fields, "entityGuid");
     }
 
@@ -132,7 +133,10 @@ private:
     const PrefabInstanceRecord& record_;
     AssetId asset_{};
     prefab_editor_detail::PrefabRevertPlanner planner_;
+    TypeRegistry& types_;
     Array<GraphNodeTableEntry> beforeTable_;
+    // 원형 번호로 옮긴 전 원형 record 사본이다(여러 그래프 — 16.38.1절 E8).
+    Array<uint8> beforeRecords_;
     RecordUnitIndex beforeIndex_;
     RecordUnitIndex afterIndex_;
     RecordUnitIndex baseIndex_;
@@ -180,7 +184,7 @@ Result<bool> InPlaceDiff::Plan() noexcept {
     }
 
     if (auto read =
-            ReadGraphNodeTable(allocator_, before_.Body(), MakePrefabGraphLimits(), beforeTable_);
+            ReadPrefabArchetypeRecords(allocator_, types_, before_, beforeTable_, beforeRecords_);
         !read) {
         return Result<bool>::Failure(read.Error());
     }

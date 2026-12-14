@@ -476,10 +476,11 @@ private:
         return Result<usize>::Success(heads_.Size() - 1);
     }
 
-    // 노드 추정 누계에 더한다(넘는 순간 멈춘다 — P6-D6).
+    // 노드 추정 누계에 더한다(넘는 순간 멈춘다 — P6-D6, 부분 그래프로 나눈 펼침의 합 한도 —
+    // Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E2).
     Result<void> CountNodes(uint64 nodes, AssetId parent, AssetId asset) noexcept {
         nodes_ += nodes;
-        if (nodes_ > MaxPrefabNodes) {
+        if (nodes_ > MaxPrefabInstanceNodes) {
             return Fail(ErrorCode::CapacityExceeded, AssetDiagnosticCode::PrefabNodeLimit, parent,
                         asset);
         }
@@ -779,9 +780,9 @@ void LogFailure(PrefabArchetypeCache& cache, AssetId root,
         return;
     case AssetDiagnosticCode::PrefabNodeLimit:
         Log::Error(LogPrefabResolve,
-                   "Prefab {Prefab} expands to more than {Max} nodes; partial graph splitting "
-                   "arrives with PF8",
-                   root.value, MaxPrefabNodes);
+                   "Prefab {Prefab} expands to more than {Max} nodes in total, or one of its "
+                   "partial graph units holds more than {Unit} nodes",
+                   root.value, MaxPrefabInstanceNodes, MaxPrefabNodes);
         return;
     case AssetDiagnosticCode::PrefabMissingBase:
         Log::Error(LogPrefabResolve,

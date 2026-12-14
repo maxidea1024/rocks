@@ -28,9 +28,10 @@ struct HostTextServiceDesc {
     // OS UI 언어 목록을 쓸지다. 사람 없는 실행(self-test·snapshot)은 거짓으로 둔다 — 화면과 로그가
     // 기계의 OS 언어에 따라 달라지지 않게.
     bool useOsLanguages = true;
-    // 번역 파일 감시를 걸 설정 문맥이다(8.3절 "파일 감시와 재게시"). 있고 출시 빌드가 아니면
-    // StartWatching과 ReloadAtConfigSync를 부른다(엔진 프레임 sync 지점에서 재게시). 프레임마다
-    // 설정을 sync하지 않는 호스트(UiDemo)는 비워 둔다. 서비스보다 오래 살아야 한다.
+    // 설정 문맥이다. 있으면 FollowCultureSetting(설정 internationalization.culture가 바뀌면 다시
+    // 고른다 — 8.3절 "설정 따르기")을 걸고, 출시 빌드가 아니면 StartWatching과
+    // ReloadAtConfigSync도 부른다(엔진 프레임 sync 지점에서 재게시 — "파일 감시와 재게시").
+    // 프레임마다 설정을 sync하지 않는 호스트(UiDemo)는 비워 둔다. 서비스보다 오래 살아야 한다.
     config::ConfigContext* config = nullptr;
 };
 
@@ -40,6 +41,7 @@ struct HostTextServiceDesc {
 //
 // 오류(모두 Error 로그를 남긴다 — 호스트는 다시 남기지 않고 시작 실패로 끝낸다): 루트 경로를
 // 만들 수 없음(할당 실패 — 기본 문구 allocator면 Fatal), TextService::Create의 오류,
+// FollowCultureSetting의 오류(구독 할당 실패),
 // ApplyStartupCulture의 오류(명령줄 값을 쓸 수 없음, catalog 문제).
 //
 // 사용 예(엔진 부트 — 설정·로그 뒤, 시작 화면 전):

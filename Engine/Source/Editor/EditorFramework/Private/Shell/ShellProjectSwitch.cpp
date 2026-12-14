@@ -13,6 +13,7 @@
 #include <DesktopDialogs/OpenFileDialog.h>
 #include <Localization/Loc.h>
 #include <Localization/TextContext.h>
+#include <Platform/Fatal.h>
 #include <Platform/File.h>
 #include <Platform/Path.h>
 #include <PlatformWindow/Window.h>
@@ -165,7 +166,14 @@ void ShellProjectSwitch::SwitchTo(StringView path) noexcept {
 void ShellProjectSwitch::Browse() noexcept {
     String title(allocator_);
     String filterName(allocator_);
-    const TextContextSnapshot texts = TextContextSnapshot::Source();
+    // OS 대화상자에 보이는 글이라 설치된 공급자의 언어로 푼다(Localization 8.3절 LZ3f2). 호스트는
+    // 시작 때 공급자를 설치한다 — 없으면 호스트 계약 위반이다.
+    const TextContextProvider* provider = DefaultTextContextProvider();
+    if (provider == nullptr) {
+        platform::Fatal("The project browse dialog has no installed text context provider");
+    }
+
+    const TextContextSnapshot texts = provider->Acquire();
     Result<void> ready = ResolveSwitchText(BrowseTitleText, texts, title);
     if (ready) {
         ready = ResolveSwitchText(BrowseFilterText, texts, filterName);

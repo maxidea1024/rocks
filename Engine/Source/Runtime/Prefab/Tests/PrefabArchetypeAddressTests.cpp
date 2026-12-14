@@ -26,6 +26,7 @@
 // 풀이·삭제 조각·실효 루트·주소 모호성·층 계약.
 using namespace rocks;
 using world_fixture::NeedyActor;
+using world_fixture::PrefabLinkActor;
 using world_fixture::PrefabSoftActor;
 using world_fixture::SaveActor;
 using world_fixture::SaveComponent;
@@ -165,10 +166,12 @@ struct AddressScene {
         parts.asset = input.asset;
         parts.resolvedRevision = input.resolvedRevision;
         parts.configuration = ClassDefaultsConfiguration::Editor;
-        if (!parts.body.TryAppend(input.body.View()) ||
+        PrefabArchetypeGraph graph(allocator);
+        graph.nodeCount = input.objectCount;
+        if (!graph.body.TryAppend(input.body.View()) ||
             !parts.nodeInfo.TryAppend(input.nodeInfo.View()) ||
-            !parts.bodyTypes.TryAppend(input.bodyTypes.View()) ||
-            !parts.bodySubobjects.TryAppend(input.bodySubobjects.View())) {
+            !graph.types.TryAppend(input.bodyTypes.View()) ||
+            !graph.subobjects.TryAppend(input.bodySubobjects.View())) {
             return false;
         }
 
@@ -178,7 +181,11 @@ struct AddressScene {
         if (!CheckWorldBodyTables(
                 allocator, types,
                 WorldBodyTables{input.bodyTypes.View(), input.bodySubobjects.View()}, options,
-                parts.judged)) {
+                graph.judged)) {
+            return false;
+        }
+
+        if (!parts.graphs.TryPushBack(Move(graph))) {
             return false;
         }
 
@@ -401,7 +408,7 @@ TEST(PrefabArchetype_FinishNestedAddresses) {
     CHECK(archetype.ResolveIssues()[0].layer.path == 1);
     CHECK(archetype.ResolveIssues()[0].issue.node == ArbitraryNode);
     CHECK(archetype.ChangedDefaults());
-    CHECK(archetype.Judged().changedDefaults.IsEmpty());
+    CHECK(archetype.Graphs()[0].judged.changedDefaults.IsEmpty());
 }
 
 // FinishPrefabArchetype의 부품 계약(15.16절): NodeTable·노드 경로 길이, 경로 번호 범위, 0번이 빈
@@ -1044,6 +1051,235 @@ TEST(PrefabOverridePlan_LayerContractAndAmbiguity) {
                   ->FindNode(MakeAddress(scene.allocator, {OuterInstance}, nestedNode))
                   .Value());
     }
+}
+
+namespace {
+
+// 두 Actor를 그래프 둘([0, 1)·[1, 2))로 나눈 부품이다(firstInput·secondInput은 Actor 하나씩의
+// 입력 — table의 record가 그 본문을 가리킨다). 판정은 MakeParts처럼 그래프마다 한다.
+bool MakeSplitParts(AddressScene& scene, const PrefabArchetypeInput& firstInput,
+                    const PrefabArchetypeInput& secondInput, PrefabArchetypeParts& parts,
+                    Array<GraphNodeTableEntry>& table) noexcept {
+    Array<GraphNodeTableEntry> second(scene.allocator);
+    PrefabArchetypeParts other(scene.allocator);
+    if (!scene.MakeParts(secondInput, other, second) ||
+        !scene.MakeParts(firstInput, parts, table) ||
+        !parts.nodeInfo.TryAppend(other.nodeInfo.View()) || !table.TryAppend(second.View())) {
+        return false;
+    }
+
+    other.graphs[0].firstNode = parts.graphs[0].nodeCount;
+    return parts.graphs.TryPushBack(Move(other.graphs[0])).IsOk();
+}
+
+} // namespace
+
+// 노드(정보·NodeTable·경로)가 같아도 그래프 구간이 다르면 다른 모양이다(Docs/Design/Prefab/
+// 30-Pf8cPartialGraphs.ko.md 16.38.1절 E8 — 제자리 갱신을 하지 않는다). 같은 구간이면 같은
+// 모양이고, ReadPrefabArchetypeNodes는 그래프마다 읽은 표를 원형 번호로 잇는다.
+TEST(PrefabArchetypeShape_GraphPartition) {
+    AddressScene scene;
+    const ObjectHandle first = scene.Spawn<SaveActor>();
+    const ObjectHandle second = scene.Spawn<SaveActor>();
+    const ObjectHandle both[] = {first, second};
+    const ObjectHandle firstOnly[] = {first};
+    const ObjectHandle secondOnly[] = {second};
+    PrefabArchetypeInput whole(scene.allocator);
+    PrefabArchetypeInput firstInput(scene.allocator);
+    PrefabArchetypeInput secondInput(scene.allocator);
+    REQUIRE(scene.MakeInput(both, {}, whole));
+    REQUIRE(scene.MakeInput(firstOnly, {}, firstInput));
+    REQUIRE(scene.MakeInput(secondOnly, {}, secondInput));
+
+    PrefabArchetypeParts one(scene.allocator);
+    Array<GraphNodeTableEntry> oneTable(scene.allocator);
+    REQUIRE(scene.MakeParts(whole, one, oneTable));
+    auto single =
+        FinishPrefabArchetype(scene.allocator, scene.types, Move(one), oneTable.View(), nullptr);
+    REQUIRE(single);
+    REQUIRE(single.Value()->Graphs().Size() == 1);
+
+    SharedPtr<const PrefabArchetype> split[2];
+    for (SharedPtr<const PrefabArchetype>& made : split) {
+        PrefabArchetypeParts parts(scene.allocator);
+        Array<GraphNodeTableEntry> table(scene.allocator);
+        REQUIRE(MakeSplitParts(scene, firstInput, secondInput, parts, table));
+        auto finished =
+            FinishPrefabArchetype(scene.allocator, scene.types, Move(parts), table.View(), nullptr);
+        REQUIRE(finished);
+        made = Move(finished.Value());
+    }
+
+    const PrefabArchetype& two = *split[0];
+    REQUIRE(two.Graphs().Size() == 2);
+    CHECK(two.Graphs()[0].firstNode == 0);
+    CHECK(two.Graphs()[1].firstNode == 1);
+    CHECK(two.NodeCount() == single.Value()->NodeCount());
+    Array<GraphNodeTableEntry> read(scene.allocator);
+    REQUIRE(ReadPrefabArchetypeNodes(scene.allocator, two, read));
+    REQUIRE(read.Size() == 2);
+    CHECK(read[0].outer == 0 && read[1].outer == 0);
+    CHECK(read[1].record.Data() >= two.Graphs()[1].body.Data());
+
+    auto differs = SamePrefabArchetypeShape(scene.allocator, *single.Value(), two);
+    REQUIRE(differs);
+    CHECK(!differs.Value());
+    auto same = SamePrefabArchetypeShape(scene.allocator, two, *split[1]);
+    REQUIRE(same);
+    CHECK(same.Value());
+}
+
+// FinishPrefabArchetype의 그래프 목록 계약(16.38.1절 E1): 구간이 이어지지 않음, 노드 0개 그래프,
+// 노드가 있는데 그래프 없음, 그래프 노드 합 다름, 빈 본문, importTypes를 미리 채움, import가 노드
+// 수 밖·자기 그래프는 InvalidArgument다. 다른 그래프 노드 import와 PrefabGraphImportNone은 받고
+// importTypes(노드 타입, None은 빈 TypeId)를 채운다.
+TEST(PrefabArchetype_FinishRejectsBadGraphs) {
+    AddressScene scene;
+    const ObjectHandle firstOnly[] = {scene.Spawn<SaveActor>()};
+    const ObjectHandle secondOnly[] = {scene.Spawn<SaveActor>()};
+    PrefabArchetypeInput firstInput(scene.allocator);
+    PrefabArchetypeInput secondInput(scene.allocator);
+    REQUIRE(scene.MakeInput(firstOnly, {}, firstInput));
+    REQUIRE(scene.MakeInput(secondOnly, {}, secondInput));
+
+    enum class Break : uint8 {
+        Gap,
+        EmptyGraph,
+        NoGraphs,
+        CountSum,
+        EmptyBody,
+        TypesGiven,
+        Range,
+        Own
+    };
+    const Break cases[] = {Break::Gap,       Break::EmptyGraph, Break::NoGraphs, Break::CountSum,
+                           Break::EmptyBody, Break::TypesGiven, Break::Range,    Break::Own};
+    for (const Break broken : cases) {
+        PrefabArchetypeParts parts(scene.allocator);
+        Array<GraphNodeTableEntry> table(scene.allocator);
+        REQUIRE(MakeSplitParts(scene, firstInput, secondInput, parts, table));
+        PrefabArchetypeGraph& later = parts.graphs[1];
+        switch (broken) {
+        case Break::Gap:
+            later.firstNode = 2;
+            break;
+        case Break::EmptyGraph:
+            later.nodeCount = 0;
+            break;
+        case Break::NoGraphs:
+            parts.graphs.Clear();
+            break;
+        case Break::CountSum:
+            later.nodeCount = 2;
+            break;
+        case Break::EmptyBody:
+            later.body.Clear();
+            break;
+        case Break::TypesGiven:
+            REQUIRE(later.imports.TryPushBack(0));
+            REQUIRE(later.importTypes.TryPushBack(GeneratedType<SaveActor>::Id()));
+            break;
+        case Break::Range:
+            REQUIRE(later.imports.TryPushBack(2));
+            break;
+        case Break::Own:
+            REQUIRE(later.imports.TryPushBack(1));
+            break;
+        }
+
+        AssetDiagnostic failure;
+        auto made = FinishPrefabArchetype(scene.allocator, scene.types, Move(parts), table.View(),
+                                          &failure);
+        REQUIRE(!made);
+        CHECK(made.Error() == ErrorCode::InvalidArgument);
+    }
+
+    PrefabArchetypeParts parts(scene.allocator);
+    Array<GraphNodeTableEntry> table(scene.allocator);
+    REQUIRE(MakeSplitParts(scene, firstInput, secondInput, parts, table));
+    REQUIRE(parts.graphs[1].imports.TryPushBack(0));
+    REQUIRE(parts.graphs[1].imports.TryPushBack(PrefabGraphImportNone));
+    auto made =
+        FinishPrefabArchetype(scene.allocator, scene.types, Move(parts), table.View(), nullptr);
+    REQUIRE(made);
+    const PrefabArchetypeGraph& later = made.Value()->Graphs()[1];
+    REQUIRE(later.importTypes.Size() == 2);
+    CHECK(later.importTypes[0] == GeneratedType<SaveActor>::Id());
+    CHECK(later.importTypes[1] == TypeId{});
+
+    // 본문 노드 수와 구간 nodeCount가 다르면 표를 만들 때 CorruptData다(out은 그대로).
+    PrefabArchetypeGraph mismatched(scene.allocator);
+    REQUIRE(mismatched.body.TryAppend(firstInput.body.View()));
+    mismatched.nodeCount = 2;
+    Array<GraphNodeTableEntry> appended(scene.allocator);
+    auto counted = AppendPrefabGraphNodeTable(scene.allocator, mismatched, appended);
+    REQUIRE(!counted);
+    CHECK(counted.Error() == ErrorCode::CorruptData);
+    CHECK(appended.IsEmpty());
+    mismatched.nodeCount = 1;
+    CHECK(AppendPrefabGraphNodeTable(scene.allocator, mismatched, appended));
+    CHECK(appended.Size() == 1);
+}
+
+// 여러 그래프 인코딩의 weak import(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E4):
+// 저장 전에 회수된 weak 대상은 PrefabGraphImportNone import이고, 살아 있는 원형 밖 weak 대상은
+// 그래프 하나일 때 hook이 거부하는 것과 같게 InvalidArgument·PrefabExternalReference다(결과는
+// 빈다). 같은 원형 다른 그래프 노드를 가리키는 weak는 그 노드 번호 import다.
+TEST(PrefabBody_GraphWeakImports) {
+    AddressScene scene;
+    ObjectRegistry& objects = scene.world->Objects();
+    const ObjectAccessContext access = scene.world->Access();
+    const ObjectHandle link = scene.Spawn<PrefabLinkActor>();
+    const ObjectHandle saved = scene.Spawn<SaveActor>();
+    const ObjectHandle outside = scene.Spawn<SaveActor>();
+    const ObjectHandle nodes[] = {link, saved};
+    const Array<Guid> entities = scene.EntitiesOf(nodes);
+    Array<PrefabNodeInfo> info(scene.allocator);
+    for (const Guid& entity : entities) {
+        PrefabNodeInfo node;
+        node.node = entity;
+        REQUIRE(info.TryPushBack(node));
+    }
+
+    const uint32 starts[] = {0, 1};
+    auto pointAt = [&](ObjectHandle target) noexcept {
+        REQUIRE(scene.world->With<PrefabLinkActor>(link, [&](PrefabLinkActor& value) noexcept {
+            value.weak = WeakObjectRef<Object>(target);
+        }));
+    };
+    auto encode = [&](Array<PrefabArchetypeGraph>& graphs, AssetDiagnostic& failure) noexcept {
+        return EncodePrefabGraphs(scene.allocator, objects, scene.types, access,
+                                  ClassDefaultsConfiguration::Editor, nodes, info.View(),
+                                  entities.View(), starts, graphs, &failure);
+    };
+
+    // 다른 그래프 노드: 원형 노드 번호 import.
+    pointAt(saved);
+    Array<PrefabArchetypeGraph> peer(scene.allocator);
+    AssetDiagnostic failure;
+    REQUIRE(encode(peer, failure));
+    REQUIRE(peer.Size() == 2);
+    REQUIRE(peer[0].imports.Size() == 1);
+    CHECK(peer[0].imports[0] == 1);
+    CHECK(peer[1].imports.IsEmpty());
+
+    // 살아 있는 원형 밖 대상: 거부.
+    pointAt(outside);
+    Array<PrefabArchetypeGraph> live(scene.allocator);
+    auto rejected = encode(live, failure);
+    REQUIRE(!rejected);
+    CHECK(rejected.Error() == ErrorCode::InvalidArgument);
+    CHECK(failure.code == AssetDiagnosticCode::PrefabExternalReference);
+    CHECK(live.IsEmpty());
+
+    // 저장 전에 회수된 대상: 없음 표지.
+    REQUIRE(scene.world->DestroyActor(outside));
+    REQUIRE(scene.world->Settle());
+    Array<PrefabArchetypeGraph> dead(scene.allocator);
+    REQUIRE(encode(dead, failure));
+    REQUIRE(dead.Size() == 2);
+    REQUIRE(dead[0].imports.Size() == 1);
+    CHECK(dead[0].imports[0] == PrefabGraphImportNone);
 }
 
 } // namespace prefab_archetype_address_tests_file

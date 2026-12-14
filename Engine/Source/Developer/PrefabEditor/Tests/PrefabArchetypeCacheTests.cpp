@@ -144,7 +144,7 @@ TEST(PrefabArchetypeCache_HoldsNoLeaseAndDropsOnDiscard) {
         CHECK(cache.Find(FixedId(1), key).Get() == nullptr);
         CHECK(cache.FindFailure(FixedId(2), key) == ErrorCode::None);
         CHECK(cache.Find(FixedId(3), third->ResolvedRevision()).Get() == third.Get());
-        CHECK(first->Asset() == FixedId(1) && !first->Body().IsEmpty());
+        CHECK(first->Asset() == FixedId(1) && !first->Graphs().IsEmpty());
 
         // Detach 뒤에는 통지가 캐시를 건드리지 않는다.
         cache.DetachDiscardObserver();

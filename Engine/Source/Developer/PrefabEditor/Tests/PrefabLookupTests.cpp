@@ -163,8 +163,11 @@ struct WorkerJob {
 };
 
 bool SameArchetype(const PrefabArchetype& left, const PrefabArchetype& right) noexcept {
-    const Span<const uint8> leftBody = left.Body();
-    const Span<const uint8> rightBody = right.Body();
+    // 시험 원형은 그래프 하나 이하다.
+    const Span<const uint8> leftBody =
+        left.Graphs().IsEmpty() ? Span<const uint8>() : left.Graphs()[0].body.View();
+    const Span<const uint8> rightBody =
+        right.Graphs().IsEmpty() ? Span<const uint8>() : right.Graphs()[0].body.View();
     const Span<const PrefabNodeInfo> leftNodes = left.NodeInfo();
     const Span<const PrefabNodeInfo> rightNodes = right.NodeInfo();
     if (leftBody.Size() != rightBody.Size() || leftNodes.Size() != rightNodes.Size() ||

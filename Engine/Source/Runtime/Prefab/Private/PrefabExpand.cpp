@@ -1,5 +1,6 @@
 #include "PrefabArchetypeFinish.h"
 #include "PrefabBodyNodes.h"
+#include "PrefabGraphStage.h"
 #include "PrefabOverrideApply.h"
 #include "PrefabOverrideMigrate.h"
 #include "PrefabRowShape.h"
@@ -36,6 +37,37 @@ uint64 NextPrefabExpandContext = 0;
 
 // 묶음에 속하지 않은 층(본문 층)과 여러 층에 같은 값이 있음의 표지다.
 constexpr uint32 ExpandNoBundle = NumericLimits<uint32>::Max();
+
+// 펼친 노드가 층 노드가 아니라 묶음 추가 노드라는 표지다(나누기 단위를 Outer로 정한다 —
+// Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E2).
+constexpr uint32 ExpandAddedOutput = NumericLimits<uint32>::Max();
+
+// archetype 노드 node가 속한 부분 그래프 번호다(node는 NodeCount() 미만).
+uint32 ExpandGraphOf(const PrefabArchetype& archetype, uint32 node) noexcept {
+    const Span<const PrefabArchetypeGraph> graphs = archetype.Graphs();
+    uint32 graph = 0;
+    while (graph + 1 < graphs.Size() && node >= graphs[graph + 1].firstNode) {
+        ++graph;
+    }
+
+    return graph;
+}
+
+// values를 order(새 자리 → 옛 자리)대로 다시 놓는다. 거짓이면 할당 실패다(values는 그대로).
+template <class T>
+bool ExpandPermute(Allocator& allocator, Array<T>& values, Span<const uint32> order) noexcept {
+    Array<T> moved(allocator);
+    if (!moved.TryReserve(order.Size())) {
+        return false;
+    }
+
+    for (const uint32 from : order) {
+        (void)moved.TryPushBack(Move(values[from]));
+    }
+
+    values = Move(moved);
+    return true;
+}
 
 template <class T>
 Result<T> ExpandFail(AssetDiagnostic* failure, ErrorCode error, AssetId asset,
@@ -95,8 +127,9 @@ struct ExpandLayer {
     Array<Transform> prefixTransforms;
     // 층 원형 경로 번호 → 펼친 경로 번호다.
     Array<uint32> paths;
-    // 노드 0개 층(본문 byte 없음 — 모든 노드가 EditorOnly인 쿠킹 원형 등)은 null이다.
-    UniquePtr<WorldBodyStage> stage;
+    // 노드 0개 층(본문 byte 없음 — 모든 노드가 EditorOnly인 쿠킹 원형 등)은 null이다. 층 원형의
+    // 부분 그래프를 함께 올린다(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E5).
+    UniquePtr<prefab_graph_stage::PrefabGraphStage> stage;
     Span<const ObjectHandle> staged;
 };
 
@@ -253,6 +286,7 @@ public:
           input_(input), lookup_(lookup), lookupUser_(lookupUser), failure_(failure),
           layers_(allocator), bundles_(allocator), paths_(allocator), nodes_(allocator),
           info_(allocator), nodePaths_(allocator), entities_(allocator), keys_(allocator),
+          outputLayers_(allocator), outputGraphs_(allocator), graphStarts_(allocator),
           roots_(allocator), finalCleared_(allocator),
           rows_(allocator, configuration != ClassDefaultsConfiguration::Editor, input.asset,
                 failure, &PrefabExpander::OnRowIssue, this),
@@ -291,7 +325,7 @@ private:
     Result<void> BuildPlans() noexcept;
     // 임시 Registry 안의 단계 전부다(Stage → 적용 → 다시 매기기 → 끝 검사 → Commit → 인코딩).
     Result<void> Expand(ObjectRegistry& registry, const ObjectAccessContext& access,
-                        Array<RootRef<Object>>& held, PrefabBodyEncodeResult& encoded) noexcept;
+                        Array<RootRef<Object>>& held, Array<PrefabArchetypeGraph>& graphs) noexcept;
     Result<void> StageLayers(ObjectRegistry& registry, const ObjectAccessContext& access,
                              ConstructionContext& transaction) noexcept;
     Result<void> CheckFrameCollision(ConstructionContext& transaction) noexcept;
@@ -306,7 +340,14 @@ private:
     // 펼친 노드 Entity가 겹치지 않는지 본다(틀이 있을 때만 — 16.33.2절 O3).
     Result<void> CheckOutputEntities() const noexcept;
     Result<void> CollectBundleOutput(const ExpandBundle& bundle) noexcept;
-    Result<void> PushOutput(ObjectHandle handle, const PrefabNodeInfo& info, uint32 path) noexcept;
+    // layer·graph는 그 노드의 층과 층 원형 그래프 번호다(추가 노드는 ExpandAddedOutput — 나누기
+    // 단위, 16.38.1절 E2).
+    Result<void> PushOutput(ObjectHandle handle, const PrefabNodeInfo& info, uint32 path,
+                            uint32 layer, uint32 graph) noexcept;
+    // 펼친 노드를 단위로 묶어 부분 그래프로 나누고(탐욕 묶기) 노드 순서를 그래프 순으로 놓는다
+    // (16.38.1절 E2 — 그래프 하나면 순서 그대로). graphStarts_를 채운다.
+    Result<void> PartitionOutput(ObjectRegistry& registry,
+                                 const ObjectAccessContext& access) noexcept;
     Result<void> RunFinalCheck(ConstructionContext& transaction) noexcept;
     // 참조 행(15.24절): 입력 계약, 분류와 강한 자리 쓰기(Commit 전), weak 자리 쓰기(Commit 뒤).
     Result<void> CheckCrossReferences() const noexcept;
@@ -342,6 +383,11 @@ private:
     // 펼친 노드의 주소 열쇠다(AddressEntity(주소 경로, NodeGuid) — 교차 행 대상 표, 틀이 없으면
     // entities_와 같다).
     Array<Guid> keys_;
+    // 펼친 노드마다 층 번호(추가 노드는 ExpandAddedOutput)와 층 원형 그래프 번호, 부분 그래프 시작
+    // 번호다(PartitionOutput).
+    Array<uint32> outputLayers_;
+    Array<uint32> outputGraphs_;
+    Array<uint32> graphStarts_;
     Array<ObjectHandle> roots_;
     // 끝 검사가 값을 지운 펼친 노드 표지다(nodes_ 길이).
     Array<uint8> finalCleared_;
@@ -396,7 +442,7 @@ Result<SharedPtr<const PrefabArchetype>> PrefabExpander::Run() noexcept {
         return Result<Out>::Failure(checked.Error());
     }
 
-    PrefabBodyEncodeResult encoded(allocator_);
+    Array<PrefabArchetypeGraph> graphs(allocator_);
     Result<void> expanded = Result<void>::Success();
     {
         RegistryOptions options;
@@ -410,7 +456,7 @@ Result<SharedPtr<const PrefabArchetype>> PrefabExpander::Run() noexcept {
         // 임시 Registry 객체 접근은 그 Registry 문맥으로 한다 — 바깥 scope가 남으면 WrongContext다.
         ObjectAccessScope scope(access);
         Array<RootRef<Object>> held(allocator_);
-        expanded = Expand(registry, access, held, encoded);
+        expanded = Expand(registry, access, held, graphs);
         // Registry를 닫기 전에 그것을 가리키는 것을 모두 놓는다(쥔 root·적용 문맥·Stage).
         for (RootRef<Object>& root : held) {
             root.Reset();
@@ -421,7 +467,7 @@ Result<SharedPtr<const PrefabArchetype>> PrefabExpander::Run() noexcept {
         }
 
         for (ExpandLayer& layer : layers_) {
-            layer.stage = UniquePtr<WorldBodyStage>();
+            layer.stage = UniquePtr<prefab_graph_stage::PrefabGraphStage>();
             layer.staged = {};
         }
 
@@ -439,28 +485,25 @@ Result<SharedPtr<const PrefabArchetype>> PrefabExpander::Run() noexcept {
         return Result<Out>::Failure(expanded.Error());
     }
 
-    // 다시 인코딩한 표의 판정(15.17절 — 지금 기본값으로 인코딩했으므로 기본값 변경은 없다)과
-    // NodeTable이다.
+    // 그래프마다 다시 인코딩한 표의 판정(15.17절 — 지금 기본값으로 인코딩했으므로 기본값 변경은
+    // 없다)과 원형 NodeTable이다(outer는 원형 번호 — 16.38.1절 E8).
     PrefabArchetypeParts parts(allocator_);
-    {
+    Array<GraphNodeTableEntry> table(allocator_);
+    for (PrefabArchetypeGraph& graph : graphs) {
         AssetDiagnosticCode code = AssetDiagnosticCode::None;
         WorldBodyTableOptions options;
         options.configuration = configuration_;
         options.label = "Prefab body";
         options.diagnostic = &code;
-        const WorldBodyTables tables{encoded.description.types.View(),
-                                     encoded.description.subobjects.View()};
-        if (auto judged = CheckWorldBodyTables(allocator_, types_, tables, options, parts.judged);
+        const WorldBodyTables tables{graph.types.View(), graph.subobjects.View()};
+        if (auto judged = CheckWorldBodyTables(allocator_, types_, tables, options, graph.judged);
             !judged) {
             return ExpandFail<Out>(failure_, judged.Error(), Asset(), code);
         }
-    }
 
-    Array<GraphNodeTableEntry> table(allocator_);
-    if (auto read =
-            ReadGraphNodeTable(allocator_, encoded.bytes.View(), MakePrefabGraphLimits(), table);
-        !read) {
-        return ExpandFail<Out>(failure_, read.Error(), Asset());
+        if (auto read = AppendPrefabGraphNodeTable(allocator_, graph, table); !read) {
+            return ExpandFail<Out>(failure_, read.Error(), Asset());
+        }
     }
 
     if (auto collected = CollectIssues(); !collected) {
@@ -473,10 +516,8 @@ Result<SharedPtr<const PrefabArchetype>> PrefabExpander::Run() noexcept {
         input_.layeredBase.Get() != nullptr ? input_.layeredBase->VariantBase() : input_.base;
     parts.resolvedRevision = input_.resolvedRevision;
     parts.configuration = configuration_;
-    parts.body = Move(encoded.bytes);
+    parts.graphs = Move(graphs);
     parts.nodeInfo = Move(info_);
-    parts.bodyTypes = Move(encoded.description.types);
-    parts.bodySubobjects = Move(encoded.description.subobjects);
     parts.nodePaths = Move(nodePaths_);
     parts.paths = Move(paths_);
     parts.issues = Move(issues_);
@@ -780,11 +821,13 @@ Result<void> PrefabExpander::CheckNodeLimit() const noexcept {
         }
     }
 
-    if (total > MaxPrefabNodes) {
+    // 펼친 원형 합 한도다(부분 그래프로 나눈 뒤의 합 — Docs/Design/Prefab/
+    // 30-Pf8cPartialGraphs.ko.md 16.38.1절 E2, 그래프 하나의 한도는 나누기가 본다).
+    if (total > MaxPrefabInstanceNodes) {
         Log::Error(LogPrefabExpand,
                    "Prefab {Prefab} expands to {Count} nodes, more than the prefab node limit "
                    "{Limit}",
-                   Asset().value, total, MaxPrefabNodes);
+                   Asset().value, total, MaxPrefabInstanceNodes);
         return Fail(ErrorCode::CapacityExceeded, AssetDiagnosticCode::PrefabNodeLimit);
     }
 
@@ -860,7 +903,7 @@ Result<void> PrefabExpander::BuildPlans() noexcept {
 
 Result<void> PrefabExpander::Expand(ObjectRegistry& registry, const ObjectAccessContext& access,
                                     Array<RootRef<Object>>& held,
-                                    PrefabBodyEncodeResult& encoded) noexcept {
+                                    Array<PrefabArchetypeGraph>& graphs) noexcept {
     {
         // transaction은 Registry보다 먼저 끝난다(Commit하지 않고 나가면 생성 역순 Rollback).
         ConstructionContext transaction(registry, access);
@@ -910,7 +953,7 @@ Result<void> PrefabExpander::Expand(ObjectRegistry& registry, const ObjectAccess
                 continue;
             }
 
-            if (auto bound = FinishWorldBodyCommit(*layer.stage); !bound) {
+            if (auto bound = layer.stage->Finish(); !bound) {
                 return Fail(bound.Error());
             }
         }
@@ -925,11 +968,19 @@ Result<void> PrefabExpander::Expand(ObjectRegistry& registry, const ObjectAccess
         return checked;
     }
 
-    if (auto made =
-            EncodePrefabNodes(allocator_, registry, types_, access, configuration_, nodes_.View(),
-                              info_.View(), entities_.View(), encoded, failure_);
-        !made) {
-        return ExpandForward<void>(failure_, made.Error(), Asset());
+    // 부분 그래프로 나눠 그래프마다 인코딩한다(16.38.1절 E2·E3·E4 — 노드 0개 펼침은 그래프가
+    // 없다).
+    if (auto partitioned = PartitionOutput(registry, access); !partitioned) {
+        return partitioned;
+    }
+
+    if (!nodes_.IsEmpty()) {
+        if (auto made = EncodePrefabGraphs(allocator_, registry, types_, access, configuration_,
+                                           nodes_.View(), info_.View(), entities_.View(),
+                                           graphStarts_.View(), graphs, failure_);
+            !made) {
+            return ExpandForward<void>(failure_, made.Error(), Asset());
+        }
     }
 
     for (ExpandBundle& bundle : bundles_) {
@@ -952,7 +1003,6 @@ Result<void> PrefabExpander::StageLayers(ObjectRegistry& registry,
         load.configuration = configuration_;
         // 펼친 원형을 편집기가 다시 저장해도 못 찾은 바인딩을 잃지 않는다(15.17절).
         load.keepUnresolvedEventBindings = !Cooked();
-        load.judged = &layer.archetype->Judged();
         load.label = "Prefab body";
         load.diagnostic = &code;
         if (layer.bundle != ExpandNoBundle) {
@@ -974,18 +1024,20 @@ Result<void> PrefabExpander::StageLayers(ObjectRegistry& registry,
             continue;
         }
 
-        const WorldBodyTables tables{archetype.BodyTypes(), archetype.BodySubobjects()};
         auto stage =
-            BeginWorldBody(allocator_, registry, types_, access, archetype.Body(), tables, load);
+            UniquePtr<prefab_graph_stage::PrefabGraphStage>::TryMake(allocator_, allocator_);
         if (!stage) {
-            return Fail(stage.Error(), code);
+            return Fail(stage.Error());
         }
 
-        if (auto valid = ValidateWorldBody(*stage.Value()); !valid) {
-            return Fail(valid.Error(), code);
+        const Span<const uint8> skip = load.skipNodes;
+        if (auto begun = stage.Value()->Begin(registry, types_, access, archetype, load, skip);
+            !begun) {
+            return Fail(begun.Error(), code);
         }
 
-        auto staged = StageWorldBodyObjects(*stage.Value(), transaction);
+        // 집합 적용은 묶음의 층이 모두 올라간 뒤에 한다(ApplyBundles — 15.16절).
+        auto staged = stage.Value()->Stage(transaction, nullptr, nullptr);
         if (!staged) {
             return Fail(staged.Error(), code);
         }
@@ -1221,11 +1273,146 @@ Result<void> PrefabExpander::RemapBundles(ConstructionContext& transaction) noex
 }
 
 Result<void> PrefabExpander::PushOutput(ObjectHandle handle, const PrefabNodeInfo& info,
-                                        uint32 path) noexcept {
+                                        uint32 path, uint32 layer, uint32 graph) noexcept {
     const PrefabArchetypePath& row = paths_[path];
     if (!nodes_.TryPushBack(handle) || !info_.TryPushBack(info) || !nodePaths_.TryPushBack(path) ||
         !entities_.TryPushBack(DerivePrefabAddressEntity(ExpandRowEntityPath(row), info.node)) ||
-        !keys_.TryPushBack(DerivePrefabAddressEntity(row.path.View(), info.node))) {
+        !keys_.TryPushBack(DerivePrefabAddressEntity(row.path.View(), info.node)) ||
+        !outputLayers_.TryPushBack(layer) || !outputGraphs_.TryPushBack(graph)) {
+        return Fail(ErrorCode::OutOfMemory);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PrefabExpander::PartitionOutput(ObjectRegistry& registry,
+                                             const ObjectAccessContext& access) noexcept {
+    const usize count = nodes_.Size();
+    graphStarts_.Clear();
+    if (count == 0) {
+        return Result<void>::Success();
+    }
+
+    // 1. 단위: 층 원형 그래프마다 하나(층 노드는 층 순서로 이어 나온다), 추가 노드는 Outer의
+    // 단위이고 Outer가 펼침에 없는 추가 노드(최상위 추가 Actor)는 새 단위다. 선언 subobject는 소유
+    // 노드(Outer)를 따른다. 단위 크기는 묶기 전에 센다(추가 노드는 층 노드 뒤에 나오므로 노드
+    // 순서로 묶으면 닫은 앞 그래프에 뒤늦게 붙는다 — 16.38.1절 E2).
+    HashMap<ObjectHandle, uint32> index(allocator_);
+    Array<uint32> unitOf(allocator_);
+    Array<uint32> unitSizes(allocator_);
+    Array<AssetId> unitPrefabs(allocator_);
+    if (!index.Reserve(count) || !unitOf.TryResize(count)) {
+        return Fail(ErrorCode::OutOfMemory);
+    }
+
+    for (usize node = 0; node < count; ++node) {
+        if (!index.Insert(nodes_[node], static_cast<uint32>(node))) {
+            return Fail(ErrorCode::OutOfMemory);
+        }
+    }
+
+    uint32 lastLayer = ExpandAddedOutput;
+    uint32 lastGraph = 0;
+    uint32 lastUnit = 0;
+    for (usize node = 0; node < count; ++node) {
+        uint32 unit = 0;
+        bool fresh = false;
+        AssetId prefab = Asset();
+        if (outputLayers_[node] != ExpandAddedOutput) {
+            fresh = unitSizes.IsEmpty() || outputLayers_[node] != lastLayer ||
+                    outputGraphs_[node] != lastGraph;
+            unit = fresh ? static_cast<uint32>(unitSizes.Size()) : lastUnit;
+            lastLayer = outputLayers_[node];
+            lastGraph = outputGraphs_[node];
+            lastUnit = unit;
+            prefab = layers_[outputLayers_[node]].archetype->Asset();
+        } else {
+            auto outer = registry.GetOuter(access, nodes_[node]);
+            if (!outer) {
+                return Fail(outer.Error());
+            }
+
+            const uint32* found = outer.Value().IsNull() ? nullptr : index.Find(outer.Value());
+            if (found != nullptr && *found >= node) {
+                return Contract("an added node comes before its outer in the expanded order");
+            }
+
+            fresh = found == nullptr;
+            unit = fresh ? static_cast<uint32>(unitSizes.Size()) : unitOf[*found];
+        }
+
+        if (fresh && (!unitSizes.TryPushBack(0) || !unitPrefabs.TryPushBack(prefab))) {
+            return Fail(ErrorCode::OutOfMemory);
+        }
+
+        unitOf[node] = unit;
+        ++unitSizes[unit];
+    }
+
+    // 2. 탐욕 묶기: 단위를 순서대로 지금 그래프에 더해 MaxPrefabNodes 이하면 더하고 넘으면 새
+    // 그래프를 연다. 단위 하나가 한도를 넘으면 나눌 수 없다.
+    Array<uint32> graphOf(allocator_);
+    if (!graphOf.TryResize(unitSizes.Size())) {
+        return Fail(ErrorCode::OutOfMemory);
+    }
+
+    uint32 graph = 0;
+    uint32 filled = 0;
+    for (usize unit = 0; unit < unitSizes.Size(); ++unit) {
+        if (unitSizes[unit] > MaxPrefabNodes) {
+            Log::Error(LogPrefabExpand,
+                       "Prefab {Prefab} expansion has a unit of {Count} nodes from prefab "
+                       "{Layer} (one layer graph and the nodes added to it), more than the graph "
+                       "node limit {Limit}",
+                       Asset().value, unitSizes[unit], unitPrefabs[unit].value, MaxPrefabNodes);
+            return Fail(ErrorCode::CapacityExceeded, AssetDiagnosticCode::PrefabNodeLimit);
+        }
+
+        if (filled + unitSizes[unit] > MaxPrefabNodes) {
+            ++graph;
+            filled = 0;
+        }
+
+        filled += unitSizes[unit];
+        graphOf[unit] = graph;
+    }
+
+    const uint32 graphCount = graph + 1;
+    if (graphCount > MaxPrefabGraphs) {
+        return Contract("the expansion splits into more graphs than MaxPrefabGraphs");
+    }
+
+    if (!graphStarts_.TryReserve(graphCount)) {
+        return Fail(ErrorCode::OutOfMemory);
+    }
+
+    // 그래프 하나면 펼친 순서 그대로다(byte·키 불변).
+    if (graphCount == 1) {
+        (void)graphStarts_.TryPushBack(0);
+        return Result<void>::Success();
+    }
+
+    // 3. 안정 분할: 그래프 순으로 놓고 그래프 안은 펼친 순서를 지킨다(Outer가 앞이라는 조건이
+    // 그대로 선다). 노드 번호를 쓰는 칸을 같은 순열로 옮긴다.
+    Array<uint32> order(allocator_);
+    if (!order.TryReserve(count)) {
+        return Fail(ErrorCode::OutOfMemory);
+    }
+
+    for (uint32 at = 0; at < graphCount; ++at) {
+        (void)graphStarts_.TryPushBack(static_cast<uint32>(order.Size()));
+        for (usize node = 0; node < count; ++node) {
+            if (graphOf[unitOf[node]] == at) {
+                (void)order.TryPushBack(static_cast<uint32>(node));
+            }
+        }
+    }
+
+    const Span<const uint32> moves = order.View();
+    if (!ExpandPermute(allocator_, nodes_, moves) || !ExpandPermute(allocator_, info_, moves) ||
+        !ExpandPermute(allocator_, nodePaths_, moves) ||
+        !ExpandPermute(allocator_, entities_, moves) || !ExpandPermute(allocator_, keys_, moves) ||
+        !ExpandPermute(allocator_, finalCleared_, moves)) {
         return Fail(ErrorCode::OutOfMemory);
     }
 
@@ -1251,8 +1438,10 @@ Result<void> PrefabExpander::CollectOutput() noexcept {
 
         const PrefabArchetype& archetype = *layer.archetype;
         for (uint32 node = 0; node < archetype.NodeCount(); ++node) {
-            if (auto pushed = PushOutput(layer.staged[node], archetype.NodeInfo()[node],
-                                         layer.paths[archetype.NodePaths()[node]]);
+            if (auto pushed =
+                    PushOutput(layer.staged[node], archetype.NodeInfo()[node],
+                               layer.paths[archetype.NodePaths()[node]], static_cast<uint32>(index),
+                               ExpandGraphOf(archetype, node));
                 !pushed) {
                 return pushed;
             }
@@ -1317,7 +1506,8 @@ Result<void> PrefabExpander::CollectBundleOutput(const ExpandBundle& bundle) noe
             }
 
             if (auto pushed = PushOutput(handle, archetype.NodeInfo()[node],
-                                         member.paths[archetype.NodePaths()[node]]);
+                                         member.paths[archetype.NodePaths()[node]],
+                                         bundle.firstLayer + local, ExpandGraphOf(archetype, node));
                 !pushed) {
                 return pushed;
             }
@@ -1358,7 +1548,7 @@ Result<void> PrefabExpander::CollectBundleOutput(const ExpandBundle& bundle) noe
         PrefabNodeInfo info;
         info.node = node;
         info.kind = PrefabNodeKind::Object;
-        if (auto pushed = PushOutput(handle, info, mainPath); !pushed) {
+        if (auto pushed = PushOutput(handle, info, mainPath, ExpandAddedOutput, 0); !pushed) {
             return pushed;
         }
 
@@ -1375,7 +1565,8 @@ Result<void> PrefabExpander::CollectBundleOutput(const ExpandBundle& bundle) noe
             const Guid* entry = entryGuids.Find(derived);
             inner.node = entry != nullptr ? *entry : derived;
             inner.kind = PrefabNodeKind::ClassSubobject;
-            if (auto pushed = PushOutput(declared[slot], inner, mainPath); !pushed) {
+            if (auto pushed = PushOutput(declared[slot], inner, mainPath, ExpandAddedOutput, 0);
+                !pushed) {
                 return pushed;
             }
         }
