@@ -67,6 +67,11 @@ def weather(mat, seed, strength):
         variation -= 0.055 * streaks + 0.15 * pores
         variation *= strength
         roughness = 0.025 * layer(32, 20) + 0.018 * layer(256, 256) - 0.022 * streaks
+    elif mat == iron:
+        # 압연 강판의 결은 가늘고 길다. 색과 거칠기는 서로 다른 주파수로 만든다.
+        grain = layer(16, 196)
+        variation = strength * (0.13 * grain + 0.09 * layer(94, 86) + 0.08 * layer(512, 512))
+        roughness = 0.018 * layer(12, 128) + 0.012 * layer(182, 178)
     else:
         noise = layer(6, 6) * 0.55 + layer(42, 6) * 0.28 + layer(96, 96) * 0.25 + layer(512, 512) * 0.16
         variation = strength * noise
