@@ -7,6 +7,8 @@
 #include "Rendering/DrawElements.h"
 #include "SParityProbe.h"
 #include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SConstraintCanvas.h"
+#include "Widgets/Layout/SGridPanel.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SOverlay.h"
 #include "Widgets/SWindow.h"
@@ -149,6 +151,45 @@ namespace ParityScenePrivate
 		return false;
 	}
 
+	static bool ReadInteger(const TSharedPtr<FJsonObject>& Object, const TCHAR* Field, int32& OutValue, FString& OutError)
+	{
+		const TSharedPtr<FJsonValue> Value = Object->TryGetField(Field);
+		double Number = 0;
+		if (!Value.IsValid() || !Value->TryGetNumber(Number) || Number != double(int32(Number)))
+		{
+			OutError = FString::Printf(TEXT("'%s' must be an integer"), Field);
+			return false;
+		}
+
+		OutValue = int32(Number);
+		return true;
+	}
+
+	// [[칸 번호, 비중], …]이다(47.3.1절).
+	static bool ReadFillList(const TSharedPtr<FJsonObject>& Object, const TCHAR* Field, TArray<TPair<int32, float>>& OutValue, FString& OutError)
+	{
+		const TArray<TSharedPtr<FJsonValue>>* Entries = nullptr;
+		if (!Object->TryGetArrayField(Field, Entries))
+		{
+			OutError = FString::Printf(TEXT("'%s' must be an array of [index, weight]"), Field);
+			return false;
+		}
+
+		for (const TSharedPtr<FJsonValue>& Entry : *Entries)
+		{
+			const TArray<TSharedPtr<FJsonValue>>* Pair = nullptr;
+			if (!Entry->TryGetArray(Pair) || Pair->Num() != 2)
+			{
+				OutError = FString::Printf(TEXT("'%s' entries must be [index, weight]"), Field);
+				return false;
+			}
+
+			OutValue.Emplace(int32((*Pair)[0]->AsNumber()), float((*Pair)[1]->AsNumber()));
+		}
+
+		return true;
+	}
+
 	// null은 지정 없음이다.
 	static bool ReadOptionalSize(const TSharedPtr<FJsonObject>& Object, const TCHAR* Field, FOptionalSize& OutValue, FString& OutError)
 	{
@@ -235,6 +276,14 @@ TSharedPtr<SWidget> FParityScene::BuildNode(const TSharedPtr<FJsonObject>& Node,
 	else if (Type == TEXT("Overlay"))
 	{
 		Widget = BuildOverlay(Node, OutError);
+	}
+	else if (Type == TEXT("Canvas"))
+	{
+		Widget = BuildCanvas(Node, OutError);
+	}
+	else if (Type == TEXT("Grid"))
+	{
+		Widget = BuildGrid(Id, Node, OutError);
 	}
 	else
 	{
@@ -352,6 +401,125 @@ TSharedPtr<SWidget> FParityScene::BuildOverlay(const TSharedPtr<FJsonObject>& No
 	}
 
 	return Overlay;
+}
+
+TSharedPtr<SWidget> FParityScene::BuildCanvas(const TSharedPtr<FJsonObject>& Node, FString& OutError)
+{
+	using namespace ParityScenePrivate;
+	const TSharedRef<SConstraintCanvas> Canvas = SNew(SConstraintCanvas);
+	for (const TSharedPtr<FJsonValue>& Value : Node->GetArrayField(TEXT("children")))
+	{
+		const TSharedPtr<FJsonObject> ChildNode = Value->AsObject();
+		const TSharedPtr<SWidget> Child = BuildNode(ChildNode, OutError);
+		if (!Child.IsValid())
+		{
+			return nullptr;
+		}
+
+		const TSharedPtr<FJsonObject> Slot = ChildNode->GetObjectField(TEXT("slot"));
+		FMargin Anchors;
+		FMargin Offset;
+		FVector2D Alignment;
+		bool bAutoSize = false;
+		double ZOrder = 0;
+		if (!ReadMargin(Slot, TEXT("anchors"), Anchors, OutError) || !ReadMargin(Slot, TEXT("offset"), Offset, OutError))
+		{
+			OutError = FString::Printf(TEXT("canvas slot: %s"), *OutError);
+			return nullptr;
+		}
+
+		if (!ReadVector(Slot, TEXT("alignment"), Alignment) || !Slot->TryGetBoolField(TEXT("autoSize"), bAutoSize)
+			|| !Slot->TryGetNumberField(TEXT("zOrder"), ZOrder))
+		{
+			OutError = TEXT("canvas slot needs alignment, autoSize and zOrder");
+			return nullptr;
+		}
+
+		// FMargin 왼쪽·위·오른쪽·아래가 anchor 최소 x·y, 최대 x·y다(47.3.1절).
+		Canvas->AddSlot()
+			.Anchors(FAnchors(Anchors.Left, Anchors.Top, Anchors.Right, Anchors.Bottom))
+			.Offset(Offset)
+			.Alignment(Alignment)
+			.AutoSize(bAutoSize)
+			.ZOrder(float(ZOrder))
+		[
+			Child.ToSharedRef()
+		];
+	}
+
+	return Canvas;
+}
+
+TSharedPtr<SWidget> FParityScene::BuildGrid(const FString& Id, const TSharedPtr<FJsonObject>& Node, FString& OutError)
+{
+	using namespace ParityScenePrivate;
+	const TSharedRef<SGridPanel> Grid = SNew(SGridPanel);
+	const TSharedPtr<FJsonObject> Props = Node->GetObjectField(TEXT("props"));
+	TArray<TPair<int32, float>> ColumnFill;
+	TArray<TPair<int32, float>> RowFill;
+	if (!ReadFillList(Props, TEXT("columnFill"), ColumnFill, OutError) || !ReadFillList(Props, TEXT("rowFill"), RowFill, OutError))
+	{
+		OutError = FString::Printf(TEXT("grid '%s': %s"), *Id, *OutError);
+		return nullptr;
+	}
+
+	for (const TPair<int32, float>& Entry : ColumnFill)
+	{
+		Grid->SetColumnFill(Entry.Key, Entry.Value);
+	}
+
+	for (const TPair<int32, float>& Entry : RowFill)
+	{
+		Grid->SetRowFill(Entry.Key, Entry.Value);
+	}
+
+	for (const TSharedPtr<FJsonValue>& Value : Node->GetArrayField(TEXT("children")))
+	{
+		const TSharedPtr<FJsonObject> ChildNode = Value->AsObject();
+		const TSharedPtr<SWidget> Child = BuildNode(ChildNode, OutError);
+		if (!Child.IsValid())
+		{
+			return nullptr;
+		}
+
+		const TSharedPtr<FJsonObject> Slot = ChildNode->GetObjectField(TEXT("slot"));
+		int32 Column = 0;
+		int32 Row = 0;
+		int32 ColumnSpan = 1;
+		int32 RowSpan = 1;
+		int32 Layer = 0;
+		FVector2D Nudge;
+		FMargin Padding;
+		EHorizontalAlignment HAlign;
+		EVerticalAlignment VAlign;
+		if (!ReadInteger(Slot, TEXT("column"), Column, OutError) || !ReadInteger(Slot, TEXT("row"), Row, OutError)
+			|| !ReadInteger(Slot, TEXT("columnSpan"), ColumnSpan, OutError) || !ReadInteger(Slot, TEXT("rowSpan"), RowSpan, OutError)
+			|| !ReadInteger(Slot, TEXT("layer"), Layer, OutError) || !ReadMargin(Slot, TEXT("padding"), Padding, OutError)
+			|| !ReadHAlign(Slot, HAlign, OutError) || !ReadVAlign(Slot, VAlign, OutError))
+		{
+			OutError = FString::Printf(TEXT("grid slot: %s"), *OutError);
+			return nullptr;
+		}
+
+		if (!ReadVector(Slot, TEXT("nudge"), Nudge))
+		{
+			OutError = TEXT("grid slot needs nudge");
+			return nullptr;
+		}
+
+		Grid->AddSlot(Column, Row, SGridPanel::Layer(Layer))
+			.ColumnSpan(ColumnSpan)
+			.RowSpan(RowSpan)
+			.Nudge(Nudge)
+			.Padding(Padding)
+			.HAlign(HAlign)
+			.VAlign(VAlign)
+		[
+			Child.ToSharedRef()
+		];
+	}
+
+	return Grid;
 }
 
 TSharedPtr<SWidget> FParityScene::BuildProbe(const FString& Id, const TSharedPtr<FJsonObject>& Node, FString& OutError)
@@ -861,9 +1029,11 @@ TSharedPtr<FJsonObject> FParityScene::Execute(FString& OutError)
 			Root.ToSharedRef()
 		];
 	App.AddWindow(Window.ToSharedRef(), true);
-	// 헤드리스 창(FGenericWindow)은 DPI를 저장하지 않고 늘 1이다(GenericWindow.cpp 195–203행). UE 배치는
-	// 앱 배율 × 창 DPI 곱만 쓰므로(SWindow::GetLocalToWindowTransform, SlatePrepass) 창 DPI를 앱 배율에
-	// 곱해 같은 배율을 만든다(47.3절). 창 DPI가 1이 아니면(실제 창) 두 번 곱하게 되므로 실패한다.
+	// 창 DPI는 native 창 종류와 기계 모니터 DPI에 따라 다르다(FWindowsWindow는 모니터 DPI로 시작하고,
+	// 이 덤프 실행에서는 SetDPIScaleFactor(1.5)가 루트 배율에 반영되지 않았다 — 47.3절). 그래서 창 DPI를
+	// 1로 고정하고, UE 배치가 쓰는 앱 배율 × 창 DPI 곱(SWindow::GetLocalToWindowTransform, SlatePrepass)을
+	// 앱 배율로 만든다. 고정한 뒤에도 1이 아니면 두 번 곱하게 되므로 실패한다.
+	Window->SetDPIScaleFactor(1.0f);
 	if (Window->GetNativeWindow()->GetDPIScaleFactor() != 1.0f)
 	{
 		OutError = FString::Printf(TEXT("scene '%s': native window DPI is %g, expected the headless 1"), *SceneId,

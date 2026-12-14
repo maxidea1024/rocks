@@ -27,7 +27,6 @@ namespace {
 constexpr float ActorPickerBarPadding = 4.0f;
 // 타입 등록부가 없거나 아이콘을 찾지 못할 때의 아이콘 이름이다(클래스 아이콘 표의 첫 이름).
 constexpr StringView ActorPickerFallbackIcon = "Actor";
-constexpr TextLiteral ActorPickerSearchHint = Loc("LevelEditor.ActorPicker.Search", "Search");
 
 ui::StackSlot ActorPickerPaddedSlot() noexcept {
     return {.before = ActorPickerBarPadding,
@@ -93,11 +92,11 @@ Result<void> OutlinerActorPicker::BuildParts() noexcept {
     }
 
     OutlinerActorPicker* self = this;
-    // 후보가 짧아 글자마다 바로 거른다(UE SSearchBox 기본 — 늦춤 없음).
+    // 글자 바뀜은 Outliner 검색 상자처럼 늦춰 알린다(UE SSceneOutliner
+    // DelayChangeNotificationsWhile Typing — Enter 확정은 늦춘 바뀜을 먼저 알린다).
     auto ready = search.Value()->Initialize(
-        {.hint = Text(ActorPickerSearchHint),
+        {.hint = Text(OutlinerSearchHintText),
          .fontSize = ui::NormalFontSize,
-         .delayChanges = false,
          .onTextChanged = Delegate<void(StringView)>::CreateLambda(
              [self](StringView text) noexcept { self->SetSearch(text); }),
          .onTextCommitted = Delegate<void(StringView, ui::TextCommitReason)>::CreateLambda(

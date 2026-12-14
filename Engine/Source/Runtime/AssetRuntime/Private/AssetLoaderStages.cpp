@@ -56,6 +56,7 @@ void AssetLoader::Impl::FailUnit(uint32 unit, uint32 failedEntry, ErrorCode erro
 
 void AssetLoader::Impl::DestroyJob(LoaderPackageJob* job) noexcept {
     --packagesInFlight;
+    --entryJobs[job->entry];
     tempBytesInFlight -= job->accountedBytes;
     Allocator& owner = allocator;
     job->~LoaderPackageJob();
@@ -192,6 +193,7 @@ Result<void> AssetLoader::Impl::BeginPackage(uint32 unit, uint32 member,
     job->manifest = config.manifest;
     job->entryData = &entry;
     job->entry = member;
+    ++entryJobs[member];
     job->unit = unit;
     job->phaseStart = Now();
     PackageLoadOptions options = config.packageOptions;
