@@ -19,9 +19,9 @@ namespace rocks::editor {
 // 배치 목록이다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md STD184·36.3절 14 — UE
 // FPlacementModeModule의 분류 항목). 분류마다 UE 항목 순서의 Rocks 타입 이름 표를 갖고, 열 때 타입
 // 등록부에서 찾는다. 고를 수 없는 이름(등록되지 않음·Actor 파생이 아님·Abstract·Deprecated·
-// NotPlaceable)은 빼고 이 객체 수명 동안 이름마다 한 번 Info를 남긴다. Volumes는 `Volume` 파생,
-// All은 Actor 파생 가운데 고를 수 있고 HiddenInPicker가 아닌 것이다(표시 이름 순). 메뉴(PA3)와
-// Place Actors 패널(PA5)이 같은 목록을 쓴다.
+// NotPlaceable)은 빼고 남긴 이름 집합(자기 것 또는 받은 것) 수명 동안 이름마다 한 번 Info를 남긴다.
+// Volumes는 `Volume` 파생, All은 Actor 파생 가운데 고를 수 있고 HiddenInPicker가 아닌 것이다(표시
+// 이름 순). 메뉴(PA3)와 Place Actors 패널(PA5)이 같은 목록을 쓴다.
 //
 // 사용 예(메뉴 하위 묶음):
 //   PlacementCatalog catalog(allocator, types);
@@ -33,6 +33,10 @@ namespace rocks::editor {
 class PlacementCatalog final {
 public:
     PlacementCatalog(Allocator& allocator, TypeRegistry& types) noexcept;
+    // leftOut은 Info를 남긴 이름 집합이다(이 객체보다 오래 산다 — 메뉴를 열 때마다 만드는 목록이
+    // 모듈 수명 집합을 함께 써서 같은 이름을 되풀이해 알리지 않는다, 36.3절 17). 더하는 이름은
+    // allocator로 만든다.
+    PlacementCatalog(Allocator& allocator, TypeRegistry& types, Array<String>& leftOut) noexcept;
 
     PlacementCatalog(const PlacementCatalog&) = delete;
     PlacementCatalog& operator=(const PlacementCatalog&) = delete;
@@ -64,8 +68,10 @@ private:
 
     Allocator& allocator_;
     TypeRegistry& types_;
-    // Info를 남긴 이름이다(이름마다 한 번).
-    Array<String> leftOut_;
+    // 자기 남긴 이름 집합이다(집합을 받지 않은 생성자).
+    Array<String> ownLeftOut_;
+    // Info를 남긴 이름이다(이름마다 한 번 — 자기 집합 또는 받은 집합).
+    Array<String>& leftOut_;
 };
 
 } // namespace rocks::editor

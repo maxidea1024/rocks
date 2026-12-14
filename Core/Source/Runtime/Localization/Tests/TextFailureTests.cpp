@@ -1,6 +1,7 @@
 #include <TestSupport/Test.h>
 #include <TestSupport/NFailAllocator.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/CultureTag.h>
 #include <Localization/Text.h>
 #include <Localization/TextAllocatorOverride.h>
 #include "TextContextTestSupport.h"
@@ -48,7 +49,8 @@ Result<void> RunTextLifecycle(Allocator& allocator) noexcept {
     name.Value().Reset();
     store.Close();
     // 문맥이 catalog를 붙잡으므로 읽은 snapshot을 먼저 놓아도 된다.
-    auto context = TextContextSnapshot::Create(Span<const CatalogSnapshot>(&read.Value(), 1));
+    auto context = TextContextSnapshot::Create(CultureTag::Parse(read.Value().Culture()).Value(),
+                                               Span<const CatalogSnapshot>(&read.Value(), 1));
     if (!context) {
         return Result<void>::Failure(context.Error());
     }

@@ -49,6 +49,13 @@ public:
     // 나눈다 — 글꼴 백엔드(ICU)가 있는 호스트는 재정의해 UE FTextBreakIterator와 같은 단어 경계를
     // 준다. 잘못된 UTF-8은 InvalidArgument, 할당 실패는 그 오류다.
     virtual Result<void> FindWordBoundaries(StringView utf8, Array<usize>& out) noexcept;
+    // 글리프 선택 규칙의 세대다(Docs/Design/Localization 9.3절 LZ3f1). 글꼴 언어(조합 글꼴의
+    // culture 우선 구간)가 바뀌면 오른다. 묶인 레이블은 셰이핑한 세대를 기억하고, 언어가 바뀌어
+    // 다시 풀 때 세대가 다르면 푼 글자가 같아도 다시 셰이핑한다(번역 없는 문구·숫자도 새 언어의
+    // 글리프로). 기본 구현은 0이다(글리프 선택이 언어와 무관한 셰이퍼).
+    virtual uint64 ShapingGeneration() const noexcept {
+        return 0;
+    }
 };
 
 } // namespace rocks::ui

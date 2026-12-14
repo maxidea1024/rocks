@@ -640,10 +640,18 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         if (schema.result.value.kind == ValueKind::Opaque) {
             expected.Append("void");
         } else if (schema.result.value.kind == ValueKind::Optional) {
-            if (!IsOptionalInner(schema.result.element) || IsEngineStruct(schema.result.element) ||
+            // 엔진 struct 내부는 버퍼(없으면 null)로 읽기만 한다(27장 31.1절 i-D5).
+            if (!IsOptionalInner(schema.result.element) ||
                 script_math::FindMathMirror(schema.result.element.type) != nullptr) {
                 return refuse(ErrorCode::Unsupported,
-                              "an Optional result must hold a number, enum or string");
+                              "an Optional result must hold a number, enum, string or engine "
+                              "struct");
+            }
+
+            if (IsEngineStruct(schema.result.element) &&
+                !StructLayoutIndex(schema.result.element.type)) {
+                return refuse(ErrorCode::Unsupported,
+                              "the Optional struct result has no script layout");
             }
 
             expected.Append("?<").Append(LetterOf(schema.result.element)).Append(">");
@@ -2373,6 +2381,10 @@ sparks::VmFaultKind ScriptHost::WriteFunctionResult(sparks::VmHostCall& call,
     }
 
     if (schema.result.value.kind == ValueKind::Optional) {
+        if (IsEngineStruct(schema.result.element)) {
+            return WriteOptionalStructResult(call, binding, invocation);
+        }
+
         FieldValue result(*allocator_);
         if (auto read = invocation.ReadResult(result); !read) {
             return Fault(call, binding, "read the result", read.Error());
@@ -2506,10 +2518,17 @@ Result<void> ScriptHost::BindComputed(const sparks::VmBindRequest& request, Bind
         return Result<void>::Failure(expected.Status().Error());
     }
 
+    // 객체 참조 getter는 `?<x>`와 null 금지 `x`(ScriptNonNull getter — SparksBinding B32 개정 14)를
+    // 모두 받는다. null 금지면 결과 null은 계약 위반이다(WriteFunctionResult — 26장 30.3절 f-D11).
     if (expected.View() != request.descriptor) {
-        reason.AppendFormat("'{}': descriptor '{}' differs from the engine getter '{}'",
-                            request.name, request.descriptor, expected.View());
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+        binding.nonNull = (value.kind == ValueKind::ObjectReference ||
+                           value.kind == ValueKind::WeakObjectReference) &&
+                          request.descriptor == StringView(">x");
+        if (!binding.nonNull) {
+            reason.AppendFormat("'{}': descriptor '{}' differs from the engine getter '{}'",
+                                request.name, request.descriptor, expected.View());
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
     }
 
     const FunctionSchema* set = nullptr;

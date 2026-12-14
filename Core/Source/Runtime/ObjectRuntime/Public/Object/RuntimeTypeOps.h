@@ -781,6 +781,12 @@ struct RuntimeValueOps {
     Result<void> (*constructWith)(void* storage, Allocator& allocator,
                                   const void* context) noexcept = nullptr;
     const void* constructContext = nullptr;
+    // Optional<T> 값의 내부다(Docs/Design/ScriptRuntime/27-EI5i.ko.md 31.1절 i-D5 — 형식을 모르는
+    // 호출자가 함수 반환 Optional<struct>를 읽는다). optionalElement는 T의 값 연산 표이고,
+    // optionalValue는 값이 있으면 내부 T의 주소, 없으면 null이다. Optional이 아닌 타입은 둘 다
+    // null이다.
+    const RuntimeValueOps* optionalElement = nullptr;
+    const void* (*optionalValue)(const void* optional) noexcept = nullptr;
 };
 
 // 함수 매개변수·반환 칸 하나의 연산이다(Docs/Design/FunctionReflection.ko.md FD9). value는 칸

@@ -277,6 +277,9 @@ private:
     SharedPtr<TextLabel> label_;
     // 마지막으로 분석한 푼 마크업이다(언어 전환에 글자가 같으면 다시 분석하지 않는다).
     String shownSource_;
+    // shownSource_를 셰이핑한 셰이퍼 세대다(TextShaper::ShapingGeneration — 글꼴 언어가 바뀌면
+    // 같은 글자도 다시 만든다, Docs/Design/Localization 9.3절 LZ3f1).
+    uint64 shownGeneration_ = 0;
     String plain_;
     String accessible_;
     String altText_;

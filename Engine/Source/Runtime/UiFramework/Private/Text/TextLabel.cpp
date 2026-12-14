@@ -1105,7 +1105,7 @@ Result<void> TextLabel::ShapeBoundForHost(bool force, bool& shown) noexcept {
         ShapeBound(hostContext ? host->TextContext() : TextContextSnapshot::Source(), force, shown);
     if (shown) {
         provisional_ = !hostContext;
-        SetAppliedTextRevision(hostContext ? host->TextRevision() : NotAppliedTextRevision);
+        SetAppliedTextRevision(hostContext ? host->TextEpoch() : NotAppliedTextRevision);
     }
 
     return shaped;
@@ -1211,7 +1211,10 @@ Result<void> TextLabel::ShapeBound(const TextContextSnapshot& context, bool forc
         text = transformed.View();
     }
 
-    if (force || text != source_.View()) {
+    // 글꼴 언어가 바뀌었으면(셰이퍼 세대) 같은 글자도 다시 셰이핑한다(9.3절 LZ3f1 — UE 언어 변경 때
+    // 글꼴 cache flush).
+    const uint64 generation = shaper->ShapingGeneration();
+    if (force || text != source_.View() || generation != shapedGeneration_) {
         // 셰이퍼 호출은 SetShapedText로 돌아온다(그 동안은 묶음을 풀지 않는다). 바깥 셰이핑
         // 중에 불렸을 수 있으므로 이전 값을 되돌린다.
         const bool wasShapingBound = shapingBound_;
@@ -1223,6 +1226,8 @@ Result<void> TextLabel::ShapeBound(const TextContextSnapshot& context, bool forc
                        ErrorCodeName(shaped.Error()));
             return shaped;
         }
+
+        shapedGeneration_ = generation;
     }
 
     shown = true;

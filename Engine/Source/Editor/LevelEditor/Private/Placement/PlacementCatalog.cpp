@@ -110,7 +110,12 @@ bool PlacementItemBefore(const PlacementItem& left, const PlacementItem& right) 
 } // namespace
 
 PlacementCatalog::PlacementCatalog(Allocator& allocator, TypeRegistry& types) noexcept
-    : allocator_(allocator), types_(types), leftOut_(allocator) {
+    : allocator_(allocator), types_(types), ownLeftOut_(allocator), leftOut_(ownLeftOut_) {
+}
+
+PlacementCatalog::PlacementCatalog(Allocator& allocator, TypeRegistry& types,
+                                   Array<String>& leftOut) noexcept
+    : allocator_(allocator), types_(types), ownLeftOut_(allocator), leftOut_(leftOut) {
 }
 
 Span<const StringView> PlacementCatalog::CategoryTable(PlacementCategory category) noexcept {
@@ -241,6 +246,10 @@ Result<void> PlacementCatalog::Append(const TypeLease& lease, Array<PlacementIte
 
     if (auto shown = TypeDisplayName(schema, item.displayName); !shown) {
         return shown;
+    }
+
+    if (auto helped = item.help.TryAssign(TypeHelpText(schema)); !helped) {
+        return helped;
     }
 
     auto icon = ClassIconName(schema.id);

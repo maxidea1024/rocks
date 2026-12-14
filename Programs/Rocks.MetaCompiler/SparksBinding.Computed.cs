@@ -87,7 +87,19 @@ internal static partial class SparksBinding
                     "Name the property differently (hook names, On + hook and Unity hook names are reserved on engine object types).").At(getterFunction.Site);
             }
 
-            string type = Notation(schema, getterFunction.Result!, $"{getterSymbol}: the property type", topLevel: true, ComputedRemedy);
+            if (getterFunction.Spec.ScriptNonNull && getterFunction.Result is not FieldModel { Kind: "ObjectReference" or "WeakObjectReference" })
+            {
+                throw new MetadataException($"{getterSymbol}: ScriptNonNull needs an object reference result", "RMC2603",
+                    "ScriptNonNull shows a WeakObjectRef<T> property as T instead of T?; remove it from getters with other results.").At(getterFunction.Site);
+            }
+
+            if (getterFunction.Spec.ScriptNonNull && setters.Length != 0)
+            {
+                throw new MetadataException($"{getterSymbol}: the ScriptNonNull Sparks property '{name}' cannot have a setter", "RMC2609",
+                    "A setter takes T? (null included) but the property reads as T; remove ScriptNonNull, or remove the setter.").At(getterFunction.Site);
+            }
+
+            string type = ComputedType(schema, getterFunction, getterSymbol);
             if (setters.Length != 0)
             {
                 FunctionModel setter = setters[0];
@@ -127,12 +139,19 @@ internal static partial class SparksBinding
         return properties;
     }
 
+    // 계산 속성 타입 표기다(getter 반환 — ScriptNonNull getter는 객체 참조의 `?`를 뗀다, 개정 14 B32).
+    private static string ComputedType(SchemaModel schema, FunctionModel getter, string symbol)
+    {
+        string type = Notation(schema, getter.Result!, $"{symbol}: the property type", topLevel: true, ComputedRemedy);
+        return getter.Spec.ScriptNonNull && type.EndsWith('?') ? type[..^1] : type;
+    }
+
     // 계산 속성 항목이다(B34 — key 순서 name·type·access·computed·getter·setter·changed).
     private static void WriteComputed(Utf8JsonWriter json, SchemaModel schema, ClassModel type, ComputedProperty property)
     {
         json.WriteStartObject();
         json.WriteString("name", property.Name);
-        json.WriteString("type", Notation(schema, property.Getter.Result!, type.Name + "::" + property.Getter.Name, topLevel: true, ComputedRemedy));
+        json.WriteString("type", ComputedType(schema, property.Getter, type.Name + "::" + property.Getter.Name));
         if (property.Setter is not null)
         {
             json.WriteString("access", "readWrite");

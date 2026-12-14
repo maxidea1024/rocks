@@ -169,18 +169,38 @@ struct RendererDesc {
     VolumetricFogSettings volumetricFog{};
 };
 
-// 그림자 view 하나의 묶음 범위(ShadowFrame::batches 안)다.
+// 그림자 view 하나의 묶음 범위(ShadowFrame::batches 안)다. local view(spot·point 면)는 정적 시전
+// 물체 묶음이 앞에 오고 자주 움직이는 물체 묶음이 뒤에 온다(43.5c절 BW3a — depthStaticCount·
+// materialStaticCount가 앞 몫, CSM 단은 0). 캐시를 쓰지 않으면 범위 전체를 그린다.
 struct ShadowViewBatches {
     uint32 depthOffset = 0;
     uint32 depthCount = 0;
+    uint32 depthStaticCount = 0;
     uint32 materialOffset = 0;
     uint32 materialCount = 0;
+    uint32 materialStaticCount = 0;
+    // 이 view의 정적 시전 서명(ShadowFrame::staticCasters 안의 범위)이다.
+    uint32 staticCasterOffset = 0;
+    uint32 staticCasterCount = 0;
 };
+
+// 정적 그림자 시전 물체 하나다(43.5c절 BW3a — 행과 그 행의 RenderScene::DirtyFrame). 그림자 캐시가
+// 만들 때의 목록을 저장하고 다음 프레임 목록과 정확히 비교한다.
+struct ShadowStaticCaster {
+    uint32 row = 0;
+    uint64 dirtyFrame = 0;
+    bool operator==(const ShadowStaticCaster&) const noexcept = default;
+};
+
+// 그림자 캐시에서 자주 움직이는 물체인가다(43.5c절 BW3a — UE often moving: Mobility Movable ∨ 캐시
+// 후보 아님). RenderInstanceMovable, skinned 인스턴스, WPO 머티리얼 section이 있는 행
+// (RenderScene::OcclusionExempt)이면 참이다. row는 살아 있는 행이다.
+ROCKS_RENDERER_API bool ShadowCasterOftenMoving(const RenderScene& scene, uint32 row) noexcept;
 
 // 장면 하나의 그림자 프레임이다(26.2–26.5절 — 마지막 ApplyFrame, CSM은 view마다·local은 공유).
 struct ShadowFrame {
     explicit ShadowFrame(Allocator& allocator) noexcept
-        : views(allocator), batches(allocator), ranges(allocator) {
+        : views(allocator), batches(allocator), ranges(allocator), staticCasters(allocator) {
     }
 
     // 우선순위 순(view별 CSM → local)이다. placed가 거짓이면 atlas에 못 들어가 그림자 없이 그린다.
@@ -188,6 +208,8 @@ struct ShadowFrame {
     // 그림자 view마다의 묶음(offset은 Renderer::InstanceIndices() 안)과 범위(views와 같은 번호)다.
     Array<InstanceBatch> batches;
     Array<ShadowViewBatches> ranges;
+    // local view들의 정적 시전 서명(행 순 — 범위는 ShadowViewBatches::staticCaster*)이다.
+    Array<ShadowStaticCaster> staticCasters;
     ShadowAtlasStats atlas;
     // 그림자를 켠 가시 directional 가운데 고르지 않은 수와 local 상한으로 뺀 수다.
     uint32 droppedDirectional = 0;
@@ -485,6 +507,13 @@ public:
         return pathTracingInvalidation_;
     }
 
+    // 머티리얼 revision이다(43.5c절 BW3a): 머티리얼 추가·갱신이나 판정 문맥 변경을 적용한
+    // packet마다 하나 오른다. 머티리얼 내용 변경은 행 변경 프레임을 바꾸지 않아 그림자 캐시가 함께
+    // 비교한다.
+    uint64 MaterialRevision() const noexcept {
+        return materialRevision_;
+    }
+
     // 그리지 않은 PathTracing view 수(누적 — path tracer가 없어 Unsupported, 35.2절 RS11b)다.
     uint64 UnsupportedViewCount() const noexcept {
         return unsupportedViews_;
@@ -602,6 +631,7 @@ private:
     // 장면 무효화 값과 그리지 않은 PathTracing view 수, 그것을 알렸는가(Error 한 번)다(35.2절
     // RS11b).
     uint64 pathTracingInvalidation_ = 0;
+    uint64 materialRevision_ = 0;
     uint64 unsupportedViews_ = 0;
     bool pathTracingUnsupportedReported_ = false;
     // 마스크·WPO·PDO section의 velocity 제외를 알렸는가(렌더러마다 Info 한 번 — 결정 RB7).

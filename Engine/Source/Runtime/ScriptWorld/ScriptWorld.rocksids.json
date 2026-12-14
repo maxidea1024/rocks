@@ -24,6 +24,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::ScriptWorldContext::Audio",
+      "id": "0a1b6663cb304e2fb7cc4c7a3bcacae6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::ScriptWorldContext::Service",
       "id": "0052ac9659cf45b4a94585f4f82c0f46",
       "aliases": [],

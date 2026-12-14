@@ -22,7 +22,7 @@
 | PR15 | Tryout | 설계(계획 §22.6) | AU3은 정리 계약만, 실제 시험은 Tryout 구현 뒤 | AU9 |
 | PR16 | 물리 레이 질의 | 설계(PhysicsJoltAdapter) | 그 전까지 차폐는 fixture | AU7(차폐 완성) |
 | PR17 | 화면 마일스톤(debug draw·UI 툴킷) | 설계 | 계획 순서대로 | AU8(시각화), AU10 |
-| PR18 | Sparks EI5 | 대기 | AU3 뒤 | AU3b |
+| PR18 | Sparks EI5 | 완료(ScriptRuntime 30.4절) | AU3 뒤 | AU3b |
 | PR19 | Linux x64(BuildTargets BS6) | 설계 | 서버·CI 확인용 | AU9 |
 | PR20 | 지역화 음성 pack | 일부(`Localization` 모듈) | 대사 id → 언어별 clip·자막 cue | AU10 |
 

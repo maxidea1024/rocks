@@ -330,6 +330,9 @@ private:
     Text boundText_;
     SharedPtr<TextShaper> boundShaper_;
     FontStyle boundStyle_{};
+    // 묶은 글자를 마지막으로 셰이핑한 셰이퍼 세대다(TextShaper::ShapingGeneration — 다르면 같은
+    // 글자도 다시 셰이핑한다).
+    uint64 shapedGeneration_ = 0;
     // 묶인 글자를 보일 때의 대소문자 변환이다.
     TextTransformPolicy transformPolicy_ = TextTransformPolicy::None;
     // 묶인 문구를 셰이핑하는 동안 참이다(그동안의 SetShapedText는 묶음을 풀지 않는다).

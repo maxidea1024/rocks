@@ -9,6 +9,7 @@
 #include <EditorBackend/Selection/SelectionListener.h>
 #include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
 #include <EditorFramework/DragDrop/EditorDropHint.h>
+#include <EditorFramework/Menus/LevelEditorMenuContext.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Controls/SelectionCause.h>
 #include <UiFramework/Controls/TextCommitReason.h>
@@ -101,6 +102,13 @@ public:
     // Level...·Open Level... 단추를 두고 그 명령을 실행한다(켜짐은 명령을 따른다). null이면 단추를
     // 두지 않는다(셸 밖 시험). Initialize 뒤에 주면 Warning 뒤 무시한다(단추가 이미 목록을 잡았다).
     void SetMainFrameCommands(SharedPtr<const ui::CommandList> commands) noexcept;
+
+    // 레벨 편집 메뉴 문맥이다(셸 PanelContext의 levels·types·settings·tryout —
+    // Docs/Design/RocksStrata 36장 36.3절 17). 문맥 메뉴를 채울 때 채우기 문맥에 넣는다(배치 묶음
+    // Place Actor가 찾는다). 가리키는 것은 셸 수명 동안 산다.
+    void SetMenuContext(const LevelEditorMenuContext& context) noexcept {
+        menuContext_ = context;
+    }
 
     // 범위 명령 목록이다(없을 수 있다 — self-test·문맥 메뉴).
     const ui::CommandList* Commands() const noexcept {
@@ -213,6 +221,12 @@ private:
     // 트리에서 key 행만 고르고 문서 선택 명령을 한 번 보낸다(오른쪽 누름 — Select 기록 하나).
     void SelectOnlyRow(uint64 key) noexcept;
     void RevealKey(uint64 key) noexcept;
+    // 문서 선택 중 마지막으로 고른 보이는 항목을 보이게 굴린다(밖에서 바뀐 선택 — 36.3절 17).
+    void RevealLastSelected() noexcept;
+    // 밖에서 바뀐 선택 보이기 일이 걸려 있으면 한다(프레임 일·FlushRebuild).
+    void RunSelectionReveal() noexcept;
+    // self-check: Add 메뉴 Recent에 놓은 Point Light 행이 있는지다(36장 36.4절).
+    bool CheckRecentPlaced() noexcept;
     OutlinerRow* RowFor(uint64 key) const noexcept;
     uint64 RowKeyAt(Vec2 window) const noexcept;
 
@@ -250,6 +264,8 @@ private:
     SharedPtr<ui::VerticalStack> emptyArea_;
     SharedPtr<ui::HorizontalStack> emptyRow_;
     SharedPtr<const ui::CommandList> mainFrameCommands_;
+    // 문맥 메뉴 채우기 문맥에 넣는 레벨 편집 메뉴 문맥이다.
+    LevelEditorMenuContext menuContext_{};
     Array<SharedPtr<ui::Button>> emptyButtons_;
     SharedPtr<ui::MenuAnchor> contextMenu_;
     MenuRegistry* menus_ = nullptr;
@@ -276,6 +292,10 @@ private:
     bool levelChangedPending_ = false;
     // 트리 선택을 문서에 맞추는 중이다(트리 선택 알림을 Select로 되돌려 보내지 않는다).
     bool syncingSelection_ = false;
+    // 트리 선택을 문서 선택 명령으로 보내는 중이다(그 알림은 밖에서 바뀐 선택이 아니다).
+    bool applyingSelection_ = false;
+    // 다음 프레임 일로 마지막 고른 항목을 보이게 굴린다(밖에서 바뀐 선택).
+    bool revealSelectionPending_ = false;
     bool watchingSelection_ = false;
     bool listening_ = false;
     bool initialized_ = false;

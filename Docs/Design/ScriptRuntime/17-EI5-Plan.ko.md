@@ -37,6 +37,7 @@
 | EI5f | 오디오: AU3b 스키마(`World.Audio.Play2D`)·`LoopHandle` 유지 자원을 스크립트에서 쓴다(오디오 세션과 맞춘다) | AU3b(오디오 세션), EI4 하드 참조(`SoundAsset` 값 — 23장 27.1절, EI4 뒤로 미룸) |
 | EI5g | 나머지 형식 빈자리: `vec3?` 멤버, `Name`, `Clock`, `Class<T>`, `InputAction` 필드 노출(하위 단계는 23장 27.2절). 비 Optional `Soft<T>`·`Asset(...)` 기본값·Row는 EI4로 | 단계마다(23장) |
 | EI5h | 컴파일 시 사전 대조: 엔진이 사전(Tag·액션·catalog·CVar·에셋)을 내보내고 컴파일러·언어 서버가 리터럴을 대조한다(SparksTools 13절) | 각 사전 |
+| EI5i | 물리 질의: `World.Physics.Raycast`·`OverlapSphere`(SE-G5 질의 — EI5-D4에서 미룬 것, 27장 31절) | World 장면 질의(`WorldCollision.h` — 있음) |
 
 - **순서 근거:** EI5a가 리터럴 공급자 틀을 만들고 뒤 단계(Loc·Action·CVar)가 그 틀에 공급자를 하나씩 더한다. Tag를 첫 소비자로 고른 까닭은 VM이 이미 이름 번호·`TagSet` 버퍼를 갖고 있어 VM 변경 없이 틀을 시험할 수 있고, 게임 규칙에서 가장 넓게 쓰이기 때문이다. 다만 엔진 계층 태그 사전이 먼저다 — EI5a는 엔진 설계(EngineRuntime 새 장)부터 한다.
 - **런타임 먼저(EI5-D3):** 사전 대조의 첫 관문은 링크다(host가 모르는 이름이면 원인과 함께 링크 실패 — 조용히 0 값을 만들지 않는다). 컴파일 시 대조(EI5h)는 사전 내보내기 형식이 모든 리터럴 종류에서 정해진 뒤 한 번에 한다.

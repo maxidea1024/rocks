@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 127(초안) | 2026-12-14 | Plume 요청 반영: PUR2 — 6.9절 입자 공급 값 확인(빠진 값 없음), 8.4절 Plume 사용 대상 `PlumeSprite`·`PlumeRibbon`·`PlumeMesh`(UE bUsedWithNiagara*, 태그 유도, 자동 켜기 없음). PUR13 — 16절 MSR20 `ShaderMathSemantics`는 셰이더 시스템 소유 |
 | 126(초안) | 2026-12-14 | 8.4절: 스킨 사용 대상의 기본 입력 — 최종 정점 입력에 SkinnedMesh·SkinnedMeshMorph가 있으면 Record에 StaticMesh를 더한다(UE LocalVertexFactory skin cache passthrough, 렌더러 기본 pass 완전성 검사), 처리기 버전 Guid Material 2·인스턴스 4, 렌더 breakwater 78c593929 반입 |
 | 125(초안) | 2026-12-13 | 8.3절: `MaterialShaderTraits` 버전 8 — `lightFunctionAtlasCompatible`(LightFunction 영역의 광원 함수 atlas 호환 — UE `bIsLightFunctionAtlasCompatible`, 번역 결과 `manipulatesTexCoords`와 결과에서 닿는 월드 위치·scene texture로 판정, 설정 `lightFunctionAtlasCompatible`이면 늘 참), 렌더 RS9e4 요청(Renderer 32.14.7절). |
 | 124(초안) | 2026-12-13 | 20.24절 SC24 롤러코스터 연출 설계(사용자 요청): 닫힌 SplineComponent 경기장형 코스(직선 120 m·반원 40 m, 언덕·S자·15° 기울임, 뒤집힘 없음), 터널을 양쪽 튼 역(승강장, 정차 2초), 탑승 카메라 순항 380 cm/s, 전시물 128 같은 간격 좌우 번갈아, 투명은 T O O T 자리, 레일·침목·기둥, 시험(탑승 로그·역 노출·바로 보기 색 표본 8) |

@@ -456,6 +456,27 @@ TEST(OutlinerActions_MakeUniqueLabelSeesShownNames) {
     CHECK(label.View() == "Crate2");
 }
 
+// 대상 레벨이 있으면 새 Actor를 그 레벨에 두고, 비면 영구 Level이다(36장 36.3절 17 — 열린 레벨).
+TEST(OutlinerActions_PlaceActorUsesTargetLevel) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    auto level = fixture.world->CreateLevel("PlacementSubLevel");
+    REQUIRE(level);
+    auto target = fixture.Target();
+    target.level = level.Value();
+    auto placed = OutlinerActions::PlaceActor(target, fixture.Revision(),
+                                              ObjectTypeIdOf<PointLight>(), "PointLight", false);
+    REQUIRE(placed.IsSuccess());
+    auto owner = fixture.world->GetActorLevel(placed.created);
+    CHECK(owner && owner.Value() == level.Value());
+
+    auto persistent = OutlinerActions::PlaceActor(
+        fixture.Target(), fixture.Revision(), ObjectTypeIdOf<PointLight>(), "PointLight", false);
+    REQUIRE(persistent.IsSuccess());
+    auto other = fixture.world->GetActorLevel(persistent.created);
+    CHECK(other && other.Value() != level.Value());
+}
+
 TEST(OutlinerActions_PlaceActorRecordsOneStep) {
     Fixture fixture;
     REQUIRE(fixture.Start());

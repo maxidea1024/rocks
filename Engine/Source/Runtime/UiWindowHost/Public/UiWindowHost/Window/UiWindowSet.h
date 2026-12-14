@@ -313,9 +313,9 @@ public:
 
     // 레이블 글리프를 래스터하는 글꼴이다(nullptr이면 없음). 창 배율로 다시 래스터한 글리프를
     // 그리기 전에 올린다(FontText::Upload — 19.2절 DPI). font는 이 객체보다 오래 살아야 한다.
-    void SetFontText(FontText* font) noexcept {
-        font_ = font;
-    }
+    // 글꼴 언어는 이 묶음의 공급자(없으면 기본 공급자) 문맥 언어를 따른다(Docs/Design/Localization
+    // 9.3절 LZ3f1 — 걸 때와 창마다 그리기 앞에서 FontText::SetCulture).
+    void SetFontText(FontText* font) noexcept;
 
     // 그리기 목록 기록이 넣은 SVG 자리와 글리프를 GPU에 올린다(DrawWindows 전 — 17.2절). 창 밖에서
     // 따로 그리는 쪽(떠 있는 탭 미리보기)도 부른다.
@@ -339,6 +339,10 @@ private:
     // 펌프 없이 크기 반영·배치·표면 기록을 하고, 다시 그려야 하면 창 대상을 buffer에 쌓는다(true).
     // 크기 조절 콜백(UiToolkit 9.1절 UW7a)도 쓴다.
     Result<bool> Render(UiWindow& window, bool refreshCursor, UiDrawBuffer& buffer) noexcept;
+    // 글꼴 언어를 공급자 문맥 언어로 맞춘다(Docs/Design/Localization 9.3절 LZ3f1). 글꼴이나
+    // 공급자가 없으면 아무것도 하지 않는다. 실패는 Error 로그(문맥 revision마다 한 번)이고 이전
+    // 언어를 쓴다.
+    void SyncFontCulture() noexcept;
     // buffer에 쌓인 대상을 한 번에 제출하고 비운다(atlas 업로드는 그 앞, 프레임 진행은 그 뒤).
     Result<void> DrawFrame(UiDrawBuffer& buffer) noexcept;
     // 머티리얼 시계의 지금 값(초)이다.
@@ -415,6 +419,8 @@ private:
     SharedPtr<CommandList> commands_;
     VectorImageAtlas& icons_;
     FontText* font_ = nullptr;
+    // 글꼴 언어 맞추기가 마지막으로 실패한 문맥 revision이다(같은 문맥의 실패를 한 번만 남긴다).
+    uint64 fontCultureFailedRevision_ = 0;
     TitleFactory makeTitle_;
     MainMenuFactory makeMenu_;
     Delegate<bool()> backgroundUpdate_;

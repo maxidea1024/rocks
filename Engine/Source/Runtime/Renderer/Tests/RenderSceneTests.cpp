@@ -984,4 +984,36 @@ TEST(Renderer_FrameNumberIsLaneFrame) {
     CHECK(renderer.FindScene(SceneA)->LastFrame() == 7);
 }
 
+// 그림자 캐시의 정적·움직임 분류(43.5c절 BW3a — UE often moving)다: 플래그 없는 정적 메시만
+// 정적이고, RenderInstanceMovable과 skinned 인스턴스는 자주 움직이는 물체다. 머티리얼 revision은
+// 머티리얼을 바꾼 packet에서만 오른다.
+TEST(RenderScene_ShadowCasterOftenMoving) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
+    TestMesh staticMesh;
+    SkinnedTestMesh skinnedMesh;
+    const Mat4d place = Mat4d::Translation(Vec3d(0.0, 0.0, 0.0));
+    const RenderMeshAdd meshAdds[] = {{MeshId(0), staticMesh.desc}, {MeshId(1), skinnedMesh.desc}};
+    const render::RenderInstanceDesc fixed = InstanceDesc(MeshId(0), place);
+    render::RenderInstanceDesc movable = InstanceDesc(MeshId(0), place);
+    movable.flags |= render::RenderInstanceMovable;
+    render::RenderInstanceDesc skinned = InstanceDesc(MeshId(1), place);
+    skinned.kind = RenderInstanceKind::SkinnedMesh;
+    const RenderInstanceAdd adds[] = {
+        {Instance(0), fixed}, {Instance(1), movable}, {Instance(2), skinned}};
+    RendererFramePacket added = Packet(SceneA);
+    added.changes.meshAdds = meshAdds;
+    added.changes.adds = adds;
+    const uint64 revision = renderer.MaterialRevision();
+    REQUIRE(renderer.ApplyFrame(added, renderer.FrameNumber() + 1));
+    CHECK(renderer.MaterialRevision() == revision);
+    const RenderScene* scene = renderer.FindScene(SceneA);
+    REQUIRE(scene != nullptr);
+    REQUIRE(scene->IsRowAlive(0) && scene->IsRowAlive(1) && scene->IsRowAlive(2));
+    CHECK(!render::ShadowCasterOftenMoving(*scene, 0));
+    CHECK(render::ShadowCasterOftenMoving(*scene, 1));
+    CHECK(render::ShadowCasterOftenMoving(*scene, 2));
+}
+
 } // namespace render_scene_tests_file

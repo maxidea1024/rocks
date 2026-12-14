@@ -28,6 +28,10 @@ public:
                            Span<const TextShapeRun> runs,
                            const ParagraphShapeOptions& options) noexcept override;
     Result<void> FindWordBoundaries(StringView utf8, Array<usize>& out) noexcept override;
+    // 글꼴 언어 세대다(FontText::ShapingGeneration — Docs/Design/Localization 9.3절 LZ3f1).
+    uint64 ShapingGeneration() const noexcept override {
+        return text_.ShapingGeneration();
+    }
 
 private:
     FontText& text_;

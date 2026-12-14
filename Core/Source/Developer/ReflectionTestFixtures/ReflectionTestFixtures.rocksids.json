@@ -5970,6 +5970,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::ComputedTarget::GetPartner",
+      "id": "47413c1e76a84e0b945cd288d7c5121b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::ComputedTarget::GetSpot",
       "id": "ce73d1de488a4ba992dff97a36647ad7",
       "aliases": [],
@@ -6140,6 +6147,13 @@
       "kind": "function",
       "name": "rocks::reflection_fixture::NotifyWidget::Total",
       "id": "0efa1158e3584580906eafe14d25a975",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::OptionalTarget::MakeInner",
+      "id": "7e38231725554aab880dfa781395bd40",
       "aliases": [],
       "retired": false
     },
