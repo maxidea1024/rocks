@@ -81,6 +81,28 @@ bool NavMesh::LinkEndPoints(NavPolyRef poly, Vec3d& start, Vec3d& end) const noe
     return true;
 }
 
+NavLinkId NavMesh::CustomLinkIdOf(NavPolyRef poly) const noexcept {
+    if (!IsValid()) {
+        return {};
+    }
+
+    // UE GetNavLinkUserId: off-mesh 다각형의 연결 userId.
+    const dtOffMeshConnection* connection =
+        state_->mesh->getOffMeshConnectionByRef(static_cast<dtPolyRef>(poly));
+    return connection != nullptr ? NavLinkId{connection->userId} : NavLinkId{};
+}
+
+bool NavMesh::IsClosedLinkPoly(NavPolyRef poly) const noexcept {
+    if (!IsValid()) {
+        return false;
+    }
+
+    const dtMeshTile* tile = nullptr;
+    const dtPoly* found = nullptr;
+    return dtStatusSucceed(state_->mesh->getTileAndPolyByRef(poly, &tile, &found)) &&
+           found->getType() == DT_POLYTYPE_OFFMESH_CONNECTION && found->flags == 0;
+}
+
 Result<uint16> NavMesh::PolyFlags(NavPolyRef poly) const noexcept {
     if (!IsValid()) {
         return Result<uint16>::Failure(ErrorCode::NotReady);

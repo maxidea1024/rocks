@@ -469,3 +469,5 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
 - 개정 78(2026-12-14): NV7b2b2b 리뷰 반영 — link 시험은 link 다각형이 양 끝 바닥 다각형과 다르고 통로에서 그 사이임을 단언(통로에 있다만으로는 바닥 다각형도 통과), Resume(false) 뒤 다시 가속(Pause 중 속도 0)을 단언, Dynamic 시험 gate에 대기·실행 tile 0을 더함(worker 나눠 반영에도 결정적), 작은 tile 실제 폭 285 cm 기록.
 - 개정 79(2026-12-15): AI 런타임 AI6a(smart link) Navigation 몫(6.11절) — custom link 표(ND46), 다시 짓지 않는 area 바꾸기(ND47), tile 붙이기 칠하기(ND48), smart link 정규형 Null(ND49), 경로 점 link id·crowd link 시작·복귀(ND50 — ND42를 풂), 차이 53–55.
 - 개정 80(2026-12-15): 개정 79 교차검증 반영(6.11절) — 칠하기로 닫힌 link는 관찰이 off-mesh flags로 죽은 경로로 봄(ND47, 차이 57), tile 붙이기 길 전부(실패 되돌리기·레벨 떼기 다시 붙이기 포함)와 subsystem이 builder 호출 뒤 칠함(ND48), 모르는 area는 Null로 닫음, 정규형 writer 둘, crowd 알림 UE 차례·사이 다시 확인, 죽은 handle 칸 지움·성공한 등록만 해제, 주의 둘, 차이 56·57.
+- 개정 81(2026-12-15): AI6a 구현 반영(6.11.5절) — `NavLinkSourceComponent` 공통 부모, 붙이는 길 호출 자리, `CanonicalTilePoly`, proxy subobject 기본값, 시험·미룸.
+- 개정 82(2026-12-15): AI6a 구현 리뷰 반영(6.11.6절) — 등록·해제 칠하기 모음, 바꿀 것 없으면 질의 안 멈춤, 편입 끝 Warning, commit 일부 실패 칠하기, crowd hook 맡음 여부(차이 58), 레벨 인스턴스 한계(차이 59), 시험 보강.

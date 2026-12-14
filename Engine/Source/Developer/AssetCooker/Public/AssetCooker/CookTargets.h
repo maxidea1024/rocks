@@ -153,4 +153,23 @@ ROCKS_ASSETCOOKER_API Result<void> ComputeCookTargets(Allocator& allocator,
                                                       const CookTargetRequest& request,
                                                       CookTargetSet& out) noexcept;
 
+// type이 EditorOnly 클래스인지다(대상 계산의 EditorOnly 판정 — 에디터 원천 준비자 Begin도 쓴다,
+// Docs/Design/AssetSystem 22.4절 5 "AS5d 세부"). 타입 0·이 프로세스에 없는 타입(로드되지 않은
+// 모듈)은 거짓이다. 예:
+//   auto editorOnly = IsCookEditorOnlyType(types, entry->type);
+//   if (editorOnly && editorOnly.Value()) { /* 런타임 꼴이 없다 */ }
+// 오류: TypeRegistry 조회의 그 밖의 오류(종료 뒤 ShuttingDown 등).
+ROCKS_ASSETCOOKER_API Result<bool> IsCookEditorOnlyType(TypeRegistry& types, TypeId type) noexcept;
+
+// entry가 settings의 PrimaryAsset 규칙(타입 또는 등록된 파생, 디렉터리 아래 — 마운트 디렉터리는
+// 그 마운트 전체)에 맞는지다. 대상 계산의 PrimaryAsset 표시와 같은 판정이다(에디터 원천 준비자의
+// PrimaryInfo가 쓴다). 대상 계산처럼 모든 규칙의 타입·디렉터리를 본다(앞 규칙이 맞아도 뒤 규칙의
+// 설정 위반은 오류다). scratch는 경로 판정의 임시 저장소다. 예:
+//   auto primary = IsCookPrimaryAsset(allocator, types, settings, *entry);
+// 오류: 규칙 타입 이름이 등록되지 않음·디렉터리 형식 위반 InvalidArgument, TypeRegistry 조회의 그
+// 밖의 오류, 할당 실패.
+ROCKS_ASSETCOOKER_API Result<bool> IsCookPrimaryAsset(Allocator& scratch, TypeRegistry& types,
+                                                      const CookSettings& settings,
+                                                      const AssetIndexEntry& entry) noexcept;
+
 } // namespace rocks

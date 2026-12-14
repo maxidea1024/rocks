@@ -1,5 +1,6 @@
 #include <ScriptRuntime/ScriptRuntime.h>
 
+#include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Text/StringBuilder.h>
@@ -215,8 +216,11 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
     };
     Array<BlockMove> blockMoves(*allocator_);
     const auto refuse = [&](ErrorCode error) noexcept {
+        // 재생성 시작이 사라진 instance 몫을 이미 놓았다(null — 32.46절 c4d-D1).
         for (const BlockMove& move : blockMoves) {
-            detail::FreeScriptEventBlock(move.fresh);
+            if (move.fresh != nullptr) {
+                detail::FreeScriptEventBlock(move.fresh);
+            }
         }
 
         blockMoves.Clear();
@@ -248,11 +252,6 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
     // R3 재생성을 받지 못하는 까닭이다(28장 32.42절 c4b-D7 — 받으면 null).
     const auto regenerationGap = [&]() noexcept -> const char* {
 #if ROCKS_WITH_EDITOR_DATA
-        if (step != nullptr) {
-            return "regenerating them is not supported in a shared type-registry reload yet "
-                   "(EI6c4c)";
-        }
-
         if (regenerationHandler_ == nullptr || regeneration == nullptr) {
             return "regenerating them needs a regeneration handler (bind the script session to a "
                    "World)";
@@ -477,22 +476,14 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
 
     // 재생성 집합(c4b-D2): 기록 사슬에 기반이 바뀐 클래스가 있는 instance 전부다(VM 계획이 세는
     // 것과 같다 — 파생 포함). 첫 계획은 그들을 떠날 instance로 보는 검사다.
+    // 집합 표지는 instance 상태에 둔다(32.46절 c4d-D4 — 거부 정리 DropRegeneration이 지운다).
     const auto regenerating = [&](uint64 key) noexcept {
-        if (regeneration == nullptr) {
-            return false;
-        }
-
-        for (const detail::ScriptRegenerationItem& item : regeneration->items) {
-            if (item.vm == key) {
-                return true;
-            }
-        }
-
-        return false;
+        const InstanceState* state = instances_.Find(key);
+        return state != nullptr && state->regenerating;
     };
     // instance 하나를 재생성 집합에 더한다(이미 있으면 그대로).
-    const auto regenerate = [&](uint64 key, const InstanceState& state) noexcept {
-        if (regenerating(key)) {
+    const auto regenerate = [&](uint64 key, InstanceState& state) noexcept {
+        if (state.regenerating) {
             return true;
         }
 
@@ -500,7 +491,12 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
         item.vm = key;
         item.old = state.object;
         item.record = state.record;
-        return static_cast<bool>(regeneration->items.TryPushBack(Move(item)));
+        if (!regeneration->items.TryPushBack(Move(item))) {
+            return false;
+        }
+
+        state.regenerating = true;
+        return true;
     };
     Array<uint32> leaving(*allocator_);
     if (!rebased.IsEmpty()) {
@@ -659,8 +655,7 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
             *staged.holder.token = back.Value();
         }
     };
-    // 새 revision 등록과 배치 비교(아래 재생성 때 두 번 부른다 — 실패는 등록을 걷고 오류를
-    // 돌려준다).
+    // 새 revision 등록과 배치 비교다(실패는 등록을 걷고 오류를 돌려준다).
     const auto registerTypes = [&]() noexcept -> ErrorCode {
         for (detail::ScriptStagedClass& staged : stage.classes) {
             const StringView name = staged.record->name.View();
@@ -745,10 +740,10 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
     }
 
     // 재생성 시작(c4b-D2 — 되돌릴 수 없는 첫 단계): 옛 객체를 기록·값 보관·종료하고 VM에서 뗀다.
-    // 그 뒤 실패는 호출자가 옛 revision으로 새 객체를 만든다(c4-D6). 종료 hook은 옛 revision만
-    // 보아야 하므로(hook이 만든 객체가 새 revision lease를 쥐면 되돌릴 수 없다) 배치 비교로 집합을
-    // 정한 새 등록을 걷고 시작한 뒤 다시 등록한다(c4b-D9). 종료 hook이 바뀐 클래스 객체를 새로
-    // 만들면(자리·이벤트 블록을 잡지 않은 instance) 거부한다. 계획은 언제나 다시 세운다.
+    // 그 뒤 실패는 호출자가 옛 revision으로 새 객체를 만든다(c4-D6). 종료 동안 바뀌는 클래스(준비의
+    // 옛 기록·지울 기록)의 새 객체는 Attach가 거부한다(32.44절 c4c-D1 — 새 revision lease를 쥔
+    // 객체가 생기면 되돌릴 수 없다). 그래도 생존 instance 수가 바뀌면 계약 위반으로 거부한다.
+    // 계획은 언제나 다시 세운다.
     sparks::VmReloadPlan replanned(*allocator_);
     sparks::VmReloadPlan* active = &plan;
     if (regeneration != nullptr && !regeneration->items.IsEmpty()) {
@@ -764,9 +759,29 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
             });
             return count;
         };
-        undoTypes();
+        regeneration->frozen.Clear();
+        bool frozen = static_cast<bool>(
+            regeneration->frozen.TryReserve(stage.classes.Size() + removed.Size()));
+        for (const detail::ScriptStagedClass& staged : stage.classes) {
+            if (frozen && staged.previous != nullptr) {
+                static_cast<void>(regeneration->frozen.TryPushBack(staged.previous)); // 예약했다
+            }
+        }
+
+        for (const detail::ScriptClassRecord* gone : removed) {
+            if (frozen) {
+                static_cast<void>(regeneration->frozen.TryPushBack(gone)); // 예약했다
+            }
+        }
+
+        if (!frozen) {
+            undoTypes();
+            return refuse(ErrorCode::OutOfMemory);
+        }
+
         const usize before = survivors();
         if (auto begun = BeginRegeneration(*regeneration, reason); !begun) {
+            undoTypes();
             return refuse(begun.Error());
         }
 
@@ -778,15 +793,50 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
             }
         }
 
+        // 종료 hook이 남는 instance에 처음 구독·바인딩해 옛 기록으로 만든 이벤트 블록도 새 revision
+        // 블록을 만든다(32.46절 c4d-D2 — 없으면 확정 뒤 새 기록 번호로 옛 크기 블록을 읽는다).
+        HashSet<uint64> moving(*allocator_);
+        ErrorCode late =
+            moving.Reserve(blockMoves.Size()) ? ErrorCode::None : ErrorCode::OutOfMemory;
+        for (const BlockMove& move : blockMoves) {
+            if (late == ErrorCode::None && move.fresh != nullptr && !moving.Add(move.instance)) {
+                late = ErrorCode::OutOfMemory;
+            }
+        }
+
+        instances_.ForEach([&](const uint64& key, InstanceState& state) noexcept {
+            if (late != ErrorCode::None || state.events == nullptr || moving.Contains(key)) {
+                return;
+            }
+
+            for (const detail::ScriptStagedClass& staged : stage.classes) {
+                if (staged.previous == nullptr || staged.previous != state.record) {
+                    continue;
+                }
+
+                auto made = detail::MakeScriptEventBlock(*this, *staged.record);
+                if (!made) {
+                    late = made.Error();
+                    return;
+                }
+
+                if (!blockMoves.TryPushBack(BlockMove{key, made.Value()})) {
+                    detail::FreeScriptEventBlock(made.Value());
+                    late = ErrorCode::OutOfMemory;
+                    return;
+                }
+            }
+        });
+        if (late != ErrorCode::None) {
+            undoTypes();
+            return refuse(late);
+        }
+
         if (survivors() != before) {
             reason.Append("a script hook made an object of a changed Sparks class while objects "
                           "were ended for regeneration");
+            undoTypes();
             return refuse(ErrorCode::Busy);
-        }
-
-        // 종료한 instance는 이제 없으므로 다시 등록해도 재생성 집합이 늘지 않는다.
-        if (const ErrorCode registered = registerTypes(); registered != ErrorCode::None) {
-            return refuse(registered);
         }
 
         if (!pairs.IsEmpty()) {
@@ -1095,6 +1145,8 @@ void ScriptRuntime::ReleaseRetiredClasses() noexcept {
 
         static_cast<void>(retiredClasses_.TryRemoveAt(at - 1));
     }
+
+    share_->ReleaseKept();
 }
 
 Result<void> ScriptRuntime::ReplaceObjectRevision(ObjectHandle object,

@@ -9,10 +9,16 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogMenuAnchor{"UiFramework.MenuAnchor"};
+// 하위 메뉴를 따라 올라가는 상한이다(메뉴 안 anchor가 연 메뉴 — 실제 깊이는 몇 단계다).
+constexpr usize MaxMenuChainDepth = 64;
 
 } // namespace
 
 MenuAnchor::MenuAnchor(Allocator& allocator) noexcept : Button(allocator), allocator_(allocator) {
+    // 마우스는 누를 때 열고 닫는다(UE SComboButton ClickMethod MouseDown — 20.15절). 터치는 끌어
+    // 스크롤과 겹치지 않게 뗄 때다.
+    (void)SetInputMethods(ButtonClickMethod::Down, ButtonClickMethod::DownAndUp,
+                          ButtonPressMethod::DownAndUp);
 }
 
 MenuAnchor::~MenuAnchor() noexcept {
@@ -88,10 +94,9 @@ Result<void> MenuAnchor::Open() noexcept {
         return Result<void>::Failure(layer.Error());
     }
 
-    if (!catchOutside_) {
-        // 층 자신은 누름을 받지 않고 메뉴만 받는다.
-        layer.Value()->SetVisibility(Visibility::SelfHitTestInvisible);
-    }
+    // 층 자신은 hit되지 않는다 — 메뉴 밖은 아래 요소가 hover·누름을 받는다(UE 같은 창 메뉴,
+    // 20.15절).
+    layer.Value()->SetVisibility(Visibility::SelfHitTestInvisible);
 
     auto added = layer.Value()->TryAddChild(menu.Value());
     if (added) {
@@ -103,6 +108,7 @@ Result<void> MenuAnchor::Open() noexcept {
 
     if (added) {
         layer_ = Move(layer.Value());
+        WatchOutsidePresses();
         // 열림 상태로 모양이 바뀌는 anchor(메뉴 막대 버튼·하위 메뉴 항목)를 다시 그린다.
         InvalidatePaint();
         openChanged_.ExecuteIfBound(true);
@@ -207,8 +213,78 @@ void MenuAnchor::SetPlacement(MenuPlacement placement) noexcept {
     }
 }
 
-void MenuAnchor::SetCatchOutsidePresses(bool catchOutside) noexcept {
-    catchOutside_ = catchOutside;
+void MenuAnchor::SetCloseOnOutsidePress(bool close) noexcept {
+    closeOnOutside_ = close;
+}
+
+void MenuAnchor::WatchOutsidePresses() noexcept {
+    if (!closeOnOutside_ || pressObserver_ != 0) {
+        return;
+    }
+
+    Application* app = Application::Find(*this);
+    if (app == nullptr) {
+        // Application 밖 트리(시험) — 바깥 누름 닫기만 빠진다(Esc·Close로는 닫힌다).
+        return;
+    }
+
+    auto weak = app->WeakContext();
+    auto observer = app->AddPressObserver(Application::PressObserver::CreateLambda(
+        [this](const PointerEvent&, Element* hit) noexcept {
+            if (hit == nullptr || !IsInMenuStack(*hit)) {
+                Close();
+            }
+        }));
+    if (!weak || !observer) {
+        Log::Warning(
+            LogMenuAnchor,
+            "The menu cannot watch presses ({Error}); clicking elsewhere does not close it",
+            ErrorCodeName(!weak ? weak.Error() : observer.Error()));
+        if (observer) {
+            app->RemovePressObserver(observer.Value());
+        }
+
+        return;
+    }
+
+    pressApp_ = Move(weak.Value());
+    pressObserver_ = observer.Value();
+}
+
+void MenuAnchor::StopWatchingPresses() noexcept {
+    if (pressObserver_ == 0) {
+        return;
+    }
+
+    if (auto app = pressApp_.Lock(); app && *app) {
+        (*app)->RemovePressObserver(pressObserver_);
+    }
+
+    pressObserver_ = 0;
+    pressApp_ = {};
+}
+
+bool MenuAnchor::IsInMenuStack(const Element& element) const noexcept {
+    const Element* at = &element;
+    for (usize depth = 0; at != nullptr && depth < MaxMenuChainDepth; ++depth) {
+        if (at->IsWithin(*this) || (layer_ && at->IsWithin(*layer_))) {
+            return true;
+        }
+
+        at = FindMenuOwner(*at);
+    }
+
+    return false;
+}
+
+MenuAnchor* MenuAnchor::FindMenuOwner(const Element& element) noexcept {
+    for (const Element* at = &element; at != nullptr; at = at->Parent()) {
+        if (const auto* layer = ElementCast<MenuPopupLayer>(at)) {
+            return layer->Anchor();
+        }
+    }
+
+    return nullptr;
 }
 
 void MenuAnchor::SetKeepOpenWhileHidden(bool keep) noexcept {
@@ -256,6 +332,7 @@ void MenuAnchor::SetOnOpenChanged(Delegate<void(bool)>&& callback) noexcept {
 void MenuAnchor::Close() noexcept {
     auto layer = Move(layer_);
     if (layer) {
+        StopWatchingPresses();
         summonPoint_.Reset();
         auto app = app_.Lock();
         auto restore = restoreFocus_.Lock();

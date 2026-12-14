@@ -51,7 +51,7 @@ Result<void> MenuRow::Construct(Args&& args) noexcept {
     if (hasSubMenu_) {
         SetMenuFactory(Move(args.subMenu));
         // 하위 메뉴 층은 메뉴 영역만 받는다 — 부모 메뉴의 hover·누름이 그대로 가야 한다.
-        SetCatchOutsidePresses(false);
+        SetCloseOnOutsidePress(false);
         SetOnOpenChanged(Delegate<void(bool)>::CreateLambda(
             [this](bool open) noexcept { OnSubMenuOpenChanged(open); }));
     }

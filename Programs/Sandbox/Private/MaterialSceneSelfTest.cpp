@@ -7930,6 +7930,12 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         ApplyLightFunctionScene(out, out.lights[index]);
     }
 
+    // 장면 V 태양 그림자 맵 run(36.6e절 BW5e)은 directional이 처음부터 그림자를 드리운다(VoxelSun
+    // view는 그림자 directional에만 생긴다).
+    if (out.kind == ShadingModelSceneKind::VoxelConeTracing && out.voxelSettings.sunShadowMap) {
+        out.lights[ShadingModelLightDirectional].castShadows = true;
+    }
+
     // 장면 T(34.2절 RS10e2)는 directional에 contact 설정을 싣는다(광원 끈 판은 확산·반사 배율 0 —
     // 그림자·광원 데이터 배치는 같다).
     const bool contactScene = out.kind == ShadingModelSceneKind::ContactShadows;
@@ -8424,6 +8430,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         render::RenderHandle voxelDirectExports[7] = {};
         // 장면 V 직접광 프레임 Deferred 반투명 GI 볼륨(36.4e절 VC7a)이다.
         render::RenderHandle voxelTranslucencyExport{};
+        // 장면 V 태양 맵 run 직접광 프레임의 장면 그림자 atlas(36.6e절 BW5e)다.
+        render::RenderHandle voxelSunAtlasExport{};
         bool ok = true;
         {
             render::RenderGraph graph(graphDesc);
@@ -8621,6 +8629,16 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                         ok = handle.IsOk();
                         voxelTranslucencyExport = handle ? handle.Value() : render::RenderHandle{};
                         Check(ok, "scene V translucency volume export");
+                    }
+
+                    if (ok && out.voxelSettings.sunShadowMap) {
+                        auto handle =
+                            deferredOutput->shadowAtlas.IsNull()
+                                ? Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument)
+                                : graph.ExportTexture(deferredOutput->shadowAtlas);
+                        ok = handle.IsOk();
+                        voxelSunAtlasExport = handle ? handle.Value() : render::RenderHandle{};
+                        Check(ok, "scene V sun shadow map run exports the shadow atlas");
                     }
                 }
 
@@ -8969,11 +8987,60 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
 
                 Check(directionalRead, "scene V directional textures read back");
             }
+            // voxel 전용 태양 그림자(36.6e절 BW5e): Deferred view의 VoxelSun 자료(world)와 그 광원
+            // 행이다.
+            voxel.sunShadowMap = false;
+            uint32 sunRow = 0;
+            if (out.voxelSettings.sunShadowMap) {
+                const render::ShadowFrame& shadows = renderer.Shadows();
+                const Span<const render::RenderViewResult> results = renderer.Views();
+                for (usize viewIndex = 0; viewIndex < results.Size(); ++viewIndex) {
+                    if (results[viewIndex].view.id != views[ShadingModelDeferredView].id) {
+                        continue;
+                    }
+
+                    for (const render::ShadowViewSetup& setup : shadows.views) {
+                        if (setup.kind == render::ShadowViewKind::VoxelSun &&
+                            setup.viewIndex == viewIndex && setup.index < render::VoxelMaxLevels) {
+                            voxel.sunLevels[setup.index] =
+                                render::MakeVoxelSunLevel(setup, Vec3d(0.0, 0.0, 0.0));
+                            voxel.sunShadowMap = voxel.sunShadowMap || setup.placed;
+                            sunRow = setup.lightRow;
+                        }
+                    }
+                }
+
+                voxel.sunAtlasSize = shadows.atlas.size;
+                Array<uint8> atlasBytes(allocator);
+                const usize atlasTexels =
+                    static_cast<usize>(voxel.sunAtlasSize) * voxel.sunAtlasSize;
+                const bool atlasRead = voxel.sunShadowMap &&
+                                       ReadExported(device, handles, voxelSunAtlasExport,
+                                                    atlasTexels * sizeof(uint16), atlasBytes) &&
+                                       atlasBytes.Size() == atlasTexels * sizeof(uint16) &&
+                                       voxel.sunDepth.TryResize(atlasTexels);
+                if (atlasRead) {
+                    for (usize texel = 0; texel < atlasTexels; ++texel) {
+                        uint16 value = 0;
+                        memcpy(&value, atlasBytes.Data() + texel * sizeof(uint16), sizeof(value));
+                        voxel.sunDepth[texel] = static_cast<float>(value) / 65535.0f;
+                    }
+                }
+
+                Check(atlasRead,
+                      "scene V sun shadow map views are placed and the atlas reads back");
+                voxel.sunShadowMap = voxel.sunShadowMap && atlasRead;
+            }
+
             voxel.lights.Clear();
             if (const render::RenderScene* lit = renderer.FindScene(sceneId)) {
                 const render::RenderLightTable& table = lit->Lights();
                 for (uint32 row = 0; row < table.RowCount(); ++row) {
                     if (table.IsRowAlive(row)) {
+                        if (row == sunRow) {
+                            voxel.sunLightIndex = static_cast<uint32>(voxel.lights.Size());
+                        }
+
                         (void)voxel.lights.TryPushBack(render::VoxelInjectLightFrom(
                             table.Desc(row), table.LightingColor(row)));
                     }
@@ -9056,6 +9123,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         }
 
         RetireHandle(device, handles, voxelTranslucencyExport, removals);
+        RetireHandle(device, handles, voxelSunAtlasExport, removals);
 
         if (!contactDepthExport.IsNull()) {
             RetireHandle(device, handles, contactDepthExport, removals);
@@ -13822,6 +13890,18 @@ RunVoxelConeTracingScene(const char* name, graphics::Device& device, Allocator& 
     CheckVoxelDirectionalAtlas(name, *directionalRun, &Check);
     CheckVoxelConeTracingScene(name, *directionalRun, &Check);
     CheckVoxelSpecularScene(name, *directionalRun, nullptr, &Check);
+    // 태양 그림자 맵 run(36.6e절 BW5e — 모드 1, sun_shadow_map 켬): radiance가 readback 그림자
+    // atlas로 만든 CPU 주입과, 두 방식 가시성이 같은 voxel은 voxel 광선 run과 맞는다.
+    UniquePtr<ShadingModelSceneReadback> sunRun = NewSceneReadback(allocator);
+    sunRun->kind = ShadingModelSceneKind::VoxelConeTracing;
+    sunRun->voxelSettings = run->voxelSettings;
+    sunRun->voxelSettings.sunShadowMap = true;
+    RunShadingModelScene(device, allocator, handles, engineShaders, projectShaders, slots, content,
+                         cube,
+                         Span<const SceneInstance>(ContactShadowTranslucentInstances,
+                                                   ContactShadowTranslucentBackgroundCount),
+                         false, false, removals, *sunRun);
+    CheckVoxelSunShadowScene(name, *sunRun, *run, &Check);
     // 반투명 GI 볼륨(36.4e절 VC7a): 장면 T 반투명 판(카메라를 보는 Additive 세로 판)을 더한 모드 1
     // run을 볼륨 켬·끔으로 그린다.
     if (content.materials[static_cast<uint32>(TestMaterial::TranslucentContactOff)] == nullptr) {

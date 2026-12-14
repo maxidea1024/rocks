@@ -25,13 +25,17 @@ struct ScriptRegenerationItem {
 };
 
 struct ScriptRegeneration {
-    explicit ScriptRegeneration(Allocator& allocator) noexcept : items(allocator) {
+    explicit ScriptRegeneration(Allocator& allocator) noexcept
+        : items(allocator), frozen(allocator) {
     }
 
     ScriptRegeneration(const ScriptRegeneration&) = delete;
     ScriptRegeneration& operator=(const ScriptRegeneration&) = delete;
 
     Array<ScriptRegenerationItem> items;
+    // 종료 동안 새 객체를 붙이지 않을 클래스 기록이다(32.44절 c4c-D1 — 이번 reload가 바꾸거나 지울
+    // 클래스).
+    Array<const ScriptClassRecord*> frozen;
     // 옛 객체를 끝냈는지다(되돌릴 수 없는 첫 단계 뒤 — 거부여도 새 객체를 만들어야 한다).
     bool ended = false;
 };

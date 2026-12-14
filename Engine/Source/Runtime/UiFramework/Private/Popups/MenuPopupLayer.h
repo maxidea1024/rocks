@@ -13,7 +13,11 @@ public:
     void Disconnect() noexcept;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     void SetPopupArea(const Optional<Box2<float>>& area) noexcept override;
-    PointerReply OnPreviewPointerDown(const PointerEvent& event) noexcept override;
+    // 메뉴를 연 anchor다. 떼어진 뒤(Disconnect)는 null이다.
+    MenuAnchor* Anchor() const noexcept {
+        return anchor_;
+    }
+
     bool OnPreviewKeyChord(uint32 user, const input::InputEvent& event,
                            KeyChord chord) noexcept override;
 

@@ -283,6 +283,139 @@
     },
     {
       "kind": "field",
+      "name": "rocks::NavLinkCustomComponent::auxiliaryId",
+      "id": "a22de4ff811a45568c8b283afc09a2b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavLinkCustomComponent::broadcastChannel",
+      "id": "eaaa64028e3f49ea9318ede29c1e5200",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavLinkCustomComponent::broadcastInterval",
+      "id": "cadf298e236843ef85269d0df0aef932",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavLinkCustomComponent::broadcastRadius",
+      "id": "3635fd51f5bb4d6bb0465663b313c0bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavLinkCustomComponent::createBoxObstacle",
+      "id": "4ba4b0d10d244ce7b32c0287b75502a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavLinkCustomComponent::disabledArea",
+      "id": "d523b714acac41c5bf6317a216472731",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavLinkCustomComponent::enabledArea",
+      "id": "1802418cdc1e4d0cb666720b4542e51b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavLinkCustomComponent::linkDirection",
+      "id": "1b9009cdc8ad44a3a850aa5abd7aa9cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavLinkCustomComponent::linkEnabled",
+      "id": "f41fc5e14a514476a91154281e8d2945",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavLinkCustomComponent::linkRelativeEnd",
+      "id": "675f7bb7140c40b8993f1a0f33b1f9df",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavLinkCustomComponent::linkRelativeStart",
+      "id": "0906522ba95c452cb65a3c27f0aae437",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavLinkCustomComponent::notifyWhenDisabled",
+      "id": "1f59f4521dd64264b6b7806b6bbea020",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavLinkCustomComponent::notifyWhenEnabled",
+      "id": "b58f015c0d014b9dbbd9e68fafddff49",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavLinkCustomComponent::obstacleArea",
+      "id": "c9386db2f9dc4424bac3507bc139cabd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavLinkCustomComponent::obstacleExtent",
+      "id": "e0133a60fc134356954362513db2d869",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavLinkCustomComponent::obstacleOffset",
+      "id": "7cc22d7f3b5d4202a70b06a42faf9e7b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavLinkCustomComponent::supportedAgents",
+      "id": "52b109ba1b4d43c590972e86cfcfa29c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavLinkProxy::onSmartLinkReached",
+      "id": "dd88cd5aefff4a71804d7cbdea55dea1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavLinkProxy::smartLinkIsRelevant",
+      "id": "dc4b345367834c1aa822ad7f2044de94",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::NavMeshGenerationSettings::cellHeight",
       "id": "cd7c2824047e4d299a8a49d22d88e1ba",
       "aliases": [],
@@ -437,6 +570,13 @@
     },
     {
       "kind": "subobject",
+      "name": "rocks::NavLinkProxy::smartLinkComp",
+      "id": "a53b7fd979f44ff08acc480d67c2287f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
       "name": "rocks::NavMeshBoundsVolume::boundsComponent",
       "id": "bca82295417144a99b901cf28f6e2a53",
       "aliases": [],
@@ -500,6 +640,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::NavLinkCustomComponent",
+      "id": "00624ecb10f84ef391b22579af8d45a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::NavLinkDirection",
       "id": "e68022916d2143ebaaec00b70fc289cb",
       "aliases": [],
@@ -509,6 +656,13 @@
       "kind": "type",
       "name": "rocks::NavLinkProxy",
       "id": "739f340a8a6a4a428fe9ed26f6bb564a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavLinkSourceComponent",
+      "id": "f0f50944791c47eca4c22ad97cfd66cd",
       "aliases": [],
       "retired": false
     },

@@ -6,6 +6,7 @@
 #include "NavCrowdManager.h"
 #include "NavDynamicState.h"
 #include "NavLevelDataState.h"
+#include "NavCustomLinkTable.h"
 #include "NavLinkTable.h"
 #include "NavMeshState.h"
 #include "NavAsyncPathList.h"
@@ -21,8 +22,8 @@
 #include <Core/Text/NamePool.h>
 #include <Navigation/NavAreaDefinition.generated.h>
 #include <Navigation/NavGeometryExport.h>
-#include <Navigation/NavLinkComponent.generated.h>
-#include <Navigation/NavLinkComponent.h>
+#include <Navigation/NavLinkSourceComponent.generated.h>
+#include <Navigation/NavLinkSourceComponent.h>
 #include <Navigation/NavMeshBoundsVolume.h>
 #include <Navigation/NavModifierVolume.h>
 #include <Navigation/NavMeshBoundsVolume.generated.h>
@@ -77,7 +78,8 @@ NavKind ClassifyElement(PrimitiveComponent& primitive) noexcept {
     const ObjectHandle owner = primitive.GetOwner();
     // link 컴포넌트는 충돌이 없어도 관여면 link다(6.3.2절).
     bool link = false;
-    (void)world.With<NavLinkComponent>(self, [&](NavLinkComponent&) noexcept { link = true; });
+    (void)world.With<NavLinkSourceComponent>(
+        self, [&](NavLinkSourceComponent&) noexcept { link = true; });
     if (link) {
         return primitive.CanEverAffectNavigation() ? NavKind::Link : NavKind::None;
     }
@@ -1134,6 +1136,13 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
     }
 
     links_ = Move(madeLinks.Value());
+    auto madeCustomLinks =
+        UniquePtr<navigation::NavCustomLinkTable>::TryMake(NavigationAllocator());
+    if (!madeCustomLinks) {
+        return Result<void>::Failure(madeCustomLinks.Error());
+    }
+
+    customLinks_ = Move(madeCustomLinks.Value());
     auto madeWatches = UniquePtr<navigation::NavPathWatchList>::TryMake(NavigationAllocator());
     if (!madeWatches) {
         return Result<void>::Failure(madeWatches.Error());
@@ -1354,6 +1363,7 @@ void NavigationWorldSubsystem::Deinitialize(World& world) noexcept {
     areas_ = NavAreaTable();
     dynamic_.Reset();
     links_.Reset();
+    customLinks_.Reset();
     // 쌓기·미상주 집합은 World 종료 때 레벨 떼기 없이 비운다(5.4절).
     levelData_.Reset();
     geometryBuilt_ = false;
@@ -1370,6 +1380,7 @@ void NavigationWorldSubsystem::OnTick(World&, const TickContext& context) noexce
     // 비동기 경로 작업을 멈추고 끝난 결과를 전달한다(6.5절 ND31 — navmesh를 바꾸기 전).
     StopAsyncQueries();
     DeliverAsyncPaths();
+    PaintDirtyCustomLinks();
     TickNavMeshes(context);
     // 관찰과 비동기 경로 넘기기는 navmesh 갱신의 모든 경로 끝이다(6.4·6.5절 — 이른 return 포함).
     CheckWatchedPaths();
@@ -2330,6 +2341,8 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
             // 않는다).
             navMeshes_[i] = Move(built.Value());
             replaced |= uint64{1} << i;
+            // 새 tile의 smart link를 표와 맞춘다(6.11절 ND48).
+            PaintCustomLinks(i, {}, true);
             navigation::WarnDroppedLinks(*links_, i, navMeshes_[i].DroppedLinks());
             if (activeTiles_) {
                 dynamic_->pending[i].active.Clear();
@@ -2961,6 +2974,11 @@ Result<void> NavigationWorldSubsystem::CommitRebuiltTiles(usize agent,
                     return resized;
                 }
 
+                if (resized) {
+                    // 다시 붙인 tile의 smart link를 표와 맞춘다(6.11절 ND48).
+                    PaintCustomLinks(agent, {}, true);
+                }
+
                 error = resized ? ErrorCode::None : resized.Error();
             }
 
@@ -2977,12 +2995,17 @@ Result<void> NavigationWorldSubsystem::CommitRebuiltTiles(usize agent,
     if (Result<void> committed =
             NavMeshBuilder::CommitTiles(navMesh, Span<NavTileData>(tiles.Data(), commitCount));
         !committed) {
+        // 앞 tile은 붙었을 수 있다 — smart link를 표와 맞춘 뒤 돌아간다(6.11절 ND48).
+        PaintCustomLinks(agent, {}, true);
         return committed;
     }
 
-    // 쓸 수 없는 link를 알린다(6.2절 ND26 — link마다 agent마다 한 번).
+    // 쓸 수 없는 link를 알리고(6.2절 ND26 — link마다 agent마다 한 번) 붙인 tile의 smart link를 표와
+    // 맞춘다(6.11절 ND48).
     for (usize i = 0; i < commitCount; ++i) {
         navigation::WarnDroppedLinks(*links_, agent, tiles[i].DroppedLinks());
+        const NavTileCoord coord = tiles[i].Coord();
+        PaintCustomLinks(agent, Span<const NavTileCoord>(&coord, 1), false);
     }
 
     // 다시 지어 tile이 생긴 좌표는 미상주가 아니다(리뷰 N-4 — 붙이기 commit과 같다).
@@ -3043,16 +3066,17 @@ NavigationWorldSubsystem::RefreshLinkTable(Span<const ObjectHandle> components) 
         navigation::NavLinkEntry entry;
         bool live = false;
         Result<void> projected = Result<void>::Success();
-        (void)world.With<NavLinkComponent>(component, [&](NavLinkComponent& link) noexcept {
-            if (!link.IsRegistered() || !link.CanEverAffectNavigation()) {
-                return;
-            }
+        (void)world.With<NavLinkSourceComponent>(
+            component, [&](NavLinkSourceComponent& link) noexcept {
+                if (!link.IsRegistered() || !link.CanEverAffectNavigation()) {
+                    return;
+                }
 
-            live = true;
-            projected = navigation::ProjectLinkComponent(
-                world, areas_, boundsHeight, link,
-                navigation::FindLinkEntryIn(previous.View(), component), table, entry);
-        });
+                live = true;
+                projected = navigation::ProjectLinkComponent(
+                    world, areas_, boundsHeight, link,
+                    navigation::FindLinkEntryIn(previous.View(), component), table, entry);
+            });
         if (!projected) {
             return projected;
         }
@@ -3089,8 +3113,8 @@ void NavigationWorldSubsystem::ProjectPendingLinks() noexcept {
         bool live = false;
         Result<void> projected = Result<void>::Success();
         if (!world.IsPendingDestroy(item.component)) {
-            (void)world.With<NavLinkComponent>(
-                item.component, [&](NavLinkComponent& link) noexcept {
+            (void)world.With<NavLinkSourceComponent>(
+                item.component, [&](NavLinkSourceComponent& link) noexcept {
                     if (!link.IsRegistered() || !link.CanEverAffectNavigation()) {
                         return;
                     }

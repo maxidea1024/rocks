@@ -86,6 +86,9 @@ internal static class UeUiParitySchema
     /// <summary>자식을 하나까지만 받는 마디다.</summary>
     public static readonly string[] SingleChildTypes = ["Probe", "Box", "Fit", "Scale"];
 
+    /// <summary>자식이 정확히 둘인 메뉴 마디다: 첫째는 내용, 둘째는 메뉴 내용(47.3.4절).</summary>
+    public const string MenuType = "Menu";
+
     private static readonly Field[] AlignFields =
     [
         new("padding", FieldKind.Margin, new double[] { 0, 0, 0, 0 }),
@@ -148,6 +151,8 @@ internal static class UeUiParitySchema
             new("ignoreInheritedScale", FieldKind.Bool, false),
         ]),
         ["Scale"] = new("scale", [new("scale", FieldKind.Number, 1.0)]),
+        // UE SMenuAnchor 같은 창 메뉴 ↔ Rocks MenuAnchor다(47.3.4절). 배치·방식은 마디 표에 고정한다.
+        ["Menu"] = new(null, []),
     };
 
     private static readonly Field[] StackSlot =

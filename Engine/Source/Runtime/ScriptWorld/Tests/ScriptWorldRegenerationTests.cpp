@@ -16,7 +16,7 @@
 // R3 재생성(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.42절 EI6c4b)의 끝까지 시험이다: World
 // 프레임 끝에 적용한 기반 변경 reload가 그 클래스(와 파생)의 Actor를 같은 Entity의 새 Actor로
 // 바꾸고 쓴 필드·owner를 옮기며 다른 스크립트 참조를 새 Actor로 돌린다. Start는 새 생명이라 다시
-// 돈다. 종료 hook이 바뀐 클래스 객체를 만들면 거부하고 옛 revision으로 다시 만든다.
+// 돈다. 종료 hook은 바뀐 클래스 객체를 만들 수 없다(32.44절 c4c-D1 — 생성 실패, reload는 이어진다).
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using namespace rocks::test::script_world;
@@ -37,7 +37,7 @@ constexpr StringView SchemaText =
 ] })";
 
 // 첫 revision: Walker(와 파생 Runner)는 Actor에서 바로 나온다. Disable에서 Spawn 클래스가 있으면
-// 그 Actor를 만든다(되살리기 시험 — Steps가 3이 되면 그만둔다, World 종료가 만들지 않게).
+// 그 Actor를 만든다(종료 중 생성 시험 — Steps가 3이 되면 그만둔다, World 종료가 만들지 않게).
 constexpr StringView ProgramV1 = R"(open class Walker : Actor {
     var Steps: int = 0;
     var Starts: int = 0;
@@ -344,37 +344,46 @@ TEST(ScriptWorld_RegenerationRebasesActors) {
     CHECK(!logs.Contains("was lost while it was regenerated"));
 }
 
-// 종료 hook이 바뀐 클래스 객체를 새로 만들면 reload는 거부되고(Busy — 원인) 끝낸 Actor는 옛
-// revision으로 같은 Entity에 다시 만들어진다(쓴 값 유지, Start 다시, Warning 로그).
-TEST(ScriptWorld_RegenerationRollsBackWhenEndSpawns) {
+// 종료 hook(Disable)이 바뀐 클래스 객체를 만들려 하면 생성이 실패하고(Busy — Warning 로그, hook은
+// 결과가 없다) reload는 이어진다: 같은 Entity의 새 Actor가 새 revision으로 돈다. 바뀌지 않은 클래스
+// (Watcher)는 종료 중에도 만들 수 있다.
+TEST(ScriptWorld_RegenerationRefusesSpawnWhileEnding) {
     Logs logs;
     Fixture fixture;
     REQUIRE(fixture.prepared);
     REQUIRE(fixture.Open());
     World& world = *fixture.world;
     auto walker = world.SpawnActor(WalkerType);
-    REQUIRE(walker);
+    auto other = world.SpawnActor(WalkerType);
+    REQUIRE(walker && other);
     REQUIRE(fixture.WriteClass(walker.Value(), SpawnId, WalkerType));
+    REQUIRE(fixture.WriteClass(other.Value(), SpawnId, WatcherType));
     const Guid entity = world.GetEntityId(walker.Value());
+    const Guid otherEntity = world.GetEntityId(other.Value());
     REQUIRE(fixture.Tick());
 
     REQUIRE(fixture.RequestRebase());
     REQUIRE(fixture.Tick());
     const ScriptSessionReload& result = fixture.session.LastReload();
-    CHECK(result.error == ErrorCode::Busy);
-    CHECK(result.reason.Find("made an object of a changed Sparks class",
-                             StringComparison::CaseSensitive) != StringView::NotFound);
-    const ObjectHandle again = world.FindActorByEntityId(entity);
-    REQUIRE(!again.IsNull());
-    CHECK(again != walker.Value());
-    CHECK(fixture.Int(again, StepsId) == 2);
-    CHECK(fixture.Int(again, LevelId) == -1); // 옛 revision — Base 필드가 없다
-    CHECK(logs.Contains("1 were made again with the previous revision and 0 were lost"));
+    REQUIRE(result.error == ErrorCode::None);
+    CHECK(result.report.regenerated == 2);
+    CHECK(result.report.regenerationLost == 0);
+    CHECK(logs.Contains("cannot be made while objects of changed Sparks classes are ended for a "
+                        "reload"));
+    CHECK(!logs.Contains("Watcher cannot be made"));
+    const ObjectHandle fresh = world.FindActorByEntityId(entity);
+    const ObjectHandle otherFresh = world.FindActorByEntityId(otherEntity);
+    REQUIRE(!fresh.IsNull() && !otherFresh.IsNull());
+    CHECK(fresh != walker.Value());
+    CHECK(fixture.Int(fresh, StepsId) == 2);
+    CHECK(fixture.Int(fresh, LevelId) == 7); // 새 revision
+    CHECK(fixture.Ref(fresh, BuddyId).IsNull());
+    // 값 보관은 종료 앞이라 종료 hook이 쓴 Buddy(만든 Watcher)는 새 Actor로 가지 않는다.
+    CHECK(fixture.Ref(otherFresh, BuddyId).IsNull());
 
-    // 다시 만든 Actor는 옛 revision으로 계속 돈다(Start 다시).
     REQUIRE(fixture.Tick());
-    CHECK(fixture.Int(again, StepsId) == 3);
-    CHECK(fixture.Int(again, StartsId) == 2);
+    CHECK(fixture.Int(fresh, StepsId) == 3);
+    CHECK(fixture.Int(fresh, StartsId) == 2);
 }
 
 } // namespace script_world_regeneration_tests_file

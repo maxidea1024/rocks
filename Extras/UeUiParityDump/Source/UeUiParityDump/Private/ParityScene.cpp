@@ -7,6 +7,7 @@
 #include "ParityRecorder.h"
 #include "Rendering/DrawElements.h"
 #include "SParityProbe.h"
+#include "Widgets/Input/SMenuAnchor.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SConstraintCanvas.h"
 #include "Widgets/Layout/SDPIScaler.h"
@@ -338,6 +339,10 @@ TSharedPtr<SWidget> FParityScene::BuildNode(const TSharedPtr<FJsonObject>& Node,
 	else if (Type == TEXT("Scale"))
 	{
 		Widget = BuildScale(Id, Node, OutError);
+	}
+	else if (Type == TEXT("Menu"))
+	{
+		Widget = BuildMenu(Id, Node, OutError);
 	}
 	else
 	{
@@ -706,6 +711,35 @@ TSharedPtr<SWidget> FParityScene::BuildScale(const FString& Id, const TSharedPtr
 		[
 			Child.ToSharedRef()
 		];
+}
+
+TSharedPtr<SWidget> FParityScene::BuildMenu(const FString& Id, const TSharedPtr<FJsonObject>& Node, FString& OutError)
+{
+	// 내용과 메뉴 내용 둘이다(생성기가 확인한다). 바탕·여백 없는 Rocks MenuAnchor와 맞추려고 여백은 기본 0이다.
+	const TArray<TSharedPtr<FJsonValue>>& Children = Node->GetArrayField(TEXT("children"));
+	if (Children.Num() != 2)
+	{
+		OutError = FString::Printf(TEXT("menu '%s' needs exactly two children"), *Id);
+		return nullptr;
+	}
+
+	const TSharedPtr<SWidget> Content = BuildNode(Children[0]->AsObject(), OutError);
+	const TSharedPtr<SWidget> MenuContent = Content.IsValid() ? BuildNode(Children[1]->AsObject(), OutError) : nullptr;
+	if (!MenuContent.IsValid())
+	{
+		return nullptr;
+	}
+
+	const TSharedRef<SMenuAnchor> Anchor = SNew(SMenuAnchor)
+		.Method(EPopupMethod::UseCurrentWindow)
+		.Placement(MenuPlacement_BelowAnchor)
+		.MenuContent(MenuContent)
+		[
+			Content.ToSharedRef()
+		];
+	Menus.Add(Anchor);
+	MenuContents.Add(MenuContent);
+	return Anchor;
 }
 
 TSharedPtr<SWidget> FParityScene::BuildProbe(const FString& Id, const TSharedPtr<FJsonObject>& Node, FString& OutError)
@@ -1120,6 +1154,33 @@ bool FParityScene::RunStep(const TSharedPtr<FJsonObject>& Step, FString& OutErro
 		return true;
 	}
 
+	if (Kind == TEXT("openMenu"))
+	{
+		// SetIsOpen(true, 초점, 사용자)만 부른다. 열린 메뉴는 다음 그리기에서 자리를 잡는다(47.3.4절).
+		const FString Target = Step->GetStringField(TEXT("node"));
+		const TPair<FString, TSharedPtr<SWidget>>* Found =
+			Nodes.FindByPredicate([&Target](const TPair<FString, TSharedPtr<SWidget>>& Node) { return Node.Key == Target; });
+		const TSharedPtr<SMenuAnchor>* Menu = Found
+			? Menus.FindByPredicate([Found](const TSharedPtr<SMenuAnchor>& Anchor) { return Anchor == Found->Value; })
+			: nullptr;
+		if (!Menu)
+		{
+			OutError = FString::Printf(TEXT("openMenu step names '%s', which is not a menu"), *Target);
+			return false;
+		}
+
+		// 키가 없으면 GetBoolField가 경고만 남기고 거짓을 돌려준다. 조용히 초점 없는 열기가 되지 않게 실패한다.
+		bool bFocus = false;
+		if (!Step->TryGetBoolField(TEXT("focus"), bFocus))
+		{
+			OutError = FString::Printf(TEXT("openMenu step on '%s' has no boolean 'focus'"), *Target);
+			return false;
+		}
+
+		(*Menu)->SetIsOpen(true, bFocus, User);
+		return true;
+	}
+
 	if (Kind == TEXT("frame"))
 	{
 		// FSlateUser::SynthesizeCursorMoveIfNeeded와 같은 모양의 합성 이동이다(SlateUser.cpp 738–770행 — 같은 자리
@@ -1176,6 +1237,17 @@ TSharedPtr<FJsonObject> FParityScene::StateLine(const FString& StepId) const
 	}
 
 	State->SetArrayField(TEXT("users"), UserLines);
+	// 열린 Menu 마디다. 둘 이상이면 생성기가 모르는 이름으로 실패하게 '<several>'을 적는다(47.3절).
+	FString OpenMenu = TEXT("none");
+	for (const TSharedPtr<SMenuAnchor>& Menu : Menus)
+	{
+		if (Menu->IsOpen())
+		{
+			OpenMenu = OpenMenu == TEXT("none") ? NodeId(Menu) : TEXT("<several>");
+		}
+	}
+
+	State->SetStringField(TEXT("menu"), OpenMenu);
 	return State;
 }
 
@@ -1189,8 +1261,8 @@ TArray<TSharedPtr<FJsonValue>> FParityScene::LayoutLines() const
 
 void FParityScene::WalkLayout(const TSharedRef<SWidget>& Widget, const FGeometry& Geometry, TArray<TSharedPtr<FJsonValue>>& OutLines) const
 {
-	// 접힌 마디와 그 아래는 줄이 없다(47.3절).
-	if (Widget->GetVisibility() == EVisibility::Collapsed)
+	// 접힌 마디와 그 아래는 줄이 없다(47.3절). 메뉴 내용과 그 아래도 없다(팝업 자리는 UV1 밖 — 47.3.4절).
+	if (Widget->GetVisibility() == EVisibility::Collapsed || MenuContents.Contains(Widget))
 	{
 		return;
 	}

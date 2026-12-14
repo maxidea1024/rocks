@@ -16,8 +16,11 @@ class TypeRegistry;
 
 namespace detail {
 struct ScriptClassOps;
+struct ScriptClassRecord;
+struct ScriptEnumRecord;
 struct ScriptEventOps;
 struct ScriptSharedModule;
+struct ScriptStructRecord;
 } // namespace detail
 
 namespace sparks {
@@ -140,6 +143,21 @@ private:
                                                   const sparks::BytecodeModule& bytecode) noexcept;
     // 모듈 항목을 지운다(공유 객체가 쥔 등록 기록이 비어 있어야 한다).
     void RemoveModule(detail::ScriptSharedModule* module) noexcept;
+    // 떠나는 runtime의 옛 revision 기록 중 아직 회수되지 않은 revision의 것을 넘겨받는다(28장
+    // 32.44절 c4c-D5 — 다른 World의 객체가 그 revision을 쥐는 동안 함수표 문맥·필드 연산표로 산다).
+    // 할당 실패는 Fatal이다(원인 로그 — 놓으면 남은 객체의 함수표가 해제된 기록을 가리킨다).
+    void KeepRetired(ScriptRuntime& runtime) noexcept;
+    // 넘겨받은 기록 중 revision이 회수된 것을 놓는다.
+    void ReleaseKept() noexcept;
+
+    // 넘겨받은 옛 revision 기록 하나다(셋 중 하나만 채운다).
+    struct KeptRecord {
+        UniquePtr<detail::ScriptClassRecord> classRecord;
+        UniquePtr<detail::ScriptEnumRecord> enumRecord;
+        UniquePtr<detail::ScriptStructRecord> structRecord;
+        TypeId id{};
+        uint32 revision = 0;
+    };
 
     Allocator* allocator_;
     TypeRegistry* types_;
@@ -149,6 +167,7 @@ private:
     Array<TypeId> classes_;
     usize liveClasses_ = 0;
     Array<UniquePtr<detail::ScriptSharedModule>> modules_;
+    Array<KeptRecord> kept_;
 };
 
 } // namespace rocks

@@ -4497,6 +4497,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::INavLinkCustom",
+      "id": "1c93993b2aa6450dbf9d3fabd7ee291a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::Level",
       "id": "89bc060c498a4459862422d6f0867062",
       "aliases": [],

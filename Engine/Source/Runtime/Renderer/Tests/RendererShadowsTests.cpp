@@ -221,6 +221,52 @@ TEST(RendererShadows_FrameSelectsLightsAndPacks) {
     }
 }
 
+// voxel 전용 태양 그림자 view(36.6e절 BW5e): VoxelConeTracing을 쓰는 view(0)만 clipmap 단계마다
+// VoxelSun view 하나(CSM 뒤, 그림자 directional 행), 광원 그림자 칸에는 들어가지 않는다(단 넷
+// 그대로). 설정을 끄면 VoxelSun view가 없다.
+TEST(RendererShadows_VoxelSunViews) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc{&scheduler, render::DefaultFrameSlots};
+    render::Renderer renderer(allocator, desc);
+    render::IndirectLightingCaps caps;
+    caps.voxelConeTracingImplemented = true;
+    caps.voxelConeTracingDevice = true;
+    renderer.SetIndirectLightingCaps(caps);
+    render::VoxelConeTracingSettings voxels;
+    voxels.levels = 2;
+    voxels.sunShadowMap = true;
+    renderer.SetVoxelConeTracingSettings(voxels);
+    const RenderLightAdd adds[] = {{Light(0), Sun(0, true)}};
+    render::ViewDesc views[] = {View(0, 0), View(1, 640)};
+    views[0].post.dynamicGlobalIlluminationMethod = render::DynamicGiMethod::VoxelConeTracing;
+    render::RendererFramePacket packet;
+    packet.scene = render::RenderSceneId{23, 1, 0};
+    packet.views = views;
+    packet.changes.lightAdds = adds;
+    REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
+    const render::ShadowFrame& shadows = renderer.Shadows();
+    REQUIRE(shadows.views.Size() == 2u * 4u + voxels.levels);
+    for (uint32 level = 0; level < voxels.levels; ++level) {
+        const render::ShadowViewSetup& sun = shadows.views[8 + level];
+        CHECK(sun.kind == ShadowViewKind::VoxelSun && sun.lightRow == 0 && sun.viewIndex == 0 &&
+              sun.index == level && sun.placed);
+    }
+
+    for (const render::RenderViewResult& view : renderer.Views()) {
+        REQUIRE(!view.lights.directional.IsEmpty());
+        CHECK(view.lightGrid.forwardLightData[6].y == 4.0f);
+    }
+
+    voxels.sunShadowMap = false;
+    renderer.SetVoxelConeTracingSettings(voxels);
+    render::RendererFramePacket next;
+    next.scene = packet.scene;
+    next.views = views;
+    REQUIRE(renderer.ApplyFrame(next, renderer.FrameNumber() + 1));
+    CHECK(renderer.Shadows().views.Size() == 2u * 4u);
+}
+
 // local 상한: 화면 반지름 큰 것(가까운 것)부터 남기고 나머지는 계수한다.
 TEST(RendererShadows_LocalLimit) {
     SystemAllocator allocator;

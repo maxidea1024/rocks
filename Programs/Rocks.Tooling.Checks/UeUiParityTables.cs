@@ -80,6 +80,7 @@ public static class UeUiParityTables
         ["setVisibility"] = ["id", "kind", "node", "visibility"],
         ["setEnabled"] = ["id", "kind", "node", "enabled"],
         ["frame"] = ["id", "kind"],
+        ["openMenu"] = ["id", "kind", "node", "focus", "user"],
     };
 
     private static readonly string[] RecordEvents =
@@ -105,6 +106,7 @@ public static class UeUiParityTables
         ["setVisibility"] = "SetVisibility",
         ["setEnabled"] = "SetEnabled",
         ["frame"] = "Frame",
+        ["openMenu"] = "OpenMenu",
     };
 
     // UE EFocusCause → Rocks FocusCause(47.3절). 표에 없는 원인은 차이 처리 대상이라 생성이 실패한다.
@@ -139,7 +141,8 @@ public static class UeUiParityTables
         string? ParentType);
 
     // Handles는 preprocessor 단계가 처리할 사건 이름이다(다른 단계는 비어 있다). Visibility·Enabled는
-    // setVisibility·setEnabled 단계의 값이다(다른 단계는 기본값 Visible·참).
+    // setVisibility·setEnabled 단계의 값이다(다른 단계는 기본값 Visible·참). Focus는 openMenu 단계가
+    // 메뉴에 초점을 넣는지다(기본 참).
     private sealed record StepModel(
         string Id,
         string Kind,
@@ -152,7 +155,8 @@ public static class UeUiParityTables
         double Dpi,
         List<string> Handles,
         string Visibility,
-        bool Enabled);
+        bool Enabled,
+        bool Focus);
 
     private sealed record SceneModel(
         string Id,
@@ -422,6 +426,7 @@ public static class UeUiParityTables
             writer.WriteString("button", step.Button);
             writer.WriteNumber("dpi", step.Dpi);
             writer.WriteBoolean("enabled", step.Enabled);
+            writer.WriteBoolean("focus", step.Focus);
             writer.WriteStartArray("handles");
             foreach (string handle in step.Handles)
             {
@@ -616,7 +621,7 @@ public static class UeUiParityTables
                 string handles = step.Handles.Count == 0 ? "0" : string.Join(" | ", step.Handles.Select(handle => $"EventBit(ParityEvent::{handle})"));
                 text.Append($"    {{\"{step.Id}\", StepKind::{StepKinds[step.Kind]}, {Float(step.X)}, {Float(step.Y)}, ParityButton::{step.Button}, " +
                             $"\"{step.Key}\", {Index(target)}, {step.User}, {Float(step.Dpi)}, {handles}, " +
-                            $"ParityVisibility::{step.Visibility}, {(step.Enabled ? "true" : "false")}}},\n");
+                            $"ParityVisibility::{step.Visibility}, {(step.Enabled ? "true" : "false")}, {(step.Focus ? "true" : "false")}}},\n");
             }
 
             text.Append("};\n");
@@ -644,11 +649,14 @@ public static class UeUiParityTables
         {
             NodeModel model = scene.Nodes[index];
             string visibility = scene.Steps.LastOrDefault(step => step.Kind == "setVisibility" && step.Node == model.Id)?.Visibility ?? model.Visibility;
-            absent[index] = visibility == "Collapsed" || (model.Parent >= 0 && absent[model.Parent]);
+            // 메뉴 내용(Menu 둘째 자식)과 그 자손도 줄이 없다(팝업 자리는 UV1 밖 — 47.3.4절).
+            bool menuContent = model.Parent >= 0 && scene.Nodes[model.Parent].Type == UeUiParitySchema.MenuType &&
+                               scene.Nodes.Take(index).Count(node => node.Parent == model.Parent) == 1;
+            absent[index] = visibility == "Collapsed" || menuContent || (model.Parent >= 0 && absent[model.Parent]);
             if (absent[index] == layout.ContainsKey(index))
             {
                 throw new ParityDataException($"{where}: node '{model.Id}' " +
-                                              (absent[index] ? "is collapsed but has a layout line" : "has no layout line but is not collapsed"));
+                                              (absent[index] ? "is collapsed or menu content but has a layout line" : "has no layout line but is not collapsed"));
             }
         }
 
@@ -728,7 +736,14 @@ public static class UeUiParityTables
                     throw new ParityDataException($"{where}: state line {index} belongs to step '{scene.Steps[step].Id}'");
                 }
 
-                text.Append($"    {{{step}, Span<const UserLine>({name}Users + {index * scene.Users}, {scene.Users})}},\n");
+                // 열린 Menu 마디다(47.3절 상태 줄 — 없으면 none).
+                int menu = Node(state.GetProperty("menu").GetString() ?? "", allowReserved: true);
+                if (menu == WindowIndex || (menu >= 0 && scene.Nodes[menu].Type != UeUiParitySchema.MenuType))
+                {
+                    throw new ParityDataException($"{where}: state line {index} names a non-menu node as the open menu");
+                }
+
+                text.Append($"    {{{step}, Span<const UserLine>({name}Users + {index * scene.Users}, {scene.Users}), {Index(menu)}}},\n");
             }
 
             text.Append("};\n");
@@ -823,12 +838,24 @@ public static class UeUiParityTables
             var cursors = new Dictionary<int, (double X, double Y)>();
             // 사용자별로 누른 버튼이다. 겹쳐 누름·안 누른 뗌은 실제 장치에 없는 입력이다.
             var pressed = new HashSet<(int User, string Button)>();
+            // 입력 단계가 있던 사용자다. UE는 입력 때 사용자를 만들고, 없는 사용자의 SetUserFocus는 아무것도 하지 않는다
+            // (SlateApplication.cpp 2721–2724행). 그래서 초점을 넣어 여는 메뉴는 그 사용자의 입력 뒤에만 둔다(47.3.4절).
+            var inputUsers = new HashSet<int>();
             foreach (JsonElement step in Array(element, "steps", required: false))
             {
                 StepModel model = ReadStep(step, where, nodes, users);
                 if (steps.Any(other => other.Id == model.Id))
                 {
                     throw Fail($"{where}: step id '{model.Id}' is used twice");
+                }
+
+                if (model.Kind is "move" or "down" or "up" or "keyDown" or "keyUp")
+                {
+                    inputUsers.Add(model.User);
+                }
+                else if (model.Kind == "openMenu" && model.Focus && !inputUsers.Contains(model.User))
+                {
+                    throw Fail($"{where} step '{model.Id}': a focusing openMenu needs an earlier input step of user {model.User}");
                 }
 
                 if (model.Kind == "move")
@@ -980,6 +1007,12 @@ public static class UeUiParityTables
                 throw Fail($"{where}: a {type} has at most one child");
             }
 
+            // 메뉴는 내용과 메뉴 내용 둘이다(47.3.4절).
+            if (type == UeUiParitySchema.MenuType && children.Count != 2)
+            {
+                throw Fail($"{where}: a {type} has exactly two children (content, then menu content)");
+            }
+
             foreach (JsonElement child in children)
             {
                 ReadNode(child, index, type, scene, nodes);
@@ -988,7 +1021,7 @@ public static class UeUiParityTables
 
         private StepModel ReadStep(JsonElement element, string scene, List<NodeModel> nodes, int users)
         {
-            Object(element, $"{scene} step", ["id", "kind", "pos", "button", "key", "node", "user", "dpi", "handles", "visibility", "enabled"]);
+            Object(element, $"{scene} step", ["id", "kind", "pos", "button", "key", "node", "user", "dpi", "handles", "visibility", "enabled", "focus"]);
             string id = String(element, "id", $"{scene} step", required: true);
             string where = $"{scene} step '{id}'";
             if (!NodeIdPattern.IsMatch(id))
@@ -1018,10 +1051,15 @@ public static class UeUiParityTables
                 throw Fail($"{where}: key '{key}' must match {KeyPattern} (a UE FKey name)");
             }
 
-            string node = String(element, "node", where, required: kind is "focus" or "setVisibility" or "setEnabled");
+            string node = String(element, "node", where, required: kind is "focus" or "setVisibility" or "setEnabled" or "openMenu");
             if (node.Length != 0 && nodes.All(model => model.Id != node))
             {
                 throw Fail($"{where}: unknown node '{node}'");
+            }
+
+            if (kind == "openMenu" && nodes.First(model => model.Id == node).Type != UeUiParitySchema.MenuType)
+            {
+                throw Fail($"{where}: openMenu needs a {UeUiParitySchema.MenuType} node");
             }
 
             int user = Integer(element, "user", where, 0);
@@ -1056,7 +1094,16 @@ public static class UeUiParityTables
                     : throw Fail($"{where}: 'enabled' must be a boolean");
             }
 
-            return new StepModel(id, kind, x, y, button, key, node, user, dpi, handles, visibility, enabled);
+            // 메뉴에 초점을 넣는지다(UE SetIsOpen의 bFocusMenu — 47.3.4절). 기본은 참이다.
+            bool focus = true;
+            if (element.TryGetProperty("focus", out JsonElement focusValue))
+            {
+                focus = focusValue.ValueKind is JsonValueKind.True or JsonValueKind.False
+                    ? focusValue.GetBoolean()
+                    : throw Fail($"{where}: 'focus' must be a boolean");
+            }
+
+            return new StepModel(id, kind, x, y, button, key, node, user, dpi, handles, visibility, enabled, focus);
         }
 
         private string String(JsonElement owner, string key, string where, bool required)

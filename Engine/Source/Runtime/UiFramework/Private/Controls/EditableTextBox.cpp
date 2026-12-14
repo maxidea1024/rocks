@@ -209,7 +209,7 @@ Result<SharedPtr<MenuAnchor>> EditableTextBox::MakeMarker() noexcept {
     // 부른다 — 상자 소멸자가 DisconnectMenu로 끊는다.
     marker.SetFocusable(false);
     marker.SetPlacement(MenuPlacement::Below);
-    marker.SetCatchOutsidePresses(false);
+    marker.SetCloseOnOutsidePress(false);
     // 숨은 탭에서도 닫지 않고 접었다가 돌아오면 다시 보인다(초점을 받지 않는 팝업 — 22.6절).
     marker.SetKeepOpenWhileHidden(true);
     marker.SetMenuFactory(

@@ -582,6 +582,11 @@ private:
         // 노출 이벤트 상태 블록(13장 17.4절 — 첫 구독·바인딩에 만들고 ForgetInstance가 Clear·
         // 해제한다, 없으면 null). 이동해도 블록 주소는 그대로다.
         detail::ScriptEventBlock* events = nullptr;
+        // R3 재생성 집합에 들었는지다(28장 32.46절 c4d-D4 — 집합 검사를 instance 표 한 번으로).
+        bool regenerating = false;
+        // 재생성이 `$init`과 값 복원을 이미 했는지다(c4d-D3 — Awake의 Initialize가 다시 돌리지
+        // 않는다).
+        bool initialized = false;
     };
 
     static constexpr uint32 NoStartSlot = ~uint32{0};
@@ -808,6 +813,9 @@ private:
     RevisionObserver revisionObserver_ = nullptr;
     void* revisionObserverUser_ = nullptr;
     ScriptRegenerationHandler* regenerationHandler_ = nullptr;
+    // 재생성 종료 중 새 객체를 붙이지 않을 클래스 기록이다(28장 32.44절 c4c-D1 — End 동안만
+    // 걸린다).
+    Span<const detail::ScriptClassRecord* const> ending_;
     // 바깥 진입 경계 콜백과, 지금 바깥 진입이 begin을 불렀는지(그 진입의 end 짝 — 경계 콜백과
     // 함께 저장한다).
     EntryBoundary entryBegin_ = nullptr;

@@ -77,8 +77,7 @@ Result<void> AppendTile(const dtMeshTile& tile, Array<float>& verts, Array<uint8
     const uint8* polys = tile.data + headerSize + vertsSize;
     for (int i = 0; i < header.polyCount; ++i) {
         dtPoly poly;
-        memcpy(&poly, polys + static_cast<usize>(i) * sizeof(dtPoly), sizeof(dtPoly));
-        poly.firstLink = 0;
+        CanonicalTilePoly(tile, i, poly);
         if (!Append(out, &poly, sizeof(dtPoly))) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
