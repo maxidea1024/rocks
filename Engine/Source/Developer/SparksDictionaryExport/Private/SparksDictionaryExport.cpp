@@ -9,7 +9,8 @@
 #include <InputActions/ActionNameDictionary.h>
 #include <Tags/TagDictionary.h>
 
-// 리터럴 사전 쓰기다(Docs/Design/ScriptRuntime/24-EI5h.ko.md 28.6절 h2-D3).
+// 리터럴 사전 쓰기다(Docs/Design/ScriptRuntime/24-EI5h.ko.md 28.6절 h2-D3, 25-EI4-Plan.ko.md
+// 29.34절 c5-D5).
 
 namespace rocks::sparks {
 
@@ -24,7 +25,7 @@ struct ExportName {
     uint32 length = 0;
     uint32 targetOffset = 0; // redirect 대상 이름
     uint32 targetLength = 0;
-    StringView type; // CVar의 Sparks 타입 이름(정적 글자)
+    StringView type; // CVar의 Sparks 타입 이름(정적 글자) 또는 에셋 타입 schema 이름(원천 빌림)
 };
 
 // 쓰기 전에 모은 이름들이다. 글자를 복사해 두므로 원천의 방문 수명과 무관하다.
@@ -206,6 +207,48 @@ Result<void> ExportCVars(JsonWriter& writer, const config::ConfigContext& settin
     return Result<void>::Success();
 }
 
+// 대표 타입의 schema 이름이다. 노출 표에 없으면 빈 view다.
+StringView ExportAssetTypeName(Span<const SparksDictionaryAssetType> types, TypeId type) noexcept {
+    for (const SparksDictionaryAssetType& entry : types) {
+        if (entry.id == type) {
+            return entry.name;
+        }
+    }
+
+    return {};
+}
+
+Result<void> ExportAssets(JsonWriter& writer, const SparksDictionaryAssets& assets,
+                          Allocator& allocator) noexcept {
+    ExportNames names(allocator);
+    for (const CookedManifestEntry& entry : assets.manifest->entries) {
+        const StringView path = entry.pathHint.View();
+        const StringView type = ExportAssetTypeName(assets.types, entry.type);
+        if (path.IsEmpty() || type.IsEmpty()) {
+            continue; // 경로 없는 에셋·노출되지 않은 타입(c5-D5)
+        }
+
+        if (!names.Add(path, StringView(), type)) {
+            return Result<void>::Failure(names.error);
+        }
+    }
+
+    names.Sort();
+    ExportWrite(writer.Key("assets"));
+    ExportWrite(writer.BeginArray());
+    for (const ExportName& name : names.names) {
+        ExportWrite(writer.BeginObject());
+        ExportWrite(writer.Key("path"));
+        ExportWrite(writer.String(names.Text(name.offset, name.length)));
+        ExportWrite(writer.Key("type"));
+        ExportWrite(writer.String(name.type));
+        ExportWrite(writer.EndObject());
+    }
+
+    ExportWrite(writer.EndArray());
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<void> WriteSparksDictionary(const SparksDictionarySources& sources,
@@ -229,6 +272,12 @@ Result<void> WriteSparksDictionary(const SparksDictionarySources& sources,
 
     if (sources.settings != nullptr) {
         if (auto exported = ExportCVars(writer, *sources.settings, allocator); !exported) {
+            return exported;
+        }
+    }
+
+    if (sources.assets.manifest != nullptr) {
+        if (auto exported = ExportAssets(writer, sources.assets, allocator); !exported) {
             return exported;
         }
     }
