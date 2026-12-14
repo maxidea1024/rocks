@@ -286,3 +286,40 @@
 - **BW5c 구현 기록(개정 386).** 설계대로다(표본 규칙은 합·동적이 있을 때 정규화로 바로잡았다).
   - 단위 `VoxelConeTracing_LayeredPageTableEntry`·`_ClipmapBrickRange`·`_LayeredOpacitySampling`이 통과한다(VCT 19개).
   - 장면 VR 형식 넷: 정적 run은 옮긴 프레임 갱신 12개가 모두 정적 층이고 radiance 3316 voxel 어긋남 0이다. 동적 run은 갱신 12개가 모두 동적 층이고, 정적 opacity texel 변화 0이며, 대기 20 → 프레임 6에 0, radiance 3473 voxel 가운데 6개가 허용을 넘는다(최대 0.0088 — 1% 상한 안, Vulkan software 0). 장면 V는 그대로다.
+
+#### 36.6d BW5d 세부(개정 387 — 6방향 radiance·단계 축소)
+
+C11 9절은 최세밀 단계를 무방향으로 두고, 위 단계는 6 주방향 값을 아래 단계에서 축소해 만든다. 표본은 가까운 세 방향을 보간한다. C11의 메모리 1.5배는 sparse octree 전제다. Rocks clipmap은 단계마다 페이지 수가 같아 그 비율이 맞지 않는다. 그래서 축소 영역만 따로 둔다.
+
+- **설정.** `VoxelConeTracingSettings::directional`(기본 거짓)과 CVar `render.voxel_gi.directional`(0)이다. 끄면 지금과 byte가 같다. 켜면 메모리가 늘고 축소 pass가 더 돈다. breakwater 비교실이 켠다.
+- **축소 영역.** 단계 k(1 ≤ k < 단계 수)의 voxel 가운데, 단계 k − 1 창(world)이 덮는 것이다.
+  - 단계 k voxel은 단계 k − 1 voxel 2³과 경계가 맞는다(voxel 크기 두 배). 창 원점은 단계마다 카메라 페이지 기준이라 단계 k 페이지 경계와는 반 페이지 어긋날 수 있다. 그래서 영역은 voxel 단위다.
+  - 영역 크기는 축마다 8P voxel이다(단계 k − 1 창 16P voxel의 절반).
+  - 영역 원점은 단계 k − 1 창 최소 voxel ÷ 2다.
+- **저장.** 3D 텍스처 `VoxelDirectionalAtlas`(RGBA16Float, 8P × 8P × (8P × 6 × (단계 수 − 1)))다. slab 하나는 (단계, 면)마다 8P³이고, 면 순서는 +X, −X, +Y, −Y, +Z, −Z다.
+  - texel = (rgb 미리 곱한 radiance, a 방향 opacity)다. 토로이달이 아니라 영역 원점 기준이다.
+  - L4·P8이면 64 × 64 × 1152 × 8 byte(약 38 MB)다.
+- **축소 CS `VoxelReduceDirectionalCompute`.**
+  - 단계 k 영역 voxel마다, 면마다 자식 2³을 그 축으로 앞→뒤 합성한다: c = c앞 + (1 − a앞)·c뒤, a = a앞 + (1 − a앞)·a뒤. 그 뒤 축에 수직인 2 × 2 광선 넷을 평균한다(C11 9절).
+  - 면 +X는 +X로 나아가는 cone이 보는 값이라 앞이 작은 x다.
+  - 자식 값은 단계 k − 1 texel을 그대로 읽는다(필터 없음 — 두 층 합·정규화는 BW5c와 같다). k − 1 ≥ 1이고 자식이 그 단계 축소 영역 안이면 자식은 무방향 값 대신 그 단계의 방향 값(같은 면)이다(C11 재귀).
+  - 낮은 단계부터 돈다(단계 1 → 마지막).
+  - 다시 하는 때: 그 프레임에 radiance를 주입했거나 창이 움직였을 때, 영역 전체를 다시 축소한다(결정적).
+- **표본.** cone 추적(AO·irradiance·반사·반투명 볼륨·bounce 모으기)은 단계 k ≥ 1의 표본 점이 축소 영역 안이면 방향 값을 쓴다. 영역 안은 연속 voxel 좌표(중심이 정수)가 축마다 [0, 8P − 1]이라 삼선형 모서리 여덟이 모두 영역 안이다.
+  - 진행 방향 d에 대해 면 셋(축마다 d 부호 쪽)의 삼선형 값을 |d 성분| ÷ Σ|d 성분|로 섞는다(C11 "three closest directions").
+  - 영역 밖이나 단계 0은 지금처럼 무방향 표본이다.
+  - 직접광 가시성 광선(주입)은 무방향 그대로다(주의 — 거친 단계 주입은 영역 밖에서만 쓰인다).
+- **bounce.** 전파는 무방향 그대로다. 단계 0과 영역 밖 단계에 전파되고, 영역 안 위 단계는 축소가 전파 결과를 다시 모은다.
+  - BW의 "법선을 향한 면에만 더하는 방향별 bounce"는 들이지 않는다(36.6절 개정 — 축소가 방향을 만든다).
+- **CPU.**
+  - `ReduceVoxelDirectionalReference(source, radiance, level, voxel, face)`: 같은 식을 재귀로 계산한다(단계 k − 1이 영역 안이면 그 단계 방향 값을 재귀로).
+  - `SampleVoxelDirectionalColor`.
+  - cone 추적 참조(`TraceVoxelIrradiance` 등)는 `settings.directional`이면 같은 규칙을 쓴다. GPU 방향 atlas를 읽지 않고 아래 단계 readback에서 직접 계산한다(독립 참조).
+- **시험.**
+  - 단위: 축소 식(면 ± 대칭, 꽉 찬 앞 voxel은 뒤를 가림, 빈 voxel은 통과), 세 방향 가중, 영역 판정, 끄면 지금 표본.
+  - 장면 V 방향 run(모드 2, `directional` 켬, bounces 2):
+    - 방향 atlas readback을 CPU 축소 참조와 대조한다(fp16 허용).
+    - irradiance·반사·AO를 방향 규칙 CPU 추적과 대조한다.
+    - 기존 run(끔)은 byte 그대로다.
+- **나눔.** BW5d1(CPU — 설정·CVar, 축소·방향 표본 참조, cone 추적 참조의 방향 규칙, 단위 시험 — GPU 동작 그대로)과 BW5d2(GPU — 방향 atlas·축소 CS·추적 셰이더·장면 V 방향 run)로 나눈다.
+- **BW5d1 구현 기록(개정 388).** 설계대로다. `VoxelConeTracingSettings::directional`·CVar `render.voxel_gi.directional`(0), 방향 atlas 배치(`VoxelDirectionalRegionSize`·`TexelCount`·`RegionOrigin`·`Index`), `BuildVoxelDirectionalReference`·`SampleVoxelDirectionalColor`, `VoxelOpacitySource::directional`을 두었다. CPU cone 추적은 설정이 켜지고 방향 자료가 있으면 단계 ≥ 1 축소 영역에서 방향 표본을 쓴다(끄면 그대로). 단위 `VoxelConeTracing_DirectionalReduction`(앞 판 가림·빈 앞 판 통과·세 방향 가중·영역 밖)이 통과한다. GPU는 BW5d2까지 그대로다.

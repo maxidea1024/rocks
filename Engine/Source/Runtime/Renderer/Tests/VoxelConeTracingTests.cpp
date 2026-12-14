@@ -664,6 +664,90 @@ TEST(VoxelConeTracing_LayeredOpacitySampling) {
     CHECK(render::SampleVoxelOpacity(source, 0, inside) == 1.0);
 }
 
+// 6방향 축소(36.6d절 BW5d — C11 9절): 단계 1 voxel (0, 0, 0)의 자식 2³ 가운데 x = 0 판이 빨강, x =
+// 1 판이 초록(모두 불투명)이면 +X 면은 앞 판(빨강), −X 면은 초록, +Y 면은 두 판의 평균이다. 표본은
+// 진행 방향 부호 쪽 면 셋을 |성분|으로 섞고, 영역 밖은 −1이다. 앞 판이 비면 뒤 판이 보인다.
+TEST(VoxelConeTracing_DirectionalReduction) {
+    render::VoxelConeTracingSettings settings = SmallSettings();
+    settings.directional = true;
+    SystemAllocator allocator;
+    Array<uint8> atlas(allocator);
+    Array<uint8> radiance(allocator);
+    const usize texels = 128u * 128u * 128u;
+    REQUIRE(atlas.TryResize(texels * 4) && radiance.TryResize(texels * 8));
+    for (uint8& byte : atlas) {
+        byte = 0;
+    }
+
+    for (uint8& byte : radiance) {
+        byte = 0;
+    }
+
+    const auto setRadiance = [&](uint32 x, uint32 y, uint32 z, float r, float g) noexcept {
+        const IntVec3 origin = render::VoxelBrickOrigin(settings, 0);
+        const usize texel =
+            (static_cast<usize>(origin.z + z) * 128u + (origin.y + y)) * 128u + (origin.x + x);
+        const uint16 halves[3] = {Float16::FromFloat(r).bits, Float16::FromFloat(g).bits,
+                                  Float16::FromFloat(0.0f).bits};
+        for (usize channel = 0; channel < 3; ++channel) {
+            radiance[texel * 8 + channel * 2] = static_cast<uint8>(halves[channel] & 0xFFu);
+            radiance[texel * 8 + channel * 2 + 1] = static_cast<uint8>(halves[channel] >> 8);
+        }
+    };
+    for (uint32 z = 0; z < 2; ++z) {
+        for (uint32 y = 0; y < 2; ++y) {
+            SetAtlasVoxel(atlas, settings, 0, 0, y, z, 255);
+            SetAtlasVoxel(atlas, settings, 0, 1, y, z, 255);
+            setRadiance(0, y, z, 1.0f, 0.0f);
+            setRadiance(1, y, z, 0.0f, 1.0f);
+        }
+    }
+
+    uint32 table[128];
+    for (uint32& texel : table) {
+        texel = render::VoxelNoBrick;
+    }
+
+    table[0] = 0;
+    const IntVec3 origins[2] = {IntVec3(0, 0, 0), IntVec3(0, 0, 0)};
+    render::VoxelOpacitySource source{settings, Span<const uint32>(table, 128), atlas.View(),
+                                      Span<const IntVec3>(origins, 2)};
+    Array<float> directional(allocator);
+    REQUIRE(directional.TryResize(render::VoxelDirectionalTexelCount(settings) * 4));
+    REQUIRE(render::BuildVoxelDirectionalReference(source, radiance.View(), directional.View()));
+    const auto value = [&](uint32 face, usize channel) noexcept {
+        return directional[render::VoxelDirectionalIndex(settings, 1, face, IntVec3(0, 0, 0)) * 4 +
+                           channel];
+    };
+    CHECK(value(0, 0) == 1.0f && value(0, 1) == 0.0f && value(0, 3) == 1.0f);
+    CHECK(value(1, 0) == 0.0f && value(1, 1) == 1.0f && value(1, 3) == 1.0f);
+    CHECK(value(2, 0) == 0.5f && value(2, 1) == 0.5f && value(2, 3) == 1.0f);
+
+    source.directional = directional.View();
+    Vec3d color;
+    const Vec3d center(10.0, 10.0, 10.0);
+    CHECK(render::SampleVoxelDirectionalColor(source, 1, center, Vec3d(1, 0, 0), color) == 1.0);
+    CHECK(color.x == 1.0 && color.y == 0.0);
+    CHECK(render::SampleVoxelDirectionalColor(source, 1, center, Vec3d(-1, 0, 0), color) == 1.0);
+    CHECK(color.x == 0.0 && color.y == 1.0);
+    CHECK(render::SampleVoxelDirectionalColor(source, 1, center, Vec3d(1, 1, 0), color) == 1.0);
+    CHECK(math::Abs(color.x - 0.75) < 1.0e-12 && math::Abs(color.y - 0.25) < 1.0e-12);
+    CHECK(render::SampleVoxelDirectionalColor(source, 1, Vec3d(650.0, 10.0, 10.0), Vec3d(1, 0, 0),
+                                              color) == -1.0);
+    CHECK(render::SampleVoxelDirectionalColor(source, 0, center, Vec3d(1, 0, 0), color) == -1.0);
+
+    // 앞 판(x = 0)을 비우면 +X 면도 뒤 판(초록)이 보인다.
+    for (uint32 z = 0; z < 2; ++z) {
+        for (uint32 y = 0; y < 2; ++y) {
+            SetAtlasVoxel(atlas, settings, 0, 0, y, z, 0);
+            setRadiance(0, y, z, 0.0f, 0.0f);
+        }
+    }
+
+    REQUIRE(render::BuildVoxelDirectionalReference(source, radiance.View(), directional.View()));
+    CHECK(value(0, 0) == 0.0f && value(0, 1) == 1.0f && value(0, 3) == 1.0f);
+}
+
 // GI 요청은 계획 14.3절 순서에서 다음 쓸 수 있는 방식으로 내려간다: VoxelConeTracing을 쓸 수 있으면
 // Radia·RayTraced 요청이 그것이 되고, 장치가 못 하면 사유 NoDeviceSupport로 None이 된다.
 TEST(VoxelConeTracing_LoweringOrder) {

@@ -54,6 +54,8 @@ struct VoxelConeTracingSettings {
     // 시간 분할 재조명의 프레임당 brick 수다(36.6b절 BW5b — 0이면 바뀐 단계 전체를 그 프레임에
     // 다시 주입한다).
     uint32 relightBudget = 0;
+    // 위 단계의 6방향 radiance·opacity(36.6d절 BW5d — 축소 영역)를 cone 추적이 쓰는가다.
+    bool directional = false;
 };
 
 // 설정이 쓸 수 있는가다(단계 1–8, 페이지 2–32 짝수, pool 128·256, 크기·길이 양수 유한, 모드 0–2,
@@ -207,12 +209,56 @@ struct VoxelOpacitySource {
     Span<const uint32> pageTable;
     Span<const uint8> atlas;
     Span<const IntVec3> windowOrigins;
+    // 방향 atlas float(36.6d절 BW5d — BuildVoxelDirectionalReference 배치, 비어 있으면 cone 추적이
+    // 무방향 표본만 쓴다)다.
+    Span<const float> directional{};
 };
 
 // 단계 level의 world 위치 opacity trilinear다(꼭짓점 여덟을 페이지 표 → brick → atlas로 읽는다 —
 // brick 없는 페이지는 0). 위치가 반 voxel 줄인 창 밖이면 −1이다.
 ROCKS_RENDERER_API double SampleVoxelOpacity(const VoxelOpacitySource& source, uint32 level,
                                              const Vec3d& position) noexcept;
+
+// 6방향 radiance·opacity(36.6d절 BW5d — C11 9절)다. 단계 k(1 ≤ k < 단계 수)마다 단계 k − 1 창이
+// 덮는 축소 영역(축마다 8P voxel, 원점 = 단계 k − 1 창 최소 페이지 × 8 — 단계 k voxel 번호)에 면
+// 여섯
+// (+X, −X, +Y, −Y, +Z, −Z — 그 방향으로 나아가는 cone이 보는 값)의 (rgb 미리 곱한 radiance, a
+// opacity)를 둔다. 배치는 GPU VoxelDirectionalAtlas와 같다: 칸 = (((단계 − 1) × 6 + 면) × S + z) ×
+// S² + y × S + x(S = 8P), 칸마다 float 넷.
+inline constexpr uint32 VoxelDirectionalFaceCount = 6;
+inline constexpr uint32 VoxelDirectionalVoxelsPerPage = 8;
+
+// 축소 영역 한 변(voxel — 8P)과 방향 atlas 칸 수(S³ × 6 × (단계 수 − 1))다.
+ROCKS_RENDERER_API uint32
+VoxelDirectionalRegionSize(const VoxelConeTracingSettings& settings) noexcept;
+ROCKS_RENDERER_API usize
+VoxelDirectionalTexelCount(const VoxelConeTracingSettings& settings) noexcept;
+
+// 단계 level(≥ 1)의 축소 영역 원점(단계 level voxel 번호 — 단계 level − 1 창 최소 페이지 × 8)이다.
+ROCKS_RENDERER_API IntVec3 VoxelDirectionalRegionOrigin(Span<const IntVec3> windowOrigins,
+                                                        uint32 level) noexcept;
+
+// 방향 atlas 칸 번호다(위 배치).
+ROCKS_RENDERER_API usize VoxelDirectionalIndex(const VoxelConeTracingSettings& settings,
+                                               uint32 level, uint32 face,
+                                               const IntVec3& voxel) noexcept;
+
+// 방향 atlas의 CPU 참조를 만든다(축소 CS와 같은 식): 면마다 자식 2³을 그 축으로 앞→뒤 합성(c = c앞
+// + (1 − a앞)·c뒤, a = a앞 + (1 − a앞)·a뒤)하고 수직 2 × 2 광선 넷을 평균한다. 자식이 아래 단계
+// 축소 영역 안이면 그 단계의 같은 면 값, 아니면 무방향 texel(두 층 합 — 36.6c절)이다. 단계 1부터
+// 차례다. radiance는 RGBA16Float atlas byte, out은 VoxelDirectionalTexelCount × 4 float다. 오류:
+// out 크기가 다르면 false.
+ROCKS_RENDERER_API bool BuildVoxelDirectionalReference(const VoxelOpacitySource& source,
+                                                       Span<const uint8> radiance,
+                                                       Span<float> out) noexcept;
+
+// 단계 level(≥ 1)의 방향 표본이다: 위치가 축소 영역 안(연속 voxel 좌표가 축마다 [0, S − 1])이면
+// 진행 방향 direction 부호 쪽 면 셋의 삼선형 값을 |성분| ÷ Σ|성분|로 섞은 opacity를 돌려주고
+// color에 radiance를 쓴다. 영역 밖·자료 없음은 −1이다.
+ROCKS_RENDERER_API double SampleVoxelDirectionalColor(const VoxelOpacitySource& source,
+                                                      uint32 level, const Vec3d& position,
+                                                      const Vec3d& direction,
+                                                      Vec3d& color) noexcept;
 
 // cone 하나의 가림(0–1, 거리 감쇠 합 — 36.4a절 걸음 규칙)이다. origin은 이미 법선 쪽으로 최소 voxel
 // 하나 옮긴 시작점이다.
