@@ -51,6 +51,14 @@ inline constexpr StringView AssetTrashLockName = "Session.lock";
 // 겹침 — guid를 새로 뽑아 다시 한다).
 inline constexpr uint32 MaxTrashRunAttempts = 4;
 
+// AdvancedCopy 항목 하나다(Docs/Design/AssetSystem 7.1절 26 A2k). source는 원본 논리 경로(열린
+// 패키지·저장하지 않은 새 패키지·색인 항목 — 별칭은 따르지 않는다), target은 사본의 정확한 새
+// 논리 경로(`/Game` 아래, 비어 있어야 한다)다. 문자열은 부르는 동안만 읽는다.
+struct AssetCopyRequest {
+    StringView source{};
+    StringView target{};
+};
+
 struct EditorAssetSessionConfig {
     // 프로젝트 폴더(`*.rocksproject`가 있는 곳)다. 비면 엔진 전용 배치(`/Engine`만).
     StringView projectRoot{};
@@ -203,6 +211,28 @@ public:
     // 오류는 Duplicate와 같다(targetDirectory가 경로 규칙을 어기면 InvalidPath / InvalidArgument).
     Result<void> Copy(StringView source, StringView targetDirectory,
                       AssetOperationReport& report) noexcept;
+    // AdvancedCopy: items의 원본을 각 대상 경로로 복사하고, 사본 안에서 함께 복사한 원본을 가리키는
+    // 참조(import·Soft 값)를 그 사본으로 고친다(Docs/Design/AssetSystem 7.1절 26 A2k — Asset
+    // Browser Advanced Copy Here, UE UAssetToolsImpl::AdvancedCopyPackages). 사본은 원본의 메모리
+    // 상태다(Copy와 같다 — 이 호출이 연 원본은 끝에서 닫는다).
+    //
+    // 쓰기 전에 모두 본다: 열림·항목 있음, 원본·대상 경로 규칙(InvalidPath 진단), 대상이 `/Game`
+    // 아래, 대상끼리 비교 키 겹침, 같은 원본 둘 — 모두 InvalidArgument. 원본을 찾지 못함
+    // NotFound, 대상 점유(IsPathAvailable과 같은 판정) AlreadyExists다(report.path = 그 경로).
+    // 그다음 항목마다 새 id를 미리 정하고(원본 id → 새 id 바꾸기 표) 한 쓰기 구간에서 차례로
+    // 복제해 단계마다 Duplicate 단계를 기록 하나에 남긴다(undo는 사본 모두를 휴지통으로, redo는
+    // 같은 id로 — 사본끼리의 참조가 다시 맞는다). 실패하면 이번에 만든 사본을 모두 되돌리고 기록
+    // 없이 그 오류다(report.path = 실패한 원본, report.diagnostic). 되돌리기가 실패하면 Error
+    // 로그와 남은 단계를 기록으로 둔다(undo로 지운다). 성공하면 report.copied가 사본(항목
+    // 차례)이다.
+    //
+    // 사용 예:
+    //   const AssetCopyRequest items[] = {{"/Game/Props/Rock", "/Game/Kit/Rock"},
+    //                                     {"/Game/Mats/M", "/Game/Kit/Mats/M"}};
+    //   AssetOperationReport report(allocator);
+    //   if (session.AdvancedCopy(items, report)) { /* report.copied */ }
+    Result<void> AdvancedCopy(Span<const AssetCopyRequest> items,
+                              AssetOperationReport& report) noexcept;
     // path부터 복제 이름 규칙(DuplicateNameSequence) 후보 중 비었고(색인·별칭·집합·디스크 — 복제와
     // 같은 판정) reserved 비교 키(LogicalPath::Key — 부르는 쪽이 곧 쓸 경로)와 다른 첫 경로를 out에
     // 쓴다(정규화한 텍스트 — path 자체가 비었으면 path, 단 이름이 숫자만이면 첫 후보부터

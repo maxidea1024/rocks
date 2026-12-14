@@ -1035,4 +1035,106 @@ TEST(AssetDuplicate_RealDisk) {
     CHECK(hero->store->IsAttached());
 }
 
+// 참조를 고쳐 쓰는 복제(Docs/Design/AssetSystem 7.1절 26 A2k): 지정 id로 Base를 먼저 복사하고
+// Hero를 같은 바꾸기 표(Base → 사본, 자기 항목 Hero → 사본)로 복사하면, 사본 Hero의 Hard
+// 의존·import는 Base 사본이고 표에 없는 EditorOnly Derived·Soft SoftOnly는 그대로다. 색인 의존도
+// 같다. 사본을 열면 Hard 닫힘이 Base 사본을 열고 원래 Base는 열지 않는다. 원본 파일은 그대로다.
+// 지정 id가 색인에 있으면 DuplicateAssetId(related = 그 id), 표 규칙 위반은 InvalidArgument이고 둘
+// 다 아무것도 쓰지 않는다.
+TEST(AssetDuplicate_RemapsReferences) {
+    constexpr uint64 BaseCopyId = 0xf50;
+    constexpr uint64 HeroCopyId = 0xf51;
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    DuplicateScene scene(env, sources, "duplicate-remap");
+    REQUIRE(scene.ready);
+    AssetService service(env.allocator, scene.layout, scene.Config(env));
+    REQUIRE(service.Initialize());
+
+    const AssetId baseCopy = FixedId(BaseCopyId);
+    const AssetId heroCopy = FixedId(HeroCopyId);
+    PackageAssetRemap remap[] = {{FixedId(BaseId), baseCopy}, {FixedId(HeroId), heroCopy}};
+    if (GuidLess(remap[1].from.value, remap[0].from.value)) {
+        const PackageAssetRemap first = remap[0];
+        remap[0] = remap[1];
+        remap[1] = first;
+    }
+
+    AssetDuplicateResult result(env.allocator);
+    REQUIRE(service.Duplicate(
+        scene.lock, AssetDuplicateRequest{"/Game/Base", "/Game/Kit/Base", baseCopy, remap},
+        result));
+    CHECK(result.id == baseCopy && result.path.View() == "/Game/Kit/Base");
+    REQUIRE(service.Duplicate(
+        scene.lock, AssetDuplicateRequest{"/Game/Dir/Hero", "/Game/Kit/Hero", heroCopy, remap},
+        result));
+    CHECK(result.id == heroCopy);
+
+    auto copied = ReadFile(env, scene, "Content/Kit/Hero.rasset");
+    REQUIRE(copied);
+    const PackageContents& contents = copied.Value();
+    CHECK(contents.header.assetId == heroCopy && contents.dependencies.Size() == 3);
+    bool hardCopy = false;
+    bool editorKept = false;
+    bool softKept = false;
+    for (const PackageDependencyEntry& entry : contents.dependencies) {
+        CHECK(!(entry.asset == FixedId(BaseId)));
+        hardCopy =
+            hardCopy || (entry.asset == baseCopy && entry.kind == PackageDependencyKind::Hard);
+        editorKept = editorKept || (entry.asset == FixedId(DerivedId) &&
+                                    entry.kind == PackageDependencyKind::EditorOnly);
+        softKept = softKept || (entry.asset == FixedId(SoftOnlyId) &&
+                                entry.kind == PackageDependencyKind::Soft);
+    }
+
+    CHECK(hardCopy && editorKept && softKept);
+    for (const PackageImportEntry& entry : contents.imports) {
+        CHECK(!(entry.asset == FixedId(BaseId)));
+    }
+
+    // 색인 의존도 사본 Base다.
+    CHECK(Matches(env, scene, service.Index()));
+    Array<const PackageDependencyEntry*> dependencies(env.allocator);
+    REQUIRE(service.Index().Dependencies(heroCopy, DependencyKindBit(PackageDependencyKind::Hard),
+                                         dependencies));
+    REQUIRE(dependencies.Size() == 1);
+    CHECK(dependencies[0]->asset == baseCopy);
+
+    // 원본 파일은 그대로다.
+    const Span<const uint8> heroFile = scene.files.Bytes("Content/Dir/Hero.rasset");
+    bool sameHero = heroFile.Size() == sources.hero.Size();
+    for (usize index = 0; sameHero && index < heroFile.Size(); ++index) {
+        sameHero = heroFile[index] == sources.hero[index];
+    }
+
+    CHECK(sameHero);
+
+    // 사본을 열면 Hard 닫힘이 Base 사본을 연다(원래 Base는 열지 않는다).
+    REQUIRE(service.Packages().CloseOpened({}));
+    String out(env.allocator);
+    REQUIRE(service.Info("/Game/Kit/Hero", AssetInfoOptions{}, out));
+    CHECK(service.Packages().Find(heroCopy) != nullptr &&
+          service.Packages().Find(baseCopy) != nullptr &&
+          service.Packages().Find(FixedId(BaseId)) == nullptr);
+
+    // 지정 id가 색인에 있음: DuplicateAssetId, 아무것도 쓰지 않는다.
+    AssetDiagnostic failure;
+    auto taken = service.Duplicate(
+        scene.lock, AssetDuplicateRequest{"/Game/Leaf", "/Game/Kit/Leaf", FixedId(VillainId), {}},
+        result, nullptr, &failure);
+    CHECK(!taken && taken.Error() == ErrorCode::AlreadyExists &&
+          failure.code == AssetDiagnosticCode::DuplicateAssetId &&
+          failure.related == FixedId(VillainId) && !scene.files.Has("Content/Kit/Leaf.rasset"));
+
+    // 표 규칙 위반(정렬 아님): InvalidArgument, 아무것도 쓰지 않는다.
+    const PackageAssetRemap unsorted[] = {remap[1], remap[0]};
+    auto rejected = service.Duplicate(
+        scene.lock, AssetDuplicateRequest{"/Game/Leaf", "/Game/Kit/Leaf", {}, unsorted}, result);
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument &&
+          !scene.files.Has("Content/Kit/Leaf.rasset"));
+    CHECK(Matches(env, scene, service.Index()));
+}
+
 } // namespace asset_duplicate_tests_file

@@ -1671,6 +1671,7 @@ Result<void> EditorPackageSet::Save(AssetId id, const AssetDatabaseLock& lock,
 }
 
 Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& target, AssetId newId,
+                                         Span<const PackageAssetRemap> remap,
                                          const AssetDatabaseLock& lock,
                                          Array<EditorWarning>* warnings,
                                          AssetDiagnostic* failure) noexcept {
@@ -1829,7 +1830,8 @@ Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& targ
         }
     }
 
-    const DuplicateWrite duplicate{newId, record.View()};
+    DuplicateWrite duplicate{newId, record.View()};
+    duplicate.remap = remap;
     if (auto written = WriteAndReplace(info, plan, warnings, diagnostic, &duplicate); !written) {
         return editor_package_detail::EditorFail<void>(failure, diagnostic);
     }
@@ -2960,6 +2962,7 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
 
     if (duplicate != nullptr) {
         write.importRecord = duplicate->importRecord;
+        write.referenceRemap = duplicate->remap;
     }
 
     write.duplicateId = duplicate != nullptr ? duplicate->id : AssetId{};

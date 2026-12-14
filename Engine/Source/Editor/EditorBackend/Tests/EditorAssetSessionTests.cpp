@@ -578,6 +578,147 @@ TEST(EditorAssetSession_Copy) {
     CHECK(ErrorOf(session.Copy("/Game/Kit/Missing", "/Game/Shelf", report)) == ErrorCode::NotFound);
 }
 
+// 참조를 고쳐 쓰는 복사(Docs/Design/AssetSystem 7.1절 26 A2k — Advanced Copy Here): Villain(→
+// Hero)과 Hero(→ Base·Derived·SoftOnly)를 함께 복사하면 사본 Villain은 사본 Hero를, 사본 Hero는
+// 그대로 원래 Base를 가리킨다. 기록 하나(Duplicate 둘), undo로 둘 다 없고 redo로 같은 id·같은
+// 참조다.
+TEST(EditorAssetSession_AdvancedCopy) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    SessionScene scene(env, "session-advanced-copy", "session-advanced-copy-engine");
+    REQUIRE(scene.Prepare(env, &sources));
+    REQUIRE(scene.Open(env));
+    EditorAssetSession& session = scene.session;
+    const editor::AssetOperationHistory& history = session.History();
+    AssetOperationReport report(env.allocator);
+
+    const usize before = history.UndoCount();
+    const editor::AssetCopyRequest items[] = {{"/Game/Villain", "/Game/Kit/Villain"},
+                                              {"/Game/Hero", "/Game/Kit/Sub/Hero"}};
+    REQUIRE(session.AdvancedCopy(items, report));
+    REQUIRE(report.copied.Size() == 2);
+    CHECK(report.copied[0].path.View() == "/Game/Kit/Villain" &&
+          report.copied[1].path.View() == "/Game/Kit/Sub/Hero" && report.recorded);
+    const AssetId villainCopy = report.copied[0].id;
+    const AssetId heroCopy = report.copied[1].id;
+    const AssetIndexEntry* villainEntry = scene.Entry("/Game/Kit/Villain");
+    const AssetIndexEntry* heroEntry = scene.Entry("/Game/Kit/Sub/Hero");
+    REQUIRE(villainEntry != nullptr && heroEntry != nullptr);
+    CHECK(villainEntry->id == villainCopy && heroEntry->id == heroCopy &&
+          villainCopy != FixedId(VillainId) && heroCopy != FixedId(HeroId));
+    CHECK(scene.Entry("/Game/Villain") != nullptr && scene.Entry("/Game/Hero") != nullptr);
+
+    // 참조: 사본 Villain → 사본 Hero, 사본 Hero → 원래 Base(Hard)·Derived(EditorOnly).
+    const auto hardTargets = [&](AssetId id, AssetId expected) noexcept {
+        Array<const PackageDependencyEntry*> found(env.allocator);
+        if (!session.Service().Index().Dependencies(
+                id, DependencyKindBit(PackageDependencyKind::Hard), found)) {
+            return false;
+        }
+
+        return found.Size() == 1 && found[0]->asset == expected;
+    };
+    CHECK(hardTargets(villainCopy, heroCopy));
+    CHECK(hardTargets(heroCopy, FixedId(BaseId)));
+    Array<const PackageDependencyEntry*> editorOnly(env.allocator);
+    REQUIRE(session.Service().Index().Dependencies(
+        heroCopy, DependencyKindBit(PackageDependencyKind::EditorOnly), editorOnly));
+    CHECK(editorOnly.Size() == 1 && editorOnly[0]->asset == FixedId(DerivedId));
+    // 원래 Villain은 원래 Hero를 가리킨다.
+    CHECK(hardTargets(FixedId(VillainId), FixedId(HeroId)));
+
+    // 기록 하나, 단계 둘(Duplicate).
+    REQUIRE(history.UndoCount() == before + 1 && history.PeekUndo()->steps.Size() == 2);
+    CHECK(history.PeekUndo()->steps[0].kind == editor::AssetOperationKind::Duplicate &&
+          history.PeekUndo()->steps[1].kind == editor::AssetOperationKind::Duplicate);
+
+    // undo는 둘 다 지우고 redo는 같은 id·같은 참조로 되살린다.
+    REQUIRE(session.Undo(report));
+    CHECK(scene.Entry("/Game/Kit/Villain") == nullptr &&
+          scene.Entry("/Game/Kit/Sub/Hero") == nullptr && scene.Entry("/Game/Villain") != nullptr);
+    REQUIRE(session.Redo(report));
+    villainEntry = scene.Entry("/Game/Kit/Villain");
+    heroEntry = scene.Entry("/Game/Kit/Sub/Hero");
+    CHECK(villainEntry != nullptr && villainEntry->id == villainCopy && heroEntry != nullptr &&
+          heroEntry->id == heroCopy);
+    CHECK(hardTargets(villainCopy, heroCopy));
+}
+
+// 쓰기 전 검사: 빈 목록·대상 겹침(대소문자만 다름)·같은 원본 둘·`/Engine` 대상·경로 규칙은
+// InvalidArgument, 없는 원본은 NotFound, 차 있는 대상은 AlreadyExists(report.path)다. 어느 것도
+// 쓰지 않고 기록을 남기지 않는다. 닫힌 세션은 InvalidArgument다.
+TEST(EditorAssetSession_AdvancedCopyChecks) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    SessionScene scene(env, "session-advanced-checks", "session-advanced-checks-engine");
+    REQUIRE(scene.Prepare(env, &sources));
+    REQUIRE(scene.Open(env));
+    EditorAssetSession& session = scene.session;
+    const editor::AssetOperationHistory& history = session.History();
+    AssetOperationReport report(env.allocator);
+    const usize before = history.UndoCount();
+    using Request = editor::AssetCopyRequest;
+
+    CHECK(ErrorOf(session.AdvancedCopy({}, report)) == ErrorCode::InvalidArgument);
+    const Request overlap[] = {{"/Game/Leaf", "/Game/Kit/Leaf"}, {"/Game/Hero", "/Game/kit/LEAF"}};
+    CHECK(ErrorOf(session.AdvancedCopy(overlap, report)) == ErrorCode::InvalidArgument &&
+          report.path.View() == "/Game/kit/LEAF");
+    const Request twice[] = {{"/Game/Leaf", "/Game/Kit/Leaf"}, {"/Game/Leaf", "/Game/Kit/Leaf2"}};
+    CHECK(ErrorOf(session.AdvancedCopy(twice, report)) == ErrorCode::InvalidArgument &&
+          report.path.View() == "/Game/Leaf");
+    const Request engine[] = {{"/Game/Leaf", "/Engine/Leaf"}};
+    CHECK(ErrorOf(session.AdvancedCopy(engine, report)) == ErrorCode::InvalidArgument);
+    const Request badPath[] = {{"/Game/Leaf", "Kit/Leaf"}};
+    CHECK(ErrorOf(session.AdvancedCopy(badPath, report)) == ErrorCode::InvalidArgument &&
+          report.diagnostic.code == AssetDiagnosticCode::InvalidPath &&
+          report.path.View() == "Kit/Leaf");
+    const Request missing[] = {{"/Game/Leaf", "/Game/Kit/Leaf"},
+                               {"/Game/Nowhere", "/Game/Kit/Nowhere"}};
+    CHECK(ErrorOf(session.AdvancedCopy(missing, report)) == ErrorCode::NotFound &&
+          report.path.View() == "/Game/Nowhere");
+    const Request occupied[] = {{"/Game/Leaf", "/Game/Kit/Leaf"}, {"/Game/Hero", "/Game/Villain"}};
+    CHECK(ErrorOf(session.AdvancedCopy(occupied, report)) == ErrorCode::AlreadyExists &&
+          report.path.View() == "/Game/Villain");
+    CHECK(scene.Entry("/Game/Kit/Leaf") == nullptr && history.UndoCount() == before &&
+          report.copied.IsEmpty());
+
+    session.Close();
+    const Request leaf[] = {{"/Game/Leaf", "/Game/Kit/Leaf"}};
+    CHECK(ErrorOf(session.AdvancedCopy(leaf, report)) == ErrorCode::InvalidArgument);
+}
+
+// 중간 실패: Base 파일이 없어 Hero에 미해결 import가 있으면(MissingDependency) 앞서 만든 Leaf
+// 사본도 되돌려 없고, 기록이 없으며, 원본은 그대로다(report.path = 실패한 원본).
+TEST(EditorAssetSession_AdvancedCopyRollsBack) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    SessionScene scene(env, "session-advanced-rollback", "session-advanced-rollback-engine");
+    REQUIRE(scene.Prepare(env, &sources));
+    const String baseFile = scene.ContentPath("Base.rasset");
+    REQUIRE(RemoveFile(baseFile.View()));
+    REQUIRE(scene.Open(env));
+    EditorAssetSession& session = scene.session;
+    const editor::AssetOperationHistory& history = session.History();
+    AssetOperationReport report(env.allocator);
+    const usize before = history.UndoCount();
+
+    const editor::AssetCopyRequest items[] = {{"/Game/Leaf", "/Game/Kit/Leaf"},
+                                              {"/Game/Hero", "/Game/Kit/Hero"}};
+    auto copied = session.AdvancedCopy(items, report);
+    CHECK(!copied && report.diagnostic.code == AssetDiagnosticCode::MissingDependency &&
+          report.path.View() == "/Game/Hero" && report.copied.IsEmpty());
+    CHECK(scene.Entry("/Game/Kit/Leaf") == nullptr && scene.Entry("/Game/Kit/Hero") == nullptr &&
+          !FileExists(scene.ContentPath("Kit/Leaf.rasset").View()));
+    CHECK(scene.Entry("/Game/Leaf") != nullptr && scene.Entry("/Game/Hero") != nullptr &&
+          history.UndoCount() == before);
+}
+
 // 실행별 휴지통: 시작이 잠금을 잡을 수 있는 옛 실행 폴더만 지우고(다른 실행이 쥔 폴더는 둔다),
 // 닫기가 자기 실행 폴더를 지운다.
 TEST(EditorAssetSession_TrashRuns) {
