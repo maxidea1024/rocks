@@ -62,6 +62,11 @@ Result<void> Application::RescheduleTimer(UiTimer& timer, double interval) noexc
 }
 
 double Application::SecondsUntilNextTimer() const noexcept {
+    // 보낼 합성 이동이 남았으면 바로 깨운다(20.14절 — 바뀐 grid를 그린 뒤 hover가 낡지 않게).
+    if (HasPendingPointerSynthesis()) {
+        return 0;
+    }
+
     double wait = SecondsUntilNextToolTip();
     if (timers_.IsEmpty() || !root_) {
         return wait;
