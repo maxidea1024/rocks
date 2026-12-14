@@ -267,3 +267,15 @@ AI8a를 둘로 나눠 커밋한다: AI8a1(형식·data provider·item 형식·co
 - **AI8c로 옮긴 것**: `CollectEnvQueryParams`(리플렉션 필드 순회 — 쓰는 곳이 매개변수 요청), item 형식 `StoreInBlackboard`·`AddBlackboardFilters`의 시험(behavior tree 노드와 함께).
 - **시험 fixture**(AiTestFixtures): `TestEqsGenerator`(정한 점·around context·무효 item 형식·만들기 실패·생성 시간 — 시험 시계를 민다), `TestEqsTest`(만든 차례 번호로 값·둘째 값·강제 상태, bool 시험, 비용, Actor item만, 형식 검사 context), 표지 `TestEqsContext`·`TestEqsUnregisteredContext`. 시험 공용 환경 `Ai/Tests/EqsTestSupport.h`(에셋 장면·정한 시계·AiSystem·EnvQueryManager World).
 - **시험**(30개 — `EqsCoreTests.cpp`·`EqsExecutionTests.cpp`): 매개변수 변환, provider·context 전역 표, provider 값(Random seed golden·World 없음 Error·깊은 복사), item 형식, template(거르기·형식 검사·시험 순서), run mode 넷, 동점 순서, 거름 탐색, context 연산·점수 연산, bool 시험, 강제 상태, 정규화 식·reference·clamp·Relative, 0 점수, option 넘어가기·OwnerLost, 이름 있는 매개변수, Querier context(Actor·Component·Controller), 사용자 context 캐시, manager 실행·중단·querier 제거·breadth/depth·재진입·시간 조각·시간 부족 golden·경고 넷·template 캐시·정리.
+
+### 11.19 AI8a1 리뷰 반영(개정 45)
+
+- **context 캐시 중첩**: 실행 context가 `ProvideContext` 안에서 다른 context를 준비하면 캐시가 다시 할당된다. 지역 자료에 먼저 계산한 뒤 칸을 넣는다(UE 순서 — 전에는 칸을 먼저 넣어 해제된 칸에 썼다).
+- **실패한 context는 한 번만 알린다**: manager 없음·형식을 만들지 못함은 질의 캐시에 실패 표지로 남기고 다음 준비는 로그 없이 거짓이다.
+- **template 캐시 열쇠**: (에셋 Registry, handle)이다(다른 Registry의 같은 handle과 섞이지 않는다). 에셋이 바뀌면 편집기가 `ClearTemplateCache`를 부른다. template·결과는 World 수명 안에서만 쥔다.
+- **정리 중 질의 거절**: `Deinitialize`가 표지를 켜고, 그 뒤 `RunQuery`·`PrepareQueryInstance`는 Error `EQS manager is not running; the query is not started` 뒤 무효 id, `LocalContext`는 `ShuttingDown`이다(delegate 안 새 질의가 조용히 버려지지 않는다).
+- **파괴 대기 주인은 잃은 것이다**: `ExecuteOneStep`·`RemoveAllQueriesByQuerier`가 `IsPendingDestroy`도 본다(UE pending kill은 무효).
+- **전역 context 표 해제 계약**: `UnregisterEnvQueryContext`는 manager가 이미 만든 실행 객체를 지우지 않는다. 공장을 낸 모듈은 그 형식을 쓴 World가 모두 끝난 뒤에 해제한다.
+- **`AsInt` 변환**: NaN은 0, int32 밖은 끝 값이다.
+- **주의(UE와 같다)**: SingleResult 마지막 거름 탐색이 시간 부족으로 item을 하나도 보지 못하고 끝나면 고르기를 건너뛰어 여러 item이 남은 채 Success다.
+- **시험 보강**: 중첩 context 준비, delegate 안 앞 질의 `AbortQuery`, 정리 중 `RunQuery` 거절, 파괴한 주인 `OwnerLost`, SingleResult 시간 부족, Registry별 template 캐시, RandomBest seed 여럿(두 item이 모두 나온다), 시험 context 등록 RAII. 저장 실패(`FailStorage`) 경로는 할당 실패 주입 접점이 없어 미룬다.

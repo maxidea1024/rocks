@@ -68,6 +68,7 @@ Result<void> EnvQueryManager::Initialize(World& world) noexcept {
 
 void EnvQueryManager::Deinitialize(World& world) noexcept {
     (void)world;
+    shuttingDown_ = true;
     // 목록을 옮겨 비운 뒤 delegate를 부른다(UE OnWorldCleanup — delegate 안 변경과 섞이지 않는다).
     Array<RunningQuery> remaining = Move(running_);
     running_ = Array<RunningQuery>(allocator_);
@@ -88,8 +89,8 @@ void EnvQueryManager::Deinitialize(World& world) noexcept {
 
 SharedPtr<EnvQueryInstance> EnvQueryManager::PrepareQueryInstance(const EnvQueryRequest& request,
                                                                   EnvQueryRunMode mode) noexcept {
-    if (world_ == nullptr) {
-        Log::Error(LogEqs, "EQS manager is not initialized");
+    if (world_ == nullptr || shuttingDown_) {
+        Log::Error(LogEqs, "EQS manager is not running; the query is not started");
         return {};
     }
 
@@ -134,6 +135,11 @@ int32 EnvQueryManager::RunQuery(const EnvQueryRequest& request, EnvQueryRunMode 
 int32 EnvQueryManager::RunQuery(const SharedPtr<EnvQueryInstance>& instance,
                                 EnvQueryFinishedDelegate finished) noexcept {
     if (!instance) {
+        return EnvQueryInvalidId;
+    }
+
+    if (shuttingDown_) {
+        Log::Error(LogEqs, "EQS manager is not running; the query is not started");
         return EnvQueryInvalidId;
     }
 
@@ -200,7 +206,8 @@ void EnvQueryManager::RemoveAllQueriesByQuerier(ObjectHandle querier,
         }
 
         const bool ownerLost = instance->owner.IsNull() || world_ == nullptr ||
-                               !world_->Resolve<Object>(instance->owner);
+                               !world_->Resolve<Object>(instance->owner) ||
+                               world_->IsPendingDestroy(instance->owner);
         if (!ownerLost && !(instance->owner == querier)) {
             continue;
         }
@@ -270,7 +277,7 @@ Result<SharedPtr<const EnvQueryTemplate>>
 EnvQueryManager::AcquireTemplate(ObjectRegistry& assets, const ObjectAccessContext& access,
                                  ObjectHandle query) noexcept {
     for (const CachedTemplate& cached : templates_) {
-        if (cached.asset == query) {
+        if (cached.assets == &assets && cached.asset == query) {
             return Result<SharedPtr<const EnvQueryTemplate>>::Success(cached.query);
         }
     }
@@ -280,7 +287,8 @@ EnvQueryManager::AcquireTemplate(ObjectRegistry& assets, const ObjectAccessConte
         return built;
     }
 
-    if (auto cached = templates_.TryPushBack(CachedTemplate{query, built.Value()}); !cached) {
+    if (auto cached = templates_.TryPushBack(CachedTemplate{&assets, query, built.Value()});
+        !cached) {
         Log::Warning(LogEqs, "Query [{Query}] template is not cached: {Error}",
                      built.Value()->Name(), ErrorCodeName(cached.Error()));
     }
@@ -290,6 +298,10 @@ EnvQueryManager::AcquireTemplate(ObjectRegistry& assets, const ObjectAccessConte
 
 Result<const EnvQueryRuntimeContext*> EnvQueryManager::LocalContext(const Guid& context) noexcept {
     using Found = Result<const EnvQueryRuntimeContext*>;
+    if (shuttingDown_) {
+        return Found::Failure(ErrorCode::ShuttingDown);
+    }
+
     for (const LocalContextEntry& entry : contexts_) {
         if (entry.type == context) {
             return Found::Success(entry.context.Get());

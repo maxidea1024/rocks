@@ -104,8 +104,10 @@ public:
     Result<void> RegisterExternalQuery(const SharedPtr<EnvQueryInstance>& instance) noexcept;
     void UnregisterExternalQuery(const SharedPtr<EnvQueryInstance>& instance) noexcept;
 
-    // 에셋 handle의 template이다(없으면 만들어 캐시한다 — 11.7절). 에셋 범위에서 부른다. 오류:
-    // BuildEnvQueryTemplate 오류, 할당 실패.
+    // 에셋 handle의 template이다(없으면 만들어 캐시한다 — 11.7절). 열쇠는 (에셋 Registry,
+    // handle)이다. 에셋을 고치면 ClearTemplateCache로 비운다(편집기). 에셋 범위에서 부른다. 오류:
+    // BuildEnvQueryTemplate 오류, 할당 실패. template·결과는 World 수명 안에서만 쥔다(담은
+    // InstancedStruct가 에셋 TypeRegistry 등록을 쥔다).
     Result<SharedPtr<const EnvQueryTemplate>> AcquireTemplate(ObjectRegistry& assets,
                                                               const ObjectAccessContext& access,
                                                               ObjectHandle query) noexcept;
@@ -116,7 +118,8 @@ public:
     }
 
     // context 형식의 실행 객체다(처음이면 전역 표의 공장으로 만든다 — UE PrepareLocalContext).
-    // 오류: 표에 없음 NotFound, 공장 오류.
+    // Item 표지는 대상이 아니다(질의가 먼저 거른다). 오류: 표에 없음 NotFound, 공장 오류, 정리 중
+    // ShuttingDown.
     Result<const EnvQueryRuntimeContext*> LocalContext(const Guid& context) noexcept;
 
     // 설정을 바꾼다(UE Configure — Info 로그).
@@ -151,6 +154,7 @@ private:
     };
 
     struct CachedTemplate {
+        const ObjectRegistry* assets = nullptr;
         ObjectHandle asset;
         SharedPtr<const EnvQueryTemplate> query;
     };
@@ -171,6 +175,8 @@ private:
     bool allowTimeSlicing_ = true;
     int32 nextQueryId_ = 0;
     int32 abortedSinceLastUpdate_ = 0;
+    // Deinitialize가 켠다 — 그 뒤 RunQuery는 Error 뒤 무효 id다.
+    bool shuttingDown_ = false;
     double lastQueryCountWarningTime_ = -1.0;
     Array<RunningQuery> running_;
     Array<SharedPtr<EnvQueryInstance>> external_;

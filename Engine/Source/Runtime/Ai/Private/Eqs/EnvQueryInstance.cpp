@@ -180,7 +180,7 @@ float EnvQueryInstance::ItemTestResult(usize index, usize test) const noexcept {
 // --- 실행 ---
 
 void EnvQueryInstance::ExecuteOneStep(double timeLimit) noexcept {
-    if (owner.IsNull() || !world_->Resolve<Object>(owner)) {
+    if (owner.IsNull() || !world_->Resolve<Object>(owner) || world_->IsPendingDestroy(owner)) {
         MarkAsOwnerLost();
         return;
     }
@@ -457,7 +457,7 @@ bool EnvQueryInstance::IsContextPerItem(const Guid& context) noexcept {
 const EnvQueryContextData* EnvQueryInstance::CachedContextData(const Guid& context) noexcept {
     for (const CachedContext& cached : contextCache_) {
         if (cached.type == context) {
-            return &cached.data;
+            return cached.failed ? nullptr : &cached.data;
         }
     }
 
@@ -466,6 +466,7 @@ const EnvQueryContextData* EnvQueryInstance::CachedContextData(const Guid& conte
         AppendEqsContextName(*world_, context, name);
         Log::Error(LogEqs, "Query [{Query}] can't use context {Context}: no EQS manager",
                    QueryName(), name.View());
+        RememberFailedContext(context);
         return nullptr;
     }
 
@@ -474,9 +475,14 @@ const EnvQueryContextData* EnvQueryInstance::CachedContextData(const Guid& conte
         AppendEqsContextName(*world_, context, name);
         Log::Error(LogEqs, "Query [{Query}] can't use context {Context}: {Reason}", QueryName(),
                    name.View(), ErrorCodeName(local.Error()));
+        RememberFailedContext(context);
         return nullptr;
     }
 
+    // 지역 자료에 먼저 계산한 뒤 넣는다(UE 순서 — context가 안에서 다른 context를 준비해 캐시가
+    // 다시 할당돼도 쓰는 자리가 옮겨지지 않는다).
+    EnvQueryContextData provided(rawData.GetAllocator());
+    local.Value()->ProvideContext(*this, provided);
     auto added = contextCache_.TryEmplaceBack(rawData.GetAllocator());
     if (!added) {
         FailStorage(added.Error());
@@ -485,8 +491,18 @@ const EnvQueryContextData* EnvQueryInstance::CachedContextData(const Guid& conte
 
     CachedContext& entry = *added.Value();
     entry.type = context;
-    local.Value()->ProvideContext(*this, entry.data);
+    entry.data.valueType = provided.valueType;
+    entry.data.numValues = provided.numValues;
+    entry.data.rawData = Move(provided.rawData);
     return &entry.data;
+}
+
+void EnvQueryInstance::RememberFailedContext(const Guid& context) noexcept {
+    auto added = contextCache_.TryEmplaceBack(rawData.GetAllocator());
+    if (added) {
+        added.Value()->type = context;
+        added.Value()->failed = true;
+    }
 }
 
 bool EnvQueryInstance::PrepareContext(const Guid& context, EnvQueryContextData& out) noexcept {
