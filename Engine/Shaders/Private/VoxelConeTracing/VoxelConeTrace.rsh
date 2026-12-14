@@ -60,7 +60,9 @@ float VoxelTraceOpacityColor(uint level, float3 position, out float3 color) {
     const int3 base = int3(baseFloor);
     const float3 fraction = v - baseFloor;
     const int limit = int(extent);
-    const uint perAxis = VOXEL_TRACE_POOL / VoxelTraceBrickSize;
+    // pool 한 변은 128 또는 256 texel이므로 brick 좌표는 축마다 3 또는 4 bit다.
+    const uint axisBits = VOXEL_TRACE_POOL == 128u ? 3u : 4u;
+    const uint axisMask = (1u << axisBits) - 1u;
     float result = 0.0;
     [unroll] for (uint corner = 0u; corner < 8u; ++corner) {
         const uint3 bits = uint3(corner & 1u, (corner >> 1) & 1u, (corner >> 2) & 1u);
@@ -70,11 +72,13 @@ float VoxelTraceOpacityColor(uint level, float3 position, out float3 color) {
         const float wz = bits.z != 0u ? fraction.z : 1.0 - fraction.z;
         const float weight = wx * wy * wz;
         if (weight > 0.0) {
-            const uint3 slot = (info.originMod + c / VoxelTraceBrickSize) % pages;
+            // 두 항이 모두 [0, pages)라 한 번만 감으면 된다. pages는 2의 거듭제곱이 아닐 수도 있다.
+            const uint3 page = info.originMod + c / VoxelTraceBrickSize;
+            const uint3 slot = min(page, page - pages);
             const uint brick = voxelPageTable.Load(int4(slot.x, slot.y, slot.z + level * pages, 0));
             if (brick != VoxelTraceNoBrick) {
                 const uint3 brickOrigin =
-                    uint3(brick % perAxis, (brick / perAxis) % perAxis, brick / (perAxis * perAxis)) *
+                    uint3(brick & axisMask, (brick >> axisBits) & axisMask, brick >> (2u * axisBits)) *
                     VoxelTraceBrickSize;
                 result += weight * voxelBrickAtlasRead.Load(int4(brickOrigin + c % VoxelTraceBrickSize, 0)).r;
 #if VOXEL_TRACE_RADIANCE
