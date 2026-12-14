@@ -246,9 +246,10 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             source = &pointCandidates;
         }
 
-        // local view는 정적 시전 물체를 앞에, 자주 움직이는 물체를 뒤에 둔다(43.5c절 BW3a — 그림자
-        // 캐시가 앞 몫만 캐시한다). CSM 단은 나누지 않는다.
-        const bool local = setup.kind != ShadowViewKind::Cascade;
+        // local view(와 CSM 캐시를 켠 CSM 단)는 정적 시전 물체를 앞에, 자주 움직이는 물체를 뒤에
+        // 둔다(43.5c절 BW3a·43.5d절 BW3b — 그림자 캐시가 앞 몫만 캐시한다).
+        const bool split =
+            setup.kind != ShadowViewKind::Cascade || shadowSettings_.cache.csmCaching;
         casters.Clear();
         movingCasters.Clear();
         range.staticCasterOffset = static_cast<uint32>(shadows_.staticCasters.Size());
@@ -258,7 +259,7 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
                 continue;
             }
 
-            if (local && ShadowCasterOftenMoving(scene, row)) {
+            if (split && ShadowCasterOftenMoving(scene, row)) {
                 if (auto pushed = movingCasters.TryPushBack(row); !pushed) {
                     return pushed;
                 }
@@ -270,7 +271,7 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
                 return pushed;
             }
 
-            if (local) {
+            if (split) {
                 if (auto pushed = shadows_.staticCasters.TryPushBack(
                         ShadowStaticCaster{row, scene.ShapeFrame(row)});
                     !pushed) {
@@ -315,8 +316,8 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             return appended;
         }
 
-        // CSM 단은 정적 몫이 없다(나누지 않는다).
-        if (!local) {
+        // 나누지 않은 CSM 단은 정적 몫이 없다.
+        if (!split) {
             range.depthStaticCount = 0;
             range.materialStaticCount = 0;
         }

@@ -87,6 +87,12 @@ public:
 
     void SetSelfActor(ObjectHandle actor) noexcept override;
 
+    // 동기 판단(2.6절): 자기 사본이 layout·상대 사본과 관련됐는지다(UE IsRelatedTo). 어느 쪽이든
+    // 에셋이 없으면 거짓이다.
+    bool IsRelatedToLayout(const BlackboardLayout& layout) const noexcept override;
+
+    bool IsBlackboardRelatedTo(const AiBlackboardBase& other) const noexcept override;
+
     // 실행 사본이다(에셋 없음이면 null).
     const SharedPtr<const BlackboardLayout>& Layout() const noexcept {
         return layout_;

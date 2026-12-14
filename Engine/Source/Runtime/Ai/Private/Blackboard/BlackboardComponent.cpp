@@ -584,6 +584,14 @@ void BlackboardComponent::SetSelfActor(ObjectHandle actor) noexcept {
     }
 }
 
+bool BlackboardComponent::IsRelatedToLayout(const BlackboardLayout& layout) const noexcept {
+    return layout_ && layout_->IsRelatedTo(layout);
+}
+
+bool BlackboardComponent::IsBlackboardRelatedTo(const AiBlackboardBase& other) const noexcept {
+    return layout_ && other.IsRelatedToLayout(*layout_);
+}
+
 // --- key 정보 ---
 
 BlackboardKey BlackboardComponent::KeyId(Name name) const noexcept {

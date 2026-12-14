@@ -997,6 +997,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::GameplayClassesSettings::localPlayerClass",
+      "id": "32e34a9868c7426ca252f7f748584cb9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::GenericTeamId::teamId",
       "id": "32271f6c18f14352b01a3a23fac83bd5",
       "aliases": [],
@@ -1328,6 +1335,13 @@
       "kind": "type",
       "name": "rocks::GameState",
       "id": "2f6dc8c1af634743b681726194b56d09",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::GameplayClassesSettings",
+      "id": "6e3a466e42d8493ab79d1e657fa2cebd",
       "aliases": [],
       "retired": false
     },

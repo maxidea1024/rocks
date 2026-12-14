@@ -318,9 +318,18 @@ public:
     bool FieldLocation(const VmLinkedModule& module, uint32 classIndex, uint32 field,
                        VmFieldLocation& out) const noexcept;
 
-    // 붙은 instance의 저장소다(없으면 빈 span). host의 쓰기는 쓰기 bit·Changed를 내지 않고, Buf를
-    // 바꾸면 Execution().Retain·Release로 참조를 맞춘다. 다음 instance 생성·Detach까지 유효하다.
+    // 붙은 instance의 저장소다(없으면 빈 span). host의 쓰기는 쓰기 bit·Changed를 내지 않고(쓰기
+    // bit는 MarkHostWrite로 표시한다), Buf를 바꾸면 Execution().Retain·Release로 참조를 맞춘다.
+    // 다음 instance 생성·Detach까지 유효하다.
     VmInstanceStorage InstanceStorage(uint32 instance) noexcept;
+
+    // host가 instance 저장소의 bank at부터 slots를 썼다(엔진 경로 쓰기 — 편집·override·저장
+    // 복원)는 표시다: reload가 그 값을 새 기본값으로 덮지 않도록 쓰기 bit를 켠다(SparksReload K5 —
+    // ScriptRuntime 28장 32.8절). `$init` 안(초기화 중)이나 없는 instance·bank는 무시한다.
+    //   session.MarkHostWrite(instance, static_cast<uint32>(BytecodeBank::Scalar), at, 1);
+    void MarkHostWrite(uint32 instance, uint32 bank, uint32 at, uint32 slots) noexcept {
+        MarkWritten(instance, bank, at, slots);
+    }
 
     // instance의 Buf 저장소 at 자리를 incoming으로 바꿔도 instance 메모리 예산(instanceMemory)
     // 안인지다 (host의 저장소 쓰기도 VM SETF와 같은 예산을 지킨다 — ScriptRuntime 10절). 붙지 않은

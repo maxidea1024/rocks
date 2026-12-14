@@ -541,6 +541,17 @@ Result<void> TypeRegistry::Shutdown() noexcept {
     return Result<void>::Success();
 }
 
+bool TypeRegistry::HasRevision(TypeId id, uint32 revision) const noexcept {
+    platform::LockGuard lock(gate_);
+    for (const Record* record = records_; record; record = record->next) {
+        if (record->schema.id == id && record->revision == revision) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 TypeStats TypeRegistry::Stats() const noexcept {
     platform::LockGuard lock(gate_);
     TypeStats stats;

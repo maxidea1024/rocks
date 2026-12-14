@@ -82,6 +82,8 @@ constexpr const char* ResumeFailedTemplate = "{Task}> Resume move failed, starti
 constexpr const char* MismatchTemplate =
     "{Task}> received OnRequestFinished with not matching RequestID!";
 constexpr const char* TrackingTemplate = "Continuous goal tracking requested, moving to: {Goal}";
+constexpr const char* TrackingLockedTemplate =
+    "AI move task continuous goal tracking can't change while the task is active";
 constexpr const char* TrackingAgainTemplate =
     "{Task}> received OnRequestFinished and goal tracking is active! Moving again in next tick";
 
@@ -748,6 +750,12 @@ TEST(AiTaskMoveTo_ContinuousGoalTracking) {
     CHECK(logs.Count(LogLevel::Info, TrackingAgainTemplate) >= 1);
     CHECK(tracking->IsActive());
     CHECK(Distance2D(FeetOf(world, agent), near) < AgentRadius * 3.0);
+
+    // 활성 중에는 연속 추적을 바꾸지 않는다(7.12절 — Tick 목록은 활성화 때 정한다).
+    tracking->SetContinuousGoalTracking(false);
+    CHECK(logs.Count(LogLevel::Error, TrackingLockedTemplate) == 1);
+    CHECK(tracking->UsesContinuousGoalTracking());
+    CHECK(tracking->IsTickingTask());
 
     REQUIRE(MoveMarker(world, marker, far));
     fixture.Frames(SettleFrames);

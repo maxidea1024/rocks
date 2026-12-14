@@ -37,6 +37,7 @@
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SkyAtmosphereGpu.h>
 #include <Renderer/SkyLightGpu.h>
+#include <Renderer/SkyLightTimeSlice.h>
 #include <Renderer/SubsurfaceProfileAtlasCache.h>
 #include <Renderer/TranslucencyComposeGpu.h>
 #include <Renderer/VoxelConeTracingGpu.h>
@@ -393,6 +394,9 @@ struct RendererGpuDesc {
     // VoxelConeTracing 설정이다(36.5절 VC2b — 호스트가 VoxelConeTracingSettingsFromCVars로 채운다).
     // view가 GI VoxelConeTracing을 요청하면 이 배치로 voxel화한다.
     VoxelConeTracingSettings voxelConeTracing{};
+    // 실시간 sky light capture 시간 분할이다(43.5e절 BW4 — 호스트가
+    // SkyLightTimeSliceSettingsFromCVars로 채운다).
+    SkyLightTimeSliceSettings skyLightTimeSlice{};
     // 내장 자원 팩이다(RenderBase 11.4·11.5절 — 렌더러보다 오래 산다). 머티리얼 noise LUT 시스템
     // 텍스처(PerlinGradient2D·PerlinGradient3D)를 메시 pass에 묶는다(21.13절). 없거나 준비 전이면
     // InstallMaterialContext가 실패한다(머티리얼을 그리지 않는다 — 조용한 대체 없음).

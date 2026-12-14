@@ -502,12 +502,13 @@ TEST(ShadowSetup_ReceiverDepthBias) {
     CHECK(render::ShadowReceiverDepthBias(setup, settings) == 1.0f);
 }
 
-// 그림자 캐시 방식 판정(43.5c절 BW3a — UE ComputeWholeSceneShadowCacheModes)이다.
+// 그림자 캐시 방식 판정(43.5c절 BW3a·43.5d절 BW3b — UE ComputeWholeSceneShadowCacheModes·
+// ComputeViewDependentWholeSceneShadowCacheModes)이다.
 TEST(ShadowSetup_ShadowCacheModeTable) {
     render::ShadowCacheQuery valid;
     valid.enabled = true;
-    valid.local = true;
     valid.entryExists = true;
+    valid.projectionCompatible = true;
     valid.projectionSame = true;
     valid.castersSame = true;
     valid.materialRevisionSame = true;
@@ -518,13 +519,16 @@ TEST(ShadowSetup_ShadowCacheModeTable) {
     render::ShadowCacheQuery query = valid;
     query.withinBudget = false;
     CHECK(render::ChooseShadowCacheMode(query) == render::ShadowCacheMode::Reuse);
-    // 끔·CSM 단은 늘 Uncached다.
+    // 끔은 늘 Uncached다. 항목이 있는데 투영이 호환이 아니면(CSM 광원 방향 변경) 예산과 상관없이
+    // Uncached다. 항목이 없으면 호환 여부를 보지 않는다.
     query = valid;
     query.enabled = false;
     CHECK(render::ChooseShadowCacheMode(query) == render::ShadowCacheMode::Uncached);
     query = valid;
-    query.local = false;
+    query.projectionCompatible = false;
     CHECK(render::ChooseShadowCacheMode(query) == render::ShadowCacheMode::Uncached);
+    query.entryExists = false;
+    CHECK(render::ChooseShadowCacheMode(query) == render::ShadowCacheMode::Refresh);
     // 항목 없음·서명 다름·텍스처 미준비는 예산 안이면 Refresh, 넘으면 Uncached다.
     bool render::ShadowCacheQuery::* const breaks[] = {
         &render::ShadowCacheQuery::entryExists, &render::ShadowCacheQuery::projectionSame,
@@ -569,6 +573,47 @@ TEST(ShadowSetup_ShadowCacheProjection) {
     b = a;
     b.index = 1;
     CHECK(!render::SameShadowCacheProjection(a, b));
+    b = a;
+    b.viewIndex = 1;
+    CHECK(!render::SameShadowCacheProjection(a, b));
+    // local은 투영이 달라도 호환이다(같은 프레임 Refresh).
+    b = a;
+    b.axisZ = Vec3d(0.0, 1.0, 0.0);
+    CHECK(render::ShadowCacheProjectionCompatible(a, b));
+}
+
+// CSM 단(43.5d절 BW3b): 카메라 이동(origin·깊이 범위)은 호환이지만 같지 않고, 광원 방향(축)·단
+// 반경(반폭)·view 변경은 비호환이다.
+TEST(ShadowSetup_CsmCacheProjection) {
+    render::ShadowViewSetup a;
+    a.kind = ShadowViewKind::Cascade;
+    a.lightRow = 0;
+    a.viewIndex = 0;
+    a.index = 2;
+    a.origin = Vec3d(500.0, 0.0, 0.0);
+    a.halfWidth = 800.0;
+    a.depthRange = 5000.0;
+    a.innerResolution = 1016;
+    a.tileResolution = 1024;
+    CHECK(render::SameShadowCacheProjection(a, a));
+    CHECK(render::ShadowCacheProjectionCompatible(a, a));
+    render::ShadowViewSetup b = a;
+    b.origin.x += 8.0;
+    CHECK(!render::SameShadowCacheProjection(a, b));
+    CHECK(render::ShadowCacheProjectionCompatible(a, b));
+    b = a;
+    b.depthRange = 6000.0;
+    CHECK(!render::SameShadowCacheProjection(a, b));
+    CHECK(render::ShadowCacheProjectionCompatible(a, b));
+    b = a;
+    b.halfWidth = 900.0;
+    CHECK(!render::ShadowCacheProjectionCompatible(a, b));
+    b = a;
+    b.axisZ = Vec3d(0.0, 1.0, 0.0);
+    CHECK(!render::ShadowCacheProjectionCompatible(a, b));
+    b = a;
+    b.viewIndex = 1;
+    CHECK(!render::ShadowCacheProjectionCompatible(a, b));
 }
 
 } // namespace shadow_setup_tests_file

@@ -277,10 +277,6 @@ BtRuntimeCheckGameplayTagsOnActor::BtRuntimeCheckGameplayTagsOnActor(BlackboardK
                                                                      String description) noexcept
     : key_(key), match_(match), description_(Move(description)) {
     for (const Guid& tag : tags) {
-        if (tagCount_ == BtDecoratorCheckGameplayTagsOnActor::MaxCheckedTags) {
-            break;
-        }
-
         tags_[tagCount_++] = tag;
     }
 }
@@ -309,10 +305,13 @@ bool BtRuntimeCheckGameplayTagsOnActor::CalculateRawConditionValue(BehaviorTreeC
     for (usize index = 0; index < tagCount_; ++index) {
         const tags::TagId id = dictionary->FindById(tags_[index]);
         if (!id.IsValid()) {
-            Log::Warning(LogBehaviorTree,
-                         "Behavior tree ({Asset}) decorator ({Node}) tag ({Tag}) is not in the "
-                         "tag dictionary",
-                         OwnerTemplate().AssetName(), NodeName(), tags_[index]);
+            if (unknownTagWarned_.Exchange<platform::MemoryOrder::Relaxed>(1u) == 0u) {
+                Log::Warning(LogBehaviorTree,
+                             "Behavior tree ({Asset}) decorator ({Node}) tag ({Tag}) is not in "
+                             "the tag dictionary",
+                             OwnerTemplate().AssetName(), NodeName(), tags_[index]);
+            }
+
             missing = true;
             continue;
         }
@@ -381,15 +380,17 @@ BtDecoratorCheckGameplayTagsOnActor::CreateRuntimeNode(BtBuildContext& context) 
     }
 
     const usize count = gameplayTags.tags.Size();
+    // 앞의 것만 쓰면 All·Any 판정 뜻이 바뀌므로 만들기를 실패로 끝낸다(UE는 컨테이너 전체를 본다).
     if (count > MaxCheckedTags) {
-        Log::Warning(LogBehaviorTree,
-                     "Behavior tree ({Asset}) decorator ({Node}) checks {Count} tags; using the "
-                     "first {Max}",
-                     context.TreeName(), context.NodeName(), count, MaxCheckedTags);
+        Log::Error(LogBehaviorTree,
+                   "Behavior tree ({Asset}) decorator ({Node}) checks {Count} tags; the limit is "
+                   "{Max}",
+                   context.TreeName(), context.NodeName(), count, MaxCheckedTags);
+        return Created::Failure(ErrorCode::CapacityExceeded);
     }
 
     Guid ids[MaxCheckedTags];
-    const usize used = count < MaxCheckedTags ? count : MaxCheckedTags;
+    const usize used = count;
     for (usize index = 0; index < used; ++index) {
         ids[index] = gameplayTags.tags[index].id;
     }

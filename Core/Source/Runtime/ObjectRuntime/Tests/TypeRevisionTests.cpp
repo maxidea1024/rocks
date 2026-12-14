@@ -11,7 +11,8 @@
 // 같은 TypeId의 새 revision 등록, 조회는 현재 revision만, 옛 lease는 옛 schema를 계속 씀, 옛 token
 // 무효, 도구 이름 교체, 거부 사례, retire와 소유 스레드 회수(lease·의존이 0이 된 뒤, 사슬),
 // 목록 순회의 retired 제외(ListTypeVersions·Stats), 옛 base에 묶인 현재 클래스 수, GC 타입 표가
-// revision을 거듭해도 자라지 않음.
+// revision을 거듭해도 자라지 않음, revision 레코드 존재 조회(HasRevision — ScriptRuntime 28장
+// 32.7절 b-D6).
 using namespace rocks;
 
 namespace type_revision_tests_file {
@@ -86,6 +87,9 @@ TEST(TypeRevision_RegistersAndRetires) {
         REQUIRE(old);
         CHECK(old.Value().Revision() == 1);
         CHECK(old.Value().IsCurrent());
+        CHECK(types.HasRevision(PlainId, 1));
+        CHECK(!types.HasRevision(PlainId, 2));
+        CHECK(!types.HasRevision(OtherId, 1));
 
         TypeSchema next = ClassSchema(PlainId, SecondName, sizeof(SecondName) - 1);
         next.version = 2;
@@ -102,6 +106,9 @@ TEST(TypeRevision_RegistersAndRetires) {
         CHECK(!old.Value().IsCurrent());
         CHECK(old.Value().Revision() == 1);
         CHECK(old.Value().Schema().version == 1);
+        // 현재와 아직 회수되지 않은 retired 레코드가 모두 있다.
+        CHECK(types.HasRevision(PlainId, 1));
+        CHECK(types.HasRevision(PlainId, 2));
         CHECK(types.AcquireByToolName(Span<const char>(FirstName, sizeof(FirstName) - 1)).Error() ==
               ErrorCode::NotFound);
         CHECK(types.AcquireByToolName(Span<const char>(SecondName, sizeof(SecondName) - 1)));
@@ -124,7 +131,10 @@ TEST(TypeRevision_RegistersAndRetires) {
         REQUIRE(collected);
         CHECK(collected.Value() == 1);
         CHECK(types.Stats().retiredTypes == 0);
+        CHECK(!types.HasRevision(PlainId, 1));
+        CHECK(types.HasRevision(PlainId, 2));
         REQUIRE(types.Unregister(second.Value()));
+        CHECK(!types.HasRevision(PlainId, 2));
         REQUIRE(types.Shutdown());
     }
     CHECK(allocator.Stats().liveAllocations == 0);

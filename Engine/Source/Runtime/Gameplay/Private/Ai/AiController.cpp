@@ -282,6 +282,20 @@ Result<void> AiController::SetBrain(ObjectHandle brain) noexcept {
     return Result<void>::Success();
 }
 
+bool AiController::ShouldSyncBlackboardWith(
+    const AiBlackboardBase& otherBlackboard) const noexcept {
+    // UE AAIController::ShouldSyncBlackboardWith(AIC:1153): 두 에셋이 관련됐을 때만.
+    if (blackboard_.IsNull() || !HasWorld()) {
+        return false;
+    }
+
+    auto related =
+        GetWorld().With<AiBlackboardBase>(blackboard_, [&](AiBlackboardBase& mine) noexcept {
+            return mine.IsBlackboardRelatedTo(otherBlackboard);
+        });
+    return related && related.Value();
+}
+
 // --- perception(Docs/Design/AiRuntime 9.6절) ---
 
 void AiController::SetPerceptionComponent(ObjectHandle component) noexcept {

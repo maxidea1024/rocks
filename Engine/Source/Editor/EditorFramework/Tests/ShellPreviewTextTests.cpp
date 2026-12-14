@@ -1,0 +1,265 @@
+#include "../Private/Shell/ShellPreviewText.h"
+#include "ShellLocalizationTestSupport.h"
+
+#include <Config/CVarAccess.h>
+#include <Config/ConfigContext.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Text/NamePool.h>
+#include <Localization/TextContext.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/TypeRegistry.h>
+#include <Platform/Fatal.h>
+#include <TestSupport/Test.h>
+#include <TextCatalog/StartupCulture.h>
+#include <TextCatalog/TextService.h>
+
+// 게임 미리보기 언어 시험이다(Docs/Design/Localization 8.4절 "구현(LZ3f3)"): ApplyPreviewCulture가
+// 빈 값은 원문, 있는 언어는 그 언어(Info), 쓸 수 없는 값(폴더 없음·태그 문법·catalog 문제)은
+// Warning 뒤 원문. TryoutTextProvider는 게임용 서비스가 있으면 그것을 범위로 설치하고 닫히면 앞
+// 공급자로 돌아가며, 없으면 지금 기본 공급자 그대로다. 설정 등록은 콘솔 영역 순서와 무관하고 기본은
+// 빈 값이다. 셸 Tryout이 세션 시작·Step을 그 범위로 감싸는 것은 Strata self-test Tryout 경로가
+// 지난다(Step 안쪽의 기본 공급자는 ST10e 게임 UI 때 본다).
+
+namespace shell_preview_text_tests_file {
+
+using namespace rocks;
+using namespace rocks::editor;
+using namespace rocks::editor::localizationtest;
+
+namespace {
+
+// 빈 ko 번역 파일이다(폴더가 있으면 그 언어를 고를 수 있다).
+constexpr StringView PreviewKoreanFile =
+    "{\n  format: 1,\n  culture: \"ko\",\n  domain: \"Game\",\n  texts: {\n  },\n}\n";
+// 같은 키를 다른 원문으로 정의한 두 원문 파일이다(catalog 문제 — AlreadyExists).
+constexpr StringView PreviewClashOneFile = "{\n  format: 1,\n  culture: \"en\",\n  domain: "
+                                           "\"One\",\n  texts: {\n    \"Game.Start\": { source: "
+                                           "\"Start\" },\n  },\n}\n";
+constexpr StringView PreviewClashTwoFile = "{\n  format: 1,\n  culture: \"en\",\n  domain: "
+                                           "\"Two\",\n  texts: {\n    \"Game.Start\": { source: "
+                                           "\"Begin\" },\n  },\n}\n";
+constexpr StringView PreviewWarningPrefix = "The preview culture";
+constexpr StringView PreviewChosenPrefix = "Tryout previews the culture";
+constexpr StringView PreviewSourceFailedPrefix = "The game preview text could not use";
+
+// Registry 문맥 ID다(시험 전용 고정 값).
+constexpr ContextId PreviewSettingContext{0x5052455649455743, 1};
+
+// 초기화한 설정 문맥 하나다. 소멸 순서: 문맥 → Registry → pool → 형식.
+struct PreviewSettingScene {
+    PreviewSettingScene() noexcept
+        : types(allocator), names(allocator),
+          objects(allocator, types, PreviewSettingContext, MakeOptions(names)) {
+        REQUIRE(names.Initialize());
+        auto made = UniquePtr<config::ConfigContext>::TryMake(allocator, allocator, objects,
+                                                              config::ConfigContextOptions{});
+        REQUIRE(made);
+        config = Move(made.Value());
+        REQUIRE(config->Initialize());
+    }
+
+    ~PreviewSettingScene() noexcept {
+        config = nullptr;
+        CHECK(objects.Shutdown(objects.OwnerAccess()));
+        CHECK(names.Shutdown());
+        CHECK(types.Shutdown());
+    }
+
+    static RegistryOptions MakeOptions(NamePool& pool) noexcept {
+        RegistryOptions options;
+        options.names = &pool;
+        return options;
+    }
+
+    SystemAllocator allocator;
+    TypeRegistry types;
+    NamePool names;
+    ObjectRegistry objects;
+    UniquePtr<config::ConfigContext> config;
+};
+
+// EditorFramework 범주의 미리보기 로그를 센다.
+class PreviewLogSink final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.category != "EditorFramework") {
+            return Result<void>::Success();
+        }
+
+        if (event.level == LogLevel::Warning &&
+            event.message.StartsWith(PreviewWarningPrefix, StringComparison::CaseSensitive)) {
+            ++warnings;
+        } else if (event.level == LogLevel::Info &&
+                   event.message.StartsWith(PreviewChosenPrefix, StringComparison::CaseSensitive)) {
+            ++chosen;
+        } else if (event.level == LogLevel::Error &&
+                   event.message.StartsWith(PreviewSourceFailedPrefix,
+                                            StringComparison::CaseSensitive)) {
+            ++errors;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 warnings = 0;
+    uint32 chosen = 0;
+    uint32 errors = 0;
+};
+
+// 미리보기 로그를 받는 수동 로그 시스템이다.
+struct PreviewLogs {
+    PreviewLogs() noexcept : logs(allocator, MakeConfig()) {
+        started = logs.AddSink(sink) && logs.Start();
+    }
+
+    static LogSystemConfig MakeConfig() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Trace;
+        return config;
+    }
+
+    void Pump() noexcept {
+        (void)logs.Pump();
+    }
+
+    SystemAllocator allocator;
+    PreviewLogSink sink;
+    LogSystem logs;
+    bool started = false;
+};
+
+// root 하나로 게임용 서비스를 만든다.
+UniquePtr<TextService> MakePreviewService(StringView root) noexcept {
+    const StringView roots[] = {root};
+    TextServiceDesc desc;
+    desc.roots = Span<const StringView>(roots);
+    auto made = TextService::Create(desc);
+    if (!made) {
+        platform::Fatal("The test preview text service could not be created");
+    }
+
+    return Move(made.Value());
+}
+
+} // namespace
+
+TEST(ShellPreviewText_AppliesTheSettingOrTheSource) {
+    ShellLocalizationRoot folder;
+    REQUIRE(folder.created);
+    REQUIRE(folder.MakeFolder("ko"));
+    REQUIRE(folder.Write("ko/Game.json5", PreviewKoreanFile));
+    UniquePtr<TextService> preview = MakePreviewService(folder.View());
+    PreviewLogs logs;
+    REQUIRE(logs.started);
+    LogInstallScope installed(logs.logs);
+
+    // 빈 값은 원문이다.
+    REQUIRE(ApplyPreviewCulture(*preview, ""));
+    logs.Pump();
+    CHECK(preview->Culture() == "en");
+    CHECK(logs.sink.chosen == 1);
+    CHECK(logs.sink.warnings == 0);
+
+    REQUIRE(ApplyPreviewCulture(*preview, "ko"));
+    logs.Pump();
+    CHECK(preview->Culture() == "ko");
+    CHECK(logs.sink.chosen == 2);
+    CHECK(logs.sink.warnings == 0);
+
+    // 폴더 없는 언어는 Warning 뒤 원문이다.
+    REQUIRE(ApplyPreviewCulture(*preview, "fr"));
+    logs.Pump();
+    CHECK(preview->Culture() == "en");
+    CHECK(logs.sink.warnings == 1);
+    CHECK(logs.sink.chosen == 3);
+
+    // 원문 태그를 명시한 값도 원문이고, 사슬로 고르는 ko-KR은 ko 폴더다.
+    REQUIRE(ApplyPreviewCulture(*preview, "en"));
+    logs.Pump();
+    CHECK(preview->Culture() == "en");
+    CHECK(logs.sink.warnings == 1);
+    CHECK(logs.sink.chosen == 4);
+    REQUIRE(ApplyPreviewCulture(*preview, "ko-KR"));
+    logs.Pump();
+    CHECK(preview->Culture() == "ko-KR");
+    CHECK(logs.sink.warnings == 1);
+    CHECK(logs.sink.chosen == 5);
+
+    // 태그 문법 오류도 Warning 뒤 원문이다.
+    REQUIRE(ApplyPreviewCulture(*preview, "not a tag"));
+    logs.Pump();
+    CHECK(preview->Culture() == "en");
+    CHECK(logs.sink.warnings == 2);
+    CHECK(logs.sink.errors == 0);
+}
+
+// 원문 파일끼리 같은 키를 다르게 정의하면(catalog 문제) ko는 Warning 뒤 원문이다. 원문 언어는
+// catalog를 읽지 않고 원문 문맥을 쓰므로 같은 문제로 실패하지 않는다.
+TEST(ShellPreviewText_CatalogProblemFallsBackToTheSource) {
+    ShellLocalizationRoot folder;
+    REQUIRE(folder.created);
+    REQUIRE(folder.MakeFolder("ko"));
+    REQUIRE(folder.Write("ko/Game.json5", PreviewKoreanFile));
+    REQUIRE(folder.MakeFolder("en"));
+    REQUIRE(folder.Write("en/One.json5", PreviewClashOneFile));
+    REQUIRE(folder.Write("en/Two.json5", PreviewClashTwoFile));
+    UniquePtr<TextService> preview = MakePreviewService(folder.View());
+    PreviewLogs logs;
+    REQUIRE(logs.started);
+    LogInstallScope installed(logs.logs);
+
+    REQUIRE(ApplyPreviewCulture(*preview, "ko"));
+    logs.Pump();
+    CHECK(logs.sink.warnings == 1);
+    CHECK(logs.sink.errors == 0);
+    CHECK(logs.sink.chosen == 1);
+    CHECK(preview->Culture() == "en");
+}
+
+TEST(ShellPreviewText_TryoutProviderScope) {
+    ShellLocalizationRoot folder;
+    REQUIRE(folder.created);
+    UniquePtr<TextService> editorUi = MakePreviewService(folder.View());
+    UniquePtr<TextService> preview = MakePreviewService(folder.View());
+    const TextContextProviderScope editorInstalled(editorUi.Get());
+
+    // 게임용 서비스가 없으면 지금 기본 공급자 그대로다.
+    CHECK(TryoutTextProvider(nullptr) == editorUi.Get());
+    {
+        const TextContextProviderScope tryout(TryoutTextProvider(preview.Get()));
+        CHECK(DefaultTextContextProvider() == preview.Get());
+    }
+
+    CHECK(DefaultTextContextProvider() == editorUi.Get());
+}
+
+// 설정 등록은 콘솔 영역 internationalization을 누가 먼저 더했든 된다(TextCatalog 등록과 순서
+// 무관). 기본은 빈 값이고 대입·Sync 뒤 새 값을 읽는다.
+TEST(ShellPreviewText_SettingRegistersInEitherOrder) {
+    {
+        PreviewSettingScene scene;
+        // TextCatalog가 먼저 영역을 더한 꼴이다.
+        REQUIRE(scene.config->RegisterConsoleRegion(CultureSettingRegion));
+        REQUIRE(RegisterPreviewCultureSetting(*scene.config));
+        REQUIRE(scene.config->Sync());
+        const cvar::SnapshotBinding bound{scene.config->Acquire()};
+        CHECK(ReadPreviewCultureSetting().IsEmpty());
+    }
+
+    PreviewSettingScene scene;
+    REQUIRE(RegisterPreviewCultureSetting(*scene.config));
+    // 뒤에 오는 TextCatalog 등록은 영역 AlreadyExists를 받아 그대로 쓴다.
+    auto again = scene.config->RegisterConsoleRegion(CultureSettingRegion);
+    CHECK(!again && again.Error() == ErrorCode::AlreadyExists);
+    REQUIRE(scene.config->AddAssignment(config::ConfigLayer::Console, "preview",
+                                        PreviewCultureSettingName, "ko"));
+    REQUIRE(scene.config->Sync());
+    const cvar::SnapshotBinding bound{scene.config->Acquire()};
+    CHECK(ReadPreviewCultureSetting() == "ko");
+}
+
+} // namespace shell_preview_text_tests_file

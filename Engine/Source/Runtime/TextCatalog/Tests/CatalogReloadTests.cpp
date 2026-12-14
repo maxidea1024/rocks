@@ -529,6 +529,65 @@ TEST(TextServiceWatch_HostConfigWiring) {
     CHECK(ShowWith(service.Acquire(), "Edit.Copy", "Copy").View() == "복사됨");
 }
 
+// 게임 미리보기 역할(8.4절 LZ3f3)은 엔진·프로젝트 루트를 읽고 원문 언어로 시작한다. 명령줄·설정
+// 언어를 고르지 않고 설정 internationalization.culture도 따르지 않는다(설정 Sync 뒤에도 원문).
+// 감시는 UI 역할과 같이 걸린다(개발 빌드).
+TEST(TextServiceWatch_GamePreviewRole) {
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    SystemAllocator allocator;
+    StringBuilder<1024> engineEntries(allocator);
+    AppendAcceptedEntry(engineEntries, "Edit.Copy", "복사", "Copy");
+    StringBuilder<1024> projectEntries(allocator);
+    AppendAcceptedEntry(projectEntries, "Game.Start", "시작", "Start");
+    REQUIRE(WriteCatalog(folder, "Engine/Content/Localization", "en", "en", "Edit",
+                         "    \"Edit.Copy\": { source: \"Copy\" },\n"));
+    REQUIRE(WriteCatalog(folder, "Engine/Content/Localization", "ko", "ko", "Edit",
+                         engineEntries.View()));
+    REQUIRE(WriteCatalog(folder, "Project/Content/Localization", "en", "en", "Game",
+                         "    \"Game.Start\": { source: \"Start\" },\n"));
+    REQUIRE(WriteCatalog(folder, "Project/Content/Localization", "ko", "ko", "Game",
+                         projectEntries.View()));
+    const String engine = CatalogRootPath(folder, "Engine");
+    const String project = CatalogRootPath(folder, "Project");
+    ConfigFixture fixture(DevelopmentRules());
+    config::ConfigContext& settings = fixture.Context();
+    REQUIRE(textcatalog::RegisterTextCatalogSettings(settings));
+    REQUIRE(settings.Sync());
+    const StringView arguments[] = {"--culture=ko"};
+    HostTextServiceDesc desc;
+    desc.role = HostTextServiceRole::GamePreview;
+    desc.engineDir = engine.View();
+    desc.projectDir = project.View();
+    desc.arguments = Span<const StringView>(arguments);
+    desc.setting = "ko";
+    desc.useOsLanguages = false;
+    desc.config = &settings;
+    auto started = StartHostTextService(desc);
+    REQUIRE(started);
+    TextService& service = *started.Value();
+    CHECK(service.Culture() == "en");
+    CHECK(ShowWith(service.Acquire(), "Game.Start", "Start").View() == "Start");
+
+    // 설정을 바꿔도 따르지 않는다(따르기가 걸려 있지 않아 지금 걸 수 있다).
+    REQUIRE(
+        settings.AddAssignment(config::ConfigLayer::Console, "korean", CultureSettingName, "ko"));
+    REQUIRE(settings.Sync());
+    CHECK(service.Culture() == "en");
+    CHECK(service.FollowCultureSetting(settings, false));
+
+    // 언어는 셸이 고른다. 프로젝트와 엔진 번역이 함께 보인다.
+    REQUIRE(service.SetCulture("ko"));
+    CHECK(ShowWith(service.Acquire(), "Game.Start", "Start").View() == "시작");
+    CHECK(ShowWith(service.Acquire(), "Edit.Copy", "Copy").View() == "복사");
+    if (IsReleaseBuild) {
+        return;
+    }
+
+    CHECK(service.ReloadAtConfigSync(settings).Error() == ErrorCode::AlreadyExists);
+    CHECK(service.StartWatching().Error() == ErrorCode::AlreadyExists);
+}
+
 // 설정 internationalization.culture가 Sync에서 바뀌면 같은 고르기 규칙으로 다시 고른다(LZ3f2):
 // 빈 Sync와 다른 설정만 바뀐 Sync는 게시 없음, ko로 바꾸면 ko, 고르기 실패(catalog 같은 키 다른
 // 원문)는 Error 뒤 지금 언어 유지, 없는 언어 fr은 Warning 뒤 원문, 대입을 빼면(빈 값) 비웠다는 Info

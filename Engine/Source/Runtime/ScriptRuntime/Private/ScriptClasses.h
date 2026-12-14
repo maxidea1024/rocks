@@ -225,6 +225,12 @@ struct ScriptClassRecord {
     Array<const ScriptEventRecord*> chainEvents;
     Array<RuntimeEventOps> eventOps;
     sparks::VmInitialValues initial;
+    // TypeRegistry에 넘긴 등록 입력이다(R2 reload의 되돌리기가 다시 넘긴다 — 28장 32.8절: 등록
+    // 사본은 객체 밖 필드 칸을 dispatcher로 채워 다시 넘길 수 없다). 배열은 이 기록의 것이고, 기반
+    // schema에서 온 span은 이 클래스 revision이 의존으로 쥔 기반 revision 레코드를 가리킨다(합류한
+    // 기록은 비었다).
+    TypeSchema registeredSchema;
+    RuntimeTypeOps registeredOps;
 };
 
 // 클래스 등록·instance hook·객체 밖 함수표의 구현이다(ScriptRuntime의 friend — ScriptClasses.cpp).
@@ -282,6 +288,53 @@ void AcquireScriptStructSelfLeases(TypeRegistry& types, ScriptStructRecord& reco
 // 같으면 TypeSchema·캡처·이벤트 기록이 같다(R1 — 본문만 다르다). 실패는 할당 실패다.
 Result<void> RegistrationSignature(const sparks::BytecodeModule& module,
                                    Array<uint8>& out) noexcept;
+
+// R2 reload가 준비한 클래스 하나다(28장 32.7절 b-D4 — 클래스 등록의 준비 모드가 만든다). schema·
+// ops는 record의 배열을 가리킨다(record는 따로 할당돼 옮겨도 주소가 그대로다).
+struct ScriptStagedClass {
+    UniquePtr<ScriptClassRecord> record;
+    // 바꿀 지금 기록(새 클래스면 null)과 그 revision의 lease(되돌리기의 옛 schema·ops)다.
+    ScriptClassRecord* previous = nullptr;
+    TypeLease previousLease;
+    TypeSchema schema;
+    RuntimeTypeOps ops;
+    // 적용이 받은 token과 TypeRegistry에 등록했는지다.
+    TypeRegistrationToken token{};
+    bool registered = false;
+};
+
+struct ScriptRevisionStage {
+    explicit ScriptRevisionStage(Allocator& allocator) noexcept : classes(allocator) {
+    }
+
+    // 준비한 클래스 중 id의 것이다(없으면 null — 파생이 기반의 새 schema를 쓴다).
+    ScriptStagedClass* Find(TypeId id) noexcept {
+        for (ScriptStagedClass& staged : classes) {
+            if (staged.record->id == id) {
+                return &staged;
+            }
+        }
+
+        return nullptr;
+    }
+
+    Array<ScriptStagedClass> classes;
+};
+
+// linked 모듈 classIndex 클래스의 새 기록·TypeSchema·RuntimeTypeOps를 stage에 더한다(등록 본문의
+// 준비 모드 — TypeRegistry 등록·초기값 캡처·소유 component 초안 대조를 하지 않는다, 기반이 stage에
+// 있으면 그 schema를 쓴다). 지금 기록이 있으면 그 공유 번호를, 없으면(새 클래스) 공유 번호를 새로
+// 잡는다(놓기는 DiscardStagedClass). 실패: 등록과 같은 거부(reason), 할당 실패.
+Result<void> StageScriptClass(ScriptRuntime& runtime, const sparks::VmLinkedModule& linked,
+                              uint32 classIndex, ScriptRevisionStage& stage,
+                              StringBuilderBase& reason) noexcept;
+
+// 준비한 새 클래스의 공유 번호를 놓는다(지금 기록을 바꾸는 준비는 할 일이 없다).
+void DiscardStagedClass(ScriptRuntime& runtime, ScriptStagedClass& staged) noexcept;
+
+// 모듈 클래스의 등록 순서(같은 모듈 기반·소유 component 대상이 먼저)다.
+Result<void> ScriptClassOrder(const sparks::BytecodeModule& bytecode, Array<uint32>& order,
+                              StringBuilderBase& reason) noexcept;
 
 // 정규 key 이름(`owner.member`)을 runtime key 저장소에서 찾거나 더한다(같은 글자는 하나 — 17.6절,
 // 18절 e2-D2). 등록 때만 부른다(선형 탐색). 실패는 할당 실패다.

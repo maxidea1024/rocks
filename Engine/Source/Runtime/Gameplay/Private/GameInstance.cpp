@@ -18,6 +18,7 @@
 #include <Gameplay/PlayerController.h>
 #include <Gameplay/LocalPlayer.generated.h>
 #include <InputActions/ActionNameDictionaryBuilder.h>
+#include <Object/ClassRef.h>
 #include <Platform/File.h>
 #include <Platform/Fatal.h>
 #include <World/DiagnosticText.h>
@@ -134,8 +135,8 @@ Result<ObjectHandle> GameInstance::CreateLocalPlayer(int32 controllerId,
         }
     }
 
-    const TypeId type = config_->localPlayerType != TypeId{} ? config_->localPlayerType
-                                                             : ObjectTypeIdOf<LocalPlayer>();
+    const TypeId type = services_->localPlayerType != TypeId{} ? services_->localPlayerType
+                                                               : ObjectTypeIdOf<LocalPlayer>();
     auto created = objects.NewObject<LocalPlayer>(objects.OwnerAccess(), type);
     if (!created) {
         return Result<ObjectHandle>::Failure(created.Error());
@@ -576,9 +577,9 @@ Result<void> GameInstance::SpawnDirector(World& world, const MapDesc& map,
 
     // 타입 우선순위: 맵 → 프로젝트 기본 → GameDirector, 마지막에 GameInstance override.
     stage = "Director";
-    TypeId type = map.directorType != TypeId{}               ? map.directorType
-                  : config_->defaultDirectorType != TypeId{} ? config_->defaultDirectorType
-                                                             : ObjectTypeIdOf<GameDirector>();
+    TypeId type = map.directorType != TypeId{}                 ? map.directorType
+                  : services_->defaultDirectorType != TypeId{} ? services_->defaultDirectorType
+                                                               : ObjectTypeIdOf<GameDirector>();
     type = OverrideDirectorType(type);
     auto derived = engine_->Types().IsA(type, ObjectTypeIdOf<GameDirector>());
     if (!derived || !derived.Value()) {
@@ -611,6 +612,83 @@ Result<void> GameInstance::SpawnDirector(World& world, const MapDesc& map,
     return world.FinishSpawning(spawned.Value());
 }
 
+namespace {
+
+const char* ClassTextFailureReason(ClassReferenceTextFailure why) noexcept {
+    switch (why) {
+    case ClassReferenceTextFailure::NotATypeName:
+        return "not a type tool name or TypeId";
+    case ClassReferenceTextFailure::UnknownClass:
+        return "no such class is registered";
+    case ClassReferenceTextFailure::NotAClass:
+        return "not a class";
+    case ClassReferenceTextFailure::NotDerived:
+        return "not derived from the expected base class";
+    case ClassReferenceTextFailure::None:
+        break;
+    }
+
+    return "the type registry refused the lookup";
+}
+
+// 설정 클래스 하나(TypeId 칸 type·이름 칸 name — 40장 ERD133)를 정한다. 이름이 비면 type 그대로,
+// 둘 다 차 있으면 InvalidArgument, 이름은 base 아래 클래스로 해석한다(`none`은 빈 값 — 기본
+// 클래스). 실패는 Error 로그 한 줄(칸·값·이유)과 그 오류다(ERD134 — 기본 클래스로 대신하지 않는다).
+Result<TypeId> ResolveConfigClass(TypeRegistry& types, TypeId type, StringView name, TypeId base,
+                                  const char* field) noexcept {
+    if (name.IsEmpty()) {
+        return Result<TypeId>::Success(type);
+    }
+
+    if (type != TypeId{}) {
+        Log::Error(LogGameplay,
+                   "GameInstanceConfig sets both the {Field} TypeId and class name ('{Name}'); "
+                   "set only one",
+                   field, name);
+        return Result<TypeId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ClassReferenceTextFailure why = ClassReferenceTextFailure::None;
+    auto parsed = ParseClassReferenceText(types, name, base, &why);
+    if (!parsed) {
+        Log::Error(LogGameplay,
+                   "The {Field} class '{Name}' could not be resolved: {Reason} ({Error})", field,
+                   name, ClassTextFailureReason(why), ErrorCodeName(parsed.Error()));
+    }
+
+    return parsed;
+}
+
+// 세 설정 클래스를 정해 services에 둔다(GameInstance 생성 전 — 실패하면 아무것도 만들지 않았다).
+Result<void> ResolveConfigClasses(TypeRegistry& types, const GameInstanceConfig& config,
+                                  detail::GameInstanceServices& services) noexcept {
+    auto instance = ResolveConfigClass(types, config.gameInstanceType, config.gameInstanceClass,
+                                       ObjectTypeIdOf<GameInstance>(), "gameInstance");
+    if (!instance) {
+        return Result<void>::Failure(instance.Error());
+    }
+
+    auto player = ResolveConfigClass(types, config.localPlayerType, config.localPlayerClass,
+                                     ObjectTypeIdOf<LocalPlayer>(), "localPlayer");
+    if (!player) {
+        return Result<void>::Failure(player.Error());
+    }
+
+    auto director =
+        ResolveConfigClass(types, config.defaultDirectorType, config.defaultDirectorClass,
+                           ObjectTypeIdOf<GameDirector>(), "defaultDirector");
+    if (!director) {
+        return Result<void>::Failure(director.Error());
+    }
+
+    services.gameInstanceType = instance.Value();
+    services.localPlayerType = player.Value();
+    services.defaultDirectorType = director.Value();
+    return Result<void>::Success();
+}
+
+} // namespace
+
 GameInstanceClient::GameInstanceClient(Allocator& allocator,
                                        const GameInstanceConfig& config) noexcept
     : config_(config), services_(allocator) {
@@ -625,6 +703,12 @@ GameInstanceClient::~GameInstanceClient() {
 Result<void> GameInstanceClient::OnEngineStart(Engine& engine) noexcept {
     engine_ = &engine;
     services_.engine = &engine;
+    // 설정의 클래스(TypeId 칸 또는 이름 칸 — 40장 ERD133)를 엔진 TypeRegistry로 정한다.
+    if (auto resolved = ResolveConfigClasses(engine.Types(), config_, services_); !resolved) {
+        engine_ = nullptr;
+        return resolved;
+    }
+
     // OnEngineTick이 input.*를 읽으므로 설정 문맥에 등록돼 있게 한다(호스트는 모듈
     // RegisterSettings가 이미 했다 — 멱등. 시험처럼 직접 만든 문맥도 읽을 수 있게).
     if (config::ConfigContext* settings = engine.Settings(); settings != nullptr) {
@@ -664,8 +748,8 @@ Result<void> GameInstanceClient::OnEngineStart(Engine& engine) noexcept {
     }
 
     ObjectRegistry& objects = engine.Objects();
-    const TypeId type = config_.gameInstanceType != TypeId{} ? config_.gameInstanceType
-                                                             : ObjectTypeIdOf<GameInstance>();
+    const TypeId type = services_.gameInstanceType != TypeId{} ? services_.gameInstanceType
+                                                               : ObjectTypeIdOf<GameInstance>();
     // 1) GameInstance 생성.
     auto created = objects.NewObject<GameInstance>(objects.OwnerAccess(), type);
     if (!created) {
