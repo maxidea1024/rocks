@@ -953,6 +953,7 @@ id<MTLRenderCommandEncoder> MetalDevice::PrepareDraw(bool indexed) noexcept {
                slopeScale:pipeline->depthBiasSlope
                     clamp:pipeline->depthBiasClamp];
     [encoder setDepthClipMode:pipeline->depthClamp ? MTLDepthClipModeClamp : MTLDepthClipModeClip];
+    [encoder setTriangleFillMode:pipeline->fill];
     [encoder setViewport:viewport_];
     // scissor는 대상 안이어야 한다(Metal 검증).
     MTLScissorRect scissor = scissor_;
