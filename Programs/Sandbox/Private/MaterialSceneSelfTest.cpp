@@ -5564,6 +5564,9 @@ void RunVolumetricFogScene(graphics::Device& device, Allocator& allocator,
     desc.shadows.maxResolution = TestShadowMaxResolution;
     desc.shadows.fadeResolution = TestShadowFadeResolution;
     desc.volumetricFog.conservativeDepth = mode != VolumetricFogSceneMode::NoConservativeDepth;
+    desc.volumetricFog.filteringQuality = mode == VolumetricFogSceneMode::Bicubic    ? 1u
+                                          : mode == VolumetricFogSceneMode::Tricubic ? 2u
+                                                                                     : 0u;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
     gpuDesc.screenSpaceReflectionQuality = 0;
@@ -14607,12 +14610,17 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 VolumetricFogSceneReadback fogRuns[] = {
                     VolumetricFogSceneReadback(allocator), VolumetricFogSceneReadback(allocator),
                     VolumetricFogSceneReadback(allocator), VolumetricFogSceneReadback(allocator),
+                    VolumetricFogSceneReadback(allocator), VolumetricFogSceneReadback(allocator),
                     VolumetricFogSceneReadback(allocator)};
                 const VolumetricFogSceneMode fogModes[] = {
-                    VolumetricFogSceneMode::On, VolumetricFogSceneMode::Off,
-                    VolumetricFogSceneMode::Cut, VolumetricFogSceneMode::NoConservativeDepth,
-                    VolumetricFogSceneMode::LightFunction};
-                for (uint32 index = 0; index < 5; ++index) {
+                    VolumetricFogSceneMode::On,
+                    VolumetricFogSceneMode::Off,
+                    VolumetricFogSceneMode::Cut,
+                    VolumetricFogSceneMode::NoConservativeDepth,
+                    VolumetricFogSceneMode::LightFunction,
+                    VolumetricFogSceneMode::Bicubic,
+                    VolumetricFogSceneMode::Tricubic};
+                for (uint32 index = 0; index < 7; ++index) {
                     RunVolumetricFogScene(device, allocator, handles, *resources.Shaders(),
                                           *resources.ProjectShaders(),
                                           cooked.Host().SharedConstantSlots(), content, cube, plane,
@@ -14624,6 +14632,8 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckVolumetricFogTemporal(fogRuns[0], fogRuns[2], fogRuns[3], &Check);
                 // 광원 함수(40.5d절 VF4).
                 CheckVolumetricFogLightFunction(fogRuns[0], fogRuns[4], &Check);
+                // 적분 결과 필터(43.5g절 BW6a).
+                CheckVolumetricFogFiltering(fogRuns[0], fogRuns[5], fogRuns[6], &Check);
             }
 
             // 장면 Z(view 출력 대상 — 41.6a절 RS14a): 전체·분할·지우기.

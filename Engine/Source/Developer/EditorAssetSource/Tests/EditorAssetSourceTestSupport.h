@@ -252,6 +252,37 @@ struct SourceScene {
         return project.files.Has(relative) || project.files.AddDirectory(relative);
     }
 
+    // Content 아래 relative에 T 대표 에셋 하나(id, 태그)의 패키지를 더한다(색인은 Reindex로 다시
+    // 만든다).
+    template <class T>
+    bool AddAsset(StringView relative, uint64 id, Span<const PackageTagInput> tags) noexcept {
+        RootRef<Package> package;
+        ObjectRegistry& registry = *env.source;
+        const ObjectHandle asset = MakeAsset<T>(registry, id, package);
+        auto written = WritePackageTags(env.allocator, tags);
+        if (asset.IsNull() || !written) {
+            return false;
+        }
+
+        PackageWriteOptions options = EditorOptions();
+        options.tags = written.Value().View();
+        const Array<uint8> bytes = Write(env.allocator, registry, package.Handle(), options);
+        return !bytes.IsEmpty() && project.files.AddFile(relative, bytes.View());
+    }
+
+    // PrimaryAsset 규칙 하나(type, 디렉터리 하나)를 쿠킹 설정에 더한다(원천 Initialize 전에).
+    bool AddPrimaryRule(StringView type, StringView directory) noexcept {
+        PrimaryAssetRule rule(env.allocator);
+        String path(env.allocator);
+        return rule.type.TryAssign(type) && path.TryAssign(directory) &&
+               rule.directories.TryPushBack(Move(path)) &&
+               project.settings.primaryAssets.TryPushBack(Move(rule));
+    }
+
+    bool Reindex() noexcept {
+        return static_cast<bool>(project.index.Rebuild(project.files, ProjectScene::ReadOptions()));
+    }
+
     bool WriteRecord(Span<const uint8> bytes, MemoryFault fault = MemoryFault::None) noexcept {
         project.files.Remove(SourceRecord);
         return EnsureDirectory("Saved/EditorCooked") && EnsureDirectory(SourceRoot) &&

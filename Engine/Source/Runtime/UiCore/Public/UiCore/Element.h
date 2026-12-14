@@ -194,6 +194,11 @@ public:
     // child가 이 요소가 품은 팝업 층인지다(팝업 호스트 Overlay가 답한다). 창 영역 판정이 팝업 위
     // 지점을 크기 조절 가장자리보다 앞세울 때 쓴다(input::WindowRegion::Popup).
     virtual bool IsHostedPopupLayer(const Element& child) const noexcept;
+    // child가 이 요소가 품은 팝업 층이면 그 층을 연 요소(PopupRequest::anchor)다. 아니거나 연
+    // 요소가 이미 해제됐으면 빈 포인터다. 누름 경로가 팝업 층에서 연 요소로 건너갈 때 쓴다
+    // (Application 누름 관찰자 — Docs/Design/UiToolkit 20.15절). 팝업 층을 품는 호스트는
+    // 재정의한다.
+    virtual SharedPtr<Element> HostedPopupOwner(const Element& child) const noexcept;
     // 이 요소가 품은 팝업 층 중 메뉴로 세는 층(PopupRequest::countsAsMenu)이 열려 있는지다.
     // Application::HasOpenPopups가 쓴다. 팝업 층을 품는 호스트(AttachPopupLayer로 층을 받는 요소 —
     // 지금은 Overlay)는 반드시 재정의한다.

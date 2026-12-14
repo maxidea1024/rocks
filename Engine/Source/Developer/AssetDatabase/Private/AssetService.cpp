@@ -1351,8 +1351,8 @@ Result<void> AssetService::Duplicate(const AssetDatabaseLock& lock,
         return assigned;
     }
 
-    if (auto duplicated =
-            set_.Duplicate(id, to.Value(), newId, request.remap, lock, warnings, failure);
+    if (auto duplicated = set_.Duplicate(id, to.Value(), newId, request.remap, lock, warnings,
+                                         failure, request.group);
         !duplicated) {
         return duplicated;
     }

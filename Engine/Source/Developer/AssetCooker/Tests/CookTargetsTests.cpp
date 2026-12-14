@@ -550,6 +550,29 @@ TEST(CookTargets_MissingAndDuplicates) {
         {C::CorruptPackage, false, 94, 0, 0},      {C::CorruptPackage, false, 94, 0, 0},
         {C::CorruptPackage, false, 94, 0, 0},      {C::CorruptPackage, false, 94, 0, 0}};
     CHECK(SameDiagnostics(out.diagnostics, hardOnly));
+
+    // bundle 태그 helper: 틀린 태그(빈 이름·AssetId 아님·null·대문자)가 있으면 유효하지 않고,
+    // 모으기는 틀린 태그를 건너뛴 대상 계산의 bundle과 같다. 태그 없는 항목은 유효하고 bundle이
+    // 없다.
+    auto tagged = scene.index.FindById(FixedId(94));
+    auto plain = scene.index.FindById(FixedId(LevelId));
+    REQUIRE(tagged && plain);
+    CHECK(!CookBundleTagsValid(*tagged.Value()));
+    CHECK(CookBundleTagsValid(*plain.Value()));
+    Array<CookTargetBundle> collected(env.allocator);
+    REQUIRE(CollectCookBundles(env.allocator, *tagged.Value(), collected));
+    REQUIRE(collected.Size() == 3);
+    CHECK(collected[0].name.View() == "Dup" && collected[1].name.View() == "Ok" &&
+          collected[2].name.View() == "Y");
+    CHECK(SameIds(collected[0].members, dupMembers) && SameIds(collected[1].members, okMembers) &&
+          SameIds(collected[2].members, yMembers));
+    // 비어 있지 않은 out은 InvalidArgument다.
+    auto again = CollectCookBundles(env.allocator, *tagged.Value(), collected);
+    REQUIRE(!again);
+    CHECK(again.Error() == ErrorCode::InvalidArgument);
+    Array<CookTargetBundle> none(env.allocator);
+    REQUIRE(CollectCookBundles(env.allocator, *plain.Value(), none));
+    CHECK(none.IsEmpty());
 }
 
 // 부분 쿠킹: 인자 경로가 뿌리다(없는 경로는 오류 InvalidPath, NeverCook은 경고). 인자 뿌리와 역방향
@@ -842,6 +865,24 @@ TEST(CookTargets_JudgementHelpers) {
     CookTargetSet out(env.allocator);
     REQUIRE(ComputeCookTargets(env.allocator, scene.Request(), out));
     CHECK(HelperMatchesPrimary(scene, out));
+    // 맞는 bundle 태그만 있으면 유효하고, 모으기는 대상 계산의 bundle(한 bundle에 구성원 둘)과
+    // 같다.
+    auto levelEntry = scene.index.FindById(FixedId(LevelId));
+    const CookTarget* levelTarget = TargetOf(out, LevelId);
+    REQUIRE(levelEntry && levelTarget != nullptr && levelTarget->bundles.Size() == 2);
+    CHECK(CookBundleTagsValid(*levelEntry.Value()));
+    Array<CookTargetBundle> levelBundles(env.allocator);
+    REQUIRE(CollectCookBundles(env.allocator, *levelEntry.Value(), levelBundles));
+    REQUIRE(levelBundles.Size() == 2);
+    for (usize at = 0; at < 2; ++at) {
+        CHECK(levelBundles[at].name.View() == levelTarget->bundles[at].name.View());
+        CHECK(levelBundles[at].members.Size() == levelTarget->bundles[at].members.Size());
+        for (usize member = 0; member < levelBundles[at].members.Size(); ++member) {
+            CHECK(levelBundles[at].members[member] == levelTarget->bundles[at].members[member]);
+        }
+    }
+
+    CHECK(levelBundles[1].members.Size() == 2);
     TypeRegistry& types = *scene.Request().types;
     // 규칙 디렉터리 밖(Unused/Z)은 대상이 아니고 PrimaryAsset도 아니다.
     auto unused = scene.index.FindById(FixedId(ZId));
@@ -906,6 +947,23 @@ TEST(CookTargets_JudgementHelpers) {
     auto both = IsCookPrimaryAsset(env.allocator, types, scene.settings, *level.Value());
     REQUIRE(both);
     CHECK(both.Value());
+    // 판정기 상태: Initialize 전 Judge와 성공 뒤 재Initialize는 InvalidArgument다. 실패한
+    // Initialize는 비우고 다시 부를 수 있다.
+    CookPrimaryAssetJudge judge(env.allocator);
+    auto early = judge.Judge(*level.Value());
+    REQUIRE(!early);
+    CHECK(early.Error() == ErrorCode::InvalidArgument);
+    CookSettings rejected(env.allocator);
+    REQUIRE(AddRule(rejected, "TestAsset", maps));
+    REQUIRE(AddRule(rejected, "NoSuchAssetType", maps));
+    CHECK(judge.Initialize(types, rejected).Error() == ErrorCode::InvalidArgument);
+    CHECK(judge.Judge(*level.Value()).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(judge.Initialize(types, scene.settings));
+    CHECK(judge.Initialize(types, scene.settings).Error() == ErrorCode::InvalidArgument);
+    auto judged = judge.Judge(*level.Value());
+    auto judgedUnused = judge.Judge(*unused.Value());
+    REQUIRE(judged && judgedUnused);
+    CHECK(judged.Value() && !judgedUnused.Value());
 
     // IsCookEditorOnlyType.
     CookScene tools(env);

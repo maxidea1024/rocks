@@ -299,7 +299,8 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
         }
 
         // R3 모양(기반·소유 component)은 instance가 있으면 재생성이 필요하다(32.42절 c4b-D2 —
-        // 기반 변경은 조건이 맞으면 재생성 집합에 넣는다, 소유 component 구성은 EI6c5).
+        // 기반 변경은 조건이 맞으면 재생성 집합에 넣는다). 소유 component 구성 변경은 엔진
+        // subobject 표 변경이라 등록 뒤 배치 검사가 집합에 넣는다(32.47절 c5-D1 — 같으면 제자리).
         const usize live = liveOf(old, nullptr);
         if (live != 0 && !R2SameBase(*old, fresh)) {
             if (const char* gap = regenerationGap(); gap != nullptr) {
@@ -310,10 +311,6 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
             if (!rebased.TryPushBack(old)) {
                 return Out::Failure(ErrorCode::OutOfMemory);
             }
-        }
-
-        if (live != 0 && (!old->owned.IsEmpty() || !fresh.owned.IsEmpty())) {
-            return outOfScope("owns components; that needs an R3 reload (EI6c)", live);
         }
 
         ++report.typeRevisions;
@@ -481,26 +478,68 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
         const InstanceState* state = instances_.Find(key);
         return state != nullptr && state->regenerating;
     };
-    // instance 하나를 재생성 집합에 더한다(이미 있으면 그대로).
-    const auto regenerate = [&](uint64 key, InstanceState& state) noexcept {
+    // instance 하나를 재생성 집합에 더한다(이미 있으면 그대로). 선언 subobject면 그 뿌리(소유
+    // Actor)를 선언 subobject 부분과 함께 넣는다(32.47절 c5-D2·c5-D3).
+    const auto regenerate = [&](uint64 key, InstanceState& state) noexcept -> ErrorCode {
         if (state.regenerating) {
-            return true;
+            return ErrorCode::None;
         }
 
-        detail::ScriptRegenerationItem item(*allocator_);
-        item.vm = key;
-        item.old = state.object;
-        item.record = state.record;
-        if (!regeneration->items.TryPushBack(Move(item))) {
-            return false;
+        auto found = RegenerationRoot(state.object);
+        if (!found) {
+            reason.AppendFormat("Sparks class '{}': the owner of an object to regenerate could not "
+                                "be found ({})",
+                                state.record->name.View(), ErrorCodeName(found.Error()));
+            return found.Error();
         }
 
-        state.regenerating = true;
-        return true;
+        uint64 rootKey = key;
+        InstanceState* root = &state;
+        if (found.Value() != state.object) {
+            auto encoded = host_.ToVm(found.Value());
+            root = encoded ? instances_.Find(encoded.Value()) : nullptr;
+            if (root == nullptr) {
+                reason.AppendFormat("Sparks class '{}' has objects owned by an object that is not "
+                                    "a Sparks object of this runtime; regenerating them is not "
+                                    "supported",
+                                    state.record->name.View());
+                return ErrorCode::Unsupported;
+            }
+
+            rootKey = encoded.Value();
+        }
+
+        if (!root->regenerating) {
+            detail::ScriptRegenerationItem item(*allocator_);
+            item.vm = rootKey;
+            item.old = root->object;
+            item.record = root->record;
+            root->regenerating = true;
+            const Result<void> listed = ListRegenerationParts(item);
+            if (!regeneration->items.TryPushBack(Move(item))) {
+                root->regenerating = false;
+                return ErrorCode::OutOfMemory;
+            }
+
+            if (!listed) {
+                return listed.Error();
+            }
+        }
+
+        // 선언 subobject인데 뿌리의 부분 목록에 없다(소유 필드를 비웠다 — 파괴 중).
+        if (!state.regenerating) {
+            reason.AppendFormat("Sparks class '{}' has an object that is not listed among the "
+                                "declared components of its owner; regenerating it is not "
+                                "supported",
+                                state.record->name.View());
+            return ErrorCode::Unsupported;
+        }
+
+        return ErrorCode::None;
     };
     Array<uint32> leaving(*allocator_);
     if (!rebased.IsEmpty()) {
-        bool listed = true;
+        ErrorCode listed = ErrorCode::None;
         instances_.ForEach([&](const uint64& key, InstanceState& state) noexcept {
             bool hit = false;
             for (const detail::ScriptClassRecord* chain = state.record; chain != nullptr;
@@ -510,13 +549,15 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
                 }
             }
 
-            if (hit) {
-                listed = listed && regenerate(key, state) &&
-                         static_cast<bool>(leaving.TryPushBack(session_.Find(key)));
+            if (hit && listed == ErrorCode::None) {
+                listed = regenerate(key, state);
+                if (listed == ErrorCode::None && !leaving.TryPushBack(session_.Find(key))) {
+                    listed = ErrorCode::OutOfMemory;
+                }
             }
         });
-        if (!listed) {
-            return refuse(ErrorCode::OutOfMemory);
+        if (listed != ErrorCode::None) {
+            return refuse(listed);
         }
     }
 
@@ -717,16 +758,16 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
             }
 
             if (!sameLayout) {
-                bool listed = true;
+                ErrorCode listed = ErrorCode::None;
                 instances_.ForEach([&](const uint64& key, InstanceState& state) noexcept {
-                    if (state.record == staged.previous) {
-                        listed = listed && regenerate(key, state);
+                    if (state.record == staged.previous && listed == ErrorCode::None) {
+                        listed = regenerate(key, state);
                     }
                 });
-                if (!listed) {
+                if (listed != ErrorCode::None) {
                     lease.Value().Reset();
                     undoTypes();
-                    return ErrorCode::OutOfMemory;
+                    return listed;
                 }
             }
 

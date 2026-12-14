@@ -125,6 +125,12 @@ void ReloadLogRegeneration(const ScriptReloadReport& report) noexcept {
               "not kept",
               report.regenerated, report.regenerationLost, values.moved, values.converted,
               values.lost, values.held);
+    if (report.regeneratedParts != 0 || report.regenerationDroppedParts != 0) {
+        Log::Info(LogScriptReload,
+                  "Sparks reload carried {Parts} declared components to the regenerated objects "
+                  "({Dropped} dropped)",
+                  report.regeneratedParts, report.regenerationDroppedParts);
+    }
 }
 
 void ReloadAddReport(ScriptReloadReport& total, const ScriptReloadReport& part) noexcept {
@@ -155,6 +161,8 @@ void ReloadAddReport(ScriptReloadReport& total, const ScriptReloadReport& part) 
 
     total.regenerated += part.regenerated;
     total.regenerationLost += part.regenerationLost;
+    total.regeneratedParts += part.regeneratedParts;
+    total.regenerationDroppedParts += part.regenerationDroppedParts;
     sparks::VmRestoreReport& values = total.regenerationValues;
     values.moved += part.regenerationValues.moved;
     values.converted += part.regenerationValues.converted;

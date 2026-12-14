@@ -117,8 +117,7 @@ public:
     }
 
     Result<AssetId> SubstituteSoftReference(const SoftReferenceInfo& info) noexcept override {
-        const bool self = !rewrite_.from.IsNull() && info.asset == rewrite_.from;
-        return Result<AssetId>::Success(self ? rewrite_.to : info.asset);
+        return Result<AssetId>::Success(RemapPackageAssetId(rewrite_.table, info.asset));
     }
 
     Result<void> CollectSoftReference(const SoftReferenceInfo& info) noexcept override {

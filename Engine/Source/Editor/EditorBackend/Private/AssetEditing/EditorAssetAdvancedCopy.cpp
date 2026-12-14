@@ -1,5 +1,6 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <AssetRuntime/AssetDuplicateGroup.h>
 #include <Base/Guid.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
@@ -37,6 +38,17 @@ Result<LogicalPath> ParseAdvancedCopyPath(Allocator& allocator, StringView text,
     }
 
     return path;
+}
+
+// 묶음 원본(세션이 쓰기 전에 연 패키지)의 대표 객체다(AssetDuplicateGroup 원본 찾기 — G2).
+Result<ObjectHandle> FindAdvancedCopySource(void* user, AssetId original) noexcept {
+    auto& packages = *static_cast<EditorPackageSet*>(user);
+    const EditorPackageInfo* info = packages.Find(original);
+    if (info == nullptr) {
+        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+    }
+
+    return packages.Registry().FindChild(packages.Access(), info->package, StringView());
 }
 
 } // namespace
@@ -171,9 +183,41 @@ Result<void> EditorAssetSession::AdvancedCopy(Span<const AssetCopyRequest> items
         (void)before.TryPushBack(Packages().At(at).id);
     }
 
-    // 4. 한 묶음(기록 하나) 안에서 차례로 복제한다.
+    // 묶음 원본을 모두 연다(복제 hook이 아직 쓰지 않은 원본의 기록도 읽는다 — Docs/Design/Prefab/
+    // 31-GroupDuplicate.ko.md 16.39.2절 G2). 끝에서 이 호출이 연 것만 닫는다.
+    const AssetTypeHookTable* hooks = Packages().Hooks();
+    if (hooks == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const AdvancedCopyEntry& entry : entries) {
+        if (auto opened = Packages().Open(entry.sourceId, &report.warnings, &report.diagnostic);
+            !opened) {
+            (void)report.path.TryAssign(entry.source.Text());
+            if (auto closed = Packages().CloseOpened(before.View()); !closed) {
+                Log::Warning(LogEditorBackend,
+                             "The advanced copy sources could not be closed ({Error}); they stay "
+                             "open",
+                             ErrorCodeName(closed.Error()));
+            }
+
+            return Result<void>::Failure(opened.Error());
+        }
+    }
+
+    const ObjectAccessContext access = Packages().Access();
+    AssetDuplicateGroup sources(*allocator_, Packages().Registry(), access, *hooks, remap.View(),
+                                &FindAdvancedCopySource, &Packages());
+
+    // 4. 한 묶음(기록 하나) 안에서 요청 차례대로 복제한다.
     auto group = BeginGroup();
     if (!group) {
+        if (auto closed = Packages().CloseOpened(before.View()); !closed) {
+            Log::Warning(LogEditorBackend,
+                         "The advanced copy sources could not be closed ({Error}); they stay open",
+                         ErrorCodeName(closed.Error()));
+        }
+
         return Result<void>::Failure(group.Error());
     }
 
@@ -183,7 +227,7 @@ Result<void> EditorAssetSession::AdvancedCopy(Span<const AssetCopyRequest> items
     AssetOperationReport step(*allocator_);
     for (const AdvancedCopyEntry& entry : entries) {
         const AssetDuplicateRequest request{entry.source.Text(), entry.target.Text(), entry.copyId,
-                                            remap.View()};
+                                            remap.View(), &sources};
         outcome = service_->Duplicate(scope.Value().Lock(), request, result, &report.warnings,
                                       &report.diagnostic);
         if (!outcome) {

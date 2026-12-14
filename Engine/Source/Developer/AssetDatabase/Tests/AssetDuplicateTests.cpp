@@ -7,6 +7,7 @@
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/ImportRecord.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetRuntime/AssetDuplicateGroup.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/FilePackageBulkStore.h>
 #include <AssetRuntime/PackageReader.h>
@@ -157,6 +158,35 @@ Result<void> DuplicateTags(const AssetTypeHookContext& context, AssetTagSink& si
 
 Result<void> DuplicateBuild(const AssetTypeHookContext&, AssetDependencySink& sink) noexcept {
     return sink.Add(FixedId(LeafId));
+}
+
+// 복제 hook이 받은 묶음 문맥과 사본 id다(묶음 시험 — 전역, 한 시험 안에서만 쓴다).
+AssetDuplicateGroup* hookedGroup = nullptr;
+uint32 groupHookCalls = 0;
+
+Result<void> NoteDuplicateGroup(const AssetTypeHookContext& context, AssetDuplicateSink&) noexcept {
+    ++groupHookCalls;
+    hookedGroup = context.group;
+    hookedAsset = context.asset;
+    return Result<void>::Success();
+}
+
+// 묶음 원본 찾기다(세션과 같은 꼴 — 열린 패키지의 대표 객체).
+Result<ObjectHandle> FindOpenGroupSource(void* user, AssetId original) noexcept {
+    auto& packages = *static_cast<EditorPackageSet*>(user);
+    const EditorPackageInfo* info = packages.Find(original);
+    if (info == nullptr) {
+        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+    }
+
+    return packages.Registry().FindChild(packages.Access(), info->package, StringView());
+}
+
+// 표를 from(GuidLess) 순으로 둔다.
+void SortRemap(Span<PackageAssetRemap> table) noexcept {
+    algo::Sort(table, [](const PackageAssetRemap& left, const PackageAssetRemap& right) noexcept {
+        return GuidLess(left.from.value, right.from.value);
+    });
 }
 
 } // namespace
@@ -1218,6 +1248,96 @@ TEST(AssetDuplicate_RemapRejectsValueGraphBody) {
         scene.lock,
         AssetDuplicateRequest{"/Game/Base", "/Game/Kit/Base", FixedId(BaseCopyId), withBase},
         result));
+    CHECK(Matches(env, scene, service.Index()));
+}
+
+// 묶음 문맥(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G4·16.39.3절 PA1f3a): 서비스
+// 요청의 group이 복제 hook 문맥에 닿는다(평범한 복제는 null). remap이 group 표와 다르면
+// InvalidArgument이고 hook을 부르지 않으며 아무것도 쓰지 않는다. 값 그래프 대표(TestAsset에 표지)
+// 사본이 함께 복사한 일반 에셋(Base — BaseGameAsset) 사본을 Hard로 가리키면 묶음이 없을 때는
+// Unsupported, 묶음이 있으면 쓴다. 값 그래프 대표 사본(Hero 사본)을 Hard로 가리키면 묶음이 있어도
+// Unsupported(related = 그 사본)다.
+TEST(AssetDuplicate_GroupContext) {
+    constexpr uint64 BaseCopyId = 0xf71;
+    constexpr uint64 HeroCopyId = 0xf72;
+    constexpr uint64 VillainCopyId = 0xf73;
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    DuplicateScene scene(env, sources, "duplicate-group");
+    REQUIRE(scene.ready);
+    AssetService service(env.allocator, scene.layout, scene.Config(env));
+    REQUIRE(service.Initialize());
+    AssetTypeHooks flag;
+    flag.valueGraphRepresentative = true;
+    flag.duplicate = &NoteDuplicateGroup;
+    auto registration = scene.hooks.Register(IdOf<TestAsset>(), flag);
+    REQUIRE(registration);
+    groupHookCalls = 0;
+    hookedGroup = nullptr;
+
+    const AssetId baseCopy = FixedId(BaseCopyId);
+    const AssetId heroCopy = FixedId(HeroCopyId);
+    const AssetId villainCopy = FixedId(VillainCopyId);
+    PackageAssetRemap table[] = {{FixedId(BaseId), baseCopy},
+                                 {FixedId(HeroId), heroCopy},
+                                 {FixedId(VillainId), villainCopy}};
+    SortRemap(table);
+    // 원본을 모두 연다(세션 G2와 같다 — 값 그래프 판정이 원본 대표 타입을 본다).
+    for (const PackageAssetRemap& entry : table) {
+        REQUIRE(service.Packages().Open(entry.from));
+    }
+
+    const ObjectAccessContext access = service.Packages().Access();
+    AssetDuplicateGroup group(env.allocator, service.Packages().Registry(), access, scene.hooks,
+                              table, &FindOpenGroupSource, &service.Packages());
+    CHECK(group.CopyOf(FixedId(HeroId)) == heroCopy);
+
+    // remap이 묶음 표와 다르다(Base 항목 없음): InvalidArgument, hook 없음, 쓰지 않는다.
+    PackageAssetRemap partial[] = {{FixedId(HeroId), heroCopy}, {FixedId(VillainId), villainCopy}};
+    SortRemap(partial);
+    AssetDuplicateResult result(env.allocator);
+    AssetDiagnostic failure;
+    AssetDuplicateRequest mismatched{"/Game/Dir/Hero", "/Game/Kit/Hero", heroCopy, partial};
+    mismatched.group = &group;
+    auto differs = service.Duplicate(scene.lock, mismatched, result, nullptr, &failure);
+    CHECK(!differs && differs.Error() == ErrorCode::InvalidArgument);
+    CHECK(groupHookCalls == 0 && !scene.files.Has("Content/Kit/Hero.rasset"));
+
+    // 묶음 없이 같은 표: Hero 사본이 Base 사본을 Hard로 가리켜 Unsupported(A2k 2), hook은 null
+    // 문맥.
+    failure = AssetDiagnostic{};
+    auto plain = service.Duplicate(
+        scene.lock, AssetDuplicateRequest{"/Game/Dir/Hero", "/Game/Kit/Hero", heroCopy, table},
+        result, nullptr, &failure);
+    CHECK(!plain && plain.Error() == ErrorCode::Unsupported && failure.related == baseCopy);
+    CHECK(groupHookCalls == 1 && hookedGroup == nullptr && hookedAsset == heroCopy);
+    CHECK(!scene.files.Has("Content/Kit/Hero.rasset"));
+
+    // 묶음과 함께: Base는 값 그래프 대표가 아니라 받는다. hook이 묶음을 본다.
+    AssetDuplicateRequest grouped{"/Game/Dir/Hero", "/Game/Kit/Hero", heroCopy, table};
+    grouped.group = &group;
+    REQUIRE(service.Duplicate(scene.lock, grouped, result));
+    CHECK(result.id == heroCopy && scene.files.Has("Content/Kit/Hero.rasset"));
+    CHECK(groupHookCalls == 2 && hookedGroup == &group && hookedAsset == heroCopy);
+    auto copied = ReadFile(env, scene, "Content/Kit/Hero.rasset");
+    REQUIRE(copied);
+    bool baseCopied = false;
+    for (const PackageDependencyEntry& entry : copied.Value().dependencies) {
+        baseCopied =
+            baseCopied || (entry.asset == baseCopy && entry.kind == PackageDependencyKind::Hard);
+    }
+
+    CHECK(baseCopied);
+
+    // Villain 사본은 값 그래프 대표 Hero의 사본을 Hard로 가리킨다: 묶음이 있어도 Unsupported.
+    failure = AssetDiagnostic{};
+    AssetDuplicateRequest villain{"/Game/Villain", "/Game/Kit/Villain", villainCopy, table};
+    villain.group = &group;
+    auto refused = service.Duplicate(scene.lock, villain, result, nullptr, &failure);
+    CHECK(!refused && refused.Error() == ErrorCode::Unsupported && failure.related == heroCopy);
+    CHECK(!scene.files.Has("Content/Kit/Villain.rasset"));
     CHECK(Matches(env, scene, service.Index()));
 }
 

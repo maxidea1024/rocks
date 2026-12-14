@@ -220,4 +220,82 @@ TEST(VolumetricFog_TemporalConstants) {
     CHECK(constants.volumetricFogTemporal.y == 1 && constants.volumetricFogTemporal.z == 0);
 }
 
+// 깊이 제약·적분 결과 필터 설정(43.5g절 BW6a — UE 기본값): 기본 0.5·1·0, 시간 상수가 설정 값을
+// 싣고(history.zw, temporal.w), 품질은 2로 자른다.
+TEST(VolumetricFog_FilteringSettingsReachConstants) {
+    render::VolumetricFogSettings settings;
+    CHECK(settings.gridCenterOffsetFromDepth == 0.5f &&
+          settings.offsetThresholdToAcceptDepthOffset == 1.0f && settings.filteringQuality == 0);
+    settings.gridCenterOffsetFromDepth = 0.25f;
+    settings.offsetThresholdToAcceptDepthOffset = 1.5f;
+    settings.filteringQuality = 1;
+    render::RenderView view = TestView();
+    const render::VolumetricFogView volume =
+        render::ComputeVolumetricFogView(UniformFog(1.0e-5), settings, view);
+    REQUIRE(volume.enabled);
+    render::HeightFogConstants constants{};
+    render::ApplyVolumetricFogTemporalConstants(settings, volume, view, false, 1.0f, false,
+                                                constants);
+    CHECK(constants.volumetricFogHistory.z == 0.25f && constants.volumetricFogHistory.w == 1.5f);
+    CHECK(constants.volumetricFogTemporal.w == 1);
+    settings.filteringQuality = 7;
+    render::ApplyVolumetricFogTemporalConstants(settings, volume, view, false, 1.0f, false,
+                                                constants);
+    CHECK(constants.volumetricFogTemporal.w == render::VolumetricFogMaxFilteringQuality);
+}
+
+// 깊이 제약(UE ApplyDepthConstraintsToOffset): 표본 10.5, 장면 깊이 slice 9.8(− 0.5 = 9.3 —
+// 차 1.2)은 문턱 1이면 그대로, 1.5면 −0.7로 당긴다. 앞에 있는 표본·offset 음수는 그대로다.
+TEST(VolumetricFog_DepthConstraintThreshold) {
+    render::VolumetricFogSettings settings;
+    CHECK(render::VolumetricFogConstrainDepthOffset(settings, 10.0, 0.5, 9.8) == 0.5);
+    settings.offsetThresholdToAcceptDepthOffset = 1.5f;
+    CHECK(math::Abs(render::VolumetricFogConstrainDepthOffset(settings, 10.0, 0.5, 9.8) + 0.7) <
+          1e-9);
+    CHECK(render::VolumetricFogConstrainDepthOffset(settings, 10.0, 0.5, 12.0) == 0.5);
+    settings.gridCenterOffsetFromDepth = -1.0f;
+    CHECK(render::VolumetricFogConstrainDepthOffset(settings, 10.0, 0.5, 9.8) == 0.5);
+}
+
+// 적분 볼륨 필터 참조(UE SampleVolumetricFogFiltered): 균일 볼륨은 품질마다 그대로(가중 합 1), x
+// 선형 경사는 안쪽에서 세 품질 모두 경사 그대로(3차 B-스플라인은 1차식을 보존), z 경사는 품질 1이
+// 삼선형과 같고(h0.z = uvw.z, z 필터 없음) 품질 2는 다르다(UE z 특이점).
+TEST(VolumetricFog_FilteredSampleReference) {
+    const IntVec3 grid(8, 8, 8);
+    Vec4d uniform[512];
+    Vec4d rampX[512];
+    Vec4d rampZ[512];
+    for (int32 z = 0; z < 8; ++z) {
+        for (int32 y = 0; y < 8; ++y) {
+            for (int32 x = 0; x < 8; ++x) {
+                const usize index = (static_cast<usize>(z) * 8 + y) * 8 + x;
+                uniform[index] = Vec4d(0.25, 0.5, 0.75, 0.6);
+                rampX[index] = Vec4d(x, 0.0, 0.0, 1.0);
+                rampZ[index] = Vec4d(z, 0.0, 0.0, 1.0);
+            }
+        }
+    }
+
+    const Vec3d uvw(0.43, 0.52, 0.47);
+    for (uint32 quality = 0; quality <= render::VolumetricFogMaxFilteringQuality; ++quality) {
+        const Vec4d flat = render::SampleVolumetricFogFilteredReference(
+            Span<const Vec4d>(uniform, 512), grid, uvw, 1.0, 1.0, quality);
+        CHECK(math::Abs(flat.x - 0.25) < 1e-12 && math::Abs(flat.y - 0.5) < 1e-12 &&
+              math::Abs(flat.z - 0.75) < 1e-12 && math::Abs(flat.w - 0.6) < 1e-12);
+        const Vec4d ramp = render::SampleVolumetricFogFilteredReference(
+            Span<const Vec4d>(rampX, 512), grid, uvw, 1.0, 1.0, quality);
+        CHECK(math::Abs(ramp.x - (uvw.x * 8.0 - 0.5)) < 1e-9);
+    }
+
+    const Vec4d trilinear = render::SampleVolumetricFogFilteredReference(
+        Span<const Vec4d>(rampZ, 512), grid, uvw, 1.0, 1.0, 0);
+    const Vec4d bicubic = render::SampleVolumetricFogFilteredReference(
+        Span<const Vec4d>(rampZ, 512), grid, uvw, 1.0, 1.0, 1);
+    const Vec4d tricubic = render::SampleVolumetricFogFilteredReference(
+        Span<const Vec4d>(rampZ, 512), grid, uvw, 1.0, 1.0, 2);
+    CHECK(math::Abs(trilinear.x - (uvw.z * 8.0 - 0.5)) < 1e-9);
+    CHECK(math::Abs(bicubic.x - trilinear.x) < 1e-9);
+    CHECK(math::Abs(tricubic.x - trilinear.x) > 1e-3);
+}
+
 } // namespace rocks::test::volumetric_fog_tests_file

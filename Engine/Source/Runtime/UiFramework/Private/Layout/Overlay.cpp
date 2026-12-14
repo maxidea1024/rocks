@@ -70,6 +70,16 @@ bool Overlay::IsHostedPopupLayer(const Element& child) const noexcept {
     return false;
 }
 
+SharedPtr<Element> Overlay::HostedPopupOwner(const Element& child) const noexcept {
+    for (const OpenPopup& popup : popups_) {
+        if (popup.layer == &child) {
+            return popup.anchor.Lock();
+        }
+    }
+
+    return {};
+}
+
 bool Overlay::HasOpenMenuLayers() const noexcept {
     for (const OpenPopup& popup : popups_) {
         if (popup.countsAsMenu) {

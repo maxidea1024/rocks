@@ -22,6 +22,7 @@ ComboButton::ComboButton(Allocator& allocator) noexcept
     // 내용은 세로 가운데다(UE SComboButton 기본 VAlign_Center — SComboButton.h 45행).
     SetContentAlignment(StackAlignment::Fill, StackAlignment::Center);
     SetPlacement(MenuPlacement::ComboBox);
+    OpenOnMousePress();
     (void)ApplyComboStyle(comboStyle_);
 }
 

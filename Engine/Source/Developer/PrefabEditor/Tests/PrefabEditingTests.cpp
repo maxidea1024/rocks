@@ -786,9 +786,10 @@ TEST(PrefabAsset_DuplicateRewritesSelfReference) {
 
     CHECK(rewritten && kept && bound && subobjects);
     PrefabBodyEncodeResult normalized(scene.env.allocator);
+    const PackageAssetRemap selfRewrite[] = {{FixedId(CopyId), PrefabSelfReference}};
     REQUIRE(EncodePrefabBody(scene.env.allocator, committed.registry, scene.env.types, access,
                              handles.View(), probe.Guids(), normalized, nullptr,
-                             WorldBodySoftRewrite{FixedId(CopyId), PrefabSelfReference}));
+                             WorldBodySoftRewrite{selfRewrite}));
     CHECK(ComputePrefabContentRevision(normalized.bytes.View(), copy->nodeInfo.View()) ==
           copy->contentRevision);
 }

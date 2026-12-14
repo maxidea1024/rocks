@@ -1,5 +1,7 @@
 #include "PlumeScriptTranslator.h"
 
+#include "PlumeNumericOutput.h"
+
 #include <Core/Text/StringBuilder.h>
 #include <Meta/GeneratedType.h>
 #include <NodeGraph/NodePropertyReader.h>
@@ -10,8 +12,6 @@
 #include <PlumeSchema/PlumeConvertNodeProperties.generated.h>
 #include <PlumeSchema/PlumeInputNodeProperties.generated.h>
 #include <PlumeSchema/PlumeInputUsage.h>
-#include <PlumeSchema/PlumeOpNodeProperties.generated.h>
-#include <PlumeSchema/PlumeOpTable.h>
 #include <PlumeSchema/PlumePinType.h>
 #include <PlumeSchema/PlumeStaticSwitchNodeProperties.generated.h>
 #include <PlumeSchema/PlumeStaticSwitchType.h>
@@ -23,174 +23,12 @@ namespace rocks::plume_compiler_detail {
 
 namespace {
 
-constexpr StringView NodeAddOp = "Numeric::Add";
-constexpr StringView NodeSubtractOp = "Numeric::Subtract";
-constexpr StringView NodeMulOp = "Numeric::Mul";
-
 // 사용 선택(입자 단계)·대상 선택(CPU VM)이 고르는 경우 번호다(경우 이름 표의 첫 칸).
 constexpr uint32 NodeParticleUsageCase = 0;
 constexpr uint32 NodeCpuTargetCase = 0;
 
-// UE OrderedNumericTypes다(Largest·Smallest 정렬 순서).
-constexpr PlumeTypeId NodeOrderedNumerics[] = {
-    PlumeTypes::Int,  PlumeTypes::Float, PlumeTypes::Vec2,     PlumeTypes::Vec3,
-    PlumeTypes::Vec4, PlumeTypes::Color, PlumeTypes::Position, PlumeTypes::Quat};
-
-int32 NodeNumericOrder(PlumeTypeId type) noexcept {
-    for (usize index = 0; index < sizeof(NodeOrderedNumerics) / sizeof(NodeOrderedNumerics[0]);
-         ++index) {
-        if (NodeOrderedNumerics[index] == type) {
-            return static_cast<int32>(index);
-        }
-    }
-
-    return -1;
-}
-
-// UE FloatStructs다(Scalar 규칙의 float 쪽 — half는 없다).
-constexpr PlumeTypeId NodeFloatStructs[] = {
-    PlumeTypes::Float, PlumeTypes::Vec2,     PlumeTypes::Vec3, PlumeTypes::Vec4,
-    PlumeTypes::Color, PlumeTypes::Position, PlumeTypes::Quat};
-
 // If·Select bool의 경우 수(참·거짓)다. StaticSwitch caseCount 기본값도 같다(UE 기본 bool).
 constexpr usize NodeTwoCases = 2;
-
-bool NodeIsFloatStruct(PlumeTypeId type) noexcept {
-    for (const PlumeTypeId entry : NodeFloatStructs) {
-        if (entry == type) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-// UE FNiagaraTypeDefinition::GetNumericOutputType다. 정할 수 없으면 genericNumeric이다.
-PlumeTypeId NodeNumericOutputType(Span<const PlumeTypeId> types,
-                                  PlumeNumericOutputTypeSelection mode) noexcept {
-    if (types.IsEmpty() || mode == PlumeNumericOutputTypeSelection::None ||
-        mode == PlumeNumericOutputTypeSelection::Custom) {
-        return PlumeTypes::GenericNumeric;
-    }
-
-    if (mode == PlumeNumericOutputTypeSelection::Scalar) {
-        bool floats = false;
-        bool ints = false;
-        bool bools = false;
-        for (const PlumeTypeId type : types) {
-            floats = floats || NodeIsFloatStruct(type);
-            ints = ints || type == PlumeTypes::Int;
-            bools = bools || type == PlumeTypes::Bool;
-        }
-
-        if (floats) {
-            return PlumeTypes::Float;
-        }
-
-        if (ints) {
-            return PlumeTypes::Int;
-        }
-
-        if (bools) {
-            return PlumeTypes::Bool;
-        }
-    }
-
-    PlumeTypeId chosen = types[0];
-    for (const PlumeTypeId type : types) {
-        if (type == PlumeTypes::GenericNumeric) {
-            return PlumeTypes::GenericNumeric;
-        }
-
-        const int32 order = NodeNumericOrder(type);
-        const int32 chosenOrder = NodeNumericOrder(chosen);
-        // Largest는 정렬의 끝, 나머지(Smallest·Scalar가 못 정한 경우)는 앞이다(UE).
-        const bool later = mode == PlumeNumericOutputTypeSelection::Largest ? order >= chosenOrder
-                                                                            : order < chosenOrder;
-        if (later) {
-            chosen = type;
-        }
-    }
-
-    return chosen;
-}
-
-// UE Add 입력 검사: 위치는 하나까지. Subtract: 위치는 둘까지.
-constexpr uint32 NodeAddMaxPositions = 1;
-constexpr uint32 NodeSubtractMaxPositions = 2;
-
-uint32 NodeCountPositions(Span<const PlumeTypeId> types) noexcept {
-    uint32 count = 0;
-    for (const PlumeTypeId type : types) {
-        count += type == PlumeTypes::Position ? 1u : 0u;
-    }
-
-    return count;
-}
-
-// 연산 입력 타입 검사다(UE InputTypeValidationFunction — 실패는 Warning이고 컴파일은 잇는다).
-// 걸리면 code에 메시지 종류를 두고 true다. Mul은 위치를 받지 않는다(UE NoPositionTypeCheck).
-bool NodeInputWarning(StringView op, Span<const PlumeTypeId> types,
-                      PlumeCompileMessageCode& code) noexcept {
-    const uint32 positions = NodeCountPositions(types);
-    if (op == NodeAddOp && positions > NodeAddMaxPositions) {
-        code = PlumeCompileMessageCode::AddPositions;
-        return true;
-    }
-
-    if (op == NodeSubtractOp && positions > NodeSubtractMaxPositions) {
-        code = PlumeCompileMessageCode::SubtractPositions;
-        return true;
-    }
-
-    if (op == NodeMulOp && positions > 0) {
-        code = PlumeCompileMessageCode::PositionOperand;
-        return true;
-    }
-
-    return false;
-}
-
-// static 입력 모두의 접기다(UE StaticVariableResolveFunction — Add 합, Subtract 왼쪽부터 빼기,
-// Mul 곱). int32 넘침은 2의 보수로 감는다(HLSL int와 같다).
-int32 NodeFoldStatic(StringView op, Span<const int32> values) noexcept {
-    uint32 result = values.IsEmpty() ? 0u : static_cast<uint32>(values[0]);
-    for (usize index = 1; index < values.Size(); ++index) {
-        const uint32 value = static_cast<uint32>(values[index]);
-        if (op == NodeSubtractOp) {
-            result -= value;
-        } else if (op == NodeMulOp) {
-            result *= value;
-        } else {
-            result += value;
-        }
-    }
-
-    return static_cast<int32>(result);
-}
-
-// Custom 출력 타입이다(UE CustomNumericResolveFunction): Add는 위치가 있으면 위치, Subtract는 위치
-// 하나면 위치·둘이면 vec3, 나머지는 Largest. 정할 수 없으면 genericNumeric이다.
-PlumeTypeId NodeCustomNumericType(StringView op, Span<const PlumeTypeId> types) noexcept {
-    const uint32 positions = NodeCountPositions(types);
-    if (op == NodeAddOp && positions > 0) {
-        return PlumeTypes::Position;
-    }
-
-    if (op == NodeSubtractOp && positions == 1) {
-        return PlumeTypes::Position;
-    }
-
-    if (op == NodeSubtractOp && positions > 1) {
-        return PlumeTypes::Vec3;
-    }
-
-    if (op == NodeAddOp || op == NodeSubtractOp) {
-        return NodeNumericOutputType(types, PlumeNumericOutputTypeSelection::Largest);
-    }
-
-    return PlumeTypes::GenericNumeric;
-}
 
 // 내장 타입 성분 이름이다(UE 구조체 속성 이름 — FVector·FLinearColor·FQuat·FNiagaraID).
 constexpr StringView NodeVectorComponents[] = {"X", "Y", "Z", "W"};
@@ -575,7 +413,7 @@ PlumeTypeId PlumeScriptTranslator::CaseOutputType(uint32 node, Span<const Name> 
         }
     }
 
-    return NodeNumericOutputType(types.View(), PlumeNumericOutputTypeSelection::Largest);
+    return PlumeNumericOutputType(types.View(), PlumeNumericOutputTypeSelection::Largest);
 }
 
 bool PlumeScriptTranslator::PassCase(uint32 node, uint32 chosenCase, bool resolveGeneric) noexcept {
@@ -1080,159 +918,6 @@ bool PlumeScriptTranslator::LowerAutoConvert(uint32 node) noexcept {
 
     AddOutput(node, outPin_, MakeValue(outputType, components.View()));
     return true;
-}
-
-bool PlumeScriptTranslator::LowerOp(uint32 node) noexcept {
-    const nodegraph::GraphNode& graphNode = graph_->nodes[node];
-    auto reader =
-        nodegraph::NodePropertyReader::Open(allocator_, graphNode.properties.bytes.View(),
-                                            GeneratedType<PlumeOpNodeProperties>::Schema());
-    auto opName =
-        reader ? reader.Value().ReadText("op") : Result<StringView>::Failure(reader.Error());
-    const PlumeOp* op = opName ? FindPlumeOp(opName.Value()) : nullptr;
-    if (op == nullptr) {
-        Report(PlumeCompileMessageCode::InvalidNodeProperties, graphNode.id, Name(),
-               opName ? opName.Value() : StringView());
-        return FailOutputs(node);
-    }
-
-    // PU4b1은 산술 셋만 낮춘다(나머지 연산은 PU4b2 — 6.12.5절).
-    if (op->name != NodeAddOp && op->name != NodeSubtractOp && op->name != NodeMulOp) {
-        return LowerUnsupported(node, op->name);
-    }
-
-    if (!RequireInputs(node)) {
-        return false;
-    }
-
-    // 입력 타입: genericNumeric 핀은 연결된 값의 타입(연결이 없으면 UnresolvedNumeric — UE).
-    Array<uint32> inputs(allocator_);
-    Array<PlumeTypeId> types(allocator_);
-    bool failed = false;
-    for (const nodegraph::PinDescriptor& pin : Pins(node)) {
-        if (pin.direction != nodegraph::PinDirection::Input) {
-            continue;
-        }
-
-        const uint32 value = InputValue(node, pin.key, PlumePinTypeOf(pin.type));
-        failed = failed || values_[value].IsError();
-        if (!inputs.TryPushBack(value) || !types.TryPushBack(values_[value].type)) {
-            outOfMemory_ = true;
-            return true;
-        }
-    }
-
-    PlumeCompileMessageCode warning = PlumeCompileMessageCode::InternalError;
-    if (!failed && NodeInputWarning(op->name, types.View(), warning)) {
-        Report(warning, graphNode.id, Name(), op->name);
-    }
-
-    // 입력이 모두 static이면 컴파일 때 접는다(UE StaticVariableResolveFunction).
-    Array<int32> statics(allocator_);
-    bool allStatic = !failed && !inputs.IsEmpty();
-    for (const uint32 input : inputs) {
-        int32 value = 0;
-        allStatic = allStatic && StaticOf(input, value);
-        if (allStatic && !statics.TryPushBack(value)) {
-            outOfMemory_ = true;
-            return true;
-        }
-    }
-
-    for (const nodegraph::PinDescriptor& pin : Pins(node)) {
-        if (pin.direction != nodegraph::PinDirection::Output) {
-            continue;
-        }
-
-        PlumeTypeId outputType = PlumePinTypeOf(pin.type).type;
-        if (failed) {
-            AddOutput(node, pin.key, ErrorValue());
-            continue;
-        }
-
-        if (outputType == PlumeTypes::GenericNumeric) {
-            outputType = op->numericOutputMode == PlumeNumericOutputTypeSelection::Custom
-                             ? NodeCustomNumericType(op->name, types.View())
-                             : NodeNumericOutputType(types.View(), op->numericOutputMode);
-        }
-
-        if (outputType == PlumeTypes::GenericNumeric) {
-            Report(PlumeCompileMessageCode::UnresolvedNumeric, graphNode.id, pin.key, op->name);
-            AddOutput(node, pin.key, ErrorValue());
-            continue;
-        }
-
-        if (allStatic && outputType == PlumeTypes::Int) {
-            AddOutput(node, pin.key,
-                      MakeStatic(outputType, NodeFoldStatic(op->name, statics.View())));
-            continue;
-        }
-
-        AddOutput(node, pin.key, Arithmetic(*op, inputs.View(), outputType, graphNode.id, pin.key));
-    }
-
-    return true;
-}
-
-uint32 PlumeScriptTranslator::Arithmetic(const PlumeOp& op, Span<const uint32> inputs,
-                                         PlumeTypeId outputType, Guid node, Name pin) noexcept {
-    Array<PlumeIrType> types(allocator_);
-    if (!ComponentTypes(outputType, types) || types.IsEmpty()) {
-        ReportType(PlumeCompileMessageCode::UnsupportedType, node, pin, outputType);
-        return ErrorValue();
-    }
-
-    const PlumeIrType component = types[0];
-    for (const PlumeIrType type : types) {
-        if (type != component || type == PlumeIrType::Bool) {
-            ReportType(PlumeCompileMessageCode::UnsupportedType, node, pin, outputType);
-            return ErrorValue();
-        }
-    }
-
-    const bool integer = component == PlumeIrType::Int;
-    PlumeVmOp vmOp = integer ? PlumeVmOp::AddI : PlumeVmOp::Add;
-    if (op.name == NodeSubtractOp) {
-        vmOp = integer ? PlumeVmOp::SubI : PlumeVmOp::Sub;
-    } else if (op.name == NodeMulOp) {
-        vmOp = integer ? PlumeVmOp::MulI : PlumeVmOp::Mul;
-    }
-
-    // 성분마다 왼쪽부터 접는다. 성분 하나인 입력은 모든 성분에 퍼진다(HLSL 스칼라 확장).
-    Array<PlumeIrValue> result(allocator_);
-    for (usize input = 0; input < inputs.Size(); ++input) {
-        const Span<const PlumeIrValue> parts = Components(inputs[input]);
-        if (parts.Size() != 1 && parts.Size() != types.Size()) {
-            ReportType(PlumeCompileMessageCode::IncompatibleOperandTypes, node, pin,
-                       values_[inputs[input]].type);
-            return ErrorValue();
-        }
-
-        for (usize index = 0; index < types.Size(); ++index) {
-            const PlumeIrType partType = builder_.TypeOf(parts[parts.Size() == 1 ? 0 : index]);
-            if (partType == PlumeIrType::Bool || (integer && partType == PlumeIrType::Float)) {
-                ReportType(PlumeCompileMessageCode::IncompatibleOperandTypes, node, pin,
-                           values_[inputs[input]].type);
-                return ErrorValue();
-            }
-
-            const PlumeIrValue part =
-                ConvertComponent(parts[parts.Size() == 1 ? 0 : index], component);
-            if (input == 0) {
-                if (!result.TryPushBack(part)) {
-                    outOfMemory_ = true;
-                    return ErrorValue();
-                }
-
-                continue;
-            }
-
-            const PlumeIrValue operands[] = {result[index], part};
-            result[index] = builder_.Compute(vmOp, operands);
-        }
-    }
-
-    return MakeValue(outputType, result.View());
 }
 
 } // namespace rocks::plume_compiler_detail
