@@ -190,6 +190,8 @@ private:
 
         Guid type;
         EnvQueryContextData data;
+        // 준비하지 못한 형식이다(원인을 한 번만 알린다).
+        bool failed = false;
     };
 
     const EnvQueryTemplate::Option& CurrentOption() const noexcept {
@@ -209,6 +211,7 @@ private:
     void PickRandomItemOfScoreAtLeast(float minScore) noexcept;
     void PickSingleItem(usize index) noexcept;
     const EnvQueryContextData* CachedContextData(const Guid& context) noexcept;
+    void RememberFailedContext(const Guid& context) noexcept;
 
     SharedPtr<const EnvQueryTemplate> template_;
     World* world_ = nullptr;

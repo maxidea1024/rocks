@@ -20,8 +20,8 @@ inline constexpr usize MaxEnvQueryContextTypes = 64;
 ROCKS_AI_API Result<void> RegisterEnvQueryContext(TypeId type,
                                                   EnvQueryContextFactory factory) noexcept;
 
-// type의 공장을 표에서 뺀다(모듈 해제·시험). 이미 만든 manager의 실행 객체는 남는다. 오류: 없음
-// NotFound.
+// type의 공장을 표에서 뺀다(모듈 해제·시험). 이미 만든 manager의 실행 객체는 남으므로, 공장을 낸
+// 모듈은 그 형식을 쓴 World가 모두 끝난 뒤에 해제한다(계약). 오류: 없음 NotFound.
 ROCKS_AI_API Result<void> UnregisterEnvQueryContext(TypeId type) noexcept;
 
 // type의 공장이다(내장 Querier 포함). 없으면 null이다.

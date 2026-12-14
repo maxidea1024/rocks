@@ -156,6 +156,26 @@ enum class EnvQueryPointSpacingMethod : uint8 {
     ByNumberOfPoints
 };
 
+// Distance 시험이 재는 축이다(UE EEnvTestDistance).
+ROCKS_ENUM()
+enum class EnvTestDistanceMode : uint8 {
+    Distance3D,
+    Distance2D,
+    // context Z − item Z다(부호 있음).
+    DistanceZ,
+    // |context Z − item Z|다.
+    DistanceAbsoluteZ
+};
+
+// Dot 시험의 내적 종류다(UE EEnvTestDot).
+ROCKS_ENUM()
+enum class EnvTestDotMode : uint8 {
+    // 3D 내적이다.
+    Dot3D,
+    // XY 평면 내적이다(방향 yaw 사이 cos).
+    Dot2D
+};
+
 // 무효 질의 id다(UE INDEX_NONE).
 inline constexpr int32 EnvQueryInvalidId = -1;
 

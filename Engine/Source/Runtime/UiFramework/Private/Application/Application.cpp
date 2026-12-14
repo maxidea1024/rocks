@@ -523,6 +523,10 @@ bool Application::ProcessTextInput(uint32 record) noexcept {
         return false;
     }
 
+    // IME 기록은 키 경로를 거치지 않고 문맥으로 바로 간다. 그래서 배치 전 정리를 앞당겨, 같은
+    // 메시지 펌프에서 비활성이 된 초점 보유자가 기록보다 먼저 입력을 멈추게 한다(20.5절 —
+    // OnFocusHolderEnabledChanged).
+    ReleaseInactiveTargets();
     // 처리 중 서비스가 바뀌어도 이 호출 동안 살아 있게 쥔다.
     const SharedPtr<TextInputService> service = host_->TextInput();
     service->Process(record);
@@ -1130,7 +1134,8 @@ bool Application::HasWindowFocus(uint32 userId) const noexcept {
 }
 
 void Application::GrantWindowFocus(uint32 userId) noexcept {
-    if (HasWindowFocus(userId)) {
+    // 요소 초점이 있으면 창 초점은 없다(초점을 비운 알림 안에서 다른 요소를 정했을 수 있다).
+    if (HasWindowFocus(userId) || GetFocus(userId)) {
         return;
     }
 
@@ -1209,6 +1214,15 @@ Result<void> Application::SetFocus(uint32 userId, const SharedPtr<Element>& requ
             if (focus_[index].outline != outline) {
                 focus_[index].outline = outline;
                 target->SetFocusOutlineVisible(outline);
+            }
+
+            // 정리 전에 다시 활성이 되어 바로 다시 정한 보유자에게 멈춘 일을 잇게 알린다.
+            if (focus_[index].holderDisabled) {
+                focus_[index].holderDisabled = false;
+                focusChanging_ = true;
+                target->OnFocusHolderEnabledChanged(userId, true);
+                focusChanging_ = false;
+                DrainDeferredReleases();
             }
 
             // 같은 대상이라도 원인이 Navigation으로 바뀌면 키보드 툴팁을 예약한다.
@@ -1545,10 +1559,10 @@ Result<bool> Application::RouteKeyEvent(const KeyEvent& key,
 
         // 창 초점이면 창이 navigation 키를 바꾼다(UE SWindow::SupportsKeyboardFocus — 20.7절).
         // Tab은 첫 대상, Shift+Tab은 마지막 대상으로 가고(UE는 Shift+Tab에 머문다 — 47.6절 차이
-        // 표), 방향키는 출발 기하가 없어 옮기지 않는다(UE와 같다). scope가 있으면 그 범위 안의
-        // 첫·마지막 대상이다(팝업·modal·활성 화면 — 가려진 요소로 가지 않는다). 초점이 전혀
-        // 없으면 전역 명령만이다.
-        if (!down || !key.navigation || !HasWindowFocus(userId)) {
+        // 표), 방향키는 출발 기하가 없어 옮기지 않는다(UE와 같다). 창 초점은 scope 없는 라우팅만
+        // 쓴다 — scope 라우팅(화면·팝업)은 처리 안 됨으로 돌려 범위의 주인이 정한다(20.8절 화면
+        // 초점 규칙, 게임 입력). 초점이 전혀 없으면 전역 명령만이다.
+        if (!down || !key.navigation || scope || !HasWindowFocus(userId)) {
             return Result<bool>::Success(false);
         }
 
@@ -1557,7 +1571,7 @@ Result<bool> Application::RouteKeyEvent(const KeyEvent& key,
             return Result<bool>::Success(true);
         }
 
-        auto navigated = PerformNavigation(userId, *key.navigation, scope);
+        auto navigated = PerformNavigation(userId, *key.navigation, nullptr);
         return navigated ? Result<bool>::Success(true) : Move(navigated);
     }
 
@@ -2011,14 +2025,15 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
 
         // 쥔 초점이 관찰자가 닫은 메뉴 안이라 경로를 잃었으면 창이 초점을 가진다(UE는 빈 곳
         // 누름에서 창이 초점을 가져가 메뉴가 닫힌다 — 47장 MenuOutsideEmpty).
+        // 만료된 항목도 쥔 초점이 아니다. scope 라우팅은 창 초점을 만들지 않는다(20.7절).
         if (emptyPressKeptFocus) {
             const auto kept = GetFocus(event.userId);
-            if (kept && !IsFocusHeldPath(kept.Get())) {
+            if (!kept || !IsFocusHeldPath(kept.Get())) {
                 if (auto cleared = SetFocus(event.userId, {}); !cleared) {
                     Log::Warning(LogUiApplication,
                                  "The focus inside a closed menu could not be cleared: {Error}",
                                  ErrorCodeName(cleared.Error()));
-                } else {
+                } else if (!scope) {
                     GrantWindowFocus(event.userId);
                 }
             }
@@ -2210,11 +2225,13 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
                 break;
             }
 
-            // 요소 초점이 없으면 창이 초점을 가진다(UE와 같다 — 20.7절). 쥔 초점은 이 누름이 닫는
-            // 메뉴 안일 수 있다 — 누름 관찰자 뒤에 다시 본다(위 ROCKS_ON_SCOPE_EXIT).
+            // 요소 초점이 없으면 창이 초점을 가진다(UE와 같다 — 20.7절). scope 라우팅(화면·팝업)은
+            // 창 초점을 만들지 않는다 — 범위의 주인이 초점을 정한다(20.8절). 쥔 초점은 이 누름이
+            // 닫는 메뉴 안이거나 만료됐을 수 있다 — 누름 관찰자 뒤에 다시 본다(위
+            // ROCKS_ON_SCOPE_EXIT).
             if (held) {
                 emptyPressKeptFocus = true;
-            } else {
+            } else if (!scope) {
                 GrantWindowFocus(event.userId);
             }
         }
@@ -2236,17 +2253,36 @@ bool Application::IsFocusHeldPath(const Element* element) const noexcept {
     return root_ && element && element->IsInputPathActive(*root_, false, false);
 }
 
-void Application::SyncSuspendedOutline(Focus& focus, Element& target) noexcept {
+void Application::SyncDisabledHolder(Focus& focus, Element& target) noexcept {
     // 비활성 보유자는 외곽선을 그리지 않는다(20.5절). 다시 활성이 되면 그 원인대로 켠다.
+    // 활성 변화는 사용자마다 한 번 알린다 — 보유자가 문자 입력 같은 활성 동안의 일을 멈추고
+    // 다시 잇는다(EditableText의 IME). 호출자가 focusChanging_을 켜 두어 알림 안의 SetFocus는
+    // Busy로 거절된다.
     const bool enabled = IsFocusablePath(&target);
-    if (!enabled && focus.outline) {
-        focus.outline = false;
-        focus.outlineSuspended = true;
-        target.SetFocusOutlineVisible(false);
-    } else if (enabled && focus.outlineSuspended) {
+    if (!enabled) {
+        if (focus.outline) {
+            focus.outline = false;
+            focus.outlineSuspended = true;
+            target.SetFocusOutlineVisible(false);
+        }
+
+        if (!focus.holderDisabled) {
+            focus.holderDisabled = true;
+            target.OnFocusHolderEnabledChanged(focus.userId, false);
+        }
+
+        return;
+    }
+
+    if (focus.outlineSuspended) {
         focus.outlineSuspended = false;
         focus.outline = true;
         target.SetFocusOutlineVisible(true);
+    }
+
+    if (focus.holderDisabled) {
+        focus.holderDisabled = false;
+        target.OnFocusHolderEnabledChanged(focus.userId, true);
     }
 }
 
@@ -2356,7 +2392,7 @@ void Application::ReleaseInactiveTargets(const Element* releasing) noexcept {
         // 비활성이 된 보유자는 초점을 쥔다(UE와 같다 — 20.5절). capture는 위에서 풀었다.
         if (target && !(releasing && target->IsWithin(*releasing)) &&
             IsFocusHeldPath(target.Get())) {
-            SyncSuspendedOutline(focus_[i], *target);
+            SyncDisabledHolder(focus_[i], *target);
             ++i;
             continue;
         }

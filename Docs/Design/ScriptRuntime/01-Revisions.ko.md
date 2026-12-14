@@ -3,6 +3,8 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 292(2026-12-15): EI6c5b3a·c5b3b 구현(28장 32.58절 — 임시 인스턴스 칸(기반 위치 미기록)·칸 필드 null encode·PathTarget::Raw(참조 쓰기 Unsupported)·SubobjectHookUnsupported·host 기록 모드·ProbeDefaults 건너뛰기 제거).
+- 개정 291(2026-12-15): EI6c5b3 상세(28장 32.57절 — 소유 component가 있는 Sparks 클래스의 기본값 레코드: 임시 인스턴스 칸·칸 필드 원본 encode·PathTarget::Raw·host 기록 모드, c5b3a·c5b3b).
 - 개정 290(2026-12-15): EI6c5b2 c5a2·c5b 리뷰 반영(28장 32.56절 — 참조 필드 단위 쓰기·잃은 필드 수·생성 끝 집계·다시 묶기 되돌리기, EI6c5b3 기본값 레코드 남김).
 - 개정 289(2026-12-15): EI6c5c1 구현(28장 32.55절 — World component 재생성 API·AddComponentAt 자리 삽입).
 - 개정 288(2026-12-15): EI6c5c 상세(28장 32.54절 — 실행 중 더한 component: 단독 재생성(UE ReplaceObjectHelper)·World component 재생성 API·Actor graph의 실행 중 부분, c5c1–c5c3).

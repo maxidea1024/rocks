@@ -690,8 +690,8 @@ private:
 };
 
 // 시작 위치의 스키마 lease다: 게시된 객체는 AcquireType, staged 객체는 그 트랜잭션의 AcquireType,
-// struct 값은 그 lease의 복제다. 상자(DetachedValue)는 첫 단계가 상자 필드 자신이라 lease로 해석할
-// 수 없다(Unsupported).
+// struct 값·Registry 밖 객체는 그 lease의 복제다. 상자(DetachedValue)는 첫 단계가 상자 필드
+// 자신이라 lease로 해석할 수 없다(Unsupported).
 Result<TypeLease> TargetSchema(ObjectRegistry& registry, const ObjectAccessContext& access,
                                const PathTarget& target) noexcept {
     switch (target.GetKind()) {
@@ -704,6 +704,12 @@ Result<TypeLease> TargetSchema(ObjectRegistry& registry, const ObjectAccessConte
 
         return target.Transaction()->AcquireType(target.Object());
     case PathTarget::Kind::Struct:
+        if (!target.Lease()) {
+            return Result<TypeLease>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        return target.Lease()->Clone();
+    case PathTarget::Kind::Raw:
         if (!target.Lease()) {
             return Result<TypeLease>::Failure(ErrorCode::InvalidArgument);
         }
