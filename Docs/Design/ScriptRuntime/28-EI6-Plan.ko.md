@@ -496,3 +496,139 @@
 - **시험:** conformance 새 `Run/ReloadContainers`(삭제된 case가 든 `Array<Mode>`·`Array<Stats>`·`Array<Array<Mode>>` 손실, `Set<Mode>`·`Map<Mode, int>` key 충돌 — 먼저 온 원소, `Map<string, Stats>`·struct 멤버 `Array<Mode>` 변환, `Array<Mode>?` 값·null, 빈 컨테이너, 배치가 같은 `Array<string>` 옮김, 쓰지 않은 필드 기본값, 변환 필드를 쓰는 Keep 실행 취소 — `lost 5, converted 5, moved 1`), `SparksConformance_RunGoldenAllocationFailureReloadContainers`(할당 실패 전수).
 - 결과: SparksConformance 23, ScriptReload 18, Sparks 419, Script 337 통과.
 - 다음: EI6b5(32.2절 순서).
+
+### 32.22 EI6b5 상세 — 공유 등록 R2(개정 256)
+
+2026-12-15 코드 확인:
+
+- 공유 객체(16장 20.3절 g2)의 모듈 항목은 제공 runtime 수와 등록 기록을 가진다. TypeRegistry 등록(token)은 처음 등록한 runtime의 기록(`registration`)이 쥐고, 그 runtime이 먼저 떠나면 기록을 공유 객체로 넘긴다(고아 기록 — 함수표 context, dispatch는 공유 번호로 runtime을 찾는다). 합류한 runtime의 기록은 등록을 쥐지 않는다.
+- R2(`ReloadClasses`)는 runtime 하나 안에서 값 타입 준비(준비가 곧 `RegisterRevision`) → 클래스 준비·판정 → VM 계획 → 클래스 `RegisterRevision` → VM `ApplyReload` → 기록 교체 순이다. 등록을 함께 쓰는 모듈의 R2는 거부한다(EI6b5 몫). R1은 runtime마다 따로 한다(a-D3 — 등록이 같다).
+- VM `ApplyReload`는 할당을 모두 마친 뒤 임시 반영 → 연결 다시 풀기(실패하면 되돌린다) → 확정(실패 없음 — 취소·큐 번역·Start 다시 부르기)이다. 같은 TypeSchema를 쓰는 runtime 여럿의 VM을 한꺼번에 바꾸려면 "모두 임시 반영에 성공한 뒤 확정"이 필요하다.
+
+결정:
+
+- **b5-D1 요청 단위:** `ScriptTypeShare::ReloadModules(program, executions, reason)`가 공유 객체의 모든 runtime을 한 요청으로 reload한다. program은 모듈 전체이고 runtime마다 자기 경로의 모듈을 고른다(runtime의 모든 경로가 program에 한 번씩 있어야 하고, program의 모듈은 어느 runtime이든 넣은 것이어야 한다 — 아니면 모듈 목록 변경 InvalidArgument, EI6b6). 어느 runtime이든 실행 중이면 WrongContext다. 보고는 runtime 합계다. `ScriptRuntime::ReloadModules`는 다른 runtime과 함께 쓰는 모듈의 R2를 지금처럼 거부한다(reason이 공유 요청을 가리킨다). R1은 혼자 해도 된다(지금 그대로).
+- **b5-D2 VM 진행 문:** `VmSession::ApplyReload(plan, gate)`의 gate(`VmReloadGate` — 함수와 context)를 연결 다시 풀기 성공 뒤·확정 앞에서 부른다. gate가 오류를 돌려주면 연결 실패와 같은 되돌리기 뒤 그 오류다. gate 안에서는 session이 임시 반영 상태라 이 session의 실행·VM 호출을 하지 않는다. 대안(ApplyReload를 준비·확정·되돌리기 API 셋으로 나눔)은 지역 상태 수십 개를 계획 객체로 옮겨야 한다 — 중첩 gate가 같은 2단계 확정을 준다.
+- **b5-D3 중첩 적용:** 요청의 runtime을 자리 순으로 늘어놓고 첫 runtime(바뀐 모듈이 있는 첫 runtime)이 이끈다(lead). runtime마다 `ReloadModules`의 본문을 돌되 VM 적용 gate가 다음 runtime의 본문을 부른다 — 가장 안쪽이 성공해야 바깥이 차례로 확정하고, 어디서든 실패하면 안쪽부터 되돌린다(각 runtime의 기존 거부 경로). lead만 TypeRegistry를 바꾼다(값 타입 `RegisterRevision`·등록·해제, 클래스 `RegisterRevision`·등록·해제와 되돌리기). 나머지(합류)는 lead가 만든 지금 revision을 쓴다: 값 타입은 `AcquireValueType`으로 새 revision을 확인하고 자기 기록·host 배치만 만들고, 클래스는 새 클래스의 공유 번호를 `FindClass`로 찾고 새 revision lease를 `Acquire`로 얻는다(배치 대조는 lead가 했다). 합류 runtime의 되돌리기는 TypeRegistry를 건드리지 않는다.
+- **b5-D4 등록 보유 기록:** 등록을 쥔 기록(token)은 lead가 아닐 수 있다(다른 runtime의 기록이나 고아 기록). lead는 TypeRegistry 연산에 그 보유 기록의 token을 쓰고(되돌리면 돌아온 token을 그 기록에 쓴다), 확정에서 새 revision의 등록은 lead의 새 기록이 쥔다(`registration`). 바뀐 타입의 옛 보유 기록이 고아면 lead의 retired 목록으로 옮긴다(옛 revision 함수표 context — 회수되면 놓는다). 다른 runtime의 기록이면 그 runtime이 자기 교체에서 retired로 둔다(해제하지 않는다).
+- **b5-D5 떠나기를 기록 단위로:** 한 모듈의 등록이 여러 runtime·고아에 나뉠 수 있으므로 `LeaveModule`은 모듈 표지(`registrant`) 대신 기록의 `registration`을 본다 — 마지막 제공이면 자기 등록 기록을 풀고 고아도 푼다, 아니면 자기 등록 기록만 공유 객체로 넘기고 나머지는 버린다. `registrant` 표지(모듈 항목·runtime 항목)는 없앤다.
+- **b5-D6 나눔:** EI6b5a = VM gate(b5-D2), EI6b5b = 등록 보유 기록 찾기·기록 단위 떠나기(b5-D4·D5 — 동작 변경 없음), EI6b5c = 공유 요청·합류 모드·중첩 적용(b5-D1·D3·D4).
+- **시험:** VM — gate 거부 뒤 session이 G5 대조로 그대로, gate 통과는 gate 없는 적용과 같음. ScriptRuntime — 같은 TypeRegistry 위 두 runtime(같은 모듈)의 필드 추가·enum·struct 변경 R2가 두 runtime 객체 모두에 적용(값 유지·새 기본값·revision 교체), 등록 runtime이 떠난 뒤(고아 등록) 남은 runtime 둘의 R2, 한 runtime의 VM 계획 거부(instance 있는 클래스 삭제)가 다른 runtime도 그대로 둠, 할당 실패 전수(어느 runtime에서 실패하든 둘 다 이전 revision·누수 없음), 혼자 하는 `ReloadModules`의 공유 R2 거부 reason, 떠나기 뒤 타입 해제(나뉜 등록).
+
+### 32.23 EI6b5a 구현 — VM 진행 문(개정 257)
+
+2026-12-15 구현. b5-D2대로다.
+
+- **VM:** `VmReloadGate{proceed, context}`와 `VmSession::ApplyReload(plan, gate = {})`. G5 주입 뒤·확정 앞에서 gate를 부르고, None이 아니면 연결 실패와 같은 되돌리기 뒤 그 오류다.
+- **시험:** conformance 실행기는 모든 적용을 진행 문으로 지나게 하고 적용에 성공하면 정확히 한 번 불렸는지 본다. G5 행렬(저장소 corpus)은 reload마다 되돌리기 주입과 진행 문 거부(InvalidArgument) 둘 다 돌려 session 상태 대조·주입 발생·누수를 본다.
+- 결과: SparksConformance 23 통과.
+- 다음: EI6b5b(등록 보유 기록·기록 단위 떠나기).
+
+### 32.24 EI6b5b 구현 — 기록 단위 떠나기(개정 258)
+
+2026-12-15 구현. b5-D5대로다(동작 변경 없음).
+
+- **떠나기(`LeaveModule`):** 마지막 제공이면 자기 등록 기록을 풀고 공유 객체의 고아 기록도 푼다(고아가 없으면 할 일이 없다). 다른 runtime이 남으면 등록을 쥔 기록(`registration`)만 공유 객체로 넘긴다(그 수만큼 먼저 예약). `registrant` 표지(모듈 항목·runtime 항목)는 없앴다.
+- **혼자 하는 R2의 공유 거부:** 제공 runtime이 둘 이상이거나 모듈에 고아 기록이 있으면(`ScriptSharedModule::HasOrphans`) 거부한다(등록 runtime이 아니라는 옛 조건과 같은 경우다 — 등록 runtime이 떠나면 기록이 고아가 된다).
+- **등록 보유 기록 찾기(b5-D4)**는 쓰는 곳(EI6b5c)과 함께 넣는다.
+- 결과: Script 337, ScriptWorld 97 통과.
+- 다음: EI6b5c(공유 요청·합류 모드·중첩 적용).
+
+### 32.25 EI6b5c 구현 — 공유 요청·합류·중첩 적용(개정 259)
+
+2026-12-15 구현. b5-D1·D3·D4대로이고, 아래를 정했다.
+
+- **lead는 모듈 단위:** 모듈마다 그 경로를 넣은 첫 runtime(자리 순)이 lead다(b5-D3의 "첫 runtime"을 모듈별로 좁혔다 — runtime마다 모듈 집합이 달라도 된다). runtime 본문(`ReloadModulesIn`)이 사슬 앞 runtime의 `modules_` 경로로 모듈마다 합류 표지(`joins`)를 만들고, 값 타입 준비(`ScriptValueRevision::Joins`)·클래스 준비(`ScriptRevisionStage::Joins`)가 그것을 본다.
+- **사슬(`detail::ScriptReloadChain`):** 공유 요청이 runtime(자리 순)마다 고른 모듈(`modules`·`starts`)·보고 칸(`reports`)·lead가 바꾼 타입의 옛 revision(`revised` — 합류 runtime이 옛 기록을 그 번호로 retired에 둔다)을 쥔다. VM 진행 문 context는 `ScriptReloadStep`(사슬·자리)이고 `ScriptRuntime::ProceedReload`가 다음 runtime의 본문을 부른다. 바뀐 것이 없는 runtime도 다음을 부른다.
+- **보유 기록(b5-D4):** `FindHolder`가 이 runtime → 공유 객체의 다른 runtime → 고아 순으로 `registration` 기록을 찾는다(없으면 InvalidArgument — 계약 위반). lead는 바뀐 클래스·값 타입의 `RegisterRevision`과 지운 타입의 `Unregister`에 그 token을 쓰고, 되돌리면 돌아온 token을 그 기록에 쓴다. 확정에서 `AdoptHolder`가 고아 기록을 lead의 retired 목록으로 옮기고(struct는 자기 lease를 놓고 host 배치는 떠난 runtime 것이라 비운다) 다른 runtime 기록은 `registration`을 내린다. 지운 타입 해제가 Busy면 lead의 retired 기록이 그 token을 쥐고 프레임 끝에 다시 해제한다.
+- **합류:** 값 타입은 `AcquireValueType`으로 새 revision(새 선언 포함)을 확인하고 자기 기록·host 배치만 만든다(`registration` 거짓). 클래스는 lease를 쥐지 않고, 새 클래스는 lead가 잡은 공유 번호(`FindClass`)를 쓰며 버릴 때 놓지 않는다. TypeRegistry 단계에서는 새 revision lease만 얻는다(배치 대조는 lead가 했다). 지운 타입은 해제하지 않고 retired로만 둔다(lead가 바깥에서 나중에 해제한다).
+- **끝 정리·로그:** 사슬 안 runtime은 거부·적용 로그와 끝 정리(`SettleReload` — 옛 revision·기록 놓기, Tick·Start 알림)를 하지 않는다. 공유 요청이 모두 확정한 뒤 runtime마다 끝 정리를 하고, 한 runtime이 놓은 옛 기록이 다른 runtime 기록이 쥔 옛 revision을 풀 수 있어(합류 runtime의 옛 클래스 기록이 lead의 옛 값 타입 revision을 쥔다) 놓은 것이 없을 때까지 회수를 되풀이한다. 로그는 요청이 한 줄(적용 합계 또는 거부 사유)을 남긴다.
+- **혼자 하는 R2의 공유 거부 reason:** "'<경로>' is loaded by another runtime on the shared type registry; reload every runtime with ScriptTypeShare::ReloadModules".
+- 시험(ScriptReload): `SharedFieldRevision`(두 runtime 필드 추가·되돌림, 혼자 하는 R2 거부), `SharedRegistrationMoves`(등록 runtime이 사슬 뒤 — lead가 넘겨받고, 두 떠나기 순서 모두 타입 해제), `SharedOrphanRevision`(등록 runtime이 떠난 뒤 둘, 다시 하나와 고아), `SharedRefusalKeepsAll`(합류 runtime의 VM 계획 거부 — 모두 이전 revision, 모듈 목록 검사), `SharedValueRevision`(struct 변경·삭제, enum 변경), `SharedAllocationFailures`(struct·클래스 R2 전수). 결과: ScriptReload 24, Script 343, Sparks 419 통과.
+- 후속(리뷰 때 판단): 쓰던 struct를 지우는 R2는 옛 클래스 기록이 lease를 쥐어 해제가 늘 Busy로 미뤄지고 Error 로그가 남는다(EI6b4b2부터 — 혼자 하는 R2도 같다). 끝 정리에서 다시 해제되므로 동작은 맞다.
+- 다음: EI6b6(모듈 목록 변경).
+
+### 32.26 EI6b6 상세 — 모듈 목록 변경(개정 260)
+
+2026-12-15 코드 확인:
+
+- `ScriptRuntime::ReloadModules`·`ScriptTypeShare::ReloadModules`·`ScriptSession::ApplyPendingReload`는 경로 집합이 지금과 같아야 한다(다르면 InvalidArgument "the module list changed").
+- 모듈 넣기는 `ScriptRuntime::AddModule`(host 클래스 ID → `LinkModule` → 지금 모듈과 `LinkImports` → VM `AddModule` → 목록 끝)과 `RegisterClasses`(공유 모듈 항목 만들기·합류, 클래스·enum·struct 등록, 탐침 대조, `registeredModules_` 끝)다. 떠나기(`LeaveModule`)는 맨 끝 모듈만 한다.
+- VM 적용(`ApplyReload`)은 쌍(old·fresh 둘 다) 전제가 깊다(클래스·handler 대응, 저장소·연결·큐 교체). VM에는 모듈 빼기가 없다. 이전 revision은 `retired_`(후속·대응표)로 남고 `References`가 Keep 실행·큐가 닿는 동안 참이다.
+- `ScriptSession`은 모듈마다 `@cvar` 변수를 등록한다(`ScriptCVarSupport::RegisterModule`·`DropModule`).
+
+결정:
+
+- **b6-D1 의미:** 요청 프로그램은 모듈 전체다. 새 프로그램에만 있는 경로는 추가, 지금만 있는 경로는 제거, 둘 다 있으면 지금 규칙(묶음·R1·R2)이다. 경로 반복·경로 없는 모듈은 InvalidArgument다. 추가·제거가 있으면 R2 경로이고 원자적이다(어디서든 실패하면 추가한 모듈을 되돌려 이전 그대로).
+- **b6-D2 추가:** 추가 모듈은 묶음의 새 revision과 함께 링크한다(`LinkImports`의 linking — 추가 모듈이 바뀐 모듈을 import해도 새 revision에 묶이고, 바뀐 모듈이 추가 모듈을 import할 수 있다). 프로그램 순으로 host 클래스 ID·VM `AddModule`·모듈 목록 끝에 넣고 클래스를 등록한다(`RegisterClasses` — reload 안이라 탐침 대조는 하지 않는다, 32.8절). 묶음 준비 앞이다(바뀐 클래스가 추가 모듈의 struct·enum을 쓸 수 있다). 추가 모듈 클래스의 Sparks 기반이 같은 요청에서 등록 서명이 바뀌는 모듈의 클래스면 Unsupported다(옛 기반 schema로 등록된다 — 두 번에 나눠 reload). 뒤 단계가 실패하면 추가 모듈을 역순으로 되돌린다: `LeaveModule`(맨 끝 모듈) → VM `DropModule` → host 묶음·클래스 ID 자르기 → 목록에서 뺀다. 되돌리기 실패는 원인 로그와 Fatal이다.
+- **b6-D3 제거:** 지울 모듈은 그 클래스 instance가 없어야 하고(host instance 표 — InvalidArgument "…has instances (they need a respawn)"), 남는 모듈(묶음 밖·새 revision·추가)이 import하거나 그 클래스를 Sparks 기반으로 쓰지 않아야 한다(VM 검사 — InvalidArgument). 그 클래스·선언 enum·struct는 R2 삭제와 같은 경로다(ReloadClasses의 지운 클래스·`ScriptValueRevision::removed` — 해제, Busy면 프레임 끝 재시도, 보유 기록 넘겨받기). 확정에서 기록 범위가 빈 모듈 항목(`registeredModules_`)을 지우고, 공유 모듈 항목은 제공 수를 줄이거나(합류) 지운다(lead — 고아는 넘겨받아 비었다), linked 모듈은 VM `RemoveModules` 뒤 retired로 옮긴다(VM이 참조하지 않으면 놓는다).
+- **b6-D4 VM(SparksReload LC7d):** `CheckModuleRemoval(removing, bundle, reason)` — 계획 단계 검사(바꾸지 않는다): removing이 session 모듈이고 겹치지 않음, 붙은 instance의 클래스가 removing에 없음, removing 밖 session 모듈(묶음 옛 revision 제외)·묶음 새 revision이 removing을 import하거나 그 클래스를 `<경로>:Class` 기반으로 쓰지 않음. `ReserveModuleRemoval(count)`(이전 revision 기록 자리)과 `RemoveModules(removing)`(실패 없음 — session 목록에서 빼고 후속 없는 이전 revision 기록에 넣는다, Keep 실행이 import로 닿는 동안 `References`가 참). `DropModule(linked)` — 방금 더한 모듈 되돌리기(session이 목록 밖에서 참조하면 Fatal). 쌍 계획(`PlanReload`)은 그대로다(추가 모듈은 계획 전에 session 모듈이다).
+- **b6-D5 공유 요청:** 새 경로는 공유 객체의 모든 runtime에 더한다(runtime은 프로그램 전체를 싣는다). 빠진 경로는 그것을 넣은 모든 runtime에서 뺀다. 추가 모듈 등록은 사슬 순 등록이라 첫 runtime이 공유 모듈 항목을 만들고 다음 runtime은 합류한다(기존 합류 — 등록 서명이 같다). 제거의 해제와 공유 모듈 항목 지우기는 lead(바깥 — 마지막에 확정)이고 합류는 자기 기록·제공 수만 바꾼다. b5-D1의 "program 모듈을 넣은 runtime이 없으면 InvalidArgument"는 없앤다.
+- **b6-D6 ScriptSession:** 요청 프로그램의 추가·제거를 받는다. 묶인 runtime이 있으면 추가 모듈의 `@cvar`을 먼저 등록하고(runtime이 실패하면 뺀다) runtime 성공 뒤 제거 모듈의 `@cvar`을 뺀다. session 목록은 새 프로그램이 된다(묶이지 않은 동안 더한 끝 모듈 규칙은 그대로 — 등록 안 된 끝 모듈은 runtime에 넘기지 않는다). 공유 객체의 session들이 함께 하는 요청(공유 등록 R2·추가·제거)은 session 소유자 몫이다(EI6e — 공유 객체 단위 요청).
+- **b6-D7 나눔:** EI6b6a = VM(b6-D4), EI6b6b = ScriptRuntime 추가·제거(b6-D1–D3, D5), EI6b6c = ScriptSession(b6-D6).
+- **시험:** VM — 제거 검사 거부(instance·importer·기반·새 revision의 import·중복·session 밖), 제거 뒤 `References`(Keep 실행이 import로 닿으면 참, 끝나면 거짓), `DropModule`. ScriptRuntime — 모듈 추가(새 클래스 객체·추가 모듈이 바뀐 모듈 import·바뀐 클래스가 추가 모듈 struct 사용), 제거(타입 해제·retired 회수·instance 있으면 거부·남은 importer 거부), 추가와 거부되는 변경을 함께 하면 추가 모듈도 되돌림, 공유 요청 추가·제거(두 runtime·고아), 할당 실패 전수. ScriptSession — 추가·제거 요청 적용과 `@cvar` 등록·해제.
+
+### 32.27 EI6b6a 구현 — VM 모듈 제거(개정 261)
+
+2026-12-15 구현. b6-D4대로다(SparksReload 6절 LC7d·개정 15): `VmSession::CheckModuleRemoval`·`ReserveModuleRemoval`·`RemoveModules`·`DropModule`(`VmSessionModules.cpp`). 시험 `SparksVmReload_ModuleRemoval`·`DropModule`. 결과: Sparks 421 통과. 다음: EI6b6b(ScriptRuntime 추가·제거).
+
+### 32.28 EI6b6b 구현 — ScriptRuntime 모듈 추가·제거(개정 262)
+
+2026-12-15 구현. b6-D1–D3·D5대로이고, 구현하며 정한 것은 아래다(권장안으로 확정).
+
+- **요청 검사(b6-D1):** 요청 모듈이 null이거나 경로가 없으면 "requested module N is missing or has no path", 경로가 겹치면 "module '<경로>' is requested twice", 지금 모듈에 경로가 없으면 거부다(모두 InvalidArgument). 이전의 "the module list changed" 거부는 없다. 추가·제거가 있는 요청은 모든 모듈이 클래스를 등록했어야 한다(아니면 Unsupported — 등록 범위 표가 모듈 표와 나란해야 한다).
+- **추가(b6-D2 정정):** 추가 모듈이 같은 요청에서 등록 서명이 바뀌는(R2) 모듈의 선언을 하나라도 참조하면(`<경로>:` 참조 — 함수 import·타입·필드·이벤트·기반) Unsupported다("module '…' is added in the same reload that changes the registration of module '…' it uses; add it in a later reload"). 기반만 보던 설계를 넓혔다 — 추가 등록은 지금 등록(옛 값 타입 revision·새로 생길 선언 없음)을 보고 하므로 바뀌는 선언을 쓸 수 없다. R1 변경(본문만)은 된다: 추가 모듈은 묶음의 새 revision에 링크된다. 추가 모듈의 클래스 수는 보고 `addedClasses`에 더한다.
+- **링크 대상:** 지울 모듈도 링크 대상에 둔다 — 그것을 부르는 모듈은 링크 실패 대신 VM 제거 검사가 이유("module X imports removed module Y")와 함께 거부한다.
+- **VM 계획(b6-D4 정정 — SparksReload 개정 16):** 지울 모듈이 묶음 모듈을 import하면 VM 계획이 "묶음 밖 importer"로 거부했다. `PlanReload`에 removing을 더해 그 모듈을 판정에서 뺀다. 다시 빌드한 모듈이 없으면(추가·제거만) 계획·적용을 건너뛰고 공유 사슬의 다음 runtime을 바로 부른다.
+- **지운 값 타입 해제:** R2 삭제·모듈 제거의 enum·struct 해제를 확정에서 하지 않고 끝 정리(`ReleaseRetiredValues`)로 미룬다(32.25절 후속 — 옛 클래스 기록·revision이 그 타입을 쥐어 확정 때는 늘 Busy였다). 끝 정리는 놓은 것이 없을 때까지 회수·클래스 기록·값 기록 놓기를 되풀이하고(해제 성공도 진행으로 본다 — 담긴 타입 해제가 풀린다), 그 뒤에도 해제를 기다리는 타입은 원인 Error 로그를 남기고 프레임 끝에 다시 해제한다(`LogHeldRetiredValues`).
+- **확정:** 지운 모듈은 범위가 빈 `registeredModules_` 항목을 지우고(비지 않았으면 Fatal — 계약 위반), 공유 모듈 항목은 제공 수를 줄이거나 마지막이면 지우고, linked는 retired로 옮긴다. 보고에 `addedModules`·`removedModules`를 더하고 적용 로그에 싣는다.
+- **공유 요청(b6-D5):** runtime마다 사슬 목록은 자기 모듈 중 프로그램에 있는 것 다음 어느 runtime에도 없는 새 경로(프로그램 순)다. 프로그램에 없는 자기 모듈은 그 runtime에서 지운다.
+- **시험:** `ScriptReload_AddsModule`(같은 요청의 R1 Lib 새 revision을 부르는 추가 모듈, 클래스·struct 등록, 같은 목록 재요청은 변경 없음), `RemovesModule`(instance 거부·회수 뒤 클래스·struct 해제·retired 회수·다시 더하기, "still holds it" 로그 없음), `AddRollsBack`(거부되는 기반 변경과 함께 한 추가의 되돌리기 — 등록·host 묶음·클래스 ID, R2 모듈을 쓰는 추가 거부), `SharedModuleList`(두 runtime 추가·instance 거부·제거·다시 더하기), `ModuleListAllocationFailures`(추가·제거 전수). `RefusesOtherChanges`·`SharedRefusalKeepsAll`의 거부 문구를 새 규칙으로 바꿨다. VM `SparksVmReload_RemovingImporter`.
+- **결과:** ScriptReload 29, Script 349, Sparks 422 통과. 다음: EI6b6c(ScriptSession 모듈 목록 변경).
+
+### 32.29 EI6b6c 구현 — ScriptSession 모듈 목록 변경(개정 263)
+
+2026-12-15 구현. b6-D6대로이고, 구현하며 정한 것은 아래다(권장안으로 확정).
+
+- **요청 검사:** 경로 없는 요청 모듈("requested module N has no path")·겹친 경로("module '<경로>' is requested twice")·경로 없는 session 모듈은 InvalidArgument다. 이전의 "the module list changed" 거부는 없다.
+- **새 목록:** runtime에 등록한 남는 모듈(지금 순서 — runtime 모듈 표와 같다) → 묶였으면 추가 모듈(프로그램 순 — runtime이 등록한다) → 등록하지 않은 남는 모듈과, 묶이지 않았으면 추가 모듈(프로그램 순 — 다음 묶기가 넣은 순서로 등록하므로 import 순이어야 한다). runtime에는 앞의 등록 부분만 넘긴다(그 밖의 지금 등록 모듈은 runtime이 지운다). runtime이 없으면 목록만 바꾸고 보고에 바뀐·추가·제거 수를 센다.
+- **`@cvar` 거울(기존 결함 정정):** 거울(`FieldMirror`)은 모듈 bytecode 포인터를 쥐어 travel 재등록(`Reregister`)이 그것을 읽는다. 지금까지 R1·R2 reload는 거울을 옛 bytecode에 남겼다(옛 bytecode를 놓으면 끊긴 포인터). 이제 새 bytecode 등록 모듈(바뀐 것·묶였을 때의 추가)마다 링크 전에 `RegisterModule`(같은 이름·종류면 같은 번호)을 부르고, runtime이 거부하면 그 거울을 빼고, 성공하면 바뀌거나 지운 등록 모듈의 옛 bytecode 거울을 뺀다. 같은 이름·다른 종류면 그 오류(TypeMismatch 등 — 이전 목록)다.
+- **적용 시점:** `@cvar` 등록에는 설정 World가 필요하다. `BindWorld`가 설정 World(`binding_`)를 둔 뒤 대기 reload를 적용하도록 순서를 바꿨다(travel 사이의 요청도 새 World 설정 문맥에 등록된다). 프레임 끝 적용은 묶인 World가 있다. 설정 문맥이 없는 World면 `@cvar`가 있는 새 bytecode 모듈은 `RegisterModule`의 WrongContext다.
+- **공유 객체:** 공유 객체의 session들이 함께 하는 요청은 그대로 EI6e다(이 session의 runtime만 `ScriptRuntime::ReloadModules`).
+- **시험:** `ScriptWorld_ReloadAddsAndRemovesModule`(묶인 추가·instance 거부·파괴 뒤 제거와 함께 한 R1), `ReloadModuleListUnbound`(runtime 없음 — 목록만, travel 사이 제거·다시 더하기 — 목록 끝 등록), `ScriptCVarField_ReloadModuleList`(추가 모듈 `@cvar` 등록, 다른 종류 거부, 새 bytecode 거울로 Sync, travel 사이 요청의 등록). `ReloadRefusalKeepsRevision`의 겹친 경로 문구를 바꿨다.
+- **결과:** Script 352, Sparks 422 통과. EI6b6 끝. 다음: EI6c(R3 — instance 재생성).
+
+### 32.30 EI6c 상세 — R3 instance 재생성(개정 264)
+
+2026-12-15 코드·UE 확인:
+
+- R3 모양(SL 12.4 — 기반 클래스 변경, 소유 component(`let`) 구성 변경, 엔진 객체 배치 변경)은 지금 ScriptRuntime 판정이 모두 Unsupported다(`R2SameBase`·`owned`·`HasSameObjectLayout`, 새 클래스의 소유 component도). instance가 없어도 거부한다. VM 계획은 instance가 있는 클래스의 기반 변경·삭제만 R3로 거부한다.
+- `TypeRegistry::RegisterRevision`은 기반·subobject·배치가 다른 revision을 받는다(TR-D2 — instance 처리는 host). `ObjectRegistry::ReplaceRevision`은 엔진 배치가 같아야 한다(TR-D5 — 다르면 R3 재생성 대상).
+- World에는 지연 생성(`SpawnActorDeferred` → 값 쓰기 → `FinishSpawning`)이 있다. 파괴 요청은 프레임 끝 4단계에 hook과 함께 정리된다. Core에는 객체 참조를 한꺼번에 바꾸는 기능이 없다.
+- UE 5.8(로컬 5.8.4, `f45729c0`): `Editor/UnrealEd/Private/Kismet2/KismetReinstanceUtilities.cpp` — `ReplaceActorHelper`(2496행: 옛 root 변환 저장, `bDeferConstruction` spawn, 옛 Actor 이름 비키기), `UEngine::CopyPropertiesForUnrelatedObjects`(2621행 — 이름이 같은 속성 복사, 기본 subobject 포함), `FActorReplacementHelper`(1483행 — 붙은 Actor 떼기·root 변환·첨부 기록, `Finalize`·`ApplyAttachments` 1571·1680행 — 다시 붙이기), `FReplaceReferenceHelper::FindAndReplaceReferences`(256·3116행 — 옛→새 instance 표로 모든 객체의 참조를 바꾼다), 옛 Actor는 `EditorDestroyActor`(3026행). 즉 UE는 새 instance를 만들어 값·첨부를 옮기고 **모든 참조를 새 instance로 바꾼다**.
+
+결정:
+
+- **c-D1 의미:** R3 클래스(위 모양의 변경이 있는 클래스와 그 Sparks 파생)의 instance는 새 revision의 새 객체로 바꾼다. 순서(SL 12.4·UE): 값 보관(FieldId별 — 스크립트 필드는 쓰기 bit가 있는 것만, SL 보존 규칙) → 첨부 기록(부모·자식 Actor, root 상대 변환) → 옛 instance 정상 종료(Disable·Destroy hook)·VM Detach → (VM 적용·TypeRegistry 확정) → 새 revision 지연 생성(같은 Level·변환·owner·instigator, 영속 Entity Guid 유지) → 보관 값 덮기(FieldId·형식이 맞는 것, 아니면 손실 보고 — R2 변환 규칙) → 첨부 복원 → 참조 교체(옛→새 표) → `FinishSpawning`(Awake·Enable — Start는 다음 프레임, 이미 Start한 instance면 Start를 다시 부른다: SL 8.4 "재생성"은 새 생명이다). 같은 Actor graph(Actor와 그 소유 component)는 한 묶음이다.
+- **c-D2 참조 교체(UE `FindAndReplaceReferences` 대응):** Core `ObjectRegistry::ReplaceReferences(map)` — 살아 있는 모든 객체의 참조 칸(객체 안 강·약 참조, 컨테이너 원소 — GC 참조 위치 표)과 객체 밖 저장소(ExternalFieldStorage의 참조 방문 연산 — host가 스크립트 필드를 방문)를 옛→새로 바꾼다. VM은 `RemapObjects(map)`로 instance 저장소·정지 실행 frame·큐 항목의 Ref 값을 바꾼다. 바꾼 칸은 Changed를 발행하지 않는다(reload 보존 규칙). 영속 Entity Guid가 같으므로 `SoftEntityId` 참조는 그대로 통한다.
+- **c-D3 원자성:** 계획 단계(TypeRegistry·VM 계획 — 바꾸지 않는다)가 끝난 뒤에만 옛 instance를 종료한다. 종료 뒤 단계가 실패하면 옛 revision으로 같은 경로를 밟아 되살린다(보관 값·첨부·참조 교체 — 되살리기도 실패한 instance는 격리·보고). instance 하나의 Awake·Enable fault는 그 instance만 격리한다(SL 12.4 4).
+- **c-D4 층:** ScriptRuntime이 판정·VM·TypeRegistry를 맡고, World 쪽 일(종료·지연 생성·첨부·`FinishSpawning`)은 재생성 관찰자(`SetRegenerationObserver` — ScriptWorld가 World마다 둔다, revision 관찰자와 같은 꼴)가 한다. 관찰자가 없으면(World 밖 runtime) instance가 있는 R3는 지금처럼 Unsupported다.
+- **c-D5 실행 중 더한 component:** 클래스 소유 component는 새 revision subobject 표대로 새로 생긴다(Prefab 3.2절 표). 실행 중 `AddComponent`로 더한 component는 새 Actor로 옮긴다(Outer·첨부를 새 Actor로 — UE `ApplyAttachments`가 옮기는 자식과 같다). 삭제된 SubobjectGuid를 가리키던 prefab override는 Prefab 3.7절 고아 보존이다(c6).
+- **c-D6 나눔:**
+  - EI6c1 — ScriptRuntime: instance가 없는 클래스의 R3 모양 변경을 R2 경로로 받는다(새 revision 등록 — 교체할 객체가 없다). 새 클래스의 소유 component도 받는다. instance가 있으면 Unsupported 그대로(문구에 instance 수).
+  - EI6c2 — Core: `ObjectRegistry::ReplaceReferences`·ExternalFieldStorage 참조 방문, VM `RemapObjects`.
+  - EI6c3 — World: Actor 재생성 도우미(첨부 기록·복원, 지연 생성, 즉시 종료 — reload 경계의 파괴 정리).
+  - EI6c4 — ScriptRuntime·ScriptWorld: 재생성 관찰자, 판정·종료·적용·생성·값 덮기·참조 교체 순서와 되살리기(c-D1·c-D3).
+  - EI6c5 — 소유 component 구성 변경과 실행 중 더한 component 옮기기(c-D5).
+  - EI6c6 — 편집 World 배치 instance(Prefab override 고아 보존, 편집기 undo·선택 — EI6f와 맞춘다).
+- **시험:** c1 — instance 없는 기반 변경·소유 component 추가·배치 변경이 적용되고 새 객체가 새 revision, instance가 있으면 Unsupported·이전 revision. c2 — 객체 안·컨테이너·객체 밖·VM frame 참조 교체, 바뀌지 않은 칸, 할당 실패. c3·c4 — World Actor 기반 변경 reload 뒤 새 객체·값 보존(쓴 필드만)·첨부·참조, 되살리기, Awake fault 격리. c5·c6은 각 단계에서 정한다.
+
+### 32.31 EI6c1 구현 — instance 없는 클래스의 R3 모양 변경(개정 265)
+
+2026-12-15 구현. c-D6 EI6c1대로이고, 구현하며 정한 것은 아래다(권장안으로 확정).
+
+- **c1-D1 판정:** 기반 변경·소유 component 구성(새 클래스 포함)·엔진 배치 변경은 옛 revision에 instance가 있을 때만 Unsupported다(문구 끝에 " while it has N live objects"). instance가 없으면 R2처럼 새 revision을 등록한다(`TypeRegistry::RegisterRevision` — TR-D2, 교체할 객체가 없다). 배치 비교는 instance가 있을 때만 하고, 합류 runtime은 자기 instance 객체의 lease로 본다.
+- **c1-D2 소유 component:** 준비 모드도 펼친 subobject 표를 만든다(기반이 stage에 있으면 그 새 표 — 파생 표가 새 기반 표를 앞부분으로 싣는다). 초안 대조(`MatchDrafts`)는 새 revision이 VM session 모듈이 된 뒤의 재캡처 직후 한다(`MatchScriptComponentDrafts`). 대조 실패는 원인을 Error 로그로 남기고, 그 클래스 spawn은 subobject 기본값 hook이 "has no captured construction" 원인 로그 뒤 InvalidArgument로 거부한다(인자 없이 만들지 않는다 — 조용한 대체 금지).
+- **c1-D3 클래스 순서:** 새 클래스는 모듈 범위 끝에 들어간다. 이미 있던 클래스가 새 클래스를 기반으로 삼게 되면 기반이 파생 뒤에 놓여 역순 해제(`LeaveModule`)가 기반을 먼저 해제하려다 Busy가 된다 — 확정 뒤 새 클래스를 그 첫 파생 앞으로 옮긴다(할당 없는 회전).
+- **시험:** `ScriptReload_R3WithoutInstances`(instance 없는 기반 변경 — 새 기반 클래스 추가, 새 revision으로 spawn·Tick, instance가 생긴 뒤 되돌리기는 instance 수와 함께 Unsupported·이전 revision), `ScriptOwnedComponent_ReloadWithoutInstances`(소유 component 추가와 새 소유 클래스 — subobject 표·참조 칸 수·생성 인자 재생, instance가 생긴 뒤 소유 component 변경은 Unsupported).
+- **결과:** Script 354, Sparks 422 통과. 다음: EI6c2(Core `ReplaceReferences`·VM `RemapObjects`).

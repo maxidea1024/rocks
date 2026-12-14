@@ -97,11 +97,13 @@ bool OutlinerView::CheckContextMenu() noexcept {
     }
 
     MenuRegistry& registry = *menus_;
-    // 배치 묶음은 History 앞이다(36장 36.3절 17).
-    const StringView shellSections[] = {OutlinerActorEditSection, OutlinerPlaceActorsSection,
-                                        OutlinerHistorySection};
-    expect(OutlinerMenuSectionsAre(registry, allocator_, shellSections, 3),
-           "the Outliner context menu has the ActorEdit, PlaceActors and History sections");
+    // Actor Options는 ActorEdit 뒤, 배치 묶음은 History 앞이다(36장 36.3절 17·19).
+    const StringView shellSections[] = {OutlinerActorEditSection, OutlinerActorOptionsSection,
+                                        OutlinerPlaceActorsSection, OutlinerHistorySection};
+    constexpr usize shellSectionCount = sizeof(shellSections) / sizeof(shellSections[0]);
+    expect(OutlinerMenuSectionsAre(registry, allocator_, shellSections, shellSectionCount),
+           "the Outliner context menu has the ActorEdit, ActorOptions, PlaceActors and History "
+           "sections");
     // Rename·Delete는 Generic 명령 항목이고 범위 목록이 있다(26장 STD88·STD89).
     expect(OutlinerMenuHasEntry(registry, allocator_, OutlinerRenameEntry, MenuEntryKind::Command),
            "the Outliner context menu has the Rename command entry");
@@ -160,7 +162,7 @@ bool OutlinerView::CheckContextMenu() noexcept {
     expect(!OutlinerMenuHasEntry(registry, allocator_, MenuProbeReleasedEntry),
            "an owner released while filling is removed after the fill");
     owner.Value().Reset();
-    expect(OutlinerMenuSectionsAre(registry, allocator_, shellSections, 3),
+    expect(OutlinerMenuSectionsAre(registry, allocator_, shellSections, shellSectionCount),
            "releasing the self-test owner leaves the Outliner sections");
     return passed;
 }

@@ -42,4 +42,8 @@ PointerReply WindowTitleBarArea::OnPointerEvent(const PointerEvent& event) noexc
     return Frame::OnPointerEvent(event);
 }
 
+FlowDirection WindowTitleBarArea::SlotFlowDirection() const noexcept {
+    return FlowDirection::LeftToRight;
+}
+
 } // namespace rocks::ui

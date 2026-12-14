@@ -2,7 +2,14 @@
 
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
+#include <UiFramework/Layout/AnchorCanvas.h>
+#include <UiFramework/Layout/FitBox.h>
+#include <UiFramework/Layout/Grid.h>
+#include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Layout/ScaleLayer.h>
+#include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/StackPanel.h>
+#include <UiFramework/Layout/WrapStack.h>
 
 namespace rocks::ui::ue_parity {
 
@@ -12,6 +19,9 @@ constexpr LogCategory LogUeParityScene{"UiFramework.UeParity"};
 
 // UE 덤프와 같은 포인터 번호다(마우스 하나).
 constexpr uint32 ParityPointerId = 0;
+
+// 배치가 안정될 때까지 그리는 횟수 상한이다(UE 덤프 MaxDraws와 같다 — 47.3절).
+constexpr usize MaxDraws = 8;
 
 input::MouseButton ToMouseButton(ParityButton button) noexcept {
     switch (button) {
@@ -39,9 +49,65 @@ ParityFocusCause ToParityCause(FocusCause cause) noexcept {
     return ParityFocusCause::None;
 }
 
-StackSlot ToStackSlot(const NodeDesc& node) noexcept {
+Visibility ToVisibility(ParityVisibility visibility) noexcept {
+    switch (visibility) {
+    case ParityVisibility::Visible:
+        return Visibility::Visible;
+    case ParityVisibility::Collapsed:
+        return Visibility::Collapsed;
+    case ParityVisibility::Hidden:
+        return Visibility::Hidden;
+    case ParityVisibility::HitTestInvisible:
+        return Visibility::HitTestInvisible;
+    case ParityVisibility::SelfHitTestInvisible:
+        return Visibility::SelfHitTestInvisible;
+    }
+
+    return Visibility::Visible;
+}
+
+StackAlignment ToAlignment(ParityAlign align) noexcept {
+    switch (align) {
+    case ParityAlign::Fill:
+        return StackAlignment::Fill;
+    case ParityAlign::Start:
+        return StackAlignment::Start;
+    case ParityAlign::Center:
+        return StackAlignment::Center;
+    case ParityAlign::End:
+        return StackAlignment::End;
+    }
+
+    return StackAlignment::Fill;
+}
+
+FlowDirectionPreference ToFlowPreference(ParityFlow flow) noexcept {
+    switch (flow) {
+    case ParityFlow::Inherit:
+        return FlowDirectionPreference::Inherit;
+    case ParityFlow::LeftToRight:
+        return FlowDirectionPreference::LeftToRight;
+    case ParityFlow::RightToLeft:
+        return FlowDirectionPreference::RightToLeft;
+    }
+
+    return FlowDirectionPreference::Inherit;
+}
+
+SlotPlacement ToPlacement(const ParityMargin& padding, ParityAlign horizontal,
+                          ParityAlign vertical) noexcept {
+    SlotPlacement placement;
+    placement.padding = {padding.left, padding.top, padding.right, padding.bottom};
+    placement.horizontal = ToAlignment(horizontal);
+    placement.vertical = ToAlignment(vertical);
+    return placement;
+}
+
+// 47.3.1절 stack slot 대응이다. 여백은 주축 앞·뒤와 가로지르는 축 앞·뒤로, 정렬은 주축이
+// mainAlignment, 가로지르는 축이 alignment다.
+StackSlot ToStackSlot(const SlotDesc& desc, bool vertical) noexcept {
     StackSlot slot;
-    switch (node.rule) {
+    switch (desc.rule) {
     case SlotRule::Auto:
         slot.rule = StackSizeRule::Auto;
         break;
@@ -53,18 +119,149 @@ StackSlot ToStackSlot(const NodeDesc& node) noexcept {
         break;
     }
 
-    slot.weight = node.weight;
-    slot.minSize = node.minSize;
+    slot.weight = desc.weight;
+    slot.shrinkWeight = desc.shrink;
+    slot.minSize = desc.minSize;
     // UE SBoxPanel MaxSize 0은 제한 없음이다.
-    slot.maxSize = node.maxSize > 0 ? node.maxSize : NumericLimits<float>::Max();
+    slot.maxSize = desc.maxSize > 0 ? desc.maxSize : NumericLimits<float>::Max();
+    const ParityMargin& padding = desc.padding;
+    slot.before = vertical ? padding.top : padding.left;
+    slot.after = vertical ? padding.bottom : padding.right;
+    slot.crossBefore = vertical ? padding.left : padding.top;
+    slot.crossAfter = vertical ? padding.right : padding.bottom;
+    slot.mainAlignment = ToAlignment(vertical ? desc.vAlign : desc.hAlign);
+    slot.alignment = ToAlignment(vertical ? desc.hAlign : desc.vAlign);
     return slot;
+}
+
+// 지정 없음(NoSize)은 fallback이다.
+float SizeOr(float value, float fallback) noexcept {
+    return value == NoSize ? fallback : value;
+}
+
+// 47.3.1절 Canvas slot 대응이다. UE FAnchors 최소·최대는 anchorMin·anchorMax, FMargin offset은
+// Vec4(왼쪽, 위, 오른쪽, 아래)다.
+CanvasSlot ToCanvasSlot(const SlotDesc& desc) noexcept {
+    CanvasSlot slot;
+    slot.anchorMin = Vec2(desc.anchors.left, desc.anchors.top);
+    slot.anchorMax = Vec2(desc.anchors.right, desc.anchors.bottom);
+    slot.offset = Vec4(desc.offset.left, desc.offset.top, desc.offset.right, desc.offset.bottom);
+    slot.alignment = Vec2(desc.alignment.x, desc.alignment.y);
+    slot.zOrder = desc.canvasZOrder;
+    slot.autoSize = desc.autoSize;
+    return slot;
+}
+
+// 47.3.1절 Grid slot 대응이다. 생성기가 칸 번호·span 범위를 확인했다.
+GridSlot ToGridSlot(const SlotDesc& desc) noexcept {
+    GridSlot slot;
+    slot.column = static_cast<uint32>(desc.column);
+    slot.row = static_cast<uint32>(desc.row);
+    slot.columnSpan = static_cast<uint32>(desc.columnSpan);
+    slot.rowSpan = static_cast<uint32>(desc.rowSpan);
+    slot.layer = desc.layer;
+    const ParityMargin& padding = desc.padding;
+    slot.padding = Vec4(padding.left, padding.top, padding.right, padding.bottom);
+    slot.horizontal = ToAlignment(desc.hAlign);
+    slot.vertical = ToAlignment(desc.vAlign);
+    slot.nudge = Vec2(desc.nudge.x, desc.nudge.y);
+    return slot;
+}
+
+// 47.3.1절 Wrap slot 대응이다. UE TOptional 지정 없음(NoSize)은 Rocks 0(쓰지 않음)이다.
+WrapSlot ToWrapSlot(const SlotDesc& desc) noexcept {
+    WrapSlot slot;
+    slot.forceNewLine = desc.forceNewLine;
+    slot.fillEmptySpace = desc.fillEmptySpace;
+    slot.fillLineWhenSizeLessThan = SizeOr(desc.fillLineWhenSizeLessThan, 0);
+    slot.placement = ToPlacement(desc.padding, desc.hAlign, desc.vAlign);
+    return slot;
+}
+
+FitMode ToFitMode(ParityStretch stretch) noexcept {
+    switch (stretch) {
+    case ParityStretch::None:
+        return FitMode::None;
+    case ParityStretch::Fill:
+        return FitMode::Fill;
+    case ParityStretch::ScaleToFit:
+        return FitMode::Fit;
+    case ParityStretch::ScaleToFitX:
+        return FitMode::FitWidth;
+    case ParityStretch::ScaleToFitY:
+        return FitMode::FitHeight;
+    case ParityStretch::ScaleToFill:
+        return FitMode::Cover;
+    case ParityStretch::UserSpecified:
+    case ParityStretch::UserSpecifiedWithClipping:
+        // 잘림만 달라 기하는 같다(47.3.1절).
+        return FitMode::User;
+    }
+
+    return FitMode::None;
+}
+
+FitDirection ToFitDirection(ParityStretchDirection direction) noexcept {
+    switch (direction) {
+    case ParityStretchDirection::Both:
+        return FitDirection::Both;
+    case ParityStretchDirection::DownOnly:
+        return FitDirection::ShrinkOnly;
+    case ParityStretchDirection::UpOnly:
+        return FitDirection::GrowOnly;
+    }
+
+    return FitDirection::Both;
+}
+
+// 비중 0은 지정 없음과 같으므로 0이 아닌 칸만 준다(47.3.1절).
+Result<void> ConfigureGrid(Grid& grid, const GridProps& props) noexcept {
+    for (usize i = 0; i < MaxGridTracks; ++i) {
+        if (props.columnFill[i] != 0) {
+            if (auto set = grid.SetColumnFill(static_cast<uint32>(i), props.columnFill[i]); !set) {
+                return set;
+            }
+        }
+
+        if (props.rowFill[i] != 0) {
+            if (auto set = grid.SetRowFill(static_cast<uint32>(i), props.rowFill[i]); !set) {
+                return set;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ConfigureBox(SizeBox& box, const BoxProps& props) noexcept {
+    if (props.width != NoSize) {
+        if (auto set = box.SetWidthOverride(props.width); !set) {
+            return set;
+        }
+    }
+
+    if (props.height != NoSize) {
+        if (auto set = box.SetHeightOverride(props.height); !set) {
+            return set;
+        }
+    }
+
+    constexpr float Unlimited = NumericLimits<float>::Max();
+    if (auto set = box.SetSizeRange(
+            {SizeOr(props.minWidth, 0), SizeOr(props.minHeight, 0)},
+            {SizeOr(props.maxWidth, Unlimited), SizeOr(props.maxHeight, Unlimited)});
+        !set) {
+        return set;
+    }
+
+    return box.SetAspectRatioRange(SizeOr(props.minAspect, 0), SizeOr(props.maxAspect, 0));
 }
 
 } // namespace ue_parity_scene_file
 
 UeParityScene::UeParityScene(Allocator& allocator, const SceneDesc& scene) noexcept
     : allocator_(allocator), scene_(scene), recorder_(allocator), app_(allocator),
-      elements_(allocator), layout_(allocator), users_(allocator) {
+      elements_(allocator), layout_(allocator), users_(allocator), dpi_(scene.dpi) {
 }
 
 UeParityScene::~UeParityScene() noexcept {
@@ -85,30 +282,186 @@ uint16 UeParityScene::IndexOf(const Element* element) const noexcept {
     return NoIndex;
 }
 
+Result<SharedPtr<Element>> UeParityScene::MakeNode(const NodeDesc& node, uint16 index) noexcept {
+    using Made = Result<SharedPtr<Element>>;
+    switch (node.type) {
+    case NodeType::Probe: {
+        auto probe =
+            SharedPtr<ParityProbe>::TryMake(allocator_, allocator_, node, index, recorder_);
+        return probe ? Made::Success(probe.Value()) : Made::Failure(probe.Error());
+    }
+    case NodeType::Box: {
+        auto box = SharedPtr<SizeBox>::TryMake(allocator_, allocator_);
+        if (!box) {
+            return Made::Failure(box.Error());
+        }
+
+        if (auto configured = ue_parity_scene_file::ConfigureBox(*box.Value(), node.box);
+            !configured) {
+            Log::Error(ue_parity_scene_file::LogUeParityScene,
+                       "Scene {Scene}: box {Node} has invalid size properties", scene_.id, node.id);
+            return Made::Failure(configured.Error());
+        }
+
+        return Made::Success(box.Value());
+    }
+    case NodeType::VStack:
+    case NodeType::HStack: {
+        const StackDirection direction =
+            node.type == NodeType::VStack ? StackDirection::Vertical : StackDirection::Horizontal;
+        auto stack = SharedPtr<StackPanel>::TryMake(allocator_, allocator_, direction);
+        if (!stack) {
+            return Made::Failure(stack.Error());
+        }
+
+        stack.Value()->SetFlowDirectionPreference(
+            ue_parity_scene_file::ToFlowPreference(node.stack.flow));
+        return Made::Success(stack.Value());
+    }
+    case NodeType::Overlay: {
+        auto overlay = SharedPtr<Overlay>::TryMake(allocator_, allocator_);
+        return overlay ? Made::Success(overlay.Value()) : Made::Failure(overlay.Error());
+    }
+    case NodeType::Canvas: {
+        auto canvas = SharedPtr<AnchorCanvas>::TryMake(allocator_, allocator_);
+        return canvas ? Made::Success(canvas.Value()) : Made::Failure(canvas.Error());
+    }
+    case NodeType::Wrap:
+    case NodeType::VWrap: {
+        const StackDirection direction =
+            node.type == NodeType::VWrap ? StackDirection::Vertical : StackDirection::Horizontal;
+        auto wrap = SharedPtr<WrapStack>::TryMake(allocator_, allocator_, direction);
+        if (!wrap) {
+            return Made::Failure(wrap.Error());
+        }
+
+        const WrapProps& props = node.wrap;
+        if (auto set = wrap.Value()->SetPreferredExtent(props.preferredSize); !set) {
+            return Made::Failure(set.Error());
+        }
+
+        if (auto set = wrap.Value()->SetSpacing({props.innerPadding.x, props.innerPadding.y});
+            !set) {
+            return Made::Failure(set.Error());
+        }
+
+        wrap.Value()->SetUseAllottedSize(props.useAllottedSize);
+        wrap.Value()->SetLineAlignment(ue_parity_scene_file::ToAlignment(props.lineAlign));
+
+        return Made::Success(wrap.Value());
+    }
+    case NodeType::Fit: {
+        auto fit = SharedPtr<FitBox>::TryMake(allocator_, allocator_);
+        if (!fit) {
+            return Made::Failure(fit.Error());
+        }
+
+        const FitProps& props = node.fit;
+        fit.Value()->SetFit(ue_parity_scene_file::ToFitMode(props.stretch),
+                            ue_parity_scene_file::ToFitDirection(props.direction));
+        if (auto set = fit.Value()->SetUserScale(props.userScale); !set) {
+            return Made::Failure(set.Error());
+        }
+
+        fit.Value()->SetAlignment(ue_parity_scene_file::ToAlignment(props.hAlign),
+                                  ue_parity_scene_file::ToAlignment(props.vAlign));
+        fit.Value()->SetIgnoreInheritedScale(props.ignoreInheritedScale);
+
+        return Made::Success(fit.Value());
+    }
+    case NodeType::Scale: {
+        auto layer = SharedPtr<ScaleLayer>::TryMake(allocator_, allocator_);
+        if (!layer) {
+            return Made::Failure(layer.Error());
+        }
+
+        if (auto set = layer.Value()->SetScale(node.scale.scale); !set) {
+            return Made::Failure(set.Error());
+        }
+
+        return Made::Success(layer.Value());
+    }
+    case NodeType::Grid: {
+        auto grid = SharedPtr<Grid>::TryMake(allocator_, allocator_);
+        if (!grid) {
+            return Made::Failure(grid.Error());
+        }
+
+        if (auto configured = ue_parity_scene_file::ConfigureGrid(*grid.Value(), node.grid);
+            !configured) {
+            Log::Error(ue_parity_scene_file::LogUeParityScene,
+                       "Scene {Scene}: grid {Node} has invalid fill weights", scene_.id, node.id);
+            return Made::Failure(configured.Error());
+        }
+
+        return Made::Success(grid.Value());
+    }
+    }
+
+    return Made::Failure(ErrorCode::InvalidArgument);
+}
+
+Result<void> UeParityScene::AttachNode(const NodeDesc& node,
+                                       const SharedPtr<Element>& element) noexcept {
+    Element& parent = *elements_[node.parent];
+    const NodeDesc& parentDesc = scene_.nodes[node.parent];
+    const SlotDesc& slot = node.slot;
+    switch (parentDesc.type) {
+    case NodeType::Probe:
+    case NodeType::Fit:
+    case NodeType::Scale:
+        return parent.TryAddChild(element);
+    case NodeType::Box: {
+        // UE SBox의 Padding·HAlign·VAlign은 자식 slot 배치다(47.3.1절).
+        const BoxProps& box = parentDesc.box;
+        if (auto placed = element->SetSlotPlacement(
+                ue_parity_scene_file::ToPlacement(box.padding, box.hAlign, box.vAlign));
+            !placed) {
+            return placed;
+        }
+
+        return parent.TryAddChild(element);
+    }
+    case NodeType::VStack:
+    case NodeType::HStack:
+        return StaticElementCast<StackPanel>(parent).TryAddSlot(
+            element, ue_parity_scene_file::ToStackSlot(slot, parentDesc.type == NodeType::VStack));
+    case NodeType::Overlay: {
+        if (auto placed = element->SetSlotPlacement(
+                ue_parity_scene_file::ToPlacement(slot.padding, slot.hAlign, slot.vAlign));
+            !placed) {
+            return placed;
+        }
+
+        auto& overlay = StaticElementCast<Overlay>(parent);
+        return slot.hasZOrder ? overlay.TryAddSlot(element, slot.zOrder)
+                              : overlay.TryAddChild(element);
+    }
+    case NodeType::Canvas:
+        return StaticElementCast<AnchorCanvas>(parent).TryAddSlot(
+            element, ue_parity_scene_file::ToCanvasSlot(slot));
+    case NodeType::Wrap:
+    case NodeType::VWrap:
+        return StaticElementCast<WrapStack>(parent).TryAddSlot(
+            element, ue_parity_scene_file::ToWrapSlot(slot));
+    case NodeType::Grid:
+        return StaticElementCast<Grid>(parent).TryAddSlot(element,
+                                                          ue_parity_scene_file::ToGridSlot(slot));
+    }
+
+    return Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
 Result<void> UeParityScene::Build() noexcept {
     for (usize i = 0; i < scene_.nodes.Size(); ++i) {
         const NodeDesc& node = scene_.nodes[i];
-        SharedPtr<Element> element;
-        if (node.type == NodeType::Probe) {
-            auto probe = SharedPtr<ParityProbe>::TryMake(allocator_, allocator_, node,
-                                                         static_cast<uint16>(i), recorder_);
-            if (!probe) {
-                return Result<void>::Failure(probe.Error());
-            }
-
-            element = probe.Value();
-        } else {
-            const StackDirection direction = node.type == NodeType::VStack
-                                                 ? StackDirection::Vertical
-                                                 : StackDirection::Horizontal;
-            auto stack = SharedPtr<StackPanel>::TryMake(allocator_, allocator_, direction);
-            if (!stack) {
-                return Result<void>::Failure(stack.Error());
-            }
-
-            element = stack.Value();
+        auto made = MakeNode(node, static_cast<uint16>(i));
+        if (!made) {
+            return Result<void>::Failure(made.Error());
         }
 
+        const SharedPtr<Element> element = made.Value();
+        element->SetVisibility(ue_parity_scene_file::ToVisibility(node.visibility));
         if (auto pushed = elements_.TryPushBack(element); !pushed) {
             return pushed;
         }
@@ -117,13 +470,7 @@ Result<void> UeParityScene::Build() noexcept {
             continue;
         }
 
-        Element& parent = *elements_[node.parent];
-        const NodeType parentType = scene_.nodes[node.parent].type;
-        Result<void> added = parentType == NodeType::Probe
-                                 ? parent.TryAddChild(element)
-                                 : StaticElementCast<StackPanel>(parent).TryAddSlot(
-                                       element, ue_parity_scene_file::ToStackSlot(node));
-        if (!added) {
+        if (auto added = AttachNode(node, element); !added) {
             Log::Error(ue_parity_scene_file::LogUeParityScene,
                        "Scene {Scene}: cannot add node {Node} to its parent", scene_.id, node.id);
             return added;
@@ -139,8 +486,14 @@ Result<void> UeParityScene::Build() noexcept {
 }
 
 Result<void> UeParityScene::Draw() noexcept {
-    auto updated =
-        app_.UpdatePaintCache(Geometry::Root({scene_.windowX, scene_.windowY}, {}), scene_.dpi);
+    // 창 호스트와 같은 방법이다(UiWindowSet — 47.3절): 루트 크기는 창 크기 ÷ 앱 배율, 루트 변환과
+    // prepass 배율은 dpi × 앱 배율이다.
+    const float scale = dpi_ * scene_.appScale;
+    AffineTransform2D transform;
+    transform.m00 = scale;
+    transform.m11 = scale;
+    const Vec2 size{scene_.windowX / scene_.appScale, scene_.windowY / scene_.appScale};
+    auto updated = app_.UpdatePaintCache(Geometry::Root(size, transform), scale);
     if (!updated) {
         return Result<void>::Failure(updated.Error());
     }
@@ -148,8 +501,48 @@ Result<void> UeParityScene::Draw() noexcept {
     return Result<void>::Success();
 }
 
+Result<void> UeParityScene::DrawUntilStable() noexcept {
+    // UE 덤프와 같이 배치 걸음 결과가 두 번 연달아 같을 때까지 그린다(47.3절).
+    for (usize count = 0; count < ue_parity_scene_file::MaxDraws; ++count) {
+        if (auto drawn = Draw(); !drawn) {
+            return drawn;
+        }
+
+        const usize previous = layout_.Size();
+        if (auto walked = WalkLayout(); !walked) {
+            return walked;
+        }
+
+        if (count > 0 && layout_.Size() == 2 * previous) {
+            bool isSame = true;
+            for (usize i = 0; i < previous && isSame; ++i) {
+                const LayoutLine& a = layout_[i];
+                const LayoutLine& b = layout_[previous + i];
+                isSame = a.node == b.node && a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h &&
+                         a.scale == b.scale;
+            }
+
+            if (isSame) {
+                // 줄이기는 실패하지 않는다.
+                return layout_.TryResize(previous);
+            }
+        }
+
+        // 앞 걸음을 지우고 이번 걸음만 남긴다.
+        if (auto removed = layout_.TryRemoveAt(0, previous); !removed) {
+            return removed;
+        }
+    }
+
+    Log::Error(ue_parity_scene_file::LogUeParityScene,
+               "Scene {Scene}: layout did not settle after {Count} draws", scene_.id,
+               ue_parity_scene_file::MaxDraws);
+    return Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
 Result<void> UeParityScene::RunStep(const StepDesc& step) noexcept {
-    PointerEvent event{PointerEventType::Move, {step.x, step.y}};
+    // 장면 좌표는 논리 단위다. dpi를 곱해 창 물리 픽셀로 넘긴다(47.3절).
+    PointerEvent event{PointerEventType::Move, {step.x * dpi_, step.y * dpi_}};
     event.pointerId = ue_parity_scene_file::ParityPointerId;
     event.userId = step.user;
     event.button = ue_parity_scene_file::ToMouseButton(step.button);
@@ -164,6 +557,10 @@ Result<void> UeParityScene::RunStep(const StepDesc& step) noexcept {
         break;
     case StepKind::Focus:
         return app_.SetFocus(step.user, elements_[step.node], FocusCause::Direct);
+    case StepKind::SetDpi:
+        // Rocks는 루트 배율만 바꾼다(47.3절 — 창 물리 크기는 호스트 몫).
+        dpi_ = step.dpi;
+        return Result<void>::Success();
     case StepKind::KeyDown:
     case StepKind::KeyUp:
         Log::Error(ue_parity_scene_file::LogUeParityScene,
@@ -202,8 +599,22 @@ Result<void> UeParityScene::RecordState() noexcept {
     return Result<void>::Success();
 }
 
-Result<void> UeParityScene::RecordLayout() noexcept {
+Result<void> UeParityScene::WalkLayout() noexcept {
+    // 마디는 앞 순회 순서라 부모가 먼저 온다. 자기나 조상이 접힌 마디는 줄이 없다(47.3절 —
+    // 접힌 자식은 배치되지 않아 기하가 낡은 값이다).
+    Array<uint8> absent(allocator_);
+    if (auto sized = absent.TryResize(elements_.Size()); !sized) {
+        return sized;
+    }
+
     for (usize i = 0; i < elements_.Size(); ++i) {
+        const NodeDesc& node = scene_.nodes[i];
+        absent[i] = elements_[i]->GetVisibility() == Visibility::Collapsed ||
+                    (node.parent != NoIndex && absent[node.parent] != 0);
+        if (absent[i] != 0) {
+            continue;
+        }
+
         const Geometry& geometry = elements_[i]->GetGeometry();
         const LayoutLine line{static_cast<uint16>(i), geometry.layout.tx, geometry.layout.ty,
                               geometry.size.x,        geometry.size.y,    geometry.layout.m00};
@@ -216,17 +627,11 @@ Result<void> UeParityScene::RecordLayout() noexcept {
 }
 
 Result<void> UeParityScene::Execute() noexcept {
-    if (scene_.dpi != 1.0f) {
-        Log::Error(ue_parity_scene_file::LogUeParityScene,
-                   "Scene {Scene}: window DPI other than 1 is not supported yet (UP1)", scene_.id);
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
     if (auto built = Build(); !built) {
         return built;
     }
 
-    if (auto drawn = Draw(); !drawn) {
+    if (auto drawn = DrawUntilStable(); !drawn) {
         return drawn;
     }
 
@@ -234,12 +639,13 @@ Result<void> UeParityScene::Execute() noexcept {
     recorder_.Begin();
     for (usize i = 0; i < scene_.steps.Size(); ++i) {
         recorder_.SetStep(static_cast<uint16>(i));
+        layout_.Clear();
         if (auto ran = RunStep(scene_.steps[i]); !ran) {
             recorder_.End();
             return ran;
         }
 
-        if (auto drawn = Draw(); !drawn) {
+        if (auto drawn = DrawUntilStable(); !drawn) {
             recorder_.End();
             return drawn;
         }
@@ -255,7 +661,8 @@ Result<void> UeParityScene::Execute() noexcept {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    return RecordLayout();
+    // 마지막 그리기의 걸음이 layout_에 남아 있다.
+    return Result<void>::Success();
 }
 
 } // namespace rocks::ui::ue_parity

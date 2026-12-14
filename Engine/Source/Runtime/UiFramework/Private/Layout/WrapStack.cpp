@@ -2,6 +2,13 @@
 
 namespace rocks::ui {
 
+namespace wrap_stack_file {
+
+// Fill 줄 정렬에서 간격을 뺀 줄 폭이 0으로 보는 한계다(UE FMath::IsNearlyZero 기본값).
+constexpr double LineFillEpsilon = 1e-8;
+
+} // namespace wrap_stack_file
+
 bool WrapSlot::IsValid() const noexcept {
     return math::IsFinite(fillLineWhenSizeLessThan) && fillLineWhenSizeLessThan >= 0 &&
            placement.IsValid();
@@ -94,11 +101,22 @@ void WrapStack::SetUseAllottedSize(bool enabled) noexcept {
     }
 }
 
+void WrapStack::SetLineAlignment(StackAlignment alignment) noexcept {
+    if (lineAlignment_ != alignment) {
+        lineAlignment_ = alignment;
+        InvalidateArrangement();
+    }
+}
+
+FlowDirection WrapStack::SlotFlowDirection() const noexcept {
+    return FlowDirection::LeftToRight;
+}
+
 WrapStack::Line WrapStack::MeasureLine(usize begin, float limit) const noexcept {
     const bool vertical = direction_ == StackDirection::Vertical;
     const float gap = vertical ? spacing_.y : spacing_.x;
     const usize count = ChildCount();
-    Line line{begin, count, 0, 0};
+    Line line{begin, count, 0, 0, 0};
 
     for (; line.end < count; ++line.end) {
         const Element* child = ChildAt(line.end);
@@ -116,6 +134,7 @@ WrapStack::Line WrapStack::MeasureLine(usize begin, float limit) const noexcept 
             }
 
             line.length += gap;
+            line.gaps += gap;
         }
 
         line.length += length;
@@ -175,9 +194,33 @@ Result<void> WrapStack::Arrange(const Geometry& geometry) noexcept {
     const float limit = useAllottedSize_ ? extent : preferredExtent_;
     SetGeometry(geometry);
 
+    const bool rightToLeft = ComputeFlowDirection() == FlowDirection::RightToLeft;
     double across = 0;
     for (usize begin = 0; begin < ChildCount();) {
         const Line line = MeasureLine(begin, limit);
+        // 줄 정렬은 가로 Wrap에만 있다(UE SWrapBox::OnArrangeChildren). shift는 UE LeftStop이다.
+        double shift = 0;
+        double stretch = 1;
+        if (!vertical) {
+            switch (lineAlignment_) {
+            case StackAlignment::End:
+                shift = math::Floor(static_cast<double>(geometry.size.x) - line.length);
+                break;
+            case StackAlignment::Center:
+                shift = math::Floor((static_cast<double>(geometry.size.x) - line.length) / 2);
+                break;
+            case StackAlignment::Fill: {
+                const double content = line.length - line.gaps;
+                stretch = math::Abs(content) > wrap_stack_file::LineFillEpsilon
+                              ? (static_cast<double>(geometry.size.x) - line.gaps) / content
+                              : 0.0;
+                break;
+            }
+            case StackAlignment::Start:
+                break;
+            }
+        }
+
         double along = 0;
         for (usize i = begin; i < line.end; ++i) {
             Element* child = ChildAt(i);
@@ -193,20 +236,38 @@ Result<void> WrapStack::Arrange(const Geometry& geometry) noexcept {
                 length = static_cast<float>(math::Max(0.0, line.length - along));
             }
 
-            const Vec2 size = vertical ? Vec2(line.breadth, length) : Vec2(length, line.breadth);
-            const Vec2 position(static_cast<float>(vertical ? across : along),
-                                static_cast<float>(vertical ? along : across));
-            if (!position.IsFinite()) {
+            // 오른쪽→왼쪽은 정렬 전 slot 자리를 뒤집는다(UE FinalizeLine — 가로는 줄 길이 한도로).
+            // 세로 Wrap은 UE가 높이 한도로 x를 뒤집지만(UE 결함, 47.6절) Rocks는 자기 폭으로
+            // 뒤집는다.
+            double mainPosition = along;
+            double crossPosition = across;
+            if (rightToLeft) {
+                if (vertical) {
+                    crossPosition = static_cast<double>(geometry.size.x) - across - line.breadth;
+                } else {
+                    mainPosition = static_cast<double>(limit) - along - length;
+                }
+            }
+
+            const float slotLength = static_cast<float>(length * stretch);
+            const Vec2 size =
+                vertical ? Vec2(line.breadth, length) : Vec2(slotLength, line.breadth);
+            const Vec2 position(static_cast<float>(vertical ? crossPosition : mainPosition + shift),
+                                static_cast<float>(vertical ? mainPosition : crossPosition));
+            if (!position.IsFinite() || !size.IsFinite()) {
                 return Result<void>::Failure(ErrorCode::Overflow);
             }
 
             const AffineTransform2D offset{1, 0, 0, 1, position.x, position.y};
-            auto arranged =
-                slot.placement.ArrangeChild(*child, GetGeometry().MakeChild(size, offset, {}, {}));
+            auto arranged = slot.placement.ArrangeChild(
+                *child, GetGeometry().MakeChild(size, offset, {}, {}), SlotFlowDirection());
             if (!arranged) {
                 return arranged;
             }
 
+            // Fill 줄 정렬은 앞 slot이 늘어난 만큼 뒤 slot을 민다(UE LeftStop +=
+            // SlotSizeAdjustment).
+            shift += static_cast<double>(slotLength) - length;
             along += static_cast<double>(length) + (vertical ? spacing_.y : spacing_.x);
         }
 

@@ -398,6 +398,20 @@ constinit CVar<int32> VoxelGiTemporalFilterVar =
               "the reprojected history (CRYENGINE e_svoTI_TemporalFilteringBase).")
         .Range(0, 1);
 
+// 시간 분할 재조명(Renderer 36.6b절 BW5b)이다. 0이면 바뀐 단계 전체를 그 프레임에 다시 주입한다.
+constinit CVar<int32> VoxelGiRelightBudgetVar =
+    cvar::Var("render.voxel_gi.relight_budget", 0)
+        .Help("Voxel bricks of changed levels relit per frame in single-bounce voxel cone tracing; "
+              "0 relights every changed level at once.")
+        .Range(0, 4096);
+
+// 6방향 radiance·opacity(Renderer 36.6d절 BW5d — C11 이방성 voxel)다. 끄면 무방향 표본만 쓴다.
+constinit CVar<int32> VoxelGiDirectionalVar =
+    cvar::Var("render.voxel_gi.directional", 0)
+        .Help("Trace coarser voxel levels with six-direction radiance and opacity reduced from the "
+              "finer level (anisotropic voxels, Crassin et al. 2011).")
+        .Range(0, 1);
+
 } // namespace renderer_settings_detail
 
 Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
@@ -448,7 +462,8 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VoxelGiSsaoAmountVar,
         renderer_settings_detail::VoxelGiTranslucencyVolumeVar,
         renderer_settings_detail::VoxelGiTemporalFilterVar,
-        renderer_settings_detail::VolumetricFogVar,
+        renderer_settings_detail::VoxelGiRelightBudgetVar,
+        renderer_settings_detail::VoxelGiDirectionalVar, renderer_settings_detail::VolumetricFogVar,
         renderer_settings_detail::VolumetricFogGridPixelSizeVar,
         renderer_settings_detail::VolumetricFogGridSizeZVar,
         renderer_settings_detail::VolumetricFogDepthDistributionScaleVar,
@@ -521,6 +536,8 @@ VoxelConeTracingSettings VoxelConeTracingSettingsFromCVars() noexcept {
     settings.ssaoAmount = VoxelGiSsaoAmountVar.Get();
     settings.translucencyVolume = VoxelGiTranslucencyVolumeVar.Get() != 0;
     settings.temporalFilter = VoxelGiTemporalFilterVar.Get() != 0;
+    settings.relightBudget = static_cast<uint32>(VoxelGiRelightBudgetVar.Get());
+    settings.directional = VoxelGiDirectionalVar.Get() != 0;
     return settings;
 }
 

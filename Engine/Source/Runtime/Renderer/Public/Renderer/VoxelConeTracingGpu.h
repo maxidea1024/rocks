@@ -20,6 +20,7 @@
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/VoxelConeTracing.h>
+#include <Renderer/VoxelRelightQueue.h>
 
 namespace rocks::graphics {
 class Device;
@@ -90,19 +91,24 @@ struct VoxelRowState {
     // voxel화 section 번호의 해시(FNV-1a)다.
     uint64 sectionKey = 0;
     bool tracked = false;
+    // 동적 층 행인가(RenderInstanceMovable — 36.6c절 BW5c)다.
+    bool movable = false;
 };
 
 // VoxelConeTracing을 요청한 view 하나의 렌더러 상태다(36.5절 VC2b — RendererGpu가 장면마다 둔다).
 // atlas·페이지 표는 export handle이다(다음 프레임에 import해 이어 쓴다).
 struct VoxelConeTracingViewState {
     explicit VoxelConeTracingViewState(Allocator& allocator) noexcept
-        : clipmap(allocator), rows(allocator), updates(allocator), occupied(allocator),
-          sections(allocator), origins(allocator), injectedLights(allocator) {
+        : clipmap(allocator), moving(allocator), rows(allocator), updates(allocator),
+          movingUpdates(allocator), occupied(allocator), movingOccupied(allocator),
+          sections(allocator), origins(allocator), injectedLights(allocator), relight(allocator) {
     }
 
     ViewId view;
     VoxelConeTracingSettings settings;
+    // 정적 층 clipmap(brick pool 앞 ¾)과 동적 층 clipmap(뒤 ¼ — 36.6c절 BW5c)이다. 창은 같다.
     VoxelClipmap clipmap;
+    VoxelClipmap moving;
     RenderHandle atlas;
     RenderHandle pageTable;
     // 재질 atlas 셋(36.4b절 VC4a — 머티리얼 집합과 모으기 셰이더가 있을 때만, 아니면 null)이다.
@@ -132,6 +138,8 @@ struct VoxelConeTracingViewState {
     uint64 seenSceneFrame = 0;
     // 이번 프레임에 voxel화한 페이지와 voxel화 section 수(페이지 × section)다.
     Array<VoxelPageUpdate> updates;
+    // 이번 프레임 동적 층 갱신(updates 뒤에 붙인다 — brick 번호로 층을 안다)이다.
+    Array<VoxelPageUpdate> movingUpdates;
     uint64 sectionCount = 0;
     // 이번 그래프의 atlas·페이지 표다(voxel AO가 읽는다 — atlas는 점유가 없으면 null, 다른 그래프의
     // 값은 프레임 시작에 지운다).
@@ -141,6 +149,7 @@ struct VoxelConeTracingViewState {
     GraphTexture frameRadiance;
     // 프레임마다 다시 쓰는 작업 목록이다.
     Array<VoxelBounds> occupied;
+    Array<VoxelBounds> movingOccupied;
     Array<VoxelizeSection> sections;
     Array<IntVec3> origins;
     // 직접 주입을 이어 쓰는 상태다(43.5a절 BW1 — 반사 1회): 마지막 주입의 광원 목록, radiance
@@ -148,6 +157,11 @@ struct VoxelConeTracingViewState {
     Array<VoxelInjectLight> injectedLights;
     uint32 validRadianceLevels = 0;
     uint32 injectedLevels = 0;
+    // 시간 분할 재조명(36.6b절 BW5b): 대기 표, 대기 표에 아직 넣지 않은 바뀐 단계 비트, 마지막
+    // 프레임에 주입한 brick 수(진단)다.
+    VoxelRelightQueue relight;
+    uint32 relightLevels = 0;
+    uint32 injectedBricks = 0;
 };
 
 // 열린 재질 모으기 CS다(36.4b절 VC4a).

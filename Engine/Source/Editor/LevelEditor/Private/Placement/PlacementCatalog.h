@@ -56,6 +56,10 @@ public:
     // FSlateIconFinder::FindIconForClass). 사슬이 끝나도 없으면 "Actor"다(사슬이 상한보다 깊으면
     // Warning과 "Actor"). 오류: 등록부 오류(등록되지 않은 type NotFound).
     Result<StringView> ClassIconName(TypeId type) noexcept;
+    // ClassIconName이 돌려준 아이콘 이름의 SVG 키다(Engine/Content/Editor/Icons 아래 ClassIcons —
+    // Attach To 선택기 행도 쓴다, 36.3절 19). 표에 없는 이름은 계약 위반이라 Error 뒤 Actor
+    // 아이콘이다.
+    static ui::VectorImageKey ClassIconKey(StringView iconName) noexcept;
 
 private:
     // name 타입을 고를 수 있으면 out 끝에 더한다(아니면 Info 한 번 — 36.3절 14).

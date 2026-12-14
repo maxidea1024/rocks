@@ -1,0 +1,179 @@
+#include "OutlinerView.h"
+
+#include "../LevelEditorLog.h"
+#include "OutlinerActorPicker.h"
+#include "OutlinerViewWarnings.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <EditorBackend/Selection/SelectionSet.h>
+#include <EditorBackend/WorldEditing/ActorAttachCheck.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <EditorFramework/Commands/CommandMenuItems.h>
+#include <LevelEditor/LevelEditorIds.h>
+#include <Localization/Loc.h>
+#include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Popups/MenuAnchor.h>
+#include <World/World.h>
+
+// Outliner 문맥 메뉴의 Actor Options 묶음이다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md
+// 36.3절 19 — UE LevelEditorContextMenu.cpp ActorOptions·FillActorMenu·AddSelectChildrenEntry).
+// Select Immediate Children(붙은 자식이 있을 때만), Attach To 하위 메뉴("None" 행·Actor 선택기),
+// Detach다.
+namespace rocks::editor {
+
+namespace {
+
+constexpr TextLiteral OutlinerAttachToText = Loc("LevelEditor.Outliner.AttachTo", "Attach To");
+// Attach To의 떼기 행이다(UE FillActorMenu — DetachFromParent 명령을 "None" 글로).
+constexpr TextLiteral OutlinerAttachNoneText = Loc("LevelEditor.Outliner.AttachToNone", "None");
+// Detach 행 아이콘이다(Engine/Content/Editor/Icons/Actors/Detach.svg — UE Actors.Detach).
+constexpr ui::VectorImageKey OutlinerDetachIcon = ui::VectorImageKey::FromPath("Actors/Detach");
+
+// selected 가운데 붙은 자식 Actor가 있는 것이 있는지다(UE AddSelectChildrenEntry — 레벨 Actor를 한
+// 번 훑는다).
+bool OutlinerHasAttachedChildren(World& world, ObjectHandle level,
+                                 Span<const ObjectHandle> selected) noexcept {
+    bool found = false;
+    world.ForEachActor([&](ObjectHandle actor) noexcept {
+        if (found || !OutlinerActions::IsLevelActor(world, level, actor)) {
+            return;
+        }
+
+        const ObjectHandle parent = AttachParentActor(world, actor);
+        if (parent.IsNull()) {
+            return;
+        }
+
+        for (const ObjectHandle chosen : selected) {
+            if (parent == chosen) {
+                found = true;
+                return;
+            }
+        }
+    });
+    return found;
+}
+
+} // namespace
+
+bool OutlinerView::LevelActorSelection(Array<ObjectHandle>& out) const noexcept {
+    out.Clear();
+    const WorldDocument* document = session_.Document();
+    World* world = session_.GetWorld();
+    if (document == nullptr || world == nullptr) {
+        return true;
+    }
+
+    for (const ObjectHandle actor : document->Selection().Elements()) {
+        if (OutlinerActions::IsLevelActor(*world, session_.Level(), actor) &&
+            !out.TryPushBack(actor)) {
+            Log::Warning(LogLevelEditor, "The Outliner level selection could not be listed");
+            out.Clear();
+            return false;
+        }
+    }
+
+    return true;
+}
+
+void OutlinerView::FillActorOptions(ui::MenuBuilder& menu) noexcept {
+    Array<ObjectHandle> selected(allocator_);
+    World* world = session_.GetWorld();
+    // 빈 자리 메뉴(고른 레벨 Actor 없음)에는 묶음이 없다(STD188).
+    if (world == nullptr || !LevelActorSelection(selected) || selected.IsEmpty()) {
+        return;
+    }
+
+    if (levelCommands_ && OutlinerHasAttachedChildren(*world, session_.Level(), selected.View())) {
+        menu.AddCommand(LevelEditorSelectImmediateChildrenCommand, *levelCommands_);
+    }
+
+    OutlinerView* self = this;
+    menu.AddSubMenu(Text(OutlinerAttachToText),
+                    ui::MenuFill::CreateLambda(
+                        [self](ui::MenuBuilder& sub) noexcept { return self->FillAttachTo(sub); }));
+    if (levelCommands_) {
+        menu.AddCommand(LevelEditorDetachCommand, *levelCommands_, ui::MenuCheckKind::None,
+                        OutlinerDetachIcon);
+    }
+}
+
+Result<void> OutlinerView::FillAttachTo(ui::MenuBuilder& menu) noexcept {
+    Array<ObjectHandle> selected(allocator_);
+    World* world = session_.GetWorld();
+    if (world == nullptr || !LevelActorSelection(selected) || selected.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 붙은 것이 있으면 맨 위 "None"이 떼기다(UE — 명령의 켜짐·실행을 그대로 쓴다).
+    if (levelCommands_ &&
+        OutlinerActions::CheckDetach(*world, selected.View()) == ActorAttachCheck::Allowed) {
+        ui::MenuAction none = CommandMenuAction(*levelCommands_, LevelEditorDetachCommand);
+        none.icon = OutlinerDetachIcon;
+        menu.AddEntry(Text(OutlinerAttachNoneText), Move(none));
+    }
+
+    auto picker = SharedPtr<OutlinerActorPicker>::TryMake(allocator_, allocator_, session_,
+                                                          menuContext_.types, shaper_);
+    if (!picker) {
+        return Result<void>::Failure(picker.Error());
+    }
+
+    OutlinerView* self = this;
+    auto ready = picker.Value()->Initialize(
+        selected.View(),
+        Delegate<void(ObjectHandle)>::CreateLambda(
+            [self](ObjectHandle parent) noexcept { self->AttachSelectionTo(parent); }));
+    if (!ready) {
+        Log::Warning(LogLevelEditor, "The Attach To picker could not be made ({Error})",
+                     ErrorCodeName(ready.Error()));
+        return ready;
+    }
+
+    menu.AddWidget(Text(), picker.Value());
+    return Result<void>::Success();
+}
+
+bool OutlinerView::CanDetach() const noexcept {
+    Array<ObjectHandle> selected(allocator_);
+    World* world = session_.GetWorld();
+    return world != nullptr && LevelActorSelection(selected) &&
+           OutlinerActions::CheckDetach(*world, selected.View()) == ActorAttachCheck::Allowed;
+}
+
+void OutlinerView::DetachSelection() noexcept {
+    Array<ObjectHandle> selected(allocator_);
+    const WorldDocument* document = session_.Document();
+    if (document == nullptr || !LevelActorSelection(selected)) {
+        return;
+    }
+
+    WarnOutlinerCommand(OutlinerActions::Detach(Target(), document->Revision(), selected.View()),
+                        "detach the selected actors");
+}
+
+void OutlinerView::AttachSelectionTo(ObjectHandle parent) noexcept {
+    // 메뉴 전체를 먼저 닫는다(UE AttachToSocketSelection 앞 DismissAllMenus).
+    if (contextMenu_ && contextMenu_->IsOpen()) {
+        contextMenu_->Close();
+    }
+
+    Array<ObjectHandle> selected(allocator_);
+    const WorldDocument* document = session_.Document();
+    if (document == nullptr) {
+        Log::Warning(LogLevelEditor, "Attach To is ignored: no level is open");
+        return;
+    }
+
+    // 목록을 만들지 못하면 LevelActorSelection이 Warning을 남겼다.
+    if (!LevelActorSelection(selected)) {
+        return;
+    }
+
+    WarnOutlinerCommand(
+        OutlinerActions::Attach(Target(), document->Revision(), selected.View(), parent),
+        "attach the selected actors");
+}
+
+} // namespace rocks::editor

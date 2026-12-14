@@ -185,6 +185,17 @@ Result<StringView> PlacementCatalog::ClassIconName(TypeId type) noexcept {
     return Result<StringView>::Success(PlacementClassIcons[0].name);
 }
 
+ui::VectorImageKey PlacementCatalog::ClassIconKey(StringView iconName) noexcept {
+    const PlacementClassIcon* icon = FindPlacementClassIcon(iconName);
+    if (icon == nullptr) {
+        Log::Error(LogLevelEditor, "'{Name}' is not a class icon name; the Actor icon is used",
+                   iconName);
+        icon = &PlacementClassIcons[0];
+    }
+
+    return ui::VectorImageKey::FromPath(icon->path);
+}
+
 Result<void> PlacementCatalog::AppendNamed(StringView name, Array<PlacementItem>& out) noexcept {
     auto lease = types_.AcquireByToolName(Span<const char>(name.Data(), name.ByteCount()));
     // 없는 이름(NotFound)·빈 이름(InvalidArgument — 사용자 파일의 Recent)은 빠짐이다.
@@ -258,7 +269,7 @@ Result<void> PlacementCatalog::Append(const TypeLease& lease, Array<PlacementIte
     }
 
     item.iconName = icon.Value();
-    item.icon = ui::VectorImageKey::FromPath(FindPlacementClassIcon(icon.Value())->path);
+    item.icon = ClassIconKey(icon.Value());
     return out.TryPushBack(Move(item));
 }
 

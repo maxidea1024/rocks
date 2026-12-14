@@ -413,6 +413,16 @@ Result<void> OutlinerView::BuildLevelCommands() noexcept {
         }
     }
 
+    // Detach(36.3절 19 — 문맥 메뉴 Actor Options·Attach To "None" 행).
+    auto detach = list.Value()->Map(
+        LevelEditorDetachCommand,
+        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->DetachSelection(); }),
+         .canExecute =
+             Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanDetach(); })});
+    if (!detach) {
+        return detach;
+    }
+
     levelCommands_ = Move(list.Value());
     return Result<void>::Success();
 }
@@ -521,8 +531,9 @@ Result<SharedPtr<ui::Element>> OutlinerView::MakeContextMenu() noexcept {
 }
 
 void OutlinerView::FillMenuSection(OutlinerMenuSection section, ui::MenuBuilder& menu) noexcept {
-    // 동적 묶음은 History 하나다(Rename·Delete는 정적 명령 항목 — 26장 STD89).
-    if (section != OutlinerMenuSection::History) {
+    // 동적 묶음은 Actor Options와 History다(Rename·Delete는 정적 명령 항목 — 26장 STD89).
+    if (section == OutlinerMenuSection::ActorOptions) {
+        FillActorOptions(menu);
         return;
     }
 

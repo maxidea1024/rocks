@@ -3,9 +3,9 @@
 {
   scenes: [
     {
+      // 남는 공간: Auto 먼저, Fill은 비중대로, max에 걸린 몫은 재분배하지 않는다.
       id: 'StackAutoFillMax',
       window: [100, 200],
-      dpi: 1,
       root: {
         id: 'stack',
         type: 'VStack',
@@ -13,6 +13,865 @@
           {id: 'auto', type: 'Probe', props: {size: [40, 20]}, slot: {rule: 'Auto'}},
           {id: 'fill1', type: 'Probe', props: {size: [30, 10]}, slot: {rule: 'Fill', weight: 1}},
           {id: 'fill2', type: 'Probe', props: {size: [30, 10]}, slot: {rule: 'Fill', weight: 2, max: 50}},
+        ],
+      },
+    },
+    {
+      // 모자란 공간: FillContent는 축소 비중(기본 = weight)대로 줄고 Auto는 그대로다.
+      id: 'StackShortSpace',
+      window: [100, 40],
+      root: {
+        id: 'row',
+        type: 'HStack',
+        children: [
+          {id: 'auto', type: 'Probe', props: {size: [40, 10]}, slot: {rule: 'Auto'}},
+          {id: 'content1', type: 'Probe', props: {size: [50, 10]}, slot: {rule: 'FillContent'}},
+          {id: 'content2', type: 'Probe', props: {size: [50, 10]}, slot: {rule: 'FillContent', weight: 1, shrink: 3}},
+        ],
+      },
+    },
+    {
+      // 남는 공간의 FillContent: 원하는 크기에 비중대로 더한다.
+      id: 'StackFillContentGrow',
+      window: [200, 40],
+      root: {
+        id: 'row',
+        type: 'HStack',
+        children: [
+          {id: 'content1', type: 'Probe', props: {size: [30, 10]}, slot: {rule: 'FillContent', weight: 1}},
+          {id: 'content2', type: 'Probe', props: {size: [50, 10]}, slot: {rule: 'FillContent', weight: 3}},
+          {id: 'fill', type: 'Probe', props: {size: [10, 10]}, slot: {rule: 'Fill', weight: 1}},
+        ],
+      },
+    },
+    {
+      // Fill의 min·max와 Auto의 max.
+      id: 'StackMinMax',
+      window: [100, 200],
+      root: {
+        id: 'stack',
+        type: 'VStack',
+        children: [
+          {id: 'autoMax', type: 'Probe', props: {size: [20, 60]}, slot: {rule: 'Auto', max: 40}},
+          {id: 'fillMin', type: 'Probe', props: {size: [20, 10]}, slot: {rule: 'Fill', min: 80}},
+          {id: 'fillMax', type: 'Probe', props: {size: [20, 10]}, slot: {rule: 'Fill', max: 30}},
+          {id: 'fill', type: 'Probe', props: {size: [20, 10]}, slot: {rule: 'Fill', weight: 2}},
+        ],
+      },
+    },
+    {
+      // 세로 stack slot의 padding·정렬(가로 정렬은 가로지르는 축, 세로 정렬은 주축).
+      id: 'VStackPaddingAlign',
+      window: [120, 200],
+      root: {
+        id: 'stack',
+        type: 'VStack',
+        children: [
+          {id: 'center', type: 'Probe', props: {size: [30, 20]}, slot: {rule: 'Auto', padding: [5, 6, 7, 8], hAlign: 'Center'}},
+          {id: 'end', type: 'Probe', props: {size: [30, 20]}, slot: {rule: 'Auto', hAlign: 'End', vAlign: 'Start'}},
+          {id: 'fillCenter', type: 'Probe', props: {size: [20, 20]}, slot: {rule: 'Fill', hAlign: 'Start', vAlign: 'Center'}},
+          {id: 'fillEnd', type: 'Probe', props: {size: [20, 20]}, slot: {rule: 'Fill', padding: [3, 4, 5, 6], vAlign: 'End'}},
+        ],
+      },
+    },
+    {
+      // 가로 stack slot의 padding·정렬(가로 정렬이 주축).
+      id: 'HStackPaddingAlign',
+      window: [200, 60],
+      root: {
+        id: 'row',
+        type: 'HStack',
+        children: [
+          {id: 'top', type: 'Probe', props: {size: [20, 20]}, slot: {rule: 'Auto', padding: [5, 6, 7, 8], vAlign: 'Start'}},
+          {id: 'center', type: 'Probe', props: {size: [20, 20]}, slot: {rule: 'Auto', vAlign: 'Center'}},
+          {id: 'fillRight', type: 'Probe', props: {size: [20, 20]}, slot: {rule: 'Fill', hAlign: 'End', vAlign: 'End'}},
+          {id: 'fillCenter', type: 'Probe', props: {size: [20, 20]}, slot: {rule: 'Fill', padding: [2, 0, 8, 0], hAlign: 'Center'}},
+        ],
+      },
+    },
+    {
+      // 오른쪽→왼쪽 stack: 자손 stack·Overlay는 물려받아 뒤집고, Box(SBox)는 뒤집지 않는다(47.3.2절).
+      id: 'StackRightToLeft',
+      window: [300, 60],
+      root: {
+        id: 'row',
+        type: 'HStack',
+        props: {flow: 'RightToLeft'},
+        children: [
+          {id: 'first', type: 'Probe', props: {size: [20, 10]}, slot: {rule: 'Auto', padding: [4, 0, 0, 0]}},
+          {
+            id: 'inner',
+            type: 'HStack',
+            slot: {rule: 'Auto'},
+            children: [
+              {id: 'innerA', type: 'Probe', props: {size: [10, 10]}, slot: {rule: 'Auto'}},
+              {id: 'innerB', type: 'Probe', props: {size: [15, 10]}, slot: {rule: 'Auto', padding: [3, 0, 0, 0]}},
+            ],
+          },
+          {
+            id: 'layers',
+            type: 'Overlay',
+            slot: {rule: 'Fill'},
+            children: [
+              {id: 'layerStart', type: 'Probe', props: {size: [10, 10]}, slot: {padding: [5, 0, 0, 0], hAlign: 'Start'}},
+              {id: 'layerEnd', type: 'Probe', props: {size: [10, 10]}, slot: {padding: [0, 0, 7, 0], hAlign: 'End'}},
+              {id: 'layerCenter', type: 'Probe', props: {size: [10, 10]}, slot: {padding: [2, 0, 8, 0], hAlign: 'Center'}},
+            ],
+          },
+          {
+            id: 'box',
+            type: 'Box',
+            props: {width: 40, padding: [6, 0, 0, 0], hAlign: 'Start'},
+            slot: {rule: 'Auto'},
+            children: [{id: 'boxed', type: 'Probe', props: {size: [10, 10]}}],
+          },
+          {
+            id: 'ltr',
+            type: 'HStack',
+            props: {flow: 'LeftToRight'},
+            slot: {rule: 'Auto'},
+            children: [
+              {id: 'ltrA', type: 'Probe', props: {size: [10, 10]}, slot: {rule: 'Auto'}},
+              {id: 'ltrB', type: 'Probe', props: {size: [12, 10]}, slot: {rule: 'Auto'}},
+            ],
+          },
+        ],
+      },
+    },
+    {
+      // 오른쪽→왼쪽 세로 stack: 가로지르는 축 정렬과 padding만 뒤집힌다.
+      id: 'VStackRightToLeft',
+      window: [100, 100],
+      root: {
+        id: 'stack',
+        type: 'VStack',
+        props: {flow: 'RightToLeft'},
+        children: [
+          {id: 'start', type: 'Probe', props: {size: [20, 10]}, slot: {rule: 'Auto', padding: [5, 0, 9, 0], hAlign: 'Start'}},
+          {id: 'end', type: 'Probe', props: {size: [20, 10]}, slot: {rule: 'Auto', hAlign: 'End'}},
+          {id: 'center', type: 'Probe', props: {size: [20, 10]}, slot: {rule: 'Auto', padding: [5, 0, 9, 0], hAlign: 'Center'}},
+        ],
+      },
+    },
+    {
+      // 접힘은 자리를 비우고 줄이 없다(자손도). 숨김은 자리를 지킨다.
+      id: 'StackCollapsed',
+      window: [100, 200],
+      root: {
+        id: 'stack',
+        type: 'VStack',
+        children: [
+          {id: 'first', type: 'Probe', props: {size: [20, 10]}, slot: {rule: 'Auto'}},
+          {id: 'collapsed', type: 'Probe', visibility: 'Collapsed', props: {size: [20, 30]}, slot: {rule: 'Auto'}},
+          {id: 'hidden', type: 'Probe', visibility: 'Hidden', props: {size: [20, 30]}, slot: {rule: 'Auto'}},
+          {
+            id: 'collapsedRow',
+            type: 'HStack',
+            visibility: 'Collapsed',
+            slot: {rule: 'Fill'},
+            children: [{id: 'underCollapsed', type: 'Probe', props: {size: [10, 10]}, slot: {rule: 'Auto'}}],
+          },
+          {id: 'fill', type: 'Probe', visibility: 'HitTestInvisible', props: {size: [20, 10]}, slot: {rule: 'Fill'}},
+          {
+            id: 'wrapper',
+            type: 'Probe',
+            props: {size: [5, 5]},
+            slot: {rule: 'Auto'},
+            children: [{id: 'collapsedChild', type: 'Probe', visibility: 'Collapsed', props: {size: [50, 50]}}],
+          },
+        ],
+      },
+    },
+    {
+      // Box 크기: 고정·최소·최대와 안쪽 정렬·padding.
+      id: 'BoxSizes',
+      window: [200, 300],
+      root: {
+        id: 'stack',
+        type: 'VStack',
+        children: [
+          {
+            id: 'fixed',
+            type: 'Box',
+            props: {width: 50, height: 30, padding: [2, 3, 4, 5], hAlign: 'Center', vAlign: 'Center'},
+            slot: {rule: 'Auto', hAlign: 'Start'},
+            children: [{id: 'fixedChild', type: 'Probe', props: {size: [10, 10]}}],
+          },
+          {
+            id: 'minMax',
+            type: 'Box',
+            props: {minWidth: 60, maxHeight: 15, hAlign: 'End', vAlign: 'Start'},
+            slot: {rule: 'Auto', hAlign: 'Start'},
+            children: [{id: 'minMaxChild', type: 'Probe', props: {size: [20, 40]}}],
+          },
+          {
+            id: 'maxWidth',
+            type: 'Box',
+            props: {maxWidth: 30, minHeight: 25},
+            slot: {rule: 'Auto', hAlign: 'Start'},
+            children: [{id: 'maxWidthChild', type: 'Probe', props: {size: [80, 10]}}],
+          },
+          {
+            id: 'empty',
+            type: 'Box',
+            props: {width: 15, height: 12},
+            slot: {rule: 'Auto', hAlign: 'Start'},
+          },
+          {
+            id: 'fill',
+            type: 'Box',
+            props: {padding: [10, 10, 10, 10]},
+            slot: {rule: 'Fill'},
+            children: [{id: 'fillChild', type: 'Probe', props: {size: [10, 10]}}],
+          },
+        ],
+      },
+    },
+    {
+      // Box 가로세로비 범위.
+      id: 'BoxAspect',
+      window: [200, 200],
+      root: {
+        id: 'stack',
+        type: 'VStack',
+        children: [
+          {
+            id: 'wide',
+            type: 'Box',
+            props: {minAspect: 2, maxAspect: 2},
+            slot: {rule: 'Fill'},
+            children: [{id: 'wideChild', type: 'Probe', props: {size: [10, 10]}}],
+          },
+          {
+            id: 'tall',
+            type: 'Box',
+            props: {maxAspect: 0.5},
+            slot: {rule: 'Fill'},
+            children: [{id: 'tallChild', type: 'Probe', props: {size: [10, 10]}}],
+          },
+        ],
+      },
+    },
+    {
+      // Overlay: slot 정렬·padding과 zOrder(지정 없음은 마지막 + 1). 겹친 자리를 눌러 맨 위를 본다.
+      id: 'OverlayZOrder',
+      window: [100, 100],
+      root: {
+        id: 'layers',
+        type: 'Overlay',
+        children: [
+          {id: 'high', type: 'Probe', props: {size: [40, 40], handles: ['PointerDown', 'PointerUp']}, slot: {zOrder: 5, padding: [10, 10, 0, 0], hAlign: 'Start', vAlign: 'Start'}},
+          {id: 'next', type: 'Probe', props: {size: [40, 40], handles: ['PointerDown', 'PointerUp']}, slot: {hAlign: 'Start', vAlign: 'Start'}},
+          {id: 'low', type: 'Probe', props: {size: [40, 40], handles: ['PointerDown', 'PointerUp']}, slot: {zOrder: -2, hAlign: 'Start', vAlign: 'Start'}},
+          {id: 'corner', type: 'Probe', props: {size: [20, 20]}, slot: {padding: [0, 0, 5, 5], hAlign: 'End', vAlign: 'End'}},
+          {id: 'middle', type: 'Probe', props: {size: [20, 10]}, slot: {hAlign: 'Center', vAlign: 'Center'}},
+        ],
+      },
+      steps: [
+        {id: 'move', kind: 'move', pos: [20, 20]},
+        {id: 'down', kind: 'down', pos: [20, 20]},
+        {id: 'up', kind: 'up', pos: [20, 20]},
+        {id: 'moveLow', kind: 'move', pos: [5, 5]},
+        {id: 'downLow', kind: 'down', pos: [5, 5]},
+        {id: 'upLow', kind: 'up', pos: [5, 5]},
+      ],
+    },
+    {
+      // 창 DPI 1.5: 기하는 물리 픽셀 위치·논리 크기·누적 배율, 포인터도 dpi를 곱한다.
+      id: 'DpiOneHalf',
+      window: [100, 60],
+      dpi: 1.5,
+      root: {
+        id: 'row',
+        type: 'HStack',
+        children: [
+          {id: 'a', type: 'Probe', props: {size: [30, 20], handles: ['PointerDown', 'PointerUp']}, slot: {rule: 'Auto', padding: [3, 2, 0, 0]}},
+          {id: 'b', type: 'Probe', props: {size: [10, 10]}, slot: {rule: 'Fill', vAlign: 'Center'}},
+        ],
+      },
+      steps: [
+        {id: 'move', kind: 'move', pos: [20, 10]},
+        {id: 'down', kind: 'down', pos: [20, 10]},
+        {id: 'up', kind: 'up', pos: [20, 10]},
+      ],
+    },
+    {
+      id: 'DpiTwo',
+      window: [120, 80],
+      dpi: 2,
+      root: {
+        id: 'stack',
+        type: 'VStack',
+        children: [
+          {id: 'a', type: 'Probe', props: {size: [30, 15]}, slot: {rule: 'Auto', hAlign: 'Center'}},
+          {id: 'b', type: 'Probe', props: {size: [10, 10]}, slot: {rule: 'Fill'}},
+        ],
+      },
+    },
+    {
+      // 앱 배율: 루트 크기는 창 ÷ 앱 배율, 배율은 dpi × 앱 배율.
+      id: 'AppScale',
+      window: [200, 100],
+      appScale: 1.25,
+      root: {
+        id: 'row',
+        type: 'HStack',
+        children: [
+          {id: 'a', type: 'Probe', props: {size: [40, 20], handles: ['PointerDown', 'PointerUp']}, slot: {rule: 'Auto'}},
+          {id: 'b', type: 'Probe', props: {size: [10, 10]}, slot: {rule: 'Fill', padding: [4, 4, 4, 4]}},
+        ],
+      },
+      steps: [
+        {id: 'move', kind: 'move', pos: [45, 20]},
+        {id: 'down', kind: 'down', pos: [45, 20]},
+        {id: 'up', kind: 'up', pos: [45, 20]},
+      ],
+    },
+    {
+      // 장면 중 DPI 바꿈: 배율과 물리 크기가 함께 바뀐 뒤의 기하와 포인터.
+      id: 'SetDpiStep',
+      window: [100, 60],
+      root: {
+        id: 'row',
+        type: 'HStack',
+        children: [
+          {id: 'a', type: 'Probe', props: {size: [30, 20], handles: ['PointerDown', 'PointerUp']}, slot: {rule: 'Auto'}},
+          {id: 'b', type: 'Probe', props: {size: [10, 10]}, slot: {rule: 'Fill'}},
+        ],
+      },
+      steps: [
+        {id: 'grow', kind: 'setDpi', dpi: 2},
+        {id: 'move', kind: 'move', pos: [25, 10]},
+        {id: 'down', kind: 'down', pos: [25, 10]},
+        {id: 'up', kind: 'up', pos: [25, 10]},
+      ],
+    },
+    {
+      // Canvas 점 anchor: 위치 = anchor + offset 왼쪽·위 - 크기 × 정렬, 크기 = offset 오른쪽·아래.
+      id: 'CanvasPoint',
+      window: [200, 100],
+      root: {
+        id: 'canvas',
+        type: 'Canvas',
+        children: [
+          {id: 'topLeft', type: 'Probe', props: {size: [5, 5]}, slot: {offset: [10, 5, 40, 20], alignment: [0, 0]}},
+          {id: 'center', type: 'Probe', slot: {anchors: [0.5, 0.5, 0.5, 0.5], offset: [0, 0, 30, 10]}},
+          {id: 'bottomRight', type: 'Probe', slot: {anchors: [1, 1, 1, 1], offset: [-5, -5, 20, 10], alignment: [1, 1]}},
+          {id: 'outside', type: 'Probe', slot: {anchors: [0.25, 0.75, 0.25, 0.75], offset: [3, 4, 16, 8], alignment: [-0.5, 1.5]}},
+        ],
+      },
+    },
+    {
+      // Canvas 늘어남: 늘어나는 축은 offset 오른쪽·아래가 끝 여백이고 정렬을 쓰지 않는다.
+      id: 'CanvasStretch',
+      window: [200, 100],
+      root: {
+        id: 'canvas',
+        type: 'Canvas',
+        children: [
+          {id: 'top', type: 'Probe', slot: {anchors: [0, 0, 1, 0], offset: [10, 5, 20, 15], alignment: [0.5, 0]}},
+          {id: 'full', type: 'Probe', slot: {anchors: [0, 0, 1, 1], offset: [5, 30, 5, 5]}},
+          {id: 'part', type: 'Probe', slot: {anchors: [0.25, 0.5, 0.75, 1], offset: [2, 3, 4, 6], alignment: [1, 1]}},
+          {id: 'column', type: 'Probe', slot: {anchors: [0.5, 0, 0.5, 1], offset: [0, 10, 12, 10], alignment: [0.25, 0]}},
+        ],
+      },
+    },
+    {
+      // Canvas 음수 크기: 늘어나는 축의 여백이 공간보다 클 때, 점 축의 offset 크기가 음수일 때.
+      id: 'CanvasStretchShort',
+      window: [100, 50],
+      root: {
+        id: 'canvas',
+        type: 'Canvas',
+        children: [
+          {id: 'wide', type: 'Probe', slot: {anchors: [0, 0, 1, 0], offset: [60, 10, 60, 10], alignment: [0, 0]}},
+          {id: 'tall', type: 'Probe', slot: {anchors: [0, 0, 0, 1], offset: [10, 30, 10, 30], alignment: [0, 0]}},
+          {id: 'point', type: 'Probe', slot: {anchors: [0.5, 0, 0.5, 0], offset: [20, 5, -10, 8], alignment: [0.5, 0]}},
+        ],
+      },
+    },
+    {
+      // Canvas zOrder: 작은 값이 아래, 같은 값은 넣은 순서(뒤가 위)다. 겹친 자리를 눌러 맨 위 자식을 본다.
+      id: 'CanvasZOrder',
+      window: [100, 60],
+      root: {
+        id: 'canvas',
+        type: 'Canvas',
+        children: [
+          {id: 'first', type: 'Probe', props: {handles: ['PointerDown', 'PointerUp']}, slot: {offset: [10, 10, 40, 40], alignment: [0, 0], zOrder: 1}},
+          {id: 'second', type: 'Probe', props: {handles: ['PointerDown', 'PointerUp']}, slot: {offset: [10, 10, 20, 40], alignment: [0, 0], zOrder: 1}},
+          {id: 'below', type: 'Probe', props: {handles: ['PointerDown', 'PointerUp']}, slot: {offset: [0, 0, 60, 60], alignment: [0, 0], zOrder: -1.5}},
+        ],
+      },
+      steps: [
+        {id: 'moveSame', kind: 'move', pos: [15, 20]},
+        {id: 'downSame', kind: 'down', pos: [15, 20]},
+        {id: 'upSame', kind: 'up', pos: [15, 20]},
+        {id: 'moveFirst', kind: 'move', pos: [40, 20]},
+        {id: 'downFirst', kind: 'down', pos: [40, 20]},
+        {id: 'upFirst', kind: 'up', pos: [40, 20]},
+        {id: 'moveBelow', kind: 'move', pos: [55, 20]},
+        {id: 'downBelow', kind: 'down', pos: [55, 20]},
+        {id: 'upBelow', kind: 'up', pos: [55, 20]},
+      ],
+    },
+    {
+      // Canvas 자동 크기: 점 축은 원하는 크기, 늘어나는 축은 anchor·offset. zOrder는 같은 값이면 넣은 순서다.
+      id: 'CanvasAutoSize',
+      window: [200, 100],
+      root: {
+        id: 'canvas',
+        type: 'Canvas',
+        children: [
+          {id: 'auto', type: 'Probe', props: {size: [36, 14]}, slot: {anchors: [0.5, 0.5, 0.5, 0.5], offset: [0, 0, 1, 1], autoSize: true, zOrder: 2}},
+          {id: 'autoStretch', type: 'Probe', props: {size: [36, 14]}, slot: {anchors: [0, 1, 1, 1], offset: [8, -4, 8, 1], alignment: [0, 1], autoSize: true, zOrder: -1.5}},
+          {id: 'fixed', type: 'Probe', props: {size: [36, 14]}, slot: {offset: [4, 4, 20, 10], alignment: [0, 0], zOrder: 2}},
+        ],
+      },
+    },
+    {
+      // Canvas 원하는 크기: 0·1에 붙은 축만 offset 왼쪽·위 절댓값을 더한다. 접힌 자식은 빠진다.
+      id: 'CanvasDesired',
+      window: [300, 100],
+      root: {
+        id: 'row',
+        type: 'HStack',
+        children: [
+          {
+            id: 'canvas',
+            type: 'Canvas',
+            slot: {rule: 'Auto', vAlign: 'Start'},
+            children: [
+              {id: 'docked', type: 'Probe', slot: {offset: [-12, 7, 30, 20], alignment: [0, 0]}},
+              {id: 'middle', type: 'Probe', slot: {anchors: [0.5, 0.5, 0.5, 0.5], offset: [40, 50, 25, 15]}},
+              {id: 'autoEnd', type: 'Probe', props: {size: [44, 9]}, slot: {anchors: [1, 0, 1, 0], offset: [-3, 0, 1, 1], autoSize: true}},
+              {id: 'hidden', type: 'Probe', visibility: 'Collapsed', slot: {offset: [0, 0, 90, 90]}},
+            ],
+          },
+          {id: 'after', type: 'Probe', props: {size: [10, 10]}, slot: {rule: 'Auto'}},
+        ],
+      },
+    },
+    {
+      // Grid 측정: 열 폭·행 높이는 칸의 가장 큰 원하는 크기 + padding이다.
+      id: 'GridMeasure',
+      window: [200, 100],
+      root: {
+        id: 'grid',
+        type: 'Grid',
+        children: [
+          {id: 'a', type: 'Probe', props: {size: [30, 10]}, slot: {column: 0, row: 0}},
+          {id: 'b', type: 'Probe', props: {size: [20, 25]}, slot: {column: 1, row: 0}},
+          {id: 'c', type: 'Probe', props: {size: [45, 5]}, slot: {column: 0, row: 1, padding: [2, 3, 4, 5]}},
+          {id: 'd', type: 'Probe', props: {size: [10, 10]}, slot: {column: 2, row: 2}},
+        ],
+      },
+    },
+    {
+      // Grid span: 여러 칸에 걸친 자식의 원하는 크기를 칸마다 고르게 나눈다.
+      id: 'GridSpan',
+      window: [200, 120],
+      root: {
+        id: 'grid',
+        type: 'Grid',
+        children: [
+          {id: 'wide', type: 'Probe', props: {size: [90, 10]}, slot: {column: 0, row: 0, columnSpan: 3}},
+          {id: 'narrow', type: 'Probe', props: {size: [20, 10]}, slot: {column: 1, row: 1}},
+          {id: 'tall', type: 'Probe', props: {size: [10, 60]}, slot: {column: 3, row: 0, rowSpan: 2}},
+          {id: 'small', type: 'Probe', props: {size: [10, 5]}, slot: {column: 0, row: 2, columnSpan: 2}},
+        ],
+      },
+    },
+    {
+      // Grid 채움 비중: 비중이 있는 열·행이 남는 공간을 비중대로 나눈다. 칸 수보다 큰 번호의 비중은 칸을 만들지 않는다
+      // (칸 수와 같은 번호는 GridFillEnd).
+      id: 'GridFill',
+      window: [200, 100],
+      root: {
+        id: 'grid',
+        type: 'Grid',
+        props: {columnFill: [[1, 1], [2, 3], [6, 2]], rowFill: [[0, 1]]},
+        children: [
+          {id: 'a', type: 'Probe', props: {size: [30, 10]}, slot: {column: 0, row: 0}},
+          {id: 'b', type: 'Probe', props: {size: [20, 10]}, slot: {column: 1, row: 0}},
+          {id: 'c', type: 'Probe', props: {size: [10, 10]}, slot: {column: 2, row: 1}},
+          {id: 'span', type: 'Probe', props: {size: [10, 30]}, slot: {column: 0, row: 2, columnSpan: 2}},
+        ],
+      },
+    },
+    {
+      // Grid 채움 비중의 공간이 모자랄 때: 측정 칸이 공간보다 크다.
+      id: 'GridFillShort',
+      window: [100, 40],
+      root: {
+        id: 'grid',
+        type: 'Grid',
+        props: {columnFill: [[1, 1]], rowFill: [[1, 1]]},
+        children: [
+          {id: 'a', type: 'Probe', props: {size: [120, 50]}, slot: {column: 0, row: 0}},
+          {id: 'b', type: 'Probe', props: {size: [10, 10]}, slot: {column: 1, row: 1}},
+          {id: 'c', type: 'Probe', props: {size: [10, 10]}, slot: {column: 2, row: 2, hAlign: 'Center', vAlign: 'End'}},
+          {id: 'across', type: 'Probe', props: {size: [5, 5]}, slot: {column: 1, row: 0, columnSpan: 2, rowSpan: 3, hAlign: 'Center'}},
+        ],
+      },
+    },
+    {
+      // Grid 끝 경계 번호(칸 수와 같은 번호)의 비중: UE는 보이지 않는 빈 칸처럼 공간을 나눠 가진다(SGridPanel.cpp 410행의 + 1).
+      id: 'GridFillEnd',
+      window: [200, 40],
+      root: {
+        id: 'grid',
+        type: 'Grid',
+        props: {columnFill: [[1, 1], [3, 1]], rowFill: [[1, 1]]},
+        children: [
+          {id: 'a', type: 'Probe', props: {size: [30, 10]}, slot: {column: 0, row: 0}},
+          {id: 'b', type: 'Probe', props: {size: [20, 10]}, slot: {column: 1, row: 0}},
+          {id: 'c', type: 'Probe', props: {size: [10, 10]}, slot: {column: 2, row: 0}},
+        ],
+      },
+    },
+    {
+      // Grid layer: 작은 layer가 아래, 같은 layer는 넣은 순서(뒤가 위)다. 한 칸에 겹친 자식을 눌러 맨 위를 본다.
+      id: 'GridLayer',
+      window: [100, 60],
+      root: {
+        id: 'grid',
+        type: 'Grid',
+        props: {columnFill: [[0, 1]], rowFill: [[0, 1]]},
+        children: [
+          {id: 'upper', type: 'Probe', props: {size: [60, 40], handles: ['PointerDown', 'PointerUp']}, slot: {layer: 1, hAlign: 'Start', vAlign: 'Start'}},
+          {id: 'base', type: 'Probe', props: {size: [80, 50], handles: ['PointerDown', 'PointerUp']}, slot: {hAlign: 'Start', vAlign: 'Start'}},
+          {id: 'lower', type: 'Probe', props: {handles: ['PointerDown', 'PointerUp']}, slot: {layer: -1}},
+          {id: 'upperLater', type: 'Probe', props: {size: [30, 40], handles: ['PointerDown', 'PointerUp']}, slot: {layer: 1, hAlign: 'Start', vAlign: 'Start'}},
+        ],
+      },
+      steps: [
+        {id: 'moveLater', kind: 'move', pos: [10, 10]},
+        {id: 'downLater', kind: 'down', pos: [10, 10]},
+        {id: 'upLater', kind: 'up', pos: [10, 10]},
+        {id: 'moveUpper', kind: 'move', pos: [45, 10]},
+        {id: 'downUpper', kind: 'down', pos: [45, 10]},
+        {id: 'upUpper', kind: 'up', pos: [45, 10]},
+        {id: 'moveBase', kind: 'move', pos: [70, 45]},
+        {id: 'downBase', kind: 'down', pos: [70, 45]},
+        {id: 'upBase', kind: 'up', pos: [70, 45]},
+        {id: 'moveLower', kind: 'move', pos: [90, 55]},
+        {id: 'downLower', kind: 'down', pos: [90, 55]},
+        {id: 'upLower', kind: 'up', pos: [90, 55]},
+      ],
+    },
+    {
+      // Grid slot 정렬·padding·nudge(nudge는 정렬 뒤에 더한다). layer는 배치를 바꾸지 않는다(순서는 GridLayer).
+      id: 'GridAlignNudge',
+      window: [200, 100],
+      root: {
+        id: 'grid',
+        type: 'Grid',
+        props: {columnFill: [[0, 1], [1, 1]], rowFill: [[0, 1]]},
+        children: [
+          {id: 'center', type: 'Probe', props: {size: [20, 10]}, slot: {column: 0, row: 0, padding: [6, 2, 2, 8], hAlign: 'Center', vAlign: 'Center', layer: 2}},
+          {id: 'end', type: 'Probe', props: {size: [20, 10]}, slot: {column: 1, row: 0, hAlign: 'End', vAlign: 'End', nudge: [-3, 4], layer: -1}},
+          {id: 'start', type: 'Probe', props: {size: [20, 10]}, slot: {column: 1, row: 0, hAlign: 'Start', vAlign: 'Start', nudge: [5, 0.5]}},
+          {id: 'fill', type: 'Probe', props: {size: [20, 10]}, slot: {column: 0, row: 1, columnSpan: 2, padding: [1, 2, 3, 4], nudge: [2, 2]}},
+        ],
+      },
+    },
+    {
+      // 접힌 자식만 있는 열: 열은 자리를 만들지만 원하는 크기는 0이다. 비중이 있으면 공간을 받는다.
+      id: 'GridCollapsedColumn',
+      window: [200, 60],
+      root: {
+        id: 'grid',
+        type: 'Grid',
+        props: {columnFill: [[1, 1], [2, 1]]},
+        children: [
+          {id: 'a', type: 'Probe', props: {size: [30, 10]}, slot: {column: 0, row: 0}},
+          {id: 'b', type: 'Probe', props: {size: [20, 10]}, slot: {column: 1, row: 0}},
+          {id: 'gone', type: 'Probe', visibility: 'Collapsed', props: {size: [40, 40]}, slot: {column: 2, row: 1}},
+        ],
+      },
+    },
+    {
+      // Grid 원하는 크기: 열·행 측정 합이다(Auto slot 안).
+      id: 'GridDesired',
+      window: [300, 100],
+      root: {
+        id: 'row',
+        type: 'HStack',
+        children: [
+          {
+            id: 'grid',
+            type: 'Grid',
+            slot: {rule: 'Auto', vAlign: 'Start'},
+            props: {columnFill: [[0, 1]]},
+            children: [
+              {id: 'a', type: 'Probe', props: {size: [30, 10]}, slot: {column: 0, row: 0, padding: [1, 1, 1, 1]}},
+              {id: 'b', type: 'Probe', props: {size: [25, 20]}, slot: {column: 1, row: 1, columnSpan: 2}},
+            ],
+          },
+          {id: 'after', type: 'Probe', props: {size: [10, 10]}, slot: {rule: 'Auto'}},
+        ],
+      },
+    },
+    {
+      // Wrap: 줄 끝을 넘는 자식은 새 줄로 간다. innerPadding은 같은 줄 자식 사이와 줄 사이 간격이다.
+      id: 'WrapBasic',
+      window: [200, 100],
+      root: {
+        id: 'wrap',
+        type: 'Wrap',
+        props: {preferredSize: 100, innerPadding: [5, 3]},
+        children: [
+          {id: 'a', type: 'Probe', props: {size: [40, 10]}, slot: {}},
+          {id: 'b', type: 'Probe', props: {size: [40, 20]}, slot: {}},
+          {id: 'c', type: 'Probe', props: {size: [30, 10]}, slot: {}},
+          {id: 'd', type: 'Probe', props: {size: [50, 15]}, slot: {}},
+        ],
+      },
+    },
+    {
+      // Wrap slot: 새 줄 강제, 빈 자리 채움(줄의 마지막 자식), 채움 임계값(preferredSize보다 크면 줄 하나 차지), 줄 안 세로 정렬·padding.
+      id: 'WrapSlotRules',
+      window: [200, 120],
+      root: {
+        id: 'wrap',
+        type: 'Wrap',
+        props: {preferredSize: 120},
+        children: [
+          {id: 'first', type: 'Probe', props: {size: [30, 20]}, slot: {}},
+          {id: 'centered', type: 'Probe', props: {size: [20, 10]}, slot: {vAlign: 'Center', padding: [2, 0, 3, 0]}},
+          {id: 'forced', type: 'Probe', props: {size: [25, 10]}, slot: {forceNewLine: true}},
+          {id: 'filler', type: 'Probe', props: {size: [20, 10]}, slot: {fillEmptySpace: true}},
+          {id: 'wholeLine', type: 'Probe', props: {size: [15, 10]}, slot: {fillLineWhenSizeLessThan: 150}},
+          {id: 'notWhole', type: 'Probe', props: {size: [15, 10]}, slot: {fillLineWhenSizeLessThan: 90, vAlign: 'End'}},
+        ],
+      },
+    },
+    {
+      // Wrap useAllottedSize: 줄 길이는 preferredSize 대신 할당 폭이다. 접힌 자식은 줄에서 빠진다.
+      id: 'WrapAllotted',
+      window: [150, 80],
+      root: {
+        id: 'wrap',
+        type: 'Wrap',
+        props: {preferredSize: 60, useAllottedSize: true, innerPadding: [4, 2]},
+        children: [
+          {id: 'a', type: 'Probe', props: {size: [60, 10]}, slot: {}},
+          {id: 'gone', type: 'Probe', visibility: 'Collapsed', props: {size: [70, 70]}},
+          {id: 'b', type: 'Probe', props: {size: [60, 12]}, slot: {}},
+          {id: 'c', type: 'Probe', props: {size: [40, 10]}, slot: {}},
+        ],
+      },
+    },
+    {
+      // 세로 Wrap: 주축이 세로다.
+      id: 'VWrapBasic',
+      window: [200, 100],
+      root: {
+        id: 'wrap',
+        type: 'VWrap',
+        props: {preferredSize: 60, innerPadding: [6, 2]},
+        children: [
+          {id: 'a', type: 'Probe', props: {size: [10, 25]}, slot: {}},
+          {id: 'b', type: 'Probe', props: {size: [20, 25]}, slot: {}},
+          {id: 'c', type: 'Probe', props: {size: [15, 30]}, slot: {hAlign: 'Center'}},
+          {id: 'd', type: 'Probe', props: {size: [10, 10]}, slot: {}},
+        ],
+      },
+    },
+    {
+      // Wrap 원하는 크기: Auto slot 안에서 줄 수만큼 높이를 원한다.
+      id: 'WrapDesired',
+      window: [200, 120],
+      root: {
+        id: 'stack',
+        type: 'VStack',
+        children: [
+          {
+            id: 'wrap',
+            type: 'Wrap',
+            props: {preferredSize: 80, innerPadding: [2, 4]},
+            slot: {rule: 'Auto', hAlign: 'Start'},
+            children: [
+              {id: 'a', type: 'Probe', props: {size: [50, 10]}, slot: {}},
+              {id: 'b', type: 'Probe', props: {size: [40, 12]}, slot: {}},
+              {id: 'c', type: 'Probe', props: {size: [30, 8]}, slot: {}},
+            ],
+          },
+          {id: 'after', type: 'Probe', props: {size: [10, 10]}, slot: {rule: 'Auto'}},
+        ],
+      },
+    },
+    {
+      // Wrap 줄 정렬 가운데: 줄 시작을 (할당 폭 - 줄 폭) / 2의 내림으로 옮긴다(preferredSize가 아니라 할당 폭 기준).
+      id: 'WrapLineAlign',
+      window: [200, 60],
+      root: {
+        id: 'wrap',
+        type: 'Wrap',
+        props: {preferredSize: 100, hAlign: 'Center'},
+        children: [
+          {id: 'a', type: 'Probe', props: {size: [30, 10]}, slot: {}},
+          {id: 'b', type: 'Probe', props: {size: [30, 10]}, slot: {}},
+          {id: 'c', type: 'Probe', props: {size: [50, 10]}, slot: {}},
+        ],
+      },
+    },
+    {
+      // Wrap 줄 정렬 끝: 줄 시작을 할당 폭 - 줄 폭의 내림으로 옮긴다.
+      id: 'WrapLineEnd',
+      window: [200, 40],
+      root: {
+        id: 'wrap',
+        type: 'Wrap',
+        props: {preferredSize: 100, hAlign: 'End', innerPadding: [3, 0]},
+        children: [
+          {id: 'a', type: 'Probe', props: {size: [30.5, 10]}},
+          {id: 'b', type: 'Probe', props: {size: [30, 10]}},
+          {id: 'c', type: 'Probe', props: {size: [50, 10]}},
+        ],
+      },
+    },
+    {
+      // Wrap 줄 정렬 채움: slot 폭을 간격을 뺀 비율로 늘려 할당 폭을 채운다. slot 안 정렬은 늘어난 slot 기준이다.
+      id: 'WrapLineFill',
+      window: [200, 40],
+      root: {
+        id: 'wrap',
+        type: 'Wrap',
+        props: {preferredSize: 100, hAlign: 'Fill', innerPadding: [4, 2]},
+        children: [
+          {id: 'a', type: 'Probe', props: {size: [30, 10]}},
+          {id: 'b', type: 'Probe', props: {size: [30, 10]}, slot: {hAlign: 'Center'}},
+          {id: 'c', type: 'Probe', props: {size: [50, 10]}, slot: {fillEmptySpace: true}},
+        ],
+      },
+    },
+    {
+      // 오른쪽→왼쪽 Wrap: slot 자리는 줄 길이 한도로 뒤집고 slot 안 정렬·padding은 뒤집지 않는다.
+      id: 'WrapRightToLeft',
+      window: [200, 60],
+      root: {
+        id: 'stack',
+        type: 'VStack',
+        props: {flow: 'RightToLeft'},
+        children: [
+          {
+            id: 'wrap',
+            type: 'Wrap',
+            props: {preferredSize: 100, innerPadding: [5, 0]},
+            slot: {rule: 'Fill'},
+            children: [
+              {id: 'a', type: 'Probe', props: {size: [30, 10]}, slot: {padding: [4, 0, 0, 0]}},
+              {id: 'b', type: 'Probe', props: {size: [20, 20]}, slot: {hAlign: 'Start', vAlign: 'Center'}},
+              {id: 'c', type: 'Probe', props: {size: [50, 10]}},
+            ],
+          },
+        ],
+      },
+    },
+    {
+      // 오른쪽→왼쪽 세로 Wrap: UE는 x를 세로 한도(높이)로 뒤집는다(47.6절 차이 표).
+      id: 'VWrapRightToLeft',
+      window: [200, 60],
+      root: {
+        id: 'stack',
+        type: 'VStack',
+        props: {flow: 'RightToLeft'},
+        children: [
+          {
+            id: 'wrap',
+            type: 'VWrap',
+            props: {preferredSize: 50},
+            slot: {rule: 'Fill'},
+            children: [
+              {id: 'a', type: 'Probe', props: {size: [30, 30]}},
+              {id: 'b', type: 'Probe', props: {size: [20, 30]}},
+            ],
+          },
+        ],
+      },
+    },
+    {
+      // Fit 방식: 배율 없음·채움·맞춤·가로 맞춤·세로 맞춤·덮기(칸 100×80, 자식 40×20, 가운데 정렬).
+      id: 'FitModes',
+      window: [600, 80],
+      root: {
+        id: 'row',
+        type: 'HStack',
+        children: [
+          {id: 'plain', type: 'Fit', props: {stretch: 'None'}, slot: {rule: 'Fill'}, children: [{id: 'plainChild', type: 'Probe', props: {size: [40, 20]}}]},
+          {id: 'fill', type: 'Fit', props: {stretch: 'Fill'}, slot: {rule: 'Fill'}, children: [{id: 'fillChild', type: 'Probe', props: {size: [40, 20]}}]},
+          {id: 'fit', type: 'Fit', props: {stretch: 'ScaleToFit'}, slot: {rule: 'Fill'}, children: [{id: 'fitChild', type: 'Probe', props: {size: [40, 20]}}]},
+          {id: 'fitX', type: 'Fit', props: {stretch: 'ScaleToFitX'}, slot: {rule: 'Fill'}, children: [{id: 'fitXChild', type: 'Probe', props: {size: [40, 20]}}]},
+          {id: 'fitY', type: 'Fit', props: {stretch: 'ScaleToFitY'}, slot: {rule: 'Fill'}, children: [{id: 'fitYChild', type: 'Probe', props: {size: [40, 20]}}]},
+          {id: 'cover', type: 'Fit', props: {stretch: 'ScaleToFill'}, slot: {rule: 'Fill'}, children: [{id: 'coverChild', type: 'Probe', props: {size: [40, 20]}}]},
+        ],
+      },
+    },
+    {
+      // Fit 사용자 배율(잘림 있음·없음)과 방향 제한.
+      id: 'FitUserDirection',
+      window: [400, 80],
+      root: {
+        id: 'row',
+        type: 'HStack',
+        children: [
+          {id: 'user', type: 'Fit', props: {stretch: 'UserSpecified', userScale: 1.5}, slot: {rule: 'Fill'}, children: [{id: 'userChild', type: 'Probe', props: {size: [40, 20]}}]},
+          {id: 'userClip', type: 'Fit', props: {stretch: 'UserSpecifiedWithClipping', userScale: 0.5}, slot: {rule: 'Fill'}, children: [{id: 'userClipChild', type: 'Probe', props: {size: [40, 20]}}]},
+          {id: 'down', type: 'Fit', props: {stretch: 'ScaleToFit', direction: 'DownOnly'}, slot: {rule: 'Fill'}, children: [{id: 'downChild', type: 'Probe', props: {size: [40, 20]}}]},
+          {id: 'up', type: 'Fit', props: {stretch: 'ScaleToFit', direction: 'UpOnly'}, slot: {rule: 'Fill'}, children: [{id: 'upChild', type: 'Probe', props: {size: [150, 100]}}]},
+        ],
+      },
+    },
+    {
+      // Fit 정렬: 시작·끝, 축별 Fill(그 축은 영역 / 배율을 받는다).
+      id: 'FitAlign',
+      window: [400, 80],
+      root: {
+        id: 'row',
+        type: 'HStack',
+        children: [
+          {id: 'start', type: 'Fit', props: {stretch: 'ScaleToFit', hAlign: 'Start', vAlign: 'Start'}, slot: {rule: 'Fill'}, children: [{id: 'startChild', type: 'Probe', props: {size: [40, 20]}}]},
+          {id: 'end', type: 'Fit', props: {stretch: 'ScaleToFitY', hAlign: 'End', vAlign: 'End'}, slot: {rule: 'Fill'}, children: [{id: 'endChild', type: 'Probe', props: {size: [20, 20]}}]},
+          {id: 'fillX', type: 'Fit', props: {stretch: 'ScaleToFit', hAlign: 'Fill'}, slot: {rule: 'Fill'}, children: [{id: 'fillXChild', type: 'Probe', props: {size: [20, 20]}}]},
+          {id: 'fillY', type: 'Fit', props: {stretch: 'UserSpecified', userScale: 2, vAlign: 'Fill'}, slot: {rule: 'Fill'}, children: [{id: 'fillYChild', type: 'Probe', props: {size: [20, 20]}}]},
+        ],
+      },
+    },
+    {
+      // Fit 원하는 크기: Auto slot 안의 배율 없음·사용자 배율·가로 맞춤.
+      id: 'FitDesired',
+      window: [200, 240],
+      root: {
+        id: 'stack',
+        type: 'VStack',
+        children: [
+          {id: 'plain', type: 'Fit', props: {stretch: 'None', hAlign: 'Start'}, slot: {rule: 'Auto', hAlign: 'Start'}, children: [{id: 'plainChild', type: 'Probe', props: {size: [40, 20]}}]},
+          {id: 'user', type: 'Fit', props: {stretch: 'UserSpecified', userScale: 2}, slot: {rule: 'Auto', hAlign: 'Start'}, children: [{id: 'userChild', type: 'Probe', props: {size: [40, 20]}}]},
+          {id: 'fitX', type: 'Fit', props: {stretch: 'ScaleToFitX'}, slot: {rule: 'Auto'}, children: [{id: 'fitXChild', type: 'Probe', props: {size: [40, 20]}}]},
+          {id: 'after', type: 'Probe', props: {size: [10, 10]}, slot: {rule: 'Auto'}},
+        ],
+      },
+    },
+    {
+      // Fit ignoreInheritedScale: 배율을 창 DPI로 나눠 자식 절대 배율이 사용자 배율과 같다(창 DPI가 1이 아니어야 보인다).
+      id: 'FitIgnoreInheritedScale',
+      window: [100, 60],
+      dpi: 2,
+      root: {id: 'fit', type: 'Fit', props: {stretch: 'UserSpecified', userScale: 2, ignoreInheritedScale: true}, children: [{id: 'child', type: 'Probe', props: {size: [20, 10]}}]},
+    },
+    {
+      // ScaleLayer(UE SDPIScaler): 원하는 크기는 자식 × 배율, 자식은 할당 / 배율 크기에 배율을 받는다.
+      id: 'ScaleLayer',
+      window: [300, 100],
+      root: {
+        id: 'row',
+        type: 'HStack',
+        children: [
+          {id: 'double', type: 'Scale', props: {scale: 2}, slot: {rule: 'Auto', vAlign: 'Start'}, children: [{id: 'doubleChild', type: 'Probe', props: {size: [30, 20]}}]},
+          {id: 'half', type: 'Scale', props: {scale: 0.5}, slot: {rule: 'Fill'}, children: [{id: 'halfChild', type: 'Probe', props: {size: [30, 20]}}]},
+          {id: 'after', type: 'Probe', props: {size: [10, 10]}, slot: {rule: 'Auto'}},
         ],
       },
     },

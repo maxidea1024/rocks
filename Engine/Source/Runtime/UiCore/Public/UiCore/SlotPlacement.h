@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Math/Vector4.h>
+#include <UiCore/FlowDirection.h>
 #include <UiCore/Geometry.h>
 #include <UiCore/StackLayout.h>
 
@@ -20,10 +21,14 @@ struct ROCKS_UICORE_API SlotPlacement {
     // 기본값(아무것도 바꾸지 않음)인지다.
     bool IsIdentity() const noexcept;
     Vec2 PaddedSize(Vec2 desired) const noexcept;
-    // natural 크기 자식을 area 안에 놓은 geometry다(UE AlignmentArrangeResult).
-    Geometry PlaceChild(Vec2 natural, const Geometry& area) const noexcept;
+    // natural 크기 자식을 area 안에 놓은 geometry다(UE AlignmentArrangeResult). flow가
+    // RightToLeft면 여백 왼쪽·오른쪽과 가로 정렬 Start·End를 바꾼다(UE ArrangeSingleChild·
+    // LayoutPaddingWithFlow — Docs/Design/UiToolkit 47.3.2절). 흐름 방향을 읽지 않는 호스트(UE
+    // SBox·SGridPanel)는 LeftToRight를 넘긴다.
+    Geometry PlaceChild(Vec2 natural, const Geometry& area, FlowDirection flow) const noexcept;
     // child를 area 안에 놓아 배치한다(child의 원하는 크기 — slot 배치는 보지 않는다).
-    Result<void> ArrangeChild(Element& child, const Geometry& area) const noexcept;
+    Result<void> ArrangeChild(Element& child, const Geometry& area,
+                              FlowDirection flow) const noexcept;
     bool operator==(const SlotPlacement&) const noexcept = default;
 };
 

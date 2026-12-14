@@ -445,6 +445,8 @@
     {symbol: "ParameterChannelNames", name: "r", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "PhysicalSurfaceName", name: "name", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "PlayerMappingSettings", name: "name", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
+    {symbol: "PlumeModuleDependency", name: "requiredVersion", reason: "version constraint parsed by the module dependency check, not shown as text"},
+    {symbol: "PlumeCustomCodeNodeProperties", name: "code", reason: "shader source the user writes and the compiler reads, not shown as translated text"},
     {symbol: "PrimitiveComponent", name: "collisionProfileName_", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "RichTextStyle", name: "name", reason: "style, theme, font or icon name (identifier)"},
     {symbol: "SceneComponent", name: "attachSocket_", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},

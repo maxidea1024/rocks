@@ -6,7 +6,7 @@
 
 | 항목 | 내용 | UE |
 |---|---|---|
-| 기록 대상 | 시스템 인스턴스 하나의 시스템·이미터·입자 데이터셋 전부, 또는 렌더러가 쓰는 속성만(기록 크기 축소 — 기본값) | `FNiagaraSimCacheCreateParameters`(`AttributeCaptureMode`) |
+| 기록 대상 | 시스템 인스턴스 하나의 시스템·이미터·입자 데이터셋 전부(기본값 — UE와 같다), 렌더러가 쓰는 속성만(기록 크기 축소), 또는 고른 속성만 | `FNiagaraSimCacheCreateParameters`(`AttributeCaptureMode`) |
 | 프레임 | 시작 시간, 간격, 프레임 수. 재생은 프레임 사이 보간(위치·회전·색 등 보간 가능 속성만, 영속 ID로 짝) | 같음 |
 | 포트 데이터 | 포트가 기록 hook을 구현하면 포트 상태도 기록(렌더 타깃·동적 메시·격자) | `UNiagaraSimCacheCustomStorageInterface`, `NDIRenderTargetSimCacheData` |
 | 압축 | 성분별 양자화(위치 tile 상대 16-bit 선택) + Compression 모듈의 공용 압축(메모리 "No duplicate shared utilities") | UE는 압축 옵션 별도 |

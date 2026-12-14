@@ -51,4 +51,8 @@ Result<void> ScaleLayer::Arrange(const Geometry& geometry) noexcept {
     return child->ArrangeInSlot(GetGeometry().MakeChild(size, transform, {}, {}));
 }
 
+FlowDirection ScaleLayer::SlotFlowDirection() const noexcept {
+    return FlowDirection::LeftToRight;
+}
+
 } // namespace rocks::ui

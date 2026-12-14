@@ -72,9 +72,9 @@ public static class UeUiParityTables
         ["keyDown"] = ["id", "kind", "key", "user"],
         ["keyUp"] = ["id", "kind", "key", "user"],
         ["focus"] = ["id", "kind", "node", "user"],
+        ["setDpi"] = ["id", "kind", "dpi"],
     };
 
-    private static readonly string[] ProbeEvents = ["PointerDown", "PointerUp", "PointerMove", "KeyDown", "KeyUp"];
     private static readonly string[] RecordEvents =
     [
         "PointerEnter", "PointerLeave", "PointerMove", "PointerDown", "PointerUp", "KeyDown", "KeyUp", "Navigation", "FocusReceived",
@@ -83,8 +83,6 @@ public static class UeUiParityTables
 
     private static readonly string[] Phases = ["Preview", "Bubble", "Direct"];
     private static readonly string[] Results = ["Handled", "Unhandled", "None"];
-    private static readonly string[] NodeTypes = ["Probe", "VStack", "HStack"];
-    private static readonly string[] SlotRules = ["Auto", "Fill", "FillContent"];
     private static readonly string[] Buttons = ["Left", "Right", "Middle"];
 
     private static readonly Dictionary<string, string> StepKinds = new()
@@ -95,6 +93,7 @@ public static class UeUiParityTables
         ["keyDown"] = "KeyDown",
         ["keyUp"] = "KeyUp",
         ["focus"] = "Focus",
+        ["setDpi"] = "SetDpi",
     };
 
     // UE EFocusCause → Rocks FocusCause(47.3절). 표에 없는 원인은 차이 처리 대상이라 생성이 실패한다.
@@ -105,25 +104,26 @@ public static class UeUiParityTables
         ["SetDirectly"] = "Direct",
     };
 
+    // UE INDEX_NONE이다.
+    private const int UeIndexNone = -1;
+
+    // 창 픽셀 정수 확인의 허용값이다(float 곱의 반올림 오차).
+    private const float WholePixelTolerance = 0.001f;
+
     /// <summary>장면·기준값이 규칙을 어겼다. 메시지는 파일과 위치를 담는다.</summary>
     public sealed class ParityDataException(string message) : Exception(message);
 
+    // Props·Slot은 47.3.1절 표(UeUiParitySchema)대로 기본값까지 채운 값이다. Slot은 부모에 slot 표가 있을 때만 있다.
     private sealed record NodeModel(
         string Id,
         string Type,
         int Parent,
-        double SizeX,
-        double SizeY,
-        bool Focusable,
-        List<string> Handles,
-        List<string> PreviewHandles,
-        List<string> Captures,
-        string? Rule,
-        double Weight,
-        double Min,
-        double Max);
+        string Visibility,
+        SortedDictionary<string, object?> Props,
+        SortedDictionary<string, object?>? Slot,
+        string? ParentType);
 
-    private sealed record StepModel(string Id, string Kind, double X, double Y, string Button, string Key, string Node, int User);
+    private sealed record StepModel(string Id, string Kind, double X, double Y, string Button, string Key, string Node, int User, double Dpi);
 
     private sealed record SceneModel(
         string Id,
@@ -131,6 +131,7 @@ public static class UeUiParityTables
         double WindowX,
         double WindowY,
         double Dpi,
+        double AppScale,
         int Users,
         List<NodeModel> Nodes,
         List<StepModel> Steps);
@@ -380,6 +381,7 @@ public static class UeUiParityTables
     private static void WriteScene(Utf8JsonWriter writer, SceneModel scene)
     {
         writer.WriteStartObject();
+        writer.WriteNumber("appScale", scene.AppScale);
         writer.WriteNumber("dpi", scene.Dpi);
         writer.WriteString("id", scene.Id);
         writer.WritePropertyName("root");
@@ -389,6 +391,7 @@ public static class UeUiParityTables
         {
             writer.WriteStartObject();
             writer.WriteString("button", step.Button);
+            writer.WriteNumber("dpi", step.Dpi);
             writer.WriteString("id", step.Id);
             writer.WriteString("key", step.Key);
             writer.WriteString("kind", step.Kind);
@@ -419,28 +422,25 @@ public static class UeUiParityTables
 
         writer.WriteEndArray();
         writer.WriteString("id", node.Id);
-        writer.WriteStartObject("props");
-        if (node.Type == "Probe")
+        WriteFields(writer, "props", node.Props);
+        if (node.Slot is not null)
         {
-            WriteNames(writer, "captures", node.Captures);
-            writer.WriteBoolean("focusable", node.Focusable);
-            WriteNames(writer, "handles", node.Handles);
-            WriteNames(writer, "previewHandles", node.PreviewHandles);
-            WritePair(writer, "size", node.SizeX, node.SizeY);
-        }
-
-        writer.WriteEndObject();
-        if (node.Rule is not null)
-        {
-            writer.WriteStartObject("slot");
-            writer.WriteNumber("max", node.Max);
-            writer.WriteNumber("min", node.Min);
-            writer.WriteString("rule", node.Rule);
-            writer.WriteNumber("weight", node.Weight);
-            writer.WriteEndObject();
+            WriteFields(writer, "slot", node.Slot);
         }
 
         writer.WriteString("type", node.Type);
+        writer.WriteString("visibility", node.Visibility);
+        writer.WriteEndObject();
+    }
+
+    private static void WriteFields(Utf8JsonWriter writer, string name, SortedDictionary<string, object?> values)
+    {
+        writer.WriteStartObject(name);
+        foreach ((string key, object? value) in values)
+        {
+            UeUiParitySchema.WriteValue(writer, key, value);
+        }
+
         writer.WriteEndObject();
     }
 
@@ -449,17 +449,6 @@ public static class UeUiParityTables
         writer.WriteStartArray(name);
         writer.WriteNumberValue(x);
         writer.WriteNumberValue(y);
-        writer.WriteEndArray();
-    }
-
-    private static void WriteNames(Utf8JsonWriter writer, string name, List<string> values)
-    {
-        writer.WriteStartArray(name);
-        foreach (string value in values)
-        {
-            writer.WriteStringValue(value);
-        }
-
         writer.WriteEndArray();
     }
 
@@ -546,9 +535,25 @@ public static class UeUiParityTables
         text.Append($"inline constexpr NodeDesc {name}Nodes[] = {{\n");
         foreach (NodeModel node in scene.Nodes)
         {
-            text.Append($"    {{\"{node.Id}\", NodeType::{node.Type}, {Index(node.Parent)}, {Float(node.SizeX)}, {Float(node.SizeY)}, " +
-                        $"{(node.Focusable ? "true" : "false")}, {Bits(node.Handles)}, {Bits(node.PreviewHandles)}, {Bits(node.Captures)}, " +
-                        $"SlotRule::{node.Rule ?? "Auto"}, {Float(node.Weight)}, {Float(node.Min)}, {Float(node.Max)}}},\n");
+            var parts = new List<string>
+            {
+                $".id = \"{node.Id}\"",
+                $".type = NodeType::{node.Type}",
+                $".parent = {Index(node.Parent)}",
+                $".visibility = ParityVisibility::{node.Visibility}",
+            };
+            UeUiParitySchema.PropsSchema props = UeUiParitySchema.Props[node.Type];
+            if (props.Group is not null)
+            {
+                parts.Add($".{props.Group} = {UeUiParitySchema.Initializer(props.Fields, node.Props)}");
+            }
+
+            if (node.Slot is not null)
+            {
+                parts.Add($".slot = {UeUiParitySchema.Initializer(UeUiParitySchema.Slots[node.ParentType!], node.Slot)}");
+            }
+
+            text.Append($"    {{{string.Join(", ", parts)}}},\n");
         }
 
         text.Append("};\n");
@@ -559,7 +564,7 @@ public static class UeUiParityTables
             {
                 int target = step.Node.Length == 0 ? NoneIndex : Node(step.Node, allowReserved: false);
                 text.Append($"    {{\"{step.Id}\", StepKind::{StepKinds[step.Kind]}, {Float(step.X)}, {Float(step.Y)}, ParityButton::{step.Button}, " +
-                            $"\"{step.Key}\", {Index(target)}, {step.User}}},\n");
+                            $"\"{step.Key}\", {Index(target)}, {step.User}, {Float(step.Dpi)}}},\n");
             }
 
             text.Append("};\n");
@@ -579,9 +584,18 @@ public static class UeUiParityTables
             }
         }
 
-        if (layout.Count != scene.Nodes.Count)
+        // 줄이 없는 마디는 정확히 접힌 마디와 그 자손이어야 한다(47.3절). 지금 마디 종류는 모두 자식을
+        // 전부 배치하므로, 다르면 덤프 걸음의 잘못이다(차이 표로 흘려보내지 않는다).
+        var absent = new bool[scene.Nodes.Count];
+        for (int index = 0; index < scene.Nodes.Count; ++index)
         {
-            throw new ParityDataException($"{where}: layout lines cover {layout.Count} of {scene.Nodes.Count} nodes");
+            NodeModel model = scene.Nodes[index];
+            absent[index] = model.Visibility == "Collapsed" || (model.Parent >= 0 && absent[model.Parent]);
+            if (absent[index] == layout.ContainsKey(index))
+            {
+                throw new ParityDataException($"{where}: node '{model.Id}' " +
+                                              (absent[index] ? "is collapsed but has a layout line" : "has no layout line but is not collapsed"));
+            }
         }
 
         text.Append($"inline constexpr LayoutLine {name}Layout[] = {{\n");
@@ -668,7 +682,7 @@ public static class UeUiParityTables
 
         string Optional(string suffix, bool present) => present ? $"{name}{suffix}" : "{}";
         text.Append($"inline constexpr SceneDesc {name}Scene = {{\"{name}\", ParitySuite::{scene.Suite}, {Float(scene.WindowX)}, " +
-                    $"{Float(scene.WindowY)}, {Float(scene.Dpi)}, {scene.Users}, {name}Nodes, {Optional("Steps", scene.Steps.Count > 0)}, " +
+                    $"{Float(scene.WindowY)}, {Float(scene.Dpi)}, {Float(scene.AppScale)}, {scene.Users}, {name}Nodes, {Optional("Steps", scene.Steps.Count > 0)}, " +
                     $"{name}Layout, {Optional("Records", records.Count > 0)}, {Optional("States", states.Count > 0)}}};\n\n");
     }
 
@@ -685,20 +699,7 @@ public static class UeUiParityTables
         _ => index.ToString(CultureInfo.InvariantCulture),
     };
 
-    private static string Bits(List<string> events) =>
-        events.Count == 0 ? "0" : string.Join(" | ", events.Select(name => $"EventBit(ParityEvent::{name})"));
-
-    // float 최단 왕복 표기다(소수점이 없으면 ".0"을 붙인다).
-    private static string Float(double value)
-    {
-        string text = ((float)value).ToString("R", CultureInfo.InvariantCulture);
-        if (!text.Contains('.') && !text.Contains('E'))
-        {
-            text += ".0";
-        }
-
-        return text + "f";
-    }
+    private static string Float(double value) => UeUiParitySchema.Float(value);
 
     // 장면 원본 하나를 읽는다. 모르는 키·잘못된 값은 파일 이름과 장면·마디 id를 담아 실패한다.
     private sealed class SceneReader(string file)
@@ -730,7 +731,7 @@ public static class UeUiParityTables
 
         public SceneModel Scene(JsonElement element, string suite)
         {
-            Object(element, "scene", ["id", "window", "dpi", "users", "root", "steps"]);
+            Object(element, "scene", ["id", "window", "dpi", "appScale", "users", "root", "steps"]);
             string id = String(element, "id", "scene", required: true);
             if (!SceneIdPattern.IsMatch(id))
             {
@@ -745,11 +746,14 @@ public static class UeUiParityTables
             }
 
             double dpi = Number(element, "dpi", where, 1);
+            double appScale = Number(element, "appScale", where, 1);
             int users = Integer(element, "users", where, 1);
-            if (dpi <= 0 || users < 1 || users > MaxUsers)
+            if (appScale <= 0 || users < 1 || users > MaxUsers)
             {
-                throw Fail($"{where}: dpi must be positive and users 1..{MaxUsers}");
+                throw Fail($"{where}: appScale must be positive and users 1..{MaxUsers}");
             }
+
+            WindowPixels(windowX, windowY, dpi, where);
 
             if (!element.TryGetProperty("root", out JsonElement root))
             {
@@ -792,15 +796,38 @@ public static class UeUiParityTables
                     throw Fail($"{where} step '{model.Id}': button {model.Button} of user {model.User} is not down");
                 }
 
+                if (model.Kind == "setDpi")
+                {
+                    WindowPixels(windowX, windowY, model.Dpi, $"{where} step '{model.Id}'");
+                }
+
                 steps.Add(model);
             }
 
-            return new SceneModel(id, suite, windowX, windowY, dpi, users, nodes, steps);
+            return new SceneModel(id, suite, windowX, windowY, dpi, appScale, users, nodes, steps);
+        }
+
+        // 창 OS 크기(창 크기 x dpi)는 정수 픽셀이어야 한다. OS가 반올림하면 덤프 끝 크기 확인에서야 실패한다(47.3절).
+        // 양쪽이 쓰는 float 곱으로 보고, float 반올림 오차만 받는다.
+        private void WindowPixels(double windowX, double windowY, double dpi, string where)
+        {
+            if (dpi <= 0 || !double.IsFinite(dpi))
+            {
+                throw Fail($"{where}: dpi must be positive");
+            }
+
+            float pixelsX = (float)windowX * (float)dpi;
+            float pixelsY = (float)windowY * (float)dpi;
+            if (MathF.Abs(pixelsX - MathF.Round(pixelsX)) > WholePixelTolerance ||
+                MathF.Abs(pixelsY - MathF.Round(pixelsY)) > WholePixelTolerance)
+            {
+                throw Fail($"{where}: window size x dpi ({pixelsX}, {pixelsY}) must be whole pixels");
+            }
         }
 
         private void ReadNode(JsonElement element, int parent, string? parentType, string scene, List<NodeModel> nodes)
         {
-            Object(element, $"{scene} node", ["id", "type", "props", "slot", "children"]);
+            Object(element, $"{scene} node", ["id", "type", "visibility", "props", "slot", "children"]);
             string id = String(element, "id", $"{scene} node", required: true);
             string where = $"{scene} node '{id}'";
             if (!NodeIdPattern.IsMatch(id) || nodes.Any(node => node.Id == id))
@@ -814,70 +841,66 @@ public static class UeUiParityTables
             }
 
             string type = String(element, "type", where, required: true);
-            if (!NodeTypes.Contains(type))
+            if (!UeUiParitySchema.Props.TryGetValue(type, out UeUiParitySchema.PropsSchema? schema))
             {
-                throw Fail($"{where}: unknown type '{type}' (expected {string.Join(", ", NodeTypes)})");
+                throw Fail($"{where}: unknown type '{type}' (expected {string.Join(", ", UeUiParitySchema.NodeTypes)})");
+            }
+
+            string visibility = String(element, "visibility", where, required: false);
+            visibility = visibility.Length == 0 ? "Visible" : visibility;
+            if (!UeUiParitySchema.Visibilities.Contains(visibility))
+            {
+                throw Fail($"{where}: unknown visibility '{visibility}' (expected {string.Join(", ", UeUiParitySchema.Visibilities)})");
             }
 
             JsonElement props = element.TryGetProperty("props", out JsonElement value) ? value : default;
-            bool probe = type == "Probe";
-            double sizeX = 0;
-            double sizeY = 0;
-            bool focusable = false;
-            List<string> handles = [];
-            List<string> previewHandles = [];
-            List<string> captures = [];
             if (props.ValueKind != JsonValueKind.Undefined)
             {
-                Object(props, $"{where} props", probe ? ["size", "focusable", "handles", "previewHandles", "captures"] : []);
-                if (probe)
-                {
-                    (sizeX, sizeY) = Pair(props, "size", where, required: false);
-                    focusable = props.TryGetProperty("focusable", out JsonElement flag) && flag.GetBoolean();
-                    handles = Events(props, "handles", where);
-                    previewHandles = Events(props, "previewHandles", where);
-                    captures = Events(props, "captures", where);
-                }
+                Object(props, $"{where} props", [.. schema.Fields.Select(field => field.Key)]);
             }
 
-            bool stackParent = parentType is "VStack" or "HStack";
-            string? rule = null;
-            double weight = 1;
-            double min = 0;
-            double max = 0;
+            SortedDictionary<string, object?> propValues = UeUiParitySchema.ReadFields(props, schema.Fields, $"{where} props", Fail);
+            // UE SDPIScaler는 0 배율을 ensure로 막고 Rocks ScaleLayer::SetScale은 거부한다.
+            if (type == "Scale" && (double)propValues["scale"]! <= 0)
+            {
+                throw Fail($"{where} props 'scale' must be greater than 0");
+            }
+
+            SortedDictionary<string, object?>? slotValues = null;
+            UeUiParitySchema.Field[]? slotFields = parentType is null ? null : UeUiParitySchema.Slots.GetValueOrDefault(parentType);
             if (element.TryGetProperty("slot", out JsonElement slot))
             {
-                if (!stackParent)
+                if (slotFields is null)
                 {
-                    throw Fail($"{where}: slot is only allowed under a stack");
+                    throw Fail($"{where}: slot is only allowed under {string.Join(", ", UeUiParitySchema.Slots.Keys)}");
                 }
 
-                Object(slot, $"{where} slot", ["rule", "weight", "min", "max"]);
-                rule = String(slot, "rule", where, required: true);
-                if (!SlotRules.Contains(rule))
-                {
-                    throw Fail($"{where}: unknown slot rule '{rule}'");
-                }
-
-                weight = Number(slot, "weight", where, 1);
-                min = Number(slot, "min", where, 0);
-                max = Number(slot, "max", where, 0);
-                if (weight < 0 || min < 0 || max < 0)
-                {
-                    throw Fail($"{where}: slot weight, min and max must not be negative");
-                }
+                Object(slot, $"{where} slot", [.. slotFields.Select(field => field.Key)]);
             }
-            else if (stackParent)
+
+            if (slotFields is not null)
             {
-                throw Fail($"{where}: a stack child needs a slot with a rule");
+                slotValues = UeUiParitySchema.ReadFields(slot, slotFields, $"{where} slot", Fail);
+                // UE SOverlay::AddSlot은 INDEX_NONE(-1)을 지정 없음으로 받아 맨 뒤에 붙인다(SOverlay.cpp 238–244행).
+                // 지정한 -1과 지정 없음이 UE에서 같아지므로 받지 않는다(47.3.1절).
+                if (slotValues.TryGetValue("zOrder", out object? zOrder) && zOrder is int order && order == UeIndexNone)
+                {
+                    throw Fail($"{where}: zOrder {UeIndexNone} is UE INDEX_NONE (unset); leave zOrder out or use another value");
+                }
+
+                // Rocks CanvasSlot::IsValid는 거꾸로 된 anchor를 받지 않는다(47.3.1절).
+                if (slotValues.TryGetValue("anchors", out object? anchors) && anchors is double[] range && (range[0] > range[2] || range[1] > range[3]))
+                {
+                    throw Fail($"{where}: anchors must be [minX, minY, maxX, maxY] with min <= max");
+                }
             }
 
             int index = nodes.Count;
-            nodes.Add(new NodeModel(id, type, parent, sizeX, sizeY, focusable, handles, previewHandles, captures, rule, weight, min, max));
+            nodes.Add(new NodeModel(id, type, parent, visibility, propValues, slotValues, parentType));
             var children = Array(element, "children", required: false).ToList();
-            if (probe && children.Count > 1)
+            if (UeUiParitySchema.SingleChildTypes.Contains(type) && children.Count > 1)
             {
-                throw Fail($"{where}: a probe has at most one child");
+                throw Fail($"{where}: a {type} has at most one child");
             }
 
             foreach (JsonElement child in children)
@@ -888,7 +911,7 @@ public static class UeUiParityTables
 
         private StepModel ReadStep(JsonElement element, string scene, List<NodeModel> nodes, int users)
         {
-            Object(element, $"{scene} step", ["id", "kind", "pos", "button", "key", "node", "user"]);
+            Object(element, $"{scene} step", ["id", "kind", "pos", "button", "key", "node", "user", "dpi"]);
             string id = String(element, "id", $"{scene} step", required: true);
             string where = $"{scene} step '{id}'";
             if (!NodeIdPattern.IsMatch(id))
@@ -930,24 +953,10 @@ public static class UeUiParityTables
                 throw Fail($"{where}: user must be below {users}");
             }
 
-            return new StepModel(id, kind, x, y, button, key, node, user);
-        }
-
-        private List<string> Events(JsonElement props, string key, string where)
-        {
-            var names = new List<string>();
-            foreach (JsonElement value in Array(props, key, required: false))
-            {
-                string name = value.GetString() ?? "";
-                if (!ProbeEvents.Contains(name) || names.Contains(name))
-                {
-                    throw Fail($"{where}: '{key}' has unknown or repeated event '{name}' (expected {string.Join(", ", ProbeEvents)})");
-                }
-
-                names.Add(name);
-            }
-
-            return names;
+            double dpi = kind == "setDpi"
+                ? element.TryGetProperty("dpi", out _) ? Number(element, "dpi", where, 0) : throw Fail($"{where}: missing 'dpi'")
+                : 0;
+            return new StepModel(id, kind, x, y, button, key, node, user, dpi);
         }
 
         private string String(JsonElement owner, string key, string where, bool required)

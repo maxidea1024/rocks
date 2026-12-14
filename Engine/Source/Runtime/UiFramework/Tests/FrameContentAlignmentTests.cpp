@@ -19,12 +19,13 @@ TEST(UiFramework_FrameContentAlignmentPlacesDesiredSize) {
     const auto& filled = inner.Value()->GetGeometry();
     CHECK(filled.size == Vec2(92, 48));
     CHECK(filled.layout.tx == 2 && filled.layout.ty == 4);
-    // 가운데: 원하는 크기 그대로 여백 안 가운데에 놓는다.
+    // 가운데: 원하는 크기 그대로 여백 안 가운데에 놓고, UE AlignChild 가운데: 여백 차이(앞 - 뒤)의
+    // 절반만큼 더 민다(LayoutUtils.h 664행).
     outer.Value()->SetContentAlignment(StackAlignment::Center, StackAlignment::Center);
     REQUIRE(app.UpdatePaintCache(Geometry::Root({100, 60}, {}), 1));
     const auto& centered = inner.Value()->GetGeometry();
     CHECK(centered.size == Vec2(20, 10));
-    CHECK(centered.layout.tx == 2 + 36 && centered.layout.ty == 4 + 19);
+    CHECK(centered.layout.tx == 2 + 36 + (2 - 6) / 2 && centered.layout.ty == 4 + 19 + (4 - 8) / 2);
     // 끝·시작과 한 축만 Fill.
     outer.Value()->SetContentAlignment(StackAlignment::End, StackAlignment::Fill);
     REQUIRE(app.UpdatePaintCache(Geometry::Root({100, 60}, {}), 1));

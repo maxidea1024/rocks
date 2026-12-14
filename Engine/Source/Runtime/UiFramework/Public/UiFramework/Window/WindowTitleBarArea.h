@@ -20,6 +20,11 @@ public:
     input::WindowRegion GetWindowRegion() const noexcept override;
     PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
 
+protected:
+    // UE SWindowTitleBarArea는 흐름 방향 없이 자식을 놓는다(SWindowTitleBarArea.cpp 217행
+    // — 47.3.2절).
+    FlowDirection SlotFlowDirection() const noexcept override;
+
 private:
     Delegate<void()> requestToggle_;
     bool toggles_ = false;

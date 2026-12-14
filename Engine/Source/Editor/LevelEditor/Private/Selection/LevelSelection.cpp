@@ -12,21 +12,6 @@ namespace rocks::editor {
 
 namespace {
 
-// actor가 level의 살아 있는 Actor인지다(Outliner 행과 같은 거름).
-bool IsLevelSelectionActor(World& world, ObjectHandle level, ObjectHandle actor) noexcept {
-    if (actor.IsNull() || world.IsPendingDestroy(actor)) {
-        return false;
-    }
-
-    auto borrowed = world.Resolve<Actor>(actor);
-    if (!borrowed) {
-        return false;
-    }
-
-    auto resolved = borrowed.Value().Get();
-    return resolved && resolved.Value()->GetLevel() == level;
-}
-
 // 결과 목록이다(넣은 Actor 집합으로 중복을 막는다).
 class LevelSelectionBuilder final {
 public:
@@ -100,7 +85,7 @@ Result<void> LevelSelection::Collect(World& world, ObjectHandle targetLevel,
     // 지금 선택 중 남길 것(대상 레벨 Actor)이다 — Invert는 그 집합을 뺀다.
     HashSet<ObjectHandle> chosen(allocator);
     for (const ObjectHandle actor : selected) {
-        if (IsLevelSelectionActor(world, level, actor)) {
+        if (OutlinerActions::IsLevelActor(world, level, actor)) {
             if (auto inserted = chosen.Add(actor); !inserted) {
                 return finish(Result<void>::Failure(inserted.Error()));
             }
@@ -109,7 +94,7 @@ Result<void> LevelSelection::Collect(World& world, ObjectHandle targetLevel,
 
     if (kind == LevelSelectionKind::All || kind == LevelSelectionKind::Invert) {
         world.ForEachActor([&](ObjectHandle actor) noexcept {
-            if (!failure || !IsLevelSelectionActor(world, level, actor) ||
+            if (!failure || !OutlinerActions::IsLevelActor(world, level, actor) ||
                 (kind == LevelSelectionKind::Invert && chosen.Contains(actor))) {
                 return;
             }
@@ -148,7 +133,7 @@ Result<void> LevelSelection::Collect(World& world, ObjectHandle targetLevel,
 
         world.ForEachActor([&](ObjectHandle actor) noexcept {
             if (!failure || builder.Contains(actor) ||
-                !IsLevelSelectionActor(world, level, actor)) {
+                !OutlinerActions::IsLevelActor(world, level, actor)) {
                 return;
             }
 
@@ -183,7 +168,7 @@ Result<void> LevelSelection::Collect(World& world, ObjectHandle targetLevel,
         Array<ObjectHandle> found(allocator);
         world.ForEachActor([&](ObjectHandle actor) noexcept {
             if (!failure || parents.Contains(actor) ||
-                !IsLevelSelectionActor(world, level, actor)) {
+                !OutlinerActions::IsLevelActor(world, level, actor)) {
                 return;
             }
 

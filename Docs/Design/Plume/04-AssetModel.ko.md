@@ -42,7 +42,7 @@
 | `editorData`(편집) | `PlumeSystemEditorData` | `EditorData` | 개요 그래프 배치·스택 접힘·타임라인 범위·메모 |
 | `parameterLibraries`(편집) | 구독 목록 | `ParameterDefinitionsSubscriptions` | 4.8절 |
 | `messages`(편집) | 메시지 저장소 | `MessageStore` | 사용자가 닫은 경고 기억 |
-| `cookOptions` | `{bakeLiveConstants, trimAttributes, compressAttributes, disableDebugSwitches}` + 각각 "쿠킹 때만" | `bBakeOutRapidIteration*`·`bTrimAttributes*`·`bCompressAttributes`·`bDisableDebugSwitches*` | 6.7절 |
+| `cookOptions`(편집) | `{bakeLiveConstants, trimAttributes, compressAttributes, disableDebugSwitches}` + 각각 "쿠킹 때만" | `bBakeOutRapidIteration*`·`bTrimAttributes*`·`bCompressAttributes`·`bDisableDebugSwitches*` | 6.7절 |
 | `compiled`(쿠킹) | `CompiledSystem` | `SystemCompiledData`·`ScriptRuntimeCookedDataMap` | 4.6절 |
 
 ## 4.3 `EmitterSlot`
@@ -55,14 +55,13 @@
 
 | 필드 | UE | 설명 |
 |---|---|---|
-| `version`·`changeNote`·`deprecated`·`deprecationNote` | `Version`·`VersionChangeDescription`·`bDeprecated`·`DeprecationMessage` | 버전 정보 |
-| `upgradeHook` | `UpdateScriptExecution`·`PythonUpdateScript`·`UpdateUtilityClass` | C++ 등록 변환 함수 이름(16.9절, PUD31) |
+| `version`·`deprecated`·`deprecationNote`, `changeNote`(편집) | `Version`·`bDeprecated`·`DeprecationMessage`·`VersionChangeDescription` | 버전 정보 |
+| `upgradeHook`(편집) | `UpdateScriptExecution`·`PythonUpdateScript`·`UpdateUtilityClass` | C++ 등록 변환 함수 이름(16.9절, PUD31) |
 | `simTarget` | `SimTarget` | `Cpu`·`Gpu` |
 | `localSpace` | `bLocalSpace` | 8.9절 |
 | `determinism`·`randomSeed` | 같음 | 8.10절 |
 | `interpolatedSpawn` | `InterpolatedSpawnMode` | UE `ENiagaraInterpolatedSpawnMode`(`NI/Public/NiagaraCommon.h:232`) 그대로: `NoInterpolation`(새 입자는 첫 프레임 갱신 스크립트를 건너뜀)·`RunUpdateScript`(생성 뒤 갱신도 실행, 값 보간 없음)·`Interpolation`(생성 시점에 부분 갱신) — 8.5절 |
-| `gpuAlwaysRunUpdate` | `bGpuAlwaysRunParticleUpdateScript` | GPU에서 새 입자에도 갱신 스크립트 실행 |
-| `importance` | `Importance` | 규모 판정 가중 |
+| `importance` | `Importance` | 규모 판정 가중(PU12 — 시스템 `maxEmitterImportance`와 함께) |
 | `boundsMode`·`fixedBounds` | `CalculateBoundsMode`·`FixedBounds` | `Dynamic`(CPU만 — GPU에 고르면 컴파일 오류, 조용히 Fixed로 바꾸지 않는다)·`Fixed`·`Programmable` |
 | `persistentIds` | `bRequiresPersistentIDs` | 8.6절 |
 | `allocation`·`preAllocationCount` | `AllocationMode`·`PreAllocationCount` | `AutomaticEstimate`·`ManualEstimate`·`FixedCount` |
@@ -72,14 +71,14 @@
 | `simStages`·`simStageLoops` | `SimulationStages`·`SimStageExecutionLoops` | 8.8절 |
 | `renderers` | `RendererProperties` | 10장 |
 | `rendererBindings` | `RendererBindings` | 렌더러가 읽는 매개변수 |
-| `attributesToPreserve` | `AttributesToPreserve` | 다듬기 예외 |
+| `attributesToPreserve`(편집) | `AttributesToPreserve` | 다듬기 예외(컴파일 입력) |
 | `platforms`·`scaleOverrides` | `Platforms`·`ScalabilityOverrides` | 11장 |
 | `emitterDependencies` | `EmitterDependencies` | 포트가 다른 이미터를 읽을 때 순서 |
-| `parent`·`parentAtLastMerge`(편집) | `VersionedParent`·`VersionedParentAtLastMerge` | 상속(16.8절) |
-| `graphSource`(편집) | `GraphSource` | 이미터 그래프(NodeGraph 문서) |
+| `parent`·`parentVersion`·`parentAtLastMerge`(편집) | `VersionedParent`(에셋+버전)·`VersionedParentAtLastMerge` | 상속(16.8절) |
+| `graph`·`graphLayout`(편집) | `GraphSource` | 이미터 그래프(NodeGraph 문서와 배치) |
 | `inlineScripts`·`parentInlineScripts`(편집) | `ScratchPads`·`ParentScratchPads` | 인라인 모듈 |
 | `editorData`(편집) | `EditorData` | 스택 접힘·요약 보기 배치 |
-| `summaryState`(편집) | `AddEmitterDefaultViewState` | 시스템에 넣을 때 요약 보기 여부 |
+| `summaryView`(편집) | `AddEmitterDefaultViewState` | 시스템에 넣을 때 요약 보기 여부 |
 
 시스템에 이미터를 넣으면 UE처럼 **복사**한다. 원본 이미터 자산은 부모가 되고 복사본은 `parent`를 기억한다. 부모가 바뀌면 편집기가 병합을 제안한다(16.8절).
 
@@ -91,7 +90,7 @@
 | 버전 목록 | `FVersionedNiagaraScriptData` | 모듈·함수·동적 입력만 버전을 가진다 |
 | `graph`(편집) | `Source` | NodeGraph 문서(PlumeSchema) |
 | `category`·`description`·`keywords`·`libraryVisibility` | 같음 | 라이브러리 공개 범위 `Unexposed`·`Library`·`Hidden` |
-| `moduleDependencies` | `RequiredDependencies` | `{id, type: PreDependency/PostDependency, scriptConstraint, requiredUsage, description}` — 스택이 "이 모듈 앞에 X가 필요" 경고와 고침을 낸다 |
+| `moduleDependencies` | `RequiredDependencies` | `{id, type: PreDependency/PostDependency, scriptConstraint, requiredVersion: String, evaluateUsageMask(Spawn·Update·Event·SimulationStage bit, 기본 전부 — UE `OnlyEvaluateInScriptUsage`), description}` — 스택이 "이 모듈 앞에 X가 필요" 경고와 고침을 낸다 |
 | `providedDependencies` | `ProvidedDependencies` | 이 모듈이 제공하는 의존 id |
 | `deprecated`·`deprecationRecommendation` | 같음 | 대체 모듈 안내 |
 | `conversionUtility` | `ConversionUtility` | 버전 사이 입력 변환(16.9절) |
@@ -143,3 +142,79 @@
 | 컴파일 결과 | 스크립트별 map + 시스템 compiled data | `CompiledSystem` 하나 | 로드 한 번에 쓰는 묶음, 쿠킹 키 하나 |
 | 버전 갱신 hook | Python 스크립트·Blueprint 유틸 클래스 | C++ 등록 변환 함수 | Python·Blueprint 없음 |
 | 레거시 필드 | `_DEPRECATED` 다수 | 없음 | 하위 호환 없음 |
+
+## 4.11 PU3a 자산 클래스(구현 세부)
+
+PU3은 둘로 나눈다. PU3a는 이 장의 자산 클래스와 저장 형식이고 PU3b는 `PlumeSchema`(6.9절)다. 자산은 `Plume` 모듈에 둔다(3.3절). 이 단계에서 `Plume`은 AssetRuntime(자산 기반·bulk), NodeGraph(편집 전용 그래프 문서 필드 — SoundGraph와 같다), Localization(사람이 읽는 문구 필드의 `Text`)에 의존을 더한다. CurveAssets는 커브를 쓰는 PU4에서 더한다.
+
+### 4.11.1 이 단계의 범위와 뒤로 미루는 필드
+
+필드의 내용 타입이 뒤 단계 로직과 함께 정해지는 것은 그 단계에서 더한다. 자산 클래스 자체는 PU3a에서 모두 만든다(편집기·쿠킹 등록이 클래스 이름을 쓰므로).
+
+| 필드 | 더하는 단계 | 이유 |
+|---|---|---|
+| `PlumeSystem.platforms`·`scaleOverrides`, `EmitterVersion.platforms`·`scaleOverrides`, `PlumeScaleProfile.systemSettings`·`emitterSettings`·`performanceBaseline` | PU12 | `PlatformFilter`(11.2절)·규모 설정 묶음(11.4절)은 판정 로직과 함께 정한다 |
+| `PlumeSystem.bakerSettings`, `PlumeRecording` 프레임·포트 데이터 | PU13 | 기록 형식(13.1절) |
+| `EmitterVersion.eventHandlers` | PU5 | 이벤트 실행(8.7절) |
+| `EmitterVersion.simStages`·`simStageLoops` | PU10 | 시뮬레이션 단계 클래스(8.8절) |
+| 렌더러 구체 클래스, `rendererBindings` | PU6·PU7·PU15 | 이 단계는 추상 기반 `PlumeRendererProperties`만 |
+| `EmitterSlot` 해석 이미터 참조, `AnalyticEmitterTemplate.modules` | PU14 | 해석 모듈 27종(14장) |
+| `PlumeChannel` 처리기 설정 | PU11 | 처리기 넷(12.4절) |
+| `PlumeValidationRuleSet.rules` 원소 struct | PU23 | 규칙 26종 + Plume 추가(18.9절) |
+| 편집 데이터 `editorData`·`messages`·`parameterLibraries` | PU16–PU21 | 화면 상태는 그 화면과 함께 |
+| `EmitterVersion.importance`·`PlumeSystem.maxEmitterImportance` | PU12 | 규모 판정과 함께(11장) |
+| `EmitterVersion.parentInlineScripts`(편집) | PU21 | 상속 병합(16.8절)과 함께 |
+
+### 4.11.2 공용 struct·enum
+
+- `PlumeScriptRole`(UE `ENiagaraScriptUsage` 13값, 같은 순서): `Function`·`Module`·`DynamicInput`·`ParticleSpawn`·`ParticleSpawnInterpolated`·`ParticleUpdate`·`ParticleEvent`·`ParticleSimulationStage`·`ParticleGpuCompute`·`EmitterSpawn`·`EmitterUpdate`·`SystemSpawn`·`SystemUpdate`. 숨김 둘(`ParticleSpawnInterpolated`·`ParticleGpuCompute`)은 컴파일러 내부 전용이고 편집기 목록에 나오지 않는다.
+- `PlumeAssetVersion`: `{major = 1, minor = 0, id: Guid, visibleInVersionSelector = true}`(UE `FNiagaraAssetVersion`). 버전 비교는 (major, minor) 순이고 id는 참조가 고정하는 열쇠다.
+- `PlumeStoredParameter`: `{name: Name, type: Name, value: Array<uint8>}`. 타입은 등록표 이름(5.8.1절 — 내장은 `float`·`vec3`·`position`… 고정 이름)이다. 값 byte는 타입 layout의 `valueBytes`이고(position은 double 3개 24 byte, double은 8 byte), Object·DataPort 타입은 빈 값이며 객체는 아래 객체 표에 순서대로 있다.
+- 매개변수 묶음 저장: 자산은 `Array<PlumeStoredParameter>` 하나와 `ObjectRefArray<Object>` 하나(Object·DataPort 타입 매개변수의 값을 매개변수 순서대로)를 함께 둔다(UE `FNiagaraParameterStore`의 `UObjects`·`DataInterfaces` 배열과 같은 구조). 저장소와 오가는 함수는 `SavePlumeParameters(store, names, parameters, objects)`·`LoadPlumeParameters(parameters, objects, names, store)`다. `names`는 자산을 쓴(읽은) Registry의 이름 pool이다 — 저장 형식의 이름·타입 이름은 `Name` 토큰이라 원문은 그 pool의 lease로만 읽는다. 읽기 오류: pool에서 이름을 읽지 못함(그 pool의 오류 — 다른 pool의 토큰은 `StaleHandle`), 모르는 타입 이름 `NotFound`, 값 byte 수가 layout과 다름·bool 값이 0 또는 -1이 아님·enum 값이 선언 값이 아님·객체 표 수가 맞지 않음 `CorruptData`(struct 성분 값은 보지 않는다), 저장소에 넣을 수 없는 타입(GraphOnly) `InvalidArgument`, 같은 이름(저장소에 이미 있거나 목록 안에서 겹침) `AlreadyExists`, 결합(Bind)이 있는 저장소 `InvalidArgument`(더할 때마다 값이 옮겨져 되돌릴 수 없으므로 결합 전 저장소에만 읽는다) — 모두 매개변수 이름을 담은 오류 로그를 남기고 저장소는 앞 상태 그대로다(전부 성공하거나 아무것도 안 바뀜).
+- `PlumeWarmup`: `{time = 0, tickCount = 0, tickDelta = 1/15}`(UE 기본값).
+- `PlumeRenderOverrides`: `castShadow`·`receivesDecals`·`renderCustomDepth`(Optional<bool>), `customDepthStencilValue`·`translucencySortPriority`(Optional<int32>), `customDepthStencilWriteMask`(Optional<`PlumeStencilWriteMask`> — UE `ERendererStencilMask` 10값: `Default`·`All`·`Bit1`…`Bit128`), `translucencySortDistanceOffset`(Optional<float>).
+- `PlumeCookOptions`: `bakeLiveConstants = false`·`bakeLiveConstantsOnCook = true`·`trimAttributes = false`·`trimAttributesOnCook = true`·`ignoreParticleReadsForTrim = false`·`compressAttributes = false`·`disableDebugSwitches = false`·`disableDebugSwitchesOnCook = true`(UE `UNiagaraSystem` 생성자 기본값 — 4.2절 표의 "기본 켬"은 쿠킹 때 값이다).
+- `PlumeLwcTileUpdateMode`: `ResetSimulation`·`Rebase`·`RebaseOrResetSimulation`. 시스템 필드는 Optional이고 비면 프로젝트 설정 값(11.9절)이다(UE `TOptional<ENiagaraLwcTileUpdateMode>`).
+- `PlumeEmitterMode`: `Standard`·`Analytic`. `PlumeBoundsMode`: `Dynamic`·`Fixed`·`Programmable`. `PlumeInterpolatedSpawnMode`: 4.4절 셋. `PlumeSimTarget`·`ParticleAllocationMode`(PU2)는 리플렉션 enum으로 바꾼다.
+
+### 4.11.3 클래스
+
+모든 자산은 `Asset`을 상속한다(UE `UObject` 자산). 버전을 가진 데이터는 자산 안의 하위 객체다(UE의 버전 struct 배열 대신 — 버전 데이터가 스크립트·렌더러 객체를 소유하므로 Rocks에서는 객체가 맞다, PUD49).
+
+| 클래스 | 필드(이 단계) |
+|---|---|
+| `PlumeSystem` | `emitters: StructRefArray<PlumeEmitterSlot>`, `systemSpawn`·`systemUpdate: ObjectRef<PlumeScript>`, `userParameters` + `userParameterObjects`, `scaleProfile: ObjectRef<PlumeScaleProfile>`, `fixedBounds: Optional<Box<double>>`, `initialStreamingBounds: Optional<Box<double>>`, `warmup`, `determinism`·`randomSeed`, `fixedTick: Optional<float>`(값을 켤 때 기본 0.01667), `supportLargeWorld = true`, `lwcTileUpdateMode: Optional`, `renderOverrides`, `requireCurrentFrameData = true`, `maxPoolSize = 32`, `compiled: BulkDataRef`(4.11.4절). 편집: `cookOptions`(쿠킹 입력 — 실행은 다듬은 결과만 읽는다), `inlineScripts: ObjectRefArray<PlumeScript>`, `libraryVisibility`(UE 기본 `Unexposed`) |
+| `PlumeEmitterSlot`(struct) | `id: Guid`, `name: Name`, `enabled = true`, `mode`, `emitter: ObjectRef<PlumeEmitter>`(시스템 안 복사본 — 시스템 패키지의 하위 객체), `emitterVersion: Guid`, 편집 `isolated` |
+| `PlumeEmitter` | `versions: ObjectRefArray<PlumeEmitterVersion>`, `exposedVersion: Guid`, `versioningEnabled = false`(UE `bVersioningEnabled`), 편집 `libraryVisibility`·`category`·`description`·`keywords` |
+| `PlumeEmitterVersion` | 4.4절 표에서 4.11.1절에 미룬 것을 뺀 전부: `version`·`deprecated`·`deprecationNote`·`simTarget`·`localSpace`·`determinism`·`randomSeed`·`interpolatedSpawn`·`boundsMode`·`fixedBounds: Optional<Box<double>>`·`persistentIds`·`allocation`·`preAllocationCount`·`maxGpuSpawnPerFrame`·스크립트 넷(`ObjectRef<PlumeScript>`)·`renderers: ObjectRefArray<PlumeRendererProperties>`·`emitterDependencies: Array<Guid>`. 편집: `changeNote`·`upgradeHook: Name`·`attributesToPreserve: Array<Name>`·`parent: SoftObjectRef<PlumeEmitter>`·`parentVersion: Guid`·`parentAtLastMerge: ObjectRef<PlumeEmitter>`·`graph`·`graphLayout`(NodeGraph 문서)·`inlineScripts`·`summaryView` |
+| `PlumeScript` | `role`. 편집: `versions: ObjectRefArray<PlumeScriptVersion>`, `exposedVersion: Guid`, `versioningEnabled = false`(UE 스크립트 버전 데이터는 전부 편집 전용 — 실행은 시스템 컴파일 결과만 읽는다) |
+| `PlumeScriptVersion` | 모두 편집: `version`·`changeNote`·`deprecated`·`deprecationRecommendation: SoftObjectRef<PlumeScript>`·`category`·`description`·`keywords`·`libraryVisibility`·`moduleUsageMask: uint32`(모듈이 들어갈 수 있는 단계 — 역할 bit, 기본 입자 생성·보간 생성·갱신·이벤트·시뮬레이션 단계, UE 기본과 같다)·`moduleDependencies: Array<PlumeModuleDependency>`·`providedDependencies: Array<Name>`·`conversionUtility: Name`·`inputRenames: Array<PlumeInputRename>`(16.9절 이름 대응표)·`inlineFormat: Array<String>`·`numericOutputTypeSelection`(기본 `Largest`)·`graph`·`graphLayout` |
+| `PlumeRendererProperties` | 추상. `enabled = true`, `platforms`는 PU12, 렌더러 공통 필드(정렬 순서 힌트 `sortOrderHint: int32`, `motionVectorSetting`)는 PU6에서 구체 클래스와 함께 |
+| `PlumeParameterCollection` | `collectionNamespace: Name`, `parameters` + `parameterObjects`, `sourceMaterialCollection: SoftObjectRef<Asset>`(머티리얼 컬렉션 타입은 연결하는 PU11에서 좁힌다), `defaultInstance: ObjectRef<PlumeParameterCollectionInstance>` |
+| `PlumeParameterCollectionInstance` | `collection: ObjectRef<PlumeParameterCollection>`, `overrides` + `overrideObjects` |
+| `PlumeParameterLibrary` | `parameters: Array<PlumeLibraryParameter{id: Guid, name, type: Name, description: Text, defaultValue: Array<uint8>}>`, `promoteToTopInAddMenus`, `menuSortOrder: int32`. 편집 데이터 전용 자산이지만 패키지는 에디터 형식으로만 쓴다(쿠킹 없음) |
+| `PlumeScaleProfile` | `updateFrequency`(SpawnOnly·Low·Medium·High·Continuous, UE 기본 `SpawnOnly`)·`cullReaction`(`Kill`·`KillAndClear`·`Asleep`·`AsleepAndClear`·`Pause` — UE `Deactivate`·`DeactivateImmediate`·`DeactivateResume`·`DeactivateImmediateResume`·`PauseResume`, 기본 `KillAndClear`)·`significance`(None·Distance·Age, UE `SignificanceHandler` 기본 없음 = `None`)·`allowCullingForLocalPlayers = false` |
+| `PlumeChannel` | `variables: Array<PlumeChannelVariable{name, type: Name}>`, `visibility`(Game·Cpu·Gpu bit, 기본 전부)·`maxElementsPerFrame: int32`·`keepPreviousFrameData = true`·`enforceTickGroupReadWriteOrder = false`(UE 기본, 마지막 쓰기 틱 그룹은 PU11) |
+| `PlumeRecording` | `layoutHash: ContentHash`(13.1절 재생 검사), `startTime`·`frameInterval: float`·`frameCount: int32`, `attributeCaptureMode`(`All`·`RenderingOnly`·`ExplicitAttributes` — UE와 같이 기본 `All`), `explicitAttributes: Array<Name>`, `frames: BulkDataRef`(내용 형식은 PU13) |
+| `AnalyticEmitterTemplate` | `allowedModules: Array<Name>`(모듈 종류 이름 — 종류 표는 PU14) |
+| `PlumeValidationRuleSet` | `rules: Array<InstancedStruct<PlumeValidationRule>>`(빈 추상 기반 struct, 원소는 PU23) |
+
+자산 사이 참조는 강한 참조(`ObjectRef`)가 쿠킹 의존이고, 편집 전용 관계(상속 부모·폐기 대체 추천)는 `SoftObjectRef`다(부모 이미터를 쿠킹에 끌어들이지 않는다 — UE도 `VersionedParent`는 편집 전용).
+
+사람이 읽는 문구 필드(`changeNote`·`deprecationNote`·`category`·`description`·`keywords`, 라이브러리 매개변수·모듈 의존의 `description`)는 `Text`다(현지화 3.5절, UE `FText`와 같다). 저장은 Text의 영속 형식(키·원문)이다.
+
+### 4.11.4 컴파일 결과 형식 틀
+
+`PlumeSystem.compiled` bulk는 `PlumeCompiledFormat`이 읽고 쓴다. 이 단계는 틀만 정하고 각 구역 내용은 PU4(CPU)·PU9(GPU)가 채운다.
+- 머리: magic `PLMC`(4 byte), `formatVersion: uint32`(지금 1, 바뀌면 TestContent 재쿠킹), 구역 수 `uint32`, 그다음 구역 표(구역마다 `kind: uint32`·`offset: uint64`·`size: uint64`), 그다음 구역 본문(각 8 byte 정렬). 모두 little-endian.
+- 구역 종류(4.6절 표와 같은 순서): `SystemScripts = 1`·`EmitterScripts`·`ParticleLayouts`·`SystemLayout`·`ParameterLayouts`·`PortBindings`·`LiveConstants`·`RendererBindings`·`Stats`.
+- 머리 마지막 `uint32`는 예약 칸이고 0이다.
+- 읽기 검사: 머리 크기 부족·magic 다름·예약 칸이 0 아님·구역 표가 파일 밖·구역이 파일 밖이거나 겹침·크기 0 구역(빈 구역은 표에 넣지 않는다)·같은 종류 둘 → `CorruptData`, 버전 다름 → `Unsupported`(SoundGraph 프로그램 형식과 같은 관례), 모르는 종류 → `CorruptData`. 오류는 원인 칸을 담은 Error 로그(쿠킹 결과를 읽지 못하면 시스템은 활성되지 않는다 — 조용한 대체 없음).
+- 쓰기: 구역을 종류 순으로 쓰고 빈 구역은 표에 넣지 않는다. 모르는 종류·같은 종류 둘은 Error 로그와 `InvalidArgument`다. `PlumeCompiledSections::Get`은 알려진 종류만 받는다(assert). 같은 입력은 같은 byte다(쿠킹 결정성).
+
+### 4.11.5 PU3a 시험
+
+- 클래스마다: 새로 만들기(추상 기반은 `Unsupported`), 기본값이 UE 값인지.
+- 저장 왕복: 시스템(이미터 슬롯 둘·스크립트·렌더러 없음·User 매개변수 Float·Vec3·Position·Object·DataPort 각 하나·Optional 필드 채운 것과 빈 것), 이미터(버전 둘·노출 버전), 스크립트(버전·의존 목록·이름 대응표), 나머지 여덟 자산을 에디터 패키지로 쓰고 다른 Registry에 읽어 필드가 같은지. 편집 전용 필드는 `ROCKS_WITH_EDITOR_DATA`일 때만 본다.
+- 매개변수 저장·읽기: 저장소 → 배열 → 저장소 왕복(내장 타입 전부·등록 enum·struct), 모르는 타입·값 크기 다름·객체 표 부족·bool 값·enum 값·이름 겹침(저장소·목록)·결합 있는 저장소·다른 pool 토큰(이름·타입)이 각각 오류이고 저장소가 그대로인지(매개변수 수와 기존 값).
+- 컴파일 결과 형식: 왕복, 같은 입력 같은 byte, 검사 실패 경우마다 한 시험.

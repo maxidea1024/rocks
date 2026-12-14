@@ -120,4 +120,8 @@ Result<void> SizeBox::Arrange(const Geometry& geometry) noexcept {
     return Result<void>::Success();
 }
 
+FlowDirection SizeBox::SlotFlowDirection() const noexcept {
+    return FlowDirection::LeftToRight;
+}
+
 } // namespace rocks::ui

@@ -33,7 +33,6 @@ constexpr float OutlinerTypeColumnWidth = 120.0f;
 constexpr Vec4 OutlinerBarPadding{4, 4, 4, 4};
 
 // 패널 문구다(현지화 — 원문 + 안정 키).
-constexpr TextLiteral SearchHintText = Loc("Outliner.SearchHint", "Search...");
 constexpr TextLiteral LabelColumnText = Loc("Outliner.Column.Label", "Item Label");
 constexpr TextLiteral TypeColumnText = Loc("Outliner.Column.Type", "Type");
 constexpr TextLiteral NoLevelText = Loc("Outliner.NoLevel", "No level is open");
@@ -179,7 +178,7 @@ Result<void> OutlinerView::BuildTopBar() noexcept {
 
     OutlinerView* self = this;
     auto ready = search.Value()->Initialize(
-        {.hint = SearchHintText,
+        {.hint = OutlinerSearchHintText,
          .fontSize = ui::NormalFontSize,
          .onTextChanged = Delegate<void(StringView)>::CreateLambda(
              [self](StringView text) noexcept { self->ApplyFilter(text); })});
@@ -625,7 +624,7 @@ bool OutlinerView::SelfCheck(const PanelSelfCheckContext& context) noexcept {
 
     // 레벨 흐름(STD70)은 콘텐츠를 만드므로 self-test 프로젝트에서만 한다(23장 STD58과 같다).
     if (context.scratchProject) {
-        passed = CheckLevelFlow() && passed;
+        passed = CheckLevelFlow(context) && passed;
     } else {
         Log::Info(LogLevelEditor, "The Outliner level checks are skipped on a user project");
     }
