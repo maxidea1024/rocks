@@ -1,0 +1,2005 @@
+#include <LocalizationTools/TextSync.h>
+
+#include <Core/Algorithms.h>
+#include <Core/AtomicFileWrite.h>
+#include <Core/FileError.h>
+#include <Core/FileRead.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Text/Json.h>
+#include <Core/Text/StringBuilder.h>
+#include <Localization/CultureTag.h>
+#include <Localization/TextKey.h>
+#include <Localization/TextMemory.h>
+#include <Localization/TextPattern.h>
+#include <Localization/TextPatternOutline.h>
+#include <TextCatalog/CatalogFiles.h>
+
+namespace rocks {
+
+namespace {
+
+// 파일 머리·항목 필드 이름이다(7.2절).
+constexpr StringView SyncFormatField = "format";
+constexpr StringView SyncCultureField = "culture";
+constexpr StringView SyncDomainField = "domain";
+constexpr StringView SyncTextsField = "texts";
+constexpr StringView SyncSourceField = "source";
+constexpr StringView SyncNoteField = "note";
+constexpr StringView SyncArgsField = "args";
+constexpr StringView SyncMaxCharsField = "maxChars";
+constexpr StringView SyncTextField = "text";
+constexpr StringView SyncTranslatedFromField = "translatedFrom";
+constexpr StringView SyncStateField = "state";
+constexpr StringView SyncAcceptedField = "accepted";
+constexpr StringView SyncDateField = "date";
+constexpr StringView SyncStateNew = "new";
+constexpr StringView SyncStateNeedsReview = "needs-review";
+constexpr StringView SyncArgNumber = "number";
+constexpr StringView SyncArgText = "text";
+
+// 언어 파일 머리 필드 수(format·culture·domain·texts)와 Retired 머리 필드 수(format·culture·
+// retired)다.
+constexpr usize SyncLanguageHeaderFields = 4;
+constexpr usize SyncRetiredHeaderFields = 3;
+
+// 항목에서 정한 순서로 먼저 쓰는 필드다(나머지는 이름 순).
+constexpr StringView SyncLanguageFieldOrder[] = {SyncTextField, SyncTranslatedFromField,
+                                                 SyncStateField, SyncAcceptedField};
+// Retired 항목은 source·date 다음 언어 항목 순서다(새로 옮긴 항목과 남은 항목이 같은 순서).
+constexpr StringView SyncRetiredFieldOrder[] = {SyncSourceField, SyncDateField,
+                                                SyncTextField,   SyncTranslatedFromField,
+                                                SyncStateField,  SyncAcceptedField};
+// 새로 옮길 때 언어 항목에서 쓰지 않는 필드다(Retired가 정한 값으로 바꾼다).
+constexpr StringView SyncRetiredOwnFields[] = {SyncSourceField, SyncDateField};
+
+// 날짜 `YYYY-MM-DD`의 길이·`-` 자리·숫자 범위다.
+constexpr usize SyncDateBytes = 10;
+constexpr usize SyncDateFirstDash = 4;
+constexpr usize SyncDateSecondDash = 7;
+constexpr uint32 SyncDecimalRadix = 10;
+constexpr uint32 SyncMonthsPerYear = 12;
+constexpr uint32 SyncFebruary = 2;
+constexpr uint32 SyncLeapFebruaryDays = 29;
+constexpr uint32 SyncDaysInMonth[SyncMonthsPerYear] = {31, 28, 31, 30, 31, 30,
+                                                       31, 31, 30, 31, 30, 31};
+constexpr uint32 SyncLeapYearEvery = 4;
+constexpr uint32 SyncLeapYearSkipEvery = 100;
+constexpr uint32 SyncLeapYearKeepEvery = 400;
+
+// 파일 전체 진단의 위치다.
+constexpr JsonPosition SyncWholeFile{0, 0, 0};
+
+// 경로·진단 메시지·파일 내용 조립 버퍼의 처음 크기다(넘치면 allocator로 자란다).
+constexpr usize SyncPathBytes = 256;
+constexpr usize SyncMessageBytes = 256;
+constexpr usize SyncFileBytes = 4096;
+
+// 찾지 못한 색인이다.
+constexpr usize SyncNotFound = IndexNone;
+
+// 숫자 byte 열의 값이다(모두 숫자인지는 호출자가 본다).
+uint32 SyncDigits(StringView digits) noexcept {
+    uint32 value = 0;
+    for (usize index = 0; index < digits.ByteCount(); ++index) {
+        value = value * SyncDecimalRadix + static_cast<uint32>(digits.Data()[index] - '0');
+    }
+
+    return value;
+}
+
+// `YYYY-MM-DD` 꼴이고 달력에 있는 날짜인지다(그레고리력 윤년).
+bool SyncIsValidDate(StringView date) noexcept {
+    if (date.ByteCount() != SyncDateBytes) {
+        return false;
+    }
+
+    for (usize index = 0; index < SyncDateBytes; ++index) {
+        const char c = date.Data()[index];
+        const bool dash = index == SyncDateFirstDash || index == SyncDateSecondDash;
+        if (dash ? c != '-' : (c < '0' || c > '9')) {
+            return false;
+        }
+    }
+
+    const uint32 year = SyncDigits(date.SliceBytes(0, SyncDateFirstDash));
+    const uint32 month = SyncDigits(
+        date.SliceBytes(SyncDateFirstDash + 1, SyncDateSecondDash - SyncDateFirstDash - 1));
+    const uint32 day =
+        SyncDigits(date.SliceBytes(SyncDateSecondDash + 1, SyncDateBytes - SyncDateSecondDash - 1));
+    if (month == 0 || month > SyncMonthsPerYear || day == 0) {
+        return false;
+    }
+
+    const bool leap = year % SyncLeapYearEvery == 0 &&
+                      (year % SyncLeapYearSkipEvery != 0 || year % SyncLeapYearKeepEvery == 0);
+    const uint32 days =
+        month == SyncFebruary && leap ? SyncLeapFebruaryDays : SyncDaysInMonth[month - 1];
+    return day <= days;
+}
+
+// domain 이름이 파일 이름으로 쓸 수 있는지다: 비지 않고, ASCII 글자·숫자·`_`·`-`·`.`만, `.`로
+// 시작하지 않는다(경로 구분자·`..`·숨김 파일을 막는다).
+bool SyncIsValidDomainName(StringView name) noexcept {
+    if (name.IsEmpty() || name.Data()[0] == '.') {
+        return false;
+    }
+
+    for (usize index = 0; index < name.ByteCount(); ++index) {
+        const char c = name.Data()[index];
+        const bool letter = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+        const bool digit = c >= '0' && c <= '9';
+        if (!letter && !digit && c != '_' && c != '-' && c != '.') {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 경로의 마지막 이름에서 `.json5`를 뺀 것이다.
+StringView SyncFileStem(StringView path) noexcept {
+    usize start = 0;
+    for (usize index = 0; index < path.ByteCount(); ++index) {
+        if (path.Data()[index] == '/' || path.Data()[index] == '\\') {
+            start = index + 1;
+        }
+    }
+
+    StringView name = path.SliceBytes(start, path.ByteCount() - start);
+    if (name.EndsWith(TextCatalogFileExtension, StringComparison::CaseSensitive)) {
+        name = name.SliceBytes(0, name.ByteCount() - TextCatalogFileExtension.ByteCount());
+    }
+
+    return name;
+}
+
+// 예약 파일 이름이다(대소문자를 가리지 않는 파일 시스템에서 같은 파일이 되므로 대소문자 무시).
+bool SyncIsReservedStem(StringView stem) noexcept {
+    return EqualsIgnoringAsciiCase(stem, TextCatalogRetiredStem) ||
+           EqualsIgnoringAsciiCase(stem, TextCatalogWaiversStem);
+}
+
+// 정렬한 목록에서 value와 같은 원소 범위 [first, last)다.
+template <typename T, typename KeyOf>
+void SyncEqualRange(Span<const T> sorted, StringView value, KeyOf keyOf, usize& first,
+                    usize& last) noexcept {
+    usize low = 0;
+    usize high = sorted.Size();
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        if (StringView::CompareBytes(keyOf(sorted[middle]), value) < 0) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    first = low;
+    high = sorted.Size();
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        if (StringView::CompareBytes(keyOf(sorted[middle]), value) <= 0) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    last = low;
+}
+
+// 객체 값의 문자열 필드다(없거나 문자열이 아니면 빈 값과 거짓).
+bool SyncStringField(JsonValue object, StringView name, StringView& out) noexcept {
+    out = StringView();
+    if (!object.IsValid() || !object.IsObject()) {
+        return false;
+    }
+
+    const JsonValue value = object.Find(name);
+    if (!value.IsValid() || !value.IsString()) {
+        return false;
+    }
+
+    out = value.GetString();
+    return true;
+}
+
+// 모은 문구의 쓰인 자리 하나다(roots의 색인).
+struct SyncUse {
+    usize root = 0;
+    usize domain = 0;
+    usize text = 0;
+};
+
+// 루트 하나가 갖는 키 하나다(입력 문자열을 빌린다).
+struct SyncKey {
+    StringView key;
+    StringView source;
+    StringView note;
+    uint32 maxChars = 0;
+    StringView domain;
+};
+
+// 옛 원문 언어 파일의 키 하나다(문서를 빌린다).
+struct SyncOldKey {
+    StringView key;
+    StringView source;
+    StringView domain;
+};
+
+// Retired 항목의 원문과 색인이다(원문 순으로 정렬해 되살리기 후보를 센다).
+struct SyncRetiredSource {
+    StringView source;
+    usize index = 0;
+};
+
+// 언어 파일·Retired 파일의 항목 하나다.
+struct SyncEntry {
+    StringView key;
+    JsonValue value;
+    usize file = 0;
+    JsonPosition position;
+    bool consumed = false;
+};
+
+// 쓸 항목 하나다. value가 무효면 `{state: "new"}`다. state가 비어 있지 않으면 그 값으로 바꾼다.
+struct SyncOutEntry {
+    StringView key;
+    StringView domain;
+    JsonValue value;
+    StringView state;
+    // Retired에서 되살린 항목이다(source·date를 쓰지 않는다).
+    bool revived = false;
+};
+
+// 새로 Retired로 옮길 항목이다.
+struct SyncRetiredOut {
+    StringView key;
+    StringView source;
+    JsonValue value;
+    bool fresh = false;
+};
+
+// 쓸 파일 하나(경로와 내용)다.
+struct SyncPlannedFile {
+    SyncPlannedFile() noexcept
+        : directory(TextAllocator()), name(TextAllocator()), bytes(TextAllocator()) {
+    }
+
+    String directory;
+    String name;
+    Array<uint8> bytes;
+};
+
+class SyncRun {
+public:
+    SyncRun(platform::FileSystem& files, Span<const TextSyncRoot> roots, StringView date,
+            TextSyncResult& out) noexcept
+        : allocator_(TextAllocator()), files_(files), roots_(roots), date_(date), out_(out),
+          keys_(allocator_), keyRoots_(allocator_), documents_(allocator_), paths_(allocator_),
+          planned_(allocator_), removals_(allocator_), bytes_(allocator_) {
+    }
+
+    Result<void> Run() noexcept {
+        if (auto merged = Merge(); !merged) {
+            return merged;
+        }
+
+        for (usize root = 0; root < roots_.Size(); ++root) {
+            if (auto planned = PlanRoot(root); !planned) {
+                return planned;
+            }
+        }
+
+        if (out_.errorCount != 0) {
+            return Result<void>::Success();
+        }
+
+        return Apply();
+    }
+
+private:
+    template <typename... Args>
+    Result<void> Diagnose(TextSyncSeverity severity, StringView file, JsonPosition position,
+                          StringView format, const Args&... args) noexcept {
+        if (severity == TextSyncSeverity::Error) {
+            ++out_.errorCount;
+        }
+
+        TextSyncDiagnostic diagnostic;
+        diagnostic.severity = severity;
+        diagnostic.line = position.line;
+        diagnostic.column = position.column;
+        if (auto assigned = diagnostic.file.TryAssign(file); !assigned) {
+            return assigned;
+        }
+
+        StringBuilder<SyncMessageBytes> message(allocator_);
+        if (auto formatted = message.TryAppendFormat(format, args...); !formatted) {
+            return formatted;
+        }
+
+        if (auto assigned = diagnostic.message.TryAssign(message.View()); !assigned) {
+            return assigned;
+        }
+
+        return out_.diagnostics.TryPushBack(Move(diagnostic));
+    }
+
+    const TextSyncText& TextOf(const SyncUse& use) const noexcept {
+        return roots_[use.root].domains[use.domain].texts[use.text];
+    }
+
+    StringView DomainOf(const SyncUse& use) const noexcept {
+        return roots_[use.root].domains[use.domain].name.View();
+    }
+
+    // 모든 루트의 문구를 키로 모아 소유 루트·domain을 정한다(7.3절 "합치기").
+    Result<void> Merge() noexcept {
+        Array<SyncUse> uses(allocator_);
+        for (usize root = 0; root < roots_.Size(); ++root) {
+            for (usize domain = 0; domain < roots_[root].domains.Size(); ++domain) {
+                const TextSyncDomain& entry = roots_[root].domains[domain];
+                if (auto checked = CheckDomainName(root, domain); !checked) {
+                    return checked;
+                }
+
+                for (usize text = 0; text < entry.texts.Size(); ++text) {
+                    if (auto pushed = uses.TryPushBack(SyncUse{root, domain, text}); !pushed) {
+                        return pushed;
+                    }
+                }
+            }
+        }
+
+        algo::Sort(uses.View(), [this](const SyncUse& left, const SyncUse& right) noexcept {
+            const int key =
+                StringView::CompareBytes(TextOf(left).key.View(), TextOf(right).key.View());
+            if (key != 0) {
+                return key < 0;
+            }
+
+            if (left.root != right.root) {
+                return left.root < right.root;
+            }
+
+            const int domain = StringView::CompareBytes(DomainOf(left), DomainOf(right));
+            if (domain != 0) {
+                return domain < 0;
+            }
+
+            return left.domain != right.domain ? left.domain < right.domain
+                                               : left.text < right.text;
+        });
+
+        usize begin = 0;
+        while (begin < uses.Size()) {
+            const TextSyncText& first = TextOf(uses[begin]);
+            usize end = begin + 1;
+            bool differs = false;
+            while (end < uses.Size() && TextOf(uses[end]).key.View() == first.key.View()) {
+                const TextSyncText& other = TextOf(uses[end]);
+                differs = differs || other.source.View() != first.source.View() ||
+                          other.note.View() != first.note.View() ||
+                          other.maxChars != first.maxChars;
+                ++end;
+            }
+
+            auto read = outline_.Read(first.source.View());
+            if (!read) {
+                return Result<void>::Failure(read.Error());
+            }
+
+            const TextPatternFailure failure = read.Value();
+            if (!IsValidTextKey(first.key.View()) || first.source.View().IsEmpty()) {
+                for (usize index = begin; index < end; ++index) {
+                    const TextSyncText& text = TextOf(uses[index]);
+                    if (auto reported =
+                            Diagnose(TextSyncSeverity::Error, text.file.View(),
+                                     JsonPosition{text.line, text.column, 0},
+                                     "text key '{}' is not valid or its source text is empty",
+                                     first.key.View());
+                        !reported) {
+                        return reported;
+                    }
+                }
+            } else if (!differs && failure.Failed()) {
+                for (usize index = begin; index < end; ++index) {
+                    const TextSyncText& text = TextOf(uses[index]);
+                    if (auto reported = Diagnose(
+                            TextSyncSeverity::Error, text.file.View(),
+                            JsonPosition{text.line, text.column, 0},
+                            "the source text of '{}' has a format error: {} at byte {}",
+                            first.key.View(), TextPatternErrorName(failure.error), failure.offset);
+                        !reported) {
+                        return reported;
+                    }
+                }
+            } else if (differs) {
+                for (usize index = begin; index < end; ++index) {
+                    const TextSyncText& text = TextOf(uses[index]);
+                    if (auto reported =
+                            Diagnose(TextSyncSeverity::Error, text.file.View(),
+                                     JsonPosition{text.line, text.column, 0},
+                                     "text key '{}' is used with different source texts, notes or "
+                                     "maxChars ({} uses — all of them are listed)",
+                                     first.key.View(), end - begin);
+                        !reported) {
+                        return reported;
+                    }
+                }
+            } else {
+                SyncKey key;
+                key.key = first.key.View();
+                key.source = first.source.View();
+                key.note = first.note.View();
+                key.maxChars = first.maxChars;
+                key.domain = DomainOf(uses[begin]);
+                if (auto pushed = keys_.TryPushBack(key); !pushed) {
+                    return pushed;
+                }
+
+                if (auto pushed = keyRoots_.TryPushBack(uses[begin].root); !pushed) {
+                    return pushed;
+                }
+            }
+
+            begin = end;
+        }
+
+        return Result<void>::Success();
+    }
+
+    // domain 이름 검사(7.3절 "합치기"): 파일 이름으로 쓸 수 있고, 예약 이름이 아니고, 같은 루트의
+    // 앞 domain과 같거나 대소문자만 다르지 않아야 한다.
+    Result<void> CheckDomainName(usize root, usize domain) noexcept {
+        const StringView folder = roots_[root].localizationFolder.View();
+        const StringView name = roots_[root].domains[domain].name.View();
+        if (!SyncIsValidDomainName(name)) {
+            return Diagnose(TextSyncSeverity::Error, folder, SyncWholeFile,
+                            "the module name '{}' cannot be a translation file name (use ASCII "
+                            "letters, digits, '_', '-' and '.', not starting with '.')",
+                            name);
+        }
+
+        if (SyncIsReservedStem(name)) {
+            return Diagnose(TextSyncSeverity::Error, folder, SyncWholeFile,
+                            "the module name '{}' is reserved for a tool file of the translation "
+                            "folders; rename the module",
+                            name);
+        }
+
+        for (usize other = 0; other < domain; ++other) {
+            const StringView earlier = roots_[root].domains[other].name.View();
+            if (EqualsIgnoringAsciiCase(earlier, name)) {
+                return Diagnose(TextSyncSeverity::Error, folder, SyncWholeFile,
+                                earlier == name
+                                    ? StringView("the module name '{}' is listed twice ('{}')")
+                                    : StringView("the module names '{}' and '{}' differ only in "
+                                                 "letter case; their files would be the same file "
+                                                 "on some file systems"),
+                                earlier, name);
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // keys_(키 순)에서 key의 색인이다(없으면 SyncNotFound).
+    usize FindKey(StringView key) const noexcept {
+        usize first = 0;
+        usize last = 0;
+        SyncEqualRange(
+            Span<const SyncKey>(keys_.Data(), keys_.Size()), key,
+            [](const SyncKey& entry) noexcept { return entry.key; }, first, last);
+        return first == last ? SyncNotFound : first;
+    }
+
+    // 루트 하나의 키(keys_ 색인, 키 순)다.
+    Result<void> RootKeys(usize root, Array<usize>& out) const noexcept {
+        out.Clear();
+        for (usize index = 0; index < keys_.Size(); ++index) {
+            if (keyRoots_[index] == root) {
+                if (auto pushed = out.TryPushBack(index); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> JoinPath(StringView directory, StringView name, String& out) const noexcept {
+        StringBuilder<SyncPathBytes> path(allocator_);
+        path.Append(directory);
+        if (!directory.EndsWith("/", StringComparison::CaseSensitive) &&
+            !directory.EndsWith("\\", StringComparison::CaseSensitive)) {
+            path.Append("/");
+        }
+
+        path.Append(name);
+        if (auto built = path.Status(); !built) {
+            return built;
+        }
+
+        return out.TryAssign(path.View());
+    }
+
+    // path 파일을 JSON5로 읽는다. 파일이 없으면 root는 무효다. 문법 오류는 진단(level)이고 root는
+    // 무효다.
+    Result<void> ParseFile(StringView path, TextSyncSeverity level, JsonValue& root) noexcept {
+        root = JsonValue();
+        bool existed = false;
+        if (auto read = ReadWholeFile(files_, path, MaxTextCatalogFileBytes, bytes_, existed);
+            !read) {
+            if (read.Error() == ErrorCode::CapacityExceeded) {
+                return Diagnose(level, path, SyncWholeFile, "the file is larger than {} bytes",
+                                MaxTextCatalogFileBytes);
+            }
+
+            return read;
+        }
+
+        if (!existed) {
+            return Result<void>::Success();
+        }
+
+        auto made = UniquePtr<JsonDocument>::TryMake(allocator_, allocator_);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        JsonReadOptions options;
+        options.syntax = JsonSyntax::Json5;
+        options.maxInputBytes = MaxTextCatalogFileBytes;
+        const JsonError parsed = made.Value()->Parse(
+            StringView(reinterpret_cast<const char*>(bytes_.Data()), bytes_.Size()), options);
+        if (!parsed.Succeeded()) {
+            if (parsed.code == JsonErrorCode::OutOfMemory) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            return Diagnose(level, path, parsed.position, "invalid JSON5: {}",
+                            StringView(JsonErrorMessage(parsed.code, JsonSyntax::Json5)));
+        }
+
+        root = made.Value()->Root();
+        return documents_.TryPushBack(Move(made.Value()));
+    }
+
+    // 머리 필드를 검사한다. 통과하면 entries가 항목 객체다.
+    Result<void> CheckHeader(StringView path, JsonValue root, StringView culture, StringView domain,
+                             StringView entriesField, usize fieldCount,
+                             JsonValue& entries) noexcept {
+        entries = JsonValue();
+        if (!root.IsObject()) {
+            return Diagnose(TextSyncSeverity::Error, path, SyncWholeFile,
+                            "the file is not a JSON5 object");
+        }
+
+        const JsonValue format = root.Find(SyncFormatField);
+        auto formatValue = format.IsValid() && format.IsNumber()
+                               ? format.TryGetInt64()
+                               : Result<int64>::Failure(ErrorCode::InvalidArgument);
+        StringView cultureValue;
+        StringView domainValue;
+        bool cultureOk = false;
+        if (SyncStringField(root, SyncCultureField, cultureValue)) {
+            // 실행 중 읽기처럼 정규화한 태그로 비교한다(`'KO'`·`'ko-kr'`도 받는다).
+            auto parsedCulture = CultureTag::Parse(cultureValue);
+            cultureOk = parsedCulture && parsedCulture.Value().View() == culture;
+        }
+
+        const bool domainOk =
+            domain.IsEmpty() ||
+            (SyncStringField(root, SyncDomainField, domainValue) && domainValue == domain);
+        const JsonValue found = root.Find(entriesField);
+        if (!formatValue || formatValue.Value() != TextCatalogFileFormat || !cultureOk ||
+            !domainOk || !found.IsValid() || !found.IsObject() || root.Size() != fieldCount) {
+            return Diagnose(TextSyncSeverity::Error, path, root.Position(),
+                            "the file header must be exactly format: {}, culture: \"{}\"{}{}{} "
+                            "and {}: {{...}}",
+                            TextCatalogFileFormat, culture,
+                            domain.IsEmpty() ? StringView() : StringView(", domain: \""), domain,
+                            domain.IsEmpty() ? StringView() : StringView("\""), entriesField);
+        }
+
+        entries = found;
+        return Result<void>::Success();
+    }
+
+    // 옛 원문 언어 파일의 키를 모으고, 지금 en 파일 목록을 돌려준다.
+    Result<void> ReadOldSources(StringView folder, Array<SyncOldKey>& oldKeys,
+                                Array<String>& enFiles) noexcept {
+        oldKeys.Clear();
+        String directory(allocator_);
+        if (auto joined = JoinPath(folder, SourceCultureFolder, directory); !joined) {
+            return joined;
+        }
+
+        bool exists = false;
+        if (auto listed = ListDirectoryFiles(files_, directory.View(), TextCatalogFileExtension,
+                                             enFiles, exists);
+            !listed) {
+            return listed;
+        }
+
+        for (const String& path : enFiles) {
+            JsonValue root;
+            const usize errors = out_.errorCount;
+            if (auto parsed = ParseFile(path.View(), TextSyncSeverity::Warning, root); !parsed) {
+                return parsed;
+            }
+
+            JsonValue texts;
+            if (root.IsValid() && root.IsObject()) {
+                texts = root.Find(SyncTextsField);
+            }
+
+            if (!texts.IsValid() || !texts.IsObject()) {
+                if (errors == out_.errorCount && root.IsValid()) {
+                    if (auto reported =
+                            Diagnose(TextSyncSeverity::Warning, path.View(), SyncWholeFile,
+                                     "the generated file has no texts object; key renames "
+                                     "from it are not tracked");
+                        !reported) {
+                        return reported;
+                    }
+                }
+
+                continue;
+            }
+
+            for (usize index = 0; index < texts.Size(); ++index) {
+                StringView source;
+                (void)SyncStringField(texts.ValueAt(index), SyncSourceField, source);
+                if (auto pushed = oldKeys.TryPushBack(
+                        SyncOldKey{texts.KeyAt(index), source, SyncFileStem(path.View())});
+                    !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        algo::Sort(oldKeys.View(), [](const SyncOldKey& left, const SyncOldKey& right) noexcept {
+            return StringView::CompareBytes(left.key, right.key) < 0;
+        });
+        return Result<void>::Success();
+    }
+
+    const SyncOldKey* FindOld(const Array<SyncOldKey>& oldKeys, StringView key) const noexcept {
+        usize low = 0;
+        usize high = oldKeys.Size();
+        while (low < high) {
+            const usize middle = low + (high - low) / 2;
+            const int compared = StringView::CompareBytes(oldKeys[middle].key, key);
+            if (compared == 0) {
+                return &oldKeys[middle];
+            }
+
+            if (compared < 0) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+
+        return nullptr;
+    }
+
+    // rootKeys(keys_ 색인, 키 순)에서 key를 찾는다(없으면 rootKeys.Size()).
+    usize FindNew(const Array<usize>& rootKeys, StringView key) const noexcept {
+        usize low = 0;
+        usize high = rootKeys.Size();
+        while (low < high) {
+            const usize middle = low + (high - low) / 2;
+            const int compared = StringView::CompareBytes(keys_[rootKeys[middle]].key, key);
+            if (compared == 0) {
+                return middle;
+            }
+
+            if (compared < 0) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+
+        return rootKeys.Size();
+    }
+
+    // 이름 변경 짝(7.3절): (domain, 원문)이 같은 없어진 키와 새 키가 하나씩뿐이면 짝이다.
+    // pairs[i]는 rootKeys[i]의 짝인 옛 키(없으면 빈 값)다.
+    Result<void> FindRenames(const Array<usize>& rootKeys, const Array<SyncOldKey>& oldKeys,
+                             Array<StringView>& pairs) const noexcept {
+        if (auto sized = pairs.TryResize(rootKeys.Size()); !sized) {
+            return sized;
+        }
+
+        Array<usize> removed(allocator_);
+        for (usize index = 0; index < oldKeys.Size(); ++index) {
+            if (!oldKeys[index].source.IsEmpty() &&
+                FindNew(rootKeys, oldKeys[index].key) == rootKeys.Size()) {
+                if (auto pushed = removed.TryPushBack(index); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        Array<usize> added(allocator_);
+        for (usize index = 0; index < rootKeys.Size(); ++index) {
+            if (FindOld(oldKeys, keys_[rootKeys[index]].key) == nullptr) {
+                if (auto pushed = added.TryPushBack(index); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        const auto compareOld = [&oldKeys](usize left, usize right) noexcept {
+            const int domain =
+                StringView::CompareBytes(oldKeys[left].domain, oldKeys[right].domain);
+            return domain != 0
+                       ? domain < 0
+                       : StringView::CompareBytes(oldKeys[left].source, oldKeys[right].source) < 0;
+        };
+        const auto compareNew = [this, &rootKeys](usize left, usize right) noexcept {
+            const SyncKey& a = keys_[rootKeys[left]];
+            const SyncKey& b = keys_[rootKeys[right]];
+            const int domain = StringView::CompareBytes(a.domain, b.domain);
+            return domain != 0 ? domain < 0 : StringView::CompareBytes(a.source, b.source) < 0;
+        };
+        algo::Sort(removed.View(), compareOld);
+        algo::Sort(added.View(), compareNew);
+
+        usize r = 0;
+        usize a = 0;
+        while (r < removed.Size() && a < added.Size()) {
+            const SyncOldKey& old = oldKeys[removed[r]];
+            const SyncKey& fresh = keys_[rootKeys[added[a]]];
+            int compared = StringView::CompareBytes(old.domain, fresh.domain);
+            compared =
+                compared != 0 ? compared : StringView::CompareBytes(old.source, fresh.source);
+            if (compared < 0) {
+                ++r;
+                continue;
+            }
+
+            if (compared > 0) {
+                ++a;
+                continue;
+            }
+
+            usize removedEnd = r + 1;
+            while (removedEnd < removed.Size() && !compareOld(removed[r], removed[removedEnd])) {
+                ++removedEnd;
+            }
+
+            usize addedEnd = a + 1;
+            while (addedEnd < added.Size() && !compareNew(added[a], added[addedEnd])) {
+                ++addedEnd;
+            }
+
+            if (removedEnd - r == 1 && addedEnd - a == 1) {
+                pairs[added[a]] = old.key;
+            }
+
+            r = removedEnd;
+            a = addedEnd;
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 항목 값을 파일에 다시 쓸 수 있는지 미리 써 본다(JSON5의 NaN·Infinity, 너무 깊은 중첩은
+    // 쓰기가 거부한다 — 그 자리를 진단으로 알린다). 파일과 같은 깊이(머리·항목 객체 아래)에서 쓴다.
+    Result<void> CheckWritable(StringView path, StringView key, JsonValue value) noexcept {
+        StringBuilder<SyncFileBytes> scratch(allocator_);
+        JsonWriterOptions options;
+        options.mode = JsonNumberMode::Preserve;
+        JsonWriter writer(scratch, options);
+        Result<void> written = writer.BeginObject();
+        if (written) {
+            written = writer.Key(SyncTextsField);
+        }
+
+        if (written) {
+            written = writer.BeginObject();
+        }
+
+        if (written) {
+            written = writer.Key(key);
+        }
+
+        if (written) {
+            written = writer.Value(value);
+        }
+
+        if (written) {
+            return Result<void>::Success();
+        }
+
+        if (written.Error() != ErrorCode::InvalidArgument) {
+            return written;
+        }
+
+        return Diagnose(TextSyncSeverity::Error, path, value.Position(),
+                        "the entry '{}' has a value text-sync cannot write back (NaN, Infinity or "
+                        "nesting that is too deep); fix it by hand",
+                        key);
+    }
+
+    // 언어 폴더 하나의 언어 파일 항목과 Retired 항목을 읽는다. languageFiles는 언어 파일의
+    // paths_ 색인, retiredFile은 Retired 파일의 색인(없으면 SyncNotFound)이다. 오류면 진단을 내고
+    // ok = false.
+    Result<void> ReadLanguage(StringView directory, StringView culture, Array<SyncEntry>& entries,
+                              Array<SyncEntry>& retired, Array<usize>& languageFiles,
+                              usize& retiredFile, bool& ok) noexcept {
+        retiredFile = SyncNotFound;
+        entries.Clear();
+        retired.Clear();
+        const usize errors = out_.errorCount;
+        Array<String> listed(allocator_);
+        bool exists = false;
+        if (auto found =
+                ListDirectoryFiles(files_, directory, TextCatalogFileExtension, listed, exists);
+            !found) {
+            return found;
+        }
+
+        languageFiles.Clear();
+        for (String& path : listed) {
+            const StringView stem = SyncFileStem(path.View());
+            const bool isRetired = stem == TextCatalogRetiredStem;
+            if (stem == TextCatalogWaiversStem) {
+                continue;
+            }
+
+            // 실행 중 읽기는 예약 이름을 대소문자 무시로 건너뛰므로 다르게 적은 이름은 오류다.
+            if (!isRetired && SyncIsReservedStem(stem)) {
+                if (auto reported =
+                        Diagnose(TextSyncSeverity::Error, path.View(), SyncWholeFile,
+                                 "a reserved translation file must be named exactly '{}{}' or "
+                                 "'{}{}'; rename this file",
+                                 TextCatalogRetiredStem, TextCatalogFileExtension,
+                                 TextCatalogWaiversStem, TextCatalogFileExtension);
+                    !reported) {
+                    return reported;
+                }
+
+                continue;
+            }
+
+            JsonValue root;
+            if (auto parsed = ParseFile(path.View(), TextSyncSeverity::Error, root); !parsed) {
+                return parsed;
+            }
+
+            const usize file = paths_.Size();
+            if (auto pushed = paths_.TryPushBack(String(allocator_)); !pushed) {
+                return pushed;
+            }
+
+            if (auto assigned = paths_[file].TryAssign(path.View()); !assigned) {
+                return assigned;
+            }
+
+            if (isRetired) {
+                retiredFile = file;
+            } else if (auto pushed = languageFiles.TryPushBack(file); !pushed) {
+                return pushed;
+            }
+
+            if (!root.IsValid()) {
+                continue;
+            }
+
+            JsonValue items;
+            if (auto checked =
+                    isRetired ? CheckHeader(path.View(), root, culture, StringView(),
+                                            TextSyncRetiredMember, SyncRetiredHeaderFields, items)
+                              : CheckHeader(path.View(), root, culture, stem, SyncTextsField,
+                                            SyncLanguageHeaderFields, items);
+                !checked) {
+                return checked;
+            }
+
+            if (!items.IsValid()) {
+                continue;
+            }
+
+            for (usize index = 0; index < items.Size(); ++index) {
+                const JsonValue value = items.ValueAt(index);
+                StringView source;
+                if (!value.IsObject() ||
+                    (isRetired && !SyncStringField(value, SyncSourceField, source))) {
+                    if (auto reported = Diagnose(
+                            TextSyncSeverity::Error, path.View(), value.Position(),
+                            isRetired ? StringView("the retired entry '{}' must be an object "
+                                                   "with a source string")
+                                      : StringView("the entry '{}' must be an object"),
+                            items.KeyAt(index));
+                        !reported) {
+                        return reported;
+                    }
+
+                    continue;
+                }
+
+                if (auto checked = CheckWritable(path.View(), items.KeyAt(index), value);
+                    !checked) {
+                    return checked;
+                }
+
+                SyncEntry entry{items.KeyAt(index), value, file, value.Position(), false};
+                if (auto pushed =
+                        isRetired ? retired.TryPushBack(entry) : entries.TryPushBack(entry);
+                    !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        const auto byKey = [](const SyncEntry& left, const SyncEntry& right) noexcept {
+            const int compared = StringView::CompareBytes(left.key, right.key);
+            return compared != 0 ? compared < 0 : left.file < right.file;
+        };
+        algo::Sort(entries.View(), byKey);
+        algo::Sort(retired.View(), byKey);
+        // 같은 키 무리마다 모든 자리를 한 번씩 알린다.
+        usize begin = 0;
+        while (begin < entries.Size()) {
+            usize end = begin + 1;
+            while (end < entries.Size() && entries[end].key == entries[begin].key) {
+                ++end;
+            }
+
+            for (usize index = begin; end - begin > 1 && index < end; ++index) {
+                const SyncEntry& entry = entries[index];
+                if (auto reported =
+                        Diagnose(TextSyncSeverity::Error, paths_[entry.file].View(), entry.position,
+                                 "text key '{}' is in {} language files of '{}'; keep one",
+                                 entry.key, end - begin, culture);
+                    !reported) {
+                    return reported;
+                }
+            }
+
+            begin = end;
+        }
+
+        ok = errors == out_.errorCount;
+        return Result<void>::Success();
+    }
+
+    static SyncEntry* FindEntry(Array<SyncEntry>& entries, StringView key) noexcept {
+        usize low = 0;
+        usize high = entries.Size();
+        while (low < high) {
+            const usize middle = low + (high - low) / 2;
+            const int compared = StringView::CompareBytes(entries[middle].key, key);
+            if (compared == 0) {
+                return &entries[middle];
+            }
+
+            if (compared < 0) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+
+        return nullptr;
+    }
+
+    // 항목에 번역문(text 문자열)이 있는지다.
+    static bool HasText(JsonValue value) noexcept {
+        StringView text;
+        return SyncStringField(value, SyncTextField, text);
+    }
+
+    // 정한 순서 필드 다음 나머지 필드를 이름 순으로 쓴다. skip은 쓰지 않을 필드다.
+    Result<void> WriteFields(JsonWriter& writer, JsonValue value, Span<const StringView> order,
+                             StringView state, Span<const StringView> skip) const noexcept {
+        for (const StringView field : order) {
+            if (field == SyncStateField && !state.IsEmpty()) {
+                if (auto written = writer.Key(field); !written) {
+                    return written;
+                }
+
+                if (auto written = writer.String(state); !written) {
+                    return written;
+                }
+
+                continue;
+            }
+
+            const JsonValue member = value.IsValid() ? value.Find(field) : JsonValue();
+            if (member.IsValid()) {
+                if (auto written = writer.Key(field); !written) {
+                    return written;
+                }
+
+                if (auto written = writer.Value(member); !written) {
+                    return written;
+                }
+            }
+        }
+
+        if (!value.IsValid()) {
+            return Result<void>::Success();
+        }
+
+        Array<usize> rest(allocator_);
+        for (usize index = 0; index < value.Size(); ++index) {
+            const StringView name = value.KeyAt(index);
+            bool listed = false;
+            for (const StringView field : order) {
+                listed = listed || field == name;
+            }
+
+            for (const StringView field : skip) {
+                listed = listed || field == name;
+            }
+
+            if (!listed) {
+                if (auto pushed = rest.TryPushBack(index); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        algo::Sort(rest.View(), [&value](usize left, usize right) noexcept {
+            return StringView::CompareBytes(value.KeyAt(left), value.KeyAt(right)) < 0;
+        });
+        for (const usize index : rest) {
+            if (auto written = writer.Key(value.KeyAt(index)); !written) {
+                return written;
+            }
+
+            if (auto written = writer.Value(value.ValueAt(index)); !written) {
+                return written;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 파일 머리를 쓰고 항목 객체를 연다.
+    static Result<void> BeginFile(JsonWriter& writer, StringView culture, StringView domain,
+                                  StringView entriesField) noexcept {
+        if (auto written = writer.BeginObject(); !written) {
+            return written;
+        }
+
+        if (auto written = writer.Key(SyncFormatField); !written) {
+            return written;
+        }
+
+        if (auto written = writer.Int64(TextCatalogFileFormat); !written) {
+            return written;
+        }
+
+        if (auto written = writer.Key(SyncCultureField); !written) {
+            return written;
+        }
+
+        if (auto written = writer.String(culture); !written) {
+            return written;
+        }
+
+        if (!domain.IsEmpty()) {
+            if (auto written = writer.Key(SyncDomainField); !written) {
+                return written;
+            }
+
+            if (auto written = writer.String(domain); !written) {
+                return written;
+            }
+        }
+
+        if (auto written = writer.Key(entriesField); !written) {
+            return written;
+        }
+
+        return writer.BeginObject();
+    }
+
+    static Result<void> EndFile(JsonWriter& writer) noexcept {
+        if (auto written = writer.EndObject(); !written) {
+            return written;
+        }
+
+        if (auto written = writer.EndObject(); !written) {
+            return written;
+        }
+
+        return writer.Finish();
+    }
+
+    // 쓸 파일을 계획에 더한다.
+    Result<void> Plan(StringView directory, StringView name, StringView text) noexcept {
+        SyncPlannedFile file;
+        if (auto assigned = file.directory.TryAssign(directory); !assigned) {
+            return assigned;
+        }
+
+        if (auto assigned = file.name.TryAssign(name); !assigned) {
+            return assigned;
+        }
+
+        if (auto appended = file.bytes.TryAppend(
+                Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount()));
+            !appended) {
+            return appended;
+        }
+
+        return planned_.TryPushBack(Move(file));
+    }
+
+    Result<void> PlanRemoval(StringView path) noexcept {
+        String copy(allocator_);
+        if (auto assigned = copy.TryAssign(path); !assigned) {
+            return assigned;
+        }
+
+        return removals_.TryPushBack(Move(copy));
+    }
+
+    // 원문 언어 파일 하나의 내용이다(7.3절 "원문 언어 파일").
+    Result<void> BuildSourceFile(StringView domain, const Array<usize>& rootKeys,
+                                 StringBuilderBase& text) noexcept {
+        text.Append(TextSyncGeneratedComment);
+        text.Append("\n");
+        JsonWriterOptions options;
+        options.mode = JsonNumberMode::Preserve;
+        JsonWriter writer(text, options);
+        if (auto begun = BeginFile(writer, SourceCultureFolder, domain, SyncTextsField); !begun) {
+            return begun;
+        }
+
+        Array<usize> arguments(allocator_);
+        for (const usize index : rootKeys) {
+            const SyncKey& key = keys_[index];
+            if (key.domain != domain) {
+                continue;
+            }
+
+            if (auto written = writer.Key(key.key); !written) {
+                return written;
+            }
+
+            if (auto written = writer.BeginObject(); !written) {
+                return written;
+            }
+
+            if (auto written = writer.Key(SyncSourceField); !written) {
+                return written;
+            }
+
+            if (auto written = writer.String(key.source); !written) {
+                return written;
+            }
+
+            if (!key.note.IsEmpty()) {
+                if (auto written = writer.Key(SyncNoteField); !written) {
+                    return written;
+                }
+
+                if (auto written = writer.String(key.note); !written) {
+                    return written;
+                }
+            }
+
+            auto read = outline_.Read(key.source);
+            if (!read) {
+                return Result<void>::Failure(read.Error());
+            }
+
+            // Merge가 서식 오류인 키를 받지 않았다.
+            if (read.Value().Failed()) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            arguments.Clear();
+            const Span<const TextPatternOutline::Argument> declared = outline_.Arguments();
+            for (usize argument = 0; argument < declared.Size(); ++argument) {
+                if (declared[argument].use != TextArgumentUse::Any) {
+                    if (auto pushed = arguments.TryPushBack(argument); !pushed) {
+                        return pushed;
+                    }
+                }
+            }
+
+            algo::Sort(arguments.View(), [&declared](usize left, usize right) noexcept {
+                return StringView::CompareBytes(declared[left].name, declared[right].name) < 0;
+            });
+            if (!arguments.IsEmpty()) {
+                if (auto written = writer.Key(SyncArgsField); !written) {
+                    return written;
+                }
+
+                if (auto written = writer.BeginObject(); !written) {
+                    return written;
+                }
+
+                for (const usize argument : arguments) {
+                    if (auto written = writer.Key(declared[argument].name); !written) {
+                        return written;
+                    }
+
+                    if (auto written = writer.String(
+                            declared[argument].use == TextArgumentUse::Number ? SyncArgNumber
+                                                                              : SyncArgText);
+                        !written) {
+                        return written;
+                    }
+                }
+
+                if (auto written = writer.EndObject(); !written) {
+                    return written;
+                }
+            }
+
+            if (key.maxChars != 0) {
+                if (auto written = writer.Key(SyncMaxCharsField); !written) {
+                    return written;
+                }
+
+                if (auto written = writer.UInt64(key.maxChars); !written) {
+                    return written;
+                }
+            }
+
+            if (auto written = writer.EndObject(); !written) {
+                return written;
+            }
+        }
+
+        return EndFile(writer);
+    }
+
+    // 번역이 있고 원문이 바뀌었는데 아직 needs-review가 아니면 needs-review로 바꿀 항목이다.
+    static bool IsStale(JsonValue value, StringView source) noexcept {
+        StringView translatedFrom;
+        StringView state;
+        (void)SyncStringField(value, SyncTranslatedFromField, translatedFrom);
+        (void)SyncStringField(value, SyncStateField, state);
+        return HasText(value) && translatedFrom != source && state != SyncStateNeedsReview;
+    }
+
+    // 언어 하나의 항목을 고친다(7.3절 "언어마다 고치기"). newSources는 이 루트의 새 키(옛 en에
+    // 없는 키)의 원문(정렬)이다. outEntries는 domain·키 순, retiredOut은 키 순이다.
+    Result<void> ReconcileLanguage(const Array<usize>& rootKeys, const Array<StringView>& pairs,
+                                   const Array<SyncOldKey>& oldKeys,
+                                   const Array<StringView>& newSources, Array<SyncEntry>& entries,
+                                   Array<SyncEntry>& retired, Array<SyncOutEntry>& outEntries,
+                                   Array<SyncRetiredOut>& retiredOut,
+                                   TextSyncCultureSummary& summary) noexcept {
+        outEntries.Clear();
+        retiredOut.Clear();
+        Array<SyncRetiredSource> retiredSources(allocator_);
+        for (usize index = 0; index < retired.Size(); ++index) {
+            StringView source;
+            (void)SyncStringField(retired[index].value, SyncSourceField, source);
+            if (auto pushed = retiredSources.TryPushBack(SyncRetiredSource{source, index});
+                !pushed) {
+                return pushed;
+            }
+        }
+
+        algo::Sort(retiredSources.View(),
+                   [](const SyncRetiredSource& left, const SyncRetiredSource& right) noexcept {
+                       return StringView::CompareBytes(left.source, right.source) < 0;
+                   });
+        for (usize index = 0; index < rootKeys.Size(); ++index) {
+            const SyncKey& key = keys_[rootKeys[index]];
+            SyncOutEntry out{key.key, key.domain, JsonValue(), StringView(), false};
+            if (SyncEntry* found = FindEntry(entries, key.key); found != nullptr) {
+                found->consumed = true;
+                out.value = found->value;
+                if (IsStale(found->value, key.source)) {
+                    out.state = SyncStateNeedsReview;
+                    ++summary.needsReview;
+                }
+            } else if (SyncEntry* renamed =
+                           pairs[index].IsEmpty() ? nullptr : FindEntry(entries, pairs[index]);
+                       renamed != nullptr) {
+                renamed->consumed = true;
+                out.value = renamed->value;
+                out.state = HasText(renamed->value) ? SyncStateNeedsReview : SyncStateNew;
+                ++summary.renamed;
+            } else if (SyncEntry* revived =
+                           FindOld(oldKeys, key.key) != nullptr
+                               ? nullptr
+                               : FindRevival(newSources, retiredSources, retired, key.source);
+                       revived != nullptr) {
+                revived->consumed = true;
+                out.value = revived->value;
+                out.state = SyncStateNeedsReview;
+                out.revived = true;
+                ++summary.revived;
+            } else {
+                ++summary.added;
+            }
+
+            if (auto pushed = outEntries.TryPushBack(out); !pushed) {
+                return pushed;
+            }
+        }
+
+        // 남은 언어 항목: 다른 루트가 가진 키의 번역은 그 파일에 둔다(7.2절 — 플러그인·프로젝트
+        // 언어 파일이 다른 루트의 키를 번역할 수 있다). 나머지는 Retired로 옮기거나 버린다.
+        for (const SyncEntry& entry : entries) {
+            if (entry.consumed) {
+                continue;
+            }
+
+            if (const usize owned = FindKey(entry.key); owned != SyncNotFound) {
+                SyncOutEntry out{entry.key, SyncFileStem(paths_[entry.file].View()), entry.value,
+                                 StringView(), false};
+                if (IsStale(entry.value, keys_[owned].source)) {
+                    out.state = SyncStateNeedsReview;
+                    ++summary.needsReview;
+                }
+
+                if (auto pushed = outEntries.TryPushBack(out); !pushed) {
+                    return pushed;
+                }
+
+                continue;
+            }
+
+            if (!HasText(entry.value)) {
+                ++summary.dropped;
+                continue;
+            }
+
+            const SyncOldKey* old = FindOld(oldKeys, entry.key);
+            StringView source;
+            if (old != nullptr && !old->source.IsEmpty()) {
+                source = old->source;
+            } else {
+                (void)SyncStringField(entry.value, SyncTranslatedFromField, source);
+            }
+
+            // 언어 항목의 같은 이름 필드는 Retired가 정한 값으로 바뀐다.
+            for (const StringView field : SyncRetiredOwnFields) {
+                if (entry.value.Find(field).IsValid()) {
+                    if (auto reported = Diagnose(
+                            TextSyncSeverity::Warning, paths_[entry.file].View(), entry.position,
+                            "the field '{}' of entry '{}' is replaced when the entry "
+                            "moves to Retired.json5",
+                            field, entry.key);
+                        !reported) {
+                        return reported;
+                    }
+                }
+            }
+
+            if (auto pushed =
+                    retiredOut.TryPushBack(SyncRetiredOut{entry.key, source, entry.value, true});
+                !pushed) {
+                return pushed;
+            }
+
+            ++summary.retired;
+        }
+
+        // 남은 Retired 항목(새로 옮긴 같은 키는 새 것이 이긴다 — 새로 옮긴 항목은 키 순이다).
+        const usize freshCount = retiredOut.Size();
+        for (const SyncEntry& entry : retired) {
+            if (entry.consumed) {
+                continue;
+            }
+
+            usize first = 0;
+            usize last = 0;
+            SyncEqualRange(
+                Span<const SyncRetiredOut>(retiredOut.Data(), freshCount), entry.key,
+                [](const SyncRetiredOut& fresh) noexcept { return fresh.key; }, first, last);
+            if (first == last) {
+                StringView source;
+                (void)SyncStringField(entry.value, SyncSourceField, source);
+                if (auto pushed = retiredOut.TryPushBack(
+                        SyncRetiredOut{entry.key, source, entry.value, false});
+                    !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        algo::Sort(retiredOut.View(),
+                   [](const SyncRetiredOut& left, const SyncRetiredOut& right) noexcept {
+                       return StringView::CompareBytes(left.key, right.key) < 0;
+                   });
+        algo::Sort(
+            outEntries.View(), [](const SyncOutEntry& left, const SyncOutEntry& right) noexcept {
+                const int domain = StringView::CompareBytes(left.domain, right.domain);
+                return domain != 0 ? domain < 0 : StringView::CompareBytes(left.key, right.key) < 0;
+            });
+        return Result<void>::Success();
+    }
+
+    // 되살릴 Retired 항목이다: 그 원문의 Retired 항목이 하나뿐이고 이 루트의 새 키 가운데 그
+    // 원문이 하나뿐일 때만(호출자가 키가 새 키인지 본다).
+    static SyncEntry* FindRevival(const Array<StringView>& newSources,
+                                  const Array<SyncRetiredSource>& retiredSources,
+                                  Array<SyncEntry>& retired, StringView source) noexcept {
+        usize first = 0;
+        usize last = 0;
+        SyncEqualRange(
+            Span<const SyncRetiredSource>(retiredSources.Data(), retiredSources.Size()), source,
+            [](const SyncRetiredSource& entry) noexcept { return entry.source; }, first, last);
+        if (last - first != 1 || retired[retiredSources[first].index].consumed) {
+            return nullptr;
+        }
+
+        SyncEntry* candidate = &retired[retiredSources[first].index];
+        SyncEqualRange(
+            Span<const StringView>(newSources.Data(), newSources.Size()), source,
+            [](StringView entry) noexcept { return entry; }, first, last);
+        return last - first == 1 ? candidate : nullptr;
+    }
+
+    // 언어 파일 하나의 내용이다. entries는 그 domain의 항목(키 순)이다.
+    Result<void> BuildLanguageFile(StringView culture, StringView domain,
+                                   Span<const SyncOutEntry> entries,
+                                   StringBuilderBase& text) const noexcept {
+        JsonWriterOptions options;
+        options.mode = JsonNumberMode::Preserve;
+        JsonWriter writer(text, options);
+        if (auto begun = BeginFile(writer, culture, domain, SyncTextsField); !begun) {
+            return begun;
+        }
+
+        for (const SyncOutEntry& entry : entries) {
+            if (auto written = writer.Key(entry.key); !written) {
+                return written;
+            }
+
+            if (auto written = writer.BeginObject(); !written) {
+                return written;
+            }
+
+            const StringView state =
+                !entry.value.IsValid() && entry.state.IsEmpty() ? SyncStateNew : entry.state;
+            if (auto written = WriteFields(
+                    writer, entry.value, Span<const StringView>(SyncLanguageFieldOrder), state,
+                    entry.revived ? Span<const StringView>(SyncRetiredOwnFields)
+                                  : Span<const StringView>());
+                !written) {
+                return written;
+            }
+
+            if (auto written = writer.EndObject(); !written) {
+                return written;
+            }
+        }
+
+        return EndFile(writer);
+    }
+
+    Result<void> BuildRetiredFile(StringView culture, const Array<SyncRetiredOut>& entries,
+                                  StringBuilderBase& text) const noexcept {
+        JsonWriterOptions options;
+        options.mode = JsonNumberMode::Preserve;
+        JsonWriter writer(text, options);
+        if (auto begun = BeginFile(writer, culture, StringView(), TextSyncRetiredMember); !begun) {
+            return begun;
+        }
+
+        for (const SyncRetiredOut& entry : entries) {
+            if (auto written = writer.Key(entry.key); !written) {
+                return written;
+            }
+
+            if (auto written = writer.BeginObject(); !written) {
+                return written;
+            }
+
+            if (entry.fresh) {
+                // 새로 옮긴 항목: 없어질 때의 원문(알 수 없으면 빈 문자열 — 되살리기 후보가
+                // 아니다)과 오늘 날짜를 앞에 적는다.
+                if (auto written = writer.Key(SyncSourceField); !written) {
+                    return written;
+                }
+
+                if (auto written = writer.String(entry.source); !written) {
+                    return written;
+                }
+
+                if (auto written = writer.Key(SyncDateField); !written) {
+                    return written;
+                }
+
+                if (auto written = writer.String(date_); !written) {
+                    return written;
+                }
+
+                if (auto written = WriteFields(
+                        writer, entry.value, Span<const StringView>(SyncLanguageFieldOrder),
+                        StringView(), Span<const StringView>(SyncRetiredOwnFields));
+                    !written) {
+                    return written;
+                }
+            } else if (auto written = WriteFields(writer, entry.value,
+                                                  Span<const StringView>(SyncRetiredFieldOrder),
+                                                  StringView(), Span<const StringView>());
+                       !written) {
+                return written;
+            }
+
+            if (auto written = writer.EndObject(); !written) {
+                return written;
+            }
+        }
+
+        return EndFile(writer);
+    }
+
+    // domain 목록(키 순 rootKeys에서 이름 순, 중복 없음)이다.
+    Result<void> RootDomains(const Array<usize>& rootKeys,
+                             Array<StringView>& domains) const noexcept {
+        domains.Clear();
+        for (const usize index : rootKeys) {
+            if (auto pushed = domains.TryPushBack(keys_[index].domain); !pushed) {
+                return pushed;
+            }
+        }
+
+        algo::Sort(domains.View(), [](StringView left, StringView right) noexcept {
+            return StringView::CompareBytes(left, right) < 0;
+        });
+        usize kept = 0;
+        for (usize index = 0; index < domains.Size(); ++index) {
+            if (kept == 0 || domains[kept - 1] != domains[index]) {
+                domains[kept++] = domains[index];
+            }
+        }
+
+        return domains.TryResize(kept);
+    }
+
+    // `<stem>.json5`다.
+    static Result<void> FileName(StringView stem, StringBuilderBase& name) noexcept {
+        name.Clear();
+        name.Append(stem);
+        name.Append(TextCatalogFileExtension);
+        return name.Status();
+    }
+
+    // 남지 않는 domain의 파일 하나를 지우기로 계획한다. 남는 domain과 대소문자만 다르면 지우지 않고
+    // 오류다(대소문자를 가리지 않는 파일 시스템에서는 새로 쓴 파일을 지우게 된다).
+    Result<void> PlanStaleFile(StringView path, const Array<StringView>& domains) noexcept {
+        const StringView stem = SyncFileStem(path);
+        for (const StringView domain : domains) {
+            if (domain == stem) {
+                return Result<void>::Success();
+            }
+
+            if (EqualsIgnoringAsciiCase(domain, stem)) {
+                return Diagnose(TextSyncSeverity::Error, path, SyncWholeFile,
+                                "the file name differs from module '{}' only in letter case; "
+                                "rename the file to '{}{}' in every translation folder and run "
+                                "text-sync again",
+                                domain, domain, TextCatalogFileExtension);
+            }
+        }
+
+        return PlanRemoval(path);
+    }
+
+    // languageFiles(paths_ 색인)에서 이름이 `<domain>.json5`인 파일이다(없으면 SyncNotFound).
+    usize FindLanguageFile(const Array<usize>& languageFiles, StringView domain) const noexcept {
+        for (const usize file : languageFiles) {
+            if (SyncFileStem(paths_[file].View()) == domain) {
+                return file;
+            }
+        }
+
+        return SyncNotFound;
+    }
+
+    // 언어 파일 하나를 계획한다. 있던 파일의 항목을 같은 규칙으로 쓴 내용이 새 내용과 같으면 그대로
+    // 둔다(항목이 바뀌지 않은 파일의 주석·형식을 지킨다 — 7.3절 "쓰기").
+    Result<void> PlanLanguageFile(StringView directory, StringView culture, StringView domain,
+                                  Span<const SyncOutEntry> outEntries,
+                                  const Array<SyncEntry>& entries,
+                                  const Array<usize>& languageFiles) noexcept {
+        StringBuilder<SyncFileBytes> text(allocator_);
+        if (auto built = BuildLanguageFile(culture, domain, outEntries, text); !built) {
+            return built;
+        }
+
+        if (const usize file = FindLanguageFile(languageFiles, domain); file != SyncNotFound) {
+            Array<SyncOutEntry> existing(allocator_);
+            for (const SyncEntry& entry : entries) {
+                if (entry.file == file) {
+                    if (auto pushed = existing.TryPushBack(
+                            SyncOutEntry{entry.key, domain, entry.value, StringView(), false});
+                        !pushed) {
+                        return pushed;
+                    }
+                }
+            }
+
+            StringBuilder<SyncFileBytes> before(allocator_);
+            if (auto built = BuildLanguageFile(
+                    culture, domain, Span<const SyncOutEntry>(existing.Data(), existing.Size()),
+                    before);
+                !built) {
+                return built;
+            }
+
+            if (before.View() == text.View()) {
+                return Result<void>::Success();
+            }
+        }
+
+        StringBuilder<SyncPathBytes> name(allocator_);
+        if (auto named = FileName(domain, name); !named) {
+            return named;
+        }
+
+        return Plan(directory, name.View(), text.View());
+    }
+
+    // Retired 파일을 계획한다(항목이 없으면 지우고, 있던 항목과 같으면 그대로 둔다).
+    Result<void> PlanRetiredFile(StringView directory, StringView culture,
+                                 const Array<SyncRetiredOut>& retiredOut,
+                                 const Array<SyncEntry>& retired, usize retiredFile) noexcept {
+        if (retiredOut.IsEmpty()) {
+            return retiredFile == SyncNotFound ? Result<void>::Success()
+                                               : PlanRemoval(paths_[retiredFile].View());
+        }
+
+        StringBuilder<SyncFileBytes> text(allocator_);
+        if (auto built = BuildRetiredFile(culture, retiredOut, text); !built) {
+            return built;
+        }
+
+        if (retiredFile != SyncNotFound) {
+            Array<SyncRetiredOut> existing(allocator_);
+            for (const SyncEntry& entry : retired) {
+                StringView source;
+                (void)SyncStringField(entry.value, SyncSourceField, source);
+                if (auto pushed =
+                        existing.TryPushBack(SyncRetiredOut{entry.key, source, entry.value, false});
+                    !pushed) {
+                    return pushed;
+                }
+            }
+
+            StringBuilder<SyncFileBytes> before(allocator_);
+            if (auto built = BuildRetiredFile(culture, existing, before); !built) {
+                return built;
+            }
+
+            if (before.View() == text.View()) {
+                return Result<void>::Success();
+            }
+        }
+
+        StringBuilder<SyncPathBytes> name(allocator_);
+        if (auto named = FileName(TextCatalogRetiredStem, name); !named) {
+            return named;
+        }
+
+        return Plan(directory, name.View(), text.View());
+    }
+
+    Result<void> PlanRoot(usize root) noexcept {
+        const StringView folder = roots_[root].localizationFolder.View();
+        Array<usize> rootKeys(allocator_);
+        if (auto collected = RootKeys(root, rootKeys); !collected) {
+            return collected;
+        }
+
+        Array<StringView> domains(allocator_);
+        if (auto listed = RootDomains(rootKeys, domains); !listed) {
+            return listed;
+        }
+
+        Array<SyncOldKey> oldKeys(allocator_);
+        Array<String> enFiles(allocator_);
+        if (auto read = ReadOldSources(folder, oldKeys, enFiles); !read) {
+            return read;
+        }
+
+        Array<StringView> pairs(allocator_);
+        if (auto found = FindRenames(rootKeys, oldKeys, pairs); !found) {
+            return found;
+        }
+
+        // 새 키(옛 en에 없는 키)의 원문이다(되살리기 — 원문 순).
+        Array<StringView> newSources(allocator_);
+        for (const usize index : rootKeys) {
+            if (FindOld(oldKeys, keys_[index].key) == nullptr) {
+                if (auto pushed = newSources.TryPushBack(keys_[index].source); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        algo::Sort(newSources.View(), [](StringView left, StringView right) noexcept {
+            return StringView::CompareBytes(left, right) < 0;
+        });
+
+        // 원문 언어 파일(도구 소유 — byte가 다르면 다시 쓴다).
+        String enDirectory(allocator_);
+        if (auto joined = JoinPath(folder, SourceCultureFolder, enDirectory); !joined) {
+            return joined;
+        }
+
+        StringBuilder<SyncPathBytes> name(allocator_);
+        for (const StringView domain : domains) {
+            StringBuilder<SyncFileBytes> text(allocator_);
+            if (auto built = BuildSourceFile(domain, rootKeys, text); !built) {
+                return built;
+            }
+
+            if (auto named = FileName(domain, name); !named) {
+                return named;
+            }
+
+            if (auto planned = Plan(enDirectory.View(), name.View(), text.View()); !planned) {
+                return planned;
+            }
+        }
+
+        for (const String& path : enFiles) {
+            if (auto planned = PlanStaleFile(path.View(), domains); !planned) {
+                return planned;
+            }
+        }
+
+        // 언어 폴더.
+        Array<String> folders(allocator_);
+        bool exists = false;
+        if (auto listed = ListDirectoryFolders(files_, folder, folders, exists); !listed) {
+            return listed;
+        }
+
+        Array<SyncEntry> entries(allocator_);
+        Array<SyncEntry> retired(allocator_);
+        Array<usize> languageFiles(allocator_);
+        Array<SyncOutEntry> outEntries(allocator_);
+        Array<SyncRetiredOut> retiredOut(allocator_);
+        Array<StringView> cultureDomains(allocator_);
+        // 언어 폴더의 문서는 그 폴더를 계획한 뒤 놓는다(옛 en 문서는 이 루트 끝까지 둔다).
+        const usize documentMark = documents_.Size();
+        for (const String& culture : folders) {
+            if (culture.View() == SourceCultureFolder) {
+                continue;
+            }
+
+            entries.Clear();
+            retired.Clear();
+            if (auto released = documents_.TryResize(documentMark); !released) {
+                return released;
+            }
+
+            String directory(allocator_);
+            if (auto joined = JoinPath(folder, culture.View(), directory); !joined) {
+                return joined;
+            }
+
+            auto parsed = CultureTag::Parse(culture.View());
+            if (!parsed || parsed.Value().View() != culture.View()) {
+                if (auto reported =
+                        Diagnose(TextSyncSeverity::Warning, directory.View(), SyncWholeFile,
+                                 "the folder name is not a normalized culture tag; "
+                                 "it is not synchronized (and not read at run time)");
+                    !reported) {
+                    return reported;
+                }
+
+                continue;
+            }
+
+            bool ok = true;
+            usize retiredFile = SyncNotFound;
+            if (auto read = ReadLanguage(directory.View(), culture.View(), entries, retired,
+                                         languageFiles, retiredFile, ok);
+                !read) {
+                return read;
+            }
+
+            if (!ok) {
+                continue;
+            }
+
+            TextSyncCultureSummary summary;
+            if (auto assigned = summary.localizationFolder.TryAssign(folder); !assigned) {
+                return assigned;
+            }
+
+            if (auto assigned = summary.culture.TryAssign(culture.View()); !assigned) {
+                return assigned;
+            }
+
+            if (auto reconciled = ReconcileLanguage(rootKeys, pairs, oldKeys, newSources, entries,
+                                                    retired, outEntries, retiredOut, summary);
+                !reconciled) {
+                return reconciled;
+            }
+
+            // domain마다 한 파일(outEntries는 domain·키 순이다).
+            cultureDomains.Clear();
+            usize begin = 0;
+            while (begin < outEntries.Size()) {
+                const StringView domain = outEntries[begin].domain;
+                usize end = begin + 1;
+                while (end < outEntries.Size() && outEntries[end].domain == domain) {
+                    ++end;
+                }
+
+                if (auto planned = PlanLanguageFile(
+                        directory.View(), culture.View(), domain,
+                        Span<const SyncOutEntry>(outEntries.Data() + begin, end - begin), entries,
+                        languageFiles);
+                    !planned) {
+                    return planned;
+                }
+
+                if (auto pushed = cultureDomains.TryPushBack(domain); !pushed) {
+                    return pushed;
+                }
+
+                begin = end;
+            }
+
+            for (const usize file : languageFiles) {
+                if (auto planned = PlanStaleFile(paths_[file].View(), cultureDomains); !planned) {
+                    return planned;
+                }
+            }
+
+            if (auto planned = PlanRetiredFile(directory.View(), culture.View(), retiredOut,
+                                               retired, retiredFile);
+                !planned) {
+                return planned;
+            }
+
+            if (auto pushed = out_.cultures.TryPushBack(Move(summary)); !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 계획한 파일을 쓰고(내용이 같으면 건너뜀) 지운다.
+    Result<void> Apply() noexcept {
+        for (const SyncPlannedFile& file : planned_) {
+            String path(allocator_);
+            if (auto joined = JoinPath(file.directory.View(), file.name.View(), path); !joined) {
+                return joined;
+            }
+
+            bool existed = false;
+            if (auto read =
+                    ReadWholeFile(files_, path.View(), MaxTextCatalogFileBytes, bytes_, existed);
+                !read && read.Error() != ErrorCode::CapacityExceeded) {
+                return read;
+            }
+
+            if (existed && bytes_.Size() == file.bytes.Size() &&
+                StringView(reinterpret_cast<const char*>(bytes_.Data()), bytes_.Size()) ==
+                    StringView(reinterpret_cast<const char*>(file.bytes.Data()),
+                               file.bytes.Size())) {
+                continue;
+            }
+
+            auto written =
+                WriteFileAtomically(files_, allocator_, file.directory.View(), file.name.View(),
+                                    Span<const uint8>(file.bytes.Data(), file.bytes.Size()));
+            if (!written) {
+                return Result<void>::Failure(written.Error());
+            }
+
+            if (written.Value().notDurable) {
+                if (auto reported = Diagnose(TextSyncSeverity::Warning, path.View(), SyncWholeFile,
+                                             "the file was replaced, but the folder update could "
+                                             "not be confirmed as durable");
+                    !reported) {
+                    return reported;
+                }
+            }
+
+            if (auto recorded = Record(TextSyncChangeKind::Written, path.View()); !recorded) {
+                return recorded;
+            }
+        }
+
+        for (const String& path : removals_) {
+            if (auto removed = files_.Delete(path.View().Data(), path.View().ByteCount());
+                !removed && removed.code != platform::FileCode::NotFound) {
+                return Result<void>::Failure(FileErrorCode(removed));
+            }
+
+            if (auto recorded = Record(TextSyncChangeKind::Removed, path.View()); !recorded) {
+                return recorded;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> Record(TextSyncChangeKind kind, StringView path) noexcept {
+        TextSyncChange change;
+        change.kind = kind;
+        if (auto assigned = change.path.TryAssign(path); !assigned) {
+            return assigned;
+        }
+
+        return out_.changes.TryPushBack(Move(change));
+    }
+
+    Allocator& allocator_;
+    platform::FileSystem& files_;
+    Span<const TextSyncRoot> roots_;
+    StringView date_;
+    TextSyncResult& out_;
+    // 합친 키(키 순)와 그 소유 루트다.
+    Array<SyncKey> keys_;
+    Array<usize> keyRoots_;
+    // 읽은 문서(JsonValue가 빌린다)와 언어·Retired 파일 경로(SyncEntry::file)다.
+    Array<UniquePtr<JsonDocument>> documents_;
+    Array<String> paths_;
+    Array<SyncPlannedFile> planned_;
+    Array<String> removals_;
+    Array<uint8> bytes_;
+    // 원문 서식 읽기(합치기의 서식 검사와 args 파생)다.
+    TextPatternOutline outline_;
+};
+
+} // namespace
+
+TextSyncText::TextSyncText() noexcept
+    : key(TextAllocator()), source(TextAllocator()), note(TextAllocator()), file(TextAllocator()) {
+}
+
+TextSyncDomain::TextSyncDomain() noexcept : name(TextAllocator()), texts(TextAllocator()) {
+}
+
+TextSyncRoot::TextSyncRoot() noexcept
+    : localizationFolder(TextAllocator()), domains(TextAllocator()) {
+}
+
+TextSyncDiagnostic::TextSyncDiagnostic() noexcept
+    : file(TextAllocator()), message(TextAllocator()) {
+}
+
+TextSyncChange::TextSyncChange() noexcept : path(TextAllocator()) {
+}
+
+TextSyncCultureSummary::TextSyncCultureSummary() noexcept
+    : localizationFolder(TextAllocator()), culture(TextAllocator()) {
+}
+
+TextSyncResult::TextSyncResult() noexcept
+    : diagnostics(TextAllocator()), changes(TextAllocator()), cultures(TextAllocator()) {
+}
+
+Result<void> SyncTextFiles(platform::FileSystem& files, Span<const TextSyncRoot> roots,
+                           StringView date, TextSyncResult& out) noexcept {
+    out.diagnostics.Clear();
+    out.errorCount = 0;
+    out.changes.Clear();
+    out.cultures.Clear();
+    if (!SyncIsValidDate(date)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const TextSyncRoot& root : roots) {
+        if (root.localizationFolder.View().IsEmpty()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    SyncRun run(files, roots, date, out);
+    return run.Run();
+}
+
+} // namespace rocks
