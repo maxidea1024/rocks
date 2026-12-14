@@ -1,6 +1,6 @@
 ## 22. 에디터 패키지 원천 — SP-AS5
 
-개정 6(2026-12-15, 설계 — 리뷰 3차 반영 확정 뒤 SP-AS6 요청 MAS14 반영, AS5a 구현 리뷰 반영). Rocks Strata 선행 SP-AS5([08장](../RocksStrata/08-Prerequisites.ko.md), [35장](../RocksStrata/35-Tryout.ko.md) STD177, [37장](../RocksStrata/37-LevelViewport.ko.md) 37.8절)를 정한다.
+개정 9(2026-12-15, 설계 — 리뷰 3차 반영 확정 뒤 SP-AS6 요청 MAS14 반영, AS5a 구현 리뷰 반영, AS5b 세부, AS5c 세부, AS5d 세부). Rocks Strata 선행 SP-AS5([08장](../RocksStrata/08-Prerequisites.ko.md), [35장](../RocksStrata/35-Tryout.ko.md) STD177, [37장](../RocksStrata/37-LevelViewport.ko.md) 37.8절)를 정한다.
 
 요청:
 - 에디터 프로세스의 `AssetManager`가 쿠킹 결과 없이 프로젝트·`/Engine` 에디터 패키지의 에셋을 읽는다. EditorOnly는 빠진다.
@@ -93,10 +93,15 @@
 
 ```cpp
 struct AssetPrepareHandle { uint32 index = 0; uint32 generation = 0; };
+// handle의 상태다. Ready = 그 handle의 client sink로 넘기기를 마침(또는 같은 항목이라 넘길 것
+// 없음, 또는 handle 에셋이 Held라 지금 항목으로 진행). 쿠킹이 끝났어도 넘기기 전·Draining 미룸
+// 동안은 Pending이다(기록의 쿠킹 끝 — OnPrepared — 과 다르다).
 enum class AssetPrepareState : uint8 { Pending, Ready, Failed };
 struct AssetPrepareStatus { AssetPrepareState state; ErrorCode error; AssetDiagnostic diagnostic; };
-// PrimaryAsset 판정(CookSettings 규칙 — 색인에서 쿠킹 없이 안다)이다.
-struct AssetPrimaryInfo { bool primary = false; Span<const Name> bundles; };
+// PrimaryAsset 판정(CookSettings 규칙)과 bundle(색인의 bundle 태그 `Bundle.<이름>` = 구성원 —
+// 쿠킹 없이 안다)이다. 구성원은 쿠킹하면 매니페스트 bundle과 같다.
+struct AssetPrimaryBundle { String name; Array<AssetId> members; };
+struct AssetPrimaryInfo { bool primary = false; Array<AssetPrimaryBundle> bundles; };
 // AssetManager가 준비자에게 내놓는 창이다(로더를 직접 만지지 않는다).
 class AssetEntrySink {
 public:
@@ -107,15 +112,16 @@ public:
     virtual const CookedManifestEntry* FindEntry(AssetId asset) const noexcept = 0;
     virtual AssetId FindEntryByPathKey(StringView path) const noexcept = 0;
 };
-// Pump의 일이다: 넘기기만(프레임 안 Pump), 또는 쿠킹까지(LoadBlocking·WaitFor — 프레임 밖).
+// Pump의 일이다: 넘기기만(AssetManager Pump), 또는 쿠킹까지(LoadBlocking 호출 자리 — 프레임 안일 수 있다).
 enum class AssetPrepareWork : uint8 { Deliver, CookAndDeliver };
 
 class AssetPackagePreparer {
 public:
     // asset을 준비한다. 색인에 없으면 NotFound, EditorOnly 클래스면 InvalidArgument(동기 — 기존
-    // RequestAsset 동기 오류 계약과 같다). 아직 쿠킹하지 않은(Pending) 같은 에셋의 기록이 있으면
-    // 그것을 함께 쓰고, 끝난 기록에는 붙지 않는다(새 기록 — 그사이 저장한 변경을 놓치지 않는다.
-    // 대부분 PlanCookReuse로 재사용되어 비용이 작다).
+    // RequestAsset 동기 오류 계약과 같다). 아직 쿠킹하지 않은(Pending) 기록 중 그 폐포(색인의 Hard·
+    // bundle 구성원 — Begin 때 계산)에 asset이 든 것이 있으면 그것을 함께 쓴다(PrimaryAsset 구성원이
+    // 대표 준비 하나로 끝난다). 끝난 기록에는 붙지 않는다(새 기록 — 그사이 저장한 변경을 놓치지
+    // 않는다. 대부분 PlanCookReuse로 재사용되어 비용이 작다).
     virtual Result<AssetPrepareHandle> Begin(AssetId asset, LoadPriority priority) noexcept = 0;
     virtual AssetPrepareStatus Status(AssetPrepareHandle handle) const noexcept = 0;
     // 관심을 놓는다. 같은 기록을 기다리는 다른 handle이 있으면 준비는 계속된다.
@@ -125,34 +131,48 @@ public:
     // 로드 없이 읽는 조회다(원천 모드에서는 로더 표보다 먼저 본다 — 색인이 권위다).
     virtual Result<AssetId> FindByPath(StringView path) const noexcept = 0;
     virtual Result<TypeId> AssetType(AssetId asset) const noexcept = 0;
-    virtual Result<AssetPrimaryInfo> PrimaryInfo(AssetId asset) const noexcept = 0;
+    // out은 호출자가 allocator로 만든다(실패하면 비운다). 색인에 없으면 NotFound.
+    virtual Result<void> PrimaryInfo(AssetId asset, AssetPrimaryInfo& out) const noexcept = 0;
 };
 ```
 
 - `AssetEntrySink`는 `AddEntries`·`EntryReplaceState`·`FindEntry`·`FindEntryByPathKey`만 내놓는다. 준비자는 로더를 직접 만지지 않는다.
 - sink `AddEntries`는 공개 `AssetManager::AddEntries`가 아니라 같은 순서(22.4절 1 AssetManager 1–4)의 내부 경로다. 준비자 `Pump` 동안 AssetManager의 콜백 중 표시가 서 있어 공개 함수는 `WrongContext`이기 때문이다. 그래서 listener 안의 공개 호출은 계속 `WrongContext`다.
 - AssetManager:
-  - 준비를 시작하는 때: `RequestAsset`·`LoadPrimaryAsset`·`RunWhenReady`·`LoadBlocking`의 대상 단위가 상주(Closing 포함)하지 않고 진행 중이 아니면 `Begin`한다. 동기 오류는 그대로 돌려준다. 티켓은 Preparing이다.
-  - Pump 순서: (1) 해제 큐 다음에 (1a) 준비자 `Pump(sink, Deliver)`를 둔다. Ready가 된 티켓은 (2) 로더 Pump 전에 로더 요청이 된다(11.7절 4 순서의 나머지는 그대로). `WaitFor`·`LoadBlocking`의 Pump는 `CookAndDeliver`다.
+  - 준비자는 `AssetManagerConfig::preparer`(빌림 — AssetManager보다 오래 산다)다.
+  - 준비를 시작하는 때: `RequestAsset`·`LoadPrimaryAsset`·`RunWhenReady`·`LoadBlocking`의 대상이 로더 표에 있고 상주(`entryPackage` — Closing 포함)하거나 `EntryReplaceState`가 Held(공개·진행 중 단위)면 준비하지 않고 지금처럼 로더에 요청한다. 아니면(표에 없음·빈 칸·Free·Draining) `Begin`한다. 동기 오류는 그대로 돌려준다. 티켓은 Preparing이고 요청의 우선순위·취소 토큰을 기억한다.
+  - Preparing 티켓은 상태가 Ready가 되면 준비 handle을 놓고 로더에 요청한다(그 뒤는 지금 티켓과 같다). 로더 요청이 동기로 실패하면 그 오류로 끝난다. 취소 토큰이 서면 `Cancelled`로 끝내고 준비 handle을 놓는다.
+  - Pump 순서: (1) 해제 큐 다음에 (1a) 준비자 `Pump(sink, Deliver)`를 콜백 중 표시를 세운 채 부르고, (1b) Preparing 티켓을 진행한다(Ready → 로더 요청, Failed → 끝, 취소). 그래서 Ready가 된 티켓은 (2) 로더 Pump 전에 로더 요청이 된다(11.7절 4 순서의 나머지는 그대로). 준비자 `Pump`의 오류는 AssetManager `Pump`의 그 오류다.
+  - `LoadBlocking`은 Preparing이면 `Pump(sink, CookAndDeliver)` → 티켓 진행을 되풀이한다. `CookAndDeliver`는 그 client의 Pending 준비를 모두 쿠킹하고 넘긴다(넘기기 미룸은 Draining뿐 — Held는 빼고, 경로 충돌은 고정점, 할당 실패는 Failed). 넘기기가 미뤄지면 로더 `WaitForCompletions`·`Pump`로 남은 작업을 거둔다. Draining 칸에는 IO·worker 작업이 있으므로 그 바퀴의 로더 완료는 1 이상이다. 그래서 한 바퀴에서 로더 완료가 0인데 대상 준비가 Pending이면 준비자 계약 위반이라 `platform::Fatal`이다. AS5f(준비 thread)에서 CookAndDeliver가 thread 결과를 기다리게 되면 이 판정을 그 설계에서 다시 정한다.
+  - 준비자 `Pump`의 오류는 준비자 단위의 자원 실패뿐이다(준비 하나의 쿠킹·넘기기·할당 실패는 그 준비의 Failed다). 오류가 나도 AssetManager `Pump`의 나머지 단계는 돌고, 끝에 처음 오류를 돌려준다. `LoadBlocking`에서는 그 티켓이 그 오류로 끝난다.
+  - Ready 티켓이 로더에 요청하기 전에 같은 넘기기의 다른 준비가 경로 충돌 전이로 그 에셋을 remove했으면 로더 요청은 동기 `NotFound`이고 티켓은 그 오류로 끝난다(규칙상 맞는 결과).
+  - 경계: Closing 단위는 상주라 준비하지 않는다(되살림). Discarding 단위의 구성원은 `entryPackage`가 비고 로더 칸이 Free라 준비·덮기를 한다(11.7절 3·4의 Discarding 중 재요청과 같이 새 판을 로드하고 옛 판은 Discard를 마친다).
   - 준비 실패: 그 티켓의 callback에 그 오류다. `AssetDiagnostic`은 준비자가 채운 것(쿠킹 진단의 코드·asset·related)이다. Error 로그 한 줄도 남긴다.
   - 취소·scope Revoke·Shutdown은 Preparing 티켓도 지금 규칙대로 끝내고 `Release`한다.
   - `FindByPath`·`AssetType`은 준비자를 먼저 본다(지운 에셋·옮긴 경로의 낡은 항목을 돌려주지 않는다).
-  - `LoadPrimaryAsset`의 PrimaryAsset·bundle 이름 동기 검사는 `PrimaryInfo`로 한다.
-  - `EstimatePrimaryAsset`은 구성원 중 준비되지 않은 것이 있으면 `NotReady`다(크기는 쿠킹해야 안다).
-  - `LoadBlocking`·`WaitFor`는 Pump를 되풀이하므로 준비도 그 안에서 진행된다. 동기 대기 기록(11.6절 11)의 시간에 쿠킹 시간이 들어간다.
-  - 상태 관측: 대기 이유에 Prepare를 더한다. 준비 기록(에셋·폐포 크기·쿠킹 수·걸린 시간)을 `Describe`에 싣는다.
+  - `LoadPrimaryAsset`·`EstimatePrimaryAsset`은 준비자가 있으면 PrimaryAsset 판정·bundle 이름·구성원을 `PrimaryInfo`로 찾는다(로더 표에 아직 없어도 된다). 대표와 구성원 티켓은 각자 위 규칙으로 준비한다.
+  - `EstimatePrimaryAsset`은 대표·구성원 중 로더 표에 항목이 없는 것이 있으면 `NotReady`다(크기는 쿠킹해야 안다). 표에 있는 항목의 Hard 대상은 표에 있다(22.4절 1 불변식). Estimate는 준비를 시작하지 않는다 — 먼저 요청(`LoadPrimaryAsset`·`RequestAsset`)한다. 표의 항목이 디스크보다 옛 판이면 옛 크기다(한계).
+  - `RunWhenReady`: 준비자가 있으면 로더 표에 없는 id도 받는다(없는 에셋은 `Begin`의 동기 `NotFound`). `NotReadyPolicy::Fail`은 상주가 아니면 `NotReady`다.
+  - `LoadBlocking`의 준비 대기는 AssetManager가 센다: `AssetManagerSnapshot::prepareWaits`·`prepareWaitNanoseconds`(로더 시계). 로더 동기 대기 기록(11.6절 11)은 그 뒤 로더 대기만이다.
+  - 상태 관측: `AssetManagerSnapshot::preparingTickets`(Preparing 티켓 수). 준비 기록(에셋·폐포 크기·쿠킹 수·걸린 시간)은 원천(`EditorAssetSource`)의 Describe가 싣는다(AS5d).
+  - 조회 API: `AssetManager::FindByPath`·`AssetType`을 더한다. 준비자가 있으면 준비자 답이고, 없으면 로더 답이다. 오류: 초기화 전 `InvalidArgument`, `WrongThread`, Shutdown 뒤 `ShuttingDown`, 없으면 `NotFound`. EditorOnly 클래스 에셋도 `AssetType`은 색인 타입을 준다(조회 — 로드 요청만 `InvalidArgument`). 기존 `Loader().FindByPath` 호출자(asset-load-cooked)는 이것으로 바꾼다.
 - 준비자가 없으면 지금과 같다(게임 실행 파일).
 
 **3. AssetCooker — 원천 모드(EPS7).** `CookTargetMode::EditorSource`이면:
-- 뿌리는 인자 에셋뿐이다. requiredAssets·alwaysCook는 뿌리가 아니다.
+- 뿌리는 인자 에셋뿐이다. requiredAssets·alwaysCook·PrimaryAsset 규칙은 뿌리가 아니다.
 - Hard 의존과 PrimaryAsset bundle 구성원을 게임 쿠킹과 같이 따라간다. PrimaryAsset 판정·bundle은 cookKey 입력이고 매니페스트 검증 대상이라 같게 둔다.
 - Soft는 따라가지 않는다(로더가 Soft 대상을 로드하지 않는다 — 6.2절). 나중에 Soft 대상을 요청하면 그것이 새 준비다.
 - 역방향 Build 넓히기를 하지 않는다. 원천은 요청한 폐포만 다룬다.
-- `/Engine/Editor` 콘텐츠와 프로젝트 `neverCook`은 빼지 않는다. 에디터 프로세스는 그것을 쓴다(10.5절은 게임 쿠킹 규칙이다).
-- EditorOnly 클래스 에셋은 뺀다. Hard로 닿으면 `NeverCookReferenced` 오류다(런타임 꼴이 없다).
+- `/Engine/Editor` 콘텐츠와 프로젝트 `neverCook`은 빼지 않는다. 에디터 프로세스는 그것을 쓴다(10.5절은 게임 쿠킹 규칙이다). 그래서 게임 쿠킹에서 Hard로 닿으면 `NeverCookReferenced` 오류인 대상이 원천 모드에서는 진단 없이 대상이 되고, 쿠킹 키·매니페스트에도 들어간다(원천의 제외 판정은 EditorOnly 클래스만 본다).
+- EditorOnly 클래스 에셋은 뺀다. Hard·bundle로 닿거나 인자 뿌리면 `NeverCookReferenced` 오류다(런타임 꼴이 없다 — 게임 쿠킹의 인자 뿌리는 경고지만 원천은 그 에셋을 줄 수 없다).
+  - 준비자 `Begin`은 색인으로 EditorOnly 클래스 에셋을 동기 `InvalidArgument`로 먼저 거른다(2). 그래서 인자 뿌리 오류는 `Begin` 뒤 색인이 바뀌어(클래스가 EditorOnly로 바뀜) 쿠킹에서 걸린 경우다. 그 준비는 `NeverCookReferenced` 진단으로 Failed다(`AssetDiagnostic`의 asset = 그 에셋). AS5c 시험은 대상 계산의 오류를, AS5d 시험은 준비가 Failed가 되는 것을 본다.
+- 요청: `paths`가 비지 않아야 하고(뿌리가 인자뿐이다) `existing`은 null이다(재사용은 `PlanCookReuse` — 부분 쿠킹의 기존 매니페스트 뿌리·사라진 항목 판정을 하지 않는다). 인자는 에셋 경로뿐이다(준비자 `Begin`은 에셋 하나다 — 디렉터리 인자를 받으면 그 아래 EditorOnly 에셋 하나가 준비 전체를 실패시킨다). 아니면 `InvalidArgument`다. 인자 형식·없음·같은 경로 진단은 게임 부분 쿠킹과 같다(`InvalidPath`·`DuplicatePath` 오류).
+- `removed`·`excluded`는 늘 비어 있다(Soft를 따라가지 않으므로 Soft로만 닿은 제외 대상도 없다).
 
 **4. AssetCooker — 루트 종류.**
-- `CookRootLock::Acquire`와 `AppendCookedRoot`·`CookPublisher`의 고정 이름 `Cooked`를 인자로 바꾼다: `CookRootKind { Game, EditorSource }`.
+- `CookRootLock::Acquire`와 `AppendCookedRoot`·`CookPublisher`의 고정 이름 `Cooked`를 인자로 바꾼다: `CookRootKind { Unset, Game, EditorSource }`.
+  - API: `AppendCookedRoot(out, saved, kind, profile)`, `CookRootLock::Acquire(allocator, saved, kind, profile, wait)`·`IsHeldFor(saved, kind, profile)`, `CookPublishConfig::rootKind`, 이름은 `CookRootDirectoryName(kind)`. 인자는 기본값 없이 늘 준다(종류를 잊고 게임 루트를 쓰지 않게). 구조체 칸의 기본값은 `Unset`이고 `CookPublisher::Begin`·`Acquire`·`AppendCookedRoot`가 `InvalidArgument`로 거부한다(모르는 값도 같다).
+  - 같은 프로필의 두 종류 잠금은 서로 막지 않는다(다른 파일). `IsHeldFor`는 종류까지 대조한다(게시기가 다른 종류 루트의 잠금을 받지 않는다).
   - 폴더: `Cooked`, `EditorCooked`
   - 잠금 파일: `Locks/Cooked-<P>.lock`, `Locks/EditorCooked-<P>.lock`
 - 잠금 순서는 그대로다: 에셋 DB 잠금 → 쿠킹 루트 잠금.
@@ -160,7 +180,7 @@ public:
 
 **5. 새 Developer 모듈 `EditorAssetSource`**(`Engine/Source/Developer/EditorAssetSource` — 의존 AssetRuntime·AssetDatabase·AssetCooker·AssetNugget·TargetProfiles).
 
-`class EditorAssetSource final : public AssetPackagePreparer`.
+`class EditorAssetSource final`(원천 — 쿠킹 캐시·기록·`Tick`을 가진다. 준비자 `AssetPackagePreparer`는 AssetManager마다 만드는 client다, 아래 "client").
 
 설정(모두 빌림):
 - `TypeRegistry`·`AssetIndex`·`ProjectLayout`·`FileSystem`·`AssetDatabaseLock`
@@ -182,7 +202,7 @@ Initialize(한 번 — 실패면 원천 없음):
 
 **쿠킹(원천 `Tick`).** 셸이 셸 프레임마다 `EditorAssetSource::Tick()`을 한 번 부른다(Engine 프레임 밖 — Tryout `RunFrame` 안이 아니다).
 - Tick은 기다리는 준비 하나를 쿠킹한다(셸 프레임당 하나). 고르는 순서는 우선순위(기다리는 handle 중 가장 높은 값) → `Begin` 순서다.
-- client `Pump(sink, CookAndDeliver)`(`LoadBlocking`·`WaitFor` — 프레임 밖)는 그 client가 기다리는 대상의 준비를 먼저 쿠킹한다.
+- client `Pump(sink, CookAndDeliver)`(`LoadBlocking` 호출 자리 — 게임 코드면 프레임 안일 수 있다)는 그 client가 기다리는 Pending 준비를 모두 쿠킹한다(우선순위 → Begin 순).
 - `Tick`을 부르는 호스트가 없으면 `Deliver` Pump만으로는 준비가 끝나지 않는다(시험 호스트는 `Tick`이나 `LoadBlocking`을 부른다).
 - 쿠킹 로그는 범주 `EditorAssetSource`다.
 1. 대상(원천 모드)·키를 계산한다.
@@ -194,18 +214,71 @@ Initialize(한 번 — 실패면 원천 없음):
 
 **넘기기(client `Pump` — 그 sink 기준으로 정한다).** 기록의 항목마다 판정한다:
 - sink에 같은 항목이 있으면(`FindEntry` — 22.4절 1의 같은 항목) 뺀다. 아무것도 하지 않는다.
-- `EntryReplaceState`가 `Draining`이면 그 준비의 넘기기 전체를 미룬다. 그 client 큐에 남겼다가 다음 `Pump`에서 다시 판정한다. Warning도 Failed도 없다. `CookAndDeliver`(`LoadBlocking`·`WaitFor`)는 AssetManager가 로더 Pump를 되풀이하므로 그 안에서 풀린다. 그래서 IO 완료 시점과 상관없이 결과가 같다.
+- `EntryReplaceState`가 `Draining`이면 그 준비의 넘기기 전체를 미룬다. 그 client 큐에 남겼다가 다음 `Pump`에서 다시 판정한다. Warning도 Failed도 없다. `CookAndDeliver`(`LoadBlocking`)는 AssetManager가 로더 Pump를 되풀이하므로 그 안에서 풀린다. 그래서 IO 완료 시점과 상관없이 결과가 같다.
 - `Held`면 키와 상관없이 뺀다. 옛 항목이 남는다. 키가 다르면 Warning을 남긴다("Asset {Path} changed on disk but stays loaded; the change appears after it unloads"). 이 Warning은 (client, 에셋, cookKey)마다 한 번이다.
 - 경로 키가 sink의 다른 id와 겹치면(`FindEntryByPathKey` — 지운 에셋·옮긴 경로의 낡은 항목) 처리한다.
   - 그 id가 `Free`면 remove에 넣는다(`Draining`이면 위처럼 넘기기 전체를 미룬다). 그 id를 Hard로 가리키는 남는 항목도 전이적으로 remove한다(22.4절 1 불변식).
   - 바꿀 수 없으면 새 항목을 뺀다. 그것을 Hard로 가리키는 묶음 항목도 전이적으로 뺀다. Warning을 남긴다("Path {Path} is held by loaded asset {Old}").
   - remove 전이와 제외 전이는 둘 다 더 바뀌지 않을 때까지 되풀이한다(고정점). 남는 모순(remove할 항목을 바꿀 수 없음 등)은 `AddEntries`가 `InvalidArgument`로 거부하고 그 준비는 Failed다.
-- 요청한 에셋 자신이 빠졌으면, sink의 그 id 항목이 기록의 항목과 같은 항목일 때만 진행한다. 아니면 그 준비는 `Busy`로 Failed다. 낡은 판을 조용히 읽지 않는다. 경로를 쥔 상주 에셋이 내려간 뒤 다시 요청한다.
-- 남은 묶음을 sink `AddEntries`로 올린다. 실패하면 그 준비는 그 오류로 Failed다.
+- handle의 에셋이 빠졌을 때(판정은 기록에 붙은 handle마다 그 handle의 에셋으로 한다 — Begin이 폐포 안 에셋으로 붙으므로. 그래서 같은 기록에서도 handle마다 결과가 다를 수 있다. 예: 경로 충돌로 빠진 구성원 handle만 `Busy`로 Failed, 나머지는 Ready):
+  - `Held` 때문이면 지금 항목으로 진행한다(위 Warning — 상주 에셋 정책과 같다). 그래서 같은 에셋 요청은 도착 순서와 상관없이 같은 결과다(Held 대상의 새 요청은 준비 없이 지금 항목으로 성공한다).
+  - 경로 충돌로 뺐으면(그 경로를 바꿀 수 없는 다른 id가 쥠) 그 handle은 `Busy`로 Failed다. 낡은 판을 조용히 읽지 않는다. 경로를 쥔 상주 에셋이 내려간 뒤 다시 요청한다.
+- 남은 묶음을 sink `AddEntries`로 올린다. 실패하면 그 준비(붙은 handle 모두)는 그 오류로 Failed다. 되면 나머지 handle이 Ready다.
 
 그 밖:
 - 진단: 쿠킹 진단을 준비 기록에 남긴다. 처음 오류 진단을 `AssetDiagnostic`으로 옮긴다.
 - 스레드: 모든 공개 함수는 Game 스레드다(원천 집합 Registry 소유 스레드).
+
+**AS5d 세부.** AS5d는 원천·client·쿠킹·넘기기를 만들고, 서비스·EngineAssets·listener·여러 client 시험은 AS5e다. 나눔:
+- AS5d1: 원천 프로필·판정 helper·재사용 표지·정리 공개 함수·모듈과 Initialize(기록 읽기·색인 대조 거르기·정리).
+- AS5d2: 준비 기록 표·client `Begin`·`Status`·`Release`(기록 붙기·우선순위·전부 놓으면 버림)·`Tick` 쿠킹·기록 병합과 쓰기·고장 상태·`Describe`.
+- AS5d3: client `Pump`·넘기기·`CookAndDeliver`·AssetManager 연결 시험.
+
+- **원천 프로필·설정**: `MakeEditorSourceProfile(host, settings, deviceBackend, deviceShaderFormats, outProfile, outSettings)`(EditorAssetSource 공개)가 위 "원천 설정" 규칙으로 복사본을 만든다. `outSettings.renderPaths = ["ForwardPlus", "Deferred"]`이고 나머지 칸은 그대로다. 오류: 장치 backend가 두 목록 어디에도 없음·형식 목록이 빔·형식 id 규칙 위반·같은 형식 둘 `InvalidArgument`, 할당 실패. 원천 프로필 id는 호스트 프로필 id 그대로다(루트 `EditorCooked/<호스트 id>`).
+- **판정 helper**(AssetCooker `CookTargets.h` 공개 — 대상 계산과 준비자가 같은 판정을 쓴다):
+  - `IsCookEditorOnlyType(types, type)` → `Result<bool>`: 대표 타입이 EditorOnly 클래스인지다. 타입 0·이 프로세스에 없는 타입은 거짓이다(대상 계산 `IsNever`와 같다). 그 밖의 조회 오류는 그 오류다.
+  - `IsCookPrimaryAsset(types, settings, entry)` → `Result<bool>`: PrimaryAsset 규칙(타입 또는 파생, 디렉터리 아래)에 맞는지다. `MarkPrimaryAssets`와 같은 결과다(시험이 대조한다). 규칙 타입 이름이 등록되지 않았으면 `InvalidArgument`다.
+  - 색인 bundle 태그 해석(`Bundle.<이름>` = 구성원 AssetId)은 대상 계산 `Process`와 같다. 이름이 비었거나 값이 AssetId가 아니면 client `PrimaryInfo`는 `CorruptData`(진단 asset = 그 에셋)이고, 쿠킹은 `CorruptPackage` 오류 진단으로 그 준비가 Failed다. 조회와 쿠킹 둘 다 실패로 답한다(조용히 빼지 않는다).
+- **재사용 표지**: `CookReuseRequest::verified`(`Span<const uint8>` — existing 항목과 같은 수, 비면 없음)를 더한다. 0이 아닌 항목은 SHA-256을 다시 재지 않는다. cookKey 대조와 패키지·sidecar·선택 sidecar 파일의 존재·크기 확인(stat)은 그대로 한다 — 세션 중 바깥에서 지우거나 크기를 바꾼 파일은 다시 쿠킹한다(같은 크기로 내용만 바꾼 것은 못 본다, 22.6). verified가 비지 않았는데 수가 다르거나 existing이 null이면 `InvalidArgument`다. 원천은 이번 세션에 게시하거나 확인한 항목에 표지를 둔다(22.4절 5 쿠킹 2).
+- **정리 함수**: `CookPublisher::RemoveUnreferenced(manifest)`를 공개한다(Begin 뒤 — manifest가 가리키지 않는 `Packages/`·`Shaders/` 파일을 지운다, 못 지우면 경고 진단). 원천 Initialize는 게시기 `Begin`(`.staging` 고아 정리) → `RemoveUnreferenced(기록)`을 부르고 `Finish`하지 않는다. Begin 전 호출은 `InvalidArgument`다.
+- **설정 `EditorAssetSourceConfig`**(모두 빌림 — 원천보다 오래 산다): `types`·`files`·`layout`·`index`(셸 색인)·`lock`(셸이 쥔 에셋 DB 잠금 — `IsHeldFor(layout)` 아니면 `InvalidArgument`)·`hooks`·`processors`·`nuggets`·`scheduler`(null 허용)·`scratch`(scheduler가 있으면 필수)·`hostProfile`·`settings`·`engineContent`, `deviceBackend`·`deviceShaderFormats`, `registryContext`(원천 집합 Registry 문맥 — 빈 값이면 `InvalidArgument`. 셸과 달라야 하지만 원천은 셸 집합을 받지 않아 검사할 수 없다 — 셸 계약이고 셸 시험이 확인한다), `engineConfigDirectory`·`projectConfigDirectory`(해시 문맥), `cookedBy`(빈 값이면 지금 엔진 버전), `maxOpenPackages`(기본 `CookMaxOpenPackages`). 쿠킹 루트는 `layout.SavedDirectory()` 아래 `EditorCooked/<호스트 id>`다.
+- **Initialize 순서**: 인자 검사 → 원천 프로필·설정 → 루트 잠금(대기 0 — `Busy`와 Error 로그) → 원천 집합 Initialize → 클래스 기본값 표·머리 해시·backend 표 → 기록 읽기·거르기 → 게시기 Begin·RemoveUnreferenced(경고 진단은 Warning 로그).
+  - 실패하면 그때까지 잡은 것(루트 잠금·원천 집합·표)을 모두 놓고 초기화 전 상태로 돌아간다. 다시 부를 수 있다.
+  - 성공한 뒤 다시 부르면 `InvalidArgument`다(Initialize는 한 번).
+  - 기록 파일은 `<루트>/EditorCookedManifest.rman`(`CookedManifest` 형식 — 머리는 원천 머리 칸)이다. 없으면 빈 기록이다.
+  - 깨졌으면(검증 실패·상한 초과) Warning 로그 뒤 빈 기록이다. 머리가 다르면(`CheckCookedManifestMerge`) Info 로그("Editor cook record {Root} was made with another profile or settings; starting over") 뒤 빈 기록이다. 읽기 IO 오류는 Initialize 오류다.
+  - 거르기: 셸 색인에 그 id가 없거나 색인 경로와 기록 경로 힌트의 경로 키가 다른 항목을 뺀다(지움·이름 바꿈의 옛 항목). 뺀 항목을 Hard·bundle로 가리키는 항목도 고정점까지 전이적으로 뺀다(`ValidateCookedManifest`의 Hard 대상 규칙). 뺀 수가 0이 아니면 Info 로그("Editor cook record dropped {Count} stale entries")다.
+  - 정리는 거른 기록 기준이다. 빈 기록이면 루트의 모든 패키지 파일을 지운다(다른 프로필·설정의 파일).
+- **준비 기록**: 원천은 기록 표(번호·세대 — `AssetPrepareHandle`은 handle 표 칸)를 둔다. 기록은 뿌리 에셋, Begin 때 폐포(색인 Hard + PrimaryAsset이면 bundle 구성원, 전이 — id 오름차순 배열), 우선순위(붙은 handle 최댓값), Begin 순번, 상태(`Pending`·`Cooked`·`Failed`), 쿠킹 결과 항목(폐포 전체, id 오름차순 — 원천 allocator 소유), 진단을 가진다.
+  - 붙은 handle이 모두 놓이면 기록을 버린다(Pending이면 쿠킹하지 않는다).
+  - `Status`: Pending 기록이나 넘기기 전이면 Pending, Failed면 Failed(error·diagnostic), 넘김을 마쳤으면 Ready다(위 2 계약).
+- **쿠킹 한 번**(`Tick`·`CookAndDeliver`가 고른 기록 하나):
+  0. 원천이 고장 상태면(아래 6) 쿠킹하지 않고 그 오류다.
+  1. 쿠킹 뿌리는 그 기록에 붙은 handle들의 에셋 전부다(Begin 때 폐포로 붙었으므로 — 뿌리만 다시 쓰면 그사이 의존이 끊긴 구성원이 결과에서 빠진다). 경로는 지금 색인의 그 id 경로다(Begin 뒤 이름이 바뀌었어도 따라간다).
+     - 색인에 없는 에셋(지움)의 handle은 `NotFound`로 Failed다(진단 `MissingFile`, asset = 그 에셋). 나머지 handle은 계속한다.
+     - Begin 뒤 EditorOnly 클래스로 바뀐 에셋(`IsCookEditorOnlyType`)의 handle도 그 handle만 Failed다(`InvalidArgument`, 진단 `NeverCookReferenced`, asset = 그 에셋). 뿌리에서 빼고 나머지는 계속한다. Hard로만 닿은 비뿌리 에셋이 EditorOnly면 대상 계산 오류 진단이라 기록 전체가 Failed다(2).
+     - 남은 뿌리가 없으면 쿠킹하지 않고 끝이다.
+     - 그래서 쿠킹 결과에는 살아 있는 handle의 에셋이 늘 있다. 폐포에서만 빠진 에셋도 자기 뿌리로 쿠킹된다.
+  2. 대상(원천 모드 — 인자 = 남은 뿌리 경로)·키를 계산한다. 함수 오류는 그 기록의 Failed(그 오류)다. 오류 진단이 있으면 Failed다(처음 오류 진단 — `CookDiagnosticBefore` 순).
+  3. 재사용 판정(existing = 기록, verified 표지) → 게시기 Begin → 재사용 항목 `Reuse` → `CookPackages`(출력 = 게시기). 함수 오류(IO·할당 실패 등)는 그 기록의 Failed(그 오류)다(22.4절 2 "준비 하나의 실패는 Failed"). 실행 오류 진단이 있으면 Failed다. `CookPackages`가 함수 오류로 끝나 열린 패키지가 남아도 6이 닫는다. 게시기 `Finish`는 부르지 않는다(파일은 Put이 이미 내용 주소로 둔다 — 디렉터리 동기화를 하지 않으므로 전원이 꺼지면 파일이 없을 수 있고, 그러면 다음 세션의 재사용 판정이 다시 쿠킹한다).
+  4. 색인 낡음 검사(위 4): 게시기 항목의 Hard 의존이 대상 집합에 없으면 Failed `MissingDependency`(asset = 참조자, related = 대상)와 Error 로그("Editor source preparation of {Path} failed: {Asset} depends on {Target} outside the closure; the asset index is stale")다.
+  5. 기록 병합: 게시기 항목(재사용 포함)을 id로 덮거나 넣는다(오름차순 유지). 이어 정리한다(고정점까지):
+     - 새 항목과 경로 힌트 경로 키가 겹치는 다른 id의 기록 항목을 뺀다(지움·이름 바꿈·경로 재사용의 옛 항목 — `ValidateCookedManifest`는 경로 키 중복을 거부한다).
+     - 뺀 항목을 Hard·bundle로 가리키는 기록 항목도 전이적으로 뺀다(Hard 대상은 매니페스트에 있어야 한다).
+     - 뺀 항목의 verified 표지도 함께 뺀다(표지 배열은 기록 항목과 같은 순서·수다).
+     그 뒤 `WriteCookedManifest` → 임시 파일 뒤 교체(`WriteFileAtomically`)로 쓴다. 쓰기 실패는 Warning 로그이고 준비는 계속된다(기록은 캐시다 — 다음 세션이 다시 쿠킹한다). 이번 폐포 항목에 verified 표지를 둔다. 병합의 할당 실패는 그 기록의 Failed(`OutOfMemory`)이고 메모리 기록은 병합 전 그대로다(새 배열에 만들고 성공하면 바꾼다).
+  6. 원천 집합이 이번에 연 패키지를 모두 닫는다(`CloseOpened(빈 목록)` — 원천 집합은 쿠킹 밖에서 패키지를 열지 않는다). 닫지 않으면 다음 준비가 디스크에서 바뀐 패키지를 열린 옛 판으로 쿠킹한다. AS5e의 `OnPrepared`는 닫기 전에 부른다. 실패하든 성공하든 닫는다.
+     - 닫기 실패는 원천 단위 오류다(그 `Tick`·`Pump`의 오류, Error 로그 "Editor asset source could not close opened packages: {Error}; the source is broken").
+     - 원천은 고장 상태가 된다. 열린 옛 판이 남아 이후 쿠킹이 낡은 판을 쓸 수 있기 때문이다. 그 뒤 `Tick`·client `Begin`·`Pump(CookAndDeliver)`는 같은 오류 코드로 실패한다(`Pump(Deliver)`는 이미 쿠킹한 기록만 넘기므로 된다). 복구는 원천 재생성이다(장치 변경과 같은 순서, 22.6).
+  7. 쿠킹 경고 진단은 Warning 로그, 오류 진단은 Error 로그(코드·asset·related)다. 끝에 Info 로그 한 줄("Prepared {Path}: {Targets} assets, {Cooked} cooked, {Reused} reused, {Ms} ms")이다.
+- **client**: `CreateClient()` → `Result<EditorAssetSourceClient*>`(원천이 소유, `DestroyClient(client)`로 놓는다 — AssetManager가 먼저 끝나야 한다). client는 `AssetPackagePreparer`다.
+  - `Begin`: 원천이 고장 상태면 그 오류, 색인에 없으면 `NotFound`, `IsCookEditorOnlyType`이면 `InvalidArgument`(동기). 그 client의 다른 handle·다른 client의 Pending 기록 중 폐포에 asset이 든 것에 붙는다(우선순위를 올린다). 없으면 새 기록이다.
+  - `FindByPath`·`AssetType`·`PrimaryInfo`는 셸 색인 답이다(`ParseLogicalPath` 실패는 `InvalidArgument`, 같은 경로 둘은 `AlreadyExists`, 같은 id 둘은 `AlreadyExists`).
+  - `Pump(sink, Deliver)`는 그 client의 넘길 기록을 위 "넘기기" 규칙으로 넘긴다. `CookAndDeliver`는 그 client handle이 붙은 Pending 기록을 모두(우선순위 → Begin 순) 쿠킹한 뒤 넘긴다.
+  - 넘기기의 Held Warning 한 번 기억은 (client, 에셋, cookKey) 집합이다.
+- **`Tick()`**: 원천 Pending 기록 하나를 쿠킹한다(없으면 무동작). 기록 하나의 실패는 그 기록의 Failed이고 `Tick` 오류가 아니다. `Tick` 오류는 원천 단위 오류(위 6·고장 상태), Initialize 전 호출 `InvalidArgument`, listener 안 호출 `WrongContext`(AS5e), 다른 스레드 `WrongThread`다.
+- **`Describe(out)`**: 기록 수(Pending·Cooked·Failed), 준비 수, 쿠킹·재사용 패키지 누계, 마지막 준비(뿌리·폐포 크기·쿠킹 수·재사용 수·걸린 ns — 로더와 같은 단조 시계)다.
+- **스레드·수명**: 공개 함수는 Initialize한 스레드에서만이다(아니면 `WrongThread`). client가 남았는데 원천을 파괴하면 `platform::Fatal`("EditorAssetSource destroyed while {Count} clients remain")이다. client 파괴 때 그 handle이 남아 있으면(AssetManager가 놓지 않음) `platform::Fatal`이다.
 
 **SP-AS6 연결(EPS11, MAS14).**
 
@@ -213,7 +286,7 @@ Initialize(한 번 — 실패면 원천 없음):
 // 원천 준비·항목 변화를 듣는다(머티리얼 셰이더 묶음 공급자 — MaterialSystem 11.6절).
 class EditorAssetSourceListener {
 public:
-    // 준비 하나가 Ready가 됐다(쿠킹 0 — 모두 재사용 — 포함).
+    // 준비 기록 하나가 Cooked가 됐다(넘기기 전 — 쿠킹 0, 모두 재사용인 것도 포함).
     virtual void OnPrepared(const CookArtifactRequest& request) noexcept = 0;
     // client의 로더 표가 바뀌었다. client 파괴는 그 client 항목 전부의 removed다.
     virtual void OnEntriesChanged(const EditorAssetSourceClient& client,
@@ -232,7 +305,7 @@ public:
   - `renderPaths`는 전체(`ForwardPlus`·`Deferred`)다.
   - 장치 backend가 두 목록 어디에도 없거나, 형식 목록이 비었거나, 형식 id가 규칙(`IsValidShaderFormatId`)을 어기면 Initialize가 `InvalidArgument`와 Error 로그다.
 - **재진입.** listener를 부르는 동안 원천·client(`Begin`·`Pump` 등)·`AddListener`·`RemoveListener`는 `WrongContext`다. AssetManager는 준비자 `Pump`를 부르는 동안 콜백 중 표시를 세우므로, listener 안의 AssetManager·로더 상태 변경 API도 `WrongContext`다(11.6절 18 규칙).
-- **`OnPrepared`.** 준비가 Ready가 된 직후(넘기기 전), Game 스레드 Engine 프레임 밖(`Tick` 또는 `CookAndDeliver`)에서 부른다.
+- **`OnPrepared`.** 준비 기록이 Cooked가 된 직후(넘기기 전 — handle의 Ready는 넘기기를 마친 상태라 그보다 앞이다), Game 스레드에서 `Tick`(Engine 프레임 밖) 또는 `CookAndDeliver`(`LoadBlocking` 호출 자리 — 게임 코드면 프레임 안일 수 있다)가 부른다.
   - `packages`는 넘기기 후보다. 넘길 때 빠질 수 있다(바꿀 수 없음·경로 충돌·넘기기 전에 모든 client가 놓음). 실제 보유는 `OnEntriesChanged`만 정한다. 어느 로더도 받지 않은 항목으로 만든 결과는 listener가 정리한다.
   - `CookArtifactRequest`의 계약을 그대로 따른다: `editorPackages`에서 listener가 연 패키지는 listener가 `CloseOpened`로 닫는다(`CookArtifacts.h`).
   - `request` 칸:
@@ -243,7 +316,7 @@ public:
   - `cookedRoot`: 원천 루트(머티리얼은 쓰지 않는다), `stagingDirectory`·`reusable`·`verifyNuggets`: 빈 값
   - 포인터는 호출 동안만 유효하다. listener는 원천을 다시 부르지 않는다(부르면 `WrongContext`).
 - **`OnEntriesChanged`.** client가 sink `AddEntries`를 성공한 직후 그 묶음으로 부른다. removed는 덮인 옛 항목과 remove한 항목, added는 새 항목이다. 같은 항목이라 뺀 것은 어느 쪽에도 없다.
-  - 호출 문맥: client `Pump` 안이다. `Deliver`면 각 Engine 프레임 안(OnFrameBegin — Tryout `RunFrame` 안), `CookAndDeliver`면 프레임 밖이다. 같은 Game 스레드라 경합은 없지만 오래 걸리면 그 프레임이 늦는다. 무거운 일(snapshot 다시 만들기 등)은 표시만 하고 다음 `OnPrepared`·셸 Tick으로 미루는 것을 권한다.
+  - 호출 문맥: client `Pump` 안이다. `Deliver`면 각 Engine 프레임 안(OnFrameBegin — Tryout `RunFrame` 안), `CookAndDeliver`면 `LoadBlocking` 호출 자리다(게임 코드의 `LoadBlocking`이면 프레임 안). listener는 어느 쪽에서도 같은 일을 해야 한다(프레임 밖이라고 가정하지 않는다). 같은 Game 스레드라 경합은 없지만 오래 걸리면 그 프레임이 늦는다. 무거운 일(snapshot 다시 만들기 등)은 표시만 하고 다음 `OnPrepared`·셸 Tick으로 미루는 것을 권한다.
   - client는 넘긴 항목의 복사본을 둔다. 옛 항목은 같은 칸이 덮인 뒤 로더 표에 없으므로 removed의 유일한 출처다. client를 파괴할 때(AssetManager가 먼저 끝난 뒤) 남은 복사본 전부를 removed로 부른다.
   - 원자성 순서:
     1. 넘길 묶음의 복사본 용량과 깊은 복사를 sink `AddEntries` 전에 잡는다. 실패하면 그 준비는 바뀐 것 없이 그 오류로 Failed다.
@@ -282,11 +355,16 @@ public:
 - **같은 에셋을 셸과 Tryout이 각자 읽는다**(EPS8). 메모리가 두 벌이다. 쿠킹은 한 번이다.
 - **같은 프로젝트를 두 에디터 프로세스가 열면** 둘째의 원천이 시작하지 않는다(원천 루트 잠금).
 - **EditorOnly 클래스 에셋은 원천으로 읽을 수 없다**(런타임 꼴이 없다).
+- **준비마다 PrimaryAsset 규칙 타입 전체를 훑는다.** 원천 대상 계산도 게임 쿠킹과 같은 PrimaryAsset 판정(규칙 타입의 `ListByType`)을 먼저 하므로 비용이 요청 폐포가 아니라 프로젝트 크기에 비례한다. 재서 문제가 되면 큐에 든 항목만 그 자리에서 판정하게 바꾼다(AS5f 준비 thread 설계 때 함께 본다).
 - **세션 중 쌓인 옛 쿠킹 파일**은 다음 Initialize 정리에서 지운다.
 - **지운 id의 빈 칸은 남는다.** 같은 id를 다시 더하지 않으면 로더 포인터 칸·id 색인·AssetManager `entryPackage` 칸이 늘기만 한다. 로더 키 byte는 덧붙이기만 해서 덮을 때마다 옛 키가 남는다. 이름 바꾸기가 잦은 긴 세션에서 커지고, Engine(AssetManager)을 다시 만들 때 사라진다.
 - **셸 렌더 장치를 바꾸면 기록을 버린다**(EPS11). 프로필 해시가 cookKey 입력이라 다시 쿠킹한다. 처리기 산출물은 너겟 캐시로 재사용되어 비용은 주로 패키지 쓰기다.
 - **장치 형식은 원천 Initialize 설정이다.** 장치를 바꾸려면 원천을 다시 만든다. 그 전에 모든 client·AssetManager(Engine)를 끝내야 한다(수명 Fatal 규칙): Tryout을 멈추고 셸 viewport의 AssetManager를 내린 뒤 원천을 파괴·재생성하고 다시 연결한다. 셸이 이 순서를 지원하지 않으면 에디터 재시작이다.
 - **확정마다 경로 키 순서 전체를 병합한다**(O(표 크기)). 원천 모드는 빈 표에서 시작해 표가 작다. EngineAssets 원천 모드에서 큰 표에 자주 넘기면 비용이 커질 수 있다. 재서 문제가 되면 증분 색인으로 바꾼다.
+- **원천 루트는 디렉터리 동기화를 하지 않는다**(22.4절 5 "AS5d 세부" 쿠킹 3). 전원이 꺼지면 파일이나 기록이 없을 수 있고, 그러면 다음 세션이 다시 쿠킹한다(캐시라 정확성은 그대로다).
+- **준비마다 기록 전체를 다시 쓴다.** 비용이 기록 크기(이번 세션까지 쿠킹한 에셋 수)에 비례한다. 재서 문제가 되면 덧붙이기 기록이나 몇 준비마다 쓰기로 바꾼다.
+- **세션 중 확인한 항목은 SHA를 다시 재지 않는다.** 바깥에서 `Saved/EditorCooked` 파일을 지우거나 크기를 바꾸면 다시 쿠킹하지만, 같은 크기로 내용만 바꾸면 못 본다(다음 세션은 다시 잰다).
+- **UE와 쿠킹 캐시 꼴이 다르다.** UE cook-on-the-fly는 서버(쿠커)가 요청마다 비동기로 쿠킹해 Zen 저장소에 쓴다(22.1절). Rocks는 에디터 프로세스 안에서 Game 스레드로 쿠킹하고(AS5f 전), 기록 파일과 내용 주소 파일을 쓴다.
 - **색인이 낡으면 준비가 실패한다**(22.4절 5의 5). 색인은 파일 크기·mtime으로 바뀜을 보므로, 같은 크기·같은 mtime tick으로 바깥에서 바꾼 파일은 놓칠 수 있다(AssetIndex 규칙과 같다).
 
 ### 22.7 단계와 시험
@@ -300,9 +378,9 @@ public:
 | 단계 | 내용 | 시험 |
 |---|---|---|
 | AS5a | 로더 항목 표(칸 → 항목 포인터·소유 표시·id 색인·경로 색인 갱신)·`PrepareAddEntries`·`CommitAddEntries`·`AbandonAddEntries`·`EntryReplaceState`·`CopyCookedManifestEntry`·`SameCookedManifestEntry`·`MakeEditorSourceManifest`, AssetManager `AddEntries` 묶음(EPS4) | 덧붙인 항목 로드. Hard·bundle 대상 없음 `InvalidArgument`. 같은 항목은 상주 중이어도 무동작. 남는 항목이 가리키는 id remove `InvalidArgument`. 해석기 빈 칸 `MissingDependency`(방어 — 공개 API로 닿지 않는다, coverage 기록). 공개·Pending·PostLoading id `Busy`(detail Held), Retired 칸 바꾸기 성공. tombstone 조회 `NotFound`. 경로 충돌 `AlreadyExists`·빼는 것과 겹침 허용. 콜백 안 `WrongContext`. 할당 실패 주입(로더·AssetManager 표 각각, remove를 섞은 묶음·빈 칸 재사용 묶음 — 무변화). worker가 항목 포인터를 쥔 동안 표 포인터 배열이 다시 할당되는 추가(gate — 진행 중 job의 항목 주소 불변). tombstone 칸 재사용(같은 번호, AssetManager 표 크기 그대로). remove 대상 없음·빈 칸 `NotFound`, remove null id·add·remove 같은 id·한 목록 두 번 `InvalidArgument`. 남는 항목의 bundle 구성원 remove `InvalidArgument`. 준비 묶음 중 다른 로더 호출·두 번째 Prepare Fatal(죽음 시험), Abandon 뒤 표·색인 그대로·두 번째 되풀이부터 산 할당 수 그대로(첫 준비가 늘린 표 용량은 남는다). `Loader()`로 직접 바꾼 뒤 AssetManager `Pump` Fatal(죽음 시험). 오류 우선: 항목 규칙 위반과 Busy가 겹치면 `InvalidArgument`, remove `NotFound`와 Busy가 겹치면 `NotFound`, Busy와 경로 충돌이 겹치면 `Busy`, 불변식 위반과 경로 충돌이 겹치면 `InvalidArgument`. remove 없으면 표를 훑지 않음(`entryInvariantScans` 계수). 버린 단위의 IO를 gate로 붙잡은 동안 `Draining`·덮기·빼기 `Busy`(detail Draining), gate를 풀고 Pump하면 `Free`. worker 단계에서 버린 작업, 실패한 단위의 남은 IO, 버린 IO가 남은 채 재요청(Held → 공개·퇴출 뒤 Draining)도 같다. 고정 seed 무작위 묶음(덧붙이기·덮기·경로 옮기기·빼기·빈 칸 재사용) 수백 번을 단순 모델과 대조(결과·칸·항목·모든 경로 키). `MakeEditorSourceManifest` 머리 칸(`HashCookHeader`·backend 표·쿠커 버전·검증 통과·할당 실패면 빈 매니페스트) — 원천 쿠킹 패키지 Summary와의 대조는 AS5b·AS5d. 빌린 칸 덮기 → 다시 덮기 → remove의 해제 횟수(allocator 계수). 기존 로더·AssetManager 시험 회귀 |
-| AS5b | `AssetPackagePreparer`·Preparing·조회 순서·PrimaryInfo·Estimate `NotReady`(EPS5) | 손으로 돌리는 준비자로: 준비 뒤 로드·callback 한 번. 준비 실패 진단·Error 로그. 취소·Revoke·Shutdown 중 Preparing. 겹치는 폐포의 두 티켓 중 하나 취소. 동기 NotFound. `LoadBlocking` 준비 포함. 이미 상주한 의존. 지운 에셋 `FindByPath`. 할당 실패 |
-| AS5c | `CookTargetMode::EditorSource`, `CookRootKind`(EPS7, 22.4절 4) | 뿌리·Hard·bundle 폐포. Soft 안 따라감. 역방향 Build 없음. 에디터 콘텐츠·neverCook 포함. EditorOnly 클래스 오류. 루트·잠금 이름. 게임 쿠킹 시험 회귀 |
-| AS5d | `EditorAssetSource` 모듈(EPS1–EPS3, EPS6), 원천 프로필·설정(EPS11 — `deviceShaderFormats`·렌더 경로 전체) | 원천 프로필 `shaderFormats`·`renderPaths` 값과 빈 목록 `InvalidArgument`. 에디터 패키지 텍스처를 요청해 mip·`OpenStreamedBulk` sidecar 읽기. 두 번째 실행 쿠킹 0(기록 재사용). 저장 뒤 Discard·재요청이 새 내용. 상주 중 변경 Warning·옛 항목. 지움·이름 바꿈·경로 재사용. 처리기 실패 진단·Error 로그. 색인 낡음 실패. 루트 잠금 Busy. 시작 정리. 기록 머리 불일치 버림. 쿠킹 결과가 같은 원천 프로필·설정으로 `CookPackages`를 직접 부른 결과와 byte가 같음. 장치 backend가 graphics·preview 목록일 때 각각의 원천 프로필, 목록에 없는 장치 `InvalidArgument` |
+| AS5b | `AssetPackagePreparer`·`AssetEntrySink`·Preparing·조회 순서·PrimaryInfo·Estimate `NotReady`(EPS5) | 손으로 돌리는 준비자로: 준비 뒤 로드·callback 한 번. 상주·진행 중 대상은 준비하지 않음(Begin 0회). 준비 실패 진단·Error 로그. 취소 토큰·Cancel·Revoke·Shutdown 중 Preparing(준비 handle 놓음). 겹치는 폐포의 두 티켓 중 하나 취소. 동기 NotFound·InvalidArgument. Ready 뒤 로더 요청 동기 실패. `LoadBlocking` 준비 포함(CookAndDeliver, Draining 미룸 뒤 성공, 진전 없음 Fatal 죽음 시험, 대기 계수). 이미 상주한 의존. 지운 에셋 `FindByPath`·`AssetType`(준비자 우선). PrimaryAsset·bundle 구성원 준비, Estimate `NotReady`. `RunWhenReady` 표 밖 id. 준비자 Pump 중 공개 API `WrongContext`, sink `AddEntries`는 됨. 준비자 Pump 오류(나머지 단계는 돎·처음 오류). Ready 뒤 같은 넘기기의 remove로 동기 `NotFound`. 쿠킹이 끝났지만 Draining으로 미룬 handle은 Pending(티켓이 옛 항목을 로드하지 않음). 같은 기록의 handle 중 경로 충돌로 빠진 구성원만 `Busy`, 나머지 Ready. Discarding 중 재요청 → 새 판 로드·옛 판 Discard 완료. Estimate는 Begin하지 않음. 할당 실패(티켓·sink 넘기기). 준비자 없음 회귀 |
+| AS5c | `CookTargetMode::EditorSource`, `CookRootKind`(EPS7, 22.4절 4) | 뿌리·Hard·bundle 폐포. Soft 안 따라감. 역방향 Build 없음. 에디터 콘텐츠·neverCook 포함(neverCook 에셋을 Hard로 가리키는 뿌리 → 원천은 둘 다 대상, 게임은 오류). EditorOnly 클래스 오류(Hard·인자 뿌리). 원천 디렉터리 인자 `InvalidArgument`. 루트·잠금 이름, `Unset` 거부. 게임 쿠킹 시험 회귀 |
+| AS5d | `EditorAssetSource` 모듈(EPS1–EPS3, EPS6), 원천 프로필·설정(EPS11 — `deviceShaderFormats`·렌더 경로 전체) | 원천 프로필 `shaderFormats`·`renderPaths` 값과 빈 목록 `InvalidArgument`. 판정 helper가 대상 계산 `primary`·EditorOnly 판정과 같음. verified 재사용(SHA 생략·지운 파일과 크기 바뀐 파일은 다시 쿠킹·수 불일치 `InvalidArgument`). `RemoveUnreferenced` Begin 전 `InvalidArgument`. Initialize 거르기(지운 id·바뀐 경로·전이)와 실패 뒤 잠금 해제·재호출, 성공 뒤 재호출 `InvalidArgument`. 기록 병합의 경로 재사용·전이 제외(쓰기가 계속 성공). Begin 뒤 의존이 끊긴 구성원 handle도 Ready, 지운 구성원 handle만 `NotFound`. 닫기 실패 주입 → 고장 상태(`Tick`·`Begin` 실패, `Deliver`는 됨). 깨진 bundle 태그 `PrimaryInfo` `CorruptData`. 에디터 패키지 텍스처를 요청해 mip·`OpenStreamedBulk` sidecar 읽기. 두 번째 실행 쿠킹 0(기록 재사용). 저장 뒤 Discard·재요청이 새 내용. 상주 중 변경 Warning·옛 항목. 지움·이름 바꿈·경로 재사용. 처리기 실패 진단·Error 로그. `Begin` 뒤 클래스가 EditorOnly로 바뀐 뿌리의 handle만 Failed(`NeverCookReferenced`, asset = 그 에셋)·같은 기록의 다른 handle은 Ready, Hard로만 닿은 에셋이 바뀌면 기록 전체 Failed. 색인 낡음 실패. 루트 잠금 Busy. 시작 정리. 기록 머리 불일치 버림. 쿠킹 결과가 같은 원천 프로필·설정으로 `CookPackages`를 직접 부른 결과와 byte가 같음. 장치 backend가 graphics·preview 목록일 때 각각의 원천 프로필, 목록에 없는 장치 `InvalidArgument` |
 | AS5e | `EditorAssetSourceService`·client·EngineAssets 원천 모드·`asset.editor_source`·`CreateEngineAssetManager`(EPS8), listener(EPS11, MAS14) | 버린 단위의 IO를 gate로 붙잡은 채 재요청하면 넘기기 보류(Warning·Failed 없음), gate를 풀면 넘김 성공. `OnPrepared` 칸(packages 폐포·오름차순, 재사용만인 준비도 부름, listener 재진입 `WrongContext`). `OnEntriesChanged` 덮기·remove·같은 항목 없음·client 파괴 때 전부 removed. 복사본 할당 실패 주입이면 그 준비 Failed·로더 표 무변화. 첫 client 뒤 `AddListener` `InvalidArgument`. listener 안 AssetManager `RequestAsset`·원천 `Begin`·`AddListener` `WrongContext`. 남은 listener로 원천 파괴 Fatal(죽음 시험). Engine 둘이 같은 원천으로 각자 로드(이름 pool 각자). 쿠킹은 한 번. 같은 기록을 상주 상태가 다른 두 client가 받음(한쪽은 Warning·옛 항목). 넘기기 전에 한쪽이 놓음. 한쪽에만 낡은 경로. 상주 공용 머티리얼에 기대는 새 메시(Busy 아님). `asset.editor_source` 거짓이면 쿠킹 루트. 종료 순서. client가 남았는데 원천 파괴하면 Fatal(죽음 시험). `Manifest()` backend 머리 |
 | AS5f | 준비 thread(EPS10): 원천 집합을 준비 스레드가 소유하고, 색인은 스냅숏으로 넘긴다(설계는 이 단계 시작 때 이 장에 더한다) | gate로 Game 스레드가 기다리지 않음을 단언, 취소·종료 경합, 고정 seed 퍼징 |
 
@@ -318,3 +396,6 @@ AS5e 뒤 Rocks Studio와 머티리얼 세션(MDS-2 시작)에 알린다(셸 연�
 | 4 | 2026-12-15 | 리뷰 3차(필수 없음) 권장 반영:<br>- 기록은 Pending일 때만 공유한다.<br>- 요청 에셋이 빠지면 같은 항목일 때만 진행한다.<br>- 경로 충돌 처리는 고정점으로 정했다.<br>- Tick 순서·`CookAndDeliver` 우선·Tick 없는 호스트를 적었다.<br>- 역방향 Hard 색인을 두었다. |
 | 5 | 2026-12-15 | SP-AS6 요청(MaterialSystem 16절 MAS14) 반영과 리뷰:<br>- EPS11, listener `OnPrepared`·`OnEntriesChanged`(호출 문맥·후보 packages·`CloseOpened`·재진입·늦은 구독 거부·복사본 원자성 순서).<br>- 원천 프로필은 장치 backend로 줄이고 `renderPaths` 전체.<br>- 22.5 머티리얼 셰이더 행, 장치 변경 한계·방법, AS5d byte 대조를 같은 원천 프로필·설정의 `CookPackages` 결과로 정정, 매니페스트 머리는 원천 프로필.<br>- AS5a 구현 세부: 항목별 할당·소유 표시, tombstone 칸 재사용과 누적 한계, `EntryReplaceState`(Free·Held·Draining — Draining은 넘기기를 미룸), remove 불변식은 표 훑기, 오류 순서, 준비 묶음 계약 위반 Fatal, `AbandonAddEntries`.<br>- MDS-3 전 원천 모드 화면 불가. |
 | 6 | 2026-12-15 | AS5a 구현 리뷰 반영:<br>- 판정용 임시 할당 실패는 그 자리 오류, `Busy` detail, remove null id `InvalidArgument`, `entryInvariantScans`.<br>- `Loader()` 직접 변경 Fatal, sink는 내부 경로(AS5b).<br>- `MakeEditorSourceManifest` 서명과 `HashCookHeader` 공유.<br>- 한계: id 색인·키 byte 누적, 확정 병합 비용.<br>- AS5a 시험 보강. |
+| 7 | 2026-12-15 | AS5b 세부(리뷰 반영 — 요청 에셋 Held면 지금 항목으로 진행·Busy는 경로 충돌만, CookAndDeliver는 client의 Pending 전부, 준비자 Pump 오류는 나머지 단계 진행, Pending 폐포에 Begin이 붙음, Discarding 경계, Estimate는 Begin 안 함·옛 크기 한계, LoadBlocking은 프레임 안일 수 있음, 조회 오류, AS5f 판정 재설계 메모, handle의 Ready = 넘기기 마침, 넘기기 판정은 handle마다):<br>- 준비 시작 조건(상주·Held면 준비 안 함), Preparing 티켓 진행(Ready → 로더 요청, 취소 토큰).<br>- `AssetPrimaryInfo`에 bundle 구성원(색인 bundle 태그), out 인자.<br>- `LoadBlocking` 준비 반복과 진전 없음 Fatal, 준비 대기 계수는 AssetManager snapshot.<br>- `RunWhenReady` 표 밖 id, `AssetManager::FindByPath`·`AssetType`, 준비 기록은 원천 Describe(AS5d). |
+| 8 | 2026-12-15 | AS5c 세부: 원천 모드 요청 조건(`paths` 필수·`existing` null), 인자 뿌리 EditorOnly 오류, `removed`·`excluded` 빔, `CookRootKind` API(기본값 없는 인자, 종류까지 대조하는 `IsHeldFor`). 리뷰 반영: `rootKind` 기본값 `Unset`·거부, `Begin` 뒤 EditorOnly로 바뀐 뿌리의 Failed, 원천 모드는 neverCook·`/Engine/Editor`에 진단 없음, 원천 인자는 에셋 경로뿐(디렉터리 `InvalidArgument`), PrimaryAsset 판정 비용 한계. |
+| 9 | 2026-12-15 | AS5d 세부: 원천 프로필 함수, 판정 helper(`IsCookEditorOnlyType`·`IsCookPrimaryAsset`), 재사용 verified 표지, `RemoveUnreferenced` 공개, 설정 칸, Initialize 순서·기록 파일, 준비 기록 표, 쿠킹 한 번의 순서(뿌리 경로 다시 찾기·Finish 없음·색인 낡음·기록 갱신·연 패키지 닫기), client·`Tick`·`Describe`, 스레드·수명. AS5d1–AS5d3 나눔. 리뷰 반영: 원천은 준비자가 아니고 client가 준비자, 기록 병합·Initialize 거르기(경로 키 겹침·전이 제외), 쿠킹 뿌리는 붙은 handle 에셋 전부(지운 것만 `NotFound`), 3단계 함수 오류 Failed, 닫기 실패 뒤 고장 상태, verified는 SHA만 생략(존재·크기 확인 유지), `PrimaryInfo` 깨진 bundle 태그 `CorruptData`, Initialize 실패 정리·재호출, `Tick` 오류 목록, `OnPrepared` 용어(기록 Cooked), 22.6 한계 넷, 나눔 경계 조정. |

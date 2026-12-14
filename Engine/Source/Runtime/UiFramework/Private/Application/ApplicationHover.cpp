@@ -128,4 +128,25 @@ Result<void> Application::UpdateHover(uint32 user, Element* hit,
 
     return Result<void>::Success();
 }
+
+Result<void> Application::NarrowHoverToCaptor(uint32 user, const Element& captor,
+                                              const SharedPtr<Element>& scope) noexcept {
+    for (const auto& entry : hover_) {
+        if (entry.user != user || entry.path.IsEmpty()) {
+            continue;
+        }
+
+        // 경로는 잎이 먼저다. captor를 품는 가장 깊은 조상까지 올린다(captor가 경로에 없으면 경로
+        // 전체가 나간다 — UE도 지난 경로를 끝까지 돈다).
+        const auto leaf = entry.path[0].Lock();
+        Element* hovered = leaf.Get();
+        while (hovered && !captor.IsWithin(*hovered)) {
+            hovered = hovered->Parent();
+        }
+
+        return UpdateHover(user, hovered, scope);
+    }
+
+    return Result<void>::Success();
+}
 } // namespace rocks::ui

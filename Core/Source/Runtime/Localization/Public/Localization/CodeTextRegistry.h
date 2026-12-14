@@ -6,8 +6,9 @@
 
 // 코드 문구 등록부다(Docs/Design/Localization 4.9절). 코드 문구 키 → 지금 원문(원문 언어)이다.
 // 저장된 CodeLiteral을 읽을 때(Text::CodeLiteral) 이 프로세스가 아직 바꾸지 않은 Loc의 지금 원문을
-// 찾는다. 데이터는 원문 언어 데이터다: 쿠킹한 게임은 원문 언어 catalog(코드 키 → 원문), 개발 중에는
-// 원문 언어 JSON5(7.1절) — 그 파일을 읽어 넘기는 쪽은 LZ3의 catalog 적재다.
+// 찾는다. 데이터는 원문 언어 데이터다: 개발 중에는 원문 언어 JSON5(7.1절)를 호스트 TextService가
+// 읽어 넘긴다(TextCatalog TextService::FillCodeTextRegistry — 7.3절 LZ3h4). 쿠킹한 게임의 원문
+// 언어 catalog(코드 키 → 원문)로 채우기는 이진 catalog 단계(7.6절)다.
 namespace rocks {
 
 // 등록부 항목 하나다. 둘 다 등록하는 동안만 빌린다(등록부가 복사한다).

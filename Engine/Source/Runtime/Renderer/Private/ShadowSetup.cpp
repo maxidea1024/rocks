@@ -12,6 +12,15 @@ namespace {
 // 각기둥·frustum 판정의 계산 오차 여유(cm)다.
 constexpr double CasterSlack = 1.0e-6;
 
+// VoxelSun view 원점을 창 외접구 중심에서 광원 공간 x·y texel 한 변으로 snap한다(36.6e절 BW5e).
+void SnapVoxelSunShadowOrigin(ShadowViewSetup& setup) noexcept {
+    const double step = 2.0 * setup.halfWidth / math::Max(setup.innerResolution, 1u);
+    const double x = math::Floor(Dot(setup.cascade.center, setup.axisX) / step) * step;
+    const double y = math::Floor(Dot(setup.cascade.center, setup.axisY) / step) * step;
+    const double z = Dot(setup.cascade.center, setup.axisZ);
+    setup.origin = setup.axisX * x + setup.axisY * y + setup.axisZ * z;
+}
+
 uint32 MinU(uint32 a, uint32 b) noexcept {
     return a < b ? a : b;
 }
@@ -227,8 +236,70 @@ ShadowViewSetup MakeCascadeShadow(const RenderLightDesc& light, uint32 lightRow,
     return setup;
 }
 
+ShadowViewSetup MakeVoxelSunShadow(const RenderLightDesc& light, uint32 lightRow, uint32 viewIndex,
+                                   uint32 level, const VoxelConeTracingSettings& voxels,
+                                   const Vec3d& camera) noexcept {
+    ShadowViewSetup setup;
+    setup.kind = ShadowViewKind::VoxelSun;
+    setup.lightRow = lightRow;
+    setup.viewIndex = viewIndex;
+    setup.index = level;
+    FillBasis(light, setup);
+    // clipmap 창(VoxelClipmap::Update와 같은 식)이다.
+    const int32 pages = static_cast<int32>(voxels.pagesPerAxis);
+    const double pageSize = VoxelPageSizeOfLevel(voxels, level);
+    const IntVec3 centerPage = VoxelPageOf(voxels, level, camera);
+    const double window = pages * pageSize;
+    const Vec3d windowMin((centerPage.x - pages / 2) * pageSize,
+                          (centerPage.y - pages / 2) * pageSize,
+                          (centerPage.z - pages / 2) * pageSize);
+    setup.cascade.center = windowMin + Vec3d(window, window, window) * 0.5;
+    setup.cascade.radius = window * math::Sqrt(3.0) * 0.5;
+    setup.halfWidth = setup.cascade.radius;
+    setup.depthRange = math::Max(setup.cascade.radius, ShadowMinDepthRange);
+    const double texels =
+        2.0 * setup.cascade.radius / VoxelSizeOfLevel(voxels, level) * VoxelSunTexelsPerVoxel;
+    const uint32 tile = CeilPowerOfTwo(static_cast<uint64>(math::Ceil(texels)) + 2 * ShadowBorder);
+    setup.tileResolution = tile;
+    setup.innerResolution = tile - 2 * ShadowBorder;
+    setup.fadeAlpha = 1.0f;
+    SnapVoxelSunShadowOrigin(setup);
+    return setup;
+}
+
+VoxelSunLevel MakeVoxelSunLevel(const ShadowViewSetup& setup,
+                                const Vec3d& cameraLocation) noexcept {
+    VoxelSunLevel level;
+    if (!setup.placed || setup.innerResolution == 0) {
+        return level;
+    }
+
+    // 타일 clip x·y(±1 = 타일 전체)를 안쪽 영역 ±1로 늘린다(행 벡터 — 열 0·1이 clip x·y다).
+    level.toClip = TranslatedWorldToShadowClip(setup, cameraLocation);
+    const double scale = 1.0 / TileScale(setup);
+    for (int32 row = 0; row < 4; ++row) {
+        level.toClip.At(row, 0) *= scale;
+        level.toClip.At(row, 1) *= scale;
+    }
+
+    level.innerX = setup.atlasX + ShadowBorder;
+    level.innerY = setup.atlasY + ShadowBorder;
+    level.resolution = setup.innerResolution;
+    level.texelSize = 2.0 * setup.halfWidth / setup.innerResolution;
+    return level;
+}
+
 void ApplyShadowResolution(const RenderLightDesc& light, const ShadowSettings& settings,
                            ShadowViewSetup& setup) noexcept {
+    // VoxelSun은 저장 깊이 bias가 없다(수신 쪽 법선 offset — 36.6e절 BW5e).
+    if (setup.kind == ShadowViewKind::VoxelSun) {
+        SnapVoxelSunShadowOrigin(setup);
+        setup.depthBias = 0.0f;
+        setup.slopeBias = 0.0f;
+        setup.maxSlopeBias = settings.maxSlopeScaleDepthBias;
+        return;
+    }
+
     if (setup.kind != ShadowViewKind::Cascade) {
         LocalBias(light, settings, setup);
         return;
@@ -381,7 +452,7 @@ Vector4<double> ShadowClipOf(const ShadowViewSetup& setup, const Vec3d& worldPoi
     const double y = Dot(local, setup.axisY);
     const double z = Dot(local, setup.axisZ);
     const double scale = TileScale(setup);
-    if (setup.kind == ShadowViewKind::Cascade) {
+    if (IsOrthographicShadow(setup.kind)) {
         return Vector4<double>(scale * x / setup.halfWidth, scale * y / setup.halfWidth,
                                (z + setup.depthRange) / (2.0 * setup.depthRange), 1.0);
     }
@@ -399,7 +470,7 @@ Mat4d TranslatedWorldToShadowClip(const ShadowViewSetup& setup,
     const double scale = TileScale(setup);
     Vec3d a[4];
     double b[4];
-    if (setup.kind == ShadowViewKind::Cascade) {
+    if (IsOrthographicShadow(setup.kind)) {
         a[0] = setup.axisX * (scale / setup.halfWidth);
         a[1] = setup.axisY * (scale / setup.halfWidth);
         a[2] = setup.axisZ * (1.0 / (2.0 * setup.depthRange));
@@ -428,7 +499,7 @@ Mat4d TranslatedWorldToShadowClip(const ShadowViewSetup& setup,
 }
 
 double ShadowLinearDepth(const ShadowViewSetup& setup, const Vector4<double>& clip) noexcept {
-    if (setup.kind == ShadowViewKind::Cascade) {
+    if (IsOrthographicShadow(setup.kind)) {
         return clip.z;
     }
 
@@ -443,7 +514,7 @@ bool ShadowCasterOverlaps(const ShadowViewSetup& setup, const Vec3d& center,
     const double z = Dot(local, setup.axisZ);
     const double slack = radius + CasterSlack;
     const double scale = TileScale(setup);
-    if (setup.kind == ShadowViewKind::Cascade) {
+    if (IsOrthographicShadow(setup.kind)) {
         // 타일 전체(border 포함)가 덮는 반폭 R/scale, 광원 쪽(−Z)은 무한하다.
         const double half = setup.halfWidth / scale;
         return math::Abs(x) <= half + slack && math::Abs(y) <= half + slack &&
@@ -465,7 +536,7 @@ double ShadowTransitionScale(const ShadowViewSetup& setup, const RenderLightDesc
     // UE FProjectedShadowInfo::ComputeTransitionSize(ShadowRendering.cpp:2059–).
     constexpr double MinTransitionSize = 0.00001;
     double size;
-    if (setup.kind == ShadowViewKind::Cascade) {
+    if (IsOrthographicShadow(setup.kind)) {
         size = settings.csmDepthBias / (2.0 * setup.depthRange);
         size *= setup.cascade.radius / math::Max<double>(setup.innerResolution, 1.0);
         size *= light.shadowBias;
@@ -480,7 +551,7 @@ double ShadowTransitionScale(const ShadowViewSetup& setup, const RenderLightDesc
 float ShadowReceiverDepthBias(const ShadowViewSetup& setup,
                               const ShadowSettings& settings) noexcept {
     float bias = setup.slopeBias;
-    if (setup.kind == ShadowViewKind::Cascade) {
+    if (IsOrthographicShadow(setup.kind)) {
         bias = settings.csmReceiverBias;
     } else if (setup.kind == ShadowViewKind::Spot) {
         bias = settings.spotReceiverBias;

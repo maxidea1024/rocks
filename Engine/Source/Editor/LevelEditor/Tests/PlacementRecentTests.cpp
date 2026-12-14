@@ -5,7 +5,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <TestSupport/Test.h>
 
-// 최근 배치 목록 시험이다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md 36.3절 15 PA2b): 앞에
+// 최근 배치 목록 시험이다(Docs/Design/RocksStrata 36.3절 15 PA2b): 앞에
 // 넣기, 겹치는 이름은 앞으로 옮김(ASCII 대소문자 무시), 상한 20에서 끝 버림, 빈 이름 거부, Assign의
 // 빈 이름·겹침 빼기와 상한 자르기.
 namespace placement_recent_tests_file {

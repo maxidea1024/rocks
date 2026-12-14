@@ -231,7 +231,12 @@ void AssetBrowserView::FillMenuSection(AssetBrowserMenuSection section,
         menu.AddEntry(ShowInFolderMenuText,
                       {.execute = Delegate<void()>::CreateLambda([self, key]() noexcept {
                            const uint64 keys[] = {key};
-                           self->ShowInFolder(keys);
+                           if (auto shown = self->ShowInFolder(keys); !shown) {
+                               Log::Warning(LogAssetBrowser,
+                                            "The Asset Browser could not show item {Key} in its "
+                                            "folder ({Error})",
+                                            key, ErrorCodeName(shown.Error()));
+                           }
                        })});
         menu.AddEntry(AssetBrowserCopyPathText,
                       {.execute = Delegate<void()>::CreateLambda(

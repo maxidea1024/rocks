@@ -5669,6 +5669,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::WeakMixedHolder::mixed",
+      "id": "b2f4a20cf3e843288cf7f638656fdfdd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WeakMixedLink::keep",
+      "id": "247648837b4a494bb19c132c1865ed1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WeakMixedLink::watch",
+      "id": "2201411f8f2d41349afc74d218e98840",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::WeakNestHolder::boxed",
       "id": "9bf0645eb3ad411ba59bfcec5ad42ec1",
       "aliases": [],
@@ -8333,6 +8354,20 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::WeakLinkGroup",
       "id": "f1b9e9e4afe24917b82f92f56e40caa2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::WeakMixedHolder",
+      "id": "fcc9ea71593842828dfaa66732a9f225",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::WeakMixedLink",
+      "id": "510ca21ff2954a3ebad57d4bb65087e6",
       "aliases": [],
       "retired": false
     },

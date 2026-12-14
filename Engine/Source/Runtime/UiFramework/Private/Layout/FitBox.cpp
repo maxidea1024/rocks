@@ -146,6 +146,7 @@ Vec2 FitBox::ComputeDesiredSize(float scale) const noexcept {
 
     const Vec2 desired = child->GetDesiredSize();
     const Vec2 factor = DesiredFactor(scale);
+    measuredFactor_ = factor;
     return {desired.x * factor.x, desired.y * factor.y};
 }
 
@@ -165,13 +166,10 @@ Result<void> FitBox::Arrange(const Geometry& geometry) noexcept {
     const float parentScale = MeasuredLayoutScale();
     const double inherited = ignoreInheritedScale_ && parentScale > 0 ? parentScale : 1.0;
     Vec2 local = child->GetDesiredSize();
-    if (parentScale > 0) {
-        // 원하는 크기에 곱했던 배율을 되돌려 자연 크기로 맞춘다(DesiredFactor).
-        const Vec2 measured = DesiredFactor(parentScale);
-        if (measured.x > 0 && measured.y > 0) {
-            const Vec2 desired = GetDesiredSize();
-            local = {desired.x / measured.x, desired.y / measured.y};
-        }
+    // 마지막 측정이 원하는 크기에 곱한 배율을 되돌려 자연 크기로 맞춘다(DesiredFactor).
+    if (measuredFactor_.x > 0 && measuredFactor_.y > 0) {
+        const Vec2 desired = GetDesiredSize();
+        local = {desired.x / measuredFactor_.x, desired.y / measuredFactor_.y};
     }
 
     // User 배율에는 방향 제한을 쓰지 않는다(UE SScaleBox::ComputeContentScale UserSpecified).

@@ -69,6 +69,8 @@ PointerReply ParityProbe::Respond(ParityEvent event, uint32 handled, ParityPhase
     reply.handled = isHandled;
     reply.capture =
         isHandled && phase == ParityPhase::Bubble && (desc_.probe.captures & EventBit(event)) != 0;
+    reply.releaseCapture =
+        isHandled && phase == ParityPhase::Bubble && (desc_.probe.releases & EventBit(event)) != 0;
     return reply;
 }
 
@@ -110,6 +112,29 @@ void ParityProbe::OnFocusReceived(uint32 user) noexcept {
 void ParityProbe::OnFocusLost(uint32 user) noexcept {
     Element::OnFocusLost(user);
     recorder_.Add(index_, ParityEvent::FocusLost, ParityPhase::Direct, ParityResult::None);
+}
+
+bool ParityProbe::OnPreviewKeyDown(uint32, const input::InputEvent&) noexcept {
+    return Respond(ParityEvent::KeyDown, desc_.probe.previewHandles, ParityPhase::Preview).handled;
+}
+
+KeyReply ParityProbe::OnKeyEvent(const KeyEvent& key) noexcept {
+    if (key.input.type == input::InputEventType::KeyUp) {
+        return KeyReply::FromHandled(
+            Respond(ParityEvent::KeyUp, desc_.probe.handles, ParityPhase::Bubble).handled);
+    }
+
+    if ((desc_.probe.handles & EventBit(ParityEvent::KeyDown)) != 0) {
+        return KeyReply::FromHandled(
+            Respond(ParityEvent::KeyDown, desc_.probe.handles, ParityPhase::Bubble).handled);
+    }
+
+    // 처리하지 않는 키는 Element 기본 동작을 따른다. 초점 받을 수 있는 요소는 navigation 키를
+    // navigation 응답으로 바꾼다(UE 덤프 SParityProbe와 같다 — 47.3절).
+    const KeyReply reply = Element::OnKeyEvent(key);
+    recorder_.Add(index_, ParityEvent::KeyDown, ParityPhase::Bubble,
+                  reply.IsHandled() ? ParityResult::Handled : ParityResult::Unhandled);
+    return reply;
 }
 
 } // namespace rocks::ui::ue_parity

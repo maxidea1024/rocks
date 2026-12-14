@@ -8948,6 +8948,27 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                 !info.radianceAtlas.IsNull() && radiance &&
                 voxel.radiance.TryResize(resolution * resolution * resolution * 8) &&
                 device.ReadTexture(radiance.Value(), 0, 0, voxel.radiance.View()).IsOk();
+            // 6방향 텍스처(36.6d절 BW5d — 방향 run만)다.
+            if (out.voxelSettings.directional) {
+                const render::RenderHandle directionalHandles[2] = {info.directionalOdd,
+                                                                    info.directionalEven};
+                Array<uint8>* const directionalBytes[2] = {&voxel.directionalOdd,
+                                                           &voxel.directionalEven};
+                bool directionalRead = true;
+                for (uint32 parity = 0; directionalRead && parity < 2; ++parity) {
+                    const graphics::TextureDesc desc =
+                        render::VoxelDirectionalDesc(out.voxelSettings, parity == 0);
+                    auto texture = handles.Texture(directionalHandles[parity]);
+                    directionalRead =
+                        !directionalHandles[parity].IsNull() && texture &&
+                        directionalBytes[parity]->TryResize(static_cast<usize>(desc.width) *
+                                                            desc.height * desc.depth * 8) &&
+                        device.ReadTexture(texture.Value(), 0, 0, directionalBytes[parity]->View())
+                            .IsOk();
+                }
+
+                Check(directionalRead, "scene V directional textures read back");
+            }
             voxel.lights.Clear();
             if (const render::RenderScene* lit = renderer.FindScene(sceneId)) {
                 const render::RenderLightTable& table = lit->Lights();
@@ -13786,7 +13807,21 @@ RunVoxelConeTracingScene(const char* name, graphics::Device& device, Allocator& 
                          Span<const SceneInstance>(ContactShadowTranslucentInstances,
                                                    ContactShadowTranslucentBackgroundCount),
                          false, false, removals, *reflections);
-    CheckVoxelSpecularScene(name, *reflections, *run, &Check);
+    CheckVoxelSpecularScene(name, *reflections, run.Get(), &Check);
+    // 6방향 run(36.6d절 BW5d — 모드 2, directional 켬): 방향 atlas가 CPU 축소와, 화면
+    // AO·irradiance· 반사가 방향 규칙 CPU 추적과 맞는다(전파는 무방향).
+    UniquePtr<ShadingModelSceneReadback> directionalRun = NewSceneReadback(allocator);
+    directionalRun->kind = ShadingModelSceneKind::VoxelConeTracing;
+    directionalRun->voxelSettings = reflections->voxelSettings;
+    directionalRun->voxelSettings.directional = true;
+    RunShadingModelScene(device, allocator, handles, engineShaders, projectShaders, slots, content,
+                         cube,
+                         Span<const SceneInstance>(ContactShadowTranslucentInstances,
+                                                   ContactShadowTranslucentBackgroundCount),
+                         false, false, removals, *directionalRun);
+    CheckVoxelDirectionalAtlas(name, *directionalRun, &Check);
+    CheckVoxelConeTracingScene(name, *directionalRun, &Check);
+    CheckVoxelSpecularScene(name, *directionalRun, nullptr, &Check);
     // 반투명 GI 볼륨(36.4e절 VC7a): 장면 T 반투명 판(카메라를 보는 Additive 세로 판)을 더한 모드 1
     // run을 볼륨 켬·끔으로 그린다.
     if (content.materials[static_cast<uint32>(TestMaterial::TranslucentContactOff)] == nullptr) {

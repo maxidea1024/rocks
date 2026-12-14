@@ -5,7 +5,7 @@
 
 namespace rocks {
 
-// 영역 Actor의 추상 기반이다(UE AVolume — Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md 36.3절
+// 영역 Actor의 추상 기반이다(UE AVolume — Docs/Design/RocksStrata 36.3절
 // 14). 배치 목록의 Volumes 분류가 이 파생을 모은다(UE PlacementModeModule의 IsChildOf(AVolume)).
 // UE AVolume은 ABrush(BSP brush 모양) 파생이지만 Rocks에는 brush가 없어 Actor를 바로 상속하고,
 // 영역 모양은 각 볼륨의 선언 Component가 맡는다(PhysicsVolume·NavMeshBoundsVolume·

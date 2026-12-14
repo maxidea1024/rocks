@@ -317,7 +317,10 @@ public:
                 uint32 slots = 0;
                 const bool bufferField = IsBuffer(fieldType);
                 const bool known = Slots(fieldType, slots);
-                const uint32 bank = bufferField ? 2 : known ? 0 : 1; // 모르는 타입은 Ref로 본다
+                // 객체와 그 `T?`는 Ref bank다. 모르는 타입도 Ref로 본다.
+                const uint32 bank = bufferField                                    ? 2
+                                    : known && fieldType.shape != RunShape::Object ? 0
+                                                                                   : 1;
                 slots = known ? slots : 1;
                 if (pass == 0) {
                     groups[bank] += slots;
@@ -1155,6 +1158,8 @@ struct RunCode {
 
 // `fields`가 읽는 클래스 사슬 상한이다(VmSession 기반 깊이와 같다).
 constexpr uint32 RunMaxChain = 64;
+// `remap` 지시 한 줄의 교체 쌍 상한이다.
+constexpr usize RunMaxRemaps = 8;
 
 // reload한 revision 하나다(SparksReload K9): 컴파일 결과와 `.sparkc` 왕복 bytecode·링크.
 struct RunRevision {
@@ -1797,6 +1802,16 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
             }
         }
     } guard{execution, buffers};
+    // `save #n`가 담은 값(R3 재생성 — ScriptRuntime 28장 32.40절 c4-D2)은 `restore`가 쓰고 놓는다.
+    // 어느 출구에서도 놓는다(누수 검사 전에).
+    VmSavedValues saved(allocator);
+    struct SavedGuard {
+        VmSession& session;
+        VmSavedValues& saved;
+        ~SavedGuard() noexcept {
+            session.ReleaseSavedValues(saved);
+        }
+    } savedGuard{session, saved};
     usize offset = 0;
     usize lineNumber = 0;
     while (offset < input.run.ByteCount()) {
@@ -1825,7 +1840,8 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
             line.StartsWith("spawns ") || line.StartsWith("load ") || line.StartsWith("apply ") ||
             line == "endframe" || line.StartsWith("endframe ") || line == "close" ||
             line.StartsWith("close ") || line.StartsWith("reload ") || line == "refs" ||
-            line.StartsWith("refs ")) {
+            line.StartsWith("refs ") || line.StartsWith("remap ") || line.StartsWith("save ") ||
+            line.StartsWith("restore ")) {
             usize arrowAt = line.ByteCount();
             for (usize index = 0; index + RunArrow.ByteCount() <= line.ByteCount(); ++index) {
                 if (StringView(line.Data() + index, RunArrow.ByteCount()) == RunArrow) {
@@ -1930,6 +1946,65 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                     actual.Append(index == 0 ? "" : " ");
                     host.FormatHandle(actual, seen[index]);
                 }
+            } else if (verb == "remap") {
+                // `remap #a=#b [#c=#d ...]`(ScriptRuntime 28장 32.34절 EI6c2b — session 객체 교체):
+                // `ok (values N, connections N, waits N, items N)` 또는 `error <코드>`다. 없는
+                // 번호의 객체는 만든다(`#0`은 null).
+                actual.Append(directive).Append(RunArrow);
+                VmObjectRemap pairs[RunMaxRemaps];
+                usize count = 0;
+                const StringView list = RunValues::Trim(
+                    StringView(directive.Data() + first, directive.ByteCount() - first));
+                usize at = 0;
+                while (at < list.ByteCount()) {
+                    usize end = at;
+                    while (end < list.ByteCount() && list.Data()[end] != ' ') {
+                        ++end;
+                    }
+
+                    const StringView pair(list.Data() + at, end - at);
+                    at = end + 1;
+                    if (pair.IsEmpty()) {
+                        continue;
+                    }
+
+                    usize equals = 0;
+                    while (equals < pair.ByteCount() && pair.Data()[equals] != '=') {
+                        ++equals;
+                    }
+
+                    const StringView left(pair.Data(), equals);
+                    const StringView right =
+                        equals < pair.ByteCount()
+                            ? StringView(pair.Data() + equals + 1, pair.ByteCount() - equals - 1)
+                            : StringView();
+                    if (count == RunMaxRemaps || !left.StartsWith("#") || !right.StartsWith("#")) {
+                        return bad("'remap' takes up to 8 pairs '#a=#b'");
+                    }
+
+                    auto from = TryParseUInt32(StringView(left.Data() + 1, left.ByteCount() - 1));
+                    auto to = TryParseUInt32(StringView(right.Data() + 1, right.ByteCount() - 1));
+                    if (!from || !to) {
+                        return bad("'remap' takes object numbers");
+                    }
+
+                    pairs[count].from =
+                        from.Value() == 0 ? 0 : host.ObjectArgument(from.Value(), "Object");
+                    pairs[count].to =
+                        to.Value() == 0 ? 0 : host.ObjectArgument(to.Value(), "Object");
+                    ++count;
+                }
+
+                VmRemapReport report;
+                auto remapped =
+                    session.RemapObjects(Span<const VmObjectRemap>(pairs, count), report);
+                if (remapped) {
+                    actual.AppendFormat("ok (values {}, connections {}, waits {}, items {})",
+                                        report.values, report.connections, report.waits,
+                                        report.items);
+                } else {
+                    actual.AppendFormat("error {}", ErrorCodeName(remapped.Error()));
+                }
             } else if (verb == "apply" || verb == "endframe" || verb == "close") {
                 // 지연 적용·프레임 끝 정리·session 종료(SparksRuntime 2.6절 — LC6d2). 돌린 수명
                 // hook은 `  hook #n <종류> -> 결과` 줄이다.
@@ -1949,12 +2024,58 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
 
                 delivered = verb != "close";
             } else if (verb == "reload") {
-                // `reload <버전> [keep|cancel]`(SparksReload K9): 사례 옆 `<사례>.<버전>.spark`를
-                // 같은 설정으로 컴파일·링크하고 PlanReload·ApplyReload한다(기본 cancel — Tryout).
-                // 다시 부른 Start는 `  hook` 줄이다.
+                // `reload <버전> [keep|cancel] [leaving|stay #n …]`(SparksReload K9): 사례 옆
+                // `<사례>.<버전>.spark`를 같은 설정으로 컴파일·링크하고 PlanReload·ApplyReload한다
+                // (기본 cancel — Tryout). 다시 부른 Start는 `  hook` 줄이다. `leaving`은 그
+                // instance를 떠날 것으로 계획하고 적용 전에 뗀다(R3 재생성 — ScriptRuntime 28장
+                // 32.40절 c4-D3), `stay`는 떼지 않고 적용한다(계약 위반 — 적용 거부).
                 actual.Append(directive).Append(RunArrow);
-                if (!rest.IsEmpty() && rest != "keep" && rest != "cancel") {
+                StringView policy = rest;
+                StringView leavingList;
+                bool detachLeaving = true;
+                for (usize at = 0; at + 1 < rest.ByteCount(); ++at) {
+                    const StringView tail(rest.Data() + at, rest.ByteCount() - at);
+                    if ((at == 0 || rest.Data()[at - 1] == ' ') &&
+                        (tail.StartsWith("leaving ") || tail.StartsWith("stay "))) {
+                        detachLeaving = tail.StartsWith("leaving ");
+                        policy = RunValues::Trim(StringView(rest.Data(), at));
+                        const usize skip = detachLeaving ? 8 : 5;
+                        leavingList = RunValues::Trim(
+                            StringView(tail.Data() + skip, tail.ByteCount() - skip));
+                        break;
+                    }
+                }
+
+                if (!policy.IsEmpty() && policy != "keep" && policy != "cancel") {
                     return bad("'reload' takes 'keep' or 'cancel' after the version");
+                }
+
+                uint32 leaving[RunMaxRemaps] = {};
+                usize leavingCount = 0;
+                for (usize at = 0; at < leavingList.ByteCount();) {
+                    usize end = at;
+                    while (end < leavingList.ByteCount() && leavingList.Data()[end] != ' ') {
+                        ++end;
+                    }
+
+                    const StringView token(leavingList.Data() + at, end - at);
+                    at = end + 1;
+                    if (token.IsEmpty()) {
+                        continue;
+                    }
+
+                    auto object =
+                        token.StartsWith("#")
+                            ? TryParseUInt32(StringView(token.Data() + 1, token.ByteCount() - 1))
+                            : Result<uint32>::Failure(ErrorCode::InvalidArgument);
+                    const uint64 handle =
+                        object ? host.ObjectArgument(object.Value(), StringView()) : 0;
+                    const uint32 instance = handle == 0 ? NoBytecodeIndex : session.Find(handle);
+                    if (leavingCount == RunMaxRemaps || instance == NoBytecodeIndex) {
+                        return bad("'leaving' takes up to 8 objects '#n' with instances");
+                    }
+
+                    leaving[leavingCount++] = instance;
                 }
 
                 // 묶음 쌍과 적용 뒤 실행 단위 표(파일 사례는 쌍 하나 — 폴더 사례는 SparksReload 6절
@@ -2084,10 +2205,10 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                 VmReloadPlan plan(allocator);
                 StringBuilder<MessageInlineBytes> reason(allocator);
                 const uint64 planning = platform::MonotonicNanoseconds();
-                auto planned = session.PlanReload(pairs.View(),
-                                                  rest == "keep" ? VmReloadExecutions::Keep
-                                                                 : VmReloadExecutions::Cancel,
-                                                  plan, reason);
+                auto planned = session.PlanReload(
+                    pairs.View(),
+                    policy == "keep" ? VmReloadExecutions::Keep : VmReloadExecutions::Cancel, plan,
+                    reason, {}, Span<const uint32>(leaving, leavingCount));
                 if (!planned) {
                     if (planned.Error() != ErrorCode::InvalidArgument) {
                         return Result<void>::Failure(planned.Error());
@@ -2104,6 +2225,18 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                     const bool injected = ++reloadsSeen == injection.reload;
                     if (injected && !injection.gate) {
                         session.InjectReloadRollback();
+                    }
+
+                    // 떠날 instance를 적용 전에 뗀다(`leaving` — 재생성 host가 옛 instance를
+                    // 끝낸다). 뗀 뒤의 session이 대조 기준이다.
+                    for (usize at = 0; detachLeaving && at < leavingCount; ++at) {
+                        if (auto detached = session.Detach(leaving[at]); !detached) {
+                            return Result<void>::Failure(detached.Error());
+                        }
+                    }
+
+                    if (detachLeaving && leavingCount != 0 && !SnapshotSession(session, before)) {
+                        return Result<void>::Failure(ErrorCode::OutOfMemory);
                     }
 
                     // 모든 적용은 진행 문을 지난다(통과면 확정 앞에서 한 번 — b5-D2).
@@ -2435,6 +2568,28 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                         }
 
                         actual.Append("ok");
+                    } else if (verb == "save") {
+                        // 쓴 필드 값을 담는다(R3 재생성 — 32.40절 c4-D2): `ok (fields N, held N)`.
+                        if (auto kept = session.SaveInstanceValues(instance, saved); !kept) {
+                            actual.AppendFormat("error {}", ErrorCodeName(kept.Error()));
+                        } else {
+                            actual.AppendFormat("ok (fields {}, held {})", saved.fields.Size(),
+                                                saved.held);
+                        }
+                    } else if (verb == "restore") {
+                        // 담은 값을 쓰고 놓는다: `ok (moved N, converted N, lost N, held N,
+                        // unmatched N)`.
+                        VmRestoreReport restored;
+                        auto written = session.RestoreInstanceValues(instance, saved, restored);
+                        session.ReleaseSavedValues(saved);
+                        if (!written) {
+                            actual.AppendFormat("error {}", ErrorCodeName(written.Error()));
+                        } else {
+                            actual.AppendFormat(
+                                "ok (moved {}, converted {}, lost {}, held {}, unmatched {})",
+                                restored.moved, restored.converted, restored.lost, restored.held,
+                                restored.unmatched);
+                        }
                     } else if (verb == "fields") {
                         // 기반 사슬(기반 먼저 — 다른 모듈 기반 포함)의 필드: `Class(Field: 값, …)`.
                         // 각 클래스는 그 실행 단위의 bytecode·심볼로 읽는다(LC7c2a).

@@ -47,15 +47,22 @@ struct HostTextServiceDesc {
     // 감시와 재게시").
     // 프레임마다 설정을 sync하지 않는 호스트(UiDemo)는 비워 둔다. 서비스보다 오래 살아야 한다.
     config::ConfigContext* config = nullptr;
+    // 원문 언어 파일로 코드 문구 등록부를 채울지다(TextService::FillCodeTextRegistry — Docs/Design/
+    // Localization 7.3절 "코드 문구 등록부 채우기"). 소유 서비스는 프로세스에 하나이고 게임 문구의
+    // 원문이 있어야 하므로 프로젝트 루트를 가진 서비스가 채운다. Strata는 게임 미리보기 서비스가
+    // 채우고 에디터 UI 서비스(엔진 루트만)는 거짓으로 둔다.
+    bool fillsCodeTextRegistry = true;
 };
 
 // 루트(엔진, 그다음 프로젝트의 LocalizationContentPath — 폴더가 없어도 된다)로 TextService를
-// 만들고 Ui 역할이면 ApplyStartupCulture로 처음 언어를 고른다(명령줄 → 설정 → OS → 원문).
-// GamePreview 역할은 원문 언어 그대로 돌려준다. 게임 스레드에서 부른다.
+// 만들고, fillsCodeTextRegistry면 감시를 연 뒤 코드 문구 등록부를 채우고(원문 파일 문제는 Error
+// 로그만 남기고 계속한다), Ui 역할이면 ApplyStartupCulture로 처음 언어를 고른다(명령줄 → 설정 →
+// OS → 원문). GamePreview 역할은 원문 언어 그대로 돌려준다. 게임 스레드에서 부른다.
 //
 // 오류(모두 Error 로그를 남긴다 — 호스트는 다시 남기지 않고 시작 실패로 끝낸다): 루트 경로를
 // 만들 수 없음(할당 실패 — 기본 문구 allocator면 Fatal), TextService::Create의 오류,
-// FollowCultureSetting의 오류(구독 할당 실패),
+// FollowCultureSetting의 오류(구독 할당 실패), 등록부를 다른 서비스가 소유 중
+// AlreadyRegistered(호스트 구성 오류 — fillsCodeTextRegistry인 서비스 둘),
 // ApplyStartupCulture의 오류(명령줄 값을 쓸 수 없음, catalog 문제).
 //
 // 사용 예(엔진 부트 — 설정·로그 뒤, 시작 화면 전):

@@ -18,6 +18,7 @@
 #include <World/EntityRef.h>
 #include <World/Level.h>
 #include <World/ActorNoise.h>
+#include <World/ActorRegeneration.h>
 #include <World/ActorPlayObserver.h>
 #include <World/Physics/ExternalPhysicsNotice.h>
 #include <World/Subsystem.h>
@@ -737,6 +738,46 @@ public:
     // 파괴는 요청한 순서대로 정리한다(안전 지점·EndPlay — EndPlay는 남은 Actor를 대기 뒤에
     // 붙인다. 21.3절 전환 정리가 이 순서에 기댄다).
     Result<void> DestroyActor(ObjectHandle actor) noexcept;
+
+    // --- Actor 재생성(hot reload R3 — Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.38절) ---
+    //
+    // 스크립트 클래스 모양이 바뀐 reload가 옛 instance를 새 revision의 새 Actor로 바꾸는 World
+    // 도우미다(UE FActorReplacementHelper 대응). 순서: 묶음의 Actor마다 Capture → 묶음 전체
+    // EndActorsForRegeneration → Actor마다 SpawnActorForRegeneration → 새 Actor마다
+    // RestoreActorRegeneration → 참조 교체 → FinishSpawning. 소유 스레드 전용이다.
+
+    // actor의 재생성 기록을 record에 채운다(읽기 — 아무것도 바꾸지 않는다). 기록은 타입·level·
+    // Entity Guid·owner·instigator·켜짐, root의 상대 transform과 부모(다른 Actor의 component)·
+    // socket·자리, 그리고 이 Actor의 component에 붙은 다른 Actor의 component다. 오류: 이 World의
+    // Actor가 아니면 StaleHandle, 파괴 대기면 Destroyed, FinishSpawning 전이면 InvalidArgument,
+    // 할당 실패 OutOfMemory(record는 비워진다).
+    Result<void> CaptureActorRegeneration(ObjectHandle actor,
+                                          ActorRegenerationRecord& record) noexcept;
+
+    // actors를 지금 끝낸다(프레임 끝 정리와 같은 hook 순서 — EndPlay 관찰·프레임워크 EndPlay·
+    // Disable·Destroy hook, 이유 Destroyed). 다른 Actor의 component가 붙은 자식은 먼저 월드
+    // transform을 지키며 뗀다(KeepWorld). 끝나면 Entity 색인에서 빠져 같은 Entity Guid로 새 Actor를
+    // 만들 수 있다. hook이 낸 다른 파괴 요청은 프레임 끝 정리로 남는다.
+    // 오류: Tick·hook 안이면 Busy, 목록에 이 World의 Actor가 아닌 것(StaleHandle)이나 파괴 대기인
+    // 것(Destroyed)이 있으면 그 오류다 — 둘 다 아무것도 바꾸지 않는다(먼저 모두 검사한다).
+    Result<void> EndActorsForRegeneration(Span<const ObjectHandle> actors) noexcept;
+
+    // record의 level·Entity Guid로 type의 새 Actor를 지연 생성한다(Constructed — hook 없음).
+    // owner·instigator·transform·부착은 같이 재생성되는 Actor가 아직 없을 수 있어
+    // RestoreActorRegeneration이 맡는다. 오류는 SpawnActorDeferred와 같다(옛 Actor를 끝내지
+    // 않았으면 Entity가 겹쳐 AlreadyExists).
+    Result<ObjectHandle> SpawnActorForRegeneration(TypeId type,
+                                                   const ActorRegenerationRecord& record) noexcept;
+
+    // Constructed인 새 Actor actor에 record를 되쓴다. remap(user, old)은 같은 재생성 묶음의 옛 →
+    // 새 객체(Actor·component)를 돌려준다(묶음 밖이면 old 그대로). owner·instigator를 옮겨 쓰고,
+    // 꺼져 있었으면 끄고, 새 root를 옮긴 부모(없으면 뗀 채)에 기록한 socket·상대 transform·자리로
+    // 붙인다. 자식 항목은 자식이 묶음 안이면 건너뛰고(그 Actor의 기록이 맡는다), 아니면 옮긴 옛
+    // 부모 component(묶음에 없으면 새 root, 새 root도 없으면 Warning 뒤 뗀 채)에 다시 붙인다. 오류:
+    // Constructed가 아니면 InvalidArgument, 그 밖에는 각 연산의 오류다(그때까지 쓴 것은 남는다 —
+    // 호출자가 새 Actor를 끝내 되돌린다).
+    Result<void> RestoreActorRegeneration(ObjectHandle actor, const ActorRegenerationRecord& record,
+                                          ActorRegenerationRemap remap, void* user) noexcept;
 
     // 되살릴 수 있게 파괴를 요청한다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.7절 —
     // 에디터 삭제의 undo). 요청 때 CollectSubtree(actor) 목록을 빈 hold에 등록하고, 정리 단계의

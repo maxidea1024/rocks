@@ -10,7 +10,10 @@
 #include <Core/Text/Json.h>
 #include <Core/Text/StringBuilder.h>
 #include <Localization/CodeTextId.h>
+#include <Localization/Loc.h>
+#include <Localization/TextKey.h>
 #include <Platform/Atomics.h>
+#include <Platform/Memory.h>
 
 namespace rocks {
 
@@ -170,7 +173,18 @@ public:
             return listed;
         }
 
+        if (sourceFolder) {
+            sourceFiles_ += paths.Size();
+        }
+
         for (String& path : paths) {
+            const StringView stem = CatalogFileStem(path.View());
+            // 예약 파일은 대소문자를 가리지 않는다(그런 파일 시스템에서 같은 파일이다).
+            if (!sourceFolder && (EqualsIgnoringAsciiCase(stem, TextCatalogRetiredStem) ||
+                                  EqualsIgnoringAsciiCase(stem, TextCatalogWaiversStem))) {
+                continue;
+            }
+
             if (auto read = ReadFile(Move(path), folder, sourceFolder); !read) {
                 return read;
             }
@@ -226,6 +240,81 @@ public:
             if (auto pushed = sourceOrder_.TryPushBack(index); !pushed) {
                 return pushed;
             }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 읽은 원문 언어 파일 수다(ReadFolder의 sourceFolder 읽기 — 거부한 파일 포함).
+    usize SourceFileCount() const noexcept {
+        return sourceFiles_;
+    }
+
+    // 원문 항목이 코드 문구 등록부(SetCodeTextRegistry — Loc 원문과 같은 규칙)에 들어갈 수 없는
+    // 까닭이다. 들어갈 수 있으면 빈 값이다.
+    static StringView CodeTextProblem(StringView key, StringView source) noexcept {
+        if (!IsValidTextKey(key)) {
+            return "the key is not a valid code text key";
+        }
+
+        if (source.IsEmpty()) {
+            return "the source text is empty";
+        }
+
+        if (source.ByteCount() > MaxTextLiteralBytes) {
+            return "the source text is longer than the code text limit";
+        }
+
+        if (platform::FindByte(source.Data(), '\0', source.ByteCount()) != nullptr) {
+            return "the source text contains NUL";
+        }
+
+        if (!source.ValidateUtf8()) {
+            return "the source text is not valid UTF-8";
+        }
+
+        return StringView();
+    }
+
+    // 합친 원문 항목(MergeSources 뒤)을 out의 texts·storage로 옮긴다(키 byte 순). 등록부에 들어갈
+    // 수 없는 항목은 Error 진단 뒤 뺀다(하나 때문에 등록부 전체가 거부되지 않게 — 7.3절).
+    Result<void> CollectSources(TextSourceReadResult& out) noexcept {
+        usize bytes = 0;
+        for (const usize index : sourceOrder_) {
+            bytes += sources_[index].key.length + sources_[index].source.length;
+        }
+
+        if (auto reserved = out.storage.TryReserve(bytes); !reserved) {
+            return reserved;
+        }
+
+        if (auto reserved = out.texts.TryReserve(sourceOrder_.Size()); !reserved) {
+            return reserved;
+        }
+
+        // 자리를 먼저 잡았으므로 storage는 옮겨지지 않는다(뷰가 그대로 유효하다).
+        for (const usize index : sourceOrder_) {
+            const CatalogSourceRecord& record = sources_[index];
+            const usize keyOffset = out.storage.Size();
+            const StringView key = View(record.key);
+            const StringView source = View(record.source);
+            if (const StringView problem = CodeTextProblem(key, source); !problem.IsEmpty()) {
+                if (auto reported =
+                        Diagnose(TextCatalogSeverity::Error, record.file, record.position,
+                                 "text '{}' cannot be a code text: {}", key, problem);
+                    !reported) {
+                    return reported;
+                }
+
+                continue;
+            }
+
+            (void)out.storage.TryAppend(Span<const char>(key.Data(), key.ByteCount()));
+            (void)out.storage.TryAppend(Span<const char>(source.Data(), source.ByteCount()));
+            const char* stored = out.storage.Data() + keyOffset;
+            (void)out.texts.TryPushBack(
+                CodeTextSource{StringView(stored, key.ByteCount()),
+                               StringView(stored + key.ByteCount(), source.ByteCount())});
         }
 
         return Result<void>::Success();
@@ -1065,6 +1154,8 @@ private:
     Array<CatalogLanguageRecord> languages_;
     // 거부한 원문 항목의 키다. MergeSources 뒤 키 byte 순이다.
     Array<CatalogTextRange> rejectedSources_;
+    // 읽은 원문 언어 파일 수다(SourceFileCount).
+    usize sourceFiles_ = 0;
     Array<uint8> bytes_;
     JsonDocument document_;
     // 항목 검사의 원문 서식 검사·대조에 다시 쓴다.
@@ -1184,6 +1275,43 @@ Result<TextCatalogReadResult> ReadCultureCatalog(platform::FileSystem& files,
     }
 
     return Result<TextCatalogReadResult>::Success(Move(result));
+}
+
+Result<TextSourceReadResult> ReadSourceTexts(platform::FileSystem& files,
+                                             Span<const StringView> roots,
+                                             TextCatalogFileMemory* memory) noexcept {
+    for (const StringView root : roots) {
+        if (root.IsEmpty()) {
+            return Result<TextSourceReadResult>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    // 진단은 읽기 결과 꼴로 모은 뒤 옮긴다(catalog는 만들지 않는다).
+    TextCatalogReadResult read;
+    TextSourceReadResult result;
+    {
+        CatalogFileReader reader(files, read, memory);
+        for (const StringView root : roots) {
+            if (auto loaded = reader.ReadFolder(root, SourceCultureFolder, true); !loaded) {
+                return Result<TextSourceReadResult>::Failure(loaded.Error());
+            }
+        }
+
+        if (auto merged = reader.MergeSources(); !merged) {
+            return Result<TextSourceReadResult>::Failure(merged.Error());
+        }
+
+        if (auto collected = reader.CollectSources(result); !collected) {
+            return Result<TextSourceReadResult>::Failure(collected.Error());
+        }
+
+        result.sourceFiles = reader.SourceFileCount();
+    }
+
+    result.diagnostics = Move(read.diagnostics);
+    result.omittedDiagnostics = read.omittedDiagnostics;
+    result.errorCount = read.errorCount;
+    return Result<TextSourceReadResult>::Success(Move(result));
 }
 
 } // namespace rocks

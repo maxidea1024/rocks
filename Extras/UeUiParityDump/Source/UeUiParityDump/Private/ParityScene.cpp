@@ -3,6 +3,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "Layout/ArrangedChildren.h"
 #include "Layout/FlowDirection.h"
+#include "ParityPreprocessor.h"
 #include "ParityRecorder.h"
 #include "Rendering/DrawElements.h"
 #include "SParityProbe.h"
@@ -356,6 +357,8 @@ TSharedPtr<SWidget> FParityScene::BuildNode(const TSharedPtr<FJsonObject>& Node,
 	}
 
 	Widget->SetVisibility(Visibility);
+	// 활성은 모든 마디에 있다(47.3.3절).
+	Widget->SetEnabled(Node->GetBoolField(TEXT("enabled")));
 	Nodes.Emplace(Id, Widget);
 	RootWidget = Widget;
 	return Widget;
@@ -719,8 +722,9 @@ TSharedPtr<SWidget> FParityScene::BuildProbe(const FString& Id, const TSharedPtr
 	uint32 Handles = 0;
 	uint32 PreviewHandles = 0;
 	uint32 Captures = 0;
+	uint32 Releases = 0;
 	if (!ReadEventBits(Props, TEXT("handles"), Handles, OutError) || !ReadEventBits(Props, TEXT("previewHandles"), PreviewHandles, OutError)
-		|| !ReadEventBits(Props, TEXT("captures"), Captures, OutError))
+		|| !ReadEventBits(Props, TEXT("captures"), Captures, OutError) || !ReadEventBits(Props, TEXT("releases"), Releases, OutError))
 	{
 		return nullptr;
 	}
@@ -738,6 +742,7 @@ TSharedPtr<SWidget> FParityScene::BuildProbe(const FString& Id, const TSharedPtr
 		.Handles(Handles)
 		.PreviewHandles(PreviewHandles)
 		.Captures(Captures)
+		.Releases(Releases)
 		[
 			Child.ToSharedRef()
 		];
@@ -1066,6 +1071,70 @@ bool FParityScene::RunStep(const TSharedPtr<FJsonObject>& Step, FString& OutErro
 		return false;
 	}
 
+	if (Kind == TEXT("preprocessor"))
+	{
+		// 장면에 하나다(생성기가 확인한다). 맨 뒤에 붙인다(47.3절).
+		uint32 Handles = 0;
+		if (Preprocessor.IsValid() || !ReadEventBits(Step, TEXT("handles"), Handles, OutError))
+		{
+			OutError = Preprocessor.IsValid() ? TEXT("a scene registers at most one preprocessor") : OutError;
+			return false;
+		}
+
+		Preprocessor = MakeShared<FParityPreprocessor>(Handles);
+		if (!App.RegisterInputPreProcessor(Preprocessor))
+		{
+			Preprocessor.Reset();
+			OutError = TEXT("RegisterInputPreProcessor failed");
+			return false;
+		}
+
+		return true;
+	}
+
+	if (Kind == TEXT("setVisibility") || Kind == TEXT("setEnabled"))
+	{
+		const FString Target = Step->GetStringField(TEXT("node"));
+		const TPair<FString, TSharedPtr<SWidget>>* Found =
+			Nodes.FindByPredicate([&Target](const TPair<FString, TSharedPtr<SWidget>>& Node) { return Node.Key == Target; });
+		if (!Found)
+		{
+			OutError = FString::Printf(TEXT("%s step names unknown node '%s'"), *Kind, *Target);
+			return false;
+		}
+
+		// 커서를 옮기지 않는다 — hover는 다음 frame 단계의 합성 이동까지 그대로다(47.3절).
+		if (Kind == TEXT("setEnabled"))
+		{
+			Found->Value->SetEnabled(Step->GetBoolField(TEXT("enabled")));
+			return true;
+		}
+
+		EVisibility Visibility;
+		if (!ReadVisibility(Step, Visibility, OutError))
+		{
+			return false;
+		}
+
+		Found->Value->SetVisibility(Visibility);
+		return true;
+	}
+
+	if (Kind == TEXT("frame"))
+	{
+		// FSlateUser::SynthesizeCursorMoveIfNeeded와 같은 모양의 합성 이동이다(SlateUser.cpp 738–770행 — 같은 자리
+		// 두 개, EKeys::Invalid, 커서 포인터 번호). 사용자 0의 커서는 OS 커서라 그 함수를 그대로 부르지 않고
+		// 마지막 포인터 단계 자리로 만든다. 포인터 단계가 없던 사용자는 UE에도 없어 건너뛴다(47.3.3절).
+		for (const TPair<int32, FVector2D>& Last : LastScreenPositions)
+		{
+			const FPointerEvent Event(Last.Key, FSlateApplication::CursorPointerIndex, Last.Value, Last.Value,
+				PressedButtons.FindOrAdd(Last.Key), EKeys::Invalid, 0.0f, FModifierKeysState());
+			App.ProcessMouseMoveEvent(Event, true);
+		}
+
+		return true;
+	}
+
 	if (Kind == TEXT("setDpi"))
 	{
 		// 실제 모니터를 옮길 때처럼 배율과 물리 크기가 함께 바뀐다(47.3절).
@@ -1258,6 +1327,13 @@ TSharedPtr<FJsonObject> FParityScene::Execute(FString& OutError)
 	}
 
 	Recorder.End();
+	// 전처리기가 정리 사건을 소비하지 않게 먼저 뗀다.
+	if (Preprocessor.IsValid())
+	{
+		App.UnregisterInputPreProcessor(Preprocessor);
+		Preprocessor.Reset();
+	}
+
 	TSharedRef<FJsonObject> Result = MakeShared<FJsonObject>();
 	Result->SetStringField(TEXT("id"), SceneId);
 	Result->SetArrayField(TEXT("layout"), LayoutLines());

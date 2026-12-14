@@ -3,6 +3,8 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "EditReplaceWeak.h"
+
 #include <Core/Algorithms.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Diagnostics/Log.h>
@@ -12,7 +14,8 @@
 
 // 참조 교체다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.32절 c2-D4 — 클래스 재생성의 옛 →
 // 새 객체 참조 바꾸기, UE FArchiveReplaceObjectRef 대응): 강한 참조자 찾기(CollectStrongReferrers)
-// → 참조 기록(CaptureUndoReferences) → 기록 교체(ReplaceTargets) → 강제 되쓰기(ApplyUndo).
+// → 참조 기록(CaptureUndoReferences) → 기록 교체(ReplaceTargets), weak는 살아 있는 객체 순회와 값
+// 상자 경로 교체(32.36절 c2c — EditReplaceWeak.cpp), 둘을 owner마다 묶어 강제 되쓰기(ApplyUndo).
 namespace rocks {
 
 namespace {
@@ -23,26 +26,10 @@ bool FromLess(const ObjectReplacement& left, const ObjectReplacement& right) noe
     return ObjectHandleLess(left.from, right.from);
 }
 
-// from으로 정렬한 표에서 handle의 자리다(없으면 표 크기).
-usize FindFrom(Span<const ObjectReplacement> table, ObjectHandle handle) noexcept {
-    usize low = 0;
-    usize high = table.Size();
-    while (low < high) {
-        const usize middle = low + (high - low) / 2;
-        if (ObjectHandleLess(table[middle].from, handle)) {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-
-    return low < table.Size() && table[low].from == handle ? low : table.Size();
-}
-
 // 기록 교체의 replace다(user는 정렬한 표의 Span).
 ObjectHandle ReplaceFromTable(void* user, ObjectHandle handle) noexcept {
     const auto& table = *static_cast<const Span<const ObjectReplacement>*>(user);
-    const usize at = FindFrom(table, handle);
+    const usize at = detail::FindReplacement(table, handle);
     return at == table.Size() ? handle : table[at].to;
 }
 
@@ -90,7 +77,7 @@ Result<void> ReplaceReferences(ObjectRegistry& registry, const ObjectAccessConte
     }
 
     for (const ObjectReplacement& pair : sorted) {
-        if (FindFrom(sorted, pair.to) != sorted.Size()) {
+        if (detail::FindReplacement(sorted, pair.to) != sorted.Size()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -109,7 +96,7 @@ Result<void> ReplaceReferences(ObjectRegistry& registry, const ObjectAccessConte
     bool unsupported = false;
     for (usize index = 0; index < found.Size(); ++index) {
         const StrongReferenceField entry = found[index];
-        if (FindFrom(sorted, entry.owner) != sorted.Size()) {
+        if (detail::FindReplacement(sorted, entry.owner) != sorted.Size()) {
             continue;
         }
 
@@ -140,26 +127,37 @@ Result<void> ReplaceReferences(ObjectRegistry& registry, const ObjectAccessConte
         found[kept++] = entry;
     }
 
+    // weak는 살아 있는 객체를 돌며 값 상자에서 바꿔 둔다(객체에는 아직 쓰지 않는다 — c2c-D3).
+    Array<detail::WeakFieldEdit> weak(allocator);
+    if (auto collected =
+            detail::CollectWeakEdits(registry, access, sorted, filter, user, weak, unsupported);
+        !collected) {
+        return collected;
+    }
+
     if (unsupported) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
     // owner마다 바꿀 필드의 기록을 찍고 바꾼다(쓰기 전 할당·읽기 실패는 아무것도 쓰지 않는다).
-    usize ownerCount = 0;
-    for (usize index = 0; index < kept; ++index) {
-        ownerCount += index == 0 || !(found[index - 1].owner == found[index].owner) ? 1 : 0;
-    }
-
+    // 강한 항목과 weak 항목은 모두 owner 슬롯 순서라 합쳐 가며 owner 하나에 UndoTarget 하나를
+    // 만든다.
     Array<UniquePtr<UndoReferenceValue>> records(allocator);
-    Array<Guid> fields(allocator);
+    Array<Guid> referenceFields(allocator);
     Array<UndoReferenceValue*> references(allocator);
+    Array<Guid> valueFields(allocator);
+    Array<DetachedValue*> values(allocator);
     Array<UndoTarget> targets(allocator);
     Array<ErrorCode> results(allocator);
     Array<RootRef<Object>> pins(allocator);
-    const Result<void> reserved[] = {
-        records.TryReserve(kept),      fields.TryReserve(kept),
-        references.TryReserve(kept),   targets.TryReserve(ownerCount),
-        results.TryResize(ownerCount), pins.TryReserve(sorted.Size() * 2)};
+    const Result<void> reserved[] = {records.TryReserve(kept),
+                                     referenceFields.TryReserve(kept),
+                                     references.TryReserve(kept),
+                                     valueFields.TryReserve(weak.Size()),
+                                     values.TryReserve(weak.Size()),
+                                     targets.TryReserve(kept + weak.Size()),
+                                     results.TryResize(kept + weak.Size()),
+                                     pins.TryReserve(sorted.Size() * 2)};
     for (const Result<void>& step : reserved) {
         if (!step) {
             return Result<void>::Failure(step.Error());
@@ -167,22 +165,25 @@ Result<void> ReplaceReferences(ObjectRegistry& registry, const ObjectAccessConte
     }
 
     uint32 handles = 0;
+    uint32 weakHandles = 0;
     Span<const ObjectReplacement> lookup = sorted;
-    for (usize begin = 0; begin < kept;) {
-        usize end = begin + 1;
-        while (end < kept && found[end].owner == found[begin].owner) {
-            ++end;
-        }
-
-        const usize first = records.Size();
-        for (usize index = begin; index < end; ++index) {
+    usize strong = 0;
+    usize weakAt = 0;
+    while (strong < kept || weakAt < weak.Size()) {
+        const ObjectHandle owner =
+            weakAt == weak.Size() ||
+                    (strong < kept && found[strong].owner.slot <= weak[weakAt].owner.slot)
+                ? found[strong].owner
+                : weak[weakAt].owner;
+        const usize firstReference = records.Size();
+        for (; strong < kept && found[strong].owner == owner; ++strong) {
             auto record = UniquePtr<UndoReferenceValue>::TryMake(allocator, allocator);
             if (!record) {
                 return Result<void>::Failure(record.Error());
             }
 
-            if (auto captured = CaptureUndoReferences(registry, access, found[index].owner,
-                                                      found[index].field, *record.Value());
+            if (auto captured = CaptureUndoReferences(registry, access, owner, found[strong].field,
+                                                      *record.Value());
                 !captured) {
                 return captured;
             }
@@ -194,22 +195,28 @@ Result<void> ReplaceReferences(ObjectRegistry& registry, const ObjectAccessConte
             }
 
             handles += static_cast<uint32>(count);
-            static_cast<void>(fields.TryPushBack(found[index].field));       // 예약했다
-            static_cast<void>(references.TryPushBack(record.Value().Get())); // 예약했다
-            static_cast<void>(records.TryPushBack(Move(record.Value())));    // 예약했다
+            static_cast<void>(referenceFields.TryPushBack(found[strong].field)); // 예약했다
+            static_cast<void>(references.TryPushBack(record.Value().Get()));     // 예약했다
+            static_cast<void>(records.TryPushBack(Move(record.Value())));        // 예약했다
         }
 
-        const usize count = records.Size() - first;
-        if (count != 0) {
+        const usize firstValue = values.Size();
+        for (; weakAt < weak.Size() && weak[weakAt].owner == owner; ++weakAt) {
+            weakHandles += weak[weakAt].count;
+            static_cast<void>(valueFields.TryPushBack(weak[weakAt].field)); // 예약했다
+            static_cast<void>(values.TryPushBack(weak[weakAt].box.Get()));  // 예약했다
+        }
+
+        const usize referenceCount = records.Size() - firstReference;
+        const usize valueCount = values.Size() - firstValue;
+        if (referenceCount != 0 || valueCount != 0) {
             static_cast<void>(targets.TryPushBack(UndoTarget{
-                found[begin].owner,
-                {},
-                {},
-                Span<const Guid>(fields.Data() + first, count),
-                Span<UndoReferenceValue* const>(references.Data() + first, count)})); // 예약했다
+                owner, Span<const Guid>(valueFields.Data() + firstValue, valueCount),
+                Span<DetachedValue* const>(values.Data() + firstValue, valueCount),
+                Span<const Guid>(referenceFields.Data() + firstReference, referenceCount),
+                Span<UndoReferenceValue* const>(references.Data() + firstReference,
+                                                referenceCount)})); // 예약했다
         }
-
-        begin = end;
     }
 
     if (targets.IsEmpty()) {
@@ -237,8 +244,9 @@ Result<void> ReplaceReferences(ObjectRegistry& registry, const ObjectAccessConte
 
     if (applied.Value().failed == 0) {
         outcome.owners = static_cast<uint32>(targets.Size());
-        outcome.fields = static_cast<uint32>(records.Size());
-        outcome.handles = handles;
+        outcome.fields = static_cast<uint32>(records.Size() + values.Size());
+        outcome.handles = handles + weakHandles;
+        outcome.weakHandles = weakHandles;
         outcome.externalFields = external;
         return Result<void>::Success();
     }

@@ -140,8 +140,9 @@ double VoxelSceneAlbedoDistance(const double (&albedo)[3]) noexcept {
 }
 
 // 재질 atlas를 대조한다(36.4b절 VC4a): opacity가 있는 voxel의 albedo는 장면 머티리얼 기본색(또는
-// 둘 사이·회색 대체)이고 a는 opacity, 방향 있는 법선은 대부분 축 정렬(상자 면), emissive는
-// 머티리얼 값 안이다.
+// 둘 사이·회색 대체), 방향 있는 법선은 대부분 축 정렬(상자 면), emissive는 머티리얼 값 안이다.
+// 표면 깊이 축(emissive a — 36.6e절 BW5e)은 0–3 정수이고, 축이 있으면 법선이 방향 있고 축 정렬
+// 법선이면 그 주축이다(albedo a는 표면 깊이 0–1이라 byte 범위 그대로).
 void CheckVoxelMaterialAtlases(const char* label, const ShadingModelSceneReadback& run,
                                const VoxelSceneViewReadback& voxel,
                                ShadingModelSceneCheck check) noexcept {
@@ -190,6 +191,8 @@ void CheckVoxelMaterialAtlases(const char* label, const ShadingModelSceneReadbac
     rocks::uint32 directed = 0;
     rocks::uint32 axisAligned = 0;
     rocks::uint32 emissiveWrong = 0;
+    rocks::uint32 surfaced = 0;
+    rocks::uint32 surfaceWrong = 0;
     for (rocks::usize texel = 0; texel < texels; ++texel) {
         if (assigned[texel] == 0 || voxel.atlas[texel * 4] == 0) {
             continue;
@@ -216,7 +219,20 @@ void CheckVoxelMaterialAtlases(const char* label, const ShadingModelSceneReadbac
             ++wrong;
         }
 
-        wrong += albedo[3] != voxel.atlas[texel * 4] ? 1u : 0u;
+        rocks::uint16 halves[4];
+        memcpy(halves, voxel.emissive.Data() + texel * 8, sizeof(halves));
+        for (int channel = 0; channel < 3; ++channel) {
+            const double e = rocks::Float16{halves[channel]}.ToFloat();
+            emissiveWrong += !(e >= 0.0 && e <= VoxelSceneMaxEmissive) ? 1u : 0u;
+        }
+
+        const double axisValue = rocks::Float16{halves[3]}.ToFloat();
+        const bool axisValid = axisValue >= 0.0 &&
+                               axisValue <= rocks::render::VoxelSurfaceAxisNone &&
+                               axisValue == rocks::math::Floor(axisValue);
+        const rocks::uint32 surfaceAxis =
+            axisValid ? static_cast<rocks::uint32>(axisValue) : rocks::render::VoxelSurfaceAxisNone;
+        surfaceWrong += axisValid ? 0u : 1u;
         const rocks::uint8* normal = voxel.normal.Data() + texel * 4;
         if (normal[3] != 0) {
             ++directed;
@@ -225,20 +241,25 @@ void CheckVoxelMaterialAtlases(const char* label, const ShadingModelSceneReadbac
             const double largest =
                 rocks::math::Max(rocks::math::Abs(n[0]),
                                  rocks::math::Max(rocks::math::Abs(n[1]), rocks::math::Abs(n[2])));
-            axisAligned += largest >= VoxelSceneAxisComponent ? 1u : 0u;
+            const bool aligned = largest >= VoxelSceneAxisComponent;
+            axisAligned += aligned ? 1u : 0u;
+            if (aligned && surfaceAxis != rocks::render::VoxelSurfaceAxisNone) {
+                surfaceWrong += rocks::math::Abs(n[surfaceAxis]) == largest ? 0u : 1u;
+            }
+        } else {
+            surfaceWrong += surfaceAxis == rocks::render::VoxelSurfaceAxisNone ? 0u : 1u;
         }
 
-        rocks::uint16 halves[4];
-        memcpy(halves, voxel.emissive.Data() + texel * 8, sizeof(halves));
-        for (int channel = 0; channel < 3; ++channel) {
-            const double e = rocks::Float16{halves[channel]}.ToFloat();
-            emissiveWrong += !(e >= 0.0 && e <= VoxelSceneMaxEmissive) ? 1u : 0u;
-        }
+        surfaced += surfaceAxis != rocks::render::VoxelSurfaceAxisNone ? 1u : 0u;
     }
 
     printf("    %s scene V voxel material: opaque %u, albedo matched %u, gray %u, wrong %u, "
-           "directed normals %u (axis aligned %u), emissive out of range %u\n",
-           label, opaque, matched, fallback, wrong, directed, axisAligned, emissiveWrong);
+           "directed normals %u (axis aligned %u), emissive out of range %u, surface depth %u "
+           "(wrong axis %u)\n",
+           label, opaque, matched, fallback, wrong, directed, axisAligned, emissiveWrong, surfaced,
+           surfaceWrong);
+    check(surfaced > 0 && surfaceWrong == 0,
+          "scene V voxel surface depth axes follow the voxel normals");
     check(matched >= VoxelSceneMinMaterialVoxels && wrong == 0,
           "scene V voxel albedo is the scene material base color");
     check(directed > 0 &&
@@ -391,6 +412,32 @@ constexpr double VoxelSceneIrradianceMismatchFraction = 0.01;
 constexpr rocks::uint32 VoxelSceneMinIrradiancePixels = 500;
 constexpr double VoxelSceneIrradianceVisible = 1.0e-3;
 
+// 방향 run(36.6d절 BW5d)이면 GPU radiance readback에서 CPU 방향 atlas를 만든다(아니면 비운다 —
+// 무방향 참조). out은 VoxelDirectionalTexelCount × 4 float다.
+bool VoxelSceneBuildDirectional(const rocks::render::VoxelConeTracingSettings& settings,
+                                const VoxelSceneViewReadback& voxel,
+                                const rocks::Array<rocks::uint8>& radiance,
+                                rocks::Array<float>& out) noexcept {
+    out.Clear();
+    if (!settings.directional) {
+        return true;
+    }
+
+    if (!out.TryResize(rocks::render::VoxelDirectionalTexelCount(settings) * 4)) {
+        return false;
+    }
+
+    const rocks::render::VoxelOpacitySource source{
+        settings, voxel.pageTable.View(), voxel.atlas.View(),
+        rocks::Span<const rocks::IntVec3>(voxel.origins, settings.levels)};
+    return rocks::render::BuildVoxelDirectionalReference(source, radiance.View(), out.View());
+}
+
+// 방향 atlas 허용(RGBA16Float 대 float — 절대 + 상대)과 어긋남 비율 상한이다.
+constexpr double VoxelSceneDirectionalAbsolute = 2.0e-3;
+constexpr double VoxelSceneDirectionalRelative = 1.0e-2;
+constexpr double VoxelSceneDirectionalMismatchFraction = 0.01;
+
 double VoxelSceneHalfAt(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) noexcept {
     rocks::uint16 half = 0;
     memcpy(&half, bytes.Data() + index * 2, sizeof(half));
@@ -415,9 +462,13 @@ void CheckVoxelIrradiance(const char* label, const ShadingModelSceneReadback& ru
         return;
     }
 
+    rocks::Array<float> directional(deferred.radiance.GetAllocator());
+    check(VoxelSceneBuildDirectional(run.voxelSettings, voxel, deferred.radiance, directional),
+          "scene V irradiance directional reference builds");
     const rocks::render::VoxelOpacitySource source{
         run.voxelSettings, voxel.pageTable.View(), voxel.atlas.View(),
-        rocks::Span<const rocks::IntVec3>(voxel.origins, run.voxelSettings.levels)};
+        rocks::Span<const rocks::IntVec3>(voxel.origins, run.voxelSettings.levels),
+        directional.View()};
     const rocks::render::RenderView& view = voxel.view;
     // 가장 밝은 CPU irradiance(절대 허용의 기준)다.
     double brightest = 0.0;
@@ -618,7 +669,7 @@ void CheckVoxelBounce(const char* label, const ShadingModelSceneReadback& run,
 } // namespace
 
 void CheckVoxelSpecularScene(const char* label, const ShadingModelSceneReadback& reflections,
-                             const ShadingModelSceneReadback& diffuseOnly,
+                             const ShadingModelSceneReadback* diffuseOnly,
                              ShadingModelSceneCheck check) noexcept {
     const VoxelSceneViewReadback& voxel = reflections.voxel[VoxelSceneDeferredPath];
     const rocks::IntVec2 size = reflections.size;
@@ -629,17 +680,21 @@ void CheckVoxelSpecularScene(const char* label, const ShadingModelSceneReadback&
         voxel.directGBufferA.Size() == pixels * 4 &&
         voxel.directDepth.Size() == pixels * sizeof(float) && !voxel.radiance.IsEmpty() &&
         reflections.directDeferred.Size() == colorBytes &&
-        diffuseOnly.directDeferred.Size() == colorBytes &&
         reflections.directForward.Size() == colorBytes &&
-        diffuseOnly.directForward.Size() == colorBytes;
+        (diffuseOnly == nullptr || (diffuseOnly->directDeferred.Size() == colorBytes &&
+                                    diffuseOnly->directForward.Size() == colorBytes));
     check(ready, "scene V reflection frames read back");
     if (!ready) {
         return;
     }
 
+    rocks::Array<float> directional(voxel.radiance.GetAllocator());
+    check(VoxelSceneBuildDirectional(reflections.voxelSettings, voxel, voxel.radiance, directional),
+          "scene V reflection directional reference builds");
     const rocks::render::VoxelOpacitySource source{
         reflections.voxelSettings, voxel.pageTable.View(), voxel.atlas.View(),
-        rocks::Span<const rocks::IntVec3>(voxel.origins, reflections.voxelSettings.levels)};
+        rocks::Span<const rocks::IntVec3>(voxel.origins, reflections.voxelSettings.levels),
+        directional.View()};
     const rocks::render::RenderView& view = voxel.view;
     rocks::uint32 compared = 0;
     rocks::uint32 mismatches = 0;
@@ -719,6 +774,16 @@ void CheckVoxelSpecularScene(const char* label, const ShadingModelSceneReadback&
         }
     }
 
+    printf("    %s scene V reflection: compared %u, hit %u, mismatches %u, largest %.4f "
+           "(brightest %.4f)\n",
+           label, compared, hit, mismatches, largest, brightest);
+    check(mismatches <= static_cast<rocks::uint32>(compared * VoxelSceneIrradianceMismatchFraction),
+          "scene V reflection matches the CPU reflection cone reference");
+    check(hit >= VoxelSceneMinIrradiancePixels, "scene V reflection cones hit enough pixels");
+    if (diffuseOnly == nullptr) {
+        return;
+    }
+
     // 합성: Deferred는 반사 α가 있는 픽셀만, Forward+는 하나도 다르지 않다.
     rocks::uint32 changed = 0;
     rocks::uint32 strayChange = 0;
@@ -729,7 +794,7 @@ void CheckVoxelSpecularScene(const char* label, const ShadingModelSceneReadback&
                 differs ||
                 rocks::math::Abs(
                     VoxelSceneHalfAt(reflections.directDeferred, pixel * 4 + channel) -
-                    VoxelSceneHalfAt(diffuseOnly.directDeferred, pixel * 4 + channel)) > 1.0e-3;
+                    VoxelSceneHalfAt(diffuseOnly->directDeferred, pixel * 4 + channel)) > 1.0e-3;
         }
 
         changed += differs ? 1u : 0u;
@@ -737,17 +802,90 @@ void CheckVoxelSpecularScene(const char* label, const ShadingModelSceneReadback&
             differs && !(VoxelSceneHalfAt(voxel.specular, pixel * 4 + 3) > 0.0) ? 1u : 0u;
     }
 
-    const bool forwardSame =
-        memcmp(reflections.directForward.Data(), diffuseOnly.directForward.Data(), colorBytes) == 0;
-    printf("    %s scene V reflection: compared %u, hit %u, mismatches %u, largest %.4f "
-           "(brightest %.4f), Deferred changed %u (without reflection %u), Forward+ same %s\n",
-           label, compared, hit, mismatches, largest, brightest, changed, strayChange,
-           forwardSame ? "yes" : "no");
-    check(mismatches <= static_cast<rocks::uint32>(compared * VoxelSceneIrradianceMismatchFraction),
-          "scene V reflection matches the CPU reflection cone reference");
-    check(hit >= VoxelSceneMinIrradiancePixels, "scene V reflection cones hit enough pixels");
+    const bool forwardSame = memcmp(reflections.directForward.Data(),
+                                    diffuseOnly->directForward.Data(), colorBytes) == 0;
+    printf("    %s scene V reflection composite: Deferred changed %u (without reflection %u), "
+           "Forward+ same %s\n",
+           label, changed, strayChange, forwardSame ? "yes" : "no");
     check(changed > 0 && strayChange == 0 && forwardSame,
           "scene V reflections change only Deferred pixels with a reflection hit");
+}
+
+void CheckVoxelDirectionalAtlas(const char* label, const ShadingModelSceneReadback& run,
+                                ShadingModelSceneCheck check) noexcept {
+    const VoxelSceneViewReadback& voxel = run.voxel[VoxelSceneDeferredPath];
+    const rocks::render::VoxelConeTracingSettings& settings = run.voxelSettings;
+    rocks::Array<float> reference(voxel.radiance.GetAllocator());
+    const bool built = VoxelSceneBuildDirectional(settings, voxel, voxel.radiance, reference);
+    const rocks::uint32 size = rocks::render::VoxelDirectionalRegionSize(settings);
+    const rocks::uint32 oddSlabs = rocks::math::Max(1u, settings.levels / 2);
+    const rocks::uint32 evenSlabs = rocks::math::Max(1u, (settings.levels - 1) / 2);
+    const rocks::usize faceSlab = static_cast<rocks::usize>(size) * size * size;
+    const bool ready = settings.directional && built && !reference.IsEmpty() &&
+                       voxel.directionalOdd.Size() ==
+                           faceSlab * rocks::render::VoxelDirectionalFaceCount * oddSlabs * 8 &&
+                       voxel.directionalEven.Size() ==
+                           faceSlab * rocks::render::VoxelDirectionalFaceCount * evenSlabs * 8;
+    check(ready, "scene V directional atlases read back");
+    if (!ready) {
+        return;
+    }
+
+    rocks::uint32 compared = 0;
+    rocks::uint32 mismatches = 0;
+    rocks::uint32 covered = 0;
+    double largest = 0.0;
+    for (rocks::uint32 level = 1; level < settings.levels; ++level) {
+        const bool odd = (level & 1u) != 0;
+        const rocks::uint32 slab = odd ? (level - 1) / 2 : level / 2 - 1;
+        const rocks::Array<rocks::uint8>& gpuBytes =
+            odd ? voxel.directionalOdd : voxel.directionalEven;
+        for (rocks::uint32 face = 0; face < rocks::render::VoxelDirectionalFaceCount; ++face) {
+            for (rocks::uint32 z = 0; z < size; ++z) {
+                for (rocks::uint32 y = 0; y < size; ++y) {
+                    for (rocks::uint32 x = 0; x < size; ++x) {
+                        const rocks::usize cpu = rocks::render::VoxelDirectionalIndex(
+                                                     settings, level, face,
+                                                     rocks::IntVec3(static_cast<rocks::int32>(x),
+                                                                    static_cast<rocks::int32>(y),
+                                                                    static_cast<rocks::int32>(z))) *
+                                                 4;
+                        const rocks::usize gpu =
+                            ((static_cast<rocks::usize>(
+                                  slab * rocks::render::VoxelDirectionalFaceCount + face) *
+                                  size +
+                              z) *
+                                 size +
+                             y) *
+                                size +
+                            x;
+                        bool same = true;
+                        for (rocks::usize channel = 0; channel < 4; ++channel) {
+                            const double value = VoxelSceneHalfAt(gpuBytes, gpu * 4 + channel);
+                            const double expected = reference[cpu + channel];
+                            const double error = rocks::math::Abs(value - expected);
+                            largest = rocks::math::Max(largest, error);
+                            same = same && error <= VoxelSceneDirectionalAbsolute +
+                                                        VoxelSceneDirectionalRelative *
+                                                            rocks::math::Abs(expected);
+                        }
+
+                        ++compared;
+                        covered += reference[cpu + 3] > 0.0f ? 1u : 0u;
+                        mismatches += same ? 0u : 1u;
+                    }
+                }
+            }
+        }
+    }
+
+    printf("    %s scene V directional atlas: compared %u, covered %u, mismatches %u, largest "
+           "%.4f\n",
+           label, compared, covered, mismatches, largest);
+    check(compared > 0 && covered > 0 &&
+              mismatches <=
+                  static_cast<rocks::uint32>(compared * VoxelSceneDirectionalMismatchFraction),
+          "scene V directional atlas matches the CPU reduction");
 }
 
 void CheckVoxelIndirectComposite(const char* label, const ShadingModelSceneReadback& withGi,
@@ -1170,9 +1308,15 @@ void CheckVoxelConeTracingScene(const char* label, const ShadingModelSceneReadba
     for (rocks::uint32 path = 0; path < 2; ++path) {
         const VoxelSceneViewReadback& voxel = run.voxel[path];
         const rocks::render::RenderView& view = voxel.view;
+        // AO는 방향 opacity만 읽는다(radiance와 무관 — 36.6d절 BW5d).
+        rocks::Array<float> directional(voxel.atlas.GetAllocator());
+        check(VoxelSceneBuildDirectional(run.voxelSettings, voxel,
+                                         run.voxel[VoxelSceneDeferredPath].radiance, directional),
+              "scene V ambient occlusion directional reference builds");
         const rocks::render::VoxelOpacitySource source{
             run.voxelSettings, voxel.pageTable.View(), voxel.atlas.View(),
-            rocks::Span<const rocks::IntVec3>(voxel.origins, run.voxelSettings.levels)};
+            rocks::Span<const rocks::IntVec3>(voxel.origins, run.voxelSettings.levels),
+            directional.View()};
         rocks::uint32 compared = 0;
         rocks::uint32 mismatches = 0;
         rocks::uint32 occluded = 0;

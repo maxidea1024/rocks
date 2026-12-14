@@ -245,7 +245,8 @@ public:
     const FrameTime& GetFrameTime() const noexcept;
     // 다음 타이머·툴팁 마감까지 남은 초다. 호스트가 펌프 대기 시간을 정한다(Docs/Design/UiToolkit
     // 19.2절 — caret 깜빡임·툴팁 지연·하위 메뉴 지연). 프레임 타이머나 진행 중인 툴팁 페이드가
-    // 있으면 0, 기다릴 것이 없으면 NoTimerDeadline이다. 이미 지난 마감도 0이다.
+    // 있으면 0, 기다릴 것이 없으면 NoTimerDeadline이다. 이미 지난 마감도 0이다. 보낼 합성 포인터
+    // 이동(SynthesizePointerMoves)이 남았어도 0이다.
     //
     // 사용 예(호스트 루프):
     //   const double wait = app.SecondsUntilNextTimer();
@@ -435,6 +436,19 @@ public:
     Result<bool> RoutePointer(const PointerEvent& event) noexcept;
     Result<bool> RoutePointerWithin(const PointerEvent& event,
                                     const SharedPtr<Element>& scope) noexcept;
+    // 커서가 가만히 있어도 UI가 바뀌어 커서 아래 요소가 달라졌으면, 사용자마다 마지막 실제 마우스
+    // 자리에 합성 이동을 보낸다(UE FSlateUser::SynthesizeCursorMoveIfNeeded — Docs/Design/UiToolkit
+    // 20.14절). hit grid 판이 그 자리의 hover를 구한 뒤 바뀐 사용자에게만 보낸다. 합성 이동은
+    // 전처리기·끌기 감지를 거치지 않고 captor에 가지 않는다. hover·툴팁·Move bubble은 실제 이동과
+    // 같다. 끌어 놓기 중인 사용자와 잠근 capture는 건너뛴다. 하나라도 보냈으면 true다. 경로를 만들
+    // 메모리가 모자라면 그 오류를 돌려준다.
+    //
+    // 사용 예(호스트 루프 — 입력 묶음 뒤, 배치 전):
+    //   app.BeginFrame();
+    //   adapter.RouteBatch(events, consumed, dropped);
+    //   auto synthesized = app.SynthesizePointerMoves();
+    //   app.PrepareLayout(root, scale);
+    Result<bool> SynthesizePointerMoves() noexcept;
 
     // 끌어 놓기(Docs/Design/UiToolkit 29.3절). 한 사용자에 끌기 하나다. 끌기는 누름 reply의
     // detectDrag → 문턱을 넘는 이동 → OnDragDetected reply의 beginDrag로 시작하고, 시작한 버튼의
@@ -697,6 +711,29 @@ private:
         Array<WeakPtr<Element>> path;
     };
     Result<void> UpdateHover(uint32 user, Element* hit, const SharedPtr<Element>& scope) noexcept;
+    // capture를 잡은 순간 그 사용자의 hover 경로를 captor 경로로 줄인다 — captor의 자손 등 captor
+    // 조상이 아닌 요소가 나감을 받는다(UE ProcessReply의 capture 설정, SlateApplication.cpp
+    // 3497–3535행).
+    Result<void> NarrowHoverToCaptor(uint32 user, const Element& captor,
+                                     const SharedPtr<Element>& scope) noexcept;
+    // 합성 이동을 위해 기억하는 사용자별 마지막 실제 마우스 사건이다(20.14절). gridRevision은 그
+    // 자리의 hover를 마지막으로 구한 hit grid 판이고, stale이면 아직 구하지 않았다(전처리기가
+    // 삼킴).
+    struct PointerMemory {
+        uint32 user;
+        uint32 pointerId;
+        Vec2 position;
+        WeakPtr<Element> scope;
+        bool scoped;
+        uint64 gridRevision;
+        bool stale;
+    };
+    // 실제 마우스 사건을 기억에 적는다(취소는 지운다). routed면 hover를 그 grid 판으로 구했다.
+    Result<void> RememberPointer(const PointerEvent& event, const SharedPtr<Element>& scope,
+                                 bool routed) noexcept;
+    bool HasPendingPointerSynthesis() const noexcept;
+    Result<bool> RoutePointerImpl(const PointerEvent& event, const SharedPtr<Element>& scope,
+                                  bool synthetic) noexcept;
     struct ToolTipState {
         uint32 user;
         WeakPtr<Element> owner;
@@ -783,6 +820,7 @@ private:
     double toolTipFade_ = 0.1;
     Array<Hover> hover_;
     uint64 hoverVersion_ = 0;
+    Array<PointerMemory> pointerMemory_;
     Array<Capture> captures_;
     // 눌린 포인터 단추다(IsPointerButtonDown). 단추는 비트 묶음(1 << MouseButton)이다.
     struct PointerButtons {

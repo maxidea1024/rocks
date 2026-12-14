@@ -116,18 +116,18 @@ struct ScenarioScene {
           importerTokens(allocator), clock(ScenarioStartTicks),
           processors(allocator, types, fallback), profile(allocator), settings(allocator),
           engineContent(allocator) {
-        ready =
-            static_cast<bool>(generated::AssetCooker::RegisterModuleTypes(registration)) &&
-            static_cast<bool>(names.Initialize()) && root.made && files.Ready() &&
-            files.AddDirectory("Content") && files.AddDirectory("Config") &&
-            files.AddDirectory("SourceArt") &&
-            static_cast<bool>(RegisterTextureTypeHooks(nullptr, hooks, hookTokens)) &&
-            static_cast<bool>(
-                RegisterTextureImporters(&textureImporters, importers, importerTokens)) &&
-            static_cast<bool>(RegisterTextureCookProcessors(&textureCook, processors)) &&
-            static_cast<bool>(lock.Acquire(layout, 0)) &&
-            static_cast<bool>(cookLock.Acquire(allocator, layout.SavedDirectory(), "Windows", 0)) &&
-            static_cast<bool>(profile.id.TryAssign("Windows"));
+        ready = static_cast<bool>(generated::AssetCooker::RegisterModuleTypes(registration)) &&
+                static_cast<bool>(names.Initialize()) && root.made && files.Ready() &&
+                files.AddDirectory("Content") && files.AddDirectory("Config") &&
+                files.AddDirectory("SourceArt") &&
+                static_cast<bool>(RegisterTextureTypeHooks(nullptr, hooks, hookTokens)) &&
+                static_cast<bool>(
+                    RegisterTextureImporters(&textureImporters, importers, importerTokens)) &&
+                static_cast<bool>(RegisterTextureCookProcessors(&textureCook, processors)) &&
+                static_cast<bool>(lock.Acquire(layout, 0)) &&
+                static_cast<bool>(cookLock.Acquire(allocator, layout.SavedDirectory(),
+                                                   CookRootKind::Game, "Windows", 0)) &&
+                static_cast<bool>(profile.id.TryAssign("Windows"));
         String everything(allocator);
         ready = ready && everything.TryAssign("/Game/") &&
                 settings.alwaysCook.TryPushBack(Move(everything));

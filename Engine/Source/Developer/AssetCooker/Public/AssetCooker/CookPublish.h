@@ -8,10 +8,10 @@
 #include <Core/Text/StringBuilder.h>
 
 // 쿠킹 게시와 재사용 판정이다(Docs/Design/AssetSystem 10절 1–3, 10.2절 결정 8·10, "A4d 구현
-// 세부" — A4d1). 게시본은 `<Saved>/Cooked/<프로파일>/`의 `CookedManifest.rman`과 그것이 가리키는
-// `Packages/<a>/<A>-<h>.rpkg`(이름에 내용 SHA-256)와 sidecar `Packages/<a>/<A>-<h>.rbsc`(AS 20.5
-// 4)·선택 sidecar `.rbso`(AS 21.1 6)다. 선택 sidecar·sidecar·패키지는 `.staging`에 쓴 뒤 덮어쓰지
-// 않고 옮기고(그 순서로), 매니페스트는
+// 세부" — A4d1). 게시본은 `<Saved>/<종류 폴더>/<프로파일>/`(게임은 Cooked, 원천은 EditorCooked —
+// 22.4절 4)의 `CookedManifest.rman`과 그것이 가리키는 `Packages/<a>/<A>-<h>.rpkg`(이름에 내용
+// SHA-256)와 sidecar `Packages/<a>/<A>-<h>.rbsc`(AS 20.5 4)·선택 sidecar `.rbso`(AS 21.1 6)다.
+// 선택 sidecar·sidecar·패키지는 `.staging`에 쓴 뒤 덮어쓰지 않고 옮기고(그 순서로), 매니페스트는
 // 마지막에 원자 교체한다 — 도중에 실패해도 게시본은 그대로다.
 //
 // 사용 예:
@@ -22,7 +22,6 @@
 //   if (!errors) { publisher.Finish(partial ? &existing : nullptr, targets.removed.View()); }
 namespace rocks {
 
-inline constexpr StringView CookedDirectoryName = "Cooked";
 inline constexpr StringView CookStagingDirectoryName = ".staging";
 inline constexpr StringView CookPackagesDirectoryName = "Packages";
 // 비에셋 산출물(셰이더 라이브러리) 디렉터리다(AssetSystem 10.3절 4항 — AppendCookedArtifactPath).
@@ -30,15 +29,21 @@ inline constexpr StringView CookShadersDirectoryName = "Shaders";
 // 패키지 파일 대조를 흘려 읽는 조각 크기다.
 inline constexpr usize CookHashChunkBytes = 64 * 1024;
 
-// 쿠킹 루트(`<savedDirectory>/Cooked/<profileId>` — 프로젝트는 layout.SavedDirectory(), 엔진 전용은
-// `Engine/Saved`)를 out 뒤에 붙인다. 오류: 할당 실패.
-ROCKS_ASSETCOOKER_API Result<void>
-AppendCookedRoot(StringBuilderBase& out, StringView savedDirectory, StringView profileId) noexcept;
+// 쿠킹 루트(`<savedDirectory>/<CookRootDirectoryName(kind)>/<profileId>` — 프로젝트는
+// layout.SavedDirectory(), 엔진 전용은 `Engine/Saved`, 22.4절 4)를 out 뒤에 붙인다. 예:
+//   AppendCookedRoot(root, layout.SavedDirectory(), CookRootKind::Game, "Windows");
+// 오류: kind가 Unset·모르는 값이면 InvalidArgument, 할당 실패.
+ROCKS_ASSETCOOKER_API Result<void> AppendCookedRoot(StringBuilderBase& out,
+                                                    StringView savedDirectory, CookRootKind kind,
+                                                    StringView profileId) noexcept;
 
 struct CookPublishConfig {
     platform::FileSystem* files = nullptr;
-    // Saved 디렉터리다(쿠킹 루트 = `<savedDirectory>/Cooked/<profileId>` — 10.3.1절 A4f4 2번).
+    // Saved 디렉터리다(쿠킹 루트 = `<savedDirectory>/<종류 폴더>/<profileId>` — 10.3.1절 A4f4 2번).
     StringView savedDirectory{};
+    // 쿠킹 루트 종류다(22.4절 4 — Begin이 받는 잠금도 이 종류여야 한다). 기본값 Unset은 Begin이
+    // InvalidArgument로 거부한다(종류를 늘 적는다).
+    CookRootKind rootKind = CookRootKind::Unset;
     // 매니페스트 머리 값이다(프로파일 id·출력 설정 SHA-256·CookSettings SHA-256·쿠커 버전·쿠킹한
     // 엔진 버전 — 엔진 버전은 진단용).
     StringView profileId{};
@@ -66,9 +71,9 @@ public:
 
     // 쿠킹 루트·`.staging`·`Packages`·`Shaders`를 만들고 `.staging` 안의 고아 파일을 지운다(못
     // 지우면 경고).
-    // 오류: 설정 null·빈 칸·두 번째 호출 InvalidArgument, lock이 이 쿠킹 루트의 잡은 잠금이 아니면
-    // InvalidArgument(에셋 DB 잠금은 CookProject가 본다 — 10.3.1절 A4f4 2번), 디렉터리 만들기·열거
-    // IO 오류, 할당 실패.
+    // 오류: 설정 null·빈 칸·rootKind Unset·두 번째 호출 InvalidArgument, lock이 이 쿠킹 루트(종류
+    // 포함)의 잡은 잠금이 아니면 InvalidArgument(에셋 DB 잠금은 CookProject가 본다 — 10.3.1절 A4f4
+    // 2번), 디렉터리 만들기·열거 IO 오류, 할당 실패.
     Result<void> Begin(const CookRootLock& lock) noexcept;
 
     // 쿠킹 패키지 하나를 `.staging/<대상 파일 이름>.tmp`에 쓰고 `Packages/<a>/<A>-<h>.rpkg`로

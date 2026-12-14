@@ -17,6 +17,9 @@ inline constexpr uint16 NoIndex = 0xFFFF;
 // Element가 없어 이 값을 내지 않는다(47.3절).
 inline constexpr uint16 WindowIndex = 0xFFFE;
 
+// 전처리기 단계가 붙인 입력 전처리기를 뜻하는 기록 줄 마디 번호다(47.3절 — 예약 이름 preprocessor).
+inline constexpr uint16 PreprocessorIndex = 0xFFFD;
+
 enum class ParitySuite : uint8 {
     Layout,
     Routing,
@@ -50,7 +53,11 @@ enum class StepKind : uint8 {
     KeyDown,
     KeyUp,
     Focus,
-    SetDpi
+    SetDpi,
+    Preprocessor,
+    SetVisibility,
+    SetEnabled,
+    Frame
 };
 
 enum class ParityButton : uint8 {
@@ -70,8 +77,7 @@ enum class ParityEvent : uint8 {
     KeyUp,
     Navigation,
     FocusReceived,
-    FocusLost,
-    Preprocessor
+    FocusLost
 };
 
 enum class ParityPhase : uint8 {
@@ -165,6 +171,7 @@ struct ProbeProps {
     uint32 handles = 0;
     uint32 previewHandles = 0;
     uint32 captures = 0;
+    uint32 releases = 0;
 };
 
 struct BoxProps {
@@ -254,6 +261,8 @@ struct NodeDesc {
     NodeType type = NodeType::Probe;
     uint16 parent = NoIndex;
     ParityVisibility visibility = ParityVisibility::Visible;
+    // UE SWidget::SetEnabled·Element::SetEnabled다(47.3.3절).
+    bool enabled = true;
     ProbeProps probe{};
     BoxProps box{};
     StackProps stack{};
@@ -272,11 +281,16 @@ struct StepDesc {
     ParityButton button;
     // UE FKey 이름이다(키 단계만).
     StringView key;
-    // focus 단계의 대상 마디다(NoIndex는 없음).
+    // focus·setVisibility·setEnabled 단계의 대상 마디다(NoIndex는 없음).
     uint16 node;
     uint8 user;
     // setDpi 단계의 새 창 DPI다.
     float dpi;
+    // preprocessor 단계의 전처리기가 처리할 사건(EventBit 합)이다.
+    uint32 handles;
+    // setVisibility·setEnabled 단계의 새 값이다.
+    ParityVisibility visibility;
+    bool enabled;
 };
 
 struct LayoutLine {

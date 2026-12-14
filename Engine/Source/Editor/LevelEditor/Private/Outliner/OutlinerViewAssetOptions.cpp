@@ -7,6 +7,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
@@ -18,7 +19,7 @@
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <World/World.h>
 
-// Outliner 문맥 메뉴의 Asset Options 묶음이다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md
+// Outliner 문맥 메뉴의 Asset Options 묶음이다(Docs/Design/RocksStrata
 // 36.3절 20 — UE LevelEditorContextMenu.cpp 284–333행, LevelEditorActions.cpp EditAsset_Clicked·
 // FindInContentBrowser_Clicked). Browse to Asset(s)와 Edit {Name}·Edit Multiple Assets다.
 namespace rocks::editor {
@@ -54,6 +55,11 @@ bool OutlinerView::IndexedReferences(Array<AssetId>& out) const noexcept {
         return false;
     }
 
+    // 프로젝트 에셋 세션이 열리지 않았거나 닫히는 중이면 색인이 없다 — 정상 상태라 묶음만 숨긴다.
+    if (!menuContext_.assets->IsOpen()) {
+        return false;
+    }
+
     Array<ObjectHandle> selected(allocator_);
     if (!LevelActorSelection(selected)) {
         return false;
@@ -63,11 +69,22 @@ bool OutlinerView::IndexedReferences(Array<AssetId>& out) const noexcept {
     if (auto collected = OutlinerActions::ReferencedAssets(allocator_, *world, session_.Level(),
                                                            selected.View(), referenced);
         !collected) {
-        Log::Warning(LogLevelEditor,
-                     "The Outliner could not collect the referenced assets ({Error})",
-                     ErrorCodeName(collected.Error()));
+        // 메뉴 하나를 여는 동안 채우기·canExecute가 여러 번 모은다 — 같은 문서 revision의 같은
+        // 실패는 한 번만 알린다.
+        const WorldDocument* document = session_.Document();
+        const uint64 revision = document != nullptr ? document->Revision() : 0;
+        if (!referencesFailureWarned_ || referencesFailureRevision_ != revision) {
+            referencesFailureWarned_ = true;
+            referencesFailureRevision_ = revision;
+            Log::Warning(LogLevelEditor,
+                         "The Outliner could not collect the referenced assets ({Error})",
+                         ErrorCodeName(collected.Error()));
+        }
+
         return false;
     }
+
+    referencesFailureWarned_ = false;
 
     // 색인에 없는 참조는 찾아가거나 열 수 없다(Reference Viewer의 Missing 몫).
     const AssetIndex& index = menuContext_.assets->Service().Index();
@@ -137,8 +154,7 @@ void OutlinerView::BrowseToAssets() noexcept {
 
     if (auto shown = menuContext_.browsing->ShowAssets(assets.View()); !shown) {
         Log::Warning(LogLevelEditor,
-                     "The Outliner could not browse to the referenced assets "
-                     "({Error})",
+                     "The Outliner could not browse to the referenced assets ({Error})",
                      ErrorCodeName(shown.Error()));
     }
 }
@@ -257,8 +273,7 @@ void OutlinerView::CloseEditConfirm() noexcept {
     const SharedPtr<ui::MessageDialog> dialog = Move(editConfirm_);
     if (auto closed = dialog->Close(); !closed) {
         Log::Warning(LogLevelEditor,
-                     "The Outliner confirmation dialog could not be closed "
-                     "({Error})",
+                     "The Outliner confirmation dialog could not be closed ({Error})",
                      ErrorCodeName(closed.Error()));
     }
 }

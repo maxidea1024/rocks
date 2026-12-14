@@ -16,7 +16,7 @@
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <World/World.h>
 
-// Outliner 문맥 메뉴의 Actor Options 묶음이다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md
+// Outliner 문맥 메뉴의 Actor Options 묶음이다(Docs/Design/RocksStrata
 // 36.3절 19 — UE LevelEditorContextMenu.cpp ActorOptions·FillActorMenu·AddSelectChildrenEntry).
 // Select Immediate Children(붙은 자식이 있을 때만), Attach To 하위 메뉴("None" 행·Actor 선택기),
 // Detach다.
