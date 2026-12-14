@@ -29,6 +29,7 @@
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Text/CommonText.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::ui {
@@ -114,7 +115,7 @@ Result<void> PropertyGrid::Initialize(Args&& args) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto ellipsis = shaper_->ShapeEllipsis(allocator_, PropertyGridFontSize);
+    auto ellipsis = MakeEllipsisMarker(allocator_, shaper_, PropertyGridFontSize);
     if (!ellipsis) {
         return Result<void>::Failure(ellipsis.Error());
     }

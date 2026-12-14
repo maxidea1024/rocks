@@ -121,9 +121,27 @@ Result<void> ScriptRuntime::StageValueTypes(Span<const uint8> r2,
             const bool isEnum = type.kind == sparks::BytecodeTypeKind::Enum;
             const usize size = isEnum ? enums_.Size() : structs_.Size();
             for (usize slot = 0; slot < size; ++slot) {
-                if ((isEnum ? enums_[slot]->id : structs_[slot]->id) == id &&
-                    !revision.removed.TryPushBack(
-                        detail::ScriptValueRevision::Removed{slot, isEnum})) {
+                if ((isEnum ? enums_[slot]->id : structs_[slot]->id) != id) {
+                    continue;
+                }
+
+                // lead는 해제할 등록의 보유 기록을 쥔다(32.22절 b5-D4 — 합류는 lead가 해제한다).
+                detail::ScriptValueRevision::Removed entry;
+                entry.slot = slot;
+                entry.isEnum = isEnum;
+                entry.joined = revision.Joins(at);
+                if (!entry.joined && !FindHolder(id,
+                                                 isEnum ? detail::ScriptHolderKind::Enum
+                                                        : detail::ScriptHolderKind::Struct,
+                                                 entry.holder)) {
+                    reason.AppendFormat("Sparks {} '{}': no runtime holds its type registration",
+                                        isEnum ? "enum" : "struct",
+                                        isEnum ? enums_[slot]->toolName.View()
+                                               : structs_[slot]->toolName.View());
+                    return Out::Failure(ErrorCode::InvalidArgument);
+                }
+
+                if (!revision.removed.TryPushBack(entry)) {
                     return Out::Failure(ErrorCode::OutOfMemory);
                 }
             }
@@ -195,12 +213,13 @@ Result<void> ScriptRuntime::StageValueTypes(Span<const uint8> r2,
         staging[module] = 1;
     }
 
-    for (usize at = 0; at < count; ++at) {
+    // 함께 쓰는 등록은 공유 요청만 바꾼다(32.22절 b5-D1 — 모든 runtime을 한꺼번에).
+    for (usize at = 0; at < count && revision.chain == nullptr; ++at) {
         const RegisteredModule& entry = registeredModules_[at];
         if (staging[at] != 0 && entry.shared != nullptr &&
-            (entry.shared->providers > 1 || !entry.registrant)) {
+            (entry.shared->providers > 1 || entry.shared->HasOrphans())) {
             reason.AppendFormat("'{}' is loaded by another runtime on the shared type registry; "
-                                "EI6b5 handles a shared R2 reload",
+                                "reload every runtime with ScriptTypeShare::ReloadModules",
                                 entry.shared->path.View());
             return Out::Failure(ErrorCode::Unsupported);
         }
@@ -239,7 +258,10 @@ void ScriptRuntime::UndoValueTypes(detail::ScriptValueRevision& revision) noexce
             host_.RestoreStructLayout(id, staged.superseded);
         }
 
-        if (staged.slot == detail::ScriptStagedValue::NoSlot) {
+        if (staged.joined) {
+            // 합류(32.22절 b5-D3): TypeRegistry는 lead가 되돌린다(이 runtime이 먼저 풀려 lease가
+            // 남지 않는다).
+        } else if (staged.slot == detail::ScriptStagedValue::NoSlot) {
             if (auto removed = types_->Unregister(staged.token); !removed) {
                 Log::Error(LogScriptReloadValues,
                            "Sparks type {Type}: rollback of its reload registration failed "
@@ -256,11 +278,7 @@ void ScriptRuntime::UndoValueTypes(detail::ScriptValueRevision& revision) noexce
                 platform::Fatal("Rollback of a Sparks value type revision failed");
             }
 
-            if (isEnum) {
-                enums_[staged.slot]->token = back.Value();
-            } else {
-                structs_[staged.slot]->token = back.Value();
-            }
+            *staged.holder.token = back.Value();
         }
 
         staged.previousLease = TypeLease{};
@@ -274,28 +292,47 @@ void ScriptRuntime::UndoValueTypes(detail::ScriptValueRevision& revision) noexce
 bool ScriptRuntime::ReserveValueTypes(const detail::ScriptValueRevision& revision) noexcept {
     usize enums = 0;
     usize structs = 0;
+    usize orphans = 0; // retired로 옮길 고아 보유 기록(32.22절 b5-D4)
     for (const detail::ScriptStagedValue& staged : revision.values) {
         enums += staged.enumRecord.Get() != nullptr ? 1 : 0;
         structs += staged.structRecord.Get() != nullptr ? 1 : 0;
+        orphans += staged.holder.orphanModule != nullptr ? 1 : 0;
+    }
+
+    for (const detail::ScriptValueRevision::Removed& entry : revision.removed) {
+        orphans += entry.holder.orphanModule != nullptr ? 1 : 0;
     }
 
     return enums_.TryReserve(enums_.Size() + enums) &&
            structs_.TryReserve(structs_.Size() + structs) &&
            retiredValues_.TryReserve(retiredValues_.Size() + revision.values.Size() +
-                                     revision.removed.Size());
+                                     revision.removed.Size() + orphans);
 }
 
 void ScriptRuntime::CommitValueTypes(detail::ScriptValueRevision& revision) noexcept {
     // 바뀐 선언(b4b-D4 1): 옛 기록을 retired로 옮긴다(자기 lease·기본 이미지를 놓아 옛 revision이
-    // 회수될 수 있게 — 배치는 기록을 놓을 때 은퇴한다). 자리는 비워 두고 아래에서 줄인다.
+    // 회수될 수 있게 — 배치는 기록을 놓을 때 은퇴한다). 자리는 비워 두고 아래에서 줄인다. 합류는 옛
+    // revision 번호를 lead가 남긴 사슬에서 읽고, lead는 등록 보유 기록을 넘겨받는다(32.22절 b5-D4).
     for (detail::ScriptStagedValue& staged : revision.values) {
         if (staged.slot == detail::ScriptStagedValue::NoSlot) {
             continue;
         }
 
+        const bool isEnum = staged.enumRecord.Get() != nullptr;
         RetiredValue retired;
-        retired.revision = staged.previousLease.Revision();
-        if (staged.enumRecord.Get() != nullptr) {
+        if (staged.joined) {
+            const TypeId id = isEnum ? enums_[staged.slot]->id : structs_[staged.slot]->id;
+            if (revision.chain == nullptr || !revision.chain->PreviousOf(id, retired.revision)) {
+                platform::Fatal("A joined Sparks value type has no revision from its lead runtime");
+            }
+        } else {
+            retired.revision = staged.previousLease.Revision();
+            AdoptHolder(staged.holder,
+                        isEnum ? detail::ScriptHolderKind::Enum : detail::ScriptHolderKind::Struct,
+                        retired.revision);
+        }
+
+        if (isEnum) {
             retired.id = enums_[staged.slot]->id;
             retired.enumRecord = Move(enums_[staged.slot]);
         } else {
@@ -341,15 +378,31 @@ void ScriptRuntime::CommitValueTypes(detail::ScriptValueRevision& revision) noex
             retired.revision = lease.Value().Revision();
         }
 
-        const auto unregistered = types_->Unregister(token);
-        if (!unregistered) {
-            Log::Error(LogScriptReloadValues,
-                       "Sparks type {Type} was removed by a reload but the type registry still "
-                       "holds it ({Error}); it is unregistered at a later frame end",
-                       name, ErrorCodeName(unregistered.Error()));
+        // 합류는 해제하지 않는다(lead가 바깥에서 나중에 해제한다 — 32.22절 b5-D3). lead는 보유
+        // 기록의 token으로 해제하고 그 기록을 넘겨받는다(Busy면 자기 retired 기록이 token을 쥐고
+        // 다시 해제한다 — b5-D4).
+        if (!entry.joined) {
+            token = *entry.holder.token;
+            const auto unregistered = types_->Unregister(token);
+            if (!unregistered) {
+                Log::Error(LogScriptReloadValues,
+                           "Sparks type {Type} was removed by a reload but the type registry still "
+                           "holds it ({Error}); it is unregistered at a later frame end",
+                           name, ErrorCodeName(unregistered.Error()));
+            }
+
+            retired.unregister = !unregistered;
+            AdoptHolder(entry.holder,
+                        entry.isEnum ? detail::ScriptHolderKind::Enum
+                                     : detail::ScriptHolderKind::Struct,
+                        retired.revision);
+            if (entry.isEnum) {
+                enums_[entry.slot]->token = token;
+            } else {
+                structs_[entry.slot]->token = token;
+            }
         }
 
-        retired.unregister = !unregistered;
         if (entry.isEnum) {
             retired.enumRecord = Move(enums_[entry.slot]);
         } else {

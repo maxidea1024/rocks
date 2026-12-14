@@ -33,6 +33,8 @@ private:
 // 켠다. updateAttributes를 켜면 Build가 반환하기 전에 바인딩의 첫 값을 읽을 수 있다.
 struct ElementArgs {
     Visibility visibility = Visibility::Visible;
+    // 흐름 방향 선호다(UE SWidget FlowDirectionPreference 인자 — Docs/Design/UiToolkit 47.3.2절).
+    FlowDirectionPreference flowDirection = FlowDirectionPreference::Inherit;
     bool enabled = true;
     bool clipToBounds = false;
     bool volatilePaint = false;
@@ -123,6 +125,7 @@ Result<SharedRef<T>> BuildElement(Args&& args) noexcept {
     if constexpr (requires { args.common; }) {
         element.SetEnabled(args.common.enabled);
         element.SetVisibility(args.common.visibility);
+        element.SetFlowDirectionPreference(args.common.flowDirection);
         element.SetClipToBounds(args.common.clipToBounds);
     }
 

@@ -1,3 +1,5 @@
+#include "FlowDirectionRevision.h"
+
 #include <UiCore/Element.h>
 #include <UiCore/NavigationConfig.h>
 #include <UiCore/CacheRoot.h>
@@ -31,6 +33,10 @@ Element::~Element() noexcept {
     UnbindVisibility();
     for (usize i = 0; i < children_.Size(); ++i) {
         children_[i]->parent_ = nullptr;
+    }
+
+    if (!children_.IsEmpty()) {
+        AdvanceFlowDirectionRevision();
     }
 }
 
@@ -75,6 +81,8 @@ Result<void> Element::TryInsertChild(usize index, const SharedPtr<Element>& chil
     }
 
     child->parent_ = this;
+    // 새 부모의 흐름 방향을 물려받는다(계산값 cache 무효 — 47.3.2절).
+    AdvanceFlowDirectionRevision();
     if (child->subtreeBindings_) {
         for (auto* ancestor = this; ancestor; ancestor = ancestor->parent_) {
             ancestor->subtreeBindings_ += child->subtreeBindings_;
@@ -137,6 +145,7 @@ bool Element::RemoveChild(Element& child) noexcept {
 
             auto detached = Move(children_[i]);
             child.parent_ = nullptr;
+            AdvanceFlowDirectionRevision();
             (void)children_.TryRemoveAt(i);
             InvalidateLayout();
             NoteInputPathChanged();
@@ -176,6 +185,7 @@ Result<void> Element::WrapAttachedChild(Element& child,
         wrapper->subtreeBindings_ += child.subtreeBindings_;
         child.parent_ = wrapper.Get();
         wrapper->parent_ = parent;
+        AdvanceFlowDirectionRevision();
         entry = wrapper;
         parent->InvalidateLayout();
         return Result<void>::Success();
@@ -815,7 +825,9 @@ void Element::InvalidateStyles() noexcept {
 }
 
 Result<void> Element::ArrangeIfNeeded(const Geometry& geometry) noexcept {
-    if (!arrangeDirty_ && allotted_ == geometry) {
+    // 흐름 방향이 바뀌면(조상 선호·부모 바뀜·culture) 기하가 같아도 자식 자리가 달라진다(47.3.2절).
+    const FlowDirection flow = ComputeFlowDirection();
+    if (!arrangeDirty_ && allotted_ == geometry && arrangedFlow_ == flow) {
         return Result<void>::Success();
     }
 
@@ -823,6 +835,7 @@ Result<void> Element::ArrangeIfNeeded(const Geometry& geometry) noexcept {
     if (result) {
         allotted_ = geometry;
         arrangeDirty_ = false;
+        arrangedFlow_ = flow;
     }
 
     return result;
@@ -987,6 +1000,53 @@ void Element::SetClipToBounds(bool enabled) noexcept {
 
     clipToBounds_ = enabled;
     InvalidatePaintPlan();
+}
+
+void Element::SetFlowDirectionPreference(FlowDirectionPreference preference) noexcept {
+    if (flowPreference_ == preference) {
+        return;
+    }
+
+    flowPreference_ = preference;
+    // 계산값이 바뀐 자손은 ArrangeIfNeeded가 흐름 방향을 비교해 다시 배치한다.
+    AdvanceFlowDirectionRevision();
+    InvalidateArrangement();
+}
+
+FlowDirectionPreference Element::GetFlowDirectionPreference() const noexcept {
+    return flowPreference_;
+}
+
+FlowDirection Element::ComputeFlowDirection() const noexcept {
+    const uint32 revision = CurrentFlowDirectionRevision();
+    if (flowCacheRevision_ == revision) {
+        return flowCache_;
+    }
+
+    FlowDirection flow = FlowDirection::LeftToRight;
+    switch (flowPreference_) {
+    case FlowDirectionPreference::LeftToRight:
+        flow = FlowDirection::LeftToRight;
+        break;
+    case FlowDirectionPreference::RightToLeft:
+        flow = FlowDirection::RightToLeft;
+        break;
+    case FlowDirectionPreference::Culture:
+        flow = GetLocalizedLayoutDirection();
+        break;
+    case FlowDirectionPreference::Inherit:
+        // 부모 계산값도 cache되므로 배치 전체에서 Element마다 한 번만 계산한다.
+        flow = parent_ ? parent_->ComputeFlowDirection() : RootFlowDirection();
+        break;
+    }
+
+    flowCache_ = flow;
+    flowCacheRevision_ = revision;
+    return flow;
+}
+
+FlowDirection Element::SlotFlowDirection() const noexcept {
+    return ComputeFlowDirection();
 }
 
 Geometry Element::ClipGeometry() const noexcept {

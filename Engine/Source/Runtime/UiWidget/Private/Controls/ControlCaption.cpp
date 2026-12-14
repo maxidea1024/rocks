@@ -1,6 +1,7 @@
 #include "ControlCaption.h"
 
 #include <UiWidget/Core/WidgetTree.generated.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 #include <UiWidget/Text/WidgetFontSize.h>
 
@@ -42,7 +43,9 @@ AttachControlCaption(ObjectRegistry& objects, ObjectHandle owner, Element& contr
             return label->SetShapedText({}, {}, {}, DefaultWidgetFontSize, false);
         }
 
-        return shaper->Shape(*label, Text::FromValue(caption), DefaultWidgetFontSize);
+        // 값이지만 묶는다 — 컨트롤 안(트리 안)이라 글꼴 언어가 바뀌면 스스로 다시
+        // 셰이핑한다(Docs/Design/Localization 9.3절 LZ3f4).
+        return BindPlainLabel(*label, shaper, Text::FromValue(caption), DefaultWidgetFontSize);
     });
 }
 

@@ -115,10 +115,14 @@ private:
     struct SeriesState;
 
     void ApplyStyles(const UiHostServices& host) noexcept override;
-    // 제목·시리즈 이름을 붙은 창의 문맥으로 다시 풀고 바뀌었으면 판독·요약을 새로 만든다.
+    // 제목·시리즈 이름을 붙은 창의 문맥으로 다시 풀고 바뀌었으면 요약을 새로 만든다. 눈금과
+    // 판독은 다음 배치에서 다시 짓는다(새 이름·글꼴 언어 — 아래 값 레이블).
     void ApplyTextContext(const UiHostServices& host) noexcept override;
     // 실행 중 값(축 눈금·판독) 레이블이다. 묶지 않고 셰이핑한다: 언어와 무관한 값이고, 눈금
     // 레이블은 배치 중에 만들어져 그 프레임의 측정 훅을 받기 전에 그려지며, 판독은 트리 밖이다.
+    // TextLabel::ShapeValue라 같은 글자·셰이퍼 세대면 건너뛰고, 글꼴 언어가 바뀌면 문구 적용
+    // 훅(ApplyTextContext)이 다음 배치의 다시 짓기를 걸어 새 글리프로 셰이핑한다(Localization
+    // 9.3절 LZ3f4).
     Result<SharedPtr<TextLabel>> MakeValueLabel(StringView text) noexcept;
     Result<void> ShapeValueLabel(TextLabel& label, StringView text) noexcept;
     // text를 붙은 창의 문맥으로 풀어 shown에 둔다(바뀌었으면 changed). 무효 text는 빈 글자다.

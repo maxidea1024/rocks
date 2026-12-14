@@ -37,8 +37,9 @@ ParityProbe::ParityProbe(Allocator& allocator, const NodeDesc& desc, uint16 inde
 }
 
 Vec2 ParityProbe::ComputeDesiredSize(float) const noexcept {
-    Vec2 desired{desc_.sizeX, desc_.sizeY};
-    if (ChildCount() != 0) {
+    Vec2 desired{desc_.probe.size.x, desc_.probe.size.y};
+    // UE SCompoundWidget처럼 접힌 자식은 크기가 없다.
+    if (ChildCount() != 0 && ChildAt(0)->GetVisibility() != Visibility::Collapsed) {
         const Vec2 child = ChildAt(0)->GetDesiredSize();
         desired = {desired.x > child.x ? desired.x : child.x,
                    desired.y > child.y ? desired.y : child.y};
@@ -57,7 +58,7 @@ Result<void> ParityProbe::Arrange(const Geometry& geometry) noexcept {
 }
 
 bool ParityProbe::SupportsKeyboardFocus() const noexcept {
-    return desc_.focusable;
+    return desc_.probe.focusable;
 }
 
 PointerReply ParityProbe::Respond(ParityEvent event, uint32 handled, ParityPhase phase) noexcept {
@@ -67,22 +68,22 @@ PointerReply ParityProbe::Respond(ParityEvent event, uint32 handled, ParityPhase
     PointerReply reply;
     reply.handled = isHandled;
     reply.capture =
-        isHandled && phase == ParityPhase::Bubble && (desc_.captures & EventBit(event)) != 0;
+        isHandled && phase == ParityPhase::Bubble && (desc_.probe.captures & EventBit(event)) != 0;
     return reply;
 }
 
 PointerReply ParityProbe::OnPreviewPointerDown(const PointerEvent&) noexcept {
-    return Respond(ParityEvent::PointerDown, desc_.previewHandles, ParityPhase::Preview);
+    return Respond(ParityEvent::PointerDown, desc_.probe.previewHandles, ParityPhase::Preview);
 }
 
 PointerReply ParityProbe::OnPointerEvent(const PointerEvent& event) noexcept {
     switch (event.type) {
     case PointerEventType::Down:
-        return Respond(ParityEvent::PointerDown, desc_.handles, ParityPhase::Bubble);
+        return Respond(ParityEvent::PointerDown, desc_.probe.handles, ParityPhase::Bubble);
     case PointerEventType::Up:
-        return Respond(ParityEvent::PointerUp, desc_.handles, ParityPhase::Bubble);
+        return Respond(ParityEvent::PointerUp, desc_.probe.handles, ParityPhase::Bubble);
     case PointerEventType::Move:
-        return Respond(ParityEvent::PointerMove, desc_.handles, ParityPhase::Bubble);
+        return Respond(ParityEvent::PointerMove, desc_.probe.handles, ParityPhase::Bubble);
     case PointerEventType::Wheel:
     case PointerEventType::Cancel:
         break;

@@ -6,16 +6,151 @@
 #include <Platform/Fatal.h>
 #include "ScriptClasses.h"
 
-// Sparks 클래스 등록의 되돌림과 떠나기다(Docs/Design/ScriptRuntime/16-EI3g.ko.md 20.3절 g2-D5):
-// 마지막 제공 runtime이면 TypeRegistry에서 풀고, 다른 runtime이 남으면 등록 runtime은 기록을 공유
-// 객체로 넘기고 합류한 runtime은 자기 기록만 버린다.
+// Sparks 클래스 등록의 되돌림과 떠나기다(Docs/Design/ScriptRuntime/16-EI3g.ko.md 20.3절 g2-D5,
+// 28-EI6-Plan.ko.md 32.22절 b5-D5): 마지막 제공 runtime이면 TypeRegistry에서 풀고(공유 객체가 쥔
+// 고아 기록까지), 다른 runtime이 남으면 등록을 쥔 기록(registration)은 공유 객체로 넘기고 나머지
+// 기록은 버린다 — 한 모듈의 등록이 공유 R2로 여러 runtime·고아에 나뉠 수 있어 기록마다 본다.
 namespace rocks {
 
 namespace {
 
 constexpr LogCategory LogScriptClassLeave{"ScriptRuntime"};
 
+// list에서 id 등록을 쥔 기록을 찾아 out에 둔다(28장 32.22절 b5-D4).
+template <typename Record>
+bool ShareHolderIn(Array<UniquePtr<Record>>& list, TypeId id,
+                   detail::ScriptRegistrationHolder& out) noexcept {
+    for (UniquePtr<Record>& record : list) {
+        if (record->id == id && record->registration) {
+            out.token = &record->token;
+            out.registration = &record->registration;
+            out.record = record.Get();
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// list에서 record를 꺼낸다(없으면 null — 계약 위반).
+template <typename Record>
+UniquePtr<Record> ShareTakeOrphan(Array<UniquePtr<Record>>& list, const void* record) noexcept {
+    for (usize at = 0; at < list.Size(); ++at) {
+        if (list[at].Get() == record) {
+            UniquePtr<Record> taken = Move(list[at]);
+            static_cast<void>(list.TryRemoveAt(at));
+            return taken;
+        }
+    }
+
+    return UniquePtr<Record>();
+}
+
 } // namespace
+
+bool ScriptRuntime::FindHolder(TypeId id, detail::ScriptHolderKind kind,
+                               detail::ScriptRegistrationHolder& out) noexcept {
+    out = detail::ScriptRegistrationHolder{};
+    const auto search = [&](ScriptRuntime& runtime) noexcept {
+        switch (kind) {
+        case detail::ScriptHolderKind::Class:
+            return ShareHolderIn(runtime.classes_, id, out);
+        case detail::ScriptHolderKind::Struct:
+            return ShareHolderIn(runtime.structs_, id, out);
+        case detail::ScriptHolderKind::Enum:
+            return ShareHolderIn(runtime.enums_, id, out);
+        }
+
+        return false;
+    };
+    if (search(*this)) {
+        out.own = true;
+        return true;
+    }
+
+    for (const ScriptTypeShare::Slot& slot : share_->slots_) {
+        if (slot.runtime != nullptr && slot.runtime != this && search(*slot.runtime)) {
+            return true;
+        }
+    }
+
+    for (const UniquePtr<detail::ScriptSharedModule>& module : share_->modules_) {
+        bool found = false;
+        switch (kind) {
+        case detail::ScriptHolderKind::Class:
+            found = ShareHolderIn(module->classes, id, out);
+            break;
+        case detail::ScriptHolderKind::Struct:
+            found = ShareHolderIn(module->structs, id, out);
+            break;
+        case detail::ScriptHolderKind::Enum:
+            found = ShareHolderIn(module->enums, id, out);
+            break;
+        }
+
+        if (found) {
+            out.orphanModule = module.Get();
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void ScriptRuntime::AdoptHolder(const detail::ScriptRegistrationHolder& holder,
+                                detail::ScriptHolderKind kind, uint32 revision) noexcept {
+    if (holder.own) {
+        return;
+    }
+
+    if (holder.orphanModule == nullptr) {
+        *holder.registration = false;
+        return;
+    }
+
+    // 고아 기록은 옛 revision의 함수표 context다 — 그 revision이 회수되면 놓는다. struct의 host
+    // 배치는 떠난 runtime의 것이라 이 runtime이 은퇴시키지 않는다(자기 lease는 놓아 회수되게 한다).
+    detail::ScriptSharedModule& module = *holder.orphanModule;
+    bool taken = false;
+    switch (kind) {
+    case detail::ScriptHolderKind::Class:
+        if (auto record = ShareTakeOrphan(module.classes, holder.record); record) {
+            static_cast<void>(retiredClasses_.TryPushBack(
+                RetiredClass{Move(record), revision, false})); // 예약했다
+            taken = true;
+        }
+
+        break;
+    case detail::ScriptHolderKind::Struct:
+        if (auto record = ShareTakeOrphan(module.structs, holder.record); record) {
+            detail::ReleaseScriptStructSelfLeases(*record);
+            record->hostLayout = ScriptHost::NoStructLayout;
+            RetiredValue retired;
+            retired.id = record->id;
+            retired.revision = revision;
+            retired.structRecord = Move(record);
+            static_cast<void>(retiredValues_.TryPushBack(Move(retired))); // 예약했다
+            taken = true;
+        }
+
+        break;
+    case detail::ScriptHolderKind::Enum:
+        if (auto record = ShareTakeOrphan(module.enums, holder.record); record) {
+            RetiredValue retired;
+            retired.id = record->id;
+            retired.revision = revision;
+            retired.enumRecord = Move(record);
+            static_cast<void>(retiredValues_.TryPushBack(Move(retired))); // 예약했다
+            taken = true;
+        }
+
+        break;
+    }
+
+    if (!taken) {
+        platform::Fatal("A Sparks orphan registration holder left its shared module");
+    }
+}
 
 void ScriptRuntime::RollbackEnums(usize first) noexcept {
     TypeRegistry& types = *types_;
@@ -139,21 +274,35 @@ Result<void> ScriptRuntime::LeaveModule() noexcept {
     const usize structBegin = count > 1 ? registeredModules_[count - 2].structEnd : 0;
     const usize enumBegin = count > 1 ? registeredModules_[count - 2].enumEnd : 0;
     detail::ScriptSharedModule* shared = range.shared;
-    // 마지막 제공이면 TypeRegistry에서 푼다. 등록 runtime이 먼저 떠났으면 등록은 공유 객체가 쥔
-    // 기록에 있다(자기 기록을 먼저 버려 그것이 쥔 lease를 놓은 뒤 푼다).
+    // 마지막 제공이면 TypeRegistry에서 푼다. 등록이 공유 객체의 고아 기록에도 있을 수 있다(자기
+    // 기록을 먼저 버려 그것이 쥔 lease를 놓은 뒤 푼다).
     const bool last = shared == nullptr || shared->providers == 1;
-    const bool orphans = last && !range.registrant;
-    // 다른 runtime이 남은 등록 runtime은 기록을 공유 객체로 넘긴다(함수표 context다).
-    const bool handOff = !last && range.registrant;
-    if (handOff &&
-        (!shared->classes.TryReserve(shared->classes.Size() + (classes_.Size() - classBegin)) ||
-         !shared->structs.TryReserve(shared->structs.Size() + (structs_.Size() - structBegin)) ||
-         !shared->enums.TryReserve(shared->enums.Size() + (enums_.Size() - enumBegin)))) {
+    const bool orphans = last && shared != nullptr;
+    // 다른 runtime이 남으면 등록을 쥔 기록을 공유 객체로 넘긴다(함수표 context다).
+    usize heldClasses = 0;
+    usize heldStructs = 0;
+    usize heldEnums = 0;
+    for (usize at = classBegin; at < classes_.Size(); ++at) {
+        heldClasses += classes_[at]->registration ? 1 : 0;
+    }
+
+    for (usize at = structBegin; at < structs_.Size(); ++at) {
+        heldStructs += structs_[at]->registration ? 1 : 0;
+    }
+
+    for (usize at = enumBegin; at < enums_.Size(); ++at) {
+        heldEnums += enums_[at]->registration ? 1 : 0;
+    }
+
+    if (!last && (!shared->classes.TryReserve(shared->classes.Size() + heldClasses) ||
+                  !shared->structs.TryReserve(shared->structs.Size() + heldStructs) ||
+                  !shared->enums.TryReserve(shared->enums.Size() + heldEnums))) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     while (classes_.Size() > classBegin) {
         detail::ScriptClassRecord& record = *classes_[classes_.Size() - 1];
+        const bool handOff = !last && record.registration;
         if (last && record.registration) {
             if (auto removed = types.Unregister(record.token); !removed) {
                 return removed;
@@ -187,7 +336,7 @@ Result<void> ScriptRuntime::LeaveModule() noexcept {
     while (structs_.Size() > structBegin) {
         detail::ScriptStructRecord& record = *structs_[structs_.Size() - 1];
         host_.ReleaseStructImages(record.id);
-        if (handOff) {
+        if (!last && record.registration) {
             // 함수표가 기록의 배치를 쓴다 — 자기 lease는 마지막 해제가 놓는다.
             host_.RetireStructLayout(record.id);
             for (UniquePtr<detail::ScriptFieldRecord>& box : record.boxes) {
@@ -224,7 +373,7 @@ Result<void> ScriptRuntime::LeaveModule() noexcept {
 
     while (enums_.Size() > enumBegin) {
         const detail::ScriptEnumRecord& record = *enums_[enums_.Size() - 1];
-        if (handOff) {
+        if (!last && record.registration) {
             static_cast<void>(shared->enums.TryPushBack(Move(enums_[enums_.Size() - 1])));
         } else if (last && record.registration) {
             if (auto removed = types.Unregister(record.token); !removed) {
@@ -250,7 +399,6 @@ Result<void> ScriptRuntime::LeaveModule() noexcept {
             share_->RemoveModule(shared);
         } else {
             --shared->providers;
-            shared->registrant = range.registrant ? nullptr : shared->registrant;
         }
     }
 

@@ -69,6 +69,11 @@ uint32 VoxelBrickCapacity(const VoxelConeTracingSettings& settings) noexcept {
     return perAxis * perAxis * perAxis;
 }
 
+uint32 VoxelDynamicFirstBrick(const VoxelConeTracingSettings& settings) noexcept {
+    const uint32 capacity = VoxelBrickCapacity(settings);
+    return capacity - capacity / VoxelDynamicBrickDivisor;
+}
+
 double VoxelSizeOfLevel(const VoxelConeTracingSettings& settings, uint32 level) noexcept {
     return static_cast<double>(settings.minVoxelSize) * static_cast<double>(1u << level);
 }
@@ -324,6 +329,7 @@ double SampleVoxelOpacityColor(const VoxelOpacitySource& source, Span<const uint
     const int32 brickSize = static_cast<int32>(VoxelBrickSize);
     const int32 limit = static_cast<int32>(extent);
     double result = 0.0;
+    bool layered = false;
     for (int32 corner = 0; corner < 8; ++corner) {
         int32 c[3];
         double weight = 1.0;
@@ -348,29 +354,277 @@ double SampleVoxelOpacityColor(const VoxelOpacitySource& source, Span<const uint
             return -1.0;
         }
 
-        const uint32 brick = source.pageTable[texel];
+        // 두 층(정적·동적 — 36.6c절 BW5c)을 더한다.
+        const uint32 entry = source.pageTable[texel];
+        const uint32 layerBricks[2] = {VoxelStaticBrickOf(entry), VoxelDynamicBrickOf(entry)};
+        for (uint32 layer = 0; layer < 2; ++layer) {
+            const uint32 brick = layerBricks[layer];
+            if (brick == VoxelNoBrick) {
+                continue;
+            }
+
+            layered = layered || layer == 1;
+            const IntVec3 brickOrigin = VoxelBrickOrigin(settings, brick);
+            const usize resolution = settings.brickPoolResolution;
+            const usize offset =
+                ((static_cast<usize>(brickOrigin.z + c[2] % brickSize) * resolution +
+                  static_cast<usize>(brickOrigin.y + c[1] % brickSize)) *
+                     resolution +
+                 static_cast<usize>(brickOrigin.x + c[0] % brickSize)) *
+                4;
+            if (offset >= source.atlas.Size()) {
+                return -1.0;
+            }
+
+            result += weight * static_cast<double>(source.atlas[offset]) / 255.0;
+            if (offset * 2 + 8 <= radiance.Size()) {
+                color = color + VoxelRadianceAt(radiance, offset / 4) * weight;
+            }
+        }
+    }
+
+    // 동적 층을 읽은 표본만 합이 1을 넘으면 정규화한다(겹친 칸이 두 배가 되지 않는다).
+    if (layered && result > 1.0) {
+        color = color * (1.0 / result);
+        result = 1.0;
+    }
+
+    return result;
+}
+
+namespace {
+
+// 단계 level의 world voxel 칸(정수)의 무방향 opacity·radiance다(두 층 합 — 동적 층이 있고 1을
+// 넘으면 정규화, 표본과 같은 규칙). 창 밖이면 0이다.
+double VoxelTexelOpacityColor(const VoxelOpacitySource& source, Span<const uint8> radiance,
+                              uint32 level, const IntVec3& voxel, Vec3d& color) noexcept {
+    color = Vec3d(0.0, 0.0, 0.0);
+    const VoxelConeTracingSettings& settings = source.settings;
+    const int32 brickSize = static_cast<int32>(VoxelBrickSize);
+    const int32 pages = static_cast<int32>(settings.pagesPerAxis);
+    const IntVec3& origin = source.windowOrigins[level];
+    const int32 v[3] = {voxel.x, voxel.y, voxel.z};
+    const int32 o[3] = {origin.x, origin.y, origin.z};
+    int32 page[3];
+    int32 cell[3];
+    for (int32 axis = 0; axis < 3; ++axis) {
+        page[axis] = v[axis] >= 0 ? v[axis] / brickSize : -((-v[axis] + brickSize - 1) / brickSize);
+        cell[axis] = v[axis] - page[axis] * brickSize;
+        if (page[axis] < o[axis] || page[axis] >= o[axis] + pages) {
+            return 0.0;
+        }
+    }
+
+    const usize slot = ((static_cast<usize>(level) * pages + VoxelWrap(page[2], pages)) * pages +
+                        VoxelWrap(page[1], pages)) *
+                           pages +
+                       VoxelWrap(page[0], pages);
+    if (slot >= source.pageTable.Size()) {
+        return 0.0;
+    }
+
+    const uint32 entry = source.pageTable[slot];
+    const uint32 layerBricks[2] = {VoxelStaticBrickOf(entry), VoxelDynamicBrickOf(entry)};
+    const usize resolution = settings.brickPoolResolution;
+    double opacity = 0.0;
+    bool layered = false;
+    for (uint32 layer = 0; layer < 2; ++layer) {
+        const uint32 brick = layerBricks[layer];
         if (brick == VoxelNoBrick) {
             continue;
         }
 
+        layered = layered || layer == 1;
         const IntVec3 brickOrigin = VoxelBrickOrigin(settings, brick);
-        const usize resolution = settings.brickPoolResolution;
-        const usize offset = ((static_cast<usize>(brickOrigin.z + c[2] % brickSize) * resolution +
-                               static_cast<usize>(brickOrigin.y + c[1] % brickSize)) *
-                                  resolution +
-                              static_cast<usize>(brickOrigin.x + c[0] % brickSize)) *
-                             4;
-        if (offset >= source.atlas.Size()) {
-            return -1.0;
+        const usize texel = (static_cast<usize>(brickOrigin.z + cell[2]) * resolution +
+                             static_cast<usize>(brickOrigin.y + cell[1])) *
+                                resolution +
+                            static_cast<usize>(brickOrigin.x + cell[0]);
+        if (texel * 4 >= source.atlas.Size()) {
+            continue;
         }
 
-        result += weight * static_cast<double>(source.atlas[offset]) / 255.0;
-        if (offset * 2 + 8 <= radiance.Size()) {
-            color = color + VoxelRadianceAt(radiance, offset / 4) * weight;
+        opacity += static_cast<double>(source.atlas[texel * 4]) / 255.0;
+        if (texel * 8 + 8 <= radiance.Size()) {
+            color = color + VoxelRadianceAt(radiance, texel);
         }
     }
 
-    return result;
+    if (layered && opacity > 1.0) {
+        color = color * (1.0 / opacity);
+        opacity = 1.0;
+    }
+
+    return opacity;
+}
+
+} // namespace
+
+uint32 VoxelDirectionalRegionSize(const VoxelConeTracingSettings& settings) noexcept {
+    return settings.pagesPerAxis * VoxelDirectionalVoxelsPerPage;
+}
+
+usize VoxelDirectionalTexelCount(const VoxelConeTracingSettings& settings) noexcept {
+    const usize size = VoxelDirectionalRegionSize(settings);
+    return settings.levels < 2
+               ? 0u
+               : size * size * size * VoxelDirectionalFaceCount * (settings.levels - 1);
+}
+
+IntVec3 VoxelDirectionalRegionOrigin(Span<const IntVec3> windowOrigins, uint32 level) noexcept {
+    if (level == 0 || level > windowOrigins.Size()) {
+        return IntVec3(0, 0, 0);
+    }
+
+    const IntVec3& finer = windowOrigins[level - 1];
+    const int32 scale = static_cast<int32>(VoxelDirectionalVoxelsPerPage);
+    return IntVec3(finer.x * scale, finer.y * scale, finer.z * scale);
+}
+
+usize VoxelDirectionalIndex(const VoxelConeTracingSettings& settings, uint32 level, uint32 face,
+                            const IntVec3& voxel) noexcept {
+    const usize size = VoxelDirectionalRegionSize(settings);
+    return (((static_cast<usize>(level) - 1) * VoxelDirectionalFaceCount + face) * size +
+            static_cast<usize>(voxel.z)) *
+               size * size +
+           static_cast<usize>(voxel.y) * size + static_cast<usize>(voxel.x);
+}
+
+bool BuildVoxelDirectionalReference(const VoxelOpacitySource& source, Span<const uint8> radiance,
+                                    Span<float> out) noexcept {
+    const VoxelConeTracingSettings& settings = source.settings;
+    if (out.Size() != VoxelDirectionalTexelCount(settings) * 4 ||
+        source.windowOrigins.Size() < settings.levels) {
+        return false;
+    }
+
+    const int32 size = static_cast<int32>(VoxelDirectionalRegionSize(settings));
+    for (uint32 level = 1; level < settings.levels; ++level) {
+        const IntVec3 origin = VoxelDirectionalRegionOrigin(source.windowOrigins, level);
+        const IntVec3 childOrigin = VoxelDirectionalRegionOrigin(source.windowOrigins, level - 1);
+        for (int32 z = 0; z < size; ++z) {
+            for (int32 y = 0; y < size; ++y) {
+                for (int32 x = 0; x < size; ++x) {
+                    // 자식 2³의 (radiance, opacity)다. 아래 단계 축소 영역 안이면 면마다 다르다.
+                    for (uint32 face = 0; face < VoxelDirectionalFaceCount; ++face) {
+                        const uint32 axis = face / 2;
+                        const bool positive = (face & 1u) == 0;
+                        Vec3d sum(0.0, 0.0, 0.0);
+                        double alphaSum = 0.0;
+                        for (int32 across = 0; across < 4; ++across) {
+                            Vec3d c[2];
+                            double a[2];
+                            for (int32 along = 0; along < 2; ++along) {
+                                // 앞(진행 방향으로 먼저 만나는 자식)이 along 0이다.
+                                const int32 step = positive ? along : 1 - along;
+                                int32 offset[3];
+                                offset[axis] = step;
+                                offset[(axis + 1) % 3] = across & 1;
+                                offset[(axis + 2) % 3] = across >> 1;
+                                const IntVec3 child(2 * (origin.x + x) + offset[0],
+                                                    2 * (origin.y + y) + offset[1],
+                                                    2 * (origin.z + z) + offset[2]);
+                                const IntVec3 local(child.x - childOrigin.x,
+                                                    child.y - childOrigin.y,
+                                                    child.z - childOrigin.z);
+                                const bool inChildRegion =
+                                    level >= 2 && local.x >= 0 && local.y >= 0 && local.z >= 0 &&
+                                    local.x < size && local.y < size && local.z < size;
+                                if (inChildRegion) {
+                                    const usize at =
+                                        VoxelDirectionalIndex(settings, level - 1, face, local) * 4;
+                                    c[along] = Vec3d(out[at], out[at + 1], out[at + 2]);
+                                    a[along] = out[at + 3];
+                                } else {
+                                    a[along] = VoxelTexelOpacityColor(source, radiance, level - 1,
+                                                                      child, c[along]);
+                                }
+                            }
+
+                            sum = sum + c[0] + c[1] * (1.0 - a[0]);
+                            alphaSum += a[0] + (1.0 - a[0]) * a[1];
+                        }
+
+                        const usize at =
+                            VoxelDirectionalIndex(settings, level, face, IntVec3(x, y, z)) * 4;
+                        out[at] = static_cast<float>(sum.x * 0.25);
+                        out[at + 1] = static_cast<float>(sum.y * 0.25);
+                        out[at + 2] = static_cast<float>(sum.z * 0.25);
+                        out[at + 3] = static_cast<float>(alphaSum * 0.25);
+                    }
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
+double SampleVoxelDirectionalColor(const VoxelOpacitySource& source, uint32 level,
+                                   const Vec3d& position, const Vec3d& direction,
+                                   Vec3d& color) noexcept {
+    color = Vec3d(0.0, 0.0, 0.0);
+    const VoxelConeTracingSettings& settings = source.settings;
+    if (level == 0 || level >= settings.levels ||
+        source.directional.Size() != VoxelDirectionalTexelCount(settings) * 4) {
+        return -1.0;
+    }
+
+    const double voxel = VoxelSizeOfLevel(settings, level);
+    const IntVec3 origin = VoxelDirectionalRegionOrigin(source.windowOrigins, level);
+    const int32 size = static_cast<int32>(VoxelDirectionalRegionSize(settings));
+    const double u[3] = {position.x / voxel - 0.5 - origin.x, position.y / voxel - 0.5 - origin.y,
+                         position.z / voxel - 0.5 - origin.z};
+    for (const double component : u) {
+        if (!(component >= 0.0 && component <= static_cast<double>(size - 1))) {
+            return -1.0;
+        }
+    }
+
+    const double d[3] = {direction.x, direction.y, direction.z};
+    const double total = math::Abs(d[0]) + math::Abs(d[1]) + math::Abs(d[2]);
+    if (!(total > 0.0)) {
+        return -1.0;
+    }
+
+    int32 base[3];
+    double fraction[3];
+    for (int32 axis = 0; axis < 3; ++axis) {
+        base[axis] = static_cast<int32>(platform::PlatformMath::Floor(u[axis]));
+        fraction[axis] = u[axis] - base[axis];
+    }
+
+    double opacity = 0.0;
+    for (int32 axis = 0; axis < 3; ++axis) {
+        const double share = math::Abs(d[axis]) / total;
+        if (share == 0.0) {
+            continue;
+        }
+
+        const uint32 face = static_cast<uint32>(axis) * 2 + (d[axis] >= 0.0 ? 0u : 1u);
+        for (int32 corner = 0; corner < 8; ++corner) {
+            int32 c[3];
+            double weight = share;
+            for (int32 k = 0; k < 3; ++k) {
+                const int32 bit = (corner >> k) & 1;
+                c[k] = math::Min(base[k] + bit, size - 1);
+                weight *= bit != 0 ? fraction[k] : 1.0 - fraction[k];
+            }
+
+            if (weight == 0.0) {
+                continue;
+            }
+
+            const usize at =
+                VoxelDirectionalIndex(settings, level, face, IntVec3(c[0], c[1], c[2])) * 4;
+            color = color + Vec3d(source.directional[at], source.directional[at + 1],
+                                  source.directional[at + 2]) *
+                                weight;
+            opacity += weight * source.directional[at + 3];
+        }
+    }
+
+    return opacity;
 }
 
 double TraceVoxelCone(const VoxelOpacitySource& source, const Vec3d& origin,
@@ -432,7 +686,14 @@ double TraceVoxelConeApertureLight(const VoxelOpacitySource& source, Span<const 
         double sampled = -1.0;
         Vec3d color;
         for (; level < settings.levels; ++level) {
-            sampled = SampleVoxelOpacityColor(source, radiance, level, position, color);
+            // 위 단계의 축소 영역은 방향 값(36.6d절 BW5d), 그 밖은 무방향 표본이다.
+            sampled = settings.directional && level >= 1
+                          ? SampleVoxelDirectionalColor(source, level, position, direction, color)
+                          : -1.0;
+            if (sampled < 0.0) {
+                sampled = SampleVoxelOpacityColor(source, radiance, level, position, color);
+            }
+
             if (sampled >= 0.0) {
                 break;
             }
@@ -719,14 +980,21 @@ VoxelClipmap::VoxelClipmap(Allocator& allocator) noexcept
 }
 
 Result<void> VoxelClipmap::Configure(const VoxelConeTracingSettings& settings) noexcept {
-    if (ValidateVoxelConeTracingSettings(settings) != nullptr) {
+    return Configure(settings, 0, VoxelBrickCapacity(settings));
+}
+
+Result<void> VoxelClipmap::Configure(const VoxelConeTracingSettings& settings, uint32 firstBrick,
+                                     uint32 brickCount) noexcept {
+    if (ValidateVoxelConeTracingSettings(settings) != nullptr ||
+        firstBrick > VoxelBrickCapacity(settings) ||
+        brickCount > VoxelBrickCapacity(settings) - firstBrick) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     const usize perLevel =
         static_cast<usize>(settings.pagesPerAxis) * settings.pagesPerAxis * settings.pagesPerAxis;
     const usize total = perLevel * settings.levels;
-    const uint32 capacity = VoxelBrickCapacity(settings);
+    const uint32 capacity = brickCount;
     if (!pages_.TryResize(total) || !occupiedScratch_.TryResize(total) ||
         !origins_.TryResize(settings.levels) || !freeBricks_.TryResize(capacity)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -742,12 +1010,13 @@ Result<void> VoxelClipmap::Configure(const VoxelConeTracingSettings& settings) n
 
     // 뒤에서 꺼내므로 낮은 번호가 먼저 나간다.
     for (uint32 index = 0; index < capacity; ++index) {
-        freeBricks_[index] = capacity - 1 - index;
+        freeBricks_[index] = firstBrick + capacity - 1 - index;
     }
 
     settings_ = settings;
     configured_ = true;
     brickOverflow_ = 0;
+    updateSerial_ = 0;
     return Result<void>::Success();
 }
 
@@ -768,6 +1037,7 @@ bool VoxelClipmap::InWindow(uint32 level, const IntVec3& page) const noexcept {
 }
 
 void VoxelClipmap::ReleasePage(Page& page) noexcept {
+    page.lastUpdate = 0;
     if (page.brick != VoxelNoBrick) {
         (void)freeBricks_.TryPushBack(page.brick);
         page.brick = VoxelNoBrick;
@@ -896,15 +1166,19 @@ void VoxelClipmap::TakeUpdates(uint32 budget, Array<VoxelPageUpdate>& out) noexc
             const uint32 level = static_cast<uint32>(slot / perLevel);
             const int32 distance =
                 VoxelChebyshev(page.page, VoxelPageOf(settings_, level, camera_));
+            // 시간 분할 재조명이면 오래 voxel화하지 않은 페이지가 먼저다(36.6b절 BW5b).
+            const bool byAge = settings_.relightBudget != 0 && best != nullptr &&
+                               page.lastUpdate != best->lastUpdate;
             const bool better =
-                best == nullptr || level < bestLevel ||
-                (level == bestLevel &&
-                 (distance < bestDistance ||
-                  (distance == bestDistance &&
-                   (page.page.z < best->page.z ||
-                    (page.page.z == best->page.z &&
-                     (page.page.y < best->page.y ||
-                      (page.page.y == best->page.y && page.page.x < best->page.x)))))));
+                byAge ? page.lastUpdate < best->lastUpdate
+                      : best == nullptr || level < bestLevel ||
+                            (level == bestLevel &&
+                             (distance < bestDistance ||
+                              (distance == bestDistance &&
+                               (page.page.z < best->page.z ||
+                                (page.page.z == best->page.z &&
+                                 (page.page.y < best->page.y ||
+                                  (page.page.y == best->page.y && page.page.x < best->page.x)))))));
             if (better) {
                 best = &page;
                 bestLevel = level;
@@ -932,6 +1206,8 @@ void VoxelClipmap::TakeUpdates(uint32 budget, Array<VoxelPageUpdate>& out) noexc
             best->dirty = true;
             return;
         }
+
+        best->lastUpdate = ++updateSerial_;
     }
 }
 

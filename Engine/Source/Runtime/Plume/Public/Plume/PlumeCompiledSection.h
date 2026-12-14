@@ -1,0 +1,24 @@
+#pragma once
+
+#include <Base/Types.h>
+
+namespace rocks {
+
+// 시스템 컴파일 결과의 구역 종류다(Docs/Design/Plume/04-AssetModel.ko.md 4.6·4.11.4절). 값은
+// 형식에 그대로 쓰이므로 바꾸지 않는다(바꾸면 형식 버전을 올린다).
+enum class PlumeCompiledSection : uint32 {
+    SystemScripts = 1,
+    EmitterScripts = 2,
+    ParticleLayouts = 3,
+    SystemLayout = 4,
+    ParameterLayouts = 5,
+    PortBindings = 6,
+    LiveConstants = 7,
+    RendererBindings = 8,
+    Stats = 9
+};
+
+// 구역 종류 수다(값 1..PlumeCompiledSectionCount).
+inline constexpr uint32 PlumeCompiledSectionCount = 9;
+
+} // namespace rocks

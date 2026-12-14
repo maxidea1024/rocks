@@ -32,7 +32,10 @@ public:
     Result<void> TryAddChild(const SharedPtr<Element>& child) noexcept override;
     bool RemoveChild(Element& child) noexcept override;
 
-    // 계수가 0인 행과 열은 측정 크기를 쓰고, 나머지는 남은 공간을 계수 비율로 나눈다.
+    // 계수가 0인 행과 열은 측정 크기를 쓰고, 나머지는 남은 공간을 계수 비율로 나눈다. 남은
+    // 공간이 음수면 계수 칸도 음수 폭이 되어 뒤 칸이 앞으로 겹친다(UE SGridPanel과 같다). 칸 수는
+    // 접힌 자식까지 포함한 slot의 끝 번호로 정한다. 끝 번호(칸 수와 같은 번호)에 준 비중은 보이지
+    // 않는 빈 칸처럼 몫을 가져가고, 그보다 큰 번호의 비중은 쓰지 않는다(UE SGridPanel과 같다).
     void ClearFill() noexcept;
     Result<void> SetColumnFill(uint32 column, float weight) noexcept;
     Result<void> SetRowFill(uint32 row, float weight) noexcept;

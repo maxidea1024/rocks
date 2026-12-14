@@ -109,6 +109,33 @@ StringView ReloadModulePath(const sparks::BytecodeModule& module) noexcept {
     return module.path != sparks::NoBytecodeIndex ? module.String(module.path) : StringView();
 }
 
+// part를 total에 더한다(공유 요청의 runtime 합계 — 32.22절 b5-D3). Start 다시 부르기 오류는 첫
+// 것이다.
+void ReloadAddReport(ScriptReloadReport& total, const ScriptReloadReport& part) noexcept {
+    total.modules += part.modules;
+    total.released += part.released;
+    total.typeRevisions += part.typeRevisions;
+    total.addedClasses += part.addedClasses;
+    total.removedClasses += part.removedClasses;
+    total.replacedObjects += part.replacedObjects;
+    total.pendingReplacements += part.pendingReplacements;
+    sparks::VmReloadReport& vm = total.vm;
+    vm.modules += part.vm.modules;
+    vm.classes += part.vm.classes;
+    vm.instances += part.vm.instances;
+    vm.moved += part.vm.moved;
+    vm.defaulted += part.vm.defaulted;
+    vm.lost += part.vm.lost;
+    vm.converted += part.vm.converted;
+    vm.removed += part.vm.removed;
+    vm.cancelled += part.vm.cancelled;
+    vm.restarted += part.vm.restarted;
+    vm.previous += part.vm.previous;
+    if (vm.restartError == ErrorCode::None) {
+        vm.restartError = part.vm.restartError;
+    }
+}
+
 // module이 path 모듈의 함수를 import하는지다(`<import 경로>:Owner.Name` 참조).
 bool ReloadImportsPath(const sparks::BytecodeModule& module, StringView path) noexcept {
     for (const sparks::BytecodeRef& ref : module.refs) {
@@ -253,11 +280,22 @@ Result<ScriptReloadReport>
 ScriptRuntime::ReloadModules(Span<const sparks::BytecodeModule* const> modules,
                              sparks::VmReloadExecutions executions,
                              StringBuilderBase& reason) noexcept {
+    return ReloadModulesIn(modules, executions, reason, nullptr);
+}
+
+Result<ScriptReloadReport>
+ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules,
+                               sparks::VmReloadExecutions executions, StringBuilderBase& reason,
+                               const detail::ScriptReloadStep* step) noexcept {
     using Out = Result<ScriptReloadReport>;
+    // 공유 요청은 거부를 한 번 남긴다(ScriptTypeShare::ReloadModules — 32.22절 b5-D3).
     const auto refuse = [&](ErrorCode error) noexcept {
-        Log::Error(LogScriptReload,
-                   "Sparks reload rejected ({Error}): {Reason}; previous revision kept",
-                   ErrorCodeName(error), reason.View());
+        if (step == nullptr) {
+            Log::Error(LogScriptReload,
+                       "Sparks reload rejected ({Error}): {Reason}; previous revision kept",
+                       ErrorCodeName(error), reason.View());
+        }
+
         return Out::Failure(error);
     };
     if (session_.Running() || InEntry()) {
@@ -347,6 +385,16 @@ ScriptRuntime::ReloadModules(Span<const sparks::BytecodeModule* const> modules,
     }
 
     if (report.modules == 0) {
+        // 바뀐 것이 없어도 사슬의 다음 runtime을 reload한다(32.22절 b5-D3).
+        if (step != nullptr) {
+            const ErrorCode next = ProceedReload(const_cast<detail::ScriptReloadStep*>(step));
+            if (next != ErrorCode::None) {
+                return Out::Failure(next);
+            }
+
+            step->chain->reports[step->index] = report;
+        }
+
         return Out::Success(report);
     }
 
@@ -401,21 +449,49 @@ ScriptRuntime::ReloadModules(Span<const sparks::BytecodeModule* const> modules,
         return fail(ErrorCode::OutOfMemory);
     }
 
+    // 공유 요청이면 모듈마다 합류인지다(32.22절 b5-D3 — 사슬 앞 runtime이 같은 경로를 넣었으면 그
+    // runtime이 lead라 TypeRegistry를 바꾼다).
+    Array<uint8> joins(*allocator_);
+    if (step != nullptr) {
+        if (!joins.TryResize(count)) {
+            return fail(ErrorCode::OutOfMemory);
+        }
+
+        for (usize at = 0; at < count; ++at) {
+            const StringView path = ReloadModulePath(modules_[at]->Module());
+            joins[at] = 0;
+            for (usize before = 0; before < step->index; ++before) {
+                for (const UniquePtr<sparks::VmLinkedModule>& other :
+                     step->chain->runtimes[before]->modules_) {
+                    if (ReloadModulePath(other->Module()) == path) {
+                        joins[at] = 1;
+                    }
+                }
+            }
+        }
+    }
+
     if (anyR2) {
         // R2(32.7절 b-D4·b-D5): 클래스 준비·VM 계획·TypeRegistry·VM 적용·기록 교체.
         if (auto classes = ReloadClasses(r2.View(), linkedFor.View(), pairs.View(), executions,
-                                         report, reason);
+                                         report, reason, step, joins.View());
             !classes) {
             return fail(classes.Error());
         }
     } else {
-        // VM 계획·적용(a-D4 2).
+        // VM 계획·적용(a-D4 2). 공유 요청이면 진행 문이 다음 runtime을 reload한다(b5-D3).
         sparks::VmReloadPlan plan(*allocator_);
         if (auto planned = session_.PlanReload(pairs.View(), executions, plan, reason); !planned) {
             return fail(planned.Error());
         }
 
-        auto applied = session_.ApplyReload(plan);
+        sparks::VmReloadGate gate;
+        if (step != nullptr) {
+            gate.proceed = &ScriptRuntime::ProceedReload;
+            gate.context = const_cast<detail::ScriptReloadStep*>(step);
+        }
+
+        auto applied = session_.ApplyReload(plan, gate);
         if (!applied) {
             if (reason.View().IsEmpty()) {
                 reason.Append("the VM could not apply the reload");
@@ -466,18 +542,14 @@ ScriptRuntime::ReloadModules(Span<const sparks::BytecodeModule* const> modules,
         }
     }
 
-    report.released = ReleaseRetired();
-    // 옛 TypeSchema revision을 회수하고 그 기록을 놓는다(b-D6).
-    if (anyR2) {
-        static_cast<void>(types_->CollectRetired());
-        ReleaseRetiredClasses();
-        ReleaseRetiredValues();
+    // 공유 요청은 모든 runtime이 확정한 뒤 끝 정리와 로그를 한 번에 한다(32.22절 b5-D3 — 옛
+    // revision이 다른 runtime의 기록을 함수표 context로 쥘 수 있다).
+    if (step != nullptr) {
+        step->chain->reports[step->index] = report;
+        return Out::Success(report);
     }
 
-    // Tick 중지가 풀린 instance를 알린다(a-D7 — World가 외부 Tick을 되살린다).
-    NotifyTickStates();
-    // Start가 없어져 실행이 취소된 객체의 Start를 끝낸다(32.9절 b2-D4 — 엔진 Start 보류가 풀린다).
-    SettleStarts();
+    SettleReload(report, anyR2);
     Log::Info(LogScriptReload,
               "Sparks reload applied: {Modules} modules, {Instances} instances, {Cancelled} "
               "cancelled executions, {Restarted} restarted starts, {Revisions} class revisions, "
@@ -488,6 +560,158 @@ ScriptRuntime::ReloadModules(Span<const sparks::BytecodeModule* const> modules,
               report.replacedObjects, report.pendingReplacements, report.vm.converted,
               report.vm.lost);
     return Out::Success(report);
+}
+
+void ScriptRuntime::SettleReload(ScriptReloadReport& report, bool revised) noexcept {
+    report.released = ReleaseRetired();
+    // 옛 TypeSchema revision을 회수하고 그 기록을 놓는다(b-D6).
+    if (revised) {
+        static_cast<void>(types_->CollectRetired());
+        ReleaseRetiredClasses();
+        ReleaseRetiredValues();
+    }
+
+    // Tick 중지가 풀린 instance를 알린다(a-D7 — World가 외부 Tick을 되살린다).
+    NotifyTickStates();
+    // Start가 없어져 실행이 취소된 객체의 Start를 끝낸다(32.9절 b2-D4 — 엔진 Start 보류가 풀린다).
+    SettleStarts();
+}
+
+ErrorCode ScriptRuntime::ProceedReload(void* context) noexcept {
+    const detail::ScriptReloadStep& step = *static_cast<const detail::ScriptReloadStep*>(context);
+    detail::ScriptReloadChain& chain = *step.chain;
+    const usize next = step.index + 1;
+    if (next >= chain.runtimes.Size()) {
+        return ErrorCode::None;
+    }
+
+    const detail::ScriptReloadStep inner{&chain, next};
+    const usize first = chain.starts[next];
+    auto reloaded = chain.runtimes[next]->ReloadModulesIn(
+        chain.modules.View().Slice(first, chain.starts[next + 1] - first), chain.executions,
+        *chain.reason, &inner);
+    return reloaded ? ErrorCode::None : reloaded.Error();
+}
+
+Result<ScriptReloadReport>
+ScriptTypeShare::ReloadModules(Span<const sparks::BytecodeModule* const> program,
+                               sparks::VmReloadExecutions executions,
+                               StringBuilderBase& reason) noexcept {
+    using Out = Result<ScriptReloadReport>;
+    const auto refuse = [&](ErrorCode error) noexcept {
+        Log::Error(LogScriptReload,
+                   "Sparks shared reload rejected ({Error}): {Reason}; every runtime keeps its "
+                   "previous revision",
+                   ErrorCodeName(error), reason.View());
+        return Out::Failure(error);
+    };
+    // 자리 순 runtime과 runtime마다 자기 경로의 모듈이다(b5-D1 — 경로 집합이 같아야 한다).
+    Array<ScriptRuntime*> runtimes(*allocator_);
+    detail::ScriptReloadChain chain(*allocator_);
+    Array<uint8> used(*allocator_);
+    if (!runtimes.TryReserve(runtimes_) || !chain.starts.TryReserve(usize(runtimes_) + 1) ||
+        !chain.reports.TryResize(runtimes_) || !used.TryResize(program.Size())) {
+        return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize asked = 0; asked < program.Size(); ++asked) {
+        used[asked] = 0;
+    }
+
+    for (const Slot& slot : slots_) {
+        ScriptRuntime* const runtime = slot.runtime;
+        if (runtime == nullptr) {
+            continue;
+        }
+
+        if (runtime->session_.Running() || runtime->InEntry()) {
+            reason.Append("the reload ran inside a script execution");
+            return refuse(ErrorCode::WrongContext);
+        }
+
+        static_cast<void>(runtimes.TryPushBack(runtime));                  // 예약했다
+        static_cast<void>(chain.starts.TryPushBack(chain.modules.Size())); // 예약했다
+        for (const UniquePtr<sparks::VmLinkedModule>& module : runtime->modules_) {
+            const StringView path = ReloadModulePath(module->Module());
+            usize found = 0;
+            usize match = 0;
+            for (usize asked = 0; asked < program.Size() && !path.IsEmpty(); ++asked) {
+                if (program[asked] != nullptr && ReloadModulePath(*program[asked]) == path) {
+                    ++found;
+                    match = asked;
+                }
+            }
+
+            if (found != 1) {
+                reason.AppendFormat("the module list changed (module '{}' is missing, repeated or "
+                                    "has no path)",
+                                    path);
+                return refuse(ErrorCode::InvalidArgument);
+            }
+
+            if (!chain.modules.TryPushBack(program[match])) {
+                return Out::Failure(ErrorCode::OutOfMemory);
+            }
+
+            used[match] = 1;
+        }
+    }
+
+    static_cast<void>(chain.starts.TryPushBack(chain.modules.Size())); // 예약했다
+    for (usize asked = 0; asked < program.Size(); ++asked) {
+        if (used[asked] == 0) {
+            reason.AppendFormat("the module list changed (module '{}' is loaded by no runtime)",
+                                program[asked] != nullptr ? ReloadModulePath(*program[asked])
+                                                          : StringView());
+            return refuse(ErrorCode::InvalidArgument);
+        }
+    }
+
+    ScriptReloadReport total;
+    if (runtimes.IsEmpty()) {
+        return Out::Success(total);
+    }
+
+    chain.runtimes = runtimes.View();
+    chain.executions = executions;
+    chain.reason = &reason;
+    // 첫 runtime부터 사슬로 적용한다(b5-D3 — 각 runtime의 VM 진행 문이 다음 runtime을 부른다).
+    const detail::ScriptReloadStep first{&chain, 0};
+    auto applied = runtimes[0]->ReloadModulesIn(chain.modules.View().Slice(0, chain.starts[1]),
+                                                executions, reason, &first);
+    if (!applied) {
+        return refuse(applied.Error());
+    }
+
+    for (usize at = 0; at < runtimes.Size(); ++at) {
+        runtimes[at]->SettleReload(chain.reports[at], true);
+        ReloadAddReport(total, chain.reports[at]);
+    }
+
+    // 한 runtime이 놓은 옛 기록이 다른 runtime의 옛 revision을 풀 수 있다(합류 runtime의 옛 클래스
+    // 기록이 lead가 바꾸거나 지운 값 타입 revision을 쥔다) — 놓은 것이 없을 때까지 되풀이한다.
+    for (bool released = true; released;) {
+        released = false;
+        for (ScriptRuntime* const runtime : runtimes) {
+            const usize before = runtime->retiredClasses_.Size() + runtime->retiredValues_.Size();
+            static_cast<void>(types_->CollectRetired());
+            runtime->ReleaseRetiredClasses();
+            runtime->ReleaseRetiredValues();
+            released = released ||
+                       runtime->retiredClasses_.Size() + runtime->retiredValues_.Size() < before;
+        }
+    }
+
+    Log::Info(LogScriptReload,
+              "Sparks shared reload applied: {Runtimes} runtimes, {Modules} modules, {Instances} "
+              "instances, {Cancelled} cancelled executions, {Restarted} restarted starts, "
+              "{Revisions} class revisions, {Added} added and {Removed} removed classes, "
+              "{Replaced} objects replaced, {Pending} pending, {Converted} fields converted, "
+              "{Lost} fields lost",
+              runtimes.Size(), total.modules, total.vm.instances, total.vm.cancelled,
+              total.vm.restarted, total.typeRevisions, total.addedClasses, total.removedClasses,
+              total.replacedObjects, total.pendingReplacements, total.vm.converted, total.vm.lost);
+    return Out::Success(total);
 }
 
 } // namespace rocks

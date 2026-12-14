@@ -9,6 +9,10 @@
 // item은 비교 항목 이름이다: layout.<마디>, records.<단계>, capture.<단계>.<사용자>,
 // focus.<단계>.<사용자>. ue·rocks는 비교 실패 로그에 나오는 값 문자열 그대로다. 시험은 두 값이 모두
 // 같을 때만 차이로 받고, 쓰이지 않은 항목(Rocks가 UE와 같아졌거나 기준값이 바뀜)은 실패로 본다.
+// scene은 장면 이름 또는 "*"(모든 장면)이다. item이 "*"로 끝나면 그 앞부분으로 시작하는 항목이다.
+// 같은 원인이 여러 장면에 나오는 차이(창 초점)만 쓴다 — 값 문자열은 여전히 정확히 같아야 한다. "*"
+// 장면 항목은 쓰임 검사에서 빠지므로, 같은 원인의 고정 장면 항목 하나를 그 앞에 두어 차이가
+// 사라지면 시험이 알게 한다.
 
 namespace rocks::ui::ue_parity {
 
@@ -21,17 +25,34 @@ struct ParityDifference {
     StringView reason;
 };
 
-// UE는 처리되지 않은 누름에서 초점 받을 마디가 없으면 SWindow에 초점을 준다(SlateApplication.cpp
+// UE는 누름 처리기가 초점을 바꾸지 않으면(처리 여부와 관계없이) 커서 아래 가장 안쪽의 초점 가능한
+// 위젯에 초점을 주고, 장면에 그런 마디가 없으면 그 위젯이 SWindow다(SlateApplication.cpp
 // 5485–5503행). Rocks에는 창 Element가 없어 초점이 없다. 창 초점에서의 Tab 동작은 UP3에서 정한다.
 inline constexpr StringView WindowFocusReason =
     "Missing feature: Rocks has no window focus; Tab behavior decided in UP3 (47.3)";
 
+// UE SConstraintCanvas는 늘어나는 축의 여백이 공간보다 크거나 점 축의 offset 크기가 음수면 음수
+// 크기를 그대로 준다(SConstraintCanvas.cpp 262–281행). Rocks Geometry 크기는 0 이상이 계약이라
+// 0에서 자른다. 위치는 같고 그 마디 자신은 둘 다 그리기·hit test가 없다. 자손 배치는 다를 수
+// 있다(47.6절).
+inline constexpr StringView NegativeCanvasSizeReason =
+    "Intended: Rocks geometry size is never negative; canvas child size clamps to 0 (47.6)";
+
+// UE SGridPanel은 공간이 모자란 비중 칸을 음수 폭으로 두고, AlignChild가 그 안의 가운데·끝 정렬
+// 자식을 음수 칸 기준으로 놓는다(LayoutUtils.h 656–664행 — 가운데 = 칸 / 2). Rocks는 자식에게 주는
+// 칸 크기를 0에서 자른 뒤 정렬한다. 자식 크기는 둘 다 0이다.
+inline constexpr StringView NegativeGridCellReason =
+    "Intended: Rocks clamps a negative grid cell to 0 before slot alignment (47.6)";
+
 inline constexpr ParityDifference KnownDifferenceTable[] = {
     {"PointerDownUp", "focus.downB.0", "window Pointer", "none None", WindowFocusReason},
-    {"PointerDownUp", "focus.upB.0", "window Pointer", "none None", WindowFocusReason},
-    {"PointerDownUp", "focus.moveA.0", "window Pointer", "none None", WindowFocusReason},
-    {"PointerDownUp", "focus.downA.0", "window Pointer", "none None", WindowFocusReason},
-    {"PointerDownUp", "focus.upA.0", "window Pointer", "none None", WindowFocusReason},
+    {"*", "focus.*", "window Pointer", "none None", WindowFocusReason},
+    {"CanvasStretchShort", "layout.wide", "60 10 -20 10 1", "60 10 0 10 1",
+     NegativeCanvasSizeReason},
+    {"CanvasStretchShort", "layout.tall", "10 30 10 -10 1", "10 30 10 0 1",
+     NegativeCanvasSizeReason},
+    {"CanvasStretchShort", "layout.point", "75 5 -10 8 1", "75 5 0 8 1", NegativeCanvasSizeReason},
+    {"GridFillShort", "layout.across", "110 0 0 40 1", "120 0 0 40 1", NegativeGridCellReason},
 };
 
 inline constexpr Span<const ParityDifference> KnownDifferences{KnownDifferenceTable};

@@ -1,13 +1,29 @@
 {
   "engine": "5.8.4",
   "changelist": 58902052,
-  "sceneHash": "04c3720959db8815f9d210a7e398167211f5259f42ed44ca63536e642eb741e8",
-  "dumpHash": "0ff55dd8b40738301fa091a6ea8fef5cd2a3d9b1da8052baf511244b83a62e72",
+  "sceneHash": "18c8d49a24ddf593f455c887c55b62c7aea7cb9df6ec2bc7b8d9c0b4b2e1df25",
+  "dumpHash": "ec8e8700633e39bb9a23bd21d3be6ba8e27003264e4c08493aeaf0bbc213a6c4",
   "date": "2026-12-15",
   "scenes": [
     {
       "id": "PointerDownUp",
       "layout": [
+        {
+          "node": "root",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 100,
+          "scale": 1
+        },
+        {
+          "node": "row",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 100,
+          "scale": 1
+        },
         {
           "node": "a",
           "x": 0,
@@ -21,22 +37,6 @@
           "x": 50,
           "y": 0,
           "w": 50,
-          "h": 100,
-          "scale": 1
-        },
-        {
-          "node": "row",
-          "x": 0,
-          "y": 0,
-          "w": 200,
-          "h": 100,
-          "scale": 1
-        },
-        {
-          "node": "root",
-          "x": 0,
-          "y": 0,
-          "w": 200,
           "h": 100,
           "scale": 1
         }

@@ -4733,7 +4733,7 @@ struct ScriptClassOps {
                 }
 
                 record.token = staged.token;
-                record.registration = true;
+                record.registration = !staged.joined;
                 staged.enumRecord = Move(made.Value());
                 static_cast<void>(revision->values.TryPushBack(Move(staged))); // 예약했다
                 continue;
@@ -4789,19 +4789,47 @@ struct ScriptClassOps {
     }
 
     // revision 모드 등록(b4b-D3): 지금 기록(slot)이 있으면 그 revision lease를 먼저 쥐고(되돌리기
-    // 몫) 새 revision을, 없으면 새 등록을 한다. staged에 slot·module·lease·token을 채운다.
+    // 몫) 등록 보유 기록의 token으로 새 revision을(32.22절 b5-D4), 없으면 새 등록을 한다. 합류
+    // 모듈(b5-D3)은 lead가 등록한 지금 revision이 있는지만 본다. staged에 slot·module·lease·token을
+    // 채우고, 공유 요청이면 바꾼 타입의 옛 revision을 사슬에 남긴다(합류 runtime의 옛 기록 회수).
     template <typename Schema, typename Ops>
     static Result<void> RegisterValueRevision(ScriptRuntime& runtime, usize slot, TypeKind kind,
                                               StringView name, const Schema& schema, Ops ops,
                                               ScriptStagedValue& staged,
                                               StringBuilderBase& reason) noexcept {
         TypeRegistry& types = *runtime.types_;
+        ScriptValueRevision& revision = *runtime.valueRevision_;
         const char* const noun = kind == TypeKind::Enum ? "enum" : "struct";
         staged.slot = slot;
-        staged.module = runtime.valueRevision_->module;
+        staged.module = revision.module;
+        staged.joined = revision.Joins(revision.module);
+        if (staged.joined) {
+            if (!types.AcquireValueType(schema.id, kind)) {
+                reason.AppendFormat("Sparks {} '{}': the shared reload registered no revision of "
+                                    "it",
+                                    noun, name);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            return Result<void>::Success();
+        }
+
         Result<TypeRegistrationToken> token =
             Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
         if (slot != ScriptStagedValue::NoSlot) {
+            const ScriptHolderKind holderKind =
+                kind == TypeKind::Enum ? ScriptHolderKind::Enum : ScriptHolderKind::Struct;
+            if (!runtime.FindHolder(schema.id, holderKind, staged.holder)) {
+                reason.AppendFormat("Sparks {} '{}': no runtime holds its type registration", noun,
+                                    name);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            if (revision.chain != nullptr &&
+                !revision.chain->revised.TryReserve(revision.chain->revised.Size() + 1)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
             auto previous = types.AcquireValueType(schema.id, kind);
             if (!previous) {
                 reason.AppendFormat("Sparks {} '{}': its current revision could not be leased ({})",
@@ -4810,10 +4838,7 @@ struct ScriptClassOps {
             }
 
             staged.previousLease = Move(previous.Value());
-            const TypeRegistrationToken current = kind == TypeKind::Enum
-                                                      ? runtime.enums_[slot]->token
-                                                      : runtime.structs_[slot]->token;
-            token = types.RegisterRevision(current, schema, Move(ops));
+            token = types.RegisterRevision(*staged.holder.token, schema, Move(ops));
         } else {
             token = RegisterValue(types, schema, Move(ops));
         }
@@ -4826,6 +4851,11 @@ struct ScriptClassOps {
         }
 
         staged.token = token.Value();
+        if (revision.chain != nullptr && slot != ScriptStagedValue::NoSlot) {
+            static_cast<void>(revision.chain->revised.TryPushBack(ScriptReloadChain::Revised{
+                schema.id, staged.previousLease.Revision()})); // 예약했다
+        }
+
         return Result<void>::Success();
     }
 
@@ -5530,7 +5560,7 @@ struct ScriptClassOps {
             }
 
             record.token = staged.token;
-            record.registration = true;
+            record.registration = !staged.joined;
             staged.structRecord = Move(made.Value());
             staged.superseded = runtime.host_.SupersedeStructLayout(record.id);
             static_cast<void>(runtime.valueRevision_->values.TryPushBack(Move(staged))); // 예약했다
@@ -6441,7 +6471,7 @@ struct ScriptClassOps {
 
         ops.externalInstance.tickDefaults = record.tickDefaults;
         if (stage != nullptr) {
-            return Stage(runtime, *stage, Move(made.Value()), schema, ops);
+            return Stage(runtime, *stage, Move(made.Value()), schema, ops, reason);
         }
 
         if (runtime.joining_) {
@@ -6477,17 +6507,19 @@ struct ScriptClassOps {
         return Result<void>::Success();
     }
 
-    // 준비한 기록을 stage에 넣는다(b-D4): 지금 기록이 있으면 그 공유 번호와 지금 revision lease를,
-    // 없으면 새 공유 번호를 잡는다.
+    // 준비한 기록을 stage에 넣는다(b-D4): 지금 기록이 있으면 그 공유 번호와 지금 revision
+    // lease·등록 보유 기록(32.22절 b5-D4)을, 없으면 새 공유 번호를 잡는다. 합류 모듈(b5-D3)은
+    // lease를 쥐지 않고 새 클래스면 lead가 잡은 공유 번호를 쓴다.
     static Result<void> Stage(ScriptRuntime& runtime, ScriptRevisionStage& stage,
                               UniquePtr<ScriptClassRecord> made, const TypeSchema& schema,
-                              const RuntimeTypeOps& ops) noexcept {
+                              const RuntimeTypeOps& ops, StringBuilderBase& reason) noexcept {
         if (auto reserved = stage.classes.TryReserve(stage.classes.Size() + 1); !reserved) {
             return reserved;
         }
 
         ScriptStagedClass staged;
         ScriptClassRecord& record = *made;
+        staged.joined = stage.Joins(record.module);
         for (const UniquePtr<ScriptClassRecord>& other : runtime.classes_) {
             if (other->id == record.id && other->registered) {
                 staged.previous = other.Get();
@@ -6495,14 +6527,36 @@ struct ScriptClassOps {
         }
 
         if (staged.previous != nullptr) {
-            auto lease = runtime.types_->Acquire(record.id);
-            if (!lease) {
-                return Result<void>::Failure(lease.Error());
+            if (!staged.joined) {
+                if (!runtime.FindHolder(record.id, ScriptHolderKind::Class, staged.holder)) {
+                    reason.AppendFormat("Sparks class '{}': no runtime holds its type registration",
+                                        record.name.View());
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                auto lease = runtime.types_->Acquire(record.id);
+                if (!lease) {
+                    return Result<void>::Failure(lease.Error());
+                }
+
+                staged.previousLease = Move(lease.Value());
             }
 
-            staged.previousLease = Move(lease.Value());
             record.share = staged.previous->share;
             record.shared = staged.previous->shared;
+        } else if (staged.joined) {
+            const uint32 shared = runtime.share_->FindClass(record.id);
+            if (shared == NoScriptSharedClass) {
+                reason.AppendFormat("Sparks class '{}': the shared reload registered no such class",
+                                    record.name.View());
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            record.share = runtime.share_;
+            record.shared = shared;
+            if (auto grown = GrowShared(runtime, shared); !grown) {
+                return grown;
+            }
         } else if (auto shared = ReserveShared(runtime, record); !shared) {
             return shared;
         }
@@ -6592,7 +6646,8 @@ struct ScriptClassOps {
     }
 
     static void DiscardStaged(ScriptRuntime& runtime, ScriptStagedClass& staged) noexcept {
-        if (staged.previous == nullptr && staged.record &&
+        // 합류의 새 클래스 공유 번호는 lead 것이다(lead가 놓는다 — 32.22절 b5-D3).
+        if (staged.previous == nullptr && !staged.joined && staged.record &&
             staged.record->shared != NoScriptSharedClass) {
             runtime.share_->RemoveClass(staged.record->shared);
             staged.record->shared = NoScriptSharedClass;
@@ -6738,11 +6793,9 @@ Result<void> ScriptRuntime::RegisterClasses(const sparks::VmLinkedModule& linked
     entry.classEnd = classes_.Size();
     entry.structEnd = structs_.Size();
     entry.enumEnd = enums_.Size();
-    entry.registrant = shared == nullptr || created;
     static_cast<void>(registeredModules_.TryPushBack(entry)); // 예약했다
     if (shared != nullptr) {
         ++shared->providers;
-        shared->registrant = created ? this : shared->registrant;
     }
 
     return Result<void>::Success();

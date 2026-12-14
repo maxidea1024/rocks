@@ -19,6 +19,16 @@ constexpr uint8 VmFieldLost = 2;    // 새 필드의 원천이지만 형식이 �
 // 28장 32.18절 EI6b4c). 옛 코드의 필드 번역은 닿지 않는다(fieldMap 없음 — 손실처럼 필드 깨짐).
 constexpr uint8 VmFieldConverted = 3;
 
+// 변환되는 필드 하나의 slot 상한이다(`E?` Scalar 2 — 그 밖은 1).
+constexpr uint32 MaxConvertedSlots = 2;
+
+constexpr uint32 VmReloadScalarBank = static_cast<uint32>(BytecodeBank::Scalar);
+constexpr uint32 VmReloadBufBank = static_cast<uint32>(BytecodeBank::Buf);
+
+uint64 VmReloadBits(const VmBuffer* buffer) noexcept {
+    return static_cast<uint64>(reinterpret_cast<usize>(buffer));
+}
+
 // 문자열 번호의 글자다(NoIndex면 빈 글자).
 StringView VmText(const BytecodeModule& module, uint32 index) noexcept {
     return index == NoBytecodeIndex ? StringView() : module.String(index);
@@ -374,13 +384,12 @@ Result<void> VmSession::PlanModule(VmReloadPlan::Entry& entry, StringBuilderBase
             const bool layout = VmText(after, now.type) == VmText(before, was.type) &&
                                 now.bank == was.bank && now.slots == was.slots;
             const bool same = layout && VmText(after, now.shape) == VmText(before, was.shape);
-            // 형태만 다르면(Sparks enum·struct 배치) 단일 값은 변환한다(EI6b4c1 — 컨테이너는 c2).
+            // 형태만 다르면(Sparks enum·struct 배치) 값을 변환한다(EI6b4c — 표기 재귀, 32.20절
+            // c2-D1).
             bool convert = false;
             if (layout && !same) {
                 const VmReloadConverter probe(execution_, before, *entry.fresh, *allocator_);
-                const VmConvertKind kind = probe.Classify(VmText(after, now.type));
-                convert = kind == VmConvertKind::Enum || kind == VmConvertKind::OptionalEnum ||
-                          kind == VmConvertKind::Struct || kind == VmConvertKind::OptionalStruct;
+                convert = probe.Convertible(VmText(after, now.type));
             }
 
             entry.fate[source] = same ? VmFieldMoved : convert ? VmFieldConverted : VmFieldLost;
@@ -757,7 +766,7 @@ VmEventKey VmSession::HandlerKey(const VmLinkedModule& module, uint32 handler) c
     return entry.eventRef == NoBytecodeIndex ? VmEventKey() : module.keys_[entry.eventRef];
 }
 
-Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan) noexcept {
+Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan, VmReloadGate gate) noexcept {
     using Outcome = Result<VmReloadReport>;
     // G5 주입(시험 전용)은 이 적용 하나에만 걸린다.
     const bool injectRollback = injectRollback_;
@@ -1436,30 +1445,40 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan) noexcept {
                     const BytecodeTypeField& previous = before.classFields[source];
                     const usize from = usize(oldStart[at][previous.bank]) + previous.offset;
                     if (VmBitOf(entry.written, oldBase[previous.bank] + from)) {
-                        VmReloadConverter converter(execution_, before, *pair.fresh, *allocator_);
-                        const StringView text = VmText(after, declared.type);
-                        const VmConvertKind kind = converter.Classify(text);
-                        if (kind == VmConvertKind::Enum) {
-                            target.scalars[to] = converter.Enum(text, entry.scalars[from]);
-                        } else if (kind == VmConvertKind::OptionalEnum) {
-                            target.scalars[to] = entry.scalars[from];
-                            target.scalars[to + 1] =
-                                entry.scalars[from] != 0
-                                    ? converter.Enum(text, entry.scalars[from + 1])
-                                    : entry.scalars[from + 1];
-                        } else if (kind == VmConvertKind::OptionalStruct &&
-                                   entry.buffers[from] == nullptr) {
-                            target.buffers[to] = nullptr;
-                        } else {
-                            VmBuffer* made =
-                                converter.Struct(text, entry.buffers[from],
-                                                 chainDefaults[at]->buffers[declared.offset]);
-                            if (made == nullptr) {
-                                discard();
-                                return Outcome::Failure(converter.Error());
-                            }
+                        // 변환되는 필드는 Scalar(enum — `E?`까지 2) 또는 Buf 1이다(c2-D1).
+                        const Defaults& fallback = *chainDefaults[at];
+                        uint64 oldValue[MaxConvertedSlots] = {};
+                        uint64 baseValue[MaxConvertedSlots] = {};
+                        uint64 newValue[MaxConvertedSlots] = {};
+                        const bool scalar = declared.bank == VmReloadScalarBank;
+                        if ((!scalar && declared.bank != VmReloadBufBank) ||
+                            declared.slots > MaxConvertedSlots) {
+                            discard();
+                            return Outcome::Failure(ErrorCode::InvalidArgument);
+                        }
 
-                            target.buffers[to] = made;
+                        for (uint32 index = 0; index < declared.slots; ++index) {
+                            oldValue[index] = scalar ? entry.scalars[from + index]
+                                                     : VmReloadBits(entry.buffers[from + index]);
+                            baseValue[index] =
+                                scalar ? fallback.scalars[declared.offset + index]
+                                       : VmReloadBits(fallback.buffers[declared.offset + index]);
+                        }
+
+                        VmReloadConverter converter(execution_, before, *pair.fresh, *allocator_);
+                        if (!converter.Value(VmText(after, declared.type), declared.bank,
+                                             declared.slots, oldValue, baseValue, newValue)) {
+                            discard();
+                            return Outcome::Failure(converter.Error());
+                        }
+
+                        for (uint32 index = 0; index < declared.slots; ++index) {
+                            if (scalar) {
+                                target.scalars[to + index] = newValue[index];
+                            } else {
+                                target.buffers[to + index] = reinterpret_cast<VmBuffer*>(
+                                    static_cast<usize>(newValue[index]));
+                            }
                         }
 
                         for (uint32 index = 0; index < declared.slots; ++index) {
@@ -1573,6 +1592,13 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan) noexcept {
     if (connected && injectRollback) {
         injectionFired_ = true;
         connected = Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 진행 문(32.22절 b5-D2): 다른 session의 적용이 실패하면 같은 되돌리기 경로다.
+    if (connected && gate.proceed != nullptr) {
+        if (const ErrorCode proceeded = gate.proceed(gate.context); proceeded != ErrorCode::None) {
+            connected = Result<void>::Failure(proceeded);
+        }
     }
 
     if (!connected) {
