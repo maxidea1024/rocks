@@ -111,6 +111,7 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
 | 5 | 2026-12-12 | ST5h3 구현 기록(32.9절), 복구 시험을 `ShellAutosave_RestoreChoices`로 |
 | 6 | 2026-12-12 | ST5h4 구현 기록(32.9절) |
 | 7 | 2026-12-12 | 열린 메뉴 바쁨(STD142 그대로): UiFramework `UiWindowSet::AnyMenusOpen`(UE `AnyMenusVisible`, UiToolkit 44.6절)이 생겨 한계에서 뺐다. 트리를 순회하므로 서비스 `IsDue(now)`가 참인 프레임에만 묻는다 |
+| 8 | 2026-12-14 | 38장 STD205: `AutosaveSettings`를 `LoadingSavingSettings`로 이름을 바꾸고 Startup 범주(`loadLevelAtStartup`·`lastLevel`)를 더한다(UE `UEditorLoadingSavingSettings` 한 클래스 — 같은 `LoadingSaving` 섹션을 둘로 등록할 수 없다). 이 장의 `AutosaveSettings`는 그 struct의 Auto Save 범주를 뜻한다. 시작 레벨은 자동 저장 복구가 끝난 뒤 연다(38장 세부 1) |
 
 ### 32.9 구현 기록
 
