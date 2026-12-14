@@ -74,8 +74,14 @@
   - 영역 지도(UW7f)는 구조 판정이라 true다. 비활성 최대화 버튼도 그 자리는 버튼 영역이다.
 - 키 라우팅은 지금처럼 초점 경로에서 비활성 Element를 건너뛴다(UE `RouteAlongFocusPath`의 `IsEnabled` 검사, SlateApplication.cpp 5049행).
 - **초점은 비활성 하위 트리에 주지 않는다(UE와 다르게 정함, 47장 UP2a).** `SetFocus`는 대상과 조상이 모두 활성이어야 받는다(`IsFocusablePath`). UE `SetUserFocus`는 활성을 보지 않아(SlateApplication.cpp 2984–3032행) 비활성 부모 아래의 활성 자식에 초점을 줄 수 있고, 그 뒤 키는 비활성 부모만 건너뛰고 그 자식에 간다. UE도 포인터 경로(위 자름)와 그리기 효과(9장 UW3c `bParentEnabled`)는 조상의 비활성을 물려받는다. 키만 자기 활성을 보는 것은 UE 안의 불일치로 보고, Rocks는 비활성 하위 트리를 포인터·키·초점 모두에서 막는다. 47.6절 차이 표 `DisabledPath`가 이 차이를 고정한다.
-  - 같은 규칙으로, 초점이나 capture를 가진 요소(또는 그 조상)가 비활성이 되면 Rocks는 둘을 놓는다(입력 경로 바뀜 통지). UE는 둘을 그대로 둔다. 그래서 UE에서는 비활성 위젯이 capture로 이동·뗌을 계속 받고, 키 초점은 그 위젯에 남은 채 키만 그 위젯을 건너뛴다(47장 UP2b 장면 DisableHolder).
-  - 결과: Rocks에서 초점이 놓이면 초점이 없으므로, UE에서 비활성 위젯을 건너뛰고 키를 받던 활성 조상(대화상자의 Esc 처리 같은 위젯 키 처리기)도 키를 받지 않는다. 초점이 없을 때 키 누름은 위젯 경로로 가지 않고 전역·창 단위 명령 목록(`ProcessCommands(nullptr)` — 메뉴 막대 가속키 등)만 본다. 누르면 스스로 비활성이 되는 버튼(적용 등) 뒤에 초점을 어디로 넘길지는 47장 UP3(초점·탐색)에서 정한다.
+  - 초점이나 capture를 가진 요소(또는 그 조상)가 비활성이 되면 Rocks는 capture를 놓는다(입력 경로 바뀜 통지). UE는 capture도 그대로 두어 비활성 위젯이 이동·뗌을 계속 받는다. Rocks는 비활성 하위 트리를 포인터에서 막는 규칙을 지킨다(47장 UP2b 장면 DisableHolder의 capture 항목).
+  - **초점은 쥔다(47장 UP3b에서 UE에 맞춤).** UP2b까지 Rocks는 초점도 놓았다. 그러면 초점이 없어져 활성 조상(대화상자의 Esc 처리 같은 위젯 키 처리기)도 키를 받지 못하고, 누르면 스스로 비활성이 되는 버튼(적용 등) 뒤 Tab도 갈 곳을 잃었다. UE처럼 다음과 같이 바꾼다.
+    - 초점 보유자는 그대로다. `FocusLost`를 보내지 않는다. 보유자가 트리에서 떨어지거나 접히고 숨으면 지금처럼 초점을 지운다(보이기·scope는 `IsInputPathActive(root, false, false)`로 본다).
+    - 키는 초점 경로에서 막힌 부분을 건너뛴다. 막힌 부분은 루트에서 내려가 처음 만나는 비활성 Element와 그 아래 전부다(포인터 경로 자름과 같은 기준 — 위 `DisabledPath` 차이는 그대로). 그 위의 활성 조상이 preview·bubble로 키를 받는다.
+    - navigation의 `OnNavigation` 걸음도 막힌 부분을 건너뛴다(UE는 비활성 위젯만 건너뛴다 — `SlateApplication.cpp` 3686행). 탐색은 보유자 자리에서 시작한다. Tab은 보유자 다음 Element로, 방향은 보유자 기하에서 훑는다.
+    - 활성 조상 중 아무도 키를 처리하지 않으면 창 단계(20.7절)가 navigation으로 바꾼다. UE에서는 초점 경로 맨 위의 `SWindow`가 같은 일을 한다.
+    - `SetFocus`가 비활성 하위 트리를 거절하는 규칙은 그대로다. 쥐는 것은 이미 가진 초점뿐이다.
+    - 비활성 Element의 초점 외곽선은 그리지 않는다(활성이 돌아오면 원인대로 다시 그린다).
 
 ### 20.6 속성 갱신과 보이기 묶기(UW8d)
 
@@ -104,7 +110,13 @@
   - Tab → Next, Shift+Tab → Previous다. Ctrl·Alt·Command가 눌려 있으면 바꾸지 않는다(59–81행). Next·Previous는 지금처럼 tree 순서(`MoveFocus`)로 찾는다.
   - 동작 키: 확인은 Enter·Space·패드 확인, 뒤로는 Escape·패드 뒤로다(31–38행). 버튼류는 키 대신 동작으로 누름을 판정한다(UE `GetNavigationActionFromKey`).
   - `Application`이 키마다 방향·동작을 계산해 `KeyEvent`에 넣는다(Element는 Application을 모른다).
-- `InputAdapter`의 대체 변환을 지운다. 초점 경로에 초점 가능한 Element가 없으면 navigation도 없다(UE와 같다). Ctrl+F1 툴팁(UW4t, UE에 없음)은 처리 안 된 키 단계에 남긴다.
+- `InputAdapter`의 대체 변환을 지운다. Ctrl+F1 툴팁(UW4t, UE에 없음)은 처리 안 된 키 단계에 남긴다.
+- **창 초점과 창 단계 navigation(47장 UP3b).** UE 초점 경로 맨 위에는 늘 `SWindow`가 있고 창은 초점을 받을 수 있다(`SWindow.cpp` 1783행). 그래서 경로의 어떤 위젯도 처리하지 않은 Tab·방향키는 마지막에 창의 기본 `OnKeyDown`이 navigation으로 바꾼다. 빈 곳을 눌러 창이 초점을 가진 뒤의 Tab도 이 길로 안쪽 첫 위젯에 간다. Rocks에는 창 Element가 없으므로 `Application`에 다음을 넣는다.
+  - **창 초점.** 사용자별로 "요소 초점 없음"과 "창 초점"을 나눈다. 누름이 초점 가능한 Element를 찾지 못했고 그 사용자에게 요소 초점이 없으면 창 초점(원인 Pointer)이 된다. 요소 초점이 있으면 지금처럼 그 초점을 쥔다(9장 UW4f1 — 빈 곳을 누르면 초점은 두고 외곽선만 끈다. 편집 중인 값의 확정을 피하는 Rocks 결정이고, UE는 창이 초점을 가져간다. UP3b 장면에서 의도한 차이로 고정한다). `SetFocus(user, element)`는 창 초점을 요소 초점으로 바꾸고, `SetFocus(user, {})`(`ClearFocus`)는 둘 다 지운다. `GetFocus`는 창 초점에서 없음을 돌려주고, `HasWindowFocus(user)`가 창 초점을 알려 준다. 창 초점은 Application(창 하나)마다다.
+  - **창 단계.** 키 라우팅은 초점 경로 bubble → 전역 명령(`ProcessCommands(nullptr)`) → 창 단계 순서다. 창 단계는 처리되지 않은 KeyDown에 `KeyEvent::navigation`이 있고 사용자에게 요소 초점(비활성이 된 보유자 포함 — 20.5절)이나 창 초점이 있으면 그 방향으로 탐색한다. 찾지 못해도 키는 처리된 것이다(UE 창 응답과 같다). 전역 명령을 창 단계보다 먼저 보는 까닭: Rocks 전역 명령은 UE에서 창 아래 최상위 위젯의 명령 목록에 해당한다.
+  - **창에서 시작하는 탐색.** 창 초점의 Next는 트리 순서 첫 Element, Previous는 마지막 Element로 간다(UE `ToNextFocusedPath`가 창에서 `MoveFocus`). 방향은 UP3b 덤프 결과를 따른다(UE는 창 사각형에서 hit grid를 훑는다).
+  - 초점이 아예 없으면(입력 전, `ClearFocus` 뒤) 키는 지금처럼 위젯 경로·창 단계 없이 전역 명령만 본다. UE도 사용자 초점 경로가 비면 아무 위젯도 키를 받지 않는다.
+  - 창 활성화로 생기는 UE 창 초점(`EFocusCause::WindowActivate`)은 Rocks 입력에 창 활성화 사건이 없어 UP3b에서 함께 정한다(활성화 때 요소 초점이 없으면 창 초점).
 - **회귀 시험.** 메뉴(구분선·하위 메뉴·Tab)·목록 선택·스크롤·슬라이더의 키보드 동작을 이 단계 전 시험과 같은 결과로 확인한다.
 
 ### 20.8 게임패드·초기 초점(UW8e2 — UW8a·UW8e1 뒤)

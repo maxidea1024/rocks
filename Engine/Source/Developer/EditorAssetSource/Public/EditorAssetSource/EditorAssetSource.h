@@ -150,6 +150,18 @@ public:
     // {Count} prepare handles remain"), 이 원천의 client가 아님, 다른 스레드.
     void DestroyClient(EditorAssetSourceClient& client) noexcept;
 
+    // Pending 준비 기록 하나를 쿠킹한다(없으면 무동작 — 셸이 프레임마다 부른다). 고르는 순서는 기록
+    // 우선순위(붙은 handle의 최댓값)가 높은 것 → Begin 순번이 이른 것이다. 쿠킹은 그 기록에 붙은
+    // handle들의 에셋을 뿌리로 원천 루트에 게시하고(재사용 포함) 기록 파일을 갱신한다.
+    // - 기록 하나의 실패(지운 에셋·EditorOnly로 바뀐 에셋은 그 handle만, 쿠킹 오류 진단·IO·할당
+    //   실패·색인 낡음은 기록 전체)는 그 handle·기록의 Failed이고 Tick 오류가 아니다(Status로
+    //   본다).
+    // - 기록 파일 쓰기 실패는 Warning 로그이고 준비는 계속된다.
+    // 오류: Initialize 전 InvalidArgument, 다른 스레드 WrongThread, 쿠킹 뒤 열린 패키지 닫기
+    // 실패(그 오류 — 원천은 고장 상태가 되어 이후 Tick·Begin이 같은 오류로 실패하고 남은 Pending
+    // 기록은 Failed다. 복구는 원천 재생성이다).
+    Result<void> Tick() noexcept;
+
     // 원천 상태를 out에 채운다. 오류: Initialize 전 InvalidArgument, 다른 스레드 WrongThread.
     Result<void> Describe(EditorAssetSourceStats& out) const noexcept;
 

@@ -236,6 +236,35 @@ bool Near(const Vec3d& actual, const Vec3d& expected) noexcept {
     return actual.Equals(expected, 1.0e-9);
 }
 
+// Actor 필드(도구 이름 name)의 FieldId다(없으면 0).
+Guid RegenActorField(StringView name) noexcept {
+    for (const FieldSchema& field : GeneratedType<Actor>::Schema().fields) {
+        const Span<const char> tool = field.toolName.IsEmpty() ? field.name : field.toolName;
+        if (StringView(tool.Data(), tool.Size()) == name) {
+            return field.id;
+        }
+    }
+
+    return Guid{};
+}
+
+// fields가 필드 id를 옮길 필드로 담았는지다.
+bool RegenCaptured(const ActorRegenerationFields& fields, Guid id) noexcept {
+    for (const ActorRegenerationFieldShape& shape : fields.valueShapes) {
+        if (shape.id == id) {
+            return true;
+        }
+    }
+
+    for (const ActorRegenerationFieldShape& shape : fields.referenceShapes) {
+        if (shape.id == id) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
 // 부모 Actor의 socket에 붙고 자식 Actor 둘이 root·둘째 component에 붙은 Actor를 기록·즉시 종료·
@@ -273,9 +302,25 @@ TEST(ActorRegeneration_EndSpawnRestoreRoundTrip) {
     }));
     const Guid entity = world.GetEntityId(target.Value());
     REQUIRE(!(entity == Guid{}));
+    REQUIRE(world.With<Actor>(target.Value(),
+                              [](Actor& value) noexcept { return value.SetLabel("Gate"); }));
 
     ActorRegenerationRecord record(fixture.allocator);
     REQUIRE(world.CaptureActorRegeneration(target.Value(), record));
+    // 엔진 필드(32.52절 c5b): label은 옮기고 소유 목록·Root·Entity Guid(엔진 상태)는 옮기지 않는다.
+    REQUIRE(record.fields.Size() == 1);
+    CHECK(record.fields[0].object == target.Value());
+    const Guid label = RegenActorField("label");
+    const Guid components = RegenActorField("components");
+    const Guid rootField = RegenActorField("rootComponent");
+    const Guid entityField = RegenActorField("entityGuid");
+    REQUIRE(!(label == Guid{}) && !(components == Guid{}));
+    REQUIRE(!(rootField == Guid{}) && !(entityField == Guid{}));
+    CHECK(RegenCaptured(record.fields[0], label));
+    CHECK(!RegenCaptured(record.fields[0], components));
+    CHECK(!RegenCaptured(record.fields[0], rootField));
+    CHECK(!RegenCaptured(record.fields[0], entityField));
+    CHECK(record.unrecordedFields == 0);
     CHECK(record.actor == target.Value());
     CHECK(record.type == ObjectTypeIdOf<RegenActor>());
     CHECK(record.level == world.PersistentLevel());
@@ -332,12 +377,16 @@ TEST(ActorRegeneration_EndSpawnRestoreRoundTrip) {
     RegenRemap remap;
     remap.Add(target.Value(), fresh.Value());
     remap.Add(targetRoot, freshRoot);
-    REQUIRE(world.RestoreActorRegeneration(fresh.Value(), record, &RegenRemap::Map, &remap));
+    ActorRegenerationFieldOutcome carried;
+    REQUIRE(
+        world.RestoreActorRegeneration(fresh.Value(), record, &RegenRemap::Map, &remap, &carried));
     auto links = world.With<Actor>(fresh.Value(), [&](Actor& value) noexcept {
         return value.Owner() == holder.Value() && value.Instigator() == badge.Value() &&
-               value.IsEnabled();
+               value.IsEnabled() && value.Label() == StringView("Gate");
     });
     CHECK(links && links.Value());
+    CHECK(carried.written == record.fields[0].values.Size() + record.fields[0].references.Size());
+    CHECK(carried.dropped == 0 && carried.lostObjects == 0);
     CHECK(fixture.ParentOf(freshRoot) == holderRoot);
     CHECK(fixture.SocketIs(freshRoot, "Grip"));
     CHECK(Near(fixture.RelativeOf(freshRoot), Vec3d(10.0, 0.0, 0.0)));

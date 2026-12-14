@@ -13,6 +13,7 @@
 #include <ScriptWorld/Tests/ScriptWorldTestSupport.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
+#include <World/Component.generated.h>
 #include <World/World.h>
 
 // 소유 component(`let` 선언 subobject)가 있는 Actor의 reload 시험이다(Docs/Design/ScriptRuntime/
@@ -44,6 +45,11 @@ constexpr StringView ProgramV1 = R"(class Counter : ScriptableComponent {
 class Rig : Actor {
     let Gear = Counter();
     var Hits: int = 0;
+    var Seen: int = 0;
+
+    on Tick() {
+        Seen = Gear.Value;
+    }
 }
 
 class Watcher : Actor {
@@ -60,6 +66,11 @@ class Rig : Actor {
     let Gear = Counter();
     var Hits: int = 0;
     var Extra: int = 5;
+    var Seen: int = 0;
+
+    on Tick() {
+        Seen = Gear.Value;
+    }
 }
 
 class Watcher : Actor {
@@ -77,6 +88,11 @@ class Rig : Actor {
     let Spare = Counter();
     let Lamp = SceneComponent();
     var Hits: int = 0;
+    var Seen: int = 0;
+
+    on Tick() {
+        Seen = Gear.Value;
+    }
 }
 
 class Watcher : Actor {
@@ -91,6 +107,7 @@ constexpr StringView ProgramShrink = R"(class Counter : ScriptableComponent {
 
 class Rig : Actor {
     var Hits: int = 0;
+    var Seen: int = 0;
 }
 
 class Watcher : Actor {
@@ -110,6 +127,11 @@ class Counter : CounterBase {
 class Rig : Actor {
     let Gear = Counter();
     var Hits: int = 0;
+    var Seen: int = 0;
+
+    on Tick() {
+        Seen = Gear.Value;
+    }
 }
 
 class Watcher : Actor {
@@ -117,65 +139,36 @@ class Watcher : Actor {
 }
 )";
 
+// clang-format off
 #define ROCKS_REGEN_ENTRY(kind, name, id)                                                          \
     "{ \"kind\": \"" kind "\", \"name\": \"Game/Main." name "\", \"id\": \"" id                    \
     "\", \"aliases\": [], \"retired\": false }"
-#define ROCKS_REGEN_COMMON                                                                                                                 \
-    ROCKS_REGEN_ENTRY("type", "Rig", "00000000000000000000000000000f01")                                                                   \
-    "," ROCKS_REGEN_ENTRY("type", "Counter", "00000000000000000000000000000f02") "," ROCKS_REGEN_ENTRY(                                    \
-        "type", "Watcher",                                                                                                                 \
-        "00000000000000000000000000000f03") "," ROCKS_REGEN_ENTRY("field", "Rig.Hits",                                                     \
-                                                                  "00000000000000000000000000000f"                                         \
-                                                                  "12") "," ROCKS_REGEN_ENTRY("fi"                                         \
-                                                                                              "el"                                         \
-                                                                                              "d",                                         \
-                                                                                              "Co"                                         \
-                                                                                              "un"                                         \
-                                                                                              "te"                                         \
-                                                                                              "r."                                         \
-                                                                                              "Va"                                         \
-                                                                                              "lu"                                         \
-                                                                                              "e",                                         \
-                                                                                              "00"                                         \
-                                                                                              "00"                                         \
-                                                                                              "00"                                         \
-                                                                                              "00"                                         \
-                                                                                              "00"                                         \
-                                                                                              "00"                                         \
-                                                                                              "00"                                         \
-                                                                                              "00"                                         \
-                                                                                              "00"                                         \
-                                                                                              "00"                                         \
-                                                                                              "00"                                         \
-                                                                                              "00"                                         \
-                                                                                              "00"                                         \
-                                                                                              "00"                                         \
-                                                                                              "0f"                                         \
-                                                                                              "1"                                          \
-                                                                                              "3") "," ROCKS_REGEN_ENTRY("field",          \
-                                                                                                                         "Watcher.Target", \
-                                                                                                                         "00000000000000000000000000000f14")
+#define ROCKS_REGEN_COMMON                                                                         \
+    ROCKS_REGEN_ENTRY("type", "Rig", "00000000000000000000000000000f01") ","                       \
+    ROCKS_REGEN_ENTRY("type", "Counter", "00000000000000000000000000000f02") ","                   \
+    ROCKS_REGEN_ENTRY("type", "Watcher", "00000000000000000000000000000f03") ","                   \
+    ROCKS_REGEN_ENTRY("field", "Rig.Hits", "00000000000000000000000000000f12") ","                 \
+    ROCKS_REGEN_ENTRY("field", "Counter.Value", "00000000000000000000000000000f13") ","            \
+    ROCKS_REGEN_ENTRY("field", "Watcher.Target", "00000000000000000000000000000f14") ","           \
+    ROCKS_REGEN_ENTRY("field", "Rig.Seen", "00000000000000000000000000000f19")
 #define ROCKS_REGEN_GEAR                                                                           \
     "," ROCKS_REGEN_ENTRY("subobject", "Rig.Gear", "00000000000000000000000000000f11")
 
 constexpr StringView ManifestV1 =
     "{ \"schema\": 1, \"entries\": [" ROCKS_REGEN_COMMON ROCKS_REGEN_GEAR "] }";
 constexpr StringView ManifestField =
-    "{ \"schema\": 1, \"entries\": [" ROCKS_REGEN_COMMON ROCKS_REGEN_GEAR
-    "," ROCKS_REGEN_ENTRY("field", "Rig.Extra", "00000000000000000000000000000f15") "] }";
+    "{ \"schema\": 1, \"entries\": [" ROCKS_REGEN_COMMON ROCKS_REGEN_GEAR ","
+    ROCKS_REGEN_ENTRY("field", "Rig.Extra", "00000000000000000000000000000f15") "] }";
 constexpr StringView ManifestGrow =
-    "{ \"schema\": 1, \"entries\": [" ROCKS_REGEN_COMMON ROCKS_REGEN_GEAR "," ROCKS_REGEN_ENTRY(
-        "subobject", "Rig.Spare",
-        "00000000000000000000000000000f16") "," ROCKS_REGEN_ENTRY("subobject", "Rig.Lamp",
-                                                                  "00000000000000000000000000000f1"
-                                                                  "7") "] }";
+    "{ \"schema\": 1, \"entries\": [" ROCKS_REGEN_COMMON ROCKS_REGEN_GEAR ","
+    ROCKS_REGEN_ENTRY("subobject", "Rig.Spare", "00000000000000000000000000000f16") ","
+    ROCKS_REGEN_ENTRY("subobject", "Rig.Lamp", "00000000000000000000000000000f17") "] }";
 constexpr StringView ManifestShrink = "{ \"schema\": 1, \"entries\": [" ROCKS_REGEN_COMMON "] }";
 constexpr StringView ManifestRebase =
-    "{ \"schema\": 1, \"entries\": [" ROCKS_REGEN_COMMON ROCKS_REGEN_GEAR "," ROCKS_REGEN_ENTRY(
-        "type", "CounterBase",
-        "00000000000000000000000000000f04") "," ROCKS_REGEN_ENTRY("field", "CounterBase.Level",
-                                                                  "00000000000000000000000000000f1"
-                                                                  "8") "] }";
+    "{ \"schema\": 1, \"entries\": [" ROCKS_REGEN_COMMON ROCKS_REGEN_GEAR ","
+    ROCKS_REGEN_ENTRY("type", "CounterBase", "00000000000000000000000000000f04") ","
+    ROCKS_REGEN_ENTRY("field", "CounterBase.Level", "00000000000000000000000000000f18") "] }";
+// clang-format on
 
 #undef ROCKS_REGEN_GEAR
 #undef ROCKS_REGEN_COMMON
@@ -191,6 +184,11 @@ constexpr Guid ExtraId{0, 0xf15};
 constexpr Guid SpareId{0, 0xf16};
 constexpr Guid LampId{0, 0xf17};
 constexpr Guid LevelId{0, 0xf18};
+constexpr Guid SeenId{0, 0xf19};
+// Sparks 클래스는 클래스 기본값 레코드가 없어 옮길 엔진 필드(편집 노출)를 모두 옮긴다(28장 32.50절
+// c5b-D2): Actor label·tickSettings·enabled·tags, Component tickSettings·enabled·componentTags.
+constexpr uint32 ActorEngineFields = 4;
+constexpr uint32 ComponentEngineFields = 3;
 
 enum class Revision : uint32 {
     Field,
@@ -408,6 +406,12 @@ TEST(ScriptWorld_ReloadKeepsOwnedComponentsInPlace) {
     CHECK(fixture.Int(scene.rig, HitsId) == 4);
     CHECK(fixture.Int(scene.rig, ExtraId) == 5);
     CHECK(fixture.Ref(scene.watcher, TargetId) == scene.gear);
+
+    // Rig의 소유 Ref(Gear)가 옛 handle 그대로다(32.51절 c5a2-D1): Tick이 Gear를 읽는다.
+    REQUIRE(fixture.WriteInt(scene.gear, ValueId, 77));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.Int(scene.rig, SeenId) == 77);
+    CHECK(!logs.Contains("fault"));
 }
 
 // 소유 component를 더하면 Rig을 새로 만든다: 옛 Gear는 같은 SubobjectGuid의 새 Gear와 짝이고(Sparks
@@ -428,8 +432,8 @@ TEST(ScriptWorld_RegenerationAddsOwnedComponent) {
     CHECK(result.report.regenerationLost == 0);
     CHECK(result.report.regeneratedParts == 1);
     CHECK(result.report.regenerationDroppedParts == 0);
-    // 쓴 필드: Rig Hits, Gear Value.
-    CHECK(result.report.regenerationValues.moved == 2);
+    // 쓴 필드: Rig Hits·Seen, Gear Value.
+    CHECK(result.report.regenerationValues.moved == 3);
 
     const ObjectHandle rig = fixture.world->FindActorByEntityId(scene.entity);
     REQUIRE(!rig.IsNull());
@@ -449,6 +453,10 @@ TEST(ScriptWorld_RegenerationAddsOwnedComponent) {
 
     REQUIRE(fixture.Tick());
     CHECK(fixture.Int(gear, ValueId) == 42);
+    // 새 Rig의 VM Gear Ref가 새 Gear를 가리킨다.
+    REQUIRE(fixture.WriteInt(gear, ValueId, 77));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.Int(rig, SeenId) == 77);
 }
 
 // 소유 component를 지우면 Rig을 새로 만들고 옛 Gear는 짝이 없어 버린다.
@@ -508,6 +516,69 @@ TEST(ScriptWorld_RegenerationRebasesComponentClass) {
 
     REQUIRE(fixture.Tick());
     CHECK(fixture.Int(gear, ValueId) == 42);
+    REQUIRE(fixture.WriteInt(gear, ValueId, 77));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.Int(rig, SeenId) == 77);
+}
+
+// 재생성은 엔진 필드도 옮긴다(28장 32.52절 c5b): Rig의 바꾼 label·Gear의 끈 활성이 새 Rig·새
+// Gear로 옮고, 더한 Spare는 새 기본값(켜짐)이다.
+TEST(ScriptWorld_RegenerationCarriesEngineFields) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Open());
+    Scene scene;
+    REQUIRE(Populate(fixture, scene));
+    REQUIRE(fixture.world->With<Actor>(
+        scene.rig, [](Actor& actor) noexcept { return actor.SetLabel("Gate"); }));
+    REQUIRE(fixture.world->With<Component>(
+        scene.gear, [](Component& component) noexcept { return component.SetEnabled(false); }));
+
+    REQUIRE(fixture.Request(Revision::Grow));
+    REQUIRE(fixture.Tick());
+    const ScriptSessionReload& result = fixture.session.LastReload();
+    REQUIRE(result.error == ErrorCode::None || FailWith("reload", result.reason));
+    CHECK(result.report.regenerated == 1);
+    CHECK(result.report.regenerationFields == ActorEngineFields + ComponentEngineFields);
+    CHECK(result.report.regenerationFieldsDropped == 0);
+    CHECK(!logs.Contains("were not carried"));
+
+    const ObjectHandle rig = fixture.world->FindActorByEntityId(scene.entity);
+    REQUIRE(!rig.IsNull() && rig != scene.rig);
+    const ObjectHandle gear = fixture.Declared(rig, GearId);
+    const ObjectHandle spare = fixture.Declared(rig, SpareId);
+    REQUIRE(!gear.IsNull() && !spare.IsNull());
+    auto label = fixture.world->With<Actor>(
+        rig, [](Actor& actor) noexcept { return actor.Label() == StringView("Gate"); });
+    CHECK(label && label.Value());
+    auto gearEnabled = fixture.world->With<Component>(
+        gear, [](Component& component) noexcept { return component.IsEnabled(); });
+    auto spareEnabled = fixture.world->With<Component>(
+        spare, [](Component& component) noexcept { return component.IsEnabled(); });
+    CHECK(gearEnabled && !gearEnabled.Value());
+    CHECK(spareEnabled && spareEnabled.Value());
+}
+
+// 짝이 없는 부분(지운 Gear)의 엔진 필드는 버린 수로 센다(Rig의 것은 옮긴다).
+TEST(ScriptWorld_RegenerationDropsEngineFieldsOfRemovedComponent) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Open());
+    Scene scene;
+    REQUIRE(Populate(fixture, scene));
+    REQUIRE(fixture.world->With<Component>(
+        scene.gear, [](Component& component) noexcept { return component.SetEnabled(false); }));
+
+    REQUIRE(fixture.Request(Revision::Shrink));
+    REQUIRE(fixture.Tick());
+    const ScriptSessionReload& result = fixture.session.LastReload();
+    REQUIRE(result.error == ErrorCode::None || FailWith("reload", result.reason));
+    CHECK(result.report.regenerated == 1);
+    CHECK(result.report.regenerationDroppedParts == 1);
+    CHECK(result.report.regenerationFieldsDropped == ComponentEngineFields);
+    CHECK(!logs.Contains("were not carried"));
 }
 
 } // namespace script_world_component_regeneration_tests_file

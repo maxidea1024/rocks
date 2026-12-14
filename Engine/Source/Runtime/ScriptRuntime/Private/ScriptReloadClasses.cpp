@@ -517,7 +517,15 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
             root->regenerating = true;
             const Result<void> listed = ListRegenerationParts(item);
             if (!regeneration->items.TryPushBack(Move(item))) {
+                // 버리는 item의 표지를 지운다(DropRegeneration은 이 item을 보지 못한다).
                 root->regenerating = false;
+                for (const detail::ScriptRegenerationPart& part : item.parts) {
+                    InstanceState* const marked = part.script ? instances_.Find(part.vm) : nullptr;
+                    if (marked != nullptr) {
+                        marked->regenerating = false;
+                    }
+                }
+
                 return ErrorCode::OutOfMemory;
             }
 

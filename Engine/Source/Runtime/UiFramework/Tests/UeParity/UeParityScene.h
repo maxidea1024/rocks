@@ -56,6 +56,10 @@ private:
     // 접히지 않은 마디의 기하를 layout_ 뒤에 붙인다(47.3절 배치 걸음).
     Result<void> WalkLayout() noexcept;
     uint16 IndexOf(const Element* element) const noexcept;
+    // 마디 navigation identity·규칙·Custom 처리기를 정한다(47.3.5절).
+    Result<void> ApplyNavigation() noexcept;
+    // id가 같은 장면 마디 번호다. 없으면 NoIndex다.
+    uint16 FindNode(StringView id) const noexcept;
 
     Allocator& allocator_;
     const SceneDesc& scene_;
