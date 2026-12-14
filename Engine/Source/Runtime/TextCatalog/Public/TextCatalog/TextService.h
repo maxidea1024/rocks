@@ -17,6 +17,7 @@
 
 namespace rocks::config {
 class ConfigContext;
+struct SyncChanges;
 } // namespace rocks::config
 
 // 실행 중 언어 서비스다(Docs/Design/Localization 8.3절, LZ3d1). 언어 사슬의 catalog를 읽어 해석
@@ -146,6 +147,18 @@ public:
     // Fatal). 오류: 이미 걸었으면 AlreadyExists, AddSyncHook의 오류(다른 스레드 WrongThread 등).
     Result<void> ReloadAtConfigSync(config::ConfigContext& config) noexcept;
 
+    // 설정 internationalization.culture를 따른다(Docs/Design/Localization 8.3절 "설정 따르기",
+    // LZ3f2 — UE 에디터 언어 설정을 바꾸면 바로 적용되는 것과 같다). config의 OnSynced를 구독해
+    // 변경 목록에 그 설정이 있으면 Info 로그 뒤 ApplyStartupCulture와 같은 규칙으로 다시 고른다
+    // (명령줄 없이 설정 → OS(useOsLanguages일 때) → 원문). 고르기 실패는 그 함수가 Error를 남기고
+    // 지금 언어가 그대로다. 출시 빌드에서도 쓴다. config는 서비스보다 오래 살아야 하고, 서비스 파괴
+    // 때 구독을 뗀다(설정 문맥의 소유 스레드에서, Sync 리스너 밖에서 파괴한다 — 뗄 수 없으면
+    // Fatal). 오류: 이미 걸었으면 AlreadyExists, 구독 할당 실패.
+    //
+    // 사용 예(호스트 — StartHostTextService가 desc.config로 부른다):
+    //   if (auto followed = service.FollowCultureSetting(settings, !unattended); !followed) { ... }
+    Result<void> FollowCultureSetting(config::ConfigContext& config, bool useOsLanguages) noexcept;
+
     // 게시한 읽기의 파일 거부 진단(TextCatalogDiagnostic::fileRejected — 크기·문법·파일 머리)마다
     // 게시 뒤 게임 스레드에서 부른다(SetCulture·재게시 모두, 같은 진단은 사슬 단계가 여럿이어도
     // 한 번). 화면 알림 원천이다. 진단은 호출 동안만 유효하다. 등록한 쪽은 서비스보다 먼저
@@ -158,6 +171,8 @@ public:
 
 private:
     static void OnConfigSync(void* context, config::ConfigContext& config) noexcept;
+    // FollowCultureSetting의 OnSynced 리스너다.
+    void OnSettingsSynced(const config::SyncChanges& changes) noexcept;
     // path(루트 기준)가 지금 언어나 원문 언어의 번역 파일·언어 폴더인지다.
     bool IsWatchedPath(StringView path) const noexcept;
     Result<void> FindCultureFolders(Array<CultureTag>& folders) const noexcept;
@@ -191,6 +206,10 @@ private:
     bool reloadPending_ = false;
     // ReloadAtConfigSync로 hook을 건 설정 문맥이다.
     config::ConfigContext* syncConfig_ = nullptr;
+    // FollowCultureSetting으로 구독한 설정 문맥과 그 구독, OS 목록을 쓸지다.
+    config::ConfigContext* settingConfig_ = nullptr;
+    DelegateHandle settingHandle_{};
+    bool settingUsesOs_ = false;
 };
 
 } // namespace rocks

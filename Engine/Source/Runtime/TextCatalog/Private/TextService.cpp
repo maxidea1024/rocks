@@ -1,13 +1,16 @@
 #include <TextCatalog/TextService.h>
 #include "TextCatalogLog.h"
+#include "TextCatalogSettings.h"
 #include "TranslationMissLog.h"
 #include <Base/Compiler.h>
+#include <Config/CVarAccess.h>
 #include <Config/ConfigContext.h>
 #include <Core/Algorithms.h>
 #include <Core/FileError.h>
 #include <Core/FileRead.h>
 #include <Core/Text/StringBuilder.h>
 #include <Localization/TextMemory.h>
+#include <TextCatalog/StartupCulture.h>
 
 // TextService 구현이다(Docs/Design/Localization 8.3절, LZ3d1).
 namespace rocks {
@@ -52,6 +55,7 @@ bool IsSameServiceDiagnostic(const TextCatalogDiagnostic& left,
                              const TextCatalogDiagnostic& right) noexcept {
     return left.severity == right.severity && left.line == right.line &&
            left.column == right.column && left.fileRejected == right.fileRejected &&
+           left.usedPreviousContent == right.usedPreviousContent &&
            left.file.View() == right.file.View() && left.message.View() == right.message.View();
 }
 
@@ -167,6 +171,12 @@ TextService::~TextService() noexcept {
             // 위반).
             platform::Fatal("The text service could not remove its config sync hook");
         }
+    }
+
+    // Remove는 Sync 리스너 안에서도 성공하고 다른 스레드면 OnSynced()가 먼저 Fatal이다. 실패는
+    // 구독이 이미 없다는 뜻이라 불변식 위반이다.
+    if (settingConfig_ != nullptr && !settingConfig_->OnSynced().Remove(settingHandle_)) {
+        platform::Fatal("The text service could not stop following the culture setting");
     }
 
     if (activeMissLog_) {
@@ -479,6 +489,53 @@ Span<const TextCatalogDiagnostic> TextService::FileRejections() const noexcept {
 // 실패는 ReloadChangedFiles가 로그로 남겼다(sync 지점은 계속 돈다).
 void TextService::OnConfigSync(void* context, config::ConfigContext&) noexcept {
     (void)static_cast<TextService*>(context)->ReloadChangedFiles();
+}
+
+Result<void> TextService::FollowCultureSetting(config::ConfigContext& config,
+                                               bool useOsLanguages) noexcept {
+    if (settingConfig_ != nullptr) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    TextService* self = this;
+    auto added = config.OnSynced().TryAddLambda(
+        [self](const config::SyncChanges& changes) noexcept { self->OnSettingsSynced(changes); });
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    settingConfig_ = &config;
+    settingHandle_ = added.Value();
+    settingUsesOs_ = useOsLanguages;
+    return Result<void>::Success();
+}
+
+void TextService::OnSettingsSynced(const config::SyncChanges& changes) noexcept {
+    if (!textcatalog::IsCultureSettingChange(changes)) {
+        return;
+    }
+
+    // 이 스레드에 다른 문맥이 묶여 있어도(한 스레드의 여러 Engine) 구독한 문맥의 값을 읽는다.
+    // 묶음은 고르기가 끝날 때까지 산다(setting 뷰가 이 snapshot을 가리킨다).
+    const cvar::SnapshotBinding bound{settingConfig_->Acquire()};
+    const StringView setting = ReadCultureSetting();
+    if (setting.IsEmpty()) {
+        Log::Info(textcatalog::LogTextCatalog, "The culture setting was cleared");
+    } else {
+        Log::Info(textcatalog::LogTextCatalog, "The culture setting changed to '{Culture}'",
+                  setting);
+    }
+
+    OsUiLanguages os;
+    StartupCultureRequest request;
+    request.setting = setting;
+    if (settingUsesOs_) {
+        ReadOsUiLanguages(os);
+        request.osLanguages = os.View();
+    }
+
+    // 실패 원인은 고르기가 Error로 남겼고 지금 언어가 그대로다(다음 설정 변경 때 다시 고른다).
+    (void)ApplyStartupCulture(*this, request);
 }
 
 bool TextService::IsWatchedPath(StringView path) const noexcept {

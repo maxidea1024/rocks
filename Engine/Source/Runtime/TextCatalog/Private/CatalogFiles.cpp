@@ -402,14 +402,15 @@ private:
             return ReadEntries(file, texts, sourceFolder);
         }
 
+        const Array<uint8>* previous =
+            memory_ != nullptr ? memory_->Find(paths_[file].View()) : nullptr;
         for (usize index = firstDiagnostic; index < result_.diagnostics.Size(); ++index) {
             if (result_.diagnostics[index].severity == TextCatalogSeverity::Error) {
                 result_.diagnostics[index].fileRejected = true;
+                result_.diagnostics[index].usedPreviousContent = previous != nullptr;
             }
         }
 
-        const Array<uint8>* previous =
-            memory_ != nullptr ? memory_->Find(paths_[file].View()) : nullptr;
         if (previous == nullptr) {
             return Result<void>::Success();
         }

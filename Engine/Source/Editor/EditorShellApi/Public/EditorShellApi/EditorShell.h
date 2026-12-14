@@ -13,6 +13,7 @@ namespace rocks {
 
 class LogSystem;
 class ModuleLoader;
+class TextService;
 
 } // namespace rocks
 
@@ -108,6 +109,10 @@ struct EditorShellArgs {
     // 호스트가 세운 설정 문맥(엔진·프로젝트·사용자 층 — 30.4절 9 ST7e1)이다. 호스트가 소유하고
     // RunShell이 끝날 때까지 산다. 없으면(시험 호스트) 설정을 읽는 셸 기능은 기본값을 쓴다.
     config::ConfigContext* settings = nullptr;
+    // 호스트가 세운 번역 서비스다(Docs/Design/Localization 8.3절 — StartHostTextService). 호스트가
+    // 소유하고 RunShell이 끝날 때까지 산다. 셸은 번역 파일 거부를 알림으로 보인다(LZ3f2). 없으면
+    // (시험 호스트) 거부는 로그로만 남는다.
+    TextService* textService = nullptr;
 };
 
 class AssetKindRegistry;

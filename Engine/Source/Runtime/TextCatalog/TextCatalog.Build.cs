@@ -15,7 +15,7 @@ public sealed class TextCatalog : EngineModuleRules
     // (section 8.7) are public TraceCounter objects.
     protected override string[] PublicDependencies => ["Core", "Localization", "TraceCapture"];
 
-    // ContentHashing computes the acceptance hash (BLAKE3); Config registers and reads the internationalization.culture boot CVar
-    // (section 8.2). Neither is seen by the public headers.
+    // ContentHashing computes the acceptance hash (BLAKE3); Config registers, reads and follows the internationalization.culture
+    // user setting (sections 8.2 and 8.3). The public headers only forward-declare config types.
     protected override string[] PrivateDependencies => ["ContentHashing", "Config"];
 }
