@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 271(2026-12-15): EI6c2c 구현(28장 32.37절 — `CollectObjects`, weak 값 상자 경로 교체, `ReplaceReferences` owner 합치기, `WeakMixedHolder` fixture).
 - 개정 270(2026-12-15): EI6c2c 상세(28장 32.36절 — weak 참조 교체: `CollectObjects` 순회, 값 상자 경로 교체, `ApplyUndo` 합류).
 - 개정 269(2026-12-15): EI6c2b 구현(28장 32.35절 — VM `RemapObjects`·`RemapInitialRefValues`, native 대기 수 이동, Map·Set key 충돌 검사, golden `remap` 지시·struct 객체 필드 출력 정정).
 - 개정 268(2026-12-15): EI6c2b 상세(28장 32.34절 — VM `RemapObjects`: 값·발행자 key·경로 다시 풀기, Changed 없음).

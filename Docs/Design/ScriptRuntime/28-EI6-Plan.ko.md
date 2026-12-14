@@ -709,3 +709,13 @@
 - **c2c-D4 기록할 수 없는 필드:** 강한 참조를 담은 struct 필드(참조 struct·StructRefArray — `CaptureUndoValue` Unsupported)는 살아 있는 객체 위 경로 읽기로 weak 자리를 보고 from을 가리키면 Warning 로그와 Unsupported다(아무것도 쓰지 않는다 — c2a 모양 None과 같은 규칙).
 - **c2c-D5 보고:** `ReferenceReplaceOutcome`에 `weakHandles`(바꾼 weak 수)를 더한다. owners·fields·handles는 강한·weak 합이다.
 - **시험(`StrongReferrerTests.cpp`, fixture `WeakObjectRefFixture.h`):** 최상위 weak(기대 타입·Object), struct 멤버, `Array<WeakObjectRef>`, struct 안 배열의 struct 원소, `Optional<struct>`, Map struct 값, `InstancedStruct`·그 배열, struct 정적 배열, ReadOnly weak, 강한·weak가 함께인 owner(한 통지 묶음), from 집합 owner·filter 제외, 기대 타입이 아닌 to는 TypeMismatch·불변, 다른 대상 weak는 그대로, `CollectObjects`(슬롯 순서·생성 중 Busy).
+
+### 32.37 EI6c2c 구현 — weak 참조 교체(개정 271)
+
+2026-12-15 구현. 32.36절대로다:
+
+- **ObjectRuntime:** `ObjectRegistry::CollectObjects`(`ObjectRegistryReferrers.cpp` — `FindStrongReferrers`와 같은 처리 표시·Busy 규칙의 슬롯 순회). weak 단계는 `Private/EditReplaceWeak.cpp`(내부 헤더 `EditReplaceWeak.h` — `detail::CollectWeakEdits`, 교체 표 조회 `detail::FindReplacement`)다: 객체 타입 lease로 weak를 담을 수 있는 최상위 필드를 고르고(`MayHoldWeakReference`), `CaptureUndoValue` 상자에 `AcceptReadOnlyWrites`를 켠 뒤 경로 순회기(`WeakReferenceWalker` — 단계 배열과 Map key wire를 상한만큼 미리 잡아 key view가 옮겨지지 않는다)가 struct 멤버·배열·정적 배열 원소·Map 값·`Optional<struct>`·`InstancedStruct` 내용으로 내려가 weak가 from이면 `PathWrite`로 to를 쓴다. `CaptureUndoValue`가 Unsupported인 필드는 객체 위에서 같은 순회로 세기만 하고 from을 가리키면 Warning·Unsupported다.
+- **`ReplaceReferences`:** 강한 항목(CollectStrongReferrers 순서)과 weak 항목(CollectObjects 순서)이 모두 owner 슬롯 순서라 합쳐 가며 owner마다 `UndoTarget` 하나(값 기록 fields·values + 참조 기록)를 만든다. weak 수집은 강한 참조 기록보다 먼저 끝나므로 weak 검사 실패(TypeMismatch·Unsupported)는 아무것도 쓰지 않는다. 결과에 `weakHandles`를 더했다(`fields`·`handles`는 합).
+- **fixture:** `WeakObjectRefFixture.h`에 강한 참조와 weak를 함께 담은 struct `WeakMixedLink`와 그 필드를 가진 `WeakMixedHolder`(c2c-D4 시험)를 더하고 안정 ID를 등록했다.
+- **시험(`ObjectRuntime/Tests/WeakReplaceReferenceTests.cpp` — 32.36절의 `StrongReferrerTests.cpp`에서 파일을 나눴다):** `WeakReplace_CollectObjectsListsLiveInSlotOrder`(슬롯 순서·out 앞 내용 유지·생성 중 Busy·불변), `ReplacesEveryWeakPosition`(WeakHolder·WeakNestHolder·WeakRestoreHolder의 weak 13개와 강한 1개, owner 3·필드 13·통지 한 묶음·다른 대상 불변·재호출 무동작), `TypeMismatchFilterAndDoomedOwner`(기대 타입 밖 to TypeMismatch·강한 참조 포함 불변, from 집합 owner 제외, filter), `MixedStructFieldIsUnsupported`(혼합 struct의 weak가 from이면 Unsupported·다른 owner도 불변, 아니면 통과).
+- **결과:** EngineTests `WeakReplace_` 4·`ReplaceReferences` 4·`StrongReferrers` 3·`UndoReferences` 6·`Edit` 370·`Weak` 42·`Reflection` 106·`Metadata` 14·`TypeRegistry` 10 통과. 같은 확인 중 `RemoteImage_UiPresenterProbeRegistration` 실패(process probe 등록 33개 > 상한 32)를 찾아 상한을 64로 올렸다(06283e4e5). 다음: EI6c3(World 재생성 helper).
