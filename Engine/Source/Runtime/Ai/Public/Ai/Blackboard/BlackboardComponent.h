@@ -353,7 +353,7 @@ private:
                                       SharedPtr<const BlackboardLayout> layout) noexcept;
     void LogIgnoredDefaultBlackboard() const noexcept;
     // 동기 key 값을 다른 blackboard에 퍼뜨린다(clear면 지운다).
-    Result<void> PropagateSyncedValue(BlackboardKey key, bool clear) noexcept;
+    Result<void> PropagateSyncedValue(BlackboardKey key) noexcept;
     Result<void> PopulateSynchronizedKeys() noexcept;
     void UnregisterFromAiSystem() noexcept;
     void DestroyValues() noexcept;

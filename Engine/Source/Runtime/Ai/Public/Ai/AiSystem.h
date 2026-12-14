@@ -47,10 +47,13 @@ public:
     // layout 사슬의 에셋(자식부터) 밑에 등록된 component를 에셋마다 등록 순서로 돈다(UE
     // FBlackboardDataToComponentsIterator). 같은 component는 처음 한 번만 준다(UE는 자식·부모 밑에
     // 다 등록된 component를 두 번 준다). function은 `void(ObjectHandle) noexcept`이고, 도는 동안
-    // 등록을 바꾸지 않는다.
+    // 등록을 바꾸지 않는다(계약 — 바꾸면 Error 로그, 번호로 다시 읽으므로 메모리는 안전하지만
+    // 대상을 건너뛰거나 두 번 줄 수 있다). 대상을 부르는 동안 등록이 바뀔 수 있으면 먼저 목록을
+    // 모은다.
     template <class Function>
     void ForEachBlackboardComponent(const BlackboardLayout& layout,
                                     Function&& function) const noexcept {
+        const IterationScope scope(*this);
         const usize chainLength = LayoutChainLength(layout);
         for (usize level = 0; level < chainLength; ++level) {
             const ObjectHandle asset = LayoutChainAsset(layout, level);
@@ -78,8 +81,25 @@ private:
     bool VisitedBefore(const BlackboardLayout& layout, usize level, usize index,
                        ObjectHandle component) const noexcept;
 
+    // ForEachBlackboardComponent 깊이를 센다(순회 중 등록 바꾸기 검출).
+    struct IterationScope {
+        explicit IterationScope(const AiSystem& system) noexcept : owner(system) {
+            ++owner.iterationDepth_;
+        }
+
+        ~IterationScope() {
+            --owner.iterationDepth_;
+        }
+
+        const AiSystem& owner;
+    };
+
+    // 순회 중이면 Error를 남긴다(계약 위반).
+    void ReportChangeDuringIteration() const noexcept;
+
     // 등록 순서다(에셋 수·component 수가 작아 선형으로 찾는다).
     Array<BlackboardRegistration> entries_;
+    mutable uint32 iterationDepth_ = 0;
 };
 
 } // namespace rocks
