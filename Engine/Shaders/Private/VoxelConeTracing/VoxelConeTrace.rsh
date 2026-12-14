@@ -57,19 +57,26 @@ float VoxelTraceOpacityColor(uint level, float3 position, out float3 color) {
     }
 
     const float3 baseFloor = floor(v);
-    const int3 base = int3(baseFloor);
+    const uint3 base = uint3(baseFloor);
     const float3 fraction = v - baseFloor;
-    const int limit = int(extent);
+    // 같은 brick 안에서는 하드웨어가 세 축을 보간한다. 이웃 brick은 atlas에서 떨어져
+    // 있으므로 경계를 넘는 축만 양쪽 texel 중심에서 따로 읽어 합친다.
+    const uint3 local = base % VoxelTraceBrickSize;
+    const bool3 edge = local == VoxelTraceBrickSize - 1u;
+    const float3 split = float3(edge) * fraction;
+    const float3 offset = (fraction - split) + 0.5;
+    const uint mask = (split.x > 0.0 ? 1u : 0u) | (split.y > 0.0 ? 2u : 0u) | (split.z > 0.0 ? 4u : 0u);
     // pool 한 변은 128 또는 256 texel이므로 brick 좌표는 축마다 3 또는 4 bit다.
     const uint axisBits = VOXEL_TRACE_POOL == 128u ? 3u : 4u;
     const uint axisMask = (1u << axisBits) - 1u;
     float result = 0.0;
-    [unroll] for (uint corner = 0u; corner < 8u; ++corner) {
+    // mask의 부분집합만 순회한다. 경계가 없으면 표 조회와 필터링은 한 번이다.
+    [loop] for (uint corner = mask; ; corner = (corner - 1u) & mask) {
         const uint3 bits = uint3(corner & 1u, (corner >> 1) & 1u, (corner >> 2) & 1u);
-        const uint3 c = uint3(min(base + int3(bits), int3(limit, limit, limit)));
-        const float wx = bits.x != 0u ? fraction.x : 1.0 - fraction.x;
-        const float wy = bits.y != 0u ? fraction.y : 1.0 - fraction.y;
-        const float wz = bits.z != 0u ? fraction.z : 1.0 - fraction.z;
+        const uint3 c = base + bits;
+        const float wx = bits.x != 0u ? split.x : 1.0 - split.x;
+        const float wy = bits.y != 0u ? split.y : 1.0 - split.y;
+        const float wz = bits.z != 0u ? split.z : 1.0 - split.z;
         const float weight = wx * wy * wz;
         if (weight > 0.0) {
             // 두 항이 모두 [0, pages)라 한 번만 감으면 된다. pages는 2의 거듭제곱이 아닐 수도 있다.
@@ -80,11 +87,16 @@ float VoxelTraceOpacityColor(uint level, float3 position, out float3 color) {
                 const uint3 brickOrigin =
                     uint3(brick & axisMask, (brick >> axisBits) & axisMask, brick >> (2u * axisBits)) *
                     VoxelTraceBrickSize;
-                result += weight * voxelBrickAtlasRead.Load(int4(brickOrigin + c % VoxelTraceBrickSize, 0)).r;
+                const float3 uvw = (float3(brickOrigin + c % VoxelTraceBrickSize) + offset) / float(VOXEL_TRACE_POOL);
+                result += weight * voxelBrickAtlasRead.SampleLevel(voxelBrickAtlasReadSampler, uvw, 0).r;
 #if VOXEL_TRACE_RADIANCE
-                color += weight * voxelRadianceRead.Load(int4(brickOrigin + c % VoxelTraceBrickSize, 0)).rgb;
+                color += weight * voxelRadianceRead.SampleLevel(voxelRadianceReadSampler, uvw, 0).rgb;
 #endif
             }
+        }
+
+        if (corner == 0u) {
+            break;
         }
     }
 
