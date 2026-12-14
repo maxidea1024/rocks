@@ -8,8 +8,10 @@
 #include <Core/Error.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringBuilder.h>
+#include <Object/ClassDefaults.h>
 #include <Object/PathKey.h>
 #include <Object/PropertyPath.h>
+#include <ObjectSerialization/ClassDefaults.h>
 #include <ScriptAssets/ScriptAssetBridge.h>
 #include <ScriptRuntime/ScriptHost.h>
 #include <ScriptRuntime/ScriptRuntime.h>
@@ -503,6 +505,49 @@ constexpr StringView LazyManifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Marks.Held", "id": "00000000000000000000000000000e26", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Marks.Box", "id": "00000000000000000000000000000e27", "aliases": [], "retired": false }
 ] })json";
+
+// 비 Optional `Soft<T>` 자리다(25장 29.30절 c3-D3·D4): `Asset(...)` 초기값 필드, 초기값 없는
+// `@edit` 필드, struct의 `Soft<T>` 멤버(레코드에 들도록 모두 `@edit` — 그 밖은 Transient). Start는
+// Pick과 Entry.Item이 같으면 Seen을 1로 둔다.
+constexpr StringView RequiredSoftProgram = R"(struct Slot {
+    var Item: Soft<ScriptPack>;
+    var Count: int = 0;
+}
+
+class Holder : ScriptableComponent {
+    @edit var Fixed: Soft<ScriptPack> = Asset("/Game/P1");
+    @edit var Pick: Soft<ScriptPack>;
+    @edit var Entry = Slot(Item: Asset("/Game/P1"));
+    var Seen: int = 0;
+
+    on Start() {
+        if (Pick == Entry.Item) {
+            Seen = 1;
+        } else {
+            Seen = 2;
+        }
+    }
+}
+)";
+
+constexpr StringView RequiredSoftManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Slot", "id": "00000000000000000000000000000e04", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Slot.Item", "id": "00000000000000000000000000000e41", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Slot.Count", "id": "00000000000000000000000000000e42", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Holder", "id": "00000000000000000000000000000e03", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Holder.Fixed", "id": "00000000000000000000000000000e31", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Holder.Pick", "id": "00000000000000000000000000000e32", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Holder.Entry", "id": "00000000000000000000000000000e33", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Holder.Seen", "id": "00000000000000000000000000000e34", "aliases": [], "retired": false }
+] })json";
+
+constexpr TypeId HolderType{0, 0xe03};
+constexpr TypeId SlotType{0, 0xe04};
+constexpr Guid HolderFixedId{0, 0xe31};
+constexpr Guid HolderPickId{0, 0xe32};
+constexpr Guid HolderEntryId{0, 0xe33};
+constexpr Guid HolderSeenId{0, 0xe34};
+constexpr Guid SlotItemId{0, 0xe41};
 
 constexpr TypeId PickType{0, 0xe01};
 constexpr TypeId MarksType{0, 0xe02};
@@ -1499,6 +1544,79 @@ TEST(ScriptAssets_SoftFieldsAreLazy) {
     CHECK(!HasFlag(members[0].flags, FieldFlags::LazyLoad));
     CHECK(HasFlag(members[1].flags, FieldFlags::LazyLoad));
     CHECK(logs.Warnings() == 0);
+}
+
+// 비 Optional `Soft<T>`(29.30절 c3-D3·D4): 필드와 struct 멤버는 Required·LazyLoad, `Asset(...)`
+// 초기값은 레코드의 non-null Soft다. 초기값 없는 `@edit` 필드는 빈 참조로 읽힌다(c3-D1). 엔진의 빈
+// 값 쓰기는 거부하고 값을 그대로 두며, 다른 에셋 쓰기는 VM이 본다.
+TEST(ScriptAssets_RequiredSoftFields) {
+    Logs logs;
+    Fixture fixture(RequiredSoftProgram, RequiredSoftManifest);
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    auto lease = fixture.env.types.Acquire(HolderType);
+    REQUIRE(lease);
+    const auto flags = [&](Guid id) noexcept -> uint32 {
+        const usize index = lease.Value().FieldIndex(id);
+        return index == TypeLease::NoField ? 0u : lease.Value().Schema().fields[index].flags;
+    };
+    CHECK(HasFlag(flags(HolderFixedId), FieldFlags::Required));
+    CHECK(HasFlag(flags(HolderFixedId), FieldFlags::LazyLoad));
+    CHECK(HasFlag(flags(HolderPickId), FieldFlags::Required));
+    CHECK(lease.Value().FieldIndex(HolderSeenId) != TypeLease::NoField);
+    CHECK(!HasFlag(flags(HolderSeenId), FieldFlags::Required));
+
+    auto slot = fixture.env.types.AcquireValueType(SlotType, TypeKind::Struct);
+    REQUIRE(slot);
+    const Span<const FieldSchema> members = slot.Value().Schema().fields;
+    REQUIRE(members.Size() == 2);
+    CHECK(HasFlag(members[0].flags, FieldFlags::Required));
+    CHECK(HasFlag(members[0].flags, FieldFlags::LazyLoad));
+    CHECK(!HasFlag(members[1].flags, FieldFlags::Required));
+
+    // 레코드: `Asset(...)` 초기값 둘(필드, struct 멤버)이 non-null Soft다(Pick은 null).
+    auto defaults = AcquireClassDefaults(lease.Value(), fixture.env.allocator);
+    REQUIRE(defaults);
+    const Span<const ClassDefaultsSoftReference> soft =
+        defaults.Value()->SoftReferences(ClassDefaultsConfiguration::Editor);
+    REQUIRE(soft.Size() == 2);
+    CHECK(soft[0].asset.value == asset_test::FixedId(PackPackage).value);
+    REQUIRE(soft[0].FieldIds().Size() == 1);
+    CHECK(soft[0].FieldIds()[0] == HolderFixedId);
+    CHECK(soft[1].asset.value == asset_test::FixedId(PackPackage).value);
+    REQUIRE(soft[1].FieldIds().Size() == 2);
+    CHECK(soft[1].FieldIds()[0] == HolderEntryId);
+    CHECK(soft[1].FieldIds()[1] == SlotItemId);
+
+    auto actor = fixture.world->SpawnActor<Actor>();
+    REQUIRE(actor);
+    auto holder = fixture.world->AddComponent(actor.Value(), HolderType);
+    REQUIRE(holder);
+    const PathStep fixed[] = {PathStep{HolderFixedId}};
+    const PathStep pick[] = {PathStep{HolderPickId}};
+    const PathStep item[] = {PathStep{HolderEntryId}, PathStep{SlotItemId}};
+    CHECK(fixture.StepsHold(holder.Value(), fixed, PackPackage));
+    CHECK(fixture.StepsHold(holder.Value(), pick, 0));
+    CHECK(fixture.StepsHold(holder.Value(), item, PackPackage));
+
+    // 빈 값 쓰기는 거부하고 값을 그대로 둔다(필드·struct 멤버).
+    auto refused = fixture.StepsWriteSoft(holder.Value(), fixed, 0);
+    REQUIRE(!refused);
+    CHECK(refused.Error() == ErrorCode::InvalidArgument);
+    CHECK(LogHas(logs, "is a required Soft field; an empty soft reference cannot be written"));
+    CHECK(fixture.StepsHold(holder.Value(), fixed, PackPackage));
+    auto memberRefused = fixture.StepsWriteSoft(holder.Value(), item, 0);
+    REQUIRE(!memberRefused);
+    CHECK(memberRefused.Error() == ErrorCode::InvalidArgument);
+    CHECK(fixture.StepsHold(holder.Value(), item, PackPackage));
+
+    // 다른 에셋 쓰기는 VM이 본다(Start가 Pick과 Entry.Item을 비교한다).
+    REQUIRE(fixture.StepsWriteSoft(holder.Value(), pick, SparePackage));
+    REQUIRE(fixture.StepsWriteSoft(holder.Value(), item, SparePackage));
+    CHECK(fixture.StepsHold(holder.Value(), pick, SparePackage));
+    CHECK(fixture.StepsHold(holder.Value(), item, SparePackage));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(holder.Value(), HolderSeenId, 1));
 }
 
 // 엔진 쓰기는 상주 에셋을 받는다(a2-D4): 이미 에셋 표에 있으면 그 칸(같은 값), 없으면 상주 lease로
