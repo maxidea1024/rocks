@@ -886,6 +886,90 @@ inline constexpr LayoutLine VWrapRightToLeftLayout[] = {
 };
 inline constexpr SceneDesc VWrapRightToLeftScene = {"VWrapRightToLeft", ParitySuite::Layout, 200.0f, 60.0f, 1.0f, 1.0f, 1, VWrapRightToLeftNodes, {}, VWrapRightToLeftLayout, {}, {}};
 
+inline constexpr NodeDesc WrapRightToLeftAlignNodes[] = {
+    {.id = "stack", .type = NodeType::VStack, .parent = NoIndex, .visibility = ParityVisibility::Visible, .stack = {.flow = ParityFlow::RightToLeft}},
+    {.id = "center", .type = NodeType::Wrap, .parent = 0, .visibility = ParityVisibility::Visible, .wrap = {.preferredSize = 100.0f, .innerPadding = {4.0f, 0.0f}, .useAllottedSize = false, .lineAlign = ParityAlign::Center}, .slot = {.rule = SlotRule::Auto, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "centerA", .type = NodeType::Probe, .parent = 1, .visibility = ParityVisibility::Visible, .probe = {.size = {30.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.forceNewLine = false, .fillEmptySpace = false, .fillLineWhenSizeLessThan = NoSize, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "centerB", .type = NodeType::Probe, .parent = 1, .visibility = ParityVisibility::Visible, .probe = {.size = {20.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.forceNewLine = false, .fillEmptySpace = false, .fillLineWhenSizeLessThan = NoSize, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "fill", .type = NodeType::Wrap, .parent = 0, .visibility = ParityVisibility::Visible, .wrap = {.preferredSize = 100.0f, .innerPadding = {4.0f, 0.0f}, .useAllottedSize = false, .lineAlign = ParityAlign::Fill}, .slot = {.rule = SlotRule::Auto, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "fillA", .type = NodeType::Probe, .parent = 4, .visibility = ParityVisibility::Visible, .probe = {.size = {30.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.forceNewLine = false, .fillEmptySpace = false, .fillLineWhenSizeLessThan = NoSize, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "fillB", .type = NodeType::Probe, .parent = 4, .visibility = ParityVisibility::Visible, .probe = {.size = {50.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.forceNewLine = false, .fillEmptySpace = false, .fillLineWhenSizeLessThan = NoSize, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+};
+inline constexpr LayoutLine WrapRightToLeftAlignLayout[] = {
+    {0, 0.0f, 0.0f, 200.0f, 60.0f, 1.0f},
+    {1, 0.0f, 0.0f, 200.0f, 10.0f, 1.0f},
+    {2, 143.0f, 0.0f, 30.0f, 10.0f, 1.0f},
+    {3, 119.0f, 0.0f, 20.0f, 10.0f, 1.0f},
+    {4, 0.0f, 10.0f, 200.0f, 10.0f, 1.0f},
+    {5, 70.0f, 10.0f, 73.5f, 10.0f, 1.0f},
+    {6, 59.5f, 10.0f, 122.5f, 10.0f, 1.0f},
+};
+inline constexpr SceneDesc WrapRightToLeftAlignScene = {"WrapRightToLeftAlign", ParitySuite::Layout, 200.0f, 60.0f, 1.0f, 1.0f, 1, WrapRightToLeftAlignNodes, {}, WrapRightToLeftAlignLayout, {}, {}};
+
+inline constexpr NodeDesc WrapFillNotLastNodes[] = {
+    {.id = "wrap", .type = NodeType::Wrap, .parent = NoIndex, .visibility = ParityVisibility::Visible, .wrap = {.preferredSize = 100.0f, .innerPadding = {2.0f, 2.0f}, .useAllottedSize = false, .lineAlign = ParityAlign::Start}},
+    {.id = "filler", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {30.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.forceNewLine = false, .fillEmptySpace = true, .fillLineWhenSizeLessThan = NoSize, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "next", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {30.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.forceNewLine = false, .fillEmptySpace = false, .fillLineWhenSizeLessThan = NoSize, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "last", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {20.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.forceNewLine = false, .fillEmptySpace = false, .fillLineWhenSizeLessThan = NoSize, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+};
+inline constexpr LayoutLine WrapFillNotLastLayout[] = {
+    {0, 0.0f, 0.0f, 200.0f, 60.0f, 1.0f},
+    {1, 0.0f, 0.0f, 30.0f, 10.0f, 1.0f},
+    {2, 32.0f, 0.0f, 30.0f, 10.0f, 1.0f},
+    {3, 64.0f, 0.0f, 20.0f, 10.0f, 1.0f},
+};
+inline constexpr SceneDesc WrapFillNotLastScene = {"WrapFillNotLast", ParitySuite::Layout, 200.0f, 60.0f, 1.0f, 1.0f, 1, WrapFillNotLastNodes, {}, WrapFillNotLastLayout, {}, {}};
+
+inline constexpr NodeDesc WrapCollapsedNodes[] = {
+    {.id = "wrap", .type = NodeType::Wrap, .parent = NoIndex, .visibility = ParityVisibility::Visible, .wrap = {.preferredSize = 100.0f, .innerPadding = {3.0f, 2.0f}, .useAllottedSize = false, .lineAlign = ParityAlign::Start}},
+    {.id = "goneFirst", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Collapsed, .probe = {.size = {50.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.forceNewLine = false, .fillEmptySpace = false, .fillLineWhenSizeLessThan = NoSize, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "a", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {30.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.forceNewLine = false, .fillEmptySpace = false, .fillLineWhenSizeLessThan = NoSize, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "filler", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {20.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.forceNewLine = false, .fillEmptySpace = true, .fillLineWhenSizeLessThan = NoSize, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "goneAfterFill", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Collapsed, .probe = {.size = {40.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.forceNewLine = false, .fillEmptySpace = false, .fillLineWhenSizeLessThan = NoSize, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "b", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {30.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.forceNewLine = false, .fillEmptySpace = false, .fillLineWhenSizeLessThan = NoSize, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+};
+inline constexpr LayoutLine WrapCollapsedLayout[] = {
+    {0, 0.0f, 0.0f, 200.0f, 60.0f, 1.0f},
+    {2, 0.0f, 0.0f, 30.0f, 10.0f, 1.0f},
+    {3, 33.0f, 0.0f, 20.0f, 10.0f, 1.0f},
+    {5, 56.0f, 0.0f, 30.0f, 10.0f, 1.0f},
+};
+inline constexpr SceneDesc WrapCollapsedScene = {"WrapCollapsed", ParitySuite::Layout, 200.0f, 60.0f, 1.0f, 1.0f, 1, WrapCollapsedNodes, {}, WrapCollapsedLayout, {}, {}};
+
+inline constexpr NodeDesc VWrapCollapsedNodes[] = {
+    {.id = "wrap", .type = NodeType::VWrap, .parent = NoIndex, .visibility = ParityVisibility::Visible, .wrap = {.preferredSize = 50.0f, .innerPadding = {3.0f, 2.0f}, .useAllottedSize = false, .lineAlign = ParityAlign::Start}},
+    {.id = "goneFirst", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Collapsed, .probe = {.size = {10.0f, 40.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.forceNewLine = false, .fillEmptySpace = false, .fillLineWhenSizeLessThan = NoSize, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "a", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {10.0f, 20.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.forceNewLine = false, .fillEmptySpace = false, .fillLineWhenSizeLessThan = NoSize, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "goneMiddle", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Collapsed, .probe = {.size = {10.0f, 30.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.forceNewLine = false, .fillEmptySpace = false, .fillLineWhenSizeLessThan = NoSize, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "b", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {15.0f, 20.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.forceNewLine = false, .fillEmptySpace = false, .fillLineWhenSizeLessThan = NoSize, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "c", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {10.0f, 20.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.forceNewLine = false, .fillEmptySpace = false, .fillLineWhenSizeLessThan = NoSize, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+};
+inline constexpr LayoutLine VWrapCollapsedLayout[] = {
+    {0, 0.0f, 0.0f, 200.0f, 80.0f, 1.0f},
+    {2, 0.0f, 0.0f, 15.0f, 20.0f, 1.0f},
+    {4, 0.0f, 22.0f, 15.0f, 20.0f, 1.0f},
+    {5, 18.0f, 0.0f, 10.0f, 20.0f, 1.0f},
+};
+inline constexpr SceneDesc VWrapCollapsedScene = {"VWrapCollapsed", ParitySuite::Layout, 200.0f, 80.0f, 1.0f, 1.0f, 1, VWrapCollapsedNodes, {}, VWrapCollapsedLayout, {}, {}};
+
+inline constexpr NodeDesc VWrapAllottedFillNodes[] = {
+    {.id = "wrap", .type = NodeType::VWrap, .parent = NoIndex, .visibility = ParityVisibility::Visible, .wrap = {.preferredSize = 30.0f, .innerPadding = {4.0f, 2.0f}, .useAllottedSize = true, .lineAlign = ParityAlign::Start}},
+    {.id = "a", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {10.0f, 20.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.forceNewLine = false, .fillEmptySpace = false, .fillLineWhenSizeLessThan = NoSize, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "whole", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {12.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.forceNewLine = false, .fillEmptySpace = false, .fillLineWhenSizeLessThan = 100.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "b", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {10.0f, 15.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.forceNewLine = false, .fillEmptySpace = false, .fillLineWhenSizeLessThan = NoSize, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "filler", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {8.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.forceNewLine = false, .fillEmptySpace = true, .fillLineWhenSizeLessThan = NoSize, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "c", .type = NodeType::Probe, .parent = 0, .visibility = ParityVisibility::Visible, .probe = {.size = {10.0f, 10.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}, .slot = {.forceNewLine = false, .fillEmptySpace = false, .fillLineWhenSizeLessThan = NoSize, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+};
+inline constexpr LayoutLine VWrapAllottedFillLayout[] = {
+    {0, 0.0f, 0.0f, 200.0f, 60.0f, 1.0f},
+    {1, 0.0f, 0.0f, 10.0f, 20.0f, 1.0f},
+    {2, 14.0f, 0.0f, 12.0f, 60.0f, 1.0f},
+    {3, 30.0f, 0.0f, 10.0f, 15.0f, 1.0f},
+    {4, 30.0f, 17.0f, 10.0f, 10.0f, 1.0f},
+    {5, 30.0f, 29.0f, 10.0f, 10.0f, 1.0f},
+};
+inline constexpr SceneDesc VWrapAllottedFillScene = {"VWrapAllottedFill", ParitySuite::Layout, 200.0f, 60.0f, 1.0f, 1.0f, 1, VWrapAllottedFillNodes, {}, VWrapAllottedFillLayout, {}, {}};
+
 inline constexpr NodeDesc FitModesNodes[] = {
     {.id = "row", .type = NodeType::HStack, .parent = NoIndex, .visibility = ParityVisibility::Visible, .stack = {.flow = ParityFlow::Inherit}},
     {.id = "plain", .type = NodeType::Fit, .parent = 0, .visibility = ParityVisibility::Visible, .fit = {.stretch = ParityStretch::None, .direction = ParityStretchDirection::Both, .userScale = 1.0f, .hAlign = ParityAlign::Center, .vAlign = ParityAlign::Center, .ignoreInheritedScale = false}, .slot = {.rule = SlotRule::Fill, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
@@ -942,6 +1026,54 @@ inline constexpr LayoutLine FitUserDirectionLayout[] = {
 };
 inline constexpr SceneDesc FitUserDirectionScene = {"FitUserDirection", ParitySuite::Layout, 400.0f, 80.0f, 1.0f, 1.0f, 1, FitUserDirectionNodes, {}, FitUserDirectionLayout, {}, {}};
 
+inline constexpr NodeDesc FitUserIgnoresDirectionNodes[] = {
+    {.id = "row", .type = NodeType::HStack, .parent = NoIndex, .visibility = ParityVisibility::Visible, .stack = {.flow = ParityFlow::Inherit}},
+    {.id = "userDown", .type = NodeType::Fit, .parent = 0, .visibility = ParityVisibility::Visible, .fit = {.stretch = ParityStretch::UserSpecified, .direction = ParityStretchDirection::DownOnly, .userScale = 1.5f, .hAlign = ParityAlign::Center, .vAlign = ParityAlign::Center, .ignoreInheritedScale = false}, .slot = {.rule = SlotRule::Fill, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "userDownChild", .type = NodeType::Probe, .parent = 1, .visibility = ParityVisibility::Visible, .probe = {.size = {40.0f, 20.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}},
+    {.id = "userUp", .type = NodeType::Fit, .parent = 0, .visibility = ParityVisibility::Visible, .fit = {.stretch = ParityStretch::UserSpecified, .direction = ParityStretchDirection::UpOnly, .userScale = 0.5f, .hAlign = ParityAlign::Center, .vAlign = ParityAlign::Center, .ignoreInheritedScale = false}, .slot = {.rule = SlotRule::Fill, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "userUpChild", .type = NodeType::Probe, .parent = 3, .visibility = ParityVisibility::Visible, .probe = {.size = {40.0f, 20.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}},
+    {.id = "downPass", .type = NodeType::Fit, .parent = 0, .visibility = ParityVisibility::Visible, .fit = {.stretch = ParityStretch::ScaleToFit, .direction = ParityStretchDirection::DownOnly, .userScale = 1.0f, .hAlign = ParityAlign::Center, .vAlign = ParityAlign::Center, .ignoreInheritedScale = false}, .slot = {.rule = SlotRule::Fill, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "downPassChild", .type = NodeType::Probe, .parent = 5, .visibility = ParityVisibility::Visible, .probe = {.size = {150.0f, 100.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}},
+    {.id = "upPass", .type = NodeType::Fit, .parent = 0, .visibility = ParityVisibility::Visible, .fit = {.stretch = ParityStretch::ScaleToFit, .direction = ParityStretchDirection::UpOnly, .userScale = 1.0f, .hAlign = ParityAlign::Center, .vAlign = ParityAlign::Center, .ignoreInheritedScale = false}, .slot = {.rule = SlotRule::Fill, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "upPassChild", .type = NodeType::Probe, .parent = 7, .visibility = ParityVisibility::Visible, .probe = {.size = {40.0f, 20.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}},
+};
+inline constexpr LayoutLine FitUserIgnoresDirectionLayout[] = {
+    {0, 0.0f, 0.0f, 400.0f, 80.0f, 1.0f},
+    {1, 0.0f, 0.0f, 100.0f, 80.0f, 1.0f},
+    {2, 20.0f, 25.0f, 40.0f, 20.0f, 1.5f},
+    {3, 100.0f, 0.0f, 100.0f, 80.0f, 1.0f},
+    {4, 140.0f, 35.0f, 40.0f, 20.0f, 0.5f},
+    {5, 200.0f, 0.0f, 100.0f, 80.0f, 1.0f},
+    {6, 200.0f, 6.666664f, 150.0f, 100.0f, 0.6666667f},
+    {7, 300.0f, 0.0f, 100.0f, 80.0f, 1.0f},
+    {8, 300.0f, 15.0f, 40.0f, 20.0f, 2.5f},
+};
+inline constexpr SceneDesc FitUserIgnoresDirectionScene = {"FitUserIgnoresDirection", ParitySuite::Layout, 400.0f, 80.0f, 1.0f, 1.0f, 1, FitUserIgnoresDirectionNodes, {}, FitUserIgnoresDirectionLayout, {}, {}};
+
+inline constexpr NodeDesc FitDirectionModesNodes[] = {
+    {.id = "row", .type = NodeType::HStack, .parent = NoIndex, .visibility = ParityVisibility::Visible, .stack = {.flow = ParityFlow::Inherit}},
+    {.id = "fitXDown", .type = NodeType::Fit, .parent = 0, .visibility = ParityVisibility::Visible, .fit = {.stretch = ParityStretch::ScaleToFitX, .direction = ParityStretchDirection::DownOnly, .userScale = 1.0f, .hAlign = ParityAlign::Center, .vAlign = ParityAlign::Center, .ignoreInheritedScale = false}, .slot = {.rule = SlotRule::Fill, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "fitXDownChild", .type = NodeType::Probe, .parent = 1, .visibility = ParityVisibility::Visible, .probe = {.size = {40.0f, 20.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}},
+    {.id = "fitYUp", .type = NodeType::Fit, .parent = 0, .visibility = ParityVisibility::Visible, .fit = {.stretch = ParityStretch::ScaleToFitY, .direction = ParityStretchDirection::UpOnly, .userScale = 1.0f, .hAlign = ParityAlign::Center, .vAlign = ParityAlign::Center, .ignoreInheritedScale = false}, .slot = {.rule = SlotRule::Fill, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "fitYUpChild", .type = NodeType::Probe, .parent = 3, .visibility = ParityVisibility::Visible, .probe = {.size = {40.0f, 100.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}},
+    {.id = "coverDown", .type = NodeType::Fit, .parent = 0, .visibility = ParityVisibility::Visible, .fit = {.stretch = ParityStretch::ScaleToFill, .direction = ParityStretchDirection::DownOnly, .userScale = 1.0f, .hAlign = ParityAlign::Center, .vAlign = ParityAlign::Center, .ignoreInheritedScale = false}, .slot = {.rule = SlotRule::Fill, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "coverDownChild", .type = NodeType::Probe, .parent = 5, .visibility = ParityVisibility::Visible, .probe = {.size = {300.0f, 200.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}},
+    {.id = "coverUp", .type = NodeType::Fit, .parent = 0, .visibility = ParityVisibility::Visible, .fit = {.stretch = ParityStretch::ScaleToFill, .direction = ParityStretchDirection::UpOnly, .userScale = 1.0f, .hAlign = ParityAlign::Center, .vAlign = ParityAlign::Center, .ignoreInheritedScale = false}, .slot = {.rule = SlotRule::Fill, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "coverUpChild", .type = NodeType::Probe, .parent = 7, .visibility = ParityVisibility::Visible, .probe = {.size = {40.0f, 20.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}},
+};
+inline constexpr LayoutLine FitDirectionModesLayout[] = {
+    {0, 0.0f, 0.0f, 400.0f, 80.0f, 1.0f},
+    {1, 0.0f, 0.0f, 100.0f, 80.0f, 1.0f},
+    {2, 30.0f, 30.0f, 40.0f, 20.0f, 1.0f},
+    {3, 100.0f, 0.0f, 100.0f, 80.0f, 1.0f},
+    {4, 130.0f, -10.0f, 40.0f, 100.0f, 1.0f},
+    {5, 200.0f, 0.0f, 100.0f, 80.0f, 1.0f},
+    {6, 190.0f, 0.0f, 300.0f, 200.0f, 0.4f},
+    {7, 300.0f, 0.0f, 100.0f, 80.0f, 1.0f},
+    {8, 270.0f, 0.0f, 40.0f, 20.0f, 4.0f},
+};
+inline constexpr SceneDesc FitDirectionModesScene = {"FitDirectionModes", ParitySuite::Layout, 400.0f, 80.0f, 1.0f, 1.0f, 1, FitDirectionModesNodes, {}, FitDirectionModesLayout, {}, {}};
+
 inline constexpr NodeDesc FitAlignNodes[] = {
     {.id = "row", .type = NodeType::HStack, .parent = NoIndex, .visibility = ParityVisibility::Visible, .stack = {.flow = ParityFlow::Inherit}},
     {.id = "start", .type = NodeType::Fit, .parent = 0, .visibility = ParityVisibility::Visible, .fit = {.stretch = ParityStretch::ScaleToFit, .direction = ParityStretchDirection::Both, .userScale = 1.0f, .hAlign = ParityAlign::Start, .vAlign = ParityAlign::Start, .ignoreInheritedScale = false}, .slot = {.rule = SlotRule::Fill, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
@@ -997,6 +1129,26 @@ inline constexpr LayoutLine FitIgnoreInheritedScaleLayout[] = {
     {1, 80.0f, 50.0f, 20.0f, 10.0f, 2.0f},
 };
 inline constexpr SceneDesc FitIgnoreInheritedScaleScene = {"FitIgnoreInheritedScale", ParitySuite::Layout, 100.0f, 60.0f, 2.0f, 1.0f, 1, FitIgnoreInheritedScaleNodes, {}, FitIgnoreInheritedScaleLayout, {}, {}};
+
+inline constexpr NodeDesc FitIgnoreInheritedModesNodes[] = {
+    {.id = "stack", .type = NodeType::VStack, .parent = NoIndex, .visibility = ParityVisibility::Visible, .stack = {.flow = ParityFlow::Inherit}},
+    {.id = "plain", .type = NodeType::Fit, .parent = 0, .visibility = ParityVisibility::Visible, .fit = {.stretch = ParityStretch::None, .direction = ParityStretchDirection::Both, .userScale = 1.0f, .hAlign = ParityAlign::Center, .vAlign = ParityAlign::Center, .ignoreInheritedScale = true}, .slot = {.rule = SlotRule::Auto, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Start, .vAlign = ParityAlign::Fill}},
+    {.id = "plainChild", .type = NodeType::Probe, .parent = 1, .visibility = ParityVisibility::Visible, .probe = {.size = {40.0f, 20.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}},
+    {.id = "zero", .type = NodeType::Fit, .parent = 0, .visibility = ParityVisibility::Visible, .fit = {.stretch = ParityStretch::ScaleToFit, .direction = ParityStretchDirection::Both, .userScale = 1.0f, .hAlign = ParityAlign::Center, .vAlign = ParityAlign::Center, .ignoreInheritedScale = true}, .slot = {.rule = SlotRule::Auto, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Start, .vAlign = ParityAlign::Fill}},
+    {.id = "zeroChild", .type = NodeType::Probe, .parent = 3, .visibility = ParityVisibility::Visible, .probe = {.size = {0.0f, 20.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}},
+    {.id = "fill", .type = NodeType::Fit, .parent = 0, .visibility = ParityVisibility::Visible, .fit = {.stretch = ParityStretch::Fill, .direction = ParityStretchDirection::Both, .userScale = 1.0f, .hAlign = ParityAlign::Center, .vAlign = ParityAlign::Center, .ignoreInheritedScale = true}, .slot = {.rule = SlotRule::Fill, .weight = 1.0f, .shrink = 1.0f, .minSize = 0.0f, .maxSize = 0.0f, .padding = {0.0f, 0.0f, 0.0f, 0.0f}, .hAlign = ParityAlign::Fill, .vAlign = ParityAlign::Fill}},
+    {.id = "fillChild", .type = NodeType::Probe, .parent = 5, .visibility = ParityVisibility::Visible, .probe = {.size = {40.0f, 20.0f}, .focusable = false, .handles = 0, .previewHandles = 0, .captures = 0}},
+};
+inline constexpr LayoutLine FitIgnoreInheritedModesLayout[] = {
+    {0, 0.0f, 0.0f, 100.0f, 120.0f, 2.0f},
+    {1, 0.0f, 0.0f, 20.0f, 10.0f, 2.0f},
+    {2, 0.0f, 0.0f, 40.0f, 20.0f, 1.0f},
+    {3, 0.0f, 20.0f, 0.0f, 20.0f, 2.0f},
+    {4, 0.0f, 30.0f, 0.0f, 20.0f, 1.0f},
+    {5, 0.0f, 60.0f, 100.0f, 90.0f, 2.0f},
+    {6, 0.0f, 60.0f, 100.0f, 90.0f, 1.0f},
+};
+inline constexpr SceneDesc FitIgnoreInheritedModesScene = {"FitIgnoreInheritedModes", ParitySuite::Layout, 100.0f, 120.0f, 2.0f, 1.0f, 1, FitIgnoreInheritedModesNodes, {}, FitIgnoreInheritedModesLayout, {}, {}};
 
 inline constexpr NodeDesc ScaleLayerNodes[] = {
     {.id = "row", .type = NodeType::HStack, .parent = NoIndex, .visibility = ParityVisibility::Visible, .stack = {.flow = ParityFlow::Inherit}},
@@ -1116,11 +1268,19 @@ inline constexpr SceneDesc Scenes[] = {
     WrapLineFillScene,
     WrapRightToLeftScene,
     VWrapRightToLeftScene,
+    WrapRightToLeftAlignScene,
+    WrapFillNotLastScene,
+    WrapCollapsedScene,
+    VWrapCollapsedScene,
+    VWrapAllottedFillScene,
     FitModesScene,
     FitUserDirectionScene,
+    FitUserIgnoresDirectionScene,
+    FitDirectionModesScene,
     FitAlignScene,
     FitDesiredScene,
     FitIgnoreInheritedScaleScene,
+    FitIgnoreInheritedModesScene,
     ScaleLayerScene,
     PointerDownUpScene,
 };

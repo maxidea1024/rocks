@@ -148,6 +148,56 @@ TEST(UiFramework_FitBoxIgnoreInheritedScaleDividesParentScale) {
     CHECK(item->GetGeometry().layout.Apply({20, 10}) == Vec2(120, 70));
 }
 
+// 배율 무시는 None·Fill에도 1/부모 배율을 준다(UE SScaleBox::CustomPrepass — 기준값
+// FitIgnoreInheritedModes).
+TEST(UiFramework_FitBoxIgnoreInheritedScaleAppliesToNoneAndFill) {
+    SystemAllocator allocator;
+    auto item = wrap_fit_ue_parity_tests_file::MakeFixedBox(allocator, 40, 20);
+    REQUIRE(item);
+
+    FitBox fit(allocator);
+    fit.SetFit(FitMode::None);
+    fit.SetIgnoreInheritedScale(true);
+    REQUIRE(fit.TryAddChild(item));
+    constexpr float WindowScale = 2;
+    REQUIRE(fit.Prepass(WindowScale));
+    CHECK(fit.GetDesiredSize() == Vec2(20, 10));
+    AffineTransform2D window;
+    window.m00 = WindowScale;
+    window.m11 = WindowScale;
+    REQUIRE(fit.Arrange(Geometry::Root({100, 60}, window)));
+    // 절대 배율 1. 가운데 = (100 - 20) / 2 = 40, (60 - 10) / 2 = 25 논리 = 80·50 물리.
+    CHECK(wrap_fit_ue_parity_tests_file::Origin(*item) == Vec2(80, 50));
+    CHECK(item->GetGeometry().layout.Apply({40, 20}) == Vec2(120, 70));
+
+    // Fill은 영역 크기의 자식을 원점에 1/부모 배율로 둔다.
+    fit.SetFit(FitMode::Fill);
+    REQUIRE(fit.Prepass(WindowScale));
+    REQUIRE(fit.Arrange(Geometry::Root({100, 60}, window)));
+    CHECK(item->GetGeometry().size == Vec2(100, 60));
+    CHECK(wrap_fit_ue_parity_tests_file::Origin(*item) == Vec2(0, 0));
+    CHECK(item->GetGeometry().layout.Apply({100, 60}) == Vec2(100, 60));
+}
+
+// 사용자 배율에는 방향 제한을 쓰지 않는다(UE SScaleBox::ComputeContentScale — 기준값
+// FitUserIgnoresDirection).
+TEST(UiFramework_FitBoxUserScaleIgnoresDirection) {
+    SystemAllocator allocator;
+    auto item = wrap_fit_ue_parity_tests_file::MakeFixedBox(allocator, 40, 20);
+    REQUIRE(item);
+
+    FitBox fit(allocator);
+    fit.SetFit(FitMode::User, FitDirection::ShrinkOnly);
+    REQUIRE(fit.SetUserScale(1.5f));
+    REQUIRE(fit.TryAddChild(item));
+    REQUIRE(fit.Prepass(1));
+    CHECK(fit.GetDesiredSize() == Vec2(60, 30));
+    REQUIRE(fit.Arrange(Geometry::Root({100, 80}, {})));
+    // 가운데 = (100 - 60) / 2 = 20, (80 - 30) / 2 = 25.
+    CHECK(wrap_fit_ue_parity_tests_file::Origin(*item) == Vec2(20, 25));
+    CHECK(item->GetGeometry().layout.Apply({40, 20}) == Vec2(80, 55));
+}
+
 // 가로 맞춤은 지난 배치의 배율만큼 늘어난 높이를 원한다(UE SScaleBox::ComputeDesiredSize — 기준값
 // FitDesired).
 TEST(UiFramework_FitBoxFitWidthDesiresScaledHeight) {
