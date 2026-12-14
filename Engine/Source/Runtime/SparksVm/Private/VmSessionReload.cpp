@@ -1595,11 +1595,14 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan) noexcept {
     }
 
     discard();
-    // Tick 중지 해제(그 모듈의 새 revision — SL 8.3절).
-    for (Instance& entry : instances_) {
+    // Tick 중지 해제(그 모듈의 새 revision — SL 8.3절). host가 외부 Tick을 되살리게 상태 변화로
+    // 기록한다(ScriptRuntime 28장 32.4절 a-D7).
+    for (uint32 at = 0; at < instances_.Size(); ++at) {
+        Instance& entry = instances_[at];
         if (entry.attached && entry.ticksStopped && pairOf(entry.tickStopModule) < pairs) {
             entry.ticksStopped = false;
             entry.tickStopModule = nullptr;
+            NoteStateChange(at);
         }
     }
 

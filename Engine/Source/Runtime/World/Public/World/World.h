@@ -975,12 +975,19 @@ public:
     // (ScriptRuntime 12장 15절 EI3b2 D5 — 스크립트 Tick fault·격리, SL 8.3절). 런타임 표지(저장하지
     // 않는다)를 세우고 Tick을 다시 등록한다: C++ Tick 계열을 원하지 않는 hook은 등록이 빠지고,
     // 원하면 등록은 남고 통로 호출만 없다. 저장된 Tick 설정은 그대로이고
-    // Enable·SetTickEnabled·SetTickPhase 같은 Tick 재등록이 되살리지 않는다(되살림은 새 revision
-    // 링크 — EI6). 스크립트 bridge가 VM의 Tick 중지·격리를 보고 부른다.
+    // Enable·SetTickEnabled·SetTickPhase 같은 Tick 재등록이 되살리지 않는다(되살림은 reload 뒤
+    // RestoreExternalTicks — EI6). 스크립트 bridge가 VM의 Tick 중지·격리를 보고 부른다.
     //   world.StopExternalTicks(actor);
     // 이미 멈췄으면 할 일이 없다(성공). 실패: 이 World의 객체가 아님 StaleHandle, 회수된 Component
     // Destroyed.
     Result<void> StopExternalTicks(ObjectHandle object) noexcept;
+
+    // StopExternalTicks의 표지를 지우고 Tick을 다시 등록한다(ScriptRuntime 28장 32.4절 a-D7 — 멈춘
+    // 스크립트 모듈을 reload해 VM이 Tick 중지를 풀었다). 저장된 Tick 설정대로 되살아난다.
+    //   world.RestoreExternalTicks(actor);
+    // 멈추지 않았으면 할 일이 없다(성공). 실패: 이 World의 객체가 아님 StaleHandle, 회수된
+    // Component Destroyed.
+    Result<void> RestoreExternalTicks(ObjectHandle object) noexcept;
 
     // 엔진 단계 자리에 콜백을 둔다(자리마다 하나 — 이미 있으면 AlreadyExists, null·범위 밖은
     // InvalidArgument). 물리·애니메이션·Gameplay 모듈이 World를 만든 뒤 등록한다.
