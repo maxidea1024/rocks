@@ -28,6 +28,7 @@
 | MSR18 | 형식 정의(12.1절 JSON) | `platformClass`(Mobile·Pc·Console — UE DDSPI IsMobile·IsPC·IsConsole)를 형식 정의에 더한다(머티리얼 번역 대상의 형식 사실, 12.8절 MS3c). 그 전에는 MaterialCook이 형식 id로 임시 판정한다. **반영(d0e9e7ebb — 셰이더 시스템 16.5절 SSD85–SSD92, 개정 65·66, Renderer 개정 14)**: 하나를 고르는 열거가 아니라 집합 `ShaderFormatFacts::platformClasses`(`ShaderPlatformClassBits` Mobile·Pc·Console — UE bIsMobile·bIsPC·bIsConsole이 서로 독립). 데스크톱 넷은 [Pc], `GLES31_ANDROID`는 [Mobile], `GLES31_PC`는 [Pc, Mobile]. 임시 판정은 두지 않는다 |
 | MSR19 | 12.2절(거르기 서명, MSR15 세부) | 머티리얼 pass 타입 거르기는 `MaterialShaderTraits`를 정규 바이트(`Span<const uint8>`)로 받는다(ShaderCore는 MaterialSchema를 모른다 — pass 타입이 MaterialSchema로 해석, 12.8절 MS3e). **반영(d0e9e7ebb — 셰이더 시스템 16.5절 SSD85–SSD92, 개정 65·66, Renderer 개정 14)**: `ShaderTypeDesc::materialShouldCompile(traits, VertexInputTypeId, permutation, facts)`(머티리얼 타입은 이것만 — 어긋나면 등록 거부), 조합 열거 `EnumerateMaterialShaderCombinations`. traits 해석기는 RendererShaders RS0 |
 | MSR20 | 10절(너겟·job 키 — 상수 접기·호스트 libm) | (개정 127 — Plume PUR13) 셰이더 산술 의미 공용 표 `ShaderMathSemantics`(정밀도·NaN·정수 나눗셈 0·초월 함수 허용 오차)를 셰이더 시스템이 소유한다. 머티리얼(6.5절 상수 접기, 7장 생성 원문)·Plume HLSL 백엔드·PlumeVm이 이 표를 따른다. 머티리얼은 지금 규칙(정확히 반올림되는 연산만 접기, NaN·Inf 결과는 접지 않음, 호스트 libm 금지)을 이 표로 옮겨 참조만 남긴다. 셰이더 시스템이 표를 만들기 전에는 머티리얼 6.5절이 정본이다 |
+| MSR21 | 16.3절(개발 공급자)·12.3.1절·16.5절(SSD87 묶음 원천) | (개정 128, 11.6절 SP-AS6) 기존 `Project` reloader에 머티리얼 묶음을 넣는다: `DevelopmentMaterialBundles` 프로세스 표(머티리얼 쪽이 불변 snapshot·세대를 올린다), `ShaderLibraryReloader::Rebuild(format, bundles)`(요청 형식만, 실패 묶음은 빼고 다시 묶어 그 묶음만 Failed), 공급자 다시 만들기 스레드(첫 요청은 늘 빈 묶음 — 대기 작업·진행·Shutdown 순서, MDS5), 감시 재컴파일도 그때 snapshot으로, (형식, 묶음 id) 상태 Pending·Ready·Failed·Unknown(짧은 잠금). 묶음 원천 `Collect`에 호출마다 binding 인자(머티리얼 쪽이 정의 — 형식 사실·표·rebuilder·출력 수, 셰이더 시스템에는 불투명 포인터)와 원천 표 사용 수 원자화(MDS3). 구현은 머티리얼 세션이 한다(렌더 세션 확인 뒤) |
 
 **렌더 기반(RenderBase/README.ko.md)**
 
@@ -42,6 +43,7 @@
 | MRB7 | 9.4절(상수 블록) | 머티리얼 렌더 상태의 `Persistent` 블록 교체·`Retire` 규칙 |
 | MRB8 | 10.2절(등록) | 정점 입력 타입 선언(이름·`.rsh` 경로·거르기·정적 배치)을 장치 없는 모듈(ShaderCore 또는 그와 같은 층)에 두어 쿠커가 RenderBase 없이 거르기를 실행할 수 있게 한다(8.3절) |
 | MRB9 | 10.2절(정점 입력 타입) | (개정 10) 정점 입력 타입이 채우는 문맥 공급 기능 집합(vertex·skin·particle·speedtree·instance)을 선언한다. 판정은 파이프라인(pass ∪ 정점 입력) 단위다(19.3.1절) |
+| MRB10 | 9.12절 2·4항(`EngineRenderResources::Open`·`ApplyShaderUpdates`)·`ShaderProvider` 계약 | (개정 128, 11.6절 SP-AS6) 공급자 경로에서도 `Project` 집합을 공급자에서 연다(지금은 열지 않는다). 공급자 경로의 `Project` 실패는 Open 전체 실패가 아니다(Error 뒤 집합 없음 — 쿠킹 경로는 지금처럼 실패). `Project` revision이 오르면 엔진 집합과 같은 규칙으로 프레임 경계에서 바꾼다. `ShaderProvider::MaterialBundleState(formatId, bundleId)`(기본 Unknown, 짧은 잠금)를 더한다 |
 
 **Renderer 스펙(Renderer/README.ko.md)** — 개정 3이 모두 처리했다. 처리 내용은 Renderer 14.7절이다.
 
@@ -65,6 +67,7 @@
 | MRD17 | (개정 25) `SurfaceAttributes`(14.1절)에 `subsurfaceColor`(float3, 기본 1 — UE `MP_SubsurfaceColor`)를 더하고, 칸을 UE 고전 픽셀 속성(`FPixelMaterialInputs`)과 같게 둔다(6.11절 — GBuffer 배치는 렌더러가 UE `SetGBufferForShadingModel` 규칙으로). customData0·1은 고전 MP_CustomData0·1 뜻(ClearCoat 강도·거칠기, Cloth fuzz 양, Eye IrisMask·IrisDistance, Hair Backlit), Subsurface·TwoSidedFoliage·SubsurfaceProfile은 opacity가 SSS 값이다. 대표 노멀 진입점 `EvaluateMaterialNormal`을 pass가 먼저 부른다(7.3절) | 미처리(Renderer 담당) |
 | MRD16 | (개정 18) `SurfaceAttributes`(14.1절)에 굴절(`refraction` float3)·표면 두께(`surfaceThickness` float, cm) 칸을 더한다. 머티리얼 번역은 MS2a부터 두 값을 IR로 내지만(6.8절) 칸이 없어 생성 원문에 쓰지 않는다(7.7절). UE 기본값은 굴절 (1, 0, 0)·두께 0.01 cm다 | 미처리(Renderer 담당) |
 | MRD18 | 3절 모듈 배치(61·106·122·127행 "MaterialCook → RendererShaders") | MaterialCook은 `RendererShaders`를 링크하지 않고 ShaderCore 셰이더 타입 등록부(등록부 원천)에서 `ShaderTypeMaterialShader` 타입을 본다(머티리얼 12.8절). 거르기는 traits 정규 바이트를 받는다(MSR19). **반영(d0e9e7ebb — Renderer 개정 14)** |
+| MRD19 | 21.4절(머티리얼 대체)·RS0b 머티리얼 해석·WorldIntegration 장면 연결 | (개정 128, 11.6절 SP-AS6) (1) `RendererGpu`의 `Project` 교체 API: 집합 포인터와 lease, 머티리얼 문맥(`context_.format`·bundleState — 집합이 null에서 생기면 그때 설치), 파이프라인·머티리얼 pass 비우기, 머티리얼 다시 판정. (2) 지금 `Project` 집합에 없는 묶음이 공급자에서 Pending·Ready면 오류 로그 없이 영역 기본 머티리얼(컴파일 중), Failed면 머티리얼마다 한 번 Error, Unknown이면 지금 규칙(MDS7). (3) `EngineRenderResources`가 채택한 `Project` 집합의 묶음 id 집합을 원자적으로 게시하고, 원천 모드 `RenderSceneConnection::IsReady()`가 기본 머티리얼 묶음 id가 그 집합에 있을 때까지 `engineDefaultMaterial`을 보내지 않는다. 기본 묶음 Failed이거나 렌더 상태 Ready인데 Unknown이면 Fatal(MDS6) |
 
 **에셋 시스템(AssetSystem)**
 
@@ -84,6 +87,7 @@
 | NGR1 | NodeGraph 9.2절(텍스트 codec) | 파싱한 JSON 값에서 문서를 읽는 공개 `ReadGraphDocumentJsonValue(context, root, document, layout, diagnostics)`(`ReadGraphDocumentJson`은 파싱 뒤 이것을 부른다 — `.rmaterial`처럼 다른 문서 안에 든 그래프, 4.7절). **반영(개정 55 — EC4a 구현 커밋)** |
 | MAS13 | 10.2절(TargetProfile)·4.6절(진단) | TargetProfile `materialShaderJobWarning`·`materialShaderJobError`(uint32, 0 = 끔)와 진단 `MaterialShaderJobsOverLimit`(오류 상한 초과는 오류, 경고 상한 초과는 경고 — setting = job 수, 12.8절 MS3e). **반영(개정 54 — MaterialSystem 구현 커밋)** |
 | MAS12 | 10.3절(비에셋 산출물 단계 요청)·쿠킹 실행기 | `CookArtifactRequest::editorPackages`(이번 쿠킹의 에디터 패키지 집합)와 공개 `EditorDependencyOpener`(`CookRun`의 의존 열기를 꺼냄) — 머티리얼 셰이더 묶음 다시 만들기 hook(12.8절 MS3d4b)이 단계 Run 안에서 에디터 머티리얼을 연다 |
+| MAS14 | 22장(에디터 패키지 원천, AS5 단계) | (개정 128, 11.6절 SP-AS6) (1) 원천 준비 통지: 준비 하나가 끝나면(Game 스레드) 구독자에게 이번 준비의 패키지 항목(AssetId 오름차순)과 `CookArtifactRequest` 꼴 문맥 — 너겟 캐시·원천 프로필·원천 `CookSettings`·원천 에디터 패키지 집합·셸 `AssetIndex`(MS3g 사용 대상 유도 — 없으면 다시 만든 묶음이 패키지와 다른 셰이더 집합 id), `mergedPackages`는 빈 값, `cookedRoot`는 쓰지 않는다. (2) 로더 항목 변화: 어느 Engine 로더의 항목 교체(옛 항목 뺌·새 항목 더함)와 로더(Engine) 파괴(그 로더 항목 전부 뺌 — unload는 항목을 빼지 않는다, MDS8). (3) 원천 `CookSettings`의 렌더 경로는 전체, 프로필 `shaderFormats`는 장치 형식을 담는다 |
 
 **엔진 구현 계획(EngineImplementationPlan.ko.md)**
 

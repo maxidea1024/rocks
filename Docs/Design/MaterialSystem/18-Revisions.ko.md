@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 128(초안) | 2026-12-15 | 11.6절 SP-AS6 개발 머티리얼 셰이더 공급 설계(엔진 런타임 세션 요청 — AssetSystem EPS9): `ShaderProvider` `Project` 종류·이번 준비 패키지만 Collect해 불변 snapshot `DevelopmentMaterialBundles`·묶음 원천 잠금·요청 형식만·reloader `Rebuild`와 실패 묶음 빼기·기본 머티리얼은 장면 연결이 채택 묶음 게시를 기다림(무한 대기 대신 Fatal)·재진입 Collect binding·첫 요청은 빈 묶음·묶음 상태 Pending/Ready/Failed·로더 항목 기준 묶음 유지(교체·로더 파괴), 요청 MSR21·MRB10·MRD19·MAS14, 단계 MDS-1–4(리뷰 2차 반영) |
 | 127(초안) | 2026-12-14 | Plume 요청 반영: PUR2 — 6.9절 입자 공급 값 확인(빠진 값 없음), 8.4절 Plume 사용 대상 `PlumeSprite`·`PlumeRibbon`·`PlumeMesh`(UE bUsedWithNiagara*, 태그 유도, 자동 켜기 없음). PUR13 — 16절 MSR20 `ShaderMathSemantics`는 셰이더 시스템 소유 |
 | 126(초안) | 2026-12-14 | 8.4절: 스킨 사용 대상의 기본 입력 — 최종 정점 입력에 SkinnedMesh·SkinnedMeshMorph가 있으면 Record에 StaticMesh를 더한다(UE LocalVertexFactory skin cache passthrough, 렌더러 기본 pass 완전성 검사), 처리기 버전 Guid Material 2·인스턴스 4, 렌더 breakwater 78c593929 반입 |
 | 125(초안) | 2026-12-13 | 8.3절: `MaterialShaderTraits` 버전 8 — `lightFunctionAtlasCompatible`(LightFunction 영역의 광원 함수 atlas 호환 — UE `bIsLightFunctionAtlasCompatible`, 번역 결과 `manipulatesTexCoords`와 결과에서 닿는 월드 위치·scene texture로 판정, 설정 `lightFunctionAtlasCompatible`이면 늘 참), 렌더 RS9e4 요청(Renderer 32.14.7절). |
