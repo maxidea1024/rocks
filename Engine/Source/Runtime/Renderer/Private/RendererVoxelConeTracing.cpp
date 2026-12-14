@@ -1054,15 +1054,53 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
                                 "cook); voxel radiance is drawn without bounces");
     }
 
+    // 고정 영역은 모든 페이지가 채워진 뒤에만 계층을 만든다. 서로 다른 단계에서
+    // 따로 주입한 빛은 세밀한 창 바깥에서만 쓰고 안쪽은 자식의 방향별 투과율로 합성한다.
+    const bool hierarchy = settings.directional && settings.fixedVolume && propagate;
+    const auto reduce = [&](GraphTexture source) -> Result<GraphTexture> {
+        if (!hierarchy) {
+            return Result<GraphTexture>::Success(source);
+        }
+
+        VoxelInjectInputs pass = inputs;
+        GraphTexture scratch;
+        for (uint32 level = 1; level < settings.levels; ++level) {
+            pass.reduceLevel = level;
+            pass.destination = scratch;
+            pass.previousRadiance = source;
+            pass.directRadiance = source;
+            auto filtered = AddVoxelInjectLightPass(graph, cache, *shaders_, voxelInject_, pass);
+            if (!filtered) {
+                return filtered;
+            }
+
+            scratch = source;
+            source = filtered.Value();
+        }
+
+        return Result<GraphTexture>::Success(source);
+    };
+
+    auto direct = reduce(latest);
+    if (!direct) {
+        return Result<void>::Failure(direct.Error());
+    }
+
+    latest = direct.Value();
     for (uint32 bounce = 1; propagate && bounce < settings.bounces; ++bounce) {
-        inputs.directRadiance = radiance.Value();
+        inputs.directRadiance = direct.Value();
         inputs.previousRadiance = latest;
         auto next = AddVoxelInjectLightPass(graph, cache, *shaders_, voxelInject_, inputs);
         if (!next) {
             return Result<void>::Failure(next.Error());
         }
 
-        latest = next.Value();
+        auto filtered = reduce(next.Value());
+        if (!filtered) {
+            return Result<void>::Failure(filtered.Error());
+        }
+
+        latest = filtered.Value();
     }
 
     auto exported = graph.ExportTexture(latest);

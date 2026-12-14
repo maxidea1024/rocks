@@ -201,6 +201,52 @@ void VoxelInjectLightCompute(uint3 id : SV_DispatchThreadID) {
     voxelRadianceAtlas[texel] = float4(radiance, opacity);
 }
 
+// 부모 셀의 여덟 자식은 항상 같은 brick 안에 있다(한 변이 짝수이고 원점이 정렬됨).
+// 각 면에서 본 네 광선의 앞·뒤 표본을 투과율로 합성한 다음 면적으로 평균한다.
+void VoxelReduceRadiance(uint3 id, uint3 texel, uint parent) {
+    const uint level = VoxelInjectPass.brick.w;
+    const uint stride = VOXEL_TRACE_POOL / 2u;
+    const uint pages = VOXEL_TRACE_PAGES;
+    const VoxelTraceLevel fine = VoxelTraceLoadLevel(parent - 1u);
+    const float3 pageOffset = (VoxelInjectPass.pageMin.xyz - fine.windowMin) / fine.voxelSize;
+    const int3 child = int3(round(pageOffset)) + int3(id * 2u);
+    const bool covered = level == parent && all(child >= 0) &&
+                         all(child < int(pages * VoxelTraceBrickSize));
+    if (!covered) {
+        [unroll] for (uint face = 0u; face < 6u; ++face) {
+            const uint3 dst = texel + uint3(0, 0, face * stride);
+            voxelRadianceAtlas[dst] = voxelRadianceRead.Load(int4(dst, 0));
+        }
+        return;
+    }
+
+    const uint3 cell = uint3(child);
+    const uint3 slot = (fine.originMod + cell / VoxelTraceBrickSize) % pages;
+    const uint entry = voxelPageTable.Load(int4(slot.xy, slot.z + (parent - 1u) * pages, 0));
+    const uint brick = entry & 0xffffu;
+    const uint span = VOXEL_TRACE_POOL / VoxelTraceBrickSize;
+    const uint3 origin = uint3(brick % span, (brick / span) % span, brick / (span * span)) *
+                         VoxelTraceBrickSize + cell % VoxelTraceBrickSize;
+    [loop] for (uint face = 0u; face < 6u; ++face) {
+        const uint3 layer = uint3(0, 0, face * stride);
+        float4 sum = 0.0;
+        if (entry != VoxelTraceNoBrick) {
+            const uint front = 1u - (face & 1u);
+            [unroll] for (uint lane = 0u; lane < 4u; ++lane) {
+                const uint3 a = uint3(front, lane & 1u, lane >> 1u);
+                const uint3 b = uint3(1u - front, a.yz);
+                const uint3 nearCell = face < 2u ? a : (face < 4u ? a.zxy : a.yzx);
+                const uint3 farCell = face < 2u ? b : (face < 4u ? b.zxy : b.yzx);
+                const float4 first = voxelRadianceRead.Load(int4(origin + layer + nearCell, 0));
+                const float4 second = voxelRadianceRead.Load(int4(origin + layer + farCell, 0));
+                sum += first + (1.0 - first.a) * second;
+            }
+        }
+
+        voxelRadianceAtlas[texel + layer] = sum * 0.25;
+    }
+}
+
 // bounce 전파 CS다(36.4c절 VC5 — CPU 짝 BounceVoxelRadianceReference): Rₖ₊₁ = R₀ + albedo × Eₖ × injectionMultiplier, Eₖ는
 // 직전 radiance(voxelRadianceRead)의 cone 모으기(화면 irradiance와 같은 함수 — 원점은 voxel 중심 + 법선 × 그 단계 voxel
 // 크기)다. 법선 없는 voxel은 R₀다.
@@ -211,6 +257,12 @@ void VoxelBounceCompute(uint3 id : SV_DispatchThreadID) {
     }
 
     const uint3 texel = VoxelInjectPass.brick.xyz + id;
+    const uint parent = VoxelInjectPass.grid.z >> 17u;
+    if (parent != 0u) {
+        VoxelReduceRadiance(id, texel, parent);
+        return;
+    }
+
     if (VOXEL_DIRECTIONAL) {
         uint3 source;
         const float opacity = VoxelLayerOpacity(texel, source);

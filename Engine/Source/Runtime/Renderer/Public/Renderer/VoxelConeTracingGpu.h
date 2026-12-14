@@ -224,6 +224,8 @@ struct VoxelInjectInputs {
     // bounce 전파(36.4c절 VC5)면 직접 주입 radiance R₀와 직전 radiance를 준다(주입이면 null).
     GraphTexture directRadiance;
     GraphTexture previousRadiance;
+    // 0이면 반사 전파, 그 외에는 바로 아래 단계에서 합성할 부모 단계다.
+    uint32 reduceLevel = 0;
 };
 
 // 엔진 집합에서 직접광 주입 CS를 연다. 실패: 셰이더가 없음 NotFound — 로그 없음, 자원 지도 실패 —

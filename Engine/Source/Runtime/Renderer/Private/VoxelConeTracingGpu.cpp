@@ -536,7 +536,8 @@ Result<GraphTexture> AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& 
         const double pageSize = VoxelPageSizeOfLevel(settings, brick.level);
         VoxelInjectConstants& constants = commands.Value()[index];
         constants.grid = {settings.levels, settings.pagesPerAxis,
-                          settings.brickPoolResolution | (settings.directional ? 0x10000u : 0u),
+                          settings.brickPoolResolution | (settings.directional ? 0x10000u : 0u) |
+                              (inputs.reduceLevel << 17u),
                           static_cast<uint32>(inputs.lights.Size())};
         constants.trace = {settings.minVoxelSize, settings.coneMaxLength,
                            settings.injectionMultiplier, settings.emissiveMultiplier};
