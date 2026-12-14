@@ -35,7 +35,8 @@ Result<void> RegisterSettingsTypes(ModuleRegistration& registration) noexcept {
 }
 
 bool RunStation(Allocator& allocator, ModuleLoader& modules, HostSettings& settings,
-                render::EngineShaderHost& shaders, bool capture, bool gi, bool benchmark) noexcept {
+                render::EngineShaderHost& shaders, bool capture, bool gi, bool benchmark,
+                bool room) noexcept {
     platform::WindowDesc desc;
     desc.title = "Rocks | Breakwater 07";
     desc.width = capture ? breakwater::Capture::Width : 1920;
@@ -54,7 +55,7 @@ bool RunStation(Allocator& allocator, ModuleLoader& modules, HostSettings& setti
         return false;
     }
 
-    breakwater::Host host(allocator, capture, gi, benchmark);
+    breakwater::Host host(allocator, capture, gi, benchmark, room);
     Engine engine(allocator);
     const EngineSubsystemType systems[] = {EngineAssetsSubsystemType(),
                                            RenderSceneEngineSubsystemType()};
@@ -163,8 +164,11 @@ int Run(launch::ApplicationContext& context) noexcept {
     bool capture = false;
     bool gi = true;
     bool benchmark = false;
+    bool room = false;
     for (const auto argument : context.Arguments()) {
-        if (argument == "--capture-shutter") {
+        if (argument == "--gi-room") {
+            room = true;
+        } else if (argument == "--capture-shutter") {
             capture = true;
         } else if (argument == "--no-gi") {
             gi = false;
@@ -176,7 +180,8 @@ int Run(launch::ApplicationContext& context) noexcept {
     bool success = false;
     if (shaders.Attach(services)) {
         if (modules.StartPhase(LoadingPhase::PostConfigInit).IsOk()) {
-            success = RunStation(allocator, modules, settings, shaders, capture, gi, benchmark);
+            success =
+                RunStation(allocator, modules, settings, shaders, capture, gi, benchmark, room);
         }
 
         modules.ShutdownGroup(ModuleGroup::Host);

@@ -86,8 +86,8 @@ Result<void> Keeper(World& world, const AssetLoader& loader) noexcept {
         });
 }
 
-Result<void> Lamp(World& world, Vec3d position, LinearColor color, float lumens,
-                  float radius) noexcept {
+Result<void> Lamp(World& world, Vec3d position, LinearColor color, float lumens, float radius,
+                  bool shadows = false) noexcept {
     return Spawn<PointLight, PointLightComponent>(
         world, position, [&](PointLightComponent& light) noexcept {
             light.SetMobility(ComponentMobility::Movable);
@@ -103,7 +103,7 @@ Result<void> Lamp(World& world, Vec3d position, LinearColor color, float lumens,
                 return range;
             }
 
-            if (auto shadow = light.SetCastShadows(false); !shadow) {
+            if (auto shadow = light.SetCastShadows(shadows); !shadow) {
                 return shadow;
             }
 
@@ -111,7 +111,7 @@ Result<void> Lamp(World& world, Vec3d position, LinearColor color, float lumens,
         });
 }
 
-Result<void> Lighting(World& world, ObjectHandle& fogHandle) noexcept {
+Result<void> Lighting(World& world, ObjectHandle& fogHandle, bool room) noexcept {
     auto atmosphere = world.SpawnActor<SkyAtmosphere>(SpawnParams::At(Transform::Identity()));
     if (!atmosphere) {
         return Result<void>::Failure(atmosphere.Error());
@@ -146,9 +146,10 @@ Result<void> Lighting(World& world, ObjectHandle& fogHandle) noexcept {
     }
 
     auto sun = Spawn<DirectionalLight, DirectionalLightComponent>(
-        world, Vec3d(0, 0, 2000), [](DirectionalLightComponent& value) noexcept {
+        world, Vec3d(0, 0, 2000), [room](DirectionalLightComponent& value) noexcept {
             value.SetMobility(ComponentMobility::Movable);
-            const auto rotation = Rotator<double>(-11, 10, 0).ToQuaternion();
+            const auto rotation =
+                Rotator<double>(room ? -24 : -11, room ? 68 : 10, 0).ToQuaternion();
             if (auto turned = value.SetRelativeRotation(rotation); !turned) {
                 return turned;
             }
@@ -162,10 +163,14 @@ Result<void> Lighting(World& world, ObjectHandle& fogHandle) noexcept {
                 return slope;
             }
 
-            return value.SetIntensity(18000.0f);
+            return value.SetIntensity(room ? 5200.0f : 18000.0f);
         });
     if (!sun) {
         return sun;
+    }
+
+    if (room) {
+        return Lamp(world, Vec3d(345, 295, 325), LinearColor(1.0f, 0.39f, 0.13f), 5600, 560, true);
     }
 
     // 낮은 색온도의 경고등과 천장 작업등을 분리한다. 태양만 그림자를 만든다.
@@ -191,7 +196,7 @@ Result<void> Lighting(World& world, ObjectHandle& fogHandle) noexcept {
 
 } // namespace
 
-Result<void> Station::Populate(World& world, const AssetLoader& loader) noexcept {
+Result<void> Station::Populate(World& world, const AssetLoader& loader, bool room) noexcept {
     struct Part {
         StringView path;
         ObjectHandle* moving = nullptr;
@@ -210,7 +215,9 @@ Result<void> Station::Populate(World& world, const AssetLoader& loader) noexcept
                           {"/Game/Breakwater/SM_ShutterMiddle", &east_[1]},
                           {"/Game/Breakwater/SM_ShutterOuter", &east_[2]}};
     SystemAllocator allocator;
-    for (const auto& part : parts) {
+    const Part roomMesh{"/Game/Breakwater/SM_GiRoom"};
+    for (usize index = 0; index < (room ? 1 : sizeof(parts) / sizeof(Part)); ++index) {
+        const auto& part = room ? roomMesh : parts[index];
         auto asset = loader.FindByPath(part.path);
         if (!asset) {
             Log::Error(LogStation, "Missing station mesh {Path}", part.path);
@@ -234,11 +241,15 @@ Result<void> Station::Populate(World& world, const AssetLoader& loader) noexcept
         }
     }
 
+    if (room) {
+        return Lighting(world, fog_, true);
+    }
+
     if (auto keeper = Keeper(world, loader); !keeper) {
         return keeper;
     }
 
-    return Lighting(world, fog_);
+    return Lighting(world, fog_, false);
 }
 
 Result<void> Station::ToggleVolumetricFog(World& world) noexcept {

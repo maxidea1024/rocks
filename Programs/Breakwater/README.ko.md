@@ -80,6 +80,18 @@ blender -b Programs/Breakwater/Station/Station.blend --python-exit-code 1 -P Pro
 
 자동 재생 성능을 기록하려면 `--benchmark`를 추가한다. 로딩 후 자동 재생 중 게임 스레드의 프레임 간격을 마이크로초 단위로 로그에 남긴다. 창 크기를 동일하게 맞추고 `--benchmark --no-gi`와 비교한다. 촬영 모드는 고정 시간으로 진행하므로 성능 측정에서 제외한다.
 
+## 무광 실내 GI 비교
+
+`--gi-room`으로 실행하면 기본 투어 대신 창, 계단, 가림벽과 천장 보가 있는 비교실에서 시작한다. 모델을 다시 생성하고 쿠킹해 SM_GiRoom을 포함해야 한다.
+
+```powershell
+.\out\dotnet-windows-breakwater-release\bin\Breakwater.exe --gi-room
+```
+
+처음에는 수동 EV100 6이다. R로 카메라를 처음 위치로 돌리고 노출을 고정한 상태에서 G로 GI를 전환한다. 왼쪽 창의 햇빛이 닿는 계단과 그늘진 뒷벽, 오른쪽 조명 아래 가림벽과 소파를 함께 살핀다. 외벽은 50cm, 계단 옆 낮은 칸막이는 25cm이다. 두 위치는 입사광과 주변 형상이 달라 두께만의 효과를 분리하는 실험에는 적합하지 않다.
+
+동일한 위치에서 D3D12 프레임을 읽으려면 `--gi-room --capture-shutter`를 사용한다. 비교실에서는 셔터 애니메이션 없이 같은 촬영 시간과 해상도를 사용한다. 결과 파일을 옮기고 `--no-gi`를 추가해 한 번 더 실행한다.
+
 ## D3D12 화면을 GIF로 촬영
 
 Windows Development 빌드와 쿠킹이 끝났고 FFmpeg가 PATH에 있으면 저장소 루트에서 다음 명령을 실행한다.

@@ -18,6 +18,11 @@ public:
     void Fly(double yawDegrees, double pitchDegrees, double forwardCm, double rightCm,
              double upCm) noexcept;
 
+    void ResetRoom() noexcept {
+        Seek(0);
+        view_ = {-425, -15, 166, 2, 0, 88};
+    }
+
     const Shot& View() const noexcept {
         return view_;
     }

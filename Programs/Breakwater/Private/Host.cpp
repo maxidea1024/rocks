@@ -31,9 +31,12 @@ bool Make(Allocator& allocator, UniquePtr<T>& out, Args&&... args) noexcept {
 
 } // namespace
 
-Host::Host(Allocator& allocator, bool capture, bool gi, bool benchmark) noexcept
+Host::Host(Allocator& allocator, bool capture, bool gi, bool benchmark, bool room) noexcept
     : allocator_(allocator), queue_(allocator), notices_(allocator), capture_(capture), gi_(gi),
-      benchmark_(benchmark) {
+      benchmark_(benchmark), fixedExposure_(room), room_(room) {
+    if (room_) {
+        camera_.ResetRoom();
+    }
 }
 
 bool Host::Start(Engine& engine, platform::Window& window, graphics::Device& device,
@@ -98,7 +101,7 @@ bool Host::OpenWorld(Engine& engine, graphics::Device& device) noexcept {
     }
 
     world_ = created.Value();
-    if (auto result = station_.Populate(*world_, assets->Manager().Loader()); !result) {
+    if (auto result = station_.Populate(*world_, assets->Manager().Loader(), room_); !result) {
         Log::Error(LogHostLoop, "Station load failed: {Error}", ErrorCodeName(result.Error()));
         return false;
     }
@@ -124,7 +127,11 @@ void Host::PumpEvents(Engine& engine) noexcept {
 
 void Host::Control(double seconds) noexcept {
     using input::Key;
-    if (input_.WasPressed(Key::R)) {
+    if (room_) {
+        if (input_.WasPressed(Key::R)) {
+            camera_.ResetRoom();
+        }
+    } else if (input_.WasPressed(Key::R)) {
         camera_.Seek(0, true);
     } else if (input_.WasPressed(Key::Digit1)) {
         camera_.Seek(Coast);
@@ -275,7 +282,8 @@ uint32 Host::View(void* user, World&, Span<render::ViewDesc> views) noexcept {
         // f/2, 1/64초, ISO 100으로 EV100 8을 고정해 문 개방 전후를 비교한다.
         out.post.applyPhysicalCameraExposure = true;
         out.post.cameraFstop = 2;
-        out.post.cameraShutterSpeed = 64;
+        // 비교실은 실내 그림자의 차이를 보기 위해 두 단계 더 노출한다(EV100 6).
+        out.post.cameraShutterSpeed = host.room_ ? 16 : 64;
         out.post.cameraIso = 100;
         out.post.exposureBias = 0;
     }
@@ -320,13 +328,19 @@ bool Host::Submit() noexcept {
             ready_ = true;
             sampleStartFrame_ = frame_;
             if (capture_) {
-                camera_.Seek(Hall, true);
+                if (!room_) {
+                    camera_.Seek(Hall, true);
+                }
                 return true;
             }
 
-            Log::Info(
-                LogHostLoop,
-                "Tour started. 1-5 views, R replay, G GI, F exposure, V volumetric fog, Esc exit");
+            if (room_) {
+                Log::Info(LogHostLoop,
+                          "GI room. R reset, G GI, F exposure, V volumetric fog, Esc exit");
+            } else {
+                Log::Info(LogHostLoop, "Tour started. 1-5 views, R replay, G GI, F exposure, V "
+                                       "volumetric fog, Esc exit");
+            }
         } else if (capture_ && ready_) {
             ++captureTick_;
         }

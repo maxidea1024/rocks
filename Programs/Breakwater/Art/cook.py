@@ -14,6 +14,7 @@ def cook(commandlet):
     content = project / "Content" / "Breakwater"
     content.mkdir(parents=True, exist_ok=True)
     assets = (
+        "GiRoom",
         "Shell",
         "Deck",
         "Collar",

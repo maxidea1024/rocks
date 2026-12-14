@@ -14,7 +14,8 @@ namespace breakwater {
 // 생성 실패 시 호출자는 부분 생성된 월드를 통째로 종료한다.
 class Station {
 public:
-    rocks::Result<void> Populate(rocks::World& world, const rocks::AssetLoader& loader) noexcept;
+    rocks::Result<void> Populate(rocks::World& world, const rocks::AssetLoader& loader,
+                                 bool room) noexcept;
 
     // 높이 안개는 그대로 두고 체적 산란만 전환한다. 변경은 다음 렌더 장면 갱신에 반영된다.
     rocks::Result<void> ToggleVolumetricFog(rocks::World& world) noexcept;

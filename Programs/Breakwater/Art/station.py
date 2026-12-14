@@ -512,6 +512,60 @@ def landscape():
         poly.use_smooth = True
 
 
+def gi_room():
+    # 간접광 비교실. 창을 제외한 외벽 두께는 50 cm, 계단 옆 칸막이는 25 cm다.
+    plaster = material("Limewash", (0.72, 0.71, 0.68), 0.88)
+    floor = material("Sandstone", (0.43, 0.41, 0.39), 0.81)
+    timber = material("Oak", (0.30, 0.15, 0.064), 0.58)
+    clay = material("Terracotta", (0.57, 0.13, 0.05), 0.76)
+    g = Batch("SM_GiRoom")
+    g.box((0, 0, -0.25), (11, 11, 0.5), floor)
+    g.box((0, 0, 5.45), (11, 11, 0.5), plaster)
+    for side in (-1, 1):
+        g.box((0, side * 5.25, 2.6), (11, 0.5, 5.2), plaster)
+    g.box((5.25, 0, 2.6), (0.5, 10, 5.2), plaster)
+    g.box((-5.25, -3.5, 2.6), (0.5, 3, 5.2), plaster)
+    g.box((-5.25, 4.5, 2.6), (0.5, 1, 5.2), plaster)
+    g.box((-5.25, 1, 0.45), (0.5, 6, 0.9), plaster)
+    g.box((-5.25, 1, 4.8), (0.5, 6, 0.8), plaster)
+    for x in (-5.0, -4.86):
+        g.box((x, 1, 0.9), (0.13, 6, 0.09), timber)
+    for y in (-0.5, 1, 2.5):
+        g.box((-5, y, 2.65), (0.13, 0.07, 3.5), timber)
+    for i in range(19):
+        g.box((-4.6 + 0.51 * i, 0, 5.07), (0.14, 10, 0.26), timber)
+    g.box((3.05, 2.1, 1.18), (3.9, 5.8, 2.36), plaster)
+    g.box((1.225, 2.1, 2.7), (0.25, 5.8, 0.68), plaster)
+    g.box((3.9, 2, 2.7), (2.2, 0.25, 0.68), plaster)
+    for i in range(14):
+        height = 2.36 * (i + 1) / 14
+        g.box((0.46, 0.23 + i * 0.31, height / 2), (1.28, 0.31, height), plaster)
+    g.box((0.46, 4.7075, 1.18), (1.28, 0.585, 2.36), plaster)
+    g.box((-1.75, 4.86, 1.75), (1.7, 0.14, 1.65), plaster)
+    for x, y, s in [(-3.72, 4.2, 1.25), (-2.74, 3.6, 0.64), (-3.53, 2.7, 0.85)]:
+        g.box((x, y, s / 2), (s, s, s), plaster, 0.09)
+    g.box((-1.74, -0.38, 0.81), (2.34, 1.18, 0.09), timber)
+    for x in (-2.78, -0.70):
+        for y in (-0.84, 0.08):
+            g.box((x, y, 0.385), (0.09, 0.09, 0.77), timber)
+    for i in range(7):
+        x = -2.52 + 0.268 * i
+        y = -0.15 - (i % 3) * 0.23
+        h = 0.15 + (i * 3 % 5) * 0.055
+        g.tube((x, y, 0.855), (x, y, 0.855 + h), 0.10, clay if i % 3 == 0 else plaster, 32)
+    for x in (-1.96, -1.1):
+        g.box((x, -1.28, 0.44), (0.5, 0.49, 0.07), timber)
+        g.box((x, -1.51, 0.82), (0.5, 0.055, 0.24), timber)
+        for side in (-1, 1):
+            g.box((x + side * 0.21, -1.50, 0.45), (0.05, 0.05, 0.9), timber)
+            g.box((x + side * 0.21, -1.07, 0.22), (0.05, 0.05, 0.44), timber)
+    g.box((2.5, -1.66, 0.29), (2.24, 1.14, 0.58), floor)
+    g.box((2.5, -1.19, 0.85), (2.24, 0.24, 0.54), plaster)
+    for x in (1.55, 3.45):
+        g.box((x, -1.76, 0.72), (0.31, 0.9, 0.28), plaster)
+    return g.finish(0.012)
+
+
 def export():
     for obj in list(scene.objects):
         if obj.type != "MESH":
@@ -545,7 +599,11 @@ if __name__ == "__main__":
     station()
     equipment()
     landscape()
+    room = gi_room()
     export()
+    # 별도 월드의 비교실이 관측소 원본과 겹치지 않게 한다.
+    room.hide_render = True
+    room.hide_set(True)
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from keeper import keeper
 
