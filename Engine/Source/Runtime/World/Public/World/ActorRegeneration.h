@@ -36,13 +36,14 @@ struct ActorChildAttachment {
     usize index = 0;
 };
 
-// 재생성 쓰기의 엔진 필드 결과다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.52절 c5b-D6).
-// written은 옮긴 필드 수, dropped는 버린 필드 수(새 객체가 없는 부분 — 짝 없는 선언 subobject, 새
-// 타입에 같은 FieldId 필드가 없거나 모양이 다름), lostObjects는 쓰기 실패로 필드를 잃은 객체 수다.
+// 재생성 쓰기의 엔진 필드 결과다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.52절 c5b-D6·32.56절
+// c5b2-D2). written은 옮긴 필드 수, dropped는 버린 필드 수(새 객체가 없는 부분 — 짝 없는 선언
+// subobject, 새 타입에 같은 FieldId 필드가 없거나 모양이 다름, 참조 대상이 재생성되지 않고 끝남,
+// 분리할 수 없는 모양), lost는 쓰기 실패로 잃은 필드 수다.
 struct ActorRegenerationFieldOutcome {
     uint32 written = 0;
     uint32 dropped = 0;
-    uint32 lostObjects = 0;
+    uint32 lost = 0;
 };
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -144,6 +145,73 @@ struct ActorRegenerationRecord {
     // Actor와 그 선언 subobject(너비 우선)의 옮길 엔진 필드다(값이 기준과 다른 필드만 — 32.52절
     // c5b-D2, 옮길 필드가 없는 객체는 빠진다). unrecordedFields는 분리할 수 없는 모양(강한 참조를
     // 담은 struct 등)이라 버린 필드 수다.
+    Array<ActorRegenerationFields> fields;
+    uint32 unrecordedFields = 0;
+#endif
+};
+
+// 실행 중 더한 component 하나의 재생성 기록이다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.54절
+// c5c-D2 — UE FBlueprintCompileReinstancer::ReplaceObjectHelper의 component 단독 교체 대응).
+// World::CaptureComponentRegeneration이 채우고 AddComponentForRegeneration·
+// RestoreComponentRegeneration이 쓴다. 소유 스레드 전용이고 복사할 수 없다(이동은 된다).
+//
+// 사용 예(ScriptWorld 재생성 처리기):
+//   ComponentRegenerationRecord record(allocator);
+//   if (auto captured = world.CaptureComponentRegeneration(component, record); !captured) { ... }
+struct ComponentRegenerationRecord {
+    explicit ComponentRegenerationRecord(Allocator& allocator) noexcept
+        : parentSocket(allocator), children(allocator)
+#if ROCKS_WITH_EDITOR_DATA
+          ,
+          fields(allocator)
+#endif
+    {
+    }
+
+    ComponentRegenerationRecord(ComponentRegenerationRecord&&) noexcept = default;
+    ComponentRegenerationRecord& operator=(ComponentRegenerationRecord&&) noexcept = default;
+    ComponentRegenerationRecord(const ComponentRegenerationRecord&) = delete;
+    ComponentRegenerationRecord& operator=(const ComponentRegenerationRecord&) = delete;
+
+    // 처음 상태로 비운다(할당은 놓지 않는다).
+    void Clear() noexcept {
+        component = {};
+        type = {};
+        actor = {};
+        position = 0;
+        enabled = true;
+        root = false;
+        scene = false;
+        parent = {};
+        parentSocket.Clear();
+        relative = Transform();
+        parentIndex = 0;
+        children.Clear();
+#if ROCKS_WITH_EDITOR_DATA
+        fields.Clear();
+        unrecordedFields = 0;
+#endif
+    }
+
+    // 옛 component와 그 등록 타입, 소유 Actor와 그 component 목록 안 자리다.
+    ObjectHandle component;
+    TypeId type;
+    ObjectHandle actor;
+    usize position = 0;
+    // 켜짐과 소유 Actor의 root였는지다.
+    bool enabled = true;
+    bool root = false;
+    // SceneComponent였는지, 그때의 부착 부모(어느 Actor든 — 없으면 null)·socket·상대 transform·부모
+    // 자식 목록 안 자리다.
+    bool scene = false;
+    ObjectHandle parent;
+    String parentSocket;
+    Transform relative;
+    usize parentIndex = 0;
+    // 이 component에 붙은 component 전부다(같은 Actor 것 포함 — 자식 목록 순서).
+    Array<ActorChildAttachment> children;
+#if ROCKS_WITH_EDITOR_DATA
+    // 이 component와 그 선언 subobject(너비 우선)의 옮길 엔진 필드다(32.52절 — Actor 기록과 같다).
     Array<ActorRegenerationFields> fields;
     uint32 unrecordedFields = 0;
 #endif

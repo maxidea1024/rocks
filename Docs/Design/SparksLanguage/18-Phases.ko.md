@@ -81,6 +81,7 @@ LC3도 하위 단계로 나눈다(컴파일 단계 `Rules` — 각 단계가 cor
 | EI7 네트워크·저장·결정성 | `@net`·RPC·R4, `@save`, `@deterministic`, 디버거(DAP) | LC6·LC7 |
 | EI8 AOT 빌드 편입 | 생성 C++을 target 빌드에 포함 | LC9 |
 | EI9 출시 | 쿡·서명·eval 정책 | LC4 |
+| EI10 native 재정의·interface 구현 | FR3 `ScriptOverridable` dispatch·IF3 Sparks interface 구현(EI6 다음, EI7 전) | LC6 |
 
 ### 18.4 전체 계획 단계와의 대응
 
