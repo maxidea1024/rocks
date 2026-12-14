@@ -46,6 +46,8 @@ Gameplay(경로 추종)와 Navigation(crowd)이 smart link를 부르므로 접�
   - `OnLinkMoveFinished(ObjectHandle pathFollowing)`
   - `IsLinkUsingCustomReachCondition(ObjectHandle pathFollowing) const → bool`(기본 거짓)
   - `HasReachedLinkStart(ObjectHandle pathFollowing, const Vec3d& current, const NavPathPoint& linkStart, const NavPathPoint& linkEnd) const → bool`(기본 참)
+  - `LinkAreaName() const → Name`: 지금 쓰는 area(켬이면 켠 area — UE `GetLinkAreaClass`). Navigation이 칠할 때 묻는다.
+  - `UpdateLinkId(NavLinkId)`: 등록이 id 충돌로 새 id를 정했을 때 되돌려 쓴다(UE `UpdateLinkId`). 구현은 DataChanged를 낸다.
   - 인자의 경로 추종은 handle이다. 구현은 World에서 빌려 쓴다(Gameplay를 모른다).
 - **`NavPathPoint::customLinkId`**(`NavLinkId`): link 시작 점에 그 off-mesh 칸 `userId`를 둔다(UE `FNavPathPoint::CustomNavLinkId`). 0이면 smart link가 아니다.
 - **`NavigationSystem::CustomLink(NavLinkId) const → ObjectHandle`**(virtual, 기본 null — UE `GetCustomLink`): 등록된 smart link 객체다.
@@ -55,7 +57,7 @@ Gameplay(경로 추종)와 Navigation(crowd)이 smart link를 부르므로 접�
 
 ### 10.3 Navigation 몫(AI6a)
 
-Navigation 문서 6장(link)에 개정 79로 옮겨 적는다. ND42(crowd 사용자 link 시작 알림 미룸)를 푼다.
+Navigation 문서 6.11절(개정 79 — 결정 ND46–ND50)에 옮겨 적었다. ND42(crowd 사용자 link 시작 알림 미룸)를 푼다. 세부가 다르면 Navigation 6.11절이 기준이다(두 번 등록·등록 안 된 해제는 InvalidArgument, 정규형 byte의 smart link는 Null — ND49).
 
 - **custom link 표**(`NavigationWorldSubsystem` — UE `CustomNavLinksMap`):
   - `RegisterCustomLink(ObjectHandle link)`: `INavLinkCustom`이 아니면 InvalidArgument.

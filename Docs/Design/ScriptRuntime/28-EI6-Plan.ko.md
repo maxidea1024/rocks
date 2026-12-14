@@ -719,3 +719,63 @@
 - **fixture:** `WeakObjectRefFixture.h`에 강한 참조와 weak를 함께 담은 struct `WeakMixedLink`와 그 필드를 가진 `WeakMixedHolder`(c2c-D4 시험)를 더하고 안정 ID를 등록했다.
 - **시험(`ObjectRuntime/Tests/WeakReplaceReferenceTests.cpp` — 32.36절의 `StrongReferrerTests.cpp`에서 파일을 나눴다):** `WeakReplace_CollectObjectsListsLiveInSlotOrder`(슬롯 순서·out 앞 내용 유지·생성 중 Busy·불변), `ReplacesEveryWeakPosition`(WeakHolder·WeakNestHolder·WeakRestoreHolder의 weak 13개와 강한 1개, owner 3·필드 13·통지 한 묶음·다른 대상 불변·재호출 무동작), `TypeMismatchFilterAndDoomedOwner`(기대 타입 밖 to TypeMismatch·강한 참조 포함 불변, from 집합 owner 제외, filter), `MixedStructFieldIsUnsupported`(혼합 struct의 weak가 from이면 Unsupported·다른 owner도 불변, 아니면 통과).
 - **결과:** EngineTests `WeakReplace_` 4·`ReplaceReferences` 4·`StrongReferrers` 3·`UndoReferences` 6·`Edit` 370·`Weak` 42·`Reflection` 106·`Metadata` 14·`TypeRegistry` 10 통과. 같은 확인 중 `RemoteImage_UiPresenterProbeRegistration` 실패(process probe 등록 33개 > 상한 32)를 찾아 상한을 64로 올렸다(06283e4e5). 다음: EI6c3(World 재생성 helper).
+
+### 32.38 EI6c3 상세 — World Actor 재생성 도우미(개정 272)
+
+2026-12-15 코드 확인: World에는 지연 생성(`SpawnActorDeferred` — `SpawnParams`의 level·root 상대 transform·owner·instigator·`entityGuid` 이어받기, Actor는 이름 없이 만든다)과 `FinishSpawning`이 있고, 파괴 요청(`DestroyActorFor`)은 Entity 색인에서 바로 빼고 hook 정리는 프레임 끝(`FlushDestroyRound` → 비공개 `DestroyActorNow` — EndPlay 관찰·프레임워크 EndPlay·Disable·Destroy hook·등록 해제)이다. 파괴 정리의 `SceneComponent::DetachForDestroy`는 자식을 상대 값 그대로 루트로 만든다(월드 위치가 바뀐다). 부착 기록 되쓰기는 `SceneComponent::RestoreAttachment(parent, socket, relative, index)`다. UE 5.8 `ReplaceActorHelper`(`KismetReinstanceUtilities.cpp` 2496행)는 옛 Actor의 level·owner·instigator·ActorGuid·이름으로 `bDeferConstruction` spawn하고, `FActorReplacementHelper`(1483행)는 붙은 자식 Actor를 KeepWorld로 떼고 옛 root의 부모·socket을 기록해 `ApplyAttachments`(1680행)에서 부모(재생성됐으면 새 instance)에 다시 붙이고 자식 Actor를 새 root에 KeepWorld로 붙인다.
+
+결정:
+
+- **c3-D1 기록(`World/ActorRegeneration.h` — `ActorRegenerationRecord`):** 옛 Actor·타입·level·Entity Guid·owner·instigator·켜짐(`IsEnabled`), root(옛 root component)와 그 상대 transform, root의 부모 component·socket·부모 자식 목록 안 자리, 그리고 이 Actor의 component에 붙은 **다른 Actor의 component**(자식 Actor root 등)마다 (자식, 옛 부모 component, socket, 상대 transform, 자리)다. 같은 Actor 안의 부착은 새 revision의 선언 subobject 표가 만들고(c5가 실행 중 더한 component를 옮긴다) 기록하지 않는다.
+- **c3-D2 `World::CaptureActorRegeneration(actor, record)`:** 읽기다. 오류: 이 World의 Actor가 아니면 StaleHandle, 파괴 대기 Destroyed, `FinishSpawning` 전(Constructed) InvalidArgument, 할당 OutOfMemory(record는 비워진다).
+- **c3-D3 `World::EndActorsForRegeneration(actors)` — 즉시 종료(reload 경계의 파괴 정리):** Tick·hook 안이면 Busy, 목록의 Actor가 이 World의 파괴 대기가 아닌 Actor가 아니면 그 오류(StaleHandle·Destroyed)이고 둘 다 아무것도 바꾸지 않는다. 그 뒤 목록 순서로 Actor마다: 다른 Actor의 component가 붙은 자식은 KeepWorld로 떼고(UE와 같다 — 종료 동안 월드 위치를 지킨다), 파괴를 요청하고(이유 Destroyed — UE 재생성도 Destroyed다, Entity 색인에서 빠진다) 그 Actor만 바로 정리한다(프레임 끝 정리와 같은 hook 순서, 파괴 큐에서 뺀다). 끝나면 같은 Entity Guid로 새 Actor를 만들 수 있다.
+- **c3-D4 `World::SpawnActorForRegeneration(type, record)`:** `SpawnActorDeferred(type, {level, entityGuid})`다(Constructed — hook 없음). transform은 넘기지 않는다(개정 273 정정 — Spawn transform은 클래스 root 상대 값과 곱하고 root에 부모가 있으면 월드 값으로 보고 상대 값을 다시 계산해 기록한 상대 값이 바뀐다. c3-D5가 root에 그대로 되쓴다). owner·instigator·transform·부착은 같이 재생성되는 Actor가 아직 없을 수 있어 c3-D5가 맡는다. 오류는 `SpawnActorDeferred`와 같다(옛 Actor를 끝내지 않았으면 Entity가 겹쳐 AlreadyExists).
+- **c3-D5 `World::RestoreActorRegeneration(actor, record, remap, user)`:** Constructed인 새 Actor에 기록을 되쓴다. `remap(user, old)`은 같은 재생성 묶음의 옛 → 새 객체(Actor·component)를 돌려준다(묶음 밖이면 그대로). owner·instigator는 옮겨서 `SetOwner`·`SetInstigator`, 꺼져 있었으면 `SetEnabled(false)`, 새 root는 옮긴 부모(없으면 null — 뗀 채, 상대 값이 월드 값)에 `RestoreAttachment(부모, socket, 상대 transform, 자리)`로 둔다(옛 root가 없었으면 새 root는 클래스 기본값 그대로). 자식 항목은 자식이 묶음 안이면(그 Actor의 기록이 맡는다) 건너뛰고, 아니면 옛 부모 component를 옮긴 component(묶음에 없으면 새 root — UE와 같다, 새 root도 없으면 Warning 뒤 떼어 둔 채)에 `RestoreAttachment`로 다시 붙인다. 오류: Constructed가 아니면 InvalidArgument, 각 연산의 오류(그때까지 쓴 것은 남는다 — 호출자 c4가 새 Actor를 끝내 되돌린다).
+- **c3-D6 시험(`World/Tests/WorldActorRegenerationTests.cpp`):** 부모 Actor에 socket으로 붙고 자식 Actor가 둘째 component에 붙은 Actor를 기록·즉시 종료(hook 순서·Entity 해제·자식 월드 위치 유지)·같은 Entity로 지연 생성·되쓰기(부모·socket·자리, 자식 상대 transform·옛 component 대응·묶음 밖 root 대체, owner·instigator 옮김, 꺼짐)·`FinishSpawning`, 함께 재생성되는 부모, 검사 오류(남의 Actor·파괴 대기·Constructed 기록·hook 안 Busy — 모두 불변).
+
+### 32.39 EI6c3 구현 — World Actor 재생성 도우미(개정 273)
+
+2026-12-15 구현. 32.38절대로다(c3-D4·D5는 transform 처리를 정정했다):
+
+- **공개 형:** `World/ActorRegeneration.h` — `ActorRegenerationRemap`(`ObjectHandle (*)(void*, ObjectHandle) noexcept`), `ActorChildAttachment`(child·parent·socket·relative·index), `ActorRegenerationRecord`(이동만, `Clear`). World.h에 네 함수를 선언했다(`DestroyActor` 뒤 "Actor 재생성" 묶음).
+- **`WorldActorRegeneration.cpp`:** `CaptureActorRegeneration`은 타입을 Registry type lease(`Id`)로, 자식은 World 장부의 component 목록 순서로 각 SceneComponent의 자식 목록을 먼저 옮겨 두고(빌린 부모를 쥔 채 자식을 빌리지 않는다) 소유 Actor가 다른 것만 기록한다(SceneComponent가 아닌 component는 TypeMismatch로 건너뛴다). `EndActorsForRegeneration`은 검사 뒤 `HookScope`·`ChangeWindow`(프레임 끝 정리 round와 같이 hook의 활성 전환은 끝에 적용) 안에서 Actor마다 다른 Actor 자식을 `Detach(KeepWorld)`(실패하면 원인 Warning — 정리의 상대 값 유지로 남는다), `DestroyActorFor(Destroyed)`, `DestroyActorNow`, 파괴 큐에서 그 항목을 뺀다. 목록의 중복은 한 번만 끝낸다(둘째는 장부에 없어 건너뛴다). `SpawnActorForRegeneration`은 `{level, entityGuid}`만 넘긴다. `RestoreActorRegeneration`은 remap이 없으면 InvalidArgument이고, owner·instigator는 null이 아닐 때만 쓴다.
+- **시험(`World/Tests/WorldActorRegenerationTests.cpp`):** `ActorRegeneration_EndSpawnRestoreRoundTrip`(부모 socket "Grip"·자식 Actor 둘 — root에 "Pin"·둘째 component에, 기록 내용, 즉시 종료의 Disable → Destroy hook·Entity 해제·자식 월드 위치 유지, 같은 Entity 지연 생성, 되쓰기의 owner·instigator·부모·socket·자리·상대 값, 새 revision에 없는 component의 자식은 새 root로, FinishSpawning 뒤 월드 위치, Settle이 hook을 다시 부르지 않음), `ParentRegeneratedTogether`(부모·자식 함께 — 부모 기록의 자식 항목 건너뜀, 새 부모 root에 붙음, owner 새 부모, 꺼짐 유지·Disable 없음), `ChecksLeaveWorldUnchanged`(Level handle StaleHandle·파괴 대기 Destroyed·Constructed InvalidArgument·record 비움, 목록 검사 실패 불변, 끝내지 않은 Entity AlreadyExists, Constructed 아닌 되쓰기·remap 없음 InvalidArgument, 정리 hook 안 Busy·대상 불변).
+- **결과:** EngineTests `ActorRegeneration` 3·`StructuralHold` 8·`WorldSpawn` 17·`Destroy` 135·`Attach` 87·`World` 491 통과, 형식 깨끗. 다음: EI6c4(재생성 관찰자·묶음 조율·되돌리기).
+
+### 32.40 EI6c4 상세 — R3 재생성 조율(개정 274)
+
+2026-12-15 코드 확인:
+
+- VM instance는 엔진 객체 생성 때 외부 instance 연산 `attach`(캡처한 초기값으로 `AttachInstance`)로 붙고 GC 회수 직전 `release`(`ForgetInstance` → `VmSession::Detach`)로 떨어진다 — World 정리(`DestroyActorNow`) 뒤에도 회수 전까지 붙어 있다. `Detach`는 유지 자원 필드를 멈추고 저장소를 버린다.
+- VM 계획(`PlanModule`)은 붙은 instance(`HasInstancesOf` — 기반 사슬 포함)가 있는 클래스의 삭제·기반 변경을 거부한다. 필드 대응은 같은 이름 클래스 안의 이름 → `@formerly`이고, 표기·bank·slot이 같으면 옮김, 형태만 다르면 변환(`VmReloadConverter`), 아니면 손실이다. VM 밖에서 instance 값을 꺼내고 넣는 API는 없다.
+- `ReloadClasses`는 판정(기반·소유 component 변경 + instance → Unsupported) → VM 계획 → 자리 확보 → TypeRegistry 등록(+ 엔진 배치 검사 — instance가 있으면 Unsupported, `undoTypes`로 되돌린다) → VM 적용 → 기록 교체 순이다. 참조 교체(`ReplaceReferences`)는 편집 데이터 빌드 전용이다(c2-D1). World 도우미는 c3(32.38절)이다.
+
+결정(c-D1·c-D3·c-D4 상세):
+
+- **c4-D1 재생성 대상:** instance가 있는 R3 클래스(기반 변경, 엔진 배치 변경)의 instance(그 Sparks 파생 포함 — 기반이 준비에 있으면 파생도 준비된다)다. 받을 조건은 재생성 처리기가 있고(`SetRegenerationHandler` — c4-D4), 편집 데이터 빌드이고, 공유 요청이 아니다(c4c). 하나라도 아니면 지금처럼 Unsupported이고 문구에 빠진 조건을 붙인다. 소유 component 구성 변경은 c5, Sparks component 클래스 instance는 처리기가 Unsupported로 거부한다(c5).
+- **c4-D2 VM 값 보관(c4a — `VmSavedValues`):** `SaveInstanceValues(instance, out)`는 instance 클래스 사슬(파생 → 기반)의 쓰기 bit가 있는 필드마다 (클래스 이름, 필드 이름, 옛 링크 모듈, 필드 번호, bank·slot, 값 — Buf는 참조를 쥔다)를 담는다. 유지 자원 필드(`BytecodeFieldHeld`)는 옛 instance 끝에서 멈추므로 담지 않고 `held`로 센다. `RestoreInstanceValues(instance, saved, report)`는 새 사슬 필드마다 같은 이름 클래스의 같은 이름 필드를 먼저, 없으면 사슬 어디서든 같은 이름(기반 변경으로 필드가 다른 클래스로 옮긴 경우 — UE `CopyPropertiesForUnrelatedObjects`의 이름 대응), 그다음 `@formerly`로 원천을 찾고, R2와 같은 규칙(표기·bank·slot 같음 → 옮김, 형태만 다름 → 변환, 그 밖 → 손실)으로 쓰고 쓰기 bit를 세운다. 쓴 칸은 Changed를 발행하지 않는다(reload 보존 규칙). 보고는 moved·converted·lost·held다. `ReleaseSavedValues`가 쥔 Buf를 놓는다. 실패: 실행 중·reload 적용 중 WrongContext·Busy, 붙지 않은 instance InvalidArgument, 할당 OutOfMemory(보관은 out을 비운다, 복원은 쓴 칸이 남는다 — 호출자가 instance를 버린다).
+- **c4-D3 VM 계획의 떠날 instance(c4a):** `PlanReload(..., leaving)` — host가 적용 전에 뗄 VM instance 번호다. 계획의 삭제·기반 변경 판정과 instance 수는 그들을 보지 않는다. 적용(`ApplyReload`)은 떠날 instance가 아직 붙어 있으면 InvalidArgument다(계약 — 계획을 다시 세운다).
+- **c4-D4 처리기(`ScriptRegenerationHandler` — ScriptRuntime 공개, 추상 클래스):** `Capture(objects)`(읽기 — World 기록), `End(objects)`(즉시 종료 — 옛 revision 스크립트 Disable·Destroy가 돈다), `Spawn(objects, fresh)`(기록마다 지연 생성 — 타입은 기록의 TypeId, 그때 현재 revision), `Restore(objects, fresh)`(owner·instigator·켜짐·부착 — 묶음 옛 → 새), `Finish(fresh)`(FinishSpawning — 하나씩), `Discard(fresh)`(만든 새 객체를 끝낸다 — 실패 정리), `Reset()`(기록을 버린다). ScriptWorld가 World마다 둔다(`ScriptSession`·`ScriptWorldSubsystem` — revision 관찰자와 같은 자리) — c3 World 도우미를 부른다. Actor가 아닌 객체는 `Capture`가 Unsupported다.
+- **c4-D5 순서(`ReloadClasses` — c-D1·c-D3):**
+  1. 판정: R3 + instance 클래스를 재생성 집합에 넣는다(c4-D1 조건이면). 재생성 객체는 그 클래스 instance 객체 전부다(runtime의 `instances_`).
+  2. TypeRegistry 등록과 엔진 배치 검사를 VM 계획 앞으로 옮긴다(되돌릴 수 있다 — 실패하면 `undoTypes`). 배치가 바뀐 클래스의 instance도 재생성 집합이다(조건이 아니면 지금처럼 Unsupported).
+  3. VM 계획(떠날 instance = 재생성 객체의 VM 번호) → 자리 확보·이벤트 블록(재생성 객체는 빼고).
+  4. 재생성 시작(되돌릴 수 없는 첫 단계): `Capture` → 객체마다 `SaveInstanceValues` → `End` → 아직 붙은 instance는 `ForgetInstance`(회수 전 VM에서 뗀다 — GC `release`는 할 일이 없다). 종료 hook이 새 instance를 만들었으면 계획을 다시 세운다(떠날 것 없이).
+  5. VM 적용 → 기록 교체(지금과 같다).
+  6. 재생성 끝: `Spawn` → 새 객체마다 `RestoreInstanceValues` → `Restore` → 참조 교체(`ReplaceReferences` 옛 → 새 Actor, 걸러 낼 필드 없음; VM `RemapObjects` 같은 표; 클래스 기록의 캡처 초기값 `RemapInitialRefValues`) → 객체마다 `Finish`(Awake·Enable — Start는 다음 시작 단계. 이미 Start한 instance도 새 생명이라 Start를 다시 받는다, SL 8.4). `Reset`.
+  옮김 표는 Actor만이다(component 대응은 c5 — 옛 component를 가리키던 참조는 남는다, 옛 component는 끝났으므로 stale).
+- **c4-D6 되살리기(c-D3):** 4 뒤 5가 실패하면(VM 계획 재수립·적용 실패, 공유 진행 문) TypeRegistry를 되돌리고(`undoTypes`) 같은 6 경로를 옛 revision(지금 현재)으로 밟는다. 6의 객체 하나가 실패하면(Spawn·값·부착·Finish) 그 객체만 잃는다: 만든 새 객체는 `Discard`하고 클래스·Entity와 원인을 Error 로그로 남긴다(`report.regenerationLost`). 참조 교체 실패는 이미 만든 객체를 둔 채 Error 로그다(옛 객체 참조가 남는다 — stale handle). reload 결과는 5의 성공 여부다(6의 손실은 보고로만).
+- **c4-D7 보고:** `ScriptReloadReport`에 `regenerated`(새 객체 수)·`regenerationLost`·`regenerationValues`(VM 값 보고 — moved·converted·lost·held)를 더한다. 로그 한 줄에 함께 낸다.
+- **나눔:** EI6c4a — VM(`VmSavedValues`·보관·복원·놓기, 계획 `leaving`). EI6c4b — ScriptRuntime 처리기·판정·순서·되살리기, ScriptWorld 처리기, 끝까지 시험(기반 변경 reload 뒤 새 객체·쓴 값 보존·부착·참조·Start 다시, 처리기 없으면 Unsupported, 적용 실패 되살리기, Awake fault 격리). EI6c4c — 공유 요청의 재생성(runtime 사슬 — 각 runtime 처리기, 사슬 되돌리기).
+- **시험(c4a):** 보관·복원 — 같은 클래스 다른 기반(이름 대응), 기반으로 옮긴 필드, `@formerly`, 변환(enum case), 손실(표기 변경), 유지 자원 held, Buf 참조 수(놓기 뒤 누수 없음), 쓰지 않은 필드는 기본값, Changed 없음, 오류(붙지 않음·실행 중). 계획 — 떠날 instance가 있는 기반 변경 계획 성공, 떼지 않고 적용하면 InvalidArgument·session 불변, 떼고 적용하면 성공.
+
+### 32.41 EI6c4a 구현 — VM 값 보관·복원, 계획의 떠날 instance(개정 275)
+
+2026-12-15 구현. c4-D2·c4-D3대로이고, 구현하며 정한 것은 아래다(권장안으로 확정).
+
+- **API(`SparksVm/VmSession.h`):** `VmSavedField{module, classIndex, field, first}`·`VmSavedValues{fields, values, held}`(이동만)·`VmRestoreReport{moved, converted, lost, held, unmatched}`, `SaveInstanceValues`·`RestoreInstanceValues`·`ReleaseSavedValues`(`Private/VmSessionRegenerate.cpp`). 둘 다 reload 적용 중(진행 문 안)은 Busy다(`RemapObjects`와 같다). `unmatched`는 어느 새 필드의 원천도 아닌 보관 필드(삭제)다.
+- **쓰기 판정:** 필드의 slot 중 하나라도 쓰기 bit가 있으면 쓴 필드다. 복원은 쓴 필드의 모든 slot에 쓰기 bit를 세운다(다음 reload가 옮긴다).
+- **계획:** `PlanReload(..., removing, leaving)` — 떠날 instance가 붙어 있지 않으면 판정 실패(InvalidArgument, 이유 "a leaving instance is not attached"). 계획은 (번호, 생성 번호)를 쥐고 `ApplyReload`는 같은 생성 번호로 아직 붙어 있으면 InvalidArgument(session 불변)다. 뗀 번호를 새 instance가 다시 쓰면 생성 번호가 달라 막지 않는다(그 새 instance는 계획 뒤 생성이라 낡은 계획 판정이 거부한다).
+- **golden 지시(`RunGolden.cpp`):** `save #n`(`ok (fields N, held N)`), `restore #n`(`ok (moved …, unmatched N)` — 담은 값을 놓는다), `reload <버전> [keep|cancel] leaving|stay #n …`(leaving은 계획 뒤 적용 전에 떼고 뗀 session을 대조 기준으로 삼는다, stay는 떼지 않는다). 담은 값은 어느 출구에서도 누수 검사 전에 놓는다.
+- **시험(`Conformance/Run/Regenerate`):** v1 `Mover : Base`(Shared는 Base)를 v2 `Mover : Motor`(Speed는 Motor로, Shared는 Mover로, enum 순서 변경, Count 형식 변경, `@formerly("Moniker") Title`, Gone 삭제, Fresh 추가)로 — 떠날 것 없는 계획 거부, `stay` 적용 거부·불변, `leaving` 적용, 새 instance에 복원(옮김 5·변환 1·손실 1·held 1·짝 없음 1, 유지 자원 Hum은 옛 instance 떼기에서 놓이고 새 instance는 null, 쓰지 않은 Untouched·새 Fresh는 기본값, Changed 없음). G4·G5 주입 실행의 누수 검사도 지난다.
+- **결과:** EngineTests `SparksConformance` 23·`Sparks` 422·`Script` 357 통과, 형식 깨끗. 다음: EI6c4b(ScriptRuntime 처리기·순서·되살리기, ScriptWorld 처리기).

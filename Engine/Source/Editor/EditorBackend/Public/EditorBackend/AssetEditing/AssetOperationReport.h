@@ -36,11 +36,21 @@ constexpr bool ForcesDelete(AssetDeleteMode mode) noexcept {
     return mode == AssetDeleteMode::Force || mode == AssetDeleteMode::ForceDiscardChanges;
 }
 
+// AdvancedCopy가 만든 사본 하나다(Docs/Design/AssetSystem 7.1절 26 A2k).
+struct AssetCopyResult {
+    explicit AssetCopyResult(Allocator& allocator) noexcept : path(allocator) {
+    }
+
+    // 사본의 정규화한 논리 경로와 id다.
+    String path;
+    AssetId id{};
+};
+
 // 조작 하나의 결과다. 조작마다 처음에 비운다(Clear). 실패해도 그때까지 안 것(진단·참조자)을 담는다.
 struct AssetOperationReport {
     explicit AssetOperationReport(Allocator& allocator) noexcept
-        : warnings(allocator), path(allocator), imported(allocator), referencerPaths(allocator),
-          trashFile(allocator) {
+        : warnings(allocator), path(allocator), imported(allocator), copied(allocator),
+          referencerPaths(allocator), trashFile(allocator) {
     }
 
     AssetOperationReport(AssetOperationReport&&) noexcept = default;
@@ -51,6 +61,7 @@ struct AssetOperationReport {
         warnings.Clear();
         path.Clear();
         imported.Clear();
+        copied.Clear();
         id = AssetId{};
         referencerPaths.Clear();
         trashFile.Clear();
@@ -72,6 +83,8 @@ struct AssetOperationReport {
     String path;
     // 임포트·재임포트가 만든·고친 패키지 경로다(주 출력 먼저, 그다음 추가 출력 — 23장 STD51).
     Array<String> imported;
+    // AdvancedCopy가 만든 사본이다(항목 차례 — 실패하면 비어 있다).
+    Array<AssetCopyResult> copied;
     // 대상 패키지 id다(이동한 것이 패키지면 그 id, 삭제·복제는 지운 것·사본, 임포트는 주 출력 —
     // 디렉터리 이동은 null).
     AssetId id{};

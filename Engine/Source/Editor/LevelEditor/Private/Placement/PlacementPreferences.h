@@ -21,7 +21,7 @@ namespace rocks::editor {
 // 최근 배치 목록 사용자 층 입력의 태그다(ReplaceLayerText — 36.3절 15).
 inline constexpr StringView PlacementPreferencesTag = "placement";
 
-// 배치 사용자 설정을 읽고 쓰는 곳이다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md 36.3절
+// 배치 사용자 설정을 읽고 쓰는 곳이다(Docs/Design/RocksStrata 36.3절
 // 15 — InspectorPreferences와 같은 꼴, UE FPlacementModeModule이 RecentlyPlaced를
 // EditorPerProjectUserSettings에 바로 쓰는 것과 같다). LevelEditor 모듈이 하나를 쥐고 배치 메뉴가
 // 쓴다.

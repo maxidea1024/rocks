@@ -18,7 +18,7 @@ class MenuFillContext;
 class MenuOwnerToken;
 class MenuRegistry;
 
-// 주 메뉴 Select다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md 36.3절 18 — UE
+// 주 메뉴 Select다(Docs/Design/RocksStrata 36.3절 18 — UE
 // FLevelEditorMenu::RegisterSelectMenu). 메뉴 `LevelEditor.MainMenu.Select`를 등록해 셸 주 메뉴
 // 막대의 Help 앞에 달고, 한 동적 묶음이 채우기 문맥의 LevelEditorMenuContext로 Select All·Unselect
 // All·Invert Selection·Hierarchy(Select Immediate Children·Select All Descendants)·구분선·All of

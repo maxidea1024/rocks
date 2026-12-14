@@ -140,8 +140,9 @@ double VoxelSceneAlbedoDistance(const double (&albedo)[3]) noexcept {
 }
 
 // 재질 atlas를 대조한다(36.4b절 VC4a): opacity가 있는 voxel의 albedo는 장면 머티리얼 기본색(또는
-// 둘 사이·회색 대체)이고 a는 opacity, 방향 있는 법선은 대부분 축 정렬(상자 면), emissive는
-// 머티리얼 값 안이다.
+// 둘 사이·회색 대체), 방향 있는 법선은 대부분 축 정렬(상자 면), emissive는 머티리얼 값 안이다.
+// 표면 깊이 축(emissive a — 36.6e절 BW5e)은 0–3 정수이고, 축이 있으면 법선이 방향 있고 축 정렬
+// 법선이면 그 주축이다(albedo a는 표면 깊이 0–1이라 byte 범위 그대로).
 void CheckVoxelMaterialAtlases(const char* label, const ShadingModelSceneReadback& run,
                                const VoxelSceneViewReadback& voxel,
                                ShadingModelSceneCheck check) noexcept {
@@ -190,6 +191,8 @@ void CheckVoxelMaterialAtlases(const char* label, const ShadingModelSceneReadbac
     rocks::uint32 directed = 0;
     rocks::uint32 axisAligned = 0;
     rocks::uint32 emissiveWrong = 0;
+    rocks::uint32 surfaced = 0;
+    rocks::uint32 surfaceWrong = 0;
     for (rocks::usize texel = 0; texel < texels; ++texel) {
         if (assigned[texel] == 0 || voxel.atlas[texel * 4] == 0) {
             continue;
@@ -216,7 +219,20 @@ void CheckVoxelMaterialAtlases(const char* label, const ShadingModelSceneReadbac
             ++wrong;
         }
 
-        wrong += albedo[3] != voxel.atlas[texel * 4] ? 1u : 0u;
+        rocks::uint16 halves[4];
+        memcpy(halves, voxel.emissive.Data() + texel * 8, sizeof(halves));
+        for (int channel = 0; channel < 3; ++channel) {
+            const double e = rocks::Float16{halves[channel]}.ToFloat();
+            emissiveWrong += !(e >= 0.0 && e <= VoxelSceneMaxEmissive) ? 1u : 0u;
+        }
+
+        const double axisValue = rocks::Float16{halves[3]}.ToFloat();
+        const bool axisValid = axisValue >= 0.0 &&
+                               axisValue <= rocks::render::VoxelSurfaceAxisNone &&
+                               axisValue == rocks::math::Floor(axisValue);
+        const rocks::uint32 surfaceAxis =
+            axisValid ? static_cast<rocks::uint32>(axisValue) : rocks::render::VoxelSurfaceAxisNone;
+        surfaceWrong += axisValid ? 0u : 1u;
         const rocks::uint8* normal = voxel.normal.Data() + texel * 4;
         if (normal[3] != 0) {
             ++directed;
@@ -225,20 +241,25 @@ void CheckVoxelMaterialAtlases(const char* label, const ShadingModelSceneReadbac
             const double largest =
                 rocks::math::Max(rocks::math::Abs(n[0]),
                                  rocks::math::Max(rocks::math::Abs(n[1]), rocks::math::Abs(n[2])));
-            axisAligned += largest >= VoxelSceneAxisComponent ? 1u : 0u;
+            const bool aligned = largest >= VoxelSceneAxisComponent;
+            axisAligned += aligned ? 1u : 0u;
+            if (aligned && surfaceAxis != rocks::render::VoxelSurfaceAxisNone) {
+                surfaceWrong += rocks::math::Abs(n[surfaceAxis]) == largest ? 0u : 1u;
+            }
+        } else {
+            surfaceWrong += surfaceAxis == rocks::render::VoxelSurfaceAxisNone ? 0u : 1u;
         }
 
-        rocks::uint16 halves[4];
-        memcpy(halves, voxel.emissive.Data() + texel * 8, sizeof(halves));
-        for (int channel = 0; channel < 3; ++channel) {
-            const double e = rocks::Float16{halves[channel]}.ToFloat();
-            emissiveWrong += !(e >= 0.0 && e <= VoxelSceneMaxEmissive) ? 1u : 0u;
-        }
+        surfaced += surfaceAxis != rocks::render::VoxelSurfaceAxisNone ? 1u : 0u;
     }
 
     printf("    %s scene V voxel material: opaque %u, albedo matched %u, gray %u, wrong %u, "
-           "directed normals %u (axis aligned %u), emissive out of range %u\n",
-           label, opaque, matched, fallback, wrong, directed, axisAligned, emissiveWrong);
+           "directed normals %u (axis aligned %u), emissive out of range %u, surface depth %u "
+           "(wrong axis %u)\n",
+           label, opaque, matched, fallback, wrong, directed, axisAligned, emissiveWrong, surfaced,
+           surfaceWrong);
+    check(surfaced > 0 && surfaceWrong == 0,
+          "scene V voxel surface depth axes follow the voxel normals");
     check(matched >= VoxelSceneMinMaterialVoxels && wrong == 0,
           "scene V voxel albedo is the scene material base color");
     check(directed > 0 &&

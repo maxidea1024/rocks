@@ -27,7 +27,7 @@
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 #include <string.h>
 
-// 배치 목록 시험이다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md 36.3절 14·36.4절 PA2a):
+// 배치 목록 시험이다(Docs/Design/RocksStrata 36.3절 14·36.4절 PA2a):
 // 분류 표의 UE 순서, 없는 타입 빠짐과 Info(이름마다 한 번), 빈 분류(Shapes), Volumes(`Volume`
 // 파생 — PhysicsVolume·NavMeshBoundsVolume·NavModifierVolume·fixture 볼륨), All에서 Abstract·
 // Deprecated·NotPlaceable·HiddenInPicker 빠짐과 표시 이름 순서, Recent 이름 순서와 모르는 이름

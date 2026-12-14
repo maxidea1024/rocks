@@ -125,6 +125,22 @@ struct TextSyncResult {
     Array<TextSyncCultureSummary> cultures;
 };
 
+// 실행 방식이다. Check는 계획하고 디스크와 비교만 한다(파일을 쓰거나 지우지 않는다 — changes는
+// 쓸·지울 파일, `text-sync --check`).
+enum class TextSyncMode : uint8 {
+    Write,
+    Check
+};
+
+// date가 `YYYY-MM-DD` 꼴(숫자 열 자리, `-` 둘)이고 DateTime::TryFromDate가 받는 달력 날짜(연
+// 0001–9999, 그레고리력 윤년)인지다. SyncTextFiles·text-sync `--date`가 쓴다.
+//
+// 사용 예:
+//   IsValidTextSyncDate("2028-02-29");  // true
+//   IsValidTextSyncDate("2026-02-29");  // false — 윤년이 아니다
+//   IsValidTextSyncDate("2026-1-15");   // false — 꼴이 다르다
+ROCKS_LOCALIZATIONTOOLS_API bool IsValidTextSyncDate(StringView date) noexcept;
+
 // roots의 문구로 번역 파일을 맞춘다(out을 먼저 비운다). date는 오늘 날짜 `YYYY-MM-DD`(Retired에
 // 적는다 — 호출자가 정해 결정성을 지킨다). 입력은 호출 동안만 빌린다. 결과는 문구 allocator
 // (Localization TextAllocator)에 둔다.
@@ -137,9 +153,8 @@ struct TextSyncResult {
 // 파일, 객체가 아닌 항목, 다시 쓸 수 없는 값(NaN·Infinity·너무 깊은 중첩), 언어 파일 사이 같은 키,
 // 모듈 이름과 대소문자만 다른 파일 — Error, 정규화하지 않은 언어 폴더 이름·디렉터리 동기화를
 // 확인하지 못한 쓰기 — Warning).
-ROCKS_LOCALIZATIONTOOLS_API Result<void> SyncTextFiles(platform::FileSystem& files,
-                                                       Span<const TextSyncRoot> roots,
-                                                       StringView date,
-                                                       TextSyncResult& out) noexcept;
+ROCKS_LOCALIZATIONTOOLS_API Result<void>
+SyncTextFiles(platform::FileSystem& files, Span<const TextSyncRoot> roots, StringView date,
+              TextSyncResult& out, TextSyncMode mode = TextSyncMode::Write) noexcept;
 
 } // namespace rocks

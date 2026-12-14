@@ -6,7 +6,7 @@
 
 namespace rocks::editor {
 
-// 배치 목록 항목 하나다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md 36.3절 14). 메뉴·Place
+// 배치 목록 항목 하나다(Docs/Design/RocksStrata 36.3절 14). 메뉴·Place
 // Actors 패널이 같은 항목을 그린다. iconName은 클래스 아이콘 표의 정적 문자열이라 늘 산다.
 struct PlacementItem {
     explicit PlacementItem(Allocator& allocator) noexcept

@@ -248,8 +248,10 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
 
         // local view(와 CSM 캐시를 켠 CSM 단)는 정적 시전 물체를 앞에, 자주 움직이는 물체를 뒤에
         // 둔다(43.5c절 BW3a·43.5d절 BW3b — 그림자 캐시가 앞 몫만 캐시한다).
-        const bool split =
-            setup.kind != ShadowViewKind::Cascade || shadowSettings_.cache.csmCaching;
+        // VoxelSun은 캐시하지 않아 나누지 않는다(36.6e절 BW5e).
+        const bool split = setup.kind == ShadowViewKind::Cascade
+                               ? shadowSettings_.cache.csmCaching
+                               : setup.kind != ShadowViewKind::VoxelSun;
         casters.Clear();
         movingCasters.Clear();
         range.staticCasterOffset = static_cast<uint32>(shadows_.staticCasters.Size());
@@ -338,8 +340,10 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             uint32 count = 0;
             float fade = 1.0f;
             for (const ShadowViewSetup& setup : shadows_.views) {
-                const bool mine = setup.lightRow == row && (setup.kind != ShadowViewKind::Cascade ||
-                                                            setup.viewIndex == viewIndex);
+                // VoxelSun은 voxel 주입만 읽는다(36.6e절 BW5e — 화면 조명 칸에 넣지 않는다).
+                const bool mine =
+                    setup.lightRow == row && setup.kind != ShadowViewKind::VoxelSun &&
+                    (setup.kind != ShadowViewKind::Cascade || setup.viewIndex == viewIndex);
                 if (!mine) {
                     continue;
                 }

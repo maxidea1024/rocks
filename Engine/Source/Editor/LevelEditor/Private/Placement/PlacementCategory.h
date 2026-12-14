@@ -4,7 +4,7 @@
 
 namespace rocks::editor {
 
-// 배치 목록의 분류다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md STD184·36.3절 14 — UE
+// 배치 목록의 분류다(Docs/Design/RocksStrata STD184·36.3절 14 — UE
 // Place Actors 분류와 같은 순서). Favorites는 PA7a, Shapes 항목은 PA7b(`/Engine/BasicShapes`)다.
 enum class PlacementCategory : uint8 {
     // 최근 배치(사용자 설정 이름 순서 — PA2b).

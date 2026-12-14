@@ -16,7 +16,7 @@ class TypeRegistry;
 
 namespace rocks::editor {
 
-// 배치 목록이다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md STD184·36.3절 14 — UE
+// 배치 목록이다(Docs/Design/RocksStrata STD184·36.3절 14 — UE
 // FPlacementModeModule의 분류 항목). 분류마다 UE 항목 순서의 Rocks 타입 이름 표를 갖고, 열 때 타입
 // 등록부에서 찾는다. 고를 수 없는 이름(등록되지 않음·Actor 파생이 아님·Abstract·Deprecated·
 // NotPlaceable)은 빼고 남긴 이름 집합(자기 것 또는 받은 것) 수명 동안 이름마다 한 번 Info를 남긴다.

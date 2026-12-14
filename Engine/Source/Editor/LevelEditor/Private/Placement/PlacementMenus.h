@@ -25,7 +25,7 @@ class MenuRegistry;
 // Outliner 문맥 메뉴의 배치 묶음 이름이다(History 앞 — 36.3절 17).
 inline constexpr StringView OutlinerPlaceActorsSection = "PlaceActors";
 
-// 배치 메뉴다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md 36.3절 17 — UE
+// 배치 메뉴다(Docs/Design/RocksStrata 36.3절 17 — UE
 // FPlacementModeModule의 AddQuickMenu Place Actors·Recent). 주 툴바 Add 메뉴에 동적 묶음
 // `PlaceActors`(분류 하위 메뉴)·`Recent`(앞 5개)를, Outliner 문맥 메뉴에 `PlaceActors`(하위 메뉴
 // "Place Actor")를 더한다. 묶음은 채우기 문맥의 LevelEditorMenuContext로 레벨·타입·설정·Tryout을
