@@ -434,3 +434,25 @@
 - **시험:** `ScriptReload_StructRevision`(멤버 추가 → Pair revision 2·클래스 R2·새 멤버 기본값·옛 기록 0·`boundToRetired` 0, struct 삭제 → 등록 해제), `ScriptReload_StructRevisionPending`(Borrow 중 객체의 struct 필드 읽기 실패·Error, 프레임 끝 교체 뒤 옛 클래스·struct 기록 사슬 회수), `ScriptReload_EnumRevision`, `ScriptReload_StructRevisionRollback`(struct 변경 + 기반 변경 거부 → Pair revision 1·옛 배치 그대로, 다음 reload가 revision 2), `ScriptReload_StructAllocationFailures`(할당 실패 전수). 거부 시험(`ScriptReload_RefusesOtherChanges`·`ScriptWorld_ReloadRefusalKeepsRevision`)은 기반 클래스 변경(R3 — EI6c)으로 바꿨다.
 - 결과: ScriptReload 18, ScriptWorld 97, TypeRevision 8, Script 337, Sparks 417, Struct 208, Enum 46, ExternalField 35 통과.
 - 다음: EI6b4c(VM 값 migration — 상세를 먼저 적는다).
+
+### 32.18 EI6b4c 상세 — VM 값 migration(개정 252)
+
+2026-12-15 코드 확인:
+
+- VM reload 계획(`VmSessionReload.cpp` `PlanReload`)은 새 클래스 필드마다 원천 옛 필드(이름, 없으면 `@formerly`)를 찾고 타입 표기·형태 표기·bank·slot이 모두 같으면 "옮김"(`fieldMap_`), 아니면 "손실"(새 기본값)이다. 새 저장소 준비가 옮김 필드만 옛 slot을 복사한다(쓰기 bit가 있을 때 — K5).
+- Sparks enum 값은 Scalar 1(선언 순 case 번호), `E?`는 Scalar 2(있음 표지, case 번호), Sparks struct 값은 Buf 1의 struct 버퍼(Scalar·Ref·Buf 구역 — TYPE 배치), `S?`는 같은 Buf 1이고 없음은 null이다. 컨테이너는 Buf 1의 컨테이너 버퍼(원소 배치 — `valueBank`·`valueSlots`, Map·Set은 해시 색인)다.
+- 클래스 필드·struct 멤버의 Sparks enum·struct 대상은 그 모듈의 TYPE 표에 늘 실린다(`FieldTargets` — 다른 모듈 선언도 `<경로>:` 이름으로). 그래서 옛·새 모듈의 TYPE 표가 옛·새 배치·case 목록·멤버 FieldId를 모두 준다(형태 표기를 파싱하지 않는다).
+- SL 12.4 보존 규칙: 필드 값은 FieldId로 보존, enum은 case 이름으로 다시 대응(삭제된 case는 첫 case와 보고), struct·컨테이너 원소는 FieldId 단위 재귀 migration.
+
+결정:
+
+- **c-D1 나눔:** EI6b4c1 = 단일 값(필드 형식이 `E`·`E?`·`S`·`S?` — Sparks enum·struct, 멤버 재귀), EI6b4c2 = 컨테이너(`Array`·`Set`·`Map`의 원소·키·값과 그 안 Optional의 Sparks enum·struct — Set·Map은 바뀐 키로 색인을 다시 만든다). c1에서 컨테이너 멤버·필드는 지금처럼 손실이다.
+- **c-D2 판정(계획):** 원천 옛 필드가 있고 bank·slot·타입 표기가 같지만 형태 표기가 다르며 필드 형식이 c1 범위면 "변환"(새 운명 `VmFieldConverted`)이다. 변환 필드는 `fieldMap_`에 넣지 않는다 — 옛 revision 코드의 필드 위치 번역이 닿지 않으므로 그 필드를 참조하는 함수는 "필드 깨짐"이고 그 실행은 손실 필드와 같이 취소된다(옛 코드는 옛 배치를 읽는다).
+- **c-D3 값 규칙:** 쓰기 bit가 없으면 새 기본값("기본값" — K5 그대로), 있으면 변환하고 bit를 옮긴다.
+  - enum: 옛 case 번호 → 옛 TYPE의 case 이름 → 새 TYPE의 같은 이름 번호. 없거나 옛 번호가 범위 밖이면 첫 case(0)와 손실이다. `E?`는 있음 표지를 그대로 두고 있을 때만 대응한다.
+  - struct: 결과는 새 배치의 새 버퍼다. 바탕은 새 기본값(필드 기본값 레코드의 그 필드 값 — 없으면(null `S?`) 새 TYPE 기본값 함수 `$default`를 적용 준비에서 한 번 부른 값)이고, 새 멤버마다 옛 멤버를 FieldId(둘 다 있을 때 — `@formerly`는 manifest가 같은 ID로 푼다), 없으면 이름으로 찾는다. 타입 표기가 같고 c1 범위의 Sparks enum·struct(또는 그 Optional)면 재귀 변환, Sparks 형식을 담지 않은 같은 표기·bank·slot이면 slot 복사(Buf는 참조를 더한다), 그 밖(표기가 다름·컨테이너 안 Sparks 형식 — c2)은 바탕 값을 두고 손실이다. 원천이 없는 새 멤버는 바탕 값, 대응이 없는 옛 멤버는 버린다(손실 아님 — 삭제). 엔진 struct는 TYPE에 없고 reload로 바뀌지 않으므로 slot 복사다.
+  - `S?`: 옛 값이 null이면 null, 아니면 위 struct 규칙이다.
+- **c-D4 실패:** 변환 버퍼는 새 저장소 준비에서 만든다(새 저장소의 Buf처럼 자기 참조 — 되돌리기는 새 배열의 Buf를 놓는다). 할당 실패는 OutOfMemory, `$default` fault·없음은 기본값 레코드 재합성 실패와 같이 InvalidArgument이고 둘 다 아무것도 바꾸지 않는다.
+- **c-D5 보고:** `VmReloadReport::converted`(손실 없이 변환한 필드)를 더한다. 일부라도 손실이면(삭제된 case·바뀐 멤버 표기·c2 몫) `lost`로 센다(값은 변환한 만큼 남는다). `.run`·ScriptRuntime 적용 로그에 converted를 더한다.
+- **c-D6 엔진 쪽:** ScriptRuntime은 VM 저장소를 새 클래스 revision 함수표로 읽으므로 변경이 없다(로그·시험만).
+- **시험:** VM conformance `ReloadFields`(Stats 멤버 추가 뒤 쓴 Level 유지, enum case 순서 변경 뒤 이름 대응), 새 `ReloadConvert` 사례(enum case 추가·삭제(첫 case·손실)·재배열, `E?` 있음·없음, struct 멤버 추가·삭제·재배열·표기 변경(손실)·`@formerly` 이름 변경, 중첩 struct, `S?` null·값, 쓰지 않은 필드는 기본값, 변환 필드를 참조하는 Keep 실행 취소, `$default`로 바탕을 만드는 `S?`), 할당 실패 전수. ScriptRuntime `ScriptReload_StructRevision`·`ScriptReload_EnumRevision`이 쓴 값 유지를 본다.
