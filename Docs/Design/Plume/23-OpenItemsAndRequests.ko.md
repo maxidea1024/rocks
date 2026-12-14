@@ -46,6 +46,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUO7 | **닫힘(개정 2)** — 영속 ID는 모든 이미터에서 행 번호 순 배정(7.6절, PUD42) | — | — |
 | PUO8 | `DataTablePort`: Rocks 데이터 표 자산 형식 | 데이터 표 자산 스펙이 생길 때 | 등급 C, 그 전엔 배열 포트로 대신 |
 | PUO9 | GeometryCache 렌더러(10.7절): Rocks에 geometry cache 자산이 없다 | geometry cache 자산 스펙이 생길 때(메시·애니메이션 에셋 문서) | 렌더러 설정·binding만 정의, 그리기는 자산 뒤 |
+| PUO10 | 스크립트 변수 메타데이터(UE `UNiagaraScriptVariable` — 기본값 모드 Value·Binding·Custom·FailIfPreviouslyNotSet, binding 이름)의 저장 자리와 컴파일 규칙(6.12.7절 즉시 상수 읽기). Custom 모드의 MapGet 기본값 핀 연결(UE `bNotConnectable` 해제)과 그 사슬 뿌리 `Begin Defaults`(UE는 쓰지 않은 변수에서만 기본값 핀을 컴파일하고 `Begin Defaults`가 그때의 단계 맵) | 스크립트 편집기 Selected Details(17장, PU17) 설계 때 | 그 전엔 모든 입력이 Value 기본값 모드 |
 
 ## 23.3 미확인 목록
 

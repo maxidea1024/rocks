@@ -22,6 +22,10 @@ struct PlumeCallNodeProperties {
         : inputs(allocator), outputs(allocator) {
     }
 
+    // 호출 이름이다(UE FunctionDisplayName). 그래프 안에서 고유하고 편집기가 정한다. 컴파일러는 이
+    // 이름으로 피호출 그래프의 Module. 이름을 바꾸고(모듈 별칭), 스택의 override 쓰기는
+    // "<name>.<입력>"이다(6.12.7절). 비면 컴파일 오류(InvalidNodeProperties)다.
+    ROCKS_PROPERTY() Name name;
     // 부르는 스크립트 자산이다(포트 함수면 null — 노드 속성 안 자산 참조는 MaterialSchema와 같다).
     ROCKS_PROPERTY() AssetId script;
     ROCKS_PROPERTY() Guid scriptVersion;

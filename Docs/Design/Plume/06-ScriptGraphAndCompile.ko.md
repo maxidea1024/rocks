@@ -79,7 +79,7 @@ UE Custom HLSL 노드는 CPU에서도 돈다(HLSL을 VM 백엔드로 컴파일�
 
 ## 6.8 컴파일 캐시와 비동기
 
-- 컴파일 키 = 합성 입력의 의미 해시(그래프 의미 바이트, static 값, 참조 스크립트 버전, 포트 시그니처, 대상 VM/GPU 형식, 컴파일러 버전). 결과는 에셋 너겟에 둔다.
+- 컴파일 키 = 합성 입력의 의미 해시(그래프 의미 바이트, static 값, 참조 스크립트 버전, 이미터 이름, 즉시 상수 방식(uniform·굽기 값), 포트 시그니처, 대상 VM/GPU 형식, 컴파일러 버전). 결과는 에셋 너겟에 둔다.
 - 편집기 컴파일은 worker에서 비동기다. 진행은 ProgressReporting으로 보인다. 컴파일 중에도 미리보기는 이전 결과로 계속 돈다(UE와 같다). 실패하면 이전 결과를 유지하고 메시지 패널에 오류를 띄운다(조용한 대체 아님 — 미리보기 위에 "컴파일 오류, 이전 결과 실행 중" 표지).
 - 즉시 상수 변경은 컴파일하지 않는다(5.4절). static 값·구조 변경만 컴파일한다.
 - 쿠킹은 같은 경로를 동기로 부른다. 쿠킹 처리기는 시스템마다 하나다.
@@ -136,8 +136,8 @@ PU3b는 NodeGraph 도메인 `Plume`의 정책 층만 만든다: 핀 타입 표, 
 | `Plume.MapGet` | `outputs: Array<PlumeGraphPin>` | 입력 `Source`, `outputs` 출력, 출력마다 기본값 입력(키 `<이름> Default`, 표시 이름 없음, 값 편집 ReadOnly, 연결 불가 — UE `CreateDefaultPin`의 이름 없는 `bNotConnectable`·`bDefaultValueIsReadOnly` 핀) |
 | `Plume.MapSet` | `inputs: Array<PlumeGraphPin>` | 입력 `Source`, `inputs` 입력, 출력 `Dest` |
 | `Plume.MapFor` | `inputs` | 입력 `Source`·`Iteration Count`(int), `inputs` 입력, 출력 `Dest` |
-| `Plume.Call` | `script: AssetId`(노드 속성 안 자산 참조는 MaterialSchema `MaterialAssetReference`와 같은 AssetId — 푸는 것은 PU4 컴파일러), `scriptVersion: Guid`, `function: Name`(포트 함수면 그 이름, 스크립트 호출이면 None), `portType: Name`, `debugState: PlumeFunctionDebugState`(`NoDebug`·`Basic`), `inputs`·`outputs: Array<PlumeGraphPin>`(대상 interface 사본 — 갱신은 편집기·컴파일러) | `inputs` 입력, `outputs` 출력(모듈은 첫 쌍이 `Source`·`Dest` parameterMap) |
-| `Plume.Assignment` | `targets: Array<PlumeGraphPin>`, `defaults: Array<PlumeStoredParameter>` | 입력 `Source`, `targets` 입력, 출력 `Dest` |
+| `Plume.Call` | `name: Name`(호출 이름 — UE `FunctionDisplayName`, 그래프 안 고유. 편집기가 정하고 모듈 별칭이 된다 — 6.12.7절), `script: AssetId`(노드 속성 안 자산 참조는 MaterialSchema `MaterialAssetReference`와 같은 AssetId — 푸는 것은 PU4 컴파일러), `scriptVersion: Guid`, `function: Name`(포트 함수면 그 이름, 스크립트 호출이면 None), `portType: Name`, `debugState: PlumeFunctionDebugState`(`NoDebug`·`Basic`), `inputs`·`outputs: Array<PlumeGraphPin>`(대상 interface 사본 — 갱신은 편집기·컴파일러) | `inputs` 입력, `outputs` 출력(모듈은 첫 쌍이 `Source`·`Dest` parameterMap) |
+| `Plume.Assignment` | `name: Name`(호출 이름 — UE `SetVariables_` 접두 이름), `targets: Array<PlumeGraphPin>`, `defaults: Array<PlumeAssignmentDefault{value: Array<uint8>, binding: Name}>`(대상과 같은 순서의 기본값 — 6.12.7절, PUD64) | 입력 `Source`, `targets` 입력, 출력 `Dest` |
 | `Plume.Op` | `op: Name`(연산 이름 `Numeric::Add` 꼴 — 6.11.4절), `addedInputs: Array<PlumeGraphPin>`(UE `AddedPins` — 이름·타입은 편집기가 정한다, 새 핀 기본 타입은 연산의 `addedInputType`) | 연산 표 입력, 더한 입력(연산이 `supportsAddedInputs`일 때만 — 아니면 `InvalidArgument`), 연산 표 출력. 표 핀 표시 이름은 연산 핀 이름이다. `op`가 비면 핀 없음, 모르는 연산은 `InvalidArgument` |
 | `Plume.CustomCode` | `code: String`, `gpuOnly`, `inputs`·`outputs: Array<PlumeGraphPin>` | `inputs` 입력, `outputs` 출력 |
 | `Plume.StaticSwitch` | `switchType`(`Bool`·`Integer`·`Enum`), `enumType: Name`, `caseCount: int32`(정수 경우 수 — 기본 2, 2–32), `inputParameter: Name`, `exposeAsPin`, `outputs: Array<PlumeGraphPin>` | 경우마다 출력마다 입력 `<출력> if <경우>`, (`exposeAsPin`이면 정적 입력 `Selector`), `outputs` 출력 — UE 순서(경우 입력 → 선택자 → 출력). 경우 순서와 이름은 UE와 같다: bool `true`·`false`, 정수 `0`…, enum 값 이름 |
@@ -171,13 +171,14 @@ UE `FNiagaraOpInfo::Init`(`NiagaraEditorCommon.cpp`)의 100개를 같은 순서�
 
 ## 6.12 PU4 `PlumeCompiler` CPU 경로(구현 세부)
 
-`PlumeCompiler`는 Developer 모듈이다(`Engine/Source/Developer/PlumeCompiler`, 3.3절 표). 공개 의존은 Core·NodeGraph·PlumeSchema·Plume·PlumeVm이다. 컴파일 키 해시(6.8절)를 위해 ContentHashing을 비공개로 쓴다. 3.3절 표의 나머지 의존 가운데 ShaderCompiler는 HLSL 백엔드(PU9)에서 더하고, NodeGraphTools(그래프 텍스트 읽기)는 PU4b부터 시험·쿠킹 쪽이 쓴다. headless로 돌며 편집기(PU16 뒤)·쿠킹(PlumeCook)·시험이 같은 함수를 부른다. PU4는 여섯 세부 단계로 나눈다. 단계마다 이 절에 세부를 먼저 쓰고, 구현과 리뷰어 하나를 거쳐 push한다.
+`PlumeCompiler`는 Developer 모듈이다(`Engine/Source/Developer/PlumeCompiler`, 3.3절 표). 공개 의존은 Core·NodeGraph·PlumeSchema·Plume·PlumeVm이다. 컴파일 키 해시(6.8절)를 위해 ContentHashing을 비공개로 쓴다. 3.3절 표의 나머지 의존 가운데 ShaderCompiler는 HLSL 백엔드(PU9)에서 더하고, NodeGraphTools(그래프 텍스트 읽기)는 PU4b부터 시험·쿠킹 쪽이 쓴다. headless로 돌며 편집기(PU16 뒤)·쿠킹(PlumeCook)·시험이 같은 함수를 부른다. PU4는 일곱 세부 단계로 나눈다. 단계마다 이 절에 세부를 먼저 쓰고, 구현과 리뷰어 하나를 거쳐 push한다.
 
 | 세부 | 내용 | 완료 기준 |
 |---|---|---|
 | PU4a | IR(6.12.1)과 VM 백엔드(6.12.2): IR 조립기·형 검사·IR 글, 명령 선택·register 배정·죽은 값 제거, 컴파일된 VM 스크립트 | 손으로 만든 IR → 바이트코드 → 검증기·실행 값, 오류 경우마다 시험 |
 | PU4b | 그래프 앞단(호출 없는 그래프 하나): 출력 노드에서 거꾸로 순회, static 접기(StaticSwitch·UsageSelect·TargetSelect), 연산 100개 낮추기·수치 출력 타입, Convert·AutoConvert·Select·If, 맵 이력·이름공간 권한, 데이터셋·uniform layout | 그래프 텍스트 → 컴파일 → 실행 golden, 맵 이력 오류 시험 |
-| PU4c | 호출과 즉시 상수: `Plume.Call` 인라인(모듈·함수·동적 입력 — 대상은 해석기 interface로 받음), 이름공간 바꾸기(`Module.`·`Local.Module.`·`Output.Module.`), override MapSet·`Plume.Assignment`, 즉시 상수 uniform과 굽기, static 값 전파 | 모듈 호출 golden, 즉시 상수 변경이 재컴파일 없이 반영 |
+| PU4c1 | 호출(6.12.7): `Plume.Call` 인라인(모듈·함수·동적 입력 — 대상은 해석기 interface로 받음), 틀, 이름 별칭(`Module.`·`Local.Module.`·`Output.Module.`·`StackContext.`), override MapSet 읽기, static 값 전파 | 모듈 호출 golden, 중첩 별칭·static 전파·호출 오류 시험 |
+| PU4c2 | 즉시 상수(6.12.7): 즉시 상수 uniform과 굽기, `Plume.Assignment`, `RapidIterationParameter`·`TranslatorConstant` Input | 즉시 상수 변경이 재컴파일 없이 반영, 굽기 값 |
 | PU4d | 최적화와 사용자 코드: 상수 접기·공통식 제거·속성 다듬기·`Particles.Initial.`/`Previous.` 속성, Plume 코드 파서(6.6절) | 최적화 전후 실행 값 같음, 파서 양성·음성 |
 | PU4e | 합성·결과 형식·캐시·메시지: 시스템·이미터 스크립트 합성(인스턴스 데이터셋), `PlumeCompiledFormat` 구역 내용(4.6절), 컴파일 키·캐시, 메시지·고침(6.9절) | 시스템 하나 컴파일 → 형식 왕복, 같은 입력 같은 byte |
 | PU4f | 기본 모듈 첫 묶음(20.2절 표의 14개) 자산과 golden | 모듈마다 golden(19.1절) |
@@ -252,7 +253,7 @@ PU4b는 호출 없는 입자 단계 그래프 하나를 IR로 옮긴다. 크기 
 - `attributes`(`{이름, PlumeTypeId}` 목록): 이미터 입자 속성 전체다(UE는 이미터의 모든 입자 스크립트가 쓰는 속성의 합을 데이터셋으로 삼는다). 합성(PU4e)이 모든 스크립트의 쓰기를 먼저 모아 만든다. 비어 있으면 이 스크립트가 쓰는 속성만 쓴다.
 - `staticValues`(`{이름, int32}` 목록): 스택이 정한 static 입력 값이다(bool은 0·1, enum은 값 — 6.5절).
 
-**결과 `PlumeCompiledScript`**: `succeeded`, `ir`(`PlumeIrScript`), `vm`(`PlumeCompiledVmScript`), `particleLayout`(데이터셋 0의 `PlumeDataSetLayout` — `attributes` 순서 뒤에 이 스크립트가 새로 쓴 속성을 이름 순으로 붙인다), `uniforms`(호출자 상수 표 `{이름: String, PlumeTypeId, 첫 slot, slot 수}` — 처음 읽은 순서. 이름은 문자열이다: 속성 기본값의 근원 이름처럼 문서 pool에 없는 이름도 있다. 같은 이름은 uniform 하나다), `attributesRead`·`attributesWritten`(이름 순), `messages`. 그래프 결함은 `succeeded = false`와 Error 메시지이고 함수는 성공을 돌려준다. Warning 메시지만 있으면 `succeeded`는 참이다. 함수 실패는 할당 실패(`OutOfMemory`)뿐이다. IR 조립기·VM 백엔드가 한도 초과(`CapacityExceeded` — register·상수·code word·uniform)로 거부하면 `ScriptTooLarge`, 그 밖의 거부는 컴파일러 결함이므로 `InternalError` 메시지이고 둘 다 그 로그가 함께 남는다. 데이터셋 성분 종류 하나가 65535개를 넘어도 `ScriptTooLarge`다. 요청 `attributes`에 같은 이름이 둘이면 `TypeMismatch` 오류다.
+**결과 `PlumeCompiledScript`**: `succeeded`, `ir`(`PlumeIrScript`), `vm`(`PlumeCompiledVmScript`), `particleLayout`(데이터셋 0의 `PlumeDataSetLayout` — `attributes` 순서 뒤에 이 스크립트가 새로 쓴 속성을 이름 순으로 붙인다), `uniforms`(호출자 상수 표 `{이름: String, PlumeTypeId, 첫 slot, slot 수, defaultValue: Array<uint8>}` — 처음 읽은 순서. `defaultValue`는 즉시 상수의 처음 읽은 곳 기본값 byte이고 외부 상수는 비어 있다(6.12.7절). 이름은 문자열이다: 속성 기본값의 근원 이름처럼 문서 pool에 없는 이름도 있다. 같은 이름은 uniform 하나다), `attributesRead`·`attributesWritten`(이름 순), `messages`. 그래프 결함은 `succeeded = false`와 Error 메시지이고 함수는 성공을 돌려준다. Warning 메시지만 있으면 `succeeded`는 참이다. 함수 실패는 할당 실패(`OutOfMemory`)뿐이다. IR 조립기·VM 백엔드가 한도 초과(`CapacityExceeded` — register·상수·code word·uniform)로 거부하면 `ScriptTooLarge`, 그 밖의 거부는 컴파일러 결함이므로 `InternalError` 메시지이고 둘 다 그 로그가 함께 남는다. 데이터셋 성분 종류 하나가 65535개를 넘어도 `ScriptTooLarge`다. 요청 `attributes`에 같은 이름이 둘이면 `TypeMismatch` 오류다.
 
 **메시지 `PlumeCompileMessage`**: `{severity: PlumeCompileSeverity, code: PlumeCompileMessageCode, subject: 이름(변수·타입·노드 종류), node: Guid, pin: Name}`. 영어 문구는 `PlumeCompileMessageText(code)`의 틀에 subject를 넣는다(UE 문구를 따른다 — 예 `InvalidReadNamespace` "Variable {Name} is in a namespace that isn't valid for reading"). 같은 (code, node, pin, subject)는 한 번만 남는다. 편집기 현지화(PU17)는 code로 Loc 키를 고른다. code는 `UnsupportedRole`·`UnsupportedTarget`·`OutputNodeMissing`·`GraphCycle`·`DisabledNodeUsed`·`UnsupportedNode`·`UnsupportedType`·`UnsupportedFeature`·`InvalidNodeProperties`·`InvalidPinValue`·`InvalidReadNamespace`·`ConstantTypeMismatch`·`AttributeNotWritten`·`ExternalConstantWrite`·`InvalidWriteNamespace`·`EngineManagedWrite`·`TypeMismatch`·`IncompatiblePinType`·`UnresolvedConversion`·`InvalidComponent`·`UnresolvedNumeric`·`IncompatibleOperandTypes`·`StaticNotResolved`·`StaticSwitchOutOfRange`·`PositionOperand`·`AddPositions`·`SubtractPositions`·`MultiplyAddPositions`·`LerpPositions`·`ClampPositions`·`MinPositions`·`MaxPositions`·`ComparePositions`·`FloatNumericInput`·`IntegerNumericInput`·`ScriptTooLarge`·`InternalError` 37개다. 수준은 code가 정한다(`PlumeCompileMessageSeverity(code)`, PUD57): `StaticSwitchOutOfRange`와 위치 검사 code 아홉(`PositionOperand`부터 `ComparePositions`까지 — 6.12.5절)은 Warning(UE 입력 타입 검사 `InputTypeValidationFunction`·StaticSwitch clamp — 컴파일은 이어진다. 위치·수치 제한 문구는 UE 문구 그대로), 나머지는 Error다. 6.9절의 `Text`·고침 제안은 PU4e에서 이 구조에 더한다.
 
@@ -272,15 +273,15 @@ PU4b는 호출 없는 입자 단계 그래프 하나를 IR로 옮긴다. 크기 
    - 갱신 단계는 데이터셋 입력이다. `attributes`에도 없고 이 스크립트가 앞서 쓰지도 않았으면 `AttributeNotWritten` 오류(어느 스크립트도 쓰지 않는 속성 읽기).
    - `Particles.Initial.`·`Particles.Previous.`는 PU4d, 생성 단계의 `Particles.ID`·`Particles.UniqueID` 값 만들기(영속 ID·`acquire_id`)는 합성(PU4e)이다. 그 전에는 `UnsupportedFeature` 오류.
 6. `DataInstance.Alive`는 속성이 아니라 남김 mask다. 쓰지 않았으면 참. bool이 아닌 타입으로 읽으면 `TypeMismatch` 오류.
-7. 그 밖(예약 아닌 이름공간, `Module.`)은 기본값 입력, 없으면 0이다. `Module.`을 바깥 호출 값으로 바꾸는 것은 PU4c다.
+7. 그 밖(예약 아닌 이름공간, `Module.`)은 기본값 입력, 없으면 0이다. 호출 틀 안의 `Module.`은 별칭을 푼 이름으로 읽고 즉시 상수가 될 수 있다(6.12.7절).
 
-**쓰기 규칙(UE `ParameterMapSet`·`IsWriteAllowedForNamespace`)**: 외부 상수 쓰기는 `ExternalConstantWrite` 오류, 입자 단계의 `System.`·`Emitter.` 쓰기는 `InvalidWriteNamespace` 오류, `Particles.ID`·`Particles.UniqueID`(엔진 관리 속성) 쓰기는 `EngineManagedWrite` 오류, 같은 이름을 다른 타입으로 쓰거나 요청 속성과 다른 타입으로 쓰면 `TypeMismatch` 오류(position ↔ vec3도 오류 — 엄격 모드, 6.11.2절), `DataInstance.Alive`에 bool이 아닌 값을 쓰면 `TypeMismatch` 오류. static 타입 쓰기는 static 값 전파(PU4c)라 PU4b는 `UnsupportedFeature`다.
+**쓰기 규칙(UE `ParameterMapSet`·`IsWriteAllowedForNamespace`)**: 외부 상수 쓰기는 `ExternalConstantWrite` 오류, 입자 단계의 `System.`·`Emitter.` 쓰기는 `InvalidWriteNamespace` 오류, `Particles.ID`·`Particles.UniqueID`(엔진 관리 속성) 쓰기는 `EngineManagedWrite` 오류, 같은 이름을 다른 타입으로 쓰거나 요청 속성과 다른 타입으로 쓰면 `TypeMismatch` 오류(position ↔ vec3도 오류 — 엄격 모드, 6.11.2절), `DataInstance.Alive`에 bool이 아닌 값을 쓰면 `TypeMismatch` 오류. static 타입 쓰기는 static 값 전파(6.12.7절)다.
 
-**출력 커밋(입자 단계)**: `AcquireIndex` mask는 `DataInstance.Alive`의 마지막 값(없으면 참)이다. `particleLayout`의 속성마다 쓴 값을 내고, 쓰지 않았으면 갱신 단계는 입력을 그대로(부분 갱신 — 8.8절), 생성 단계는 기본값(읽기 규칙 5)을 낸다. 생성 단계의 `Particles.ID`·`Particles.UniqueID`는 id 배정(합성 PU4e)이라 그 전에는 `UnsupportedFeature` 오류다. 속성 열은 입력·출력이 같은 layout이다.
+**출력 커밋(입자 단계)**: `AcquireIndex` mask는 `DataInstance.Alive`의 마지막 값(없으면 참)이다. `particleLayout`의 속성마다 쓴 값을 내고, 쓰지 않았으면 갱신 단계는 입력을 그대로(부분 갱신 — 8.8절), 생성 단계는 떨어진 값 기록(앞선 읽기가 정한 값 — 6.12.7절, PUD62), 없으면 기본값(읽기 규칙 5)을 낸다. 생성 단계의 `Particles.ID`·`Particles.UniqueID`는 id 배정(합성 PU4e)이라 그 전에는 `UnsupportedFeature` 오류다. 속성 열은 입력·출력이 같은 layout이다.
 
 **노드 규칙**
 - `Graph.Reroute`: 입력 값.
-- `Plume.Input`: 타입이 `parameterMap`이면 빈 맵(사슬 뿌리). `usage`가 `Parameter`면 그 이름의 읽기 규칙(static이면 static 값), `SystemConstant`면 읽기 규칙 4, `Attribute`면 그 이름의 속성 읽기(UE `GetAttribute`), `TranslatorConstant`·`RapidIterationParameter`는 PU4c(`UnsupportedFeature`).
+- `Plume.Input`: `usage`가 `TranslatorConstant`·`RapidIterationParameter`면 6.12.7절(PU4c2)이다. 그 밖에 타입이 `parameterMap`이면 빈 맵(사슬 뿌리 — 피호출 틀은 6.12.7절). `usage`가 `Parameter`면 그 이름의 읽기 규칙(static이면 static 값), `SystemConstant`면 읽기 규칙 4, `Attribute`면 그 이름의 속성 읽기(UE `GetAttribute`), 피호출 틀의 노출된 `Parameter`는 6.12.7절이다.
 - `Plume.MapGet`: 출력마다 읽기 규칙. k번째 출력의 기본값은 `Source` 밖 k번째 입력(`<이름> Default` 핀 — 6.11.3절 핀 순서)이고, 연결도 저장 값도 없으면 기본값이 없다(규칙 5·7의 다음 근원). static 타입 출력은 static 값이다.
 - `Plume.MapSet`: 입력마다 쓰기(핀 순서).
 - `Plume.Output`: 커밋.
@@ -290,12 +291,13 @@ PU4b는 호출 없는 입자 단계 그래프 하나를 IR로 옮긴다. 크기 
 - `Plume.Convert`: `connections`(입력 핀·성분 → 출력 핀·성분)대로 성분을 옮긴다. 연결 없는 출력 성분은 0이다. float ↔ int 성분 사이는 `f2i`·`i2f`, bool ↔ int는 `i2b`(`a > 0` — UE `VectorIntCompareGT(a, 0)`)·`b2i`(참 1), bool ↔ float는 `b2f`·`f2b`다. 성분 이름(PUD55)은 UE 구조체 속성 이름이다: 벡터·quat·position `X`·`Y`·`Z`·`W`, color `R`·`G`·`B`·`A`, id `Index`·`AcquireTag`, 스칼라 `Value`, 사용자 struct는 스칼라 성분의 이름. 두 성분 이름이 비면(None) 핀 전체를 옮긴다(성분 수가 같아야 한다). 모르는 이름·성분 수가 다른 전체 옮기기·없는 입력 핀은 `InvalidComponent` 오류, 연결 원소를 읽지 못하면 `InvalidNodeProperties` 오류다.
 - `Plume.AutoConvert`: 입력 성분을 출력 타입 성분에 차례로 옮기고 남는 출력 성분은 0이다(성분 형이 다르면 `Convert`와 같은 변환). 입력 타입은 근원 출력 값의 타입, 출력 타입은 `Out`을 받는 첫 입력 핀의 타입이다(그 핀이 `genericNumeric`이면 입력 타입). 입력 연결이 없으면 `UnresolvedConversion` 오류(근원이 이미 결함이면 다시 알리지 않는다).
 - `Plume.Op`: 연산 표 이름으로 낮추기 항목을 찾아 6.12.5절 규칙대로 낮춘다(연산 100개 전부). 표에 없는 이름은 `InvalidNodeProperties` 오류다.
-- 그 밖의 종류(`Call`·`Assignment`·`CustomCode`·`MapFor`·`ReadEvent`·`WriteEvent`·`EmitterRef`·`OutputTag`)는 `UnsupportedNode` 오류다(맡은 세부 단계에서 채운다).
+- `Plume.Call`·`Plume.Assignment`: 6.12.7절.
+- 그 밖의 종류(`CustomCode`·`MapFor`·`ReadEvent`·`WriteEvent`·`EmitterRef`·`OutputTag`)는 `UnsupportedNode` 오류다(맡은 세부 단계에서 채운다).
 
 **static 값**: static 핀의 값은 컴파일 때 정해지는 int32 하나다. 근원은 다음과 같다.
 - 연결 없는 핀 기본값.
 - static `Plume.Input`: `staticValues`에 이름이 있으면 그 값, 없으면 노드 `defaultValue`.
-- static 타입 MapGet 읽기: 같은 규칙. 맵 쓰기 전파는 PU4c다.
+- static 타입 MapGet 읽기: 같은 규칙. 맵 쓰기 전파·호출 핀 전달은 6.12.7절이다.
 - `Graph.Reroute`.
 - `supportsStaticResolution` 연산(UE `StaticVariableResolveFunction` 그대로 — 6.12.5절 접기).
 - 그 밖의 근원은 `StaticNotResolved` 오류다.
@@ -410,3 +412,62 @@ UE는 연산마다 HLSL 식 글(`FNiagaraOpInOutInfo::HlslSnippet`)을 두고, C
 - 요청 오류: 역할·대상·출력 노드 없음·출력 노드가 아닌 노드·역할이 다른 출력 노드, 같은 이름 요청 속성, 요청 속성과 다른 타입 쓰기·읽기, `DataInstance.Alive`에 int 쓰기, 생성 단계 `Particles.ID` 커밋, 지원하지 않는 노드(`CustomCode`), 핀 값 크기 오류, 읽을 수 없는 핀 값 Record(메시지 하나).
 - 조립기 `InputBool`(같은 열 Int 입력과 다른 값, Bool 출력 −1·0), PlumeSchema `ParsePlumeOpDefault`(양성·거부), `ReadBytes`, 통과 쌍(맵 노드·`EmitterRef`·`Call` 첫 맵 쌍·연산은 없음).
 - 엔진 상수 표 51개(UE 순서 전체·이름 겹침 없음·모든 타입 해석)·엔진 타입 둘(실행 상태 `Disabled` 숨김, emitter id 성분 `ID`), 속성 기본값 표 38개 표본, enum 숨김 표지(등록 정의 비교·schema 경우 핀에서 빠짐).
+
+### 6.12.7 호출과 즉시 상수(PU4c)
+
+UE는 부른 그래프를 static 값 조합(permutation)마다 HLSL 함수로 만들고(`RegisterFunctionCall`) HLSL 컴파일러가 인라인한다. Plume은 부른 그래프를 IR 안에 바로 펼친다(PUD61 — VM에는 호출 명령이 없고 IR이 스칼라라 함수 경계의 이득이 없다. 값은 같다). PU4c1은 호출·별칭·static 전파, PU4c2는 즉시 상수·`Plume.Assignment`·번역기 상수다.
+
+**요청 더함**
+- `scripts`(`const PlumeScriptResolver*` — `ResolveScript(AssetId script, Guid version) const → Result<const GraphDocument*>`): 돌려준 문서는 정규 순서이고 요청 등록표의 이름 pool을 쓰며 컴파일 동안 살아 있다. 해석기가 없거나 `NotFound`·그 밖의 실패면 `ScriptNotFound` 오류(호출 노드 자리), `OutOfMemory`는 함수 실패다. 버전 해석(빈 Guid = 노출 버전)은 해석기(자산 쪽) 몫이다.
+- `emitterName`(StringView — UE 이미터 고유 이름): 즉시 상수 이름의 이미터 마디와 `Translator.CallID` 기준이다.
+- `rapidIteration`(bool, 기본 참 — 편집기)과 `rapidIterationValues`(`PlumeCompileConstant{name: StringView, type: PlumeTypeId, value: Span<const uint8>}` 목록 — UE `OverrideModuleConstants`): 참이면 즉시 상수는 uniform, 거짓(쿠킹 `bakeLiveConstants`)이면 이 값으로 굽는다. `value`는 타입 layout 값 byte다(position은 시뮬레이션 공간 float3 12 byte — 자산 매개변수의 double 24 byte(4.11.2절)는 부르는 쪽(편집기·쿠킹)이 double → float로 바꿔 넣고 tile을 빼지 않는다). 크기가 다르면 `InvalidPinValue`다.
+
+**틀(frame)**: 번역 단위다. 틀은 (문서 그래프, 노드 상태 표, 모듈 별칭, 부모 틀·부른 노드, 호출 깊이)다. 단계 틀(요청 그래프) 하나에서 시작하고 `Plume.Call` 노드 하나(틀마다 — 같은 노드도 부른 틀이 다르면 따로)가 호출 틀 하나를 연다. 같은 스크립트를 두 번 부르면 틀 둘이다. 노드 상태·출력 값은 틀마다다. 낮추기 스택은 틀을 건너 하나다(호출 노드가 피호출 출력 노드를 근원처럼 올린다 — 6.12.4절 순회). 노드 상태 수 합이 `PlumeTranslatorMaxNodeStates`(2^20)를 넘으면 `ScriptTooLarge`다(순환 없는 인라인도 지수로 늘 수 있다). 메시지 노드 자리는 그 노드 Guid다(편집기 위치 경로는 PU4e 메시지 구조).
+
+**호출 낮추기(`Plume.Call`)**
+1. 비활성 호출은 낮추지 않는다: 6.12.4절 통과 쌍이 맵만 넘기고 다른 출력을 쓰면 `DisabledNodeUsed`다(UE도 활성 여부를 대상 해석보다 먼저 보고 입력 맵 → 출력 맵, 나머지는 무효). 그래서 비활성 호출의 대상은 해석하지 않는다.
+2. 속성: `function`이 None이 아니면 포트 함수 호출이라 데이터 포트(PU7·PU8)까지 `UnsupportedFeature`다. `script`가 null이거나, `name`이 비었거나 `.`을 품었거나 예약 이름공간 첫 마디(5.2절 표 — `Engine`·`User`·`System`·`Emitter`·`Particles`·`Module`·`Local`·`Output`·`Transient`·`StackContext`·`Constants`·`NPC`·`Array`·`DataInstance` 등)와 같거나, 같은 틀의 다른 `Plume.Call`·`Plume.Assignment`와 같으면(대소문자 무시) `InvalidNodeProperties`(subject 이름)다.
+3. 입력 핀(맵·값) 근원을 모두 확인한다.
+4. 해석기로 문서를 얻는다. 부른 틀 사슬에 같은 문서(해석기가 돌려준 주소 — 빈 버전과 노출 버전이 같은 문서면 같은 키)가 있으면 `CallCycle` 오류다. 주 그래프에서 역할이 모듈·함수·동적 입력인 첫 `Plume.Output`(정규 순서 — UE `FindOutputNode`)이 없으면 `OutputNodeMissing`(호출 노드 자리, subject 호출 이름)이다.
+5. 모듈 별칭 = 부른 틀 별칭 + `.` + `name`(단계 틀이 부르면 `name` — UE `FunctionNameContextStack`을 점으로 잇는다). 호출 깊이 = 부른 틀 깊이 + 1(단계 틀 0).
+6. static 직접 설정 검사(UE `SwitchPinFoundForSetPin`): 들어온 맵 사슬에 `<별칭>.<P>` 쓰기가 있고 P가 호출의 static 입력 핀 이름이면 `StaticSwitchSetDirectly` 오류(subject 쓰기 이름)다.
+7. 피호출 출력 노드를 낮춘 뒤 결과를 옮긴다: 모듈 역할은 출력 노드 `Source` 맵 값을 호출의 parameterMap 출력(`Dest`)에, 함수·동적 입력은 출력 노드 `outputs` 입력 값을 같은 이름 호출 출력에 둔다. 맞는 피호출 출력이 없거나 타입·static 표지가 다르면(모듈 역할인데 맵 아닌 호출 출력도) `CallInterfaceMismatch`(subject 핀 이름)다. UE "duplicated inputs" 오류는 schema가 핀 키 겹침을 막아(6.11.3절) 생기지 않는다.
+
+**피호출 틀 안 규칙**
+- 노출된(`exposed`) `Parameter` usage `Plume.Input`(UE `FNiagaraCompilationNodeFunctionCall` 입력 대응·`GetFunctionParameter`): parameterMap 타입이면 호출의 parameterMap 입력(`Source`) 값이다. 그 밖은 같은 이름 호출 입력 핀이다.
+  - 핀이 없거나 타입·static 표지가 다르면 `CallInterfaceMismatch`다(UE "Function call is stale and needs to be refreshed.").
+  - 핀에 연결이 있으면 그 값이다.
+  - 연결이 없고 Input이 `required`면 호출 핀 저장 값(UE 핀 inline 기본값)이고, 저장 값이 없으면 피호출 기본값이다(PUD65 — UE는 호출 핀을 만들 때 피호출 기본값을 핀에 복사한다).
+  - 연결이 없고 `required`가 아니면 호출 핀 값을 쓰지 않고 피호출 기본값이다(UE `INDEX_NONE` → 지역 기본값).
+  - 피호출 기본값: Input의 `Default` 핀(연결·저장 값), 그다음 `defaultValue`, 없으면 0이다(UE "compile the local default").
+  - 노출 안 된 Input과 다른 usage는 단계 틀과 같다.
+- `Plume.StaticSwitch`(`exposeAsPin` 거짓): 이름이 `inputParameter`이고 타입이 switch 타입(bool·int, enum이면 `enumType`까지 같은 enum)과 같은 static 호출 입력 핀의 static 값이다(UE `EvaluateBranches` — 부른 함수 노드 핀). 핀이 없거나 타입이 다르면 0이다. 그 핀에 static 값이 연결되어도 받는다(PUD66). 단계 틀은 `staticValues`(6.12.4절)다.
+- `Plume.Output`은 커밋하지 않고 틀 결과다(위 7).
+
+**이름 별칭(UE `FNiagaraAliasContext`·`ResolveAliases`)**: 맵 읽기·쓰기 이름(MapGet 출력, MapSet 입력, Assignment 대상)은 맵 이력에 닿기 전에 별칭을 푼다. 이름을 `.`로 마디로 나눠 다음을 차례로 모두 적용한다(마디 비교는 대소문자 무시): (1) 첫 마디가 `StackContext`면 단계 이름공간(입자 단계 `Particles`)으로, (2) 호출 틀 안에서 첫 마디가 `Module`이면 모듈 별칭으로, 아니면 (3) 호출 틀 안에서 마디가 셋 이상이고 둘째가 `Module`이면 그 마디를 모듈 별칭으로(`Particles.Module.X`·`Local.Module.X`·`Output.Module.X`·`Transient.Module.X`) 바꾼다(UE와 다른 점은 PUD67). Assignment 이름(아래)에서는 별칭 다음 마디의 `StackContext`도 단계 이름공간으로 바꾼다(UE `AliasAssignmentInputNamespace`). `Emitter` → 이미터 이름은 시스템 합성(PU4e)이다. 바꾼 이름은 이름 pool에 넣는다(`TryIntern`). 6.12.4절 읽기·쓰기 규칙(이름공간 권한 포함)은 바꾼 이름에 적용한다 — `Module.X`는 `<별칭>.X`(예약 아닌 이름공간)다. 스택의 override MapSet은 호출 앞에서 `<호출 이름>.<입력>`을 쓰고(UE `CreateAliasedModuleParameterHandle`) 모듈 안 `Module.<입력>` 읽기가 별칭으로 그 쓰기를 찾는다.
+
+**static 값 전파**: static 타입 맵 쓰기 값은 static이어야 하고(아니면 `StaticNotResolved`) 사슬에 static으로 남아 읽기 규칙 1이 그대로 준다(모듈 출력 static이 다음 모듈 StaticSwitch를 고른다 — 6.5절). 사슬의 static 읽기가 static 아닌 쓰기를 만나면 `StaticNotResolved`다. 쓰지 않은 static 읽기는 즉시 상수 후보(아래 조건에서 타입 조건만 뺀 것)면 `staticValues`에서 즉시 상수 이름으로 찾고(UE static 변수 즉시 상수 `ERapidIterationParameterMode::StaticVariables` — 스택이 static 모듈 입력을 이 이름으로 정한다. 5.4절의 "static 입력은 즉시 상수가 아니다"는 실행 값 갱신 방식 이야기이고 이름 꼴만 같다), 후보가 아닌 단계 틀 읽기는 `staticValues`의 그 이름(6.12.4절), 그다음 기본값 입력, 없으면 0이다. 호출 틀(깊이 1 이상)의 후보가 아닌 읽기와 깊이 2 이상의 쓰지 않은 static 읽기는 기본값 입력, 없으면 0이다. 호출 static 입력 핀 값은 피호출 `Plume.Input`·StaticSwitch로 그대로 간다 — 중첩 호출의 static 핀을 바깥 모듈 static 입력에 이으면 그 값이 안쪽까지 간다(UE `PropagatedStaticSwitchParameters`와 같은 결과 — PUD66).
+
+**떨어진 값 기록(PUD62)**: 쓰지 않은 맵 읽기가 기본값(6.12.4절 읽기 규칙 5의 생성 단계 기본값·규칙 7)이나 즉시 상수로 정해지면, 그 값을 단계 번역의 암시 쓰기 표(이름 → 값)에 남긴다. 뒤의 같은 이름 읽기는 사슬에 쓰기가 없으면 이 표의 값을 쓴다(UE `ParamMapSetVariablesToChunks`에 기록 — 기본값 핀이 다른 두 MapGet은 처음 값을 같이 쓴다). 표 값과 타입이 다르면 `TypeMismatch`다.
+
+**즉시 상수(PU4c2 — UE `HandleParameterRead`)**: 쓰지 않은 맵 읽기가 다음을 모두 만족하면 즉시 상수다. 별칭 전 이름이 `Module.`이다(UE `IsAliasedModuleParameter`). 호출 깊이가 1 이하다(단계 그래프와 단계 그래프가 바로 부른 모듈·동적 입력·Assignment — UE 입자 단계 `InTopLevelFunctionCall`은 호출 문맥 수 ≤ 1). 읽는 핀의 기본값 핀에 연결이 없다(지금 schema는 기본값 핀 연결을 막는다 — PUO10). 타입이 즉시 상수 타입이다(UE `IsRapidIterationType` — bool·enum·parameterMap·객체·포트가 아니다. static은 위 전파 규칙).
+- 이름: `emitterName`이 있으면 `Constants.<emitterName>.<별칭 뒤 이름>`(UE `CreateRapidIterationConstantName`), 비면 별칭 뒤 이름 그대로다(UE는 이미터 별칭이 없으면 바꾸지 않는다). 깊이 0의 `Module.X`는 `Constants.<이미터>.Module.X`다(UE와 같다). 이름 안 `Emitter.` 마디의 이미터 이름 치환은 PU4e다.
+- `rapidIteration` 참: 그 이름의 uniform이다(외부 상수와 같은 표 — 같은 이름은 하나, 타입이 다르면 `TypeMismatch`). `uniforms` 항목 `defaultValue`는 처음 읽은 곳의 기본값 byte(기본값 핀 저장 값, 없으면 타입 0)다 — 편집기가 매개변수 저장소에 값이 없을 때 처음 채운다.
+- 거짓: `rapidIterationValues`에서 이름과 타입이 같은 항목의 값 상수, 없으면(이름만 같고 타입이 달라도 — UE `Find(Var)`는 이름·타입을 함께 본다) 기본값 핀 저장 값, 없으면 타입 0 상수다(UE "Likely added since this system was last compiled").
+- 기본값 모드(UE 스크립트 변수 `DefaultMode`의 Binding·FailIfPreviouslyNotSet·Custom)는 스크립트 변수 메타데이터와 함께 더한다(PUO10).
+
+**`Plume.Input` usage(PU4c2)**: usage가 parameterMap 판정보다 먼저다(6.12.4절 `Plume.Input` 규칙).
+- `RapidIterationParameter`(UE `GetRapidIterationParameter`): 호출 틀 안이면 `RapidIterationFunctionParameter` 오류다(UE `GetFunctionParameter`는 함수 문맥 안이면 늘 참). 즉시 상수 타입이 아니면 `RapidIterationType` 오류다. 단계 틀에서는 Input 이름 그대로(별칭·`Constants.` 없음)의 즉시 상수다: `rapidIteration` 참이면 그 이름 uniform(기본값 `defaultValue`), 거짓이면 `rapidIterationValues`의 그 이름·타입, 없으면 `defaultValue`, 없으면 0이다.
+- `TranslatorConstant`: `Translator.CallID`(int)는 읽을 때마다 `기준 + n`(n은 번역마다 0부터 낮추는 순서 — UE `GetUniqueCallerID`, uint32 감김 뒤 int32 bit) 상수이고 기준은 `FNV-1a 32(emitterName UTF-8) + 역할 번호 × 1024`다(PUD63). `Begin Defaults`(parameterMap — UE 기본값 핀 사슬 뿌리)는 기본값 핀 연결과 함께 PUO10이라 그 전에는 `UnsupportedFeature`다. 다른 이름도 `UnsupportedFeature`다.
+
+**`Plume.Assignment`(PU4c2 — UE `UNiagaraNodeAssignment` 생성 그래프)**: `name`의 모듈 호출처럼 이름 검사(호출 낮추기 2)·별칭·깊이·static 직접 설정 검사를 한다(피호출 문서 없이 번역기가 바로 낮춘다 — 틀을 열지 않고 별칭·깊이만 하나 늘린다). `defaults`는 `PlumeAssignmentDefault{value: Array<uint8>, binding: Name}` 배열이다(PUD64). 대상 i마다(핀 순서) 값은 대상 핀에 연결이 있으면 그 값, 아니면 맵 읽기 `Module.<대상>`(별칭 `<name>.<대상>` — override 쓰기, 즉시 상수, 기본값 순)이다. 기본값은 `defaults[i]`다: `binding`이 None이면 `value`(타입 layout 값 byte — 비면 0), 아니면 들어온 맵에서 `binding` 읽기다(UE 엔진 상수 기본값 — 기본값 핀이 연결되므로 즉시 상수가 아니다). `binding`은 엔진 상수 표(`PlumeEngineConstants`)에 같은 타입으로 있어야 하고 `value`와 함께 있으면 안 된다. 그 뒤 대상 이름(별칭 규칙 적용)에 쓰기 규칙으로 쓴다. 대상 핀 저장 값은 쓰지 않는다(PUD64). `defaults` 수가 `targets`와 다르거나 binding 규칙을 어기면 `InvalidNodeProperties`다.
+
+**메시지 code 더함(모두 Error)**: `ScriptNotFound`(UE "Function call missing FunctionScript and invalid signature" 뒤에 호출 이름 " ({Name})"을 붙인다 — 어느 호출인지 보이게), `CallCycle`("Function call {Name} calls a script that is already being called"), `CallInterfaceMismatch`(UE "Function call is stale and needs to be refreshed."), `StaticSwitchSetDirectly`(UE "A switch node pin exists but is being set directly using Set node! Please use the stack UI to resolve the conflict. Output Pin: {Name}"), PU4c2의 `RapidIterationType`·`RapidIterationFunctionParameter`(UE 문구). 37개 → 43개다.
+
+**캐시 키(6.8절)**: 부른 스크립트마다 (AssetId, 버전, 문서 의미 해시), `emitterName`, `rapidIteration` 표지, 굽기면 `rapidIterationValues`를 더한다(PU4e).
+
+### 6.12.8 PU4c 시험
+
+- PU4c1 양성·golden: 시험 해석기(문서 표). 모듈 호출 golden(`Particles.Velocity += Module.Accel × Engine.DeltaTime`, override MapSet이 `<이름>.Accel`을 씀 — 실행 값과 IR 글), 모듈 안에서 처음 쓴 `Particles.` 속성이 모으기 번역에 잡혀 layout에 듦, 같은 모듈 두 번(이름이 달라 override가 따로), 함수 호출(연결 핀·연결 없는 required 핀의 저장 값·저장 값 없는 required 핀은 피호출 기본값·optional 핀은 저장 값을 무시하고 피호출 Default 핀·`defaultValue`·출력 이름 대응), 동적 입력(override 핀에 연결), 모듈 안 함수 호출의 중첩 별칭(`A.B.X`), `Local.Module.`·`Output.Module.`·`Particles.Module.`·`StackContext.` 별칭, 대소문자 다른 `module.`, 단계 틀 `Module.X`는 기본값, static 전파(모듈 출력 static → 다음 모듈 StaticSwitch), 호출 static 핀(저장 값·static 연결·바깥 static 입력에서 중첩 호출까지) → 피호출 StaticSwitch·static Input, 피호출 StaticSwitch의 타입 다른 핀은 0, 깊이 2 static 읽기는 기본값, 비활성 호출 맵 통과(대상이 해석 불가여도 무메시지), 떨어진 값 기록(기본값 핀이 다른 두 MapGet이 처음 값), 같은 입력 같은 byte.
+- PU4c1 음성: 해석기 없음·못 찾음·해석기 `OutOfMemory`(함수 실패)·자기 호출·상호 재귀(A → B → A)·노드 상태 상한 `ScriptTooLarge`·출력 노드 없음·피호출 역할이 호출 꼴과 다름(모듈 노드가 함수 출력)·핀 없는 노출 입력·입력과 출력 타입 불일치·static 직접 설정·포트 함수·이름(빈 값·`.` 포함·예약 이름공간·같은 틀 겹침)·static 쓰기에 static 아닌 값·static 읽기가 static 아닌 쓰기를 만남·호출 static 핀에 static 아닌 연결.
+- PU4c2: 즉시 상수 uniform(이름 `Constants.<이미터>.<모듈>.<입력>`·기본값 byte·IR 글 golden) — 한 컴파일 결과를 uniform 값 둘로 실행해 다른 결과(재컴파일 없음), 같은 이름 두 번 읽기는 uniform 하나·다른 타입은 `TypeMismatch`, 빈 `emitterName` 이름 꼴, 깊이 0 `Module.X`, 굽기(값·이름만 같고 타입 다름은 기본값·크기 다름 `InvalidPinValue`·기본값·0), 깊이 2 입력·bool·enum 입력은 즉시 상수가 아님, 최상위 static 입력은 `staticValues`의 즉시 상수 이름, Input usage `RapidIterationParameter`(단계 틀 양성 uniform·굽기, 호출 틀 오류, 타입 오류), `Translator.CallID`(기준과 +1, 이미터 이름이 다르면 기준이 다름), `Begin Defaults`·모르는 번역기 상수 `UnsupportedFeature`, Assignment(즉시 상수 이름 `Constants.<이미터>.<name>.<대상>`·override·연결·엔진 상수 binding·`StackContext.` 대상·bool 대상·`defaults` 수 불일치·binding 규칙 위반).

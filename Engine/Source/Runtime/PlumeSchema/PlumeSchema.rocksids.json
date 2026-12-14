@@ -10,6 +10,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeAssignmentNodeProperties::name",
+      "id": "f04fce69e38841c78d3badbd72894867",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeAssignmentNodeProperties::targets",
       "id": "6e3337f826f441fa99c5c360e8c64464",
       "aliases": [],
@@ -33,6 +40,13 @@
       "kind": "field",
       "name": "rocks::PlumeCallNodeProperties::inputs",
       "id": "583a91f0b7774e7cb2d5606d6af6bba0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCallNodeProperties::name",
+      "id": "f77774e48af54acf85688c7f2516d02d",
       "aliases": [],
       "retired": false
     },
