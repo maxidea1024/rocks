@@ -153,8 +153,16 @@ TEST(BtDecoratorConeCheck_KeepInCone) {
         scene, board, 2, [&](BtDecoratorKeepInCone& data) noexcept {
             data.observed.selectedKeyName = scene.N("Target");
         });
+    // 방향 key 이름이 있는데 풀리지 않으면 origin 회전으로 대신하지 않고 거짓이다(UE).
+    auto lost = DecoratedTree<BtDecoratorConeCheck>(
+        scene, board, 3, [&](BtDecoratorConeCheck& data) noexcept {
+            data.coneOrigin.selectedKeyName = scene.N(BlackboardData::SelfKeyName);
+            data.coneDirection.selectedKeyName = scene.N("MissingDirection");
+            data.observed.selectedKeyName = scene.N("Goal");
+        });
     REQUIRE(cone);
     REQUIRE(keep);
+    REQUIRE(lost);
     scene.control.For("Yes").result = BtNodeResult::InProgress;
     scene.control.For("No").result = BtNodeResult::InProgress;
     CHECK(DescriptionIs(*cone.Value(), "Check",
@@ -193,6 +201,15 @@ TEST(BtDecoratorConeCheck_KeepInCone) {
     // Self 중단은 Failed로 이어져 selector가 다음 자식으로 간다(UE RequestExecution(decorator)).
     REQUIRE(fixture.RunUntil([&]() noexcept { return Ran(scene, "No") == 1; }, MoveStartFrames));
     ExpectTrace(scene.events, ExecuteBit | AbortBit, "Yes! Yesx No!", __LINE__);
+    StopBrain(world, keepBrain);
+
+    scene.events.Clear();
+    const MoveAgent blind = SpawnMoveAgent(world, start);
+    const ObjectHandle blindBrain =
+        RunMoveTree(world, blind, lost.Value(), FillGoal(start + Vec3d(SpatialAhead, 0.0, 0.0)));
+    REQUIRE(!blindBrain.IsNull());
+    REQUIRE(fixture.RunUntil([&]() noexcept { return Ran(scene, "No") == 1; }, MoveStartFrames));
+    CHECK(Ran(scene, "Yes") == 0);
 }
 
 // 8.13절: DoesPathExist — 세 질의 방식의 있음·없음, filter, controller 없으면 거짓.
@@ -250,6 +267,22 @@ TEST(BtDecoratorDoesPathExist) {
     // raycast는 2D라 높이가 아니라 navmesh 밖 XY로 막힌다.
     expect(raycast.Value(), Vec3d(MoveFloorHalf + SpatialAhead, MoveLineY, 0.0), "No");
     expect(filtered.Value(), reachable, "No");
+
+    // filter 대상이 없으면 navmesh 기본 filter다(controller 기본 filter는 MoveTo 계열만 — UE).
+    {
+        scene.events.Clear();
+        const MoveAgent agent = SpawnMoveAgent(world, start);
+        SystemAllocator filterAllocator;
+        NavQueryFilter blockAll(filterAllocator);
+        blockAll.excludeFlags = NavAllPolyFlags;
+        REQUIRE(world.With<AiController>(agent.ai, [&](AiController& ai) noexcept {
+            return ai.SetDefaultNavigationFilter(&blockAll);
+        }));
+        const ObjectHandle brain = RunMoveTree(world, agent, regular.Value(), FillGoal(reachable));
+        REQUIRE(!brain.IsNull());
+        CHECK(fixture.RunUntil([&]() noexcept { return Ran(scene, "Yes") == 1; }, MoveStartFrames));
+        StopBrain(world, brain);
+    }
 
     // controller가 없으면 거짓이다.
     scene.events.Clear();
