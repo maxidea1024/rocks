@@ -301,6 +301,8 @@ public abstract class TestsModule : ModuleRules
         // The Plume VM tests measure the transcendental functions against the double reference (Docs/Design/Plume/07-PlumeVm.ko.md section 7.13)
         // and run the parallel chunk path on a worker scheduler (section 7.14).
         ["PlumeVm"] = ["DeterministicMath", "Task"],
+        // The Plume asset tests write and read editor packages with the asset test rig (Docs/Design/Plume/04-AssetModel.ko.md section 4.11.5).
+        ["Plume"] = ["AssetTestFixtures", "ContentHashing"],
         ["ShaderCompiler"] = ["DeterministicMath", "RenderBase", "ShaderParameterTestFixtures"],
         ["SparksCompiler"] = ["Config", "HostConfig", "MetaSchema", "ModuleLoader", "ObjectRuntime", "ReflectionText"],
         // The literal dictionary export tests build a settings context with the config test support and read the written file back with the

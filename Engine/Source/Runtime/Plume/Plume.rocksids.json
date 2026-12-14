@@ -1,0 +1,1398 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::AnalyticEmitterTemplate::allowedModules",
+      "id": "238b1d52efa94b0aafb9871927767fe0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeAssetVersion::id",
+      "id": "5a802ccfd76946e1970876f5e1847bcc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeAssetVersion::major",
+      "id": "9597ad4e57384d9598286bc0b2ba9037",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeAssetVersion::minor",
+      "id": "c322a0b584e14be090ad723b635f5c3e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeAssetVersion::visibleInVersionSelector",
+      "id": "79766c1ea748453f9337da8b31ee3290",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeChannel::enforceTickGroupReadWriteOrder",
+      "id": "b54b82b964734739857f7aa50321dc17",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeChannel::keepPreviousFrameData",
+      "id": "d46e8ab803a04ca2aa6d9ccb48074bdb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeChannel::maxElementsPerFrame",
+      "id": "aae3a02208424cb4bf786cdf96fb33bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeChannel::variables",
+      "id": "53abcc06d1f849c4ac0451afd6805ceb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeChannel::visibility",
+      "id": "a2a3703d061c403b9c09feeca109f48e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeChannelVariable::name",
+      "id": "08f16471eb16410d8119e4f57469bdd8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeChannelVariable::type",
+      "id": "1da0050b13ca4603999f2cb3d9fc372e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCookOptions::bakeLiveConstants",
+      "id": "2d300f2479f2471db34c2bd497337e9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCookOptions::bakeLiveConstantsOnCook",
+      "id": "8f364c2c380f405fa132166c36a98538",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCookOptions::compressAttributes",
+      "id": "e1d5c74f5c024b68bec86e3e8ccd5e59",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCookOptions::disableDebugSwitches",
+      "id": "abab33f6efcb4b28895e8963ddd73784",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCookOptions::disableDebugSwitchesOnCook",
+      "id": "a5723c3643e3488b8e270a74647e0ceb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCookOptions::ignoreParticleReadsForTrim",
+      "id": "933da4b521ef4bbba5c35d4158a3ada6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCookOptions::trimAttributes",
+      "id": "935539c79690496487a215ad65fe4b18",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCookOptions::trimAttributesOnCook",
+      "id": "d6f3583426bb44e8acbc46e74d2ce22a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitter::category",
+      "id": "e59610d8dd764f21a1c031e56a3d8e6d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitter::description",
+      "id": "5814c263762d415aabd04c015bc6919d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitter::exposedVersion",
+      "id": "e682338a09ae43adba33182f5720481a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitter::keywords",
+      "id": "2c26fcbf0ca44d9f9b5543a217b2367b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitter::libraryVisibility",
+      "id": "7e19874619e74c8196118328c6783186",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitter::versioningEnabled",
+      "id": "41b6fddddfb54a4d82d9012007c01d98",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitter::versions",
+      "id": "6141a1cf4d5e482892ac779c208b5722",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterSlot::emitter",
+      "id": "f014aaf996a543a0b92f0ec7aa947b19",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterSlot::emitterVersion",
+      "id": "c53f3240388347ab8487033906f5c65f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterSlot::enabled",
+      "id": "cf406fb3c2ec462ab69f91cb6ed9d772",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterSlot::id",
+      "id": "81ef4a21d11d401a8cd1915607ad3d55",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterSlot::isolated",
+      "id": "0b9fb5b396cb4fc08f962854b61f7330",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterSlot::mode",
+      "id": "2aacd2b9015141e58978e3f0bdeff3a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterSlot::name",
+      "id": "293877d9541b4911be099f11f3b923f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::allocation",
+      "id": "df2f64210b484a0c8c1153573d5caa21",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::attributesToPreserve",
+      "id": "094d89776c814037b3e6a0cc3f7cb268",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::boundsMode",
+      "id": "fa50711a3d6d4c869dc85fa425f55ef5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::changeNote",
+      "id": "4ef4cc6480034eca83eaab231aa9c1b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::deprecated",
+      "id": "3aaa2add73b547bfa5acf163a08dab30",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::deprecationNote",
+      "id": "d1d0fc47d4034723ac08dd34ca9cff1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::determinism",
+      "id": "f3132c441b504875a5880d638436611f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::emitterDependencies",
+      "id": "3841caedaf284440a743fa9681a3e087",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::emitterSpawn",
+      "id": "2fb1ec809f2d43aca524d5ca243e8c3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::emitterUpdate",
+      "id": "caa49b6b8fef48aa916cdffdaca6ed1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::fixedBounds",
+      "id": "5c9346c1c9924b5a81efdbc538264868",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::graph",
+      "id": "51cbae2d31404528b610818c2c2efd04",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::graphLayout",
+      "id": "e71cc0f4cdad407cb2157b2271cd5df2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::inlineScripts",
+      "id": "96fc5342be454eaab343ac1b863601f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::interpolatedSpawn",
+      "id": "e4980daffe3841f386b56691bf034f32",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::localSpace",
+      "id": "6b96423e808b41e7af6952eb7140cbc5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::maxGpuSpawnPerFrame",
+      "id": "6c219fac71de409589b7eeaa2cef9156",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::parent",
+      "id": "a4886397077941c082ec72a8370624fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::parentAtLastMerge",
+      "id": "b4a09a8ffdd5412eadcbf3b399338c74",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::parentVersion",
+      "id": "0eee547cedc246ed8c1de7832ce5da7d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::particleSpawn",
+      "id": "a251fddc40c545e5bef20ebf7ebaa6ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::particleUpdate",
+      "id": "e5a88ed577ac4901af01f802cc7c63bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::persistentIds",
+      "id": "a2fd727d24bb4cbfa58742474c9c32c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::preAllocationCount",
+      "id": "c95073189fe14f2bb20ad22bbb167a96",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::randomSeed",
+      "id": "3a092fd55bab470ca3774f59dfde2acd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::renderers",
+      "id": "ae3d8fdc59fd4b6abe6fdcc7657a4be9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::simTarget",
+      "id": "8ddff55eb673463891841c1639ac2dd5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::summaryView",
+      "id": "bc970c8124ba4c6187e7b2f27f892b3a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::upgradeHook",
+      "id": "e52a29638bc445dbbedecd1f4b419a0d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::version",
+      "id": "90802fe170f0460da5802dbafd27f86c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeInputRename::from",
+      "id": "4f83122613f540f8a39541f734f2b1a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeInputRename::to",
+      "id": "d13d4f93a7f1458095776cf3fc6d62af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeLibraryParameter::defaultValue",
+      "id": "828d36072c0a4aa7b40cac48b51313d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeLibraryParameter::description",
+      "id": "8230e917d4d8434c927ba26e13257588",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeLibraryParameter::id",
+      "id": "214393c4940148b283ea4bd5077f9cdc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeLibraryParameter::name",
+      "id": "b8c7790afbce4c11a4afdac6c3b15b72",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeLibraryParameter::type",
+      "id": "8425481998e346c690af55e5f3549ac3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeModuleDependency::description",
+      "id": "bc0b309e74ea48eaab2453055803abef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeModuleDependency::evaluateUsageMask",
+      "id": "4f6c72543bcf4cfa83d3707111f8ee1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeModuleDependency::id",
+      "id": "08071bc202ca47e0a6590935dcbd2e9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeModuleDependency::requiredVersion",
+      "id": "a962fc7e26c14982b128fcf821643200",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeModuleDependency::scriptConstraint",
+      "id": "7e5b460ca9d9435092dd346588f31655",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeModuleDependency::type",
+      "id": "38735e8878644f73b9942131f2dbced3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeParameterCollection::collectionNamespace",
+      "id": "d04457d9078b4a789dc079f95bfd6a91",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeParameterCollection::defaultInstance",
+      "id": "c1fe7e0fe4ee46a1aa74b2e2c5d2a26d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeParameterCollection::parameterObjects",
+      "id": "ffcbdeb3ae354e8391f285de14037e8a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeParameterCollection::parameters",
+      "id": "716fa693fa9e4089b1ad42b3d0a6abe6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeParameterCollection::sourceMaterialCollection",
+      "id": "9befda6c521647428febde35813fc3db",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeParameterCollectionInstance::collection",
+      "id": "3686380b031e48368cc454ddbc35a478",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeParameterCollectionInstance::overrideObjects",
+      "id": "a6e466d1fd9442e2b975cceb739e05bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeParameterCollectionInstance::overrides",
+      "id": "0bb760903e8d46bc9b994b61c5495537",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeParameterLibrary::menuSortOrder",
+      "id": "b8c8fb5fa6dd4a40a8c780083d1d5a8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeParameterLibrary::parameters",
+      "id": "13273755bc824493bb7feb5f9ee502b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeParameterLibrary::promoteToTopInAddMenus",
+      "id": "13982c7a766e4129aa9f960096136b81",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRecording::attributeCaptureMode",
+      "id": "cf72ef298710453e8949783ea878cc57",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRecording::explicitAttributes",
+      "id": "80e9ddb4c78f4efbb5b5959a93003b93",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRecording::frameCount",
+      "id": "7b5bccfd52994abba8641cd1bb88750c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRecording::frameInterval",
+      "id": "3456cdc2c7c44815a9005c4d2da26e06",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRecording::frames",
+      "id": "cf4a370d43864240a7c0aa94eaf7ff86",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRecording::layoutHash",
+      "id": "8af509be341b4c1d9658e26071154c01",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRecording::startTime",
+      "id": "265daaeb75cc4750bcb716e0225c3cec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRenderOverrides::castShadow",
+      "id": "c5ab46a75c344667a79316452bd66222",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRenderOverrides::customDepthStencilValue",
+      "id": "31cc4fc75ee74b8698b94707c4a6077e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRenderOverrides::customDepthStencilWriteMask",
+      "id": "620cd54990504cb586bd2643709e9418",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRenderOverrides::receivesDecals",
+      "id": "57c9c39d9e02442bbe7eae80cd4c3f9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRenderOverrides::renderCustomDepth",
+      "id": "9d7698f26c6a4d3484484e5ea1c7e574",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRenderOverrides::translucencySortDistanceOffset",
+      "id": "584fd18f82374d3fb8c53f0855b30b9d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRenderOverrides::translucencySortPriority",
+      "id": "227ea5a1c359401a93d8dadfe13c2659",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRendererProperties::enabled",
+      "id": "b52918915c4a4e888b1530e3b106db9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScaleProfile::allowCullingForLocalPlayers",
+      "id": "e82a05bd131346fe8dd1fb217e82f25c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScaleProfile::cullReaction",
+      "id": "4924656cf6534c719856e26650012bb4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScaleProfile::significance",
+      "id": "f741cdfe05cf468083962ec8977e3fa4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScaleProfile::updateFrequency",
+      "id": "d489294839e640d1a54c099d94ef1df5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScript::exposedVersion",
+      "id": "7fd877aa47184dab89097d413103691f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScript::role",
+      "id": "4b6a11eb1cd34136bf294b8efcddc65c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScript::versioningEnabled",
+      "id": "004f95e8c9ef4e41986bdafc022d35f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScript::versions",
+      "id": "2e50c9b5abbf456aa0803ef6488d14d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScriptVersion::category",
+      "id": "3ee7e2a6d9a2424cb7c86140a6883b58",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScriptVersion::changeNote",
+      "id": "e28c665d15614cd5a2b99ff1e6784937",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScriptVersion::conversionUtility",
+      "id": "d5462012b2b949a5b68cc0df51ae0429",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScriptVersion::deprecated",
+      "id": "cb7a2c7a362847bfb04658bf524ddc1a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScriptVersion::deprecationRecommendation",
+      "id": "d539c9535e0a451aba872250591832ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScriptVersion::description",
+      "id": "ed47a9e645a94cf4bb686211c75fd290",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScriptVersion::graph",
+      "id": "14f77c2e184d441491167816cdd5a3b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScriptVersion::graphLayout",
+      "id": "9c04e889640f44f89d61f08a5f45d441",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScriptVersion::inlineFormat",
+      "id": "7078013ba801484a8793925d6e7ef377",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScriptVersion::inputRenames",
+      "id": "efe41a1c1cb74a1db425ccd594cf0a6d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScriptVersion::keywords",
+      "id": "63dc04fceb6441b982690a0ba01d4e36",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScriptVersion::libraryVisibility",
+      "id": "63615af3f52f41bcb0a8b3477df2f0af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScriptVersion::moduleDependencies",
+      "id": "ec00cfaeccc04bf5a89058c355fd0c95",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScriptVersion::moduleUsageMask",
+      "id": "5e120790f5434a368ec905b6c364cf30",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScriptVersion::numericOutputTypeSelection",
+      "id": "f253c900337d44f2b75198666e0458ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScriptVersion::providedDependencies",
+      "id": "113b09d7e1ce478aa7d6cc32dd59e79c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScriptVersion::version",
+      "id": "f29e931b17bb410b80ddb03a4c6c70b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeStoredParameter::name",
+      "id": "3616e4d2f8f745428763dd4ebc93f85d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeStoredParameter::type",
+      "id": "6ce8b729a0b74ece98feb7fa120bffce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeStoredParameter::value",
+      "id": "4d5adb5875204a96a2efebaffc5050c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSystem::compiled",
+      "id": "3b3ac407e2814eedab5eb9e038d1da05",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSystem::cookOptions",
+      "id": "3f7dd04591ff4818ab5e453c6b14256f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSystem::determinism",
+      "id": "b99277641ce44a6c8b638aa05d338d4e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSystem::emitters",
+      "id": "fea26a9bf4d74c3f9cad1ce4e6c158ee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSystem::fixedBounds",
+      "id": "a1a3466bd02445d7b367ce1794c11b8e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSystem::fixedTick",
+      "id": "f7498f80d8a049d2ab7fedd619bd74e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSystem::initialStreamingBounds",
+      "id": "7aa0d446d4674b9ab12dc02e49c35d40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSystem::inlineScripts",
+      "id": "1b32e6a641024cbcbbf6bd9d087be684",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSystem::libraryVisibility",
+      "id": "86453e71c97740d3b80984d9d93a8d68",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSystem::lwcTileUpdateMode",
+      "id": "4d49e9f8b2de4feea8740998fca5c9ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSystem::maxPoolSize",
+      "id": "878181b427024914ac07e47a29aab990",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSystem::randomSeed",
+      "id": "818ef393deed42a490bd10f1c1cf824d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSystem::renderOverrides",
+      "id": "c9629b132bf54db899e5a547e685d80c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSystem::requireCurrentFrameData",
+      "id": "fba26071e6a8448f8b895c3dfa84c11d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSystem::scaleProfile",
+      "id": "e6b758409b914d8fa4d79e0518bf32de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSystem::supportLargeWorld",
+      "id": "4379753a857c46509f5343891180074f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSystem::systemSpawn",
+      "id": "7f8dd27f1b454277bf6d6284bfa5182f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSystem::systemUpdate",
+      "id": "16f1ed1deeb04ed294669d4bfb9069ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSystem::userParameterObjects",
+      "id": "4608eeb4c3b544de888a308769c3bed8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSystem::userParameters",
+      "id": "07c182bc35b4460eafaf4eca3862bf06",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSystem::warmup",
+      "id": "31b512bcf84b400d9abdf79752379fc8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeValidationRule::enabled",
+      "id": "7027c85e2c574397994533c10bb3327e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeValidationRuleSet::rules",
+      "id": "3f25ac93a9714129b6e7e3efc829db47",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeWarmup::tickCount",
+      "id": "a8af7931bd6d42c6a66021f4677c0eb5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeWarmup::tickDelta",
+      "id": "18fb475ec6be4d1abe6a3286189628ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeWarmup::time",
+      "id": "d0f118a3d5954fbaa2cb894c5157a8a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnalyticEmitterTemplate",
+      "id": "b06b2c5749a048f9a2d4a5b3e2890c72",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ParticleAllocationMode",
+      "id": "ffc2d36983cc4db9aacc208652589788",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeAssetVersion",
+      "id": "2a7e3607ca43404899c4f4bd44f88979",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeBoundsMode",
+      "id": "85406a09bbc64c5ba8f9ee8239d4a12c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeChannel",
+      "id": "9b6195e665d74a7abebb19a6f108a590",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeChannelVariable",
+      "id": "e2cb7594b3824da289b5111b8f675d57",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeCookOptions",
+      "id": "d992b99a09bf410cae66247f0816ae53",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeCullReaction",
+      "id": "688692b2ab7e424d8432c48ffb27c096",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeEmitter",
+      "id": "2ee268beeff9435dab4718c1b0cdb93a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeEmitterMode",
+      "id": "fb70d576729040ddb9e935a0535307a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeEmitterSlot",
+      "id": "e67e55f10f1341848cd7a6173205db68",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeEmitterVersion",
+      "id": "8d52b454a2ce40b4bce5e44eb25ccb0f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeInputRename",
+      "id": "38e7c8d38e0f48f19060666492903b47",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeInterpolatedSpawnMode",
+      "id": "431ba59a47c44965a52287c28a1690bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeLibraryParameter",
+      "id": "ff233fd1e1f04bfa9711a530d0a84dd0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeLibraryVisibility",
+      "id": "f5e595d3c8874952ae665e0a5c72b031",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeLwcTileUpdateMode",
+      "id": "79340c48a9ea496c979eeafacb0f4ff4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeModuleDependency",
+      "id": "e08010a5d0974ccba0637bc69732dbdd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeModuleDependencyConstraint",
+      "id": "778e1229550b4f06b89696eaa5eae596",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeModuleDependencyType",
+      "id": "bb0ce821b4c64df8815250bdec898b61",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeModuleDependencyUsage",
+      "id": "f8b5b7b5c7ff402d8ef129e3681649ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeNumericOutputTypeSelection",
+      "id": "1cecf82d62c4450c80d099a42ce00f25",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeParameterCollection",
+      "id": "3abac25843664405a75f0433bea97712",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeParameterCollectionInstance",
+      "id": "4442a72a55364592ae71f965d64d8337",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeParameterLibrary",
+      "id": "5a18ca5eb8dc4f2e8dfd32d05d6a5c37",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeRecording",
+      "id": "60fdf24fa5d841fe87869bf715e59a0a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeRecordingCaptureMode",
+      "id": "962e9694aefa406abe80af68bf67837b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeRenderOverrides",
+      "id": "e4e1157fda3d4f34bcc86e0b4da0c95d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeRendererProperties",
+      "id": "c82569637afc4c198b83ca3b76886409",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeScaleProfile",
+      "id": "9447d0128b3f4eca97048179c32de316",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeScaleUpdateFrequency",
+      "id": "90d3541a8a0f41b292c22aeeb3f2c4c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeScript",
+      "id": "7561fa56e0044f0a9420dd0d8fb988b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeScriptRole",
+      "id": "fe194de668b0401bb0d68cbd6364a4b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeScriptVersion",
+      "id": "8872ca533e3e4d2d8ae67c8a123c3c7c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeSignificance",
+      "id": "2f395bf50c5d488292e231022aad22b9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeSimTarget",
+      "id": "641462b3bd4941c48c54e59b195cf789",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeStencilWriteMask",
+      "id": "0f14ca886d4c48c5949b7f11ec53de75",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeStoredParameter",
+      "id": "17fe5640e8d948269e864f7ec2aba3d5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeSystem",
+      "id": "12ab3604d6104de7a61660dc8823254e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeValidationRule",
+      "id": "f9bf3f10e7724dd7802b1c66accd91df",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeValidationRuleSet",
+      "id": "40869fa9b96d420ea06ff89f67836fbf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeWarmup",
+      "id": "1cd98edaaec246eb9aadc7b15174b986",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

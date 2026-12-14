@@ -52,3 +52,4 @@
 | PUD46 | VM 출력 압축은 항상 행 순서: 순차면 누적 위치에 바로, 병렬이면 chunk 시작 위치에 쓰고 chunk 순서로 당김 | 개선 | 7.14절 — 병렬 여부·chunk 크기와 무관한 출력 | UE 원자 덧셈 — 실행 순서에 따라 행 순서가 달라짐 |
 | PUD47 | `random`은 (seed, 행 번호, 명령 위치)의 정수 해시(CPU·GPU 같은 식) | 개선 | 7.13절 — 분할·폭·장치와 무관한 재현 | UE xorwow(시각 시드) — 재현 불가 |
 | PUD48 | VM 초월 함수·반올림 함수는 lane 공통 template 하나(기본 연산만), CRT·SVML 금지 → 결과 bit가 폭·아키텍처 무관(PUO2 닫음) | 개선 | 7.13절 — `-ffp-contract=off`와 함께 x64·Arm64 bitwise | 플랫폼 수학 라이브러리 — 장치마다 bit가 다름 |
+| PUD49 | 버전 데이터(`PlumeEmitterVersion`·`PlumeScriptVersion`)는 자산 안의 하위 객체(`ObjectRefArray`)이고, 시스템 안 이미터 복사본도 시스템 패키지의 하위 객체 | 같음(표현만 다름) | 4.11.3절 — 버전 데이터가 스크립트·렌더러 객체를 소유하므로 Rocks Registry의 소유·참조 규칙(StructRefArray·InstancedStruct는 강한 참조를 못 담거나 소유를 못 함)에 맞는 표현이 객체다 | UE처럼 버전 struct 배열 — Rocks에서는 struct 안 객체 소유를 표현할 수 없음 |
