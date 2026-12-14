@@ -298,7 +298,7 @@ Tryout 복제(같은 함수)는 배치 고치기 입력 없이 부른다. 꺼내
    - **의존.** NestedInstance의 `prefab`은 `placement.prefab`과 같은 배치 원소 본문의 Soft 값이라 저장 의존 분류가 레벨 Hard 의존으로 넣는다(N4 payload 걷기가 아니다 — 그것은 values·keys·추가 record만 본다).
    - **복제.** 레벨 복제 다시 매기기(`PrefabPlacementRemap`)는 이미 집합의 NestedInstance를 층 접두 `[G]`로 걷는다(prefab 복제와 같은 걷기). 레벨 배치에도 그대로 쓴다.
 2. **층 원형 구성.** `MakePrefabLayeredArchetype`이 Cooked 구성도 받는다. 기준과 층이 모두 같은 구성이어야 하고(평범한 원형), 그 구성으로 해석한다. 섞이면 계약 위반 `InvalidArgument`다.
-3. **층 원형이 lease를 쥔다.** `MakePrefabLayeredArchetype`에 `Array<AssetLease>&& leases`(비어도 된다 — 호출 뒤 비워진다)를 더한다. 층 원형이 그 lease들을 원형 수명 동안 쥔다. 상주 공급의 기준 lease와 G lease가 여기 든다.
+3. **층 원형이 lease를 쥔다.** `MakePrefabLayeredArchetype`에 `Array<AssetLease>* leases`(null 가능 — 계약 검사를 지나면 옮겨 가고 배열은 빈다)를 더한다. `MakePlacementLayeredArchetype`은 `AssetLease* baseLease`를 더 받는다. 층 원형이 그 lease들을 원형 수명 동안 쥔다. 상주 공급의 기준 lease와 G lease가 여기 든다.
    - 자리: 뿌리 입력(`PrefabArchetypeInput`)에 lease 배열을 옮기고, `ResolvePrefabResolveInput`이 원형을 동결하기 전에 원형의 private 칸으로 옮긴다. 공개 접근은 수만이다(`HeldLeaseCount()` — 시험·진단). 원형이 lease를 쥐어도 상주 G를 다시 해석하거나 캐시에 넣지 않는다(층 원형은 캐시에 들지 않는다).
    - 수명 계약: `AssetLease`는 AssetManager를 날포인터로 쥔다. 그래서 lease를 쥔 층 원형은 **게임 형태 PrefabWorld(`Assets()` 있음)의 추적 항목만** 쥔다. World·PrefabSubsystem이 AssetManager보다 먼저 닫힌다(`SpawnPrefab` 장부 lease 사본과 같은 계약). 소멸은 어느 스레드에서도 된다.
    - 추적 항목이 층 원형을 쥐므로 lease는 인스턴스 수명을 따른다. 떼기·나누기는 원형 SharedPtr를 옮기므로 새 칸이 없다.
@@ -400,7 +400,7 @@ PF8b(PrefabEditor `PrefabLevelCookTests.cpp` — 배치 장면 `PrefabPlacementT
 PF8b2(B9):
 
 - `PrefabLayered_CookedArchetype`(Prefab): Cooked 기준·층으로 만든 층 원형의 노드 수·경로 머리·`NodeEntity`가 Editor 층 원형과 같은 모양이다(EditorOnly 노드 제외). 기준·층 구성이 섞이면 `InvalidArgument`다.
-- `PrefabLayered_HoldsLeases`(PrefabEditor 게임 장면): 층 원형에 넘긴 lease가 원형이 살아 있는 동안 유효하고(`HeldLeaseCount`), 원형을 놓으면 반납된다(다음 Pump 뒤 상주 해제 가능). 넘긴 배열은 호출 뒤 빈다. 편집기 형태 PrefabWorld의 lease 있는 공급은 `Unsupported` 그대로다.
+- lease 보관(PF8b2b — 게임 장면이 쿠킹 레벨을 로드해야 해서 `PrefabSubsystem_NestedInstancePlacementSpawns`에 둔다): 펼친 층 인스턴스 추적 항목의 원형이 기준·G lease를 쥐고(`HeldLeaseCount` = 1 + G 수), 레벨을 내리면 인스턴스와 함께 반납된다. 편집기 형태 PrefabWorld의 lease 있는 공급은 `Unsupported` 그대로다(시험 장면 없음 — 15.29.19절 R3와 같다).
 - `PrefabExpand_OverrideSetNestedMatchesLayeredSpawn`(Prefab): `ExpandPrefabOverrideSet(E, S, [G])` 원형을 집합 없이 spawn한 값이 `MakePrefabLayeredArchetype(E, S, [G])` + S 추적 spawn과 같다(노드 순서·값·Entity). Editor 구성과 Cooked 구성(C, S, [C_G] 대 Cooked 층 원형 + S) 둘 다 본다. nested 수 다름·층 원형 G·구성 다름은 `InvalidArgument`다.
 - `PrefabEditing_LevelInstanceAddedNested`: 편입한 레벨의 추적 인스턴스에 G를 더하면 층 인스턴스로 다시 spawn되고(층 노드 Entity `Derive(I, Derive(G, X))`), 레벨 행(다른 Actor의 참조·부착)이 다시 이어진다. 빼면 처음 원형으로 돌아간다. before 상태로 `RespawnLevelPrefabInstance`를 부르면 되돌아간다. 세션 원소 id는 `InvalidArgument`다.
 - `PrefabEditing_LevelSaveKeepsNestedInstance`(`PrefabEditing_LevelSaveRejectsNestedInstance`를 바꾼다): NestedInstance가 있는 배치를 가진 레벨이 저장되고, 다시 열면 층 인스턴스(층 노드 Entity 같음)로 펼친다. G가 레벨 Hard 의존에 든다. 보관 원소도 같다.

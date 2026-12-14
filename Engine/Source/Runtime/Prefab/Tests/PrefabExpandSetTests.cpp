@@ -3,7 +3,8 @@
 // override 집합 펼치기 시험이다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B6 —
 // ExpandPrefabOverrideSet): 기준 원형 E 위에 집합 S를 적용한 원형이 E + S 추적 spawn과 같은 노드
 // 값을 내고 기준 표지(Asset·ResolvedRevision·VariantBase)를 지닌다. Cooked 기준의 고아 항목,
-// NestedInstance 추가 노드, 층 원형 기준·이름 pool 없음은 오류다.
+// nested 원형 없는 NestedInstance 추가 노드, 층 원형 기준·이름 pool 없음은 오류다(층 있는 펼치기는
+// PrefabLayeredCookedTests.cpp).
 using namespace rocks;
 using world_fixture::SaveActor;
 
@@ -43,7 +44,8 @@ Result<SharedPtr<const PrefabArchetype>> ExpandSet(ExpandScene& scene,
                                                    const SharedPtr<const PrefabArchetype>& base,
                                                    const PrefabOverrideSet& set,
                                                    AssetDiagnostic& failure) noexcept {
-    return ExpandPrefabOverrideSet(scene.allocator, scene.types, &scene.names, base, set, &failure);
+    return ExpandPrefabOverrideSet(scene.allocator, scene.types, &scene.names, base, set, {},
+                                   &failure);
 }
 
 Result<PrefabSpawnResult> SpawnInto(ExpandScene& scene,
@@ -63,8 +65,8 @@ Result<PrefabSpawnResult> SpawnInto(ExpandScene& scene,
 using namespace prefab_expand_set_tests_file;
 
 // E + S: 펼친 원형을 집합 없이 spawn한 값이 E를 S로 추적 spawn한 값과 같다(노드 순서·score). 결과는
-// E의 Asset·ResolvedRevision을 지니고 VariantBase()가 E 에셋이다. 이름 pool이 없거나 NestedInstance
-// 추가 노드가 있거나 기준이 층 원형이면 오류다.
+// E의 Asset·ResolvedRevision을 지니고 VariantBase()가 E 에셋이다. 이름 pool이 없거나 nested 원형
+// 없는 NestedInstance 추가 노드가 있거나 기준이 층 원형이면 오류다.
 TEST(PrefabExpand_OverrideSetMatchesSpawn) {
     ExpandScene scene(ExpandSetContext);
     REQUIRE(scene.Ready());
@@ -113,16 +115,15 @@ TEST(PrefabExpand_OverrideSetMatchesSpawn) {
     CHECK(scene.ScoreOf(expandedNodes[otherIndex]) == MiddleScore);
 
     // 이름 pool 없음은 InvalidArgument다.
-    auto nameless =
-        ExpandPrefabOverrideSet(scene.allocator, scene.types, nullptr, base, builder.set, &failure);
+    auto nameless = ExpandPrefabOverrideSet(scene.allocator, scene.types, nullptr, base,
+                                            builder.set, {}, &failure);
     CHECK(!nameless && nameless.Error() == ErrorCode::InvalidArgument);
 
-    // NestedInstance 추가 노드는 Unsupported·PrefabOverridePathInvalid다.
+    // nested 원형 없는 NestedInstance 추가 노드는 계약 위반 InvalidArgument다(16.37.3절 B9 5).
     SetBuilder nestedBuilder(scene.allocator);
     REQUIRE(nestedBuilder.AddNested(AddedNestedOuter, InnerAsset) != 0);
     auto nested = ExpandSet(scene, base, nestedBuilder.set, failure);
-    CHECK(!nested && nested.Error() == ErrorCode::Unsupported);
-    CHECK(failure.code == AssetDiagnosticCode::PrefabOverridePathInvalid);
+    CHECK(!nested && nested.Error() == ErrorCode::InvalidArgument);
     CHECK(failure.asset == ExpandSetBase);
 
     // 층 원형 기준은 InvalidArgument다(층 원형은 MakePrefabLayeredArchetype이 만든다).
@@ -132,7 +133,7 @@ TEST(PrefabExpand_OverrideSetMatchesSpawn) {
     REQUIRE(inner.Get() != nullptr);
     const SharedPtr<const PrefabArchetype> layers[] = {inner};
     auto layered = MakePrefabLayeredArchetype(scene.allocator, scene.types, &scene.names, base,
-                                              nestedBuilder.set, layers, &failure);
+                                              nestedBuilder.set, layers, nullptr, &failure);
     REQUIRE(layered);
     auto onLayered = ExpandSet(scene, layered.Value(), builder.set, failure);
     CHECK(!onLayered && onLayered.Error() == ErrorCode::InvalidArgument);

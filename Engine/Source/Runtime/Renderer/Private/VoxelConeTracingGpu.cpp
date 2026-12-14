@@ -475,8 +475,10 @@ Result<GraphTexture> AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& 
     auto lights = uploadTable(lightValues.Value(), "VoxelInjectLights");
     graphics::TextureDesc radianceDesc = VoxelBrickAtlasDesc(settings);
     radianceDesc.format = VoxelRadianceFormat;
-    auto radiance =
-        graph.CreateTexture(radianceDesc, bounce ? "VoxelBounceRadiance" : "VoxelRadianceAtlas");
+    auto radiance = inputs.destination.IsNull()
+                        ? graph.CreateTexture(radianceDesc,
+                                              bounce ? "VoxelBounceRadiance" : "VoxelRadianceAtlas")
+                        : Result<GraphTexture>::Success(inputs.destination);
     if (!levels || !lights || !radiance) {
         return Result<GraphTexture>::Failure(!levels   ? levels.Error()
                                              : !lights ? lights.Error()
@@ -779,6 +781,8 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     if (atlas.IsNull()) {
         graphics::TextureDesc emptyDesc;
         emptyDesc.dimension = graphics::TextureDimension::Texture3D;
+        emptyDesc.width = 1;
+        emptyDesc.height = 1;
         emptyDesc.format = VoxelBrickAtlasFormat;
         emptyDesc.usage = graphics::TextureUsage::Sampled;
         auto empty = graph.CreateTexture(emptyDesc, "VoxelBrickAtlasEmpty");
@@ -903,6 +907,8 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     if (radiance.IsNull()) {
         graphics::TextureDesc emptyDesc;
         emptyDesc.dimension = graphics::TextureDimension::Texture3D;
+        emptyDesc.width = 1;
+        emptyDesc.height = 1;
         emptyDesc.format = VoxelRadianceFormat;
         emptyDesc.usage = graphics::TextureUsage::Sampled;
         auto empty = graph.CreateTexture(emptyDesc, "VoxelRadianceEmpty");

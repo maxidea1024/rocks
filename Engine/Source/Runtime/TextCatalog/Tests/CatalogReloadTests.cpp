@@ -1,0 +1,534 @@
+#include "TextServiceTestSupport.h"
+
+#include <Base/Compiler.h>
+#include <Config/Tests/ConfigTestSupport.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <TextCatalog/HostTextService.h>
+
+using namespace rocks;
+namespace catalog_reload_tests_file {
+
+using namespace rocks::textcatalogtest;
+using rocks::test::config::ConfigFixture;
+using rocks::test::config::DevelopmentRules;
+
+// 번역 파일 감시와 재게시 시험이다(Docs/Design/Localization 7.8절, 8.3절 "파일 감시와 재게시",
+// LZ3e).
+
+constexpr StringView PreviousContentText = "the previous content of the file is used";
+constexpr StringView InvalidJsonText = "invalid JSON5";
+constexpr StringView WrongCultureText = "'culture' must name the folder culture";
+constexpr const char* ReloadFailedTemplate =
+    "The culture '{Culture}' could not be reloaded ({Error}); the previous text stays";
+constexpr const char* RootMissingTemplate =
+    "Localization root '{Root}' does not exist; it is not watched";
+constexpr const char* DiagnosticErrorTemplate = "{File}:{Line}:{Column}: {Message}";
+
+// 문법이 깨진 ko 번역 파일이다(번역자가 저장 중 실수한 꼴 — 3행에서 끊김).
+constexpr StringView BrokenKoreanFile = "{\n  format: 1,\n  culture: \"ko\",\n  texts: {\n";
+constexpr StringView KoreanFilePath = "Engine/ko/Edit.json5";
+
+// memory로 Engine 루트의 ko를 읽는다.
+Result<TextCatalogReadResult> ReadWithMemory(const String& root,
+                                             TextCatalogFileMemory& memory) noexcept {
+    auto ko = CultureTag::Parse("ko");
+    if (!ko) {
+        platform::Fatal("The test culture tag is not valid");
+    }
+
+    const StringView roots[] = {root.View()};
+    return ReadCultureCatalog(platform::PhysicalFileSystem(), Span<const StringView>(roots),
+                              ko.Value(), TextCatalogReadMode::Preview, &memory);
+}
+
+// Engine 루트의 ko 파일을 Copy·Paste 번역으로 다시 쓴다.
+bool WriteKoreanTexts(const CatalogScratchDirectory& folder, StringView copy,
+                      StringView paste) noexcept {
+    SystemAllocator allocator;
+    StringBuilder<1024> entries(allocator);
+    AppendAcceptedEntry(entries, "Edit.Copy", copy, "Copy");
+    AppendAcceptedEntry(entries, "Edit.Paste", paste, "Paste");
+    return WriteCatalog(folder, "Engine", "ko", "ko", "Edit", entries.View());
+}
+
+// 루트 기준 경로의 변경 하나다. path·oldPath는 정적 수명 글자다.
+platform::DirectoryChange MakeChange(platform::DirectoryChangeKind kind, StringView path,
+                                     StringView oldPath = {}) noexcept {
+    platform::DirectoryChange change;
+    change.kind = kind;
+    change.path = path.Data();
+    change.pathBytes = path.ByteCount();
+    change.oldPath = oldPath.IsEmpty() ? "" : oldPath.Data();
+    change.oldPathBytes = oldPath.ByteCount();
+    return change;
+}
+
+// 재게시 알림과 파일 거부 알림을 센다.
+struct ReloadWatch {
+    explicit ReloadWatch(TextService& watched) noexcept : service(watched) {
+        auto revision = service.OnTextRevisionChanged().TryAddLambda([this](uint64 value) noexcept {
+            ++revisions;
+            lastRevision = value;
+        });
+        auto rejection = service.OnFileRejected().TryAddLambda(
+            [this](const TextCatalogDiagnostic& diagnostic) noexcept {
+                ++rejected;
+                lastLine = diagnostic.line;
+                lastFileIsKorean = diagnostic.file.View().EndsWith("ko/Edit.json5",
+                                                                   StringComparison::CaseSensitive);
+            });
+        if (!revision || !rejection) {
+            platform::Fatal("The test reload listeners could not be added");
+        }
+
+        revisionHandle = revision.Value();
+        rejectedHandle = rejection.Value();
+    }
+
+    ~ReloadWatch() noexcept {
+        service.OnTextRevisionChanged().Remove(revisionHandle);
+        service.OnFileRejected().Remove(rejectedHandle);
+    }
+
+    TextService& service;
+    DelegateHandle revisionHandle;
+    DelegateHandle rejectedHandle;
+    uint32 revisions = 0;
+    uint64 lastRevision = 0;
+    uint32 rejected = 0;
+    uint32 lastLine = 0;
+    bool lastFileIsKorean = false;
+};
+
+// 파일 거부(문법·파일 머리)는 기억한 이전 내용으로 읽고, 기억이 없으면 그 파일의 항목이 없다.
+TEST(CatalogMemory_KeepsPreviousOnRejectedFile) {
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteKorean(folder));
+    const String root = CatalogRootPath(folder, "Engine");
+    const StringView roots[] = {root.View()};
+    TextCatalogFileMemory memory;
+    auto first = ReadWithMemory(root, memory);
+    REQUIRE(first);
+    CHECK(first.Value().catalog.EntryCount() == 2);
+    CHECK(memory.Size() == 2);
+
+    REQUIRE(folder.Write(KoreanFilePath, BrokenKoreanFile));
+    auto kept = ReadWithMemory(root, memory);
+    REQUIRE(kept);
+    CHECK(kept.Value().catalog.EntryCount() == 2);
+    CHECK(ShowText(kept.Value().catalog, "Edit.Copy", "Copy").value.View() == "복사");
+    const TextCatalogDiagnostic* broken = FindDiagnostic(kept.Value(), InvalidJsonText);
+    REQUIRE(broken != nullptr);
+    CHECK(broken->severity == TextCatalogSeverity::Error);
+    CHECK(broken->fileRejected);
+    CHECK(broken->line > 0);
+    const TextCatalogDiagnostic* previous = FindDiagnostic(kept.Value(), PreviousContentText);
+    REQUIRE(previous != nullptr);
+    CHECK(previous->severity == TextCatalogSeverity::Warning);
+    CHECK(!previous->fileRejected);
+
+    // 기억 없이 읽으면(도구·쿠킹) 그 파일의 항목이 없고 이전 내용 진단도 없다.
+    auto bare = ReadCatalog(Span<const StringView>(roots), "ko", TextCatalogReadMode::Preview);
+    REQUIRE(bare);
+    CHECK(bare.Value().catalog.EntryCount() == 0);
+    REQUIRE(FindDiagnostic(bare.Value(), InvalidJsonText) != nullptr);
+    CHECK(FindDiagnostic(bare.Value(), InvalidJsonText)->fileRejected);
+    CHECK(FindDiagnostic(bare.Value(), PreviousContentText) == nullptr);
+
+    // 파일 머리 거부(culture가 폴더와 다름)도 이전 내용이다.
+    SystemAllocator allocator;
+    StringBuilder<1024> entries(allocator);
+    AppendAcceptedEntry(entries, "Edit.Copy", "コピー", "Copy");
+    StringBuilder<2048> wrongCulture(allocator);
+    AppendCatalogFile(wrongCulture, "ja", "Edit", entries.View());
+    REQUIRE(folder.Write(KoreanFilePath, wrongCulture.View()));
+    auto header = ReadWithMemory(root, memory);
+    REQUIRE(header);
+    CHECK(ShowText(header.Value().catalog, "Edit.Paste", "Paste").value.View() == "붙여넣기");
+    REQUIRE(FindDiagnostic(header.Value(), WrongCultureText) != nullptr);
+    CHECK(FindDiagnostic(header.Value(), WrongCultureText)->fileRejected);
+    CHECK(CountDiagnostics(header.Value(), TextCatalogSeverity::Warning, PreviousContentText) == 1);
+}
+
+// 받은 파일은 기억을 새 내용으로 바꾼다. 항목 검사 실패는 그 항목만 원문이고 파일은 받는다.
+TEST(CatalogMemory_UpdatesOnAcceptedFile) {
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteKorean(folder));
+    const String root = CatalogRootPath(folder, "Engine");
+    TextCatalogFileMemory memory;
+    REQUIRE(ReadWithMemory(root, memory));
+
+    REQUIRE(WriteKoreanTexts(folder, "복사하기", "붙여넣기"));
+    auto fixed = ReadWithMemory(root, memory);
+    REQUIRE(fixed);
+    CHECK(ShowText(fixed.Value().catalog, "Edit.Copy", "Copy").value.View() == "복사하기");
+    CHECK(FindDiagnostic(fixed.Value(), PreviousContentText) == nullptr);
+
+    REQUIRE(folder.Write(KoreanFilePath, BrokenKoreanFile));
+    auto kept = ReadWithMemory(root, memory);
+    REQUIRE(kept);
+    CHECK(ShowText(kept.Value().catalog, "Edit.Copy", "Copy").value.View() == "복사하기");
+
+    // 원문에 없는 인자를 쓴 번역은 그 항목만 거부한다(원문이 보인다). 파일은 받았으므로 다음 파일
+    // 거부는 이 내용을 쓴다.
+    REQUIRE(WriteKoreanTexts(folder, "{Count} 복사", "붙이기"));
+    auto item = ReadWithMemory(root, memory);
+    REQUIRE(item);
+    CHECK(ShowText(item.Value().catalog, "Edit.Copy", "Copy").value.View() == "Copy");
+    CHECK(ShowText(item.Value().catalog, "Edit.Paste", "Paste").value.View() == "붙이기");
+    CHECK(item.Value().errorCount >= 1);
+    CHECK(FindDiagnostic(item.Value(), PreviousContentText) == nullptr);
+    for (const TextCatalogDiagnostic& diagnostic : item.Value().diagnostics) {
+        CHECK(!diagnostic.fileRejected);
+    }
+
+    REQUIRE(folder.Write(KoreanFilePath, BrokenKoreanFile));
+    auto afterItem = ReadWithMemory(root, memory);
+    REQUIRE(afterItem);
+    CHECK(ShowText(afterItem.Value().catalog, "Edit.Copy", "Copy").value.View() == "Copy");
+    CHECK(ShowText(afterItem.Value().catalog, "Edit.Paste", "Paste").value.View() == "붙이기");
+}
+
+// 처음부터 거부된 파일은 기억이 없어 항목이 없다. 원문 언어 파일도 이전 내용을 쓴다.
+TEST(CatalogMemory_FirstReadAndSourceFiles) {
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteKorean(folder));
+    REQUIRE(folder.Write(KoreanFilePath, BrokenKoreanFile));
+    const String root = CatalogRootPath(folder, "Engine");
+    TextCatalogFileMemory memory;
+    auto first = ReadWithMemory(root, memory);
+    REQUIRE(first);
+    CHECK(first.Value().catalog.EntryCount() == 0);
+    CHECK(FindDiagnostic(first.Value(), PreviousContentText) == nullptr);
+    CHECK(memory.Size() == 1);
+
+    String koreanPath(TextAllocator());
+    REQUIRE(koreanPath.TryAssign(root.View()));
+    REQUIRE(koreanPath.TryAppend("/ko/Edit.json5"));
+    CHECK(!memory.Contains(koreanPath.View()));
+
+    REQUIRE(WriteKoreanTexts(folder, "복사", "붙여넣기"));
+    REQUIRE(ReadWithMemory(root, memory));
+    CHECK(memory.Contains(koreanPath.View()));
+
+    // 원문 언어 파일이 깨지면 이전 원문으로 키를 맞춘다(기억이 없으면 언어 항목이 모르는 키다).
+    REQUIRE(folder.Write("Engine/en/Edit.json5", "{ format: 1, culture: \"en\""));
+    auto source = ReadWithMemory(root, memory);
+    REQUIRE(source);
+    CHECK(source.Value().catalog.EntryCount() == 2);
+    CHECK(CountDiagnostics(source.Value(), TextCatalogSeverity::Warning, PreviousContentText) == 1);
+
+    TextCatalogFileMemory fresh;
+    auto unknown = ReadWithMemory(root, fresh);
+    REQUIRE(unknown);
+    CHECK(unknown.Value().catalog.EntryCount() == 0);
+}
+
+// 지금 언어·원문 언어의 번역 파일과 언어 폴더만 재게시를 부른다.
+TEST(TextServiceWatch_RelevantChanges) {
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteKorean(folder));
+    const String root = CatalogRootPath(folder, "Engine");
+    const StringView roots[] = {root.View()};
+    UniquePtr<TextService> service = MakeService(Span<const StringView>(roots));
+    REQUIRE(service->SetCulture("ko"));
+    ReloadWatch watch(*service);
+
+    auto idle = service->ReloadChangedFiles();
+    REQUIRE(idle);
+    CHECK(!idle.Value());
+
+    using Kind = platform::DirectoryChangeKind;
+    const platform::DirectoryChange unrelated[] = {
+        MakeChange(Kind::Modified, "ja/Edit.json5"),
+        MakeChange(Kind::Modified, "ko/Old/Edit.json5"),
+        MakeChange(Kind::Modified, "ko/Edit.json5.bak"),
+        MakeChange(Kind::Added, "ja"),
+        MakeChange(Kind::Added, "kor"),
+        MakeChange(Kind::Renamed, "ja/A.json5", "ja/B.json5"),
+    };
+    for (const platform::DirectoryChange& change : unrelated) {
+        service->NoteFileChange(change);
+        auto reloaded = service->ReloadChangedFiles();
+        REQUIRE(reloaded);
+        CHECK(!reloaded.Value());
+    }
+
+    CHECK(watch.revisions == 0);
+
+    const platform::DirectoryChange related[] = {
+        MakeChange(Kind::Modified, "ko/Edit.json5"),
+        MakeChange(Kind::Added, "en/Menu.json5"),
+        MakeChange(Kind::Removed, "KO/Edit.json5"),
+        MakeChange(Kind::Added, "ko-KR"),
+        MakeChange(Kind::Renamed, "ja/Edit.json5", "ko/Edit.json5"),
+        MakeChange(Kind::Renamed, "ko/Edit.json5", "ja/Edit.json5"),
+        MakeChange(Kind::Renamed, "ko-KR", "Draft"),
+        MakeChange(Kind::Modified, "ko-KP/Edit.json5"),
+        MakeChange(Kind::Overflow, ""),
+        MakeChange(Kind::RootRemoved, ""),
+    };
+    uint32 expected = 0;
+    for (const platform::DirectoryChange& change : related) {
+        const uint64 before = service->Acquire().Revision();
+        service->NoteFileChange(change);
+        auto reloaded = service->ReloadChangedFiles();
+        REQUIRE(reloaded);
+        CHECK(reloaded.Value());
+        ++expected;
+        CHECK(watch.revisions == expected);
+        CHECK(service->Acquire().Revision() != before);
+        CHECK(watch.lastRevision == service->Acquire().Revision());
+    }
+
+    // 바뀐 번역이 재게시 뒤 보인다. 대기 표시는 한 번 쓰면 지워진다.
+    REQUIRE(WriteKoreanTexts(folder, "복사됨", "붙여넣기"));
+    service->NoteFileChange(MakeChange(Kind::Modified, "ko/Edit.json5"));
+    REQUIRE(service->ReloadChangedFiles());
+    CHECK(ShowWith(service->Acquire(), "Edit.Copy", "Copy").View() == "복사됨");
+    auto again = service->ReloadChangedFiles();
+    REQUIRE(again);
+    CHECK(!again.Value());
+
+    // 원문 언어 서비스는 en 폴더만 본다.
+    UniquePtr<TextService> source = MakeService(Span<const StringView>(roots));
+    source->NoteFileChange(MakeChange(Kind::Modified, "ko/Edit.json5"));
+    auto ignored = source->ReloadChangedFiles();
+    REQUIRE(ignored);
+    CHECK(!ignored.Value());
+    source->NoteFileChange(MakeChange(Kind::Modified, "en/Edit.json5"));
+    auto sourceReloaded = source->ReloadChangedFiles();
+    REQUIRE(sourceReloaded);
+    CHECK(sourceReloaded.Value());
+}
+
+// 사슬의 다른 언어 부모(nb → no) 폴더도 관련이다.
+TEST(TextServiceWatch_ParentLanguageFolder) {
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteKorean(folder));
+    SystemAllocator allocator;
+    StringBuilder<1024> entries(allocator);
+    AppendAcceptedEntry(entries, "Edit.Copy", "Kopier", "Copy");
+    REQUIRE(WriteCatalog(folder, "Engine", "no", "no", "Edit", entries.View()));
+    const String root = CatalogRootPath(folder, "Engine");
+    const StringView roots[] = {root.View()};
+    UniquePtr<TextService> service = MakeService(Span<const StringView>(roots));
+    REQUIRE(service->SetCulture("nb"));
+    CHECK(ShowWith(service->Acquire(), "Edit.Copy", "Copy").View() == "Kopier");
+
+    service->NoteFileChange(MakeChange(platform::DirectoryChangeKind::Modified, "da/Edit.json5"));
+    auto unrelated = service->ReloadChangedFiles();
+    REQUIRE(unrelated);
+    CHECK(!unrelated.Value());
+    service->NoteFileChange(MakeChange(platform::DirectoryChangeKind::Modified, "no/Edit.json5"));
+    auto parent = service->ReloadChangedFiles();
+    REQUIRE(parent);
+    CHECK(parent.Value());
+}
+
+// 두 단계 사슬(ko-KR·ko)은 원문 파일을 단계마다 읽지만 같은 거부는 로그·알림 한 번이다. 처음
+// 읽기의 거부는 FileRejections로 본다.
+TEST(TextServiceWatch_RejectionsOncePerPublish) {
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteKorean(folder));
+    SystemAllocator allocator;
+    StringBuilder<1024> entries(allocator);
+    AppendAcceptedEntry(entries, "Edit.Copy", "복사(한국)", "Copy");
+    REQUIRE(WriteCatalog(folder, "Engine", "ko-KR", "ko-KR", "Edit", entries.View()));
+    const String root = CatalogRootPath(folder, "Engine");
+    const StringView roots[] = {root.View()};
+    UniquePtr<TextService> service = MakeService(Span<const StringView>(roots));
+    REQUIRE(service->SetCulture("ko-KR"));
+    CHECK(service->Acquire().Chain().Size() == 2);
+    CHECK(service->FileRejections().IsEmpty());
+    ReloadWatch watch(*service);
+    ServiceLogs logs;
+    LogInstallScope installed(logs.logs);
+
+    REQUIRE(folder.Write("Engine/en/Edit.json5", "{ format: 1, culture: \"en\""));
+    service->NoteFileChange(MakeChange(platform::DirectoryChangeKind::Modified, "en/Edit.json5"));
+    auto reloaded = service->ReloadChangedFiles();
+    REQUIRE(reloaded);
+    CHECK(reloaded.Value());
+    CHECK(watch.rejected == 1);
+    CHECK(logs.Count(LogLevel::Error, DiagnosticErrorTemplate) == 1);
+    CHECK(logs.Count(LogLevel::Warning, DiagnosticErrorTemplate) == 1);
+    CHECK(service->FileRejections().Size() == 1);
+    CHECK(ShowWith(service->Acquire(), "Edit.Copy", "Copy").View() == "복사(한국)");
+    CHECK(ShowWith(service->Acquire(), "Edit.Paste", "Paste").View() == "붙여넣기");
+
+    // 처음부터 깨진 파일은 리스너를 달기 전이어도 FileRejections에 남는다.
+    REQUIRE(folder.Write(KoreanFilePath, BrokenKoreanFile));
+    UniquePtr<TextService> fresh = MakeService(Span<const StringView>(roots));
+    REQUIRE(fresh->SetCulture("ko"));
+    REQUIRE(fresh->FileRejections().Size() == 2);
+    for (const TextCatalogDiagnostic& rejection : fresh->FileRejections()) {
+        CHECK(rejection.fileRejected);
+        CHECK(rejection.line > 0);
+    }
+}
+
+// 깨진 파일의 재게시는 이전 번역을 유지하고 Error·OnFileRejected(파일·행)를 낸다.
+TEST(TextServiceWatch_BrokenFileKeepsText) {
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteKorean(folder));
+    const String root = CatalogRootPath(folder, "Engine");
+    const StringView roots[] = {root.View()};
+    UniquePtr<TextService> service = MakeService(Span<const StringView>(roots));
+    REQUIRE(service->SetCulture("ko"));
+    ReloadWatch watch(*service);
+    ServiceLogs logs;
+    LogInstallScope installed(logs.logs);
+
+    REQUIRE(folder.Write(KoreanFilePath, BrokenKoreanFile));
+    service->NoteFileChange(MakeChange(platform::DirectoryChangeKind::Modified, "ko/Edit.json5"));
+    auto reloaded = service->ReloadChangedFiles();
+    REQUIRE(reloaded);
+    CHECK(reloaded.Value());
+    CHECK(ShowWith(service->Acquire(), "Edit.Copy", "Copy").View() == "복사");
+    CHECK(watch.rejected == 1);
+    CHECK(watch.lastFileIsKorean);
+    CHECK(watch.lastLine > 0);
+    CHECK(logs.Count(LogLevel::Error, DiagnosticErrorTemplate) == 1);
+    CHECK(logs.Count(LogLevel::Warning, DiagnosticErrorTemplate) == 1);
+
+    // 고치면 새 번역이 보이고 거부 알림은 더 없다.
+    REQUIRE(WriteKoreanTexts(folder, "복사됨", "붙여넣기"));
+    service->NoteFileChange(MakeChange(platform::DirectoryChangeKind::Modified, "ko/Edit.json5"));
+    REQUIRE(service->ReloadChangedFiles());
+    CHECK(ShowWith(service->Acquire(), "Edit.Copy", "Copy").View() == "복사됨");
+    CHECK(watch.rejected == 1);
+}
+
+// 재게시가 실패하면(같은 키 다른 원문) 지금 문맥이 그대로이고 Error 하나, 대기 표시는 지워진다.
+TEST(TextServiceWatch_ReloadFailureKeepsContext) {
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteKorean(folder));
+    const String root = CatalogRootPath(folder, "Engine");
+    const StringView roots[] = {root.View()};
+    UniquePtr<TextService> service = MakeService(Span<const StringView>(roots));
+    REQUIRE(service->SetCulture("ko"));
+    const uint64 before = service->Acquire().Revision();
+    ReloadWatch watch(*service);
+    ServiceLogs logs;
+    LogInstallScope installed(logs.logs);
+
+    REQUIRE(WriteCatalog(folder, "Engine", "en", "en", "Clash",
+                         "    \"Edit.Copy\": { source: \"Duplicate\" },\n"));
+    service->NoteFileChange(MakeChange(platform::DirectoryChangeKind::Added, "en/Clash.json5"));
+    auto failed = service->ReloadChangedFiles();
+    CHECK(!failed && failed.Error() == ErrorCode::AlreadyExists);
+    CHECK(logs.Count(LogLevel::Error, ReloadFailedTemplate) == 1);
+    CHECK(service->Acquire().Revision() == before);
+    CHECK(service->Culture() == "ko");
+    CHECK(ShowWith(service->Acquire(), "Edit.Copy", "Copy").View() == "복사");
+    CHECK(watch.revisions == 0);
+
+    auto idle = service->ReloadChangedFiles();
+    REQUIRE(idle);
+    CHECK(!idle.Value());
+}
+
+// 설정 sync 지점에서 재게시하고, 서비스가 사라진 뒤의 Sync는 안전하다.
+TEST(TextServiceWatch_ConfigSync) {
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteKorean(folder));
+    const String root = CatalogRootPath(folder, "Engine");
+    const StringView roots[] = {root.View()};
+    ConfigFixture fixture(DevelopmentRules());
+    config::ConfigContext& settings = fixture.Context();
+    UniquePtr<TextService> service = MakeService(Span<const StringView>(roots));
+    REQUIRE(service->SetCulture("ko"));
+    REQUIRE(service->ReloadAtConfigSync(settings));
+    auto twice = service->ReloadAtConfigSync(settings);
+    CHECK(!twice && twice.Error() == ErrorCode::AlreadyExists);
+
+    {
+        ReloadWatch watch(*service);
+        REQUIRE(WriteKoreanTexts(folder, "복사됨", "붙여넣기"));
+        service->NoteFileChange(
+            MakeChange(platform::DirectoryChangeKind::Modified, "ko/Edit.json5"));
+        REQUIRE(settings.Sync());
+        CHECK(watch.revisions == 1);
+        CHECK(ShowWith(service->Acquire(), "Edit.Copy", "Copy").View() == "복사됨");
+        REQUIRE(settings.Sync());
+        CHECK(watch.revisions == 1);
+    }
+
+    service.Reset();
+    CHECK(settings.Sync());
+}
+
+// 호스트 시작에 설정 문맥을 주면 감시와 sync hook이 걸려 Sync에서 재게시한다.
+TEST(TextServiceWatch_HostConfigWiring) {
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    SystemAllocator allocator;
+    StringBuilder<1024> entries(allocator);
+    AppendAcceptedEntry(entries, "Edit.Copy", "복사", "Copy");
+    REQUIRE(WriteCatalog(folder, "Engine/Content/Localization", "en", "en", "Edit",
+                         "    \"Edit.Copy\": { source: \"Copy\" },\n"));
+    REQUIRE(
+        WriteCatalog(folder, "Engine/Content/Localization", "ko", "ko", "Edit", entries.View()));
+    const String engine = CatalogRootPath(folder, "Engine");
+    ConfigFixture fixture(DevelopmentRules());
+    config::ConfigContext& settings = fixture.Context();
+    HostTextServiceDesc desc;
+    desc.engineDir = engine.View();
+    desc.setting = "ko";
+    desc.useOsLanguages = false;
+    desc.config = &settings;
+    auto started = StartHostTextService(desc);
+    REQUIRE(started);
+    TextService& service = *started.Value();
+    CHECK(ShowWith(service.Acquire(), "Edit.Copy", "Copy").View() == "복사");
+    if (IsReleaseBuild) {
+        return;
+    }
+
+    // 이미 걸려 있다.
+    CHECK(service.ReloadAtConfigSync(settings).Error() == ErrorCode::AlreadyExists);
+    CHECK(service.StartWatching().Error() == ErrorCode::AlreadyExists);
+    StringBuilder<1024> changed(allocator);
+    AppendAcceptedEntry(changed, "Edit.Copy", "복사됨", "Copy");
+    REQUIRE(
+        WriteCatalog(folder, "Engine/Content/Localization", "ko", "ko", "Edit", changed.View()));
+    service.NoteFileChange(MakeChange(platform::DirectoryChangeKind::Modified, "ko/Edit.json5"));
+    REQUIRE(settings.Sync());
+    CHECK(ShowWith(service.Acquire(), "Edit.Copy", "Copy").View() == "복사됨");
+}
+
+// 감시를 연다. 없는 루트는 Info 뒤 빼고, 두 번 열면 AlreadyExists다(출시 빌드는 Unsupported).
+TEST(TextServiceWatch_StartWatching) {
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteKorean(folder));
+    const String root = CatalogRootPath(folder, "Engine");
+    const String missing = CatalogRootPath(folder, "Missing");
+    const StringView roots[] = {root.View(), missing.View()};
+    UniquePtr<TextService> service = MakeService(Span<const StringView>(roots));
+    ServiceLogs logs;
+    LogInstallScope installed(logs.logs);
+    auto started = service->StartWatching();
+    if (IsReleaseBuild) {
+        CHECK(!started && started.Error() == ErrorCode::Unsupported);
+        return;
+    }
+
+    REQUIRE(started);
+    CHECK(logs.Count(LogLevel::Info, RootMissingTemplate) == 1);
+    auto twice = service->StartWatching();
+    CHECK(!twice && twice.Error() == ErrorCode::AlreadyExists);
+    CHECK(service->ReloadChangedFiles());
+}
+
+} // namespace catalog_reload_tests_file

@@ -73,6 +73,8 @@ Result<void> CapturePrefabPlacement(PrefabWorld& prefabs, PrefabInstanceId insta
 
     out.baseRevision = record->resolvedRevision;
     out.transform = record->transform;
+    // 층 쿠킹 키는 레벨 쿠커만 채운다(편집기 저장은 비운다 — 29-Pf8Cook.ko.md 16.37.3절 B9 4).
+    out.layerRevisions.Clear();
     out.entityFrame.Clear();
     if (!out.entityFrame.TryAppend(record->entityFrame.View())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);

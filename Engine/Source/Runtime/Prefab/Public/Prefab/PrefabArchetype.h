@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/Package.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
@@ -59,7 +60,7 @@ struct PrefabArchetypeInput {
     explicit PrefabArchetypeInput(Allocator& allocator) noexcept
         : body(allocator), nodeInfo(allocator), bodyTypes(allocator), bodySubobjects(allocator),
           overrides(allocator), nested(allocator), crossReferences(allocator), aliases(allocator),
-          pathAliases(allocator), layered(allocator), cookedPaths(allocator),
+          pathAliases(allocator), layered(allocator), leases(allocator), cookedPaths(allocator),
           cookedNodePaths(allocator), cookedAliases(allocator), cookedPathAliases(allocator) {
     }
 
@@ -89,6 +90,9 @@ struct PrefabArchetypeInput {
     // 층 원형의 기준 원형이다(layered와 함께 MakePrefabLayeredArchetype만 채운다 — 원형
     // LayeredBase()로 옮긴다).
     SharedPtr<const PrefabArchetype> layeredBase;
+    // 층 원형이 쥘 상주 lease다(MakePrefabLayeredArchetype만 채운다 — 펼치기가 원형으로 옮긴다,
+    // Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B9 3).
+    Array<AssetLease> leases;
     // 쿠킹 원형 칸이다(PrefabAsset 쿠킹 칸 — Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C1·C3).
     // cookedRevision이 0이 아니면 쿠킹 입력이다: 구성 칸이 없고 ResolvePrefabArchetype이 Cooked
     // 구성에서만 이 칸으로 경로 행·별칭을 채운다.
@@ -350,6 +354,12 @@ public:
         return layeredBase_;
     }
 
+    // 이 원형이 쥔 상주 lease 수다(게임 형태 층 원형만 쥔다 — Docs/Design/Prefab/
+    // 29-Pf8Cook.ko.md 16.37.3절 B9 3, 시험·진단용). 원형이 사라지면 lease를 반납한다.
+    usize HeldLeaseCount() const noexcept {
+        return leases_.Size();
+    }
+
     // 펼친 주소 별칭이다(from 순서는 정하지 않는다 — 평범한 원형은 asset 별칭 순). 대상이 지워진
     // 별칭과 정상 노드에 가려진 별칭(from과 같은 주소의 정상 노드가 있음)은 없다.
     Span<const PrefabArchetypeAlias> Aliases() const noexcept {
@@ -453,6 +463,8 @@ private:
     Array<PrefabArchetypeIssue> issues_;
     Array<PrefabLayeredNested> layered_;
     SharedPtr<const PrefabArchetype> layeredBase_;
+    // 층 원형이 쥔 상주 lease다(기준·층 prefab — AssetManager가 이 원형보다 오래 산다).
+    Array<AssetLease> leases_;
     // 본문 타입 lease다(원형이 사는 동안 타입 등록이 풀리지 않게 — 에셋 lease는 쥐지 않는다).
     Array<TypeLease> types_;
     WorldBodyTableCheck judged_;

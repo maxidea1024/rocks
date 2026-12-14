@@ -191,12 +191,22 @@ public:
     Result<void> Duplicate(StringView source, AssetOperationReport& report) noexcept;
     // path부터 복제 이름 규칙(DuplicateNameSequence) 후보 중 비었고(색인·별칭·집합·디스크 — 복제와
     // 같은 판정) reserved 비교 키(LogicalPath::Key — 부르는 쪽이 곧 쓸 경로)와 다른 첫 경로를 out에
-    // 쓴다(정규화한 텍스트 — path 자체가 비었으면 path). 쓰기 구간을 열지 않는다(그 사이 생긴
+    // 쓴다(정규화한 텍스트 — path 자체가 비었으면 path, 단 이름이 숫자만이면 첫 후보부터
+    // `<이름>_2`다). 쓰기 구간을 열지 않는다(그 사이 생긴
     // 점유는 뒤 연산이 AlreadyExists로 거부한다). Asset Browser 임포트의 Keep Both·색인 밖 점유가
     // 쓴다(23장 23.4절 세부 3). 오류: 열리지 않음 InvalidArgument, 경로 규칙 InvalidPath /
     // InvalidArgument, MaxDuplicateNameAttempts를 넘음 AlreadyExists, 색인·별칭·디스크 조회의 오류.
     Result<void> FindFreePath(StringView path, Span<const StringView> reserved, String& out,
                               AssetOperationReport& report) noexcept;
+    // path(논리 경로) 자체가 비었는지다(색인·별칭·집합·디스크 — FindFreePath·복제와 같은 판정, 다른
+    // 후보는 보지 않는다). 쓰기 구간을 열지 않는다. 사용자가 고른 이름을 그대로 써야 하는 곳(New
+    // Level — Docs/Design/RocksStrata 38장 세부 4)이 쓴다. 오류: 열리지 않음 InvalidArgument, 경로
+    // 규칙 InvalidArgument(report.diagnostic InvalidPath), 색인·별칭·디스크 조회의 오류.
+    //
+    // 사용 예:
+    //   auto free = session.IsPathAvailable("/Game/Maps/2024", report);
+    //   if (free && !free.Value()) { /* 이미 쓰는 경로 */ }
+    Result<bool> IsPathAvailable(StringView path, AssetOperationReport& report) noexcept;
 
     // CreateLevel: path(`/Game` 아래 논리 경로)에 새 빈 레벨(LevelAsset — NewLevelAsset)을 만들어
     // 저장하고 닫는다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md STD68 — Asset Browser "New

@@ -46,7 +46,7 @@
 | C4 볼륨 안개 | BW/7e7845ad4(적분 결과 화면 축 2차 B-스플라인), fa99a76ec(깊이 보간 시 벽 너머 표본) | UE 적용(VolumetricFog 적용 셰이더)과 대조 — UE도 같은 한계면 주의만(UE와 같은 한계 규칙) |
 | C5 TAA 뒤 FXAA | BW/900ced338 `PostSettings::fxaaAfterTemporal` | UE는 view마다 AA 하나이고 FXAA는 AAM_FXAA일 때만(UE/Source/Runtime/Renderer/Private/PostProcess/PostProcessing.cpp:770·818) — 들이지 않는다 |
 
-입력 변경 BW/3088ef2c1(포인터 잠금 중 상대 이동 누적)과 머티리얼 쿠킹 BW/78c593929(스킨 전용 머티리얼의 기본 pass 정점 입력)는 렌더러 밖이라 각 담당 세션 일이다(43.5절).
+입력 변경 BW/3088ef2c1(포인터 잠금 중 상대 이동 누적)과 머티리얼 쿠킹 BW/78c593929(스킨 전용 머티리얼의 기본 pass 정점 입력)는 렌더러 밖이라 각 담당 세션 일이다(43.6절).
 
 ### 43.2 UE 대응
 
@@ -102,7 +102,30 @@ BW4 뒤 36장 개정 절을 따로 쓴다(BW5 설계). 들일 후보는 정적·
 | BW5 | A4 VCT 개정(설계 먼저, 여러 단계) | 장면 V CPU 대조 |
 | BW6 | C1–C5 결정과 들일 것 구현 | 항목별 UE 대조 |
 
-### 43.5 완료 기준과 알림
+### 43.5 단계 세부
+
+#### 43.5a BW1 세부(개정 366)
+
+- **B1 직접광 조기 종료(BW/25725141d).** `ForwardLightContribution`에서 DefaultLit이면 두 곳에서 끝낸다: area NoL ≤ 0이면 그림자 표본 전에, 그림자 x = 0이면 contact shadow·BxDF 전에.
+  - 근거: `ForwardDefaultLitBxDF`는 NoL ≤ 0이면 확산·반사 모두 0을 돌려준다(rect의 LTC 반사도 같은 조건 안이다). 투과 항은 늘 0이고, contact shadow는 그림자 x에 곱할 뿐이다. 그래서 유한한 입력에서는 결과가 같다(NaN 입력은 0이 된다 — 주의).
+- **B2 볼륨 안개 보수 깊이(BW/19a704a99).** `VolumetricFogConservativeDepthCompute`는 셀 하나를 그룹 하나(8×8 스레드)가 맡는다. 스레드마다 셀 사각형을 8칸 간격으로 훑어 최소 깊이를 구하고, groupshared 축약(64 → 1)으로 합친다. 사각형이 비면(화면 밖) 0이다. dispatch는 격자 x × y 그룹이다. 그룹 크기·축약 칸 수는 이름 있는 상수다.
+- **B3 바뀐 단계만 재주입(BW/05b9fd84f).** 반사 1회(`bounces` 1)일 때만 쓴다. view 상태가 단계별 유효 비트(`validRadianceLevels`)와 마지막 주입 광원 목록을 갖는다.
+  - 무효화(전 단계): 다시 만듦, 반사 횟수·주입·발광 배율 변경, 주입 결속 실패, radiance atlas가 Ready가 아님, 광원 목록(주입 값 — 비교 연산자)이 바뀜.
+  - 무효화(그 단계): 창 이동, 점유가 풀린 페이지(`VoxelClipmap::ChangedLevels`), 이번 프레임 voxel화 갱신 페이지. 직접광 가시성 광선은 같은 단계만 읽어 한 페이지가 바뀌면 그 단계 전체 그림자가 바뀔 수 있기 때문이다.
+  - 모두 유효하면 직전 atlas를 import만 한다. 일부만 무효면 직전 atlas에 그 단계 brick만 다시 주입한다.
+- **B4 추적 주소(BW/f820b7ae4·2b6fd081e).**
+  - brick 좌표는 정수 나눗셈 대신 비트 연산이다. 이를 위해 atlas 한 변의 brick 수가 2의 거듭제곱이어야 한다(설정 검사가 거부 — 셰이더 static_assert 대신 C++ `ValidateVoxelConeTracingSettings`). 페이지 감기는 `min(page, page − pages)`이다(두 항이 [0, pages)라 한 번).
+  - brick 안쪽은 하드웨어 삼선형 표본(`SampleLevel` — 샘플러 이름 규칙 `voxelBrickAtlasReadSampler`·`voxelRadianceReadSampler`)이다. brick 경계를 넘는 축만 꼭짓점을 따로 읽어 섞는다. 창 끝은 앞의 `v ≤ extent` 검사로 이웃이 창 안이다.
+  - 하드웨어 보간 가중치 정밀도(D3D 8 bit 이상) 때문에 CPU 참조와의 차가 생길 수 있다. 장면 V 대조 허용차 안인지 확인하고, 넘으면 이 항목만 C로 옮긴다.
+- **B5 빈 atlas(BW/3d25df756).** 빈 점유·radiance 3D 대체 텍스처의 너비·높이를 1로 준다(이전에는 0 — 장치마다 다르게 처리).
+- **BW1 구현 기록(개정 367).**
+  - B4 비트 수는 `firstbithigh(pool ÷ brick 크기)`로 구한다(BW의 `pool == 128 ? 3 : 4` 대신 — 셰이더 쪽 숫자 가정 없음). 샘플러는 텍스처 이름 규칙의 자동 샘플러(선형·clamp)다.
+  - B3 무효화에 `coneMaxLength`(directional 가시성 길이 — 주입 셰이더가 읽는다)를 더했다(BW에는 없었다). 다시 주입한 단계 비트 `VoxelConeTracingInfo::injectedLevels`(시험·진단)를 둔다.
+  - 주의: 주입 상수의 페이지 위치는 카메라 상대(translated world)다. 창이 그대로인 채 카메라만 움직이면 이어 쓴 radiance는 새 카메라 기준 재계산과 부동소수 반올림만큼 다를 수 있다(값은 같은 world 위치의 같은 식).
+  - 형식 넷 PASS다: 장면 V radiance 최대 차 0.0041(Vulkan 0.0010 — B4 하드웨어 삼선형 뒤에도 기존 허용 안), 반사 1회 run의 직접광 프레임 재주입 단계 0x0이고 이어 쓴 radiance가 CPU 주입 참조와 맞는다. 장면 Y 보수 깊이 끔 첫 프레임 차 0(병렬 최소가 기존과 같다).
+- **시험.** 기존 대조가 그대로다(직접광 장면들, 장면 Y 보수 깊이, 장면 V). B3 단위 시험: `ChangedLevels`(같은 입력 0, 점유 해제·창 이동 시 그 단계). B3 Sandbox: 장면 V의 변경 없는 둘째 프레임 radiance = 전체 재주입 결과(byte).
+
+### 43.6 완료 기준과 알림
 
 - (a) 형식 넷 PASS. (b) BW 스위치 셋(`fixedCenter`·`fixedRadius`, `reuseUnchangedSkyCapture`, `fixedVolume`)과 `fxaaAfterTemporal`은 엔진에 없다. (c) breakwater가 rebase 뒤 엔진 커밋 없이 같은 장면을 그린다.
 - breakwater 세션에 단계 push마다 바뀐 API를 알린다. 입력(BW/3088ef2c1)과 머티리얼 쿠킹(BW/78c593929)은 각 담당 세션에 넘긴다.

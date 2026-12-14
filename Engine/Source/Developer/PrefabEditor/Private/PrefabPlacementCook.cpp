@@ -607,7 +607,7 @@ Result<void> PrefabCookProcessor::CookPlacement(CookContext& context,
     AssetDiagnostic diagnostic;
     {
         auto expanded =
-            ExpandPrefabOverrideSet(allocator, *types_, names, editor, set, &diagnostic);
+            ExpandPrefabOverrideSet(allocator, *types_, names, editor, set, {}, &diagnostic);
         if (!expanded) {
             (void)Forward(context, diagnostic, expanded.Error());
             AttributeToLevel(context, prefab);
@@ -663,7 +663,7 @@ Result<void> PrefabCookProcessor::CookPlacement(CookContext& context,
     // 9: 쿠킹 검사 — 게임 spawn과 같은 적용 부품이다.
     {
         auto expanded =
-            ExpandPrefabOverrideSet(allocator, *types_, names, cooked, checkedSet, &diagnostic);
+            ExpandPrefabOverrideSet(allocator, *types_, names, cooked, checkedSet, {}, &diagnostic);
         if (!expanded) {
             Log::Error(prefab_cook::LogPrefabCook,
                        "Level {Level} placement {Placement} does not apply to the cooked prefab "

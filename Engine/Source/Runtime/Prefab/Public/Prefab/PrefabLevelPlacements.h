@@ -202,9 +202,9 @@ private:
 // 성공한 배치만 센다). Cooked 구성은 ResolvePrefabPlacement가 쿠킹 키로 대조해 다르면 거부한다.
 // issues는 SpawnPrefabArchetype과 같고 failure는 들어올 때 비운 뒤 resolve·spawn의 진단을 받는다
 // (진단 없는 실패도 error·asset을 채운다). 성공·실패는 Stats에 센다. overrides에 NestedInstance
-// 추가 노드가 있고 Editor 구성이면 MakePlacementLayeredArchetype으로 층 원형을 만들어 그 원형으로
-// spawn한다(Docs/Design/Prefab 15.29.15절 — 편집 undo·배치 sync·복사·중첩 열기가 한 곳). Cooked
-// 구성은 spawn이 NestedInstance를 Unsupported로 거부한다(P6-D8).
+// 추가 노드가 있으면 MakePlacementLayeredArchetype으로 층 원형을 만들어 그 원형으로 spawn한다
+// (Docs/Design/Prefab 15.29.15절 — 편집 undo·배치 sync·복사·중첩 열기가 한 곳, Cooked 구성은
+// 29-Pf8Cook.ko.md 16.37.3절 B9 4 — 게임 형태면 층 원형이 기준·층 lease를 쥔다).
 //
 // 사용 예(편집 undo — 삭제 전에 Capture한 기록으로 되살리기):
 //   auto restored = SpawnPrefabPlacement(placements, level, captured);
@@ -223,7 +223,8 @@ SpawnPrefabPlacement(PrefabLevelPlacements& placements, ObjectHandle level,
 struct PrefabPlacementResolved {
     // 공급이 준 기준 원형과 lease다(원형·lease의 에셋은 배치 에셋).
     PrefabPlacementSource source;
-    // 층 원형이다(집합에 NestedInstance 추가 노드가 있는 Editor 구성 — 아니면 null).
+    // 층 원형이다(집합에 NestedInstance 추가 노드가 있으면 — 아니면 null). 게임 형태면 기준 lease는
+    // 층 원형으로 옮겨 가 source.lease는 빈다.
     SharedPtr<const PrefabArchetype> layered;
 
     // spawn할 원형이다(층 원형이 있으면 그것, 없으면 기준 원형).
@@ -236,8 +237,9 @@ struct PrefabPlacementResolved {
 // 16.18절 — 편집기 전파가 같은 길로 다음 원형을 얻는다): 빈 instanceGuid·빈 prefab 검사 → 공급
 // resolve → 공급 계약(null 원형·다른 에셋의 원형·lease) → Cooked 구성 원형이면 ResolvedRevision과
 // baseRevision 대조(레벨 쿠커가 쿠킹 키로 맞춘다 — Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절
-// B4) → 집합에 NestedInstance 추가 노드가 있고 PrefabWorld가 Editor 구성이면 상주 lease 거부와
-// MakePlacementLayeredArchetype. Stats는 세지 않고 Editor 구성 revision 비교도 하지 않는다
+// B4) → 집합에 NestedInstance 추가 노드가 있으면 편집기 형태의 상주 lease 거부(15.29.19절 R3)와
+// MakePlacementLayeredArchetype(게임 형태면 기준 lease를 층 원형에 옮김) → Cooked 구성이면
+// layerRevisions와 층 G 키 대조(B9 4). Stats는 세지 않고 Editor 구성 revision 비교도 하지 않는다
 // (SpawnPrefabPlacement 몫). failure는 들어올 때 비운다.
 //
 // 사용 예(편집기 전파 — 지금 기록 S로 다음 원형):
@@ -247,8 +249,10 @@ struct PrefabPlacementResolved {
 //
 // 오류: 빈 instanceGuid·빈 prefab·null 원형 InvalidArgument, 공급 원형·lease의 에셋이 배치 에셋과
 // 다름 InvalidArgument(Error 로그), resolve 오류 그대로, Cooked 원형 키와 baseRevision 다름
-// Unsupported·PrefabCookedRevisionMismatch(Error 로그 — 레벨을 다시 쿠킹), 추가 중첩 + 상주 lease
-// Unsupported(Error 로그), MakePlacementLayeredArchetype의 오류.
+// Unsupported·PrefabCookedRevisionMismatch(Error 로그 — 레벨을 다시 쿠킹), 편집기 형태의 추가 중첩
+// + 상주 lease Unsupported(Error 로그), MakePlacementLayeredArchetype의 오류, Cooked 구성
+// layerRevisions 수 다름(asset = 배치 prefab)·값 다름(asset = 그 G) Unsupported·
+// PrefabCookedRevisionMismatch(Error 로그).
 ROCKS_PREFAB_API Result<PrefabPlacementResolved>
 ResolvePrefabPlacement(PrefabLevelPlacements& placements, const PrefabPlacement& placement,
                        AssetDiagnostic* failure = nullptr) noexcept;
@@ -266,20 +270,25 @@ ResolvePrefabPlacement(PrefabLevelPlacements& placements, const PrefabPlacement&
 ROCKS_PREFAB_API Result<uint32> RetryFailedPrefabPlacements(PrefabLevelPlacements& placements,
                                                             ObjectHandle level) noexcept;
 
-// 편집기 층 원형을 배치 공급으로 만든다(Docs/Design/Prefab 15.29.15절): set의 NestedInstance 추가
-// 노드마다 그 prefab 원형을 placements.Archetypes().resolve로 얻어(원형 에셋 = 요청 에셋) base 위에
-// MakePrefabLayeredArchetype한다(name pool은 World Registry의 것 — 편집기 공급과 같다). base는 그
-// 공급이 준 기준 원형이다. SpawnPrefabPlacement와 variant 편집 열기가 부른다.
+// 층 원형을 배치 공급으로 만든다(Docs/Design/Prefab 15.29.15절, Cooked는 29-Pf8Cook.ko.md 16.37.3절
+// B9): set의 NestedInstance 추가 노드마다 그 prefab 원형을 placements.Archetypes().resolve로 얻어
+// (원형 에셋 = 요청 에셋) base 위에 MakePrefabLayeredArchetype한다(name pool은 World Registry의
+// 것 — 공급과 같다). base는 그 공급이 준 기준 원형이다. 게임 형태(Prefabs().Assets() 있음)면
+// baseLease(null 가능 — 옮겨 간다)와 G 공급 lease를 층 원형이 쥔다. 편집기 형태는 lease 있는 G
+// 공급을 거부한다(15.29.19절 R3). SpawnPrefabPlacement와 variant 편집 열기가 부른다.
 //
 // 사용 예(variant 열기):
-//   auto layered = MakePlacementLayeredArchetype(placements, base, copied.overrides, failure);
+//   auto layered = MakePlacementLayeredArchetype(placements, base, copied.overrides, nullptr,
+//                                                failure);
 //
-// 오류(failure 진단 — 층 prefab 공급 실패면 그 prefab): PrefabWorld가 Editor 구성이 아님
-// Unsupported, 층 prefab resolve 오류 그대로, 공급 원형이 null이거나 다른 에셋의 것
-// InvalidArgument(Error 로그), MakePrefabLayeredArchetype의 오류, 할당 실패.
-ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>> MakePlacementLayeredArchetype(
-    PrefabLevelPlacements& placements, const SharedPtr<const PrefabArchetype>& base,
-    const PrefabOverrideSet& set, AssetDiagnostic* failure = nullptr) noexcept;
+// 오류(failure 진단 — 층 prefab 공급 실패면 그 prefab): 층 prefab resolve 오류 그대로, 공급
+// 원형이 null이거나 다른 에셋의 것 InvalidArgument(Error 로그), 편집기 형태의 lease 있는 G 공급
+// Unsupported(Error 로그), MakePrefabLayeredArchetype의 오류, 할당 실패.
+ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>>
+MakePlacementLayeredArchetype(PrefabLevelPlacements& placements,
+                              const SharedPtr<const PrefabArchetype>& base,
+                              const PrefabOverrideSet& set, AssetLease* baseLease,
+                              AssetDiagnostic* failure = nullptr) noexcept;
 
 // 게임 형태 원형 공급이다(14.7절 PF5e3): resolve는 prefabs의 AssetManager에서 상주 lease를 얻고
 // (AcquireResidentLease — 레벨 편입 때 배치 prefab은 레벨의 Hard 의존이라 상주다) 그 원형을

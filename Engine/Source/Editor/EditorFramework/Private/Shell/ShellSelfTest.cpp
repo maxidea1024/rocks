@@ -120,6 +120,8 @@ constexpr StringView SaveContentFileName = "SaveContent.ppm";
 constexpr StringView AssetPropertiesFileName = "AssetProperties.ppm";
 // Open Level 대화상자 캡처다(Docs/Design/RocksStrata 33.13절 4 ST8d5b).
 constexpr StringView OpenLevelFileName = "OpenLevel.ppm";
+// New Level 경로 대화상자 캡처다(38장 38.4절).
+constexpr StringView NewLevelDialogFileName = "NewLevelDialog.ppm";
 constexpr StringView ContentDrawerFileName = "ContentDrawer.ppm";
 constexpr StringView OutputLogDrawerFileName = "OutputLogDrawer.ppm";
 // 주 툴바 캡처 파일과 셸 항목 블록 수다(20.11절 — Save·Browse Level·구분선·Play·Resume·Pause·
@@ -1662,6 +1664,77 @@ void CheckOpenLevelDialog(Allocator& allocator, ui::UiWindowSet& windows, ui::Ui
            "cancelling Open Level closes the dialog without opening a level");
 }
 
+// New Level 대화상자 검사다(38장 38.4절 — SL2): Tryout 없이 명령이 켜져 있고, 열면 한 번만 열리며
+// 활성 모달 창에 경로 선택기가 그려지고(NewLevelDialog.ppm), Escape가 Cancel로 닫는다 — 레벨은
+// 만들지도 열지도 않는다.
+void CheckNewLevelDialog(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                         ShellLevels& levels, const auto& expect) noexcept {
+    expect(!levels.IsTryoutRunning() && levels.CanNewLevel(),
+           "New Level is enabled with the path picker and no Tryout");
+    const bool opened = levels.NewLevelDialog().IsOk();
+    expect(opened && levels.IsChoosingNewLevel() &&
+               levels.NewLevelDialog().Error() == ErrorCode::AlreadyExists && !levels.CanNewLevel(),
+           "the New Level dialog opens once");
+    if (!opened || !DrawShellFrames(windows)) {
+        expect(false, "the New Level dialog is shown");
+        return;
+    }
+
+    ui::UiWindow* modal = windows.ActiveModalWindow();
+    expect(modal != nullptr && windows.IsInputBlocked(primary),
+           "the New Level dialog is the active modal window");
+    if (modal == nullptr) {
+        return;
+    }
+
+    ShellImage image(allocator);
+    if (Capture(windows, *modal, image)) {
+        const PixelRect body{.left = 0, .top = 0, .right = image.width, .bottom = image.height};
+        expect(HasMarksOnOwnBackground(image.View(), body), "the New Level dialog is drawn");
+        expect(WriteCapture(allocator, image, NewLevelDialogFileName),
+               "the New Level dialog capture is written");
+    } else {
+        expect(false, "the New Level dialog is captured");
+    }
+
+    const input::InputEvent escape = input::InputEvent::KeyDown(input::Key::Escape);
+    auto escaped = modal->App().RouteKey(0, escape);
+    expect(escaped && escaped.Value() && !levels.IsChoosingNewLevel(),
+           "Escape cancels the New Level dialog");
+    (void)DrawShellFrames(windows);
+    expect(windows.ActiveModalWindow() == nullptr && !levels.Session().IsOpen(),
+           "cancelling New Level closes the dialog without creating a level");
+}
+
+// New Level 만들기 검사다(38장 38.4절 — SL2, self-test 프로젝트에서만 — 레벨을 만든다): 열린 레벨
+// 없이 대화상자를 열고 이름 상자(처음 초점, 비운 NewLevel)에서 Enter를 누르면 OK로 닫히고 그 경로에
+// 레벨을 만들어 연다. 확인 뒤 닫는다(끝 검사는 열린 레벨이 없음을 본다).
+void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ShellLevels& levels,
+                         const auto& expect) noexcept {
+    const bool opened =
+        !levels.Session().IsOpen() && levels.NewLevelDialog().IsOk() && DrawShellFrames(windows);
+    ui::UiWindow* modal = opened ? windows.ActiveModalWindow() : nullptr;
+    expect(modal != nullptr, "the New Level dialog opens for creating a level");
+    if (modal == nullptr) {
+        return;
+    }
+
+    const input::InputEvent enter = input::InputEvent::KeyDown(input::Key::Enter);
+    auto entered = modal->App().RouteKey(0, enter);
+    (void)DrawShellFrames(windows);
+    String name(allocator);
+    const bool named = levels.LevelName(name).IsOk();
+    expect(entered && entered.Value() && !levels.IsChoosingNewLevel() &&
+               levels.Session().IsOpen() && named && name.View().StartsWith("NewLevel"),
+           "Enter in the New Level name box creates and opens the level");
+    expect(windows.ActiveModalWindow() == nullptr, "the New Level dialog is closed after OK");
+    if (levels.Session().IsOpen()) {
+        expect(levels.Session().Close(true).IsOk(), "the new self-test level closes");
+        // 창 제목은 프레임 갱신이 맞춘다(끝 검사가 제품 이름만인지 본다).
+        (void)DrawShellFrames(windows);
+    }
+}
+
 // Save Content 물음 검사다(33.10절 10 ST8d2c). 에셋 창 검사가 열어 둔 엔진 머티리얼 패키지를
 // dirty로 표시하고(저장하지 않는다 — 엔진 콘텐츠) 나가기 사슬을 부른다. 물음이 활성 모달이고 행
 // 하나(고름 켬)를 보이는지 보고 캡처를 SaveContent.ppm에 쓴다. Cancel은 다음 할 일을 부르지 않고,
@@ -2202,6 +2275,7 @@ int32 RunShellSelfTest(
     CheckSettings(allocator, settings, scratchProject, expect);
     CheckAssetWindows(allocator, windows, primary, assets, kinds, assetWindows, expect);
     CheckOpenLevelDialog(allocator, windows, primary, levels, expect);
+    CheckNewLevelDialog(allocator, windows, primary, levels, expect);
     if (saveContent != nullptr) {
         CheckSaveContent(allocator, windows, assets, exits, *saveContent, expect);
     } else {
@@ -2215,6 +2289,7 @@ int32 RunShellSelfTest(
         // Tryout 검사는 레벨을 만들므로 self-test 프로젝트에서만 한다(35.13절 6).
         expect(RunTryoutSelfTest(allocator, windows, primary, assets, levels, tryout),
                "the Tryout checks pass");
+        CheckNewLevelCreate(allocator, windows, levels, expect);
     } else {
         Log::Info(LogEditorFramework,
                   "The Open Project window checks are skipped on a user project");

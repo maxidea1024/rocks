@@ -56,7 +56,7 @@ PrefabArchetype::PrefabArchetype(Allocator& allocator) noexcept
       aliasNext_(allocator), pathAliases_(allocator), pathAliasIndex_(allocator),
       pathAliasNext_(allocator), pathAliasTargetIndex_(allocator), pathAliasTargetNext_(allocator),
       pathAliasHeads_(allocator), roots_(allocator), issues_(allocator), layered_(allocator),
-      types_(allocator), judged_(allocator) {
+      leases_(allocator), types_(allocator), judged_(allocator) {
 }
 
 Guid PrefabArchetype::NodeEntity(uint32 node) const noexcept {
@@ -1156,6 +1156,7 @@ PrefabArchetypeAccess::Finish(Allocator& allocator, TypeRegistry& types,
     archetype.issues_ = Move(parts.issues);
     archetype.layered_ = Move(parts.layered);
     archetype.layeredBase_ = Move(parts.layeredBase);
+    archetype.leases_ = Move(parts.leases);
     archetype.maxNestingHeight_ = height;
     archetype.layerChangedDefaults_ = parts.layerChangedDefaults;
     return Result<Out>::Success(Out(Move(made.Value())));

@@ -1369,6 +1369,12 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
         area = MakeForwardAreaLight(toLight, light, bxdfNormal, V, shading.roughness, inverseSquared);
     }
 
+    // DefaultLit은 투과 항이 없고 NoL ≤ 0이면 ForwardDefaultLitBxDF가 확산·반사 모두 0이다(rect LTC 포함). 그림자와
+    // contact shadow 표본을 읽기 전에 끝낸다(43.5a절 BW1).
+    if (shading.shadingModel == ShadingModelDefaultLit && area.NoL <= 0.0) {
+        return result;
+    }
+
     ShadingParameters bxdfShading = shading;
     bxdfShading.roughness = rect ? max(shading.roughness, RectLightMinRoughness) : shading.roughness;
     // x = 표면 그림자(UE SurfaceShadow), y = SSS 그림자(UE TransmissionShadow·TransmittanceOrOpticalThickness). 수신자
@@ -1378,6 +1384,11 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
     if (light.castsShadows) {
         shadow = ForwardLightShadow(light, P, N, viewDepth, saturate(dot(N, normalize(toLight))),
                                     ForwardSubsurfaceShadowDensity(shading), profileTransmission, transmissionActive);
+    }
+
+    // 그림자 x가 0이면 contact shadow를 곱해도 0이고 DefaultLit 결과는 그림자 x에 비례한다.
+    if (shading.shadingModel == ShadingModelDefaultLit && shadow.x == 0.0) {
+        return result;
     }
 
     // UE TransmissionShadow(투과 몫 곱 — Hair BxDF 입력)다. 그림자 y는 SSS 그림자(UE TransmittanceOrOpticalThickness

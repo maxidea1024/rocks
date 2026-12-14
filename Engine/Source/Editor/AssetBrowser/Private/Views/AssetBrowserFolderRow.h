@@ -16,7 +16,7 @@ class InlineEditableText;
 
 namespace rocks::editor {
 
-class AssetBrowserView;
+class AssetBrowserRowHost;
 
 // 폴더 트리 행 높이다(트리 SetRowHeight와 행 ComputeDesiredSize가 같이 쓴다 — UE SPathView 22).
 inline constexpr float AssetBrowserFolderRowHeight = 22.0f;
@@ -25,12 +25,13 @@ inline constexpr float AssetBrowserFolderRowHeight = 22.0f;
 // 폴더 행): 들여쓰기 + 펼침 화살표(단추 — 누름이 선택으로 가지 않는다) + 폴더 아이콘 + 이름.
 // 가상 뿌리 All은 "All"이다. 끌어 옮기기의 놓을 곳이다(22.5절 ST8a5c 2 — All은 거부). 이름은
 // InlineEditableText다(평소 읽기 전용·누름 통과 — F2·메뉴 Rename·New Folder 임시 항목이
-// BeginEditing으로 그 행만 편집 상태로 둔다, 36장 36.3절 1).
+// BeginEditing으로 그 행만 편집 상태로 둔다, 36장 36.3절 1). 본체는 AssetBrowserRowHost다 — Asset
+// Browser 보기와 경로 선택기(38장 세부 5 — 이름 편집·끌어 놓기 없음)가 같은 행을 쓴다.
 class AssetBrowserFolderRow final : public ui::Element {
     ROCKS_UI_ELEMENT(AssetBrowserFolderRow, ui::Element)
 
 public:
-    AssetBrowserFolderRow(Allocator& allocator, AssetBrowserView& view) noexcept;
+    AssetBrowserFolderRow(Allocator& allocator, AssetBrowserRowHost& view) noexcept;
     ~AssetBrowserFolderRow() noexcept override;
 
     // 부품을 만든다. 오류: 할당 실패, 두 번 부르면 AlreadyExists.
@@ -59,7 +60,7 @@ protected:
 
 private:
     Allocator& allocator_;
-    AssetBrowserView& view_;
+    AssetBrowserRowHost& view_;
     EditorDropHint hint_;
     SharedPtr<ui::ExpanderArrow> expander_;
     SharedPtr<ui::Frame> icon_;

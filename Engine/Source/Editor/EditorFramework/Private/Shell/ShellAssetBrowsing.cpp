@@ -4,14 +4,21 @@
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <ToolElements/Dialogs/CustomDialog.h>
 
 namespace rocks::editor {
 
 ShellAssetBrowsing::ShellAssetBrowsing(Allocator& allocator) noexcept
-    : allocator_(allocator), entries_(allocator) {
+    : allocator_(allocator), entries_(allocator), pathChoice_(allocator) {
 }
 
-ShellAssetBrowsing::~ShellAssetBrowsing() noexcept = default;
+ShellAssetBrowsing::~ShellAssetBrowsing() noexcept {
+    // 열린 경로 대화상자는 닫는다(닫힘 콜백이 this를 본다 — 결과는 버린다).
+    pathDone_ = {};
+    if (auto dialog = pathDialog_.Lock(); dialog && pathDialogOpen_) {
+        (void)dialog->Close();
+    }
+}
 
 Result<void> ShellAssetBrowsing::AddProvider(AssetBrowsingProvider& provider, PanelHost* host,
                                              StringView panel) noexcept {
