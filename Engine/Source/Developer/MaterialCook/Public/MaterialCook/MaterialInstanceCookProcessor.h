@@ -16,7 +16,7 @@ namespace rocks {
 
 inline constexpr NuggetProcessorId MaterialInstanceCookProcessorId{
     Guid{0x524f434b4d494e43ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d494e56ull, 0x0000000000000003ull}};
+    Guid{0x524f434b4d494e56ull, 0x0000000000000004ull}};
 
 class ROCKS_MATERIALCOOK_API MaterialInstanceCookProcessor final : public CookProcessor {
 public:

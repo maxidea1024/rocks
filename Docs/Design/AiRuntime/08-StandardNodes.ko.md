@@ -168,9 +168,9 @@ UE는 BT 노드 객체(`UBTNode`)가 `IGameplayTaskOwnerInterface`를 구현하�
 ### 8.11 AI 설정(AI4b1)
 
 - **`AiSettings`**(`ROCKS_STRUCT(Settings(Branch = "Engine", Section = "Ai"))`, Ai `Ai/AiSettings.h` — UE `UAISystem` globalconfig 이동 값): `acceptanceRadius`(double 5), `finishMoveOnGoalOverlap`(true), `acceptPartialPaths`(true), `allowStrafing`(false). Ai 모듈이 `RegisterSettings`로 등록한다(Navigation과 같은 모양). `Validate`: acceptanceRadius가 비유한·음수면 Warning 뒤 `InvalidArgument`(층 거부). 나머지 UE 값(perception·EQS·debugger·`bAddBlackboardSelfKey`·`bClearBBEntryOnBTEQSFail`·`bForgetStaleActors`, 경로 점 반경 둘)은 쓰는 단계가 더한다(경로 점 반경은 39장 경로 추종이 상수로 가진다).
-- **읽기**: `AiMoveDefaults::FromWorld(const World&) → AiMoveDefaultValues`(`{acceptanceRadius, finishMoveOnGoalOverlap, acceptPartialPaths, allowStrafing}`). World 설정 문맥에 `AiSettings`가 있으면 그 값, 없으면 상수(`AiMoveDefaults::AcceptanceRadius` 등 — UE 생성자 기본과 같다, `AllowStrafing = false`를 더한다)다. 설정 문맥이 없는 World(시험·도구)는 정상이라 로그하지 않는다(내비게이션 crowd 설정 읽기와 같다).
-- **쓰는 곳**(AID41):
-  - `AiTaskMoveTo::AiMoveTo`가 이동 요청 기본(반경·겹침·부분 경로)을 World 값으로 채운 뒤 옵션을 고른다(UE 생성자가 config로 채우고 `AIMoveTo`가 `PickAIOption`한다).
+- **기본값**: 필드 기본은 `AiMoveDefaults` 상수(UE 생성자 기본과 같다)이고 `AiMoveDefaults::AllowStrafing = false`를 더한다.
+- **읽기**: `AiSettings::Find(const World&) → const AiSettings*`(World 설정 문맥에 등록된 값 — 없으면 null. 설정 문맥이 없는 World는 시험·도구에서 정상이라 로그하지 않는다, 내비게이션 crowd 설정 읽기와 같다).
+- **쓰는 곳**(AID41) — UE에서 config 값이 실제로 닿는 곳은 BT MoveTo의 CDO뿐이다. `AITask_MoveTo` 생성자도 config로 이동 요청을 채우지만 `AIMoveTo`·BT MoveTo가 `SetUp`으로 새 요청(`FAIMoveRequest` 생성자 기본 — config가 아니다)을 덮는다. 그래서 Rocks `AiTaskMoveTo`는 설정을 읽지 않는다(생성자 상수 그대로).
   - BT 노드의 config 유래 기본값(MoveTo의 `acceptableRadius`·`observedBlackboardValueTolerance`·`allowStrafe`·`allowPartialPath`·`reachTestIncludes*`)은 에셋 클래스 기본값(C++ 상수 — UE ini 기본과 같다)이다. 새 노드를 만드는 쪽(편집기)이 `BtTaskMoveTo::ApplyAiSettings(const AiSettings&)`로 설정 값을 채운다(UE CDO가 config 값이라 새 노드가 그 값을 받는 것과 같다). 실행 중에는 설정을 다시 읽지 않는다.
 
 ### 8.12 GameplayTaskBase·MoveTo·MoveDirectlyToward(AI4b1)
@@ -252,19 +252,46 @@ navmesh 시험 환경(7.10절 Ai 시험과 같은 것). AI4b1:
 
 | 시험 | 내용 |
 |---|---|
-| `BtTaskOwner_Routing` | `NewBtAiTask`가 owner·우선순위·instance 이름·표 항목을 둔다, 비활성 알림이 노드 hook으로 간다, Paused는 항목을 남김, 노드가 끝나면 대기열 task가 `TaskOwnerEnded`, `StopTree`가 남은 task를 끝냄, controller 없는 만들기 Error |
-| `BtTaskGameplayTaskBase` | 기다림·즉시 끝(`waitForGameplayTask` 거짓), 중단 때 `ExternalCancel`·`MarkOwnerFinished`, `DetermineGameplayTaskResult` |
-| `BtTaskMoveTo_Location` | Vector key 도착 Succeeded, 이미 도착 즉시 Succeeded, 경로 없음 Failed, 부분 경로 금지, `MoveDirectlyToward`가 경로 찾기 없이 감 |
-| `BtTaskMoveTo_Actor` | Actor 추적(`trackMovingGoal`)·위치 고정, 빈 key Warning·Failed |
+| `BtTaskGameplayTaskBase_OwnerRouting` | `NewBtAiTask`가 owner·우선순위·instance 이름·표 항목을 둔다, 더 높은 Movement 주장으로 Paused인 task는 항목을 남기고 노드를 끝내지 않음, task 끝이 노드를 끝냄(`DetermineGameplayTaskResult` 결과), 기다리지 않는 즉시 끝, 중단 때 기다리면 `ExternalCancel`·아니면 `MarkOwnerFinished` 뒤 노드 끝이 대기열 task를 `TaskOwnerEnded`, controller 없는 만들기 Error |
+| `BtTaskMoveTo_Location` | Vector key 도착 Succeeded(task owner·우선순위·이름·필요 자원·표 항목, 끝나면 표·대기열 빔), 이미 도착 즉시 Succeeded, navmesh 밖 목표 Failed, `MoveDirectlyToward`가 경로 찾기 없이 감, 설명 |
+| `BtTaskMoveTo_Actor` | Actor 추적(`trackMovingGoal` — 목표 Actor 요청)·위치 고정, 빈 key Warning·Failed, controller 없음 Error·Failed, 설명 |
 | `BtTaskMoveTo_ObserveAndAbort` | 관찰: tolerance 안 바뀜은 무시, 밖은 새 이동(task 다시 씀), 중단이 이동을 `OwnerFinished`로 끝냄, 더 높은 Movement task가 멈추면 InProgress로 남고 잇는다 |
-| `AiSettings_MoveDefaults` | 설정 층 값이 `AiMoveTo` 기본과 `ApplyAiSettings`에 들어감, 설정 없는 World는 상수, Validate 거부, 설명 |
+| `AiSettings_MoveDefaults` | 설정 기본값, Validate 거부(음수·NaN)와 Warning, MoveTo 클래스 기본값, `ApplyAiSettings`가 노드 기본을 채움, 설정 문맥 없는 World의 `Find`는 null |
 
 AI4b2:
 
 | 시험 | 내용 |
 |---|---|
-| `BtDecoratorConeCheck_KeepInCone` | cone 안·밖·방향 None(회전), Tick 결과 변화 재평가, KeepInCone Self 중단·반전, 설명 |
-| `BtDecoratorDoesPathExist` | 세 질의 방식 있음·없음, filter, blackboard·controller 없음 거짓 |
-| `BtDecoratorIsAtLocation_ReachedMoveGoal` | 경로 기반·기하(3D·2D·Z) 판정, 무효 위치, 이동 끝 뒤 ReachedMoveGoal |
+| `BtDecoratorConeCheck_KeepInCone` | cone 안·밖(방향 None은 origin 회전), Tick 결과 변화 재평가(Both 중단), KeepInCone이 cone을 벗어나면 Self 중단으로 가지를 떠남(selector가 다음 자식으로), 설명 |
+| `BtDecoratorDoesPathExist` | 세 질의 방식 있음·없음(raycast는 navmesh 밖 XY), 모든 다각형을 빼는 filter, controller 없음 거짓, 설명 |
+| `BtDecoratorIsAtLocation_ReachedMoveGoal` | 경로 기반 판정(있음·먼 곳·무효 위치), 기하 2D·3D·Z, 이동 전 ReachedMoveGoal 거짓·이동이 닿은 뒤 참, 설명 |
 | `BtTaskRotateToFace` | 이미 바라봄 Succeeded, Actor·위치·회전 대상 회전 뒤 Succeeded, focus 정리(남이 바꾼 focus는 둠), 중단 정리, 대상 없음 Failed |
 | `BtServiceDefaultFocus` | 활성 때 focus·key 바뀜 반영·비활성 정리, 무효 위치 |
+
+### 8.16 AI4b1 구현 세부
+
+구현에서 정한 것이다(개정 20).
+
+- **task 표 끝내기.** 노드 몫만 끝내도록 `GameplayTasksComponent::EndResourceConsumingTasks(owner, Span<GameplayTaskId>)`를 더했다(대기열에서 owner가 같고 id가 든 task만 `TaskOwnerEnded` — event lock 안). `EndGameplayTasksOwnedBy`는 그 노드의 표 항목을 먼저 빼고 id 묶음(한 번에 8개 — `BtEndTaskBatchSize`)으로 부른다. `StopTree`·instance 정리(`RemoveAllInstances`)가 남은 항목을 `EndAllGameplayTasks`로 끝낸다.
+- **task 찾기.** `BehaviorTreeComponent::FindGameplayTask(id)`(controller의 task component `FindTask`)와 `GameplayTaskEntryCount()`(시험·진단)를 더했다. 표에 없는 task의 비활성 알림은 Info(`... gameplay task ({Task}) deactivated after its node stopped owning it`)다.
+- **노드 hook의 형식.** 표의 task는 늘 `NewBtAiTask<T>`(T는 `AiTask` 파생)가 만든 것이라 노드 hook은 `GameplayTask&`를 받아 `AiTask`로 `static_cast`한다(리플렉션 클래스가 아니라 형식 검사가 없다).
+- **instance 이름.** World 이름 pool에 `Behavior`를 넣는다. 못 넣으면 Warning(`Behavior tree task ({Node}) can't name its AI task ({Name}): {Error}`) 뒤 이름 없이 만든다.
+- **AutonomousAi task는 늘 대기열이다.** `InitAiTask`가 Logic을 필요 자원으로 더하므로(7.7절) behavior tree가 만든 AI task는 모두 우선순위 대기열에 든다. 그래서 기다리지 않는 GameplayTaskBase의 중단은 `MarkOwnerFinished` 뒤 노드 끝(`EndGameplayTasksOwnedBy`)이 그 task를 `TaskOwnerEnded`로 끝낸다(UE도 같다).
+- **MoveTo filter.** controller 기본 filter는 controller를 빌린 동안만 살아 있어 그 안에서 `SetUp`(filter 사본)을 부른다. 노드 filter(`overrideFilter`)는 실행 노드가 가진 사본이다.
+- **MoveTo 다시 이동 로그.** key 값이 바뀌어 다시 움직일 때 Info `Behavior tree ({Asset}) task ({Node}) blackboard value for goal has changed; moving again`(UE `Log` 수준 문구)다. 관찰자 등록 실패와 `SetUp` 실패는 Error다(`... could not observe blackboard key ({Key}): {Error}`, `... could not set up its move: {Error}`).
+- **설정.** `AiSettings::Find(World)`로 읽고(8.11절), Ai 모듈 수명 객체 `AiModuleImplementation::RegisterSettings`가 등록한다. `AiMoveDefaults`에 `AllowStrafing`과 관찰 허용 오차 비율 `ObservedValueToleranceScale`(0.95)을 더했다.
+- **`AiTaskMoveTo`.** `WasMoveSuccessful()`·`ConditionalPerformMove()`(public, 바로 `PerformMove`)를 더했다. `GameplayTask::MarkOwnerFinished()`를 더했다.
+- **시험.** `Ai/Tests/BtMoveNodeTests.cpp` 5개(8.15절 AI4b1 표 — routing과 GameplayTaskBase는 한 시험), fixture `AiTestFixtures/TestGameplayTask`·`TestGameplayTaskRuntime`·`TestAiTask`. 설정 층에서 값을 읽는 길은 Navigation처럼 설정 문맥 fixture가 필요해 시험하지 않았다(`Find`는 등록 값을 그대로 돌려준다).
+
+### 8.17 AI4b2 구현 세부
+
+구현에서 정한 것이다(개정 21).
+
+- **기본 key SelfActor.** UE 생성자는 `KeepInCone::ConeOrigin`·`DoesPathExist::BlackboardKeyA`의 key 이름을 `SelfActor`로 둔다. Rocks 에셋 생성자는 Name pool이 없어 None으로 두고, 만들 때 이름이 None이면 `SelfActor`로 푼다(두 선택자는 None 허용이 아니라 None이 다른 뜻을 갖지 않는다). 설명도 `SelfActor`다.
+- **공용 도우미.** 설명 글자 도우미를 Private `BehaviorTree/BtNodeText.h`(`bt_text::AppendDecoratorDescription`·`AppendDecoratorTexts`·`AppendSelectorName`)로 옮겨 AI4a decorator와 같이 쓴다. 공간 계산은 `BehaviorTree/BtSpatialRules.h`(`bt_spatial::CosineAngle2D`·`HalfAngleDot`·`ActorForward`·`LiveActorLocation`)다. focus memory는 `BehaviorTree/BtFocusMemory.h`다.
+- **KeepInCone 중단.** cone을 벗어나면 `RequestBranchEvaluation`이고 Self 중단은 Failed로 이어져 부모가 다음 자식으로 간다(UE `RequestExecution(decorator)`). 조건이 늘 참이라도 같은 가지로 다시 들어가지 않는다.
+- **IsAtLocation 관찰.** UE는 `UBTDecorator_BlackboardBase`라 key 관찰자를 걸지만 중단 모드가 None뿐이라 효과가 없다. Rocks 실행 노드는 관찰하지 않는다.
+- **DoesPathExist.** agent 속성은 controller 경로 추종의 `AgentProperties()`, filter는 `overrideFilter`면 노드 사본, 아니면 controller 기본(controller를 빌린 동안 질의). Rocks raycast는 2D라 높이만 다른 navmesh 밖 끝점은 막지 않는다(8.14절 6 — UE `bIsRayEndInCorridor` 자리).
+- **RotateToFace.** 방향 벡터가 거의 0(성분 1e-4 이하)이면 이미 바라본 것이다(UE `CalculateAngleDifferenceDot`). focus를 두지 못하면 Warning(`... could not set the AI focus: {Error}`) 뒤 Failed다. 회전 대상의 focal point는 Pawn 위치 + 방향 × 10000(`BtRotateFocalDistance`)이다.
+- **DefaultFocus.** key가 Object·Vector로 풀리지 않으면 focus도 관찰자도 두지 않는다(설명 `invalid`). focus를 두지 못하면 Warning이다. 관찰자 등록 실패는 Error다.
+- **시험.** `Ai/Tests/BtSpatialNodeTests.cpp` 5개(8.15절 AI4b2 표). 이동 시험 고정물은 `Ai/Tests/BtMoveTestSupport.h`(namespace `rocks::test::ai_bt_run::bt_move_test`)로 옮겨 `BtMoveNodeTests.cpp`와 같이 쓴다.

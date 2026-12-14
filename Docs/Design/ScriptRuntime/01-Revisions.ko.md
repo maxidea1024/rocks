@@ -3,6 +3,11 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 223(2026-12-14): EI4c5b 구현(25장 29.36절 — 내보내기 원천 `assets{manifest, types}`, 경로 byte 순·노출 타입만·빈 경로 제외, golden·왕복 시험).
+- 개정 222(2026-12-14): EI4c5a 구현(25장 29.35절 — Core `TryMakeNamePathKey`, 사전 `assets` 절·`FindAsset`, 컴파일 대조 S0433·S0434, SL 3.5·3.10·8장 개정, corpus 사전·사례).
+- 개정 221(2026-12-14): EI4c5 상세(25장 29.34절 — Core `TryMakeNamePathKey`로 경로 키 공용화, 사전 `assets` 절 형식·S1121 사유, 컴파일 대조 S0433·S0434(base 사슬), 내보내기 원천 `assets{manifest, types}`, 언어 서버 `Asset` 자동완성, 하위 단계 c5a·c5b·c5c).
+- 개정 220(2026-12-14): EI4c4 구현(25장 29.33절 — 캡처 초기값 방문, 하드 리터럴 공급자·미해석 칸·해석 자리, 회수의 pinned 단계, `World.Spawn` 해석 실패, 시험 넷). 29.32절 c4-D7의 `==` 서술을 바로잡음(에셋 값에는 `==`가 없음).
+- 개정 219(2026-12-14): EI4c4 상세(25장 29.32절 — 하드 리터럴 공급자를 대상 TypeId로 찾음(`ScriptHardAssetLiteralKind`), 미해석 칸 make, `LeaseOf`·엔진 쓰기·로드 결과의 해석, `World.Spawn` 해석 실패는 `Error.SpawnFailed`, 캡처 초기값 방문과 회수 두 단계).
 - 개정 218(2026-12-14): EI4c3 구현(25장 29.31절 — 컴파일러의 `Soft<T>` 필드 대상 TypeId, `SoftSlotsOf`·`SoftOfSlots`, 클래스 필드·struct 멤버 `Soft<T>` 등록과 Required, 시험 `ScriptAssets_RequiredSoftFields`).
 - 개정 217(2026-12-14): EI4c3 상세(25장 29.30절 — `Soft<T>` Scalar 2 배치와 host 변환 한 쌍 `SoftSlotsOf`·`SoftOfSlots`, 클래스 필드·struct 멤버 `Required`, 빈 쓰기 거부. 초기값 없는 `@edit` 필드는 컴파일러가 막지 않고 Required가 쿡 오류를 낸다 — c-D4 바로잡음).
 - 개정 216(2026-12-14): EI4c2 구현(25장 29.29절 — 엔진 SE-A2: 클래스 기본값 레코드의 non-null Soft 참조 목록 `ClassDefaults::SoftReferences`, 패키지 로드 대조가 파일 값에 덮이지 않은 레코드 Soft를 더함, 시험 `AssetPackage_RecordSoftReferencesMatchDependencies`).

@@ -138,4 +138,17 @@ Result<void> VmSession::VisitRefValues(RefVisitor visit, void* context) const no
     return Result<void>::Success();
 }
 
+Result<void> VmSession::VisitInitialRefValues(const VmInitialValues& values, RefVisitor visit,
+                                              void* context) noexcept {
+    if (visit == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    VisitRefSpan(values.refs.View(), visit, context);
+    VisitBufferSpan(values.buffers.View(), visit, context);
+    VisitRefSpan(values.componentValues.View(), visit, context);
+    VisitBufferSpan(values.componentBuffers.View(), visit, context);
+    return Result<void>::Success();
+}
+
 } // namespace rocks::sparks

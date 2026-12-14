@@ -7,7 +7,26 @@ namespace rocks {
 
 namespace {
 
-// 설정·OS 값 하나를 써 본다. 성공이면 참, 쓸 수 없는 언어면 Warning 뒤 거짓, catalog 문제면 그
+// 쓸 수 없는 언어를 남기고 다음으로 간다(8.2절). OS 목록의 언어는 게임이 그 언어를 내지 않은 것이
+// 정상이라 Info이고(표에 없는 언어·catalog 없음), 설정 값과 확장형이 너무 긴 값은 Warning이다.
+void LogUnavailableCulture(StringView culture, StartupCultureSource source,
+                           ErrorCode error) noexcept {
+    if (source == StartupCultureSource::Os &&
+        (error == ErrorCode::NotFound || error == ErrorCode::Unsupported)) {
+        Log::Info(textcatalog::LogTextCatalog,
+                  "The culture '{Culture}' from the {Source} is not available ({Error}); trying "
+                  "the next choice",
+                  culture, StartupCultureSourceName(source), ErrorCodeName(error));
+        return;
+    }
+
+    Log::Warning(textcatalog::LogTextCatalog,
+                 "The culture '{Culture}' from the {Source} is not available ({Error}); trying "
+                 "the next choice",
+                 culture, StartupCultureSourceName(source), ErrorCodeName(error));
+}
+
+// 설정·OS 값 하나를 써 본다. 성공이면 참, 쓸 수 없는 언어면 로그 뒤 거짓, catalog 문제면 그
 // 오류다.
 Result<bool> TryStartupCandidate(TextService& service, StringView culture,
                                  StartupCultureSource source) noexcept {
@@ -23,10 +42,7 @@ Result<bool> TryStartupCandidate(TextService& service, StringView culture,
     // 언어 값의 문제(CLDR 표에 없음, 확장형이 너무 김)는 catalog를 읽기 전에 가른다 — SetCulture의
     // CapacityExceeded는 catalog 한도와 섞이기 때문이다.
     if (auto expanded = ExpandCultureTag(tag.Value()); !expanded) {
-        Log::Warning(textcatalog::LogTextCatalog,
-                     "The culture '{Culture}' from the {Source} is not available ({Error}); trying "
-                     "the next choice",
-                     culture, StartupCultureSourceName(source), ErrorCodeName(expanded.Error()));
+        LogUnavailableCulture(culture, source, expanded.Error());
         return Result<bool>::Success(false);
     }
 
@@ -36,10 +52,7 @@ Result<bool> TryStartupCandidate(TextService& service, StringView culture,
     }
 
     if (changed.Error() == ErrorCode::NotFound) {
-        Log::Warning(textcatalog::LogTextCatalog,
-                     "The culture '{Culture}' from the {Source} is not available ({Error}); trying "
-                     "the next choice",
-                     culture, StartupCultureSourceName(source), ErrorCodeName(changed.Error()));
+        LogUnavailableCulture(culture, source, changed.Error());
         return Result<bool>::Success(false);
     }
 

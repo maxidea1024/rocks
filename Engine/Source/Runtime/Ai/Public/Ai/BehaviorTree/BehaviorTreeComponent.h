@@ -13,6 +13,8 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Move.h>
 #include <Core/Text/String.h>
+#include <GameplayTasks/GameplayTaskTypes.h>
+#include <GameplayTasks/IGameplayTaskOwner.h>
 #include <Gameplay/Ai/BrainComponent.h>
 #include <Tags/TagId.h>
 #include <Meta/Annotations.h>
@@ -46,8 +48,11 @@ class BtRuntimeTask;
 // 부른다. 콜백은 component를 Borrow한 범위(Tick·World::With) 안에서만 불린다.
 //
 // 스레드: World의 게임 스레드 전용이다.
+//
+// gameplay task owner다(Docs/Design/AiRuntime 8.10절, AID40 — UE는 BT 노드 객체가 owner).
+// BtRuntimeTask::NewBtAiTask로 만든 AI task의 비활성 알림을 task id 표로 그 노드에 보낸다.
 ROCKS_CLASS()
-class ROCKS_AI_API BehaviorTreeComponent : public BrainComponent {
+class ROCKS_AI_API BehaviorTreeComponent : public BrainComponent, public IGameplayTaskOwner {
     ROCKS_GENERATED_BODY()
 
 public:
@@ -257,6 +262,37 @@ public:
         random_.Seed(seed);
     }
 
+    // --- gameplay task owner(8.10절) ---
+
+    // AI controller(AiOwner)의 GameplayTasksComponent다(없으면 null — UE AITask controller의
+    // component).
+    ObjectHandle GameplayTasksComponentFor(const GameplayTask& task) const noexcept override;
+    // AI controller다(UE AITask controller).
+    ObjectHandle GameplayTaskOwnerActor(const GameplayTask* task) const noexcept override;
+    // AI controller의 Pawn이다.
+    ObjectHandle GameplayTaskAvatarActor(const GameplayTask* task) const noexcept override;
+    // AiTaskPriority::AutonomousAi다(UE UBTNode).
+    uint8 GameplayTaskDefaultPriority() const noexcept override;
+    // task 표에서 노드를 찾아 BtRuntimeTask::OnGameplayTaskDeactivated를 부른다. Finished면 표
+    // 항목을 뺀다(Paused는 남긴다). instance가 사라졌으면 Info 뒤 항목만 뺀다.
+    void OnGameplayTaskDeactivated(GameplayTask& task) noexcept override;
+
+    // task 표에 넣는다(BtRuntimeTask::NewBtAiTask가 부른다). memory는 node의 instance memory다.
+    // 오류: memory가 instance stack 밖 InvalidArgument(Error 로그), 할당 실패.
+    Result<void> RegisterGameplayTask(const BtRuntimeTask& node, const uint8* memory,
+                                      GameplayTaskId id) noexcept;
+    // node(memory의 instance)가 만든 task 가운데 우선순위 대기열에 있는 것을 TaskOwnerEnded로
+    // 끝내고 그 node의 표 항목을 모두 뺀다(UE WrappedOnTaskFinished의
+    // EndAllResourceConsumingTasksOwnedBy(node)).
+    void EndGameplayTasksOwnedBy(const BtRuntimeTask& node, const uint8* memory) noexcept;
+    // AI controller의 GameplayTasksComponent에서 id의 task를 찾는다(없으면 null — 노드 memory가
+    // task id를 쥐므로 8.10절).
+    SharedPtr<GameplayTask> FindGameplayTask(GameplayTaskId id) const noexcept;
+    // task 표 항목 수다(시험·진단).
+    usize GameplayTaskEntryCount() const noexcept {
+        return gameplayTasks_.Size();
+    }
+
     // --- 조회 ---
 
     // node가 든 instance 번호다(없으면 -1 — UE FindInstanceContainingNode).
@@ -432,6 +468,17 @@ private:
     // UE 같은 이름 함수들(Private/BehaviorTree/BehaviorTreeComponent*.cpp).
     Result<void> ProcessPendingInitialize() noexcept;
     void ClearTaskMessageObservers() noexcept;
+    // task 표 한 칸이다(8.10절 — task id → 노드).
+    struct GameplayTaskEntry {
+        GameplayTaskId id = InvalidGameplayTaskId;
+        BtNodeIndex node;
+        const BtRuntimeTask* task = nullptr;
+    };
+
+    // 남은 task를 모두 TaskOwnerEnded로 끝내고 표를 비운다(instance stack이 빌 때).
+    void EndAllGameplayTasks() noexcept;
+    // AI controller의 GameplayTasksComponent handle이다(없으면 null).
+    ObjectHandle ControllerTasksComponent() const noexcept;
     // 동적 하위 트리 할당 한 칸이다(6.3절 — UE 노드 instance의 BehaviorAsset).
     struct DynamicSubtreeEntry {
         SharedPtr<const BehaviorTreeTemplateSet> templates;
@@ -532,6 +579,7 @@ private:
     ROCKS_NATIVE() TreeStartInfo treeStartInfo_;
     ROCKS_NATIVE() Array<BranchActionInfo> pendingBranchActions_;
     ROCKS_NATIVE() Array<TaskMessageObserver> taskMessageObservers_;
+    ROCKS_NATIVE() Array<GameplayTaskEntry> gameplayTasks_;
     ROCKS_NATIVE() Array<DynamicSubtreeEntry> dynamicSubtrees_;
     // InstanceTemplates의 범위 밖 결과다(빈 묶음 — 참조를 돌려주려고 둔다).
     ROCKS_NATIVE() SharedPtr<const BehaviorTreeTemplateSet> noTemplates_;

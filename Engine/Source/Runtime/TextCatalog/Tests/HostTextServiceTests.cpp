@@ -1,0 +1,188 @@
+#include "TextServiceTestSupport.h"
+
+#include <Core/Memory/SystemAllocator.h>
+#include <TextCatalog/HostTextService.h>
+
+using namespace rocks;
+namespace host_text_service_tests_file {
+
+using namespace rocks::textcatalogtest;
+
+// 엔진 호스트의 TextService 시작 시험이다(Docs/Design/Localization 8.3절 "호스트 연결", LZ3d4).
+
+constexpr const char* NoEngineDirTemplate =
+    "The text service has no engine directory; engine translations are not available";
+constexpr const char* CommandLineTemplate =
+    "The culture '{Culture}' given with {Prefix} could not be used ({Error})";
+constexpr const char* ChosenTemplate = "Culture '{Culture}' was chosen from the {Source}";
+constexpr const char* LoadFailedTemplate =
+    "The culture '{Culture}' from the {Source} could not be loaded ({Error})";
+// 렌더한 메시지에서 출처를 본다(출처 이름은 템플릿이 아니라 인자 값이다).
+constexpr const char* FromOsText = "from the OS";
+constexpr const char* FromSourceText = "from the source language";
+
+// scratch 아래 Engine·Project의 Content/Localization에 ko 번역을 쓴다. 엔진은 Edit.Copy, 프로젝트는
+// Game.Start다.
+bool WriteHostCatalogs(const CatalogScratchDirectory& folder) noexcept {
+    SystemAllocator allocator;
+    StringBuilder<512> engine(allocator);
+    AppendAcceptedEntry(engine, "Edit.Copy", "복사", "Copy");
+    StringBuilder<512> project(allocator);
+    AppendAcceptedEntry(project, "Game.Start", "시작", "Start");
+    return WriteCatalog(folder, "Engine/Content/Localization", "en", "en", "Edit",
+                        "    \"Edit.Copy\": { source: \"Copy\" },\n") &&
+           WriteCatalog(folder, "Engine/Content/Localization", "ko", "ko", "Edit", engine.View()) &&
+           WriteCatalog(folder, "Project/Content/Localization", "en", "en", "Game",
+                        "    \"Game.Start\": { source: \"Start\" },\n") &&
+           WriteCatalog(folder, "Project/Content/Localization", "ko", "ko", "Game", project.View());
+}
+
+// OS 목록을 쓰지 않는 기술자다(시험 결과가 기계의 OS 언어에 따라 달라지지 않게).
+HostTextServiceDesc FixedDesc(StringView engineDir, StringView projectDir) noexcept {
+    HostTextServiceDesc desc;
+    desc.engineDir = engineDir;
+    desc.projectDir = projectDir;
+    desc.useOsLanguages = false;
+    return desc;
+}
+
+// 엔진과 프로젝트의 Content/Localization을 함께 읽는다(명령줄이 이긴다).
+TEST(HostTextService_ReadsEngineAndProjectRoots) {
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteHostCatalogs(folder));
+    const String engine = CatalogRootPath(folder, "Engine");
+    const String project = CatalogRootPath(folder, "Project");
+    const StringView arguments[] = {"--engine", "--culture=ko"};
+    HostTextServiceDesc desc = FixedDesc(engine.View(), project.View());
+    desc.arguments = Span<const StringView>(arguments);
+    desc.setting = "en";
+    auto started = StartHostTextService(desc);
+    REQUIRE(started);
+    TextService& service = *started.Value();
+    CHECK(service.Culture() == "ko");
+    const TextContextSnapshot context = service.Acquire();
+    CHECK(ShowWith(context, "Edit.Copy", "Copy").View() == "복사");
+    CHECK(ShowWith(context, "Game.Start", "Start").View() == "시작");
+
+    // 프로젝트가 없으면 엔진 루트만이다(끝 구분자가 있어도 같다).
+    String slashed(TextAllocator());
+    REQUIRE(slashed.TryAssign(engine.View()));
+    REQUIRE(slashed.TryAppend("/"));
+    HostTextServiceDesc engineOnly = FixedDesc(slashed.View(), {});
+    engineOnly.arguments = Span<const StringView>(arguments);
+    auto alone = StartHostTextService(engineOnly);
+    REQUIRE(alone);
+    const TextContextSnapshot engineContext = alone.Value()->Acquire();
+    CHECK(ShowWith(engineContext, "Edit.Copy", "Copy").View() == "복사");
+    CHECK(ShowWith(engineContext, "Game.Start", "Start").View() == "Start");
+
+    // 끝 구분자가 '\'여도 하나만 붙인다.
+    String backslashed(TextAllocator());
+    REQUIRE(backslashed.TryAssign(engine.View()));
+    REQUIRE(backslashed.TryAppend("\\"));
+    HostTextServiceDesc backslashDesc = FixedDesc(backslashed.View(), {});
+    backslashDesc.arguments = Span<const StringView>(arguments);
+    auto backslash = StartHostTextService(backslashDesc);
+    REQUIRE(backslash);
+    CHECK(ShowWith(backslash.Value()->Acquire(), "Edit.Copy", "Copy").View() == "복사");
+}
+
+// 설정 값이 OS보다 먼저이고, OS 목록을 쓰지 않으면 원문이다. 폴더가 없어도 원문으로 뜬다.
+TEST(HostTextService_SettingAndSourceFallback) {
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteHostCatalogs(folder));
+    const String engine = CatalogRootPath(folder, "Engine");
+
+    HostTextServiceDesc desc = FixedDesc(engine.View(), {});
+    desc.setting = "ko";
+    auto fromSetting = StartHostTextService(desc);
+    REQUIRE(fromSetting);
+    CHECK(fromSetting.Value()->Culture() == "ko");
+
+    // OS 목록을 쓰지 않으면 OS 출처 로그가 하나도 없고 원문 출처로 고른다.
+    {
+        ServiceLogs logs;
+        LogInstallScope installed(logs.logs);
+        logs.capture.Watch(FromOsText);
+        logs.capture.Watch(FromSourceText);
+        auto fixed = StartHostTextService(FixedDesc(engine.View(), {}));
+        REQUIRE(fixed);
+        CHECK(fixed.Value()->Culture() == "en");
+        CHECK(fixed.Value()->Acquire().Chain().IsEmpty());
+        CHECK(logs.Count(LogLevel::Info, ChosenTemplate) == 1);
+        CHECK(logs.capture.Containing(FromSourceText) == 1);
+        CHECK(logs.capture.Containing(FromOsText) == 0);
+    }
+
+    const String empty = CatalogRootPath(folder, "Missing");
+    auto bare = StartHostTextService(FixedDesc(empty.View(), {}));
+    REQUIRE(bare);
+    CHECK(bare.Value()->Culture() == "en");
+}
+
+// OS 목록을 쓰는 실행도 어떤 OS 언어에서든 뜬다(번역 없는 언어는 다음으로 간다).
+TEST(HostTextService_UsesOsLanguages) {
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteHostCatalogs(folder));
+    const String engine = CatalogRootPath(folder, "Engine");
+    HostTextServiceDesc desc = FixedDesc(engine.View(), {});
+    desc.useOsLanguages = true;
+    auto started = StartHostTextService(desc);
+    REQUIRE(started);
+    CHECK(!started.Value()->Culture().IsEmpty());
+}
+
+// 엔진 디렉터리가 비면 Warning 뒤 프로젝트 루트만으로 시작한다(코드 기본값으로 도는 호스트).
+TEST(HostTextService_NoEngineDirectory) {
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteHostCatalogs(folder));
+    const String project = CatalogRootPath(folder, "Project");
+    ServiceLogs logs;
+    LogInstallScope installed(logs.logs);
+    HostTextServiceDesc desc = FixedDesc({}, project.View());
+    desc.setting = "ko";
+    auto started = StartHostTextService(desc);
+    REQUIRE(started);
+    CHECK(logs.Count(LogLevel::Warning, NoEngineDirTemplate) == 1);
+    const TextContextSnapshot context = started.Value()->Acquire();
+    CHECK(ShowWith(context, "Game.Start", "Start").View() == "시작");
+    CHECK(ShowWith(context, "Edit.Copy", "Copy").View() == "Copy");
+
+    auto bare = StartHostTextService(FixedDesc({}, {}));
+    REQUIRE(bare);
+    CHECK(bare.Value()->Culture() == "en");
+    CHECK(logs.Count(LogLevel::Warning, NoEngineDirTemplate) == 2);
+}
+
+// 쓸 수 없는 명령줄 값과 catalog 문제(설정 출처 포함)는 Error 로그 하나와 그 오류다(호스트는
+// 다시 남기지 않고 시작 실패).
+TEST(HostTextService_Failures) {
+    ServiceLogs logs;
+    LogInstallScope installed(logs.logs);
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteHostCatalogs(folder));
+    const String engine = CatalogRootPath(folder, "Engine");
+    const StringView arguments[] = {"--culture=ja"};
+    HostTextServiceDesc desc = FixedDesc(engine.View(), {});
+    desc.arguments = Span<const StringView>(arguments);
+    auto missing = StartHostTextService(desc);
+    CHECK(!missing && missing.Error() == ErrorCode::NotFound);
+    CHECK(logs.Count(LogLevel::Error, CommandLineTemplate) == 1);
+
+    // 엔진과 프로젝트가 같은 키를 다른 원문으로 두면 설정 출처에서도 시작 실패다.
+    REQUIRE(WriteCatalog(folder, "Project/Content/Localization", "en", "en", "Clash",
+                         "    \"Edit.Copy\": { source: \"Duplicate\" },\n"));
+    const String project = CatalogRootPath(folder, "Project");
+    HostTextServiceDesc clash = FixedDesc(engine.View(), project.View());
+    clash.setting = "ko";
+    auto conflicted = StartHostTextService(clash);
+    CHECK(!conflicted && conflicted.Error() == ErrorCode::AlreadyExists);
+    CHECK(logs.Count(LogLevel::Error, LoadFailedTemplate) == 1);
+}
+
+} // namespace host_text_service_tests_file

@@ -20,6 +20,8 @@
 #include <PlatformWindow/Window.h>
 #include <Progress/ProgressHub.h>
 #include <SplashScreen/SplashScreen.h>
+#include <TextCatalog/HostTextService.h>
+#include <TextCatalog/StartupCulture.h>
 #include <UiWindowHost/Rendering/StandaloneShaderHost.h>
 
 namespace {
@@ -61,6 +63,9 @@ constexpr int ShellMissing = 22;
 constexpr int GraphicsBackendFailed = 23;
 constexpr int FeatureLoadFailed = 25;
 constexpr int SettingsFailed = 26;
+// 에디터 UI 언어의 TextService를 시작하지 못했다(Docs/Design/Localization 8.3절 — 원인은 Error
+// 로그).
+constexpr int TextServiceFailed = 27;
 
 // 셸과 함께 적재하는 기능 모듈이다(Docs/Design/RocksStrata 22장 STD46 — 각 모듈이 Startup에서 셸
 // 확장을 등록한다). 셸 뒤·Freeze 앞에 적재한다(동적 폐포 모듈의 셰이더 타입 등록 자리).
@@ -235,6 +240,30 @@ ShowStrataSplash(rocks::Allocator& allocator, bool unattended, bool noSplash) no
     return rocks::Optional<rocks::splash::SplashScreen>(rocks::Move(shown.Value()));
 }
 
+// 에디터 UI 언어의 TextService를 만든다(Docs/Design/Localization 8.3절 "호스트 연결"). 설정 값은
+// 부팅 CVar internationalization.culture이고(BootStrataSettings 뒤), 사람 없는 실행(self-test·
+// snapshot)은 화면이 기계의 OS 언어에 따라 달라지지 않게 OS 목록을 쓰지 않는다. 엔진 폴더를 찾지
+// 못하거나 만들 수 없으면 Error 로그와 그 오류다.
+rocks::Result<rocks::UniquePtr<rocks::TextService>>
+StartStrataTextService(rocks::Span<const rocks::StringView> arguments, bool unattended) noexcept {
+    char engineDirectory[EngineDirectoryBytes];
+    auto found = rocks::FindEngineDirectory(rocks::Span<char>(engineDirectory));
+    if (!found) {
+        rocks::Log::Error(rocks::editor::LogRocksStrata,
+                          "The engine folder was not found for the text service ({Error})",
+                          rocks::ErrorCodeName(found.Error()));
+        return rocks::Result<rocks::UniquePtr<rocks::TextService>>::Failure(found.Error());
+    }
+
+    rocks::HostTextServiceDesc desc;
+    desc.engineDir = rocks::StringView(engineDirectory, found.Value());
+    desc.arguments = arguments;
+    desc.setting = rocks::ReadCultureSetting();
+    desc.useOsLanguages = !unattended;
+    // 실패 원인은 StartHostTextService가 Error로 남겼다.
+    return rocks::StartHostTextService(desc);
+}
+
 // 사람 없는 실행(self-test·snapshot)은 시스템 오류 대화상자를 띄우지 않는다(16.5절 1).
 void Configure(rocks::Span<const rocks::StringView> arguments,
                rocks::launch::ApplicationSettings& settings) noexcept {
@@ -246,10 +275,6 @@ void Configure(rocks::Span<const rocks::StringView> arguments,
 // 부트 순서만 쥔다(Docs/Design/RocksStrata 16.5절): 셰이더 호스트 1단계(붙이기·엔진 모듈 묶음 시작)
 // → 셸 모듈 적재(동적 폐포 모듈의 셰이더 타입 등록 자리) → Freeze → 셸 실행 → 종료.
 int Run(rocks::launch::ApplicationContext& context) noexcept {
-    // 공급자를 걸지 않은 UI 호스트가 쓰는 프로세스 기본 해석 문맥 공급자다(Docs/Design/Localization
-    // 9.2b절). LZ3에서 엔진 부트의 TextService로 바뀐다.
-    rocks::SourceTextContextProvider textSource;
-    const rocks::TextContextProviderScope textInstalled(&textSource);
     // Output Log 패널이 읽는 최근 로그 고리를 가장 먼저 도구 로그에 단다(21장 STD38 — 셰이더
     // 호스트·backend·셸 적재 로그도 보인다). 달지 못하면 Warning이고 셸은 안내 패널을 연다(STD40).
     rocks::LogSystem* const toolLog = context.ToolLog();
@@ -363,6 +388,15 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     }
 
     args.settings = &settings.Context();
+    // 에디터 UI 언어(Docs/Design/Localization 8.3절 "호스트 연결"·8.4절): 설정 뒤, 시작 화면 전에
+    // 만들어 기본 공급자로 설치한다(범위는 서비스보다 먼저 닫힌다). 루트는 엔진만이다 — 프로젝트
+    // 언어는 게임 미리보기 서비스(LZ3f)가 읽는다.
+    auto textService = StartStrataTextService(arguments, args.selfTest || args.snapshot);
+    if (!textService) {
+        return TextServiceFailed;
+    }
+
+    const rocks::TextContextProviderScope textInstalled(textService.Value().Get());
     // 진행 중계를 켠다(Docs/Design/RocksStrata 28장 STD98 — 시작 화면보다 먼저 켜고 셸이 끝난 뒤
     // 끈다). 켜지 못해도 시작은 계속한다(진행만 보이지 않는다).
     StrataProgressHub progressHub(context.DefaultAllocator());

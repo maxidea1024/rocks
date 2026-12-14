@@ -132,6 +132,9 @@ struct PostChainInputs {
     uint32 frameIndex = 0;
     // 출력 대상을 먼저 clear 색으로 지울지(처음 쓰는 view)다. 아니면 Load다.
     bool clearOutput = true;
+    // tone map을 gamma만 하는가(Renderer 42.5a절 RN6a — UE bGammaOnly: pow(색 / 노출 전 배율,
+    // 1/2.2), LUT·vignette·bloom·grain·dither·sharpen 없음)다.
+    bool gammaOnly = false;
     graphics::ClearColor clear{0.0f, 0.0f, 0.0f, 1.0f};
     PostTemporalInputs temporal;
     // AfterMotionBlur 분리 색(28.4.2절 RS5c3 — sceneColor와 같은 extent·view 사각형, 1표본)이다.

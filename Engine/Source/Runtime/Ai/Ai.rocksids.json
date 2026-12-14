@@ -3,6 +3,34 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::AiSettings::acceptPartialPaths",
+      "id": "928ed159310b44c6978f9e600a4ce681",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSettings::acceptanceRadius",
+      "id": "0521515b649c475095ee7ec5a2b42bb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSettings::allowStrafing",
+      "id": "635be654935a4ae5a9e46f966dfd54aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSettings::finishMoveOnGoalOverlap",
+      "id": "330744837c9b45cba18243ad8e071cd4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::BehaviorTree::blackboardAsset",
       "id": "53ba3f9aff434103b40b44b80d793be7",
       "aliases": [],
@@ -318,6 +346,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::BtDecoratorConeCheck::coneDirection",
+      "id": "5c9198d254a14750acf42cd710b11cdf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtDecoratorConeCheck::coneHalfAngle",
+      "id": "5a10c6810c2c47089f360f4b70214122",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtDecoratorConeCheck::coneOrigin",
+      "id": "7b8a8d5c1c1c459f8efbffcff87e9709",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtDecoratorConeCheck::observed",
+      "id": "57c6d1c03c3347578353b62a6f9081f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::BtDecoratorCooldown::coolDownTime",
       "id": "60e21c1b909a4d2b884ca98541bc26ae",
       "aliases": [],
@@ -325,8 +381,92 @@
     },
     {
       "kind": "field",
+      "name": "rocks::BtDecoratorDoesPathExist::blackboardKeyA",
+      "id": "b46d57713a2d48f283710702f3172fb0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtDecoratorDoesPathExist::blackboardKeyB",
+      "id": "23db4abb4b2a4284b477aba95d25d3ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtDecoratorDoesPathExist::filter",
+      "id": "0d0ad244949f4d00b802e3ef9257cd32",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtDecoratorDoesPathExist::overrideFilter",
+      "id": "229d5e00b8fd4318a6a898b979837099",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtDecoratorDoesPathExist::pathQueryType",
+      "id": "058cdcf183c3433e8a563bf0267efd18",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtDecoratorIsAtLocation::acceptableRadius",
+      "id": "ca04061fee814eef91c34df02785bf45",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtDecoratorIsAtLocation::geometricDistanceType",
+      "id": "8ea21e7559c54bb7b6437ff3e82c8436",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtDecoratorIsAtLocation::pathFindingBasedTest",
+      "id": "28038db6fd154c4b8f7f781e4dca1994",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtDecoratorIsAtLocation::useNavAgentGoalLocation",
+      "id": "3e7c8d66ee5d47f89e9ef8954c8cc4bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::BtDecoratorIsBlackboardEntryOfClass::testClass",
       "id": "dbe7fd2f53334db5906b601cbb523814",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtDecoratorKeepInCone::coneHalfAngle",
+      "id": "9ec0e268d5fc4d5b8b8986368bb6a44c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtDecoratorKeepInCone::coneOrigin",
+      "id": "04c5ee08db034e6eafad0e3675cdf5aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtDecoratorKeepInCone::observed",
+      "id": "3cb8ad4835a84eb092e7fa980800ab98",
       "aliases": [],
       "retired": false
     },
@@ -416,6 +556,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::BtServiceBlackboardBase::blackboardKey",
+      "id": "4f020f9baf764d9c9fda968a7c021502",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::BtSimpleParallel::finishMode",
       "id": "ce932376a74e40f490ddee018652de8b",
       "aliases": [],
@@ -432,6 +579,104 @@
       "kind": "field",
       "name": "rocks::BtTaskFinishWithResult::result",
       "id": "c000ff6d9bf6401082cdff230ea14275",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskGameplayTaskBase::waitForGameplayTask",
+      "id": "edbec8f2cb764668b167bf56fa2ae2a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskMoveTo::acceptableRadius",
+      "id": "b484a1fe007c484abfb971c7740f9b99",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskMoveTo::allowPartialPath",
+      "id": "849f69edc5dd465cb7385a6c9f2a4daf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskMoveTo::allowStrafe",
+      "id": "7645a8593db54b2ca9173e03b2833eb5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskMoveTo::filter",
+      "id": "d37b403ac45c49bcbcbbf02197d4f597",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskMoveTo::observeBlackboardValue",
+      "id": "6e758b8f466444bd891bedd12a2d8831",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskMoveTo::observedBlackboardValueTolerance",
+      "id": "08ca4d659995420dadd5a34855ca9798",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskMoveTo::overrideFilter",
+      "id": "a16f18339fd648b29bc3716d9eba595f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskMoveTo::projectGoalLocation",
+      "id": "a4331c5803f74bdba4d3b3bb6f5fa3de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskMoveTo::reachTestIncludesAgentRadius",
+      "id": "a3b4a80d283641b69c0eddcbafe0fecb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskMoveTo::reachTestIncludesGoalRadius",
+      "id": "5395157953e44871974d7755884ad3e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskMoveTo::requireNavigableEndLocation",
+      "id": "d40959ee6ddf4ca081348fc8ed38ccd8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskMoveTo::startFromPreviousPath",
+      "id": "ea50cd632518464790889fe777301164",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskMoveTo::trackMovingGoal",
+      "id": "8ce3b5ce98344edf80f787e31181ede8",
       "aliases": [],
       "retired": false
     },
@@ -460,6 +705,13 @@
       "kind": "field",
       "name": "rocks::BtTaskNode::services",
       "id": "a41a8aabd00a44e0ab1906621fc8352d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskRotateToFaceBlackboardEntry::precision",
+      "id": "40f10d504cf04d13acbccc57e55d2de3",
       "aliases": [],
       "retired": false
     },
@@ -773,8 +1025,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AiDistanceType",
+      "id": "ab9638220c474b1bb86324df4eda07ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AiOptionFlag",
       "id": "3578252a0f2145319a0d95092db18447",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AiSettings",
+      "id": "a8d6dfba24eb47dd910c5ff3c8aae068",
       "aliases": [],
       "retired": false
     },
@@ -913,8 +1179,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::BtDecoratorConeCheck",
+      "id": "b69709c107534efebc2ea24d46615121",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::BtDecoratorCooldown",
       "id": "fa36b6a7925642838863cc106b24c86a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtDecoratorDoesPathExist",
+      "id": "2fd8420a89b341daa26ac022ac30cc1f",
       "aliases": [],
       "retired": false
     },
@@ -927,8 +1207,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::BtDecoratorIsAtLocation",
+      "id": "c36cf811c7c048ec9bdd43670cd26e1c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::BtDecoratorIsBlackboardEntryOfClass",
       "id": "b9de12f4d1024549b406f059a228d14c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtDecoratorKeepInCone",
+      "id": "1ee5e2185e9c448986d430f2c376a328",
       "aliases": [],
       "retired": false
     },
@@ -957,6 +1251,13 @@
       "kind": "type",
       "name": "rocks::BtDecoratorLoopUntil",
       "id": "56dea1d120f34b80833504026ed774cd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtDecoratorReachedMoveGoal",
+      "id": "177476492bcd40e2a5f78532db8bae49",
       "aliases": [],
       "retired": false
     },
@@ -997,6 +1298,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::BtPathExistenceQueryType",
+      "id": "1690c7c4976d453ca2a642746dd8439b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::BtSelector",
       "id": "582456de191a42458f879ef12efe658b",
       "aliases": [],
@@ -1013,6 +1321,20 @@
       "kind": "type",
       "name": "rocks::BtService",
       "id": "69c5f5a2b33e43c2ace1877493d23ddf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtServiceBlackboardBase",
+      "id": "2e1543184ecc4e1eabe305bc51f0ad8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtServiceDefaultFocus",
+      "id": "0ebb619b2ce1413ca245967a8d4dccfa",
       "aliases": [],
       "retired": false
     },
@@ -1039,8 +1361,36 @@
     },
     {
       "kind": "type",
+      "name": "rocks::BtTaskGameplayTaskBase",
+      "id": "fde72910000a433cb87309d70c389120",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtTaskMoveDirectlyToward",
+      "id": "a05bed25deb54dfeb89e7dedeb7d250c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtTaskMoveTo",
+      "id": "a866f2a60ff04f73b54c3a1acfbb268e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::BtTaskNode",
       "id": "97cec51881aa451085dcdb28fbd8a6d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtTaskRotateToFaceBlackboardEntry",
+      "id": "5646800e3840482e99af48f8cdc0a266",
       "aliases": [],
       "retired": false
     },

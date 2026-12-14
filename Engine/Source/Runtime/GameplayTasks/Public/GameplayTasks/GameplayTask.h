@@ -107,6 +107,13 @@ public:
     void ExternalConfirm(bool endTask) noexcept;
     // 외부 취소다(UE ExternalCancel — EndTask).
     void ExternalCancel() noexcept;
+    // owner가 이 task를 더 보지 않는다(UE MarkOwnerFinished — HasOwnerFinished만 켠다). 그 뒤
+    // 비활성 알림이 owner hook에 가지 않는다. 기다리지 않는 behavior tree 노드가 중단될 때 쓴다
+    // (Docs/Design/AiRuntime 8.12절).
+    //   task->MarkOwnerFinished();
+    void MarkOwnerFinished() noexcept {
+        ownerFinished_ = true;
+    }
 
     // --- 조회 ---
 

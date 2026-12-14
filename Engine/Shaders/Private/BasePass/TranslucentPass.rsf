@@ -16,6 +16,7 @@
 #define RENDER_PATH_FORWARD_PLUS 1
 #define MATERIAL_SUPPLY_SCENE 1
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Private/Common/ViewMode.rsh"
 #ifndef MATERIAL_CONTACT_SHADOWS
 #define MATERIAL_CONTACT_SHADOWS 0
 #endif
@@ -111,8 +112,11 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
     output.target0 = float4(add, saturate(1.0 - dot(mul, float3(1.0, 1.0, 1.0) / 3.0)));
 #endif
 #else
-    const float3 surfaceColor = surface.emissive + ForwardDirectLighting(inputs, surface) +
-                                ForwardSkyLight(inputs, surface, 1.0, float4(0.0, 0.0, 0.0, 0.0)) + voxelDiffuse;
+    // Unlit 보기 모드(42.5a절 RN6a)는 조명 대신 확산 + 0.45·F0다(얇은 투명은 후속 — 주의).
+    const float3 surfaceColor =
+        ViewModeUnlit() ? surface.emissive + ViewModeUnlitColor(giShading)
+                        : surface.emissive + ForwardDirectLighting(inputs, surface) +
+                              ForwardSkyLight(inputs, surface, 1.0, float4(0.0, 0.0, 0.0, 0.0)) + voxelDiffuse;
     const float3 color = surfaceColor * preExposure;
 #if MATERIAL_BLEND_ADDITIVE
     output.target0 = float4(color * fog.a * opacity, 0.0);

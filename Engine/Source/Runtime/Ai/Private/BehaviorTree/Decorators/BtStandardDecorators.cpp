@@ -1,5 +1,6 @@
 #include "../../AiLog.h"
 #include "../../Blackboard/BlackboardKeyRules.h"
+#include "../BtNodeText.h"
 #include "../Values/ValueOrBlackboardKeyRules.h"
 #include "BtRuntimeBlackboardCondition.h"
 #include "BtRuntimeCompareBlackboardEntries.h"
@@ -53,38 +54,6 @@ constexpr float BtKindaSmallNumber = 1.e-4f;
 
 double BtDecoratorNow(const BehaviorTreeComponent& owner) noexcept {
     return owner.GetWorld().Clock().GameTimeSeconds();
-}
-
-// 기반 설명(클래스 이름) 뒤에 `: {description}`을 붙인다(UE "%s: %s" Super::GetStaticDescription).
-Result<void> AppendDecoratorDescription(const BtRuntimeNode& node, StringView description,
-                                        String& out) noexcept {
-    auto base = node.BtRuntimeNode::StaticDescription(out);
-    if (!base) {
-        return base;
-    }
-
-    auto separated = out.TryAppend(": ");
-    if (!separated) {
-        return separated;
-    }
-
-    return out.TryAppend(description);
-}
-
-// 글자 조각들을 차례로 out 끝에 붙인다(첫 실패에서 멈춘다).
-template <class... Parts>
-Result<void> AppendDecoratorTexts(String& out, const Parts&... parts) noexcept {
-    Result<void> appended = Result<void>::Success();
-    ((appended ? static_cast<void>(appended = out.TryAppend(StringView(parts)))
-               : static_cast<void>(0)),
-     ...);
-    return appended;
-}
-
-// 선택자 key 이름 글자를 out 끝에 붙인다(UE SelectedKeyName.ToString()).
-Result<void> AppendSelectorName(const BtBuildContext& context,
-                                const BlackboardKeySelector& selector, String& out) noexcept {
-    return blackboard::AppendNameText(context.Assets().Names(), selector.selectedKeyName, out);
 }
 
 StringView BasicOperationText(BasicKeyOperation operation) noexcept {
@@ -199,7 +168,7 @@ BtRuntimeBlackboardCondition::OnBlackboardKeyValueChange(BehaviorTreeComponent& 
 }
 
 Result<void> BtRuntimeBlackboardCondition::StaticDescription(String& out) const noexcept {
-    return AppendDecoratorDescription(*this, description_.View(), out);
+    return bt_text::AppendDecoratorDescription(*this, description_.View(), out);
 }
 
 Result<void> BtRuntimeBlackboardCondition::DescribeRuntimeValues(const BehaviorTreeComponent& owner,
@@ -330,18 +299,18 @@ BtDecoratorBlackboard::CreateConditionNode(BtBuildContext& context,
     if (type == nullptr) {
         described = description.TryAppend("invalid");
     } else {
-        described = AppendSelectorName(context, resolved, description);
+        described = bt_text::AppendSelectorName(context, resolved, description);
         const blackboard::ValueContext values{nullptr, &context.Types(), context.Assets().Names(),
                                               nullptr};
         if (described) {
             switch (blackboard::TestOperation(type->kind)) {
             case BlackboardKeyOperation::Basic:
-                described =
-                    AppendDecoratorTexts(description, " is ", BasicOperationText(basicOperation));
+                described = bt_text::AppendDecoratorTexts(description, " is ",
+                                                          BasicOperationText(basicOperation));
                 break;
             case BlackboardKeyOperation::Arithmetic:
-                described = AppendDecoratorTexts(description, " ",
-                                                 ArithmeticOperationText(arithmeticOperation), " ");
+                described = bt_text::AppendDecoratorTexts(
+                    description, " ", ArithmeticOperationText(arithmeticOperation), " ");
                 if (described) {
                     described = blackboard::AppendArithmeticParamDescription(
                         *type, settings.intValue, floatValue, values, description);
@@ -349,8 +318,9 @@ BtDecoratorBlackboard::CreateConditionNode(BtBuildContext& context,
 
                 break;
             case BlackboardKeyOperation::Text:
-                described = AppendDecoratorTexts(description, " ", TextOperationText(textOperation),
-                                                 " [", stringValue.View(), "]");
+                described = bt_text::AppendDecoratorTexts(description, " ",
+                                                          TextOperationText(textOperation), " [",
+                                                          stringValue.View(), "]");
                 break;
             }
         }
@@ -408,7 +378,7 @@ bool BtRuntimeCompareBlackboardEntries::CalculateRawConditionValue(BehaviorTreeC
 }
 
 Result<void> BtRuntimeCompareBlackboardEntries::StaticDescription(String& out) const noexcept {
-    return AppendDecoratorDescription(*this, description_.View(), out);
+    return bt_text::AppendDecoratorDescription(*this, description_.View(), out);
 }
 
 BtDecoratorCompareBlackboardEntries::BtDecoratorCompareBlackboardEntries(
@@ -439,21 +409,21 @@ BtDecoratorCompareBlackboardEntries::CreateRuntimeNode(BtBuildContext& context) 
                           (typeA == nullptr || typeA->kind == typeB->kind);
 
     String description(context.NodeAllocator());
-    auto described = AppendSelectorName(context, resolvedA, description);
+    auto described = bt_text::AppendSelectorName(context, resolvedA, description);
     if (described) {
         described = description.TryAppend(" and ");
     }
 
     if (described) {
-        described = AppendSelectorName(context, resolvedB, description);
+        described = bt_text::AppendSelectorName(context, resolvedB, description);
     }
 
     if (described) {
-        described = AppendDecoratorTexts(description, "\ncontain ",
-                                         operation == BtBlackboardEntryComparison::Equal
-                                             ? StringView("EQUAL")
-                                             : StringView("NOT EQUAL"),
-                                         " values");
+        described = bt_text::AppendDecoratorTexts(description, "\ncontain ",
+                                                  operation == BtBlackboardEntryComparison::Equal
+                                                      ? StringView("EQUAL")
+                                                      : StringView("NOT EQUAL"),
+                                                  " values");
     }
 
     if (!described) {
@@ -516,7 +486,7 @@ void BtRuntimeCooldown::TickNode(BehaviorTreeComponent& owner, uint8* memory,
 }
 
 Result<void> BtRuntimeCooldown::StaticDescription(String& out) const noexcept {
-    return AppendDecoratorDescription(*this, description_.View(), out);
+    return bt_text::AppendDecoratorDescription(*this, description_.View(), out);
 }
 
 Result<void> BtRuntimeCooldown::DescribeRuntimeValues(const BehaviorTreeComponent& owner,
@@ -561,8 +531,8 @@ BtDecoratorCooldown::CreateRuntimeNode(BtBuildContext& context) const noexcept {
     }
 
     if (described) {
-        described =
-            AppendDecoratorTexts(description, " s after execution and return ", BtFailedResultName);
+        described = bt_text::AppendDecoratorTexts(description, " s after execution and return ",
+                                                  BtFailedResultName);
     }
 
     if (!described) {
@@ -694,7 +664,7 @@ BtDecoratorIsBlackboardEntryOfClass::CreateRuntimeNode(BtBuildContext& context) 
     } else {
         described = description.TryAppend("Check if ");
         if (described) {
-            described = AppendSelectorName(context, resolved, description);
+            described = bt_text::AppendSelectorName(context, resolved, description);
         }
 
         if (described) {
@@ -791,7 +761,7 @@ void BtRuntimeLoop::OnNodeActivation(BtSearchData& search) const noexcept {
 }
 
 Result<void> BtRuntimeLoop::StaticDescription(String& out) const noexcept {
-    return AppendDecoratorDescription(*this, description_.View(), out);
+    return bt_text::AppendDecoratorDescription(*this, description_.View(), out);
 }
 
 Result<void> BtRuntimeLoop::DescribeRuntimeValues(const BehaviorTreeComponent& owner,
@@ -977,7 +947,7 @@ void BtRuntimeTimeLimit::TickNode(BehaviorTreeComponent& owner, uint8* memory,
 }
 
 Result<void> BtRuntimeTimeLimit::StaticDescription(String& out) const noexcept {
-    return AppendDecoratorDescription(*this, description_.View(), out);
+    return bt_text::AppendDecoratorDescription(*this, description_.View(), out);
 }
 
 Result<void> BtRuntimeTimeLimit::DescribeRuntimeValues(const BehaviorTreeComponent& owner,
@@ -990,7 +960,7 @@ Result<void> BtRuntimeTimeLimit::DescribeRuntimeValues(const BehaviorTreeCompone
         remaining = 0.0f;
     }
 
-    auto prefixed = AppendDecoratorTexts(out, BtFailedResultName, " in ");
+    auto prefixed = bt_text::AppendDecoratorTexts(out, BtFailedResultName, " in ");
     if (!prefixed) {
         return prefixed;
     }
@@ -1017,7 +987,7 @@ BtDecoratorTimeLimit::CreateRuntimeNode(BtBuildContext& context) const noexcept 
     ValueOrBlackboardKeyFloat limit = timeLimit;
     (void)limit.ResolveKey(context, "timeLimit");
     String description(context.NodeAllocator());
-    auto described = AppendDecoratorTexts(description, BtFailedResultName, " after ");
+    auto described = bt_text::AppendDecoratorTexts(description, BtFailedResultName, " after ");
     if (described) {
         described = limit.Describe(context, description);
     }
