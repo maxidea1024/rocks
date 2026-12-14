@@ -290,6 +290,13 @@ constinit CVar<int32> ShadowWholeSceneCacheMbVar =
         .Help("Memory budget in MiB of cached shadow depths (UE r.Shadow.WholeSceneShadowCacheMb).")
         .Range(0, 4096);
 
+// CSM 캐시(Renderer 43.5d절 BW3b — UE r.Shadow.CSMCaching 코드 기본 0, ShadowSetup.cpp:441–446)다.
+constinit CVar<int32> ShadowCsmCachingVar =
+    cvar::Var("render.shadow.csm_caching", 0)
+        .Help("Cache the static depth of cascaded shadow map cascades while their projection stays "
+              "the same (UE r.Shadow.CSMCaching; no scrolling).")
+        .Range(0, 1);
+
 // VoxelConeTracing(36.2절 — CRYENGINE SVOTI e_svoTI_* 기본을 cm로 옮김)다.
 constinit CVar<int32> VoxelGiIntegrationModeVar =
     cvar::Var("render.voxel_gi.integration_mode", 0)
@@ -437,7 +444,8 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VolumetricFogEmissiveVar,
         renderer_settings_detail::VolumetricFogConservativeDepthVar,
         renderer_settings_detail::ShadowCacheWholeSceneVar,
-        renderer_settings_detail::ShadowWholeSceneCacheMbVar);
+        renderer_settings_detail::ShadowWholeSceneCacheMbVar,
+        renderer_settings_detail::ShadowCsmCachingVar);
 }
 
 ShadowCacheSettings ShadowCacheSettingsFromCVars() noexcept {
@@ -445,6 +453,7 @@ ShadowCacheSettings ShadowCacheSettingsFromCVars() noexcept {
     ShadowCacheSettings settings;
     settings.cacheWholeScene = ShadowCacheWholeSceneVar.Get() != 0;
     settings.wholeSceneCacheMb = static_cast<uint32>(ShadowWholeSceneCacheMbVar.Get());
+    settings.csmCaching = ShadowCsmCachingVar.Get() != 0;
     return settings;
 }
 
