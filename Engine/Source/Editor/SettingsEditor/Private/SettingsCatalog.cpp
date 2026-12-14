@@ -3,6 +3,8 @@
 #include "SettingsEditorLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Meta/EditorMetadata.h>
+#include <Meta/TypeSchema.h>
 #include <Object/EditorDisplayText.h>
 
 namespace rocks::editor {
@@ -32,6 +34,18 @@ bool CatalogSectionBefore(const SettingsCatalogSection& left,
     }
 
     return StringView::CompareBytes(left.section, right.section) < 0;
+}
+
+// 설정 화면에 보일 필드(노출 Edit·DisplayOnly, Event 아님)가 하나라도 있는지다(세부 1 개정 20).
+bool CatalogHasShownField(const TypeSchema& schema) noexcept {
+    for (const FieldSchema& field : schema.fields) {
+        if (field.kind != FieldKind::Event && field.editor != nullptr &&
+            field.editor->exposure != EditExposure::None) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 } // namespace
@@ -117,6 +131,12 @@ Result<void> SettingsCatalog::AddSection(const config::SettingsTypeInfo& info, T
     }
 
     const TypeSchema* schema = section.available ? &lease.Value().Schema() : nullptr;
+    // 노출 필드가 없는 struct(사용자 상태만 담는 설정 — 예 PlacementUserSettings)는 절을 만들지
+    // 않는다. 형식이 없는 절은 필드를 알 수 없어 그대로 둔다(안내 글).
+    if (schema != nullptr && !CatalogHasShownField(*schema)) {
+        return Result<void>::Success();
+    }
+
     if (custom != nullptr && !custom->displayName.IsEmpty()) {
         filled = section.displayName.TryAssign(custom->displayName.View());
     } else if (schema != nullptr && schema->editor != nullptr &&

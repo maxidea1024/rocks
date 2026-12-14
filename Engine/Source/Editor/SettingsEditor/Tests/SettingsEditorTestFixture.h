@@ -15,7 +15,8 @@
 // 설정 화면 시험 fixture다(Docs/Design/RocksStrata 31장 31.5): 형식
 // 등록부(WorldTestFixtures·SettingsEditor 형식 — 설정 시험 struct 셋)·Name pool·config 객체
 // Registry와 config 문맥이다. 시험 struct
-// 셋(SettingsProbeEditor·SettingsProbeRules·SettingsProbeRender)을 등록해 둔다. 소멸 순서: 문맥
+// 넷(SettingsProbeEditor·SettingsProbeRules·SettingsProbeRender·노출 필드 없는
+// SettingsProbeHidden)을 등록해 둔다. 소멸 순서: 문맥
 // (TypeLease) → Registry → 등록 → pool → 형식.
 namespace rocks::settings_editor_test {
 
@@ -40,6 +41,7 @@ struct SettingsFixture {
         REQUIRE(config->RegisterSettings<world_fixture::SettingsProbeEditor>());
         REQUIRE(config->RegisterSettings<world_fixture::SettingsProbeRules>());
         REQUIRE(config->RegisterSettings<world_fixture::SettingsProbeRender>());
+        REQUIRE(config->RegisterSettings<world_fixture::SettingsProbeHidden>());
         REQUIRE(config->Sync());
     }
 

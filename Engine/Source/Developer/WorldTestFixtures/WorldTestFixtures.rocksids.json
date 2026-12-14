@@ -1405,6 +1405,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::SettingsProbeHidden::openCount",
+      "id": "04649f8202b747bba08a0ea0e6a01ba4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::SettingsProbeRender::exposure",
       "id": "e5b34b099d3c4549a070ee6786371860",
       "aliases": [],
@@ -2002,6 +2009,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::SettingsProbeEditor",
       "id": "d4b915f5d14149969ce1d1a2ed424df6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::SettingsProbeHidden",
+      "id": "743ae146c82f479d87c7411c8ef0fb44",
       "aliases": [],
       "retired": false
     },

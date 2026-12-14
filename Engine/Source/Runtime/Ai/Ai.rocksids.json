@@ -3,6 +3,34 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::AiSettings::acceptPartialPaths",
+      "id": "928ed159310b44c6978f9e600a4ce681",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSettings::acceptanceRadius",
+      "id": "0521515b649c475095ee7ec5a2b42bb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSettings::allowStrafing",
+      "id": "635be654935a4ae5a9e46f966dfd54aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiSettings::finishMoveOnGoalOverlap",
+      "id": "330744837c9b45cba18243ad8e071cd4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::BehaviorTree::blackboardAsset",
       "id": "53ba3f9aff434103b40b44b80d793be7",
       "aliases": [],
@@ -437,6 +465,104 @@
     },
     {
       "kind": "field",
+      "name": "rocks::BtTaskGameplayTaskBase::waitForGameplayTask",
+      "id": "edbec8f2cb764668b167bf56fa2ae2a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskMoveTo::acceptableRadius",
+      "id": "b484a1fe007c484abfb971c7740f9b99",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskMoveTo::allowPartialPath",
+      "id": "849f69edc5dd465cb7385a6c9f2a4daf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskMoveTo::allowStrafe",
+      "id": "7645a8593db54b2ca9173e03b2833eb5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskMoveTo::filter",
+      "id": "d37b403ac45c49bcbcbbf02197d4f597",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskMoveTo::observeBlackboardValue",
+      "id": "6e758b8f466444bd891bedd12a2d8831",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskMoveTo::observedBlackboardValueTolerance",
+      "id": "08ca4d659995420dadd5a34855ca9798",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskMoveTo::overrideFilter",
+      "id": "a16f18339fd648b29bc3716d9eba595f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskMoveTo::projectGoalLocation",
+      "id": "a4331c5803f74bdba4d3b3bb6f5fa3de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskMoveTo::reachTestIncludesAgentRadius",
+      "id": "a3b4a80d283641b69c0eddcbafe0fecb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskMoveTo::reachTestIncludesGoalRadius",
+      "id": "5395157953e44871974d7755884ad3e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskMoveTo::requireNavigableEndLocation",
+      "id": "d40959ee6ddf4ca081348fc8ed38ccd8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskMoveTo::startFromPreviousPath",
+      "id": "ea50cd632518464790889fe777301164",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskMoveTo::trackMovingGoal",
+      "id": "8ce3b5ce98344edf80f787e31181ede8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::BtTaskNode::decoratorOps",
       "id": "ac5435564ef24225933baceeb9c15084",
       "aliases": [],
@@ -780,6 +906,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AiSettings",
+      "id": "a8d6dfba24eb47dd910c5ff3c8aae068",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ArithmeticKeyOperation",
       "id": "1e25de55b06d49a0ba1a731d14da2f33",
       "aliases": [],
@@ -1034,6 +1167,27 @@
       "kind": "type",
       "name": "rocks::BtTaskFinishWithResult",
       "id": "27c10a6d6bc74732bfd4294e11a9a201",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtTaskGameplayTaskBase",
+      "id": "fde72910000a433cb87309d70c389120",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtTaskMoveDirectlyToward",
+      "id": "a05bed25deb54dfeb89e7dedeb7d250c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtTaskMoveTo",
+      "id": "a866f2a60ff04f73b54c3a1acfbb268e",
       "aliases": [],
       "retired": false
     },

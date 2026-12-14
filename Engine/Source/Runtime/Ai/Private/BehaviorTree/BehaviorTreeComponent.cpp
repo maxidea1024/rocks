@@ -67,7 +67,7 @@ BehaviorTreeComponent::BehaviorTreeComponent(Allocator& allocator) noexcept
     : BrainComponent(allocator), defaultBehaviorTreeAsset_(allocator), allocator_(&allocator),
       instanceStack_(allocator), knownInstances_(allocator), searchData_(*this, allocator),
       detachedSearch_(*this, allocator), spareUpdates_(allocator), pendingBranchActions_(allocator),
-      taskMessageObservers_(allocator), dynamicSubtrees_(allocator),
+      taskMessageObservers_(allocator), gameplayTasks_(allocator), dynamicSubtrees_(allocator),
       random_(DefaultBehaviorTreeRandomSeed) {
     // Tick은 ScheduleNextTick이 켜고 끈다(4.3절).
     PrimaryTick().tick = true;
@@ -270,6 +270,7 @@ void BehaviorTreeComponent::StopTree(BtStopMode mode) noexcept {
 
     instanceStack_.Clear();
     ClearTaskMessageObservers();
+    EndAllGameplayTasks();
     searchData_.Reset();
     executionRequest_ = ExecutionRequest();
     pendingExecution_ = PendingExecution();
@@ -750,6 +751,7 @@ void BehaviorTreeComponent::RemoveAllInstances() noexcept {
 
     // 동적 하위 트리 할당은 instance 기록마다다 — 기록과 함께 기본값으로 돌아간다(6.3절).
     dynamicSubtrees_.Clear();
+    EndAllGameplayTasks();
 }
 
 void BehaviorTreeComponent::CopyInstanceMemoryToPersistent() noexcept {

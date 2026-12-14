@@ -1,9 +1,21 @@
+#include "../AiLog.h"
+#include <Ai/BehaviorTree/BehaviorTreeComponent.generated.h>
 #include <Ai/BehaviorTree/BehaviorTreeComponent.h>
 #include <Ai/BehaviorTree/Runtime/BtNodeMemory.h>
 #include <Ai/BehaviorTree/Runtime/BtRuntimeTask.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Text/NamePool.h>
+#include <World/World.h>
 
 // task 실행 도우미다(UE UBTTaskNode — Docs/Design/AiRuntime 4.6절).
 namespace rocks {
+
+namespace {
+
+// behavior tree 노드가 만든 AI task의 instance 이름이다(UE NewBTAITask의 TEXT("Behavior")).
+inline constexpr StringView BtAiTaskInstanceName = "Behavior";
+
+} // namespace
 
 BtNodeResult BtRuntimeTask::WrappedExecuteTask(BehaviorTreeComponent& owner,
                                                uint8* memory) const noexcept {
@@ -58,6 +70,64 @@ void BtRuntimeTask::WrappedOnTaskFinished(BehaviorTreeComponent& owner, uint8* m
     if (notifyTaskFinished_) {
         OnTaskFinished(owner, memory, result);
     }
+
+    // 이 노드가 만든 대기열 task를 끝낸다(UE bOwnsGameplayTasks — 8.10절).
+    owner.EndGameplayTasksOwnedBy(*this, memory);
+}
+
+void BtRuntimeTask::OnGameplayTaskDeactivated(BehaviorTreeComponent& owner, uint8* memory,
+                                              GameplayTask& task) const noexcept {
+    // UE UBTTaskNode::OnGameplayTaskDeactivated.
+    (void)memory;
+    (void)task;
+    const BtTaskStatus status = owner.TaskStatus(*this);
+    FinishLatentTask(owner, status == BtTaskStatus::Aborting ? BtNodeResult::Aborted
+                                                             : BtNodeResult::Succeeded);
+}
+
+Result<void> BtRuntimeTask::PrepareBtAiTask(BehaviorTreeComponent& owner,
+                                            BtAiTaskContext& out) const noexcept {
+    // UE NewBTAITask의 check(BTComponent.GetAIOwner()).
+    const ObjectHandle controller = owner.AiOwner();
+    if (controller.IsNull() || !owner.HasWorld()) {
+        Log::Error(LogBehaviorTree,
+                   "Behavior tree task ({Node}) can't create an AI task without an AI controller",
+                   NodeName());
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    World& world = owner.GetWorld();
+    out.world = &world;
+    out.controller = controller;
+    out.owner = owner.Handle();
+    out.instanceName = Name();
+    NamePool* names = world.Objects().Names();
+    auto name = names != nullptr ? names->TryIntern(BtAiTaskInstanceName)
+                                 : Result<Name>::Failure(ErrorCode::NotReady);
+    if (name) {
+        out.instanceName = name.Value();
+    } else {
+        Log::Warning(LogBehaviorTree,
+                     "Behavior tree task ({Node}) can't name its AI task ({Name}): {Error}",
+                     NodeName(), BtAiTaskInstanceName, ErrorCodeName(name.Error()));
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> BtRuntimeTask::AttachBtAiTask(BehaviorTreeComponent& owner, const uint8* memory,
+                                           GameplayTask& task) const noexcept {
+    auto registered = owner.RegisterGameplayTask(*this, memory, task.Id());
+    if (!registered) {
+        // 알림을 받지 못하는 task를 남기지 않는다.
+        Log::Error(LogBehaviorTree,
+                   "Behavior tree task ({Node}) could not track its AI task: {Error}", NodeName(),
+                   ErrorCodeName(registered.Error()));
+        task.EndTask();
+        return registered;
+    }
+
+    return Result<void>::Success();
 }
 
 void BtRuntimeTask::FinishLatentTask(BehaviorTreeComponent& owner,

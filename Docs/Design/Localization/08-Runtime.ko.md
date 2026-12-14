@@ -19,10 +19,10 @@ Localization은 Core만 의존한다(지금과 같다). 파일·설정·명령�
 
 - 순서는 UE와 같다(TLMC 225–300행).
 - **명령줄 값은 명시 요청이다.** 그 언어의 catalog가 없거나 태그가 잘못되면 Error를 남기고 시작이 실패한다(개발·QA가 쓰는 자리라 조용히 다른 언어로 뜨면 안 된다 — LR10).
-- 설정·OS 값은 플레이어 환경이다. catalog가 없는 언어면 Warning을 남기고 다음 순서로 간다(업데이트로 언어가 빠진 경우에도 게임이 뜨게).
+- 설정·OS 값은 플레이어 환경이다. catalog가 없는 언어면 로그를 남기고 다음 순서로 간다(업데이트로 언어가 빠진 경우에도 게임이 뜨게). 설정 값은 누군가 고른 값이라 Warning이고, OS 목록의 언어는 게임이 그 언어를 내지 않은 것이 정상이라 Info다(LZ3d4 — 한국어 OS에서 번역 없는 엔진 호스트를 띄울 때마다 Warning이 나지 않게).
 - **고르기 함수**(`ApplyStartupCulture` — `TextCatalog/StartupCulture.h`, LZ3d2): 입력(`StartupCultureRequest`)은 호스트 명령줄 인자 전체(함수 안에서 `FindCultureArgument`로 `--culture=`를 찾는다), 설정 값(`ReadCultureSetting` — 설정 시작을 마친 뒤 게임 스레드에서 읽는다), OS 목록(`ReadOsUiLanguages`)이다. 설정 이름 영역 `internationalization`은 기본 콘솔 영역 표에 없어 TextCatalog 모듈이 `RegisterSettings`에서 더한다(EngineAssets `asset`과 같은 방식). 순서대로 `TextService::SetCulture`를 부르고 처음 성공한 출처(`StartupCultureSource` — CommandLine·Setting·Os·Source)를 돌려주며 Info 로그를 남긴다.
   - 명령줄: 빈 값(`--culture=`)·태그 문법은 InvalidArgument, `SetCulture`의 모든 실패는 Error 로그와 그 오류다(시작 실패). 명령줄이 두 번이면 InvalidArgument다(어느 쪽인지 고르지 않는다).
-  - 설정·OS 값: 먼저 태그를 읽고 확장형을 구한다. 문법이 틀리거나 너무 길거나(확장형이 `MaxCultureTagBytes`를 넘음 포함) CLDR 표에 없는 언어면 Warning 뒤 다음이다. `SetCulture`가 NotFound(catalog 폴더 없음)면 Warning 뒤 다음이다. 그 밖의 실패(같은 키 다른 원문 AlreadyExists, 대소문자만 다른 폴더 InvalidArgument, IO 오류, 한도, 할당 실패)는 언어가 아니라 catalog의 문제라 다음 언어에서도 되풀이되므로 Error 로그와 그 오류다(조용히 원문으로 뜨지 않는다).
+  - 설정·OS 값: 먼저 태그를 읽고 확장형을 구한다. 문법이 틀리거나 너무 길거나(확장형이 `MaxCultureTagBytes`를 넘음 포함) Warning 뒤 다음이다. CLDR 표에 없는 언어(Unsupported)이거나 `SetCulture`가 NotFound(catalog 폴더 없음)면 다음으로 가며, 설정 값은 Warning, OS 값은 Info다(같은 템플릿 "is not available"). 그 밖의 실패(같은 키 다른 원문 AlreadyExists, 대소문자만 다른 폴더 InvalidArgument, IO 오류, 한도, 할당 실패)는 언어가 아니라 catalog의 문제라 다음 언어에서도 되풀이되므로 Error 로그와 그 오류다(조용히 원문으로 뜨지 않는다).
   - 원문: 앞에서 고르지 못하면 `SetCulture("en")`이다. 그 실패도 그 오류다.
   - OS 목록을 읽지 못하면(아래 오류) Warning 뒤 원문 단계로 간다.
 - **OS 언어 목록**(`platform::GetPreferredUiLanguages`): 사용자 선호 순의 UI 언어 태그다(최대 `MaxPreferredUiLanguages` 16개).
@@ -86,6 +86,32 @@ public:
 - **revision 하나**: 게시할 때마다 **프로세스 전역** 원자 계수에서 새 값을 받는다(언어 전환과 같은 언어 재게시 모두, TextService가 여럿이어도 겹치지 않음). 그래서 레이블이 다른 TextService를 쓰는 창으로 옮겨 가도 값이 우연히 같아 다시 풀지 않는 일이 없다. UI는 이 값만 기준으로 다시 풀지 정한다(9.2절).
 - `SetCulture`와 재게시는 게임 스레드에서 한다. 게시는 gate(mutex) 아래에서 현재 `TextContextSnapshot`을 바꾸는 것이고, 이전 문맥은 gate 밖에서 놓는다(마지막 참조의 반환이 gate를 잡지 않게). `Acquire`는 gate 아래에서 참조 계수만 올려 복사한다. 해석 중인 다른 스레드는 이전 snapshot을 끝까지 쓴다.
 - **부트**: TextService는 엔진 부트의 이른 단계에서 만든다. 시작 화면(SplashScreen)보다 먼저다. 처음 언어의 catalog는 이때 동기로 연다. 이진 catalog는 정렬 배열과 묶음 그대로의 형식이라 파일을 매핑해 쓰므로 크기와 무관하게 여는 비용이 작다(개발 중 JSON5는 읽어서 만든다). 시작 화면·진행 표시는 이 TextService로 문구를 푼다(9.1절). TextService를 만들 수 없는 오류는 시작 실패다.
+- **호스트 연결**(LZ3d4 — `TextCatalog/HostTextService.h`):
+
+  ```cpp
+  // 엔진·프로젝트 디렉터리 아래 catalog 폴더다.
+  inline constexpr StringView LocalizationContentPath = "Content/Localization";
+
+  struct HostTextServiceDesc {
+      StringView engineDir;              // 엔진 디렉터리(Projects FindEngineDirectory) — 비면 Warning, 엔진 번역 없음
+      StringView projectDir;             // 프로젝트 디렉터리(비면 엔진만)
+      Span<const StringView> arguments;  // 호스트 명령줄(--culture=)
+      StringView setting;                // ReadCultureSetting() — 설정 문맥이 없는 호스트는 빈 값
+      bool useOsLanguages = true;        // 사람 없는 실행(self-test·snapshot)은 거짓
+  };
+
+  // 루트(엔진, 그다음 프로젝트의 LocalizationContentPath)로 TextService를 만들고
+  // ApplyStartupCulture로 처음 언어를 고른다. 오류는 Create·ApplyStartupCulture의 것이고 Error
+  // 로그를 남긴다(호스트는 시작 실패로 끝낸다).
+  Result<UniquePtr<TextService>> StartHostTextService(const HostTextServiceDesc& desc) noexcept;
+  ```
+
+  - 폴더가 아직 없어도 된다(번역이 없는 엔진 — 원문으로 뜬다).
+  - **사람 없는 실행은 OS 목록을 쓰지 않는다.** self-test·snapshot의 화면과 로그가 기계의 OS 언어에 따라 달라지면 안 되기 때문이다. 명령줄·설정은 그대로 쓴다(시험이 언어를 고정할 때).
+  - Sandbox(`--engine` 실행): 설정·LogHost 뒤, 시작 화면 전에 만들어 `TextContextProviderScope`로 설치하고(Run 맨 앞의 원문 공급자를 안쪽에서 덮는다) 시작 화면 진행 원천(`StartupProgress::MakeSplashSource`)에 그 문맥을 넘긴다. 설정은 `ReadCultureSetting`이다(Sandbox가 TextCatalog 모듈을 링크해 `RegisterSettings`가 돈다). 사람 없는 실행(창 없음, `--frames`·`--capture`가 있는 창 실행, `--ignore-input`)은 OS를 쓰지 않는다. 엔진 폴더를 찾지 못하면(코드 기본값으로 도는 Sandbox 경로) Warning과 함께 엔진 번역 없이 시작한다. 만들 수 없으면 종료 코드 1이다. 도구 실행(자체 검사)은 원문 공급자 그대로다.
+  - UiDemo: 설정 문맥이 없으므로 명령줄·OS만 쓴다(`--self-test`·`--snapshot`이면 OS도 쓰지 않는다). 엔진 디렉터리를 찾지 못하거나 서비스를 만들 수 없으면 Error와 종료 코드 17(TextServiceFailed — UiToolkit 16.8절)이다.
+  - 실패 원인은 `StartHostTextService`가 Error로 남기므로 호스트는 다시 남기지 않는다.
+  - Strata: 에디터 UI용 서비스다(8.4절 — 루트는 엔진만, 프로젝트 언어는 게임용 서비스 LZ3f). 호스트가 `BootStrataSettings` 뒤(시작 화면 전) 만들어 설치하고, 설정 값은 `ReadCultureSetting`이다(`--self-test`·`--snapshot`이면 OS를 쓰지 않는다). 만들 수 없으면 종료 코드 27이다. 실행 중 설정 변경(`OnSynced`)으로 언어를 바꾸는 일은 LZ3f다.
 - **UI는 TextService를 직접 알지 않는다.** Localization에 문맥 공급 interface `TextContextProvider`(`Acquire() -> TextContextSnapshot`, revision 알림 등록)를 두고, TextService가 이것을 구현한다. `ui::Application`과 창은 이 interface만 받는다. 그래서 UiFramework와 그 시험은 Engine 모듈(TextCatalog)에 의존하지 않는다. Localization은 시험·도구용 원문 언어 공급자 `SourceTextContextProvider`도 준다.
 - **문맥 공급 interface**(LZ1e, `Localization/TextContext.h`):
 

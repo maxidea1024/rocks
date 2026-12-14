@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Core/Containers/Span.h>
+#include <Core/Result.h>
+#include <Core/Text/String.h>
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
 
@@ -53,6 +55,12 @@ public:
     static constexpr StringView RenameTitle = "Rename Actor";
     static constexpr StringView AttachTitle = "Attach actors";
     static constexpr StringView DetachTitle = "Detach actors";
+    // 배치 범위 제목이다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md STD186 — UE
+    // SPlacementModeTools.cpp 603행 "Create Actor").
+    static constexpr StringView PlaceTitle = "Create Actor";
+    // label 끝 숫자로 읽는 최대 자릿수다(넘으면 끝 숫자가 없는 것으로 본다 — UE Atoi의 int32
+    // 넘침 대신 결정적으로 뒤에 숫자를 붙인다).
+    static constexpr usize LabelMaxIndexDigits = 9;
 
     // 앞뒤 ASCII 공백을 자른 이름이다(UE FText::TrimPrecedingAndTrailing).
     static StringView TrimLabel(StringView text) noexcept;
@@ -84,6 +92,34 @@ public:
     // InvalidTarget이다.
     static CommandResult Detach(const OutlinerEditTarget& target, uint64 revision,
                                 Span<const ObjectHandle> dragged) noexcept;
+
+    // world에서 겹치지 않는 label을 out에 쓴다(36.3절 15 — UE FActorLabelUtilities::
+    // SetActorLabelUnique·SplitActorLabel). base가 다른 Actor의 보이는 이름(label, 비었으면 타입
+    // 도구 이름 — Outliner 행과 같다. ignore·파괴 대기 제외, ASCII 대소문자 무시)과 겹치지 않으면
+    // 그대로다. 겹치면 끝 숫자를 떼어(없으면 1) 그 다음부터 처음 비는 `<앞부분><숫자>`다. Actor를
+    // 한 번 훑는다(O(n)).
+    //
+    // 사용 예: "PointLight"가 있으면 "PointLight2", "Light5"가 있으면 "Light6"이다.
+    //   String label(allocator);
+    //   if (OutlinerActions::MakeUniqueLabel(world, "PointLight", {}, label)) { ... }
+    //
+    // 인자: base는 out을 가리키면 안 된다(먼저 out을 비운다). ignore는 비교에서 뺄 Actor다(이름
+    // 바꾸기의 자기 자신 — 없으면 빈 handle).
+    //
+    // 오류: base가 비었거나 결과가 Actor::MaxLabelBytes를 넘으면 InvalidArgument, Actor·타입을 읽지
+    // 못하면 그 오류, 할당 실패는 OutOfMemory다(모두 out은 비어 있다). 게임 스레드 전용이다.
+    static Result<void> MakeUniqueLabel(World& world, StringView base, ObjectHandle ignore,
+                                        String& out) noexcept;
+
+    // type Actor를 World 원점에 놓는다(범위 "Create Actor" — STD186). SpawnActor(select)로 만들고
+    // 고르며, type이 Actor 자체면 루트 SceneComponent를 더하고(UE EmptyActor), label을
+    // MakeUniqueLabel(typeName)로 쓴다. undo는 하나다. 결과의 created가 새 Actor다.
+    //
+    // 오류: 대상이 유효하지 않으면(열린 레벨 없음) Rejected·UnknownDocument, tryoutRunning이면
+    // Rejected·NotPermitted, typeName이 비었거나 label 상한을 넘으면 Rejected·InvalidValue다.
+    // label 할당 실패는 Failed·OutOfMemory다. 중간 명령 실패는 범위를 취소하고 그 결과다.
+    static CommandResult PlaceActor(const OutlinerEditTarget& target, uint64 revision, TypeId type,
+                                    StringView typeName, bool tryoutRunning) noexcept;
 };
 
 } // namespace rocks::editor

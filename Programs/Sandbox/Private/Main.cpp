@@ -14,6 +14,7 @@
 #include <Localization/TextContext.h>
 #include <PlatformWindow/Window.h>
 #include <Platform/Memory.h>
+#include <TextCatalog/StartupCulture.h>
 #include <stdio.h>
 
 // Sandbox 진입점이다.
@@ -119,7 +120,7 @@ int Usage() noexcept {
                     "[--camera-path rotate|fast|cut|cut-reference] "
                     "[--showcase materials [--showcase-tour | --showcase-focus <name>]] "
                     "[--sky hdri|atmosphere] "
-                    "[--config <file>] "
+                    "[--config <file>] [--culture=<tag>] "
                     "[--set=<target>=<value>]... [--trace=<channels>]... [--trace-file <path>]\n");
     return 2;
 }
@@ -187,7 +188,8 @@ void Configure(Span<const StringView> arguments,
 
 int Run(rocks::launch::ApplicationContext& context) noexcept {
     // 공급자를 걸지 않은 UI 호스트가 쓰는 프로세스 기본 해석 문맥 공급자다(Docs/Design/Localization
-    // 9.2b절). LZ3에서 엔진 부트의 TextService로 바뀐다.
+    // 9.2b절). 도구 실행(자체 검사)은 원문이고, 엔진 실행(--engine)은 RunEngineHost가 설정 뒤 만든
+    // TextService를 안쪽 범위로 설치해 덮는다(8.3절 "호스트 연결").
     rocks::SourceTextContextProvider textSource;
     const rocks::TextContextProviderScope textInstalled(&textSource);
     const Span<const StringView> arguments = context.Arguments();
@@ -351,8 +353,11 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
                    ParseFrames(arguments[index + 1], options.resizeAtFrame)) {
             ++index;
         } else if ((argument.StartsWith("--set=", rocks::StringComparison::CaseSensitive) ||
-                    argument.StartsWith("--trace=", rocks::StringComparison::CaseSensitive)) &&
+                    argument.StartsWith("--trace=", rocks::StringComparison::CaseSensitive) ||
+                    argument.StartsWith(rocks::CultureArgumentPrefix,
+                                        rocks::StringComparison::CaseSensitive)) &&
                    settingCount < MaxSettingArguments) {
+            // --culture=는 엔진 부트의 처음 언어 고르기가 읽는다(Docs/Design/Localization 8.2절).
             settingArguments[settingCount++] = argument;
         } else {
             return Usage();

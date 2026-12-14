@@ -72,6 +72,8 @@
 #include <Core/Text/Path.h>
 #include <SparksDictionaryExport/SparksDictionaryExport.h>
 #endif
+#include <TextCatalog/HostTextService.h>
+#include <TextCatalog/StartupCulture.h>
 #include <TraceCapture/TraceLogSink.h>
 #include <TraceCapture/TraceSession.h>
 #include <TraceControl/TraceController.h>
@@ -1391,12 +1393,33 @@ struct SandboxSplash {
     Optional<splash::StartupProgress> startup;
 };
 
+// 엔진 부트의 TextService를 만들고 처음 언어를 고른다(Docs/Design/Localization 8.3절 "호스트
+// 연결"). 고르기 로그가 엔진 로그로 가게 이 호출 동안 로그를 설치한다. 설정 값은 부팅 CVar
+// internationalization.culture이고(설정 시작 뒤), 사람 없는 실행(창 없음, --frames·--capture가
+// 있는 창 실행, 입력을 무시하는 실행)은 결과가 기계의 OS 언어에 따라 달라지지 않게 OS 언어 목록을
+// 쓰지 않는다. 엔진 폴더를 찾지 못했으면 엔진 번역 없이 시작한다(Warning — 코드 기본값 실행).
+Result<UniquePtr<TextService>> StartSandboxTextService(LogHost& host,
+                                                       const EngineHostOptions& options,
+                                                       StringView engineDirectory) noexcept {
+    LogInstallScope installed(host.System());
+    HostTextServiceDesc desc;
+    desc.engineDir = engineDirectory;
+    desc.arguments = options.arguments;
+    desc.setting = ReadCultureSetting();
+    desc.useOsLanguages = options.window && options.frames == 0 && options.capturePath == nullptr &&
+                          !options.ignoreInput;
+    // 실패 원인은 StartHostTextService가 Error로 남겼다.
+    return StartHostTextService(desc);
+}
+
 // 창 모드의 시작 화면을 띄운다(Docs/Design/SplashScreen 4·7·10절). 띄우지 않기로 했거나 띄우지
 // 못했으면 빈 값이다(못 띄웠으면 Warning, 안 띄우는 사유는 Debug 로그). 설정은 부팅 값
 // (ui.splash.*)이고, 제목이 비면 "Rocks Sandbox"다. 시작 진행(시작 작업·단계 구간)을 열어 그 상태
-// 원천을 스플래시에 준다 — ProgressHub가 켜져 있지 않으면 진행 없이(막대 불확정) 띄운다.
+// 원천을 스플래시에 준다 — ProgressHub가 켜져 있지 않으면 진행 없이(막대 불확정) 띄운다. 진행
+// 문구는 textContext(엔진 부트의 TextService — Docs/Design/Localization 8.3절)로 푼다.
 SandboxSplash ShowSandboxSplash(Allocator& allocator, const EngineHostOptions& options,
-                                StringView engineDirectory) noexcept {
+                                StringView engineDirectory,
+                                const TextContextSnapshot& textContext) noexcept {
     SandboxSplash result;
     const SplashSettingValues values = ReadSplashSettings();
     splash::SplashVisibilityInput input = splash::MakeSplashVisibilityInput();
@@ -1449,8 +1472,7 @@ SandboxSplash ShowSandboxSplash(Allocator& allocator, const EngineHostOptions& o
         }
 
         if (auto begun = splash::StartupProgress::Begin(allocator, startupDesc)) {
-            if (auto source =
-                    begun.Value().MakeSplashSource(allocator, TextContextSnapshot::Source())) {
+            if (auto source = begun.Value().MakeSplashSource(allocator, textContext)) {
                 desc.source = source.Value();
             } else {
                 Log::Warning(LogSandboxHost, "The splash screen shows no startup progress: {Error}",
@@ -1556,9 +1578,15 @@ int RunEngineHost(launch::ApplicationContext& context, const EngineHostOptions& 
         return 1;
     }
 
-    int exitCode = 0;
-    {
+    // 6b) 실행 중 언어(Docs/Design/Localization 8.3절 "호스트 연결"): 설정·로그 뒤, 시작 화면 전에
+    // 만든다. 만들 수 없으면(명령줄 --culture= 값을 쓸 수 없음, catalog 문제) 시작 실패다.
+    Result<UniquePtr<TextService>> textService =
+        StartSandboxTextService(host, options, boot.engineDir);
+    int exitCode = textService ? 0 : 1;
+    if (textService) {
         LogInstallScope installed(host.System());
+        // Run 맨 앞의 원문 공급자를 이 범위 동안 덮는다(서비스보다 먼저 닫힌다).
+        const TextContextProviderScope textInstalled(textService.Value().Get());
         (void)host.System().SetThreadName("GameThread");
         (void)host.Watch(settings.Context());
         // 개발 빌드는 설정 파일을 감시해 프레임 sync 지점에서 다시 읽는다(출시 규칙이면 Unsupported
@@ -1578,7 +1606,8 @@ int RunEngineHost(launch::ApplicationContext& context, const EngineHostOptions& 
                 }
             }
         } progressExit{progressReady};
-        SandboxSplash shownSplash = ShowSandboxSplash(allocator, options, boot.engineDir);
+        SandboxSplash shownSplash =
+            ShowSandboxSplash(allocator, options, boot.engineDir, textService.Value()->Acquire());
         splash::SplashScreen* splashScreen =
             shownSplash.screen ? &shownSplash.screen.Value() : nullptr;
         splash::StartupProgress* startup =

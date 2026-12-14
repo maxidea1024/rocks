@@ -2,11 +2,13 @@
 #include "Outliner/OutlinerMenus.h"
 #include "Outliner/OutlinerView.h"
 
+#include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Module/ModuleEntry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorShellApi/EditorShell.h>
 #include <LevelEditor/LevelEditorIds.h>
+#include <LevelEditor/PlacementUserSettings.generated.h>
 #include <Localization/Loc.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
@@ -61,6 +63,12 @@ bool CheckOutlinerPanel(ui::Element& content, const PanelSelfCheckContext& conte
 
 class LevelEditorModule final : public ModuleImplementation {
 public:
+    // 배치 사용자 설정(Editor branch Placement 절 — 36.3절 15)을 등록한다(HostSettings가 모듈 표
+    // 순서로 부른다).
+    static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
+        return context.RegisterSettings<PlacementUserSettings>();
+    }
+
     Result<void> Startup(ModuleStartContext& context) noexcept override {
         auto* shell = context.Loader().Find<EditorShell>(EditorShell::ModuleName);
         if (shell == nullptr) {
