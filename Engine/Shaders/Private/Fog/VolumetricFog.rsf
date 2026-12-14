@@ -12,7 +12,8 @@
 //   LightScattering은 보수 깊이 뒤 셀을 0으로 두고, 지난 프레임 산란을 재투영해 섞으며(history 가중치), history가
 //   없는 셀은 Halton jitter 표본 여럿(supersample)의 평균이다(40.5c절 VF3).
 // UE와 다른 점: 그림자 있는 local 광원은 따로 주입하지 않고 셀 루프에서 그림자를 바로 곱한다(40.2절), 보수 깊이는
-// HZB 대신 장면 깊이를 직접 읽는다(40.5c절), 광원 함수는 VF4, sky 가림(DFAO)·정적 GI 볼륨은 없다.
+// HZB 대신 장면 깊이를 직접 읽는다(40.5c절), directional 광원 함수도 atlas로 읽는다(40.5d절), sky 가림(DFAO)·정적
+// GI 볼륨은 없다.
 
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/VolumetricFogParameters.rsh"
@@ -207,7 +208,10 @@ float3 VolumetricFogInscattering(uint3 cell, float3 P, float viewDepth, float bi
             shadow = ForwardLightShadow(light, P, L, viewDepth, 1.0, ShadowNoSubsurfaceDensity, noTransmission, false).x;
         }
 
-        lighting += color * (light.volumetricScatteringIntensity * attenuation * shadow *
+        // 광원 함수(40.5d절 VF4 — UE GetLocalLightFunctionCommon·GetDirectionalLightFunction, 표면과 같은 atlas)를
+        // 곱한다. IES는 곱하지 않는다(UE와 같다).
+        const float lightFunction = ComputeLightFunctionMultiplier(P, light.kind, light.lightFunctionRow);
+        lighting += color * (light.volumetricScatteringIntensity * attenuation * shadow * lightFunction *
                              VolumetricFogPhase(g, dot(L, -V)));
     }
 

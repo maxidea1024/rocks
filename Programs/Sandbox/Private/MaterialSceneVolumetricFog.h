@@ -33,7 +33,9 @@ enum class VolumetricFogSceneMode : rocks::uint8 {
     On,
     Off,
     Cut,
-    NoConservativeDepth
+    NoConservativeDepth,
+    // directional에 상수 광원 함수(40.5d절 VF4 — 켬과 같은 2 프레임)다.
+    LightFunction
 };
 // run 프레임 수 상한(cut run)이다.
 inline constexpr rocks::uint32 VolumetricFogSceneMaxFrames = 4;
@@ -62,6 +64,8 @@ struct VolumetricFogSceneReadback {
     rocks::render::VolumetricFogView volumes[VolumetricFogSceneViewCount];
     rocks::Vec3d plateEmissive;
     double plateOpacity = 0.0;
+    // directional 광원 함수 값(CPU 참조의 광원 색 배율 — 광원 함수 run만 1이 아니다)이다.
+    double lightFunctionScale = 1.0;
 };
 
 using VolumetricFogSceneCheck = void (*)(bool, const char*) noexcept;
@@ -85,5 +89,11 @@ void CheckVolumetricFogTemporal(const VolumetricFogSceneReadback& on,
                                 const VolumetricFogSceneReadback& cut,
                                 const VolumetricFogSceneReadback& noConservative,
                                 VolumetricFogSceneCheck check) noexcept;
+
+// 광원 함수(40.5d절 VF4)를 대조한다: 그림자 밖 하늘 = CPU 열(광원 색 × 광원 함수 값) + 해석 안개
+// 꼬리(5%)이고 켬 run보다 어둡다.
+void CheckVolumetricFogLightFunction(const VolumetricFogSceneReadback& on,
+                                     const VolumetricFogSceneReadback& lightFunction,
+                                     VolumetricFogSceneCheck check) noexcept;
 
 } // namespace sandbox

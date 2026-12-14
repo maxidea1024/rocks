@@ -83,6 +83,12 @@ inline constexpr uint64 ScriptTagNumberBase = uint64(1) << 32;
 // 원소 `Class<T>`는 이름 번호 하나다.
 inline constexpr uint32 ScriptOptionalClassSlots = 2;
 
+// Sparks `Soft<T>` 값의 VM Scalar 칸 수다: [AssetLo, AssetHi](빈 값이 없다 — SL SD19). 최상위 엔진
+// 소프트 참조·Sparks `Soft<T>?`는 [있음, AssetLo, AssetHi]다(Docs/Design/ScriptRuntime/
+// 25-EI4-Plan.ko.md 29.30절 c3-D2).
+inline constexpr uint32 ScriptSoftSlots = 2;
+inline constexpr uint32 ScriptOptionalSoftSlots = 3;
+
 // 객체가 아닌 실행 중 값(host 값)의 VM Ref 배치다(Docs/Design/ScriptRuntime/20-EI5c.ko.md 24.5절
 // c2-D1): ScriptHostValueBit | 종류 << ScriptHostValueKindShift | 번호. 객체 handle(slot << 32 |
 // generation, slot < ClusterSlotLimit)은 bit 63에 닿지 않아 두 공간이 겹치지 않는다. 같은 값은 같은
@@ -321,6 +327,20 @@ public:
     static Guid AssetOfSlots(uint64 lo, uint64 hi) noexcept {
         return Guid{hi, lo};
     }
+
+    // 엔진 → VM: 에셋 id를 Sparks Soft 값 slot들로 쓴다(count는 ScriptSoftSlots·
+    // ScriptOptionalSoftSlots — 25장 29.30절 c3-D2). count 3의 빈 id는 없음(모든 slot 0)이다.
+    // count 2(`Soft<T>`)에는 빈 값이 없으므로 빈 id는 member 이름으로 원인 로그를 남기고
+    // InvalidArgument다. 그 밖의 count도 원인 로그 뒤 InvalidArgument다(계약 위반).
+    //   uint64 slots[ScriptSoftSlots];
+    //   ScriptHost::SoftSlotsOf(id, ScriptSoftSlots, "Icon", slots); // slots = [lo, hi]
+    static Result<void> SoftSlotsOf(const Guid& asset, uint32 count, StringView member,
+                                    uint64* slots) noexcept;
+    // VM → 엔진: slot들(SoftSlotsOf와 같은 count)의 에셋 id다(빈 id는 빈 참조 — count 2의 [0, 0]은
+    // 아직 지정하지 않은 `@edit` 칸이다, c3-D1). VM이 만들 수 없는 count 3 값([2, …], 에셋 0인
+    // 있음, slot이 남은 없음)이나 그 밖의 count면 member 이름으로 원인 로그를 남기고 거짓이다.
+    static bool SoftOfSlots(const uint64* slots, uint32 count, StringView member,
+                            Guid& out) noexcept;
 
     // Scalar 값 하나의 최대 slot 수다(수학 미러 Transform — Location 3·Rotation 4·Scale 3, 12절
     // EI2f4).

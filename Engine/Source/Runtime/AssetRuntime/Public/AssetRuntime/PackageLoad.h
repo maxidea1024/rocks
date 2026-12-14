@@ -4,6 +4,7 @@
 #include <AssetRuntime/Package.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Object/ClassDefaults.h>
 #include <Object/TypeLease.h>
 #include <ObjectSerialization/ObjectGraph.h>
 
@@ -21,12 +22,19 @@ public:
     PackageLoadHooks(Allocator& allocator, bool cooked, bool collectPresent = false) noexcept;
 
     Result<void> Report(const FieldDiagnostic& diagnostic) noexcept override;
-    // 파일에 있는 필드·멤버 경로를 모은다(collectPresent일 때만 — 차이 형식 로드의 override 집합,
-    // Docs/Design/RuntimeClassMetadata.ko.md 'A5b').
+    // 파일에 있는 필드·멤버 경로를 모은다(collectPresent일 때 — 차이 형식 로드의 override 집합,
+    // Docs/Design/RuntimeClassMetadata.ko.md 'A5b'. TrackPresent 뒤에도 — 로드 대조가 레코드 Soft
+    // 참조의 덮임을 본다).
     Result<void> NotePresent(const PresentInfo& info) noexcept override;
 
     bool WantsPresent() const noexcept override {
-        return collectPresent_;
+        return collectPresent_ || trackPresent_;
+    }
+
+    // 로드 대조용 present 수집을 켠다(그래프 1단계 전 — Docs/Design/ScriptRuntime/
+    // 25-EI4-Plan.ko.md 29.27절 c-D3).
+    void TrackPresent() noexcept {
+        trackPresent_ = true;
     }
     Result<void> CollectSoftReference(const SoftReferenceInfo& info) noexcept override;
     Span<const TypeId> ObservedStructs() noexcept override;
@@ -68,6 +76,7 @@ public:
 private:
     bool cooked_ = true;
     bool collectPresent_ = false;
+    bool trackPresent_ = false;
     TypeId observed_[1] = {};
 };
 
@@ -219,9 +228,10 @@ public:
     }
 
     // 모은 present 경로 수와 index번째(노드 위치·필드 ID 사슬 — Prepare가 성공한 뒤, collectPresent
-    // 일 때만)다. 노드 handle은 InstantiatePackages 뒤 Stage().Nodes()[objectIndex]다.
+    // 일 때만 — 로드 대조용으로 모은 것은 내주지 않는다)다. 노드 handle은 InstantiatePackages 뒤
+    // Stage().Nodes()[objectIndex]다.
     usize PresentCount() const noexcept {
-        return hooks_.presentObjects.Size();
+        return options_.collectPresent ? hooks_.presentObjects.Size() : 0;
     }
 
     uint32 PresentObject(usize index) const noexcept {
@@ -244,6 +254,12 @@ private:
                                                                    AssetDiagnostic*) noexcept;
 
     Result<void> CrossCheck(AssetDiagnostic* failure, const TypeLease& representativeType) noexcept;
+    // export i의 레코드 Soft 참조를 exportSoft_에 둔다(그 패키지 종류 구성 — 레코드 없음·실패는
+    // 빈 목록). 하나라도 있으면 present 수집을 켠다. leases는 CrossCheck까지 레코드를 붙잡는다.
+    Result<void> NoteRecordSoftReferences(Array<TypeLease>& leases,
+                                          AssetDiagnostic* failure) noexcept;
+    // node의 present 경로 가운데 fieldIds의 앞부분(같음 포함)이 있는지다.
+    bool PresentCovers(uint32 node, Span<const Guid> fieldIds) const noexcept;
     // contents_를 채운 뒤의 Prepare 공통 단계다.
     Result<void> PrepareContents(AssetDiagnostic* failure) noexcept;
 
@@ -262,6 +278,9 @@ private:
     // import i가 그 에셋의 첫 항목이고 그 에셋이 Hard 의존이면 expectedType, 아니면 0이다
     // (CrossCheck가 채운다 — InstantiatePackages가 대상 대표 에셋 타입과 대조한다).
     Array<TypeId> hardTypes_;
+    // export i 클래스 레코드의 non-null Soft 참조다(로드 대조의 기준 값 의존 — PrepareContents
+    // 안에서만 쓴다, 레코드는 그동안 leases가 붙잡는다).
+    Array<Span<const ClassDefaultsSoftReference>> exportSoft_;
     // 압축을 푼 bulk(상태 allocator로 할당 — Package가 복사 없이 이어받는다).
     Array<uint8> bulkBytes_;
     Array<PackageBulkSlot> bulkSlots_;

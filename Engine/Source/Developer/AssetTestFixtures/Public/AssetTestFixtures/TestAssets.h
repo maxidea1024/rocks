@@ -82,6 +82,24 @@ struct TestPart final : Object {
     ROCKS_PROPERTY() BulkDataRef data;
 };
 
+// TestSoftDefaultPart 기본값의 Soft 대상이다(없는 에셋 — Soft 의존은 로드하지 않는다).
+inline constexpr AssetId TestSoftDefaultTarget{Guid{0x50F7DEF000000000ull, 0x1ull}};
+
+// non-null Soft 기본값을 가진 하위 객체다(클래스 레코드의 Soft 참조 — 저장은 기준과 같은 값을
+// 생략해도 의존에 넣고, 로드 대조가 기준 적용 결과로 맞춘다, Docs/Design/ScriptRuntime/
+// 25-EI4-Plan.ko.md 29.27절 c-D3).
+ROCKS_CLASS()
+struct TestSoftDefaultPart final : Object {
+    ROCKS_GENERATED_BODY()
+
+    explicit TestSoftDefaultPart(Allocator& allocator) noexcept : target(allocator) {
+        (void)target.TryAssign(TestSoftDefaultTarget, StringView());
+    }
+
+    ROCKS_PROPERTY() int32 index = 0;
+    ROCKS_PROPERTY() SoftObjectRef<Asset> target;
+};
+
 // 저장 불가 클래스다(Transient — export에서 그 부분 트리째 빠진다).
 ROCKS_CLASS(Transient)
 struct TestScratch final : Object {

@@ -154,12 +154,13 @@ void BytecodeEncoder::AppendFieldShape(StringBuilderBase& out, uint32 type,
 // 싣는다(형식 9·11 — ScriptRuntime 10절·12절 EI2f8). TYPE 표 등록 실패면 false.
 bool BytecodeEncoder::FieldTargets(BytecodeTypeField& field, uint32 symbol) noexcept {
     // 형식 9(ScriptRuntime 10절): 객체 필드의 대상 TypeId(엔진 타입은 schema id, Sparks
-    // 클래스는 manifest TypeId). `Soft<T>?` 필드(Scalar 3 slot)는 T의 TypeId(12절
-    // EI2f8a).
+    // 클래스는 manifest TypeId). `Soft<T>?`(Scalar 3 slot)·`Soft<T>`(Scalar 2 slot) 필드는 T의
+    // TypeId(12절 EI2f8a, ScriptRuntime 25장 29.30절 c3-D2).
     const uint32 nonOptional = checker_.NonOptional(checker_.FieldType(symbol));
     const uint32 generic = checker_.SymbolOf(nonOptional);
-    const bool soft = field.bank == static_cast<uint8>(BytecodeBank::Scalar) && field.slots == 3 &&
-                      generic != NoSymbol && c_.symbols_[generic].name == "Soft";
+    const bool soft = field.bank == static_cast<uint8>(BytecodeBank::Scalar) &&
+                      (field.slots == 2 || field.slots == 3) && generic != NoSymbol &&
+                      c_.symbols_[generic].name == "Soft";
     // `Class<T>`·`Class<T>?` 필드(Scalar 1·2 slot)는 T의 TypeId(ScriptRuntime 23장 27.7절
     // g4a-D4).
     const bool classRef = field.bank == static_cast<uint8>(BytecodeBank::Scalar) &&

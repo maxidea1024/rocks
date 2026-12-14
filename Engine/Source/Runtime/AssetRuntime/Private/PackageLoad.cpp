@@ -4,6 +4,7 @@
 #include <AssetRuntime/BulkData.generated.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/PackageLoad.h>
+#include <ObjectSerialization/ClassDefaults.h>
 #include <Core/Assert.h>
 
 namespace rocks {
@@ -97,7 +98,7 @@ PackageLoadHooks::PackageLoadHooks(Allocator& allocator, bool cooked, bool colle
 }
 
 Result<void> PackageLoadHooks::NotePresent(const PresentInfo& info) noexcept {
-    if (!collectPresent_ || info.path.IsEmpty()) {
+    if ((!collectPresent_ && !trackPresent_) || info.path.IsEmpty()) {
         return Result<void>::Success();
     }
 
@@ -199,7 +200,7 @@ PackageLoadState::PackageLoadState(Allocator& allocator, ObjectRegistry& registr
       hooks_(allocator, options.read.expectedKind == PackageKind::Cooked, options.collectPresent),
       stage_(allocator, registry, types, access, StageOptions(options, hooks_)), file_(allocator),
       buffers_(allocator), contents_(allocator), nodes_(allocator), importTypes_(allocator),
-      hardTypes_(allocator), bulkBytes_(allocator), bulkSlots_(allocator) {
+      hardTypes_(allocator), exportSoft_(allocator), bulkBytes_(allocator), bulkSlots_(allocator) {
     options_.read.types = &types;
 }
 
@@ -326,6 +327,12 @@ Result<void> PackageLoadState::PrepareContents(AssetDiagnostic* failure) noexcep
         (kind == SidecarKind::Optional ? optionalSidecar_ : sidecar_) = Move(sidecar.Value());
     }
 
+    // 레코드 Soft 참조(29.27절 c-D3) — 그래프 1단계 전에 present 수집을 정한다.
+    Array<TypeLease> leases(allocator_);
+    if (auto noted = NoteRecordSoftReferences(leases, failure); !noted) {
+        return noted;
+    }
+
     // 그래프 1단계(Registry에 닿지 않는다 — worker에서 해도 된다).
     ObjectGraphInput input;
     input.bytes = contents_.objects;
@@ -348,6 +355,65 @@ Result<void> PackageLoadState::PrepareContents(AssetDiagnostic* failure) noexcep
 
     prepared_ = true;
     return Result<void>::Success();
+}
+
+Result<void> PackageLoadState::NoteRecordSoftReferences(Array<TypeLease>& leases,
+                                                        AssetDiagnostic* failure) noexcept {
+    const AssetId asset = contents_.header.assetId;
+    const ClassDefaultsConfiguration configuration = contents_.header.kind == PackageKind::Cooked
+                                                         ? ClassDefaultsConfiguration::Cooked
+                                                         : ClassDefaultsConfiguration::Editor;
+    if (!exportSoft_.TryResize(contents_.exports.Size()) ||
+        !leases.TryReserve(contents_.exports.Size())) {
+        return FailAsset<void>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory, asset);
+    }
+
+    bool any = false;
+    for (usize index = 0; index < contents_.exports.Size(); ++index) {
+        auto lease = types_.Acquire(contents_.exports[index].type);
+        if (!lease) {
+            return FailAsset<void>(failure, AssetDiagnosticCode::None, lease.Error(), asset,
+                                   static_cast<uint32>(PackageSectionKind::Exports), index + 1);
+        }
+
+        // 레코드 없음·실패는 기준 값이 없다는 뜻이다(실패의 판정은 reader 몫 — 여기서는 목록만).
+        auto status = ClassifyClassDefaults(lease.Value(), allocator_);
+        if (!status) {
+            return FailAsset<void>(failure, AssetDiagnosticCode::None, status.Error(), asset);
+        }
+
+        if (status.Value().availability == ClassDefaultsAvailability::Present) {
+            exportSoft_[index] = status.Value().defaults->SoftReferences(configuration);
+            any = any || !exportSoft_[index].IsEmpty();
+        }
+
+        (void)leases.TryPushBack(Move(lease.Value()));
+    }
+
+    if (any) {
+        hooks_.TrackPresent();
+    }
+
+    return Result<void>::Success();
+}
+
+bool PackageLoadState::PresentCovers(uint32 node, Span<const Guid> fieldIds) const noexcept {
+    for (usize at = 0; at < hooks_.presentObjects.Size(); ++at) {
+        if (hooks_.presentObjects[at] != node || hooks_.presentLengths[at] > fieldIds.Size()) {
+            continue;
+        }
+
+        bool prefix = true;
+        for (uint32 step = 0; prefix && step < hooks_.presentLengths[at]; ++step) {
+            prefix = hooks_.presentIds[hooks_.presentStarts[at] + step] == fieldIds[step];
+        }
+
+        if (prefix) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 Result<void> PackageLoadState::CrossCheck(AssetDiagnostic* failure,
@@ -416,8 +482,14 @@ Result<void> PackageLoadState::CrossCheck(AssetDiagnostic* failure,
 
     // Dependencies ↔ 디코딩 결과(writer와 같은 합성 규칙).
     const Span<const GraphExternalUse> externals = stage_.ExternalUses();
+    usize recordSoft = 0;
+    for (const Span<const ClassDefaultsSoftReference>& references : exportSoft_) {
+        recordSoft += references.Size();
+    }
+
     Array<DependencyUse> uses(allocator_);
-    if (auto reserved = uses.TryReserve(externals.Size() + hooks_.softUses.Size()); !reserved) {
+    if (auto reserved = uses.TryReserve(externals.Size() + hooks_.softUses.Size() + recordSoft);
+        !reserved) {
         return FailAsset<void>(failure, AssetDiagnosticCode::None, reserved.Error(), asset);
     }
 
@@ -441,6 +513,24 @@ Result<void> PackageLoadState::CrossCheck(AssetDiagnostic* failure,
         use.editorOnly = soft.editorOnly;
         use.required = soft.required;
         (void)uses.TryPushBack(use);
+    }
+
+    // 기준 적용 결과(Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.27절 c-D3): 파일에 없어
+    // 디코딩하지 않은 기준 값의 Soft 참조다 — 저장은 encode 뒤 생략하므로 그 참조도 Dependencies에
+    // 있다. 파일 값(present 경로)이 덮은 것은 위 디코딩 결과가 이미 담았다.
+    for (usize node = 0; node < exportSoft_.Size(); ++node) {
+        for (const ClassDefaultsSoftReference& reference : exportSoft_[node]) {
+            if (PresentCovers(static_cast<uint32>(node), reference.FieldIds())) {
+                continue;
+            }
+
+            DependencyUse use;
+            use.asset = reference.asset;
+            use.hard = false;
+            use.editorOnly = (reference.effectiveFlags & EditorOnlyFlag) != 0;
+            use.required = (reference.effectiveFlags & RequiredFlag) != 0;
+            (void)uses.TryPushBack(use);
+        }
     }
 
     Array<PackageDependencyEntry> decoded(allocator_);

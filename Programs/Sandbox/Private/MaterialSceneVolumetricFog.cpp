@@ -101,7 +101,8 @@ rocks::Vec4d SceneYFogAt(const VolumetricFogSceneReadback& run, rocks::uint32 pa
     inputs.cameraLocation = run.views[path].cameraLocation;
     inputs.rayDirection = ray;
     inputs.cosToForward = cosine;
-    inputs.lightColor = rocks::Vec3d(SceneYLightLevel, SceneYLightLevel, SceneYLightLevel);
+    inputs.lightColor =
+        rocks::Vec3d(SceneYLightLevel, SceneYLightLevel, SceneYLightLevel) * run.lightFunctionScale;
     inputs.toLight = SceneYToLight;
     const rocks::Vec4d column = rocks::render::EvaluateVolumetricFogColumnAtDepth(
         VolumetricFogSceneFog(true), volume, inputs, viewDepth);
@@ -322,6 +323,31 @@ void CheckVolumetricFogTemporal(const VolumetricFogSceneReadback& on,
            cut.historyViews[2], cut.historyViews[3], worst, worstHistory);
     check(conservativeSame,
           "scene Y conservative depth keeps every visible pixel of the run without it");
+}
+
+void CheckVolumetricFogLightFunction(const VolumetricFogSceneReadback& on,
+                                     const VolumetricFogSceneReadback& lightFunction,
+                                     VolumetricFogSceneCheck check) noexcept {
+    check(on.present && lightFunction.present, "scene Y light function run reads back");
+    if (!on.present || !lightFunction.present) {
+        return;
+    }
+
+    for (rocks::uint32 path = 0; path < VolumetricFogSceneViewCount; ++path) {
+        const rocks::Vec3d ray =
+            SceneYPixelRay(lightFunction.views[path], SceneYSkyClearX, SceneYSkyRow);
+        const rocks::Vec3d clear =
+            SceneYPixelColor(lightFunction, path, SceneYSkyClearX, SceneYSkyRow);
+        const rocks::Vec3d expected = SceneYSkyExpected(lightFunction, path, ray);
+        const rocks::Vec3d unmasked = SceneYPixelColor(on, path, SceneYSkyClearX, SceneYSkyRow);
+        printf(
+            "    scene Y light function %s: clear sky %.4f (CPU %.4f, without %.4f, scale %.4f)\n",
+            path == 0 ? "forward" : "deferred", clear.x, expected.x, unmasked.x,
+            lightFunction.lightFunctionScale);
+        check(SceneYNear(clear, expected),
+              "scene Y light function scales the volumetric fog like the CPU column");
+        check(clear.x < unmasked.x, "scene Y light function darkens the volumetric fog");
+    }
 }
 
 } // namespace sandbox

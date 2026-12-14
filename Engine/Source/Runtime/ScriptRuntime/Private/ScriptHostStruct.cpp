@@ -29,6 +29,8 @@ constexpr uint8 StructScalarBank = 0;
 constexpr uint8 StructRefBank = 1;
 // host 값 멤버 변환의 원인 로그 이름이다(23장 27.15절 g5b-D3).
 constexpr StringView HostValueMemberLabel = "a script struct member";
+// Soft·Class 멤버 slot 변환의 원인 로그 이름이다.
+constexpr StringView StructMemberLabel = "a struct member";
 constexpr uint8 StructBufBank = 2;
 
 // 멤버 값 형식의 VM bank·slot 수다(컴파일러 IrBuilder Layout과 같다 — 링크가 대조한다). 대응이
@@ -309,7 +311,13 @@ Result<usize> ScriptHost::AddStructLayout(TypeId type, Span<const StructMember> 
             return Out::Failure(ErrorCode::TypeMismatch);
         }
 
-        if ((!boxShaped && !plainTagShaped && !classShaped && !hostShaped &&
+        // Sparks struct의 `Soft<T>` 멤버는 Scalar 2, `Soft<T>?` 멤버는 Scalar 3이다(25장 29.30절
+        // c3-D2 — bytecode 칸 수를 따른다. 엔진 struct 멤버는 늘 3이다).
+        const bool softShaped =
+            member.value.kind == ValueKind::SoftObjectReference &&
+            member.hostValue == ScriptHostValueKind::None && member.bank == StructScalarBank &&
+            (member.slots == ScriptSoftSlots || member.slots == ScriptOptionalSoftSlots);
+        if ((!boxShaped && !plainTagShaped && !classShaped && !hostShaped && !softShaped &&
              (!FieldShape(shape, bank, count) || bank != member.bank || count != member.slots)) ||
             member.offset < starts[member.bank] ||
             uint32(member.offset) + member.slots > starts[member.bank] + slots[member.bank]) {
@@ -696,6 +704,25 @@ Result<uint32> ScriptHost::BuildImage(const PathTarget& target, PathStep* steps,
             }
 
             slots[0] = encoded.Value();
+            continue;
+        }
+
+        // Soft 멤버는 멤버 slot 수로 바꾼다(Sparks `Soft<T>` 2·`Soft<T>?`와 엔진 struct 3 — 25장
+        // 29.30절 c3-D2). 경로 있는 참조는 Sparks 값이 될 수 없다(에셋 단위 — 12절 EI2f3).
+        if (member.value.kind == ValueKind::SoftObjectReference) {
+            if (value.string.ByteCount() != 0) {
+                Log::Error(LogScriptHostStruct,
+                           "An engine soft reference with an object path ('{Path}') cannot be "
+                           "read as a Sparks Soft value",
+                           value.string.View());
+                return Out::Failure(ErrorCode::InvalidArgument);
+            }
+
+            if (auto made = SoftSlotsOf(value.guid, member.slots, StructMemberLabel, slots);
+                !made) {
+                return Out::Failure(made.Error());
+            }
+
             continue;
         }
 
@@ -1846,7 +1873,15 @@ bool ScriptHost::MemberFromScalars(const StructMember& member, const uint64* slo
     // ClassRef 멤버는 멤버 slot 수(1·2)로 읽는다(23장 27.9절 g4c1-D3).
     if (member.value.kind == ValueKind::ClassReference) {
         out.kind = ValueKind::ClassReference;
-        return ClassOfSlots(slots, member.slots, "a struct member", out.guid);
+        return ClassOfSlots(slots, member.slots, StructMemberLabel, out.guid);
+    }
+
+    // Soft 멤버도 멤버 slot 수(2·3)로 읽는다(25장 29.30절 c3-D2).
+    if (member.value.kind == ValueKind::SoftObjectReference &&
+        member.hostValue == ScriptHostValueKind::None) {
+        out.kind = ValueKind::SoftObjectReference;
+        out.string.Clear();
+        return SoftOfSlots(slots, member.slots, StructMemberLabel, out.guid);
     }
 
     return FromScalars(member.value, slots, out);

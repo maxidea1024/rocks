@@ -460,14 +460,22 @@ TypeLease::ResolveClassDefaults(ClassDefaultsBuilder builder, void* user,
         return Out::Failure(built.Error());
     }
 
-    // 상태와 두 Record byte를 한 블록에 둔다(상태 뒤에 editor → cooked).
+    // 상태, 두 Soft 참조 목록, 두 Record byte를 한 블록에 둔다(상태 뒤에 editor → cooked 목록,
+    // 그 뒤에 editor → cooked byte). 상태 크기는 목록 원소 정렬의 배수로 올린다.
+    constexpr usize SoftAlign = alignof(ClassDefaultsSoftReference);
+    const usize softOffset = (sizeof(ClassDefaultsState) + SoftAlign - 1) / SoftAlign * SoftAlign;
+    const usize softCount = draft.editorSoftReferences.Size() + draft.cookedSoftReferences.Size();
+    usize softBytes = 0;
     usize total = 0;
-    if (!TryAdd(sizeof(ClassDefaultsState), draft.editorRecord.Size(), total) ||
+    if (!TryMultiply(softCount, sizeof(ClassDefaultsSoftReference), softBytes) ||
+        !TryAdd(softOffset, softBytes, total) || !TryAdd(total, draft.editorRecord.Size(), total) ||
         !TryAdd(total, draft.cookedRecord.Size(), total)) {
         return Out::Failure(ErrorCode::Overflow);
     }
 
-    auto memory = owner.allocator_.Allocate(total, alignof(ClassDefaultsState));
+    constexpr usize BlockAlign =
+        alignof(ClassDefaultsState) > SoftAlign ? alignof(ClassDefaultsState) : SoftAlign;
+    auto memory = owner.allocator_.Allocate(total, BlockAlign);
     if (!memory) {
         if (diagnostic != nullptr) {
             *diagnostic = local;
@@ -478,7 +486,22 @@ TypeLease::ResolveClassDefaults(ClassDefaultsBuilder builder, void* user,
     }
 
     auto* state = ::new (memory.Value()) ClassDefaultsState();
-    uint8* bytes = static_cast<uint8*>(memory.Value()) + sizeof(ClassDefaultsState);
+    auto* soft = reinterpret_cast<ClassDefaultsSoftReference*>(static_cast<uint8*>(memory.Value()) +
+                                                               softOffset);
+    for (usize index = 0; index < draft.editorSoftReferences.Size(); ++index) {
+        ::new (soft + index) ClassDefaultsSoftReference(draft.editorSoftReferences[index]);
+    }
+
+    ClassDefaultsSoftReference* cookedSoft = soft + draft.editorSoftReferences.Size();
+    for (usize index = 0; index < draft.cookedSoftReferences.Size(); ++index) {
+        ::new (cookedSoft + index) ClassDefaultsSoftReference(draft.cookedSoftReferences[index]);
+    }
+
+    state->defaults.editorSoft_ =
+        Span<const ClassDefaultsSoftReference>(soft, draft.editorSoftReferences.Size());
+    state->defaults.cookedSoft_ =
+        Span<const ClassDefaultsSoftReference>(cookedSoft, draft.cookedSoftReferences.Size());
+    uint8* bytes = static_cast<uint8*>(memory.Value()) + softOffset + softBytes;
     platform::MemoryCopy(bytes, draft.editorRecord.Data(), draft.editorRecord.Size());
     platform::MemoryCopy(bytes + draft.editorRecord.Size(), draft.cookedRecord.Data(),
                          draft.cookedRecord.Size());
