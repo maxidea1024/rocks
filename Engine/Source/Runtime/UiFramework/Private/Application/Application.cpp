@@ -665,6 +665,13 @@ Result<void> Application::BuildPressPath(const SharedPtr<Element>& hit,
             next = grandparent             ? grandparent->FindChild(parent)
                    : parent == root_.Get() ? root_
                                            : SharedPtr<Element>{};
+            if (!next && grandparent) {
+                // 부모 목록에 없는 자식은 트리 계약 위반이다 — 경로를 거기서 자르고 원인을 남긴다.
+                Log::Warning(LogUiApplication,
+                             "The press path stopped at {Type}: its parent does not list it",
+                             StringView(parent->GetType().name));
+                break;
+            }
         }
 
         if (!next) {
