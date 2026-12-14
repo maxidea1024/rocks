@@ -235,6 +235,8 @@ constexpr uint64 ActionsEngineProbeId = 2981;
 constexpr uint64 ActionsPendingFolderId = 2982;
 // 끌어 놓기 시험의 /Engine 패키지 id다.
 constexpr uint64 ActionsCopyProbeId = 2983;
+// 폴더 복사 시험의 저장하지 않은 새 패키지 id다.
+constexpr uint64 ActionsCopyFreshId = 2984;
 
 // 디스크 디렉터리가 있는지다.
 bool FolderOnDisk(StringView path) noexcept {
@@ -843,9 +845,11 @@ TEST(AssetBrowserActions_CanMoveCopyItem) {
 }
 
 // Copy Here 흐름이다(36장 36.3절 21): 여러 에셋은 기록 하나·사본 경로를 고르고 원본은 남는다,
-// 지금 폴더로는 고유 이름, `/Engine` 원본도 된다, 폴더는 빈 하위 폴더까지 같은 구조로 복사한다,
-// undo는 사본 에셋을 지운다(폴더는 남는다 — 36.6절 23), 폴더의 자기 아래·제 부모·`/Game` 밖
-// 대상은 실패 알림이고, 중간 실패에서 멈춘다.
+// 지금 폴더로는 고유 이름, `/Engine` 원본도 된다, 폴더는 빈 하위 폴더·저장 안 한 새 패키지까지
+// 같은 구조로 복사한다, 이미 있는 대상 폴더(대소문자만 다름)는 그 철자로 합치고 겹치면 고유
+// 이름이다, `/Engine` 폴더도 `/Game`으로 복사된다, undo는 사본 에셋을 지운다(폴더는 남는다 —
+// 36.6절 23), 폴더의 자기 아래·제 부모·`/Game` 밖 대상은 실패 알림이고, 중간 실패에서 멈춘다(폴더
+// 복사 중이면 뿌리는 고르고 실패한 에셋 경로를 알린다).
 TEST(AssetBrowserActions_CopyTo) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -898,6 +902,35 @@ TEST(AssetBrowserActions_CopyTo) {
     REQUIRE(model.Rebuild(scene.session, nullptr));
     CHECK(model.FindFolderByPath("/Game/Shelf/Kit/Empty") != editor::AssetBrowserNoFolder);
 
+    // 저장하지 않은 새 패키지(색인에 없다)도 폴더와 함께 메모리 상태로 복사된다.
+    auto fresh = ParseLogicalPath(env.allocator, "/Game/Kit/Fresh");
+    REQUIRE(fresh);
+    REQUIRE(scene.session.Packages().Create(fresh.Value(), GeneratedType<EditableAsset>::Id(),
+                                            FixedId(ActionsCopyFreshId)));
+    REQUIRE(scene.session.AddFolder("/Game/Crate"));
+    REQUIRE(fixture.actions.CopyTo(kit, "/Game/Crate", fixture.done.Callback()));
+    CHECK(fixture.done.Selected(0, "/Game/Crate/Kit") &&
+          scene.Entry("/Game/Crate/Kit/Fresh") != nullptr &&
+          scene.Entry("/Game/Crate/Kit/Deep/Leaf") != nullptr &&
+          scene.session.Packages().Find(FixedId(ActionsCopyFreshId)) != nullptr);
+
+    // 이미 있는 대상 폴더는 그 철자로 합친다(대소문자만 다른 폴더가 둘로 갈리지 않는다). 다시
+    // 복사하면 겹치는 에셋은 고유 이름이다.
+    REQUIRE(scene.session.AddFolder("/Game/Bin/kit"));
+    REQUIRE(fixture.actions.CopyTo(kit, "/Game/Bin", fixture.done.Callback()));
+    CHECK(fixture.done.Selected(0, "/Game/Bin/kit"));
+    const AssetIndexEntry* merged = scene.Entry("/Game/Bin/kit/Deep/Leaf");
+    CHECK(merged != nullptr && merged->path.View() == "/Game/Bin/kit/Deep/Leaf");
+    REQUIRE(fixture.actions.CopyTo(kit, "/Game/Bin", fixture.done.Callback()));
+    const AssetIndexEntry* again = scene.Entry("/Game/Bin/kit/Deep/Leaf1");
+    CHECK(again != nullptr && again->path.View() == "/Game/Bin/kit/Deep/Leaf1");
+
+    // `/Engine` 폴더도 `/Game` 안으로 복사된다.
+    const StringView rocks[] = {"/Engine/Rocks"};
+    REQUIRE(fixture.actions.CopyTo(rocks, "/Game/Shelf", fixture.done.Callback()));
+    CHECK(fixture.done.Selected(0, "/Game/Shelf/Rocks") &&
+          scene.Entry("/Game/Shelf/Rocks/Probe") != nullptr);
+
     // 폴더의 제 부모·자기 아래·`/Game` 밖 대상은 실패 알림이고 아무것도 바뀌지 않는다.
     const usize failures = fixture.prompter.failures.Size();
     const usize undoCount = history.UndoCount();
@@ -921,10 +954,22 @@ TEST(AssetBrowserActions_CopyTo) {
           scene.Entry("/Game/Shelf/Derived") == nullptr);
     REQUIRE(history.UndoCount() == undoCount + 1 && history.PeekUndo()->steps.Size() == 1);
     CHECK(fixture.prompter.failurePaths.Last().View() == "/Game/Missing");
+
+    // 폴더 복사 중 에셋이 실패하면(파일이 사라진 색인 항목) 뿌리는 이미 골랐고 실패한 에셋 경로를
+    // 알린다(앞 사본의 경로가 아니다).
+    REQUIRE(scene.session.Move("/Game/Hero", "/Game/Broken/Hero", report));
+    REQUIRE(scene.session.Move("/Game/Derived", "/Game/Broken/A/Derived", report));
+    const String lost = scene.ContentPath("Broken/Hero.rasset");
+    REQUIRE(platform::PhysicalFileSystem().Delete(lost.Data(), lost.ByteCount()));
+    const StringView broken[] = {"/Game/Broken"};
+    REQUIRE(fixture.actions.CopyTo(broken, "/Game/Shelf", fixture.done.Callback()));
+    CHECK(fixture.done.changed && fixture.done.Selected(0, "/Game/Shelf/Broken"));
+    CHECK(fixture.prompter.failurePaths.Last().View() == "/Game/Broken/Hero");
     CHECK(!fixture.actions.IsBusy());
 }
 
-// 끌기 장식 판정이다(36장 36.3절 21 — UE ValidateGenericDragEvent 문구).
+// 끌기 장식 판정이다(36장 36.3절 21 — UE ValidateGenericDragEvent 문구). 메뉴 행을 고를 때의
+// 다시 거르기(Filter)도 본다.
 TEST(AssetBrowserDropMenu_Verdict) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -987,6 +1032,21 @@ TEST(AssetBrowserDropMenu_Verdict) {
     CHECK(!verdict.accepted && ShowsAs(verdict.hint, "Cannot move or copy to this folder"));
     verdict = AssetBrowserDropVerdict::Judge(model, base, editor::AssetBrowserNoFolder);
     CHECK(!verdict.accepted);
+
+    // 고를 때 다시 거르기: 섞어 끈 항목 가운데 고른 동작이 안 되는 것은 skipped다(차례 그대로).
+    const StringView dragged[] = {"/Game/Base", "/Engine/Rocks/Probe", "/Game/Missing"};
+    Array<StringView> allowed(env.allocator);
+    Array<StringView> skipped(env.allocator);
+    REQUIRE(AssetBrowserDropVerdict::Filter(model, dragged, props, false, allowed, skipped));
+    CHECK(allowed.Size() == 1 && allowed[0] == "/Game/Base" && skipped.Size() == 2 &&
+          skipped[0] == "/Engine/Rocks/Probe" && skipped[1] == "/Game/Missing");
+    REQUIRE(AssetBrowserDropVerdict::Filter(model, dragged, props, true, allowed, skipped));
+    CHECK(allowed.Size() == 2 && allowed[1] == "/Engine/Rocks/Probe" && skipped.Size() == 1 &&
+          skipped[0] == "/Game/Missing");
+    // 모르는 대상이면 모두 건너뛴다.
+    REQUIRE(AssetBrowserDropVerdict::Filter(model, dragged, editor::AssetBrowserNoFolder, true,
+                                            allowed, skipped));
+    CHECK(allowed.IsEmpty() && skipped.Size() == 3);
 }
 
 TEST(AssetBrowserActions_ImportHistory) {

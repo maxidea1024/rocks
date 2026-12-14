@@ -1,5 +1,6 @@
 #include "AssetBrowserDropVerdict.h"
 
+#include "../AssetBrowserPathLeaf.h"
 #include "../Model/AssetBrowserModel.h"
 #include "AssetBrowserActions.h"
 
@@ -26,16 +27,6 @@ constexpr TextLiteral DropIgnoredText =
     Loc("AssetBrowser.Drop.Ignored",
         "{Message}\n\n{Count, plural, one {# item} other {# items}} will be ignored as they "
         "cannot be moved or copied");
-
-// 논리 경로의 마지막 구성 요소다.
-StringView DropItemName(StringView path) noexcept {
-    usize at = path.ByteCount();
-    while (at > 0 && path.Data()[at - 1] != '/') {
-        --at;
-    }
-
-    return path.SliceBytes(at, path.ByteCount() - at);
-}
 
 } // namespace
 
@@ -71,7 +62,7 @@ AssetBrowserDropVerdict AssetBrowserDropVerdict::Judge(const AssetBrowserModel& 
     const Text action = Text(verdict.move && verdict.copy ? DropMoveOrCopyText
                              : verdict.copy               ? DropCopyText
                                                           : DropMoveText);
-    const Text name = Text::FromValue(DropItemName(paths[0]));
+    const Text name = Text::FromValue(AssetBrowserPathLeaf(paths[0]));
     Text message =
         verdict.valid > 1
             ? Text::Format(DropManyText, {{"Action", action},
@@ -87,6 +78,25 @@ AssetBrowserDropVerdict AssetBrowserDropVerdict::Judge(const AssetBrowserModel& 
     }
 
     return verdict;
+}
+
+Result<void> AssetBrowserDropVerdict::Filter(const AssetBrowserModel& model,
+                                             Span<const StringView> paths, uint32 targetFolder,
+                                             bool copy, Array<StringView>& allowed,
+                                             Array<StringView>& skipped) noexcept {
+    allowed.Clear();
+    skipped.Clear();
+    const bool known = model.Folder(targetFolder) != nullptr;
+    for (const StringView path : paths) {
+        const bool ok =
+            known && (copy ? AssetBrowserActions::CanCopyItem(model, path, targetFolder)
+                           : AssetBrowserActions::CanMoveItem(model, path, targetFolder));
+        if (auto pushed = ok ? allowed.TryPushBack(path) : skipped.TryPushBack(path); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks::editor

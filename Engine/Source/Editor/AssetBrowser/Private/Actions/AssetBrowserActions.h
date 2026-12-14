@@ -132,9 +132,10 @@ public:
                         DoneCallback&& onDone) noexcept;
     // paths(에셋·폴더 논리 경로)를 targetFolder(`/Game` 아래 논리 폴더) 안으로 하나씩 복사한다
     // (36장 36.3절 21 — 끌어 놓기 Copy Here, UE BulkCopyItems): 에셋은 세션 Copy(원래 이름부터 첫
-    // 빈 이름, 새 id), 폴더는 `<대상>/<이름>` 아래 하위 폴더를 빈 것까지 만들고(있으면 그대로 —
-    // 기록 없음) 에셋마다 같은 상대 디렉터리로 Copy한다. 참조는 고치지 않는다. 묶음 하나이고
-    // 실패하면 멈춘다(앞의 사본은 남고 기록에 있다). 결과 select는 사본 에셋·복사한 폴더 뿌리다.
+    // 빈 이름, 새 id), 폴더는 `<대상>/<이름>` 아래 하위 폴더를 빈 것까지 만들고(있으면 그 기록
+    // 철자 그대로 — 기록 없음) 에셋(색인 에셋과 그 아래 저장 안 한 새 패키지)마다 같은 상대
+    // 디렉터리로 Copy한다. 참조는 고치지 않는다. 묶음 하나이고 실패하면 멈춘다(앞의 사본은 남고
+    // 기록에 있다). 결과 select는 사본 에셋·복사한 폴더 뿌리다(뿌리는 정하자마자 — 중간 실패에도).
     //
     // 사용 예(끌어 놓기 메뉴):
     //   StringView paths[] = {"/Engine/Rocks/Granite", "/Game/Props"};
@@ -212,8 +213,8 @@ private:
     Result<void> CopyItem(StringView path, StringView targetFolder, String& failed) noexcept;
     Result<void> CopyFolder(const LogicalPath& source, StringView targetFolder,
                             String& failed) noexcept;
-    // path(논리 폴더)의 색인 폴더 기록이 있는지다.
-    Result<bool> HasFolderRecord(StringView path) noexcept;
+    // path(논리 폴더)의 색인 폴더 기록(비교 키)이 있는지다. 있으면 spelled에 기록 철자를 둔다.
+    Result<bool> FindFolderRecord(StringView path, String& spelled) noexcept;
     Result<void> CollectReplaySelect(bool undo) noexcept;
     void RunReplay() noexcept;
 

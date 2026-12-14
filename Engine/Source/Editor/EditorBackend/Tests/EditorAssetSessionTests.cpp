@@ -64,6 +64,8 @@ constexpr uint64 CopyRockId = 2976;
 constexpr uint64 CopyStoreRockId = 2977;
 constexpr uint64 CopyEngineId = 2978;
 constexpr uint64 CopyDirtyId = 2979;
+// 복사 시험에서 dirty 원본에 넣는 저장하지 않은 편집 값이다.
+constexpr int32 CopyEditedLevel = 37;
 
 template <class T>
 ErrorCode ErrorOf(const Result<T>& result) noexcept {
@@ -129,6 +131,27 @@ bool TouchFile(StringView path) noexcept {
 
 bool RemoveFile(StringView path) noexcept {
     return static_cast<bool>(platform::PhysicalFileSystem().Delete(path.Data(), path.ByteCount()));
+}
+
+// 열린 패키지 id의 대표 EditableAsset이다(없으면 null — 다음 Open까지 쓴다).
+EditableAsset* OpenEditable(EditorPackageSet& set, AssetId id) noexcept {
+    const EditorPackageInfo* info = set.Find(id);
+    if (info == nullptr) {
+        return nullptr;
+    }
+
+    auto child = set.Registry().FindChild(set.Access(), info->package, StringView());
+    if (!child) {
+        return nullptr;
+    }
+
+    auto borrowed = set.Registry().Resolve<EditableAsset>(set.Access(), child.Value());
+    if (!borrowed) {
+        return nullptr;
+    }
+
+    auto value = borrowed.Value().Get();
+    return value ? value.Value() : nullptr;
 }
 
 // root + child.
@@ -534,12 +557,20 @@ TEST(EditorAssetSession_Copy) {
     CHECK(report.path.View() == "/Game/Kit/Granite" &&
           scene.Entry("/Game/Kit/Granite") != nullptr && scene.Entry("/Engine/Granite") != nullptr);
 
-    // 열린 dirty 원본은 열린 채 dirty다(사본은 그 메모리 상태 — Duplicate와 같다).
+    // 열린 dirty 원본은 열린 채 dirty이고, 사본은 그 메모리 상태다(저장하지 않은 편집 포함 —
+    // Duplicate와 같다).
     REQUIRE(set.Open(FixedId(CopyDirtyId)));
+    EditableAsset* edited = OpenEditable(set, FixedId(CopyDirtyId));
+    REQUIRE(edited != nullptr);
+    edited->level = CopyEditedLevel;
     REQUIRE(set.MarkDirty(FixedId(CopyDirtyId)));
     REQUIRE(session.Copy("/Game/Kit/Dirty", "/Game/Shelf", report));
     const EditorPackageInfo* dirty = set.Find(FixedId(CopyDirtyId));
     CHECK(report.path.View() == "/Game/Shelf/Dirty" && dirty != nullptr && dirty->dirty);
+    const AssetId dirtyCopy = report.id;
+    REQUIRE(!dirtyCopy.IsNull() && set.Open(dirtyCopy));
+    const EditableAsset* copiedValue = OpenEditable(set, dirtyCopy);
+    CHECK(copiedValue != nullptr && copiedValue->level == CopyEditedLevel);
 
     // 경로 규칙: 대상 디렉터리, 없는 원본.
     CHECK(ErrorOf(session.Copy("/Game/Kit/Rock", "Kit", report)) == ErrorCode::InvalidArgument &&

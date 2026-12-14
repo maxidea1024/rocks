@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Result.h>
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Text/StringView.h>
 #include <Localization/Text.h>
@@ -41,6 +43,20 @@ struct AssetBrowserDropVerdict {
     static AssetBrowserDropVerdict Judge(const AssetBrowserModel& model,
                                          Span<const StringView> paths,
                                          uint32 targetFolder) noexcept;
+
+    // 메뉴 행을 고를 때의 다시 판정이다(36.3절 21 실행 — 메뉴를 연 뒤 바뀐 것, 또는 섞어 끈
+    // 항목 가운데 고른 동작이 안 되는 것): paths를 차례대로 copy(Copy Here — CanCopyItem)·아니면
+    // Move Here(CanMoveItem)로 targetFolder에 할 수 있으면 allowed에, 아니면 skipped에 둔다(둘 다
+    // 먼저 비운다, 원소는 paths를 가리킨다). 모르는 대상이면 모두 skipped다.
+    //
+    // 사용 예:
+    //   (void)AssetBrowserDropVerdict::Filter(model, paths, folder, true, allowed, skipped);
+    //   for (StringView path : skipped) { /* Warning·실패 알림 */ }
+    //
+    // 오류: 할당 실패(그때까지 둔 것은 남는다).
+    static Result<void> Filter(const AssetBrowserModel& model, Span<const StringView> paths,
+                               uint32 targetFolder, bool copy, Array<StringView>& allowed,
+                               Array<StringView>& skipped) noexcept;
 };
 
 } // namespace rocks::editor

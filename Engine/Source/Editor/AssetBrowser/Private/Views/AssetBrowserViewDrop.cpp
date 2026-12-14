@@ -4,6 +4,7 @@
 #include "../Actions/AssetBrowserActions.h"
 #include "../Actions/AssetBrowserDropVerdict.h"
 #include "../AssetBrowserLog.h"
+#include "../AssetBrowserPathLeaf.h"
 
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
@@ -11,8 +12,11 @@
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <Localization/Loc.h>
 #include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Menus/MenuHeading.h>
+#include <UiFramework/Menus/MenuRow.h>
 #include <UiFramework/Notifications/NotificationInfo.h>
 #include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Text/TextLabel.h>
 
 // Asset Browser 본체의 끌어 놓기 메뉴 부분이다(Docs/Design/RocksStrata 36장 STD189·36.3절 21 —
 // UE DragDropHandler::HandleDragDropOnItem): 폴더에 놓으면 그 자리에 Move Here·Copy Here 메뉴를
@@ -48,14 +52,59 @@ constexpr TextLiteral DropCannotCopyText =
 constexpr StringView DropMenuCaptureFileName = "AssetBrowserDropMenu.ppm";
 constexpr Vec2 DropMenuCaptureOffset{60.0f, 90.0f};
 
-// 논리 경로의 마지막 구성 요소다.
-StringView DropPathLeaf(StringView path) noexcept {
-    usize at = path.ByteCount();
-    while (at > 0 && path.Data()[at - 1] != '/') {
-        --at;
+constexpr TextLiteral DropTargetGoneText =
+    Loc("AssetBrowser.DropMenu.TargetGone", "Cannot move or copy to ''{Folder}''");
+// self-check가 기대하는 메뉴 글이다(그린 머리는 대문자 — 대소문자 무시 비교).
+constexpr StringView DropMenuSelfCheckHeading = "Move/Copy to Engine";
+constexpr StringView DropMenuSelfCheckMoveRow = "Move Here";
+
+// self-check가 본 메뉴 항목이다(행이면 글, 머리면 첫 글자 레이블 글).
+struct DropMenuSelfCheckItem {
+    StringView text;
+    bool heading = false;
+};
+
+// root 아래 첫 글자 레이블의 글이다(없으면 빈 글).
+StringView DropMenuSelfCheckFirstText(ui::Element* root) noexcept {
+    if (root == nullptr) {
+        return {};
     }
 
-    return path.SliceBytes(at, path.ByteCount() - at);
+    if (auto* label = ui::ElementCast<ui::TextLabel>(root); label != nullptr) {
+        return label->GetText();
+    }
+
+    for (usize i = 0; i < root->ChildCount(); ++i) {
+        if (const StringView text = DropMenuSelfCheckFirstText(root->ChildAt(i)); !text.IsEmpty()) {
+            return text;
+        }
+    }
+
+    return {};
+}
+
+// root 아래 메뉴 행·머리를 그린 차례(깊이 우선)로 모은다. 행 안으로는 들어가지 않는다.
+bool CollectDropMenuSelfCheckItems(ui::Element* root, Array<DropMenuSelfCheckItem>& out) noexcept {
+    if (root == nullptr) {
+        return true;
+    }
+
+    if (auto* row = ui::ElementCast<ui::MenuRow>(root); row != nullptr) {
+        return static_cast<bool>(out.TryPushBack({.text = row->LabelText()}));
+    }
+
+    if (auto* heading = ui::ElementCast<ui::MenuHeading>(root); heading != nullptr) {
+        return static_cast<bool>(
+            out.TryPushBack({.text = DropMenuSelfCheckFirstText(heading), .heading = true}));
+    }
+
+    for (usize i = 0; i < root->ChildCount(); ++i) {
+        if (!CollectDropMenuSelfCheckItems(root->ChildAt(i), out)) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 } // namespace
@@ -121,34 +170,51 @@ void AssetBrowserView::FillDropMenu(ui::MenuBuilder& menu) noexcept {
 void AssetBrowserView::RunDrop(bool copy) noexcept {
     RebuildIfStale();
     dropCopy_ = copy;
+    AssetBrowserView* self = this;
+    const auto notifyFailure = [self](Text&& text) noexcept {
+        if (self->notifications_ == nullptr) {
+            return;
+        }
+
+        ui::NotificationInfo info(self->allocator_);
+        info.text = Move(text);
+        info.defaultState = ui::NotificationCompletionState::Fail;
+        (void)self->notifications_->Add(Move(info));
+    };
+
+    // 대상이 그 사이 사라졌으면 한 번만 알린다(항목마다 되풀이하지 않는다).
     const uint32 folder = model_.FindFolderByPath(dropFolder_.View());
-    Array<StringView> paths(allocator_);
-    for (const String& path : dropPaths_) {
-        const bool allowed = folder != AssetBrowserNoFolder &&
-                             (copy ? AssetBrowserActions::CanCopyItem(model_, path.View(), folder)
-                                   : AssetBrowserActions::CanMoveItem(model_, path.View(), folder));
-        if (allowed) {
-            if (!paths.TryPushBack(path.View())) {
-                Log::Warning(LogAssetBrowser,
-                             "The Asset Browser could not start the drop (out of memory)");
-                return;
-            }
-
-            continue;
-        }
-
-        // 안 되는 항목은 건너뛰고 알린다(UE ShowErrorNotifcation — 메뉴를 연 뒤 바뀐 것).
-        Log::Warning(LogAssetBrowser, "The Asset Browser cannot {Action} '{Path}' to '{Folder}'",
-                     copy ? StringView("copy") : StringView("move"), path.View(),
+    if (folder == AssetBrowserNoFolder) {
+        Log::Warning(LogAssetBrowser,
+                     "The drop target folder '{Path}' is no longer in the Asset "
+                     "Browser; nothing was moved or copied",
                      dropFolder_.View());
-        if (notifications_ != nullptr) {
-            ui::NotificationInfo info(allocator_);
-            info.text = Text::Format(copy ? DropCannotCopyText : DropCannotMoveText,
-                                     {{"Name", Text::FromValue(DropPathLeaf(path.View()))},
-                                      {"Folder", DropFolderText()}});
-            info.defaultState = ui::NotificationCompletionState::Fail;
-            (void)notifications_->Add(Move(info));
-        }
+        notifyFailure(Text::Format(DropTargetGoneText, {{"Folder", DropFolderText()}}));
+        return;
+    }
+
+    Array<StringView> sources(allocator_);
+    Array<StringView> paths(allocator_);
+    Array<StringView> skipped(allocator_);
+    bool listed = static_cast<bool>(sources.TryReserve(dropPaths_.Size()));
+    for (usize at = 0; listed && at < dropPaths_.Size(); ++at) {
+        listed = static_cast<bool>(sources.TryPushBack(dropPaths_[at].View()));
+    }
+
+    if (!listed ||
+        !AssetBrowserDropVerdict::Filter(model_, sources.View(), folder, copy, paths, skipped)) {
+        Log::Warning(LogAssetBrowser, "The Asset Browser could not start the drop (out of memory)");
+        return;
+    }
+
+    // 안 되는 항목은 건너뛰고 알린다(UE ShowErrorNotifcation — 섞어 끈 항목 가운데 고른 동작이 안
+    // 되는 것, 또는 메뉴를 연 뒤 바뀐 것).
+    for (const StringView path : skipped) {
+        Log::Warning(LogAssetBrowser, "The Asset Browser cannot {Action} '{Path}' to '{Folder}'",
+                     copy ? StringView("copy") : StringView("move"), path, dropFolder_.View());
+        notifyFailure(Text::Format(
+            copy ? DropCannotCopyText : DropCannotMoveText,
+            {{"Name", Text::FromValue(AssetBrowserPathLeaf(path))}, {"Folder", DropFolderText()}}));
     }
 
     if (paths.IsEmpty() || !actions_) {
@@ -191,8 +257,9 @@ void AssetBrowserView::NotifyDrop(usize count) noexcept {
 
 Text AssetBrowserView::DropFolderText() const noexcept {
     const uint32 folder = model_.FindFolderByPath(dropFolder_.View());
-    return folder != AssetBrowserNoFolder ? FolderText(folder)
-                                          : Text::FromValue(DropPathLeaf(dropFolder_.View()));
+    return folder != AssetBrowserNoFolder
+               ? FolderText(folder)
+               : Text::FromValue(AssetBrowserPathLeaf(dropFolder_.View()));
 }
 
 bool AssetBrowserView::CheckDropMenu(const PanelSelfCheckContext& context) noexcept {
@@ -240,6 +307,27 @@ bool AssetBrowserView::CheckDropMenu(const PanelSelfCheckContext& context) noexc
                "the drop menu opens on the /Engine root")) {
         expect(dropMenu_ && dropFolder_.View() == EngineMount && dropPaths_.Size() == 1,
                "the drop menu keeps the dragged path and the target folder");
+        // 그린 항목: 머리 "Move/Copy to Engine"과 Move Here 한 행(Copy Here 없음).
+        Array<DropMenuSelfCheckItem> items(allocator_);
+        const bool collected = CollectDropMenuSelfCheckItems(contextMenu_->MenuContent(), items);
+        usize rows = 0;
+        bool heading = false;
+        bool moveRow = false;
+        for (const DropMenuSelfCheckItem& item : items) {
+            rows += item.heading ? 0 : 1;
+            heading = heading || (item.heading &&
+                                  EqualsIgnoringAsciiCase(item.text, DropMenuSelfCheckHeading));
+            moveRow = moveRow || (!item.heading && item.text == DropMenuSelfCheckMoveRow);
+        }
+
+        if (!expect(collected && heading && moveRow && rows == 1,
+                    "the drop menu shows the Move/Copy heading and only Move Here")) {
+            for (const DropMenuSelfCheckItem& item : items) {
+                Log::Info(LogAssetBrowser, "Drop menu item: '{Text}' (heading {Heading})",
+                          item.text, item.heading);
+            }
+        }
+
         if (context.capture.IsBound()) {
             expect(context.capture.Execute(DropMenuCaptureFileName),
                    "the Asset Browser drop menu is captured");
