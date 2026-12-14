@@ -227,6 +227,9 @@ constexpr bool IsTextPluralKeyword(StringView word) noexcept {
 //   bool OnCheckedValue(StringView name, TextPatternValueStyle style, usize offset);
 //   bool OnCheckedChoice(StringView name, TextPatternChoice kind, const TextPatternCase* cases,
 //                        usize count, usize offset); // cases는 이 호출 동안만 유효
+//   bool OnCheckedLiteral(StringView bytes, usize offset); // 글자 구간(모든 case — 따옴표 규칙을
+//                        // 푼 조각, offset은 조각 첫 byte의 문구 안 위치). false면 그 위치로
+//                        Stopped다.
 // 출력 모드는 문법을 먼저 검사한 pattern에만 쓴다(RenderTextPattern이 그렇게 한다).
 // 출력 함수가 false를 돌려주면 파서는 Stopped로 멈춘다(처리기가 자기 오류를 가진다). raw는 인자
 // 자리 원문({ 부터 } 까지 — 값이 없을 때 그대로 보이려고)이다. CaseCapacity는 선택 인자 하나가 담는
@@ -276,6 +279,12 @@ private:
         }
 
         if (!render_) {
+            if constexpr (requires { handler_.OnCheckedLiteral(Slice(begin, end), begin); }) {
+                if (!handler_.OnCheckedLiteral(Slice(begin, end), begin)) {
+                    return Fail(TextPatternError::Stopped, begin);
+                }
+            }
+
             for (usize index = begin; countChars_ && index < end; ++index) {
                 if ((static_cast<uint8>(data_[index]) & 0xC0u) != 0x80u) {
                     ++chars;

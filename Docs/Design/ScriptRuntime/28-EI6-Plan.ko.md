@@ -838,3 +838,40 @@
 - **c4d-D8 값 보고 로그:** 재생성이 있으면 적용 로그 뒤 한 줄로 값 보고(moved·converted·lost·held)를 낸다(인자 수 상한 때문에 적용 로그와 나눈다).
 - 문서 정정: 32.42절의 `hookDepth_` 1(실제는 Tick의 깊이), c4b-D4 `Capture` 오류.
 - 남은 빠진 시험(후속 — c5 시험 묶음): 엔진 배치 변경 재생성(성공·블록 있는 되살리기 — Sparks 클래스는 엔진 배치를 바꿀 소스 수단이 interface 구현 표뿐이라 c5의 component 구성 변경과 함께), VM 적용·재계획 실패 되살리기(공유 사슬 거부로 같은 경로를 시험한다 — 32.45절), Awake fault 격리, Spawn·Restore·Finish 실패의 Discard·`regenerationLost`, 부모 부착 유지, 종료 hook의 이벤트 구독, 편집 데이터 빌드 아님 문구, c4a golden의 오류 경우(붙지 않은 instance, 실행 중 save·restore).
+
+### 32.47 EI6c5 상세 — 소유 component와 Actor graph 재생성(개정 281)
+
+2026-12-15 코드·UE 확인:
+
+- 판정(`ScriptReloadClasses.cpp` judge)은 instance가 있는 클래스가 소유 component를 가지면(옛·새 어느 쪽이든) 무엇이 바뀌었든 Unsupported다. 소유 component 구성(SubobjectGuid·타입·부착·flags)은 엔진 subobject 표라서 `TypeLease::HasSameObjectLayout`(수·`SameSubobject`)이 배치 변경으로 본다 — 등록 뒤 배치 검사가 이미 재생성 집합으로 보낼 수 있다.
+- 재생성 처리기(`ScriptWorldRegeneration::Capture`)는 World Actor만 받는다. Sparks component instance가 집합에 들면(그 클래스의 기반 변경) Unsupported다.
+- 선언 subobject는 Outer = 소유 객체, 출처 `ObjectOrigin::ClassSubobject`이고, 새 Actor 생성(`ConstructionContext::CreateDeclaredSubobjects`)이 새 revision 표대로 새로 만든다. 살아 있는 객체의 선언 subobject를 SubobjectGuid로 읽는 공개 API는 없다(`ConstructionContext::DeclaredSubobject`는 공개 전 객체만, `ObjectRegistry::ClearSubobjectField`는 쓰기).
+- Sparks component 클래스는 자기 소유 component를 선언할 수 없다("must not declare owned components of its own"). 엔진 component는 C++ 선언 subobject를 가질 수 있다.
+- UE 5.8: `ReplaceActorHelper`(`KismetReinstanceUtilities.cpp` 2600행대)는 옛 Actor의 생성 component를 버리고(`DestroyConstructedComponents`) `UEngine::CopyPropertiesForUnrelatedObjects`(`UnrealEngine.cpp` 18589행)로 옮긴다. 그 함수는 옛 객체 아래 subobject를 중첩까지 모아(`GetObjectsWithOuter` — `IncludeNestedObjects`) **옛 Outer 기준 경로 이름**(`GetPathName(OldObject)`)으로 새 subobject와 짝 짓고 값을 복사하며, 짝을 교체 표(`OptionalReplacementMappings`)에 넣어 참조를 새 subobject로 돌린다.
+
+결정:
+
+- **c5-D1 판정:** 소유 component 일괄 거부를 없앤다. 구성이 같으면 instance 제자리 R2다(생성 인자 변경은 새 객체부터 — SL 필드 초기값 규칙과 같다). 구성이 바뀌면 배치 변경이라 기존 배치 경로로 재생성 집합이다(받을 조건은 c4-D1과 같다).
+- **c5-D2 Actor graph 단위:** 재생성 집합에 넣는 instance가 선언 subobject(출처 ClassSubobject)면 Outer 사슬을 출처가 ClassSubobject가 아닌 첫 객체(뿌리)까지 올라가 뿌리를 대신 넣는다. 뿌리 클래스가 바뀌지 않았어도 지금 revision으로 새로 만든다(UE도 Actor를 통째로 다시 만든다). 뿌리가 이 runtime의 Sparks instance가 아니면 Unsupported("… is owned by an object that is not a Sparks object of this runtime"). 실행 중 더한 component(출처가 ClassSubobject가 아님)는 c5c 전까지 처리기 `Capture`가 Unsupported이고 문구에 c5c를 적는다.
+- **c5-D3 부분 목록:** 뿌리를 집합에 넣을 때 그 선언 subobject를 펼친 표 순서로 읽어 부분(part) 목록(부모 부분 번호 — 뿌리면 없음, SubobjectGuid, 타입, 옛 handle)을 만들고 엔진 component의 중첩 선언 subobject도 너비 우선으로 더한다. 이 runtime의 Sparks instance인 부분은 instance 표지(`regenerating`)를 켠다 — 시작 전 생존 수 비교·이벤트 블록 옮기기가 뿌리와 같이 본다. 목록은 집합에 넣을 때(시작 전) 만든다.
+- **c5-D4 값과 짝:** 시작(`BeginRegeneration`)은 Sparks 부분의 VM 값을 뿌리와 함께 보관하고 종료 뒤 뗀다. 끝(`FinishRegeneration`)은 새 뿌리를 만든 뒤 새 선언 subobject를 같은 순서로 읽어 (짝 지은 부모, SubobjectGuid, 같은 타입)으로 새 부분과 짝 짓는다(UE는 경로 이름 — Rocks는 이름을 바꿔도 남는 SubobjectGuid). 같은 Guid라도 타입이 바뀌면 짝이 아니다(참조 칸의 기대 타입을 깨지 않게). 짝이 있고 둘 다 Sparks instance면 뿌리와 같은 규칙(캡처하지 않은 클래스는 `$init` 먼저, `initialized`, 값 되쓰기)이다. 짝이 없는 옛 부분(삭제·타입 변경)은 보관 값을 놓고 버린 부분으로 센다. 부분 값 되쓰기 실패는 그 부분 값만 잃는다(원인 로그 — 뿌리는 잃지 않는다).
+- **c5-D5 참조:** 짝 지은 부분 (옛, 새)을 묶음 쌍에 더한다: 처리기 `Restore` 쌍(다른 Actor component가 붙어 있던 옛 component → 새 component), 엔진 `ReplaceReferences`, VM `RemapObjects`(Sparks 부분), 캡처 초기값. 짝 없는 옛 부분을 가리키던 참조는 끝난 객체를 가리킨다(stale — UE도 같다).
+- **c5-D6 보고:** `ScriptReloadReport::regeneratedParts`(짝 지은 부분)·`regenerationDroppedParts`(버린 옛 부분)를 더하고 재생성 로그 줄에 붙인다.
+- **c5-D7 Core 읽기:** `ObjectRegistry::ReadDeclaredSubobjects(access, owner, Span<DeclaredSubobjectValue> out) → Result<usize>` — 펼친 subobject 표 순서의 (SubobjectGuid, 소유 필드 값 — null이면 null)을 out에 쓰고 수를 돌려준다. 표가 없는 타입은 0이다. 오류: owner handle 규칙(Resolve), 타입 조회, out이 표보다 작음(InvalidArgument). 바꾸지 않는다.
+- **c5-D8 나눔:**
+  - EI6c5a — c5-D1–D7: Core 읽기, 판정, graph 단위, 부분 값·짝·참조, 보고.
+  - EI6c5b — 엔진 반사 필드 복사(Actor와 짝 지은 component — UE `CopyPropertiesForUnrelatedObjects` 대응, 상세는 그 단계 스펙).
+  - EI6c5c — 실행 중 더한 component(c-D5 — 새 Actor로 다시 만들기·값·부착·쌍).
+  - EI6c5d — 다른 객체의 native handle(Actor `owner_`·`instigator_`, Component `owner_`) 옮기기.
+  - EI6c5e — 값 타입 revision과 종료(c4d-D6), 남은 시험 묶음(32.46절).
+- **시험(c5a):** Core — 표 순서·Guid·null 필드, 표 없는 타입 0, out 모자람, 끝난 owner. ScriptWorld(`ScriptWorldComponentRegenerationTests.cpp`) — 소유 component가 있는 Actor의 필드 추가는 제자리(재생성 0, 같은 handle), 소유 component 추가는 재생성(옛 component 짝·Sparks 값 이동·다른 Actor 참조가 새 component로·새 component 기본값·보고), 소유 component 삭제는 버린 부분 1, Sparks component 클래스 기반 변경은 소유 Actor 재생성(Actor 클래스 그대로·component 값 이동).
+
+### 32.48 EI6c4e — EI6c4c·c4d 리뷰 반영(개정 282)
+
+리뷰(2026-12-15, 리뷰어 하나 — 0af7ba5f3·8fb1cb052) 반영이다. must는 없었다. 결정은 권장안으로 확정했다.
+
+- **c4e-D1 `$init` fault:** 재생성 끝의 `RunInit`이 fault로 끝나도(Result 성공·결과 Faulted) 그 객체를 잃는다(Discard·`regenerationLost` — 보통 생성의 `Initialize` fault가 생성 실패인 것과 같다). 잃은 객체 로그는 "… raised a script fault"다. c4d-D3 문구의 "실패"는 fault를 포함한다.
+- **c4e-D2 넘긴 기록의 runtime:** `KeepRetired`가 넘기는 옛 기록은 떠난 runtime을 가리키지 않는다 — 클래스 기록의 `runtime`(null)·`captured`(거짓), 필드 기록·struct 상자 멤버의 `runtime`(null)·`keyPath`·`keyName`(빈 글자 — runtime key 저장소), 이벤트 기록의 key(빈 글자)다. 고아 넘기기(32.22절)와 같은 규칙이고, 그 기록을 쓰는 연산은 공유 번호로 살아 있는 runtime의 기록을 찾는다(c4c-D5 보충).
+- **c4e-D3 `ReleaseKept` 되풀이:** 클래스 기록을 놓으면 그 필드의 struct lease가 풀려 struct revision이 회수될 수 있으므로 놓은 것이 없을 때까지 되풀이한다.
+- **c4e-D4 종료 동안 새로 더한 클래스:** 이번 reload가 새로 더한 클래스(옛 기록이 없다)는 종료 앞에 등록되므로 그 새 기록도 `frozen`에 넣는다(엔진 관찰자가 TypeId로 만들면 lease가 거부 되돌리기의 등록 해제를 Busy로 막는다).
+- 남은 빠진 시험(c5e 묶음에 더한다): `RunInit` fault(예산 주입), 넘긴 struct·enum 기록 회수(다른 World가 옛 struct revision 값을 쥔 채 lead가 먼저 떠남), c4c-D6 앞에서부터 해제의 struct·enum 단계(담는 struct와 멤버 struct가 한 모듈).

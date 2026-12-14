@@ -16,9 +16,18 @@ namespace {
 
 constexpr LogCategory LogScriptRegenerate{"ScriptRuntime"};
 
-// 객체 하나를 잃었다는 원인 로그다(옛 객체 번호 — Entity는 World 처리기가 안다).
+// 객체 하나를 잃었다는 원인 로그다(옛 객체 번호 — Entity는 World 처리기가 안다). error가 None이면
+// 그 단계의 스크립트 fault다.
 void RegenerateLogLost(const detail::ScriptClassRecord* record, ObjectHandle old, const char* step,
                        ErrorCode error) noexcept {
+    if (error == ErrorCode::None) {
+        Log::Error(LogScriptRegenerate,
+                   "A Sparks object of class {Class} (object #{Object}) was lost while it was "
+                   "regenerated: {Step} raised a script fault",
+                   record != nullptr ? record->name.View() : StringView("?"), old.slot, step);
+        return;
+    }
+
     Log::Error(LogScriptRegenerate,
                "A Sparks object of class {Class} (object #{Object}) was lost while it was "
                "regenerated: {Step} failed ({Error})",
@@ -156,9 +165,13 @@ void ScriptRuntime::FinishRegeneration(detail::ScriptRegeneration& work,
         // Awake의 Initialize는 다시 돌리지 않는다(32.46절 c4d-D3).
         InstanceState* const state = instances_.Find(encoded.Value());
         if (state != nullptr && !state->record->captured) {
-            if (auto ran = session_.RunInit(instance); !ran) {
+            // fault도 그 객체를 잃는다(보통 생성의 Initialize fault가 생성 실패인 것과 같다 —
+            // 32.48절 c4e-D1).
+            auto ran = session_.RunInit(instance);
+            if (!ran || ran.Value().outcome == sparks::VmOutcome::Faulted) {
                 session_.ReleaseSavedValues(item.saved);
-                lose(item, "running the field initializers", ran.Error(), true);
+                lose(item, "running the field initializers", ran ? ErrorCode::None : ran.Error(),
+                     true);
                 continue;
             }
         }
