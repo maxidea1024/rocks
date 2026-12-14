@@ -536,10 +536,11 @@ Result<void> SwapTarget(ObjectRegistry& registry, const ObjectAccessContext& acc
     return Result<void>::Success();
 }
 
-// 교환된 대상의 필드마다 Apply(CN-D13)를 부르고 필드 통지를 예약한다(열린 통지 묶음이면 묶음이 닫힐
-// 때 — 모든 교환 뒤에 부른다, CN-D28). 교환 뒤라 객체 조회 실패는 계약 밖이다 — 원인을 남긴다.
+// 교환된 대상의 필드마다 Apply(CN-D13)를 부르고 notify면 필드 통지를 예약한다(열린 통지 묶음이면
+// 묶음이 닫힐 때 — 모든 교환 뒤에 부른다, CN-D28). 교환 뒤라 객체 조회 실패는 계약 밖이다 — 원인을
+// 남긴다.
 void ApplyFields(ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
-                 Span<const Guid> fields) noexcept {
+                 Span<const Guid> fields, bool notify = true) noexcept {
     if (fields.IsEmpty()) {
         return;
     }
@@ -569,6 +570,10 @@ void ApplyFields(ObjectRegistry& registry, const ObjectAccessContext& access, Ob
     if (failed != ErrorCode::None) {
         Log::Error(LogObjectEdit, "Restored fields could not run Apply: {Error}",
                    StringView(ErrorCodeName(failed)));
+    }
+
+    if (!notify) {
+        return;
     }
 
     for (const Guid& field : fields) {
@@ -1223,6 +1228,17 @@ UndoTargetWidth CheckUndoTargets(Span<const UndoTarget> targets) noexcept {
     return width;
 }
 
+// 두 필드가 같은 FieldId·같은 모양(종류·값·원소·키 형식·원소 상한)인지다(AssignDetachedValues의
+// 다시 묶기).
+bool AssignSameFieldShape(const FieldSchema& left, const FieldSchema& right) noexcept {
+    const auto same = [](const ValueType& a, const ValueType& b) noexcept {
+        return a.kind == b.kind && a.type == b.type;
+    };
+    return left.id == right.id && left.kind == right.kind && same(left.value, right.value) &&
+           same(left.element, right.element) && same(left.key, right.key) &&
+           left.maxElements == right.maxElements;
+}
+
 // 같은 객체가 두 대상이면 참이다(objects를 제자리 정렬 — O(n log n), 호출자가 대상 순서로 다시
 // 채운다).
 bool HasDuplicateObjects(Span<ObjectHandle> objects) noexcept {
@@ -1361,6 +1377,76 @@ Result<EditOutcome> ApplyUndo(ObjectRegistry& registry, const ObjectAccessContex
     }
 
     return Result<EditOutcome>::Success(outcome);
+}
+
+Result<void> AssignDetachedValues(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                  const UndoTarget& target) noexcept {
+    const UndoTargetWidth width = CheckUndoTargets(Span<const UndoTarget>(&target, 1));
+    if (!width.valid) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const DetachedValue* box : target.values) {
+        if (box == nullptr || box->IsEmpty()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    if (auto entered = registry.CheckEditEntry(access); !entered) {
+        return entered;
+    }
+
+    // 적용 중인 undo가 같은 객체를 교환하는 중일 수 있다(상자 교환이 섞인다).
+    if (registry.IsApplyingUndo()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    Allocator& allocator = registry.ObjectAllocator();
+    PreparedSlots prepared(allocator);
+    detail::UndoReferencePlan plan(allocator);
+    if (auto reserved = prepared.Reserve(width.values); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = plan.Reserve(width.references); !reserved) {
+        return reserved;
+    }
+
+    // 다른 타입에서 잡은 상자는 대상 타입의 같은 모양 필드에 다시 묶는다(lease는 교환까지 산다).
+    auto lease = registry.AcquireType(access, target.object);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    for (usize index = 0; index < target.fields.Size(); ++index) {
+        DetachedValue& box = *target.values[index];
+        const usize position = lease.Value().FieldIndex(target.fields[index]);
+        if (position == TypeLease::NoField) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        const FieldSchema& field = lease.Value().Schema().fields[position];
+        if (box.Field() == &field) {
+            continue;
+        }
+
+        if (!AssignSameFieldShape(*box.Field(), field)) {
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+
+        detail::PathRunner::RebindBox(box, field);
+    }
+
+    if (auto swapped = SwapTarget(registry, access, target.object, target.fields, target.values,
+                                  prepared.Fresh(target.fields.Size()), target.referenceFields,
+                                  target.references, &plan);
+        !swapped) {
+        return swapped;
+    }
+
+    ApplyFields(registry, access, target.object, target.fields, false);
+    ApplyFields(registry, access, target.object, target.referenceFields, false);
+    return Result<void>::Success();
 }
 
 } // namespace rocks

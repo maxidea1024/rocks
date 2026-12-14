@@ -398,13 +398,15 @@ void ScriptRuntime::FinishRegeneration(detail::ScriptRegeneration& work,
         CarryRegenerationParts(item, pairs, values, dropped);
     }
 
-    // 엔진 상태(owner·부착 등)를 되쓴다. 실패한 객체는 버리고 쌍에서 뺀다.
+    // 엔진 상태(엔진 필드·owner·부착 등)를 되쓴다. 실패한 객체는 버리고 쌍에서 뺀다.
+    ScriptRegenerationRestoreReport restoredFields;
     for (detail::ScriptRegenerationItem& item : work.items) {
         if (item.fresh.IsNull()) {
             continue;
         }
 
-        if (auto restored = regenerationHandler_->Restore(item.old, item.fresh, pairs.View());
+        if (auto restored =
+                regenerationHandler_->Restore(item.old, item.fresh, pairs.View(), restoredFields);
             !restored) {
             lose(item, "restoring its engine state", restored.Error(), true);
         }
@@ -436,7 +438,6 @@ void ScriptRuntime::FinishRegeneration(detail::ScriptRegeneration& work,
 
             static_cast<void>(pairs.TryPushBack(ScriptRegenerationPair{part.old, part.fresh}));
             remap(part.vm, part.fresh);
-            ++carried;
         }
     }
 
@@ -501,12 +502,19 @@ void ScriptRuntime::FinishRegeneration(detail::ScriptRegeneration& work,
             continue;
         }
 
+        // 끝내기 전에 짝 수를 센다(실패한 Finish가 새 객체와 그 부분을 정리하고 lose가 지운다).
+        uint32 parts = 0;
+        for (const detail::ScriptRegenerationPart& part : item.parts) {
+            parts += part.fresh.IsNull() ? 0 : 1;
+        }
+
         if (auto finished = regenerationHandler_->Finish(item.fresh); !finished) {
             lose(item, "finishing the new object", finished.Error(), false);
             continue;
         }
 
         ++made;
+        carried += parts;
     }
 
     regenerationHandler_->Reset();
@@ -518,6 +526,8 @@ void ScriptRuntime::FinishRegeneration(detail::ScriptRegeneration& work,
         report->regenerationValues = values;
         report->regeneratedParts = carried;
         report->regenerationDroppedParts = dropped;
+        report->regenerationFields = restoredFields.fields;
+        report->regenerationFieldsDropped = restoredFields.droppedFields;
         return;
     }
 

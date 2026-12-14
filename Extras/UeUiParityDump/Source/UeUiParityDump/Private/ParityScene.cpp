@@ -1,5 +1,6 @@
 #include "ParityScene.h"
 
+#include "Algo/Find.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Layout/ArrangedChildren.h"
 #include "Layout/FlowDirection.h"
@@ -763,23 +764,111 @@ TSharedPtr<SWidget> FParityScene::BuildProbe(const FString& Id, const TSharedPtr
 		return nullptr;
 	}
 
+	bool bFocusable = false;
+	bool bKeyNavigation = true;
+	const TSharedPtr<FJsonObject>* Navigation = nullptr;
+	if (!Props->TryGetBoolField(TEXT("focusable"), bFocusable) || !Props->TryGetBoolField(TEXT("keyNavigation"), bKeyNavigation)
+		|| !Props->TryGetObjectField(TEXT("navigation"), Navigation))
+	{
+		OutError = FString::Printf(TEXT("probe '%s' needs focusable, keyNavigation and navigation"), *Id);
+		return nullptr;
+	}
+
 	const TSharedPtr<SWidget> Child = BuildSingleChild(Id, Node, OutError);
 	if (!Child.IsValid())
 	{
 		return nullptr;
 	}
 
-	return SNew(SParityProbe)
+	const TSharedRef<SParityProbe> Probe = SNew(SParityProbe)
 		.Id(Id)
 		.Size(Size)
-		.Focusable(Props->GetBoolField(TEXT("focusable")))
+		.Focusable(bFocusable)
 		.Handles(Handles)
 		.PreviewHandles(PreviewHandles)
 		.Captures(Captures)
 		.Releases(Releases)
+		.KeyNavigation(bKeyNavigation)
 		[
 			Child.ToSharedRef()
 		];
+	if ((*Navigation)->Values.Num() != 0)
+	{
+		ProbeNavigations.Emplace(Probe, *Navigation);
+	}
+
+	return Probe;
+}
+
+bool FParityScene::ApplyNavigation(FString& OutError)
+{
+	// 생성기 NavigationDirections·NavigationRules와 같은 이름이다(47.3.5절).
+	static const TPair<const TCHAR*, EUINavigation> Directions[] = {
+		{TEXT("Left"), EUINavigation::Left},
+		{TEXT("Right"), EUINavigation::Right},
+		{TEXT("Up"), EUINavigation::Up},
+		{TEXT("Down"), EUINavigation::Down},
+		{TEXT("Next"), EUINavigation::Next},
+		{TEXT("Previous"), EUINavigation::Previous},
+	};
+	static const TPair<const TCHAR*, EUINavigationRule> Rules[] = {
+		{TEXT("Escape"), EUINavigationRule::Escape},
+		{TEXT("Stop"), EUINavigationRule::Stop},
+		{TEXT("Wrap"), EUINavigationRule::Wrap},
+		{TEXT("Explicit"), EUINavigationRule::Explicit},
+		{TEXT("Custom"), EUINavigationRule::Custom},
+		{TEXT("CustomBoundary"), EUINavigationRule::CustomBoundary},
+	};
+	for (const TPair<TSharedPtr<SParityProbe>, TSharedPtr<FJsonObject>>& Entry : ProbeNavigations)
+	{
+		for (const TPair<FString, TSharedPtr<FJsonValue>>& Value : Entry.Value->Values)
+		{
+			const TPair<const TCHAR*, EUINavigation>* Direction =
+				Algo::FindByPredicate(Directions, [&Value](const TPair<const TCHAR*, EUINavigation>& Item) { return Value.Key == Item.Key; });
+			const TSharedPtr<FJsonObject>* Rule = nullptr;
+			FString RuleName;
+			FString Target;
+			if (Direction == nullptr || !Value.Value->TryGetObject(Rule) || !(*Rule)->TryGetStringField(TEXT("rule"), RuleName)
+				|| !(*Rule)->TryGetStringField(TEXT("target"), Target))
+			{
+				OutError = FString::Printf(TEXT("probe '%s' has a bad navigation entry '%s'"), *Entry.Key->GetId(), *Value.Key);
+				return false;
+			}
+
+			const TPair<const TCHAR*, EUINavigationRule>* Found =
+				Algo::FindByPredicate(Rules, [&RuleName](const TPair<const TCHAR*, EUINavigationRule>& Item) { return RuleName == Item.Key; });
+			if (Found == nullptr)
+			{
+				OutError = FString::Printf(TEXT("probe '%s' has unknown navigation rule '%s'"), *Entry.Key->GetId(), *RuleName);
+				return false;
+			}
+
+			TSharedPtr<SWidget> TargetWidget;
+			if (!Target.IsEmpty())
+			{
+				const TPair<FString, TSharedPtr<SWidget>>* Node =
+					Nodes.FindByPredicate([&Target](const TPair<FString, TSharedPtr<SWidget>>& Item) { return Item.Key == Target; });
+				if (Node == nullptr)
+				{
+					OutError = FString::Printf(TEXT("probe '%s' navigation names unknown node '%s'"), *Entry.Key->GetId(), *Target);
+					return false;
+				}
+
+				TargetWidget = Node->Value;
+			}
+
+			Entry.Key->SetNavigation(Direction->Value, Found->Value, TargetWidget);
+		}
+	}
+
+	return true;
+}
+
+FModifierKeysState FParityScene::ModifierState() const
+{
+	return FModifierKeysState(HeldModifiers.Contains(EKeys::LeftShift), HeldModifiers.Contains(EKeys::RightShift),
+		HeldModifiers.Contains(EKeys::LeftControl), HeldModifiers.Contains(EKeys::RightControl), HeldModifiers.Contains(EKeys::LeftAlt),
+		HeldModifiers.Contains(EKeys::RightAlt), false, false, false);
 }
 
 TSharedPtr<SWidget> FParityScene::BuildStack(bool bVertical, const TSharedPtr<FJsonObject>& Node, FString& OutError)
@@ -1076,7 +1165,20 @@ bool FParityScene::RunStep(const TSharedPtr<FJsonObject>& Step, FString& OutErro
 			return false;
 		}
 
-		const FKeyEvent Event(Key, FModifierKeysState(), User, false, 0, 0);
+		// 보조 키 자신의 사건도 바뀐 상태로 보낸다(OS 순서 — 누름 뒤 상태를 읽는다).
+		if (Key.IsModifierKey())
+		{
+			if (Kind == TEXT("keyDown"))
+			{
+				HeldModifiers.Add(Key);
+			}
+			else
+			{
+				HeldModifiers.Remove(Key);
+			}
+		}
+
+		const FKeyEvent Event(Key, ModifierState(), User, false, 0, 0);
 		if (Kind == TEXT("keyDown"))
 		{
 			App.ProcessKeyDownEvent(Event);
@@ -1330,7 +1432,7 @@ TSharedPtr<FJsonObject> FParityScene::Execute(FString& OutError)
 	AppScale = float(Scene->GetNumberField(TEXT("appScale")));
 	Users = int32(Scene->GetNumberField(TEXT("users")));
 	const TSharedPtr<SWidget> Root = BuildNode(Scene->GetObjectField(TEXT("root")), OutError);
-	if (!Root.IsValid())
+	if (!Root.IsValid() || !ApplyNavigation(OutError))
 	{
 		OutError = FString::Printf(TEXT("scene '%s': %s"), *SceneId, *OutError);
 		return nullptr;

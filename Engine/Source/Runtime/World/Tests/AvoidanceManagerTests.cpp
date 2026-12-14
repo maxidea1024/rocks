@@ -38,6 +38,11 @@ const Vec3d AheadCenter(200.0, 0.0, 0.0);
 const Vec3d RightCenter(200.0, -160.0, 0.0);
 constexpr int32 AheadUid = 10;
 constexpr int32 RightUid = 11;
+// 아주 가까이 앞서 멀어지는 상대와 그 잘린 회피 속도(손계산 — 10.13절)다.
+constexpr int32 CloseUid = 12;
+const Vec3d CloseCenter(5.0, 0.0, 0.0);
+const Vec3d CloseVelocity(2.0, 0.0, 0.0);
+const Vec3d ClippedVelocity(4.548516, -51.989766, 0.0);
 
 struct AvoidanceWorld {
     AvoidanceWorld() noexcept : types(allocator), modules(types, allocator) {
@@ -262,6 +267,15 @@ TEST(Avoidance_VelocityCones) {
     REQUIRE(asks);
     CHECK(asks.Value() == 1u);
     manager.SetNavEdgeProvider({});
+
+    // 여덟 방향이 모두 원뿔 안이면 base 쪽으로 잘린 점이 답이다(AvoidCones 가중): (5, 0)에서
+    // (2, 0)으로 멀어지는 상대(VO, 꼭짓점 (1, 0), 반각 87.2°)는 base를 원뿔 밖에 두고 모든 후보를
+    // 덮는다. 점수 w³·cosθ가 가장 큰 −85°가 오른쪽 평면에서 0.5219배로 잘린다(손계산).
+    manager.RemoveAvoidanceObject(AheadUid);
+    manager.UpdateRvo(CloseUid, Agent(manager, CloseCenter, CloseVelocity));
+    CHECK(NearVec(manager.AvoidanceVelocity(self, PredictSeconds), ClippedVelocity));
+    manager.RemoveAvoidanceObject(CloseUid);
+    manager.UpdateRvo(AheadUid, Agent(manager, AheadCenter, Vec3d()));
 
     // 꺼짐·시간 0 이하는 그대로다.
     manager.SetSystemActive(false);

@@ -1161,7 +1161,7 @@ Result<void> ScanWireSoftSlot(WireScan& state, Span<const uint8> slot) noexcept 
 
     ++state.visited;
     if (state.remap != nullptr) {
-        const AssetId mapped = state.remap(id, state.user);
+        const AssetId mapped = state.remap(state.user, id);
         if (!(mapped == id)) {
             uint8* at = state.writeBase + (slot.Data() - state.readBase);
             StoreLittleEndian<uint64>(at, mapped.value.high);

@@ -89,11 +89,33 @@ enum class ParityPhase : uint8 {
     Direct
 };
 
+// 경계 규칙이다(UE EUINavigationRule·Rocks NavigationRule 순서 — 47.3.5절).
+enum class ParityNavRule : uint8 {
+    Escape,
+    Stop,
+    Wrap,
+    Explicit,
+    Custom,
+    CustomBoundary
+};
+
+// Navigation 줄의 결과는 돌려준 규칙 이름(Escape…CustomBoundary)이고, 다른 줄은
+// Handled·Unhandled·None이다.
 enum class ParityResult : uint8 {
     Handled,
     Unhandled,
-    None
+    None,
+    Escape,
+    Stop,
+    Wrap,
+    Explicit,
+    Custom,
+    CustomBoundary
 };
+
+// 방향 수다(UE EUINavigation 앞 여섯·Rocks FocusDirection — 생성기 NavigationDirections와 같은
+// 순서).
+inline constexpr usize ParityNavDirections = 6;
 
 // 초점 원인이다. UE EFocusCause 이름을 생성기가 Rocks FocusCause 대응으로 바꾼 값이다(47.3절).
 // None은 초점이 없을 때다.
@@ -175,6 +197,11 @@ struct ProbeProps {
     uint32 previewHandles = 0;
     uint32 captures = 0;
     uint32 releases = 0;
+    // 거짓이면 처리하지 않는 KeyDown을 navigation으로 바꾸지 않는다(47.3.5절).
+    bool keyNavigation = true;
+    // 방향마다의 경계 규칙과 대상 마디 id다(Explicit·Custom·CustomBoundary만 대상이 있다).
+    ParityNavRule navigationRule[ParityNavDirections]{};
+    StringView navigationTarget[ParityNavDirections]{};
 };
 
 struct BoxProps {

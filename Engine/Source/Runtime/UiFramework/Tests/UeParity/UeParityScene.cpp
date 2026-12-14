@@ -27,6 +27,14 @@ constexpr uint32 ParityPointerId = 0;
 // 배치가 안정될 때까지 그리는 횟수 상한이다(UE 덤프 MaxDraws와 같다 — 47.3절).
 constexpr usize MaxDraws = 8;
 
+// 장면 마디가 함께 쓰는 navigation domain이다(47.3.5절 — 값은 장면 밖과 겹치지 않으면 된다).
+constexpr Guid NavigationDomain{0x5041524954594E41ull, 1};
+
+// 마디 번호의 navigation identity다. 0은 "없음"이라 1부터 센다.
+constexpr Guid NodeGuid(uint16 index) noexcept {
+    return Guid{0, static_cast<uint64>(index) + 1};
+}
+
 input::MouseButton ToMouseButton(ParityButton button) noexcept {
     switch (button) {
     case ParityButton::Left:
@@ -577,8 +585,84 @@ Result<void> UeParityScene::Build() noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (auto navigation = ApplyNavigation(); !navigation) {
+        return navigation;
+    }
+
     app_.SetRoot(elements_[0]);
     return Result<void>::Success();
+}
+
+Result<void> UeParityScene::ApplyNavigation() noexcept {
+    // 모든 마디가 장면 공통 domain의 navigation identity를 가진다. Explicit·Custom 대상은 이
+    // identity로 가리킨다(47.3.5절 — UE는 위젯을 직접 가리킨다).
+    for (usize i = 0; i < elements_.Size(); ++i) {
+        elements_[i]->SetNavigationIdentity(ue_parity_scene_file::NavigationDomain,
+                                            ue_parity_scene_file::NodeGuid(static_cast<uint16>(i)));
+    }
+
+    for (usize i = 0; i < elements_.Size(); ++i) {
+        const NodeDesc& node = scene_.nodes[i];
+        if (node.type != NodeType::Probe) {
+            continue;
+        }
+
+        bool custom = false;
+        for (usize d = 0; d < ParityNavDirections; ++d) {
+            const auto rule = static_cast<NavigationRule>(node.probe.navigationRule[d]);
+            Guid target{};
+            if (!node.probe.navigationTarget[d].IsEmpty()) {
+                const uint16 index = FindNode(node.probe.navigationTarget[d]);
+                if (index == NoIndex) {
+                    Log::Error(ue_parity_scene_file::LogUeParityScene,
+                               "Scene {Scene} node {Node}: unknown navigation target {Target}",
+                               scene_.id, node.id, node.probe.navigationTarget[d]);
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                target = ue_parity_scene_file::NodeGuid(index);
+            }
+
+            custom =
+                custom || rule == NavigationRule::Custom || rule == NavigationRule::CustomBoundary;
+            // Custom·CustomBoundary 대상은 처리기가 돌려준다(규칙의 target은 Explicit만 쓴다).
+            const NavigationBoundary boundary{
+                rule, rule == NavigationRule::Explicit ? target : Guid{}, false};
+            if (auto set =
+                    elements_[i]->SetNavigationRule(static_cast<FocusDirection>(d), boundary);
+                !set) {
+                return set;
+            }
+        }
+
+        if (!custom) {
+            continue;
+        }
+
+        // UE FNavigationDelegate처럼 방향마다 대상 위젯을 돌려준다(SetNavigationCustom).
+        auto handled = elements_[i]->SetNavigationHandler(NavigationHandler::CreateLambda(
+            [this, &node](uint32, FocusDirection direction) noexcept {
+                const StringView target =
+                    node.probe.navigationTarget[static_cast<usize>(direction)];
+                const uint16 index = target.IsEmpty() ? NoIndex : FindNode(target);
+                return index == NoIndex ? Guid{} : ue_parity_scene_file::NodeGuid(index);
+            }));
+        if (!handled) {
+            return handled;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+uint16 UeParityScene::FindNode(StringView id) const noexcept {
+    for (usize i = 0; i < scene_.nodes.Size(); ++i) {
+        if (scene_.nodes[i].id == id) {
+            return static_cast<uint16>(i);
+        }
+    }
+
+    return NoIndex;
 }
 
 Result<void> UeParityScene::Draw() noexcept {

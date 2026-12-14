@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Dom/JsonObject.h"
+#include "GenericPlatform/GenericApplication.h"
 
 class SMenuAnchor;
 class SWidget;
@@ -34,6 +35,10 @@ private:
 	TSharedPtr<SWidget> BuildMenu(const FString& Id, const TSharedPtr<FJsonObject>& Node, FString& OutError);
 	// 자식 하나를 받는 마디(Probe·Box)의 자식이다. 없으면 SNullWidget이다.
 	TSharedPtr<SWidget> BuildSingleChild(const FString& Id, const TSharedPtr<FJsonObject>& Node, FString& OutError);
+	// Probe navigation 규칙을 정한다(47.3.5절). 대상이 뒤에 만들어질 수 있어 트리를 다 만든 뒤 부른다.
+	bool ApplyNavigation(FString& OutError);
+	// 누른 보조 키로 키 사건의 보조 키 상태를 만든다(47.3.5절 — 플랫폼 상태 대신).
+	FModifierKeysState ModifierState() const;
 	void Draw();
 	// 배치 걸음 결과가 두 번 연달아 같을 때까지 그린다(상한 MaxDraws — 47.3절). 장면 루트 기하도 확인한다.
 	bool DrawUntilStable(FString& OutError);
@@ -56,6 +61,10 @@ private:
 	// 사용자별 누른 버튼과 직전 커서 자리(화면 좌표)다.
 	TMap<int32, TSet<FKey>> PressedButtons;
 	TMap<int32, FVector2D> LastScreenPositions;
+	// navigation 규칙이 있는 Probe와 그 규칙 JSON이다(ApplyNavigation이 쓴다).
+	TArray<TPair<TSharedPtr<class SParityProbe>, TSharedPtr<FJsonObject>>> ProbeNavigations;
+	// 누른 보조 키다(생성기가 장면 끝에 모두 떼였는지 본다).
+	TSet<FKey> HeldModifiers;
 	// preprocessor 단계가 붙인 입력 전처리기다. 정리 사건을 보내기 전에 뗀다(47.3절).
 	TSharedPtr<class IInputProcessor> Preprocessor;
 	int32 Users = 1;
