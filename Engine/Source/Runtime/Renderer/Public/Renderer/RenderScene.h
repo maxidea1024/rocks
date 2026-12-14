@@ -181,6 +181,13 @@ public:
         return dirtyFrame_[row];
     }
 
+    // 그리는 모양(깊이)이 마지막으로 바뀐 프레임이다: 추가, 변환, skin pose, 플래그, section
+    // 머티리얼 배정 때 오른다. 직전 이동 행의 이전 = 현재 맞춤(velocity만 바뀐다)에는 오르지
+    // 않는다. 그림자 캐시의 정적 시전 서명이 쓴다(43.5c절 BW3a).
+    uint64 ShapeFrame(uint32 row) const noexcept {
+        return shapeFrame_[row];
+    }
+
     // 행의 그리기 항목이다(Draw section마다 pass별 — section 순, 같은 section 안은 PositionDepth·
     // MaterialDepth·Velocity·BasePass 순).
     Span<const DrawItemKey> DrawItems(uint32 row) const noexcept {
@@ -296,6 +303,8 @@ private:
     bool CheckLive(RenderInstanceId id, const char* command) noexcept;
     void Violation(const char* command, RenderInstanceId id, const char* reason) noexcept;
     void MarkDirty(uint32 row, uint64 frame) noexcept;
+    // 모양 변경 프레임을 적고 변경 행으로 둔다.
+    void MarkShapeDirty(uint32 row, uint64 frame) noexcept;
     void UpdateWorldState(uint32 row, const RenderMeshTable& meshes) noexcept;
     void RebuildDrawItems(uint32 row, const RenderMaterialTable& materials) noexcept;
     void RemoveRow(uint32 row, RenderMeshTable& meshes, RenderMaterialTable& materials) noexcept;
@@ -347,6 +356,7 @@ private:
     Array<BoxSphereBounds<double>> worldBounds_;
     Array<bool> negativeDeterminant_;
     Array<uint64> dirtyFrame_;
+    Array<uint64> shapeFrame_;
     // 변환 갱신을 받은 마지막 프레임이다(같은 프레임 두 번째 갱신 구분, 직전 이동 목록 판정).
     Array<uint64> transformFrame_;
     // teleport 갱신을 받은 마지막 프레임이다(그 프레임 동안 이전 = 현재).

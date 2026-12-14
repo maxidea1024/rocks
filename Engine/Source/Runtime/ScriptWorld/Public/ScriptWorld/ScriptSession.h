@@ -27,6 +27,15 @@ enum class ScriptWorldEnd : uint8 {
 
 class ScriptSession;
 
+// ScriptSession reload 적용 결과다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.4절 a-D6·a-D8).
+struct ScriptSessionReload {
+    // None이면 적용했다. 아니면 거부 오류(이전 revision 유지)다.
+    ErrorCode error = ErrorCode::None;
+    ScriptReloadReport report{};
+    // 거부 원인(영어 한 줄 — session이 다음 적용까지 쥔다). 적용했으면 비었다.
+    StringView reason;
+};
+
 // 내장 host 정의 엔진 함수 `World.SpawnActor(type: Class<Actor>, at: Transform): Result<Actor>`의
 // schema 함수 ID다(Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.23절 b4-D2 — schema의 World 문맥
 // 타입이 이 ID로 선언한다, effects spawn). 값으로 고른 Actor 클래스를 at에 만들고 새 Actor의
@@ -176,6 +185,44 @@ public:
         return modules_.Size();
     }
 
+    // 새 프로그램 modules(모듈 전체 — 경로 집합이 더한 모듈과 같다, session보다 오래 산다)로 R1
+    // reload를 요청한다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.4절 a-D6). 요청은 한 칸이고
+    // 앞 요청을 덮는다. 묶인 World가 있으면 ScriptWorldSubsystem의 프레임 끝 단계가, 없으면 다음
+    // BindWorld가 묶기 전에 ApplyPendingReload로 적용한다(그 프레임의 Tick은 옛 본문, 다음
+    // 프레임부터 새 본문). 결과는 LastReload와 reload 관찰자로 알린다.
+    //   (void)session.RequestReload(program, sparks::VmReloadExecutions::Cancel);
+    // 실패: 빈 목록·null 모듈 InvalidArgument, 할당 실패 OutOfMemory(앞 요청은 그대로).
+    Result<void> RequestReload(Span<const sparks::BytecodeModule* const> modules,
+                               sparks::VmReloadExecutions executions) noexcept;
+
+    // 적용을 기다리는 요청이 있는지다.
+    bool ReloadPending() const noexcept {
+        return reloadPending_;
+    }
+
+    // 기다리는 요청을 적용한다(요청이 없으면 할 일이 없다). 수명 진입·VM 실행 밖에서 부른다 —
+    // ScriptWorldSubsystem 프레임 끝·BindWorld가 부른다. runtime이 있으면 ScriptRuntime::
+    // ReloadModules로 적용하고 성공하면 모듈 목록을 새 bytecode로 바꾼다. runtime이 없으면(묶은 적
+    // 없음) 목록만 바꾼다(다음 BindWorld가 새 bytecode를 등록한다). 적용하든 거부하든 요청은
+    // 비운다(같은 거부를 매 프레임 되풀이하지 않는다). 실패는 그 오류이고 LastReload에 원인이 있다
+    // (모듈 목록 변경 InvalidArgument, 그 밖은 ReloadModules의 오류).
+    Result<void> ApplyPendingReload() noexcept;
+
+    // 마지막 적용의 결과다(적용한 적이 없으면 None·빈 보고).
+    const ScriptSessionReload& LastReload() const noexcept {
+        return lastReload_;
+    }
+
+    // reload 적용 결과를 받을 관찰자다(EI6f 편집기 표시 — 적용·거부마다 한 번, ApplyPendingReload
+    // 안에서). VM을 부르거나 session을 바꾸지 않아야 한다. null이면 알리지 않는다.
+    //   session.SetReloadObserver(
+    //       [](void* panel, const ScriptSessionReload& result) noexcept { /* 표시 */ }, &panel);
+    using ReloadObserver = void (*)(void* context, const ScriptSessionReload& result) noexcept;
+    void SetReloadObserver(ReloadObserver observer, void* context) noexcept {
+        reloadObserver_ = observer;
+        reloadObserverContext_ = context;
+    }
+
     // hook 종류에 대응하는 엔진 Actor 물리 이벤트의 host 정의 번호다(15-EI3f 19.14절 f3e-D5 —
     // BindWorld가 정의한다, ScriptRuntime::EmitHostEvent에 넘긴다). 묶이지 않았으면 의미가 없다.
     uint32 ActorPhysicsEvent(ScriptPhysicsHook hook) const noexcept {
@@ -189,9 +236,10 @@ public:
     // OnStartCompleted: 보류했던 Start의 완료를 World::CompleteExternalStart로 알린다(거부는 Error
     // 로그 — bridge 버그나 다른 World의 handle).
     static void OnStartCompleted(void* user, ObjectHandle handle) noexcept;
-    // OnTicksStopped: Tick 계열 fault·격리 객체의 외부 Tick 등록을 뺀다(EI3b2 D5 — 이미 파괴·
-    // 회수된 객체는 조용히 넘기고 그 밖의 거부는 Warning 로그).
-    static void OnTicksStopped(void* user, ObjectHandle handle) noexcept;
+    // OnTickState: Tick 계열 fault·격리 객체(stopped)의 외부 Tick 등록을 빼고(EI3b2 D5), reload가
+    // Tick 중지를 푼 객체는 되살린다(28장 32.4절 a-D7). 이미 파괴·회수된 객체는 조용히 넘기고 그
+    // 밖의 거부는 Warning 로그다.
+    static void OnTickState(void* user, ObjectHandle handle, bool stopped) noexcept;
 
 private:
     // 바깥 수명 진입 경계(World 진입 계수 — EI3b2 D2)와 PendingDestroy 조회(D4)다(user는 묶인
@@ -206,6 +254,8 @@ private:
     Result<void> Rebind(World& world, StringBuilderBase& reason) noexcept;
     // runtime의 World 콜백(진입 경계·파괴 대기·수명 묶음·Start·Tick 관찰자)을 world로 두거나 푼다.
     void SetWorldCallbacks(World* world) noexcept;
+    // 적용 결과를 기록하고 관찰자에 알린다(ScriptSessionReload.cpp).
+    Result<void> FinishReload(ErrorCode error, const ScriptReloadReport& report) noexcept;
 
     Allocator* allocator_;
     ScriptTypeShare* share_ = nullptr;
@@ -226,6 +276,14 @@ private:
     uint32 actorEvents_[actor_physics_events::Count] = {};
     ScriptSessionExtension extensions_[MaxSessionExtensions] = {};
     usize extensionCount_ = 0;
+    // reload 요청 한 칸과 마지막 결과다(a-D6).
+    Array<const sparks::BytecodeModule*> pendingReload_;
+    sparks::VmReloadExecutions pendingExecutions_ = sparks::VmReloadExecutions::Cancel;
+    bool reloadPending_ = false;
+    ScriptSessionReload lastReload_{};
+    StringBuilder<256> reloadReason_;
+    ReloadObserver reloadObserver_ = nullptr;
+    void* reloadObserverContext_ = nullptr;
 };
 
 } // namespace rocks

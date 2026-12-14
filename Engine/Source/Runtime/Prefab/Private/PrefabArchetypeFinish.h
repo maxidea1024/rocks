@@ -37,9 +37,9 @@ struct PrefabArchetypePartPathAlias {
 // 원형을 이룰 부품이다(앞 단계가 판정을 끝낸 값 — FinishPrefabArchetype이 옮겨 갖는다).
 struct PrefabArchetypeParts {
     explicit PrefabArchetypeParts(Allocator& allocator) noexcept
-        : body(allocator), nodeInfo(allocator), bodyTypes(allocator), bodySubobjects(allocator),
-          judged(allocator), nodePaths(allocator), paths(allocator), issues(allocator),
-          layered(allocator), leases(allocator), aliases(allocator), pathAliases(allocator) {
+        : graphs(allocator), nodeInfo(allocator), nodePaths(allocator), paths(allocator),
+          issues(allocator), layered(allocator), leases(allocator), aliases(allocator),
+          pathAliases(allocator) {
     }
 
     AssetId asset{};
@@ -47,12 +47,11 @@ struct PrefabArchetypeParts {
     AssetId variantBase{};
     ContentHash resolvedRevision{};
     ClassDefaultsConfiguration configuration = ClassDefaultsConfiguration::Editor;
-    Array<uint8> body;
+    // 부분 그래프다(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E1 — 이어진 구간이 노드
+    // 전부를 덮는다, 노드 0개면 빈다). 그래프마다 표 판정(judged)이 끝나 있다. importTypes는
+    // Finish가 채운다(들어올 때 비어 있어야 한다).
+    Array<PrefabArchetypeGraph> graphs;
     Array<PrefabNodeInfo> nodeInfo;
-    Array<WorldBodyType> bodyTypes;
-    Array<WorldBodySubobject> bodySubobjects;
-    // bodyTypes·bodySubobjects 표 판정이다.
-    WorldBodyTableCheck judged;
     // 노드마다 경로 번호다(비면 모두 0 — 평범한 원형).
     Array<uint32> nodePaths;
     // 경로 표다(비면 빈 경로 하나 — 평범한 원형). 있으면 0번이 빈 경로여야 한다.
@@ -80,10 +79,13 @@ struct PrefabArchetypeParts {
     bool layerChangedDefaults = false;
 };
 
-// parts로 원형을 만든다: 본문 타입 lease(MayHoldSoftEntityIds 판정), 노드 주소 Entity와 색인, table
-// (본문 NodeTable — nodeInfo와 같은 길이)의 Outer 없는 노드로 root 목록. 어느 스레드에서나 부른다.
+// parts로 원형을 만든다: 본문 타입 lease(모든 그래프 표 — MayHoldSoftEntityIds 판정), 노드 주소
+// Entity와 색인, table(원형 NodeTable — nodeInfo와 같은 길이, outer는 원형 번호 + 1 표기)의 Outer
+// 없는 노드로 root 목록, 그래프 import 타입(NodeType으로 푼다). 어느 스레드에서나 부른다.
 //
-// 오류(failure 진단 — asset = parts.asset): 부품 모양 위반(nodePaths·table 길이, 경로 번호 범위,
+// 오류(failure 진단 — asset = parts.asset): 부품 모양 위반(nodePaths·table 길이, 그래프 구간이
+// 이어지지 않거나 노드 전부를 덮지 않음·빈 그래프·MaxPrefabNodes 넘는 그래프·MaxPrefabGraphs 넘는
+// 그래프 수·importTypes가 비지 않음, import가 범위 밖이거나 자기 그래프를 가리킴, 경로 번호 범위,
 // 0번이 빈 경로가 아님, 1번 이후가 빈 경로, 경로 원소가 빈 Guid, 같은 경로 행 둘, 경로와
 // transforms 길이 다름, 경로가 MaxPrefabNestingDepth보다 김, 별칭 from 경로가 비거나 한도보다
 // 김 — 호출자 계약 위반) InvalidArgument와 Error 로그, 노드 주소 Entity 겹침 InvalidArgument·
@@ -99,6 +101,18 @@ struct PrefabArchetypeParts {
 ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>>
 FinishPrefabArchetype(Allocator& allocator, TypeRegistry& types, PrefabArchetypeParts&& parts,
                       Span<const GraphNodeTableEntry> table, AssetDiagnostic* failure) noexcept;
+
+// graph(원형 부분 그래프)의 NodeTable을 out 끝에 더한다(Docs/Design/Prefab/
+// 30-Pf8cPartialGraphs.ko.md 16.38.1절 E8 — outer는 그래프 지역 번호 + 1에서 원형 번호 + 1로
+// 옮긴다, 0은 그대로). record는 graph.body를 가리킨다(참조 번호는 그래프 지역 번호 그대로). 펼치기·
+// 쿠킹 평탄화·쿠킹 읽기가 이 함수로 표를 만들어 FinishPrefabArchetype에 넘긴다. 시험이 직접
+// 부르므로 내보낸다.
+// 오류: NodeTable 읽기 오류, 본문 노드 수가 graph.nodeCount와 다름 CorruptData(Error 로그 — Stage가
+// 그래프마다 만든 handle을 이어 원형 번호로 쓰므로 어긋나면 handle이 밀린다), 할당 실패. 실패하면
+// out은 그대로다.
+ROCKS_PREFAB_API Result<void> AppendPrefabGraphNodeTable(Allocator& allocator,
+                                                         const PrefabArchetypeGraph& graph,
+                                                         Array<GraphNodeTableEntry>& out) noexcept;
 
 // 패키지에서 읽은 asset 별칭 aliases의 형식을 본다(Docs/Design/Prefab/23-Pf7eUnpack.ko.md
 // 16.32.6절 U14 검증): 수 MaxPrefabNodeAliases 이하, from 경로가 비지 않고 MaxPrefabNestingDepth

@@ -155,7 +155,7 @@ private:
 
     // runtime 관찰자(f2b-D4 — user는 이 subsystem): service handle은 자기 상태로, 그 밖은 World로.
     static void OnStartDone(void* user, ObjectHandle handle) noexcept;
-    static void OnTicksStopped(void* user, ObjectHandle handle) noexcept;
+    static void OnTickState(void* user, ObjectHandle handle, bool stopped) noexcept;
     // World 외부 물리 관찰자(f3-D4): overlap·접촉 통지를 physicsQueue_에 복사한다(hit는 버린다,
     // 실패는 Error 로그).
     static void OnPhysicsNotice(void* user, const ExternalPhysicsNotice& notice) noexcept;

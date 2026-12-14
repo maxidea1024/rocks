@@ -277,6 +277,19 @@ constinit CVar<int32> VolumetricFogConservativeDepthVar =
         .Help("Skip froxels behind opaque surfaces (UE r.VolumetricFog.ConservativeDepth).")
         .Range(0, 1);
 
+// whole-scene 그림자 캐시(Renderer 43.5c절 BW3a — UE r.Shadow.CacheWholeSceneShadows·
+// r.Shadow.WholeSceneShadowCacheMb 기본값, ShadowSetup.cpp:125–157)다.
+constinit CVar<int32> ShadowCacheWholeSceneVar =
+    cvar::Var("render.shadow.cache_whole_scene", 1)
+        .Help("Cache the static depth of point and spot light shadows "
+              "(UE r.Shadow.CacheWholeSceneShadows).")
+        .Range(0, 1);
+
+constinit CVar<int32> ShadowWholeSceneCacheMbVar =
+    cvar::Var("render.shadow.whole_scene_cache_mb", 150)
+        .Help("Memory budget in MiB of cached shadow depths (UE r.Shadow.WholeSceneShadowCacheMb).")
+        .Range(0, 4096);
+
 // VoxelConeTracing(36.2절 — CRYENGINE SVOTI e_svoTI_* 기본을 cm로 옮김)다.
 constinit CVar<int32> VoxelGiIntegrationModeVar =
     cvar::Var("render.voxel_gi.integration_mode", 0)
@@ -422,7 +435,17 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VolumetricFogHistoryMissSupersampleCountVar,
         renderer_settings_detail::VolumetricFogInverseSquaredLightDistanceBiasScaleVar,
         renderer_settings_detail::VolumetricFogEmissiveVar,
-        renderer_settings_detail::VolumetricFogConservativeDepthVar);
+        renderer_settings_detail::VolumetricFogConservativeDepthVar,
+        renderer_settings_detail::ShadowCacheWholeSceneVar,
+        renderer_settings_detail::ShadowWholeSceneCacheMbVar);
+}
+
+ShadowCacheSettings ShadowCacheSettingsFromCVars() noexcept {
+    using namespace renderer_settings_detail;
+    ShadowCacheSettings settings;
+    settings.cacheWholeScene = ShadowCacheWholeSceneVar.Get() != 0;
+    settings.wholeSceneCacheMb = static_cast<uint32>(ShadowWholeSceneCacheMbVar.Get());
+    return settings;
 }
 
 VolumetricFogSettings VolumetricFogSettingsFromCVars() noexcept {

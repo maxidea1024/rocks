@@ -17,17 +17,20 @@
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Physics/HitResult.generated.h>
+#include <World/Physics/OverlapResult.h>
 #include <World/Physics/WorldCollision.h>
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/BoxComponent.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/SceneComponent.generated.h>
 #include <World/World.h>
 #include <stdio.h>
 
-// 장면 질의 시험이다(Docs/Design/ScriptRuntime/27-EI5i.ko.md 31.1절 i-D6 — EI5i2): Sparks
+// 장면 질의 시험이다(Docs/Design/ScriptRuntime/27-EI5i.ko.md 31.1절 i-D6 — EI5i2·EI5i3): Sparks
 // `World.Physics.Raycast`가 물리 장면이 있는 World의 상자를 맞혀
-// `TraceHit`(Hit·HitActor·HitComponent)을 돌려주고, 빗나가거나 응답이 Ignore면 null이다. 물리
-// 장면이 없는 World는 경고 없이 null이다.
+// `TraceHit`(Hit·HitActor·HitComponent)을 돌려주고, 빗나가거나 응답이 Ignore면 null이다.
+// `World.Physics.OverlapSphere`는 겹친 Actor를 중복 없이 처음 나온 순서로 max개까지 준다(31.4절
+// i3-D5). 물리 장면이 없는 World는 경고 없이 null·빈 배열이다.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using namespace rocks::test::script_world;
@@ -45,6 +48,10 @@ constexpr double BoxHalf = 10.0;
 constexpr double DistanceTolerance = 1.0e-3;
 // 충돌 profile 표 없는 World의 상자 하나가 내는 경고 수다(CollisionProfileMissing).
 constexpr uint32 BoxProfileWarnings = 1;
+// fixture 상자 수다(Target의 원점 상자·옆 상자, Other의 상자).
+constexpr uint32 FixtureBoxes = 3;
+// 옆 상자들의 y 자리(cm — x축 line은 닿지 않고 OverlapRadius 구는 닿는다)다.
+constexpr double SideOffset = 40.0;
 
 constexpr StringView SchemaText =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
@@ -60,12 +67,14 @@ constexpr StringView SchemaText =
   { "name": "HitActor", "id": @{TraceHit.actor}, "type": "Actor?", "access": "read" },
   { "name": "HitComponent", "id": @{TraceHit.component}, "type": "PrimitiveComponent?", "access": "read" } ] },
 { "name": "PhysicsSystem", "id": @{ScriptPhysicsSystem}, "kind": "object", "functions": [
-  { "name": "Raycast", "id": @{ScriptPhysicsSystem:Raycast}, "parameters": [ { "name": "from", "type": "vec3" }, { "name": "to", "type": "vec3" }, { "name": "channel", "type": "CollisionChannel" } ], "returns": "TraceHit?", "pure": true } ] },
+  { "name": "Raycast", "id": @{ScriptPhysicsSystem:Raycast}, "parameters": [ { "name": "from", "type": "vec3" }, { "name": "to", "type": "vec3" }, { "name": "channel", "type": "CollisionChannel" } ], "returns": "TraceHit?", "pure": true },
+  { "name": "OverlapSphere", "id": @{ScriptPhysicsSystem:OverlapSphere}, "parameters": [ { "name": "center", "type": "vec3" }, { "name": "radius", "type": "float64" }, { "name": "channel", "type": "CollisionChannel" }, { "name": "max", "type": "int32" } ], "returns": "Array<Actor>", "pure": true } ] },
 { "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "fields": [
   { "name": "Physics", "computed": true, "getter": @{ScriptWorldContext:Physics}, "type": "PhysicsSystem", "access": "read" } ] }
 ] })";
 
-// Seer가 Tick마다 x축 line(Mode 1이면 y = MissOffset)으로 질의하고 결과를 센다.
+// Seer가 Tick마다 x축 line(Mode 1이면 y = MissOffset)으로 질의하고 결과를 센다. Mode 2부터는
+// 원점 구 겹침이다(3: max 1, 4: 먼 구, 5: 반경 0, 6: max 0, 7: 원점 상자만 닿는 작은 구).
 constexpr StringView Program = R"(class Seer : Actor {
     var Mode: int = 0;
     var Hits: int = 0;
@@ -76,8 +85,51 @@ constexpr StringView Program = R"(class Seer : Actor {
     var ImpactX: float = 0.0;
     var Target: Actor?;
     var TargetBox: PrimitiveComponent?;
+    var Overlaps: int = 0;
+    var FirstIsTarget: int = 0;
 
     on Tick() {
+        if (Mode >= 2) {
+            Overlap();
+        } else {
+            Trace();
+        }
+    }
+
+    fn Overlap() {
+        var center = vec3(0.0, 0.0, 0.0);
+        var radius = 60.0;
+        var max: int32 = 8;
+        if (Mode == 3) {
+            max = 1;
+        }
+
+        if (Mode == 4) {
+            center = vec3(5000.0, 0.0, 0.0);
+        }
+
+        if (Mode == 5) {
+            radius = 0.0;
+        }
+
+        if (Mode == 6) {
+            max = 0;
+        }
+
+        if (Mode == 7) {
+            radius = 5.0;
+        }
+
+        let found = World.Physics.OverlapSphere(center, radius, CollisionChannel.Visibility, max);
+        Overlaps = found.AliveCount();
+        if (let first = found[0]) {
+            if (first == Target) {
+                FirstIsTarget += 1;
+            }
+        }
+    }
+
+    fn Trace() {
         var y = 0.0;
         if (Mode == 1) {
             y = 500.0;
@@ -111,6 +163,10 @@ constexpr Guid DistanceId{0, 0xa16};
 constexpr Guid ImpactXId{0, 0xa17};
 constexpr Guid TargetId{0, 0xa18};
 constexpr Guid TargetBoxId{0, 0xa19};
+constexpr Guid OverlapsId{0, 0xa1a};
+constexpr Guid FirstIsTargetId{0, 0xa1b};
+// Seer의 겹침 질의 반경(cm)이다(옆 상자까지 닿는다).
+constexpr double OverlapRadius = 60.0;
 
 constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Seer", "id": "00000000000000000000000000000a01", "aliases": [], "retired": false },
@@ -122,15 +178,18 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Seer.Distance", "id": "00000000000000000000000000000a16", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Seer.ImpactX", "id": "00000000000000000000000000000a17", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Seer.Target", "id": "00000000000000000000000000000a18", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Main.Seer.TargetBox", "id": "00000000000000000000000000000a19", "aliases": [], "retired": false }
+{ "kind": "field", "name": "Game/Main.Seer.TargetBox", "id": "00000000000000000000000000000a19", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Seer.Overlaps", "id": "00000000000000000000000000000a1a", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Seer.FirstIsTarget", "id": "00000000000000000000000000000a1b", "aliases": [], "retired": false }
 ] })json";
 
 const WorldSubsystemType WithPhysics[] = {ScriptWorldSubsystem::Type(),
                                           PhysicsWorldSubsystem::Type()};
 const WorldSubsystemType ScriptOnly[] = {ScriptWorldSubsystem::Type()};
 
-// 타입·컴파일·session·World 한 벌이다: Seer와 원점 상자(반폭 BoxHalf)를 가진 Actor. physics가
-// 거짓이면 물리 장면이 없는 World다. 소멸은 Shutdown → EndWorld → World 소멸 → 타입 순이다.
+// 타입·컴파일·session·World 한 벌이다: Seer, 원점 상자(반폭 BoxHalf)와 y = SideOffset 상자를 가진
+// Target, y = -SideOffset 상자를 가진 Other. physics가 거짓이면 물리 장면이 없는 World다. 소멸은
+// Shutdown → EndWorld → World 소멸 → 타입 순이다.
 struct Fixture {
     explicit Fixture(bool physics) noexcept
         : types(allocator), modules(types, allocator), schema(allocator), compiled(allocator),
@@ -199,11 +258,22 @@ struct Fixture {
         }
 
         box = madeBox.Value();
-        auto sized = world->With<BoxComponent>(box, [](BoxComponent& shape) noexcept {
-            return shape.SetBoxExtent(Vec3d(BoxHalf, BoxHalf, BoxHalf));
-        });
-        if (!sized) {
-            return FailWith("box", "extent");
+        if (!Size(box)) {
+            return false;
+        }
+
+        // 같은 Actor의 둘째 상자와 다른 Actor의 상자(겹침 중복 없음·순서 시험 — x축 line 밖).
+        auto madeSide = world->AddComponent<BoxComponent>(target);
+        auto madeOther = world->SpawnActor<Actor>();
+        if (!madeSide || !madeOther) {
+            return FailWith("spawn", "side boxes");
+        }
+
+        other = madeOther.Value();
+        auto madeOtherBox = world->AddComponent<BoxComponent>(other);
+        if (!madeOtherBox || !Size(madeSide.Value()) || !Size(madeOtherBox.Value()) ||
+            !Place(madeSide.Value(), SideOffset) || !Place(madeOtherBox.Value(), -SideOffset)) {
+            return FailWith("spawn", "side box shape");
         }
 
         auto madeSeer = world->SpawnActorDeferred(SeerType);
@@ -218,6 +288,20 @@ struct Fixture {
         }
 
         return true;
+    }
+
+    bool Size(ObjectHandle shape) noexcept {
+        auto sized = world->With<BoxComponent>(shape, [](BoxComponent& value) noexcept {
+            return value.SetBoxExtent(Vec3d(BoxHalf, BoxHalf, BoxHalf));
+        });
+        return sized ? true : FailWith("box", "extent");
+    }
+
+    bool Place(ObjectHandle shape, double y) noexcept {
+        auto placed = world->With<SceneComponent>(shape, [y](SceneComponent& value) noexcept {
+            return value.SetRelativeLocation(Vec3d(0.0, y, 0.0));
+        });
+        return placed ? true : FailWith("box", "location");
     }
 
     bool WriteRef(Guid id, ObjectHandle value) noexcept {
@@ -302,6 +386,7 @@ struct Fixture {
     StringBuilder<512> reason;
     UniquePtr<World> world;
     ObjectHandle target;
+    ObjectHandle other;
     ObjectHandle box;
     ObjectHandle seer;
     bool prepared = false;
@@ -350,11 +435,59 @@ TEST(ScriptWorldQuery_RaycastHitsAndMisses) {
     CHECK(fixture.IntIs(HitsId, 1));
     CHECK(fixture.IntIs(MissesId, 2));
     CHECK(fixture.session.Runtime()->Session().Faults().Size() == 0);
-    CHECK(logs.Warnings() == BoxProfileWarnings);
+    CHECK(logs.Warnings() == BoxProfileWarnings * FixtureBoxes);
 }
 
-// 물리 장면이 없는 World의 질의는 질의 경고 없이 null이다(엔진 규칙 — 경고는 상자의 profile
-// 없음뿐).
+// 겹침 질의는 엔진 OverlapAll의 소유 Actor를 중복 없이 처음 나온 순서로 준다: 세 상자(Target에
+// 둘)는 Actor 둘이고, max 1은 앞 하나, 먼 구와 작은 구는 0개·1개다. 반경 0과 max 0은 빈 배열과
+// Warning 한 줄씩이다.
+TEST(ScriptWorldQuery_OverlapSphereCollectsActors) {
+    Logs logs;
+    Fixture fixture(true);
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Tick());
+
+    Array<OverlapResult> expected(fixture.allocator);
+    auto all = OverlapAll(
+        *fixture.world, Vec3d(0.0, 0.0, 0.0), Quatd(), CollisionShape::Sphere(OverlapRadius),
+        QueryFilter::ByChannel(CollisionChannel::Visibility), QueryParams{}, expected);
+    REQUIRE(all);
+    REQUIRE(expected.Size() == FixtureBoxes);
+    const int64 firstIsTarget = expected[0].actor == fixture.target ? 1 : 0;
+
+    REQUIRE(fixture.WriteInt(ModeId, 2));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(OverlapsId, 2));
+    CHECK(fixture.IntIs(FirstIsTargetId, firstIsTarget));
+
+    REQUIRE(fixture.WriteInt(ModeId, 3));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(OverlapsId, 1));
+    CHECK(fixture.IntIs(FirstIsTargetId, firstIsTarget * 2));
+
+    REQUIRE(fixture.WriteInt(ModeId, 4));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(OverlapsId, 0));
+
+    REQUIRE(fixture.WriteInt(ModeId, 7));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(OverlapsId, 1));
+    CHECK(fixture.IntIs(FirstIsTargetId, firstIsTarget * 2 + 1));
+    CHECK(logs.Warnings() == BoxProfileWarnings * FixtureBoxes);
+
+    REQUIRE(fixture.WriteInt(ModeId, 5));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(OverlapsId, 0));
+    CHECK(logs.Warnings() == BoxProfileWarnings * FixtureBoxes + 1);
+    REQUIRE(fixture.WriteInt(ModeId, 6));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(OverlapsId, 0));
+    CHECK(logs.Warnings() == BoxProfileWarnings * FixtureBoxes + 2);
+    CHECK(fixture.session.Runtime()->Session().Faults().Size() == 0);
+}
+
+// 물리 장면이 없는 World의 질의는 질의 경고 없이 null·빈 배열이다(엔진 규칙 — 경고는 상자의
+// profile 없음뿐).
 TEST(ScriptWorldQuery_NoPhysicsSceneFindsNothing) {
     Logs logs;
     Fixture fixture(false);
@@ -362,8 +495,11 @@ TEST(ScriptWorldQuery_NoPhysicsSceneFindsNothing) {
     REQUIRE(fixture.Tick());
     CHECK(fixture.IntIs(HitsId, 0));
     CHECK(fixture.IntIs(MissesId, 1));
+    REQUIRE(fixture.WriteInt(ModeId, 2));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(OverlapsId, 0));
     CHECK(fixture.session.Runtime()->Session().Faults().Size() == 0);
-    CHECK(logs.Warnings() == BoxProfileWarnings);
+    CHECK(logs.Warnings() == BoxProfileWarnings * FixtureBoxes);
 }
 
 } // namespace script_world_query_tests_file

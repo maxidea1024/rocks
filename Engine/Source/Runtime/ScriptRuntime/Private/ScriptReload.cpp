@@ -1,0 +1,392 @@
+#include <ScriptRuntime/ScriptRuntime.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Platform/Memory.h>
+#include "ScriptClasses.h"
+#include "ScriptTraceRecorder.h"
+
+// R1 본문 교체 reload다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.4절 a-D1–a-D5·a-D8): 새
+// 프로그램의 바뀐 모듈과 그 import 폐포를 새 revision으로 링크해 VM에 한 번에 적용하고, 클래스
+// 기록을 새 revision으로 옮긴다.
+namespace rocks {
+
+namespace {
+
+constexpr LogCategory LogScriptReload{"ScriptRuntime"};
+
+Result<void> ReloadAppendBytes(Array<uint8>& out, const void* bytes, usize count) noexcept {
+    return out.TryAppend(Span<const uint8>(static_cast<const uint8*>(bytes), count));
+}
+
+Result<void> ReloadAppendId(Array<uint8>& out, const sparks::BytecodeStableId& id) noexcept {
+    if (auto high = ReloadAppendBytes(out, &id.high, sizeof(id.high)); !high) {
+        return high;
+    }
+
+    return ReloadAppendBytes(out, &id.low, sizeof(id.low));
+}
+
+// 함수 index의 본문 hash(없으면 0 hash)를 더한다.
+Result<void> ReloadAppendBody(Array<uint8>& out, const sparks::BytecodeModule& module,
+                              uint32 function) noexcept {
+    static constexpr uint8 NoBody[sparks::BytecodeHashBytes] = {};
+    const uint8* hash =
+        function < module.functions.Size() ? module.functions[function].bodyHash : NoBody;
+    return ReloadAppendBytes(out, hash, sparks::BytecodeHashBytes);
+}
+
+StringView ReloadModulePath(const sparks::BytecodeModule& module) noexcept {
+    return module.path != sparks::NoBytecodeIndex ? module.String(module.path) : StringView();
+}
+
+// module이 path 모듈의 함수를 import하는지다(`<import 경로>:Owner.Name` 참조).
+bool ReloadImportsPath(const sparks::BytecodeModule& module, StringView path) noexcept {
+    for (const sparks::BytecodeRef& ref : module.refs) {
+        if (ref.kind != sparks::BytecodeRefKind::ImportedFunction) {
+            continue;
+        }
+
+        const StringView name = module.String(ref.name);
+        if (name.ByteCount() > path.ByteCount() && name.StartsWith(path) &&
+            name.Data()[path.ByteCount()] == ':') {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 새 revision이 지금 모듈과 다른 bytecode인지다(a-D1 — 원문 content hash 또는 함수 본문 hash가
+// 다르다: 원문이 같아도 다른 모듈의 상수를 접은 본문은 바뀐다, SparksBytecode 6.2절 재컴파일 범위).
+// 같은 객체는 바뀌지 않았다.
+bool ReloadBytecodeChanged(const sparks::BytecodeModule& now,
+                           const sparks::BytecodeModule& next) noexcept {
+    if (&now == &next) {
+        return false;
+    }
+
+    if (!platform::MemoryEquals(now.contentHash, next.contentHash, sparks::BytecodeHashBytes) ||
+        now.functions.Size() != next.functions.Size()) {
+        return true;
+    }
+
+    for (usize at = 0; at < now.functions.Size(); ++at) {
+        if (now.String(now.functions[at].name) != next.String(next.functions[at].name) ||
+            !platform::MemoryEquals(now.functions[at].bodyHash, next.functions[at].bodyHash,
+                                    sparks::BytecodeHashBytes)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+} // namespace
+
+namespace detail {
+
+Result<void> RegistrationSignature(const sparks::BytecodeModule& module,
+                                   Array<uint8>& out) noexcept {
+    out.Clear();
+    if (auto interface = ReloadAppendBytes(out, module.interfaceHash, sparks::BytecodeHashBytes);
+        !interface) {
+        return interface;
+    }
+
+    for (const sparks::BytecodeClass& entry : module.classes) {
+        const uint32 hooks = entry.hookCount;
+        if (auto id = ReloadAppendId(out, entry.id); !id) {
+            return id;
+        }
+
+        if (auto counted = ReloadAppendBytes(out, &hooks, sizeof(hooks)); !counted) {
+            return counted;
+        }
+
+        // hook 모양(종류·Tick 설정·재진입)은 엔진 등록(수명 비트·Tick 기본값)에 들어간다 —
+        // handler는 VM 연결이라 넣지 않는다(LC7b가 다시 푼다).
+        for (uint32 at = entry.firstHook; at < entry.firstHook + entry.hookCount; ++at) {
+            const sparks::BytecodeHook& hook = module.hooks[at];
+            const uint8 shape[] = {static_cast<uint8>(hook.kind), hook.tickFlags,
+                                   static_cast<uint8>(hook.tickPhase),
+                                   static_cast<uint8>(hook.reentry)};
+            if (auto added = ReloadAppendBytes(out, shape, sizeof(shape)); !added) {
+                return added;
+            }
+
+            if (auto added = ReloadAppendBytes(out, &hook.tickInterval, sizeof(hook.tickInterval));
+                !added) {
+                return added;
+            }
+
+            if (auto added = ReloadAppendBytes(out, &hook.tickPriority, sizeof(hook.tickPriority));
+                !added) {
+                return added;
+            }
+        }
+
+        if (auto body = ReloadAppendBody(out, module, entry.initializer); !body) {
+            return body;
+        }
+    }
+
+    for (const sparks::BytecodeType& type : module.types) {
+        if ((type.flags & sparks::BytecodeTypeDeclared) == 0) {
+            continue;
+        }
+
+        const uint8 kind = static_cast<uint8>(type.kind);
+        if (auto id = ReloadAppendId(out, type.id); !id) {
+            return id;
+        }
+
+        if (auto added = ReloadAppendBytes(out, &kind, sizeof(kind)); !added) {
+            return added;
+        }
+
+        if (auto body = ReloadAppendBody(out, module, type.defaultFunction); !body) {
+            return body;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace detail
+
+uint32 ScriptRuntime::ReleaseRetired() noexcept {
+    uint32 released = 0;
+    for (usize at = retired_.Size(); at > 0; --at) {
+        const sparks::VmLinkedModule* old = retired_[at - 1].Get();
+        // 클래스 기록의 캡처가 그 revision의 component 초안을 가리키면 둔다(초안 있는 캡처는 R1이
+        // 다시 만들지 않는다).
+        bool held = false;
+        for (const UniquePtr<detail::ScriptClassRecord>& record : classes_) {
+            held = held || record->module == old;
+            for (const sparks::VmComponentDraft& draft : record->initial.components) {
+                held = held || draft.module == old;
+            }
+        }
+
+        if (held || session_.References(*old)) {
+            continue;
+        }
+
+        if (trace_) {
+            trace_->ForgetModule(*old);
+        }
+
+        static_cast<void>(retired_.TryRemoveAt(at - 1));
+        ++released;
+    }
+
+    return released;
+}
+
+Result<ScriptReloadReport>
+ScriptRuntime::ReloadModules(Span<const sparks::BytecodeModule* const> modules,
+                             sparks::VmReloadExecutions executions,
+                             StringBuilderBase& reason) noexcept {
+    using Out = Result<ScriptReloadReport>;
+    const auto refuse = [&](ErrorCode error) noexcept {
+        Log::Error(LogScriptReload,
+                   "Sparks reload rejected ({Error}): {Reason}; previous revision kept",
+                   ErrorCodeName(error), reason.View());
+        return Out::Failure(error);
+    };
+    if (session_.Running() || InEntry()) {
+        reason.Append("the reload ran inside a script execution");
+        return refuse(ErrorCode::WrongContext);
+    }
+
+    // 경로마다 지금 모듈을 찾는다(a-D1 — 경로 집합이 같아야 한다).
+    const usize count = modules_.Size();
+    if (modules.Size() != count) {
+        reason.AppendFormat("the module list changed ({} modules now, {} requested)", count,
+                            modules.Size());
+        return refuse(ErrorCode::InvalidArgument);
+    }
+
+    Array<usize> next(*allocator_); // 지금 모듈 번호마다 요청 번호
+    Array<uint8> bundle(*allocator_);
+    if (!next.TryResize(count) || !bundle.TryResize(count)) {
+        return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize at = 0; at < count; ++at) {
+        const StringView path = ReloadModulePath(modules_[at]->Module());
+        bool found = false;
+        for (usize asked = 0; asked < modules.Size() && !path.IsEmpty(); ++asked) {
+            if (modules[asked] != nullptr && ReloadModulePath(*modules[asked]) == path) {
+                found = !found;
+                next[at] = asked;
+            }
+        }
+
+        if (!found) {
+            reason.AppendFormat("the module list changed (module '{}' is missing, repeated or has "
+                                "no path)",
+                                path);
+            return refuse(ErrorCode::InvalidArgument);
+        }
+
+        bundle[at] = ReloadBytecodeChanged(modules_[at]->Module(), *modules[next[at]]) ? 1 : 0;
+    }
+
+    // 묶음 모듈을 (전이적으로) import하는 모듈도 묶음이다(VM LC7c2b).
+    for (bool grew = true; grew;) {
+        grew = false;
+        for (usize at = 0; at < count; ++at) {
+            for (usize other = 0; bundle[at] == 0 && other < count; ++other) {
+                if (bundle[other] != 0 &&
+                    ReloadImportsPath(*modules[next[at]],
+                                      ReloadModulePath(modules_[other]->Module()))) {
+                    bundle[at] = 1;
+                    grew = true;
+                }
+            }
+        }
+    }
+
+    ScriptReloadReport report;
+    // R1 판정(a-D2): 등록 서명이 같아야 한다.
+    Array<uint8> before(*allocator_);
+    Array<uint8> after(*allocator_);
+    for (usize at = 0; at < count; ++at) {
+        if (bundle[at] == 0) {
+            continue;
+        }
+
+        ++report.modules;
+        if (!detail::RegistrationSignature(modules_[at]->Module(), before) ||
+            !detail::RegistrationSignature(*modules[next[at]], after)) {
+            return Out::Failure(ErrorCode::OutOfMemory);
+        }
+
+        if (before.Size() != after.Size() ||
+            !platform::MemoryEquals(before.Data(), after.Data(), before.Size())) {
+            reason.AppendFormat("'{}' changes its interface or defaults; it needs an R2 reload "
+                                "(EI6b)",
+                                ReloadModulePath(modules_[at]->Module()));
+            return refuse(ErrorCode::Unsupported);
+        }
+    }
+
+    if (report.modules == 0) {
+        return Out::Success(report);
+    }
+
+    // 새 revision 링크(a-D4 1) — 실패하면 더한 host 묶음을 자른다.
+    const usize bindings = host_.BindingCount();
+    Array<UniquePtr<sparks::VmLinkedModule>> fresh(*allocator_);
+    Array<sparks::VmLinkedModule*> linking(*allocator_);
+    Array<const sparks::VmLinkedModule*> targets(*allocator_);
+    Array<sparks::VmReloadModule> pairs(*allocator_);
+    const auto fail = [&](ErrorCode error) noexcept {
+        fresh.Clear();
+        host_.TruncateBindings(bindings);
+        return refuse(error);
+    };
+    if (!fresh.TryReserve(report.modules) || !linking.TryReserve(report.modules) ||
+        !targets.TryReserve(count) || !pairs.TryReserve(report.modules)) {
+        fresh.Clear();
+        return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize at = 0; at < count; ++at) {
+        if (bundle[at] == 0) {
+            static_cast<void>(targets.TryPushBack(modules_[at].Get()));
+            continue;
+        }
+
+        auto linked = UniquePtr<sparks::VmLinkedModule>::TryMake(*allocator_, *allocator_);
+        if (!linked) {
+            return fail(linked.Error());
+        }
+
+        if (auto bound = sparks::LinkModule(*modules[next[at]], &host_, *linked.Value(), reason);
+            !bound) {
+            return fail(bound.Error());
+        }
+
+        static_cast<void>(linking.TryPushBack(linked.Value().Get()));
+        static_cast<void>(
+            pairs.TryPushBack(sparks::VmReloadModule{modules_[at].Get(), linked.Value().Get()}));
+        static_cast<void>(fresh.TryPushBack(Move(linked.Value())));
+    }
+
+    if (auto resolved = sparks::LinkImports(linking.View(), targets.View(), reason); !resolved) {
+        return fail(resolved.Error());
+    }
+
+    // VM 계획·적용(a-D4 2).
+    sparks::VmReloadPlan plan(*allocator_);
+    if (auto planned = session_.PlanReload(pairs.View(), executions, plan, reason); !planned) {
+        return fail(planned.Error());
+    }
+
+    if (!retired_.TryReserve(retired_.Size() + report.modules)) {
+        return fail(ErrorCode::OutOfMemory);
+    }
+
+    auto applied = session_.ApplyReload(plan);
+    if (!applied) {
+        if (reason.View().IsEmpty()) {
+            reason.Append("the VM could not apply the reload");
+        }
+
+        return fail(applied.Error());
+    }
+
+    report.vm = applied.Value();
+    // 확정(a-D4 3): 클래스 기록과 모듈 표를 새 revision으로 옮긴다.
+    usize made = 0;
+    for (usize at = 0; at < count; ++at) {
+        if (bundle[at] == 0) {
+            continue;
+        }
+
+        sparks::VmLinkedModule* now = fresh[made++].Get();
+        const sparks::BytecodeModule& bytecode = now->Module();
+        for (const UniquePtr<detail::ScriptClassRecord>& record : classes_) {
+            if (record->module != modules_[at].Get()) {
+                continue;
+            }
+
+            const StringView name = record->module->Module().String(
+                record->module->Module().classes[record->classIndex].name);
+            for (uint32 index = 0; index < bytecode.classes.Size(); ++index) {
+                if (bytecode.String(bytecode.classes[index].name) == name) {
+                    record->classIndex = index;
+                }
+            }
+
+            record->module = now;
+        }
+
+        static_cast<void>(retired_.TryPushBack(Move(modules_[at]))); // 예약했다
+        modules_[at] = Move(fresh[made - 1]);
+    }
+
+    // 초기값 캡처의 대상을 새 revision으로 옮긴다(a-D5): R1은 클래스 배치와 `$init` 본문이 같고
+    // 필드 초기값은 상수식이라 캡처한 값도 같다. component 초안은 옛 revision의 참조
+    // 번호를 쥐므로 그 revision은 기록이 쥔다(ReleaseRetired).
+    for (const UniquePtr<detail::ScriptClassRecord>& record : classes_) {
+        if (record->captured && record->initial.module != nullptr) {
+            record->initial.module = record->module;
+            record->initial.classIndex = record->classIndex;
+        }
+    }
+
+    report.released = ReleaseRetired();
+    // Tick 중지가 풀린 instance를 알린다(a-D7 — World가 외부 Tick을 되살린다).
+    NotifyTickStates();
+    Log::Info(LogScriptReload,
+              "Sparks reload applied: {Modules} modules, {Instances} instances, {Cancelled} "
+              "cancelled executions, {Restarted} restarted starts",
+              report.modules, report.vm.instances, report.vm.cancelled, report.vm.restarted);
+    return Out::Success(report);
+}
+
+} // namespace rocks

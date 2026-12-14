@@ -79,6 +79,18 @@
 #include <Ai/Blackboard/BlackboardKeySelector.generated.h>
 #include <Ai/Blackboard/BlackboardKeyType.generated.h>
 #include <Ai/Blackboard/BlackboardTypes.generated.h>
+#include <Ai/Perception/AiPerceptionComponent.generated.h>
+#include <Ai/Perception/AiPerceptionStimuliSourceComponent.generated.h>
+#include <Ai/Perception/AiSenseAffiliationFilter.generated.h>
+#include <Ai/Perception/AiSenseConfig.generated.h>
+#include <Ai/Perception/AiSenseConfigDamage.generated.h>
+#include <Ai/Perception/AiSenseConfigHearing.generated.h>
+#include <Ai/Perception/AiSenseConfigPrediction.generated.h>
+#include <Ai/Perception/AiSenseConfigSight.generated.h>
+#include <Ai/Perception/AiSenseConfigTeam.generated.h>
+#include <Ai/Perception/AiSenseConfigTouch.generated.h>
+#include <Ai/Perception/AiSenseNotifyType.generated.h>
+#include <Ai/Perception/IAiSightTarget.generated.h>
 #include <Config/ConfigContext.h>
 #include <Core/Module/ModuleEntry.h>
 

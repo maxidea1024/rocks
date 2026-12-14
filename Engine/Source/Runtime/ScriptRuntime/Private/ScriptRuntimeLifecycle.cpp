@@ -425,7 +425,7 @@ void ScriptRuntime::EndLifecycleEntry() noexcept {
     }
 
     // 위 순회 안의 중첩 진입이 낸 기록까지 한 번에 알린다(관찰자는 VM을 부르지 않는다).
-    NotifyTickStops();
+    NotifyTickStates();
     lifecycleDepth_ = 0;
     // 진입 표지를 내린 뒤 경계를 닫는다: World가 여기서 지연 변경을 적용할 수 있고(창 밖 진입),
     // 그 hook이 다시 부르는 수명 통로는 새 바깥 진입이다.
@@ -539,7 +539,7 @@ Result<void> ScriptRuntime::BindRegistry(ObjectRegistry& registry,
     return Result<void>::Success();
 }
 
-void ScriptRuntime::NotifyTickStops() noexcept {
+void ScriptRuntime::NotifyTickStates() noexcept {
     // 바깥 진입(객체 Tick 하나하나)마다 오는 자리라 기록이 없으면 바로 돌아간다.
     if (!session_.HasStateChanges()) {
         return;
@@ -547,12 +547,17 @@ void ScriptRuntime::NotifyTickStops() noexcept {
 
     sparks::VmStateChanges changes;
     session_.TakeStateChanges(changes);
-    if (tickStopObserver_ == nullptr) {
+    if (tickStateObserver_ == nullptr) {
         return;
     }
 
+    // 지금 상태로 알린다(멈춘 뒤 reload가 푼 instance는 풀림 — a-D7). 뗀 instance는 멈춤으로
+    // 알린다(받는 쪽이 파괴·회수된 객체를 넘긴다).
     for (uint32 at = 0; at < changes.count; ++at) {
-        tickStopObserver_(tickStopObserverUser_, host_.FromVm(changes.handles[at]));
+        const uint32 instance = session_.Find(changes.handles[at]);
+        const bool stopped = instance == sparks::NoBytecodeIndex ||
+                             session_.StateOf(instance) != sparks::VmSession::InstanceState::Normal;
+        tickStateObserver_(tickStateObserverUser_, host_.FromVm(changes.handles[at]), stopped);
     }
 
     if (changes.overflowed == 0) {
@@ -566,9 +571,9 @@ void ScriptRuntime::NotifyTickStops() noexcept {
               "for stopped ticks",
               changes.overflowed);
     instances_.ForEach([this](const uint64& vm, InstanceState& state) noexcept {
-        if (session_.StateOf(session_.Find(vm)) != sparks::VmSession::InstanceState::Normal) {
-            tickStopObserver_(tickStopObserverUser_, state.object);
-        }
+        tickStateObserver_(tickStateObserverUser_, state.object,
+                           session_.StateOf(session_.Find(vm)) !=
+                               sparks::VmSession::InstanceState::Normal);
     });
 }
 

@@ -80,6 +80,9 @@ struct TextCatalogDiagnostic {
     // 파일 전체를 거부한 진단이다(크기 초과, JSON5 문법, 파일 머리 — 8.3절 "파일 감시와
     // 재게시"). 화면 알림(TextService::OnFileRejected)의 원천이다.
     bool fileRejected = false;
+    // 거부한 파일 대신 기억한 이전 내용을 읽었다(fileRejected일 때만 참일 수 있다). 거짓이면 그
+    // 파일의 항목이 없어 원문이 보인다(처음 읽기, 기억 없는 읽기). 화면 알림 문구가 고른다.
+    bool usedPreviousContent = false;
 };
 
 // 번역 파일마다 마지막으로 받은 내용(파일 머리를 통과한 byte)이다(Docs/Design/Localization 8.3절

@@ -297,6 +297,28 @@ public:
     // 0 벡터, cm).
     Vec3d ActorLocation() const noexcept;
 
+    // 눈 시점(위치 cm·회전 도)이다(UE AActor::GetActorEyesViewPoint — Docs/Design/AiRuntime 9.3절).
+    // 기본은 ActorLocation()과 뿌리 SceneComponent의 월드 회전(뿌리가 없으면 0)이고 참이다.
+    // Pawn은 눈 위치와 view rotation, Controller는 조종 Pawn의 값으로 재정의한다. 시점이 없으면
+    // (Pawn 없는 Controller) 거짓이고 출력은 그대로다. AI 시야(perception)·LineOfSightTo가 쓴다.
+    //
+    // 사용 예:
+    //   Vec3d eye;
+    //   Rotator<double> facing;
+    //   if (actor.ActorEyesViewPoint(eye, facing)) { ... }
+    virtual bool ActorEyesViewPoint(Vec3d& location, Rotator<double>& rotation) const noexcept;
+
+    // 다른 Actor가 이 Actor를 겨눌 점이다(UE AActor::GetTargetLocation — 9.3절). requestedBy는
+    // 묻는 쪽(없을 수 있다)이다. 기본은 ActorLocation()이다.
+    virtual Vec3d TargetLocation(ObjectHandle requestedBy) const noexcept {
+        (void)requestedBy;
+        return ActorLocation();
+    }
+
+    // 속도(cm/s)다(UE AActor::GetVelocity — 9.3절). 기본은 뿌리 SceneComponent의
+    // ComponentVelocity, 뿌리가 없으면 0이다.
+    virtual Vec3d Velocity() const noexcept;
+
     // 대표 SceneComponent다. 없으면 null handle이다.
     ObjectHandle RootComponent() const noexcept {
         return rootComponent_.Handle();

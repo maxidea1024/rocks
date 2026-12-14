@@ -264,9 +264,9 @@ TEST(PrefabChain_MissingBaseAndNested) {
 }
 
 // 대각선 공유와 키 메모 경로도 깊이·노드를 판정한다:
-// - 배가 사슬(P_i가 P_{i-1}을 두 번 중첩): 노드 2^i·n이 4096을 넘는 첫 i에서 PrefabNodeLimit(두
-// 번째
-//   배치 — 완료 표 경로). 각 prefab은 한 번만 걷는다(머리 1 + 입력 1).
+// - 4배 사슬(P_i가 P_{i-1}을 네 번 중첩): 노드 4^i·n이 MaxPrefabInstanceNodes를 넘는 첫 i에서
+//   PrefabNodeLimit(두 번째 이후 배치 — 완료 표 경로). 각 prefab은 한 번만 걷는다(머리 1 + 입력
+//   1). 배가 사슬은 합 한도(65536)에 닿기 전에 깊이 한도(16)를 넘으므로 4배다.
 // - 같은 실패를 키 메모 경로로도 낸다(P_{i-1}을 먼저 걸어 메모를 남긴 캐시).
 // - 메모로 건너뛴 16단 중첩을 한 층 더 감싸면 메모 자리에서 PrefabDepthExceeded(related = 16단
 // 뿌리).
@@ -279,18 +279,22 @@ TEST(PrefabChain_DiagonalReuseStillChecksDepthAndNodes) {
     REQUIRE(leafNodes > 0);
     uint32 over = 0;
     uint64 nodes = leafNodes;
-    while (nodes <= MaxPrefabNodes) {
-        nodes *= 2;
+    while (nodes <= MaxPrefabInstanceNodes) {
+        nodes *= ChainFanOut;
         ++over;
     }
 
     REQUIRE(over >= 2);
     REQUIRE(over <= MaxDoubling);
+    REQUIRE(over < MaxPrefabNestingDepth);
+    const Guid instances[ChainFanOut] = {FirstInstance, SecondInstance, ThirdInstance,
+                                         FourthInstance};
     for (uint32 index = 1; index <= over; ++index) {
         const uint64 child = index == 1 ? LeafFirst : Doubling + index - 1;
         REQUIRE(scene.Empty(Doubling + index));
-        REQUIRE(scene.AddNested(Doubling + index, child, FirstInstance));
-        REQUIRE(scene.AddNested(Doubling + index, child, SecondInstance));
+        for (const Guid& instance : instances) {
+            REQUIRE(scene.AddNested(Doubling + index, child, instance));
+        }
     }
 
     PrefabResolveInput input(scene.env.allocator);
@@ -307,7 +311,7 @@ TEST(PrefabChain_DiagonalReuseStillChecksDepthAndNodes) {
         REQUIRE(memo != nullptr);
         CHECK(memo->dependencies.Size() == over);
 
-        // 메모 경로: 바깥 한 단은 메모 P_{over-1}을 옮기고 두 번째 배치(완료 표)에서 넘는다.
+        // 메모 경로: 바깥 한 단은 메모 P_{over-1}을 옮기고 뒤 배치(완료 표)에서 넘는다.
         auto viaMemo = scene.Collect(cache, Doubling + over, input, &failure);
         REQUIRE(!viaMemo);
         CheckFailure(failure, ErrorCode::CapacityExceeded, AssetDiagnosticCode::PrefabNodeLimit,

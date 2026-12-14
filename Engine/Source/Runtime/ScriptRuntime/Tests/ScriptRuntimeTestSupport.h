@@ -71,6 +71,54 @@ public:
         return compilation_.ModuleBytecode(0);
     }
 
+    // 한 패키지의 모듈 둘(앞이 import 대상일 수 있다 — `import <앞 파일 이름>;`)을 함께 컴파일한다.
+    // 성공하면 Module(0)·Module(1)이 차례로 두 모듈이다.
+    bool BuildPair(StringView schema, StringView firstFile, StringView firstProgram,
+                   StringView secondFile, StringView secondProgram,
+                   StringView manifest = StringView()) noexcept {
+        if (!schema.IsEmpty()) {
+            auto bindings = sources_.TryAdd("Schema/Fixture.sparkbind.json", schema, diagnostics_);
+            if (!bindings || !compilation_.AddBindingSchema(bindings.Value())) {
+                return false;
+            }
+        }
+
+        StringBuilder<64> firstPath(*allocator_);
+        StringBuilder<64> secondPath(*allocator_);
+        firstPath.Append("Game/").Append(firstFile);
+        secondPath.Append("Game/").Append(secondFile);
+        auto packageSource =
+            sources_.TryAdd("Game/SparksPackage.json5", DefaultPackage, diagnostics_);
+        auto first = sources_.TryAdd(firstPath.View(), firstProgram, diagnostics_);
+        auto second = sources_.TryAdd(secondPath.View(), secondProgram, diagnostics_);
+        if (firstPath.HasFailed() || secondPath.HasFailed() || !packageSource || !first ||
+            !second) {
+            return false;
+        }
+
+        auto added = compilation_.AddPackage(packageSource.Value());
+        if (!added || !compilation_.AddModule(added.Value(), first.Value(), firstFile) ||
+            !compilation_.AddModule(added.Value(), second.Value(), secondFile)) {
+            return false;
+        }
+
+        if (!manifest.IsEmpty()) {
+            auto ids = sources_.TryAdd("Game/Game.rocksids.json", manifest, diagnostics_);
+            if (!ids || !compilation_.AddIdManifest(added.Value(), ids.Value())) {
+                return false;
+            }
+        }
+
+        return compilation_.Check(diagnostics_) && diagnostics_.Count() == 0 &&
+               compilation_.ModuleBytecode(0) != nullptr &&
+               compilation_.ModuleBytecode(1) != nullptr;
+    }
+
+    // 컴파일한 index번 모듈이다(없으면 null).
+    const sparks::BytecodeModule* Module(uint32 index) const noexcept {
+        return compilation_.ModuleBytecode(index);
+    }
+
     // 첫 진단의 글자다(시험 실패 진단용 — 없으면 빈 글자).
     StringView FirstDiagnostic() const noexcept {
         return diagnostics_.Count() == 0 ? StringView() : diagnostics_[0].Message();

@@ -13,8 +13,8 @@ namespace rocks {
 // 명령줄 인자 앞부분이다(`--culture=ko-KR`).
 inline constexpr StringView CultureArgumentPrefix = "--culture=";
 
-// 사용자 설정 이름과 그 콘솔 이름 영역이다(부팅 CVar — 빈 값은 없음). 영역은 기본 표에 없어
-// TextCatalog 모듈이 RegisterSettings에서 더한다.
+// 사용자 설정 이름과 그 콘솔 이름 영역이다(실행 중 바꿀 수 있는 CVar — 빈 값은 없음). 영역은 기본
+// 표에 없어 TextCatalog 모듈이 RegisterSettings에서 더한다.
 inline constexpr StringView CultureSettingName = "internationalization.culture";
 inline constexpr StringView CultureSettingRegion = "internationalization";
 
@@ -39,11 +39,12 @@ ROCKS_TEXTCATALOG_API StringView StartupCultureSourceName(StartupCultureSource s
 ROCKS_TEXTCATALOG_API Result<bool> FindCultureArgument(Span<const StringView> arguments,
                                                        StringView& value) noexcept;
 
-// 사용자 설정 internationalization.culture의 값이다(빈 뷰면 없음). 부팅 CVar라 설정 문맥이 시작을
-// 마친 뒤(HostSettings::CompleteStartup — TextCatalog 모듈의 RegisterSettings가 등록한 뒤) 게임
-// 스레드에서 부른다. 묶인 설정이 없거나 등록 전이거나 개발 빌드에서 봉인 전이면 CVar 계약대로
-// Fatal이다(Docs/Design/CVarSystem). 반환 뷰는 다음 설정 Sync·Register까지 유효하므로 바로
-// ApplyStartupCulture에 넘긴다.
+// 사용자 설정 internationalization.culture의 값이다(빈 뷰면 없음 — 이 스레드에 묶인 설정 snapshot의
+// 값). 설정 문맥이 시작을 마친 뒤(HostSettings::CompleteStartup — TextCatalog 모듈의
+// RegisterSettings가 등록한 뒤) 게임 스레드에서 부른다. 실행 중 바뀌면
+// TextService::FollowCultureSetting이 따른다. 묶인 설정이 없거나 등록 전이면 CVar 계약대로
+// Fatal이다(Docs/Design/CVarSystem). 반환 뷰는 다음 설정 Sync·Register까지
+// 유효하므로 바로 ApplyStartupCulture에 넘긴다.
 //
 // 사용 예(엔진 부트 — 설정 시작 뒤):
 //   StartupCultureRequest request;

@@ -25,8 +25,8 @@ Gameplay `Gameplay/Ai/`에 둔다(AID50 — `AiController`가 구현한다).
   - `static TeamAttitude Attitude(GenericTeamId a, GenericTeamId b)`: 판정 함수로 계산한다. 판정 함수가 비었으면 Neutral(UE).
   - `static void SetAttitudeSolver(TeamAttitudeSolver)`·`ResetAttitudeSolver()`(UE): `TeamAttitudeSolver = TeamAttitude (*)(GenericTeamId, GenericTeamId) noexcept`. 기본 판정은 다르면 Hostile, 같으면 Friendly(UE `DefaultTeamAttitudeSolver` — NoTeam끼리도 Friendly). 판정 함수는 프로세스 하나에 하나이고 atomic 포인터다(AID51). 게임 모듈이 시작할 때 건다.
   - `static GenericTeamId TeamIdentifier(World&, ObjectHandle actor)`(UE `GetTeamIdentifier`): actor가 `IGenericTeamAgent`면 그 `TeamId()`, 아니면(없음·죽음 포함) NoTeam.
-  - `static TeamAttitude Attitude(World&, ObjectHandle a, ObjectHandle b)`(UE `GetAttitude(const AActor*, const AActor*)`): a가 agent가 아니거나 b가 살아 있지 않으면 Neutral, 아니면 `a.TeamAttitudeTowards(b)`.
-- **`IGenericTeamAgent`**(`ROCKS_INTERFACE(NativeOnly)`, UE `IGenericTeamAgentInterface`): `virtual void SetTeamId(GenericTeamId)`(기본 아무것도 안 함), `virtual GenericTeamId TeamId() const`(기본 NoTeam), `virtual TeamAttitude TeamAttitudeTowards(const Actor& other) const`(기본: other가 agent면 `Attitude(TeamId(), other.TeamId())`, 아니면 Neutral — UE).
+  - `static TeamAttitude Attitude(World&, ObjectHandle a, ObjectHandle b)`(UE `GetAttitude(const AActor*, const AActor*)`): a가 agent가 아니거나 b가 살아 있지 않으면 Neutral, 아니면 `a.TeamAttitudeTowards(world, b)`.
+- **`IGenericTeamAgent`**(`ROCKS_INTERFACE(NativeOnly)`, UE `IGenericTeamAgentInterface`): `virtual void SetTeamId(GenericTeamId)`(기본 아무것도 안 함), `virtual GenericTeamId TeamId() const`(기본 NoTeam), `virtual TeamAttitude TeamAttitudeTowards(World&, ObjectHandle other) const`(기본: other가 살아 있는 agent면 `Attitude(TeamId(), other.TeamId())`, 아니면 Neutral — UE. interface 찾기가 Borrow를 받으므로 UE `const AActor&` 대신 handle이다).
 - **`AiController`**가 구현한다(UE `AAIController::TeamID` — native 필드 `teamId_`, NoTeam). `SetTeamId`는 값만 바꾼다(UE도 perception에 알리지 않는다 — `@todo`).
 
 ### 9.3 Actor 시점·target 위치·속도(AI5a)
@@ -93,7 +93,7 @@ Ai `Ai/Perception/`에 둔다. 로그 범주 `LogAiPerception`.
 
 - **`AiSenseConfig`**(ROCKS_STRUCT, UE `UAISenseConfig`): `Color debugColor`(흰색), `float maxAge = 0`(0 = 만료 없음 → `MaxAge()`는 NeverHappenedAge), `bool startsEnabled = true`. 감각마다 파생 struct(9.13·9.14절)를 둔다. component는 `InstancedStruct<AiSenseConfig>`로 쥔다(AID54 — UE `Instanced` 하위 객체).
 - **`AiSense`**(C++ 추상 클래스 — World 객체가 아니다, UE `UAISense`): 시스템이 allocator로 만들고 쥔다. 필드: `AiSenseId`, 시스템 포인터, `notifyType`(OnEveryPerception), `wantsNewPawnNotification`, `autoRegisterAllPawnsAsSources`, `needsForgettingNotification`, `timeUntilNextUpdate`(`SuspendNextUpdate = FLT_MAX`). 함수(UE 같은 이름): `ProgressTime(dt) → bool`, `Tick()`(남은 시간이 0 이하면 `Update()`를 부르고 반환을 다음 시간으로), `virtual float Update()`(기본 SuspendNextUpdate), `virtual RegisterSource(ObjectHandle)`·`UnregisterSource`, `virtual OnNewListener`·`OnListenerUpdate`·`OnListenerRemoved`(listener와 component를 받는다), `virtual OnListenerConfigUpdated`(기본 OnListenerUpdate), `virtual OnListenerForgetsActor`·`OnListenerForgetsAll`, `virtual OnNewPawn(ObjectHandle)`(기본: `wantsNewPawnNotification`이면 Warning `{Sense} wants new pawn notifications but does not override OnNewPawn` — UE), `RequestImmediateUpdate()`, `RequestUpdateInSeconds(s)`, `WantsUpdateOnlyOnPerceptionValueChange()`.
-- **감각 종류 표**: `AiSenseTypeInfo { Name name; NativeTypeKey configType; 생성 함수 }`. `AiPerceptionSystem::RegisterSenseType(const AiSenseTypeInfo&) → Result<AiSenseId>`: 같은 이름·같은 config 형식이면 `AlreadyExists`, `MaxAiSenses`를 넘으면 `CapacityExceeded`. 시스템 `Initialize`가 내장 6종을 이 순서로 등록한다: Sight 0, Hearing 1, Damage 2, Touch 3, Team 4, Prediction 5(UE 이름의 `AISense_` 뒤 — `GetSenseName`). 게임 C++ 감각은 `Initialize` 뒤 listener 전에 등록한다. 종류 id는 등록 순서이고 instance는 처음 필요할 때 만든다(UE `RegisterSenseClass` — 9.10절).
+- **감각 종류 표**: `AiSenseTypeInfo { StringView name; matchConfig(설정 → 공통 부분 또는 null); create(instance 생성) }`(`AiSenseTypeInfo::Of<Sense, Config>(name)`이 채운다). `AiPerceptionSystem::RegisterSenseType(const AiSenseTypeInfo&) → Result<AiSenseId>`: 같은 이름이면 `AlreadyExists`(9.18절), 빈 이름·함수 없음 `InvalidArgument`, `MaxAiSenses`를 넘으면 `CapacityExceeded`. 시스템 `Initialize`가 내장 6종을 이 순서로 등록한다: Sight 0, Hearing 1, Damage 2, Touch 3, Team 4, Prediction 5(UE 이름의 `AISense_` 뒤 — `GetSenseName`). 게임 C++ 감각은 `Initialize` 뒤 listener 전에 등록한다. 종류 id는 등록 순서이고 instance는 처음 필요할 때 만든다(UE `RegisterSenseClass` — 9.10절).
 - config 형식 → 감각 종류: `InstancedStruct`의 struct 형식으로 표를 찾는다(UE `GetSenseImplementation`). 기반 `AiSenseConfig` 자체나 등록되지 않은 형식은 Warning `Perception component #{Slot} has a sense config without a sense type ({Type})` 뒤 건너뛴다.
 
 ### 9.10 AiPerceptionSystem(AI5b)
@@ -172,6 +172,8 @@ Ai `Ai/Perception/`에 둔다. 로그 범주 `LogAiPerception`.
 10. perception component의 시스템 없음은 Warning이다(UE는 조용히 넘어간다).
 11. 질의 나이는 sight 갱신 횟수다(UE 엔진 frame 수 — sight는 매 Tick 갱신해 같다).
 12. AiController는 perception component를 찾지 않고 component가 자기를 건다(UE는 둘 다 한다 — Gameplay가 Ai 형식을 모른다).
+13. 깨어난 뒤 더한 감각 설정은 바로 listener filter에 들어간다(9.18절). UE `ConfigureSense`는 새 설정을 감각에 등록하지만 listener의 filter를 다시 읽지 않아, 다음 `RequestStimuliListenerUpdate`까지 그 감각이 listener를 모른다(설정이 없던 component는 listener로 등록되지도 않는다).
+14. Destroy를 요청한 Actor는 frame 끝까지 PendingDestroy로 남는다(UE는 Destroy 안에서 EndPlay). sight는 그 사이 만난 대상을 원천 해제처럼 놓친다(9.19절).
 
 ### 9.16 시험
 
@@ -194,3 +196,41 @@ Ai `Ai/Perception/`에 둔다. 로그 범주 `LogAiPerception`.
 | `AiSenseSight_Basic` | 보임·벽 뒤 안 보임·lose 반경·주변 시야각·near clipping·back offset·affiliation |
 | `AiSenseSight_Budget` | `maxTracesPerTick`으로 나뉜 처리, 범위 안·밖 엇갈림 |
 | `AiSenseSight_AutoSuccessAndInterface` | 마지막 본 위치 자동 성공, `IAiSightTarget`(component·Actor), 원천 해제 때 실패 자극, 잊기 |
+
+### 9.17 AI5a 구현 세부
+
+구현(개정 27)에서 정한 것이다.
+
+- **파일**: Gameplay `Gameplay/Ai/TeamAttitude.h`·`GenericTeamId.h`·`IGenericTeamAgent.h`·`IAiPerceptionListener.h`, 구현 `Private/Ai/GenericTeamId.cpp`(판정 함수 칸은 `constinit platform::Atomic<TeamAttitudeSolver>` — Acquire 읽기·Release 쓰기), 눈 시점·시야 `Private/ControllerSight.cpp`. World `World/ActorPlayObserver.h`. Ai `Ai/AiPerceptionDefaults.h`, 로그 범주 `LogAiPerception`("AiPerception" — `Private/AiLog.h`).
+- **interface 판정**: `ObjectCast`가 Borrow를 받으므로 `TeamAttitudeTowards`는 `(World&, ObjectHandle other)`다(9.2절). `GenericTeamId::Attitude(World&, a, b)`는 a를 빌린 채 b를 다시 빌린다(다른 객체 — a와 b가 같으면 둘째 Borrow가 실패해 Neutral이다. UE는 Friendly).
+- **Pawn 눈 회전**: Controller가 있으면 그 control rotation, 없으면 root 회전(`Actor::ActorEyesViewPoint`)이다. `Pawn::TryGetViewRotation`(non-const)과 값은 같다.
+- **시야 공통부**: `Controller`의 protected `ProbeLineOfSight`(시점·첫 trace·Pawn·capsule·거리 검사 → `SightProbe::Visible`·`Hidden`·`Continue`)와 `IsSightBlocked`(조종 Pawn·대상 무시, trace 이름 `LineOfSight`)를 기반·AiController가 같이 쓴다. other가 살아 있는 Actor가 아니면 첫 trace 전에 거짓이다.
+- **AiController 옆 점**: 반경² / 거리² 비 검사는 거리가 0보다 클 때만 한다(UE는 0으로 나눠 무한대가 되어 옆을 본다 — 같은 결과). `losFlag`는 편집 표시 없는 `ROCKS_PROPERTY()`(UE `UPROPERTY()`), `skipExtraLosChecks`는 `Edit`이다.
+- **World 관찰자**: `ActorRecord::playObserved`가 Started를 보낸 Actor를 표시하고 정리(`DestroyActorNow`) 첫머리에서 Ending을 한 번 보낸다(관찰자를 나중에 끄면 Ending도 오지 않는다). 관찰자가 Actor를 파괴하면 그 Actor의 나머지 시작 처리를 건너뛴다. 자리 확인용 `CurrentActorPlayObserver()`·`CurrentNoiseHandler()`를 더했다(9.10절 `AlreadyRegistered` 판정).
+- **설정 검사**: 수 값 6개가 비유한이거나 aging·소리 속도·시간 조각·고중요도 거리·한계 중요도가 음수, 중요도 상한 ≤ 0, trace·질의 간격 < 1이면 Warning `AI settings rejected: perception values must be finite, not negative and trace and query counts at least one` 뒤 `InvalidArgument`. aging 0은 받는다(매 Tick aging).
+- **시험**: Gameplay `Tests/ControllerSightTests.cpp`(`GenericTeamId_Attitude`·`Actor_EyesViewPointTargetVelocity`·`Controller_LineOfSightTo`·`World_ActorPlayObserver`·`AiController_PerceptionLink`), Ai `Tests/AiPerceptionSettingsTests.cpp`(`AiSettings_PerceptionValidate`). 시야 시험은 PhysicsWorldSubsystem World에서 Visibility를 막는 상자로 가리고, 관찰자 줄마다 y를 띄워 capsule이 겹치지 않게 한다(설정 문맥 없는 World에서 Pawn capsule은 사용자 값이라 Visibility를 막는다 — 주어진 시점은 다른 capsule을 비킨다). `ActorsPerceptionUpdated` 호출은 AI5b 시험이 본다.
+
+### 9.18 AI5b 구현 세부
+
+구현(개정 28)에서 정한 것이다.
+
+- **파일**: 공개 `Ai/Perception/` — 형식(`AiSenseId`·`AiSenseMask`·`AiSenseNotifyType`·`AiStimulus`·`AiSenseAffiliationFilter`·`AiPerceptionListener`·`AiActorPerceptionInfo`·`AiPerceptionNoticeKind`·`AiPerceptionNotice`), 설정(`AiSenseConfig`·`…Hearing`·`…Damage`·`…Touch`·`…Team`·`…Prediction`), 감각(`AiSense`·`AiSenseTypeInfo`·`AiSenseHearing`·`AiSenseDamage`·`AiSenseTouch`·`AiSenseTeam`·`AiSensePrediction`), 사건(`AiNoiseEvent`·`AiDamageEvent`·`AiTouchEvent`·`AiTeamStimulusEvent`·`AiPredictionEvent`), `AiPerceptionSystem`·`AiPerceptionComponent`·`AiPerceptionStimuliSourceComponent`. 구현 `Private/Perception/AiPerceptionTypes.cpp`·`AiPerceptionSystem.cpp`·`AiPerceptionComponent.cpp`·`AiPerceptionStimuliSourceComponent.cpp`·`AiEventSenses.cpp`.
+- **감각 번호**: AI5b의 내장 감각은 Hearing 0·Damage 1·Touch 2·Team 3·Prediction 4다. AI5c가 Sight를 맨 앞에 더하면 9.9절 번호(Sight 0 …)가 된다(번호는 World 실행 값이라 저장하지 않는다).
+- **감각 이름**: 감각 클래스마다 `static constexpr StringView SenseTypeName`("Hearing" 등)이 있다. 시스템은 등록 때 이름을 World 이름 pool에 넣어 `Name`도 둔다(pool이 없으면 None — Name으로 찾기가 안 된다). `RegisterSenseType`은 이름만 겹침을 본다(대소문자 무시 — `NameTextEquals`). `InstantiatedSense<Sense>()`는 `Sense::SenseTypeName` 자리의 instance다(RTTI를 쓰지 않는다 — 내장 이름은 Initialize가 먼저 잡는다).
+- **표**: listener 표·원천 표·인지 정보 표는 `OrderedMap`(등록 순서)이고 handle 키는 `Hash<ObjectHandle>`을 쓴다(기본 SeededHash는 정수 키만 받는다). 죽은 listener 정리와 자극 처리는 번호를 먼저 모은 뒤 한다(처리 중 관찰자가 표를 바꿀 수 있다).
+- **설정 뒤늦게 더하기**: 깨어난 뒤 `ConfigureSense`로 새 설정을 더하면 감각에 등록하고 `UpdateListener`로 listener를 등록하거나 filter를 다시 읽는다(9.15절 13). 있던 설정을 바꾸면 만료 나이만 바꾸고 `OnListenerConfigUpdated`다(UE).
+- **Pawn instigator**: `Pawn::OnFrameworkPreAwake`가 instigator가 없으면 자기로 둔다(UE `APawn::PreInitializeComponents` — Pawn.cpp:107). AI4c1 `Actor::MakeNoise`는 instigator가 없으면 소음을 버리므로 이것이 없으면 Pawn 소음이 들리지 않는다.
+- **로그**: 시스템 없음 Warning `Perception component #{Slot} found no perception system`, 감각 없는 설정 Warning `… has a sense config without a sense type`, 설정 없는 감각 켜기 Warning `… has no config for sense {Sense}`, AiController 연결 충돌 Warning `… is not the perception component of its AI controller`, 설정 없는 감각의 자극 Error `… got a stimulus of sense {Sense} it has no config for`(만료 없음으로 넣는다), 할당 실패는 Error(사건·자극·갱신 하나를 잃는다). 시스템·감각이 없을 때의 사건 보고는 조용하다(9.10절).
+- **시험**: Ai `Tests/AiPerceptionTests.cpp` — `AiPerceptionSystem_SenseTypes`(번호·이름·상한·instance·자리 충돌), `AiPerceptionComponent_ListenerLifecycle`, `AiSenseHearing_MakeNoise`(다음 Tick 배달·범위·loudness·maxRange·아군·만료), `AiSenseEvents_DamageTouchTeamPrediction`, `AiPerceptionStimuliSource_Register`, `AiPerceptionComponent_ObserversAndForget`. World는 GameInstance World에 `AiPerceptionSystem`을 넣고, Pawn은 이동 컴포넌트 없는 기반 Pawn에 root를 붙인다(frame 동안 움직이지 않는다). 소리 속도 지연은 설정 문맥이 있는 World가 필요해 시험하지 않았다.
+
+### 9.19 AI5c 구현 세부
+
+구현(개정 29)에서 정한 것이다. AI5는 여기서 끝난다.
+
+- **파일**: 공개 `Ai/Perception/AiSenseConfigSight.h`·`AiSenseSight.h`·`AiSightCone.h`·`AiSightVisibility.h`·`AiCanBeSeenFromContext.h`·`IAiSightTarget.h`, `Ai/AiTypes.h`의 `AiInvalidRange`(−1). 구현 `Private/Perception/AiSenseSight.cpp`. 시스템은 `Initialize`에서 `AiSettings` 사본을 쥐고(`Settings()`) sight 예산을 거기서 읽는다.
+- **감각 번호**: 내장 등록 순서 맨 앞에 Sight를 더해 9.9절 번호(Sight 0 … Prediction 5)가 됐다.
+- **`IAiSightTarget::CanBeSeenFrom(World&, context, seen, losChecks, strength, userData)`**: 구현이 trace하려면 World가 필요해 첫 인자로 받는다. 문맥의 질의 식별은 listener 번호와 대상 handle이다(UE `FAISightQueryID`). 시험 fixture는 정한 답·세기·본 위치 offset을 돌려준다.
+- **보임 판정**: trace hit의 `HitResult::actor`부터 Owner 사슬을 올라가 대상이면 보인다(UE `IsOwnedBy`). 대상 자신의 충돌이 trace를 막아도 보인다.
+- **파괴 요청된 대상**: Rocks는 Actor 끝(`OnFrameworkEndPlay`·Ending 관찰)을 frame 끝에 처리하므로 그 전에 sight 갱신이 PendingDestroy 대상을 만날 수 있다. 그런 대상은 `UnregisterSource`처럼 질의를 지우고 보이던 listener에 실패 자극을 넘긴다(9.15절 14). 레코드가 없는 handle이 표에 남아 있을 때만 Error `Invalid sight targets found during the sight update`다. `UnregisterSource`의 실패 자극은 대상이 파괴 중이어도 넘긴다(UE는 EndPlay 때 Actor가 아직 유효하다).
+- **점수**: 질의 나이는 sight `Update` 횟수다(갱신마다 먼저 1 늘린다). UE와 같게 가까운(중요도 높은) 질의를 매 갱신 다시 보므로, 먼 질의는 나이가 중요도 차를 넘을 때(기본 값으로 약 11 갱신) 처리된다 — 시험은 이것을 기다린다.
+- **시험**: Ai `Tests/AiSightTests.cpp` — `AiSightCone_Check`, `AiSenseSight_Basic`(반경·놓치는 반경·반각·near clipping·뒤로 민 꼭짓점·소속), `AiSenseSight_Obstruction`(벽·대상 자신의 충돌), `AiSenseSight_Budget`(trace 6개·범위 밖 목록·나중 처리), `AiSenseSight_AutoSuccessInterfaceAndRelease`(자동 성공·`IAiSightTarget`·잊기·파괴). fixture `ai_fixture::TestTeamPawn`(team Pawn)·`TestSightTargetActor`(AiTestFixtures). Ai 시험 묶음에 Physics 모듈을 더했다. GameInstance 맵의 기본 Pawn(원점)도 Pawn이라 sight 대상이 된다(시험은 원뿔 밖으로 둔다).

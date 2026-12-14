@@ -72,9 +72,10 @@ constexpr StringView ExtraManifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Extra.Hopper.Trace", "id": "00000000000000000000000000000b21", "aliases": [], "retired": false }
 ] })json";
 
-// 같은 경로·같은 manifest의 다른 빌드다(Tick이 4를 붙인다 — content hash가 다르다).
+// 같은 경로·같은 manifest의 다른 빌드다(Trace 기본값이 다르다 — 등록 서명이 다르다, 28장 32.4절
+// a-D3. 본문만 다른 빌드는 합류한다).
 constexpr StringView OtherProgram = R"(class Walker : Actor {
-    var Trace: int = 0;
+    var Trace: int = 9;
 
     on Awake() {
         Trace = Trace * 10 + 1;
@@ -459,7 +460,7 @@ TEST(ScriptWorld_ShareRefusesOtherBuild) {
     CHECK(!fixture.side.world->Initialize());
     CHECK(fixture.side.session.BoundWorld() == nullptr);
     CHECK(fixture.side.session.Runtime() == nullptr);
-    CHECK(logs.Contains("loaded a different build of it"));
+    CHECK(logs.Contains("loaded a build of it with other declarations or defaults"));
     CHECK(fixture.share.RuntimeCount() == 1);
     CHECK(fixture.share.ModuleProviders(path) == 1);
     auto walker = fixture.main.world->SpawnActor(WalkerType);

@@ -9,6 +9,7 @@
 #include <TestSupport/Test.h>
 #include <World/SceneComponent.h>
 #include <World/World.h>
+#include <World/LevelExpandedReference.generated.h>
 #include <World/WorldCreationPermit.h>
 #include "PrefabOverrideTestScene.h"
 #include <string.h>
@@ -31,11 +32,11 @@ constexpr Guid NestingSecond{0x4e434632, 2};
 
 // roots 본문의 평범한 해석 입력이다(asset·키를 담는다).
 UniquePtr<PrefabArchetypeInput> InputOf(CollectScene& scene, Span<const ObjectHandle> roots,
-                                        AssetId asset) noexcept {
+                                        AssetId asset, PrefabNodeGuids guids = {}) noexcept {
     auto made = UniquePtr<PrefabArchetypeInput>::TryMake(scene.allocator, scene.allocator);
     PrefabBodyEncodeResult encoded(scene.allocator);
     if (!made || !EncodePrefabBody(scene.allocator, scene.source->Objects(), scene.types,
-                                   scene.source->Access(), roots, {}, encoded)) {
+                                   scene.source->Access(), roots, guids, encoded)) {
         CHECK(false);
         return {};
     }
@@ -76,10 +77,13 @@ void AddEntry(PrefabResolveInput& input, UniquePtr<PrefabArchetypeInput> entry) 
 SharedPtr<const PrefabArchetype>
 ResolveTwice(CollectScene& scene, Span<const ObjectHandle> innerRoots,
              Span<const ObjectHandle> bodyRoots,
-             const Transform& firstTransform = Transform::Identity()) noexcept {
+             const Transform& firstTransform = Transform::Identity(),
+             bool (*editOuter)(PrefabArchetypeInput& outer, void* user) = nullptr,
+             void* user = nullptr, PrefabNodeGuids innerGuids = {}) noexcept {
     auto outer = InputOf(scene, bodyRoots, NestingOuterAsset);
-    auto inner = InputOf(scene, innerRoots, NestingInnerAsset);
-    if (outer.Get() == nullptr || inner.Get() == nullptr) {
+    auto inner = InputOf(scene, innerRoots, NestingInnerAsset, innerGuids);
+    if (outer.Get() == nullptr || inner.Get() == nullptr ||
+        (editOuter != nullptr && !editOuter(*outer, user))) {
         CHECK(false);
         return {};
     }
@@ -111,6 +115,68 @@ ResolveTwice(CollectScene& scene, Span<const ObjectHandle> innerRoots,
                                   Move(input), out, &failure);
     CHECK(resolved);
     return resolved ? out.root : SharedPtr<const PrefabArchetype>();
+}
+
+// 본문 link 노드에서 [N1]·[N2] 노드로 가는 참조 행 둘을 바깥 입력에 더한다(ResolveTwice editOuter).
+struct NestingRows {
+    Allocator* allocator = nullptr;
+    Guid link;
+    Guid strongTarget;
+    Guid weakTarget;
+};
+
+PrefabCrossReference NestingRow(Allocator& allocator, uint32 referrer, const Guid& instance,
+                                const Guid& node, const Guid& field) noexcept {
+    PrefabCrossReference row(allocator);
+    row.referrer = referrer;
+    row.target.node = node;
+    LevelExpandedReferenceStep step;
+    step.field = field;
+    CHECK(row.target.instancePath.TryPushBack(instance));
+    CHECK(row.path.TryPushBack(step));
+    return row;
+}
+
+bool AddNestingRows(PrefabArchetypeInput& outer, void* user) noexcept {
+    const NestingRows& rows = *static_cast<const NestingRows*>(user);
+    // 행 referrer는 저장 본문의 노드 번호다(저장 노드 순서는 roots 순서와 다를 수 있다).
+    uint32 referrer = 0;
+    while (referrer < outer.nodeInfo.Size() && !(outer.nodeInfo[referrer].node == rows.link)) {
+        ++referrer;
+    }
+
+    return referrer < outer.nodeInfo.Size() &&
+           outer.crossReferences
+               .TryPushBack(NestingRow(*rows.allocator, referrer, NestingFirst, rows.strongTarget,
+                                       FieldOf<world_fixture::PrefabLinkActor>("strong")))
+               .IsOk() &&
+           outer.crossReferences
+               .TryPushBack(NestingRow(*rows.allocator, referrer, NestingSecond, rows.weakTarget,
+                                       FieldOf<world_fixture::PrefabLinkActor>("weak")))
+               .IsOk();
+}
+
+// link의 강한 참조 대상을 target으로 둔다(null 가능).
+void SetStrong(World& world, ObjectHandle link, ObjectHandle target) noexcept {
+    auto set = world.With<world_fixture::PrefabLinkActor>(
+        link, [&](world_fixture::PrefabLinkActor& value) noexcept {
+            return world.Objects().SetReference(world.Access(), link, value.strong, target);
+        });
+    REQUIRE(set);
+}
+
+ObjectHandle StrongOf(World& world, ObjectHandle link) noexcept {
+    auto read = world.With<world_fixture::PrefabLinkActor>(
+        link, [](world_fixture::PrefabLinkActor& value) noexcept { return value.strong.Handle(); });
+    CHECK(read);
+    return read ? read.Value() : ObjectHandle{};
+}
+
+ObjectHandle WeakOf(World& world, ObjectHandle link) noexcept {
+    auto read = world.With<world_fixture::PrefabLinkActor>(
+        link, [](world_fixture::PrefabLinkActor& value) noexcept { return value.weak.Handle(); });
+    CHECK(read);
+    return read ? read.Value() : ObjectHandle{};
 }
 
 // 경로 [step] 아래 node의 원형 노드 번호다(없으면 CHECK 실패 + 0).
@@ -964,6 +1030,268 @@ TEST(PrefabNesting_LevelInstanceDomainsKeepCopiesApart) {
     CHECK(!(ids[0] == ids[1]));
     CHECK(!(ids[0] == ids[2]));
     CHECK(!(ids[1] == ids[2]));
+}
+
+// 4096을 넘는 인스턴스(본문 1100 + 3000 노드 Inner 둘 — 부분 그래프 셋, Docs/Design/Prefab/
+// 30-Pf8cPartialGraphs.ko.md 16.38.3절 PF8c2): 그대로 수집하면 빈 집합이고, 뒤 그래프 노드 값을
+// 바꿔 수집하면 그 주소의 값 항목 하나, 되돌리면 원형 값이고 다시 빈 집합이다(수집·되돌리기는
+// 원형 노드 번호로 일해 그래프 경계를 모른다).
+TEST(PrefabEditing_MultiGraphCollectRoundTrip) {
+    constexpr uint32 InnerCount = 3000;
+    constexpr uint32 BodyCount = 1100;
+    constexpr usize Graphs = 3;
+    constexpr int32 ChangedScore = 77;
+    CollectScene scene(901);
+    REQUIRE(scene.ready);
+    Array<ObjectHandle> innerRoots(scene.allocator);
+    for (uint32 index = 0; index < InnerCount; ++index) {
+        REQUIRE(innerRoots.TryPushBack(scene.Author<world_fixture::SaveActor>()));
+    }
+
+    Array<ObjectHandle> bodyRoots(scene.allocator);
+    for (uint32 index = 0; index < BodyCount; ++index) {
+        REQUIRE(bodyRoots.TryPushBack(scene.Author<world_fixture::SaveActor>()));
+    }
+
+    const SharedPtr<const PrefabArchetype> archetype =
+        ResolveTwice(scene, innerRoots.View(), bodyRoots.View());
+    REQUIRE(archetype.Get() != nullptr);
+    REQUIRE(archetype->NodeCount() == BodyCount + 2 * InnerCount);
+    REQUIRE(archetype->Graphs().Size() == Graphs);
+    const uint32 late = NodeAt(*archetype, NestingSecond, scene.NodeOf(innerRoots[InnerCount - 1]));
+    CHECK(late >= archetype->Graphs()[Graphs - 1].firstNode);
+
+    Array<ObjectHandle> nodes(scene.allocator);
+    auto spawned = scene.Spawn(archetype, nodes);
+    REQUIRE(spawned);
+    PrefabOverrideSet same(scene.allocator);
+    REQUIRE(scene.Collect(*archetype, spawned.Value(), nodes.View(), same));
+    ExpectEmpty(same, *archetype);
+    CHECK(same.addresses.Size() == archetype->NodeCount());
+
+    REQUIRE(scene.target->With<world_fixture::SaveActor>(
+        nodes[late], [](world_fixture::SaveActor& value) noexcept { value.score = ChangedScore; }));
+    PrefabOverrideSet changed(scene.allocator);
+    REQUIRE(scene.Collect(*archetype, spawned.Value(), nodes.View(), changed));
+    REQUIRE(changed.values.Size() == 1);
+    CHECK(changed.values[0].address == late + 1);
+    const Guid secondStep[] = {NestingSecond};
+    CHECK(SameGuids(changed.addresses[late].instancePath, Span<const Guid>(secondStep, 1)));
+
+    PrefabCollectInput input;
+    input.instanceGuid = spawned.Value().instanceGuid;
+    input.nodes = nodes.View();
+    const PathStep scoreSteps[] = {{FieldOf<world_fixture::SaveActor>("score")}};
+    AssetDiagnostic failure;
+    REQUIRE(RevertPrefabOverride(*scene.prefabs, *archetype, input, nodes[late],
+                                 PropertyPath{scoreSteps, {}}, nullptr, &failure));
+    auto score = scene.target->With<world_fixture::SaveActor>(
+        nodes[late], [](world_fixture::SaveActor& value) noexcept { return value.score; });
+    CHECK(score && score.Value() == 0);
+    PrefabOverrideSet reverted(scene.allocator);
+    REQUIRE(scene.Collect(*archetype, spawned.Value(), nodes.View(), reverted));
+    ExpectEmpty(reverted, *archetype);
+}
+
+// 4096을 넘는 인스턴스의 참조 값 수집·되돌리기(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md
+// 16.38.1절 E8): Inner의 link가 같은 prefab alpha를 강한·beta를 weak 참조하고, 바깥 본문 link가
+// [N1] alpha를 강한·[N2] beta를 weak 행으로 가리킨다(본문·N1·N2가 각각 그래프 — 뒤 그래프 지역
+// 참조와 그래프 사이 import). 그대로 수집하면 빈 집합이다. [N2] link.strong을 [N1] alpha로 바꾸면
+// 값 항목 하나이고, 되돌리면 [N2] alpha handle이며 다시 빈 집합이다. 본문 link.weak를 비우고
+// 되돌리면 [N2] beta handle이다.
+TEST(PrefabEditing_MultiGraphReferenceRoundTrip) {
+    constexpr uint32 InnerCount = 3000;
+    constexpr uint32 BodyCount = 1100;
+    constexpr usize Graphs = 3;
+    CollectScene scene(902);
+    REQUIRE(scene.ready);
+    World& source = *scene.source;
+    const ObjectHandle link = scene.Author<world_fixture::PrefabLinkActor>();
+    const ObjectHandle alpha = scene.Author<world_fixture::SaveActor>();
+    const ObjectHandle beta = scene.Author<world_fixture::SaveActor>();
+    SetStrong(source, link, alpha);
+    REQUIRE(source.With<world_fixture::PrefabLinkActor>(
+        link, [&](world_fixture::PrefabLinkActor& value) noexcept {
+            value.weak = WeakObjectRef<Object>(beta);
+        }));
+    Array<ObjectHandle> innerRoots(scene.allocator);
+    REQUIRE(innerRoots.TryPushBack(link));
+    REQUIRE(innerRoots.TryPushBack(alpha));
+    REQUIRE(innerRoots.TryPushBack(beta));
+    while (innerRoots.Size() < InnerCount) {
+        REQUIRE(innerRoots.TryPushBack(scene.Author<world_fixture::SaveActor>()));
+    }
+
+    const ObjectHandle bodyLink = scene.Author<world_fixture::PrefabLinkActor>();
+    Array<ObjectHandle> bodyRoots(scene.allocator);
+    REQUIRE(bodyRoots.TryPushBack(bodyLink));
+    while (bodyRoots.Size() < BodyCount) {
+        REQUIRE(bodyRoots.TryPushBack(scene.Author<world_fixture::SaveActor>()));
+    }
+
+    NestingRows rows{&scene.allocator, scene.NodeOf(bodyLink), scene.NodeOf(alpha),
+                     scene.NodeOf(beta)};
+    const SharedPtr<const PrefabArchetype> archetype = ResolveTwice(
+        scene, innerRoots.View(), bodyRoots.View(), Transform::Identity(), &AddNestingRows, &rows);
+    REQUIRE(archetype.Get() != nullptr);
+    REQUIRE(archetype->NodeCount() == BodyCount + 2 * InnerCount);
+    REQUIRE(archetype->Graphs().Size() == Graphs);
+    CHECK(archetype->ResolveIssues().IsEmpty());
+    auto bodyFound = archetype->FindNode(rows.link);
+    REQUIRE(bodyFound);
+    const uint32 bodyNode = bodyFound.Value();
+    const uint32 firstAlpha = NodeAt(*archetype, NestingFirst, rows.strongTarget);
+    const uint32 secondLink = NodeAt(*archetype, NestingSecond, scene.NodeOf(link));
+    const uint32 secondAlpha = NodeAt(*archetype, NestingSecond, rows.strongTarget);
+    const uint32 secondBeta = NodeAt(*archetype, NestingSecond, rows.weakTarget);
+    CHECK(secondLink >= archetype->Graphs()[Graphs - 1].firstNode);
+    CHECK(bodyNode < archetype->Graphs()[0].nodeCount);
+
+    Array<ObjectHandle> nodes(scene.allocator);
+    auto spawned = scene.Spawn(archetype, nodes);
+    REQUIRE(spawned);
+    World& target = *scene.target;
+    CHECK(StrongOf(target, nodes[secondLink]) == nodes[secondAlpha]);
+    CHECK(WeakOf(target, nodes[secondLink]) == nodes[secondBeta]);
+    CHECK(StrongOf(target, nodes[bodyNode]) == nodes[firstAlpha]);
+    CHECK(WeakOf(target, nodes[bodyNode]) == nodes[secondBeta]);
+    PrefabOverrideSet same(scene.allocator);
+    REQUIRE(scene.Collect(*archetype, spawned.Value(), nodes.View(), same));
+    ExpectEmpty(same, *archetype);
+
+    PrefabCollectInput input;
+    input.instanceGuid = spawned.Value().instanceGuid;
+    input.nodes = nodes.View();
+    AssetDiagnostic failure;
+    const PathStep strongSteps[] = {{FieldOf<world_fixture::PrefabLinkActor>("strong")}};
+    const PathStep weakSteps[] = {{FieldOf<world_fixture::PrefabLinkActor>("weak")}};
+
+    // 뒤 그래프 지역 참조를 다른 그래프 노드로 바꾸고 되돌린다.
+    SetStrong(target, nodes[secondLink], nodes[firstAlpha]);
+    PrefabOverrideSet changed(scene.allocator);
+    REQUIRE(scene.Collect(*archetype, spawned.Value(), nodes.View(), changed));
+    REQUIRE(changed.values.Size() == 1);
+    CHECK(changed.values[0].address == secondLink + 1);
+    REQUIRE(RevertPrefabOverride(*scene.prefabs, *archetype, input, nodes[secondLink],
+                                 PropertyPath{strongSteps, {}}, nullptr, &failure));
+    CHECK(StrongOf(target, nodes[secondLink]) == nodes[secondAlpha]);
+    PrefabOverrideSet reverted(scene.allocator);
+    REQUIRE(scene.Collect(*archetype, spawned.Value(), nodes.View(), reverted));
+    ExpectEmpty(reverted, *archetype);
+
+    // 본문 → 뒤 그래프 weak import를 비우고 되돌린다.
+    REQUIRE(target.With<world_fixture::PrefabLinkActor>(
+        nodes[bodyNode], [](world_fixture::PrefabLinkActor& value) noexcept {
+            value.weak = WeakObjectRef<Object>();
+        }));
+    PrefabOverrideSet cleared(scene.allocator);
+    REQUIRE(scene.Collect(*archetype, spawned.Value(), nodes.View(), cleared));
+    REQUIRE(cleared.values.Size() == 1);
+    CHECK(cleared.values[0].address == bodyNode + 1);
+    REQUIRE(RevertPrefabOverride(*scene.prefabs, *archetype, input, nodes[bodyNode],
+                                 PropertyPath{weakSteps, {}}, nullptr, &failure));
+    CHECK(WeakOf(target, nodes[bodyNode]) == nodes[secondBeta]);
+    PrefabOverrideSet restored(scene.allocator);
+    REQUIRE(scene.Collect(*archetype, spawned.Value(), nodes.View(), restored));
+    ExpectEmpty(restored, *archetype);
+}
+
+// 4096을 넘는 인스턴스의 이벤트 바인딩(16.38.1절 E8 — RewriteRecordReferences가 바인딩 대상 번호도
+// 원형 번호로 옮긴다): Inner의 publisher Component fired가 listener Component Add에 묶여 있고, 둘째
+// 중첩(뒤 그래프 — firstNode ≠ 0)에서도 spawn한 바인딩이 같은 중첩 listener를 부른다. 그대로
+// 수집하면 빈 집합이고 진단이 없다. 바인딩을 풀면 이벤트 차이 진단(PrefabOverridePathInvalid)이
+// publisher 노드로 난다(바인딩 override는 기록하지 않는다 — P4-D11).
+TEST(PrefabEditing_MultiGraphEventRoundTrip) {
+    constexpr uint32 InnerCount = 3000;
+    constexpr uint32 BodyCount = 1100;
+    constexpr usize Graphs = 3;
+    constexpr int32 Fired = 7;
+    constexpr Guid PublisherNode{0x4e434550, 1};
+    constexpr Guid ListenerNode{0x4e43454c, 2};
+    CollectScene scene(903);
+    REQUIRE(scene.ready);
+    World& source = *scene.source;
+    const ObjectHandle publisherActor = scene.Author<world_fixture::SaveActor>();
+    const ObjectHandle listenerActor = scene.Author<world_fixture::SaveActor>();
+    auto publisher = source.AddComponent<world_fixture::PrefabEventComponent>(publisherActor);
+    auto listener = source.AddComponent<world_fixture::PrefabEventComponent>(listenerActor);
+    REQUIRE(publisher && listener);
+    auto add = scene.types.FindFunctionByName(
+        GeneratedType<world_fixture::PrefabEventComponent>::Id(), "Add");
+    REQUIRE(add);
+    const Guid function = add.Value().Schema().id;
+    auto bind = [&](World& world, ObjectHandle from, ObjectHandle to) noexcept {
+        auto bound = world.With<world_fixture::PrefabEventComponent>(
+            from, [&](world_fixture::PrefabEventComponent& value) noexcept {
+                return value.fired.TryBind(world.Objects(), world.Access(), to, function).IsOk();
+            });
+        return bound && bound.Value();
+    };
+    REQUIRE(bind(source, publisher.Value(), listener.Value()));
+    const GuidTable guids{{publisher.Value(), listener.Value()}, {PublisherNode, ListenerNode}};
+    Array<ObjectHandle> innerRoots(scene.allocator);
+    REQUIRE(innerRoots.TryPushBack(publisherActor));
+    REQUIRE(innerRoots.TryPushBack(listenerActor));
+    while (innerRoots.Size() + 2 < InnerCount) {
+        REQUIRE(innerRoots.TryPushBack(scene.Author<world_fixture::SaveActor>()));
+    }
+
+    Array<ObjectHandle> bodyRoots(scene.allocator);
+    while (bodyRoots.Size() < BodyCount) {
+        REQUIRE(bodyRoots.TryPushBack(scene.Author<world_fixture::SaveActor>()));
+    }
+
+    const SharedPtr<const PrefabArchetype> archetype =
+        ResolveTwice(scene, innerRoots.View(), bodyRoots.View(), Transform::Identity(), nullptr,
+                     nullptr, guids.Guids());
+    REQUIRE(archetype.Get() != nullptr);
+    REQUIRE(archetype->NodeCount() == BodyCount + 2 * InnerCount);
+    REQUIRE(archetype->Graphs().Size() == Graphs);
+    const uint32 secondPublisher = NodeAt(*archetype, NestingSecond, PublisherNode);
+    const uint32 secondListener = NodeAt(*archetype, NestingSecond, ListenerNode);
+    const uint32 firstListener = NodeAt(*archetype, NestingFirst, ListenerNode);
+    CHECK(secondPublisher >= archetype->Graphs()[Graphs - 1].firstNode);
+
+    Array<ObjectHandle> nodes(scene.allocator);
+    auto spawned = scene.Spawn(archetype, nodes);
+    REQUIRE(spawned);
+    World& target = *scene.target;
+    const ObjectHandle fired = nodes[secondPublisher];
+    REQUIRE(target.With<world_fixture::PrefabEventComponent>(
+        fired, [&](world_fixture::PrefabEventComponent& value) noexcept {
+            value.fired.Broadcast({target.Objects(), target.Access(), fired}, Fired);
+        }));
+    auto totalOf = [&](ObjectHandle component) noexcept {
+        auto total = target.With<world_fixture::PrefabEventComponent>(
+            component,
+            [](world_fixture::PrefabEventComponent& value) noexcept { return value.total; });
+        CHECK(total);
+        return total ? total.Value() : -1;
+    };
+    CHECK(totalOf(nodes[secondListener]) == Fired);
+    CHECK(totalOf(nodes[firstListener]) == 0);
+    // 발행이 바꾼 listener 값은 원형 값으로 돌려 둔다(값 차이는 이 시험의 대상이 아니다).
+    REQUIRE(target.With<world_fixture::PrefabEventComponent>(
+        nodes[secondListener],
+        [](world_fixture::PrefabEventComponent& value) noexcept { value.total = 0; }));
+
+    scene.issues.Clear();
+    PrefabOverrideSet same(scene.allocator);
+    REQUIRE(scene.Collect(*archetype, spawned.Value(), nodes.View(), same));
+    ExpectEmpty(same, *archetype);
+    CHECK(scene.issues.IsEmpty());
+
+    REQUIRE(target.With<world_fixture::PrefabEventComponent>(
+        fired, [&](world_fixture::PrefabEventComponent& value) noexcept {
+            CHECK(value.fired.Unbind(nodes[secondListener], function));
+        }));
+    scene.issues.Clear();
+    PrefabOverrideSet unbound(scene.allocator);
+    REQUIRE(scene.Collect(*archetype, spawned.Value(), nodes.View(), unbound));
+    CHECK(unbound.values.IsEmpty());
+    REQUIRE(scene.issues.Size() == 1);
+    CHECK(scene.issues[0].code == AssetDiagnosticCode::PrefabOverridePathInvalid);
+    CHECK(scene.issues[0].node == PublisherNode);
 }
 
 } // namespace rocks::prefab_override_test::nesting_collect_file

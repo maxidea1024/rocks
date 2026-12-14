@@ -907,7 +907,7 @@ TEST(PrefabArchetypeCache_KeepsOneRevisionPerAsset) {
     CHECK(cache.Find(FixedId(PrefabId), firstKey).Get() == nullptr);
     CHECK(cache.Find(FixedId(PrefabId), secondKey).Get() == second.Value().Get());
     CHECK(first.Value()->ResolvedRevision() == firstKey);
-    CHECK(!first.Value()->Body().IsEmpty());
+    CHECK(!first.Value()->Graphs().IsEmpty());
 
     cache.Forget(FixedId(PrefabId));
     CHECK(cache.Size() == 1);
@@ -1043,11 +1043,11 @@ TEST(PrefabArchetypeCache_EditorFormWithoutObserver) {
     REQUIRE(held);
     REQUIRE(scene.set->Close(FixedId(PrefabId)));
     CHECK(scene.set->Find(FixedId(PrefabId)) == nullptr);
-    CHECK(SameBytes(held.Value()->Body(), body.View()));
+    CHECK(SameBytes(held.Value()->Graphs()[0].body.View(), body.View()));
     CHECK(cache.Size() == 1);
     cache.Forget(FixedId(PrefabId));
     CHECK(cache.Size() == 0);
-    CHECK(SameBytes(held.Value()->Body(), body.View()));
+    CHECK(SameBytes(held.Value()->Graphs()[0].body.View(), body.View()));
 
     auto reopened = scene.Archetype(cache);
     REQUIRE(reopened);

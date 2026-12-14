@@ -18,6 +18,7 @@
 #include <World/EntityRef.h>
 #include <World/Level.h>
 #include <World/ActorNoise.h>
+#include <World/ActorPlayObserver.h>
 #include <World/Physics/ExternalPhysicsNotice.h>
 #include <World/Subsystem.h>
 
@@ -974,12 +975,19 @@ public:
     // (ScriptRuntime 12장 15절 EI3b2 D5 — 스크립트 Tick fault·격리, SL 8.3절). 런타임 표지(저장하지
     // 않는다)를 세우고 Tick을 다시 등록한다: C++ Tick 계열을 원하지 않는 hook은 등록이 빠지고,
     // 원하면 등록은 남고 통로 호출만 없다. 저장된 Tick 설정은 그대로이고
-    // Enable·SetTickEnabled·SetTickPhase 같은 Tick 재등록이 되살리지 않는다(되살림은 새 revision
-    // 링크 — EI6). 스크립트 bridge가 VM의 Tick 중지·격리를 보고 부른다.
+    // Enable·SetTickEnabled·SetTickPhase 같은 Tick 재등록이 되살리지 않는다(되살림은 reload 뒤
+    // RestoreExternalTicks — EI6). 스크립트 bridge가 VM의 Tick 중지·격리를 보고 부른다.
     //   world.StopExternalTicks(actor);
     // 이미 멈췄으면 할 일이 없다(성공). 실패: 이 World의 객체가 아님 StaleHandle, 회수된 Component
     // Destroyed.
     Result<void> StopExternalTicks(ObjectHandle object) noexcept;
+
+    // StopExternalTicks의 표지를 지우고 Tick을 다시 등록한다(ScriptRuntime 28장 32.4절 a-D7 — 멈춘
+    // 스크립트 모듈을 reload해 VM이 Tick 중지를 풀었다). 저장된 Tick 설정대로 되살아난다.
+    //   world.RestoreExternalTicks(actor);
+    // 멈추지 않았으면 할 일이 없다(성공). 실패: 이 World의 객체가 아님 StaleHandle, 회수된
+    // Component Destroyed.
+    Result<void> RestoreExternalTicks(ObjectHandle object) noexcept;
 
     // 엔진 단계 자리에 콜백을 둔다(자리마다 하나 — 이미 있으면 AlreadyExists, null·범위 밖은
     // InvalidArgument). 물리·애니메이션·Gameplay 모듈이 World를 만든 뒤 등록한다.
@@ -1022,6 +1030,27 @@ public:
         if (noiseHandler_ != nullptr) {
             noiseHandler_(noiseHandlerContext_, noise);
         }
+    }
+
+    // Actor 시작·끝 관찰자를 둔다(UE APawn::OnPawnBeginPlay·AActor::OnEndPlay의 자리 —
+    // Docs/Design/AiRuntime 9.5절, 하나, null이면 끈다). AI perception 시스템이 Initialize에서
+    // 걸고 Deinitialize에서 뗀다. Started는 Actor가 Playing이 된 직후, Ending은 Started를 받은
+    // Actor의 정리 직전(OnFrameworkEndPlay 앞)이다.
+    //   world.SetActorPlayObserver(&OnActorPlay, this);    // Initialize
+    //   world.SetActorPlayObserver(nullptr, nullptr);      // Deinitialize
+    void SetActorPlayObserver(ActorPlayObserver observer, void* context) noexcept {
+        actorPlayObserver_ = observer;
+        actorPlayObserverContext_ = context;
+    }
+
+    // 걸린 Actor 관찰자다(없으면 null — 자리가 비었는지 보는 쪽이 쓴다).
+    ActorPlayObserver CurrentActorPlayObserver() const noexcept {
+        return actorPlayObserver_;
+    }
+
+    // 걸린 소음 처리기다(없으면 null).
+    NoiseHandler CurrentNoiseHandler() const noexcept {
+        return noiseHandler_;
     }
 
     // --- 진단(Docs/Design/EngineRuntime 22.1절) ---
@@ -1779,6 +1808,8 @@ private:
         bool transitioning = false;
         // 꺼진 채 시작 큐에서 빠졌다(활성화가 다시 넣는다).
         bool startDeferred = false;
+        // Actor 관찰자에 Started를 보냈다(정리 때 Ending을 보낸다 — Docs/Design/AiRuntime 9.5절).
+        bool playObserved = false;
         // 정리 끝에 부분 트리의 이름을 Discard로 놓는다(DestroyActor(actor, hold)).
         bool discardOnDestroy = false;
         // 지연 변경 큐(모으는 쪽)에 있는 종류 비트다(ChangeQueuedBit — 큐를 바꿀 때 지운다).
@@ -2495,6 +2526,9 @@ private:
     // 소음 처리기와 그 context다(SetNoiseHandler).
     NoiseHandler noiseHandler_ = nullptr;
     void* noiseHandlerContext_ = nullptr;
+    // Actor 시작·끝 관찰자와 그 context다(SetActorPlayObserver).
+    ActorPlayObserver actorPlayObserver_ = nullptr;
+    void* actorPlayObserverContext_ = nullptr;
     // 시스템 상태를 다시 만들 Component다(MarkSystemStateDirty — 23.2절).
     Array<ObjectHandle> systemStateUpdates_{allocator_};
     // 기본이 아닌 물리 볼륨이다(AddPhysicsVolume — 35.14절).

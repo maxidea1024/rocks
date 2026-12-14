@@ -34,7 +34,8 @@ constexpr double SceneFarCorner = 300.0;
 // 길 찾기를 끝내는 Tick 수다(대기열 포함).
 constexpr uint32 ScenePlanTicks = 5;
 
-// 작은 tile 장면(300 cm — 평평한 바닥은 tile 하나가 다각형 하나)이다. 가시 최적화 간격 0과 1000초.
+// 작은 tile 장면(tileSize 300 — 실제 폭은 셀 19 cm 배수로 버린 285 cm, NavMeshBuilder; 평평한
+// 바닥은 tile 하나가 다각형 하나)이다. 가시 최적화 간격 0과 1000초.
 constexpr const char* SceneSmallTileLayer = R"({ "Navigation": {
     "supportedAgents": [ { "name": "Default", "generation": { "tileSize": 300 } } ] } })";
 constexpr const char* SceneEveryTickVisibilityLayer = R"({ "Navigation": {
@@ -58,6 +59,8 @@ constexpr double SceneGoalReach = 1500.0;
 constexpr double SceneGoalOffsetY = 60.0;
 constexpr usize SceneShortCorridor = 4;
 constexpr usize SceneLongCorridor = 5;
+// 옆 벗어남·goal 거리 판정에 쓰는 배율이다(기대 거리의 절반을 넘으면 그쪽으로 갔다고 본다).
+constexpr double SceneHalfDistanceScale = 0.5;
 
 // Dynamic 장면: 걷는 경로 위 상자(바닥 범위 x ±100·시험 줄 ±100)다.
 // 확인 간격은 아주 길다(다시 찾기가 간격을 기다리지 않고 매 Tick 경로 확인에서 일어남을 가른다).
@@ -300,14 +303,15 @@ bool SceneStartLink(CrowdFixture& fixture) noexcept {
     return set && set.Value() && fixture.world->BeginPlay().IsOk();
 }
 
-bool SceneCorridorHas(const NavPath& path, NavPolyRef poly) noexcept {
-    for (const NavPolyRef ref : path.corridor) {
-        if (ref == poly) {
-            return true;
+// 통로에서 poly의 자리다(없으면 통로 길이).
+usize SceneCorridorIndex(const NavPath& path, NavPolyRef poly) noexcept {
+    for (usize index = 0; index < path.corridor.Size(); ++index) {
+        if (path.corridor[index] == poly) {
+            return index;
         }
     }
 
-    return false;
+    return path.corridor.Size();
 }
 
 } // namespace
@@ -378,9 +382,13 @@ TEST(NavCrowdScene_ResumeReplanPlacesAgain) {
 
     REQUIRE(crowd->PauseAgent(id));
     REQUIRE(fixture.Tick());
+    // Pause 중에는 속도가 0이다(resetAgentVelocity). Resume(false)가 WALKING으로 돌리면 옛 통로
+    // 모퉁이로 다시 가속한다(모퉁이만 보면 Pause 전 값이 남아 가려내지 못한다).
+    REQUIRE(PlaneSpeed(agent.lastVelocity) < StopSpeed);
     agent.location = At(SceneMovedX);
     REQUIRE(crowd->ResumeAgent(id, false));
     REQUIRE(fixture.Tick());
+    CHECK(PlaneSpeed(agent.lastVelocity) > StopSpeed);
     CHECK(agent.lastCorner.y < -SceneWallEndY);
     CHECK(PlaneDistance(agent.lastCorner, target) > SceneFarCorner);
 
@@ -405,7 +413,7 @@ TEST(NavCrowdScene_VisibilityOptimizationInterval) {
     double rareMaxY = 0.0;
     REQUIRE(SceneWalkDetour(StringView(SceneEveryTickVisibilityLayer), everyTickMaxY));
     REQUIRE(SceneWalkDetour(StringView(SceneRareVisibilityLayer), rareMaxY));
-    CHECK(rareMaxY - AgentY > SceneDetourSide * 0.5);
+    CHECK(rareMaxY - AgentY > SceneDetourSide * SceneHalfDistanceScale);
     CHECK(everyTickMaxY + SceneVisibilityMargin < rareMaxY);
 }
 
@@ -420,7 +428,7 @@ TEST(NavCrowdScene_MovingGoalCornerCorridorBoundary) {
 
     REQUIRE(SceneMovingGoalCorner(SceneLongCorridor, target, goal, corner));
     CHECK(PlaneDistance(corner, target) < SceneCornerTolerance);
-    CHECK(PlaneDistance(corner, goal) > SceneGoalOffsetY * 0.5);
+    CHECK(PlaneDistance(corner, goal) > SceneGoalOffsetY * SceneHalfDistanceScale);
 }
 
 // 걷는 경로 위에 상자를 놓으면(Dynamic tile 다시 짓기) 통로 다각형이 무효가 되어 다음 경로 확인에서
@@ -448,12 +456,17 @@ TEST(NavCrowdScene_TileChangeReplans) {
                  .AddBox(SceneObstacleLocation,
                          Vec3d(SceneObstacleHalf, SceneObstacleHalf, SceneObstacleHalf))
                  .IsNull());
-    for (uint32 i = 0; i < SceneRebuildTicks && navigation->AgentNavMesh(0).Version() == version;
-         ++i) {
+    // 판이 오르고 상자가 걸친 tile이 모두 반영될 때까지(대기·실행 tile 0) 기다린다. worker가 tile을
+    // 나눠 반영해도 결정적이다.
+    auto rebuilt = [&]() noexcept {
+        return navigation->AgentNavMesh(0).Version() > version &&
+               navigation->PendingTileCount() + navigation->RunningTileJobCount() == 0;
+    };
+    for (uint32 i = 0; i < SceneRebuildTicks && !rebuilt(); ++i) {
         REQUIRE(fixture.Tick());
     }
 
-    REQUIRE(navigation->AgentNavMesh(0).Version() > version);
+    REQUIRE(rebuilt());
     REQUIRE(walker.location.x < -SceneObstacleHalf);
     REQUIRE(crowd->ResumeAgent(id, false));
     bool entered = false;
@@ -531,7 +544,19 @@ TEST(NavCrowdScene_LinkTraversal) {
     CHECK(linkTicks > 0u);
     CHECK(finalTicks > 0u);
     CHECK(linkPoly != InvalidNavPolyRef);
-    CHECK(SceneCorridorHas(found.path, linkPoly));
+    // link 다각형(off-mesh)은 link 양 끝 바닥 다각형과 다르고 통로에서 그 둘 사이에 있다(바닥
+    // 다각형도 통로에 들므로 "통로에 있다"만으로는 가려내지 못한다).
+    const Result<NavLocation> startFloor = navigation->ProjectPoint(linkStart);
+    const Result<NavLocation> endFloor = navigation->ProjectPoint(linkEnd);
+    REQUIRE(startFloor.IsOk() && endFloor.IsOk());
+    CHECK(linkPoly != startFloor.Value().polyRef);
+    CHECK(linkPoly != endFloor.Value().polyRef);
+    const usize startIndex = SceneCorridorIndex(found.path, startFloor.Value().polyRef);
+    const usize linkIndex = SceneCorridorIndex(found.path, linkPoly);
+    const usize endIndex = SceneCorridorIndex(found.path, endFloor.Value().polyRef);
+    CHECK(startIndex < linkIndex);
+    CHECK(linkIndex < endIndex);
+    CHECK(endIndex < found.path.corridor.Size());
     REQUIRE(fixture.world->Shutdown());
 }
 

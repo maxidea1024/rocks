@@ -42,6 +42,16 @@ struct ScriptServiceClass {
 
 class ScriptRuntime;
 
+// ScriptRuntime::ReloadModules의 결과다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.4절 a-D8).
+struct ScriptReloadReport {
+    // 새 revision으로 바꾼 모듈 수(묶음 — 바뀐 bytecode와 그것을 import하는 모듈)다. 0이면 할 일이
+    // 없었다(vm은 비었다).
+    uint32 modules = 0;
+    // 참조가 없어 놓은 옛 revision 수다.
+    uint32 released = 0;
+    sparks::VmReloadReport vm{};
+};
+
 // runtime 수명의 통지를 받는 시스템 bridge다(Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.5절
 // a1-D6 — 에셋 bridge의 표시 회수 등). frameEnd는 World 프레임 끝 단계(스크립트 단계 밖 —
 // ScriptRuntime::NotifyFrameEnd)에서, closed는 CloseSession이 VM session을 닫은 뒤(또는 닫지 않고
@@ -194,6 +204,31 @@ public:
     // InvalidArgument, 할당 실패 OutOfMemory — 실패하면 아무것도 더하지 않는다.
     Result<const sparks::VmLinkedModule*> AddModule(const sparks::BytecodeModule& module,
                                                     StringBuilderBase& reason) noexcept;
+
+    // 새 프로그램 modules(모듈 전체 — 경로 집합이 지금 모듈과 같다, 이 runtime보다 오래 산다)로 R1
+    // 본문 교체 reload를 한다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.4절 a-D1–a-D5·32.5절).
+    // bytecode가 바뀐 모듈(원문 hash 또는 함수 본문 hash가 다르다)과 그것을 함수 import로
+    // (전이적으로) 부르는 모듈이 묶음이고, 묶음 모듈마다 새 revision을 링크해 VM에 한 번에
+    // 적용한다(all-or-nothing — 실패하면 이전 revision 그대로). executions는 정지 실행
+    // 처리다(Tryout 기본 Cancel — SL 12.4절).
+    //
+    // 사용 예(reload 경계 — VM 실행 밖):
+    //   StringBuilder<256> reason(allocator);
+    //   auto report = runtime.ReloadModules(next, sparks::VmReloadExecutions::Cancel, reason);
+    //   if (!report) { /* reason: 원인, 이전 revision 유지 */ }
+    //
+    // 실패(reason에 영어 한 줄): VM 실행 중·수명 진입 안 WrongContext, 경로 없는 모듈·모듈 목록
+    // 변경(추가·삭제 — EI6b) InvalidArgument, interface·클래스 목록·기본값이 바뀐 모듈(R2 — EI6b)
+    // Unsupported, 링크·import 풀기·VM 계획 거부는 그 오류, 할당 실패 OutOfMemory.
+    Result<ScriptReloadReport> ReloadModules(Span<const sparks::BytecodeModule* const> modules,
+                                             sparks::VmReloadExecutions executions,
+                                             StringBuilderBase& reason) noexcept;
+
+    // reload가 바꾼 뒤 아직 쥔 옛 revision 수다(정지 실행·초기값 캡처가 참조한다 — 참조가 끝나면
+    // 프레임 끝에 놓는다, 32.4절 a-D5).
+    usize RetiredModules() const noexcept {
+        return retired_.Size();
+    }
 
     // linked(AddModule 결과)가 선언한 Sparks enum(12절 EI2f8e2)·struct(EI2f8e3d — 멤버 의존 순,
     // 기본 이미지는 기본값 함수를 VM으로 불러 만든다)를 먼저, 그 뒤 클래스를 기반 먼저 런타임
@@ -363,23 +398,27 @@ public:
         startObserverUser_ = user;
     }
 
-    // VM이 Tick을 멈췄거나(Tick 계열 hook fault) 격리한 instance의 엔진 객체를 알릴 콜백이다
-    // (ScriptRuntime 12장 15절 EI3b2 D5 — World가 그 객체의 외부 Tick 등록을 뺀다). 바깥 진입이
-    // 끝날 때(필드 통지·Start 관찰자 뒤, 경계 end 앞) VM 실행 밖에서 handle마다 부른다. 같은 객체를
-    // 다시 알릴 수 있다(VM 기록이 넘쳐 붙은 instance를 모두 훑은 경우 — 받는 쪽은 이미 멈춘 객체를
-    // 그대로 둔다). 이미 파괴된 객체의 handle일 수 있다. 콜백은 VM을 부르거나 instance를 붙이고
-    // 떼지 않아야 한다. observer가 null이면 알리지 않는다(기록은 버린다).
+    // VM이 Tick을 멈췄거나(Tick 계열 hook fault) 격리한 instance(stopped 참), 그리고 reload가 Tick
+    // 중지를 푼 instance(stopped 거짓)의 엔진 객체를 알릴 콜백이다(ScriptRuntime 12장 15절 EI3b2
+    // D5·28장 32.4절 a-D7 — World가 그 객체의 외부 Tick 등록을 빼거나 되살린다). stopped는 알릴
+    // 때의 VM 상태다. 바깥 진입이 끝날 때(필드 통지·Start 관찰자 뒤, 경계 end 앞)와 ReloadModules
+    // 끝에 VM 실행 밖에서 handle마다 부른다. 같은 객체를 같은 상태로 다시 알릴 수 있다(VM 기록이
+    // 넘쳐 붙은 instance를 모두 훑은 경우 — 받는 쪽은 이미 그 상태인 객체를 그대로 둔다). 이미
+    // 파괴된 객체의 handle일 수 있다. 콜백은 VM을 부르거나 instance를 붙이고 떼지 않아야 한다.
+    // observer가 null이면 알리지 않는다(기록은 버린다).
     //
     // 사용 예(ScriptWorld):
-    //   runtime.SetTickStopObserver(
-    //       [](void* world, ObjectHandle handle) noexcept {
-    //           (void)static_cast<World*>(world)->StopExternalTicks(handle);
+    //   runtime.SetTickStateObserver(
+    //       [](void* world, ObjectHandle handle, bool stopped) noexcept {
+    //           World& target = *static_cast<World*>(world);
+    //           (void)(stopped ? target.StopExternalTicks(handle)
+    //                          : target.RestoreExternalTicks(handle));
     //       },
     //       &world);
-    using TickStopObserver = void (*)(void* user, ObjectHandle handle) noexcept;
-    void SetTickStopObserver(TickStopObserver observer, void* user) noexcept {
-        tickStopObserver_ = observer;
-        tickStopObserverUser_ = user;
+    using TickStateObserver = void (*)(void* user, ObjectHandle handle, bool stopped) noexcept;
+    void SetTickStateObserver(TickStateObserver observer, void* user) noexcept {
+        tickStateObserver_ = observer;
+        tickStateObserverUser_ = user;
     }
 
     // 바깥 수명 진입의 경계를 host에 알린다(ScriptRuntime 12장 15절 EI3b2 D2 — World 변경 지연):
@@ -484,7 +523,7 @@ private:
     // 바깥 진입 끝: 필드 통지(FlushFieldWrites) 뒤 관찰자 대기열을 비운다.
     void EndLifecycleEntry() noexcept;
     // VM 상태 변화 기록을 꺼내 Tick 중지 관찰자에 알린다(넘쳤으면 instance 표를 훑는다).
-    void NotifyTickStops() noexcept;
+    void NotifyTickStates() noexcept;
 
     static void OnScriptFieldWritten(void* context, uint64 handle, Guid fieldId) noexcept;
     // host 엔진 Event 연결 통지(13장 d1-D3)를 구독 표로 넘긴다(표는 처음 연결에서 만든다).
@@ -517,6 +556,9 @@ private:
     // 제공 runtime이 부른다). phase는 0 클래스·1 struct·2 enum이다.
     Result<void> UnregisterOrphans(detail::ScriptSharedModule& module, uint32 phase) noexcept;
 
+    // 참조가 없어진 옛 revision을 놓고 그 수를 돌려준다(32.4절 a-D5 — reload 끝과 NotifyFrameEnd).
+    uint32 ReleaseRetired() noexcept;
+
     Allocator* allocator_;
     // 만든 Registry의 TypeRegistry다(BindRegistry가 같은지 본다 — 클래스 등록이 여기 있다).
     TypeRegistry* types_ = nullptr;
@@ -540,6 +582,9 @@ private:
     bool joining_ = false;
     ScriptHost host_;
     Array<UniquePtr<sparks::VmLinkedModule>> modules_;
+    // reload로 바뀐 옛 revision이다(32.4절 a-D5 — VM과 클래스 기록의 캡처가 참조하지 않으면
+    // ReleaseRetired가 놓는다).
+    Array<UniquePtr<sparks::VmLinkedModule>> retired_;
     Array<UniquePtr<detail::ScriptClassRecord>> classes_;
     // 모듈이 선언한 Sparks enum의 런타임 등록이다(12절 EI2f8e2 — 등록 순, 해제는 클래스 뒤 역순).
     Array<UniquePtr<detail::ScriptEnumRecord>> enums_;
@@ -573,8 +618,8 @@ private:
     void NotifyClosed() noexcept;
     StartObserver startObserver_ = nullptr;
     void* startObserverUser_ = nullptr;
-    TickStopObserver tickStopObserver_ = nullptr;
-    void* tickStopObserverUser_ = nullptr;
+    TickStateObserver tickStateObserver_ = nullptr;
+    void* tickStateObserverUser_ = nullptr;
     // 바깥 진입 경계 콜백과, 지금 바깥 진입이 begin을 불렀는지(그 진입의 end 짝 — 경계 콜백과
     // 함께 저장한다).
     EntryBoundary entryBegin_ = nullptr;
