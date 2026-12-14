@@ -1,7 +1,8 @@
 # Unused names and values (S0710-S0712, 3.11): unread locals, binders and loop variables; values written and never
 # read on any path (overwritten initial values, compound and partial writes, reads in the next iteration are fine;
 # unreachable writes are not reported); unread parameters, '_' only for override, open, interface and handler
-# signatures; no S0710-S0712 in a function with an unresolved name, no S0712 when the function name has a diagnostic.
+# signatures; no S0710-S0712 in a function with an unresolved name, no S0712 when the function name has a diagnostic;
+# a held local (7.1) is never S0710.
 error S0712 13:17
 error S0712 27:21
 error S0712 33:21

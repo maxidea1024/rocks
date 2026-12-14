@@ -280,8 +280,10 @@ public abstract class TestsModule : ModuleRules
         ["ScriptWorld"] = ["ScriptRuntime", "SparksCompiler", "SparksTestHost", "ObjectSerialization", "ReflectionTestFixtures", "TraceCapture",
             "TraceAnalysis", "Tags", "WorldTestFixtures", "ConfigTestFixtures"],
         // The script input tests compile Sparks sources (test only, SR-D1), reuse the script runtime and script world test support (Tests
-        // headers) and build the action name dictionary (Docs/Design/ScriptRuntime/20-EI5c.ko.md section 24.5 c2-D5).
-        ["ScriptInput"] = ["ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "ObjectSerialization", "ReflectionTestFixtures"],
+        // headers), build the action name dictionary (Docs/Design/ScriptRuntime/20-EI5c.ko.md section 24.5 c2-D5) and cook InputContext
+        // packages with the asset manager test rig (section 24.13 c4b-D7).
+        ["ScriptInput"] = ["ScriptRuntime", "ScriptWorld", "ScriptAssets", "SparksCompiler", "SparksTestHost", "ObjectSerialization",
+            "ReflectionTestFixtures", "AssetTestFixtures", "ContentHashing"],
         // The script asset tests compile Sparks sources (test only, SR-D1), reuse the script runtime and script world test support and cook
         // fixture asset packages with the asset test scene support (Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md section 29.5).
         ["ScriptAssets"] = ["ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "ObjectSerialization", "AssetTestFixtures", "ContentHashing"],
@@ -337,6 +339,7 @@ public abstract class TestsModule : ModuleRules
         ["Gameplay"] = ["AssetRuntime"],
         ["InputActions"] = ["AssetRuntime"],
         ["ScriptAssets"] = ["AssetRuntime"],
+        ["ScriptInput"] = ["AssetRuntime"],
         ["ScriptPrefab"] = ["AssetRuntime"],
         ["UiWorld"] = ["AssetRuntime"],
         ["WorldIntegration"] = ["AssetRuntime"],

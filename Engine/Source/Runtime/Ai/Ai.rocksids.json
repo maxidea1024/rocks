@@ -325,6 +325,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::BtDecoratorCheckGameplayTagsOnActor::actorToCheck",
+      "id": "c0ea6c78cee74ce1a10011a30dfd65fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtDecoratorCheckGameplayTagsOnActor::gameplayTags",
+      "id": "f69c3f9c601d4453874b21036d8de1a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtDecoratorCheckGameplayTagsOnActor::tagsToMatch",
+      "id": "1cab1d1c3f48435a9556f7a35e953801",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::BtDecoratorCompareBlackboardEntries::blackboardKeyA",
       "id": "3d04bb4cdae847c594d12987a9004cef",
       "aliases": [],
@@ -514,6 +535,55 @@
     },
     {
       "kind": "field",
+      "name": "rocks::BtDecoratorSetTagCooldown::addToExistingDuration",
+      "id": "6355ca4cf35f41ec80f591c66ff30aa4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtDecoratorSetTagCooldown::cooldownDuration",
+      "id": "70e7d00e5cbc499c860207ae89668111",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtDecoratorSetTagCooldown::cooldownTag",
+      "id": "1562b04761e14390b87062bf0c506929",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtDecoratorTagCooldown::activatesCooldown",
+      "id": "e08f0904e75f4c9a8b93849730e7ae46",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtDecoratorTagCooldown::addToExistingDuration",
+      "id": "29a8ad229dbb4f43b66b90ce23b6b51d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtDecoratorTagCooldown::cooldownDuration",
+      "id": "361aaa85b48e46edb3033cd21b2ebc7b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtDecoratorTagCooldown::cooldownTag",
+      "id": "6038ad1e64174d3cb287505b743eaa4b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::BtDecoratorTimeLimit::timeLimit",
       "id": "9a8ca1d32ba54f24ab6ade2930d13bc4",
       "aliases": [],
@@ -586,6 +656,13 @@
       "kind": "field",
       "name": "rocks::BtTaskGameplayTaskBase::waitForGameplayTask",
       "id": "edbec8f2cb764668b167bf56fa2ae2a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskMakeNoise::loudness",
+      "id": "3a69077cbc6c43d195b768ad59433c58",
       "aliases": [],
       "retired": false
     },
@@ -831,6 +908,27 @@
       "kind": "field",
       "name": "rocks::BtTaskSetKeyValueVector::value",
       "id": "fc8061eb92204447b9e4d0692524e920",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskSetTagCooldown::addToExistingDuration",
+      "id": "64cca8d438c849398c99d3ad9c3da9df",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskSetTagCooldown::cooldownDuration",
+      "id": "3c7ed550e2f1489ab5a3c26489b33261",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskSetTagCooldown::cooldownTag",
+      "id": "90dba86b837c4b9f9d29d0f50f7883c1",
       "aliases": [],
       "retired": false
     },
@@ -1165,6 +1263,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::BtDecoratorCheckGameplayTagsOnActor",
+      "id": "d209a5520fec487b8c8c64a81e05332f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::BtDecoratorCompareBlackboardEntries",
       "id": "557331bc4ecf43cb87bf1e1ccc115e0a",
       "aliases": [],
@@ -1258,6 +1363,20 @@
       "kind": "type",
       "name": "rocks::BtDecoratorReachedMoveGoal",
       "id": "177476492bcd40e2a5f78532db8bae49",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtDecoratorSetTagCooldown",
+      "id": "a22c6efedc584e67a2bd2c090cb5cf71",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtDecoratorTagCooldown",
+      "id": "0b15976d0f724d98b9df8d2808430cbb",
       "aliases": [],
       "retired": false
     },
@@ -1363,6 +1482,13 @@
       "kind": "type",
       "name": "rocks::BtTaskGameplayTaskBase",
       "id": "fde72910000a433cb87309d70c389120",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtTaskMakeNoise",
+      "id": "c1862ece84b248e88963f66325cc4fae",
       "aliases": [],
       "retired": false
     },
@@ -1482,6 +1608,13 @@
       "kind": "type",
       "name": "rocks::BtTaskSetKeyValueVector",
       "id": "47bd08888632425bbd9acda50f6d4852",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtTaskSetTagCooldown",
+      "id": "9a8be00a79694d0597e8f99e6448f8ec",
       "aliases": [],
       "retired": false
     },

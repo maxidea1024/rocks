@@ -945,6 +945,11 @@ void FlowAnalyzer::ReportUnused() noexcept {
             continue;
         }
 
+        // 유지 자원 지역 값은 담아 두는 것이 쓰임이다(SL 3.11절 — 블록 끝에 멈춘다, 7.1절).
+        if (checker_.IsHeldType(entry.type)) {
+            continue;
+        }
+
         const SyntaxKind declaration =
             entry.node == NoNode ? SyntaxKind::Error : tree_.Node(entry.node).kind;
         StringBuilder<CompilationMessageInlineBytes> message(checker_.allocator_);

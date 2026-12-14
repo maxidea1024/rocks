@@ -7,6 +7,7 @@
 #include <Object/Object.h>
 #include <Object/ObjectRefArray.h>
 #include <Object/ObjectRefs.h>
+#include <ScriptWorld/ScriptAudioSystem.h>
 #include <ScriptWorld/WorldService.h>
 
 namespace rocks {
@@ -42,6 +43,10 @@ public:
     // 이 World의 WorldService instance다(만든 순 — runtime 모듈 순 → 모듈 안 클래스 순,
     // ScriptWorldSubsystem이 만들고 끝낼 때 비운다, 19.5절 f2b-D3·D7). 게임 코드는 바꾸지 않는다.
     ROCKS_PROPERTY(Transient, ReadOnly) ObjectRefArray<WorldService> services;
+    // Sparks `World.Audio`다(Docs/Design/ScriptRuntime/26-EI5f.ko.md 30.1절 f-D1).
+    // ScriptWorldSubsystem이 문맥을 만들 때 함께 만들어 넣는다. 함수는 오디오 bridge(ScriptAudio)가
+    // 준다. 게임 코드는 바꾸지 않는다.
+    ROCKS_PROPERTY(Transient, ReadOnly, ScriptReadOnly) ObjectRef<ScriptAudioSystem> audio;
 
     // 이 World의 WorldService instance 중 클래스가 정확히 type인 것이다(19.7절 f2c-D5 — 기반
     // 클래스로 찾지 않는다). 없으면 null이다. 만드는 동안(Awake·Enable)에는 앞서 만든 service만

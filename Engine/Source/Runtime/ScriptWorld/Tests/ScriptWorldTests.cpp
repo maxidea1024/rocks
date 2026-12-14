@@ -9,8 +9,10 @@
 #include <Object/PropertyPath.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <ScriptRuntime/Tests/ScriptRuntimeTestSupport.h>
+#include <ScriptWorld/ScriptAudioSystem.generated.h>
 #include <ScriptWorld/ScriptInputSystem.generated.h>
 #include <ScriptWorld/ScriptSession.h>
+#include <ScriptWorld/ScriptWorldContext.generated.h>
 #include <ScriptWorld/ScriptWorldModule.h>
 #include <ScriptWorld/ScriptWorldSubsystem.h>
 #include <ScriptWorld/ScriptableComponent.generated.h>
@@ -775,7 +777,8 @@ TEST(ScriptWorld_HookOrder) {
 // World 문맥과 World 이벤트 proxy(15-EI3f 19.1절 f1): BeginPlay 전에 spawn한 Sparks Actor의
 // `on World.GameStarted()`는 첫 Tick(ScriptInput 단계)에 한 번 오고 다시 오지 않는다. 문맥 객체는
 // World마다 하나이고 runtime 문맥이 그것이다(`Input` 문맥 ScriptInputSystem도 — 20장 24.13절
-// c4b-D1). 정리(Deinitialize) 뒤 runtime 문맥은 비어 있다.
+// c4b-D1). 문맥의 `audio`(Sparks `World.Audio` — 26장 30.1절 f-D1)는 ScriptAudioSystem이다.
+// 정리(Deinitialize) 뒤 runtime 문맥은 비어 있다.
 TEST(ScriptWorld_GameStartedReachesActors) {
     Logs logs;
     Fixture fixture;
@@ -795,6 +798,18 @@ TEST(ScriptWorld_GameStartedReachesActors) {
     CHECK(input != context);
     CHECK(fixture.session.Runtime()->Host().Context(ScriptContextKind::Input) == input);
     CHECK(static_cast<bool>(world.Objects().Resolve<ScriptInputSystem>(world.Access(), input)));
+    ObjectHandle audio;
+    {
+        auto borrowed = world.Objects().Resolve<ScriptWorldContext>(world.Access(), context);
+        REQUIRE(borrowed);
+        auto pointer = borrowed.Value().Get();
+        REQUIRE(pointer);
+        audio = pointer.Value()->audio.Handle();
+    }
+
+    CHECK(!audio.IsNull());
+    CHECK(audio != context && audio != input);
+    CHECK(static_cast<bool>(world.Objects().Resolve<ScriptAudioSystem>(world.Access(), audio)));
     auto greeter = world.SpawnActor(GreeterType);
     REQUIRE(greeter);
     REQUIRE(world.BeginPlay());

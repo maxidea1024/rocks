@@ -4,6 +4,8 @@
 #include <Base/Guid.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Rotator.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Optional.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
 #include <Object/Event.h>
@@ -214,6 +216,21 @@ public:
     // 중에는 게임 시계가 멈춰 흐르지 않는다). 비유한 값은 InvalidArgument, World 장부 밖은
     // InvalidArgument다.
     Result<void> SetLifeSpan(double seconds) noexcept;
+
+    // 소음을 낸다(UE AActor::MakeNoise — Docs/Design/AiRuntime 8.20절). World 소음 처리기(AI
+    // perception hearing)에 ActorNoise를 넘긴다. 처리기가 없으면 아무도 듣지 않는다.
+    // - instigator: 원인 Pawn. null이면 Instigator()이고 그래도 null이면 Warning 뒤 보내지 않는다.
+    // - location: 소음 위치(cm). 없으면 ActorLocation()이다.
+    // - maxRange: 최대 전달 거리(cm, 0 = 감각 설정 범위). tag: 소음 분류(None 가능).
+    //
+    // 사용 예:
+    //   (void)pawn.MakeNoise(1.0f, pawn.Handle());
+    //
+    // 오류: World 장부 밖 InvalidArgument, loudness·maxRange가 비유한이거나 음수 InvalidArgument.
+    // 스레드: World의 게임 스레드다.
+    Result<void> MakeNoise(float loudness, ObjectHandle instigator = {},
+                           Optional<Vec3d> location = {}, float maxRange = 0.0f,
+                           Name tag = {}) noexcept;
 
     // ---- 태그(Docs/Design/EngineRuntime 31.4절 — UE AActor::Tags) ----
 
