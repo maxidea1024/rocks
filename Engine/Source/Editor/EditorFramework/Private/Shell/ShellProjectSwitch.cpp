@@ -166,9 +166,11 @@ void ShellProjectSwitch::SwitchTo(StringView path) noexcept {
 void ShellProjectSwitch::Browse() noexcept {
     String title(allocator_);
     String filterName(allocator_);
-    // OS 대화상자에 보이는 글이라 설치된 공급자의 언어로 푼다(Localization 8.3절 LZ3f2). 호스트는
-    // 시작 때 공급자를 설치한다 — 없으면 호스트 계약 위반이다.
-    const TextContextProvider* provider = DefaultTextContextProvider();
+    // OS 대화상자에 보이는 글이라 에디터 UI 언어로 푼다(Localization 8.3절 LZ3f2 — 셸이 준
+    // 공급자, 없으면 설치된 기본 공급자, 8.4절 LZ3f3). 호스트는 시작 때 공급자를 설치한다 — 둘 다
+    // 없으면 호스트 계약 위반이다.
+    const TextContextProvider* provider =
+        textProvider_ != nullptr ? textProvider_ : DefaultTextContextProvider();
     if (provider == nullptr) {
         platform::Fatal("The project browse dialog has no installed text context provider");
     }

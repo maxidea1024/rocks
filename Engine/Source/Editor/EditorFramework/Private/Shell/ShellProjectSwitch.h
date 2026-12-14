@@ -6,6 +6,12 @@
 #include <Core/Text/StringView.h>
 #include <Localization/Text.h>
 
+namespace rocks {
+
+class TextContextProvider;
+
+} // namespace rocks
+
 namespace rocks::ui {
 
 class UiWindow;
@@ -46,6 +52,13 @@ public:
 
     // 닫기를 요청할 주 창을 단다.
     void AttachWindow(ui::UiWindow& primary) noexcept;
+
+    // Browse 대화상자 글을 풀 공급자다(셸 창과 같은 에디터 UI 서비스 — Localization 8.4절 LZ3f3,
+    // Tryout 프레임 안 중첩 셸 프레임에서도 에디터 UI 언어). null이면 설치된 기본 공급자다.
+    // 공급자는 이 객체보다 오래 산다.
+    void SetTextContextProvider(TextContextProvider* provider) noexcept {
+        textProvider_ = provider;
+    }
     void DetachWindow() noexcept;
 
     // 다시 띄울 수 있는가(실행 파일 경로가 있다).
@@ -99,6 +112,7 @@ private:
     Span<const StringView> launchArguments_;
     StringView currentDescriptor_;
     ui::UiWindow* primary_ = nullptr;
+    TextContextProvider* textProvider_ = nullptr;
     // 물음 답을 기다리는 바꿀 경로다.
     String pending_;
 };

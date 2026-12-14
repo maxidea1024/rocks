@@ -10,6 +10,7 @@
 namespace rocks {
 
 class ModuleLoader;
+class TextService;
 
 } // namespace rocks
 
@@ -41,8 +42,12 @@ class ShellLevels;
 // 그 자리에서 끝내고(Shutdown) 엔진 묶음을 놓는다. UI 스레드(로더 스레드) 전용이다.
 class ShellTryout final : public EditorLevelSessionListener, public ShellTryoutState {
 public:
+    // preview는 게임 미리보기 번역 서비스다(없으면 null — Tryout 게임 글은 에디터 UI 언어). 있으면
+    // 시작 때 internationalization.preview_culture로 언어를 고르고(설정 snapshot이 이 스레드에
+    // 묶여 있어야 한다) 세션 시작·프레임 동안 기본 공급자로 설치한다(Localization 8.4절 LZ3f3).
+    // 이 객체보다 오래 산다.
     ShellTryout(Allocator& allocator, ModuleLoader& modules, ShellLevels& levels,
-                EditorNotifications& notifications) noexcept;
+                EditorNotifications& notifications, TextService* preview = nullptr) noexcept;
     ~ShellTryout() noexcept;
 
     ShellTryout(const ShellTryout&) = delete;
@@ -131,6 +136,7 @@ private:
     ModuleLoader& modules_;
     ShellLevels& levels_;
     EditorNotifications& notifications_;
+    TextService* preview_ = nullptr;
     SharedPtr<ui::CommandList> commands_;
     WeakPtr<ui::Application*> app_;
     UniquePtr<TryoutSession> session_;

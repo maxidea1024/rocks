@@ -42,6 +42,31 @@ TEST(RendererSettings_AssignedGpuSceneLimitIsRead) {
     CHECK(render::GpuSceneCapacityFor(1100) == 100);
 }
 
+// whole-scene 그림자 캐시(43.5c절 BW3a·43.5d절 BW3b)는 local 켬·150 MiB·CSM 끔이 기본(UE 기본)이고
+// render.shadow.csm_caching 1로 CSM 캐시를 켠다.
+TEST(RendererSettings_ShadowCacheDefaultsAndCsmCaching) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        const render::ShadowCacheSettings cache = render::ShadowCacheSettingsFromCVars();
+        CHECK(cache.cacheWholeScene);
+        CHECK(cache.wholeSceneCacheMb == 150);
+        CHECK(!cache.csmCaching);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", "render.shadow.csm_caching",
+                                  "1"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(render::ShadowCacheSettingsFromCVars().csmCaching);
+}
+
 // depth prepass는 기본 켬이고 0을 주면 끈다.
 TEST(RendererSettings_DepthPrepassDefaultsOnAndCanBeTurnedOff) {
     {

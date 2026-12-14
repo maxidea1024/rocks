@@ -6161,10 +6161,11 @@ void RunViewModeScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
-// 장면 SC(whole-scene 그림자 캐시 — 43.5c절 BW3a)다: 수신 벽(정적), 정적 상자 A(spot 근처 — point
-// 영향 밖), Movable 상자 B, 그림자 spot·point를 프레임 다섯으로 그린다(추가, 변경 없음, B 이동, A
-// 이동, 변경 없음). cacheEnabled가 거짓이면 캐시를 끈 렌더러다. 프레임마다 표시 텍스처와 그림자
-// atlas를 읽는다.
+// 장면 SC(whole-scene 그림자 캐시 — 43.5c절 BW3a·43.5d절 BW3b)다: 수신 벽(정적), 정적 상자 A(spot
+// 근처 — point 영향 밖), Movable 상자 B, 그림자 spot·point·directional을 프레임 여덟로 그린다(추가,
+// 변경 없음, B 이동, A 이동, 변경 없음, directional 방향 변경, 변경 없음 둘). cacheEnabled가
+// 거짓이면 캐시(local·CSM)를 끈 렌더러다. 프레임마다 표시 텍스처와 그림자 atlas, view마다 캐시
+// 방식과 상자 A 시전 여부를 읽는다.
 constexpr render::RenderSceneId ShadowCacheSceneId{18, 1, 0};
 const Vec3d ShadowCacheSceneWall(600.0, 0.0, 0.0);
 constexpr double ShadowCacheSceneWallScale = 6.0;
@@ -6179,6 +6180,24 @@ constexpr double ShadowCacheScenePointRadius = 300.0;
 constexpr float ShadowCacheSceneSpotCosOuter = 0.7f;
 constexpr float ShadowCacheSceneSpotInvConeDifference = 10.0f;
 constexpr double ShadowCacheSceneLightLevel = 20.0;
+// directional은 카메라 뒤 위에서 온다(광원 쪽 — UE light direction). 프레임 6에 조금 돌린다.
+const Vec3d ShadowCacheSceneSun(-1.0, 0.3, 0.8);
+const Vec3d ShadowCacheSceneSunTurned(-1.0, 0.4, 0.8);
+constexpr double ShadowCacheSceneSunLevel = 2.0;
+constexpr uint32 ShadowCacheSceneStaticBoxRow = 1;
+constexpr uint32 ShadowCacheSceneSunTurnStep = 5;
+
+// 광원 쪽 방향 toward(정규화 전)의 directional 방향·접선이다(접선 = +Z를 방향에 직교화).
+render::RenderLightTransform ShadowCacheSceneSunTransform(const Vec3d& toward) noexcept {
+    render::RenderLightTransform transform;
+    transform.id = render::RenderLightId{SlotHandle{2, 1}};
+    transform.direction = toward.TryNormalize().Value();
+    transform.tangent = (Vec3d(0.0, 0.0, 1.0) -
+                         transform.direction * Dot(Vec3d(0.0, 0.0, 1.0), transform.direction))
+                            .TryNormalize()
+                            .Value();
+    return transform;
+}
 
 void RunShadowCacheScene(graphics::Device& device, Allocator& allocator,
                          render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
@@ -6202,6 +6221,7 @@ void RunShadowCacheScene(graphics::Device& device, Allocator& allocator,
     desc.shadows.maxResolution = TestShadowMaxResolution;
     desc.shadows.fadeResolution = TestShadowFadeResolution;
     desc.shadows.cache.cacheWholeScene = cacheEnabled;
+    desc.shadows.cache.csmCaching = cacheEnabled;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
     gpuDesc.screenSpaceReflectionQuality = 0;
@@ -6274,8 +6294,19 @@ void RunShadowCacheScene(graphics::Device& device, Allocator& allocator,
     point.attenuationRadius = ShadowCacheScenePointRadius;
     point.cosOuterCone = render::RenderPointLightCosOuterCone;
     point.invCosConeDifference = render::RenderPointLightInvCosConeDifference;
+    const render::RenderLightTransform sunPlaced =
+        ShadowCacheSceneSunTransform(ShadowCacheSceneSun);
+    render::RenderLightDesc sun;
+    sun.kind = render::RenderLightKind::Directional;
+    sun.direction = sunPlaced.direction;
+    sun.tangent = sunPlaced.tangent;
+    sun.color = Vec3d(ShadowCacheSceneSunLevel, ShadowCacheSceneSunLevel, ShadowCacheSceneSunLevel);
+    sun.castShadows = true;
     const render::RenderLightAdd lights[] = {{render::RenderLightId{SlotHandle{0, 1}}, spot},
-                                             {render::RenderLightId{SlotHandle{1, 1}}, point}};
+                                             {render::RenderLightId{SlotHandle{1, 1}}, point},
+                                             {sunPlaced.id, sun}};
+    const render::RenderLightTransform sunTurned =
+        ShadowCacheSceneSunTransform(ShadowCacheSceneSunTurned);
     render::ViewDesc view;
     view.id = render::ViewId{SlotHandle{0, 1}};
     view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
@@ -6305,7 +6336,10 @@ void RunShadowCacheScene(graphics::Device& device, Allocator& allocator,
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 2);
             packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, 3);
-            packet.changes.lightAdds = Span<const render::RenderLightAdd>(lights, 2);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(lights, 3);
+        } else if (step == ShadowCacheSceneSunTurnStep) {
+            packet.changes.lightTransforms =
+                Span<const render::RenderLightTransform>(&sunTurned, 1);
         } else if (step == 2 || step == 3) {
             const bool movable = step == 2;
             const Vec3d to =
@@ -6345,15 +6379,25 @@ void RunShadowCacheScene(graphics::Device& device, Allocator& allocator,
                 }
 
                 Check(ok, "scene SC display and shadow atlas export");
-                out.frames[step].kinds.Clear();
-                out.frames[step].modes.Clear();
+                ShadowCacheSceneReadback::Frame& record = out.frames[step];
+                record.kinds.Clear();
+                record.modes.Clear();
+                record.staticBox.Clear();
                 const Span<const render::ShadowCacheMode> modes = gpu.LastFrameShadowCacheModes();
-                const Span<const render::ShadowViewSetup> setups = renderer.Shadows().views.View();
-                for (usize index = 0; ok && index < setups.Size() && index < modes.Size();
+                const render::ShadowFrame& shadows = renderer.Shadows();
+                for (usize index = 0; ok && index < shadows.views.Size() && index < modes.Size();
                      ++index) {
-                    ok = out.frames[step].kinds.TryPushBack(
-                             static_cast<uint8>(setups[index].kind)) &&
-                         out.frames[step].modes.TryPushBack(static_cast<uint8>(modes[index]));
+                    const render::ShadowViewBatches& range = shadows.ranges[index];
+                    bool listed = false;
+                    for (uint32 caster = 0; caster < range.staticCasterCount; ++caster) {
+                        listed = listed ||
+                                 shadows.staticCasters[range.staticCasterOffset + caster].row ==
+                                     ShadowCacheSceneStaticBoxRow;
+                    }
+
+                    ok = record.kinds.TryPushBack(static_cast<uint8>(shadows.views[index].kind)) &&
+                         record.modes.TryPushBack(static_cast<uint8>(modes[index])) &&
+                         record.staticBox.TryPushBack(static_cast<uint8>(listed ? 1 : 0));
                 }
             }
 
