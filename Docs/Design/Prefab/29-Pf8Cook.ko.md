@@ -199,7 +199,7 @@ PF8a만 있을 때의 한계(PF8b가 푼다):
 
 **C9 한계.**
 
-- 펼친 노드가 4096을 넘으면 편집기 해석이 이미 `PrefabNodeLimit`로 실패하므로 쿠킹도 실패한다(PF8c).
+- 펼친 노드가 4096을 넘으면 편집기 해석이 이미 `PrefabNodeLimit`로 실패하므로 쿠킹도 실패한다(PF8c — 30장 16.38절이 푼다).
 - 쿠킹 레벨 배치 기록의 `baseRevision` 대조, 배치 payload Soft 의존, 배치 고아 거부는 PF8b다.(16.37.3절)
 
 #### 16.37.3 PF8b 결정(개정 142 — 레벨 쿠킹 연결)
@@ -271,7 +271,7 @@ Tryout 복제(같은 함수)는 배치 고치기 입력 없이 부른다. 꺼내
 
 **B7 한계.**
 
-- 배치 펼침이 `MaxPrefabNodes`를 넘으면 7·9의 펼치기가 `PrefabNodeLimit`로 실패해 쿠킹 오류다. PF8c가 푼다.
+- 배치 펼침이 `MaxPrefabNodes`를 넘으면 7·9의 펼치기가 `PrefabNodeLimit`로 실패해 쿠킹 오류다. PF8c가 푼다(30장 16.38절 — 합 한도 `MaxPrefabInstanceNodes`).
 - 배치 payload 안 `SoftEntityId`가 빠진 노드를 가리키면 그대로 둔다. 게임에서 그 Entity는 없으므로 찾기가 빈 결과다. UE도 쿠킹이 EditorOnly Actor를 가리키는 soft 참조를 고치지 않는다(같은 근사 — 주의로만 둔다).
 - 레벨 펼친 노드 참조 행(14.8절)의 `editorOnly`는 저장 때 판정이다. 다시 저장하지 않은 채 클래스가 EditorOnly로 바뀌면 행 대상이 쿠킹 원형에 없고, 게임은 그 행을 null 행으로 센다(실패하지 않는다). 레벨을 다시 저장하면 풀린다(주의).
 - `placementTypes`는 저장이 채운다. 이 판 전에 저장한 레벨은 다시 저장할 때까지 비어 있어 그동안 키가 덜 바뀐다(하위호환을 두지 않는다 — 주의).
@@ -326,7 +326,7 @@ Tryout 복제(같은 함수)는 배치 고치기 입력 없이 부른다. 꺼내
    - PF8b2a(Prefab 런타임): 2·3·4·5와 그 시험.
    - PF8b2b(PrefabEditor·LevelAssetsEditor): 1·6, 16.37.5절 PF8b2 시험, 다른 자리의 P6-D8 문구 표시 — 14장 57·59줄 표(복제 "해당 없음"·저장 거부)·186줄, 15장 16.23 R2(보관 원소), 17장 110줄(Apply "세션 인스턴스에서 왔을 때만"), `PrefabRebase.cpp`·`PrefabPlacementSync.cpp` 주석.
 
-#### 16.37.4 PF8c 결정(요지 — PF8b 뒤 상세)
+#### 16.37.4 PF8c 결정(요지 — 상세는 [30장](30-Pf8cPartialGraphs.ko.md) 16.38절, weak는 그래프 사이 참조 표 대신 graph weak import로 바뀜)
 
 - 펼친 원형을 부분 그래프 목록으로 바꾼다. `PrefabArchetype::Graphs()`가 그래프마다 byte·노드 범위·표를 준다. `Body()`는 그래프 하나일 때만이다.
 - 나누는 경계는 원래 원형 경계(층)다. 한 층이 4096을 넘을 수는 없다(저장 한도).
@@ -417,7 +417,4 @@ PF8b2(B9):
 - `PrefabPlacement_KeptNestedSavedAsIs`(`PrefabPlacement_KeptNestedRejectedOnSave`를 바꾼다): 보관 원소의 NestedInstance 기록이 Save·Tryout 용도 모두 그대로 쓰인다.
 - 펼침의 노드 0개 층(PF8b2b 구현 중 찾음): 모든 노드가 EditorOnly인 G의 Cooked 원형은 본문이 비어(그래프는 노드 0개를 담지 못한다) 펼침이 그 층을 Stage하지 않는다 — Stage·본문 마무리·참조 보고를 건너뛴다. `PrefabLayered_CookedArchetype`이 노드 0개 Cooked 층으로 층 원형(노드 1개)과 추적 spawn을 본다.
 
-PF8c:
-
-- `PrefabCook_SplitsOver4096IntoPartialGraphs`
-- `PrefabSpawn_PartialGraphCrossReferences`(강한 import·weak 행)
+PF8c: 30장 16.38.3절(`PrefabCook_SplitsOver4096IntoPartialGraphs`·`PrefabSpawn_PartialGraphCrossReferences` — 강한·weak 모두 import).

@@ -5,9 +5,13 @@
 #include <Localization/Catalog.h>
 #include <Localization/Text.h>
 
-// 해석 문맥이다(Docs/Design/Localization 5.6·8.3절): 언어 사슬의 catalog와 revision을 묶은 불변
-// snapshot, 그것을 주는 공급자 interface, 원문 언어 공급자.
+// 해석 문맥이다(Docs/Design/Localization 5.6·8.3절): 언어 태그·언어 사슬의 catalog·revision을 묶은
+// 불변 snapshot, 그것을 주는 공급자 interface, 원문 언어 공급자.
 namespace rocks {
+
+// CultureTag.h가 이 파일을 include하므로 앞 선언만 한다(Create를 부르는 쪽이 CultureTag.h를
+// include한다).
+class CultureTag;
 
 namespace detail {
 struct TextContextData;
@@ -19,6 +23,9 @@ inline constexpr usize MaxTextCultureChain = 8;
 
 // 원문 언어 문맥(TextContextSnapshot::Source)의 revision이다. 새로 만든 문맥은 2부터 받는다.
 inline constexpr uint64 SourceTextContextRevision = 1;
+
+// 원문 언어의 태그다(문구의 원문이 쓰인 언어 — 원문 문맥의 Culture()이고 원문 언어 폴더 이름이다).
+inline constexpr StringView SourceTextCulture = "en";
 
 // 해석이 맞는 번역을 찾지 못한 문구 하나다(Docs/Design/Localization 8.7절).
 struct TextTranslationMiss {
@@ -65,7 +72,7 @@ protected:
 //
 // 사용 예:
 //   const CatalogSnapshot chain[] = {Move(koKr), Move(ko)};
-//   auto context = TextContextSnapshot::Create(Span<const CatalogSnapshot>(chain));
+//   auto context = TextContextSnapshot::Create(koKrTag, Span<const CatalogSnapshot>(chain));
 //   auto shown = ResolveText(label, context.Value());
 class ROCKS_LOCALIZATION_API TextContextSnapshot {
 public:
@@ -77,18 +84,20 @@ public:
     TextContextSnapshot& operator=(TextContextSnapshot&& other) noexcept;
     ~TextContextSnapshot() noexcept;
 
-    // chain(앞이 먼저 보는 언어)을 붙잡은 새 문맥이다. 입력 snapshot은 이 호출 동안만 빌리고
-    // 문맥이 각각 Clone해 쥔다. revision은 프로세스 전역 계수에서 새로 받는다(게시마다 새 문맥을
-    // 만든다 — 같은 값이 두 번 나오지 않는다). 빈 chain은 원문 언어다. observer가 있으면 문맥이
-    // 공유해 쥐고 이 문맥의 해석이 못 찾은 번역마다 부른다(비어 있으면 알리지 않는다). 오류:
-    // chain이 MaxTextCultureChain보다 길거나 무효 catalog가 있음 InvalidArgument, catalog Clone
-    // 실패는 그 오류, 문구 allocator 실패는 그 오류(기본 allocator면 Fatal — 4.8절).
+    // culture(이 문맥이 보이는 언어 — 사슬의 폴더가 아니라 요청한 태그다. 글꼴 언어·서식이 따른다,
+    // Docs/Design/Localization 9.3절 LZ3f1)와 chain(앞이 먼저 보는 언어)을 붙잡은 새 문맥이다.
+    // 입력 snapshot은 이 호출 동안만 빌리고 문맥이 각각 Clone해 쥔다. revision은 프로세스 전역
+    // 계수에서 새로 받는다(게시마다 새 문맥을 만든다 — 같은 값이 두 번 나오지 않는다). 빈 chain은
+    // 원문 언어다. observer가 있으면 문맥이 공유해 쥐고 이 문맥의 해석이 못 찾은 번역마다
+    // 부른다(비어 있으면 알리지 않는다). 오류: 빈 culture, chain이 MaxTextCultureChain보다 길거나
+    // 무효 catalog가 있음 InvalidArgument, catalog Clone 실패는 그 오류, 문구 allocator 실패는 그
+    // 오류(기본 allocator면 Fatal — 4.8절).
     static Result<TextContextSnapshot>
-    Create(Span<const CatalogSnapshot> chain,
+    Create(const CultureTag& culture, Span<const CatalogSnapshot> chain,
            SharedPtr<TextTranslationObserver> observer = {}) noexcept;
 
-    // 원문 언어 문맥이다(빈 chain, revision SourceTextContextRevision). 정적 저장소의 프로세스 수명
-    // 객체라 할당하지 않고 늘 같은 문맥이다.
+    // 원문 언어 문맥이다(빈 chain, culture SourceTextCulture, revision SourceTextContextRevision).
+    // 정적 저장소의 프로세스 수명 객체라 할당하지 않고 늘 같은 문맥이다.
     static TextContextSnapshot Source() noexcept;
 
     // Create·Source로 만든 문맥이면 참이다(기본 생성·옮긴 뒤의 원본은 거짓).
@@ -97,6 +106,8 @@ public:
     Span<const CatalogSnapshot> Chain() const noexcept;
     // 이 문맥의 revision이다(8.3절 — UI가 다시 풀지 정하는 기준). 무효면 0이다.
     uint64 Revision() const noexcept;
+    // 이 문맥의 언어 태그(정규화 표기)다. 무효면 빈 뷰다. 이 문맥이 살아 있는 동안 유효하다.
+    StringView Culture() const noexcept;
 
 private:
     explicit TextContextSnapshot(detail::TextContextData* data) noexcept : data_(data) {

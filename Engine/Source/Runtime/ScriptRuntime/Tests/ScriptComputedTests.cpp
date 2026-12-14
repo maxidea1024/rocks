@@ -38,7 +38,8 @@ constexpr StringView SchemaText =
   { "name": "Spot", "computed": true, "getter": @{ComputedTarget:GetSpot}, "setter": @{ComputedTarget:SetSpot}, "type": "vec3", "access": "readWrite" },
   { "name": "Doubled", "computed": true, "getter": @{ComputedTarget:Doubled}, "type": "int32", "access": "read" },
   { "name": "Nested", "computed": true, "getter": @{ComputedTarget:GetInner}, "setter": @{ComputedTarget:SetInner}, "type": "Inner", "access": "readWrite" },
-  { "name": "Maybe", "computed": true, "getter": @{ComputedTarget:GetMaybe}, "setter": @{ComputedTarget:SetMaybe}, "type": "int32?", "access": "readWrite" } ] }
+  { "name": "Maybe", "computed": true, "getter": @{ComputedTarget:GetMaybe}, "setter": @{ComputedTarget:SetMaybe}, "type": "int32?", "access": "readWrite" },
+  { "name": "Partner", "computed": true, "getter": @{ComputedTarget:GetPartner}, "type": "ComputedTarget", "access": "read" } ] }
 ] })";
 
 constexpr StringView Program = R"(class Keeper : ComputedTarget {
@@ -84,6 +85,10 @@ constexpr StringView Program = R"(class Keeper : ComputedTarget {
 
     fn SMaybe(v: int32?) {
         Maybe = v;
+    }
+
+    fn PartnerLevel(): int32 {
+        return Partner.Level;
     }
 }
 )";
@@ -237,6 +242,31 @@ TEST(ScriptComputed_CallsAccessors) {
             CHECK(fields()->maybe.HasValue() && fields()->maybe.Value() == 7);
             REQUIRE(callOn("GMaybe", {}));
             CHECK(returned(0) == 1 && returned(1) == 7);
+
+            // null 아님 객체 참조(ScriptNonNull getter — 26장 30.3절 f-D11): `>x`로 묶고, 값이
+            // 있으면 그 객체를 읽으며 null이면 원인 로그 뒤 계약 위반이다.
+            const auto setPartner = [&](ObjectHandle partner) noexcept {
+                auto borrow = registry.ResolveForWrite<ComputedTarget>(access, handle);
+                auto target = borrow ? borrow.Value().Get()
+                                     : Result<ComputedTarget*>::Failure(borrow.Error());
+                if (target) {
+                    target.Value()->partner = partner;
+                }
+
+                return static_cast<bool>(target);
+            };
+            REQUIRE(setPartner(handle));
+            REQUIRE(callOn("PartnerLevel", {}));
+            CHECK(returned(0) == 5);
+            REQUIRE(setPartner(ObjectHandle{}));
+            {
+                auto faulted = runtime.Session().Call(instance, *linked.Value(),
+                                                      FunctionNamed(*module, "Keeper.PartnerLevel"),
+                                                      {}, {}, {});
+                CHECK(faulted && faulted.Value().outcome == sparks::VmOutcome::Faulted);
+                logs.Pump();
+                CHECK(CapturedScriptLogs.Contains("returned null, but the script expects a value"));
+            }
 
             // World 파괴 지연 대상: getter(Const)는 부르고 setter는 건너뛴다(B12).
             const int32 calls = fields()->setterCalls;

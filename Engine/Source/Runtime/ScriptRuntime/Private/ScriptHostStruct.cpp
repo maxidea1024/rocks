@@ -933,13 +933,49 @@ Result<sparks::VmBuffer*> ScriptHost::StructResultBuffer(sparks::VmHostCall& cal
         return Out::Failure(ErrorCode::TypeMismatch);
     }
 
+    return StructBufferAt(call, binding, lease.Value(), slot, layout.Value());
+}
+
+sparks::VmFaultKind ScriptHost::WriteOptionalStructResult(sparks::VmHostCall& call,
+                                                          const Binding& binding,
+                                                          const FunctionCall& invocation) noexcept {
+    const ValueType& type = invocation.Function().Schema().result.element;
+    auto layout = StructLayoutIndex(type.type);
+    auto lease = registry_->Types().AcquireValueType(type.type, TypeKind::Struct);
+    const void* slot = nullptr;
+    if (!layout || !lease || !invocation.OptionalStructResult(lease.Value(), slot)) {
+        return Fault(call, binding, "read the result", ErrorCode::TypeMismatch);
+    }
+
+    sparks::VmBuffer* buffer = nullptr;
+    if (slot != nullptr) {
+        auto made = StructBufferAt(call, binding, lease.Value(), slot, layout.Value());
+        if (!made) {
+            return sparks::VmFaultKind::ContractViolation; // 원인은 StructBufferAt이 남겼다
+        }
+
+        if (made.Value() == nullptr) {
+            return sparks::VmFaultKind::None; // 할당 실패를 알렸다
+        }
+
+        buffer = made.Value();
+    }
+
+    return call.PutBuffer(0, buffer) ? sparks::VmFaultKind::None
+                                     : sparks::VmFaultKind::ContractViolation;
+}
+
+Result<sparks::VmBuffer*> ScriptHost::StructBufferAt(sparks::VmHostCall& call,
+                                                     const Binding& binding, const TypeLease& lease,
+                                                     const void* slot, usize layout) noexcept {
+    using Out = Result<sparks::VmBuffer*>;
     // 결과 칸은 읽기만 한다(경로 읽기 — PathTarget::Value는 쓰기 가능한 주소를 받는다).
     const usize sizes[] = {images_.Size(),       imageSlots_.Size(), imageChildren_.Size(),
                            imageStrings_.Size(), imageBoxes_.Size(), imageTexts_.Size()};
     PathStep steps[MaxPropertyPathSteps];
-    auto image = BuildImage(PathTarget::Value(lease.Value(), lease.Value().Struct(),
-                                              const_cast<void*>(slot), *allocator_),
-                            steps, 0, layout.Value());
+    auto image =
+        BuildImage(PathTarget::Value(lease, lease.Struct(), const_cast<void*>(slot), *allocator_),
+                   steps, 0, layout);
     if (!image) {
         TruncateImages(sizes);
         static_cast<void>(Fault(call, binding, "read the result", image.Error()));

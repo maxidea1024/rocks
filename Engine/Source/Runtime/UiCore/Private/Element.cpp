@@ -741,10 +741,10 @@ Result<void> Element::Prepass(float scale) noexcept {
         }
 
         // 해석 문맥도 같은 규칙이다(Docs/Design/Localization 9.2a절 — 언어가 바뀌면 문구를 다시
-        // 풀고 다시 잰다).
-        const uint64 textRevision = host->TextRevision();
-        if (textRevision != textRevision_) {
-            textRevision_ = textRevision;
+        // 풀고 다시 잰다). 문맥이 그대로여도 글꼴 언어가 바뀌면 표지가 오른다(9.3절 LZ3f1).
+        const uint64 textEpoch = host->TextEpoch();
+        if (textEpoch != textRevision_) {
+            textRevision_ = textEpoch;
             ApplyTextContext(*host);
             layoutDirty_ = true;
             measureChildren_ = true;

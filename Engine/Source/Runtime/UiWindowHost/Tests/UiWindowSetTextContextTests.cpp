@@ -1,6 +1,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/String.h>
+#include <Localization/CultureTag.h>
 #include <Localization/Catalog.h>
 #include <Localization/Loc.h>
 #include <Localization/TextContext.h>
@@ -15,12 +16,13 @@
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 #include <UiRender/VectorImageAtlas.h>
+#include <UiWindowHost/Text/FontText.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
 
 // 창 집합의 해석 문맥 공급자다(Docs/Design/Localization 9.2a절): 건 공급자가 지금 창과 나중에
 // 더한 창의 Application에 걸리고, 문맥이 바뀌면 다음 Step에서 창마다 묶인 레이블이 다시 풀린다.
-// 창 제목(9.2b절 LZ2b5)도 OS 제목·제목 막대·모달 창이 언어 전환을 따른다. OS 창 대신 가짜 창을
-// 쓴다.
+// 창 제목(9.2b절 LZ2b5)도 OS 제목·제목 막대·모달 창이 언어 전환을 따른다. 글꼴 언어는 공급자
+// 문맥 언어를 따른다(9.3절 LZ3f1). OS 창 대신 가짜 창을 쓴다.
 
 namespace rocks::ui {
 
@@ -143,8 +145,17 @@ public:
 
     Result<void> ShapeStyled(TextLabel& label, StringView resolved,
                              const FontStyle& style) noexcept override {
+        ++styledShapes;
         return ShapeView(label, resolved, style.size);
     }
+
+    // 글꼴을 주면 그 글꼴 언어 세대를 따른다(FontTextShaper와 같다 — Localization 9.3절 LZ3f1).
+    uint64 ShapingGeneration() const noexcept override {
+        return font != nullptr ? font->ShapingGeneration() : 0;
+    }
+
+    const FontText* font = nullptr;
+    uint32 styledShapes = 0;
 
 private:
     Result<void> ShapeView(TextLabel& label, StringView source, float size) noexcept {
@@ -223,7 +234,8 @@ TextContextSnapshot GermanContext() noexcept {
         platform::Fatal("The test German catalog could not be created");
     }
 
-    auto context = TextContextSnapshot::Create(Span<const CatalogSnapshot>(&catalog.Value(), 1));
+    auto context = TextContextSnapshot::Create(CultureTag::Parse(catalog.Value().Culture()).Value(),
+                                               Span<const CatalogSnapshot>(&catalog.Value(), 1));
     if (!context) {
         platform::Fatal("The test German context could not be created");
     }
@@ -470,6 +482,73 @@ TEST(UiWindowHost_WindowTitleFailureRetriesOnTheNextLanguage) {
     CHECK(failingFake.titleSets == 2);
     CHECK(failingFake.title.View() == StringView(GreetingGerman));
     CHECK(unsupportedFake.titleSets == 1);
+}
+
+// 글꼴 언어는 창 묶음 공급자의 문맥 언어를 따른다(9.3절 LZ3f1): 글꼴을 걸 때 맞추고, 언어가 바뀌면
+// 다음 Step에서 바뀌며 세대가 오른다. 같은 언어 재게시는 세대 그대로다. Initialize 전의 FontText도
+// 언어를 기억한다(글꼴 backend 없이 시험한다).
+TEST(UiWindowHost_FontCultureFollowsTheProviderLanguage) {
+    SystemAllocator allocator;
+    // 공급자와 글꼴은 창 집합보다 오래 산다(먼저 선언).
+    SwitchingProvider provider(allocator);
+    SwitchingProvider separate(allocator);
+    NullUiRenderer renderer(allocator);
+    FontText font(allocator, renderer);
+    VectorImageAtlas icons(allocator, renderer);
+    UiWindowSet windows(allocator, renderer, {}, icons, {});
+    CHECK(font.Culture().IsEmpty());
+    CHECK(font.ShapingGeneration() == 0);
+
+    windows.SetTextContextProvider(&provider);
+    windows.SetFontText(&font);
+    CHECK(font.Culture() == SourceTextCulture);
+    CHECK(font.ShapingGeneration() == 1);
+
+    // 주 창은 번역 없는 문구, 둘째 창은 따로 건 공급자(언어가 바뀌지 않는다)의 번역 없는 문구다.
+    auto shaper = SharedPtr<FixedShaper>::TryMake(allocator, allocator);
+    auto main = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    auto other = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    auto mainNative = UniquePtr<FakeTextWindow>::TryMake(allocator, allocator);
+    auto otherNative = UniquePtr<FakeTextWindow>::TryMake(allocator, allocator);
+    REQUIRE(shaper && main && other && mainNative && otherNative);
+    shaper.Value()->font = &font;
+    REQUIRE(main.Value()->BindText(Invariant("Plain"), shaper.Value(), FontStyle{}));
+    REQUIRE(other.Value()->BindText(Invariant("Other"), shaper.Value(), FontStyle{}));
+    auto mainWindow = windows.Add(UniquePtr<platform::Window>(Move(mainNative.Value())),
+                                  main.Value(), Invariant("Main"));
+    auto otherWindow = windows.Add(UniquePtr<platform::Window>(Move(otherNative.Value())),
+                                   other.Value(), Invariant("Other"));
+    REQUIRE(mainWindow && otherWindow);
+    otherWindow.Value()->App().SetTextContextProvider(&separate);
+    REQUIRE(windows.Step());
+    CHECK(font.ShapingGeneration() == 1);
+    const uint32 settled = shaper.Value()->styledShapes;
+    REQUIRE(windows.Step());
+    CHECK(shaper.Value()->styledShapes == settled);
+
+    // 언어 전환은 다음 Step의 배치 전에 글꼴에 닿고, 글자가 같은 레이블도 새 글꼴로 다시
+    // 셰이핑한다. 문맥이 그대로인 둘째 창도 다시 셰이핑한다(글꼴은 묶음에 하나다).
+    provider.Set(GermanContext());
+    REQUIRE(windows.Step());
+    CHECK(font.Culture() == StringView("de"));
+    CHECK(font.ShapingGeneration() == 2);
+    CHECK(main.Value()->GetText() == StringView("Plain"));
+    CHECK(other.Value()->GetText() == StringView("Other"));
+    CHECK(shaper.Value()->styledShapes == settled + 2);
+
+    // 같은 언어의 재게시는 글꼴을 바꾸지 않고 같은 글자를 다시 셰이핑하지 않는다.
+    provider.Set(GermanContext());
+    REQUIRE(windows.Step());
+    CHECK(font.ShapingGeneration() == 2);
+    CHECK(shaper.Value()->styledShapes == settled + 2);
+
+    // FontText 자체: 같은 언어는 아무것도 하지 않고, 다른 언어는 세대를 올린다.
+    REQUIRE(font.SetCulture("de"));
+    CHECK(font.ShapingGeneration() == 2);
+    REQUIRE(font.SetCulture("ja"));
+    CHECK(font.Culture() == StringView("ja"));
+    CHECK(font.ShapingGeneration() == 3);
+    windows.SetFontText(nullptr);
 }
 
 TEST(UiWindowHost_ModalWindowTitleFollowsTheHostLanguage) {

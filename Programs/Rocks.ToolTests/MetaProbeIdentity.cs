@@ -67,7 +67,7 @@ internal static class MetaProbeIdentity
 
     // Sparks 계산 속성 시험(MetaTests.SparksComputed — SparksBinding B30–B38)의 접근자 함수다.
     private static readonly string[] ComputedFunctions =
-        ["probe::Thing::GetLevel", "probe::Thing::SetLevel", "probe::Thing::GetTitle", "probe::Thing::SetTitle", "probe::Thing::GetOwner",
+        ["probe::Thing::GetLevel", "probe::Thing::SetLevel", "probe::Thing::GetTitle", "probe::Thing::SetTitle", "probe::Thing::GetOwner", "probe::Thing::GetRoot",
             "probe::Thing::Peek", "probe::Thing::Poke", "probe::Thing::TryLevel", "probe::Child::Peek", "probe::Child::GetLevel", "probe::Child::SetLevel",
             "probe::Plain::GetLevel"];
 

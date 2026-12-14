@@ -22,10 +22,16 @@ struct LocalCandidate {
 
 } // namespace
 
+bool ShadowCasterOftenMoving(const RenderScene& scene, uint32 row) noexcept {
+    return (scene.Flags(row) & RenderInstanceMovable) != 0 ||
+           scene.Kind(row) == RenderInstanceKind::SkinnedMesh || scene.OcclusionExempt(row);
+}
+
 Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gpuScene) noexcept {
     shadows_.views.Clear();
     shadows_.batches.Clear();
     shadows_.ranges.Clear();
+    shadows_.staticCasters.Clear();
     shadows_.atlas = ShadowAtlasStats{};
     shadows_.droppedDirectional = 0;
     shadows_.droppedLocal = 0;
@@ -192,6 +198,7 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
     Array<uint32> candidates(*allocator_);
     Array<uint32> pointCandidates(*allocator_);
     Array<uint32> casters(*allocator_);
+    Array<uint32> movingCasters(*allocator_);
     for (uint32 row = 0; row < scene.RowCount(); ++row) {
         const uint32 flags = scene.Flags(row);
         if (scene.IsRowAlive(row) && (flags & RenderInstanceCastShadow) != 0) {
@@ -239,35 +246,80 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             source = &pointCandidates;
         }
 
+        // local view는 정적 시전 물체를 앞에, 자주 움직이는 물체를 뒤에 둔다(43.5c절 BW3a — 그림자
+        // 캐시가 앞 몫만 캐시한다). CSM 단은 나누지 않는다.
+        const bool local = setup.kind != ShadowViewKind::Cascade;
         casters.Clear();
+        movingCasters.Clear();
+        range.staticCasterOffset = static_cast<uint32>(shadows_.staticCasters.Size());
         for (const uint32 row : *source) {
             const BoxSphereBounds<double>& bounds = scene.WorldBounds(row);
-            if (ShadowCasterOverlaps(setup, bounds.origin, bounds.sphereRadius)) {
-                if (auto pushed = casters.TryPushBack(row); !pushed) {
+            if (!ShadowCasterOverlaps(setup, bounds.origin, bounds.sphereRadius)) {
+                continue;
+            }
+
+            if (local && ShadowCasterOftenMoving(scene, row)) {
+                if (auto pushed = movingCasters.TryPushBack(row); !pushed) {
+                    return pushed;
+                }
+
+                continue;
+            }
+
+            if (auto pushed = casters.TryPushBack(row); !pushed) {
+                return pushed;
+            }
+
+            if (local) {
+                if (auto pushed = shadows_.staticCasters.TryPushBack(
+                        ShadowStaticCaster{row, scene.DirtyFrame(row)});
+                    !pushed) {
                     return pushed;
                 }
             }
         }
 
-        range.depthOffset = static_cast<uint32>(shadows_.batches.Size());
-        auto depth = AppendInstanceBatches(scene, gpuScene, casters.View(), MeshPass::ShadowDepth,
-                                           maxInstanceIndices_, *allocator_, instanceIndices_,
-                                           shadows_.batches, false, &instanceCandidates_);
-        if (!depth) {
-            return Result<void>::Failure(depth.Error());
+        range.staticCasterCount =
+            static_cast<uint32>(shadows_.staticCasters.Size()) - range.staticCasterOffset;
+        // 정적 몫 → 움직임 몫 순으로 pass마다 묶음을 붙인다.
+        const auto append = [&](MeshPass pass, uint32& offset, uint32& count,
+                                uint32& staticCount) noexcept -> Result<void> {
+            offset = static_cast<uint32>(shadows_.batches.Size());
+            const Span<const uint32> parts[] = {casters.View(), movingCasters.View()};
+            for (usize part = 0; part < 2; ++part) {
+                auto appended = AppendInstanceBatches(
+                    scene, gpuScene, parts[part], pass, maxInstanceIndices_, *allocator_,
+                    instanceIndices_, shadows_.batches, false, &instanceCandidates_);
+                if (!appended) {
+                    return Result<void>::Failure(appended.Error());
+                }
+
+                skipped += appended.Value();
+                if (part == 0) {
+                    staticCount = static_cast<uint32>(shadows_.batches.Size()) - offset;
+                }
+            }
+
+            count = static_cast<uint32>(shadows_.batches.Size()) - offset;
+            return Result<void>::Success();
+        };
+        if (auto appended = append(MeshPass::ShadowDepth, range.depthOffset, range.depthCount,
+                                   range.depthStaticCount);
+            !appended) {
+            return appended;
         }
 
-        range.depthCount = static_cast<uint32>(shadows_.batches.Size()) - range.depthOffset;
-        range.materialOffset = static_cast<uint32>(shadows_.batches.Size());
-        auto material = AppendInstanceBatches(
-            scene, gpuScene, casters.View(), MeshPass::ShadowMaterial, maxInstanceIndices_,
-            *allocator_, instanceIndices_, shadows_.batches, false, &instanceCandidates_);
-        if (!material) {
-            return Result<void>::Failure(material.Error());
+        if (auto appended = append(MeshPass::ShadowMaterial, range.materialOffset,
+                                   range.materialCount, range.materialStaticCount);
+            !appended) {
+            return appended;
         }
 
-        range.materialCount = static_cast<uint32>(shadows_.batches.Size()) - range.materialOffset;
-        skipped += depth.Value() + material.Value();
+        // CSM 단은 정적 몫이 없다(나누지 않는다).
+        if (!local) {
+            range.depthStaticCount = 0;
+            range.materialStaticCount = 0;
+        }
     }
 
     // view별 광원 데이터의 그림자 칸(26.7절 — 광원 순서는 directional 다음 local, LightGrid.cpp):

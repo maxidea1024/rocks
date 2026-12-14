@@ -103,6 +103,11 @@ public:
     // 서비스를 단 적 없음) 아무것도 하지 않고, 공급자가 없으면 호스트 문맥을 비운다. 공급자가 무효
     // 문맥을 돌려주면 Fatal이다(공급자 계약 위반).
     void SyncTextContext() noexcept;
+    // 문맥은 그대로 두고 이 Application의 요소가 다음 측정에서 문구를 다시 적용하게 한다(Docs/
+    // Design/Localization 9.3절 LZ3f1 — 글꼴 언어가 바뀌어 같은 글자도 다시 셰이핑해야 할 때, UE
+    // InvalidateAllWidgets). 글꼴을 쥔 창 호스트(UiWindowSet)가 부른다. 호스트 서비스가 아직 없으면
+    // 아무것도 하지 않는다(첫 측정이 어차피 적용한다).
+    void InvalidateTextShaping() noexcept;
 
     // 창의 텍스트 입력 서비스다(Docs/Design/UiToolkit 19.2절). 창 호스트가 한 번 부르고,
     // Application은 지금과 이후의 루트에 단다. 편집 요소가 찾아 Activate하고, 입력 adapter가 IME

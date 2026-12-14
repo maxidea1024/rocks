@@ -125,8 +125,7 @@ internal static partial class MetaTests
             SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) rocks::Result<rocks::Optional<rocks::int32>> TryAct() noexcept;"),
             SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) void Act(rocks::Guid key) noexcept;"),
             SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) rocks::Guid Act() noexcept;"),
-            SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) void Act(rocks::ClassRef<Plain> type) noexcept;"),
-            SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) void Act(rocks::int32 depth, rocks::ClassRef<Thing> type) noexcept;")],
+            SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) void Act(rocks::ClassRef<Plain> type) noexcept;")],
             "RMC2601", "");
         // 노출하지 않은 대상(RMC2602): ObjectHandle(rocks::Object), 비노출 클래스·enum.
         AddRejectGroup(context, "Meta.SparksFunctionTargets", [

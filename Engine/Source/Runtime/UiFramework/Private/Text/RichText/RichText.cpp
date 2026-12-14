@@ -272,9 +272,11 @@ Result<void> RichText::Rebuild() noexcept {
         return resolved;
     }
 
+    const uint64 generation = shaper_->ShapingGeneration();
     auto built = RebuildFrom(source.View());
     if (built) {
         shownSource_ = Move(source);
+        shownGeneration_ = generation;
     }
 
     return built;
@@ -306,8 +308,10 @@ void RichText::ApplyTextContext(const UiHostServices&) noexcept {
         return;
     }
 
-    // 같은 글자면(번역 없는 문구·같은 번역) 다시 분석하지 않는다.
-    if (source.View() == shownSource_.View()) {
+    // 같은 글자면(번역 없는 문구·같은 번역) 다시 분석하지 않는다. 글꼴 언어가 바뀌었으면(셰이퍼
+    // 세대) 같은 글자도 새 언어의 글리프로 다시 만든다(9.3절 LZ3f1).
+    const uint64 generation = shaper_->ShapingGeneration();
+    if (source.View() == shownSource_.View() && generation == shownGeneration_) {
         return;
     }
 
@@ -319,6 +323,7 @@ void RichText::ApplyTextContext(const UiHostServices&) noexcept {
     }
 
     shownSource_ = Move(source);
+    shownGeneration_ = generation;
 }
 
 Result<void> RichText::RebuildFrom(StringView source) noexcept {
