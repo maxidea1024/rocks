@@ -29,6 +29,7 @@
 // 스레드: 등록·조회는 한 스레드에서 한다(에디터 Registry 소유 스레드).
 namespace rocks {
 
+class AssetDuplicateGroup;
 class AssetTypeHookTable;
 class TypeRegistry;
 
@@ -180,6 +181,17 @@ protected:
     ~AssetDuplicateSink() = default;
 };
 
+// 묶음 복제 기록이다(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G1). 형식은 기록 종류
+// (Guid)를 정한 모듈이 이것을 상속해 정하고, 기록 hook이 만들어 묶음 문맥이 쥔다. 읽는 쪽은 같은
+// 종류로 static_cast한다.
+class ROCKS_ASSETRUNTIME_API AssetDuplicateRecord {
+public:
+    AssetDuplicateRecord() noexcept = default;
+    AssetDuplicateRecord(const AssetDuplicateRecord&) = delete;
+    AssetDuplicateRecord& operator=(const AssetDuplicateRecord&) = delete;
+    virtual ~AssetDuplicateRecord() noexcept = default;
+};
+
 // hook에 넘기는 문맥이다(hook 호출 동안만 유효하다).
 struct ROCKS_ASSETRUNTIME_API AssetTypeHookContext {
     ObjectRegistry& registry;
@@ -192,6 +204,10 @@ struct ROCKS_ASSETRUNTIME_API AssetTypeHookContext {
     // 저장할 패키지 id다(복제면 사본 id — AssetSystem 7.1절 17 A2e3b). object는 원본
     // 객체이므로 태그·Build 의존이 패키지 정체성(id)을 써야 하면 객체의 값 대신 이것을 쓴다.
     AssetId asset{};
+    // 묶음 복제 문맥이다(복제·기록 hook — Advanced Copy, Docs/Design/Prefab/31-GroupDuplicate.ko.md
+    // 16.39.2절 G1). 평범한 복제와 다른 hook은 null이다(그때 복제 hook은 자기만 있는 묶음 — 원본 →
+    // 사본 하나 — 처럼 동작한다).
+    AssetDuplicateGroup* group = nullptr;
 
     // base 사슬에서 hookType 위의 가장 가까운 태그·Build hook을 부른다(없으면 아무것도 하지 않고
     // 성공). 오류: 그 hook의 오류, 타입 조회 오류.
@@ -226,6 +242,13 @@ using AssetSourceRebuildHook = Result<void> (*)(const AssetTypeHookContext& cont
 // 입력이면 같은 결과여야 한다(결정성). 오류: sink·객체 접근 오류(실패하면 복제가 실패한다).
 using AssetDuplicateHook = Result<void> (*)(const AssetTypeHookContext& context,
                                             AssetDuplicateSink& sink) noexcept;
+// 묶음 복제 기록 hook이다(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G1).
+// context.object는 원본 대표 에셋, context.asset은 그 사본 id, context.group은 묶음이다. kind
+// 기록(그 모듈이 정한 형식)을 만든다. 원본만 읽고 바꾸지 않는다. 같은 입력이면 같은 기록이어야
+// 한다(결정성). 다른 원본의 기록이 필요하면 context.group->Record로 찾는다. 오류: 모르는 kind
+// NotFound, 객체 접근·계산 오류.
+using AssetDuplicateRecordHook = Result<UniquePtr<AssetDuplicateRecord>> (*)(
+    const AssetTypeHookContext& context, Guid kind) noexcept;
 
 // 타입 하나의 hook이다(모두 null일 수 있다 — null이면 그 종류는 base 사슬 위로 찾는다).
 struct AssetTypeHooks {
@@ -234,6 +257,7 @@ struct AssetTypeHooks {
     AssetSettingsNormalizeHook normalizeSettings = nullptr;
     AssetSourceRebuildHook rebuildSource = nullptr;
     AssetDuplicateHook duplicate = nullptr;
+    AssetDuplicateRecordHook duplicateRecord = nullptr;
     // 이 타입(과 파생)이 World 데이터를 값(graph 본문)으로 담는 대표 에셋인지다 — 레벨·prefab
     // (Docs/Design/LevelPackage/04-CookDuplicateReferences.ko.md 4.3절). 그런 패키지의 export는
     // 대표 에셋뿐이라 객체 경로가 있는 Soft 참조는 풀리지 않으므로 저장이
@@ -318,10 +342,20 @@ public:
                                AssetSourceRebuildSink& sink) const noexcept;
 
     // object(원본 대표 에셋 — 타입 type)의 복제 hook을 부른다(가장 가까운 hook 하나 — 없으면
-    // 아무것도 하지 않고 성공). asset은 사본 id다. 오류: hook의 오류, 타입 조회 오류.
+    // 아무것도 하지 않고 성공). asset은 사본 id다. group은 묶음 복제 문맥이다(평범한 복제는 null).
+    // 오류: hook의 오류, 타입 조회 오류.
     Result<void> PrepareDuplicate(ObjectRegistry& registry, const ObjectAccessContext& access,
                                   ObjectHandle object, TypeId type, AssetId asset,
-                                  AssetDuplicateSink& sink) const noexcept;
+                                  AssetDuplicateSink& sink,
+                                  AssetDuplicateGroup* group = nullptr) const noexcept;
+
+    // object(원본 대표 에셋 — 타입 type)의 묶음 복제 기록 kind를 만든다(가장 가까운 기록 hook
+    // 하나). asset은 사본 id다. 보통 AssetDuplicateGroup::Record가 부른다. 오류: 기록 hook이 없음
+    // NotFound, hook의 오류, 타입 조회 오류.
+    Result<UniquePtr<AssetDuplicateRecord>>
+    MakeDuplicateRecord(ObjectRegistry& registry, const ObjectAccessContext& access,
+                        ObjectHandle object, TypeId type, AssetId asset, AssetDuplicateGroup& group,
+                        Guid kind) const noexcept;
 
     // type(또는 그 base 사슬)이 valueGraphRepresentative로 등록됐는지다. 오류: 사슬의 타입 조회
     // 오류(미등록 타입은 그 오류).
@@ -348,6 +382,7 @@ private:
         RebuildSource,
         ValueGraph,
         Duplicate,
+        DuplicateRecord,
     };
 
     static bool HasHook(const AssetTypeHooks& hooks, HookKind kind) noexcept;

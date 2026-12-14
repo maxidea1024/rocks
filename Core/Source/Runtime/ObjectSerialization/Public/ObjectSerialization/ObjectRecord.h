@@ -404,4 +404,32 @@ ROCKS_OBJECTSERIALIZATION_API Result<WireSoftScan>
 ScanWireSoftReferences(Allocator& scratch, uint32 wireType, Span<const uint8> payload,
                        WireSoftVisit visit, void* user) noexcept;
 
+// RewriteWireSoftReferences가 Soft 값 asset 하나의 새 id를 묻는 콜백이다. 바꾸지 않으면 asset을
+// 그대로 돌려준다.
+using WireSoftRemap = AssetId (*)(AssetId asset, void* user) noexcept;
+
+// RewriteWireSoftReferences의 결과다.
+struct WireSoftRewrite {
+    // id를 바꾼 Soft 값 수다.
+    usize rewritten = 0;
+    // 걸을 수 없는 자리 수다(ScanWireSoftReferences와 같은 뜻 — 그 안의 Soft 값은 바꾸지 못했다).
+    usize opaque = 0;
+};
+
+// ScanWireSoftReferences와 같은 곳(Set 원소·Map 키 포함)을 걸어 null이 아닌 Soft 값마다 remap이 준
+// id로 payload의 asset 16 byte를 제자리에서 바꾼다(객체 경로·길이는 그대로라 byte 수가 같다).
+// 묶음 복제가 프리팹 override payload 안 Soft 값을 사본 id로 고칠 때 쓴다(Docs/Design/Prefab/
+// 31-GroupDuplicate.ko.md 16.39.2절 G5). Set 원소·Map 키를 바꾸면 그 컨테이너의 원소 차례는 옛
+// 값 기준으로 남는다(wire는 원소 차례를 요구하지 않는다).
+//
+// 사용 예:
+//   auto rewritten = RewriteWireSoftReferences(allocator, value.wireType, value.payload.View(),
+//                                              &RemapCopy, &table);
+//
+// 오류: remap null InvalidArgument, 그 밖은 ScanWireSoftReferences와 같다. 실패하면 payload는
+// 앞에서 바꾼 값까지 바뀐 채다(부르는 쪽이 사본에 부른다).
+ROCKS_OBJECTSERIALIZATION_API Result<WireSoftRewrite>
+RewriteWireSoftReferences(Allocator& scratch, uint32 wireType, Span<uint8> payload,
+                          WireSoftRemap remap, void* user) noexcept;
+
 } // namespace rocks

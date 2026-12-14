@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDuplicateGroup.h>
 #include <AssetRuntime/Package.generated.h>
 #include <Base/Compiler.h>
 #include <Core/Algorithms.h>
@@ -203,9 +204,17 @@ struct DuplicateRemap {
 
     AssetId fresh;
     const AssetTypeHookTable* table = nullptr;
+    // Soft 값 바꾸기 표다(from 정렬 — 묶음 복제는 묶음 표, 평범한 복제는 원본 → 사본 하나,
+    // Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G3·G5).
+    Span<const PackageAssetRemap> soft;
     // AssetId 순이다.
     Array<DuplicateAsset> assets;
 };
+
+// 배치 원소 payload 안 Soft 값의 사본 id다(EntityRemapAssets::softAsset — G5).
+AssetId RemapDuplicateSoftAsset(void* user, AssetId asset) noexcept {
+    return RemapPackageAssetId(static_cast<const DuplicateRemap*>(user)->soft, asset);
+}
 
 // 복제의 Entity ID 새 값이다(4.2절 — DeriveGuid(DuplicatedEntityDomain, 사본 id, 옛 값), 결정적).
 Result<Guid> IssueDuplicatedEntity(void* user, Guid old) noexcept {
@@ -291,6 +300,16 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
 
         for (const LevelEntityLevel& row : value.Value()->entityLevels) {
             (void)rowEntities.TryPushBack(row.entity);
+            // 다른 레벨 값의 대상 레벨이 묶음에 있으면 그 레벨 사본의 Entity로 바꿔야 한다 — 레벨
+            // 기록(16.39.2절 G9, PA1f3c) 전에는 받지 않는다.
+            if (context.group != nullptr && !context.group->CopyOf(row.level.asset).IsNull()) {
+                Log::Error(LogLevelDuplicate,
+                           "Level {Level} references actors of level {Target}, which is copied "
+                           "in the same group; group copies of cross-level references are not "
+                           "supported yet",
+                           value.Value()->Id().value, row.level.asset.value);
+                return Result<void>::Failure(ErrorCode::Unsupported);
+            }
         }
 
         if (!references.TryAppend(value.Value()->assetReferences.View())) {
@@ -300,9 +319,14 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
 
     // 배치 hook의 원형 조회 표(Prefab 14.9절): 원본 레벨이 연 Hard 의존 대표 객체(못 연 의존은 null
     // 칸 — 표에 없다).
+    // 원본 자신을 가리키는 Soft 값은 사본 id로 쓴다(평범한 복제 — 원소 하나인 표). 묶음 복제는
+    // 묶음 표 전체다.
+    const PackageAssetRemap selfRewrite[] = {{original, context.asset}};
     DuplicateRemap remap(allocator);
     remap.fresh = context.asset;
     remap.table = &context.table;
+    remap.soft = context.group != nullptr ? context.group->Table()
+                                          : Span<const PackageAssetRemap>(selfRewrite);
     for (const ObjectHandle reference : references) {
         if (reference.IsNull()) {
             continue;
@@ -333,6 +357,7 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
     assets.registry = &registry;
     assets.access = &context.access;
     assets.find = &FindDuplicateAsset;
+    assets.softAsset = &RemapDuplicateSoftAsset;
     assets.user = &remap;
 
     auto bytes = sink.ReadBulk(body);
@@ -374,10 +399,9 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
                                                          stage.Value()->Nodes(), callbacks, issued);
                            !remapped) {
                     error = remapped.Error();
-                } else if (auto made = EncodeLevelBody(allocator, temporary, context.types, access,
-                                                       root.Value().Handle(),
-                                                       LevelSaveConfig::Editor, encoded,
-                                                       WorldBodySoftRewrite{original, remap.fresh});
+                } else if (auto made = EncodeLevelBody(
+                               allocator, temporary, context.types, access, root.Value().Handle(),
+                               LevelSaveConfig::Editor, encoded, WorldBodySoftRewrite{remap.soft});
                            !made) {
                     error = made.Error();
                 }

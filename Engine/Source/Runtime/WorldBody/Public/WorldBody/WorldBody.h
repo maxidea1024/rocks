@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <AssetRuntime/PackageAssetRemap.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
@@ -129,11 +130,16 @@ struct WorldBodySoftUse {
     bool required = false;
 };
 
-// 인코딩이 쓰는 Soft 값의 AssetId 바꾸기다(복제 — 원본 자신을 가리키는 값을 사본 id로). from이
-// 비면 바꾸지 않는다. 쓰임 표(softUses)는 바꾸기 전 값이다.
+// 인코딩이 쓰는 Soft 값의 AssetId 바꾸기 표다(복제 — 원본 자신·함께 복사한 원본을 가리키는 값을
+// 사본 id로, Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G3). table은 from 오름차순·중복
+// 없음이고(PackageAssetRemap 표 계약) 인코딩이 끝날 때까지 살아 있어야 한다. 비면 바꾸지 않는다.
+// 객체 경로는 그대로다. 쓰임 표(softUses)는 바꾸기 전 값이다.
+//
+// 사용 예(복제 hook — 원소 하나인 표):
+//   const PackageAssetRemap self[] = {{original, copy}};
+//   options.rewrite = WorldBodySoftRewrite{self};
 struct WorldBodySoftRewrite {
-    AssetId from{};
-    AssetId to{};
+    Span<const PackageAssetRemap> table{};
 };
 
 // 인코딩의 노드 집합 정책이다.

@@ -148,8 +148,8 @@ Result<void> SavePlacementDerive(const EntityRemapAssets*, const InstancedStruct
     return out.TryPushBack(EntityRemap{DerivedOf(old), DerivedOf(fresh)});
 }
 
-Result<void> SavePlacementApply(Allocator&, InstancedStruct<>& element, Guid fresh,
-                                Span<const EntityRemap>) noexcept {
+Result<void> SavePlacementApply(Allocator&, const EntityRemapAssets*, InstancedStruct<>& element,
+                                Guid fresh, Span<const EntityRemap>) noexcept {
     element.Get<SavePlacement>()->instance = fresh;
     return Result<void>::Success();
 }

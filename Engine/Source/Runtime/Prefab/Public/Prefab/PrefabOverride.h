@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <AssetRuntime/PackageAssetRemap.h>
 #include <Base/Compiler.h>
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
@@ -270,5 +271,34 @@ ROCKS_PREFAB_API void ClearPrefabOverrideSet(PrefabOverrideSet& set) noexcept;
 ROCKS_PREFAB_API Result<void> CollectPrefabOverrideSoftValues(Allocator& allocator,
                                                               const PrefabOverrideSet& set,
                                                               Array<SoftObjectRef<>>& out) noexcept;
+
+// set의 payload byte 안 Soft 값 asset을 table(from 오름차순 — PackageAssetRemap.h)로 제자리에서
+// 바꾼다(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G5).
+// CollectPrefabOverrideSoftValues와 같은 곳을 걷는다. 리플렉션 인코딩·writer는 payload 안을 보지
+// 못하므로 복제 hook이 사본 칸의 override 집합에 부른다(평범한 복제는 원본 → 사본 하나, 묶음 복제는
+// 묶음 표). Soft 종류 key를 바꾸면 keys를 다시 정렬한다(차례 규칙 — 13.3절). 걷지 못한 자리가
+// 있으면 Debug 로그를 남긴다(그 안 Soft 값은 바꾸지 못한다). 어느 스레드에서나 부른다(set만
+// 바꾼다).
+//
+// 사용 예(복제 hook — 사본 칸의 집합):
+//   const PackageAssetRemap table[] = {{original, copy}};
+//   if (auto done = RewritePrefabOverrideSoftValues(allocator, asset.overrides, table); !done) {
+//       return Result<void>::Failure(done.Error());
+//   }
+//
+// 반환: 바꾼 Soft 값 수. 오류: payload·key·record 손상 CorruptData, 중첩 깊이 한도
+// CapacityExceeded, 다시 정렬한 keys에 같은 항목 둘(표가 서로 다른 key를 같은 값으로 모음)
+// InvalidArgument, 할당 실패 OutOfMemory. 실패하면 set은 앞에서 바꾼 값까지 바뀐 채다(부르는 쪽이
+// 사본에 부른다).
+ROCKS_PREFAB_API Result<usize>
+RewritePrefabOverrideSoftValues(Allocator& scratch, PrefabOverrideSet& set,
+                                Span<const PackageAssetRemap> table) noexcept;
+
+// 위와 같되 새 id를 remap(asset, user — 바꾸지 않으면 asset 그대로)으로 묻는다(표를 모르는
+// 쪽 — 레벨 배치 hook이 EntityRemapAssets::softAsset으로 부른다). remap null은 InvalidArgument다.
+ROCKS_PREFAB_API Result<usize>
+RewritePrefabOverrideSoftValues(Allocator& scratch, PrefabOverrideSet& set,
+                                AssetId (*remap)(AssetId asset, void* user) noexcept,
+                                void* user) noexcept;
 
 } // namespace rocks
