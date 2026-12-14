@@ -1,0 +1,231 @@
+# AI 런타임 — 10. smart link와 RVO 회피
+
+[목차](README.ko.md)
+
+## 10. smart link와 RVO 회피
+
+AI6(1.5절)이다. UE 5.8 원본은 아래와 같다.
+
+- smart link
+  - `NavigationSystem/Public/NavLinkCustomInterface.h`, `NavLinkCustomComponent.h`·`Private/NavLinkCustomComponent.cpp`(527줄)
+  - `NavigationSystem.cpp`(`RegisterCustomLink`·`GetCustomLink`·`UpdateCustomLink`)
+  - `RecastNavMesh.cpp`(`UpdateCustomLink`·`UpdateNavigationLinkArea`)
+  - `PImplRecastNavMesh.cpp`(경로 점 `CustomNavLinkId`, `FRecastSpeciaLinkFilter`)
+  - `AI/Classes/Navigation/NavLinkProxy.h`·`Private/Navigation/NavLinkProxy.cpp`(smart link 몫)
+  - `PathFollowingComponent.cpp`(`StartUsingCustomLink`·`FinishUsingCustomLink`·사용자 도착 조건·`OnPathFinished`)
+  - `CrowdManager.cpp`(`UpdateAgentPaths`의 link 시작)
+- RVO
+  - `Engine/Classes/AI/Navigation/AvoidanceManager.h`·`Private/AI/Navigation/AvoidanceManager.cpp`(668줄)
+  - `NavEdgeProviderInterface.h`, `RVOAvoidanceInterface.h`
+  - `CharacterMovementComponent.cpp`(RVO 몫 — `CalcAvoidanceVelocity`·`UpdateDefaultAvoidance`·`SetAvoidanceEnabled`·`SetAvoidanceVelocityLock`)
+
+### 10.1 나눔
+
+| 단계 | 내용 | 기반 |
+|---|---|---|
+| AI6a | smart link — World 접점(10.2절), Navigation custom link 표·area 바꾸기·경로 점 link id(10.3절, Navigation 문서 개정 79), `NavLinkCustomComponent`(10.4절), `NavLinkProxy` smart link(10.5절), 경로 추종·crowd 연동(10.6절) | NV6(link), NV7(crowd), CR39(경로 추종) |
+| AI6b | RVO — `AvoidanceManager`(10.7절), 회피 대상 interface(10.8절), `CharacterMovementComponent` 연동(10.9절) | CM13(캐릭터 이동) |
+
+- **들이지 않는 것**:
+  - segment link(UE `FNavigationSegmentLink` — UE도 "완성되지 않은 기능"이라 숨김)
+  - 질의 주인마다의 link 허락(`IsLinkPathfindingAllowed(Querier)`) — 10.11절 차이 1
+  - 회피 디버그 그리기·`AvoidanceDisplayAll` 명령(GPU 디버그 그리기 단계)
+
+### 10.2 World 접점(AI6a)
+
+Gameplay(경로 추종)와 Navigation(crowd)이 smart link를 부르므로 접점은 World에 둔다(AID58).
+
+- **`NavLinkId`**(`World/Navigation/NavLinkId.h`, 값 struct): `uint32 value`이고 0은 무효다(UE `FNavLinkId::Invalid`).
+  - Detour off-mesh 칸 `userId`가 32비트라 같은 폭이다(UE는 Detour를 고쳐 64비트 — 10.11절 차이 2).
+  - `NavLinkId::Generate()`는 0이 아닌 난수 32비트를 만든다(Core 난수 — 중복은 등록이 거른다, 10.3절).
+- **`INavLinkCustom`**(`World/Navigation/INavLinkCustom.h`, ROCKS_INTERFACE NativeOnly — UE `INavLinkCustomInterface`의 경로 추종 몫):
+  - `NavLinkCustomId() const → NavLinkId`
+  - `OnLinkMoveStarted(ObjectHandle pathFollowing, const Vec3d& destination) → bool`: 참이면 사용자 이동이다(10.6절).
+  - `OnLinkMoveFinished(ObjectHandle pathFollowing)`
+  - `IsLinkUsingCustomReachCondition(ObjectHandle pathFollowing) const → bool`(기본 거짓)
+  - `HasReachedLinkStart(ObjectHandle pathFollowing, const Vec3d& current, const NavPathPoint& linkStart, const NavPathPoint& linkEnd) const → bool`(기본 참)
+  - 인자의 경로 추종은 handle이다. 구현은 World에서 빌려 쓴다(Gameplay를 모른다).
+- **`NavPathPoint::customLinkId`**(`NavLinkId`): link 시작 점에 그 off-mesh 칸 `userId`를 둔다(UE `FNavPathPoint::CustomNavLinkId`). 0이면 smart link가 아니다.
+- **`NavigationSystem::CustomLink(NavLinkId) const → ObjectHandle`**(virtual, 기본 null — UE `GetCustomLink`): 등록된 smart link 객체다.
+
+### 10.3 Navigation 몫(AI6a)
+
+Navigation 문서 6장(link)에 개정 79로 옮겨 적는다. ND42(crowd 사용자 link 시작 알림 미룸)를 푼다.
+
+- **custom link 표**(`NavigationWorldSubsystem` — UE `CustomNavLinksMap`):
+  - `RegisterCustomLink(ObjectHandle link)`: `INavLinkCustom`이 아니면 InvalidArgument.
+  - id가 0이면 `Generate`로 정해 주고, 이미 다른 객체가 쓰는 id면 Warning `Navigation link id {Id} is already used by #{Slot}; a new id was generated` 뒤 새 id로 등록한다(UE `RequestCustomLinkRegistering`의 충돌 처리). 새 id는 component에 되돌려 쓴다(`UpdateLinkId`).
+  - 등록 뒤 `UpdateCustomLink(id)`를 부른다(구운 tile의 area를 지금 상태로 맞춘다).
+  - `UnregisterCustomLink(ObjectHandle link)`: 표에서 빼고 그 link 다각형을 Null area(flags 0)로 둔다 — 주인 없는 smart link는 지나지 못한다(UE `isLinkAllowed`가 못 찾으면 거짓인 것과 같은 결과).
+  - `CustomLink(id)`: 표에서 찾는다.
+- **link 내보내기**: 관여(relevant) `NavLinkCustomComponent`는 link 하나를 낸다(UE `GetNavigationData`).
+  - 값: 시작·끝(component 공간), 방향, 지원 agent, area = 켬이면 `enabledArea`, 끔이면 `disabledArea`, `userId` = link id.
+  - UE처럼 `maxFallDownLength = 0`·`leftProjectHeight = 0`이다.
+  - `createBoxObstacle`이면 상자 area modifier를 더 낸다(UE `FAreaNavModifier`).
+  - 내보내기 경로는 `NavLinkComponent`와 같다(DataChanged → 둘레 tile 다시 짓기, ND27 떨어짐 trace).
+- **area 바꾸기**(`UpdateCustomLink(NavLinkId)` — UE `ARecastNavMesh::UpdateCustomLink`):
+  - 다시 짓지 않는다. 모든 agent navmesh의 올라온 tile에서 `userId`가 그 id인 off-mesh 칸의 다각형 area·flags를 바꾼다(UE `updateOffMeshConnectionByUserId`).
+  - Rocks Detour는 원본이라 그 함수가 없다. Navigation이 tile의 off-mesh 칸 표를 돌며 다각형을 직접 고친다(같은 결과).
+  - flags는 area 표의 flags다(link 다각형 규칙 — Navigation 6장).
+  - area 이름이 area 표에 없으면 Warning 뒤 기본 area다(link 내보내기와 같은 규칙).
+  - 나중에 짓거나 올라오는 tile은 내보낼 때의 상태를 쓰므로 따로 고치지 않는다. 구운 레벨 tile은 등록 때 맞춘다(위).
+- **경로 점 link id**: 경로를 만들 때 off-mesh 칸 시작 점에 그 칸의 `userId`를 `customLinkId`로 둔다(UE `PImplRecastNavMesh.cpp:1684`). crowd agent의 link 애니메이션 다각형에서 id를 찾는 함수 `CustomLinkIdOf(agentIndex, NavPolyRef)`도 둔다(UE `GetNavLinkUserId`).
+
+### 10.4 `NavLinkCustomComponent`(AI6a)
+
+Navigation 모듈, UE `UNavLinkCustomComponent`. `PrimitiveComponent` 파생(`NavLinkComponent`처럼 충돌 없음 — 관여 통지가 Primitive 단위, ND29) + `INavLinkCustom`.
+
+- **좌표**: 점은 component 공간이다. UE는 주인 Actor 공간이다(UE component가 scene component가 아니다 — 10.11절 차이 3). 기본 component를 Actor root에 붙이면 같다.
+- **속성**(ROCKS_PROPERTY, 기본은 UE 생성자):
+  - smart link: `linkRelativeStart`(70, 0, 0), `linkRelativeEnd`(−70, 0, 0), `linkDirection`(BothWays), `enabledArea`("Default"), `disabledArea`("Null"), `supportedAgents`(agent 고르기 — `NavAgentSelection`), `linkEnabled`(참)
+  - 장애물: `createBoxObstacle`(거짓), `obstacleOffset`(0), `obstacleExtent`(50, 50, 50), `obstacleArea`("Null")
+  - 알림: `notifyWhenEnabled`·`notifyWhenDisabled`(거짓), `broadcastRadius`(0), `broadcastInterval`(0 — 한 번), `broadcastChannel`(Pawn)
+  - `linkId`(`NavLinkId`, 편집 불가 저장 값 — 에디터에서 처음 만들 때 정한다. 레벨 데이터의 off-mesh 칸과 맞춘다, AID59)
+- **관여**: `SetNavigationRelevancy(bool)`(UE `UNavRelevantComponent`). 끄면 link를 내지 않는다(등록은 남는다 — 경로 추종 hook은 그대로).
+- **함수**(UE 같은 이름):
+  - `SetLinkData(start, end, direction)` — DataChanged
+  - `SetEnabledArea(name)`·`SetDisabledArea(name)` — 지금 쓰는 쪽이면 `UpdateCustomLink`
+  - `SetSupportedAgents`, `AddNavigationObstacle(area, extent, offset)`·`ClearNavigationObstacle()` — DataChanged
+  - `SetEnabled(bool)`: 바뀌면 `UpdateCustomLink`, 알림 예약을 지우고 해당 표지면 `BroadcastStateChange`, DataChanged(UE `RefreshNavigationModifiers`)
+  - `IsEnabled`, `HasMovingAgents`, `StartPoint`·`EndPoint`(월드), `LinkAreaName()`(켬·끔 쪽)
+  - `SetMoveReachedLink(delegate)`(UE `FOnMoveReachedLink` — `(NavLinkCustomComponent&, ObjectHandle pathFollowing, const Vec3d& destination)`)
+  - `SetBroadcastData(radius, channel, interval)`, `SendBroadcastWhenEnabled`·`SendBroadcastWhenDisabled`, `SetBroadcastFilter(delegate)`(UE `FBroadcastFilter` — `(NavLinkCustomComponent&, Array<ObjectHandle>& agents)`)
+- **`INavLinkCustom` 구현**(UE 그대로):
+  - `OnLinkMoveStarted`: 움직이는 agent 목록에 넣고, delegate가 있으면 부른 뒤 참, 없으면 거짓
+  - `OnLinkMoveFinished`: 목록에서 뺀다
+  - `HasMovingAgents`: 목록에 살아 있는 agent가 있는지
+- **수명**: 깨어날 때 `linkId`가 0이면 `Generate`, navigation에 `RegisterCustomLink`. 잠들 때 `UnregisterCustomLink`. navigation이 없으면 Info 뒤 hook만 동작한다.
+- **알림**(UE `BroadcastStateChange`·`CollectNearbyAgents`):
+  - `broadcastRadius`가 작으면(1e-4 미만) 아무도 모으지 않는다.
+  - 시작·끝 거리²가 (반경 × 0.25)²보다 크면 두 끝에서, 아니면 중점에서 반경 구 겹침 질의를 `broadcastChannel`로 한다(주인 Actor 무시).
+  - 겹친 Pawn의 Controller가 가진 경로 추종을 목록에 모은다(UE `GetPathFollowingAgent`). 겹치기 둘에서 같은 agent는 두 번 들어간다(UE 그대로).
+  - filter delegate를 부른다. 간격이 0보다 크면 Tick으로 다시 부른다. UE World timer 자리이고, Rocks World에는 timer가 없다 — 10.11절 차이 4.
+  - Tick은 간격 대기 중에만 켠다.
+
+### 10.5 `NavLinkProxy` smart link(AI6a)
+
+NV6a의 `NavLinkProxy`에 UE smart link 몫을 더한다.
+
+- subobject `smartLinkComp`(`NavLinkCustomComponent`, root에 붙음)와 `smartLinkIsRelevant`(Edit, 거짓 — UE `bSmartLinkIsRelevant`).
+  - 시작할 때(UE `PostRegisterAllComponents`) component 관여를 이 값으로 둔다.
+  - component의 `SetMoveReachedLink`에 `NotifySmartLinkReached`를 건다(UE 생성자).
+- `NotifySmartLinkReached`: 경로 추종 주인이 Controller면 그 Pawn을 agent로 `onSmartLinkReached(agent, destination)`을 알린다(UE `OnSmartLinkReached` — Rocks `MulticastDelegate`).
+- `ResumePathFollowing(ObjectHandle agent)`: agent(또는 그 Pawn의 Controller)의 경로 추종을 찾아 `FinishUsingCustomLink(smartLinkComp)`(UE 그대로).
+- `IsSmartLinkEnabled`·`SetSmartLinkEnabled`·`HasMovingAgents`는 component에 넘긴다.
+- UE `ReceiveSmartLinkReached`(Blueprint 사건)는 Sparks 연동 때다(AI7).
+
+### 10.6 경로 추종·crowd 연동(AI6a)
+
+Gameplay `PathFollowingComponent`(39장)에 UE 몫을 더한다.
+
+- **상태**:
+  - `currentCustomLink_`(ObjectHandle, UE `CurrentCustomLinkOb` — 사용자 이동 중인 link)
+  - `moveSegmentCustomLink_`·`moveSegmentUsesCustomReach_`(UE 도착 조건 캐시)
+- **`SetMoveSegment`**(UE `SetMoveSegment` 끝 부분):
+  - 다음 점(`PathPt1`)이 smart link면 `CustomLink(id)`를 찾아 캐시하고 `IsLinkUsingCustomReachCondition`을 묻는다. 못 찾으면 캐시를 비운다.
+  - 시작 점(`PathPt0`)이 smart link면 `StartUsingCustomLink(link, segmentEnd)`.
+- **도착 판정**(UE `HasReachedCurrentTarget`): 캐시가 사용자 조건이면 `HasReachedLinkStart(this, current, linkStart, linkEnd)`가 판정한다.
+  - link 끝 점이 없으면 Error `Navigation link {Id} has a start but no end; the custom reach condition was skipped` 뒤 기본 판정이다(UE `UE_LOGF Error`).
+- **`StartUsingCustomLink(link, destination)`**(UE):
+  - 이전 link가 있으면 Info `Force finish custom move using navlink #{Slot}` 뒤 `OnLinkMoveFinished`.
+  - 새 link를 두고 `OnLinkMoveStarted`가 거짓이면 다시 비운다. Info로 사용자 이동인지 알림인지 적는다.
+- **`FinishUsingCustomLink(link)`**: 지금 link와 같을 때만 `OnLinkMoveFinished` 뒤 비운다.
+- **`OnPathFinished`**: 지금 link가 있으면 `OnLinkMoveFinished` 뒤 비운다(UE 처음 부분).
+- **사용자 이동 중 속도**: UE 경로 추종은 사용자 이동 중에도 속도를 따로 멈추지 않는다(interface 주석과 달리 코드는 알림만 한다). Rocks도 같다 — 멈추려면 link 처리기가 `PauseMove`를 부른다. 10.11절 차이 5에 적는다.
+- **crowd**(UE `CrowdManager::UpdateAgentPaths`): link 애니메이션이 막 시작했으면(`t == 0`) 그 다각형의 `CustomLinkIdOf`로 smart link를 찾는다.
+  - 있으면 agent를 기다림 상태로 두고 속도를 0으로 하며(`setAgentWaiting`·`resetAgentVelocity` 자리 — Detour 원본 crowd에 없으면 Navigation이 같은 동작을 한다), crowd 경로 추종 agent의 `StartUsingCustomLink(link, 끝 점)`을 부른다.
+  - World `NavCrowdAgent`에 `OnCrowdCustomLinkStarted(ObjectHandle link, const Vec3d& end)` hook을 더한다(기본 무동작). crowd 경로 추종이 덮는다.
+- **link 끝**: 사용자 이동을 끝낸 쪽이 `FinishUsingCustomLink`를 부른다(`NavLinkProxy::ResumePathFollowing` 등).
+
+### 10.7 `AvoidanceManager`(AI6b)
+
+UE `UAvoidanceManager`. World가 가진다. UE는 `UWorld::GetAvoidanceManager`이고, Rocks는 World subsystem 자리에 기본으로 만든다(AID60 — `World::AvoidanceManager()`).
+
+- **설정**(AI 설정이 아니라 World 설정 struct `AvoidanceSettings` — Engine 갈래 `Avoidance` 절, UE `config=Engine`):
+  - `defaultTimeToLive` 1.5, `lockTimeAfterAvoid` 0.2, `lockTimeAfterClean` 0.001
+  - `deltaTimeToPredict` 0.5, `artificialRadiusExpansion` 1.5, `heightCheckMargin` 10
+- **`NavAvoidanceData`**(UE `FNavAvoidanceData`):
+  - 필드: `center`, `velocity`(z는 0), `remainingTimeToLive`, `radius`(× 확장), `halfHeight`, `weight`(0–1로 자름), `overrideWeightTime`, `groupMask`, `groupsToAvoid`, `groupsToIgnore`, `testRadius2D`
+  - `Init(manager, …)`: 기본값은 UE(weight 0.5, 그룹 1, 피할 그룹 전부, 무시 0, 시험 반경 500)
+  - `ShouldBeIgnored`(TTL ≤ 0), `ShouldIgnoreGroup`
+- **id 관리**:
+  - `NewAvoidanceUid()`: 표 크기, 재사용 풀이 있으면 그 끝
+  - `RegisterMovementComponent(ObjectHandle, weight)`: 회피 대상 interface(10.8절)가 아니면 거짓. id·weight를 대상에 쓰고 첫 자료를 넣는다.
+  - `RemoveAvoidanceObject(uid)`: TTL 0, 풀에 넣는다(중복 없이)
+  - 묵은 자료 정리(UE `RemoveOutdatedObjects`): TTL 절반 주기로 TTL > 절반이면 절반을 빼고, 아니면 TTL 0·풀에 넣는다. 활성 자료가 있는 동안만 다시 예약한다. Rocks는 World Tick 단계(PrePhysics 앞)에서 시각을 보고 부른다(timer 자리).
+- **`UpdateRvo(uid, data)`**: 있으면 `overrideWeightTime`만 지키고 덮는다, 없으면 넣는다.
+- **`OverrideToMaxWeight(uid, duration)`**: `overrideWeightTime = World 시각 + duration`.
+- **`AvoidanceVelocity(data, deltaTime, ignoreUid = 없음)`**(UE `GetAvoidanceVelocity_Internal` 그대로):
+  - 시스템 꺼짐·`deltaTime ≤ 0`·속도 2D < 0.01이면 원래 속도
+  - 다른 자료마다 거른다: 자기 id, 만료, 그룹, 2D 거리 > 시험 반경, 높이 차 > 두 halfHeight + 여유, 멀어지는 쪽(`(v·dt)·(B−A) ≤ 0`)
+  - 남은 것으로 속도 원뿔(평면 둘)을 만든다. 상대가 max weight가 아니고 다가오면 RVO(가중 평균 속도), 아니면 VO
+  - 원뿔에 하나도 막히지 않으면 원래 속도
+  - 막히면 edge 제공자의 edge를 모으고, 좌우 23°·40°·55°·85° 여덟 방향을 점수(앞 성분 × 길이²)로 고른다(`AvoidCones` 재귀 — 고른 원뿔은 뒤로 보낸다, edge를 가로지르면 건너뜀)
+  - `/ deltaTime`로 되돌린다
+- **edge 제공자**(UE `INavEdgeProviderInterface`): `SetNavEdgeProvider(ObjectHandle)`. 기본 제공자는 없다(UE도 거는 코드가 없다). `INavEdgeProvider::Edges(center, range, Array<NavEdgeSegment>&) → bool`.
+- **켜고 끄기**: `SetSystemActive(bool)`(UE `AvoidanceSystemToggle` — 정적이 아니라 manager마다).
+- **콘솔**: CVar `ai.avoidance.enabled`(CVar 규칙 — UE `AvoidanceSystemToggle` 명령 자리).
+
+### 10.8 회피 대상 interface(AI6b)
+
+`IRvoAvoidance`(World, ROCKS_INTERFACE NativeOnly — UE `IRVOAvoidanceInterface`).
+
+- 설정: `SetRvoAvoidanceUid(int32)`, `SetRvoAvoidanceWeight(float)`
+- 읽기: `RvoAvoidanceUid()`, `RvoAvoidanceWeight()`, `RvoAvoidanceOrigin()`, `RvoAvoidanceRadius()`, `RvoAvoidanceHeight()`, `RvoAvoidanceConsiderationRadius()`, `VelocityForRvoConsideration()`
+- 그룹: `AvoidanceGroupMask()`, `GroupsToAvoidMask()`, `GroupsToIgnoreMask()`
+
+`NavAvoidanceMask`(UE `FNavAvoidanceMask` — 그룹 32개 bit)는 World 값 struct다(편집은 bit 표지 32개가 아니라 `uint32` bit 집합 — EditorMetadata bitmask 표시).
+
+### 10.9 `CharacterMovementComponent` 연동(AI6b)
+
+Gameplay CMC에 UE RVO 몫을 더한다. CMC가 `IRvoAvoidance`를 구현한다.
+
+- **속성**(UE 기본):
+  - `useRvoAvoidance`(거짓), `useRvoPostProcess`(거짓), `avoidanceConsiderationRadius`(500), `avoidanceWeight`(0.5)
+  - `avoidanceGroup`(그룹 0), `groupsToAvoid`(전부), `groupsToIgnore`(없음)
+  - 실행 값: `avoidanceUid`, `avoidanceLockVelocity`, `avoidanceLockTimer`, `wasAvoidanceUpdated`
+- **등록**: 이동 대상 component가 정해질 때(UE `SetUpdatedComponent`) 켜져 있으면 `RegisterMovementComponent`. `SetAvoidanceEnabled(bool)`(UE): 바뀌면 id를 0으로 두고 켜면 등록, 끄면 `RemoveAvoidanceObject(옛 id)`.
+- **Tick**(UE 순서):
+  - `avoidanceLockTimer -= dt`
+  - 켜져 있으면 `UpdateDefaultAvoidance`(이번 frame에 갱신하지 않았으면 `UpdateRvo` 뒤 clean 잠금, 표지 내림)
+- **`CalcAvoidanceVelocity(dt)`**: UE `CalcVelocity` 끝(요청 가속 적용 뒤), 켜져 있을 때.
+  - weight ≥ 1·manager 없음·Character 아님이면 무동작.
+  - 속도가 0이 아니고 땅 위(`IsMovingOnGround`)이며 capsule이 있을 때만 한다.
+  - 잠금 중이면 잠금 속도. 아니면 manager 회피 속도(`useRvoPostProcess`면 virtual `PostProcessAvoidanceVelocity`).
+  - 바뀌었으면 그 속도로 `lockTimeAfterAvoid` 잠금, 아니면 `lockTimeAfterClean` 잠금(잠금은 `OverrideToMaxWeight`·잠금 속도·타이머).
+  - 그 뒤 `UpdateRvo`·갱신 표지를 켠다.
+  - 네트워크 역할 검사(UE `ROLE_Authority`·client에서 끔)는 CR28 때다.
+- **interface 값**: 원점 = 발 위치, 반경·높이 = capsule 반경·halfHeight, 속도 = `Velocity`.
+
+### 10.10 결정
+
+| 번호 | 결정 | 까닭 |
+|---|---|---|
+| AID58 | smart link 경로 추종 접점(`INavLinkCustom`·`NavLinkId`·경로 점 link id·`CustomLink`)은 World에 둔다. link 모양·area는 Navigation `NavLinkCustomComponent`만 낸다 | Gameplay는 Navigation을 모른다(ERD122). UE interface의 모양 함수는 구현이 component 하나뿐이다 |
+| AID59 | link id는 32비트이고 component에 저장한다(에디터가 처음 정함, 실행 중 만든 component는 깨어날 때). 등록이 중복을 새 id로 바꾼다 | Detour 원본 `userId`가 32비트다. 구운 레벨 tile의 off-mesh 칸과 맞아야 한다(UE도 저장한다) |
+| AID60 | `AvoidanceManager`는 World가 기본으로 가지고 설정은 Engine 갈래 `Avoidance` 절이다 | UE `UWorld::AvoidanceManager`(config=Engine). AI 설정이 아니다(CMC가 쓴다) |
+| AID61 | 질의 주인마다의 link 허락(`IsLinkPathfindingAllowed`)은 들이지 않는다. 지나지 못하게 하려면 area(Null)로 끈다 | Rocks 경로 질의는 worker에서 돈다(비동기) — 게임 객체를 부를 수 없다. UE 기본 구현도 늘 참이다 |
+
+### 10.11 UE와 다른 점
+
+1. 질의 주인마다의 link 허락이 없다(AID61). 등록 해제된 smart link는 Null area로 둔다(UE는 질의 때 못 찾아 거른다 — 결과가 같다).
+2. link id가 32비트다(AID59). UE 5.3+는 Detour를 고친 64비트 hash다.
+3. `NavLinkCustomComponent`는 Primitive 파생이고 점이 component 공간이다(UE는 주인 Actor 공간).
+4. 알림 간격 반복은 component Tick이다(UE World timer).
+5. 사용자 link 이동 중 경로 추종 속도는 UE처럼 따로 멈추지 않는다(UE interface 주석은 멈춘다고 하지만 코드는 알림만 한다).
+6. 회피 켜고 끄기는 manager마다다(UE 정적 `bSystemActive`). 디버그 그리기·명령이 없다.
+
+### 10.12 시험
+
+- **AI6a**
+  - `NavCustomLink_RegisterAndArea`: 등록·중복 id 새로 정함(Warning), area 바꾸기가 다시 짓지 않고 경로를 막고 연다(Null ↔ Default), 해제 뒤 Null, 구운 tile 등록 때 맞춤.
+  - `NavCustomLink_PathPointIds`: 경로의 link 시작 점 `customLinkId`, 보통 link는 0.
+  - `NavLinkCustomComponent_Properties`: 기본값, SetLinkData·장애물(상자 area가 다각형을 지움)·관여 끄기.
+  - `NavLinkCustomComponent_Broadcast`: 반경 0 무동작, 두 끝·중점 겹침, filter delegate 목록, 간격 반복과 끄기.
+  - `PathFollowing_CustomLinkMove`: 경로 추종이 link 시작에서 `OnLinkMoveStarted`(delegate 없으면 알림만), 사용자 이동이면 `ResumePathFollowing`까지 지금 link, 경로 끝·새 link가 강제로 끝냄, 사용자 도착 조건.
+  - `NavLinkProxy_SmartLink`: 관여 표지, `onSmartLinkReached` agent는 Pawn, `ResumePathFollowing`, 켜고 끄기.
+  - `NavCrowd_CustomLinkStart`: crowd agent가 smart link 애니메이션 시작에서 기다림·`OnCrowdCustomLinkStarted`.
+- **AI6b**
+  - `Avoidance_ManagerIds`: id 풀·TTL 정리 주기·`RemoveAvoidanceObject`·`OverrideToMaxWeight` 보존.
+  - `Avoidance_VelocityCones`: 막힘 없음은 그대로, 마주 오는 상대는 옆으로(RVO 가중), max weight·멀어지는 상대 VO·무시, 그룹·높이·시험 반경 거르기, edge 제공자가 막는 방향 건너뜀, 꺼짐.
+  - `CharacterMovement_RvoAvoidance`: 마주 걷는 두 Character가 비켜 지나감(충돌 없이), 잠금 시간, 공중에선 안 함, `SetAvoidanceEnabled`, weight 1 무동작.
