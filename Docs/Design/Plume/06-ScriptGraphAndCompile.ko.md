@@ -158,7 +158,7 @@ PU3b는 NodeGraph 도메인 `Plume`의 정책 층만 만든다: 핀 타입 표, 
 
 ### 6.11.4 연산 표 `PlumeOpTable`
 
-UE `FNiagaraOpInfo::Init`(`NiagaraEditorCommon.cpp`)의 100개를 같은 순서로 둔다. `compactName`은 57개가 UE `CompactName` 글자 그대로다(예: `(A×B)+C`·`2 π`·`<`·`Rcp Fast`). 기본값 문자열은 UE 값에서 공백만 뺐다(행렬 `1.0,0.0,…`). 항목: `name`(UE `Category::Name` 그대로 — 예: `Numeric::Mul`, `Numeric::Rand Integer`), `category`(Numeric·Integer·Boolean·Matrix·Vector3·Util), `displayName`(UE FriendlyName), `compactName`(노드 제목 글자 — `+`·`-`·`×`·`÷`·`1-A`·`Lerp`, 없으면 빈 값), `description`, `keywords`, `alternateSearchName`, 입력·출력 핀(`{name, type, default}` — 기본값은 UE 문자열 그대로이고 PU16 값 편집기가 풀이한다), `supportsAddedInputs`·`addedInputType`, `supportsStaticResolution`, `numericOutputMode`(`None`·`Largest`·`Smallest`·`Scalar`·`Custom` — UE 기본은 `Largest`). 정적 핀(`Select Int (Static)`)은 정적 핀 타입을 쓴다. IR 생성 함수 자리는 PU4가 채운다(표는 이름으로 찾는다). 조회: `FindPlumeOp(name)`, `PlumeOps()`(전체 Span).
+UE `FNiagaraOpInfo::Init`(`NiagaraEditorCommon.cpp`)의 100개를 같은 순서로 둔다. `compactName`은 57개가 UE `CompactName` 글자 그대로다(예: `(A×B)+C`·`2 π`·`<`·`Rcp Fast`). 기본값 문자열은 UE 값에서 공백만 뺐다(행렬 `1.0,0.0,…`). 항목: `name`(UE `Category::Name` 그대로 — 예: `Numeric::Mul`, `Numeric::Rand Integer`), `category`(Numeric·Integer·Boolean·Matrix·Vector3·Util), `displayName`(UE FriendlyName), `compactName`(노드 제목 글자 — `+`·`-`·`×`·`÷`·`1-A`·`Lerp`, 없으면 빈 값), `description`, `keywords`, `alternateSearchName`, 입력·출력 핀(`{name, type, default}` — 기본값은 UE 문자열 그대로이고 PU16 값 편집기가 풀이한다), `supportsAddedInputs`·`addedInputType`, `supportsStaticResolution`, `numericOutputMode`(`None`·`Largest`·`Smallest`·`Scalar`·`Custom` — UE 기본은 `Largest`), `positionRule`(위치 입력 검사 규칙 `PlumeOpPositionRule` — UE `InputTypeValidationFunction`마다 하나, 6.12.5절). 정적 핀(`Select Int (Static)`)은 정적 핀 타입을 쓴다. IR 생성 함수 자리는 PU4가 채운다(표는 이름으로 찾는다). 조회: `FindPlumeOp(name)`, `PlumeOps()`(전체 Span).
 
 ### 6.11.5 기본 노드와 등록
 
@@ -254,7 +254,7 @@ PU4b는 호출 없는 입자 단계 그래프 하나를 IR로 옮긴다. 크기 
 
 **결과 `PlumeCompiledScript`**: `succeeded`, `ir`(`PlumeIrScript`), `vm`(`PlumeCompiledVmScript`), `particleLayout`(데이터셋 0의 `PlumeDataSetLayout` — `attributes` 순서 뒤에 이 스크립트가 새로 쓴 속성을 이름 순으로 붙인다), `uniforms`(호출자 상수 표 `{이름: String, PlumeTypeId, 첫 slot, slot 수}` — 처음 읽은 순서. 이름은 문자열이다: 속성 기본값의 근원 이름처럼 문서 pool에 없는 이름도 있다. 같은 이름은 uniform 하나다), `attributesRead`·`attributesWritten`(이름 순), `messages`. 그래프 결함은 `succeeded = false`와 Error 메시지이고 함수는 성공을 돌려준다. Warning 메시지만 있으면 `succeeded`는 참이다. 함수 실패는 할당 실패(`OutOfMemory`)뿐이다. IR 조립기·VM 백엔드가 한도 초과(`CapacityExceeded` — register·상수·code word·uniform)로 거부하면 `ScriptTooLarge`, 그 밖의 거부는 컴파일러 결함이므로 `InternalError` 메시지이고 둘 다 그 로그가 함께 남는다. 데이터셋 성분 종류 하나가 65535개를 넘어도 `ScriptTooLarge`다. 요청 `attributes`에 같은 이름이 둘이면 `TypeMismatch` 오류다.
 
-**메시지 `PlumeCompileMessage`**: `{severity: PlumeCompileSeverity, code: PlumeCompileMessageCode, subject: 이름(변수·타입·노드 종류), node: Guid, pin: Name}`. 영어 문구는 `PlumeCompileMessageText(code)`의 틀에 subject를 넣는다(UE 문구를 따른다 — 예 `InvalidReadNamespace` "Variable {Name} is in a namespace that isn't valid for reading"). 같은 (code, node, pin, subject)는 한 번만 남는다. 편집기 현지화(PU17)는 code로 Loc 키를 고른다. code는 `UnsupportedRole`·`UnsupportedTarget`·`OutputNodeMissing`·`GraphCycle`·`DisabledNodeUsed`·`UnsupportedNode`·`UnsupportedType`·`UnsupportedFeature`·`InvalidNodeProperties`·`InvalidPinValue`·`InvalidReadNamespace`·`ConstantTypeMismatch`·`AttributeNotWritten`·`ExternalConstantWrite`·`InvalidWriteNamespace`·`EngineManagedWrite`·`TypeMismatch`·`IncompatiblePinType`·`UnresolvedConversion`·`InvalidComponent`·`UnresolvedNumeric`·`IncompatibleOperandTypes`·`StaticNotResolved`·`StaticSwitchOutOfRange`·`PositionOperand`·`AddPositions`·`SubtractPositions`·`ScriptTooLarge`·`InternalError` 29개다. 수준은 code가 정한다(`PlumeCompileMessageSeverity(code)`, PUD57): `StaticSwitchOutOfRange`·`PositionOperand`·`AddPositions`·`SubtractPositions`는 Warning(UE 입력 타입 검사 `InputTypeValidationFunction`·StaticSwitch clamp — 컴파일은 이어진다. 세 위치 문구는 UE 문구 그대로), 나머지는 Error다. 6.9절의 `Text`·고침 제안은 PU4e에서 이 구조에 더한다.
+**메시지 `PlumeCompileMessage`**: `{severity: PlumeCompileSeverity, code: PlumeCompileMessageCode, subject: 이름(변수·타입·노드 종류), node: Guid, pin: Name}`. 영어 문구는 `PlumeCompileMessageText(code)`의 틀에 subject를 넣는다(UE 문구를 따른다 — 예 `InvalidReadNamespace` "Variable {Name} is in a namespace that isn't valid for reading"). 같은 (code, node, pin, subject)는 한 번만 남는다. 편집기 현지화(PU17)는 code로 Loc 키를 고른다. code는 `UnsupportedRole`·`UnsupportedTarget`·`OutputNodeMissing`·`GraphCycle`·`DisabledNodeUsed`·`UnsupportedNode`·`UnsupportedType`·`UnsupportedFeature`·`InvalidNodeProperties`·`InvalidPinValue`·`InvalidReadNamespace`·`ConstantTypeMismatch`·`AttributeNotWritten`·`ExternalConstantWrite`·`InvalidWriteNamespace`·`EngineManagedWrite`·`TypeMismatch`·`IncompatiblePinType`·`UnresolvedConversion`·`InvalidComponent`·`UnresolvedNumeric`·`IncompatibleOperandTypes`·`StaticNotResolved`·`StaticSwitchOutOfRange`·`PositionOperand`·`AddPositions`·`SubtractPositions`·`MultiplyAddPositions`·`LerpPositions`·`ClampPositions`·`MinPositions`·`MaxPositions`·`ComparePositions`·`FloatNumericInput`·`IntegerNumericInput`·`ScriptTooLarge`·`InternalError` 37개다. 수준은 code가 정한다(`PlumeCompileMessageSeverity(code)`, PUD57): `StaticSwitchOutOfRange`와 위치 검사 code 아홉(`PositionOperand`부터 `ComparePositions`까지 — 6.12.5절)은 Warning(UE 입력 타입 검사 `InputTypeValidationFunction`·StaticSwitch clamp — 컴파일은 이어진다. 위치·수치 제한 문구는 UE 문구 그대로), 나머지는 Error다. 6.9절의 `Text`·고침 제안은 PU4e에서 이 구조에 더한다.
 
 **값**: 핀 값 하나는 `{PlumeTypeId, 성분 IR 값 목록}`이다. 성분 순서는 타입 layout(`PlumeTypeLayout`)의 float 성분 → int32 성분 → half 성분이다(데이터셋 열 순서와 같다). IR 형은 float·half 성분이 Float, bool 타입의 int32 성분이 Bool, 그 밖의 int32 성분이 Int다. half 성분은 IR에서 Float다(입출력 명령이 바꾼다). bool 속성 열은 int32 열을 Bool 값으로 읽는다(IR 조립기 `InputBool` — 같은 열의 Int 입력과 다른 값)이고 Bool 값은 int32 열에 그대로 쓴다(참 −1). position은 시뮬레이션 공간 float3다(5.8.1절). 매개변수 맵 핀 값은 맵 상태(아래)다. 핀 타입과 들어온 값 타입이 다르면 연결 규칙과 같은 `PlumeGraphSchema::Assignable`(6.11.2절 — UE `TypesAreAssignable` 엄격 모드: int ↔ float ↔ bool, color ↔ vec4, enum → int)로 판정해 성분마다 바꾼다(`i2f`·`f2i`·`i2b`·`b2i` — static 값은 기반이 같은 타입으로만 오므로 값 그대로). 대입할 수 없으면 `IncompatiblePinType` 오류다(subject는 들어온 값 타입 — position → vec3 직접 연결이 이 경우, PUD58). static 핀에 static이 아닌 값이 오면 `StaticNotResolved` 오류다. 객체·포트 타입은 PU7·PU8에서 더하고 그 전에는 `UnsupportedType` 오류 메시지다.
 
@@ -289,7 +289,7 @@ PU4b는 호출 없는 입자 단계 그래프 하나를 IR로 옮긴다. 크기 
 - `Plume.StaticSwitch`·`Plume.UsageSelect`·`Plume.TargetSelect`: 컴파일 때 경우 하나를 골라 그 입력을 넘긴다. 고르지 않은 입력 쪽은 순회하지 않는다(IR에 없다). 사용 선택의 경우는 단계 역할(입자 단계 = `Particle`), 대상 선택은 `CPU VM`이다. `StaticSwitch`의 `genericNumeric` 출력은 모든 경우 입력의 연결 타입(낮춘 근원은 값 타입, 아직이면 근원 출력 핀의 선언 타입 — 일반 수치는 뺀다)의 `Largest`(UE StaticSwitch `ResolveNumerics`)이고, 사용·대상 선택의 `genericNumeric` 출력은 `UnresolvedNumeric` 오류다(UE 해석 없음).
 - `Plume.Convert`: `connections`(입력 핀·성분 → 출력 핀·성분)대로 성분을 옮긴다. 연결 없는 출력 성분은 0이다. float ↔ int 성분 사이는 `f2i`·`i2f`, bool ↔ int는 `i2b`(`a > 0` — UE `VectorIntCompareGT(a, 0)`)·`b2i`(참 1), bool ↔ float는 `b2f`·`f2b`다. 성분 이름(PUD55)은 UE 구조체 속성 이름이다: 벡터·quat·position `X`·`Y`·`Z`·`W`, color `R`·`G`·`B`·`A`, id `Index`·`AcquireTag`, 스칼라 `Value`, 사용자 struct는 스칼라 성분의 이름. 두 성분 이름이 비면(None) 핀 전체를 옮긴다(성분 수가 같아야 한다). 모르는 이름·성분 수가 다른 전체 옮기기·없는 입력 핀은 `InvalidComponent` 오류, 연결 원소를 읽지 못하면 `InvalidNodeProperties` 오류다.
 - `Plume.AutoConvert`: 입력 성분을 출력 타입 성분에 차례로 옮기고 남는 출력 성분은 0이다(성분 형이 다르면 `Convert`와 같은 변환). 입력 타입은 근원 출력 값의 타입, 출력 타입은 `Out`을 받는 첫 입력 핀의 타입이다(그 핀이 `genericNumeric`이면 입력 타입). 입력 연결이 없으면 `UnresolvedConversion` 오류(근원이 이미 결함이면 다시 알리지 않는다).
-- `Plume.Op`: 연산 표 이름으로 낮추기 함수를 찾는다(6.12.5). PU4b1은 `Numeric::Add`·`Subtract`·`Mul`만 낮추고 다른 연산은 `UnsupportedNode` 오류다. `genericNumeric` 입력은 연결된 값의 타입이고 연결이 없으면 `UnresolvedNumeric` 오류(UE `ResolveNumerics` — 연결 없는 수치 핀은 번역 오류). 입력 타입 검사(UE `InputTypeValidationFunction`)는 Warning이고 컴파일은 이어진다: `Add`의 위치 둘 이상은 `AddPositions`, `Subtract`의 위치 셋 이상은 `SubtractPositions`, `Mul`의 위치 입력은 `PositionOperand`(UE `NoPositionTypeCheck`). 나머지 연산의 검사는 PU4b2 연산 표가 가진다(6.12.5). `genericNumeric` 출력 타입은 연산 표 `numericOutputMode`(6.12.5)이고, `Custom`은 연산 함수다: `Add`는 위치 입력이 있으면 위치, `Subtract`는 위치 하나면 위치·둘 이상이면 vec3, 나머지는 `Largest`(UE `CustomNumericResolveFunction`). 입력이 모두 static이고 출력이 int면 컴파일 때 접어 static 값을 낸다(UE `StaticVariableResolveFunction` — `Add` 합, `Subtract` 왼쪽부터 빼기, `Mul` 곱, int32 넘침은 2의 보수로 감김). 산술은 성분마다 왼쪽부터 접고, 성분 하나인 입력은 모든 성분에 퍼진다(HLSL 스칼라 확장). 출력 성분이 Int면 정수 연산(`addi` 등 — Float 성분 입력은 `IncompatibleOperandTypes`), Float면 Int 입력을 `i2f`로 바꾼다. Bool 성분은 산술에 쓸 수 없다.
+- `Plume.Op`: 연산 표 이름으로 낮추기 항목을 찾아 6.12.5절 규칙대로 낮춘다(연산 100개 전부). 표에 없는 이름은 `InvalidNodeProperties` 오류다.
 - 그 밖의 종류(`Call`·`Assignment`·`CustomCode`·`MapFor`·`ReadEvent`·`WriteEvent`·`EmitterRef`·`OutputTag`)는 `UnsupportedNode` 오류다(맡은 세부 단계에서 채운다).
 
 **static 값**: static 핀의 값은 컴파일 때 정해지는 int32 하나다. 근원은 다음과 같다.
@@ -297,7 +297,7 @@ PU4b는 호출 없는 입자 단계 그래프 하나를 IR로 옮긴다. 크기 
 - static `Plume.Input`: `staticValues`에 이름이 있으면 그 값, 없으면 노드 `defaultValue`.
 - static 타입 MapGet 읽기: 같은 규칙. 맵 쓰기 전파는 PU4c다.
 - `Graph.Reroute`.
-- `supportsStaticResolution` 연산(UE `StaticVariableResolveFunction` 그대로 — PU4b1은 `Add`·`Subtract`·`Mul`, 나머지는 6.12.5).
+- `supportsStaticResolution` 연산(UE `StaticVariableResolveFunction` 그대로 — 6.12.5절 접기).
 - 그 밖의 근원은 `StaticNotResolved` 오류다.
 
 `StaticSwitch`는 `exposeAsPin`이면 `Selector` 핀(없으면 `InvalidNodeProperties`, static이 아닌 값이면 `StaticNotResolved`), 아니면 `inputParameter` 이름의 static 값을 쓴다(없으면 0 — UE 기본). 경우 수는 경우 입력 핀 수다. bool 경우는 0이 아니면 `true`다. 정수는 그 값이 경우 번호다. enum은 보이는 값 중 그 값의 경우다(PUD56 — UE는 값을 번호로 쓴다. 값이 0부터 이어지는 enum은 같은 결과). 범위 밖 정수·맞는 값이 없는 enum은 값을 경우 번호로 `[0, 경우 수 - 1]`에 잘라 고르고(UE `GetBaseInputChannel` clamp) `StaticSwitchOutOfRange` Warning을 남긴다(subject는 선택자 값).
@@ -311,7 +311,93 @@ PU4b는 호출 없는 입자 단계 그래프 하나를 IR로 옮긴다. 크기 
 
 ### 6.12.5 연산 낮추기(PU4b2)
 
-연산 100개의 낮추기 표와 수치 출력 타입 규칙은 PU4b2 착수 때 이 절에 쓴다(UE `FNiagaraOpInfo` HLSL 형식과 `ENiagaraNumericOutputTypeSelectionMode` 규칙 — 성분 순서 int < float < vec2 < vec3 < vec4 < color < position < quat, `Largest`는 가장 뒤, `Smallest`는 가장 앞, `Scalar`는 float 계열(UE `FloatStructs` — float·vec2·vec3·vec4·color·position·quat, half는 아니다) > int > bool이고 셋 다 없으면 가장 앞). PU4b1이 이 규칙으로 `Add`·`Subtract`·`Mul`을 낮춘다.
+UE는 연산마다 HLSL 식 글(`FNiagaraOpInOutInfo::HlslSnippet`)을 두고, CPU 경로는 그 HLSL을 VectorVM 백엔드(`ShaderFormatVectorVM`)로 컴파일한다. 식이 부르는 도움 함수(`Reciprocal`·`ModuloPrecise`·`rand`·`hash` 등)는 `NiagaraEmitterInstanceShader.usf`에 있다. Plume은 같은 식을 성분마다 IR로 바로 낸다. 계산 뜻은 VM 연산 의미 표(7.12절)다. 낮추기 항목 표(`PlumeOpLowering` — 연산 이름 → 꼴·실수 연산·정수 연산·상수)는 컴파일러 안에 두고, 시험이 연산 표 100개 모두에 항목이 있는지 본다.
+
+**공통 순서**(`Plume.Op` 노드마다)
+1. 입력 값: 고정 타입 핀은 핀 타입으로 바꾼다(6.12.4절 값 규칙). `genericNumeric` 핀과 더한 입력 핀은 연결된 값의 타입이고, 연결이 없으면 `UnresolvedNumeric` 오류다.
+2. 수치 제한(UE `bNumericsCanBeIntegers`·`bNumericsCanBeFloats`): `genericNumeric` 입력 타입이 float 계열(UE `IsFloatPrimitive` — float·vec2·vec3·vec4·matrix·color·quat·position)인데 실수를 받지 않는 연산이면 `FloatNumericInput` 오류, 그 밖의 타입(int·bool·enum)인데 정수를 받지 않는 연산이면 `IntegerNumericInput` 오류다(UE "The {OpName} node cannot have float/integer based numeric input pins"). 정수만은 `Rand Integer`·`SeededRand Integer`, 실수만은 `Rand Float`·`SeededRand Float`다.
+3. 위치 검사(UE `InputTypeValidationFunction` — Warning, 컴파일은 잇는다): 연산 표 `positionRule`이 정한다(아래 표). 입력에 결함이 있으면 검사하지 않는다.
+4. 출력 타입: 고정 출력 핀은 그 타입이다. `genericNumeric` 출력은 `numericOutputMode`다(UE `GetNumericOutputType`): 순서는 int < float < vec2 < vec3 < vec4 < color < position < quat(UE `OrderedNumericTypes` — 목록 밖 타입은 가장 앞)이고 `Largest`는 가장 뒤, `Smallest`는 가장 앞, `Scalar`는 float 계열(UE `FloatStructs` — float·vec2·vec3·vec4·color·position·quat, half는 아니다)이 있으면 float, 아니면 int, 아니면 bool이고 셋 다 없으면 가장 앞이다. `Custom`은 위치 규칙의 출력 칸(아니면 `Largest`)이다. 입력에 `genericNumeric`이 남았거나 정할 수 없으면 `UnresolvedNumeric` 오류다.
+5. static 접기: `supportsStaticResolution` 연산의 입력이 모두 static이고 출력 타입이 int32 기반 static 타입(int·bool·enum)이면 컴파일 때 계산해 static 값을 낸다(UE `StaticVariableResolveFunction` 그대로 — 아래 표의 접기 칸. int32는 2의 보수로 감기고, 나누기는 `divi` 규칙이라 0으로 나누면 0, `INT32_MIN / −1`은 `INT32_MAX`. 비교·논리 결과는 0·1). `SelectStaticInt`는 static 입력만 받는다(아니면 핀 규칙의 `StaticNotResolved`).
+6. 계산 꼴: 연산에 정수 꼴이 있고 입력·출력 성분이 모두 Int면 정수 꼴이다. 아니면 실수 꼴이고 Int 입력 성분은 `i2f`, Int 출력 성분은 결과를 `f2i`로 바꾼다(HLSL 암시 변환 — `int r = sqrt(i)`). Bool 성분은 논리 연산만 받고 다른 연산에서는 `IncompatibleOperandTypes` 오류다.
+7. 성분 맞춤: 성분 하나인 입력은 모든 성분에 퍼진다(HLSL 스칼라 확장). 그 밖에 성분 수가 출력과 다르면 `IncompatibleOperandTypes` 오류다(HLSL은 긴 쪽을 잘라 경고하지만 Plume은 6.12.4절 `If`처럼 오류). 줄이는 연산(`Dot`·`Length`·`Normalize`·`Noise`·비교)은 입력끼리 같은 규칙으로 맞춘다.
+8. 더한 입력은 왼쪽부터 접는다(UE `CreateHlslForAddedInputs` — `(A op B) op C`, `min(min(A, B), C)`, `hash(hash(A, B), C)`).
+
+**위치 규칙**(p = 위치 타입 입력 수, 문구는 UE 문구 그대로)
+
+| `PlumeOpPositionRule` | 연산 | 경고 조건 | code | `Custom` 출력 |
+|---|---|---|---|---|
+| `None` | 아래에 없는 연산 | — | — | — |
+| `NoPosition` | Mul·Div·RcpFast·Rcp·RSqrt·Sqrt·OneMinus·Negate·Abs·Exp·Exp2·Log·Log2, 삼각 함수 Radians·Degrees 판 여섯, 역삼각 함수 열둘, FMod·FModFast·Pow·Sign·Step·Dot·Normalize·Length, Rand 셋·SeededRand 셋·Hash 둘 | p > 0 | `PositionOperand` | — |
+| `Add` | Add | p > 1 | `AddPositions` | p > 0 → position |
+| `Subtract` | Subtract | p > 2 | `SubtractPositions` | p = 1 → position, p > 1 → vec3 |
+| `MultiplyAdd` | Madd | p > 1, 또는 p = 1인데 C가 위치가 아님 | `MultiplyAddPositions` | p = 1 → position |
+| `Lerp` | Lerp | p > 0인데 p ≠ 2이거나 C가 위치 | `LerpPositions` | p = 2 → position |
+| `Clamp` | Clamp | p가 0도 3도 아님 | `ClampPositions` | p = 3 → position |
+| `Min`·`Max` | Min·Max | p가 0도 2도 아님 | `MinPositions`·`MaxPositions` | p = 2 → position |
+| `Compare` | CmpLT·CmpLE·CmpGT·CmpGE·CmpEQ·CmpNEQ | p가 0도 2도 아님 | `ComparePositions` | (출력 bool 고정) |
+
+**낮추기 표**(성분마다. `a / b`는 실수 꼴 / 정수 꼴, 정수 꼴이 없으면 실수 꼴만. k = float(π)/180, k′ = 180/float(π) — HLSL `PI/180.0f`처럼 float 나눗셈으로 미리 계산한 상수, `TP` = 2π)
+
+| 연산 | 식 | static 접기 |
+|---|---|---|
+| Add·Subtract·Mul·Div | 왼쪽부터 `add`·`sub`·`mul`·`div` / `addi`·`subi`·`muli`·`divi` | 합·차·곱·몫 |
+| Madd | `mad(A, B, C)` / `addi(muli(A, B), C)` | |
+| Lerp | `lerp(A, B, C)` | |
+| RcpFast·Rcp | `rcp(A)`·`div(1, A)`(UE `Reciprocal` = `1 / x`) | |
+| RSqrt·Sqrt | `rsq`·`sqrt` | |
+| OneMinus | `sub(1, A)` / `subi(1, A)` | `1 − a` |
+| Negate·Abs·Sign | `neg`·`abs`·`sign` / `negi`·`absi`·`signi` | Negate `−a` |
+| Exp·Exp2·Log·Log2·Ceil·Floor·Round·Frac·Trunc | 같은 이름 VM 연산 | |
+| Sine·Cosine·Tangent | `f(mul(Angle, div(TP, Period)))` | |
+| Sine·Cosine·Tangent(Radians) | `f(A)` | |
+| Sine·Cosine·Tangent(Degrees) | `f(mul(k, A))` | |
+| ArcSine·ArcCosine | `mul(f(clamp(A, −1, 1)), div(Period, TP))` | |
+| ArcSine·ArcCosine(Radians) | `f(clamp(A, −1, 1))` | |
+| ArcSine·ArcCosine(Degrees) | `mul(k′, f(clamp(A, −1, 1)))` | |
+| ArcTangent·(Radians)·(Degrees) | `mul(atan(A), div(Period, TP))`·`atan(A)`·`mul(k′, atan(A))` | |
+| ArcTangent2·(Radians)·(Degrees) | `mul(atan2(A, B), div(Period, TP))`·`atan2(A, B)`·`mul(atan2(A, B), k′)` | |
+| PI·TWO_PI | float 상수 π·2π(bit `0x40490FDB`·`0x40C90FDB`) | |
+| DegreesToRadians·RadiansToDegrees | `mul(k, A)`·`mul(k′, A)` | |
+| FMod | `fmod(A, B)` / `subi(A, muli(B, divi(A, B)))`(UE `ModuloPrecise` 정수 판) | |
+| FModFast | `fmod(A, B)`(UE `Modulo` = C `fmodf` — Plume `fmod`는 7.12절 식, PUD45) | |
+| Clamp | `clamp(A, Min, Max)` / `clampi` | |
+| Min·Max | 왼쪽부터 `min`·`max` / `mini`·`maxi` | |
+| Pow | `pow(A, B)`(UE `pow(max(0, A), B)` — 7.12절 `pow`가 a ≤ 1e-8에서 0이라 NaN까지 값이 같아 `max`를 내지 않는다) | |
+| Step | `step(0, A)`(HLSL `step(0, x)` = x ≥ 0) | |
+| Noise | 성분 1·2·3개가 `noise`·`noise2D`·`noise3D`, 4개 이상은 `IncompatibleOperandTypes`(UE "Only 1, 2 and 3D noise is available") | |
+| Dot | `d = mul(A0, B0)`, 다음 성분마다 `d = mad(Ai, Bi, d)` / `muli`·`addi` | |
+| Normalize | `n = rsq(Dot(A, A))`, 성분마다 `mul(Ai, n)`(HLSL `normalize` 전개) | |
+| Length·DistancePos | `sqrt(Dot(A, A))`·`D = sub(A, B)` 뒤 `sqrt(Dot(D, D))` | |
+| Rand·Rand Float·Rand Integer | 실수 성분마다 `random(A)`, Int는 `randomi(A)`(UE CPU `rand`·`rand_float`·`rand_int` — VM `random`·`randomi`, 정수는 [0, A)) | |
+| SeededRand·SeededRand Float·SeededRand Integer | 아래 seed 난수 | |
+| Hash Integer·Hash Float | 아래 해시 | |
+| CmpLT…CmpEQ | 성분마다 `cmplt`…`cmpeq` / `cmplti`…`cmpeqi`, 결과를 `logic_and`로 접는다(UE `NiagaraAll`) | 비교 |
+| CmpNEQ | 성분마다 `cmpneq` / `cmpneqi`, `logic_or`로 접는다(UE `NiagaraAny`) | 비교 |
+| BitAnd·BitOr·BitXOr·BitLShift·BitRShift | 왼쪽부터 `bit_and`·`bit_or`·`bit_xor`·`bit_lshift`·`bit_rshift` | |
+| BitNot | `bit_not` | |
+| SelectStaticInt | static만 | `A ≠ 0 ? B : C` |
+| EnumEq·EnumNEq | `cmpeqi`·`cmpneqi` | 비교 |
+| LogicAnd·LogicOr | 왼쪽부터 `logic_and`·`logic_or` | 논리곱·논리합 |
+| LogicNot | `logic_not` | 부정 |
+| LogicEq·LogicNEq | `logic_not(logic_xor(A, B))`·`logic_xor(A, B)` | 비교 |
+| Transpose·Row0–Row3 | 성분 옮기기(아래 행렬) | |
+| MatrixMultiply | 왼쪽부터 `C[i][j] = Σk A[i][k] × B[k][j]` | |
+| MatrixVectorMultiply | `R[j] = Σk V[k] × M[k][j]`(HLSL `mul(V, M)` — 행 벡터) | |
+| TransformPosition·TransformVector | `R[j] = Σ(k < 3) V[k] × M[k][j] + M[3][j]`·`Σ(k < 3) V[k] × M[k][j]`(j < 3) | |
+| Cross | `(sub(mul(Ay, Bz), mul(Az, By)), sub(mul(Az, Bx), mul(Ax, Bz)), sub(mul(Ax, By), mul(Ay, Bx)))` | |
+| ExecIndex | `ExecIndex` 명령 | |
+| SpawnInterpolation | float 1.0(UE는 보간 생성이 아니면 `GetSpawnInterpolation()` = 1. 보간 생성 값은 합성 PU4e) | |
+
+- 합(Σ)은 k 순서로 `d = mul(x0, y0)` 뒤 `d = mad(xk, yk, d)`다(7.12절 `mad`는 반올림 두 번이라 `mul` 뒤 `add`와 같은 값). `TransformVector`는 w = 0 항(`0 × M[3][j]`)을 내지 않는다: 4행이 무한·NaN이어도 방향 변환이 오염되지 않는다(GPU 컴파일러도 이 항을 접는다).
+- 행렬 성분 번호는 `행 × 4 + 열`이다(UE `FMatrix44f` `M[행][열]`, 행 벡터 규약 — 5.1절 Matrix4). `Row r`은 성분 `4r`…`4r + 3`, `Transpose`는 (r, c) ← (c, r)다.
+
+**seed 난수**(UE `rand(x, s1, s2, s3)`·`rand3`·`rand4`): 번역기는 seed 난수 연산을 낮출 때마다 호출 번호 c를 1부터 하나씩 늘린다(UE `RandomCounterDeterministic` — 생성 HLSL 호출 순서로 늘어나는 static 정수, PUD60). 두 번 번역은 번마다 1부터 다시 센다. 모든 정수 연산은 감김이고 `>>`는 산술이다(7.12절 `bit_rshift`).
+- `rand3(s1, s2, s3, c)`: `v = (s1, s2, c | (s3 << 16)) × 1664525 + 1013904223`, 이어 `v.x += v.y × v.z; v.y += v.z × v.x; v.z += v.x × v.y`를 두 번, 결과 `i2f((v >> 8) & 0xFFFFFF) × 2⁻²⁴`(UE `/ 16777216`과 같은 값).
+- `rand4(s1, s2, s3, c)`: `v = (c, s1, s2, s3) × 1664525 + 1013904223`, 이어 `v.x += v.y × v.w; v.y += v.z × v.x; v.z += v.x × v.y; v.w += v.y × v.z`를 두 번, 결과는 같은 식.
+- 값: 실수 성분 n개는 n ≤ 3이면 `rand3`의 앞 n 성분 × X, n = 4면 `rand4` × X, 그 밖(행렬)은 `IncompatibleOperandTypes`다. `SeededRand`의 Int 판은 `f2i(rand3.x × i2f(X + 1))`([0, X] — UE `rand(int)`), `SeededRand Integer`는 `f2i(rand3.x × i2f(X))`([0, X) — UE `rand_int`가 `rand(x − 1, …)`를 부른다), `SeededRand Float`는 실수 판이다. 쓰지 않는 성분 계산은 VM 백엔드가 지운다(6.12.2절).
+
+**해시**(UE `hash_single`·`hash`·`hash_float`): `hs(a)`는 `x = (a ^ 61) ^ (a >> 16); x += x << 3; x ^= x >> 4; x *= 0x27D4EB2D; x ^= x >> 15`, `hash(a, b) = hs(a) ^ hs(b × 31)`이다. `Hash Integer`는 `hash`를 왼쪽부터 접는다. `Hash Float`는 `i2f(hash(A, B) & 0xFFFFFF) × 2⁻²⁴`이고, 셋째 입력부터는 UE float 판 `hash_float(f, b) = i2f(hash(f2i(f × 2²⁴), b) & 0xFFFFFF) × 2⁻²⁴`로 접는다.
 
 ### 6.12.6 PU4b 시험
 
@@ -320,6 +406,7 @@ PU4b는 호출 없는 입자 단계 그래프 하나를 IR로 옮긴다. 크기 
 - static: `Input`·`staticValues`·노드 기본값, StaticSwitch(bool·정수 노출 핀·enum·숨긴 enum 값·범위 밖 clamp Warning·값이 띄엄띄엄한 enum·`inputParameter` 없음 = 0), static 선택자 `Select`·static 조건 `If`(모든 경우를 낮춤 — 고르지 않은 쪽 결함도 오류), `UsageSelect`·`TargetSelect`·StaticSwitch는 고르지 않은 분기 쪽을 낮추지 않음(그쪽에 둔 망가진 근원이 메시지를 내지 않음), 풀 수 없는 근원, static 연산 접기(`Add`·`Subtract`·`Mul` → StaticSwitch 선택자).
 - `Convert`(성분 이름·전체 핀·0 채움·잘못된 성분)·`AutoConvert`(vec3 → color, int → float, 입력 없음)·`Convert` 거부(전체 핀 성분 수·없는 입력 핀)·직접 연결 변환(int → float, position → vec3 `IncompatiblePinType`)·`Select`(정수 세 경우와 맞는 경우 없음 = 첫 경우, enum 선택자와 숨긴 값, `genericNumeric` 출력 오류)·`If`(bool 속성 조건, `genericNumeric` 출력 Largest)·`Reroute` 사슬·비활성 노드(맵 통과·재경유 통과·통과 입력 없는 맵은 빈 맵·값 출력 사용 오류 한 번)·순환 문서.
 - 연산 타입 규칙: 연결 없는 수치 핀, 위치 + 위치 Warning(결과 위치), 위치 × float Warning, 위치 − 위치 = vec3, int + int 정수 덧셈, int × float.
-- 요청 오류: 역할·대상·출력 노드 없음·출력 노드가 아닌 노드·역할이 다른 출력 노드, 같은 이름 요청 속성, 요청 속성과 다른 타입 쓰기·읽기, `DataInstance.Alive`에 int 쓰기, 생성 단계 `Particles.ID` 커밋, 지원하지 않는 노드(PU4b2 연산·`CustomCode`), 핀 값 크기 오류, 읽을 수 없는 핀 값 Record(메시지 하나).
+- 연산 낮추기(PU4b2, 6.12.5절): 낮추기 표가 연산 표 100개를 덮음, 연산마다 VM 실행 값(손 계산·C++ 기준 식 — 0 나누기·정수 감김·범위 밖 역삼각·주기 핀·도 단위 상수 포함), 실수 꼴과 정수 꼴, Int 입력의 실수 꼴과 Int 출력 `f2i`, 스칼라 퍼짐·성분 수 불일치·Bool 입력 거부, 더한 입력 접기, 위치 규칙 아홉의 Warning과 `Custom` 출력 타입, 수치 제한 오류 둘, `supportsStaticResolution` 연산 모두의 static 접기(StaticSwitch 선택자로 확인), `Noise` 차원, 비교의 성분 접기, seed 난수(C++ 기준 구현 값·호출 번호가 늘어 같은 seed 두 연산이 다른 값·두 번 번역에서 같은 값), 해시(기준 구현 값·float 판 접기), 행렬(전치·행·곱·변환)·`Cross`, `ExecIndex`·`SpawnInterpolation`.
+- 요청 오류: 역할·대상·출력 노드 없음·출력 노드가 아닌 노드·역할이 다른 출력 노드, 같은 이름 요청 속성, 요청 속성과 다른 타입 쓰기·읽기, `DataInstance.Alive`에 int 쓰기, 생성 단계 `Particles.ID` 커밋, 지원하지 않는 노드(`CustomCode`), 핀 값 크기 오류, 읽을 수 없는 핀 값 Record(메시지 하나).
 - 조립기 `InputBool`(같은 열 Int 입력과 다른 값, Bool 출력 −1·0), PlumeSchema `ParsePlumeOpDefault`(양성·거부), `ReadBytes`, 통과 쌍(맵 노드·`EmitterRef`·`Call` 첫 맵 쌍·연산은 없음).
 - 엔진 상수 표 51개(UE 순서 전체·이름 겹침 없음·모든 타입 해석)·엔진 타입 둘(실행 상태 `Disabled` 숨김, emitter id 성분 `ID`), 속성 기본값 표 38개 표본, enum 숨김 표지(등록 정의 비교·schema 경우 핀에서 빠짐).
