@@ -3,6 +3,13 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::ScriptWorldContext::audio",
+      "id": "f1459a7645734102a068780cfb552f68",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ScriptWorldContext::gameStarted",
       "id": "31f92d747a634d66b9adc825474ed8c5",
       "aliases": [],
@@ -19,6 +26,13 @@
       "kind": "function",
       "name": "rocks::ScriptWorldContext::Service",
       "id": "0052ac9659cf45b4a94585f4f82c0f46",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ScriptAudioSystem",
+      "id": "a334379b180040208400bc1837c52960",
       "aliases": [],
       "retired": false
     },

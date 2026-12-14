@@ -98,8 +98,10 @@
    - `PanelContext::mainFrameCommands`(`SharedPtr<const ui::CommandList>` — `ShellLevels::MainFrameCommandList()`, 셸 수명)를 더한다.
    - Outliner 빈 화면 글 아래에 단추 둘이 그 목록의 `MainFrameNewLevelCommand`·`MainFrameOpenLevelCommand`를 실행한다. 켜짐은 명령을 따른다. 목록이 없으면(셸 밖 시험) 단추를 두지 않는다.
    - 재료: `PanelServices::mainFrameCommands`도 같은 값을 든다(`EditorFrameworkModule`이 `levels.MainFrameCommandList()`로 채우고 `PanelRegistry`·`ToolPartsGallery`가 그대로 넘긴다). `MakeOutlinerPanel`은 `Initialize` 전에 `OutlinerView::SetMainFrameCommands`로 준다.
-   - 모양: 빈 자리는 세로 줄(안내 글 "No level is open" 가운데, 그 아래 단추 줄 — 단추 사이 간격은 Asset Browser 툴바와 같은 테마 값)을 패널 가운데에 둔다. 단추 글은 명령 정의의 `label`("New Level..."·"Open Level..."), 툴팁은 `description`이다(메뉴와 같은 문구 — 새 Loc 키가 없다). 누르면 `Execute(id)`, 켜짐은 `BindEnabled`로 `IsEnabled(id)`를 묻는다(Tryout 중 꺼짐 — 세부 4).
-   - 목록은 있는데 정의가 없으면(셸 명령 등록 계약 위반) Error 로그 뒤 그 단추만 빠진다. self-check는 목록이 있으면 단추 둘을 본다.
+   - 모양: 빈 자리는 세로 줄(안내 글 "No level is open" 가운데, 그 아래 단추 줄 — 단추 줄 위와 단추 사이 간격은 `CustomDialog.ButtonGap` 테마 값)을 패널 가운데에 둔다. 단추 글은 명령 정의의 `label`("New Level..."·"Open Level..."), 툴팁은 `description`이다(메뉴와 같은 문구 — 새 Loc 키가 없다). 누르면 `Execute(id)`, 켜짐은 `BindEnabled`로 `IsEnabled(id)`를 묻는다(Tryout 중 꺼짐 — 세부 4).
+   - 목록은 있는데 정의가 없으면(셸 명령 등록 계약 위반) Error 로그(명령 id) 뒤 그 단추만 빠진다. 셸 안(레벨 세션이 있음)인데 목록이 없으면 Warning이다. 목록은 `Initialize` 전에만 받는다(뒤에 주면 Warning 뒤 무시).
+   - 빈 자리 자체는 맞음 대상이 아니다(`SelfHitTestInvisible` — UE `SVerticalBox` 기본). 단추만 누름을 받는다.
+   - self-check: 목록이 있으면 단추 둘과 켜짐 묶음이 있는지 보고, 빈 자리가 보일 때만 속성을 지금 갱신해 켜짐 값을 명령과 비교한다(속성 갱신은 보이는 트리만 돈다 — 가려진 단추의 값은 낡았다).
    - 코드는 `OutlinerViewEmpty.cpp`(`OutlinerView::BuildEmptyArea`)다.
 7. **모르는 옵션(SL4 — STD209).** `HostCommandLineOptions`에 옵션을 모으는 일은 AppInfoCommandLine 14장 설계를 따른다. 표: Main(`--self-test`·`--snapshot`·`--frame-stats`·`--no-splash`·`--self-test-type=`·`--graphics=`·`--level=` 등 Main.cpp 상수 전부), Config(`--set=`·`--device-profile=`), TraceControl(`--trace=`), Progress(`--progress=`·`--no-progress`·`--parent-control`), TextCatalog(`--culture=`), EngineAudio(`--no-sound`·`--mute-audio`·`--allow-commandlet-audio`·`--benchmark`). crash helper 모드(`--rocks-crash-helper`)는 표 검사 전에 갈린다.
 8. **프로젝트 전환(SL1).** 다른 프로젝트로 다시 띄울 때 `BuildProjectSwitchArguments`는 `--level=`을 넘기지 않는다(옛 프로젝트의 레벨이다). 같은 프로젝트 다시 시작은 원래 인자를 둔다(UE `RestartEditor`와 같다).
@@ -159,3 +161,4 @@
 | 4 | 2026-12-14 | SL2 세부: 경로 선택기 공개 재료(`PathPickerMode`·`PathPickerConfig`·`PathPickerExtension`·`ShellPathDialogArgs`), `OpenPathDialog`에 owner 인자(`OpenAssetPicker`와 같음)·`IsPathDialogOpen`, 내용은 Asset Browser `AssetPathPicker`(폴더 행을 `AssetBrowserRowHost`로 공용화), 이름 검사는 이름 바꾸기와 같은 문구(`ValidateNewName`), 만들기 전 `FindFreePath`로 점유 재확인, Tryout 판정 `NeedsFrames`·`SetTryout`, New Level 코드는 `ShellLevelsNewLevel.cpp` |
 | 5 | 2026-12-14 | SL2 리뷰 반영: 점유 확인은 `IsPathAvailable`(숫자만인 이름 — `FindFreePath` 첫 후보가 `_2`), OK 때·물음 뒤 두 번, 조회 실패 문구 따로, 기본 폴더(열린 레벨이 `/Game` 아래일 때만·`/Game/Maps` 색인 확인), 닫기 실패 오류 대화상자, 폴더 두 번 누르기는 펼침(UE), 폴더 모드는 오류 줄 없음, 닫힌 선택기 알림 세대로 무시, 38.6절 10 |
 | 6 | 2026-12-14 | SL3 세부: `PanelServices::mainFrameCommands`, 빈 화면 단추 글·툴팁은 명령 정의 문구, 정의가 없으면 Error 뒤 그 단추만 빠짐, self-check 단추 수, 코드는 `OutlinerViewEmpty.cpp` |
+| 7 | 2026-12-14 | SL3 리뷰 반영: 간격 문구(`CustomDialog.ButtonGap`), 빈 자리 `SelfHitTestInvisible`, self-check는 보일 때만 켜짐 값 비교, 목록은 `Initialize` 전에만, 로그에 명령 id, 셸 안 목록 없음 Warning |

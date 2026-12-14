@@ -45,8 +45,9 @@ struct PanelDesc {
 };
 
 // 패널 내용 함수에 넘기는 셸 재료 중 셸 수명 동안 같은 것이다(PanelContext의 shaper·assets·
-// assetEvents·types·kinds·levels·menus·commands·notifications·assetBrowsing·saving·settings·modules
-// — 22.4절 2, 24.5절 세부 9, 25–27장, 31장 세부 11). 모두 등록부보다 오래 산다.
+// assetEvents·types·kinds·levels·menus·commands·mainFrameCommands·notifications·assetBrowsing·
+// saving·settings·modules — 22.4절 2, 24.5절 세부 9, 25–27장, 31장 세부 11, 38장 세부 6). 모두
+// 등록부보다 오래 산다.
 struct PanelServices {
     SharedPtr<ui::TextShaper> shaper;
     EditorAssetSession* assets = nullptr;
@@ -56,6 +57,7 @@ struct PanelServices {
     EditorLevelSession* levels = nullptr;
     MenuRegistry* menus = nullptr;
     EditorCommands* commands = nullptr;
+    SharedPtr<const ui::CommandList> mainFrameCommands{};
     EditorNotifications* notifications = nullptr;
     ShellAssetBrowsing* assetBrowsing = nullptr;
     ShellContentSaving* saving = nullptr;
