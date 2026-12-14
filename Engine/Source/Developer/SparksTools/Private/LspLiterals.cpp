@@ -5,9 +5,9 @@
 #include <SparksCompiler/LiteralDictionary.h>
 #include <SparksCompiler/Token.h>
 
-// 검증 리터럴 인자의 언어 서버 기능이다(Docs/Design/ScriptRuntime/24-EI5h.ko.md 28.8절 h3-D1–D3):
-// 이름 자동완성과 태그 redirect 수정. 리터럴 호출 판정·사전·`@cvar` 표·redirect 기록은 컴파일러
-// 공개 질의다(사본 판정 없음 — T13).
+// 검증 리터럴 인자의 언어 서버 기능이다(Docs/Design/ScriptRuntime/24-EI5h.ko.md 28.8절 h3-D1–D3,
+// 25-EI4-Plan.ko.md 29.34절 c5-D6): 이름·에셋 경로 자동완성과 태그 redirect 수정. 리터럴 호출
+// 판정·사전·`@cvar` 표·redirect 기록은 컴파일러 공개 질의다(사본 판정 없음 — T13).
 
 namespace rocks::sparks::tools::detail {
 
@@ -99,6 +99,46 @@ bool LspAddLiteralName(Array<LspCompletionItem>& items, StringView prefix, Strin
     return static_cast<bool>(items.TryPushBack(item));
 }
 
+// 에셋 경로 후보다(c5-D6): 대표 타입이 호출의 기대 타입에 맞는 사전 경로. 타입 판정은 이름마다 한
+// 번이다(Compilation::AssetTypeFits는 심볼 수에 비례한다).
+Result<void> LspAddAssetPaths(Allocator& allocator, const Compilation& compilation, uint32 module,
+                              const LspLiteralArgument& argument,
+                              const LiteralDictionary& dictionary, StringView prefix,
+                              Array<LspCompletionItem>& items) noexcept {
+    struct Judged {
+        StringView type;
+        bool fits = false;
+    };
+
+    const uint32 expected = compilation.ExpressionType(module, argument.call);
+    Array<Judged> judged(allocator);
+    for (usize at = 0; at < dictionary.Count(LiteralKind::Asset); ++at) {
+        const StringView type = dictionary.AssetTypeAt(at);
+        const Judged* known = nullptr;
+        for (const Judged& entry : judged) {
+            known = known == nullptr && entry.type == type ? &entry : known;
+        }
+
+        if (known == nullptr) {
+            if (auto pushed =
+                    judged.TryPushBack(Judged{type, compilation.AssetTypeFits(expected, type)});
+                !pushed) {
+                return pushed;
+            }
+
+            known = &judged[judged.Size() - 1];
+        }
+
+        if (known->fits &&
+            !LspAddLiteralName(items, prefix, dictionary.NameAt(LiteralKind::Asset, at),
+                               LspCompletionSource::Asset, type)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<void> LspCollectLiteralArguments(const Compilation& compilation, const SourceSet& sources,
@@ -179,12 +219,22 @@ Result<bool> LspCollectLiteralCompletions(Allocator& allocator, const Compilatio
         }
     }
 
+    // 에셋: 기대 타입에 맞는 경로(c5-D6). 아래 이름 사전 루프는 건너뛴다.
+    if (argument.kind == LiteralKind::Asset && dictionary != nullptr) {
+        if (auto added = LspAddAssetPaths(allocator, compilation, module, argument, *dictionary,
+                                          prefix, items);
+            !added) {
+            return Result<bool>::Failure(added.Error());
+        }
+    }
+
     const usize scripted = items.Size();
     const LspCompletionSource source = argument.kind == LiteralKind::Tag ? LspCompletionSource::Tag
                                        : argument.kind == LiteralKind::Action
                                            ? LspCompletionSource::Action
                                            : LspCompletionSource::EngineCVar;
-    for (usize at = 0; dictionary != nullptr && at < dictionary->Count(argument.kind); ++at) {
+    const bool names = argument.kind != LiteralKind::Asset && dictionary != nullptr;
+    for (usize at = 0; names && at < dictionary->Count(argument.kind); ++at) {
         const StringView name = dictionary->NameAt(argument.kind, at);
         const LiteralValueType type = argument.kind == LiteralKind::CVar
                                           ? dictionary->CVarTypeAt(at)

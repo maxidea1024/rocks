@@ -15,13 +15,15 @@ namespace rocks::input {
 // 가리키고, actions가 그 액션들을 GC 간선(패키지면 Hard 의존)으로 붙잡는다(2.7절). 평가기에는
 // CollectInputContext로 모은 사본을 넣는다. UE처럼 에셋 클래스다(Asset 파생 — 2.8절). 에셋이면
 // actions는 다른 패키지 InputAction으로의 Hard 참조라 함께 로드되고, lease로 읽을 때는
-// InputAssetAccess.h의 CollectInputContext(assets, lease, bundle)를 쓴다.
+// InputAssetAccess.h의 CollectInputContext(assets, lease, bundle)를 쓴다. Sparks에는 에셋 타입
+// `InputContext`로 보인다(하드 참조·`Asset(...)` — `Input.StartContext`, ScriptRuntime 24.13절
+// c4b-D5). 필드는 노출하지 않는다.
 //
 // 사용 예(액션 붙잡기):
 //   registry.AddReference(access, context.Handle(), contextPointer->actions, jump.Handle());
 //
 // 스레드: 객체 Registry의 소유 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(ScriptType)
 class ROCKS_INPUTACTIONS_API InputContext final : public Asset {
     ROCKS_GENERATED_BODY()
 

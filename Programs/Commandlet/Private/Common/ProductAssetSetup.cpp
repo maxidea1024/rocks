@@ -82,6 +82,16 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
+    // 레벨 쿠킹이 prefab 배치 기록을 쿠킹 prefab에 맞춘다(처리기 상태라 표마다가 아니라 한 번).
+    if (!processors.prefabPlacementLinked) {
+        if (auto linked = RegisterPrefabPlacementCooker(processors.level, processors.prefab);
+            !linked) {
+            return linked;
+        }
+
+        processors.prefabPlacementLinked = true;
+    }
+
     // 머티리얼: 형식 정의 사실(처리기는 프로필 형식을 이 표에서 고른다)과 실행 안 셰이더 묶음 표다.
     if (auto loaded =
             LoadMaterialCookFormats(processors.formats.GetAllocator(), processors.formats);

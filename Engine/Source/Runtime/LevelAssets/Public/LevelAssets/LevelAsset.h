@@ -44,7 +44,7 @@ public:
     explicit LevelAsset(Allocator& allocator) noexcept
         : bodyTypes(allocator), bodySubobjects(allocator), assetReferences(allocator),
 #if ROCKS_WITH_EDITOR_DATA
-          editorAssetReferences(allocator),
+          editorAssetReferences(allocator), placementTypes(allocator),
 #endif
           softReferences(allocator), entityLevels(allocator) {
     }
@@ -65,6 +65,10 @@ public:
 #if ROCKS_WITH_EDITOR_DATA
     // EditorOnly 쓰임만 있는 대상(2.4절) — EditorOnly 의존(쿠킹 폐포에 들어가지 않는다).
     ROCKS_PROPERTY(ReadOnly, EditorOnly) ObjectRefArray<Object> editorAssetReferences;
+    // 배치 기록 원소가 펼칠 때 더하는 노드 타입이다(TypeId 순·중복 없음 — 저장이 배치 원소 타입
+    // hook으로 채운다, Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B5). 색인 태그
+    // Level.BodyType이 bodyTypes에 없는 것을 함께 내 레벨 쿠킹 키가 그 타입 기본값을 본다.
+    ROCKS_PROPERTY(ReadOnly, EditorOnly) Array<Guid> placementTypes;
 #endif
     // 함께 읽지 않는 대상(다른 레벨, LazyLoad 필드 값 — 2.4절) — Soft 의존이다.
     ROCKS_PROPERTY(ReadOnly) Array<SoftObjectRef<>> softReferences;

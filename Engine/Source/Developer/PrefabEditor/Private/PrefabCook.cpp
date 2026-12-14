@@ -15,17 +15,12 @@
 #include <PrefabEditor/PrefabEditing.h>
 #include <WorldBodyEditor/WorldBodyReferences.h>
 
+#include "PrefabCookShared.h"
+
 // PrefabAsset 쿠킹 처리기다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C4–C8).
 namespace rocks {
 
 namespace prefab_cook {
-
-constexpr LogCategory LogPrefabCook{"PrefabCook"};
-
-// 쿠커 공급의 사용자 값이다(대상 자신은 열린 패키지, 기준·중첩은 의존 열기).
-struct CookSources {
-    CookContext* context = nullptr;
-};
 
 // asset의 패키지(대상이면 열린 패키지, 아니면 의존 열기)에서 대표 PrefabAsset과 Package를 빌린 동안
 // visit를 부른다.
@@ -91,7 +86,7 @@ PrefabResolveSources MakeCookSources(CookSources& user, ObjectRegistry& registry
 }
 
 Result<void> Fail(CookContext& context, AssetDiagnosticCode code, ErrorCode error,
-                  AssetId related = {}) noexcept {
+                  AssetId related) noexcept {
     if (context.failure != nullptr) {
         *context.failure = AssetDiagnostic{};
         context.failure->code = error == ErrorCode::OutOfMemory ? AssetDiagnosticCode::None : code;
@@ -281,31 +276,30 @@ bool ContainsAsset(Span<const AssetId> ids, AssetId asset) noexcept {
 } // namespace prefab_cook
 
 PrefabCookProcessor::PrefabCookProcessor(Allocator& allocator) noexcept
-    : allocator_(&allocator), archetypes_(allocator), rows_(allocator) {
+    : allocator_(&allocator), archetypes_(allocator), rows_(allocator), sources_(allocator) {
 }
 
-Result<bool> PrefabCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
-                                                  const AssetIndexEntry& entry,
-                                                  const AssetIndex& index) const noexcept {
+Result<void> PrefabCookProcessor::WriteClosureKey(NuggetKeyWriter& writer,
+                                                  Span<const AssetId> starts,
+                                                  const AssetIndex& index,
+                                                  AssetId subject) const noexcept {
     if (types_ == nullptr) {
-        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 구성 닫힘: 대상에서 Hard 의존을 따라 PrefabAsset 항목만 걷는다(대상 포함).
+    // 구성 닫힘: starts에서 Hard 의존을 따라 PrefabAsset 항목만 걷는다(starts 포함).
     Array<AssetId> closure(*allocator_);
-    const AssetId start = entry.id;
-    if (auto walked =
-            CollectIndexHardClosure(index, Span<const AssetId>(&start, 1),
-                                    GeneratedType<PrefabAsset>::Id(), closureLimit_, closure);
+    if (auto walked = CollectIndexHardClosure(index, starts, GeneratedType<PrefabAsset>::Id(),
+                                              closureLimit_, closure);
         !walked) {
         if (walked.Error() == ErrorCode::CapacityExceeded) {
             Log::Error(prefab_cook::LogPrefabCook,
-                       "Prefab {Prefab} reaches more than {Limit} prefabs through hard "
+                       "Asset {Asset} reaches more than {Limit} prefabs through hard "
                        "dependencies; its cook key cannot be derived",
-                       entry.id.value, closureLimit_);
+                       subject.value, closureLimit_);
         }
 
-        return Result<bool>::Failure(walked.Error());
+        return walked;
     }
 
     Array<TypeId> bodyTypes(*allocator_);
@@ -313,29 +307,132 @@ Result<bool> PrefabCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
     for (const AssetId member : closure) {
         auto found = index.FindById(member);
         if (!found) {
-            return Result<bool>::Failure(found.Error());
+            return Result<void>::Failure(found.Error());
         }
 
         auto appended = AppendWorldBodyTagTypes(*found.Value(), PrefabBodyTypeTagKey, bodyTypes);
         if (!appended) {
-            return Result<bool>::Failure(appended.Error());
+            return Result<void>::Failure(appended.Error());
         }
 
         invalid += appended.Value();
     }
 
     if (auto written = rows_.Write(writer, bodyTypes); !written) {
-        return Result<bool>::Failure(written.Error());
+        return written;
     }
 
     writer.WriteU32(invalid);
     writer.WriteU32(flattenVersion_);
+    return Result<void>::Success();
+}
+
+Result<bool> PrefabCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
+                                                  const AssetIndexEntry& entry,
+                                                  const AssetIndex& index) const noexcept {
+    const AssetId start = entry.id;
+    if (auto written = WriteClosureKey(writer, Span<const AssetId>(&start, 1), index, entry.id);
+        !written) {
+        return Result<bool>::Failure(written.Error());
+    }
+
     return Result<bool>::Success(true);
+}
+
+Result<const PrefabCookProcessor::CookSource*>
+PrefabCookProcessor::PrepareSource(CookContext& context, AssetId prefab) const noexcept {
+    using Out = Result<const CookSource*>;
+    using prefab_cook::Fail;
+    using prefab_cook::Forward;
+    Allocator& allocator = *context.allocator;
+    ObjectRegistry& registry = *context.registry;
+
+    // C4 2: 편집기 해석(쿠커 공급, Editor 구성 — 처리기 캐시).
+    prefab_cook::CookSources user{&context};
+    const PrefabResolveSources sources = prefab_cook::MakeCookSources(user, registry);
+    AssetDiagnostic diagnostic;
+    auto editor = GetPrefabArchetypeById(archetypes_, sources, allocator, *types_,
+                                         ClassDefaultsConfiguration::Editor, prefab, &diagnostic);
+    if (!editor) {
+        (void)Forward(context, diagnostic, editor.Error());
+        return Out::Failure(editor.Error());
+    }
+
+    const ContentHash editorKey = editor.Value()->ResolvedRevision();
+    for (const CookSource& source : sources_) {
+        if (source.prefab == prefab && source.editorKey == editorKey) {
+            return Out::Success(&source);
+        }
+    }
+
+    // C4 3(16.37.3절 B8): Cooked 적용이 거부하는 진단만 쿠킹 오류다.
+    const Span<const PrefabArchetypeIssue> issues = editor.Value()->ResolveIssues();
+    const PrefabArchetypeIssue* rejected = nullptr;
+    for (const PrefabArchetypeIssue& found : issues) {
+        if (IsPrefabCookedRejectedIssue(found.issue.code)) {
+            Log::Error(prefab_cook::LogPrefabCook,
+                       "Prefab {Prefab} cannot be cooked: {Kind} {Code} at entry {Entry}",
+                       prefab.value, prefab_cook::EntryKindName(found.issue.kind),
+                       AssetDiagnosticName(found.issue.code), found.issue.entry);
+            rejected = rejected != nullptr ? rejected : &found;
+            continue;
+        }
+
+        Log::Warning(prefab_cook::LogPrefabCook,
+                     "Prefab {Prefab} is cooked with a resolve issue: {Kind} {Code} at entry "
+                     "{Entry}",
+                     prefab.value, prefab_cook::EntryKindName(found.issue.kind),
+                     AssetDiagnosticName(found.issue.code), found.issue.entry);
+    }
+
+    if (rejected != nullptr) {
+        (void)Fail(context, rejected->issue.code, ErrorCode::InvalidArgument,
+                   rejected->layer.asset);
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // C5 6: 쿠킹 키(Cooked 구성 걷기 키 + 평탄화 판).
+    auto revision = ComputePrefabCookedRevision(sources, allocator, *types_, prefab, &diagnostic,
+                                                flattenVersion_);
+    if (!revision) {
+        (void)Forward(context, diagnostic, revision.Error());
+        return Out::Failure(revision.Error());
+    }
+
+    // C5: Cooked 다시 쓰기.
+    PrefabCookedArchetype cooked(allocator);
+    if (auto made = CookPrefabArchetype(allocator, *types_, registry.Names(), *editor.Value(),
+                                        revision.Value(), cooked, &diagnostic);
+        !made) {
+        (void)Forward(context, diagnostic, made.Error());
+        return Out::Failure(made.Error());
+    }
+
+    if (cooked.omitted != 0) {
+        Log::Debug(prefab_cook::LogPrefabCook,
+                   "Prefab {Prefab} cook removed {Count} editor-only nodes", prefab.value,
+                   cooked.omitted);
+    }
+
+    // 원형과 Soft 쓰임은 원형 캐시와 같이 쿠킹 allocator의 것이고 처리기가 사는 동안 산다(호스트는
+    // 쿠킹 명령마다 처리기를 만든다).
+    CookSource source(allocator);
+    source.prefab = prefab;
+    source.editorKey = editorKey;
+    source.editor = editor.Value();
+    source.cookedKey = revision.Value();
+    source.cooked = Move(cooked.archetype);
+    source.softUses = Move(cooked.softUses);
+    if (!sources_.TryPushBack(Move(source))) {
+        (void)Fail(context, AssetDiagnosticCode::None, ErrorCode::OutOfMemory);
+        return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Out::Success(&sources_[sources_.Size() - 1]);
 }
 
 Result<void> PrefabCookProcessor::Cook(CookContext& context) const noexcept {
     using prefab_cook::Fail;
-    using prefab_cook::Forward;
     if (context.allocator == nullptr || context.registry == nullptr || context.entry == nullptr ||
         context.index == nullptr || context.hooks == nullptr || context.dependencies == nullptr ||
         context.bulkSource == nullptr || types_ == nullptr) {
@@ -381,60 +478,21 @@ Result<void> PrefabCookProcessor::Cook(CookContext& context) const noexcept {
         editorReferences = pointer.Value()->assetReferences.Size();
     }
 
-    // C4 2: 편집기 해석(쿠커 공급, Editor 구성 — 처리기 캐시).
-    prefab_cook::CookSources user{&context};
-    const PrefabResolveSources sources = prefab_cook::MakeCookSources(user, registry);
-    AssetDiagnostic diagnostic;
-    auto editor = GetPrefabArchetypeById(archetypes_, sources, allocator, *types_,
-                                         ClassDefaultsConfiguration::Editor, id, &diagnostic);
-    if (!editor) {
-        return Forward(context, diagnostic, editor.Error());
+    // C4 2–C5: 쿠킹 원천(편집기 해석·진단 판정·쿠킹 키·평탄화 — 레벨 배치 쿠커와 함께 기억한다).
+    auto prepared = PrepareSource(context, id);
+    if (!prepared) {
+        return Result<void>::Failure(prepared.Error());
     }
 
-    // C4 3: 고아·타입 진단은 쿠킹 오류다(쿠킹은 일관된 결과만 낸다).
-    const Span<const PrefabArchetypeIssue> issues = editor.Value()->ResolveIssues();
-    if (!issues.IsEmpty()) {
-        for (const PrefabArchetypeIssue& found : issues) {
-            Log::Error(prefab_cook::LogPrefabCook,
-                       "Prefab {Prefab} cannot be cooked: {Kind} {Code} at entry {Entry}", id.value,
-                       prefab_cook::EntryKindName(found.issue.kind),
-                       AssetDiagnosticName(found.issue.code), found.issue.entry);
-        }
-
-        return Fail(context, issues[0].issue.code, ErrorCode::InvalidArgument,
-                    issues[0].layer.asset);
-    }
-
-    // C5 6: 쿠킹 키(Cooked 구성 걷기 키 + 평탄화 판).
-    auto revision =
-        ComputePrefabCookedRevision(sources, allocator, *types_, id, &diagnostic, flattenVersion_);
-    if (!revision) {
-        return Forward(context, diagnostic, revision.Error());
-    }
-
-    // C5: Cooked 다시 쓰기.
-    PrefabCookedArchetype cooked(allocator);
-    if (auto made = CookPrefabArchetype(allocator, *types_, registry.Names(), *editor.Value(),
-                                        revision.Value(), cooked, &diagnostic);
-        !made) {
-        return Forward(context, diagnostic, made.Error());
-    }
-
-    if (cooked.omitted != 0) {
-        Log::Debug(prefab_cook::LogPrefabCook,
-                   "Prefab {Prefab} cook removed {Count} editor-only nodes", id.value,
-                   cooked.omitted);
-    }
-
-    const PrefabArchetype& archetype = *cooked.archetype;
+    const PrefabArchetype& archetype = *prepared.Value()->cooked;
 
     // C6: Cooked 본문 Soft 쓰임을 쿠킹 색인으로 다시 분류한다.
     Array<WorldBodyReferenceRow> rows(allocator);
     {
         AssetDiagnostic classified;
-        if (auto done =
-                ClassifyWorldBodyReferences(allocator, *context.index, cooked.softUses.View(),
-                                            PrefabReferenceRules(id), rows, &classified);
+        if (auto done = ClassifyWorldBodyReferences(allocator, *context.index,
+                                                    prepared.Value()->softUses.View(),
+                                                    PrefabReferenceRules(id), rows, &classified);
             !done) {
             return Fail(context, classified.code, done.Error(), classified.related);
         }
@@ -704,6 +762,7 @@ Result<void> RegisterPrefabCookProcessor(void* state, CookProcessorTable& table)
 
     if (processor.types_ != &table.Types()) {
         processor.archetypes_.Clear();
+        processor.sources_.Clear();
         processor.types_ = &table.Types();
         processor.rows_.Bind(processor.types_);
     }

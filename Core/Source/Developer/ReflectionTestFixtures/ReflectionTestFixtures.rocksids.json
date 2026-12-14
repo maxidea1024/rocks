@@ -1742,6 +1742,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaHiding::caption",
+      "id": "80b9944a3405479bb8d328785a668847",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::EditorMetaHolder::advancedMode",
       "id": "d5698da782924c98a44b87c0cade3d1f",
       "aliases": [],
@@ -1779,6 +1786,13 @@
       "kind": "field",
       "name": "rocks::reflection_fixture::EditorMetaHolder::fallback",
       "id": "ddb0c742874944cea66ec766a101076f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaHolder::fallbackPace",
+      "id": "6a9bced3c46f4d3f878c327d3a193e33",
       "aliases": [],
       "retired": false
     },
@@ -1835,6 +1849,13 @@
       "kind": "field",
       "name": "rocks::reflection_fixture::EditorMetaHolder::offset",
       "id": "5c8436a73d5544c9896d96e322060456",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaHolder::pace",
+      "id": "1cd17ba1a88a4120b26019e71fab61dd",
       "aliases": [],
       "retired": false
     },
@@ -6868,6 +6889,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::EditorMetaHiding",
+      "id": "7fdeff67e3c6466ea7b73473f64dc434",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::EditorMetaHolder",
       "id": "36cba16043144952ae95c205cb841009",
       "aliases": [],
@@ -6891,6 +6919,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::EditorMetaOutOfRangeEntry",
       "id": "43ff9bb6515c4cfe939835c69c35b0d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::EditorMetaShowing",
+      "id": "2d51430d44ec41c4bad79f53b28beb49",
       "aliases": [],
       "retired": false
     },

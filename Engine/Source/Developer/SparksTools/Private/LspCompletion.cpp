@@ -1276,6 +1276,9 @@ Result<void> LspAppendCompletionDetail(const Compilation& compilation,
         case LspCompletionSource::ScriptCVar:
             out.Append("@cvar ").Append(item.text);
             break;
+        case LspCompletionSource::Asset:
+            out.Append(item.text);
+            break;
         }
     }
 

@@ -32,8 +32,12 @@ inline constexpr uint32 MaxPrefabPlacementsPerLevel = MaxLevelPlacements;
 // - prefab: 원형 프리팹 에셋이다(Required가 아니다 — 지운 prefab이 레벨 저장 전체를 막지 않게,
 //   대상 없음은 의존 분류 경고·로드 때 배치 실패). 본문 Soft 값이라 레벨의 Hard 의존이 된다.
 // - baseRevision: 저장 때 인스턴스의 해석 키(PrefabInstanceRecord::resolvedRevision — Editor 구성
-//   값)다. PF7 전파 전까지는 비교만 한다(다르면 지금 원형으로 spawn하고 Warning). Cooked 구성
-//   spawn은 비교하지 않는다(구성이 키에 들어 늘 다르다 — 쿠킹 레벨의 갱신 판정은 PF8).
+//   값)다. Editor 구성 spawn은 비교만 한다(다르면 지금 원형으로 spawn하고 Warning). 레벨 쿠킹이
+//   이 값을 그 prefab의 쿠킹 키로 바꾸고, Cooked 구성 spawn은 다르면 그 배치를 펼치지 않는다
+//   (Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B3·B4).
+// - layerRevisions: overrides의 NestedInstance 추가 노드 순서로 그 prefab의 쿠킹 키다(레벨 쿠커만
+//   채운다 — 편집기 저장·캡처는 비운다). Cooked 구성 spawn은 수와 값이 층 원형의 G 키와 다르면 그
+//   배치를 펼치지 않는다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B9 4).
 // - transform: 인스턴스 원점(Level 루트 기준 — 1차 배치는 부착 부모가 없다)이다.
 // - overrides: 수집한 override 집합이다(PrefabOverrideSet 한도 — PrefabLimits.h).
 // - entityFrame: 파생 틀이다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O2). 비면
@@ -49,12 +53,14 @@ struct PrefabPlacement {
     ROCKS_GENERATED_BODY()
 
     explicit PrefabPlacement(Allocator& allocator) noexcept
-        : prefab(allocator), overrides(allocator), entityFrame(allocator) {
+        : prefab(allocator), layerRevisions(allocator), overrides(allocator),
+          entityFrame(allocator) {
     }
 
     ROCKS_PROPERTY() Guid instanceGuid;
     ROCKS_PROPERTY() SoftObjectRef<PrefabAsset> prefab;
     ROCKS_PROPERTY() ContentHash baseRevision;
+    ROCKS_PROPERTY(MaxElements = 1024) Array<ContentHash> layerRevisions;
     ROCKS_PROPERTY() Transform transform;
     ROCKS_PROPERTY() PrefabOverrideSet overrides;
     ROCKS_PROPERTY(MaxElements = 64) Array<Guid> entityFrame;

@@ -200,7 +200,7 @@ MakeLayered(PrefabRespawnPrepared& prepared, const SharedPtr<const PrefabArchety
             AssetDiagnostic* failure) noexcept {
     ObjectRegistry& registry = prepared.world->Objects();
     return MakePrefabLayeredArchetype(prepared.prefabs->GetAllocator(), registry.Types(),
-                                      registry.Names(), base, set, layers, failure);
+                                      registry.Names(), base, set, layers, nullptr, failure);
 }
 
 // G가 지금 인스턴스 안의 NodeGuid·경로 머리·추가 노드와 겹치는지다.

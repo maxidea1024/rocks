@@ -92,7 +92,10 @@ internal static class MetaProbeIdentity
     private static readonly string[] EditorMetaFields =
         ["probe::Value::value", "probe::Value::items", "probe::Entry::rank", "probe::Value::a", "probe::Value::b", "probe::Pack::rank",
          "probe::Pack::inner", "probe::Pack::on", "probe::Pack::gate", "probe::Value::on", "probe::Value::small", "probe::Value::ratio",
-         "probe::Value::link", "probe::Value::toggle", "probe::Value::gate", "probe::Root::value"];
+         "probe::Value::link", "probe::Value::toggle", "probe::Value::gate", "probe::Root::value",
+         // 하위 클래스 필드 숨김·여러 줄 시험(EditorMetadata 2.12절 — Overrides 원본)이다.
+         "probe::Root::count", "probe::Root::text", "probe::Root::note", "probe::Root::plain", "probe::Root::toggle", "probe::Root::gated",
+         "probe::Value::own"];
 
     public static void Create(string path)
     {

@@ -15,11 +15,14 @@ namespace rocks::detail {
 struct EditorMetaBlockLayout {
     usize metas = 0;
     usize guids = 0;
+    // enum 거름 값(FieldEditorMeta::allowedValues·excludedValues — EditorMetadata 2.11절) 수다.
+    usize values = 0;
     usize ops = 0;
     usize views = 0;
     usize textBytes = 0;
     usize metaOffset = 0;
     usize guidOffset = 0;
+    usize valueOffset = 0;
     usize opOffset = 0;
     usize viewOffset = 0;
     // metas 칸 하나의 크기·정렬이다(필드·타입·enum 블록마다 다르다).
@@ -39,13 +42,20 @@ void CopyFieldEditorMetas(const EditorMetaBlockLayout& layout, uint8* block,
                           Span<const FieldSchema> source, FieldSchema* fields,
                           uint8*& text) noexcept;
 
+// field 블록의 enum 거름(EditorMetadata 2.11절)이 대상 enum schema와 맞는지다: Flags 아닌 enum,
+// 값마다 숨기지 않은 열거자, 실효 후보가 하나 이상. 블록이나 거름이 없으면 참이다. 거짓이면 원인을
+// Object.TypeRegistry Error 로그로 남긴다(등록은 InvalidArgument).
+bool ValidateFieldEnumFilter(const FieldSchema& field, const EnumSchema& schema) noexcept;
+
 // 두 필드 블록이 같은지다(둘 다 null이면 같다 — 상속 필드 대조).
 bool SameFieldEditorMeta(const FieldEditorMeta* left, const FieldEditorMeta* right) noexcept;
 
-// 타입 블록(null이면 없음)을 검사한다. struct 블록은 표시 문자열만 갖고(범주 목록·플래그 없음),
-// NotPlaceable은 WorldOnly 클래스만이다(typeFlags — TypeFlags 비트, EditorMetadata 2.9절). 거부는
-// 원인을 Object.TypeRegistry Error 로그로 남긴다. 선언 순서 목록(fieldOrder)의 ID는 모두 fields(그
-// 타입의 필드 표)에 있고 겹치지 않아야 한다.
+// 타입 블록(null이면 없음)을 검사한다. struct 블록은 표시 문자열만 갖고(범주 목록·플래그·필드
+// 숨김·여러 줄 없음), NotPlaceable은 WorldOnly 클래스만이다(typeFlags — TypeFlags 비트,
+// EditorMetadata 2.9절). 거부는 원인을 Object.TypeRegistry Error 로그로 남긴다. 선언 순서
+// 목록(fieldOrder)의 ID는 모두 fields(그 타입의 필드 표)에 있고 겹치지 않아야 한다. 필드 숨김·여러
+// 줄 목록(2.12절)의 ID는 fields의 노출된 필드이고 겹치지 않으며 MaxTypeFieldOverrides 이하이고,
+// 여러 줄 대상은 문자열·Text(와 그 컨테이너)다.
 Result<EditorMetaBlockLayout> ValidateTypeEditorMeta(const TypeEditorMeta* meta,
                                                      Span<const char> typeName, uint32 typeFlags,
                                                      bool isStruct,

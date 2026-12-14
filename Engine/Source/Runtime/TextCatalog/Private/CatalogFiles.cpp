@@ -140,9 +140,10 @@ StringView CatalogFileStem(StringView path) noexcept {
 // 원문 언어 폴더와 언어 폴더의 파일을 읽어 catalog를 만든다. 문구 allocator를 쓴다.
 class CatalogFileReader {
 public:
-    CatalogFileReader(platform::FileSystem& files, TextCatalogReadResult& result) noexcept
-        : allocator_(TextAllocator()), files_(files), result_(result), pool_(allocator_),
-          paths_(allocator_), sources_(allocator_), arguments_(allocator_),
+    CatalogFileReader(platform::FileSystem& files, TextCatalogReadResult& result,
+                      TextCatalogFileMemory* memory) noexcept
+        : allocator_(TextAllocator()), files_(files), result_(result), memory_(memory),
+          pool_(allocator_), paths_(allocator_), sources_(allocator_), arguments_(allocator_),
           sourceOrder_(allocator_), languages_(allocator_), rejectedSources_(allocator_),
           bytes_(allocator_), document_(allocator_), declarations_(allocator_) {
     }
@@ -357,27 +358,88 @@ private:
         }
 
         bool existed = false;
+        bool tooLarge = false;
         if (auto read = ReadWholeFile(files_, paths_[file].View(), MaxTextCatalogFileBytes, bytes_,
                                       existed);
             !read) {
-            if (read.Error() == ErrorCode::CapacityExceeded) {
-                return Diagnose(TextCatalogSeverity::Error, file, CatalogWholeFile,
-                                "the file is larger than {} bytes", MaxTextCatalogFileBytes);
+            if (read.Error() != ErrorCode::CapacityExceeded) {
+                return read;
             }
 
-            return read;
+            tooLarge = true;
         }
 
-        if (!existed) {
+        if (!tooLarge && !existed) {
             return Diagnose(TextCatalogSeverity::Warning, file, CatalogWholeFile,
                             "the file disappeared while the folder was read");
         }
 
+        // 파일 거부(크기·문법·머리)면 그 진단에 표시를 남기고 기억한 이전 내용으로 읽는다.
+        const usize firstDiagnostic = result_.diagnostics.Size();
+        JsonValue texts;
+        if (tooLarge) {
+            if (auto reported =
+                    Diagnose(TextCatalogSeverity::Error, file, CatalogWholeFile,
+                             "the file is larger than {} bytes", MaxTextCatalogFileBytes);
+                !reported) {
+                return reported;
+            }
+        } else if (auto parsed = ParseFile(file, Span<const uint8>(bytes_.Data(), bytes_.Size()),
+                                           culture, texts);
+                   !parsed) {
+            return parsed;
+        }
+
+        if (texts.IsValid()) {
+            if (memory_ != nullptr) {
+                if (auto remembered = memory_->Remember(
+                        paths_[file].View(), Span<const uint8>(bytes_.Data(), bytes_.Size()));
+                    !remembered) {
+                    return remembered;
+                }
+            }
+
+            return ReadEntries(file, texts, sourceFolder);
+        }
+
+        for (usize index = firstDiagnostic; index < result_.diagnostics.Size(); ++index) {
+            if (result_.diagnostics[index].severity == TextCatalogSeverity::Error) {
+                result_.diagnostics[index].fileRejected = true;
+            }
+        }
+
+        const Array<uint8>* previous =
+            memory_ != nullptr ? memory_->Find(paths_[file].View()) : nullptr;
+        if (previous == nullptr) {
+            return Result<void>::Success();
+        }
+
+        if (auto reported = Diagnose(TextCatalogSeverity::Warning, file, CatalogWholeFile,
+                                     "the previous content of the file is used until it is fixed");
+            !reported) {
+            return reported;
+        }
+
+        // 기억한 내용은 같은 경로·같은 폴더 언어로 머리를 통과했던 것이다.
+        if (auto parsed = ParseFile(file, Span<const uint8>(previous->Data(), previous->Size()),
+                                    culture, texts);
+            !parsed || !texts.IsValid()) {
+            return parsed;
+        }
+
+        return ReadEntries(file, texts, sourceFolder);
+    }
+
+    // bytes를 JSON5로 읽고 파일 머리를 검사한다. 통과하면 texts가 항목 객체이고, 거부하면(진단을
+    // 냈다) texts는 무효다.
+    Result<void> ParseFile(usize file, Span<const uint8> bytes, StringView culture,
+                           JsonValue& texts) noexcept {
+        texts = JsonValue();
         JsonReadOptions options;
         options.syntax = JsonSyntax::Json5;
         options.maxInputBytes = MaxTextCatalogFileBytes;
         const JsonError parsed = document_.Parse(
-            StringView(reinterpret_cast<const char*>(bytes_.Data()), bytes_.Size()), options);
+            StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size()), options);
         if (!parsed.Succeeded()) {
             if (parsed.code == JsonErrorCode::OutOfMemory) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -387,11 +449,11 @@ private:
                             StringView(JsonErrorMessage(parsed.code, JsonSyntax::Json5)));
         }
 
-        JsonValue texts;
-        if (auto header = ReadHeader(file, culture, texts); !header || !texts.IsValid()) {
-            return header;
-        }
+        return ReadHeader(file, culture, texts);
+    }
 
+    // 머리를 통과한 파일의 항목을 읽는다.
+    Result<void> ReadEntries(usize file, const JsonValue& texts, bool sourceFolder) noexcept {
         for (usize index = 0; index < texts.Size(); ++index) {
             auto entry = sourceFolder
                              ? ReadSourceEntry(file, texts.KeyAt(index), texts.ValueAt(index))
@@ -989,6 +1051,8 @@ private:
     Allocator& allocator_;
     platform::FileSystem& files_;
     TextCatalogReadResult& result_;
+    // 파일마다 마지막으로 받은 내용이다(없을 수 있다 — 도구·쿠킹).
+    TextCatalogFileMemory* memory_;
     // 키·원문·번역 byte다(record가 offset으로 가리킨다 — 늘 때 주소가 바뀌므로).
     Array<char> pool_;
     Array<String> paths_;
@@ -1010,6 +1074,62 @@ private:
 
 } // namespace
 
+TextCatalogFileMemory::TextCatalogFileMemory() noexcept
+    : paths_(TextAllocator()), contents_(TextAllocator()) {
+}
+
+TextCatalogFileMemory::~TextCatalogFileMemory() noexcept = default;
+
+bool TextCatalogFileMemory::Contains(StringView path) const noexcept {
+    return Find(path) != nullptr;
+}
+
+const Array<uint8>* TextCatalogFileMemory::Find(StringView path) const noexcept {
+    for (usize index = 0; index < paths_.Size(); ++index) {
+        if (paths_[index].View() == path) {
+            return contents_[index].Get();
+        }
+    }
+
+    return nullptr;
+}
+
+Result<void> TextCatalogFileMemory::Remember(StringView path, Span<const uint8> bytes) noexcept {
+    auto content = UniquePtr<Array<uint8>>::TryMake(TextAllocator(), TextAllocator());
+    if (!content) {
+        return Result<void>::Failure(content.Error());
+    }
+
+    if (auto copied = content.Value()->TryAppend(bytes); !copied) {
+        return copied;
+    }
+
+    for (usize index = 0; index < paths_.Size(); ++index) {
+        if (paths_[index].View() == path) {
+            contents_[index] = Move(content.Value());
+            return Result<void>::Success();
+        }
+    }
+
+    String copy(TextAllocator());
+    if (auto assigned = copy.TryAssign(path); !assigned) {
+        return assigned;
+    }
+
+    // 두 배열을 먼저 늘려 둘 중 하나만 들어가는 일이 없게 한다.
+    if (auto reserved = paths_.TryReserve(paths_.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = contents_.TryReserve(contents_.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    (void)paths_.TryPushBack(Move(copy));
+    (void)contents_.TryPushBack(Move(content.Value()));
+    return Result<void>::Success();
+}
+
 TextAcceptance TextAcceptanceHash(StringView text) noexcept {
     const ContentHash hash = Blake3Hasher::Hash(
         Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount()));
@@ -1026,7 +1146,8 @@ TextAcceptance TextAcceptanceHash(StringView text) noexcept {
 Result<TextCatalogReadResult> ReadCultureCatalog(platform::FileSystem& files,
                                                  Span<const StringView> roots,
                                                  const CultureTag& culture,
-                                                 TextCatalogReadMode mode) noexcept {
+                                                 TextCatalogReadMode mode,
+                                                 TextCatalogFileMemory* memory) noexcept {
     if (culture.IsEmpty() || culture.View() == SourceCultureFolder) {
         return Result<TextCatalogReadResult>::Failure(ErrorCode::InvalidArgument);
     }
@@ -1039,7 +1160,7 @@ Result<TextCatalogReadResult> ReadCultureCatalog(platform::FileSystem& files,
 
     TextCatalogReadResult result;
     {
-        CatalogFileReader reader(files, result);
+        CatalogFileReader reader(files, result, memory);
         for (const StringView root : roots) {
             if (auto read = reader.ReadFolder(root, SourceCultureFolder, true); !read) {
                 return Result<TextCatalogReadResult>::Failure(read.Error());

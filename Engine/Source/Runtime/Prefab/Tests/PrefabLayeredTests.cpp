@@ -80,7 +80,7 @@ Result<SharedPtr<const PrefabArchetype>> Layer(ExpandScene& scene,
                                                Span<const SharedPtr<const PrefabArchetype>> nested,
                                                AssetDiagnostic* failure = nullptr) noexcept {
     return MakePrefabLayeredArchetype(scene.allocator, scene.types, &scene.names, base, set, nested,
-                                      failure);
+                                      nullptr, failure);
 }
 
 // 추적(또는 아닌) spawn이다(instance가 0이면 새로 발급).
@@ -288,7 +288,7 @@ TEST(PrefabLayered_ArchetypeShape) {
                        NamePool* names) noexcept {
         AssetDiagnostic diagnostic;
         auto result = MakePrefabLayeredArchetype(scene.allocator, scene.types, names, from, set,
-                                                 layers, &diagnostic);
+                                                 layers, nullptr, &diagnostic);
         return !result && result.Error() == ErrorCode::InvalidArgument &&
                diagnostic.error == ErrorCode::InvalidArgument &&
                diagnostic.asset == (from ? from->Asset() : AssetId{});
@@ -323,7 +323,7 @@ TEST(PrefabLayered_ArchetypeShape) {
         CHECK(refused(base, self.set, layers, &scene.names));
     }
 
-    // Cooked 원형은 층이 될 수 없다.
+    // 기준(Editor)과 구성이 다른 층(Cooked)은 받지 않는다(16.37.3절 B9 2).
     {
         ExpandScene cooked(32);
         REQUIRE(cooked.Ready(ClassDefaultsConfiguration::Cooked));

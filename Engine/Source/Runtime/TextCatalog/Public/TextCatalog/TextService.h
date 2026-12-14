@@ -10,9 +10,14 @@
 #include <Core/Text/StringView.h>
 #include <Localization/CultureTag.h>
 #include <Localization/TextContext.h>
+#include <Platform/DirectoryWatch.h>
 #include <Platform/File.h>
 #include <Platform/Sync.h>
 #include <TextCatalog/CatalogFiles.h>
+
+namespace rocks::config {
+class ConfigContext;
+} // namespace rocks::config
 
 // 실행 중 언어 서비스다(Docs/Design/Localization 8.3절, LZ3d1). 언어 사슬의 catalog를 읽어 해석
 // 문맥으로 게시하고, 바뀌면 알린다. UI는 이것을 TextContextProvider로만 본다.
@@ -47,9 +52,14 @@ struct TextServiceDesc {
 // 언어 하나의 해석 문맥을 게시하는 서비스다. 원문 언어(en, TextContextSnapshot::Source)로 시작하고
 // SetCulture로 언어를 바꾼다. 데이터는 문구 allocator(TextAllocator)에 둔다.
 //
-// 스레드: Create·SetCulture·Culture·OnTextRevisionChanged 등록과 알림은 게임 스레드다. Acquire는
+// 스레드: Create·SetCulture·Culture·OnTextRevisionChanged 등록과 알림, 감시(StartWatching·
+// NoteFileChange·ReloadChangedFiles — platform::DirectoryWatcher는 열고 Poll하고 닫는 스레드가
+// 같아야 한다)와 파괴는 게임 스레드(ReloadAtConfigSync면 설정 문맥의 소유 스레드)다. Acquire는
 // 어느 스레드에서 불러도 된다(게시 중이면 이전 문맥이나 새 문맥 하나를 받는다). 이미 받은 문맥은
 // 서비스가 사라져도 유효하다.
+//
+// 재진입: OnTextRevisionChanged·OnFileRejected 리스너 안에서 SetCulture·ReloadChangedFiles를
+// 부르거나 서비스를 파괴하지 않는다(바깥 게시가 안쪽 결과를 덮는다).
 //
 // 사용 예:
 //   const StringView roots[] = {"Engine/Content/Localization", "Game/Content/Localization"};
@@ -110,7 +120,46 @@ public:
     // 스레드에서 하고, 등록한 쪽은 서비스보다 먼저 Remove한다(delegate는 서비스가 소유한다).
     MulticastDelegate<void(uint64)>& OnTextRevisionChanged() noexcept override;
 
+    // 루트마다 번역 파일 감시(platform::DirectoryWatcher, 하위 폴더 포함)를 연다(Docs/Design/
+    // Localization 7.8·8.3절 "파일 감시와 재게시", 개발 빌드). 이벤트는 ReloadChangedFiles가
+    // 모은다. 루트 폴더가 없으면 Info, 그 밖의 열기 오류는 Warning을 남기고 그 루트를 빼고
+    // 성공한다(감시는 개발 편의라 시작을 막지 않는다). 오류: 출시 빌드 Unsupported(기록하지
+    // 않는다), 이미 감시 중 AlreadyExists, 할당 실패.
+    Result<void> StartWatching() noexcept;
+
+    // 파일 변경 하나(경로는 루트 기준)를 본다. 지금 언어 사슬(BuildCultureChain)의 언어 부분 태그
+    // 폴더(ko-KR이면 ko·ko-KR·ko-KP, nb면 nb·no — 부모가 다른 언어인 CLDR parentLocales)나 원문
+    // 언어 폴더(en…) 바로 아래 .json5 파일, 루트 바로 아래 그 언어 폴더 자체,
+    // Overflow·RootRemoved면 재게시 대기를 표시한다(Renamed는 두 경로 모두 본다). 폴더 이름은 ASCII
+    // 대소문자를 가리지 않는다. 시험은 이것으로 이벤트를 직접 넣는다.
+    void NoteFileChange(const platform::DirectoryChange& change) noexcept;
+
+    // 열린 감시를 모두 Poll해 NoteFileChange로 넘기고, 재게시 대기가 있으면 지우고 지금 언어를
+    // SetCulture처럼 다시 읽어 새 revision으로 게시한다(재게시했으면 참). Poll 오류는
+    // Warning(감시는 계속), 루트가 지워지면 그 감시를 닫고 Warning이다. 오류: 다시 읽기의
+    // SetCulture 오류(지금 문맥은 그대로, Error 로그 — 다음 관련 변경 때 다시 읽는다).
+    Result<bool> ReloadChangedFiles() noexcept;
+
+    // 설정 문맥의 sync 지점(엔진 프레임 sync — ConfigContext::AddSyncHook)마다
+    // ReloadChangedFiles를 부른다. config는 서비스보다 오래 살아야 하고, 서비스 파괴 때 hook을
+    // 뺀다(설정 문맥의 소유 스레드에서, sync hook·리스너 밖에서 파괴한다 — hook을 뺄 수 없으면
+    // Fatal). 오류: 이미 걸었으면 AlreadyExists, AddSyncHook의 오류(다른 스레드 WrongThread 등).
+    Result<void> ReloadAtConfigSync(config::ConfigContext& config) noexcept;
+
+    // 게시한 읽기의 파일 거부 진단(TextCatalogDiagnostic::fileRejected — 크기·문법·파일 머리)마다
+    // 게시 뒤 게임 스레드에서 부른다(SetCulture·재게시 모두, 같은 진단은 사슬 단계가 여럿이어도
+    // 한 번). 화면 알림 원천이다. 진단은 호출 동안만 유효하다. 등록한 쪽은 서비스보다 먼저
+    // Remove한다. 등록 전의 거부(처음 언어 고르기)는 FileRejections로 본다.
+    MulticastDelegate<void(const TextCatalogDiagnostic&)>& OnFileRejected() noexcept;
+
+    // 지금 게시한 문맥을 만든 읽기의 파일 거부 진단이다(없으면 빈 목록). 다음 게시까지 유효하다.
+    // 게임 스레드에서 부른다. 시작 뒤 리스너를 단 호스트가 이미 난 거부를 알리는 데 쓴다.
+    Span<const TextCatalogDiagnostic> FileRejections() const noexcept;
+
 private:
+    static void OnConfigSync(void* context, config::ConfigContext& config) noexcept;
+    // path(루트 기준)가 지금 언어나 원문 언어의 번역 파일·언어 폴더인지다.
+    bool IsWatchedPath(StringView path) const noexcept;
     Result<void> FindCultureFolders(Array<CultureTag>& folders) const noexcept;
     Result<void> FindRootFolders(StringView root, Array<CultureTag>& folders) const noexcept;
     SharedPtr<textcatalog::TranslationMissLog>
@@ -128,6 +177,20 @@ private:
     Array<SharedPtr<textcatalog::TranslationMissLog>> missLogs_;
     // 지금 게시한 언어의 진단이다(원문 언어면 비어 있다).
     SharedPtr<textcatalog::TranslationMissLog> activeMissLog_;
+    // 지금 언어 사슬의 언어 부분 태그(겹치지 않게)다(처음은 비어 있다 — 원문 언어 폴더는 늘
+    // 본다). 감시 이벤트의 관련 판정에 쓴다.
+    Array<String> languages_;
+    // 지금 게시한 읽기의 파일 거부 진단이다.
+    Array<TextCatalogDiagnostic> rejections_;
+    // 파일마다 마지막으로 받은 내용이다(파일 거부 때 이전 내용을 읽는다).
+    TextCatalogFileMemory memory_;
+    MulticastDelegate<void(const TextCatalogDiagnostic&)> rejected_;
+    // roots_와 같은 순서의 감시다(열지 못했거나 루트가 지워졌으면 비어 있다).
+    Array<UniquePtr<platform::DirectoryWatcher>> watchers_;
+    bool watching_ = false;
+    bool reloadPending_ = false;
+    // ReloadAtConfigSync로 hook을 건 설정 문맥이다.
+    config::ConfigContext* syncConfig_ = nullptr;
 };
 
 } // namespace rocks
