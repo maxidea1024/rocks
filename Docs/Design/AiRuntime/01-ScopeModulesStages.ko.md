@@ -189,6 +189,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 - 개정 37(2026-12-15): Navigation 개정 80에 맞춰 10.4절 수명 — 성공한 등록만 해제.
 - 개정 38(2026-12-15): AI6a 구현 반영 — 10.4절 부모 `NavLinkSourceComponent`, area 기본값은 빈 이름(쓸 때 Default·Null), `supportedAgents`는 bit 마스크, 수명은 등록 hook.
 - 개정 39(2026-12-15): AI6a 리뷰 반영 — 저장 id 결정적(객체 이름 hash), 알림 대상 차이 7, crowd hook bool·레벨 인스턴스 한계 차이 8, RequestMove 재진입 확인.
+- 개정 40(2026-12-15): AI6b 구현 반영(10.13절) — 관리자는 World 모듈 catalog Subsystem, CVar 영역 `ai`·World 범위, 넣은 차례 배열, 정리는 Subsystem Tick, `NavAvoidanceMask` Flags enum, 회피 속성은 CharacterMovementSettings.
 - 개정 29(2026-12-14): AI5c 구현 — 구현에서 정한 세부를 9.19절에 반영(파일, Sight 0 등록, `IAiSightTarget` World 인자, 보임 판정 Owner 사슬, 파괴 요청 대상, 점수 나이, 시험), UE와 다른 점 14. AI5 끝.
 - 개정 28(2026-12-14): AI5b 구현 — 구현에서 정한 세부를 9.18절에 반영(파일, AI5b 감각 번호, 감각 이름 상수·이름 pool, 표와 handle 해시, 뒤늦은 설정 등록, Pawn instigator, 로그, 시험), UE와 다른 점 13.
 - 개정 27(2026-12-14): AI5a 구현 — 구현에서 정한 세부를 9.17절에 반영(파일, `TeamAttitudeTowards(World&, ObjectHandle)`, 시야 공통부, World 관찰자 표지·자리 확인 함수, 설정 검사, 시험).

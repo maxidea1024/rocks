@@ -10,10 +10,13 @@
 #include <Meta/Annotations.h>
 #include <Core/Delegate.h>
 #include <Object/Event.h>
+#include <World/Navigation/IRvoAvoidance.h>
+#include <World/Navigation/NavAvoidanceMask.h>
 #include <World/Physics/HitResult.h>
 
 namespace rocks {
 
+class AvoidanceManager;
 class Character;
 
 // 캐릭터 이동 모드다(UE EMovementMode — Docs/Design/EngineRuntime 35.4절).
@@ -309,6 +312,28 @@ struct CharacterMovementSettings {
     ROCKS_PROPERTY(Edit, Category = "Character Movement: Physics Interaction", Min = 0,
                    EnableIf = "enablePhysicsInteraction")
     double repulsionForce = 2.5;
+
+    // --- RVO 회피(Docs/Design/AiRuntime 10.9절 — UE 기본값) ---
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Avoidance",
+                   Help = "Steer around other avoiding characters (reciprocal velocity obstacles).")
+    bool useRvoAvoidance = false;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Character Movement: Avoidance",
+                   EnableIf = "useRvoAvoidance",
+                   Help = "Call PostProcessAvoidanceVelocity on every avoidance velocity.")
+    bool useRvoPostProcess = false;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Avoidance", Min = 0, Units = "Centimeters",
+                   EnableIf = "useRvoAvoidance")
+    float avoidanceConsiderationRadius = 500.0f;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Avoidance", Min = 0, Max = 1,
+                   EnableIf = "useRvoAvoidance",
+                   Help = "0 avoids fully; 1 never avoids and others steer around it.")
+    float avoidanceWeight = 0.5f;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Avoidance", EnableIf = "useRvoAvoidance")
+    NavAvoidanceMask avoidanceGroup = NavAvoidanceMask::Group0;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Avoidance", EnableIf = "useRvoAvoidance")
+    NavAvoidanceMask groupsToAvoid = NavAvoidanceAllGroups;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Avoidance", EnableIf = "useRvoAvoidance")
+    NavAvoidanceMask groupsToIgnore = NavAvoidanceMask::None;
 };
 
 // Character를 걷고·뛰고·떨어지고·날게 하는 이동이다(UE UCharacterMovementComponent —
@@ -326,7 +351,8 @@ struct CharacterMovementSettings {
 //
 // 스레드: World의 게임 스레드 전용이다.
 ROCKS_CLASS()
-class ROCKS_GAMEPLAY_API CharacterMovementComponent : public PawnMovementComponent {
+class ROCKS_GAMEPLAY_API CharacterMovementComponent : public PawnMovementComponent,
+                                                      public IRvoAvoidance {
     ROCKS_GENERATED_BODY()
 
 public:
@@ -382,6 +408,74 @@ public:
     // 범위를 검사해 통째로 바꾼다(UE ClampMin·Max — 음수가 아니어야 하는 값, walkableFloorZ [0, 1],
     // 시뮬레이션 단계·반복 범위). 오류: 범위 밖·비유한(InvalidArgument — 바뀌지 않는다).
     Result<void> SetSettings(const CharacterMovementSettings& settings) noexcept;
+
+    // --- RVO 회피(Docs/Design/AiRuntime 10.9절) ---
+
+    // 회피를 켜고 끈다(UE SetAvoidanceEnabled): 바뀌면 id를 0으로 두고, 켜면 World 회피 관리자에
+    // 등록하고, 끄면 관리자가 자동 정리가 아닐 때만 옛 자료를 지운다(자동 정리면 수명 동안 남는다 —
+    // UE 그대로).
+    void SetAvoidanceEnabled(bool enabled) noexcept;
+    // 그룹 bit를 바꾼다(UE SetAvoidanceGroupMask·SetGroupsToAvoidMask·SetGroupsToIgnoreMask).
+    void SetAvoidanceGroupMask(NavAvoidanceMask mask) noexcept {
+        settings_.avoidanceGroup = mask;
+    }
+
+    void SetGroupsToAvoidMask(NavAvoidanceMask mask) noexcept {
+        settings_.groupsToAvoid = mask;
+    }
+
+    void SetGroupsToIgnoreMask(NavAvoidanceMask mask) noexcept {
+        settings_.groupsToIgnore = mask;
+    }
+
+    // 회피로 고정한 속도·남은 고정 시간(초)이다(UE AvoidanceLockVelocity·AvoidanceLockTimer).
+    const Vec3d& AvoidanceLockVelocity() const noexcept {
+        return avoidanceLockVelocity_;
+    }
+
+    float AvoidanceLockTimer() const noexcept {
+        return avoidanceLockTimer_;
+    }
+
+    // IRvoAvoidance(UE IRVOAvoidanceInterface — 원점은 발, 반경·높이는 capsule, 속도는 Velocity).
+    void SetRvoAvoidanceUid(int32 uid) noexcept override {
+        avoidanceUid_ = uid;
+    }
+
+    void SetRvoAvoidanceWeight(float weight) noexcept override {
+        settings_.avoidanceWeight = weight;
+    }
+
+    int32 RvoAvoidanceUid() const noexcept override {
+        return avoidanceUid_;
+    }
+
+    float RvoAvoidanceWeight() const noexcept override {
+        return settings_.avoidanceWeight;
+    }
+
+    Vec3d RvoAvoidanceOrigin() const noexcept override;
+    float RvoAvoidanceRadius() const noexcept override;
+    float RvoAvoidanceHeight() const noexcept override;
+    float RvoAvoidanceConsiderationRadius() const noexcept override {
+        return settings_.avoidanceConsiderationRadius;
+    }
+
+    Vec3d VelocityForRvoConsideration() const noexcept override {
+        return velocity_;
+    }
+
+    uint32 AvoidanceGroupMask() const noexcept override {
+        return NavAvoidanceBits(settings_.avoidanceGroup);
+    }
+
+    uint32 GroupsToAvoidMask() const noexcept override {
+        return NavAvoidanceBits(settings_.groupsToAvoid);
+    }
+
+    uint32 GroupsToIgnoreMask() const noexcept override {
+        return NavAvoidanceBits(settings_.groupsToIgnore);
+    }
 
     // 자주 바꾸는 값의 단축 setter다(오류는 SetSettings와 같다).
     Result<void> SetMaxWalkSpeed(double speed) noexcept;
@@ -777,6 +871,23 @@ protected:
     void NotifyJumpApex() noexcept;
 
     // --- 도우미 ---
+    // 회피 속도로 velocity를 바꾼다(UE CalcAvoidanceVelocity — CalcVelocity 끝, 켜져 있을 때).
+    // weight ≥ 1·관리자 없음·Character 아님이면 무동작, 속도가 있고 땅 위이며 capsule이 있을 때만.
+    // 잠금 중이면 잠금 속도, 아니면 관리자 회피 속도(시간 인자 deltaTimeToPredict)이고 바뀌었으면
+    // lockTimeAfterAvoid, 아니면 lockTimeAfterClean 동안 잠근다. 그 뒤 자료를 갱신한다.
+    void CalcAvoidanceVelocity(double deltaSeconds) noexcept;
+    // 회피 속도를 고친다(UE PostProcessAvoidanceVelocity — useRvoPostProcess일 때, 기본 무동작).
+    virtual void PostProcessAvoidanceVelocity(Vec3d& velocity) noexcept {
+        (void)velocity;
+    }
+
+    // 이번 frame에 회피 자료를 갱신하지 않았으면 갱신하고 clean 잠금을 건다(UE
+    // UpdateDefaultAvoidance — Tick 끝, 이동 뒤).
+    void UpdateDefaultAvoidance() noexcept;
+    // 지금 속도를 duration(초) 동안 잠그고 관리자에 max weight로 알린다(UE
+    // SetAvoidanceVelocityLock).
+    void SetAvoidanceVelocityLock(AvoidanceManager& avoidance, double duration) noexcept;
+
     // 소유 Character capsule의 크기(cm — scale 적용)다. 없으면 거짓.
     bool CapsuleSize(double& radius, double& halfHeight) const noexcept;
     // capsule 질의 형상과 질의 조건(대상 채널·응답, 소유 Actor 무시)이다.
@@ -846,6 +957,12 @@ private:
     ROCKS_NATIVE() Array<ObjectHandle> capsuleQueryIgnoreActors_;
     // SetBase가 건 Framework Tick 간선의 선행 목록이다(떼기용).
     ROCKS_NATIVE() Array<ObjectHandle> baseTickPrerequisites_;
+    // RVO 회피 상태다(UE
+    // AvoidanceUID·AvoidanceLockVelocity·AvoidanceLockTimer·bWasAvoidanceUpdated).
+    ROCKS_NATIVE() int32 avoidanceUid_ = 0;
+    ROCKS_NATIVE() Vec3d avoidanceLockVelocity_;
+    ROCKS_NATIVE() float avoidanceLockTimer_ = 0.0f;
+    ROCKS_NATIVE() bool wasAvoidanceUpdated_ = false;
 };
 
 } // namespace rocks
