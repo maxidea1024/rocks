@@ -8,7 +8,8 @@
 // 마운트), NeverCook(직접 지정 경고·규칙은 조용히·Hard·bundle 오류·Soft 제외·마운트 전체),
 // 누락·같은 id 의존과 깨진 bundle 태그, 부분 쿠킹(인자 경로·역방향 Build 고정점·기존 매니페스트의
 // 사라진 항목), 에디터 원천 모드(22.4절 3 — 인자 뿌리·Soft·역방향 Build 없음·neverCook 포함·
-// EditorOnly 오류), 요청 거부, 결정적 순서, 할당 실패.
+// EditorOnly 오류), 판정 helper(IsCookPrimaryAsset·IsCookEditorOnlyType — 대상 계산과 같은 판정),
+// 요청 거부, 결정적 순서, 할당 실패.
 using namespace rocks;
 
 namespace cook_targets_tests_file {
@@ -799,6 +800,145 @@ TEST(CookTargets_EditorSourceEditorOnly) {
         {C::NeverCookReferenced, false, 90, 70, 0}, {C::NeverCookReferenced, false, 92, 70, 0},
         {C::MissingDependency, false, 93, 999, 0},  {C::DuplicateAssetId, false, 95, 100, 0}};
     CHECK(SameDiagnostics(out.diagnostics, diagnostics) && out.HasErrors());
+}
+
+namespace {
+
+// out의 대상마다 IsCookPrimaryAsset이 대상 계산의 primary와 같은지 본다(같은 id 파일 둘은 색인
+// 조회가 하나를 고르므로 뺀다). 대상이 아닌 색인 항목은 거짓이어야 한다.
+bool HelperMatchesPrimary(CookScene& scene, const CookTargetSet& out) noexcept {
+    TypeRegistry& types = *scene.Request().types;
+    for (const CookTarget& target : out.targets) {
+        if (target.id == FixedId(DupId)) {
+            continue;
+        }
+
+        auto entry = scene.index.FindById(target.id);
+        auto primary =
+            entry ? IsCookPrimaryAsset(scene.env.allocator, types, scene.settings, *entry.Value())
+                  : Result<bool>::Failure(entry.Error());
+        if (!primary || primary.Value() != target.primary) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+} // namespace
+
+// 판정 helper(22.4절 5 "AS5d 세부"): IsCookPrimaryAsset은 대상 계산의 PrimaryAsset 표시와 같다(규칙
+// 디렉터리·타입·파생·구성 요소 경계, 폐포로 들어온 규칙 에셋, 규칙 밖 뿌리). 규칙 타입이 등록되지
+// 않았거나 디렉터리 형식이 틀리면 InvalidArgument다. IsCookEditorOnlyType은 EditorOnly 클래스만
+// 참이고, 타입 0·이 프로세스에 없는 타입은 거짓, 닫힌 TypeRegistry는 ShuttingDown이다.
+TEST(CookTargets_JudgementHelpers) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CookScene scene(env);
+    IdTexts ids(env.allocator, FullTextIds);
+    REQUIRE(ids.ready);
+    REQUIRE(BuildFullScene(scene, ids));
+    REQUIRE(SetFullSettings(scene.settings));
+    CookTargetSet out(env.allocator);
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(), out));
+    CHECK(HelperMatchesPrimary(scene, out));
+    TypeRegistry& types = *scene.Request().types;
+    // 규칙 디렉터리 밖(Unused/Z)은 대상이 아니고 PrimaryAsset도 아니다.
+    auto unused = scene.index.FindById(FixedId(ZId));
+    REQUIRE(unused);
+    auto notPrimary = IsCookPrimaryAsset(env.allocator, types, scene.settings, *unused.Value());
+    REQUIRE(notPrimary);
+    CHECK(!notPrimary.Value());
+
+    // 파생 타입 규칙과 폐포로 들어온 규칙 에셋, 규칙 밖 뿌리.
+    scene.ResetSettings();
+    const StringView props[] = {"/Game/Props/"};
+    REQUIRE(AddRule(scene.settings, "BaseGameAsset", props));
+    REQUIRE(Push(scene.settings.alwaysCook, "/Game/Maps/Level"));
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(), out));
+    CHECK(TargetOf(out, A2Id) != nullptr && TargetOf(out, A2Id)->primary);
+    CHECK(HelperMatchesPrimary(scene, out));
+
+    // 구성 요소 경계(/Game/U는 /Game/UI 아래가 아니다).
+    scene.ResetSettings();
+    const StringView partial[] = {"/Game/U/", "/Game/UI/"};
+    REQUIRE(AddRule(scene.settings, "TestAsset", partial));
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(), out));
+    CHECK(HelperMatchesPrimary(scene, out));
+
+    // 등록되지 않은 규칙 타입·형식이 틀린 디렉터리.
+    auto level = scene.index.FindById(FixedId(LevelId));
+    REQUIRE(level);
+    scene.ResetSettings();
+    const StringView maps[] = {"/Game/Maps/"};
+    REQUIRE(AddRule(scene.settings, "NoSuchAssetType", maps));
+    auto unknown = IsCookPrimaryAsset(env.allocator, types, scene.settings, *level.Value());
+    REQUIRE(!unknown);
+    CHECK(unknown.Error() == ErrorCode::InvalidArgument);
+    scene.ResetSettings();
+    const StringView malformed[] = {"Game/Maps"};
+    REQUIRE(AddRule(scene.settings, "TestAsset", malformed));
+    auto bad = IsCookPrimaryAsset(env.allocator, types, scene.settings, *level.Value());
+    REQUIRE(!bad);
+    CHECK(bad.Error() == ErrorCode::InvalidArgument);
+    // 앞 규칙이 맞아도 뒤 규칙의 설정 위반은 오류다(대상 계산과 같은 오류).
+    scene.ResetSettings();
+    REQUIRE(AddRule(scene.settings, "TestAsset", maps));
+    auto matched = IsCookPrimaryAsset(env.allocator, types, scene.settings, *level.Value());
+    REQUIRE(matched);
+    CHECK(matched.Value());
+    REQUIRE(AddRule(scene.settings, "NoSuchAssetType", maps));
+    auto later = IsCookPrimaryAsset(env.allocator, types, scene.settings, *level.Value());
+    REQUIRE(!later);
+    CHECK(later.Error() == ErrorCode::InvalidArgument);
+    CHECK(ComputeCookTargets(env.allocator, scene.Request(), out).Error() ==
+          ErrorCode::InvalidArgument);
+    scene.ResetSettings();
+    REQUIRE(AddRule(scene.settings, "TestAsset", maps));
+    REQUIRE(AddRule(scene.settings, "TestAsset", malformed));
+    auto laterDirectory = IsCookPrimaryAsset(env.allocator, types, scene.settings, *level.Value());
+    REQUIRE(!laterDirectory);
+    CHECK(laterDirectory.Error() == ErrorCode::InvalidArgument);
+    // 앞 규칙이 맞고 뒤 규칙도 유효하면 PrimaryAsset이다.
+    scene.ResetSettings();
+    REQUIRE(AddRule(scene.settings, "TestAsset", maps));
+    REQUIRE(AddRule(scene.settings, "TestAsset", props));
+    auto both = IsCookPrimaryAsset(env.allocator, types, scene.settings, *level.Value());
+    REQUIRE(both);
+    CHECK(both.Value());
+
+    // IsCookEditorOnlyType.
+    CookScene tools(env);
+    const Node toolNodes[] = {{"Editor/E.rasset", 70, NodeType::EditorTool}, {"Refs/H.rasset", 90}};
+    REQUIRE(tools.Build(toolNodes));
+    auto editorEntry = tools.index.FindById(FixedId(70));
+    auto runtimeEntry = tools.index.FindById(FixedId(90));
+    REQUIRE(editorEntry && runtimeEntry);
+    TypeRegistry& toolTypes = *tools.Request().types;
+    auto editorOnly = IsCookEditorOnlyType(toolTypes, editorEntry.Value()->type);
+    auto runtime = IsCookEditorOnlyType(toolTypes, runtimeEntry.Value()->type);
+    auto none = IsCookEditorOnlyType(toolTypes, TypeId{});
+    REQUIRE(editorOnly && runtime && none);
+    CHECK(editorOnly.Value() && !runtime.Value() && !none.Value());
+    SystemAllocator allocator;
+    TypeRegistry runtimeOnly(allocator);
+    ModuleRegistration modules(runtimeOnly, allocator);
+    REQUIRE(RegisterAssetRuntimeTypes(modules));
+    auto absent = IsCookEditorOnlyType(runtimeOnly, editorEntry.Value()->type);
+    REQUIRE(absent);
+    CHECK(!absent.Value());
+    // 항목 타입이 이 프로세스에 없으면 규칙 타입의 파생이 아니다(PrimaryAsset 아님).
+    scene.ResetSettings();
+    REQUIRE(AddRule(scene.settings, "Asset", maps));
+    auto unregistered =
+        IsCookPrimaryAsset(env.allocator, runtimeOnly, scene.settings, *level.Value());
+    REQUIRE(unregistered);
+    CHECK(!unregistered.Value());
+    REQUIRE(modules.Unregister());
+    REQUIRE(runtimeOnly.Shutdown());
+    auto closed = IsCookEditorOnlyType(runtimeOnly, editorEntry.Value()->type);
+    REQUIRE(!closed);
+    CHECK(closed.Error() == ErrorCode::ShuttingDown);
 }
 
 // 요청 거부: 색인·TypeRegistry·설정이 null이면 InvalidArgument(out은 비운다). 검증되지 않은 설정 —
