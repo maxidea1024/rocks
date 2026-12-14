@@ -121,8 +121,8 @@ TEST(AssetManagerEntries_AddedEntriesLoad) {
 
     REQUIRE(entries.Add({2, 3}));
     CHECK(entries.rig.manager->Loader().EntryCount() == 3);
-    CHECK(entries.rig.manager->Loader().FindByPath("/Game/P3").Value() == FixedId(3));
-    CHECK(entries.rig.manager->Loader().AssetType(FixedId(2)).Value() == TestAssetType());
+    CHECK(entries.rig.manager->FindByPath("/Game/P3").Value() == FixedId(3));
+    CHECK(entries.rig.manager->AssetType(FixedId(2)).Value() == TestAssetType());
     ReadyRecord ready(env.allocator);
     REQUIRE(entries.Load(2, ready));
     CHECK(entries.rig.IsLoaded(3));
@@ -163,7 +163,7 @@ TEST(AssetManagerEntries_ReplaceAfterDiscard) {
     const AssetId two[] = {FixedId(2)};
     REQUIRE(entries.rig.manager->AddEntries({}, Span<const AssetId>(two)));
     CHECK(entries.rig.manager->RequestAsset(RequestOf(2)).Error() == ErrorCode::NotFound);
-    CHECK(entries.rig.manager->Loader().FindByPath("/Game/P2").Error() == ErrorCode::NotFound);
+    CHECK(entries.rig.manager->FindByPath("/Game/P2").Error() == ErrorCode::NotFound);
     CHECK(entries.rig.manager->Loader().EntryCount() == 2);
 
     // 같은 id를 다시 더하면 빈 칸을 쓰고 두 표 크기는 그대로다(요청·상주가 그 칸으로 된다).
@@ -182,20 +182,23 @@ TEST(AssetManagerEntries_AllocationFailureLeavesTables) {
     REQUIRE(env.Ready());
     test::NFailAllocator failing(env.allocator);
     ManagerEntryRig entries(env);
-    entries.rig.scene.Add(1);
-    entries.rig.scene.Add(2);
-    entries.rig.scene.Add(3);
+    for (uint64 id = 1; id <= 12; ++id) {
+        entries.rig.scene.Add(id);
+    }
+
     entries.rig.scene.Hard(2, 3);
     entries.allocator = &failing;
     REQUIRE(entries.Start({1}));
 
+    // 항목이 여럿이라 AssetManager 표 용량도 새로 잡는다(그 할당도 실패 주입에 든다).
     Array<CookedManifestEntry> add(env.allocator);
-    REQUIRE(ManagerEntryCopies(entries.rig.scene, {2, 3}, add));
+    REQUIRE(ManagerEntryCopies(entries.rig.scene, {2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}, add));
     bool succeeded = false;
     uint32 failures = 0;
     for (uint64 attempt = 1; attempt <= 300 && !succeeded; ++attempt) {
         failing.FailOnAttempt(attempt);
-        auto added = entries.rig.manager->AddEntries(add.View(), {});
+        AssetDiagnostic diagnostic;
+        auto added = entries.rig.manager->AddEntries(add.View(), {}, &diagnostic);
         failing.DisableFailure();
         if (added) {
             succeeded = true;
@@ -204,8 +207,9 @@ TEST(AssetManagerEntries_AllocationFailureLeavesTables) {
 
         ++failures;
         CHECK(added.Error() == ErrorCode::OutOfMemory);
+        CHECK(diagnostic.error == ErrorCode::OutOfMemory);
         CHECK(entries.rig.manager->Loader().EntryCount() == 1);
-        CHECK(entries.rig.manager->Loader().FindByPath("/Game/P2").Error() == ErrorCode::NotFound);
+        CHECK(entries.rig.manager->FindByPath("/Game/P2").Error() == ErrorCode::NotFound);
     }
 
     CHECK(succeeded);
@@ -229,7 +233,10 @@ TEST(AssetManagerEntries_ContextErrors) {
     REQUIRE(ManagerEntryCopies(entries.rig.scene, {2}, two));
     {
         AssetManager unstarted(entries.rig.config);
-        CHECK(unstarted.AddEntries(two.View(), {}).Error() == ErrorCode::InvalidArgument);
+        AssetDiagnostic diagnostic;
+        CHECK(unstarted.AddEntries(two.View(), {}, &diagnostic).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(diagnostic.error == ErrorCode::InvalidArgument);
     }
 
     REQUIRE(entries.rig.Start());

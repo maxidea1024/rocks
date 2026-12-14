@@ -1094,6 +1094,9 @@ Result<void> Application::SetFocus(uint32 userId, const SharedPtr<Element>& requ
         index < focus_.Size() ? focus_[index].target.Lock() : SharedPtr<Element>();
     // 외곽선은 키보드·게임패드 이동으로 옮긴 초점에만 보인다(UE SetUserFocus의 ShowFocus).
     const bool outline = target && ResolveFocusOutline(*target, cause);
+    // 같은 대상이면 알림 없이 원인·외곽선만 새 원인으로 바꾼다. UE SetUserFocus는 같은 위젯이면
+    // 아무것도 바꾸지 않지만(SlateApplication.cpp 3026–3032행), Rocks 외곽선은 마지막 입력을
+    // 따른다(9장 UW4f1 — 47.6절 차이 표).
     if (previous.Get() == target.Get() && (target || index == focus_.Size())) {
         if (target) {
             const bool causeChanged = focus_[index].cause != cause;
@@ -1618,10 +1621,20 @@ Result<bool> Application::RoutePointerWithin(const PointerEvent& routed,
     const bool dragging = IsDragging(event.userId);
     if (event.source == PointerSource::Mouse && !cursorLocked && !dragging) {
         const uint64 previousHoverVersion = hoverVersion_;
-        auto hovered =
-            UpdateHover(event.userId, event.type == PointerEventType::Cancel ? nullptr : hit, root);
-        if (!hovered) {
-            return Result<bool>::Failure(hovered.Error());
+        // capture 중에는 captor 경로(captor와 조상)에 든 요소만 들어옴·나감을 받는다(UE
+        // RoutePointerMoveEvent 5800–5832행). 두 경로 모두 루트에서 이어지므로 겹치는 부분은 맞은
+        // 요소와 captor의 가장 깊은 공통 조상까지다.
+        Element* hovered = hit;
+        if (captured) {
+            while (hovered && !captured->IsWithin(*hovered)) {
+                hovered = hovered->Parent();
+            }
+        }
+
+        auto updated = UpdateHover(
+            event.userId, event.type == PointerEventType::Cancel ? nullptr : hovered, root);
+        if (!updated) {
+            return Result<bool>::Failure(updated.Error());
         }
 
         if (!root_ || (scope ? !IsFocusablePath(scope.Get()) : root != root_)) {

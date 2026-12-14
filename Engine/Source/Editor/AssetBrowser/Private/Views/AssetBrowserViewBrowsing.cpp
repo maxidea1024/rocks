@@ -149,8 +149,7 @@ Result<void> AssetBrowserView::ShowAssets(Span<const AssetId> assets) noexcept {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    ShowInFolder(keys.View());
-    return Result<void>::Success();
+    return ShowInFolder(keys.View());
 }
 
 bool AssetBrowserView::CheckBrowsing() noexcept {
@@ -169,38 +168,59 @@ bool AssetBrowserView::CheckBrowsing() noexcept {
         }
     };
 
-    // 보기 모델의 첫 에셋을 셸 서비스로 찾아간다(Inspector의 찾아가기와 같은 경로).
+    // 보기 모델의 색인된 에셋을 고른다: 첫 에셋, 같은 폴더의 둘째(다른 형식이 있으면 그것도 —
+    // 형식 필터 검사), 다른 폴더의 에셋, 엔진 에셋(여러 에셋 보이기 — 36장 36.3절 20). 셸 서비스로
+    // 찾아간다(Inspector·Outliner의 찾아가기와 같은 경로).
     const AssetIndex& index = session_.Service().Index();
-    // 같은 폴더의 둘째 에셋도 찾는다(여러 에셋 보이기 — 36장 36.3절 20).
-    AssetId asset{};
-    AssetId sibling{};
-    uint32 folder = 0;
-    for (usize at = 0; at < model_.ItemCount() && sibling.IsNull(); ++at) {
-        if (!asset.IsNull() && model_.ItemAt(at).folder != folder) {
-            continue;
-        }
-
+    const auto indexedAt = [&](usize at) noexcept {
         auto path = ParseLogicalPath(allocator_, model_.ItemAt(at).path.View());
         if (!path) {
-            continue;
+            return AssetId{};
         }
 
         auto found = index.FindByPath(path.Value());
-        if (!found) {
-            continue;
-        }
-
-        if (asset.IsNull()) {
-            asset = found.Value()->id;
-            folder = model_.ItemAt(at).folder;
-        } else {
-            sibling = found.Value()->id;
-        }
+        return found ? found.Value()->id : AssetId{};
+    };
+    const auto inEngine = [this](uint32 folder) noexcept {
+        const AssetBrowserFolder* found =
+            folder != AssetBrowserNoFolder ? model_.Folder(folder) : nullptr;
+        return found != nullptr && found->mount == AssetMount::Engine;
+    };
+    AssetId asset{};
+    usize assetAt = 0;
+    for (usize at = 0; at < model_.ItemCount() && asset.IsNull(); ++at) {
+        asset = indexedAt(at);
+        assetAt = at;
     }
 
     expect(!asset.IsNull(), "the Asset Browser model has an indexed asset to browse to");
     if (asset.IsNull()) {
         return passed;
+    }
+
+    const uint32 folder = model_.ItemAt(assetAt).folder;
+    const uint32 assetType = model_.ItemAt(assetAt).type;
+    AssetId sibling{};
+    AssetId mixed{};
+    AssetId elsewhere{};
+    AssetId engineAsset = inEngine(folder) ? asset : AssetId{};
+    for (usize at = 0; at < model_.ItemCount(); ++at) {
+        const uint32 itemFolder = model_.ItemAt(at).folder;
+        const bool same = itemFolder == folder;
+        const bool otherType = same && model_.ItemAt(at).type != assetType;
+        const bool engine = inEngine(itemFolder);
+        const bool wanted =
+            at != assetAt && ((same && sibling.IsNull()) || (otherType && mixed.IsNull()) ||
+                              (!same && elsewhere.IsNull()) || (engine && engineAsset.IsNull()));
+        const AssetId id = wanted ? indexedAt(at) : AssetId{};
+        if (id.IsNull()) {
+            continue;
+        }
+
+        sibling = same && sibling.IsNull() ? id : sibling;
+        mixed = otherType && mixed.IsNull() ? id : mixed;
+        elsewhere = !same && elsewhere.IsNull() ? id : elsewhere;
+        engineAsset = engine && engineAsset.IsNull() ? id : engineAsset;
     }
 
     // 셸에 브라우저가 여럿이어도 이 보기를 쓰게 주 브라우저로 올린다(사람이 누른 것과 같다).
@@ -231,28 +251,41 @@ bool AssetBrowserView::CheckBrowsing() noexcept {
                "browsing to two assets of one folder selects both");
     }
 
-    // 엔진 콘텐츠를 숨긴 채 엔진 에셋을 찾아가면 Show Engine Content가 켜진다(UE
-    // PrepareToSyncItems). 검사는 엔진 콘텐츠를 켠 채 돌므로 끝에 켠 상태가 그대로다.
-    AssetId engineAsset{};
-    for (usize at = 0; at < model_.ItemCount() && engineAsset.IsNull(); ++at) {
-        if (model_.Folder(model_.ItemAt(at).folder)->mount != AssetMount::Engine) {
-            continue;
-        }
-
-        auto path = ParseLogicalPath(allocator_, model_.ItemAt(at).path.View());
-        if (!path) {
-            continue;
-        }
-
-        if (auto found = index.FindByPath(path.Value()); found) {
-            engineAsset = found.Value()->id;
-        }
+    // 첫 에셋만 보이는 형식 필터가 둘째를 가리면 필터를 푼다(UE DisableFiltersThatHideItems).
+    if (mixed.IsNull()) {
+        Log::Info(LogAssetBrowser, "The Asset Browser type filter browse check is skipped (no "
+                                   "folder has two indexed assets of different types)");
+    } else {
+        const StringView typeName = model_.Type(assetType).name.View();
+        SetTypeFilter(typeName, true);
+        const AssetId filtered[] = {asset, mixed};
+        selected.Clear();
+        expect(IsTypeFilterEnabled(typeName) && browsing_->ShowAssets(filtered).IsOk() &&
+                   typeFilter_.IsEmpty() && browsing_->SelectedAssets(selected).IsOk() &&
+                   selected.Size() == 2 && selected.Contains(asset) && selected.Contains(mixed),
+               "browsing to two assets clears a type filter that hides the second");
+        SetTypeFilter(typeName, false);
     }
 
+    // 다른 폴더의 에셋은 고르지 않는다(36.6절 31 — 첫 에셋의 폴더만 보인다).
+    if (elsewhere.IsNull()) {
+        Log::Info(LogAssetBrowser, "The Asset Browser two-folder browse check is skipped (no "
+                                   "indexed asset in another folder)");
+    } else {
+        const AssetId apart[] = {asset, elsewhere};
+        selected.Clear();
+        expect(browsing_->ShowAssets(apart).IsOk() && browsing_->SelectedAssets(selected).IsOk() &&
+                   selected.Size() == 1 && selected[0] == asset,
+               "browsing to assets of two folders selects only those of the first folder");
+    }
+
+    // 엔진 콘텐츠를 숨긴 채 엔진 에셋을 찾아가면 Show Engine Content가 켜진다(UE
+    // PrepareToSyncItems). 끝나면 검사 전 설정으로 되돌린다.
     if (engineAsset.IsNull() || engineOnly_) {
         Log::Info(LogAssetBrowser, "The Asset Browser engine content browse check is skipped (no "
                                    "indexed engine asset or an engine-only browser)");
     } else {
+        const bool showEngine = showEngine_;
         SetShowEngineContent(false);
         const AssetId engineOnly[] = {engineAsset};
         selected.Clear();
@@ -260,7 +293,7 @@ bool AssetBrowserView::CheckBrowsing() noexcept {
                    browsing_->SelectedAssets(selected).IsOk() && selected.Size() == 1 &&
                    selected[0] == engineAsset,
                "browsing to an engine asset turns Show Engine Content on and selects it");
-        SetShowEngineContent(true);
+        SetShowEngineContent(showEngine);
     }
 
     // Import Content 대상 검사다(36장 36.4절 — 파일 대화상자를 열지 않는 오류 길만).

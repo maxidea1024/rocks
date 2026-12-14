@@ -51,7 +51,8 @@ constexpr StringView AssetOptionsSelfTestMaterialPath = "/Engine/Materials/M_Def
 constexpr AssetId AssetOptionsSelfTestMissing{Guid{0x5E1F7E57A55E7000ull, 0x00000000000000A4ull}};
 // 메뉴 열림 캡처 파일 이름이다.
 constexpr StringView AssetOptionsSelfTestCapture = "OutlinerAssetOptions.ppm";
-// 확인 대화상자의 No 단추 번호다(MessageDialog YesNo — [Yes, No]).
+// 확인 대화상자의 Yes·No 단추 번호다(MessageDialog YesNo — [Yes, No]).
+constexpr usize AssetOptionsSelfTestYesButton = 0;
 constexpr usize AssetOptionsSelfTestNoButton = 1;
 // 끝에서 되돌릴 기록 상한이다(배치·값 쓰기·선택 단계 — 끝없이 돌지 않게).
 constexpr usize AssetOptionsSelfTestMaxUndo = 32;
@@ -269,8 +270,8 @@ bool OutlinerView::CheckAssetOptions(ObjectHandle child,
         });
         if (!set) {
             Log::Warning(LogLevelEditor,
-                         "The Outliner could not set a self-test light reference: {Error}",
-                         set.Error());
+                         "The Outliner could not set a self-test light reference ({Error})",
+                         ErrorCodeName(set.Error()));
             return false;
         }
 
@@ -345,10 +346,14 @@ bool OutlinerView::CheckAssetOptions(ObjectHandle child,
                       LevelEditorEditAssetsCommand),
            "Edit Multiple Assets shows Ctrl+Shift+E");
     closeMenu();
-    const ui::KeyChord editChord = CommandShortcut(*levelCommands_, LevelEditorEditAssetCommand);
-    const ui::KeyEvent editKey{.input = input::InputEvent::KeyDown(editChord.key),
-                               .chord = editChord};
-    const bool asked = OnKeyEvent(editKey).IsHandled() && editConfirm_ && editConfirm_->IsOpen();
+    // 명령 단축키를 Outliner에 보낸다(바인딩은 지금 명령 목록 값).
+    const auto pressCommand = [this](Guid id) noexcept {
+        const ui::KeyChord chord = CommandShortcut(*levelCommands_, id);
+        const ui::KeyEvent key{.input = input::InputEvent::KeyDown(chord.key), .chord = chord};
+        return OnKeyEvent(key).IsHandled();
+    };
+    const bool asked =
+        pressCommand(LevelEditorEditAssetCommand) && editConfirm_ && editConfirm_->IsOpen();
     expect(asked, "Ctrl+E with two references asks before opening them");
     if (asked) {
         const SharedPtr<ui::MessageDialog> dialog = editConfirm_;
@@ -360,7 +365,46 @@ bool OutlinerView::CheckAssetOptions(ObjectHandle child,
     }
 
     CloseEditConfirm();
-    // 배치·값 쓰기·선택 기록을 모두 되돌린다(처음의 선택으로).
+    // Yes는 대답 때 다시 모은 참조를 연다: 물은 동안 둘째 참조를 색인에 없는 id로 되돌리면 그
+    // 머티리얼만 열린다(레벨 에셋을 열면 편집 중인 레벨이 바뀌므로 검사는 레벨을 열지 않는다).
+    if (context.assetEditorOpen.IsBound() && context.closeAssetEditor.IsBound()) {
+        const bool askedAgain =
+            pressCommand(LevelEditorEditAssetCommand) && editConfirm_ && editConfirm_->IsOpen();
+        expect(askedAgain, "Ctrl+E asks again with two references");
+        expect(setReference(false, AssetOptionsSelfTestMissing),
+               "the self-test light drops the level reference while asking");
+        if (askedAgain) {
+            const SharedPtr<ui::MessageDialog> dialog = editConfirm_;
+            const bool opened = dialog->PressButton(AssetOptionsSelfTestYesButton).IsOk() &&
+                                !editConfirm_ && context.assetEditorOpen.Execute(materialId) &&
+                                session_.LevelId() == levelId;
+            expect(opened, "answering Yes opens the references collected at the answer");
+            expect(!opened || context.closeAssetEditor.Execute(materialId),
+                   "the material window opened by Yes closes again");
+        }
+
+        CloseEditConfirm();
+        // Ctrl+Shift+E는 묻지 않고 연다(참조 하나 — 레벨은 열지 않는다).
+        const bool opened = pressCommand(LevelEditorEditAssetsCommand) && !editConfirm_ &&
+                            context.assetEditorOpen.Execute(materialId);
+        expect(opened, "Ctrl+Shift+E opens the referenced material without asking");
+        expect(!opened || context.closeAssetEditor.Execute(materialId),
+               "the material window opened by Ctrl+Shift+E closes again");
+    } else {
+        Log::Info(LogLevelEditor, "The Yes and Ctrl+Shift+E checks are skipped without the shell "
+                                  "asset window functions");
+    }
+
+    // Ctrl+B: 주 브라우저를 다른 에셋(레벨)으로 옮겨 둔 뒤 누르면 그 머티리얼로 찾아간다.
+    const AssetId levelOnly[] = {levelId};
+    browsed.Clear();
+    expect(menuContext_.browsing->ShowAssets(levelOnly).IsOk() &&
+               pressCommand(LevelEditorBrowseToAssetCommand) &&
+               menuContext_.browsing->SelectedAssets(browsed).IsOk() && browsed.Size() == 1 &&
+               browsed[0] == materialId,
+           "Ctrl+B browses to the referenced material");
+    // 배치·선택 기록을 모두 되돌린다(처음의 선택으로 — 참조 값은 setter로 써서 기록이 없고 배치
+    // 취소가 광원째 지운다).
     for (usize step = 0; step < AssetOptionsSelfTestMaxUndo &&
                          document->History().UndoCount() > undoBefore && CanStep(true);
          ++step) {
