@@ -61,8 +61,9 @@ Result<void> Actor::SetLifeSpan(double seconds) noexcept {
 
 Result<void> Actor::MakeNoise(float loudness, ObjectHandle instigator, Optional<Vec3d> location,
                               float maxRange, Name tag) noexcept {
-    if (world_ == nullptr || !math::IsFinite(loudness) || loudness < 0.0f ||
-        !math::IsFinite(maxRange) || maxRange < 0.0f) {
+    // UE는 값을 그대로 넘긴다. 음수는 듣는 쪽이 다룬다(hearing은 loudness를 0으로, maxRange 0
+    // 이하를 제한 없음으로 본다). 비유한 값만 계약 위반이다.
+    if (world_ == nullptr || !math::IsFinite(loudness) || !math::IsFinite(maxRange)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

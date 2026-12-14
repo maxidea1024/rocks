@@ -114,6 +114,24 @@ ROCKS_PREFAB_API Result<void> AppendPrefabGraphNodeTable(Allocator& allocator,
                                                          const PrefabArchetypeGraph& graph,
                                                          Array<GraphNodeTableEntry>& out) noexcept;
 
+// 부분 그래프 표 added를 합집합 into에 더한다(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md
+// 16.38.1절 E6 — 쿠킹 asset의 bodyTypes·bodySubobjects는 그래프 표의 합집합이다). 둘 다 키 순
+// 정렬(타입은 TypeId, subobject는 (owner, subobject) — WorldBody 표 순서)·같은 키 하나여야 하고
+// 결과도 그렇다. 같은 키 행은 지문(schemaVersion·classDefaults, defaults)까지 같아야 한다(한 원형
+// 안 같은 타입의 기본값 지문은 하나다).
+//
+// 사용 예(쿠킹 칸):
+//   for (const PrefabArchetypeGraph& graph : archetype.Graphs()) {
+//       if (auto merged = MergePrefabGraphTypes(graph.types.View(), types); !merged) { ... }
+//   }
+//
+// 오류(로그 없음 — 호출자가 문맥과 함께 남긴다): added 정렬 위반·같은 키의 지문이 다름
+// InvalidArgument, 할당 실패 OutOfMemory. 실패하면 into는 그대로다.
+Result<void> MergePrefabGraphTypes(Span<const WorldBodyType> added,
+                                   Array<WorldBodyType>& into) noexcept;
+Result<void> MergePrefabGraphSubobjects(Span<const WorldBodySubobject> added,
+                                        Array<WorldBodySubobject>& into) noexcept;
+
 // 패키지에서 읽은 asset 별칭 aliases의 형식을 본다(Docs/Design/Prefab/23-Pf7eUnpack.ko.md
 // 16.32.6절 U14 검증): 수 MaxPrefabNodeAliases 이하, from 경로가 비지 않고 MaxPrefabNestingDepth
 // 이하이며 원소 0 없음, from·to 노드 0 아님, 대상 경로 toPath는 MaxPrefabNestingDepth − 1 이하에
@@ -146,8 +164,8 @@ Result<void> CheckPrefabAssetPathAliases(AssetId asset, Span<const PrefabPathAli
                                          bool variant, AssetDiagnostic* failure) noexcept;
 
 // 쿠킹 asset의 별칭 표 형식을 본다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C1·C3): 수 한도
-// (MaxPrefabNodeAliases·MaxPrefabPathAliases), 별칭 from 경로 1..MaxPrefabNestingDepth·대상 경로
-// MaxPrefabNestingDepth 이하·원소와 노드 0 없음, 접두 별칭 from 2..MaxPrefabNestingDepth·to
+// (MaxPrefabNodeAliases·MaxPrefabCookedPathAliases), 별칭 from 경로 1..MaxPrefabNestingDepth·대상
+// 경로 MaxPrefabNestingDepth 이하·원소와 노드 0 없음, 접두 별칭 from 2..MaxPrefabNestingDepth·to
 // 1..from보다 짧음·원소 0 없음, from 순 정렬·같은 from 하나. 대상이 있는지는 Finish가 본다.
 //
 // 오류(failure 진단 — asset): 위반 CorruptData·CorruptPackage와 Error 로그.

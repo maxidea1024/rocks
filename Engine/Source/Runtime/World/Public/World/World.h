@@ -989,6 +989,20 @@ public:
     // Component Destroyed.
     Result<void> RestoreExternalTicks(ObjectHandle object) noexcept;
 
+    // object(Actor·Component)의 타입 revision이 바뀐 뒤 외부 통로 상태를 새 revision에 맞춘다
+    // (ScriptRuntime 28장 32.9절 b2-D3 — Sparks R2 reload가 수명 hook·`@tick`을 바꿨다). 스크립트
+    // bridge가 객체 교체마다 부른다. previous는 교체 직전 revision의 클래스 Tick 기본값이다.
+    // - 깨어난 객체의 통로 hook 비트를 지금 타입에서 다시 읽는다(Tick 추가·삭제가 등록에 반영된다).
+    // - Tick phase·interval·priority는 값마다 저장 값이 옛 실효값(옛 지정, 없으면 TickSettings
+    //   기본값)과 같으면 새 실효값으로 바꾼다(UE 클래스 기본값 전파와 같다 — 바꾼 값은 둔다).
+    //   결과가 유효하지 않으면 Warning 뒤 그대로다.
+    // - 그다음 Tick을 다시 등록한다(StopExternalTicks로 멈춘 Tick은 그대로 멈춘다).
+    //   world.ApplyExternalRevision(actor, oldDefaults);
+    // 파괴 대기 객체는 할 일이 없다(성공). 실패: 이 World의 객체가 아님 StaleHandle, 회수된
+    // Component Destroyed.
+    Result<void> ApplyExternalRevision(ObjectHandle object,
+                                       const ExternalTickDefaults& previous) noexcept;
+
     // 엔진 단계 자리에 콜백을 둔다(자리마다 하나 — 이미 있으면 AlreadyExists, null·범위 밖은
     // InvalidArgument). 물리·애니메이션·Gameplay 모듈이 World를 만든 뒤 등록한다.
     Result<void> SetEngineStage(EngineStage stage, EngineStageFunction function,
@@ -2006,6 +2020,11 @@ private:
     ExternalLifecycleOf(const Object& value, ExternalLifecycleHook hook) noexcept;
     // 타입이 선언한 통로 hook 비트다(통로가 없으면 0).
     static uint16 ExternalHooksOf(const Object& value) noexcept;
+    // 타입 revision이 바뀐 value(Borrow 안 Actor·Component)의 저장 Tick 설정에 새 클래스 Tick
+    // 기본값을 옮기고(ApplyExternalRevision 규칙) 새 통로 hook 비트를 돌려준다.
+    template <class Target>
+    uint16 ReviseExternalTicks(Target& value, ObjectHandle object,
+                               const ExternalTickDefaults& previous) noexcept;
     // 외부 클래스 Tick 기본값(EI3b1d — Sparks `@tick`)을 value(Borrow 안 Actor·Component)의 저장된
     // Tick 설정 settings에 쓴다. 생성 경로(SpawnActorDeferred·AddComponent)가 공개 직후, 호출자와
     // hook 앞에 부른다(decode 경로는 부르지 않는다 — 저장 값이 이긴다). 쓴 결과가 유효하지 않으면

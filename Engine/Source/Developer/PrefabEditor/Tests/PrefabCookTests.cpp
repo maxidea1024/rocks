@@ -48,6 +48,14 @@ constexpr uint64 CookEditorHolderId = 5791;
 constexpr const char* CookEditorHolderPath = "/Game/Prefabs/CookEditorHolder";
 constexpr uint64 CookStaleId = 5792;
 constexpr const char* CookStalePath = "/Game/Prefabs/CookStale";
+// 4096 노드를 넘는 쿠킹 시험의 안쪽 prefab(SaveActor CookBigInnerNodes개)과 바깥 본문 크기다(본문 +
+// 첫 중첩이 4096을 넘어 본문·중첩마다 그래프가 된다 — Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md
+// 16.38.1절 E6).
+constexpr uint64 CookBigInnerId = 5793;
+constexpr const char* CookBigInnerPath = "/Game/Prefabs/CookBigInner";
+constexpr uint32 CookBigInnerNodes = 3000;
+constexpr uint32 CookBigBodyNodes = 1100;
+constexpr usize CookBigGraphs = 3;
 // 낡은 저장 시험의 패키지 파일 이름이다(논리 경로 /Game/Prefabs/CookStale).
 constexpr StringView CookStaleFile = "Prefabs/CookStale.rasset";
 // 바깥 prefab 본문 Actor part 값이다.
@@ -1525,6 +1533,66 @@ TEST(PrefabCook_WarningIssuesDoNotFail) {
     SharedPtr<const PrefabArchetype> game = scene.Game(out.sink.Bytes(), CookVariantId);
     REQUIRE(game.Get() != nullptr);
     CHECK(game->Configuration() == ClassDefaultsConfiguration::Cooked);
+}
+
+// 4096 노드를 넘는 prefab(본문 SaveActor 1100개 + 3000 노드 prefab 중첩 둘)을 쿠킹 처리기로
+// 쿠킹하면 쿠킹 패키지 cookedGraphs가 셋이고 그 byte 수 합이 본문 bulk 크기다. 패키지를 읽어 게임
+// 해석한 원형은 그래프 셋·노드 7100이고 게임 World spawn이 Actor 7100개를
+// 만든다(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E6 — 패키지 쓰기·읽기, 반사 한도,
+// CopyPrefabArchetypeInput).
+TEST(PrefabCook_Over4096PackageRoundTrip) {
+    PrefabCookScene scene("prefab-cook-over-4096");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.NewPrefab(CookBigInnerId, CookBigInnerPath));
+    Array<ObjectHandle> innerRoots(scene.Alloc());
+    for (uint32 index = 0; index < CookBigInnerNodes; ++index) {
+        const ObjectHandle actor = scene.save.Spawn<SaveActor>();
+        REQUIRE(!actor.IsNull());
+        REQUIRE(innerRoots.TryPushBack(actor));
+    }
+
+    REQUIRE(scene.save.Save(scene.save.Input({}, innerRoots.View()), CookBigInnerId));
+    auto first = scene.save.Place(FirstInstance, CookBigInnerId, At(FirstX, 0.0, 0.0));
+    auto second = scene.save.Place(SecondInstance, CookBigInnerId, At(0.0, FirstX, 0.0));
+    REQUIRE(first && second);
+    Array<ObjectHandle> bodyRoots(scene.Alloc());
+    for (uint32 index = 0; index < CookBigBodyNodes; ++index) {
+        const ObjectHandle actor = scene.save.Spawn<SaveActor>();
+        REQUIRE(!actor.IsNull());
+        REQUIRE(bodyRoots.TryPushBack(actor));
+    }
+
+    const PrefabInstanceId nested[] = {first.Value(), second.Value()};
+    REQUIRE(scene.save.Save(scene.save.Input(nested, bodyRoots.View()), OuterId));
+
+    PrefabCookOutput out(scene.Alloc());
+    REQUIRE(scene.Cook(OuterId, out));
+    CHECK(out.failure.code == AssetDiagnosticCode::None);
+    CookLoaded cooked;
+    REQUIRE(scene.LoadCooked(out.sink.Bytes(), cooked));
+    const PrefabAsset* asset = scene.CookedAsset(cooked);
+    REQUIRE(asset != nullptr);
+    const uint32 total = CookBigBodyNodes + 2 * CookBigInnerNodes;
+    CHECK(asset->objectCount == total);
+    CHECK(asset->nodeInfo.Size() == total);
+    REQUIRE(asset->cookedGraphs.Size() == CookBigGraphs);
+    usize bytes = 0;
+    for (const PrefabCookedGraph& graph : asset->cookedGraphs) {
+        bytes += graph.byteCount;
+    }
+
+    auto body = cooked.package->BulkBytes(asset->body, nullptr);
+    REQUIRE(body);
+    CHECK(body.Value().Size() == bytes);
+
+    SharedPtr<const PrefabArchetype> game = scene.GameOf(cooked, OuterId, scene.gameCache);
+    REQUIRE(game.Get() != nullptr);
+    CHECK(game->NodeCount() == total);
+    REQUIRE(game->Graphs().Size() == CookBigGraphs);
+    CHECK(game->Graphs()[0].nodeCount == CookBigBodyNodes);
+    auto spawned = scene.SpawnGame(game);
+    REQUIRE(spawned);
+    CHECK(spawned.Value().actors.Size() == total);
 }
 
 } // namespace rocks::prefab_placement_test::cook_test_file

@@ -123,6 +123,7 @@ Result<void> ScriptWorldSubsystem::Initialize(World& world) noexcept {
     // service handle을 가로채는 관찰자다(f2b-D4 — service Awake·Enable보다 먼저 둔다).
     session->Runtime()->SetStartObserver(&OnStartDone, this);
     session->Runtime()->SetTickStateObserver(&OnTickState, this);
+    session->Runtime()->SetRevisionObserver(&OnRevision, this);
     // 물리 통지 관찰자다(f3-D5 — 레벨 Actor의 시작 겹침도 받게 자리보다 먼저 둔다).
     physicsQueue_.Clear();
     world.SetExternalPhysicsObserver(&OnPhysicsNotice, this);
@@ -237,6 +238,7 @@ void ScriptWorldSubsystem::Unwind(World& world) noexcept {
         // 놓는다).
         runtime->SetStartObserver(nullptr, nullptr);
         runtime->SetTickStateObserver(nullptr, nullptr);
+        runtime->SetRevisionObserver(nullptr, nullptr);
     }
 
     world.SetExternalPhysicsObserver(nullptr, nullptr);
@@ -577,6 +579,54 @@ void ScriptWorldSubsystem::OnTickState(void* user, ObjectHandle handle, bool sto
     }
 
     ScriptSession::OnTickState(self->world_, handle, stopped);
+}
+
+void ScriptWorldSubsystem::OnRevision(void* user, ObjectHandle handle,
+                                      const ExternalTickDefaults& previous) noexcept {
+    auto* self = static_cast<ScriptWorldSubsystem*>(user);
+    ServiceState* state = self->FindService(handle);
+    if (state == nullptr) {
+        ScriptSession::OnRevision(self->world_, handle, previous);
+        return;
+    }
+
+    // 캐시한 함수표·이름은 옛 revision 레코드의 것이라 그 revision이 회수되면 쓸 수 없다(b2-D5).
+    World& world = *self->world_;
+    const ObjectAccessContext access = world.Access();
+    auto borrowed = world.Objects().Resolve<WorldService>(access, handle);
+    auto pointer =
+        borrowed ? borrowed.Value().Get() : Result<WorldService*>::Failure(borrowed.Error());
+    if (!pointer) {
+        // 함수표를 다시 읽지 못한 service는 더 부르지 않는다(옛 함수표는 곧 회수된다).
+        Log::Error(LogScriptWorld,
+                   "World {World} Sparks world service {Service} could not read its new class "
+                   "revision ({Error}); its hooks no longer run",
+                   world.Name(), state->name, ErrorCodeName(pointer.Error()));
+        state->hooks = 0;
+        state->ops = nullptr;
+        state->name = StringView();
+        return;
+    }
+
+    // 함수표는 타입 레코드에 있고 그 타입의 객체가 사는 동안 해제되지 않는다.
+    const TypeLease type = pointer.Value()->GetType();
+    const RuntimeExternalInstanceOps& ops = type.Ops().externalInstance;
+    const TypeSchema& schema = type.Schema();
+    state->name = StringView(schema.name.Data(), schema.name.Size());
+    state->ops = &ops;
+    uint32 hooks = ops.lifecycle != nullptr ? ops.lifecycleHooks : 0u;
+    const uint32 late = ExternalLifecycleHookBit(ExternalLifecycleHook::LateTick);
+    if ((hooks & late) != 0 || ops.tickDefaults.set != 0) {
+        // 생성 검사(f2b-D2)가 거부하는 선언이다. reload는 이미 적용됐으므로 그것만 무시한다.
+        Log::Error(LogScriptWorld,
+                   "World {World} Sparks world service {Service}: its new class revision declares "
+                   "LateTick or @tick arguments, which a WorldService does not support yet; they "
+                   "are ignored",
+                   world.Name(), state->name);
+        hooks &= ~late;
+    }
+
+    state->hooks = hooks;
 }
 
 void ScriptWorldSubsystem::OnWorldBeginPlay(World& world) noexcept {

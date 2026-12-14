@@ -16,7 +16,7 @@ UiCore·UiFramework는 창·GPU 없이 시험할 수 있으므로 에디터 일�
 
 ### 9.1 선행 구현 재작업(UW 단계, 2026-11-25)
 
-UI 코드 일부가 9절 순서(UT0·CB2 선행)보다 먼저, 글꼴 시스템이 없던 때 만들어졌다. UT1·UT3 상당 부분, UT2 일부(UiRender), UT5·UT6 일부가 섞여 있다. 2026-11-25 리뷰(영역별 리뷰어 4명 + policy·format 검사)의 결론은 "동작은 하지만 병합 불가, 기반 품질은 좋아 다시 쓰지 않고 경계를 옮긴다"이다. 이 절은 그 편차와 해소 단계다. UW가 끝나면 UT1 완료 판정(UV1–UV4, UV6 CPU)으로 넘어간다.
+UI 코드 일부가 9절 순서(UT0·CB2 선행)보다 먼저, 글꼴 시스템이 없던 때 만들어졌다. UT1·UT3 상당 부분, UT2 일부(UiRender), UT5·UT6 일부가 섞여 있다. 2026-11-25 리뷰(영역별 리뷰어 4명 + policy·format 검사)의 결론은 "동작은 하지만 병합 불가, 기반 품질은 좋아 다시 쓰지 않고 경계를 옮긴다"이다. 이 절은 그 편차와 해소 단계다. UW가 끝나면 UT1 완료 판정(UV1–UV4, UV6 CPU)으로 넘어간다. UV1·UV3·UV4의 UE 실행 기준값은 47장 UP0–UP4로 받는다.
 
 **편차(리뷰 결과 요약).**
 - 렌더 경계(2·3.4·3.7절 위반): `graphics::Device&`가 UiCore 공개 헤더(`WidgetSurfaceScene::Draw`)와 UiWidget(`ViewportWorld`)에 나와 있다. UiRender(`WidgetSurfaceHost`)가 Element 트리를 순회하고 World를 tick한다. `DrawBatchBuffers`가 Game lane `DrawBatch` 참조를 보관한다. 표면마다 따로 제출하고 `RenderLane`·RenderGraph·`UiRenderer` 계약이 없다. UiRender 객체가 장치를 멤버로 보관한다.

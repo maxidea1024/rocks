@@ -65,7 +65,7 @@ struct PrefabNodeInfo {
 ROCKS_CLASS()
 class PrefabAsset final : public Asset {
     ROCKS_PROPERTY(ReadOnly) BulkDataRef body;                // graph v2 — 패키지 안 bulk
-    ROCKS_PROPERTY(ReadOnly, MaxElements = 4096) Array<PrefabNodeInfo> nodeInfo;
+    ROCKS_PROPERTY(ReadOnly, MaxElements = 65536) Array<PrefabNodeInfo> nodeInfo; // PF8c3: 쿠킹 원형 합(30장 E6), 편집기 본문은 4096 이하
     ROCKS_PROPERTY(ReadOnly) Array<WorldBodyType> bodyTypes;
     ROCKS_PROPERTY(ReadOnly) Array<WorldBodySubobject> bodySubobjects;
     ROCKS_PROPERTY(ReadOnly) ObjectRefArray<Object> assetReferences;                 // Hard
@@ -179,7 +179,7 @@ Result<PrefabSaveResult> SavePrefab(Allocator&, EditorPackageSet&, AssetDatabase
     - 표지 정규화는 "복제 hook은 bulk만 바꾼다"는 sink 제약 아래의 결정이다. 정공법(sink에 사본 대표 객체의 칸 쓰기를 더함)은 AssetDatabase 몫이고, 그때 사본의 `contentRevision`을 다시 세는 방식으로 바꿀 수 있다.
     - **알려진 한계**: ID 수정(`FixDuplicateId`)은 복제 hook을 부르지 않는다(`AssetTypeHooks.h`). 그래서 자기 참조가 있는 프리팹의 id를 바꾸면 본문 자기 참조와 정규화가 옛 id에 남는다. 레벨도 같은 문제다(Entity ID). AssetDatabase 후속(ID 수정이 복제 hook 또는 같은 계약의 hook을 부름)으로 기록한다. 그 전에는 id를 바꾼 뒤 다시 저장하면 맞아진다.
     - `contentRevision` 시험에 고정 입력의 기대 해시(golden) 하나를 더해 형식과 해시 알고리즘을 함께 고정한다.
-  - 시험 이름: `SavePrefab`의 다른 Level 몫은 `PrefabAsset_SaveRejectsRootsInDifferentLevels`, 이벤트 바인딩·패키지 바뀜 없음은 `PrefabAsset_SaveRejectsExternalEventBinding`(fixture `PrefabEventComponent`), 의존 분류 fixture는 `PrefabSoftActor`(plain·LazyLoad·EditorOnly·Required Soft 필드)다. `PrefabAsset_NodeInfoMaxElementsMatchesLimit`은 `nodeInfo`의 리플렉션 `MaxElements` 리터럴이 `MaxPrefabNodes`와 같은지 본다.
+  - 시험 이름: `SavePrefab`의 다른 Level 몫은 `PrefabAsset_SaveRejectsRootsInDifferentLevels`, 이벤트 바인딩·패키지 바뀜 없음은 `PrefabAsset_SaveRejectsExternalEventBinding`(fixture `PrefabEventComponent`), 의존 분류 fixture는 `PrefabSoftActor`(plain·LazyLoad·EditorOnly·Required Soft 필드)다. `PrefabAsset_NodeInfoMaxElementsMatchesLimit`은 `nodeInfo`의 리플렉션 `MaxElements` 리터럴이 `MaxPrefabNodes`와 같은지 본다(PF8c3부터는 `MaxPrefabCookedNodes`와 쿠킹 칸 한도 전부 — 30장 16.38.1절 E6. 편집기 본문 4096 한도는 `ValidatePrefabComposition`이 본다).
 
 ### 11.5 `resolvedRevision`과 해석된 원형(PF2d)
 

@@ -6,6 +6,7 @@
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/GameDirector.generated.h>
 #include <Gameplay/GameDirector.h>
+#include <Gameplay/GameInstanceSubsystemCatalog.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstanceClient.h>
 #include <Gameplay/GameState.generated.h>
@@ -17,10 +18,15 @@
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
 #include <Gameplay/LocalPlayer.generated.h>
+#include <Gameplay/LocalPlayerSubsystemCatalog.h>
 #include <InputActions/ActionNameDictionaryBuilder.h>
+#include <ModuleLoader/HostServices.h>
+#include <ModuleLoader/ModuleLoader.h>
+#include <Object/ClassRef.h>
 #include <Platform/File.h>
 #include <Platform/Fatal.h>
 #include <World/DiagnosticText.h>
+#include <World/WorldSubsystemCatalog.h>
 #include <World/WorldLog.h>
 
 // GameInstance·GameInstanceClient다(Docs/Design/EngineRuntime 18절).
@@ -134,8 +140,8 @@ Result<ObjectHandle> GameInstance::CreateLocalPlayer(int32 controllerId,
         }
     }
 
-    const TypeId type = config_->localPlayerType != TypeId{} ? config_->localPlayerType
-                                                             : ObjectTypeIdOf<LocalPlayer>();
+    const TypeId type = services_->localPlayerType != TypeId{} ? services_->localPlayerType
+                                                               : ObjectTypeIdOf<LocalPlayer>();
     auto created = objects.NewObject<LocalPlayer>(objects.OwnerAccess(), type);
     if (!created) {
         return Result<ObjectHandle>::Failure(created.Error());
@@ -154,7 +160,8 @@ Result<ObjectHandle> GameInstance::CreateLocalPlayer(int32 controllerId,
         return Result<ObjectHandle>::Failure(added.Error());
     }
 
-    const Span<const LocalPlayerSubsystemType> types = config_->localPlayerSubsystems;
+    const Span<const LocalPlayerSubsystemType> types(services_->localPlayerSubsystems.Data(),
+                                                     services_->localPlayerSubsystems.Size());
     auto initialized = WithLocalPlayer(handle, [&](LocalPlayer& player) noexcept {
         player.owner_ = owner;
         player.controllerId_ = controllerId;
@@ -576,9 +583,9 @@ Result<void> GameInstance::SpawnDirector(World& world, const MapDesc& map,
 
     // 타입 우선순위: 맵 → 프로젝트 기본 → GameDirector, 마지막에 GameInstance override.
     stage = "Director";
-    TypeId type = map.directorType != TypeId{}               ? map.directorType
-                  : config_->defaultDirectorType != TypeId{} ? config_->defaultDirectorType
-                                                             : ObjectTypeIdOf<GameDirector>();
+    TypeId type = map.directorType != TypeId{}                 ? map.directorType
+                  : services_->defaultDirectorType != TypeId{} ? services_->defaultDirectorType
+                                                               : ObjectTypeIdOf<GameDirector>();
     type = OverrideDirectorType(type);
     auto derived = engine_->Types().IsA(type, ObjectTypeIdOf<GameDirector>());
     if (!derived || !derived.Value()) {
@@ -611,6 +618,244 @@ Result<void> GameInstance::SpawnDirector(World& world, const MapDesc& map,
     return world.FinishSpawning(spawned.Value());
 }
 
+namespace {
+
+const char* ClassTextFailureReason(ClassReferenceTextFailure why) noexcept {
+    switch (why) {
+    case ClassReferenceTextFailure::NotATypeName:
+        return "not a type tool name or TypeId";
+    case ClassReferenceTextFailure::UnknownClass:
+        return "no such class is registered";
+    case ClassReferenceTextFailure::NotAClass:
+        return "not a class";
+    case ClassReferenceTextFailure::NotDerived:
+        return "not derived from the expected base class";
+    case ClassReferenceTextFailure::None:
+        break;
+    }
+
+    return "the type registry refused the lookup";
+}
+
+// 설정 클래스 하나(TypeId 칸 type·이름 칸 name — 40장 ERD133)를 정한다. 이름이 비면 type 그대로,
+// 둘 다 차 있으면 InvalidArgument, 이름은 base 아래 클래스로 해석한다(`none`은 빈 값 — 기본
+// 클래스). 실패는 Error 로그 한 줄(칸·값·이유)과 그 오류다(ERD134 — 기본 클래스로 대신하지 않는다).
+Result<TypeId> ResolveConfigClass(TypeRegistry& types, TypeId type, StringView name, TypeId base,
+                                  const char* field) noexcept {
+    if (name.IsEmpty()) {
+        return Result<TypeId>::Success(type);
+    }
+
+    if (type != TypeId{}) {
+        Log::Error(LogGameplay,
+                   "GameInstanceConfig sets both the {Field} TypeId and class name ('{Name}'); "
+                   "set only one",
+                   field, name);
+        return Result<TypeId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ClassReferenceTextFailure why = ClassReferenceTextFailure::None;
+    auto parsed = ParseClassReferenceText(types, name, base, &why);
+    if (!parsed) {
+        Log::Error(LogGameplay,
+                   "The {Field} class '{Name}' could not be resolved: {Reason} ({Error})", field,
+                   name, ClassTextFailureReason(why), ErrorCodeName(parsed.Error()));
+    }
+
+    return parsed;
+}
+
+// 세 설정 클래스를 정해 services에 둔다(GameInstance 생성 전 — 실패하면 아무것도 만들지 않았다).
+Result<void> ResolveConfigClasses(TypeRegistry& types, const GameInstanceConfig& config,
+                                  detail::GameInstanceServices& services) noexcept {
+    auto instance = ResolveConfigClass(types, config.gameInstanceType, config.gameInstanceClass,
+                                       ObjectTypeIdOf<GameInstance>(), "gameInstance");
+    if (!instance) {
+        return Result<void>::Failure(instance.Error());
+    }
+
+    auto player = ResolveConfigClass(types, config.localPlayerType, config.localPlayerClass,
+                                     ObjectTypeIdOf<LocalPlayer>(), "localPlayer");
+    if (!player) {
+        return Result<void>::Failure(player.Error());
+    }
+
+    auto director =
+        ResolveConfigClass(types, config.defaultDirectorType, config.defaultDirectorClass,
+                           ObjectTypeIdOf<GameDirector>(), "defaultDirector");
+    if (!director) {
+        return Result<void>::Failure(director.Error());
+    }
+
+    services.gameInstanceType = instance.Value();
+    services.localPlayerType = player.Value();
+    services.defaultDirectorType = director.Value();
+    return Result<void>::Success();
+}
+
+// 엔진 모듈 로더가 올린 catalog다(40장 ERD135 — 없으면 Error 로그와 NotFound).
+template <class Catalog>
+Result<const Catalog*> FindModuleCatalog(Engine& engine) noexcept {
+    ModuleLoader* modules = engine.Modules();
+    const Catalog* catalog = modules != nullptr ? modules->Services().Find<Catalog>() : nullptr;
+    if (catalog == nullptr) {
+        Log::Error(LogGameplay,
+                   "GameInstanceConfig::moduleSubsystems is set but the engine module loader "
+                   "offers no {Kind} subsystem catalog",
+                   Catalog::KindName);
+        return Result<const Catalog*>::Failure(ErrorCode::NotFound);
+    }
+
+    return Result<const Catalog*>::Success(catalog);
+}
+
+// 설정 목록 listed 뒤에 catalog 목록을 붙여 out에 둔다(catalog가 null이면 설정 목록만). catalog
+// 항목이 설정 목록과 키가 겹치면 Error 로그와 InvalidArgument다(조용히 하나로 합치지 않는다).
+template <class Catalog>
+Result<void> MergeModuleSubsystems(Span<const typename Catalog::Type> listed,
+                                   const Catalog* catalog,
+                                   Array<typename Catalog::Type>& out) noexcept {
+    out.Clear();
+    if (auto appended = out.TryAppend(listed); !appended) {
+        return appended;
+    }
+
+    if (catalog == nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (auto collected = catalog->Collect(out); !collected) {
+        return collected;
+    }
+
+    for (usize index = listed.Size(); index < out.Size(); ++index) {
+        for (const auto& type : listed) {
+            if (type.key == out[index].key) {
+                Log::Error(LogGameplay,
+                           "The {Kind} subsystem {Subsystem} is listed in GameInstanceConfig and "
+                           "also offered by module {Owner}",
+                           Catalog::KindName, out[index].name, catalog->OwnerOf(out[index].key));
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// catalog가 준 항목 list[begin, end)의 필수 의존이 list에 있는지 본다. 없으면 모든 묶음 초기화가
+// 선언 오류로 실패하므로 시작 때 Error 로그(항목·owner)와 InvalidArgument로 막는다.
+template <class Catalog>
+Result<void> CheckOfferedDependencies(const Array<typename Catalog::Type>& list, usize begin,
+                                      usize end, const Catalog& catalog) noexcept {
+    for (usize index = begin; index < end; ++index) {
+        for (SubsystemKey dependency : list[index].dependencies) {
+            bool found = false;
+            for (const auto& candidate : list) {
+                found = found || candidate.key == dependency;
+            }
+
+            if (!found) {
+                Log::Error(LogGameplay,
+                           "The {Kind} subsystem {Subsystem} offered by module {Owner} requires a "
+                           "subsystem that is neither listed in GameInstanceConfig nor offered by "
+                           "a module",
+                           Catalog::KindName, list[index].name, catalog.OwnerOf(list[index].key));
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// services의 세 Subsystem 목록을 채운다(40장 ERD135): 설정 목록, moduleSubsystems면 그 뒤에 모듈
+// catalog, World 목록 끝에 GameplayWorldSubsystem(19.5절 — 이미 있으면 더하지 않는다).
+Result<void> BuildSubsystemLists(Engine& engine, const GameInstanceConfig& config,
+                                 detail::GameInstanceServices& services) noexcept {
+    const WorldSubsystemCatalog* worlds = nullptr;
+    const GameInstanceSubsystemCatalog* instances = nullptr;
+    const LocalPlayerSubsystemCatalog* players = nullptr;
+    if (config.moduleSubsystems) {
+        auto foundWorlds = FindModuleCatalog<WorldSubsystemCatalog>(engine);
+        if (!foundWorlds) {
+            return Result<void>::Failure(foundWorlds.Error());
+        }
+
+        auto foundInstances = FindModuleCatalog<GameInstanceSubsystemCatalog>(engine);
+        if (!foundInstances) {
+            return Result<void>::Failure(foundInstances.Error());
+        }
+
+        auto foundPlayers = FindModuleCatalog<LocalPlayerSubsystemCatalog>(engine);
+        if (!foundPlayers) {
+            return Result<void>::Failure(foundPlayers.Error());
+        }
+
+        worlds = foundWorlds.Value();
+        instances = foundInstances.Value();
+        players = foundPlayers.Value();
+    }
+
+    if (auto merged =
+            MergeModuleSubsystems(config.subsystems, instances, services.instanceSubsystems);
+        !merged) {
+        return merged;
+    }
+
+    if (auto merged = MergeModuleSubsystems(config.localPlayerSubsystems, players,
+                                            services.localPlayerSubsystems);
+        !merged) {
+        return merged;
+    }
+
+    if (auto merged =
+            MergeModuleSubsystems(config.worldSubsystems, worlds, services.worldSubsystems);
+        !merged) {
+        return merged;
+    }
+
+    const usize offeredWorldEnd = services.worldSubsystems.Size();
+    bool hasGameplay = false;
+    for (const WorldSubsystemType& type : services.worldSubsystems) {
+        hasGameplay = hasGameplay || type.key == SubsystemKeyOf<GameplayWorldSubsystem>();
+    }
+
+    if (!hasGameplay) {
+        if (auto pushed = services.worldSubsystems.TryPushBack(GameplayWorldSubsystem::Type());
+            !pushed) {
+            return pushed;
+        }
+    }
+
+    if (instances != nullptr) {
+        if (auto checked =
+                CheckOfferedDependencies(services.instanceSubsystems, config.subsystems.Size(),
+                                         services.instanceSubsystems.Size(), *instances);
+            !checked) {
+            return checked;
+        }
+    }
+
+    if (players != nullptr) {
+        if (auto checked = CheckOfferedDependencies(
+                services.localPlayerSubsystems, config.localPlayerSubsystems.Size(),
+                services.localPlayerSubsystems.Size(), *players);
+            !checked) {
+            return checked;
+        }
+    }
+
+    if (worlds != nullptr) {
+        return CheckOfferedDependencies(services.worldSubsystems, config.worldSubsystems.Size(),
+                                        offeredWorldEnd, *worlds);
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
 GameInstanceClient::GameInstanceClient(Allocator& allocator,
                                        const GameInstanceConfig& config) noexcept
     : config_(config), services_(allocator) {
@@ -625,6 +870,12 @@ GameInstanceClient::~GameInstanceClient() {
 Result<void> GameInstanceClient::OnEngineStart(Engine& engine) noexcept {
     engine_ = &engine;
     services_.engine = &engine;
+    // 설정의 클래스(TypeId 칸 또는 이름 칸 — 40장 ERD133)를 엔진 TypeRegistry로 정한다.
+    if (auto resolved = ResolveConfigClasses(engine.Types(), config_, services_); !resolved) {
+        engine_ = nullptr;
+        return resolved;
+    }
+
     // OnEngineTick이 input.*를 읽으므로 설정 문맥에 등록돼 있게 한다(호스트는 모듈
     // RegisterSettings가 이미 했다 — 멱등. 시험처럼 직접 만든 문맥도 읽을 수 있게).
     if (config::ConfigContext* settings = engine.Settings(); settings != nullptr) {
@@ -633,24 +884,9 @@ Result<void> GameInstanceClient::OnEngineStart(Engine& engine) noexcept {
         }
     }
 
-    // OpenWorld가 만드는 World의 Subsystem 목록이다: 설정 목록 + GameplayWorldSubsystem(19.5절 —
-    // 설정에 이미 있으면 더하지 않는다).
-    services_.worldSubsystems.Clear();
-    bool hasGameplay = false;
-    for (const WorldSubsystemType& type : config_.worldSubsystems) {
-        hasGameplay = hasGameplay || type.key == SubsystemKeyOf<GameplayWorldSubsystem>();
-    }
-
-    auto listed = services_.worldSubsystems.TryReserve(config_.worldSubsystems.Size() + 1);
-    for (usize index = 0; listed && index < config_.worldSubsystems.Size(); ++index) {
-        listed = services_.worldSubsystems.TryPushBack(config_.worldSubsystems[index]);
-    }
-
-    if (listed && !hasGameplay) {
-        listed = services_.worldSubsystems.TryPushBack(GameplayWorldSubsystem::Type());
-    }
-
-    if (!listed) {
+    // GameInstance·LocalPlayer·World Subsystem 목록이다: 설정 목록 + moduleSubsystems면 모듈
+    // catalog(40장 ERD135) + World 목록 끝의 GameplayWorldSubsystem(19.5절).
+    if (auto listed = BuildSubsystemLists(engine, config_, services_); !listed) {
         engine_ = nullptr;
         return listed;
     }
@@ -664,8 +900,8 @@ Result<void> GameInstanceClient::OnEngineStart(Engine& engine) noexcept {
     }
 
     ObjectRegistry& objects = engine.Objects();
-    const TypeId type = config_.gameInstanceType != TypeId{} ? config_.gameInstanceType
-                                                             : ObjectTypeIdOf<GameInstance>();
+    const TypeId type = services_.gameInstanceType != TypeId{} ? services_.gameInstanceType
+                                                               : ObjectTypeIdOf<GameInstance>();
     // 1) GameInstance 생성.
     auto created = objects.NewObject<GameInstance>(objects.OwnerAccess(), type);
     if (!created) {
@@ -691,8 +927,9 @@ Result<void> GameInstanceClient::OnEngineStart(Engine& engine) noexcept {
         }
 
         detail::GameInstanceServices& services = *game.services_;
-        if (auto subsystems = services.subsystems.Initialize(config_.subsystems, game);
-            !subsystems) {
+        const Span<const GameInstanceSubsystemType> instanceTypes(
+            services.instanceSubsystems.Data(), services.instanceSubsystems.Size());
+        if (auto subsystems = services.subsystems.Initialize(instanceTypes, game); !subsystems) {
             Log::Error(LogGameplay, "GameInstance subsystems failed to initialize: {Error}",
                        ErrorCodeName(subsystems.Error()));
             return subsystems;

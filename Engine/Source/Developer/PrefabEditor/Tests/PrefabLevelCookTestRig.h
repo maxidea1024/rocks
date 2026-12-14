@@ -395,6 +395,43 @@ bool AuthorSingleActorPrefab(PlacementScene& scene, uint64 id, const char* path,
         .IsOk();
 }
 
+// 4096 노드를 넘는 배치 시험(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.3절 PF8c3)의 층
+// prefab(SaveActor BigLayerNodes개)과 둘째 추가 중첩 NodeGuid, 둘째 층 첫 Actor에 둘 점수다.
+constexpr uint64 BigLayerId = 5713;
+constexpr const char* BigLayerPath = "/Game/Prefabs/BigLayer";
+constexpr uint32 BigLayerNodes = 3000;
+constexpr Guid SecondLayerNode{0x4e4c4159ull, 2};
+constexpr int32 BigLayerScore = 77;
+
+// T count개를 뿌리로 id prefab을 저작 World에 저장한다(first = 첫 뿌리 NodeGuid).
+template <class T>
+bool AuthorManyActorPrefab(PlacementScene& scene, uint64 id, const char* path, uint32 count,
+                           Guid& first) noexcept {
+    World& world = *scene.author;
+    auto level =
+        world.With<Actor>(scene.authored, [](Actor& value) noexcept { return value.GetLevel(); });
+    auto logical = ParseLogicalPath(scene.env.allocator, path);
+    if (!level || !logical ||
+        !scene.set->Create(logical.Value(), GeneratedType<PrefabAsset>::Id(), FixedId(id))) {
+        return false;
+    }
+
+    Array<ObjectHandle> roots(scene.env.allocator);
+    SpawnParams params;
+    params.level = level.Value();
+    for (uint32 index = 0; index < count; ++index) {
+        auto spawned = world.SpawnActor<T>(params);
+        if (!spawned || !roots.TryPushBack(spawned.Value())) {
+            return false;
+        }
+    }
+
+    first = EntityOf(world, roots[0]);
+    return SavePrefab(scene.env.allocator, *scene.set, scene.lock, world,
+                      MakePrefabBodySaveInput(roots.View()), FixedId(id))
+        .IsOk();
+}
+
 // 추가 중첩 배치 레벨을 저장한다(B9 1·6): Holder 배치 하나에 G(nested — 층 뿌리 NodeGuid
 // layerRoot)를 레벨 인스턴스 편집(AddLevelInstanceAddedNested)으로 더한다. layerValues면(G = Lamp,
 // AuthorMarkedPrefab 뒤) G 층 EditorValueScene(EditorOnly 노드)에 MarkerValue, G 층 part(남는
@@ -448,6 +485,52 @@ inline bool SaveNestedPlacementLevel(PlacementScene& scene, uint64 nested, Guid 
     }
 
     return side.Save().IsOk();
+}
+
+// 4096 노드를 넘는 배치 레벨을 저장한다: Holder 배치 하나에 BigLayerId 층을 추가 중첩
+// 둘(NestedLayerNode·SecondLayerNode)로 더하고(펼침 1 + 2 × BigLayerNodes 노드), 둘째 층 첫
+// SaveActor(layerFirst) 점수를 BigLayerScore로 바꾼다(값 항목).
+inline bool SaveBigPlacementLevel(PlacementScene& scene, Guid layerFirst) noexcept {
+    EditorSide side(scene);
+    if (!side.Start(2) || !side.Open()) {
+        return false;
+    }
+
+    PrefabPlacement placement(scene.env.allocator);
+    if (!side.Placement(FirstInstance, HolderId, At(FirstX, 0.0, 0.0), placement)) {
+        return false;
+    }
+
+    auto placed = SpawnPrefabPlacement(*side.placements, side.level, placement);
+    if (!placed) {
+        return false;
+    }
+
+    PrefabLevelInstanceEditInput input;
+    input.sync = side.sync.Get();
+    input.instance = placed.Value();
+    auto added = AddLevelInstanceAddedNested(input, NestedLayerNode, FixedId(BigLayerId),
+                                             At(0.0, NestedLayerY, 0.0));
+    if (!added) {
+        return false;
+    }
+
+    input.instance = added.Value();
+    auto again = AddLevelInstanceAddedNested(input, SecondLayerNode, FixedId(BigLayerId),
+                                             At(0.0, 2.0 * NestedLayerY, 0.0));
+    if (!again) {
+        return false;
+    }
+
+    const Guid layer[] = {SecondLayerNode};
+    auto actor = FindPrefabNode(*side.prefabs, again.Value(), layer, layerFirst);
+    if (!actor) {
+        return false;
+    }
+
+    auto scored = side.world->With<SaveActor>(
+        actor.Value(), [](SaveActor& value) noexcept { value.score = BigLayerScore; });
+    return scored && side.Save().IsOk();
 }
 
 // 저장한 레벨의 첫 배치 기록 원소를 out에 복사한다(편집기 World — 배치 쿠커 직접 호출 입력).

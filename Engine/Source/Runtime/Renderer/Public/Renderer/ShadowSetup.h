@@ -56,8 +56,11 @@ inline constexpr uint32 ShadowAtlasMinSize = 1024;
 struct ShadowCacheSettings {
     // local 광원(spot·point 면)의 정적 깊이를 캐시하는가다.
     bool cacheWholeScene = true;
-    // 캐시 텍스처 전체의 상한(MiB)이다. 넘는 view는 캐시 없이 그린다.
+    // 캐시 텍스처 전체의 상한(MiB — local과 CSM 단이 나눠 쓴다)이다. 넘는 view는 캐시 없이 그린다.
     uint32 wholeSceneCacheMb = 150;
+    // CSM 단의 정적 깊이를 캐시하는가다(43.5d절 BW3b — UE r.Shadow.CSMCaching 기본 0). scrolling이
+    // 없어 단 투영이 완전히 같은 동안(카메라가 멈춘 동안)만 재사용한다.
+    bool csmCaching = false;
 };
 
 struct ShadowSettings {
@@ -166,7 +169,8 @@ struct ShadowStaticCaster {
 
 // 그림자 view 하나의 캐시 방식이다(43.5c절 BW3a — UE EShadowDepthCacheMode).
 enum class ShadowCacheMode : uint8 {
-    // 캐시 없이 범위 전체를 atlas에 그린다(CSM 단, 캐시 끔, 예산 초과 — UE SDCM_Uncached).
+    // 캐시 없이 범위 전체를 atlas에 그린다(캐시 끔, 예산 초과, CSM 단 투영 비호환 — UE
+    // SDCM_Uncached).
     Uncached,
     // 정적 몫을 캐시 텍스처에 새로 그리고 atlas 타일로 복사한 뒤 움직임 몫을 그린다(UE
     // SDCM_StaticPrimitivesOnly 다음 SDCM_MovablePrimitivesOnly).
@@ -177,12 +181,13 @@ enum class ShadowCacheMode : uint8 {
 
 // 캐시 방식 판정 입력이다(ChooseShadowCacheMode).
 struct ShadowCacheQuery {
-    // 캐시 설정이 켜졌는가, local view(spot·point 면)인가다.
+    // 그 종류의 캐시 설정(local은 cacheWholeScene, cascade는 csmCaching)이 켜졌는가다.
     bool enabled = false;
-    bool local = false;
-    // 이 (광원 행, 면)의 항목이 있는가, 그 투영·정적 시전 서명·머티리얼 revision이 이번 프레임과
-    // 같은가, 캐시 텍스처가 Ready인가다.
+    // 이 키(종류, 광원 행, view, 단·면)의 항목이 있는가, 그 투영이 이번 투영과 호환인가
+    // (ShadowCacheProjectionCompatible)·완전히 같은가, 정적 시전 서명·머티리얼 revision이 같은가,
+    // 캐시 텍스처가 Ready인가다.
     bool entryExists = false;
+    bool projectionCompatible = false;
     bool projectionSame = false;
     bool castersSame = false;
     bool materialRevisionSame = false;
@@ -191,15 +196,24 @@ struct ShadowCacheQuery {
     bool withinBudget = false;
 };
 
-// 캐시 방식을 정한다(UE ComputeWholeSceneShadowCacheModes). 끔·CSM 단은 Uncached, 항목이 있고 서명
-// 셋이 같고 텍스처가 Ready면 Reuse, 아니면 예산 안이면 Refresh(항목을 만들거나 다시 그림), 넘으면
-// Uncached다.
+// 캐시 방식을 정한다(UE
+// ComputeWholeSceneShadowCacheModes·ComputeViewDependentWholeSceneShadowCacheModes). 끔이면
+// Uncached, 항목이 있는데 투영이 호환이 아니면 Uncached(호출자가 항목을 무효화해 다음 프레임에
+// Refresh), 항목이 있고 서명 셋이 같고 텍스처가 Ready면 Reuse, 아니면 예산 안이면 Refresh(항목을
+// 만들거나 다시 그림), 넘으면 Uncached다.
 ROCKS_RENDERER_API ShadowCacheMode ChooseShadowCacheMode(const ShadowCacheQuery& query) noexcept;
 
-// 두 그림자 view의 캐시 투영 서명이 같은가다(종류·origin·축 셋·cotHalfFov·near·far·안쪽·타일
-// 해상도·깊이 bias 셋 — 저장 깊이를 정하는 값). 광원 이동·회전·반경과 해상도 변경은 다르다.
+// 두 그림자 view의 캐시 투영 서명이 같은가다(키·origin·축 셋·cotHalfFov·near·far·반폭·깊이
+// 범위·안쪽·타일 해상도·깊이 bias 셋 — 저장 깊이를 정하는 값). 광원 이동·회전·반경, 해상도 변경,
+// CSM 단의 카메라 이동은 다르다.
 ROCKS_RENDERER_API bool SameShadowCacheProjection(const ShadowViewSetup& a,
                                                   const ShadowViewSetup& b) noexcept;
+
+// 캐시 항목의 투영(cached)이 이번 투영(current)과 호환인가다(43.5d절 BW3b). CSM 단은 키·축 셋·
+// 반폭이 같아야 한다(UE WorldToLight·WAxis·SubjectBounds.SphereRadius — 광원 방향·단 반경 변경은
+// 비호환). local view는 언제나 호환이다(투영이 바뀌면 같은 프레임에 Refresh — 43.5c절).
+ROCKS_RENDERER_API bool ShadowCacheProjectionCompatible(const ShadowViewSetup& cached,
+                                                        const ShadowViewSetup& current) noexcept;
 
 // 이 시간(초 — view 0 realTime) 동안 쓰지 않은 캐시 항목을 버린다(UE CSMSceneExtension 2초 LRU).
 inline constexpr double ShadowCacheUnusedSeconds = 2.0;

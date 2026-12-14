@@ -56,6 +56,11 @@ constexpr int StarvationFrames = 30;
 // 예산 시험 대상 수와 sight trace 상한(기본 설정).
 constexpr int BudgetTargets = 10;
 constexpr usize DefaultMaxTraces = 6;
+// 계속 보이는 동안 통지가 없음을 볼 frame 수다.
+constexpr int SteadyFrames = 30;
+// 기본 놓치는 반경(cm)과 범위 밖 목록으로 보내는 배율이다(중요도 0은 약 1.095배 — 넉넉히 1.2배).
+constexpr double DefaultLoseRadius = 3500.0;
+constexpr double OutOfRangeScale = 1.2;
 
 bool Near(double value, double expected) noexcept {
     return math::Abs(value - expected) <= Tolerance;
@@ -291,6 +296,29 @@ struct SightWorld {
     UniquePtr<Engine> engine;
 };
 
+// 한 대상의 TargetPerceptionUpdated 수를 센다.
+struct TargetNotices {
+    ObjectHandle target;
+    int updates = 0;
+};
+
+bool CountTargetNotices(SightWorld& world, ObjectHandle perception, TargetNotices& notices,
+                        const void* owner) noexcept {
+    auto added = world.Current().With<AiPerceptionComponent>(
+        perception, [&](AiPerceptionComponent& value) noexcept {
+            return value.AddObserver(
+                owner, AiPerceptionObserver::CreateLambda(
+                           [&notices](const AiPerceptionComponent&,
+                                      const AiPerceptionNotice& notice) noexcept {
+                               if (notice.kind == AiPerceptionNoticeKind::TargetPerceptionUpdated &&
+                                   notice.target == notices.target) {
+                                   ++notices.updates;
+                               }
+                           }));
+        });
+    return added && added.Value();
+}
+
 AiSenseConfigSight NeutralSight() noexcept {
     AiSenseConfigSight sight;
     sight.detectionByAffiliation.detectNeutrals = true;
@@ -377,6 +405,43 @@ TEST(AiSenseSight_Basic) {
     world.Relocate(far, Vec3d(3200.0, 100.0, 0.0));
     world.Frames(SettleFrames);
     CHECK(!world.Sees(wide.perception, far));
+}
+
+// 9.14절 sight는 바뀔 때만 알린다(OnPerceptionChange): 처음 볼 때 한 번, 보이는 동안 없음, 놓칠 때
+// 한 번, 다시 볼 때 한 번. 범위 밖(중요도 0)으로 가면 범위 밖 목록으로 옮겨지고 돌아오면 다시
+// 범위 안 목록에서 본다.
+TEST(AiSenseSight_NoticesOnChangeAndRange) {
+    SightWorld world;
+    REQUIRE(world.Start());
+    const Observer observer = world.ObserverAt(Vec3d(), NeutralSight());
+    REQUIRE(!observer.perception.IsNull());
+    const Vec3d near(1000.0, 0.0, 0.0);
+    TargetNotices notices;
+    notices.target = world.NeutralPawn(near);
+    REQUIRE(!notices.target.IsNull());
+    const int owner = 0;
+    REQUIRE(CountTargetNotices(world, observer.perception, notices, &owner));
+    world.Frames(SettleFrames);
+    REQUIRE(world.Sees(observer.perception, notices.target));
+    CHECK(notices.updates == 1);
+    world.Frames(SteadyFrames);
+    CHECK(notices.updates == 1);
+
+    AiSenseSight* sight = world.Sight();
+    REQUIRE(sight != nullptr);
+    const usize outOfRangeBefore = sight->OutOfRangeQueryCount();
+    world.Relocate(notices.target, Vec3d(DefaultLoseRadius * OutOfRangeScale, 0.0, 0.0));
+    world.Frames(SettleFrames);
+    CHECK(!world.Sees(observer.perception, notices.target));
+    CHECK(notices.updates == 2);
+    CHECK(sight->OutOfRangeQueryCount() == outOfRangeBefore + 1);
+
+    // 돌아오면 범위 밖 목록에서 다시 범위 안으로 옮겨져 본다.
+    world.Relocate(notices.target, near);
+    world.Frames(StarvationFrames);
+    CHECK(world.Sees(observer.perception, notices.target));
+    CHECK(notices.updates == 3);
+    CHECK(sight->OutOfRangeQueryCount() == outOfRangeBefore);
 }
 
 // 9.14절 trace: 벽이 가리면 안 보이고, 벽을 치우면 본다. 대상 자신의 충돌은 막지 않는다(IsOwnedBy).
@@ -508,6 +573,21 @@ TEST(AiSenseSight_AutoSuccessInterfaceAndRelease) {
     CHECK(!world.Knows(judged.perception, target));
     world.Frames(SettleFrames);
     CHECK(world.Sees(judged.perception, target));
+
+    // 잊으면 마지막 본 위치도 지운다(UE ForgetPreviousResult): 원뿔 밖으로 옮기면 자동 성공 범위
+    // 안이어도 보지 않는다.
+    const Observer forgetful = world.ObserverAt(ObserverOrigin(2), automatic);
+    REQUIRE(!forgetful.perception.IsNull());
+    const ObjectHandle walker = world.NeutralPawn(ObserverOrigin(2) + Vec3d(200.0, 0.0, 0.0));
+    REQUIRE(!walker.IsNull());
+    world.Frames(SettleFrames);
+    REQUIRE(world.Sees(forgetful.perception, walker));
+    (void)world.Current().With<AiPerceptionComponent>(
+        forgetful.perception,
+        [&](AiPerceptionComponent& value) noexcept { value.ForgetActor(walker); });
+    world.Relocate(walker, ObserverOrigin(2) + Vec3d(-150.0, 0.0, 0.0));
+    world.Frames(SettleFrames);
+    CHECK(!world.Sees(forgetful.perception, walker));
 
     // 대상이 끝나면 sight 원천에서 풀리고 정보가 지워진다.
     const usize targetsBefore = world.Sight()->TargetCount();

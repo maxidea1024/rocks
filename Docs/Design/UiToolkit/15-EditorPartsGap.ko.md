@@ -206,7 +206,7 @@ Game UI 탭(UiWidget·UiScreens 게임 위젯 진열)은 39.3·39.7절 GL1c·GL1
 
 | 번호 | 빈칸 | 담당 |
 |---|---|---|
-| G1 | 위치 단위 표시를 끈 상태의 단위 입력 — `NumericUnitOptions`에 "단위 숨김" 표지(표시하지 않되 "1m" 입력은 받음, 34.3절) | 34장 후속(숫자 입력 다음 손질 때) |
+| G1 | 위치 단위 표시를 끈 상태의 단위 입력 — `NumericUnitOptions`에 "단위 숨김" 표지(표시하지 않되 "1m" 입력은 받음, 34.3절) | 해소(2026-12-14 — 24.4절 `hideUnits`, 34장 위치 칸) |
 | G2 | 리플렉션 → PropertyGrid 원본(FieldHandle, 형식별 값 칸 자동 선택, 사용자 정의 등록, 여러 객체) | CU1(진행 중) → FieldHandle(스펙 6절) |
 | G3 | Object Transaction·Undo(drag 한 번에 Undo 하나) | Strata 편집 단계 |
 | G4 | 필터 식·필터 칩·검색 콤보는 해소(UW4u-a1 — 41장). 남은 것: 저장된 검색·사용자 정의 텍스트 필터(UE `SFilterSearchBox` 저장·`FCustomTextFilter`), 추가 단추의 켜짐 배지(UE `Icons.BadgeModified`), Content Browser 견본의 칩 막대 | Strata 콘텐츠 브라우저 단계 |

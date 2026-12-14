@@ -280,7 +280,7 @@ public:
     explicit LonerAi(Allocator& allocator) noexcept : AiController(allocator) {
     }
 
-    bool ShouldSyncBlackboardWith(const Component& otherBlackboard) const noexcept override {
+    bool ShouldSyncBlackboardWith(const AiBlackboardBase& otherBlackboard) const noexcept override {
         (void)otherBlackboard;
         return false;
     }
@@ -1063,6 +1063,153 @@ TEST(Blackboard_SyncedKeysPropagate) {
             CHECK(bb.SetValueAsBool(BlackboardKey(0), true));
         }));
     }
+}
+
+// 2.6절 AiController 기본 동기 판단(UE ShouldSyncBlackboardWith): 자기 blackboard와 상대 에셋이
+// 관련됐을 때만 나눈다. 공통 부모를 둔 형제 에셋은 관련됐고(UE IsRelatedTo), 자기 blackboard를
+// 지정하지 않은 controller는 나누지 않는다.
+TEST(Blackboard_ControllerSyncNeedsRelatedAssets) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    AssetEnv& env = *fixture.assets;
+    const ObjectHandle root = env.Make("PatrolBase", {}, {"Alarm"}, {BlackboardKeyKind::Bool});
+    const ObjectHandle scout = env.Make("Scout", root, {"Trail"}, {BlackboardKeyKind::String});
+    const ObjectHandle sentry = env.Make("Sentry", root, {"Post"}, {BlackboardKeyKind::Int});
+    REQUIRE(
+        env.EditKey(root, 0, [](BlackboardEntry& entry) noexcept { entry.instanceSynced = true; }));
+    World& world = fixture.Current();
+
+    // 두 controller가 각자 blackboard를 지정하면 형제 에셋끼리 부모 동기 key를 나눈다.
+    auto scoutAi = world.SpawnActor<AiController>();
+    auto sentryAi = world.SpawnActor<AiController>();
+    REQUIRE(scoutAi && sentryAi);
+    const ObjectHandle scoutBoard = fixture.AddBlackboard(scoutAi.Value(), true);
+    const ObjectHandle sentryBoard = fixture.AddBlackboard(sentryAi.Value(), true);
+    REQUIRE(!scoutBoard.IsNull() && !sentryBoard.IsNull());
+    REQUIRE(fixture.Initialize(scoutBoard, env.Layout(scout)));
+    REQUIRE(fixture.Initialize(sentryBoard, env.Layout(sentry)));
+    REQUIRE(world.With<AiController>(
+        scoutAi.Value(), [&](AiController& ai) noexcept { return ai.SetBlackboard(scoutBoard); }));
+    REQUIRE(world.With<AiController>(sentryAi.Value(), [&](AiController& ai) noexcept {
+        return ai.SetBlackboard(sentryBoard);
+    }));
+    REQUIRE(fixture.On(scoutBoard, [](BlackboardComponent& bb) noexcept {
+        CHECK(bb.SetValueAsBool(BlackboardKey(0), true));
+    }));
+    REQUIRE(fixture.On(sentryBoard, [](BlackboardComponent& bb) noexcept {
+        CHECK(bb.GetValueAsBool(BlackboardKey(0)));
+    }));
+
+    // blackboard를 지정하지 않은 controller 둘은 brain이 있어도 나누지 않는다(기본은 참이 아니다).
+    auto idleA = world.SpawnActor<AiController>();
+    auto idleB = world.SpawnActor<AiController>();
+    REQUIRE(idleA && idleB);
+    const ObjectHandle idleBoardA = fixture.AddBlackboard(idleA.Value(), true);
+    const ObjectHandle idleBoardB = fixture.AddBlackboard(idleB.Value(), true);
+    REQUIRE(!idleBoardA.IsNull() && !idleBoardB.IsNull());
+    REQUIRE(fixture.Initialize(idleBoardA, env.Layout(scout)));
+    REQUIRE(fixture.Initialize(idleBoardB, env.Layout(scout)));
+    // 부모 key는 초기화 때 복사하지 않으므로 둘 다 거짓에서 시작한다.
+    REQUIRE(fixture.On(idleBoardA, [](BlackboardComponent& bb) noexcept {
+        CHECK(!bb.GetValueAsBool(BlackboardKey(0)));
+        CHECK(bb.SetValueAsBool(BlackboardKey(0), true));
+    }));
+    REQUIRE(fixture.On(idleBoardB, [](BlackboardComponent& bb) noexcept {
+        CHECK(!bb.GetValueAsBool(BlackboardKey(0)));
+    }));
+
+    // 지정한 controller 쪽과는 나눈다(UE OR 규칙 — 한쪽 AI 주인이 허락하면 퍼진다).
+    REQUIRE(fixture.On(scoutBoard, [](BlackboardComponent& bb) noexcept {
+        CHECK(bb.SetValueAsBool(BlackboardKey(0), false));
+    }));
+    REQUIRE(fixture.On(idleBoardA, [](BlackboardComponent& bb) noexcept {
+        CHECK(!bb.GetValueAsBool(BlackboardKey(0)));
+    }));
+}
+
+// 2.12절 동기 전파 재진입: 전파는 쓴 값의 사본을 퍼뜨린다(상대 관찰자가 쓰는 쪽을 다시 써도 남은
+// 상대는 처음 값을 받는다 — UE SetValue 인자 사본). 자기 관찰자가 다시 초기화하면 전파하지 않는다.
+TEST(Blackboard_SyncedPropagationReentry) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    AssetEnv& env = *fixture.assets;
+    const ObjectHandle radio = env.Make("Radio", {}, {"Call"}, {BlackboardKeyKind::String});
+    const ObjectHandle other = env.Make("Other", {}, {"Note"}, {BlackboardKeyKind::String});
+    REQUIRE(env.EditKey(radio, 0,
+                        [](BlackboardEntry& entry) noexcept { entry.instanceSynced = true; }));
+    auto layout = env.Layout(radio);
+    REQUIRE(layout && layout->HasSynchronizedKeys());
+    World& world = fixture.Current();
+
+    const ObjectHandle writer = fixture.SpawnBlackboard();
+    const ObjectHandle meddler = fixture.SpawnBlackboard();
+    const ObjectHandle last = fixture.SpawnBlackboard();
+    REQUIRE(fixture.Initialize(writer, layout));
+    REQUIRE(fixture.Initialize(meddler, layout));
+    REQUIRE(fixture.Initialize(last, layout));
+    // 할당을 다시 하게 할 만큼 긴 값이다.
+    constexpr StringView LongCall =
+        "a long radio call that does not fit in the buffer of the short first call at all";
+    bool meddled = false;
+    REQUIRE(fixture.On(meddler, [&](BlackboardComponent& bb) noexcept {
+        CHECK(bb.RegisterObserver(0, nullptr,
+                                  BlackboardObserver::CreateLambda(
+                                      [&world, &meddled, writer, LongCall](
+                                          const BlackboardComponent&, BlackboardKey) noexcept {
+                                          if (!meddled) {
+                                              meddled = true;
+                                              CHECK(world.With<BlackboardComponent>(
+                                                  writer, [&](BlackboardComponent& w) noexcept {
+                                                      CHECK(w.SetValueAsString(BlackboardKey(0),
+                                                                               LongCall));
+                                                  }));
+                                          }
+
+                                          return BlackboardNotificationResult::ContinueObserving;
+                                      })));
+    }));
+    REQUIRE(fixture.On(writer, [](BlackboardComponent& bb) noexcept {
+        CHECK(bb.SetValueAsString(BlackboardKey(0), "x"));
+    }));
+    CHECK(meddled);
+    REQUIRE(fixture.On(writer, [&](BlackboardComponent& bb) noexcept {
+        CHECK(bb.GetValueAsString(BlackboardKey(0)) == LongCall);
+    }));
+    REQUIRE(fixture.On(meddler, [&](BlackboardComponent& bb) noexcept {
+        CHECK(bb.GetValueAsString(BlackboardKey(0)) == LongCall);
+    }));
+    // 바깥 전파는 처음 값 "x"의 사본을 끝까지 퍼뜨린다(UE와 같은 순서 — 안쪽 전파 뒤에 덮는다).
+    REQUIRE(fixture.On(last, [](BlackboardComponent& bb) noexcept {
+        CHECK(bb.GetValueAsString(BlackboardKey(0)) == StringView("x"));
+    }));
+
+    // 자기 관찰자가 다른 에셋으로 다시 초기화하면 전파하지 않는다(같은 번호가 다른 key다).
+    auto otherLayout = env.Layout(other);
+    REQUIRE(otherLayout);
+    const ObjectHandle switcher = fixture.SpawnBlackboard();
+    REQUIRE(fixture.Initialize(switcher, layout));
+    bool switched = false;
+    REQUIRE(fixture.On(switcher, [&](BlackboardComponent& bb) noexcept {
+        CHECK(bb.RegisterObserver(0, nullptr,
+                                  BlackboardObserver::CreateLambda(
+                                      [&world, &switched, switcher, otherLayout](
+                                          const BlackboardComponent&, BlackboardKey) noexcept {
+                                          if (!switched) {
+                                              switched = true;
+                                              CHECK(world.With<BlackboardComponent>(
+                                                  switcher, [&](BlackboardComponent& s) noexcept {
+                                                      return s.InitializeBlackboard(otherLayout);
+                                                  }));
+                                          }
+
+                                          return BlackboardNotificationResult::ContinueObserving;
+                                      })));
+        CHECK(bb.SetValueAsString(BlackboardKey(0), "switch"));
+    }));
+    CHECK(switched);
+    REQUIRE(fixture.On(last, [](BlackboardComponent& bb) noexcept {
+        CHECK(bb.GetValueAsString(BlackboardKey(0)) == StringView("x"));
+    }));
 }
 
 // 2.5절: 같은 에셋 재초기화는 값을 지키고, 다른 에셋은 옛 값을 소멸한다. 호환 판단.

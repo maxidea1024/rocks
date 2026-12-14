@@ -20,6 +20,9 @@
 #include <Navigation/NavMeshBoundsVolume.h>
 #include <Navigation/NavTileJobTestHooks.h>
 #include <Navigation/NavigationWorldSubsystem.h>
+#include <Core/Text/NamePool.h>
+#include <Navigation/NavAreaTable.h>
+#include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -611,6 +614,23 @@ TEST(AiMove_BuildQueryAndCostLimit) {
     request.costLimitFactor = 0.1;
     request.minimumCostLimit = 500.0;
     CHECK(build(request).costLimit == 500.0);
+    // 배율은 요청 filter의 것이다(UE NavFilter->GetHeuristicScale — 생성 배율 × filter의 가장 낮은
+    // 이동 비용). 기본 area 표의 가장 낮은 비용은 1이다.
+    auto filtered = navigation->HeuristicScale({}, &filter);
+    REQUIRE(filtered);
+    CHECK(filtered.Value() == scale.Value());
+    // 잘못된 filter(비유한 덮어쓰기)는 InvalidArgument다.
+    NamePool* const names = world.Objects().Names();
+    REQUIRE(names != nullptr);
+    auto defaultArea = names->TryIntern(NavAreaDefaultName);
+    REQUIRE(defaultArea);
+    NavQueryFilter broken(fixture.allocator);
+    NavFilterArea nan;
+    nan.area = defaultArea.Value();
+    nan.overrideTravelCost = true;
+    nan.travelCostOverride = platform::PlatformMath::QuietNaN<float>();
+    CHECK(broken.areas.TryPushBack(nan));
+    CHECK(navigation->HeuristicScale({}, &broken).Error() == ErrorCode::InvalidArgument);
 
     // 기본 filter는 사본이고 null이 지운다.
     CHECK(world.With<AiController>(agent.ai, [&](AiController& value) noexcept {

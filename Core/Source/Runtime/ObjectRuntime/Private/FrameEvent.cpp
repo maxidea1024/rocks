@@ -13,6 +13,13 @@ namespace {
 
 using FrameDelegate = Delegate<void(const void*)>;
 
+// 두 배치가 같은 frame을 만드는지다(TakeState — 칸 서술은 digest가 담는다).
+bool SameFrameEventLayout(const FrameLayout& left, const FrameLayout& right) noexcept {
+    return left.size == right.size && left.alignment == right.alignment &&
+           left.count == right.count && left.errorOffset == right.errorOffset &&
+           left.digest == right.digest;
+}
+
 } // namespace
 
 struct FrameEvent::State {
@@ -477,6 +484,27 @@ bool FrameEvent::IsBound() const noexcept {
 
 usize FrameEvent::BindingCount() const noexcept {
     return state_ == nullptr ? 0 : state_->records.Size();
+}
+
+Result<void> FrameEvent::TakeState(FrameEvent& source) noexcept {
+    if (source.state_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (state_ != nullptr || allocator_ != source.allocator_ ||
+        !SameFrameEventLayout(*layout_, *source.layout_)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (source.state_->current != nullptr) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    // delegate 항목은 상태 주소를 쥐므로 상태 자체는 옮기지 않고 소유만 넘긴다.
+    state_ = source.state_;
+    source.state_ = nullptr;
+    state_->layout = layout_;
+    return Result<void>::Success();
 }
 
 Result<void> FrameEvent::TryBroadcast(const EventContext& context, const void* frame) noexcept {

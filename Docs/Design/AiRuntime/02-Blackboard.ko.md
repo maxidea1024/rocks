@@ -108,7 +108,7 @@ UE 원본: `AI/Classes/BehaviorTree/BlackboardData.h`·`BlackboardComponent.h`·
 - `GetValueAsBool`·`Int`·`Float`·`Enum`·`Name`·`String`(→ `StringView` — 다음 쓰기·지우기·재초기화까지 유효)·`Vector`·`Rotator`·`Object`·`Class`: 에셋 없음·key 없음·종류 다름이면 그 종류의 무효 값(UE `InvalidValue` — false·0·None·빈 문자열·`AiInvalidLocation`·`AiInvalidRotation`·null·무효 id).
 - `SetValueAsBool`… `→ Result<void>`(AID6): 종류 다름 `TypeMismatch`, 에셋 없음·key 없음 `NotFound`, 할당 실패 그 오류. 값이 바뀌었으면 그 key 관찰자에 통지하고, 동기 key면 같은 에셋 사슬을 쓰고 `ShouldSyncWithBlackboard`인 다른 component에 같은 이름 key가 있으면 같은 값을 쓰고 그쪽 관찰자에 통지한다(바뀜 판정 없이 — UE). 그쪽 key 종류가 다르면 Warning 뒤 건너뛴다(UE `check`). 그쪽 String 할당 실패는 Error 로그 뒤 그 오류다(자기 값은 이미 바뀌었다). 이때 `AiSystem`이 없으면 Error 뒤 `NotReady`다.
 - `IsVectorValueSet(key)`, `GetLocationFromEntry(key, out) → bool`, `GetRotationFromEntry(key, out) → bool`, `IsKeyOfKind(key, kind)`(UE `IsKeyOfType<T>`).
-- `ClearValue(key)`(반환 없음 — UE `void`): 값이 비어 있지 않으면 지운 뒤 통지하고, 동기 key면 다른 component 값도 지우고 통지한다(UE).
+- `ClearValue(key)`(반환 없음 — UE `void`): 값이 비어 있지 않으면 지운 뒤 통지하고, 동기 key면 지운 자기 값을 다른 component에 복사하고 통지한다(UE `CopyValues` — 상대 규칙으로 지우지 않으므로 Struct `structDefault`가 달라도 쓰는 쪽 기본값이 된다, 2.12절).
 - 시험(UE `UBlackboardKeyType::Wrapped*Operation`): `TestBasicOperation(key, op)`, `TestArithmeticOperation(key, op, intValue, floatValue)`, `TestTextOperation(key, op, text)` — key가 없거나 종류가 그 시험 종류가 아니면 거짓. `KeyTestOperation(key)`(UE `GetTestOperation`), `DescribeArithmeticParam(key, intValue, floatValue, out)`.
 - `CopyKeyValue(source, destination) → Result<bool>`: 두 key 종류가 같아야 한다(아니면 false). 통지하지 않는다(UE).
 - `CompareKeyValues(keyA, keyB) → BlackboardCompare`: 종류가 다르면 NotEqual(UE는 호출자가 넘긴 종류로 비교하고 검사하지 않는다).
@@ -128,7 +128,7 @@ UE 원본: `AI/Classes/BehaviorTree/BlackboardData.h`·`BlackboardComponent.h`·
 ### 2.6 Gameplay 접점
 
 - `BrainComponent::AiOwner() → ObjectHandle`(UE `GetAIOwner`): 주인 Actor가 `AiController`면 그것, Pawn이면 그 Controller가 `AiController`일 때 그것, 아니면 null이다. UE는 등록 때 캐시한다(`OnRegister`). Rocks는 부를 때 계산한다(Possess 뒤에도 맞다).
-- `AiController::ShouldSyncBlackboardWith(const Component& otherBlackboard) const → bool`(virtual, 기본 true — AID10).
+- `AiController::ShouldSyncBlackboardWith(const AiBlackboardBase& otherBlackboard) const → bool`(virtual — AID10). 기본은 UE(`AIController.cpp:1153`)처럼 자기 blackboard(`SetBlackboard`로 지정)와 상대가 모두 에셋이 있고 관련됐을 때만 참이다. 관련은 UE `UBlackboardData::IsRelatedTo`(같은 에셋, 한쪽이 다른 쪽 부모 사슬, 부모끼리 관련 — 공통 부모를 둔 형제도 관련)다. Gameplay는 layout을 모르므로 `AiBlackboardBase`의 virtual `IsRelatedToLayout(const BlackboardLayout&)`·`IsBlackboardRelatedTo(const AiBlackboardBase&)`(기본 거짓)로 묻고 `BlackboardComponent`가 덮는다(개정 31).
 - 엔진 런타임 39.3절에 두 함수를 적었다.
 
 ### 2.7 key 선택자
@@ -186,6 +186,7 @@ UE 원본: `AI/Classes/BehaviorTree/BlackboardData.h`·`BlackboardComponent.h`·
 | `Blackboard_CompareAndCopy` | 순서 있는 비교·NotEqual, 종류 다른 비교·복사 거부, 복사는 통지 없음 |
 | `Blackboard_ObjectValuesFollowWorld` | Actor 위치·회전 뽑기, Actor가 죽으면 읽기 null·시험 NotSet·IsEmpty 거짓 |
 | `Blackboard_SyncedKeysPropagate` | 두 번째 component가 초기 값을 복사받고, 쓰기·지우기가 다른 component에 퍼지고 통지되며, `ShouldSyncBlackboardWith` 거짓이면 퍼지지 않고, `AiSystem` 없으면 `NotReady` |
+| `Blackboard_ControllerSyncNeedsRelatedAssets` | 기본 동기 판단: blackboard를 지정한 controller의 형제 에셋끼리 부모 동기 key를 나누고, 지정하지 않은 controller 둘은 나누지 않으며, 한쪽이 허락하면 퍼진다(OR) |
 | `Blackboard_ReinitializeDestroysValues` | 같은 에셋 재초기화는 값을 지키고, 다른 에셋은 옛 값을 소멸한다 |
 | `Blackboard_KeySelectorResolves` | 허용 종류로 첫 key 고르기(파생 baseClass 포함), None 허용, 없는 이름 Warning·무효 |
 | `Blackboard_SelfKeyFollowsParent` | 부모 없으면 SelfActor 추가, 부모가 있으면 자기 항목 제거 |
@@ -239,3 +240,15 @@ UE `UBlackboardComponent::DefaultBlackboardAsset`(EditDefaultsOnly, 하드 참�
 - 다른 패키지의 `parent`는 Hard 의존이다(부모가 함께 로드된다 — UE 하드 참조).
 - 쿠킹 패키지에는 EditorOnly 필드가 없다.
 - 로드한 에셋으로 만든 사본은 원본 사본과 key 번호·이름·종류·기본값이 같다.
+
+### 2.12 리뷰 반영(2026-12-14)
+
+밀린 단계 리뷰(AI1)에서 고친 것과 주의다.
+
+- **전파 값 사본**: 동기 key 전파는 쓴 값의 사본(`BlackboardSyncedValue` — String·Struct는 할당한 사본)을 퍼뜨린다(UE `SetValue` 인자 사본). 상대 관찰자가 쓰는 쪽 값을 다시 쓰거나 다시 초기화해도 남은 상대는 처음 값을 받는다(전에는 쓰는 쪽 값 블록·String 버퍼를 가리켜 해제된 메모리를 읽을 수 있었다). 대상 component는 먼저 모은 뒤 차례로 쓴다.
+- **재초기화 뒤 전파 안 함**: `SetValue`·`ClearValue`의 통지 안에서 자기 관찰자가 이 blackboard를 다시 초기화하면(사본이 바뀌면) Info 뒤 전파하지 않는다(같은 번호가 다른 key다 — UE는 새 사본의 그 번호를 퍼뜨린다).
+- **지우기 전파**: 2.5절 `ClearValue` — UE처럼 지운 값을 복사한다.
+- **등록 순회 중 변경**: `AiSystem::ForEachBlackboardComponent`를 도는 동안 등록·해제가 오면 Error `Blackboard registrations changed while they were being iterated`(계약 위반 — 메모리는 안전하지만 대상을 건너뛰거나 두 번 줄 수 있다).
+- **controller 기본 동기 판단**(AI2 리뷰, 개정 31): 기본 참이던 `ShouldSyncBlackboardWith`를 UE처럼 에셋 관련성으로 바꿨다(2.6절). blackboard를 지정하지 않은 controller는 나누지 않는다.
+- **주의(UE와 같음)**: 다른 에셋으로 다시 초기화해도 관찰자는 옛 key 번호로 남는다. `IsCompatibleWith`·`KeyId(Name)`은 두 사본의 key 이름이 같은 이름 pool의 `Name`이라는 전제를 쓴다(다른 Registry에서 만든 사본끼리는 거짓).
+- **시험**: `Blackboard_SyncedPropagationReentry`(상대 관찰자가 쓰는 쪽에 긴 값을 다시 써도 세 번째가 처음 값을 받음, 자기 관찰자가 재초기화하면 전파 안 함).

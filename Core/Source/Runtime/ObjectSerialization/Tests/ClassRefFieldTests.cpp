@@ -1,4 +1,8 @@
 #include "ClassRefTestSupport.h"
+#include <ReflectionTestFixtures/ClassFlagFixture.generated.h>
+#include <Core/Guid.h>
+#include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
 
 // 리플렉션 B9d2 ClassRef PROPERTY의 쓰기 검사와 타입 도구 이름 시험이다(Docs/Design/
 // ReflectionExtensions.ko.md 5.2절): 등록 write(FieldWriteOperation)·경로 쓰기(최상위·struct 멤버·
@@ -293,6 +297,85 @@ TEST(ClassRef_ResolveAndGeneratedToolNames) {
         const TypeSchema& schema = TypeOf<ClassHolder>();
         CHECK(StringView(schema.toolName.Data(), schema.toolName.Size()) ==
               StringView("ClassHolder"));
+    }
+
+    CHECK(types.Shutdown());
+}
+
+// 클래스 참조 텍스트 공용 해석(Docs/Design/EngineRuntime 40.3절 — ClassRef 텍스트와 설정 클래스
+// 이름 칸): none은 빈 값, 타입 도구 이름(대소문자 무시)·36자·32자 TypeId 텍스트는 그 클래스이고
+// Base 아래 파생·추상 클래스를 받는다. 미등록 이름·TypeId는 NotFound·UnknownClass, struct는
+// NotAClass, Base 밖은 NotDerived, 이름 형식이 아니면 NotATypeName이다.
+TEST(ClassRef_ParseText) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    REQUIRE(RegisterFixture(types));
+    {
+        const TypeId base = TypeIdOf<ClassBase>();
+        auto parse = [&](StringView text, TypeId expectedBase,
+                         ClassReferenceTextFailure& why) noexcept {
+            return ParseClassReferenceText(types, text, expectedBase, &why);
+        };
+
+        ClassReferenceTextFailure why = ClassReferenceTextFailure::NotDerived;
+        auto none = parse("None", base, why);
+        CHECK(none && none.Value() == TypeId{} && why == ClassReferenceTextFailure::None);
+        auto leaf = parse("classleaf", base, why);
+        CHECK(leaf && leaf.Value() == TypeIdOf<ClassLeaf>());
+        auto abstract = parse("ClassBase", base, why);
+        CHECK(abstract && abstract.Value() == base);
+        auto renamed = parse("Fixture.Renamed", TypeId{}, why);
+        CHECK(renamed && renamed.Value() == TypeIdOf<ClassRenamed>());
+        // Deprecated 클래스는 받는다(값 판정 CheckClassReferenceLease와 같다 — 쓰기 거부는 쓰기
+        // 경로).
+        REQUIRE(GeneratedType<reflection_fixture::KindBase>::Register(types));
+        REQUIRE(GeneratedType<reflection_fixture::DeprecatedThing>::Register(types));
+        auto deprecated = parse("DeprecatedThing", TypeIdOf<reflection_fixture::KindBase>(), why);
+        CHECK(deprecated && deprecated.Value() == TypeIdOf<reflection_fixture::DeprecatedThing>() &&
+              why == ClassReferenceTextFailure::None);
+
+        // TypeId 텍스트 둘(하이픈 36자·rocksids 32자).
+        auto formatted = TryFormat(allocator, "{}", TypeIdOf<ClassDerived>());
+        REQUIRE(formatted);
+        String full = Move(formatted.Value());
+        auto byId = parse(full.View(), base, why);
+        CHECK(byId && byId.Value() == TypeIdOf<ClassDerived>());
+        String compact(allocator);
+        for (const char c : full.View()) {
+            if (c != '-') {
+                REQUIRE(compact.TryAppend(StringView(&c, 1)));
+            }
+        }
+
+        auto byCompact = parse(compact.View(), base, why);
+        CHECK(byCompact && byCompact.Value() == TypeIdOf<ClassDerived>());
+
+        const struct {
+            const char* text;
+            TypeId base;
+            ErrorCode error;
+            ClassReferenceTextFailure why;
+        } rejected[] = {
+            {"NoSuchClass", base, ErrorCode::NotFound, ClassReferenceTextFailure::UnknownClass},
+            {"00000000-0000-0000-0000-0000000000ff", base, ErrorCode::NotFound,
+             ClassReferenceTextFailure::UnknownClass},
+            {"ClassValue", base, ErrorCode::InvalidArgument, ClassReferenceTextFailure::NotAClass},
+            {"ClassStranger", base, ErrorCode::InvalidArgument,
+             ClassReferenceTextFailure::NotDerived},
+            {"ClassBase", TypeIdOf<ClassDerived>(), ErrorCode::InvalidArgument,
+             ClassReferenceTextFailure::NotDerived},
+            {"", base, ErrorCode::InvalidArgument, ClassReferenceTextFailure::NotATypeName},
+            {"Class Leaf", base, ErrorCode::InvalidArgument,
+             ClassReferenceTextFailure::NotATypeName},
+        };
+        for (const auto& item : rejected) {
+            why = ClassReferenceTextFailure::None;
+            auto parsed = parse(StringView(item.text), item.base, why);
+            CHECK(!parsed && parsed.Error() == item.error && why == item.why);
+        }
+
+        // failure 인자는 선택이다.
+        CHECK(ParseClassReferenceText(types, "ClassLeaf", base));
     }
 
     CHECK(types.Shutdown());

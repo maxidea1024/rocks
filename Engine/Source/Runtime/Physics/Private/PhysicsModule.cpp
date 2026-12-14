@@ -2,7 +2,12 @@
 #include <Config/ConfigContext.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Module/ModuleEntry.h>
+#include <ModuleLoader/HostServices.h>
+#include <ModuleLoader/ModuleStartContext.h>
+#include <World/SubsystemCatalogOffer.h>
+#include <World/WorldSubsystemCatalog.h>
 #include <Physics/Physics.module.generated.h>
+#include <Physics/PhysicsWorldSubsystem.h>
 #include <Physics/PhysicsSettings.generated.h>
 #include <Physics/PhysicsSettings.h>
 
@@ -11,13 +16,28 @@ namespace rocks {
 namespace {
 
 // Physics 모듈의 수명 객체다(Docs/Design/ModuleLoader 3.2절). Jolt 공유 자원은 장면이 쥐므로
-// (PMD21) 시작할 일은 없고, 물리 설정은 HostSettings가 설정 파일을 읽기 전에 모든 모듈의
-// RegisterSettings를 부를 때 등록한다.
-class PhysicsModule final : public DefaultModuleImplementation {
+// (PMD21) 시작 때 물리 World Subsystem을 World catalog에 올리고(40장 ERD135), 물리 설정은
+// HostSettings가 설정 파일을 읽기 전에 모든 모듈의 RegisterSettings를 부를 때 등록한다.
+class PhysicsModule final : public ModuleImplementation {
 public:
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
         return context.RegisterSettings<PhysicsSettings>();
     }
+
+    // 이 모듈의 World Subsystem을 World catalog에 올린다(Docs/Design/EngineRuntime 40장
+    // ERD135 — GameInstanceConfig::moduleSubsystems로 시작한 게임 World가 만든다).
+    Result<void> Startup(ModuleStartContext& context) noexcept override {
+        static const WorldSubsystemType types[] = {PhysicsWorldSubsystem::Type()};
+        return offer_.Offer(context.Services().Find<WorldSubsystemCatalog>(), "Physics",
+                            Span<const WorldSubsystemType>(types));
+    }
+
+    void Shutdown() noexcept override {
+        offer_.Withdraw();
+    }
+
+private:
+    SubsystemCatalogOffer<WorldSubsystemCatalog> offer_;
 };
 
 } // namespace

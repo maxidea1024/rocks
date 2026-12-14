@@ -123,3 +123,10 @@ Rocks는 에셋 객체를 World 쪽에서 쥘 수 없다(1.3절 — 실행은 �
 | `BehaviorTree_FlowAbortModeFixed` | 부모 composite가 못 하는 중단 모드 고침(Both·LowerPriority·Self 각각)과 Warning, 주입 decorator는 부모 트리 composite 기준 |
 | `BehaviorTree_BlackboardResolved` | 트리 blackboard 사본, 실행 노드의 key 선택자 풀기, 같은 blackboard는 한 번 |
 | `BehaviorTreeAsset_PackageRoundTrip` | 에디터 패키지 왕복(노드 하위 객체·참조·연산), 하위 트리·blackboard Hard 의존, 재저장 byte, 로드한 에셋의 template이 원본과 같음 |
+
+### 3.10 리뷰 반영(2026-12-14)
+
+밀린 단계 리뷰(AI2·AI3)에서 고친 것이다(개정 31).
+
+- **decorator 연산 검사**: 가지마다 빠진(null) decorator를 건너뛴 뒤 Test 번호를 남은 decorator 번호로 당긴다(원래 decorator와 주입 root decorator 각각). 빠진 decorator를 시험하는 Test가 있거나, 합친 연산이 한 식 나무가 아니면(Test 번호가 가지 decorator 수 이상, And·Or·Not 자식 수 0, 자식이 모자람, 식이 끝난 뒤 연산이 더 있음, `Invalid` 연산) Error `Behavior tree ({Asset}) composite ({Node}) branch {Branch} has decorator operations that do not match its decorators`와 `InvalidArgument`로 만들기를 끝낸다. 연산 수 상한(`CapacityExceeded`)을 먼저 본다. UE `InitializeNodeHelper`는 null을 지우기만 하고 연산을 고치지 않아 엉뚱한 decorator를 시험하거나 범위 밖을 읽는다.
+- **시험** `BehaviorTree_DecoratorOpsChecked`: 빠진 0번 뒤 번호 당기기, 거절 다섯 경우(빠진 것 시험·범위 밖·자식 모자람·남는 연산·자식 수 0)와 Error 수, 누수 없음.

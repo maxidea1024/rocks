@@ -138,8 +138,8 @@ public:
     void StopMovementImmediately() noexcept override;
 
     // stopMovementAbortPaths면 경로 추종에 OnUnableToMove(this)를 알린다(UE StopActiveMovement —
-    // NavMovementInterface.cpp:9).
-    void StopActiveMovement() noexcept;
+    // NavMovementInterface.cpp:9). 캐릭터 이동은 가속·요청 속도도 지운다(재정의는 기반을 부른다).
+    virtual void StopActiveMovement() noexcept;
 
     // 경로 추종을 끝내지 않고 속도만 0으로 한다(UE StopMovementKeepPathing — :23).
     void StopMovementKeepPathing() noexcept;

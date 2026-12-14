@@ -78,6 +78,11 @@ struct PrefabGraphPeers {
 // 채운다(judged·importTypes는 호출자·원형 마무리 몫). 소유 스레드 전용이다. failure는 들어올 때
 // 비운다.
 //
+// omitted(쿠킹 — null이면 없음)는 그래프마다 EncodePrefabNodes와 같게 쓴다. 여러 그래프면 weak
+// Import 정책이 hook에 묻지 않으므로 omitted.handles 대상 weak import는 PrefabGraphImportNone이다
+// (16.38.1절 E7 — 그래프 하나일 때 null로 쓰는 것과 같은 결과). softUses가 있으면 들어올 때 비우고
+// 그래프마다 나온 Soft 쓰임을 MergeWorldBodySoftUses로 합친다(실패하면 빈다).
+//
 // 사용 예(펼치기 — 노드 순서를 그래프 순으로 놓은 뒤):
 //   Array<PrefabArchetypeGraph> graphs(allocator);
 //   auto done = EncodePrefabGraphs(allocator, registry, types, access, configuration, nodes.View(),
@@ -85,9 +90,9 @@ struct PrefabGraphPeers {
 //                                  failure);
 //
 // 오류(failure 진단): graphStarts 모양 위반(비었음·0에서 시작하지 않음·늘지 않음·범위 밖) 또는
-// nodeInfo·nodeEntities 길이 다름 InvalidArgument와 Error 로그, 살아 있는 원형 밖 weak 대상
-// InvalidArgument·PrefabExternalReference와 Error 로그, 그래프마다 EncodePrefabNodes의 오류, 할당
-// 실패.
+// nodeInfo·nodeEntities 길이 다름 InvalidArgument와 Error 로그, 살아 있는 원형 밖 weak 대상(omitted
+// 제외) InvalidArgument·PrefabExternalReference와 Error 로그, 그래프마다 EncodePrefabNodes의 오류,
+// 할당 실패.
 //
 // 시험이 직접 부르므로 내보낸다(공개 헤더에는 없다).
 ROCKS_PREFAB_API Result<void>
@@ -95,6 +100,8 @@ EncodePrefabGraphs(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& 
                    const ObjectAccessContext& access, ClassDefaultsConfiguration configuration,
                    Span<const ObjectHandle> nodes, Span<const PrefabNodeInfo> nodeInfo,
                    Span<const Guid> nodeEntities, Span<const uint32> graphStarts,
-                   Array<PrefabArchetypeGraph>& out, AssetDiagnostic* failure) noexcept;
+                   Array<PrefabArchetypeGraph>& out, AssetDiagnostic* failure,
+                   const PrefabOmittedNodes* omitted = nullptr,
+                   Array<WorldBodySoftUse>* softUses = nullptr) noexcept;
 
 } // namespace rocks

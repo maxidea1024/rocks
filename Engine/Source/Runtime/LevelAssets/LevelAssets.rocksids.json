@@ -128,6 +128,41 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::MapsSettings::gameDefaultMap",
+      "id": "265f9e0d1cbe4a5eb67f72738f3b478b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MapsSettings::gameInstanceClass",
+      "id": "3ace20a32fb44927bc77c60fea1de2ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MapsSettings::globalDefaultDirector",
+      "id": "926d7566e4cf40f9bc9268e9445f2e4d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MapsSettings::globalDefaultServerDirector",
+      "id": "34e39afb9e7d4940895e5ef19ddeb7d5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MapsSettings::serverDefaultMap",
+      "id": "c280f41bfb49489d9b2bd6599bab0dce",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::LevelAsset",
       "id": "2d9c713bc0a244c8a3baf000b265b768",

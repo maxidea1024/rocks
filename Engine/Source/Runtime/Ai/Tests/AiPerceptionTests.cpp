@@ -1,3 +1,5 @@
+#include <Ai/AiSettings.generated.h>
+#include <Ai/AiSettings.h>
 #include <Ai/Perception/AiPerceptionComponent.generated.h>
 #include <Ai/Perception/AiPerceptionComponent.h>
 #include <Ai/Perception/AiPerceptionStimuliSourceComponent.generated.h>
@@ -22,6 +24,8 @@
 #include <Ai/Perception/AiSenseTouch.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Collision/CollisionTypes.generated.h>
+#include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Text/NamePool.h>
 #include <Gameplay/Ai/AiController.generated.h>
 #include <Gameplay/Ai/AiController.h>
@@ -677,6 +681,108 @@ TEST(AiPerceptionComponent_ObserversAndForget) {
     fixture.Frames(1);
     CHECK(record.count == before);
     CHECK(fixture.SenseActive(listener.perception, attacker, AiSenseDamage::SenseTypeName));
+    // 죽은 대상의 정보는 지워졌다(질의 거르기만이 아니다).
+    auto removed =
+        fixture.WithPerception(listener.perception, [&](AiPerceptionComponent& value) noexcept {
+            return value.ActorInfo(second) == nullptr && value.PerceivedActorCount() == 1;
+        });
+    REQUIRE(removed);
+    CHECK(removed.Value());
+}
+
+// 9.11절 aging: maxAge가 지나면 AgeStimuli가 만료 자극을 다시 넣고 ProcessStimuli가 처리한다 —
+// 바뀔 때만 알리는 감각이 아니면 만료 frame에 TargetPerceptionUpdated·ActorsPerceptionUpdated가
+// 온다. forgetStaleActors가 거짓이면 정보는 남는다.
+TEST(AiPerceptionComponent_AgingNotifiesExpiry) {
+    PerceptionFixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    const Listener listener =
+        fixture.ListenerAt(Vec3d(), HomeTeam, [](AiPerceptionComponent& perception) noexcept {
+            ConfigureHearing(perception, ShortMaxAge);
+        });
+    REQUIRE(!listener.perception.IsNull());
+    const ObjectHandle noisy = fixture.PawnAt(Vec3d(300.0, 0.0, 0.0));
+    REQUIRE(!noisy.IsNull());
+    NoticeRecord record;
+    const int owner = 0;
+    auto added =
+        fixture.WithPerception(listener.perception, [&](AiPerceptionComponent& value) noexcept {
+            return value.AddObserver(&owner,
+                                     AiPerceptionObserver::CreateLambda(
+                                         [&record](const AiPerceptionComponent& component,
+                                                   const AiPerceptionNotice& notice) noexcept {
+                                             record.OnNotice(component, notice);
+                                         }));
+        });
+    REQUIRE(added && added.Value());
+    fixture.Frames(1);
+
+    REQUIRE(world.With<Actor>(noisy, [](Actor& actor) noexcept { return actor.MakeNoise(1.0f); }));
+    fixture.Frames(2);
+    REQUIRE(fixture.SenseActive(listener.perception, noisy, AiSenseHearing::SenseTypeName));
+    CHECK(record.CountOf(AiPerceptionNoticeKind::TargetPerceptionUpdated) == 1);
+    auto heard = world.With<PerceivingAi>(
+        listener.controller, [](PerceivingAi& value) noexcept { return value.updates; });
+    REQUIRE(heard);
+    CHECK(heard.Value() == 1);
+
+    fixture.Frames(ExpireFrames);
+    CHECK(record.CountOf(AiPerceptionNoticeKind::TargetPerceptionUpdated) == 2);
+    CHECK(record.CountOf(AiPerceptionNoticeKind::TargetPerceptionForgotten) == 0);
+    auto expired = world.With<PerceivingAi>(
+        listener.controller, [](PerceivingAi& value) noexcept { return value.updates; });
+    REQUIRE(expired);
+    CHECK(expired.Value() == 2);
+    CHECK(fixture.Knows(listener.perception, noisy));
+    CHECK(!fixture.SenseActive(listener.perception, noisy, AiSenseHearing::SenseTypeName));
+}
+
+// 9.11절 forgetStaleActors(AI 설정 Engine/Ai): 만료로 현재 자극이 없어진 대상은 잊는다
+// (TargetPerceptionForgotten 한 번, 정보 없음).
+TEST(AiPerceptionComponent_ForgetStaleActors) {
+    test::config::ConfigFixture settings;
+    REQUIRE(GeneratedType<CollisionChannel>::Register(settings.types));
+    REQUIRE(GeneratedType<AiSettings>::Register(settings.types));
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(context.RegisterSettings<AiSettings>());
+    REQUIRE(context.AddLayerText(config::ConfigLayer::Project, "test", "Engine", "<test>",
+                                 R"({ "Ai": { "forgetStaleActors": true } })"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.Get<AiSettings>().forgetStaleActors);
+
+    PerceptionFixture fixture;
+    fixture.config.settings = &context;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    const Listener listener =
+        fixture.ListenerAt(Vec3d(), HomeTeam, [](AiPerceptionComponent& perception) noexcept {
+            ConfigureHearing(perception, ShortMaxAge);
+        });
+    REQUIRE(!listener.perception.IsNull());
+    const ObjectHandle noisy = fixture.PawnAt(Vec3d(300.0, 0.0, 0.0));
+    REQUIRE(!noisy.IsNull());
+    NoticeRecord record;
+    const int owner = 0;
+    auto added =
+        fixture.WithPerception(listener.perception, [&](AiPerceptionComponent& value) noexcept {
+            return value.AddObserver(&owner,
+                                     AiPerceptionObserver::CreateLambda(
+                                         [&record](const AiPerceptionComponent& component,
+                                                   const AiPerceptionNotice& notice) noexcept {
+                                             record.OnNotice(component, notice);
+                                         }));
+        });
+    REQUIRE(added && added.Value());
+    fixture.Frames(1);
+
+    REQUIRE(world.With<Actor>(noisy, [](Actor& actor) noexcept { return actor.MakeNoise(1.0f); }));
+    fixture.Frames(2);
+    REQUIRE(fixture.Knows(listener.perception, noisy));
+    fixture.Frames(ExpireFrames);
+    CHECK(!fixture.Knows(listener.perception, noisy));
+    CHECK(record.CountOf(AiPerceptionNoticeKind::TargetPerceptionForgotten) == 1);
+    // 엔진보다 설정 문맥이 오래 살아야 한다(fixture가 먼저 끝난다).
 }
 
 } // namespace rocks::ai_perception_tests_file
