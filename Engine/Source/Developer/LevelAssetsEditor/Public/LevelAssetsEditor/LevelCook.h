@@ -2,6 +2,7 @@
 
 #include <AssetCooker/CookProcessor.h>
 #include <LevelAssets/LevelBody.h>
+#include <LevelAssetsEditor/LevelPlacementCook.h>
 #include <Core/Move.h>
 #include <Navigation/NavSettingsFingerprint.h>
 #include <WorldBodyEditor/WorldBodyCookKey.h>
@@ -22,7 +23,10 @@
 // - 에디터 객체 되돌리기가 실패하면 오류 로그를 내고 그 오류를 쓰기 오류보다 앞세운다.
 // - cookKey 유도 입력(WriteDerivedKey)은 색인 태그 Level.BodyType의 타입마다 현재 스키마 버전·
 //   Cooked 클래스 기본값 지문·선언 subobject 기본값 지문이다(기본값이 바뀌면 그 타입을 쓰는 레벨만
-//   다시 쿠킹된다). 지문은 명령 동안 타입별로 기억한다.
+//   다시 쿠킹된다). 지문은 명령 동안 타입별로 기억한다. 그 뒤에 배치 쿠커마다 그 입력이 온다.
+// - Strip 뒤·인코딩 전에 배치 원소를 그 타입의 배치 쿠커(AddPlacementCooker — Docs/Design/Prefab/
+//   29-Pf8Cook.ko.md 16.37.3절 B1·B2)로 고친다. 쿠커가 없는 원소 타입은 그대로 쓰고 타입마다
+//   Warning이다. 고친 원소 payload 안 Soft 값은 본문 Soft 쓰임과 함께 분류해 의존에 넣는다.
 // 해석과 인코딩 사이에 EditorOnly 클래스 객체를 뺀다(World StripEditorOnlyLevelObjects — LP-W6,
 // Level actors·Actor components에서 순서를 지키며). 쿠킹 저장 검증(6.4절 — 소유 배열 밖 강한 참조
 // 거부)은 World LP3w 나머지가 그 함수 안에 더한다.
@@ -37,20 +41,22 @@ class ConfigContext;
 } // namespace config
 
 // 처리기 id와 판이다. 판 2: EditorOnly Component를 Outer 사슬 규칙으로 뺀다(Docs/Design/Prefab/
-// 29-Pf8Cook.ko.md 16.37.2절 C5 3 — 쿠킹 출력 의미가 바뀌면 판을 올린다).
+// 29-Pf8Cook.ko.md 16.37.2절 C5 3). 판 3: 배치 쿠커가 배치 원소를 고치고 payload Soft 값이 의존에
+// 든다(16.37.3절 B2 — 쿠킹 출력 의미가 바뀌면 판을 올린다).
 inline constexpr NuggetProcessorId LevelCookProcessorId{
     Guid{0x524f434b4c455643ull, 0x0000000000000001ull},
-    Guid{0x524f434b4c455656ull, 0x0000000000000002ull}};
+    Guid{0x524f434b4c455656ull, 0x0000000000000003ull}};
 
 // GeneratedType<LevelAsset>에 등록한다. 한 스레드에서 쓴다(쿠킹 실행기와 같다 — 지문 기억이
 // 바뀐다). 등록이 건 TypeRegistry는 처리기보다 오래 산다. Cook 오류(진단은 context.failure):
 // 색인·hook 표·의존 열기 없음 InvalidArgument, LevelAsset이 아님 TypeMismatch, 본문 해석 오류
 // (CorruptPackage·UnsupportedVersion), Required 대상 없음·낡은 의존 표 MissingDependency, 의존 열기
-// 오류, 쓰기 오류, 되돌리기 오류, 할당 실패.
+// 오류, 배치 쿠커의 오류(그 진단), 배치 Soft 값 모으기 오류, 쓰기 오류, 되돌리기 오류, 할당 실패.
 class ROCKS_LEVELASSETSEDITOR_API LevelCookProcessor final : public CookProcessor {
 public:
     explicit LevelCookProcessor(Allocator& allocator) noexcept
-        : allocator_(&allocator), rows_(allocator), navigation_(allocator) {
+        : allocator_(&allocator), rows_(allocator), navigation_(allocator),
+          placementCookers_(allocator) {
     }
 
     LevelCookProcessor(const LevelCookProcessor&) = delete;
@@ -63,12 +69,19 @@ public:
     // entry의 Level.BodyType 태그 타입마다(Guid 순, 중복 하나) 타입 Guid와 상태를 쓴다: 지문을
     // 구했으면 0·스키마 버전·클래스 기본값 지문·subobject 지문 목록, 못 구했으면(미등록·기본값
     // 레코드 실패) 1·오류 코드다(키를 막지 않는다 — 쿠킹이 그 진단으로 실패한다 — 행은
-    // WorldBodyCookKeyRows, prefab 처리기와 같다). 끝에 해석할 수 없는 태그 값 수를 쓴다. 언제나
-    // 참이다. 오류: 등록 전 InvalidArgument, 할당 실패.
+    // WorldBodyCookKeyRows, prefab 처리기와 같다). 그다음 해석할 수 없는 태그 값 수, 배치 쿠커 수
+    // (u32), 쿠커마다(원소 TypeId 순) TypeId 16 byte와 그 쿠커의 WritePlacementKey를 쓴다
+    // (Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B5). 언제나 참이다. 오류: 등록 전
+    // InvalidArgument, 쿠커의 오류, 할당 실패.
     Result<bool> WriteDerivedKey(NuggetKeyWriter& writer, const AssetIndexEntry& entry,
                                  const AssetIndex& index) const noexcept override;
 
     Result<void> Cook(CookContext& context) const noexcept override;
+    // elementType 배치 원소의 쿠커를 건다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B1 —
+    // PrefabEditor RegisterPrefabPlacementCooker가 부른다). 쿠커는 처리기보다 오래 산다. 오류: 0
+    // 타입 InvalidArgument, 이미 건 타입 AlreadyExists, 할당 실패.
+    Result<void> AddPlacementCooker(TypeId elementType,
+                                    const LevelPlacementCooker& cooker) noexcept;
 
     // 프로젝트 agent 지문 표를 둔다(Docs/Design/Navigation 5.6절 NV5b2 —
     // ConfigureLevelCookNavigation이 부른다). 표가 있으면 쿠킹이 옮기는 navigation 데이터를 열어
@@ -94,6 +107,9 @@ private:
     // 프로젝트 agent 지문 표와 검사 여부다.
     Array<NavAgentFingerprint> navigation_;
     bool navigationChecked_ = false;
+
+    // 원소 타입별 배치 쿠커다(TypeId 순).
+    Array<LevelPlacementCookerRow> placementCookers_;
 };
 
 // 쿠킹 처리기 등록이다(state = LevelCookProcessor*, 명령 동안 산다). table의 TypeRegistry를

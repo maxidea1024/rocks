@@ -938,6 +938,11 @@ Result<void> EncodePrefabBodyImpl(Allocator& allocator, ObjectRegistry& objects,
 
             auto guid = guids.nodeGuid(nodes[index], guids.user);
             if (!guid) {
+                // 부르는 쪽 출처의 실패라 여기서 남긴다(어느 노드인지 알리는 곳이 여기뿐이다).
+                Log::Error(LogPrefab,
+                           "Prefab body node {Index} got no NodeGuid from the caller's source: "
+                           "{Error}",
+                           index, ErrorCodeName(guid.Error()));
                 return Result<void>::Failure(guid.Error());
             }
 

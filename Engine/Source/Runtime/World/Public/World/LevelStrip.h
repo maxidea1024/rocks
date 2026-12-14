@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Object/InstancedStruct.h>
 #include <Object/ObjectRegistry.h>
 #include <World/LevelSaveChecks.h>
 
@@ -58,5 +59,22 @@ StripEditorOnlyLevelObjects(ObjectRegistry& registry, const ObjectAccessContext&
 ROCKS_WORLD_API Result<uint32> StripEditorOnlyComponents(ObjectRegistry& registry,
                                                          const ObjectAccessContext& access,
                                                          ObjectHandle actor) noexcept;
+
+// 편입하지 않은 level의 배치 기록(Level::Placements)과 placements를 맞바꾼다(Docs/Design/Prefab/
+// 29-Pf8Cook.ko.md 16.37.3절 B2 — 레벨 쿠커가 Strip 뒤·인코딩 전에 배치 원소를 쿠킹 값으로
+// 고친다). 이동으로 맞바꾸므로 할당하지 않는다. 원소 모양은 검사하지 않는다(인코딩이 본다). 버릴
+// 임시 Registry(쿠커)에서만 부른다 — 편입한 Level은 World::SetLevelPlacements가 맡는다.
+//
+// 사용 예(쿠커):
+//   Array<InstancedStruct<>> placements(allocator);
+//   (void)ExchangeUnadoptedLevelPlacements(scratch, access, level, placements);  // 꺼내기
+//   /* 원소 고치기 */
+//   (void)ExchangeUnadoptedLevelPlacements(scratch, access, level, placements);  // 넣기
+//
+// 오류: level이 Level이 아니면 TypeMismatch, 편입한 Level InvalidArgument(그대로 둔다), 객체 접근
+// 오류는 그 오류.
+ROCKS_WORLD_API Result<void>
+ExchangeUnadoptedLevelPlacements(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                 ObjectHandle level, Array<InstancedStruct<>>& placements) noexcept;
 
 } // namespace rocks

@@ -52,6 +52,23 @@ inline constexpr uint32 PrefabOverrideBodyEntry = NumericLimits<uint32>::Max();
 // 반영). 0(빈 경로)과 갈린다.
 inline constexpr uint32 PrefabIssueNoPath = NumericLimits<uint32>::Max();
 
+// Cooked 적용이 spawn 실패로 바꾸는 override 진단 코드인지다(고아·타입 불일치·검토·부모 없는 추가
+// 노드·별칭 겹침 — Docs/Design/Prefab/10-Pf4Override.ko.md 13.6.4절). 그 밖의 진단(이름 겹침
+// 고치기·사라진 노드 참조 경고)은 게임도 받는다. prefab·레벨 쿠킹은 이 코드만 쿠킹 오류로 한다
+// (Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B8). 어느 스레드에서나 부른다.
+//
+// 사용 예:
+//   for (const PrefabOverrideIssue& issue : archetype->ResolveIssues()) {
+//       if (IsPrefabCookedRejectedIssue(issue.code)) { ... 쿠킹 오류 ... }
+//   }
+constexpr bool IsPrefabCookedRejectedIssue(AssetDiagnosticCode code) noexcept {
+    return code == AssetDiagnosticCode::PrefabOverrideOrphaned ||
+           code == AssetDiagnosticCode::PrefabOverrideTypeMismatch ||
+           code == AssetDiagnosticCode::PrefabOverrideNeedsReview ||
+           code == AssetDiagnosticCode::PrefabAddedNodeParentMissing ||
+           code == AssetDiagnosticCode::PrefabAliasCollision;
+}
+
 // override 적용 진단 하나다(spawn은 계속한다 — 실패 원인은 failure). code는 PrefabOverrideOrphaned·
 // PrefabOverrideNeedsReview·PrefabOverrideTypeMismatch·PrefabReferenceToRemovedNode 등,
 // kind·entry는 그 진단을 낸 항목(참조 진단은 참조를 담은 항목 — 원형 본문 값이면 Removed와

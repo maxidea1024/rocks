@@ -9,6 +9,7 @@
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Object/ConstructionContext.h>
+#include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/ObjectRegistryOptions.h>
 #include <Platform/Atomics.h>
@@ -80,11 +81,13 @@ public:
           omittedHandles_(allocator), omittedEntities_(allocator), encoded_(allocator) {
     }
 
-    // 본문을 올리고 검증·빼기·Cooked 인코딩까지 한다(registry가 살아 있는 동안).
-    Result<void> Rewrite(ObjectRegistry& registry, const ObjectAccessContext& access) noexcept {
+    // 본문을 올리고 검증·빼기·Cooked 인코딩까지 한다(registry가 살아 있는 동안). checkOnly면
+    // 올리기와 EditorOnly 검증(1–2)만 한다.
+    Result<void> Rewrite(ObjectRegistry& registry, const ObjectAccessContext& access,
+                         bool checkOnly) noexcept {
         WorldBodyStagePtr stage;
         Array<RootRef<Object>> held(allocator_);
-        auto result = RewriteStaged(registry, access, stage, held);
+        auto result = RewriteStaged(registry, access, stage, held, checkOnly);
         // Registry를 닫기 전에 그것을 가리키는 것을 모두 놓는다.
         for (RootRef<Object>& root : held) {
             root.Reset();
@@ -158,7 +161,8 @@ private:
     }
 
     Result<void> RewriteStaged(ObjectRegistry& registry, const ObjectAccessContext& access,
-                               WorldBodyStagePtr& stage, Array<RootRef<Object>>& held) noexcept {
+                               WorldBodyStagePtr& stage, Array<RootRef<Object>>& held,
+                               bool checkOnly) noexcept {
         Span<const ObjectHandle> nodes;
         {
             // transaction은 Registry보다 먼저 끝난다(Commit하지 않고 나가면 생성 역순 Rollback).
@@ -170,7 +174,7 @@ private:
             nodes = stage->Nodes();
         }
 
-        if (auto checked = Validate(registry, access, nodes); !checked) {
+        if (auto checked = Validate(registry, access, nodes); !checked || checkOnly) {
             return checked;
         }
 
@@ -459,7 +463,70 @@ private:
     PrefabBodyEncodeResult encoded_;
 };
 
+// flattener의 본문 단계를 정책 없는 임시 Registry 안에서 한다(names pool — 닫기 실패는 Error
+// 로그, 단계가 지났으면 그 오류).
+Result<void> RunPrefabCookStaged(Allocator& allocator, TypeRegistry& types, NamePool* names,
+                                 const PrefabArchetype& editor, PrefabCookFlattener& flattener,
+                                 bool checkOnly, AssetDiagnostic* failure) noexcept {
+    const AssetId asset = editor.Asset();
+    RegistryOptions options;
+    options.names = names;
+    const uint64 sequence =
+        platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(&NextPrefabCookContext, uint64{1});
+    ObjectRegistry registry(allocator, types, ContextId{PrefabCookContextHigh, sequence + 1},
+                            options);
+    const ObjectAccessContext access = registry.OwnerAccess();
+    // 호출자가 다른 Registry의 접근 scope 안(예: 레벨 쿠킹 재인코드의 임시 Registry)에서 불러도
+    // 임시 Registry 접근은 그 Registry 문맥으로 한다 — 바깥 scope가 남으면 WrongContext다.
+    ObjectAccessScope scope(access);
+    auto rewritten = flattener.Rewrite(registry, access, checkOnly);
+    if (auto closed = registry.Shutdown(access); !closed) {
+        Log::Error(LogPrefabCook,
+                   "Prefab {Prefab} cook flatten could not close its temporary registry: "
+                   "{Error}",
+                   asset.value, ErrorCodeName(closed.Error()));
+        if (rewritten) {
+            return CookFail(failure, AssetDiagnosticCode::None, closed.Error(), asset);
+        }
+    }
+
+    if (!rewritten) {
+        if (failure != nullptr && failure->error == ErrorCode::None) {
+            failure->error = rewritten.Error();
+            failure->asset = asset;
+        }
+
+        return rewritten;
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
+
+Result<void> CheckPrefabArchetypeEditorOnly(Allocator& allocator, TypeRegistry& types,
+                                            NamePool* names, const PrefabArchetype& archetype,
+                                            AssetDiagnostic* failure) noexcept {
+    if (failure != nullptr) {
+        *failure = AssetDiagnostic{};
+    }
+
+    const AssetId asset = archetype.Asset();
+    if (names == nullptr || archetype.Configuration() != ClassDefaultsConfiguration::Editor) {
+        Log::Error(LogPrefabCook,
+                   "Prefab {Prefab} editor-only check needs a name pool and an editor archetype",
+                   asset.value);
+        return CookFail(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument, asset);
+    }
+
+    if (archetype.NodeCount() == 0) {
+        return Result<void>::Success();
+    }
+
+    PrefabCookedArchetype unused(allocator);
+    PrefabCookFlattener flattener(allocator, types, archetype, unused, failure);
+    return RunPrefabCookStaged(allocator, types, names, archetype, flattener, true, failure);
+}
 
 Result<void> CookPrefabArchetype(Allocator& allocator, TypeRegistry& types, NamePool* names,
                                  const PrefabArchetype& editor, const ContentHash& cookedRevision,
@@ -483,30 +550,9 @@ Result<void> CookPrefabArchetype(Allocator& allocator, TypeRegistry& types, Name
 
     PrefabCookFlattener flattener(allocator, types, editor, out, failure);
     if (editor.NodeCount() != 0) {
-        RegistryOptions options;
-        options.names = names;
-        const uint64 sequence = platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(
-            &NextPrefabCookContext, uint64{1});
-        ObjectRegistry registry(allocator, types, ContextId{PrefabCookContextHigh, sequence + 1},
-                                options);
-        const ObjectAccessContext access = registry.OwnerAccess();
-        auto rewritten = flattener.Rewrite(registry, access);
-        if (auto closed = registry.Shutdown(access); !closed) {
-            Log::Error(LogPrefabCook,
-                       "Prefab {Prefab} cook flatten could not close its temporary registry: "
-                       "{Error}",
-                       asset.value, ErrorCodeName(closed.Error()));
-            if (rewritten) {
-                return CookFail(failure, AssetDiagnosticCode::None, closed.Error(), asset);
-            }
-        }
-
-        if (!rewritten) {
-            if (failure != nullptr && failure->error == ErrorCode::None) {
-                failure->error = rewritten.Error();
-                failure->asset = asset;
-            }
-
+        if (auto rewritten =
+                RunPrefabCookStaged(allocator, types, names, editor, flattener, false, failure);
+            !rewritten) {
             return rewritten;
         }
     }

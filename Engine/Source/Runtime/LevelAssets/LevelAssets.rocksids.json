@@ -94,6 +94,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LevelAsset::placementTypes",
+      "id": "f41d30b3f1a847bba6fa047a05125f68",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LevelAsset::softReferences",
       "id": "a2103ba4938345a9b6124ec2500d0969",
       "aliases": [],

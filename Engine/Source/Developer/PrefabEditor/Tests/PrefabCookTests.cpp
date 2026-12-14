@@ -8,6 +8,7 @@
 #include <WorldTestFixtures/PrefabFixture.generated.h>
 #include <initializer_list>
 #include "PrefabLayeredTestScene.h"
+#include "PrefabLevelCookTestRig.h"
 
 // PrefabAsset 쿠킹 평탄화 시험이다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.5절 PF8a): 편집기
 // 패키지 집합에 저장한 prefab(기준·중첩·별칭·EditorOnly 노드)을 쿠킹 처리기로 쿠킹하고, 쿠킹
@@ -1441,6 +1442,84 @@ TEST(PrefabCookedArchetype_KeyIsStoredRevision) {
     SharedPtr<const PrefabArchetype> rekeyed = scene.GameOf(cooked, OuterId, fresh);
     REQUIRE(rekeyed.Get() != nullptr);
     CHECK(rekeyed->ResolvedRevision() == changed);
+}
+
+namespace {
+
+// variant 인스턴스에 더한 Component 하나의 NodeGuid를 주는 저장 입력이다.
+struct CookAddedComponentGuid {
+    static Result<Guid> Lookup(ObjectHandle handle, void* user) noexcept {
+        const auto* self = static_cast<const CookAddedComponentGuid*>(user);
+        return handle == self->component ? Result<Guid>::Success(self->node)
+                                         : Result<Guid>::Failure(ErrorCode::NotFound);
+    }
+
+    static Result<void> Fill(PrefabInstanceId id, const PrefabInstanceRecord&,
+                             PrefabPlacementCaptureInput& input, void* user) noexcept {
+        auto* self = static_cast<CookAddedComponentGuid*>(user);
+        if (id == self->instance) {
+            input.guids = PrefabNodeGuids{&CookAddedComponentGuid::Lookup, self};
+        }
+
+        return Result<void>::Success();
+    }
+
+    PrefabPlacementInputs Inputs() noexcept {
+        return PrefabPlacementInputs{&CookAddedComponentGuid::Fill, this};
+    }
+
+    PrefabInstanceId instance;
+    ObjectHandle component{};
+    Guid node;
+};
+
+// variant가 더한 probe의 NodeGuid다.
+constexpr Guid CookProbeNode{0x50524f42ull, 1};
+
+} // namespace
+
+// 경고성 진단만 있는 variant(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B8): variant 집합의 추가
+// probe가 기준에서 지운 노드를 weak로 가리키면 PrefabReferenceToRemovedNode Warning이고 쿠킹은
+// 성공한다(쿠킹 거부 진단은 고아·검토·타입 어긋남·부모 없음·별칭 충돌뿐).
+TEST(PrefabCook_WarningIssuesDoNotFail) {
+    PrefabCookScene scene("prefab-cook-warning-issues");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.NewPrefab(CookVariantId, CookVariantPath));
+    REQUIRE(prefab_level_cook_test::AuthorMarkedPrefab(scene.save.scene, true));
+    {
+        auto edit = PlaceVariantEdit(scene.save, PrefabId, CookVariantId);
+        REQUIRE(edit);
+        const PrefabInstanceRecord* record = scene.save.side.prefabs->FindInstance(edit.Value());
+        REQUIRE(record != nullptr && !record->actors.IsEmpty());
+        World& world = scene.Editor();
+        const ObjectHandle actor = record->actors[0];
+        const ObjectHandle extra =
+            prefab_level_cook_test::FindComponent<SaveComponent>(world, actor);
+        auto probe = world.AddComponent<ReferenceProbeComponent>(actor);
+        REQUIRE(!extra.IsNull() && probe);
+        REQUIRE(world.With<ReferenceProbeComponent>(probe.Value(),
+                                                    [&](ReferenceProbeComponent& value) noexcept {
+                                                        value.weak = WeakObjectRef<Object>(extra);
+                                                    }));
+        CookAddedComponentGuid guid;
+        guid.instance = edit.Value();
+        guid.component = probe.Value();
+        guid.node = CookProbeNode;
+        REQUIRE(
+            scene.save.Save(VariantInput(scene.save, edit.Value(), guid.Inputs()), CookVariantId));
+    }
+
+    REQUIRE(prefab_level_cook_test::RemoveExtraPart(scene.save.scene));
+    LogCount removed("PrefabReferenceToRemovedNode");
+    REQUIRE(removed.started);
+    PrefabCookOutput out(scene.Alloc());
+    REQUIRE(scene.Cook(CookVariantId, out));
+    CHECK(out.failure.code == AssetDiagnosticCode::None);
+    CHECK(!out.sink.Bytes().IsEmpty());
+    CHECK(removed.Count() >= 1);
+    SharedPtr<const PrefabArchetype> game = scene.Game(out.sink.Bytes(), CookVariantId);
+    REQUIRE(game.Get() != nullptr);
+    CHECK(game->Configuration() == ClassDefaultsConfiguration::Cooked);
 }
 
 } // namespace rocks::prefab_placement_test::cook_test_file

@@ -70,4 +70,14 @@ Result<bool> RenumberPrefabRecordReferences(Allocator& allocator, TypeRegistry& 
                                             Array<uint8>& record, Span<const uint8> original,
                                             Span<const uint32> map) noexcept;
 
+// 추가 노드 record(lease 타입)에서 EditorOnly 필드를 뺀 record를 out에 만든다(Docs/Design/Prefab/
+// 29-Pf8Cook.ko.md 16.37.3절 B3 8 — 레벨 배치 쿠킹). 최상위 필드와 담긴 struct 필드(Record wire)의
+// 멤버를 걷는다(스키마에 없는 ID는 EditorOnly 필드 ID면 뺀다). 컨테이너 원소(RecordList·Map·
+// Optional·InstancedStruct) 안 struct 멤버는 걷지 않는다(그대로 둔다). 결과: 참이면 뺀 필드가 있어
+// out을 만들었다, 거짓이면 뺄 것이 없다(out은 비운 채). 빈 record(NestedInstance)는 거짓이다.
+// 오류: Record header·열기 오류(CorruptData 등), 할당 실패.
+Result<bool> StripPrefabRecordEditorOnlyFields(Allocator& allocator, const TypeLease& lease,
+                                               Span<const uint8> record,
+                                               Array<uint8>& out) noexcept;
+
 } // namespace rocks::prefab_editor_detail
