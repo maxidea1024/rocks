@@ -311,12 +311,15 @@ def station():
             # 중심면에서 맞닿는 패킹이다. 반대편 문짝까지 넘어가지 않는다.
             lip = [(0, 0.205), (0.16, 0.205), (0.16, 0.59), (0.125, 0.59), (0, 0.245)]
             g.loft([(x, y, 0.2) for x, y in lip], [(x, y, 16.6) for x, y in lip], rubber)
+        # 가로 패킹과 체결부는 수직 금속 띠 바깥에서 시작한다. 양쪽 바깥면의
+        # 깊이가 같은 교차부가 남으면 시간 지터에 따라 보이는 재질이 뒤바뀐다.
+        rail_start = inset + 0.35 if index == 0 else 0
         for face in (-1, 1):
             for j in range(8):
                 z = 1.26 + j * 2.04
                 g.box((center + inset / 2, depth + face * 0.1, z), (width - 0.04 - inset, 0.045, 2.01), iron)
                 for edge in (-1, 1):
-                    x = center + edge * (width / 2 - 0.18) + (inset if edge < 0 else 0)
+                    x = rail_start + 0.18 if edge < 0 else width - 0.18
                     g.tube(
                         (x, depth + face * 0.12, z + 0.85),
                         (x, depth + face * 0.16, z + 0.85),
@@ -325,7 +328,11 @@ def station():
                         6,
                     )
             for z in (4.3, 8.4, 12.5):
-                g.box((center + inset / 2, depth + face * 0.15, z), (width - inset, 0.06, 0.19), rubber)
+                g.box(
+                    (center + rail_start / 2, depth + face * 0.15, z),
+                    (width - rail_start, 0.06, 0.19),
+                    rubber,
+                )
             if index == 0:
                 g.box((0.12 + inset, depth + face * 0.14, 8.4), (0.23, 0.08, 16.4), steel)
                 g.box((0.29 + inset, depth + face * 0.13, 8.4), (0.085, 0.06, 16.4), gold)
