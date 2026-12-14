@@ -1,5 +1,6 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringBuilder.h>
+#include <Localization/CultureTag.h>
 #include <Localization/CodeTextId.h>
 #include <Localization/Catalog.h>
 #include <Localization/CodeTextRegistry.h>
@@ -223,7 +224,8 @@ TEST(ScriptText_LocTranslatesByKeyId) {
         {CodeKeyTextId("ScriptText.Title"), CodeTextSourceRevision("Title"), "Titel"}};
     auto catalog = CatalogSnapshot::Create("de", 1, {translation, 1});
     REQUIRE(catalog);
-    auto context = TextContextSnapshot::Create(Span<const CatalogSnapshot>(&catalog.Value(), 1));
+    auto context = TextContextSnapshot::Create(CultureTag::Parse(catalog.Value().Culture()).Value(),
+                                               Span<const CatalogSnapshot>(&catalog.Value(), 1));
     REQUIRE(context);
     auto german = ResolveText(*text, context.Value());
     REQUIRE(german);

@@ -4,6 +4,7 @@
 
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Localization/CultureTag.h>
 #include <Localization/Catalog.h>
 #include <Localization/Loc.h>
 #include <Localization/TextContext.h>
@@ -141,7 +142,8 @@ TextContextSnapshot MakePanelTextContext(const char* language,
         platform::Fatal("The test catalog could not be created");
     }
 
-    auto context = TextContextSnapshot::Create(Span<const CatalogSnapshot>(&catalog.Value(), 1));
+    auto context = TextContextSnapshot::Create(CultureTag::Parse(catalog.Value().Culture()).Value(),
+                                               Span<const CatalogSnapshot>(&catalog.Value(), 1));
     if (!context) {
         platform::Fatal("The test text context could not be created");
     }

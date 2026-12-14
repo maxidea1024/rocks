@@ -54,7 +54,7 @@ usize ClusterOf(Span<const usize> ends, usize offset) noexcept {
 } // namespace
 
 FontText::FontText(Allocator& allocator, UiRenderer& renderer) noexcept
-    : allocator_(allocator), textures_(allocator, renderer) {
+    : allocator_(allocator), textures_(allocator, renderer), culture_(allocator) {
 }
 
 FontText::~FontText() noexcept {
@@ -79,6 +79,13 @@ Result<void> FontText::Initialize(UniquePtr<text::TextBackend> backend,
         return Result<void>::Failure(font.Error());
     }
 
+    // 먼저 정한 글꼴 언어를 넣는다(SetCulture는 Initialize 전에도 부를 수 있다).
+    if (!culture_.IsEmpty()) {
+        if (auto cultured = font.Value()->SetCulture(culture_.View()); !cultured) {
+            return cultured;
+        }
+    }
+
     auto cache = text::GlyphCache::TryCreate(allocator_, {}, backend.Get());
     if (!cache) {
         return Result<void>::Failure(cache.Error());
@@ -87,6 +94,28 @@ Result<void> FontText::Initialize(UniquePtr<text::TextBackend> backend,
     backend_ = Move(backend);
     font_ = Move(font.Value());
     cache_ = Move(cache.Value());
+    return Result<void>::Success();
+}
+
+Result<void> FontText::SetCulture(StringView culture) noexcept {
+    if (culture == culture_.View()) {
+        return Result<void>::Success();
+    }
+
+    // 실패하면 이전 언어가 남게 복사를 먼저 만든다.
+    String copy(allocator_);
+    if (auto assigned = copy.TryAssign(culture); !assigned) {
+        return assigned;
+    }
+
+    if (font_.Get() != nullptr) {
+        if (auto cultured = font_->SetCulture(culture); !cultured) {
+            return cultured;
+        }
+    }
+
+    culture_ = Move(copy);
+    ++generation_;
     return Result<void>::Success();
 }
 

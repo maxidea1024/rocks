@@ -3,6 +3,7 @@
 #include <TestSupport/Test.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/CultureTag.h>
 #include <Localization/Catalog.h>
 #include <Localization/TextContext.h>
 #include <Platform/Fatal.h>
@@ -147,9 +148,15 @@ public:
         return ShapeFixed(allocator_, label, resolved, style.size);
     }
 
+    uint64 ShapingGeneration() const noexcept override {
+        return generation;
+    }
+
     uint32 plainShapes = 0;
     uint32 styledShapes = 0;
     FontStyle lastStyle{};
+    // 글꼴 언어 세대다(시험이 올려 글꼴 언어 변경을 흉내 낸다 — 9.3절 LZ3f1).
+    uint64 generation = 0;
     // 참이면 ShapeStyled가 실패한다(셰이핑 실패 복원 시험).
     bool failStyled = false;
 
@@ -213,7 +220,8 @@ TextContextSnapshot GermanContext() noexcept {
         platform::Fatal("The test German catalog could not be created");
     }
 
-    auto context = TextContextSnapshot::Create(Span<const CatalogSnapshot>(&catalog.Value(), 1));
+    auto context = TextContextSnapshot::Create(CultureTag::Parse(catalog.Value().Culture()).Value(),
+                                               Span<const CatalogSnapshot>(&catalog.Value(), 1));
     if (!context) {
         platform::Fatal("The test German context could not be created");
     }
@@ -457,6 +465,31 @@ TEST(UiFramework_SameResolvedTextSkipsShaping) {
     CHECK(HostOf(*label.Value()).TextRevision() != before);
     CHECK(label.Value()->GetText() == StringView(GreetingGerman));
     CHECK(shaper.Value()->styledShapes == 1);
+
+    // 글꼴 언어가 바뀌면(셰이퍼 세대) 글자가 같아도 다시 셰이핑한다(9.3절 LZ3f1).
+    shaper.Value()->generation = 1;
+    provider.Set(GermanContext());
+    REQUIRE(app.PrepareLayout(Viewport(), 1));
+    CHECK(label.Value()->GetText() == StringView(GreetingGerman));
+    CHECK(shaper.Value()->styledShapes == 2);
+    // 세대가 그대로인 다음 재게시는 다시 건너뛴다.
+    provider.Set(GermanContext());
+    REQUIRE(app.PrepareLayout(Viewport(), 1));
+    CHECK(shaper.Value()->styledShapes == 2);
+
+    // 문맥이 그대로면 세대만 올라도 측정이 다시 보지 않는다. 글꼴을 쥔 쪽이 InvalidateTextShaping을
+    // 걸면 다음 측정에서 다시 셰이핑한다(UE InvalidateAllWidgets).
+    shaper.Value()->generation = 2;
+    REQUIRE(app.PrepareLayout(Viewport(), 1));
+    CHECK(shaper.Value()->styledShapes == 2);
+    const uint64 epoch = HostOf(*label.Value()).TextEpoch();
+    app.InvalidateTextShaping();
+    CHECK(HostOf(*label.Value()).TextEpoch() != epoch);
+    REQUIRE(app.PrepareLayout(Viewport(), 1));
+    CHECK(shaper.Value()->styledShapes == 3);
+    CHECK(label.Value()->GetText() == StringView(GreetingGerman));
+    REQUIRE(app.PrepareLayout(Viewport(), 1));
+    CHECK(shaper.Value()->styledShapes == 3);
 }
 
 TEST(UiFramework_BoundLabelKeepsTheFontStyle) {

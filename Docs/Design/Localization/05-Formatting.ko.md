@@ -122,8 +122,8 @@ Result<String> ResolveText(const Text& text, const TextContextSnapshot& context,
 
 - 지금 `ResolveText(allocator, text, snapshot, limits)`를 바꾼다. allocator를 빼고(4.8절) 언어 규칙을 받는다.
 - **LZ1e 구현**(`Localization/TextContext.h`):
-  - `TextContextSnapshot::Create(chain)`이 사슬(최대 `MaxTextCultureChain` = 8, 유효한 `CatalogSnapshot`만 — 아니면 InvalidArgument)을 붙잡고 **프로세스 전역 계수에서 새 revision**을 받는다(8.3절 — 게시할 때마다 새 snapshot을 만든다). 빈 사슬도 된다(원문 언어 게시).
-  - `TextContextSnapshot::Source()`는 원문 언어(빈 사슬)이고 revision이 `SourceTextContextRevision` = 1로 고정이다(계수는 2부터). 정적 저장소의 프로세스 수명 객체라 할당하지 않는다.
+  - `TextContextSnapshot::Create(culture, chain)`이 언어 태그(빈 태그는 InvalidArgument — LZ3f1, 9.3절)와 사슬(최대 `MaxTextCultureChain` = 8, 유효한 `CatalogSnapshot`만 — 아니면 InvalidArgument)을 붙잡고 **프로세스 전역 계수에서 새 revision**을 받는다(8.3절 — 게시할 때마다 새 snapshot을 만든다). 빈 사슬도 된다(원문 언어 게시).
+  - `TextContextSnapshot::Source()`는 원문 언어(빈 사슬, `Culture()` `en`)이고 revision이 `SourceTextContextRevision` = 1로 고정이다(계수는 2부터). 정적 저장소의 프로세스 수명 객체라 할당하지 않는다.
   - 기본 생성 snapshot은 무효다(`IsValid` 거짓, revision 0). `ResolveText`에 넘기면 InvalidArgument다 — 조용히 원문이 되지 않는다(LR10). 원문이 필요한 자리는 `Source()`를 쓴다. 기본 생성자는 explicit이라 옛 관용구 `ResolveText(text, {})`는 컴파일 오류다.
   - 복사는 원자 참조 계수 하나다(실패하지 않는다). 데이터는 `Create`를 부른 스레드의 문구 allocator에 둔다(시험 override를 따른다 — 4.8절). 누수 계수(`liveObjects`)에 든다.
   - 반환은 `Result<ResolvedText>`(문자열과 진단)다 — 위 코드의 `Result<String>`이 아니다. 진단을 쓰는 곳(시험·셸 Warning)이 있다.

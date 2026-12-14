@@ -415,6 +415,12 @@ void Application::SyncTextContext() noexcept {
     }
 }
 
+void Application::InvalidateTextShaping() noexcept {
+    if (host_) {
+        host_->InvalidateTextShaping();
+    }
+}
+
 void Application::SetClock(ClockFunction&& clock) noexcept {
     while (!toolTips_.IsEmpty()) {
         CloseToolTip(toolTips_[toolTips_.Size() - 1].user);
