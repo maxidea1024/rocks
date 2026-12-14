@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Dom/JsonObject.h"
 
+class SMenuAnchor;
 class SWidget;
 class SWindow;
 struct FGeometry;
@@ -29,6 +30,8 @@ private:
 	TSharedPtr<SWidget> BuildWrap(bool bVertical, const FString& Id, const TSharedPtr<FJsonObject>& Node, FString& OutError);
 	TSharedPtr<SWidget> BuildFit(const FString& Id, const TSharedPtr<FJsonObject>& Node, FString& OutError);
 	TSharedPtr<SWidget> BuildScale(const FString& Id, const TSharedPtr<FJsonObject>& Node, FString& OutError);
+	// 같은 창 메뉴다(SMenuAnchor UseCurrentWindow·BelowAnchor — 47.3.4절). 자식은 내용·메뉴 내용 둘이다.
+	TSharedPtr<SWidget> BuildMenu(const FString& Id, const TSharedPtr<FJsonObject>& Node, FString& OutError);
 	// 자식 하나를 받는 마디(Probe·Box)의 자식이다. 없으면 SNullWidget이다.
 	TSharedPtr<SWidget> BuildSingleChild(const FString& Id, const TSharedPtr<FJsonObject>& Node, FString& OutError);
 	void Draw();
@@ -47,6 +50,9 @@ private:
 	TSharedPtr<FJsonObject> Scene;
 	TSharedPtr<SWindow> Window;
 	TArray<TPair<FString, TSharedPtr<SWidget>>> Nodes;
+	// Menu 마디와 그 메뉴 내용 마디다. 메뉴 내용은 배치 걸음에서 뺀다(47.3.4절).
+	TArray<TSharedPtr<SMenuAnchor>> Menus;
+	TArray<TSharedPtr<SWidget>> MenuContents;
 	// 사용자별 누른 버튼과 직전 커서 자리(화면 좌표)다.
 	TMap<int32, TSet<FKey>> PressedButtons;
 	TMap<int32, FVector2D> LastScreenPositions;

@@ -353,18 +353,19 @@ public:
     //   }
     bool HasOpenPopups() const noexcept;
 
-    // 포인터 누름 관찰자다(UE FSlateApplication이 누름마다 메뉴 스택에서 누른 경로 밖 메뉴를 닫는
-    // 것 — MenuStack.DismissFrom). 누름(Down)을 경로로 보내기 전에 맞은 요소(없으면 null)와 함께
-    // 부르고, 관찰자가 true를 돌려주면 그 누름을 소비한다(경로로 보내지 않는다). 트리를 바꾼
-    // 관찰자(메뉴 닫기)는 true를 돌려줘야 한다. 알림 중 붙이기는 Busy, 떼기는 알림이 끝난 뒤
-    // 반영된다.
+    // 포인터 누름 관찰자다(UE 메뉴 stack이 누름 뒤 초점이 모든 메뉴 밖으로 가면 닫는 것 —
+    // FMenuStack::OnMenuContentLostFocus, Docs/Design/UiToolkit 20.15절). capture가 없는 실제
+    // 누름(Down)을 경로로 보내고 누름 초점까지 정한 뒤, 누름 전에 맞은 요소(없으면 null — 알림
+    // 동안 살아 있다)와 함께 부른다. 누름을 소비하지 않는다(이미 아래 요소에 갔다). 그 누름을
+    // 보내는 동안 붙인 관찰자는 이번 누름을 받지 않는다(그 누름이 연 메뉴를 바로 닫지 않게).
+    // 알림 중 붙이기는 Busy, 떼기는 알림이 끝난 뒤 반영된다(뗀 관찰자는 그 뒤 불리지 않는다).
     //
-    // 사용 예(메뉴 막대 — 열린 메뉴 밖을 누르면 닫고 그 누름을 삼킨다):
+    // 사용 예(메뉴 막대 — 열린 메뉴 밖을 누르면 닫는다. 누름은 아래 요소도 받는다):
     //   auto id = app.AddPressObserver(Application::PressObserver::CreateLambda(
-    //       [this](const PointerEvent&, Element* hit) noexcept { return CloseIfOutside(hit); }));
+    //       [this](const PointerEvent&, Element* hit) noexcept { CloseIfOutside(hit); }));
     //   ...
     //   app.RemovePressObserver(id.Value());
-    using PressObserver = Delegate<bool(const PointerEvent&, Element*)>;
+    using PressObserver = Delegate<void(const PointerEvent&, Element*)>;
     Result<uint64> AddPressObserver(PressObserver&& observer) noexcept;
     void RemovePressObserver(uint64 id) noexcept;
 
@@ -862,8 +863,8 @@ private:
         PressObserver observer;
         bool removed;
     };
-    // 누름이 경로로 가기 전에 관찰자에게 알린다. 하나라도 소비하면 true다.
-    bool NotifyPressObservers(const PointerEvent& event, Element* hit) noexcept;
+    // 경로로 보낸 누름을 관찰자에게 알린다. cutoff 이상 번호(누름을 보내는 동안 붙음)는 빼다.
+    void NotifyPressObservers(const PointerEvent& event, Element* hit, uint64 cutoff) noexcept;
     Array<PressObserverEntry> pressObservers_;
     uint64 nextPressObserver_ = 1;
     bool notifyingPress_ = false;

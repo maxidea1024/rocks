@@ -14,7 +14,7 @@ MenuBarButton::MenuBarButton(Allocator& allocator, MenuBar& bar, const MenuBarSt
     // 이 조합은 늘 유효하다(열거 범위 안).
     (void)SetInputMethods(ButtonClickMethod::Down, ButtonClickMethod::Down,
                           ButtonPressMethod::DownAndUp);
-    SetCatchOutsidePresses(false);
+    SetCloseOnOutsidePress(false);
     // 막대 높이가 글자보다 높아도 글자는 세로 가운데다.
     SetContentAlignment(StackAlignment::Fill, StackAlignment::Center);
 }

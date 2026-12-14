@@ -6,6 +6,7 @@
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -454,24 +455,21 @@ void DrawerBar::Detach(Entry& entry) noexcept {
     }
 }
 
-bool DrawerBar::DismissIfOutside(const Element* hit) noexcept {
+void DrawerBar::DismissIfOutside(const Element* hit) noexcept {
     if (opened_ == nullptr) {
-        return false;
+        return;
     }
 
-    // 열린 메뉴가 있으면 그 누름은 메뉴 몫이다(서랍 안 문맥 메뉴 항목 고르기 포함 — UE 메뉴 경로
-    // 예외).
-    if (auto app = app_.Lock(); app && *app && (*app)->HasOpenPopups()) {
-        return false;
+    // 서랍·막대 안이거나, 서랍에서 연 메뉴(하위 메뉴 포함) 안이면 안이다(서랍 안 문맥 메뉴 항목
+    // 고르기). 그 밖의 메뉴 안 누름은 서랍 밖이다(UE는 초점이 서랍을 떠나 닫힌다).
+    for (const Element* at = hit; at != nullptr; at = MenuAnchor::FindMenuOwner(*at)) {
+        if (at->IsWithin(*this) || at->IsWithin(*opened_->overlay)) {
+            return;
+        }
     }
 
-    if (hit != nullptr && (hit->IsWithin(*this) || hit->IsWithin(*opened_->overlay))) {
-        return false;
-    }
-
+    // 누름은 이미 아래 부품에 갔다(UE 초점 이동 닫기와 같은 결과).
     (void)Dismiss();
-    // 누름은 아래 부품도 받는다(UE 초점 이동 닫기와 같은 결과).
-    return false;
 }
 
 void DrawerBar::StartObserving() noexcept {

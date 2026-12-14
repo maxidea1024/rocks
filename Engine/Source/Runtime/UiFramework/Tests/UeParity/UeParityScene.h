@@ -34,10 +34,18 @@ public:
         return users_.View();
     }
 
+    // 단계마다 열린 Menu 마디다(없으면 NoIndex).
+    Span<const uint16> Menus() const noexcept {
+        return menus_.View();
+    }
+
 private:
     Result<void> Build() noexcept;
     Result<SharedPtr<Element>> MakeNode(const NodeDesc& node, uint16 index) noexcept;
-    Result<void> AttachNode(const NodeDesc& node, const SharedPtr<Element>& element) noexcept;
+    Result<void> AttachNode(const NodeDesc& node, uint16 index,
+                            const SharedPtr<Element>& element) noexcept;
+    // index 마디가 Menu의 둘째 자식(메뉴 내용)인지다(47.3.4절).
+    bool IsMenuContent(uint16 index) const noexcept;
     Result<void> RunStep(const StepDesc& step) noexcept;
     Result<void> RouteKey(const StepDesc& step) noexcept;
     Result<void> AddPreprocessor(const StepDesc& step) noexcept;
@@ -56,6 +64,7 @@ private:
     Array<SharedPtr<Element>> elements_;
     Array<LayoutLine> layout_;
     Array<UserLine> users_;
+    Array<uint16> menus_;
     // 지금 창 DPI다(setDpi 단계가 바꾼다).
     float dpi_ = 1;
 };

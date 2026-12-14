@@ -292,3 +292,23 @@
 - **UE와 다르게 정한 것.**
   - UE는 입력이 있었던 뒤 두 프레임과 Slate가 깨어 있는 프레임마다 합성 이동을 보낸다(`QueueSyntheticCursorMove` — 판을 보지 않는다). 그래서 UI가 바뀌지 않아도 커서 아래 위젯이 `OnMouseMove`를 한 번 더 받는다. Rocks는 grid나 그리기 판이 바뀐 때만 보낸다. 그리기 판까지 보므로 그리기만 바뀐 요소의 hover도 고친다. 아무것도 바뀌지 않은 프레임에서 빠지는 것은 중복 `OnPointerEvent(Move)`뿐이다(47장 장면 FrameUnchanged).
   - 이동 없이 온 누름의 hover 갱신(20.12절)은 그대로 둔다. UE는 그 hover를 다음 프레임 합성 이동으로 고치는데, Rocks는 누름에서 바로 고쳐 한 프레임 앞선다. 누름 처리기가 낡은 hover를 보는 일이 없어 남긴다.
+
+### 20.15 메뉴 바깥 누름(47장 UP2c)
+
+열린 메뉴 밖을 누르면 메뉴가 닫히고, **그 누름은 아래 요소에 평소대로 간다**. 다른 노드 위 오른쪽 클릭은 한 번에 그 노드의 문맥 메뉴를 열고, 열린 콤보 밖의 버튼은 한 번에 눌린다. 지금까지 Rocks 메뉴 층은 창 전체를 덮고 바깥 누름을 삼켜(닫기만 함) 한 번 더 눌러야 했다(NodeGraph 11.4.7절 주의).
+
+- **UE 규칙(5.8).**
+  - 같은 창 메뉴(`EPopupMethod::UseCurrentWindow` — `SMenuAnchor`가 `PushHostedMenu`로 연다, SMenuAnchor.cpp 476–508행)는 메뉴 영역만 창 위에 그린다. 메뉴 밖은 아래 위젯이 그대로 hit되어 hover·누름을 받는다.
+  - 바깥 누름은 아래 위젯 경로로 간다(`RoutePointerDownEvent`). 그 뒤 누름 처리기가 초점을 바꾸지 않았으면 누른 경로의 가장 안쪽 초점 가능 위젯(없으면 창)이 초점을 받는다(SlateApplication.cpp 5485–5505행).
+  - 메뉴 내용 감싸개(`SMenuContentWrapper::OnFocusChanging`, MenuStack.cpp 165–171행)가 초점이 메뉴를 떠난 것을 알리고, `FMenuStack::OnMenuContentLostFocus`(752–790행)가 새 초점이 모든 메뉴 밖이면 메뉴 stack 전부를 닫는다(`DismissAll`). 새 초점이 어떤 메뉴 안이면 그 메뉴 아래의 하위 메뉴만 닫는다.
+  - 콤보 버튼은 누를 때 연다(`SComboButton` `ClickMethod(MouseDown)`, 54행). 열린 동안 콤보를 누르면 `ShouldOpenDueToClick`(SMenuAnchor.cpp 660–663행)이 거짓이라 닫고 다시 열지 않는다.
+- **Rocks 규칙.**
+  - 메뉴 층(`MenuPopupLayer`)은 창을 덮지만 자신은 hit되지 않는다(`SelfHitTestInvisible`). 메뉴 내용만 hit되고, 메뉴 밖은 아래 요소가 hover·누름을 받는다.
+  - 바깥 누름 닫기는 anchor 설정 `MenuAnchor::SetCloseOnOutsidePress(bool)`다(기본 켬, 옛 `SetCatchOutsidePresses`). 켠 anchor는 메뉴가 열린 동안 `Application` 누름 관찰자를 붙이고, 닫히면 뗀다. 하위 메뉴 행·메뉴 막대 버튼·초점을 받지 않는 팝업(편집 상자 오류 표지, 제안 목록)은 끈다 — 하위 메뉴는 부모 메뉴가, 메뉴 막대 메뉴는 막대 관찰자가 닫는다.
+  - **누름 관찰자(`Application::AddPressObserver`)는 누름을 경로로 보낸 뒤 부른다.** capture가 없는 실제 누름(`Down`)마다, 경로 라우팅과 누름 초점(20.12절)을 마친 뒤 부른다. 소비하지 않는다(누름은 이미 갔다). 인자는 누름 전에 맞은 요소다(라우팅 동안 떨어져도 살아 있게 잡는다). 맞은 요소가 없어도 부른다. 라우팅 중에 붙인 관찰자는 이번 누름을 받지 않는다 — 그 누름이 연 메뉴(다른 노드 위 오른쪽 클릭의 문맥 메뉴)를 바로 닫지 않게 한다. 같은 anchor가 닫고 다시 열면(`OpenAt`) 새 관찰자라 이번 누름을 받지 않는다.
+  - **메뉴 stack 안 판정.** 맞은 요소가 anchor 자신(과 자손)이나 메뉴 내용 안이면 안이다. 아니면 맞은 요소를 품은 메뉴의 anchor(`MenuAnchor::FindMenuOwner` — 가장 가까운 메뉴 층의 anchor)로 옮겨 같은 판정을 되풀이한다(하위 메뉴 — UE `FindMenuInWidgetPath`). 메뉴 층에 들지 않은 요소에 닿으면 밖이다.
+  - **anchor 누름.** anchor를 누른 것은 안으로 보고 anchor 활성이 열고 닫는다. `MenuAnchor` 마우스 활성은 누를 때다(`ButtonClickMethod::Down` — UE `SComboButton` `ClickMethod(MouseDown)`). 열린 동안 누르면 닫고 다시 열지 않는다(UE `ShouldOpenDueToClick`과 같은 결과). 터치는 지금처럼 뗄 때 활성이다(끌어 스크롤과 겹치지 않게) — 누름은 안이라 닫지 않고, 뗄 때 닫는다.
+  - 메뉴 막대(`MenuBar`)·서랍 막대(`DrawerBar`) 관찰자도 같은 순서다. 바깥 누름은 닫기만 하고 누름은 아래 요소에 간다. 막대 위 누름은 막대 버튼이 처리한다(지금과 같음). 서랍은 맞은 요소에서 위 연결 판정으로 서랍이나 막대에 닿으면 안이다(서랍 안에서 연 문맥 메뉴의 누름). 전에는 "열린 메뉴가 있으면 메뉴 몫"으로 건너뛰었는데, 누름 뒤 순서에서는 서랍 밖 누름이 메뉴만 닫고 서랍을 남기므로 바꾼다(UE는 초점이 서랍과 메뉴 밖으로 가 둘 다 닫힌다).
+  - **초점.** 누른 요소가 누름 초점(20.12절)으로 초점을 받은 뒤 메뉴가 닫히므로, 닫힘의 초점 되돌림(초점이 메뉴·막대 안이거나 트리에서 떨어졌을 때만 — UW7c R1)은 일어나지 않는다. 초점을 받지 않는 곳을 누르면 Rocks는 초점을 그대로 두므로(UE는 창이 받는다 — 47.6절 `WindowFocusReason`) 메뉴 안에 남은 초점을 되돌림이 메뉴를 열기 전 초점으로 돌린다.
+- **UE와 다르게 정한 것.**
+  - 닫는 기준이 초점이 아니라 누른 자리다. UE는 초점을 메뉴에 넣지 않고 연 메뉴(`SetIsOpen(true, false)`)를 바깥 누름으로 닫지 않고, 누름 처리기가 초점을 어떤 메뉴 안으로 옮기면 닫지 않는다. Rocks는 `SetCloseOnOutsidePress`를 켠 anchor면 초점과 관계없이 닫는다. Rocks 콤보는 마우스로 열 때 초점을 메뉴에 넣지 않으므로(`SetFocusMenuOnOpen` 기본 끔 — UE 콤보는 넣는다) 초점 기준이면 콤보가 바깥 누름으로 닫히지 않는다. 초점을 넣지 않는 팝업은 anchor 설정으로 끈다(47장 장면 MenuOpenUnfocused).
