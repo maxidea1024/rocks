@@ -358,3 +358,14 @@ AI 런타임 10.12절이 목록이다. Navigation 몫:
 55. 저장 tile의 smart link 다각형은 Null로 쓴다(ND49 — UE는 지은 area를 그대로 쓴다). 붙일 때 칠하므로 결과는 같다.
 56. 칠하기는 area 표 flags만 쓴다(UE는 link flag `GetNavLinkFlag()`를 더한다 — Rocks link 다각형은 그 표지 없이 다각형 종류로 가른다, 6.3.1절). 모르는 area는 Null로 닫는다(UE는 그대로 둔다).
 57. 칠하기로 닫힌 link를 지나는 관찰 경로는 죽은 경로다(ND47 — UE `UpdateCustomLink`는 경로를 무효로 하지 않고, 다시 짓기가 따르는 `SetEnabled`만 ref가 바뀌어 무효가 된다).
+
+### 6.11.5 구현 반영(AI6a — 개정 81)
+
+- **link 내는 컴포넌트 공통 부모** `NavLinkSourceComponent`(Abstract, `Navigation/NavLinkSourceComponent.h`): 충돌 없음·관여 기본값, virtual `AppendNavigationLinks(Array<NavLink>&)`·`NavigationLinkUserId()`(기본 0)·`NavigationLinkObstacle(Box&, Name&)`(기본 없음), 경계 도우미 `LinkLocalBounds`. `NavLinkComponent`와 `NavLinkCustomComponent`가 잇는다. subsystem 분류·link 표 투영은 이 부모로 본다(link 표 원소가 상자 obstacle을 쥐고 `AppendTableLinks`가 `AddBoxModifier`로 더한다 — 모르는 obstacle area는 Warning 뒤 내지 않는다).
+- 경로 점 id는 `NavMeshQueries.cpp`의 string pulling 뒤 `getOffMeshConnectionByRef`로 채운다. `NavMesh::CustomLinkIdOf`·`IsClosedLinkPoly`를 둔다(관찰 `PathWatchAlive`가 쓴다).
+- 표·칠하기: `Private/NavCustomLinkTable.h`(정렬 배열·`PaintTileCustomLinks` 틀 — 값이 같으면 건드리지 않는다), `Private/NavigationCustomLinks.cpp`(등록·해제·`UpdateCustomLink`·`ResolveLinkPaint`·`PaintCustomLinks`). 붙이는 길 여섯 곳은 builder 호출 바로 뒤에 `PaintCustomLinks`를 부른다(전체 빌드·자리 키우기는 모든 tile, commit·붙이기·되돌리기·떼기 다시 붙이기는 그 좌표).
+- 정규형: `NavTileCanonical.h` `CanonicalTilePoly` 하나를 `AppendTileBytes`와 레벨 데이터 쓰기가 같이 쓴다.
+- crowd: `UpdateAgentPaths`가 agent마다 link 시작(`t == 0`) → 다각형 바뀜 차례로 부르고 사이에서 접점을 다시 본다. `OnAgentFinishedCustomLink`는 `RequestTarget`(시뮬레이션 agent) 뒤 `setAgentBackOnLink`다.
+- `NavLinkProxy::InitSubobjectDefaults`가 smart link 관여를 등록 전에 끈다(관여 바뀜이 등록 직후 투영 대기에 들어가 일반 link 대기 수를 바꾸지 않게 — NV6a2 시험 그대로).
+- 시험: `NavCustomLinkTests.cpp`(`NavCustomLink_RegisterAndArea`·`IdCollision`·`TileAttachPaints`·`PathPointIds`, `NavLinkCustomComponent_Properties`, `NavLinkProxy_SmartLink`, `NavCrowd_CustomLink`), `NavLinkComponentTests.cpp` `NavLinkCustomComponent_Broadcast`, Gameplay `PathFollowing_CustomLinkMove`. id 충돌은 시험 파생 컴포넌트가 등록 id를 내세워 만든다.
+- 미룸(시험): 자리 키우기·레벨 떼기 다시 붙이기·실패 되돌리기 뒤 칠하기(장면 접점 — 같은 `PaintCustomLinks` 길), 레벨 데이터 쓰기의 smart link 정규형 byte(같은 `CanonicalTilePoly` — `AppendTileBytes` 시험이 본다), link 끝 점 없는 사용자 도착 조건 Error 경로.

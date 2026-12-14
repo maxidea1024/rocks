@@ -3,6 +3,7 @@
 #include "ScriptSessionSpawn.h"
 #include "ScriptSessionTime.h"
 #include "ScriptWorldLog.h"
+#include "ScriptWorldRegeneration.h"
 
 #include <Core/ScopeExit.h>
 #include <Platform/Fatal.h>
@@ -268,6 +269,11 @@ void ScriptSession::SetWorldCallbacks(World* world) noexcept {
         runtime_->SetStartObserver(nullptr, nullptr);
         runtime_->SetTickStateObserver(nullptr, nullptr);
         runtime_->SetRevisionObserver(nullptr, nullptr);
+        runtime_->SetRegenerationHandler(nullptr);
+        if (regeneration_) {
+            regeneration_->SetWorld(nullptr);
+        }
+
         return;
     }
 
@@ -277,6 +283,25 @@ void ScriptSession::SetWorldCallbacks(World* world) noexcept {
     runtime_->SetTickStateObserver(&OnTickState, world);
     // R2 reload가 revision을 바꾼 객체의 hook·`@tick`을 World에 맞춘다(28장 32.9절 b2-D3).
     runtime_->SetRevisionObserver(&OnRevision, world);
+    // 기반·엔진 배치가 바뀐 클래스의 Actor를 reload가 새로 만든다(28장 32.42절 c4b-D5). 만들지
+    // 못하면 그 reload는 처리기 없음으로 거부된다.
+    if (!regeneration_) {
+        auto made = UniquePtr<detail::ScriptWorldRegeneration>::TryMake(*allocator_, *allocator_);
+        if (made) {
+            regeneration_ = Move(made.Value());
+        } else {
+            Log::Error(LogScriptWorld,
+                       "Script session could not make its regeneration handler ({Error}); a reload "
+                       "that changes the base class of a live Sparks Actor is refused",
+                       ErrorCodeName(made.Error()));
+        }
+    }
+
+    if (regeneration_) {
+        regeneration_->SetWorld(world);
+        runtime_->SetRegenerationHandler(regeneration_.Get());
+    }
+
     // 스크립트 진입 안 파괴·활성 전환은 스크립트 단계 끝에 적용되고, 적용된 파괴 대기는 스크립트가
     // null로 읽는다(EI3b2 D2·D4 — EngineRuntime 7.4절 ERD104).
     runtime_->SetEntryBoundary(&OnEntryBegin, &OnEntryEnd, world);

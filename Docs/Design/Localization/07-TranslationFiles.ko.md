@@ -200,6 +200,45 @@ text-sync는 결정적이다(같은 입력 → 같은 파일 byte). 개발자가
 
 `RocksCommandlet text-status [--culture ko] [--format csv]`는 언어별·영역별로 전체·번역·검수·낡음·새 항목 수와 단어 수(원문 기준)를 표로 낸다. 번역 발주(분량 산정)와 출시 판단에 쓴다.
 
+**LZ3i 구현 규칙**(`text-check`·`text-accept`·`text-status` — LZ3i1–LZ3i5).
+
+- **검사용 읽기**(LZ3i1 — `InspectCultureFiles(files, roots, culture)` — `TextCatalog/CatalogInspection.h`). 도구가 언어 하나의 번역 상태를 항목마다 본다. `ReadCultureCatalog`와 같은 읽기(같은 reader — 파일 머리·필드 검사·원문 합치기·키 판정·진단)를 하고 catalog 대신 다음을 돌려준다(파일 기억은 쓰지 않는다 — 도구는 디스크 내용 그대로 본다).
+  - `files`: 읽은 파일 경로(원문 파일 → 언어 파일, 읽은 순 — 항목의 `file`이 가리킨다. 도구 파일 Retired·Waivers는 읽지 않으므로 없다).
+  - `sources`: 합친 원문 항목(키 byte 순, 키마다 하나 — 필드 검사에서 거부한 것은 없다). 키·원문·처음 정의한 파일·위치.
+  - `entries`: 언어 항목(읽은 순). 키·`text`·`translatedFrom`·`state` 값(없으면 빈 값 — `hasText`가 `text` 필드가 있었는지, `Rejected`는 키·자리·원문 색인만)·상태·원문 색인(`sources` — 없으면 `IndexNone`)·파일·항목 위치·`text` 위치·`stale`(`text`가 있고 `translatedFrom`이 지금 원문과 다름)·발견 구간·발견 오류 수.
+  - 상태 `TextEntryStatus`: `Rejected`(필드 검사 거부), `NoText`(번역 없음), `Duplicate`(언어 파일 둘 이상), `UnknownKey`(원문에 없음), `SourceRejected`(원문 항목 거부) — `NoText`를 뺀 넷(거부 상태 넷 — `Rejected`·`Duplicate`·`UnknownKey`·`SourceRejected`)은 진단을 `ReadCultureCatalog`와 같게 낸다. `Current`(확정, `translatedFrom` = 지금 원문), `Stale`(확정, 원문이 바뀜), `Unaccepted`(확정 전 — `stale`이면 낡은 원문 위에서 고친 것).
+  - `findings`: 항목 검사(7.9절 `TranslatedTextChecker`) 발견 — 항목 색인·종류·수준·영어 메시지(`text '<키>' …`). `Current`와 `Unaccepted` 항목을 지금 원문으로 검사한다(미리보기가 보이는 것, `text-accept`가 확정할 것). `Stale`은 검사하지 않는다(원문이 보이므로 — 낡음은 개수로 보고). 발견은 진단에 넣지 않는다(부르는 쪽이 승인과 대조해 낸다). 오류 발견이 있어도 상태는 그대로이고 항목의 발견 오류 수가 0이 아니다(`ReadCultureCatalog`는 그 항목을 거부한다). 확정 전 Warning 진단은 내지 않는다(상태로 안다).
+  - 진단·`omittedDiagnostics`·`errorCount`는 `ReadCultureCatalog`와 같은 뜻(발견 제외)이고 `findingErrors`는 Error 발견 수다. 키·문자열은 결과의 `storage`를 가리킨다(결과를 옮겨도 유효).
+  - 오류: 빈 언어 태그·원문 언어 폴더·빈 루트 InvalidArgument, 원문 파일 둘의 다른 원문 AlreadyExists, IO·할당 실패. 항목 수 한도(`MaxCatalogEntries`)는 catalog를 만들지 않으므로 보지 않는다(파일마다 `MaxTextCatalogFileBytes`가 묶는다).
+  - `TranslatedTextIssueName(issue)`는 발견 종류의 이름(`invalid-utf8`·`empty-text`·`invisible-character`·`pattern-syntax`·`unknown-argument`·`missing-argument`·`argument-kind`·`unknown-selector`·`fullwidth-braces`·`josa-outside-korean`·`rich-text-tags`·`whitespace`·`untranslated-copy`·`too-long`)이다. Waivers와 출력이 쓴다. `TryParseTranslatedTextIssue`가 이름을 종류로 되돌리고(대소문자 구분), `TranslatedTextIssueSeverity`가 종류의 수준(종류마다 고정 — `missing-argument`·`josa-outside-korean`·`whitespace`·`untranslated-copy`만 Warning)을 준다. 검사기도 발견의 수준을 이 표에서 정한다(Waivers가 보는 수준과 한 곳). 열거 밖 값은 계약 위반이라 Fatal이다.
+- **도구 명령 공통**(LZ3i2): text-sync의 인자 `--root`·`--project`(같은 규칙 — 사용법 오류도 같다), 루트와 모듈 찾기(7.3절), lexer 모으기, 진단 줄 형식(`<경로>:<행>:<열>: error|warning: <메시지>`, 저장소·프로젝트 기준 상대 경로), IO 실패 줄(`<명령>: failed (<오류>)[ at <경로>]`)을 `text-*` 명령이 함께 쓴다(LocalizationTools 안 공용 부분 — 명령마다 따로 구현하지 않는다). 언어 폴더 목록은 모든 루트의 Localization 폴더 바로 아래 이름이 정규화한 언어 태그이고 `en`이 아닌 폴더의 합집합(태그 순)이다.
+- **text-check**(LZ3i2 — `RunTextCheckCommand`, `LocalizationTools/TextCheckCommandlet.h`).
+  - 사용법 `text-check [--root=] [--project=] [--cultures=<태그>,<태그>…] [--strict] [--invariants]`. `--cultures`의 태그는 `CultureTag`로 정규화한다. 태그가 틀리거나 `en`이거나 같은 태그가 두 번이면 사용법 오류다. 없으면 언어 폴더 목록 전부다. 폴더가 어디에도 없는 언어도 검사한다(모든 문구가 new다 — 출시 언어를 잘못 적었을 때 드러난다). `--assets`는 에셋 문구(LZ5)와 함께 더한다(지금은 모르는 인자).
+  - (1) 코드 문구를 모은다(text-sync와 같다). lexer 오류는 오류다.
+  - (2) lexer 오류가 없으면 `SyncTextFiles`를 Check로 불러 진단을 그대로 내고, 바꿀 파일(원문 언어 파일·언어 파일·Retired)마다 오류 "the file does not match the code; run text-sync"를 낸다. 같은 키 다른 원문·메모·글자 수 한도와 프로젝트가 엔진 키를 다른 원문으로 쓴 것(4.3절)은 이 동기화 진단이고, 도구 소유 필드를 손으로 고친 것(7.9절 마지막 행)도 여기서 걸린다. lexer 오류가 있으면 비교하지 않는다(오류 난 호출이 빠져 키가 없어진 것처럼 보이므로) — 표준 오류에 그 사실을 한 줄 알린다.
+  - (3) 코드 문구 검사(모든 루트의 `Loc`): ASCII 소문자로 같고 byte로 다른 키 — 쓰인 자리마다 오류("differs from '<다른 키>' only in letter case"). 플러그인 루트의 키 첫 segment가 플러그인 이름(플러그인 폴더 이름)과 다름 — 자리마다 오류. `Common.`으로 시작하지 않는 키의 원문이 엔진 루트 `Common.` 키의 원문과 byte로 같음 — 키마다 첫 자리에 경고("…; use CommonText"). 문장 조각 — 원문 끝이 공백 글자(공백·탭·줄바꿈·NBSP·NNBSP·U+3000)이거나, 인자가 없고 서식 밖 글자(태그를 벗기고 중괄호 깊이가 짝수인 자리)에 문자·숫자(L*·N*)가 없음 — 키마다 첫 자리에 경고.
+  - (4) 언어마다 `InspectCultureFiles`(모든 루트): 진단을 내고, 발견을 낸다(승인한 경고는 내지 않는다 — LZ3i3). `Unaccepted`이고 `stale`인 항목에 경고 "text '<키>' was edited on an old source and is not accepted; check it against the new source and run text-accept". 원문 파일 둘의 다른 원문(AlreadyExists — 원문 파일은 언어와 무관하다)이면 오류 한 줄 "the source language files could not be merged; see the errors above"을 내고 나머지 언어도 읽지 않는다(같은 충돌을 언어마다 되풀이하지 않게 — 원인은 (2)의 동기화 진단과 Error 로그).
+  - 언어마다 개수 줄 `text-check <언어>: <원문 수> texts, current N, stale N, new N, unaccepted N, rejected N, waived N`. new는 번역이 있는 항목(`Current`·`Stale`·`Unaccepted`)이 없는 원문 수, rejected는 거부 상태 넷(`Rejected`·`Duplicate`·`UnknownKey`·`SourceRejected`)인 항목과 발견 오류가 있는 항목의 수(중복은 키마다 하나 — 원문에 없는 키도 센다)다. current·unaccepted는 발견 오류가 없는 것만 센다.
+  - (5) `--invariants`면 표준 출력에 `Invariant` 자리마다 `<경로>:<행>:<열>: invariant "<원문>"`(lexer 순)을 낸다.
+  - 끝줄 `text-check: <오류 수> errors, <경고 수> warnings`(표준 오류 — 오류가 있으면 종료 1). 종료 0 성공·1 오류·IO 실패·2 사용법.
+  - LP3(`FromValue`)는 정책 검사(3.5절 LZ2d6)가 CI에서 하므로 text-check는 다시 하지 않는다(한 구현). 7.4절 표의 에셋 행(CodeLiteral 키·에셋 원문 서식·에셋 id 중복)과 `--assets`는 LZ5다.
+- **`--strict`와 Waivers**(LZ3i3 — 출시 문, 7.9절).
+  - `--strict`면 언어마다 new가 있으면 오류 한 줄("N texts have no <언어> translation"), `Stale`이 있으면 오류 한 줄("N <언어> translations are stale"), `Unaccepted` 항목마다 오류, 승인하지 않은 Warning 발견마다 오류(같은 메시지 뒤 승인 예시 `waive it in <언어>/Waivers.json5: "<키>": { "<종류>": { sourceRevision: "<16 hex>", reason: "…" } }`)다. 코드 문구 경고((3)의 CommonText·문장 조각)와 Waivers 경고는 언어 몫이 아니라 경고로 남는다.
+  - `Waivers.json5`(언어 폴더마다, 루트마다 — 그 루트의 언어 파일과 같은 자리): `{ format: 1, culture: "<태그>", waivers: { "<키>": { "<발견 종류>": { sourceRevision: "<16 hex>", reason: "<이유>" } } } }`. `sourceRevision`은 승인할 때 원문의 `CodeTextSourceRevision`(소문자 16진수 16자)이다. 승인은 (키, 종류)의 Warning 발견을 끈다 — 지금 원문의 revision이 같을 때만(원문이 바뀌면 풀린다). `--strict`가 아니어도 승인한 경고는 내지 않고 waived로 센다.
+  - Waivers 파일 오류(파싱, 머리 — format 1·culture 정규화해 폴더와 같음·`waivers` 객체·다른 최상위 필드 없음, 객체가 아닌 키·종류 항목, 모르는 종류 이름, Error 종류(거부는 승인할 수 없다), 다른 필드, `sourceRevision`이 16 hex가 아님, `reason`이 문자열이 아니거나 공백뿐)는 오류이고 그 항목을 쓰지 않는다(파싱·머리 오류는 파일 전체). 같은 (키, 종류)가 두 루트의 Waivers에 있으면 오류(둘 다 안 씀).
+  - 안 쓰인 승인(원문에 없는 키, revision이 지금 원문과 다름, 그 경고가 지금 없음)은 경고 "the waiver for '<키>' <종류> no longer applies (…)"다 — 지울지 사람이 정한다(text-sync는 Waivers를 건드리지 않는다).
+- **text-accept**(LZ3i4 — `RunTextAcceptCommand`).
+  - 사용법 `text-accept --culture=<태그> (--key=<키> | --all-unaccepted) [--root=] [--project=]`. 언어는 필수(정규화, `en` 사용법 오류), `--key`와 `--all-unaccepted` 중 정확히 하나.
+  - `InspectCultureFiles`(모든 루트)로 읽고 진단을 낸다. 대상: `--key`면 그 키의 `Unaccepted` 항목(없으면 오류 — 확정 항목은 "already accepted", 번역 없음·거부 상태·없는 키는 그 까닭), `--all-unaccepted`면 모든 `Unaccepted` 항목(없으면 "nothing to accept", 성공).
+  - 대상마다 발견을 낸다. 발견 오류가 있으면 확정하지 않는다(오류 — 7.9절 문은 하나의 검사). 경고는 확정을 막지 않는다(승인은 Waivers 몫).
+  - 확정: 그 항목의 `translatedFrom`을 지금 원문, `state`를 `translated`, `accepted`를 `TextAcceptanceHash(text)`로 바꾼다(다른 필드와 다른 항목은 그대로). 파일을 다시 읽어 그 항목의 `text`가 검사한 것과 다르면(그사이 고침) 확정하지 않고 오류다. 파일은 text-sync의 언어 파일 쓰기(키 byte 순, 필드 순 — 공용으로 꺼낸 같은 코드)로 `WriteFileAtomically` 한다(확정한 파일을 text-sync가 다시 바꾸지 않는다). 파일마다 한 번 쓴다.
+  - 출력: 확정한 항목마다 `accepted <키> (<경로>)`, 끝줄 `text-accept: N accepted, M refused`. 종료 0(거절 0)·1·2.
+- **text-status**(LZ3i5 — `RunTextStatusCommand`).
+  - 사용법 `text-status [--root=] [--project=] [--culture=<태그>] [--format=table|csv]`. 언어가 없으면 언어 폴더 목록 전부다.
+  - 원문(`sources`)마다 그 키의 언어 항목으로 하나로 분류한다(위에서부터 처음 맞는 것): 거부 상태 넷 가운데 `Rejected`·`Duplicate`인 항목이나 발견 오류가 있는 항목이 있음 → rejected, 번역이 있는 항목(`Current`·`Stale`·`Unaccepted`)이 없음 → new, `Unaccepted` → unaccepted, `Stale` → stale, `Current`이고 `state: reviewed` → reviewed, 그 밖의 `Current` → translated. 여섯이 전체를 나눈다. 원문에 없는 언어 항목은 세지 않는다(text-check 몫).
+  - 영역은 키의 첫 segment다. 단어 수는 원문의 서식 밖 글자(태그를 벗기고 중괄호 깊이가 짝수인 자리 — 복수 case 안의 글자도 센다, `#`·인자 이름은 세지 않음)에서 문자·숫자·결합 표지(L*·N*·M*)가 이어진 덩어리 수다(`'`·`’`가 문자 사이에 있으면 이어 붙인다). `words`는 전체, `todo`는 translated·reviewed가 아닌 원문의 단어 수(발주량)다.
+  - 표: 언어마다 영역 줄(영역 byte 순)과 `total` 줄, 열 `area total translated reviewed stale unaccepted new rejected words todo`(오른쪽 정렬). CSV: 머리 `culture,area,total,translated,reviewed,stale,unaccepted,new,rejected,words,todo`, LF, BOM 없음(표준 출력 — 영역은 키 문법이라 따옴표가 필요 없다). 진단은 표준 오류에 내지만 종료 코드를 바꾸지 않는다(현황 보고). 종료 0·1(IO)·2.
+
 ### 7.8 번역 미리보기
 
 - 개발 빌드(에디터·Sandbox·게임 개발 빌드)는 언어별 JSON5 파일을 감시한다. 파일이 바뀌면 그 언어의 catalog를 다시 만들어 게시하고, 화면이 그 자리에서 바뀐다(8.3절 `OnTextRevisionChanged`).

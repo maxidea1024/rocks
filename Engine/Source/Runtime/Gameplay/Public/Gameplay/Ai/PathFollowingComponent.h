@@ -403,6 +403,24 @@ public:
         return walkingNavLinkStart_;
     }
 
+    // 경로를 따라 움직이는 Actor다(주인이 Controller면 그 Pawn — UE NotifySmartLinkReached의
+    // PathOwner, AiRuntime 10.2절 AID62). Pawn이 없으면 null이다.
+    ObjectHandle MovingActor() const noexcept override;
+
+    // --- smart link(Docs/Design/AiRuntime 10.6절 — UE 같은 이름) ---
+
+    // link(INavLinkCustom 객체 — null이면 이전 link만 끝낸다)를 쓰기 시작한다(UE
+    // StartUsingCustomLink): 이전 link가 있으면 끝을 알리고, 새 link가 사용자 이동을 맡지 않으면
+    // 비운다. destination은 link 끝 점(cm)이다.
+    virtual void StartUsingCustomLink(ObjectHandle link, const Vec3d& destination) noexcept;
+    // 지금 link와 같으면 끝을 알리고 비운다(UE FinishUsingCustomLink).
+    void FinishUsingCustomLink(ObjectHandle link) noexcept override;
+
+    // 사용자 이동 중인 smart link다(없으면 null — UE CurrentCustomLinkOb).
+    ObjectHandle CurrentCustomLink() const noexcept {
+        return currentCustomLink_;
+    }
+
     // 요청이 끝났다(UE OnRequestFinished — 상태 초기화 뒤 발행).
     ROCKS_PROPERTY(Category = "AI", Params = "requestId,result")
     Event<AiRequestId, const PathFollowingResult&> requestFinished;
@@ -549,6 +567,12 @@ private:
     ROCKS_NATIVE() int64 moveSegmentEndIndex_ = 1;
     ROCKS_NATIVE() NavPolyRef moveSegmentStartRef_ = InvalidNavPolyRef;
     ROCKS_NATIVE() NavPolyRef moveSegmentEndRef_ = InvalidNavPolyRef;
+    // 사용자 이동 중인 smart link다(UE CurrentCustomLinkOb).
+    ROCKS_NATIVE() ObjectHandle currentCustomLink_;
+    // 다음 점 smart link와 사용자 도착 조건 여부 캐시다(UE MoveSegmentCustomLinkOb·
+    // bMoveSegmentIsUsingCustomLinkReachCondition).
+    ROCKS_NATIVE() ObjectHandle moveSegmentCustomLink_;
+    ROCKS_NATIVE() bool moveSegmentUsesCustomReach_ = false;
     ROCKS_NATIVE() double currentAcceptanceRadius_ = 0.0;
     ROCKS_NATIVE() int64 preciseCheckStartIndex_ = NoPathIndex;
     ROCKS_NATIVE() int64 decelerationSegmentIndex_ = NoPathIndex;

@@ -66,6 +66,10 @@ public:
     virtual bool PauseAgent(NavCrowdAgentId id) noexcept = 0;
     // 멈춘 이동을 다시 한다(UE ResumeAgent). replan이면 경로를 다시 찾는다.
     virtual bool ResumeAgent(NavCrowdAgentId id, bool replan = true) noexcept = 0;
+    // smart link 사용자 이동이 끝났다 — 대기 중인 agent를 link 이동 상태로 되돌려 link 끝까지
+    // 지나게 한다(Docs/Design/Navigation 6.11절 ND50 — UE OnAgentFinishedCustomLink). 모르는 id·
+    // crowd 밖 agent·link 위가 아닌 agent는 거짓이다.
+    virtual bool OnAgentFinishedCustomLink(NavCrowdAgentId id) noexcept = 0;
 
     // 등록했고 crowd에 들어 있으면 참이다(UE IsAgentValid).
     virtual bool IsAgentValid(NavCrowdAgentId id) const noexcept = 0;

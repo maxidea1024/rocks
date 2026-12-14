@@ -78,6 +78,7 @@ public:
     bool ClearAgentMoveTarget(NavCrowdAgentId id) noexcept override;
     bool PauseAgent(NavCrowdAgentId id) noexcept override;
     bool ResumeAgent(NavCrowdAgentId id, bool replan = true) noexcept override;
+    bool OnAgentFinishedCustomLink(NavCrowdAgentId id) noexcept override;
     bool IsAgentValid(NavCrowdAgentId id) const noexcept override;
     int32 NearbyAgentCount(NavCrowdAgentId id) const noexcept override;
     int32 NearbyAgentLocations(NavCrowdAgentId id, Array<Vec3d>& out) const noexcept override;

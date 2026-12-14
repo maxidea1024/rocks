@@ -628,6 +628,9 @@ bool NavigationWorldSubsystem::AttachLevelAgent(ObjectHandle level, const NavLev
             return drop();
         }
 
+        // 다시 붙인 tile의 smart link를 표와 맞춘다(6.11절 ND48).
+        PaintCustomLinks(agent, {}, true);
+
         if (needed > grown) {
             const uint64 dropped = needed - grown;
             Log::Warning(navigation::LogNavigation,
@@ -692,6 +695,9 @@ bool NavigationWorldSubsystem::AttachLevelAgent(ObjectHandle level, const NavLev
                                  "Navmesh tile ({X}, {Y}) of agent {Agent} could not be restored "
                                  "after a failed attach ({Error}); the tile is missing",
                                  coord.x, coord.y, agent, ErrorCodeName(restored.Error()));
+                } else {
+                    // 보관 byte는 옛 칠하기를 담는다(6.11절 ND48).
+                    PaintCustomLinks(agent, Span<const NavTileCoord>(&coord, 1), false);
                 }
 
                 if (layers.Size() == 1 && layers[0].owner.IsNull()) {
@@ -708,6 +714,8 @@ bool NavigationWorldSubsystem::AttachLevelAgent(ObjectHandle level, const NavLev
             break;
         }
 
+        // 붙인 tile의 smart link를 표와 맞춘다(6.11절 ND48).
+        PaintCustomLinks(agent, Span<const NavTileCoord>(&coord, 1), false);
         (void)layers.TryPushBack(navigation::NavTileLayer{level, NavTileData()});
         (void)part.tiles.TryPushBack(key);
         (void)NavMeshInternal::MutableStateOf(navMesh)->unloadedTiles.Erase(key);
@@ -777,6 +785,9 @@ void NavigationWorldSubsystem::DetachLevel(ObjectHandle level,
                 restoreFailed = true;
                 continue;
             }
+
+            // 보관 byte는 옛 칠하기를 담는다(6.11절 ND48).
+            PaintCustomLinks(part.agent, Span<const NavTileCoord>(&coord, 1), false);
 
             // 저장 당시 tile이라 그 뒤 modifier 바뀜을 다시 짓는다(5.5절 NV5d).
             QueueRestoredTile(part.agent, coord);

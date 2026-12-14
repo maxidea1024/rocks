@@ -29,6 +29,8 @@ struct NavLevelDataState;
 struct NavAttachedLevel;
 struct NavLevelAgentPart;
 struct NavLinkTable;
+struct NavCustomLinkTable;
+struct NavLinkPaint;
 struct NavPathWatchList;
 struct NavAsyncPathList;
 class NavCrowdManager;
@@ -217,6 +219,13 @@ public:
                                      const Vec3d& point) noexcept override;
     // crowd 관리자다(7.6절 NV7b2 — crowd.enabled가 참인 Game·Tryout World, 아니면 null).
     NavCrowd* Crowd() noexcept override;
+    // smart link 표·칠하기다(Docs/Design/Navigation 6.11절 ND46·ND47 — NavigationSystem 주석).
+    Result<void> RegisterCustomLink(ObjectHandle link) noexcept override;
+    Result<void> UnregisterCustomLink(ObjectHandle link) noexcept override;
+    void UpdateCustomLink(NavLinkId id) noexcept override;
+    ObjectHandle CustomLink(NavLinkId id) const noexcept override;
+    // 등록된 smart link 수다(죽은 handle 칸 포함 — 시험).
+    usize CustomLinkCount() const noexcept;
     // 레벨 navigation 데이터를 붙인다·뗀다(5.4·5.5절 — World가 부른다).
     void OnLevelAdopting(ObjectHandle level, Span<const uint8> data) noexcept override;
     void OnLevelAdopted(ObjectHandle level) noexcept override;
@@ -405,6 +414,15 @@ private:
                        ObjectHandle dataLevel) noexcept;
     // link 경계 높이 여유다(지원 agent마다 maxStepHeight + 2 × cellHeight의 가장 큰 값 — 6.3.2절).
     double LinkBoundsHeight() const noexcept;
+    // custom link 표에서 죽은 handle 칸을 지운다(6.11절 ND46).
+    void PruneDeadCustomLinks() noexcept;
+    // id link 다각형에 칠할 값이다(등록·살아 있음이면 link area의 area 표 값, 아니면 Null·flags
+    // 0). warn이면 모르는 area를 Warning한다(UpdateCustomLink — 붙이기 칠하기는 되풀이하지 않는다).
+    navigation::NavLinkPaint ResolveLinkPaint(NavLinkId id, bool warn) const noexcept;
+    // agent navmesh의 coords tile(all이면 모든 tile)의 smart link를 칠한다(6.11절 ND48 — 붙이는
+    // 길마다 builder 호출 뒤). only가 0이 아니면 그 id만이다. 바뀐 다각형이 있으면 판을 올린다.
+    void PaintCustomLinks(usize agent, Span<const NavTileCoord> coords, bool all,
+                          NavLinkId only = {}) noexcept;
     // Tick의 navmesh 갱신이다(OnTick이 부른 뒤 관찰을 본다 — 이른 return 포함, 6.4절).
     void TickNavMeshes(const TickContext& context) noexcept;
     // 관찰한 경로의 통로 생존을 보고 사건을 모아 부른다(6.4절 ND30 — Tick 끝).
@@ -470,6 +488,8 @@ private:
     bool geometryBuilt_ = false;
     // off-mesh link 표·투영 대기다(6.3.2절 — Initialize가 만든다).
     UniquePtr<navigation::NavLinkTable> links_;
+    // smart link 표다(6.11절 ND46 — Initialize가 만든다).
+    UniquePtr<navigation::NavCustomLinkTable> customLinks_;
     // 경로 관찰 목록이다(6.4절 — Initialize가 만든다).
     UniquePtr<navigation::NavPathWatchList> watches_;
     // 비동기 경로 요청 목록이다(6.5절 — Initialize가 만든다).
