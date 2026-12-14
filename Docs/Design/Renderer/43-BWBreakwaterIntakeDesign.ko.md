@@ -144,10 +144,14 @@ BW4 뒤 36장 개정 절을 따로 쓴다(BW5 설계). 들일 후보는 정적·
 - **자주 움직이는 물체.** UE "often moving"(Movable ∨ 캐시 후보 아님 — WPO 머티리얼은 후보 아님)이다. Rocks는 `RenderInstanceMovable`, skinned 인스턴스, WPO 머티리얼 section이 있는 행(`RenderScene::OcclusionExempt`)이 자주 움직이는 물체다. 나머지 그림자 시전 물체가 정적이다.
   - `Renderer::BuildShadows`는 local view마다 시전 행을 정적 먼저, 움직임 뒤로 이어 붙여 묶음을 만든다. 범위(`ShadowViewBatches`)에 정적 depth·material 묶음 수를 더한다. 캐시를 쓰지 않으면 지금처럼 범위 전체를 그린다.
   - CSM 단은 나누지 않는다(BW3b).
-- **정적 시전 서명.** local view마다 정적 시전 행과 그 행의 `RenderScene::DirtyFrame` 쌍의 목록(행 순)을 `ShadowFrame`에 둔다. 항목은 만들 때의 목록을 그대로 저장하고 다음 프레임에 정확히 비교한다(해시 아님 — 충돌 없음).
+- **정적 시전 서명.** local view마다 정적 시전 행과 그 행의 `RenderScene::ShapeFrame`(모양 변경 프레임 — 아래) 쌍의 목록(행 순)을 `ShadowFrame`에 둔다. 항목은 만들 때의 목록을 그대로 저장하고 다음 프레임에 정확히 비교한다(해시 아님 — 충돌 없음).
   - 목록이 다르면 정적 시전 물체가 추가·제거·이동됐거나, 메시·플래그·section 머티리얼이 바뀌었거나, 광원 영향 밖으로 나갔다는 뜻이다. UE 광원-물체 interaction 생성·파괴의 flush와 같은 범위다.
   - 머티리얼 내용 변경은 행 변경 프레임을 바꾸지 않는다. 그래서 `Renderer` 머티리얼 revision(머티리얼 추가·갱신·제거·판정 문맥 변경 때 오른다)을 함께 비교한다.
   - 자주 움직이는 물체의 변화는 목록에 없으니 캐시를 깨지 않는다(UE와 같다).
+  - **모양 변경 프레임(개정 372).** `DirtyFrame`(GPU 항목을 다시 올릴 기준)은 서명에 맞지 않는다.
+    - 직전 이동 행의 이전 = 현재 맞춤(velocity만 바뀐다)에도 올라, 정적 물체를 옮긴 다음 프레임에 한 번 더 정적 그림을 그리게 된다.
+    - section 머티리얼 배정에는 오르지 않아, masked 머티리얼로 바꿔 깊이가 달라져도 옛 깊이를 재사용하게 된다.
+    - 그래서 `RenderScene::ShapeFrame`을 따로 둔다. 추가·변환·skin pose·플래그·section 머티리얼 배정에서 오르고 이전 = 현재 맞춤에는 오르지 않는다. UE도 물체 이동 때 한 번 무효화한다.
 - **프레임 판정.** UE `ComputeWholeSceneShadowCacheModes`와 같다. 순수 함수 `ChooseShadowCacheMode`가 정한다. CVar `render.shadow.cache_whole_scene`이 끔이면 전부 캐시 없음이다.
   - 항목 없음: 예산(`render.shadow.whole_scene_cache_mb`, 기본 150) 안이면 "정적 그림 + 복사 + 움직임"(항목을 만든다)이다. 넘으면 캐시 없음(범위 전체)이다.
   - 항목 있음 + 투영 서명·정적 시전 서명·머티리얼 revision 같음 + 텍스처 Ready: "복사 + 움직임"이다.
@@ -166,19 +170,29 @@ BW4 뒤 36장 개정 절을 따로 쓴다(BW5 설계). 들일 후보는 정적·
 - **시험.**
   - 단위(EngineTests):
     - 판정 함수 표: 없음·예산 초과·유효·투영 다름·시전 다름·revision 다름·텍스처 미준비·CVar 끔
+    - 모양 변경 프레임: 추가·변환·머티리얼 배정에서 오르고, 이전 = 현재 맞춤에서는 오르지 않는다
     - 정적·움직임 분류: Movable·skinned·WPO는 움직임
     - `BuildShadows` 범위: 정적 먼저, 정적 묶음 수, 서명 목록
-  - Sandbox 장면 SC(그림자 캐시 — 바닥·정적 상자·Movable 상자·spot과 point 하나씩, 프레임 넷), 캐시 켬 run과 끔 run:
+  - Sandbox 장면 SC(그림자 캐시 — 수신 벽·정적 상자·Movable 상자·spot과 point 하나씩, 프레임 다섯), 캐시 켬 run과 끔 run:
     - (1) 첫 프레임: 정적 그림
     - (2) 변경 없음: 복사 + 움직임
     - (3) Movable 상자 이동: 복사 + 움직임
-    - (4) 정적 상자 이동: 정적 그림
-  - 프레임마다 장면 색 byte가 두 run에서 같다. 캐시 방식은 진단 `RendererGpu::LastFrameShadowCacheModes`로 단언한다.
+    - (4) 정적 상자 이동: spot만 정적 그림(상자는 point 반경 밖 — point 면은 복사 + 움직임)
+    - (5) 변경 없음(정적 상자 이동 다음 프레임): 복사 + 움직임
+  - 프레임마다 장면 색 byte와 그림자 atlas byte가 두 run에서 같다. 캐시 방식은 진단 `RendererGpu::LastFrameShadowCacheModes`로 단언한다.
 - **나눔.** BW3a1(CPU — 분류·범위·서명·머티리얼 revision, GPU 동작 그대로)과 BW3a2(GPU 캐시·복사 PS·판정·설정·장면 SC)로 나눈다.
 - **BW3a1 구현 기록(개정 371).** `ShadowCasterOftenMoving`·`ShadowStaticCaster`·`ShadowFrame::staticCasters`·`ShadowViewBatches` 정적 몫·`Renderer::MaterialRevision`을 넣었다.
   - local view의 묶음은 정적 몫 → 움직임 몫 순이다. 그리기는 아직 범위 전체다. 깊이만 쓰는 pass라 묶음 순서가 바뀌어도 atlas가 같다(D3D12 self-test 그대로).
   - 단위 `RenderScene_ShadowCasterOftenMoving`이 통과한다. 범위·서명은 BW3a2 장면 SC가 GPU 결과로 본다.
 - **설정.** `ShadowSettings::cacheWholeScene`(기본 참)·`wholeSceneCacheMb`(기본 150 — UE 기본)다. CVar `render.shadow.cache_whole_scene`·`render.shadow.whole_scene_cache_mb`와 `ShadowCacheSettingsFromCVars`를 둔다. 호스트 연결은 다른 렌더 설정처럼 RS-T6에서 한다.
+- **BW3a2 구현 기록(개정 372).** 설계대로다.
+  - `ShadowSetup`: `ShadowCacheSettings`(`ShadowSettings::cache`)·`ShadowCacheMode`·`ShadowCacheQuery`·`ChooseShadowCacheMode`·`SameShadowCacheProjection`·`ShadowCacheUnusedSeconds`. `ShadowStaticCaster`는 (행, 모양 변경 프레임)이다.
+  - `RendererGpu`(RendererShadowCache.cpp): 장면별 항목 목록 `SceneBuffers::shadowCache`, `PrepareShadowCache`(해제·예산·판정·텍스처), 정적 pass `ShadowCacheStatic`, `ExportShadowCacheEntry`, `AddShadowCacheCopyPass`, `ReleaseShadowCache`(장면 해제·CVar 끔). 진단 `LastFrameShadowCacheModes`.
+  - 예산의 항목 크기는 타일 한 변² × atlas 형식 block byte다.
+  - 엔진 PS `ShadowCacheCopyPixel`(Shadow/ShadowCacheCopy.rsf — 타입 112)은 색 대상 없이 깊이 비교 Always·쓰기로 그린다. 복사가 있는 프레임은 atlas pass가 깊이를 지우지 않고 읽는다(Load).
+  - `RenderScene::ShapeFrame`(위 "모양 변경 프레임").
+  - 단위 `ShadowSetup_ShadowCacheModeTable`·`ShadowSetup_ShadowCacheProjection`·`RenderScene_ShapeFrameSkipsPreviousTransformSync`와 셰이더 타입 수 시험이 통과한다.
+  - 장면 SC는 형식 넷에서 다섯 프레임 모두 캐시 켬·끔 run의 atlas·화면 byte가 같고, 방식이 위 기대와 같다.
 
 ### 43.6 완료 기준과 알림
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -33,6 +34,7 @@
 #include <Renderer/VolumetricFogGpu.h>
 #include <Renderer/IndirectLighting.h>
 #include <Renderer/SceneColorCopyGpu.h>
+#include <Renderer/ShadowSetup.h>
 #include <Renderer/SkyAtmosphereGpu.h>
 #include <Renderer/SkyLightGpu.h>
 #include <Renderer/SubsurfaceProfileAtlasCache.h>
@@ -78,6 +80,7 @@ struct MaterialVertexLayout;
 class BuiltinResources;
 class Renderer;
 struct RenderViewResult;
+struct ShadowFrame;
 class RenderGraph;
 class RenderHandleTable;
 struct ImportedTexture;
@@ -545,6 +548,12 @@ public:
         return lastFrameVolumetricFogHistoryViews_;
     }
 
+    // 마지막 AddScenePasses의 그림자 view(ShadowFrame::views 순)마다 캐시 방식이다(43.5c절 BW3a —
+    // 시험·진단). 그림자를 그리지 않은 프레임은 비어 있다.
+    Span<const ShadowCacheMode> LastFrameShadowCacheModes() const noexcept {
+        return lastFrameShadowCacheModes_.View();
+    }
+
     // 마지막 AddScenePasses가 export한 view의 HZB다(시험·진단 readback, 다음 프레임의 PreviousHzb).
     RendererHzbHandles LatestHzb(RenderSceneId scene, ViewId view) const noexcept;
 
@@ -704,9 +713,25 @@ private:
         IntVec2 extent;
     };
 
+    // whole-scene 그림자 캐시 항목 하나다(43.5c절 BW3a — UE FCachedShadowMapData): (광원 행, 면)의
+    // 정적 깊이(타일 크기, atlas 형식 — export handle, 다시 그리는 중이면 null)와 만들 때의
+    // 투영·정적 시전 서명·머티리얼 revision, 마지막 사용 시각(초)이다.
+    struct ShadowCacheEntry {
+        explicit ShadowCacheEntry(Allocator& allocator) noexcept : casters(allocator) {
+        }
+
+        RenderHandle depth;
+        ShadowViewSetup projection;
+        Array<ShadowStaticCaster> casters;
+        uint64 materialRevision = 0;
+        double lastUsedSeconds = 0.0;
+        // 텍스처 byte 수(예산 계산)다.
+        uint64 bytes = 0;
+    };
+
     struct SceneBuffers {
         explicit SceneBuffers(Allocator& allocator) noexcept
-            : viewConstants(allocator), shadowConstants(allocator),
+            : viewConstants(allocator), shadowConstants(allocator), shadowCache(allocator),
               voxelMaterialConstants(allocator), fogConstants(allocator),
               skyAtmosphereConstants(allocator), forwardSsrConstants(allocator),
               latestHzb(allocator), previousHzb(allocator), latestExposure(allocator),
@@ -730,6 +755,8 @@ private:
         Array<UniquePtr<ConstantBlock>> viewConstants;
         // 그림자 view 순번마다 ShadowDepth 상수 블록이다(26.6절).
         Array<UniquePtr<ConstantBlock>> shadowConstants;
+        // whole-scene 그림자 캐시 항목이다(43.5c절 BW3a).
+        Array<UniquePtr<ShadowCacheEntry>> shadowCache;
         // 재질 voxel화 slice마다 VoxelMaterial 상수 블록이다(36.4b절 VC4a).
         Array<UniquePtr<ConstantBlock>> voxelMaterialConstants;
         // view 순번마다 Fog 상수 블록이다(28.2절 — 안개가 있는 view만 채운다).
@@ -899,6 +926,47 @@ private:
                                        RenderGraph& graph, PipelineCache& cache,
                                        SceneBuffers& buffers, Array<RenderHandle>& retired,
                                        GraphTexture& out) noexcept;
+    // 한 장면 프레임의 그림자 캐시 계획이다(43.5c절 BW3a — ShadowFrame::views 순): 방식, 캐시
+    // 텍스처 (Refresh면 새 그래프 텍스처, Reuse면 import), 항목 번호(SceneBuffers::shadowCache —
+    // 없으면 NoShadowCacheEntry)다.
+    static constexpr uint32 NoShadowCacheEntry = NumericLimits<uint32>::Max();
+    struct ShadowCachePlan {
+        explicit ShadowCachePlan(Allocator& allocator) noexcept
+            : modes(allocator), textures(allocator), entries(allocator) {
+        }
+
+        Array<ShadowCacheMode> modes;
+        Array<GraphTexture> textures;
+        Array<uint32> entries;
+        double now = 0.0;
+    };
+
+    // atlas 타일 하나의 캐시 복사다(43.5c절 BW3a).
+    struct ShadowCacheCopyDraw {
+        uint32 atlasX = 0;
+        uint32 atlasY = 0;
+        uint32 tileResolution = 0;
+        GraphTexture cache;
+    };
+
+    // 그림자 캐시(43.5c절 BW3a — RendererShadowCache.cpp)다. OpenShadowCacheCopy는 엔진 집합의 복사
+    // PS를 연다. PrepareShadowCache는 오래된·광원이 사라진 항목을 버리고 local view마다 방식을 정해
+    // Refresh면 텍스처를 만들고 Reuse면 import한다. ExportShadowCacheEntry는 정적 pass를 넣은
+    // Refresh view의 텍스처를 export해 항목에 둔다. AddShadowCacheCopyPass는 atlas를 지우고
+    // 타일마다 캐시를 복사한다. ReleaseShadowCache는 장면의 항목을 모두 retire한다.
+    Result<void> OpenShadowCacheCopy(ShaderSet& shaders, const SharedConstantSlotTable& slots,
+                                     uint32& vertexEntry, FullscreenPixelShader& out) noexcept;
+    Result<void> PrepareShadowCache(RenderHandleTable& handles, RenderGraph& graph,
+                                    SceneBuffers& buffers, const ShadowFrame& frame, double now,
+                                    ShadowCachePlan& plan, Array<RenderHandle>& retired) noexcept;
+    Result<void> ExportShadowCacheEntry(RenderGraph& graph, SceneBuffers& buffers,
+                                        const ShadowFrame& frame, const ShadowCachePlan& plan,
+                                        usize view) noexcept;
+    Result<void> AddShadowCacheCopyPass(RenderGraph& graph, PipelineCache& cache,
+                                        GraphTexture atlas,
+                                        Span<const ShadowCacheCopyDraw> copies) noexcept;
+    void ReleaseShadowCache(SceneBuffers& buffers, Array<RenderHandle>& retired) noexcept;
+
     // 장면의 광원 profile atlas를 이번 프레임 셰이딩 자원으로 둔다(32.14.6절 RS9e3 — 배치가 같으면
     // import, 아니면 새로 만든다: IES가 있고 채우기 셰이더가 있으면 slice마다 그리고, 아니면 LTC
     // slice와 IES 자리 1을 올린다 — 셰이더가 없는데 IES가 있으면 Error 한 번).
@@ -1273,6 +1341,10 @@ private:
     PassShaders shadowShaders_;
     // 그림자 atlas가 장치 텍스처 한도를 넘음을 알렸는가(한 번)다.
     bool shadowAtlasLimitReported_ = false;
+    // 그림자 캐시 복사 PS와 그 VS 항목(43.5c절 BW3a), 마지막 프레임의 그림자 view별 캐시 방식이다.
+    FullscreenPixelShader shadowCacheCopy_;
+    uint32 shadowCacheCopyVertex_ = NoShaderSetEntry;
+    Array<ShadowCacheMode> lastFrameShadowCacheModes_;
     // 장치가 거부한 render.max_anisotropy 값이다(0 = 없음 — 같은 값의 Warning은 한 번).
     uint32 refusedMaxAnisotropy_ = 0;
     // Deferred 조명 pass 셰이더(25.4절 — 엔진 집합에 Deferred가 없으면 열리지 않는다)다.

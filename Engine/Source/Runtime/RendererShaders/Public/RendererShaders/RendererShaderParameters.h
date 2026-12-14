@@ -985,6 +985,19 @@ struct alignas(16) SceneColorCopyMsaaParameters {
     GraphTextureParameter<shader::ShaderTexture2DMS<>> sceneColorInput;
 };
 
+// 그림자 캐시 복사 PS 상수다(Renderer 43.5c절 BW3a — 엔진 타입 ShadowCacheCopyPixel, 그리기마다
+// 루트 상수): atlas 타일 왼쪽 위 texel(xy)이다(zw 0).
+ROCKS_SHADER_PARAMETERS(Name = "ShadowCacheCopy", RootConstants)
+struct alignas(16) ShadowCacheCopyConstants {
+    shader::ShaderInt4 tile;
+};
+
+// 그림자 캐시 복사 PS 자원이다(43.5c절 BW3a): 캐시 깊이(atlas 형식, 타일 크기)를 Load로 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "ShadowCacheCopyResources")
+struct alignas(16) ShadowCacheCopyParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<float>> shadowCacheDepth;
+};
+
 // 굴절 적용 합성판 파라미터 구조체다(Renderer 28.4.1절 RS5c2 — 엔진 타입
 // DistortionApplyCompositePixel, 1표본만). 모두 Load로 읽는다.
 ROCKS_SHADER_PARAMETERS(Name = "DistortionApplyComposite")
