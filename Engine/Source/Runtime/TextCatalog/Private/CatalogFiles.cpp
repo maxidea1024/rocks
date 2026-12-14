@@ -171,6 +171,13 @@ public:
         }
 
         for (String& path : paths) {
+            const StringView stem = CatalogFileStem(path.View());
+            // 예약 파일은 대소문자를 가리지 않는다(그런 파일 시스템에서 같은 파일이다).
+            if (!sourceFolder && (EqualsIgnoringAsciiCase(stem, TextCatalogRetiredStem) ||
+                                  EqualsIgnoringAsciiCase(stem, TextCatalogWaiversStem))) {
+                continue;
+            }
+
             if (auto read = ReadFile(Move(path), folder, sourceFolder); !read) {
                 return read;
             }
