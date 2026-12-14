@@ -280,7 +280,7 @@ public:
     explicit LonerAi(Allocator& allocator) noexcept : AiController(allocator) {
     }
 
-    bool ShouldSyncBlackboardWith(const Component& otherBlackboard) const noexcept override {
+    bool ShouldSyncBlackboardWith(const AiBlackboardBase& otherBlackboard) const noexcept override {
         (void)otherBlackboard;
         return false;
     }
@@ -1063,6 +1063,68 @@ TEST(Blackboard_SyncedKeysPropagate) {
             CHECK(bb.SetValueAsBool(BlackboardKey(0), true));
         }));
     }
+}
+
+// 2.6절 AiController 기본 동기 판단(UE ShouldSyncBlackboardWith): 자기 blackboard와 상대 에셋이
+// 관련됐을 때만 나눈다. 공통 부모를 둔 형제 에셋은 관련됐고(UE IsRelatedTo), 자기 blackboard를
+// 지정하지 않은 controller는 나누지 않는다.
+TEST(Blackboard_ControllerSyncNeedsRelatedAssets) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    AssetEnv& env = *fixture.assets;
+    const ObjectHandle root = env.Make("PatrolBase", {}, {"Alarm"}, {BlackboardKeyKind::Bool});
+    const ObjectHandle scout = env.Make("Scout", root, {"Trail"}, {BlackboardKeyKind::String});
+    const ObjectHandle sentry = env.Make("Sentry", root, {"Post"}, {BlackboardKeyKind::Int});
+    REQUIRE(
+        env.EditKey(root, 0, [](BlackboardEntry& entry) noexcept { entry.instanceSynced = true; }));
+    World& world = fixture.Current();
+
+    // 두 controller가 각자 blackboard를 지정하면 형제 에셋끼리 부모 동기 key를 나눈다.
+    auto scoutAi = world.SpawnActor<AiController>();
+    auto sentryAi = world.SpawnActor<AiController>();
+    REQUIRE(scoutAi && sentryAi);
+    const ObjectHandle scoutBoard = fixture.AddBlackboard(scoutAi.Value(), true);
+    const ObjectHandle sentryBoard = fixture.AddBlackboard(sentryAi.Value(), true);
+    REQUIRE(!scoutBoard.IsNull() && !sentryBoard.IsNull());
+    REQUIRE(fixture.Initialize(scoutBoard, env.Layout(scout)));
+    REQUIRE(fixture.Initialize(sentryBoard, env.Layout(sentry)));
+    REQUIRE(world.With<AiController>(
+        scoutAi.Value(), [&](AiController& ai) noexcept { return ai.SetBlackboard(scoutBoard); }));
+    REQUIRE(world.With<AiController>(sentryAi.Value(), [&](AiController& ai) noexcept {
+        return ai.SetBlackboard(sentryBoard);
+    }));
+    REQUIRE(fixture.On(scoutBoard, [](BlackboardComponent& bb) noexcept {
+        CHECK(bb.SetValueAsBool(BlackboardKey(0), true));
+    }));
+    REQUIRE(fixture.On(sentryBoard, [](BlackboardComponent& bb) noexcept {
+        CHECK(bb.GetValueAsBool(BlackboardKey(0)));
+    }));
+
+    // blackboard를 지정하지 않은 controller 둘은 brain이 있어도 나누지 않는다(기본은 참이 아니다).
+    auto idleA = world.SpawnActor<AiController>();
+    auto idleB = world.SpawnActor<AiController>();
+    REQUIRE(idleA && idleB);
+    const ObjectHandle idleBoardA = fixture.AddBlackboard(idleA.Value(), true);
+    const ObjectHandle idleBoardB = fixture.AddBlackboard(idleB.Value(), true);
+    REQUIRE(!idleBoardA.IsNull() && !idleBoardB.IsNull());
+    REQUIRE(fixture.Initialize(idleBoardA, env.Layout(scout)));
+    REQUIRE(fixture.Initialize(idleBoardB, env.Layout(scout)));
+    // 부모 key는 초기화 때 복사하지 않으므로 둘 다 거짓에서 시작한다.
+    REQUIRE(fixture.On(idleBoardA, [](BlackboardComponent& bb) noexcept {
+        CHECK(!bb.GetValueAsBool(BlackboardKey(0)));
+        CHECK(bb.SetValueAsBool(BlackboardKey(0), true));
+    }));
+    REQUIRE(fixture.On(idleBoardB, [](BlackboardComponent& bb) noexcept {
+        CHECK(!bb.GetValueAsBool(BlackboardKey(0)));
+    }));
+
+    // 지정한 controller 쪽과는 나눈다(UE OR 규칙 — 한쪽 AI 주인이 허락하면 퍼진다).
+    REQUIRE(fixture.On(scoutBoard, [](BlackboardComponent& bb) noexcept {
+        CHECK(bb.SetValueAsBool(BlackboardKey(0), false));
+    }));
+    REQUIRE(fixture.On(idleBoardA, [](BlackboardComponent& bb) noexcept {
+        CHECK(!bb.GetValueAsBool(BlackboardKey(0)));
+    }));
 }
 
 // 2.12절 동기 전파 재진입: 전파는 쓴 값의 사본을 퍼뜨린다(상대 관찰자가 쓰는 쪽을 다시 써도 남은

@@ -77,6 +77,9 @@ constexpr const char* InvalidChildTemplate =
 constexpr const char* InjectFailedTemplate =
     "{Asset} can't inject decorator from {Subtree}! (parent: {Parent}, branch: {Branch})";
 constexpr const char* NoRootTemplate = "Behavior tree ({Asset}) has no root node";
+constexpr const char* OpsMismatchTemplate =
+    "Behavior tree ({Asset}) composite ({Node}) branch {Branch} has decorator operations that do "
+    "not match its decorators";
 constexpr const char* CreateFailedTemplate =
     "Behavior tree ({Asset}) node ({Node}) can't be created: {Error}";
 constexpr const char* WrongKindTemplate =
@@ -455,6 +458,82 @@ TEST(BehaviorTree_MissingNodesSkipped) {
     REQUIRE(!wrong);
     CHECK(wrong.Error() == ErrorCode::InvalidArgument);
     CHECK(logs.Count(LogLevel::Error, WrongKindTemplate) == 1);
+    CHECK(scene.live == 0);
+}
+
+// 3.7절 decorator 연산 검사: 빠진 decorator 뒤 Test 번호는 당기고, 빠진 decorator를 시험하거나
+// 번호가 범위 밖이거나 식이 덜 끝난 연산은 가지를 만들지 않는다.
+TEST(BehaviorTree_DecoratorOpsChecked) {
+    ai_bt_test::TreeLogs logs;
+    LogInstallScope installed(logs.logs);
+    ai_bt_test::TreeEnv scene;
+    REQUIRE(scene.registered);
+    struct OpCase {
+        bool missingFirst;
+        usize count;
+        OpPair ops[3];
+    };
+
+    const auto makeTree = [&](uint64 id, const OpCase& shape) noexcept {
+        const ObjectHandle tree = scene.Tree(id);
+        const ObjectHandle root = scene.Node<BtSelector>(tree);
+        const ObjectHandle task = scene.Node<ai_fixture::TestTask>(tree);
+        CHECK(scene.SetRoot(tree, root));
+        CHECK(scene.AddChild(root, task));
+        if (shape.missingFirst) {
+            CHECK(scene.AddDecorator<BtTaskNode>(task, ObjectHandle{}));
+        }
+
+        CHECK(scene.AddDecorator<BtTaskNode>(task, scene.Node<ai_fixture::TestDecorator>(tree)));
+        CHECK(scene.AddDecorator<BtTaskNode>(task, scene.Node<ai_fixture::TestDecorator>(tree)));
+        for (usize index = 0; index < shape.count; ++index) {
+            CHECK(
+                scene.AddOp<BtTaskNode>(task, shape.ops[index].operation, shape.ops[index].number));
+        }
+
+        return tree;
+    };
+
+    // 빠진 0번 뒤 1·2번은 0·1번이 된다.
+    {
+        const OpCase shifted{true,
+                             3,
+                             {{BtDecoratorLogicOp::And, 2},
+                              {BtDecoratorLogicOp::Test, 1},
+                              {BtDecoratorLogicOp::Test, 2}}};
+        auto built = scene.Build(makeTree(11, shifted));
+        REQUIRE(built);
+        const BtRuntimeComposite& root = *built.Value()->Template(0)->Root();
+        CHECK(root.ChildDecorators(0).Size() == 2);
+        CHECK(SameOps(root.ChildDecoratorOps(0), {{BtDecoratorLogicOp::And, 2},
+                                                  {BtDecoratorLogicOp::Test, 0},
+                                                  {BtDecoratorLogicOp::Test, 1}}));
+    }
+
+    const OpCase rejected[] = {
+        // 빠진 decorator를 시험한다.
+        {true,
+         3,
+         {{BtDecoratorLogicOp::And, 2},
+          {BtDecoratorLogicOp::Test, 0},
+          {BtDecoratorLogicOp::Test, 1}}},
+        // 번호가 decorator 수를 넘는다.
+        {false, 1, {{BtDecoratorLogicOp::Test, 3}}},
+        // And가 자식 하나만 받는다.
+        {false, 2, {{BtDecoratorLogicOp::And, 2}, {BtDecoratorLogicOp::Test, 0}}},
+        // 식이 끝난 뒤 연산이 더 있다.
+        {false, 2, {{BtDecoratorLogicOp::Test, 0}, {BtDecoratorLogicOp::Test, 1}}},
+        // 논리 연산의 자식 수가 0이다.
+        {false, 1, {{BtDecoratorLogicOp::Not, 0}}},
+    };
+    uint64 id = 20;
+    for (const OpCase& shape : rejected) {
+        auto built = scene.Build(makeTree(id++, shape));
+        REQUIRE(!built);
+        CHECK(built.Error() == ErrorCode::InvalidArgument);
+    }
+
+    CHECK(logs.Count(LogLevel::Error, OpsMismatchTemplate) == 5);
     CHECK(scene.live == 0);
 }
 

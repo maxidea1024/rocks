@@ -91,7 +91,15 @@ Result<void> AiTaskMoveTo::SetUp(ObjectHandle controller, const AiMoveRequest& r
 }
 
 void AiTaskMoveTo::SetContinuousGoalTracking(bool enable) noexcept {
-    // UE SetContinuousGoalTracking(AITask_MoveTo.cpp:80). 다음 Tick 이동은 task Tick이 한다.
+    // UE SetContinuousGoalTracking(AITask_MoveTo.cpp:80). 다음 Tick 이동은 task Tick이 하고 Tick
+    // 목록 등록은 활성화 때 하므로 활성화 뒤에는 바꾸지 않는다(계약 —
+    // Docs/Design/AiRuntime 7.13절).
+    if (IsActive()) {
+        Log::Error(LogGameplayTasks,
+                   "AI move task continuous goal tracking can't change while the task is active");
+        return;
+    }
+
     continuousTracking_ = enable;
     SetTickingTask(enable);
 }
