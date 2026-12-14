@@ -17,8 +17,8 @@ def furnish(shell, Batch, material, weather, wall, floor, oak, clay):
     glass = material("BlackGlass", (0.017, 0.032, 0.041), 0.085, 0.26)
     fabric = material("Petrol", (0.043, 0.19, 0.20), 0.89)
     linen = material("Linen", (0.56, 0.45, 0.33), 0.93)
-    leaf = material("Laurel", (0.063, 0.276, 0.046), 0.39)
-    stem = material("Petiole", (0.154, 0.285, 0.055), 0.52)
+    leaf = material("Laurel", (0.063, 0.256, 0.046), 0.54)
+    stem = material("Petiole", (0.095, 0.188, 0.033), 0.72)
     soil = material("PottingMix", (0.065, 0.036, 0.017), 0.94)
     weather(leaf, 212, 0.086, "leaf")
     weather(stem, 213, 0.21, "oak")
@@ -79,20 +79,24 @@ def furnish(shell, Batch, material, weather, wall, floor, oak, clay):
         disc(x, y, z + 0.391 * s, 0.221 * s, 0.021 * s, brass, 48)
         disc(x, y, z + 0.04 * s, 0.218 * s, 0.028 * s, brass)
         base = Vector((x, y, z + 0.4 * s))
+        # 작은 화분은 실루엣이 겹치는 가는 줄기보다 굵은 잎자루를 넓게 배치한다.
+        count = 19 if s >= 1 else 11 if s > 0.5 else 8
         for i in range(19):
             a = 2.4 * i
             along = Vector((cos(a), sin(a), 0)) * s
             side = Vector((-sin(a), cos(a), 0)) * s
             up = Vector((0, 0, s))
             height = rng.uniform(0.32, 1.08)
+            if i >= count:
+                continue
             root = base + up * height + along * (1.2 - height) * 0.29
-            foot = base + along * (0.043 + 0.095 * math.sqrt((i + 0.5) / 19))
+            foot = base + along * (0.043 + 0.095 * math.sqrt((i + 0.5) / count))
             # 잎자루를 바깥으로 휘어지게 하고 잎에 닿는 쪽은 가늘게 만든다.
             start = len(detail.verts)
             for k in range(6):
                 t = k / 5
                 p = foot.lerp(root, t) - along * (0.12 * t * (1 - t))
-                r = max(0.005, 0.011 * s) * (1 - 0.58 * t)
+                r = max(0.009, 0.017 * min(1, s + 0.25)) * (1 - 0.29 * t)
                 for j in range(8):
                     a = tau * j / 8
                     detail.verts.append(p + (along * cos(a) + side * sin(a)) * (r / s))
@@ -108,7 +112,7 @@ def furnish(shell, Batch, material, weather, wall, floor, oak, clay):
             start = len(detail.verts)
             for k in range(13):
                 f = k / 12
-                w = 0.002 + 0.088 * sin(math.pi * f) ** 0.82 * (1.17 - 0.38 * f)
+                w = 0.005 + (0.088 if s >= 1 else 0.106) * sin(math.pi * f) ** 0.82 * (1.17 - 0.38 * f)
                 arch = 0.42 * f - (1.42 - height) * f * f * 0.58
                 mid = root + along * (0.46 * f) + up * arch + side * (0.051 * sin(i) * f**2)
                 tilt = side * w + up * (w * sin(i + 3 * f) * 0.45)
