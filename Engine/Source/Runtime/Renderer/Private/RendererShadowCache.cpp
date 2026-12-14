@@ -42,8 +42,13 @@ struct ShadowCacheCopyRecord {
     uint32* failures = nullptr;
 };
 
-// 그 종류의 캐시 설정이 켜졌는가다(local은 cacheWholeScene, CSM 단은 csmCaching).
+// 그 종류의 캐시 설정이 켜졌는가다(local은 cacheWholeScene, CSM 단은 csmCaching, VoxelSun은
+// 캐시하지 않는다 — 36.6e절 BW5e).
 bool ShadowCacheKindEnabled(const ShadowCacheSettings& settings, ShadowViewKind kind) noexcept {
+    if (kind == ShadowViewKind::VoxelSun) {
+        return false;
+    }
+
     return kind == ShadowViewKind::Cascade ? settings.csmCaching : settings.cacheWholeScene;
 }
 

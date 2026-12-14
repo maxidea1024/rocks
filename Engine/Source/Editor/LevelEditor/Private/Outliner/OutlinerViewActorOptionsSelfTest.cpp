@@ -26,7 +26,7 @@
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
-// Actor Options self-check다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md 36.4절 PA4b — 셸
+// Actor Options self-check다(Docs/Design/RocksStrata 36.4절 PA4b — 셸
 // self-test의 Outliner 레벨 흐름에서): 문맥 메뉴를 실제로 열어 "Actor Options" 머리와 행(자식:
 // Attach To·Detach 켜짐, 부모: Select Immediate Children·Detach 꺼짐)을 보고, Detach 행을 눌러 떼고
 // Undo로 되돌린다. 셋째 Actor로 Attach To 하위 메뉴를 열어 "None" 행·선택기 후보(자기·자손·이미

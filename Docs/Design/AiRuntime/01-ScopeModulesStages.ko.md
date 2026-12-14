@@ -185,6 +185,8 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 - 개정 33(2026-12-14): AI5 리뷰 반영 — sight·LineOfSightTo complex trace, aging이 죽은 정보 지움, 통지 사이 표 변경 대비, 중복 원천 주의, aging·잊기·sight 통지·범위 옮김·alternateChecks 시험(9.20절).
 - 개정 34(2026-12-14): AI6 설계 — AI6a(smart link: World 접점·Navigation custom link 표·`NavLinkCustomComponent`·`NavLinkProxy`·경로 추종·crowd)·AI6b(RVO: `AvoidanceManager`·`IRvoAvoidance`·CMC), 결정 AID58–AID61(10장).
 - 개정 35(2026-12-14): AI6 설계 리뷰 반영 — 경로 추종 찾기 World virtual(AID62), crowd link 끝(`OnAgentFinishedCustomLink`), link id = auxiliaryId + Entity ID·충돌 때 tile 다시 짓기, tile 붙일 때 주인 없는 link Null, CMC 회피 Tick 위치·`deltaTimeToPredict`, 모르는 area 그대로, 자동 정리·CVar 규칙, 시험 보강(10장).
+- 개정 36(2026-12-15): Navigation 개정 79(6.11절 ND46–ND50)에 맞춰 `INavLinkCustom`에 `LinkAreaName`·`UpdateLinkId`를 더하고 10.3절 기준을 Navigation 6.11절로 둠.
+- 개정 37(2026-12-15): Navigation 개정 80에 맞춰 10.4절 수명 — 성공한 등록만 해제.
 - 개정 29(2026-12-14): AI5c 구현 — 구현에서 정한 세부를 9.19절에 반영(파일, Sight 0 등록, `IAiSightTarget` World 인자, 보임 판정 Owner 사슬, 파괴 요청 대상, 점수 나이, 시험), UE와 다른 점 14. AI5 끝.
 - 개정 28(2026-12-14): AI5b 구현 — 구현에서 정한 세부를 9.18절에 반영(파일, AI5b 감각 번호, 감각 이름 상수·이름 pool, 표와 handle 해시, 뒤늦은 설정 등록, Pawn instigator, 로그, 시험), UE와 다른 점 13.
 - 개정 27(2026-12-14): AI5a 구현 — 구현에서 정한 세부를 9.17절에 반영(파일, `TeamAttitudeTowards(World&, ObjectHandle)`, 시야 공통부, World 관찰자 표지·자리 확인 함수, 설정 검사, 시험).

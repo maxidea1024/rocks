@@ -6,7 +6,7 @@
 
 namespace rocks::world_fixture {
 
-// 배치 목록 fixture다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md 36.3절 14·36.4절
+// 배치 목록 fixture다(Docs/Design/RocksStrata 36.3절 14·36.4절
 // PlacementCatalog 시험): 추상 기반과 그 보통 파생(아이콘이 없어 Actor 아이콘), 고르기 숨김·배치
 // 불가·Deprecated Actor(All에서 빠진다), 보통 볼륨(Volumes에 든다 — Volume 아이콘).
 ROCKS_CLASS(Abstract)

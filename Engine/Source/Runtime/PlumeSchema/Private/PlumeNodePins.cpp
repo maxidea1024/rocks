@@ -230,7 +230,7 @@ Result<void> AddCaseInputPins(const nodegraph::DynamicPinsInput& input,
                 return built;
             }
 
-            if (auto built = key.TryAppend(StringView(" if ")); !built) {
+            if (auto built = key.TryAppend(PlumeCasePinInfix); !built) {
                 return built;
             }
 

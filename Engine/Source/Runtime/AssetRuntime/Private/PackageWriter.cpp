@@ -46,6 +46,23 @@ Result<T> InvalidOption() noexcept {
     return Result<T>::Failure(ErrorCode::InvalidArgument);
 }
 
+// 참조 바꾸기 표(from 오름차순 — AssetSystem 7.1절 26 A2k)에서 asset의 쓸 id다. 표에 없으면
+// asset 그대로다.
+AssetId RemappedReferenceId(Span<const PackageAssetRemap> remap, AssetId asset) noexcept {
+    usize low = 0;
+    usize high = remap.Size();
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        if (GuidLess(remap[middle].from.value, asset.value)) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return low < remap.Size() && remap[low].from == asset ? remap[low].to : asset;
+}
+
 // 저장 전 bulk ref 하나와 새 번호다(첫 출현 순 = 새 id 순).
 struct BulkDraft {
     BulkDataRef original{};
@@ -65,7 +82,8 @@ public:
     }
 
     Result<AssetId> SubstituteSoftReference(const SoftReferenceInfo& info) noexcept override {
-        return Result<AssetId>::Success(info.asset == source_ ? self_ : info.asset);
+        return Result<AssetId>::Success(
+            info.asset == source_ ? self_ : RemappedReferenceId(remap_, info.asset));
     }
 
     Result<void> CollectSoftReference(const SoftReferenceInfo& info) noexcept override {
@@ -184,6 +202,11 @@ public:
         replacement_ = replacement;
     }
 
+    // Soft 값의 참조 바꾸기 표다(A2k — 쓰는 동안 산다).
+    void SetReferenceRemap(Span<const PackageAssetRemap> remap) noexcept {
+        remap_ = remap;
+    }
+
     // Soft 참조 검사가 거부한 진단 코드와 대상이다(거부가 없으면 None).
     AssetDiagnosticCode RejectedSoft() const noexcept {
         return rejectedSoft_;
@@ -227,6 +250,7 @@ private:
     Array<DependencyUse> softUses_;
     PackageSoftReferenceCheck* softCheck_ = nullptr;
     const PackageBulkReplacement* replacement_ = nullptr;
+    Span<const PackageAssetRemap> remap_{};
     AssetDiagnosticCode rejectedSoft_ = AssetDiagnosticCode::None;
     AssetId rejectedSoftAsset_{};
     Array<BulkDraft> bulk_;
@@ -277,10 +301,12 @@ Result<AssetId> PackageIdOf(ObjectRegistry& registry, const ObjectAccessContext&
 // 조회는 패키지마다 한 번이다 — 외부 참조 대상과 그 Outer 수에 비례한다(AS 5.7절 13).
 class ImportBuilder {
 public:
-    ImportBuilder(Allocator& allocator, ObjectRegistry& registry,
-                  const ObjectAccessContext& access) noexcept
-        : allocator_(allocator), registry_(registry), access_(access), drafts_(allocator),
-          byObject_(allocator), packages_(allocator), types_(allocator), chain_(allocator) {
+    // remap은 import 패키지 id 바꾸기 표다(A2k — 쓰는 동안 산다, 비면 바꾸지 않는다).
+    ImportBuilder(Allocator& allocator, ObjectRegistry& registry, const ObjectAccessContext& access,
+                  Span<const PackageAssetRemap> remap) noexcept
+        : allocator_(allocator), registry_(registry), access_(access), remap_(remap),
+          drafts_(allocator), byObject_(allocator), packages_(allocator), types_(allocator),
+          chain_(allocator) {
     }
 
     // 외부 참조 slot(1부터)의 대상과 그 Outer 사슬(대표 에셋 아래)을 더한다. 대상과 그 조상은
@@ -485,7 +511,14 @@ private:
         auto type = registry_.AcquireType(access_, representative.Value());
         ROCKS_ASSERT(type.IsOk());
 
-        const ImportPackage package{asset.Value(), representative.Value(), type.Value().Id()};
+        // 함께 복사한 에셋을 가리키면 사본 id로 쓴다(A2k — 객체 경로는 그대로다).
+        const ImportPackage package{RemappedReferenceId(remap_, asset.Value()),
+                                    representative.Value(), type.Value().Id()};
+        // 바꾸기로 두 패키지가 한 id가 되면(to가 바꾸지 않은 다른 참조 대상의 id) 거부한다.
+        if (!remap_.IsEmpty() && types_.Contains(package.asset.value)) {
+            return Result<ImportPackage>::Failure(ErrorCode::InvalidArgument);
+        }
+
         if (auto inserted = packages_.Insert(outermost, package); !inserted) {
             return Result<ImportPackage>::Failure(inserted.Error());
         }
@@ -500,6 +533,7 @@ private:
     Allocator& allocator_;
     ObjectRegistry& registry_;
     ObjectAccessContext access_;
+    Span<const PackageAssetRemap> remap_;
     Array<ImportDraft> drafts_;
     HashMap<ObjectHandle, uint32> byObject_;
     HashMap<ObjectHandle, ImportPackage> packages_;
@@ -1169,6 +1203,49 @@ Result<void> ValidateOptions(Allocator& scratch, const PackageWriteOptions& opti
         return InvalidOption<void>();
     }
 
+    // 참조 바꾸기 표도 복제 쓰기에만 쓴다(A2k — 쿠킹은 duplicateId가 이미 거부됐다). from 오름차순·
+    // 중복·null·제자리를 거부한다(지금 id·사본 id와의 관계는 쓰기에서 본다).
+    if (!options.referenceRemap.IsEmpty() && options.duplicateId.IsNull()) {
+        return InvalidOption<void>();
+    }
+
+    for (usize index = 0; index < options.referenceRemap.Size(); ++index) {
+        const PackageAssetRemap& entry = options.referenceRemap[index];
+        if (entry.from.IsNull() || entry.to.IsNull() || entry.from == entry.to) {
+            return InvalidOption<void>();
+        }
+
+        if (index != 0 &&
+            !GuidLess(options.referenceRemap[index - 1].from.value, entry.from.value)) {
+            return InvalidOption<void>();
+        }
+
+        // to는 표의 어느 from도 아니다(바뀐 id가 다른 패키지의 지금 id와 겹치지 않게).
+        if (!(RemappedReferenceId(options.referenceRemap, entry.to) == entry.to)) {
+            return InvalidOption<void>();
+        }
+    }
+
+    // to끼리 겹치지 않는다(두 패키지가 한 id로 합쳐지지 않게).
+    if (options.referenceRemap.Size() > 1) {
+        Array<Guid> targets(scratch);
+        if (auto reserved = targets.TryReserve(options.referenceRemap.Size()); !reserved) {
+            return reserved;
+        }
+
+        for (const PackageAssetRemap& entry : options.referenceRemap) {
+            (void)targets.TryPushBack(entry.to.value);
+        }
+
+        targets.Sort(
+            [](const Guid& left, const Guid& right) noexcept { return GuidLess(left, right); });
+        for (usize index = 1; index < targets.Size(); ++index) {
+            if (targets[index - 1] == targets[index]) {
+                return InvalidOption<void>();
+            }
+        }
+    }
+
     for (usize index = 1; index < options.customVersions.Size(); ++index) {
         if (!GuidLess(options.customVersions[index - 1].id, options.customVersions[index].id)) {
             return InvalidOption<void>();
@@ -1364,6 +1441,15 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
         return InvalidOption<Out>();
     }
 
+    // 바꾸기 표(A2k): 지금 id 항목은 사본 id로만 갈 수 있고(여러 사본이 같은 표를 쓴다 — 자기
+    // 참조는 duplicateId가 바꾼다), 다른 항목은 사본 id로 갈 수 없다(사본이 자기를 import한다).
+    for (const PackageAssetRemap& entry : options.referenceRemap) {
+        if ((entry.from == self.Value()) != (entry.to == options.duplicateId) ||
+            entry.to == self.Value()) {
+            return InvalidOption<Out>();
+        }
+    }
+
     // 쓰는 id(복제면 사본 id)와 패키지의 지금 id다.
     const AssetId sourceId = self.Value();
     const AssetId selfId = options.duplicateId.IsNull() ? sourceId : options.duplicateId;
@@ -1499,6 +1585,7 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
     WriterHooks hooks(allocator, registry, access, package, selfId, sourceId);
     hooks.SetSoftCheck(options.softReferenceCheck);
     hooks.SetBulkReplacement(options.bulkReplacement);
+    hooks.SetReferenceRemap(options.referenceRemap);
     ObjectGraphSaveOptions save;
     save.unsaveable = UnsaveablePolicy::Exclude;
     save.unsaveableTypeFlags = unsaveableMask;
@@ -1578,7 +1665,7 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
 
     // 3. ObjectImports(AS 5.2절 순서 — 외부 참조 대상과 그 Outer 사슬, 객체마다 한 항목).
     const Span<const GraphExternal> externals = saved.Value().Externals();
-    ImportBuilder importBuilder(allocator, registry, access);
+    ImportBuilder importBuilder(allocator, registry, access, options.referenceRemap);
     for (usize slot = 0; slot < externals.Size(); ++slot) {
         if (auto added = importBuilder.Add(externals[slot], static_cast<uint32>(slot + 1));
             !added) {

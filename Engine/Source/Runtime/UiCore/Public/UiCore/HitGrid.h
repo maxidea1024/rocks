@@ -13,6 +13,10 @@ public:
     Result<void> Update(const SharedPtr<Element>& root) noexcept;
     void Reset() noexcept;
     bool HasSnapshot() const noexcept;
+    // grid를 다시 만들 때(Update가 다시 걸을 때)와 Reset마다 1 오르는 판이다. 같은 판이면 같은
+    // 자리의 Find 결과가 같다. 합성 포인터 이동이 grid가 바뀌었는지 볼 때 쓴다(Docs/Design/
+    // UiToolkit 20.14절).
+    uint64 Revision() const noexcept;
     // 맞은 요소다. scope에서 맞은 요소로 내려가는 경로를 첫 비활성 요소 앞에서 자른다(UE
     // GetBubblePath — Docs/Design/UiToolkit 20.5절: 비활성 버튼을 누르면 그 부모가 받는다).
     // ignoreEnabled면 자르지 않는다(툴팁 — 비활성 위젯도 툴팁을 띄운다, 영역 지도).
@@ -71,6 +75,7 @@ private:
     Box2<float> extent_{};
     int32 numCells_[2] = {1, 1};
     uint64 plan_ = 0;
+    uint64 revision_ = 0;
 };
 
 } // namespace rocks::ui

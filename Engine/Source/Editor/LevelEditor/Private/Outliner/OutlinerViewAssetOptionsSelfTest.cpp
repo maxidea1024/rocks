@@ -32,7 +32,7 @@
 #include <World/Lights/PointLight.generated.h>
 #include <World/World.h>
 
-// Asset Options self-check다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md 36.4절 PA4c — 셸
+// Asset Options self-check다(Docs/Design/RocksStrata 36.4절 PA4c — 셸
 // self-test의 Outliner 레벨 흐름에서): 참조가 없는 Actor에는 묶음이 없고, 엔진 머티리얼과 색인에
 // 없는 id를 참조하는 PointLight에는 첫 묶음 "Asset Options"에 Browse to Asset(s)·"Edit
 // M_DefaultSurface"가 있다. 행을 눌러 주 브라우저 선택·에셋 창 열림을 보고, 참조를 둘로 늘려 Edit

@@ -9,6 +9,7 @@
 #include <Core/Result.h>
 #include <RenderData/RenderLightDesc.h>
 #include <Renderer/RenderView.h>
+#include <Renderer/VoxelConeTracing.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 
 // CPU 그림자 설정이다(Docs/Design/Renderer 26.3–26.5절 RS3a — UE DirectionalLightComponent.cpp
@@ -120,15 +121,24 @@ struct CsmCascade {
 enum class ShadowViewKind : uint8 {
     Cascade,
     Spot,
-    PointFace
+    PointFace,
+    // voxel 전용 태양 그림자(Renderer 36.6e절 BW5e — clipmap 단계 창마다 직교 투영, 화면 조명은
+    // 읽지 않는다)다.
+    VoxelSun
 };
+
+// 직교 투영(directional — cascade·VoxelSun)인가다. 투영·caster 판정·깊이 pass의 광원 쪽 clamp가
+// 같은 식을 쓴다.
+inline bool IsOrthographicShadow(ShadowViewKind kind) noexcept {
+    return kind == ShadowViewKind::Cascade || kind == ShadowViewKind::VoxelSun;
+}
 
 // 그림자 view 하나의 투영·해상도·bias다(atlas 자리는 PackShadowAtlas가 채운다).
 struct ShadowViewSetup {
     ShadowViewKind kind = ShadowViewKind::Spot;
     // 장면 광원 표 행이다.
     uint32 lightRow = 0;
-    // cascade면 그 view 번호와 단 번호, point면 면 번호다.
+    // cascade면 그 view 번호와 단 번호, point면 면 번호, VoxelSun이면 view 번호와 clipmap 단계다.
     uint32 viewIndex = 0;
     uint32 index = 0;
     // world 공간 투영 원점과 광원 기저(axisZ = 빛이 나아가는 방향)다.
@@ -151,7 +161,7 @@ struct ShadowViewSetup {
     float slopeBias = 0.0f;
     float maxSlopeBias = 1.0f;
     float fadeAlpha = 1.0f;
-    // cascade 분할(view 깊이)이다.
+    // cascade 분할(view 깊이)이다. VoxelSun은 center·radius만 쓴다(창 외접구 — snap 전 중심).
     CsmCascade cascade;
     // atlas 타일 왼쪽 위(texel)와 배치 여부다.
     uint32 atlasX = 0;
@@ -238,8 +248,26 @@ ROCKS_RENDERER_API ShadowViewSetup MakeCascadeShadow(const RenderLightDesc& ligh
                                                      const CsmCascade& cascade,
                                                      const ShadowSettings& settings) noexcept;
 
-// 해상도에 따라 정해지는 값(bias·slope bias, CSM은 4 texel snap 원점)을 innerResolution으로 다시
-// 계산한다. Make*가 부르고, atlas 강등 뒤에 렌더러가 다시 부른다(26.4절).
+// voxel 전용 태양 그림자 view다(Renderer 36.6e절 BW5e — VoxelSun). camera의 clipmap 단계 level 창
+// (VoxelPageOf(camera) − P/2 페이지부터 P 페이지)의 외접구를 덮는 직교 투영이다: 반폭 R = 창 한 변
+// × √3 ÷ 2, 깊이 ±max(R, ShadowMinDepthRange)(광원 쪽 caster는 cascade처럼 깊이 0으로 눌린다),
+// 타일 = 2R ÷ voxel × VoxelSunTexelsPerVoxel + 2·border를 2의 거듭제곱으로 올린 값(안쪽 = 타일 −
+// 2·border), 광원 공간 x·y는 texel 한 변으로 snap, 저장 깊이 bias 0이다. 창은 카메라 위치로만
+// 정해져 view 방향과 무관하다.
+ROCKS_RENDERER_API ShadowViewSetup MakeVoxelSunShadow(const RenderLightDesc& light, uint32 lightRow,
+                                                      uint32 viewIndex, uint32 level,
+                                                      const VoxelConeTracingSettings& voxels,
+                                                      const Vec3d& camera) noexcept;
+
+// 배치된 VoxelSun view의 주입 자료다(36.6e절 BW5e): cameraLocation 기준 translated world → 안쪽
+// clip 행렬(타일 clip x·y를 tile ÷ inner 배), 안쪽 영역 왼쪽 위 texel, 안쪽 해상도, texel 한 변.
+// 배치되지 않았으면 resolution 0이다. CPU 참조는 cameraLocation 0(world)으로 부른다.
+ROCKS_RENDERER_API VoxelSunLevel MakeVoxelSunLevel(const ShadowViewSetup& setup,
+                                                   const Vec3d& cameraLocation) noexcept;
+
+// 해상도에 따라 정해지는 값(bias·slope bias, CSM은 4 texel snap 원점, VoxelSun은 1 texel snap
+// 원점)을 innerResolution으로 다시 계산한다. Make*가 부르고, atlas 강등 뒤에 렌더러가 다시
+// 부른다(26.4절).
 ROCKS_RENDERER_API void ApplyShadowResolution(const RenderLightDesc& light,
                                               const ShadowSettings& settings,
                                               ShadowViewSetup& setup) noexcept;

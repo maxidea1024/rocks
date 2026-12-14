@@ -24,7 +24,7 @@
 #include <UiFramework/Menus/MenuSeparator.h>
 #include <UiFramework/Text/TextLabel.h>
 
-// 선택 명령 self-check다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md 36.4절 PA4a — 셸
+// 선택 명령 self-check다(Docs/Design/RocksStrata 36.4절 PA4a — 셸
 // self-test의 Outliner 레벨 흐름에서): 주 메뉴 막대에서 Select가 Help 바로 앞이고, 막대에서 실제로
 // 연 Select 메뉴의 행·구분선·단축키 칸과 Hierarchy 하위 메뉴가 UE와 같으며, 열린 행을 눌러 Select
 // All·Unselect All, Outliner 키(OnKeyEvent)로 Select Immediate Children·Unselect All(Escape)이 레벨

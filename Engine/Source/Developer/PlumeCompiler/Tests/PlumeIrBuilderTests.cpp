@@ -180,6 +180,40 @@ TEST(PlumeCompiler_BuilderTypes) {
     CHECK(script.Value().External(0).portSlot == 3);
 }
 
+TEST(PlumeCompiler_BuilderInputBool) {
+    // bool 속성은 int32 열을 Bool 값으로 읽는다(같은 열의 Int 입력과 다른 값). Bool 값은 int32 열에
+    // 그대로 쓴다(UE FNiagaraBool: 참 −1, 거짓 0).
+    PlumeIrBuilder ir;
+    const uint16 set = ir.AddDataSet({{0, 1, 0}, {0, 2, 0}});
+    const PlumeIrValue flag = ir.InputBool(set, 0);
+    const PlumeIrValue raw = ir.Input(set, PlumeVmComponentKind::Int32, 0);
+    CHECK(ir.TypeOf(flag) == PlumeIrType::Bool);
+    CHECK(ir.TypeOf(raw) == PlumeIrType::Int);
+    CHECK(!(flag == raw));
+    CHECK(ir.InputBool(set, 0) == flag);
+    CHECK(!(ir.InputBool(set, 0, true) == flag));
+    const PlumeIrValue chosen = ir.Compute(PlumeVmOp::Select, {flag, ir.ConstantInt(7), raw});
+    ir.AcquireIndex(set, ir.ConstantBool(true));
+    ir.Output(set, PlumeVmComponentKind::Int32, 0, flag);
+    ir.Output(set, PlumeVmComponentKind::Int32, 1, chosen);
+    Compiled compiled = CompileAndLoad(ir);
+    constexpr usize Rows = 4;
+    RunData data(Rows);
+    Column& input = data.AddIntIn();
+    data.AddIntOut();
+    data.AddIntOut();
+    for (usize row = 0; row < Rows; ++row) {
+        input[row] = row % 2 == 0 ? 0xFFFFFFFFu : 0u;
+    }
+
+    REQUIRE(static_cast<bool>(Run(compiled.program, data)));
+    for (usize row = 0; row < Rows; ++row) {
+        const bool truth = row % 2 == 0;
+        CHECK(data.intOut[0][row] == (truth ? 0xFFFFFFFFu : 0u));
+        CHECK(data.intOut[1][row] == (truth ? 7u : 0u));
+    }
+}
+
 TEST(PlumeCompiler_BuilderRejects) {
     // 형 표와 다른 피연산자 형.
     CHECK(FinishFails([](PlumeIrBuilder& ir) {

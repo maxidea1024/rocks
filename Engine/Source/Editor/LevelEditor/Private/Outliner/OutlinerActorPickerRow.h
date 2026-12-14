@@ -13,7 +13,7 @@ namespace rocks::editor {
 
 class OutlinerActorPicker;
 
-// Attach To 선택기의 후보 행이다(Docs/Design/RocksStrata/36-PlacementAndMenus.ko.md 36.3절 19 — UE
+// Attach To 선택기의 후보 행이다(Docs/Design/RocksStrata 36.3절 19 — UE
 // SSceneOutliner 선택기 행의 클래스 아이콘 + 보이는 이름). 바탕은 올렸을 때만 그리고 고름은 목록이
 // 그린다. UI 스레드 전용이다.
 class OutlinerActorPickerRow final : public ui::Element {

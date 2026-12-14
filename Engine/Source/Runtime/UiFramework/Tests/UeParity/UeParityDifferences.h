@@ -70,8 +70,10 @@ inline constexpr StringView HoverOnPressReason =
 inline constexpr StringView SameTargetFocusCauseReason =
     "Intended: Rocks focus cause follows the latest input on the same target (UW4f1, 20.12)";
 
-// UE는 capture 중 커서가 captor를 떠날 때 나감을 보내고, 풀린 뒤 첫 이동에서 같은 captor에 나감을
-// 또 보낸다. Rocks hover 경로에는 들어옴을 받고 나감을 아직 받지 않은 요소만 있다(20.12절).
+// UE FSlateUser::ReleaseCapture가 지난 hover 경로를 captor 경로로 덮어쓴다(SlateUser.cpp
+// 299–303행). 그래서 capture 중 커서가 captor를 떠났으면 풀린 뒤 첫 이동에서 같은 captor에 나감을
+// 또 보내고, captor 위로 돌아왔으면 들어옴 없이 이동만 보낸다. Rocks hover 경로에는 들어옴을 받고
+// 나감을 아직 받지 않은 요소만 있다(20.12절).
 inline constexpr StringView CaptorDoubleLeaveReason =
     "Intended: Rocks keeps enter and leave paired after a capture ends (20.12)";
 
@@ -79,6 +81,16 @@ inline constexpr StringView CaptorDoubleLeaveReason =
 // (SlateApplication.cpp 3017–3037행). Rocks는 다른 요소에 조용히 주지 않고 거절한다(20.12절).
 inline constexpr StringView NonFocusableTargetReason =
     "Intended: Rocks refuses focus on a non-focusable target instead of an ancestor (20.12)";
+
+// UE는 깨어 있는 프레임마다 합성 이동을 보낸다. Rocks는 hit grid나 그리기 판이 바뀐 때만
+// 보낸다(20.14절).
+inline constexpr StringView FrameOnlyOnChangeReason =
+    "Intended: Rocks synthesizes a pointer move only after the hit grid or paint changed "
+    "(20.14)";
+
+// UE는 비활성이 된 위젯이 초점·capture를 그대로 쥔다. Rocks는 둘을 놓는다(20.5절).
+inline constexpr StringView DisabledHolderReason =
+    "Intended: Rocks releases focus and capture when their holder becomes disabled (20.5)";
 
 inline constexpr ParityDifference KnownDifferenceTable[] = {
     {"PointerDownUp", "focus.downB.0", "window Pointer", "none None", WindowFocusReason},
@@ -138,6 +150,33 @@ inline constexpr ParityDifference KnownDifferenceTable[] = {
      NonFocusableTargetReason},
     {"FocusNonFocusable", "focus.keyDown.0", "root Direct", "none None", NonFocusableTargetReason},
     {"FocusNonFocusable", "focus.keyUp.0", "root Direct", "none None", NonFocusableTargetReason},
+    {"FrameUnchanged", "records.frame", "a:PointerMove/Bubble/Handled", "none",
+     FrameOnlyOnChangeReason},
+    {"FrameDuringCapture", "records.frameAfter",
+     "a:PointerLeave/Direct/None, cover:PointerEnter/Direct/None, cover:PointerMove/Bubble/Handled",
+     "cover:PointerEnter/Direct/None, cover:PointerMove/Bubble/Handled", CaptorDoubleLeaveReason},
+    {"DisableHolder", "records.disable", "none", "a:FocusLost/Direct/None", DisabledHolderReason},
+    {"DisableHolder", "records.keyDown",
+     "root:KeyDown/Preview/Unhandled, root:KeyDown/Bubble/Handled", "none", DisabledHolderReason},
+    {"DisableHolder", "records.keyUp", "root:KeyUp/Bubble/Unhandled", "none", DisabledHolderReason},
+    {"DisableHolder", "records.moveWhile",
+     "a:PointerLeave/Direct/None, a:PointerMove/Bubble/Handled",
+     "a:PointerLeave/Direct/None, root:PointerMove/Bubble/Handled", DisabledHolderReason},
+    {"DisableHolder", "records.up", "a:PointerUp/Bubble/Handled", "root:PointerUp/Bubble/Unhandled",
+     DisabledHolderReason},
+    {"DisableHolder", "records.frame", "a:PointerMove/Bubble/Handled",
+     "a:PointerEnter/Direct/None, a:PointerMove/Bubble/Handled", CaptorDoubleLeaveReason},
+    {"DisableHolder", "capture.disable.0", "a", "none", DisabledHolderReason},
+    {"DisableHolder", "capture.keyDown.0", "a", "none", DisabledHolderReason},
+    {"DisableHolder", "capture.keyUp.0", "a", "none", DisabledHolderReason},
+    {"DisableHolder", "capture.moveWhile.0", "a", "none", DisabledHolderReason},
+    {"DisableHolder", "focus.disable.0", "a Pointer", "none None", DisabledHolderReason},
+    {"DisableHolder", "focus.keyDown.0", "a Pointer", "none None", DisabledHolderReason},
+    {"DisableHolder", "focus.keyUp.0", "a Pointer", "none None", DisabledHolderReason},
+    {"DisableHolder", "focus.moveWhile.0", "a Pointer", "none None", DisabledHolderReason},
+    {"DisableHolder", "focus.up.0", "a Pointer", "none None", DisabledHolderReason},
+    {"DisableHolder", "focus.enable.0", "a Pointer", "none None", DisabledHolderReason},
+    {"DisableHolder", "focus.frame.0", "a Pointer", "none None", DisabledHolderReason},
 };
 
 inline constexpr Span<const ParityDifference> KnownDifferences{KnownDifferenceTable};

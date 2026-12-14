@@ -1671,6 +1671,7 @@ Result<void> EditorPackageSet::Save(AssetId id, const AssetDatabaseLock& lock,
 }
 
 Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& target, AssetId newId,
+                                         Span<const PackageAssetRemap> remap,
                                          const AssetDatabaseLock& lock,
                                          Array<EditorWarning>* warnings,
                                          AssetDiagnostic* failure) noexcept {
@@ -1829,7 +1830,8 @@ Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& targ
         }
     }
 
-    const DuplicateWrite duplicate{newId, record.View()};
+    DuplicateWrite duplicate{newId, record.View()};
+    duplicate.remap = remap;
     if (auto written = WriteAndReplace(info, plan, warnings, diagnostic, &duplicate); !written) {
         return editor_package_detail::EditorFail<void>(failure, diagnostic);
     }
@@ -2914,6 +2916,8 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
                                 info.unresolved.Size() + 2);
     // hook이 준 사본 칸 값은 writer 전에 쓰고 모든 출구에서 되돌린다(Prefab 16.34.2절 D7).
     DuplicateFieldsRestore restoreFields(*registry_, Access());
+    // 값 그래프 본문 대표(레벨·prefab)인지다(참조 바꾸기 표의 한계 판정 — 아래).
+    bool valueGraph = false;
     if (duplicate != nullptr && !duplicate->closeSource && config_.hooks != nullptr) {
         auto representative = registry_->FindChild(Access(), info.package, StringView());
         if (!representative) {
@@ -2925,6 +2929,16 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
         if (!type) {
             discard();
             return fail(AssetDiagnosticCode::None, type.Error());
+        }
+
+        if (!duplicate->remap.IsEmpty()) {
+            auto graph = config_.hooks->IsValueGraphRepresentative(type.Value().Id());
+            if (!graph) {
+                discard();
+                return fail(AssetDiagnosticCode::None, graph.Error());
+            }
+
+            valueGraph = graph.Value();
         }
 
         if (auto prepared =
@@ -2960,6 +2974,7 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
 
     if (duplicate != nullptr) {
         write.importRecord = duplicate->importRecord;
+        write.referenceRemap = duplicate->remap;
     }
 
     write.duplicateId = duplicate != nullptr ? duplicate->id : AssetId{};
@@ -2973,6 +2988,27 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
     if (auto written = WriteVerified(info, write, temp.View(), result, reread, diagnostic);
         !written) {
         return written;
+    }
+
+    // 값 그래프 본문(bulk) 안의 Soft 값과 본문 revision은 바꾸기 표를 따르지 않는다(AssetSystem
+    // 7.1절 26 A2k 한계 — Docs/Design/RocksStrata 36.5절 PA1f3). 사본이 함께 복사한 다른 에셋을
+    // 참조하면 본문이 원본을 가리킨 채 남으므로 쓰지 않는다.
+    if (valueGraph) {
+        for (const PackageDependencyEntry& dependency : reread.contents.dependencies) {
+            bool copied = false;
+            for (const PackageAssetRemap& entry : duplicate->remap) {
+                copied = copied || (entry.to == dependency.asset && !(entry.to == duplicate->id));
+            }
+
+            if (copied) {
+                discard();
+                // 진단 related가 함께 복사한 참조 대상이다(부르는 쪽이 경로와 함께 알린다).
+                diagnostic = editor_package_detail::EditorDiagnostic(AssetDiagnosticCode::None,
+                                                                     ErrorCode::Unsupported, id);
+                diagnostic.related = dependency.asset;
+                return Result<void>::Failure(ErrorCode::Unsupported);
+            }
+        }
     }
 
     // `/Engine` 패키지는 `/Game` 객체를 참조하지 않는다(4.7절 5 "EC1b 구현 세부" 4 — 반대 방향은

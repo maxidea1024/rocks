@@ -891,7 +891,8 @@ Result<AssetOperationGroup> EditorAssetSession::BeginGroup() noexcept {
     return Result<AssetOperationGroup>::Success(AssetOperationGroup(*this, generation_));
 }
 
-Result<void> EditorAssetSession::RevertGroupStep(AssetOperationReport& report) noexcept {
+Result<void> EditorAssetSession::RevertGroupStep(AssetOperationReport& report,
+                                                 Span<const AssetId> peers) noexcept {
     report.Clear();
     if (!open_) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -908,7 +909,7 @@ Result<void> EditorAssetSession::RevertGroupStep(AssetOperationReport& report) n
     // 실패하면 단계는 대기 기록에 그대로 남는다(묶음이 끝나면 기록된다 — 사용자가 undo로 다시 할 수
     // 있다).
     AssetOperationStep& step = pending_.steps[pending_.steps.Size() - 1];
-    if (auto reverted = UndoStep(step, AssetDeleteMode::Normal, {}, report); !reverted) {
+    if (auto reverted = UndoStep(step, AssetDeleteMode::Normal, peers, report); !reverted) {
         return reverted;
     }
 

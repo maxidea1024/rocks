@@ -7,6 +7,7 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Localization/Catalog.h>
+#include <Localization/CodeTextRegistry.h>
 #include <Localization/CultureTag.h>
 #include <Localization/TextContext.h>
 #include <Localization/TextMemory.h>
@@ -182,5 +183,45 @@ ROCKS_TEXTCATALOG_API Result<TextCatalogReadResult>
 ReadCultureCatalog(platform::FileSystem& files, Span<const StringView> roots,
                    const CultureTag& culture, TextCatalogReadMode mode,
                    TextCatalogFileMemory* memory = nullptr) noexcept;
+
+// 원문 언어 파일을 합친 결과다(ReadSourceTexts). 진단 필드는 TextCatalogReadResult와 같은 뜻이다.
+struct TextSourceReadResult {
+    TextSourceReadResult() noexcept
+        : texts(TextAllocator()), diagnostics(TextAllocator()), storage(TextAllocator()) {
+    }
+
+    // 합친 코드 문구 원문이다(키 byte 순, 키마다 하나 — 필드 검사에서 거부한 원문 항목은 없다).
+    // 뷰는 storage를 가리키므로 결과를 옮겨도 결과가 사는 동안 유효하다. SetCodeTextRegistry에
+    // 그대로 넘긴다.
+    Array<CodeTextSource> texts;
+    Array<TextCatalogDiagnostic> diagnostics;
+    usize omittedDiagnostics = 0;
+    usize errorCount = 0;
+    // 읽은 원문 언어 파일 수다(거부한 파일 포함). 0이면 원문 언어 데이터가 없는 것이다(등록부를
+    // 채우지 않는다 — 저장된 CodeLiteral의 못 찾음이 Warning으로 남게).
+    usize sourceFiles = 0;
+    // texts가 가리키는 키·원문 byte다. 바꾸거나 비우면 texts의 뷰가 무효가 되므로 손대지 않는다.
+    Array<char> storage;
+};
+
+// roots(ReadCultureCatalog와 같은 Localization 폴더 목록)의 원문 언어 파일(`<루트>/en/*.json5` —
+// 하위 폴더는 읽지 않는다)을 ReadCultureCatalog의 원문 단계와 같은 규칙으로 읽어 키로 합친다
+// (Docs/Design/Localization 7.3절 "코드 문구 등록부 채우기", LZ3h4). 같은 키는 원문·args·maxChars가
+// 같으면 하나다. 파일·항목 거부는 진단이다. 코드 문구 등록부에 들어갈 수 없는 원문 항목(키 문법
+// IsValidTextKey 위반, 빈 원문, NUL, MaxTextLiteralBytes 초과, 잘못된 UTF-8)도 Error 진단 "text
+// '<키>' cannot be a code text: …" 뒤 뺀다(그 항목 하나 때문에 SetCodeTextRegistry가 전체를
+// 거부하지 않게). memory는 ReadCultureCatalog와 같다(깨진 파일은 이전 내용으로 읽는다).
+//
+// 오류: 빈 루트 InvalidArgument, 같은 키의 다른 원문·args·maxChars AlreadyExists(두 자리를 Error
+// 로그에 남긴다), 폴더 열거·파일 읽기 IO 오류(폴더·파일 없음은 오류가 아니다), 할당 실패(기본 문구
+// allocator면 Fatal). 실패하면 그때까지의 진단은 돌려주지 않는다(ReadCultureCatalog와 같다).
+// 데이터는 문구 allocator에 둔다. 다른 스레드의 읽기와 동시에 불러도 된다.
+//
+// 사용 예:
+//   auto read = ReadSourceTexts(platform::PhysicalFileSystem(), Span<const StringView>(roots));
+//   if (read) { (void)SetCodeTextRegistry(read.Value().texts.View()); }
+ROCKS_TEXTCATALOG_API Result<TextSourceReadResult>
+ReadSourceTexts(platform::FileSystem& files, Span<const StringView> roots,
+                TextCatalogFileMemory* memory = nullptr) noexcept;
 
 } // namespace rocks
