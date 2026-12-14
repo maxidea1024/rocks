@@ -69,6 +69,11 @@ uint32 VoxelBrickCapacity(const VoxelConeTracingSettings& settings) noexcept {
     return perAxis * perAxis * perAxis;
 }
 
+uint32 VoxelDynamicFirstBrick(const VoxelConeTracingSettings& settings) noexcept {
+    const uint32 capacity = VoxelBrickCapacity(settings);
+    return capacity - capacity / VoxelDynamicBrickDivisor;
+}
+
 double VoxelSizeOfLevel(const VoxelConeTracingSettings& settings, uint32 level) noexcept {
     return static_cast<double>(settings.minVoxelSize) * static_cast<double>(1u << level);
 }
@@ -324,6 +329,7 @@ double SampleVoxelOpacityColor(const VoxelOpacitySource& source, Span<const uint
     const int32 brickSize = static_cast<int32>(VoxelBrickSize);
     const int32 limit = static_cast<int32>(extent);
     double result = 0.0;
+    bool layered = false;
     for (int32 corner = 0; corner < 8; ++corner) {
         int32 c[3];
         double weight = 1.0;
@@ -348,26 +354,39 @@ double SampleVoxelOpacityColor(const VoxelOpacitySource& source, Span<const uint
             return -1.0;
         }
 
-        const uint32 brick = source.pageTable[texel];
-        if (brick == VoxelNoBrick) {
-            continue;
-        }
+        // 두 층(정적·동적 — 36.6c절 BW5c)을 더한다.
+        const uint32 entry = source.pageTable[texel];
+        const uint32 layerBricks[2] = {VoxelStaticBrickOf(entry), VoxelDynamicBrickOf(entry)};
+        for (uint32 layer = 0; layer < 2; ++layer) {
+            const uint32 brick = layerBricks[layer];
+            if (brick == VoxelNoBrick) {
+                continue;
+            }
 
-        const IntVec3 brickOrigin = VoxelBrickOrigin(settings, brick);
-        const usize resolution = settings.brickPoolResolution;
-        const usize offset = ((static_cast<usize>(brickOrigin.z + c[2] % brickSize) * resolution +
-                               static_cast<usize>(brickOrigin.y + c[1] % brickSize)) *
-                                  resolution +
-                              static_cast<usize>(brickOrigin.x + c[0] % brickSize)) *
-                             4;
-        if (offset >= source.atlas.Size()) {
-            return -1.0;
-        }
+            layered = layered || layer == 1;
+            const IntVec3 brickOrigin = VoxelBrickOrigin(settings, brick);
+            const usize resolution = settings.brickPoolResolution;
+            const usize offset =
+                ((static_cast<usize>(brickOrigin.z + c[2] % brickSize) * resolution +
+                  static_cast<usize>(brickOrigin.y + c[1] % brickSize)) *
+                     resolution +
+                 static_cast<usize>(brickOrigin.x + c[0] % brickSize)) *
+                4;
+            if (offset >= source.atlas.Size()) {
+                return -1.0;
+            }
 
-        result += weight * static_cast<double>(source.atlas[offset]) / 255.0;
-        if (offset * 2 + 8 <= radiance.Size()) {
-            color = color + VoxelRadianceAt(radiance, offset / 4) * weight;
+            result += weight * static_cast<double>(source.atlas[offset]) / 255.0;
+            if (offset * 2 + 8 <= radiance.Size()) {
+                color = color + VoxelRadianceAt(radiance, offset / 4) * weight;
+            }
         }
+    }
+
+    // 동적 층을 읽은 표본만 합이 1을 넘으면 정규화한다(겹친 칸이 두 배가 되지 않는다).
+    if (layered && result > 1.0) {
+        color = color * (1.0 / result);
+        result = 1.0;
     }
 
     return result;
@@ -719,14 +738,21 @@ VoxelClipmap::VoxelClipmap(Allocator& allocator) noexcept
 }
 
 Result<void> VoxelClipmap::Configure(const VoxelConeTracingSettings& settings) noexcept {
-    if (ValidateVoxelConeTracingSettings(settings) != nullptr) {
+    return Configure(settings, 0, VoxelBrickCapacity(settings));
+}
+
+Result<void> VoxelClipmap::Configure(const VoxelConeTracingSettings& settings, uint32 firstBrick,
+                                     uint32 brickCount) noexcept {
+    if (ValidateVoxelConeTracingSettings(settings) != nullptr ||
+        firstBrick > VoxelBrickCapacity(settings) ||
+        brickCount > VoxelBrickCapacity(settings) - firstBrick) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     const usize perLevel =
         static_cast<usize>(settings.pagesPerAxis) * settings.pagesPerAxis * settings.pagesPerAxis;
     const usize total = perLevel * settings.levels;
-    const uint32 capacity = VoxelBrickCapacity(settings);
+    const uint32 capacity = brickCount;
     if (!pages_.TryResize(total) || !occupiedScratch_.TryResize(total) ||
         !origins_.TryResize(settings.levels) || !freeBricks_.TryResize(capacity)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -742,7 +768,7 @@ Result<void> VoxelClipmap::Configure(const VoxelConeTracingSettings& settings) n
 
     // 뒤에서 꺼내므로 낮은 번호가 먼저 나간다.
     for (uint32 index = 0; index < capacity; ++index) {
-        freeBricks_[index] = capacity - 1 - index;
+        freeBricks_[index] = firstBrick + capacity - 1 - index;
     }
 
     settings_ = settings;

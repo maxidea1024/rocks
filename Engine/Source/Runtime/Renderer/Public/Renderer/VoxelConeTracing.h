@@ -63,6 +63,8 @@ ValidateVoxelConeTracingSettings(const VoxelConeTracingSettings& settings) noexc
 
 // brick atlas의 brick 수((pool / 16)³)와 단계 voxel·페이지 크기(cm)다.
 ROCKS_RENDERER_API uint32 VoxelBrickCapacity(const VoxelConeTracingSettings& settings) noexcept;
+// 동적 층의 첫 brick(정적 층 brick 수 — 수 − 수 ÷ VoxelDynamicBrickDivisor, 36.6c절 BW5c)이다.
+ROCKS_RENDERER_API uint32 VoxelDynamicFirstBrick(const VoxelConeTracingSettings& settings) noexcept;
 ROCKS_RENDERER_API double VoxelSizeOfLevel(const VoxelConeTracingSettings& settings,
                                            uint32 level) noexcept;
 ROCKS_RENDERER_API double VoxelPageSizeOfLevel(const VoxelConeTracingSettings& settings,
@@ -87,6 +89,33 @@ struct VoxelPageUpdate {
 
 // 없는 brick 표지다.
 inline constexpr uint32 VoxelNoBrick = 0xFFFF'FFFFu;
+
+// 정적·동적 층 페이지 표 칸이다(36.6c절 BW5c — 형식 R32Uint 그대로): VoxelNoBrick이면 두 층 모두
+// 없고, 그 밖은 하위 16비트가 정적 brick(0xFFFF는 없음), 상위 16비트가 동적 brick + 1(0은
+// 없음)이다. 동적 층이 없는 칸은 정적 brick 값 그대로다. 동적 층은 brick pool의 마지막 1/4을 쓴다.
+inline constexpr uint32 VoxelLayerNoBrick = 0xFFFFu;
+inline constexpr uint32 VoxelLayerShift = 16;
+inline constexpr uint32 VoxelDynamicBrickDivisor = 4;
+
+constexpr uint32 VoxelPageTableEntry(uint32 staticBrick, uint32 dynamicBrick) noexcept {
+    if (staticBrick == VoxelNoBrick && dynamicBrick == VoxelNoBrick) {
+        return VoxelNoBrick;
+    }
+
+    const uint32 low = staticBrick == VoxelNoBrick ? VoxelLayerNoBrick : staticBrick;
+    const uint32 high = dynamicBrick == VoxelNoBrick ? 0u : dynamicBrick + 1u;
+    return low | (high << VoxelLayerShift);
+}
+
+constexpr uint32 VoxelStaticBrickOf(uint32 entry) noexcept {
+    const uint32 low = entry & VoxelLayerNoBrick;
+    return entry == VoxelNoBrick || low == VoxelLayerNoBrick ? VoxelNoBrick : low;
+}
+
+constexpr uint32 VoxelDynamicBrickOf(uint32 entry) noexcept {
+    const uint32 high = entry >> VoxelLayerShift;
+    return entry == VoxelNoBrick || high == 0u ? VoxelNoBrick : high - 1u;
+}
 
 // 삼각형 × 상자 분리축 판정(셰이더 VoxelTriangleOverlapsBox — Akenine-Möller 13축, 닿음은
 // 겹침)이다. ambiguous는 어떤 축의 간격이 margin × (1 + 그 축 상자 반지름) 안이라 GPU float와 갈릴
@@ -319,6 +348,10 @@ public:
     // 설정으로 페이지 표·brick free list를 만든다(모든 페이지 비움 — 다음 Update가 다시 채운다).
     // 오류: 설정이 쓸 수 없으면 InvalidArgument, 할당 실패.
     Result<void> Configure(const VoxelConeTracingSettings& settings) noexcept;
+    // brick 구간 [firstBrick, firstBrick + brickCount)만 free list에 두는 설정이다(36.6c절 BW5c —
+    // 정적·동적 층이 pool을 나눈다). 오류: 위와 같고, 구간이 pool 밖이면 InvalidArgument.
+    Result<void> Configure(const VoxelConeTracingSettings& settings, uint32 firstBrick,
+                           uint32 brickCount) noexcept;
 
     // 카메라로 단계마다 창(카메라 페이지 중심 P³)을 옮기고, 창을 떠난 페이지의 brick을 돌려주고,
     // 점유 경계와 겹치는 페이지를 점유로 표시한다(새로 점유된 페이지는 dirty, 점유가 풀린 페이지는

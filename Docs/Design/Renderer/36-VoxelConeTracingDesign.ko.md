@@ -258,3 +258,31 @@
   - 단위 `VoxelRelightQueue_TakesInCursorOrderWithinBudget`·`_DropsDeadEntriesAndOverwrites`·`_ClipmapPrefersOlderPagesWithBudget`, `RendererSettings_` 13개가 통과한다.
   - 장면 VR(D3D12): 프레임별 주입/대기 28/0 → 16/14 → 4/10 → 4/6 → 4/2 → 2/0이다. 상자를 옮긴 프레임에 14 brick이 대기하고(그 프레임 주입 16은 새로 voxel화한 brick + 예산), 프레임 5에 비었다. 그 프레임 radiance는 3316 voxel이 CPU 주입 참조와 어긋남 0(최대 0.0066)이다. 장면 V(예산 0)는 그대로다.
   - 호스트 주의: 장면이 VoxelConeTracing을 쓰려면 호스트가 `Renderer::SetIndirectLightingCaps(RendererGpu::IndirectLightingCapsFor(device))`를 불러야 한다(없으면 요청이 None으로 낮아진다 — 장면 VR 첫 실행이 이것을 빠뜨렸다).
+
+#### 36.6c BW5c 세부(개정 385 — 정적·동적 층)
+
+- **층.** `RenderInstanceMovable` 행은 동적 층, 나머지는 정적 층이다. view 상태가 clipmap 둘(`clipmap` 정적, `moving` 동적)을 갖는다. 창·페이지 좌표는 같고 점유·dirty·brick은 층마다 따로다.
+  - 행이 층을 바꾸면(플래그 변경) 옛 층의 옛 상자와 새 층의 새 상자를 dirty로 둔다.
+  - 동적 물체가 움직여도 정적 층 페이지는 dirty가 되지 않는다. 지금은 겹친 페이지를 통째로 다시 voxel화한다.
+- **brick 구간.** brick pool의 마지막 ¼(`VoxelDynamicBrickDivisor` 4 — C11 4.2.2 "버퍼 끝")을 동적 층이 쓰고 나머지를 정적 층이 쓴다. `VoxelClipmap::Configure(settings, firstBrick, brickCount)`가 free list 구간을 받는다.
+  - 주의: 정적 층 brick이 ¾로 준다. 큰 장면은 brick 부족(BrickOverflow)이 더 일찍 온다.
+- **페이지 표(형식 그대로 R32Uint).** 칸 값 v는 다음과 같다.
+  - `VoxelNoBrick`(0xFFFFFFFF)이면 두 층 모두 없다.
+  - 그 밖은 하위 16비트가 정적 brick(0xFFFF는 없음), 상위 16비트가 동적 brick + 1(0은 없음)이다.
+  - 동적 층이 없는 칸은 지금과 값이 같다(시험·CPU 참조 호환). brick 수 상한은 pool 256의 4096이라 16비트 안이다.
+  - `VoxelPageTableEntry`·`VoxelStaticBrickOf`·`VoxelDynamicBrickOf`(CPU)와 셰이더 같은 이름 함수가 풀고 짠다.
+- **표본.** 표본마다 두 층 brick의 opacity와 radiance를 더한다(삼선형 가중 합 — 선형이라 GPU의 brick 안 하드웨어 보간과 CPU의 모서리별 합이 같다). 동적 층 brick을 읽은 표본만 합한 opacity가 1을 넘으면 opacity는 1, radiance는 ÷ 합으로 정규화한다(겹친 칸이 두 배가 되지 않는다). 동적 층이 없으면 지금과 byte가 같다. CPU `SampleVoxelOpacityColor`와 셰이더 `VoxelTraceOpacityColor`가 같은 규칙이다.
+  - 주의: "큰 opacity 층" 같은 비선형 선택은 GPU가 brick 안을 하드웨어로 보간한 뒤에 고르므로 CPU 모서리별 선택과 어긋나 쓰지 않는다.
+- **갱신.** 한 프레임 voxel화 예산(`brickUpdatesPerFrame`·재질 한도) 가운데 동적 층이 먼저 max(1, 예산 ÷ 4)까지 가져가고 나머지를 정적 층이 쓴다(동적이 굶지 않게).
+  - voxel화 pass는 갱신 페이지의 층 행만 그린다(정적 페이지는 정적 행, 동적 페이지는 동적 행).
+  - 무효화·재조명(BW5a·BW5b)은 두 층의 바뀐 단계를 합친다. 동적 물체가 움직이면 정적 brick의 그림자도 바뀌기 때문이다.
+- **주입·전파.** brick 목록은 두 층의 점유 brick이다. 주입 셰이더는 brick 단위라 바뀌지 않는다. 가시성 광선은 합친 표본을 읽는다.
+- **시험.**
+  - 단위: 페이지 표 칸 짜기·풀기(두 층·한 층·없음, 지금 값 호환). `SampleVoxelOpacityColor` 두 층 규칙(합, 동적 층이 있을 때만 1 넘으면 정규화, 정적만이면 지금과 같음). `Configure` brick 구간.
+  - 장면 VR(동적 run — 상자 B Movable):
+    - 상자를 옮긴 프레임의 voxel화 갱신이 모두 동적 층이다. 정적 brick의 opacity atlas byte가 옮기기 전과 같다.
+    - 대기가 빈 프레임의 radiance가 CPU 주입 참조와 맞는다(두 층 표본).
+  - 장면 V는 Movable이 없어 그대로다.
+- **BW5c 구현 기록(개정 386).** 설계대로다(표본 규칙은 합·동적이 있을 때 정규화로 바로잡았다).
+  - 단위 `VoxelConeTracing_LayeredPageTableEntry`·`_ClipmapBrickRange`·`_LayeredOpacitySampling`이 통과한다(VCT 19개).
+  - 장면 VR 형식 넷: 정적 run은 옮긴 프레임 갱신 12개가 모두 정적 층이고 radiance 3316 voxel 어긋남 0이다. 동적 run은 갱신 12개가 모두 동적 층이고, 정적 opacity texel 변화 0이며, 대기 20 → 프레임 6에 0, radiance 3473 voxel 가운데 6개가 허용을 넘는다(최대 0.0088 — 1% 상한 안, Vulkan software 0). 장면 V는 그대로다.

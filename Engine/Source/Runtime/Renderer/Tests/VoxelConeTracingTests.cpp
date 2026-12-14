@@ -582,6 +582,88 @@ TEST(VoxelConeTracing_VisibilityContinuesOutsideFineWindow) {
                                        1200.0) == 1.0);
 }
 
+// 정적·동적 층 페이지 표 칸(36.6c절 BW5c): 두 층·한 층·없음을 짜고 풀며, 동적 층이 없는 칸은 정적
+// brick 값 그대로다(지금 값 호환). 동적 층은 brick pool 뒤 ¼이다.
+TEST(VoxelConeTracing_LayeredPageTableEntry) {
+    CHECK(render::VoxelPageTableEntry(render::VoxelNoBrick, render::VoxelNoBrick) ==
+          render::VoxelNoBrick);
+    CHECK(render::VoxelPageTableEntry(7, render::VoxelNoBrick) == 7u);
+    const uint32 both = render::VoxelPageTableEntry(7, 400);
+    CHECK(render::VoxelStaticBrickOf(both) == 7u && render::VoxelDynamicBrickOf(both) == 400u);
+    const uint32 dynamicOnly = render::VoxelPageTableEntry(render::VoxelNoBrick, 0);
+    CHECK(render::VoxelStaticBrickOf(dynamicOnly) == render::VoxelNoBrick &&
+          render::VoxelDynamicBrickOf(dynamicOnly) == 0u);
+    CHECK(render::VoxelStaticBrickOf(render::VoxelNoBrick) == render::VoxelNoBrick &&
+          render::VoxelDynamicBrickOf(render::VoxelNoBrick) == render::VoxelNoBrick);
+    CHECK(render::VoxelStaticBrickOf(5) == 5u &&
+          render::VoxelDynamicBrickOf(5) == render::VoxelNoBrick);
+    // pool 128 = brick 512: 동적 층은 384부터, pool 256 = 4096 brick: 3072부터다.
+    render::VoxelConeTracingSettings settings = SmallSettings();
+    CHECK(render::VoxelDynamicFirstBrick(settings) == 384u);
+    settings.brickPoolResolution = 256;
+    CHECK(render::VoxelDynamicFirstBrick(settings) == 3072u);
+}
+
+// Configure 구간은 그 구간 brick만 준다(낮은 번호 먼저). pool 밖 구간은 거부한다.
+TEST(VoxelConeTracing_ClipmapBrickRange) {
+    SystemAllocator allocator;
+    render::VoxelClipmap clipmap(allocator);
+    const render::VoxelConeTracingSettings settings = SmallSettings();
+    CHECK(!clipmap.Configure(settings, 500, 20));
+    REQUIRE(clipmap.Configure(settings, 384, 128));
+    CHECK(clipmap.FreeBrickCount() == 128);
+    const render::VoxelBounds occupied[] = {Box(10.0, 10.0, 10.0, 20.0, 20.0, 20.0)};
+    clipmap.Update(Vec3d(0.0, 0.0, 0.0), occupied);
+    Array<render::VoxelPageUpdate> updates(allocator);
+    clipmap.TakeUpdates(8, updates);
+    REQUIRE(updates.Size() == 2);
+    CHECK(updates[0].brick == 384u && updates[1].brick == 385u);
+}
+
+// 두 층 표본(36.6c절 BW5c): 두 층을 더하고, 동적 층을 읽은 표본만 합이 1을 넘으면 1로 정규화한다.
+// 정적 층만이면 지금과 같다.
+TEST(VoxelConeTracing_LayeredOpacitySampling) {
+    render::VoxelConeTracingSettings settings;
+    settings.levels = 1;
+    settings.pagesPerAxis = 2;
+    settings.minVoxelSize = 10.0f;
+    SystemAllocator allocator;
+    Array<uint8> atlas(allocator);
+    REQUIRE(atlas.TryResize(128u * 128u * 128u * 4u));
+    for (usize index = 0; index < atlas.Size(); ++index) {
+        atlas[index] = 0;
+    }
+
+    // brick 0: 반 불투명(128), brick 400(동적): 꽉 참, brick 401(동적): 빔.
+    for (uint32 z = 0; z < 16; ++z) {
+        for (uint32 y = 0; y < 16; ++y) {
+            for (uint32 x = 0; x < 16; ++x) {
+                SetAtlasVoxel(atlas, settings, 0, x, y, z, 128);
+                SetAtlasVoxel(atlas, settings, 400, x, y, z, 255);
+            }
+        }
+    }
+
+    uint32 table[8];
+    for (uint32& texel : table) {
+        texel = render::VoxelNoBrick;
+    }
+
+    const IntVec3 origins[1] = {IntVec3(0, 0, 0)};
+    const render::VoxelOpacitySource source{settings, Span<const uint32>(table, 8), atlas.View(),
+                                            Span<const IntVec3>(origins, 1)};
+    const Vec3d inside(5.0, 5.0, 5.0);
+    table[0] = 0;
+    const double staticOnly = render::SampleVoxelOpacity(source, 0, inside);
+    CHECK(math::Abs(staticOnly - 128.0 / 255.0) < 1.0e-12);
+    table[0] = render::VoxelPageTableEntry(0, 401);
+    CHECK(render::SampleVoxelOpacity(source, 0, inside) == staticOnly);
+    table[0] = render::VoxelPageTableEntry(0, 400);
+    CHECK(render::SampleVoxelOpacity(source, 0, inside) == 1.0);
+    table[0] = render::VoxelPageTableEntry(render::VoxelNoBrick, 400);
+    CHECK(render::SampleVoxelOpacity(source, 0, inside) == 1.0);
+}
+
 // GI 요청은 계획 14.3절 순서에서 다음 쓸 수 있는 방식으로 내려간다: VoxelConeTracing을 쓸 수 있으면
 // Radia·RayTraced 요청이 그것이 되고, 장치가 못 하면 사유 NoDeviceSupport로 None이 된다.
 TEST(VoxelConeTracing_LoweringOrder) {

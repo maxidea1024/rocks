@@ -308,55 +308,64 @@ void CheckVoxelRelightRadiance(const char* label,
                          wrap(page.y)) *
                             pages +
                         wrap(page.x);
-                    const rocks::uint32 brick = voxel.pageTable[slot];
-                    if (brick == rocks::render::VoxelNoBrick) {
-                        continue;
-                    }
-
-                    const rocks::IntVec3 brickOrigin =
-                        rocks::render::VoxelBrickOrigin(settings, brick);
-                    for (rocks::uint32 index = 0; index < 4096; ++index) {
-                        const rocks::IntVec3 cell(index % 16, (index / 16) % 16, index / 256);
-                        const rocks::usize texel =
-                            ((static_cast<rocks::usize>(brickOrigin.z + cell.z) * resolution +
-                              (brickOrigin.y + cell.y)) *
-                                 resolution +
-                             (brickOrigin.x + cell.x));
-                        if (voxel.atlas[texel * 4] == 0) {
+                    // 페이지 칸의 두 층 brick이다(36.6c절 BW5c — 동적 층이 없으면 정적 brick 하나).
+                    const rocks::uint32 entry = voxel.pageTable[slot];
+                    const rocks::uint32 layerBricks[2] = {
+                        rocks::render::VoxelStaticBrickOf(entry),
+                        rocks::render::VoxelDynamicBrickOf(entry)};
+                    for (const rocks::uint32 brick : layerBricks) {
+                        if (brick == rocks::render::VoxelNoBrick) {
                             continue;
                         }
 
-                        const rocks::Vec3d expected = rocks::render::InjectVoxelRadianceReference(
-                            source, material, lights, level, page, brick, cell);
-                        rocks::uint16 halves[4];
-                        memcpy(halves, injected.Data() + texel * 8, sizeof(halves));
-                        const double gpu[3] = {rocks::Float16{halves[0]}.ToFloat(),
-                                               rocks::Float16{halves[1]}.ToFloat(),
-                                               rocks::Float16{halves[2]}.ToFloat()};
-                        const double reference[3] = {expected.x, expected.y, expected.z};
-                        bool same = true;
-                        double brightest = 0.0;
-                        for (int channel = 0; channel < 3; ++channel) {
-                            const double error =
-                                rocks::math::Abs(gpu[channel] - reference[channel]);
-                            largest = rocks::math::Max(largest, error);
-                            same = same && error <= VoxelSceneRadianceAbsolute +
-                                                        VoxelSceneRadianceRelative *
-                                                            rocks::math::Abs(reference[channel]);
-                            brightest = rocks::math::Max(brightest, reference[channel]);
-                        }
-
-                        ++compared;
-                        lit += brightest > VoxelSceneLitRadiance ? 1u : 0u;
-                        if (!same) {
-                            if (mismatches < 4) {
-                                printf("    %s scene V radiance level %u cell (%d, %d, %d): gpu "
-                                       "(%.4f, %.4f, %.4f) expected (%.4f, %.4f, %.4f)\n",
-                                       label, level, cell.x, cell.y, cell.z, gpu[0], gpu[1], gpu[2],
-                                       reference[0], reference[1], reference[2]);
+                        const rocks::IntVec3 brickOrigin =
+                            rocks::render::VoxelBrickOrigin(settings, brick);
+                        for (rocks::uint32 index = 0; index < 4096; ++index) {
+                            const rocks::IntVec3 cell(index % 16, (index / 16) % 16, index / 256);
+                            const rocks::usize texel =
+                                ((static_cast<rocks::usize>(brickOrigin.z + cell.z) * resolution +
+                                  (brickOrigin.y + cell.y)) *
+                                     resolution +
+                                 (brickOrigin.x + cell.x));
+                            if (voxel.atlas[texel * 4] == 0) {
+                                continue;
                             }
 
-                            ++mismatches;
+                            const rocks::Vec3d expected =
+                                rocks::render::InjectVoxelRadianceReference(
+                                    source, material, lights, level, page, brick, cell);
+                            rocks::uint16 halves[4];
+                            memcpy(halves, injected.Data() + texel * 8, sizeof(halves));
+                            const double gpu[3] = {rocks::Float16{halves[0]}.ToFloat(),
+                                                   rocks::Float16{halves[1]}.ToFloat(),
+                                                   rocks::Float16{halves[2]}.ToFloat()};
+                            const double reference[3] = {expected.x, expected.y, expected.z};
+                            bool same = true;
+                            double brightest = 0.0;
+                            for (int channel = 0; channel < 3; ++channel) {
+                                const double error =
+                                    rocks::math::Abs(gpu[channel] - reference[channel]);
+                                largest = rocks::math::Max(largest, error);
+                                same =
+                                    same && error <= VoxelSceneRadianceAbsolute +
+                                                         VoxelSceneRadianceRelative *
+                                                             rocks::math::Abs(reference[channel]);
+                                brightest = rocks::math::Max(brightest, reference[channel]);
+                            }
+
+                            ++compared;
+                            lit += brightest > VoxelSceneLitRadiance ? 1u : 0u;
+                            if (!same) {
+                                if (mismatches < 4) {
+                                    printf(
+                                        "    %s scene V radiance level %u cell (%d, %d, %d): gpu "
+                                        "(%.4f, %.4f, %.4f) expected (%.4f, %.4f, %.4f)\n",
+                                        label, level, cell.x, cell.y, cell.z, gpu[0], gpu[1],
+                                        gpu[2], reference[0], reference[1], reference[2]);
+                                }
+
+                                ++mismatches;
+                            }
                         }
                     }
                 }
@@ -529,58 +538,66 @@ void CheckVoxelBounce(const char* label, const ShadingModelSceneReadback& run,
                          wrap(page.y)) *
                             pages +
                         wrap(page.x);
-                    const rocks::uint32 brick = voxel.pageTable[slot];
-                    if (brick == rocks::render::VoxelNoBrick) {
-                        continue;
-                    }
-
-                    const rocks::IntVec3 brickOrigin =
-                        rocks::render::VoxelBrickOrigin(settings, brick);
-                    for (rocks::uint32 index = 0; index < 4096; ++index) {
-                        const rocks::IntVec3 cell(index % 16, (index / 16) % 16, index / 256);
-                        const rocks::usize texel =
-                            ((static_cast<rocks::usize>(brickOrigin.z + cell.z) * resolution +
-                              (brickOrigin.y + cell.y)) *
-                                 resolution +
-                             (brickOrigin.x + cell.x));
-                        if (voxel.atlas[texel * 4] == 0) {
+                    // 페이지 칸의 두 층 brick이다(36.6c절 BW5c — 동적 층이 없으면 정적 brick 하나).
+                    const rocks::uint32 entry = voxel.pageTable[slot];
+                    const rocks::uint32 layerBricks[2] = {
+                        rocks::render::VoxelStaticBrickOf(entry),
+                        rocks::render::VoxelDynamicBrickOf(entry)};
+                    for (const rocks::uint32 brick : layerBricks) {
+                        if (brick == rocks::render::VoxelNoBrick) {
                             continue;
                         }
 
-                        const rocks::Vec3d expected = rocks::render::BounceVoxelRadianceReference(
-                            source, material, voxel.directRadiance.View(),
-                            voxel.directRadiance.View(), level, page, brick, cell);
-                        const double reference[3] = {expected.x, expected.y, expected.z};
-                        bool same = true;
-                        bool grew = false;
-                        for (int channel = 0; channel < 3; ++channel) {
-                            const double gpu =
-                                VoxelSceneHalfAt(voxel.radiance, texel * 4 + channel);
-                            const double direct =
-                                VoxelSceneHalfAt(voxel.directRadiance, texel * 4 + channel);
-                            const double error = rocks::math::Abs(gpu - reference[channel]);
-                            largest = rocks::math::Max(largest, error);
-                            same = same && error <= VoxelSceneRadianceAbsolute +
-                                                        VoxelSceneRadianceRelative *
-                                                            rocks::math::Abs(reference[channel]);
-                            grew = grew || gpu > direct + VoxelSceneRadianceAbsolute;
-                            dimmer += gpu < direct - VoxelSceneRadianceAbsolute ? 1u : 0u;
-                        }
-
-                        ++compared;
-                        added += grew ? 1u : 0u;
-                        if (!same) {
-                            if (mismatches < VoxelScenePrinted) {
-                                printf("    %s scene V bounce level %u cell (%d, %d, %d): gpu "
-                                       "(%.4f, %.4f, %.4f) expected (%.4f, %.4f, %.4f)\n",
-                                       label, level, cell.x, cell.y, cell.z,
-                                       VoxelSceneHalfAt(voxel.radiance, texel * 4),
-                                       VoxelSceneHalfAt(voxel.radiance, texel * 4 + 1),
-                                       VoxelSceneHalfAt(voxel.radiance, texel * 4 + 2),
-                                       reference[0], reference[1], reference[2]);
+                        const rocks::IntVec3 brickOrigin =
+                            rocks::render::VoxelBrickOrigin(settings, brick);
+                        for (rocks::uint32 index = 0; index < 4096; ++index) {
+                            const rocks::IntVec3 cell(index % 16, (index / 16) % 16, index / 256);
+                            const rocks::usize texel =
+                                ((static_cast<rocks::usize>(brickOrigin.z + cell.z) * resolution +
+                                  (brickOrigin.y + cell.y)) *
+                                     resolution +
+                                 (brickOrigin.x + cell.x));
+                            if (voxel.atlas[texel * 4] == 0) {
+                                continue;
                             }
 
-                            ++mismatches;
+                            const rocks::Vec3d expected =
+                                rocks::render::BounceVoxelRadianceReference(
+                                    source, material, voxel.directRadiance.View(),
+                                    voxel.directRadiance.View(), level, page, brick, cell);
+                            const double reference[3] = {expected.x, expected.y, expected.z};
+                            bool same = true;
+                            bool grew = false;
+                            for (int channel = 0; channel < 3; ++channel) {
+                                const double gpu =
+                                    VoxelSceneHalfAt(voxel.radiance, texel * 4 + channel);
+                                const double direct =
+                                    VoxelSceneHalfAt(voxel.directRadiance, texel * 4 + channel);
+                                const double error = rocks::math::Abs(gpu - reference[channel]);
+                                largest = rocks::math::Max(largest, error);
+                                same =
+                                    same && error <= VoxelSceneRadianceAbsolute +
+                                                         VoxelSceneRadianceRelative *
+                                                             rocks::math::Abs(reference[channel]);
+                                grew = grew || gpu > direct + VoxelSceneRadianceAbsolute;
+                                dimmer += gpu < direct - VoxelSceneRadianceAbsolute ? 1u : 0u;
+                            }
+
+                            ++compared;
+                            added += grew ? 1u : 0u;
+                            if (!same) {
+                                if (mismatches < VoxelScenePrinted) {
+                                    printf("    %s scene V bounce level %u cell (%d, %d, %d): gpu "
+                                           "(%.4f, %.4f, %.4f) expected (%.4f, %.4f, %.4f)\n",
+                                           label, level, cell.x, cell.y, cell.z,
+                                           VoxelSceneHalfAt(voxel.radiance, texel * 4),
+                                           VoxelSceneHalfAt(voxel.radiance, texel * 4 + 1),
+                                           VoxelSceneHalfAt(voxel.radiance, texel * 4 + 2),
+                                           reference[0], reference[1], reference[2]);
+                                }
+
+                                ++mismatches;
+                            }
                         }
                     }
                 }
