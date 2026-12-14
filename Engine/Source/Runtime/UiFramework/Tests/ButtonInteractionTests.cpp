@@ -14,7 +14,10 @@ TEST(UiFramework_ButtonBalancesPressReleaseAndHonorsInputMethods) {
     button.SetOnClicked(Delegate<void()>::CreateLambda([&]() noexcept { ++clicks; }));
     REQUIRE(button.SetInputMethods(ButtonClickMethod::Down, ButtonClickMethod::Precise,
                                    ButtonPressMethod::Down));
-    REQUIRE(button.OnPointerEvent({PointerEventType::Down, {5, 5}}).handled);
+    // Down 활성은 capture하지 않는다(UE SButton — 여는 버튼에서 끌어 메뉴 항목에서 뗄 수 있게).
+    const PointerReply downReply = button.OnPointerEvent({PointerEventType::Down, {5, 5}});
+    REQUIRE(downReply.handled);
+    CHECK(!downReply.capture);
     CHECK(presses == 1 && clicks == 1);
     button.OnPointerCaptureLost(PointerSource::Mouse, 0, 0);
     CHECK(releases == 1 && !button.IsPressed());
@@ -32,8 +35,37 @@ TEST(UiFramework_ButtonBalancesPressReleaseAndHonorsInputMethods) {
     CHECK(!button.SendKey(0, input::InputEvent::KeyUp(input::Key::Space)).IsHandled());
     REQUIRE(button.SetInputMethods(ButtonClickMethod::Up, ButtonClickMethod::DownAndUp,
                                    ButtonPressMethod::Up));
+    // 누름 없는 마우스 뗌은 hover 중일 때만 활성한다(UE IsHovered — 20.15절).
+    CHECK(!button.OnPointerEvent({PointerEventType::Up, {5, 5}}).handled);
+    CHECK(clicks == 2);
+    button.OnMouseEnter(0);
     REQUIRE(button.OnPointerEvent({PointerEventType::Up, {5, 5}}).handled);
     CHECK(clicks == 3);
+    button.OnMouseLeave(0);
+}
+
+// Down 활성으로 누른 채 커서가 떠나면 눌림을 푼다(capture가 없어 뗌을 못 받을 수 있다 — UE
+// SButton::OnMouseLeave).
+TEST(UiFramework_ButtonDownMethodReleasesOnLeave) {
+    SystemAllocator allocator;
+    Button button(allocator);
+    REQUIRE(button.Arrange(Geometry::Root({40, 24}, {})));
+    uint32 releases = 0;
+    button.SetOnReleased(Delegate<void()>::CreateLambda([&]() noexcept { ++releases; }));
+    REQUIRE(button.SetInputMethods(ButtonClickMethod::Down, ButtonClickMethod::DownAndUp,
+                                   ButtonPressMethod::DownAndUp));
+    button.OnMouseEnter(0);
+    REQUIRE(button.OnPointerEvent({PointerEventType::Down, {5, 5}}).handled);
+    CHECK(button.IsPressed());
+    button.OnMouseLeave(0);
+    CHECK(!button.IsPressed() && releases == 1);
+    // 기본(누르고 뗌)은 capture가 있어 떠나도 눌림을 쥔다.
+    REQUIRE(button.SetInputMethods(ButtonClickMethod::DownAndUp, ButtonClickMethod::DownAndUp,
+                                   ButtonPressMethod::DownAndUp));
+    button.OnMouseEnter(0);
+    REQUIRE(button.OnPointerEvent({PointerEventType::Down, {5, 5}}).capture);
+    button.OnMouseLeave(0);
+    CHECK(button.IsPressed());
 }
 
 TEST(UiFramework_ButtonPaintsFirstHoverAndLastLeaveAcrossUsers) {

@@ -737,7 +737,7 @@ TEST(LevelEditing_GroupDuplicateSoftAndRows) {
     });
     const ObjectAccessContext setAccess = set.Access();
     AssetDuplicateGroup group(env.allocator, set.Registry(), setAccess, hooks, table.View(),
-                              &FindGroupLevelSource, &set);
+                              &FindGroupLevelSource, &set, nullptr);
     auto otherCopy = ParseLogicalPath(env.allocator, "/Game/Kit/Other");
     auto lazyCopy = ParseLogicalPath(env.allocator, "/Game/Kit/Lazy");
     auto hardCopy = ParseLogicalPath(env.allocator, "/Game/Kit/Hard");

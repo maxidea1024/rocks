@@ -1,11 +1,12 @@
 #include "../../EditorBackend/Tests/EditorAssetImportTestSupport.h"
 #include "../Private/Views/AssetBrowserImportDialog.h"
 
+#include <Base/Compiler.h>
 #include <AssetDatabase/AssetImporter.h>
 #include <TestSupport/Test.h>
 #include <UiCore/Element.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // Asset Browser 파일 열기 대화상자의 필터와 요청 상태다(Docs/Design/RocksStrata 23.5절 세부 3):
 // "All Import Files"(모든 임포터 확장자 한 목록) 다음 출력 타입마다 하나(같은 출력 타입 임포터의

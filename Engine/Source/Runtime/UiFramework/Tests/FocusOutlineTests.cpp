@@ -197,14 +197,26 @@ TEST(UiFramework_FocusOutlineEmptyClickKeepsFocusWithoutOutline) {
     CHECK(!bench.first->IsFocusOutlineVisible() && bench.Outlines() == 0);
 }
 
-TEST(UiFramework_FocusOutlineClearsWhenTargetDisabledOrHidden) {
+TEST(UiFramework_FocusOutlineSuspendsWhenDisabledAndClearsWhenHidden) {
     FocusBench bench;
     REQUIRE(bench.Build());
     REQUIRE(bench.app.SetFocus(0, bench.first, FocusCause::Navigation));
+    // 비활성이 된 보유자는 초점을 쥐고 외곽선만 끈다(20.5절 — UE와 같다). 다시 활성이 되면 원인
+    // (Navigation)대로 켠다.
     bench.first->SetEnabled(false);
     CHECK(bench.Outlines() == 0);
-    CHECK(!bench.app.GetFocus(0) && !bench.first->IsFocusOutlineVisible());
+    CHECK(bench.app.GetFocus(0) == bench.first && !bench.first->IsFocusOutlineVisible());
     bench.first->SetEnabled(true);
+    CHECK(bench.Outlines() == 1);
+    CHECK(bench.app.GetFocus(0) == bench.first && bench.first->IsFocusOutlineVisible());
+    // 비활성인 동안 마우스로 빈 곳을 누르면 원인이 Pointer가 되어 활성이 돌아와도 켜지지 않는다.
+    bench.first->SetEnabled(false);
+    CHECK(bench.Outlines() == 0);
+    REQUIRE(bench.app.RoutePointer({PointerEventType::Down, {80, 30}}));
+    REQUIRE(bench.app.RoutePointer({PointerEventType::Up, {80, 30}}));
+    bench.first->SetEnabled(true);
+    CHECK(bench.Outlines() == 0);
+    CHECK(bench.app.GetFocus(0) == bench.first && !bench.first->IsFocusOutlineVisible());
     REQUIRE(bench.app.SetFocus(0, bench.second, FocusCause::Navigation));
     bench.second->SetVisibility(Visibility::Hidden);
     CHECK(bench.Outlines() == 0);
@@ -349,6 +361,100 @@ TEST(UiFramework_FocusOutlineMenuRestoreUsesLastInput) {
     REQUIRE(app.RoutePointer({PointerEventType::Up, inside}));
     anchor.Value()->Close();
     CHECK(app.GetFocus(0) == anchor.Value() && !anchor.Value()->IsFocusOutlineVisible());
+}
+
+namespace focus_outline_tests_file {
+
+// 키 하나를 누르고 뗀다. 누름이 처리됐는지를 돌려준다.
+bool TapKey(Application& app, input::Key key) noexcept {
+    const auto down = app.RouteKey(0, input::InputEvent::KeyDown(key));
+    (void)app.RouteKey(0, input::InputEvent::KeyUp(key));
+    return down && down.Value();
+}
+
+void PressEmpty(Application& app) noexcept {
+    (void)app.RoutePointer({PointerEventType::Down, {80, 30}});
+    (void)app.RoutePointer({PointerEventType::Up, {80, 30}});
+}
+
+} // namespace focus_outline_tests_file
+
+TEST(UiFramework_WindowFocusFromEmptyPressThenTab) {
+    FocusBench bench;
+    REQUIRE(bench.Build());
+    CHECK(!bench.app.HasWindowFocus(0));
+    // 요소 초점 없이 빈 곳을 누르면 창이 초점을 가진다(20.7절 — UE와 같다).
+    focus_outline_tests_file::PressEmpty(bench.app);
+    CHECK(bench.app.HasWindowFocus(0) && !bench.app.GetFocus(0));
+    CHECK(bench.app.GetFocusCause(0) == FocusCause::Pointer);
+    // 창 초점의 방향키는 출발 기하가 없어 옮기지 않지만 처리된 것이다.
+    CHECK(focus_outline_tests_file::TapKey(bench.app, input::Key::Right));
+    CHECK(focus_outline_tests_file::TapKey(bench.app, input::Key::Down));
+    CHECK(bench.app.HasWindowFocus(0) && !bench.app.GetFocus(0));
+    // Tab은 첫 대상으로 간다. 요소 초점이 되면 창 초점은 끝난다.
+    CHECK(focus_outline_tests_file::TapKey(bench.app, input::Key::Tab));
+    CHECK(bench.app.GetFocus(0) == bench.first && !bench.app.HasWindowFocus(0));
+    CHECK(bench.app.GetFocusCause(0) == FocusCause::Navigation);
+    // 요소 초점이 있으면 빈 곳 누름은 그 초점을 쥔다(9장 UW4f1 — UE와 다르다).
+    focus_outline_tests_file::PressEmpty(bench.app);
+    CHECK(bench.app.GetFocus(0) == bench.first && !bench.app.HasWindowFocus(0));
+}
+
+TEST(UiFramework_WindowFocusShiftTabGoesToLast) {
+    FocusBench bench;
+    REQUIRE(bench.Build());
+    focus_outline_tests_file::PressEmpty(bench.app);
+    REQUIRE(bench.app.HasWindowFocus(0));
+    // Shift+Tab은 Tab의 역이라 마지막 대상으로 간다(UE는 창에 머문다 — 47.6절 차이 표).
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftShift)));
+    CHECK(focus_outline_tests_file::TapKey(bench.app, input::Key::Tab));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftShift)));
+    CHECK(bench.app.GetFocus(0) == bench.second && !bench.app.HasWindowFocus(0));
+}
+
+TEST(UiFramework_WindowFocusEndsOnClearAndReset) {
+    FocusBench bench;
+    REQUIRE(bench.Build());
+    // 초점이 전혀 없으면 Tab은 아무도 바꾸지 않는다(전역 명령만).
+    CHECK(!focus_outline_tests_file::TapKey(bench.app, input::Key::Tab));
+    CHECK(!bench.app.GetFocus(0) && !bench.app.HasWindowFocus(0));
+    focus_outline_tests_file::PressEmpty(bench.app);
+    REQUIRE(bench.app.HasWindowFocus(0));
+    REQUIRE(bench.app.SetFocus(0, SharedPtr<Element>{}));
+    CHECK(!bench.app.HasWindowFocus(0));
+    CHECK(bench.app.GetFocusCause(0) == FocusCause::Direct);
+    focus_outline_tests_file::PressEmpty(bench.app);
+    REQUIRE(bench.app.HasWindowFocus(0));
+    // 창이 OS 초점을 잃으면(입력 초기화) 창 초점도 끝난다.
+    bench.app.ResetInput();
+    CHECK(!bench.app.HasWindowFocus(0));
+    // 다른 사용자의 창 초점은 따로다.
+    focus_outline_tests_file::PressEmpty(bench.app);
+    CHECK(bench.app.HasWindowFocus(0) && !bench.app.HasWindowFocus(1));
+}
+
+TEST(UiFramework_DisabledFocusHolderKeepsFocusAndTabs) {
+    FocusBench bench;
+    REQUIRE(bench.Build());
+    REQUIRE(bench.app.SetFocus(0, bench.first, FocusCause::Navigation));
+    // 비활성이 된 보유자는 초점을 쥔다(20.5절 — UE와 같다). 직접 초점은 여전히 거절한다.
+    bench.first->SetEnabled(false);
+    REQUIRE(bench.Outlines() == 0);
+    CHECK(bench.app.GetFocus(0) == bench.first);
+    const auto refused = bench.app.SetFocus(0, bench.first, FocusCause::Direct);
+    CHECK(!refused && refused.Error() == ErrorCode::InvalidArgument);
+    // 보유자는 키를 받지 않고, 바꾸는 조상이 없으니 창 단계가 Tab을 바꿔 보유자 다음으로 간다.
+    CHECK(focus_outline_tests_file::TapKey(bench.app, input::Key::Tab));
+    CHECK(bench.app.GetFocus(0) == bench.second);
+    // 다시 보유자로 두고 Shift+Tab — 앞에 대상이 없으니 머문다(끝에서 돌지 않는다).
+    bench.first->SetEnabled(true);
+    REQUIRE(bench.app.SetFocus(0, bench.first, FocusCause::Navigation));
+    bench.first->SetEnabled(false);
+    REQUIRE(bench.Outlines() == 0);
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftShift)));
+    CHECK(focus_outline_tests_file::TapKey(bench.app, input::Key::Tab));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftShift)));
+    CHECK(bench.app.GetFocus(0) == bench.first);
 }
 
 } // namespace rocks::ui

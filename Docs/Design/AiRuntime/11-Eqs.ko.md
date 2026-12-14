@@ -251,3 +251,19 @@ UE `UEnvQueryManager : UAISubsystem`. Rocks는 따로 WorldSubsystem이다(AID52
 - **생성기**: 일곱 각각 기본값 golden(점 수·첫 점·마지막 점), 범위 밖 값 생성 안 함과 Error, SimpleGrid 넘침 Error, OnCircle 호·방향 offset·ByNumberOfPoints·context 여럿, Donut 나선·간격 방식·호, Cone context 위치 포함, ActorsOfClass 반경(경계 제외)·전체·클래스 거르기. Cone clamp와 거리 0 Error, ActorsOfClass 파괴 대기 제외. OnCircle golden은 AI8b가 기본 trace(Navigation)를 열 때 다시 본다.
 - **시험 노드**: Distance 넷 golden, Dot 3D·2D·절대값·Item 방향(item마다)·Rotation 방향.
 - **IsAtLocation**: 매개변수 반경(QueryParams 없는 질의 id → 0·정적 binding 없음 → acceptableRadius).
+
+### 11.18 AI8a1 구현 반영(개정 44)
+
+AI8a를 둘로 나눠 커밋한다: AI8a1(형식·data provider·item 형식·context·에셋·template·실행·manager)과 AI8a2(생성기 7·Distance·Dot 시험·IsAtLocation 매개변수 반경). 구현에서 정한 것:
+
+- **파일**: 공개 `Ai/DataProviders/`(provider 설정 셋·값 struct 셋·`AiDataProviderValues`·`AiDataProviderBindContext`·`AiDataProviderBinding`·`AiDataProviderRegistry`), `Ai/Eqs/`(`EnvQueryTypes.h`에 enum·상수·delegate를 모은다 — `BehaviorTreeTypes.h` 선례), `Ai/Eqs/Items/`(item 형식 여섯), `Ai/Eqs/Contexts/`(표지 셋·실행 context·전역 표), `Ai/AiEqsDefaults.h`. 비공개 `Private/DataProviders/`·`Private/Eqs/`(template 만들기 `EnvQueryTemplateBuild.cpp`). 로그 범주 `LogEqs`("EQS").
+- **내장 provider·context는 표 밖 고정 항목**이다: `RegisterAiTypes`가 TypeRegistry마다 불려(시험·도구가 Registry를 여럿 만든다) 등록하면 두 번째부터 `AlreadyExists`가 된다. 내장 형식(QueryParams·Random·Querier·Item)을 표에 넣으려 하면 `InvalidArgument`다. 표는 고정 용량 배열(64)과 `platform::Mutex`다.
+- **이름 pool**: `Name`은 pool마다 다르다. template은 에셋 Registry의 `NamePool`(`Names()`)을 가지고, QueryParams 매개변수 이름(에셋 값)과 요청 매개변수 이름은 그 pool의 `Name`이어야 같다. 없는 매개변수 Warning은 그 pool에서 이름 글자를 얻는다.
+- **`AiSystem` 난수**: `Random()`·`SetRandomSeed`, 기본 seed `DefaultAiRandomSeed`. Random provider와 RandomBest 고르기가 나눈다(`NextFloat01`·`NextUInt32Below` — UE `GetFraction`·`RandHelper`와 분포만 같고 값은 Rocks `RandomStream`이다).
+- **manager `Tick()` 공개**(UE도 공개): World Tick이 `OnTick`으로 부르고 시험이 직접 부른다. 완료 delegate는 목록 칸에서 꺼내(move) 부른다 — delegate 안 `RunQuery`가 목록을 늘려도 실행 중 delegate가 옮겨지지 않는다. Tick 끝 빼기는 끝난 질의를 모두 순서대로 뺀다(UE 두 갈래와 결과가 같다). `Deinitialize`는 목록을 옮겨 비운 뒤 delegate를 부른다.
+- **시험 값 표**: item × 시험 수의 평평한 배열이고 `SortScores`가 item과 함께 옮긴다. `PickSingleItem`은 고른 item의 줄만 남긴다. 마지막 거름 탐색이 끝나도 표를 비우지 않는다(UE는 비운다 — 뒤에서 읽지 않으니 결과는 같다).
+- **item 저장 실패**: `AddItemData`·`ReserveItemData`·시험 값 표의 할당 실패는 Error `Query {Query} failed to store items: {Error}` 뒤 질의 `Failed`다. 값 크기가 질의 값 칸보다 크면 계약 위반 Fatal(UE check).
+- **질의 이름**: 에셋 객체 이름, 비면 형식 이름(`EnvQuery`). 노드 로그 이름도 같다.
+- **AI8c로 옮긴 것**: `CollectEnvQueryParams`(리플렉션 필드 순회 — 쓰는 곳이 매개변수 요청), item 형식 `StoreInBlackboard`·`AddBlackboardFilters`의 시험(behavior tree 노드와 함께).
+- **시험 fixture**(AiTestFixtures): `TestEqsGenerator`(정한 점·around context·무효 item 형식·만들기 실패·생성 시간 — 시험 시계를 민다), `TestEqsTest`(만든 차례 번호로 값·둘째 값·강제 상태, bool 시험, 비용, Actor item만, 형식 검사 context), 표지 `TestEqsContext`·`TestEqsUnregisteredContext`. 시험 공용 환경 `Ai/Tests/EqsTestSupport.h`(에셋 장면·정한 시계·AiSystem·EnvQueryManager World).
+- **시험**(30개 — `EqsCoreTests.cpp`·`EqsExecutionTests.cpp`): 매개변수 변환, provider·context 전역 표, provider 값(Random seed golden·World 없음 Error·깊은 복사), item 형식, template(거르기·형식 검사·시험 순서), run mode 넷, 동점 순서, 거름 탐색, context 연산·점수 연산, bool 시험, 강제 상태, 정규화 식·reference·clamp·Relative, 0 점수, option 넘어가기·OwnerLost, 이름 있는 매개변수, Querier context(Actor·Component·Controller), 사용자 context 캐시, manager 실행·중단·querier 제거·breadth/depth·재진입·시간 조각·시간 부족 golden·경고 넷·template 캐시·정리.

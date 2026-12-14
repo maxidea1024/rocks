@@ -3,7 +3,7 @@
 
 #include <Core/Diagnostics/Log.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 namespace rocks::editor {
 
