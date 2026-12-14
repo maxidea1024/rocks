@@ -134,9 +134,11 @@ int Run(launch::ApplicationContext& context) noexcept {
     }
 
     // 일광이 실내로 들어올 때 확산 간접광이 실제로 계산되도록 한다. 사용자 지정값이 우선한다.
+    // Lambert 확산 반사에서 입사 조도를 방사휘도로 변환한다(albedo × E / π).
     const StringView defaults[] = {root.View(),
                                    "--set=render.path=1",
                                    "--set=render.voxel_gi.integration_mode=1",
+                                   "--set=render.voxel_gi.injection_multiplier=0.318309886",
                                    "--set=render.voxel_gi.min_voxel_size=25",
                                    "--set=render.voxel_gi.cone_max_length=2400",
                                    "--set=render.voxel_gi.brick_pool=256",
