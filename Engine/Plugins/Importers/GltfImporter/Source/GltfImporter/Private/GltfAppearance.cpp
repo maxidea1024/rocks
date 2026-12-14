@@ -237,18 +237,33 @@ struct AppearanceReader {
 
         SurfaceDeformation deformation = SurfaceDeformation::None;
         for (cgltf_size i = 0; i < mat.extensions_count; ++i) {
-            if (StringView(mat.extensions[i].name) != "ROCKS_wind_cloth") {
+            if (StringView(mat.extensions[i].name) == "ROCKS_parallax") {
+                if (traits.blendMode != BlendMode::Opaque || !pbr.base_color_texture.texture) {
+                    return Out::Failure(ErrorCode::InvalidArgument);
+                }
+
+                inputs[0].parallaxRatio = 0.018f;
                 continue;
+            }
+
+            const bool foliage = StringView(mat.extensions[i].name) == "ROCKS_wind_foliage";
+            if (!foliage && StringView(mat.extensions[i].name) != "ROCKS_wind_cloth") {
+                continue;
+            }
+
+            if (deformation != SurfaceDeformation::None) {
+                return Out::Failure(ErrorCode::InvalidArgument);
             }
 
             for (const auto& primitive : primitives) {
                 if (primitive.material == original &&
-                    !cgltf_find_accessor(&primitive, cgltf_attribute_type_texcoord, 0)) {
+                    !cgltf_find_accessor(&primitive, cgltf_attribute_type_texcoord,
+                                         foliage ? 1 : 0)) {
                     return Out::Failure(ErrorCode::InvalidArgument);
                 }
             }
 
-            deformation = SurfaceDeformation::WindCloth;
+            deformation = foliage ? SurfaceDeformation::WindFoliage : SurfaceDeformation::WindCloth;
         }
 
         return ImportSurfaceMaterial(*mesh.context, key, traits, inputs.View(), deformation);

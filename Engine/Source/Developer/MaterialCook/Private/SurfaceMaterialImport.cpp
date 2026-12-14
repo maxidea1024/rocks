@@ -6,6 +6,7 @@
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <MaterialSchema/Nodes/Constants/TimeProperties.generated.h>
+#include <MaterialSchema/Nodes/Math/BumpOffsetProperties.generated.h>
 #include <MaterialSchema/Nodes/Math/ComponentMaskProperties.generated.h>
 #include <MaterialSchema/Nodes/Math/SineProperties.generated.h>
 #include <MaterialSchema/Nodes/Constants/ConstantProperties.generated.h>
@@ -58,6 +59,9 @@ public:
 
     Result<void> Build(Material& material, Span<const SurfaceMaterialInput> inputs,
                        OutputTextures& textures, SurfaceDeformation deformation) noexcept {
+        Guid displaced{};
+        uint32 displacedChannel = 0;
+        bool hasDisplacement = false;
         for (const auto& input : inputs) {
             auto node = Constant(input.vector, input.factor);
             StringView pin = "Result";
@@ -89,8 +93,27 @@ public:
                 auto sampled = TypedNode("Material.TextureSample", sample);
                 material::TextureCoordinateProperties coord;
                 coord.coordinateIndex = static_cast<int32>(input.uv);
-                Connect(TypedNode("Material.TextureCoordinate", coord), "Result", sampled,
-                        "Coordinates");
+                if (input.parallaxRatio > 0.0f) {
+                    if (hasDisplacement || input.pin != "BaseColor") {
+                        return Result<void>::Failure(ErrorCode::InvalidArgument);
+                    }
+
+                    const Guid uv = TypedNode("Material.TextureCoordinate", coord);
+                    const Guid height = TypedNode("Material.TextureSample", sample);
+                    Connect(uv, "Result", height, "Coordinates");
+                    displaced = TypedNode("Material.BumpOffset", material::BumpOffsetProperties{});
+                    Connect(uv, "Result", displaced, "Coordinate");
+                    Connect(height, "A", displaced, "Height");
+                    Connect(Constant(false, Vec3(input.parallaxRatio, 0, 0)), "Result", displaced,
+                            "HeightRatioInput");
+                    displacedChannel = input.uv;
+                    hasDisplacement = true;
+                }
+
+                const auto uv = hasDisplacement && input.uv == displacedChannel
+                                    ? displaced
+                                    : TypedNode("Material.TextureCoordinate", coord);
+                Connect(uv, "Result", sampled, "Coordinates");
                 auto multiply = Node("Material.Multiply");
                 Connect(sampled, input.channel, multiply, "A");
                 Connect(node, pin, multiply, "B");
@@ -115,9 +138,10 @@ public:
                                    input.pin == "AmbientOcclusion";
             Connect(node, pin, rootInput ? output_ : surface_, input.pin);
         }
-        if (deformation == SurfaceDeformation::WindCloth) {
-            AddWindCloth();
-            material.traits.maxWorldPositionOffset = 65.0f;
+        if (deformation != SurfaceDeformation::None) {
+            const bool foliage = deformation == SurfaceDeformation::WindFoliage;
+            AddWind(foliage);
+            material.traits.maxWorldPositionOffset = foliage ? 14.0f : 65.0f;
             material.traits.alwaysEvaluateWorldPositionOffset = true;
         }
 
@@ -196,9 +220,10 @@ private:
 
     // 파장의 단위는 UV, 진동수는 Hz, 변위는 cm다. 주름은 U 방향으로 진행한다.
     // 주파수와 위상이 다른 두 파를 겹치고 폭 방향 위상차와 끝단의 들림을 따로 준다.
-    void AddWindCloth() noexcept {
-        const Guid uv =
-            TypedNode("Material.TextureCoordinate", material::TextureCoordinateProperties{});
+    void AddWind(bool foliage) noexcept {
+        material::TextureCoordinateProperties coord;
+        coord.coordinateIndex = foliage ? 1 : 0;
+        const Guid uv = TypedNode("Material.TextureCoordinate", coord);
         const Guid time = TypedNode("Material.Time", material::TimeProperties{});
         const auto channel = [&](bool red) noexcept {
             material::ComponentMaskProperties mask;
@@ -226,6 +251,15 @@ private:
             Connect(moving, "Result", sine, "Input");
             return binary("Material.Multiply", sine, Constant(true, displacement));
         };
+        if (foliage) {
+            // UV1.y는 바람이 지나가는 방향의 거리다. 같은 가지의 잎은 굽힘을 공유한다.
+            const Guid sway = wave(0.0f, 0.82f, 0.44f, Vec3(3.4f, 7.3f, -1.2f));
+            const Guid flutter = wave(0.17f, 3.9f, 1.87f, Vec3(-1.1f, 2.4f, 1.8f));
+            const Guid wind = binary("Material.Add", sway, flutter);
+            Connect(binary("Material.Multiply", u, wind), "Result", output_, "WorldPositionOffset");
+            return;
+        }
+
         const Guid swell = wave(1.18f, 0.18f, 0.86f, Vec3(39, 0, 6));
         const Guid ripple = wave(2.7f, -0.32f, 1.91f, Vec3(11, -3, 4));
         const Guid lift = wave(0.63f, 0.09f, 0.49f, Vec3(0, -4, 10));
