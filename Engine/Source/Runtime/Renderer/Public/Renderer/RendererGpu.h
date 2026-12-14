@@ -931,10 +931,11 @@ private:
                                           GraphTexture& specular, GraphTexture& translucencyVolume,
                                           Array<RenderHandle>& retired) noexcept;
     // view 상태의 페이지 표 모든 brick에 직접광을 주입한다(36.4b절 VC4b — 매 프레임, radiance atlas
-    // export·직전 것 retire). brick이 없으면 아무것도 하지 않는다.
+    // export·직전 것 retire). brick이 없으면 아무것도 하지 않는다. shadowAtlas는 이번 프레임 장면
+    // 그림자 atlas(또는 1×1 대체)다 — voxel 전용 태양 그림자(36.6e절 BW5e)가 읽는다.
     Result<void> AddVoxelInjection(RenderGraph& graph, PipelineCache& cache,
                                    const RenderScene& scene, VoxelConeTracingViewState& state,
-                                   Array<RenderHandle>& retired) noexcept;
+                                   GraphTexture shadowAtlas, Array<RenderHandle>& retired) noexcept;
     // 6방향 축소(36.6d절 BW5d)를 넣거나 이어 쓴다(RendererVoxelConeTracing.cpp). 설정이 꺼졌거나
     // radiance가 없으면 홀짝 텍스처를 놓는다.
     Result<void> AddVoxelDirectional(RenderGraph& graph, PipelineCache& cache,
