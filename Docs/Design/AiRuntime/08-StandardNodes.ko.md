@@ -262,9 +262,9 @@ AI4b2:
 
 | 시험 | 내용 |
 |---|---|
-| `BtDecoratorConeCheck_KeepInCone` | cone 안·밖·방향 None(회전), Tick 결과 변화 재평가, KeepInCone Self 중단·반전, 설명 |
-| `BtDecoratorDoesPathExist` | 세 질의 방식 있음·없음, filter, blackboard·controller 없음 거짓 |
-| `BtDecoratorIsAtLocation_ReachedMoveGoal` | 경로 기반·기하(3D·2D·Z) 판정, 무효 위치, 이동 끝 뒤 ReachedMoveGoal |
+| `BtDecoratorConeCheck_KeepInCone` | cone 안·밖(방향 None은 origin 회전), Tick 결과 변화 재평가(Both 중단), KeepInCone이 cone을 벗어나면 Self 중단으로 가지를 떠남(selector가 다음 자식으로), 설명 |
+| `BtDecoratorDoesPathExist` | 세 질의 방식 있음·없음(raycast는 navmesh 밖 XY), 모든 다각형을 빼는 filter, controller 없음 거짓, 설명 |
+| `BtDecoratorIsAtLocation_ReachedMoveGoal` | 경로 기반 판정(있음·먼 곳·무효 위치), 기하 2D·3D·Z, 이동 전 ReachedMoveGoal 거짓·이동이 닿은 뒤 참, 설명 |
 | `BtTaskRotateToFace` | 이미 바라봄 Succeeded, Actor·위치·회전 대상 회전 뒤 Succeeded, focus 정리(남이 바꾼 focus는 둠), 중단 정리, 대상 없음 Failed |
 | `BtServiceDefaultFocus` | 활성 때 focus·key 바뀜 반영·비활성 정리, 무효 위치 |
 
@@ -282,3 +282,16 @@ AI4b2:
 - **설정.** `AiSettings::Find(World)`로 읽고(8.11절), Ai 모듈 수명 객체 `AiModuleImplementation::RegisterSettings`가 등록한다. `AiMoveDefaults`에 `AllowStrafing`과 관찰 허용 오차 비율 `ObservedValueToleranceScale`(0.95)을 더했다.
 - **`AiTaskMoveTo`.** `WasMoveSuccessful()`·`ConditionalPerformMove()`(public, 바로 `PerformMove`)를 더했다. `GameplayTask::MarkOwnerFinished()`를 더했다.
 - **시험.** `Ai/Tests/BtMoveNodeTests.cpp` 5개(8.15절 AI4b1 표 — routing과 GameplayTaskBase는 한 시험), fixture `AiTestFixtures/TestGameplayTask`·`TestGameplayTaskRuntime`·`TestAiTask`. 설정 층에서 값을 읽는 길은 Navigation처럼 설정 문맥 fixture가 필요해 시험하지 않았다(`Find`는 등록 값을 그대로 돌려준다).
+
+### 8.17 AI4b2 구현 세부
+
+구현에서 정한 것이다(개정 21).
+
+- **기본 key SelfActor.** UE 생성자는 `KeepInCone::ConeOrigin`·`DoesPathExist::BlackboardKeyA`의 key 이름을 `SelfActor`로 둔다. Rocks 에셋 생성자는 Name pool이 없어 None으로 두고, 만들 때 이름이 None이면 `SelfActor`로 푼다(두 선택자는 None 허용이 아니라 None이 다른 뜻을 갖지 않는다). 설명도 `SelfActor`다.
+- **공용 도우미.** 설명 글자 도우미를 Private `BehaviorTree/BtNodeText.h`(`bt_text::AppendDecoratorDescription`·`AppendDecoratorTexts`·`AppendSelectorName`)로 옮겨 AI4a decorator와 같이 쓴다. 공간 계산은 `BehaviorTree/BtSpatialRules.h`(`bt_spatial::CosineAngle2D`·`HalfAngleDot`·`ActorForward`·`LiveActorLocation`)다. focus memory는 `BehaviorTree/BtFocusMemory.h`다.
+- **KeepInCone 중단.** cone을 벗어나면 `RequestBranchEvaluation`이고 Self 중단은 Failed로 이어져 부모가 다음 자식으로 간다(UE `RequestExecution(decorator)`). 조건이 늘 참이라도 같은 가지로 다시 들어가지 않는다.
+- **IsAtLocation 관찰.** UE는 `UBTDecorator_BlackboardBase`라 key 관찰자를 걸지만 중단 모드가 None뿐이라 효과가 없다. Rocks 실행 노드는 관찰하지 않는다.
+- **DoesPathExist.** agent 속성은 controller 경로 추종의 `AgentProperties()`, filter는 `overrideFilter`면 노드 사본, 아니면 controller 기본(controller를 빌린 동안 질의). Rocks raycast는 2D라 높이만 다른 navmesh 밖 끝점은 막지 않는다(8.14절 6 — UE `bIsRayEndInCorridor` 자리).
+- **RotateToFace.** 방향 벡터가 거의 0(성분 1e-4 이하)이면 이미 바라본 것이다(UE `CalculateAngleDifferenceDot`). focus를 두지 못하면 Warning(`... could not set the AI focus: {Error}`) 뒤 Failed다. 회전 대상의 focal point는 Pawn 위치 + 방향 × 10000(`BtRotateFocalDistance`)이다.
+- **DefaultFocus.** key가 Object·Vector로 풀리지 않으면 focus도 관찰자도 두지 않는다(설명 `invalid`). focus를 두지 못하면 Warning이다. 관찰자 등록 실패는 Error다.
+- **시험.** `Ai/Tests/BtSpatialNodeTests.cpp` 5개(8.15절 AI4b2 표). 이동 시험 고정물은 `Ai/Tests/BtMoveTestSupport.h`(namespace `rocks::test::ai_bt_run::bt_move_test`)로 옮겨 `BtMoveNodeTests.cpp`와 같이 쓴다.

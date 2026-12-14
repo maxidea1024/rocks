@@ -23,10 +23,11 @@
 // 스레드: 쿠킹 실행기 스레드(Registry 소유 스레드) 전용이다.
 namespace rocks {
 
-// 처리기 정체다(artifact 배치·처리 규칙이 바뀌면 버전 Guid를 올린다).
+// 처리기 정체다(artifact 배치·처리 규칙이 바뀌면 버전 Guid를 올린다 — 2: 스킨 입력의 기본
+// StaticMesh 입력, MaterialSystem 8.4절 개정 126).
 inline constexpr NuggetProcessorId MaterialCookProcessorId{
     Guid{0x524f434b4d415443ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d415456ull, 0x0000000000000001ull}};
+    Guid{0x524f434b4d415456ull, 0x0000000000000002ull}};
 
 class ROCKS_MATERIALCOOK_API MaterialCookProcessor final : public CookProcessor {
 public:

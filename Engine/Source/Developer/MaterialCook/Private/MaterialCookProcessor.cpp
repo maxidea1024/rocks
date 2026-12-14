@@ -467,10 +467,33 @@ private:
             }
         }
 
-        if (variant_ == nullptr) {
-            return Result<void>::Success();
+        if (variant_ != nullptr) {
+            if (auto applied = ApplyVariantVertexInputs(names, derivedIds); !applied) {
+                return applied;
+            }
         }
 
+        return AddImpliedStaticMeshInput();
+    }
+
+    // 스킨 입력이 있으면 기본 StaticMesh 입력을 더한다(8.4절 개정 126 — UE LocalVertexFactory skin
+    // cache passthrough, 렌더러가 스킨 pass 전에 기본 pass 완전성을 본다). 최종 목록에서 판정한다.
+    Result<void> AddImpliedStaticMeshInput() noexcept {
+        const uint64 skinned = shader::ShaderTypeNameHash(material::SkinnedMeshVertexInputName);
+        const uint64 morph = shader::ShaderTypeNameHash(material::SkinnedMeshMorphVertexInputName);
+        for (const uint64 id : bundles.vertexInputTypes) {
+            if (id == skinned || id == morph) {
+                return AddVertexInput(
+                    shader::ShaderTypeNameHash(material::StaticMeshVertexInputName));
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 변형 사용 대상 override를 적용한다(derivedIds는 경고에 쓰는 유도 입력이다).
+    Result<void> ApplyVariantVertexInputs(NamePool& names,
+                                          const Array<uint64>& derivedIds) noexcept {
         // 변형 사용 대상 override를 이름마다 적용한다(제거 뒤 추가 — 두 목록은 겹치지 않는다).
         for (const Name& input : variant_->removedVertexInputs) {
             auto lease = names.Acquire(input);
