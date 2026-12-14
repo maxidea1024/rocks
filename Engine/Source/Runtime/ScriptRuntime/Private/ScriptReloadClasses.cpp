@@ -762,9 +762,13 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
         regeneration->frozen.Clear();
         bool frozen = static_cast<bool>(
             regeneration->frozen.TryReserve(stage.classes.Size() + removed.Size()));
+        // 새로 더한 클래스는 새 기록이다(32.48절 c4e-D4 — 등록이 종료 앞이라 거부 되돌리기의
+        // 등록 해제를 그 객체의 lease가 막지 않게).
         for (const detail::ScriptStagedClass& staged : stage.classes) {
-            if (frozen && staged.previous != nullptr) {
-                static_cast<void>(regeneration->frozen.TryPushBack(staged.previous)); // 예약했다
+            const detail::ScriptClassRecord* const held =
+                staged.previous != nullptr ? staged.previous : staged.record.Get();
+            if (frozen) {
+                static_cast<void>(regeneration->frozen.TryPushBack(held)); // 예약했다
             }
         }
 
