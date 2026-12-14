@@ -1,5 +1,7 @@
 #include "OutlinerView.h"
 
+#include "OutlinerLevelTarget.h"
+
 #include "OutlinerMenus.h"
 #include "OutlinerRow.h"
 #include "OutlinerViewWarnings.h"
@@ -51,13 +53,7 @@ Text OutlinerStepText(const TextLiteral& plain, const TextLiteral& titled,
 } // namespace
 
 OutlinerEditTarget OutlinerView::Target() const noexcept {
-    WorldDocument* document = session_.Document();
-    return OutlinerEditTarget{.allocator = &allocator_,
-                              .world = session_.GetWorld(),
-                              .document = document,
-                              .commands = document != nullptr ? &session_.Commands() : nullptr,
-                              .structure =
-                                  document != nullptr ? &session_.StructureCommands() : nullptr};
+    return MakeOutlinerLevelTarget(allocator_, session_);
 }
 
 bool OutlinerView::SelectedActors(Array<ObjectHandle>& out) const noexcept {
@@ -127,7 +123,10 @@ void OutlinerView::OnTreeSelectionChanged(ui::SelectionCause cause) noexcept {
         return;
     }
 
+    // 이 선택 알림은 Outliner가 보낸 것이다(밖에서 바뀐 선택 보이기를 하지 않는다).
+    applyingSelection_ = true;
     const CommandResult result = OutlinerActions::Select(Target(), actors.View());
+    applyingSelection_ = false;
     if (result.status != CommandStatus::Success) {
         WarnOutlinerCommand(result, "select the actors");
         SyncTreeSelection();
@@ -176,6 +175,23 @@ void OutlinerView::SyncTreeSelection() noexcept {
 
     syncingSelection_ = false;
     UpdateFooter();
+}
+
+void OutlinerView::RevealLastSelected() noexcept {
+    Array<uint64> keys(allocator_);
+    if (DocumentSelectionKeys(keys) && !keys.IsEmpty()) {
+        RevealKey(keys[keys.Size() - 1]);
+    }
+}
+
+void OutlinerView::RunSelectionReveal() noexcept {
+    // 다시 만들기가 밀려 있으면 그 뒤에 한다(새 Actor 행은 다시 만든 뒤에 생긴다).
+    if (!revealSelectionPending_ || rebuildPending_) {
+        return;
+    }
+
+    revealSelectionPending_ = false;
+    RevealLastSelected();
 }
 
 void OutlinerView::RevealKey(uint64 key) noexcept {
@@ -390,6 +406,11 @@ Result<SharedPtr<ui::Element>> OutlinerView::MakeContextMenu() noexcept {
     ui::MenuBuilder menu(context.Value(), contextMenu_.Get());
     MenuFillContext fill;
     Result<void> filled = fill.Add(*this);
+    // 배치 묶음(Place Actor)이 찾는 레벨 편집 메뉴 문맥이다(36장 36.3절 17).
+    if (filled) {
+        filled = fill.Add(menuContext_);
+    }
+
     if (filled && commands_) {
         filled = fill.AddCommands(*commands_);
     }

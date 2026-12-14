@@ -186,6 +186,7 @@
       - `PlacementCatalog`는 남긴 이름 집합을 밖에서 받는 생성자를 더한다(`PlacementCatalog(allocator, types, leftOut)` — 메뉴를 열 때마다 새로 만든 목록이 같은 이름 Info를 되풀이하지 않는다). 받지 않는 생성자는 자기 집합을 쓴다(시험).
       - `PlacementItem::help`: 타입 도움말(`TypeHelpText` — 편집 블록 Help, 없으면 빈 값). 켜진 항목 툴팁은 help, 비었으면 표시 이름이다.
       - 툴팁은 메뉴를 채울 때 정한다(열린 메뉴의 툴팁은 그대로 — 켜짐은 `canExecute`가 그때그때 본다). 이유 우선순위는 레벨 없음 → Tryout 중이다.
+      - `OutlinerEditTarget::level`(새 Actor를 둘 편집 레벨 — 비면 영구 Level): PA2b `PlaceActor`가 빈 `SpawnParams`로 영구 Level에 놓아 열린 레벨(Outliner)에 보이지 않던 것을 바로잡는다. `MakeOutlinerLevelTarget`이 세션의 `Level()`을 넣는다.
       - `PlacementMenus::PlaceActor(allocator, context, type)`(정적 — 메뉴 동작과 Outliner self-check가 같은 길): 문맥의 레벨 세션으로 Outliner 대상(`MakeOutlinerLevelTarget` — `Outliner/OutlinerLevelTarget.h`, `OutlinerView::Target`과 공용)과 지금 revision을 만들고, `types->Acquire(type)`의 도구 이름을 label 바탕으로 `OutlinerActions::PlaceActor`를 부른다. 타입을 읽지 못하면 Warning 뒤 빈 이름(Rejected·InvalidValue)이다.
       - 메뉴 동작은 성공하면 Recent를 갱신한다(`settings`가 있으면 Attach → `PlacementRecent` Assign·Push → `SetRecent` → Release, 없으면 메모리 값만 — Info 한 번). Recent 갱신 실패는 Warning이다(배치는 그대로).
       - 문맥이 없거나(`LevelEditorMenuContext` 못 찾음) `types`가 없으면 묶음은 Warning 뒤 비고 성공으로 끝난다(그 묶음만 빠지는 실패가 아니라 빈 묶음 — 같은 메뉴를 열 때마다 같은 Warning).

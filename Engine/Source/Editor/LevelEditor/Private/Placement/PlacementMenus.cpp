@@ -1,0 +1,389 @@
+#include "PlacementMenus.h"
+
+#include "../LevelEditorLog.h"
+#include "../Outliner/OutlinerLevelTarget.h"
+#include "../Outliner/OutlinerMenus.h"
+#include "PlacementCatalog.h"
+#include "PlacementRecent.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <EditorFramework/Menus/MenuFillContext.h>
+#include <EditorFramework/Menus/MenuRegistry.h>
+#include <EditorFramework/Shell/ShellMenuNames.h>
+#include <EditorFramework/Shell/ShellTryoutState.h>
+#include <LevelEditor/LevelEditorIds.h>
+#include <LevelEditor/PlacementUserSettings.generated.h>
+#include <Localization/Loc.h>
+#include <Object/TypeRegistry.h>
+#include <Platform/File.h>
+#include <UiFramework/Menus/MenuBuilder.h>
+
+namespace rocks::editor {
+
+namespace {
+
+// 묶음 제목·하위 메뉴 글이다(UE PlacementModeModule "Place Actors"·"Recent").
+constexpr TextLiteral PlacementPlaceActorsHeading =
+    Loc("LevelEditor.Placement.PlaceActors", "Place Actors");
+constexpr TextLiteral PlacementRecentHeading = Loc("LevelEditor.Placement.Recent", "Recent");
+constexpr TextLiteral PlacementOutlinerSubMenu =
+    Loc("LevelEditor.Placement.PlaceActor", "Place Actor");
+// 꺼진 항목 툴팁이다(STD186).
+constexpr TextLiteral PlacementNoLevelToolTip =
+    Loc("LevelEditor.Placement.NoLevel", "Open a level to place actors.");
+constexpr TextLiteral PlacementTryoutToolTip =
+    Loc("LevelEditor.Placement.Tryout", "Stop the tryout to place actors.");
+
+// 메뉴 분류 하위 메뉴다(UE Place Actors 분류 순서·글).
+struct PlacementMenuCategory {
+    PlacementCategory category;
+    TextLiteral label;
+};
+
+constexpr PlacementMenuCategory PlacementMenuCategories[] = {
+    {PlacementCategory::Basic, Loc("LevelEditor.Placement.Basic", "Basic")},
+    {PlacementCategory::Lights, Loc("LevelEditor.Placement.Lights", "Lights")},
+    {PlacementCategory::Shapes, Loc("LevelEditor.Placement.Shapes", "Shapes")},
+    {PlacementCategory::VisualEffects,
+     Loc("LevelEditor.Placement.VisualEffects", "Visual Effects")},
+    {PlacementCategory::Volumes, Loc("LevelEditor.Placement.Volumes", "Volumes")},
+    {PlacementCategory::All, Loc("LevelEditor.Placement.All", "All")}};
+
+// 채우기 문맥의 레벨 편집 메뉴 문맥이다(없거나 타입 등록부가 없으면 Warning 뒤 null — 묶음이
+// 빈다).
+const LevelEditorMenuContext* FindPlacementMenuContext(const MenuFillContext& fill,
+                                                       StringView section) noexcept {
+    const LevelEditorMenuContext* context = fill.Find<LevelEditorMenuContext>();
+    if (context == nullptr || context->types == nullptr) {
+        Log::Warning(LogLevelEditor,
+                     "The placement menu section '{Section}' has no level editor context or type "
+                     "registry; it stays empty",
+                     section);
+        return nullptr;
+    }
+
+    return context;
+}
+
+// type의 도구 이름이다(label 바탕·Recent 이름).
+Result<void> PlacementMenuToolName(TypeRegistry& types, TypeId type, String& out) noexcept {
+    auto lease = types.Acquire(type);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    const TypeSchema& schema = lease.Value().Schema();
+    return out.TryAssign(StringView(schema.toolName.Data(), schema.toolName.Size()));
+}
+
+// 항목 툴팁이다(채울 때 정한다 — 꺼진 이유가 먼저, 켜졌으면 도움말·없으면 표시 이름).
+Text PlacementItemToolTip(const LevelEditorMenuContext& context,
+                          const PlacementItem& item) noexcept {
+    if (context.levels == nullptr || !context.levels->IsOpen()) {
+        return Text(PlacementNoLevelToolTip);
+    }
+
+    if (context.tryout != nullptr && context.tryout->IsTryoutInProgress()) {
+        return Text(PlacementTryoutToolTip);
+    }
+
+    return Text::FromValue(item.help.IsEmpty() ? item.displayName.View() : item.help.View());
+}
+
+} // namespace
+
+PlacementMenus::PlacementMenus(Allocator& allocator) noexcept
+    : allocator_(allocator), leftOut_(allocator), preferences_(allocator) {
+}
+
+Result<void> PlacementMenus::Register(MenuRegistry& registry,
+                                      const MenuOwnerToken& owner) noexcept {
+    PlacementMenus* self = this;
+    auto added = registry.AddDynamicSection(
+        owner, ShellAddQuickMenuName,
+        {.name = ShellAddPlaceActorsSection, .heading = Text(PlacementPlaceActorsHeading)},
+        {.menu = MenuDynamicFill::CreateLambda(
+             [self](ui::MenuBuilder& menu, const MenuFillContext& fill) noexcept {
+                 return self->FillPlaceActors(menu, fill);
+             })});
+    if (added) {
+        added = registry.AddDynamicSection(
+            owner, ShellAddQuickMenuName,
+            {.name = ShellAddRecentSection, .heading = Text(PlacementRecentHeading)},
+            {.menu = MenuDynamicFill::CreateLambda(
+                 [self](ui::MenuBuilder& menu, const MenuFillContext& fill) noexcept {
+                     return self->FillRecent(menu, fill);
+                 })});
+    }
+
+    if (added) {
+        added = registry.AddDynamicSection(
+            owner, OutlinerContextMenuName,
+            {.name = OutlinerPlaceActorsSection,
+             .insert = {.position = MenuInsertPosition::Before, .target = OutlinerHistorySection}},
+            {.menu = MenuDynamicFill::CreateLambda(
+                 [self](ui::MenuBuilder& menu, const MenuFillContext& fill) noexcept {
+                     return self->FillOutliner(menu, fill);
+                 })});
+    }
+
+    return added;
+}
+
+bool PlacementMenus::CanPlace(const LevelEditorMenuContext& context) noexcept {
+    return context.levels != nullptr && context.levels->IsOpen() &&
+           (context.tryout == nullptr || !context.tryout->IsTryoutInProgress());
+}
+
+CommandResult PlacementMenus::PlaceActor(Allocator& allocator,
+                                         const LevelEditorMenuContext& context,
+                                         TypeId type) noexcept {
+    String typeName(allocator);
+    if (context.types == nullptr) {
+        Log::Warning(LogLevelEditor, "Placing an actor needs the type registry");
+    } else if (auto named = PlacementMenuToolName(*context.types, type, typeName); !named) {
+        Log::Warning(LogLevelEditor, "The type of the actor to place could not be read ({Error})",
+                     ErrorCodeName(named.Error()));
+        typeName.Clear();
+    }
+
+    OutlinerEditTarget target{};
+    uint64 revision = 0;
+    if (context.levels != nullptr) {
+        target = MakeOutlinerLevelTarget(allocator, *context.levels);
+        if (const WorldDocument* document = context.levels->Document()) {
+            revision = document->Revision();
+        }
+    }
+
+    const bool tryout = context.tryout != nullptr && context.tryout->IsTryoutInProgress();
+    return OutlinerActions::PlaceActor(target, revision, type, typeName.View(), tryout);
+}
+
+Result<void> PlacementMenus::FillPlaceActors(ui::MenuBuilder& menu,
+                                             const MenuFillContext& fill) noexcept {
+    const LevelEditorMenuContext* context =
+        FindPlacementMenuContext(fill, ShellAddPlaceActorsSection);
+    return context != nullptr ? FillCategories(menu, *context) : Result<void>::Success();
+}
+
+Result<void> PlacementMenus::FillRecent(ui::MenuBuilder& menu,
+                                        const MenuFillContext& fill) noexcept {
+    const LevelEditorMenuContext* context = FindPlacementMenuContext(fill, ShellAddRecentSection);
+    if (context == nullptr) {
+        return Result<void>::Success();
+    }
+
+    Array<String> names(allocator_);
+    if (auto read = ReadRecent(*context, names); !read) {
+        return read;
+    }
+
+    Array<StringView> views(allocator_);
+    for (const String& name : names) {
+        if (auto pushed = views.TryPushBack(name.View()); !pushed) {
+            return pushed;
+        }
+    }
+
+    PlacementCatalog catalog(allocator_, *context->types, leftOut_);
+    Array<PlacementItem> items(allocator_);
+    if (auto collected = catalog.Collect(PlacementCategory::Recent, views.View(), items);
+        !collected) {
+        return collected;
+    }
+
+    // 앞 다섯만 바로 둔다(UE GenerateQuickCreateSection(RecentName, InMenu, 5)).
+    const usize shown =
+        items.Size() < PlacementRecentVisible ? items.Size() : PlacementRecentVisible;
+    return AddItems(menu, *context, items.View().Slice(0, shown));
+}
+
+Result<void> PlacementMenus::FillOutliner(ui::MenuBuilder& menu,
+                                          const MenuFillContext& fill) noexcept {
+    const LevelEditorMenuContext* context =
+        FindPlacementMenuContext(fill, OutlinerPlaceActorsSection);
+    if (context == nullptr) {
+        return Result<void>::Success();
+    }
+
+    PlacementMenus* self = this;
+    const LevelEditorMenuContext captured = *context;
+    menu.AddSubMenu(Text(PlacementOutlinerSubMenu),
+                    ui::MenuFill::CreateLambda([self, captured](ui::MenuBuilder& sub) noexcept {
+                        return self->FillCategories(sub, captured);
+                    }));
+    return Result<void>::Success();
+}
+
+Result<void> PlacementMenus::FillCategories(ui::MenuBuilder& menu,
+                                            const LevelEditorMenuContext& context) noexcept {
+    PlacementCatalog catalog(allocator_, *context.types, leftOut_);
+    Array<PlacementItem> items(allocator_);
+    PlacementMenus* self = this;
+    for (const PlacementMenuCategory& entry : PlacementMenuCategories) {
+        if (auto collected = catalog.Collect(entry.category, {}, items); !collected) {
+            return collected;
+        }
+
+        // 항목이 없는 분류는 두지 않는다(36.3절 17 — 지금은 Shapes).
+        if (items.IsEmpty()) {
+            continue;
+        }
+
+        const LevelEditorMenuContext captured = context;
+        const PlacementCategory category = entry.category;
+        menu.AddSubMenu(
+            Text(entry.label),
+            ui::MenuFill::CreateLambda([self, captured, category](ui::MenuBuilder& sub) noexcept {
+                return self->FillCategory(sub, captured, category);
+            }));
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PlacementMenus::FillCategory(ui::MenuBuilder& menu,
+                                          const LevelEditorMenuContext& context,
+                                          PlacementCategory category) noexcept {
+    // 하위 메뉴는 열 때 목록을 다시 모은다(UE GenerateCategorySubMenu).
+    PlacementCatalog catalog(allocator_, *context.types, leftOut_);
+    Array<PlacementItem> items(allocator_);
+    if (auto collected = catalog.Collect(category, {}, items); !collected) {
+        return collected;
+    }
+
+    return AddItems(menu, context, items.View());
+}
+
+Result<void> PlacementMenus::AddItems(ui::MenuBuilder& menu, const LevelEditorMenuContext& context,
+                                      Span<const PlacementItem> items) noexcept {
+    PlacementMenus* self = this;
+    for (const PlacementItem& item : items) {
+        const LevelEditorMenuContext captured = context;
+        const TypeId type = item.type;
+        // 모듈 객체·문맥 값·타입 id는 inline 한도를 넘는다 — allocator에 만든다.
+        auto execute = Delegate<void()>::TryCreateLambda(
+            allocator_, [self, captured, type]() noexcept { self->PlaceFromMenu(captured, type); });
+        if (!execute) {
+            return Result<void>::Failure(execute.Error());
+        }
+
+        menu.AddEntry(Text::FromValue(item.displayName.View()),
+                      ui::MenuAction{.execute = Move(execute.Value()),
+                                     .canExecute = Delegate<bool()>::CreateLambda(
+                                         [captured]() noexcept { return CanPlace(captured); }),
+                                     .icon = item.icon,
+                                     .toolTip = PlacementItemToolTip(context, item)});
+    }
+
+    return Result<void>::Success();
+}
+
+void PlacementMenus::PlaceFromMenu(const LevelEditorMenuContext& context, TypeId type) noexcept {
+    const CommandResult placed = PlaceActor(allocator_, context, type);
+    if (!placed.IsSuccess()) {
+        // UE도 배치 실패는 로그만 남긴다(대화상자 없음 — 36.3절 17).
+        Log::Warning(LogLevelEditor, "The actor could not be placed ({Status}, {Issue}, {Error})",
+                     CommandStatusName(placed.status), CommandIssueName(placed.issue),
+                     ErrorCodeName(placed.error));
+        return;
+    }
+
+    String typeName(allocator_);
+    Result<void> named = context.types != nullptr
+                             ? PlacementMenuToolName(*context.types, type, typeName)
+                             : Result<void>::Failure(ErrorCode::NotReady);
+    if (!named) {
+        Log::Warning(LogLevelEditor,
+                     "The placed actor type could not be added to the recently placed list "
+                     "({Error})",
+                     ErrorCodeName(named.Error()));
+        return;
+    }
+
+    RememberPlaced(context, typeName.View());
+}
+
+void PlacementMenus::RememberPlaced(const LevelEditorMenuContext& context,
+                                    StringView typeName) noexcept {
+    const bool attached = AttachSettings(context);
+    PlacementRecent recent(allocator_);
+    Array<StringView> names(allocator_);
+    Result<void> updated = Result<void>::Success();
+    for (const String& name : preferences_.Values().recentlyPlaced) {
+        updated = names.TryPushBack(name.View());
+        if (!updated) {
+            break;
+        }
+    }
+
+    if (updated) {
+        updated = recent.Assign(names.View());
+    }
+
+    if (updated) {
+        updated = recent.Push(typeName);
+    }
+
+    // names는 recent가 가진 이름을 본다(설정 값을 바꾸기 전에 옮긴다).
+    if (updated) {
+        updated = recent.Names(names);
+    }
+
+    if (updated) {
+        updated = preferences_.SetRecent(names.View());
+    }
+
+    if (!updated) {
+        Log::Warning(LogLevelEditor, "The recently placed list could not be updated ({Error})",
+                     ErrorCodeName(updated.Error()));
+    }
+
+    if (attached) {
+        preferences_.Release();
+    }
+}
+
+Result<void> PlacementMenus::ReadRecent(const LevelEditorMenuContext& context,
+                                        Array<String>& out) noexcept {
+    const bool attached = AttachSettings(context);
+    Result<void> copied = Result<void>::Success();
+    for (const String& name : preferences_.Values().recentlyPlaced) {
+        String copy(allocator_);
+        copied = copy.TryAssign(name.View());
+        if (copied) {
+            copied = out.TryPushBack(Move(copy));
+        }
+
+        if (!copied) {
+            break;
+        }
+    }
+
+    if (attached) {
+        preferences_.Release();
+    }
+
+    return copied;
+}
+
+bool PlacementMenus::AttachSettings(const LevelEditorMenuContext& context) noexcept {
+    if (context.settings == nullptr) {
+        if (!settingsMissingNoted_) {
+            settingsMissingNoted_ = true;
+            Log::Info(LogLevelEditor,
+                      "The placement menus have no settings; the recently placed list stays in "
+                      "memory");
+        }
+
+        return false;
+    }
+
+    // 붙이기 실패는 PlacementPreferences가 알린다(그때는 자기 값만 쓴다).
+    return preferences_.Attach(*context.settings, platform::PhysicalFileSystem()).IsOk();
+}
+
+} // namespace rocks::editor

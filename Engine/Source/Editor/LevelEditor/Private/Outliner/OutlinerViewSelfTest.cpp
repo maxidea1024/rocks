@@ -1,5 +1,6 @@
 #include "OutlinerView.h"
 
+#include "../Placement/PlacementMenus.h"
 #include "OutlinerViewWarnings.h"
 
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
@@ -11,6 +12,7 @@
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
+#include <Object/TypeRegistry.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -31,6 +33,8 @@ namespace {
 constexpr StringView SelfTestLevelPath = "/Game/Maps/SelfTestLevel";
 // 바꿀 이름이다.
 constexpr StringView SelfTestRenamedLabel = "SelfTestParent";
+// 배치 메뉴 길로 놓는 타입이다(36장 36.4절 — PA3b).
+constexpr StringView SelfTestPlacedType = "PointLight";
 
 } // namespace
 
@@ -167,6 +171,30 @@ bool OutlinerView::CheckLevelFlow() noexcept {
     expect(model_.ItemCount() == 2 && restored != OutlinerNoItem &&
                model_.Item(restored).parent == model_.FindByActor(parent),
            "undo brings the deleted child back under its parent");
+
+    // 배치(36장 36.4절 — PA3b): 배치 메뉴 길로 PointLight를 놓으면 열린 레벨에 행이 생기고 그 행이
+    // 골라진다(밖에서 바뀐 선택 — 보이기 일까지 한다). Undo로 행이 사라진다.
+    expect(PlacementMenus::CanPlace(menuContext_), "placing is enabled with an open level");
+    auto placedType = menuContext_.types != nullptr
+                          ? menuContext_.types->AcquireByToolName(Span<const char>(
+                                SelfTestPlacedType.Data(), SelfTestPlacedType.ByteCount()))
+                          : Result<TypeLease>::Failure(ErrorCode::NotReady);
+    if (expect(static_cast<bool>(placedType),
+               "the Outliner menu context finds the PointLight type")) {
+        const CommandResult placed =
+            PlacementMenus::PlaceActor(allocator_, menuContext_, placedType.Value().Schema().id);
+        WarnOutlinerCommand(placed, "place the self-test light");
+        FlushRebuild();
+        const uint64 placedKey = placed.IsSuccess() ? keyOf(placed.created) : 0;
+        expect(placed.IsSuccess() && model_.ItemCount() == 3 && placedKey != 0 &&
+                   listed(placed.created) && tree_->IsSelected(placedKey) &&
+                   !revealSelectionPending_,
+               "placing a PointLight lists and selects its row in the open level");
+        Step(true);
+        FlushRebuild();
+        expect(model_.ItemCount() == 2 && model_.FindByActor(placed.created) == OutlinerNoItem,
+               "undo removes the placed actor");
+    }
 
     // 저장 → 깨끗, 닫고 다시 열기 → 같은 label·부착.
     expect(session_.Save(&failure).IsOk() && !session_.IsDirty(), "the self-test level saves");
