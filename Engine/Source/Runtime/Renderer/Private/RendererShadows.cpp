@@ -35,7 +35,26 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
     // 그림자 directional(26.2절): view에 보이는 것 가운데 castShadows인 것 하나.
     Array<uint32> directional(*allocator_);
     Array<LocalCandidate> locals(*allocator_);
+    const bool fixed = shadowSettings_.fixedRadius > 0 && views.Size() == 1;
+    if (fixed) {
+        // 광원이 시야 밖으로 나가도 타일 배치와 투영을 고정한다.
+        for (uint32 row = 0; row < lights.RowCount(); ++row) {
+            if (lights.IsRowAlive(row) && lights.Desc(row).castShadows &&
+                lights.Desc(row).kind != RenderLightKind::Directional) {
+                if (auto pushed = locals.TryPushBack(
+                        LocalCandidate{row, static_cast<double>(shadowSettings_.maxResolution)});
+                    !pushed) {
+                    return pushed;
+                }
+            }
+        }
+    }
+
     for (const RenderViewResult& view : views) {
+        if (fixed) {
+            break;
+        }
+
         // local은 view들 가운데 가장 큰 화면 반지름이다(UE ShadowSetup.cpp:4300–4344). view light
         // grid에 실린 local(localCount까지)만 후보다 — 잘린 광원은 그림자 데이터를 읽지
         // 않는다(26.7절).
@@ -104,8 +123,18 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
         const RenderLightDesc& sun = lights.Desc(chosen);
         for (usize viewIndex = 0; viewIndex < views.Size(); ++viewIndex) {
             CsmCascade cascades[MaxShadowCascades];
-            const uint32 count =
+            uint32 count =
                 ComputeCsmCascades(views[viewIndex].view, sun, shadowSettings_, cascades);
+            if (fixed && count > 0) {
+                const double farPlane = cascades[count - 1].splitFar;
+                cascades[0] = CsmCascade{};
+                cascades[0].splitFar = farPlane;
+                cascades[0].fadePlane = farPlane;
+                cascades[0].center = shadowSettings_.fixedCenter;
+                cascades[0].radius = shadowSettings_.fixedRadius;
+                count = 1;
+            }
+
             for (uint32 cascade = 0; cascade < count; ++cascade) {
                 if (auto pushed = shadows_.views.TryPushBack(
                         MakeCascadeShadow(sun, chosen, static_cast<uint32>(viewIndex), cascade,

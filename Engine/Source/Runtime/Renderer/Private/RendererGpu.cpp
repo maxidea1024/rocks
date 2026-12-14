@@ -961,6 +961,13 @@ Result<void> RendererGpu::InstallMaterialContext(RenderHandleTable& handles,
 
 void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
                                Array<RenderHandle>& retired) noexcept {
+    if (!scene.fixedShadowAtlas.IsNull()) {
+        if (auto pushed = retired.TryPushBack(scene.fixedShadowAtlas); !pushed) {
+            Log::Error(LogRenderer, "Failed to retire fixed shadow atlas");
+        }
+        scene.fixedShadowAtlas = {};
+    }
+
     scene.sceneConstants->Release(device);
     for (UniquePtr<ConstantBlock>& block : scene.viewConstants) {
         block->Release(device);
@@ -4401,7 +4408,31 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         anyShadow = false;
     }
 
-    if (anyShadow && !views.IsEmpty()) {
+    // 고정 투영은 시점 변화와 무관하다. 장면 변경 카운터에는 광원, 메시, 재질,
+    // 변환 변경이 포함된다. 로딩 중이거나 애니메이션이 있는 경우에는 재사용하지 않는다.
+    const bool fixedShadow = anyShadow && views.Size() == 1 &&
+                             renderer_->ShadowConfig().fixedRadius > 0 &&
+                             renderScene->PendingLoads() == 0 && skinValues.IsEmpty();
+    const uint64 revision = renderer_->PathTracingInvalidation();
+    if (!buffers.fixedShadowAtlas.IsNull()) {
+        if (fixedShadow && buffers.fixedShadowRevision == revision &&
+            buffers.fixedShadowSize == shadowFrame.atlas.size) {
+            auto cached = graph.ImportTexture(buffers.fixedShadowAtlas, "FixedShadowAtlas");
+            if (!cached) {
+                return Result<void>::Failure(cached.Error());
+            }
+
+            shadowAtlas = cached.Value();
+        } else {
+            if (auto pushed = retired.TryPushBack(buffers.fixedShadowAtlas); !pushed) {
+                return pushed;
+            }
+
+            buffers.fixedShadowAtlas = {};
+        }
+    }
+
+    if (anyShadow && !views.IsEmpty() && shadowAtlas.IsNull()) {
         graphics::TextureDesc atlasDesc;
         atlasDesc.width = shadowFrame.atlas.size;
         atlasDesc.height = shadowFrame.atlas.size;
@@ -4552,6 +4583,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                        });
             !added) {
             return Result<void>::Failure(added.Error());
+        }
+
+        if (fixedShadow && !shadowDraws.IsEmpty()) {
+            auto cached = graph.ExportTexture(shadowAtlas);
+            if (!cached) {
+                return Result<void>::Failure(cached.Error());
+            }
+
+            buffers.fixedShadowAtlas = cached.Value();
+            buffers.fixedShadowRevision = revision;
+            buffers.fixedShadowSize = shadowFrame.atlas.size;
         }
     }
 

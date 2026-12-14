@@ -89,6 +89,10 @@ struct ShadowSettings {
     // 그림자 local 광원 상한과 atlas 한 변 상한(26.2·26.4절).
     uint32 maxLocalLights = 64;
     uint32 atlasMaxSize = 8192;
+    // 시간에 따라 변형되지 않는 단일 뷰 실내 전용이다. 반경이 양수이면 카메라와
+    // 독립적인 투영을 쓰고 장면이 바뀔 때까지 깊이 지도를 보존한다.
+    Vec3d fixedCenter{};
+    double fixedRadius = 0;
 };
 
 // CSM 단 하나의 분할이다(view 깊이 cm — 26.3절).

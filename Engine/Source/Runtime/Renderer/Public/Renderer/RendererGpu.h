@@ -716,6 +716,9 @@ private:
 
         RenderSceneId scene;
         RenderHandle instanceData;
+        RenderHandle fixedShadowAtlas;
+        uint64 fixedShadowRevision = 0;
+        uint32 fixedShadowSize = 0;
         uint32 capacity = 0;
         // 마지막 UploadScene의 Renderer 프레임 번호다(AddScenePasses 순서 검사).
         uint64 uploadedFrame = 0;
