@@ -257,3 +257,11 @@ Gameplay CMC에 UE RVO 몫을 더한다. CMC가 `IRvoAvoidance`를 구현한다.
 - **들이지 않은 것**: 부딪힌 Pawn 알림의 잠금 풀기(UE `NotifyBumpedPawn` — Rocks 캐릭터 이동에 그 알림이 아직 없다, 생기면 `avoidanceLockTimer_ = 0`), 네트워크 역할 검사(CR28).
 - **시험**: `Avoidance_ManagerIds`, `Avoidance_VelocityCones`(손계산 golden — 정지 상대 −40°, RVO 상대 무게 0 −23°, max weight −55°, 오른쪽 둘째 상대로 재귀 +40°, 경계 선분 +40°), `CharacterMovement_RvoAvoidance`(마주 걷기 통과·잠금, 회피 없음·무게 1·짧은 예측은 막힘, 끄기와 자동 정리). 시험 fixture `AvoidanceAgentFixture`·`EdgeProviderFixture`(WorldTestFixtures).
 - **미룸(시험)**: CVar 끄기(설정 문맥 World), 공중에서 회피 안 함, 회피 없는 frame 뒤 방향 바꾸기. 원뿔의 "겹친 상대(TowardB 0)" 갈래는 속도 z가 0이라 앞선 멀어짐 거르기에서 이미 빠져 닿지 않는다(UE도 같다).
+
+### 10.14 AI6b 리뷰 반영(개정 41)
+
+- **등록 표지**(Rocks 개선): 캐릭터 이동은 관리자가 id를 넣었을 때만 등록된 것으로 보고, 등록 전에는 자료 갱신·max weight를 하지 않는다(UE는 기본 id 0이라 등록 전 캐릭터가 남의 0번 자료를 덮는다). 켜져 있는데 등록되지 않았으면 갱신 대상이 있을 때 회피 계산·기본 갱신이 등록한다(원점 없는 자료를 넣지 않는다). 관리자가 없는 World에서 회피를 켜면 component마다 Warning 한 번이다.
+- **다시 등록**(Rocks 개선): 갱신 대상을 다시 정하면 옛 id 자료를 지운 뒤 등록한다(UE는 옛 자료가 수명 동안 유령으로 남아 다른 캐릭터가 그 자리를 피한다). 지운 id는 풀에서 바로 되받는다.
+- **주의(UE와 같음)**: Tick이 꺼진 캐릭터는 자료를 갱신하지 않아 정리가 만료시키고 id를 풀에 넣는다. 다른 캐릭터가 그 id를 받은 뒤 원래 캐릭터가 Tick을 재개하면 한 자료를 나눠 쓴다.
+- **시험 보강**: 여덟 방향이 모두 원뿔에 걸려 잘린 점이 답인 golden(가까이 앞서 멀어지는 상대 — −85°가 0.5219배로 잘린 (4.5485, −51.9898), `AvoidCones` 가중 판별), 잠금 중 속도가 잠금 속도로 유지됨, 서로 피할 그룹이 아니면 막힘, 다시 등록 뒤 살아 있는 자료 수 그대로.
+- **미룸(시험)**: 10.13절에 더해 원뿔 둘을 거치는 잘림 재귀와 swap이 다음 후보를 바꾸는 경우, `useRvoPostProcess` hook(캐릭터 이동 파생 시험 타입이 필요), 관리자 없음 Warning.

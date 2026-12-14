@@ -369,11 +369,16 @@ Result<void> CharacterMovementComponent::SetUpdatedComponent(ObjectHandle compon
         SubscribeCapsuleTouch();
     }
 
-    // 회피가 켜져 있으면 등록한다(UE SetUpdatedComponent CMC:1050).
+    // 회피가 켜져 있으면 다시 등록한다(UE SetUpdatedComponent CMC:1050 — 옛 id는 지워 유령 자료를
+    // 남기지 않는다, 10.13절).
     if (settings_.useRvoAvoidance && !UpdatedComponent().IsNull() && HasWorld()) {
-        if (AvoidanceManager* avoidance = GetWorld().GetSubsystem<AvoidanceManager>()) {
-            (void)avoidance->RegisterMovementComponent(Handle(), settings_.avoidanceWeight);
+        AvoidanceManager* avoidance = GetWorld().GetSubsystem<AvoidanceManager>();
+        if (avoidance != nullptr && avoidanceRegistered_) {
+            avoidance->RemoveAvoidanceObject(avoidanceUid_);
+            avoidanceRegistered_ = false;
         }
+
+        (void)RegisteredAvoidance();
     }
 
     if (UpdatedComponent().IsNull()) {

@@ -2,6 +2,9 @@
 // CalcAvoidanceVelocity·UpdateDefaultAvoidance·SetAvoidanceEnabled·SetAvoidanceVelocityLock).
 #include "CharacterMovementInternal.h"
 
+#include <Core/Diagnostics/Log.h>
+#include <Gameplay/GameplayTypes.h>
+
 #include <Gameplay/Character.generated.h>
 #include <Gameplay/Components/CharacterMovementComponent.generated.h>
 #include <Gameplay/Components/CharacterMovementComponent.h>
@@ -50,22 +53,52 @@ void CharacterMovementComponent::SetAvoidanceEnabled(bool enabled) noexcept {
 
     settings_.useRvoAvoidance = enabled;
     const int32 oldUid = avoidanceUid_;
+    const bool wasRegistered = avoidanceRegistered_;
     avoidanceUid_ = 0;
+    avoidanceRegistered_ = false;
     if (!HasWorld() || CharacterOwner().IsNull()) {
         return;
     }
 
-    AvoidanceManager* avoidance = GetWorld().GetSubsystem<AvoidanceManager>();
-    if (avoidance == nullptr) {
+    if (enabled) {
+        // 갱신 대상이 없으면 Tick이 등록한다.
+        (void)RegisteredAvoidance();
         return;
     }
 
-    if (enabled) {
-        (void)avoidance->RegisterMovementComponent(Handle(), settings_.avoidanceWeight);
-    } else if (!avoidance->IsAutoPurgeEnabled()) {
+    AvoidanceManager* avoidance = GetWorld().GetSubsystem<AvoidanceManager>();
+    if (avoidance != nullptr && wasRegistered && !avoidance->IsAutoPurgeEnabled()) {
         // 자동 정리가 아니면 바로 지운다(아무도 지우지 않아 남는다).
         avoidance->RemoveAvoidanceObject(oldUid);
     }
+}
+
+AvoidanceManager* CharacterMovementComponent::RegisteredAvoidance() noexcept {
+    if (!HasWorld()) {
+        return nullptr;
+    }
+
+    AvoidanceManager* avoidance = GetWorld().GetSubsystem<AvoidanceManager>();
+    if (avoidance == nullptr) {
+        if (!avoidanceManagerWarned_) {
+            avoidanceManagerWarned_ = true;
+            Log::Warning(LogGameplay,
+                         "Character movement #{Slot} uses RVO avoidance but its world has no "
+                         "avoidance manager; it does not avoid",
+                         Handle().slot);
+        }
+
+        return nullptr;
+    }
+
+    // 원점(발)이 없는 자료를 넣지 않는다 — 갱신 대상이 생기면 등록한다.
+    if (!avoidanceRegistered_ &&
+        (UpdatedComponent().IsNull() ||
+         !avoidance->RegisterMovementComponent(Handle(), settings_.avoidanceWeight))) {
+        return nullptr;
+    }
+
+    return avoidance;
 }
 
 void CharacterMovementComponent::SetAvoidanceVelocityLock(AvoidanceManager& avoidance,
@@ -82,8 +115,12 @@ void CharacterMovementComponent::CalcAvoidanceVelocity(double deltaSeconds) noex
         return;
     }
 
-    AvoidanceManager* avoidance = GetWorld().GetSubsystem<AvoidanceManager>();
-    if (settings_.avoidanceWeight >= 1.0f || avoidance == nullptr || CharacterOwner().IsNull()) {
+    if (settings_.avoidanceWeight >= 1.0f || CharacterOwner().IsNull()) {
+        return;
+    }
+
+    AvoidanceManager* avoidance = RegisteredAvoidance();
+    if (avoidance == nullptr) {
         return;
     }
 
@@ -124,10 +161,10 @@ void CharacterMovementComponent::UpdateDefaultAvoidance() noexcept {
         return;
     }
 
-    AvoidanceManager* avoidance = GetWorld().GetSubsystem<AvoidanceManager>();
+    AvoidanceManager* avoidance = wasAvoidanceUpdated_ ? nullptr : RegisteredAvoidance();
     double radius = 0.0;
     double halfHeight = 0.0;
-    if (avoidance != nullptr && !wasAvoidanceUpdated_ && CapsuleSize(radius, halfHeight)) {
+    if (avoidance != nullptr && CapsuleSize(radius, halfHeight)) {
         avoidance->UpdateRvo(Handle());
         // clean 잠금(속도는 Velocity).
         SetAvoidanceVelocityLock(*avoidance,

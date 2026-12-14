@@ -8,12 +8,17 @@
 // text-check 명령이다(Docs/Design/Localization 7.4절, 7.7절 "LZ3i 구현 규칙" — text-check, LZ3i2).
 // CI에서 돌아 번역 데이터와 코드 문구를 검사한다: 번역 파일이 코드와 맞는지(text-sync를 돌렸는지),
 // 대소문자만 다른 키·플러그인 키 접두·CommonText와 같은 원문·문장 조각, 언어마다 파일 진단·항목
-// 검사(7.9절)·확정 전 낡은 항목과 개수. RocksCommandlet이 등록하고, 시험은 프로세스 안에서 부른다.
+// 검사(7.9절)·확정 전 낡은 항목과 개수. 언어 폴더의 Waivers.json5가 승인한 경고(원문 revision과
+// 번역문 확정 해시가 모두 같을 때)는 내지 않고 그 항목을 waived로 센다(LZ3i3). RocksCommandlet이
+// 등록하고, 시험은 프로세스 안에서 부른다.
 //
 // 사용법: text-check [--root=<저장소 폴더>] [--project=<프로젝트 폴더>]
-//                    [--cultures=<태그>,<태그>…] [--invariants]
+//                    [--cultures=<태그>,<태그>…] [--strict] [--invariants]
 //   --root·--project  text-sync와 같다.
 //   --cultures        검사할 언어(정규화한 태그, en 아님). 없으면 모든 루트의 언어 폴더다.
+//   --strict          출시 문(7.9절): 번역 없는 문구·낡은 번역·확정 전 항목·needs-review인 확정
+//                     항목·승인하지 않은 언어 경고가 오류다(코드 문구 경고와 Waivers 경고는
+//                     경고로 남는다).
 //   --invariants      `Invariant` 쓰인 자리 목록을 표준 출력에 낸다.
 //
 // 출력: 진단은 표준 오류에 `<경로>:<행>:<열>: error|warning: <메시지>`, 언어마다 개수 줄과
