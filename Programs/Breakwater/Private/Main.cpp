@@ -41,7 +41,9 @@ bool RunStation(Allocator& allocator, ModuleLoader& modules, HostSettings& setti
     desc.title = capture ? "Rocks | Capture (fixed camera)" : "Rocks | Breakwater 07";
     desc.width = capture ? breakwater::Capture::Width : 1920;
     desc.height = capture ? breakwater::Capture::Height : 1080;
+    desc.frame = platform::WindowFrame::System;
     desc.resizable = !capture;
+    desc.centerInWorkArea = !capture;
     auto window = platform::Window::Create(allocator, desc);
     if (!window) {
         Log::Error(LogBreakwater, "Window creation failed: {Error}", ErrorCodeName(window.Error()));
