@@ -112,6 +112,41 @@ public:
   - UiDemo: 설정 문맥이 없으므로 명령줄·OS만 쓴다(`--self-test`·`--snapshot`이면 OS도 쓰지 않는다). 엔진 디렉터리를 찾지 못하거나 서비스를 만들 수 없으면 Error와 종료 코드 17(TextServiceFailed — UiToolkit 16.8절)이다.
   - 실패 원인은 `StartHostTextService`가 Error로 남기므로 호스트는 다시 남기지 않는다.
   - Strata: 에디터 UI용 서비스다(8.4절 — 루트는 엔진만, 프로젝트 언어는 게임용 서비스 LZ3f). 호스트가 `BootStrataSettings` 뒤(시작 화면 전) 만들어 설치하고, 설정 값은 `ReadCultureSetting`이다(`--self-test`·`--snapshot`이면 OS를 쓰지 않는다). 만들 수 없으면 종료 코드 27이다. 실행 중 설정 변경(`OnSynced`)으로 언어를 바꾸는 일은 LZ3f다.
+- **파일 감시와 재게시**(LZ3e — 7.8절, 개발 빌드):
+
+  ```cpp
+  // TextCatalog/CatalogFiles.h — 번역 파일마다 마지막으로 받은 내용(byte)이다.
+  class TextCatalogFileMemory {
+  public:
+      usize Size() const noexcept;           // 기억한 파일 수
+      bool Contains(StringView path) const noexcept;
+      const Array<uint8>* Find(StringView path) const noexcept;               // 읽기가 쓴다
+      Result<void> Remember(StringView path, Span<const uint8> bytes) noexcept; // 읽기가 쓴다
+  };
+  // memory가 있으면 파일 거부 때 그 파일의 이전 내용을 읽는다(아래).
+  Result<TextCatalogReadResult> ReadCultureCatalog(platform::FileSystem& files,
+                                                   Span<const StringView> roots,
+                                                   const CultureTag& culture,
+                                                   TextCatalogReadMode mode,
+                                                   TextCatalogFileMemory* memory = nullptr) noexcept;
+
+  // TextService(게임 스레드)
+  Result<void> StartWatching() noexcept;          // 루트마다 platform::DirectoryWatcher
+  void NoteFileChange(const platform::DirectoryChange& change) noexcept;  // 경로는 루트 기준
+  Result<bool> ReloadChangedFiles() noexcept;     // 감시 이벤트를 모으고 관련 변경이면 재게시
+  Result<void> ReloadAtConfigSync(config::ConfigContext& config) noexcept;
+  MulticastDelegate<void(const TextCatalogDiagnostic&)>& OnFileRejected() noexcept;
+  Span<const TextCatalogDiagnostic> FileRejections() const noexcept;  // 지금 게시의 파일 거부
+  ```
+
+  - **파일 거부와 이전 내용.** 파일 거부는 크기 초과, JSON5 문법 오류, 파일 머리 거부(형식·언어·영역·`texts`)다. 그 진단은 `TextCatalogDiagnostic::fileRejected`가 참이다. 기억(`TextCatalogFileMemory`)에 그 경로의 이전 내용이 있으면 그 내용으로 항목을 읽고 Warning 진단 "the previous content of the file is used until it is fixed"를 더한다. 처음부터 거부된 파일(기억 없음)은 항목이 없다(원문이 보인다). 항목 거부(7.9절 항목 검사·필드 검사)는 그 항목만 원문이고 파일 기억은 새 내용으로 바뀐다. 파일 머리를 통과한 내용만 기억한다. 기억은 경로별이고 서비스가 사는 동안 쥔다(지운 파일의 기억도 남는다 — 같은 경로에 거부되는 파일이 다시 생기면 이전 내용이 보이고 Error·Warning 진단이 남는다).
+  - **기억은 TextService가 쥔다.** `SetCulture`와 재게시 모두 서비스의 기억으로 읽는다(언어를 오가도 같은 기억). `ReadCultureCatalog`를 직접 부르는 도구는 기억 없이 부른다(쿠킹·`text-check`는 이전 내용을 쓰지 않는다).
+  - **관련 변경.** `NoteFileChange`는 루트 기준 상대 경로의 첫 마디(언어 폴더)를 본다. 폴더 이름이 원문 언어 폴더(`en`)이거나, 지금 언어 사슬(`BuildCultureChain`)의 언어 부분 태그(`ko-KR`이면 `ko`, `nb`면 `nb`·`no` — CLDR parentLocales는 다른 언어로 갈 수 있다)와 같거나 `<언어>-`로 시작하면(ASCII 대소문자 무시 — 대소문자만 다른 폴더도 다시 읽어 Error로 알린다) 관련이다. 폴더 안은 바로 아래의 `.json5` 파일만 관련이다(하위 폴더·다른 확장자는 읽지 않으므로 무시). 루트 바로 아래 항목은 폴더 이름만 본다(새 언어 폴더가 사슬을 바꿀 수 있다). `Renamed`는 새 경로와 이전 경로 둘 다 본다. `Overflow`·`RootRemoved`는 늘 관련이다. 관련 변경은 재게시 대기 표시만 세운다.
+  - **재게시.** `ReloadChangedFiles`는 열린 감시를 모두 Poll해 `NoteFileChange`로 넘기고, 대기 표시가 있으면 지우고 `SetCulture(Culture())`와 같은 순서로 다시 읽어 새 revision으로 게시한다(재게시했으면 참). 실패하면 지금 문맥이 그대로이고 Error "The culture '{Culture}' could not be reloaded ({Error}); the previous text stays"를 남기고 그 오류다(대기 표시는 지웠으므로 다음 관련 변경 때 다시 읽는다). Poll 오류는 Warning이고 그 감시는 계속 연다(플랫폼 감시가 Overflow로 복구한다). `RootRemoved`는 그 루트의 감시를 닫고 Warning "Localization root '{Root}' was removed; it is no longer watched"를 남긴다. 주의(시간 기반 debounce를 쓰지 않는 한계): 편집기가 아직 쓰는 중이라 파일이 잠겨 읽기가 IO 오류면 Error 뒤 다음 변경 때 다시 읽고, 반쯤 쓴 파일은 잠깐 파일 거부(Error·알림)가 된다 — 저장을 마치면 오는 다음 Modified 이벤트가 바로잡는다.
+  - **감시 열기.** `StartWatching`은 루트마다 하위 폴더까지 감시한다. 출시 빌드는 Unsupported(기록하지 않는다), 이미 감시 중이면 AlreadyExists다. 루트 폴더가 없으면 Info "Localization root '{Root}' does not exist; it is not watched" 뒤 그 루트를 빼고, 그 밖의 열기 오류는 Warning 뒤 그 루트를 뺀다(감시는 개발 편의라 시작을 막지 않는다). 할당 실패는 그 오류다.
+  - **sync 지점.** `ReloadAtConfigSync`는 설정 문맥의 sync hook(`ConfigContext::AddSyncHook`)에 `ReloadChangedFiles`를 건다(엔진 프레임 sync 지점 — 설정 hot reload와 같은 자리). hook 안의 실패는 위 로그로 끝난다. 서비스 파괴 때 hook을 뺀다(설정 문맥이 서비스보다 오래 살아야 하고, 파괴는 설정 문맥의 소유 스레드에서 sync hook·리스너 밖에서 한다 — 뺄 수 없으면 Fatal). 이미 걸었으면 AlreadyExists, 그 밖은 `AddSyncHook`의 오류다.
+  - **화면 알림.** `OnFileRejected`는 게시한 읽기의 파일 거부 진단마다(처음 읽기·재게시 모두, 읽기 진단 한도 안의 것) 게시와 `OnTextRevisionChanged` 뒤 게임 스레드에서 부른다. 실패한 읽기는 알리지 않는다. 원문 언어 파일은 사슬 단계마다 다시 읽히므로 SetCulture 하나 안의 같은 진단(무게·파일·행·열·메시지)은 로그·알림 모두 한 번이다. 진단은 호출 동안만 유효하다. 리스너 안에서 `SetCulture`·`ReloadChangedFiles`를 부르거나 서비스를 파괴하지 않는다. 리스너를 달기 전의 거부(처음 언어 고르기)는 `FileRejections()`(지금 게시의 거부 목록)로 본다. Strata의 알림 toast 연결은 LZ3f다.
+  - **호스트.** `HostTextServiceDesc::config`(설정 문맥)가 있고 출시 빌드가 아니면 `StartHostTextService`가 처음 언어를 고르기 전에 `ReloadAtConfigSync`, 그다음 `StartWatching`을 부른다(그 사이 저장도 첫 sync에서 다시 읽고, 열린 감시가 Poll되지 않는 일이 없다). 실패는 Warning "Translation files are not watched ({Error})"이고 시작은 계속한다. Sandbox·Strata는 설정 문맥을 넘긴다. UiDemo는 프레임마다 설정을 sync하지 않으므로 감시하지 않는다.
 - **UI는 TextService를 직접 알지 않는다.** Localization에 문맥 공급 interface `TextContextProvider`(`Acquire() -> TextContextSnapshot`, revision 알림 등록)를 두고, TextService가 이것을 구현한다. `ui::Application`과 창은 이 interface만 받는다. 그래서 UiFramework와 그 시험은 Engine 모듈(TextCatalog)에 의존하지 않는다. Localization은 시험·도구용 원문 언어 공급자 `SourceTextContextProvider`도 준다.
 - **문맥 공급 interface**(LZ1e, `Localization/TextContext.h`):
 

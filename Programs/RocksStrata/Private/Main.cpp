@@ -243,9 +243,11 @@ ShowStrataSplash(rocks::Allocator& allocator, bool unattended, bool noSplash) no
 // 에디터 UI 언어의 TextService를 만든다(Docs/Design/Localization 8.3절 "호스트 연결"). 설정 값은
 // 부팅 CVar internationalization.culture이고(BootStrataSettings 뒤), 사람 없는 실행(self-test·
 // snapshot)은 화면이 기계의 OS 언어에 따라 달라지지 않게 OS 목록을 쓰지 않는다. 엔진 폴더를 찾지
-// 못하거나 만들 수 없으면 Error 로그와 그 오류다.
+// 못하거나 만들 수 없으면 Error 로그와 그 오류다. 개발 빌드는 번역 파일을 감시해 셸의 설정 sync
+// 지점(ShellSettingsSync)에서 다시 게시한다(8.3절 "파일 감시와 재게시").
 rocks::Result<rocks::UniquePtr<rocks::TextService>>
-StartStrataTextService(rocks::Span<const rocks::StringView> arguments, bool unattended) noexcept {
+StartStrataTextService(rocks::Span<const rocks::StringView> arguments, bool unattended,
+                       rocks::config::ConfigContext& config) noexcept {
     char engineDirectory[EngineDirectoryBytes];
     auto found = rocks::FindEngineDirectory(rocks::Span<char>(engineDirectory));
     if (!found) {
@@ -260,6 +262,7 @@ StartStrataTextService(rocks::Span<const rocks::StringView> arguments, bool unat
     desc.arguments = arguments;
     desc.setting = rocks::ReadCultureSetting();
     desc.useOsLanguages = !unattended;
+    desc.config = &config;
     // 실패 원인은 StartHostTextService가 Error로 남겼다.
     return rocks::StartHostTextService(desc);
 }
@@ -389,7 +392,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     // 에디터 UI 언어(Docs/Design/Localization 8.3절 "호스트 연결"·8.4절): 설정 뒤, 시작 화면 전에
     // 만들어 기본 공급자로 설치한다(범위는 서비스보다 먼저 닫힌다). 루트는 엔진만이다 — 프로젝트
     // 언어는 게임 미리보기 서비스(LZ3f)가 읽는다.
-    auto textService = StartStrataTextService(arguments, args.selfTest || args.snapshot);
+    auto textService =
+        StartStrataTextService(arguments, args.selfTest || args.snapshot, settings.Context());
     if (!textService) {
         return TextServiceFailed;
     }
