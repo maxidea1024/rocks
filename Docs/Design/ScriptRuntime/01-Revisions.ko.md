@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 234(2026-12-14): EI5i2 구현(27장 31.3절 — `World.Physics.Raycast`·`TraceHit`·`CollisionChannel`), `TraceHit` 필드 이름 `HitActor`·`HitComponent`로 정정, `OverlapSphere`는 EI5i3(컨테이너 함수 결과 먼저).
 - 개정 233(2026-12-14): EI5i1 구현(27장 31.2절 — `Optional<엔진 struct>` 함수 결과).
 - 개정 232(2026-12-14): EI5i 상세(27장 31.1절 — `World.Physics`·`TraceHit`·`CollisionChannel` 노출·`Optional<엔진 struct>` 함수 결과).
 - 개정 231(2026-12-14): EI5f2 구현(26장 30.4절 — ScriptAudio bridge·`LoopHandle`·`World.Audio` null 아님 계산 속성) — EI5f 끝.

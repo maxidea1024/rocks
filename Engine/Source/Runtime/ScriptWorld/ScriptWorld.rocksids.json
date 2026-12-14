@@ -17,8 +17,43 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ScriptWorldContext::physics",
+      "id": "d89bd73a7a55421fa9bd6470e1fb74b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ScriptWorldContext::services",
       "id": "32f59b39ba6e46898151651426594b92",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TraceHit::actor",
+      "id": "0adadb4f35534a37a6a5118456e37f93",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TraceHit::component",
+      "id": "a94f2d5165274664aa6850a3673871a1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TraceHit::hit",
+      "id": "374ae4e6e57e4e198fb358b5ff45d1ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScriptPhysicsSystem::Raycast",
+      "id": "cafd62ed99fe472a9ec3e18358715b62",
       "aliases": [],
       "retired": false
     },
@@ -26,6 +61,13 @@
       "kind": "function",
       "name": "rocks::ScriptWorldContext::Audio",
       "id": "0a1b6663cb304e2fb7cc4c7a3bcacae6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScriptWorldContext::Physics",
+      "id": "04f6a93aae3d4a1ea81c139ec1d201e8",
       "aliases": [],
       "retired": false
     },
@@ -52,6 +94,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ScriptPhysicsSystem",
+      "id": "f6a98643de8648bdb7fccc51f84b888d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ScriptWorldContext",
       "id": "6cae19ba54e14d3f99e3b082ed5e3389",
       "aliases": [],
@@ -61,6 +110,13 @@
       "kind": "type",
       "name": "rocks::ScriptableComponent",
       "id": "73b8cba9c01d4762819f554ee1e687a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TraceHit",
+      "id": "ef3c7b8a67554caa9b74021bb169435d",
       "aliases": [],
       "retired": false
     },

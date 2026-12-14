@@ -278,7 +278,7 @@ public abstract class TestsModule : ModuleRules
         // dictionary (section 22 a-D6) and bind the engine tag value fixture actor (section 22.5 EI5a2a); the CVar tests make a settings
         // context with the config test support (Docs/Design/ScriptRuntime/21-EI5d.ko.md section 25 d-D3).
         ["ScriptWorld"] = ["ScriptRuntime", "SparksCompiler", "SparksTestHost", "ObjectSerialization", "ReflectionTestFixtures", "TraceCapture",
-            "TraceAnalysis", "Tags", "WorldTestFixtures", "ConfigTestFixtures"],
+            "TraceAnalysis", "Tags", "WorldTestFixtures", "ConfigTestFixtures", "Physics"],
         // The script input tests compile Sparks sources (test only, SR-D1), reuse the script runtime and script world test support (Tests
         // headers), build the action name dictionary (Docs/Design/ScriptRuntime/20-EI5c.ko.md section 24.5 c2-D5) and cook InputContext
         // packages with the asset manager test rig (section 24.13 c4b-D7).
