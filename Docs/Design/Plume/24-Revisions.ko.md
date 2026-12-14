@@ -9,6 +9,7 @@
 | 4 | 2026-12-14 | PU2 세부 5.8절(`Plume` 모듈 의존, 타입 등록표·값 표현·사용자 enum·struct 등록 규칙, 매개변수 저장소 API·결합·표지·position 원값, 데이터셋 layout·버퍼 크기 정책·셋 순환·ID 표 성장, 할당 모드 표·추정, PU2 시험). 5.6절 stride를 32 byte 정렬·끝 여백 없음으로 정정(PlumeVm은 register로 복사), 할당 모드 셋(UE `ManualEstimate` 포함)·상한 `PlumeMaxCpuParticlesPerEmitter` = 1,000,000 확정, 추정 기록 밀어내기를 결정적으로(UE 무작위). PU2 구현 리뷰 반영(24.3절): 버퍼 참조 수 소유, 셋 호출 순서 계약, FixedCount는 UE대로 preAllocationCount, `overLimit`, struct position 성분 취급 |
 | 5 | 2026-12-15 | PU3a 자산 클래스 세부 4.11절(미룬 필드 표, 공용 struct·enum, 클래스 표, 컴파일 결과 형식 틀 `PLMC`, 시험). UE 기본값 정정: 확장성 `cullReaction` 기본 `KillAndClear`(UE `DeactivateImmediate`), 기록 속성 기본 `All`(13.1절). 형식 버전 불일치는 `Unsupported`. 매개변수 저장 함수에 이름 pool 인자, 사람이 읽는 문구 필드는 `Text`. PUD49(버전 데이터는 하위 객체). PU3a 구현 리뷰 반영(24.4절): UE 편집 전용 필드를 편집 데이터로, `gpuAlwaysRunUpdate` 뺌, `significance` 기본 `None`, 모듈 사용 bit 기본, 모듈 의존 `requiredVersion`·`evaluateUsageMask`, 채널·자산 버전 필드, 형식 예약 칸·크기 0 구역 검사, 매개변수 읽기의 결합 저장소 거부·bool·enum 값 검사 |
 | 6 | 2026-12-15 | PU3b `PlumeSchema` 세부 6.11절(핀 타입 표·연결 판정·노드 종류 20개와 속성·연산 표 100개·기본 노드·시험). PUD50·PUD51. PU3b 구현 리뷰 반영(24.5절): 저장 타입 이름 hook(NodeGraph 개정 32), 출력 쪽 객체 타입 변환 허용, 분기 노드 핀 순서(경우 → 선택자 → 출력), 입력 노드 `Default` 핀, 목록 맵 핀 `Hidden`, 연산 표 compactName·행렬 기본값, 사유 `CycleCheckFailed`, PUD52 |
+| 7 | 2026-12-15 | PU4 컴파일러 세부 단계 표 6.12절(PU4a–PU4f), PU4a IR·VM 백엔드 세부 6.12.1–6.12.3절, PUD53(스칼라 typed SSA IR, VM 연산 의미 표 재사용). PU4a 구현 리뷰 반영(24.6절): 조립기 선언 검사(이름 UTF-8·길이, flags, uniform 수 — 검증기가 거부할 IR을 조립기에서), 백엔드 형식 상한(상수 slot·code word) Error 로그, 상수 표 할당 실패 전파, IR 글 이름 escape·NaN bit, IR 글 꼴 전부, 찾기 hash 색인, 7.9절 VM 조립기 칸 상한 공개 상수 |
 
 ## 24.1 개정 0 리뷰
 
@@ -129,3 +130,25 @@
 | 12 | 낮음 | 연산 이름 겹침 시험이 표본만 봄, 표 헤더의 시험 참조·빈 줄 | 전체 정렬 비교 시험, 헤더·빈 줄 정리 |
 | 13 | 낮음 | UE 핀 이름 차이·이벤트 출력 삭제·찬 입력 변환·MapGet 키 겹침이 기록되지 않음 | PUD52·6.11절 |
 | 14 | 낮음 | 등록 도중 실패 되돌리기 시험 없음 | 등록은 NodeGraph 등록부 실패를 주입할 자리가 없어 시험하지 않는다. 두 번 등록·해제 뒤 재등록으로 되돌리기 경로를 본다 |
+
+## 24.6 PU4a 구현 리뷰
+
+리뷰어 하나(구현을 모르는 서브에이전트)가 `PlumeCompiler` IR·VM 백엔드 코드와 시험을 6.12절 스펙과 PlumeVm 조립기·검증기(`PlumeVmProgram.cpp` CodeVerifier·Load)·kernel에 대조했다. register 배정(산 값, `Project` 제외, 끝나는 입력 재사용, 외부 출력, 버림 word, uniform fixup 자리)은 맞다고 확인했고, 조립기가 통과시킨 IR이 검증기에 거부되거나 조용히 잘리는 경로 넷과 문서·시험 빈틈을 찾았다. 모두 반영했다(개정 7).
+
+| # | 심각도 | 지적 | 조치 |
+|---|---|---|---|
+| 1 | 높음 | 외부 함수·scope 이름(빈 이름·UTF-8 아님)과 외부 함수 flags 검사가 없어 올바른 IR이 `Load`에서 `BadExternal`·`BadStatScope`로 거부됨. 65535 byte를 넘는 이름은 로그 없이 실패 | 조립기 선언 검사(6.12.1절): 빈·UTF-8 아님·알 수 없는 flag bit는 `InvalidArgument`, `PlumeIrMaxNameBytes` 초과는 `CapacityExceeded`. 시험 `PlumeCompiler_BuilderRejectsDeclarations`(상한 자체·RequiresSerial 양성 포함) |
+| 2 | 중간 | code word 상한(2^20) 검사가 없어 백엔드가 "성공"한 바이트코드가 `Load`에서 거부됨 | 백엔드가 word 수(opcode·`done` 포함)를 세어 넘으면 `CapacityExceeded`와 Error 로그(6.12.2절 5). 시험 `PlumeCompiler_BackendCodeWordLimit`(정확히 2^20 양성과 하나 넘음) |
+| 3 | 중간 | uniform 수·번호가 uint16 cast로 조용히 잘리고 0x3FFF 이상은 로그 없이 실패 | 조립기 `PlumeIrMaxUniforms`(VM 조립기 `PlumeVmBuilderMaxUniforms`) 상한. 프로그램 상수는 `PlumeVmBuilderMaxLiterals` 검사와 Error 로그, 두 상한 합이 `PlumeVmMaxConstants` 안임은 정적 단언. 두 VM 조립기 상한을 공개 상수로(7.9절). 시험 `PlumeCompiler_BackendLiteralLimit` |
+| 4 | 중간 | 상수 표 할당 실패를 버려 같은 bit가 다른 slot을 받고 `literalCount`가 실제와 달라짐 | `LiteralWord`가 `Result`로 `OutOfMemory`를 전파한다 |
+| 5 | 중간 | 시험: 계산 연산마다 양성이 표본뿐, `mul %x %x` 끝남 경로·상수 fixup 자리 실행·half 입출력 실행·선언 음성이 없음 | `PlumeCompiler_ComputeOpsAll`(모든 계산 연산 결과 형·`Load`, select 셋), `BackendRepeatedDyingOperand`, `BackendConstantOperandSites`, `BackendHalfComponents`, 선언 음성 시험 |
+| 6 | 낮음 | 스펙과 코드 불일치: 사슬 register 2개(코드는 1), `CompilePlumeIrToVm(script, out)`, IR 글 꼴 일부(`call`·`acquireid`·`input.noadvance`·`execindex`·`enter`·`exit`)가 스펙에 없음 | 6.12.1–6.12.3절 정정 |
+| 7 | 낮음 | IR 글 이름을 escape 없이 써 다른 이름이 같은 글이 될 수 있고, NaN payload가 모두 `nan` | `"`·`\`는 `\` 앞붙임, 제어 byte는 `\xHH`, NaN은 `nan 0x…` bit. 시험 `PlumeCompiler_IrTextEscapesAndNan` |
+| 8 | 낮음 | 여러 출력 임시 register 배열이 `AcquireId` 출력 수(2)인데 외부 호출에도 넘김 | 임시 register는 멤버 배열, 외부 호출은 버림 word만 쓴다 |
+| 9 | 낮음 | 같은 뜻의 상수 둘(`AcquireIdOutputs`), 형 표 입력 칸 `[3]` | 공개 상수 `PlumeIrAcquireIdOutputCount`·`PlumeIrMaxComputeInputs`·`PlumeIrMaxExternalArity` |
+| 10 | 낮음 | 입력·출력·`Project` 합치기와 상수·`Project` 찾기가 선형 탐색(큰 스크립트에서 O(n²)) | 조립기·백엔드 모두 hash 색인 |
+| 11 | 낮음 | 거부 로그가 선언·Finish 단계 오류도 "명령 번호"로 찍음, 형식 칸 초과가 register 초과와 구별되지 않음 | "그때까지 쌓은 명령 수"로 문구를 바꾸고 칸마다 다른 로그 |
+| 12 | 낮음 | 공개 API 주석: 조립기 수명·메서드별 오류, flags 허용값, 사용 예 없는 헤더, IR 글 예시의 정의 안 된 값 | 주석 보강 |
+| 13 | 낮음 | 클래스당 파일: `PlumeCompiledVmScript` 생성자·`PlumeIrTypeName`이 다른 파일 | `PlumeCompiledVmScript.cpp`·`PlumeIrType.cpp`로 옮김 |
+| 14 | 낮음 | 성분 형 범위 검사 없이 배열 색인 | 범위 밖은 `InvalidArgument`. 시험 |
+| 15 | 낮음 | 시험이 Error 로그를 확인하지 않음, register 상한 경계 양성 없음 | 조립기 거부·register·상수·code word 로그 수 확인(시험 로그 포착), 동시에 산 값 4096개 양성 |
