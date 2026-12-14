@@ -317,7 +317,10 @@ public:
                 uint32 slots = 0;
                 const bool bufferField = IsBuffer(fieldType);
                 const bool known = Slots(fieldType, slots);
-                const uint32 bank = bufferField ? 2 : known ? 0 : 1; // 모르는 타입은 Ref로 본다
+                // 객체와 그 `T?`는 Ref bank다. 모르는 타입도 Ref로 본다.
+                const uint32 bank = bufferField                                    ? 2
+                                    : known && fieldType.shape != RunShape::Object ? 0
+                                                                                   : 1;
                 slots = known ? slots : 1;
                 if (pass == 0) {
                     groups[bank] += slots;
@@ -1155,6 +1158,8 @@ struct RunCode {
 
 // `fields`가 읽는 클래스 사슬 상한이다(VmSession 기반 깊이와 같다).
 constexpr uint32 RunMaxChain = 64;
+// `remap` 지시 한 줄의 교체 쌍 상한이다.
+constexpr usize RunMaxRemaps = 8;
 
 // reload한 revision 하나다(SparksReload K9): 컴파일 결과와 `.sparkc` 왕복 bytecode·링크.
 struct RunRevision {
@@ -1825,7 +1830,7 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
             line.StartsWith("spawns ") || line.StartsWith("load ") || line.StartsWith("apply ") ||
             line == "endframe" || line.StartsWith("endframe ") || line == "close" ||
             line.StartsWith("close ") || line.StartsWith("reload ") || line == "refs" ||
-            line.StartsWith("refs ")) {
+            line.StartsWith("refs ") || line.StartsWith("remap ")) {
             usize arrowAt = line.ByteCount();
             for (usize index = 0; index + RunArrow.ByteCount() <= line.ByteCount(); ++index) {
                 if (StringView(line.Data() + index, RunArrow.ByteCount()) == RunArrow) {
@@ -1929,6 +1934,65 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                 for (usize index = 0; index < seen.Size(); ++index) {
                     actual.Append(index == 0 ? "" : " ");
                     host.FormatHandle(actual, seen[index]);
+                }
+            } else if (verb == "remap") {
+                // `remap #a=#b [#c=#d ...]`(ScriptRuntime 28장 32.34절 EI6c2b — session 객체 교체):
+                // `ok (values N, connections N, waits N, items N)` 또는 `error <코드>`다. 없는
+                // 번호의 객체는 만든다(`#0`은 null).
+                actual.Append(directive).Append(RunArrow);
+                VmObjectRemap pairs[RunMaxRemaps];
+                usize count = 0;
+                const StringView list = RunValues::Trim(
+                    StringView(directive.Data() + first, directive.ByteCount() - first));
+                usize at = 0;
+                while (at < list.ByteCount()) {
+                    usize end = at;
+                    while (end < list.ByteCount() && list.Data()[end] != ' ') {
+                        ++end;
+                    }
+
+                    const StringView pair(list.Data() + at, end - at);
+                    at = end + 1;
+                    if (pair.IsEmpty()) {
+                        continue;
+                    }
+
+                    usize equals = 0;
+                    while (equals < pair.ByteCount() && pair.Data()[equals] != '=') {
+                        ++equals;
+                    }
+
+                    const StringView left(pair.Data(), equals);
+                    const StringView right =
+                        equals < pair.ByteCount()
+                            ? StringView(pair.Data() + equals + 1, pair.ByteCount() - equals - 1)
+                            : StringView();
+                    if (count == RunMaxRemaps || !left.StartsWith("#") || !right.StartsWith("#")) {
+                        return bad("'remap' takes up to 8 pairs '#a=#b'");
+                    }
+
+                    auto from = TryParseUInt32(StringView(left.Data() + 1, left.ByteCount() - 1));
+                    auto to = TryParseUInt32(StringView(right.Data() + 1, right.ByteCount() - 1));
+                    if (!from || !to) {
+                        return bad("'remap' takes object numbers");
+                    }
+
+                    pairs[count].from =
+                        from.Value() == 0 ? 0 : host.ObjectArgument(from.Value(), "Object");
+                    pairs[count].to =
+                        to.Value() == 0 ? 0 : host.ObjectArgument(to.Value(), "Object");
+                    ++count;
+                }
+
+                VmRemapReport report;
+                auto remapped =
+                    session.RemapObjects(Span<const VmObjectRemap>(pairs, count), report);
+                if (remapped) {
+                    actual.AppendFormat("ok (values {}, connections {}, waits {}, items {})",
+                                        report.values, report.connections, report.waits,
+                                        report.items);
+                } else {
+                    actual.AppendFormat("error {}", ErrorCodeName(remapped.Error()));
                 }
             } else if (verb == "apply" || verb == "endframe" || verb == "close") {
                 // 지연 적용·프레임 끝 정리·session 종료(SparksRuntime 2.6절 — LC6d2). 돌린 수명

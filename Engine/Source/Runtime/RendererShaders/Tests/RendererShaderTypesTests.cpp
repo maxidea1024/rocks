@@ -90,7 +90,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // PS(34.2절 RS10b·RS10c)가 더해졌다. morph gather CS(38.5c절 RS12c)가 더해졌다.
     // 단순 요소 VS·PS(39.5a절 RS13a)가 더해졌다. 볼륨 안개 CS 셋(40.5b절 VF2)이 더해졌다.
     // DefaultLit 전용 Deferred 조명 PS(43.5b절 BW2)·그림자 캐시 복사 PS(43.5c절 BW3a)가 더해졌다.
-    REQUIRE(types.Size() == 112);
+    REQUIRE(types.Size() == 113);
     // StaticMesh·SkinnedMesh(38.5a절 RS12a)·SkinnedMeshMorph(38.5c절 RS12c)다.
     REQUIRE(inputs.Size() == 3);
 
@@ -366,7 +366,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize RectLightAtlasTypeCount = 2;
         constexpr usize LightProfileAtlasTypeCount = 1;
         // VoxelConeTracing voxel화 CS 둘(36.5절 VC2b)과 voxel AO CS(36.4a절 VC3b — 모든 경로)다.
-        constexpr usize VoxelizeTypeCount = 6;
+        // 6방향 축소 CS(36.6d절 BW5d)를 더한다.
+        constexpr usize VoxelizeTypeCount = 7;
         // 엔진 메시 타입 셋 + 그림자 엔진 메시 타입 둘 × 메시 정점 입력 셋(StaticMesh·SkinnedMesh —
         // 38.5a절 RS12a, SkinnedMeshMorph — 38.5c절 RS12c).
         constexpr usize MeshVertexInputCount = 3;

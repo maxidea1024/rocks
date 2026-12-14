@@ -73,6 +73,7 @@
   - 툴팁 대상 찾기는 true다(UE SlateUser.cpp 1351행 — 비활성 위젯도 툴팁을 띄운다).
   - 영역 지도(UW7f)는 구조 판정이라 true다. 비활성 최대화 버튼도 그 자리는 버튼 영역이다.
 - 키 라우팅은 지금처럼 초점 경로에서 비활성 Element를 건너뛴다(UE `RouteAlongFocusPath`의 `IsEnabled` 검사, SlateApplication.cpp 5049행).
+- **초점은 비활성 하위 트리에 주지 않는다(UE와 다르게 정함, 47장 UP2a).** `SetFocus`는 대상과 조상이 모두 활성이어야 받는다(`IsFocusablePath`). UE `SetUserFocus`는 활성을 보지 않아(SlateApplication.cpp 2984–3032행) 비활성 부모 아래의 활성 자식에 초점을 줄 수 있고, 그 뒤 키는 비활성 부모만 건너뛰고 그 자식에 간다. UE도 포인터 경로(위 자름)와 그리기 효과(9장 UW3c `bParentEnabled`)는 조상의 비활성을 물려받는다. 키만 자기 활성을 보는 것은 UE 안의 불일치로 보고, Rocks는 비활성 하위 트리를 포인터·키·초점 모두에서 막는다. 47.6절 차이 표 `DisabledPath`가 이 차이를 고정한다.
 
 ### 20.6 속성 갱신과 보이기 묶기(UW8d)
 
@@ -224,6 +225,11 @@
   - 비활성 경로 자름(20.5절)과 툴팁의 비활성 무시를 본다.
   - 팝업 바깥 클릭과 IME 조합 중 게임 전처리기를 본다.
   - modal 창은 기능이 생길 때(지금은 없음) 더한다.
+  - UE와 다르게 정한 것(47장 UP2a 덤프에서 확인, 47.6절 차이 표):
+    - **capture는 잡은 버튼의 뗌에서 풀린다.** UE는 위젯이 `FReply::ReleaseMouseCapture`를 돌려줄 때까지 capture를 쥔다(뗌을 처리해도 풀지 않는다). 풀기를 잊은 위젯이 다음 입력을 모두 가두는 일을 막으려고 Rocks는 잡은 버튼의 뗌에서 푼다(`PointerReply::capture` 계약). 뗌 reply가 capture를 다시 요청하면 쥔 채 둔다(25.8절 스포이드). 그래서 뗌 뒤에도 쥐는 UE 동작이 필요한 요소는 뗌 reply에서 capture를 요청한다.
+    - **이미 초점을 가진 요소에 다시 `SetFocus`하면 원인·외곽선을 새 원인으로 바꾼다.** UE `SetUserFocus`는 같은 위젯이면 아무것도 바꾸지 않는다(SlateApplication.cpp 3026–3032행). Rocks 외곽선은 마지막 입력을 따르기로 정했다(9장 UW4f1 — 빈 곳·초점 요소를 누르면 외곽선을 끄고, 키보드로 연 메뉴는 복원에 외곽선을 잇는다).
+    - **이동 없이 온 누름에서도 hover를 갱신한다.** UE는 누름에서 hover를 바꾸지 않고 다음 프레임의 합성 이동에서 바꾼다(47.3절). 실제 마우스는 누르기 전에 늘 이동을 보내므로 차이는 전처리기가 이동을 삼킨 경우 같은 때만 드러난다.
+  - UE에 맞춘 것(47장 UP2a): capture 중에는 captor와 그 조상만 들어옴·나감을 받는다(UE `RoutePointerMoveEvent` 5800–5832행 — 맞은 요소와 captor의 가장 깊은 공통 조상까지가 hover 경로다).
 - **UV4 focus·navigation.**
   - tab 순서와 bubble 중 navigation 변환(20.7절)을 본다.
   - `OnNavigation` 경계와 기하 navigation(20.9절)을 본다.

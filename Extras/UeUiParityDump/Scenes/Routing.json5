@@ -29,5 +29,255 @@
         {id: 'upA', kind: 'up', pos: [25, 25]},
       ],
     },
+    {
+      // preview는 바깥부터(tunnel), 본 사건은 안쪽부터(bubble) 간다. 처리한 마디에서 bubble이 멈춘다. 키도 같다.
+      id: 'TunnelBubble',
+      window: [100, 100],
+      root: {
+        id: 'outer',
+        type: 'Probe',
+        props: {handles: ['PointerUp', 'KeyUp']},
+        children: [
+          {
+            id: 'middle',
+            type: 'Probe',
+            props: {handles: ['PointerDown']},
+            children: [{id: 'inner', type: 'Probe', props: {size: [40, 40], focusable: true}}],
+          },
+        ],
+      },
+      steps: [
+        {id: 'move', kind: 'move', pos: [20, 20]},
+        {id: 'down', kind: 'down', pos: [20, 20]},
+        {id: 'up', kind: 'up', pos: [20, 20]},
+        {id: 'focus', kind: 'focus', node: 'inner'},
+        {id: 'keyDown', kind: 'keyDown', key: 'A'},
+        {id: 'keyUp', kind: 'keyUp', key: 'A'},
+      ],
+    },
+    {
+      // preview에서 처리하면 안쪽 preview와 본 사건이 없다.
+      id: 'PreviewStops',
+      window: [100, 100],
+      root: {
+        id: 'outer',
+        type: 'Probe',
+        props: {previewHandles: ['PointerDown', 'KeyDown']},
+        children: [
+          {
+            id: 'middle',
+            type: 'Probe',
+            props: {handles: ['PointerDown', 'PointerUp']},
+            children: [{id: 'inner', type: 'Probe', props: {size: [40, 40], focusable: true, handles: ['KeyDown']}}],
+          },
+        ],
+      },
+      steps: [
+        {id: 'move', kind: 'move', pos: [20, 20]},
+        {id: 'down', kind: 'down', pos: [20, 20]},
+        {id: 'up', kind: 'up', pos: [20, 20]},
+        {id: 'focus', kind: 'focus', node: 'inner'},
+        {id: 'keyDown', kind: 'keyDown', key: 'A'},
+        {id: 'keyUp', kind: 'keyUp', key: 'A'},
+      ],
+    },
+    {
+      // 누름에서 잡은 capture: 밖으로 옮겨도 captor가 이동·뗌을 받고, 뗌에서 풀린다.
+      id: 'CaptureOutside',
+      window: [200, 100],
+      root: {
+        id: 'root',
+        type: 'Probe',
+        children: [
+          {
+            id: 'row',
+            type: 'HStack',
+            children: [
+              {id: 'a', type: 'Probe', props: {size: [50, 50], handles: ['PointerDown', 'PointerUp', 'PointerMove'], captures: ['PointerDown']}, slot: {rule: 'Auto'}},
+              {id: 'b', type: 'Probe', props: {size: [50, 50], handles: ['PointerDown', 'PointerUp', 'PointerMove']}, slot: {rule: 'Auto'}},
+            ],
+          },
+        ],
+      },
+      steps: [
+        {id: 'moveA', kind: 'move', pos: [25, 25]},
+        {id: 'downA', kind: 'down', pos: [25, 25]},
+        {id: 'moveB', kind: 'move', pos: [75, 25]},
+        {id: 'moveOut', kind: 'move', pos: [150, 80]},
+        {id: 'moveBack', kind: 'move', pos: [75, 25]},
+        {id: 'upB', kind: 'up', pos: [75, 25]},
+        {id: 'moveAfter', kind: 'move', pos: [70, 25]},
+      ],
+    },
+    {
+      // capture 중 다른 버튼을 다시 누르고 떼기: 두 번째 누름·뗌도 captor로 가고, capture는 마지막 뗌까지 남는지 본다.
+      id: 'CaptureRepress',
+      window: [200, 100],
+      root: {
+        id: 'root',
+        type: 'Probe',
+        children: [
+          {
+            id: 'row',
+            type: 'HStack',
+            children: [
+              {id: 'a', type: 'Probe', props: {size: [50, 50], handles: ['PointerDown', 'PointerUp'], captures: ['PointerDown']}, slot: {rule: 'Auto'}},
+              {id: 'b', type: 'Probe', props: {size: [50, 50], handles: ['PointerDown', 'PointerUp']}, slot: {rule: 'Auto'}},
+            ],
+          },
+        ],
+      },
+      steps: [
+        {id: 'moveA', kind: 'move', pos: [25, 25]},
+        {id: 'downLeft', kind: 'down', pos: [25, 25]},
+        {id: 'moveB', kind: 'move', pos: [75, 25]},
+        {id: 'downRight', kind: 'down', pos: [75, 25], button: 'Right'},
+        {id: 'upRight', kind: 'up', pos: [75, 25], button: 'Right'},
+        {id: 'upLeft', kind: 'up', pos: [75, 25]},
+      ],
+    },
+    {
+      // 보이기 5종의 hit test: Hidden·HitTestInvisible은 자기와 자식 모두, SelfHitTestInvisible은 자기만 맞지 않는다.
+      // Collapsed는 자리가 없어 뒤 칸이 당겨진다. 칸마다 자식이 칸 전체를 덮는다.
+      id: 'VisibilityKinds',
+      window: [240, 60],
+      root: {
+        id: 'root',
+        type: 'Probe',
+        props: {handles: ['PointerDown']},
+        children: [
+          {
+            id: 'row',
+            type: 'HStack',
+            children: [
+              {id: 'visible', type: 'Probe', props: {size: [40, 40], handles: ['PointerDown']}, slot: {rule: 'Auto'}, children: [{id: 'visibleChild', type: 'Probe'}]},
+              {id: 'hidden', type: 'Probe', visibility: 'Hidden', props: {size: [40, 40], handles: ['PointerDown']}, slot: {rule: 'Auto'}, children: [{id: 'hiddenChild', type: 'Probe'}]},
+              {id: 'noHit', type: 'Probe', visibility: 'HitTestInvisible', props: {size: [40, 40], handles: ['PointerDown']}, slot: {rule: 'Auto'}, children: [{id: 'noHitChild', type: 'Probe'}]},
+              {id: 'selfNoHit', type: 'Probe', visibility: 'SelfHitTestInvisible', props: {size: [40, 40], handles: ['PointerDown']}, slot: {rule: 'Auto'}, children: [{id: 'selfNoHitChild', type: 'Probe'}]},
+              {id: 'collapsed', type: 'Probe', visibility: 'Collapsed', props: {size: [40, 40], handles: ['PointerDown']}, slot: {rule: 'Auto'}},
+              {id: 'last', type: 'Probe', props: {size: [40, 40]}, slot: {rule: 'Auto'}},
+            ],
+          },
+        ],
+      },
+      steps: [
+        {id: 'moveVisible', kind: 'move', pos: [20, 20]},
+        {id: 'downVisible', kind: 'down', pos: [20, 20]},
+        {id: 'upVisible', kind: 'up', pos: [20, 20]},
+        {id: 'moveHidden', kind: 'move', pos: [60, 20]},
+        {id: 'downHidden', kind: 'down', pos: [60, 20]},
+        {id: 'upHidden', kind: 'up', pos: [60, 20]},
+        {id: 'moveNoHit', kind: 'move', pos: [100, 20]},
+        {id: 'downNoHit', kind: 'down', pos: [100, 20]},
+        {id: 'upNoHit', kind: 'up', pos: [100, 20]},
+        {id: 'moveSelfNoHit', kind: 'move', pos: [140, 20]},
+        {id: 'downSelfNoHit', kind: 'down', pos: [140, 20]},
+        {id: 'upSelfNoHit', kind: 'up', pos: [140, 20]},
+        {id: 'moveLast', kind: 'move', pos: [180, 20]},
+        {id: 'downLast', kind: 'down', pos: [180, 20]},
+        {id: 'upLast', kind: 'up', pos: [180, 20]},
+      ],
+    },
+    {
+      // 겹친 Overlay layer: 위(zOrder가 큰) 자식이 먼저 맞고, 형제는 bubble 경로가 아니다.
+      id: 'OverlayLayers',
+      window: [100, 100],
+      root: {
+        id: 'root',
+        type: 'Probe',
+        props: {handles: ['PointerDown']},
+        children: [
+          {
+            id: 'layers',
+            type: 'Overlay',
+            children: [
+              {id: 'top', type: 'Probe', props: {size: [20, 20], handles: ['PointerDown']}, slot: {hAlign: 'Start', vAlign: 'Start', zOrder: 2}},
+              {id: 'bottom', type: 'Probe', props: {size: [60, 60], handles: ['PointerDown']}, slot: {hAlign: 'Start', vAlign: 'Start', zOrder: 0}},
+              {id: 'middle', type: 'Probe', props: {size: [40, 40]}, slot: {hAlign: 'Start', vAlign: 'Start', zOrder: 1}},
+            ],
+          },
+        ],
+      },
+      steps: [
+        {id: 'moveTop', kind: 'move', pos: [10, 10]},
+        {id: 'downTop', kind: 'down', pos: [10, 10]},
+        {id: 'upTop', kind: 'up', pos: [10, 10]},
+        {id: 'moveMiddle', kind: 'move', pos: [30, 30]},
+        {id: 'downMiddle', kind: 'down', pos: [30, 30]},
+        {id: 'upMiddle', kind: 'up', pos: [30, 30]},
+        {id: 'moveBottom', kind: 'move', pos: [50, 50]},
+        {id: 'downBottom', kind: 'down', pos: [50, 50]},
+        {id: 'upBottom', kind: 'up', pos: [50, 50]},
+      ],
+    },
+    {
+      // 비활성 마디: 경로의 비활성 마디와 그 아래가 사건·초점을 받는지, 들어옴·나감은 어떤지 본다.
+      id: 'DisabledPath',
+      window: [200, 100],
+      root: {
+        id: 'root',
+        type: 'Probe',
+        props: {handles: ['PointerDown', 'PointerUp']},
+        children: [
+          {
+            id: 'row',
+            type: 'HStack',
+            children: [
+              {
+                id: 'off',
+                type: 'Probe',
+                enabled: false,
+                props: {handles: ['PointerDown', 'PointerUp']},
+                slot: {rule: 'Auto'},
+                children: [{id: 'offChild', type: 'Probe', props: {size: [50, 50], focusable: true}}],
+              },
+              {id: 'offLeaf', type: 'Probe', enabled: false, props: {size: [50, 50], focusable: true, handles: ['PointerDown', 'PointerUp']}, slot: {rule: 'Auto'}},
+            ],
+          },
+        ],
+      },
+      steps: [
+        {id: 'moveChild', kind: 'move', pos: [25, 25]},
+        {id: 'downChild', kind: 'down', pos: [25, 25]},
+        {id: 'upChild', kind: 'up', pos: [25, 25]},
+        {id: 'moveLeaf', kind: 'move', pos: [75, 25]},
+        {id: 'downLeaf', kind: 'down', pos: [75, 25]},
+        {id: 'upLeaf', kind: 'up', pos: [75, 25]},
+        {id: 'focusChild', kind: 'focus', node: 'offChild'},
+        {id: 'keyDown', kind: 'keyDown', key: 'A'},
+        {id: 'keyUp', kind: 'keyUp', key: 'A'},
+      ],
+    },
+    {
+      // 전처리기: 처리한 사건은 경로로 가지 않고, 처리하지 않은 사건은 그대로 간다(포인터·키).
+      id: 'PreprocessorPointerKey',
+      window: [100, 100],
+      root: {id: 'a', type: 'Probe', props: {size: [50, 50], focusable: true, handles: ['PointerDown', 'PointerUp', 'KeyDown', 'KeyUp']}},
+      steps: [
+        {id: 'register', kind: 'preprocessor', handles: ['PointerDown', 'KeyUp']},
+        {id: 'move', kind: 'move', pos: [25, 25]},
+        {id: 'down', kind: 'down', pos: [25, 25]},
+        {id: 'up', kind: 'up', pos: [25, 25]},
+        {id: 'focus', kind: 'focus', node: 'a'},
+        {id: 'keyDown', kind: 'keyDown', key: 'A'},
+        {id: 'keyUp', kind: 'keyUp', key: 'A'},
+      ],
+    },
+    {
+      // 전처리기가 이동을 처리하면 hover가 바뀌지 않는다. 그 자리의 누름은 경로로 간다.
+      id: 'PreprocessorMove',
+      window: [100, 100],
+      root: {
+        id: 'root',
+        type: 'Probe',
+        children: [{id: 'a', type: 'Probe', props: {size: [50, 50], handles: ['PointerDown', 'PointerUp']}}],
+      },
+      steps: [
+        {id: 'register', kind: 'preprocessor', handles: ['PointerMove']},
+        {id: 'move', kind: 'move', pos: [25, 25]},
+        {id: 'down', kind: 'down', pos: [25, 25]},
+        {id: 'up', kind: 'up', pos: [25, 25]},
+      ],
+    },
   ],
 }

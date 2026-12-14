@@ -305,11 +305,11 @@ C11 9절은 최세밀 단계를 무방향으로 두고, 위 단계는 6 주방�
   - 자식 값은 단계 k − 1 texel을 그대로 읽는다(필터 없음 — 두 층 합·정규화는 BW5c와 같다). k − 1 ≥ 1이고 자식이 그 단계 축소 영역 안이면 자식은 무방향 값 대신 그 단계의 방향 값(같은 면)이다(C11 재귀).
   - 낮은 단계부터 돈다(단계 1 → 마지막).
   - 다시 하는 때: 그 프레임에 radiance를 주입했거나 창이 움직였을 때, 영역 전체를 다시 축소한다(결정적).
-- **표본.** cone 추적(AO·irradiance·반사·반투명 볼륨·bounce 모으기)은 단계 k ≥ 1의 표본 점이 축소 영역 안이면 방향 값을 쓴다. 영역 안은 연속 voxel 좌표(중심이 정수)가 축마다 [0, 8P − 1]이라 삼선형 모서리 여덟이 모두 영역 안이다.
+- **표본.** 화면 voxel pass의 cone 추적(AO·irradiance·반사·반투명 볼륨)은 단계 k ≥ 1의 표본 점이 축소 영역 안이면 방향 값을 쓴다. 영역 안은 연속 voxel 좌표(중심이 정수)가 축마다 [0, 8P − 1]이라 삼선형 모서리 여덟이 모두 영역 안이다.
   - 진행 방향 d에 대해 면 셋(축마다 d 부호 쪽)의 삼선형 값을 |d 성분| ÷ Σ|d 성분|로 섞는다(C11 "three closest directions").
   - 영역 밖이나 단계 0은 지금처럼 무방향 표본이다.
   - 직접광 가시성 광선(주입)은 무방향 그대로다(주의 — 거친 단계 주입은 영역 밖에서만 쓰인다).
-- **bounce.** 전파는 무방향 그대로다. 단계 0과 영역 밖 단계에 전파되고, 영역 안 위 단계는 축소가 전파 결과를 다시 모은다.
+- **bounce.** 전파와 전파의 cone 모으기는 무방향 그대로다(주의 — 반사 단계마다 축소를 다시 하지 않는다). 단계 0과 영역 밖 단계에 전파되고, 영역 안 위 단계는 축소가 전파 결과를 다시 모은다.
   - BW의 "법선을 향한 면에만 더하는 방향별 bounce"는 들이지 않는다(36.6절 개정 — 축소가 방향을 만든다).
 - **CPU.**
   - `ReduceVoxelDirectionalReference(source, radiance, level, voxel, face)`: 같은 식을 재귀로 계산한다(단계 k − 1이 영역 안이면 그 단계 방향 값을 재귀로).
@@ -323,3 +323,17 @@ C11 9절은 최세밀 단계를 무방향으로 두고, 위 단계는 6 주방�
     - 기존 run(끔)은 byte 그대로다.
 - **나눔.** BW5d1(CPU — 설정·CVar, 축소·방향 표본 참조, cone 추적 참조의 방향 규칙, 단위 시험 — GPU 동작 그대로)과 BW5d2(GPU — 방향 atlas·축소 CS·추적 셰이더·장면 V 방향 run)로 나눈다.
 - **BW5d1 구현 기록(개정 388).** 설계대로다. `VoxelConeTracingSettings::directional`·CVar `render.voxel_gi.directional`(0), 방향 atlas 배치(`VoxelDirectionalRegionSize`·`TexelCount`·`RegionOrigin`·`Index`), `BuildVoxelDirectionalReference`·`SampleVoxelDirectionalColor`, `VoxelOpacitySource::directional`을 두었다. CPU cone 추적은 설정이 켜지고 방향 자료가 있으면 단계 ≥ 1 축소 영역에서 방향 표본을 쓴다(끄면 그대로). 단위 `VoxelConeTracing_DirectionalReduction`(앞 판 가림·빈 앞 판 통과·세 방향 가중·영역 밖)이 통과한다. GPU는 BW5d2까지 그대로다.
+
+- **BW5d2 GPU 세부(개정 389).**
+  - **텍스처 둘(홀짝).** 축소 CS가 단계 k − 1의 방향 값을 읽으며 단계 k를 쓰려면 typed UAV load(RGBA16F)가 필요한데, D3D11·GLES는 보장하지 않는다. 그래서 단계 홀짝으로 나눈다.
+    - `VoxelDirectionalOdd`는 단계 1·3·5·7(slab 번호 (k − 1) ÷ 2), `VoxelDirectionalEven`은 단계 2·4·6(slab 번호 k ÷ 2 − 1)이다. 각각 S × S × (S × 6 × slab 수, 최소 1)이고 RGBA16Float이다.
+    - 단계 k는 자기 홀짝 텍스처에 UAV로 쓰고, 단계 k − 1(≥ 1)은 다른 텍스처를 SRV로 읽는다.
+    - CPU 배치(36.6d절 칸 번호)와는 Sandbox readback이 칸을 옮겨 대조한다.
+  - **축소 CS `VoxelReduceDirectionalCompute`.** 단계마다 dispatch 하나다(S × S × (S × 6) 스레드, 4³ 그룹). 루트 상수는 (단계 수, P, pool, S), (단계 k, 아래 단계 방향 여부, 읽을 slab z, 쓸 slab z), 자식 영역 이동(단계 k − 1 축소 영역 원점과 단계 k − 1 창 최소 voxel의 차 — 창 원점 페이지 × 16 − 단계 k − 2 창 원점 페이지 × 8)이다. 자식 voxel 위치는 축 성분을 고르는 식으로 만든다(FXC는 벡터 성분에 변수 색인으로 쓰지 못한다). 자원은 opacity atlas·페이지 표·단계 표·radiance atlas(읽기), 아래 단계 방향 텍스처(읽기 — 단계 1은 1×1×1 자리), 쓰기 방향 텍스처다.
+  - **다시 하는 때.** 그 프레임에 주입 pass가 돌았거나(`injectedBricks` > 0 또는 전체 주입) 바뀐 단계가 있으면 축소한다. 아니면 export해 둔 두 텍스처를 import해 이어 쓴다.
+  - **표본 셰이더.** voxel AO CS만 방향 텍스처 둘을 읽는다. 켬 표지는 루트 상수 `grid.w`의 비트 1이고, 비트 0은 법선 출처다(상수 크기 그대로). 주입·전파 CS는 그대로다.
+  - **CPU 참조 쓰임.** Sandbox는 화면 pass 대조(irradiance·반사·AO·반투명 볼륨)에만 방향 자료를 준다. 전파 대조(`BounceVoxelRadianceReference`)는 무방향이다.
+- **BW5d2 구현 기록(개정 390).** 설계대로다.
+  - **엔진.** `VoxelReduceDirectionalCompute`(`VoxelReduceConstants`·`VoxelReduceParameters`), `VoxelDirectionalDesc`, `AddVoxelReduceDirectionalPasses`(단계 1부터 위로 dispatch 하나씩), 렌더러 `AddVoxelDirectional`(축소 또는 import·export·옛 텍스처 은퇴)을 두었다. voxel AO CS는 `VOXEL_TRACE_DIRECTIONAL`로 방향 표본 경로를 컴파일하고 `grid.w` 비트 1로 켠다. 끄면 방향 텍스처 자리에 radiance atlas를 묶고 표본을 건너뛴다(HLSL `?:`는 양쪽을 다 계산하므로 `if`로 가른다).
+  - **FXC 제약.** 벡터 성분에 변수 색인으로 쓰지 못하고(X3500), 값을 돌려주는 함수의 중간 return은 미초기화 경고(X4000)가 된다. 자식 위치는 축마다 성분을 고르는 식으로, 자식 값은 결과 하나로 모아 끝에서 돌려준다.
+  - **장면 V 방향 run.** 반사 run 설정에 `directional`을 켠 run이다. 방향 atlas readback을 CPU 축소와 칸마다 대조하고(네 형식 모두 3,145,728칸, 덮인 칸 7,590, 불일치 0, 최대 0.0022 — Vulkan 0.0015), 화면 AO·irradiance·반사를 방향 규칙 CPU 추적과 대조한다(AO·irradiance 불일치 0, 반사 D3D12·D3D11 1/65,536 — 허용 1% 안, GLES·Vulkan 0). 반사 합성 대조(모드 1 run과의 장면 색 차)는 무방향 run만 본다. 방향 run은 확산 GI도 방향 표본으로 달라져 무방향 모드 1 run과 비교할 수 없고, 합성 규칙은 방향과 무관하다.

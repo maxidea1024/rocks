@@ -2,6 +2,9 @@
 
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
+#include <Input/InputEvent.h>
+#include <Input/InputTypes.h>
+#include <UiFramework/Application/InputPreview.h>
 #include <UiFramework/Layout/AnchorCanvas.h>
 #include <UiFramework/Layout/FitBox.h>
 #include <UiFramework/Layout/Grid.h>
@@ -34,6 +37,52 @@ input::MouseButton ToMouseButton(ParityButton button) noexcept {
     }
 
     return input::MouseButton::Left;
+}
+
+// UE FKey 이름과 같은 이름의 Rocks 키다(KeyName). 없으면 Key::None이다.
+input::Key ToParityKey(StringView name) noexcept {
+    for (uint32 index = 1; index < input::KeyCount; ++index) {
+        const auto key = static_cast<input::Key>(index);
+        if (StringView(input::KeyName(key)) == name) {
+            return key;
+        }
+    }
+
+    return input::Key::None;
+}
+
+// 전처리기가 받은 입력의 기록 사건이다. 기록하지 않는 입력(휠·취소·글자 등)이면 거짓이다(47.3절).
+bool ToPreprocessorEvent(const InputPreview& input, ParityEvent& event) noexcept {
+    if (input.pointer) {
+        switch (input.pointer->type) {
+        case PointerEventType::Move:
+            event = ParityEvent::PointerMove;
+            return true;
+        case PointerEventType::Down:
+            event = ParityEvent::PointerDown;
+            return true;
+        case PointerEventType::Up:
+            event = ParityEvent::PointerUp;
+            return true;
+        case PointerEventType::Wheel:
+        case PointerEventType::Cancel:
+            return false;
+        }
+
+        return false;
+    }
+
+    if (input.key && input.key->type == input::InputEventType::KeyDown) {
+        event = ParityEvent::KeyDown;
+        return true;
+    }
+
+    if (input.key && input.key->type == input::InputEventType::KeyUp) {
+        event = ParityEvent::KeyUp;
+        return true;
+    }
+
+    return false;
 }
 
 ParityFocusCause ToParityCause(FocusCause cause) noexcept {
@@ -462,6 +511,7 @@ Result<void> UeParityScene::Build() noexcept {
 
         const SharedPtr<Element> element = made.Value();
         element->SetVisibility(ue_parity_scene_file::ToVisibility(node.visibility));
+        element->SetEnabled(node.enabled);
         if (auto pushed = elements_.TryPushBack(element); !pushed) {
             return pushed;
         }
@@ -555,23 +605,74 @@ Result<void> UeParityScene::RunStep(const StepDesc& step) noexcept {
         break;
     case StepKind::Move:
         break;
-    case StepKind::Focus:
-        return app_.SetFocus(step.user, elements_[step.node], FocusCause::Direct);
+    case StepKind::Focus: {
+        // 받을 수 없는 대상(InvalidArgument)은 거절이라는 관찰값이다. 상태 줄이 초점이 그대로인
+        // 것을 기록해 UE(SetUserFocus는 반환값을 보지 않는다)와 비교한다. 다른 오류는 실패다.
+        auto focused = app_.SetFocus(step.user, elements_[step.node], FocusCause::Direct);
+        if (!focused && focused.Error() != ErrorCode::InvalidArgument) {
+            return focused;
+        }
+
+        return Result<void>::Success();
+    }
     case StepKind::SetDpi:
         // Rocks는 루트 배율만 바꾼다(47.3절 — 창 물리 크기는 호스트 몫).
         dpi_ = step.dpi;
         return Result<void>::Success();
     case StepKind::KeyDown:
     case StepKind::KeyUp:
-        Log::Error(ue_parity_scene_file::LogUeParityScene,
-                   "Scene {Scene} step {Step}: key steps are not supported yet (UP2)", scene_.id,
-                   step.id);
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+        return RouteKey(step);
+    case StepKind::Preprocessor:
+        return AddPreprocessor(step);
     }
 
     auto routed = app_.RoutePointer(event);
     if (!routed) {
         return Result<void>::Failure(routed.Error());
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> UeParityScene::RouteKey(const StepDesc& step) noexcept {
+    const input::Key key = ue_parity_scene_file::ToParityKey(step.key);
+    if (key == input::Key::None) {
+        Log::Error(ue_parity_scene_file::LogUeParityScene,
+                   "Scene {Scene} step {Step}: UE key {Key} has no Rocks key of the same name",
+                   scene_.id, step.id, step.key);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    input::InputEvent event;
+    event.type = step.kind == StepKind::KeyDown ? input::InputEventType::KeyDown
+                                                : input::InputEventType::KeyUp;
+    event.key = key;
+    event.userId = step.user;
+    auto routed = app_.RouteKey(step.user, event);
+    if (!routed) {
+        return Result<void>::Failure(routed.Error());
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> UeParityScene::AddPreprocessor(const StepDesc& step) noexcept {
+    // 장면이 끝나면 Application과 함께 사라진다(UE 덤프는 정리 사건 전에 뗀다 — 47.3절).
+    const uint32 handles = step.handles;
+    auto added = app_.AddInputPreprocessor(Application::InputPreprocessor::CreateLambda(
+        [this, handles](const InputPreview& input) noexcept {
+            ParityEvent event = ParityEvent::PointerMove;
+            if (!ue_parity_scene_file::ToPreprocessorEvent(input, event)) {
+                return false;
+            }
+
+            const bool isHandled = (handles & EventBit(event)) != 0;
+            recorder_.Add(PreprocessorIndex, event, ParityPhase::Preview,
+                          isHandled ? ParityResult::Handled : ParityResult::Unhandled);
+            return isHandled;
+        }));
+    if (!added) {
+        return Result<void>::Failure(added.Error());
     }
 
     return Result<void>::Success();

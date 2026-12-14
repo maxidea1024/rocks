@@ -50,6 +50,26 @@ inline constexpr StringView NegativeGridCellReason =
 inline constexpr StringView VerticalWrapMirrorReason =
     "Intended: UE mirrors vertical wrap x by the height limit; Rocks mirrors by its width (47.3.2)";
 
+// UE는 위젯이 ReleaseMouseCapture를 돌려줄 때까지 capture를 쥔다. Rocks는 풀기를 잊은 요소가
+// 입력을 가두지 않게 잡은 버튼의 뗌에서 푼다(PointerReply::capture 계약, 20.12절).
+inline constexpr StringView CaptureReleaseReason =
+    "Intended: Rocks releases capture on the capturing button's release (20.12)";
+
+// UE SetUserFocus는 활성을 보지 않아 비활성 부모 아래 활성 자식에 초점을 주고 키를 보낸다. Rocks는
+// 포인터·그리기처럼 비활성을 물려받아 그 하위 트리에 초점을 주지 않는다(20.5절).
+inline constexpr StringView DisabledSubtreeFocusReason =
+    "Intended: Rocks gives no focus inside a disabled subtree (20.5)";
+
+// UE는 누름에서 hover를 바꾸지 않고 다음 프레임 합성 이동에서 바꾼다. Rocks는 누름에서도 바꾼다.
+// 전처리기가 이동을 삼킨 장면에서만 드러난다(47.3절, 20.12절).
+inline constexpr StringView HoverOnPressReason =
+    "Intended: Rocks updates hover on a press that came without a move (47.3, 20.12)";
+
+// UE SetUserFocus는 이미 초점을 가진 위젯이면 원인을 바꾸지 않는다(SlateApplication.cpp
+// 3026–3032행). Rocks는 외곽선이 마지막 입력을 따르도록 원인을 바꾼다(9장 UW4f1, 20.12절).
+inline constexpr StringView SameTargetFocusCauseReason =
+    "Intended: Rocks focus cause follows the latest input on the same target (UW4f1, 20.12)";
+
 inline constexpr ParityDifference KnownDifferenceTable[] = {
     {"PointerDownUp", "focus.downB.0", "window Pointer", "none None", WindowFocusReason},
     {"*", "focus.*", "window Pointer", "none None", WindowFocusReason},
@@ -61,6 +81,39 @@ inline constexpr ParityDifference KnownDifferenceTable[] = {
     {"GridFillShort", "layout.across", "110 0 0 40 1", "120 0 0 40 1", NegativeGridCellReason},
     {"VWrapRightToLeft", "layout.a", "20 0 30 30 1", "170 0 30 30 1", VerticalWrapMirrorReason},
     {"VWrapRightToLeft", "layout.b", "0 0 20 30 1", "150 0 20 30 1", VerticalWrapMirrorReason},
+    {"TunnelBubble", "focus.focus.0", "inner Pointer", "inner Direct", SameTargetFocusCauseReason},
+    {"TunnelBubble", "focus.keyDown.0", "inner Pointer", "inner Direct",
+     SameTargetFocusCauseReason},
+    {"TunnelBubble", "focus.keyUp.0", "inner Pointer", "inner Direct", SameTargetFocusCauseReason},
+    {"PreviewStops", "focus.focus.0", "inner Pointer", "inner Direct", SameTargetFocusCauseReason},
+    {"PreviewStops", "focus.keyDown.0", "inner Pointer", "inner Direct",
+     SameTargetFocusCauseReason},
+    {"PreviewStops", "focus.keyUp.0", "inner Pointer", "inner Direct", SameTargetFocusCauseReason},
+    {"CaptureOutside", "capture.upB.0", "a", "none", CaptureReleaseReason},
+    {"CaptureOutside", "capture.moveAfter.0", "a", "none", CaptureReleaseReason},
+    {"CaptureOutside", "records.moveAfter", "a:PointerMove/Bubble/Handled",
+     "b:PointerEnter/Direct/None, b:PointerMove/Bubble/Handled", CaptureReleaseReason},
+    {"CaptureRepress", "capture.upLeft.0", "a", "none", CaptureReleaseReason},
+    {"DisabledPath", "records.focusChild", "offChild:FocusReceived/Direct/None", "none",
+     DisabledSubtreeFocusReason},
+    {"DisabledPath", "records.keyDown",
+     "root:KeyDown/Preview/Unhandled, offChild:KeyDown/Preview/Unhandled, "
+     "offChild:KeyDown/Bubble/Unhandled, root:KeyDown/Bubble/Unhandled",
+     "none", DisabledSubtreeFocusReason},
+    {"DisabledPath", "records.keyUp",
+     "offChild:KeyUp/Bubble/Unhandled, root:KeyUp/Bubble/Unhandled", "none",
+     DisabledSubtreeFocusReason},
+    {"DisabledPath", "focus.focusChild.0", "offChild Direct", "none None",
+     DisabledSubtreeFocusReason},
+    {"DisabledPath", "focus.keyDown.0", "offChild Direct", "none None", DisabledSubtreeFocusReason},
+    {"DisabledPath", "focus.keyUp.0", "offChild Direct", "none None", DisabledSubtreeFocusReason},
+    {"PreprocessorMove", "records.down",
+     "preprocessor:PointerDown/Preview/Unhandled, root:PointerDown/Preview/Unhandled, "
+     "a:PointerDown/Preview/Unhandled, a:PointerDown/Bubble/Handled",
+     "preprocessor:PointerDown/Preview/Unhandled, a:PointerEnter/Direct/None, "
+     "root:PointerEnter/Direct/None, root:PointerDown/Preview/Unhandled, "
+     "a:PointerDown/Preview/Unhandled, a:PointerDown/Bubble/Handled",
+     HoverOnPressReason},
 };
 
 inline constexpr Span<const ParityDifference> KnownDifferences{KnownDifferenceTable};
