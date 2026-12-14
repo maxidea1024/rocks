@@ -1,6 +1,7 @@
 #include "PrefabPlacementTestScene.h"
 
 #include <ContentHashing/DeriveGuid.h>
+#include <PrefabEditor/PrefabNestedEdit.h>
 
 // 레벨 복제의 프리팹 배치 다시 매기기 시험이다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.9절
 // PF5g1): 원형은 SubobjectActor·SaveActor 두 root다. 배치 A·B와 레벨 Actor(keeper)를 둔다 — A의
@@ -19,6 +20,10 @@ namespace {
 
 constexpr uint64 CopyId = 5711;
 constexpr const char* CopyPath = "/Game/Maps/PlacedCopy";
+// 추가 중첩 G로 쓰는 SaveActor 하나인 prefab과 G의 NodeGuid다(29장 16.37.3절 B9 1).
+constexpr uint64 DuplicateLeafId = 5712;
+constexpr const char* DuplicateLeafPath = "/Game/Prefabs/DuplicateLeaf";
+constexpr Guid DuplicateLayerNode{0x444c4159ull, 1};
 
 // 복제 hook 결과를 담는 sink다(결정성 — 같은 입력이면 같은 byte).
 class CaptureDuplicate final : public AssetDuplicateSink {
@@ -298,6 +303,99 @@ TEST(PrefabPlacement_FramedSelfReferenceRoundTrip) {
         CHECK(EntityOf(*side.world, pair.save) == selfEntity);
         CHECK(TargetOf(*side.world, pair.save) == selfEntity);
     }
+}
+
+// 추가 중첩 배치의 레벨 복제(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B9 1 — 다시 매기기는
+// 집합의 NestedInstance를 층 접두 [G]로 걷는다): 레벨 인스턴스 A에 G(Leaf)를 더하고 레벨 keeper가
+// 층 SaveActor를, 층 SaveActor override가 keeper를 SoftEntityId로 가리키게 저장한 뒤 복제하면 사본
+// A의 층 SaveActor Entity는 Derive(새 A, Derive(G, leaf))이고 사본 keeper·층 값이 서로 사본 쪽을
+// 가리킨다.
+TEST(PrefabPlacementRemap_NestedInstanceLayerEntities) {
+    PlacementScene scene("prefab-placement-duplicate-nested");
+    REQUIRE(scene.ready);
+    Guid leafNode;
+    {
+        auto level = scene.author->GetActorLevel(scene.authored);
+        auto logical = ParseLogicalPath(scene.env.allocator, DuplicateLeafPath);
+        REQUIRE(level && logical);
+        REQUIRE(scene.set->Create(logical.Value(), GeneratedType<PrefabAsset>::Id(),
+                                  FixedId(DuplicateLeafId)));
+        SpawnParams params;
+        params.level = level.Value();
+        auto leaf = scene.author->SpawnActor<SaveActor>(params);
+        REQUIRE(leaf);
+        leafNode = EntityOf(*scene.author, leaf.Value());
+        const ObjectHandle roots[] = {leaf.Value()};
+        REQUIRE(SavePrefab(scene.env.allocator, *scene.set, scene.lock, *scene.author,
+                           MakePrefabBodySaveInput(roots), FixedId(DuplicateLeafId)));
+    }
+
+    const Guid layer[] = {DuplicateLayerNode};
+    Guid keeperEntity;
+    {
+        EditorSide side(scene);
+        REQUIRE(side.Start(23));
+        REQUIRE(side.Open());
+        auto placed = side.Place(FirstInstance, At(FirstX, 0.0, 0.0));
+        REQUIRE(placed);
+        PrefabLevelInstanceEditInput input;
+        input.sync = side.sync.Get();
+        input.instance = placed.Value();
+        auto added = AddLevelInstanceAddedNested(input, DuplicateLayerNode,
+                                                 FixedId(DuplicateLeafId), At(0.0, SecondY, 0.0));
+        REQUIRE(added);
+        auto layerSave = FindPrefabNode(*side.prefabs, added.Value(), layer, leafNode);
+        REQUIRE(layerSave);
+        CHECK(EntityOf(*side.world, layerSave.Value()) ==
+              DerivePrefabEntityId(FirstInstance,
+                                   DerivePrefabEntityId(DuplicateLayerNode, leafNode)));
+        SpawnParams params;
+        params.level = side.level;
+        auto keeper = side.world->SpawnActor<SaveActor>(params);
+        REQUIRE(keeper);
+        keeperEntity = side.world->GetEntityId(keeper.Value());
+        REQUIRE(SetTarget(*side.world, keeper.Value(), EntityOf(*side.world, layerSave.Value())));
+        REQUIRE(SetTarget(*side.world, layerSave.Value(), keeperEntity));
+        REQUIRE(side.Save());
+    }
+
+    auto copyPath = ParseLogicalPath(scene.env.allocator, CopyPath);
+    REQUIRE(copyPath);
+    Array<EditorWarning> warnings(scene.env.allocator);
+    REQUIRE(scene.set->Duplicate(FixedId(LevelId), copyPath.Value(), FixedId(CopyId), scene.lock,
+                                 &warnings));
+    for (const EditorWarning& warning : warnings) {
+        CHECK(warning.kind != EditorWarningKind::DuplicateWarning);
+    }
+
+    EditorSide side(scene);
+    REQUIRE(side.Start(24));
+    auto original = side.Open();
+    auto copy = OpenLevel(scene.env.allocator, *scene.set, *side.world, FixedId(CopyId));
+    REQUIRE(original && copy);
+    CHECK(copy.Value().failedPlacements == 0 && copy.Value().orphanedReferences == 0);
+    const Guid copyValue = FixedId(CopyId).value;
+    const Guid newA = DeriveGuid(World::DuplicatedPlacementDomain, copyValue, FirstInstance);
+    const PrefabInstanceId copyA = side.prefabs->FindInstanceByGuid(newA);
+    const PrefabInstanceRecord* record = side.prefabs->FindInstance(copyA);
+    REQUIRE(record != nullptr);
+    CHECK(record->archetype->LayeredNested().Size() == 1);
+    auto copyLayer = FindPrefabNode(*side.prefabs, copyA, layer, leafNode);
+    REQUIRE(copyLayer);
+    CHECK(EntityOf(*side.world, copyLayer.Value()) ==
+          DerivePrefabEntityId(newA, DerivePrefabEntityId(DuplicateLayerNode, leafNode)));
+    const Guid copyKeeperEntity =
+        DeriveGuid(World::DuplicatedEntityDomain, copyValue, keeperEntity);
+    const ObjectHandle copyKeeper = side.world->FindActorByEntityId(copyKeeperEntity);
+    REQUIRE(!copyKeeper.IsNull());
+    CHECK(TargetOf(*side.world, copyKeeper) == EntityOf(*side.world, copyLayer.Value()));
+    CHECK(TargetOf(*side.world, copyLayer.Value()) == copyKeeperEntity);
+
+    // 원본은 옛 값 그대로다.
+    const PrefabInstanceId originalA = side.prefabs->FindInstanceByGuid(FirstInstance);
+    auto originalLayer = FindPrefabNode(*side.prefabs, originalA, layer, leafNode);
+    REQUIRE(originalLayer);
+    CHECK(TargetOf(*side.world, originalLayer.Value()) == keeperEntity);
 }
 
 } // namespace rocks::prefab_placement_duplicate_tests_file

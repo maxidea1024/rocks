@@ -344,7 +344,8 @@ Result<void> StageRebase(PrefabLevelPlacements& placements, PrefabInstanceId ins
 
 // 잃은 레벨 인스턴스의 지금 기록 S를 배치 보관에 넣는다(16.22절 — 다음 저장이 배치를 지우지 않고
 // RetryFailedPrefabPlacements가 다시 펼친다). 추가 중첩 흡수가 있으면 G 없는 다음 기록이다(다시
-// 펼치기는 지금 공급 P'로 하므로 G를 담으면 늘 겹침이고, 저장 sync도 NestedInstance를 거부한다).
+// 펼치기는 지금 공급 P'로 하므로 흡수한 G를 담으면 늘 겹침이다 — 흡수하지 않은 G는 남고 저장
+// sync가 그대로 쓴다, 29장 16.37.3절 B9 1).
 // 세션 인스턴스는 세션을 다시 열면 되므로 넣지 않는다.
 void KeepLostInstance(PrefabLevelPlacements& placements, const RebaseStaged& staged) noexcept {
     const PrefabPlacement& placement = staged.NextState();

@@ -358,7 +358,7 @@ TEST(PrefabUnpackOneLevel_AddedNestedLayer) {
     CHECK(prefabs.InstanceOf(extra.Value()) == result.remaining[0]);
     CHECK(EntityOf(world, extra.Value()) == extraEntity);
     CHECK(!prefabs.InstanceOf(holder).IsValid());
-    // 층 원형이 아닌 J는 레벨 저장이 받는다(추가 중첩 인스턴스는 거부되던 것).
+    // 층 원형이 아닌 J는 레벨 저장이 받는다.
     CHECK(save.side.Save());
 }
 

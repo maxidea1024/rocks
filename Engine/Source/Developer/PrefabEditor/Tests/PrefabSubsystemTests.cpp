@@ -156,8 +156,9 @@ Result<uint32> NoSpawn(World&, ObjectHandle, Span<const uint32> elements, void*)
 struct GameScene {
     explicit GameScene(PlacementScene& owner) noexcept
         : scene(owner), level(owner.env.allocator), sidecar(owner.env.allocator),
-          prefab(owner.env.allocator), prefabSidecar(owner.env.allocator), rig(owner.env),
-          io(owner.env.allocator) {
+          prefab(owner.env.allocator), prefabSidecar(owner.env.allocator),
+          extraPrefabs(owner.env.allocator), extraPackages(owner.env.allocator),
+          extraSidecars(owner.env.allocator), rig(owner.env), io(owner.env.allocator) {
     }
 
     ~GameScene() {
@@ -181,6 +182,23 @@ struct GameScene {
             !level.TryAppend(levelOut.sink.Bytes()) ||
             !sidecar.TryAppend(levelOut.sidecar.Bytes())) {
             return false;
+        }
+
+        // 노드 view가 가리키므로 먼저 칸을 다 만든다(뒤에 다시 잡지 않는다).
+        if (!extraPackages.TryReserve(extraPrefabs.Size()) ||
+            !extraSidecars.TryReserve(extraPrefabs.Size())) {
+            return false;
+        }
+
+        for (const uint64 id : extraPrefabs) {
+            CookOutput extraOut(allocator);
+            if (!CookAsset(scene, cook.prefab, id, extraOut) ||
+                !extraPackages.TryEmplaceBack(allocator) ||
+                !extraSidecars.TryEmplaceBack(allocator) ||
+                !extraPackages[extraPackages.Size() - 1].TryAppend(extraOut.sink.Bytes()) ||
+                !extraSidecars[extraSidecars.Size() - 1].TryAppend(extraOut.sidecar.Bytes())) {
+                return false;
+            }
         }
 
         if (prefabFlattenVersion == PrefabCookFlattenVersion) {
@@ -211,6 +229,12 @@ struct GameScene {
         LoaderNode& prefabNode = rig.scene.Add(PrefabId);
         prefabNode.cookedPackage = prefab.View();
         prefabNode.cookedSidecar = prefabSidecar.View();
+        for (usize index = 0; index < extraPrefabs.Size(); ++index) {
+            LoaderNode& extraNode = rig.scene.Add(extraPrefabs[index]);
+            extraNode.cookedPackage = extraPackages[index].View();
+            extraNode.cookedSidecar = extraSidecars[index].View();
+        }
+
         if (!rig.Cook()) {
             return false;
         }
@@ -332,6 +356,10 @@ struct GameScene {
     Array<uint8> sidecar;
     Array<uint8> prefab;
     Array<uint8> prefabSidecar;
+    // PrefabId 밖에 함께 쿠킹·올리는 prefab이다(추가 중첩 배치의 기준 Holder·G — 늘 기본 판).
+    Array<uint64> extraPrefabs;
+    Array<Array<uint8>> extraPackages;
+    Array<Array<uint8>> extraSidecars;
     asset_test::ManagerRig rig;
     asset_test::GateStreamedIo io;
     WorldSubsystemType subsystems[3];
@@ -622,6 +650,118 @@ TEST(PrefabSubsystem_WarningIssuePlacementSpawns) {
     REQUIRE(weak);
     CHECK(weak.Value().IsNull());
 
+    REQUIRE(game.loader->UnloadLevel(Move(north.level)));
+    REQUIRE(game.loader->UnloadLevel(Move(south.level)));
+}
+
+// 추가 중첩 배치의 게임 로드(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B9 3·4·6): Holder 배치에
+// G = Lamp를 레벨 인스턴스 편집으로 더하고 G 층 part에 값을 둔 레벨을 쿠킹해 로드하면 층 인스턴스로
+// 펼친다 — 실패 배치 0, 층 Actor 지역 Entity가 편집기 spawn과 같은 Derive(I, Derive(G, X)), part
+// 값이 적용되고 EditorOnly 층 노드는 없다. 층 원형이 기준·G lease를 쥐고(HeldLeaseCount = 2) 레벨을
+// 내리면 인스턴스와 함께 반납된다(G 단위 Discard). G만 다른 평탄화 판으로 다시 쿠킹하면 그 배치는
+// 펼치지 않는다(PrefabCookedRevisionMismatch, asset = G). 모든 노드가 EditorOnly인 G면 배치가 실패
+// 없이 펼쳐지고 층에는 아무것도 없다.
+TEST(PrefabSubsystem_NestedInstancePlacementSpawns) {
+    {
+        PlacementScene scene("prefab-subsystem-nested");
+        REQUIRE(scene.ready);
+        REQUIRE(AuthorMarkedPrefab(scene));
+        Guid holderNode{};
+        REQUIRE(AuthorSingleActorPrefab<SaveActor>(scene, HolderId, HolderPath, holderNode));
+        const Guid lampNode = EntityOf(*scene.author, scene.authored);
+        REQUIRE(SaveNestedPlacementLevel(scene, PrefabId, lampNode, true, false));
+
+        GameScene game(scene);
+        REQUIRE(game.extraPrefabs.TryPushBack(HolderId));
+        REQUIRE(game.Start());
+        LoadRecord north;
+        LoadRecord south;
+        auto northTicket = game.Request(north, NorthInstance);
+        auto southTicket = game.Request(south, SouthInstance);
+        REQUIRE(northTicket && southTicket);
+        REQUIRE(game.Run(north, south));
+        REQUIRE(north.error == ErrorCode::None);
+        REQUIRE(south.error == ErrorCode::None);
+        CHECK(north.level.FailedPlacements() == 0 && south.level.FailedPlacements() == 0);
+        PrefabWorld& owner = *game.prefabs->Prefabs();
+        const PrefabInstanceId id =
+            owner.FindInstanceByGuid(PrefabInstanceKey(NorthInstance, FirstInstance));
+        const PrefabInstanceRecord* record = owner.FindInstance(id);
+        REQUIRE(record != nullptr);
+        CHECK(record->archetype->HeldLeaseCount() == 2);
+        CHECK(record->archetype->Configuration() == ClassDefaultsConfiguration::Cooked);
+        const Guid layer[] = {NestedLayerNode};
+        auto layerActor = FindPrefabNode(owner, id, layer, lampNode);
+        REQUIRE(layerActor);
+        CHECK(EntityOf(*game.world, layerActor.Value()) ==
+              DerivePrefabEntityId(FirstInstance, DerivePrefabEntityId(NestedLayerNode, lampNode)));
+        CHECK(PartSetting(*game.world, layerActor.Value()) == ChangedSetting);
+        CHECK(FindComponent<EditorValueScene>(*game.world, layerActor.Value()).IsNull());
+        auto holderActor = FindPrefabNode(owner, id, holderNode);
+        CHECK(holderActor);
+
+        REQUIRE(game.loader->UnloadLevel(Move(north.level)));
+        REQUIRE(game.loader->UnloadLevel(Move(south.level)));
+        REQUIRE(game.FrameUntil([&]() noexcept { return !game.rig.UnitOf(PrefabId).found; }));
+        CHECK(!game.rig.UnitOf(HolderId).found);
+    }
+
+    {
+        // G만 다른 평탄화 판으로 다시 쿠킹한다(PrefabId = G).
+        PlacementScene scene("prefab-subsystem-nested-mismatch");
+        REQUIRE(scene.ready);
+        REQUIRE(AuthorMarkedPrefab(scene));
+        Guid holderNode{};
+        REQUIRE(AuthorSingleActorPrefab<SaveActor>(scene, HolderId, HolderPath, holderNode));
+        REQUIRE(SaveNestedPlacementLevel(scene, PrefabId, EntityOf(*scene.author, scene.authored),
+                                         false, false));
+        layered_test::LogCount mismatch("against another revision of its added nested prefab");
+        REQUIRE(mismatch.started);
+        GameScene game(scene);
+        REQUIRE(game.extraPrefabs.TryPushBack(HolderId));
+        REQUIRE(game.Start(true, PrefabCookFlattenVersion + 1));
+        LoadRecord north;
+        LoadRecord south;
+        auto northTicket = game.Request(north, NorthInstance);
+        auto southTicket = game.Request(south, SouthInstance);
+        REQUIRE(northTicket && southTicket);
+        REQUIRE(game.Run(north, south));
+        REQUIRE(north.error == ErrorCode::None);
+        CHECK(north.level.FailedPlacements() == 1 && south.level.FailedPlacements() == 1);
+        CHECK(mismatch.Count() == 2);
+        REQUIRE(game.loader->UnloadLevel(Move(north.level)));
+        REQUIRE(game.loader->UnloadLevel(Move(south.level)));
+    }
+
+    // 모든 노드가 EditorOnly인 G(노드 0개 층).
+    PlacementScene scene("prefab-subsystem-nested-editor-only");
+    REQUIRE(scene.ready);
+    Guid holderNode{};
+    Guid markerNode{};
+    REQUIRE(AuthorSingleActorPrefab<SaveActor>(scene, HolderId, HolderPath, holderNode));
+    REQUIRE(AuthorSingleActorPrefab<EditorMarkerActor>(scene, EditorOnlyPrefabId,
+                                                       EditorOnlyPrefabPath, markerNode));
+    REQUIRE(SaveNestedPlacementLevel(scene, EditorOnlyPrefabId, markerNode, false, true));
+    GameScene game(scene);
+    REQUIRE(game.extraPrefabs.TryPushBack(HolderId));
+    REQUIRE(game.extraPrefabs.TryPushBack(EditorOnlyPrefabId));
+    REQUIRE(game.Start());
+    LoadRecord north;
+    LoadRecord south;
+    auto northTicket = game.Request(north, NorthInstance);
+    auto southTicket = game.Request(south, SouthInstance);
+    REQUIRE(northTicket && southTicket);
+    REQUIRE(game.Run(north, south));
+    REQUIRE(north.error == ErrorCode::None);
+    CHECK(north.level.FailedPlacements() == 0 && south.level.FailedPlacements() == 0);
+    PrefabWorld& owner = *game.prefabs->Prefabs();
+    const PrefabInstanceId id =
+        owner.FindInstanceByGuid(PrefabInstanceKey(NorthInstance, FirstInstance));
+    const PrefabInstanceRecord* record = owner.FindInstance(id);
+    REQUIRE(record != nullptr);
+    CHECK(record->actors.Size() == 1);
+    // 노드 0개 층도 G lease를 쥔다(층 표에 들고 Stage만 건너뛴다).
+    CHECK(record->archetype->HeldLeaseCount() == 2);
     REQUIRE(game.loader->UnloadLevel(Move(north.level)));
     REQUIRE(game.loader->UnloadLevel(Move(south.level)));
 }

@@ -488,7 +488,7 @@ PF7a2a 리뷰(필수 없음, 권장 넷·사소 여섯)와 PF7a2b 리뷰(필수 
 
 ### 16.23 PF7a2 재리뷰 반영(개정 17)
 
-- **보관 기록도 저장에서 추가 중첩을 거부한다**(R2): 잃은 레벨 인스턴스의 기록(`KeepPlacement`)은 편집 World 기록이라 NestedInstance 추가 노드를 품을 수 있다. 저장 sync가 추적 기록과 보관 원소 모두에 같은 검사(`RejectAddedNested`)를 한다. 레벨에서 읽은 보관 원소가 품었으면 P6-D8을 어긴 레벨이라 역시 거부한다(조용히 다시 쓰지 않는다). Tryout은 받는다.
+- ~~**보관 기록도 저장에서 추가 중첩을 거부한다**(R2)~~ PF8b2b(29장 16.37.3절 B9 1): `RejectAddedNested`를 지웠다 — 추적 기록·보관 원소 모두 저장이 그대로 쓴다(`PrefabPlacement_KeptNestedSavedAsIs`). 옛 결정: 잃은 레벨 인스턴스의 기록(`KeepPlacement`)은 편집 World 기록이라 NestedInstance 추가 노드를 품을 수 있다. 저장 sync가 추적 기록과 보관 원소 모두에 같은 검사(`RejectAddedNested`)를 한다. 레벨에서 읽은 보관 원소가 품었으면 P6-D8을 어긴 레벨이라 역시 거부한다(조용히 다시 쓰지 않는다). Tryout은 받는다.
 - **대상 중복은 id 전체로 본다**(R3): 세션 원소는 낡은 id일 수 있어 slot만 보면 같은 slot의 살아 있는 id가 빠진다. 열쇠는 generation과 slot이고, 낡은 id는 대상으로 남아 결과가 `StaleHandle`이다.
 - **준비 단계의 상주 lease 검사를 되살린다**(S1): 키 비교 뒤 공급이 lease를 주면 `Unsupported`와 Error 로그다.
 - **`KeepPlacement` 주석**(S3): 빈 instanceGuid도 받고 다시 시도가 `InvalidArgument`로 보관에 남긴다.
