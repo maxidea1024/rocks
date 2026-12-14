@@ -104,7 +104,7 @@
 |---|---|---|
 | MDS1 | **공급 길은 기존 `ShaderProvider`의 `Project` 종류다.** 공급자의 기존 `Project` reloader에 머티리얼 묶음을 넣는다. 묶음이 바뀌면 다시 만들고 revision을 올린다. 렌더 쪽은 엔진 집합과 같은 규칙으로 프레임 경계에서 바꾼다(RenderBase 9.8절, ShaderSystem 16.3절 SSD76) | `ShaderProvisionRequest::library`·`LibraryRevision(format, library)`가 이미 종류를 받는다. 렌더러는 머티리얼 셰이더를 `Project` 집합 하나에서 찾는다(`FindMaterialEntry`). 버린 대안: (a) 원천 준비 때 셰이더 라이브러리 쿠킹 단계를 동기로 돌리기 — 머티리얼 하나가 job 수십 개라 Game 스레드가 초 단위로 멈춘다(EPS10은 패키지 쿠킹만 동기). (b) 머티리얼마다 작은 셰이더 집합 — 렌더러 조회·파이프라인 캐시가 `Project` 집합 하나를 전제한다 |
 | MDS2 | **묶음 입력은 쿠킹과 같은 묶음 원천이다.** 원천 준비가 끝날 때마다 MaterialCook의 원천 구독자가 **이번 준비의 패키지만** `MaterialShaderBundleSource::Collect`로 읽는다. 결과를 에셋별 묶음 표에 합친다. 묶음 집합이 바뀌었을 때만 불변 snapshot(참조 계수)을 새로 만들어 프로세스 표 `DevelopmentMaterialBundles`(ShaderCompiler)에 올리고 세대를 올린다 | 쿠킹 Record·너겟·다시 만들기(12.8절 MS3d4)를 그대로 쓰므로 게임 쿠킹과 같은 원문·job이다(EPS1과 같은 원칙). 준비마다 누적 전체를 다시 읽으면 Game 스레드가 너겟 읽기·기본 머티리얼 열거를 되풀이한다. snapshot은 공급자가 컴파일하는 동안 산다. 셰이더 시스템은 머티리얼을 모르므로 표는 ShaderCompiler에 두고 머티리얼 쪽이 채운다(SSD87과 같은 방향) |
-| MDS3 | **Collect는 재진입 가능하게 바꾼다.** 전역 Bind 상태를 없애고, 호출마다 binding(형식 사실·실행 안 묶음 표·rebuilder·다시 만든 수와 job 수 출력)을 받는 Collect로 바꾼다. commandlet 쿠킹 단계와 원천 구독자가 각자 자기 binding을 넘긴다. 쿠킹 단계의 원천 표 사용 수는 원자적으로 바꾼다(ShaderCompiler — MSR21). 원천 구독자의 binding은 원천 프로필의 형식 사실과 원천 실행 안 표·rebuilder다. 원천 `CookSettings`의 렌더 경로는 공급자와 같은 전체 경로(`AllShaderRenderPaths`)다 — 기본 머티리얼 완결 검사가 공급자가 만드는 pass와 같은 집합을 본다 | 지금 구조로는 잠금으로 묶을 수 없다: commandlet은 처리기 표 수명 동안 Bind를 쥐어 호출마다 Bind하면 늘 Busy다. 쿠킹 단계의 사용 수는 ShaderCompiler 안이라 MaterialCook 잠금이 닿지 않는다. 출력 수는 Collect 뒤에 읽혀 잠금 밖이다(리뷰 2차). 경로가 다르면 완결 검사와 라이브러리가 어긋난다 |
+| MDS3 | **Collect는 binding을 받는 함수로 나눈다.** MaterialCook에 `CollectMaterialShaderBundles(binding, request, shaderTypes, sink)`를 둔다. binding은 형식 사실·실행 안 묶음 표·rebuilder·출력(job 수 배열·다시 만든 수)이고 호출자가 소유한다. 등록된 원천(`MaterialShaderBundles::Collect`)은 Bind로 건 binding으로 이 함수를 부른다(쿠킹 단계 길은 그대로). 원천 구독자는 전역 원천을 거치지 않고 자기 binding으로 이 함수를 직접 부른다 — 전역 상태를 나누지 않으므로 commandlet 쿠킹이 Bind를 쥐고 있어도 막히지 않고 경합도 없다. 원천 구독자의 binding은 원천 프로필의 형식 사실과 원천 실행 안 표·rebuilder다. 원천 `CookSettings`의 렌더 경로는 공급자와 같은 전체 경로(`AllShaderRenderPaths`)다 — 기본 머티리얼 완결 검사가 공급자가 만드는 pass와 같은 집합을 본다 | 지금 Bind는 commandlet이 처리기 표 수명 동안 쥐어 호출마다 Bind하면 늘 Busy이고, 출력 수(`rebuilt_`·`jobs_`)가 전역이다(리뷰 2차). 셰이더 시스템의 Collect 서명·원천 표는 바꾸지 않는다(1차 판의 binding 인자·사용 수 원자화는 거뒀다 — 구독자가 원천 표를 쓰지 않는다). 경로가 다르면 완결 검사와 라이브러리가 어긋난다 |
 | MDS4 | **형식은 요청받은 것만 컴파일한다.** Collect는 원천 프로필의 `shaderFormats` 전부를 낸다. 공급자는 렌더 lane이 요청한 형식(장치 형식 하나)의 묶음만 넣는다. 원천 프로필에 장치 형식이 없으면 공급자가 Error 한 줄을 남기고 그 형식의 묶음은 모두 Unknown이다(기본 머티리얼도 Unknown이라 MDS6에서 Fatal로 끝난다 — 조용히 멈추지 않는다) | 엔진 라이브러리와 같다 |
 | MDS5 | **비동기 다시 만들기.** 첫 `Project` 요청(렌더 lane Open — `RequestLibrary`가 그 호출 안에서 만든다)은 늘 묶음 없이 만든다(빈 라이브러리 — 렌더 lane이 머티리얼 컴파일을 기다리지 않는다). snapshot은 공급자의 다시 만들기 스레드가 맡는다: 첫 `Project` 요청 때 띄우고, 세대가 오르거나 이미 snapshot이 있으면 형식마다 `Rebuild(format, snapshot)`(MSR21)을 부른다(너겟 캐시 — 바뀐 job만 컴파일). 실패한 묶음(job 실패·Collision·Inconsistent)은 빼고 한 번 더 묶는다. 실패는 그 묶음만 Failed다(머티리얼 하나가 깨져도 나머지가 멈추지 않는다). 다시 만들기는 대기 작업 "Shaders"(PendingWork)와 진행 "Compiling material shaders"로 센다. Shutdown은 대기 작업 → 다시 만들기 스레드 → 감시 → 관리자 순으로 멈춘다 | 지금 reloader는 형식 전체 실패·원문 변경 전용이라 묶음 갱신을 못 한다(리뷰 확인). 셸에서 준비한 뒤 Tryout을 열면 snapshot이 이미 차 있어 첫 요청에서 만들면 렌더 lane이 멈춘다 |
 | MDS6 | **엔진 기본 머티리얼은 장면 연결이 기다린다.** `EngineRenderResources`가 이 lane이 채택한 `Project` 집합의 묶음 id 집합을 원자적으로 게시한다(교체마다). 원천 모드에서 `RenderSceneConnection::IsReady()`는 지금 조건(게임 쪽 머티리얼 렌더 상태)에 더해 기본 머티리얼의 묶음 id가 그 집합에 있을 때 참이다. 그 전에는 `engineDefaultMaterial`을 보내지 않는다. 기다리는 동안 시작 화면 Shaders 단계 진행이다. 기본 묶음이 공급자에서 Failed이거나, 기본 머티리얼 렌더 상태가 Ready인데 묶음이 Unknown이면 Fatal이다(쿠킹의 `MaterialDefaultIncomplete`와 같은 무게 — 무한 대기 금지) | UE `InitDefaultMaterials`처럼 기본 머티리얼은 동기다. 대체할 곳이 없어 Pending으로 그리면 `Renderer.cpp` Fatal이다. 게임 스레드는 교체(lane의 `ApplyShaderUpdates`)를 직접 볼 수 없으므로 lane이 게시한다(리뷰 2차) |
@@ -116,17 +116,50 @@
 | MDS12 | **머티리얼 에디터(MS5)와의 관계.** 에디터 미리보기(11.2·11.4절 `CompileCoordinator`)는 편집 중 그래프의 번역 결과를 따로 컴파일한다. 이 공급은 저장된 디스크 상태(원천)만 본다. MS5가 오면 미리보기 결과도 같은 표에 올릴지 그때 정한다 | 원천은 디스크 상태를 읽는다(EPS2). 저장하지 않은 편집이 Tryout에 보이지 않는 것은 EPS2 한계와 같다 |
 
 **나눔과 담당.**
-- **MaterialCook(머티리얼 세션):** 원천 구독자(`EditorSourceMaterialBundles` — 준비 통지 → 이번 패키지 Collect → 에셋별 표 → 로더 항목 기준 유지 → snapshot), 재진입 가능한 Collect(호출마다 binding — MDS3, commandlet 쓰는 곳도 고친다). 모듈 수명 객체가 원천 서비스가 있을 때만 구독한다.
-- **ShaderCompiler·DevelopmentShaderProvider(셰이더 시스템 MSR21):** `DevelopmentMaterialBundles` 표, reloader 묶음 다시 만들기 `Rebuild(format, bundles)`·실패 묶음 빼고 다시 묶기, 공급자 다시 만들기 스레드·묶음 상태, 묶음 원천 Collect 서명의 binding 인자와 원천 표 사용 수 원자화. 머티리얼 세션이 구현한다(렌더 세션 확인 뒤 — 셰이더 시스템 문서 개정은 렌더 세션).
+- **MaterialCook(머티리얼 세션):** 원천 구독자(`EditorSourceMaterialBundles` — 준비 통지 → 이번 패키지 Collect → 에셋별 표 → 로더 항목 기준 유지 → snapshot), binding을 받는 `CollectMaterialShaderBundles`(MDS3). 모듈 수명 객체가 원천 서비스가 있을 때만 구독한다.
+- **ShaderCompiler·DevelopmentShaderProvider(셰이더 시스템 MSR21):** `DevelopmentMaterialBundles` 표, reloader 묶음 다시 만들기 `Rebuild(format, bundles)`·실패 묶음 빼고 다시 묶기, 공급자 다시 만들기 스레드·묶음 상태. 머티리얼 세션이 구현한다(렌더 세션 확인 뒤 — 셰이더 시스템 문서 개정은 렌더 세션).
 - **RenderBase(MRB10)·Renderer·WorldIntegration(MRD19, 렌더 세션):** 공급자 경로의 `Project` 집합 열기·교체와 채택 묶음 id 게시, `MaterialBundleState` 계약, `RendererGpu`의 `Project` 교체, Pending 규칙(MDS7), `RenderSceneConnection::IsReady()`의 기본 묶음 조건과 Fatal(MDS6).
 - **AssetSystem(MAS14, 엔진 런타임 세션):** 원천 준비 통지와 로더 항목 변화(교체·로더 파괴), 원천 설정(렌더 경로 전체, 장치 형식).
+
+**MDS-1 세부(개정 129).**
+- **ShaderCompiler `DevelopmentMaterialBundles.h`.**
+  - `DevelopmentMaterialBundle`: 묶음 하나의 소유 사본이다(형식 id·셰이더 집합 id·생성 원문·traits byte·정점 입력 id·asset). `View()`가 `MaterialShaderBundle`(빌린 값)을 만든다.
+  - `DevelopmentMaterialBundleSnapshot`: 묶음 배열이다. 올린 뒤에는 바꾸지 않는다(`SharedPtr<const …>` — 공급자가 컴파일하는 동안 산다).
+  - `DevelopmentMaterialBundleTable`: `Publish(snapshot)`이 세대를 1 올리고 기다리는 쪽을 깨운다(null snapshot은 InvalidArgument). `Current()`는 (snapshot, 세대)다(처음은 null·0). `WaitForChange(afterGeneration, timeoutMilliseconds)`는 세대가 afterGeneration보다 커지면 true다(시간 초과는 상한일 뿐 — 판정에 쓰지 않는다). 스레드: 모두 어느 스레드에서나, 짧은 잠금이다.
+  - `DevelopmentMaterialBundles()`: 프로세스 표 하나다(ShaderCompiler 모듈 소유 — 머티리얼 쪽이 올리고 공급자가 읽는다).
+- **`ShaderLibraryReloader::Rebuild(formatId, bundles, report, control)`.**
+  - `Project` reloader이고 이미 만든 형식만 받는다(아니면 InvalidArgument·NotFound). bundles 가운데 그 형식 id의 것만 쓴다.
+  - 컴파일이 job 실패(DependencyFailed)이고 실패 job이 모두 머티리얼 job(묶음 id가 엔진 묶음 id가 아님)이면, 또는 묶음 정규화 문제(BundleFailed)면, 그 묶음 id를 빼고 다시 묶는다. 머티리얼 실패가 없어질 때까지 되풀이한다(빠진 묶음 수만큼이 상한 — 너겟 적중이라 컴파일은 처음 한 번뿐이다). 엔진 job 실패는 형식 전체 실패다(이전 라이브러리 유지).
+  - 받아들인 묶음(빠진 것 제외)을 형식에 저장한다. 원문 변경 `Reload`는 저장한 묶음으로 다시 만든다(같은 빼기 규칙).
+  - 결과 `ShaderBundleRebuildReport`: outcome(Unchanged·Rebuilt·Failed — Failed는 엔진 job 실패뿐이다), 빠진 묶음(묶음 id·asset·이유 — job 실패·Collision·Inconsistent·UnknownVertexInput), 실패 진단(SSD72 꼴). 받아들인 묶음 id 목록은 `ReadyBundles(formatId, out)`로 읽는다.
+- **공급자.**
+  - 첫 `Project` 요청은 지금처럼 묶음 없이 `Build`한다. 성공하면 다시 만들기 스레드("MaterialShaderRebuild")를 띄운다(한 번).
+  - 다시 만들기 스레드: 표 세대가 마지막으로 처리한 세대보다 크면, 만든 `Project` 형식마다 그 snapshot으로 `Rebuild`한다. 대기 작업 "Shaders" 일 구간과 진행 "Compiling material shaders"(사용자 취소 가능 — 취소면 이전 라이브러리, Info)로 센다. 빠진 묶음은 asset마다 Error 한 줄과 진단(SSD72)을 남긴다. 끝나면 통지(`ShaderReloadNotice`)를 낸다. 정지 event와 표 기다림을 번갈아 본다(`WatchIdleMilliseconds`).
+  - `MaterialBundleState(formatId, bundleId)` → `DevelopmentMaterialBundleState`(Unknown·Pending·Ready·Failed): 그 형식의 받아들인 묶음에 있으면 Ready, 마지막 다시 만들기에서 빠졌으면(같은 세대) Failed, 표의 지금 snapshot에 있으면 Pending, 아니면 Unknown. 짧은 잠금이다. 렌더가 `ShaderProvider` 가상 함수로 올릴 때(MRB10) 이 함수와 enum을 그 계약으로 옮긴다.
+  - Shutdown: 대기 작업 → 다시 만들기 스레드 → 감시 → 관리자 순.
+- **MaterialCook.** `MaterialShaderBundleBinding`(표·rebuilder·형식 사실·job 수 배열 포인터·다시 만든 수 출력)과 `CollectMaterialShaderBundles`. `MaterialShaderBundles`는 Bind로 binding 하나를 들고 Collect가 그것으로 부른다.
+- **시험.**
+  - ShaderCompiler: 표 — 처음 null·0, Publish 세대 오름, null 거부, 다른 스레드 Publish를 `WaitForChange`가 받음(명시 gate — 스레드가 Publish한 뒤 신호).
+  - MaterialCook(실제 컴파일, 워커 없으면 SKIP): `Rebuild` — 빈 Project 형식에 묶음 하나 → Rebuilt·`ReadyBundles` 하나·`FindMaterialEntry` 항목, 같은 묶음 다시 → Unchanged, 원문이 깨진 묶음 더함 → 그것만 빠짐·좋은 묶음 그대로, Engine reloader → InvalidArgument, 만들지 않은 형식 → NotFound. `CollectMaterialShaderBundles` — 전역 원천이 Bind된 동안 다른 binding으로 같은 묶음.
+  - 공급자(실제 컴파일): `Project` 첫 요청 빈 라이브러리 → 표에 묶음 올림 → 통지 대기 → revision 2·Ready, 깨진 묶음 → Failed·통지 실패 수, 올리기 전 Unknown·올린 뒤 처리 전 Pending은 스레드 경합 없이 보려고 다시 만들기 스레드를 띄우기 전에 본다.
+
+**MDS-1 구현 기록(개정 130).** b330d626f(시험 도우미 이동 42fe4c2da).
+- ShaderCompiler `DevelopmentMaterialBundles.h`(표·snapshot), `ShaderLibraryReloader::Rebuild`·`ReadyBundles`·`ContainsReadyBundle`(형식에 받아들인 묶음 사본을 두고 원문 변경 `Reload`도 그것으로, 뺀 묶음은 `ShaderReloadReport::dropped`), `DevelopmentShaderProvider` 다시 만들기 스레드·`MaterialBundleState`·`ProcessedMaterialGeneration`, 옵션 `materialBundles`(시험용 표), MaterialCook `MaterialShaderBundleBinding`·`CollectMaterialShaderBundles`.
+- 공급자 공개 헤더가 묶음 표 타입을 쓰므로 DevelopmentShaderProvider가 ShaderCompiler를 공개 의존으로 둔다. EngineTests는 DevelopmentShaderProvider를 링크하고 MaterialCook 시험 묶음이 그 헤더를 본다.
+- 시험: `DevelopmentMaterialBundles_TablePublishesAndWakes`, `MaterialCook_DevelopmentRebuildLeavesOutBrokenBundles`(깨진 원문 묶음은 JobFailed로 그것만 빠지고 좋은 묶음은 byte 그대로), `MaterialCook_DevelopmentProviderCompilesPublishedBundles`(Unknown → Pending → 첫 Project 요청은 빈 라이브러리 → 다시 만들기 통지 → Ready·Failed·revision 2 → 깨진 묶음을 뺀 snapshot → Unknown). MaterialCook 49·ShaderLibrary 12 시험 통과.
+
+**MDS-2 세부(개정 130 — AssetSystem 22장 개정 5 EPS11 반영).**
+- 구독자는 `EditorAssetSourceListener`를 구현한다. 셸이 원천을 만든 직후, 첫 client 전에 붙고(뒤면 원천이 `InvalidArgument`), 원천을 파괴하기 전에 뗀다(남으면 원천이 Fatal).
+- **`OnPrepared(request)`**(Game 스레드, Engine 프레임 밖): `packages`는 늘 폐포 전체이고 재사용만인 준비에도 온다. 구독자는 (AssetId, cookKey)로 이미 읽은 묶음 표를 두고, 처음 보는 (AssetId, cookKey)의 머티리얼만 골라 `CollectMaterialShaderBundles`에 넘긴다 — 레벨 요청마다 폐포를 다시 읽지 않는다(이미 아는 머티리얼은 조회 한 번). 열린 `editorPackages`는 Collect 뒤 `CloseOpened`로 닫는다. 이 표는 후보다(넘기기에서 빠질 수 있다).
+- **`OnEntriesChanged(client, removed, added)`**(client Pump 안 — Engine 프레임 안일 수 있다): client마다 보유 항목 (AssetId, cookKey) 집합을 고치고, 어느 client도 갖지 않은 후보 묶음은 표에서 지운다(MDS8 — 로더 파괴는 그 client 항목 전부가 removed다). 보유 묶음이 바뀌었으면 snapshot을 바로 올린다. snapshot을 싸게 만들기 위해 snapshot은 묶음 사본이 아니라 공유 묶음 객체(`SharedPtr<const DevelopmentMaterialBundle>`)의 목록으로 바꾼다 — 다시 올리기는 포인터 복사다(프레임 안에서 무거운 복사를 하지 않는다).
+- 보유 항목인데 묶음 표에 없는 머티리얼(후보로 Collect하지 못한 것 — Record 없음 등)은 Collect가 이미 Error·Report를 남겼다. snapshot에 없으므로 공급자 상태는 Unknown이고 렌더러는 지금 규칙대로 그린다.
 
 **단계.**
 
 | 단계 | 내용 | 선행 |
 |---|---|---|
-| MDS-1 | `DevelopmentMaterialBundles` 표, reloader `Rebuild(format, bundles)`·실패 묶음 빼기, 공급자 다시 만들기 스레드·묶음 상태, 재진입 Collect binding·사용 수 원자화(MSR21·MDS3). 시험: 첫 요청은 snapshot이 있어도 빈 라이브러리이고 다시 만들기 스레드가 채움, 묶음 추가 → revision 오름·`FindMaterialEntry` 항목·Ready, 같은 snapshot 다시 올리기 → revision 그대로, 원문이 깨진 묶음 하나 → 그것만 Failed·나머지 Ready, Shutdown 중 다시 만들기 취소 | 렌더 세션 확인 |
-| MDS-2 | 원천 구독자. 시험: 디스크 임시 프로젝트를 원천으로 준비 → snapshot 묶음 = 같은 패키지를 쿠킹했을 때 Collect 결과, 저장 뒤 준비 → 옛·새 묶음 함께, 옛 항목이 모든 로더에서 빠짐 → 옛 묶음 빠짐, 같은 묶음 집합이면 세대 그대로, 로더 파괴 → 그 로더만 쥔 묶음 빠짐, commandlet 쿠킹과 원천 Collect가 서로 다른 binding으로 결과가 섞이지 않음 | MAS14(AssetSystem AS5 단계) |
+| MDS-1 | `DevelopmentMaterialBundles` 표, reloader `Rebuild(format, bundles)`·실패 묶음 빼기, 공급자 다시 만들기 스레드·묶음 상태(MSR21), `CollectMaterialShaderBundles`(MDS3). 시험: 첫 요청은 snapshot이 있어도 빈 라이브러리이고 다시 만들기 스레드가 채움, 묶음 추가 → revision 오름·`FindMaterialEntry` 항목·Ready, 같은 snapshot 다시 올리기 → revision 그대로, 원문이 깨진 묶음 하나 → 그것만 Failed·나머지 Ready, Shutdown 중 다시 만들기 취소 | 렌더 세션 확인 |
+| MDS-2 | 원천 구독자. 시험: 디스크 임시 프로젝트를 원천으로 준비 → snapshot 묶음 = 같은 패키지를 쿠킹했을 때 Collect 결과, 저장 뒤 준비 → 옛·새 묶음 함께, 옛 항목이 모든 로더에서 빠짐 → 옛 묶음 빠짐, 같은 묶음 집합이면 세대 그대로, 로더 파괴 → 그 로더만 쥔 묶음 빠짐, 전역 원천이 Bind된 동안에도 구독자 Collect가 자기 binding으로 돎 | MAS14(AssetSystem AS5 단계) |
 | MDS-3 | 렌더 연결(MRB10·MRD19 — 장면 연결의 기본 묶음 대기 포함) | 렌더 순서 |
 | MDS-4 | 끝 시험: Sandbox 원천 모드 시작(기본 머티리얼 대기 뒤 그림) → 쇼케이스 머티리얼 하나가 처음 기본 머티리얼 → 공급 뒤 자기 셰이더, 그래프를 바꿔 저장 → 내려간 뒤 다시 요청(또는 재시작) → 바뀐 화면(캡처 직접 확인) | MDS-1–3 |
 
