@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetRuntime/AssetLoader.h>
+#include <AssetRuntime/AssetPackagePreparer.h>
 #include <AssetRuntime/BulkData.h>
 #include <AssetRuntime/StreamedBulk.h>
 #include <Base/NumericLimits.h>
@@ -279,6 +280,10 @@ struct AssetManagerConfig {
     StreamedBulkIo* streamedIo = nullptr;
     // 진행 IO 수 상한이다(0은 InvalidArgument).
     uint32 streamedMaxInFlight = StreamedBulkMaxInFlight;
+    // 패키지 준비자다(AS 22.4절 2 — 에디터 원천 모드, 빌림·이 객체보다 오래 산다). null이면
+    // 매니페스트 모드(지금과 같다). 있으면 상주·진행 중이 아닌 대상을 요청 앞에서 준비하고
+    // FindByPath·AssetType·PrimaryAsset 판정을 이것에 먼저 묻는다.
+    AssetPackagePreparer* preparer = nullptr;
 };
 
 struct AssetManagerPumpBudget {
@@ -335,6 +340,11 @@ struct AssetManagerSnapshot {
     uint32 deferredCommands = 0;
     // Discarding 단위로 생긴 새 하드 간선 수다(11.7절 3 한계 — 0이 아니면 Destroyed를 가리킨다).
     uint64 lateEdgesIntoDiscarding = 0;
+    // 준비 중(Preparing) 티켓 수와 LoadBlocking이 준비를 기다린 횟수·시간(로더 시계 ns)이다(AS
+    // 22.4절 2 — 로더 동기 대기 기록은 그 뒤의 로더 대기만이다).
+    uint32 preparingTickets = 0;
+    uint64 prepareWaits = 0;
+    uint64 prepareWaitNanoseconds = 0;
 };
 
 // Discard 통지 관찰자 수 상한이다(11.7절 15 — 넘으면 AddDiscardObserver가 CapacityExceeded).
@@ -371,6 +381,14 @@ public:
     // Describe·PublishedHolds)만 한다. 요청·해제·우선순위·Pump·WaitFor·Shutdown·넘겨받기 API를
     // 직접 부르는 것은 계약 위반이다 — 티켓·상주 단위 계수를 우회한다(11.7절 1).
     AssetLoader& Loader() noexcept;
+
+    // 경로 힌트(대소문자 무시)의 AssetId와 에셋 타입이다(로드 없이 — AS 22.4절 2). 준비자가 있으면
+    // 준비자 답(색인 — 지운 에셋·옮긴 경로를 바로 반영), 없으면 로더 표 답이다. 예:
+    //   auto id = manager.FindByPath("/Game/Rock");
+    // 오류: 초기화 전 InvalidArgument, WrongThread, Shutdown 뒤 ShuttingDown, 없으면 NotFound.
+    // EditorOnly 클래스 에셋도 AssetType은 색인 타입을 준다(로드 요청만 InvalidArgument).
+    Result<AssetId> FindByPath(StringView path) const noexcept;
+    Result<TypeId> AssetType(AssetId asset) const noexcept;
 
     // 수명 범위를 만든다. 오류: WrongThread, Shutdown 뒤 ShuttingDown, 할당 실패.
     Result<AssetScope> CreateScope() noexcept;

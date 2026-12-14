@@ -19,6 +19,7 @@ AssetManager::Impl::Impl(AssetManager& owner, const AssetManagerConfig& config) 
       emptiedEdgeNodes(allocator), published(allocator), changes(allocator), workStack(allocator),
       mergeSet(allocator), cycleOwners(allocator), cycleTargets(allocator),
       scratchAssets(allocator), scratchSlots(allocator), deliver(allocator) {
+    preparer = config.preparer;
 }
 
 AssetManager::Impl::~Impl() {
@@ -161,6 +162,43 @@ ObjectRegistry& AssetManager::Registry() noexcept {
 
 AssetLoader& AssetManager::Loader() noexcept {
     return *impl_->loader;
+}
+
+Result<AssetId> AssetManager::FindByPath(StringView path) const noexcept {
+    if (impl_ == nullptr) {
+        return Result<AssetId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Impl& impl = *impl_;
+    if (!impl.OnOwnerThread()) {
+        return Result<AssetId>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (impl.shutDown) {
+        return Result<AssetId>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    // 원천 모드에서는 색인이 권위다(지운 에셋·옮긴 경로가 로더 표의 낡은 항목보다 먼저다).
+    return impl.preparer != nullptr ? impl.preparer->FindByPath(path)
+                                    : impl.loader->FindByPath(path);
+}
+
+Result<TypeId> AssetManager::AssetType(AssetId asset) const noexcept {
+    if (impl_ == nullptr) {
+        return Result<TypeId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Impl& impl = *impl_;
+    if (!impl.OnOwnerThread()) {
+        return Result<TypeId>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (impl.shutDown) {
+        return Result<TypeId>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    return impl.preparer != nullptr ? impl.preparer->AssetType(asset)
+                                    : impl.loader->AssetType(asset);
 }
 
 Result<AssetScope> AssetManager::CreateScope() noexcept {
@@ -330,6 +368,10 @@ Result<AssetLease> AssetManager::LoadBlocking(const AssetRequest& request, const
     }
 
     const uint32 index = started.Value();
+    if (impl.tickets[index].preparing) {
+        impl.WaitForPrepared(index);
+    }
+
     if (!impl.tickets[index].done) {
         auto waited = impl.loader->WaitFor(impl.tickets[index].loaderHandle, site);
         if (!waited) {
@@ -383,13 +425,20 @@ Result<DeferredCommand> AssetManager::RunWhenReady(AssetId asset, NotReadyPolicy
     }
 
     impl.RequireEntryTableInSync();
+    // 준비자가 있으면 로더 표에 아직 없는 id도 받는다(색인에 없으면 NotFound — AS 22.4절 2).
     const uint32 entryIndex = impl.loader->FindEntryIndex(asset);
     if (entryIndex == AssetLoaderNoEntry) {
-        return Result<DeferredCommand>::Failure(ErrorCode::NotFound);
+        if (impl.preparer == nullptr) {
+            return Result<DeferredCommand>::Failure(ErrorCode::NotFound);
+        }
+
+        if (auto type = impl.preparer->AssetType(asset); !type) {
+            return Result<DeferredCommand>::Failure(type.Error());
+        }
     }
 
     if (policy == NotReadyPolicy::Fail) {
-        if (impl.entryPackage[entryIndex] == ManagerNoIndex) {
+        if (entryIndex == AssetLoaderNoEntry || impl.entryPackage[entryIndex] == ManagerNoIndex) {
             return Result<DeferredCommand>::Failure(ErrorCode::NotReady);
         }
     }
@@ -498,13 +547,18 @@ Result<AssetManagerPumpResult> AssetManager::Pump(const AssetManagerPumpBudget& 
     }
 
     AssetManagerPumpResult result;
-    // (1) 해제 큐 → (2) 로더 → (3) 넘겨받기 → (4) 간선 → (5) 티켓 → (6) 판정 → (7)
-    // Closing·Discarding → (8) callback·보류 명령(11.7절 4).
+    // (1) 해제 큐 → (1a) 준비자 넘기기 → (1b) 준비 티켓 → (2) 로더 → (3) 넘겨받기 → (4) 간선 →
+    // (5) 티켓 → (6) 판정 → (7) Closing·Discarding → (8) callback·보류 명령(11.7절 4, AS 22.4절
+    // 2). 준비자 Pump 오류는 나머지 단계를 막지 않고 끝에 돌려준다.
     impl.RequireEntryTableInSync();
     impl.DrainReleases();
+    const Result<void> prepared = impl.PumpPreparer(AssetPrepareWork::Deliver);
+    impl.AdvancePreparingTickets();
     auto pumped = impl.loader->Pump(budget.loader);
     if (!pumped) {
-        return Result<AssetManagerPumpResult>::Failure(pumped.Error());
+        // 처음 오류를 준다(준비자 오류가 먼저 났다).
+        return Result<AssetManagerPumpResult>::Failure(prepared ? pumped.Error()
+                                                                : prepared.Error());
     }
 
     result.loader = pumped.Value();
@@ -530,6 +584,10 @@ Result<AssetManagerPumpResult> AssetManager::Pump(const AssetManagerPumpBudget& 
     result.callbacks = impl.DeliverCallbacks();
     result.callbacks += impl.DeliverPrimary();
     result.deferredCommands = impl.RunDeferred();
+    if (!prepared) {
+        return Result<AssetManagerPumpResult>::Failure(prepared.Error());
+    }
+
     return Result<AssetManagerPumpResult>::Success(result);
 }
 
@@ -589,6 +647,15 @@ Result<void> AssetManager::Describe(AssetManagerSnapshot& out) const noexcept {
 
     out.deferredCommands = impl.activeDeferred;
     out.lateEdgesIntoDiscarding = impl.lateEdgesIntoDiscarding;
+    out.preparingTickets = 0;
+    for (const ManagerTicket& ticket : impl.tickets) {
+        if (ticket.used && ticket.preparing) {
+            ++out.preparingTickets;
+        }
+    }
+
+    out.prepareWaits = impl.prepareWaits;
+    out.prepareWaitNanoseconds = impl.prepareWaitNanoseconds;
     return Result<void>::Success();
 }
 
@@ -620,40 +687,7 @@ Result<void> AssetManager::AddEntries(Span<const CookedManifestEntry> add,
         return refuse(ErrorCode::ShuttingDown);
     }
 
-    // 끝의 크기 맞추기가 Loader() 직접 변경을 감추지 않게 먼저 본다.
-    impl.RequireEntryTableInSync();
-    // AS 22.4절 1 순서: (1) 자기 표 용량 → (2) 로더 준비 → (3) 둘 다 되면 로더 확정·표 늘리기.
-    // (2)가 실패하면 (1)의 용량만 남는다.
-    AssetLoader& loader = *impl.loader;
-    const usize before = impl.entryPackage.Size();
-    if (add.Size() > NumericLimits<usize>::Max() - before) {
-        return refuse(ErrorCode::Overflow);
-    }
-
-    if (auto reserved = impl.entryPackage.TryReserve(before + add.Size()); !reserved) {
-        return refuse(reserved.Error());
-    }
-
-    auto prepared = loader.PrepareAddEntries(add, remove, failure);
-    if (!prepared) {
-        return Result<void>::Failure(prepared.Error());
-    }
-
-    // 덮거나 빼는 칸은 바꿀 수 있는 칸(공개·진행 중 아님)이라 AssetManager 기록이 비어 있다 —
-    // Discard가 RetirePublished 전에 entryPackage를 비운다.
-    for (AssetId asset : remove) {
-        const uint32 slot = loader.FindEntryIndex(asset);
-        if (impl.entryPackage[slot] != ManagerNoIndex) {
-            platform::Fatal("AssetManager::AddEntries removes an entry that is still resident");
-        }
-    }
-
-    loader.CommitAddEntries();
-    while (impl.entryPackage.Size() < prepared.Value()) {
-        (void)impl.entryPackage.TryPushBack(ManagerNoIndex);
-    }
-
-    return Result<void>::Success();
+    return impl.ChangeEntries(add, remove, failure);
 }
 
 Result<void> AssetManager::Shutdown() noexcept {

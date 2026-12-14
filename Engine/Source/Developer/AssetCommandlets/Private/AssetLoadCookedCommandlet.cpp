@@ -216,7 +216,7 @@ Result<int32> LoadCookedTarget(const AssetCommandContext& command, AssetTypeSess
     // 대상: `/`로 시작하면 경로 힌트(caseless), 아니면 AssetId(문법은 인자 단계에서 봤다).
     AssetId id{};
     if (parsed.target.StartsWith("/", StringComparison::CaseSensitive)) {
-        auto found = manager.Loader().FindByPath(parsed.target);
+        auto found = manager.FindByPath(parsed.target);
         if (!found) {
             return found.Error() == ErrorCode::OutOfMemory
                        ? Result<int32>::Failure(found.Error())
