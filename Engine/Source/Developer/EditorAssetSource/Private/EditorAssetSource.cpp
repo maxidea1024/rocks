@@ -143,10 +143,14 @@ Result<void> FilterEditorCookRecord(EditorAssetSource::Impl& impl) noexcept {
         drop[at] = same.Value() ? 0 : 1;
     }
 
-    const usize removed = detail::DropCookRecordEntries(impl.record, drop.View(), impl.verified);
-    if (removed != 0) {
+    auto removed = detail::DropCookRecordEntries(impl.record, drop.View(), impl.verified);
+    if (!removed) {
+        return Result<void>::Failure(removed.Error());
+    }
+
+    if (removed.Value() != 0) {
         Log::Info(detail::LogEditorAssetSource, "Editor cook record dropped {Count} stale entries",
-                  removed);
+                  removed.Value());
     }
 
     return Result<void>::Success();
@@ -155,21 +159,7 @@ Result<void> FilterEditorCookRecord(EditorAssetSource::Impl& impl) noexcept {
 // 원천 루트를 정리한다(게시기 Begin — `.staging` 고아 — 뒤 기록이 가리키지 않는 패키지 파일을
 // 지운다). 못 지운 파일은 Warning 로그다. 오류: 디렉터리 만들기·열거 IO 오류, 할당 실패.
 Result<void> CleanEditorCookRoot(EditorAssetSource::Impl& impl) noexcept {
-    const CookedManifest& header = impl.header;
-    CookPublishConfig config;
-    config.files = impl.config.files;
-    config.savedDirectory = impl.config.layout->SavedDirectory();
-    config.rootKind = CookRootKind::EditorSource;
-    config.profileId = header.profileId.View();
-    config.profileSettings = header.profileSettings;
-    config.cookSettings = header.cookSettings;
-    config.engineContentSettings = header.engineContentSettings;
-    config.shaderSettings = header.shaderSettings;
-    config.cookerVersion = header.cookerVersion;
-    config.cookedBy = header.cookedBy;
-    config.backends =
-        Span<const CookedManifestBackend>(header.backends.Data(), header.backends.Size());
-    CookPublisher publisher(impl.allocator, config);
+    CookPublisher publisher(impl.allocator, detail::EditorPublishConfigOf(impl));
     Result<void> cleaned = publisher.Begin(impl.cookLock);
     if (cleaned) {
         cleaned = publisher.RemoveUnreferenced(impl.record);
@@ -297,6 +287,24 @@ RequireInitialized(const UniquePtr<EditorAssetSource::Impl>& impl) noexcept {
 
 } // namespace
 
+CookPublishConfig detail::EditorPublishConfigOf(const EditorAssetSource::Impl& impl) noexcept {
+    const CookedManifest& header = impl.header;
+    CookPublishConfig config;
+    config.files = impl.config.files;
+    config.savedDirectory = impl.config.layout->SavedDirectory();
+    config.rootKind = CookRootKind::EditorSource;
+    config.profileId = header.profileId.View();
+    config.profileSettings = header.profileSettings;
+    config.cookSettings = header.cookSettings;
+    config.engineContentSettings = header.engineContentSettings;
+    config.shaderSettings = header.shaderSettings;
+    config.cookerVersion = header.cookerVersion;
+    config.cookedBy = header.cookedBy;
+    config.backends =
+        Span<const CookedManifestBackend>(header.backends.Data(), header.backends.Size());
+    return config;
+}
+
 EditorAssetSource::EditorAssetSource() noexcept = default;
 
 EditorAssetSource::~EditorAssetSource() {
@@ -393,6 +401,18 @@ void EditorAssetSource::DestroyClient(EditorAssetSourceClient& client) noexcept 
     }
 
     platform::Fatal("EditorAssetSourceClient does not belong to this EditorAssetSource");
+}
+
+Result<void> EditorAssetSource::Tick() noexcept {
+    if (impl_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!detail::OnEditorSourceThread(*impl_)) {
+        return Result<void>::Failure(ErrorCode::WrongThread);
+    }
+
+    return detail::TickEditorSource(*impl_);
 }
 
 Result<void> EditorAssetSource::Describe(EditorAssetSourceStats& out) const noexcept {
