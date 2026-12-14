@@ -136,6 +136,8 @@ private:
     Result<void> CreateServices(World& world) noexcept;
     // `World.Audio` 객체를 만들어 문맥 `audio`에 넣는다(26장 30.1절 f-D1).
     Result<void> PlaceAudio(World& world) noexcept;
+    // `World.Physics` 객체를 만들어 world를 채우고 문맥 `physics`에 넣는다(27장 31.1절 i-D1).
+    Result<void> PlacePhysics(World& world) noexcept;
     // object(클래스 type)를 문맥 `services`·`serviceTypes`에 넣는다(19.7절 f2c-D5).
     Result<void> HoldService(World& world, ObjectHandle object, TypeId type) noexcept;
     // 만든 순으로 Start를 부른다(f2b-D5).
@@ -170,6 +172,8 @@ private:
     RootRef<ScriptWorldContext> context_;
     // `Input` 문맥 객체의 생성 루트다(묶은 동안).
     RootRef<ScriptInputSystem> inputContext_;
+    // `World.Physics` 객체의 생성 루트다(묶은 동안 — 놓을 때 world를 비운다).
+    RootRef<ScriptPhysicsSystem> physics_;
     // 쌓인 물리 통지와 전달 중인 batch, batch 대상 handle 작업 칸이다(f3-D5 — 칸은 재사용한다).
     Array<ExternalPhysicsNotice> physicsQueue_;
     Array<ExternalPhysicsNotice> physicsBatch_;

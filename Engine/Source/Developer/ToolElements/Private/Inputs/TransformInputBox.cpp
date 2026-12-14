@@ -103,7 +103,7 @@ void TransformInputBox::ApplyStyles(const UiHostServices& host) noexcept {
         return;
     }
 
-    auto& column = static_cast<StackPanel&>(*column_);
+    auto& column = StaticElementCast<StackPanel>(*column_);
     const float rowGap = host.Metric(TransformInputBoxRowGapMetric);
     const Vec4 namePadding = host.Metric(TransformInputBoxNamePaddingMetric);
     Result<void> applied = Result<void>::Success();

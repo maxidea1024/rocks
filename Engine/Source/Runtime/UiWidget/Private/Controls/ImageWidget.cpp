@@ -189,7 +189,7 @@ bool ImageWidget::IsDynamicMaterialStale(const Element* element) const noexcept 
         return true;
     }
 
-    return static_cast<const Image&>(*element).GetMaterialBrush().Get() != materialBrush_.Get();
+    return StaticElementCast<Image>(*element).GetMaterialBrush().Get() != materialBrush_.Get();
 }
 
 void ImageWidget::DropStaleDynamicMaterial(const Element* element) noexcept {

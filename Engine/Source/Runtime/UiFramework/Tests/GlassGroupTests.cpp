@@ -21,7 +21,7 @@ constexpr Vec4 SecondMemberRect{80, 20, 40, 30};
 constexpr Vec4 MemberRadius{8, 8, 8, 8};
 constexpr float GroupTestMergeDistance = 20;
 
-CanvasSlot SlotAt(Vec4 rect) noexcept {
+CanvasSlot GlassSlotAt(Vec4 rect) noexcept {
     return {.anchorMin = {0, 0}, .anchorMax = {0, 0}, .offset = rect, .alignment = {0, 0}};
 }
 
@@ -60,9 +60,9 @@ struct GroupBench {
         first = madeFirst.Value();
         second = madeSecond.Value();
         if (!first->SetCornerRadius(MemberRadius) || !second->SetCornerRadius(MemberRadius) ||
-            !canvas->TryAddSlot(first, SlotAt(FirstMemberRect)) ||
-            !canvas->TryAddSlot(second, SlotAt(SecondMemberRect)) || !group->TryAddChild(canvas) ||
-            !group->SetStyle(GroupStyle())) {
+            !canvas->TryAddSlot(first, GlassSlotAt(FirstMemberRect)) ||
+            !canvas->TryAddSlot(second, GlassSlotAt(SecondMemberRect)) ||
+            !group->TryAddChild(canvas) || !group->SetStyle(GroupStyle())) {
             return false;
         }
 
@@ -143,7 +143,7 @@ TEST(UiFramework_GlassGroupNestedGroupOwnsItsMembers) {
     REQUIRE(inner && third);
     REQUIRE(inner.Value()->TryAddChild(third.Value()));
     REQUIRE(inner.Value()->SetStyle(GroupStyle()));
-    REQUIRE(bench.canvas->TryAddSlot(inner.Value(), SlotAt({140, 20, 40, 30})));
+    REQUIRE(bench.canvas->TryAddSlot(inner.Value(), GlassSlotAt({140, 20, 40, 30})));
     REQUIRE(bench.Paint());
     REQUIRE(bench.batch.Glass().Size() == 2);
     CHECK(bench.batch.Glass()[0].shapeCount == 2);
@@ -236,7 +236,7 @@ TEST(UiFramework_GlassGroupThreeMembersGrowTwice) {
     REQUIRE(bench.Setup());
     auto third = SharedPtr<GlassSurface>::TryMake(bench.allocator, bench.allocator);
     REQUIRE(third);
-    REQUIRE(bench.canvas->TryAddSlot(third.Value(), SlotAt({130, 20, 40, 30})));
+    REQUIRE(bench.canvas->TryAddSlot(third.Value(), GlassSlotAt({130, 20, 40, 30})));
     REQUIRE(bench.Paint());
     REQUIRE(bench.batch.Glass().Size() == 1);
     REQUIRE(bench.batch.Glass()[0].shapeCount == 3);

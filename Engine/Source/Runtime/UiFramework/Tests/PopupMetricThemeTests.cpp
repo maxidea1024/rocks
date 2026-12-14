@@ -33,7 +33,7 @@ namespace {
 constexpr float ThemeTestFontSize = 8;
 
 // 표준 등록부를 붙인 시험대다. core는 활성 CoreStyle 집합이다.
-struct ThemeBench {
+struct PopupThemeBench {
     BasicsBench bench;
     SharedPtr<StyleRegistry> registry;
     StyleSet* core = nullptr;
@@ -55,7 +55,7 @@ struct ThemeBench {
 } // namespace
 
 TEST(UiFramework_SectionHeaderPaddingFollowsTheme) {
-    ThemeBench theme;
+    PopupThemeBench theme;
     REQUIRE(theme.Attach());
     Allocator& allocator = theme.bench.allocator;
     auto header = SharedPtr<SectionHeader>::TryMake(allocator, allocator);
@@ -73,7 +73,7 @@ TEST(UiFramework_SectionHeaderPaddingFollowsTheme) {
 }
 
 TEST(UiFramework_TextEntryPopupPaddingFollowsTheme) {
-    ThemeBench theme;
+    PopupThemeBench theme;
     REQUIRE(theme.Attach());
     Allocator& allocator = theme.bench.allocator;
     auto popup =
@@ -95,7 +95,7 @@ TEST(UiFramework_TextEntryPopupPaddingFollowsTheme) {
 }
 
 TEST(UiFramework_DragDecoratorFollowsTheme) {
-    ThemeBench theme;
+    PopupThemeBench theme;
     REQUIRE(theme.Attach());
     Allocator& allocator = theme.bench.allocator;
     auto decorator = SharedPtr<DragDecorator>::TryMake(allocator, allocator, theme.bench.shaper);
@@ -119,7 +119,7 @@ TEST(UiFramework_DragDecoratorFollowsTheme) {
 }
 
 TEST(UiFramework_ToolTipTextSizeFollowsTheme) {
-    ThemeBench theme;
+    PopupThemeBench theme;
     REQUIRE(theme.Attach());
     Allocator& allocator = theme.bench.allocator;
     auto box = SharedPtr<EditableTextBox>::TryMake(allocator, allocator, theme.bench.shaper,
@@ -140,7 +140,7 @@ TEST(UiFramework_ToolTipTextSizeFollowsTheme) {
 }
 
 TEST(UiFramework_ToolTipStyleFollowsThemeUnlessExplicit) {
-    ThemeBench theme;
+    PopupThemeBench theme;
     REQUIRE(theme.Attach());
     Allocator& allocator = theme.bench.allocator;
     auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
@@ -173,7 +173,7 @@ TEST(UiFramework_ToolTipStyleFollowsThemeUnlessExplicit) {
 }
 
 TEST(UiFramework_ToolTipPartsGapsFollowTheme) {
-    ThemeBench theme;
+    PopupThemeBench theme;
     REQUIRE(theme.Attach());
     Allocator& allocator = theme.bench.allocator;
     auto title = SharedPtr<TextLabel>::TryMake(allocator, allocator);
@@ -201,7 +201,7 @@ TEST(UiFramework_ToolTipPartsGapsFollowTheme) {
 }
 
 TEST(UiFramework_ScrollBarPaddingFollowsThemeUnlessExplicit) {
-    ThemeBench theme;
+    PopupThemeBench theme;
     REQUIRE(theme.Attach());
     Allocator& allocator = theme.bench.allocator;
     auto view = SharedPtr<ScrollView>::TryMake(allocator, allocator);
@@ -231,7 +231,7 @@ TEST(UiFramework_ScrollBarPaddingFollowsThemeUnlessExplicit) {
 }
 
 TEST(UiFramework_ExpanderIndentFollowsThemeUnlessExplicit) {
-    ThemeBench theme;
+    PopupThemeBench theme;
     REQUIRE(theme.Attach());
     Allocator& allocator = theme.bench.allocator;
     auto arrow = SharedPtr<ExpanderArrow>::TryMake(allocator, allocator);
@@ -252,7 +252,7 @@ TEST(UiFramework_ExpanderIndentFollowsThemeUnlessExplicit) {
 }
 
 TEST(UiFramework_SegmentedControlFollowsThemeUnlessExplicit) {
-    ThemeBench theme;
+    PopupThemeBench theme;
     REQUIRE(theme.Attach());
     Allocator& allocator = theme.bench.allocator;
     const SegmentOption options[] = {
@@ -291,7 +291,7 @@ TEST(UiFramework_SegmentedControlFollowsThemeUnlessExplicit) {
     CHECK(themed.Value()->Segment(1)->GetCheckBoxStyle() == wide.control);
     CHECK(themed.Value()->Segment(2)->GetCheckBoxStyle() == wide.last);
     CHECK(themed.Value()->GetDesiredSize() == Vec2(themedSize.x + 6 + 4 + 9, themedSize.y + 2));
-    const auto* frame = static_cast<const Frame*>(themed.Value()->ChildAt(0));
+    const auto* frame = StaticElementCast<Frame>(themed.Value()->ChildAt(0));
     REQUIRE(frame && frame->GetStyleBrush());
     CHECK(frame->GetStyleBrush()->cornerRadii == Vec4(7, 7, 7, 7));
     // 정한 스타일은 그대로이고 간격 키만 따른다.

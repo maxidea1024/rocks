@@ -78,7 +78,7 @@ Result<void> ShellMenus::Register() noexcept {
         {"File", ShellFileMenuName, MenuFileText, MenuInsertPosition::First},
         {"Edit", ShellEditMenuName, MenuEditText, MenuInsertPosition::Default},
         {"Window", ShellWindowMenuName, MenuWindowText, MenuInsertPosition::Default},
-        {"Help", ShellHelpMenuName, MenuHelpText, MenuInsertPosition::Last},
+        {ShellHelpBarEntry, ShellHelpMenuName, MenuHelpText, MenuInsertPosition::Last},
     };
     for (const auto& item : bar) {
         if (!registered) {

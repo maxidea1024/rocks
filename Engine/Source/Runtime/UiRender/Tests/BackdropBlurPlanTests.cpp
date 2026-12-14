@@ -11,7 +11,7 @@ namespace {
 
 constexpr float Tolerance = 1.0e-4f;
 
-bool Near(float actual, float expected) noexcept {
+bool BlurPlanNear(float actual, float expected) noexcept {
     return math::Abs(actual - expected) <= Tolerance;
 }
 
@@ -57,14 +57,14 @@ TEST(UiRender_KawaseConfigurationMatchesUe) {
         const KawaseBlurConfiguration config = MakeKawaseBlurConfiguration(row.sigma);
         CHECK(config.downsampleLevels == row.levels);
         CHECK(config.lowestLevelSteps == row.steps);
-        CHECK(Near(config.downsampleOffset, row.downsampleOffset));
-        CHECK(Near(config.resampleOffset, row.resampleOffset));
-        CHECK(Near(config.upsample.nearWeight, row.nearWeight));
-        CHECK(Near(config.upsample.farWeight, row.farWeight));
-        CHECK(Near(config.upsample.nearOffset, row.nearOffset));
-        CHECK(Near(config.upsample.farOffset, row.farOffset));
-        CHECK(Near(config.upsample.sideOffsets.x, row.sideX));
-        CHECK(Near(config.upsample.sideOffsets.y, row.sideY));
+        CHECK(BlurPlanNear(config.downsampleOffset, row.downsampleOffset));
+        CHECK(BlurPlanNear(config.resampleOffset, row.resampleOffset));
+        CHECK(BlurPlanNear(config.upsample.nearWeight, row.nearWeight));
+        CHECK(BlurPlanNear(config.upsample.farWeight, row.farWeight));
+        CHECK(BlurPlanNear(config.upsample.nearOffset, row.nearOffset));
+        CHECK(BlurPlanNear(config.upsample.farOffset, row.farOffset));
+        CHECK(BlurPlanNear(config.upsample.sideOffsets.x, row.sideX));
+        CHECK(BlurPlanNear(config.upsample.sideOffsets.y, row.sideY));
     }
 
     // NaN·음수는 흐림 없음, 아주 큰 σ는 단계 상한이다.
@@ -90,7 +90,7 @@ TEST(UiRender_BackdropBlurStrengthFollowsUeKernelRule) {
         auto made = MakeBackdropBlurStrength(row.strength, row.kernel);
         REQUIRE(made);
         CHECK(made.Value().downsample == row.downsample);
-        CHECK(Near(made.Value().sigma, row.sigma));
+        CHECK(BlurPlanNear(made.Value().sigma, row.sigma));
     }
 
     CHECK(MakeBackdropBlurStrength(-1.0f, -1).Error() == ErrorCode::InvalidArgument);
@@ -120,8 +120,8 @@ TEST(UiRender_BackdropBlurPlanStagesRestoreInputSize) {
         CHECK(value.passes[index].kind == expected[index].kind);
         CHECK(value.passes[index].width == expected[index].width);
         CHECK(value.passes[index].height == expected[index].height);
-        CHECK(Near(value.passes[index].inputScale, expected[index].scale));
-        CHECK(Near(value.passes[index].sampleOffset, expected[index].offset));
+        CHECK(BlurPlanNear(value.passes[index].inputScale, expected[index].scale));
+        CHECK(BlurPlanNear(value.passes[index].sampleOffset, expected[index].offset));
     }
 
     CHECK(value.resultWidth == 161);
@@ -133,8 +133,8 @@ TEST(UiRender_BackdropBlurPlanStagesRestoreInputSize) {
     REQUIRE(small.Value().passCount == 2);
     CHECK(small.Value().passes[0].width == 9);
     CHECK(small.Value().passes[0].height == 7);
-    CHECK(Near(small.Value().passes[0].sampleOffset, 0.460147f));
-    CHECK(Near(small.Value().passes[1].sampleOffset, 0.460147f));
+    CHECK(BlurPlanNear(small.Value().passes[0].sampleOffset, 0.460147f));
+    CHECK(BlurPlanNear(small.Value().passes[1].sampleOffset, 0.460147f));
     CHECK(small.Value().resultWidth == 9);
 
     // 세기 32(4배): 1×1 영역도 크기 1 아래로 줄이지 않는다.

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Selection/LevelSelection.h"
 #include "OutlinerActions.h"
 #include "OutlinerModel.h"
 
@@ -236,6 +237,12 @@ private:
 
     // 범위 명령 목록을 만들어 Rename·Delete를 매핑한다(Initialize — 26.5절 4).
     Result<void> BuildCommands() noexcept;
+    // LevelEditor 셋의 목록을 만들어 선택 명령을 매핑한다(36장 36.3절 18 — 셋이 없으면 Warning
+    // 뒤 목록 없이 간다).
+    Result<void> BuildLevelCommands() noexcept;
+    // 선택 명령이다(LevelSelection::Apply — 실패는 Warning).
+    bool CanApplySelection(LevelSelectionKind kind) const noexcept;
+    void ApplySelection(LevelSelectionKind kind) noexcept;
     // 명령을 부른 사용자다(Application::LastInputUser — 화면 트리 밖이면 0).
     uint32 CommandUser() const noexcept;
     Result<void> OpenContextMenu(Vec2 local, uint32 user) noexcept;
@@ -247,6 +254,9 @@ private:
     bool CheckLevelFlow() noexcept;
     // 문맥 메뉴 등록부 검사다(25장 25.6절 — OutlinerViewMenuSelfTest.cpp).
     bool CheckContextMenu() noexcept;
+    // 선택 명령 검사다(36장 36.4절 PA4a — OutlinerViewSelectSelfTest.cpp). parent에 child가 붙은
+    // 열린 레벨에서 부르고, 끝나면 child 하나를 고른 상태로 둔다.
+    bool CheckSelectCommands(ObjectHandle parent, ObjectHandle child) noexcept;
 
     Allocator& allocator_;
     EditorLevelSession& session_;
@@ -271,6 +281,8 @@ private:
     MenuRegistry* menus_ = nullptr;
     EditorCommands* shellCommands_ = nullptr;
     SharedPtr<ui::CommandList> commands_;
+    // LevelEditor 셋 목록이다(선택 단축키 — 없을 수 있다).
+    SharedPtr<ui::CommandList> levelCommands_;
     // 트리 빈 자리 놓기 표시다(행 위로 가면 지운다 — 활성 강조는 하나).
     EditorDropHint areaHint_;
     // 구독 중인 레벨 문서다(레벨이 없으면 null).
