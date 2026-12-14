@@ -622,3 +622,13 @@
   - EI6c5 — 소유 component 구성 변경과 실행 중 더한 component 옮기기(c-D5).
   - EI6c6 — 편집 World 배치 instance(Prefab override 고아 보존, 편집기 undo·선택 — EI6f와 맞춘다).
 - **시험:** c1 — instance 없는 기반 변경·소유 component 추가·배치 변경이 적용되고 새 객체가 새 revision, instance가 있으면 Unsupported·이전 revision. c2 — 객체 안·컨테이너·객체 밖·VM frame 참조 교체, 바뀌지 않은 칸, 할당 실패. c3·c4 — World Actor 기반 변경 reload 뒤 새 객체·값 보존(쓴 필드만)·첨부·참조, 되살리기, Awake fault 격리. c5·c6은 각 단계에서 정한다.
+
+### 32.31 EI6c1 구현 — instance 없는 클래스의 R3 모양 변경(개정 265)
+
+2026-12-15 구현. c-D6 EI6c1대로이고, 구현하며 정한 것은 아래다(권장안으로 확정).
+
+- **c1-D1 판정:** 기반 변경·소유 component 구성(새 클래스 포함)·엔진 배치 변경은 옛 revision에 instance가 있을 때만 Unsupported다(문구 끝에 " while it has N live objects"). instance가 없으면 R2처럼 새 revision을 등록한다(`TypeRegistry::RegisterRevision` — TR-D2, 교체할 객체가 없다). 배치 비교는 instance가 있을 때만 하고, 합류 runtime은 자기 instance 객체의 lease로 본다.
+- **c1-D2 소유 component:** 준비 모드도 펼친 subobject 표를 만든다(기반이 stage에 있으면 그 새 표 — 파생 표가 새 기반 표를 앞부분으로 싣는다). 초안 대조(`MatchDrafts`)는 새 revision이 VM session 모듈이 된 뒤의 재캡처 직후 한다(`MatchScriptComponentDrafts`). 대조 실패는 원인을 Error 로그로 남기고, 그 클래스 spawn은 subobject 기본값 hook이 "has no captured construction" 원인 로그 뒤 InvalidArgument로 거부한다(인자 없이 만들지 않는다 — 조용한 대체 금지).
+- **c1-D3 클래스 순서:** 새 클래스는 모듈 범위 끝에 들어간다. 이미 있던 클래스가 새 클래스를 기반으로 삼게 되면 기반이 파생 뒤에 놓여 역순 해제(`LeaveModule`)가 기반을 먼저 해제하려다 Busy가 된다 — 확정 뒤 새 클래스를 그 첫 파생 앞으로 옮긴다(할당 없는 회전).
+- **시험:** `ScriptReload_R3WithoutInstances`(instance 없는 기반 변경 — 새 기반 클래스 추가, 새 revision으로 spawn·Tick, instance가 생긴 뒤 되돌리기는 instance 수와 함께 Unsupported·이전 revision), `ScriptOwnedComponent_ReloadWithoutInstances`(소유 component 추가와 새 소유 클래스 — subobject 표·참조 칸 수·생성 인자 재생, instance가 생긴 뒤 소유 component 변경은 Unsupported).
+- **결과:** Script 354, Sparks 422 통과. 다음: EI6c2(Core `ReplaceReferences`·VM `RemapObjects`).
