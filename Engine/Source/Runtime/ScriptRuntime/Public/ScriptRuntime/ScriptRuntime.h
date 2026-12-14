@@ -18,6 +18,7 @@ struct ScriptEventOps;
 struct ScriptEventBlock;
 class ScriptEventLinks;
 struct ScriptSharedModule;
+struct ScriptValueRevision;
 class ScriptTraceRecorder;
 } // namespace detail
 
@@ -249,6 +250,12 @@ public:
     // TypeRegistry에 남아 있는 동안 — 옛 revision 함수표의 context다, 32.7절 b-D6).
     usize RetiredClassRecords() const noexcept {
         return retiredClasses_.Size();
+    }
+
+    // R2 reload가 바꾸거나 지운 뒤 아직 쥔 옛 Sparks enum·struct 기록 수다(그 revision이
+    // TypeRegistry에 남아 있는 동안, 32.15절 b4b-D5).
+    usize RetiredValueRecords() const noexcept {
+        return retiredValues_.Size();
     }
 
     // revision 교체를 기다리는 객체 수다(32.7절 b-D5 — 프레임 끝마다 다시 한다).
@@ -609,6 +616,26 @@ private:
     void ReleaseRetiredClasses() noexcept;
     // 교체 대기 객체의 revision 교체를 다시 한다(32.7절 b-D5 5 — NotifyFrameEnd).
     void RetryReplacements() noexcept;
+    // 값 타입 준비(32.15절 b4b-D3 — ScriptReloadValues.cpp): 바뀐·새·없어진 Sparks enum·struct
+    // 선언과 그것을 쓰는 struct를 정하고, 바뀐·새 선언을 revision 모드로 등록한다(실패면 한 것을
+    // 되돌린다). 바뀐 것이 없으면 아무것도 하지 않는다.
+    Result<void> StageValueTypes(Span<const uint8> r2,
+                                 Span<sparks::VmLinkedModule* const> linkedFor,
+                                 detail::ScriptValueRevision& revision,
+                                 StringBuilderBase& reason) noexcept;
+    // 준비한 값 타입을 등록 역순으로 되돌린다(b4b-D6 — 클래스 되돌리기·준비 버림 뒤). 실패는 Fatal.
+    void UndoValueTypes(detail::ScriptValueRevision& revision) noexcept;
+    // 확정 자리(새 선언·retired 목록)를 잡는다(b4b-D4).
+    bool ReserveValueTypes(const detail::ScriptValueRevision& revision) noexcept;
+    // 준비한 기록을 지금 기록으로 바꾸고 없어진 선언을 지운다(b4b-D4 — 실패하지 않는다).
+    void CommitValueTypes(detail::ScriptValueRevision& revision) noexcept;
+    // TypeRegistry가 회수한 revision의 옛 enum·struct 기록을 놓는다(b4b-D5 — 해제가 미뤄진 지운
+    // 선언은 먼저 다시 해제한다). 기록을 놓으면 다시 회수해 사슬을 따라간다.
+    void ReleaseRetiredValues() noexcept;
+    // 값 타입 준비 안에서 클래스 기록 record가 바뀐·없어진 값 타입을 쓰는지다(필드·이벤트 매개변수
+    // 대상 — 32.15절 b4b-D3).
+    bool UsesRevisedValueTypes(const detail::ScriptClassRecord& record,
+                               const detail::ScriptValueRevision& revision) const noexcept;
     // 객체 하나를 revision으로 바꾸고 revision 관찰자에 알린다(32.9절 b2-D2 — 교체 직전 revision의
     // Tick 기본값을 먼저 읽는다). 오류는 조회·ReplaceRevision의 것이다.
     Result<void> ReplaceObjectRevision(ObjectHandle object, const TypeLease& revision) noexcept;
@@ -654,6 +681,19 @@ private:
         bool unregister = false;
     };
     Array<RetiredClass> retiredClasses_;
+    // R2 reload가 바꾸거나 지운 옛 Sparks enum·struct 기록과 그 revision이다(32.15절 b4b-D5 —
+    // 하나만 채운다). unregister는 해제가 Busy로 미뤄진 지운 선언이다(token이 그 등록).
+    struct RetiredValue {
+        UniquePtr<detail::ScriptEnumRecord> enumRecord;
+        UniquePtr<detail::ScriptStructRecord> structRecord;
+        TypeId id{};
+        uint32 revision = 0;
+        bool unregister = false;
+    };
+    Array<RetiredValue> retiredValues_;
+    // R2 reload의 값 타입 준비 문맥이다(32.15절 b4b-D3 — 준비 동안만, 등록 본문이 revision 모드로
+    // 돈다).
+    detail::ScriptValueRevision* valueRevision_ = nullptr;
     // revision 교체를 기다리는 객체다(32.7절 b-D5 5 — Busy·할당 실패).
     struct PendingReplacement {
         ObjectHandle object;
