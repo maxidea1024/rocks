@@ -485,6 +485,34 @@ TEST(VoxelConeTracing_MaterialSliceMatrix) {
     CHECK(same);
 }
 
+TEST(VoxelConeTracing_VisibilityContinuesOutsideFineWindow) {
+    auto settings = SmallSettings();
+    settings.pagesPerAxis = 2;
+    SystemAllocator allocator;
+    Array<uint8> atlas(allocator);
+    REQUIRE(atlas.TryResize(128u * 128u * 128u * 4u));
+    for (uint8& value : atlas) {
+        value = 0;
+    }
+
+    // 단계 0의 마지막 중심은 x=315다. 단계 1의 x=350, 370에만 벽이 있다.
+    SetAtlasVoxel(atlas, settings, 0, 1, 1, 1, 255);
+    SetAtlasVoxel(atlas, settings, 0, 2, 1, 1, 255);
+    uint32 table[16];
+    for (uint32& brick : table) {
+        brick = render::VoxelNoBrick;
+    }
+
+    table[9] = 0;
+    const IntVec3 origins[] = {IntVec3(0, 0, 0), IntVec3(0, 0, 0)};
+    const render::VoxelOpacitySource source{settings, Span<const uint32>(table, 16), atlas.View(),
+                                            Span<const IntVec3>(origins, 2)};
+    const Vec3d start(305, 30, 30);
+    const Vec3d direction(1, 0, 0);
+    CHECK(render::VoxelLightVisibility(source, 0, start, direction, 15) == 1.0);
+    CHECK(render::VoxelLightVisibility(source, 0, start, direction, 100) == 0.0);
+}
+
 // VC4b(36.4b절): 바닥 voxel(albedo 128/255, 법선 위)에 위에서 오는 directional(색 2)의 주입
 // radiance는 albedo × 2 × N·L이고, 그 위 지붕 voxel 층에 가린 바닥은 voxel 광선 가시성이 0이라
 // 0이다. opacity가 없는 voxel은 0이다.

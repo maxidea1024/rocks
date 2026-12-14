@@ -361,11 +361,15 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
                                   ? math::Min(settings.brickUpdatesPerFrame, materialUpdateLimit)
                                   : settings.brickUpdatesPerFrame,
                               state.updates);
-    // 직접광의 가시성 광선은 같은 단계만 읽는다. 다른 페이지의 그림자까지 바뀔 수 있어
-    // 갱신한 페이지와 같은 단계 전체를 무효화한다. 다중 반사는 단계 사이를 추적한다.
+    // 가시성 광선은 창 경계를 지나 더 넓은 단계도 읽는다. 바뀐 단계보다 세밀한 단계의
+    // 그림자도 다시 계산한다.
     uint32 changed = state.clipmap.ChangedLevels();
     for (const VoxelPageUpdate& update : state.updates) {
         changed |= 1u << update.level;
+    }
+
+    for (uint32 mask = changed >> 1; mask != 0; mask >>= 1) {
+        changed |= mask;
     }
 
     if (settings.relightBudget != 0 && state.validRadianceLevels != 0) {

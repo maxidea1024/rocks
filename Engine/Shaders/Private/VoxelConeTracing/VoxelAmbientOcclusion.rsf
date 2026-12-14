@@ -3,7 +3,7 @@
 // 화면 AO = V × lerp(1, 입력 AO, ssaoAmount)를 쓴다(CE SSAOAmount). 하늘(깊이 0 — reversed-Z)은 V = 1이다.
 // 볼륨 모드(options.z = 격자 X — 36.4e절 VC7a)는 반투명 GI 볼륨 셀마다 축 cone 여섯의 irradiance를 irradiance 대상에 쓴다.
 // 시간 필터(options.w — 36.4e절 VC7b)는 고리 방위를 shading.yz만큼 돌리고, clipToPrevClip(단계 표 뒤 float4 넷)으로 옮긴
-// history 픽셀(nearest)의 device Z가 5% 안이면 irradiance·V·반사를 lerp(history, 이번, shading.w)로 섞는다. irradiance
+// 깊이에 맞는 history를 보간해 irradiance·V·반사를 lerp(history, 이번, shading.w)로 섞는다. irradiance
 // 대상 a는 섞은 V, 깊이 대상은 이번 device Z다(다음 프레임 history).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
@@ -76,11 +76,10 @@ void VoxelTranslucencyVolumeCell(uint2 id, uint gridX) {
     voxelIrradianceTarget[int2(id)] = float4(VoxelTraceTranslucencyIrradiance(position), 0.0);
 }
 
-// 시간 필터 history 픽셀이다(36.4e절 VC7b): 픽셀 중심 (ndc, device Z)를 clipToPrevClip으로 옮겨 history 사각형(단계 표
-// 다섯째 행 — 최소 x·y, 크기 x·y)의 픽셀을 floor로 잡는다. 사각형 밖, w ≤ 0, 저장 device Z ≤ 0, device Z 차가 5% 밖이면
-// 거짓이다.
-bool VoxelTemporalHistoryTexel(int2 pixel, float deviceZ, out int2 texel) {
-    texel = int2(0, 0);
+// 재투영 위치가 픽셀 경계를 지날 때 history가 튀지 않도록 깊이가 맞는 이웃만 보간한다.
+bool VoxelTemporalHistory(int2 pixel, float deviceZ, out float4 lighting, out float4 reflection) {
+    lighting = 0.0;
+    reflection = 0.0;
     const uint tableRow = VOXEL_TRACE_LEVELS * 2u;
     const float4x4 clipToPrevClip = float4x4(voxelLevels.Load(int(tableRow)), voxelLevels.Load(int(tableRow + 1u)),
                                              voxelLevels.Load(int(tableRow + 2u)), voxelLevels.Load(int(tableRow + 3u)));
@@ -93,15 +92,35 @@ bool VoxelTemporalHistoryTexel(int2 pixel, float deviceZ, out int2 texel) {
 
     const float3 prev = prevClip.xyz / prevClip.w;
     const float2 prevPixel = rect.xy + (prev.xy * float2(0.5, -0.5) + 0.5) * rect.zw;
-    const float2 texelFloor = floor(prevPixel);
-    if (!(texelFloor.x >= rect.x && texelFloor.y >= rect.y && texelFloor.x < rect.x + rect.z &&
-          texelFloor.y < rect.y + rect.w)) {
+    if (!all(prevPixel >= rect.xy) || !all(prevPixel < rect.xy + rect.zw)) {
         return false;
     }
 
-    texel = int2(texelFloor);
-    const float stored = voxelHistoryDepth.Load(int3(texel, 0));
-    return stored > 0.0 && abs(stored - prev.z) <= VoxelTemporalDepthTolerance * max(stored, prev.z);
+    const float2 base = floor(prevPixel - 0.5);
+    const float2 f = prevPixel - 0.5 - base;
+    float total = 0.0;
+    [unroll] for (int i = 0; i < 4; ++i) {
+        const int2 bit = int2(i & 1, i >> 1);
+        const int2 texel = int2(base) + bit;
+        if (all(texel >= int2(rect.xy)) && all(texel < int2(rect.xy + rect.zw))) {
+            const float stored = voxelHistoryDepth.Load(int3(texel, 0));
+            if (stored > 0.0 && abs(stored - prev.z) <= VoxelTemporalDepthTolerance * max(stored, prev.z)) {
+                const float2 w = lerp(1.0 - f, f, float2(bit));
+                const float weight = w.x * w.y;
+                lighting += voxelHistoryLighting.Load(int3(texel, 0)) * weight;
+                reflection += voxelHistorySpecular.Load(int3(texel, 0)) * weight;
+                total += weight;
+            }
+        }
+    }
+
+    if (total < 0.25) {
+        return false;
+    }
+
+    lighting /= total;
+    reflection /= total;
+    return true;
 }
 
 [numthreads(8, 8, 1)]
@@ -164,14 +183,14 @@ void VoxelAmbientOcclusionCompute(uint3 id : SV_DispatchThreadID) {
     }
 
     // 시간 필터(36.4e절 VC7b — 하늘은 섞지 않는다)다.
-    int2 historyTexel = int2(0, 0);
+    float4 history;
+    float4 reflection;
     if (VoxelAmbientOcclusionPass.options.w != 0u && deviceZ > 0.0 &&
-        VoxelTemporalHistoryTexel(pixel, deviceZ, historyTexel)) {
+        VoxelTemporalHistory(pixel, deviceZ, history, reflection)) {
         const float blend = VoxelAmbientOcclusionPass.shading.w;
-        const float4 history = voxelHistoryLighting.Load(int3(historyTexel, 0));
         irradiance = lerp(history.rgb, irradiance, blend);
         visibility = lerp(history.a, visibility, blend);
-        specular = lerp(voxelHistorySpecular.Load(int3(historyTexel, 0)), specular, blend);
+        specular = lerp(reflection, specular, blend);
     }
 
     const float result = visibility * lerp(1.0, inputOcclusion, VoxelAmbientOcclusionPass.trace.w);

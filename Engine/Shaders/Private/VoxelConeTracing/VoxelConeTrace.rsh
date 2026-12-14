@@ -236,12 +236,11 @@ float3 VoxelTraceTranslucencyIrradiance(float3 position) {
 }
 
 // voxel 광선 가시성이다(36.4b절 VC4b — CPU VoxelLightVisibility와 같은 규칙): position(voxel 중심)에서 방향 direction(광원
-// 쪽 단위 벡터)으로 1 voxel부터(축 방향은 voxel 중심을 표본 — 한 겹 가림도 막힌다) voxel 하나씩 같은 단계 opacity를 누적하고, distance를 넘거나 창 밖이거나 불투명(0.99)이면
-// 끝난다(64 걸음 상한). 1 − 누적 α다.
+// 쪽 단위 벡터)으로 한 voxel씩 전진한다. 창을 벗어나면 더 넓은 단계에서 같은 위치부터 가림을 이어 본다.
 static const float VoxelVisibilityStartVoxels = 1.0;
 
 float VoxelLightVisibility(uint level, float3 position, float3 direction, float distance) {
-    const float voxel = VoxelTraceLoadLevel(level).voxelSize;
+    float voxel = VoxelTraceLoadLevel(level).voxelSize;
     float t = VoxelVisibilityStartVoxels * voxel;
     float alpha = 0.0;
     [loop] for (uint step = 0u; step < VoxelTraceMaxSteps; ++step) {
@@ -249,7 +248,14 @@ float VoxelLightVisibility(uint level, float3 position, float3 direction, float 
             break;
         }
 
-        const float sampled = VoxelTraceOpacity(level, position + direction * t);
+        const float3 samplePosition = position + direction * t;
+        float sampled = VoxelTraceOpacity(level, samplePosition);
+        [loop] while (sampled < 0.0 && level + 1u < VOXEL_TRACE_LEVELS) {
+            ++level;
+            voxel = VoxelTraceLoadLevel(level).voxelSize;
+            sampled = VoxelTraceOpacity(level, samplePosition);
+        }
+
         if (sampled < 0.0) {
             break;
         }

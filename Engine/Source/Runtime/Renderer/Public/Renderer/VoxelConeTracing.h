@@ -278,8 +278,8 @@ struct VoxelInjectLight {
 ROCKS_RENDERER_API VoxelInjectLight VoxelInjectLightFrom(const RenderLightDesc& desc,
                                                          const Vec3d& lightingColor) noexcept;
 
-// voxel 광선 가시성이다(셰이더 VoxelLightVisibility와 같은 규칙 — 1 voxel부터 voxel 하나씩, 같은
-// 단계 opacity 누적, distance·창 밖·0.99·64 걸음에서 끝). 1 − 누적 α다.
+// 광선은 한 voxel씩 전진하며 창 밖에서는 더 넓은 단계로 넘어간다. 거리 한도, 마지막 창 밖,
+// 누적 α 0.99 또는 64 걸음에서 끝난다. 가시성은 1 − 누적 α다.
 ROCKS_RENDERER_API double VoxelLightVisibility(const VoxelOpacitySource& source, uint32 level,
                                                const Vec3d& position, const Vec3d& direction,
                                                double distance) noexcept;
