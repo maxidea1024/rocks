@@ -1,0 +1,122 @@
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Platform/Sync.h>
+#include <Platform/Thread.h>
+#include <ShaderCompiler/DevelopmentMaterialBundles.h>
+#include <ShaderCore/ShaderLibrary.h>
+#include <TestSupport/Test.h>
+
+// 개발 머티리얼 묶음 표 시험이다(Docs/Design/MaterialSystem 11.6절 "MDS-1 세부" 시험 1항).
+namespace development_material_bundle_table_tests {
+
+namespace {
+
+// 다른 스레드가 올린 snapshot을 기다리는 쪽이 받는지 볼 때의 기다림 상한(ms)이다(판정은 gate —
+// 상한은 끝나지 않는 시험을 막는다).
+constexpr rocks::uint32 PublishWaitLimitMilliseconds = 10'000;
+
+rocks::Allocator& TestAllocator() noexcept {
+    static rocks::SystemAllocator allocator;
+    return allocator;
+}
+
+rocks::ContentHash SetId(rocks::uint8 seed) noexcept {
+    rocks::ContentHash hash;
+    for (rocks::usize index = 0; index < rocks::ContentHash::Bytes; ++index) {
+        hash.bytes[index] = static_cast<rocks::uint8>(seed + index);
+    }
+
+    return hash;
+}
+
+rocks::shader::MaterialShaderBundle Bundle(rocks::StringView format,
+                                           const rocks::ContentHash& setId) noexcept {
+    rocks::shader::MaterialShaderBundle bundle;
+    bundle.formatId = format;
+    bundle.shaderSetId = setId;
+    bundle.materialSource = "float4 MaterialTestSource() { return 0; }";
+    return bundle;
+}
+
+// 다른 스레드에서 gate가 열리면 snapshot을 올린다.
+struct Publisher {
+    rocks::shader::DevelopmentMaterialBundleTable* table = nullptr;
+    rocks::SharedPtr<const rocks::shader::DevelopmentMaterialBundleSnapshot> snapshot;
+    rocks::platform::ManualResetEvent go;
+    bool published = false;
+
+    static void Entry(void* context) noexcept {
+        auto& self = *static_cast<Publisher*>(context);
+        (void)self.go.Wait();
+        self.published = self.table->Publish(self.snapshot).IsOk();
+    }
+};
+
+} // namespace
+
+// 표는 처음 null·0이고, Publish가 세대를 올리고, null은 거부하고, 다른 스레드의 Publish를
+// WaitForChange가 받고, Reset은 snapshot만 놓는다. snapshot은 형식별로 묶음을 보여 준다.
+TEST(DevelopmentMaterialBundles_TablePublishesAndWakes) {
+    rocks::Allocator& allocator = TestAllocator();
+    rocks::shader::DevelopmentMaterialBundleTable table;
+    rocks::shader::DevelopmentMaterialBundleCurrent first = table.Current();
+    CHECK(!first.snapshot);
+    CHECK(first.generation == 0);
+    CHECK(!table.WaitForChange(0, 0));
+    CHECK(table.Publish(nullptr).Error() == rocks::ErrorCode::InvalidArgument);
+    CHECK(table.Generation() == 0);
+
+    auto made =
+        rocks::SharedPtr<rocks::shader::DevelopmentMaterialBundleSnapshot>::TryMake(allocator,
+                                                                                    allocator);
+    REQUIRE(made);
+    rocks::shader::DevelopmentMaterialBundleSnapshot& snapshot = *made.Value();
+    const rocks::ContentHash d3d12 = SetId(1);
+    const rocks::ContentHash vulkan = SetId(2);
+    REQUIRE(snapshot.Add(Bundle("D3D12_SM6", d3d12)));
+    REQUIRE(snapshot.Add(Bundle("VULKAN_SM5", vulkan)));
+    CHECK(snapshot.Add(Bundle("", d3d12)).Error() == rocks::ErrorCode::InvalidArgument);
+    rocks::shader::MaterialShaderBundle empty = Bundle("D3D12_SM6", d3d12);
+    empty.materialSource = rocks::StringView();
+    CHECK(snapshot.Add(empty).Error() == rocks::ErrorCode::InvalidArgument);
+    REQUIRE(snapshot.Bundles().Size() == 2);
+    CHECK(snapshot.Contains("D3D12_SM6", rocks::shader::MaterialShaderBundleId(d3d12)));
+    CHECK(!snapshot.Contains("D3D12_SM6", rocks::shader::MaterialShaderBundleId(vulkan)));
+    CHECK(!snapshot.Contains("METAL_SM5", rocks::shader::MaterialShaderBundleId(d3d12)));
+    rocks::Array<rocks::shader::MaterialShaderBundle> views(allocator);
+    REQUIRE(snapshot.Views("D3D12_SM6", views));
+    REQUIRE(views.Size() == 1);
+    CHECK(views[0].shaderSetId == d3d12);
+    CHECK(views[0].materialSource == snapshot.Bundles()[0].source.View());
+    REQUIRE(snapshot.Views("METAL_SM5", views));
+    CHECK(views.IsEmpty());
+
+    auto published = table.Publish(made.Value());
+    REQUIRE(published);
+    CHECK(published.Value() == 1);
+    CHECK(table.WaitForChange(0, 0));
+    CHECK(!table.WaitForChange(1, 0));
+    rocks::shader::DevelopmentMaterialBundleCurrent current = table.Current();
+    CHECK(current.generation == 1);
+    CHECK(current.snapshot.Get() == made.Value().Get());
+
+    // 다른 스레드: gate를 연 뒤에만 올리므로 기다리는 쪽이 받는 것은 그 Publish다.
+    Publisher publisher;
+    publisher.table = &table;
+    publisher.snapshot = made.Value();
+    rocks::platform::Thread thread;
+    REQUIRE(thread.Start(&Publisher::Entry, &publisher, rocks::platform::ThreadOptions{}) ==
+            rocks::platform::ThreadStatus::Success);
+    publisher.go.Signal();
+    CHECK(table.WaitForChange(1, PublishWaitLimitMilliseconds));
+    (void)thread.Join();
+    CHECK(publisher.published);
+    CHECK(table.Generation() == 2);
+
+    table.Reset();
+    current = table.Current();
+    CHECK(!current.snapshot);
+    CHECK(current.generation == 2);
+}
+
+} // namespace development_material_bundle_table_tests
