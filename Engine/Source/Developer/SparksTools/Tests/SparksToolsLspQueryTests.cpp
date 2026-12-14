@@ -199,21 +199,21 @@ fn Rocks.Actor.GetForwardVector(): vec3
 
 Declared in the engine schema at `Engine.sparkbind.json:49`.
 == engine enum
-definition Engine.sparkbind.json 487:14-487:32
+definition Engine.sparkbind.json 502:14-502:32
 hover 19:12-19:28 markdown
 ```sparks
 enum Rocks.CollisionChannel
 ```
 
-Declared in the engine schema at `Engine.sparkbind.json:488`.
+Declared in the engine schema at `Engine.sparkbind.json:503`.
 == engine case
-definition Engine.sparkbind.json 492:8-492:16
+definition Engine.sparkbind.json 507:8-507:16
 hover 19:29-19:35 markdown
 ```sparks
 Rocks.CollisionChannel.Camera
 ```
 
-Declared in the engine schema at `Engine.sparkbind.json:493`.
+Declared in the engine schema at `Engine.sparkbind.json:508`.
 == context name
 definition null
 hover 20:12-20:17 markdown
