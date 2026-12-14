@@ -2,6 +2,8 @@
 
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
+#include <UiFramework/Layout/AnchorCanvas.h>
+#include <UiFramework/Layout/Grid.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/StackPanel.h>
@@ -134,6 +136,54 @@ float SizeOr(float value, float fallback) noexcept {
     return value == NoSize ? fallback : value;
 }
 
+// 47.3.1절 Canvas slot 대응이다. UE FAnchors 최소·최대는 anchorMin·anchorMax, FMargin offset은
+// Vec4(왼쪽, 위, 오른쪽, 아래)다.
+CanvasSlot ToCanvasSlot(const SlotDesc& desc) noexcept {
+    CanvasSlot slot;
+    slot.anchorMin = Vec2(desc.anchors.left, desc.anchors.top);
+    slot.anchorMax = Vec2(desc.anchors.right, desc.anchors.bottom);
+    slot.offset = Vec4(desc.offset.left, desc.offset.top, desc.offset.right, desc.offset.bottom);
+    slot.alignment = Vec2(desc.alignment.x, desc.alignment.y);
+    slot.zOrder = desc.canvasZOrder;
+    slot.autoSize = desc.autoSize;
+    return slot;
+}
+
+// 47.3.1절 Grid slot 대응이다. 생성기가 칸 번호·span 범위를 확인했다.
+GridSlot ToGridSlot(const SlotDesc& desc) noexcept {
+    GridSlot slot;
+    slot.column = static_cast<uint32>(desc.column);
+    slot.row = static_cast<uint32>(desc.row);
+    slot.columnSpan = static_cast<uint32>(desc.columnSpan);
+    slot.rowSpan = static_cast<uint32>(desc.rowSpan);
+    slot.layer = desc.layer;
+    const ParityMargin& padding = desc.padding;
+    slot.padding = Vec4(padding.left, padding.top, padding.right, padding.bottom);
+    slot.horizontal = ToAlignment(desc.hAlign);
+    slot.vertical = ToAlignment(desc.vAlign);
+    slot.nudge = Vec2(desc.nudge.x, desc.nudge.y);
+    return slot;
+}
+
+// 비중 0은 지정 없음과 같으므로 0이 아닌 칸만 준다(47.3.1절).
+Result<void> ConfigureGrid(Grid& grid, const GridProps& props) noexcept {
+    for (usize i = 0; i < MaxGridTracks; ++i) {
+        if (props.columnFill[i] != 0) {
+            if (auto set = grid.SetColumnFill(static_cast<uint32>(i), props.columnFill[i]); !set) {
+                return set;
+            }
+        }
+
+        if (props.rowFill[i] != 0) {
+            if (auto set = grid.SetRowFill(static_cast<uint32>(i), props.rowFill[i]); !set) {
+                return set;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> ConfigureBox(SizeBox& box, const BoxProps& props) noexcept {
     if (props.width != NoSize) {
         if (auto set = box.SetWidthOverride(props.width); !set) {
@@ -223,6 +273,25 @@ Result<SharedPtr<Element>> UeParityScene::MakeNode(const NodeDesc& node, uint16 
         auto overlay = SharedPtr<Overlay>::TryMake(allocator_, allocator_);
         return overlay ? Made::Success(overlay.Value()) : Made::Failure(overlay.Error());
     }
+    case NodeType::Canvas: {
+        auto canvas = SharedPtr<AnchorCanvas>::TryMake(allocator_, allocator_);
+        return canvas ? Made::Success(canvas.Value()) : Made::Failure(canvas.Error());
+    }
+    case NodeType::Grid: {
+        auto grid = SharedPtr<Grid>::TryMake(allocator_, allocator_);
+        if (!grid) {
+            return Made::Failure(grid.Error());
+        }
+
+        if (auto configured = ue_parity_scene_file::ConfigureGrid(*grid.Value(), node.grid);
+            !configured) {
+            Log::Error(ue_parity_scene_file::LogUeParityScene,
+                       "Scene {Scene}: grid {Node} has invalid fill weights", scene_.id, node.id);
+            return Made::Failure(configured.Error());
+        }
+
+        return Made::Success(grid.Value());
+    }
     }
 
     return Made::Failure(ErrorCode::InvalidArgument);
@@ -262,6 +331,12 @@ Result<void> UeParityScene::AttachNode(const NodeDesc& node,
         return slot.hasZOrder ? overlay.TryAddSlot(element, slot.zOrder)
                               : overlay.TryAddChild(element);
     }
+    case NodeType::Canvas:
+        return StaticElementCast<AnchorCanvas>(parent).TryAddSlot(
+            element, ue_parity_scene_file::ToCanvasSlot(slot));
+    case NodeType::Grid:
+        return StaticElementCast<Grid>(parent).TryAddSlot(element,
+                                                          ue_parity_scene_file::ToGridSlot(slot));
     }
 
     return Result<void>::Failure(ErrorCode::InvalidArgument);

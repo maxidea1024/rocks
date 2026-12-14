@@ -1,8 +1,8 @@
 {
   "engine": "5.8.4",
   "changelist": 58902052,
-  "sceneHash": "691d22c5413632f41dfb676e8415cb2afd4054f84d558514810167adb8dbe7ac",
-  "dumpHash": "4915c1577a9ad7efaaba0691df8a4ee7b2d342ed119e91318c2ea066283469b0",
+  "sceneHash": "d1917b707d0993edca9bae8632feec83436db0d3005a6b537e1eab1ecec21c11",
+  "dumpHash": "ec8e8700633e39bb9a23bd21d3be6ba8e27003264e4c08493aeaf0bbc213a6c4",
   "date": "2026-12-15",
   "scenes": [
     {
@@ -1132,6 +1132,538 @@
           ]
         }
       ]
+    },
+    {
+      "id": "CanvasPoint",
+      "layout": [
+        {
+          "node": "canvas",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 100,
+          "scale": 1
+        },
+        {
+          "node": "topLeft",
+          "x": 10,
+          "y": 5,
+          "w": 40,
+          "h": 20,
+          "scale": 1
+        },
+        {
+          "node": "center",
+          "x": 85,
+          "y": 45,
+          "w": 30,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "bottomRight",
+          "x": 175,
+          "y": 85,
+          "w": 20,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "outside",
+          "x": 61,
+          "y": 67,
+          "w": 16,
+          "h": 8,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "CanvasStretch",
+      "layout": [
+        {
+          "node": "canvas",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 100,
+          "scale": 1
+        },
+        {
+          "node": "top",
+          "x": 10,
+          "y": 5,
+          "w": 170,
+          "h": 15,
+          "scale": 1
+        },
+        {
+          "node": "full",
+          "x": 5,
+          "y": 30,
+          "w": 190,
+          "h": 65,
+          "scale": 1
+        },
+        {
+          "node": "part",
+          "x": 52,
+          "y": 53,
+          "w": 94,
+          "h": 41,
+          "scale": 1
+        },
+        {
+          "node": "column",
+          "x": 97,
+          "y": 10,
+          "w": 12,
+          "h": 80,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "CanvasStretchShort",
+      "layout": [
+        {
+          "node": "canvas",
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 50,
+          "scale": 1
+        },
+        {
+          "node": "wide",
+          "x": 60,
+          "y": 10,
+          "w": -20,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "tall",
+          "x": 10,
+          "y": 30,
+          "w": 10,
+          "h": -10,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "CanvasAutoSize",
+      "layout": [
+        {
+          "node": "canvas",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 100,
+          "scale": 1
+        },
+        {
+          "node": "autoStretch",
+          "x": 8,
+          "y": 82,
+          "w": 184,
+          "h": 14,
+          "scale": 1
+        },
+        {
+          "node": "auto",
+          "x": 82,
+          "y": 43,
+          "w": 36,
+          "h": 14,
+          "scale": 1
+        },
+        {
+          "node": "fixed",
+          "x": 4,
+          "y": 4,
+          "w": 20,
+          "h": 10,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "CanvasDesired",
+      "layout": [
+        {
+          "node": "row",
+          "x": 0,
+          "y": 0,
+          "w": 300,
+          "h": 100,
+          "scale": 1
+        },
+        {
+          "node": "canvas",
+          "x": 0,
+          "y": 0,
+          "w": 47,
+          "h": 27,
+          "scale": 1
+        },
+        {
+          "node": "docked",
+          "x": -12,
+          "y": 7,
+          "w": 30,
+          "h": 20,
+          "scale": 1
+        },
+        {
+          "node": "middle",
+          "x": 51,
+          "y": 56,
+          "w": 25,
+          "h": 15,
+          "scale": 1
+        },
+        {
+          "node": "autoEnd",
+          "x": 22,
+          "y": -4.5,
+          "w": 44,
+          "h": 9,
+          "scale": 1
+        },
+        {
+          "node": "after",
+          "x": 47,
+          "y": 0,
+          "w": 10,
+          "h": 100,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "GridMeasure",
+      "layout": [
+        {
+          "node": "grid",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 100,
+          "scale": 1
+        },
+        {
+          "node": "a",
+          "x": 0,
+          "y": 0,
+          "w": 51,
+          "h": 25,
+          "scale": 1
+        },
+        {
+          "node": "b",
+          "x": 51,
+          "y": 0,
+          "w": 20,
+          "h": 25,
+          "scale": 1
+        },
+        {
+          "node": "c",
+          "x": 2,
+          "y": 28,
+          "w": 45,
+          "h": 5,
+          "scale": 1
+        },
+        {
+          "node": "d",
+          "x": 71,
+          "y": 38,
+          "w": 10,
+          "h": 10,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "GridSpan",
+      "layout": [
+        {
+          "node": "grid",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 120,
+          "scale": 1
+        },
+        {
+          "node": "wide",
+          "x": 0,
+          "y": 0,
+          "w": 90,
+          "h": 30,
+          "scale": 1
+        },
+        {
+          "node": "narrow",
+          "x": 30,
+          "y": 30,
+          "w": 30,
+          "h": 30,
+          "scale": 1
+        },
+        {
+          "node": "tall",
+          "x": 90,
+          "y": 0,
+          "w": 10,
+          "h": 60,
+          "scale": 1
+        },
+        {
+          "node": "small",
+          "x": 0,
+          "y": 60,
+          "w": 60,
+          "h": 5,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "GridFill",
+      "layout": [
+        {
+          "node": "grid",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 100,
+          "scale": 1
+        },
+        {
+          "node": "a",
+          "x": 0,
+          "y": 0,
+          "w": 30,
+          "h": 60,
+          "scale": 1
+        },
+        {
+          "node": "b",
+          "x": 30,
+          "y": 0,
+          "w": 42.5,
+          "h": 60,
+          "scale": 1
+        },
+        {
+          "node": "c",
+          "x": 72.5,
+          "y": 60,
+          "w": 127.5,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "span",
+          "x": 0,
+          "y": 70,
+          "w": 72.5,
+          "h": 30,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "GridFillShort",
+      "layout": [
+        {
+          "node": "grid",
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 40,
+          "scale": 1
+        },
+        {
+          "node": "a",
+          "x": 0,
+          "y": 0,
+          "w": 120,
+          "h": 50,
+          "scale": 1
+        },
+        {
+          "node": "b",
+          "x": 120,
+          "y": 50,
+          "w": 0,
+          "h": 0,
+          "scale": 1
+        },
+        {
+          "node": "c",
+          "x": 90,
+          "y": 30,
+          "w": 10,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "across",
+          "x": 120,
+          "y": 0,
+          "w": 0,
+          "h": 40,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "GridAlignNudge",
+      "layout": [
+        {
+          "node": "grid",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 100,
+          "scale": 1
+        },
+        {
+          "node": "end",
+          "x": 177,
+          "y": 78,
+          "w": 20,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "start",
+          "x": 105,
+          "y": 0.5,
+          "w": 20,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "fill",
+          "x": 3,
+          "y": 88,
+          "w": 196,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "center",
+          "x": 44,
+          "y": 31,
+          "w": 20,
+          "h": 10,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "GridCollapsedColumn",
+      "layout": [
+        {
+          "node": "grid",
+          "x": 0,
+          "y": 0,
+          "w": 200,
+          "h": 60,
+          "scale": 1
+        },
+        {
+          "node": "a",
+          "x": 0,
+          "y": 0,
+          "w": 30,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "b",
+          "x": 30,
+          "y": 0,
+          "w": 85,
+          "h": 10,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
+    },
+    {
+      "id": "GridDesired",
+      "layout": [
+        {
+          "node": "row",
+          "x": 0,
+          "y": 0,
+          "w": 300,
+          "h": 100,
+          "scale": 1
+        },
+        {
+          "node": "grid",
+          "x": 0,
+          "y": 0,
+          "w": 57,
+          "h": 32,
+          "scale": 1
+        },
+        {
+          "node": "a",
+          "x": 1,
+          "y": 1,
+          "w": 30,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "b",
+          "x": 32,
+          "y": 12,
+          "w": 25,
+          "h": 20,
+          "scale": 1
+        },
+        {
+          "node": "after",
+          "x": 57,
+          "y": 0,
+          "w": 10,
+          "h": 100,
+          "scale": 1
+        }
+      ],
+      "records": [],
+      "states": []
     }
   ]
 }

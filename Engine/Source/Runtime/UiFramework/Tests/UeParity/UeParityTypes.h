@@ -28,7 +28,9 @@ enum class NodeType : uint8 {
     Box,
     VStack,
     HStack,
-    Overlay
+    Overlay,
+    Canvas,
+    Grid
 };
 
 enum class SlotRule : uint8 {
@@ -118,6 +120,9 @@ enum class ParityFlow : uint8 {
 // 지정 없음을 뜻하는 크기다(UE FOptionalSize 미설정).
 inline constexpr float NoSize = -1.0f;
 
+// Grid 채움 비중을 줄 수 있는 칸 수다(생성기 UeUiParitySchema.MaxGridTracks와 같다).
+inline constexpr usize MaxGridTracks = 8;
+
 struct ParityVec2 {
     float x = 0;
     float y = 0;
@@ -158,14 +163,34 @@ struct StackProps {
     ParityFlow flow = ParityFlow::Inherit;
 };
 
-// 부모 종류별 slot이다. stack은 rule…vAlign, Overlay는 padding…zOrder를 쓴다. maxSize 0은 제한
-// 없음이다(UE SBoxPanel MaxSize와 같다).
+// 칸마다의 채움 비중이다. 0은 지정 없음과 같다(UE는 0인 칸을 측정 크기로 쓴다 — 47.3.1절).
+struct GridProps {
+    float columnFill[MaxGridTracks]{};
+    float rowFill[MaxGridTracks]{};
+};
+
+// 부모 종류별 slot이다. stack은 rule…maxSize와 padding…vAlign, Overlay는 padding…zOrder, Canvas는
+// anchors…canvasZOrder, Grid는 column…vAlign을 쓴다. maxSize 0은 제한 없음이다(UE SBoxPanel
+// MaxSize와 같다). 기본값은 UE slot 기본값이다(생성기가 늘 채운다).
 struct SlotDesc {
     SlotRule rule = SlotRule::Auto;
     float weight = 1;
     float shrink = 1;
     float minSize = 0;
     float maxSize = 0;
+    // Canvas anchor다. left·top이 최소, right·bottom이 최대다(UE FAnchors).
+    ParityMargin anchors{};
+    ParityMargin offset{0, 0, 1, 1};
+    ParityVec2 alignment{0.5f, 0.5f};
+    bool autoSize = false;
+    // UE SConstraintCanvas ZOrder는 float이다(Overlay zOrder와 다르다).
+    float canvasZOrder = 0;
+    int32 column = 0;
+    int32 row = 0;
+    int32 columnSpan = 1;
+    int32 rowSpan = 1;
+    int32 layer = 0;
+    ParityVec2 nudge{};
     ParityMargin padding{};
     ParityAlign hAlign = ParityAlign::Fill;
     ParityAlign vAlign = ParityAlign::Fill;
@@ -183,6 +208,7 @@ struct NodeDesc {
     ProbeProps probe{};
     BoxProps box{};
     StackProps stack{};
+    GridProps grid{};
     SlotDesc slot{};
 };
 
