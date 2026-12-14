@@ -190,6 +190,12 @@ void Host::Control(double seconds) noexcept {
             camera_.Market(true);
         } else if (input_.WasPressed(Key::Digit9)) {
             camera_.Pennant();
+        } else if (input_.WasPressed(Key::Digit0)) {
+            camera_.Overlook();
+        } else if (input_.WasPressed(Key::B)) {
+            camera_.Bridge();
+        } else if (input_.WasPressed(Key::M)) {
+            camera_.Square();
         }
     } else if (scene_ == Scene::Showroom) {
         if (input_.WasPressed(Key::R)) {
@@ -451,7 +457,9 @@ bool Host::Submit() noexcept {
             }
 
             if (scene_ == Scene::Citadel) {
-                Log::Info(LogHostLoop, "Citadel. R restart, Space flight, 1-9 views, G GI, V fog");
+                Log::Info(
+                    LogHostLoop,
+                    "Citadel. R restart, Space flight, 0-9 views, B bridge, M market, G GI, V fog");
             } else if (scene_ == Scene::Showroom) {
                 Log::Info(LogHostLoop,
                           "GI room. R reset, G GI, F exposure, V volumetric fog, Esc exit");

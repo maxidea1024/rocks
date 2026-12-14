@@ -187,7 +187,7 @@ Result<void> Lighting(World& world, ObjectHandle& fogHandle, Scene scene) noexce
                 settings.volumetricFogDistance = 21000;
                 settings.volumetricFogExtinctionScale = 1.25f;
                 settings.volumetricFogScatteringDistribution = 0.18f;
-                settings.fogInscatteringLuminance = LinearColor(350, 495, 680);
+                settings.fogInscatteringLuminance = LinearColor(310, 525, 805);
             }
             return value.SetSettings(settings);
         },
@@ -214,10 +214,10 @@ Result<void> Lighting(World& world, ObjectHandle& fogHandle, Scene scene) noexce
     auto sun = Spawn<DirectionalLight, DirectionalLightComponent>(
         world, Vec3d(0, 0, 2000), [room, castle](DirectionalLightComponent& value) noexcept {
             value.SetMobility(ComponentMobility::Movable);
-            const auto rotation = Rotator<double>(castle ? -17
+            const auto rotation = Rotator<double>(castle ? -36
                                                   : room ? -24
                                                          : -11,
-                                                  castle ? 78
+                                                  castle ? 51
                                                   : room ? 68
                                                          : 10,
                                                   0)
@@ -227,7 +227,7 @@ Result<void> Lighting(World& world, ObjectHandle& fogHandle, Scene scene) noexce
             }
 
             if (castle) {
-                if (auto tint = value.SetLightColor(LinearColor(1.0f, 0.908f, 0.795f)); !tint) {
+                if (auto tint = value.SetLightColor(LinearColor(1.0f, 0.959f, 0.895f)); !tint) {
                     return tint;
                 }
                 if (auto depth = value.SetDynamicShadowDistanceMovableLight(18500); !depth) {
@@ -263,7 +263,7 @@ Result<void> Lighting(World& world, ObjectHandle& fogHandle, Scene scene) noexce
                 return slope;
             }
 
-            return value.SetIntensity(castle ? 15800.0f : room ? 3650.0f : 18000.0f);
+            return value.SetIntensity(castle ? 18600.0f : room ? 3650.0f : 18000.0f);
         });
     if (!sun) {
         return sun;
@@ -351,9 +351,9 @@ Result<void> Station::Populate(World& world, const AssetLoader& loader, Scene sc
                           {"/Game/Breakwater/SM_ShutterOuter", &east_[2]}};
     SystemAllocator allocator;
     const Part roomMesh{"/Game/Breakwater/SM_GiRoom"};
-    const Part valley[] = {{"/Game/Breakwater/SM_Citadel"}, {"/Game/Breakwater/SM_Borough"},
-                           {"/Game/Breakwater/SM_Vale"},    {"/Game/Breakwater/SM_Wilds"},
-                           {"/Game/Breakwater/SM_Horizon"}, {"/Game/Breakwater/SM_Vault"}};
+    const Part valley[] = {{"/Game/Breakwater/SM_Citadel"},
+                           {"/Game/Breakwater/SM_Wilds"},
+                           {"/Game/Breakwater/SM_Vault"}};
     const Span<const Part> models = scene == Scene::Citadel ? Span<const Part>(valley)
                                     : room                  ? Span<const Part>(&roomMesh, 1)
                                                             : Span<const Part>(parts);

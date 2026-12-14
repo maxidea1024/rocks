@@ -31,7 +31,7 @@ def cook(commandlet, citadel=False):
         "Atlantic",
     )
     if citadel:
-        assets = ("Citadel", "Borough", "Vale", "Wilds", "Horizon", "Vault")
+        assets = ("Citadel", "Wilds", "Vault")
     sources = [project / "Sources" / f"SM_{part}.glb" for part in assets]
     if not citadel:
         sources.append(project / "Sources" / "SK_Keeper.glb")

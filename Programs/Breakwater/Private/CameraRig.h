@@ -42,6 +42,21 @@ public:
         }
     }
 
+    void Overlook() noexcept {
+        Citadel(96, false);
+        view_ = {-7910, -6800, 3400, -6, 36, 77};
+    }
+
+    void Bridge() noexcept {
+        Citadel(18, false);
+        view_ = {-3710, 2530, 685, -8, -87, 87};
+    }
+
+    void Square() noexcept {
+        Citadel(18, false);
+        view_ = {-3460, -3670, 497, -5, 82, 83};
+    }
+
     void Pennant() noexcept {
         Citadel(42, false);
         view_ = {700, 1400, 5650, 3, -41, 38};

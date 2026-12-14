@@ -13,6 +13,7 @@ from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from station import OUTPUT, export, material
+from citadel_maps import HEIGHTS
 
 rng = random.Random(1327)
 rand = rng.uniform
@@ -55,16 +56,36 @@ def packed(name, rgb, alpha=None):
     return img
 
 
+relief_materials = set()
+
+
 def mapped(asset, name, size, tint):
     mat = material(name, (1, 1, 1), 0.85)
     scales[mat] = size
     for key, channel in (("Diffuse", "Base Color"), ("Rough", "Roughness"), ("nor_gl", "Normal")):
         img = bpy.data.images.load(str(MAPS / (asset + "_" + key + ".jpg")), check_existing=True)
         if key == "Diffuse":
-            img = packed(name + " Albedo", pixels(img)[:, :, :3] * np.array(tint))
+            height = None
+            if asset in HEIGHTS:
+                relief_materials.add(name)
+                source = bpy.data.images.load(
+                    str(MAPS / (asset + "_Displacement.jpg")), check_existing=True
+                )
+                source.colorspace_settings.name = "Non-Color"
+                height = pixels(source)[:, :, 0]
+                low, high = np.percentile(height, [2, 98])
+                amount = 0.41 if asset in ("weathered_brown_planks", "roof_slates_02") else 0.87
+                height = 0.5 + amount * (
+                    np.clip((height - low) / max(high - low, 0.001), 0, 1) - 0.5
+                )
+            img = packed(name + " Albedo", pixels(img)[:, :, :3] * np.array(tint), height)
         else:
             img.colorspace_settings.name = "Non-Color"
-        texture(mat, channel, img)
+        tex = texture(mat, channel, img)
+        if channel == "Base Color" and name in relief_materials:
+            mat.node_tree.links.new(
+                tex.outputs["Alpha"], mat.node_tree.nodes.get("Principled BSDF").inputs["Alpha"]
+            )
     return mat
 
 
@@ -115,6 +136,16 @@ def surface(name, rgb, rough, size, kind="grain", metal=0, res=512):
     colour = np.maximum(0.12, 1 + tint[..., None]) * np.array(rgb)
     if kind == "brocade":
         colour[band] = (0.93, 0.55, 0.11)
+    if kind == "notice":
+        border = (abs(abs(x - 0.5) - 0.445) < 0.006) | (abs(abs(y - 0.5) - 0.456) < 0.006)
+        text = (
+            (abs(x - 0.5) < 0.34 + noise(1, 16) * 0.04)
+            & (abs(y - 0.5) < 0.284)
+            & ((y * 24) % 1 < 0.42)
+            & (noise(96, 26) > -0.5)
+        )
+        colour[border | text | ((abs(x - 0.5) < 0.25) & (abs(y - 0.86) < 0.021))] *= 0.17
+        colour[(x - 0.74) ** 2 + (y - 0.141) ** 2 < 0.004] = (0.27, 0.009, 0.007)
     dx = np.roll(relief, 1, 1) - np.roll(relief, -1, 1)
     dy = np.roll(relief, 1, 0) - np.roll(relief, -1, 0)
     n = np.stack((dx, dy, np.ones_like(dx)), axis=2)
@@ -161,13 +192,13 @@ glow = surface("Lantern", (1, 0.51, 0.083), 0.22, 1)
 lamp = glow.node_tree.nodes.get("Principled BSDF")
 lamp.inputs["Emission Color"].default_value = (1, 0.31, 0.038, 1)
 lamp.inputs["Emission Strength"].default_value = 290
-rock = mapped("rock_face_03", "Granite", 7, (0.48, 0.72, 0.96))
-moss = mapped("grass_ground", "Heath", 3.8, (0.45, 0.65, 0.34))
+rock = mapped("rock_face_03", "Granite", 2.58, (0.31, 0.416, 0.477))
+moss = mapped("grass_ground", "Heath", 1.62, (0.70, 0.92, 0.48))
 moor = mapped("aerial_grass_rock", "Moor", 28, (0.13, 0.22, 0.196))
 gold = surface("Birch", (0.76, 0.319, 0.026), 0.72, 2, "grass")
 rust = surface("Rowan", (0.447, 0.067, 0.018), 0.74, 2, "grass")
 water = surface("River", (0.013, 0.095, 0.118), 0.123, 8, "water", 0.27, 1024)
-road = mapped("grassy_cobblestone", "Setts", 3, (0.88, 0.99, 1.07))
+road = mapped("grassy_cobblestone", "Setts", 1.74, (0.53, 0.59, 0.66))
 coat = surface("Fallow", (0.175, 0.074, 0.036), 0.83, 0.43, "fur")
 
 
@@ -190,7 +221,9 @@ blades = pixels(bpy.data.images.load(str(MAPS / "shrub_02_Diffuse.jpg")))
 alpha = bpy.data.images.load(str(MAPS / "shrub_02_Alpha.jpg"))
 alpha.colorspace_settings.name = "Non-Color"
 blade = texture(
-    sedge, "Base Color", packed("Rush", blades[:, :, :3] * (0.213, 0.335, 0.137), pixels(alpha)[:, :, 0])
+    sedge,
+    "Base Color",
+    packed("Rush", blades[:, :, :3] * (0.213, 0.335, 0.137), pixels(alpha)[:, :, 0]),
 )
 sedge.node_tree.links.new(
     blade.outputs["Alpha"], sedge.node_tree.nodes.get("Principled BSDF").inputs["Alpha"]
@@ -205,6 +238,7 @@ class Mesh:
         self.name = name
         self.vertices, self.faces, self.slots, self.mats = [], [], [], []
         self.uv, self.smooth = {}, []
+        self.wind = {}
 
     def points(self, pts):
         n = len(self.vertices)
@@ -243,6 +277,18 @@ class Mesh:
             for j in f.loop_indices:
                 p = self.vertices[data.loops[j].vertex_index]
                 uv.data[j].uv = (p[a] / s, p[b] / s)
+        if self.wind:
+            # UV1의 U는 바람 가중치, V는 월드 위치에 따른 파동 위상이다.
+            wind = data.uv_layers.new(name="Sway", do_init=False)
+            weights = np.zeros((len(self.vertices), 2), dtype=np.float32)
+            weights[:, 1] = 1
+            for i, w in self.wind.items():
+                x, y, z = self.vertices[i]
+                weights[i] = (w, 1 - (0.12 * x + 0.047 * y + 0.082 * z))
+            loops = np.empty(len(data.loops), np.int32)
+            data.loops.foreach_get("vertex_index", loops)
+            wind.data.foreach_set("uv", weights[loops].ravel())
+            data.uv_layers.active_index = 0
         obj = bpy.data.objects.new(self.name, data)
         bpy.context.scene.collection.objects.link(obj)
         print("Built", self.name, len(self.faces), flush=True)
@@ -356,7 +402,12 @@ def flag(x, y, z, s):
                 g.face(
                     [last[j], row[j], row[j + 1], last[j + 1]],
                     silk,
-                    [(u - 1 / 48, j / 12), (u, j / 12), (u, (j + 1) / 12), (u - 1 / 48, (j + 1) / 12)],
+                    [
+                        (u - 1 / 48, j / 12),
+                        (u, j / 12),
+                        (u, (j + 1) / 12),
+                        (u - 1 / 48, (j + 1) / 12),
+                    ],
                     True,
                 )
         last = row
@@ -380,12 +431,12 @@ def lancet(x, y, z, w, h, a=0, lit=False, frame=True):
         g.face([center] + g.points([outline(i, r, 0), outline(i + 1, r, 0)]), shadow)
         if frame:
             ring = [
-                outline(i, r, -0.02),
-                outline(i, r * 1.29, -0.02),
-                outline(i + 1, r * 1.29, -0.02),
-                outline(i + 1, r, -0.02),
+                outline(i, r, -0.18),
+                outline(i, r * 1.29, -0.18),
+                outline(i + 1, r * 1.29, -0.18),
+                outline(i + 1, r, -0.18),
             ]
-            prism(ring, (0.16 * sin(a), -0.16 * cos(a), 0), trim if i % 3 else stone)
+            prism(ring, (0.32 * sin(a), -0.32 * cos(a), 0), trim if i % 3 else stone)
     if frame:
         for sign in (-1, 1):
             block(*pos(sign * 1.14 * r, 0, spring * 0.5), 0.28 * r, 0.32, spring, trim, a)
@@ -439,7 +490,8 @@ def tower(x, y, z, r, top, spire, standard=False):
     base = top + 3.4
     lathe(x, y, [(base - 0.18, r * 1.28), (base, r * 1.3)], wood, 40)
     profile = [
-        (base + spire * t, r * (1.24 * (1 - t) ** 1.55 + 0.018)) for t in (0, 0.14, 0.32, 0.53, 0.76, 1)
+        (base + spire * t, r * (1.24 * (1 - t) ** 1.55 + 0.018))
+        for t in (0, 0.14, 0.32, 0.53, 0.76, 1)
     ]
     lathe(x, y, profile, slate, 48)
     for k in range(1, 14):
@@ -582,6 +634,10 @@ def castle():
             beam(point(k), point(k + 1), 0.038, brass, 6)
         lantern(side * 3.21, -6.52, 16.1)
         beam((side * 3.21, -6.52, 16.06), (side * 3.21, -6, 15.78), 0.092, iron, 6)
+        center = side * 10.1 + 0.1275
+        beam((center - 1.41, -3.51, 21), (center + 1.41, -3.51, 21), 0.068, brass, 10)
+        for shift in (-1.02, 1.02):
+            beam((center + shift, -3.51, 21), (center + shift, -2.83, 20.56), 0.087, iron, 8)
         for i in range(9):
             x = side * 10.1 + (i - 4) * 0.255
             g.face(
@@ -627,14 +683,16 @@ def elevation(x, y):
     )
 
 
-setts = mapped("mossy_cobblestone", "MarketPaving", 2.75, (0.55, 0.58, 0.58))
+setts = mapped("cobblestone_floor_07", "MarketPaving", 2.35, (0.51, 0.54, 0.62))
 alleys = ((-19, -84, -40), (-40, 22, 48), (31, -76, -58), (-35, -78, -55))
 courts = []
 
 
 def land():
     # 거리와 집 앞마당은 지형 자체의 재질을 바꿔 경사면에서도 표면이 겹치지 않는다.
-    coords = list(range(-110, -69, 2)) + [i * 0.84 for i in range(-82, 48)] + list(range(41, 111, 2))
+    coords = (
+        list(range(-110, -69, 2)) + [i * 0.84 for i in range(-82, 48)] + list(range(41, 111, 2))
+    )
     rows = []
     for y in coords:
         rows.append(g.points([(x, y, elevation(x, y)) for x in coords]))
@@ -646,12 +704,13 @@ def land():
             if 4.3 < z < 11.5 and hypot(x, y - 11) < 30:
                 mat = rock
             elif abs(cy + 37) < 2.3 and -65 < cx < -7:
-                mat = road
+                mat = setts
             elif any(
-                abs(cx - path - 1.3 * sin(0.172 * cy)) < 1.6 and lo < cy < hi for path, lo, hi in alleys
+                abs(cx - path - 1.3 * sin(0.172 * cy)) < 1.6 and lo < cy < hi
+                for path, lo, hi in alleys
             ):
                 mat = road
-            elif (-52 < cx < -10 and -35 < cy < -26) or any(
+            elif (-52 < cx < -10 and -43 < cy < -26) or any(
                 abs(cx - u) < w and abs(cy - v) < d for u, v, w, d in courts
             ):
                 mat = setts
@@ -659,6 +718,375 @@ def land():
                 mat = moor if hypot(x, y) > 64 else moss
             g.face(ids, mat, smooth=True)
     block(0, 0, -0.25, 240, 240, 0.5, water)
+
+
+def cut_stone(x, y, z, w, d, h, mat, angle=0):
+    # 닳은 모서리를 가진 포석. 상단에 좁은 모따기를 두어 비스듬한 빛을 받는다.
+    a, b = cos(angle), sin(angle)
+    r = min(0.031, w * 0.1, d * 0.12)
+    last = None
+    for level, inset in ((-h, 0), (-r * 0.58, 0), (0, r * 0.52)):
+        u, v = w / 2 - inset, d / 2 - inset
+        ring = [
+            (-u + r, -v),
+            (u - r, -v),
+            (u, -v + r),
+            (u, v - r),
+            (u - r, v),
+            (-u + r, v),
+            (-u, v - r),
+            (-u, -v + r),
+        ]
+        row = g.points([(x + a * i - b * j, y + b * i + a * j, z + level) for i, j in ring])
+        if last:
+            for j in range(8):
+                g.face([last[j - 1], last[j], row[j], row[j - 1]], mat)
+        last = row
+    # 정점 탄젠트를 내보낼 수 있도록 팔각형 윗면을 삼각형으로 분할한다.
+    for j in range(1, 7):
+        g.face([last[0], last[j], last[j + 1]], mat)
+
+
+def stonework():
+    state = rng.getstate()
+    rng.seed(9214)
+    for side in (-1, 1):
+        for i in range(3):
+            center = 0.4 + 11 * i
+            # 아치 중심선을 따라 안쪽과 바깥쪽 반지름이 다른 쐐기돌을 쌓는다.
+            for k in range(25):
+                t0 = pi * (k + 0.018) / 25
+                t1 = pi * (k + 0.982) / 25
+                extra = 0.12 if k == 12 else rand(0.006, 0.052)
+                ring = []
+                for t, outer in ((t0, 0), (t1, 0), (t1, 1), (t0, 1)):
+                    ring.append(
+                        (
+                            center - (4.9 + outer * 0.43) * cos(t),
+                            -37 + side * 2.157,
+                            0.18 + (4.08 + outer * (0.46 + extra)) * sin(t),
+                        )
+                    )
+                prism(ring, (0, side * (0.07 + extra), 0), trim if k == 12 else ashlar)
+            for k in range(15):
+                x = center + (k - 7) * 0.664
+                cut_stone(x, -37 + side * 2, rand(6.096, 6.108), 0.657, 0.63, 0.18, trim)
+                if k % 3 == 1:
+                    block(x, -37 + side * 2.22, 4.86, 0.32, 0.25, 0.31, ashlar)
+            for k in range(10):
+                block(center + k - 4.5, -37 + side * 2.17, 5.106, 0.989, 0.235, 0.18, trim)
+        for i in range(4):
+            x = -5.1 + i * 11
+            # 상류의 물살을 가르는 교각과 물때가 남는 하부.
+            for top, radius, base, mat in (
+                (1.06, 1.2, -0.48, damp),
+                (2.19, 1.04, 1.06, damp),
+                (2.38, 1.11, 2.19, ashlar),
+                (3.23, 0.82, 2.38, stone),
+                (3.39, 0.88, 3.23, trim),
+            ):
+                prism(
+                    [
+                        (x + radius, -37 + side * 2.25, base),
+                        (x, -37 + side * (2.25 + 1.68 * radius), base),
+                        (x - radius, -37 + side * 2.25, base),
+                    ],
+                    (0, 0, top - base),
+                    mat,
+                )
+        # 배수 홈을 따라 길게 놓은 가장자리 돌과 바퀴가 닿는 두 줄.
+        for k in range(77):
+            x = -5.47 + 0.444 * k
+            cut_stone(x, -37 + 1.57 * side, 5.184 + rand(-0.003, 0.005), 0.434, 0.29, 0.103, ashlar)
+        for k in range(13):
+            x = 11.4 + side * (17.1 + 0.63 * k)
+            z = 5.12 - 0.174 * k
+            prism(
+                [
+                    (x, -39, z),
+                    (x + side * 0.63, -39, z - 0.174),
+                    (x + side * 0.63, -35, z - 0.174),
+                    (x, -35, z),
+                ],
+                (0, 0, -2.67),
+                road,
+            )
+            for edge in (-1, 1):
+                cut_stone(x + side * 0.315, -37 + edge * 1.86, z + 0.076, 0.619, 0.32, 0.27, trim)
+    # 중앙 크라운에서 양옆으로 흘러내리는 포장. 줄눈은 엇갈리게 놓는다.
+    for j in range(11):
+        dy = (j - 5) * 0.249
+        for k in range(92):
+            x = -5.46 + 0.366 * k + 0.177 * (j % 2)
+            z = 5.158 + 0.037 * (1 - abs(dy) / 1.4) - 0.012 * (abs(j - 5) == 3)
+            cut_stone(
+                x,
+                -37 + dy,
+                z + rand(-0.003, 0.003),
+                rand(0.353, 0.36),
+                0.24,
+                0.104,
+                rock,
+                rand(-0.018, 0.018),
+            )
+    for j in range(2):
+        for k in range(85):
+            x = -51 + k * 0.436
+            y = -37 + (1 if j else -1) * (1.67 + rand(-0.036, 0.036))
+            cut_stone(x, y, elevation(x, y) + 0.064, 0.415, 0.28, 0.18, ashlar, rand(-0.04, 0.04))
+    rng.setstate(state)
+
+
+def square():
+    state = rng.getstate()
+    rng.seed(701)
+    # 공고문은 양피지에 활자 행과 테두리, 봉랍을 찍고 아래 모서리만 말아 올린다.
+    paper = surface("Parchment", (0.71, 0.54, 0.34), 0.87, 1, "notice")
+    x, y = -29.2, -32.99
+    z = elevation(x, y)
+    for s in (-1, 1):
+        block(x + s * 1.04, y, z + 0.94, 0.14, 0.18, 2.78, wood)
+        block(x + s * 1.04, y, z + 2.34, 0.196, 0.243, 0.094, cedar)
+    for i in range(6):
+        block(x, y, z + 0.96 + i * 0.214, 1.95, 0.104, 0.208, boards)
+    for h in (0.843, 2.17):
+        block(x, y, z + h, 2.41, 0.245, 0.107, cedar)
+    for i, (dx, t, w, h) in enumerate(
+        [
+            (-0.69, 1.73, 0.35, 0.45),
+            (-0.23, 1.49, 0.39, 0.58),
+            (0.34, 1.7, 0.43, 0.61),
+            (0.72, 1.25, 0.26, 0.36),
+            (-0.68, 1.13, 0.31, 0.32),
+        ]
+    ):
+        a = rand(-0.14, 0.14)
+        prev = None
+        for j in range(7):
+            v = (j / 6 - 0.5) * h
+            row = g.points(
+                [
+                    (
+                        x + dx + u * cos(a) - v * sin(a),
+                        y - 0.058 - 0.061 * (1 - j / 6) ** 6,
+                        z + t + v * cos(a) + u * sin(a),
+                    )
+                    for u in (-w / 2, w / 2)
+                ]
+            )
+            if prev:
+                g.face(
+                    prev + row[::-1],
+                    paper,
+                    [(0, (j - 1) / 6), (1, (j - 1) / 6), (1, j / 6), (0, j / 6)],
+                )
+            prev = row
+        beam(
+            (x + dx, y - 0.053, z + t + 0.413 * h),
+            (x + dx, y - 0.08, z + t + 0.413 * h),
+            0.017,
+            shadow,
+            8,
+        )
+    for x, y in [(-24, -40.9), (-30, -41.3), (-39, -41.2)]:
+        z = elevation(x, y)
+        for offset, width, top in ((0, 0.92, 0.84), (-0.94, 0.39, 0.46), (0.94, 0.39, 0.46)):
+            for s in (-1, 1):
+                block(
+                    x + s * 0.89, y + offset, z + top * 0.36, 0.143, width * 0.81, top * 1.22, wood
+                )
+            for j in range(3):
+                block(
+                    x,
+                    y + offset + (j - 1) * width / 3,
+                    z + top,
+                    2.31,
+                    width / 3 - 0.009,
+                    0.114,
+                    boards,
+                )
+        for j in range(5):
+            u = x + rand(-0.87, 0.87)
+            v = y + (j % 2 - 0.5) * 0.54
+            lathe(
+                u,
+                v,
+                [(z + 0.898, 0.044), (z + 1.02, 0.061), (z + 1.02, 0.05), (z + 0.92, 0.036)],
+                wine if j % 2 else green,
+                12,
+            )
+        for j in range(3):
+            u = x - 1.84 + rand(-0.12, 0.12)
+            v = y - 0.81 + j * 0.85
+            b = elevation(u, v) - 0.09
+            lathe(
+                u,
+                v,
+                [(b, 0.29), (b + 0.48, 0.376), (b + 1, 0.29), (b + 1, 0.001)],
+                boards,
+                20,
+                False,
+            )
+            for h, r in ((0.091, 0.32), (0.42, 0.39), (0.88, 0.324)):
+                lathe(u, v, [(b + h, r), (b + h + 0.052, r)], shadow, 20)
+    for i in range(160):
+        u, v = rand(-42, -20), choice((-32.58, -41.97)) + rand(-0.23, 0.23)
+        flower(
+            u, v, elevation(u, v) + rand(0.1, 0.19), rand(0.017, 0.049), choice((ivory, gold, wine))
+        )
+    rng.setstate(state)
+
+
+def source_meshes(name):
+    # Poly Haven glTF의 로컬 좌표와 UV를 유지하고 전시용 노드 배치는 버린다.
+    base = MAPS / name
+    doc = json.loads((base / (name + ".gltf")).read_text())
+    data = (base / (name + ".bin")).read_bytes()
+
+    def read(index):
+        entry = doc["accessors"][index]
+        view = doc["bufferViews"][entry["bufferView"]]
+        assert "byteStride" not in view
+        dim = {"SCALAR": 1, "VEC2": 2, "VEC3": 3}[entry["type"]]
+        fmt = {5121: "u1", 5123: "<u2", 5125: "<u4", 5126: "<f4"}[entry["componentType"]]
+        return np.frombuffer(
+            data, fmt, entry["count"] * dim, view.get("byteOffset", 0) + entry.get("byteOffset", 0)
+        ).reshape(-1, dim)
+
+    for mesh in doc["meshes"]:
+        for p in mesh["primitives"]:
+            attr = p["attributes"]
+            vertices = read(attr["POSITION"])[:, [0, 2, 1]].copy()
+            vertices[:, 1] *= -1
+            uv = read(attr["TEXCOORD_0"]).copy()
+            uv[:, 1] = 1 - uv[:, 1]
+            yield doc["materials"][p["material"]]["name"], vertices, read(p["indices"]).reshape(
+                -1, 3
+            ), uv
+
+
+def simplify_tree(v, f, uv, budget):
+    mesh = bpy.data.meshes.new("CanopySource")
+    mesh.from_pydata(v.tolist(), [], f.tolist())
+    layer = mesh.uv_layers.new()
+    layer.data.foreach_set("uv", uv[f.ravel()].ravel())
+    obj = bpy.data.objects.new(mesh.name, mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    bpy.context.view_layer.objects.active = obj
+    dec = obj.modifiers.new("BranchBudget", "DECIMATE")
+    dec.ratio = min(1.0, budget / len(f))
+    dec.use_collapse_triangulate = True
+    bpy.ops.object.modifier_apply(modifier=dec.name)
+    mesh = obj.data
+    layer = mesh.uv_layers.active.data
+    # 얇은 가지 양면이 단순화 중 같은 위치로 수렴할 때 중복 삼각형을 남기지 않는다.
+    verts = [tuple(v.co) for v in mesh.vertices]
+    seen = set()
+    faces = []
+    for poly in mesh.polygons:
+        key = tuple(sorted(tuple(round(k, 4) for k in verts[i]) for i in poly.vertices))
+        if len(set(key)) < 3 or key in seen or poly.area < 0.000002:
+            continue
+        seen.add(key)
+        faces.append((list(poly.vertices), [tuple(layer[i].uv) for i in poly.loop_indices]))
+    result = verts, faces
+    bpy.data.objects.remove(obj, do_unlink=True)
+    return result
+
+
+def shade_trees():
+    # 한 그루의 원본 가지 분기, 잎 분포와 UV를 보존하고 수관 밀도에 따라 잔가지로 묶는다.
+    mat = material("Alder", (1, 1, 1), 0.88)
+    scales[mat] = 1
+    diffuse = pixels(bpy.data.images.load(str(MAPS / "tree_small_02_leaves_diff.jpg")))
+    opacity = bpy.data.images.load(str(MAPS / "tree_small_02_leaves_alpha.jpg"))
+    opacity.colorspace_settings.name = "Non-Color"
+    a = pixels(opacity)[:, :, 0]
+    # 아틀라스의 인접 섬과 패딩을 잘라 여섯 잎이 달린 줄기만 남긴다.
+    yy, xx = np.indices(a.shape)
+    a[(xx < 549) | (xx > 868) | (yy < 402) | (yy > 986)] = 0
+    a[(xx > 843) & (yy > 824)] = 0
+    a[(xx < 693) & (yy > 887)] = 0
+    tex = texture(mat, "Base Color", packed("AlderLeaf", diffuse[:, :, :3] * (0.68, 0.93, 0.52), a))
+    mat.node_tree.links.new(
+        tex.outputs["Alpha"], mat.node_tree.nodes.get("Principled BSDF").inputs["Alpha"]
+    )
+    normal = bpy.data.images.load(str(MAPS / "tree_small_02_leaves_nor_gl.jpg"))
+    normal.colorspace_settings.name = "Non-Color"
+    texture(mat, "Normal", normal)
+    bark = material("AlderBark", (1, 1, 1), 0.86)
+    scales[bark] = 1
+    for kind, channel in (("diff", "Base Color"), ("nor_gl", "Normal")):
+        im = bpy.data.images.load(
+            str(MAPS / "tree_small_02" / "textures" / ("tree_small_02_" + kind + "_1k.jpg"))
+        )
+        if kind == "nor_gl":
+            im.colorspace_settings.name = "Non-Color"
+        texture(bark, channel, im)
+    woody = []
+    for name, vs, faces, uv in source_meshes("tree_small_02"):
+        if name.endswith("leaves"):
+            crown = vs[::31].copy()
+        else:
+            woody.append(
+                (
+                    *simplify_tree(vs, faces, uv, 1850 if name.endswith("trunk") else 3350),
+                    bark if name.endswith("trunk") else wood,
+                )
+            )
+    for x, y in [
+        (-44, -33),
+        (-34, -43.2),
+        (-20, -43.6),
+        (-18, -31),
+        (-50, -39),
+        (27, -40),
+        (38, -30),
+        (17, -68),
+        (-22, -57),
+        (-15, -74),
+        (20, -20),
+        (32, 7),
+        (-28, 6),
+        (-14, -16),
+    ]:
+        z = elevation(x, y) - 0.19
+        s = rand(1.59, 2.54)
+        turn = rand(0, tau)
+        width = rand(0.73, 1.12)
+
+        def point(i, j, k):
+            return (
+                x + s * width * (i * cos(turn) - j * sin(turn)),
+                y + s * width * (i * sin(turn) + j * cos(turn)),
+                z + s * k,
+            )
+
+        for v, polys, m in woody:
+            row = g.points([point(*p) for p in v])
+            for ids, uv in polys:
+                g.face([row[i] for i in ids], m, uv, True)
+        for k in range(1230):
+            center = Vector(point(*choice(crown)))
+            a = rand(0, tau)
+            axis = Vector((cos(a), sin(a), rand(-0.85, 1.15))).normalized()
+            lateral = axis.orthogonal().normalized()
+            side = (lateral * cos(k) + axis.cross(lateral) * sin(k)) * s * rand(0.055, 0.093)
+            reach = axis * s * rand(0.21, 0.34)
+            start = center - reach * 0.22
+            ids = g.points(
+                [
+                    tuple(q)
+                    for q in (
+                        start - side,
+                        start + side,
+                        start + reach + side,
+                        start + reach - side,
+                    )
+                ]
+            )
+            g.wind.update(zip(ids, (0.22, 0.22, 1, 1)))
+            g.face(ids, mat, [(0.531, 0.382), (0.857, 0.382), (0.857, 0.976), (0.531, 0.976)])
 
 
 def bridge():
@@ -701,9 +1129,7 @@ def bridge():
         for i in range(3):
             x = 0.4 + i * 11
             block(x, -37 + s * 2, 5.53, 10, 0.47, 0.82, stone)
-            block(x, -37 + s * 2, 6, 10, 0.58, 0.12, trim)
-        for j in range(13):
-            block(11.4 + s * (17.415 + 0.63 * j), -37, 3.65 - 0.16 * j, 0.63, 4, 2.92, road)
+    stonework()
 
 
 def lump(x, y, z, w, d, h, m, n=9, rough=0.17, smooth=False):
@@ -895,11 +1321,15 @@ def cottage(x, y, a, s, loft=True):
                 for j in range(4):
                     u = t * (0.45 + w * 0.117 * j)
                     box(u, v + side * 0.132, ledge - 0.191, 0.14, 0.424, 0.204, wood)
-                    brace(u, v - side * 0.324, ledge - 0.67, u, v + side * 0.167, ledge - 0.169, 0.089)
+                    brace(
+                        u, v - side * 0.324, ledge - 0.67, u, v + side * 0.167, ledge - 0.169, 0.089
+                    )
         # 다락 환기창과 도르래가 달린 인양 보.
         box(0, v + side * 0.139, h + peak * 0.224, 0.87, 0.102, 0.918, shadow)
         for k in range(7):
-            box(0, v + side * 0.206, h + peak * 0.224 + 0.112 * (k - 3), 0.834, 0.094, 0.056, boards)
+            box(
+                0, v + side * 0.206, h + peak * 0.224 + 0.112 * (k - 3), 0.834, 0.094, 0.056, boards
+            )
         for t in (-1, 1):
             box(0.47 * t, v + side * 0.158, h + peak * 0.224, 0.099, 0.183, 1.028, wood)
         if shop and side == -1:
@@ -950,7 +1380,13 @@ def cottage(x, y, a, s, loft=True):
                 # Dormer apron sinks under the main slates.
                 box(u0, t, k, 0.246 * w, 1.452, peak * 0.66, boards)
                 gable(
-                    *p(u0, t, k + 0.33 * peak), 1.46, 0.25 * w, 0.871, boards, slate, a + side * pi / 2
+                    *p(u0, t, k + 0.33 * peak),
+                    1.46,
+                    0.25 * w,
+                    0.871,
+                    boards,
+                    slate,
+                    a + side * pi / 2
                 )
                 window(side * w * 0.395, t, k + 0.132 * peak, 0.719, 0.824, side, False, shop)
     for j in range(14):
@@ -982,7 +1418,9 @@ def cottage(x, y, a, s, loft=True):
         window(side * w * 0.14, -front, 1.83, 0.9, 1.25, 2, False)
         box(door + side * 0.735, front - 0.144, 1.51, 0.166, 0.328, 2.49, wood)
         for j in range(4):
-            box(side * (w / 2 + 0.064), front - 0.057, 0.82 + 0.383 * j, 0.317, 0.429, 0.346, ashlar)
+            box(
+                side * (w / 2 + 0.064), front - 0.057, 0.82 + 0.383 * j, 0.317, 0.429, 0.346, ashlar
+            )
     box(door, front - 0.16, 2.72, 1.75, 0.354, 0.213, wood)
     for i in range(8):
         box(door + (i - 3.5) * 0.164, front - 0.188, 1.511, 0.161, 0.17, 2.191, paint)
@@ -995,12 +1433,22 @@ def cottage(x, y, a, s, loft=True):
 
         def ring(k):
             return p(
-                door + 0.421 + 0.088 * sin(tau * k / 12), front - 0.337, 1.46 + 0.11 * cos(tau * k / 12)
+                door + 0.421 + 0.088 * sin(tau * k / 12),
+                front - 0.337,
+                1.46 + 0.11 * cos(tau * k / 12),
             )
 
         beam(ring(j), ring(j + 1), 0.019, brass, 5)
     for j in range(4):
-        box(door, front - 0.49 - j * 0.309, 0.212 - 0.156 * j, 1.85 + 0.113 * j, 0.307, 0.478, ashlar)
+        box(
+            door,
+            front - 0.49 - j * 0.309,
+            0.212 - 0.156 * j,
+            1.85 + 0.113 * j,
+            0.307,
+            0.478,
+            ashlar,
+        )
     box(door + 0.977, front - 0.231, 2.207, 0.237, 0.46, 0.071, iron)
     for z in (1.78, 2.158):
         box(door + 0.977, front - 0.431, z, 0.292, 0.28, 0.065, iron)
@@ -1023,7 +1471,9 @@ def cottage(x, y, a, s, loft=True):
             for j in range(5):
 
                 def awning(du, t):
-                    return p(u + du, front - 0.25 - 1.413 * t, 2.825 - 0.479 * t - 0.118 * sin(pi * t))
+                    return p(
+                        u + du, front - 0.25 - 1.413 * t, 2.825 - 0.479 * t - 0.118 * sin(pi * t)
+                    )
 
                 g.face(
                     g.points(
@@ -1057,7 +1507,9 @@ def cottage(x, y, a, s, loft=True):
         brace(u, front - 0.026, 3.73, u, front - 1.641, 3.73, 0.058, iron)
         brace(u, front - 0.39, 4.231, u, front - 1.32, 3.73, 0.044, iron)
         for j in (-1, 1):
-            brace(u, front - 1.176 + j * 0.311, 3.73, u, front - 1.176 + j * 0.311, 3.368, 0.02, iron)
+            brace(
+                u, front - 1.176 + j * 0.311, 3.73, u, front - 1.176 + j * 0.311, 3.368, 0.02, iron
+            )
             box(u, front - 1.176, 2.97 + j * 0.379, 0.159, 0.961, 0.08, brass)
         box(u, front - 1.176, 2.97, 0.123, 0.901, 0.724, paint)
         for t in (-1, 1):
@@ -1142,7 +1594,13 @@ def cottage(x, y, a, s, loft=True):
                     cedar,
                 )
                 box(
-                    u + side * (half + 0.018), v, b + half + t * (half - 0.047), 0.08, size, 0.094, cedar
+                    u + side * (half + 0.018),
+                    v,
+                    b + half + t * (half - 0.047),
+                    0.08,
+                    size,
+                    0.094,
+                    cedar,
                 )
             brace(
                 u - half,
@@ -1168,7 +1626,11 @@ def cottage(x, y, a, s, loft=True):
             thicket(*p(u1, v, height(u1, v) - 0.068), local.uniform(0.18, 0.63))
     if shop:
         for j, (u, v) in enumerate(
-            ((w / 2 + 0.07, front - 0.98), (w / 2 + 0.87, front - 1.19), (w / 2 + 0.65, front - 0.38))
+            (
+                (w / 2 + 0.07, front - 0.98),
+                (w / 2 + 0.87, front - 1.19),
+                (w / 2 + 0.65, front - 0.38),
+            )
         ):
             b = height(u, v) - 0.035
             crate(u, v, b, 0.692)
@@ -1262,7 +1724,7 @@ def borough():
         block(x, y, z + 0.91, 4, 2, 0.21, cedar)
         for j in range(8):
             u = x - 2 + j * 0.5
-            mat = ivory if j % 2 else (red if i % 2 else slate)
+            mat = render if j % 2 else (wine if i % 2 else green)
             g.face(
                 g.points(
                     [
@@ -1289,7 +1751,7 @@ def borough():
 def spruce(x, y, z, h, detail):
     # 가지의 3차원 방향에 따라 마스크의 두 축을 잡는다. 원경에는 가지 수를 줄인다.
     beam((x, y, z - 0.65), (x, y, z + h * 0.98), 0.016 * h, wood, 6 if detail else 4, 0.008)
-    count = 108 if detail else 39
+    count = 86 if detail else 29
     width = h * rand(0.155, 0.239)
     phi = rand(0, tau)
     for k in range(count):
@@ -1309,29 +1771,75 @@ def spruce(x, y, z, h, detail):
                 (x + dx + cx, y + dy + cy, b + dz + cz),
                 (x + dx - cx, y + dy - cy, b + dz - cz),
             ]
-            g.face(g.points(p), leaf, [(0.276, 0.216), (0.68, 0.216), (0.68, 0.593), (0.276, 0.593)])
+            ids = g.points(p)
+            g.wind.update(zip(ids, (0, 0, 0.65 + 0.32 * t, 0.65 + 0.32 * t)))
+            g.face(ids, leaf, [(0.276, 0.216), (0.68, 0.216), (0.68, 0.593), (0.276, 0.593)])
+
+
+grass = material("Bermuda", (1, 1, 1), 0.82)
+scales[grass] = 1
+mask = bpy.data.images.load(str(MAPS / "grass_bermuda_01_Alpha.jpg"))
+mask.colorspace_settings.name = "Non-Color"
+blade_color = pixels(bpy.data.images.load(str(MAPS / "grass_bermuda_01_Diffuse.jpg")))
+spray = texture(
+    grass,
+    "Base Color",
+    packed("Meadow", blade_color[:, :, :3] * (0.69, 0.84, 0.49), pixels(mask)[:, :, 0]),
+)
+grass.node_tree.links.new(
+    spray.outputs["Alpha"], grass.node_tree.nodes.get("Principled BSDF").inputs["Alpha"]
+)
+normal = bpy.data.images.load(str(MAPS / "grass_bermuda_01_nor_gl.jpg"))
+normal.colorspace_settings.name = "Non-Color"
+texture(grass, "Normal", normal)
+tufts = []
+for _, v, f, uv in source_meshes("grass_bermuda_01"):
+    if 0.059 < v[:, 2].max() and len(f) < 40:
+        v[:, 2] -= v[:, 2].min()
+        tufts.append(((v / v[:, 2].max()).tolist(), [(list(ids), uv[ids].tolist()) for ids in f]))
+assert tufts
 
 
 def thicket(x, y, z, h):
-    for j in range(12):
-        t = j * 2.4
-        dx, dy = cos(t), sin(t)
-        l = h * rand(0.2, 0.84)
-        r = h * 0.041
-        height = h * rand(0.62, 1.21) - 0.36 * l
-        p = [
-            (x + dy * r, y - dx * r, z),
-            (x - dy * r, y + dx * r, z),
-            (x + dx * l - dy * r, y + dy * l + dx * r, z + height),
-            (x + dx * l + dy * r, y + dy * l - dx * r, z + height),
-        ]
-        g.face(g.points(p), sedge, [(0.509, 0.15), (0.624, 0.15), (0.624, 0.69), (0.509, 0.69)])
+    vs, faces = choice(tufts)
+    angle = rand(0, tau)
+    a, b = cos(angle), sin(angle)
+    h = min(h, 0.54)
+    width = h * rand(0.88, 1.43)
+    row = g.points(
+        [(x + width * (i * a - j * b), y + width * (i * b + j * a), z + h * k) for i, j, k in vs]
+    )
+    g.wind.update((i, min(1, max(0, v[2])) ** 1.75 * min(h * 1.6, 0.72)) for i, v in zip(row, vs))
+    for ids, uv in faces:
+        g.face([row[i] for i in ids], grass, uv, True)
+
+
+def verge():
+    state = rng.getstate()
+    rng.seed(644)
+    for i in range(375):
+        x, y = rand(-52, 49), rand(-81, -10)
+        if abs(x - channel(y)) < 9 or abs(y + 37) < 2.6 or (-52 < x < -9 and -43 < y < -26):
+            continue
+        if any(abs(x - u) < w and abs(y - v) < d for u, v, w, d in courts):
+            continue
+        if hypot(x, y - 11) < 27 or (abs(x) < 4 and y > -34):
+            continue
+        for j in range(12):
+            u, v = x + rand(-1.36, 1.36), y + rand(-0.63, 0.63)
+            thicket(u, v, elevation(u, v) - 0.042, rand(0.135, 0.37))
+    rng.setstate(state)
 
 
 def ivy():
     # 곡면에 맞춰 자라는 줄기와 덩굴 잎. 창과 인접한 구역은 비워 둔다.
     vine = random.Random(610)
-    for x, y, r, z in ((-15, -2, 4.15, 22), (15, -2, 4.42, 23), (-15, 24, 3.8, 24), (15, 24, 3.8, 22)):
+    for x, y, r, z in (
+        (-15, -2, 4.15, 22),
+        (15, -2, 4.42, 23),
+        (-15, 24, 3.8, 24),
+        (15, 24, 3.8, 22),
+    ):
         for axis in (-2.5, -1.47, -0.54, 0.48, 1.39, 2.62):
             if vine.random() < 0.26:
                 continue
@@ -1345,9 +1853,9 @@ def ivy():
                     h = z - 0.28 - 0.14 * k
                     theta = offset + 0.05 * sin(k * 0.19 + j) + 0.023 * cos(k * 0.24)
                     u, v = sin(theta), -cos(theta)
-                    rad = r + 0.075 + max(0, 15.17 - h) * 0.021
+                    rad = r + 0.012 + (0.111 if h < z - 7 else 0)
                     point = (x + u * rad, y + v * rad, h)
-                    if last and j % 3 == 0:
+                    if last:
                         beam(last, point, 0.018, wood, 4, caps=False)
                     last = point
                     for side in (-1, 1):
@@ -1380,6 +1888,7 @@ def woodland():
     crags()
     fauna()
     ivy()
+    verge()
     for i in range(810):
         x, y = rand(-97, 97), rand(-87, 99)
         if any(hypot(x - u, y - v) < 7.3 for u, v in lots):
@@ -1403,7 +1912,7 @@ def woodland():
     for x, y, h in [
         (-20, -74, 11),
         (-17, -53, 8),
-        (-22, -34, 9),
+        (-23, -17, 9),
         (24, -43, 8),
         (18, -28, 7),
         (-27, -5, 11),
@@ -1412,15 +1921,15 @@ def woodland():
         (10, -78, 8),
     ]:
         spruce(x, y, elevation(x, y), h, True)
-    for i in range(2280):
+    for i in range(3140):
         y = rand(-95, -16)
         x = channel(y) + choice((-1, 1)) * rand(8.45, 12.76)
         z = elevation(x, y) - 0.11
         h = rand(0.15, 0.68)
         thicket(x, y, z, h)
-    for i in range(1740):
+    for i in range(2690):
         x, y = rand(-23, -11), rand(-73, -56)
-        thicket(x, y, elevation(x, y) - 0.075, rand(0.16, 0.49))
+        thicket(x, y, elevation(x, y) - 0.041, rand(0.22, 0.52))
     for i in range(360):
         a = rand(0, tau)
         r = rand(17.5, 27)
@@ -1448,7 +1957,9 @@ def scan_set(asset, faces):
         mat.use_backface_culling = asset not in ("coastal_cliff_02", "rock_face_01")
         verts = [tuple(v.co) for v in data.vertices]
         uv = data.uv_layers.active.data
-        polys = [(list(f.vertices), [tuple(uv[j].uv) for j in f.loop_indices]) for f in data.polygons]
+        polys = [
+            (list(f.vertices), [tuple(uv[j].uv) for j in f.loop_indices]) for f in data.polygons
+        ]
         result.append((verts, polys, mat))
         bpy.data.objects.remove(obj, do_unlink=True)
     return result
@@ -1464,17 +1975,159 @@ def place_scan(source, x, y, z, width, depth, height, angle):
         g.face([points[j] for j in ids], mat, uv, True)
 
 
+def escarpments(rocks, bluff):
+    # 서로 맞닿는 단구 단면으로 절벽의 전면과 윗면을 잇는다.
+    # 바위와 나무는 같은 단면의 꼭짓점에 고정해 절벽 아래가 비지 않게 한다.
+    state = rng.getstate()
+    rng.seed(4807)
+    n = 516
+    base = []
+    for i in range(n):
+        a = tau * i / n
+        r = 122 + 8 * cos(5 * a) + 6 * sin(11 * a) + 2 * cos(27 * a) + rand(-1.5, 1.5)
+        h = 36 + 13 * sin(4 * a + 1) + 8 * cos(9 * a) + 4 * sin(17 * a) + rand(-0.73, 0.73)
+        base.append((r, h * (0.66 if sin(a) < -0.72 else 1)))
+    last = None
+    for j, (run, rise) in enumerate(
+        [
+            (-15, 0),
+            (-6, 0.27),
+            (-2, 0.32),
+            (-1, 0.52),
+            (0, 0.64),
+            (7, 0.66),
+            (9, 0.81),
+            (10, 0.96),
+            (16, 1),
+            (28, 0.81),
+            (52, 0.20),
+        ]
+    ):
+        pts = []
+        for i, (r, h) in enumerate(base):
+            a = tau * i / n
+            d = r + run + rand(-0.38, 0.38)
+            z = h * rise + rand(-0.48, 0.48)
+            pts.append((d * cos(a), d * sin(a), z))
+        row = g.points(pts)
+        if last:
+            for i in range(n):
+                g.face(
+                    [last[i - 1], row[i - 1], row[i], last[i]],
+                    moor if j in (2, 5, 8, 9, 10) else rock,
+                    smooth=True,
+                )
+        last = row
+        if j in (2, 5, 8):
+            for i, (x, y, z) in enumerate(pts):
+                if j == 5 and i % 13 == 0:
+                    # 침식면의 뒤쪽은 단구 안에 묻고 바깥쪽에만 스캔의 요철을 드러낸다.
+                    a = tau * i / n
+                    place_scan(
+                        bluff,
+                        x - 5 * cos(a),
+                        y - 5 * sin(a),
+                        z * 0.79,
+                        rand(18, 28),
+                        rand(10, 16),
+                        z * 0.68,
+                        a - pi / 2 + rand(-0.23, 0.23),
+                    )
+                if i % 19 == 0:
+                    size = rand(4.5, 9.3)
+                    place_scan(
+                        choice(rocks), x, y, z - 0.18 * size, 1.54 * size, size, size, rand(0, tau)
+                    )
+                elif sin(i * 0.122 + j) + rand(-0.86, 0.86) > 0.23:
+                    spruce(x, y, z - 0.7, rand(4.2, 12.8), False)
+    rng.setstate(state)
+
+
+def overlook():
+    # 서남쪽 능선의 전망대. 널판을 가로질러 목재 결이 이어지지 않도록 이음새를 엇갈린다.
+    state = rng.getstate()
+    rng.seed(8851)
+    x, y, z = -68, -83, 32
+    # 전망대 하부의 석조 기단과 돌출된 끝의 대각 버팀보.
+    block(x, y, 17.85, 12.4, 9.13, 23.22, damp)
+    block(x, y, 29.64, 13.98, 10.26, 0.36, ashlar)
+    for side in (-1, 1):
+        for j in range(5):
+            u = x - 5.8 + 2.9 * j
+            block(u, y + side * 4.62, 18, 0.88, 0.95, 22.86, stone)
+            block(u, y + side * 4.7, 29.19, 1.08, 1.04, 0.38, trim)
+    for j in range(33):
+        split = x + rand(-2, 2)
+        for left, right in [(x - 7, split), (split, x + 7)]:
+            block(
+                (left + right) / 2,
+                y - 5 + j * 0.31,
+                z + rand(-0.012, 0.012),
+                right - left - 0.014,
+                0.298,
+                0.136,
+                boards,
+            )
+    for j in range(9):
+        u = x - 6.8 + 1.7 * j
+        block(u, y, z - 0.26, 0.32, 10.45, 0.36, wood)
+        for side in (-1, 1):
+            v = y + side * 4.94
+            block(u, v, z - 0.6875, 0.216, 0.208, 4.025, cedar)
+            block(u, v, z + 1.37, 0.248, 0.247, 0.052, wood)
+            if j < 8:
+                block(u + 0.85, v, z + 1.06, 1.49, 0.132, 0.175, boards)
+                block(u + 0.85, v, z + 0.42, 1.49, 0.088, 0.11, wood)
+                beam((u, v, z - 1.9), (u + 1.7, v, z - 0.33), 0.127, wood)
+                for h in (0.42, 1.06):
+                    beam((u, v - 0.12, z + h), (u, v + 0.12, z + h), 0.032, shadow, 8)
+    rng.setstate(state)
+
+
+def market_lane():
+    # 비에 젖은 적갈색 발판과 가판대 사이의 풀. 길 한가운데는 마차가 다닐 수 있게 비운다.
+    state = rng.getstate()
+    rng.seed(204)
+    wet = mapped("weathered_brown_planks", "OiledLarch", 2.2, (0.37, 0.095, 0.046))
+    shader = wet.node_tree.nodes.get("Principled BSDF")
+    socket = shader.inputs["Roughness"]
+    wet.node_tree.links.remove(socket.links[0])
+    socket.default_value = 0.24
+    for j in range(14):
+        x = -37 + 0.256 * j
+        y = -34.6 + rand(-0.075, 0.075)
+        z = max(elevation(x, y + t) for t in (-1, 0, 1)) + 0.017
+        block(x, y, z, rand(0.224, 0.249), rand(2.18, 2.48), 0.135, wet if j % 5 else boards)
+        for t in (-0.96, 0.96):
+            beam((x, y + t, z + 0.06), (x, y + t, z + 0.077), 0.018, shadow, 6)
+    for i in range(1110):
+        x = rand(-42, -19)
+        y = choice((-32.53, -42.18)) + rand(-0.38, 0.38)
+        thicket(x, y, elevation(x, y) - 0.046, rand(0.11, 0.41))
+    rng.setstate(state)
+
+
 def crags():
     rocks = scan_set("rock_moss_set_01", 420) + scan_set("rock_moss_set_02", 360)
     cliff = scan_set("coastal_cliff_02", 9200)[0]
     bluff = scan_set("rock_face_01", 1850)[0]
-    for x, y, a in [(-14, -6, -0.22), (14, -6, 0.22), (-20, 10, -pi / 2), (20, 10, pi / 2), (0, 29, pi)]:
+    for x, y, a in [
+        (-14, -6, -0.22),
+        (14, -6, 0.22),
+        (-20, 10, -pi / 2),
+        (20, 10, pi / 2),
+        (0, 29, pi),
+    ]:
         place_scan(cliff, x, y, 6.8, 21 if y < 0 else 34, 10, 14.2, a)
     for i in range(28):
         a = i * tau / 28
         x, y = 22 * sin(a), 11 - 20 * cos(a)
         if abs(x) > 8 or y > 0:
             place_scan(bluff, x, y, 6, rand(6, 10), rand(5, 8), rand(8, 15), a + rand(-0.37, 0.37))
+    escarpments(rocks, bluff)
+    for i in range(9):
+        a = tau * i / 9
+        place_scan(bluff, -68 + 6 * cos(a), -83 + 5 * sin(a), 14, 14, 13, rand(27, 31), a + pi / 2)
     talus = random.Random(145)
     for i in range(106):
         x = talus.choice((-1, 1)) * talus.uniform(5.6, 22)
@@ -1511,7 +2164,7 @@ def sky():
     scales[sky_mat] = 1
     shader = sky_mat.node_tree.nodes.get("Principled BSDF")
     shader.inputs["Emission Strength"].default_value = 1450
-    texture(sky_mat, "Emission Color", packed("Alps", data**1.18 * (0.78, 0.93, 1.15)))
+    texture(sky_mat, "Emission Color", packed("Alps", data**1.18 * (0.65, 0.91, 1.29)))
     last = None
     for j in range(33):
         t = -0.17 + j * (pi / 2 + 0.169) / 32
@@ -1577,7 +2230,9 @@ def stag(x, y, a, scale, antlers):
     def body(rings, m):
         prev = None
         for u, k, w, h in rings:
-            ring = g.points([p(u, w * cos(j * tau / 16), k + h * sin(j * tau / 16)) for j in range(16)])
+            ring = g.points(
+                [p(u, w * cos(j * tau / 16), k + h * sin(j * tau / 16)) for j in range(16)]
+            )
             if prev is not None:
                 for j in range(16):
                     g.face([prev[j - 1], prev[j], ring[j], ring[j - 1]], m, smooth=True)
@@ -1728,16 +2383,15 @@ def fauna():
         beam((x, y - 0.32 * s, z), (x, y + 0.25 * s, z), 0.066, shadow, 6, 0.031)
 
 
-for name, make in (
-    ("Citadel", castle),
-    ("Borough", borough),
-    ("Vale", land),
-    ("Wilds", woodland),
-    ("Horizon", horizon),
-    ("Vault", sky),
+# glTF 파일 안에서 같은 재질과 텍스처를 공유한다. 하늘은 그림자 설정이 별도다.
+for name, makers in (
+    ("Citadel", (castle, borough, land, horizon, overlook, market_lane, square, shade_trees)),
+    ("Wilds", (woodland,)),
+    ("Vault", (sky,)),
 ):
     g = Mesh("SM_" + name)
-    make()
+    for make in makers:
+        make()
     g.finish()
 
 
@@ -1748,7 +2402,7 @@ def finalize_materials(path):
     length = struct.unpack_from("<I", raw, 12)[0]
     doc = json.loads(raw[20 : 20 + length])
     for mat in doc["materials"]:
-        if mat["name"] in ("SilverFir", "Sedge"):
+        if mat["name"] in ("SilverFir", "Sedge", "Alder", "Bermuda"):
             mat.update(alphaMode="MASK", alphaCutoff=0.29)
         if mat["name"] == "coastal_cliff_02" and "extensions" in mat:
             ext = mat["extensions"]
@@ -1763,6 +2417,16 @@ def finalize_materials(path):
         if ext not in ("KHR_materials_ior", "KHR_materials_specular")
     ]
     for mat in doc["materials"]:
+        if mat["name"] in relief_materials:
+            mat.pop("alphaMode", None)
+            mat.pop("alphaCutoff", None)
+            mat.setdefault("extensions", {})["ROCKS_parallax"] = {}
+            if "ROCKS_parallax" not in used:
+                used.append("ROCKS_parallax")
+        if mat["name"] in ("Alder", "SilverFir", "Bermuda"):
+            mat.setdefault("extensions", {})["ROCKS_wind_foliage"] = {}
+            if "ROCKS_wind_foliage" not in used:
+                used.append("ROCKS_wind_foliage")
         if mat["name"] == "WindCloth":
             mat.setdefault("extensions", {})["ROCKS_wind_cloth"] = {}
             used.append("ROCKS_wind_cloth")
@@ -1774,11 +2438,12 @@ def finalize_materials(path):
     text += b" " * (-len(text) % 4)
     data = raw[20 + length :]
     path.write_bytes(
-        struct.pack("<4sIII4s", b"glTF", 2, 20 + len(text) + len(data), len(text), b"JSON") + text + data
+        struct.pack("<4sIII4s", b"glTF", 2, 20 + len(text) + len(data), len(text), b"JSON")
+        + text
+        + data
     )
 
 
 export()
 finalize_materials(OUTPUT / "SM_Citadel.glb")
 finalize_materials(OUTPUT / "SM_Wilds.glb")
-finalize_materials(OUTPUT / "SM_Borough.glb")
