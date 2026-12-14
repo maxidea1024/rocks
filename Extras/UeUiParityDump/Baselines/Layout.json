@@ -1,8 +1,8 @@
 {
   "engine": "5.8.4",
   "changelist": 58902052,
-  "sceneHash": "c4fec7b7aa7580608d5af2a7504cfb3cfdc8c6fa349bf477622a899601d478a3",
-  "dumpHash": "c4e5c5e0a700882f4ce3bb1140b8824eff5a5bf33567455cccaf0a208ce7a5e4",
+  "sceneHash": "691d22c5413632f41dfb676e8415cb2afd4054f84d558514810167adb8dbe7ac",
+  "dumpHash": "4915c1577a9ad7efaaba0691df8a4ee7b2d342ed119e91318c2ea066283469b0",
   "date": "2026-12-15",
   "scenes": [
     {
@@ -331,6 +331,22 @@
           "scale": 1
         },
         {
+          "node": "layerEnd",
+          "x": 69,
+          "y": 0,
+          "w": 10,
+          "h": 60,
+          "scale": 1
+        },
+        {
+          "node": "layerCenter",
+          "x": 156,
+          "y": 0,
+          "w": 10,
+          "h": 60,
+          "scale": 1
+        },
+        {
           "node": "inner",
           "x": 248,
           "y": 0,
@@ -389,6 +405,14 @@
           "node": "end",
           "x": 0,
           "y": 10,
+          "w": 20,
+          "h": 10,
+          "scale": 1
+        },
+        {
+          "node": "center",
+          "x": 44,
+          "y": 20,
           "w": 20,
           "h": 10,
           "scale": 1

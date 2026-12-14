@@ -1,6 +1,6 @@
 ## 47. UE 실행 기준값 덤프(UP — UD6, UT1 판정)
 
-- 상태: 개정 6(2026-12-15 — UP1a 구현 반영: 헤드리스 UE 창은 DPI를 저장하지 않아 앱 배율 × dpi로 만듦, Overlay `zOrder` -1 금지, 차이 표 `*` 항목, UE 가운데 정렬 공식을 Rocks에 맞춤, UE 창 초점은 처리 여부와 관계없음). 개정 5(2026-12-15 — UP1 시작: 속성 대응 표(47.3.1절), 기하는 배치 걸음으로 읽고 접힌 마디는 줄이 없음, DPI 장면의 좌표, UP1을 UP1a–c로 나눔). 개정 4(2026-12-15 — UP0 구현 리뷰 반영: 커서 포인터 번호, 창 크기를 DPI로 고정, 사용자별 상태 줄, UE 창 초점을 `window`로 따로 표시, probe 키 기본 동작, 해시는 작업 폴더 복사본·실행 인자 포함, 끌기 들어옴 순서). 개정 3(2026-12-14 — UP0 구현 반영: 키 단계를 `keyDown`·`keyUp`으로 나눔, 단계 구분 정의, UE 창 초점 대응, 사용자를 미리 만들지 않음, 실제 파일 목록). 개정 2(2026-12-14 — 설계 리뷰 반영). 바뀐 점:
+- 상태: 개정 6(2026-12-15 — UP1a 구현과 리뷰 반영: 덤프 창 DPI를 1로 고정하고 앱 배율 × dpi로 만듦, 부모 없는 Inherit는 LTR(culture 따르기 설정 기본 거짓), 흐름 방향 계산값 cache, 줄 없는 마디 = 접힌 마디 검사, Overlay `zOrder` -1 금지, 차이 표 `*` 항목, UE 가운데 정렬 공식을 Rocks에 맞춤, UE 창 초점은 처리 여부와 관계없음). 개정 5(2026-12-15 — UP1 시작: 속성 대응 표(47.3.1절), 기하는 배치 걸음으로 읽고 접힌 마디는 줄이 없음, DPI 장면의 좌표, UP1을 UP1a–c로 나눔). 개정 4(2026-12-15 — UP0 구현 리뷰 반영: 커서 포인터 번호, 창 크기를 DPI로 고정, 사용자별 상태 줄, UE 창 초점을 `window`로 따로 표시, probe 키 기본 동작, 해시는 작업 폴더 복사본·실행 인자 포함, 끌기 들어옴 순서). 개정 3(2026-12-14 — UP0 구현 반영: 키 단계를 `keyDown`·`keyUp`으로 나눔, 단계 구분 정의, UE 창 초점 대응, 사용자를 미리 만들지 않음, 실제 파일 목록). 개정 2(2026-12-14 — 설계 리뷰 반영). 바뀐 점:
   - 포인터 입력은 `Process*` 경로로 보낸다.
   - 창 DPI를 고정한다.
   - UE 프로젝트를 `Extras/`로 옮긴다.
@@ -87,10 +87,10 @@ UT1 완료 판정에 쓸 UE 5.8 실행 기준값을 만든다. 흐름은 다음�
 모든 장면은 창 하나로 돈다. 레이아웃 장면도 같다. 레이아웃·라우팅·초점이 같은 기하에서 나와야 하기 때문이다.
 
 - UE 쪽:
-  - 창 위치는 화면 (0, 0)이다. DPI는 고정한다(47.1절). 헤드리스 실행의 native 창(`FGenericWindow`)은 DPI를 저장하지 않고 늘 1을 돌려준다(`GenericWindow.cpp` 195–203행). UE 배치는 앱 배율 × 창 DPI 곱만 쓰므로(`SWindow::GetLocalToWindowTransform` 828–831행, `SlatePrepass` 배율) 덤프는 `SetApplicationScale(앱 배율 × dpi)`로 같은 곱을 만든다. native 창 DPI가 1이 아니면(실제 창이라 두 번 곱하게 됨) 실패한다. 창 크기는 `AdjustInitialSizeAndPositionForDPIScale(false)`로 만들고 OS 픽셀 크기를 `장면 크기 × dpi`로 정한다. 만든 뒤 `GetClientSizeInScreen() / dpi`가 장면 크기와 다르면 실패한다. 덤프하는 기계의 모니터 DPI가 섞이지 않게 하기 위해서다(`SWindow.cpp` 335–366행).
+  - 창 위치는 화면 (0, 0)이다. DPI는 고정한다(47.1절). native 창 DPI는 창 종류와 기계에 따라 다르다. `FWindowsWindow`는 모니터 DPI로 시작하고(`WindowsWindow.cpp` 72행), 기반 `FGenericWindow`는 늘 1이다(`GenericWindow.cpp` 195–203행). 이 덤프 실행에서는 `SetDPIScaleFactor(1.5)`가 루트 배율에 반영되지 않았다(덤프 루트 확인이 잡음). 그래서 덤프는 창 DPI를 `SetDPIScaleFactor(1)`로 고정한다. UE 배치는 앱 배율 × 창 DPI 곱만 쓰므로(`SWindow::GetLocalToWindowTransform` 828–831행, `SlatePrepass` 배율) `SetApplicationScale(앱 배율 × dpi)`로 같은 곱을 만든다. 고정한 뒤에도 native 창 DPI가 1이 아니면 실패한다. `SWindow::GetDPIScaleFactor()`를 따로 읽는 코드(팝업·툴팁 자리 등)는 이 방식에서 1을 보므로, 그런 장면(UP2 이후 라우팅)은 이 차이를 먼저 확인한다. 창 크기는 `AdjustInitialSizeAndPositionForDPIScale(false)`로 만들고 OS 픽셀 크기를 `장면 크기 × dpi`로 정한다. 만든 뒤 `GetClientSizeInScreen() / dpi`가 장면 크기와 다르면 실패한다. 덤프하는 기계의 모니터 DPI가 섞이지 않게 하기 위해서다(`SWindow.cpp` 335–366행).
   - 마우스 사건의 포인터 번호는 `FSlateApplication::CursorPointerIndex`다(실제 마우스 경로 `SlateApplication.cpp` 5280행). capture와 커서 상태가 그 번호에 걸린다.
   - 그리기는 prepass를 포함하는 경로로 한다. 순서: `ProcessWindowInvalidation` → `SlatePrepass(앱 배율 × 고정 DPI)` → `PaintWindow`. 이것이 `PrepassWindowAndChildren`·`PrivateDrawWindows`와 같은 순서다.
-- Rocks 쪽: 같은 창 크기·배율로 프레임을 한 번 돈다. 배율은 창 호스트와 같은 방법으로 준다: 루트 기하는 `Geometry::Root(장면 크기, 배율 dpi 변환)`, prepass 배율은 dpi다(`UiWindowSet.cpp` 758행, 19.2절). Rocks 창 좌표는 client 물리 픽셀이다.
+- Rocks 쪽: 같은 창 크기·배율로 프레임을 돈다(배치가 안정될 때까지 — 아래). 배율은 창 호스트와 같은 방법으로 준다: 루트 기하는 `Geometry::Root(장면 크기 ÷ 앱 배율, 배율 dpi × 앱 배율 변환)`, prepass 배율도 dpi × 앱 배율이다(`UiWindowSet.cpp` 758행, 19.2절). Rocks 창 좌표는 client 물리 픽셀이다.
 - 처음 그린 뒤 기록을 비운다. `AddWindow`의 창 활성화(`WindowActivate` 초점 등) 같은 준비 사건은 기준값에 넣지 않는다.
 
 입력 단계와 UE 호출은 다음과 같다. 포인터 좌표는 창 기준 장면 좌표(DPI 적용 전 논리 단위)다. 양쪽 모두 dpi를 곱해 물리 픽셀로 넘기고, UE에는 창 화면 위치를 더한다.
@@ -143,7 +143,7 @@ UT1 완료 판정에 쓸 UE 5.8 실행 기준값을 만든다. 흐름은 다음�
 
 - **배치 걸음으로 읽는다.** UE `GetPaintSpaceGeometry`는 그려진 위젯만 갱신되어, 접히거나 잘려 안 그려진 마디는 옛 값이 남는다. 그래서 그리기 결과가 아니라 배치를 다시 걸어 읽는다. UE는 `SWindow::GetWindowGeometryInWindow()`에서 시작해 `ArrangeChildren(기하, FArrangedChildren(EVisibility::All))`을 재귀로 부른다(hit test 경로가 쓰는 것과 같은 배치 함수). Rocks는 루트에서 자식 순서대로 각 Element의 배치 기하를 읽는다.
   - UE 걸음은 위젯마다 `TGuardValue<EFlowDirection>(GSlateFlowDirection, 위젯->ComputeFlowDirection())` 안에서 `ArrangeChildren`과 재귀를 한다. UE는 이 전역 값을 `SWidget::Paint`에서만 바꾸는데(`SWidget.cpp` 1603행), 패널 배치가 이 값을 읽는다(`SBoxPanel.cpp` 123·127행, `SOverlay.cpp` 148–149행, `SCompoundWidget.cpp` 73행, `SWrapBox.cpp` 338행). 걸지 않으면 오른쪽→왼쪽 장면이 왼쪽→오른쪽 기하로 덤프된다.
-- **접힌 마디와 그 아래는 줄이 없다.** 자기 보이기가 Collapsed인 마디는 양쪽 모두 걸음을 멈추고 줄을 내지 않는다. UE 패널이 배치에서 빼서 걸음에 나오지 않는 마디도 줄이 없다. `EVisibility::All` 필터는 Collapsed도 통과시키므로(`Visibility.h` 107행) 접힘은 걸음이 위젯 보이기를 직접 본다. Rocks stack은 접힌 자식을 배치하지 않아 그 기하가 낡은 값이므로, 같은 규칙으로 읽지 않는다. 생성기는 줄이 없는 마디를 `absent`로 담고, 시험은 Rocks 쪽도 같은 마디가 빠졌는지 본다.
+- **접힌 마디와 그 아래는 줄이 없다.** 생성기는 줄 없는 마디가 정확히 접힌 마디와 그 자손인지 본다(지금 마디 종류는 모두 자식을 전부 배치한다 — 다르면 덤프 걸음 잘못이라 생성이 실패한다). 자기 보이기가 Collapsed인 마디는 양쪽 모두 걸음을 멈추고 줄을 내지 않는다. UE 패널이 배치에서 빼서 걸음에 나오지 않는 마디도 줄이 없다. `EVisibility::All` 필터는 Collapsed도 통과시키므로(`Visibility.h` 107행) 접힘은 걸음이 위젯 보이기를 직접 본다. Rocks stack은 접힌 자식을 배치하지 않아 그 기하가 낡은 값이므로, 같은 규칙으로 읽지 않는다. 생성기는 줄이 없는 마디를 `absent`로 담고, 시험은 Rocks 쪽도 같은 마디가 빠졌는지 본다.
 - **잘림은 기하를 바꾸지 않는다.** 부모 밖으로 나간 마디도 배치되므로 줄이 있다. 잘림(그리기·hit test 영역)은 UV3에서 입력으로 본다.
 - **장면 루트를 확인한다.** 걸음에서 장면 루트의 기하가 창 영역(위치 0, 크기 = 창 크기 ÷ 앱 배율, 배율 = dpi × 앱 배율)과 다르면 덤프가 실패한다. `SWindow` 안쪽 구성(제목 막대·테두리)이 바뀌어 조용히 어긋나는 것을 막는다.
 - **창 픽셀은 정수다.** 생성기는 장면의 모든 dpi(처음 값과 `setDpi` 값)에서 `창 크기 × dpi`가 정수인지 본다. OS가 반올림하면 덤프 끝의 크기 확인에서야 실패하기 때문이다.
@@ -222,7 +222,8 @@ UE는 흐름 방향을 위젯마다 정하고 자손이 물려받는다(3장 "�
 - **값과 계산(UE `SWidget::ComputeFlowDirection`, `SWidget.h` 1356행):**
   - `FlowDirection`(`LeftToRight`·`RightToLeft`)과 `FlowDirectionPreference`(`Inherit`·`Culture`·`LeftToRight`·`RightToLeft`)를 UiCore `FlowDirection.h`에 둔다. `StackPanel.h`의 `FlowDirection`을 이리로 옮긴다.
   - `Element::SetFlowDirectionPreference`·`GetFlowDirectionPreference`. 기본은 `Inherit`(UE `SWidget.cpp` 244행)다. 바꾸면 그 Element의 배치를 다시 한다.
-  - `Element::ComputeFlowDirection()`: `LeftToRight`·`RightToLeft`는 그대로, `Culture`는 `GetLocalizedLayoutDirection()`, `Inherit`는 부모의 계산값, 부모가 없으면 `GetLocalizedLayoutDirection()`이다.
+  - `Element::ComputeFlowDirection()`: `LeftToRight`·`RightToLeft`는 그대로, `Culture`는 `GetLocalizedLayoutDirection()`, `Inherit`는 부모의 계산값이다. 부모가 없으면 `RootFlowDirection()`이다: `SetFlowDirectionFollowsCultureByDefault`(UE CVar `Slate.ShouldFollowCultureByDefault`, 기본 거짓)가 참이면 culture 방향, 아니면 `LeftToRight`다(UE `SlateInvalidationRoot.cpp` 385–389행 — 창 루트가 Inherit면 `GSlateFlowDirection` 기본 LTR). 그래서 RTL culture여도 `Culture`를 명시한 Element 아래만 뒤집힌다.
+  - 계산값은 Element마다 cache한다. 흐름 방향을 바꿀 수 있는 일(선호 변경, 부모 바뀜, culture 방향·따르기 설정 변경)이 전역 세대를 올리면 다시 계산한다. `ArrangeIfNeeded`는 지난 배치의 흐름 방향을 기억해, 기하가 같아도 흐름 방향이 바뀌었으면 다시 배치한다(부모를 옮긴 Element도 이 경로로 맞는다).
   - `GetLocalizedLayoutDirection()`·`SetLocalizedLayoutDirection()`: 프로세스 하나의 값이다. UE `FLayoutLocalization::GetLocalizedLayoutDirection`(현재 culture의 RTL 여부)에 대응한다. 기본은 `LeftToRight`다. culture를 바꾸는 현지화 쪽이 RTL culture일 때 알린다(현지화 후속).
   - `ElementArgs::flowDirection`(기본 `Inherit`)으로 선언형에서도 준다. `StackPanel::Args::flow`·`StackPanel::SetFlowDirection`은 없앤다(쓰는 곳이 없다 — UE처럼 공통 인자 하나로 준다).
 - **slot 배치:** `SlotPlacement::PlaceChild`·`ArrangeChild`가 흐름 방향을 인자로 받는다. RTL이면 여백 왼쪽·오른쪽과 가로 정렬 `Start`·`End`를 바꾼다(UE `ArrangeSingleChild`·`LayoutPaddingWithFlow`). `Element::ArrangeInSlot`은 부모 호스트가 정한 방향을 쓴다. 호스트는 `virtual FlowDirection SlotFlowDirection() const`로 알리고, 기본은 자기 `ComputeFlowDirection()`이다(UE `SCompoundWidget.cpp` 73행 — compound 위젯은 흐름 방향을 따른다).
@@ -231,7 +232,7 @@ UE는 흐름 방향을 위젯마다 정하고 자손이 물려받는다(3장 "�
   - `StackPanel`(SBoxPanel): 지금 뒤집기 코드를 `ComputeFlowDirection()`으로 돌린다.
   - `Overlay`·`Switcher`·compound 컨트롤: 기본값(자기 계산값)을 쓴다.
   - `WrapStack`(SWrapBox): 같은 기본값. 줄 안 배치의 뒤집기는 UP1c 덤프로 맞춘다.
-- **UE가 흐름 방향을 읽지 않는 호스트**: `SizeBox`(SBox, `SBox.cpp` 196–197행)·`ScaleLayer`(SDPIScaler)는 `SlotFlowDirection`을 `LeftToRight`로 재정의한다. `Grid`(SGridPanel, `SGridPanel.cpp` 267–268행)·`UniformGrid`·`AnchorCanvas`(SConstraintCanvas)는 `LeftToRight`로 놓는다.
+- **UE가 흐름 방향을 읽지 않는 호스트**: `SizeBox`(SBox, `SBox.cpp` 196–197행)·`ScaleLayer`(SDPIScaler)는 `SlotFlowDirection`을 `LeftToRight`로 재정의한다. `WindowTitleBarArea`(`SWindowTitleBarArea.cpp` 217행)도 재정의한다(`Frame`은 자기 여백·정렬 뒤집기도 `SlotFlowDirection`으로 정한다). 앞으로 넣을 `SafeArea`(SSafeZone, `SSafeZone.cpp` 207행)도 같다 — 기본값(흐름 방향을 따름)이 아니므로 만들 때 재정의한다. `Grid`(SGridPanel, `SGridPanel.cpp` 267–268행)·`UniformGrid`·`AnchorCanvas`(SConstraintCanvas)는 `LeftToRight`로 놓는다.
 - **이번에 넣지 않는 것**(UV1 기하 밖): 그리기 반전(SImage `bFlipForRightToLeftFlowDirection`·SProgressBar), 팝업 자리(SMenuAnchor), 가로 스크롤(SScrollBox), 컨트롤이 자식을 손으로 놓는 자리(NoticeBox·SectionHeader 등 — UE는 안쪽 stack이 뒤집는다). RTL 컨트롤 단계에서 한다. 9장 후속에 적는다.
 
 ### 47.4 덤프 실행
