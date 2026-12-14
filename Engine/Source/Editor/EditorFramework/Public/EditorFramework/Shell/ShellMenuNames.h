@@ -15,6 +15,9 @@ inline constexpr StringView ShellFileMenuName = "Shell.MainMenu.File";
 inline constexpr StringView ShellEditMenuName = "Shell.MainMenu.Edit";
 inline constexpr StringView ShellWindowMenuName = "Shell.MainMenu.Window";
 inline constexpr StringView ShellHelpMenuName = "Shell.MainMenu.Help";
+// 막대의 Help 항목 이름이다(자리 대상 — 기능 모듈 막대 메뉴는 Before 이것으로 단다, UE
+// LevelEditor.MainMenu "Help").
+inline constexpr StringView ShellHelpBarEntry = "Help";
 // File › Recent Projects 하위 메뉴다(30.4절 8 ST7c3).
 inline constexpr StringView ShellRecentProjectsMenuName = "Shell.MainMenu.File.RecentProjects";
 // 셸 묶음 이름이다(자리 대상).
