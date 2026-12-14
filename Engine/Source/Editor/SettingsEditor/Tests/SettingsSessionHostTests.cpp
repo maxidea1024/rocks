@@ -67,8 +67,9 @@ TEST(SettingsSessionHost_CountsUsersAndShutsDown) {
     CHECK(second.Value() == first.Value());
     CHECK(host.Users() == 2);
     CHECK(loader->TypeRegistrarCount() == 1);
-    // 로더 모듈에 형식이 없어 설정 struct 형식이 없다 — 절은 있으나 열 수 없다.
-    CHECK(first.Value()->Catalog().Sections().Size() == 3);
+    // 로더 모듈에 형식이 없어 설정 struct 형식이 없다 — 절은 있으나 열 수 없다(필드를 모르므로 노출
+    // 필드 없는 SettingsProbeHidden도 절이 있다 — 31장 세부 1).
+    CHECK(first.Value()->Catalog().Sections().Size() == 4);
     CHECK(first.Value()->Open(GeneratedType<world_fixture::SettingsProbeEditor>::Id()).Error() ==
           ErrorCode::NotFound);
 
