@@ -5,6 +5,9 @@
 #include <Material/Material.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
+#include <MaterialSchema/Nodes/Constants/TimeProperties.generated.h>
+#include <MaterialSchema/Nodes/Math/ComponentMaskProperties.generated.h>
+#include <MaterialSchema/Nodes/Math/SineProperties.generated.h>
 #include <MaterialSchema/Nodes/Constants/ConstantProperties.generated.h>
 #include <MaterialSchema/Nodes/Constants/Constant3Properties.generated.h>
 #include <MaterialSchema/Nodes/Coordinates/TextureCoordinateProperties.generated.h>
@@ -54,7 +57,7 @@ public:
     }
 
     Result<void> Build(Material& material, Span<const SurfaceMaterialInput> inputs,
-                       OutputTextures& textures) noexcept {
+                       OutputTextures& textures, SurfaceDeformation deformation) noexcept {
         for (const auto& input : inputs) {
             auto node = Constant(input.vector, input.factor);
             StringView pin = "Result";
@@ -112,6 +115,12 @@ public:
                                    input.pin == "AmbientOcclusion";
             Connect(node, pin, rootInput ? output_ : surface_, input.pin);
         }
+        if (deformation == SurfaceDeformation::WindCloth) {
+            AddWindCloth();
+            material.traits.maxWorldPositionOffset = 65.0f;
+            material.traits.alwaysEvaluateWorldPositionOffset = true;
+        }
+
         nodegraph::GraphDocument document(allocator_);
         document.domain = Intern("Material");
         document.mainGraph = graph_.id;
@@ -185,6 +194,45 @@ private:
         return TypedNode("Material.Constant", props);
     }
 
+    // 파장의 단위는 UV, 진동수는 Hz, 변위는 cm다. 주름은 U 방향으로 진행한다.
+    // 주파수와 위상이 다른 두 파를 겹치고 폭 방향 위상차와 끝단의 들림을 따로 준다.
+    void AddWindCloth() noexcept {
+        const Guid uv =
+            TypedNode("Material.TextureCoordinate", material::TextureCoordinateProperties{});
+        const Guid time = TypedNode("Material.Time", material::TimeProperties{});
+        const auto channel = [&](bool red) noexcept {
+            material::ComponentMaskProperties mask;
+            mask.r = red;
+            mask.g = !red;
+            auto result = TypedNode("Material.ComponentMask", mask);
+            Connect(uv, "Result", result, "Input");
+            return result;
+        };
+        const Guid u = channel(true);
+        const Guid v = channel(false);
+        const auto binary = [&](StringView op, Guid left, Guid right) noexcept {
+            const Guid result = Node(op);
+            Connect(left, "Result", result, "A");
+            Connect(right, "Result", result, "B");
+            return result;
+        };
+        const auto scale = [&](Guid source, float factor) noexcept {
+            return binary("Material.Multiply", source, Constant(false, Vec3(factor, 0, 0)));
+        };
+        const auto wave = [&](float cycles, float twist, float hz, Vec3 displacement) noexcept {
+            const Guid phase = binary("Material.Add", scale(u, cycles), scale(v, twist));
+            const Guid moving = binary("Material.Add", phase, scale(time, -hz));
+            const Guid sine = TypedNode("Material.Sine", material::SineProperties{});
+            Connect(moving, "Result", sine, "Input");
+            return binary("Material.Multiply", sine, Constant(true, displacement));
+        };
+        const Guid swell = wave(1.18f, 0.18f, 0.86f, Vec3(39, 0, 6));
+        const Guid ripple = wave(2.7f, -0.32f, 1.91f, Vec3(11, -3, 4));
+        const Guid lift = wave(0.63f, 0.09f, 0.49f, Vec3(0, -4, 10));
+        const Guid wind = binary("Material.Add", binary("Material.Add", swell, ripple), lift);
+        Connect(binary("Material.Multiply", u, wind), "Result", output_, "WorldPositionOffset");
+    }
+
     void Connect(Guid from, StringView out, Guid to, StringView in) noexcept {
         nodegraph::GraphEdge edge;
         edge.fromNode = from;
@@ -209,7 +257,8 @@ private:
 
 Result<ObjectHandle> ImportSurfaceMaterial(AssetImportContext& context, StringView key,
                                            const material::MaterialTraitsDesc& traits,
-                                           Span<const SurfaceMaterialInput> inputs) noexcept {
+                                           Span<const SurfaceMaterialInput> inputs,
+                                           SurfaceDeformation deformation) noexcept {
     using Out = Result<ObjectHandle>;
     if (!context.Registry().Names()) {
         return Out::Failure(ErrorCode::InvalidArgument);
@@ -233,7 +282,7 @@ Result<ObjectHandle> ImportSurfaceMaterial(AssetImportContext& context, StringVi
         }
         value.Value()->traits = traits;
         surface_material_import::SurfaceGraph graph(context);
-        if (auto built = graph.Build(*value.Value(), inputs, textures); !built) {
+        if (auto built = graph.Build(*value.Value(), inputs, textures, deformation); !built) {
             return Out::Failure(built.Error());
         }
     }

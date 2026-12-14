@@ -329,23 +329,37 @@ def lathe(x, y, levels, m, n=24, smooth=True):
         g.face([rings[-1][0], rings[-1][j], rings[-1][j + 1]], m)
 
 
+silk = banner.copy()
+silk.name = "WindCloth"
+scales[silk] = 1
+
+
 def flag(x, y, z, s):
     beam((x, y, z - 0.4), (x, y, z + 2.8 * s), 0.055, brass)
     last = None
-    for i in range(13):
-        t = i / 12
-        u = 2.95 * t * s
-        top = z + (2.6 - 0.14 * sin(t * 4)) * s
-        h = (1.42 - 0.33 * t - 0.34 * max(0, 4 * t - 3)) * s
-        pair = g.points([(x + u, y + s * 0.31 * sin(t * 9) * t, top - k * h) for k in (1, 0)])
+    for i in range(49):
+        u = i / 48
+        top = z + (2.6 - 0.061 * sin(u * 4)) * s
+        height = (1.42 - 0.33 * u - 0.34 * max(0, 4 * u - 3)) * s
+        row = g.points(
+            [
+                (
+                    x + 2.91 * u * s,
+                    y + 0.085 * s * u * sin(8 * u + j * 0.15),
+                    top - (1 - j / 12) * height,
+                )
+                for j in range(13)
+            ]
+        )
         if last:
-            g.face(
-                [last[0], pair[0], pair[1], last[1]],
-                banner,
-                [(t - 1 / 12, 0), (t, 0), (t, 1), (t - 1 / 12, 1)],
-                True,
-            )
-        last = pair
+            for j in range(12):
+                g.face(
+                    [last[j], row[j], row[j + 1], last[j + 1]],
+                    silk,
+                    [(u - 1 / 48, j / 12), (u, j / 12), (u, (j + 1) / 12), (u - 1 / 48, (j + 1) / 12)],
+                    True,
+                )
+        last = row
 
 
 def lancet(x, y, z, w, h, a=0, lit=False, frame=True):
@@ -1727,7 +1741,7 @@ for name, make in (
     g.finish()
 
 
-def normalize_foliage(path):
+def finalize_materials(path):
     # Blender의 혼합 재질을 실제 잎의 피복 마스크로 내보낸다. 절벽 스캔의 IOR 1.45와
     # 반사율 배율은 표준 비금속 F0(0.04)에 근접해 glTF 기본값으로 표현한다.
     raw = path.read_bytes()
@@ -1748,6 +1762,10 @@ def normalize_foliage(path):
         for ext in doc.get("extensionsUsed", [])
         if ext not in ("KHR_materials_ior", "KHR_materials_specular")
     ]
+    for mat in doc["materials"]:
+        if mat["name"] == "WindCloth":
+            mat.setdefault("extensions", {})["ROCKS_wind_cloth"] = {}
+            used.append("ROCKS_wind_cloth")
     if used:
         doc["extensionsUsed"] = used
     else:
@@ -1761,5 +1779,6 @@ def normalize_foliage(path):
 
 
 export()
-normalize_foliage(OUTPUT / "SM_Wilds.glb")
-normalize_foliage(OUTPUT / "SM_Borough.glb")
+finalize_materials(OUTPUT / "SM_Citadel.glb")
+finalize_materials(OUTPUT / "SM_Wilds.glb")
+finalize_materials(OUTPUT / "SM_Borough.glb")

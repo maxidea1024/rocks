@@ -20,10 +20,17 @@ struct SurfaceMaterialInput {
     bool multiplyVertexColor = false;
 };
 
+// UV0.x가 고정단에서 자유단으로 0~1 증가하는 천의 정점 변형이다.
+enum class SurfaceDeformation {
+    None,
+    WindCloth
+};
+
 // 소유 스레드에서 그래프와 텍스처 참조를 같은 트랜잭션에 저장한다. 입력 뷰는 호출 동안 빌린다.
 ROCKS_MATERIALCOOK_API Result<ObjectHandle>
 ImportSurfaceMaterial(AssetImportContext& context, StringView key,
                       const material::MaterialTraitsDesc& traits,
-                      Span<const SurfaceMaterialInput> inputs) noexcept;
+                      Span<const SurfaceMaterialInput> inputs,
+                      SurfaceDeformation deformation = SurfaceDeformation::None) noexcept;
 
 } // namespace rocks

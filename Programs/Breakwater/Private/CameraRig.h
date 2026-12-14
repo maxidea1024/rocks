@@ -42,6 +42,11 @@ public:
         }
     }
 
+    void Pennant() noexcept {
+        Citadel(42, false);
+        view_ = {700, 1400, 5650, 3, -41, 38};
+    }
+
     void ResetRoom() noexcept {
         Seek(0);
         view_ = {-473, -22, 155, -2, 5, 96};

@@ -69,6 +69,8 @@ TraceScopeName TranslucentAfterMotionBlurPassName("Renderer.TranslucentAfterMoti
 constexpr graphics::ClearColor SeparatedTranslucencyColorClear{0.0f, 0.0f, 0.0f, 1.0f};
 constexpr graphics::ClearColor SeparatedTranslucencyTransmittanceClear{1.0f, 1.0f, 1.0f, 1.0f};
 TraceScopeName DistortionPassName("Renderer.DistortionAccumulate");
+TraceScopeName ShadowCopyPassName("Renderer.CopyStaticShadow");
+TraceScopeName ShadowWindPassName("Renderer.ShadowWpo");
 TraceScopeName ShadowDepthPassName("Renderer.ShadowDepth");
 constexpr uint64 GpuSceneEntryBytes = GpuSceneInstanceFloat4Count * sizeof(shader::ShaderFloat4);
 
@@ -4449,7 +4451,24 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
     }
 
-    if (anyShadow && !views.IsEmpty() && shadowAtlas.IsNull()) {
+    // 고정 투영에서도 정점 변형은 매 프레임 달라진다. 정적 깊이만 보존하고
+    // 변형 섹션이 있는 프레임에만 복사본 위에 해당 섹션을 그린다.
+    const auto deforms = [&](const InstanceBatch& batch) noexcept {
+        if (batch.pass != MeshPass::ShadowMaterial)
+            return false;
+        const auto* material = renderer_->Materials().Find(batch.material);
+        return material && material->traits.usesWpo;
+    };
+    bool splitShadow = false;
+    if (fixedShadow) {
+        for (const auto& batch : shadowFrame.batches.View()) {
+            if (deforms(batch)) {
+                splitShadow = true;
+                break;
+            }
+        }
+    }
+    const auto drawAtlas = [&](bool animated) noexcept -> Result<void> {
         graphics::TextureDesc atlasDesc;
         atlasDesc.width = shadowFrame.atlas.size;
         atlasDesc.height = shadowFrame.atlas.size;
@@ -4477,6 +4496,26 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return committed;
         }
 
+        if (animated) {
+            const GraphTexture source = shadowAtlas;
+            const GraphTexture target = atlas.Value();
+            GraphPassAccesses copy(graph);
+            copy.Texture(source, graphics::ResourceAccess::CopySource)
+                .Texture(target, graphics::ResourceAccess::CopyDestination);
+            if (auto added = graph.AddPass(
+                    ShadowCopyPassName, GraphPassKind::Copy, GraphPassFlags::None, copy,
+                    [source, target](GraphPassContext& pass) noexcept {
+                        auto copied =
+                            pass.Commands().CopyTexture(pass.Texture(target), pass.Texture(source));
+                        if (!copied) {
+                            Log::Error(LogRenderer, "Static shadow copy failed: {Error}",
+                                       ErrorCodeName(copied.Error()));
+                        }
+                    });
+                !added) {
+                return Result<void>::Failure(added.Error());
+            }
+        }
         shadowAtlas = atlas.Value();
         const Vec3d camera = views[0].view.cameraLocation;
         // 장면 그림자를 render pass 하나로 그린다(UE atlas 렌더 — 한 번 열고 그림자마다 viewport만
@@ -4533,18 +4572,28 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
-            auto depthDraws =
-                recordDraws(MeshPass::ShadowDepth,
-                            batches.Slice(range.depthOffset, range.depthCount), shadowAccesses);
+            auto depthDraws = recordDraws(
+                MeshPass::ShadowDepth,
+                batches.Slice(range.depthOffset, animated ? 0 : range.depthCount), shadowAccesses);
             if (!depthDraws) {
                 return Result<void>::Failure(depthDraws.Error());
             }
 
             Span<const DrawBatch> materialDraws;
             if (materials) {
-                auto made = recordMaterialDraws(
-                    MeshPass::ShadowMaterial,
-                    batches.Slice(range.materialOffset, range.materialCount), shadowAccesses);
+                auto sections = batches.Slice(range.materialOffset, range.materialCount);
+                Array<InstanceBatch> selected(*allocator_);
+                if (splitShadow) {
+                    for (const auto& batch : sections) {
+                        if (deforms(batch) == animated) {
+                            if (auto pushed = selected.TryPushBack(batch); !pushed) {
+                                return pushed;
+                            }
+                        }
+                    }
+                    sections = selected.View();
+                }
+                auto made = recordMaterialDraws(MeshPass::ShadowMaterial, sections, shadowAccesses);
                 if (!made) {
                     return Result<void>::Failure(made.Error());
                 }
@@ -4576,6 +4625,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         GraphDepthTarget atlasTarget;
         atlasTarget.texture = shadowAtlas;
         atlasTarget.clearDepth = 1.0f;
+        if (animated) {
+            atlasTarget.depthLoad = GraphLoadAction::Load;
+        }
         shadowAccesses.DepthTarget(atlasTarget)
             .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
             .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
@@ -4593,8 +4645,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             graphics::ScissorRect{0, 0, shadowFrame.atlas.size, shadowFrame.atlas.size},
             shadowFailures.Value(),
             "shadow depth pass"};
-        if (auto added = graph.AddPass(ShadowDepthPassName, GraphPassKind::Raster,
-                                       GraphPassFlags::None, shadowAccesses,
+        if (auto added = graph.AddPass(animated ? ShadowWindPassName : ShadowDepthPassName,
+                                       GraphPassKind::Raster, GraphPassFlags::None, shadowAccesses,
                                        [shadowRecord](GraphPassContext& pass) noexcept {
                                            ExecuteMeshPass(pass, shadowRecord);
                                        });
@@ -4602,7 +4654,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return Result<void>::Failure(added.Error());
         }
 
-        if (fixedShadow && !shadowDraws.IsEmpty()) {
+        if (fixedShadow && !animated && !shadowDraws.IsEmpty()) {
             auto cached = graph.ExportTexture(shadowAtlas);
             if (!cached) {
                 return Result<void>::Failure(cached.Error());
@@ -4611,6 +4663,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             buffers.fixedShadowAtlas = cached.Value();
             buffers.fixedShadowRevision = revision;
             buffers.fixedShadowSize = shadowFrame.atlas.size;
+        }
+        return Result<void>::Success();
+    };
+    if (anyShadow && !views.IsEmpty()) {
+        if (shadowAtlas.IsNull()) {
+            if (auto drawn = drawAtlas(false); !drawn) {
+                return drawn;
+            }
+        }
+        if (splitShadow) {
+            if (auto drawn = drawAtlas(true); !drawn) {
+                return drawn;
+            }
         }
     }
 

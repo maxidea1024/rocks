@@ -235,7 +235,23 @@ struct AppearanceReader {
             return Out::Failure(result.Error());
         }
 
-        return ImportSurfaceMaterial(*mesh.context, key, traits, inputs.View());
+        SurfaceDeformation deformation = SurfaceDeformation::None;
+        for (cgltf_size i = 0; i < mat.extensions_count; ++i) {
+            if (StringView(mat.extensions[i].name) != "ROCKS_wind_cloth") {
+                continue;
+            }
+
+            for (const auto& primitive : primitives) {
+                if (primitive.material == original &&
+                    !cgltf_find_accessor(&primitive, cgltf_attribute_type_texcoord, 0)) {
+                    return Out::Failure(ErrorCode::InvalidArgument);
+                }
+            }
+
+            deformation = SurfaceDeformation::WindCloth;
+        }
+
+        return ImportSurfaceMaterial(*mesh.context, key, traits, inputs.View(), deformation);
     }
 };
 
