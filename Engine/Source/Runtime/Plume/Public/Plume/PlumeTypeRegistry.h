@@ -9,11 +9,13 @@
 
 namespace rocks {
 
-// enum 값 하나다. 등록할 때는 호출자 문자열을 가리키고, 조회 결과는 등록표가 가진 사본을
+// enum 값 하나다. hidden은 편집기 목록·분기 경우에서 빼는 값이다(UE UMETA(Hidden) — 값은
+// 그대로 유효하다). 등록할 때는 호출자 문자열을 가리키고, 조회 결과는 등록표가 가진 사본을
 // 가리킨다.
 struct PlumeEnumValue {
     StringView name;
     int32 value = 0;
+    bool hidden = false;
 };
 
 // struct 성분 하나다. 타입은 Numeric·Enum·이미 등록한 Struct만 된다.

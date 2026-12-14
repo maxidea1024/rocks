@@ -58,6 +58,14 @@ public:
     // String·Name 필드의 원문이다(입력 바이트를 빌린다). 기록되지 않았으면 빈 문자열이다.
     Result<StringView> ReadText(StringView field) noexcept;
 
+    // Array<uint8> 필드(Bytes wire)의 byte다(입력 바이트를 빌린다). 기록되지 않았으면 빈 Span이다.
+    // 오류: wire가 Bytes가 아니면 TypeMismatch, Record 오류.
+    //
+    // 사용 예:
+    //   auto value = reader.ReadBytes("defaultValue");
+    //   if (value && value.Value().Size() == expectedBytes) { /* ... */ }
+    Result<Span<const uint8>> ReadBytes(StringView field) noexcept;
+
     // struct 배열 필드를 연다(원소 schema는 element). 기록되지 않았으면 원소 0개다.
     Result<NodePropertyList> OpenStructArray(StringView field, const TypeSchema& element) noexcept;
 

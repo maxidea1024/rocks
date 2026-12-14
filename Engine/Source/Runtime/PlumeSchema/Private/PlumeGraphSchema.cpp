@@ -1,10 +1,15 @@
+#include "PlumeNodePins.h"
+
+#include <Core/Text/NamePool.h>
 #include <NodeGraph/GraphCommand.h>
 #include <NodeGraph/GraphIdSource.h>
+#include <NodeGraph/GraphPassThrough.h>
 #include <NodeGraph/GraphReadView.h>
 #include <Plume/PlumeTypeClass.h>
 #include <Plume/PlumeTypeLayout.h>
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeSchema/PlumeGraphSchema.h>
+#include <PlumeSchema/PlumeNodeKind.h>
 #include <PlumeSchema/PlumePinType.h>
 #include <PlumeSchema/PlumeSchemaCatalog.h>
 
@@ -295,6 +300,77 @@ nodegraph::PinTypeId PlumeGraphSchema::FindPinTypeByStoredName(StringView name) 
     }
 
     return PlumePinType(type.Value(), isStatic);
+}
+
+Result<bool> PlumeGraphSchema::FindPassThroughPins(const nodegraph::GraphReadView& view,
+                                                   const nodegraph::Graph& graph,
+                                                   const nodegraph::GraphNode& node,
+                                                   Allocator& scratch,
+                                                   nodegraph::PassThroughPair& out) const noexcept {
+    PlumeNodeKind kind = PlumeNodeKind::Input;
+    if (!catalog_.FindKind(node.type, kind)) {
+        return nodegraph::DefaultPassThroughPins(view, graph, node, scratch, out);
+    }
+
+    StringView inputText;
+    StringView outputText;
+    switch (kind) {
+    case PlumeNodeKind::MapSet:
+    case PlumeNodeKind::MapFor:
+    case PlumeNodeKind::Assignment:
+    case PlumeNodeKind::OutputTag:
+    case PlumeNodeKind::ReadEvent:
+    case PlumeNodeKind::WriteEvent:
+        inputText = plume_schema_pins::SourcePinName;
+        outputText = plume_schema_pins::DestPinName;
+        break;
+    case PlumeNodeKind::EmitterRef:
+        inputText = plume_schema_pins::InputMapPinName;
+        outputText = plume_schema_pins::OutputMapPinName;
+        break;
+    case PlumeNodeKind::Call: {
+        // 모듈 Call의 맵 핀은 속성 목록 안 이름이다. 첫 맵 입력·출력을 쓴다.
+        nodegraph::PinList pins(scratch);
+        if (auto collected = view.CollectPins(graph, node, pins); !collected) {
+            return Result<bool>::Failure(collected.Error());
+        }
+
+        const nodegraph::PinTypeId mapType = PlumePinType(PlumeTypes::ParameterMap, false);
+        Name input;
+        Name output;
+        for (const nodegraph::PinDescriptor& pin : pins.View()) {
+            if (pin.type != mapType) {
+                continue;
+            }
+
+            if (pin.direction == nodegraph::PinDirection::Input && input.IsNone()) {
+                input = pin.key;
+            } else if (pin.direction == nodegraph::PinDirection::Output && output.IsNone()) {
+                output = pin.key;
+            }
+        }
+
+        if (input.IsNone() || output.IsNone()) {
+            return Result<bool>::Success(false);
+        }
+
+        out = nodegraph::PassThroughPair{input, output};
+        return Result<bool>::Success(true);
+    }
+    default:
+        return nodegraph::DefaultPassThroughPins(view, graph, node, scratch, out);
+    }
+
+    // 고정 핀 이름은 catalog 등록 때 intern했으므로 찾기만 한다.
+    NamePool& names = view.Registry().Names();
+    auto input = names.TryFind(inputText);
+    auto output = names.TryFind(outputText);
+    if (!input || !output) {
+        return Result<bool>::Success(false);
+    }
+
+    out = nodegraph::PassThroughPair{input.Value(), output.Value()};
+    return Result<bool>::Success(true);
 }
 
 StringView PlumeGraphSchema::ConnectReasonMessage(uint32 reasonCode) const noexcept {

@@ -10,6 +10,7 @@
 | 5 | 2026-12-15 | PU3a 자산 클래스 세부 4.11절(미룬 필드 표, 공용 struct·enum, 클래스 표, 컴파일 결과 형식 틀 `PLMC`, 시험). UE 기본값 정정: 확장성 `cullReaction` 기본 `KillAndClear`(UE `DeactivateImmediate`), 기록 속성 기본 `All`(13.1절). 형식 버전 불일치는 `Unsupported`. 매개변수 저장 함수에 이름 pool 인자, 사람이 읽는 문구 필드는 `Text`. PUD49(버전 데이터는 하위 객체). PU3a 구현 리뷰 반영(24.4절): UE 편집 전용 필드를 편집 데이터로, `gpuAlwaysRunUpdate` 뺌, `significance` 기본 `None`, 모듈 사용 bit 기본, 모듈 의존 `requiredVersion`·`evaluateUsageMask`, 채널·자산 버전 필드, 형식 예약 칸·크기 0 구역 검사, 매개변수 읽기의 결합 저장소 거부·bool·enum 값 검사 |
 | 6 | 2026-12-15 | PU3b `PlumeSchema` 세부 6.11절(핀 타입 표·연결 판정·노드 종류 20개와 속성·연산 표 100개·기본 노드·시험). PUD50·PUD51. PU3b 구현 리뷰 반영(24.5절): 저장 타입 이름 hook(NodeGraph 개정 32), 출력 쪽 객체 타입 변환 허용, 분기 노드 핀 순서(경우 → 선택자 → 출력), 입력 노드 `Default` 핀, 목록 맵 핀 `Hidden`, 연산 표 compactName·행렬 기본값, 사유 `CycleCheckFailed`, PUD52 |
 | 7 | 2026-12-15 | PU4 컴파일러 세부 단계 표 6.12절(PU4a–PU4f), PU4a IR·VM 백엔드 세부 6.12.1–6.12.3절, PUD53(스칼라 typed SSA IR, VM 연산 의미 표 재사용). PU4a 구현 리뷰 반영(24.6절): 조립기 선언 검사(이름 UTF-8·길이, flags, uniform 수 — 검증기가 거부할 IR을 조립기에서), 백엔드 형식 상한(상수 slot·code word) Error 로그, 상수 표 할당 실패 전파, IR 글 이름 escape·NaN bit, IR 글 꼴 전부, 찾기 hash 색인, 7.9절 VM 조립기 칸 상한 공개 상수 |
+| 8 | 2026-12-15 | PU4b1 그래프 앞단 틀 6.12.4절 정정: 이름 pool은 `registry.Names()`(요청 `names` 뺌), 엔진 상수 51개(UE `SystemParameters` 실제 수), 두 번 번역(쓰는 속성 모으기 → 결과), 근원 확인 뒤 낮추기(고르지 않은 분기 근원은 낮추지 않음), uniform 이름은 문자열, bool 속성 열 `InputBool`, 핀 타입 바꿈 규칙, 메시지 code 24개, 고정 핀 이름 공개 머리 `PlumePinNames.h`, `NodePropertyReader::ReadBytes`, MapGet 기본값 핀 대응, `Convert` 성분 이름(PUD55), `AutoConvert` 타입 근원, 연산 `genericNumeric` 해석(`UnresolvedNumeric`·`Add`·`Subtract` custom 출력 타입·스칼라 확장), 6.12.6절 시험 목록(IR 글 golden으로 바꿈). PU4b1 구현 리뷰 반영(24.7절): `Select`는 첫 경우가 기본이고 `Select`·`If`는 모든 경우를 낮춤, 핀 타입 바꿈은 schema `Assignable`(PUD58, `IncompatiblePinType`), 메시지 수준은 code가 정함(PUD57 — 위치 검사·StaticSwitch 범위 밖은 Warning, `ScriptTooLarge`), StaticSwitch clamp와 enum 값 찾기(PUD56), enum 숨김 표지(5.8.1절), `Scalar` 규칙, static 연산 접기, 분기 `genericNumeric` 해석, 출력 노드 역할 검사, 메시지 code 29개 |
 
 ## 24.1 개정 0 리뷰
 
@@ -152,3 +153,25 @@
 | 13 | 낮음 | 클래스당 파일: `PlumeCompiledVmScript` 생성자·`PlumeIrTypeName`이 다른 파일 | `PlumeCompiledVmScript.cpp`·`PlumeIrType.cpp`로 옮김 |
 | 14 | 낮음 | 성분 형 범위 검사 없이 배열 색인 | 범위 밖은 `InvalidArgument`. 시험 |
 | 15 | 낮음 | 시험이 Error 로그를 확인하지 않음, register 상한 경계 양성 없음 | 조립기 거부·register·상수·code word 로그 수 확인(시험 로그 포착), 동시에 산 값 4096개 양성 |
+
+## 24.7 PU4b1 구현 리뷰
+
+리뷰어 하나(구현을 모르는 서브에이전트)가 `PlumeCompiler` 그래프 앞단(번역기·컴파일 입구·메시지)과 시험, Plume 엔진 표·PlumeSchema 값 코드를 6.12.4절 스펙과 UE 5.8 번역기(`NiagaraHlslTranslator.cpp`·`NiagaraGraphDigest.cpp`·`NiagaraEditorCommon.cpp`·`NiagaraTypes.cpp`)와 대조했다. 지적은 UE 코드로 다시 확인한 뒤 반영했다.
+
+| # | 심각도 | 지적 | 조치 |
+|---|---|---|---|
+| 1 | 높음 | `Select`가 맞는 경우가 없으면 마지막 경우를 고르고 static 선택자·조건이면 `Select`·`If`가 컴파일 때 골라 다른 쪽을 낮추지 않음 — UE는 첫 경우가 기본이고 모든 경우를 번역한다 | 첫 경우 기본·뒤 경우가 덮는 사슬, `Select`·`If`는 모든 경우를 낮춤(고르는 것은 StaticSwitch·사용·대상 선택만). 시험 |
+| 2 | 높음 | 핀 타입 바꿈이 성분 형이 같을 때만 넘겨 schema가 받는 int → float·color ↔ vec4 연결이 `TypeMismatch`로 실패 | `PlumeGraphSchema::Assignable`로 판정하고 성분마다 변환, 대입 불가는 새 code `IncompatiblePinType`(PUD58). 시험 |
+| 3 | 중간 | 조용한 실패 경로: `SelectValues` 성분 수 불일치, 분기 `genericNumeric` 출력, StaticSwitch `Selector` 핀 없음, `Convert` 연결 원소 읽기 실패, `DataInstance.Alive` int 쓰기가 메시지 없이 무효 값·통과 | 각각 `IncompatibleOperandTypes`·`UnresolvedNumeric`(If·StaticSwitch는 UE Largest 해석)·`InvalidNodeProperties`·`TypeMismatch`. 시험 |
+| 4 | 중간 | 위치 입력 검사가 오류로 컴파일을 멈춤(UE는 Warning), `Mul`의 위치 검사 없음 | code가 수준을 정함(PUD57), `AddPositions`·`SubtractPositions`·`PositionOperand`(UE 문구) Warning, `Mul`은 `NoPositionTypeCheck`. 시험 |
+| 5 | 중간 | StaticSwitch 범위 밖이 오류(UE는 clamp), enum의 UE 숨긴 값(`Disabled`)이 경우에 들어감 | clamp와 `StaticSwitchOutOfRange` Warning, enum은 값으로 찾음(PUD56), `PlumeEnumValue.hidden`(UE `UMETA(Hidden)`) — 등록 정의 비교·schema 경우 핀·번역기가 숨긴 값을 뺀다. 시험 |
+| 6 | 중간 | `Scalar` 규칙의 float 판정에 half가 들고 vec·color·position·quat이 빠짐, 못 정한 경우가 Largest | UE `FloatStructs`, 못 정하면 정렬 앞 |
+| 7 | 중간 | static 입력만인 `Add`·`Subtract`·`Mul`이 static 값을 내지 않아 StaticSwitch 선택자로 쓸 수 없음 | 컴파일 때 접기(UE `StaticVariableResolveFunction`). 시험 |
+| 8 | 중간 | 같은 결함을 두 번 알림: `Select` 결과 `TypeMismatch`, 결함 근원 뒤 `UnresolvedConversion`, 읽을 수 없는 핀 값 뒤 크기 오류 | 근원이 결함이면 다시 알리지 않음. 시험(메시지 하나) |
+| 9 | 낮음 | 생성 단계에서 `Particles.ID`·`UniqueID` 속성 커밋이 기본값 0을 씀 | 합성(PU4e) 전에는 `UnsupportedFeature`. 시험 |
+| 10 | 낮음 | 조립기·백엔드 한도 초과가 `InternalError`(컴파일러 결함)로 보임 | `ScriptTooLarge`(데이터셋 성분 65535 초과 포함) |
+| 11 | 낮음 | 출력 노드 `role`과 요청 `role`이 달라도 컴파일함 | `OutputNodeMissing`. 시험 |
+| 12 | 낮음 | 엔진 타입 `PlumeEmitterId` 성분 이름 `id` — UE 속성 이름은 `ID`(PUD55 성분 이름 규칙) | `ID` |
+| 13 | 낮음 | 스펙: `Convert` bool ↔ int 설명(mask 그대로)이 코드(`i2b`·`b2i`)와 다름, 6.12.1 `Input` 행 "형 인자", 분기 일반 수치·static 연산 접기·`If`·`Select` 전체 낮추기가 없음 | 6.12.1·6.12.4절 정정 |
+| 14 | 낮음 | 코드 규칙: 번역기 내부 struct 일곱이 한 머리에, 이름 없는 상수(`3`·`2`·`2 * outputs`), 비시험 cpp의 `using` 선언, 컴파일 입구 스레드 주석(엔진 상수 표가 전역 등록표에 쓴다) | struct마다 머리(`PlumeFront*.h`), 이름 있는 상수, 한정 이름, 주석 정정 |
+| 15 | 낮음 | 시험 빈칸: 동적 정수 `Select`·enum 선택자, static 조건 `If`, `Convert` 거부, `inputParameter` 없음·노드 기본값 선택자, 값이 띄엄띄엄한 enum, 속성 타입 충돌 읽기·쓰기, 같은 이름 요청 속성, 비활성 재경유·통과 입력 없는 비활성 맵, int → float 직접 연결, 엔진 상수 전체 순서 | 시험 추가(`PlumeScriptBranchTests.cpp` 등 — 6.12.6절) |
