@@ -380,6 +380,8 @@ ScriptRuntime::ReloadModules(Span<const sparks::BytecodeModule* const> modules,
     }
 
     report.released = ReleaseRetired();
+    // Tick 중지가 풀린 instance를 알린다(a-D7 — World가 외부 Tick을 되살린다).
+    NotifyTickStates();
     Log::Info(LogScriptReload,
               "Sparks reload applied: {Modules} modules, {Instances} instances, {Cancelled} "
               "cancelled executions, {Restarted} restarted starts",

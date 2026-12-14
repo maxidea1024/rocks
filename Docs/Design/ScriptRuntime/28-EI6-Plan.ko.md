@@ -111,3 +111,40 @@
   - 시험 도구 `Compiled::BuildPair`·`Module(index)`(모듈 둘 컴파일)를 더했다.
 - 결과: ScriptReload 5, Script 316(ScriptWorld_Share 5 포함) 통과.
 - 다음: EI6a2(session 요청·프레임 끝 경계·Tick 되돌리기 — a-D6·a-D7).
+
+### 32.6 EI6a2 구현 기록(개정 240)
+
+- **a-D6 session API:** `ScriptSession`에 다음을 더했다(구현은 `Private/ScriptSessionReload.cpp`).
+  - `RequestReload(modules, executions)`: 요청 한 칸이다. 빈 목록·null 모듈은 InvalidArgument다(Error 로그). 앞 요청을 덮는다.
+  - `ReloadPending()`.
+  - `ApplyPendingReload()`.
+  - `LastReload()`(`ScriptSessionReload{error, report, reason}`).
+  - `SetReloadObserver(fn, context)`.
+- **적용 지점:**
+  - 묶였으면 `ScriptWorldSubsystem::RunFrameEnd`가 `NotifyFrameEnd` 뒤에 적용한다. 그 프레임의 Tick은 옛 본문, 다음 프레임부터 새 본문이다.
+  - 묶이지 않았으면 `BindWorld`가 묶기 전에 적용한다.
+    - runtime이 없으면 목록만 바꾼다. 보고 modules는 바꾼 칸 수이고, 묶기가 새 bytecode를 등록한다.
+    - travel로 runtime이 남았으면 runtime이 reload한다.
+  - 적용하든 거부하든 요청은 비운다. 같은 거부를 매 프레임 되풀이하지 않는다.
+- **경로 맞춤:**
+  - session이 요청을 지금 목록의 경로 순서로 맞춘다. 경로 집합이 다르면 InvalidArgument("the module list changed …")와 Error 로그다.
+  - runtime에는 등록한 앞부분(`registered_`)만 넘긴다. 묶이지 않은 동안 더한 뒷부분은 다음 묶기가 새 bytecode로 등록한다.
+  - 성공하면 session 목록을 새 bytecode로 바꾼다(다시 묶기용).
+- **a-D7 Tick 되살리기:**
+  - VM: `ApplyReload`가 Tick 중지를 푼 instance를 상태 변화로 기록한다(`NoteStateChange`). 그래서 `TakeStateChanges`는 이제 중지·격리와 풀림을 함께 담는다. 지금 상태는 `StateOf`로 본다.
+  - ScriptRuntime: Tick 관찰자를 `TickStateObserver(user, handle, stopped)`·`SetTickStateObserver`로 넓혔다(`NotifyTickStates`).
+    - stopped는 알릴 때의 VM 상태이고, 뗀 instance는 멈춤으로 알린다.
+    - 넘친 기록의 전체 훑기는 모든 instance를 상태와 함께 알린다.
+    - `ReloadModules`가 끝에 한 번 알린다.
+  - World: `RestoreExternalTicks(object)`를 더했다(StopExternalTicks의 표지를 지우고 Tick을 다시 등록한다). `ScriptSession::OnTickState`·`ScriptWorldSubsystem::OnTickState`가 Stop·Restore를 고른다(service는 할 일 없음 그대로).
+  - 12장 b2d의 "풀림은 기록하지 않는다"는 reload에 한해 바뀌었다.
+- **시험(ScriptWorld `ScriptWorld_Reload*` 4개):**
+  - `AppliesAtFrameEnd`: 요청 프레임은 옛 본문(2), 다음 프레임은 새 본문(12)이다. 관찰자·LastReload는 한 번이고 경고가 없다.
+  - `RestoresStoppedTicks`: Tick fault로 등록이 빠진 Walker가 reload 뒤 다시 등록되고 새 본문으로 돈다.
+  - `ReloadBeforeBind`: 묶기 전 요청은 BindWorld가 적용하고, 새 bytecode로 등록된다.
+  - `RefusalKeepsRevision`:
+    - 기본값 변경은 Unsupported(reason·관찰자·Error 로그)이고 옛 본문이 계속 돈다. 요청은 되풀이하지 않는다.
+    - 빈 요청은 InvalidArgument다.
+    - 같은 경로 반복은 모듈 목록 변경이다.
+- 결과: ScriptWorld_Reload 4, Script 321, Sparks 417 통과.
+- EI6a 끝. 다음: EI6b(R2 — 필드·클래스 변경, TypeSchema revision·TR3).

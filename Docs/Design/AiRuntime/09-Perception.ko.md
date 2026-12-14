@@ -173,6 +173,7 @@ Ai `Ai/Perception/`에 둔다. 로그 범주 `LogAiPerception`.
 11. 질의 나이는 sight 갱신 횟수다(UE 엔진 frame 수 — sight는 매 Tick 갱신해 같다).
 12. AiController는 perception component를 찾지 않고 component가 자기를 건다(UE는 둘 다 한다 — Gameplay가 Ai 형식을 모른다).
 13. 깨어난 뒤 더한 감각 설정은 바로 listener filter에 들어간다(9.18절). UE `ConfigureSense`는 새 설정을 감각에 등록하지만 listener의 filter를 다시 읽지 않아, 다음 `RequestStimuliListenerUpdate`까지 그 감각이 listener를 모른다(설정이 없던 component는 listener로 등록되지도 않는다).
+14. Destroy를 요청한 Actor는 frame 끝까지 PendingDestroy로 남는다(UE는 Destroy 안에서 EndPlay). sight는 그 사이 만난 대상을 원천 해제처럼 놓친다(9.19절).
 
 ### 9.16 시험
 
@@ -221,3 +222,15 @@ Ai `Ai/Perception/`에 둔다. 로그 범주 `LogAiPerception`.
 - **Pawn instigator**: `Pawn::OnFrameworkPreAwake`가 instigator가 없으면 자기로 둔다(UE `APawn::PreInitializeComponents` — Pawn.cpp:107). AI4c1 `Actor::MakeNoise`는 instigator가 없으면 소음을 버리므로 이것이 없으면 Pawn 소음이 들리지 않는다.
 - **로그**: 시스템 없음 Warning `Perception component #{Slot} found no perception system`, 감각 없는 설정 Warning `… has a sense config without a sense type`, 설정 없는 감각 켜기 Warning `… has no config for sense {Sense}`, AiController 연결 충돌 Warning `… is not the perception component of its AI controller`, 설정 없는 감각의 자극 Error `… got a stimulus of sense {Sense} it has no config for`(만료 없음으로 넣는다), 할당 실패는 Error(사건·자극·갱신 하나를 잃는다). 시스템·감각이 없을 때의 사건 보고는 조용하다(9.10절).
 - **시험**: Ai `Tests/AiPerceptionTests.cpp` — `AiPerceptionSystem_SenseTypes`(번호·이름·상한·instance·자리 충돌), `AiPerceptionComponent_ListenerLifecycle`, `AiSenseHearing_MakeNoise`(다음 Tick 배달·범위·loudness·maxRange·아군·만료), `AiSenseEvents_DamageTouchTeamPrediction`, `AiPerceptionStimuliSource_Register`, `AiPerceptionComponent_ObserversAndForget`. World는 GameInstance World에 `AiPerceptionSystem`을 넣고, Pawn은 이동 컴포넌트 없는 기반 Pawn에 root를 붙인다(frame 동안 움직이지 않는다). 소리 속도 지연은 설정 문맥이 있는 World가 필요해 시험하지 않았다.
+
+### 9.19 AI5c 구현 세부
+
+구현(개정 29)에서 정한 것이다. AI5는 여기서 끝난다.
+
+- **파일**: 공개 `Ai/Perception/AiSenseConfigSight.h`·`AiSenseSight.h`·`AiSightCone.h`·`AiSightVisibility.h`·`AiCanBeSeenFromContext.h`·`IAiSightTarget.h`, `Ai/AiTypes.h`의 `AiInvalidRange`(−1). 구현 `Private/Perception/AiSenseSight.cpp`. 시스템은 `Initialize`에서 `AiSettings` 사본을 쥐고(`Settings()`) sight 예산을 거기서 읽는다.
+- **감각 번호**: 내장 등록 순서 맨 앞에 Sight를 더해 9.9절 번호(Sight 0 … Prediction 5)가 됐다.
+- **`IAiSightTarget::CanBeSeenFrom(World&, context, seen, losChecks, strength, userData)`**: 구현이 trace하려면 World가 필요해 첫 인자로 받는다. 문맥의 질의 식별은 listener 번호와 대상 handle이다(UE `FAISightQueryID`). 시험 fixture는 정한 답·세기·본 위치 offset을 돌려준다.
+- **보임 판정**: trace hit의 `HitResult::actor`부터 Owner 사슬을 올라가 대상이면 보인다(UE `IsOwnedBy`). 대상 자신의 충돌이 trace를 막아도 보인다.
+- **파괴 요청된 대상**: Rocks는 Actor 끝(`OnFrameworkEndPlay`·Ending 관찰)을 frame 끝에 처리하므로 그 전에 sight 갱신이 PendingDestroy 대상을 만날 수 있다. 그런 대상은 `UnregisterSource`처럼 질의를 지우고 보이던 listener에 실패 자극을 넘긴다(9.15절 14). 레코드가 없는 handle이 표에 남아 있을 때만 Error `Invalid sight targets found during the sight update`다. `UnregisterSource`의 실패 자극은 대상이 파괴 중이어도 넘긴다(UE는 EndPlay 때 Actor가 아직 유효하다).
+- **점수**: 질의 나이는 sight `Update` 횟수다(갱신마다 먼저 1 늘린다). UE와 같게 가까운(중요도 높은) 질의를 매 갱신 다시 보므로, 먼 질의는 나이가 중요도 차를 넘을 때(기본 값으로 약 11 갱신) 처리된다 — 시험은 이것을 기다린다.
+- **시험**: Ai `Tests/AiSightTests.cpp` — `AiSightCone_Check`, `AiSenseSight_Basic`(반경·놓치는 반경·반각·near clipping·뒤로 민 꼭짓점·소속), `AiSenseSight_Obstruction`(벽·대상 자신의 충돌), `AiSenseSight_Budget`(trace 6개·범위 밖 목록·나중 처리), `AiSenseSight_AutoSuccessInterfaceAndRelease`(자동 성공·`IAiSightTarget`·잊기·파괴). fixture `ai_fixture::TestTeamPawn`(team Pawn)·`TestSightTargetActor`(AiTestFixtures). Ai 시험 묶음에 Physics 모듈을 더했다. GameInstance 맵의 기본 Pawn(원점)도 Pawn이라 sight 대상이 된다(시험은 원뿔 밖으로 둔다).

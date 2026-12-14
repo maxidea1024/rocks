@@ -14,6 +14,7 @@
 #include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
+#include <EditorFramework/Shell/ShellTryoutState.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiFramework/Application/Application.h>
@@ -417,8 +418,23 @@ Result<void> OutlinerView::BuildLevelCommands() noexcept {
 }
 
 bool OutlinerView::CanApplySelection(LevelSelectionKind kind) const noexcept {
-    return session_.IsOpen() && document_ != nullptr &&
-           (!LevelSelection::NeedsSelection(kind) || document_->Selection().Count() != 0);
+    return session_.IsOpen() && LevelSelection::CanApply(session_.Document(), kind);
+}
+
+bool OutlinerView::YieldsToTryout(const ui::KeyChord& chord) const noexcept {
+    if (menuContext_.tryout == nullptr || !menuContext_.tryout->IsTryoutInProgress() ||
+        shellCommands_ == nullptr) {
+        return false;
+    }
+
+    const ui::CommandSet* play = shellCommands_->FindSet(PlayWorldCommandSetName);
+    if (play == nullptr) {
+        return false;
+    }
+
+    const Optional<ui::CommandChordMatch> match =
+        shellCommands_->Bindings().FindByChord(chord, *play);
+    return match.HasValue() && match.Value().set == play;
 }
 
 void OutlinerView::ApplySelection(LevelSelectionKind kind) noexcept {
@@ -534,10 +550,12 @@ void OutlinerView::FillMenuSection(OutlinerMenuSection section, ui::MenuBuilder&
 
 ui::KeyReply OutlinerView::OnKeyEvent(const ui::KeyEvent& key) noexcept {
     // 범위 목록에 묻는다 — 바인딩이 키를 정하고, 켜지지 않은 명령은 키를 위로 넘긴다(UE
-    // SSceneOutliner::OnKeyDown ProcessCommandBindings, 26장 STD88).
+    // SSceneOutliner::OnKeyDown ProcessCommandBindings, 26장 STD88). Tryout 중 Tryout 키는 레벨
+    // 목록이 보지 않는다(창 목록이 받는다 — Escape는 Stop, 36장 36.3절 18).
     if (key.input.type == input::InputEventType::KeyDown &&
         ((commands_ && commands_->Process(key.chord, key.input.repeat)) ||
-         (levelCommands_ && levelCommands_->Process(key.chord, key.input.repeat)))) {
+         (levelCommands_ && !YieldsToTryout(key.chord) &&
+          levelCommands_->Process(key.chord, key.input.repeat)))) {
         return ui::KeyReply::Handled();
     }
 

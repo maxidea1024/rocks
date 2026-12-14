@@ -161,6 +161,12 @@ void ApplySelectOnNavigation(ListsSample& sample, bool on) noexcept {
     }
 }
 
+void ApplySelectOnSpace(ListsSample& sample, bool on) noexcept {
+    for (usize i = 0; i < sample.ViewCount(); ++i) {
+        sample.ViewAt(i)->SetSelectOnSpace(on);
+    }
+}
+
 void ApplyScrollBarToggle(ListsSample& sample, bool) noexcept {
     ApplyScrollBars(sample);
 }
@@ -352,6 +358,8 @@ Result<ListsPage> BuildListsPage(GalleryContext& context) noexcept {
     auto wheel = MakeChoice(context, WheelNames, 0, self, ApplyWheel);
     auto selectOnNavigation =
         MakeToggle(context, "Select On Navigation", true, self, ApplySelectOnNavigation);
+    // UE HandleSpacebarSelection 기본 거짓(26.10절).
+    auto selectOnSpace = MakeToggle(context, "Select On Space", false, self, ApplySelectOnSpace);
     auto showBar = MakeToggle(context, "Show Scroll Bar", true, self, ApplyScrollBarToggle);
     auto alwaysShowBar =
         MakeToggle(context, "Always Show Scroll Bar", false, self, ApplyScrollBarToggle);
@@ -361,13 +369,14 @@ Result<ListsPage> BuildListsPage(GalleryContext& context) noexcept {
     auto scrollToEnd = MakeTextButton(context, "Scroll To End");
     auto statusLabel = MakeText(context, {}, SmallFont, ColorRef::Specified(LabelColor));
     if (status.Take(selection) && status.Take(alignment) && status.Take(wheel) &&
-        status.Take(selectOnNavigation) && status.Take(showBar) && status.Take(alwaysShowBar) &&
-        status.Take(overlayBar) && status.Take(scrollToLast) && status.Take(scrollToStart) &&
-        status.Take(scrollToEnd) && status.Take(statusLabel)) {
+        status.Take(selectOnNavigation) && status.Take(selectOnSpace) && status.Take(showBar) &&
+        status.Take(alwaysShowBar) && status.Take(overlayBar) && status.Take(scrollToLast) &&
+        status.Take(scrollToStart) && status.Take(scrollToEnd) && status.Take(statusLabel)) {
         sample.selection = selection.Value();
         sample.alignment = alignment.Value();
         sample.wheel = wheel.Value();
         sample.selectOnNavigation = selectOnNavigation.Value();
+        sample.selectOnSpace = selectOnSpace.Value();
         sample.showBar = showBar.Value();
         sample.alwaysShowBar = alwaysShowBar.Value();
         sample.overlayBar = overlayBar.Value();
@@ -449,6 +458,7 @@ Result<ListsPage> BuildListsPage(GalleryContext& context) noexcept {
     const Setting entries[] = {
         {"Selection Mode", sample.selection},
         {{}, sample.selectOnNavigation},
+        {{}, sample.selectOnSpace},
         {{}, sample.showBar},
         {{}, sample.alwaysShowBar},
         {{}, sample.overlayBar},

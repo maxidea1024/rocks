@@ -244,10 +244,27 @@ void PathFollowingComponent::SetNavMovement(ObjectHandle movement) noexcept {
 AiRequestId PathFollowingComponent::RequestMove(const AiMoveRequest& request, NavPath&& path,
                                                 const NavPathQuery* repath) noexcept {
     // UE RequestMove(PFC:351). 같은 경로 재요청 재개 분기는 없다(ERD124).
+    if (resourceLock_.IsLocked()) {
+        // UE PFC:356: 잠겨 있으면 거절한다(잠긴 채 움직이지 않는다).
+        Log::Info(LogGameplay, "Path following move request rejected: movement is locked");
+        return AiRequestId::Invalid();
+    }
+
     const double radius = request.acceptanceRadius == AiMoveRequest::DefaultAcceptanceRadius
                               ? defaultAcceptanceRadius_
                               : request.acceptanceRadius;
-    if (path.points.Size() < 2 || !PathFollowingFiniteNonNegative(radius)) {
+    if (path.points.Size() < 2) {
+        Log::Warning(LogGameplay,
+                     "Path following move request rejected: the path has {Count} points",
+                     path.points.Size());
+        return AiRequestId::Invalid();
+    }
+
+    if (!PathFollowingFiniteNonNegative(radius)) {
+        Log::Warning(LogGameplay,
+                     "Path following move request rejected: acceptance radius {Radius} is not "
+                     "finite and non-negative",
+                     radius);
         return AiRequestId::Invalid();
     }
 
@@ -768,7 +785,15 @@ void PathFollowingComponent::UpdatePathSegment() noexcept {
     }
 
     const Optional<Vec3d> feet = AgentFeetLocation();
-    const Vec3d current = feet.HasValue() ? feet.Value() : Vec3d();
+    if (!feet.HasValue()) {
+        // UE PFC:983: 이동 연결이 무효면 InvalidPath로 끝낸다(원점으로 대신하지 않는다).
+        Log::Warning(LogGameplay, "Path following lost its movement component");
+        OnPathFinished(PathFollowingResult::FromCode(PathFollowingResultCode::Aborted,
+                                                     PathFollowingResultFlags::InvalidPath));
+        return;
+    }
+
+    const Vec3d current = feet.Value();
     const bool canUpdateState = HasMovementAuthority();
     const AiRequestId requestId = currentRequestId_;
     if (canUpdateState && status_ == PathFollowingStatus::Moving) {
@@ -827,7 +852,11 @@ void PathFollowingComponent::FollowPathSegment(double deltaSeconds) noexcept {
     }
 
     const Optional<Vec3d> feet = AgentFeetLocation();
-    const Vec3d current = feet.HasValue() ? feet.Value() : Vec3d();
+    if (!feet.HasValue()) {
+        return;
+    }
+
+    const Vec3d current = feet.Value();
     const Vec3d target = currentDestination_.Value();
     decelerating_ = false;
     World& world = GetWorld();
@@ -1270,6 +1299,18 @@ Optional<Vec3d> PathFollowingComponent::GoalActorLocation(const Vec3d& offset, d
     }
 
     return location.Value() + PathFollowingActorQuat(world, destinationActor_).RotateVector(offset);
+}
+
+bool PathFollowingComponent::HasMovementAuthority() const noexcept {
+    // UE HasMovementAuthority: 연결이 없으면 참, 있으면 CanStopPathFollowing.
+    if (navMovement_.IsNull() || !HasWorld()) {
+        return true;
+    }
+
+    auto canStop = GetWorld().With<NavMovementComponent>(
+        navMovement_,
+        [](NavMovementComponent& movement) noexcept { return movement.CanStopPathFollowing(); });
+    return !canStop || canStop.Value();
 }
 
 Optional<Vec3d> PathFollowingComponent::AgentFeetLocation() const noexcept {

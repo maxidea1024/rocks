@@ -324,6 +324,18 @@
 #define ROCKS_TARGET_ARM64_SHA2 __attribute__((target("neon,sha2")))
 #endif
 
+// AVX2 정수·부동소수점 벡터 명령을 함수 하나에만 켜는 target 속성이다
+// (Docs/Design/Plume/07-PlumeVm.ko.md 7.9절 — Plume VM 8폭 kernel). 규칙은 위 AES 매크로와 같다.
+//   ROCKS_TARGET_X64_AVX2  AVX2(AVX 포함). 감지 조건: avx2(OS의 YMM 상태 저장 확인 포함).
+//                          FMA는 켜지 않는다 — VM 결과 bit가 폭·아키텍처와 무관해야 하므로
+//                          곱셈·덧셈 융합 명령을 만들 수 없게 둔다(-ffp-contract=off와 같은 취지).
+//                          ROCKS_ARCH_X64에서만 정의한다.
+// - 정책 검사 target-intrinsics: 이 매크로는 Engine/Source/Runtime/PlumeVm/Private/Avx2/에서만
+//   쓴다.
+#if ROCKS_ARCH_X64
+#define ROCKS_TARGET_X64_AVX2 __attribute__((target("avx2")))
+#endif
+
 // Clang thread safety analysis 주석이다(Docs/Design/Synchronization 13.1절, D20). 빌드는 Rocks
 // 모듈에 -Wthread-safety를 켜고 경고를 오류로 둔다. 컴파일 때 도는 유일한 경쟁 검사라 실행 운에
 // 기대지 않는다.

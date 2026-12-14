@@ -500,6 +500,34 @@ NavPathResult FindPathAsyncContext(NavMesh& navMesh, const NavPathQuery& query) 
 
 } // namespace navigation
 
+Result<double> NavMesh::HeuristicScale(const NavQueryFilter* filter) const noexcept {
+    if (!IsValid()) {
+        return Result<double>::Failure(ErrorCode::NotReady);
+    }
+
+    const State& state = *state_;
+    const float scale = state.generation.heuristicScale;
+    if (filter == nullptr) {
+        return Result<double>::Success(
+            static_cast<double>(state.filter.Costs().HeuristicScale(scale)));
+    }
+
+    navigation::NavFilterCosts costs;
+    switch (navigation::ApplyQueryFilter(state.filter.Costs(), state.areas, *filter, costs)) {
+    case navigation::NavFilterResolution::Default:
+        return Result<double>::Success(
+            static_cast<double>(state.filter.Costs().HeuristicScale(scale)));
+    case navigation::NavFilterResolution::Applied:
+        return Result<double>::Success(static_cast<double>(costs.HeuristicScale(scale)));
+    case navigation::NavFilterResolution::Invalid:
+        break;
+    }
+
+    Log::Warning(navigation::LogNavigation,
+                 "Navigation heuristic scale requested with an invalid query filter");
+    return Result<double>::Failure(ErrorCode::InvalidArgument);
+}
+
 Result<NavLocation> NavMesh::ProjectPoint(const Vec3d& point, const Optional<Vec3d>& extent,
                                           const NavQueryFilter* queryFilter) noexcept {
     if (!navigation::IsFiniteVector(point) ||

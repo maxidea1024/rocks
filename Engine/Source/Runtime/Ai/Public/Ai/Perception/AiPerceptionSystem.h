@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Ai/AiSettings.h>
 #include <Ai/Perception/AiPerceptionListener.h>
 #include <Ai/Perception/AiSense.h>
 #include <Ai/Perception/AiSenseMask.h>
@@ -158,20 +159,25 @@ public:
 
     // --- 설정(9.7절 — Initialize가 읽은 값) ---
 
+    // Initialize가 읽은 AI 설정 사본이다(설정 문맥이 없으면 기본값 — sight 예산 등).
+    const AiSettings& Settings() const noexcept {
+        return settings_;
+    }
+
     bool ForgetStaleActors() const noexcept {
-        return forgetStaleActors_;
+        return settings_.forgetStaleActors;
     }
 
     float PerceptionAgingRate() const noexcept {
-        return perceptionAgingRate_;
+        return settings_.perceptionAgingRate;
     }
 
     float HearingSpeedOfSoundSq() const noexcept {
-        return hearingSpeedOfSoundSq_;
+        return settings_.hearingSpeedOfSoundSq;
     }
 
     CollisionChannel SightCollisionChannel() const noexcept {
-        return sightCollisionChannel_;
+        return settings_.defaultSightCollisionChannel;
     }
 
 private:
@@ -222,10 +228,7 @@ private:
     bool handlePawnNotification_ = false;
     bool tookNoiseHandler_ = false;
     bool tookActorObserver_ = false;
-    bool forgetStaleActors_ = false;
-    float perceptionAgingRate_ = 0.0f;
-    float hearingSpeedOfSoundSq_ = 0.0f;
-    CollisionChannel sightCollisionChannel_ = CollisionChannel::Visibility;
+    AiSettings settings_;
 };
 
 } // namespace rocks

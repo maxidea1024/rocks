@@ -108,12 +108,15 @@ public:
     // 끝점 갱신). 규칙은 SetWatchedPathStart와 같다.
     virtual bool SetWatchedPathEnd(NavPathWatchId id, const Vec3d& end) noexcept = 0;
 
-    // agent로 고른 navmesh의 heuristic 배율(생성 설정 heuristicScale)이다. 경로 비용 상한을
-    // heuristic으로 정하는 쪽이 쓴다(UE ComputeCostLimitFromHeuristic의 배율). 오류: 그 agent의
-    // navmesh 없음(NotReady — Warning).
-    // 예: auto scale = navigation->HeuristicScale(agent);
+    // agent로 고른 navmesh에서 filter(null이면 navmesh 기본 filter)의 heuristic 배율이다: 생성
+    // 설정 heuristicScale × filter의 가장 낮은 이동 비용(UE FRecastQueryFilter::
+    // GetHeuristicScale — getModifiedHeuristicScale). 경로 비용 상한을 heuristic으로 정하는 쪽이
+    // 쓴다(UE ComputeCostLimitFromHeuristic의 배율). 오류: 그 agent의 navmesh 없음(NotReady —
+    // Warning), 잘못된 filter(InvalidArgument — Warning).
+    // 예: auto scale = navigation->HeuristicScale(agent, query.filter);
     //     query.costLimit = factor * scale.Value() * Distance(query.start, query.end);
-    virtual Result<double> HeuristicScale(const NavAgentProperties& agent = {}) noexcept = 0;
+    virtual Result<double> HeuristicScale(const NavAgentProperties& agent = {},
+                                          const NavQueryFilter* filter = nullptr) noexcept = 0;
 
     // 경로를 worker에서 찾는다(Docs/Design/Navigation 6.5절 NV6c — UE FindPathAsync). 질의와
     // filter를 복사하고 agent는 지금 고른다(동기 FindPath와 같은 규칙). 요청 뒤 첫 Tick 끝에

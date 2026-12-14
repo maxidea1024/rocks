@@ -115,7 +115,7 @@ LC8 도구가 연동 때 더할 것(작업 공간 설정 파일, headless World 
 | EI3 World bridge | `ScriptableComponent`, 수명 hook, 스크립트 단계, 이벤트 연결, 파괴·활성 지연, 격리 | SE-R2·R7, SE-C1–C4, SE-W1–W4·W8, SE-B8 | LC6 |
 | EI4 에셋·생성 | `Load`·`LoadAll`, 하드·소프트 참조, `World.Spawn(prefab, at)`, 데이터 에셋·테이블, 스트리밍 | SE-A1·A2·A3·A5, SE-W7 | LC6 |
 | EI5 게임 시스템 | 입력·Tag·`Loc`·CVar·물리·UI·오디오·게임 프레임 | 시스템별로 SE-G1–G7·G11–G13, SE-R6, SE-W6 | LC6 |
-| EI6 편집기 핫 리로드 | 저장 → compile action → 실행 중 World 적용, R3 instance 재생성 — 계획 [ScriptRuntime](ScriptRuntime/28-EI6-Plan.ko.md) 32절(EI6a–f) | SE-B1, SE-O2(reload), SE-A3, SE-W5, SE-G10 | LC7 |
+| EI6 편집기 핫 리로드 | 저장 → compile action → 실행 중 World 적용, R3 instance 재생성 — 계획 [ScriptRuntime](ScriptRuntime/28-EI6-Plan.ko.md) 32절(EI6a–f) — EI6a R1 본문 교체 구현(32.5·32.6절, 2026-12-14) | SE-B1, SE-O2(reload), SE-A3, SE-W5, SE-G10 | LC7 |
 | EI7 네트워크·저장·결정성·디버거 | `@net`·RPC·R4, `@save`, `@deterministic`, 디버거(DAP) | SE-G8·G9·G11, SE-B3·B10, SE-C6 | LC6·LC7 |
 | EI8 AOT 빌드 편입 | 생성 C++을 target 빌드에 넣는다 | SE-B2·B9 | LC9 |
 | EI9 출시 | 쿡·서명·eval 정책 | SE-A4, SE-B6·B9 | LC4 |

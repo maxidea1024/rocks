@@ -1394,12 +1394,12 @@ struct SandboxSplash {
 };
 
 // 엔진 부트의 TextService를 만들고 처음 언어를 고른다(Docs/Design/Localization 8.3절 "호스트
-// 연결"). 고르기 로그가 엔진 로그로 가게 이 호출 동안 로그를 설치한다. 설정 값은 부팅 CVar
-// internationalization.culture이고(설정 시작 뒤), 사람 없는 실행(창 없음, --frames·--capture가
-// 있는 창 실행, 입력을 무시하는 실행)은 결과가 기계의 OS 언어에 따라 달라지지 않게 OS 언어 목록을
-// 쓰지 않는다. 엔진 폴더를 찾지 못했으면 엔진 번역 없이 시작한다(Warning — 코드 기본값 실행).
-// 개발 빌드는 번역 파일을 감시해 엔진 프레임의 설정 sync 지점에서 다시 게시한다(8.3절 "파일
-// 감시와 재게시").
+// 연결"). 고르기 로그가 엔진 로그로 가게 이 호출 동안 로그를 설치한다. 설정 값은 사용자 설정 CVar
+// internationalization.culture이고(설정 시작 뒤 — 실행 중 바뀌면 따라간다, LZ3f2), 사람 없는
+// 실행(창 없음, --frames·--capture가 있는 창 실행, 입력을 무시하는 실행)은 결과가 기계의 OS 언어에
+// 따라 달라지지 않게 OS 언어 목록을 쓰지 않는다. 엔진 폴더를 찾지 못했으면 엔진 번역 없이
+// 시작한다(Warning — 코드 기본값 실행). 개발 빌드는 번역 파일을 감시해 엔진 프레임의 설정 sync
+// 지점에서 다시 게시한다(8.3절 "파일 감시와 재게시").
 Result<UniquePtr<TextService>> StartSandboxTextService(LogHost& host,
                                                        const EngineHostOptions& options,
                                                        StringView engineDirectory,
