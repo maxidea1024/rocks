@@ -142,7 +142,7 @@ public abstract class TestsModule : ModuleRules
         // hold the fixture struct ComboPoint in Struct keys and bind the world's ComponentAssetLoader to their AssetManager.
         // The AI move task tests (Docs/Design/AiRuntime section 7.10) put the NavigationWorldSubsystem in the game world.
         // The sight tests (Docs/Design/AiRuntime section 9.14) put the PhysicsWorldSubsystem in the game world to block line traces.
-        ["Ai"] = ["AiTestFixtures", "AssetTestFixtures", "ContentHashing", "EngineAssets", "ObjectSerialization", "Navigation", "Physics"],
+        ["Ai"] = ["AiTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "EngineAssets", "ObjectSerialization", "Navigation", "Physics"],
         ["Animation"] = ["AssetTestFixtures", "ContentHashing"],
         ["AnimationTools"] = ["AssetTestFixtures"],
         // The model tests reuse the editor asset session scene (EditorBackend/Tests/EditorAssetSessionTestSupport.h).

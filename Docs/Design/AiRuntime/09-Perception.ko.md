@@ -39,7 +39,7 @@ World `Actor`에 더한다(UE `AActor`의 같은 virtual):
 
 ### 9.4 LineOfSightTo(AI5a)
 
-`Controller::LineOfSightTo(ObjectHandle other, Optional<Vec3d> viewPoint = {}, bool alternateChecks = false) const → bool`(virtual, UE `AController::LineOfSightTo`). trace는 `LineTraceTest`, 채널 `Visibility`, 거리 상수는 `NearSightThreshold = 2000`·`FarSightThreshold = 8000`(cm — UE `NetworkingDistanceConstants.h`).
+`Controller::LineOfSightTo(ObjectHandle other, Optional<Vec3d> viewPoint = {}, bool alternateChecks = false) const → bool`(virtual, UE `AController::LineOfSightTo`). trace는 `LineTraceTest`, 채널 `Visibility`, complex 형상(`QueryParams::traceComplex = true` — UE `bTraceComplex`, 9.20절), 거리 상수는 `NearSightThreshold = 2000`·`FarSightThreshold = 8000`(cm — UE `NetworkingDistanceConstants.h`).
 
 - **Controller**(UE `Controller.cpp:257`): other가 살아 있지 않으면 거짓. viewPoint가 없으면 `ActorEyesViewPoint`(거짓이면 거짓). other와 Pawn을 무시하고 viewPoint → `other.TargetLocation(Pawn)`이 막히지 않으면 참. 막혔으면: other가 Pawn이 아니고 root가 `CapsuleComponent`가 아니면 거짓, other 위치까지 거리² > Far²면 거짓, Pawn이 아니고 > Near²면 거짓, 아니면 `SimpleCollisionCylinder` 반 높이로 머리(위치 + (0, 0, h))까지 trace해 막히지 않으면 참.
 - **AiController**(UE `AIController.cpp:309`): 무시 목록·첫 trace·capsule·거리 검사는 같다. 그 뒤 `!alternateChecks || !losFlag`면 머리 trace(막히지 않으면 참), `!skipExtraLosChecks && (!alternateChecks || losFlag)`면 반경² / 거리² < 0.0001이면 거짓, 아니면 옆 네 점에서 가장 먼·가까운 점을 빼고 두 점을 trace한다(UE 고르기 반복문을 그대로 옮긴다 — 9.15절 7). 모두 막히면 거짓.
@@ -153,7 +153,7 @@ Ai `Ai/Perception/`에 둔다. 로그 범주 `LogAiPerception`.
 - **원뿔**(`AiSightCone::IsTargetInSightCone` — UE `FAISystem::CheckIsTargetInSightCone`): 기준점 = start − dir × backOffset(거의 0이면 start), 거리²가 near²–far² 안이고(거의 0이면 참) 방향 내적 > cos이면 참.
 - **중요도**(UE `CalcQueryImportance`): 거리² ≤ highImportance²면 max, 아니면 clamp((limit − max) / radiusSq × 거리² + max, 0, max). 0보다 크면 범위 안 목록.
 - **Update**(UE 순서): 범위 밖 목록이 더러우면 점수(나이 + 중요도)를 다시 내고 정렬, 범위 안은 늘 정렬 → 두 목록을 점수 큰 쪽부터 엇갈려 고른다(범위 밖은 `nextOutOfRangeIndex`에서 돈다) → `minQueriesPerTimeSliceCheck`마다 시간 조각을 보고, 넘었거나 trace 수 ≥ `maxTracesPerTick`이면 멈춘다 → target·listener가 살아 있으면 `ComputeVisibility`, 결과로 `UpdateQueryVisibilityStatus`, 중요도를 다시 내고 목록이 바뀌어야 하면 옮김 표시, 아니면 지움 표시(target이 죽었으면 무효 target 목록) → 표시를 UE 순서로 적용하고 무효 target은 질의와 대상을 지운다(Error `Invalid sight targets found during the sight update` — UE vlog Error; Rocks는 Actor 끝 관찰자가 먼저 풀므로 계약 위반이다) → 0을 돌려준다(매 Tick).
-- **ComputeVisibility**(UE): `ShouldAutomaticallySeeTarget`(virtual — 자동 성공 범위가 있고 마지막 본 위치가 있으면 target 위치와 거리² ≤ 범위², strength 1)이면 보임(본 위치 무효). 원뿔 밖이면 안 보임(lastResult면 lose 반경). `IAiSightTarget`이 있으면 그 결과. 아니면 listener body Actor를 무시하고 `defaultSightCollisionChannel`로 `LineTraceFirst`(trace 수 +1) — hit가 없거나 hit Actor가 target 소유 사슬 안이면(UE `IsOwnedBy`) 보임, 본 위치 = target 위치.
+- **ComputeVisibility**(UE): `ShouldAutomaticallySeeTarget`(virtual — 자동 성공 범위가 있고 마지막 본 위치가 있으면 target 위치와 거리² ≤ 범위², strength 1)이면 보임(본 위치 무효). 원뿔 밖이면 안 보임(lastResult면 lose 반경). `IAiSightTarget`이 있으면 그 결과. 아니면 listener body Actor를 무시하고 `defaultSightCollisionChannel`로 complex 형상 `LineTraceFirst`(`traceComplex = true` — UE `AISense_Sight.cpp:546`, trace 수 +1) — hit가 없거나 hit Actor가 target 소유 사슬 안이면(UE `IsOwnedBy`) 보임, 본 위치 = target 위치.
 - **UpdateQueryVisibilityStatus**(UE): 보이면 `AiStimulus(strength, 본 위치 또는 마지막 본 위치, listener 위치)`, lastResult 참, 본 위치가 유효하면 기억. 안 보이고 lastResult였으면 실패 자극(target 위치), lastResult 거짓, 마지막 본 위치 무효.
 - **listener·원천 hook**(UE 같은 이름·같은 동작): `RegisterSource`→`RegisterTarget`(대상 표에 넣고 team·interface를 담고 listener마다 affiliation이 맞으면 질의를 만든다, 자기 body는 빼고 — 새 질의면 즉시 갱신), `UnregisterSource`(질의를 지우고 보이던 쪽에 실패 자극), `OnNewListener`(digest·모든 대상 질의), `OnListenerUpdate`(그 listener가 대상이면 대상 질의를 다시 만들며 lastResult를 옮기고, 감각이 있으면 digest를 바꾸고 질의를 다시 만들며 lastResult를 옮긴다, 없으면 지운다), `OnListenerConfigUpdated`(affiliation이 같으면 digest만), `OnListenerRemoved`, `OnListenerForgetsActor`·`All`(`ForgetPreviousResult`).
 - **`IAiSightTarget`**(`ROCKS_INTERFACE(NativeOnly)`, Ai — UE `IAISightTargetInterface`): `virtual AiSightVisibility CanBeSeenFrom(const AiCanBeSeenFromContext&, Vec3d& outSeenLocation, int32& outLosChecks, float& outStrength, int32* userData) const`. 문맥 `{observerId, target, observerLocation, ignoreActor, const bool* wasVisible}`. `AiSightVisibility { Visible, NotVisible }`. 대상 Actor의 component 중 처음 구현한 것, 없으면 Actor 자신(UE `FindComponentByInterface` 다음 Cast).
@@ -234,3 +234,19 @@ Ai `Ai/Perception/`에 둔다. 로그 범주 `LogAiPerception`.
 - **파괴 요청된 대상**: Rocks는 Actor 끝(`OnFrameworkEndPlay`·Ending 관찰)을 frame 끝에 처리하므로 그 전에 sight 갱신이 PendingDestroy 대상을 만날 수 있다. 그런 대상은 `UnregisterSource`처럼 질의를 지우고 보이던 listener에 실패 자극을 넘긴다(9.15절 14). 레코드가 없는 handle이 표에 남아 있을 때만 Error `Invalid sight targets found during the sight update`다. `UnregisterSource`의 실패 자극은 대상이 파괴 중이어도 넘긴다(UE는 EndPlay 때 Actor가 아직 유효하다).
 - **점수**: 질의 나이는 sight `Update` 횟수다(갱신마다 먼저 1 늘린다). UE와 같게 가까운(중요도 높은) 질의를 매 갱신 다시 보므로, 먼 질의는 나이가 중요도 차를 넘을 때(기본 값으로 약 11 갱신) 처리된다 — 시험은 이것을 기다린다.
 - **시험**: Ai `Tests/AiSightTests.cpp` — `AiSightCone_Check`, `AiSenseSight_Basic`(반경·놓치는 반경·반각·near clipping·뒤로 민 꼭짓점·소속), `AiSenseSight_Obstruction`(벽·대상 자신의 충돌), `AiSenseSight_Budget`(trace 6개·범위 밖 목록·나중 처리), `AiSenseSight_AutoSuccessInterfaceAndRelease`(자동 성공·`IAiSightTarget`·잊기·파괴). fixture `ai_fixture::TestTeamPawn`(team Pawn)·`TestSightTargetActor`(AiTestFixtures). Ai 시험 묶음에 Physics 모듈을 더했다. GameInstance 맵의 기본 Pawn(원점)도 Pawn이라 sight 대상이 된다(시험은 원뿔 밖으로 둔다).
+
+### 9.20 리뷰 반영(2026-12-14)
+
+밀린 단계 리뷰(AI5)에서 고친 것과 주의다(개정 33).
+
+- **complex trace**: sight `ComputeVisibility`와 `Controller::IsSightBlocked`(LineOfSightTo — AiController 포함)는 `traceComplex = true`다(UE 세 곳 모두 `bTraceComplex = true`). 처음엔 기본(simple)이라 창문·아치처럼 simple 충돌이 통짜인 메시에서 결과가 달랐다. 시험은 보류다 — simple과 complex가 다른 정적 메시 fixture가 시험 쪽에 아직 없다(메시 충돌 fixture가 생기면 판별 시험을 더한다).
+- **aging이 죽은 정보를 지운다**: `AgeStimuli` 끝에 `RemoveDeadData`를 부른다(9.11절 문구대로). 처음엔 다음 자극 처리 때만 지워 죽은 대상만 알던 listener에 정보가 남았다.
+- **통지 사이 표 변경**: `ProcessStimuli`의 두 번째 통지(`TargetPerceptionInfoUpdated`) 전에 대상 정보를 다시 찾는다. 앞 통지의 관찰자가 handle로 component를 빌려 `ForgetActor`·`ForgetAll`을 부르면 정보가 사라질 수 있다(그때는 두 번째 통지를 건너뛴다). UE는 같은 자리에서 지워진 원소를 볼 수 있다.
+- **주의(UE와 같음)**: 같은 원천을 sight에 두 번 등록하면(Pawn 자동 등록 뒤 StimuliSource가 다른 frame에 다시 요청) listener마다 질의가 또 생겨 trace 예산이 두 배로 들고 자극도 겹친다. 대기 목록 중복만 막는다(UE `PerformSourceRegistration`과 같다).
+- **시험 보강**:
+  - `AiPerceptionComponent_AgingNotifiesExpiry`: hearing 만료 frame에 `TargetPerceptionUpdated`·`ActorsPerceptionUpdated`가 한 번씩 더 오고 정보는 남는다.
+  - `AiPerceptionComponent_ForgetStaleActors`: 설정 문맥(`Engine` 갈래 `Ai` 절 `forgetStaleActors: true`)으로 만료 뒤 잊기·`TargetPerceptionForgotten` 한 번. Ai 시험 묶음이 `ConfigTestFixtures`를 쓴다.
+  - `AiPerceptionComponent_ObserversAndForget`: 죽은 대상 정보가 지워졌는지(`ActorInfo == null`·대상 수).
+  - `AiSenseSight_NoticesOnChangeAndRange`: sight 통지는 처음 볼 때·놓칠 때·다시 볼 때 한 번씩, 보이는 동안 없음. 놓치는 반경 1.2배로 옮기면 범위 밖 목록으로, 돌아오면 다시 범위 안 목록에서 본다.
+  - `AiSenseSight_AutoSuccessInterfaceAndRelease`: 잊으면 마지막 본 위치도 지워 자동 성공 범위 안이어도 원뿔 밖이면 보지 않는다.
+  - `Controller_LineOfSightTo`: `alternateChecks`·`losFlag` 두 갈래(머리만 보기 — 기둥 거짓, 머리 건너뛰고 옆 점 — 기둥 참·낮은 벽 거짓). 옆 점 고르기(가장 먼·가까운 점 제외)의 한 점만 열린 배치는 다루지 않았다(9.15절 7 — UE 반복문 그대로).
