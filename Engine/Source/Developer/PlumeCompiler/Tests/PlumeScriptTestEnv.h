@@ -1,0 +1,396 @@
+#pragma once
+
+#include "PlumeCompilerTestEnv.h"
+
+#include <Base/InitializerList.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Move.h>
+#include <Core/Text/NamePool.h>
+#include <Core/Text/StringBuilder.h>
+#include <Meta/GeneratedType.h>
+#include <NodeGraph/GraphDocument.h>
+#include <NodeGraph/GraphValidation.h>
+#include <NodeGraph/NodeTypeRegistry.h>
+#include <Object/ModuleRegistration.h>
+#include <Object/ObjectRegistry.h>
+#include <ObjectSerialization/StructRecord.h>
+#include <Platform/Fatal.h>
+#include <Platform/Memory.h>
+#include <Plume/PlumeEngineTypes.h>
+#include <Plume/PlumeTypeRegistry.h>
+#include <PlumeCompiler/PlumeIrText.h>
+#include <PlumeCompiler/PlumeScriptCompiler.h>
+#include <PlumeSchema/PlumeConvertNodeProperties.generated.h>
+#include <PlumeSchema/PlumeGraphPin.generated.h>
+#include <PlumeSchema/PlumeInputNodeProperties.generated.h>
+#include <PlumeSchema/PlumeNodeKind.h>
+#include <PlumeSchema/PlumeOpNodeProperties.generated.h>
+#include <PlumeSchema/PlumeOutputNodeProperties.generated.h>
+#include <PlumeSchema/PlumePinListProperties.generated.h>
+#include <PlumeSchema/PlumePinValue.generated.h>
+#include <PlumeSchema/PlumeSchemaCatalog.h>
+#include <PlumeSchema/PlumeSchemaModule.h>
+#include <PlumeSchema/PlumeSelectNodeProperties.generated.h>
+#include <PlumeSchema/PlumeStaticSwitchNodeProperties.generated.h>
+
+// PU4b 그래프 앞단 시험 환경이다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.6절). Plume
+// schema를 등록한 등록표, 주 그래프 하나인 단계 문서 조립 도움 함수(노드·간선·핀 값·비활성), 컴파일
+// 요청과 결과 실행(입자 열·uniform 이름으로 채우고 읽는다). 준비 실패는 platform::Fatal로 알린다.
+namespace rocks::plume_compiler_test {
+
+inline constexpr ContextId ScriptRegistryContext{0x504c554d45435054ull, 1};
+inline constexpr Guid ScriptMainGraphId{0x504c554d45435047ull, 1};
+inline constexpr uint64 ScriptNodeIdHigh = 0x504c554d4543504eull;
+
+// 핀 목록 속성 원소 하나다(이름·타입 이름·static).
+struct ScriptPin {
+    StringView name;
+    StringView type;
+    bool isStatic = false;
+};
+
+// 타입 등록 Registry·NamePool·노드 등록표·catalog다(멤버 선언 순서가 수명 순서).
+struct ScriptEnv {
+    ScriptEnv() noexcept
+        : types(allocator), modules(types, allocator), names(allocator),
+          namesReady(names.Initialize().IsOk()),
+          objects(allocator, types, ScriptRegistryContext, Options()), registry(allocator, names),
+          catalog(allocator) {
+        Need(namesReady && RegisterPlumeEngineTypes().IsOk() &&
+                 RegisterPlumeSchemaTypes(modules).IsOk() && registry.Initialize().IsOk() &&
+                 catalog.Register(registry, ModuleLease()).IsOk(),
+             "Plume script test environment did not start");
+    }
+
+    ~ScriptEnv() {
+        CHECK(catalog.Unregister(registry).IsOk());
+        CHECK(objects.Shutdown(objects.OwnerAccess()));
+        CHECK(modules.Unregister().IsOk());
+    }
+
+    RegistryOptions Options() noexcept {
+        RegistryOptions options;
+        options.names = &names;
+        return options;
+    }
+
+    Name Intern(StringView text) noexcept {
+        auto name = names.TryIntern(text);
+        Need(static_cast<bool>(name), "Plume script test name was not interned");
+        return name.Value();
+    }
+
+    template <class S>
+    Array<uint8> Save(const S& value) noexcept {
+        auto lease = types.AcquireValueType(GeneratedType<S>::Id(), TypeKind::Struct);
+        Need(static_cast<bool>(lease), "Plume script test type is not registered");
+        auto saved =
+            SaveStructRecord(allocator, objects, objects.OwnerAccess(), lease.Value(), &value);
+        Need(static_cast<bool>(saved), "Plume script test properties were not saved");
+        return Move(saved.Value());
+    }
+
+    PlumeGraphPin Pin(const ScriptPin& spec) noexcept {
+        PlumeGraphPin pin;
+        pin.name = Intern(spec.name);
+        pin.type = Intern(spec.type);
+        pin.isStatic = spec.isStatic;
+        return pin;
+    }
+
+    void Pins(Array<PlumeGraphPin>& out, std::initializer_list<ScriptPin> specs) noexcept {
+        for (const ScriptPin& spec : specs) {
+            Need(static_cast<bool>(out.TryPushBack(Pin(spec))), "pin list failed");
+        }
+    }
+
+    SystemAllocator allocator;
+    TypeRegistry types;
+    ModuleRegistration modules;
+    NamePool names;
+    bool namesReady = false;
+    ObjectRegistry objects;
+    nodegraph::NodeTypeRegistry registry;
+    PlumeSchemaCatalog catalog;
+};
+
+// 값 byte 도움 함수다(매개변수 저장소 형식).
+inline Array<uint8> FloatBytes(std::initializer_list<float> values) noexcept {
+    Array<uint8> bytes(TestAllocator());
+    for (const float value : values) {
+        const uint8* raw = reinterpret_cast<const uint8*>(&value);
+        Need(static_cast<bool>(bytes.TryAppend(Span<const uint8>(raw, sizeof(value)))),
+             "bytes failed");
+    }
+
+    return bytes;
+}
+
+inline Array<uint8> IntBytes(std::initializer_list<int32> values) noexcept {
+    Array<uint8> bytes(TestAllocator());
+    for (const int32 value : values) {
+        const uint8* raw = reinterpret_cast<const uint8*>(&value);
+        Need(static_cast<bool>(bytes.TryAppend(Span<const uint8>(raw, sizeof(value)))),
+             "bytes failed");
+    }
+
+    return bytes;
+}
+
+// 주 그래프 하나인 단계 문서다.
+struct ScriptDoc {
+    explicit ScriptDoc(ScriptEnv& environment) noexcept
+        : env(environment), document(environment.allocator) {
+        document.domain = env.Intern(PlumeSchemaDomainName);
+        document.mainGraph = ScriptMainGraphId;
+        nodegraph::Graph graph(env.allocator);
+        graph.id = ScriptMainGraphId;
+        Need(static_cast<bool>(document.graphs.TryPushBack(Move(graph))), "graph failed");
+    }
+
+    nodegraph::Graph& Main() noexcept {
+        return document.graphs[0];
+    }
+
+    Guid Add(PlumeNodeKind kind, const Array<uint8>& properties) noexcept {
+        const Guid id{ScriptNodeIdHigh, ++nextId};
+        nodegraph::GraphNode node(env.allocator);
+        node.id = id;
+        node.type = env.Intern(PlumeNodeTypeName(kind));
+        node.typeSchemaVersion = 1;
+        Need(node.properties.bytes.TryAppend(properties.View()).IsOk() &&
+                 Main().nodes.TryPushBack(Move(node)).IsOk(),
+             "node failed");
+        return id;
+    }
+
+    template <class S>
+    Guid Add(PlumeNodeKind kind, const S& properties) noexcept {
+        return Add(kind, env.Save(properties));
+    }
+
+    Guid AddReroute() noexcept {
+        const Guid id{ScriptNodeIdHigh, ++nextId};
+        nodegraph::GraphNode node(env.allocator);
+        node.id = id;
+        node.type = env.registry.RerouteType();
+        node.typeSchemaVersion = nodegraph::RerouteSchemaVersion;
+        Need(Main().nodes.TryPushBack(Move(node)).IsOk(), "reroute failed");
+        return id;
+    }
+
+    Guid Output(PlumeScriptRole role) noexcept {
+        PlumeOutputNodeProperties properties(env.allocator);
+        properties.role = role;
+        return Add(PlumeNodeKind::Output, properties);
+    }
+
+    Guid MapGet(std::initializer_list<ScriptPin> outputs) noexcept {
+        PlumePinListProperties properties(env.allocator);
+        env.Pins(properties.outputs, outputs);
+        return Add(PlumeNodeKind::MapGet, properties);
+    }
+
+    Guid MapSet(std::initializer_list<ScriptPin> inputs) noexcept {
+        PlumePinListProperties properties(env.allocator);
+        env.Pins(properties.inputs, inputs);
+        return Add(PlumeNodeKind::MapSet, properties);
+    }
+
+    Guid Input(StringView name, StringView type, PlumeInputUsage usage, bool isStatic = false,
+               const Array<uint8>* defaultValue = nullptr) noexcept {
+        PlumeInputNodeProperties properties(env.allocator);
+        properties.name = env.Intern(name);
+        properties.type = env.Intern(type);
+        properties.isStatic = isStatic;
+        properties.usage = usage;
+        if (defaultValue != nullptr) {
+            Need(properties.defaultValue.TryAppend(defaultValue->View()).IsOk(), "default failed");
+        }
+
+        return Add(PlumeNodeKind::Input, properties);
+    }
+
+    Guid Op(StringView name) noexcept {
+        PlumeOpNodeProperties properties(env.allocator);
+        properties.op = env.Intern(name);
+        return Add(PlumeNodeKind::Op, properties);
+    }
+
+    void Connect(Guid from, StringView fromPin, Guid to, StringView toPin) noexcept {
+        nodegraph::GraphEdge edge;
+        edge.fromNode = from;
+        edge.fromPin = env.Intern(fromPin);
+        edge.toNode = to;
+        edge.toPin = env.Intern(toPin);
+        Need(Main().edges.TryPushBack(edge).IsOk(), "edge failed");
+    }
+
+    nodegraph::GraphNode& Find(Guid id) noexcept {
+        for (nodegraph::GraphNode& node : Main().nodes) {
+            if (node.id == id) {
+                return node;
+            }
+        }
+
+        platform::Fatal("Plume script test node is missing");
+        return Main().nodes[0];
+    }
+
+    // 입력 핀 값(PlumePinValue Record)을 둔다.
+    void SetValue(Guid node, StringView pin, const Array<uint8>& bytes) noexcept {
+        PlumePinValue value(env.allocator);
+        Need(value.value.TryAppend(bytes.View()).IsOk(), "pin value failed");
+        nodegraph::PinValueEntry entry(env.allocator);
+        entry.pin = env.Intern(pin);
+        Need(entry.value.bytes.TryAppend(env.Save(value).View()).IsOk() &&
+                 Find(node).inputDefaults.TryPushBack(Move(entry)).IsOk(),
+             "pin value entry failed");
+    }
+
+    // 입력 핀 값 자리에 PlumePinValue Record가 아닌 byte를 둔다(읽기 실패 시험).
+    void SetRawValue(Guid node, StringView pin, std::initializer_list<uint8> bytes) noexcept {
+        nodegraph::PinValueEntry entry(env.allocator);
+        entry.pin = env.Intern(pin);
+        for (const uint8 value : bytes) {
+            Need(entry.value.bytes.TryPushBack(value).IsOk(), "raw pin value failed");
+        }
+
+        Need(Find(node).inputDefaults.TryPushBack(Move(entry)).IsOk(), "raw pin value failed");
+    }
+
+    void Disable(Guid node) noexcept {
+        Find(node).enableState = nodegraph::NodeEnableState::Disabled;
+    }
+
+    // 정규 순서로 정렬하고 컴파일한다.
+    PlumeCompiledScript Compile(Guid output, PlumeScriptRole role,
+                                Span<const PlumeScriptAttribute> attributes = {},
+                                Span<const PlumeStaticValue> statics = {},
+                                PlumeSimTarget target = PlumeSimTarget::Cpu) noexcept {
+        Need(static_cast<bool>(
+                 nodegraph::CanonicalizeGraphDocument(document, nullptr, env.names, env.allocator)),
+             "document was not canonicalized");
+        PlumeScriptCompileRequest request{document, env.registry};
+        request.outputNode = output;
+        request.role = role;
+        request.target = target;
+        request.attributes = attributes;
+        request.staticValues = statics;
+        auto compiled = CompilePlumeScript(request);
+        Need(static_cast<bool>(compiled), "CompilePlumeScript failed");
+        return Move(compiled.Value());
+    }
+
+    ScriptEnv& env;
+    nodegraph::GraphDocument document;
+    uint64 nextId = 0;
+};
+
+// 메시지 수다(code가 같은 것).
+inline uint32 CountMessages(const PlumeCompiledScript& compiled,
+                            PlumeCompileMessageCode code) noexcept {
+    uint32 count = 0;
+    for (const PlumeCompileMessage& message : compiled.messages) {
+        count += message.code == code ? 1u : 0u;
+    }
+
+    return count;
+}
+
+// 메시지가 code 하나뿐이고 subject가 같은지다.
+inline bool OnlyMessage(const PlumeCompiledScript& compiled, PlumeCompileMessageCode code,
+                        StringView subject) noexcept {
+    return compiled.messages.Size() == 1 && compiled.messages[0].code == code &&
+           compiled.messages[0].subject.View() == subject && !compiled.succeeded;
+}
+
+// 메시지가 Warning code 하나뿐이고 subject가 같으며 컴파일은 성공했는지다.
+inline bool OnlyWarning(const PlumeCompiledScript& compiled, PlumeCompileMessageCode code,
+                        StringView subject) noexcept {
+    return compiled.messages.Size() == 1 && compiled.messages[0].code == code &&
+           compiled.messages[0].severity == PlumeCompileSeverity::Warning &&
+           compiled.messages[0].subject.View() == subject && compiled.succeeded;
+}
+
+// IR 글을 out에 쓴다.
+inline void IrText(const PlumeCompiledScript& compiled, StringBuilderBase& out) noexcept {
+    Need(static_cast<bool>(WritePlumeIrText(compiled.ir, out)), "IR text failed");
+}
+
+// 컴파일 결과를 rows행 실행한다. 입자 열·uniform은 이름으로 채우고 읽는다.
+struct ScriptRun {
+    ScriptRun(const PlumeCompiledScript& compiledIn, usize rows) noexcept
+        : compiled(compiledIn), data(rows), uniforms(TestAllocator()) {
+        Need(compiled.succeeded, "Plume script test compile failed");
+        PlumeVmLoadRejection rejection;
+        Need(static_cast<bool>(
+                 PlumeVmProgram::Load(compiled.vm.bytecode.View(), program, rejection)),
+             "Plume script test program was rejected");
+        for (uint32 index = 0; index < compiled.particleLayout.FloatComponentCount(); ++index) {
+            data.AddFloatIn();
+            data.AddFloatOut();
+        }
+
+        for (uint32 index = 0; index < compiled.particleLayout.Int32ComponentCount(); ++index) {
+            data.AddIntIn();
+            data.AddIntOut();
+        }
+
+        Need(static_cast<bool>(uniforms.TryResize(compiled.vm.uniformCount)), "uniforms failed");
+        for (uint32& slot : uniforms) {
+            slot = 0;
+        }
+    }
+
+    PlumeDataSetVariable Variable(StringView name) const noexcept {
+        auto index = compiled.particleLayout.FindVariable(name);
+        Need(static_cast<bool>(index), "Plume script test attribute is missing");
+        return compiled.particleLayout.Variable(index.Value());
+    }
+
+    void SetFloat(StringView name, uint32 component, usize row, float value) noexcept {
+        data.floatIn[Variable(name).floatStart + component][row] = FloatBits(value);
+    }
+
+    void SetInt(StringView name, uint32 component, usize row, int32 value) noexcept {
+        data.intIn[Variable(name).int32Start + component][row] = static_cast<uint32>(value);
+    }
+
+    void SetUniform(StringView name, uint32 component, uint32 bits) noexcept {
+        for (const PlumeCompiledUniform& uniform : compiled.uniforms) {
+            if (uniform.name.View() == name) {
+                uniforms[uniform.firstSlot + component] = bits;
+                return;
+            }
+        }
+
+        platform::Fatal("Plume script test uniform is missing");
+    }
+
+    PlumeVmExecutionReport Execute() noexcept {
+        data.uniforms = uniforms.View();
+        auto report = Run(program, data);
+        Need(static_cast<bool>(report), "Plume script test run failed");
+        return report.Value();
+    }
+
+    float OutFloat(StringView name, uint32 component, usize row) noexcept {
+        float value = 0.0f;
+        platform::MemoryCopy(&value, &data.floatOut[Variable(name).floatStart + component][row],
+                             sizeof(value));
+        return value;
+    }
+
+    int32 OutInt(StringView name, uint32 component, usize row) noexcept {
+        return static_cast<int32>(data.intOut[Variable(name).int32Start + component][row]);
+    }
+
+    const PlumeCompiledScript& compiled;
+    PlumeVmProgram program;
+    RunData data;
+    Array<uint32> uniforms;
+};
+
+} // namespace rocks::plume_compiler_test

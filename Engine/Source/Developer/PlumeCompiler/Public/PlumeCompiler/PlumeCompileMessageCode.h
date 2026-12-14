@@ -1,0 +1,65 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Text/StringView.h>
+#include <PlumeSchema/PlumeCompileSeverity.h>
+
+// 그래프 앞단 컴파일 메시지 종류다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.4절).
+// 문구는 PlumeCompileMessageText(code)의 영어 틀이고 {Name} 자리에 메시지 subject가 들어간다(UE
+// 문구를 따른다). 편집기 현지화(PU17)는 code로 Loc 키를 고른다.
+//
+// 사용 예:
+//   const StringView text = PlumeCompileMessageText(PlumeCompileMessageCode::AttributeNotWritten);
+//   // "Variable {Name} is read but no script writes it"
+namespace rocks {
+
+enum class PlumeCompileMessageCode : uint16 {
+    // 요청: 역할·대상·출력 노드.
+    UnsupportedRole,
+    UnsupportedTarget,
+    OutputNodeMissing,
+    // 그래프 구조.
+    GraphCycle,
+    DisabledNodeUsed,
+    UnsupportedNode,
+    UnsupportedType,
+    UnsupportedFeature,
+    InvalidNodeProperties,
+    InvalidPinValue,
+    // 매개변수 맵 읽기·쓰기.
+    InvalidReadNamespace,
+    ConstantTypeMismatch,
+    AttributeNotWritten,
+    ExternalConstantWrite,
+    InvalidWriteNamespace,
+    EngineManagedWrite,
+    TypeMismatch,
+    // 노드 낮추기.
+    IncompatiblePinType,
+    UnresolvedConversion,
+    InvalidComponent,
+    UnresolvedNumeric,
+    IncompatibleOperandTypes,
+    StaticNotResolved,
+    // 경고(컴파일은 이어진다 — UE InputTypeValidationFunction·StaticSwitch clamp).
+    StaticSwitchOutOfRange,
+    PositionOperand,
+    AddPositions,
+    SubtractPositions,
+    // 결과 크기(VM 레지스터·상수·명령 한도를 넘었다).
+    ScriptTooLarge,
+    // 컴파일러 결함(IR 조립기·VM 백엔드 거부 — 그 로그가 함께 남는다).
+    InternalError
+};
+
+inline constexpr uint32 PlumeCompileMessageCodeCount = 29;
+
+// code의 영어 문구 틀이다. 모르는 값이면 빈 문자열이다.
+ROCKS_PLUMECOMPILER_API StringView PlumeCompileMessageText(PlumeCompileMessageCode code) noexcept;
+
+// code의 수준이다: StaticSwitchOutOfRange·PositionOperand·AddPositions·SubtractPositions는
+// Warning(결과는 성공할 수 있다), 나머지는 Error다.
+ROCKS_PLUMECOMPILER_API PlumeCompileSeverity
+PlumeCompileMessageSeverity(PlumeCompileMessageCode code) noexcept;
+
+} // namespace rocks

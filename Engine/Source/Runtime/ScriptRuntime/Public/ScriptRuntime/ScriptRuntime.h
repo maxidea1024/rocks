@@ -4,6 +4,7 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Memory/UniquePtr.h>
 #include <ScriptRuntime/ScriptHost.h>
+#include <ScriptRuntime/ScriptRegeneration.h>
 #include <ScriptRuntime/ScriptTypeShare.h>
 #include <SparksVm/VmSession.h>
 
@@ -20,6 +21,7 @@ class ScriptEventLinks;
 struct ScriptSharedModule;
 struct ScriptValueRevision;
 struct ScriptReloadStep;
+struct ScriptRegeneration;
 struct ScriptRegistrationHolder;
 enum class ScriptHolderKind : uint8;
 class ScriptTraceRecorder;
@@ -63,6 +65,11 @@ struct ScriptReloadReport {
     // 모듈 목록 변경(32.26절 EI6b6): 더한 모듈 수와 뺀 모듈 수다.
     uint32 addedModules = 0;
     uint32 removedModules = 0;
+    // R3 재생성(28장 32.42절 c4b-D8): 새로 만들어 생성을 끝낸 객체 수, 잃은 객체 수(만들기·값·
+    // 되쓰기·끝내기 실패 — 원인은 Error 로그), 새 객체에 되쓴 VM 필드 값 보고의 합이다.
+    uint32 regenerated = 0;
+    uint32 regenerationLost = 0;
+    sparks::VmRestoreReport regenerationValues{};
     sparks::VmReloadReport vm{};
 };
 
@@ -480,6 +487,20 @@ public:
         revisionObserverUser_ = user;
     }
 
+    // R3 reload의 재생성 처리기다(28장 32.40절 c4-D4·32.42절 c4b-D4 — ScriptRegeneration.h).
+    // 기반 클래스나 엔진 객체 배치가 바뀐 클래스에 객체가 있을 때, 처리기가 있고 편집 데이터
+    // 빌드이고 공유 요청(ScriptTypeShare::ReloadModules)이 아니면 reload가 그 객체들을 새로 만든다.
+    // 아니면 그 reload는 Unsupported이고 이유에 빠진 조건이 붙는다. null이면 뗀다. handler는 떼기
+    // 전까지 살아야 한다.
+    //
+    // 사용 예(ScriptWorld — World에 묶을 때 두고 풀 때 뗀다):
+    //   runtime.SetRegenerationHandler(&worldRegeneration);
+    //   ...
+    //   runtime.SetRegenerationHandler(nullptr);
+    void SetRegenerationHandler(ScriptRegenerationHandler* handler) noexcept {
+        regenerationHandler_ = handler;
+    }
+
     // 바깥 수명 진입의 경계를 host에 알린다(ScriptRuntime 12장 15절 EI3b2 D2 — World 변경 지연):
     // 가장 바깥 진입(수명 통로·OpenStage·Advance·FixedStep·RunWantedStarts·SettleStarts)이 시작할
     // 때 begin, 그 진입이 끝난 뒤(필드 통지·Start 관찰자까지 끝나고 진입 표지를 내린 뒤) end를
@@ -652,12 +673,26 @@ private:
     // revision linkedFor(묶음 밖은 null)로 클래스를 준비·적용·확정한다. plan 세우기·VM 적용도 한다.
     // 공유 요청(32.22절 b5-D3)이면 step이 있고 joins가 모듈마다 합류인지다(VM 적용 진행 문이 다음
     // runtime을 부른다). dropped는 모듈마다 지울 모듈인지다(32.26절 b6-D3 — 클래스·선언
-    // enum·struct를 모두 지우고 VM 모듈을 뺀다).
+    // enum·struct를 모두 지우고 VM 모듈을 뺀다). regeneration이 있으면 R3 재생성을 받는다(32.42절
+    // c4b-D2 — 집합·값 보관·옛 객체 종료까지 채운다, 새 객체는 호출자가 FinishRegeneration으로).
     Result<void> ReloadClasses(Span<const uint8> r2, Span<sparks::VmLinkedModule* const> linkedFor,
                                Span<const sparks::VmReloadModule> pairs,
                                sparks::VmReloadExecutions executions, ScriptReloadReport& report,
                                StringBuilderBase& reason, const detail::ScriptReloadStep* step,
-                               Span<const uint8> joins, Span<const uint8> dropped) noexcept;
+                               Span<const uint8> joins, Span<const uint8> dropped,
+                               detail::ScriptRegeneration* regeneration) noexcept;
+    // R3 재생성 시작(ScriptReloadRegenerate.cpp — 32.42절 c4b-D2): 처리기 Capture → 객체마다 VM 값
+    // 보관 → End → 아직 붙은 instance를 ForgetInstance. End 전 실패는 보관을 놓고 처리기를 Reset한
+    // 거부(reason과 오류)다. End 뒤에는 work.ended가 참이다.
+    Result<void> BeginRegeneration(detail::ScriptRegeneration& work,
+                                   StringBuilderBase& reason) noexcept;
+    // R3 재생성 끝(32.42절 c4b-D3): 객체마다 Spawn → VM 값 복원 → 모두 Restore → 참조 교체 →
+    // 객체마다 Finish → Reset. 객체 하나의 실패는 그 객체만 잃는다(Discard·Error 로그). report가
+    // 있으면 regenerated·regenerationLost·regenerationValues를 채운다(되살리기는 null — Warning
+    // 로그).
+    void FinishRegeneration(detail::ScriptRegeneration& work, ScriptReloadReport* report) noexcept;
+    // 시작 전에 접은 재생성의 보관을 놓고 처리기를 Reset한다(아무것도 끝내지 않았다).
+    void DropRegeneration(detail::ScriptRegeneration& work) noexcept;
     // ReloadModules의 본문이다. step이 있으면 공유 요청의 사슬 자리다(32.22절 b5-D3): 거부 로그와
     // 끝 정리(SettleReload)는 요청이 맡고, 바뀐 것이 없어도 다음 runtime을 부른다.
     Result<ScriptReloadReport> ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules,
@@ -772,6 +807,7 @@ private:
     void* tickStateObserverUser_ = nullptr;
     RevisionObserver revisionObserver_ = nullptr;
     void* revisionObserverUser_ = nullptr;
+    ScriptRegenerationHandler* regenerationHandler_ = nullptr;
     // 바깥 진입 경계 콜백과, 지금 바깥 진입이 begin을 불렀는지(그 진입의 end 짝 — 경계 콜백과
     // 함께 저장한다).
     EntryBoundary entryBegin_ = nullptr;

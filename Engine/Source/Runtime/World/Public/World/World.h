@@ -757,9 +757,11 @@ public:
     // actors를 지금 끝낸다(프레임 끝 정리와 같은 hook 순서 — EndPlay 관찰·프레임워크 EndPlay·
     // Disable·Destroy hook, 이유 Destroyed). 다른 Actor의 component가 붙은 자식은 먼저 월드
     // transform을 지키며 뗀다(KeepWorld). 끝나면 Entity 색인에서 빠져 같은 Entity Guid로 새 Actor를
-    // 만들 수 있다. hook이 낸 다른 파괴 요청은 프레임 끝 정리로 남는다.
-    // 오류: Tick·hook 안이면 Busy, 목록에 이 World의 Actor가 아닌 것(StaleHandle)이나 파괴 대기인
-    // 것(Destroyed)이 있으면 그 오류다 — 둘 다 아무것도 바꾸지 않는다(먼저 모두 검사한다).
+    // 만들 수 있다. hook이 낸 다른 파괴 요청은 프레임 끝 정리로 남는다. Tick 밖, 또는 Tick의
+    // 스크립트 프레임 끝 엔진 단계(EngineStage::ScriptFrameEnd — 그 프레임의 파괴 정리 뒤, hook
+    // 밖 — hot reload 적용 자리)에서 부른다.
+    // 오류: 그 밖의 Tick·hook 안이면 Busy, 목록에 이 World의 Actor가 아닌 것(StaleHandle)이나 파괴
+    // 대기인 것(Destroyed)이 있으면 그 오류다 — 둘 다 아무것도 바꾸지 않는다(먼저 모두 검사한다).
     Result<void> EndActorsForRegeneration(Span<const ObjectHandle> actors) noexcept;
 
     // record의 level·Entity Guid로 type의 새 Actor를 지연 생성한다(Constructed — hook 없음).
@@ -2530,6 +2532,10 @@ private:
     StepPlan lastStep_;
     WorldState state_ = WorldState::Created;
     uint32 hookDepth_ = 0;
+    // 스크립트 프레임 끝 엔진 단계를 도는 동안 그 단계의 hook 깊이다(아니면 NoFrameEndStage —
+    // EndActorsForRegeneration이 이 깊이에서만 Tick 안을 허용한다, ScriptRuntime 28장 32.40절).
+    static constexpr uint32 NoFrameEndStage = ~uint32(0);
+    uint32 frameEndHookDepth_ = NoFrameEndStage;
     // Subsystem Initialize 구간의 hook 깊이다(그 밖이면 0 — BindActorLedger가 이 깊이를 허용한다).
     // 예외는 Initialize만을 위한 것이다: 실패 되돌림의 Deinitialize도 같은 깊이에서 돌지만 장부를
     // 묶지 않는다(풀기만 한다 — UnbindActorLedger는 hook 안에서도 된다).

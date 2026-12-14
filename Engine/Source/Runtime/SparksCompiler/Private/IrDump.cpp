@@ -1,3 +1,4 @@
+#include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/Fatal.h>
 
@@ -8,6 +9,8 @@
 #include "BcEncoder.h"
 #include "IrBuilder.h"
 
+#include <stdio.h>
+
 // 모듈 전체의 IR 내림과 IR 덤프(`.ir`)다(Docs/Design/SparksBytecode.ko.md 3.2절, LC4a). 오류 없는
 // 컴파일에서 Codegen 단계가 모듈마다 함수·handler를 선언 순으로 내리고 덤프 글자를 Compilation에
 // 둔다. 덤프는 결정적 영어 텍스트다.
@@ -15,6 +18,8 @@
 namespace rocks::sparks::detail {
 
 namespace {
+
+constexpr LogCategory LogSparksIr{"SparksCompiler"};
 
 char BankLetter(IrBank bank) noexcept {
     return bank == IrBank::Scalar ? 's' : bank == IrBank::Ref ? 'r' : 'b';
@@ -679,8 +684,22 @@ void TypeChecker::LowerModule(uint32 module) noexcept {
             return;
         }
 
-        if (!builder.Validate()) {
-            platform::Fatal("Sparks typed IR invariant violated"); // 내림의 결함
+        // 내림의 결함이다 — 깨진 명령(번호·연산 번호·원문 byte 위치)을 남긴다.
+        if (uint32 failed = 0; !builder.Validate(failed)) {
+            const IrInstruction* const broken =
+                failed < function.instructions.Size() ? &function.instructions[failed] : nullptr;
+            const uint32 op = broken != nullptr ? static_cast<uint32>(broken->op) : ~uint32(0);
+            const uint32 offset = broken != nullptr ? broken->span.begin : 0u;
+            Log::Error(LogSparksIr,
+                       "Sparks typed IR invariant violated at instruction {Index} (op {Op}, byte "
+                       "offset {Offset}) of a function in module {Module}",
+                       failed, op, offset, module);
+            char message[160];
+            snprintf(message, sizeof(message),
+                     "Sparks typed IR invariant violated at instruction %u (op %u, byte offset %u) "
+                     "of a function in module %u",
+                     failed, op, offset, module);
+            platform::Fatal(message);
         }
 
         if (!out.View().IsEmpty()) {

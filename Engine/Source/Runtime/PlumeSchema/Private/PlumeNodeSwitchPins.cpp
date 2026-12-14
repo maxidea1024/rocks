@@ -48,7 +48,8 @@ Result<Span<const StringView>> IntegerCases(int64 count) noexcept {
         Span<const StringView>(IntegerCaseNames, static_cast<usize>(count)));
 }
 
-// enum 값 이름을 out에 모은다(선언 순서). enum이 아니면 InvalidArgument다.
+// enum 값 이름을 out에 모은다(선언 순서, 숨긴 값 제외 — UE IsEnumIndexVisible). enum이 아니면
+// InvalidArgument다.
 Result<void> EnumCases(PlumeTypeId type, Array<StringView>& out) noexcept {
     const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(type);
     if (layout == nullptr || layout->typeClass != PlumeTypeClass::Enum) {
@@ -56,6 +57,10 @@ Result<void> EnumCases(PlumeTypeId type, Array<StringView>& out) noexcept {
     }
 
     for (const PlumeEnumValue& value : PlumeTypeRegistry::EnumValues(type)) {
+        if (value.hidden) {
+            continue;
+        }
+
         if (auto added = out.TryPushBack(value.name); !added) {
             return added;
         }

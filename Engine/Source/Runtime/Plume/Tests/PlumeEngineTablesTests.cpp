@@ -1,0 +1,193 @@
+#include <Core/Text/StringView.h>
+#include <Plume/PlumeAttributeDefaults.h>
+#include <Plume/PlumeEngineConstants.h>
+#include <Plume/PlumeEngineTypes.h>
+#include <Plume/PlumeExecutionState.h>
+#include <Plume/PlumeTypeRegistry.h>
+#include <TestSupport/Test.h>
+
+// 엔진 상수 표·속성 기본값 표·엔진 타입 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md
+// 6.12.4절, UE FNiagaraConstants::Init SystemParameters·AttrDefaultsValueMap).
+namespace plume_engine_tables_tests_file {
+
+using namespace rocks;
+
+namespace {
+
+constexpr int32 TablesIndexNone = -1;
+constexpr int32 TablesBoolTrue = -1;
+constexpr usize TablesExecutionStateCount = 5;
+
+} // namespace
+
+TEST(Plume_EngineConstantTable) {
+    const Span<const PlumeEngineConstant> constants = PlumeEngineConstants();
+    REQUIRE(constants.Size() == PlumeEngineConstantCount);
+    CHECK(PlumeEngineConstantCount == 51);
+    // UE FNiagaraConstants::Init SystemParameters 순서 전부.
+    const StringView expected[] = {"Engine.WorldDeltaTime",
+                                   "Engine.DeltaTime",
+                                   "Engine.InverseDeltaTime",
+                                   "Engine.Time",
+                                   "Engine.RealTime",
+                                   "Engine.QualityLevel",
+                                   "Engine.Owner.Position",
+                                   "Engine.Owner.Scale",
+                                   "Engine.Owner.Velocity",
+                                   "Engine.Owner.SystemXAxis",
+                                   "Engine.Owner.SystemYAxis",
+                                   "Engine.Owner.SystemZAxis",
+                                   "Engine.Owner.LWCTile",
+                                   "Engine.ExecIndex",
+                                   "Engine.Emitter.ID",
+                                   "Engine.Owner.Rotation",
+                                   "Engine.Owner.SystemLocalToWorld",
+                                   "Engine.Owner.SystemWorldToLocal",
+                                   "Engine.Owner.SystemLocalToWorldTransposed",
+                                   "Engine.Owner.SystemWorldToLocalTransposed",
+                                   "Engine.Owner.SystemLocalToWorldNoScale",
+                                   "Engine.Owner.SystemWorldToLocalNoScale",
+                                   "Engine.Owner.LODDistance",
+                                   "Engine.Owner.LODDistanceFraction",
+                                   "Engine.Owner.TimeSinceRendered",
+                                   "Engine.Owner.ExecutionState",
+                                   "Engine.ExecutionCount",
+                                   "Engine.Emitter.NumParticles",
+                                   "Engine.Emitter.SimulationPosition",
+                                   "Engine.Emitter.TotalSpawnedParticles",
+                                   "Engine.Emitter.SpawnCountScale",
+                                   "Engine.System.NumEmittersAlive",
+                                   "Engine.System.SignificanceIndex",
+                                   "Engine.System.RandomSeed",
+                                   "Engine.System.CurrentTimeStep",
+                                   "Engine.System.NumTimeSteps",
+                                   "Engine.System.TimeStepFraction",
+                                   "Engine.System.NumParticles",
+                                   "Engine.System.NumEmitters",
+                                   "Engine.NumSystemInstances",
+                                   "Engine.GlobalSpawnCountScale",
+                                   "Engine.GlobalSystemCountScale",
+                                   "Engine.System.Age",
+                                   "Engine.System.TickCount",
+                                   "Emitter.Age",
+                                   "Emitter.LocalSpace",
+                                   "Emitter.Determinism",
+                                   "Emitter.OverrideGlobalSpawnCountScale",
+                                   "Emitter.RandomSeed",
+                                   "Engine.Emitter.InstanceSeed",
+                                   "Emitter.SpawnGroup"};
+    REQUIRE(sizeof(expected) / sizeof(expected[0]) == constants.Size());
+    for (usize entry = 0; entry < constants.Size(); ++entry) {
+        CHECK(constants[entry].name == expected[entry]);
+    }
+
+    // 이름은 겹치지 않고, 모든 타입 이름은 등록표가 안다.
+    REQUIRE(RegisterPlumeEngineTypes());
+    for (usize index = 0; index < constants.Size(); ++index) {
+        for (usize other = index + 1; other < constants.Size(); ++other) {
+            CHECK(!(constants[index].name == constants[other].name));
+        }
+
+        auto type = PlumeEngineConstantType(constants[index]);
+        CHECK(static_cast<bool>(type));
+    }
+
+    const PlumeEngineConstant* deltaTime = FindPlumeEngineConstant("Engine.DeltaTime");
+    REQUIRE(deltaTime != nullptr);
+    CHECK(PlumeEngineConstantType(*deltaTime).Value() == PlumeTypes::Float);
+    const PlumeEngineConstant* index = FindPlumeEngineConstant("Engine.ExecIndex");
+    REQUIRE(index != nullptr);
+    CHECK(PlumeEngineConstantType(*index).Value() == PlumeTypes::Int);
+    const PlumeEngineConstant* owner = FindPlumeEngineConstant("Engine.Owner.Position");
+    REQUIRE(owner != nullptr);
+    CHECK(PlumeEngineConstantType(*owner).Value() == PlumeTypes::Position);
+    // 이름은 대소문자를 구별한다.
+    CHECK(FindPlumeEngineConstant("engine.deltatime") == nullptr);
+    CHECK(FindPlumeEngineConstant("Engine.Missing") == nullptr);
+}
+
+TEST(Plume_EngineTypes) {
+    // 실행 상태 enum(UE ENiagaraExecutionState)과 emitter id struct(UE FNiagaraEmitterID).
+    REQUIRE(RegisterPlumeEngineTypes());
+    // 두 번 등록해도 된다(같은 정의).
+    REQUIRE(RegisterPlumeEngineTypes());
+    auto state = PlumeTypeRegistry::Find(PlumeExecutionStateTypeName);
+    REQUIRE(state);
+    const Span<const PlumeEnumValue> values = PlumeTypeRegistry::EnumValues(state.Value());
+    REQUIRE(values.Size() == TablesExecutionStateCount);
+    CHECK(values[0].name == "Active");
+    CHECK(values[0].value == static_cast<int32>(PlumeExecutionState::Active));
+    CHECK(values[3].name == "Complete");
+    CHECK(values[3].value == static_cast<int32>(PlumeExecutionState::Complete));
+    CHECK(values[4].value == static_cast<int32>(PlumeExecutionState::Disabled));
+    // UE Disabled는 UMETA(Hidden)이다(편집기 목록·분기 경우에서 빠진다).
+    for (usize entry = 0; entry + 1 < values.Size(); ++entry) {
+        CHECK(!values[entry].hidden);
+    }
+
+    CHECK(values[4].hidden);
+    const PlumeEngineConstant* execution = FindPlumeEngineConstant("Engine.Owner.ExecutionState");
+    REQUIRE(execution != nullptr);
+    CHECK(PlumeEngineConstantType(*execution).Value() == state.Value());
+
+    auto emitterId = PlumeTypeRegistry::Find(PlumeEmitterIdTypeName);
+    REQUIRE(emitterId);
+    const Span<const PlumeStructMember> members =
+        PlumeTypeRegistry::StructMembers(emitterId.Value());
+    REQUIRE(members.Size() == 1);
+    CHECK(members[0].name == "ID");
+    CHECK(members[0].type == PlumeTypes::Int);
+}
+
+TEST(Plume_AttributeDefaultTable) {
+    const Span<const PlumeAttributeDefault> defaults = PlumeAttributeDefaults();
+    REQUIRE(defaults.Size() == PlumeAttributeDefaultCount);
+    CHECK(PlumeAttributeDefaultCount == 38);
+    for (usize index = 0; index < defaults.Size(); ++index) {
+        CHECK(defaults[index].name.StartsWith("Particles.", StringComparison::CaseSensitive));
+        for (usize other = index + 1; other < defaults.Size(); ++other) {
+            CHECK(!(defaults[index].name == defaults[other].name));
+        }
+    }
+
+    // 위치는 상수가 아니라 엔진 상수에서 읽는다.
+    const PlumeAttributeDefault* position = FindPlumeAttributeDefault("Particles.Position");
+    REQUIRE(position != nullptr);
+    CHECK(position->type == PlumeTypes::Position);
+    CHECK(position->source == "Engine.Emitter.SimulationPosition");
+    CHECK(FindPlumeEngineConstant(position->source) != nullptr);
+
+    const PlumeAttributeDefault* color = FindPlumeAttributeDefault("Particles.Color");
+    REQUIRE(color != nullptr);
+    CHECK(color->type == PlumeTypes::Color);
+    CHECK(color->source.IsEmpty());
+    for (usize component = 0; component < 4; ++component) {
+        CHECK(color->floats[component] == 1.0f);
+    }
+
+    const PlumeAttributeDefault* size = FindPlumeAttributeDefault("Particles.SpriteSize");
+    REQUIRE(size != nullptr);
+    CHECK(size->floats[0] == 50.0f);
+    CHECK(size->floats[1] == 50.0f);
+
+    const PlumeAttributeDefault* orientation =
+        FindPlumeAttributeDefault("Particles.MeshOrientation");
+    REQUIRE(orientation != nullptr);
+    CHECK(orientation->type == PlumeTypes::Quat);
+    CHECK(orientation->floats[3] == 1.0f);
+
+    const PlumeAttributeDefault* ribbon = FindPlumeAttributeDefault("Particles.RibbonID");
+    REQUIRE(ribbon != nullptr);
+    CHECK(ribbon->type == PlumeTypes::Id);
+    CHECK(ribbon->ints[0] == TablesIndexNone);
+    CHECK(ribbon->ints[1] == TablesIndexNone);
+
+    const PlumeAttributeDefault* light = FindPlumeAttributeDefault("Particles.LightEnabled");
+    REQUIRE(light != nullptr);
+    CHECK(light->type == PlumeTypes::Bool);
+    CHECK(light->ints[0] == TablesBoolTrue);
+
+    CHECK(FindPlumeAttributeDefault("Particles.Age") == nullptr);
+}
+
+} // namespace plume_engine_tables_tests_file
