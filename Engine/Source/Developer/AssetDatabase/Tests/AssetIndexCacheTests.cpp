@@ -1,6 +1,7 @@
 #include "../../../Runtime/AssetRuntime/Tests/AssetFixtureValues.h"
 #include "../../../Runtime/AssetRuntime/Tests/PackageEditing.h"
 #include "AssetDatabaseTestSupport.h"
+#include "AssetIndexCacheScene.h"
 #include "AssetIndexCompare.h"
 #include "EditorPackageSetTestSupport.h"
 
@@ -34,8 +35,6 @@ using namespace rocks::editor_set_test;
 
 namespace {
 
-constexpr uint64 TaggedId = 2950;
-constexpr uint64 BadTagsId = 2951;
 // 캐시 헤더 배치(시험 쪽 독립 정의 — 구현과 같아야 한다).
 constexpr usize HeaderBytes = 196;
 constexpr usize CountAt = 152;
@@ -44,92 +43,6 @@ constexpr usize BodyDigestAt = 164;
 constexpr usize ReservedAt = 53;
 constexpr usize NormalizesAt = 52;
 constexpr usize DigestBytes = 32;
-const PackageTagInput TaggedTags[] = {{"Kind", "Champion"}, {"Rank", "A"}};
-const Guid TaggedImporter{0x1A, 0x2B};
-
-// 캐시 장면이다: 루트는 디스크 임시 디렉터리(잠금), 파일은 그 루트에 놓인 메모리 파일 시스템
-// (Content·Intermediate 둘 다), Content에 Base·Derived·Hero·Villain·Leaf·Tagged(태그·ImportRecord)·
-// BadTags(Tags 진단 — 항목 있음)·Copy(Leaf와 같은 id — 같은 id 진단)·derived.RASSET(Derived와 같은
-// 경로 키·같은 id — 같은 경로 진단)·Junk(읽기 실패), 잡은 잠금.
-struct CacheScene {
-    CacheScene(AssetEnv& env, Sources& sources, const char* tag) noexcept
-        : root(tag), layout(env.allocator), files(env.allocator, Initialized(layout, root)),
-          tagged(env.allocator), badTags(env.allocator) {
-        ready = root.made && !layout.Root().IsEmpty() && files.Ready() && MakeExtra(env) &&
-                files.AddDirectory("Content") && files.AddDirectory("Content/Sub") &&
-                files.AddFile("Content/Base.rasset", sources.base.View()) &&
-                files.AddFile("Content/Derived.rasset", sources.derived.View()) &&
-                files.AddFile("Content/Hero.rasset", sources.hero.View()) &&
-                files.AddFile("Content/Villain.rasset", sources.villain.View()) &&
-                files.AddFile("Content/Sub/Leaf.rasset", sources.leaf.View()) &&
-                files.AddFile("Content/Copy.rasset", sources.leaf.View()) &&
-                files.AddFile("Content/Tagged.rasset", tagged.View()) &&
-                files.AddFile("Content/BadTags.rasset", badTags.View()) &&
-                files.AddFile("Content/Junk.rasset", JunkBytes()) &&
-                files.AddFile("Content/derived.RASSET", sources.derived.View()) &&
-                static_cast<bool>(lock.Acquire(layout, 0));
-    }
-
-    // layout을 root로 초기화하고 절대 루트를 준다(메모리 파일 시스템의 경로가 배치와 같게).
-    static StringView Initialized(ProjectLayout& layout, const TempProject& root) noexcept {
-        return layout.Initialize(root.Root(), StringView()) ? layout.Root() : root.Root();
-    }
-
-    static Span<const uint8> JunkBytes() noexcept {
-        static const uint8 junk[] = {1, 2, 3, 4};
-        return Span<const uint8>(junk, sizeof(junk));
-    }
-
-    bool MakeExtra(AssetEnv& env) noexcept {
-        ObjectRegistry& registry = *env.source;
-        RootRef<Package> taggedPackage;
-        RootRef<Package> badPackage;
-        if (MakeAsset<TestAsset>(registry, TaggedId, taggedPackage).IsNull() ||
-            MakeAsset<TestAsset>(registry, BadTagsId, badPackage).IsNull()) {
-            return false;
-        }
-
-        auto tags = WritePackageTags(env.allocator, TaggedTags);
-        const ImportSourceInput sourcesIn[] = {{"source", "Raw", "Tagged.png", ContentHash{}, 1}};
-        const ImportOutputInput outputs[] = {{"", FixedId(TaggedId), IdOf<TestAsset>()}};
-        ImportRecordInput input;
-        input.owner = FixedId(TaggedId);
-        input.importerId = TaggedImporter;
-        input.importerName = "TestImporter";
-        input.importerVersion = 3;
-        input.sources = sourcesIn;
-        input.outputs = outputs;
-        auto record = WriteImportRecord(env.allocator, FixedId(TaggedId), input);
-        if (!tags || !record) {
-            return false;
-        }
-
-        PackageWriteOptions taggedOptions = EditorOptions();
-        taggedOptions.tags = tags.Value().View();
-        taggedOptions.importRecord = record.Value().View();
-        tagged = Write(env.allocator, registry, taggedPackage.Handle(), taggedOptions);
-        const Array<uint8> broken = OneFieldRecord(env.allocator, PackageTagsSchema);
-        PackageWriteOptions badOptions = EditorOptions();
-        badOptions.tags = broken.View();
-        badTags = Write(env.allocator, registry, badPackage.Handle(), badOptions);
-        return !tagged.IsEmpty() && !badTags.IsEmpty();
-    }
-
-    TempProject root;
-    ProjectLayout layout;
-    MemoryFileSystem files;
-    AssetDatabaseLock lock;
-    Array<uint8> tagged;
-    Array<uint8> badTags;
-    bool ready = false;
-};
-
-PackageReadOptions ReadOptions() noexcept {
-    PackageReadOptions options;
-    options.expectedKind = PackageKind::Editor;
-    options.engineVersion = TestEngineVersion;
-    return options;
-}
 
 // 본문 SHA-256(과 본문 byte 수)을 다시 쓴다(손상을 SHA-256 검사 뒤 단계에 닿게).
 void Resign(Array<uint8>& bytes) noexcept {
@@ -301,7 +214,7 @@ TEST(AssetIndexCache_RoundTripsAndReuses) {
     REQUIRE(MakeSources(env, sources));
     CacheScene scene(env, sources, "cache-round-trip");
     REQUIRE(scene.ready);
-    const PackageReadOptions options = ReadOptions();
+    const PackageReadOptions options = CacheSceneReadOptions();
     AssetIndex plain(env.allocator, scene.layout);
     REQUIRE(plain.Rebuild(scene.files, options));
     REQUIRE(plain.Count() == 9);
@@ -380,7 +293,7 @@ TEST(AssetIndexCache_RoundTripsAndReuses) {
 TEST(AssetIndexCache_KeyAxes) {
     AssetEnv env;
     REQUIRE(env.Ready());
-    PackageReadOptions options = ReadOptions();
+    PackageReadOptions options = CacheSceneReadOptions();
     const AssetIndexCacheKey base = MakeAssetIndexCacheKey(options);
     const StringView unicode = UnicodeVersionText();
     CHECK(base.unicode ==
@@ -456,7 +369,7 @@ TEST(AssetIndexCache_KeyAxes) {
 TEST(AssetIndexCache_RejectsUntrustedInput) {
     AssetEnv env;
     REQUIRE(env.Ready());
-    const AssetIndexCacheKey key = MakeAssetIndexCacheKey(ReadOptions());
+    const AssetIndexCacheKey key = MakeAssetIndexCacheKey(CacheSceneReadOptions());
     AssetIndexCache cache(env.allocator);
     auto rejects = [&](const Array<uint8>& bytes) noexcept {
         auto parsed = cache.Parse(bytes.View(), key);
@@ -665,7 +578,7 @@ TEST(AssetIndexCache_LoadFailures) {
     REQUIRE(MakeSources(env, sources));
     CacheScene scene(env, sources, "cache-load");
     REQUIRE(scene.ready);
-    const PackageReadOptions options = ReadOptions();
+    const PackageReadOptions options = CacheSceneReadOptions();
     AssetIndexCache cache(env.allocator);
     auto missing = cache.Load(scene.files, scene.layout, options);
     CHECK(missing && !missing.Value());
@@ -724,7 +637,7 @@ TEST(AssetIndexCache_WriteFailures) {
     REQUIRE(MakeSources(env, sources));
     CacheScene scene(env, sources, "cache-write");
     REQUIRE(scene.ready);
-    const PackageReadOptions options = ReadOptions();
+    const PackageReadOptions options = CacheSceneReadOptions();
     AssetIndex index(env.allocator, scene.layout);
     REQUIRE(index.Rebuild(scene.files, options));
     AssetDatabaseLock idle;
@@ -807,7 +720,7 @@ TEST(AssetIndexCache_ReuseEdges) {
     REQUIRE(MakeSources(env, sources));
     CacheScene scene(env, sources, "cache-reuse-edges");
     REQUIRE(scene.ready);
-    const PackageReadOptions options = ReadOptions();
+    const PackageReadOptions options = CacheSceneReadOptions();
     const AssetIndexCacheKey key = MakeAssetIndexCacheKey(options);
     AssetIndex plain(env.allocator, scene.layout);
     REQUIRE(plain.Rebuild(scene.files, options));
@@ -916,7 +829,7 @@ TEST(AssetIndexCache_IndexIgnoresTypes) {
     REQUIRE(MakeSources(env, sources));
     CacheScene scene(env, sources, "cache-types");
     REQUIRE(scene.ready);
-    PackageReadOptions options = ReadOptions();
+    PackageReadOptions options = CacheSceneReadOptions();
     AssetIndex plain(env.allocator, scene.layout);
     REQUIRE(plain.Rebuild(scene.files, options));
     options.types = &env.types;
@@ -1088,7 +1001,7 @@ TEST(AssetIndexCache_ServiceUsesCache) {
     REQUIRE(MakeSources(env, sources));
     CacheScene scene(env, sources, "cache-service");
     REQUIRE(scene.ready);
-    const PackageReadOptions options = ReadOptions();
+    const PackageReadOptions options = CacheSceneReadOptions();
     AssetIndex plain(env.allocator, scene.layout);
     REQUIRE(plain.Rebuild(scene.files, options));
     Array<uint8> bytes(env.allocator);

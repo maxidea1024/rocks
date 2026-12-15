@@ -1,3 +1,4 @@
+#include "PlumeScriptCallTestEnv.h"
 #include "PlumeScriptOpTestEnv.h"
 
 #include <Base/InitializerList.h>
@@ -9,7 +10,10 @@
 // 06.12.9-OptimizeAndCode.ko.md PU4d4c1, 06.12.10절 PU4d4 목록): 이름공간 낱말·M. 꼴, 가장 긴
 // 앞부분 이름과 차례 swizzle·index, 타입 근원(속성·수식·사슬 쓰기·모은 표·남김 mask·엔진 상수),
 // 낮추는 차례·모드와 무관한 값(Input 노드·즉시 상수·저장 기본값·static), 모으기 반복, 식 꼴, 생성
-// 단계, 음성(모르는 타입·앞부분 이름·swizzle 범위·맵 핀 없는 노드·맵 이름 쓰기), 메시지 자리.
+// 단계, 음성(모르는 타입·앞부분 이름·swizzle 범위·맵 핀 없는 노드), 메시지 자리. PU4d4c2 맵 쓰기:
+// 속성·그래프가 타입을 알려 준 이름·swizzle·index·복합 대입·증감·맵 출력 사슬(통과·출력 핀만),
+// 음성(출력 핀 없음·모르는 이름·오타·외부 상수·엔진 관리·static·중복 성분), 모듈 안 Module. 별칭
+// 읽기·쓰기.
 namespace rocks::plume_compiler_test {
 
 namespace {
@@ -29,10 +33,12 @@ constexpr int32 CodeMapStaticDefault = 3;
 constexpr int32 CodeMapStaticValue = 7;
 constexpr float CodeMapSeed = 1.5f;
 constexpr float CodeMapNewIn = 4.0f;
+constexpr float CodeMapModuleAccel = 3.0f;
 
-// 코드 노드다(값 입력 없음, 맵 입력 핀 mapPin — 비면 맵 핀 없음, 출력 Out).
+// 코드 노드다(값 입력 없음, 맵 입력 핀 mapPin — 비면 맵 핀 없음, 출력 Out — outMapPin이 있으면 그
+// 맵 출력이 먼저).
 Guid CodeMapNode(ScriptEnv& env, ScriptDoc& doc, StringView code, StringView type,
-                 StringView mapPin, bool expression = false) noexcept {
+                 StringView mapPin, bool expression = false, StringView outMapPin = {}) noexcept {
     PlumeCustomCodeNodeProperties properties(env.allocator);
     Need(properties.code.TryAssign(code).IsOk(), "code text failed");
     properties.expression = expression;
@@ -42,7 +48,11 @@ Guid CodeMapNode(ScriptEnv& env, ScriptDoc& doc, StringView code, StringView typ
         env.Pins(properties.inputs, {{mapPin, "parameterMap"}});
     }
 
-    env.Pins(properties.outputs, {{"Out", type}});
+    if (outMapPin.IsEmpty()) {
+        env.Pins(properties.outputs, {{"Out", type}});
+    } else {
+        env.Pins(properties.outputs, {{outMapPin, "parameterMap"}, {"Out", type}});
+    }
     return doc.Add(PlumeNodeKind::CustomCode, properties);
 }
 
@@ -217,6 +227,123 @@ CodeMapCompileDoc(ScriptDoc& doc, Guid output, Span<const PlumeStaticValue> stat
     return doc.Compile(output, role, attributes, statics);
 }
 
+// 쓰기 문서다: map → 코드 노드(Map 입력, MapOut 출력) → set(Source ← MapOut, Particles.Out ← Out)
+// → 갱신 출력. 코드 노드 id는 codeNode다.
+Guid CodeMapWriteOutput(ScriptEnv& env, ScriptDoc& doc, Guid map, StringView code,
+                        Guid& codeNode) noexcept {
+    codeNode = CodeMapNode(env, doc, code, "float", "Map", false, "MapOut");
+    doc.Connect(map, "Output", codeNode, "Map");
+    const Guid set = doc.MapSet({{"Particles.Out", "float"}});
+    const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
+    doc.Connect(codeNode, "MapOut", set, "Source");
+    doc.Connect(codeNode, "Out", set, "Particles.Out");
+    doc.Connect(set, "Dest", output, "Source");
+    return output;
+}
+
+PlumeCompiledScript CodeMapWriteCompile(ScriptEnv& env, StringView code) noexcept {
+    ScriptDoc doc(env);
+    const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
+    Guid node;
+    return CodeMapCompileDoc(doc, CodeMapWriteOutput(env, doc, map, code, node));
+}
+
+// 쓰기 문서가 메시지 없이 컴파일되고 Particles.Out과 attribute 성분 component가 그 값인가.
+bool CodeMapWriteValue(StringView code, float out, StringView attribute, uint32 component,
+                       float expected) noexcept {
+    ScriptEnv env;
+    const PlumeCompiledScript compiled = CodeMapWriteCompile(env, code);
+    if (!CodeMapClean(code, compiled)) {
+        return false;
+    }
+
+    ScriptRun run(compiled, CodeMapRows);
+    run.SetFloat("Particles.Age", 0, 0, CodeMapAge);
+    for (uint32 index = 0; index < CodeMapVelocityComponents; ++index) {
+        run.SetFloat("Particles.Velocity", index, 0, CodeMapVelocity[index]);
+    }
+
+    run.Execute();
+    const float actualOut = run.OutFloat("Particles.Out", 0, 0);
+    const float actual = run.OutFloat(attribute, component, 0);
+    if (actualOut != out || actual != expected) {
+        fprintf(stderr, "code %.*s: Out %g != %g or %.*s[%u] %g != %g\n",
+                static_cast<int>(code.ByteCount()), code.Data(), static_cast<double>(actualOut),
+                static_cast<double>(out), static_cast<int>(attribute.ByteCount()), attribute.Data(),
+                component, static_cast<double>(actual), static_cast<double>(expected));
+        return false;
+    }
+
+    return true;
+}
+
+// 쓰기 문서의 메시지가 정확히 하나이고 그 code·subject·위치인가.
+bool CodeMapWriteErrorIs(StringView code, PlumeCompileMessageCode expected, StringView subject,
+                         uint32 line, uint32 column) noexcept {
+    ScriptEnv env;
+    const PlumeCompiledScript compiled = CodeMapWriteCompile(env, code);
+    const bool same = !compiled.succeeded && compiled.messages.Size() == 1 &&
+                      compiled.messages[0].code == expected &&
+                      compiled.messages[0].subject.View() == subject &&
+                      compiled.messages[0].line == line && compiled.messages[0].column == column;
+    if (!same) {
+        CodeMapPrint(code, compiled);
+    }
+
+    return same;
+}
+
+// 뒤 MapGet이 타입을 알려 주는 쓰기 문서다: map → 코드 노드(Map 입력, MapOut 출력) →
+// MapGet(name: type) → set(Particles.Out ← Out, Particles.Other ← name) → 갱신 출력.
+PlumeCompiledScript CodeMapWriteKnownCompile(ScriptEnv& env, StringView code, StringView name,
+                                             StringView type) noexcept {
+    ScriptDoc doc(env);
+    const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
+    const Guid node = CodeMapNode(env, doc, code, "float", "Map", false, "MapOut");
+    doc.Connect(map, "Output", node, "Map");
+    const Guid get = doc.MapGet({{name, type}});
+    doc.Connect(node, "MapOut", get, "Source");
+    const Guid set = doc.MapSet({{"Particles.Out", "float"}, {"Particles.Other", type}});
+    const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
+    doc.Connect(node, "MapOut", set, "Source");
+    doc.Connect(node, "Out", set, "Particles.Out");
+    doc.Connect(get, name, set, "Particles.Other");
+    doc.Connect(set, "Dest", output, "Source");
+    return CodeMapCompileDoc(doc, output);
+}
+
+// 뒤 MapGet 문서가 메시지 없이 컴파일되고 Particles.Out이 out, Particles.Other 성분들이 other인가
+// (other가 비면 Particles.Other는 보지 않는다).
+bool CodeMapWriteKnownValue(StringView code, StringView name, StringView type, float out,
+                            std::initializer_list<float> other = {}) noexcept {
+    ScriptEnv env;
+    const PlumeCompiledScript compiled = CodeMapWriteKnownCompile(env, code, name, type);
+    if (!CodeMapClean(code, compiled)) {
+        return false;
+    }
+
+    ScriptRun run(compiled, CodeMapRows);
+    run.SetFloat("Particles.Age", 0, 0, CodeMapAge);
+    for (uint32 index = 0; index < CodeMapVelocityComponents; ++index) {
+        run.SetFloat("Particles.Velocity", index, 0, CodeMapVelocity[index]);
+    }
+
+    run.Execute();
+    bool same = run.OutFloat("Particles.Out", 0, 0) == out;
+    uint32 component = 0;
+    for (const float value : other) {
+        same = same && run.OutFloat("Particles.Other", component++, 0) == value;
+    }
+
+    if (!same) {
+        fprintf(stderr, "code %.*s: Out %g != %g or Other differs\n",
+                static_cast<int>(code.ByteCount()), code.Data(),
+                static_cast<double>(run.OutFloat("Particles.Out", 0, 0)), static_cast<double>(out));
+    }
+
+    return same;
+}
+
 } // namespace
 
 TEST(PlumeCompiler_CodeMapReads) {
@@ -317,9 +444,9 @@ TEST(PlumeCompiler_CodeMapReadErrors) {
     CHECK(CodeMapErrorIs("Out = Particles.Velocity.foo.x;", Code::CodeUnknownParameterType,
                          "Particles.Velocity.foo", 1, 7));
     CHECK(CodeMapErrorIs("Out = Local.x.y;", Code::CodeUnknownParameterType, "Local.x", 1, 7));
-    // 맵 이름 쓰기는 PU4d4c2 전까지 지역 이름 찾기다.
-    CHECK(
-        CodeMapErrorIs("Particles.Age = 1.0; Out = 0;", Code::CodeUnknownName, "Particles", 1, 1));
+    // 맵 출력 핀이 없는 노드의 맵 이름 쓰기(PU4d4c2).
+    CHECK(CodeMapErrorIs("Particles.Age = 1.0; Out = 0;", Code::CodeMapWriteWithoutOutput,
+                         "Particles.Age", 1, 1));
 }
 
 TEST(PlumeCompiler_CodeMapReadsSwizzleChainAndSpecial) {
@@ -541,6 +668,221 @@ TEST(PlumeCompiler_CodeMapReadMessagePlaces) {
         CHECK(!compiled.succeeded);
         CHECK(CodeMapHasMessage(compiled, node, PlumeCompileMessageCode::UnsupportedType,
                                 "Local.Ident", 1, 7));
+    }
+}
+
+TEST(PlumeCompiler_CodeMapWrites) {
+    // 속성 쓰기는 사슬에 들어가 커밋되고 뒤 읽기는 쓴 값이다.
+    CHECK(CodeMapWriteValue("Particles.Age = Particles.Age * 2; Out = Particles.Age;",
+                            CodeMapAge * 2.0f, "Particles.Age", 0, CodeMapAge * 2.0f));
+    // 암시 변환(int → float)은 지역 대입과 같다.
+    CHECK(CodeMapWriteValue("Particles.Age = 3; Out = 1;", 1.0f, "Particles.Age", 0, 3.0f));
+    // swizzle·index 쓰기는 지금 값의 성분을 바꾼다.
+    CHECK(CodeMapWriteValue("Particles.Velocity.y = 10; Out = Particles.Velocity.y;", 10.0f,
+                            "Particles.Velocity", 1, 10.0f));
+    CHECK(CodeMapWriteValue("Particles.Velocity.zx = float2(7, 8); Out = Particles.Velocity.x;",
+                            8.0f, "Particles.Velocity", 2, 7.0f));
+    CHECK(CodeMapWriteValue("Particles.Velocity[2] += 1; Out = 0;", 0.0f, "Particles.Velocity", 2,
+                            CodeMapVelocity[2] + 1.0f));
+    // 복합 대입·증감.
+    CHECK(CodeMapWriteValue("Particles.Age += 1; Particles.Age++; Out = Particles.Age;",
+                            CodeMapAge + 2.0f, "Particles.Age", 0, CodeMapAge + 2.0f));
+    // 맵 출력 핀 이름 뿌리(MapOut.)도 맵 경로다.
+    CHECK(CodeMapWriteValue("MapOut.Particles.Age = 7; Out = Map.Particles.Age;", 7.0f,
+                            "Particles.Age", 0, 7.0f));
+    // 코드가 먼저 낮춰져도 뒤 MapGet이 알려 준 타입으로 쓴다(모으기 반복 — int 리터럴은 그
+    // 타입으로 바뀐다).
+    CHECK(CodeMapWriteKnownValue("Local.X = 1; Out = Local.X;", "Local.X", "float", 1.0f, {1.0f}));
+    CHECK(CodeMapWriteKnownValue("Local.T = float3(1, 2, 3); Out = Local.T.z;", "Local.T", "vec3",
+                                 3.0f, {1.0f, 2.0f, 3.0f}));
+    CHECK(CodeMapWriteKnownValue("Local.Foo.x = 9; Out = Local.Foo.x;", "Local.Foo", "vec3", 9.0f,
+                                 {9.0f, 0.0f, 0.0f}));
+    CHECK(CodeMapWriteKnownValue(
+        "Local.M = float4x4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 5, 1); Out = Local.M[3].z;",
+        "Local.M", "matrix", 5.0f));
+    CHECK(CodeMapWriteKnownValue("Local.I = 4; Local.I += 2; Out = Local.I;", "Local.I", "int",
+                                 6.0f));
+    CHECK(CodeMapWriteKnownValue("Local.B = Particles.Age > 1; Out = Local.B ? 2 : 0;", "Local.B",
+                                 "bool", 2.0f));
+    // 맵 입력·출력 핀 이름 뿌리를 섞어도 같은 사슬이다.
+    CHECK(CodeMapWriteKnownValue("Map.Local.X = 1; Out = MapOut.Local.X;", "Local.X", "float", 1.0f,
+                                 {1.0f}));
+
+    // 그래프가 타입을 알려 준 새 속성은 모으기가 layout에 넣고 커밋한다.
+    {
+        ScriptEnv env;
+        const PlumeCompiledScript compiled = CodeMapWriteKnownCompile(
+            env, "Particles.Mass = 5; Out = Particles.Mass;", "Particles.Mass", "float");
+        CHECK(CodeMapClean("Particles.Mass = 5;", compiled));
+        ScriptRun run(compiled, CodeMapRows);
+        run.Execute();
+        CHECK(run.OutFloat("Particles.Mass", 0, 0) == 5.0f);
+        CHECK(run.OutFloat("Particles.Out", 0, 0) == 5.0f);
+        CHECK(run.OutFloat("Particles.Other", 0, 0) == 5.0f);
+    }
+
+    // 맵 입력 핀이 없으면 사슬은 이 노드에서 시작한다(출력은 코드 쓰기만).
+    {
+        ScriptEnv env;
+        ScriptDoc doc(env);
+        const Guid node = CodeMapNode(env, doc, "Particles.Age = 2; Out = Particles.Age;", "float",
+                                      "", false, "MapOut");
+        const Guid set = doc.MapSet({{"Particles.Out", "float"}});
+        const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
+        doc.Connect(node, "MapOut", set, "Source");
+        doc.Connect(node, "Out", set, "Particles.Out");
+        doc.Connect(set, "Dest", output, "Source");
+        const PlumeCompiledScript compiled = CodeMapCompileDoc(doc, output);
+        CHECK(CodeMapClean("Particles.Age = 2;", compiled));
+        ScriptRun run(compiled, CodeMapRows);
+        run.SetFloat("Particles.Age", 0, 0, CodeMapAge);
+        run.Execute();
+        CHECK(run.OutFloat("Particles.Age", 0, 0) == 2.0f);
+        CHECK(run.OutFloat("Particles.Out", 0, 0) == 2.0f);
+    }
+
+    // 쓰지 않으면 맵 출력은 입력 맵 그대로다(앞 MapSet 쓰기가 지나간다).
+    {
+        ScriptEnv env;
+        ScriptDoc doc(env);
+        const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
+        const Guid before = doc.MapSet({{"Local.W", "float"}});
+        doc.SetValue(before, "Local.W", FloatBytes({CodeMapLocalDefault}));
+        doc.Connect(map, "Output", before, "Source");
+        const Guid node = CodeMapNode(env, doc, "Out = 1;", "float", "Map", false, "MapOut");
+        doc.Connect(before, "Dest", node, "Map");
+        const Guid get = doc.MapGet({{"Local.W", "float"}});
+        doc.Connect(node, "MapOut", get, "Source");
+        const Guid set = doc.MapSet({{"Particles.Out", "float"}});
+        const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
+        doc.Connect(node, "MapOut", set, "Source");
+        doc.Connect(get, "Local.W", set, "Particles.Out");
+        doc.Connect(set, "Dest", output, "Source");
+        const PlumeCompiledScript compiled = CodeMapCompileDoc(doc, output);
+        CHECK(CodeMapClean("Out = 1;", compiled));
+        ScriptRun run(compiled, CodeMapRows);
+        run.Execute();
+        CHECK(run.OutFloat("Particles.Out", 0, 0) == CodeMapLocalDefault);
+    }
+
+    // 맵 출력 뒤 MapGet은 코드 쓰기를 읽는다.
+    {
+        ScriptEnv env;
+        ScriptDoc doc(env);
+        const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
+        const Guid node =
+            CodeMapNode(env, doc, "Local.W = 6.0; Out = 0;", "float", "Map", false, "MapOut");
+        doc.Connect(map, "Output", node, "Map");
+        const Guid get = doc.MapGet({{"Local.W", "float"}});
+        doc.Connect(node, "MapOut", get, "Source");
+        const Guid set = doc.MapSet({{"Particles.Out", "float"}});
+        const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
+        doc.Connect(node, "MapOut", set, "Source");
+        doc.Connect(get, "Local.W", set, "Particles.Out");
+        doc.Connect(set, "Dest", output, "Source");
+        const PlumeCompiledScript compiled = CodeMapCompileDoc(doc, output);
+        CHECK(CodeMapClean("Local.W = 6.0;", compiled));
+        ScriptRun run(compiled, CodeMapRows);
+        run.Execute();
+        CHECK(run.OutFloat("Particles.Out", 0, 0) == 6.0f);
+    }
+}
+
+TEST(PlumeCompiler_CodeMapModuleAlias) {
+    // 모듈 M 안 코드 노드의 Module. 읽기·쓰기는 호출 틀 별칭(M.)이다: 단계 override가 쓴 M.Accel을
+    // 읽고, 쓴 Module.T·Local.Module.U를 단계가 M.T·Local.M.U로 읽는다.
+    ScriptEnv env;
+    ScriptDoc callee(env);
+    const ModuleShell shell = MakeModuleShell(callee);
+    const Guid code = CodeMapNode(
+        env, callee, "Module.T = Module.Accel * 2; Local.Module.U = Module.T + 1; Out = 0;",
+        "float", "Map", false, "MapOut");
+    callee.Connect(shell.map, "Output", code, "Map");
+    callee.Connect(code, "MapOut", shell.output, "Source");
+    ScriptLibrary scripts;
+    scripts.Add(CallScriptId(1), callee);
+
+    ScriptDoc doc(env);
+    doc.scripts = &scripts;
+    const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
+    const Guid accel = doc.MapSet({{"M.Accel", "float"}});
+    doc.SetValue(accel, "M.Accel", FloatBytes({CodeMapModuleAccel}));
+    const Guid call = ModuleCall(doc, "M", CallScriptId(1));
+    const Guid get = doc.MapGet({{"M.T", "float"}, {"Local.M.U", "float"}});
+    const Guid set = doc.MapSet({{"Particles.Out", "float"}, {"Particles.Other", "float"}});
+    const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
+    doc.Connect(map, "Output", accel, "Source");
+    doc.Connect(accel, "Dest", call, "Source");
+    doc.Connect(call, "Dest", get, "Source");
+    doc.Connect(call, "Dest", set, "Source");
+    doc.Connect(get, "M.T", set, "Particles.Out");
+    doc.Connect(get, "Local.M.U", set, "Particles.Other");
+    doc.Connect(set, "Dest", output, "Source");
+    const PlumeCompiledScript compiled = CodeMapCompileDoc(doc, output);
+    REQUIRE(CodeMapClean("Module.T = Module.Accel * 2;", compiled));
+    ScriptRun run(compiled, CodeMapRows);
+    run.Execute();
+    CHECK(run.OutFloat("Particles.Out", 0, 0) == CodeMapModuleAccel * 2.0f);
+    CHECK(run.OutFloat("Particles.Other", 0, 0) == CodeMapModuleAccel * 2.0f + 1.0f);
+}
+
+TEST(PlumeCompiler_CodeMapWriteErrors) {
+    using Code = PlumeCompileMessageCode;
+    // 지금 값을 읽어야 하는 쓰기(복합 대입·증감·index)는 타입을 알아야 한다.
+    CHECK(CodeMapWriteErrorIs("Local.Nope += 1; Out = 0;", Code::CodeUnknownParameterType,
+                              "Local.Nope", 1, 1));
+    CHECK(CodeMapWriteErrorIs("Local.Nope++; Out = 0;", Code::CodeUnknownParameterType,
+                              "Local.Nope", 1, 1));
+    CHECK(CodeMapWriteErrorIs("Local.Nope[0] = 1; Out = 0;", Code::CodeUnknownParameterType,
+                              "Local.Nope", 1, 1));
+    // 쓰기 규칙(외부 상수)의 메시지에도 경로 첫 낱말 자리가 붙는다.
+    CHECK(CodeMapWriteErrorIs("Engine.DeltaTime = 1.0; Out = 0;", Code::ExternalConstantWrite,
+                              "Engine.DeltaTime", 1, 1));
+    // 코드는 새 이름을 만들지 않는다 — 단순 대입·swizzle 꼴 끝 마디·이름공간 오타·이름공간 없는
+    // 이름도 타입 근원이 없으면 모르는 이름이다(UE와 같다).
+    CHECK(CodeMapWriteErrorIs("Local.T = 1; Out = 0;", Code::CodeUnknownParameterType, "Local.T", 1,
+                              1));
+    CHECK(CodeMapWriteErrorIs("Local.Foo.x = 9; Out = 0;", Code::CodeUnknownParameterType,
+                              "Local.Foo", 1, 1));
+    CHECK(CodeMapWriteErrorIs("Particles.Colr.r = 1; Out = 0;", Code::CodeUnknownParameterType,
+                              "Particles.Colr", 1, 1));
+    CHECK(CodeMapWriteErrorIs("Partciles.Age = 1; Out = 0;", Code::CodeUnknownParameterType,
+                              "Partciles.Age", 1, 1));
+    CHECK(CodeMapWriteErrorIs("MapOut.Foo = 1; Out = 0;", Code::CodeUnknownParameterType, "Foo", 1,
+                              1));
+    // 수식 이름은 엔진이 채운다.
+    CHECK(CodeMapWriteErrorIs("Particles.Previous.Age = 1; Out = 0;", Code::EngineManagedWrite,
+                              "Particles.Previous.Age", 1, 1));
+    // 같은 성분 두 번 쓰기.
+    CHECK(CodeMapWriteErrorIs("Particles.Velocity.xx = float2(1, 2); Out = 0;",
+                              Code::CodeNotAssignable, "xx", 1, 20));
+    // 알려진 타입으로 바꿀 수 없는 값.
+    CHECK(CodeMapWriteErrorIs("Particles.Age = float4x4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, "
+                              "0, 1); Out = 0;",
+                              Code::CodeTypeMismatch, "float4x4", 1, 17));
+
+    // static 이름에는 코드 값(실행 값)을 쓸 수 없다.
+    {
+        ScriptEnv env;
+        ScriptDoc doc(env);
+        const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
+        // MapGet이 먼저 낮춰지도록 그 값을 코드 노드 입력 맵 사슬에 건다.
+        const Guid get = doc.MapGet({{"Module.Mode", "int", true}});
+        doc.Connect(map, "Output", get, "Source");
+        const Guid before = doc.MapSet({{"Local.Mode", "int"}});
+        doc.Connect(map, "Output", before, "Source");
+        doc.Connect(get, "Module.Mode", before, "Local.Mode");
+        const Guid writer =
+            CodeMapNode(env, doc, "Module.Mode = 1; Out = 0;", "float", "Map", false, "MapOut");
+        doc.Connect(before, "Dest", writer, "Map");
+        const Guid set = doc.MapSet({{"Particles.Out", "float"}});
+        const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
+        doc.Connect(writer, "MapOut", set, "Source");
+        doc.Connect(writer, "Out", set, "Particles.Out");
+        doc.Connect(set, "Dest", output, "Source");
+        const PlumeCompiledScript compiled = CodeMapCompileDoc(doc, output);
+        CHECK(!compiled.succeeded);
+        CHECK(CodeMapHasMessage(compiled, writer, Code::StaticNotResolved, "Module.Mode", 1, 1));
     }
 }
 

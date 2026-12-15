@@ -216,6 +216,13 @@ Result<void> Element::WrapAttachedChild(Element& child,
         wrapper->subtreeDeferred_ += child.subtreeDeferred_;
         child.parent_ = wrapper.Get();
         wrapper->parent_ = parent;
+        // 팝업 층 표시는 호스트의 직접 자식 자리를 따른다(48.3절). 사슬을 이은 뒤 옮기므로 조상
+        // 지연 수는 빼고 더해 그대로다.
+        if (child.hostedPopup_) {
+            child.SetHostedPopupLayer(false);
+            wrapper->SetHostedPopupLayer(true);
+        }
+
         AdvanceFlowDirectionRevision();
         entry = wrapper;
         parent->InvalidateLayout();

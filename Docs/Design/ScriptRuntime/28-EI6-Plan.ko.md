@@ -1298,7 +1298,7 @@
 - **c6a-D2 World가 쥐는 재생성 자리(c6-D1·D2 구체화):** 목록·자리·출처·장부 칸은 기록(Capture — 읽기만)이 아니라 World가 재생성 끝내기에서 Entity Guid별 "재생성 자리"로 쥔다. 기록 API와 End API는 바뀌지 않는다.
   - **End:** `EndActorsForRegeneration`·`EndForRegeneration`의 Actor 끝내기는 하나도 끝내기 전에 Actor마다 자리를 만든다: Entity Guid, Level, 옛 handle, 목록(`spawnedList`), 끝내기 전 자리(`levelPosition` — 묶음의 어느 Actor도 아직 빠지지 않은 번호), 출처, 장부 칸 둘. 장부 칸은 Actor 레코드에서 자리로 옮긴다(레코드 삭제가 release를 부르지 않는다 — 같은 Actor가 이어진다). 자리 용량은 검사 뒤·끝내기 전에 확보한다(할당 실패면 아무것도 끝내지 않은 OutOfMemory).
   - **Spawn:** `SpawnActorForRegeneration`은 record의 Entity Guid로 자리를 찾아 같은 목록·출처로 만든다. 편집 World `actors_`면 `원래 자리 − (같은 Level에서 아직 채우지 않은 앞 자리 수)`(길이를 넘으면 끝)에 끼운다. 그래서 어떤 순서로 만들어도, 잃은 Actor가 있어도 남은 Actor의 상대 순서가 원래와 같다. 게임 World와 `spawnedActors_`는 끝에 붙인다. 장부 칸은 새 레코드로 옮기고 자리를 채움으로 둔다. 자리가 없으면(재생성 끝내기로 끝내지 않은 Entity) InvalidArgument다(옛 Actor가 살아 있으면 지금처럼 AlreadyExists가 먼저다).
-  - **묶음 끝:** 새 `World::ReleaseRegenerationSlot(oldActor)`는 옛 Actor 하나의 자리를 지운다. 채우지 않은 자리(Spawn 실패·만들기 전 잃음)면 장부 칸을 옛 handle로 release한다. 처리기 `Reset`이 기록한 Actor마다 부른다(묶음마다 — 성공·거부 모두). Actor 단위인 것은 공유 reload 사슬처럼 여러 묶음이 한 World에서 겹쳐도 다른 묶음의 자리를 건드리지 않게 하려는 것이다. 만든 뒤 잃은 새 Actor(Discard·생성 끝 실패)는 새 레코드의 칸으로 보통 release가 돈다. 재생성 끝내기가 같은 Entity의 채우지 않은 자리를 보면 놓지 않은 자리라 계약 위반이다. Error 로그 뒤 그 자리를 같은 방법으로 정리하고 새로 만든다. `UnbindActorLedger`는 자리의 장부 칸도 0으로 한다.
+  - **묶음 끝:** 새 `World::ReleaseRegenerationSlot(oldActor)`는 옛 Actor 하나의 자리를 지운다. 채우지 않은 자리(Spawn 실패·만들기 전 잃음)면 장부 칸을 옛 handle로 release한다. 처리기 `Reset`이 기록한 Actor마다 부른다(묶음마다 — 성공·거부 모두). Actor 단위인 것은 공유 reload 사슬처럼 여러 묶음이 한 World에서 겹쳐도 다른 묶음의 자리를 건드리지 않게 하려는 것이다. 만든 뒤 잃은 새 Actor(Discard·생성 끝 실패)는 새 레코드의 칸으로 보통 release가 돈다. 재생성 끝내기가 같은 Entity의 놓지 않은 자리(채웠든 아니든)를 보면 앞 묶음이 놓지 않은 것이라 계약 위반이다. Error 로그 뒤 그 자리를 같은 방법으로 정리하고 새로 만든다. `UnbindActorLedger`는 자리의 장부 칸도 0으로 한다.
 - **c6a-D3 앵커(c6-D3 그대로):** Actor 기록은 옛 root의 앵커·frame을, component 기록은 자기 앵커·frame을 담는다(`anchored`·`anchor`·`anchorFrame`). 되쓰기는 부착 복원 뒤(`AttachTo`가 앵커를 지운다) frame과 함께 둔다. 실패는 Warning이다. 기록 헤더가 frame 타입을 쓰도록 `ComponentAnchorFrame`을 자기 헤더(`World/ComponentAnchorFrame.h`)로 옮긴다(World.h가 포함 — 쓰는 쪽 변경 없음).
 - **c6a-D4 World allocator 할당 실패 전수:** `ActorRegeneration` 전수 시험을 더한다(32.74절 c5e6-D1에서 넘김). 편집 World에서 장부 칸이 있는 배치 Actor 셋의 가운데를 Capture → End → Spawn → Restore → Finish로 재생성한다. n번째 World 할당이 실패하면 각 단계는 그 오류이고, 실패 뒤 `ReleaseRegenerationSlot`으로 정리하면 장부 계수가 맞는다(release 한 번, 또는 새 Actor가 칸을 가짐). 상한 안에서 실패가 닿지 않는 시도에 이른다.
 - **c6a-D5 component 이름·출처(리뷰 nit 8 — 저장 byte):** 편집 World의 component 이름(`<타입>_<n>`)은 저장 값이고 prefab override 경로가 쓴다. 지금 실행 중 부분·단독 재생성 component는 새 Actor·같은 Actor의 이름 계수로 새 이름을 받는다(번호가 빈 자리면 이름이 바뀐다). 또 출처(InstanceAdded 등)를 잃는다. 기록이 옛 이름과 출처를 담고, `AddComponentForRegeneration`이 그 이름·출처로 만든다. 단독 재생성은 같은 Actor 아래라 옛 component가 이름을 쥐고 있다. 그래서 재생성 끝내기가 끝낸 component 부분 트리의 이름을 놓는다(`DiscardOwnedNames` — 회수 전에 새 객체가 이름을 쓴다). 이름이 이미 다른 객체에 있으면 지금처럼 새 이름이고 Warning이다. Actor 자체는 이름 없이 만든다(Entity Guid가 정체다).
@@ -1318,3 +1318,27 @@
     - 자리 없는 Spawn은 InvalidArgument다. 놓지 않은 같은 Entity 자리는 다음 End가 Error 로그 뒤 정리한다. `UnbindActorLedger` 뒤에는 release가 없다.
   - c6a2: 앵커·frame 유지, 실행 중 부분·단독 component의 이름·출처 유지.
   - c6a3: c6a-D4 전수. 실행 중 부분이 있는 Actor도 넣어, 부분 다시 만들기 실패면 `regenerationLostParts`·`values.lost`가 는다(c6a-D6 — 실패를 일으킬 길이 World 할당 실패뿐이다).
+
+### 32.76 EI6c6a2 — 앵커·component 이름·출처, c6a1 리뷰 반영(개정 310)
+
+2026-12-15 c6a2 구현과 b401582a4(c6a1) 리뷰(must 없음, should 2, nit 3)를 함께 정한다:
+
+- **c6a2-D1 앵커(c6a-D3 구현):** Actor 기록은 옛 root의 앵커를 `rootAnchored`·`rootAnchor`·`rootAnchorFrame`에, component 기록은 자기 앵커를 `anchored`·`anchor`·`anchorFrame`에 담는다. Actor 되쓰기는 새 root의 부착 복원 뒤에, component 되쓰기는 마지막(부착·자식 복원 뒤)에 `SetComponentAnchor(component, anchor, frame)`로 둔다. 되쓰기는 새 객체가 Constructed(등록 전)일 때라 시작한 게임 World의 Static·Stationary component도 이동 검사(UE `CheckStaticMobilityAndWarn`과 같은 등록 뒤 검사)에 걸리지 않는다. 실패는 Warning이고 객체는 잃지 않는다(추적 인스턴스 원점만 풀린다).
+- **c6a2-D2 이름·출처(c6a-D5 구현):** component 기록이 옛 이름(`name`)과 출처(`origin`)를 담는다. `AddComponentForRegeneration`은 기록을 내부 `AddComponentAt`에 넘겨 그 이름(이미 다른 객체에 있으면 Warning 뒤 새 이름)과 출처(기록이 없으면 지금처럼 Runtime·Default)로 만든다. 재생성 끝내기는 끝낸 component 부분 트리의 이름을 바로 놓는다(`DiscardOwnedNames`).
+- **c6a2-D3 겹친 묶음의 자리 번호(리뷰 should 1·2):** 32.75절 c6a-D2의 끼울 번호 식은 모든 자리가 같은 기준 목록의 번호라고 가정한다. 그런데 뒤 묶음의 End는 앞 묶음 Actor가 이미 빠진 목록에서 번호를 읽는다. 예: [A0,A1,B2,X3]에서 묶음 A가 A1, 묶음 B가 B2를 끝내면 둘 다 번호 1이다. 그래서 B'이 A1' 앞에 끼일 수 있다. 처리기 경로에 끼어드는 묶음이 지금 없어도 Actor 단위 놓기가 겹침을 허용하므로 정규화한다.
+  - End가 자리를 만들 때 지금 번호 p를 표의 기준 목록(표를 시작할 때의 목록) 번호로 바꾼다. 앞 묶음들의 채우지 않은 같은 Level `actors_` 자리(끝냈고 아직 만들지 않았거나 잃은 Actor)가 빠진 Actor다.
+  - 기준 번호 o는 `o = p + #(빠진 자리 중 번호 ≤ o)`를 만족하는 가장 작은 값이다(빠진 자리마다 뒤를 한 칸 민다 — 고정점 반복). 채운 자리의 Actor는 목록에 다시 있으므로 빼지 않는다.
+  - 끼울 번호 식은 그대로다. 위 예에서 B 자리는 2가 되어 어느 순서로 만들어도 [A0,A1',B',X3]이다.
+  - 다른 Entity의 자리가 새도(채우지도 놓지도 않음) 그 자리를 빠진 Actor로 양쪽 식이 같이 세므로 순서가 어긋나지 않는다. 표가 비지 않을 뿐이고 Shutdown이 놓는다(c6a2-D4).
+  - 한계: 묶음 사이에 다른 경로가 같은 Level에 Actor를 더하거나 빼면 기준이 흔들린다. 재생성 묶음은 한 엔진 단계 안에서 끝나므로 지금 경로에는 없다.
+- **c6a2-D4 Shutdown의 열린 자리(리뷰 nit 3):** `World::Shutdown`은 Actor 정리 전에 놓지 않은 자리를 Error 로그 뒤 놓고(채우지 않았으면 장부 release 한 번) 표를 비운다. 그 뒤 처리기 `Reset`(EndWorld의 `SetWorld(nullptr)`)의 놓기는 자리가 없어 아무것도 하지 않는다. 장부 통지가 Shutdown 안에서 끝난다.
+- **c6a2-D5 문구(리뷰 nit 4·5):** 32.75절 stale 검사 문구를 "놓지 않은 자리"로 맞춘다(채운 자리도 잡는다 — 동작은 그대로). 채우지 않고 놓은 자리가 표를 비울 때까지 계산에 남는 근거(그 Actor가 영구히 빠졌다)를 코드 주석에 적는다.
+- **c6a2-D6 선언 subobject 단독 재생성의 출처(구현 중 발견):** 소유 Actor가 남고 선언 subobject component 하나만 재생성되면(예: Character의 이동 component) 옛 출처는 ClassSubobject다. 그런데 Core `ConstructionContext::SetCreationOrigin`은 ClassSubobject를 거부한다(선언 생성 경로만 정한다 — Prefab 16.31절 E2). 그래서 이 재생성이 실패했다. 새 component는 되쓰기로 같은 선언 칸에 들어가는 그 선언 부분이다(UE도 재인스턴스한 기본 subobject가 `RF_DefaultSubObject`를 잇는다). Runtime·Default로 바꾸면 저장·수집이 같은 이름의 추가 component로 본다. 그래서 재생성 전용 `ConstructionContext::SetRegenerationOrigin(origin)`을 더한다. ClassSubobject도 받고, 그 밖은 `SetCreationOrigin`과 같다. `AddComponentAt`이 기록이 있을 때 이것을 쓴다.
+- **시험(c6a2):**
+  - 겹친 묶음 둘(앞 묶음 자리가 열린 채 다음 묶음 End)을 두 순서로 만들어도 원래 순서다. 다른 Entity의 새는 자리가 있어도 다음 묶음이 원래 자리에 끼고, Shutdown이 그 자리를 놓는다.
+  - 편집 World에서 `spawnedActors` Actor와 `actors` Actor를 한 묶음으로, `actors` 쪽을 먼저 만들어도 순서와 목록이 맞다.
+  - 열린 자리가 있는 채로 Shutdown하면 장부 release가 한 번이고, 그 뒤 놓기는 아무것도 하지 않는다.
+  - 단독 component 재생성: 둘째 component만 재생성해도 이름이 같고(번호 사이가 빈다), root도 이름·출처·앵커·frame을 잇는다. 시작한 게임 World의 Static root다.
+  - Actor 재생성: 선언 root(SubobjectActor)의 앵커·frame을 잇는다.
+  - 선언 subobject 단독 재생성(기존 `RegenerationHandles_MovementComponentRelinksController`)이 ClassSubobject 출처로 성공한다.
+- **c6a3에 더함(리뷰 빠진 시험):** 처리기 경로(ScriptWorld 수준)에서 reload가 End 뒤 거부되거나 Spawn이 실패할 때, `Reset`이 자리를 놓고 장부 계수가 맞는다.

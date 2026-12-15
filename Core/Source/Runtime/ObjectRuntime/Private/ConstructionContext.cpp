@@ -68,6 +68,19 @@ Result<void> ConstructionContext::SetCreationOrigin(ObjectOrigin origin) noexcep
     return Result<void>::Success();
 }
 
+Result<void> ConstructionContext::SetRegenerationOrigin(ObjectOrigin origin) noexcept {
+    if (origin == ObjectOrigin::ClassSubobject) {
+        if (auto state = CheckOpen(); !state) {
+            return state;
+        }
+
+        creationOrigin_ = origin;
+        return Result<void>::Success();
+    }
+
+    return SetCreationOrigin(origin);
+}
+
 Result<void> ConstructionContext::Commit(Span<const ObjectHandle> roots,
                                          Span<RootRef<Object>> out) noexcept {
     if (auto state = CheckOpen(); !state) {
