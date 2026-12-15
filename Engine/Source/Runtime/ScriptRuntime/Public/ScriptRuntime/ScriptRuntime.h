@@ -122,6 +122,7 @@ struct ScriptRuntimeListener {
 //   runtime.FlushFieldWrites();                          // VM 진입이 끝난 뒤(VM 실행 밖)
 //   (void)registry.Shutdown(access);
 //   (void)runtime.UnregisterClasses();
+
 // reload가 next를 now의 새 revision으로 보는지다(28장 32.4절 a-D1 — 원문 content hash, 함수 수,
 // 함수 이름·본문 hash 중 하나라도 다르다. 같은 객체는 바뀌지 않았다). ReloadModules는 바뀌지 않은
 // 모듈의 지금 revision(now 객체)을 계속 쓴다. 그래서 프로그램을 세대로 쥐는 쪽은 바뀌지 않은 모듈을
@@ -277,10 +278,10 @@ public:
     // 그 모듈이 등록되어 있으면 계약 위반이다(Fatal — 자르기가 남의 것까지 자른다).
     void RemoveAddedModules(Span<const sparks::VmLinkedModule* const> linked) noexcept;
 
-    // 바뀌지 않은 모듈(ScriptModuleRevisionChanged가 거짓)은 지금 revision 객체를 계속 쓰므로 그
-    // 객체도 runtime보다 오래 살아야 한다(modules의 같은 경로 객체는 쓰지 않는다).
     // 새 프로그램 modules(모듈 전체 — 경로 집합이 지금 모듈과 같다, 이 runtime보다 오래 산다)로
     // reload를 한다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.4절 a-D1–a-D5·32.7절).
+    // 바뀌지 않은 모듈(ScriptModuleRevisionChanged가 거짓)은 지금 revision 객체를 계속 쓰므로 그
+    // 객체도 runtime보다 오래 살아야 한다(modules의 같은 경로 객체는 쓰지 않는다).
     // bytecode가 바뀐 모듈(원문 hash 또는 함수 본문 hash가 다르다)과 그것을 함수 import로
     // (전이적으로) 부르는 모듈이 묶음이고, 묶음 모듈마다 새 revision을 링크해 VM에 한 번에
     // 적용한다(all-or-nothing — 실패하면 이전 revision 그대로). 등록 서명이 바뀐 모듈은 R2다(EI6b1

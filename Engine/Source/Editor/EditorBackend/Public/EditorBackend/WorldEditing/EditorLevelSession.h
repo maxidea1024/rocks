@@ -204,8 +204,8 @@ private:
     // 문서 표보다 먼저 부순다(멤버 역순).
     EditCommands commands_;
     WorldCommands structure_;
-    // 열린 편집 World에 넘긴 subsystem 형이다(catalog에서 Open마다 다시 모은다 — World보다 먼저
-    // 선언해 World보다 늦게 부순다).
+    // 편집 World에 넘길 subsystem 형이다(catalog에서 Open마다 다시 모은다 — World는 Initialize
+    // 동안만 읽는다. 멤버로 두는 것은 Open마다 할당을 재사용하려는 것이다).
     Array<WorldSubsystemType> subsystemTypes_;
     UniquePtr<World> world_;
     UniquePtr<WorldDocument> document_;

@@ -17,8 +17,6 @@ constexpr double ClothGridFlatRatio = 1.0e-3;
 constexpr uint32 ClothGridMaxCellsPerAxis = 1024;
 // 최근접 멈춤의 상대 여유다(float 반올림 상대 6e-8보다 크다 — 8.12절).
 constexpr double ClothGridStopSlack = 1.0e-5;
-// 칸 항목 예산(삼각형마다)이다. 넘으면 칸을 굵게 다시 나눈다.
-constexpr uint64 ClothGridEntriesPerTriangle = 64;
 
 double ClothGridComponent(const Vec3d& value, usize axis) noexcept {
     return axis == 0 ? value.x : (axis == 1 ? value.y : value.z);
@@ -155,7 +153,7 @@ Result<void> ClothTriangleGrid::Build(Span<const Vec3> positions,
     end_ = high;
     // 칸 항목이 예산을 넘으면(큰 삼각형이 격자 대부분을 덮는 메시) 축마다 칸 수를 반으로 줄여 다시
     // 센다. 칸 하나면 항목이 삼각형 수라 끝난다. 결과는 칸 크기와 상관없이 전수와 같다(8.12절).
-    uint64 budget = static_cast<uint64>(triangleCount) * ClothGridEntriesPerTriangle;
+    uint64 budget = static_cast<uint64>(triangleCount) * EntriesPerTriangle;
     if (budget > NumericLimits<uint32>::Max()) {
         budget = NumericLimits<uint32>::Max();
     }
