@@ -1,9 +1,8 @@
 // 칠 layer 정의 에셋 시험(Docs/Design/Terrain 12.1절 "에셋·설정", 2.6절 TN2a 세부): UE 기본값,
 // 패키지 왕복(에디터·쿠킹 — 쿠킹은 에디터 전용 필드 없음)과 재저장 byte 같음, Validate
 // 경계(필드마다 경계 안·밖·NaN), 병합 입력 값 변환(blendGroup 규칙·구멍 표지·대표 에셋 아님), 사용
-// 표시 색.
+// 표시 색(고정 기대 byte)과 새 layer info 기본(기본 원본 없음·사본).
 #include <AssetRuntime/Tests/AssetTestSupport.h>
-#include <ContentHashing/ContentHasher.h>
 #include <Base/Compiler.h>
 #include <Core/FileRead.h>
 #include <Core/Text/String.h>
@@ -435,26 +434,40 @@ TEST(Terrain_LayerInfoMakePaintLayerBlend) {
 }
 
 // 사용 표시 색: 경로 UTF-8의 BLAKE3 앞 세 byte / 255, alpha 1(UE GenerateLayerUsageDebugColor
-// 규칙). 새 layer info 기본은 이 색과 설정의 섞기 방식이다.
+// 규칙). 기대 byte는 BLAKE3 참조 구현(Python blake3)으로 미리 구한 값이다 — 해시 알고리즘이 바뀌면
+// 새 layer info의 색이 바뀌므로 이 시험이 알린다.
 TEST(Terrain_LayerInfoUsageDebugColor) {
-    const StringView path = "/Game/Terrain/Grass_LayerInfo";
-    const ContentHash digest = ContentHasher::Hash(
-        Span<const uint8>(reinterpret_cast<const uint8*>(path.Data()), path.ByteCount()));
-    const LinearColor expected(static_cast<float>(digest.bytes[0]) / 255.0f,
-                               static_cast<float>(digest.bytes[1]) / 255.0f,
-                               static_cast<float>(digest.bytes[2]) / 255.0f, 1.0f);
-    CHECK(TerrainLayerInfo::MakeUsageDebugColor(path) == expected);
-    CHECK(TerrainLayerInfo::MakeUsageDebugColor(path) ==
-          TerrainLayerInfo::MakeUsageDebugColor(path));
-    CHECK(TerrainLayerInfo::MakeUsageDebugColor("/Game/Terrain/Rock_LayerInfo") != expected);
+    const LinearColor grass(238.0f / 255.0f, 134.0f / 255.0f, 185.0f / 255.0f, 1.0f);
+    const LinearColor rock(251.0f / 255.0f, 160.0f / 255.0f, 162.0f / 255.0f, 1.0f);
+    CHECK(TerrainLayerInfo::MakeUsageDebugColor("/Game/Terrain/Grass_LayerInfo") == grass);
+    CHECK(TerrainLayerInfo::MakeUsageDebugColor("/Game/Terrain/Rock_LayerInfo") == rock);
+}
+
+// 새 layer info 기본(UE CreateTargetLayerInfo — LandscapeUtils.cpp:313–326): 기본 원본이 없으면
+// 경로 색과 설정의 섞기 방식, 사본이면 색만 새 경로 색이고 섞기 방식·묶음은 사본 값이다.
+TEST(Terrain_LayerInfoNewDefaults) {
+    const StringView grassPath = "/Game/Terrain/Grass_LayerInfo";
+    const StringView copyPath = "/Game/Terrain/Copy_LayerInfo";
+    const LinearColor copyColor(171.0f / 255.0f, 21.0f / 255.0f, 213.0f / 255.0f, 1.0f);
 
     LayerInfoRig rig;
     REQUIRE(rig.Ready());
     TerrainSettings settings(rig.env.allocator);
     settings.targetLayerDefaultBlendMethod = TerrainLayerBlendMethod::FinalWeightBlending;
-    rig.info->ApplyNewLayerInfoDefaults(settings, path);
-    CHECK(rig.info->layerUsageDebugColor == expected);
+    rig.info->ApplyNewLayerInfoDefaults(settings, grassPath);
+    CHECK(rig.info->layerUsageDebugColor == TerrainLayerInfo::MakeUsageDebugColor(grassPath));
     CHECK(rig.info->blendMethod == TerrainLayerBlendMethod::FinalWeightBlending);
+
+    // 사본: 기본 원본의 값(Premultiplied·묶음·원본 색)을 가진 layer info에 색만 다시 만든다.
+    const Name group = rig.env.names.TryIntern("Ground").Value();
+    rig.info->blendMethod = TerrainLayerBlendMethod::PremultipliedAlphaBlending;
+    rig.info->blendGroup = group;
+    rig.info->hardness = 0.75f;
+    rig.info->ApplyCopiedLayerInfoDefaults(copyPath);
+    CHECK(rig.info->layerUsageDebugColor == copyColor);
+    CHECK(rig.info->blendMethod == TerrainLayerBlendMethod::PremultipliedAlphaBlending);
+    CHECK(rig.info->blendGroup == group);
+    CHECK(rig.info->hardness == 0.75f);
 }
 
 // 구멍 layer 엔진 콘텐츠(2.6절 TN2a 세부): 저장소 패키지 Engine/Content/Terrain/HoleLayer.rasset의
@@ -482,6 +495,15 @@ TEST(Terrain_HoleLayerEngineAsset) {
     CHECK(hole->hardness == 0.0f);
     CHECK(hole->layerUsageDebugColor == LinearColor(0.0f, 0.0f, 0.0f, 0.0f));
     CHECK(hole->blendMethod == TerrainLayerBlendMethod::None);
+    CHECK(hole->blendGroup == Name());
+#if ROCKS_WITH_EDITOR_DATA
+    CHECK(hole->minimumCollisionRelevanceWeight == 0.0f);
+    CHECK(hole->splineFalloffModulationTexture.Handle().IsNull());
+    CHECK(hole->splineFalloffModulationColorMask == TerrainSplineModulationColorMask::Red);
+    CHECK(hole->splineFalloffModulationTiling == 1.0f);
+    CHECK(hole->splineFalloffModulationBias == 0.5f);
+    CHECK(hole->splineFalloffModulationScale == 1.0f);
+#endif
     TerrainPaintLayerBlend blend;
     REQUIRE(hole->MakePaintLayerBlend(blend));
     CHECK(blend.hole && blend.layerInfo == EngineTerrainHoleLayerId);

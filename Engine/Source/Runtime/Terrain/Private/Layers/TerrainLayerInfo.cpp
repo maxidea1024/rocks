@@ -20,6 +20,9 @@ constexpr float TerrainSplineModulationMinimum = 0.0f;
 // 사용 표시 색 한 채널의 byte 최대값이다(UE Hash[i] / 255).
 constexpr float TerrainDebugColorByteMaximum = 255.0f;
 
+// 사용 표시 색의 alpha다(UE GenerateLayerUsageDebugColor의 불투명 alpha).
+constexpr float TerrainDebugColorAlpha = 1.0f;
+
 bool TerrainLayerUnitRange(float value) noexcept {
     return math::IsFinite(value) && value >= TerrainLayerUnitMinimum &&
            value <= TerrainLayerUnitMaximum;
@@ -78,13 +81,18 @@ LinearColor TerrainLayerInfo::MakeUsageDebugColor(StringView packagePath) noexce
         reinterpret_cast<const uint8*>(packagePath.Data()), packagePath.ByteCount()));
     return LinearColor(static_cast<float>(digest.bytes[0]) / TerrainDebugColorByteMaximum,
                        static_cast<float>(digest.bytes[1]) / TerrainDebugColorByteMaximum,
-                       static_cast<float>(digest.bytes[2]) / TerrainDebugColorByteMaximum, 1.0f);
+                       static_cast<float>(digest.bytes[2]) / TerrainDebugColorByteMaximum,
+                       TerrainDebugColorAlpha);
 }
 
 void TerrainLayerInfo::ApplyNewLayerInfoDefaults(const TerrainSettings& settings,
                                                  StringView packagePath) noexcept {
     layerUsageDebugColor = MakeUsageDebugColor(packagePath);
     blendMethod = settings.targetLayerDefaultBlendMethod;
+}
+
+void TerrainLayerInfo::ApplyCopiedLayerInfoDefaults(StringView packagePath) noexcept {
+    layerUsageDebugColor = MakeUsageDebugColor(packagePath);
 }
 
 } // namespace rocks

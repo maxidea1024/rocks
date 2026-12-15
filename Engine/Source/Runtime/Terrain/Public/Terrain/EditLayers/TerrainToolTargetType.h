@@ -11,6 +11,9 @@ namespace rocks {
 // - Heightmap: 높이.
 // - Weightmap: 칠 layer weight(구멍 layer 아님).
 // - Visibility: 구멍 layer(UE visibility layer).
+//
+// 사용 예:
+//   const auto range = TerrainEditLayer::AlphaRange(TerrainToolTargetType::Heightmap);
 enum class TerrainToolTargetType : uint8 {
     Heightmap,
     Weightmap,

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/Guid.h>
 #include <Core/Result.h>
 #include <Terrain/EditLayers/TerrainHeightBlendMode.h>
@@ -29,12 +30,15 @@ struct TerrainEditLayerState {
 // edit layer 객체를 TN1e 입력 상태로 바꾼다(5.2절 TN2a 세부): layerGuid = guid, heightBlendMode =
 // HeightBlendMode(), heightAlpha = AlphaForTargetType(Heightmap)(alpha가 없는 spline layer는 1),
 // visible·locked, supportsEditingTools = SupportsEditingTools(). 오류: layer.Validate()의
-// 오류(InvalidArgument — alpha 범위 밖·빼기 목록 규칙 위반). 실패하면 out을 바꾸지 않는다.
+// 오류(InvalidArgument — alpha 범위 밖·빼기 목록 규칙 위반), guid가 null(InvalidArgument — 만드는
+// 조작 전의 layer). 실패하면 out을 바꾸지 않는다. 에디터 데이터 빌드만이다(필드가 에디터 전용).
 //
 // 사용 예:
 //   TerrainEditLayerState state;
 //   if (auto made = MakeTerrainEditLayerState(layer, state); !made) { /* 값이 범위 밖 */ }
+#if ROCKS_WITH_EDITOR_DATA
 ROCKS_TERRAINTOOLS_API Result<void> MakeTerrainEditLayerState(const TerrainEditLayer& layer,
                                                               TerrainEditLayerState& out) noexcept;
+#endif
 
 } // namespace rocks

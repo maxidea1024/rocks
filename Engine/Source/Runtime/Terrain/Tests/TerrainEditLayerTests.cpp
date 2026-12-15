@@ -1,6 +1,8 @@
 // edit layer 클래스 시험(Docs/Design/Terrain 12.1절 "에셋·설정", 5.2절 TN2a 세부): 능력 질의 일곱·
 // alpha 지원·범위·값·기본 이름·높이 섞기 방식을 UE 값(LandscapeEditLayer.h:112–183·389–461,
-// LandscapeEditLayer.cpp:15–18·48–104·204–207·419–429)과 대조하고 Validate 경계를 본다.
+// LandscapeEditLayer.cpp:15–18·48–104·204–207·419–429)과 대조하고 Validate 경계를 본다. 필드를 쓰는
+// 시험은 에디터 데이터 빌드만이다(필드가 UE처럼 에디터 전용).
+#include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/Memory.h>
 #include <Terrain/EditLayers/TerrainProceduralLayer.h>
@@ -16,9 +18,11 @@ constexpr TerrainToolTargetType AllTargetTypes[] = {TerrainToolTargetType::Heigh
                                                     TerrainToolTargetType::Weightmap,
                                                     TerrainToolTargetType::Visibility};
 
+#if ROCKS_WITH_EDITOR_DATA
 float EditLayerNaN() noexcept {
     return platform::BitCast<float>(0x7fc00000u);
 }
+#endif
 
 // 절차 기반이 정하는 값만 보려고 하위 클래스가 정할 질의를 채운 시험용 절차 layer다.
 class ProbeProceduralLayer final : public TerrainProceduralLayer {
@@ -63,6 +67,7 @@ bool HasCapabilities(const TerrainEditLayer& layer, const Capabilities& expected
            layer.SupportsScriptBrushes() == expected.scriptBrushes;
 }
 
+#if ROCKS_WITH_EDITOR_DATA
 // 오름차순 대표 에셋 참조 하나를 더한다.
 bool AddSubtractive(TerrainEditLayer& layer, Allocator& allocator, uint64 low,
                     StringView path = StringView()) noexcept {
@@ -73,9 +78,11 @@ bool AddSubtractive(TerrainEditLayer& layer, Allocator& allocator, uint64 low,
 
     return layer.subtractiveLayers.TryPushBack(Move(entry)).IsOk();
 }
+#endif
 
 } // namespace
 
+#if ROCKS_WITH_EDITOR_DATA
 // 기본 필드는 UE 선언 값이다(LandscapeEditLayer.h:344–360 — guid는 만드는 조작이 넣는다).
 TEST(Terrain_EditLayerDefaults) {
     SystemAllocator allocator;
@@ -87,6 +94,7 @@ TEST(Terrain_EditLayerDefaults) {
     CHECK(layer.subtractiveLayers.IsEmpty());
     CHECK(layer.Validate());
 }
+#endif
 
 // 표준 layer: 모든 능력 참, 기본 이름 "Layer", Additive, 높이·weight alpha 지원.
 TEST(Terrain_EditLayerStandardCapabilitiesMatchUe) {
@@ -102,11 +110,6 @@ TEST(Terrain_EditLayerStandardCapabilitiesMatchUe) {
     CHECK(layer.SupportsAlphaForTargetType(TerrainToolTargetType::Heightmap));
     CHECK(layer.SupportsAlphaForTargetType(TerrainToolTargetType::Weightmap));
     CHECK(!layer.SupportsAlphaForTargetType(TerrainToolTargetType::Visibility));
-    layer.heightAlpha = -0.5f;
-    layer.weightAlpha = 0.25f;
-    CHECK(layer.AlphaForTargetType(TerrainToolTargetType::Heightmap) == -0.5f);
-    CHECK(layer.AlphaForTargetType(TerrainToolTargetType::Weightmap) == 0.25f);
-    CHECK(layer.AlphaForTargetType(TerrainToolTargetType::Visibility) == 1.0f);
 }
 
 // spline layer: 도구 편집·여럿·위 합침 받기·스크립트 brush 거짓, alpha 없음(늘 1),
@@ -122,12 +125,27 @@ TEST(Terrain_EditLayerSplineCapabilitiesMatchUe) {
     CHECK(HasCapabilities(layer, Capabilities{true, false, false, false, true, false}));
     CHECK(layer.DefaultName() == "Splines");
     CHECK(layer.HeightBlendMode() == TerrainHeightBlendMode::LegacyAlphaBlend);
-    layer.heightAlpha = 0.5f;
-    layer.weightAlpha = 0.5f;
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+// alpha 값: 표준은 높이·weight 필드, Visibility는 1. spline은 필드와 상관없이 늘 1(UE 재정의).
+TEST(Terrain_EditLayerAlphaForTargetTypeMatchesUe) {
+    SystemAllocator allocator;
+    TerrainStandardLayer standard(allocator);
+    standard.heightAlpha = -0.5f;
+    standard.weightAlpha = 0.25f;
+    CHECK(standard.AlphaForTargetType(TerrainToolTargetType::Heightmap) == -0.5f);
+    CHECK(standard.AlphaForTargetType(TerrainToolTargetType::Weightmap) == 0.25f);
+    CHECK(standard.AlphaForTargetType(TerrainToolTargetType::Visibility) == 1.0f);
+
+    TerrainSplineLayer spline(allocator);
+    spline.heightAlpha = 0.5f;
+    spline.weightAlpha = 0.5f;
     for (TerrainToolTargetType type : AllTargetTypes) {
-        CHECK(layer.AlphaForTargetType(type) == 1.0f);
+        CHECK(spline.AlphaForTargetType(type) == 1.0f);
     }
 }
+#endif
 
 // 절차 기반: 도구 편집·위 합침 받기·아래로 합치기·스크립트 brush 거짓, 섞기 Additive(기반 값 —
 // alpha 섞기 절차 layer는 TN15가 재정의한다), alpha 지원은 기반 값.
@@ -152,6 +170,7 @@ TEST(Terrain_EditLayerAlphaRangeMatchesUe) {
     CHECK(hole.min == 0.0f && hole.max == 1.0f);
 }
 
+#if ROCKS_WITH_EDITOR_DATA
 // Validate: alpha는 범위 안의 유한 값, 빼기 목록은 null 없는 대표 에셋 참조의 오름차순·중복 없음.
 TEST(Terrain_EditLayerValidateBounds) {
     SystemAllocator allocator;
@@ -208,5 +227,6 @@ TEST(Terrain_EditLayerValidateBounds) {
     CHECK(layer.subtractiveLayers.TryPopBack());
     CHECK(layer.Validate());
 }
+#endif
 
 } // namespace rocks::test::terrain_edit_layer_tests_file

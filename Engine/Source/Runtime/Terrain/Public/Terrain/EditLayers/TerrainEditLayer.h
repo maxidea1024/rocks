@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Guid.h>
 #include <Core/Math/Interval.h>
@@ -16,10 +17,12 @@
 namespace rocks {
 
 // 지형 edit layer 하나다(Docs/Design/Terrain 5.2절 — UE ULandscapeEditLayerBase,
-// L/Classes/LandscapeEditLayer.h:42–380). 지형(Terrain::editLayers, TN2b)의 하위 객체이고 아래가
-// 0번이다. 높이·weight 데이터는 component 편집 원천에 guid로 붙는다(TerrainEditLayerData). 종류는
-// 하위 클래스가 정한다: TerrainStandardLayer(도구로 고침), TerrainSplineLayer(spline 래스터),
-// TerrainProceduralLayer(스크립트 brush — TN15).
+// L/Classes/LandscapeEditLayer.h:42–380). 지형(Terrain::editLayers, TN2b — 에디터 데이터 빌드만)의
+// 하위 객체이고 아래가 0번이다. 필드는 UE처럼 모두 에디터 데이터 빌드(ROCKS_WITH_EDITOR_DATA)에만
+// 있다(UE WITH_EDITORONLY_DATA — 게임은 병합·쿠킹 결과만 읽는다, TND2). 클래스와 능력 질의는 모든
+// 빌드에 있다. 높이·weight 데이터는 component 편집 원천에 guid로 붙는다(TerrainEditLayerData).
+// 종류는 하위 클래스가 정한다: TerrainStandardLayer(도구로 고침), TerrainSplineLayer(spline
+// 래스터), TerrainProceduralLayer(스크립트 brush — TN15).
 //
 // 능력 질의 일곱은 UE와 같은 이름·뜻이다(BP brush는 Rocks 스크립트 brush). 값을 바꾸는 조작(만들기·
 // 지우기·합치기·순서)은 TerrainTools TerrainEditLayerOps(TN2d)가 EditObjects로 한다 — 이 클래스는
@@ -37,40 +40,48 @@ class ROCKS_TERRAIN_API TerrainEditLayer : public Object {
     ROCKS_GENERATED_BODY()
 
 public:
-    explicit TerrainEditLayer(Allocator& allocator) noexcept : subtractiveLayers(allocator) {
+    explicit TerrainEditLayer(Allocator& allocator) noexcept
+#if ROCKS_WITH_EDITOR_DATA
+        : subtractiveLayers(allocator)
+#endif
+    {
+        (void)allocator;
     }
 
+#if ROCKS_WITH_EDITOR_DATA
     // 편집 원천 데이터와 잇는 식별자다(UE Guid).
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(EditorOnly)
     Guid guid;
 
     // layer 이름이다(UE LayerName — 지형 안에서 유일, 조작이 정한다).
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(EditorOnly)
     Name name;
 
     // 병합에 드는지다(UE bVisible).
-    ROCKS_PROPERTY(Edit, Category = "Edit Layer", Help = "Whether this edit layer is merged.")
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Edit Layer",
+                   Help = "Whether this edit layer is merged.")
     bool visible = true;
 
     // 도구·조작으로 고치지 못하게 잠갔는지다(UE bLocked).
-    ROCKS_PROPERTY(Edit, Category = "Edit Layer",
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Edit Layer",
                    Help = "Locked edit layers cannot be modified by tools or operations.")
     bool locked = false;
 
     // 높이 섞기 세기다(UE HeightmapAlpha, [−1, 1]).
-    ROCKS_PROPERTY(Edit, Category = "Edit Layer", Min = -1, Max = 1,
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Edit Layer", Min = -1, Max = 1,
                    Help = "Strength of this edit layer's height contribution.")
     float heightAlpha = 1.0f;
 
     // weight 섞기 세기다(UE WeightmapAlpha, [0, 1]).
-    ROCKS_PROPERTY(Edit, Category = "Edit Layer", Min = 0, Max = 1,
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Edit Layer", Min = 0, Max = 1,
                    Help = "Strength of this edit layer's paint layer contribution.")
     float weightAlpha = 1.0f;
 
     // 이 edit layer에서 빼기(Subtractive)로 섞는 칠 layer다(UE WeightmapLayerAllocationBlend의 참
     // 항목 — 대표 에셋 참조, asset id 오름차순, 중복 없음).
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(EditorOnly)
     Array<SoftObjectRef<TerrainLayerInfo>> subtractiveLayers;
+#endif
 
     // 대상 종류를 다루는지다(UE SupportsTargetType).
     virtual bool SupportsTargetType(TerrainToolTargetType type) const noexcept = 0;
@@ -106,13 +117,17 @@ public:
     // 대상 종류의 alpha 범위다(UE GetAlphaRangeForTargetType — Heightmap [−1, 1], 그 밖 [0, 1]).
     static Interval<float> AlphaRange(TerrainToolTargetType type) noexcept;
 
+#if ROCKS_WITH_EDITOR_DATA
     // 대상 종류의 alpha다(Heightmap = heightAlpha, Weightmap = weightAlpha, Visibility와 alpha를
     // 지원하지 않는 layer는 1 — UE GetAlphaForTargetType과 spline 재정의).
     float AlphaForTargetType(TerrainToolTargetType type) const noexcept;
 
     // 값이 범위 안인지다(heightAlpha·weightAlpha가 AlphaRange 안의 유한 값, subtractiveLayers는
-    // null이 아닌 대표 에셋 참조이고 asset id 오름차순·중복 없음). 오류: 어기면 InvalidArgument.
+    // null이 아닌 대표 에셋 참조이고 asset id 오름차순·중복 없음). guid는 보지 않는다(만드는 조작
+    // 전의 layer도 값 검사를 받는다). 객체를 바꾸지 않는다. 오류: 어기면 InvalidArgument.
+    // 예: if (auto valid = layer.Validate(); !valid) { /* Inspector에 범위 밖 표시 */ }
     Result<void> Validate() const noexcept;
+#endif
 };
 
 } // namespace rocks

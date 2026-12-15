@@ -1,5 +1,8 @@
 // edit layer 객체 → TN1e 입력 상태 변환 시험(Docs/Design/Terrain 12.1절 "에셋·설정", 5.2절 TN2a
-// 세부 MakeTerrainEditLayerState).
+// 세부 MakeTerrainEditLayerState — 에디터 데이터 빌드만).
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
 #include <Core/Memory/SystemAllocator.h>
 #include <Terrain/EditLayers/TerrainSplineLayer.h>
 #include <Terrain/EditLayers/TerrainStandardLayer.h>
@@ -50,17 +53,47 @@ TEST(Terrain_EditLayerStateFromSplineLayer) {
     CHECK(!state.supportsEditingTools);
 }
 
-// 범위 밖 값이면 InvalidArgument이고 out을 바꾸지 않는다.
+// out이 시험 전 표지 값 그대로인지다(모든 칸).
+bool StateUntouched(const TerrainEditLayerState& state) noexcept {
+    return state.layerGuid == UntouchedGuid &&
+           state.heightBlendMode == TerrainHeightBlendMode::AlphaBlend &&
+           state.heightAlpha == 0.125f && !state.visible && state.locked &&
+           !state.supportsEditingTools;
+}
+
+// 실패 전후를 가릴 표지 값으로 채운 out이다.
+TerrainEditLayerState MarkedState() noexcept {
+    TerrainEditLayerState state;
+    state.layerGuid = UntouchedGuid;
+    state.heightBlendMode = TerrainHeightBlendMode::AlphaBlend;
+    state.heightAlpha = 0.125f;
+    state.visible = false;
+    state.locked = true;
+    state.supportsEditingTools = false;
+    return state;
+}
+
+// 범위 밖 값이면 InvalidArgument이고 out의 어느 칸도 바꾸지 않는다.
 TEST(Terrain_EditLayerStateRejectsInvalidLayer) {
     SystemAllocator allocator;
     TerrainStandardLayer layer(allocator);
     layer.guid = RejectedGuid;
     layer.weightAlpha = 2.0f;
-    TerrainEditLayerState state;
-    state.layerGuid = UntouchedGuid;
+    TerrainEditLayerState state = MarkedState();
     auto made = MakeTerrainEditLayerState(layer, state);
     CHECK(!made && made.Error() == ErrorCode::InvalidArgument);
-    CHECK(state.layerGuid == UntouchedGuid);
+    CHECK(StateUntouched(state));
+}
+
+// guid가 없는 layer(만드는 조작 전)는 InvalidArgument이고 out을 바꾸지 않는다.
+TEST(Terrain_EditLayerStateRejectsLayerWithoutGuid) {
+    SystemAllocator allocator;
+    TerrainStandardLayer layer(allocator);
+    TerrainEditLayerState state = MarkedState();
+    auto made = MakeTerrainEditLayerState(layer, state);
+    CHECK(!made && made.Error() == ErrorCode::InvalidArgument);
+    CHECK(StateUntouched(state));
 }
 
 } // namespace rocks::test::terrain_edit_layer_state_tests_file
+#endif // ROCKS_WITH_EDITOR_DATA

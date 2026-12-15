@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
 #include <Terrain/Layers/TerrainLayerBlendMethod.h>
@@ -14,8 +15,8 @@ namespace rocks {
 //
 // 에셋 칸 둘(defaultTerrainMaterial·defaultLayerInfoObject)은 패키지 경로 문자열이다(UE
 // TSoftObjectPtr의 경로 저장 — MapsSettings처럼, 빈 문자열은 지정 안 함). 범위(Min·Max)는 UE
-// ClampMin·ClampMax이고, 설정 파일을 손으로 고쳐 범위 밖이 된 값은 그 값을 쓰는 단계(TN6 이후)가
-// 자른다(UE 편집기 clamp와 같은 결과).
+// ClampMin·ClampMax다. 설정 파일을 손으로 고쳐 범위 밖이 된 층은 Validate가 거부한다(조용히 자르지
+// 않는다 — NavigationSettings와 같은 규칙).
 //
 // UE에서 들이지 않는 값: bRestrictiveMode(transient — 편집 모드 상태, TN6), LandscapeDirtyingMode
 // (Strata 저장 규칙), HLODMaxTextureSize(TN14), FoliageLandscapeSnappingMode(식생은 문서 밖).
@@ -126,6 +127,15 @@ struct TerrainSettings {
                    Help = "Target layer blend method to use for newly created Terrain Layer Info "
                           "assets. Only used when the default layer info object isn't set.")
     TerrainLayerBlendMethod targetLayerDefaultBlendMethod = TerrainLayerBlendMethod::None;
+
+    // 설정 문맥이 층을 게시할 때 부른다(Validate 훅 — 어긴 층은 얹을 때 거부한다). 검사:
+    // maxNumberOfLayers 1–32, maxComponents·sideResolutionLimit 1 이상,
+    // maxImageImportCacheSizeMegaBytes 1–1024, paintStrengthGamma 유한한 0–10, brushSizeUiMax·
+    // brushSizeClampMax 유한한 양수, splineIconWorldZOffset 유한한 0 이상, splineIconScale 유한한
+    // 32 이상, targetLayerDefaultBlendMethod 알려진 값. 오류: 어기면 InvalidArgument(칸 이름을
+    // 담은 Warning을 남긴다).
+    // 예: if (!TerrainSettings::Validate(settings)) { /* 층 거부 */ }
+    ROCKS_TERRAIN_API static Result<void> Validate(const TerrainSettings& settings) noexcept;
 };
 
 } // namespace rocks

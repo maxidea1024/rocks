@@ -1,4 +1,5 @@
 // edit layer 기반 클래스의 질의와 값 검사(Docs/Design/Terrain 5.2절 TN2a 세부).
+#include <Base/Compiler.h>
 #include <Base/Guid.h>
 #include <Core/Math/MathUtility.h>
 #include <Terrain/EditLayers/TerrainEditLayer.h>
@@ -12,6 +13,7 @@ constexpr float TerrainHeightAlphaMinimum = -1.0f;
 constexpr float TerrainAlphaMinimum = 0.0f;
 constexpr float TerrainAlphaMaximum = 1.0f;
 
+#if ROCKS_WITH_EDITOR_DATA
 // UE GetAlphaForTargetTypeRef의 기본값(LandscapeEditLayer.cpp:48–66)과 spline 재정의 값이다.
 constexpr float TerrainUnsupportedAlpha = 1.0f;
 
@@ -19,6 +21,7 @@ bool TerrainAlphaInRange(float value, TerrainToolTargetType type) noexcept {
     const Interval<float> range = TerrainEditLayer::AlphaRange(type);
     return math::IsFinite(value) && value >= range.min && value <= range.max;
 }
+#endif
 
 } // namespace
 
@@ -38,6 +41,7 @@ Interval<float> TerrainEditLayer::AlphaRange(TerrainToolTargetType type) noexcep
     return Interval<float>(TerrainAlphaMinimum, TerrainAlphaMaximum);
 }
 
+#if ROCKS_WITH_EDITOR_DATA
 float TerrainEditLayer::AlphaForTargetType(TerrainToolTargetType type) const noexcept {
     if (!SupportsAlphaForTargetType(type)) {
         return TerrainUnsupportedAlpha;
@@ -75,5 +79,6 @@ Result<void> TerrainEditLayer::Validate() const noexcept {
 
     return Result<void>::Success();
 }
+#endif
 
 } // namespace rocks

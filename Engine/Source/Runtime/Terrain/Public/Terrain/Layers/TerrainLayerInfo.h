@@ -27,8 +27,11 @@ struct TerrainSettings;
 // 충돌 우세 최소 weight와 spline 감쇠 변조는 에디터 데이터 빌드(ROCKS_WITH_EDITOR_DATA)만이다.
 // 범위는 편집기가 자르지 않고 Validate가 거부한다(PhysicalMaterial과 같은 규칙).
 //
-// 새 layer info를 만드는 곳(Create Layer Info·새 지형 만들기)은 ApplyNewLayerInfoDefaults로 사용
-// 표시 색과 섞기 방식 기본을 채운다(UE 생성자 — LandscapeLayerInfoObject.cpp:16–29).
+// 새 layer info를 만드는 곳(Create Layer Info·새 지형 만들기)은 기본 원본이 없으면
+// ApplyNewLayerInfoDefaults로 사용 표시 색과 섞기 방식 기본을, settings.defaultLayerInfoObject의
+// 사본이면 ApplyCopiedLayerInfoDefaults로 사용 표시 색만 채운다(UE CreateTargetLayerInfo —
+// LandscapeUtils.cpp:313–326). 일반 에셋 만들기(asset-new·에디터 새 에셋)는 이 기본을 채우지 않는다
+// (2.6절 TN2a 세부 — 구멍 layer가 그 값이다).
 //
 // 사용 예(병합 입력 값 만들기):
 //   TerrainPaintLayerBlend blend;
@@ -96,7 +99,7 @@ public:
                           "Texture.")
     float splineFalloffModulationBias = 0.5f;
 
-    // 변조 텍스처 표본의 곱하는 값이다(UE SplineFalloffModulationScale — 0 이상).
+    // 변조 텍스처 표본에 곱하는 값이다(UE SplineFalloffModulationScale — 0 이상).
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "Spline Falloff Modulation", DisplayName = "Scale",
                    Min = 0,
                    Help = "Allows to scale the value sampled from the Spline Falloff Modulation "
@@ -105,7 +108,7 @@ public:
 #endif
 
     // layer 사용 표시 보기의 색이다(UE LayerUsageDebugColor — 기본 (0, 0, 0, 0), 새 layer info는
-    // ApplyNewLayerInfoDefaults가 경로에서 만든 색을 넣는다).
+    // ApplyNewLayerInfoDefaults·ApplyCopiedLayerInfoDefaults가 경로에서 만든 색을 넣는다).
     ROCKS_PROPERTY(Edit, Category = "Terrain Layer Info",
                    Help = "The color to use for layer usage debug.")
     LinearColor layerUsageDebugColor = LinearColor(0.0f, 0.0f, 0.0f, 0.0f);
@@ -122,8 +125,10 @@ public:
     Name blendGroup;
 
     // 값이 범위 안인지다(hardness·minimumCollisionRelevanceWeight는 유한한 [0, 1], spline 감쇠
-    // 변조 tiling ≥ 0.01·bias ≥ 0·scale ≥ 0(유한), blendMethod·colorMask는 알려진 값). 오류:
-    // 범위 밖 InvalidArgument.
+    // 변조 tiling ≥ 0.01·bias ≥ 0·scale ≥ 0(유한), blendMethod·colorMask는 알려진 값). 객체를
+    // 바꾸지 않고, 결과는 지금 값에만 맞다(값을 고치면 다시 부른다). 오류: 범위 밖이면
+    // InvalidArgument(어긴 칸마다 같다).
+    // 예: if (auto valid = info.Validate(); !valid) { /* Inspector에 범위 밖 표시 */ }
     Result<void> Validate() const noexcept;
 
     // 병합 입력 값으로 바꾼다(layerInfo = 이 에셋 id, blendGroup은 PremultipliedAlphaBlending일
@@ -137,12 +142,20 @@ public:
     // 예: MakeUsageDebugColor("/Game/Terrain/Grass_LayerInfo").
     static LinearColor MakeUsageDebugColor(StringView packagePath) noexcept;
 
-    // 새 layer info의 기본을 채운다: 사용 표시 색 = MakeUsageDebugColor(packagePath), 섞기 방식 =
-    // settings.targetLayerDefaultBlendMethod(UE 생성자). settings.defaultLayerInfoObject의 사본으로
-    // 만드는 경우(2.6절)는 부르는 쪽이 사본을 만든 뒤 색만 이 함수로 다시 채우지 않는다 — UE도
-    // 사본은 원본 색을 갖는다.
+    // 기본 원본 없이 만든 새 layer info의 기본을 채운다: 사용 표시 색 =
+    // MakeUsageDebugColor(packagePath), 섞기 방식 = settings.targetLayerDefaultBlendMethod(UE
+    // 생성자와 CreateTargetLayerInfo). 만든 직후, 저장 전에 한 번 부른다(settings·packagePath는
+    // 호출 동안만 읽는다). 실패하지 않는다.
+    // 예: info.ApplyNewLayerInfoDefaults(settings, "/Game/Terrain/Grass_LayerInfo");
     void ApplyNewLayerInfoDefaults(const TerrainSettings& settings,
                                    StringView packagePath) noexcept;
+
+    // settings.defaultLayerInfoObject의 사본으로 만든 새 layer info의 기본을 채운다: 사용 표시 색만
+    // MakeUsageDebugColor(packagePath)로 다시 만들고 섞기 방식 등 나머지는 사본 값 그대로 둔다(UE
+    // CreateTargetLayerInfo — 사본에도 SetLayerUsageDebugColor). 사본을 만든 직후, 저장 전에 한 번
+    // 부른다. 실패하지 않는다.
+    // 예: copy.ApplyCopiedLayerInfoDefaults("/Game/Terrain/Rock_LayerInfo");
+    void ApplyCopiedLayerInfoDefaults(StringView packagePath) noexcept;
 };
 
 } // namespace rocks
