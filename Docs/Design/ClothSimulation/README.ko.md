@@ -23,4 +23,4 @@
 | [6. 단계·결정·요청·시험](06-StagesDecisions.ko.md) | 단계 CX0–CX10, 결정 CXD1–CXD14, 요청 CXR1–CXR8, 시험, 다른 문서 개정, 개정 기록 |
 | [7. CX1 세부: 데이터 타입·검증](07-CX1Data.ko.md) | CX1a 타입·SkeletalMesh 칸·로드 검증·UE 미사용 칸 판정·시험, CX1b 렌더 바인딩 |
 | [8. CX2 세부: 쿠킹 계산](08-CX2Cook.ko.md) | weight map·bone·기준 본·고정 수, tether 두 방식, 자기 충돌 정점, 메시 대 메시 매핑(렌더·LOD 전환), 처리기·너겟·시험 |
-| [9. CX3 세부: solver 핵심](09-CX3Solver.ko.md) | 단계 CX3a–CX3f, CX3a 모듈·입자·skin·질량·적분·감쇠·반복·substep·법선, 구속 등록 순서 |
+| [9. CX3 세부: solver 핵심](09-CX3Solver/README.ko.md) | 단계 CX3a–CX3f, CX3a 모듈·입자·skin·질량·적분·감쇠·반복·substep·법선, 구속 등록 순서 |
