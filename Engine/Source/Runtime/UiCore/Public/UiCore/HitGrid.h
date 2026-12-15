@@ -59,8 +59,18 @@ private:
         usize entry;
         usize previous;
     };
-    Result<void> Record(const SharedPtr<Element>& element, usize parentClip,
-                        const Box2<float>* clip) noexcept;
+    // 기록이 내려보내는 clip 사슬 하나다(48.2.4절). entry는 사슬 머리 항목(없으면 IndexNone),
+    // area는 culling에 쓰는 창 좌표 경계 상자다(hasArea 거짓이면 제한 없음, emptyArea면 빈
+    // 영역). 자르는 요소마다 ClipGeometry() 기하의 clip 항목을 따로 두고, 교차 없는 요소의 clip
+    // 항목은 장벽 사슬에 잇는다.
+    struct ClipChain {
+        usize entry = IndexNone;
+        bool hasArea = false;
+        bool emptyArea = false;
+        Box2<float> area{};
+    };
+    Result<void> Record(const SharedPtr<Element>& element, const ClipChain& clip,
+                        const ClipChain& barrier) noexcept;
     Result<void> Index(usize entry, const Box2<float>& bounds) noexcept;
     bool Accepts(usize entry, Vec2 point, const Element& scope,
                  SharedPtr<Element>& hit) const noexcept;

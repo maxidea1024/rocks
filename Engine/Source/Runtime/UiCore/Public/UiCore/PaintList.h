@@ -260,12 +260,23 @@ public:
     // 마지막 zone 경계 상자와 부모 경계의 교집합이다. 크기가 음수·유한하지 않으면 InvalidArgument,
     // zone이 MaxClipZones를 넘으면 Overflow이고 clip은 쌓이지 않는다.
     //
+    // options(48.2.2절 — UE FSlateClippingZone의 bIntersect·bAlwaysClip):
+    //   - intersect가 거짓이면 부모 대신 가장 가까운 장벽(always로 쌓은 clip)과만 교차한다. 장벽이
+    //     없으면 자기 사각형만 쓴다. 조상 clip 밖으로 나가야 하는 장식에 쓴다.
+    //   - always가 참이면 이 clip이 위에 쌓이는 clip의 장벽이 된다(교차 없는 clip도 이 밖으로
+    //     나가지 못한다).
+    //
     // 사용 예(회전한 패널 안의 자식을 패널 경계로 자른다):
     //   if (auto clipped = list.PushClip(geometry); clipped) {
     //       (void)PaintChildren(list, layer);
     //       list.PopClip();
     //   }
+    struct ClipOptions {
+        bool intersect = true;
+        bool always = false;
+    };
     Result<void> PushClip(const Geometry& geometry) noexcept;
+    Result<void> PushClip(const Geometry& geometry, ClipOptions options) noexcept;
     void PopClip() noexcept;
     // stencil clip zone 풀이다(PaintBox::clipZoneFirst·clipZoneCount가 가리킨다).
     Span<const ClipZone> ClipZones() const noexcept;
@@ -359,11 +370,27 @@ private:
     bool disabledExempt_ = false;
     // clip 상태 하나다. zoneCount가 0이면 scissor 사각형(bounds)이고, 아니면 zones_의 [zoneFirst,
     // zoneFirst + zoneCount) 목록과 그 경계 상자(bounds)다(45.7절 SH-F4 1항).
+    //
+    // 장벽(48.2.2절)은 이 상태에서 본 가장 가까운 always 상태의 영역이다. 상태마다 푼 값을 들고
+    // 있어 교차 없는 push가 stack을 거슬러 찾지 않는다. outerBarrierOnly는 이 상태 아래 상자를
+    // 다른 목록에 붙일 때 받는 쪽의 장벽만 입히는지(바깥 범위 — 48.2.3절)이고,
+    // barrierOuterBarrierOnly는 장벽 상태의 그 값이다(교차 없는 push가 물려받는다).
+    struct ClipRegion {
+        Box2<float> bounds;
+        bool empty = false;
+        uint32 zoneFirst = 0;
+        uint32 zoneCount = 0;
+    };
     struct ClipState {
         Box2<float> bounds;
         bool empty = false;
         uint32 zoneFirst = 0;
         uint32 zoneCount = 0;
+        bool always = false;
+        bool hasBarrier = false;
+        bool outerBarrierOnly = false;
+        bool barrierOuterBarrierOnly = false;
+        ClipRegion barrier;
     };
 
     // 기록을 그대로(clip을 다시 입히지 않고) 붙이고 점·유리·zone 값을 옮긴다(CacheRoot 조립은
@@ -379,7 +406,10 @@ private:
     // 부모(지금 clip 상태 — 없으면 nullptr) 아래에 zone 하나를 더한 stencil clip 상태다.
     Result<ClipState> MakeZoneState(const ClipState* parent, const ClipZone& zone) noexcept;
     // CacheRoot가 기록해 둔 clip 상태를 zone 값과 함께 다시 쌓는다(dirty 재기록).
-    Result<void> PushRecordedClip(const ClipState& state, Span<const ClipZone> zones) noexcept;
+    // 장벽 zone 값(barrierZones)도 이 목록 풀로 옮긴다. 장벽·바깥 범위 값은 기록한 그대로다(같은
+    // 기록 목록에 다시 쌓는다 — 48.2.2절).
+    Result<void> PushRecordedClip(const ClipState& state, Span<const ClipZone> zones,
+                                  Span<const ClipZone> barrierZones) noexcept;
     // 기록 배열들의 크기다. 여러 기록을 붙이다 실패하면 Rewind로 부르기 전 크기로 되돌린다.
     struct RecordMark {
         usize boxes = 0;
@@ -422,7 +452,7 @@ private:
     // paint.space는 그룹 멤버면 이미 기록 공간 좌표다.
     Result<void> RecordGlass(const Geometry& geometry, const GlassPaint& paint,
                              int32 layer) noexcept;
-    Result<void> RecordClip(const Geometry& geometry) noexcept;
+    Result<void> RecordClip(const Geometry& geometry, ClipOptions options) noexcept;
 
     // 선·삼각형 기록 하나를 점 풀과 함께 넣는다.
     Result<void> AddPointRecord(const Geometry& geometry, Span<const Vec2> points,

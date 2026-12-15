@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 298(2026-12-15): EI6c5c4 리뷰 반영(28장 32.64절 — 편집 World 등록만 한 component 기록, 실행 중 root 자리, 함께 재생성된 자식 붙이기, 흡수 해시 표, 진행 실패 Warning).
 - 개정 297(2026-12-15): EI6c5d 상세(28장 32.63절 — Actor·Component RemapRegenerationHandles 가상 함수, World RemapRegeneratedHandles, 처리기 ReplaceHandles, 다른 모듈 재정의는 그 모듈 몫).
 - 개정 296(2026-12-15): EI6c5c3 상세·구현(28장 32.62절 — 처리기 ListRuntimeParts·FreshRuntimePart, runtime 흡수, 부분 다시 만들기·되쓰기·짝).
 - 개정 295(2026-12-15): EI6c5b5 리뷰 반영(28장 32.61절 — World EndForRegeneration 함께 검사·끝내기, 미룬 캡처 잔존 Error, Raw InstancedStruct 붙이기 거부).

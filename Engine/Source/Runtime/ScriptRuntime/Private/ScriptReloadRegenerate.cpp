@@ -1,5 +1,6 @@
 #include <ScriptRuntime/ScriptRuntime.h>
 
+#include <Core/Containers/HashMap.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Meta/TypeSchema.h>
@@ -179,6 +180,22 @@ Result<void> ScriptRuntime::AbsorbRuntimeParts(detail::ScriptRegeneration& work,
         mark = 0;
     }
 
+    // 옛 객체 → item 자리다(부분마다 item 전체를 훑지 않는다 — 32.64절 c5c4-D4).
+    HashMap<ObjectHandle, usize> roots(*allocator_);
+    if (!roots.Reserve(work.items.Size())) {
+        reason.Append("the regeneration set could not be extended with run-time components "
+                      "(OutOfMemory)");
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize at = 0; at < work.items.Size(); ++at) {
+        if (!roots.Insert(work.items[at].old, at)) {
+            reason.Append("the regeneration set could not be extended with run-time components "
+                          "(OutOfMemory)");
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
     const auto failed = [&](const detail::ScriptRegenerationItem& item, const char* step,
                             ErrorCode error) noexcept {
         reason.AppendFormat("the components added at run time to a Sparks object of class '{}' "
@@ -200,10 +217,8 @@ Result<void> ScriptRuntime::AbsorbRuntimeParts(detail::ScriptRegeneration& work,
 
         for (const ObjectHandle old : runtime) {
             // 자기 클래스가 바뀌어 단독 뿌리였던 component는 소유 Actor의 부분으로 옮긴다.
-            for (usize other = 0; other < work.items.Size(); ++other) {
-                if (other != at && work.items[other].old == old) {
-                    absorbed[other] = 1;
-                }
+            if (const usize* other = roots.Find(old); other != nullptr && *other != at) {
+                absorbed[*other] = 1;
             }
 
             auto type = registry.AcquireType(host_.Access(), old);

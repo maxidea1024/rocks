@@ -717,9 +717,12 @@ Result<void> World::RestoreActorRegeneration(ObjectHandle actor, ActorRegenerati
     }
 
     // 새 root를 옛 root 자리(옮긴 부모·socket·상대 transform·자리)에 둔다. 부모가 없으면 상대 값이
-    // 월드 값이다.
+    // 월드 값이다. 옛 root가 새 root가 아닌 객체로 옮으면(실행 중 root — 짝 지은 부분) 그 부분의
+    // 되쓰기가 root·자리를 둔다(ScriptRuntime 28장 32.64절 c5c4-D2).
     const ObjectHandle root = actorRestored.Value();
-    if (!root.IsNull() && !record.root.IsNull()) {
+    const ObjectHandle movedRoot = map(record.root);
+    const bool rootElsewhere = movedRoot != record.root && movedRoot != root;
+    if (!root.IsNull() && !record.root.IsNull() && !rootElsewhere) {
         const ObjectHandle parent = map(record.parent);
         auto placed = With<SceneComponent>(root, [&](SceneComponent& scene) noexcept {
             return scene.RestoreAttachment(parent, record.parentSocket.View(), record.rootRelative,
@@ -796,8 +799,19 @@ Result<void> World::CaptureComponentRegeneration(ObjectHandle component,
         return fail(ErrorCode::Destroyed);
     }
 
+    // 생성 중(Constructed·미등록)은 기록하지 않는다. 편집 World는 등록까지만 진행해 Constructed로
+    // 남으므로 소유 Actor가 등록만 한 상태이고 등록된 component는 기록한다(ScriptRuntime 28장
+    // 32.64절 c5c4-D1).
     if (state.Value() == ComponentState::Constructed) {
-        return fail(ErrorCode::InvalidArgument);
+        auto registered = With<Component>(
+            component, [](Component& value) noexcept { return value.IsRegistered(); });
+        if (!registered) {
+            return fail(registered.Error());
+        }
+
+        if (!owner->registeredOnly || !registered.Value()) {
+            return fail(ErrorCode::InvalidArgument);
+        }
     }
 
     auto type = objects_.AcquireType(Access(), component);
@@ -1049,18 +1063,28 @@ Result<void> World::RestoreComponentRegeneration(ObjectHandle component,
     }
 
     for (const ActorChildAttachment& attachment : record.children) {
-        // 같이 재생성되는 자식은 그 기록이 다시 붙인다.
-        if (map(attachment.child) != attachment.child) {
-            continue;
-        }
-
-        auto attached = With<SceneComponent>(attachment.child, [&](SceneComponent& value) noexcept {
+        // 같이 재생성되는 자식도 새 자식을 이 자리에 붙인다 — 선언 component(클래스 root 등)는
+        // 자기 기록이 없어 여기 말고 되쓸 곳이 없다. 자기 기록이 있는 자식은 같은 값을 다시 쓴다
+        // (ScriptRuntime 28장 32.64절 c5c4-D3).
+        const ObjectHandle child = map(attachment.child);
+        auto attached = With<SceneComponent>(child, [&](SceneComponent& value) noexcept {
             return value.RestoreAttachment(component, attachment.socket.View(), attachment.relative,
                                            attachment.index);
         });
-        if (!attached) {
+        if (attached) {
+            continue;
+        }
+
+        if (child == attachment.child) {
             return attached;
         }
+
+        LogContextScope context("World", Name());
+        Log::Warning(LogWorld,
+                     "Regenerated component #{Child} could not be attached to regenerated "
+                     "component #{Parent} where #{Old} was attached; it stays detached ({Error})",
+                     child.slot, component.slot, attachment.child.slot,
+                     ErrorCodeName(attached.Error()));
     }
 
     return Result<void>::Success();

@@ -9,6 +9,7 @@
 #include "PlumeFrontNode.h"
 #include "PlumeFrontSource.h"
 #include "PlumeFrontAttribute.h"
+#include "PlumeFrontModifier.h"
 #include "PlumeOpDomainForms.h"
 #include "PlumeOpLowering.h"
 
@@ -166,6 +167,31 @@ private:
     int32 FindStatic(Name name, int32 fallback) const noexcept;
     const FrontAttribute* FindAttribute(Name name) const noexcept;
     bool Commit(uint32 head, Guid node) noexcept;
+
+    // 수식 속성(PlumeScriptTranslatorModifiers.cpp — 6.12.9절 PU4d2).
+    // text가 Particles.<Initial|Previous>.<꼬리>면 수식어를 돌려주고 source에 원본 이름
+    // (Particles.<꼬리>)을 둔다. 원본 이름을 만들지 못하면 메시지를 남기고 source는 None이다.
+    FrontModifier ModifierOf(StringView text, Name& source, Guid node, Name pin) noexcept;
+    // 읽은 속성 목록(attributesRead)에 name을 더한다(이미 있으면 그대로). 할당 실패면 false.
+    bool NoteRead(Name name) noexcept;
+    // 이 단계가 커밋하는 속성 목록(written_ — layout 모으기·attributesWritten)에 더한다.
+    bool NoteCommitted(Name name, PlumeTypeId type) noexcept;
+    // 원본 속성의 알려진 타입이다(사슬 쓰기·떨어진 값 기록·layout·속성 기본값 표 순, 모르면
+    // 무효 타입).
+    PlumeTypeId ModifierSourceType(Name source, StringView sourceText, uint32 head) const noexcept;
+    // 수식 속성 읽기다(생성은 그 시점 원본 읽기 — defaultValue는 그 원본 읽기의 기본값 입력,
+    // 갱신 Previous는 원본 입력, Initial은 자기 입력).
+    uint32 ReadModified(Name name, StringView text, FrontModifier modifier, Name source,
+                        PlumeTypeId type, uint32 head, uint32 defaultValue, Guid node,
+                        Name pin) noexcept;
+    // 원본이 수식 원본이 될 수 없으면(이중 수식 — subject text, 생성 단계 id 속성 — subject
+    // 원본) UnsupportedFeature를 한 번 남기고 true다.
+    bool ModifierSourceUnsupported(StringView text, StringView sourceText, Guid node,
+                                   Name pin) noexcept;
+    // layout의 수식 속성의 커밋 값이다(내지 않으면 FrontNone — 메시지는 남겼다). 값을 내는
+    // 생성 단계 수식·갱신 Previous는 attributesWritten에도 넣는다.
+    uint32 CommitModified(const FrontAttribute& attribute, FrontModifier modifier, Name source,
+                          uint32 head, Guid node) noexcept;
 
     // 호출(PlumeScriptTranslatorCalls.cpp — 6.12.7절).
     bool LowerCall(uint32 node) noexcept;
