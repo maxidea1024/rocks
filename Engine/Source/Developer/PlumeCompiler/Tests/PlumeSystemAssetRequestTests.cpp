@@ -499,6 +499,30 @@ TEST(PlumeCompiler_SystemAssetRequestBadValues) {
     }
 }
 
+TEST(PlumeCompiler_SystemAssetRequestMissingSystemOutput) {
+    // 시스템 그래프의 갱신 출력 노드가 꺼져 있으면 찾지 못해 빈 id이고, 만든 요청의 컴파일은
+    // OutputNodeMissing이다.
+    ScriptEnv env;
+    SystemEmitterDoc emitterDoc(env);
+    SystemDefaultChains(emitterDoc);
+    SystemDoc systemDoc(env);
+    systemDoc.doc.Disable(systemDoc.update);
+    AssetRequestScene scene;
+    REQUIRE(scene.ready);
+    const AssetRequestHandles handles = AssetRequestBuildAsset(scene, env, emitterDoc, systemDoc);
+    PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    PlumeSystemCompileInputs inputs(env.registry);
+    REQUIRE(static_cast<bool>(
+        BuildPlumeSystemCompileRequest(scene.Objects(), handles.system, false, inputs)));
+    CHECK(inputs.spawnOutput != Guid{});
+    CHECK(inputs.updateOutput == Guid{});
+    auto compiled = CompilePlumeSystem(inputs.Request());
+    REQUIRE(static_cast<bool>(compiled));
+    CHECK(!compiled.Value().succeeded);
+    CHECK(SystemCount(compiled.Value(), PlumeCompileMessageCode::OutputNodeMissing) > 0);
+}
+
 } // namespace rocks::plume_compiler_test
 
 #endif
