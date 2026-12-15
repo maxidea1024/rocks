@@ -1,6 +1,6 @@
 ## 40. 다른 세션 요청(편집 World subsystem·native 부가 byte)
 
-상태: 개정 1(2026-12-15 — 지형 TNR14·TNR15 접수, 방향과 단계만. 세부는 단계 착수 때 이 장에 먼저 적는다).
+상태: 개정 2(2026-12-15 — 지형 답: 시작 묶음 요구). 개정 1(2026-12-15 — 지형 TNR14·TNR15 접수, 방향과 단계만. 세부는 단계 착수 때 이 장에 먼저 적는다).
 
 ### 40.1 받은 요청
 
@@ -15,7 +15,8 @@
 2. `WorldSubsystemCatalog`는 World 모듈이 호스트 서비스로 올리고 엔진 모듈이 `SubsystemCatalogOffer`로 자기 형을 올린다. 셸에서는 엔진 묶음(`StartEngineGroup` — Tryout 첫 Play, STD175)이 늦게 시작하므로 편집 World를 열 때 엔진 묶음 모듈의 형이 catalog에 아직 없을 수 있다.
 3. `SubsystemType::shouldCreate(owner)`가 이미 있고, 없으면 소유자 기본 판정(`defaultShouldCreate`)이다. World는 `Kind()`를 준다.
 4. UE 5.8 `UWorldSubsystem::DoesSupportWorldType` 기본은 Game·Editor·PIE 모두 참이다(`WorldSubsystem.cpp`). 하위 형이 덮어 게임 전용·편집 전용을 고른다.
-5. 구조 삭제 undo(17장 STD17·17.11절 `DestroyComponentsRecorded`)는 리플렉션 직렬화 스냅샷이다. Actor 복제·복사·붙여넣기 명령은 아직 없다(36.1절). Tryout World 복제는 `EncodeLevelForTryout`(레벨 패키지 byte)이다.
+5. 지형 답(2026-12-15): Terrain 런타임 모듈은 Navigation처럼 엔진 모듈이고 `TerrainWorldSubsystem`(지형 TN2c)을 `SubsystemCatalogOffer`로 올린다. 편집 World에는 레벨을 열 때부터 Terrain Actor가 있고 등록·이웃 찾기·높이 질의가 이 subsystem을 쓰므로, 형이 레벨 열기 전에 catalog에 있어야 한다(Tryout 첫 Play는 늦다). Editor 모듈 `TerrainEditor`(지형 TN2d — merge flush·저장·열기 hook)도 편집 World를 열기 전에 시작해야 한다. 판정은 기본(게임·편집 모두)이다.
+6. 구조 삭제 undo(17장 STD17·17.11절 `DestroyComponentsRecorded`)는 리플렉션 직렬화 스냅샷이다. Actor 복제·복사·붙여넣기 명령은 아직 없다(36.1절). Tryout World 복제는 `EncodeLevelForTryout`(레벨 패키지 byte)이다.
 
 ### 40.3 결정(권장안)
 
@@ -28,7 +29,7 @@
 
 | 단계 | 내용 | 시험 |
 |---|---|---|
-| WS1 | 편집 World subsystem(STD219): 세부 설계(엔진 묶음 시작 시점 — 40.2절 2, catalog 찾기 자리, 편집 World `WorldDesc::subsystems`), 공용 판정 함수, 기존 형 표시 | EditorBackend 시험(catalog 형이 편집 World에 생김·게임 전용은 생략·생략 이유), Tryout 회귀 |
+| WS1 | 편집 World subsystem(STD219): 세부 설계(엔진 묶음 시작 시점 — 40.2절 2·5: 편집 World에 형을 올리는 엔진 모듈과 그 Editor 모듈은 첫 레벨 열기 전에 시작한다. UE처럼 셸 시작 때 엔진 묶음을 시작하는 쪽과 그런 모듈만 앞 묶음으로 옮기는 쪽을 셸 시작 시간 측정으로 고른다, catalog 찾기 자리, 편집 World `WorldDesc::subsystems`), 공용 판정 함수, 기존 형 표시 | EditorBackend 시험(catalog 형이 편집 World에 생김·게임 전용은 생략·생략 이유), Tryout 회귀 |
 | NP1 | native 부가 byte hook 표(STD220)와 구조 삭제 undo 스냅샷 | 시험 fixture 형으로 삭제 → undo 왕복이 부가 byte 그대로, 읽기 실패 `CorruptData` |
 | NP2 | Tryout World 복제(`EncodeLevelForTryout`)의 부가 byte — 레벨 패키지가 같은 데이터를 bulk로 싣는다면(지형 TNR13) 그 길을 따르고 이 단계는 확인만 | Tryout 복제 왕복 |
 | NP3 | Actor 복제·복사·붙여넣기 명령이 생길 때 같은 hook을 부른다 | 그 명령의 시험에 같이 |
@@ -40,3 +41,4 @@
 | 개정 | 날짜 | 내용 |
 |---|---|---|
 | 1 | 2026-12-15 | 지형 TNR14·TNR15 접수: 사실, STD219·STD220, WS1·NP1–NP3 |
+| 2 | 2026-12-15 | 지형 답: Terrain·TerrainEditor는 첫 레벨 열기 전 시작(40.2절 5), WS1 시작 묶음 선택 |
