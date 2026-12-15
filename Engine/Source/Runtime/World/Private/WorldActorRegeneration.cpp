@@ -478,23 +478,88 @@ Result<uint32> World::RemapRegeneratedHandles(ActorRegenerationRemap remap, void
         return Result<uint32>::Failure(ErrorCode::Busy);
     }
 
-    // 값만 바꾸고 hook을 부르지 않는다 — 목록을 돌며 바꿔도 장부가 바뀌지 않는다.
+    // 값이나 객체를 만들고 끝내지 않는 setter만 쓴다 — 목록을 돌며 바꿔도 장부가 바뀌지 않는다.
     ObjectAccessScope scope(Access());
     uint32 changed = 0;
+    uint32 unvisited = 0;
+    ErrorCode firstError = ErrorCode::None;
+    const auto count = [&](const Result<uint32>& visited) noexcept {
+        if (visited) {
+            changed += visited.Value();
+            return;
+        }
+
+        if (unvisited++ == 0) {
+            firstError = visited.Error();
+        }
+    };
     for (const ActorRecord& record : actors_) {
-        auto actor = With<Actor>(record.handle, [&](Actor& value) noexcept {
+        count(With<Actor>(record.handle, [&](Actor& value) noexcept {
             return value.RemapRegenerationHandles(remap, user);
-        });
-        changed += actor ? actor.Value() : 0;
+        }));
         for (const ObjectHandle component : record.components) {
-            auto part = With<Component>(component, [&](Component& value) noexcept {
+            count(With<Component>(component, [&](Component& value) noexcept {
                 return value.RemapRegenerationHandles(remap, user);
-            });
-            changed += part ? part.Value() : 0;
+            }));
         }
     }
 
+    // 장부의 handle을 빌리지 못하면 장부 불변식 위반이다(조용히 넘기지 않는다 — c5d2-D4).
+    if (unvisited != 0) {
+        LogContextScope context("World", Name());
+        Log::Warning(LogWorld,
+                     "Regeneration could not visit {Count} objects of World {World} to move their "
+                     "native handles; those handles may still point at ended objects ({Error})",
+                     unvisited, Name(), ErrorCodeName(firstError));
+    }
+
+    // 장부 밖 객체(c5d2-D3). listener 안의 더하기·지우기는 Busy다.
+    remappingHandles_ = true;
+    for (const RegenerationListenerEntry& entry : regenerationListeners_) {
+        changed += entry.listener(entry.owner, remap, user);
+    }
+
+    remappingHandles_ = false;
     return Result<uint32>::Success(changed);
+}
+
+Result<void> World::AddRegenerationHandleListener(RegenerationHandleListener listener,
+                                                  void* owner) noexcept {
+    if (listener == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (remappingHandles_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    for (const RegenerationListenerEntry& entry : regenerationListeners_) {
+        if (entry.listener == listener && entry.owner == owner) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+    }
+
+    return regenerationListeners_.TryPushBack(RegenerationListenerEntry{listener, owner});
+}
+
+Result<void> World::RemoveRegenerationHandleListener(RegenerationHandleListener listener,
+                                                     void* owner) noexcept {
+    if (listener == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (remappingHandles_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    for (usize at = 0; at < regenerationListeners_.Size(); ++at) {
+        const RegenerationListenerEntry& entry = regenerationListeners_[at];
+        if (entry.listener == listener && entry.owner == owner) {
+            return regenerationListeners_.TryRemoveAt(at);
+        }
+    }
+
+    return Result<void>::Failure(ErrorCode::NotFound);
 }
 
 Result<void> World::CheckRegenerationEnd(Span<const ObjectHandle> actors,

@@ -144,8 +144,9 @@ World::World(Allocator& allocator, TypeRegistry& types, const WorldDesc& desc) n
       componentAnchors_(allocator), componentAnchorFrames_(allocator),
       componentNameCounters_(allocator), pendingStart_(allocator),
       pendingComponentStart_(allocator), destroyActors_(allocator), destroyComponents_(allocator),
-      gcBudget_(desc.gcBudget), gcScheduler_(desc.gcScheduler), settings_(desc.settings),
-      tags_(desc.tags), collisionProfiles_(allocator), gcSchedule_(desc.gcSchedule) {
+      regenerationListeners_(allocator), gcBudget_(desc.gcBudget), gcScheduler_(desc.gcScheduler),
+      settings_(desc.settings), tags_(desc.tags), collisionProfiles_(allocator),
+      gcSchedule_(desc.gcSchedule) {
     kind_ = desc.kind;
     outer_ = desc.outerSubsystems;
     registryPolicyConflict_ = desc.objects.policy.worldOnlyCreationKey != nullptr;

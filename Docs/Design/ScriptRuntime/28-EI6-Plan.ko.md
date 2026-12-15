@@ -1130,3 +1130,36 @@
 - **시험(World):** 편집 World Actor의 등록만 한 component 기록·끝내기·다시 만들기·생성 끝(등록됨, Constructed), 실행 중 root 아래 클래스 root가 붙은 Actor의 재생성(새 실행 중 root가 root·옛 자리, 클래스 root는 그 아래 옛 상대 값).
 - **구현(2026-12-15):** `CaptureComponentRegeneration`의 Constructed 검사(소유 Actor `registeredOnly`·component `IsRegistered`면 기록), `RestoreActorRegeneration`의 root 자리 건너뛰기(옮김 표가 옛 root를 새 root도 자기 자신도 아닌 객체로 옮길 때), `RestoreComponentRegeneration`의 함께 재생성된 자식 붙이기(실패는 Warning), `AdvanceComponents` 실패 Warning, `ListRuntimeComponents` 상태 읽기 오류 올리기, `AbsorbRuntimeParts`의 `HashMap<ObjectHandle, usize>`.
 - **시험:** `ActorRegeneration_EditWorldComponentRoundTrip`(편집 World — 등록만 한 component 기록·끝내기·다시 만들기·생성 끝 뒤 등록·Constructed·부착, 미등록은 여전히 InvalidArgument), `ActorRegeneration_RuntimeRootKeepsClassRootBelow`(실행 중 root R 아래 클래스 root — 새 R'이 root·(0,0,40), 새 클래스 root는 R' 아래 (5,0,40)). 관계없는 기존 실패: `CreationOrigin_RuntimeComponentsNotSaved`(PF5b 이후).
+
+### 32.65 EI6c5d2 — c5d 리뷰 반영(개정 299)
+
+2026-12-15 리뷰(0e0d4614b — must 없음, should 2·nit 4)와 World 모듈 native handle 전수 확인:
+
+- **c5d2-D1 계약 보강:** 기본은 값만 바꾼다. 부수 상태(구독·Tick 간선·물리 joint)가 handle에 묶인 칸은 값 교체 대신 그 클래스의 setter 경로로 새 객체에 다시 건다(UE `FArchiveReplaceObjectRef` 뒤 재등록과 같은 결과). setter는 객체를 만들거나 끝내지 않고 게임 hook을 부르지 않는 것만 쓴다(장부를 도는 중이다). 부르는 자리의 새 객체는 아직 생성 끝 전(Constructed)이다 — setter가 받는 상태여야 한다.
+- **c5d2-D2 World 모듈 표**(c5d-D4가 다른 모듈로 잘못 적은 MovementComponent 포함):
+
+| 클래스 · 칸 | 처리 |
+| --- | --- |
+| Actor `owner_`·`instigator_` | 값(c5d) |
+| Actor `level_` | 없음 — Level은 재생성되지 않는다 |
+| Component `owner_` | 없음 — 늘 살아 있는 소유 Actor(c5d) |
+| SceneComponent `parent_`·`children_` | 없음 — 부착 기록 되쓰기가 맡는다(c5b·c5c4-D3) |
+| SceneComponent `physicsVolume_` | 값 — 새 볼륨은 같은 자리다(통지 없음) |
+| MovementComponent `updatedComponent_`·`volumeSubscribedComponent_`·`volumeSubscription_` | setter `SetUpdatedComponent` — 구독·Tick 간선을 새 대상에 다시 건다(옛 대상의 구독은 옛 객체와 함께 사라졌다) |
+| MovementComponent `overlapIgnoreActors_` | 없음 — OverlapTest마다 다시 채우는 scratch |
+| NavMovementComponent `pathFollowingAgent_` | 값(상대 PathFollowingComponent의 `navMovement_`는 Ai 몫) |
+| ProjectileMovementComponent `homingTarget_` | 값 |
+| PhysicsConstraintComponent `overrideComponents_`·`targets_`·`subscribed_` | `overrideComponents_` 값, 대상이 바뀌면 `InitComponentConstraint`(다시 찾고 새 body를 기다린다) |
+| PhysicsHandleComponent `grabbedComponent_` | 잡은 대상이 재생성되면 `ReleaseComponent`(옛 body의 joint는 이어 쓸 수 없다 — Warning) |
+| PrimitiveComponent `moveIgnoreActors_`·`moveIgnoreComponents_` | 값(목록 원소마다) |
+| PrimitiveComponent `overlappingComponents_`, PhysicsVolume `touchingComponents_` | 없음 — 끝나는 component의 등록 해제가 overlap을 끝내고 새 component의 등록이 다시 잰다 |
+| PrimitiveComponent `weldRoot_` | 없음 — 끝나는 root가 용접을 풀고, 다시 붙일 때 용접은 부착 되쓰기 규칙을 따른다 |
+| PhysicsSpringComponent `childrenScratch_` | 없음 — scratch |
+| HitResult `component`·`actor` | 없음 — 지난 충돌의 기록(값 사본)이다 |
+
+- **c5d2-D3 Actor·Component가 아닌 객체:** LocalPlayer 같은 World 장부 밖 객체는 World가 돌 수 없다. `World::AddRegenerationHandleListener(listener, owner)`·`RemoveRegenerationHandleListener(listener, owner)`를 둔다 — `RegenerationHandleListener = uint32 (*)(void* owner, ActorRegenerationRemap remap, void* user) noexcept`(바꾼 수). `RemapRegeneratedHandles`는 장부를 돈 뒤 등록 순서로 부르고 수를 더한다. 오류: null listener InvalidArgument, 같은 (listener, owner) 두 번 AlreadyExists, 없는 것 지우기 NotFound, 옮기기 중(listener 안) 더하기·지우기 Busy. 소유자(GameInstance 등 — LocalPlayer를 가진 쪽)가 World에 붙을 때 더하고 떨어질 때 지운다(Gameplay 몫 — Engine Components에 알린다). c5d-D4 목록의 LocalPlayer는 이 경로다.
+- **c5d2-D4 nit:** 장부의 handle을 빌리지 못하면(장부 불변식 위반) 센 뒤 Warning 하나를 낸다(조용히 0으로 더하지 않는다). `RemapRegenerationHandles`는 protected다(World friend — 아무 코드나 Tick 중 owner 고리 검사를 우회하지 못하게). 처리기는 옮김 표(쌍 + 짝 없는 옛 Actor root → 새 root)를 해시 표로 한 번 만들어 `Restore`와 `ReplaceHandles`가 함께 쓴다(쌍 목록이 같으면 다시 만들지 않는다 — Restore의 O(n·m) 제거, native handle도 짝 없는 root를 옮긴다).
+- **c5d2-D5 실패 설명(c5d-D3 보강):** 참조 교체(`ReplaceReferences`·`ReplaceHandles`)는 생성 끝(`Finish`) 앞이라 생성 끝이 실패해 정리된 새 객체도 다른 객체의 handle에 들어간다. 옛 객체도 이미 끝났으므로 어느 쪽이든 stale이다(정리된 새 객체를 가리킨다는 것만 다르다 — 그 item은 잃은 수로 보고된다).
+- **시험:** World — Component 재정의 경로(RegenScene handle이 바뀐 수에 든다), 생성 중(Constructed) Actor의 handle도 옮음, hook 안 `RemapRegeneratedHandles` Busy, MovementComponent·ProjectileMovementComponent가 가리키던 component 재생성(updated·homing이 새 component, 새 component의 physicsVolumeChanged 구독, Tick 뒤에도 유지), listener(더하기·중복·지우기·옮기기 수). ScriptWorld — instigator도 옮음. 해시 표 OOM의 Error 로그 경로는 실패 주입 allocator가 처리기 안쪽에 닿지 않아 시험하지 않는다.
+- **구현(2026-12-15):** `RegenerationHandleListener`(WorldTypes.h), World `AddRegenerationHandleListener`·`RemoveRegenerationHandleListener`·옮기는 중 Busy 표지, `RemapRegeneratedHandles`의 빌리기 실패 수 Warning과 listener 호출, `Actor`·`Component` 가상 함수 protected, 재정의: SceneComponent(`physicsVolume_`), MovementComponent(`SetUpdatedComponent` — 실패면 Warning 뒤 해제), NavMovementComponent(`pathFollowingAgent_`), ProjectileMovementComponent(`homingTarget_`), PhysicsConstraintComponent(`overrideComponents_`, 대상이 바뀌면 `InitComponentConstraint`), PhysicsHandleComponent(`ReleaseComponent` Warning), PrimitiveComponent(이동 무시 목록). 처리기 `BuildMoves`(쌍 목록 포인터·수로 다시 쓰기, Reset이 비운다)가 Restore·ReplaceHandles 공용 해시 표다.
+- **시험:** `ActorRegeneration_RemapsNativeHandles` 확장(RegenScene 재정의, 생성 중 Actor, listener 더하기·중복·NotFound·null·안쪽 Busy·지운 뒤 안 불림 — 바뀐 수 6), `ActorRegeneration_ChecksLeaveWorldUnchanged`에 hook 안 `RemapRegeneratedHandles` Busy, `ActorRegeneration_MovementFollowsRegeneratedComponent`(updated·homing이 새 component, 새 component 구독, Tick 뒤 유지 — 바뀐 수 2), ScriptWorld `CarriesRuntimeComponents`에 instigator.
