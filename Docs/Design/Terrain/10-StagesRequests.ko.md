@@ -70,7 +70,7 @@ TN2는 여덟 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b는 T
 | 물리 PA07(heightfield 형상) | TN3 | 계획 — TNR8 |
 | 레벨 패키지 component별 bulk(TNR13) | TN2e·TN12 | 접수(방식 (가) — `LevelAsset` 옆 표), 담당 세션이 SP-AS5 나머지 뒤 착수 |
 | 편집 World subsystem(TNR14) | TN6 | 끝(Strata WS1 624924c9f) |
-| 편집 동반 필드(TNR17) | TN2b2b | 접수(Strata — NP1·NP2 뒤, TN2b2b가 먼저 필요하면 앞당김) |
+| 편집 동반 필드(TNR17) | TN2b2b | 접수(Strata 40장 단계 EF1 — NP2 뒤) |
 | 구조 스냅샷·복제 부가 byte(TNR15) | TN2f | 요청 |
 | 텍스처 스트리밍 시스템 | 지형 mip 스트리밍(TNR3) | 설계만, 착수 전([텍스처 스트리밍](../TextureStreaming.ko.md) `:15`) — 그 전까지 mip 전체 상주 |
 | Polyte·RVT·render target·Sparks 스크립트 brush | TN15 | 각 문서 |

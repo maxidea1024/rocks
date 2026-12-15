@@ -99,8 +99,16 @@ public:
     // 모든 루트의 Localization 폴더 바로 아래 언어 폴더(이름이 정규화한 언어 태그이고 원문 언어가
     // 아닌 것)의 합집합을 태그 순으로 out에 담는다. 이름이 정규화한 언어 태그가 아닌 폴더(`ko_KR`·
     // `KO`)는 out에 넣지 않고 그 경로를 skipped에 담는다(알리는 것은 부른 쪽 — text-sync 비교가
-    // 이미 경고했을 수 있다). 오류: IO 실패(FailedAt)·할당 실패.
-    Result<void> ListCultures(Array<CultureTag>& out, Array<String>& skipped) noexcept;
+    // 이미 경고했을 수 있다). pseudo 언어 폴더(`en-XA`·`pseudo` — pseudo 글은 원문에서 만들고 실행
+    // 중에 읽지 않는다, 8.5절)도 out에 넣지 않고 그 경로를 pseudoFolders에 담는다(알리는 것은 부른
+    // 쪽). 오류: IO 실패(FailedAt)·할당 실패.
+    Result<void> ListCultures(Array<CultureTag>& out, Array<String>& skipped,
+                              Array<String>& pseudoFolders) noexcept;
+
+    // `--culture`·`--cultures`(option)로 받은 culture가 번역 언어인지 본다. 원문 언어 en과 pseudo
+    // 언어(`en-XA`·`pseudo` — 번역 파일이 없다)는 사용법 오류다. 틀리면 TextToolExitUsage(줄을 쓴
+    // 뒤), 맞으면 TextToolExitSuccess다. 오류: 출력 실패.
+    Result<int32> CheckTranslationCulture(StringView option, const CultureTag& culture) noexcept;
 
     // 언어 파일 진단이 이 명령에서 처음인지 보고, 처음이면 기억한다(참). 원문 언어 파일은 언어마다
     // 다시 읽으므로 그 진단은 언어마다 같다 — text-check·text-status가 한 번만

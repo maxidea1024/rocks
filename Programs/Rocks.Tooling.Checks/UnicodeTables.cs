@@ -7,7 +7,7 @@ namespace Rocks.Tooling.Checks;
 
 /// <summary>
 /// Unicode 데이터(UCD, <c>Core/Source/ThirdParty/UnicodeData</c>)에서 Core의 정규화·case folding·General_Category·
-/// Default_Ignorable 표(<see cref="OutputPath"/>)를 만든다. 결과는 결정적이다(정렬된 순회·고정 서식·LF). 정책 검사
+/// Default_Ignorable·Script 표(<see cref="OutputPath"/>)를 만든다. 결과는 결정적이다(정렬된 순회·고정 서식·LF). 정책 검사
 /// <c>unicode-tables</c>는 저장소의 파일이 지금 원본으로 만든 결과와 byte 단위로 같은지 본다.
 /// 설계: Docs/Design/CoreDataFoundations.ko.md 1.3절.
 /// </summary>
@@ -15,7 +15,17 @@ public static class UnicodeTables
 {
     public const string LibraryName = "UnicodeData";
     public const string OutputPath = "Core/Source/Runtime/Core/Private/Text/UnicodeTables.generated.h";
-    public const int GeneratorVersion = 1;
+    public const int GeneratorVersion = 2;
+
+    // Script 값 수의 상한이다(레코드의 Script 색인은 8비트 — bit 17–24).
+    private const int MaxScripts = 256;
+    private const int ScriptShift = 17;
+    private const int ScriptCodeLength = 4;
+    private const int ScriptMask = MaxScripts - 1;
+    private const string UnknownScriptCode = "Zzzz";
+    private const string UnknownScriptName = "Unknown";
+    private const string ScriptsMissingLine = "# @missing: 0000..10FFFF; Unknown";
+    private const int ScriptCodesPerLine = 16;
 
     private const int CodePointCount = 0x110000;
     private const int BlockShift = 8;
@@ -31,7 +41,7 @@ public static class UnicodeTables
     private static readonly string[] Inputs =
     [
         "UnicodeData.txt", "DerivedNormalizationProps.txt", "CompositionExclusions.txt", "CaseFolding.txt",
-        "DerivedCoreProperties.txt"
+        "DerivedCoreProperties.txt", "Scripts.txt", "PropertyValueAliases.txt"
     ];
 
     /// <summary>원본에서 생성한 헤더 텍스트다. 원본이 계약과 다르면(<see cref="FormatException"/>) 표를 만들지 않는다.</summary>
@@ -66,6 +76,7 @@ public static class UnicodeTables
         ParseCaseFolding(texts["CaseFolding.txt"], data);
         ParseDefaultIgnorable(texts["DerivedCoreProperties.txt"], data);
         CheckCompositionExclusions(texts["CompositionExclusions.txt"], data);
+        ParseScripts(texts["Scripts.txt"], texts["PropertyValueAliases.txt"], data);
         return Emit(manifest.Version, hashes, data);
     }
 
@@ -130,6 +141,8 @@ public static class UnicodeTables
         public readonly byte[] NfdQuickCheck = new byte[CodePointCount];  // 0 Yes, 1 No
         public readonly SortedDictionary<int, int> SimpleFolding = new();
         public readonly bool[] DefaultIgnorable = new bool[CodePointCount];
+        public readonly byte[] Script = new byte[CodePointCount];          // ScriptCodes 색인(0은 Zzzz)
+        public readonly List<string> ScriptCodes = new();
     }
 
     private static IEnumerable<string[]> Records(string[] lines)
@@ -159,7 +172,13 @@ public static class UnicodeTables
     private static (int First, int Last) Range(string text)
     {
         int dots = text.IndexOf("..", StringComparison.Ordinal);
-        return dots < 0 ? (Hex(text), Hex(text)) : (Hex(text[..dots]), Hex(text[(dots + 2)..]));
+        (int first, int last) = dots < 0 ? (Hex(text), Hex(text)) : (Hex(text[..dots]), Hex(text[(dots + 2)..]));
+        if (first > last)
+        {
+            throw new FormatException($"code point range {text} is reversed");
+        }
+
+        return (first, last);
     }
 
     private static void ParseUnicodeData(string[] lines, Data data)
@@ -262,6 +281,91 @@ public static class UnicodeTables
         }
     }
 
+    private static bool IsScriptCodeForm(string code) =>
+        code.Length == ScriptCodeLength && code[0] is >= 'A' and <= 'Z' && code.Skip(1).All(letter => letter is >= 'a' and <= 'z');
+
+    // Script 속성(UAX #24): Scripts.txt의 긴 이름을 PropertyValueAliases.txt `sc` 줄의 ISO 15924 code로 바꾼다.
+    // 색인 0은 Zzzz(@missing 기본값 Unknown)이고 그 뒤는 code의 byte 순이다.
+    private static void ParseScripts(string[] scriptLines, string[] aliasLines, Data data)
+    {
+        var codes = new Dictionary<string, string>(StringComparer.Ordinal);
+        var shortCodes = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string[] fields in Records(aliasLines))
+        {
+            if (fields[0] != "sc")
+            {
+                continue;
+            }
+
+            // code는 ISO 15924 꼴(ASCII 대문자 하나와 소문자 셋)이어야 생성 표의 4 byte 간격과 byte 순 정렬이 맞는다.
+            if (fields.Length < 3 || !IsScriptCodeForm(fields[1]))
+            {
+                throw new FormatException("PropertyValueAliases.txt: malformed sc line " + string.Join(';', fields));
+            }
+
+            if (!codes.TryAdd(fields[2], fields[1]) || !shortCodes.Add(fields[1]))
+            {
+                throw new FormatException("PropertyValueAliases.txt: duplicate sc line " + string.Join(';', fields));
+            }
+        }
+
+        if (!codes.TryGetValue(UnknownScriptName, out string? unknown) || unknown != UnknownScriptCode)
+        {
+            throw new FormatException($"PropertyValueAliases.txt: {UnknownScriptName} must be sc {UnknownScriptCode}");
+        }
+
+        if (scriptLines.Count(line => line.TrimEnd('\r') == ScriptsMissingLine) != 1)
+        {
+            throw new FormatException("Scripts.txt: the @missing default must be one line '0000..10FFFF; Unknown'");
+        }
+
+        var ranges = new List<(int First, int Last, string Code)>();
+        foreach (string[] fields in Records(scriptLines))
+        {
+            if (fields.Length != 2)
+            {
+                throw new FormatException("Scripts.txt: malformed line " + string.Join(';', fields));
+            }
+
+            if (!codes.TryGetValue(fields[1], out string? code))
+            {
+                throw new FormatException("Scripts.txt: unknown Script value " + fields[1]);
+            }
+
+            if (code == UnknownScriptCode)
+            {
+                throw new FormatException("Scripts.txt: Unknown must not be listed");
+            }
+
+            (int first, int last) = Range(fields[0]);
+            ranges.Add((first, last, code));
+        }
+
+        data.ScriptCodes.Add(UnknownScriptCode);
+        data.ScriptCodes.AddRange(ranges.Select(range => range.Code).Distinct().Order(StringComparer.Ordinal));
+        if (data.ScriptCodes.Count > MaxScripts)
+        {
+            throw new FormatException($"Scripts.txt: more than {MaxScripts} Script values");
+        }
+
+        var index = data.ScriptCodes.Select((code, position) => (code, position))
+            .ToDictionary(pair => pair.code, pair => (byte)pair.position, StringComparer.Ordinal);
+        var assigned = new bool[CodePointCount];
+        foreach ((int first, int last, string code) in ranges)
+        {
+            for (int point = first; point <= last; ++point)
+            {
+                if (assigned[point])
+                {
+                    throw new FormatException($"Scripts.txt: U+{point:X4} is listed twice");
+                }
+
+                assigned[point] = true;
+                data.Script[point] = index[code];
+            }
+        }
+    }
+
     // Full_Composition_Exclusion = CompositionExclusions ∪ singleton 분해 ∪ 비시작 문자 분해여야 한다(UAX #15).
     private static void CheckCompositionExclusions(string[] lines, Data data)
     {
@@ -318,7 +422,7 @@ public static class UnicodeTables
                 int point = (block << BlockShift) | offset;
                 uint record = (uint)data.CombiningClass[point] | ((uint)data.Category[point] << 8) |
                               ((uint)data.NfcQuickCheck[point] << 13) | ((uint)data.NfdQuickCheck[point] << 15) |
-                              (data.DefaultIgnorable[point] ? 1u << 16 : 0u);
+                              (data.DefaultIgnorable[point] ? 1u << 16 : 0u) | ((uint)data.Script[point] << ScriptShift);
                 if (!recordIndex.TryGetValue(record, out ushort index))
                 {
                     index = checked((ushort)records.Count);
@@ -396,7 +500,8 @@ public static class UnicodeTables
         Line($"inline constexpr uint32 MaxDecompositionLength = {maximumExpansion};");
         Line();
         Line("// Code point property records: bits 0-7 combining class, 8-12 GeneralCategory,");
-        Line("// 13-14 NFC_QC (0 Yes, 1 No, 2 Maybe), 15 NFD_QC (0 Yes, 1 No), 16 Default_Ignorable.");
+        Line("// 13-14 NFC_QC (0 Yes, 1 No, 2 Maybe), 15 NFD_QC (0 Yes, 1 No), 16 Default_Ignorable,");
+        Line($"// {ScriptShift}-{ScriptShift + 7} Script (ScriptCodes index).");
         Line("// clang-format off");
         EmitArray(text, "uint32", "PropertyRecords", records.Select(value => value.ToString(CultureInfo.InvariantCulture)), 8);
         Line($"// Stage-1 index: code point >> {BlockShift} -> block number.");
@@ -430,6 +535,20 @@ public static class UnicodeTables
         Line("};");
         EmitArray(text, "FoldingRange", "FoldingRanges",
             foldingRanges.Select(range => $"{{0x{range.First:X}, 0x{range.Last:X}, {range.Stride}, {range.Delta}}}"), 3);
+        Line($"// Script values as ISO 15924 codes, {ScriptCodeLength} characters each: index 0 is {UnknownScriptCode} (Unknown),");
+        Line("// the rest are in byte order.");
+        Line("inline constexpr char ScriptCodes[] =");
+        for (int at = 0; at < data.ScriptCodes.Count; at += ScriptCodesPerLine)
+        {
+            string chunk = string.Concat(data.ScriptCodes.Skip(at).Take(ScriptCodesPerLine));
+            bool last = at + ScriptCodesPerLine >= data.ScriptCodes.Count;
+            Line($"    \"{chunk}\"{(last ? ";" : "")}");
+        }
+
+        Line($"inline constexpr usize ScriptCodeCount = {data.ScriptCodes.Count};");
+        Line($"inline constexpr usize ScriptCodeLength = {ScriptCodeLength};");
+        Line($"inline constexpr uint32 ScriptShift = {ScriptShift};");
+        Line($"inline constexpr uint32 ScriptMask = 0x{ScriptMask:X}u;");
         Line("// clang-format on");
         Line();
         Line("} // namespace rocks::detail::unicode");
