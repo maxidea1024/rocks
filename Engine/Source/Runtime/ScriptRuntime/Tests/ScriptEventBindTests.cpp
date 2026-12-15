@@ -169,6 +169,10 @@ TEST(ScriptEventBind_RefusesSparksOwner) {
         ObjectRegistry registry(allocator, types, {0x5345, 3});
         const ObjectAccessContext access = registry.OwnerAccess();
         ScriptHost host(allocator, registry, access);
+        // 대조: 주인이 아직 Sparks 클래스가 아니면 묶인다(묶음 재사용보다 거부가 먼저다).
+        StringBuilder<256> reason(allocator);
+        REQUIRE(
+            host.Bind(EventRequest(types, "scored", "EventBeacon.Scored", "x,i32>void"), reason));
         sparks::BytecodeModule module(allocator);
         sparks::BytecodeClass entry;
         entry.id = StableOf(TypeIdOf<EventBeacon>());

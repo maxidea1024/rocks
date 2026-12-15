@@ -14,6 +14,8 @@
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
+#include <World/Movement/ProjectileMovementComponent.generated.h>
+#include <World/Movement/ProjectileMovementComponent.h>
 #include <World/World.h>
 
 // 소유 component(`let` 선언 subobject)가 있는 Actor의 reload 시험이다(Docs/Design/ScriptRuntime/
@@ -511,6 +513,15 @@ TEST(ScriptWorld_RegenerationMovesEnginePartReferences) {
     const ObjectHandle lamp = fixture.Declared(grown, LampId);
     REQUIRE(!lamp.IsNull());
     REQUIRE(fixture.WriteRef(scene.watcher, TargetId, lamp));
+    // native handle도 가리킨다(이동의 갱신 대상 — 32.71절).
+    auto mover = fixture.world->SpawnActor<Actor>();
+    REQUIRE(mover);
+    auto projectile = fixture.world->AddComponent<ProjectileMovementComponent>(mover.Value());
+    REQUIRE(projectile);
+    REQUIRE(fixture.world->With<ProjectileMovementComponent>(
+        projectile.Value(), [lamp](ProjectileMovementComponent& movement) noexcept {
+            return movement.SetUpdatedComponent(lamp);
+        }));
 
     REQUIRE(fixture.Request(Revision::GrowMore));
     REQUIRE(fixture.Tick());
@@ -528,6 +539,10 @@ TEST(ScriptWorld_RegenerationMovesEnginePartReferences) {
     REQUIRE(!freshLamp.IsNull());
     CHECK(freshLamp != lamp);
     CHECK(fixture.Ref(scene.watcher, TargetId) == freshLamp);
+    auto updated = fixture.world->With<ProjectileMovementComponent>(
+        projectile.Value(),
+        [](ProjectileMovementComponent& movement) noexcept { return movement.UpdatedComponent(); });
+    CHECK(updated && updated.Value() == freshLamp);
     CHECK(fixture.Int(fixture.Declared(rig, GearId), ValueId) == 42);
     CHECK(fixture.Int(fixture.Declared(rig, BoltId), ValueId) == 1);
     CHECK(!logs.Contains("were lost"));
