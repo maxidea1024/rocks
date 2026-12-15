@@ -127,9 +127,10 @@ struct TextCatalogInspection {
 };
 
 // roots(ReadCultureCatalog와 같은 Localization 폴더 목록 — 앞이 먼저)에서 culture 언어 폴더를
-// ReadCultureCatalog와 같은 규칙으로 읽어 항목마다의 상태를 돌려준다. files는 읽을 파일
-// 시스템이다(도구는 platform::PhysicalFileSystem). 파일 기억은 쓰지 않는다(디스크 내용 그대로 —
-// 거부한 파일의 항목은 없다). 언어 폴더의 도구 파일 Retired.json5·Waivers.json5는 읽지 않으므로
+// ReadCultureCatalog와 같은 규칙으로 읽어 항목마다의 상태를 돌려준다(Meta 하위 폴더는 아직
+// 읽지 않는다 — LZ5a2c. Meta 밖의 표준형 키는 같은 Error 진단을 내고 entries에 없다). files는 읽을
+// 파일 시스템이다(도구는 platform::PhysicalFileSystem). 파일 기억은 쓰지 않는다(디스크 내용 그대로
+// — 거부한 파일의 항목은 없다). 언어 폴더의 도구 파일 Retired.json5·Waivers.json5는 읽지 않으므로
 // 결과의 files에도 없다. 결과의 뷰는 결과의 storage에 묶인다(결과를 옮겨도 유효, 결과가 사라지면
 // 무효).
 //
