@@ -74,6 +74,7 @@
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiWindowHost/Text/FontText.h>
 #include <UiWindowHost/Text/FontTextShaper.h>
+#include <UiWindowHost/Text/UiFontSettings.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
 
 namespace rocks::editor {
@@ -616,6 +617,14 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                             MakeLabelFactory(allocator, labelShaper));
     windows.SetFrameStats(args.frameStats);
     windows.SetFontText(&font);
+    // 글자 거리장 정책은 ui.font.* 설정이다(Docs/Design/UiToolkit 49.2절 UO1b1 — 콘솔에서 바꾼 값이
+    // 다음 그리기부터 반영된다). 설정 문맥이 없는 셸(시험 호스트)은 읽을 수 없어 기본 정책
+    // 그대로다.
+    if (args.settings != nullptr) {
+        windows.SetFontRasterPolicySource(
+            Delegate<text::FontRasterPolicy()>::CreateStatic(&ui::ReadUiFontRasterPolicy));
+    }
+
     // 개발 빌드는 모든 창에 키 보기(Ctrl+Alt+K — Docs/Design/Localization 7.8절)를 건다.
     if constexpr (!IsReleaseBuild) {
         if (auto attached = windows.SetTextKeyViewer(labelShaper); !attached) {
