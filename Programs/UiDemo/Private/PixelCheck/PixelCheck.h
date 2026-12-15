@@ -2,6 +2,7 @@
 
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/StringView.h>
+#include <TextLayout/CompositeFont.h>
 
 namespace rocks::ui {
 
@@ -33,18 +34,24 @@ struct PixelCheckOptions {
     StringView lane;
 };
 
-// UV6 픽셀 비교를 한다(Docs/Design/UiToolkit 49.4절 UO3a·UO3b — `UiDemo --pixel-check`). 장면 표
+// UV6 픽셀 비교를 한다(Docs/Design/UiToolkit 49.4절 UO3a–UO3c — `UiDemo --pixel-check`). 장면 표
 // (PixelScenes)의 장면마다 수동 시계 앱으로 배치해 오프스크린 타깃에 그리고(RecordAndCapture —
 // 갤러리 스냅샷과 같은 길) 읽은 RGBA8을 본다.
-// - 허용 영역 마스크가 있는 장면은 먼저 clip 누수를 센다(PixelMask — 마스크 밖·띠 밖 화소가 바탕과
-//   다르면 누수). 누수가 하나라도 있으면 그 장면은 실패다(기준 쓰기도 하지 않는다).
+// - 표면 경로 장면(PixelSceneSurfaces::Require)은 표면 pass가 없으면 실패다.
+// - 허용 영역 마스크가 있는 장면은 먼저 clip 누수를 센다(PixelMask — 마스크 밖·회전 경계 띠 밖
+//   화소가 바탕색과 다르면 누수). 누수가 하나라도 있으면 그 장면은 실패다(기준 쓰기도 하지 않고
+//   실제 그림과 누수 그림 `-leaks.png`를 쓴다).
 // - 기준 PNG와 대조한다. 기준이 없거나 크기가 다르거나 차이가 허용치(PixelCompare.h)를 넘으면
 //   실패다: 장면·backend·adapter·lane·다른 화소 수·가장 큰 색·알파 차이·첫 위치를 Error로 남기고
 //   `<출력 폴더>/<장면>-<backend>-<lane>-actual.png`·`-diff.png`를 쓴다.
 // 모든 장면을 본 뒤 하나라도 실패했으면 PixelCheckFailedExitCode, 아니면 0이다.
 // options.writeReference면 대조 대신 기준 PNG를 쓰고 쓴 경로를 Info로 남긴다(쓰기 실패는 실패).
-// icons에는 데모 아이콘이 등록돼 있어야 하고 font는 초기화돼 있어야 한다(게임 lane에서 부른다).
+// icons에는 데모 아이콘이 등록돼 있어야 하고 font(도구 글꼴 장면)는 초기화돼 있어야 한다(게임
+// lane에서 부른다). 거리장 글자 장면(UO3c)은 toolFonts(ToolFontSet::Spec — 호출 동안 읽는다)로 제
+// 거리장 견본 글꼴(DistanceFieldFont.h)을 만들어 쓴다. 그 글꼴을 만들지 못하면 Error를 남기고
+// PixelCheckFailedExitCode다.
 int RunPixelCheck(Allocator& allocator, UiRenderer& renderer, VectorImageAtlas& icons,
-                  FontText& font, const PixelCheckOptions& options) noexcept;
+                  FontText& font, const text::CompositeFontSpec& toolFonts,
+                  const PixelCheckOptions& options) noexcept;
 
 } // namespace rocks::ui

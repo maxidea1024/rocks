@@ -20,6 +20,8 @@ class VerticalStack;
 
 namespace rocks::editor {
 
+class ShellSparksSave;
+
 // 게임 모듈을 붙이지 못한 프로젝트의 다시 빌드 창이다(Docs/Design/RocksStrata 30.4절 7 ST7d3 —
 // STD124, UE FModuleManager의 "Missing Modules" 대화상자). 주 창 위 모달 CustomDialog로 까닭·빌드가
 // 만들 모듈 목록·진행 줄과 단추(Rebuild / Open Without Game Modules / Quit, 빌드 중에는 Cancel)를
@@ -35,6 +37,11 @@ namespace rocks::editor {
 // 스레드: 셸 UI 스레드에서만 쓴다. 창 재료(anchor·primary·statusText)는 이 객체보다 오래 산다.
 //
 // 사용 예(셸):
+// 한 번에 도구 하나다(ScriptRuntime 35장 32.97절 b-D7): Sparks 저장 compile이 있으면 Rebuild가
+// 그것을 붙잡고(HoldForRebuild — 돌던 compile 취소) compile 도구가 끝난 것을 본 뒤 빌드 도구를
+// 시작한다(그동안 Building에 "Waiting for the Sparks compile to stop..."). 빌드가 끝나거나 시작하지
+// 못하거나 기다리는 중 취소·창 닫힘이면 놓는다.
+//
 //   ProjectRebuildWindow rebuild(allocator, shaper, args.projectRebuild);
 //   rebuild.Attach(*content.root, *primary, content.statusText.Get());
 //   // 프레임 갱신마다: rebuild.Tick();
@@ -56,6 +63,11 @@ public:
 
     // 창을 열 자리(주 창 안 요소), 닫기를 요청할 주 창, 상태 표시줄 글(없으면 null)을 단다.
     void Attach(ui::Element& anchor, ui::UiWindow& primary, ui::TextLabel* statusText) noexcept;
+
+    // Sparks 저장 compile을 단다(없으면 null). 이 객체보다 오래 산다.
+    void SetSparksSave(ShellSparksSave* save) noexcept {
+        sparksSave_ = save;
+    }
 
     // 프레임 갱신이다: 아직 열지 않았으면 창을 열고(실패는 Error 한 줄 — 엔진 전용으로 계속),
     // 빌드 중이면 출력을 당기고 끝을 처리한다.
@@ -113,6 +125,10 @@ private:
     Result<SharedPtr<ui::TextLabel>> AddLine(ui::VerticalStack& column, const Text& text,
                                              bool subdued, float gapBefore) noexcept;
     void StartRebuild() noexcept;
+    // 빌드 도구를 시작한다(저장 compile이 놓인 뒤). 시작하지 못하면 Prompt로 돌아가 놓는다.
+    void LaunchTool() noexcept;
+    // 저장 compile 붙잡기를 놓는다(기다림도 끝낸다).
+    void ReleaseSparksSave() noexcept;
     void CancelRebuild() noexcept;
     void ContinueWithoutModules() noexcept;
     void Quit() noexcept;
@@ -132,6 +148,9 @@ private:
     bool toolAvailable_ = false;
     PlatformProjectBuildProcess process_;
     ProjectRebuild rebuild_;
+    ShellSparksSave* sparksSave_ = nullptr;
+    // Rebuild를 눌렀고 저장 compile 도구가 끝나기를 기다린다(Building).
+    bool waitingForCompile_ = false;
     ui::Element* anchor_ = nullptr;
     ui::UiWindow* primary_ = nullptr;
     ui::TextLabel* statusText_ = nullptr;

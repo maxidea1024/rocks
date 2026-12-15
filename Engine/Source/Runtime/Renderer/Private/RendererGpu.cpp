@@ -1303,6 +1303,17 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
 
     scene.latestVolumetricFog.Clear();
     scene.previousVolumetricFog.Clear();
+    for (const LightShaftHistoryEntry& entry : scene.latestLightShaft) {
+        if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
+            Log::Error(LogRenderer,
+                       "Light shaft history handle {Index} could not be handed back for retire: "
+                       "{Error}",
+                       entry.handle.slot.index, ErrorCodeName(pushed.Error()));
+        }
+    }
+
+    scene.latestLightShaft.Clear();
+    scene.previousLightShaft.Clear();
     // sky light capture 결과(30.2절 RS7a2)와 시간 분할 cube(43.5e절 BW4)다.
     const RenderHandle skyHandles[] = {scene.skyCube, scene.skyIrradiance, scene.skyCaptureCube,
                                        scene.skyWorkCube};
@@ -3604,6 +3615,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     lastFrameEditorComposites_ = 0;
     lastFrameDebugComposites_ = 0;
     lastFrameVolumetricFogHistoryViews_ = 0;
+    lastFrameLightShaftHistories_ = 0;
     lastFrameShadowCacheModes_.Clear();
 
     // view·묶음은 마지막 ApplyFrame 것이다(다른 장면의 버퍼에 쓰지 않게 장면을 맞춘다).
@@ -3670,7 +3682,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     if (auto reserved = retired.TryReserve(
             retired.Size() + buffers.latestExposure.Size() + buffers.latestTemporal.Size() +
             buffers.latestGtaoHistory.Size() + buffers.latestSsrHistory.Size() +
-            buffers.latestSubsurfaceHistory.Size() + 2 * buffers.latestVolumetricFog.Size());
+            buffers.latestSubsurfaceHistory.Size() + 2 * buffers.latestVolumetricFog.Size() +
+            buffers.latestLightShaft.Size());
         !reserved) {
         return reserved;
     }
@@ -3825,6 +3838,29 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     buffers.latestVolumetricFog.Clear();
+    // 직전 광선 축 TAA 결과(40.5h절 LS1c): 이번 프레임에도 있고 이어지는 view의 Ready handle만.
+    // 크기는 쓸 때 본다. 장면에서 빠진 광원·그리지 않은 view의 것은 여기서 놓는다(UE
+    // TrimHistoryRenderTargets).
+    buffers.previousLightShaft.Clear();
+    for (const LightShaftHistoryEntry& entry : buffers.latestLightShaft) {
+        auto state = handles.State(entry.handle);
+        const bool usable = state && state.Value() == RenderResourceState::Ready;
+        for (const RenderViewResult& view : frameViews) {
+            if (usable && view.view.id == entry.view && !view.historyReset) {
+                if (auto pushed = buffers.previousLightShaft.TryPushBack(entry); !pushed) {
+                    Log::Error(LogRenderer,
+                               "Light shaft history of view {Index} dropped (the list could not "
+                               "grow): {Error}",
+                               entry.view.slot.index, ErrorCodeName(pushed.Error()));
+                }
+            }
+        }
+
+        // 위에서 자리를 확보했다.
+        (void)retired.TryPushBack(entry.handle);
+    }
+
+    buffers.latestLightShaft.Clear();
     // 장면 자원: GPU Scene(import, RGBA32Float typed SRV)과 InstanceIndices(그래프 버퍼, R32Uint
     // typed SRV). 모든 pass가 같은 값을 읽는다.
     auto instanceData = graph.ImportBuffer(buffers.instanceData, "GpuSceneInstanceData");
@@ -7840,6 +7876,79 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 광선 축 가림(40.5g절 LS1b — UE RenderLightShaftOcclusion: 조명 뒤, 안개 pass 앞)이다.
         // capture view는 그리지 않는다. 가림이 없으면 안개 pass가 1×1 흰색을 읽는다.
         const bool captureView = view.skyLightCapture || view.reflectionCapture;
+        // 광선 축 TAA(40.5h절 LS1c): 직전 결과를 import하고(크기가 같을 때만) 이번 결과를 export해
+        // 다음 프레임 history로 둔다.
+        const auto addLightShaft = [&](LightShaftInputs& shaft,
+                                       bool bloom) noexcept -> Result<GraphTexture> {
+            GraphTexture temporalResult;
+            // TAA CS는 후처리 사슬 셰이더다. 사슬은 첫 후처리에서 늦게 열리므로 여기서 먼저 연다(첫
+            // 프레임도 TAA를 거쳐 다음 프레임 history를 남긴다).
+            const bool temporal = view.lightShaftTemporal;
+            if (temporal && !post_.ready) {
+                if (auto opened = OpenPostChain(*shaders_, cache, post_); !opened) {
+                    return Result<GraphTexture>::Failure(opened.Error());
+                }
+            }
+
+            if (temporal) {
+                shaft.temporal = &post_.temporalLightShaft;
+                shaft.temporalResult = &temporalResult;
+                shaft.clipToPrevClip = view.clipToPrevClip;
+                shaft.jitter = Vec2d(static_cast<double>(view.view.temporalJitter.x) *
+                                         shaft.parameters.extent.x / view.view.renderSize.x,
+                                     static_cast<double>(view.view.temporalJitter.y) *
+                                         shaft.parameters.extent.y / view.view.renderSize.y);
+                for (const LightShaftHistoryEntry& entry : buffers.previousLightShaft) {
+                    if (entry.view == view.view.id && entry.light == shaft.parameters.light &&
+                        entry.bloom == bloom && entry.size == shaft.parameters.extent) {
+                        auto imported = graph.ImportTexture(entry.handle, "LightShaftHistory");
+                        if (!imported) {
+                            return Result<GraphTexture>::Failure(imported.Error());
+                        }
+
+                        shaft.history = imported.Value();
+                        shaft.historySize = entry.size;
+                        ++lastFrameLightShaftHistories_;
+                        break;
+                    }
+                }
+            }
+
+            auto result = Result<GraphTexture>::Success(GraphTexture{});
+            if (bloom) {
+                if (auto added =
+                        AddLightShaftBloomPasses(graph, cache, *shaders_, lightShafts_, shaft);
+                    !added) {
+                    return Result<GraphTexture>::Failure(added.Error());
+                }
+            } else {
+                result = AddLightShaftOcclusionPasses(graph, cache, *shaders_, lightShafts_, shaft);
+                if (!result) {
+                    return result;
+                }
+            }
+
+            if (temporal && !temporalResult.IsNull()) {
+                if (auto reserved = retired.TryReserve(retired.Size() + 1); !reserved) {
+                    return Result<GraphTexture>::Failure(reserved.Error());
+                }
+
+                auto handle = graph.ExportTexture(temporalResult);
+                if (!handle) {
+                    return Result<GraphTexture>::Failure(handle.Error());
+                }
+
+                const LightShaftHistoryEntry exported{view.view.id, shaft.parameters.light, bloom,
+                                                      handle.Value(), shaft.parameters.extent};
+                if (auto pushed = buffers.latestLightShaft.TryPushBack(exported); !pushed) {
+                    // 위에서 자리를 확보했다.
+                    (void)retired.TryPushBack(exported.handle);
+                    return Result<GraphTexture>::Failure(pushed.Error());
+                }
+            }
+
+            return result;
+        };
         GraphTexture lightShaftOcclusion;
         if (drawMaterials && view.fog) {
             auto occlusion = Result<GraphTexture>::Failure(ErrorCode::NotReady);
@@ -7852,8 +7961,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 shaft.viewRectMin = view.view.viewRectMin;
                 shaft.renderSize = view.view.renderSize;
                 shaft.bindings = &bindings;
-                occlusion =
-                    AddLightShaftOcclusionPasses(graph, cache, *shaders_, lightShafts_, shaft);
+                occlusion = addLightShaft(shaft, false);
             } else {
                 occlusion = CreateLightShaftWhite(graph);
             }
@@ -8696,10 +8804,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 shaft.viewRectMin = view.view.viewRectMin;
                 shaft.renderSize = view.view.renderSize;
                 shaft.bindings = &bindings;
-                if (auto added =
-                        AddLightShaftBloomPasses(graph, cache, *shaders_, lightShafts_, shaft);
-                    !added) {
-                    return added;
+                if (auto added = addLightShaft(shaft, true); !added) {
+                    return Result<void>::Failure(added.Error());
                 }
             }
         }

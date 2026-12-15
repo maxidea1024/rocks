@@ -1116,6 +1116,8 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.lightShaftBlooms.Clear();
     result.lightShaftBlurPasses = math::Min(lightShaft_.blurPasses, LightShaftMaxBlurPasses);
     result.lightShaftFirstPassDistance = lightShaft_.firstPassDistance;
+    result.lightShaftTemporal = lightShaft_.allowTemporalAntiAliasing &&
+                                result.view.post.antiAliasing == AntiAliasingMethod::TemporalAA;
     if (lightShaft_.enabled && result.view.lighting) {
         const RenderLightTable& shaftLights = scene.Lights();
         for (uint32 row = 0; row < shaftLights.RowCount(); ++row) {
@@ -1129,8 +1131,9 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
                 continue;
             }
 
-            const LightShaftParameters parameters =
+            LightShaftParameters parameters =
                 ComputeLightShaftParameters(result.view, light, lightShaft_.downsampleFactor);
+            parameters.light = shaftLights.IdOf(row);
             if (!parameters.visible) {
                 continue;
             }

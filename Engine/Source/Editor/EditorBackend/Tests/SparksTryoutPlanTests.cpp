@@ -4,6 +4,7 @@
 
 #include <Core/Memory/SystemAllocator.h>
 #include <EditorBackend/ProjectBuild/SparksProgramFile.h>
+#include <EditorBackend/ProjectBuild/SparksSourceScan.h>
 #include <EditorBackend/ProjectBuild/SparksTryoutPlan.h>
 #include <Platform/File.h>
 #include <TestSupport/Test.h>
@@ -38,7 +39,7 @@ Result<SparksTryoutState> PlanProject(const SparksScanProject& project,
                                       StringBuilderBase& programFile) noexcept {
     SparksTryoutStep failed = SparksTryoutStep::Scan;
     return PlanSparksTryout(platform::PhysicalFileSystem(), project.Root(), PlanProjectName,
-                            PlanConfiguration, programFile, failed);
+                            PlanConfiguration, nullptr, programFile, failed);
 }
 
 } // namespace
@@ -87,6 +88,45 @@ TEST(SparksTryoutPlan_FollowsTheProgramAndSources) {
     CHECK(same.Value() == SparksTryoutState::Ready);
 }
 
+TEST(SparksTryoutPlan_UsesKnownScan) {
+    SystemAllocator allocator;
+    StringBuilder<512> programFile(allocator);
+    char relative[256];
+    REQUIRE(PlanProgramRelative(relative));
+    SparksScanProject project("plan-known");
+    REQUIRE(project.made);
+    REQUIRE(project.Write("Scripts/Game/SparksPackage.json5", SourceTicks));
+    REQUIRE(project.Write(relative, NewerProgramTicks));
+
+    // 알려진 상태를 쓰고 훑지 않는다(32.97절 b-D8): 패키지 없음이면 디스크에 있어도 NoPackages.
+    SparksTryoutStep failed = SparksTryoutStep::Scan;
+    SparksSourceScan known;
+    auto none = PlanSparksTryout(platform::PhysicalFileSystem(), project.Root(), PlanProjectName,
+                                 PlanConfiguration, &known, programFile, failed);
+    REQUIRE(none);
+    CHECK(none.Value() == SparksTryoutState::NoPackages);
+
+    // 알려진 가장 늦은 원천이 목록보다 늦으면 Stale, 아니면 Ready다(목록 시각은 디스크에서 본다).
+    known.packages = 1;
+    known.newestModifiedTicks = NewerProgramTicks + 1;
+    auto stale = PlanSparksTryout(platform::PhysicalFileSystem(), project.Root(), PlanProjectName,
+                                  PlanConfiguration, &known, programFile, failed);
+    REQUIRE(stale);
+    CHECK(stale.Value() == SparksTryoutState::Stale);
+    known.newestModifiedTicks = NewerProgramTicks;
+    auto ready = PlanSparksTryout(platform::PhysicalFileSystem(), project.Root(), PlanProjectName,
+                                  PlanConfiguration, &known, programFile, failed);
+    REQUIRE(ready);
+    CHECK(ready.Value() == SparksTryoutState::Ready);
+
+    // 알려진 상태가 있으면 없는 폴더도 훑지 않는다(목록이 없어 NoProgram).
+    auto missing =
+        PlanSparksTryout(platform::PhysicalFileSystem(), "rocks-sparks-plan-missing",
+                         PlanProjectName, PlanConfiguration, &known, programFile, failed);
+    REQUIRE(missing);
+    CHECK(missing.Value() == SparksTryoutState::NoProgram);
+}
+
 TEST(SparksTryoutPlan_ReportsScanAndPathErrors) {
     SystemAllocator allocator;
     StringBuilder<512> programFile(allocator);
@@ -94,8 +134,9 @@ TEST(SparksTryoutPlan_ReportsScanAndPathErrors) {
     // 프로젝트 폴더가 없으면 훑기의 NotFound다.
     programFile.Append("stale");
     SparksTryoutStep failed = SparksTryoutStep::ProgramPath;
-    auto missing = PlanSparksTryout(platform::PhysicalFileSystem(), "rocks-sparks-plan-missing",
-                                    PlanProjectName, PlanConfiguration, programFile, failed);
+    auto missing =
+        PlanSparksTryout(platform::PhysicalFileSystem(), "rocks-sparks-plan-missing",
+                         PlanProjectName, PlanConfiguration, nullptr, programFile, failed);
     CHECK(!missing && missing.Error() == ErrorCode::NotFound);
     CHECK(failed == SparksTryoutStep::Scan);
     CHECK(programFile.View().IsEmpty());
@@ -107,7 +148,7 @@ TEST(SparksTryoutPlan_ReportsScanAndPathErrors) {
     programFile.Append("stale");
     failed = SparksTryoutStep::Scan;
     auto badName = PlanSparksTryout(platform::PhysicalFileSystem(), project.Root(), "Cave\xC3\xA9",
-                                    PlanConfiguration, programFile, failed);
+                                    PlanConfiguration, nullptr, programFile, failed);
     CHECK(!badName && badName.Error() == ErrorCode::InvalidArgument);
     CHECK(failed == SparksTryoutStep::ProgramPath);
     CHECK(programFile.View().IsEmpty());

@@ -66,6 +66,19 @@ ResolvedText ShowMetadata(const CatalogSnapshot& catalog, StringView key,
     return ShowMetadataWith(context.Value(), key, source);
 }
 
+// 검사용 읽기 결과에서 message에 needle이 있는 Error 진단의 수다.
+usize CountInspectionErrors(const TextCatalogInspection& result, StringView needle) noexcept {
+    usize count = 0;
+    for (const TextCatalogDiagnostic& diagnostic : result.diagnostics) {
+        if (diagnostic.severity == TextCatalogSeverity::Error &&
+            diagnostic.message.View().Contains(needle, StringComparison::CaseSensitive)) {
+            ++count;
+        }
+    }
+
+    return count;
+}
+
 TEST(TextCatalogMeta_ReadsMetadataTranslations) {
     SystemAllocator allocator;
     CatalogScratchDirectory folder;
@@ -506,24 +519,31 @@ TEST(TextCatalogMeta_RejectsOversizedSource) {
     CHECK(read.Value().errorCount == 1);
 }
 
-// 검사용 읽기(InspectCultureFiles)는 Meta를 아직 읽지 않지만(LZ5a2c) 코드 문구 파일의 키 공간
-// 규칙은 같다(표준형 키는 Error이고 entries에 없다).
-TEST(TextCatalogMeta_InspectionSkipsMetaButChecksKeySpace) {
+// 검사용 읽기(InspectCultureFiles)도 Meta를 읽어 원문·항목에 metadata·context를 담고(LZ5a2c1),
+// 메타데이터 항목은 글자 그대로 검사하며, 범위가 틀린 키는 Error이고 entries에 없다.
+TEST(TextCatalogMeta_InspectionReadsMeta) {
     SystemAllocator allocator;
     CatalogScratchDirectory folder;
     REQUIRE(folder.created);
     StringBuilder<512> codeSource(allocator);
     AppendSource(codeSource, "Edit.Copy", "Copy");
-    AppendSource(codeSource, LightKey, "Light");
+    AppendSource(codeSource, SpeedKey, "Speed");
     REQUIRE(WriteFile(folder, "Engine/en", "en", "Edit", codeSource.View()));
     StringBuilder<512> codeLanguage(allocator);
     AppendAcceptedEntry(codeLanguage, "Edit.Copy", "복사", "Copy");
-    AppendAcceptedEntry(codeLanguage, LightKey, "빛", "Light");
+    AppendAcceptedEntry(codeLanguage, SpeedKey, "속도", "Speed");
     REQUIRE(WriteFile(folder, "Engine/ko", "ko", "Edit", codeLanguage.View()));
-    REQUIRE(folder.MakeFolders("Engine/en/Meta"));
-    REQUIRE(folder.MakeFolders("Engine/ko/Meta"));
-    REQUIRE(folder.Write("Engine/en/Meta/Broken.json5", "{ broken"));
-    REQUIRE(folder.Write("Engine/ko/Meta/Broken.json5", "{ broken"));
+    StringBuilder<512> metaSource(allocator);
+    metaSource.Append("    \"").Append(LightKey).Append(
+        "\": { source: \"Use {name}\", context: \"Light.Intensity\" },\n");
+    AppendSource(metaSource, IntensityKey, "Intensity");
+    REQUIRE(WriteFile(folder, "Engine/en/Meta", "en", "Engine", metaSource.View()));
+    StringBuilder<512> metaLanguage(allocator);
+    AppendAcceptedEntry(metaLanguage, LightKey, "{이름} 사용", "Use {name}");
+    metaLanguage.Append("    \"")
+        .Append(IntensityKey)
+        .Append("\": { text: \"세기\", translatedFrom: \"Intensity\" },\n");
+    REQUIRE(WriteFile(folder, "Engine/ko/Meta", "ko", "Engine", metaLanguage.View()));
 
     auto ko = CultureTag::Parse("ko");
     REQUIRE(ko);
@@ -534,22 +554,98 @@ TEST(TextCatalogMeta_InspectionSkipsMetaButChecksKeySpace) {
     REQUIRE(inspected);
     const TextCatalogInspection& result = inspected.Value();
     CHECK(result.errorCount == 2);
-    usize keySpace = 0;
-    for (const TextCatalogDiagnostic& diagnostic : result.diagnostics) {
-        if (diagnostic.message.View().Contains("is a metadata text id",
-                                               StringComparison::CaseSensitive)) {
-            ++keySpace;
-        }
+    CHECK(CountInspectionErrors(
+              result, "text key 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee' is a metadata text "
+                      "id") == 2);
+    CHECK(result.findings.IsEmpty());
+    REQUIRE(result.files.Size() == 4);
+    CHECK(result.files[1].View().EndsWith("Engine/en/Meta/Engine.json5",
+                                          StringComparison::CaseSensitive));
+    CHECK(result.files[3].View().EndsWith("Engine/ko/Meta/Engine.json5",
+                                          StringComparison::CaseSensitive));
 
-        CHECK(!diagnostic.file.View().Contains("Meta", StringComparison::CaseSensitive));
-    }
+    REQUIRE(result.sources.Size() == 3);
+    const TextSourceInspection& intensity = result.sources[0];
+    CHECK(intensity.key == IntensityKey);
+    CHECK(result.sources[1].key == LightKey);
+    CHECK(result.sources[1].metadata);
+    CHECK(result.sources[1].context == "Light.Intensity");
+    CHECK(result.sources[1].source == "Use {name}");
+    CHECK(intensity.metadata);
+    CHECK(intensity.context.IsEmpty());
+    CHECK(result.sources[2].key == "Edit.Copy");
+    CHECK(!result.sources[2].metadata);
 
-    CHECK(keySpace == 2);
-    REQUIRE(result.entries.Size() == 1);
+    REQUIRE(result.entries.Size() == 3);
     CHECK(result.entries[0].key == "Edit.Copy");
-    for (const String& file : result.files) {
-        CHECK(!file.View().Contains("Meta", StringComparison::CaseSensitive));
+    CHECK(!result.entries[0].metadata);
+    CHECK(result.entries[1].key == LightKey);
+    CHECK(result.entries[1].metadata);
+    CHECK(result.entries[1].status == TextEntryStatus::Current);
+    CHECK(result.entries[2].key == IntensityKey);
+    CHECK(result.entries[2].status == TextEntryStatus::Unaccepted);
+}
+
+// Meta 파일 이름은 모듈 이름이다(아니면 파일 거부). 깨진 Meta 파일도 거부 파일이다. files는 루트
+// 순으로 원문 언어 폴더와 그 Meta를 모두 읽은 다음, 루트 순으로 언어 폴더와 그 Meta다.
+TEST(TextCatalogMeta_FileNamesAndOrder) {
+    SystemAllocator allocator;
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    StringBuilder<256> codeSource(allocator);
+    AppendSource(codeSource, "Edit.Copy", "Copy");
+    REQUIRE(WriteFile(folder, "Engine/en", "en", "Edit", codeSource.View()));
+    StringBuilder<256> badName(allocator);
+    AppendSource(badName, LightKey, "Light brightness");
+    REQUIRE(WriteFile(folder, "Engine/en/Meta", "en", "My-Mod", badName.View()));
+    REQUIRE(folder.MakeFolders("Engine/ko/Meta"));
+    REQUIRE(folder.Write("Engine/ko/Meta/Broken.json5", "{ broken"));
+    StringBuilder<256> gameSource(allocator);
+    AppendSource(gameSource, SpeedKey, "Speed");
+    REQUIRE(WriteFile(folder, "Game/en/Meta", "en", "Game", gameSource.View()));
+    REQUIRE(folder.MakeFolders("Game/ko"));
+
+    auto ko = CultureTag::Parse("ko");
+    REQUIRE(ko);
+    const String engine = CatalogRootPath(folder, "Engine");
+    const String game = CatalogRootPath(folder, "Game");
+    const StringView roots[] = {engine.View(), game.View()};
+    auto inspected = InspectCultureFiles(platform::PhysicalFileSystem(),
+                                         Span<const StringView>(roots), ko.Value());
+    REQUIRE(inspected);
+    const TextCatalogInspection& result = inspected.Value();
+    CHECK(CountInspectionErrors(result, "the metadata file name 'My-Mod' is not a module name "
+                                        "(letters, digits and '_')") == 1);
+    CHECK(CountInspectionErrors(result, "invalid JSON5") == 1);
+    REQUIRE(result.files.Size() == 4);
+    CHECK(result.files[0].View().EndsWith("Engine/en/Edit.json5", StringComparison::CaseSensitive));
+    CHECK(result.files[1].View().EndsWith("Engine/en/Meta/My-Mod.json5",
+                                          StringComparison::CaseSensitive));
+    CHECK(result.files[2].View().EndsWith("Game/en/Meta/Game.json5",
+                                          StringComparison::CaseSensitive));
+    CHECK(result.files[3].View().EndsWith("Engine/ko/Meta/Broken.json5",
+                                          StringComparison::CaseSensitive));
+    REQUIRE(result.rejectedFiles.Size() == 2);
+    CHECK(result.rejectedFiles[0] == 1);
+    CHECK(result.rejectedFiles[1] == 3);
+    REQUIRE(result.sources.Size() == 2);
+    CHECK(result.sources[0].key == "Edit.Copy");
+    CHECK(result.sources[1].key == SpeedKey);
+    CHECK(result.sources[1].metadata);
+
+    // 실행 중 읽기도 같은 규칙이다.
+    auto read = ReadCatalog(Span<const StringView>(roots), "ko", TextCatalogReadMode::Accepted);
+    REQUIRE(read);
+    usize nameErrors = 0;
+    for (const TextCatalogDiagnostic& diagnostic : read.Value().diagnostics) {
+        nameErrors += diagnostic.severity == TextCatalogSeverity::Error &&
+                              diagnostic.message.View().Contains("is not a module name",
+                                                                 StringComparison::CaseSensitive)
+                          ? 1
+                          : 0;
     }
+
+    CHECK(nameErrors == 1);
 }
 
 // TextService는 Meta 파일 변경을 다시 읽어 새 번역을 게시한다.

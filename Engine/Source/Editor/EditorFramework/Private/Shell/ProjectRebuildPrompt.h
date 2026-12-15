@@ -24,6 +24,8 @@ inline constexpr TextLiteral ProjectRebuildToolMissingText =
 inline constexpr TextLiteral ProjectRebuildBuildingText = Loc(
     "Shell.ProjectRebuild.Building", "Building the Editor target of {Project} ({Configuration})...",
     {.note = "Project is the project name, Configuration the build configuration."});
+inline constexpr TextLiteral ProjectRebuildWaitingText =
+    Loc("Shell.ProjectRebuild.Waiting", "Waiting for the Sparks compile to stop...");
 inline constexpr TextLiteral ProjectRebuildFailedText =
     Loc("Shell.ProjectRebuild.Failed", "The build failed: {Reason}",
         {.note = "Reason is an English message from the build."});

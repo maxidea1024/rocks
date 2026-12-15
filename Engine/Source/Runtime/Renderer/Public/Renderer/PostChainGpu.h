@@ -66,6 +66,8 @@ struct PostChainShaders {
     // TAA MainUpsampling(RS6d1)과 Main(RS6d2 — PostSettings::temporalUpsampling 거짓)이다.
     TemporalUpscalerShaders temporal;
     TemporalUpscalerShaders temporalMain;
+    // 광선 축 TAA(40.5h절 LS1c — velocity·노출 slot은 쓰지 않는다)다.
+    TemporalUpscalerShaders temporalLightShaft;
     uint32 histogramSceneColorSlot = 0;
     uint32 eyeHistogramSlot = 0;
     uint32 eyePreviousSlot = 0;

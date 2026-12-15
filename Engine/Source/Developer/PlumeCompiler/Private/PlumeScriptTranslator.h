@@ -107,9 +107,12 @@ public:
     bool HasErrorsSince(usize first) const noexcept;
 
     // 메시지를 남긴다(같은 메시지 — PlumeSameCompileMessage — 는 한 번). Report는 위치 없음(0)이다.
-    void Report(PlumeCompileMessageCode code, Guid node, Name pin, StringView subject) noexcept;
+    // emitter가 0이 아니면 틀 대신 그 이미터 id를 쓴다(이미터 이름이 subject인 시스템 틀
+    // 메시지 — EmitterRef 출력 없음·EmitterRefMissing, 06.12.11 PU4e5).
+    void Report(PlumeCompileMessageCode code, Guid node, Name pin, StringView subject,
+                Guid emitter = Guid()) noexcept;
     void ReportAt(PlumeCompileMessageCode code, Guid node, Name pin, StringView subject,
-                  uint32 line, uint32 column) noexcept;
+                  uint32 line, uint32 column, Guid emitter = Guid()) noexcept;
     // node Guid가 있는 메시지 틀이다: 지금 낮추는 노드의 틀 → 그 노드가 연 틀 → 조상 틀 순으로
     // 찾고, 없으면 지금 틀이다(틀이 없으면 FrontNone). 같은 모듈을 두 곳에서 부르면 Guid가 겹쳐
     // Guid만으로는 틀을 모른다(06.12.11 PU4e5).
