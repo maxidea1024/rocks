@@ -103,8 +103,9 @@ Result<ObjectHandle> World::AddComponent(ObjectHandle actor, TypeId type) noexce
     return AddComponentAt(actor, type, AppendComponentPosition, true);
 }
 
-Result<ObjectHandle> World::AddComponentAt(ObjectHandle actor, TypeId type, usize position,
-                                           bool advance) noexcept {
+Result<ObjectHandle>
+World::AddComponentAt(ObjectHandle actor, TypeId type, usize position, bool advance,
+                      const ComponentRegenerationRecord* regeneration) noexcept {
     if (!CanMutate()) {
         return Result<ObjectHandle>::Failure(
             state_ == WorldState::Created ? ErrorCode::InvalidArgument : ErrorCode::ShuttingDown);
@@ -130,10 +131,33 @@ Result<ObjectHandle> World::AddComponentAt(ObjectHandle actor, TypeId type, usiz
     ObjectAccessScope scope(Access());
     // Outer는 소유 Actor이고 이름은 `<타입 도구 이름>_<n>`이다(Docs/Design/Prefab 10.7절 — 생성
     // 실패가 트랜잭션을 고정하므로 빈 이름을 먼저 고른다).
+    // 재생성은 옛 이름을 잇는다(비어 있을 때 — 32.75절 c6a-D5).
+    StringView chosen;
+    if (regeneration != nullptr && !regeneration->name.IsEmpty()) {
+        auto taken = objects_.IsNameTaken(Access(), actor, regeneration->name.View());
+        if (!taken) {
+            return Result<ObjectHandle>::Failure(taken.Error());
+        }
+
+        if (!taken.Value()) {
+            chosen = regeneration->name.View();
+        } else {
+            LogContextScope context("World", Name());
+            Log::Warning(LogWorld,
+                         "Regenerated component #{Component} could not keep its name '{Name}' on "
+                         "Actor #{Actor}; another object has it, so it gets a new name",
+                         regeneration->component.slot, regeneration->name.View(), actor.slot);
+        }
+    }
+
     char name[MaxNameComponentBytes];
-    auto named = ComposeComponentName(actor, type, Span<char>(name, MaxNameComponentBytes));
-    if (!named) {
-        return Result<ObjectHandle>::Failure(named.Error());
+    if (chosen.IsEmpty()) {
+        auto named = ComposeComponentName(actor, type, Span<char>(name, MaxNameComponentBytes));
+        if (!named) {
+            return Result<ObjectHandle>::Failure(named.Error());
+        }
+
+        chosen = StringView(name, named.Value());
     }
 
     // Actor가 Level 클러스터 소속이면 Component도 같은 클러스터에 가입한다(13.3절 — Actor가 소속이
@@ -141,14 +165,20 @@ Result<ObjectHandle> World::AddComponentAt(ObjectHandle actor, TypeId type, usiz
     Result<RootRef<Object>> created = Result<RootRef<Object>>::Failure(ErrorCode::InvalidArgument);
     {
         ConstructionContext transaction(objects_, Access(), CreationKey());
-        // 게임 실행 중 생성은 Runtime 출처다(Docs/Design/Prefab 14.4절).
-        if (CreatesRuntimeObjects()) {
-            if (auto origin = transaction.SetCreationOrigin(ObjectOrigin::Runtime); !origin) {
-                return Result<ObjectHandle>::Failure(origin.Error());
+        // 게임 실행 중 생성은 Runtime 출처다(Docs/Design/Prefab 14.4절). 재생성은 옛 출처를 잇는다
+        // (선언 subobject면 ClassSubobject — 되쓰기가 새 component를 그 선언 칸에 넣는다, 32.76절
+        // c6a2-D6).
+        if (regeneration != nullptr) {
+            if (auto set = transaction.SetRegenerationOrigin(regeneration->origin); !set) {
+                return Result<ObjectHandle>::Failure(set.Error());
+            }
+        } else if (CreatesRuntimeObjects()) {
+            if (auto set = transaction.SetCreationOrigin(ObjectOrigin::Runtime); !set) {
+                return Result<ObjectHandle>::Failure(set.Error());
             }
         }
 
-        auto pending = transaction.Create<Component>(type, actor, StringView(name, named.Value()));
+        auto pending = transaction.Create<Component>(type, actor, chosen);
         if (!pending) {
             return Result<ObjectHandle>::Failure(pending.Error());
         }

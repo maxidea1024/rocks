@@ -782,6 +782,9 @@ Result<void> World::Shutdown(EndPlayReason reason) noexcept {
         for (EngineStageSlot& stage : engineStages_) {
             stage = {};
         }
+        // 재생성 묶음이 놓지 않은 자리는 계약 위반이다(크게 알리고 장부 칸을 한 번 놓는다 — 32.76절
+        // c6a2-D4).
+        ReleaseOpenRegenerationSlots();
         // 남은 Actor(EndPlay 뒤 Spawn·Play하지 않은 World)도 종료 이유로 정리한다.
         DestroyAllActors(reason);
         pendingStart_.Clear();

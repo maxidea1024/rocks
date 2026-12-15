@@ -405,6 +405,9 @@ void SceneComponent::PropagateTransformUpdated() noexcept {
 
     // Render 상태는 다시 만들지 않는다 — 변환은 OnTransformUpdated가 보낸다(UE
     // UpdateComponentToWorld → MarkRenderTransformDirty, Docs/Design/Renderer 23.7절 RS0b4b).
+    // body가 받을 자세를 기준으로 먼저 적는다(파생 재정의가 base를 부르지 않아도 — PhysicsModule
+    // 11.3.3절).
+    RecordBodyReferencePose();
     OnTransformUpdated();
     // 구독이 있으면 바뀐 자기를 알린다(UE TransformUpdated.Broadcast — 자손도 각자).
     if (transformUpdated.IsBound() && HasWorld()) {

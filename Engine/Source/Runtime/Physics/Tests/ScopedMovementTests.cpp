@@ -2,7 +2,8 @@
 // (ScopedMovementUpdate)의 transform 통지·overlap 갱신·막는 hit 미루기, 가장 바깥 범위 끝 처리(응답
 // 다시 보기·발행 중 파괴·발행 중 새 범위), RevertMove(안쪽 몫·바깥 범위 거부·다시 붙임·Immediate),
 // 안쪽 범위 합치기, teleport 합치기, null·옛·다른 타입 handle, 범위 중 파괴, 회전만·제자리 이동,
-// Primitive가 아닌 SceneComponent 범위. World·컴포넌트 공개 API만 쓰므로 Modular 시험에서도 돈다.
+// Primitive가 아닌 SceneComponent 범위, 끝 전파 중 재진입, 파괴 뒤 같은 깊이 새 범위(범위 번호).
+// World·컴포넌트 공개 API만 쓰므로 Modular 시험에서도 돈다.
 #include "PhysicsBodyFixture.h"
 
 #include <Core/Diagnostics/LogSystem.h>
@@ -120,6 +121,76 @@ public:
     }
 };
 
+// transform 통지를 받으면(armed일 때 한 번) 부모에 움직이지 않는 범위를 열었다 닫는 SceneComponent
+// 다(11.3.8절 12 — 가장 바깥 범위 끝 전파 중 같은 컴포넌트에 새 범위가 열리는 재진입). 파괴 정리의
+// 떼기 hook에서는(outer가 있을 때 한 번) 자기에게 새 범위를 열고 옮긴 뒤 정리 전에 열린 옛 범위를
+// 살핀다(11.3.8절 7 — 범위 번호).
+class ReenteringScene final : public SceneComponent {
+    ROCKS_NATIVE_TYPE(ReenteringScene, SceneComponent, 0x3b7d1f95c2e84a06ull, 0xd06a4c82e1f9b375ull)
+
+public:
+    explicit ReenteringScene(Allocator& allocator) noexcept : SceneComponent(allocator) {
+    }
+
+    static inline bool armed = false;
+    static inline int reentered = 0;
+    static inline ScopedMovementUpdate* outer = nullptr;
+    static inline int detachProbes = 0;
+    static inline bool innerMoved = false;
+    static inline bool outerMoved = true;
+    static inline TeleportMode outerTeleport = TeleportMode::None;
+    static inline double probedX = 0.0;
+
+    static void Reset() noexcept {
+        armed = false;
+        reentered = 0;
+        outer = nullptr;
+        detachProbes = 0;
+        innerMoved = false;
+        outerMoved = true;
+        outerTeleport = TeleportMode::None;
+        probedX = 0.0;
+    }
+
+protected:
+    void OnDetachingFromParent() noexcept override {
+        SceneComponent::OnDetachingFromParent();
+        if (outer == nullptr) {
+            return;
+        }
+
+        ScopedMovementUpdate* const probed = outer;
+        outer = nullptr;
+        const ScopedMovementUpdate inner(GetWorld(), Handle());
+        if (!inner.IsDeferringUpdates()) {
+            return;
+        }
+
+        ++detachProbes;
+        (void)SetRelativeLocation(RelativeLocation() + Vec3d(Shift, 0.0, 0.0));
+        UpdateOverlaps();
+        innerMoved = inner.HasMoved(false);
+        outerMoved = probed->HasMoved(false);
+        outerTeleport = probed->GetTeleport();
+        // 깊이만 보면 새 범위 기록을 되돌려 시작 자리(0)로 간다.
+        probed->RevertMove();
+        probedX = RelativeLocation().x;
+    }
+
+    void OnTransformUpdated() noexcept override {
+        SceneComponent::OnTransformUpdated();
+        if (!armed || Parent().IsNull()) {
+            return;
+        }
+
+        armed = false;
+        const ScopedMovementUpdate scope(GetWorld(), Parent());
+        if (scope.IsDeferringUpdates()) {
+            ++reentered;
+        }
+    }
+};
+
 // 범위 진단(ScopedMovementContract Error·ScopedRevertReparented Warning)을 센다.
 class ScopedDiagnostics final : public RuntimeLogSink {
 public:
@@ -181,15 +252,27 @@ struct ScopedScene {
             token = registeredToken.Value();
         }
 
+        auto sceneToken = RegisterNativeClass<ReenteringScene>(fixture.types);
+        reenteringRegistered = sceneToken.IsOk();
+        if (sceneToken) {
+            reenteringToken = sceneToken.Value();
+        }
+
+        // 두 클래스가 모두 등록돼야 시작한다(아래 started).
         ScopedRecordingActor::Reset();
-        started = log.started && fixture.registered && registered && fixture.world &&
-                  fixture.world->Initialize() && fixture.world->BeginPlay();
+        ReenteringScene::Reset();
+        started = log.started && fixture.registered && registered && reenteringRegistered &&
+                  fixture.world && fixture.world->Initialize() && fixture.world->BeginPlay();
     }
 
     ~ScopedScene() {
         ScopedRecordingActor::Reset();
         if (fixture.world) {
             (void)fixture.world->Shutdown();
+        }
+
+        if (reenteringRegistered) {
+            CHECK(fixture.types.Unregister(reenteringToken).IsOk());
         }
 
         if (registered) {
@@ -293,7 +376,9 @@ struct ScopedScene {
     LogInstallScope installed;
     BodyWorldFixture fixture;
     TypeRegistrationToken token;
+    TypeRegistrationToken reenteringToken;
     bool registered = false;
+    bool reenteringRegistered = false;
     bool started = false;
 };
 
@@ -783,6 +868,40 @@ TEST(ScopedMovement_NullStaleWrongAndDestroyed) {
 
     CHECK(NearX(scene.BodyLocation(mover), Shift * 2.0));
     CHECK(scene.log.ContractErrors() == 1);
+
+    // 파괴 정리가 기록을 비운 뒤 같은 컴포넌트에 같은 깊이로 새 범위가 열려도(정리 중 떼기 hook)
+    // 옛 범위는 새 범위 기록을 건드리지 않는다(범위 번호 — 11.3.2절): 옛 범위 HasMoved는 거짓,
+    // GetTeleport는 None, RevertMove는 아무것도 하지 않는다.
+    World& world = scene.GetWorld();
+    auto holder = world.SpawnActorDeferred<ScopedRecordingActor>();
+    REQUIRE(holder);
+    auto anchor = world.AddComponent<BoxComponent>(holder.Value());
+    auto probe = world.AddComponent<ReenteringScene>(holder.Value());
+    REQUIRE(anchor);
+    REQUIRE(probe);
+    const ObjectHandle anchorHandle = anchor.Value();
+    const ObjectHandle reused = probe.Value();
+    REQUIRE(world.With<SceneComponent>(reused, [anchorHandle](SceneComponent& value) noexcept {
+        return value.AttachTo(anchorHandle);
+    }));
+    REQUIRE(world.FinishSpawning(holder.Value()));
+    scene.Settle();
+    {
+        ScopedMovementUpdate first(world, reused);
+        REQUIRE(first.IsDeferringUpdates());
+        REQUIRE(world.DestroyComponent(reused));
+        ReenteringScene::outer = &first;
+        // 정리(DetachForDestroy)가 기록을 비운 뒤 떼기 hook이 같은 깊이(1)에 새 범위를 연다.
+        scene.Settle();
+        CHECK(ReenteringScene::outer == nullptr);
+    }
+
+    CHECK(ReenteringScene::detachProbes == 1);
+    CHECK(ReenteringScene::innerMoved);
+    CHECK(!ReenteringScene::outerMoved);
+    CHECK(ReenteringScene::outerTeleport == TeleportMode::None);
+    CHECK(Near(ReenteringScene::probedX, Shift, MoveTolerance));
+    CHECK(scene.log.ContractErrors() == 1);
 }
 
 // 11.3.8절 8: 회전만 바꾼 이동은 끝에서 body 회전을 옮긴다. 갔다가 제자리로 온 이동은 지나며 겹친
@@ -853,6 +972,51 @@ TEST(ScopedMovement_RotationRoundTripAndSceneRoot) {
 
     CHECK(scene.Overlapping(box.Value(), rootTrigger));
     CHECK(NearX(scene.BodyLocation(box.Value()), WallX));
+    CHECK(scene.log.ContractErrors() == 0);
+}
+
+// 11.3.8절 12: 가장 바깥 범위 끝 전파 중 자식 hook이 같은 컴포넌트에 움직이지 않는 범위를 열었다
+// 닫아도, 지나가며 겹친 표적의 시작·끝 알림과 막는 hit 알림은 각각 한 번이다(목록은 전파 전에
+// 꺼낸다 — 11.3.5절).
+TEST(ScopedMovement_EndPropagationReentry) {
+    ScopedScene scene;
+    REQUIRE(scene.started);
+    World& world = scene.GetWorld();
+    auto actor = world.SpawnActorDeferred<ScopedRecordingActor>();
+    REQUIRE(actor);
+    auto box = world.AddComponent<BoxComponent>(actor.Value());
+    auto hook = world.AddComponent<ReenteringScene>(actor.Value());
+    REQUIRE(box);
+    REQUIRE(hook);
+    const ObjectHandle mover = box.Value();
+    REQUIRE(world.With<BoxComponent>(mover, [](BoxComponent& value) noexcept {
+        return value.SetBoxExtent(Vec3d(BoxHalf, BoxHalf, BoxHalf));
+    }));
+    REQUIRE(world.With<SceneComponent>(
+        hook.Value(), [mover](SceneComponent& value) noexcept { return value.AttachTo(mover); }));
+    REQUIRE(world.FinishSpawning(actor.Value()));
+    const ObjectHandle passed = scene.Trigger(WallX);
+    // (MoveDistance, 0)에서 +y로 옮기면 막히는 벽이다.
+    const ObjectHandle wall = scene.Box(MoveDistance, WallX);
+    REQUIRE(!passed.IsNull() && !wall.IsNull());
+    scene.Settle();
+    const ObjectHandle moverActor = actor.Value();
+    const ObjectHandle passedActor = scene.Owner(passed);
+    const ObjectHandle wallActor = scene.Owner(wall);
+    {
+        const ScopedMovementUpdate scope(world, mover);
+        REQUIRE(scene.Move(mover, Vec3d(MoveDistance, 0.0, 0.0)));
+        REQUIRE(scene.Move(mover, Vec3d(0.0, MoveDistance, 0.0)));
+        CHECK(ScopedRecordingActor::count == 0);
+        ReenteringScene::armed = true;
+    }
+
+    CHECK(ReenteringScene::reentered == 1);
+    CHECK(ScopedRecordingActor::Count('B', passedActor) == 1);
+    CHECK(ScopedRecordingActor::Count('E', passedActor) == 1);
+    CHECK(ScopedRecordingActor::Count('H', moverActor) == 1);
+    CHECK(ScopedScene::HitOther(moverActor, 0) == wallActor);
+    CHECK(!scene.Overlapping(mover, passed));
     CHECK(scene.log.ContractErrors() == 0);
 }
 

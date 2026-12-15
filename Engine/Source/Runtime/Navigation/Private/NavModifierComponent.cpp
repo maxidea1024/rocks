@@ -1,8 +1,11 @@
 // 주인 둘레 area modifier 컴포넌트(UE UNavModifierComponent — Docs/Design/EngineRuntime 42.4.2절).
+#include "NavigationLog.h"
+
 #include <Navigation/NavModifierComponent.generated.h>
 #include <Navigation/NavModifierComponent.h>
 
 #include <Core/Math/MathUtility.h>
+#include <Navigation/NavCollectWarnings.h>
 #include <Navigation/NavGeometry.h>
 #include <Navigation/NavModifierAreas.h>
 #include <Navigation/NavModifierCollectContext.h>
@@ -136,6 +139,27 @@ Result<bool> NavModifierElementBox(const BodyShapeElement& element, const Quatd&
     return Result<bool>::Success(true);
 }
 
+// 할당 실패인지다(그 밖의 원소·Primitive 실패는 건너뛴다 — 42.13절 M-2).
+bool NavModifierOutOfMemory(ErrorCode error) noexcept {
+    return error == ErrorCode::OutOfMemory || error == ErrorCode::Overflow;
+}
+
+// 주인 Primitive·원소 하나를 건너뛴 Warning이다. 컴포넌트는 형상을 내지 않으므로 수집 Warning 표의
+// Geometry 칸을 "주인 원소 건너뜀"에 쓴다(컴포넌트마다 다음 전체 빌드까지 한 번).
+void NavModifierWarnSkipped(const NavModifierCollectContext& context, ObjectHandle component,
+                            ObjectHandle skipped, ErrorCode error) noexcept {
+    if (context.warnings != nullptr &&
+        !context.warnings->MarkWarned(component, NavCollectWarningKind::Geometry)) {
+        return;
+    }
+
+    Log::Warning(navigation::LogNavigation,
+                 "Nav modifier component #{Slot} skipped a collision element of owner component "
+                 "#{Skipped}: {Error}; later skips of this component are not reported until the "
+                 "next full navmesh build",
+                 component.slot, skipped.slot, ErrorCodeName(error));
+}
+
 // 돌린 상자 하나를 modifier로 더한다(UE FAreaNavModifier(Box, Quat) — AddBoxModifier 규칙).
 Result<void> NavModifierAddBox(const NavModifierRotatedBox& box, const NavModifierAreas& areas,
                                bool includeAgentHeight, NavGeometry& out) noexcept {
@@ -225,9 +249,16 @@ NavModifierComponent::AppendNavigationModifiers(const NavModifierCollectContext&
                     return;
                 }
 
+                // Primitive·원소 하나의 실패는 그것만 건너뛴다(UE는 BodySetup 없는 Primitive를
+                // 건너뛴다 — 다른 Primitive·failsafe는 남는다). 할당 실패만 수집 실패다.
                 geometry.Clear();
                 if (auto built = primitive.BuildBodyGeometry(geometry); !built) {
-                    collected = Result<void>::Failure(built.Error());
+                    if (NavModifierOutOfMemory(built.Error())) {
+                        collected = Result<void>::Failure(built.Error());
+                    } else {
+                        NavModifierWarnSkipped(context, Handle(), component, built.Error());
+                    }
+
                     return;
                 }
 
@@ -239,8 +270,13 @@ NavModifierComponent::AppendNavigationModifiers(const NavModifierCollectContext&
                     Result<bool> made = NavModifierElementBox(element, rotation, location, scale,
                                                               context.physics, box);
                     if (!made) {
-                        collected = Result<void>::Failure(made.Error());
-                        return;
+                        if (NavModifierOutOfMemory(made.Error())) {
+                            collected = Result<void>::Failure(made.Error());
+                            return;
+                        }
+
+                        NavModifierWarnSkipped(context, Handle(), component, made.Error());
+                        continue;
                     }
 
                     if (!made.Value()) {
@@ -250,8 +286,13 @@ NavModifierComponent::AppendNavigationModifiers(const NavModifierCollectContext&
                     if (Result<void> added =
                             NavModifierAddBox(box, resolved.Value(), includeAgentHeight, out);
                         !added) {
-                        collected = Result<void>::Failure(added.Error());
-                        return;
+                        if (NavModifierOutOfMemory(added.Error())) {
+                            collected = Result<void>::Failure(added.Error());
+                            return;
+                        }
+
+                        NavModifierWarnSkipped(context, Handle(), component, added.Error());
+                        continue;
                     }
 
                     ++boxes;

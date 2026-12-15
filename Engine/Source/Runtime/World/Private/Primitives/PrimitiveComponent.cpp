@@ -209,7 +209,7 @@ bool IsMoveBaseRelated(World& world, ObjectHandle movingActor, ObjectHandle hitA
 
 // 이동 저장소를 되돌릴 때 남길 최대 원소 용량이다(PhysicsModule 11.4.3절 — 드문 큰 이동이 메모리를
 // 계속 쥐지 않게).
-constexpr usize MoveScratchRetainLimit = 64;
+constexpr usize MoveScratchRetainLimit = 16;
 
 // 컴포넌트 이동 저장소를 이동 하나 동안 빌린다(11.4.3절). 만들 때 컴포넌트 쪽을 옮겨 오고(컴포넌트
 // 쪽은 비어 안쪽 이동은 따로 할당한다), 끝날 때 비운 뒤 상한 안이고 컴포넌트 쪽보다 용량이 크면
@@ -681,6 +681,8 @@ Result<void> PrimitiveComponent::CreateOwnBody() noexcept {
     }
 
     bodyHandle_ = created.Value();
+    // 새 body는 지금 자세다(PhysicsModule 11.3.3절 — 범위 안에서 다시 만들어도 기준이 맞는다).
+    RecordBodyReferencePose();
     return Result<void>::Success();
 }
 
@@ -1508,7 +1510,14 @@ void PrimitiveComponent::UpdateOverlapsWith(Span<const MovementOverlap> pending)
     // 찾는다(지나치기만 한 겹침의 시작·끝은 잃는다 — 7.1.11절과 같다).
     if (IsDeferringMovementUpdates()) {
         MarkScopedMovementMoved();
-        (void)scopedOverlaps_.TryAppend(pending);
+        if (!scopedOverlaps_.TryAppend(pending)) {
+            Log::Warning(LogWorld,
+                         "Primitive component #{Slot} dropped {Count} overlap candidates "
+                         "deferred by a scoped movement update; overlaps passed through are "
+                         "not reported ({Code})",
+                         Handle().slot, pending.Size(), DiagScopedOverlapDropped);
+        }
+
         return;
     }
 
@@ -1600,11 +1609,13 @@ bool ScopedHitStillBlocks(const PrimitiveComponent& self, World& world,
 
 } // namespace
 
-void PrimitiveComponent::FinishScopedMovement(bool updateOverlaps) noexcept {
-    // 알림이 같은 컴포넌트를 다시 옮기거나 새 범위를 열 수 있으므로 목록을 지역으로 옮긴다.
+void PrimitiveComponent::CompleteScopedMovement(const ScopedMovementRecord& record) noexcept {
+    // 전파 전에 목록을 지역으로 꺼낸다(PhysicsModule 11.3.5절): 전파가 부르는 자손 hook이나 뒤
+    // 알림이 같은 컴포넌트에 새 범위를 열면 그 범위 목록 시작 길이가 이 범위 몫을 포함해 hit를
+    // 두 번 내거나 겹침을 잃는다.
     Array<MovementOverlap> overlaps(Move(scopedOverlaps_));
     Array<HitResult> hits(Move(scopedHits_));
-    if (updateOverlaps) {
+    if (PropagateScopedMovement(record)) {
         UpdateOverlapsWith(overlaps.View());
     }
 

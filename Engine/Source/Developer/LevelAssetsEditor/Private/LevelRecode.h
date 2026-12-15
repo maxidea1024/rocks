@@ -28,12 +28,13 @@ struct LevelRecodePlacements {
     // 그 오류로 실패한다(진단은 cook이 둔다).
     Result<void> (*cook)(Array<InstancedStruct<>>& placements, void* user) noexcept = nullptr;
     void* user = nullptr;
-    // 주면 고친 배치 원소 payload 안 Soft 값을 이 표의 배치 Soft 값 hook으로 softValues 끝에 모은다
+    // 배치 값 hook 표다(Soft 값·Entity 값 hook을 같이 찾는다). 주면 고친 배치 원소 payload 안 Soft
+    // 값을 이 표의 배치 Soft 값 hook으로 softValues 끝에 모은다
     // (Docs/Design/Prefab/28-Pf7gOverrideMigration.ko.md 16.36.3절 N3 — 표에 hook이 없는 원소
     // 타입은 Warning).
-    const AssetTypeHookTable* softHooks = nullptr;
+    const AssetTypeHookTable* hooks = nullptr;
     Array<SoftObjectRef<>>* softValues = nullptr;
-    // 주면 고친 배치 원소 payload 안 Entity 값(LevelPlacementEntityValue::value)을 softHooks 표의
+    // 주면 고친 배치 원소 payload 안 Entity 값(LevelPlacementEntityValue::value)을 hooks 표의
     // 배치 Entity 값 hook으로 entityValues 끝에 모은다(순서·중복 자유 — 쿠킹이 남길 entityLevels
     // 행을 고른다, Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 PA1f3c4).
     Array<Guid>* entityValues = nullptr;

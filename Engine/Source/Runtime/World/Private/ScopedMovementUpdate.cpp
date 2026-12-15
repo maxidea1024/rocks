@@ -49,7 +49,7 @@ ScopedMovementUpdate::ScopedMovementUpdate(World& world, ObjectHandle component,
         }
 
         if (deferred) {
-            depth_ = scene.BeginScopedMovement();
+            depth_ = scene.BeginScopedMovement(serial_);
         }
     });
     if (!begun) {
@@ -74,8 +74,11 @@ ScopedMovementUpdate::~ScopedMovementUpdate() {
     }
 
     const usize depth = depth_;
-    auto ended = world_->With<SceneComponent>(
-        component_, [depth](SceneComponent& scene) noexcept { scene.EndScopedMovement(depth); });
+    const uint64 serial = serial_;
+    auto ended =
+        world_->With<SceneComponent>(component_, [depth, serial](SceneComponent& scene) noexcept {
+            scene.EndScopedMovement(depth, serial);
+        });
     if (!ended) {
         ReportScopedBorrowFailure(component_, ended.Error(), "end the scope");
     }
@@ -88,7 +91,8 @@ void ScopedMovementUpdate::RevertMove() noexcept {
 
     auto reverted =
         world_->With<SceneComponent>(component_, [this](SceneComponent& scene) noexcept {
-            scene.RevertScopedMovement(depth_, initialRelative_, initialParent_, initialWorld_);
+            scene.RevertScopedMovement(depth_, serial_, initialRelative_, initialParent_,
+                                       initialWorld_);
         });
     if (!reverted) {
         ReportScopedBorrowFailure(component_, reverted.Error(), "revert the move");
@@ -101,7 +105,7 @@ bool ScopedMovementUpdate::HasMoved(bool testTransform) const noexcept {
     }
 
     auto moved = world_->With<SceneComponent>(component_, [&](SceneComponent& scene) noexcept {
-        return scene.ScopedMovementHasMoved(depth_) ||
+        return scene.ScopedMovementHasMoved(depth_, serial_) ||
                (testTransform && scene.WorldTransformDiffers(initialWorld_));
     });
     if (!moved) {
@@ -135,7 +139,7 @@ TeleportMode ScopedMovementUpdate::GetTeleport() const noexcept {
 
     auto teleport =
         world_->With<SceneComponent>(component_, [this](SceneComponent& scene) noexcept {
-            return scene.ScopedMovementTeleport(depth_);
+            return scene.ScopedMovementTeleport(depth_, serial_);
         });
     if (!teleport) {
         ReportScopedBorrowFailure(component_, teleport.Error(), "read the teleport mode");
