@@ -2073,9 +2073,13 @@ uint64 ScriptHost::ComponentDraftHandle(uint32 index) noexcept {
     return (uint64(index) + 1) << SlotShift;
 }
 
+bool ScriptHost::IsConstructionTarget(const PathTarget& target) noexcept {
+    return target.GetKind() == PathTarget::Kind::Staged ||
+           target.GetKind() == PathTarget::Kind::Raw;
+}
+
 Result<void> ScriptHost::ReplayFieldWrite(sparks::VmHostCall& call,
-                                          ConstructionContext& transaction,
-                                          ObjectHandle object) noexcept {
+                                          const PathTarget& target) noexcept {
     if (call.Binding() >= bindings_.Size() ||
         bindings_[call.Binding()].kind != sparks::BytecodeRefKind::Field) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -2091,9 +2095,33 @@ Result<void> ScriptHost::ReplayFieldWrite(sparks::VmHostCall& call,
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
+    // 기록 모드 기본값은 참조를 담지 못한다(PathTarget::Raw — 32.57절 c5b3-D3).
+    const auto reference = [](const ValueType& type) noexcept {
+        return type.kind == ValueKind::ObjectReference ||
+               type.kind == ValueKind::WeakObjectReference;
+    };
+    if (target.GetKind() == PathTarget::Kind::Raw &&
+        (reference(binding.element) || reference(binding.key))) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 단일 참조 인자는 null이면 쓸 것이 없다(임시 인스턴스의 참조는 null — 생성자는 참조를 세울
+    // 수 없고 레코드 encode가 non-null을 거부한다). non-null은 담지 못한다.
+    if (target.GetKind() == PathTarget::Kind::Raw && reference(binding.value)) {
+        FieldValue value(*allocator_);
+        WindowCursor cursor;
+        if (!ReadArgument(call, binding.value, cursor, value)) {
+            static_cast<void>(StopOf(call, binding.name));
+            return Result<void>::Failure(
+                call.Error() != ErrorCode::None ? call.Error() : ErrorCode::InvalidArgument);
+        }
+
+        return value.reference.IsNull() ? Result<void>::Success()
+                                        : Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     lastFault_ = ErrorCode::None;
-    const sparks::VmFaultKind fault =
-        WriteField(call, binding, PathTarget::Staged(transaction, object));
+    const sparks::VmFaultKind fault = WriteField(call, binding, target);
     if (call.Error() != ErrorCode::None) {
         return Result<void>::Failure(call.Error());
     }
@@ -2145,9 +2173,8 @@ sparks::VmFaultKind ScriptHost::WriteField(sparks::VmHostCall& call, const Bindi
 
     // 값 거부(setter·값 검증의 InvalidArgument — 정상 실행 중에 생긴다)는 원인 경고 뒤 값을 두고
     // 실행을 이어 간다(SparksBinding B33과 같다 — UE식). 대상·형식·접근 오류는 계약 위반이다.
-    // 기본값 재생(staged — EI2f9)은 값 거부도 실패다.
-    if (written.Error() == ErrorCode::InvalidArgument &&
-        target.GetKind() != PathTarget::Kind::Staged) {
+    // 기본값 재생(staged·Raw — EI2f9)은 값 거부도 실패다.
+    if (written.Error() == ErrorCode::InvalidArgument && !IsConstructionTarget(target)) {
         Log::Warning(LogScriptHost,
                      "Script assignment to engine field '{Member}' was rejected ({Error}); the "
                      "field keeps its value",

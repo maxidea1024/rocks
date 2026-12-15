@@ -55,3 +55,43 @@
 - 적용(UE `InitializeFilter` — `NS/Private/NavFilters/NavigationQueryFilter.cpp:58–92`): navmesh 기본 filter(area마다 defaultCost·fixedAreaEnteringCost, Null 제외 — UE `FRecastQueryFilter::Reset`)에서 시작해 차례로 적용한다. 제외는 이동 비용 FLT_MAX, 덮어쓰기는 이동 비용 max(1, 값)·진입 비용 max(0, 값)이다. 같은 area가 여러 번이면 뒤의 것이 이긴다. 이름 없는 항목은 건너뛴다(UE AreaClass 없음과 같다 — 에디터에서 막 더한 항목이 질의를 막지 않게). 모르는 area 이름·비유한 덮어쓰기 값은 질의 `Invalid`다(UE는 모르는 이름을 건너뛴다 — 4.4절 차이 14). 시작·끝이 같은 점인 경로는 filter를 보기 전에 끝난다(UE와 같다). Warning은 navmesh마다 한 번이다(AI가 프레임마다 질의한다). 이름 해석은 질의마다 한다(area 수가 적다 — UE는 navdata마다 filter 클래스별 사본을 둔다, `NavigationQueryFilter.cpp:50`).
 - 통과(UE Detour `passInlineFilter` — `Navmesh/Public/Detour/DetourNavMeshQuery.h:109–118`): poly flag & include ≠ 0, flag & exclude = 0, area 이동·진입 비용 < FLT_MAX. 비용(UE `getInlineCost`): 거리 × 현재 poly area 이동 비용 + (다음 poly area가 다르면 그 area 진입 비용). heuristic 배율 = `heuristicScale` × (lowest > 0이면 lowest, 아니면 1)(UE `getModifiedHeuristicScale`). lowest는 UE `lowestAreaCost` 이력 그대로다: 1에서 시작해 filter에 이동 비용을 넣을 때마다(기본 filter의 area 기본 비용, 덮어쓰기, 제외의 FLT_MAX) 최솟값을 남긴다 — 나중에 덮어쓰거나 제외한 area의 낮은 기본 비용도 남는다. 경로 비용·다각형 하나 경로 비용은 Rocks filter 표에서 읽는다(Detour 기본 `getAreaCost` 표와 같게 둔다). 주의: 이동 비용 0인 area(`defaultCost` 0 허용)가 있으면 lowest가 0이라 배율이 1로 돌아가 heuristic이 과대 추정되고 경로가 최적이 아닐 수 있다(UE와 같다). 진입 비용은 area 번호가 바뀔 때마다 붙는다(Mud → Gate → Mud면 Gate·Mud 진입 비용이 한 번씩 — UE와 같다).
 - 질의 filter 인자: `NavPathQuery::filter`, `ProjectPoint`·`Raycast`·`RandomReachablePointInRadius`의 마지막 인자 `filter`(`const NavQueryFilter*` — null이면 기본 filter, 호출 동안 살아 있어야 한다. UE 질의도 filter를 받는다). `NavigationSystem` 질의도 같은 인자를 agent 뒤에 넘긴다. 잘못된 filter는 결과 상태가 있는 질의(경로·raycast)는 `Invalid`, `Result` 질의(투영·임의 점)는 `InvalidArgument`다. `NavQueryFilter`는 `areas` 배열 할당기를 받는 생성자만 있다(filter를 쥔 객체의 할당기 — 리플렉션 struct의 `Array` 규칙). 질의 filter 자리·Warning 표지는 navmesh에 하나뿐이다(질의는 한 스레드 계약) — NV6 비동기·동시 질의는 질의마다 filter 저장소를 따로 둔다.
+
+### 3.7 EQS 질의 보조(AI 런타임 AI8b — 개정 83)
+
+AI 런타임 12장(EQS 내비·물리)이 쓰는 질의 넷이다. 모두 `NavigationSystem` virtual(agent로 navmesh를 고른다 — 4.6절 NV2e)이고 기본 구현은 navigation 구현이 없다는 뜻의 `NotReady`(raycast 표지는 값)다. 시험용 가짜 구현은 고치지 않는다.
+
+#### 3.7.1 결정
+
+| 번호 | 결정 | 근거 |
+|---|---|---|
+| ND51 | raycast 시작 표지 `NavRaycastResult::startNotNavigable`: 시작점을 품는 다각형이 없어 시간 0에 막혔다(3.4절 — hit 참·hitLocation = start는 그대로) | UE `BatchRaycast`는 시작 다각형이 없으면 hit 없음(끝점)이고 단일 `NavMeshRaycast`는 시간 0 막힘이다. 같은 질의를 두 뜻으로 쓰는 쪽(EQS)이 가른다 |
+| ND52 | batch 투영 `Result<void> BatchProjectPoints(Span<NavProjectionWork> work, const Optional<Vec3d>& extent = {}, agent = {}, filter = nullptr)`. `NavProjectionWork{point, location(NavLocation), projected}`(World `NavProjectionWork.h`). 범위는 3.1절 질의 범위 규칙(없으면 agent `defaultQueryExtent`, 높이에 수직 보정). 항목마다 `projected`를 거짓으로 두고, 비유한 점은 건너뛴다. 3차원 `findNearestPoly`로 ref를 얻고 \|가까운 점 − 점\|² ≤ \|범위\|²(범위 상자 대각의 구)이면 `projected` 참·`location`이다. 오류: 비유한·음수 범위·잘못된 filter(InvalidArgument), navmesh 없음(NotReady — 3.1절 Warning). 빈 work는 Success | UE `ARecastNavMesh::BatchProjectPoints`(`NS/Private/NavMesh/RecastNavMesh.cpp`) — 단일 `ProjectPoint`(3.3절 상자 확인)와 마지막 확인이 다르다 |
+| ND53 | 여러 높이 투영 `Result<void> ProjectPointMulti(const Vec3d& point, const Vec3d& extent, double minZ, double maxZ, Array<NavLocation>& out, agent = {}, filter = nullptr)`. 질의 상자 중심 (x, y, (minZ + maxZ) / 2), 반 크기 (수정 범위 X·Y, (maxZ − minZ) / 2) — 높이는 수직 보정 없이 minZ..maxZ다. `queryPolygons`로 다각형을 최대 256개(UE `MaxHitPolys`) Detour 차례로 받아, 지면 다각형 가운데 점을 수평으로 품는 것(`closestPointOnPoly`의 `posOverPoly`)마다 (x, y, `getPolyHeight`)와 ref를 out에 더한다. out은 먼저 비운다. 결과가 없어도 Success다. 오류: 비유한 인자·음수 범위·minZ > maxZ·잘못된 filter(InvalidArgument), navmesh 없음(NotReady), out 할당 실패(OutOfMemory) | UE `FPImplRecastNavMesh::ProjectPointMulti`(`PImplRecastNavMesh.cpp`). UE `projectedPointOnPoly`는 off-mesh 점 다각형에도 선분 위 점을 내지만 그 점은 UE 자신의 2차원 확인(ensure)에 걸린다 — 지면 다각형만 낸다(3.7.4절) |
+| ND54 | 경로 거리 검색 `Result<void> SearchPathingDistance(const Vec3d& origin, double distance, NavPathingDistanceResult& out, agent = {}, filter = nullptr)`(3.7.2절). 결과 `NavPathingDistanceResult`(World, 할당기 생성자): `nodes`(node pool 차례의 `NavPathingDistanceNode{poly, position, distance, expanded}`), `outOfNodes`, `Find(NavPolyRef) → const NavPathingDistanceNode*`(결과가 쥔 정렬 색인으로 이분 탐색). 오류: 비유한 origin·distance ≤ 0·비유한 distance·잘못된 filter(InvalidArgument), navmesh 없음(NotReady), 할당 실패(OutOfMemory — out은 빈다) | UE `ARecastNavMesh::GetPolysWithinPathingDistance` + Detour `findPolysInPathDistance`(UE 추가) + `StorePathfindingDebugData`(EQS가 node pool을 읽는다). Detour 검색은 `Rocks.patch`의 `dtNavMeshQuery::findPolysWithinPathDistance`다(node pool·portal 계산이 private이라 patch로 더한다 — 1장 Recast 수정 방식) |
+
+#### 3.7.2 경로 거리 검색 세부
+
+- 시작: origin을 agent 기본 질의 범위(수정 범위)로 3차원 `findNearestPoly`. 없으면 out을 비우고 Success다(UE는 거짓이고 node pool에 지난 질의가 남는다 — 3.7.4절).
+- 검색(UE `findPolysInPathDistance`와 같은 Dijkstra, 게임 스레드 질의 context의 node pool — 상한 `maxSearchNodes`): 시작 node 위치 = origin, 거리 0, 열림. 가장 작은 거리 node를 닫고 link마다:
+  - 무효 ref·부모로 되돌아가기는 건너뛴다. filter를 지나지 않는 다각형도 건너뛴다.
+  - portal 점(`getPortalPoints`)이 없으면 건너뛴다. origin과 portal 선분의 2차원 거리² > distance²면 건너뛴다.
+  - node를 얻는다(pool이 모자라면 `outOfNodes` 뒤 건너뛴다). 닫혔으면 건너뛴다. 처음 얻은 node의 위치는 portal 가운데다.
+  - 후보 거리 = 부모 거리 + \|부모 위치 − node 위치\|(3차원). 열린 node보다 나쁘면 건너뛴다.
+  - 후보² ≥ distance²면 펼치지 않는다. 한 번도 연 적 없는 node면 지금까지 거절된 가장 작은 후보 거리와 그 부모를 남긴다(Rocks — UE는 node를 비용 0으로 둔다, 3.7.4절).
+  - 아니면 거리·부모를 쓰고 열거나(처음) 열린 목록에서 고친다.
+- 결과 node는 pool 차례 전부다(닿았으나 펼치지 않은 node 포함 — UE `HasPath`가 pool 전체를 본다). `expanded`는 한 번이라도 열렸는지다. `distance`는 node의 거리(UE `TotalCost` — 비용이 아니라 portal 가운데를 잇는 거리다, UE도 같다), 길이는 같은 값이다(UE는 부모 사슬을 pool 차례로 다시 더해 부모가 뒤인 node가 0이 된다 — 3.7.4절).
+- backtracking이 없다(4.4절 17번): 한 방향 off-mesh link는 정방향으로만 지난다.
+
+#### 3.7.3 시험(`Navigation/Tests/NavEqsQueryTests.cpp`)
+
+- raycast: 시작점이 navmesh 밖이면 `startNotNavigable`·hit·start, 안이면 거짓.
+- batch 투영: 바닥 위 점, 범위 밖 점, 상자 밖이지만 구 안인 점(단일 `ProjectPoint`는 NotFound — 두 확인의 차이), 비유한 점 항목, 빈 work, navmesh 없음 NotReady, 잘못된 범위.
+- 여러 높이 투영: 두 층(바닥·다리)이 겹친 자리 두 결과(높이 golden), 높이 범위로 한 층만, 바닥 밖 빈 결과, minZ > maxZ.
+- 경로 거리 검색: 통로 바닥에서 거리 안 다각형 집합, 벽 너머(수평으로 가깝지만 돌아가야 하는) 다각형은 펼치지 않음(`expanded` 거짓·거리 ≥ distance), 다른 섬 다각형 없음, `Find`, 시작 다각형 없음 빈 결과, node 상한 `outOfNodes`(작은 `maxSearchNodes`).
+
+#### 3.7.4 UE와 다른 점
+
+1. 경로 거리 검색: 시작 다각형이 없으면 UE는 node pool에 지난 질의 node를 남긴다 — Rocks는 빈 결과다(UE 결함).
+2. 경로 거리 검색: 펼치지 않은 node의 비용·길이가 UE는 0이고, 길이를 pool 차례로 다시 더해 부모가 뒤인 node는 0이다 — Rocks는 거절된 가장 작은 거리, 거리 하나다(UE 결함 — AI 런타임 AID75).
+3. 여러 높이 투영: off-mesh 점 다각형을 내지 않는다(ND53).
+4. 경로 거리 검색: UE는 `maxSearchNodes`가 4096을 넘으면 실패한다 — Rocks는 설정 상한(65535)까지 그대로 쓴다(검색 상한은 navmesh 설정이 정한다).

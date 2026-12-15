@@ -794,6 +794,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::BtDecoratorIsAtLocation::parametrizedAcceptableRadius",
+      "id": "40e08aa867c345f19475b555c80ffbb0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::BtDecoratorIsAtLocation::pathFindingBasedTest",
       "id": "28038db6fd154c4b8f7f781e4dca1994",
       "aliases": [],
@@ -803,6 +810,13 @@
       "kind": "field",
       "name": "rocks::BtDecoratorIsAtLocation::useNavAgentGoalLocation",
       "id": "3e7c8d66ee5d47f89e9ef8954c8cc4bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtDecoratorIsAtLocation::useParametrizedRadius",
+      "id": "53657fa9ce4e4e54ba720dd63e68688c",
       "aliases": [],
       "retired": false
     },
@@ -1410,6 +1424,265 @@
     },
     {
       "kind": "field",
+      "name": "rocks::EnvQueryGeneratorActorsOfClass::generateOnlyActorsInRadius",
+      "id": "6ed3d2322e394bb59dbc22078a14132d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorActorsOfClass::searchCenter",
+      "id": "e123aca8ad5742d98937b5cd45e35ff1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorActorsOfClass::searchRadius",
+      "id": "12dbfdcf1d6946bb84bbf0c9544fafc9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorActorsOfClass::searchedActorClass",
+      "id": "9fbd2faebe944696867c01c99f78a36b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorComposite::generators",
+      "id": "3babc64c2d4e420c96afb1ba845007a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorCone::alignedPointsDistance",
+      "id": "7b037aae99454968954712d1899fc61d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorCone::angleStep",
+      "id": "4c566e431c634232983c3d2a13693aa9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorCone::centerActor",
+      "id": "1277eda6ee8b4165a528aeac716a86d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorCone::coneDegrees",
+      "id": "4036bd7f4abd453d8868cfa54f9774e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorCone::includeContextLocation",
+      "id": "a3864ed3233248c09b50082366117219",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorCone::range",
+      "id": "23eafac40d9f494c95df6457ac920d65",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorCurrentLocation::queryContext",
+      "id": "069eb71f7f754a14b65bf6232beeda66",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorDonut::arcAngle",
+      "id": "5ff9a69c5b084fa09ecd6f53a1c79fd7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorDonut::arcDirection",
+      "id": "f5af2c35a92c46d8a216929465d75090",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorDonut::center",
+      "id": "60d4556964434c71a4a0d0dfaa004df6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorDonut::defineArc",
+      "id": "823fa86fb3c94c44a94c4457c174b628",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorDonut::innerRadius",
+      "id": "ef320bba92934f678babbf9d81b1fd1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorDonut::numberOfRings",
+      "id": "3364c6db80e94749aa77f64a1a0db598",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorDonut::outerRadius",
+      "id": "fa98c9fd352046f89572cad0f6848f4c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorDonut::pointOnRingSpacingMethod",
+      "id": "3f52210d1e91479bb9c0e17e7534f02b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorDonut::pointsPerRing",
+      "id": "dfec1896f315470bba60e7cad4515d9d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorDonut::spaceBetweenPoints",
+      "id": "d76a6d4cd237485390f6a58e7886c616",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorDonut::useSpiralPattern",
+      "id": "c2bb0a33c3aa4af6a9509598691bca2b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorOnCircle::arcAngle",
+      "id": "97587e9d2bb2410e822da042448acff0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorOnCircle::arcDirection",
+      "id": "7b1615cb50574ce1885d49d854b080dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorOnCircle::arcDirectionOffsetDegrees",
+      "id": "cef23bfe9a11483ebff70e0e9eca081e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorOnCircle::circleCenter",
+      "id": "4135840d77514f86a05ac3b9272c0e40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorOnCircle::circleCenterZOffset",
+      "id": "b6becd76f6a5424eb03a493d5ea5ce09",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorOnCircle::circleRadius",
+      "id": "8772798805f544138c1d60a4655152af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorOnCircle::defineArc",
+      "id": "8ba25158cc244728860bb46ff21663b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorOnCircle::ignoreAnyContextActorsWhenGeneratingCircle",
+      "id": "2640e752fef34630aa7bae966a44759d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorOnCircle::numberOfPoints",
+      "id": "bc58d130496b4c868a875f6bb4db27e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorOnCircle::pointOnCircleSpacingMethod",
+      "id": "cee3917a57d84625a1bd5387f9258246",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorOnCircle::spaceBetween",
+      "id": "0358e239e6284bdc8f15618573e66c58",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorSimpleGrid::generateAround",
+      "id": "fee70d3dca6d475293721a0550e50722",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorSimpleGrid::gridSize",
+      "id": "037daeb21f8a4b3eb37859e0fe1543e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorSimpleGrid::spaceBetween",
+      "id": "0a32a58893674884950aa5aaa8c76193",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::EnvQueryOption::generator",
       "id": "15454af352434b35af00f2a9ab7286fb",
       "aliases": [],
@@ -1538,6 +1811,48 @@
       "kind": "field",
       "name": "rocks::EnvQueryTest::testPurpose",
       "id": "809a1374dd13439682c3098df5eeb9bd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryTestDistance::distanceTo",
+      "id": "9509a7cd72db4ba0b428d77a32d4f2ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryTestDistance::testMode",
+      "id": "e4b4ac0ab0fb4d07bf3c8011051344ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryTestDot::absoluteValue",
+      "id": "0eac53560acc4aa69040b30922e5c419",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryTestDot::lineA",
+      "id": "55a37c1e62f34bc2b4b9920357dd28b8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryTestDot::lineB",
+      "id": "8e809f7fa63a4f8d8ed7f80e0c6307a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryTestDot::testMode",
+      "id": "2bcbed1d475d4698bfe08dc7804e5602",
       "aliases": [],
       "retired": false
     },
@@ -2418,6 +2733,62 @@
     },
     {
       "kind": "type",
+      "name": "rocks::EnvQueryGeneratorActorsOfClass",
+      "id": "9bfa11a8a16a41f098a76a37a323d65c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EnvQueryGeneratorComposite",
+      "id": "b2d9653beea7427695766df9c5f9adbd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EnvQueryGeneratorCone",
+      "id": "39d177b19cd7450c97b9f3fa279ceb7e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EnvQueryGeneratorCurrentLocation",
+      "id": "51ee34a760744e7a93e3ccc69f636693",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EnvQueryGeneratorDonut",
+      "id": "691f88b0f0c8475dadf825c608edd7f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EnvQueryGeneratorOnCircle",
+      "id": "ecd181482d3e47b592a7ed4d739b277f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EnvQueryGeneratorProjectedPoints",
+      "id": "550b19ddfff94fea9234e0261011bee7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EnvQueryGeneratorSimpleGrid",
+      "id": "8122df0b818145199ab865b5d26112a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::EnvQueryNode",
       "id": "bd33b1aafb584d8aaa6862478cd3078a",
       "aliases": [],
@@ -2481,8 +2852,36 @@
     },
     {
       "kind": "type",
+      "name": "rocks::EnvQueryTestDistance",
+      "id": "8ddd134b360549d4b33995cad5751356",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EnvQueryTestDot",
+      "id": "8c107c0aa5e04c19b0f4cd7a8f1b6800",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::EnvTestCost",
       "id": "6ade24da5cfd49908ae551aa9fb7f7c1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EnvTestDistanceMode",
+      "id": "81feb814c12440f9b1e452e8dc0dee56",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EnvTestDotMode",
+      "id": "0cb3b5af0f4b4051a2bca0adbbbe9d9a",
       "aliases": [],
       "retired": false
     },

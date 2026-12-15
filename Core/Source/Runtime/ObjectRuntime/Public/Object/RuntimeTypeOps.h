@@ -1330,7 +1330,8 @@ struct RuntimeTypeOps {
     // 런타임 참조 칸 수다(Docs/Design/ExternalFieldStorage.ko.md XF-D33 — 기반 사슬 칸 포함, 기본
     // 0). 손 함수표 타입(Sparks 클래스)이 native 크기 뒤에 강한 ObjectRef 칸을 붙인다: Registry가
     // 칸을 저장소 꼬리(detail::ReferenceSlotStart)에 두고 native 생성자 직후 null로 채우며, trace·
-    // GC 표식·참조 위치 표가 ops.trace 뒤 칸을 방문한다. 칸이 있으면 hasStrongReferences가
+    // GC 표식·참조 위치 표가 ops.trace 뒤 칸을 방문한다(클래스 기본값 레코드의 Registry 밖 임시
+    // 인스턴스도 같은 배치에 칸을 null로 둔다 — 32.57절 c5b3-D1). 칸이 있으면 hasStrongReferences가
     // 참이어야 하고 MaxReferenceSlots 이하다. 칸이 있는 기반의 파생은 size·alignment를 바꾸지 않고
     // 칸 수는 기반 이상이다(칸 k의 위치가 사슬 안에서 하나다). 위반은 등록 InvalidArgument
     // (상한은 CapacityExceeded)다.
@@ -1374,7 +1375,9 @@ inline usize ObjectStorageAlignment(const RuntimeTypeOps& ops) noexcept {
 // 런타임 참조 칸 slot을 필드 fieldId로 내보이는 함수표다(Docs/Design/ExternalFieldStorage.ko.md
 // XF-D35). read(게시 객체 — 칸 handle을 FieldValue::reference로), write·writeStaged(Registry·
 // 트랜잭션 SetReference — 대상은 스키마 기대 타입의 파생이어야 한다, 아니면 TypeMismatch),
-// encode·decode(EncodeThroughFieldValue·DecodeThroughFieldValue)를 싣고 경로 thunk는 없다. 필드
+// encode·decode(EncodeThroughFieldValue·DecodeThroughFieldValue — 원본 모드 encode는 null 참조,
+// 클래스 기본값 레코드의 임시 인스턴스, Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.57절
+// c5b3-D2)를 싣고 경로 thunk는 없다. 필드
 // 스키마는 ObjectReference 단일 값이어야 한다(등록이 본다). 반환값은 값 복사로 등록에 넘긴다.
 //
 // 사용 예(Sparks 클래스의 소유 component 필드 — 칸 0):

@@ -191,8 +191,8 @@ struct EqsWorld {
         return *Current().GetSubsystem<EnvQueryManager>();
     }
 
-    // root SceneComponent를 가진 Actor를 at에 둔다.
-    ObjectHandle ActorAt(const Vec3d& at) noexcept {
+    // root SceneComponent를 가진 Actor를 at에 yaw(도)로 둔다.
+    ObjectHandle ActorAt(const Vec3d& at, double yaw = 0.0) noexcept {
         World& world = Current();
         auto actor = world.SpawnActor<Actor>();
         if (!actor) {
@@ -206,6 +206,7 @@ struct EqsWorld {
 
         (void)world.With<SceneComponent>(root.Value(), [&](SceneComponent& scene) noexcept {
             (void)scene.SetRelativeLocation(at);
+            (void)scene.SetRelativeRotation(Rotator<double>(0.0, yaw, 0.0).ToQuaternion());
         });
         auto rooted = world.With<Actor>(actor.Value(), [&](Actor& value) noexcept {
             return value.SetRootComponent(root.Value());

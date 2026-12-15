@@ -25,7 +25,9 @@ class TypeRegistry;
 // 손 함수표 hook(Sparks 클래스 — Docs/Design/ExternalFieldStorage.ko.md XF-D37)은 멤버 포인터가
 // 없으므로 DeclaringType()으로 자기 문맥을 찾고 IndexOf로 항목을 고른 뒤, instancing 모드면
 // PathTarget::Staged(*Transaction(), SubobjectHandle(index))에 경로로 쓴다(기록 모드는
-// Transaction()이 null이다 — 그때는 Unsupported를 돌려준다).
+// Transaction()이 null이다 — 쓸 수 없으면 Unsupported를 돌려준다: 그 소유 클래스는 선언 subobject
+// 레코드가 없다(ClassDefaultsReason::SubobjectHookUnsupported). Registry 밖 subobject에 경로로
+// 쓰려면 PathTarget::Raw(*Subobject(index), 그 lease)다).
 //
 // 사용 예(파생 클래스가 상속 subobject와 자기 subobject를 덮는다 — protected 필드의 멤버 포인터는
 // 자기 클래스 이름으로 만든다):
