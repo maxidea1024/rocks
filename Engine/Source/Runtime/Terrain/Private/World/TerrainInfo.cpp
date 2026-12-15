@@ -54,6 +54,20 @@ ObjectHandle TerrainInfo::FindComponent(IntVec2 key) const noexcept {
     return found != nullptr ? found->component : ObjectHandle{};
 }
 
+Optional<IntVec2> TerrainInfo::ComponentKey(ObjectHandle component) const noexcept {
+    const uint64* packed = componentKeys_.Find(component);
+    if (packed == nullptr) {
+        return Optional<IntVec2>{};
+    }
+
+    return Optional<IntVec2>{UnpackKey(*packed)};
+}
+
+ObjectHandle TerrainInfo::ComponentProxy(IntVec2 key) const noexcept {
+    const ComponentEntry* found = components_.Find(PackKey(key));
+    return found != nullptr ? found->proxy : ObjectHandle{};
+}
+
 bool TerrainInfo::ComponentBounds(IntVec2& minimum, IntVec2& maximum) const noexcept {
     if (!hasBounds_) {
         return false;

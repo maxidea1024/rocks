@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Error.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -20,8 +21,6 @@
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 #include <World/WorldCreationPermit.h>
-
-#include <initializer_list>
 
 // 소유 component(`let` 선언 subobject)가 있는 Actor의 reload 시험이다(Docs/Design/ScriptRuntime/
 // 28-EI6-Plan.ko.md 32.47절 EI6c5a): 구성이 같으면 제자리 R2, 구성이 바뀌면 Actor graph를 새로
@@ -594,6 +593,17 @@ bool OutcomeSamePairs(Span<const ScriptRegenerationPair> left,
     return true;
 }
 
+// revision을 바꾼 클래스 목록에 type이 있는지다(f3-D6).
+bool RevisedHas(Span<const TypeId> revised, TypeId type) noexcept {
+    for (const TypeId id : revised) {
+        if (id == type) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 bool OutcomeHasPair(Span<const ScriptRegenerationPair> pairs, ObjectHandle old,
                     ObjectHandle fresh) noexcept {
     for (const ScriptRegenerationPair& pair : pairs) {
@@ -1108,6 +1118,8 @@ TEST(ScriptWorld_RegenerationReportsPairs) {
     CHECK(OutcomeSamePairs(kept.pairs, seen.pairs.View()));
     CHECK(kept.ended.IsEmpty());
     CHECK(!kept.incomplete);
+    // R3 재생성 클래스도 revision을 바꾼 목록에 든다(35-EI6f.ko.md 32.102절 f3-D6).
+    CHECK(RevisedHas(result.revisedTypes, RigType));
 
     REQUIRE(fixture.Request(Revision::Grow));
     REQUIRE(fixture.Tick());
@@ -1118,6 +1130,7 @@ TEST(ScriptWorld_RegenerationReportsPairs) {
     CHECK(seen.pairs.IsEmpty());
     CHECK(seen.ended.IsEmpty());
     CHECK(again.regeneration.pairs.IsEmpty());
+    CHECK(again.revisedTypes.IsEmpty());
     CHECK(fixture.session->Runtime()->LastRegeneration().pairs.IsEmpty());
     fixture.session->SetReloadObserver(nullptr, nullptr);
 }
@@ -1156,6 +1169,8 @@ TEST(ScriptWorld_RegenerationSessionKeepsOutcome) {
     CHECK(kept.regeneration.pairs[1].old == gearPair.old);
     CHECK(kept.regeneration.pairs[1].fresh == gearPair.fresh);
     CHECK(kept.regeneration.ended.IsEmpty());
+    // revision 목록도 session 사본이다(f3-D6).
+    CHECK(RevisedHas(kept.revisedTypes, RigType));
 }
 
 // 짝 없이 끝난 부분(c6c-D1): Shrink reload는 (옛 Rig→새 Rig) 하나와 ended {옛 Gear}다.

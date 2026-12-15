@@ -10,7 +10,9 @@ using Rocks.Build.Rules;
 // the weightmap texture assembly (TerrainRenderData::BuildWeightmapMips). Stage TN1e adds TerrainEditData, the rectangle
 // read and write access to a component batch (shared border vertices, change sink, combined reads, shared vertex
 // reconciliation). Stage TN1f measured the merge budgets with Programs/TerrainBench and merges the weights in 256 vertex chunks,
-// one paint layer plane at a time. Later stages add the import formats.
+// one paint layer plane at a time. Stage TN2d1 adds the World side (TerrainTools/World): TerrainWorldEdit fills TerrainEditData from
+// the terrain index of a World and TerrainWorldMerge processes the merge requests (heights, normals, bounds, weights, weightmap
+// allocations, query notification). Later stages add the import formats.
 // Games carry only cooked data, so none of this is in the runtime Terrain module.
 public sealed class TerrainTools : EngineModuleRules
 {
@@ -20,6 +22,7 @@ public sealed class TerrainTools : EngineModuleRules
 
     protected override UnityMode Unity => UnityMode.On;
 
-    // Terrain: the height codec and the size rules the merge follows.
-    protected override string[] PublicDependencies => ["Core", "Terrain"];
+    // Terrain: the height codec and the size rules the merge follows. ObjectRuntime: the edit entry point (EditObjects) and the
+    // borrows of the World edit bundle. World: the World whose terrain index the World edit bundle and merge processing read.
+    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "Terrain", "World"];
 }
