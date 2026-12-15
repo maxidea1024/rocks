@@ -1,6 +1,7 @@
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Mesh/MeshBuildSettings.h>
+#include <Mesh/SkeletalMesh/Clothing/ClothConfig.generated.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothUnsupportedSettings.h>
 #include <Mesh/SkeletalMesh/Clothing/SkeletalMeshClothingValidation.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
@@ -31,6 +32,11 @@ constexpr uint32 QuietNanBits = 0x7fc00000u;
 constexpr uint32 InfinityBits = 0x7f800000u;
 constexpr float Nan = platform::BitCast<float>(QuietNanBits);
 constexpr float Infinity = platform::BitCast<float>(InfinityBits);
+
+// 격자 칸 하나의 index 수(삼각형 둘)다.
+constexpr usize GridIndicesPerCell = 6;
+// ClothConfig 리플렉션 칸 수다(UE UChaosClothConfig 칸 — 칸을 더하면 비유한값 목록도 고친다).
+constexpr usize ClothConfigFieldCount = 59;
 
 // side × side 격자(xy 평면, 법선 +z)를 채운다. 정점마다 쓰는 본 0번 하나다.
 void Grid(ClothSimMesh& mesh, uint32 side) noexcept {
@@ -151,6 +157,8 @@ constexpr uint32 NoLod = MeshNoAttribute;
 // UE 기본값(UChaosClothConfig·UChaosClothSharedSimConfig·FClothLODDataCommon·FClothVertBoneData·
 // FPointWeightMap — Docs/Design/ClothSimulation 2.4·2.5·7.2절).
 TEST(SkeletalMeshClothing_DefaultsMatchUe) {
+    // 칸 수가 바뀌면 비유한값 목록(SkeletalMeshClothingValidation.cpp IsClothFinite)도 고친다.
+    CHECK(GeneratedType<ClothConfig>::Schema().fields.Size() == ClothConfigFieldCount);
     const ClothConfig config;
     CHECK(config.massMode == ClothMassMode::Density && config.uniformMass == 0.00015f &&
           config.totalMass == 0.5f && config.density == 0.35f &&
@@ -687,11 +695,39 @@ TEST(SkeletalMeshClothing_MeshRules) {
     CHECK(!ValidateSkeletalMeshClothing(mesh, &failure));
     CHECK(failure.issue == MeshIssue::ClothLodMap && failure.index == 0 && failure.count == 0);
     (void)mesh.sourceLods.TryPopBack();
+    // 쿠킹 LOD가 있으면 그 수가 기준이다(원본 LOD 셋이어도 쿠킹 LOD 둘이면 통과).
+    REQUIRE(mesh.sourceLods.TryPushBack(SkeletalMeshSourceLod(rig.env.allocator)));
+    for (usize lod = 0; lod < SampleMeshLods; ++lod) {
+        REQUIRE(mesh.renderData.lods.TryPushBack(SkinnedRenderLod(rig.env.allocator)));
+    }
+    CHECK(ValidateSkeletalMeshClothing(mesh));
+    REQUIRE(mesh.renderData.lods.TryPushBack(SkinnedRenderLod(rig.env.allocator)));
+    CHECK(!ValidateSkeletalMeshClothing(mesh, &failure));
+    CHECK(failure.issue == MeshIssue::ClothLodMap && failure.index == 0 && failure.count == 0);
+    // 쿠킹 LOD 수가 상한을 넘으면 렌더 검증에 맡긴다(천은 길이를 보지 않는다).
+    while (mesh.renderData.lods.Size() <= SkeletalMeshMaxLods) {
+        REQUIRE(mesh.renderData.lods.TryPushBack(SkinnedRenderLod(rig.env.allocator)));
+    }
+    CHECK(ValidateSkeletalMeshClothing(mesh));
+    CHECK(!ValidateSkeletalMesh(mesh, scratch, &failure));
+    CHECK(failure.issue != MeshIssue::ClothLodMap);
+    mesh.renderData.lods.Clear();
+    (void)mesh.sourceLods.TryPopBack();
     // 천 단위 진단 index는 천 번호다.
     mesh.clothing[1].lods[0].simMesh.indices[0] = Lod0Side * Lod0Side;
     CHECK(!ValidateSkeletalMesh(mesh, scratch, &failure));
     CHECK(failure.issue == MeshIssue::ClothSimMeshIndex && failure.index == 1 &&
           failure.attribute == 0 && failure.count == 0);
+}
+
+// 천 없는 메시도 통과한다(7.6절).
+TEST(SkeletalMeshClothing_NoClothingPasses) {
+    ClothMeshRig rig;
+    REQUIRE(rig.Make(0x5e3, PackageKind::Editor, 0));
+    SystemAllocator scratch;
+    CHECK(rig.mesh->clothing.IsEmpty());
+    CHECK(ValidateSkeletalMeshClothing(*rig.mesh));
+    CHECK(ValidateSkeletalMesh(*rig.mesh, scratch));
 }
 
 // 에디터·쿠킹 패키지 왕복: 천 값이 보존되고 physics asset 참조가 읽은 객체를 가리키며, 쿠킹에서는
@@ -766,7 +802,8 @@ TEST(SkeletalMeshClothing_PackageRoundTrip) {
         const ClothingLod& lod0 = data.lods[0];
         CHECK(lod0.useMultipleInfluences && lod0.simMesh.positions.Size() == Lod0Side * Lod0Side &&
               lod0.simMesh.positions[4].x == GridSpacing &&
-              lod0.simMesh.indices.Size() == data.lods[0].simMesh.indices.Size());
+              lod0.simMesh.indices.Size() == (Lod0Side - 1) * (Lod0Side - 1) * GridIndicesPerCell &&
+              lod0.simMesh.indices[4] == Lod0Side + 1);
         REQUIRE(lod0.simMesh.weightMaps.Size() == 2);
         CHECK(lod0.simMesh.weightMaps[1].target == ClothWeightTarget::TetherStiffness &&
               lod0.simMesh.weightMaps[0].values[2] == 5.0f);
