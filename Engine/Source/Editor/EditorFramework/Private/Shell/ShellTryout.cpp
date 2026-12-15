@@ -2,6 +2,7 @@
 
 #include "ShellAssetSource.h"
 #include "ShellLevels.h"
+#include "ShellSparksSave.h"
 #include "ShellPreviewText.h"
 
 #include <EditorFramework/Commands/GenericCommandIds.h>
@@ -427,7 +428,10 @@ void ShellTryout::StartSession() noexcept {
     // Sparks 프로그램이다(ScriptRuntime 35장 32.93절 f-D1): 목록 경로는 부팅 값이라 Tryout 설정
     // 문맥의 봉인 전에 Session 대입으로 넣는다(설계 리뷰 M1). Tryout 설정 문맥도 여기서 세운다
     // (STD218 — 원인 Error는 boot 함수가 남겼다).
-    ShellTryoutSparks sparks(allocator_, scripts_, &ShellTryout::NotifySparks, this);
+    // 저장 감시가 지금 원천 상태를 알면 훑지 않는다(32.97절 b-D8).
+    const SparksSourceScan* known =
+        sparksSave_ != nullptr && sparksSave_->KnowsSources() ? &sparksSave_->LastScan() : nullptr;
+    ShellTryoutSparks sparks(allocator_, scripts_, known, &ShellTryout::NotifySparks, this);
     if (!sparks.Boot(tryoutSettings_)) {
         start_.Reset();
         NotifyStartFailed(ErrorCode::DependencyFailed);

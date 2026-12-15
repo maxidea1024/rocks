@@ -142,10 +142,10 @@ public:
     // 사용 예:
     //   auto script = session.FindEngineSubsystem<ScriptGameSubsystem>();
     //   if (script) { (void)script.Value()->ReloadProgram(); }
-    Result<EngineSubsystem*> FindEngineSubsystem(SubsystemKey key) const noexcept;
+    Result<EngineSubsystem*> FindEngineSubsystem(SubsystemKey key) noexcept;
 
     template <class T>
-    Result<T*> FindEngineSubsystem() const noexcept {
+    Result<T*> FindEngineSubsystem() noexcept {
         auto found = FindEngineSubsystem(SubsystemKeyOf<T>());
         if (!found) {
             return Result<T*>::Failure(found.Error());

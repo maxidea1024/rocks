@@ -78,6 +78,7 @@ Result<void> EncodeLevelBody(Allocator& allocator, ObjectRegistry& objects, Type
     out.bytes.Clear();
     out.softUses.Clear();
     out.crossLevelEntities.Clear();
+    out.nodes.Clear();
     out.actorCount = 0;
     const bool cooked = config == LevelSaveConfig::Cooked;
 
@@ -182,6 +183,7 @@ Result<void> EncodeLevelBody(Allocator& allocator, ObjectRegistry& objects, Type
     out.bytes = Move(encoded.bytes);
     out.description = Move(encoded.description);
     out.softUses = Move(encoded.softUses);
+    out.nodes = Move(encoded.nodes);
 
     // 다른 Level 값의 entity(이 본문 Actor의 원래 값이 아닌 것).
     algo::Sort(own.View(), &BodyGuidLess);
