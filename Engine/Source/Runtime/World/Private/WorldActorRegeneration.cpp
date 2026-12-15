@@ -606,9 +606,134 @@ Result<void> World::CheckRegenerationEnd(Span<const ObjectHandle> actors,
     return Result<void>::Success();
 }
 
+Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) noexcept {
+    if (actors.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    // 같은 Entity의 놓지 않은 자리는 앞 묶음이 놓지 않은 것이다(계약 위반 — 크게 알리고 놓는다).
+    for (const ObjectHandle actor : actors) {
+        const ActorRecord* entry = FindActorRecord(actor);
+        for (usize index = 0; index < regenerationSlots_.Size(); ++index) {
+            const RegenerationSlot& stale = regenerationSlots_[index];
+            if (stale.released || stale.entity != entry->entityId) {
+                continue;
+            }
+
+            LogContextScope context("World", Name());
+            Log::Error(LogWorld,
+                       "A regeneration slot of Actor #{Actor} was never released by the previous "
+                       "regeneration batch; it is released now before the Actor is ended again",
+                       stale.actor.slot);
+            ReleaseRegenerationSlotAt(index);
+            break;
+        }
+    }
+
+    if (!regenerationSlots_.TryEnsureCapacity(regenerationSlots_.Size() + actors.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    // 먼저 모두 담는다(출처 읽기가 실패하면 담은 것을 지우고 장부 칸은 그대로다).
+    const usize first = regenerationSlots_.Size();
+    for (const ObjectHandle actor : actors) {
+        const ActorRecord* entry = FindActorRecord(actor);
+        bool listed = false;
+        for (usize index = first; index < regenerationSlots_.Size(); ++index) {
+            listed = listed || regenerationSlots_[index].actor == actor;
+        }
+
+        if (listed) {
+            continue;
+        }
+
+        auto origin = objects_.GetOrigin(Access(), actor);
+        if (!origin) {
+            while (regenerationSlots_.Size() > first) {
+                static_cast<void>(regenerationSlots_.TryRemoveAt(regenerationSlots_.Size() - 1));
+            }
+
+            return Result<void>::Failure(origin.Error());
+        }
+
+        RegenerationSlot slot;
+        slot.entity = entry->entityId;
+        slot.level = entry->level;
+        slot.actor = actor;
+        slot.position = entry->levelPosition;
+        slot.spawnedList = entry->spawnedList;
+        slot.origin = origin.Value();
+        slot.ledgerEntry = entry->ledgerEntry;
+        slot.ledgerInstance = entry->ledgerInstance;
+        static_cast<void>(regenerationSlots_.TryPushBack(slot)); // 예약했다
+    }
+
+    // 장부 칸을 자리로 옮긴다(레코드 삭제가 release를 부르지 않는다 — 같은 Actor가 이어진다).
+    for (usize index = first; index < regenerationSlots_.Size(); ++index) {
+        ActorRecord* entry = FindActorRecord(regenerationSlots_[index].actor);
+        entry->ledgerEntry = 0;
+        entry->ledgerInstance = 0;
+    }
+
+    return Result<void>::Success();
+}
+
+usize World::FindOpenRegenerationSlot(Guid entity) const noexcept {
+    for (usize index = 0; index < regenerationSlots_.Size(); ++index) {
+        const RegenerationSlot& slot = regenerationSlots_[index];
+        if (!slot.filled && !slot.released && slot.entity == entity) {
+            return index;
+        }
+    }
+
+    return Array<RegenerationSlot>::NotFound;
+}
+
+void World::ReleaseRegenerationSlotAt(usize index) noexcept {
+    RegenerationSlot& slot = regenerationSlots_[index];
+    if (slot.released) {
+        return;
+    }
+
+    slot.released = true;
+    const uint32 ledgerEntry = slot.filled ? 0 : slot.ledgerEntry;
+    const uint32 ledgerInstance = slot.ledgerInstance;
+    const ObjectHandle actor = slot.actor;
+    slot.ledgerEntry = 0;
+    slot.ledgerInstance = 0;
+    // 모두 놓았으면 표를 비운다(놓은 자리도 그때까지 다른 자리의 끼울 번호 계산에 남는다).
+    bool open = false;
+    for (const RegenerationSlot& other : regenerationSlots_) {
+        open = open || !other.released;
+    }
+
+    if (!open) {
+        regenerationSlots_.Clear();
+    }
+
+    // 새 Actor를 만들지 못한 자리만 장부에 알린다(Docs/Design/Prefab 12.2.3절 — 레코드 삭제의
+    // 통지와 같은 한 번).
+    if (ledgerEntry != 0 && ledgerRelease_ != nullptr) {
+        ledgerRelease_(actor, ledgerEntry, ledgerInstance, ledgerUser_);
+    }
+}
+
+void World::ReleaseRegenerationSlot(ObjectHandle oldActor) noexcept {
+    for (usize index = 0; index < regenerationSlots_.Size(); ++index) {
+        if (regenerationSlots_[index].actor == oldActor && !regenerationSlots_[index].released) {
+            ReleaseRegenerationSlotAt(index);
+            return;
+        }
+    }
+}
+
 Result<void> World::EndActorsForRegeneration(Span<const ObjectHandle> actors) noexcept {
     if (auto checked = CheckRegenerationEnd(actors, {}); !checked) {
         return checked;
+    }
+
+    if (auto prepared = PrepareRegenerationSlots(actors); !prepared) {
+        return prepared;
     }
 
     return EndActorsNow(actors);
@@ -626,6 +751,10 @@ Result<void> World::EndForRegeneration(Span<const ObjectHandle> actors,
                                        Span<const ObjectHandle> components) noexcept {
     if (auto checked = CheckRegenerationEnd(actors, components); !checked) {
         return checked;
+    }
+
+    if (auto prepared = PrepareRegenerationSlots(actors); !prepared) {
+        return prepared;
     }
 
     // 끝나는 component의 hook이 낸 파괴 요청은 대기일 뿐이다 — 묶음의 Actor는 파괴 대기여도
@@ -724,12 +853,53 @@ Result<void> World::EndActorsNow(Span<const ObjectHandle> actors) noexcept {
 
 Result<ObjectHandle>
 World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& record) noexcept {
+    if (entityIndex_.Contains(record.entityGuid)) {
+        return Result<ObjectHandle>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    const usize at = FindOpenRegenerationSlot(record.entityGuid);
+    if (at == Array<RegenerationSlot>::NotFound) {
+        return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 옛 목록·출처로 만들고, 편집 World의 actors면 원래 순서 자리에 끼운다: 끝내기 전 자리에서 같은
+    // Level의 아직 채우지 않은 앞 자리(잃었거나 아직 만들지 않은 Actor) 수를 뺀다(c6a-D2).
+    const RegenerationSlot& slot = regenerationSlots_[at];
+    ActorPlacement placement;
+    placement.spawnedList = slot.spawnedList;
+    placement.origin = slot.origin;
+    placement.insert = Kind() == WorldKind::Editor && !slot.spawnedList;
+    if (placement.insert) {
+        uint32 before = 0;
+        for (const RegenerationSlot& other : regenerationSlots_) {
+            if (!other.filled && !other.spawnedList && other.level == slot.level &&
+                other.position < slot.position) {
+                ++before;
+            }
+        }
+
+        placement.insertAt = slot.position - before;
+    }
+
     // transform은 RestoreActorRegeneration이 root에 그대로 되쓴다(Spawn transform은 클래스 root
     // 상대 값과 곱하고 부모가 있으면 월드 값으로 바꿔 계산하므로 쓰지 않는다).
     SpawnParams params;
     params.level = record.level;
     params.entityGuid = record.entityGuid;
-    return SpawnActorDeferred(type, params);
+    auto spawned = SpawnActorPlaced(type, params, &placement);
+    if (!spawned) {
+        return spawned;
+    }
+
+    // 장부 칸을 새 레코드로 옮긴다(칸은 늘 한 곳에만 있다).
+    RegenerationSlot& filled = regenerationSlots_[at];
+    ActorRecord* fresh = FindActorRecord(spawned.Value());
+    fresh->ledgerEntry = filled.ledgerEntry;
+    fresh->ledgerInstance = filled.ledgerInstance;
+    filled.ledgerEntry = 0;
+    filled.ledgerInstance = 0;
+    filled.filled = true;
+    return spawned;
 }
 
 Result<void> World::RestoreActorRegeneration(ObjectHandle actor, ActorRegenerationRecord& record,

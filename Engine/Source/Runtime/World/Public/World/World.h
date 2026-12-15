@@ -12,6 +12,7 @@
 #include <Core/Traits.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/NativeClass.h>
+#include <Object/ObjectOrigin.h>
 #include <Object/ObjectRegistry.h>
 #include <World/Actor.h>
 #include <World/Component.h>
@@ -763,16 +764,34 @@ public:
     // 만들 수 있다. hook이 낸 다른 파괴 요청은 프레임 끝 정리로 남는다. Tick 밖, 또는 Tick의
     // 스크립트 프레임 끝 엔진 단계(EngineStage::ScriptFrameEnd — 그 프레임의 파괴 정리 뒤, hook
     // 밖 — hot reload 적용 자리)에서 부른다.
+    // 끝내기 전에 Actor마다 재생성 자리(Entity Guid·Level·목록·끝내기 전 자리·출처·외부 장부 칸 —
+    // ScriptRuntime 28장 32.75절 c6a-D2)를 쥔다. 장부 칸은 레코드에서 자리로 옮겨 레코드 삭제가
+    // 장부 release를 부르지 않는다(SpawnActorForRegeneration이 새 Actor에 넘기고,
+    // ReleaseRegenerationSlot이 넘기지 못한 칸을 놓는다). 같은 Entity의 놓지 않은 자리가 남아
+    // 있으면(앞 묶음이 ReleaseRegenerationSlot을 부르지 않았다) Error 로그 뒤 그 자리를 놓는다.
     // 오류: 그 밖의 Tick·hook 안이면 Busy, 목록에 이 World의 Actor가 아닌 것(StaleHandle)이나 파괴
-    // 대기인 것(Destroyed)이 있으면 그 오류다 — 둘 다 아무것도 바꾸지 않는다(먼저 모두 검사한다).
+    // 대기인 것(Destroyed)이 있으면 그 오류, 자리 할당 실패 OutOfMemory다 — 모두 아무것도 끝내지
+    // 않는다(먼저 모두 검사한다).
     Result<void> EndActorsForRegeneration(Span<const ObjectHandle> actors) noexcept;
 
     // record의 level·Entity Guid로 type의 새 Actor를 지연 생성한다(Constructed — hook 없음).
-    // owner·instigator·transform·부착은 같이 재생성되는 Actor가 아직 없을 수 있어
-    // RestoreActorRegeneration이 맡는다. 오류는 SpawnActorDeferred와 같다(옛 Actor를 끝내지
-    // 않았으면 Entity가 겹쳐 AlreadyExists).
+    // 옛 Actor의 재생성 자리(끝내기가 쥔 것 — c6a-D2)대로 같은 목록(actors·spawnedActors)과 같은
+    // 출처(Default·PrefabNode·InstanceAdded·Runtime — 선언 subobject는 ClassSubobject)로 만들고,
+    // 외부 장부 칸을 새 레코드로 옮긴다. 편집 World의 actors면 원래 순서 자리에 끼운다(끝내기 전
+    // 자리에서 같은 Level의 아직 채우지 않은 앞 자리 수를 뺀 번호 — 어떤 순서로 만들어도, 잃은
+    // Actor가 있어도 남은 순서가 원래와 같다). 게임 World와 spawnedActors는 끝에 붙인다(순서가 저장
+    // 값이 아니다). owner·instigator·transform·부착은 같이 재생성되는 Actor가 아직 없을 수 있어
+    // RestoreActorRegeneration이 맡는다. 오류: 옛 Actor를 끝내지 않았으면 Entity가 겹쳐
+    // AlreadyExists, 재생성 끝내기로 끝낸 Entity가 아니면(자리 없음·이미 채움·놓음)
+    // InvalidArgument, 그 밖은 SpawnActorDeferred와 같다.
     Result<ObjectHandle> SpawnActorForRegeneration(TypeId type,
                                                    const ActorRegenerationRecord& record) noexcept;
+
+    // 재생성 끝내기로 끝낸 옛 Actor oldActor의 자리를 놓는다(c6a-D2 — 재생성 묶음 끝, 처리기가
+    // 기록한 Actor마다). 새 Actor를 만들지 못했으면(Spawn 실패·만들기 전 잃음) 그 장부 칸을
+    // oldActor로 release한다. 놓은 자리도 같은 묶음의 다른 Actor 자리 계산에 남고, 모든 자리를
+    // 놓으면 표를 비운다. 자리가 없으면 아무것도 하지 않는다(끝내기 전에 실패한 묶음).
+    void ReleaseRegenerationSlot(ObjectHandle oldActor) noexcept;
 
     // Constructed인 새 Actor actor에 record를 되쓴다. remap(user, old)은 같은 재생성 묶음의 옛 →
     // 새 객체(Actor·component)를 돌려준다(묶음 밖이면 old 그대로). 먼저 기록한 엔진 필드를 remap한
@@ -2152,6 +2171,24 @@ private:
     // Destroyed).
     Result<void> CheckRegenerationEnd(Span<const ObjectHandle> actors,
                                       Span<const ObjectHandle> components) noexcept;
+    // 재생성 끝내기 전에 actors의 재생성 자리를 만들고 장부 칸을 자리로 옮긴다(c6a-D2 — 검사 뒤,
+    // 끝내기 전). 실패(할당·출처 읽기)면 아무것도 바꾸지 않은 그 오류다.
+    Result<void> PrepareRegenerationSlots(Span<const ObjectHandle> actors) noexcept;
+    // entity의 아직 채우지 않고 놓지 않은 재생성 자리 번호다(없으면 NotFound 값).
+    usize FindOpenRegenerationSlot(Guid entity) const noexcept;
+    // index 자리를 놓는다(채우지 않았으면 장부 release — ReleaseRegenerationSlot의 본체).
+    void ReleaseRegenerationSlotAt(usize index) noexcept;
+    // Spawn의 목록·출처·끼울 자리다(재생성 — 없으면 SpawnActorDeferred 기본: 실행 중이면 Runtime
+    // 출처·spawnedActors, 아니면 Default·actors 끝).
+    struct ActorPlacement {
+        bool spawnedList = false;
+        ObjectOrigin origin = ObjectOrigin::Default;
+        // 참이면 actors의 insertAt에 끼운다(길이를 넘으면 끝).
+        bool insert = false;
+        uint32 insertAt = 0;
+    };
+    Result<ObjectHandle> SpawnActorPlaced(TypeId type, const SpawnParams& params,
+                                          const ActorPlacement* placement) noexcept;
     // 검사를 마친 목록을 끝내는 본체다(목록의 중복·앞 hook이 이미 끝낸 것은 건너뛴다).
     Result<void> EndActorsNow(Span<const ObjectHandle> actors) noexcept;
     Result<void> EndComponentsNow(Span<const ObjectHandle> components) noexcept;
@@ -2553,6 +2590,20 @@ private:
     // 외부 장부(BindActorLedger)다.
     ActorLedgerRelease ledgerRelease_ = nullptr;
     void* ledgerUser_ = nullptr;
+    // 재생성 끝내기가 쥔 옛 Actor의 자리다(ScriptRuntime 28장 32.75절 c6a-D2): Entity Guid·Level·옛
+    // handle, 목록과 끝내기 전 자리, 출처, 옮겨 둔 장부 칸, 새 Actor를 만들었는지·놓았는지.
+    struct RegenerationSlot {
+        Guid entity;
+        ObjectHandle level;
+        ObjectHandle actor;
+        uint32 position = 0;
+        bool spawnedList = false;
+        ObjectOrigin origin = ObjectOrigin::Default;
+        uint32 ledgerEntry = 0;
+        uint32 ledgerInstance = 0;
+        bool filled = false;
+        bool released = false;
+    };
     // 배치 원소 타입별 hook이다(BindLevelPlacementHooks — 묶은 순서, 한도
     // MaxLevelPlacementHookTypes).
     struct PlacementHookEntry {
@@ -2613,6 +2664,8 @@ private:
     Array<ObjectHandle> pendingComponentStart_;
     Array<ObjectHandle> destroyActors_;
     Array<ObjectHandle> destroyComponents_;
+    // 재생성 끝내기가 쥔 자리 표다(RegenerationSlot).
+    Array<RegenerationSlot> regenerationSlots_;
     // 재생성 handle 옮기기의 장부 밖 listener다(등록 순서 — 28장 32.65절 c5d2-D3).
     struct RegenerationListenerEntry {
         RegenerationHandleListener listener = nullptr;

@@ -54,8 +54,9 @@ ScriptWorldRegeneration::ScriptWorldRegeneration(Allocator& allocator) noexcept
 }
 
 void ScriptWorldRegeneration::SetWorld(World* world) noexcept {
-    world_ = world;
+    // 앞 World의 재생성 자리를 놓은 뒤 바꾼다.
     Reset();
+    world_ = world;
 }
 
 ActorRegenerationRecord* ScriptWorldRegeneration::FindActor(ObjectHandle old) noexcept {
@@ -505,6 +506,14 @@ Result<void> ScriptWorldRegeneration::BuildMoves(Span<const ScriptRegenerationPa
 }
 
 void ScriptWorldRegeneration::Reset() noexcept {
+    // 기록한 Actor마다 World의 재생성 자리를 놓는다(새 Actor로 넘기지 못한 외부 장부 칸은 release —
+    // 32.75절 c6a-D2).
+    if (world_ != nullptr) {
+        for (const ActorRegenerationRecord& record : actors_) {
+            world_->ReleaseRegenerationSlot(record.actor);
+        }
+    }
+
     actors_.Clear();
     components_.Clear();
     moves_.Clear();
