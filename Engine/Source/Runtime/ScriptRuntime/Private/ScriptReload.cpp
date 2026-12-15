@@ -217,11 +217,13 @@ bool ReloadReferencesPath(const sparks::BytecodeModule& module, StringView path)
     return false;
 }
 
+} // namespace
+
 // 새 revision이 지금 모듈과 다른 bytecode인지다(a-D1 — 원문 content hash 또는 함수 본문 hash가
 // 다르다: 원문이 같아도 다른 모듈의 상수를 접은 본문은 바뀐다, SparksBytecode 6.2절 재컴파일 범위).
 // 같은 객체는 바뀌지 않았다.
-bool ReloadBytecodeChanged(const sparks::BytecodeModule& now,
-                           const sparks::BytecodeModule& next) noexcept {
+bool ScriptModuleRevisionChanged(const sparks::BytecodeModule& now,
+                                 const sparks::BytecodeModule& next) noexcept {
     if (&now == &next) {
         return false;
     }
@@ -241,8 +243,6 @@ bool ReloadBytecodeChanged(const sparks::BytecodeModule& now,
 
     return false;
 }
-
-} // namespace
 
 namespace detail {
 
@@ -424,7 +424,8 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
             continue;
         }
 
-        bundle[at] = ReloadBytecodeChanged(modules_[at]->Module(), *modules[next[at]]) ? 1 : 0;
+        bundle[at] =
+            ScriptModuleRevisionChanged(modules_[at]->Module(), *modules[next[at]]) ? 1 : 0;
     }
 
     usize adding = 0;
