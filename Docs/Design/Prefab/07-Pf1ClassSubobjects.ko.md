@@ -11,7 +11,7 @@
 - 소유자는 **Actor 파생 클래스**, subobject는 **Component 파생**뿐이다. Component 안 subobject, Actor가 아닌 소유자, 에셋 클래스의 subobject는 MetaCompiler 오류다. 그래서 A1 패키지 Exports(에셋 객체)는 이번에 바꾸지 않는다 — 에셋 클래스에 subobject가 생길 때 graph와 같은 칸을 더한다.
 - EditorOnly component 타입은 subobject가 될 수 없다(MetaCompiler 오류 — Game·Tryout World가 EditorOnly component를 `Unsupported`로 거부하므로 그 Actor는 spawn이 늘 실패한다, `WorldComponents.cpp:449-452`). UE `CreateEditorOnlyDefaultSubobject` 대응은 후속이다.
 - C++ 선언만 한다. Sparks `let` component(SL 4.5절)는 Sparks L2(EI)에서 같은 표로 컴파일한다.
-- 타입 교체(파생이 상속 subobject 타입을 바꿈)는 후속이다(10.8절). 파생 클래스의 기본값 덮기는 넣는다.
+- 타입 교체(파생이 상속 subobject 타입을 바꿈)는 PF1 뒤 PF1f로 한다([16.40절](32-Pf1fSubobjectClass.ko.md)). 파생 클래스의 기본값 덮기는 넣는다.
 
 ### 10.2 선언과 스키마
 
@@ -157,7 +157,7 @@ Result<void> PointLight::InitSubobjectDefaults(SubobjectDefaultsContext& context
 
 - 구현(PF1c2): `TypeLease::ResolveSubobjectDefaults`(ObjectRuntime — 타입 레코드의 `subobjectDefaults` 슬롯, `ResolveClassDefaults`와 같은 생성 잠금·게시·실패 기억), `AcquireSubobjectDefaults`(ObjectSerialization ClassDefaults.cpp — builder `BuildSubobjectDefaults`), hook 사슬 호출은 `ApplySubobjectDefaults`(ObjectRuntime — instancing과 공용). 소유 클래스가 추상이거나 subobject 타입이 추상·불완전 배치·손 함수표면 그 이유로 Unsupported이고 그 노드는 기준 없이 전부 쓴다. 소유 클래스 등록은 표의 subobject 타입 레코드를 의존으로 잡는다(먼저 등록돼 있어야 하고 — 아니면 `NotFound`, MetaCompiler가 subobject 타입을 소유 클래스보다 먼저 등록한다 — 소유 클래스가 등록된 동안 해제할 수 없다): subobject 타입을 다시 등록해 캐시된 레코드가 낡는 일이 없다.
 - 키 (소유 TypeId, SubobjectGuid). 소유 타입 하나의 레코드를 한꺼번에 만든다: 임시 소유 인스턴스와 표의 subobject 타입 임시 인스턴스를 생성자로 만들고, 체인을 기록 모드로 부른 뒤 subobject마다 인코딩한다(이벤트 필드는 클래스 레코드처럼 건너뛴다). 두 번 만들어 비교한다(결정성). 소유 타입 레코드와 같은 캐시·실패 기억 규칙(RCM A5a)을 쓴다.
-- 지문 = SHA-256(레코드 byte, 구성, codec wire 버전) — 클래스 레코드 지문과 같은 구성 규칙. 지금 쓰는 곳은 없다(에셋 패키지에는 subobject가 없고, 레벨·prefab 패키지가 생길 때 Summary `ClassDefaults`에 싣는다 — 3.6절).
+- 지문 = `ContentHash`(레코드 byte, 구성, codec wire 버전 — `ClassDefaults.cpp:353`) — 클래스 레코드 지문과 같은 구성 규칙. `WorldTypeFingerprints`(`WorldBody.cpp:395–416`)가 모아 본문 쿠킹 유도 키와 PrefabRevision에 넣는다. PF1f부터 항목 형 TypeId도 입력이다([16.40절](32-Pf1fSubobjectClass.ko.md) SC7).
 - **노드별 기준**(PF1c2 — 저장): 종류 1로 쓰일 노드는 subobject 기본값 레코드, 그 밖은 클래스 레코드를 기준으로 쓴다(`GraphBaseline` 열거는 그대로 — 구성만 고르고 노드별 선택은 저장이 한다). 되돌리기(`PlanRevert`)와 기본값 조회의 노드별 기준은 쓰는 곳(편집 World의 Actor 편집 — PF5)이 생길 때 원형 기준 일반화(PF4)와 함께 넓힌다.
 
 ### 10.7 World
@@ -186,7 +186,7 @@ Result<void> PointLight::InitSubobjectDefaults(SubobjectDefaultsContext& context
 | PF1d(끝 — 2026-11-29) | World SpawnActor 한 트랜잭션·Component Outer·이름 규칙·subobject 장부·부착 함수 추출·Subobject 필드 비우기·편입 Outer 검사 | `DefaultSubobject_SpawnActorSingleTransaction`, `DefaultSubobject_ComponentOuterIsActor`, `AddComponent_NamesUseTypeCounter`(옛 이름 `AddComponent_NamesAreSmallestFreeNumber`), `DefaultSubobject_DestroyClearsOwnerField`·`SpawnFailureRollsBackEverything`(클러스터 회수)·`StaticPartDetachesFromMovableRoot`·`BypassedDestroyClearsOwnerField`·`LevelRoundTripAdoptsDeclaredSubobjects`·`SpawnTransformAppliesToDeclaredRoot`, `AddComponent_LongToolNameIsTruncated`, 편입 `ForeignComponent` 거부(fixture `WorldTestFixtures/SubobjectFixture.h`), 기존 World 시험 |
 | PF1e(끝 — 2026-11-29) | ERD37 이전(15종), `PrepareRoot` 삭제, Actor 예시, 기존 시험 갱신(`WorldLightComponentTests.cpp:840-865` root 재사용·거부, `StaticMeshComponentTests.cpp:559-608`, `WorldEnvironmentComponentTests.cpp:1068` 부근, `WorldPrimitiveComponentTests.cpp:478-500`, 리플렉션 필드 수), 에셋 재쿠킹 | `DefaultSubobject_EngineActorRootSavedAsSubobject`, 광원·Trigger·환경·StaticMeshActor 기존 시험(root 재사용·거부 → 선언 root·root 교체 뒤 접근자, 필드 수 +1), 편입 실패 시험(잘못된 Tick 간격으로 바꿈) |
 
-후속(PF1 밖): 타입 교체(`SetDefaultSubobjectClass` 대응), Component 안 subobject, EditorOnly subobject(`CreateEditorOnlyDefaultSubobject`), 에셋 클래스 subobject와 A1 Exports 칸, Sparks `let` component, `Runtime` 출처(PF5).
+후속(PF1 밖): 타입 교체(`SetDefaultSubobjectClass` 대응 — PF1f, [16.40절](32-Pf1fSubobjectClass.ko.md)), Component 안 subobject, EditorOnly subobject(`CreateEditorOnlyDefaultSubobject`), 에셋 클래스 subobject와 A1 Exports 칸, Sparks `let` component, `Runtime` 출처(PF5).
 
 ### 10.9 3.2절과 달라진 점
 

@@ -1,0 +1,141 @@
+// 지형 Actor 공통 바탕(Docs/Design/Terrain 2.2절 TN2b 세부 — UE ALandscapeProxy): root 기본,
+// component 고르기와 렌더 값 넣기, 편집·undo 뒤 다시 넣기.
+#include <Terrain/Actors/TerrainProxy.generated.h>
+#include <Terrain/Components/TerrainComponent.generated.h>
+#include <Terrain/TerrainAllocator.h>
+
+#include "../TerrainLog.h"
+
+#include <Base/Compiler.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <World/World.h>
+
+namespace rocks {
+
+TerrainProxy::TerrainProxy(Allocator& allocator) noexcept
+    : Actor(allocator), targetLayers(allocator) {
+}
+
+TerrainProxy::~TerrainProxy() noexcept = default;
+
+Result<void> TerrainProxy::InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept {
+    // UE ALandscapeProxy 생성자(L/Private/Landscape.cpp:1750–1767)의 root Mobility Static이다.
+    return context.With(&TerrainProxy::sceneRoot, [](SceneComponent& root) noexcept {
+        root.SetMobility(ComponentMobility::Static);
+        return Result<void>::Success();
+    });
+}
+
+TerrainSharedRenderSettings TerrainProxy::SharedRenderSettings() const noexcept {
+    TerrainSharedRenderSettings settings;
+    settings.castShadow = castShadow;
+    settings.castDynamicShadow = castDynamicShadow;
+    settings.castStaticShadow = castStaticShadow;
+    settings.castContactShadow = castContactShadow;
+    settings.castFarShadow = castFarShadow;
+    settings.castHiddenShadow = castHiddenShadow;
+    settings.castShadowAsTwoSided = castShadowAsTwoSided;
+    settings.affectDistanceFieldLighting = affectDistanceFieldLighting;
+    settings.affectDynamicIndirectLighting = affectDynamicIndirectLighting;
+    settings.lightingChannels = lightingChannels;
+    settings.renderCustomDepth = renderCustomDepth;
+    settings.customDepthStencilWriteMask = customDepthStencilWriteMask;
+    settings.customDepthStencilValue = customDepthStencilValue;
+    settings.holdout = holdout;
+    settings.maxDrawDistance = maxDrawDistance;
+    return settings;
+}
+
+Result<void> TerrainProxy::TerrainComponents(Array<ObjectHandle>& out) const noexcept {
+    out.Clear();
+    if (!HasWorld()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    World& world = GetWorld();
+    for (const ObjectHandle component : Components()) {
+        if (component.IsNull()) {
+            continue;
+        }
+
+        // 형이 다르면 고르지 않는다(World::FindComponent와 같은 판정). 파괴 대기(등록 실패로 정리
+        // 중인 것 포함)도 고르지 않는다 — UE LandscapeComponents에는 지운 component가 남지 않는다.
+        auto live = world.With<TerrainComponent>(component, [](TerrainComponent& value) noexcept {
+            return value.GetState() != ComponentState::PendingDestroy;
+        });
+        if (!live) {
+            if (live.Error() == ErrorCode::TypeMismatch) {
+                continue;
+            }
+
+            out.Clear();
+            return Result<void>::Failure(live.Error());
+        }
+
+        if (!live.Value()) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(component); !added) {
+            out.Clear();
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TerrainProxy::PushSharedRenderSettings() noexcept {
+    Array<ObjectHandle> components(TerrainAllocator());
+    if (auto collected = TerrainComponents(components); !collected) {
+        return collected;
+    }
+
+    const TerrainSharedRenderSettings settings = SharedRenderSettings();
+    World& world = GetWorld();
+    Result<void> first = Result<void>::Success();
+    for (const ObjectHandle component : components) {
+        auto applied = world.With<TerrainComponent>(
+            component, [&](TerrainComponent& value) noexcept { return settings.ApplyTo(value); });
+        if (!applied && first) {
+            first = Result<void>::Failure(applied.Error());
+        }
+    }
+
+    return first;
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+void TerrainProxy::AfterEdit(const EditChange& change) noexcept {
+    // 취소·값 그대로인 편집도 다시 넣는다 — 진행 중 미리보기(InteractiveEdit Update)가 넣은 값을
+    // 되돌려야 하고, 다시 넣기는 같은 값이면 아무것도 바꾸지 않는다.
+    (void)change;
+    if (!HasWorld()) {
+        return;
+    }
+
+    if (auto pushed = PushSharedRenderSettings(); !pushed) {
+        Log::Error(terrain::LogTerrain,
+                   "Terrain render settings could not be applied to the components after an "
+                   "edit: {Error}",
+                   ErrorCodeName(pushed.Error()));
+    }
+}
+
+void TerrainProxy::AfterUndo(const UndoEvent& event) noexcept {
+    (void)event;
+    if (!HasWorld()) {
+        return;
+    }
+
+    if (auto pushed = PushSharedRenderSettings(); !pushed) {
+        Log::Error(terrain::LogTerrain,
+                   "Terrain render settings could not be applied to the components after undo or "
+                   "redo: {Error}",
+                   ErrorCodeName(pushed.Error()));
+    }
+}
+#endif
+
+} // namespace rocks

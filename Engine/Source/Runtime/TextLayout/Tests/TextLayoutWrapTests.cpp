@@ -4,9 +4,11 @@
 #include <TextLayout/Whitespace.h>
 
 // 줄 끝 공백 시험이다(Docs/Design/UiToolkit 49.3절 UO2a). 공백 집합은 ICU u_isWhitespace(UE
-// FText::IsWhitespace)와 같고, 줄 끝에 이어진 공백은 맞춤 판정에서 빠져 폭 밖으로 걸치며(UE
-// FBreakCandidate::TrimmedWidth — TextLayout.cpp 623행), 줄 폭은 내용 + 첫 줄 끝
-// 공백이다(753–757행). 걸친 공백은 BiDi 수준을 문단 수준으로 되돌린다(UAX #9 L1).
+// FText::IsWhitespace)와 같고, 줄 끝에 이어진 공백은 맞춤 판정에서 빠져 폭 밖으로 걸친다(UE
+// FBreakCandidate::TrimmedWidth — TextLayout.cpp 623행). 줄 폭은 공백까지 모두 든 그리기 폭, 정렬
+// 폭은 soft line만 끝 공백을 뺀 폭(UE JustificationWidth — 766–773행), 원하는 크기는 줄바꿈 폭보다
+// 넓을 때 "끝 공백을 뺀 폭 + 첫 끝 공백"이다(UE WrappedWidth). 걸친 공백은 BiDi 수준을 문단
+// 수준으로 되돌린다(UAX #9 L1).
 
 namespace rocks::text {
 
@@ -17,8 +19,10 @@ constexpr float LineHeight = 12.0f;
 // 두 글자 폭이다.
 constexpr float TwoClusters = 2 * Advance;
 constexpr uint8 RightToLeftLevel = 1;
-// 세 글자 반 폭이다(오른쪽 정렬 — "AB" + 첫 공백 30이 남는 자리 5를 남긴다).
-constexpr float RightWrap = 3.5f * Advance;
+// 세 글자 반 폭이다(정렬 — 보이는 "AB" 20이 남기는 자리 15).
+constexpr float AlignWrap = 3.5f * Advance;
+// 다섯 글자 폭이다(마지막 줄 "AB  " 40이 남기는 자리 10).
+constexpr float LastLineWrap = 5 * Advance;
 
 // text의 byte마다 클러스터 하나(폭 Advance)를 만든다. 공백은 whitespace이고 그 뒤가 줄바꿈 기회다.
 // markWhitespace가 거짓이면 공백 표시를 빼서 걸치지 않는 옛 동작과 비교한다.
@@ -67,8 +71,9 @@ TEST(TextLayout_WhitespaceMatchesIcuIsWhitespace) {
     CHECK(!IsWhitespaceCluster(" ", 0, 2));
 }
 
-// 줄 끝 공백은 폭을 넘어도 걸치고 그 뒤에서 나눈다. 줄 폭은 내용 + 첫 공백, contentWidth는
-// 내용이다. 공백 표시가 없으면 공백이 맞춤에 들어가 단어 안에서 강제로 나뉜다.
+// 줄 끝 공백은 폭을 넘어도 걸치고 그 뒤에서 나눈다. soft line의 그리기 폭은 공백까지, 정렬 폭은
+// 공백을 뺀 폭이고 걸친 공백 수를 남긴다. 원하는 크기는 내용 + 첫 공백, 그리기 폭은 공백 모두다.
+// 공백 표시가 없으면 공백이 맞춤에 들어가 단어 안에서 강제로 나뉜다.
 TEST(TextLayout_TrailingWhitespaceHangsPastTheWrapWidth) {
     SystemAllocator allocator;
     Array<TextCluster> clusters(allocator);
@@ -79,23 +84,70 @@ TEST(TextLayout_TrailingWhitespaceHangsPastTheWrapWidth) {
     Span<const TextLine> lines = layout.Lines();
     REQUIRE(lines.Size() == 2);
     CHECK(lines[0].byteBegin == 0 && lines[1].byteBegin == 5);
-    CHECK(lines[0].width == TwoClusters + Advance);
-    CHECK(lines[0].contentWidth == TwoClusters);
-    CHECK(lines[1].width == TwoClusters && lines[1].contentWidth == TwoClusters);
+    CHECK(lines[0].width == 5 * Advance && lines[0].justifyWidth == TwoClusters);
+    CHECK(lines[0].hangingCount == 3);
+    CHECK(lines[1].width == TwoClusters && lines[1].justifyWidth == TwoClusters);
+    CHECK(lines[1].hangingCount == 0);
+    CHECK(layout.DesiredSize().x == TwoClusters + Advance);
+    CHECK(layout.DrawWidth() == 5 * Advance);
 
     REQUIRE(BuildClusters("AB   CD", false, clusters));
     REQUIRE(layout.Layout(clusters.View(), TwoClusters, LineHeight, TextAlignment::Left, false));
     lines = layout.Lines();
     REQUIRE(lines.Size() > 2);
     CHECK(lines[1].byteBegin == 2);
-
-    // 오른쪽 정렬은 걸친 공백 가운데 첫 공백만 줄 폭에 넣는다(UE와 같다).
-    REQUIRE(BuildClusters("AB   CD", true, clusters));
-    REQUIRE(layout.Layout(clusters.View(), RightWrap, LineHeight, TextAlignment::Right, false));
-    CHECK(layout.Lines()[0].x == RightWrap - (TwoClusters + Advance));
 }
 
-// 줄바꿈 폭이 없으면 줄 폭은 공백까지 모두이고 contentWidth만 공백을 뺀다(넘침 판정용).
+// 오른쪽·가운데 정렬은 보이는 부분(정렬 폭)으로 하고 걸친 공백은 오른쪽 밖에 둔다(UE LTR
+// JustificationWidth). 마지막 줄의 끝 공백은 명시한 글자라 정렬 폭에 든다.
+TEST(TextLayout_AlignmentIgnoresWhitespaceHangingOffSoftLines) {
+    SystemAllocator allocator;
+    Array<TextCluster> clusters(allocator);
+    TextLayoutModel layout(allocator);
+    REQUIRE(BuildClusters("AB   CD", true, clusters));
+
+    REQUIRE(layout.Layout(clusters.View(), AlignWrap, LineHeight, TextAlignment::Right, false));
+    REQUIRE(layout.Lines().Size() == 2);
+    CHECK(layout.Lines()[0].x == AlignWrap - TwoClusters);
+    CHECK(layout.Lines()[1].x == AlignWrap - TwoClusters);
+
+    REQUIRE(layout.Layout(clusters.View(), AlignWrap, LineHeight, TextAlignment::Center, false));
+    CHECK(layout.Lines()[0].x == (AlignWrap - TwoClusters) * 0.5f);
+
+    REQUIRE(BuildClusters("AB  ", true, clusters));
+    REQUIRE(layout.Layout(clusters.View(), LastLineWrap, LineHeight, TextAlignment::Right, false));
+    REQUIRE(layout.Lines().Size() == 1);
+    CHECK(layout.Lines()[0].justifyWidth == 4 * Advance);
+    CHECK(layout.Lines()[0].x == LastLineWrap - 4 * Advance);
+}
+
+// RTL 문단의 soft line은 걸친 공백이 시각 왼쪽이라 그만큼 밖으로 민다: 왼쪽·오른쪽 정렬 모두 글자가
+// 0–20에 놓이고 공백은 0 왼쪽이다(UE는 RTL 오른쪽 정렬에 전체 폭, 왼쪽 정렬에 공백 보정).
+TEST(TextLayout_RightToLeftSoftLinePushesHangingWhitespaceOut) {
+    SystemAllocator allocator;
+    Array<TextCluster> clusters(allocator);
+    TextLayoutModel layout(allocator);
+    REQUIRE(BuildClusters("ab  cd", true, clusters));
+    for (TextCluster& cluster : clusters) {
+        cluster.bidiLevel = RightToLeftLevel;
+    }
+
+    constexpr TextAlignment Alignments[] = {TextAlignment::Left, TextAlignment::Right};
+    for (const TextAlignment alignment : Alignments) {
+        REQUIRE(layout.Layout(clusters.View(), TwoClusters, LineHeight, alignment, true));
+        const Span<const TextLine> lines = layout.Lines();
+        REQUIRE(lines.Size() == 2);
+        CHECK(lines[0].hangingCount == 2);
+        const Span<const VisualCluster> visuals = layout.VisualClusters();
+        // 시각 순서: 공백 둘, b, a.
+        REQUIRE(lines[0].visualCount == 4);
+        CHECK(visuals[2].logicalIndex == 1 && visuals[2].x == 0);
+        CHECK(visuals[3].logicalIndex == 0 && visuals[3].x == Advance);
+        CHECK(visuals[0].x < 0 && visuals[1].x < 0);
+    }
+}
+
+// 줄바꿈 폭이 없으면 걸침이 없다: 줄 폭·정렬 폭·원하는 크기 모두 공백까지다.
 TEST(TextLayout_UnwrappedLineKeepsTrailingWhitespaceWidth) {
     SystemAllocator allocator;
     Array<TextCluster> clusters(allocator);
@@ -104,7 +156,9 @@ TEST(TextLayout_UnwrappedLineKeepsTrailingWhitespaceWidth) {
     REQUIRE(layout.Layout(clusters.View(), 0, LineHeight, TextAlignment::Left, false));
     REQUIRE(layout.Lines().Size() == 1);
     CHECK(layout.Lines()[0].width == 4 * Advance);
-    CHECK(layout.Lines()[0].contentWidth == TwoClusters);
+    CHECK(layout.Lines()[0].justifyWidth == 4 * Advance);
+    CHECK(layout.Lines()[0].hangingCount == 0);
+    CHECK(layout.DesiredSize().x == 4 * Advance && layout.DrawWidth() == 4 * Advance);
 }
 
 // 줄 끝 공백은 문단 수준으로 돌아간다(UAX #9 L1): LTR 문단의 RTL 글자 둘과 RTL 수준 공백이면 글자만
