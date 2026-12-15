@@ -615,11 +615,18 @@ bool OutcomeHasEnded(Span<const ObjectHandle> ended, ObjectHandle old) noexcept 
     return false;
 }
 
-// World 장부 밖 handle listener가 불린 수다(28장 32.80절 c6c-D5 — 묶음을 끝내면 늘 한 번).
+// World 장부 밖 handle listener가 본 것이다(28장 32.80절 c6c-D5 — 묶음을 끝내면 늘 한 번, 32.81절
+// c6c2-D5 — 옮김 표 할당 실패에도 짝은 옮긴다).
+struct OutcomeRemapSeen {
+    ObjectHandle old;
+    ObjectHandle moved;
+    uint32 calls = 0;
+};
+
 uint32 OutcomeCountRemap(void* owner, ActorRegenerationRemap remap, void* user) noexcept {
-    static_cast<void>(remap);
-    static_cast<void>(user);
-    ++*static_cast<uint32*>(owner);
+    auto& seen = *static_cast<OutcomeRemapSeen*>(owner);
+    ++seen.calls;
+    seen.moved = remap(user, seen.old);
     return 0;
 }
 
@@ -790,7 +797,8 @@ TEST(ScriptWorld_RegenerationAllocationFailures) {
             Scene scene;
             REQUIRE(Populate(fixture, scene));
             // World 장부 밖 handle listener(28장 32.80절 c6c-D5): 객체를 끝낸 시도마다 한 번이다.
-            uint32 remaps = 0;
+            OutcomeRemapSeen remaps;
+            remaps.old = scene.rig;
             REQUIRE(fixture.world->AddRegenerationHandleListener(&OutcomeCountRemap, &remaps));
             REQUIRE(fixture.Request(revision));
             fixture.failing.FailOnAttempt(attempt);
@@ -807,12 +815,18 @@ TEST(ScriptWorld_RegenerationAllocationFailures) {
             if (outcome.incomplete) {
                 ++incomplete;
                 CHECK(outcome.pairs.IsEmpty() && outcome.ended.IsEmpty());
-                CHECK(logs.Contains("could not be recorded"));
+                // runtime 기록(c6c-D2)이나 session 사본(c6c2-D5) 할당 실패다.
+                CHECK(logs.Contains("could not be recorded") ||
+                      logs.Contains("could not be copied"));
             }
 
             const ObjectHandle now = fixture.world->FindActorByEntityId(scene.entity);
             const bool ended = result.error == ErrorCode::None || now != scene.rig;
-            CHECK(remaps == (ended ? 1u : 0u));
+            CHECK(remaps.calls == (ended ? 1u : 0u));
+            // 살아 있는 새 Rig(재생성·옛 revision으로 다시 만듦)은 listener에서 옮겨졌다.
+            if (ended && !now.IsNull()) {
+                CHECK(remaps.moved == now);
+            }
             // 짝 0개로 끝난 시도(옮기기 전 잃음 — must 1 경로)도 listener가 한 번 불렸다.
             if (ended && !outcome.incomplete && outcome.pairs.IsEmpty()) {
                 ++unpaired;
@@ -1106,6 +1120,42 @@ TEST(ScriptWorld_RegenerationReportsPairs) {
     CHECK(again.regeneration.pairs.IsEmpty());
     CHECK(fixture.session->Runtime()->LastRegeneration().pairs.IsEmpty());
     fixture.session->SetReloadObserver(nullptr, nullptr);
+}
+
+// session 사본(28장 32.81절 c6c2-D5 should 1): session reload 뒤 같은 runtime을 직접 다시
+// reload해 runtime 결과가 바뀌어도 session LastReload의 재생성 결과는 그대로다.
+TEST(ScriptWorld_RegenerationSessionKeepsOutcome) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Open());
+    Scene scene;
+    REQUIRE(Populate(fixture, scene));
+
+    REQUIRE(fixture.Request(Revision::Grow));
+    REQUIRE(fixture.Tick());
+    const ScriptSessionReload& result = fixture.session->LastReload();
+    REQUIRE(result.error == ErrorCode::None || FailWith("reload", result.reason));
+    REQUIRE(result.regeneration.pairs.Size() == 2);
+    const ScriptRegenerationPair rigPair = result.regeneration.pairs[0];
+    const ScriptRegenerationPair gearPair = result.regeneration.pairs[1];
+
+    const sparks::BytecodeModule* const program[] = {
+        fixture.revisions[static_cast<uint32>(Revision::Shrink)]};
+    fixture.reason.Clear();
+    auto direct = fixture.session->Runtime()->ReloadModules(
+        program, sparks::VmReloadExecutions::Cancel, fixture.reason);
+    REQUIRE(direct || FailWith("direct", fixture.reason.View()));
+    REQUIRE(direct.Value().regenerated == 1);
+    CHECK(fixture.session->Runtime()->LastRegeneration().pairs.Size() == 1);
+
+    const ScriptSessionReload& kept = fixture.session->LastReload();
+    REQUIRE(kept.regeneration.pairs.Size() == 2);
+    CHECK(kept.regeneration.pairs[0].old == rigPair.old);
+    CHECK(kept.regeneration.pairs[0].fresh == rigPair.fresh);
+    CHECK(kept.regeneration.pairs[1].old == gearPair.old);
+    CHECK(kept.regeneration.pairs[1].fresh == gearPair.fresh);
+    CHECK(kept.regeneration.ended.IsEmpty());
 }
 
 // 짝 없이 끝난 부분(c6c-D1): Shrink reload는 (옛 Rig→새 Rig) 하나와 ended {옛 Gear}다.

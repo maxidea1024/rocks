@@ -25,6 +25,19 @@ ObjectHandle WorldRegenerationRemap(void* user, ObjectHandle old) noexcept {
     return fresh != nullptr ? *fresh : old;
 }
 
+// 옮김 표를 만들지 못했을 때의 옛 → 새다(28장 32.81절 c6c2-D5 — 쌍 목록을 선형으로 찾는다, 할당
+// 없음). 짝 없는 옛 Actor root → 새 root 항목은 없다.
+ObjectHandle WorldRegenerationPairRemap(void* user, ObjectHandle old) noexcept {
+    for (const ScriptRegenerationPair& pair :
+         *static_cast<const Span<const ScriptRegenerationPair>*>(user)) {
+        if (pair.old == old) {
+            return pair.fresh;
+        }
+    }
+
+    return old;
+}
+
 void AddRegenerationFields(ScriptRegenerationRestoreReport& report,
                            const ActorRegenerationFieldOutcome& fields) noexcept {
     report.fields += fields.written;
@@ -274,18 +287,22 @@ void ScriptWorldRegeneration::ReplaceHandles(Span<const ScriptRegenerationPair> 
     }
 
     // 쌍이 비어도(묶음을 모두 잃음) 옮기기를 부른다 — 장부 밖 listener가 끝난 객체를 가린다(28장
-    // 32.80절 c6c-D5). 옮김 표를 만들지 못하면 빈 표(항등)로 부른다: handle은 옮기지 못하지만
-    // listener가 끝난 객체를 잃은 것으로 남기고 World의 끝낸 객체 표가 비워진다.
-    if (auto built = BuildMoves(pairs, nullptr); !built) {
+    // 32.80절 c6c-D5). 옮김 표를 만들지 못하면 쌍 목록을 선형으로 찾는다(32.81절 c6c2-D5): 짝은
+    // 옮기고 끝난 객체만 잃은 것으로 남는다. 짝 없는 옛 Actor root를 가리키는 handle만 끝난 root에
+    // 남는다(Error 로그).
+    auto built = BuildMoves(pairs, nullptr);
+    if (!built) {
         Log::Error(LogScriptWorld,
-                   "Native handles to regenerated objects in World {World} were not moved to the "
-                   "new objects ({Error}); they still point at the ended objects",
+                   "Native handles to the root components of regenerated Actors in World {World} "
+                   "were not moved to the new roots ({Error}); they still point at the ended "
+                   "roots",
                    world_->Name(), ErrorCodeName(built.Error()));
         moves_.Clear();
         movesReady_ = false;
     }
 
-    auto remapped = world_->RemapRegeneratedHandles(&WorldRegenerationRemap, &moves_);
+    auto remapped = built ? world_->RemapRegeneratedHandles(&WorldRegenerationRemap, &moves_)
+                          : world_->RemapRegeneratedHandles(&WorldRegenerationPairRemap, &pairs);
     if (!remapped) {
         Log::Error(LogScriptWorld,
                    "Native handles to regenerated objects in World {World} were not moved to the "

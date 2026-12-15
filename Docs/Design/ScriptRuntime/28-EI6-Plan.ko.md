@@ -1459,3 +1459,34 @@
   - `ScriptWorld_RegenerationIsolatesAwakeFault` 보강: Awake fault로 잃은 Walker는 `ended`에 있고 `pairs`에 없다. 살아남은 Walker는 (옛→새) 쌍이다.
   - `ScriptWorld_RegenerationRemapsWhenAllLost`(c6c-D5 must 1): Walker 하나만 있는 묶음에서 그 Walker를 Awake fault로 잃으면 World handle listener가 한 번 불리고, 그 안에서 옛 Walker가 `IsEndedForRegeneration`이다. 결과는 `pairs` 비었음·`ended` {옛 Walker}다. Awake fault는 옮긴 뒤의 생성 끝 실패라 remap은 버려질 새 Walker를 준다(c6b-D6 한계). 짝 0개 경로는 아래 할당 실패 전수가 센다.
   - `ScriptWorld_RegenerationAllocationFailures` 보강: 성공·거부 시도마다 결과가 `incomplete`이거나, 재생성했으면 (옛 Rig→지금 Rig) 쌍이 있고, 잃었으면 옛 Rig이 `ended`에 있다. 종료 뒤 거부(지금 Rig이 옛 Rig과 다름)도 그 쌍이 있다. `incomplete` 시도가 있고 그때 Error 로그다. World handle listener는 객체를 끝낸 시도(성공·종료 뒤 거부)마다 한 번, 끝내기 전 거부면 0번 불린다(옮김 표 할당 실패 포함 — must 1). 짝 0개로 끝난 시도(표 확보 실패로 모두 잃음)가 있다.
+
+### 32.81 EI6c6c2 상세 — 한 층 풀기의 잃은 노드(개정 315)
+
+2026-12-15 코드 확인(32.80절 c6c-D6, c6b 리뷰 should 2). 다시 만드는 추적 항목 경로를 모두 봤다:
+
+- 원형 바꿔 끼우기(`RebindInstanceArchetype`)는 노드 모양이 같아 번호가 그대로다.
+- 다시 spawn하는 경로(Respawn·Rebase·MakeVariant·Apply)는 수집을 거친다(이미 `lostNodes`를 쓴다).
+- 중첩 층 빼기는 c6c1에서 고쳤다.
+- 완전 풀기(PrefabUnpack)는 override를 모두 버리는 조작이라 잃은 노드를 옮길 곳이 없다. `unappliedIncomplete`는 버린 항목 수 보고만 덜 정확하게 하므로 받는다.
+- 남는 것은 한 층 풀기(`BuildPrefabUnpackLayers` — PrefabUnpackLayers.cpp)다. 직속 중첩 층마다 새 항목 J를 만들면서 노드 handle은 옛 항목에서 옮긴다. 그런데 잃은 노드 표시(`lostNodes`)와 그 override의 `unapplied`는 옮기지 않는다. 그래서 J의 다음 수집이 잃은 노드를 사용자 삭제(`removed`)로 적고 override를 버린다.
+
+결정:
+
+- **c6c2-D1 잃은 원형 노드:** J 노드 k가 옛 항목 노드 at과 짝이고 at이 옛 `lostNodes`에 있으면 k를 J `lostNodes`에 더한다(k 오름차순으로 돈다 — 정렬이 지켜진다).
+- **c6c2-D2 잃은 추가 노드:** J 추가 노드 i가 다음 중 하나면 잃은 노드다. J `unapplied`에 (Added, i)를 더한다(그 노드는 다시 spawn하면 만들어지거나 고아로 남는다 — 수집이 옛 주소째 옮긴다).
+  - 옛 항목 추가 노드 mine과 짝인데 handle이 null이고, 옛 `unapplied`에 (Added, mine)이 있다.
+  - 옛 원형 노드 at을 넘겨받았는데 at이 옛 `lostNodes`에 있다.
+- **c6c2-D3 잃은 노드의 값·키:** merged의 값·키 항목 주소가 J의 잃은 원형 노드나 잃은 추가 노드면 J `unapplied`에 더한다. 지금 셈(고아 칸·타입 버전 다름)과 같은 갈래에서 하므로 (kind, entry) 순서와 중복 없음이 지켜진다.
+- **c6c2-D5 c6c1 리뷰 반영(9d2326f10 — must 없음, should 2·nit 2):**
+  - should 1 — session span 수명: `ScriptSessionReload.regeneration`이 runtime 배열을 가리켰다. 그런데 이 runtime을 포함한 공유 reload(`ScriptTypeShare::ReloadModules`)가 비우거나 다시 할당하면, 다음 `ApplyPendingReload` 전에도 엉뚱한 값이나 놓인 메모리를 가리킨다. 이제 session이 결과를 자기 배열 둘로 복사해 쥔다. 복사 할당이 실패하면 두 목록을 비운 채 `incomplete`와 Error 로그다. 수명은 문서대로 다음 적용·`EndWorld`·`Close`까지다.
+  - should 2 — 옮김 표 없이 부를 때: c6c1은 `BuildMoves` 할당 실패면 빈 표(항등)로 불렀다. 그래서 다시 만든 객체도 listener에 "끝났고 옮겨지지 않음"으로 보여, Prefab이 그 노드를 잃은 것으로 적었다. 이제 표가 없으면 쌍 목록을 선형으로 찾는 remap을 쓴다(할당 없음). 짝은 옮기고 끝난 객체만 잃은 것으로 남는다. 짝 없는 옛 Actor root → 새 root 항목만 빠지고, 그 handle은 끝난 root를 가리킨다(Error 로그가 알린다).
+  - nit 3 — `ScriptRegenerationOutcome` 주석: `ended`는 의도한 버림(새 revision이 지운 부분)과 실패로 잃은 부분을 구분하지 않는다.
+  - nit 4 — 중첩 층 빼기의 번호 옮기기는 A' 노드와 지금 원형 노드가 일대일이다(`FindNode`가 주소 하나에 노드 하나). 아래 시험이 확인한다.
+- **c6c2-D4 incomplete:** 옛 항목이 `unappliedIncomplete`면 J도 그 표시를 받는다. 잃은 노드 목록이 모자랄 수 있으므로 J의 수집이 거부한다(c6b-D4와 같다). 풀기 자체는 막지 않는다. 본문은 추적을 떠나고 J는 같은 판정을 받는다.
+- **시험:**
+  - `PrefabRegeneration_UnpackOneLevelKeepsLostNode`: Outer 인스턴스의 중첩 층 Actor leafA(저작 O score)를 재생성으로 잃은 뒤 한 층 풀면 J `lostNodes`가 하나, J `unapplied`에 leafA score 값이 있다. J 저장(CapturePrefabPlacement)은 `removed`가 비었고 leafA 값을 옛 주소째 옮긴다.
+  - `PrefabRegeneration_UnpackOneLevelKeepsLostAdded`: 중첩 층 leafRoot 아래 O 추가 SaveComponent(withPart)를 잃게 한다. 방법은 leafRoot Actor 재생성이다. 잃은 추가 노드의 `unapplied`(Added)가 J로 옮는다.
+  - `PrefabEditing_RemoveNestedKeepsLostNode`(c6c1 중첩 층 빼기 고침): V에 Duo 층 셋이 있다(층 순서는 더한 순). 둘째 층 extra의 score를 셋째 층을 더하는 다시 spawn으로 추적 집합에 기록한 뒤 그 Actor를 재생성으로 잃고 첫 층을 뺀다. 그러면 둘째 층 extra의 번호가 바뀌는데(그래서 번호 옮기기를 가려낸다), 빼기가 성공하고 다시 spawn한 extra가 그 score를 받는다.
+  - `ScriptWorld_RegenerationAllocationFailures` 보강(c6c2-D5 should 2): World handle listener가 옛 Rig의 remap 결과를 적는다. 재생성한 시도마다 그 값이 지금 Rig이다(옮김 표 할당 실패 시도 포함).
+  - `ScriptWorld_RegenerationSessionKeepsOutcome`(c6c2-D5 should 1): session reload(Grow) 뒤 같은 runtime에 직접 다시 reload(Shrink)해 runtime 결과가 바뀌어도, session `LastReload().regeneration`의 쌍 둘이 그대로다. 공유 reload가 runtime 결과를 바꾸는 것과 같은 경로다.
+  - incomplete 물려받기는 시험하지 않는다. 편집 장면(SaveScene)의 PrefabWorld에 실패 주입 allocator가 없다. c6b의 실패 주입 시험은 PrefabWorld 단독이다. 같은 대입 한 줄이다.
