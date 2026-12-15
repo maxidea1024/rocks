@@ -46,7 +46,30 @@ Result<void> SceneLaneRenderer::Open(RenderLaneContext& context, ShaderSet& shad
     return Result<void>::Success();
 }
 
+Result<void> SceneLaneRenderer::Open(RenderLaneContext& context, EngineRenderResources& resources,
+                                     const SharedConstantSlotTable& slots,
+                                     const RendererGpuMaterialHooks& hooks) noexcept {
+    if (resources.Shaders() == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    RendererGpuMaterialHooks withProvider = hooks;
+    if (withProvider.provider == nullptr) {
+        withProvider.provider = resources.Provider();
+    }
+
+    if (auto opened =
+            Open(context, *resources.Shaders(), resources.ProjectShaders(), slots, withProvider);
+        !opened) {
+        return opened;
+    }
+
+    resources_ = &resources;
+    return Result<void>::Success();
+}
+
 void SceneLaneRenderer::Close(RenderLaneContext& context) noexcept {
+    resources_ = nullptr;
     // 종료 순서는 Sandbox ScreenRenderer와 같다: 파이프라인 캐시 → 장면 → 그래프 풀.
     if (cache_) {
         cache_->Clear();
@@ -72,6 +95,12 @@ void SceneLaneRenderer::Render(RenderFrameContext& context,
                    "A scene frame arrived before the scene lane renderer was opened; it is not "
                    "drawn");
         return;
+    }
+
+    // Project 집합 교체를 따른다(MaterialSystem 11.6절 MDS-3 세부 — 실패하면 지금 집합으로 그린다,
+    // 원인은 RendererLaneScenes가 Error로 남긴다).
+    if (resources_ != nullptr) {
+        (void)scenes_.SetProjectShaders(*cache_, resources_->ProjectShaders());
     }
 
     scenes_.SetSubsurfaceSamplingChannel(packet.settings.subsurfaceSamplingChannel);

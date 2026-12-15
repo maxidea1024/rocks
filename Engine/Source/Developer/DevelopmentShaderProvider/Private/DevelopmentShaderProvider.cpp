@@ -764,8 +764,7 @@ struct DevelopmentShaderProvider::State {
     void MaterialRebuildLoop() noexcept {
         uint64 done = 0;
         while (stopMaterialRebuild.Wait(0) != platform::WaitResult::Signaled) {
-            const bool changed =
-                bundleTable->WaitForChange(done, MaterialRebuildIdleMilliseconds);
+            const bool changed = bundleTable->WaitForChange(done, MaterialRebuildIdleMilliseconds);
             const bool requested = platform::AtomicExchange<platform::MemoryOrder::AcquireRelease>(
                                        &materialRebuildRequested, 0u) != 0;
             if (!changed && !requested) {
@@ -820,7 +819,8 @@ struct DevelopmentShaderProvider::State {
             }
 
             ShaderBundleRebuildReport report(allocator);
-            auto rebuilt = project->Rebuild(format.View(), views.View(), report, progress.Control());
+            auto rebuilt =
+                project->Rebuild(format.View(), views.View(), report, progress.Control());
             if (!rebuilt) {
                 notice.succeeded = false;
                 if (rebuilt.Error() == ErrorCode::Cancelled) {
@@ -884,6 +884,9 @@ struct DevelopmentShaderProvider::State {
             platform::LockGuard material(materialGate);
             failedMaterials = Move(failed);
             processedGeneration = current.generation;
+            // 렌더러 다시 판정 세대(ShaderProvider::BundleProvisionGeneration)다 — 표 세대가
+            // 그대로인 다시 만들기(새 Project 형식)에서 빠진 묶음도 렌더러가 보게 늘 올린다.
+            ++provisionGeneration;
         }
 
         notice.elapsedMilliseconds =
@@ -899,17 +902,17 @@ struct DevelopmentShaderProvider::State {
                       static_cast<uint64>(formatIds.Size()));
         }
 
-        progress.Finish(cancelled            ? ProgressOutcome::Cancelled
+        progress.Finish(cancelled          ? ProgressOutcome::Cancelled
                         : notice.succeeded ? ProgressOutcome::Succeeded
                                            : ProgressOutcome::Failed);
         Publish(notice);
     }
 
-    DevelopmentMaterialBundleState BundleState(StringView formatId,
-                                               uint64 bundleId) const noexcept {
+    render::MaterialBundleProvision BundleState(StringView formatId,
+                                                uint64 bundleId) const noexcept {
         if (ShaderLibraryReloader* project = Published(ShaderLibraryKind::Project);
             project != nullptr && project->ContainsReadyBundle(formatId, bundleId)) {
-            return DevelopmentMaterialBundleState::Ready;
+            return render::MaterialBundleProvision::Ready;
         }
 
         const DevelopmentMaterialBundleCurrent current = bundleTable->Current();
@@ -918,17 +921,17 @@ struct DevelopmentShaderProvider::State {
             if (processedGeneration == current.generation) {
                 for (const FailedMaterialBundle& failed : failedMaterials) {
                     if (failed.bundleId == bundleId && failed.formatId.View() == formatId) {
-                        return DevelopmentMaterialBundleState::Failed;
+                        return render::MaterialBundleProvision::Failed;
                     }
                 }
             }
         }
 
         if (current.snapshot && current.snapshot->Contains(formatId, bundleId)) {
-            return DevelopmentMaterialBundleState::Pending;
+            return render::MaterialBundleProvision::Pending;
         }
 
-        return DevelopmentMaterialBundleState::Unknown;
+        return render::MaterialBundleProvision::Unknown;
     }
 
     // 바뀐 원문으로 만든 라이브러리를 다시 만들고 로그·통지를 낸다(SSD70·SSD71).
@@ -1051,6 +1054,8 @@ struct DevelopmentShaderProvider::State {
     Array<String> projectFormats;
     Array<FailedMaterialBundle> failedMaterials;
     uint64 processedGeneration = 0;
+    // 다시 만들기가 끝날 때마다 오르는 묶음 상태 세대다(materialGate).
+    uint64 provisionGeneration = 0;
     platform::Thread materialRebuildThread;
     platform::ManualResetEvent stopMaterialRebuild;
     bool materialRebuildStarted = false;
@@ -1268,30 +1273,19 @@ usize DevelopmentShaderProvider::BuiltLibraryCount() const noexcept {
     return count;
 }
 
-DevelopmentMaterialBundleState
-DevelopmentShaderProvider::MaterialBundleState(StringView formatId,
-                                               uint64 bundleId) const noexcept {
+render::MaterialBundleProvision
+DevelopmentShaderProvider::BundleProvision(StringView formatId, uint64 bundleId) const noexcept {
     return state_->BundleState(formatId, bundleId);
+}
+
+uint64 DevelopmentShaderProvider::BundleProvisionGeneration() const noexcept {
+    platform::LockGuard lock(state_->materialGate);
+    return state_->provisionGeneration;
 }
 
 uint64 DevelopmentShaderProvider::ProcessedMaterialGeneration() const noexcept {
     platform::LockGuard lock(state_->materialGate);
     return state_->processedGeneration;
-}
-
-const char* DevelopmentMaterialBundleStateName(DevelopmentMaterialBundleState state) noexcept {
-    switch (state) {
-    case DevelopmentMaterialBundleState::Unknown:
-        return "Unknown";
-    case DevelopmentMaterialBundleState::Pending:
-        return "Pending";
-    case DevelopmentMaterialBundleState::Ready:
-        return "Ready";
-    case DevelopmentMaterialBundleState::Failed:
-        return "Failed";
-    }
-
-    return "unknown";
 }
 
 } // namespace rocks::shader

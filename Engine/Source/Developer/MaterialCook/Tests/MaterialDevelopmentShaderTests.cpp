@@ -1,5 +1,6 @@
 #include "MaterialCookProcessorTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Core/Memory/SharedPtr.h>
 #include <DevelopmentShaderProvider/DevelopmentShaderProvider.h>
 #include <MaterialCook/MaterialShaderBundles.h>
@@ -9,8 +10,8 @@
 #include <ShaderCompiler/ShaderLibraryReloader.h>
 
 // 개발 머티리얼 셰이더 공급 시험이다(Docs/Design/MaterialSystem 11.6절 SP-AS6 "MDS-1 세부" 시험
-// 2·3항): binding Collect, reloader Rebuild의 묶음 빼기, 공급자 다시 만들기 스레드와 묶음 상태. 실제
-// 컴파일이라 워커·도구 저장소가 없으면 SKIP이다.
+// 2·3항): binding Collect, reloader Rebuild의 묶음 빼기, 공급자 다시 만들기 스레드와 묶음 상태.
+// 실제 컴파일이라 워커·도구 저장소가 없으면 SKIP이다.
 namespace rocks::material_cook_test {
 
 namespace {
@@ -77,8 +78,8 @@ const char* CompileSkipReason(shader_source_test::Fixture& work, const char* nam
     return nullptr;
 }
 
-// 시험 머티리얼을 쿠킹하고 binding Collect로 묶음을 받는다. 그동안 전역 원천은 다른 binding(빈 표)을
-// 쥐고 있다 — 구독자 Collect가 막히지 않고 자기 binding을 쓰는지 본다(MDS3).
+// 시험 머티리얼을 쿠킹하고 binding Collect로 묶음을 받는다. 그동안 전역 원천은 다른 binding(빈
+// 표)을 쥐고 있다 — 구독자 Collect가 막히지 않고 자기 binding을 쓰는지 본다(MDS3).
 bool MakeDevelopmentBundles(ProcessorScene& scene, const shader::ShaderTypeRegistry& registry,
                             const shader::ShaderFormatSnapshot& format,
                             DevelopmentBundles& out) noexcept {
@@ -149,9 +150,9 @@ bool LoadDevelopmentRegistry(shader::ShaderTypeRegistry& registry) noexcept {
 } // namespace
 
 #if ROCKS_WITH_EDITOR_DATA
-// reloader Rebuild: 만들지 않은 형식 NotFound, Engine reloader InvalidArgument, 묶음 추가 Rebuilt·받아들인
-// 묶음, 같은 묶음 Unchanged, 깨진 묶음은 그것만 빠지고(JobFailed·진단) 좋은 묶음은 그대로, 빈 묶음은
-// 다시 비운다. 원천 구독자의 binding Collect는 전역 원천이 Bind된 동안에도 돈다.
+// reloader Rebuild: 만들지 않은 형식 NotFound, Engine reloader InvalidArgument, 묶음 추가
+// Rebuilt·받아들인 묶음, 같은 묶음 Unchanged, 깨진 묶음은 그것만 빠지고(JobFailed·진단) 좋은 묶음은
+// 그대로, 빈 묶음은 다시 비운다. 원천 구독자의 binding Collect는 전역 원천이 Bind된 동안에도 돈다.
 TEST(MaterialCook_DevelopmentRebuildLeavesOutBrokenBundles) {
     shader_source_test::Fixture work;
     if (const char* skip = CompileSkipReason(work, "materialdevrebuild")) {
@@ -205,8 +206,7 @@ TEST(MaterialCook_DevelopmentRebuildLeavesOutBrokenBundles) {
     Array<shader::MaterialShaderBundle> mixed(allocator);
     REQUIRE(bundles.broken.Views(DevelopmentFormatId, mixed));
     shader::ShaderBundleRebuildReport report(allocator);
-    CHECK(project.Rebuild(DevelopmentFormatId, good.View(), report).Error() ==
-          ErrorCode::NotFound);
+    CHECK(project.Rebuild(DevelopmentFormatId, good.View(), report).Error() == ErrorCode::NotFound);
     CHECK(engineLibraries.Rebuild(DevelopmentFormatId, good.View(), report).Error() ==
           ErrorCode::InvalidArgument);
 
@@ -258,7 +258,8 @@ TEST(MaterialCook_DevelopmentRebuildLeavesOutBrokenBundles) {
     CHECK(!project.ContainsReadyBundle(DevelopmentFormatId, bundles.brokenId));
 
     // 4. 빈 묶음은 다시 비운다.
-    REQUIRE(project.Rebuild(DevelopmentFormatId, Span<const shader::MaterialShaderBundle>(), report));
+    REQUIRE(
+        project.Rebuild(DevelopmentFormatId, Span<const shader::MaterialShaderBundle>(), report));
     CHECK(report.outcome == shader::ShaderReloadOutcome::Rebuilt);
     CHECK(project.Revision(DevelopmentFormatId) == 3);
     REQUIRE(project.ReadyBundles(DevelopmentFormatId, ready));
@@ -295,11 +296,12 @@ TEST(MaterialCook_DevelopmentProviderCompilesPublishedBundles) {
     auto created = shader::DevelopmentShaderProvider::TryCreate(allocator, host, options);
     REQUIRE(created);
     shader::DevelopmentShaderProvider& provider = *created.Value();
-    CHECK(provider.MaterialBundleState(DevelopmentFormatId, bundles.goodId) ==
-          shader::DevelopmentMaterialBundleState::Unknown);
+    CHECK(provider.BundleProvision(DevelopmentFormatId, bundles.goodId) ==
+          render::MaterialBundleProvision::Unknown);
 
     // 스레드가 뜨기 전(첫 Project 요청 전)이라 상태가 경합 없이 Pending이다.
-    auto mixed = SharedPtr<shader::DevelopmentMaterialBundleSnapshot>::TryMake(allocator, allocator);
+    auto mixed =
+        SharedPtr<shader::DevelopmentMaterialBundleSnapshot>::TryMake(allocator, allocator);
     REQUIRE(mixed);
     for (const SharedPtr<const shader::DevelopmentMaterialBundle>& bundle :
          bundles.broken.Bundles()) {
@@ -307,8 +309,8 @@ TEST(MaterialCook_DevelopmentProviderCompilesPublishedBundles) {
     }
 
     REQUIRE(table.Publish(mixed.Value()));
-    CHECK(provider.MaterialBundleState(DevelopmentFormatId, bundles.goodId) ==
-          shader::DevelopmentMaterialBundleState::Pending);
+    CHECK(provider.BundleProvision(DevelopmentFormatId, bundles.goodId) ==
+          render::MaterialBundleProvision::Pending);
 
     render::ShaderSetDesc setDesc;
     setDesc.allocator = &allocator;
@@ -330,10 +332,10 @@ TEST(MaterialCook_DevelopmentProviderCompilesPublishedBundles) {
     CHECK(notice.changedFormats == 1);
     CHECK(provider.ProcessedMaterialGeneration() == 1);
     CHECK(provider.LibraryRevision(DevelopmentFormatId, shader::ShaderLibraryKind::Project) == 2);
-    CHECK(provider.MaterialBundleState(DevelopmentFormatId, bundles.goodId) ==
-          shader::DevelopmentMaterialBundleState::Ready);
-    CHECK(provider.MaterialBundleState(DevelopmentFormatId, bundles.brokenId) ==
-          shader::DevelopmentMaterialBundleState::Failed);
+    CHECK(provider.BundleProvision(DevelopmentFormatId, bundles.goodId) ==
+          render::MaterialBundleProvision::Ready);
+    CHECK(provider.BundleProvision(DevelopmentFormatId, bundles.brokenId) ==
+          render::MaterialBundleProvision::Failed);
 
     auto good = SharedPtr<shader::DevelopmentMaterialBundleSnapshot>::TryMake(allocator, allocator);
     REQUIRE(good);
@@ -343,10 +345,10 @@ TEST(MaterialCook_DevelopmentProviderCompilesPublishedBundles) {
     REQUIRE(provider.WaitForReload(notice.sequence, MaterialRebuildWaitLimitMilliseconds, second));
     CHECK(second.succeeded);
     CHECK(provider.ProcessedMaterialGeneration() == 2);
-    CHECK(provider.MaterialBundleState(DevelopmentFormatId, bundles.goodId) ==
-          shader::DevelopmentMaterialBundleState::Ready);
-    CHECK(provider.MaterialBundleState(DevelopmentFormatId, bundles.brokenId) ==
-          shader::DevelopmentMaterialBundleState::Unknown);
+    CHECK(provider.BundleProvision(DevelopmentFormatId, bundles.goodId) ==
+          render::MaterialBundleProvision::Ready);
+    CHECK(provider.BundleProvision(DevelopmentFormatId, bundles.brokenId) ==
+          render::MaterialBundleProvision::Unknown);
     provider.Shutdown();
     table.Reset();
 }

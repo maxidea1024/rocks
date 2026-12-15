@@ -98,30 +98,41 @@ World 새 헤더 `World/ScopedMovementUpdate.h`:
 
 - `enum class ScopedUpdateMode : uint8 { Immediate, Deferred }`(UE `EScopedUpdate::ImmediateUpdates`·`DeferredUpdates`). 그룹 갱신(`DeferredGroupUpdates`)은 들이지 않는다 — UE CVar `bEnableGroupedComponentMovement` 기본 꺼짐이고 "Experimental"이다.
 - `class ScopedMovementUpdate`(UE 이름, 복사·이동·heap 생성 금지 — 스택에만 둔다):
-  - `ScopedMovementUpdate(World& world, ObjectHandle component, ScopedUpdateMode mode = ScopedUpdateMode::Deferred)` — `component`가 null이거나 살아 있는 `SceneComponent`가 아니면 아무것도 하지 않는 범위다(UE null owner — `FScopedCapsuleMovementUpdate(UpdatedComponent, bEnabled)`가 꺼지면 null을 넘기는 것과 같다).
+  - `ScopedMovementUpdate(World& world, ObjectHandle component, ScopedUpdateMode mode = ScopedUpdateMode::Deferred)`. `component`가 null이거나 옛 세대(없는 객체)면 아무것도 하지 않는 범위다(UE null owner·`IsValid` 거짓 — `FScopedCapsuleMovementUpdate(UpdatedComponent, bEnabled)`가 꺼지면 null을 넘기는 것과 같다). 살아 있는 객체가 `SceneComponent`가 아니면 계약 위반이라 Error를 남기고 아무것도 하지 않는 범위다.
   - `IsDeferringUpdates()`, `RevertMove()`, `HasMoved(bool testTransform = true)`(UE `EHasMovedTransformOption`), `IsTransformDirty()`, `GetTeleport()`, `GetInitialTransform()`, `GetComponent()`.
+  - 메서드·소멸자는 컴포넌트를 World에서 다시 빌린다. 부르는 쪽이 그 컴포넌트를 빌린 채 부르면 Busy라 Error다(범위 안 코드는 컴포넌트를 짧게만 빌린다 — 캐릭터 이동의 `MoveUpdatedComponentWith`와 같다).
 - `struct MovementOverlap { ObjectHandle component; bool fromSweep; HitResult hit; }` — 미룬 겹침 하나다(UE `FOverlapInfo`). `PrimitiveComponent`의 내부 `PendingOverlap`을 이 공개 타입으로 바꾼다.
-- `SceneComponent::IsDeferringMovementUpdates()`·`GetCurrentScopedMovement()`(UE 이름).
+- `SceneComponent::IsDeferringMovementUpdates()`·`GetCurrentScopedMovementDepth()`(UE `GetCurrentScopedMovement`는 스택 범위 포인터를 돌려주지만 Rocks 컴포넌트는 스택 주소를 갖지 않는다 — 11.3.2절).
 - Gameplay `CharacterMovementSettings::enableScopedMovementUpdates`(기본 참 — UE `bEnableScopedMovementUpdates`, 일반 설정·Advanced), World `ProjectileMovementComponent::simulationUseScopedMovement`(기본 거짓 — UE `bSimulationUseScopedMovement`, `PMC:204` 시뮬레이션 반복 전체를 감싼다).
 
 ### 11.3.2 범위 쌓기
 
-- 컴포넌트는 지금 범위 하나를 가리키고, 범위는 바깥 범위를 가리킨다(UE `ScopedMovementStack` — 할당 없는 연결로 한다). 미루는 범위만 쌓는다(UE `BeginScopedMovementUpdate`는 미룰 때만).
+- **범위 기록은 컴포넌트가 갖는다.** `SceneComponent`는 깊이 순 범위 기록 배열(시작 상대·월드 transform, 시작 부착 부모, 움직임 표시, teleport, 미룬 목록 시작 길이)을 갖고, 스택의 `ScopedMovementUpdate`는 handle·깊이·모드만 갖는다. 컴포넌트가 스택 객체 주소를 갖지 않으므로 범위가 어떻게 끝나든(컴포넌트 파괴·등록 해제·다시 빌리기 실패) 끝난 스택 객체를 따라가는 일이 없다(UE는 `ScopedMovementStack` 포인터 배열을 `OnComponentDestroyed`에서 `Reset`해 막는다 — `SC:1482`). 기록 배열은 컴포넌트 allocator로 할당하고, 할당이 실패하면 Error를 남기고 그 범위는 미루지 않는 범위다(계약을 조용히 바꾸지 않는다).
+- 미루는 범위만 쌓는다(UE `BeginScopedMovementUpdate`는 미룰 때만).
 - 미루는 범위 안에서 Immediate를 만들면 Deferred로 바꾸고 Error를 남긴다(UE `ScopedMovementUpdate.cpp:25–35` — 계약 위반). 로그는 UE처럼 100번 뒤에는 32프레임에 한 번으로 줄이지 않고 범위마다 남긴다(Rocks는 계약 위반을 크게 남긴다).
-- 범위는 시작 상대 transform(위치·회전·scale)과 월드 transform을 기억한다. `IsTransformDirty`는 지금 월드 transform이 시작 값과 `SmallNumber`(1e-8) 안에서 같지 않은지다(UE `FTransform::Equals(…, UE_SMALL_NUMBER)` — 회전은 부호 반대도 같다).
-- 범위가 끝날 때(소멸자) 컴포넌트를 다시 빌려 끝낸다: 바깥 범위가 있으면 합치고(11.3.4절), 없으면 미룬 일을 한다(11.3.5절). 컴포넌트가 그새 사라졌으면 아무것도 하지 않는다(UE `IsValid(Owner)`).
-- 범위 순서가 어긋나면(지금 범위가 이 범위가 아님) Error다(UE `checkSlow(CurrentScopedUpdate == &CompletedScope)`).
+- `IsTransformDirty`는 지금 월드 transform이 시작 값과 `SmallNumber`(1e-8) 안에서 같지 않은지다(UE `FTransform::Equals(…, UE_SMALL_NUMBER)` — 회전은 부호 반대도 같다).
+- 컴포넌트가 등록 해제되거나 파괴될 때 기록 배열과 미룬 목록을 비운다(UE `OnComponentDestroyed` `Reset`).
+- 범위가 끝날 때(소멸자) 컴포넌트를 다시 빌린다.
+  - 없으면(옛 세대) 아무것도 하지 않는다(UE `IsValid(Owner)`).
+  - 기록 수가 이 범위 깊이보다 작으면 등록 해제·파괴가 비운 것이라 조용히 돌아간다(UE `EndScopedMovementUpdate`의 빈 스택 "Special case when shutting down" — `SC:1257`).
+  - 파괴 대기·등록 해제 상태면 이 깊이 이상 기록을 잘라 끝 처리 없이 돌아간다.
+  - 기록 수가 깊이보다 크면 안쪽 범위가 끝나지 못한 것(순서 어긋남 — UE `checkSlow(CurrentScopedUpdate == &CompletedScope)`)이라 Error를 남기고 안쪽 기록을 이 범위에 합친 뒤 계속한다.
+  - 다시 빌리기가 없음 말고 다른 이유(Busy 등)로 실패하면 Error다. 기록은 남지만 바깥 범위 끝이나 다음 범위 시작이 깊이 불일치로 잡아 정리한다(포인터가 없어 미정의 동작은 없다).
+- 기록을 꺼낸 뒤(UE `SC:1264` — 끝 처리 중 갱신이 다시 미뤄지지 않고, 알림이 같은 컴포넌트에 새 가장 바깥 범위를 열 수 있다) 바깥 범위가 있으면 합치고(11.3.4절), 없으면 미룬 일을 한다(11.3.5절).
 
 ### 11.3.3 미루는 동안
 
-Rocks 월드 행렬은 lazy 계산이라(부착 자손까지 dirty 표시) 범위 안에서도 자기·자손 위치 getter는 늘 새 값이다 — UE는 자식 `ComponentToWorld`도 끝까지 옛 값이라 이 점은 Rocks가 더 낫다. 미루는 것은 다음이다.
+Rocks 월드 행렬은 lazy 계산이라(부착 자손까지 dirty 표시) 범위 안에서도 자기·자손 위치 getter는 늘 새 값이다 — UE는 자식 `ComponentToWorld`도 끝까지 옛 값이라 이 점은 Rocks가 더 낫다. bounds도 lazy라 미룰 것이 없다. 미루는 것은 다음이다.
 
-1. **transform 통지.** `NotifyTransformUpdated`·부모에서 내려오는 `PropagateTransformUpdated`가 자기와 자손의 `OnTransformUpdated`(body 자세·render 변환·내비 통지)를 부르지 않는다(UE `PropagateTransformUpdate`의 `IsDeferringMovementUpdates` 갈래). 그때의 teleport 방식(`MoveComponent` 범위 값 — 7.1.10절)을 범위에 올린다(None < TeleportPhysics < ResetPhysics, 큰 쪽만 남는다 — UE `SetHasTeleported`). 그래서 범위 안에서 body는 옛 자세다 — 자기 body를 보는 질의(`LineTraceComponent` 등)는 옛 자세를 본다(UE와 같다).
-2. **overlap 갱신.** `UpdateOverlaps`는 범위에 "움직임"만 표시한다(UE `ForceOverlapUpdate`). `MoveComponent`가 옮겼으면 sweep 대기 겹침을 컴포넌트의 미룬 겹침 목록에 붙인다(UE `AppendOverlapsAfterMove`).
+1. **transform 통지.** `NotifyTransformUpdated`·부모에서 내려오는 `PropagateTransformUpdated`가 자기와 자손의 `OnTransformUpdated`(body 자세·render 변환·내비 통지·오디오·빛 hook을 모두 덮는다)를 부르지 않는다(UE `PropagateTransformUpdate`의 `IsDeferringMovementUpdates` 갈래). 그때의 teleport 방식(`MoveComponent` 범위 값 — 7.1.10절)을 범위에 올린다(None < TeleportPhysics < ResetPhysics, 큰 쪽만 남는다 — UE `SetHasTeleported`). 그래서 범위 안에서 body는 옛 자세다 — 자기 body를 보는 질의(`LineTraceComponent` 등)는 옛 자세를 본다(UE와 같다).
+2. **overlap 갱신.** `UpdateOverlaps`(자식 overlap·물리 볼륨 포함 — `SceneComponent.cpp` `UpdateOverlaps` 끝)는 범위에 "움직임"만 표시한다(UE `ForceOverlapUpdate`). `UpdateBodyCollision`·`UpdateBodyGeometry`의 overlap 갱신도 같다. 직접 부르는 `UpdatePhysicsVolume`은 UE처럼 바로 한다. `MoveComponent`가 옮겼으면 sweep 대기 겹침을 컴포넌트의 미룬 겹침 목록에 붙인다(UE `AppendOverlapsAfterMove`).
 3. **막는 hit 발행.** `MoveComponent`의 막는 hit(발행 조건 7.1.10절)를 미룬 hit 목록에 붙인다(UE `AppendBlockingHitAfterMove`). `outHit`는 그대로 바로 돌려준다.
-4. **이동 끝 hook.** `OnMoveCompleted`(skeletal 순간이동 통지 — 9.5절 10)를 부르지 않는다. 움직임 없는 이동(크기 0)은 범위에 아무것도 남기지 않는다(UE는 그때 `UpdateComponentToWorld`가 없다).
 
-미룬 목록은 범위가 아니라 `PrimitiveComponent`가 갖고, 범위는 시작 때의 목록 길이를 기억한다 — 안쪽 범위의 `RevertMove`는 자기 몫만 자른다. 목록 할당이 실패하면 겹침은 끝의 전체 갱신이 다시 찾고(7.1.11절과 같다), hit는 잃으므로 Warning `ScopedBlockingHitDropped`를 남긴다.
+미루지 않는 것: `OnMoveCompleted`(skeletal 순간이동 통지 — 9.5절 10)는 지금처럼 `MoveComponent` 끝에서 이동마다 바로 부른다(UE `USkeletalMeshComponent::MoveComponentImpl`이 `Super` 성공 뒤 바로 `OnSkelMeshPhysicsTeleported.Broadcast` — `SkeletalMeshComponent.cpp:5350–5357`, 범위와 무관하다).
+
+skeletal body별 컴포넌트 질의(`PoseBodyForQuery` — 9.9.2절)는 body 자세를 컴포넌트 자세 기준 상대로 바꾼다. 범위 안에서는 body가 옛 자세이므로 기준도 body에 마지막으로 전한 컴포넌트 월드 transform(가장 바깥 범위 시작 월드 transform)을 쓴다 — 지금 컴포넌트 자세를 쓰면 범위 안 이동량만큼 어긋난다(UE는 형상을 Start에 그대로 둬 이 문제가 없다 — `WorldCollision.cpp:505–560`).
+
+미룬 목록은 범위가 아니라 `PrimitiveComponent`가 갖고, 범위 기록은 시작 때의 목록 길이를 기억한다 — 안쪽 범위의 `RevertMove`는 자기 몫만 자른다(LIFO라 정확하다). 목록 할당이 실패하면 겹침은 끝의 전체 갱신이 다시 찾고(7.1.11절과 같다), hit는 잃으므로 Warning `ScopedBlockingHitDropped`를 남긴다.
 
 UE와 같은 한계: 범위 안 `MoveOptions::skipPhysicsMove`는 끝의 전파에서 잃는다(UE도 끝 전파는 `EUpdateTransformFlags::None`).
 
@@ -131,38 +142,44 @@ UE `OnInnerScopeComplete`: 안쪽이 움직였으면(`HasMoved(true)`) 바깥에
 
 ### 11.3.5 가장 바깥 범위 끝
 
-UE `EndScopedMovementUpdate`(`SC:1264–1340`) 순서다.
+UE `EndScopedMovementUpdate`(`SC:1264–1340`) 순서다. 기록은 이미 꺼냈다(11.3.2절).
 
-1. 월드 transform이 바뀌었으면 그 범위의 teleport 방식으로 자기·자손에 `OnTransformUpdated`를 전한다(UE `PropagateTransformUpdate(true, None, TeleportType)`).
+1. 월드 transform이 바뀌었으면 그 범위의 teleport 방식으로 자기·자손에 `OnTransformUpdated`를 전한다(UE `PropagateTransformUpdate(true, None, TeleportType)`). teleport는 `MoveTeleportScope(범위 teleport)`로 넘기고(body 이동 방식을 받는 곳은 `t_moveTeleport`뿐이다 — `PrimitiveComponent::OnTransformUpdated`·skeletal `UpdateKinematicBonesToAnim(CurrentMoveTeleport())`), `applyingPhysicsResult_`는 거짓이다. `MoveTeleportScope`는 World 내부 헤더로 옮긴다.
 2. 바뀌었거나 움직임이 있었으면(갔다가 제자리로 돌아와도 지나며 겹친 것은 갱신한다) overlap을 갱신한다: Primitive는 미룬 겹침을 시작 후보로 넘기고 끝 자리에서 전체 갱신한다(7.1.11절 — UE의 끝 겹침 넷 상태 `eUseParent`·`eUnknown`·`eForceUpdate`·`eIncludesOverlaps`는 전체 질의를 건너뛰는 최적화다. Rocks는 늘 전체 갱신이라 결과는 같고 상태를 두지 않는다). Primitive가 아니면 자식 overlap·물리 볼륨 갱신이다.
-3. 미룬 hit를 차례로 발행한다. 컴포넌트가 파괴 대기가 되면 멈추고, hit마다 지금 응답을 다시 본다 — 두 컴포넌트 응답의 작은 쪽(UE `GetCollisionResponseToComponent` — 내 응답(상대 object type)과 상대 응답(내 object type)의 min)이 Block일 때만 낸다(`SC:1321–1327`).
-4. 바뀌었거나 움직임이 있었으면 그 teleport 방식으로 `OnMoveCompleted`를 한 번 부른다.
-
-목록은 발행 전에 지역으로 옮긴다(알림이 같은 컴포넌트를 다시 옮기거나 새 범위를 열 수 있다).
+3. 미룬 hit를 차례로 발행한다(목록은 발행 전에 지역으로 옮긴다 — 알림이 같은 컴포넌트를 다시 옮기거나 새 범위를 열 수 있다). 컴포넌트가 파괴 대기가 되면 멈춘다(UE `IsValid(this)` — `SC:1312`). 소유 Actor가 없으면 내지 않는다(`SC:1314`). hit마다 지금 응답을 다시 본다 — 상대 컴포넌트가 없거나(옛 handle·Primitive 아님), 어느 쪽이든 충돌이 NoCollision이면 Ignore이고, 아니면 두 응답의 작은 쪽(내 응답(상대 object type)과 상대 응답(내 object type)의 min)이다. Block일 때만 낸다(UE `GetCollisionResponseToComponent` `SC:3070–3092`, `SC:1321–1327`).
 
 ### 11.3.6 RevertMove
 
-UE `RevertMove`: 범위 몫 겹침·hit를 버리고, transform이 바뀌었으면 시작 상대 transform으로 되돌린다(setter — 미루는 중이면 통지가 미뤄지고, Immediate면 전파·overlap 갱신이 바로 된다). 움직임·teleport를 지운다. 되돌리기 setter가 실패하면 Error다(조용히 넘기지 않는다). UE는 월드 transform과 상대 transform을 함께 덮어 쓰지만 Rocks는 상대 값만 되돌린다 — 범위 중 부모가 움직였으면 UE는 둘이 어긋나고 Rocks는 부모 기준 시작 자리다.
+UE `RevertMove`: 범위 몫 겹침·hit를 버리고, transform이 바뀌었으면 시작 상대 transform으로 되돌린다. 순서는 "setter → 움직임·teleport 지움 → 목록 자르기"다 — Rocks는 setter로 되돌리므로 미루는 중이면 setter의 overlap 갱신이 범위에 움직임을 다시 표시하고, 그 뒤에 지워야 한다(UE는 필드를 직접 써 이 문제가 없다). Immediate 범위면 setter가 전파·overlap 갱신을 바로 한다. 되돌리기 setter가 실패하면 Error다(조용히 넘기지 않는다).
+
+- 가장 안쪽 범위만 `RevertMove`할 수 있다. 안쪽 범위가 살아 있는 동안 바깥 범위가 부르면 Error이고 아무것도 하지 않는다 — 목록을 컴포넌트가 갖는 설계에서 바깥이 자르면 안쪽 몫까지 사라진다(UE는 범위마다 목록이 따로다).
+- UE는 월드 transform과 상대 transform을 함께 덮어 쓰지만 Rocks는 상대 값만 되돌린다 — 범위 중 부모가 움직였으면 UE는 둘이 어긋나고(다음 갱신 뒤에야 맞는다) Rocks는 부모 기준 시작 자리다(UE의 최종 상태와 같다).
+- 범위 중 다른 부모로 다시 붙였으면 새 부모 × 옛 상대 transform이 되어 시작 월드 자리가 아니다(UE도 같은 한계). 시작 부착 부모와 다르면 Warning `ScopedRevertReparented`를 남기고 상대 값을 되돌린다.
 
 ### 11.3.7 캐릭터 이동
 
-- `PerformMovement`: `MaybeUpdateBasedMovement`부터 `OnMovementUpdated`까지를 범위로 감싼다(`enableScopedMovementUpdates`면 Deferred, 아니면 null 범위 — UE `FScopedCapsuleMovementUpdate`). `movementUpdated` 발행·`SaveBaseLocation`·`UpdateComponentVelocity`는 범위 밖이다(UE `CMC:3089–3100`).
+- `PerformMovement`: `MaybeUpdateBasedMovement`부터 `OnMovementUpdated`까지를 범위로 감싼다(`enableScopedMovementUpdates`면 Deferred, 아니면 null 범위 — UE `FScopedCapsuleMovementUpdate`). `movementUpdated` 발행·`SaveBaseLocation`·`UpdateComponentVelocity`는 범위 밖이다(UE `CMC:3089–3100`). `ApplyRepulsionForce`도 범위 밖이라(UE `CMC:1804–1805`) PH12a `LineTraceComponent`는 갱신된 body를 본다.
 - `StepUp`: 바닥 아래 검사가 끝난 뒤 늘 켠 범위를 열고, 실패 갈래마다 `RevertMove`다(UE `CMC:7623` 이후). 지금의 sweep 없는 teleport 되돌리기를 대신한다.
+- UE의 다른 범위 사용처(`MoveSmooth` `CMC:6910·6921`, `SimulateMovement`·`SimulateRootMotion` `:2225·2110`, PostPhysics 기반 이동 `:1833`, 투사체 `bUseScopedInterpolatedMove` `PMC:149`)는 Rocks에 그 함수가 생길 때 같은 범위로 감싼다.
 - 35.10절 3을 닫는다(35장은 컴포넌트 세션에 알린다).
 
 ### 11.3.8 시험
 
 `ScopedMovementTests.cpp`(Physics — 공개 API, Modular에서도 돈다):
 
-1. 미루는 동안 body는 옛 자세(장면 `ReadKinematics`)이고 컴포넌트 위치는 새 값, 끝나면 body가 따라간다. 자식 컴포넌트 위치도 범위 안에서 새 값이다.
-2. 지나가며 겹친 표적: 범위 안에서는 시작 알림이 없고, 끝에서 시작·끝 알림이 각각 한 번이다(지나치기만 한 겹침 — 7.1.11절). 끝 자리 겹침은 시작만이다.
-3. 막는 hit: 범위 안에서는 hit 이벤트가 없고 끝에서 한 번이다. 범위 안에서 상대 응답을 Overlap으로 바꾸면 끝에서 내지 않는다.
-4. `RevertMove`: 시작 자리로 돌아가고 겹침·hit 알림이 없다. 안쪽 범위의 `RevertMove`는 바깥 범위 몫을 남긴다.
+1. 미루는 동안 body는 옛 자세(장면 `ReadKinematics`)이고 컴포넌트 위치는 새 값, 끝나면 body가 따라간다. 부착 자식 컴포넌트 위치도 범위 안에서 새 값이고, 자식 Primitive body는 범위 안에서 옛 자세·끝에 따라간다.
+2. 지나가며 겹친 표적: 범위 안에서는 시작 알림이 없고, 끝에서 시작·끝 알림이 각각 한 번이다(지나치기만 한 겹침 — 7.1.11절). 끝 자리 겹침은 시작만이다. 부착 자식 Primitive의 겹침도 끝에서 갱신된다. 물리 볼륨 들어감·나감 통지는 끝에서만이다.
+3. 막는 hit: 범위 안에서는 hit 이벤트가 없고 끝에서 한 번이다. 범위 안에서 상대 응답을 Overlap으로 바꾸거나 상대를 NoCollision으로 바꾸면 끝에서 내지 않는다. 앞선 hit 알림이 컴포넌트를 파괴하면 남은 hit를 내지 않는다. 발행 중 알림이 같은 컴포넌트에 새 범위를 열고 옮겨도 목록이 섞이지 않는다.
+4. `RevertMove`: 시작 자리로 돌아가고 겹침·hit 알림이 없다. 안쪽 범위의 `RevertMove`는 바깥 범위 몫을 남긴다. 안쪽이 살아 있을 때 바깥 범위 `RevertMove`는 Error·무동작이다. 다른 부모로 다시 붙인 뒤면 Warning `ScopedRevertReparented`다. 중첩 없는 Immediate 범위의 `RevertMove`는 전파·overlap 갱신이 바로 된다.
 5. 안쪽 범위 합치기: 안쪽 끝에서는 아무 알림이 없고 바깥 끝에서 한 번이다. 미루는 범위 안의 Immediate는 Deferred가 되고 Error다.
-6. teleport: 범위 안 `TeleportPhysics` 이동이 있으면 끝의 body 이동이 teleport다(속도를 만들지 않는다 — kinematic body 속도로 본다).
-7. null·죽은 컴포넌트 범위는 아무것도 하지 않는다. 범위 중 컴포넌트가 파괴되면 끝에서 아무것도 하지 않는다.
+6. teleport: 범위 안 `TeleportPhysics` 이동이 있으면 끝의 body 이동이 teleport다(속도를 만들지 않는다 — kinematic body 속도로 본다). ResetPhysics와 TeleportPhysics가 섞이면 큰 쪽이다. skeletal 순간이동 통지(`physicsTeleported`)는 범위 안에서도 이동마다 바로 나온다.
+7. null·옛 handle 범위는 아무것도 하지 않고, SceneComponent가 아닌 객체 handle은 Error다. 범위 중 컴포넌트가 파괴·등록 해제되면 끝에서 아무것도 하지 않고, 그 뒤 새 범위를 열면 정상이다.
+8. 회전만 바꾼 이동은 전파·겹침 갱신, 갔다가 제자리로 온 이동은 전파 없이 겹침 갱신만이다. Primitive가 아닌 SceneComponent 범위는 끝에서 자식 겹침을 갱신한다. 내비 Moved 통지는 끝에서 한 번이다.
+9. skeletal body별 컴포넌트 sweep은 범위 안에서도 body 실제 자리로 쓸린다(시작 월드 transform 기준 — 11.3.3절).
+10. 미룬 hit 목록 할당 실패는 Warning `ScopedBlockingHitDropped`다(시험 allocator로 실패를 주입할 수 있을 때).
+11. `ProjectileMovementComponent::simulationUseScopedMovement`: 참이면 시뮬레이션 반복의 알림이 끝에서 한 번이다.
 
-캐릭터(`CharacterMovement_` 접두 — Gameplay 시험): 계단 오르기 실패 뒤 자리·알림이 없음(35.10절 3), `enableScopedMovementUpdates` 거짓이면 이동마다 알림, 기존 시험이 그대로 통과.
+캐릭터(`CharacterMovement_` 접두 — Gameplay 시험): 계단 오르기 실패 뒤 자리·알림이 없음(35.10절 3), 바깥 `PerformMovement` 범위 안에서 `StepUp`이 실패하면 `StepUp` 몫만 사라지고 바깥 몫의 hit는 남음, `enableScopedMovementUpdates` 거짓이면 이동마다 알림, 기존 시험이 그대로 통과.
 
 ## 11.4 PH12c(개요)
 

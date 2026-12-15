@@ -1041,19 +1041,12 @@ void Element::SetClipping(ElementClipping clipping) noexcept {
 
     const bool onDemand =
         clipping_ == ElementClipping::OnDemand || clipping == ElementClipping::OnDemand;
-    constexpr auto withoutIntersecting = ElementClipping::ClipToBoundsWithoutIntersecting;
-    if (clipping_ == withoutIntersecting || clipping == withoutIntersecting) {
-        const bool added = clipping == withoutIntersecting;
-        for (auto* current = this; current; current = current->parent_) {
-            if (added) {
-                ++current->subtreeWithoutIntersecting_;
-            } else {
-                --current->subtreeWithoutIntersecting_;
-            }
-        }
+    const bool counted = CountsWithoutIntersecting();
+    clipping_ = clipping;
+    if (counted != CountsWithoutIntersecting()) {
+        AdjustWithoutIntersectingCount(!counted);
     }
 
-    clipping_ = clipping;
     if (onDemand) {
         InvalidateArrangement();
     }
@@ -1068,6 +1061,20 @@ ElementClipping Element::GetClipping() const noexcept {
 
 bool Element::HasClipWithoutIntersectingInSubtree() const noexcept {
     return subtreeWithoutIntersecting_ != 0;
+}
+
+bool Element::CountsWithoutIntersecting() const noexcept {
+    return !clipBarrier_ && clipping_ == ElementClipping::ClipToBoundsWithoutIntersecting;
+}
+
+void Element::AdjustWithoutIntersectingCount(bool added) noexcept {
+    for (auto* current = this; current; current = current->parent_) {
+        if (added) {
+            ++current->subtreeWithoutIntersecting_;
+        } else {
+            --current->subtreeWithoutIntersecting_;
+        }
+    }
 }
 
 ElementClipping Element::GetEffectiveClipping() const noexcept {
@@ -1087,7 +1094,12 @@ void Element::SetClipBarrier(bool barrier) noexcept {
         return;
     }
 
+    const bool counted = CountsWithoutIntersecting();
     clipBarrier_ = barrier;
+    if (counted != CountsWithoutIntersecting()) {
+        AdjustWithoutIntersectingCount(!counted);
+    }
+
     InvalidatePaintPlan();
     NoteInputPathChanged();
 }

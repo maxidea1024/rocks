@@ -513,12 +513,35 @@ void RenderSceneConnection::Update() noexcept {
                    "required cooked asset",
                    EngineDefaultSurfaceMaterialId, ErrorCodeName(info.error));
     }
+
+    const RenderSceneShaderReadiness readiness = ShaderReadiness();
+    if (IsRenderSceneShaderFatal(readiness) && !shaderFatalReported_) {
+        shaderFatalReported_ = true;
+        Log::Fatal(LogRenderSceneConnection,
+                   "The shader bundle of the engine default material {Asset} cannot be provided "
+                   "({Readiness}); render scenes would wait forever",
+                   EngineDefaultSurfaceMaterialId, RenderSceneShaderReadinessName(readiness));
+    }
+}
+
+RenderSceneShaderReadiness RenderSceneConnection::ShaderReadiness() const noexcept {
+    MaterialRenderInfo info;
+    const bool ready = resources_.FindMaterial(EngineDefaultSurfaceMaterialId, info) &&
+                       info.state == MaterialRenderState::Ready;
+    return JudgeRenderSceneShaderReadiness(shaderHost_, ready ? info.desc : nullptr);
 }
 
 bool RenderSceneConnection::IsReady() const noexcept {
     MaterialRenderInfo info;
-    return started_ && resources_.FindMaterial(EngineDefaultSurfaceMaterialId, info) &&
-           info.state == MaterialRenderState::Ready;
+    if (!started_ || !resources_.FindMaterial(EngineDefaultSurfaceMaterialId, info) ||
+        info.state != MaterialRenderState::Ready) {
+        return false;
+    }
+
+    const RenderSceneShaderReadiness readiness =
+        JudgeRenderSceneShaderReadiness(shaderHost_, info.desc);
+    return readiness == RenderSceneShaderReadiness::NotSource ||
+           readiness == RenderSceneShaderReadiness::Ready;
 }
 
 Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneViewSource views,
@@ -534,8 +557,10 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
         if (started_ && ++notReadyFrames_ > RenderSceneLongWaitFrames && !notReadyReported_) {
             notReadyReported_ = true;
             Log::Info(LogRenderSceneConnection,
-                      "Render scenes wait {Frames} frames for the engine default material {Asset}",
-                      static_cast<uint64>(notReadyFrames_), EngineDefaultSurfaceMaterialId);
+                      "Render scenes wait {Frames} frames for the engine default material {Asset} "
+                      "(shaders {Readiness})",
+                      static_cast<uint64>(notReadyFrames_), EngineDefaultSurfaceMaterialId,
+                      RenderSceneShaderReadinessName(ShaderReadiness()));
         }
 
         return Result<void>::Success();
