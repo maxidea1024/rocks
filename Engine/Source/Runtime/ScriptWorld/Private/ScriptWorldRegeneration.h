@@ -65,9 +65,11 @@ private:
     // parts에 더한다. actor가 이 World의 Actor가 아니면 아무것도 더하지 않는다.
     Result<void> ListRuntimeComponents(ObjectHandle actor, Array<ObjectHandle>& parts) noexcept;
 
-    // 옮김 표(쌍 + 짝 없는 옛 Actor root → 새 root)를 만든다. 같은 쌍 목록이면 다시 만들지 않는다
-    // (Restore·ReplaceHandles가 함께 쓴다 — 28장 32.65절 c5d2-D4).
-    Result<void> BuildMoves(Span<const ScriptRegenerationPair> pairs) noexcept;
+    // 옮김 표(쌍 + 짝 없는 옛 Actor root → 새 root)를 만든다(Restore·ReplaceHandles가 함께 쓴다 —
+    // 28장 32.65절 c5d2-D4). probe가 있으면(Restore) 같은 버퍼·수이고 probe 쌍이 표에 맞을 때 다시
+    // 만들지 않는다. probe가 없으면(ReplaceHandles) 늘 다시 만든다(32.69절 c5d4-D1).
+    Result<void> BuildMoves(Span<const ScriptRegenerationPair> pairs,
+                            const ScriptRegenerationPair* probe) noexcept;
 
     Allocator* allocator_;
     World* world_ = nullptr;
