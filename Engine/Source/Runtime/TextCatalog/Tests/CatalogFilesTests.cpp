@@ -418,10 +418,13 @@ TEST(TextCatalog_MissingFoldersAndOtherFilesAreIgnored) {
     SystemAllocator allocator;
     CatalogScratchDirectory folder;
     REQUIRE(folder.created);
-    // 하위 폴더(Meta·Assets — LZ5)와 다른 확장자는 읽지 않는다.
-    REQUIRE(folder.MakeFolders("Engine/ko/Meta"));
+    // Meta 말고 다른 하위 폴더(Assets — LZ5c3, Meta 아래 폴더)와 다른 확장자는 읽지 않는다.
+    REQUIRE(folder.MakeFolders("Engine/ko/Assets"));
+    REQUIRE(folder.MakeFolders("Engine/ko/Meta/Draft"));
     REQUIRE(folder.MakeFolders("Engine/en"));
-    REQUIRE(folder.Write("Engine/ko/Meta/Broken.json5", "{ broken"));
+    REQUIRE(folder.Write("Engine/ko/Assets/Broken.json5", "{ broken"));
+    REQUIRE(folder.Write("Engine/ko/Meta/Draft/Broken.json5", "{ broken"));
+    REQUIRE(folder.Write("Engine/ko/Meta/Notes.txt", "{ broken"));
     REQUIRE(folder.Write("Engine/ko/Notes.txt", "{ broken"));
     REQUIRE(folder.Write("Engine/ko/Upper.JSON5", "{ broken"));
 

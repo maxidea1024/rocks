@@ -173,8 +173,9 @@ TEST(CodeTextFill_ServiceOwnsAndRefillsTheRegistry) {
     REQUIRE(WriteCopySource(folder, "Copy more"));
     other->NoteFileChange(MakeChange(Kind::Modified, "en/Edit.json5"));
     REQUIRE(other->ReloadChangedFiles());
-    const StringView unrelated[] = {"en-GB/Edit.json5", "ko/Edit.json5", "en/Sub/Edit.json5",
-                                    "en/Edit.json5.bak"};
+    // en/Meta는 메타데이터 원문이라 등록부에 없다(LZ5a2b).
+    const StringView unrelated[] = {"en-GB/Edit.json5",  "ko/Edit.json5",      "en/Sub/Edit.json5",
+                                    "en/Edit.json5.bak", "en/Meta/Edit.json5", "en/Meta"};
     for (const StringView path : unrelated) {
         owner->NoteFileChange(MakeChange(Kind::Modified, path));
         REQUIRE(owner->ReloadChangedFiles());
