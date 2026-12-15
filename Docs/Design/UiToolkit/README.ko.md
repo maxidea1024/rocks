@@ -75,3 +75,4 @@ Rocks의 게임 UI와 에디터(Rocks Strata)는 하나의 UI 툴킷을 사용�
 - [46. Widget 편집 메타 이관(CU1f-UI — WM1–WM5)](46-WidgetEditorMetadata.ko.md)
 - [47. UE 실행 기준값 덤프(UP — UD6, UT1 판정)](47-UeParityDump.ko.md)
 - [48. UT1 마무리: clip 방식·지연 그리기·전처리기 구간(UC)](48-Ut1Completion.ko.md)
+- [49. UT2 판정과 마무리: 거리장 글자·텍스트 장면·GPU 픽셀 비교(UO)](49-Ut2Completion.ko.md)
