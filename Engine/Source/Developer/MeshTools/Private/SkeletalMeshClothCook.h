@@ -58,7 +58,8 @@ struct ClothCookValues {
 // 오류(CookFail): 원본 검사 위반 InvalidSource(InvalidArgument, detail = 천 번호 — 바인딩은 원본
 // LOD), 그 밖은 detail = 천 번호로 켜진 map 값 수 ≠ 정점 수 InvalidSetting(InvalidArgument),
 // 원본 lodMap이 원본 LOD보다 짧음·bone 영향 수·기준 본 번호 위반 InvalidSource(InvalidArgument),
-// 할당 실패 OutOfMemory(진단 None).
+// 끝의 천 단위 검사(ValidateClothValues — 비싼 칸이 빈 쿠킹 값) 위반 InvalidSource(InvalidArgument,
+// detail = 위반 위치), 할당 실패 OutOfMemory(진단 None).
 Result<void> PrepareClothValues(const CookContext& context, const SkeletalMesh& mesh,
                                 Span<const uint32> sourceLods, ClothCookValues& out) noexcept;
 

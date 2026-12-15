@@ -247,15 +247,17 @@ TEST(ClothCookMappingGrid_LargeCoordinatesMatchBruteForce) {
 }
 
 // 다른 고리에 걸친 0 아닌 동률: 질의 점에서 +x와 +y로 같은 거리(정수 좌표라 거리²가 비트 단위로
-// 같다)에 x·y를 맞바꾼 삼각형 둘을 두고, 낮은 번호를 +y(점이 칸의 아래쪽이라 늦게 닿는 쪽)에
-// 둔다. 채움 삼각형은 더 멀리 있다. 격자 밖 점(같은 배치를 z로 띄움)도 본다.
+// 같다)에 x·y를 맞바꾼 삼각형 둘을 둔다. 이 배치의 칸 나눔(61×5×1, 칸 한 변 약 16.4)에서 +y
+// 삼각형은 고리 1, +x 삼각형은 고리 2에서 닿는다 — 낮은 번호를 +x에 두어, 고리 1에서 번호 1을
+// 먼저 찾고 고리 2에서 같은 거리의 번호 0으로 바꿔야 한다(멈춤이 동률을 남겨야 한다). 채움
+// 삼각형은 더 멀리 있다. 격자 밖 점(같은 배치를 z로 띄움)도 본다.
 TEST(ClothCookMappingGrid_TieAcrossRings) {
     SystemAllocator allocator;
     GridTestRandom random;
     GridTestMesh mesh(allocator);
-    const Vec3 near[] = {Vec3(499.0f, 50.0f, 0.0f), Vec3(501.0f, 50.0f, 0.0f),
-                         Vec3(500.0f, 51.0f, 0.0f), Vec3(530.0f, 19.0f, 0.0f),
-                         Vec3(530.0f, 21.0f, 0.0f), Vec3(531.0f, 20.0f, 0.0f)};
+    const Vec3 near[] = {Vec3(530.0f, 19.0f, 0.0f), Vec3(530.0f, 21.0f, 0.0f),
+                         Vec3(531.0f, 20.0f, 0.0f), Vec3(499.0f, 50.0f, 0.0f),
+                         Vec3(501.0f, 50.0f, 0.0f), Vec3(500.0f, 51.0f, 0.0f)};
     for (usize index = 0; index < 6; ++index) {
         (void)mesh.positions.TryPushBack(near[index]);
         (void)mesh.indices.TryPushBack(static_cast<uint32>(index));
@@ -275,6 +277,7 @@ TEST(ClothCookMappingGrid_TieAcrossRings) {
 
     ClothTriangleGrid grid(allocator);
     REQUIRE(grid.Build(mesh.positions.View(), mesh.indices.View()));
+    REQUIRE(grid.CellCount(0) == 61 && grid.CellCount(1) == 5 && grid.CellCount(2) == 1);
     const Vec3d point(500.0, 20.0, 0.0);
     REQUIRE(grid.DistanceSquared(point, 0) == 900.0f && grid.DistanceSquared(point, 1) == 900.0f);
     CHECK(grid.ClosestTriangle(point) == 0 && GridTestBruteClosest(mesh, point) == 0);
@@ -284,12 +287,14 @@ TEST(ClothCookMappingGrid_TieAcrossRings) {
 }
 
 // 칸 항목 예산(삼각형마다 64)을 넘는 메시: 삼각형 200개가 모두 평면 대부분을 덮어 칸을 굵게
-// 다시 나눈다. 결과는 그대로 전수와 같다.
+// 다시 나눈다. 처음 칸 나눔은 축마다 (길이 / 한 변)의 내림 + 1이라 칸 수가 삼각형 수보다 많다 —
+// 칸 수가 삼각형 수보다 적으면 다시 나눈 것이다. 결과는 그대로 전수와 같다.
 TEST(ClothCookMappingGrid_CoarsensOverBudget) {
+    constexpr uint32 triangleCount = 200;
     SystemAllocator allocator;
     GridTestRandom random;
     GridTestMesh mesh(allocator);
-    for (uint32 triangle = 0; triangle < 200; ++triangle) {
+    for (uint32 triangle = 0; triangle < triangleCount; ++triangle) {
         const float shift = static_cast<float>(triangle) * 0.25f;
         const uint32 first = static_cast<uint32>(mesh.positions.Size());
         (void)mesh.positions.TryPushBack(Vec3(shift, 0.0f, 0.0f));
@@ -300,6 +305,10 @@ TEST(ClothCookMappingGrid_CoarsensOverBudget) {
         }
     }
 
+    ClothTriangleGrid grid(allocator);
+    REQUIRE(grid.Build(mesh.positions.View(), mesh.indices.View()));
+    CHECK(grid.CellCount(0) * grid.CellCount(1) * grid.CellCount(2) < triangleCount);
+    CHECK(grid.EntryCount() <= triangleCount * ClothTriangleGrid::EntriesPerTriangle);
     CHECK(GridTestMatches(mesh, random, allocator));
 }
 

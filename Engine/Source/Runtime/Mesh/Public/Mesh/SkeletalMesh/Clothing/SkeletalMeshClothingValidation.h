@@ -56,6 +56,10 @@ ROCKS_MESH_API Result<void> ValidateClothingSet(Span<const ClothingData* const> 
 // clothLod = lodMap[원본 LOD]. 천이 없으면 바인딩도 없어야 성공이다(쿠킹 처리기의 원본 검사도
 // 부른다 — ClothSimulation 8.9절 1).
 //
+// 사용 예:
+//   MeshDiagnostic invalid;
+//   if (!ValidateSkeletalMeshClothBindings(mesh, &invalid)) { /* invalid.index = 원본 LOD */ }
+//
 // 오류: 위반은 failure->code CorruptPackage, error CorruptData, issue ClothSourceBinding, index =
 // 원본 LOD, attribute = MeshNoAttribute, count = 바인딩 위치. 스레드: 읽기만 한다.
 ROCKS_MESH_API Result<void>

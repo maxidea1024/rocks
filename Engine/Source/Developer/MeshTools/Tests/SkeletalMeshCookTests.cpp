@@ -1498,7 +1498,8 @@ TEST(SkeletalMeshCook_ClothFailures) {
           count.failure.code == AssetDiagnosticCode::InvalidSetting && count.failure.detail == 0);
     CHECK(scene.EditorUntouched() && CapeUntouched(scene));
 
-    // 실패 하나를 만들고 진단을 본다(에디터 객체 되돌림 포함 — single이면 천 칸도).
+    // 실패 하나를 만들고 진단을 본다. 에디터 객체가 그대로인지도 본다(모두 객체 천 칸을 맞바꾸기
+    // 전에 실패한다).
     auto expectFailure = [&](uint64 id, auto&& edit, AssetDiagnosticCode code, uint64 detail,
                              bool second = false) noexcept {
         CHECK(scene.Make(id, 2) && AddCape(scene, true));
@@ -1572,6 +1573,16 @@ TEST(SkeletalMeshCook_ClothFailures) {
             return true;
         },
         AssetDiagnosticCode::InvalidSource, 1, true);
+    // 바인딩 없는 원본 LOD의 lodMap 값이 다른 LOD와 겹친다: 바인딩 검사는 지나고 Prepare 끝의 천
+    // 단위 검사가 원본 위반으로 낸다(detail = 천).
+    expectFailure(
+        48,
+        [](SkeletalMesh& value) noexcept {
+            value.sourceLods[1].clothBindings.Clear();
+            value.clothing[0].lodMap[1] = value.clothing[0].lodMap[0];
+            return true;
+        },
+        AssetDiagnosticCode::InvalidSource, 0);
 
     // 원본 LOD 셋에서 LOD 1을 빼면 쿠킹 lodMap(0, 1)과 원본(0, 0, 1)이 다르다 — 쓰기 실패 뒤 원본
     // 값으로 돌아와야 한다(미적중·적중 둘 다).

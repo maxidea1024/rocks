@@ -30,6 +30,10 @@ struct ClothMappingOutcome {
 // 위반과 퇴화 원천 삼각형을 다른 진단으로 내려고 따로 부른다, ClothSimulation 8.9절 3). 원천
 // index가 비었거나 대상 위치가 비면 매핑이 빈 결과라 보지 않고 성공이다.
 //
+// 사용 예(입력 위반과 계산 실패를 다른 진단으로):
+//   if (!ValidateClothMappingInput(input)) { /* 원본 위반 */ }
+//   auto mapped = GenerateClothMeshToMeshMappings(input, scratch, out);  // 실패는 퇴화·할당
+//
 // 오류: 대상 법선 길이 ≠ 위치 수, tangent가 비지 않았는데 길이 ≠ 위치 수, maxDistances가 비지
 // 않았는데 길이 ≠ 원천 정점 수, 원천 정점 > ClothMappingMaxSourceVertices, index가 범위 밖·3의
 // 배수가 아님, 위치·법선·tangent에 유한하지 않은 성분 — 모두 InvalidArgument.

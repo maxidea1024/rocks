@@ -179,7 +179,7 @@ Result<ClothMappingOutcome> ClothTransition(const ClothSimMesh& target, const Cl
 Result<void> PrepareClothValues(const CookContext& context, const SkeletalMesh& mesh,
                                 Span<const uint32> sourceLods, ClothCookValues& out) noexcept {
     // 원본 검사다(8.9절 1 — 로드 검증 ValidateSkeletalMesh는 쿠킹 경로에서 불리지 않는다). 천 단위
-    // 규칙은 5의 검증이 쿠킹 값으로 본다(원본 usedBoneIndices는 비어 있다).
+    // 규칙은 아래 루프 끝에서 쿠킹 값으로 본다(원본 usedBoneIndices는 비어 있다).
     MeshDiagnostic invalid;
     if (auto valid = ValidateClothingSet(mesh.clothing, &invalid); !valid) {
         return mesh_cook::CookFail(context, AssetDiagnosticCode::InvalidSource,
@@ -213,6 +213,16 @@ Result<void> PrepareClothValues(const CookContext& context, const SkeletalMesh& 
         (void)out.views.TryPushBack(cloth);
         (void)out.targets.TryPushBack(cloth);
         (void)out.mappingDegenerate.TryPushBack(false);
+    }
+
+    // 천 단위 원본 검사다(8.9절 1): lodMap 옮김·본 번호·기준 본·map 밀어 넣기·정규화가 끝난 값을
+    // 본다. 비싼 칸(tether·자기 충돌 정점·전환)은 아직 비어 있고 빈 칸은 유효하므로 여기서 걸리는
+    // 위반은 모두 원본 탓이다 — 5의 저장 전 검증은 쿠킹 버그 확인으로 남는다. 검증 오류
+    // (CorruptData)는 위의 원본 검사처럼 InvalidArgument로 낸다.
+    if (auto valid = ValidateClothValues(out, mesh.bones.bones.Size(), sourceLods.Size(), &invalid);
+        !valid) {
+        return mesh_cook::CookFail(context, AssetDiagnosticCode::InvalidSource,
+                                   ErrorCode::InvalidArgument, invalid.index);
     }
 
     return Result<void>::Success();
