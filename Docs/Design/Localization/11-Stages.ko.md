@@ -89,7 +89,7 @@ LZ4도 하위 단계로 나눈다(2026-12-15). 모두 Localization·TextCatalog 
 |---|---|
 | LZ4a | CLDR 복수·숫자 데이터와 `CultureRules`(5.5절 "LZ4a 구현 규칙"): `plurals.json`·`ordinals.json`·`numberingSystems.json`·`coverageLevels.json`·`availableLocales.json`과 modern 언어 locale의 `numbers.json` vendoring, 생성기 확장(복수 규칙 함수·숫자 profile·locale 표 — 정책 `cldr-tables`), `Localization/CultureRules.h`(`PluralCategory`·`TextNumber`·`CultureRules::Find`·`Root`·`Cardinal`·`Ordinal`·`FormatNumber`·범주 목록), 생성 표 크기 기록. 해석은 아직 임시 영어 규칙이다 |
 | LZ4b | 해석 연결(5.6절 "LZ4b 구현 규칙"): `TextContextSnapshot::Rules()`·`UsesRootNumbers()`, `CultureRules::FindWithRootNumbers`, `ResolveText`의 임시 영어 규칙을 `CultureRules`로 바꿈, CLDR 숫자 데이터가 없는 언어는 root 숫자 표기·그 언어 복수 규칙과 경고(TextService — culture 태그마다 처음 게시할 때 한 번), pseudo는 원문 언어 규칙, 언어 전환 재해석 시험. 병합 때 공지 |
-| LZ4c | josa 받침 판정(5.4절): 한글 음절·숫자 읽는 소리·그 밖 두 형태, 건너뛰는 닫는 글자 |
+| LZ4c | josa 받침 판정(5.4절 "LZ4c 구현 규칙"): 인자 값으로 고름(Text는 푼 결과의 끝 글자, Number는 보이는 값의 한국어 읽기 — 만·억·조 단위), 한글 음절·조합형 자모·숫자 묶음·그 밖 두 형태, 건너뛰는 글자(공백·닫는 괄호·따옴표·보이지 않는 글자), 쌍 표의 ㄹ 규칙(`rieulTakesVowel`). 병합 때 공지 |
 | LZ4d | 번역문 항목 검사의 LZ4 몫(7.9절): 그 언어에 필요한 복수 범주 빠짐 거부, 문자 체계 비율 경고 |
 
 ### 11.2 순서와 선행

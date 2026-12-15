@@ -83,7 +83,8 @@ class GameOnlyEditorTestSubsystem final : public WorldSubsystem {};
 class EditorOnlyEditorTestSubsystem final : public WorldSubsystem {};
 class GameDependentEditorTestSubsystem final : public WorldSubsystem {};
 
-// 넷을 올린 catalog다(Add 순서 그대로 Collect된다).
+// 넷을 올린 catalog다(Add 순서 그대로 Collect된다). 소멸 때 offer를 뗀다(형 배열은 catalog보다
+// 먼저 선언해 뗀 뒤에 부순다).
 struct EditorSubsystemCatalog {
     explicit EditorSubsystemCatalog(Allocator& allocator) noexcept : catalog(allocator) {
         static const SubsystemKey needsGameOnly[] = {SubsystemKeyOf<GameOnlyEditorTestSubsystem>()};
@@ -96,10 +97,20 @@ struct EditorSubsystemCatalog {
             GameDependentSubsystemName, Span<const SubsystemKey>(needsGameOnly));
         auto added = catalog.Add(EditorSubsystemOwner, Span<const WorldSubsystemType>(types));
         ready = added.IsOk();
+        if (ready) {
+            token = added.Value();
+        }
     }
 
-    WorldSubsystemCatalog catalog;
+    ~EditorSubsystemCatalog() {
+        if (ready) {
+            catalog.Remove(token);
+        }
+    }
+
     WorldSubsystemType types[4];
+    WorldSubsystemCatalog catalog;
+    SubsystemCatalogToken token{};
     bool ready = false;
 };
 

@@ -156,9 +156,11 @@ private:
 //   인자가 없어도 그렇다('{' 는 { ). Invariant·FromValue·Integer는 글자 그대로다. 숫자 인자는
 //   context.Rules().FormatNumber(실수는 소수 3자리까지), plural은 Cardinal, selectordinal은
 //   Ordinal로 고른다(5.6절 "LZ4b 구현 규칙" — =N은 범주보다 먼저이고 보이는 값이 정수일 때만
-//   맞는다). josa는 두 형태를 함께 쓴다(을(를), (으)로 — 5.4절, LZ4에서 고른다). 번역의 문법이
-//   틀리면 원문으로 대신하고 invalidTranslations를 센다. 값이 없는 인자 자리는 원문 그대로 두고
-//   missingArguments를 센다. 삽입 인자의 결과는 다시 파싱하지 않는다.
+//   맞는다). josa는 인자 값의 끝소리로 고른다(5.4절 "LZ4c 구현 규칙" — Text는 푼 결과의 끝
+//   한글·숫자 글자, 숫자는 보이는 값의 한국어 읽기, 정할 수 없으면 을(를)·(으)로처럼 두 형태;
+//   판정용 풀이는 진단에 세지 않고 관찰자에 알리지 않는다). 번역의 문법이 틀리면 원문으로 대신하고
+//   invalidTranslations를 센다. 값이 없는 인자 자리는 원문 그대로 두고 missingArguments를 센다.
+//   삽입 인자의 결과는 다시 파싱하지 않는다.
 // - pseudo 문맥(IsPseudo — 8.5절): Localized 노드마다 원문의 글자 조각(서식 자리 밖)의 영문자
 //   16자를 악센트 글자로 바꾸고(리치 텍스트 태그·엔티티·링크 주소·URL은 그대로), 앞에 [ 를(첫 줄
 //   Markdown 블록 표지 뒤), 끝에 원문 코드포인트의 PseudoExpansionPercent%(올림)만큼 ! 와 ] 를

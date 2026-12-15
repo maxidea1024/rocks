@@ -139,6 +139,31 @@ struct TextContextData {
 // uint64에 들면 참이고 integer에 그 값을 쓴다(서식 =N 비교 — 5.6절, CultureRules.cpp).
 bool ShownTextNumberInteger(const TextNumber& value, uint64& integer) noexcept;
 
+// josa가 보는 끝소리다(5.4절 "LZ4c 구현 규칙"). Other는 받침을 정할 수 없는 것(라틴 문자·기호·빈
+// 값 등)이라 두 형태를 함께 쓴다.
+enum class TextJosaSound : uint8 {
+    Other,
+    Consonant, // ㄹ이 아닌 받침
+    Rieul,     // ㄹ 받침
+    Vowel      // 받침 없음
+};
+
+// 낱 숫자(0–9)를 한국어로 읽은 끝소리다(TextJosa.cpp).
+TextJosaSound TextJosaSoundOfDigit(uint8 digit) noexcept;
+
+// 숫자가 없음을 나타내는 숫자 값이다(TextJosaSoundOfInteger의 lastNonZero 등).
+inline constexpr uint8 TextJosaNoDigit = 0xFF;
+
+// 정수를 한국어로 읽은 끝소리다. lastNonZero는 끝에서 가장 가까운 0 아닌 숫자(없으면 — 값 0 —
+// TextJosaNoDigit), trailingZeros는 그 뒤 0의 수다(TextJosa.cpp).
+TextJosaSound TextJosaSoundOfInteger(uint8 lastNonZero, usize trailingZeros) noexcept;
+
+// 푼 글자의 끝소리다(공백·닫는 괄호·따옴표·보이지 않는 글자를 뒤에서 건너뛴다 — TextJosa.cpp).
+TextJosaSound TextJosaSoundOfText(StringView shown) noexcept;
+
+// 숫자 인자의 보이는 값(FormatNumber와 같은 반올림)을 한국어로 읽은 끝소리다(CultureRules.cpp).
+TextJosaSound TextJosaSoundOfNumber(const TextNumber& value) noexcept;
+
 // 기본 문구 allocator다(프로세스 수명, 실패는 Fatal). intern 노드는 시험 override와 무관하게 늘
 // 여기에 만든다(프로세스 끝까지 살아야 하므로).
 Allocator& DefaultTextAllocator() noexcept;
