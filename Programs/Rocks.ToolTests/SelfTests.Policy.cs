@@ -368,6 +368,68 @@ internal static partial class SelfTests
             File.AppendAllText(temporary.FilePath(UnicodeTables.OutputPath), "// edited\n");
             Verify.That(UnicodeTables.Check(temporary.Root).Count == 1, "edited generated tables escaped audit");
         });
+        suite.Add("Policy.UnicodeScriptsRejectContractBreaks", () =>
+        {
+            // Script 원본(LZ4d2a, CoreDataFoundations 1.3절): manifest 해시와 다른 원본, 그리고 원본을 고친 복사본(manifest 해시도
+            // 맞춘다)에서 겹치는 구간·거꾸로 된 구간·필드 수·별칭 없는 값·Unknown 나열·@missing 기본값·틀린 sc 줄(code 꼴·
+            // 중복·Unknown 대응)을 거부한다.
+            string library = Path.Combine(ThirdPartyManifest.CoreThirdPartyRoot, UnicodeTables.LibraryName);
+            string upstream = Path.Combine(library, "ucd-18.0.0");
+            TemporaryDirectory Copied()
+            {
+                TemporaryDirectory temporary = new();
+                foreach (string file in Directory.EnumerateFiles(Path.Combine(options.Root, library), "*", SearchOption.AllDirectories))
+                {
+                    string relative = Path.GetRelativePath(options.Root, file).Replace('\\', '/');
+                    Directory.CreateDirectory(Path.GetDirectoryName(temporary.FilePath(relative))!);
+                    File.Copy(file, temporary.FilePath(relative));
+                }
+
+                return temporary;
+            }
+
+            void Expect(TemporaryDirectory temporary, string expected, string what)
+            {
+                IReadOnlyList<CheckFailure> failures = UnicodeTables.Check(temporary.Root);
+                Verify.That(failures.Count == 1 && failures[0].Message.Contains(expected, StringComparison.Ordinal),
+                    $"{what} must fail with '{expected}' but gave: {string.Join(" | ", failures.Select(failure => failure.Message))}");
+            }
+
+            using (TemporaryDirectory mismatched = Copied())
+            {
+                File.AppendAllText(mismatched.FilePath(Path.Combine(upstream, "Scripts.txt")), "\n");
+                Expect(mismatched, "Scripts.txt differs from the manifest SHA-256", "a Scripts.txt that differs from the manifest");
+            }
+
+            void Mutated(string name, string from, string to, string expected)
+            {
+                using TemporaryDirectory temporary = Copied();
+                string manifest = temporary.FilePath(Path.Combine(library, "ThirdParty.json"));
+                string target = temporary.FilePath(Path.Combine(upstream, name));
+                string oldHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(target)));
+                string content = File.ReadAllText(target);
+                Verify.That(content.Contains(from, StringComparison.Ordinal), $"{name} has no '{from}' to change");
+                File.WriteAllText(target, content.Replace(from, to, StringComparison.Ordinal));
+                string newHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(target)));
+                File.WriteAllText(manifest, File.ReadAllText(manifest).Replace(oldHash, newHash, StringComparison.Ordinal));
+                Expect(temporary, expected, $"changed {name} ('{from}')");
+            }
+
+            Mutated("Scripts.txt", "0000..001F    ; Common", "0000..0041    ; Common", "U+0020 is listed twice");
+            Mutated("Scripts.txt", "; Latin #", "; Latinx #", "unknown Script value");
+            Mutated("Scripts.txt", "0041..005A    ; Latin", "0041..005A    ; Unknown", "Unknown must not be listed");
+            Mutated("Scripts.txt", "# @missing: 0000..10FFFF; Unknown", "# @missing: 0000..10FFFF; Common", "@missing default");
+            Mutated("PropertyValueAliases.txt", "sc ; Latn                             ; Latin",
+                "sc ; Latnx                            ; Latin", "malformed sc line");
+            Mutated("PropertyValueAliases.txt", "sc ; Latn                             ; Latin",
+                "sc ; LATN                             ; Latin", "malformed sc line");
+            Mutated("PropertyValueAliases.txt", "sc ; Latn                             ; Latin",
+                "sc ; Cyrl                             ; Latin", "duplicate sc line");
+            Mutated("PropertyValueAliases.txt", "sc ; Zzzz                             ; Unknown",
+                "sc ; Zzzz                             ; Unknowable", "Unknown must be sc Zzzz");
+            Mutated("Scripts.txt", "0041..005A    ; Latin", "005A..0041    ; Latin", "is reversed");
+            Mutated("Scripts.txt", "0041..005A    ; Latin", "0041..005A    ; Latin ; Extra", "Scripts.txt: malformed line");
+        });
         suite.Add("Policy.CompilerBuiltinControls", () =>
         {
             using TemporaryDirectory temporary = new();

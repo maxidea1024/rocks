@@ -9,9 +9,9 @@
 ### 1.1 버전과 원본 데이터
 
 - Unicode **18.0.0**(2026-09-01 배포, `https://www.unicode.org/Public/18.0.0/ucd/`).
-- 원본 파일: `UnicodeData.txt`(General_Category·정규 분해·결합 등급), `CompositionExclusions.txt`(교차 확인용), `DerivedNormalizationProps.txt`(Full_Composition_Exclusion·NFC_QC·NFD_QC), `CaseFolding.txt`(상태 C·S), `DerivedCoreProperties.txt`(Default_Ignorable_Code_Point), `NormalizationTest.txt`(시험), Unicode 라이선스 원문(`https://www.unicode.org/license.txt` — UCD 디렉터리 밖에 있다).
+- 원본 파일: `UnicodeData.txt`(General_Category·정규 분해·결합 등급), `CompositionExclusions.txt`(교차 확인용), `DerivedNormalizationProps.txt`(Full_Composition_Exclusion·NFC_QC·NFD_QC), `CaseFolding.txt`(상태 C·S), `DerivedCoreProperties.txt`(Default_Ignorable_Code_Point), `NormalizationTest.txt`(시험), `Scripts.txt`(Script 속성 — UAX #24, LZ4d2a 2026-12-16)·`PropertyValueAliases.txt`(Script 값의 ISO 15924 짧은 이름 — `sc` 줄, 같은 날), Unicode 라이선스 원문(`https://www.unicode.org/license.txt` — UCD 디렉터리 밖에 있다).
 - 위치: `Core/Source/ThirdParty/UnicodeData/ucd-18.0.0/`(원본 파일 + `license.txt`) + `ThirdParty.json`. 출처는 `UCD.zip`(URL·SHA-256)이고 라이선스 원문은 별도 출처이므로 manifest `licenses` 항목의 선택 필드 `licenseSource { url, sha256 }`에 적는다(라이선스 파일은 원본 디렉터리에 두고 `files`에 등록한다 — 기존 "라이선스 파일은 등록된 원본 파일" 규칙 유지). 처음에는 최상위 선택 필드였고, 2026-11-12에 단일 `license` 객체를 `licenses` 배열로 바꾸며 항목별 필드로 옮겼다([Compression.ko.md](Compression.ko.md) 3.2절).
-- 버전 올리기: 원본 교체 + 생성기 재실행 + 시험 갱신 한 묶음. 정규화·case pair 안정성 정책 덕분에 이미 할당된 문자의 정규화·folding 결과는 바뀌지 않지만 **General_Category와 Default_Ignorable은 안정성 정책 대상이 아니다** — 이전 버전에서 유효한 경로 이름이 무효가 될 수 있다. 그래서 버전을 올릴 때 생성기가 경로 허용 집합의 이전·이후 차이를 보고하고, `asset-index-verify`로 프로젝트 이름을 다시 검사하는 절차를 둔다. AssetIndex 캐시 키에 Unicode 버전이 들어가므로 버전을 올리면 캐시가 무효화된다(AS 7절).
+- 버전 올리기: 원본 교체 + 생성기 재실행 + 시험 갱신 한 묶음. 정규화·case pair 안정성 정책 덕분에 이미 할당된 문자의 정규화·folding 결과는 바뀌지 않지만 **General_Category·Default_Ignorable·Script는 안정성 정책 대상이 아니다** — 이전 버전에서 유효한 경로 이름이 무효가 될 수 있고, Script가 바뀌면 번역문 문자 체계 경고(Localization 7.9절 규칙 14)와 `IsScriptCode` 결과(새 문자 체계)가 바뀐다. 그래서 버전을 올릴 때 생성기가 경로 허용 집합의 이전·이후 차이를 보고하고, `asset-index-verify`로 프로젝트 이름을 다시 검사하는 절차를 둔다. AssetIndex 캐시 키에 Unicode 버전이 들어가므로 버전을 올리면 캐시가 무효화된다(AS 7절).
 
 ### 1.2 데이터 전용 ThirdParty 종류
 
@@ -28,7 +28,8 @@
 - 출력: `Core/Source/Runtime/Core/Private/Text/UnicodeTables.generated.h` 하나(확장자를 `.h`로 해 정책·서식 검사 범위에 든다 — 생성기는 clang-format 결과와 같은 서식으로 쓴다). 머리 주석에 Unicode 버전, 원본 파일별 SHA-256, 생성기 버전을 쓴다. 출력은 결정적이다(정렬된 순회, 고정 서식, LF). 시험: 두 번 실행한 결과가 같은 byte.
 - 정책 검사 `unicode-tables`: 원본 SHA-256이 manifest와 같고, 생성 결과를 메모리에서 다시 만들어 저장소 파일과 byte 단위로 같은지 본다. `policy` 명령과 self-test에 등록한다.
 - 표 구조(코드 포인트 0–0x10FFFF, 2단계 표: 상위 `cp >> 8`로 블록 번호, 블록 안 256칸. 같은 내용의 블록은 하나로 합친다):
-  - 결합 등급(ccc, u8), NFC_QC·NFD_QC(2비트: Yes·No·Maybe — 파일에 없는 코드 포인트는 Yes), General_Category(5비트, Cn 포함 30값), Default_Ignorable(1비트).
+  - 결합 등급(ccc, u8), NFC_QC·NFD_QC(2비트: Yes·No·Maybe — 파일에 없는 코드 포인트는 Yes), General_Category(5비트, Cn 포함 30값), Default_Ignorable(1비트), Script 색인(8비트 — bit 17–24, LZ4d2a — 자리는 생성 표의 `ScriptShift`·`ScriptMask`).
+  - Script(LZ4d2a): 색인 0은 `Zzzz`(Unknown — `Scripts.txt`의 `@missing: 0000..10FFFF; Unknown`), 그 뒤는 `Scripts.txt`에 나오는 값의 ISO 15924 code를 byte 순으로. code 표는 4 byte씩 이은 문자 배열 하나다. 생성기는 `Scripts.txt`의 값마다 `PropertyValueAliases.txt`에 `sc ; <code> ; <긴 이름>` 줄이 있는지, 줄이 범위와 값 두 필드인지, 구간이 겹치거나 거꾸로 되지 않았는지, Unknown을 나열하지 않았는지, `@missing` 기본값이 Unknown이고 Unknown의 `sc` code가 `Zzzz`인지, `sc` code가 ISO 15924 꼴(`[A-Z][a-z]{3}`)이고 code·긴 이름이 겹치지 않는지, 값 수가 256 이하인지 확인하고 어긋나면 표를 만들지 않는다. Script_Extensions(`ScriptExtensions.txt`)는 쓰지 않는다(첫 소비자인 번역문 문자 체계 검사가 Common·Inherited 글자를 세지 않는다 — Localization 7.9절 규칙 14). 생성기 버전은 2다.
   - 정규 분해: 코드 포인트 → (시작, 길이) 색인 + 분해 배열(완전 정규 분해를 미리 펼쳐 저장 — 분해 단계용). Hangul 음절은 표 없이 알고리즘(Unicode 본문 §3.12: SBase·LBase·VBase·TBase).
   - 정규 합성: UnicodeData 5필드의 **1단계 두 문자 정규 분해**에서 (앞, 뒤) → 합성 쌍을 만들고 Full_Composition_Exclusion 문자는 뺀다. 키 `(uint64(first) << 21) | second` 정렬 배열 + 이분 탐색. Hangul은 알고리즘. 생성기는 FCE = CompositionExclusions ∪ singleton 분해 ∪ 비시작 문자 분해와 DerivedNormalizationProps의 FCE가 같은지 교차 확인한다.
   - 단순 case folding: 상태 C·S의 1:1 대응을 (시작, 끝, stride, 차이) 구간 표로 둔다(대·소문자가 한 칸씩 번갈아 나오는 구간을 stride 2로 묶는다). F·T(길이가 바뀌는 full folding·터키어 규칙)는 쓰지 않는다.
@@ -54,6 +55,12 @@ Result<void> TryMakeCaselessKey(StringView input, StringBuilderBase& out) noexce
 GeneralCategory GetGeneralCategory(char32 codePoint) noexcept;    // surrogate는 Cs, 범위 밖은 Cn
 uint8 GetCanonicalCombiningClass(char32 codePoint) noexcept;
 bool IsDefaultIgnorable(char32 codePoint) noexcept;
+// Script 속성(UAX #24)의 ISO 15924 code(4 글자 — "Latn"·"Hang"·"Zyyy"·"Zinh"). 미할당·surrogate·범위 밖은
+// "Zzzz"다. 돌려준 view는 정적 수명이다(LZ4d2a).
+StringView GetScript(char32 codePoint) noexcept;
+// code가 Scripts.txt에 나오는 Script 값의 ISO 15924 code이거나 "Zzzz"인지다(대소문자 구별 — "Latn" 참,
+// "latn"·"Latf"·"Kore"·"Hrkt" 거짓).
+bool IsScriptCode(StringView code) noexcept;
 ```
 
 - 알고리즘(UAX #15): 완전 정규 분해 → 정규 순서(결합 등급이 0이 아닌 연속 구간을 결합 등급 계수 정렬로 안정 정렬 — O(n)) → (NFC면) 정규 합성(차단 규칙 포함).
@@ -67,6 +74,7 @@ bool IsDefaultIgnorable(char32 codePoint) noexcept;
 - `NormalizationTest.txt` 전체(Part 0–3): 각 줄의 c1–c5에 대해 UAX #15 표의 등식(NFC: c2 = toNFC(c1) = toNFC(c2) = toNFC(c3), c4 = toNFC(c4) = toNFC(c5), NFD도 같은 방식). Part 1에 없는 모든 코드 포인트 X는 toNFC(X) = toNFD(X) = X. 각 열에 대해 `IsNormalized`가 (정규화 결과 == 입력)과 같은지도 본다.
 - 시험 데이터는 ThirdParty 원본을 실행 시 읽는다(빌드 산출물에 넣지 않는다). Android 기기 시험은 데이터 배포 경로를 기기 시험 도입 때 정한다(지금 Android는 빌드 확인만).
 - caseless 키: 모든 코드 포인트와 NormalizationTest의 결합 문자열에 대해 멱등성 K(K(x)) = K(x)를 망라 검사하고, U+0130·U+0345·U+1E96·U+01F0·U+1F80(ᾀ ≡ ἀι)을 고정 사례로 둔다.
+- Script(LZ4d2a): `Scripts.txt`의 모든 구간(값의 짧은 이름은 `PropertyValueAliases.txt`에서)과 나머지 `Zzzz`, `IsScriptCode`의 참·거짓 사례.
 - case folding: `CaseFolding.txt`의 C·S 줄 전부. General_Category: `UnicodeData.txt`의 모든 줄(구간 표기 `First>`·`Last>` 포함)과 미할당 Cn. Default_Ignorable: `DerivedCoreProperties.txt` 전부.
 - 잘못된 UTF-8(overlong·surrogate·잘림), 출력 실패 시 out 복원, 상한, Hangul 경계, 생성기 결정성, 정책 검사 `unicode-tables`.
 
