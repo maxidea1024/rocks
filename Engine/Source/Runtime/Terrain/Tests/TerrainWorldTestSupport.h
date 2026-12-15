@@ -106,13 +106,14 @@ struct TerrainTestLogs {
 };
 
 // World·Terrain 타입과 이름 pool을 갖춘 World다(기본 편집 World). withSubsystem이면 지형 색인
-// TerrainWorldSubsystem을 넣는다(모듈 catalog 대신 WorldDesc — 2.7절 TN2c1). Ready가 World를
-// 초기화한다.
+// TerrainWorldSubsystem을 넣는다(모듈 catalog 대신 WorldDesc — 2.7절 TN2c1). withNames가 거짓이면
+// World에 이름 pool을 넘기지 않는다(pool 없는 경로 시험 — names는 따로 쓸 수 있다). Ready가
+// World를 초기화한다.
 struct TerrainTestWorld {
     static constexpr uint64 ContextHigh = 0x5445524143544f52ull;
 
-    explicit TerrainTestWorld(WorldKind kind = WorldKind::Editor,
-                              bool withSubsystem = true) noexcept
+    explicit TerrainTestWorld(WorldKind kind = WorldKind::Editor, bool withSubsystem = true,
+                              bool withNames = true) noexcept
         : types(allocator), modules(types, allocator), names(allocator) {
         registered = names.Initialize().IsOk() && RegisterWorldTypes(modules).IsOk() &&
                      RegisterTerrainTypes(modules).IsOk();
@@ -125,7 +126,7 @@ struct TerrainTestWorld {
             desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes, 1);
         }
 
-        desc.objects.names = &names;
+        desc.objects.names = withNames ? &names : nullptr;
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (created) {
             world = Move(created.Value());
