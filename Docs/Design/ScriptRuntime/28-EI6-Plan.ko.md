@@ -1196,3 +1196,24 @@
 - **c5e2-D3 끝난 owner의 선언 subobject 읽기:** `ReadDeclaredSubobjects`는 끝난 owner에 StaleHandle이고 결과 칸을 건드리지 않는다.
 - **남은 시험(다음 묶음):** 엔진 부분 VM 이동(두 단계 reload), 중첩 엔진 선언 subobject, 거부 경로(Sparks 아닌 root·목록 밖 subobject·부분 있는 되돌리기), owned component가 있는 공유 사슬, 부분 `$init` fault·값 되쓰기 실패, 할당 실패 표지 정리, 엔진 배치 변경 재생성, 종료 hook 이벤트 구독, 편집 데이터 없는 빌드 문구, c4a golden 오류, 물리(Constraint·Handle)·`physicsVolume_`·Navigation 재정의.
 - **시험:** `ScriptWorld_RegenerationIsolatesAwakeFault`(Walker `Fragile` 필드 — 새 revision Awake가 Fragile이면 `Assert(false)`; Watcher Target이 Fragile Walker), `ScriptWorld_RegenerationKeepsParentAttachment`(holder root의 소켓 "Seat"·(0,0,5)에 붙은 Walker root — 재생성 1·부분 1, 새 root의 부모·소켓·상대 위치), `ReferenceSlot_ReadDeclaredSubobjects`에 끝난 owner.
+
+### 32.69 EI6c5d4 — c5e1·c5d3 리뷰 반영(개정 303)
+
+2026-12-15 리뷰(d39e3f979·96111c66c — must 없음, should 1·nit 4·누락 시험):
+
+- **c5d4-D1 옮김 표 확인 비용:** c5d3-D3의 쌍마다 전체 확인이 `Restore`마다 돌아 c5d2-D4가 없앤 O(n²)가 돌아왔다. 처리기 계약을 정한다 — 한 묶음의 `Restore`들은 같은 pairs(같은 버퍼·내용)를 받는다. `Restore`는 버퍼·수와 되쓰는 객체 자신의 쌍만 확인한다(O(1) — 다르면 다시 만든다). `ReplaceHandles`는 runtime이 잃은 item을 빼고 다시 채운 목록을 받으므로 늘 다시 만든다(한 번 O(n)).
+- **c5d4-D2 이동의 볼륨 추적 설정:** 편집 데이터 없는 빌드는 엔진 필드를 옮기지 않아(c5b-D1) 새 대상의 `shouldUpdatePhysicsVolume`이 클래스 기본값이 된다. 대상의 볼륨 추적은 MovementComponent의 설정(`componentShouldUpdatePhysicsVolume` — `SetUpdatedComponent`가 정한다)이므로 `RetargetForRegeneration`이 `autoRegisterPhysicsVolumeUpdates`일 때 다시 둔다. 볼륨 고르기는 새 대상의 시작 overlap 갱신이 한다(c5d3-D2의 "볼륨 추적 설정 없음"을 이것으로 정정 — 두 빌드가 같은 결과).
+- **c5d4-D3 이벤트 인자 struct:** 안정 ID 있는 이벤트는 C++ 반사 이벤트뿐이다(컴파일러는 엔진 이벤트 심볼에만 ID를 싣고 Sparks 이벤트는 언어 이벤트다). 그래서 `IsEngineStruct` 경로의 struct lease는 C++ struct뿐이다. 주인이 Sparks 클래스인 안정 ID 이벤트는 계약 위반으로 거부한다(InvalidArgument — c5e1-D1의 장기 lease 조건을 지키는 문). 이 거부는 위조 bytecode로만 닿아 시험하지 않는다.
+- **c5d4-D4 nit:** 끝난 자식 Warning은 "has ended or is being destroyed"다(살아 있지만 파괴 대기인 자식 — Destroyed — 도 같은 경로). `RemapRegeneratedHandles`는 시작부터 끝까지 옮기는 중 표지를 둔다(재정의 안의 다시 부르기·listener 더하기도 Busy).
+- **시험:** `ActorRegeneration_LiveChildAttachFailureFails`(살아 있는 자식의 붙이기 거부 — 길이 0 회전 — 는 부모 되쓰기 InvalidArgument), `ActorRegeneration_NonSceneRuntimeRootPlacesClassRoot`(옛 실행 중 root가 ProjectileMovementComponent로 옮겨 가면 클래스 root가 root·옛 자리), `ActorRegeneration_MovementFollowsRegeneratedComponent`에 볼륨 추적 다시 두기(새 대상의 플래그를 끈 뒤 옮기기), `ScriptWorld_ShareRegenerationRollsBackWhenInnerRefuses`에 Pace가 옛 revision(Gait 없음). 잃은 item 뒤 `ReplaceHandles` 다시 만들기는 `Restore` 실패 주입이 처리기 안쪽에 닿지 않아 시험하지 않는다(늘 다시 만들어 구조로 막는다).
+
+### 32.70 EI6c5e3 — 시험 묶음 2와 c5d4 리뷰 반영(개정 304)
+
+2026-12-15 리뷰(d26ed27de·9efdd8bdf — must·should 없음, nit 3·누락 시험)와 32.68절 남은 시험:
+
+- **c5e3-D1 부분 `$init` fault는 소스로 닿지 않는다:** 필드 초기값은 상수식이어야 한다(컴파일 오류 "A field's initial value must be a constant expression"). 따라서 부분 `$init`이 fault를 내는 경로는 위조 bytecode나 VM 실패뿐이다. "running the field initializers" 잃음 로그 경로는 남겨 두고 시험은 하지 않는다.
+- **c5e3-D2 볼륨 추적 정정(c5d4-D2):** 편집 데이터 빌드는 엔진 필드 옮기기가 대상 값(게임이 바꿨으면 그 값)을 이어 쓴다. 이동 설정으로 덮으면 c5d3-D2("게임 상태를 바꾸지 않는다")와 어긋난다. 그래서 `RetargetForRegeneration`의 다시 두기는 편집 데이터 없는 빌드에서만 한다(엔진 필드가 오지 않아 이동 설정이 가장 가까운 값이다). 두 빌드의 결과가 다르다는 것은 c5b-D1(엔진 필드 옮기기는 편집 데이터 빌드만)의 결과다.
+- **c5e3-D3 옮김 표 계약 단언:** 디버그 빌드(`ROCKS_BUILD_DEBUG`)는 `Restore` 캐시가 맞을 때도 쌍마다 확인해 같은 pairs 계약이 깨지면 단언으로 멈춘다(릴리스는 c5d4-D1의 O(1) 확인).
+- **c5e3-D4 Sparks 주인 거부의 범위(c5d4-D3):** `IsScriptClass`는 이 host가 더한 모듈의 클래스만 본다. 다른 runtime이 등록한 Sparks 클래스(공유 사슬)는 그 클래스 스키마에 엔진 이벤트 연산(`EventOps`)이 없어 "the engine event has no runtime operations"로 거부된다. 타입 스키마에는 Sparks 소유 표지가 없어 그 이상은 판정하지 않는다.
+- **시험:** `ScriptWorld_RegenerationMovesEnginePartReferences`(Grow 뒤 GrowMore 두 번째 재생성 — Watcher Target이 가리키던 엔진 부분 Lamp가 새 Rig의 새 Lamp로, 짝 부분 셋·더한 Bolt 기본값), `ScriptWorld_RegenerationKeepsAttachmentWhenParentRegenerates`(부모 Actor도 Walker — 재생성 2·부분 2, 새 root가 새 부모 root의 "Seat"·(0,0,5)), `ScriptWorld_RegenerationIsolatesAwakeFault`에 잃은 Actor를 owner로 가리키던 native Actor(다음 Tick 뒤 owner가 산 Actor가 아님), `ScriptEventBind_RefusesSparksOwner`(host에 Sparks 클래스로 더한 주인의 안정 ID 이벤트 InvalidArgument), `ActorRegeneration_MovementFollowsRegeneratedComponent`의 볼륨 추적을 게임이 끈 값으로(편집 데이터 빌드는 꺼짐 유지, 없는 빌드는 이동 설정).
+- **남은 시험(다음 묶음):** 중첩 엔진 선언 subobject, 거부 경로(Sparks 아닌 root·목록 밖 subobject·부분 있는 되돌리기), owned component가 있는 공유 사슬, 부분 값 되쓰기 실패·할당 실패 표지 정리, 엔진 배치 변경 재생성, 종료 hook 이벤트 구독, 편집 데이터 없는 빌드 문구, c4a golden 오류, 물리(Constraint·Handle)·`physicsVolume_`·Navigation 재정의.

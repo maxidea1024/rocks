@@ -485,6 +485,8 @@ Result<uint32> World::RemapRegeneratedHandles(ActorRegenerationRemap remap, void
     }
 
     // 값이나 객체를 만들고 끝내지 않는 setter만 쓴다 — 목록을 돌며 바꿔도 장부가 바뀌지 않는다.
+    // 재정의 안의 다시 부르기·listener 더하기도 Busy다(함수 전체 — c5d4-D4).
+    remappingHandles_ = true;
     ObjectAccessScope scope(Access());
     uint32 changed = 0;
     uint32 unvisited = 0;
@@ -520,7 +522,6 @@ Result<uint32> World::RemapRegeneratedHandles(ActorRegenerationRemap remap, void
     }
 
     // 장부 밖 객체(c5d2-D3). listener 안의 더하기·지우기는 Busy다.
-    remappingHandles_ = true;
     for (const RegenerationListenerEntry& entry : regenerationListeners_) {
         changed += entry.listener(entry.owner, remap, user);
     }
@@ -844,9 +845,8 @@ Result<void> World::RestoreActorRegeneration(ObjectHandle actor, ActorRegenerati
 
         LogContextScope context("World", Name());
         Log::Warning(LogWorld,
-                     "Component #{Child} that was attached to #{Parent} ended with the "
-                     "regeneration and was not made again; regenerated Actor #{Actor} keeps no "
-                     "child there ({Error})",
+                     "Component #{Child} that was attached to #{Parent} has ended or is being "
+                     "destroyed; regenerated Actor #{Actor} keeps no child there ({Error})",
                      attachment.child.slot, attachment.parent.slot, actor.slot,
                      ErrorCodeName(attached.Error()));
     }

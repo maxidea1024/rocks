@@ -4,7 +4,10 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
 #include <Core/Text/StringBuilder.h>
+#include <AssetRuntime/AssetPrepareService.h>
+#include <EngineAssets/EngineAssetManager.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
+#include <ModuleLoader/HostServices.h>
 #include <Platform/Atomics.h>
 #include <Platform/File.h>
 #include <Platform/Process.h>
@@ -16,11 +19,6 @@ namespace {
 
 constexpr LogCategory LogEngineAssets{"EngineAssets"};
 
-// 에셋 객체 Registry 문맥 id의 상위 값이다("ROCKSAST" — 엔진 문맥·World 문맥 상위 값과 다르다).
-// 하위 값은 프로세스 안 순번이다(한 프로세스의 Engine이 여럿이어도 겹치지 않는다).
-constexpr uint64 AssetContextHigh = 0x524f434b53415354ull;
-uint64 NextAssetContext = 0;
-
 // 등록된 콘텐츠 서명 신뢰 정보다(SetContentTrust). 여러 스레드가 각자 엔진을 초기화해도 경쟁이 없게
 // 원자적으로 쓰고 읽는다(release·acquire — 가리키는 값은 등록 전에 다 만들어져 있다).
 const ContentTrust* ContentTrustSource = nullptr;
@@ -30,11 +28,19 @@ const ContentTrust* ContentTrustSource = nullptr;
 const char* EngineOnlyDirectoryData = nullptr;
 usize EngineOnlyDirectoryBytes = 0;
 
-// 봉투 검증 실패 단계 이름("content signature (<칸>)")의 버퍼 byte 수다.
-constexpr usize ContentStageBytes = 64;
+// 초기화 실패 단계 이름의 버퍼 byte 수다(가장 긴 것은 "content signature (<칸>)").
+constexpr usize InitializeStageBytes = 64;
 
 bool FrameRunning(void* context) noexcept {
     return static_cast<const Engine*>(context)->IsInFrame();
+}
+
+// 단계 이름을 stage에 쓰고 error로 실패한다(Initialize 갈래 helper가 쓴다).
+Result<void> EngineAssetsStageFailure(StringBuilderBase& stage, StringView name,
+                                      ErrorCode error) noexcept {
+    stage.Clear();
+    (void)stage.TryAppend(name);
+    return Result<void>::Failure(error);
 }
 
 } // namespace
@@ -126,114 +132,20 @@ Result<void> EngineAssetsSubsystem::Initialize(Engine& engine) noexcept {
         return Result<void>::Failure(error);
     };
 
-    // 쿠킹 루트·프로파일(부팅 CVar — 시작 때 한 번). 엔진 전용 실행의 루트는 프로파일을 담으므로
-    // 프로파일을 먼저 정한다.
-    profile_.Clear();
-    if (auto assigned = profile_.TryAppend(ResolveRuntimeProfile(RuntimeProfileVar.Get()));
-        !assigned) {
-        return fail("runtime profile", assigned.Error());
+    // 원천 모드 판정(22.4.1 AS5e2): 호스트가 준비자 서비스를 올렸고 asset.editor_source가 참이다.
+    AssetPrepareService* service = engine.Modules()->Services().Find<AssetPrepareService>();
+    const bool editorSource = service != nullptr && EditorSourceVar.Get();
+    if (service != nullptr && !editorSource) {
+        Log::Info(LogEngineAssets,
+                  "EngineAssets ignores the editor package source (asset.editor_source=false)");
     }
 
-    const StringView configuredRoot = CookedRootVar.Get();
-    const StringView engineOnly(EngineOnlyDirectoryData,
-                                EngineOnlyDirectoryData == nullptr ? 0 : EngineOnlyDirectoryBytes);
-    StringView executableDir;
-    if (configuredRoot.IsEmpty() && engineOnly.IsEmpty()) {
-        // 진입점(Launch)이 캡처한 실행 파일 경로다(OS에서 얻은 절대 경로 — 긴 경로도 받는다).
-        if (!ProcessCommandLine::IsCaptured()) {
-            return fail("executable path", ErrorCode::InvalidArgument);
-        }
-
-        executableDir = ExecutableDirectoryOf(ProcessCommandLine::Get().ExecutablePath());
-    }
-
-    cookedRoot_.Clear();
-    if (auto resolved = ResolveCookedRoot(configuredRoot, engineOnly, profile_.View(),
-                                          executableDir, cookedRoot_);
-        !resolved) {
-        return fail("cooked root", resolved.Error());
-    }
-
-    // 매니페스트: 서명 봉투가 있으면 그것만 읽어 검증하고 같은 버퍼의 매니페스트 byte를 쓴다
-    // (ContentSigning.ko.md 7절 4 — 봉투가 있으면 rman은 읽지 않는다).
-    {
-        String path(allocator);
-        auto buildPath = [&](StringView name) noexcept -> Result<void> {
-            path.Clear();
-            if (auto built = path.TryAppend(cookedRoot_.View()); !built) {
-                return built;
-            }
-
-            if (auto built = path.TryAppend("/"); !built) {
-                return built;
-            }
-
-            return path.TryAppend(name);
-        };
-        if (auto built = buildPath(ContentEnvelopeFileName); !built) {
-            return fail("manifest path", built.Error());
-        }
-
-        Array<uint8> bytes(allocator);
-        Span<const uint8> manifestBytes;
-        platform::FileSystem& files = platform::PhysicalFileSystem();
-        auto envelope = ReadManifestFile(files, path.View(), ContentEnvelopeMaxBytes, bytes);
-        if (envelope) {
-            const ContentTrust* trust =
-                platform::AtomicLoad<platform::MemoryOrder::Acquire>(&ContentTrustSource);
-            if (trust == nullptr) {
-                return fail("content trust", ErrorCode::InvalidArgument);
-            }
-
-            ContentEnvelopeInfo info;
-            auto verified =
-                VerifyContentEnvelope(allocator, bytes.View(), *trust, &info, &diagnostic);
-            if (!verified) {
-                // 걸린 봉투 칸을 단계 이름에 담는다(4절 "단계는 진단 로그에만").
-                char stage[ContentStageBytes];
-                FixedStringBuilder text{Span<char>(stage)};
-                (void)text.TryAppendFormat(
-                    "content signature ({})",
-                    ContentEnvelopeFieldName(
-                        static_cast<ContentEnvelopeField>(diagnostic.section)));
-                return fail(text.View(), verified.Error());
-            }
-
-            manifestBytes = verified.Value();
-            stats_.contentSigned = true;
-            stats_.contentVersion = info.contentVersion;
-        } else if (envelope.Error() != ErrorCode::NotFound) {
-            return fail("content signature read", envelope.Error());
-        } else if constexpr (IsReleaseBuild) {
-            // Release는 서명된 콘텐츠만 쓴다(CS5).
-            return fail("content signature", ErrorCode::NotFound);
-        } else {
-            Log::Warning(LogEngineAssets,
-                         "Cooked content is not signed: '{Root}' has no {File}; reading {Manifest}",
-                         cookedRoot_.View(), ContentEnvelopeFileName, CookedManifestFileName);
-            if (auto built = buildPath(CookedManifestFileName); !built) {
-                return fail("manifest path", built.Error());
-            }
-
-            if (auto read = ReadManifestFile(files, path.View(), CookedManifestMaxFileBytes, bytes);
-                !read) {
-                return fail("manifest read", read.Error());
-            }
-
-            manifestBytes = bytes.View();
-        }
-
-        auto manifest = ReadCookedManifest(allocator, manifestBytes, &diagnostic);
-        if (!manifest) {
-            return fail("manifest parse", manifest.Error());
-        }
-
-        auto made = UniquePtr<CookedManifest>::TryMake(allocator, Move(manifest.Value()));
-        if (!made) {
-            return fail("manifest", made.Error());
-        }
-
-        manifest_ = Move(made.Value());
+    char stageText[InitializeStageBytes];
+    FixedStringBuilder stage{Span<char>(stageText)};
+    if (auto chosen = editorSource ? InitializeEditorSource(*service, stage)
+                                   : InitializeCookedManifest(diagnostic, stage);
+        !chosen) {
+        return fail(stage.View(), chosen.Error());
     }
 
     // 실행기·IO(11.8절 4 순서).
@@ -277,39 +189,198 @@ Result<void> EngineAssetsSubsystem::Initialize(Engine& engine) noexcept {
     worker_ = Move(worker.Value());
     stats_.loaderWorkers = scheduler_->Stats().workerCount;
 
-    // AssetManager.
-    AssetManagerConfig config;
-    config.loader.allocator = &allocator;
-    config.loader.types = &engine.Types();
-    config.loader.manifest = manifest_.Get();
-    config.loader.cookedRoot = cookedRoot_.View();
-    config.loader.runtimeProfile = profile_.View();
-    config.loader.io = files_.Get();
-    config.loader.worker = worker_.Get();
-    config.streamedIo = streamedFiles_.Get();
-    config.loader.limits.maxPackagesInFlight = static_cast<uint32>(MaxPackagesInFlightVar.Get());
-    config.loader.limits.maxTempBytes = static_cast<uint64>(MaxTempBytesVar.Get());
-    config.loader.inFrame = &FrameRunning;
-    config.loader.inFrameContext = &engine;
-    const uint64 sequence =
-        platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(&NextAssetContext, uint64{1});
-    config.registryContext = ContextId{AssetContextHigh, sequence + 1};
-    // 엔진 이름 pool을 같이 쓴다(Docs/Design/AssetSystem 11.8절 4 — 에셋·World 사이 Name 값이
-    // 같다).
-    config.registryOptions.names = &engine.Names();
-    auto manager = UniquePtr<AssetManager>::TryMake(allocator, config);
-    if (!manager) {
-        return fail("asset manager", manager.Error());
+    // 준비자(원천 모드 — AssetManager마다 하나, Teardown이 AssetManager 뒤에 놓는다).
+    if (service_ != nullptr) {
+        auto preparer = service_->CreatePreparer();
+        if (!preparer) {
+            return fail("asset preparer", preparer.Error());
+        }
+
+        preparer_ = preparer.Value();
     }
 
-    manager_ = Move(manager.Value());
-    if (auto initialized = manager_->Initialize(&diagnostic); !initialized) {
-        return fail("asset manager", initialized.Error());
+    // AssetManager(엔진 규칙 — 셸 viewport와 같은 생성 함수).
+    EngineAssetManagerDesc desc;
+    desc.allocator = &allocator;
+    desc.types = &engine.Types();
+    desc.names = &engine.Names();
+    desc.manifest = manifestView_;
+    desc.cookedRoot = cookedRoot_.View();
+    desc.runtimeProfile = profile_.View();
+    desc.io = files_.Get();
+    desc.streamedIo = streamedFiles_.Get();
+    desc.worker = worker_.Get();
+    desc.maxPackagesInFlight = static_cast<uint32>(MaxPackagesInFlightVar.Get());
+    desc.maxTempBytes = static_cast<uint64>(MaxTempBytesVar.Get());
+    desc.inFrame = &FrameRunning;
+    desc.inFrameContext = &engine;
+    desc.preparer = preparer_;
+    if (auto made = CreateEngineAssetManager(desc, manager_, &diagnostic); !made) {
+        return fail("asset manager", made.Error());
     }
 
-    Log::Info(LogEngineAssets,
-              "EngineAssets started: cooked root '{Root}', profile '{Profile}', {Entries} entries",
-              cookedRoot_.View(), profile_.View(), manifest_->entries.Size());
+    if (service_ != nullptr) {
+        stats_.editorSource = true;
+        Log::Info(LogEngineAssets,
+                  "EngineAssets reads assets from the editor package source '{Root}', profile "
+                  "'{Profile}'",
+                  cookedRoot_.View(), profile_.View());
+    } else {
+        Log::Info(LogEngineAssets,
+                  "EngineAssets started: cooked root '{Root}', profile '{Profile}', {Entries} "
+                  "entries",
+                  cookedRoot_.View(), profile_.View(), manifest_->entries.Size());
+    }
+
+    return Result<void>::Success();
+}
+
+// 원천 모드: 매니페스트·루트·프로필은 원천의 것이다(읽기·서명 검사 없음).
+Result<void> EngineAssetsSubsystem::InitializeEditorSource(AssetPrepareService& service,
+                                                           StringBuilderBase& stage) noexcept {
+    using namespace engine_assets_detail;
+    if (!CookedRootVar.Get().IsEmpty()) {
+        Log::Info(LogEngineAssets,
+                  "asset.cooked_root {Root} is ignored in editor package source mode",
+                  CookedRootVar.Get());
+    }
+
+    if (!RuntimeProfileVar.Get().IsEmpty()) {
+        Log::Info(LogEngineAssets,
+                  "asset.runtime_profile {Profile} is ignored in editor package source mode",
+                  RuntimeProfileVar.Get());
+    }
+
+    service_ = &service;
+    manifestView_ = &service.Manifest();
+    cookedRoot_.Clear();
+    if (auto copied = cookedRoot_.TryAppend(service.CookedRoot()); !copied) {
+        return EngineAssetsStageFailure(stage, "cooked root", copied.Error());
+    }
+
+    profile_.Clear();
+    if (auto copied = profile_.TryAppend(manifestView_->profileId.View()); !copied) {
+        return EngineAssetsStageFailure(stage, "runtime profile", copied.Error());
+    }
+
+    return Result<void>::Success();
+}
+
+// 매니페스트 모드: 설정으로 쿠킹 루트·프로파일을 정하고 봉투(있으면)·rman을 읽는다.
+Result<void> EngineAssetsSubsystem::InitializeCookedManifest(AssetDiagnostic& diagnostic,
+                                                             StringBuilderBase& stage) noexcept {
+    using namespace engine_assets_detail;
+    Allocator& allocator = *allocator_;
+    // 쿠킹 루트·프로파일(부팅 CVar — 시작 때 한 번). 엔진 전용 실행의 루트는 프로파일을
+    // 담으므로 프로파일을 먼저 정한다.
+    profile_.Clear();
+    if (auto assigned = profile_.TryAppend(ResolveRuntimeProfile(RuntimeProfileVar.Get()));
+        !assigned) {
+        return EngineAssetsStageFailure(stage, "runtime profile", assigned.Error());
+    }
+
+    const StringView configuredRoot = CookedRootVar.Get();
+    const StringView engineOnly(EngineOnlyDirectoryData,
+                                EngineOnlyDirectoryData == nullptr ? 0 : EngineOnlyDirectoryBytes);
+    StringView executableDir;
+    if (configuredRoot.IsEmpty() && engineOnly.IsEmpty()) {
+        // 진입점(Launch)이 캡처한 실행 파일 경로다(OS에서 얻은 절대 경로 — 긴 경로도 받는다).
+        if (!ProcessCommandLine::IsCaptured()) {
+            return EngineAssetsStageFailure(stage, "executable path", ErrorCode::InvalidArgument);
+        }
+
+        executableDir = ExecutableDirectoryOf(ProcessCommandLine::Get().ExecutablePath());
+    }
+
+    cookedRoot_.Clear();
+    if (auto resolved = ResolveCookedRoot(configuredRoot, engineOnly, profile_.View(),
+                                          executableDir, cookedRoot_);
+        !resolved) {
+        return EngineAssetsStageFailure(stage, "cooked root", resolved.Error());
+    }
+
+    // 매니페스트: 서명 봉투가 있으면 그것만 읽어 검증하고 같은 버퍼의 매니페스트 byte를 쓴다
+    // (ContentSigning.ko.md 7절 4 — 봉투가 있으면 rman은 읽지 않는다).
+    {
+        String path(allocator);
+        auto buildPath = [&](StringView name) noexcept -> Result<void> {
+            path.Clear();
+            if (auto built = path.TryAppend(cookedRoot_.View()); !built) {
+                return built;
+            }
+
+            if (auto built = path.TryAppend("/"); !built) {
+                return built;
+            }
+
+            return path.TryAppend(name);
+        };
+        if (auto built = buildPath(ContentEnvelopeFileName); !built) {
+            return EngineAssetsStageFailure(stage, "manifest path", built.Error());
+        }
+
+        Array<uint8> bytes(allocator);
+        Span<const uint8> manifestBytes;
+        platform::FileSystem& files = platform::PhysicalFileSystem();
+        auto envelope = ReadManifestFile(files, path.View(), ContentEnvelopeMaxBytes, bytes);
+        if (envelope) {
+            const ContentTrust* trust =
+                platform::AtomicLoad<platform::MemoryOrder::Acquire>(&ContentTrustSource);
+            if (trust == nullptr) {
+                return EngineAssetsStageFailure(stage, "content trust", ErrorCode::InvalidArgument);
+            }
+
+            ContentEnvelopeInfo info;
+            auto verified =
+                VerifyContentEnvelope(allocator, bytes.View(), *trust, &info, &diagnostic);
+            if (!verified) {
+                // 걸린 봉투 칸을 단계 이름에 담는다(4절 "단계는 진단 로그에만").
+                stage.Clear();
+                (void)stage.TryAppendFormat(
+                    "content signature ({})",
+                    ContentEnvelopeFieldName(
+                        static_cast<ContentEnvelopeField>(diagnostic.section)));
+                return Result<void>::Failure(verified.Error());
+            }
+
+            manifestBytes = verified.Value();
+            stats_.contentSigned = true;
+            stats_.contentVersion = info.contentVersion;
+        } else if (envelope.Error() != ErrorCode::NotFound) {
+            return EngineAssetsStageFailure(stage, "content signature read", envelope.Error());
+        } else if constexpr (IsReleaseBuild) {
+            // Release는 서명된 콘텐츠만 쓴다(CS5).
+            return EngineAssetsStageFailure(stage, "content signature", ErrorCode::NotFound);
+        } else {
+            Log::Warning(LogEngineAssets,
+                         "Cooked content is not signed: '{Root}' has no {File}; reading {Manifest}",
+                         cookedRoot_.View(), ContentEnvelopeFileName, CookedManifestFileName);
+            if (auto built = buildPath(CookedManifestFileName); !built) {
+                return EngineAssetsStageFailure(stage, "manifest path", built.Error());
+            }
+
+            if (auto read = ReadManifestFile(files, path.View(), CookedManifestMaxFileBytes, bytes);
+                !read) {
+                return EngineAssetsStageFailure(stage, "manifest read", read.Error());
+            }
+
+            manifestBytes = bytes.View();
+        }
+
+        auto manifest = ReadCookedManifest(allocator, manifestBytes, &diagnostic);
+        if (!manifest) {
+            return EngineAssetsStageFailure(stage, "manifest parse", manifest.Error());
+        }
+
+        auto made = UniquePtr<CookedManifest>::TryMake(allocator, Move(manifest.Value()));
+        if (!made) {
+            return EngineAssetsStageFailure(stage, "manifest", made.Error());
+        }
+
+        manifest_ = Move(made.Value());
+        manifestView_ = manifest_.Get();
+    }
+
     return Result<void>::Success();
 }
 
@@ -413,7 +484,13 @@ void EngineAssetsSubsystem::Deinitialize(Engine&) noexcept {
 
 void EngineAssetsSubsystem::Teardown() noexcept {
     // 11.8절 4의 역순이다. AssetManager 파괴는 살아 있는 handle 객체가 있으면 Fatal이다(계약).
+    // 준비자는 그것을 쓴 AssetManager 뒤에 한 번만 놓는다(22.4.1 AS5e2).
     manager_.Reset();
+    if (preparer_ != nullptr) {
+        service_->DestroyPreparer(*preparer_);
+        preparer_ = nullptr;
+    }
+
     worker_.Reset();
     if (scheduler_.Get() != nullptr) {
         if (auto stopped = scheduler_->Shutdown(); !stopped) {
@@ -436,6 +513,8 @@ void EngineAssetsSubsystem::Teardown() noexcept {
     }
 
     manifest_.Reset();
+    manifestView_ = nullptr;
+    service_ = nullptr;
 }
 
 EngineSubsystemType EngineAssetsSubsystemType() noexcept {

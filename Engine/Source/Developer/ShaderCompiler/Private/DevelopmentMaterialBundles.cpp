@@ -26,38 +26,57 @@ MaterialShaderBundle DevelopmentMaterialBundle::View() const noexcept {
     return bundle;
 }
 
-Result<void> DevelopmentMaterialBundleSnapshot::Add(const MaterialShaderBundle& bundle) noexcept {
+Result<SharedPtr<const DevelopmentMaterialBundle>>
+MakeDevelopmentMaterialBundle(Allocator& allocator, const MaterialShaderBundle& bundle) noexcept {
+    using Made = Result<SharedPtr<const DevelopmentMaterialBundle>>;
     if (bundle.formatId.IsEmpty() || bundle.materialSource.IsEmpty()) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+        return Made::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto added = bundles_.TryEmplaceBack(bundles_.GetAllocator());
-    if (!added) {
-        return Result<void>::Failure(added.Error());
+    auto made = SharedPtr<DevelopmentMaterialBundle>::TryMake(allocator, allocator);
+    if (!made) {
+        return Made::Failure(made.Error());
     }
 
-    DevelopmentMaterialBundle& copy = *added.Value();
+    DevelopmentMaterialBundle& copy = *made.Value();
     copy.shaderSetId = bundle.shaderSetId;
     copy.asset = bundle.asset;
     if (!copy.formatId.TryAssign(bundle.formatId) ||
         !copy.source.TryAssign(bundle.materialSource) || !copy.traits.TryAppend(bundle.traits) ||
         !copy.vertexInputTypes.TryAppend(bundle.vertexInputTypes)) {
-        (void)bundles_.TryPopBack();
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+        return Made::Failure(ErrorCode::OutOfMemory);
     }
 
-    return Result<void>::Success();
+    return Made::Success(SharedPtr<const DevelopmentMaterialBundle>(Move(made.Value())));
+}
+
+Result<void> DevelopmentMaterialBundleSnapshot::Add(const MaterialShaderBundle& bundle) noexcept {
+    auto made = MakeDevelopmentMaterialBundle(bundles_.GetAllocator(), bundle);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    return AddShared(Move(made.Value()));
+}
+
+Result<void> DevelopmentMaterialBundleSnapshot::AddShared(
+    SharedPtr<const DevelopmentMaterialBundle> bundle) noexcept {
+    if (!bundle) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return bundles_.TryPushBack(Move(bundle));
 }
 
 Result<void> DevelopmentMaterialBundleSnapshot::Views(StringView formatId,
                                                       Array<MaterialShaderBundle>& out) const noexcept {
     out.Clear();
-    for (const DevelopmentMaterialBundle& bundle : bundles_) {
-        if (bundle.formatId.View() != formatId) {
+    for (const SharedPtr<const DevelopmentMaterialBundle>& bundle : bundles_) {
+        if (bundle->formatId.View() != formatId) {
             continue;
         }
 
-        if (auto pushed = out.TryPushBack(bundle.View()); !pushed) {
+        if (auto pushed = out.TryPushBack(bundle->View()); !pushed) {
             return pushed;
         }
     }
@@ -67,9 +86,9 @@ Result<void> DevelopmentMaterialBundleSnapshot::Views(StringView formatId,
 
 bool DevelopmentMaterialBundleSnapshot::Contains(StringView formatId,
                                                  uint64 bundleId) const noexcept {
-    for (const DevelopmentMaterialBundle& bundle : bundles_) {
-        if (bundle.formatId.View() == formatId &&
-            MaterialShaderBundleId(bundle.shaderSetId) == bundleId) {
+    for (const SharedPtr<const DevelopmentMaterialBundle>& bundle : bundles_) {
+        if (bundle->formatId.View() == formatId &&
+            MaterialShaderBundleId(bundle->shaderSetId) == bundleId) {
             return true;
         }
     }

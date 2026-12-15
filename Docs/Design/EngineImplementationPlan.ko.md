@@ -1878,7 +1878,7 @@ UI render는 출력 해상도에서 업스케일 이후 실행한다. Widget Obj
 
 ### 21.1 전문 제작 데이터와 UI 편집
 
-terrain은 non-destructive height/weight edit layer·spline 도로/하천·hole·brush·foliage paint·grass rule·runtime virtual texture와 bake를 단계별로 제공한다. spline은 별도 component·sample API·mesh deformation·collision recook을 갖는다. edit layer revision에 따라 collision/nav/HLOD/PCG 결과를 무효화한다. [S31](https://dev.epicgames.com/documentation/en-us/unreal-engine/landscape-edit-layers-in-unreal-engine)
+terrain은 non-destructive height/weight edit layer·spline 도로/하천·hole·brush·foliage paint·grass rule·runtime virtual texture와 bake를 단계별로 제공한다. spline은 별도 component·sample API·mesh deformation·collision recook을 갖는다. edit layer revision에 따라 collision/nav/HLOD/PCG 결과를 무효화한다. 상세 설계는 [지형](Terrain/README.ko.md)이다(UE Landscape 대응 — Rocks 이름 Terrain). [S31](https://dev.epicgames.com/documentation/en-us/unreal-engine/landscape-edit-layers-in-unreal-engine)
 
 geometry editor는 primitive/blockout·pivot/transform·boolean·mesh simplify·UV·collision 생성·vertex paint를 우선하며, Geometry Script는 자체 언어의 offline geometry API로 제공한다. dynamic mesh의 topology version과 GPU/collision cook lifetime을 구분한다. [S39](https://dev.epicgames.com/documentation/en-us/unreal-engine/modeling-tools-in-unreal-engine)
 

@@ -213,6 +213,9 @@ public:
     struct Impl;
 
 private:
+    // 서비스는 내준 준비자 목록에 원천 allocator를 쓴다.
+    friend class EditorAssetSourceService;
+
     UniquePtr<Impl> impl_;
 };
 

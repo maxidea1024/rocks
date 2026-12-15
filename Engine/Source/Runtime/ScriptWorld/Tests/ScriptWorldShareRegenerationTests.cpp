@@ -101,10 +101,12 @@ constexpr StringView RebaseManifest = R"json({ "schema": 1, "entries": [
 
 constexpr TypeId WalkerType{0, 0xf01};
 constexpr TypeId GoneType{0, 0xf02};
+constexpr TypeId PaceType{0, 0xf04};
 constexpr Guid StepsId{0, 0xf11};
 constexpr Guid LevelId{0, 0xf13};
 constexpr Guid StepId{0, 0xf14};
 constexpr Guid LastId{0, 0xf15};
+constexpr Guid GaitId{0, 0xf16};
 
 const WorldSubsystemType ScriptOnly[] = {ScriptWorldSubsystem::Type()};
 
@@ -314,6 +316,11 @@ TEST(ScriptWorld_ShareRegenerationRollsBackWhenInnerRefuses) {
     CHECK(fixture.types.Acquire(GoneType).IsOk());
     // 종료 hook이 쓴 Last는 캡처 뒤라 옮기지 않는다 — 다시 만든 Walker는 캡처 값(기본 1)이다.
     CHECK(fixture.LastStep(fixture.main, again) == 1);
+    // 값 타입도 옛 revision이다 — Pace에 Gait가 없다(32.66절 c5e1 되돌리기).
+    auto pace = fixture.types.AcquireValueType(PaceType, TypeKind::Struct);
+    REQUIRE(pace);
+    CHECK(pace.Value().FieldIndex(StepId) != TypeLease::NoField);
+    CHECK(pace.Value().FieldIndex(GaitId) == TypeLease::NoField);
 
     REQUIRE(fixture.Tick(fixture.main));
     REQUIRE(fixture.Tick(fixture.side));

@@ -123,7 +123,7 @@ bool MakeDevelopmentBundles(ProcessorScene& scene, const shader::ShaderTypeRegis
         return false;
     }
 
-    const shader::DevelopmentMaterialBundle& good = out.good.Bundles()[0];
+    const shader::DevelopmentMaterialBundle& good = *out.good.Bundles()[0];
     out.goodId = shader::MaterialShaderBundleId(good.shaderSetId);
     shader::MaterialShaderBundle broken = good.View();
     for (usize index = 0; index < sizeof(uint64); ++index) {
@@ -301,8 +301,9 @@ TEST(MaterialCook_DevelopmentProviderCompilesPublishedBundles) {
     // 스레드가 뜨기 전(첫 Project 요청 전)이라 상태가 경합 없이 Pending이다.
     auto mixed = SharedPtr<shader::DevelopmentMaterialBundleSnapshot>::TryMake(allocator, allocator);
     REQUIRE(mixed);
-    for (const shader::DevelopmentMaterialBundle& bundle : bundles.broken.Bundles()) {
-        REQUIRE(mixed.Value()->Add(bundle.View()));
+    for (const SharedPtr<const shader::DevelopmentMaterialBundle>& bundle :
+         bundles.broken.Bundles()) {
+        REQUIRE(mixed.Value()->AddShared(bundle));
     }
 
     REQUIRE(table.Publish(mixed.Value()));
@@ -336,7 +337,7 @@ TEST(MaterialCook_DevelopmentProviderCompilesPublishedBundles) {
 
     auto good = SharedPtr<shader::DevelopmentMaterialBundleSnapshot>::TryMake(allocator, allocator);
     REQUIRE(good);
-    REQUIRE(good.Value()->Add(bundles.good.Bundles()[0].View()));
+    REQUIRE(good.Value()->AddShared(bundles.good.Bundles()[0]));
     REQUIRE(table.Publish(good.Value()));
     render::ShaderReloadNotice second;
     REQUIRE(provider.WaitForReload(notice.sequence, MaterialRebuildWaitLimitMilliseconds, second));
