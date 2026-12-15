@@ -28,7 +28,7 @@ struct PrefabApplySaveContext {
     PrefabLevelPlacements* scratch = nullptr;
     ObjectHandle scratchLevel;
     EditorPackageSet* set = nullptr;
-    AssetDatabaseLock* lock = nullptr;
+    const AssetDatabaseLock* lock = nullptr;
 };
 
 // world가 편집 World이고 prefabs가 편집기 구성인지다.

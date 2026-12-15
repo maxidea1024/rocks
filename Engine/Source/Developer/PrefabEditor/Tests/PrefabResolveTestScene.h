@@ -19,13 +19,15 @@
 #include <World/Level.generated.h>
 #include <World/World.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
-#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // 기준·중첩 걷기·조회 길 시험의 공용 장면이다(Docs/Design/Prefab/12-Pf6NestingVariant.ko.md
 // 15.13·15.26절): prefab id·점수 상수, 공급 감싸개(Counting·Touching), 편집기 패키지 집합과 잎을
 // 저장하는 편집 World를 담은 ResolveScene. 잎 prefab은 SaveActor 하나를 저장해 만들고, variant·
 // 중첩만 prefab은 빈 패키지의 칸을 바꿔 만든다(저장을 흉내 내 contentRevision도 바꾼다).
 namespace rocks::prefab_resolve_test_support {
+
+// WorldTestFixtures 타입을 등록한다(모듈 생성 헤더는 PrefabResolveTestScene.cpp만 include한다).
+Result<void> RegisterResolveFixtureTypes(ModuleRegistration& modules) noexcept;
 
 using namespace rocks::editor_set_test;
 using world_fixture::SaveActor;
@@ -122,8 +124,8 @@ struct ResolveScene {
           hooks(env.allocator, env.types) {
         ready = env.Ready() && RegisterWorldTypes(env.modules).IsOk() &&
                 RegisterPrefabTypes(env.modules).IsOk() &&
-                generated::WorldTestFixtures::RegisterModuleTypes(env.modules).IsOk() &&
-                MakeSources(env, sources) && root.made && project.ready && project.files.Ready() &&
+                RegisterResolveFixtureTypes(env.modules).IsOk() && MakeSources(env, sources) &&
+                root.made && project.ready && project.files.Ready() &&
                 project.files.AddFile("Base.rasset", sources.base.View()) && project.Rebuild();
         if (!ready) {
             return;

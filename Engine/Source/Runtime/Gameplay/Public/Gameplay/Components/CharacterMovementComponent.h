@@ -143,6 +143,14 @@ struct CharacterMovementSettings {
     bool orientRotationToMovement = false;
     ROCKS_PROPERTY(Edit, Advanced, Category = "Character Movement (General Settings)")
     bool requestedMoveUseAcceleration = true;
+    // 이동 갱신을 묶은 이동 갱신 범위로 감싼다(UE bEnableScopedMovementUpdates — Docs/Design/
+    // PhysicsModule 11.3.7절): 한 갱신 안 여러 이동의 transform 통지·overlap·hit 알림이 갱신 끝에
+    // 한 번 나온다.
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Character Movement (General Settings)",
+                   Help = "Wrap each movement update in a scoped movement update so transform "
+                          "propagation, overlap and hit events happen once at the end of the "
+                          "update instead of after every move.")
+    bool enableScopedMovementUpdates = true;
 
     // --- 이동 능력(UE FMovementProperties — NavAgentProps, 35.12절) ---
     ROCKS_PROPERTY(Edit, Category = "Nav Movement|Movement Capabilities") bool canCrouch = false;

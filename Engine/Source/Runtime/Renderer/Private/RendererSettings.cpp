@@ -301,6 +301,34 @@ constinit CVar<int32> VolumetricFogFilteringQualityVar =
               "tricubic (UE r.VolumetricFog.Filtering.Quality).")
         .Range(0, static_cast<int32>(VolumetricFogMaxFilteringQuality));
 
+// 지역 안개 볼륨(Renderer 40.5e절 LFV1 — UE r.LocalFogVolume.* 기본값, LocalFogVolumeRendering.cpp:
+// 13–168)이다.
+constinit CVar<int32> LocalFogVolumeVar = cvar::Var("render.local_fog_volume", 1)
+                                              .Help("Local fog volumes (UE r.LocalFogVolume).")
+                                              .Range(0, 1);
+
+constinit CVar<float> LocalFogVolumeGlobalStartDistanceVar =
+    cvar::Var("render.local_fog_volume.global_start_distance",
+              LocalFogVolumeDefaultGlobalStartDistance)
+        .Help("Distance in cm from the camera where every local fog volume starts to appear (UE "
+              "r.LocalFogVolume.GlobalStartDistance).")
+        .Range(LocalFogVolumeMinGlobalStartDistance, 100000000.0f);
+
+constinit CVar<int32> LocalFogVolumeTilePixelSizeVar =
+    cvar::Var("render.local_fog_volume.tile_pixel_size",
+              static_cast<int32>(LocalFogVolumeDefaultTilePixelSize))
+        .Help("Screen tile size in pixels for local fog volume culling (UE "
+              "r.LocalFogVolume.TilePixelSize).")
+        .Range(static_cast<int32>(LocalFogVolumeMinTilePixelSize),
+               static_cast<int32>(LocalFogVolumeMaxTilePixelSize));
+
+constinit CVar<int32> LocalFogVolumeTileMaxInstanceCountVar =
+    cvar::Var("render.local_fog_volume.tile_max_instance_count",
+              static_cast<int32>(LocalFogVolumeDefaultTileMaxInstanceCount))
+        .Help("Most local fog volumes drawn in a view; the farthest and lowest priority ones are "
+              "left out (UE r.LocalFogVolume.TileMaxInstanceCount).")
+        .Range(1, static_cast<int32>(LocalFogVolumeMaxTileMaxInstanceCount));
+
 // whole-scene 그림자 캐시(Renderer 43.5c절 BW3a — UE r.Shadow.CacheWholeSceneShadows·
 // r.Shadow.WholeSceneShadowCacheMb 기본값, ShadowSetup.cpp:125–157)다.
 constinit CVar<int32> ShadowCacheWholeSceneVar =
@@ -510,6 +538,10 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VolumetricFogGridCenterOffsetFromDepthVar,
         renderer_settings_detail::VolumetricFogOffsetThresholdToAcceptDepthOffsetVar,
         renderer_settings_detail::VolumetricFogFilteringQualityVar,
+        renderer_settings_detail::LocalFogVolumeVar,
+        renderer_settings_detail::LocalFogVolumeGlobalStartDistanceVar,
+        renderer_settings_detail::LocalFogVolumeTilePixelSizeVar,
+        renderer_settings_detail::LocalFogVolumeTileMaxInstanceCountVar,
         renderer_settings_detail::ShadowCacheWholeSceneVar,
         renderer_settings_detail::ShadowWholeSceneCacheMbVar,
         renderer_settings_detail::ShadowCsmCachingVar,
@@ -554,6 +586,17 @@ VolumetricFogSettings VolumetricFogSettingsFromCVars() noexcept {
     settings.offsetThresholdToAcceptDepthOffset =
         VolumetricFogOffsetThresholdToAcceptDepthOffsetVar.Get();
     settings.filteringQuality = static_cast<uint32>(VolumetricFogFilteringQualityVar.Get());
+    return settings;
+}
+
+LocalFogVolumeSettings LocalFogVolumeSettingsFromCVars() noexcept {
+    using namespace renderer_settings_detail;
+    LocalFogVolumeSettings settings;
+    settings.enabled = LocalFogVolumeVar.Get() != 0;
+    settings.globalStartDistance = LocalFogVolumeGlobalStartDistanceVar.Get();
+    settings.tilePixelSize = static_cast<uint32>(LocalFogVolumeTilePixelSizeVar.Get());
+    settings.tileMaxInstanceCount =
+        static_cast<uint32>(LocalFogVolumeTileMaxInstanceCountVar.Get());
     return settings;
 }
 

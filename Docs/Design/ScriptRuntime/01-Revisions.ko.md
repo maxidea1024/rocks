@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 309(2026-12-15): 32.75절 EI6c6a 구현 상세 — 재생성 새 Actor가 옛 출처·목록을 이음, World가 Entity별 재생성 자리(목록·자리·출처·장부 칸)를 쥐고 `ReleaseRegenerationSlot`으로 묶음 끝 정리, 앵커 frame 헤더 분리, World allocator 전수, component 이름·출처, 실행 중 부분 실패 손실 셈(리뷰 반영), c6a1–c6a3 나눔.
 - 개정 308(2026-12-15): 32.74절 EI6c5e6 — ScriptWorld 재생성 할당 실패 전수(session Restart·`RegenerationMarkers`), 부분 값 되쓰기 실패를 잃은 값으로 셈(조용한 손실 버그), c5e5-D4 미룸 사유 정정, Tally·`Event::BoundCount` 시험 강화.
 - 개정 307(2026-12-15): EI6c6 상세(28장 32.73절 — 편집 World 배치 instance의 Level 목록·자리, 외부 장부 칸 넘기기, 앵커 보존, Prefab 장부 handle listener·고아 보존, 재생성 쌍 보고는 EI6f 입력, c6a–c6c).
 - 개정 306(2026-12-15): EI6c5e5 종료 hook 이벤트 연결 시험, c5e4 리뷰 반영, 남은 시험 정리(28장 32.72절 — 끝난 instance 연결 없음, 디버그 단언 범위, 빌드별 볼륨 추적 구성, 막힌 시험의 넘김 단계 — EI6c5 시험 묶음 끝).

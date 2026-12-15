@@ -19,12 +19,23 @@
 //
 // 사용 예(셸):
 //   EditorAssetSourceConfig config;
-//   config.types = &types; config.files = &files; config.layout = &layout; config.index = &index;
-//   config.lock = &databaseLock; config.hooks = &hooks; config.processors = &processors;
-//   config.nuggets = &nuggets; config.hostProfile = &host; config.settings = &cookSettings;
-//   config.engineContent = &engineContent; config.deviceBackend = "D3D12";
-//   config.deviceShaderFormats = formats; config.registryContext = sourceContext;
-//   config.engineConfigDirectory = engineConfig; config.projectConfigDirectory = projectConfig;
+//   config.types = &types;
+//   config.names = &names;                 // 셸의 이름 pool(AssetManager pool과 같을 필요 없음)
+//   config.files = &files;
+//   config.layout = &layout;
+//   config.index = &index;
+//   config.lock = &databaseLock;
+//   config.hooks = &hooks;
+//   config.processors = &processors;
+//   config.nuggets = &nuggets;
+//   config.hostProfile = &host;
+//   config.settings = &cookSettings;
+//   config.engineContent = &engineContent;
+//   config.deviceBackend = "D3D12";
+//   config.deviceShaderFormats = formats;
+//   config.registryContext = sourceContext;
+//   config.engineConfigDirectory = engineConfig;
+//   config.projectConfigDirectory = projectConfig;
 //   EditorAssetSource source;
 //   if (auto ready = source.Initialize(config); !ready) { ... }   // Busy: 다른 에디터가 루트를 씀
 //   auto token = source.AddListener(listener);                    // 구독자는 client보다 먼저
@@ -46,6 +57,7 @@ class AssetIndex;
 class EditorAssetSourceClient;
 class AssetTypeHookTable;
 class CookProcessorTable;
+class NamePool;
 class NuggetCache;
 class ProjectLayout;
 class TypeRegistry;
@@ -54,6 +66,9 @@ class WorkerScheduler;
 // 원천 설정이다(모두 빌림 — 원천보다 오래 산다).
 struct EditorAssetSourceConfig {
     TypeRegistry* types = nullptr;
+    // 원천 패키지 집합의 Name 칸 pool이다(필수 — 셸의 이름 pool. 원천 집합의 Name은 쿠킹 때
+    // 문자열로 쓰이므로 AssetManager 쪽 pool과 같을 필요가 없다).
+    NamePool* names = nullptr;
     platform::FileSystem* files = nullptr;
     const ProjectLayout* layout = nullptr;
     // 셸 색인이다(원천은 읽기만 한다 — 갱신은 셸이 한다).

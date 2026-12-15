@@ -116,6 +116,17 @@ public:
         simulationEnabled_ = enabled;
     }
 
+    // 시뮬레이션 반복 전체를 묶은 이동 갱신 범위로 감싸는지다(UE bSimulationUseScopedMovement —
+    // 기본 거짓, Docs/Design/PhysicsModule 11.3.1절): 참이면 한 Tick 안 여러 이동의 transform
+    // 통지·overlap·일부 hit 알림이 시뮬레이션 끝에 한 번 나온다(중요한 알림이 늦어질 수 있다).
+    bool SimulationUsesScopedMovement() const noexcept {
+        return simulationUseScopedMovement_;
+    }
+
+    void SetSimulationUseScopedMovement(bool scoped) noexcept {
+        simulationUseScopedMovement_ = scoped;
+    }
+
     double ProjectileGravityScale() const noexcept {
         return projectileGravityScale_;
     }
@@ -341,6 +352,12 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "simulationEnabled", Edit, Category = "Projectile Simulation",
                    Help = "Run the projectile simulation.")
     bool simulationEnabled_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "simulationUseScopedMovement", Edit, Advanced,
+                   Category = "Projectile Interpolation",
+                   Help = "Defer transform propagation, overlap and some impact events until the "
+                          "simulation update of a tick completes. Use with caution: important "
+                          "events arrive later.")
+    bool simulationUseScopedMovement_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "projectileGravityScale", Edit, Category = "Projectile",
                    Help = "Scale applied to world gravity.")
     double projectileGravityScale_ = 1.0;

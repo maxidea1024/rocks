@@ -3,6 +3,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/NamePool.h>
+#include <Object/ModuleRegistration.h>
 #include <ObjectSerialization/ObjectRecord.h>
 #include <Prefab/PrefabArchetype.h>
 #include <Prefab/PrefabArchetypeCache.h>
@@ -23,7 +24,6 @@
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/SkipFixture.generated.h>
 #include <WorldTestFixtures/SubobjectFixture.generated.h>
-#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // 펼치기 시험의 공용 장면·도우미다(Docs/Design/Prefab/12-Pf6NestingVariant.ko.md 15.16절 이후 —
 // PrefabExpandTests.cpp·PrefabCrossReferenceTests.cpp가 함께 쓴다): 시험 prefab 에셋·노드 상수,
@@ -37,6 +37,9 @@ using world_fixture::PrefabOverrideActor;
 using world_fixture::SaveActor;
 using world_fixture::SaveComponent;
 using world_fixture::SubobjectActor;
+
+// WorldTestFixtures 타입을 등록한다(모듈 생성 헤더는 PrefabExpandTestScene.cpp만 include한다).
+Result<void> RegisterExpandFixtureTypes(ModuleRegistration& modules) noexcept;
 
 constexpr uint64 ExpandContextKind = 0x50455850ull;
 // 시험 prefab 에셋이다(A·B·C는 variant 사슬, Inner·Outer는 중첩).
@@ -224,7 +227,7 @@ struct ExpandScene {
         : types(allocator), modules(types, allocator), names(allocator), cache(allocator) {
         registered = names.Initialize().IsOk() && RegisterWorldTypes(modules).IsOk() &&
                      RegisterPrefabTypes(modules).IsOk() &&
-                     generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk();
+                     RegisterExpandFixtureTypes(modules).IsOk();
         source = MakeWorld("ExpandSource", context * 2);
         target = MakeWorld("ExpandTarget", context * 2 + 1);
     }

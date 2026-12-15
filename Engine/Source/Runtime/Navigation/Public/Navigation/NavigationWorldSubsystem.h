@@ -181,6 +181,12 @@ public:
         return invokers_.Count();
     }
 
+    // actor의 등록 값이다(없으면 null — 반경은 등록이 올린 값). 다음 등록·해제까지 유효하다.
+    const NavInvokerSettings* FindNavigationInvoker(ObjectHandle actor) const noexcept {
+        const InvokerEntry* entry = invokers_.Find(actor);
+        return entry != nullptr ? &entry->settings : nullptr;
+    }
+
     // agent의 coord가 활성 tile인지다(활성 tile 모드가 아니거나 agent가 범위 밖이면 거짓).
     bool IsTileActive(usize agent, NavTileCoord coord) const noexcept;
 

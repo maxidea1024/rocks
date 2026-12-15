@@ -4,6 +4,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <Localization/Loc.h>
 #include <UiFramework/Layout/AnchorCanvas.h>
+#include <UiFramework/Layout/DeferredBox.h>
 #include <UiFramework/Lists/Carousel.h>
 #include <UiFramework/Lists/CarouselPage.h>
 #include <UiFramework/Lists/HeaderRow.h>
@@ -57,6 +58,9 @@ constexpr float StagePadding = 6;
 // 견본 상자 크기다.
 constexpr Vec2 FitContentSize{100, 40};
 constexpr Vec2 BadgeSize{56, 22};
+// 지연 그리기 견본의 상자 크기와 무대 오른쪽 밖으로 걸치는 폭이다.
+constexpr Vec2 DeferredBadgeSize{80, 22};
+constexpr float DeferredOverhang = 40;
 constexpr Vec2 CanvasBlockSize{70, 24};
 constexpr float WrapExtent = 300;
 constexpr Vec2 WrapSpacing{4, 4};
@@ -401,6 +405,46 @@ Result<SharedPtr<Element>> MakeOverlay(GalleryContext& context) noexcept {
     }
 
     return MakeStage(context, overlay.Value(), OverlayStage);
+}
+
+// 지연 그리기 견본이다(Docs/Design/UiToolkit 48.3절). 자르는 무대 안 두 상자가 오른쪽 가장자리
+// 밖으로 걸친다. 보통 상자는 무대 clip에 잘리고, DeferredBox 안 상자는 창 내용 위에 clip 없이 다
+// 보인다(올리면 그려진 자리에서 맞는다).
+Result<SharedPtr<Element>> MakeDeferred(GalleryContext& context) noexcept {
+    auto canvas = SharedPtr<AnchorCanvas>::TryMake(context.allocator, context.allocator);
+    auto deferred = SharedPtr<DeferredBox>::TryMake(context.allocator, context.allocator);
+    auto clipped = MakeBlock(context, "Clipped", 1);
+    auto floating = MakeBlock(context, "Deferred", 4);
+    if (const ErrorCode error = FirstError(canvas, deferred, clipped, floating);
+        error != ErrorCode::None) {
+        return Result<SharedPtr<Element>>::Failure(error);
+    }
+
+    canvas.Value()->SetClipping(ElementClipping::ClipToBounds);
+    auto result = deferred.Value()->TryAddChild(floating.Value());
+    if (result) {
+        result = canvas.Value()->TryAddSlot(
+            clipped.Value(),
+            {.anchorMin = {1, 0},
+             .anchorMax = {1, 0},
+             .offset = {DeferredOverhang, 0, DeferredBadgeSize.x, DeferredBadgeSize.y},
+             .alignment = {1, 0}});
+    }
+
+    if (result) {
+        result = canvas.Value()->TryAddSlot(
+            deferred.Value(),
+            {.anchorMin = {1, 1},
+             .anchorMax = {1, 1},
+             .offset = {DeferredOverhang, 0, DeferredBadgeSize.x, DeferredBadgeSize.y},
+             .alignment = {1, 1}});
+    }
+
+    if (!result) {
+        return Result<SharedPtr<Element>>::Failure(result.Error());
+    }
+
+    return MakeStage(context, canvas.Value(), OverlayStage);
 }
 
 Result<SharedPtr<Element>> MakeFit(GalleryContext& context, FitMode mode,
@@ -815,6 +859,7 @@ Result<LayoutPage> BuildLayoutPage(GalleryContext& context) noexcept {
     one("Uniform Grid", "UniformGrid", MakeUniformGrid(context));
     one("Wrap Stack", "WrapStack", MakeWrap(context));
     one("Overlay", "Overlay (z order)", MakeOverlay(context));
+    one("Deferred Box", "DeferredBox (paints above the window, unclipped)", MakeDeferred(context));
     one("Splitter", "Splitter (fraction, min size, content size, nested)", MakeSplitter(context));
     one("Header Row", "HeaderRow (fixed, fill, manual, sort)", MakeHeaderRow(context));
     {

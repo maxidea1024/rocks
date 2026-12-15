@@ -605,6 +605,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::CharacterMovementSettings::enableScopedMovementUpdates",
+      "id": "c98ab192ecbc46a9b3820d23ddcbb270",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::CharacterMovementSettings::fallingLateralFriction",
       "id": "ca0bbaaeb88a404b88c75d4a8705edb0",
       "aliases": [],

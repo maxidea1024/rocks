@@ -45,7 +45,7 @@ struct PrefabMakeVariantInput {
     PrefabLevelPlacements* scratch = nullptr;     // 적용 전용 편집 World(source와 다름)
     ObjectHandle scratchLevel;
     EditorPackageSet* set = nullptr;
-    AssetDatabaseLock* lock = nullptr;
+    const AssetDatabaseLock* lock = nullptr;
     PrefabExplicitOverrides* explicitOverrides = nullptr;  // fill이 주는 표지와 같은 객체
     PrefabRebaseOptions rebase;                   // respawnOnly는 늘 참으로 본다
 };

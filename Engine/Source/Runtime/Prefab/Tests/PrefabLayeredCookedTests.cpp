@@ -148,10 +148,6 @@ void CheckExpandMatchesLayered(uint64 context, ClassDefaultsConfiguration config
     CHECK(!layeredLayer && layeredLayer.Error() == ErrorCode::InvalidArgument);
 }
 
-} // namespace prefab_layered_cooked_tests_file
-
-using namespace prefab_layered_cooked_tests_file;
-
 // Cooked 층 원형(B9 2): Cooked 기준·층으로 만든 층 원형은 Cooked 구성이고 노드·경로·NodeEntity가
 // Editor 층 원형과 같은 규칙이며(층 노드 = 경로 [G], Entity = Derive(G, X)) lease를 쥐지 않고
 // (leases null), Cooked PrefabWorld에 추적 spawn된다. 기준과 구성이 다른 층은 InvalidArgument다.
@@ -239,3 +235,5 @@ TEST(PrefabExpand_OverrideSetNestedMatchesLayeredSpawn) {
     CheckExpandMatchesLayered(ExpandNestedEditorContext, ClassDefaultsConfiguration::Editor);
     CheckExpandMatchesLayered(ExpandNestedCookedContext, ClassDefaultsConfiguration::Cooked);
 }
+
+} // namespace prefab_layered_cooked_tests_file

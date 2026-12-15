@@ -10,6 +10,7 @@
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/Controller.h>
 #include <Gameplay/Pawn.generated.h>
+#include <World/ScopedMovementUpdate.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/ComponentValueChecks.h>
@@ -1202,34 +1203,45 @@ void CharacterMovementComponent::PerformMovement(double deltaSeconds) noexcept {
     // 걷는 중 밖에서 옮겨졌으면 다음 바닥 검사를 강제한다.
     forceNextFloorCheck_ =
         forceNextFloorCheck_ || (IsMovingOnGround() && teleportedSinceLastUpdate);
-    // 움직인 base를 먼저 따라간다(35.12절).
-    MaybeUpdateBasedMovement(deltaSeconds);
-    if (!HasValidData()) {
-        return;
+    Vec3d oldVelocity;
+    Vec3d oldLocation;
+    {
+        // base 따라가기부터 OnMovementUpdated까지를 묶은 이동 갱신 범위로 감싼다(UE
+        // FScopedCapsuleMovementUpdate — CMC:2838-3089, PhysicsModule 11.3.7절): 이동마다의
+        // transform 통지·overlap·hit 알림이 범위 끝에 한 번 나온다. 끄면 null 범위다.
+        const ScopedMovementUpdate scopedMovement(GetWorld(), settings_.enableScopedMovementUpdates
+                                                                  ? UpdatedComponent()
+                                                                  : ObjectHandle{});
+        // 움직인 base를 먼저 따라간다(35.12절).
+        MaybeUpdateBasedMovement(deltaSeconds);
+        if (!HasValidData()) {
+            return;
+        }
+
+        oldVelocity = velocity_;
+        oldLocation = UpdatedLocation();
+        ApplyAccumulatedForces(deltaSeconds);
+        // 이동 전 상태 갱신(웅크림)이다.
+        UpdateCharacterStateBeforeMovement(deltaSeconds);
+        HandlePendingLaunch();
+        ClearAccumulatedForces();
+        // 점프 입력은 지금 정리해 이동 중 이벤트가 다음 갱신에 점프를 걸 수 있게 한다.
+        CallCharacter(GetWorld(), CharacterOwner(), [deltaSeconds](Character& character) noexcept {
+            character.ClearJumpInput(deltaSeconds);
+        });
+        numJumpApexAttempts_ = 0;
+        StartNewPhysics(deltaSeconds, 0);
+        if (!HasValidData()) {
+            return;
+        }
+
+        UpdateCharacterStateAfterMovement(deltaSeconds);
+        PhysicsRotation(deltaSeconds);
+        // 경로 추종 요청 속도를 소비한다.
+        hasRequestedVelocity_ = false;
+        OnMovementUpdated(deltaSeconds, oldLocation, oldVelocity);
     }
 
-    const Vec3d oldVelocity = velocity_;
-    const Vec3d oldLocation = UpdatedLocation();
-    ApplyAccumulatedForces(deltaSeconds);
-    // 이동 전 상태 갱신(웅크림)이다.
-    UpdateCharacterStateBeforeMovement(deltaSeconds);
-    HandlePendingLaunch();
-    ClearAccumulatedForces();
-    // 점프 입력은 지금 정리해 이동 중 이벤트가 다음 갱신에 점프를 걸 수 있게 한다.
-    CallCharacter(GetWorld(), CharacterOwner(), [deltaSeconds](Character& character) noexcept {
-        character.ClearJumpInput(deltaSeconds);
-    });
-    numJumpApexAttempts_ = 0;
-    StartNewPhysics(deltaSeconds, 0);
-    if (!HasValidData()) {
-        return;
-    }
-
-    UpdateCharacterStateAfterMovement(deltaSeconds);
-    PhysicsRotation(deltaSeconds);
-    // 경로 추종 요청 속도를 소비한다.
-    hasRequestedVelocity_ = false;
-    OnMovementUpdated(deltaSeconds, oldLocation, oldVelocity);
     UpdateComponentVelocity();
     if (HasWorld()) {
         World& world = GetWorld();
