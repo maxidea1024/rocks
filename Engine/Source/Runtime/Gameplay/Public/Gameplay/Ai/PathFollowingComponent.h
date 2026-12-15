@@ -92,22 +92,25 @@ public:
 
     // --- 이동 연결(UE PFC:642–673, 692–726, 1496–1519) ---
 
-    // 이동 연결을 다시 찾는다(UE Initialize — AiController OnPossess가 부른다).
-    void Initialize() noexcept;
+    // 이동 연결을 다시 찾는다(UE Initialize — AiController OnPossess가 부른다, Pawn이 소유하면 소유
+    // 코드가 부른다). 파생은 부모를 먼저 부른다(crowd 등록 — EngineRuntime 42.5.2절).
+    virtual void Initialize() noexcept;
     // 연결과 Pawn actorHit 구독을 풀고 상태를 초기화한다(UE Cleanup — UnPossess가 부른다, 진행 중
-    // 요청은 알림 없이 버린다).
-    void Cleanup() noexcept;
+    // 요청은 알림 없이 버린다). 파생은 부모를 먼저 부른다.
+    virtual void Cleanup() noexcept;
     // 조종 Pawn이 바뀌었다(UE OnNewPawn — 연결을 다시 찾는다).
     void OnNewPawn(ObjectHandle pawn) noexcept;
 
     // 연결이 없거나 force면 Pawn(소유가 Pawn이면 그것, 아니면 소유 Controller의 Pawn)의 actorHit을
     // 구독하고(옛 Pawn 구독은 푼다) 첫 NavMovementComponent에 연결한다. 연결이 있으면 참이다(UE
     // UpdateMovementComponent).
-    bool UpdateMovementComponent(bool force) noexcept;
+    virtual bool UpdateMovementComponent(bool force) noexcept;
 
     // 연결을 바꾼다(UE SetNavMovementInterface): 옛 연결의 경로 추종이 이 컴포넌트면 풀고, 새
     // 연결이 있으면 기본 도착 반경을 계산하고 그 경로 추종을 이 컴포넌트로 한다. null은 해제다.
-    // movement가 NavMovementComponent가 아니면 해제와 같다.
+    // movement가 NavMovementComponent가 아니면 해제와 같다. 그 이동이 이미 다른 살아 있는 경로
+    // 추종 컴포넌트를 쓰면 Warning을 남기고 그 컴포넌트의 연결을 끊는다(42.5.2절 — UE는 조용히
+    // 나중 것이 이긴다).
     void SetNavMovement(ObjectHandle movement) noexcept;
 
     // 연결한 이동 컴포넌트다(없으면 null).
@@ -130,7 +133,7 @@ public:
     // 진행 중 요청을 끝낸다(UE AbortMove): Idle이 아니고 id가 지금 요청과 같으면(Current는
     // 무엇이든) OnPathFinished(Aborted, flags & UserAbortFlagMask). velocityMode가 Reset이면 끝날
     // 때 속도를 0으로 한다. instigator는 끝낸 쪽(로그용)이다.
-    void
+    virtual void
     AbortMove(ObjectHandle instigator, uint16 flags, AiRequestId id = AiRequestId::Current(),
               PathFollowingVelocityMode velocityMode = PathFollowingVelocityMode::Reset) noexcept;
 
@@ -142,13 +145,13 @@ public:
 
     // 지금 요청을 멈춘다(UE PauseMove): 이미 Paused면 아무것도. id가 맞으면 Reset일 때 속도를
     // 0으로 하고 멈춘 발 위치·경로 판을 기억한 뒤 Paused(Tick 끔).
-    void
+    virtual void
     PauseMove(AiRequestId id = AiRequestId::Current(),
               PathFollowingVelocityMode velocityMode = PathFollowingVelocityMode::Reset) noexcept;
     // 멈춘 요청을 잇는다(UE ResumeMove): id가 유효하고 맞을 때만. 경로 위면 Moving(멈춘 뒤 agent
     // 반경 이상 또는 반 높이 × 0.5 이상 움직였거나 경로가 바뀌었으면 구간을 다시 고른다), 아니면
     // OffPath로 끝낸다.
-    void ResumeMove(AiRequestId id = AiRequestId::Current()) noexcept;
+    virtual void ResumeMove(AiRequestId id = AiRequestId::Current()) noexcept;
 
     // --- 자원 잠금(UE IAIResourceInterface — Docs/Design/AiRuntime 7.6절) ---
 
@@ -169,7 +172,7 @@ public:
 
     // 지금 위치가 경로 위인지다(UE IsOnPath): 직선 경로(통로 빈)면 참, 아니면 CurrentNavLocation의
     // 다각형이 통로에 있는지. 경로가 없으면 거짓.
-    bool IsOnPath() const noexcept;
+    virtual bool IsOnPath() const noexcept;
 
     // --- 도착 판정(UE PFC:1163–1391) ---
 
@@ -249,7 +252,7 @@ public:
 
     // move focus 위치다(UE GetMoveFocus): allowStrafe이고 목표 Actor가 살아 있으면 그 위치, 아니면
     // 목적지 + 방향 × MoveFocusDistance. 목적지가 없으면 비었다.
-    Optional<Vec3d> MoveFocus(bool allowStrafe) const noexcept;
+    virtual Optional<Vec3d> MoveFocus(bool allowStrafe) const noexcept;
 
     // 따르는 경로다(없으면 null). 다음 요청·끝까지 유효하다.
     const NavPath* Path() const noexcept {
@@ -462,8 +465,8 @@ protected:
 
     // 상태를 바꾸고 Moving일 때만 Tick을 켠다(UE SetStatus).
     void SetStatus(PathFollowingStatus status) noexcept;
-    // 요청 상태를 비운다(UE Reset — PFC:801). 경로 관찰도 끝낸다.
-    void Reset() noexcept;
+    // 요청 상태를 비운다(UE Reset — PFC:801). 경로 관찰도 끝낸다. 파생은 부모를 먼저 부른다.
+    virtual void Reset() noexcept;
     // 바뀐 경로를 받는다(UE HandlePathUpdateEvent — 39.5절). Idle이거나 경로가 무효면 거짓이다.
     bool HandlePathUpdateEvent() noexcept;
     // 소유가 AiController면 Moving일 때 Move 칸에 move focus를 두고 Idle이면 비운다(UE
@@ -485,10 +488,55 @@ protected:
     // 다음 요청 id를 지금 요청으로 한다(UE StoreRequestId — 컴포넌트마다 1부터, ERD128).
     AiRequestId StoreRequestId() noexcept;
 
-    // 새 경로에서 시작 구간을 고른다(UE DetermineStartingPathPoint — 39.4절).
-    int64 DetermineStartingPathPoint() const noexcept;
+    // 경로에서 시작 구간을 고른다(UE DetermineStartingPathPoint — 39.4절). considered는 고를
+    // 경로(지금 경로 — 기반은 이것만 본다)이고, null이면 새 경로 없이 다음 조각으로 넘어가는
+    // 경우다(crowd 조각 — EngineRuntime 42.5.5절, 기반은 지금 경로로 고른다).
+    virtual int64 DetermineStartingPathPoint(const NavPath* considered) const noexcept;
     // start에서 시작하는 구간으로 바꾼다(UE SetMoveSegment).
-    void SetMoveSegment(int64 start) noexcept;
+    virtual void SetMoveSegment(int64 start) noexcept;
+    // 멈춘 뒤 다시 구간을 골라야 하는지다(UE ShouldCheckPathOnResume — 멈춘 위치에서 2D로 agent
+    // 반경 이상 또는 Z로 반 높이 × 0.5 이상 움직였다, 이동 연결·발 위치가 없으면 참).
+    virtual bool ShouldCheckPathOnResume() const noexcept;
+
+    // --- 파생용 접근(EngineRuntime 42.5.2절) ---
+
+    // 지금 목적지·구간 방향을 쓴다(UE CurrentDestination.Set·MoveSegmentDirection).
+    void SetCurrentTargetLocation(const Vec3d& location) noexcept {
+        currentDestination_ = location;
+    }
+
+    void SetCurrentDirection(const Vec3d& direction) noexcept {
+        moveSegmentDirection_ = direction;
+    }
+
+    // 요청의 원래 목표 위치다(없으면 비었다 — UE OriginalMoveRequestGoalLocation).
+    const Optional<Vec3d>& OriginalGoalLocation() const noexcept {
+        return originalGoalLocation_;
+    }
+
+    // 목표 Actor와 부딪혔는지다(UE bCollidedWithGoal).
+    bool HasCollidedWithGoal() const noexcept {
+        return collidedWithGoal_;
+    }
+
+    // 도착 판정에 agent 반경을 넣는지다(UE bReachTestIncludesAgentRadius).
+    bool ReachTestIncludesAgentRadius() const noexcept {
+        return reachTestIncludesAgentRadius_;
+    }
+
+    // 지금 경로를 찾은 filter다(다시 찾기 질의의 filter — 기본 filter면 null). 다음 요청까지
+    // 유효하다.
+    const NavQueryFilter* PathFilter() const noexcept {
+        return hasFilter_ ? &filter_ : nullptr;
+    }
+
+    // 연결한 이동 컴포넌트의 발 위치다(없으면 비었다).
+    Optional<Vec3d> AgentFeetLocation() const noexcept;
+    // 연결한 이동 컴포넌트 소유 Actor의 충돌 원기둥이다(없으면 0).
+    void AgentCylinder(double& radius, double& halfHeight) const noexcept;
+    // 목표 Actor 위치다(Pawn이면 nav agent 위치, 아니면 Actor 위치 — UE TickPathObservation·
+    // FNavigationPath::GetGoalLocation, 없으면 비었다).
+    Optional<Vec3d> GoalObservedLocation() const noexcept;
     // 감속 구간을 다시 계산한다(UE UpdateDecelerationData).
     void UpdateDecelerationData() noexcept;
     // 마지막 구간 도착 반경이다(UE GetFinalAcceptanceRadius — 부분 경로는 원래 목표까지 거리를
@@ -506,10 +554,6 @@ protected:
     void OnTick(const TickContext& context) noexcept override;
 
 private:
-    // 연결한 이동 컴포넌트의 발 위치다(없으면 비었다).
-    Optional<Vec3d> AgentFeetLocation() const noexcept;
-    // 연결한 이동 컴포넌트 소유 Actor의 충돌 원기둥이다(없으면 0).
-    void AgentCylinder(double& radius, double& halfHeight) const noexcept;
     // 목표 Actor를 둔다(UE SetDestinationActor — Pawn이면 move offset).
     void SetDestinationActor(ObjectHandle actor) noexcept;
     // 목표 Actor의 도착 위치다(nav agent 위치를 목표 회전으로 offset만큼 — Pawn이 아니면 Actor
@@ -536,8 +580,6 @@ private:
     void UpdateWatchedPathEnds() noexcept;
     // 목표 Actor 이동을 본다(간격·거리 — 넘으면 다시 찾는다).
     void ObserveGoalActor(double deltaSeconds) noexcept;
-    // 목표 Actor 관찰 위치다(Pawn이면 nav agent 위치, 아니면 Actor 위치 — UE TickPathObservation).
-    Optional<Vec3d> GoalObservedLocation() const noexcept;
 
     ROCKS_NATIVE() PathFollowingStatus status_ = PathFollowingStatus::Idle;
     ROCKS_NATIVE() AiRequestId currentRequestId_;

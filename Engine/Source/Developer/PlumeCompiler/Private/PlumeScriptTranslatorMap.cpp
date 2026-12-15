@@ -143,7 +143,9 @@ bool PlumeScriptTranslator::FindImplicit(Name name, uint32& value) const noexcep
 }
 
 uint32 PlumeScriptTranslator::RecordImplicit(Name name, uint32 value) noexcept {
-    if (values_[value].IsError()) {
+    // 코드 읽기는 앞선 기록을 읽기만 하고 새로 정하지 않는다(뒤 MapGet이 제 연결 기본값을 얻는다
+    // — UE ParamMapSetVariablesToChunks는 MapGet 기본값만 기록한다, PUD80).
+    if (values_[value].IsError() || codeRead_) {
         return value;
     }
 

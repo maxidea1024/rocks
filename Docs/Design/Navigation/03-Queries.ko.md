@@ -17,7 +17,7 @@
 
 `FindPath(const NavPathQuery&) → NavPathResult`(UE `ARecastNavMesh::FindPath`·`FPImplRecastNavMesh::FindPath`).
 
-`NavPathQuery`(UE `FPathFindingQueryData` — `NS/Public/NavigationSystemTypes.h:36–47`): `start`·`end`, `filter`(`const NavQueryFilter*` — null이면 navmesh 기본 filter, 3.6절), `costLimit`(기본 최대 — UE `TNumericLimits::Max`), `allowPartialPaths`(참), `requireNavigableEndLocation`(참), `queryExtent`(없으면 3.1절), `skipStringPulling`(거짓 — UE `ERecastPathFlags::SkipStringPulling`, 개정 91: 참이면 4단계를 하지 않고 점은 [투영한 시작점(시작 poly), 끝점(끝 poly — 투영하지 못했으면 0)] 둘이며 통로·비용·부분 경로 표지는 그대로다. off-mesh 점이 없어 점의 `customLinkId`도 없다. crowd 따라가기가 통로를 조각으로 따른다 — EngineRuntime 42.5절).
+`NavPathQuery`(UE `FPathFindingQueryData` — `NS/Public/NavigationSystemTypes.h:36–47`): `start`·`end`, `filter`(`const NavQueryFilter*` — null이면 navmesh 기본 filter, 3.6절), `costLimit`(기본 최대 — UE `TNumericLimits::Max`), `allowPartialPaths`(참), `requireNavigableEndLocation`(참), `queryExtent`(없으면 3.1절), `skipStringPulling`(거짓 — UE `ERecastPathFlags::SkipStringPulling`, 개정 91: 참이면 4단계를 하지 않고 점은 [투영한 시작점(시작 poly), 끝점(끝 poly — 투영하지 못했으면 0)] 둘이며 통로·비용·부분 경로 표지는 그대로다. off-mesh 점이 없어 점의 `customLinkId`도 없다(경로 관찰의 link 무효화는 통로 기준이라 영향이 없다 — 6.11절 `IsClosedLinkPoly`. UE는 통로의 custom link id 목록을 따로 모은다). crowd 따라가기가 통로를 조각으로 따른다 — EngineRuntime 42.5절).
 
 순서(UE `RecastNavMesh.cpp:3870–3884`, `PImplRecastNavMesh.cpp:1326–1354`·`1465–1504`):
 0. 시작점과 끝점이 거의 같으면(UE `IsNearlyZero` — 성분 1e-4) 끝점 하나짜리 경로로 `Success`다.

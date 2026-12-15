@@ -34,6 +34,10 @@ struct NavPathQuery {
     // 시작점·끝점을 navmesh에 투영할 반 크기 상자(cm)다. 없으면 agent defaultQueryExtent. 어느
     // 쪽이든 높이(Z)에 verticalDeviationFromGroundCompensation을 더한다. 성분 0 이상.
     Optional<Vec3d> queryExtent;
+    // 참이면 꺾이는 점(string pulling)을 만들지 않는다(UE ERecastPathFlags::SkipStringPulling —
+    // Docs/Design/Navigation 3.2절): 점은 투영한 시작점·끝점 둘이고 통로·비용·부분 경로 표지는
+    // 그대로다. crowd 따라가기가 통로를 조각으로 따를 때 쓴다.
+    bool skipStringPulling = false;
 };
 
 } // namespace rocks

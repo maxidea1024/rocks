@@ -53,7 +53,7 @@ struct PrefabSpawnedNode {
 struct PrefabInstanceRecord {
     explicit PrefabInstanceRecord(Allocator& allocator) noexcept
         : entityFrame(allocator), overrides(allocator), nodes(allocator), added(allocator),
-          actors(allocator), unapplied(allocator) {
+          actors(allocator), unapplied(allocator), lostNodes(allocator) {
     }
 
     PrefabInstanceRecord(const PrefabInstanceRecord&) = delete;
@@ -93,6 +93,14 @@ struct PrefabInstanceRecord {
     // PrefabAddedNodeParentMissing을 받은 항목, (kind, entry) 순·중복 없음). 수집이 이 항목을 옛
     // 주소 그대로 다음 집합에 옮긴다(PF7a1b). 비어 있으면 모든 항목을 적용했다.
     Array<PrefabOverrideEntryRef> unapplied;
+    // 스크립트 재생성이 잃은 원형 노드 번호다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.79절
+    // c6b-D3 — 새 revision이 지운 선언 부분·다시 만들지 못한 Actor의 노드, 오름차순·중복 없음). 그
+    // 노드의 nodes는 null이다. 수집은 이 노드를 삭제로 적지 않고, 그 노드를 가리키는 override는
+    // unapplied에 있어 옛 주소째 옮긴다(사용자가 지운 노드가 아니다). 다시 spawn하면 빈다.
+    Array<uint32> lostNodes;
+    // 재생성 listener가 잃은 노드의 override를 unapplied에 다 넣지 못했다(할당 실패 — Error 로그).
+    // 수집은 이 인스턴스를 거부한다(고아 override를 조용히 잃지 않는다). 다시 spawn하면 풀린다.
+    bool unappliedIncomplete = false;
     // 아직 World 레코드에 있는 Actor 수다(0이 되면 항목이 사라진다).
     uint32 liveActors = 0;
 };

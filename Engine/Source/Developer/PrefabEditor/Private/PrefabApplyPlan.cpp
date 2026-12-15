@@ -929,6 +929,8 @@ Result<void> PlanPrefabApply(PrefabWorld& prefabs, PrefabInstanceId instance,
     collect.spawned = &record->overrides;
     collect.carried.set = &record->overrides;
     collect.carried.entries = record->unapplied.View();
+    collect.carried.incomplete = record->unappliedIncomplete;
+    collect.lostNodes = record->lostNodes.View();
     collect.carriedOut = &out.carried;
     collect.topRoots = &topRoots;
     auto collectedOk =
