@@ -432,6 +432,9 @@ Result<const sparks::VmLinkedModule*> ScriptRuntime::AddModule(const sparks::Byt
 
     const sparks::VmLinkedModule* result = linked.Value().Get();
     static_cast<void>(modules_.TryPushBack(Move(linked.Value())));
+    lastAdded_ =
+        AddedGroup{modules_.Size() - 1,     1, bindings, scriptClasses, host_.BindingCount(),
+                   host_.ScriptClassCount()};
     return Out::Success(result);
 }
 
@@ -523,16 +526,41 @@ Result<void> ScriptRuntime::ProbeDefaults(const detail::ScriptClassRecord& recor
     }
 
     const ObjectHandle handle = probe.Value().Handle();
-    auto differs = DiffersFromDefaults(record, handle);
-    // 탐침은 바로 파괴·회수한다(release가 instance를 뗀다).
+    ++probeCount_;
+    const ProbeInjection injected =
+        probeCount_ == probeInjectAt_ ? probeInjection_ : ProbeInjection::None;
+    auto differs = injected == ProbeInjection::Fail ? Result<bool>::Success(true)
+                                                    : DiffersFromDefaults(record, handle);
+    // 탐침은 바로 파괴·회수한다(release가 instance를 뗀다). 탐침이 만드는 객체는 탐침과 그 소유
+    // component뿐이다(초기값은 캡처의 복사이고 런타임 참조 칸은 null — 28장 32.57절 c5b3-D5) —
+    // 소유 component는 주인과 함께 회수된다.
     probe.Value().Reset();
     static_cast<void>(registry.RequestDestroy(access, handle));
-    if (auto collected = registry.Collect(access); !collected) {
+    auto collected = injected == ProbeInjection::Hold ? Result<GcReport>::Failure(ErrorCode::Busy)
+                                                      : registry.Collect(access);
+    if (!collected) {
+        // 객체가 남아 이 타입의 등록을 되돌릴 수 없다(해제가 실패한다): 남은 대조를 건너뛰고 이
+        // 대조의 결과로도 되돌리지 않는다(원인은 로그로 남긴다).
+        probeHeld_ = true;
         Log::Warning(
             LogScriptRuntime,
-            "Sparks class {Class}: the defaults probe object waits for the next collection "
-            "({Error})",
+            "Sparks class {Class}: the defaults probe object could not be collected "
+            "({Error}); it waits for the next collection, and the remaining class defaults "
+            "checks of this registration are skipped (the registration cannot be undone "
+            "while the probe lives)",
             record.name.View(), ErrorCodeName(collected.Error()));
+        if (!differs) {
+            Log::Error(LogScriptRuntime,
+                       "Sparks class {Class}: the class defaults check could not run ({Error})",
+                       record.name.View(), ErrorCodeName(differs.Error()));
+        } else if (differs.Value()) {
+            Log::Error(LogScriptRuntime,
+                       "Sparks class {Class}: a new object's script fields differ from the class "
+                       "defaults record (the capture and the record disagree)",
+                       record.name.View());
+        }
+
+        return Result<void>::Success();
     }
 
     if (!differs) {
