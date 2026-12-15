@@ -16,10 +16,21 @@
 
 namespace rocks::test {
 
-// 지형 로그(category "Terrain")의 Info·Warning·Error 수를 센다.
+// 지형 로그(category "Terrain")의 Info·Warning·Error 수를 센다. 지형 도구 로그(category
+// "TerrainTools" — World 병합 처리 시험)는 따로 센다.
 class TerrainTestLogCounter final : public RuntimeLogSink {
 public:
     Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.category == StringView("TerrainTools")) {
+            if (event.level == LogLevel::Warning) {
+                ++toolWarnings;
+            } else if (event.level == LogLevel::Error) {
+                ++toolErrors;
+            }
+
+            return Result<void>::Success();
+        }
+
         if (event.category != StringView("Terrain")) {
             return Result<void>::Success();
         }
@@ -38,6 +49,8 @@ public:
     uint32 infos = 0;
     uint32 warnings = 0;
     uint32 errors = 0;
+    uint32 toolWarnings = 0;
+    uint32 toolErrors = 0;
 };
 
 // 시험 동안 Manual LogSystem에 counter를 붙여 전역 대상으로 설치한다.
@@ -74,6 +87,16 @@ struct TerrainTestLogs {
     uint32 Errors() noexcept {
         (void)logs.Pump();
         return counter.errors;
+    }
+
+    uint32 ToolWarnings() noexcept {
+        (void)logs.Pump();
+        return counter.toolWarnings;
+    }
+
+    uint32 ToolErrors() noexcept {
+        (void)logs.Pump();
+        return counter.toolErrors;
     }
 
     SystemAllocator allocator;

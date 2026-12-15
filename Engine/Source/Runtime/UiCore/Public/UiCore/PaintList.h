@@ -385,6 +385,10 @@ public:
     Span<const Element* const> DeferredPaints() const noexcept;
     // 아직 풀지 않은 팝업 층 단계 지연 요소다(넣은 순서 — 내용 항목을 다 푼 뒤 하나씩 푼다).
     Span<const Element* const> DeferredPopupLayers() const noexcept;
+    // 이 목록에 자기 OnPaint로 상자를 하나 이상 낸 Element 수다(Docs/Design/UiToolkit 50.2절 — 예산
+    // 장면의 "보이는 Element 수"). 캐시 없이 기록한 Element만 센다: 지역 CachePanel·창 cache root가
+    // 붙인 기록 안의 Element는 세지 않는다. Clear가 0으로 되돌린다.
+    usize PaintingElements() const noexcept;
 
     void Clear() noexcept;
 
@@ -500,6 +504,8 @@ private:
     Array<const Element*> deferred_;
     Array<const Element*> deferredPopups_;
     const Element* resolvingDeferred_ = nullptr;
+    // 자기 그리기를 낸 Element 수다(PaintingElements).
+    usize paintingElements_ = 0;
 };
 
 } // namespace rocks::ui

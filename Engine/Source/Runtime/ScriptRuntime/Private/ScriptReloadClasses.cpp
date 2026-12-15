@@ -1,6 +1,7 @@
 #include <ScriptRuntime/ScriptRuntime.h>
 
 #include <Core/Containers/HashSet.h>
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Text/StringBuilder.h>
@@ -613,7 +614,7 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
         !retiredClasses_.TryReserve(retiredClasses_.Size() + changed + removed.Size() + orphans) ||
         !pendingReplacements_.TryReserve(pendingReplacements_.Size() + affected) ||
         !leases.TryReserve(stage.classes.Size()) || !fresh.TryReserve(stage.classes.Size()) ||
-        !ReserveValueTypes(values) ||
+        !ReserveValueTypes(values) || !revisedTypes_.TryReserve(revisedTypes_.Size() + changed) ||
         (chain != nullptr && !chain->revised.TryReserve(chain->revised.Size() + changed))) {
         return refuse(ErrorCode::OutOfMemory);
     }
@@ -971,6 +972,7 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
             continue;
         }
 
+        static_cast<void>(revisedTypes_.TryPushBack(record->id)); // 예약했다(f3-D6)
         // 옛 revision 번호다: 합류는 lead가 사슬에 남겼고, lead는 등록 보유 기록을 넘겨받는다
         // (32.22절 b5-D4).
         uint32 previousRevision = 0;
