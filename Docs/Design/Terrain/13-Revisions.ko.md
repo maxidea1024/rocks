@@ -24,3 +24,4 @@
 - 개정 10(2026-12-15): TN1d1 리뷰 반영. 11.2절 정수 읽기 행의 float 오차 크기를 바로잡고, 높이 mip이 UE float 경로와 다를 수 있는 곳을 평균이 정확히 .5인 texel로 좁힘. 12.1절 "법선·mip" 행에 높이 mip의 UE float 경로 대조, "렌더 배치" 행에 K의 배수인 열·행과 배치에서 텍스처 조립까지 잇는 시험.
 - 개정 11(2026-12-15): TN1d2 착수(스펙 먼저). 2.4절 규칙 5에 weightmap channel의 mip 0 배치와 mip 규칙, 규칙 6에 도구 출력 `TerrainWeightmapLayout`(칠 layer 번호 — `layerInfo` 변환은 TN2)·channel 주인·입력 오류. 10장 TN1d2 행, 12.1절 "렌더 배치" 행.
 - 개정 12(2026-12-15): TN1d2 리뷰 반영. 2.4절 규칙 6에 열린 텍스처 격자·고리 탐색(결과는 UE 선형 탐색과 같음), 12.5절에 weightmap 배치 시간 측정 항목.
+- 개정 13(2026-12-15): TN1e 착수(스펙 먼저). 5.5절에 World 없는 묶음(`TerrainEditComponent`·`TerrainEditLayerState`)·사각형·걸친 component·건너뛴 정점·읽기·쓰기(sink 기록 뒤 쓰기·평면 만들기·전부 0 weight 평면 빼기)·겹침 맞춤·`RemoveUnusedPaintLayers` 세부, 12.1절 "편집 데이터" 행과 "겹침 정점" 행 보강.

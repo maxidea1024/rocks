@@ -7,8 +7,9 @@ using Rocks.Build.Rules;
 // blended layers (TerrainAlphaCodec). Stage TN1c adds the weight merge (TerrainMerge::MergeWeights) and stage TN1d1 the heightmap
 // render data (TerrainRenderData — texel layout, mips, bounds and the shared texture placement of TerrainHeightmapSharing).
 // Stage TN1d2 adds the weightmap channel allocation of a component batch (TerrainWeightmapLayout — the UE import rules) and
-// the weightmap texture assembly (TerrainRenderData::BuildWeightmapMips). Later stages add TerrainEditData and the import
-// formats.
+// the weightmap texture assembly (TerrainRenderData::BuildWeightmapMips). Stage TN1e adds TerrainEditData, the rectangle
+// read and write access to a component batch (shared border vertices, change sink, combined reads, shared vertex
+// reconciliation). Later stages add the import formats.
 // Games carry only cooked data, so none of this is in the runtime Terrain module.
 public sealed class TerrainTools : EngineModuleRules
 {
