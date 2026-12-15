@@ -21,6 +21,7 @@
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeCompiler/PlumeIrText.h>
 #include <PlumeCompiler/PlumeScriptCompiler.h>
+#include <PlumeCompiler/PlumeStageEmitter.h>
 #include <PlumeSchema/PlumeConvertNodeProperties.generated.h>
 #include <PlumeSchema/PlumeGraphPin.generated.h>
 #include <PlumeSchema/PlumeInputNodeProperties.generated.h>
@@ -268,14 +269,19 @@ struct ScriptDoc {
         Find(node).enableState = nodegraph::NodeEnableState::Disabled;
     }
 
+    // 정규 순서로 정렬한다(다른 요청이 이 문서를 가리키기 전 — 이미터 그래프).
+    void Canonicalize() noexcept {
+        Need(static_cast<bool>(
+                 nodegraph::CanonicalizeGraphDocument(document, nullptr, env.names, env.allocator)),
+             "document was not canonicalized");
+    }
+
     // 정규 순서로 정렬하고 컴파일한다.
     PlumeCompiledScript Compile(Guid output, PlumeScriptRole role,
                                 Span<const PlumeScriptAttribute> attributes = {},
                                 Span<const PlumeStaticValue> statics = {},
                                 PlumeSimTarget target = PlumeSimTarget::Cpu) noexcept {
-        Need(static_cast<bool>(
-                 nodegraph::CanonicalizeGraphDocument(document, nullptr, env.names, env.allocator)),
-             "document was not canonicalized");
+        Canonicalize();
         PlumeScriptCompileRequest request{document, env.registry};
         request.outputNode = output;
         request.role = role;
@@ -284,6 +290,10 @@ struct ScriptDoc {
         request.staticValues = statics;
         request.scripts = scripts;
         request.emitterName = emitterName;
+        request.emitters = emitters;
+        request.localSpace = localSpace;
+        request.determinism = determinism;
+        request.interpolatedSpawn = interpolatedSpawn;
         request.rapidIteration = rapidIteration;
         request.rapidIterationValues = rapidIterationValues;
         request.optimize = optimize;
@@ -307,6 +317,11 @@ struct ScriptDoc {
     Span<const PlumeCompileConstant> rapidIterationValues;
     // IR 최적화 요청이다(PU4d1). 참이면 Compile이 거짓으로도 컴파일해 실행 값을 맞춰 본다.
     bool optimize = true;
+    // 시스템 단계 이미터 목록과 이미터 표지다(PU4e1 — 06.12.11절 요청 더함).
+    Span<const PlumeStageEmitter> emitters;
+    bool localSpace = false;
+    bool determinism = false;
+    bool interpolatedSpawn = false;
 };
 
 // 메시지 수다(code가 같은 것).

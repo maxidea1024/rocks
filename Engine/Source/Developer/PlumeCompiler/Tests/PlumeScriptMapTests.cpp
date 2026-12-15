@@ -91,7 +91,8 @@ TEST(PlumeCompiler_ScriptMapReadsAttributeWrittenLater) {
 }
 
 TEST(PlumeCompiler_ScriptMapWriteNamespaces) {
-    // 외부 상수(Engine.·User.)·부모 이름공간(System.·Emitter.)·엔진 관리 속성은 쓸 수 없다.
+    // 외부 상수(Engine.·User.)·입자 단계의 부모 이름공간(System.·Emitter. — UE
+    // IsExternalConstantNamespace)·엔진 관리 속성은 쓸 수 없다.
     ScriptEnv env;
     ScriptDoc doc(env);
     const Guid map = MapInputNode(doc);
@@ -106,8 +107,8 @@ TEST(PlumeCompiler_ScriptMapWriteNamespaces) {
     const PlumeCompiledScript compiled = doc.Compile(output, PlumeScriptRole::ParticleUpdate);
     CHECK(!compiled.succeeded);
     CHECK(compiled.messages.Size() == 5);
-    CHECK(CountMessages(compiled, PlumeCompileMessageCode::ExternalConstantWrite) == 2);
-    CHECK(CountMessages(compiled, PlumeCompileMessageCode::InvalidWriteNamespace) == 2);
+    CHECK(CountMessages(compiled, PlumeCompileMessageCode::ExternalConstantWrite) == 4);
+    CHECK(CountMessages(compiled, PlumeCompileMessageCode::InvalidWriteNamespace) == 0);
     CHECK(CountMessages(compiled, PlumeCompileMessageCode::EngineManagedWrite) == 1);
     // 막힌 쓰기는 layout에 들어가지 않는다.
     CHECK(compiled.attributesWritten.IsEmpty());

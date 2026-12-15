@@ -437,6 +437,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeStaticSwitchNodeProperties::switchConstant",
+      "id": "90ab5612c32942dbab0b841fdf7824e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeStaticSwitchNodeProperties::switchType",
       "id": "e9535fac61a34ebab85837f47e1dd7ec",
       "aliases": [],

@@ -9,6 +9,7 @@
 #include <PlumeCompiler/PlumeCompileConstant.h>
 #include <PlumeCompiler/PlumeScriptAttribute.h>
 #include <PlumeCompiler/PlumeScriptResolver.h>
+#include <PlumeCompiler/PlumeStageEmitter.h>
 #include <PlumeCompiler/PlumeStaticValue.h>
 
 // 단계 스크립트 그래프 컴파일 요청이다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.4절).
@@ -20,7 +21,7 @@
 //   request.role = PlumeScriptRole::ParticleUpdate;
 //   auto compiled = CompilePlumeScript(request);
 //
-// 수명: 문서·등록표·attributes·staticValues·scripts·emitterName·rapidIterationValues는
+// 수명: 문서·등록표·attributes·staticValues·scripts·emitterName·emitters·rapidIterationValues는
 // CompilePlumeScript 호출 동안 살아 있고 바뀌지 않는다.
 namespace rocks {
 
@@ -35,19 +36,30 @@ struct PlumeScriptCompileRequest {
     const nodegraph::NodeTypeRegistry& registry;
     // 단계 Plume.Output 노드 id(주 그래프 안)다.
     Guid outputNode;
-    // ParticleSpawn·ParticleUpdate만 받는다(다른 역할은 UnsupportedRole).
+    // ParticleSpawn·ParticleUpdate(입자 데이터셋), SystemSpawn·SystemUpdate·EmitterSpawn·
+    // EmitterUpdate(인스턴스 데이터셋 — 06.12.11 PU4e1)를 받는다. 다른 역할은 UnsupportedRole이다.
     PlumeScriptRole role = PlumeScriptRole::ParticleUpdate;
     // Cpu만 받는다(Gpu는 PU9까지 UnsupportedTarget).
     PlumeSimTarget target = PlumeSimTarget::Cpu;
-    // 이미터 입자 속성 전체다. 비면 이 스크립트가 쓰는 속성만 쓴다.
+    // 데이터셋 0의 속성 전체다(입자 단계는 이미터 입자 속성, 시스템·이미터 단계는 인스턴스
+    // 속성). 비면 이 스크립트가 쓰는 속성만 쓴다.
     Span<const PlumeScriptAttribute> attributes;
     Span<const PlumeStaticValue> staticValues;
     // Plume.Call이 부르는 스크립트 문서를 찾는다(6.12.7절). null이면 호출은 ScriptNotFound다.
     const PlumeScriptResolver* scripts = nullptr;
-    // 이미터 고유 이름이다(UE unique emitter name). 즉시 상수 이름
-    // "Constants.<emitterName>.<입력>"과 Translator.CallID 기준에 쓴다. 비면 즉시 상수 이름은 별칭
-    // 뒤 이름 그대로다.
+    // 이미터 고유 이름이다(UE unique emitter name). 입자 단계·혼자 컴파일하는 이미터 단계의
+    // `Emitter` 별칭, 즉시 상수 이름 "Constants.<emitterName>.<입력>"과 Translator.CallID 기준에
+    // 쓴다. 비면 별칭이 없고 즉시 상수 이름은 별칭 뒤 이름 그대로다. 시스템 단계는 쓰지 않는다.
     StringView emitterName;
+    // 시스템 단계가 펼치는 이미터다(slot 순서 — Plume.EmitterRef가 id로 찾는다). 다른 단계는
+    // 쓰지 않는다.
+    Span<const PlumeStageEmitter> emitters;
+    // 입자 단계·혼자 컴파일하는 이미터 단계의 이미터 표지다(컴파일 상수 Emitter.LocalSpace·
+    // Emitter.Determinism·Emitter.InterpolatedSpawn — 06.12.11 PU4e1). 시스템 단계는 emitters의
+    // 같은 칸을 쓴다.
+    bool localSpace = false;
+    bool determinism = false;
+    bool interpolatedSpawn = false;
     // 참(편집기)이면 즉시 상수는 uniform이고, 거짓(쿠킹)이면 rapidIterationValues로 굽는다
     // (이름·타입이 같은 값, 없으면 기본값, 없으면 0).
     bool rapidIteration = true;
