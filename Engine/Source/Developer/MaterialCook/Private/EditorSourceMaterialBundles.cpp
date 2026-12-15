@@ -220,7 +220,8 @@ struct EditorSourceMaterialBundles::State {
         }
 
         for (const CookedManifestEntry& entry : unread) {
-            if (candidates.Find(SourceEntryKey(entry)) != nullptr) {
+            const SourceBundleKey key = SourceEntryKey(entry);
+            if (candidates.Find(key) != nullptr || ChosenFresh(fresh.View(), key)) {
                 continue;
             }
 
@@ -236,6 +237,18 @@ struct EditorSourceMaterialBundles::State {
         }
 
         return Result<void>::Success();
+    }
+
+    // 처음 보는 항목으로 이미 골랐는가(다시 읽을 항목을 두 번 읽지 않게).
+    static bool ChosenFresh(Span<const CookedManifestEntry* const> fresh,
+                            const SourceBundleKey& key) noexcept {
+        for (const CookedManifestEntry* entry : fresh) {
+            if (SourceEntryKey(*entry) == key) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // 최신 판을 고친다(gate 안).
@@ -258,6 +271,14 @@ struct EditorSourceMaterialBundles::State {
     Result<void> Commit(Span<const SourceCollectedCandidate> collected, bool& changed) noexcept {
         for (const SourceCollectedCandidate& made : collected) {
             if (candidates.Find(made.key) != nullptr) {
+                continue;
+            }
+
+            // Collect 도중 놓이고 대체된 다시 읽을 항목은 넣지 않는다(보유 1→0 지우기를 다시 거치지
+            // 않아 남게 된다).
+            const ContentHash* current = latest.Find(made.key.asset.value);
+            if (holders.Find(made.key) == nullptr && current != nullptr &&
+                !(*current == made.key.cookKey)) {
                 continue;
             }
 
@@ -687,6 +708,15 @@ bool EditorSourceMaterialBundles::HasCandidate(AssetId asset,
                                                const ContentHash& cookKey) const noexcept {
     platform::LockGuard lock(state_->gate);
     return state_->candidates.Find(SourceBundleKey{asset, cookKey}) != nullptr;
+}
+
+bool EditorSourceMaterialBundles::GateFreeForTest() const noexcept {
+    if (!state_->gate.TryLock()) {
+        return false;
+    }
+
+    state_->gate.Unlock();
+    return true;
 }
 
 EditorSourceMaterialBundlesStats EditorSourceMaterialBundles::Stats() const noexcept {

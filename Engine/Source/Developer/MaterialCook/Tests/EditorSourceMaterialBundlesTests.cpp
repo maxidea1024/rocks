@@ -547,7 +547,14 @@ TEST(MaterialCook_EditorSourceBundlesCollectOutsideLock) {
     REQUIRE(thread.Start(&PrepareRunner::Entry, &runner, platform::ThreadOptions{}) ==
             platform::ThreadStatus::Success);
     (void)rebuilder.entered.Wait();
-    // 준비가 Collect 안에 멈춘 동안: 받은 항목은 후보가 없어 Error·다시 읽을 목록이다(아직 넣기 전).
+    // 준비가 Collect 안에 멈춘 동안 잠금은 비어 있다(아니면 멈추지 않고 실패로 끝낸다).
+    if (!bundles->GateFreeForTest()) {
+        rebuilder.release.Signal();
+        (void)thread.Join();
+        REQUIRE(false);
+    }
+
+    // 받은 항목은 후보가 없어 Error·다시 읽을 목록이다(아직 넣기 전).
     const bool changedWhileCollecting =
         bundles->EntriesChanged(EntryList(), EntryList(oldOnly)).IsOk();
     const EditorSourceMaterialBundlesStats during = bundles->Stats();
@@ -566,7 +573,6 @@ TEST(MaterialCook_EditorSourceBundlesCollectOutsideLock) {
     CHECK(bundles->HasCandidate(world.missingEntry.asset, world.oldKey));
     // 후보가 생겼으므로 다시 읽을 목록에서 빠져 다음 준비가 읽지 않는다.
     const uint64 collects = bundles->Stats().collects;
-    rebuilder.release.Signal();
     REQUIRE(bundles->Prepared(world.Request(EntryList(oldOnly))));
     CHECK(bundles->Stats().collects == collects);
 }

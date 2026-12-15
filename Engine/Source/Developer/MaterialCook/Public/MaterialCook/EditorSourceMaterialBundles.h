@@ -52,6 +52,8 @@
 // 올리기가 밀려 있으면 파괴가 한 번 더 올린다(실패는 Error 로그).
 namespace rocks {
 
+// table·rebuilder는 원천 전용 처리기 인스턴스여야 한다(원천이 Thread 방식이면 준비 스레드의
+// OnPrepared가 쓴다 — 셸 쿠킹과 같이 쓰면 데이터 경합이다, AssetSystem 22.4.2 2절).
 struct EditorSourceMaterialBundlesDesc {
     // 원천 처리기 표의 머티리얼 처리기가 Record를 쓰는 실행 안 표다(MaterialCookProcessor::
     // SetBundleTable로 건 것). null이면 너겟·rebuilder만 본다.
@@ -123,6 +125,10 @@ public:
     bool HasCandidate(AssetId asset, const ContentHash& cookKey) const noexcept;
 
     EditorSourceMaterialBundlesStats Stats() const noexcept;
+
+    // 시험 전용: 내부 잠금이 지금 비어 있는가(TryLock — 잠갔으면 바로 푼다). 다른 스레드의 Prepared가
+    // Collect 안에 멈춘 동안 잠금 밖인지 멈추지 않고 단언하는 데 쓴다.
+    bool GateFreeForTest() const noexcept;
 
     // 내부 상태(후보 표·binding)다. 정의는 cpp에 있다.
     struct State;
