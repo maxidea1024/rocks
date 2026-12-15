@@ -15,7 +15,13 @@ namespace rocks {
 // - component: 예약한 TerrainComponent handle.
 // - kind: 예약한 종류(OR로 합친 표지).
 //
-// 에디터 데이터 빌드에만 있다.
+// 사용 예:
+//   for (const TerrainMergeRequest& request : batch.components) {
+//       if (HasTerrainMergeKind(request.kind, TerrainMergeKind::Heightmap)) { ... }
+//   }
+//
+// 에디터 데이터 빌드에만 있다. 수명: 값이다(handle은 꺼낸 뒤 파괴될 수 있다 — 처리하는 쪽이 빌릴
+// 때 확인한다).
 struct TerrainMergeRequest {
     ObjectHandle component{};
     TerrainMergeKind kind = TerrainMergeKind::None;

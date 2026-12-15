@@ -115,7 +115,8 @@ public:
     }
 
     // 칠 layer 사용 표다(2.7절 TN2c2a — UE ULandscapeInfo::Layers): 주인 targetLayers 순서의
-    // 항목이고 주인이 없으면 비어 있다. index는 LayerCount()보다 작아야 한다(계약).
+    // 항목이고 주인이 없으면 비어 있다. index는 LayerCount()보다 작아야 한다(계약). 돌려준 참조는
+    // 표를 다시 만들 때(주인 등록·편집·undo·해제)까지 유효하다.
     usize LayerCount() const noexcept {
         return layers_.Size();
     }
@@ -155,6 +156,8 @@ private:
     Array<ObjectHandle> proxies_{TerrainAllocator()};
     Array<RegionEntry> regions_{TerrainAllocator()};
     HashMap<uint64, ComponentEntry> components_{TerrainAllocator()};
+    // 칸 표의 역표다(component → 칸 키 — 해제·예약이 칸 표를 훑지 않게). components_와 늘 짝이다.
+    HashMap<ObjectHandle, uint64> componentKeys_{TerrainAllocator()};
     bool hasBounds_ = false;
     IntVec2 boundsMin_{};
     IntVec2 boundsMax_{};

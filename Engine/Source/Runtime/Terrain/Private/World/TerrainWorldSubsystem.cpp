@@ -372,6 +372,7 @@ void TerrainWorldSubsystem::DropProxy(TerrainInfo& info, ObjectHandle proxy) noe
                 return false;
             }
 
+            (void)info.componentKeys_.Erase(value.component);
 #if ROCKS_WITH_EDITOR_DATA
             (void)info.mergeRequests_.Erase(value.component);
 #endif
@@ -443,6 +444,7 @@ bool TerrainWorldSubsystem::PurgeGone(TerrainInfo& info) noexcept {
                          "Terrain component (slot {Slot}) was destroyed outside the World API and "
                          "was removed from the terrain index",
                          value.component.slot);
+            (void)info.componentKeys_.Erase(value.component);
 #if ROCKS_WITH_EDITOR_DATA
             (void)info.mergeRequests_.Erase(value.component);
 #endif
@@ -480,7 +482,7 @@ void TerrainWorldSubsystem::UnregisterComponent(TerrainComponent& component) noe
     }
 
     if (TerrainInfo* info = FindMutableInfo(entry->guid)) {
-        RemoveComponent(*info, component.Handle(), component.sectionBase);
+        RemoveComponent(*info, component.Handle());
     }
 }
 
@@ -540,14 +542,34 @@ void TerrainWorldSubsystem::AddComponent(TerrainInfo& info, ObjectHandle proxy,
         return;
     }
 
+    // 같은 component가 다른 칸에 이미 있다(등록 뒤 sectionBase가 바뀌고 다시 등록됐다). 칸 표와
+    // 역표가 어긋나지 않게 넣지 않는다.
+    if (const uint64* previous = info.componentKeys_.Find(component)) {
+        const IntVec2 previousKey = TerrainInfo::UnpackKey(*previous);
+        Log::Error(terrain::LogTerrain,
+                   "Terrain component '{Name}' (slot {Slot}) is already in the terrain index at "
+                   "component ({PreviousX}, {PreviousY}) and was not added again at ({X}, {Y})",
+                   TerrainWorldObjectName(world, component).View(), component.slot, previousKey.x,
+                   previousKey.y, key.x, key.y);
+        return;
+    }
+
+    Result<void> added = Result<void>::Success();
     if (auto inserted =
             info.components_.Insert(packed, TerrainInfo::ComponentEntry{component, proxy});
         !inserted) {
+        added = Result<void>::Failure(inserted.Error());
+    } else if (auto keyed = info.componentKeys_.Insert(component, packed); !keyed) {
+        (void)info.components_.Erase(packed);
+        added = Result<void>::Failure(keyed.Error());
+    }
+
+    if (!added) {
         Log::Error(terrain::LogTerrain,
                    "Terrain component '{Name}' (slot {Slot}) was not added to the terrain index: "
                    "{Error}",
                    TerrainWorldObjectName(world, component).View(), component.slot,
-                   ErrorCodeName(inserted.Error()));
+                   ErrorCodeName(added.Error()));
         return;
     }
 
@@ -568,39 +590,23 @@ void TerrainWorldSubsystem::AddComponent(TerrainInfo& info, ObjectHandle proxy,
     info.boundsMax_.y = key.y > info.boundsMax_.y ? key.y : info.boundsMax_.y;
 }
 
-void TerrainWorldSubsystem::RemoveComponent(TerrainInfo& info, ObjectHandle component,
-                                            IntVec2 sectionBase) noexcept {
-    const int32 size = info.componentSizeQuads_;
-    ObjectHandle proxy{};
-    bool removed = false;
-    if (size > 0 && sectionBase.x % size == 0 && sectionBase.y % size == 0) {
-        const uint64 packed =
-            TerrainInfo::PackKey(IntVec2{sectionBase.x / size, sectionBase.y / size});
-        const TerrainInfo::ComponentEntry* found = info.components_.Find(packed);
-        if (found != nullptr && found->component == component) {
-            proxy = found->proxy;
-            removed = info.components_.Erase(packed);
-        }
-    }
-
-    if (!removed) {
-        // sectionBase가 넣은 뒤 바뀌었을 수 있다. 칸을 갖지 않은 component(겹침·배수 아님으로
-        // 거부)면 지울 것이 없다.
-        auto erased = info.components_.EraseIf(
-            [&](const uint64, const TerrainInfo::ComponentEntry& value) noexcept {
-                if (value.component != component) {
-                    return false;
-                }
-
-                proxy = value.proxy;
-                return true;
-            });
-        removed = erased && erased.Value() != 0;
-    }
-
-    if (!removed) {
+void TerrainWorldSubsystem::RemoveComponent(TerrainInfo& info, ObjectHandle component) noexcept {
+    // 넣을 때의 칸 키로 찾는다(sectionBase가 그 뒤 바뀌었어도). 칸을 갖지 않은 component(겹침·배수
+    // 아님으로 거부)면 지울 것이 없다.
+    const uint64* packed = info.componentKeys_.Find(component);
+    if (packed == nullptr) {
         return;
     }
+
+    const uint64 key = *packed;
+    (void)info.componentKeys_.Erase(component);
+    const TerrainInfo::ComponentEntry* found = info.components_.Find(key);
+    if (found == nullptr || found->component != component) {
+        return;
+    }
+
+    const ObjectHandle proxy = found->proxy;
+    (void)info.components_.Erase(key);
 
     if (ProxyEntry* entry = proxies_.Find(proxy); entry != nullptr && entry->components != 0) {
         --entry->components;
@@ -626,12 +632,14 @@ Result<void> TerrainWorldSubsystem::RequestMerge(const Guid& terrainGuid, Object
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    // 칸 표에 있는 component만 예약한다(빠진 component의 예약은 처리할 곳이 없다).
-    bool indexed = false;
-    info->components_.ForEach([&](const uint64, const TerrainInfo::ComponentEntry& value) noexcept {
-        indexed = indexed || value.component == component;
-    });
-    if (!indexed) {
+    // 칸 표에 있는 component만 예약한다(빠진 component의 예약은 처리할 곳이 없다). World API 밖
+    // 파괴로 사라진 component는 정리하고 거부한다(AddComponent와 같은 규칙).
+    if (info->componentKeys_.Find(component) == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (TerrainWorldIsGone(*world_, component)) {
+        (void)PurgeGone(*info);
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
@@ -689,6 +697,15 @@ Result<void> TerrainWorldSubsystem::TakeMergeRequests(const Guid& terrainGuid,
                                               TerrainMergeRequest{value.component, *kind}});
             }
         });
+    // 예약은 칸 표의 component에만 있다(칸을 빼는 모든 길이 예약도 지운다). 짝이 없는 예약은 계약
+    // 위반이라 버리기 전에 알린다.
+    if (keyed.Size() != info->mergeRequests_.Count()) {
+        Log::Error(terrain::LogTerrain,
+                   "{Count} terrain merge requests had no component in the terrain index and were "
+                   "dropped",
+                   info->mergeRequests_.Count() - keyed.Size());
+    }
+
     algo::Sort(keyed.View(), [](const Keyed& left, const Keyed& right) noexcept {
         return left.key.y != right.key.y ? left.key.y < right.key.y : left.key.x < right.key.x;
     });
@@ -720,7 +737,15 @@ void TerrainWorldSubsystem::RebuildLayers(TerrainInfo& info, const TerrainProxy*
 
     // 구멍 layer 이름이 pool에 없으면 그 이름의 칠 layer도 없다(NotFound만 — 다른 실패는 Error).
     Name holeName{};
-    if (const NamePool* pool = world_->Objects().Names()) {
+    const NamePool* pool = world_->Objects().Names();
+    if (pool == nullptr && !owner->targetLayers.IsEmpty()) {
+        Log::Error(terrain::LogTerrain,
+                   "The terrain hole layer slot of terrain '{Terrain}' (slot {Slot}) was not "
+                   "filled: the world has no name pool",
+                   TerrainWorldObjectName(*world_, owner->Handle()).View(), owner->Handle().slot);
+    }
+
+    if (pool != nullptr) {
         auto found = pool->TryFind(EngineTerrainHoleLayerName);
         if (found) {
             holeName = found.Value();

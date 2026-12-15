@@ -715,8 +715,9 @@ TEST(Terrain_InfoLodGroupMembers) {
 
 #if ROCKS_WITH_EDITOR_DATA
 // 칠 layer 사용 표는 주인 targetLayers 순서이고, 이름이 "Hole"인 빈 자리는 구멍 layer로 채운다(UE
-// UpdateLayerInfoMapInternal). region만 있으면 비어 있고, 주인 편집·undo 뒤 다시 만들며(AfterEdit·
-// AfterUndo — targetLayers를 바꾼 뒤 주인 편집 하나가 표를 다시 만든다), 주인이 빠지면 비운다.
+// UpdateLayerInfoMapInternal — layer info가 이미 있는 Hole은 그대로). region만 있으면 비어 있다.
+// 주인 편집(AfterEdit)과 targetLayers undo(AfterUndo)가 다시 만들고, region 편집은 다시 만들지
+// 않으며, 주인이 빠지면 비운다.
 TEST(Terrain_InfoListsTheOwnerPaintLayers) {
     TerrainTestLogs logs;
     TerrainTestWorld fixture;
@@ -733,7 +734,8 @@ TEST(Terrain_InfoListsTheOwnerPaintLayers) {
     regionDesc.guid = TerrainIndexGuid(TerrainIndexFirstGuidLow);
     regionDesc.sectionBase = IntVec2{TerrainIndexQuads, 0};
     const IntVec2 regionBases[] = {regionDesc.sectionBase};
-    REQUIRE(TerrainIndexSpawn<TerrainRegion>(world, regionDesc, regionBases));
+    auto region = TerrainIndexSpawn<TerrainRegion>(world, regionDesc, regionBases);
+    REQUIRE(region);
     const TerrainInfo* info = subsystem->FindInfo(regionDesc.guid);
     REQUIRE(info != nullptr);
     CHECK(info->LayerCount() == 0u);
@@ -758,33 +760,54 @@ TEST(Terrain_InfoListsTheOwnerPaintLayers) {
     REQUIRE(info->FindLayer(rock) != nullptr);
     CHECK(info->FindLayer(fixture.Intern("Sand")) == nullptr);
 
-    // Rock을 빼고 주인을 편집하면 표가 다시 만들어진다. undo도 다시 만든다.
-    REQUIRE(world.With<TerrainProxy>(owner.Value(), [&](TerrainProxy& proxy) noexcept {
-        CHECK(proxy.targetLayers.Erase(rock));
-    }));
     auto terrainType = fixture.types.Acquire(ObjectTypeIdOf<Terrain>());
     REQUIRE(terrainType);
-    PropertyPathBuffer path;
-    REQUIRE(ParsePropertyPath(terrainType.Value(), StringView("lodGroupKey"), path));
-    const Guid lodField = path.View().steps[0].fieldId;
+    PropertyPathBuffer layersPath;
+    REQUIRE(ParsePropertyPath(terrainType.Value(), StringView("targetLayers"), layersPath));
+    const Guid layersField = layersPath.View().steps[0].fieldId;
     DetachedValue before(world.Objects().ObjectAllocator());
-    REQUIRE(CaptureUndoValue(world.Objects(), world.Access(), owner.Value(), lodField, before));
+    REQUIRE(CaptureUndoValue(world.Objects(), world.Access(), owner.Value(), layersField, before));
+    PropertyPathBuffer lodPath;
+    REQUIRE(ParsePropertyPath(terrainType.Value(), StringView("lodGroupKey"), lodPath));
     FieldValue key(fixture.allocator);
     key.kind = ValueKind::UInt32;
     key.unsignedInteger = TerrainIndexLodGroup;
-    const ObjectHandle targets[] = {owner.Value()};
-    REQUIRE(EditField(world.Objects(), world.Access(), targets, path.View(), key,
-                      EditChangeKind::Committed, EditOrigin::User));
-    CHECK(info->LayerCount() == 2u);
+    auto editLod = [&](ObjectHandle target) noexcept {
+        const ObjectHandle targets[] = {target};
+        return EditField(world.Objects(), world.Access(), targets, lodPath.View(), key,
+                         EditChangeKind::Committed, EditOrigin::User);
+    };
+
+    // Rock을 hook 없이 뺀다. region 편집은 표를 다시 만들지 않고, 주인 편집은 다시 만든다.
     REQUIRE(world.With<TerrainProxy>(owner.Value(), [&](TerrainProxy& proxy) noexcept {
-        CHECK(proxy.targetLayers.Insert(rock, TerrainTargetLayerSettings(fixture.allocator)));
+        CHECK(proxy.targetLayers.Erase(rock));
     }));
-    const Guid fields[] = {lodField};
+    REQUIRE(editLod(region.Value()));
+    CHECK(info->LayerCount() == 3u);
+    REQUIRE(editLod(owner.Value()));
+    CHECK(info->LayerCount() == 2u);
+    CHECK(info->FindLayer(rock) == nullptr);
+
+    // targetLayers undo가 표를 되돌린다.
+    const Guid fields[] = {layersField};
     DetachedValue* const boxes[] = {&before};
     const UndoTarget undo[] = {
         {owner.Value(), Span<const Guid>(fields, 1), Span<DetachedValue* const>(boxes, 1)}};
     REQUIRE(ApplyUndo(world.Objects(), world.Access(), Span<const UndoTarget>(undo, 1)));
-    CHECK(info->LayerCount() == 3u);
+    REQUIRE(info->LayerCount() == 3u);
+    CHECK(info->LayerAt(2).layerName == rock);
+
+    // layer info가 이미 있는 Hole은 구멍 layer로 바꾸지 않는다.
+    REQUIRE(world.With<TerrainProxy>(owner.Value(), [&](TerrainProxy& proxy) noexcept {
+        TerrainTargetLayerSettings* settings = proxy.targetLayers.Find(hole);
+        CHECK(settings != nullptr);
+        if (settings != nullptr) {
+            CHECK(settings->layerInfo.TryAssign(grassInfo, StringView()));
+        }
+    }));
+    key.unsignedInteger = TerrainIndexOtherLodGroup;
+    REQUIRE(editLod(owner.Value()));
+    CHECK(info->LayerAt(1).layerName == hole && info->LayerAt(1).layerInfo == grassInfo);
 
     REQUIRE(world.DestroyActor(owner.Value()));
     REQUIRE(world.Tick(TerrainIndexStep));
@@ -837,6 +860,11 @@ TEST(Terrain_InfoMergeRequests) {
               .Error() == ErrorCode::InvalidArgument);
     CHECK(subsystem->RequestFullMerge(desc.guid, TerrainMergeKind::None).Error() ==
           ErrorCode::InvalidArgument);
+    CHECK(subsystem
+              ->RequestFullMerge(TerrainIndexGuid(TerrainIndexSecondGuidLow),
+                                 TerrainMergeKind::Heightmap)
+              .Error() == ErrorCode::NotFound);
+    CHECK(!subsystem->HasMergeRequests(TerrainIndexGuid(TerrainIndexSecondGuidLow)));
 
     TerrainMergeBatch batch;
     REQUIRE(subsystem->TakeMergeRequests(desc.guid, batch));
@@ -851,6 +879,32 @@ TEST(Terrain_InfoMergeRequests) {
     CHECK(!subsystem->HasMergeRequests(desc.guid));
     REQUIRE(subsystem->TakeMergeRequests(desc.guid, batch));
     CHECK(batch.IsEmpty());
+
+    // region을 파괴하면 그 component 예약만 빠지고 주인 component 예약은 남는다.
+    TerrainIndexActor regionDesc = desc;
+    regionDesc.sectionBase = IntVec2{2 * TerrainIndexQuads, 0};
+    const IntVec2 regionBases[] = {regionDesc.sectionBase};
+    Array<ObjectHandle> regionComponents(TerrainAllocator());
+    auto region =
+        TerrainIndexSpawn<TerrainRegion>(world, regionDesc, regionBases, &regionComponents);
+    REQUIRE(region);
+    REQUIRE(subsystem->RequestMerge(desc.guid, regionComponents[0], TerrainMergeKind::Weightmap));
+    REQUIRE(subsystem->RequestMerge(desc.guid, origin, TerrainMergeKind::Heightmap));
+    REQUIRE(world.DestroyActor(region.Value()));
+    REQUIRE(world.Tick(TerrainIndexStep));
+    REQUIRE(subsystem->TakeMergeRequests(desc.guid, batch));
+    REQUIRE(batch.components.Size() == 1u);
+    CHECK(batch.components[0].component == origin);
+
+    // World API 밖에서 파괴한 component는 예약을 거부하고(정리 Warning) 남은 예약도 지운다.
+    REQUIRE(subsystem->RequestMerge(desc.guid, below, TerrainMergeKind::Heightmap));
+    REQUIRE(world.Objects().RequestDestroy(world.Access(), below));
+    REQUIRE(world.Tick(TerrainIndexStep));
+    const uint32 warningsBefore = logs.Warnings();
+    CHECK(subsystem->RequestMerge(desc.guid, below, TerrainMergeKind::Weightmap).Error() ==
+          ErrorCode::NotFound);
+    CHECK(logs.Warnings() - warningsBefore == 1u);
+    CHECK(!subsystem->HasMergeRequests(desc.guid));
 
     // 파괴한 component의 예약은 빠진다.
     REQUIRE(subsystem->RequestMerge(desc.guid, right, TerrainMergeKind::Heightmap));

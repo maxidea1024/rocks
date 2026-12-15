@@ -73,8 +73,9 @@ public:
     //   TerrainMergeBatch batch;
     //   if (subsystem->TakeMergeRequests(guid, batch)) { /* batch.full·batch.components 병합 */ }
     //
-    // 오류: 지형이 색인에 없거나 component가 그 지형 칸 표에 없으면 NotFound, kind가 None이거나
-    // 모르는 표지면 InvalidArgument, 할당 실패는 OutOfMemory(예약은 그대로).
+    // 오류: 지형이 색인에 없거나 component가 그 지형 칸 표에 없으면 NotFound(World API 밖 파괴로
+    // 사라진 component도 — 그때 사라진 항목을 Warning과 함께 정리한다), kind가 None이거나 모르는
+    // 표지면 InvalidArgument, 할당 실패는 OutOfMemory(예약은 그대로).
     Result<void> RequestMerge(const Guid& terrainGuid, ObjectHandle component,
                               TerrainMergeKind kind) noexcept;
     Result<void> RequestFullMerge(const Guid& terrainGuid, TerrainMergeKind kind) noexcept;
@@ -83,7 +84,8 @@ public:
     // 순서다. 지형이 없으면 NotFound, 할당 실패면 OutOfMemory이고 표는 그대로다.
     Result<void> TakeMergeRequests(const Guid& terrainGuid, TerrainMergeBatch& out) noexcept;
 
-    // 지형에 남은 예약이 있는지다(없는 지형은 거짓).
+    // 지형에 남은 예약이 있는지다(없는 지형은 거짓). 할당하지 않는다. 스레드: World의 게임
+    // 스레드 전용이다(이 subsystem의 모든 함수와 같다).
     bool HasMergeRequests(const Guid& terrainGuid) const noexcept;
 #endif
 
@@ -123,7 +125,7 @@ private:
     bool PurgeGone(TerrainInfo& info) noexcept;
     void AddComponent(TerrainInfo& info, ObjectHandle proxy, ObjectHandle component,
                       IntVec2 sectionBase) noexcept;
-    void RemoveComponent(TerrainInfo& info, ObjectHandle component, IntVec2 sectionBase) noexcept;
+    void RemoveComponent(TerrainInfo& info, ObjectHandle component) noexcept;
 #if ROCKS_WITH_EDITOR_DATA
     // 주인과 region 하나를 맞춘다(에디터 World만 — 2.7절). 둘 중 등록 hook 안에서 빌린 쪽은
     // 참조로, 나머지는 handle로 빌린다. 값이 바뀌면 region을 info의 재저장 목록에 넣는다.
