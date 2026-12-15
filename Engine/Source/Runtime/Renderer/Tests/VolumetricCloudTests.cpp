@@ -159,16 +159,19 @@ TEST(Renderer_VolumetricCloudSampleCount) {
     cloud.reflectionViewSampleCountScale = 0.5f;
     CHECK(CloudNear(render::VolumetricCloudSampleCountMax(settings, cloud, true), 48.0));
 
-    CHECK(render::VolumetricCloudSampleCount(0.0, settings, 96.0) == 2);
-    CHECK(render::VolumetricCloudSampleCount(7.5 * CloudKm, settings, 96.0) == 48);
-    CHECK(render::VolumetricCloudSampleCount(30.0 * CloudKm, settings, 96.0) == 96);
+    CHECK(render::VolumetricCloudSampleCount(0.0, settings, 96.0).evaluated == 2);
+    CHECK(render::VolumetricCloudSampleCount(7.5 * CloudKm, settings, 96.0).evaluated == 48);
+    CHECK(render::VolumetricCloudSampleCount(30.0 * CloudKm, settings, 96.0).traced == 96);
     // 내림이다(96 × 0.3 = 28.8 → 28).
-    CHECK(render::VolumetricCloudSampleCount(4.5 * CloudKm, settings, 96.0) == 28);
+    CHECK(render::VolumetricCloudSampleCount(4.5 * CloudKm, settings, 96.0).evaluated == 28);
+    // clamp는 루프 수만 자르고 step을 정하는 평가 수는 그대로다.
     settings.sampleClampCount = 10;
-    CHECK(render::VolumetricCloudSampleCount(30.0 * CloudKm, settings, 96.0) == 10);
+    const render::VolumetricCloudSampleCounts clamped =
+        render::VolumetricCloudSampleCount(30.0 * CloudKm, settings, 96.0);
+    CHECK(clamped.evaluated == 96 && clamped.traced == 10);
     settings.sampleClampCount = render::VolumetricCloudDefaultSampleClampCount;
     settings.sampleMinCount = 60;
-    CHECK(render::VolumetricCloudSampleCount(7.5 * CloudKm, settings, 96.0) == 60);
+    CHECK(render::VolumetricCloudSampleCount(7.5 * CloudKm, settings, 96.0).traced == 60);
 }
 
 // blend 0·1은 단일 HG(−cosθ)이고, g는 ±0.999로 자르며, 반은 평균이다.
@@ -255,6 +258,22 @@ TEST(Renderer_VolumetricCloudSlabReference) {
     input.stopTracingTransmittanceThreshold = 0.9;
     result = render::EvaluateVolumetricCloudSlab(input);
     CHECK(result.transmittance.x < 0.9 && result.transmittance.x > 0.89);
+
+    // 추적 수가 평가 수의 반이면 step은 그대로라 앞 반만 지난다(투과율 e^(−1/2)).
+    input.stopTracingTransmittanceThreshold = 0.0;
+    input.tracedSampleCount = input.sampleCount / 2;
+    result = render::EvaluateVolumetricCloudSlab(input);
+    CHECK(CloudNearRelative(result.transmittance.x, platform::PlatformMath::Exp(-0.5), 1.0e-9));
+
+    // 발광은 모든 다중 산란 항에 더한다: 광원이 없고 항 배율이 1이면 항 셋은 항 하나의 세 배다.
+    input.tracedSampleCount = 0;
+    input.toLight = Vec3d(0.0, 0.0, -1.0);
+    input.emissive = Vec3d(0.002, 0.002, 0.002);
+    const render::VolumetricCloudSlabResult single = render::EvaluateVolumetricCloudSlab(input);
+    input.octaveCount = 2;
+    result = render::EvaluateVolumetricCloudSlab(input);
+    CHECK(single.luminance.x > 0.0);
+    CHECK(CloudNearRelative(result.luminance.x, 3.0 * single.luminance.x, 1.0e-12));
 }
 
 // 렌더러 검사는 present일 때만 값을 보고(유한·양수·[0, 1]·알려진 방식), 어긋나면 이유를 준다.

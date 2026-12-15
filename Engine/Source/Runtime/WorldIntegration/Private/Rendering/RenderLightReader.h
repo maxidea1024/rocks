@@ -29,7 +29,7 @@ enum class RenderLightRole : uint8 {
     ReflectionCapture,
     // 지역 안개 볼륨(Renderer 40.5e절 LFV1 — RenderLocalFogVolumeDesc로 보낸다).
     LocalFogVolume,
-    // 볼륨 구름(장면에 하나 — 첫 것, Renderer 44.5a절 VC1).
+    // 볼륨 구름(장면에 하나 — 가장 최근 것, Renderer 44.5a절 VC1).
     VolumetricCloud,
     // 보내지 않는다(rect — RS9, Plane 반사 capture — RS-T18).
     Unsupported,
