@@ -403,9 +403,13 @@ private:
             }
         }
 
-        for (const PlumeCompileConstant& constant : request_.rapidIterationValues) {
-            if (!AddType(constant.type)) {
-                return Result<void>::Failure(ErrorCode::OutOfMemory);
+        // rapidIteration이면 값이 키에 없으므로 값의 타입도 넣지 않는다(값 목록만 바뀐 요청이 같은
+        // 키여야 캐시 원소를 다시 쓴다 — 06.12.11 PU4e4b).
+        if (!request_.rapidIteration) {
+            for (const PlumeCompileConstant& constant : request_.rapidIterationValues) {
+                if (!AddType(constant.type)) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
             }
         }
 
