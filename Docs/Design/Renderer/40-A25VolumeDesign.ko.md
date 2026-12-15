@@ -332,7 +332,7 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
     - 형식 넷 PASS(D3D12·D3D11·GL ES·Vulkan software), 같은 값: 볼륨 A 0.2139, A·B 겹침 파랑 0.2200(CPU 0.2200), 우선순위 바꿈 0.2927(CPU 0.2929), 볼륨 밖 tile 37개(LFV 없는 run과 byte 같음), height fog 켬 0.2139.
   - **D3D11 첫 컴파일 시간(주의).** 쿠킹 캐시를 비운 뒤 D3D11 self-test는 런타임 셰이더 컴파일(FXC)이 25분 제한을 두 번 넘겼다. 원인은 교착이 아니다. `DeferredLightingPixel` 같은 큰 job이 worker 하나에 몰려 차례로 돌았다(단독 FXC /O3 44초, 나머지 worker 9개는 대기). 캐시가 찬 뒤 실행은 255초에 PASS했다. 작업 분배는 셰이더 컴파일 시간 단축 과제로 넘긴다.
 
-#### 40.5f LFV2 세부(개정 406)
+#### 40.5f LFV2 세부(개정 406, 구현 기록 개정 407)
 
 근거(UE 5.8): S/VolumetricFog.usf:184–283(`MaterialSetupCS`의 `USE_LOCAL_FOG_VOLUMES` 구간), S/LocalFogVolumes/LocalFogVolumeCommon.ush:355–383(`GetLFVInstanceContribution` 볼륨 구간 제외), R/LocalFogVolumeRendering.cpp:30–40·94–97·134–141(CVar·조건), R/DeferredShadingRenderer.cpp:2276–2282·3823–3833(fog pass 합성 조건), R/VolumetricFog.cpp:1462(`VolumetricFogMaxDistance`), R/SceneCore.cpp:430(시작 + 거리).
 
@@ -373,5 +373,12 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
     - (9) `max_density_into_volumetric_fog` 0: 볼륨 A가 볼륨 구간 안이라 해석 평가도 빠진다. 화면이 (7)과 같다(±1).
     - (10) `render_into_volumetric_fog` 0: LFV1 경로다. 볼륨 A 중심 픽셀이 CPU(해석 LFV를 볼륨 안개 아래에 합성)와 같고 (8)과 다르다.
 - **UE와 다른 점(주의).** 제외 거리 cos 문턱(위)만 다르다. 인스턴스 값 fp32는 LFV1과 같다.
+- **구현 기록(개정 407, push cc0028802).**
+  - 셰이더: `Fog/LocalFogVolumeCommon.rsh`에 `LocalFogVolumeInVolumetricFog`·`LocalFogVolumeFroxelMedium`을 더했다. `LocalFogVolumeContribution`이 볼륨 안개 제외 거리를 인자로 받는다(머리 4.x가 0이면 쓰지 않는다). `VolumetricFog.rsf` MaterialSetup이 주입이면 매질을 더한다. 볼륨 안개 파라미터 구조체에 `localFogVolumeData`·`localFogVolumeTiles`를 더했고 MaterialSetup만 묶는다.
+  - CPU: `EvaluateLocalFogVolumeFroxelMedium`, `EvaluateLocalFogVolume(s)`의 제외 거리 인자(기본 0), `VolumetricFogColumnInputs::localFogVolumes`다. 주입 여부·최대 밀도·볼륨 안개 발광 켬은 렌더러가 view 판정 뒤 `LocalFogVolumeView`에 채운다.
+  - 단위 시험: `Renderer_LocalFogVolumeExcludesVolumetricFogRange`, `Renderer_LocalFogVolumeFroxelMedium`, `VolumetricFog_LocalFogVolumeColumnMatchesAnalytic`, 머리 다섯째 칸(`Renderer_LocalFogVolumePacksData`). 높이 소멸이 0이면 froxel 매질도 0이다(coverage 곱 — 해석 평가와 같다).
+  - **스펙 정정 — 장면 LF (10).** 주입 경로와 해석 경로는 같은 매질을 다르게 적분해 값이 가깝다(A 픽셀 차이 약 1.3%). 그래서 "(8)과 다르다"를 허용 오차로 판정할 수 없다. 두 경로 차이가 CPU가 예측한 차이와 부호가 같고 크기가 그 반 안인지 본다(우선순위 run과 같은 방식). 주입 run이 지역 안개 없는 run (7)보다 밝은지도 본다.
+  - 장면 LF 볼륨 안개 run은 시간 재투영을 끈 한 프레임이다. A 표본 픽셀은 froxel 중심 바로 옆(55, 135)이고, CPU는 적용 셰이더 xy 삼선형처럼 이웃 froxel 넷의 중심 광선 열을 섞는다(허용 오차 5% — 장면 Y와 같다). 볼륨에서 먼 픽셀은 tile과 이웃 tile 여덟이 모두 비어 있는 것만 본다.
+  - 형식 넷 PASS(D3D12·D3D11·GL ES·Vulkan software): 볼륨 주입 A 픽셀 0.2068(CPU 0.2071), 주입 끔 0.2094(CPU 0.2098), 지역 안개 없는 run 0.0954, 볼륨에서 먼 픽셀 15360개가 지역 안개 없는 run과 같음. 기존 장면 LF 값은 그대로다.
 
 (그 뒤 단계는 구현 전에 덧붙인다.)
