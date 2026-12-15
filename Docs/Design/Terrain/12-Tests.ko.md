@@ -21,6 +21,8 @@
 | 편집 데이터 | `TerrainEditData` 읽기·쓰기 왕복(높이·height alpha·weight, component 경계·모서리를 걸친 사각형, 음수 `sectionBase`, 겹친 정점 모두 같은 값), 건너뛴 정점 수(빈 칸·모서리만 가진 이웃), 무작위 묶음·사각형의 `ComponentsInRect`·읽기를 무차별 참조와 비교(칸마다 찾기·전체 보기 두 경로), 병합 결과 읽기, 합성 읽기(실제 height alpha 평면 — spline layer가 값을 바꿈), sink 기록 값·첫·둘째 기록 실패 시 바뀐 것 없음, 잠긴·도구 불가 layer·Additive layer height alpha 거부, 일부 component에만 있는 height alpha 평면, weight 평면 만들기(0만 쓰는 component는 안 만듦)·전부 0이면 빼기·alpha 평면이 있으면 남기기, `RemoveUnusedPaintLayers`, 입력 오류(null `layerInfo` 읽기, int32 전체 사각형). 할당 실패 롤백은 Terrain allocator에 실패 주입이 없어 시험하지 않는다 |
 | 겹침 정점 | component 경계 정점 값 일치 검사가 어긋남을 잡는다(평면마다 Error 로그·행 우선으로 작은 `sectionBase` 값으로 맞춤·없는 평면 만들기·다음 저장에 반영). 무작위 묶음(음수 칸, L·T·TL·TR만 있는 모서리)의 모든 평면(weight alpha 포함)을 정점마다 무차별 참조와 비교하고, 평면 만들기 조건과 맞춘 수를 확인한다 |
 | 질의 | `GetHeightAtLocation`(칸 안·대각선 위·구멍 칸·지형 밖·회전한 지형), 법선, 에디터 weight, `RayCast`(스치는 ray·평행 ray·구멍 통과·여러 component). TN1f `TerrainHeightQuery`: 정점 높이·삼각형 보간(Chaos 식 참조 구현과 비교, 대각선 양쪽·칸 경계·끝 선)·법선(scale 포함)·`RayCast`를 모든 칸·삼각형을 보는 무차별 참조와 무작위 비교(구멍·빈 칸·음수 칸·수직·수평·스치는 ray), `RefreshBounds` 뒤 새 높이 맞춤, 입력 오류 |
+| 에셋·설정 | `TerrainLayerInfo` 저장·읽기 왕복(필드 전부)·`Validate` 경계, `TerrainSettings` 기본값 UE 대조, 구멍 layer 고정 id 상수와 저장소 에셋 대조, edit layer 능력 질의 UE 값 |
+| 등록·질의 | `TerrainWorldSubsystem` 등록 순서와 관계없는 같은 결과(region 먼저·주인 나중), 주인 없는 region, 같은 `sectionBase` 거부와 Error 로그, 해제 뒤 비움, LOD 그룹 표, World 질의 = `TerrainHeightQuery` 직접 결과(transform·scale 포함), 공유 속성 상속 복사·덮어쓰기 유지, region transform 맞춤 로그 |
 | 저장 | 저장·불러오기 byte 일치(component별 bulk — TNR13), 빠진 bulk·잘린 bulk(`CorruptData`), 편집 데이터 형식 판 번호 |
 | 충돌 | 칸 표지(물리 머티리얼 번호·구멍 칸 128 → Jolt 재질 255), 우세 layer(최소 weight 문턱, 구멍 layer > 170이면 다른 layer보다 weight가 낮아도 이김, 칸 값 = 왼쪽 위 정점), 단순·복잡 mip과 질의 표지(같은 mip이면 형상 하나·다르면 둘), ray·sweep·overlap이 구멍을 지난다, 캐릭터가 지형 위를 걷는 World 시험 |
 | 렌더 기술 | LOD 식(3.1절 2·3)의 표 값, 강제 우선순위(충돌 보기 > view > render system > component), 이웃 LOD max, LOD 그룹 두 지형의 경계 LOD 일치, 조합 머티리얼 키 정렬 |
@@ -35,7 +37,7 @@
 | 모드 | 등록·전환·Shift+숫자, 누르기 흐름(카메라 조작 중 무시·Ctrl 규칙 3값·잠긴 layer 이유 글), `,`·`.`, 단축키 |
 | 도구 | 도구마다 정상·Invert·경계(붓이 지형 밖으로 걸침)·선택 영역 mask·음수 mask, Sculpt를 멈춘 채 누르고 있으면 계속 쌓인다, Paint는 멈추면 적용하지 않는다(기본), Sculpt·Paint 붓 크기가 따로다 |
 | 붓 | 감쇠 4식 표 값, Alpha·Pattern(텍스처 channel·회전), Component |
-| undo | 누르기 하나 = Transaction 하나, undo·redo 뒤 병합 결과 일치, `TerrainRectChangeStep`의 `BoxCount`, edit layer 조작(5.5절 표) 전부, commandlet 경로는 기록하지 않는다 |
+| undo | 누르기 하나 = Transaction 하나, undo·redo 뒤 편집 원천 byte와 병합 결과 일치(배치 필드는 다시 쓰지 않음), `TerrainRectChangeStep`의 `BoxCount`·`SnapshotBytes`, 열린 Transaction 없이 쓰기·획 중 Transaction이 바뀐 쓰기 거부(`NotFound`), 없는 component 기록은 건너뛰고 Warning, edit layer 조작(5.5절 표) 전부와 layer 항목 기록, layer 속성 undo 뒤 병합 결과 일치(`AfterUndo` 예약), 예산을 넘는 조작의 Warning, 삭제 → undo 뒤 편집 원천 byte 일치(TNR15 뒤), commandlet 경로는 기록하지 않는다 |
 | 가져오기 | PNG 16·8 bit(`RasterCodec`), r16·r8·raw(+json), 타일 `<x>`·`<y>` 이름, alphamap Additive·Layered, 새 지형 크기 후보, 기존 지형 변환 Original·Expand·Resample·Subregion, 손상 파일 |
 | 내보내기 | 왕복 byte 일치(가져오기 → 내보내기), `exportEditLayer` 참·거짓, 한 파일·타일, `flipYAxis` |
 | 화면 | 셸 self-test: 실제 UI 경로로 새 지형 → Sculpt 한 번 → Undo → 저장·다시 열기 같음(1.1절 1–4). edit layer 메뉴 항목이 UE와 같다. snapshot은 push 전 직접 본다 |

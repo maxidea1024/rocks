@@ -42,6 +42,13 @@ using graphics::VertexFormat;
 using rocks::asset_database_test::TempProject;
 using namespace rocks::skinned_mesh_test;
 
+// 천 없는 메시의 천 데이터다(렌더 검증 인자 — Docs/Design/ClothSimulation 7.7.4절).
+const StructRefArray<ClothingData>& NoClothing() noexcept {
+    static SystemAllocator allocator;
+    static const StructRefArray<ClothingData> empty(allocator);
+    return empty;
+}
+
 namespace {
 
 // 시험 메시의 본 수다(사슬 — 정점은 모두 본 1에 붙는다).
@@ -318,7 +325,7 @@ const SkeletalMesh* CookAndLoad(CookScene& scene, const SkeletalMeshCookProcesso
             bytes = read.Value();
         }
 
-        if (!ValidateSkinnedRenderLodBulk(lod, static_cast<uint32>(index), bytes)) {
+        if (!ValidateSkinnedRenderLodBulk(lod, static_cast<uint32>(index), NoClothing(), bytes)) {
             return nullptr;
         }
     }

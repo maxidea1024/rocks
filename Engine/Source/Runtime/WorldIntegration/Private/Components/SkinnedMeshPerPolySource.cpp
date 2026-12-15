@@ -45,7 +45,8 @@ Result<void> ReadSkinnedPerPolySource(const SkeletalMesh& mesh, const Package* p
     // 꺼내기의 전제(구간·형식·섹션 범위)를 여기서 직접 본다. 손상·패키지 없음은 렌더 몫 읽기가
     // 이미 Warning을 남겼다(ReadSkinnedRenderData — 같은 판정).
     if (package == nullptr ||
-        !ValidateSkeletalMeshRenderData(mesh.renderData, mesh.bones.bones.Size()).IsOk()) {
+        !ValidateSkeletalMeshRenderData(mesh.renderData, mesh.bones.bones.Size(), mesh.clothing)
+             .IsOk()) {
         DeferPerPoly(out, TriangleMeshDeferral::CorruptRenderData);
         return Result<void>::Success();
     }
@@ -77,7 +78,8 @@ Result<void> ReadSkinnedPerPolySource(const SkeletalMesh& mesh, const Package* p
     }
 
     MeshDiagnostic failure;
-    if (auto valid = ValidateSkinnedRenderLodBulk(lod, PerPolySourceLod, bytes.Value(), &failure);
+    if (auto valid = ValidateSkinnedRenderLodBulk(lod, PerPolySourceLod, mesh.clothing,
+                                                  bytes.Value(), &failure);
         !valid) {
         Log::Warning(LogSkinnedPerPoly,
                      "Skinned mesh {Mesh} per-poly collision LOD is corrupt: {Error} ({Issue}, "

@@ -202,7 +202,8 @@ internal static class SparksCompileRunnerTests
         Require(!File.Exists(program) && !File.Exists(ids), "a failed compile writes no program and no ID manifest");
 
         // 개발 구성은 발급하고 목록을 쓴다. 사전 폴더가 있으면 그것도 schema로 준다(Info 없음).
-        Directory.CreateDirectory(SparksCompileRunner.DictionaryFolder(output));
+        Require(SparksCompileRunner.DictionaryFolder(project) == Path.Combine(project, "Intermediate", "Sparks"), "the dictionary folder follows STD171");
+        Directory.CreateDirectory(SparksCompileRunner.DictionaryFolder(project));
         printed = await CaptureAsync(async () => Require(await SparksCompileRunner.RunAsync(new(project, output, sdk, tool, schema,
             EditorSave: true, IssueIds: true), CancellationToken.None) == 0, "a development compile issues the pending IDs"));
         Require(printed.Contains("Game.rocksids.json: 2 new, 0 renamed", StringComparison.Ordinal) &&
