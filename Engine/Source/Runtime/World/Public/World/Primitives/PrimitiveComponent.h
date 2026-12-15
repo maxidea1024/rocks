@@ -64,7 +64,8 @@ public:
           componentContactEnded(allocator), componentWake(allocator), componentSleep(allocator),
           componentPhysicsStateChanged(allocator), collisionProfileName_(allocator),
           bodySettings_(allocator), moveIgnoreActors_(allocator), moveIgnoreComponents_(allocator),
-          overlappingComponents_(allocator), scopedOverlaps_(allocator), scopedHits_(allocator) {
+          overlappingComponents_(allocator), scopedOverlaps_(allocator), scopedHits_(allocator),
+          moveHits_(allocator), moveOverlaps_(allocator) {
     }
 
     // --- 거리 ---
@@ -953,6 +954,23 @@ public:
     bool OverlapComponent(const Vec3d& position, const Quatd& rotation,
                           const CollisionShape& shape) const noexcept;
 
+    // 다른 컴포넌트 other의 충돌 형상을 (location, rotation)에 놓으면 이 컴포넌트 충돌(단순 역할
+    // 원소 — skeletal은 뼈 body 하나라도)과 겹치는지다(UE ComponentOverlapComponent — 물리
+    // 11.4.2절). other의 지금 자세는 보지 않고, other의 볼록 원소만 놓는다(삼각형 메시 원소는
+    // 건너뛴다). weld 자식은 양쪽 모두 자기 원소만이다. 응답·채널·무시 목록은 보지 않는다. 닿기만
+    // 해도 겹침이다.
+    //
+    // 거짓: other가 null·Primitive 아님·옛 handle, 어느 쪽이든 body 없음, 비유한 값·0 rotation.
+    // other가 여러 body(skeletal)면 Warning ComponentOverlapUnsupported와 거짓이다(UE). 장면에
+    // 없는 body(장부 어긋남)는 Error와 거짓이다. 상태는 바꾸지 않는다(UE처럼 const가 아니다).
+    //
+    // 사용 예:
+    //   // 문을 닫힌 자리에 놓으면 캐릭터 capsule과 겹치는지 미리 본다.
+    //   const bool blocked = capsule.ComponentOverlapComponent(door, closedLocation,
+    //   closedRotation);
+    bool ComponentOverlapComponent(ObjectHandle other, const Vec3d& location,
+                                   const Quatd& rotation) noexcept;
+
     // point에서 이 컴포넌트 충돌(볼록 원소 — 삼각형 메시는 보지 않는다)의 가장 가까운 점과 그
     // 거리의 제곱(cm²)이다(UE GetSquaredDistanceToCollision). point가 충돌 안이면 거리 0·점
     // 그대로다. outClosestPoint는 잴 수 없을 때 point다. 반환 값은 쟀는지다(볼록 원소·body가 없으면
@@ -1672,6 +1690,10 @@ private:
     // BlockingHits — PhysicsModule 11.3.3절, 실행 상태). 범위 기록이 시작 길이를 기억한다.
     ROCKS_NATIVE() Array<MovementOverlap> scopedOverlaps_;
     ROCKS_NATIVE() Array<HitResult> scopedHits_;
+    // MoveComponent sweep이 빌려 쓰는 빈 저장소다(hit·지나친 겹침 — PhysicsModule 11.4.3절, 실행
+    // 상태). 이동 중에는 비어 있고(안쪽 이동은 따로 할당), 끝나면 용량이 큰 쪽이 남는다.
+    ROCKS_NATIVE() Array<HitResult> moveHits_;
+    ROCKS_NATIVE() Array<MovementOverlap> moveOverlaps_;
 };
 
 } // namespace rocks

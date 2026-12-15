@@ -8,12 +8,15 @@
 #include "RagdollTestSupport.h"
 
 #include <Collision/CollisionShape.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <World/Physics/HitResult.h>
 #include <World/Physics/OverlapResult.h>
 #include <World/Physics/QueryParams.h>
 #include <World/Physics/WorldCollision.h>
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/BoxComponent.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/Primitives/ShapeComponent.generated.h>
 #include <World/ScopedMovementUpdate.h>
 
@@ -112,6 +115,22 @@ Result<bool> TraceRagdoll(Ragdoll& rig, ObjectHandle mesh, const Vec3d& delta,
                           Array<HitResult>& hits) noexcept {
     return ComponentTraceAll(*rig.fixture.world, mesh, Vec3d::Zero(), delta, Quatd(), {}, hits);
 }
+
+// ComponentOverlapComponent의 여러 body 놓기 Warning(ComponentOverlapUnsupported) 수다.
+class ComponentOverlapWarnings final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.level == LogLevel::Warning &&
+            StringView(event.message)
+                .Contains("(ComponentOverlapUnsupported)", StringComparison::CaseSensitive)) {
+            ++count;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 count = 0;
+};
 
 } // namespace
 
@@ -526,6 +545,43 @@ TEST(SkeletalQuery_ScopedMovementSweepsFromBodyPose) {
     CHECK(rig.Read(hand).location.y < ContactDistance(FarObstacle));
     CHECK(rig.Read(hand).location.y > ContactDistance(FarObstacle) - BodyRadius);
     CHECK(Near(rig.Read(hand).location.x, HandX));
+}
+
+// PhysicsModule 11.4.4절 3: 받는 쪽 skeletal은 뼈 body마다 재고 하나라도 겹치면 참이다(UE SMP
+// OverlapTestForBodies). 놓는 쪽 skeletal(여러 body)은 Warning ComponentOverlapUnsupported와
+// 거짓이다 (UE ComponentOverlapComponentImpl).
+TEST(SkeletalQuery_ComponentOverlapComponentPerBody) {
+    // 상자(반폭 5)가 hand 구(x 18..22)와 1 cm 겹치는 중심 x와, 1 cm 떨어지는 중심 x다.
+    constexpr double OverlapHandX = HandX + BodyRadius + ObstacleHalf - 1.0;
+    constexpr double ClearHandX = HandX + BodyRadius + ObstacleHalf + 1.0;
+    ComponentOverlapWarnings warnings;
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(warnings));
+    LogInstallScope installed(logs);
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = SpawnQueryRagdoll(rig);
+    const ObjectHandle obstacle = SpawnObstacle(rig, Vec3d(0.0, FarPoseY, 0.0));
+    REQUIRE(!mesh.IsNull() && !obstacle.IsNull());
+
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        CHECK(
+            component.ComponentOverlapComponent(obstacle, Vec3d(OverlapHandX, 0.0, 0.0), Quatd()));
+        CHECK(!component.ComponentOverlapComponent(obstacle, Vec3d(ClearHandX, 0.0, 0.0), Quatd()));
+    });
+    (void)logs.Pump();
+    const uint32 before = warnings.count;
+    auto placedSkeletal = rig.fixture.world->With<PrimitiveComponent>(
+        obstacle, [&](PrimitiveComponent& box) noexcept {
+            return box.ComponentOverlapComponent(mesh, Vec3d(0.0, FarPoseY, 0.0), Quatd());
+        });
+    CHECK(placedSkeletal && !placedSkeletal.Value());
+    (void)logs.Pump();
+    CHECK(warnings.count == before + 1u);
 }
 
 } // namespace rocks::test::skeletal_mesh_component_query_tests_file

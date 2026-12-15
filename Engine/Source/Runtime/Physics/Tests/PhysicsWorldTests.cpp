@@ -191,6 +191,12 @@ TEST(Physics_WorldSetPhysicsSceneRules) {
             return Result<bool>::Failure(ErrorCode::StaleHandle);
         }
 
+        Result<bool> OverlapBodyWithBody(PhysicsBodyHandle, ObjectHandle, const Vec3d&,
+                                         const Quatd&, PhysicsBodyHandle,
+                                         ObjectHandle) const noexcept override {
+            return Result<bool>::Failure(ErrorCode::StaleHandle);
+        }
+
         Result<BodyKinematics> ReadKinematics(PhysicsBodyHandle) const noexcept override {
             return Result<BodyKinematics>::Failure(ErrorCode::StaleHandle);
         }
