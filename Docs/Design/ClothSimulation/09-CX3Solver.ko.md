@@ -49,7 +49,7 @@ CX3 하나로는 커서 여섯으로 나눈다. 각 단계는 앞 단계 위에 
     - `Positions(cloth)`·`Normals(cloth)`: 활성 LOD의 solver 공간 입자 위치·법선이다(없으면 빈 span). 출력 공간 변환은 CX3f다.
     - `ClothCount()`·`ActiveLod(cloth)`: 천 수와 `SetActiveLod`로 정한 LOD다.
     - `Masses(cloth)`·`InverseMasses(cloth)`: 활성 LOD의 질량·역질량이다(UE 디버그 그리기 `DebugDrawInverseMasses`가 읽는 값 — 시험도 이것으로 질량을 본다).
-    - `LastIterationCount()`·`LastSubstepCount()`: 마지막 `Step`의 반복·substep 수다(delta 0이거나 천이 없으면 0 — interactor 통계).
+    - `LastIterationCount()`·`LastSubstepCount()`: 마지막 `Step`의 반복·substep 수다(delta 0이거나 천이 없으면 0 — interactor 통계). 천이 있으면 모두 비활성이어도 수를 계산해 둔다.
     - 통계: `KinematicParticleCount(cloth)`·`DynamicParticleCount(cloth)`. 활성 LOD의 invM = 0 / ≠ 0 입자 수다(UE `NumKinematicParticles`·`NumDynamicParticles` — `ChaosClothingSimulationCloth.cpp:384–398`). interactor 통계(4.6절)가 이 값을 읽는다. 쿠킹 `fixedVertexCount`(8.2절 — 문턱 1e-8, map 없으면 0)와는 문턱이 달라 다른 수다.
 - 입자 배열은 solver 하나에 모은다(천 LOD마다 구간 — UE `PBDEvolution` 입자 범위). 칸은 원본과 같다.
   - 입자: `x`(위치)·`v`(속도)·`p`(예측 위치)·`m`(질량)·`invM`(역질량, 고정이면 0).
@@ -113,7 +113,7 @@ CX3 하나로는 커서 여섯으로 나눈다. 각 단계는 앞 단계 위에 
    - 천 중력을 정한다(9.2.6).
 3. delta > 0이면 시뮬레이션 전 변환을 한다(UE `ApplyPreSimulationTransforms` legacy 갈래 — `:1862–1890`). delta가 0이면 건너뛴다. UE는 같은 순서로 0으로 나눠 inf·NaN을 만들지만 쓰이지 않아 관찰 결과는 같고, Rocks는 NaN을 남기지 않는다. CX3에서는 공간 이동이 없어 group transform = 항등, 원점 이동 0이다(CX4가 채운다). 입자마다 다음만 한다.
    - p = x다.
-   - `animVelocities` = (`animPositions` − `oldAnimPositions`) / delta다.
+   - `animVelocities` = (`animPositions` − `oldAnimPositions`) / delta다. 벡터 / 스칼라는 성분마다 나눈다(Chaos `TVector<float, 3>::operator/`가 기반 `UE::Math::TVector`의 역수 곱을 가린다 — `ChaosCore/Public/Chaos/Vector.h:472–475`). 역수를 곱하는 것은 재정의되지 않은 `operator/=`뿐이다.
    - 상대 속도 자르기는 CX4다(CVar `physics.cloth.maxVelocity`, 0 = 끔이 기본이라 아무 일도 하지 않는 갈래와 같다 — 4.5절).
 4. delta > 0이면 진행한다(아니면 5로 — 3.3절 끝 0초 규칙). 반복 수와 substep 수는 `sharedConfig`에서 읽는다. 천 0의 것이고, 7.4절 `ClothSharedConfig`가 모든 천에서 같다(UE는 solver config 하나 — 처음 만든 천의 것).
    - substep 수 = max(`subdivisionCount`, 1)이다. 동적 substep 간격은 0 = 꺼짐이다(CXD6).
@@ -137,7 +137,7 @@ CX3 하나로는 커서 여섯으로 나눈다. 각 단계는 앞 단계 위에 
 천마다 다음 순서다.
 
 1. **지역 감쇠 상태**(`localDampingCoefficient` > 0일 때 — UE `FPerParticleDampVelocity::UpdatePositionBasedState`, `C/Private/Chaos/PerParticleDampVelocity.cpp:98–164` C++ 갈래). 동적 입자(invM ≠ 0)만 센다.
-   - Xcm = Σ m x / Σ m, Vcm = Σ m v / Σ m이다(Σ m = 0이면 둘 다 0).
+   - Xcm = Σ m x / Σ m, Vcm = Σ m v / Σ m이다(Σ m = 0이면 둘 다 0). 이 둘은 `/=`라 역수 1 / Σ m을 곱한다.
    - L = Σ Cross(r, m v), I = Σ m (MᵀM)이다. 여기서 r = x − Xcm, M = r의 외적 행렬이라 MᵀM = |r|²E − r rᵀ다.
    - Ω = I⁻¹ L이다(실제 각속도). det(I) < 1e-8이거나 유한하지 않으면 Ω = 0이다.
    - 계수는 선형·각 모두 `localDampingCoefficient`다. legacy 경로는 계수 하나로 만들고 지역 감쇠 공간 속성을 읽지 않는다. 그래서 늘 질량 중심이다(`PBDEvolution.cpp:304`).
@@ -155,7 +155,7 @@ CX3 하나로는 커서 여섯으로 나눈다. 각 단계는 앞 단계 위에 
 3. 구속 init(CX3b–CX3e — 9.3절).
 4. 반복 수만큼 구속 규칙 → 충돌(CX5) → 충돌 뒤 구속 규칙(CX6b) 순서로 적용한다.
 5. 후처리 구속(CX6b).
-6. 입자마다(고정 포함) v = (p − x) / dt, x = p다(`:695–702`).
+6. 입자마다(고정 포함) v = (p − x) / dt(성분마다 나눔), x = p다(`:695–702`).
 
 천 중력(UE `FClothingSimulationCloth::GetGravity` legacy 갈래 — `ChaosClothingSimulationCloth.cpp:802–812`):
 
@@ -176,7 +176,7 @@ CX3 하나로는 커서 여섯으로 나눈다. 각 단계는 앞 단계 위에 
   - 할당 실패는 `OutOfMemory`다(실패하면 solver는 더하기 전 그대로다).
   - 천 데이터는 쿠킹·로드 검증(7.4절)을 지난 값이라고 본다.
 - `SetActiveLod` 오류: 천 번호가 범위 밖이거나, LOD가 `ClothNoLod`도 LOD 범위도 아니면 `InvalidArgument`다.
-- `Step` 오류: `deltaTime`이 음수이거나 유한하지 않으면 `InvalidArgument`다(아무것도 바꾸지 않는다). `boneMatrices` 길이 조건은 `AddCloth`와 같다.
+- `Step` 오류: `deltaTime`이 음수이거나 유한하지 않으면 `InvalidArgument`다(아무것도 바꾸지 않는다). `boneMatrices` 길이 조건은 `AddCloth`와 같고 활성 천만 본다(비활성 천은 skin하지 않는다 — UE도 비활성 LOD를 skin하지 않는다).
 - 천 데이터(`ClothingData`)는 solver보다 오래 살아야 한다(sim 메시·map을 복사하지 않고 가리킨다).
 - 스레드: solver 하나는 한 스레드에서 쓴다(컴포넌트 작업 하나 — 3.11절).
 
@@ -208,7 +208,8 @@ CX3 하나로는 커서 여섯으로 나눈다. 각 단계는 앞 단계 위에 
 - **delta 0.** 입자가 바뀌지 않고, NaN이 없고, 법선만 다시 계산한다.
 - **법선.** 평면 격자에서 감김 반대 방향 단위 법선이다. 쓰이지 않은 정점은 0이다.
 - **결정성.** 같은 입력을 두 번 넣으면 비트 같은 결과다.
-- **오류.** 짧은 `boneMatrices`(길이 = 최대 번호), 음수·NaN delta, 범위 밖 LOD·천 번호.
+- **오류.** 짧은 `boneMatrices`(길이 = 최대 번호), 음수 본 번호, 음수·NaN delta, 범위 밖 LOD·천 번호. 비활성 천의 짧은 본은 `Step`이 받는다.
+- **나눗셈.** skin 속도는 성분 나눗셈과 역수 곱이 다른 비트를 내는 delta에서 (anim − old) / delta와 비트 같다.
 
 ### 9.3 구속 등록 순서(CX3b–CX3e — 원본 `CreatePBDRules`)
 
@@ -235,15 +236,15 @@ legacy 경로에서 생기는 구속만 적는다. XPBD·비등방 갈래는 생
 | 면적 | `areaStiffnessWeighted`의 low > 0 또는 high > 0 | `areaStiffnessWeighted` | `AreaStiffness` |
 
 - `useBendingElements`가 참이면 굽힘 spring은 없다. 굽힘은 굽힘 요소(CX3c)가 맡는다.
-- 켜짐과 weight map은 `AddCloth` 때 정한다. 강성 low·high는 `Step`마다 천 설정에서 읽는다(UE 속성은 animatable이라 매 프레임 `SetProperties`가 반영한다). low·high를 0으로 바꿔도 구속은 남고 강성 0이다.
+- 켜짐과 weight map은 `AddCloth` 때 정한다. 강성 low·high는 `Step`마다 천 설정에서 읽는다. UE 속성은 animatable이라 interactor `SetMaterial*`로 바뀌면(Dirty) 다음 Update의 `SetProperties`가 반영한다. 결과는 매 Step 읽기와 같다. low·high를 0으로 바꿔도 구속은 남고 강성 0이다.
 - weight map은 그 LOD sim 메시에서 대상이 같은 첫 map이다. 길이가 LOD 입자 수와 다르면 없음으로 본다(UE `FPBDWeightMap`의 `Multipliers.Num() == ParticleCount`).
 
 #### 9.4.2 PBD 강성(UE `FPBDStiffness`)
 
 - 강성 값 (low, high)는 [0, 1]로 자른다(`SetWeightedValue` — `MaxStiffness` 1).
 - 표 크기는 weight map이 있고 구속이 하나 이상이면 16, 아니면 1이다.
-- 구속마다 표 번호 = (uint8)(평균 × 15)다(버림). 평균은 구속 꼭짓점들의 map 값(각각 [0, 1]로 자름)을 꼭짓점 순서대로 더해 꼭짓점 수로 나눈 float다. 번호는 구속 목록이 정해진 뒤(9.4.3 정리·색칠 뒤)의 순서를 따른다. UE는 정리 직후에 번호를 만들고 색칠 순서로 옮긴다. 결과는 같다.
-- 표 값(substep마다 `ApplyPBDValues(dt, 반복 수)` — dt·반복 수가 바뀌었을 때만 다시 계산): i번 칸 = f(low + (i × w) × (high − low)), w = 1 / (표 크기 − 1)(표 크기 1이면 1)다. f는 다음과 같다.
+- 구속마다 표 번호 = (uint8)(평균 × 15)다(버림). 평균은 구속 꼭짓점들의 map 값(각각 [0, 1]로 자름)을 저장된 꼭짓점 순서(spring은 작은 번호 먼저, 면적은 bary 회전 뒤 (i1, i2, i3))로 더해 꼭짓점 수로 나눈 float다(나눗셈). 번호는 구속 목록이 정해진 뒤(9.4.3 정리·제거·색칠 뒤)의 목록으로 만든다. UE는 생성자에서 정리 직후 번호를 만들지만, 첫 Update의 `SetProperties`가 weight map 이름이 Dirty(legacy 설정 변환이 켠다)라 지금 목록으로 `FPBDStiffness`를 다시 만든다(`PBDSpringConstraints.cpp:300`, `PBDAxialSpringConstraints.cpp:314–333`). 결과는 같다.
+- 표 값(substep마다 `ApplyPBDValues(dt, 반복 수)` — dt·반복 수·low·high가 바뀌었을 때만 다시 계산 — 캐시일 뿐 결과는 매번 계산과 같다): i번 칸 = f(low + (i × w) × (high − low)), w = 1 / (표 크기 − 1)(표 크기 1이면 1)다. f는 다음과 같다.
   - x ≤ 1e-8이면 0, x ≥ (float)(1 − 1e-8)(= 1)이면 1이다.
   - fit = (exp(ln(1000) × x) − 1) / (1000 − 1)이다(`CalcExponentialParameterFit`). ln(1000)은 한 번 계산한 float다.
   - f = 1 − exp(ln(1 − fit) × e), e = dt × 120 / 반복 수다(`ParameterFrequency` 120 — 60 Hz·반복 2 기준).
@@ -254,11 +255,12 @@ legacy 경로에서 생기는 구속만 적는다. XPBD·비등방 갈래는 생
 
 모든 번호는 solver 입자 번호다. 모든 목록은 `AddCloth`에서 LOD 순서로 만든다(9.2.4 2). 그때 입자는 시작 pose(x)와 질량(invM)을 이미 가진다. 기준 길이는 이 x로 잰다.
 
-- **가장자리 spring.** sim 삼각형 목록 순서로 삼각형마다 (0, 1)·(0, 2)·(1, 2) 꼭짓점 쌍을 본다(`TrimConstraints` — Valence 3). 두 입자가 모두 고정이면 버린다. 아니면 작은 번호를 앞에 둔 쌍을 집합에 넣는다. 결과는 처음 넣은 순서의 서로 다른 쌍이다(`TSet::Array`는 지우지 않은 집합에서 넣은 순서다).
+- **가장자리 spring.** sim 삼각형 목록 순서로 삼각형마다 (0, 1)·(0, 2)·(1, 2) 꼭짓점 쌍을 본다(`TrimConstraints` — Valence 3). 두 입자가 모두 고정이면 버린다. 아니면 작은 번호를 앞에 둔 쌍을 집합에 넣는다. 결과는 처음 넣은 순서의 서로 다른 쌍이다(UE 5.8 `TSparseSet`은 꼬리 칸에 넣고 중복이면 그 칸을 비워 다음 Add가 다시 쓴다 — `SparseSet.h.inl:490–553`. 그래서 `TSet::Array`는 넣은 순서다).
 - **굽힘 spring(건너 가장자리 — `GetUniqueAdjacentPoints`).**
   1. 삼각형 (a, b, c)마다 가장자리 표에 세 항목을 넣는다: 가장자리 정렬(a, b)에 (c, a > b), 정렬(b, c)에 (a, b > c), 정렬(c, a)에 (b, c > a). 가장자리 표는 처음 나온 순서이고, 항목 목록은 같은 (점, 뒤집힘)을 한 번만 넣는다(`AddUnique`).
   2. 가장자리마다 항목 쌍 (i < j)마다 요소 (e0, e1, p, q)를 만든다. 뒤집히지 않은 쪽을 p로 둔다. 둘이 같으면 작은 번호를 p로 둔다.
-  3. 요소마다 (p, q)를 spring 후보로 두고 가장자리 spring과 같은 정리(Valence 2 — 둘 다 고정이면 버림, 정렬 쌍, 첫 순서 집합)를 한다.
+  3. p = q(같은 세 정점을 반대 감기로 가진 삼각형 둘)도 버리지 않는다. 그 spring은 적용 때 Δ = 0이다.
+  4. 요소마다 (p, q)를 spring 후보로 두고 가장자리 spring과 같은 정리(Valence 2 — 둘 다 고정이면 버림, 정렬 쌍, 첫 순서 집합)를 한다.
 - **면적(축 spring).**
   1. sim 삼각형마다 세 입자가 모두 고정이면 버린다. 아니면 오름차순 정렬 세 번호를 집합에 넣는다(첫 순서).
   2. 세 번호 (i1, i2, i3)마다 bary를 셋 구한다: B(a, b, c) = clamp(Dot(x_c − x_b, x_c − x_a) / |x_c − x_b|², 0, 1)이다. clamp는 UE `FMath::Clamp` 식(v < 0 ? 0 : (v < 1 ? v : 1))이라 NaN은 1이다. B1 = B(i1, i2, i3), B2 = B(i2, i3, i1), B3 = B(i3, i1, i2)다.
@@ -267,7 +269,7 @@ legacy 경로에서 생기는 구속만 적는다. XPBD·비등방 갈래는 생
   5. 기준 길이 = |x_i1 − ((x_i2 − x_i3) × b + x_i3)|다.
 - **색칠(UE `ComputeGraphColoringParticlesOrRange` — 결과 적용 순서를 정한다).** 구속을 목록 순서로 보며, 동적 꼭짓점들이 이미 쓴 색이 아닌 가장 작은 색(0부터)을 준다. 그 색은 **모든** 꼭짓점(고정 포함)의 사용 색에 더한다. 그다음 구속을 색 오름차순, 같은 색 안에서는 원래 순서로 다시 늘어놓는다(기준 길이·bary도 같이).
   - 가장자리 spring·면적은 한 번 색칠한다.
-  - 굽힘 spring은 **두 번** 색칠한다. UE는 기반 생성자(`bInitColor` 기본 참)와 `FPBDBendingSpringConstraints` 생성자 본문에서 `InitColor`를 두 번 부른다. 두 번째는 첫 결과 순서로 다시 색칠한다.
+  - UE는 굽힘 spring을 두 번 색칠한다(기반 생성자 `bInitColor` 기본 참과 `FPBDBendingSpringConstraints` 생성자 본문). 두 번째 색칠은 첫 결과와 같은 순서를 만든다. 색 k를 받은 구속을 막은 앞 구속은 모두 색 < k라 다시 칠해도 앞에 오고, 같은 색 구속은 동적 입자를 공유하지 않기 때문이다. Rocks는 한 번 칠한다.
   - UE shipping·test 빌드는 구속이 100개 이하이면 색칠하지 않는다(개발 빌드는 늘 색칠). Rocks는 늘 색칠한다(CXD19).
   - 같은 색 안의 구속은 동적 입자를 공유하지 않는다. 그래서 한 스레드로 차례로 적용해도 UE 병렬 적용과 같은 결과다.
 
@@ -279,29 +281,31 @@ legacy 경로에서 생기는 구속만 적는다. XPBD·비등방 갈래는 생
 - 반복마다: 가장자리 → 굽힘 spring → 면적 순으로 각 구속 목록을 색칠 순서대로 적용한다.
 - **spring 하나**(가장자리·굽힘 — `GetDelta`·`ApplyHelper`), 꼭짓점 (i1, i2), 강성 k, 기준 길이 L:
   - invM(i1) = invM(i2) = 0이면 건너뛴다.
-  - d = p_i1 − p_i2다. |d|² < 1e-4면 방향 = (1, 0, 0), 거리 = 0이다(Chaos `SafeNormalize` — 짧은 spring도 x축으로 민다). 아니면 거리 = sqrt(|d|²), 방향 = d × (1 / 거리)다.
-  - Δ = ((거리 − L) × 방향 × k) × (1 / (invM(i2) + invM(i1)))다. 곱 순서는 원본 `ExpStiffnessValue * Delta / CombinedMass`다.
+  - d = p_i1 − p_i2다. |d|² < 1e-4면 방향 = (1, 0, 0), 거리 = 0이다(Chaos `SafeNormalize` — 짧은 spring도 x축으로 민다). 아니면 거리 = sqrt(|d|²), 방향 = d / 거리(성분마다 나눔)다.
+  - Δ = (k × ((거리 − L) × 방향)) / (invM(i2) + invM(i1))다(성분마다 나눔). 순서는 원본 `ExpStiffnessValue * Delta / CombinedMass`다.
   - invM(i1) > 0이면 p_i1 −= invM(i1) × Δ, invM(i2) > 0이면 p_i2 += invM(i2) × Δ다.
 - **면적 하나**(`FPBDAxialSpringConstraints::ApplyHelper`), (i1, i2, i3)·b·L·k:
   - pInvM = invM(i3) × (1 − b) + invM(i2) × b다. invM(i1) = 0 ∧ pInvM = 0이면 건너뛴다.
   - d = p_i1 − ((p_i2 − p_i3) × b + p_i3), 거리 = |d|다. 거리 ≤ 1e-8이면 건너뛴다.
-  - Δ = ((거리 − L) × (d × (1 / 거리)) × k) × (1 / (pInvM + invM(i1)))다.
+  - Δ = (k × ((거리 − L) × (d / 거리))) / (pInvM + invM(i1))다(성분마다 나눔).
   - m = 2 / (max(b, 1 − b) + 1)이다.
   - invM(i1) > 0이면 p_i1 −= (m × invM(i1)) × Δ, invM(i2) > 0이면 p_i2 += ((m × invM(i2)) × b) × Δ, invM(i3) > 0이면 p_i3 += ((m × invM(i3)) × (1 − b)) × Δ다.
-- 벡터를 스칼라로 나누는 곳은 모두 역수를 곱한다(UE `TVector::operator/`).
+- 벡터 / 스칼라는 모두 성분마다 나눈다(Chaos `TVector<float, 3>::operator/` — 9.2.5 3). 스칼라 나눗셈(번호 평균, e = (dt × 120) / 반복 수, fit의 ÷ 999, bary의 ÷ |x_c − x_b|²)도 나눗셈이다.
 
 #### 9.4.5 UE와 다른 점
 
 - 색칠: UE shipping에서 구속 100개 이하면 원래 순서로 적용한다. Rocks는 늘 색칠 순서다(개발 빌드와 같다 — CXD19).
-- 면적 강성 번호: UE는 4의 제거 전에 번호를 만들고 제거 뒤 순서를 고치지 않는다(weight map이 있고 제거가 일어나면 개발 빌드 `check` 실패, shipping은 번호가 어긋난다). Rocks는 제거 뒤 목록으로 번호를 만든다(CXD20).
+- 면적 강성 번호: UE 생성자는 4의 제거 전에 번호를 만들어 weight map이 있고 제거가 일어나면 개발 빌드 `ReorderIndices`의 `check`에서 멈춘다. shipping은 첫 Update 재생성(9.4.2)으로 제거 뒤 목록의 번호가 되어 Rocks와 같다. Rocks는 처음부터 제거 뒤 목록으로 만들고 개발 빌드 멈춤은 옮기지 않는다(CXD20).
 
 #### 9.4.6 시험
 
 - **강성 식.** f(0) = 0, f(1) = 1, f(0.5)를 double 계산과 비교(오차 1e-6), e가 dt·반복 수에 따라 바뀜, low > high, 1을 넘는 값 자르기, 표 번호 버림(평균 0.5 → 7), |low − high| ≤ 1e-4면 map을 쓰지 않음, map 길이가 다르면 표 크기 1.
 - **가장자리 목록.** 정사각형 두 삼각형의 쌍 순서 (0, 1)·(0, 2)·(1, 2)·(2, 3)·(1, 3)과 색칠 뒤 순서(golden), 두 끝이 고정인 쌍 버림.
-- **건너 가장자리.** 정사각형의 굽힘 spring (0, 3), 가장자리 셋 이상 공유(비다양체)의 모든 쌍, 두 번 색칠 순서가 한 번 색칠과 다른 메시(golden).
+- **건너 가장자리.** 정사각형의 굽힘 spring (0, 3), 가장자리 셋 이상 공유(비다양체)의 모든 쌍, 반대 감기 삼각형 둘의 p = q spring. 같은 목록을 다시 칠해도 순서가 그대로다.
+- **색칠.** 고정 입자를 공유하는 구속이 같은 색을 받는 golden.
+- **weight map 번호.** 둘째 LOD(입자 offset ≠ 0)의 map 번호, 면적의 회전·제거 뒤 번호(golden).
 - **면적.** bary 선택 세 갈래(직각·둔각·이등변), |x_c − x_b| = 0의 NaN → 1, 결합 역질량 < 1e-8 제거와 `RemoveAtSwap` 순서.
-- **적용 golden.** 늘어난 spring 하나(k = 1, 같은 질량)는 한 번에 기준 길이가 된다. 한쪽 고정이면 다른 쪽만 움직인다. 길이 0 spring은 x축으로 민다. 면적 하나의 세 입자 이동량.
+- **적용 golden.** 성분 나눗셈과 역수 곱이 다른 비트를 내는 spring·면적 하나의 결과. 늘어난 spring 하나(k = 1, 같은 질량)는 한 번에 기준 길이가 된다. 한쪽 고정이면 다른 쪽만 움직인다. 길이 0 spring은 x축으로 민다. 면적 하나의 세 입자 이동량.
 - **기준 길이.** `componentToSolver` scale 2로 더하면 기준 길이 2배다. LOD 전환 뒤에도 기준 길이는 그대로다(9.2.4 2).
 - **켜짐.** 강성 0·0이면 구속 없음, `useBendingElements` 참이면 굽힘 spring 없음, 실행 중 low·high를 바꾸면 다음 Step의 표가 바뀜.
 - **진행.** 고정 윗변 정사각형 격자가 중력 아래 매달려 가장자리 길이가 기준 길이 근처에 머문다(강성 1, 반복 10). 결정성(두 solver 비트 같음).

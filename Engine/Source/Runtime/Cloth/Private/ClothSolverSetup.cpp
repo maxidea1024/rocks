@@ -19,19 +19,18 @@ constexpr float ClothMinPerParticleMassClampMin = 1.0e-8f;
 // 질량을 정하는 동안 invM 칸에 두는 쓰인 정점 표시다(끝에서 역질량으로 덮는다).
 constexpr float ClothUsedVertexMark = 1.0f;
 
-// MaxDistance weight map 값이다. map이 없거나 길이가 정점 수와 다르면 UE FPBDFlatWeightMapView처럼
-// 낮은 값 0이다(9.2.4절 1의 7).
-const Array<float>* FindClothMaxDistanceMap(const ClothSimMesh& mesh, usize vertexCount) noexcept {
+} // namespace
+
+const Array<float>* FindWeightMap(const ClothSimMesh& mesh, ClothWeightTarget target,
+                                  usize vertexCount) noexcept {
     for (const ClothTargetWeights& weights : mesh.weightMaps) {
-        if (weights.target == ClothWeightTarget::MaxDistance) {
+        if (weights.target == target) {
             return weights.values.Size() == vertexCount ? &weights.values : nullptr;
         }
     }
 
     return nullptr;
 }
-
-} // namespace
 
 Result<void> BuildSimTriangles(const ClothSimMesh& mesh, Array<uint32>& out) noexcept {
     if (auto appended = out.TryAppend(mesh.indices.View()); !appended) {
@@ -154,7 +153,8 @@ void SetLodMass(ClothSolverState& state, ClothSolverLod& lod, const ClothConfig&
     const float minMass = config.minPerParticleMass > ClothMinPerParticleMassClampMin
                               ? config.minPerParticleMass
                               : ClothMinPerParticleMassClampMin;
-    const Array<float>* maxDistances = FindClothMaxDistanceMap(mesh, lod.count);
+    const Array<float>* maxDistances =
+        FindWeightMap(mesh, ClothWeightTarget::MaxDistance, lod.count);
     uint32 kinematicCount = 0;
     for (uint32 i = begin; i < end; ++i) {
         state.m[i] = state.m[i] > minMass ? state.m[i] : minMass;

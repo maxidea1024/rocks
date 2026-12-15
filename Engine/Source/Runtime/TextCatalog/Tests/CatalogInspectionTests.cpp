@@ -361,9 +361,9 @@ TEST(CatalogInspection_ArgumentsAndFailures) {
 // 발견 종류마다 이름이 있고 이름에서 되돌아오며, 수준은 종류마다 정해져 있다.
 TEST(CatalogInspection_IssueNames) {
     const TranslatedTextIssue warnings[] = {
-        TranslatedTextIssue::MissingArgument, TranslatedTextIssue::JosaOutsideKorean,
-        TranslatedTextIssue::Whitespace, TranslatedTextIssue::UntranslatedCopy,
-        TranslatedTextIssue::UnusedPluralCategory};
+        TranslatedTextIssue::MissingArgument,      TranslatedTextIssue::JosaOutsideKorean,
+        TranslatedTextIssue::Whitespace,           TranslatedTextIssue::UntranslatedCopy,
+        TranslatedTextIssue::UnusedPluralCategory, TranslatedTextIssue::ScriptMismatch};
     for (usize value = 0; value < TranslatedTextIssueCount; ++value) {
         const TranslatedTextIssue issue = TranslatedTextIssue(value);
         const StringView name = TranslatedTextIssueName(issue);
