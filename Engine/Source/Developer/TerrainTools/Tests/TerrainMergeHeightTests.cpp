@@ -1,7 +1,5 @@
 // 높이 병합 시험(Docs/Design/Terrain 12.1절 "병합 높이"·12.3절 UE 식 대조, 10.1절 TN1b).
-#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
-#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/PlatformMath.h>
 #include <Terrain/TerrainHeightCodec.h>
@@ -15,8 +13,7 @@ namespace {
 
 constexpr uint16 Mid = 32768;
 
-// ---- UE 식 참조 계산(최적화 없음, 줄마다 UE 근거)
-// -------------------------------------------------
+// UE 식 참조 계산(최적화 없음, 줄마다 UE 근거).
 
 // LandscapeCommon.ush:59 UnpackHeightAlpha — ExtractedAlpha = AlphaWithFlags >> 2,
 // OutAlpha = ExtractedAlpha / ((1 << 14) − 1).
@@ -93,7 +90,7 @@ uint16 ReferenceMergeTexel(uint16 previousTexel, uint16 currentTexel, uint16 alp
     return static_cast<uint16>(rounded);
 }
 
-// ---- 도우미 -------------------------------------------------------------------------------------
+// 도우미.
 
 // 결정적 의사 난수(xorshift32)다.
 struct MergeTestRandom {
@@ -204,8 +201,8 @@ TEST(TerrainTools_BlendHeightAlphaBlend) {
           Relative(100));
 }
 
-// layer마다 양자화: 0.5 + 0.5를 마지막에 한 번 반올림하면 1이지만 layer마다 반올림하면 0 + 0 =
-// 0이다.
+// layer마다 양자화: 0.5 + 0.5를 마지막에 한 번 반올림하면 1이지만
+// layer마다 반올림하면 0 + 0 = 0이다.
 TEST(TerrainTools_MergeHeightsQuantizesPerLayer) {
     const uint16 plusOne[1] = {Relative(1)};
     uint16 output[1] = {0};
@@ -274,6 +271,52 @@ TEST(TerrainTools_MergeHeightsLayersAndErrors) {
     notFinite.heights = Span<const uint16>(base);
     notFinite.alpha = platform::PlatformMath::Infinity<float>();
     expectRejected(notFinite);
+
+    TerrainHeightMergeLayer notANumber;
+    notANumber.heights = Span<const uint16>(base);
+    notANumber.alpha = platform::PlatformMath::QuietNaN<float>();
+    expectRejected(notANumber);
+
+    // Additive는 heightAlpha 길이를 보지 않는다.
+    TerrainHeightMergeLayer additiveShortAlpha[1];
+    additiveShortAlpha[0].heights = Span<const uint16>(base);
+    additiveShortAlpha[0].heightAlpha = Span<const uint16>(base, 1);
+    CHECK(TerrainMerge::MergeHeights(Span<const TerrainHeightMergeLayer>(additiveShortAlpha),
+                                     Span<uint16>(output)));
+}
+
+// alpha 0인 layer는 건너뛴다(UE GetEnabledTargetTypeMask). LegacyAlphaBlend는 alpha 0이어도
+// N = β · 앞 값이라 섞으면 값이 바뀌는 경우다: 앞 −1000, 올림, β = 0.5 → 섞으면 −500.
+TEST(TerrainTools_MergeHeightsSkipsZeroAlpha) {
+    const uint16 base[1] = {Relative(-1000)};
+    const uint16 legacy[1] = {Relative(0)};
+    const uint16 legacyAlpha[1] = {TerrainAlphaCodec::Pack(0.5f, TerrainAlphaCodec::FlagMax)};
+    TerrainHeightMergeLayer layers[2];
+    layers[0].heights = Span<const uint16>(base);
+    layers[1].heights = Span<const uint16>(legacy);
+    layers[1].heightAlpha = Span<const uint16>(legacyAlpha);
+    layers[1].blendMode = TerrainHeightBlendMode::LegacyAlphaBlend;
+    uint16 output[1] = {};
+
+    layers[1].alpha = 0.0f;
+    REQUIRE(TerrainMerge::MergeHeights(Span<const TerrainHeightMergeLayer>(layers),
+                                       Span<uint16>(output)));
+    CHECK(output[0] == Relative(-1000));
+    // 한 texel 함수로 섞으면 바뀐다 — 건너뛰기가 결과를 정한다는 확인.
+    CHECK(TerrainMerge::BlendHeight(Relative(-1000), legacy[0], legacyAlpha[0],
+                                    TerrainHeightBlendMode::LegacyAlphaBlend,
+                                    0.0f) == Relative(-500));
+
+    layers[1].alpha = -0.0f;
+    REQUIRE(TerrainMerge::MergeHeights(Span<const TerrainHeightMergeLayer>(layers),
+                                       Span<uint16>(output)));
+    CHECK(output[0] == Relative(-1000));
+
+    // 건너뛰는 layer는 평면 길이도 보지 않는다.
+    layers[1].heights = Span<const uint16>();
+    REQUIRE(TerrainMerge::MergeHeights(Span<const TerrainHeightMergeLayer>(layers),
+                                       Span<uint16>(output)));
+    CHECK(output[0] == Relative(-1000));
 }
 
 // 무작위 layer 묶음(1–4개, 세 방식, alpha −1–1)을 UE 식 참조 계산과 정점마다 비교한다.
@@ -295,8 +338,11 @@ TEST(TerrainTools_MergeHeightsMatchesReference) {
         for (usize layer = 0; layer < layerCount; ++layer) {
             modes[layer] = static_cast<int>(random.Next() % 3);
             layers[layer].blendMode = BlendModeOf(modes[layer]);
+            // alpha 0(건너뛰는 layer)을 자주 섞는다.
             layers[layer].alpha =
-                static_cast<float>(static_cast<int32>(random.Next() % 2001) - 1000) / 1000.0f;
+                (random.Next() % 6) == 0
+                    ? 0.0f
+                    : static_cast<float>(static_cast<int32>(random.Next() % 2001) - 1000) / 1000.0f;
             layers[layer].visible = (random.Next() % 5) != 0;
             for (usize index = 0; index < VertexCount; ++index) {
                 heights[layer * VertexCount + index] = static_cast<uint16>(random.Next());
@@ -314,7 +360,8 @@ TEST(TerrainTools_MergeHeightsMatchesReference) {
         for (usize index = 0; index < VertexCount; ++index) {
             uint16 expected = Mid;
             for (usize layer = 0; layer < layerCount; ++layer) {
-                if (!layers[layer].visible) {
+                // UE GetEnabledTargetTypeMask: 보이고 alpha != 0일 때만.
+                if (!layers[layer].visible || layers[layer].alpha == 0.0f) {
                     continue;
                 }
 
