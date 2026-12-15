@@ -5,6 +5,7 @@
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <DeterministicMath/DeterministicMath.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
 #include <PhysicsAssets/PhysicsAsset/PhysicsAsset.generated.h>
 #include <PhysicsAssets/PhysicsAsset/PhysicsAsset.h>
@@ -261,7 +262,9 @@ TEST(ClothCollisionData_Extract) {
 }
 
 // 캡슐 축(11.2.4절): 각 변환은 float 상수 UE_PI / 180.f를 넓힌 값이라 roll 90°의 cos는 double
-// 상수의 6e-17이 아니라 π/2 − 90k(약 1.2e-8)다. 일반 회전은 Rotator::RotateVector와 같은 축이다.
+// 상수의 6e-17이 아니라 π/2 − 90k(약 1.2e-8)다. 일반 회전은 float k와 (CR × SP) × CY 결합으로
+// 시험이 따로 계산한 값과 bit가 같고(sin·cos는 deterministic — Python CRT sin과는 마지막 비트가
+// 갈린다), double k로 계산한 값과는 다르다. 0 회전의 0 성분은 +0이다.
 TEST(ClothCollisionData_UpAxis) {
     const double toRadians = static_cast<double>(cloth_solver::ClothCollisionDegreesToRadiansFloat);
     CHECK(toRadians != 3.14159265358979323846 / 180.0);
@@ -271,12 +274,30 @@ TEST(ClothCollisionData_UpAxis) {
     CHECK(math::Abs(gap) > 1.0e-9);
     CHECK(math::Abs(roll.y - 1.0) <= 2.3e-16);
 
-    const Rotator<double> rotation(30.0, 45.0, 60.0);
-    const Vec3d axis = cloth_solver::ClothCollisionUpAxis(rotation);
-    const Vec3d reference = rotation.RotateVector(Vec3d(0.0, 0.0, 1.0));
-    CHECK(math::Abs(axis.x - reference.x) < 1.0e-6);
-    CHECK(math::Abs(axis.y - reference.y) < 1.0e-6);
-    CHECK(math::Abs(axis.z - reference.z) < 1.0e-6);
+    const Vec3d axis = cloth_solver::ClothCollisionUpAxis(Rotator<double>(30.0, 45.0, 60.0));
+    const double angleScales[] = {toRadians, 3.14159265358979323846 / 180.0};
+    Vec3d expected[2];
+    for (usize index = 0; index < 2; ++index) {
+        const double k = angleScales[index];
+        const double sp = deterministic::Sin(30.0 * k);
+        const double cp = deterministic::Cos(30.0 * k);
+        const double sy = deterministic::Sin(45.0 * k);
+        const double cy = deterministic::Cos(45.0 * k);
+        const double sr = deterministic::Sin(60.0 * k);
+        const double cr = deterministic::Cos(60.0 * k);
+        expected[index] = Vec3d(-(((cr * sp) * cy) + sr * sy) + 0.0,
+                                (cy * sr - (cr * sp) * sy) + 0.0, cr * cp + 0.0);
+    }
+
+    CHECK(platform::BitCast<uint64>(axis.x) == platform::BitCast<uint64>(expected[0].x));
+    CHECK(platform::BitCast<uint64>(axis.y) == platform::BitCast<uint64>(expected[0].y));
+    CHECK(platform::BitCast<uint64>(axis.z) == platform::BitCast<uint64>(expected[0].z));
+    CHECK(!(axis.x == expected[1].x));
+
+    const Vec3d up = cloth_solver::ClothCollisionUpAxis(Rotator<double>(0.0, 0.0, 0.0));
+    CHECK(platform::BitCast<uint64>(up.x) == 0ull);
+    CHECK(platform::BitCast<uint64>(up.y) == 0ull);
+    CHECK(up.z == 1.0);
 }
 
 // 형상 목록(11.2.3절): 종류 경계, 순서(캡슐 → 홀로 선 구 → 상자, 두 연결이 쓰는 구도 한 번만 뺌),
@@ -432,6 +453,84 @@ TEST(ClothCollisionData_AddClothValidation) {
     REQUIRE(state.cloths[0].collisionShapes.Size() == 1);
     CHECK(state.cloths[0].collisionShapes[0].kind == ClothCollisionShapeKind::Capsule);
     CHECK(state.cloths[0].collisionShapes[0].bone == 0);
+}
+
+// 배율 결합(11.2.3절): (X × root) × (1 / s)다. (1.1 × 1.3) × (1 / 3)은 …82이고 X × (root × (1 /
+// s))나 (X × root) / s는 …83이다(Python double).
+TEST(ClothCollisionData_ScaleOrder) {
+    SystemAllocator allocator;
+    ClothCollisionData collision(allocator);
+    collision.rootBoneScale = 1.3;
+    REQUIRE(collision.spheres.TryPushBack(CollisionTestMakeSphere(0, Vec3d(1.0, 0.0, 0.0), 1.0f)));
+    Array<ClothCollisionShape> shapes(allocator);
+    REQUIRE(cloth_solver::BuildClothCollisionShapes(collision, Vec3d(1.1, 1.1, 1.1), 3.0, shapes));
+    REQUIRE(shapes.Size() == 1);
+    CHECK(platform::BitCast<uint64>(shapes[0].point0.x) == 0x3FDE81B4E81B4E82ull);
+    CHECK(platform::BitCast<uint64>(shapes[0].radius0) == 0x3FDE81B4E81B4E82ull);
+}
+
+// 넓힌 문턱(11.2.3절): 반축 길이²가 (double)1e-8f 이상 1e-8 미만이면 캡슐이다(double 1e-8 문턱이면
+// 구). 끝점은 중심 ∓ 반축이라 X0 = 0.1이면 P0 = 0.09999999999999998이다(X0 그대로가 아니다).
+TEST(ClothCollisionData_WidenedAxisThreshold) {
+    SystemAllocator allocator;
+    // 9.999999984806323e-05² = 9.999999969612647e-09(Python double).
+    const double halfAxis = platform::BitCast<double>(0x3F1A36E2EA713262ull);
+    const double ends[][2] = {{0.0, 2.0 * halfAxis}, {0.1, 0.7}};
+    const double expected[][2] = {{0.0, 2.0 * halfAxis},
+                                  {platform::BitCast<double>(0x3FB9999999999998ull), 0.7}};
+    for (usize index = 0; index < 2; ++index) {
+        ClothCollisionData collision(allocator);
+        REQUIRE(collision.spheres.TryPushBack(
+            CollisionTestMakeSphere(0, Vec3d(ends[index][0], 0.0, 0.0), 1.0f)));
+        REQUIRE(collision.spheres.TryPushBack(
+            CollisionTestMakeSphere(0, Vec3d(ends[index][1], 0.0, 0.0), 1.0f)));
+        REQUIRE(collision.connections.TryPushBack(CollisionTestMakeConnection(0, 1)));
+        Array<ClothCollisionShape> shapes(allocator);
+        REQUIRE(
+            cloth_solver::BuildClothCollisionShapes(collision, Vec3d(1.0, 1.0, 1.0), 1.0, shapes));
+        REQUIRE(shapes.Size() == 1);
+        CHECK(shapes[0].kind == ClothCollisionShapeKind::Capsule);
+        CHECK(shapes[0].point0.x == expected[index][0]);
+        CHECK(shapes[0].point1.x == expected[index][1]);
+    }
+
+    CHECK(halfAxis * halfAxis < 1.0e-8);
+    CHECK(!(platform::BitCast<double>(0x3FB9999999999998ull) == 0.1));
+}
+
+// 넓힌 반경 문턱(11.2.3절): 반경 0과 1e-4f의 차는 (double)1e-4f와 같아 테이퍼드다.
+TEST(ClothCollisionData_WidenedRadiusThreshold) {
+    SystemAllocator allocator;
+    ClothCollisionData collision(allocator);
+    REQUIRE(collision.spheres.TryPushBack(CollisionTestMakeSphere(0, Vec3d(0.0, 0.0, 0.0), 0.0f)));
+    REQUIRE(
+        collision.spheres.TryPushBack(CollisionTestMakeSphere(0, Vec3d(0.0, 0.0, 1.0), 1.0e-4f)));
+    REQUIRE(collision.connections.TryPushBack(CollisionTestMakeConnection(0, 1)));
+    Array<ClothCollisionShape> shapes(allocator);
+    REQUIRE(cloth_solver::BuildClothCollisionShapes(collision, Vec3d(1.0, 1.0, 1.0), 1.0, shapes));
+    REQUIRE(shapes.Size() == 1);
+    CHECK(shapes[0].kind == ClothCollisionShapeKind::TaperedCapsule);
+    CHECK(static_cast<double>(1.0e-4f) < 1.0e-4);
+}
+
+// 상자 크기는 float로 좁힌 뒤 반으로 나눈다(UE FKBoxElem X·Y·Z — 11.2.2절).
+TEST(ClothCollisionData_BoxSizeFloat) {
+    CollisionAssetRig rig(0xC105A002u);
+    REQUIRE(rig.asset != nullptr);
+    const int32 body = rig.AddBody("pelvis", [](SimpleCollision& geometry) noexcept {
+        CollisionBox box;
+        box.size = Vec3d(0.1, 2.0, 4.0);
+        return geometry.boxes.TryPushBack(box).IsOk();
+    });
+    REQUIRE(body == 0);
+    const Name bones[] = {rig.Intern("pelvis")};
+    SystemAllocator allocator;
+    ClothCollisionData collision(allocator);
+    REQUIRE(ExtractClothCollision(*rig.asset, Span<const Name>(bones, 1), 1.0, collision));
+    REQUIRE(collision.boxes.Size() == 1);
+    CHECK(collision.boxes[0].halfExtents.x == static_cast<double>(0.1f) * 0.5);
+    CHECK(!(collision.boxes[0].halfExtents.x == 0.05));
+    CHECK(collision.boxes[0].halfExtents.y == 1.0);
 }
 
 } // namespace cloth_collision_data_tests_file
