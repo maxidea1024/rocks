@@ -200,6 +200,7 @@ void Controller::AddPawnTickDependency(ObjectHandle pawn) noexcept {
     auto movement = world.With<Pawn>(
         pawn, [](Pawn& value) noexcept { return value.MovementComponentHandle(); });
     if (movement && !movement.Value().IsNull()) {
+        tickMovement_ = movement.Value();
         auto added = world.AddTickPrerequisite(TickPoint{movement.Value()}, TickPoint{Handle()},
                                                TickEdgeSource::Framework);
         if (added) {
@@ -221,6 +222,7 @@ void Controller::AddPawnTickDependency(ObjectHandle pawn) noexcept {
 
 void Controller::RemovePawnTickDependency(ObjectHandle pawn) noexcept {
     // 없는 간선은 NotFound다 — 걸지 않았던 쪽이므로 무시한다.
+    tickMovement_ = {};
     World& world = GetWorld();
     auto movement = world.With<Pawn>(
         pawn, [](Pawn& value) noexcept { return value.MovementComponentHandle(); });
