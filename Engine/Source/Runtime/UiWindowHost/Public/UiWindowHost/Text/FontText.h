@@ -103,6 +103,35 @@ public:
     // 뒤, DrawWindows 전에 게임 lane에서 부른다(바뀐 것이 없으면 아무 일도 하지 않는다).
     Result<void> Upload() noexcept;
 
+    // 거리장 글리프의 생성 일정을 한 번 진행한다(Docs/Design/UiToolkit 49.2절 UO1b4 — UiWindowSet이
+    // Step 맨 앞에서 부른다). 끝난 생성 Task를 거두고, 만든 거리장을 자리표시 칸에 반영하고, 남은
+    // 작업이 있으면 다음 Task(worker 하나 — 한 번에 하나)를 띄운다. 반영한 글리프가 있으면 참이다:
+    // 자리와 metric이 같으므로 다시 셰이핑하지 않고 다시 그리기만 하면 된다(그 그리기의 Upload가
+    // 바뀐 페이지를 올린다). Task는 생성만 하고 끝나면 게임 lane 대기를 깨운다
+    // (platform::WakeMessageWait). Task가 실패하면(생성 중 할당 실패) Error로 남기고 다음 Pump가
+    // 다시 띄운다. 게임 lane에서 부른다. Initialize 전이면 거짓이다. 오류: Task 띄우기 실패(그 오류
+    // — 글리프는 자리표시로 남고 다음 Pump가 다시 시도한다).
+    //
+    // 사용 예:
+    //   if (auto pumped = font.PumpDistanceFields(); pumped && pumped.Value()) { /* 다시 그린다 */
+    //   }
+    Result<bool> PumpDistanceFields() noexcept;
+
+    // 남은 거리장 생성을 모두 끝내고 바뀐 페이지를 올린다(명시 gate — 스냅샷·픽셀 비교가 캡처 전에
+    // Upload 대신 부른다). 진행 중 Task가 있으면 그 완료를 기다리고(시간 대기 없음), 남은 작업을
+    // PendingDistanceFieldCount() == 0까지 호출 스레드에서 한 뒤 Upload한다. 게임 lane에서 부른다.
+    // 오류: 생성 중 할당 실패 OutOfMemory, Task 대기 실패·업로드 실패는 그 오류다.
+    Result<void> FinishPendingDistanceFields() noexcept;
+
+    // 진행 중인 거리장 생성 Task가 끝날 때까지 기다린다(거두거나 반영하지 않는다 — 다음
+    // PumpDistanceFields가 한다). 시험·도구가 Pump의 반영을 결정적으로 보려고 부르는 gate다(시간
+    // 대기 없음). Task가 없으면 바로 돌아온다. 게임 lane에서 부른다. 오류: Task 대기 실패는 그
+    // 오류다.
+    Result<void> WaitDistanceFieldTask() noexcept;
+
+    // 생성 대기·생성 중·반영 대기 거리장 작업 수다(Initialize 전이면 0).
+    uint32 PendingDistanceFieldCount() const noexcept;
+
     // GlyphResolver: source 글리프를 scale 배율로 cache에 넣은 자리다. Initialize 전이면
     // NotReady다.
     Result<ResolvedGlyph> Resolve(const PaintGlyphSource& source, float scale,
@@ -129,11 +158,18 @@ private:
     text::GlyphKey MakeKey(text::BackendFace* face, uint32 glyphIndex, float size, float skew,
                            float scale, const text::GlyphOutline& outline) const noexcept;
 
+    // 거리장 생성 worker다(Task 모듈 형을 공개 헤더에 드러내지 않게 감춘다).
+    struct DistanceFieldWorker;
+
+    // worker를 멈춘다(실행 중 Task는 끝날 때까지 기다린다 — cache보다 먼저).
+    void StopDistanceFieldWorker() noexcept;
+
     Allocator& allocator_;
     GlyphCacheTextures textures_;
     UniquePtr<text::TextBackend> backend_;
     UniquePtr<text::ResolvedCompositeFont> font_;
     UniquePtr<text::GlyphCache> cache_;
+    UniquePtr<DistanceFieldWorker> worker_;
     String culture_;
     uint64 generation_ = 0;
     text::FontRasterPolicy policy_{};

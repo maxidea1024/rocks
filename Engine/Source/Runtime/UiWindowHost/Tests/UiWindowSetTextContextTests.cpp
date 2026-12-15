@@ -1,3 +1,5 @@
+#include "../../TextLayoutBackend/Tests/TextLibrariesTestSupport.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/String.h>
@@ -17,7 +19,10 @@
 #include <UiFramework/Text/TextKeyViewer.h>
 #include <UiFramework/Text/TextShaper.h>
 #include <UiRender/VectorImageAtlas.h>
+#include <TextLayout/FontFaceData.h>
+#include <TextLayoutBackend/TextLayoutBackend.h>
 #include <UiWindowHost/Text/FontText.h>
+#include <UiWindowHost/Text/FontTextShaper.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
 
 // 창 집합의 해석 문맥 공급자다(Docs/Design/Localization 9.2a절): 건 공급자가 지금 창과 나중에
@@ -332,6 +337,44 @@ bool RegisterTitleBarIcons(VectorImageAtlas& icons) noexcept {
         }
     }
 
+    return true;
+}
+
+constexpr const char* DistanceFieldFontPath =
+    "Engine/Source/ThirdParty/TestFontRoboto/roboto-3-classic-v3.016/hinted/static/"
+    "Roboto-Regular.ttf";
+// 거리장 견본 레이블 크기다(24 pt = 96 DPI 32 px).
+constexpr float DistanceFieldLabelSize = 24.0f;
+
+// font를 거리장 설정을 켠 Roboto Regular 하나로 준비하고 정책을 Msdf로 둔다.
+bool InitializeDistanceFieldFont(Allocator& allocator, FontText& font) noexcept {
+    if (!textlayouttest::EnsureTextLibraries()) {
+        return false;
+    }
+
+    auto backend = text::CreateTextBackend({.allocator = &allocator});
+    Array<uint8> bytes(allocator);
+    if (!backend || !textlayouttest::ReadTestFile(DistanceFieldFontPath, bytes)) {
+        return false;
+    }
+
+    auto data =
+        text::FontFaceData::TryCreate(allocator, Span<const uint8>(bytes.Data(), bytes.Size()));
+    if (!data) {
+        return false;
+    }
+
+    text::FontDistanceFieldSettings settings;
+    settings.enabled = true;
+    const text::CompositeTypefaceEntry regular[] = {
+        {.name = "Regular", .face = {.data = Move(data.Value()), .distanceField = settings}}};
+    if (!font.Initialize(Move(backend.Value()), {.defaultTypeface = regular})) {
+        return false;
+    }
+
+    text::FontRasterPolicy policy;
+    policy.mode = text::FontRasterMode::Msdf;
+    font.SetRasterPolicy(policy);
     return true;
 }
 
@@ -837,6 +880,48 @@ TEST(UiWindowHost_TextKeyViewerReachesEveryWindow) {
     REQUIRE(windows.SetTextKeyViewer({}));
     CHECK(!PressKeyViewerOver(firstApp, *first.Value()));
     CHECK(!PressKeyViewerOver(secondApp, *second.Value()));
+}
+
+// 거리장 글리프는 셰이핑 때 자리표시로 그려지고 생성 작업이 남는다. 다음 Step의 Pump가 생성
+// Task를 띄우고, Task가 끝난 뒤 Step의 Pump가 반영해 그 Step이 창을 그린다. 자리와 metric이 같아
+// 다시 셰이핑하지 않는다(Docs/Design/UiToolkit 49.2절 UO1b4). 이 가짜 창 구성은 바뀐 것이 없는
+// Step도 그린다고 답하므로 반영이 없는 Step의 그리기 여부는 보지 않는다.
+TEST(UiWindowHost_DistanceFieldGlyphsRepaintAfterGeneration) {
+    SystemAllocator allocator;
+    NullUiRenderer renderer(allocator);
+    FontText font(allocator, renderer);
+    REQUIRE(InitializeDistanceFieldFont(allocator, font));
+    VectorImageAtlas icons(allocator, renderer);
+    UiWindowSet windows(allocator, renderer, {}, icons, {});
+    windows.SetFontText(&font);
+
+    auto shaper = SharedPtr<FontTextShaper>::TryMake(allocator, allocator, font);
+    auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    auto native = UniquePtr<FakeTextWindow>::TryMake(allocator, allocator);
+    REQUIRE(shaper && label && native);
+    REQUIRE(label.Value()->BindText(Invariant("Field"), shaper.Value(),
+                                    FontStyle{.size = DistanceFieldLabelSize}));
+    auto window = windows.Add(UniquePtr<platform::Window>(Move(native.Value())), label.Value(),
+                              Invariant("Main"));
+    REQUIRE(window);
+    REQUIRE(windows.Step());
+    CHECK(font.PendingDistanceFieldCount() > 0);
+    const uint64 generation = font.ShapingGeneration();
+
+    REQUIRE(windows.Step());
+    CHECK(font.PendingDistanceFieldCount() > 0);
+
+    REQUIRE(font.WaitDistanceFieldTask());
+    auto replaced = windows.Step();
+    REQUIRE(replaced);
+    CHECK(replaced.Value());
+    CHECK(font.PendingDistanceFieldCount() == 0);
+    CHECK(font.ShapingGeneration() == generation);
+
+    // 남은 작업이 없으면 Pump는 Task를 띄우지 않는다.
+    REQUIRE(windows.Step());
+    CHECK(font.PendingDistanceFieldCount() == 0);
+    REQUIRE(font.WaitDistanceFieldTask());
 }
 
 } // namespace window_text_context_tests_file

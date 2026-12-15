@@ -21,7 +21,8 @@
 //   auto cache = text::GlyphCache::TryCreate(allocator, {});
 //   auto glyph = cache.Value()->FindOrAdd({.face = shaped.face, .glyphIndex = shaped.glyphIndex,
 //                                          .size = 24.0f, .scale = 1.0f});
-//   // Task: cache.Value()->RunPendingDistanceFields(budget);
+//   // Task: cache.Value()->GenerateDistanceFields(budget);
+//   // 게임 lane: if (cache.Value()->CommitDistanceFields() > 0) { /* 다시 그린다 */ }
 //   // 프레임 끝: if (cache.Value()->AdvanceFrame()) { /* 텍스처를 다시 올린다 */ }
 namespace rocks::text {
 
@@ -100,7 +101,7 @@ struct CachedGlyph {
     bool supportsOutline = false;
     // 거리장 글리프다. rect는 여백을 뺀 거리장 화소, bearing은 거리장 화소 경계 값이다.
     bool distanceField = false;
-    // 자리표시(근사)가 들어 있고 생성 작업이 남았다(RunPendingDistanceFields가 바꾼다).
+    // 자리표시(근사)가 들어 있고 생성 작업이 남았다(CommitDistanceFields가 바꾼다).
     bool pending = false;
     // 셰이더가 거리를 되돌리는 em 단위 spread다.
     float emOuterSpread = 0.0f;
@@ -145,10 +146,27 @@ public:
     // 때까지 살아야 한다.
     Result<CachedGlyph> FindOrAdd(const GlyphKey& key) noexcept;
 
-    // 남은 거리장 생성 작업을 최대 maxJobs개 하고 한 수를 낸다. 생성은 cache 잠금 밖에서 하므로
-    // 호스트 Task가 부른다. 생성 중 flush되면 결과를 버린다. 할당 실패는 OutOfMemory다.
+    // 남은 거리장 생성 작업을 최대 maxJobs개 만들어 반영 대기 목록에 두고 만든 수를 낸다
+    // (Docs/Design/UiToolkit 49.2절 UO1b4). 생성은 cache 잠금 밖에서 하고 페이지는 건드리지
+    // 않으므로 어느 스레드에서나 부를 수 있다(호스트 Task). 결과는 소유 스레드의
+    // CommitDistanceFields가 칸에 쓴다. 할당 실패는 OutOfMemory다(그 작업은 대기 목록 앞으로
+    // 돌아간다).
+    //
+    // 사용 예(Task):
+    //   auto made = cache.GenerateDistanceFields(DistanceFieldJobBudget);
+    Result<uint32> GenerateDistanceFields(uint32 maxJobs) noexcept;
+
+    // 만든 거리장을 자리표시 칸에 쓰고(페이지 dirty — 다음 TakeDirtyRegion) 항목의 pending을 풀고
+    // 반영한 수를 낸다. 소유 스레드(FindOrAdd·Texture를 부르는 스레드)에서 부른다. flush 전에 만든
+    // 결과는 버린다(세지 않는다). 생성에 실패한 작업은 자리표시를 그대로 쓴다(pending은 푼다 —
+    // UE처럼 다시 시도하지 않는다).
+    uint32 CommitDistanceFields() noexcept;
+
+    // 소유 스레드에서 GenerateDistanceFields(maxJobs)와 CommitDistanceFields를 차례로 부르고 만든
+    // 수를 낸다(시험·명시 gate용).
     Result<uint32> RunPendingDistanceFields(uint32 maxJobs) noexcept;
 
+    // 생성 대기·생성 중·반영 대기 작업 수의 합이다. 어느 스레드에서나 부를 수 있다.
     uint32 PendingDistanceFieldCount() const noexcept;
 
     uint32 TextureCount() const noexcept;
@@ -202,9 +220,19 @@ private:
         uint64 operator()(const GeometryKey& key) const noexcept;
     };
 
+    // 넓힌 거리장을 만들지 못한 까닭이다(flush까지 다시 만들지 않는다 — 49.2절 UO1b3 리뷰 L1).
+    enum class WidenFailure : uint8 {
+        None,
+        // 생성 실패: 넓히려는 요청은 비트맵으로 그린다.
+        Unsupported,
+        // 텍스처 수 상한: 넓히려는 요청은 invalid다.
+        NoSpace,
+    };
+
     struct DistanceFieldEntry {
         // 거짓이면 거리장을 만들 수 없는 글리프다(비트맵으로 그린다 — UE bSupportsSdf).
         bool supported = false;
+        WidenFailure widenFailure = WidenFailure::None;
         CachedGlyph glyph = {};
     };
 
@@ -240,6 +268,8 @@ private:
     Result<SharedPtr<const GlyphGeometry>> GeometryOf(BackendFace& face,
                                                       uint32 glyphIndex) noexcept;
     Result<CachedGlyph> Place(const GlyphBitmap& bitmap) noexcept;
+    // 텍스처를 하나 더 둘 수 없으면 경고를 남기고 참이다(새 페이지를 만들기 전에 본다).
+    bool TextureLimitReached() const noexcept;
     Result<bool> AddTexture(FontTexture&& texture, uint32& outIndex) noexcept;
     Array<uint32>& PagesOf(FontAtlasContent content) noexcept;
     uint32 AtlasSizeOf(FontAtlasContent content) const noexcept;
@@ -257,7 +287,20 @@ private:
     HashMap<DistanceFieldKey, DistanceFieldEntry, DistanceFieldKeyHash> distanceFields_;
     // 값이 비면 geometry를 만들 수 없는 글리프다.
     HashMap<GeometryKey, SharedPtr<const GlyphGeometry>, GeometryKeyHash> geometries_;
+    // 만든 거리장이다(CommitDistanceFields가 칸에 쓴다).
+    struct GeneratedField {
+        explicit GeneratedField(Allocator& allocator) noexcept : field(allocator) {
+        }
+
+        DistanceFieldJob job;
+        GlyphBitmap field;
+        bool generated = false;
+    };
+
     Array<DistanceFieldJob> pendingJobs_;
+    Array<GeneratedField> generatedFields_;
+    // GenerateDistanceFields가 꺼내 만드는 중인 작업 수다.
+    uint32 generatingJobs_ = 0;
     // flush마다 늘어 생성 중이던 작업의 결과를 버리게 한다.
     uint64 flushGeneration_ = 0;
     Array<FontTexture> textures_;
