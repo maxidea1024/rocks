@@ -42,7 +42,8 @@ class PreparedStructElements;
 //   ScriptRuntime/28-EI6-Plan.ko.md 32.57절 c5b3-D3, Prefab 10.6절). 타입은 lease(그 객체의 타입),
 //   객체는 주소로 받고 Registry로 찾지 않는다. 규칙은 staged와 같은 생성 쓰기다(ReadOnly를 막지
 //   않고 setter·편집 hook·통지가 없다 — hook struct 안 쓰기는 상자에서 검증한 뒤 제자리에 붙인다).
-//   강한·weak 참조 쓰기와 강한 참조를 담은 struct 쓰기, 객체 밖 필드·런타임 참조 칸 필드(경로
+//   강한·weak 참조(참조 키 포함) 쓰기와 참조를 담은 struct 쓰기(상자 붙이기 PathPrepareAttach
+//   포함), 객체 밖 필드·런타임 참조 칸 필드(경로
 //   thunk가 없다), 참조 자리·준비 사본·원소 준비물은 Unsupported(NoPathAccess)다(기본값은 참조를
 //   담지 못하고 객체 밖 값은 instance가 없다). registry 인자는 타입·이름 pool 조회에 쓴다.
 //

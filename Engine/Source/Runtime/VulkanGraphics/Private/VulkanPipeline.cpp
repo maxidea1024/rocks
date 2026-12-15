@@ -777,7 +777,8 @@ Result<PipelineHandle> VulkanDevice::CreatePipeline(const PipelineDesc& desc) no
     raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
     // 깊이 clamp는 D3D DepthClipEnable = FALSE와 같다(clip 대신 clamp).
     raster.depthClampEnable = desc.raster.depthClamp ? VK_TRUE : VK_FALSE;
-    raster.polygonMode = VK_POLYGON_MODE_FILL;
+    raster.polygonMode =
+        desc.raster.fillMode == FillMode::Wireframe ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL;
     raster.cullMode = CullModeOf(desc.raster.cullMode);
     raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
     const bool bias = desc.raster.depthBias != 0 || desc.raster.depthBiasSlope != 0.0f;

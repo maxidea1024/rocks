@@ -162,6 +162,11 @@ public:
         return flags_[row];
     }
 
+    // 편집 Wireframe 색(sRGB 8bit — 42.5c절 RN6c)이다.
+    Color WireframeColor(uint32 row) const noexcept {
+        return wireframeColor_[row];
+    }
+
     double MaxDrawDistance(uint32 row) const noexcept {
         return maxDrawDistance_[row];
     }
@@ -352,6 +357,7 @@ private:
     Array<Mat4d> previousLocalToWorld_;
     Array<Vec3d> actorWorldPosition_;
     Array<uint32> flags_;
+    Array<Color> wireframeColor_;
     Array<double> maxDrawDistance_;
     Array<BoxSphereBounds<double>> worldBounds_;
     Array<bool> negativeDeterminant_;

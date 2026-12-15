@@ -1,0 +1,28 @@
+// 편집 보기 모드 Wireframe pass다(엔진 셰이더 타입 WireframeVertex·WireframePixel — Docs/Design/Renderer
+// 42.5c절 RN6c, UE WireframeMaterial). 위치를 바꾸지 않는 section을 머티리얼 없이 fill mode Wireframe
+// 파이프라인으로 그리고 인스턴스 Wireframe 색을 쓴다(위치 식은 위치 전용 depth와 같다).
+
+#define VERTEX_INPUT_POSITION_ONLY 1
+#define VERTEX_INPUT_MATERIAL_PASS 0
+#include "/Engine/Generated/VertexInput.rsh"
+#include "/Engine/Private/BasePass/WireframeColor.rsh"
+
+// 위치와 인스턴스 색이다(단계 사이 struct 규칙 — 셰이더 시스템 7.2절 7항).
+struct WireframeVaryings {
+    precise float4 position : SV_Position;
+    nointerpolation float3 color : TEXCOORD0;
+};
+
+WireframeVaryings WireframeVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+    const uint instanceIndex = GpuSceneInstanceIndex(instanceId);
+    const GpuSceneInstance instance = LoadGpuSceneInstance(instanceIndex);
+    WireframeVaryings varyings;
+    varyings.position =
+        GpuSceneClipPosition(GpuSceneTranslatedWorldPosition(instance, GetVertexInputLocalPosition(input)));
+    varyings.color = WireframeLinearColor(instanceIndex);
+    return varyings;
+}
+
+float4 WireframePixel(WireframeVaryings varyings) : SV_Target0 {
+    return float4(varyings.color, 1.0);
+}

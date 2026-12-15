@@ -128,6 +128,7 @@ struct PipelineRecord {
     ObjRef<id<MTLDepthStencilState>> depthStencil;
     MTLPrimitiveType primitive = MTLPrimitiveTypeTriangle;
     MTLCullMode cull = MTLCullModeNone;
+    MTLTriangleFillMode fill = MTLTriangleFillModeFill;
     float depthBias = 0.0f;
     float depthBiasSlope = 0.0f;
     float depthBiasClamp = 0.0f;

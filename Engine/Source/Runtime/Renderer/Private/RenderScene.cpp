@@ -11,8 +11,19 @@ namespace rocks::render {
 
 namespace {
 
-// section 하나가 만드는 그리기 항목 상한이다(depth 하나 + velocity 하나 + base pass 하나).
-constexpr usize DrawItemsPerSection = 3;
+// section 하나가 만드는 그리기 항목 상한이다(depth·velocity·base pass·그림자 depth·Wireframe —
+// 42.5c절 RN6c).
+constexpr usize DrawItemsPerSection = 5;
+
+// 편집 Wireframe 항목(42.5c절 RN6c)이다: WPO section은 section 머티리얼과 그 컬(UE 원래 머티리얼
+// 경로 — 정점 변형·마스크가 남는다), 나머지는 머티리얼 없음·컬 없음(UE WireframeMaterial)이다.
+DrawItemKey WireframeItem(const material::MaterialShaderTraitsFixed& traits, RenderMeshId mesh,
+                          graphics::CullMode cull, RenderMaterialId material,
+                          uint32 section) noexcept {
+    return WireframeMaterialNeeded(traits)
+               ? DrawItemKey{MeshPass::Wireframe, mesh, cull, material, section}
+               : DrawItemKey{MeshPass::Wireframe, mesh, graphics::CullMode::None, {}, section};
+}
 
 // 아래 둘은 용량을 먼저 확보한 배열만 부른다(실패하지 않는다 — Reserve).
 template <typename T>
@@ -29,11 +40,12 @@ void PushReserved(Array<uint32>& values, uint32 value) noexcept {
 RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
     : allocator_(&allocator), id_(id), generation_(allocator), alive_(allocator), mesh_(allocator),
       localToWorld_(allocator), previousLocalToWorld_(allocator), actorWorldPosition_(allocator),
-      flags_(allocator), maxDrawDistance_(allocator), worldBounds_(allocator),
-      negativeDeterminant_(allocator), dirtyFrame_(allocator), shapeFrame_(allocator),
-      transformFrame_(allocator), teleportFrame_(allocator), rows_(allocator), kind_(allocator),
-      skins_(allocator), dirtyRows_(allocator), removedRows_(allocator), movedThisFrame_(allocator),
-      movedLastFrame_(allocator), lights_(allocator), captures_(allocator), decals_(allocator) {
+      flags_(allocator), wireframeColor_(allocator), maxDrawDistance_(allocator),
+      worldBounds_(allocator), negativeDeterminant_(allocator), dirtyFrame_(allocator),
+      shapeFrame_(allocator), transformFrame_(allocator), teleportFrame_(allocator),
+      rows_(allocator), kind_(allocator), skins_(allocator), dirtyRows_(allocator),
+      removedRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
+      lights_(allocator), captures_(allocator), decals_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -72,6 +84,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ensure(previousLocalToWorld_, rows);
     ensure(actorWorldPosition_, rows);
     ensure(flags_, rows);
+    ensure(wireframeColor_, rows);
     ensure(maxDrawDistance_, rows);
     ensure(worldBounds_, rows);
     ensure(negativeDeterminant_, rows);
@@ -97,6 +110,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ResizeReserved(previousLocalToWorld_, rows);
     ResizeReserved(actorWorldPosition_, rows);
     ResizeReserved(flags_, rows);
+    ResizeReserved(wireframeColor_, rows);
     ResizeReserved(maxDrawDistance_, rows);
     ResizeReserved(worldBounds_, rows);
     ResizeReserved(negativeDeterminant_, rows);
@@ -253,6 +267,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         previousLocalToWorld_[row] = desc.localToWorld;
         actorWorldPosition_[row] = desc.actorWorldPosition;
         flags_[row] = desc.flags;
+        wireframeColor_[row] = desc.wireframeColor;
         maxDrawDistance_[row] = desc.maxDrawDistance;
         transformFrame_[row] = 0;
         teleportFrame_[row] = 0;
@@ -668,6 +683,8 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
                     DrawItemKey{MeshPass::Distortion, mesh_[row], cull, id, section});
             }
 
+            (void)sections.items.TryPushBack(
+                WireframeItem(material->traits, mesh_[row], cull, id, section));
             continue;
         }
 
@@ -680,6 +697,8 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
                 ShadowDepthMaterialNeeded(material->traits)
                     ? DrawItemKey{MeshPass::ShadowMaterial, mesh_[row], cull, id, section}
                     : DrawItemKey{MeshPass::ShadowDepth, mesh_[row], cull, {}, section});
+            (void)sections.items.TryPushBack(
+                WireframeItem(material->traits, mesh_[row], cull, id, section));
             continue;
         }
 
@@ -703,6 +722,7 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
             ShadowDepthMaterialNeeded(material->traits)
                 ? DrawItemKey{MeshPass::ShadowMaterial, mesh, cull, id, section}
                 : DrawItemKey{MeshPass::ShadowDepth, mesh, cull, {}, section});
+        (void)sections.items.TryPushBack(WireframeItem(material->traits, mesh, cull, id, section));
     }
 
     velocityExcluded_ += sections.velocityExcluded;

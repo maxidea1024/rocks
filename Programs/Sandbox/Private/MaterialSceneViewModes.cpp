@@ -4,6 +4,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 // 장면 VM(편집 보기 모드 — Docs/Design/Renderer 42.5a절 RN6a) 대조다.
 namespace sandbox {
@@ -186,6 +187,133 @@ void CheckViewOverrideScene(const ViewOverrideSceneReadback& run,
     }
 
     check(darker, "scene VO reflections drop direct light and diffuse (no reflection environment)");
+}
+
+namespace {
+
+// 장면 VW 기대 값이다(42.5c절 RN6c).
+// UE ApplySelectionIntensity 기본 세기 0.5^2.2다.
+constexpr double SceneVwBaseIntensity = 0.21763764;
+// sRGB 해독 상수(IEC 61966-2-1)다.
+constexpr double SceneVwSrgbLinearLimit = 0.04045;
+constexpr double SceneVwSrgbLinearSlope = 12.92;
+constexpr double SceneVwSrgbOffset = 0.055;
+constexpr double SceneVwSrgbScale = 1.055;
+constexpr double SceneVwSrgbExponent = 2.4;
+// 상자마다 최소 선 픽셀 수, 경계 넓이에 대한 선 픽셀 비율 상한(면을 채우면 넘는다), 경계 허용
+// 픽셀, WPO 이동 최소 픽셀이다.
+constexpr rocks::uint32 SceneVwMinWirePixels = 60;
+constexpr double SceneVwMaxFillFraction = 0.6;
+constexpr rocks::int32 SceneVwBoundsTolerance = 2;
+constexpr rocks::int32 SceneVwMinWpoShift = 4;
+
+bool SceneVwNear(const rocks::uint8* pixel, const rocks::int32 (&expected)[3]) noexcept {
+    for (rocks::uint32 channel = 0; channel < 3; ++channel) {
+        if (rocks::math::Abs(static_cast<rocks::int32>(pixel[channel]) - expected[channel]) >
+            SceneVmTolerance) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+} // namespace
+
+rocks::int32 WireframeSceneExpectedByte(rocks::uint8 srgb) noexcept {
+    const double encoded = static_cast<double>(srgb) / SceneVmByteMax;
+    const double linear =
+        encoded <= SceneVwSrgbLinearLimit
+            ? encoded / SceneVwSrgbLinearSlope
+            : pow((encoded + SceneVwSrgbOffset) / SceneVwSrgbScale, SceneVwSrgbExponent);
+    return static_cast<rocks::int32>(
+        floor(SceneVmByteMax * pow(linear * SceneVwBaseIntensity, 1.0 / SceneVmGamma) + 0.5));
+}
+
+void CheckWireframeScene(const WireframeSceneReadback& run, ViewModeSceneCheck check) noexcept {
+    check(run.present, "scene VW has its readback");
+    if (!run.present) {
+        return;
+    }
+
+    const rocks::Array<rocks::uint8>& lit = run.images[WireframeSceneLitForward];
+    const rocks::Array<rocks::uint8>& forward = run.images[WireframeSceneWireForward];
+    const rocks::Array<rocks::uint8>& deferred = run.images[WireframeSceneWireDeferred];
+    if (!run.wireframeFill) {
+        printf(
+            "    scene VW: the device has no wireframe fill; Wireframe views are drawn as Lit\n");
+        check(forward.Size() == lit.Size() && memcmp(forward.Data(), lit.Data(), lit.Size()) == 0,
+              "scene VW draws the Wireframe view as Lit without wireframe fill");
+        return;
+    }
+
+    check(forward.Size() == deferred.Size() &&
+              memcmp(forward.Data(), deferred.Data(), forward.Size()) == 0,
+          "scene VW Forward+ and Deferred wireframe views are the same");
+    const rocks::int32 background[3] = {0, 0, 0};
+    rocks::uint32 counts[WireframeSceneBoxCount] = {};
+    rocks::IntVec2 minimum[WireframeSceneBoxCount];
+    rocks::IntVec2 maximum[WireframeSceneBoxCount];
+    for (rocks::uint32 box = 0; box < WireframeSceneBoxCount; ++box) {
+        minimum[box] = run.size;
+        maximum[box] = rocks::IntVec2(-1, -1);
+    }
+
+    rocks::uint32 stray = 0;
+    for (rocks::int32 y = 0; y < run.size.y; ++y) {
+        for (rocks::int32 x = 0; x < run.size.x; ++x) {
+            const rocks::uint8* pixel = SceneVmPixel(forward, run.size.x, x, y);
+            if (SceneVwNear(pixel, background)) {
+                continue;
+            }
+
+            bool matched = false;
+            for (rocks::uint32 box = 0; !matched && box < WireframeSceneBoxCount; ++box) {
+                if (!SceneVwNear(pixel, run.expectedColor[box])) {
+                    continue;
+                }
+
+                matched = true;
+                ++counts[box];
+                minimum[box] = rocks::IntVec2(rocks::math::Min(minimum[box].x, x),
+                                              rocks::math::Min(minimum[box].y, y));
+                maximum[box] = rocks::IntVec2(rocks::math::Max(maximum[box].x, x),
+                                              rocks::math::Max(maximum[box].y, y));
+            }
+
+            stray += matched ? 0u : 1u;
+        }
+    }
+
+    for (rocks::uint32 box = 0; box < WireframeSceneBoxCount; ++box) {
+        printf(
+            "    scene VW wireframe box %u: %u pixels of (%d, %d, %d), bounds (%d, %d)-(%d, %d), "
+            "expected (%d, %d)-(%d, %d)\n",
+            box, counts[box], run.expectedColor[box][0], run.expectedColor[box][1],
+            run.expectedColor[box][2], minimum[box].x, minimum[box].y, maximum[box].x,
+            maximum[box].y, run.boundsMin[box].x, run.boundsMin[box].y, run.boundsMax[box].x,
+            run.boundsMax[box].y);
+    }
+
+    printf("    scene VW wireframe: %u stray pixels, box 1 WPO shift %d pixels\n", stray,
+           run.wpoShiftPixels);
+    check(stray == 0, "scene VW draws only the background and the two wireframe colors");
+    for (rocks::uint32 box = 0; box < WireframeSceneBoxCount; ++box) {
+        check(counts[box] >= SceneVwMinWirePixels, "scene VW draws the wires of each box");
+        const double area = static_cast<double>(maximum[box].x - minimum[box].x + 1) *
+                            static_cast<double>(maximum[box].y - minimum[box].y + 1);
+        check(static_cast<double>(counts[box]) < SceneVwMaxFillFraction * area,
+              "scene VW draws edges, not filled faces");
+        check(
+            rocks::math::Abs(minimum[box].x - run.boundsMin[box].x) <= SceneVwBoundsTolerance &&
+                rocks::math::Abs(minimum[box].y - run.boundsMin[box].y) <= SceneVwBoundsTolerance &&
+                rocks::math::Abs(maximum[box].x - run.boundsMax[box].x) <= SceneVwBoundsTolerance &&
+                rocks::math::Abs(maximum[box].y - run.boundsMax[box].y) <= SceneVwBoundsTolerance,
+            "scene VW wires span the projected box (box 1 at its WPO position)");
+    }
+
+    check(run.wpoShiftPixels >= SceneVwMinWpoShift,
+          "scene VW box 1 WPO moves its wires by several pixels");
 }
 
 } // namespace sandbox

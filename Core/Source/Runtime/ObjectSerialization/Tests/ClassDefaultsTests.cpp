@@ -4,6 +4,7 @@
 #include <Base/Compiler.h>
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Object/DetachedPath.h>
 #include <Object/GeneratedFieldAccess.h>
 #include <Object/GeneratedFieldCodec.h>
 #include <Object/ModuleRegistration.h>
@@ -1240,6 +1241,32 @@ TEST(PropertyPath_RawTargetRules) {
             CHECK(unsupported(write(slotted, slotLease, "slot",
                                     RawNullReference(allocator, ValueKind::ObjectReference))));
         }
+
+        // 상자 붙이기도 쓰기다: 값 struct 상자는 붙고, weak 참조 상자는 Unsupported다.
+        const auto attach = [&](const char* text) noexcept -> Result<void> {
+            PropertyPathBuffer path;
+            if (auto parsed = ParsePropertyPath(holderLease, text, path); !parsed) {
+                return Result<void>::Failure(parsed.Error());
+            }
+
+            const PathTarget target = PathTarget::Raw(holder.Get(), holderLease);
+            DetachedValue box(allocator);
+            if (auto detached = PathDetach(objects, access, target, path.View(), box); !detached) {
+                return detached;
+            }
+
+            PreparedAttach prepared;
+            if (auto located =
+                    PathPrepareAttach(objects, access, target, path.View(), box, prepared);
+                !located) {
+                return located;
+            }
+
+            return prepared.Publish();
+        };
+        CHECK(attach("point"));
+        CHECK(holder.As<DefaultsHolder>().point.x == 9);
+        CHECK(unsupported(attach("weak")));
 
         CHECK(holder.As<DefaultsHolder>().count == 7);
         CHECK(objects.Shutdown(access));

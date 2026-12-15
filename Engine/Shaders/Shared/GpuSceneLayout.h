@@ -16,7 +16,7 @@ namespace rocks::render {
 // 인스턴스 하나의 float4 수다.
 ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFloat4Count = 11;
 // float4 번호: 현재 위치 상위·표시 비트, 현재 행렬 열 셋, 이전 위치 상위·local 구 반지름, 이전 행렬
-// 열 셋, local bounds 중심·random, local bounds 반 크기, actor 상대 위치.
+// 열 셋, local bounds 중심·random, local bounds 반 크기, actor 상대 위치·편집 Wireframe 색.
 ROCKS_GPU_SCENE_CONSTANT GpuSceneCurrentPositionFloat4 = 0;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneCurrentMatrixFloat4 = 1;
 ROCKS_GPU_SCENE_CONSTANT GpuScenePreviousPositionFloat4 = 4;
@@ -28,6 +28,10 @@ ROCKS_GPU_SCENE_CONSTANT GpuSceneActorFloat4 = 10;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagNegativeDeterminant = 1;
 // 비트 1 = 해제된 행(항목이 비었다 — Renderer 22.7절, UE도 해제 행을 무효 값으로 지운다).
 ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagFree = 2;
+// actor float4 w = 편집 Wireframe 색(sRGB 8bit — Renderer 42.5c절 RN6c) r + g·256 + b·65536을
+// 정수값 float로 담는다(2^24 미만이라 정확하다).
+ROCKS_GPU_SCENE_CONSTANT GpuSceneWireframeGreenScale = 256;
+ROCKS_GPU_SCENE_CONSTANT GpuSceneWireframeBlueScale = 65536;
 
 ROCKS_SHADER_STATIC_ASSERT(GpuSceneActorFloat4 + 1 == GpuSceneInstanceFloat4Count,
                            "the GPU Scene instance layout must end with the actor float4");

@@ -6385,6 +6385,258 @@ void RunViewOverrideScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
+// 장면 VW(편집 Wireframe — 42.5c절 RN6c)다: 안개·sky 없이 directional 광원 하나 아래 상자 둘
+// (M_LitConstant 색 (0, 255, 255), M_Wpo — 위로 20 cm, 색 (255, 0, 255))을 view 셋(Lit, Wireframe
+// Forward+·Deferred)으로 그리고 둘째 프레임 표시 텍스처를 읽는다. 렌더러에 장치의 wireframe 채우기
+// 능력을 넣는다(없으면 Wireframe view는 Lit이다).
+constexpr render::RenderSceneId WireframeSceneId{21, 1, 0};
+// M_Wpo의 world position offset z(cm — TestContent M_Wpo.rmaterial)다.
+constexpr double WireframeSceneWpoZ = 20.0;
+const Color WireframeSceneColors[WireframeSceneBoxCount] = {Color(0, 255, 255, 255),
+                                                            Color(255, 0, 255, 255)};
+constexpr uint32 WireframeSceneCornerCount = 8;
+
+void RunWireframeScene(graphics::Device& device, Allocator& allocator,
+                       render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                       render::ShaderSet& projectShaders,
+                       const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                       const MaterialMesh& cube, Array<render::RenderHandle>& removals,
+                       WireframeSceneReadback& out) noexcept {
+    out.size = IntVec2(SceneSize, SceneSize);
+    out.wireframeFill = device.Caps().features.wireframeFill;
+    for (uint32 box = 0; box < WireframeSceneBoxCount; ++box) {
+        const uint8 channels[3] = {WireframeSceneColors[box].r, WireframeSceneColors[box].g,
+                                   WireframeSceneColors[box].b};
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            out.expectedColor[box][channel] = WireframeSceneExpectedByte(channels[channel]);
+        }
+    }
+
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    render::Renderer renderer(allocator, desc);
+    renderer.SetWireframeFill(out.wireframeFill);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene VW renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId boxMaterials[WireframeSceneBoxCount] = {
+        MaterialIdOf(TestMaterial::LitConstant), MaterialIdOf(TestMaterial::Wpo)};
+    render::RenderInstanceAdd instances[WireframeSceneBoxCount];
+    Vec3d centers[WireframeSceneBoxCount];
+    for (uint32 box = 0; box < WireframeSceneBoxCount; ++box) {
+        centers[box] =
+            SimpleSceneCubeCenter +
+            Vec3d(0.0, box == 0 ? -ViewOverrideSceneBoxOffsetY : ViewOverrideSceneBoxOffsetY, 0.0);
+        instances[box].id = render::RenderInstanceId{SlotHandle{box, 1}};
+        instances[box].desc.mesh = meshAdds[0].id;
+        instances[box].desc.localToWorld = Mat4d::Translation(centers[box]);
+        instances[box].desc.actorWorldPosition = centers[box];
+        instances[box].desc.flags = render::RenderInstanceVisible;
+        instances[box].desc.wireframeColor = WireframeSceneColors[box];
+        instances[box].desc.sectionMaterials =
+            Span<const render::RenderMaterialId>(&boxMaterials[box], 1);
+    }
+
+    render::RenderLightDesc sun;
+    sun.kind = render::RenderLightKind::Directional;
+    sun.direction = ViewOverrideSceneToLight.TryNormalize().Value();
+    sun.tangent = (Vec3d(0.0, 0.0, 1.0) - sun.direction * Dot(Vec3d(0.0, 0.0, 1.0), sun.direction))
+                      .TryNormalize()
+                      .Value();
+    sun.color = Vec3d(ViewOverrideSceneLightLevel, ViewOverrideSceneLightLevel,
+                      ViewOverrideSceneLightLevel);
+    const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}}, sun};
+    render::ViewDesc views[WireframeSceneViewCount];
+    views[WireframeSceneLitForward].cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    views[WireframeSceneLitForward].renderSize = out.size;
+    views[WireframeSceneLitForward].bufferSize = out.size;
+    views[WireframeSceneLitForward].post.antiAliasing = render::AntiAliasingMethod::None;
+    views[WireframeSceneLitForward].post.ambientOcclusionIntensity = 0.0f;
+    views[WireframeSceneLitForward].post.screenSpaceReflectionIntensity = 0.0f;
+    views[WireframeSceneLitForward].post.exposureMethod = render::AutoExposureMethod::Manual;
+    views[WireframeSceneLitForward].post.applyPhysicalCameraExposure = false;
+    const render::RenderViewMode modes[WireframeSceneViewCount] = {
+        render::RenderViewMode::Lit, render::RenderViewMode::Wireframe,
+        render::RenderViewMode::Wireframe};
+    const bool deferredViews[WireframeSceneViewCount] = {false, false, true};
+    for (uint32 index = 0; index < WireframeSceneViewCount; ++index) {
+        views[index] = views[WireframeSceneLitForward];
+        views[index].id = render::ViewId{SlotHandle{index, 1}};
+        views[index].viewMode = modes[index];
+        views[index].renderPath =
+            deferredViews[index] ? render::RenderPath::Deferred : render::RenderPath::ForwardPlus;
+    }
+
+    for (uint64 frame = FirstFrame; frame <= ViewOverrideSceneExportFrame; ++frame) {
+        render::RendererFramePacket packet;
+        packet.scene = WireframeSceneId;
+        packet.views = Span<const render::ViewDesc>(views, WireframeSceneViewCount);
+        if (frame == FirstFrame) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds =
+                Span<const render::RenderInstanceAdd>(instances, WireframeSceneBoxCount);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[WireframeSceneViewCount] = {};
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, WireframeSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, WireframeSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == WireframeSceneViewCount;
+            Check(ok, "scene VW applies, uploads and adds the scene passes of three views");
+            if (ok && frame == ViewOverrideSceneExportFrame) {
+                for (uint32 index = 0; ok && index < WireframeSceneViewCount; ++index) {
+                    const render::GraphTexture texture = outputs[index].displayColor;
+                    auto handle =
+                        texture.IsNull()
+                            ? Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument)
+                            : graph.ExportTexture(texture);
+                    ok = handle.IsOk();
+                    exported[index] = handle ? handle.Value() : render::RenderHandle{};
+                }
+
+                Check(ok, "scene VW outputs export");
+                // 상자마다 꼭짓점 여덟의 화면 경계다(Lit view 투영 — 모든 view가 같은 카메라). 상자
+                // 1은 WPO 위치이고, WPO 없는 위쪽 경계와의 차가 이동 픽셀이다.
+                for (const render::RenderViewResult& result : renderer.Views()) {
+                    if (result.view.id != views[WireframeSceneLitForward].id) {
+                        continue;
+                    }
+
+                    const auto project = [&](const Vec3d& world) noexcept {
+                        const Vec3d relative = world - result.view.cameraLocation;
+                        const Vec4d clip = result.view.translatedWorldToClip.TransformVector4(
+                            Vec4d(relative.x, relative.y, relative.z, 1.0));
+                        return Vec2d((clip.x / clip.w * 0.5 + 0.5) * out.size.x,
+                                     (0.5 - clip.y / clip.w * 0.5) * out.size.y);
+                    };
+                    double unshiftedTop = static_cast<double>(out.size.y);
+                    for (uint32 box = 0; box < WireframeSceneBoxCount; ++box) {
+                        const double lift = box == 1 ? WireframeSceneWpoZ : 0.0;
+                        Vec2d low(static_cast<double>(out.size.x), static_cast<double>(out.size.y));
+                        Vec2d high(-1.0, -1.0);
+                        for (uint32 corner = 0; corner < WireframeSceneCornerCount; ++corner) {
+                            const Vec3d offset(
+                                (corner & 1u) != 0 ? SimpleSceneCubeHalf : -SimpleSceneCubeHalf,
+                                (corner & 2u) != 0 ? SimpleSceneCubeHalf : -SimpleSceneCubeHalf,
+                                (corner & 4u) != 0 ? SimpleSceneCubeHalf : -SimpleSceneCubeHalf);
+                            const Vec2d at = project(centers[box] + offset + Vec3d(0.0, 0.0, lift));
+                            low = Vec2d(math::Min(low.x, at.x), math::Min(low.y, at.y));
+                            high = Vec2d(math::Max(high.x, at.x), math::Max(high.y, at.y));
+                            if (box == 1) {
+                                unshiftedTop =
+                                    math::Min(unshiftedTop, project(centers[box] + offset).y);
+                            }
+                        }
+
+                        out.boundsMin[box] = IntVec2(static_cast<int32>(math::Floor(low.x)),
+                                                     static_cast<int32>(math::Floor(low.y)));
+                        out.boundsMax[box] = IntVec2(static_cast<int32>(math::Floor(high.x)),
+                                                     static_cast<int32>(math::Floor(high.y)));
+                        if (box == 1) {
+                            out.wpoShiftPixels = static_cast<int32>(math::Floor(unshiftedTop)) -
+                                                 out.boundsMin[box].y;
+                        }
+                    }
+                }
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene VW graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene VW frame");
+        if (ok && frame == ViewOverrideSceneExportFrame) {
+            const usize bytes = static_cast<usize>(SceneSize) * SceneSize * 4;
+            out.present = true;
+            for (uint32 index = 0; index < WireframeSceneViewCount; ++index) {
+                out.present = out.present && ReadExported(device, handles, exported[index], bytes,
+                                                          out.images[index]);
+            }
+
+            for (uint32 box = 0; box < WireframeSceneBoxCount; ++box) {
+                out.present = out.present && out.boundsMin[box].x >= 0 &&
+                              out.boundsMin[box].y >= 0 && out.boundsMax[box].x < out.size.x &&
+                              out.boundsMax[box].y < out.size.y;
+            }
+
+            Check(out.present, "scene VW outputs read back with both boxes on screen");
+        }
+
+        for (const render::RenderHandle handle : exported) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+    }
+
+    close();
+}
+
 // 장면 SC(whole-scene 그림자 캐시 — 43.5c절 BW3a·43.5d절 BW3b)다: 수신 벽(정적), 정적 상자 A(spot
 // 근처 — point 영향 밖), Movable 상자 B, 그림자 spot·point·directional을 프레임 여덟로 그린다(추가,
 // 변경 없음, B 이동, A 이동, 변경 없음, directional 방향 변경, 변경 없음 둘). cacheEnabled가
@@ -6895,6 +7147,8 @@ void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
     // 호스트가 장치의 GI 능력을 렌더러에 알린다(장면 V와 같다 — 없으면 VoxelConeTracing 요청이
     // None으로 낮아진다).
     renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));
+    // Wireframe 보기 모드 능력(42.5c절 RN6c)도 이 장치의 것이다.
+    renderer.SetWireframeFill(device.Caps().features.wireframeFill);
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
         gpu.Close(device, closed);
@@ -8244,6 +8498,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     // 동적 GI 방식 능력은 이 장치의 것이다(36.4a절 — lane 없는 시험이 넣는다).
     if (opened) {
         renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));
+        renderer.SetWireframeFill(device.Caps().features.wireframeFill);
     }
     // 머티리얼 noise 시스템 텍스처(Renderer 21.13절): 문맥이 팩 텍스처에 이은 handle을 갖고, 팩이
     // 없는 렌더러는 문맥 설치가 실패한다(음성 — 장면 G 실행에서 한 번).
@@ -14880,6 +15135,12 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
                     cooked.Host().SharedConstantSlots(), content, cube, removals, viewOverrideRun);
                 CheckViewOverrideScene(viewOverrideRun, &Check);
+                // 장면 VW(편집 Wireframe — 42.5c절 RN6c).
+                WireframeSceneReadback wireframeRun(allocator);
+                RunWireframeScene(device, allocator, handles, *resources.Shaders(),
+                                  *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                                  content, cube, removals, wireframeRun);
+                CheckWireframeScene(wireframeRun, &Check);
             }
 
             // 장면 SC(whole-scene 그림자 캐시 — 43.5c절 BW3a): 캐시 켬·끔 run의 atlas·화면이 같다.

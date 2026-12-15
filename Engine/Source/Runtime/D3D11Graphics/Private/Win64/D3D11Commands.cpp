@@ -150,7 +150,8 @@ Result<void> D3D11Device::CreatePipelineStates(const PipelineDesc& desc,
     // 앞면은 화면 반시계다(UE D3D11State.cpp:211, ShaderSystem 7.2절 8항, D3D12와 같다). scissor는
     // 늘 켠다(패스 시작 때 대상 전체).
     D3D11_RASTERIZER_DESC raster = {};
-    raster.FillMode = D3D11_FILL_SOLID;
+    raster.FillMode =
+        desc.raster.fillMode == FillMode::Wireframe ? D3D11_FILL_WIREFRAME : D3D11_FILL_SOLID;
     raster.CullMode = RasterCullMode(desc.raster.cullMode);
     raster.FrontCounterClockwise = TRUE;
     raster.MultisampleEnable = desc.sampleCount > 1 ? TRUE : FALSE;

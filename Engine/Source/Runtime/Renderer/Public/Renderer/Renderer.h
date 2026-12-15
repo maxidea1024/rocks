@@ -213,8 +213,8 @@ struct RenderViewResult {
     explicit RenderViewResult(Allocator& allocator) noexcept
         : visibleRows(allocator), batches(allocator), velocityBatches(allocator),
           materialDepthBatches(allocator), baseBatches(allocator), translucentBatches(allocator),
-          distortionBatches(allocator), waterBatches(allocator), lights(allocator),
-          lightGrid(allocator), simpleElements(allocator) {
+          distortionBatches(allocator), waterBatches(allocator), wireframeBatches(allocator),
+          lights(allocator), lightGrid(allocator), simpleElements(allocator) {
     }
 
     RenderView view;
@@ -254,6 +254,9 @@ struct RenderViewResult {
     Array<InstanceBatch> distortionBatches;
     // 물 batch(32.13절 RS9d3a — 안개 뒤·반투명 앞의 물 pass, 투명과 같은 거리 정렬)다.
     Array<InstanceBatch> waterBatches;
+    // 편집 Wireframe 묶음(42.5c절 RN6c — Wireframe view만, 간추리기 없음)이다. Wireframe view는
+    // 다른 pass 묶음을 만들지 않는다.
+    Array<InstanceBatch> wireframeBatches;
     // 반사 capture face view인가와 그 job 번호·face다(30.3절 RS7b2 — packet view 뒤에 붙는다.
     // 후처리· 이력·출력이 없고 장면 색을 capture cube로 옮긴다).
     bool reflectionCapture = false;
@@ -384,6 +387,17 @@ public:
 
     const IndirectLightingCaps& GetIndirectLightingCaps() const noexcept {
         return indirectLightingCaps_;
+    }
+
+    // 장치에 wireframe 채우기(DeviceFeatures::wireframeFill — 42.5c절 RN6c)가 있는가다. 렌더 lane은
+    // 적용 전에 매 프레임 장치 값을 넣고, lane 없는 도구·시험은 Open 뒤에 넣는다. 거짓이면
+    // Wireframe view를 Lit으로 그리고 Error를 한 번 낸다(기본 거짓).
+    void SetWireframeFill(bool supported) noexcept {
+        wireframeFill_ = supported;
+    }
+
+    bool GetWireframeFill() const noexcept {
+        return wireframeFill_;
     }
 
     // voxel 전용 태양 그림자 view(36.6e절 BW5e — VoxelSun)를 만들 VoxelConeTracing 설정이다.
@@ -638,6 +652,10 @@ private:
     uint64 materialRevision_ = 0;
     uint64 unsupportedViews_ = 0;
     bool pathTracingUnsupportedReported_ = false;
+    // wireframe 채우기 능력과 그것이 없어 Wireframe view를 Lit으로 그린 것을 알렸는가(Error 한
+    // 번 — 42.5c절 RN6c)다.
+    bool wireframeFill_ = false;
+    bool wireframeUnsupportedReported_ = false;
     // 마스크·WPO·PDO section의 velocity 제외를 알렸는가(렌더러마다 Info 한 번 — 결정 RB7).
     bool velocityExclusionLogged_ = false;
     // directional 상한 초과를 알렸는가(렌더러마다 Warning 한 번 — 24.2절).

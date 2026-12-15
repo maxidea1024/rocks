@@ -1109,6 +1109,7 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
         auto captured =
             session_.CaptureInitialValues(*record->module, record->classIndex, record->initial);
         record->captured = captured && captured.Value() == sparks::VmCaptureOutcome::Captured;
+        record->captureDeferred = false;
         if (!captured) {
             Log::Warning(LogScriptReloadClasses,
                          "Sparks class {Class}: initial values were not captured after the reload "
