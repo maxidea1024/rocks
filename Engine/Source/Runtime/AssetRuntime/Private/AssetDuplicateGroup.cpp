@@ -30,6 +30,14 @@ AssetId AssetDuplicateGroup::CopyOf(AssetId original) const noexcept {
     return mapped == original ? AssetId{} : mapped;
 }
 
+Result<ObjectHandle> AssetDuplicateGroup::Source(AssetId original) const noexcept {
+    if (CopyOf(original).IsNull()) {
+        return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return lookup_(user_, original);
+}
+
 Result<Span<const uint8>>
 AssetDuplicateGroup::ReadSourceBulk(AssetId original, const BulkDataRef& ref) const noexcept {
     if (CopyOf(original).IsNull()) {
