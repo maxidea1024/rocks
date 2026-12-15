@@ -216,6 +216,14 @@ public:
     Result<void> RequestReload(Span<const sparks::BytecodeModule* const> modules,
                                sparks::VmReloadExecutions executions) noexcept;
 
+    // runtime이 옛 revision의 bytecode를 아직 쥐는지다(34장 e-D9 S4): runtime이 있고 정지 실행의 옛
+    // revision(RetiredModules)·옛 클래스·값 기록(RetiredClassRecords·RetiredValueRecords)·revision
+    // 교체 대기(PendingReplacements) 중 하나라도 있으면 참이다. 프로그램 소유자가 옛 세대의 모듈을
+    // 놓아도 되는지 본다(현재 목록과 대기 reload 요청의 모듈은 이것과 따로 쥔다).
+    //
+    //   if (!session.HoldsReplacedBytecode()) { olderPrograms.Clear(); }
+    bool HoldsReplacedBytecode() const noexcept;
+
     // 적용을 기다리는 요청이 있는지다.
     bool ReloadPending() const noexcept {
         return reloadPending_;

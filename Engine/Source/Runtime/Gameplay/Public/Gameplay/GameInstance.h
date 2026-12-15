@@ -244,8 +244,10 @@ public:
         return hasPendingOpen_;
     }
 
-    // OpenWorld가 만드는 World에 넣는 바깥 Subsystem 조회 창이다: GameInstance Subsystem을 먼저
-    // 보고 없으면 EngineSubsystem으로 넘긴다(16.3절 ERD10).
+    // OpenWorld가 만드는 World에 넣는 바깥 Subsystem 조회 창이다: GameInstance Subsystem →
+    // GameInstance 계약 키(`SubsystemKeyOf<input::ActionNameDictionary>()` — ActionNames(), 16.7절)
+    // → Engine::FindOuterObject(EngineSubsystem과 그 계약 키) 순이다(16.3절 ERD10). GameInstance
+    // 계층은 GameInstance Subsystem 초기화 뒤부터 정리 전까지 보인다.
     OuterSubsystemLookup SubsystemLookup() const noexcept;
 
 protected:

@@ -293,4 +293,40 @@ TEST(ScriptWorld_TravelRebindRules) {
     CHECK(logs.Warnings() >= expectedWarnings);
 }
 
+// 묶인 World의 파괴가 외부 보유로 미뤄진 동안(Shutdown이 TearingDown에서 멈춤) 새 World는 묶이지
+// 않고 원인 문장을 남긴다. 보유를 풀고 정리를 끝낸 뒤에는 다음 World가 묶인다(34장 e-D7 S1·e3-D9).
+TEST(ScriptWorld_TravelRefusedWhileDestroyIsDeferred) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    fixture.world = fixture.Make(1);
+    REQUIRE(fixture.world);
+    REQUIRE(fixture.world->Initialize());
+    REQUIRE(fixture.world->BeginPlay());
+    auto walker = fixture.world->SpawnActor(WalkerType);
+    REQUIRE(walker);
+    {
+        auto borrow = fixture.world->Resolve<Actor>(walker.Value());
+        REQUIRE(borrow);
+        CHECK(fixture.world->Shutdown().Error() == ErrorCode::Busy);
+        CHECK(fixture.world->State() == WorldState::TearingDown);
+        CHECK(fixture.session.BoundWorld() == fixture.world.Get());
+
+        UniquePtr<World> next = fixture.Make(2);
+        REQUIRE(next);
+        CHECK(next->Initialize().Error() == ErrorCode::InvalidArgument);
+        CHECK(fixture.session.BoundWorld() == fixture.world.Get());
+        CHECK(next->Shutdown().IsOk());
+    }
+
+    CHECK(logs.Contains("the script session is still bound to World Travel, whose destruction is "
+                        "deferred by an outside hold; release the hold before opening another "
+                        "World"));
+    REQUIRE(fixture.TravelOut());
+    fixture.world = fixture.Make(3);
+    REQUIRE(fixture.world);
+    REQUIRE(fixture.world->Initialize());
+    CHECK(fixture.session.BoundWorld() == fixture.world.Get());
+}
+
 } // namespace script_world_travel_tests_file
