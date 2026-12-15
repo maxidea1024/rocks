@@ -173,9 +173,11 @@ void WriteEditorCookRecordFile(EditorAssetSource::Impl& impl,
 }
 
 // 쿠킹 1–5단계다. 기록·handle 단위 실패는 표에 적고 Success다. 오류는 함수 오류(IO·할당 등 —
-// 호출자가 기록을 그 오류로 Failed로 둔다)다.
+// 호출자가 기록을 그 오류로 Failed로 둔다)다. listener가 있으면 OnPrepared packages 포인터 배열
+// 용량을 기록이 Cooked가 되기 전에 prepared에 잡는다(22.4.1 — 잡지 못하면 기록 실패).
 Result<void> RunEditorCook(EditorAssetSource::Impl& impl, uint32 recordIndex,
-                           EditorCookCounts& counts) noexcept {
+                           EditorCookCounts& counts,
+                           Array<const CookedManifestEntry*>& prepared) noexcept {
     Allocator& allocator = impl.allocator;
     const EditorAssetSourceConfig& config = impl.config;
     EditorPrepareRecord& record = impl.records[recordIndex];
@@ -331,6 +333,12 @@ Result<void> RunEditorCook(EditorAssetSource::Impl& impl, uint32 recordIndex,
         (void)results.TryPushBack(Move(copy));
     }
 
+    if (detail::HasEditorListeners(impl)) {
+        if (auto reserved = prepared.TryReserve(published.Size()); !reserved) {
+            return reserved;
+        }
+    }
+
     algo::Sort(results.View(),
                [](const CookedManifestEntry& left, const CookedManifestEntry& right) noexcept {
                    return GuidLess(left.asset.value, right.asset.value);
@@ -357,6 +365,29 @@ Result<void> RunEditorCook(EditorAssetSource::Impl& impl, uint32 recordIndex,
     return Result<void>::Success();
 }
 
+// Cooked가 된 기록의 OnPrepared를 부른다(닫기 전 — 22.4.1). prepared 용량은 RunEditorCook이
+// 결과 항목 수만큼 잡았다(할당 없음).
+void NotifyEditorRecordPrepared(EditorAssetSource::Impl& impl, const EditorPrepareRecord& record,
+                                Array<const CookedManifestEntry*>& prepared) noexcept {
+    const EditorAssetSourceConfig& config = impl.config;
+    prepared.Clear();
+    for (const CookedManifestEntry& entry : record.entries) {
+        (void)prepared.TryPushBack(&entry);
+    }
+
+    CookArtifactRequest request;
+    request.allocator = config.scratch != nullptr ? config.scratch : &impl.allocator;
+    request.files = config.files;
+    request.profile = &impl.profile;
+    request.settings = &impl.settings;
+    request.cookedRoot = impl.root.View();
+    request.nuggets = config.nuggets;
+    request.packages = Span<const CookedManifestEntry* const>(prepared.Data(), prepared.Size());
+    request.editorPackages = impl.packages.Get();
+    request.index = config.index;
+    detail::NotifyEditorPrepared(impl, request);
+}
+
 // 원천을 고장 상태로 둔다(쿠킹 6 — 열린 옛 판이 남아 이후 쿠킹이 낡은 판을 쓸 수 있다). 남은
 // Pending 기록은 모두 그 오류로 Failed다.
 void BreakEditorSource(EditorAssetSource::Impl& impl, ErrorCode error) noexcept {
@@ -381,11 +412,20 @@ Result<void> CookEditorRecord(EditorAssetSource::Impl& impl, uint32 recordIndex)
     const uint64 started = EditorCookNow(impl);
     EditorPrepareRecord& record = impl.records[recordIndex];
     EditorCookCounts counts;
-    if (auto ran = RunEditorCook(impl, recordIndex, counts); !ran) {
+    Array<const CookedManifestEntry*> prepared(impl.allocator);
+    if (auto ran = RunEditorCook(impl, recordIndex, counts, prepared); !ran) {
         Log::Error(detail::LogEditorAssetSource,
                    "Editor source preparation of {Root} failed: {Error}", record.root,
                    ErrorCodeName(ran.Error()));
         FailEditorCookRecord(record, ran.Error(), AssetDiagnosticCode::None, record.root, {});
+    }
+
+    // listener 시간은 쿠킹 시간과 따로 잰다(OnPrepared가 셰이더 묶음을 만들면 길다).
+    uint64 listenerTime = 0;
+    if (record.state == EditorPrepareRecordState::Cooked && HasEditorListeners(impl)) {
+        const uint64 notified = EditorCookNow(impl);
+        NotifyEditorRecordPrepared(impl, record, prepared);
+        listenerTime = EditorCookNow(impl) - notified;
     }
 
     // 원천 집합은 쿠킹 밖에서 패키지를 열지 않는다 — 빈 목록이면 이번에 연 것 전부다.
@@ -398,16 +438,28 @@ Result<void> CookEditorRecord(EditorAssetSource::Impl& impl, uint32 recordIndex)
     totals.lastTargets = counts.targets;
     totals.lastCooked = counts.cooked;
     totals.lastReused = counts.reused;
-    totals.lastNanoseconds = EditorCookNow(impl) - started;
+    totals.lastNanoseconds = EditorCookNow(impl) - started - listenerTime;
+    totals.lastListenerNanoseconds = listenerTime;
+    totals.listenerNanoseconds += listenerTime;
     if (!closed) {
         BreakEditorSource(impl, closed.Error());
         return closed;
     }
 
+    if (!HasEditorListeners(impl)) {
+        Log::Info(detail::LogEditorAssetSource,
+                  "Prepared {Root}: {Targets} assets, {Cooked} cooked, {Reused} reused, {Ms} ms",
+                  record.root, counts.targets, counts.cooked, counts.reused,
+                  totals.lastNanoseconds / EditorCookNanosecondsPerMillisecond);
+        return Result<void>::Success();
+    }
+
     Log::Info(detail::LogEditorAssetSource,
-              "Prepared {Root}: {Targets} assets, {Cooked} cooked, {Reused} reused, {Ms} ms",
+              "Prepared {Root}: {Targets} assets, {Cooked} cooked, {Reused} reused, {Ms} ms, "
+              "listeners {ListenerMs} ms",
               record.root, counts.targets, counts.cooked, counts.reused,
-              totals.lastNanoseconds / EditorCookNanosecondsPerMillisecond);
+              totals.lastNanoseconds / EditorCookNanosecondsPerMillisecond,
+              listenerTime / EditorCookNanosecondsPerMillisecond);
     return Result<void>::Success();
 }
 
