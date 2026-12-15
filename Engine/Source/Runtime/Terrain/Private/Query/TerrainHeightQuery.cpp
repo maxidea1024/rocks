@@ -114,10 +114,10 @@ void TerrainHeightQuery::RefreshBounds(int32 componentIndex) noexcept {
     componentMax_[component] = componentHigh;
 }
 
-bool TerrainHeightQuery::Locate(double x, double y, Location& location) const noexcept {
+Optional<TerrainQueryLocation> TerrainHeightQuery::Locate(double x, double y) const noexcept {
     ROCKS_ASSERT(math::IsFinite(x) && math::IsFinite(y));
     if (math::Abs(x) > QueryCoordinateLimit || math::Abs(y) > QueryCoordinateLimit) {
-        return false;
+        return NullOpt;
     }
 
     // 칸은 정수 정점 좌표에서 정한다(나눗셈 반올림으로 경계 너머 칸을 고르지 않게).
@@ -143,21 +143,21 @@ bool TerrainHeightQuery::Locate(double x, double y, Location& location) const no
         }
 
         if (component < 0) {
-            return false;
+            return NullOpt;
         }
     }
 
     const IntVec2 base = components_[static_cast<usize>(component)].sectionBase;
     const double localX = x - static_cast<double>(base.x);
     const double localY = y - static_cast<double>(base.y);
+    TerrainQueryLocation location;
     location.component = component;
-    location.quadX = static_cast<int32>(
+    location.quad.x = static_cast<int32>(
         math::Clamp<int64>(static_cast<int64>(math::Floor(localX)), 0, componentSizeQuads_ - 1));
-    location.quadY = static_cast<int32>(
+    location.quad.y = static_cast<int32>(
         math::Clamp<int64>(static_cast<int64>(math::Floor(localY)), 0, componentSizeQuads_ - 1));
-    location.fractionX = localX - location.quadX;
-    location.fractionY = localY - location.quadY;
-    return true;
+    location.fraction = Vec2d(localX - location.quad.x, localY - location.quad.y);
+    return location;
 }
 
 double TerrainHeightQuery::VertexHeight(int32 component, int32 vertexX,
@@ -188,53 +188,54 @@ void TerrainHeightQuery::CellPoints(int32 component, int32 quadX, int32 quadY, c
 }
 
 Optional<float> TerrainHeightQuery::SampleHeight(int32 vertexX, int32 vertexY) const noexcept {
-    Location location;
-    if (!Locate(vertexX, vertexY, location)) {
+    const Optional<TerrainQueryLocation> location = Locate(vertexX, vertexY);
+    if (!location) {
         return NullOpt;
     }
 
-    const IntVec2 base = components_[static_cast<usize>(location.component)].sectionBase;
+    const usize component = static_cast<usize>(location->component);
+    const IntVec2 base = components_[component].sectionBase;
     const int32 side = componentSizeQuads_ + 1;
     const usize vertex = static_cast<usize>((vertexY - base.y) * side + (vertexX - base.x));
-    return TerrainHeightCodec::ToLocalHeight(
-        components_[static_cast<usize>(location.component)].heights[vertex]);
+    return TerrainHeightCodec::ToLocalHeight(components_[component].heights[vertex]);
 }
 
 Optional<double> TerrainHeightQuery::SampleHeightAt(double x, double y) const noexcept {
-    Location location;
-    if (!Locate(x, y, location)) {
+    const Optional<TerrainQueryLocation> location = Locate(x, y);
+    if (!location) {
         return NullOpt;
     }
 
     // UE Chaos GetHeightNormalAt(HeightField.cpp:921–970)의 무게중심 보간을 풀어 쓴 식이다.
-    const int32 qx = location.quadX;
-    const int32 qy = location.quadY;
-    const double fx = location.fractionX;
-    const double fy = location.fractionY;
-    const double h0 = VertexHeight(location.component, qx, qy);
-    const double h3 = VertexHeight(location.component, qx + 1, qy + 1);
+    const int32 component = location->component;
+    const int32 qx = location->quad.x;
+    const int32 qy = location->quad.y;
+    const double fx = location->fraction.x;
+    const double fy = location->fraction.y;
+    const double h0 = VertexHeight(component, qx, qy);
+    const double h3 = VertexHeight(component, qx + 1, qy + 1);
     if (fx < fy) {
         // 삼각형 P0·P3·P2: 무게 (1 − fy, fx, fy − fx).
-        const double h2 = VertexHeight(location.component, qx, qy + 1);
+        const double h2 = VertexHeight(component, qx, qy + 1);
         return h0 * (1.0 - fy) + h3 * fx + h2 * (fy - fx);
     }
 
     // 삼각형 P0·P1·P3: 무게 (1 − fx, fx − fy, fy).
-    const double h1 = VertexHeight(location.component, qx + 1, qy);
+    const double h1 = VertexHeight(component, qx + 1, qy);
     return h0 * (1.0 - fx) + h1 * (fx - fy) + h3 * fy;
 }
 
 Optional<Vec3d> TerrainHeightQuery::SampleNormalAt(double x, double y,
                                                    const Vec3d& scale) const noexcept {
     ROCKS_ASSERT(QueryIsValidScale(scale));
-    Location location;
-    if (!Locate(x, y, location)) {
+    const Optional<TerrainQueryLocation> location = Locate(x, y);
+    if (!location) {
         return NullOpt;
     }
 
     Vec3d points[4];
-    CellPoints(location.component, location.quadX, location.quadY, scale, points);
-    const Vec3d normal = location.fractionX < location.fractionY
+    CellPoints(location->component, location->quad.x, location->quad.y, scale, points);
+    const Vec3d normal = location->fraction.x < location->fraction.y
                              ? Cross(points[3] - points[0], points[2] - points[0])
                              : Cross(points[1] - points[0], points[3] - points[0]);
     auto unit = normal.TryNormalize();

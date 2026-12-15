@@ -1,4 +1,6 @@
+#include <ContentHashing/ContentHasher.h>
 #include <Core/FileError.h>
+#include <Platform/Memory.h>
 #include <EditorBackend/ProjectBuild/SparksSourceScan.h>
 #include <Platform/File.h>
 
@@ -35,7 +37,12 @@ struct ScanState {
     usize pathBytes = 0;
     // 지금 폴더의 깊이다(프로젝트 폴더 = 0).
     uint32 depth = 0;
+    // 프로젝트 폴더 경로의 byte 수다(상대 경로는 그 뒤 '/' 다음부터).
+    usize rootBytes = 0;
     SparksSourceScan* out = nullptr;
+    // 원천 폴더 알림이다(없으면 null).
+    SparksSourceFolderVisitor visitor = nullptr;
+    void* visitorContext = nullptr;
     // 내려간 폴더에서 난 오류다(Descend가 열거를 멈출 때 둔다).
     ErrorCode error = ErrorCode::None;
 };
@@ -48,12 +55,37 @@ struct FolderVisit {
     uint32 folders = 0;
 };
 
+// 원천 파일 하나의 fingerprint 몫이다: (상대 경로, 크기, 수정 시각)의 BLAKE3 앞 8 byte.
+uint64 SparksSourceFingerprint(const ScanState& state, StringView name,
+                               const platform::FileInfo& info) noexcept {
+    ContentHasher hasher;
+    if (state.pathBytes > state.rootBytes) {
+        // 프로젝트 폴더 뒤 '/'를 빼고 하위 폴더 경로와 '/'를 넣는다.
+        hasher.Update(
+            Span<const uint8>(reinterpret_cast<const uint8*>(state.path) + state.rootBytes + 1,
+                              state.pathBytes - state.rootBytes - 1));
+        constexpr uint8 Separator = '/';
+        hasher.Update(Span<const uint8>(&Separator, 1));
+    }
+
+    hasher.Update(Span<const uint8>(reinterpret_cast<const uint8*>(name.Data()), name.ByteCount()));
+    uint8 values[sizeof(uint64) + sizeof(int64)];
+    platform::MemoryCopy(values, &info.size, sizeof(uint64));
+    platform::MemoryCopy(values + sizeof(uint64), &info.modifiedTicks, sizeof(int64));
+    hasher.Update(Span<const uint8>(values, sizeof(values)));
+    const ContentHash hash = hasher.Finish();
+    uint64 head = 0;
+    platform::MemoryCopy(&head, hash.bytes, sizeof(head));
+    return head;
+}
+
 void NoteFile(ScanState& state, StringView name, const platform::FileInfo& info) noexcept {
-    const bool package = EqualsIgnoringAsciiCase(name, SparksPackageFileName);
-    const bool source = name.EndsWith(SparksSourceExtension);
-    if (!package && !source) {
+    if (!IsSparksSourceFileName(name)) {
         return;
     }
+
+    const bool package = EqualsIgnoringAsciiCase(name, SparksPackageFileName);
+    state.out->fingerprint += SparksSourceFingerprint(state, name, info);
 
     if (package) {
         ++state.out->packages;
@@ -122,10 +154,20 @@ bool Descend(const platform::DirectoryEntry& entry, void* context) noexcept {
 
 Result<void> ScanFolder(ScanState& state) noexcept {
     FolderVisit visit{.state = &state};
+    const uint32 before = state.out->packages + state.out->sources;
     if (const platform::FileStatus listed =
             state.files->EnumerateDirectory(state.path, state.pathBytes, &VisitFiles, &visit);
         !listed) {
         return Result<void>::Failure(FileErrorCode(listed));
+    }
+
+    if (state.visitor != nullptr && state.out->packages + state.out->sources != before) {
+        // 프로젝트 폴더 뒤 '/'를 뺀 상대 경로다(프로젝트 폴더 자신은 빈 문자열).
+        const StringView relative = state.pathBytes > state.rootBytes
+                                        ? StringView(state.path + state.rootBytes + 1,
+                                                     state.pathBytes - state.rootBytes - 1)
+                                        : StringView();
+        state.visitor(relative, state.visitorContext);
     }
 
     if (visit.folders == 0) {
@@ -148,6 +190,14 @@ Result<void> ScanFolder(ScanState& state) noexcept {
 }
 
 } // namespace
+
+bool IsSparksSourceFileName(StringView name) noexcept {
+    // 확장자는 SparksTools Workspace와 같다(대소문자 구분, 확장자만인 이름 제외). 패키지 기술자는
+    // Rocks.Build가 File.Exists로 찾으므로 Windows에서 대소문자를 가리지 않는다.
+    return EqualsIgnoringAsciiCase(name, SparksPackageFileName) ||
+           (name.ByteCount() > SparksSourceExtension.ByteCount() &&
+            name.EndsWith(SparksSourceExtension, StringComparison::CaseSensitive));
+}
 
 bool IsSparksExcludedPath(StringView relative, bool directory) noexcept {
     usize start = 0;
@@ -179,6 +229,12 @@ bool IsSparksExcludedPath(StringView relative, bool directory) noexcept {
 
 Result<void> ScanSparksSources(platform::FileSystem& files, StringView projectDirectory,
                                SparksSourceScan& out) noexcept {
+    return ScanSparksSources(files, projectDirectory, out, nullptr, nullptr);
+}
+
+Result<void> ScanSparksSources(platform::FileSystem& files, StringView projectDirectory,
+                               SparksSourceScan& out, SparksSourceFolderVisitor visitor,
+                               void* context) noexcept {
     out = SparksSourceScan{};
     if (projectDirectory.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -199,8 +255,11 @@ Result<void> ScanSparksSources(platform::FileSystem& files, StringView projectDi
     }
 
     state.pathBytes = bytes;
+    state.rootBytes = bytes;
     state.files = &files;
     state.out = &out;
+    state.visitor = visitor;
+    state.visitorContext = context;
     if (auto scanned = ScanFolder(state); !scanned) {
         out = SparksSourceScan{};
         return scanned;

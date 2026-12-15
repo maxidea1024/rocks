@@ -1,5 +1,10 @@
 #include <Ai/Tests/BtMoveTestSupport.h>
 
+#include <Gameplay/Ai/CrowdAiController.generated.h>
+#include <Gameplay/Ai/CrowdAiController.h>
+#include <Gameplay/Ai/CrowdFollowingComponent.generated.h>
+#include <Gameplay/Ai/CrowdFollowingComponent.h>
+
 // AI4b1 시험이다(Docs/Design/AiRuntime 8.15절): behavior tree가 AI task owner가 되는 표·알림,
 // GameplayTaskBase의 기다림·중단, MoveTo·MoveDirectlyToward의 위치·Actor 이동과 실패, key 관찰과
 // 중단·멈춤, AI 설정. navmesh는 평평한 바닥이고 물리가 없어 Floating 이동은 받은 속도로 움직인다.
@@ -430,6 +435,52 @@ TEST(AiSettings_MoveDefaults) {
     MoveFixture fixture;
     REQUIRE(fixture.Start());
     CHECK(AiSettings::Find(fixture.Current()) == nullptr);
+}
+
+// EngineRuntime 42.23절: crowd AI 컨트롤러의 BT MoveTo(AiTaskMoveTo)는 crowd 경로 추종으로 가서
+// 목표에 닿고 끝 메시지로 task를 끝낸다. crowd 이동 방향은 crowd 갱신 hook만 정한다.
+TEST(BtTaskMoveTo_CrowdAiController) {
+    MoveNodeLogs logs;
+    ai_bt_test::TreeEnv scene;
+    REQUIRE(scene.registered);
+    const ObjectHandle board = MoveBoard(scene);
+    REQUIRE(!board.IsNull());
+    auto moveTree = BuildMoveTree<BtTaskMoveTo>(scene, board, 1, false, [&](auto& data) noexcept {
+        data.blackboardKey.selectedKeyName = scene.N("Goal");
+    });
+    REQUIRE(moveTree);
+    scene.control.For("Next").result = BtNodeResult::InProgress;
+
+    MoveFixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    REQUIRE(BuildMoveFloor(world));
+    // crowd는 navmesh를 지은 다음 Tick에 생긴다 — 빙의(등록) 전에 흘려 보낸다.
+    fixture.Frames(MoveStartFrames);
+    const Vec3d start(-300.0, MoveLineY, 0.0);
+    const Vec3d end(300.0, MoveLineY, 0.0);
+    const MoveAgent agent = SpawnMoveAgent<CrowdAiController>(world, start);
+    REQUIRE(!agent.pathFollowing.IsNull());
+    auto enabled = world.With<CrowdFollowingComponent>(
+        agent.pathFollowing,
+        [](CrowdFollowingComponent& value) noexcept { return value.IsCrowdSimulationEnabled(); });
+    REQUIRE(enabled);
+    CHECK(enabled.Value());
+    const ObjectHandle brain =
+        RunMoveTree(world, agent, moveTree.Value(), [end](BlackboardComponent& value) noexcept {
+            return value.SetValueAsVector(BlackboardKey{0}, end);
+        });
+    REQUIRE(!brain.IsNull());
+    fixture.Frames(MoveStartFrames);
+    CHECK(AgentStatus(world, agent) == PathFollowingStatus::Moving);
+    auto direction = world.With<CrowdFollowingComponent>(
+        agent.pathFollowing,
+        [](CrowdFollowingComponent& value) noexcept { return value.CrowdAgentMoveDirection(); });
+    REQUIRE(direction);
+    CHECK(direction.Value().x > 0.0);
+    REQUIRE(fixture.RunUntil([&]() noexcept { return Ran(scene, "Next") == 1; }));
+    CHECK(MoveDistance2D(AgentFeet(world, agent), end) < MoveAgentRadius * 2.0);
+    CHECK(QueueSize(world, agent) == 0);
 }
 
 } // namespace rocks::test::ai_bt_run::bt_move_test::bt_move_node_tests_file

@@ -24,6 +24,8 @@
 | 19 | 2026-12-16 | PU4e5b 메시지 문구 구현(code마다 `Loc("Plume.Compile.<code>")`, `FormatPlumeCompileMessage`, Localization 공개 의존, text-sync) — PU4e5 끝 |
 | 20 | 2026-12-16 | PU4e5 구현 리뷰 반영(24.27절 — 결합 메시지는 자리마다(`ParameterNotProvided`만 subject당 하나), 이미터 이름 메시지의 emitter, 틀 못 찾음 Warning, 즉시 상수 근원 없음 `CorruptData`, 캐시 적중 형식 한 번 읽기, 같은 이름 검사 이름 글 실패 오류, 스펙 낡은 문장) |
 | 21 | 2026-12-16 | PU4f 설계(6.12.13·6.12.14절): 세부 PU4f1–PU4f5, 원본 형식 `.rplumescript`·가져오기 `plume_script_source`(PlumeCook), 자리 `Engine/SourceArt/Plume`·`/Engine/Plume`(UE NICT 경로)·고정 id, golden 틀 `PlumeModuleBench`, 첫 모듈 Gravity Force(`Transient.PhysicsForce`), 근거 모으기(로컬 L 자산 평문 — PUO1), PUD94·PUD95 |
+| 22 | 2026-12-16 | PU4f 설계 리뷰 반영(24.28절): PU4f1을 a(형식·가져오기)·b(갱신만 읽는 속성 — PUD96, UE `BuildMissingDefaults`, `AttributeDefaultNotConstant`·PUO13)·c(fixture·id 표·golden 틀·Gravity)로 나눔, 입자 생성 묶음을 힘·적분 앞으로(PU4f2·PU4f3 바꿈), PU4f5에 `spawnInfo` 열 검사·판 올림·`NiagaraClearEachFrame`, Text 칸 Localized(결정적 id), 쓸 수 없는 칸 `version.id`, 정규 순서 저장, 역할 검사(라이브러리 역할·출력 노드 하나), 버전 교체 규칙, 무작위 v4 Guid·고유 검사, 고정 id 표 배열, 엔진 자산 검사(기록 해시·임포터 판·패키지 그래프), 호출 대상 검사·PUO14, golden float 차례·형식 경유 실행, 공용 fixture `PlumeTestFixtures` |
+| 23 | 2026-12-16 | PU4f1a 구현에 맞춘 정정(6.12.13·6.12.14절): 종류 검사(모르는 노드 종류는 가져오기가 막음 — 공통 불변식은 미해석 노드를 허용), Plume.Output은 끄기가 없어 꺼진 출력 노드는 GI13, 등록 시험은 `RegisterPlumeScriptSourceImporter`(제품 묶음은 PU4f1c 실제 가져오기가 확인) |
 
 ## 리뷰 기록
 
@@ -54,3 +56,4 @@
 - [24.25 PU4e3 구현 리뷰](24-Revisions/24.25-Pu4e3Review.ko.md)
 - [24.26 PU4e4 구현 리뷰](24-Revisions/24.26-Pu4e4Review.ko.md)
 - [24.27 PU4e5 구현 리뷰](24-Revisions/24.27-Pu4e5Review.ko.md)
+- [24.28 PU4f 설계 리뷰](24-Revisions/24.28-Pu4fDesignReview.ko.md)

@@ -84,6 +84,12 @@ void ProjectRebuildWindow::Tick() noexcept {
         }
     }
 
+    // 저장 compile 도구가 끝났으면 빌드 도구를 시작한다(b-D7 — 셸 프레임이 저장 compile Tick을 먼저
+    // 부른다).
+    if (toolGate_.TakeReady()) {
+        LaunchTool();
+    }
+
     if (phase_ != ProjectRebuildPhase::Building) {
         // 창 X로 취소한 빌드는 창 없이 끝까지 회수한다.
         if (rebuild_.State() == ProjectRebuildState::Running) {
@@ -240,13 +246,25 @@ void ProjectRebuildWindow::StartRebuild() noexcept {
         return;
     }
 
+    // 한 번에 도구 하나다: 돌던 저장 compile은 취소하고 끝난 것을 본 뒤 시작한다(b-D7).
+    if (!toolGate_.Acquire()) {
+        SetPhase(ProjectRebuildPhase::Building);
+        SetStatusLine(ProjectRebuildWaitingText);
+        return;
+    }
+
+    LaunchTool();
+}
+
+void ProjectRebuildWindow::LaunchTool() noexcept {
     const ProjectRebuildRequest request{.tool = tool_.Tool(),
                                         .sdkRoot = tool_.SdkRoot(),
                                         .projectDirectory = input_.projectDirectory,
                                         .projectName = input_.projectName,
                                         .configuration = input_.configuration};
     if (auto started = rebuild_.Start(request); !started) {
-        // 까닭은 ProjectRebuild가 Error로 남겼다.
+        // 까닭은 ProjectRebuild가 Error로 남겼다(Prompt가 저장 compile을 놓는다).
+        SetPhase(ProjectRebuildPhase::Prompt);
         SetStatusLine(
             ProjectRebuildFailedText.Format({{"Reason", Text::FromValue(rebuild_.FailureText())}}));
         return;
@@ -259,9 +277,18 @@ void ProjectRebuildWindow::StartRebuild() noexcept {
 }
 
 void ProjectRebuildWindow::CancelRebuild() noexcept {
-    if (phase_ == ProjectRebuildPhase::Building) {
-        rebuild_.Cancel();
+    if (phase_ != ProjectRebuildPhase::Building) {
+        return;
     }
+
+    // 아직 빌드 도구를 시작하지 않았다(저장 compile을 기다리는 중).
+    if (toolGate_.IsWaiting()) {
+        SetPhase(ProjectRebuildPhase::Prompt);
+        SetStatusLine(ProjectRebuildCancelledText);
+        return;
+    }
+
+    rebuild_.Cancel();
 }
 
 void ProjectRebuildWindow::ContinueWithoutModules() noexcept {
@@ -307,8 +334,12 @@ void ProjectRebuildWindow::HandleClosed(int32) noexcept {
     case ProjectRebuildPhase::Building:
         Log::Info(LogEditorFramework,
                   "The project rebuild window was closed; cancelling the build");
-        rebuild_.Cancel();
-        phase_ = ProjectRebuildPhase::Prompt;
+        if (!toolGate_.IsWaiting()) {
+            rebuild_.Cancel();
+        }
+
+        // 취소한 빌드 도구가 끝날 때까지 저장 compile을 붙잡는다(OnFinished가 놓는다).
+        ChangePhase(ProjectRebuildPhase::Prompt);
         ContinueWithoutModules();
         break;
     case ProjectRebuildPhase::RelaunchFailed:
@@ -327,8 +358,9 @@ void ProjectRebuildWindow::OnOutputLine(StringView, bool) noexcept {
 }
 
 void ProjectRebuildWindow::OnFinished(const ProjectRebuild& rebuild) noexcept {
-    // 창을 닫아 취소한 빌드다(창이 없다).
+    // 창을 닫아 취소한 빌드다(창이 없다) — 이제 저장 compile을 놓는다.
     if (phase_ != ProjectRebuildPhase::Building) {
+        toolGate_.Update(phase_, false);
         return;
     }
 
@@ -382,8 +414,13 @@ void ProjectRebuildWindow::RequestShellClose() noexcept {
     primary_->NativeWindow().RequestClose();
 }
 
-void ProjectRebuildWindow::SetPhase(ProjectRebuildPhase phase) noexcept {
+void ProjectRebuildWindow::ChangePhase(ProjectRebuildPhase phase) noexcept {
     phase_ = phase;
+    toolGate_.Update(phase, rebuild_.State() == ProjectRebuildState::Running);
+}
+
+void ProjectRebuildWindow::SetPhase(ProjectRebuildPhase phase) noexcept {
+    ChangePhase(phase);
     if (!dialog_) {
         return;
     }

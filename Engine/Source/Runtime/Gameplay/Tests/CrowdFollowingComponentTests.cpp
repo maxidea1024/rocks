@@ -8,6 +8,8 @@
 #include <Gameplay/Ai/AiController.generated.h>
 #include <Gameplay/Ai/AiController.h>
 #include <Gameplay/Ai/CrowdFollowingComponent.generated.h>
+#include <Gameplay/Ai/CrowdAiController.generated.h>
+#include <Gameplay/Ai/CrowdAiController.h>
 #include <Gameplay/Ai/CrowdFollowingComponent.h>
 #include <Gameplay/Ai/PathFollowingComponent.generated.h>
 #include <Gameplay/Ai/PathFollowingComponent.h>
@@ -606,6 +608,22 @@ TEST(CrowdFollowing_NoCrowdWarnsOnce) {
         CHECK(value.EffectiveSimulationState() == CrowdSimulationState::Disabled);
         value.Cleanup();
         value.Initialize();
+    }));
+    logs.Pump();
+    CHECK(counter.warnings == 1);
+
+    // Preview World는 crowd가 없어도 조용하다(navigation이 없는 것이 정상이다).
+    Fixture preview(false);
+    preview.game.defaultMap.kind = WorldKind::Preview;
+    REQUIRE(preview.Start());
+    World& previewWorld = preview.Current();
+    REQUIRE(previewWorld.Kind() == WorldKind::Preview);
+    const Walker previewWalker = SpawnWalker(previewWorld, Vec3d());
+    REQUIRE(!previewWalker.crowd.IsNull());
+    Initialize(previewWorld, previewWalker);
+    CHECK(WithCrowd(previewWorld, previewWalker, [](CrowdFollowingComponent& value) noexcept {
+        CHECK(!value.IsCrowdRegistered());
+        CHECK(value.EffectiveSimulationState() == CrowdSimulationState::Disabled);
     }));
     logs.Pump();
     CHECK(counter.warnings == 1);
@@ -1465,6 +1483,75 @@ TEST(CrowdFollowing_FilteredPathAvoidsExcludedArea) {
     CHECK(record.last.code == PathFollowingResultCode::Success);
     CHECK(!entered);
     CHECK(Distance2D(FeetOf(world, walker), goal) < ArriveTolerance);
+}
+
+// 42.23절: crowd AI 컨트롤러의 경로 추종은 생성 형이 CrowdFollowingComponent다. 빙의하면 crowd에
+// 등록하고 MoveToLocation이 crowd 조향(직접 이동 속도)으로 목표에 닿는다. 빙의를 풀면 빠지고 다시
+// 빙의하면 다시 등록한다. 경로 추종이 하나라 넘겨받기 Warning이 없다.
+TEST(CrowdAiController_PossessMovesThroughCrowd) {
+    CrowdWarningCounter counter("takes over nav movement");
+    CrowdLogs logs(counter);
+    REQUIRE(logs.started);
+    LogInstallScope installed(logs.logs);
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    REQUIRE(BuildFloorNavmesh(world) != nullptr);
+    fixture.Frames(SettleFrames);
+    const Vec3d start(-300.0, LineY, 0.0);
+    const Vec3d goal(300.0, LineY, 0.0);
+    auto pawn = world.SpawnActor<CrowdCapsulePawn>(SpawnParams::At(
+        Transform(Quatd::Identity(), start + Vec3d(0.0, 0.0, static_cast<double>(AgentHalfHeight)),
+                  Vec3d::One())));
+    REQUIRE(pawn);
+    auto ai = world.SpawnActor<CrowdAiController>();
+    REQUIRE(ai);
+    Walker walker;
+    walker.pawn = pawn.Value();
+    auto movement = world.With<Pawn>(
+        walker.pawn, [](Pawn& value) noexcept { return value.MovementComponentHandle(); });
+    REQUIRE(movement);
+    walker.movement = movement.Value();
+    auto following = world.With<AiController>(
+        ai.Value(), [](AiController& value) noexcept { return value.PathFollowingHandle(); });
+    REQUIRE(following);
+    walker.crowd = following.Value();
+    // 생성 형이 crowd 경로 추종이다.
+    REQUIRE(WithCrowd(world, walker, [](CrowdFollowingComponent&) noexcept {}));
+
+    const uint32 baseline = CrowdAgentCount(world);
+    auto possess = [&]() noexcept {
+        auto possessed = world.With<Controller>(
+            ai.Value(), [&](Controller& value) noexcept { return value.Possess(walker.pawn); });
+        return possessed.IsOk();
+    };
+    REQUIRE(possess());
+    CHECK(CrowdAgentCount(world) == baseline + 1);
+    CHECK(WithCrowd(world, walker, [](CrowdFollowingComponent& value) noexcept {
+              return value.IsCrowdSimulationEnabled();
+          }).Value());
+
+    auto moved = world.With<AiController>(
+        ai.Value(), [&](AiController& value) noexcept { return value.MoveToLocation(goal); });
+    REQUIRE(moved);
+    REQUIRE(moved.Value().code == PathFollowingRequestResultCode::RequestSuccessful);
+    // crowd 이동 방향은 crowd 갱신 hook만 정한다(부모 경로 추종 이동이면 0으로 남는다).
+    fixture.Frames(SettleFrames);
+    CHECK(WithCrowd(world, walker, [](CrowdFollowingComponent& value) noexcept {
+              return value.CrowdAgentMoveDirection().x > 0.0;
+          }).Value());
+    CHECK(RunUntilIdle(fixture, world, walker) < MaxMoveFrames);
+    CHECK(Distance2D(FeetOf(world, walker), goal) < ArriveTolerance);
+    CHECK(MovementOf(world, walker).directMoves > 0);
+
+    // 빙의를 풀면 crowd에서 빠지고 다시 빙의하면 다시 등록한다.
+    REQUIRE(
+        world.With<Controller>(ai.Value(), [](Controller& value) noexcept { value.UnPossess(); }));
+    CHECK(CrowdAgentCount(world) == baseline);
+    REQUIRE(possess());
+    CHECK(CrowdAgentCount(world) == baseline + 1);
+    logs.Pump();
+    CHECK(counter.warnings == 0);
 }
 
 } // namespace gameplay_crowd_following_tests_file

@@ -173,21 +173,25 @@ void InterpolateAnimation(ClothSolverState& state, const ClothSolverLod& lod,
     }
 }
 
-void UpdateClothScales(ClothSolverCloth& cloth, const ClothSolverFrame& frame) noexcept {
+void UpdateClothScales(ClothSolverCloth& cloth, const ClothSolverFrame& frame,
+                       bool advancing) noexcept {
     cloth.meshScale = frame.meshScale;
     cloth.maxDistanceScale = frame.maxDistanceScale;
-    // UE는 delta 0 프레임에 Update를 하지 않아 dirty가 남는다(Simulate_AnyThread 조기 반환).
-    if (!(frame.deltaTime > 0.0f)) {
-        return;
+    const ClothWeightedValue& tetherScale = cloth.data->config.tetherScale;
+    const bool dirty = !cloth.tetherScaleConfirmed ||
+                       !ClothSameScaleValue(cloth.confirmedTetherScale.low, tetherScale.low) ||
+                       !ClothSameScaleValue(cloth.confirmedTetherScale.high, tetherScale.high);
+    if (dirty) {
+        cloth.tetherMeshScale = frame.meshScale;
     }
 
-    const ClothWeightedValue& tetherScale = cloth.data->config.tetherScale;
-    if (!cloth.tetherScaleObserved ||
-        !ClothSameScaleValue(cloth.observedTetherScale.low, tetherScale.low) ||
-        !ClothSameScaleValue(cloth.observedTetherScale.high, tetherScale.high)) {
-        cloth.tetherScaleObserved = true;
-        cloth.observedTetherScale = tetherScale;
-        cloth.tetherMeshScale = frame.meshScale;
+    // UE ClearDirtyFlags는 진행한 Update 뒤에만 있다. Update(0)은 적용만 하고 dirty를 남기므로,
+    // 값을 확정 값으로 되돌려도 다음 진행이 다시 적용하도록 확정을 푼다(9.8.3절).
+    if (advancing) {
+        cloth.tetherScaleConfirmed = true;
+        cloth.confirmedTetherScale = tetherScale;
+    } else if (dirty) {
+        cloth.tetherScaleConfirmed = false;
     }
 }
 

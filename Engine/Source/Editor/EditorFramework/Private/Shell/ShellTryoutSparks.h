@@ -14,6 +14,7 @@ class TextLiteral;
 namespace rocks::editor {
 
 class ShellTryoutSettings;
+struct SparksSourceScan;
 
 // Tryout이 돌릴 Sparks 프로그램의 프로젝트 재료다(Docs/Design/ScriptRuntime/35-EI6f.ko.md 32.93절
 // f-D1 — 프로젝트 Editor 타깃 출력의 목록). 하나라도 비면 스크립트 없이 돈다(엔진 전용 Strata·시험
@@ -33,7 +34,7 @@ inline constexpr usize TryoutProgramFileBytes = 1024;
 // 설정 boot의 봉인 전 대입으로 넘기고, Engine Subsystem 목록에 ScriptGameSubsystem을 더한다.
 //
 // 사용(ShellTryout::StartSession):
-//   ShellTryoutSparks sparks(allocator, scripts, &NotifyFunction, this);
+//   ShellTryoutSparks sparks(allocator, scripts, known, &NotifyFunction, this);
 //   if (!sparks.Boot(tryoutSettings)) { /* 시작 실패 */ }
 //   sparks.AddEngineSubsystems(storage, count);
 //
@@ -44,7 +45,10 @@ public:
     using NotifyFunction = void (*)(const TextLiteral& text, StringView detail,
                                     void* state) noexcept;
 
-    ShellTryoutSparks(Allocator& allocator, ShellTryoutScripts scripts, NotifyFunction notify,
+    // known은 저장 감시가 아는 지금 원천 상태다(없으면 null — 판정이 훑는다, 32.97절 b-D8). 이
+    // 객체보다 오래 산다.
+    ShellTryoutSparks(Allocator& allocator, ShellTryoutScripts scripts,
+                      const SparksSourceScan* known, NotifyFunction notify,
                       void* notifyState) noexcept;
 
     ShellTryoutSparks(const ShellTryoutSparks&) = delete;
@@ -76,6 +80,7 @@ private:
     void Notify(const TextLiteral& text, StringView detail) const noexcept;
 
     ShellTryoutScripts material_;
+    const SparksSourceScan* known_ = nullptr;
     NotifyFunction notify_ = nullptr;
     void* notifyState_ = nullptr;
     StringBuilder<TryoutProgramFileBytes> programFile_;
