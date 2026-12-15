@@ -28,6 +28,7 @@
 #include <Navigation/NavRelevantComponent.h>
 #include <Navigation/NavigationSettings.generated.h>
 #include <Navigation/NavigationSettings.h>
+#include <Navigation/NavigationAllocator.h>
 #include <Navigation/NavigationModule.h>
 #include <Navigation/NavigationWorldSubsystem.h>
 #include <Navigation/SplineNavModifierComponent.generated.h>
@@ -131,8 +132,8 @@ public:
     }
 
     Result<void> BuildBodyGeometry(BodyGeometry& out) const noexcept override {
-        static SystemAllocator pointAllocator;
-        auto points = SharedPtr<ConvexHullPoints>::TryMake(pointAllocator, pointAllocator);
+        auto points =
+            SharedPtr<ConvexHullPoints>::TryMake(NavigationAllocator(), NavigationAllocator());
         if (!points) {
             return Result<void>::Failure(points.Error());
         }
@@ -819,15 +820,15 @@ TEST(NavModifierComponent_ConvexElementPosition) {
     REQUIRE(geometry.modifiers.Size() == 1u);
     CHECK(geometry.modifiers[0].shape == NavAreaShape::Box);
     const Box<double>& bounds = geometry.modifiers[0].bounds;
-    auto near = [](double value, double expected) noexcept {
+    auto isNear = [](double value, double expected) noexcept {
         return math::Abs(value - expected) <= ConvexPositionTolerance;
     };
-    CHECK(near(bounds.min.x, 35.0));
-    CHECK(near(bounds.max.x, 45.0));
-    CHECK(near(bounds.min.y, 0.0));
-    CHECK(near(bounds.max.y, 20.0));
-    CHECK(near(bounds.min.z, -3.0));
-    CHECK(near(bounds.max.z, 3.0));
+    CHECK(isNear(bounds.min.x, 35.0));
+    CHECK(isNear(bounds.max.x, 45.0));
+    CHECK(isNear(bounds.min.y, 0.0));
+    CHECK(isNear(bounds.max.y, 20.0));
+    CHECK(isNear(bounds.min.z, -3.0));
+    CHECK(isNear(bounds.max.z, 3.0));
 }
 
 // Navigation 2.7.3절: transformUpdated는 루트와 자손이 각자 낸다.
