@@ -83,8 +83,13 @@ void SkinLod(const ClothingData& data, const ClothSimMesh& mesh, const ClothSolv
             normal += boneMatrix.TransformVector(referenceNormal) * weight;
         }
 
-        positions[vertex] = componentToSolver.TransformPoint(position);
-        normals[vertex] = cloth_math::GetSafeNormal(componentToSolver.TransformVector(normal));
+        // UE FTransform3f::TransformPosition·TransformVector처럼 회전을 다시 정규화하지
+        // 않는다(float로 좁힌 회전은 길이가 정확히 1이 아니다 — 9.2.3절).
+        const Quat& rotation = componentToSolver.rotation;
+        positions[vertex] = rotation.RotateVector(position * componentToSolver.scale) +
+                            componentToSolver.translation;
+        normals[vertex] =
+            cloth_math::GetSafeNormal(rotation.RotateVector(normal * componentToSolver.scale));
     }
 }
 

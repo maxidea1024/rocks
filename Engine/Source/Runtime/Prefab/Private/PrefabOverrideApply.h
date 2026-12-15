@@ -46,6 +46,10 @@ struct AddedNodePlan {
     // 검토 노드다(Record 버전이 지금 타입 버전과 다름, 또는 그 선언 subobject 노드가 그렇다 —
     // P4-D4, 13.6.3절). 만들지 않는다.
     bool reviewed = false;
+    // 선언 subobject 노드 Record의 header 형이 지금 표 형과 다르다(소유 클래스의 SubobjectClass
+    // 교체가 바뀌었다 — Docs/Design/Prefab 16.40.5절 개정 174). 검토 노드이고 옮김도 그 Record를
+    // 올리지 않는다(그 형의 migrate가 아니다).
+    bool retyped = false;
     // 흡수 후보 실효 노드 번호다(Docs/Design/Prefab/17-Pf7cApply.ko.md 16.28.7·16.29절 — Apply로
     // 원형에 들어간 추가 노드). 같은 NodeGuid의 원형 노드가 부모와 같은 층·경로에 있고(최상위
     // 추가 Actor는 주 층 빈 경로 루트, 선언 subobject는 흡수한 소유 노드의 그 SubobjectGuid 노드)
@@ -56,6 +60,30 @@ struct AddedNodePlan {
     // 다르면(중첩 경로·층) 흡수해도 옛 Entity 참조가 그 노드로 풀리지 않는다.
     bool absorbKeepsEntity = false;
 };
+
+// 원형 선언 subobject 노드의 대신 행이다(Docs/Design/Prefab 16.40.5절 개정 174). 지금 표 형에
+// typeVersions 행이 없을 때 그 노드의 항목을 기록한 형으로 보는 행 번호(set.typeVersions 위치)와
+// 그 행 형의 지금 스키마 버전이다. 없으면 row가 MissingNode다.
+struct RetypedRow {
+    uint32 row = NumericLimits<uint32>::Max();
+    uint32 version = 0;
+};
+
+// 원형 노드 하나의 형이다(Docs/Design/Prefab 16.36절 M1a·16.40.5절). type은 지금 형(선언
+// subobject는 소유 노드 타입의 subobject 표 형), field는 선언 subobject면 소유 필드 선언 형
+// T(ObjectRef<T>의 T — 객체 노드는 빈 TypeId)다. 모르면(소유 타입 미등록·표에 없음) 둘 다 빈
+// TypeId다.
+struct ArchetypeNodeTypes {
+    TypeId type{};
+    TypeId field{};
+};
+
+// 원형 노드 node(층 안 번호)의 형이다. 선언 subobject는 소유 노드 형을 먼저 풀고 그 타입의
+// subobject 표와 필드에서 찾는다. depth는 소유 사슬 상한이다(잘못된 표의 순환을 끊는다 — 보통
+// archetype.NodeCount()). 오류: 타입 조회의 NotFound 밖 오류.
+Result<ArchetypeNodeTypes> ResolveArchetypeNodeTypes(TypeRegistry& types,
+                                                     const PrefabArchetype& archetype, uint32 node,
+                                                     uint32 depth) noexcept;
 
 // 층 묶음의 층 하나다(Docs/Design/Prefab 15.16절): 0번은 주 층(attach 빈 Guid), 그 뒤는 집합의
 // NestedInstance 추가 노드마다 그 펼친 원형(attach = 그 추가 노드 NodeGuid G)이다.
@@ -70,7 +98,7 @@ struct OverridePlanLayer {
 struct OverridePlan {
     explicit OverridePlan(Allocator& allocator) noexcept
         : nodes(allocator), collided(allocator), skip(allocator), roots(allocator),
-          rootGuids(allocator), added(allocator), layerStarts(allocator) {
+          rootGuids(allocator), added(allocator), layerStarts(allocator), retyped(allocator) {
     }
 
     const PrefabOverrideSet* set = nullptr;
@@ -99,6 +127,15 @@ struct OverridePlan {
     Array<AddedNodePlan> added;
     // 층마다 실효 노드 시작 번호다(층 수 — 0번은 0).
     Array<uint32> layerStarts;
+    // 원형 노드 주소 k(1..archetypeNodes)마다 대신 행이다(Docs/Design/Prefab 16.40.5절 개정 174 —
+    // 항목이 있는 원형 선언 subobject 노드의 지금 표 형에 행이 없고, 소유 필드 선언 형 T의 파생인
+    // 등록 행 후보가 하나일 때만 채운다). 그런 주소가 없으면 비었다.
+    Array<RetypedRow> retyped;
+
+    // 원형 노드 주소 address(1부터)의 대신 행이다(없으면 row가 MissingNode).
+    RetypedRow Retyped(uint32 address) const noexcept {
+        return address >= 1 && address <= retyped.Size() ? retyped[address - 1] : RetypedRow{};
+    }
 
     // 층 layer의 원형 노드 수다.
     uint32 LayerCount(uint32 layer) const noexcept {

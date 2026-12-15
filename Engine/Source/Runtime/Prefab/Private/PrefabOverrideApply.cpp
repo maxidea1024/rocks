@@ -11,6 +11,7 @@
 #include <ObjectSerialization/PartialRecord.h>
 #include <Prefab/PrefabBody.h>
 #include <Prefab/PrefabLimits.h>
+#include <Serialization/Record.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/SceneComponent.generated.h>
@@ -128,7 +129,150 @@ bool MissingEditorOnlyStep(const TypeLease& lease, Span<const Guid> path) noexce
     return false;
 }
 
+// 원형 선언 subobject 노드의 대신 행(Docs/Design/Prefab 16.40.5절 개정 174)을 out.retyped에 채운다.
+// 항목(값·key)이 있는 주소만 본다. 지금 표 형에 행이 있으면 그 행이 정하므로 넘긴다. 후보는 표 형이
+// 아닌 등록 행 형 가운데 소유 필드 선언 형 T의 파생이고, 하나일 때만 대신 행이다(둘 이상·없음은
+// 어느 형으로 기록했는지 가를 수 없어 지금처럼 검토다).
+template <typename Locate>
+Result<void> FillRetypedRows(TypeRegistry& types, Span<const OverridePlanLayer> layers,
+                             const PrefabOverrideSet& set, OverridePlan& out,
+                             Locate&& locate) noexcept {
+    out.retyped.Clear();
+    if (set.typeVersions.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    auto fill = [&](uint32 address) noexcept -> Result<void> {
+        if (address == 0 || address > set.archetypeNodes ||
+            out.Retyped(address).row != MissingNode) {
+            return Result<void>::Success();
+        }
+
+        const uint32 node = out.nodes[address - 1];
+        if (node == MissingNode) {
+            return Result<void>::Success();
+        }
+
+        usize layer = 0;
+        uint32 local = 0;
+        locate(node, layer, local);
+        const PrefabArchetype& archetype = *layers[layer].archetype;
+        if (archetype.NodeInfo()[local].kind != PrefabNodeKind::ClassSubobject) {
+            return Result<void>::Success();
+        }
+
+        auto resolved = ResolveArchetypeNodeTypes(types, archetype, local, archetype.NodeCount());
+        if (!resolved) {
+            return Result<void>::Failure(resolved.Error());
+        }
+
+        const ArchetypeNodeTypes found = resolved.Value();
+        uint32 version = 0;
+        if (found.type == TypeId{} || found.field == TypeId{} ||
+            FindTypeVersion(set.typeVersions.View(), found.type, version)) {
+            return Result<void>::Success();
+        }
+
+        RetypedRow candidate;
+        usize candidates = 0;
+        for (uint32 row = 0; row < set.typeVersions.Size(); ++row) {
+            auto lease = types.Acquire(set.typeVersions[row].type);
+            if (!lease) {
+                if (lease.Error() == ErrorCode::NotFound ||
+                    lease.Error() == ErrorCode::TypeMismatch) {
+                    continue;
+                }
+
+                return Result<void>::Failure(lease.Error());
+            }
+
+            if (lease.Value().IsA(found.field)) {
+                ++candidates;
+                candidate = RetypedRow{row, lease.Value().Schema().version};
+            }
+        }
+
+        if (candidates != 1) {
+            return Result<void>::Success();
+        }
+
+        if (out.retyped.IsEmpty() && !out.retyped.TryResize(set.archetypeNodes)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        out.retyped[address - 1] = candidate;
+        return Result<void>::Success();
+    };
+
+    // 두 목록은 주소 순이라 같은 주소는 이어 있다 — 주소마다 한 번 본다.
+    uint32 previous = 0;
+    for (const PrefabValueOverride& entry : set.values) {
+        if (entry.address == previous) {
+            continue;
+        }
+
+        previous = entry.address;
+        if (auto filled = fill(entry.address); !filled) {
+            return filled;
+        }
+    }
+
+    previous = 0;
+    for (const PrefabKeyOverride& entry : set.keys) {
+        if (entry.address == previous) {
+            continue;
+        }
+
+        previous = entry.address;
+        if (auto filled = fill(entry.address); !filled) {
+            return filled;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
+
+Result<ArchetypeNodeTypes> ResolveArchetypeNodeTypes(TypeRegistry& types,
+                                                     const PrefabArchetype& archetype, uint32 node,
+                                                     uint32 depth) noexcept {
+    using Out = Result<ArchetypeNodeTypes>;
+    const PrefabArchetypeNodeType slot = archetype.NodeType(node);
+    if (!(slot.type == TypeId{})) {
+        return Out::Success(ArchetypeNodeTypes{slot.type, TypeId{}});
+    }
+
+    if (depth == 0 || slot.owner >= archetype.NodeCount()) {
+        return Out::Success(ArchetypeNodeTypes{});
+    }
+
+    auto owner = ResolveArchetypeNodeTypes(types, archetype, slot.owner, depth - 1);
+    if (!owner || owner.Value().type == TypeId{}) {
+        return owner;
+    }
+
+    auto lease = types.Acquire(owner.Value().type);
+    if (!lease) {
+        return lease.Error() == ErrorCode::NotFound ? Out::Success(ArchetypeNodeTypes{})
+                                                    : Out::Failure(lease.Error());
+    }
+
+    ArchetypeNodeTypes result;
+    for (const SubobjectSchema& subobject : lease.Value().Schema().subobjects) {
+        if (subobject.id == slot.subobject) {
+            result.type = subobject.type;
+        }
+    }
+
+    for (const FieldSchema& field : lease.Value().Schema().fields) {
+        if (field.id == slot.subobject) {
+            result.field = field.value.type;
+        }
+    }
+
+    return Out::Success(result.type == TypeId{} ? ArchetypeNodeTypes{} : result);
+}
 
 Result<void> BuildOverridePlan(const PrefabArchetype& archetype, TypeRegistry& types,
                                const PrefabOverrideSet& set, bool cooked, OverridePlan& out,
@@ -287,6 +431,11 @@ Result<void> BuildOverridePlan(Span<const OverridePlanLayer> layers, TypeRegistr
 
         local = node - out.layerStarts[layer];
     };
+
+    // 교체가 바뀐 원형 선언 subobject 노드의 대신 행(Docs/Design/Prefab 16.40.5절 개정 174).
+    if (auto filled = FillRetypedRows(types, layers, set, out, locate); !filled) {
+        return filled;
+    }
 
     // 삭제 표지: 사라진 노드 삭제는 목적 달성이라 넘긴다. 선언 subobject는 소유 객체가 늘 만든다.
     if (!set.removed.IsEmpty()) {
@@ -479,11 +628,21 @@ Result<void> BuildOverridePlan(Span<const OverridePlanLayer> layers, TypeRegistr
             }
         }
 
+        // 선언 subobject Record의 header 형이 지금 표 형과 다르면(SubobjectClass 교체가 바뀌었다 —
+        // Docs/Design/Prefab 16.40.5절 개정 174) 그 Record는 이 형에 적용할 수 없다(부분 Record는
+        // header 형이 객체 형과 같아야 한다). 버전이 다른 경우처럼 검토다. header를 읽지 못하면
+        // 적용이 그 오류를 알린다.
+        if (plan.known && node.kind == PrefabAddedNodeKind::DeclaredSubobject &&
+            !node.record.IsEmpty()) {
+            auto header = ReadRecordHeader(node.record.View());
+            plan.retyped = header && !(header.Value().schema == plan.lease.Schema().id);
+        }
+
         // Record 버전이 다르면 검토다(P4-D4). 선언 subobject는 소유 객체가 늘 만들어 따로 뺄 수
         // 없으므로 소유 추가 Object도 만들지 않는다(Record 없이 생성자 값만 둔 객체가 Required를
         // 어기지 않게 — 13.6.3절).
         if (plan.known && !node.record.IsEmpty() &&
-            node.schemaVersion != plan.lease.Schema().version) {
+            (plan.retyped || node.schemaVersion != plan.lease.Schema().version)) {
             plan.reviewed = true;
             if (node.kind == PrefabAddedNodeKind::DeclaredSubobject) {
                 out.added[node.parent - set.archetypeNodes - 1].reviewed = true;
@@ -1313,10 +1472,19 @@ Result<ObjectHandle> OverrideApply::Target(ConstructionContext& transaction, uin
         return Result<ObjectHandle>::Failure(acquired.Error());
     }
 
+    // 원형 선언 subobject 노드의 표 형에 행이 없으면 대신 행이 정한다(교체가 바뀌었다 — Docs/
+    // Design/Prefab 16.40.5절 개정 174). 항목은 지금 객체에 필드 ID로 적용한다(lease는 지금 형).
     uint32 version = 0;
-    const bool known =
+    uint32 current = acquired.Value().Schema().version;
+    bool known =
         FindTypeVersion(plan_.set->typeVersions.View(), acquired.Value().Schema().id, version);
-    if (!known || version != acquired.Value().Schema().version) {
+    if (const RetypedRow retyped = plan_.Retyped(address); !known && retyped.row != MissingNode) {
+        known = true;
+        version = plan_.set->typeVersions[retyped.row].version;
+        current = retyped.version;
+    }
+
+    if (!known || version != current) {
         if (auto added = AddIssue(AssetDiagnosticCode::PrefabOverrideNeedsReview, entry, address);
             !added) {
             return Result<ObjectHandle>::Failure(added.Error());

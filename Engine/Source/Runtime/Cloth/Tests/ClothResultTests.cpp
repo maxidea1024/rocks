@@ -5,6 +5,7 @@
 #include <Core/Math/Transform.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
+#include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
@@ -117,9 +118,9 @@ bool ResultTestEmpty(const ClothSimResult& result) noexcept {
 } // namespace
 
 // solver 공간(9.8.1절): 회전 90°(+Z)·이동·scale 2인 컴포넌트, 원점 L, 배율 s = 2에서 skin 위치 =
-// (월드 − L) / s다. 축은 월드 축이라 컴포넌트 회전이 위치에 들어간다. 같은 double 연산 뒤 float로
-// 좁힌 기대값과 같은 bit이고 손 계산 값과도 맞다. 결과 역변환(R = componentToWorld, scale 1)은
-// s × x + L을 되돌려 컴포넌트 scale 2만 남는다.
+// (월드 − L) / s다. 축은 월드 축이라 컴포넌트 회전이 위치에 들어간다. UE식(회전을 다시 정규화하지
+// 않음) 독립 float 계산 golden과 같은 bit이고 손 계산 값과도 맞다. 결과 역변환(R =
+// componentToWorld, scale 1)은 s × x + L을 되돌려 컴포넌트 scale 2만 남는다.
 TEST(ClothResult_SolverSpace) {
     SystemAllocator allocator;
     ClothingData data(allocator);
@@ -136,15 +137,17 @@ TEST(ClothResult_SolverSpace) {
     REQUIRE(solver.SetActiveLod(0, 0));
     REQUIRE(solver.Step(frame));
 
-    Transform3d expectedTransform = frame.componentToWorld.ToTransform3d();
-    const double inverse = 1.0 / frame.solverScale;
-    expectedTransform.translation = (expectedTransform.translation - frame.solverOrigin) * inverse;
-    expectedTransform.scale = expectedTransform.scale * Vec3d(inverse, inverse, inverse);
-    const Transform3f componentToSolver = expectedTransform.RoundToTransform3f();
+    // UE식(회전을 다시 정규화하지 않는 FTransform3f::TransformPosition) 독립 float 계산 golden이다.
+    // 정규화하면 (1, 2, 3)의 x가 0x403ffffe로 갈린다(9.8.6절).
+    const uint32 golden[3][3] = {{0x40400001u, 0x41300000u, 0x41900000u},
+                                 {0x40400000u, 0x41a80000u, 0x41900000u},
+                                 {0xc0dffffeu, 0x41300001u, 0x41900000u}};
     const Span<const Vec3> positions = solver.Positions(0);
     REQUIRE(positions.Size() == 3);
     for (usize i = 0; i < 3; ++i) {
-        CHECK(positions[i] == componentToSolver.TransformPoint(ResultTestTriangle[i]));
+        CHECK(platform::BitCast<uint32>(positions[i].x) == golden[i][0]);
+        CHECK(platform::BitCast<uint32>(positions[i].y) == golden[i][1]);
+        CHECK(platform::BitCast<uint32>(positions[i].z) == golden[i][2]);
     }
 
     // (1, 2, 3) → 회전 (−2, 1, 3) → × 2 + (100, 200, 300) = (96, 202, 306) → (− L) / 2 = (3, 11,
@@ -360,6 +363,18 @@ TEST(ClothResult_TetherDirtyConfirm) {
     frame.meshScale = 6.0f;
     cloth_solver::UpdateClothScales(cloth, frame, true);
     CHECK(cloth.tetherMeshScale == 5.0f);
+    // A → delta 0 자리에서 B 적용 → A로 되돌림 → 진행: UE dirty가 남아 진행 Step의 meshScale을 다시
+    // 적용한다.
+    data.config.tetherScale = ClothWeightedValue{3.0f, 3.0f};
+    frame.meshScale = 7.0f;
+    cloth_solver::UpdateClothScales(cloth, frame, false);
+    CHECK(cloth.tetherMeshScale == 7.0f);
+    CHECK(!cloth.tetherScaleConfirmed);
+    data.config.tetherScale = ClothWeightedValue{2.0f, 2.0f};
+    frame.meshScale = 8.0f;
+    cloth_solver::UpdateClothScales(cloth, frame, true);
+    CHECK(cloth.tetherMeshScale == 8.0f);
+    CHECK(cloth.tetherScaleConfirmed);
 }
 
 // 결과(9.8.4절): 진행한 LOD가 없으면 거짓·빈 결과, 활성 LOD를 바꾸고 진행하지 않았으면 NotReady다.
