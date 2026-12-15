@@ -28,15 +28,30 @@ float4 SkyCloudIntegrate(float3 origin, float3 ray, float start, float end, floa
         if (lengthM <= 0.0) {
             continue;
         }
-        const float distanceM = begin + 0.5 * lengthM;
-        const float3 p = origin + ray * (distanceM / thickness);
+        const float middle = begin + 0.5 * lengthM;
+        const float distanceInLayers = middle / thickness;
+        const float3 center = origin + ray * distanceInLayers;
         // 원거리에서는 간격보다 작은 고주파 난류부터 부드럽게 제거한다.
-        const float distanceInLayers = distanceM / thickness;
         const float fade = 1.0 - smoothstep(5.0, 10.0, distanceInLayers);
         const float detail = 1.0 - smoothstep(5.0, 9.0, distanceInLayers);
         const float fine = fineResponse * (1.0 - smoothstep(3.0, 7.0, distanceInLayers));
-        const float mass = SkyCloudMass(p, coverage, detail, fine) * fade;
+        // 밑면의 좁은 밀도 변화가 적분 평면을 따라 줄무늬로 남지 않도록 실제 구간의
+        // 가우스 두 점(중점 ± 길이 / √12)을 쓴다. 밑면 위에서는 두 점을 중점으로 모은다.
+        const float offsetM = lengthM * 0.288675135 * (1.0 - smoothstep(0.20, 0.32, center.z));
+        const float3 offset = ray * (offsetM / thickness);
+        float mass = SkyCloudMass(center - offset, coverage, detail, fine);
+        float bias = 0.0;
+        [branch]
+        if (offsetM > 0.0) {
+            const float farMass = SkyCloudMass(center + offset, coverage, detail, fine);
+            bias = (farMass - mass) / max(farMass + mass, 1.0e-6);
+            mass = 0.5 * (mass + farMass);
+        }
+        mass *= fade;
         if (mass > 0.0) {
+            // 두 점의 밀도 중심에서 조명을 한 번만 계산하고 재투영 거리에도 같은 점을 쓴다.
+            const float3 p = center + offset * bias;
+            const float distanceM = middle + offsetM * bias;
             // 태양 방향의 두 구간에서 광학 두께를 근사한다.
             const float nearSun = saturate(SkyCloudBody(p + sun * 0.16, coverage) * 5.0);
             const float farSun = saturate(SkyCloudBody(p + sun * 0.45, coverage) * 5.0);

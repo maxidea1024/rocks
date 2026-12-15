@@ -56,6 +56,7 @@ float4 SkyAtmosphereShade(float2 pixelCenter, float depth, out float4 motion) {
     float3 luminance = float3(0.0, 0.0, 0.0);
     float transmittance = 1.0;
     float3 rayEnd = 0.0;
+    float3 direction = 0.0;
     if (depth > 0.0) {
         // FASTAERIALPERSPECTIVE — UE GetAerialPerspectiveLuminanceTransmittance.
         const float4 homogeneous = mul(float4(ndc, depth, 1.0), clipToTranslatedWorld);
@@ -64,7 +65,7 @@ float4 SkyAtmosphereShade(float2 pixelCenter, float depth, out float4 motion) {
         luminance = ap.rgb;
         transmittance = ap.a;
     } else {
-        const float3 direction = SkyScreenDirection(ndc);
+        direction = SkyScreenDirection(ndc);
         float3 position = atmosphereCameraPlanetKm.xyz;
         // 반사 capture face view는 광원 원반을 그리지 않는다(UE capture mask — SkyAtmosphere.usf:361,
         // 태양 specular 이중 계산 방지, Renderer 30.3절 RS7b2).
@@ -93,9 +94,14 @@ float4 SkyAtmosphereShade(float2 pixelCenter, float depth, out float4 motion) {
         }
     }
 
+    // 원근 투영에서는 카메라와 불투명 표면이 모두 구름층의 같은 쪽에 있으면
+    // 시선 방향 복원과 구름 적분을 건너뛴다. 직교 투영의 광선 원점은 픽셀마다 다르다.
+    const float bottomCm = atmosphereCloudLayer.x - (cameraPositionHigh.z + cameraPositionLow.z);
+    const bool crossesLayer = max(0.0, rayEnd.z) >= bottomCm &&
+                              min(0.0, rayEnd.z) <= bottomCm + atmosphereCloudLayer.y;
     [branch]
-    if (atmosphereCloudLayer.y > 0.0) {
-        const float3 ray = SkyScreenDirection(ndc);
+    if (atmosphereCloudLayer.y > 0.0 && (depth == 0.0 || viewToClip[3][3] >= 1.0 || crossesLayer)) {
+        const float3 ray = depth > 0.0 ? SkyScreenDirection(ndc) : direction;
         float distanceM;
         const float4 cloud = SkyCloudLayer(ray, depth > 0.0 ? dot(rayEnd, ray) * 0.01 : 1.0e6, distanceM);
         // 배경의 구름은 깊이 0(무한대)으로 재투영할 수 없다. 투과율로 가중한 산란점에서
