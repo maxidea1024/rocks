@@ -185,9 +185,11 @@ Result<CatalogSnapshot> CatalogSnapshot::Create(StringView culture, uint64 revis
 
     for (usize index = 0; index < order.Size(); ++index) {
         const CatalogEntry& entry = entries[order[index]];
-        const detail::CatalogSlot slot{entry.sourceRevision,
-                                       static_cast<uint32>(data.translations.ByteCount()),
-                                       static_cast<uint32>(entry.translation.ByteCount())};
+        detail::CatalogSlot slot;
+        slot.sourceRevision = entry.sourceRevision;
+        slot.offset = static_cast<uint32>(data.translations.ByteCount());
+        slot.length = static_cast<uint32>(entry.translation.ByteCount());
+        slot.unaccepted = entry.unaccepted ? 1u : 0u;
         auto idAdded = data.ids.TryPushBack(entry.id);
         if (!idAdded) {
             return Result<CatalogSnapshot>::Failure(idAdded.Error());

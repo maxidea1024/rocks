@@ -13,11 +13,6 @@ constexpr LogCategory LogInputPreprocessor{"UiFramework"};
 // 전처리기 칸 배열의 빈 칸 번호다(등록 번호는 1부터 — 48.4절).
 constexpr uint64 EmptyInputPreprocessorSlot = 0;
 
-// 위치 번호가 칸 배열 크기를 넘치게 하지 않는지다(빈 칸과 항목 하나를 더해도 usize 안).
-bool InputPreprocessorPriorityFits(usize priority, usize slots) noexcept {
-    return priority == IndexNone || (slots < MaxSize - 1 && priority < MaxSize - slots - 1);
-}
-
 // 진단 강조 테두리 두께다(Docs/Design/UiToolkit 44.3절 — 창 픽셀, 요소 안쪽으로 그린다).
 constexpr float DebugHighlightThickness = 2.0f;
 
@@ -99,15 +94,19 @@ void CloseDebugHighlight(Element&) noexcept {
 Result<uint64> Application::AddInputPreprocessor(InputPreprocessor&& preprocessor,
                                                  InputPreprocessorKey key) noexcept {
     if (!preprocessor.IsBound() || static_cast<usize>(key.stage) >= InputPreprocessorStageCount ||
-        !InputPreprocessorPriorityFits(key.priority, inputPreprocessors_.Size() +
-                                                         pendingInputPreprocessors_.Size())) {
+        (key.priority != IndexNone && key.priority >= InputPreprocessorPriorityLimit)) {
         return Result<uint64>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 앞서 넣지 못한 미룬 등록이 있으면 먼저 넣어 본다(등록 순서가 뒤집히지 않게).
+    if (!previewingInput_ && !pendingInputPreprocessors_.IsEmpty()) {
+        FlushPendingInputPreprocessors();
+    }
+
     const uint64 id = nextInputPreprocessor_;
-    if (previewingInput_) {
+    if (previewingInput_ || !pendingInputPreprocessors_.IsEmpty()) {
         // 알림 중에는 칸 배열을 늘리지 않는다(실행 중인 delegate가 옮겨지지 않게). 순회가 끝나면
-        // 넣는다(UE ProcessorsPendingAddition).
+        // 넣는다(UE ProcessorsPendingAddition). 아직 남은 미룬 등록이 있으면 그 뒤에 선다.
         auto stored = pendingInputPreprocessors_.TryPushBack({id, key, Move(preprocessor)});
         if (!stored) {
             return Result<uint64>::Failure(stored.Error());
@@ -170,10 +169,6 @@ Result<void> Application::InsertInputPreprocessor(uint64 id, InputPreprocessorKe
     usize padding = 0;
     usize position = end;
     if (key.priority != IndexNone) {
-        if (!InputPreprocessorPriorityFits(key.priority, size)) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
         if (key.priority >= count) {
             padding = key.priority - count;
             position = end + padding;
@@ -206,19 +201,11 @@ void Application::FlushPendingInputPreprocessors() noexcept {
             continue;
         }
 
-        // 위치가 맞지 않으면 다시 해도 같으므로 버린다. 그 밖(메모리)은 다음 사건 앞에서 다시
-        // 넣는다(돌려준 번호가 조용히 사라지지 않게 — 48.4절).
-        if (inserted.Error() == ErrorCode::InvalidArgument) {
-            Log::Error(LogInputPreprocessor,
-                       "Input preprocessor {Id} added while previewing input has a priority that "
-                       "no longer fits and is dropped",
-                       pending.id);
-            continue;
-        }
-
+        // 위치는 등록 때 상한으로 걸렀으므로 실패는 할당뿐이다. 다음 사건 앞에서 다시 넣는다
+        // (돌려준 번호가 조용히 사라지지 않게 — 48.4절).
         Log::Error(LogInputPreprocessor,
-                   "Input preprocessor {Id} added while previewing input could not be inserted "
-                   "({Error}); it is retried before the next event",
+                   "Input preprocessor {Id} could not be inserted ({Error}); it is retried "
+                   "before the next event",
                    pending.id, ErrorCodeName(inserted.Error()));
         break;
     }

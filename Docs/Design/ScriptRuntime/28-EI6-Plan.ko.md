@@ -1342,3 +1342,39 @@
   - Actor 재생성: 선언 root(SubobjectActor)의 앵커·frame을 잇는다.
   - 선언 subobject 단독 재생성(기존 `RegenerationHandles_MovementComponentRelinksController`)이 ClassSubobject 출처로 성공한다.
 - **c6a3에 더함(리뷰 빠진 시험):** 처리기 경로(ScriptWorld 수준)에서 reload가 End 뒤 거부되거나 Spawn이 실패할 때, `Reset`이 자리를 놓고 장부 계수가 맞는다.
+
+### 32.77 EI6c6a3 — World 할당 실패 전수, 버린 새 Actor의 자리(개정 311)
+
+2026-12-15 c6a3 시험을 쓰며 처리기 버리기 경로의 버그 하나를 찾았고, 32.75절 c6a-D4 시험 구성을 World 규칙에 맞게 고친다. 7926a87fb(c6a2) 리뷰(must 없음, should 1, nit 3)도 함께 반영한다:
+
+- **c6a3-D1 버린 새 Actor의 자리(버그):** 처리기 `Discard`는 되쓰기·참조 교체에 실패한 새 Actor(Constructed)를 `EndActorsForRegeneration`으로 끝낸다. 그런데 재생성 끝내기는 이 Actor에도 자리를 만들었다.
+  - 같은 Entity의 채운 자리(옛 Actor 자리)를 "앞 묶음이 놓지 않은 자리"로 보고 Error 로그 뒤 놓았다. 계약 위반이 아닌데 Error가 났다.
+  - 새 자리는 새 Actor handle을 쥔다. 그런데 처리기 `Reset`은 옛 handle로만 놓으므로 그 자리가 Shutdown까지 열려 있었다(Shutdown이 Error 뒤 놓는다). 장부 칸도 그 자리로 옮겨져 release가 Shutdown까지 늦었다.
+  - 이제 재생성 끝내기는 Constructed Actor에 자리를 만들지 않는다. Constructed Actor는 기록할 수 없으므로(Capture는 FinishSpawning 전이면 InvalidArgument) 다시 만들 대상이 아니다. 재생성이 만든 뒤 버리는 Actor이거나 지연 생성한 Actor다. 장부 칸은 레코드에 남고, 레코드 삭제가 보통처럼 release를 한 번 부른다(32.75절 c6a-D2의 "만든 뒤 잃은 새 Actor는 새 레코드의 칸으로 보통 release" 그대로).
+  - 같은 Entity의 채운 자리가 열려 있으면 Error 없이 "채우지 않음"으로 되돌린다. 그 Actor가 목록에서 다시 빠졌으므로, 같은 묶음의 뒤 Spawn 끼울 번호와 다른 묶음의 기준 번호가 빠진 자리로 센다. 장부 칸은 이미 새 레코드로 옮겼으므로 자리는 칸이 없다(놓을 때 release 없음).
+  - 일반화(리뷰 nit 2): 열린 자리를 채운 새 Actor의 레코드가 지워지면(버림·생성 끝 실패 정리) 그 자리를 채우지 않음으로 되돌린다. 예: [X0,A1,B2,Y3]에서 묶음 1이 A'을 채운 뒤 잃으면 목록은 [X0,B2,Y3]이다. 묶음 2가 B2를 끝내면 기준 번호가 2여야 한다. 자리가 채움으로 남으면 1로 잘못 정규화했다.
+- **c6a3-D2 World allocator 전수(c6a-D4 구성 정정):** 편집 World의 배치 목록(`actors_`) Actor는 장부 칸이 없다(Prefab 16.32.3절 — 장부 칸 Actor는 spawned 목록이다). 그래서 32.75절 c6a-D4의 "장부 칸이 있는 배치 Actor 셋"은 한 World로 만들 수 없다. 두 구성으로 나눈다.
+  - 편집 World 배치 Actor 셋의 가운데를 재생성한다. 순서를 본다.
+  - 게임 World에서 장부 칸 묶음으로 편입한 Actor 셋의 가운데를 재생성한다. 장부 계수를 본다.
+  - 둘 다 World allocator(기록 allocator 포함)의 n번째 할당을 실패시키고 Capture → End → Spawn → Restore → Finish를 밟는다. 실패한 단계는 OutOfMemory다. Restore 실패면 처리기처럼 새 Actor를 재생성 끝내기로 버린다(c6a3-D1). 그 뒤 `ReleaseRegenerationSlot`(옛 Actor)과 한 프레임을 거친다.
+  - 결과는 다음 셋 가운데 하나다. 순서는 원래이거나, 가운데가 빠진 원래 순서다.
+    - End 전 실패: 옛 Actor가 살아 있고 칸을 쥔다. release는 없다.
+    - 새 Actor가 끝까지 만들어짐: 새 Actor가 칸을 쥔다. release는 없다.
+    - 그 밖: release가 한 번이다(옛 handle이면 Spawn 실패, 새 handle이면 버림·생성 끝 실패).
+  - 어느 경우든 자리가 남지 않는다. 다음 재생성 끝내기에 Error 로그가 없다. 상한 안에서 실패가 닿지 않는 시도에 이른다.
+- **c6a3-D3 실행 중 부분을 잃은 수(c6a-D6 시험):** ScriptWorld 재생성 fixture가 World를 다른 allocator로 열 수 있게 한다(`Open(worldAllocator)`). Rig에 실행 중 Counter(값 9)를 더하고, 소유 component를 더하는(Grow) reload를 World allocator n번째 할당 실패로 전수한다.
+  - 결과는 성공이거나 OutOfMemory 거부다.
+  - 재생성 표지가 남지 않고 다음 Tick이 정상이다.
+  - 성공에서 새 Rig에 실행 중 Counter가 없으면 `regenerationLostParts`가 1이고, `values.lost`가 Counter 보관 값 수만큼 는다. "could not be made again" 로그가 있다.
+  - 그런 시도가 적어도 하나 있다(실행 중 부분 다시 만들기 실패가 World 할당 실패로 일어난다).
+- **c6a3-D4 처리기 경로 장부(32.76절 c6a3 더함):** 같은 전수에서 Rig을 장부 칸 묶음(칸 5·9)으로 편입해 만든다. 시도마다 다음 Tick 뒤 "장부 release 수 + (그 Entity의 살아 있는 Actor가 칸 5를 쥐면 1)"이 1이다. End 뒤 거부(옛 revision으로 다시 만듦)·Spawn 실패·버림 모두 `Reset`이 자리를 놓아 칸이 한 곳에만 있다.
+- **c6a3-D5 c6a2 리뷰 반영:**
+  - should 1 — 이름이 정체인 출처: 선언 subobject(ClassSubobject — 선언 칸 이름)와 prefab 노드(PrefabNode — override 경로 키)는 이름이 정체다. 옛 이름을 다른 객체가 쥐면(이름 놓기 실패 — Warning만 남는다) 새 이름으로 만들면 선언 칸·노드와 맞지 않는 객체가 된다. 그래서 `AddComponentAt`은 이 두 출처에서 이름을 지킬 수 없으면 Error 로그 뒤 AlreadyExists로 실패한다. 처리기는 그 부분을 잃은 것으로 센다. 그 밖의 출처는 지금처럼 Warning 뒤 새 이름이다.
+  - nit 3 — 새 component가 SceneComponent가 아니면(reload가 기반을 바꿨다) component 기록의 앵커 되쓰기를 건너뛴다. 옛 root였으면 Actor 되쓰기가 클래스 root에 둔다. 전에는 거짓 Warning이 났다.
+  - nit 4 — Capture의 앵커 조회는 NotFound(앵커 없음)만 "없음"이고, 그 밖의 오류는 기록 실패다.
+- **시험:**
+  - `ActorRegeneration_EditWorldAllocationFailures`, `ActorRegeneration_LedgerAllocationFailures`(c6a3-D2).
+  - `ActorRegeneration_LostFreshActorCountsAsMissing`(nit 2): 앞 묶음에 아직 만들지 않은 Y3도 둔 [X0,A1,B2,Y3,Z4]에서 A'을 잃은 뒤 Y'·B' 순서로 만들어도 [X,B,Y,Z]다.
+  - `ActorRegeneration_IdentityNameNotReplaced`(should 1): 선언 subobject 단독 재생성에서 옛 이름을 다른 객체가 쥐면 `AddComponentForRegeneration`이 AlreadyExists이고 Error 로그다. Default 출처는 Warning 뒤 새 이름이다.
+  - `ActorRegeneration_DiscardedActorReleasesOnce`(c6a3-D1): Restore 뒤 새 Actor를 재생성 끝내기로 버리면 Error 로그가 없고 release가 새 handle로 한 번이다. 같은 묶음의 다른 Actor가 뒤에 만들어져도 순서가 맞다. 옛 자리를 놓으면 표가 빈다.
+  - `ScriptWorld_RegenerationWorldAllocationFailures`(c6a3-D3·D4).
