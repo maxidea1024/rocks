@@ -58,6 +58,8 @@ internal static class SparksCompileRunnerTests
         Write(project, "Scripts/.git/SparksPackage.json5", PackageManifest);
         Write(project, "out/Copy/SparksPackage.json5", PackageManifest);
         Write(project, "Saved/Copy/SparksPackage.json5", PackageManifest);
+        // Intermediate/는 편집기가 실행 중에 쓰는 곳이라 게임 입력이 아니다(32.91절 f3r-D2).
+        Write(project, "Intermediate/Copy/SparksPackage.json5", PackageManifest);
         Write(project, "Build/Output/Copy/SparksPackage.json5", PackageManifest);
         Write(project, "Sdk/Templates/SparksPackage.json5", PackageManifest);
         IReadOnlyList<string> roots = SparksCompileRunner.PackageRoots(project, output, sdk);
@@ -142,12 +144,12 @@ internal static class SparksCompileRunnerTests
         // 목록이 있으면 비우려고 도구가 있어야 한다.
         Write(output, "Sparks/Program.sparkprogram.json", "{ \"format\": 1, \"modules\": [] }\n");
         await ThrowsAsync<InvalidOperationException>(() => SparksCompileRunner.RunAsync(new(project, output, sdk, missingTool, schema, false, true),
-            CancellationToken.None), $"The Sparks compiler was not found at {missingTool}; build the SparksCli target (Development).");
+            CancellationToken.None), $"The installed SDK carries no Sparks compiler at {missingTool}; export the SDK again.");
 
         // 패키지가 있으면 도구와 SDK schema가 있어야 한다.
         Write(project, "Scripts/SparksPackage.json5", PackageManifest);
         await ThrowsAsync<InvalidOperationException>(() => SparksCompileRunner.RunAsync(new(project, output, sdk, missingTool, schema, false, true),
-            CancellationToken.None), "The Sparks compiler was not found at ");
+            CancellationToken.None), "The installed SDK carries no Sparks compiler at ");
         string fakeTool = Write(sdk, "Tools/SparksCli/SparksCli.exe", "");
         await ThrowsAsync<InvalidOperationException>(() => SparksCompileRunner.RunAsync(new(project, output, sdk, fakeTool, schema, false, true),
             CancellationToken.None), $"The installed SDK carries no Sparks schema folder at {schema}; export the SDK again.");
