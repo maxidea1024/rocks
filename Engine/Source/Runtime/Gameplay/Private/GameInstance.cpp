@@ -449,6 +449,40 @@ Result<void> GameInstance::RunPendingOpen() noexcept {
     return OpenWorldNow(map);
 }
 
+uint32 GameInstance::RemapLocalPlayers(void* owner, ActorRegenerationRemap remap,
+                                       void* user) noexcept {
+    GameInstance& instance = *static_cast<GameInstance*>(owner);
+    uint32 changed = 0;
+    for (ObjectHandle player : instance.localPlayers_.View()) {
+        auto moved = instance.WithLocalPlayer(player, [&](LocalPlayer& local) noexcept {
+            return RemapRegenerationHandle(local.owner_, remap, user) +
+                   RemapRegenerationHandle(local.playerController_, remap, user);
+        });
+        changed += moved ? moved.Value() : 0u;
+    }
+
+    return changed;
+}
+
+void GameInstance::AttachRegenerationListener(World& world) noexcept {
+    if (auto added = world.AddRegenerationHandleListener(&RemapLocalPlayers, this); !added) {
+        Log::Warning(
+            LogGameplay,
+            "Game instance could not register its local players for regeneration ({Error}); "
+            "their player controller handles will not follow regenerated objects",
+            ErrorCodeName(added.Error()));
+    }
+}
+
+void GameInstance::DetachRegenerationListener(World& world) noexcept {
+    if (auto removed = world.RemoveRegenerationHandleListener(&RemapLocalPlayers, this);
+        !removed && removed.Error() != ErrorCode::NotFound) {
+        Log::Warning(LogGameplay,
+                     "Game instance could not remove its regeneration listener ({Error})",
+                     ErrorCodeName(removed.Error()));
+    }
+}
+
 void GameInstance::CloseCurrentWorld(EndPlayReason reason) noexcept {
     if (currentWorld_ == nullptr) {
         return;
@@ -456,6 +490,7 @@ void GameInstance::CloseCurrentWorld(EndPlayReason reason) noexcept {
 
     World* previous = currentWorld_;
     currentWorld_ = nullptr;
+    DetachRegenerationListener(*previous);
     // 21.3절 정리 → EndPlay(대기 순서대로 Pawn → PlayerController → 나머지 → OnWorldEndPlay).
     // 파괴는 World Tick 밖이므로 즉시다(Engine::DestroyWorld 규칙).
     CleanupPlayers(*previous);
@@ -527,8 +562,10 @@ Result<void> GameInstance::OpenWorldNow(const MapDesc& map) noexcept {
     // 더하거나 뺄 수 있으므로 handle을 복사해 돌고, 그 동안 현재 World로 둬 RemoveLocalPlayer가
     // PlayerController를 지우게 한다. 실패하면 현재 World와 PlayerController 연결을 되돌린다.
     currentWorld_ = world;
+    AttachRegenerationListener(*world);
     auto unwind = [&](const char* failedStage, ErrorCode error) noexcept {
         currentWorld_ = nullptr;
+        DetachRegenerationListener(*world);
         for (ObjectHandle player : localPlayers_.View()) {
             auto cleared = WithLocalPlayer(
                 player, [](LocalPlayer& local) noexcept { local.playerController_ = {}; });

@@ -362,6 +362,9 @@ public:
     Event<bool, double> audioFadeChanged;
 
 protected:
+    // 재생성 뒤 반사 밖 native handle을 새 객체로 옮긴다(Docs/Design/EngineRuntime 41장).
+    uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
+
     // 사용자 hook: 결과를 고친다(blend·modifier·fade 뒤 마지막 — Rocks에만 있다, 37.7절 7항).
     virtual void OnUpdateView(CameraView&) noexcept {
     }

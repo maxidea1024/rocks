@@ -388,4 +388,15 @@ void NavLinkCustomComponent::CollectNearbyAgents(Array<ObjectHandle>& out) noexc
     }
 }
 
+uint32 NavLinkCustomComponent::RemapRegenerationHandles(ActorRegenerationRemap remap,
+                                                        void* user) noexcept {
+    // 이동 중 agent 목록은 값만 바꾼다(Docs/Design/EngineRuntime 41장).
+    uint32 changed = 0;
+    for (ObjectHandle& agent : movingAgents_) {
+        changed += RemapRegenerationHandle(agent, remap, user);
+    }
+
+    return changed + NavLinkSourceComponent::RemapRegenerationHandles(remap, user);
+}
+
 } // namespace rocks

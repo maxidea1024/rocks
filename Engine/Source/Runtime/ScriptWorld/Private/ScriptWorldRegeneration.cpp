@@ -2,6 +2,7 @@
 #include "ScriptWorldLog.h"
 
 #include <Base/NumericLimits.h>
+#include <Core/Assert.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Error.h>
 #include <Object/ObjectOrigin.h>
@@ -451,6 +452,14 @@ Result<void> ScriptWorldRegeneration::BuildMoves(Span<const ScriptRegenerationPa
         movesCount_ == pairs.Size()) {
         const ObjectHandle* fresh = moves_.Find(probe->old);
         if (fresh != nullptr && *fresh == probe->fresh) {
+#if ROCKS_BUILD_DEBUG
+            // 계약(같은 pairs) 위반은 크게 드러낸다 — 디버그 빌드는 쌍마다 확인한다(32.70절
+            // c5e3-D3).
+            for (const ScriptRegenerationPair& pair : pairs) {
+                const ObjectHandle* moved = moves_.Find(pair.old);
+                ROCKS_ASSERT(moved != nullptr && *moved == pair.fresh);
+            }
+#endif
             return Result<void>::Success();
         }
     }

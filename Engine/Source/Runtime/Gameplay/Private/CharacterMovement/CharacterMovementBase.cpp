@@ -933,8 +933,6 @@ void CharacterMovementComponent::ApplyRepulsionForce(double deltaSeconds) noexce
 
     const double repulsionRadius = capsuleRadius * RepulsionRadiusScale;
     const Vec3d myLocation = UpdatedLocation();
-    const Vec3d up = -gravityDirection_;
-    const double halfCylinder = math::Max(0.0, capsuleHalfHeight - capsuleRadius);
     for (const ObjectHandle other : overlaps) {
         (void)world.With<PrimitiveComponent>(other, [&](PrimitiveComponent& body) noexcept {
             if (body.Mobility() != ComponentMobility::Movable || !body.IsSimulatingPhysics()) {
@@ -943,37 +941,19 @@ void CharacterMovementComponent::ApplyRepulsionForce(double deltaSeconds) noexce
 
             const Vec3d bodyLocation = body.WorldLocation();
             const Vec3d bodyVelocity = body.GetPhysicsLinearVelocity();
-            // body에서 내 축(같은 높이)으로 긋는 선이 내 capsule에 닿는 점이다(UE
-            // LineTraceComponent — 해석, 35.13절 2).
+            // body에서 내 축(같은 높이)으로 긋는 선이 내 capsule에 닿는 점이다(UE CMC:11857 —
+            // LineTraceComponent, PhysicsModule 11.2.6절). hit가 없으면 capsule 안이다.
             const Vec3d target =
                 ProjectToGravityFloor(myLocation) + GravitySpaceComponentZ(bodyLocation);
-            const Vec3d horizontal = ProjectToGravityFloor(bodyLocation - myLocation);
-            const double horizontalLength = horizontal.Length();
-            const double height = Dot(bodyLocation - myLocation, up);
-            bool hasHit = false;
-            bool penetrating = false;
-            Vec3d hitLocation = bodyLocation;
-            if (math::Abs(height) <= halfCylinder) {
-                hasHit = true;
-                penetrating = horizontalLength <= capsuleRadius;
-                hitLocation =
-                    penetrating ? bodyLocation
-                                : target + component_checks::SafeNormal(horizontal) * capsuleRadius;
-            } else if (math::Abs(height) <= capsuleHalfHeight) {
-                // 반구: 축 끝 중심 구와 수평선의 교점이다.
-                const double capHeight = height > 0.0 ? halfCylinder : -halfCylinder;
-                const double dz = height - capHeight;
-                const double ringSquared = capsuleRadius * capsuleRadius - dz * dz;
-                if (ringSquared >= 0.0) {
-                    hasHit = true;
-                    const double ring = math::Sqrt(ringSquared);
-                    penetrating = horizontalLength <= ring;
-                    hitLocation = penetrating
-                                      ? bodyLocation
-                                      : target + component_checks::SafeNormal(horizontal) * ring;
-                }
-            }
-
+            HitResult hit;
+            const auto traced = world.With<PrimitiveComponent>(
+                UpdatedComponent(), [&](PrimitiveComponent& updated) noexcept {
+                    return updated.LineTraceComponent(hit, bodyLocation, target);
+                });
+            const bool hasHit = traced && traced.Value();
+            Vec3d hitLocation = hit.impactPoint;
+            bool penetrating =
+                hit.startPenetrating || hit.penetrationDepth > RepulsionStopBodyDistance;
             if (!hasHit) {
                 hitLocation = bodyLocation;
                 penetrating = true;
