@@ -21,6 +21,9 @@
 
 namespace rocks {
 
+class Terrain;
+class TerrainRegion;
+
 // 지형 Actor의 공통 바탕이다(Docs/Design/Terrain 2.2절·2.5절, TN2b 세부 — UE ALandscapeProxy,
 // L/Classes/LandscapeProxy.h). 주인 Terrain과 격자 한 칸 TerrainRegion이 이것을 잇는다. 선언 root
 // SceneComponent 아래 TerrainComponent들이 sectionBase 차이만큼 놓인다.
@@ -222,8 +225,24 @@ public:
     // 선언 subobject 기본이다(root Mobility Static — UE ALandscapeProxy 생성자).
     static Result<void> InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept;
 
+    // 주인 Terrain이면 그 객체, 아니면 nullptr이다(UE Cast<ALandscape>).
+    virtual Terrain* AsTerrain() noexcept {
+        return nullptr;
+    }
+
+    // region(TerrainRegion)이면 그 객체, 아니면 nullptr이다(UE Cast<ALandscapeStreamingProxy>).
+    virtual TerrainRegion* AsRegion() noexcept {
+        return nullptr;
+    }
+
 protected:
     ROCKS_PROPERTY(Subobject, Root) ObjectRef<SceneComponent> sceneRoot;
+
+    // World의 지형 색인(TerrainWorldSubsystem)에 들고 난다(EngineRuntime 17.8절 Component 등록 hook
+    // 짝 — UE PostRegisterAllComponents·UnregisterAllComponents, 편집 World도). subsystem이 없는
+    // World에서는 아무것도 하지 않는다.
+    void OnFrameworkComponentsRegistered() noexcept final;
+    void OnFrameworkComponentsUnregistering() noexcept final;
 
 private:
 #if ROCKS_WITH_EDITOR_DATA

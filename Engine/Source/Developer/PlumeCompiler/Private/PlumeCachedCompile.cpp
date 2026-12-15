@@ -4,6 +4,7 @@
 #include "PlumeCompilerLog.h"
 #include <Core/Move.h>
 #include <NodeGraph/NodeTypeRegistry.h>
+#include <Plume/PlumeCompiledFormat.h>
 #include <PlumeCompiler/PlumeCompileMessageBytes.h>
 #include <PlumeCompiler/PlumeCompiledSystemWriter.h>
 #include <PlumeCompiler/PlumeLiveConstantValues.h>
@@ -24,14 +25,21 @@ bool CachedHasError(const Array<PlumeCompileMessage>& messages) noexcept {
     return false;
 }
 
-void CachedCorrupt(const char* cause) noexcept {
-    Log::Warning(LogPlumeCompiler, "Plume compile cache entry is corrupt: {Cause}", cause);
+// 원소가 검사를 넘지 못했다. 캐시 원소면 Warning(다시 컴파일해 고친다), 방금 컴파일한 원소면
+// 컴파일러 결함이라 Error다.
+void CachedCorrupt(bool fromCache, const char* cause) noexcept {
+    if (fromCache) {
+        Log::Warning(LogPlumeCompiler, "Plume compile cache entry is corrupt: {Cause}", cause);
+    } else {
+        Log::Error(LogPlumeCompiler, "Plume compile result failed the cache read check: {Cause}",
+                   cause);
+    }
 }
 
-// 원소를 결과로 만든다: 메시지 byte 읽기 → 형식과 Error 맞춤 검사 → 요청 즉시 상수 값 입히기.
-// 원소가 손상이면 Warning 로그와 거짓이다(result는 그대로).
+// 원소를 결과로 만든다: 메시지 byte 읽기 → 형식과 Error 맞춤 검사 → (캐시 원소면) 형식 전체 읽기
+// 검사 → 요청 즉시 상수 값 입히기. 원소가 손상이면 로그와 거짓이다(result는 그대로).
 Result<bool> CachedFinish(const PlumeSystemCompileRequest& request, PlumeCompileCacheEntry& entry,
-                          PlumeCachedCompile& result) noexcept {
+                          bool fromCache, PlumeCachedCompile& result) noexcept {
     Array<PlumeCompileMessage> messages(detail::PlumeCompilerAllocator());
     if (auto read =
             ReadPlumeCompileMessages(entry.messages.View(), request.registry.Names(), messages);
@@ -40,14 +48,28 @@ Result<bool> CachedFinish(const PlumeSystemCompileRequest& request, PlumeCompile
             return Result<bool>::Failure(ErrorCode::OutOfMemory);
         }
 
-        CachedCorrupt("the message bytes failed the read check");
+        CachedCorrupt(fromCache, "the message bytes failed the read check");
         return Result<bool>::Success(false);
     }
 
     // 성공한 컴파일만 형식이 있다.
     if (entry.format.IsEmpty() != CachedHasError(messages)) {
-        CachedCorrupt("the format does not match the error messages");
+        CachedCorrupt(fromCache, "the format does not match the error messages");
         return Result<bool>::Success(false);
+    }
+
+    // 영속 저장소의 손상 원소가 같은 키로 계속 적중하지 않게 형식 전체를 읽어 본다(새 결과는
+    // 쓰기가 이미 같은 읽기로 확인했다).
+    if (fromCache && !entry.format.IsEmpty()) {
+        PlumeCompiledSystemData data;
+        if (auto read = ReadPlumeCompiledSystemData(entry.format.View(), data); !read) {
+            if (read.Error() == ErrorCode::OutOfMemory) {
+                return Result<bool>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            CachedCorrupt(fromCache, "the format failed the read check");
+            return Result<bool>::Success(false);
+        }
     }
 
     if (!entry.format.IsEmpty()) {
@@ -58,7 +80,7 @@ Result<bool> CachedFinish(const PlumeSystemCompileRequest& request, PlumeCompile
                 return Result<bool>::Failure(ErrorCode::OutOfMemory);
             }
 
-            CachedCorrupt("the live constant values could not be applied");
+            CachedCorrupt(fromCache, "the live constant values could not be applied");
             return Result<bool>::Success(false);
         }
     }
@@ -100,7 +122,7 @@ Result<PlumeCachedCompile> CompilePlumeSystemCached(const PlumeSystemCompileRequ
             Log::Warning(LogPlumeCompiler, "Plume compile cache find failed: {Error}",
                          ErrorCodeName(found.Error()));
         } else if (found.Value().HasValue()) {
-            auto finished = CachedFinish(request, *found.Value(), result);
+            auto finished = CachedFinish(request, *found.Value(), true, result);
             if (!finished) {
                 return CachedResult::Failure(finished.Error());
             }
@@ -144,7 +166,7 @@ Result<PlumeCachedCompile> CompilePlumeSystemCached(const PlumeSystemCompileRequ
         }
     }
 
-    auto finished = CachedFinish(request, entry, result);
+    auto finished = CachedFinish(request, entry, false, result);
     if (!finished) {
         return CachedResult::Failure(finished.Error());
     }

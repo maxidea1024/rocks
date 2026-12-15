@@ -20,6 +20,8 @@ constexpr int32 CacheIntValue = 4;
 // 원소 하나도 들지 않는 예산이다.
 constexpr usize CacheTinyBudget = 1;
 constexpr StringView CacheEntryCorrupt = "Plume compile cache entry is corrupt: {Cause}";
+// 모르는 스크립트 role 값이다.
+constexpr uint8 CacheBadRole = 0x7F;
 
 // 모든 호출이 IoError인 캐시다.
 class FailingCache final : public PlumeCompileCache {
@@ -192,7 +194,8 @@ TEST(PlumeCompiler_CacheFailuresWarn) {
 }
 
 TEST(PlumeCompiler_CacheCorruptEntryRecompiles) {
-    // 손상 원소(메시지 byte 읽기 실패·형식이 빈 것과 Error가 어긋남·즉시 상수 구역 손상)는
+    // 손상 원소(메시지 byte 읽기 실패·형식이 빈 것과 Error가 어긋남·형식 읽기 검사 실패 — 즉시
+    // 상수 구역·다른 구역)는
     // Warning 로그와 새 컴파일이고, 새 결과를 다시 저장해 다음 호출은 적중이다.
     PlumeCompilerTestLogs logs;
     LogInstallScope installed(logs.logs);
@@ -205,19 +208,26 @@ TEST(PlumeCompiler_CacheCorruptEntryRecompiles) {
     Array<uint8> badType(TestAllocator());
     REQUIRE(static_cast<bool>(badType.TryAppend(fresh.View())));
     badType[CacheFirstTypeNameAt(fresh.View())] = 'Z';
+    // SystemScripts 첫 role 칸이다(즉시 상수 구역은 멀쩡 — 형식 전체 읽기만 잡는다).
+    Array<uint8> badRole(TestAllocator());
+    REQUIRE(static_cast<bool>(badRole.TryAppend(fresh.View())));
+    badRole[CacheSectionAt(fresh.View(), PlumeCompiledSection::SystemScripts)] = CacheBadRole;
     const uint8 garbage[] = {1, 2, 3};
 
     struct Corruption {
         Span<const uint8> format;
         Span<const uint8> messages;
         StringView cause;
+        // 이 경우까지 쌓인 같은 원인 Warning 수다(형식 읽기 실패는 두 경우가 같은 원인).
+        uint32 total;
     };
-    const Corruption corruptions[] = {{fresh.View(), Span<const uint8>(garbage, sizeof(garbage)),
-                                       "Cause=the message bytes failed the read check;"},
-                                      {Span<const uint8>(), noMessages.View(),
-                                       "Cause=the format does not match the error messages;"},
-                                      {badType.View(), noMessages.View(),
-                                       "Cause=the live constant values could not be applied;"}};
+    const Corruption corruptions[] = {
+        {fresh.View(), Span<const uint8>(garbage, sizeof(garbage)),
+         "Cause=the message bytes failed the read check;", 1},
+        {Span<const uint8>(), noMessages.View(),
+         "Cause=the format does not match the error messages;", 1},
+        {badType.View(), noMessages.View(), "Cause=the format failed the read check;", 1},
+        {badRole.View(), noMessages.View(), "Cause=the format failed the read check;", 2}};
     for (const Corruption& corruption : corruptions) {
         PlumeMemoryCompileCache cache(CacheBudget);
         const PlumeCachedCompile first = CacheRun(request, cache);
@@ -227,7 +237,8 @@ TEST(PlumeCompiler_CacheCorruptEntryRecompiles) {
         CHECK(!repaired.hit);
         CHECK(repaired.succeeded);
         CHECK(CacheSameBytes(repaired.format.View(), fresh.View()));
-        CHECK(logs.CountWith(LogLevel::Warning, CacheEntryCorrupt, corruption.cause) == 1);
+        CHECK(logs.CountWith(LogLevel::Warning, CacheEntryCorrupt, corruption.cause) ==
+              corruption.total);
         CHECK(CacheRun(request, cache).hit);
     }
 }
@@ -261,6 +272,49 @@ TEST(PlumeCompiler_CacheKeyFailure) {
     auto failed = CompilePlumeSystemCached(other.Request({}), cache);
     REQUIRE(!failed);
     CHECK(failed.Error() == ErrorCode::OutOfMemory);
+}
+
+TEST(PlumeCompiler_CacheDuplicateParameters) {
+    // 같은 이름 User 매개변수·static 값, 굽기 때 같은 이름·타입 즉시 상수 값은 DuplicateParameter
+    // Error이고 컴파일하지 않는다(키는 이름 순이라 같은 이름의 입력 순서를 모른다). 이름만 같고
+    // 타입이 다른 값과 uniform 때 값은 받는다.
+    const Array<uint8> one = FloatBytes({CacheValueOne});
+    const Array<uint8> two = FloatBytes({CacheValueTwo});
+    const Array<uint8> intValue = IntBytes({CacheIntValue});
+    const PlumeCompileConstant twice[] = {{CacheGravity, PlumeTypes::Float, one.View()},
+                                          {CacheGravity, PlumeTypes::Float, two.View()}};
+    const PlumeCompileConstant typed[] = {{CacheGravity, PlumeTypes::Int, intValue.View()},
+                                          {CacheGravity, PlumeTypes::Float, one.View()}};
+    CacheScene scene;
+    scene.system.rapidIteration = false;
+    scene.system.rapidIterationValues = twice;
+    PlumeCompiledSystem compiled = scene.system.Compile(scene.env, scene.emitters);
+    CHECK(!compiled.succeeded);
+    CHECK(CacheHas(compiled.messages, PlumeCompileMessageCode::DuplicateParameter, CacheGravity));
+    CHECK(compiled.systemSpawn.vm.bytecode.IsEmpty());
+
+    scene.system.rapidIterationValues = typed;
+    CHECK(scene.system.Compile(scene.env, scene.emitters).succeeded);
+    scene.system.rapidIteration = true;
+    scene.system.rapidIterationValues = twice;
+    CHECK(scene.system.Compile(scene.env, scene.emitters).succeeded);
+    scene.system.rapidIterationValues = Span<const PlumeCompileConstant>();
+
+    const PlumeUserParameterDecl users[] = {{scene.env.Intern("User.Rate"), PlumeTypes::Float},
+                                            {scene.env.Intern("User.Rate"), PlumeTypes::Int}};
+    scene.system.userParameters = users;
+    compiled = scene.system.Compile(scene.env, scene.emitters);
+    CHECK(!compiled.succeeded);
+    CHECK(CacheHas(compiled.messages, PlumeCompileMessageCode::DuplicateParameter, "User.Rate"));
+    scene.system.userParameters = Span<const PlumeUserParameterDecl>();
+
+    const PlumeStaticValue statics[] = {{scene.env.Intern("Constants.A.Mode"), 1},
+                                        {scene.env.Intern("Constants.A.Mode"), 2}};
+    scene.system.staticValues = statics;
+    compiled = scene.system.Compile(scene.env, scene.emitters);
+    CHECK(!compiled.succeeded);
+    CHECK(CacheHas(compiled.messages, PlumeCompileMessageCode::DuplicateParameter,
+                   "Constants.A.Mode"));
 }
 
 } // namespace rocks::plume_compiler_test

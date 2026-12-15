@@ -52,7 +52,7 @@
 | CXD19 | spring·면적·굽힘 요소 구속은 늘 색칠 순서로 적용 | UE 개발 빌드와 같고 구속 수와 무관하게 한 순서다. UE shipping·test는 100개 이하면 원래 순서라 작은 천에서 마지막 비트가 다를 수 있다 |
 | CXD20 | 면적 강성 weight map 번호는 결합 역질량 제거 뒤 목록으로 | UE shipping도 첫 Update 재생성으로 같은 번호다. UE 생성자의 제거 전 번호(개발 빌드 `check` 멈춤)는 옮기지 않는다 |
 | CXD21 | 굽힘 요소 각도의 Atan2는 UE float 다항식(Core `math::Atan2(float)` 공용 함수) | UE `FMath::Atan2(float)`는 CRT가 아니라 float 연산만 쓰는 최소최대 다항식이고 Core `PlatformMath::Atan2`가 같은 식이라 비트가 같다. DeterministicMath(double)로 바꾸면 rest angle·buckled 판정이 마지막 비트에서 갈린다 |
-| CXD22 | frame `meshScale`·`maxDistanceScale`을 `Step`이 검사(유한, > 0·≥ 0) | UE는 검사 없이 tether·최대 거리·backstop·충돌 두께에 곱한다. NaN·음수 배율은 구속을 조용히 망가뜨리므로 계약 위반으로 크게 알린다. `maxDistanceScale` 0은 천을 skin에 붙이는 정상 값이라 허용한다 |
+| CXD22 | frame `meshScale`·`maxDistanceScale`을 `Step`이 검사(유한, > 0·≥ 0) | UE는 검사 없이 tether·최대 거리·backstop·충돌 두께에 곱한다. NaN·음수 배율은 구속을 조용히 망가뜨리므로 계약 위반으로 크게 알린다. `maxDistanceScale` 0은 천을 skin에 붙이는 정상 값이라 허용한다. 모든 축이 음수인 컴포넌트 scale(`meshScale` < 0)도 UE와 달리 거부한다 |
 
 ### 6.3 UE와 다른 점
 
@@ -63,6 +63,7 @@
 - 결과가 스레드 수와 무관하게 같다(CXD10).
 - UE skeletal 경로가 읽지 않는 칸(XPBD·지역 공간 스위치·사면체·얇은 껍질·shape target·volume)을 기본값과 다르게 두면 Warning(UE는 조용히 무시한다 — 결과는 같다).
 - 결과 LOD가 그리는 LOD와 다르면 skin으로 그린다(UE는 결과 LOD가 클 때만 버린다 — 5.2절).
+- frame `meshScale`이 유한하고 > 0, `maxDistanceScale`이 유한하고 ≥ 0이 아니면 `Step`이 `InvalidArgument`다 — 모든 축이 음수인 컴포넌트 scale 포함(CXD22, 9.6.2).
 - 충돌 원천을 더 늦은 단계에서 더한 첫 프레임은 원천의 앞 프레임 pose로 모은다(4.4절 — 늦춤은 다음 프레임부터).
 
 ### 6.4 시험
@@ -111,6 +112,7 @@
 - 개정 20(2026-12-16): CX3c 세부(9.5절) — 굽힘 요소 켜짐(굽힘 또는 buckling 강성)·값과 weight map 대상, 요소 목록(건너 가장자리 요소 전체, 네 입자 고정만 버림), 평평함 rest angle, 100개 넘을 때만 색칠, 각도·기울기 식, UE Atan2 다항식(CXD21), buckled 판정(substep 시작 x), 적용 식.
 - 개정 21(2026-12-16): 9.5 리뷰 반영 — 굽힘 요소도 늘 색칠(UE 개발 빌드 — CXD19 확장, 문턱은 shipping·test만), buckling 비율 map이 없는 실제 원인, p = q 요소(각도 π), Atan2는 Core `math::Atan2(float)` 공용 함수(같은 UE 다항식 — 시험은 Core)·비트 일치 조건(UE C++ 갈래·denormal·signed zero), 9.4.3 두 번 색칠 같은 순서의 조건, 시험 보강(signed zero·작은 법선 문턱·x 판정·강성 번호·평평함 식·실행 중 변경·LOD 전환·고정 입자 비트).
 - 개정 22(2026-12-16): 9장을 절 파일 폴더로 나눔(내용 같음), CX3d 세부(9.6절) — tether(geodesic·euclidean 선택, 입자 표 번호, 강성 반복 1, 배율 clamp 0.01–10 × meshScale, init 마지막 한 번), 최대 거리(map 필수, 반지름 = map × meshScale × maxDistanceScale, dead zone 1e-8), backstop(두 map 필수, legacy 중심 차이), anim drive(강성·감쇠 PBD, 상대 변위 감쇠), frame `meshScale`·`maxDistanceScale`(CXD22).
+- 개정 23(2026-12-16): 9.6 리뷰 반영 — tether 배율의 `meshScale`은 첫 `Step`과 `tetherScale`이 바뀐 `Step`에서만 반영(UE dirty 규칙, 천 단위 `tetherMeshScale`), `meshScale` 반올림 순서(float GetMax → double 곱 → float), 전 축 음수 scale 거부(CXD22), 최대 거리·backstop map 값을 자르지 않음, float sqrt·float 나눗셈, backstop 경계 엄격 <, 9.5.5·9.6.9 시험 보강(일반 도형 기울기 golden·중심 차분, 대안 판별, p = q signed zero, bucklingRatio 자르기, tether 판별 가능한 |d|² 시험, 보간 입력, 실행 중 변경, 활성 LOD, 실패 되돌림).
 - 개정 17(2026-12-16): CX3a 구현 맞춤(9.2절) — 모듈 의존에 DeterministicMath(감쇠 ln·exp를 `Log2`·`Exp2`로), `ClothMath.h`를 Cloth 공개 헤더로 옮김, 조회 `ClothCount`·`ActiveLod`·`Masses`·`InverseMasses`·`LastIterationCount`·`LastSubstepCount`, 음수 `usedBoneIndices`도 `InvalidArgument`.
 - 개정 16(2026-12-16): 9장 리뷰 반영 — 같은 번호 삼각형 제거(9.2.2), `AddCloth`가 모든 LOD를 만들고 활성 LOD는 따로(질량·기준값은 만들 때 skin pose), 활성화 첫 진행 reset, 고정 수는 solver 통계(쿠킹 `fixedVertexCount`와 다름), 지역 감쇠는 강체 회전도 줄임(시험 golden), 천 중력 override 허용 조건, delta 0 전처리 건너뜀, 반올림 시험, 결정적 수학·`GetSafeNormal`. 3.4절 기준 길이·고정 문턱·굽힘 요소 조건, 극단 변형 reset은 UE skeletal에서 동작 없음(두지 않음), CVar `gravityMultiplier`·`maxVelocity`.
 - 개정 12(2026-12-15): CX2c 세부(8.12절) — 삼각형 격자(넓힌 AABB·칸 목록 번호 오름차순), 최근접의 멈춤 조건과 전수와 같은 까닭, 후보 상자 격자 모으기·정렬, 전수로 남는 곳, 시험.

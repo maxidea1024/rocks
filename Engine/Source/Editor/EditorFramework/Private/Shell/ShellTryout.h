@@ -4,6 +4,7 @@
 
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Text/StringBuilder.h>
 #include <EditorBackend/Tryout/TryoutSession.h>
 #include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
@@ -14,6 +15,7 @@ namespace rocks {
 
 class ModuleLoader;
 class ProjectLayout;
+class TextLiteral;
 class TextService;
 
 } // namespace rocks
@@ -58,6 +60,18 @@ class ShellLevels;
 // 수명: 로더·레벨·알림·원천은 이 객체보다 오래 산다(레벨 재료 뒤에 만들어 먼저 부순다). 소멸은
 // 세션을 그 자리에서 끝내고(Shutdown) Tryout 설정 문맥과 엔진 묶음을 놓는다. UI 스레드(로더 스레드)
 // 전용이다.
+// Tryout이 돌릴 Sparks 프로그램의 프로젝트 재료다(Docs/Design/ScriptRuntime/35-EI6f.ko.md 32.93절
+// f-D1 — 프로젝트 Editor 타깃 출력의 목록). 하나라도 비면 스크립트 없이 돈다(엔진 전용 Strata·시험
+// 셸). 문자열은 ShellTryout보다 오래 산다.
+struct ShellTryoutScripts {
+    StringView projectDirectory{};
+    StringView projectName{};
+    StringView configuration{};
+};
+
+// Tryout Engine의 EngineSubsystem 칸 수다(EngineAssets·ScriptGame).
+inline constexpr usize TryoutEngineSubsystemCapacity = 2;
+
 class ShellTryout final : public EditorLevelSessionListener, public ShellTryoutState {
 public:
     // settings는 게임 시작 설명을 읽는 셸 설정 문맥이고(없으면 null — 기본 클래스·설정 없는 맵),
@@ -66,11 +80,13 @@ public:
     // 시작 때 internationalization.preview_culture로 언어를 고르고(설정 snapshot이 이 스레드에
     // 묶여 있어야 한다) 세션 시작·프레임 동안 기본 공급자로 설치한다(Localization 8.4절 LZ3f3).
     // assetSource는 셸 에디터 에셋 원천이고(없으면 null — EngineAssets 없음), settingsBoot는 Tryout
-    // 설정 문맥을 세우는 호스트 함수다(39장 STD218). 모두 이 객체보다 오래 산다.
+    // 설정 문맥을 세우는 호스트 함수다(39장 STD218). scripts는 Sparks 프로그램 재료다(ScriptRuntime
+    // 35장 32.93절 f-D1 — 비면 스크립트 없음). 모두 이 객체보다 오래 산다.
     ShellTryout(Allocator& allocator, ModuleLoader& modules, ShellLevels& levels,
                 EditorNotifications& notifications, const config::ConfigContext* settings,
                 const ProjectLayout& layout, const ShellAssetSource* assetSource,
-                ShellTryoutSettingsBoot settingsBoot, TextService* preview = nullptr) noexcept;
+                ShellTryoutSettingsBoot settingsBoot, ShellTryoutScripts scripts = {},
+                TextService* preview = nullptr) noexcept;
     ~ShellTryout() noexcept;
 
     ShellTryout(const ShellTryout&) = delete;
@@ -152,6 +168,13 @@ private:
     void StartSession() noexcept;
     // 시작 실패 알림이다(Show Log).
     void NotifyStartFailed(ErrorCode error) noexcept;
+    // 이 시작이 Sparks 프로그램을 돌릴지 정한다(ScriptRuntime 35장 32.93절 f-D1): 참이면
+    // programFile에 목록 경로가 있다. 재료 없음은 조용히, 패키지 없음은 Info, 패키지가 있는데
+    // 목록이 없거나 훑지 못함은 Warning과 알림으로 거짓이다. 목록이 원천보다 오래됐으면
+    // Warning·알림 뒤 참이다(앞 목록으로 돈다).
+    bool PlanSparks(StringBuilderBase& programFile) noexcept;
+    // Sparks 경고 알림이다(Show Log — detail은 부제).
+    void NotifySparks(const TextLiteral& text, StringView detail) noexcept;
     // 세션·게임 시작 설명·Tryout 설정 문맥을 이 순서로 놓는다(Engine이 문맥을 빌린다).
     void ReleaseSession() noexcept;
     // pause를 바꾼다(Pause·Resume 공용).
@@ -174,8 +197,11 @@ private:
     // 세션의 Tryout 설정 문맥이다(STD218 — Engine이 빌리므로 session_보다 먼저 선언해 나중에
     // 부순다. Play마다 새로 세운다).
     ShellTryoutSettings tryoutSettings_;
-    // Tryout Engine의 EngineSubsystem 목록 저장소다(EngineAssets — 세션 동안 Engine이 가리킨다).
-    EngineSubsystemType engineAssetsSubsystem_{};
+    // Sparks 프로그램 재료다(f-D1).
+    ShellTryoutScripts scripts_;
+    // Tryout Engine의 EngineSubsystem 목록 저장소다(EngineAssets·ScriptGame — 세션 동안 Engine이
+    // 가리킨다).
+    EngineSubsystemType engineSubsystems_[TryoutEngineSubsystemCapacity]{};
     // 세션의 게임 시작 설명이다(35.15절 — GameInstanceClient가 그 문자열을 가리키므로 session_보다
     // 먼저 선언해 나중에 부순다. 시작마다 세션이 없을 때 새로 만든다).
     UniquePtr<GameStartConfig> start_;

@@ -5,6 +5,7 @@
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <Object/ObjectHandle.h>
+#include <Terrain/Actors/TerrainRegionSync.h>
 #include <Terrain/Actors/TerrainSharedProperty.h>
 #if ROCKS_WITH_EDITOR_DATA
 #include <Object/EditObjects.h>
@@ -12,6 +13,8 @@
 
 namespace rocks {
 
+class Terrain;
+class TerrainRegion;
 class World;
 
 // 지형 공유 속성 규칙이다(Docs/Design/Terrain 2.2절 TN2b2a — UE ALandscapeProxy의
@@ -66,6 +69,20 @@ CopyTerrainSharedProperties(World& world, ObjectHandle terrain,
 // 예: auto moved = AlignTerrainRegionTransform(world, terrain, region);
 ROCKS_TERRAIN_API Result<bool> AlignTerrainRegionTransform(World& world, ObjectHandle terrain,
                                                            ObjectHandle region) noexcept;
+
+// 등록 때 region을 주인에 맞춘다(Docs/Design/Terrain 2.7절 TN2c1 — UE FixupSharedData·
+// FixupProxiesTransform). 공유 속성은 CopyTerrainSharedProperties와 같은 규칙으로 쓰고(값이 다른
+// 필드만), transform은 AlignTerrainRegionTransform과 같은 규칙으로 고친다. 둘 다 Transaction·편집
+// 통지 밖의 직접 쓰기다(불러오기·등록 때 맞춤 — 편집 중 전파는 CopyTerrainSharedProperties). 값을
+// 하나라도 쓰면 region의 component에 렌더 값을 한 번 다시 넣는다(실패는 Error 로그).
+//
+// 인자: 객체를 참조로 받으므로 어느 한쪽을 이미 빌린 채(TerrainWorldSubsystem 등록 hook 안) 부를 수
+// 있다. 오류: 덮어쓰기 표지 이름을 찾지 못함(NotFound 밖), 값 쓰기 실패(앞 필드는 쓰인 채 — 다음
+// 맞춤이 다시 쓴다), transform 오류(AlignTerrainRegionTransform과 같다). 예:
+//   auto synced = SyncTerrainRegionWithOwner(world, owner, region);
+//   if (synced && synced.Value().copiedFields != 0) { /* 저장이 필요하다 */ }
+ROCKS_TERRAIN_API Result<TerrainRegionSync>
+SyncTerrainRegionWithOwner(World& world, const Terrain& owner, TerrainRegion& region) noexcept;
 #endif
 
 } // namespace rocks

@@ -23,6 +23,8 @@ constexpr StringView KeyViewStateOpen = "  (";
 constexpr StringView KeyViewAreaSeparator = " \xC2\xB7 ";
 constexpr StringView KeyViewStateClose = ")";
 constexpr StringView KeyViewIdPrefix = "id ";
+// 리플렉션 메타데이터 문구(6.2절 — 키 없이 TextId)의 머리다.
+constexpr StringView KeyViewMetadataPrefix = "meta ";
 constexpr StringView KeyViewLineBreak = "\n";
 constexpr StringView KeyViewNotLocalized = "Not localized (value or invariant text)";
 constexpr StringView KeyViewMoreParts = "\xE2\x80\xA6"
@@ -47,8 +49,8 @@ Result<void> AppendKeyViewPieces(String& out, Span<const StringView> pieces) noe
 // 부분 하나의 줄을 out 끝에 붙인다.
 Result<void> AppendKeyViewLine(const Text& part, const TextContextSnapshot& context,
                                String& out) noexcept {
-    TextPersistentView view;
-    if (auto read = part.TryGetPersistentForm(view); !read) {
+    TextKeyPartIdentity identity;
+    if (auto read = ReadTextKeyPart(part, identity); !read) {
         return read;
     }
 
@@ -58,20 +60,20 @@ Result<void> AppendKeyViewLine(const Text& part, const TextContextSnapshot& cont
     }
 
     const StringView stateName = TextKeyStateName(state.Value());
-    if (!view.key.IsEmpty()) {
+    if (!identity.key.IsEmpty()) {
         const StringView pieces[] = {
-            view.key,  KeyViewStateOpen, TextKeyArea(view.key), KeyViewAreaSeparator,
-            stateName, KeyViewStateClose};
+            identity.key,         KeyViewStateOpen, TextKeyArea(identity.key),
+            KeyViewAreaSeparator, stateName,        KeyViewStateClose};
         return AppendKeyViewPieces(out, Span<const StringView>(pieces));
     }
 
     StringBuilder<KeyViewIdInlineBytes> id(out.GetAllocator());
-    if (auto formatted = id.TryAppendFormat(KeyViewIdFormat, view.id); !formatted) {
+    if (auto formatted = id.TryAppendFormat(KeyViewIdFormat, identity.id); !formatted) {
         return formatted;
     }
 
-    const StringView pieces[] = {KeyViewIdPrefix, id.View(), KeyViewStateOpen, stateName,
-                                 KeyViewStateClose};
+    const StringView prefix = identity.metadata ? KeyViewMetadataPrefix : KeyViewIdPrefix;
+    const StringView pieces[] = {prefix, id.View(), KeyViewStateOpen, stateName, KeyViewStateClose};
     return AppendKeyViewPieces(out, Span<const StringView>(pieces));
 }
 

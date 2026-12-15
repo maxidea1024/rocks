@@ -15,4 +15,8 @@ public sealed class ScriptWorld : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "World", "ScriptRuntime", "SparksVm"];
+
+    // ModuleLoader: the module start context whose services hold the World subsystem catalog the module offers its service to
+    // (Docs/Design/ScriptRuntime/35-EI6f.ko.md section 32.93 f-D1).
+    protected override string[] PrivateDependencies => ["ModuleLoader"];
 }

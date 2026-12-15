@@ -2005,6 +2005,9 @@ private:
         EndPlayReason endReason = EndPlayReason::Destroyed;
         // OnFrameworkPreAwake가 성공했다(OnFrameworkEndPlay를 받는다 — OnAwake가 실패해도).
         bool frameworkAwake = false;
+        // OnFrameworkComponentsRegistered를 받았다(정리에서 OnFrameworkComponentsUnregistering을
+        // 받는다 — 17.8절).
+        bool componentsRegistered = false;
         // Spawn 인자의 Transform이다(FinishSpawning이 root에 쓴다).
         bool hasSpawnTransform = false;
         Transform spawnTransform;

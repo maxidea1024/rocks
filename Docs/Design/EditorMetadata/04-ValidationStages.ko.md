@@ -41,7 +41,7 @@ MetaCompiler(헤더 파서·Clang 둘 다 — 지정자 해석은 `Specifiers.cs
 | `EvaluateEditCondition(...)` | ObjectRuntime | 3.4절 |
 | `CallEditOptions(...)` | ObjectRuntime | `Options` 함수 호출·교집합(2.5절) |
 | `DefaultDisplayName(StringView, String&)` | ObjectRuntime `Object/EditorDisplayText.h` | 1.4절(MetaSchema는 헤더 전용 모듈이라 ObjectRuntime에 둔다) |
-| `FieldDisplayName`·`FieldHelpText`·`FieldCategoryText` | ObjectRuntime `Object/EditorDisplayText.h` | 1.3절 표시 문자열 조회(지금 원문 — LZ5에서 Text로). 현지화 키(TextId) 파생은 Localization 6장 수집기가 맡는다 |
+| 원문 `FieldDisplayNameSource`·`FieldHelpSource`·`FieldCategorySource`·`TypeDisplayNameSource`·`TypeHelpSource`(enum·열거자 포함), 번역 Text `FieldDisplayName`·`FieldHelp`·`TypeDisplayName`·`TypeHelp`·`EnumDisplayName`·`EnumHelp`·`EnumeratorDisplayName`·`EnumeratorHelp`·`CategoryText` | ObjectRuntime `Object/EditorDisplayText.h` | 1.3절 표시 문구 조회(Localization LZ5a1 — 원문 함수는 `Source`를 붙여 개명, Text 함수를 더함). TextId 파생은 Localization `Localization/MetadataTextId.h`(6.2절)다 |
 | `DisplayUnit` 이름·환산·표시 단위 선택·입력 파싱 | Core `Math/DisplayUnit.h`(enum만 — 리플렉션 스키마가 include하므로 가볍게)·`Math/DisplayUnitNames.h`(이름) | 2.4절 |
 | 범주 경로 나누기·병합(Hide/Show/AutoExpand) | ObjectRuntime `Object/EditorCategories.h`(MetaSchema는 헤더 전용 — 출력 버퍼·시험을 둘 곳) | 7.3 (d)·(e), 2.9절 |
 

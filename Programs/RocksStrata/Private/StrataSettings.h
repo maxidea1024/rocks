@@ -1,5 +1,6 @@
 #pragma once
 
+#include <EditorShellApi/EditorShell.h>
 #include <Core/Containers/Span.h>
 #include <Core/Text/StringView.h>
 #include <HostConfig/HostSettings.h>
@@ -25,6 +26,9 @@ struct StrataSettingsInput {
     bool processDefault = true;
     // 사람 실행의 설정 파일 hot reload를 켤지다(Tryout 설정 문맥은 끈다 — Play 때 고정, 39.6절 7).
     bool hotReload = true;
+    // 명령줄 `--set` 앞에 넣는 Session 층 대입이다(셸이 Tryout 문맥에 주는 값 — ScriptRuntime 35장
+    // 32.93절 f-D1, 봉인 전이라 부팅 값도 보인다). 사람이 준 `--set`이 이긴다.
+    Span<const ShellSettingAssignment> sessionAssignments{};
 };
 
 // Strata의 설정 문맥을 세운다: Initialize(엔진 폴더 FindEngineDirectory, 프로젝트 폴더·이름, 사람
@@ -41,12 +45,14 @@ struct StrataSettingsInput {
 bool BootStrataSettings(HostSettings& settings, const StrataSettingsInput& input) noexcept;
 
 // Tryout 설정 문맥을 세운다(EditorShellArgs::bootTryoutSettings — 39장 STD218). state는 셸 부트에
-// 준 StrataSettingsInput이고, 같은 입력에 processDefault·hotReload를 거짓으로 바꿔
-// BootStrataSettings를 부른다. state가 null이면 Error와 거짓이다.
+// 준 StrataSettingsInput이고, 같은 입력에 processDefault·hotReload를 거짓으로, 셸이 준
+// assignments를 sessionAssignments로 바꿔 BootStrataSettings를 부른다. state가 null이면 Error와
+// 거짓이다.
 //
 // 사용 예(Strata Run):
 //   args.bootTryoutSettings = &BootStrataTryoutSettings;
 //   args.bootTryoutState = &settingsInput;   // 셸이 끝날 때까지 산다
-bool BootStrataTryoutSettings(HostSettings& settings, void* state) noexcept;
+bool BootStrataTryoutSettings(HostSettings& settings,
+                              Span<const ShellSettingAssignment> assignments, void* state) noexcept;
 
 } // namespace rocks::editor
