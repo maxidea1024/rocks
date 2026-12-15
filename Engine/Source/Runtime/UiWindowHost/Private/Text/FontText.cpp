@@ -55,6 +55,14 @@ usize ClusterOf(Span<const usize> ends, usize offset) noexcept {
 // USize − 1).
 constexpr float FieldEdgeTexel = 0.5f;
 
+// 기울임 상한이다(UE FSlateFontInfo::GetClampSkew — SlateFontInfo.cpp 242–245행).
+constexpr float MaxFontTextSkew = 5.0f;
+
+// 글꼴 지정 skew를 UE처럼 자른다(49.2절 UO1b3). 유한한 값만 받는다.
+float ClampFontTextSkew(float skew) noexcept {
+    return math::Clamp(skew, -MaxFontTextSkew, MaxFontTextSkew);
+}
+
 // 거리장 글리프 하나의 그릴 자리다(Docs/Design/UiToolkit 49.2절 UO1b2). offset·size는 key 배율의
 // 화소이고 offset은 펜 위치에서 왼쪽 위까지(y는 아래가 양수)다.
 struct FontFieldPlacement {
@@ -165,7 +173,9 @@ Result<void> FontText::SetCulture(StringView culture) noexcept {
 }
 
 void FontText::SetRasterPolicy(const text::FontRasterPolicy& policy) noexcept {
-    if (policy == policy_) {
+    // 꺼진 정책끼리는 모드·등급과 무관하게 모든 face가 비트맵이라 다시 셰이핑하지 않는다.
+    if (policy == policy_ || (!policy.enabled && !policy_.enabled)) {
+        policy_ = policy;
         return;
     }
 
@@ -175,10 +185,16 @@ void FontText::SetRasterPolicy(const text::FontRasterPolicy& policy) noexcept {
     ++generation_;
 }
 
-text::GlyphKey FontText::MakeKey(text::BackendFace* face, uint32 glyphIndex, float size,
+text::GlyphKey FontText::MakeKey(text::BackendFace* face, uint32 glyphIndex, float size, float skew,
                                  float scale, const text::GlyphOutline& outline) const noexcept {
-    text::GlyphKey key{
-        .face = face, .glyphIndex = glyphIndex, .size = size, .scale = scale, .outline = outline};
+    // 거리장 키는 skew를 보지 않는다(기울이지 않은 거리장을 정점이 기울인다). 비트맵과 거리장을
+    // 만들 수 없어 비트맵이 오는 글리프는 skew로 래스터한다.
+    text::GlyphKey key{.face = face,
+                       .glyphIndex = glyphIndex,
+                       .size = size,
+                       .scale = scale,
+                       .skew = skew,
+                       .outline = outline};
     const text::FontDistanceFieldSettings* settings =
         font_.Get() != nullptr ? font_->DistanceFieldSettings(face) : nullptr;
     if (settings != nullptr) {
@@ -199,15 +215,16 @@ Result<void> FontText::SetText(TextLabel& label, StringView value, int32 pixelHe
     const float size = static_cast<float>(pixelHeight) *
                        static_cast<float>(text::FontPointsPerInch) /
                        static_cast<float>(text::FontRenderDpi);
-    return Shape(label, value, size, "Regular", 0);
+    return Shape(label, value, size, "Regular", 0, 0.0f);
 }
 
 Result<void> FontText::SetText(TextLabel& label, StringView value, const FontStyle& font) noexcept {
-    if (!(font.size > 0)) {
+    if (!(font.size > 0) || !math::IsFinite(font.skew)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return Shape(label, value, font.size, TypefaceName(font.typeface), font.letterSpacing);
+    return Shape(label, value, font.size, TypefaceName(font.typeface), font.letterSpacing,
+                 ClampFontTextSkew(font.skew));
 }
 
 Result<void> FontText::FindWordBoundaries(StringView utf8, Array<usize>& out) noexcept {
@@ -220,7 +237,7 @@ Result<void> FontText::FindWordBoundaries(StringView utf8, Array<usize>& out) no
 }
 
 Result<void> FontText::Shape(TextLabel& label, StringView value, float size, StringView typeface,
-                             int32 letterSpacing) noexcept {
+                             int32 letterSpacing, float skew) noexcept {
     if (font_.Get() == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -313,7 +330,7 @@ Result<void> FontText::Shape(TextLabel& label, StringView value, float size, Str
 
         PendingGlyph made;
         auto visible =
-            RasterGlyph(glyph, size, pens[cluster], metrics.Value().ascender, cluster, made);
+            RasterGlyph(glyph, size, skew, pens[cluster], metrics.Value().ascender, cluster, made);
         if (!visible) {
             return Result<void>::Failure(visible.Error());
         }
@@ -338,9 +355,10 @@ Result<void> FontText::Shape(TextLabel& label, StringView value, float size, Str
                                rightToLeft);
 }
 
-Result<bool> FontText::RasterGlyph(const text::ShapedGlyph& glyph, float size, float penX,
-                                   float top, usize cluster, PendingGlyph& out) noexcept {
-    const text::GlyphKey key = MakeKey(glyph.face, glyph.glyphIndex, size, 1.0f, {});
+Result<bool> FontText::RasterGlyph(const text::ShapedGlyph& glyph, float size, float skew,
+                                   float penX, float top, usize cluster,
+                                   PendingGlyph& out) noexcept {
+    const text::GlyphKey key = MakeKey(glyph.face, glyph.glyphIndex, size, skew, 1.0f, {});
     auto cached = cache_->FindOrAdd(key);
     if (!cached) {
         return Result<bool>::Failure(cached.Error());
@@ -374,7 +392,8 @@ Result<bool> FontText::RasterGlyph(const text::ShapedGlyph& glyph, float size, f
                         .face = glyph.face,
                         .glyphIndex = glyph.glyphIndex,
                         .size = size,
-                        .penOffset = -field.offset};
+                        .penOffset = -field.offset,
+                        .skew = skew};
         out = {{cluster, paint}, entry.texture};
         return Result<bool>::Success(true);
     }
@@ -394,7 +413,8 @@ Result<bool> FontText::RasterGlyph(const text::ShapedGlyph& glyph, float size, f
         .face = glyph.face,
         .glyphIndex = glyph.glyphIndex,
         .size = size,
-        .penOffset = Vec2(-static_cast<float>(entry.bearingX), static_cast<float>(entry.bearingY))};
+        .penOffset = Vec2(-static_cast<float>(entry.bearingX), static_cast<float>(entry.bearingY)),
+        .skew = skew};
     out = {{cluster, paint}, entry.texture};
     return Result<bool>::Success(true);
 }
@@ -414,7 +434,7 @@ Result<ResolvedGlyph> FontText::Resolve(const PaintGlyphSource& source, float sc
     }
 
     if (!(scale > 0) || !math::IsFinite(scale) || source.face == nullptr || !(outline.size >= 0) ||
-        !math::IsFinite(outline.size)) {
+        !math::IsFinite(outline.size) || !math::IsFinite(source.skew)) {
         return Result<ResolvedGlyph>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -424,7 +444,8 @@ Result<ResolvedGlyph> FontText::Resolve(const PaintGlyphSource& source, float sc
         // 외곽선을 지원하지 않는 글리프(비트맵 strike·색 글리프)는 외곽선 pass가 건너뛴다(UE
         // SupportsOutline 거짓 — 채움 글리프가 그대로 나온다). 지원 여부는 셰이핑 때 cache에 든
         // 배율 1 채움 칸에서 먼저 본다 — 외곽선 키로 래스터해 atlas 칸을 쓰고 버리지 않게.
-        auto fill = cache_->FindOrAdd(MakeKey(face, source.glyphIndex, source.size, 1.0f, {}));
+        auto fill =
+            cache_->FindOrAdd(MakeKey(face, source.glyphIndex, source.size, source.skew, 1.0f, {}));
         if (!fill) {
             return Result<ResolvedGlyph>::Failure(fill.Error());
         }
@@ -436,7 +457,7 @@ Result<ResolvedGlyph> FontText::Resolve(const PaintGlyphSource& source, float sc
 
     // 외곽선은 cache 키의 일부다(UE FFontOutlineSettings::IsIdenticalToForCaching — 색은 빠진다).
     // 거리장 글리프는 외곽선으로 바깥 spread를 넓힌다(UE FontCache 1349행).
-    const text::GlyphKey key = MakeKey(face, source.glyphIndex, source.size, scale,
+    const text::GlyphKey key = MakeKey(face, source.glyphIndex, source.size, source.skew, scale,
                                        {.size = outline.size,
                                         .mitered = outline.mitered,
                                         .separateFillAlpha = outline.separateFillAlpha});
@@ -539,6 +560,10 @@ Result<void> FontText::ShapeRuns(TextLabel& label, StringView plain, Span<const 
         if (run.font.outline.IsVisible()) {
             return Result<void>::Failure(ErrorCode::Unsupported);
         }
+
+        if (!math::IsFinite(run.font.skew)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
     }
 
     Array<text::ParagraphRun> paragraphRuns(allocator_);
@@ -575,7 +600,8 @@ Result<void> FontText::ShapeRuns(TextLabel& label, StringView plain, Span<const 
     Array<PendingGlyph> pending(allocator_);
     for (const text::ParagraphGlyph& item : shaped.glyphs) {
         PendingGlyph made;
-        auto visible = RasterGlyph(item.glyph, paragraphRuns[item.run].size, item.penX,
+        auto visible = RasterGlyph(item.glyph, paragraphRuns[item.run].size,
+                                   ClampFontTextSkew(runs[item.run].font.skew), item.penX,
                                    shaped.clusters[item.cluster].ascent, item.cluster, made);
         if (!visible) {
             return Result<void>::Failure(visible.Error());

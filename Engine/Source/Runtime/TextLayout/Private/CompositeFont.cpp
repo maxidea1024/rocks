@@ -88,7 +88,11 @@ Result<void> OpenTypeface(Allocator& allocator, TextBackend& backend,
 ResolvedCompositeFont::ResolvedCompositeFont(Allocator& allocator) noexcept
     : allocator_(allocator), defaultTypeface_(allocator), fallbackTypeface_(allocator),
       subTypefaces_(allocator), priorityRanges_(allocator), generalRanges_(allocator),
-      culture_(allocator) {
+      faceDistanceFields_(allocator), culture_(allocator) {
+}
+
+uint64 ResolvedCompositeFont::FaceHash::operator()(const BackendFace* face) const noexcept {
+    return MixHash(static_cast<uint64>(reinterpret_cast<uptr>(face)));
 }
 
 Result<UniquePtr<ResolvedCompositeFont>>
@@ -172,7 +176,40 @@ ResolvedCompositeFont::TryCreate(Allocator& allocator, TextBackend& backend,
         }
 
         font.lastResort_ = Move(face.Value());
-        font.lastResortDistanceField_ = spec.lastResort.distanceField;
+        if (auto indexed = font.faceDistanceFields_.Insert(
+                static_cast<const BackendFace*>(font.lastResort_.Get()),
+                FontDistanceFieldSettings(spec.lastResort.distanceField));
+            !indexed) {
+            return Created::Failure(indexed.Error());
+        }
+    }
+
+    // face → 거리장 설정 표다(글자 경로가 글리프마다 찾는다 — Docs/Design/UiToolkit 49.2절 UO1b1).
+    // face는 entry마다 따로 연 것이라 겹치지 않는다.
+    const auto index = [&font](const CompositeFontTypeface& typeface) noexcept -> Result<void> {
+        for (const CompositeFontEntry& entry : typeface.entries) {
+            auto inserted =
+                font.faceDistanceFields_.Insert(static_cast<const BackendFace*>(entry.face.Get()),
+                                                FontDistanceFieldSettings(entry.distanceField));
+            if (!inserted) {
+                return Result<void>::Failure(inserted.Error());
+            }
+        }
+
+        return Result<void>::Success();
+    };
+    if (auto indexed = index(font.defaultTypeface_); !indexed) {
+        return Created::Failure(indexed.Error());
+    }
+
+    if (auto indexed = index(font.fallbackTypeface_); !indexed) {
+        return Created::Failure(indexed.Error());
+    }
+
+    for (const CompositeFontSubTypeface& sub : font.subTypefaces_) {
+        if (auto indexed = index(sub.typeface); !indexed) {
+            return Created::Failure(indexed.Error());
+        }
     }
 
     // culture 없이 시작한다(일반 구간 표만 — culture 지정 보조 typeface는 무시).
@@ -335,31 +372,7 @@ ResolvedCompositeFont::DistanceFieldSettings(const BackendFace* face) const noex
         return nullptr;
     }
 
-    const auto find =
-        [face](const CompositeFontTypeface& typeface) noexcept -> const FontDistanceFieldSettings* {
-        for (const CompositeFontEntry& entry : typeface.entries) {
-            if (entry.face.Get() == face) {
-                return &entry.distanceField;
-            }
-        }
-
-        return nullptr;
-    };
-    if (const FontDistanceFieldSettings* found = find(defaultTypeface_)) {
-        return found;
-    }
-
-    if (const FontDistanceFieldSettings* found = find(fallbackTypeface_)) {
-        return found;
-    }
-
-    for (const CompositeFontSubTypeface& sub : subTypefaces_) {
-        if (const FontDistanceFieldSettings* found = find(sub.typeface)) {
-            return found;
-        }
-    }
-
-    return lastResort_.Get() == face ? &lastResortDistanceField_ : nullptr;
+    return faceDistanceFields_.Find(face);
 }
 
 } // namespace rocks::text
