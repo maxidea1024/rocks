@@ -70,6 +70,10 @@ public:
     ROCKS_NATIVE() Array<uint8> payload;
     // None이 아니면 write hook이 이 오류로 실패한다(스냅샷 실패 시험 — 쓸 때는 객체가 있다).
     ROCKS_NATIVE() ErrorCode failWrite = ErrorCode::None;
+    // 참이면 write hook이 아무 byte도 쓰지 않는다(빈 편집 원천 — 0 byte 레벨 행 시험,
+    // Docs/Design/LevelPackage/07-ComponentData.ko.md 7.2절). read hook은 0 byte를 빈 payload로
+    // 읽는다.
+    ROCKS_NATIVE() bool writeEmpty = false;
     // read hook이 불린 수와, 마지막으로 불렸을 때 이미 World에 등록되어 있었는지다(40.6절 3 —
     // 읽기는 등록 전이다).
     ROCKS_NATIVE() uint32 reads = 0;
@@ -79,6 +83,10 @@ public:
 
 #if ROCKS_WITH_EDITOR_DATA
     Result<void> WriteNativeEditData(NativeEditDataWriter& out) const noexcept {
+        if (writeEmpty && failWrite == ErrorCode::None) {
+            return Result<void>::Success();
+        }
+
         return WriteNativePayload(out, payload.View(), failWrite);
     }
 
@@ -86,6 +94,11 @@ public:
         ++reads;
         readWhileRegistered = IsRegistered();
         readPurpose = in.Purpose();
+        if (in.Bytes().Size() == 0) {
+            payload.Clear();
+            return Result<void>::Success();
+        }
+
         return ReadNativePayload(in, payload);
     }
 #endif
@@ -160,6 +173,18 @@ public:
         return ReadNativePayload(in, payload);
     }
 #endif
+};
+
+// 선언 subobject로 NativePayloadComponent를 가진 Actor다(레벨 componentData 행의 선언 이름 경로 —
+// Docs/Design/LevelPackage/07-ComponentData.ko.md 7.8절 TNR13a). part의 이름 경로는 "part"다.
+ROCKS_CLASS()
+class ROCKS_WORLDTESTFIXTURES_API NativeSubobjectActor final : public Actor {
+    ROCKS_GENERATED_BODY()
+
+public:
+    using Actor::Actor;
+
+    ROCKS_PROPERTY(Subobject) ObjectRef<NativePayloadComponent> part;
 };
 
 } // namespace rocks::world_fixture

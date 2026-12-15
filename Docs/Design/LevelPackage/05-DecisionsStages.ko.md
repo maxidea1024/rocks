@@ -47,7 +47,7 @@
 | LP4 | 쿠킹 처리기(Cooked 재인코딩·EditorOnly 제외·검증·bulk 배치·cookKey), 쿠커 `WorldObjectSoftReference`, sidecar 무압축 비용 측정 | 에셋 | LP3 |
 | LP5 | `LevelLoader`·`LoadedLevel`·`UnloadLevel`, 취소·종료, 서버 프로필, 단계 측정 Trace | 에셋 | LP4 |
 | LP6 | `entityLevels` 채우기·검증·쿠킹 확인 | 에셋 | LP3 |
-| TNR13a | Actor·Component 데이터 형식과 에디터 저장·열기(7.3절) | 에셋 | LP3·Strata NP1 |
+| TNR13a | Actor·Component 데이터 형식과 에디터 저장·열기(7.3절) — 끝 | 에셋 | LP3·Strata NP1 |
 | TNR13b | Actor·Component 데이터 쿠킹 쿠커·sidecar와 런타임 hook·로드(7.4·7.6절) | 에셋 | TNR13a·LP5 |
 | TNR13c | 행 너겟 — component 단위 증분 쿠킹(7.5절) | 에셋 | TNR13b |
 | LP7w | World: `RemapEntities`(6.10절 — WE1b `ReissueEntityGuids`와 공용) | World | LP3w |
@@ -95,13 +95,15 @@
 | [WorldEditing](../WorldEditing.ko.md) 4장·2.5절 | 막힌 이유 (a)–(d)의 답(1.2절), WE4 = 이 문서. 4장의 "레벨 에셋 복제의 `ReissueEntityGuids`"를 WE-D17(쓰기 시점 결정적 변환)로, 2.5절의 "PackageWriter 진단"을 4.3절 자리로, "대상 레벨 힌트"를 `entityLevels`로 | 끝(WorldEditing 개정 6) |
 | [Rocks Strata](../RocksStrata/08-Prerequisites.ko.md) 8.5절 | SP-AS2 = 이 문서 | 끝 |
 | [LevelScript](../LevelScript.ko.md) 544행 표 | 레벨 패키지 단계 = 이 문서 | LP3 |
-| [ChangeNotification](../ChangeNotification.ko.md) CN-D30, [Strata](../RocksStrata/40-PeerRequests.ko.md) 40.8절 1 | `NativeEditDataPurpose::LevelSave`(레벨 저장·열기 — 7.3절) | TNR13a |
+| [ChangeNotification](../ChangeNotification.ko.md) CN-D30, [Strata](../RocksStrata/40-PeerRequests.ko.md) 40.8절 1 | `NativeEditDataPurpose::LevelSave`(레벨 저장·열기 — 7.3절) | 끝(TNR13a — ChangeNotification 개정 22, Strata 40장 개정 16) |
 | [Terrain](../Terrain/10-StagesRequests.ko.md) 10.2절 TNR13 행·2.3절 | 표 필드 이름 `componentData`, 편집 원천 저장 = `WriteNativeEditData`(용도 `LevelSave`), 쿠커 `LevelComponentDataCooker`, 런타임 hook `ReadCookedLevelData` — Terrain 담당에 알림 | TNR13a 착수 전 |
 
 ## 5.5 개정 기록
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 7 | 2026-12-16 | TNR13a 리뷰 반영(7장): 건너뛴 노드 없이 등록되지 않은 형의 행은 대조 실패, 찾기의 `unchecked` 수와 명령 `UncheckedRows` 경고, 읽기 전용 집합은 `Close` 뒤 버리기, 버리기 저장 실패의 메모리 되돌림, 저장 실패 때 bulk 떼기·이어 쓰기 규칙, 시험 추가(7.8절) |
+| 6 | 2026-12-16 | TNR13a 구현 끝(7장): 키 순 (entity (high, low), subPath byte)과 표 규칙 헤더 `LevelComponentTable.h`, 행 찾기·버리기 API 서명, TNR13a 동안 쿠킹은 행을 모두 뺌(Info), 구현한 시험 목록(7.8절) |
 | 5 | 2026-12-16 | 7장 Actor·Component 데이터(Terrain TNR13 — 방식 (가)): `LevelAsset.componentData` 표, 에디터 byte = native 편집 데이터 hook(용도 `LevelSave`·노드 하나용 함수), 저장 hash 재사용·사본 저장, 열기 대조 실패는 읽기 전용·행 버리기 명령, 쿠커(base 사슬·Cooked 노드만)·행 너겟(이웃 가장자리 키), 런타임 hook `ReadCookedLevelData`·`LevelBodyLoaded` Result·LP9 행 버림. 결정 LP-D17–LP-D25, 단계 TNR13a–c. 설계 교차 검증 1회(필수 5·권장 12·사소 5) 반영 |
 | 2 | 2026-12-04 | World 몫 6장(rocks-e8 — 교차 검증 1회 반영): 결정 LP-W1–LP-W15, 2.3·3.1·3.2·3.3·3.5·4.1·5.3절의 맞물린 문장 정정, World 단계 LP1w–LP3w·LP7w. WorldEditing 개정 6·Strata 8.5절 반영 |
 | 1 | 2026-12-04 | 에셋 몫 초안(rocks-73). 설계 교차 검증 1차(필수 9·권장 14·참고 9)와 2차(필수 2·권장 3·참고 6)를 반영했다. World 몫 6장은 rocks-e8 |
