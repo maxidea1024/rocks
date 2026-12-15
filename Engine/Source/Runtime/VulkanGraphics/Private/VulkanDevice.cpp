@@ -707,6 +707,8 @@ Result<void> VulkanDevice::CreateLogicalDevice() noexcept {
     features.textureCompressionASTC_LDR = supported.textureCompressionASTC_LDR;
     // 장치 능력(GX1)으로 공개하는 기능은 지원하면 켠다(UE도 지원하는 core 기능을 켠다).
     features.depthClamp = supported.depthClamp;
+    // wireframe 채우기(VK_POLYGON_MODE_LINE — Renderer 42.5c절 RN6c)다.
+    features.fillModeNonSolid = supported.fillModeNonSolid;
     // viewport 여럿(VS viewport 출력, DeviceLimits::viewports)이다.
     features.multiViewport = supported.multiViewport;
     features.depthBiasClamp = supported.depthBiasClamp;

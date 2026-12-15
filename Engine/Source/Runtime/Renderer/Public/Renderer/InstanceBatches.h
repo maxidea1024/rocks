@@ -35,6 +35,8 @@ inline constexpr uint32 InstanceCandidateIndexBits = 28;
 inline constexpr uint32 InstanceCandidateIndexMask = (1u << InstanceCandidateIndexBits) - 1u;
 inline constexpr uint32 InstanceCandidateDepthGroup = 1u << InstanceCandidateIndexBits;
 inline constexpr uint32 InstanceCandidateFinalGroup = 1u << (InstanceCandidateIndexBits + 1);
+// 소속 비트가 없는 묶음(간추리지 않는다 — 그림자·투명·Wireframe)이다.
+inline constexpr uint32 InstanceCandidateUnculledGroup = 0;
 
 // 묶음 하나다(메시 section 하나를 그린다 — instanceListOffset = offset).
 // skinned가 아닌 묶음의 skinRow 값이다(38.5a절 RS12a).

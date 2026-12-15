@@ -95,3 +95,11 @@ AI 런타임 12장(EQS 내비·물리)이 쓰는 질의 넷이다. 모두 `Navig
 2. 경로 거리 검색: 펼치지 않은 node의 비용·길이가 UE는 0이고, 길이를 pool 차례로 다시 더해 부모가 뒤인 node는 0이다 — Rocks는 거절된 가장 작은 거리, 거리 하나다(UE 결함 — AI 런타임 AID75).
 3. 여러 높이 투영: off-mesh 점 다각형을 내지 않는다(ND53).
 4. 경로 거리 검색: UE는 `maxSearchNodes`가 4096을 넘으면 실패한다 — Rocks는 설정 상한(65535)까지 그대로 쓴다(검색 상한은 navmesh 설정이 정한다).
+
+#### 3.7.5 구현 반영(개정 85)
+
+- World 형식: `NavProjectionWork`, `NavPathingDistanceNode`, `NavPathingDistanceResult`(`World/Navigation/` — 결과는 node 배열과 poly 오름차순 색인 배열을 쥐고 `Find`는 이분 탐색이다. 검색 구현은 `Reset`·`Add`·`Finish(outOfNodes)`로 채운다).
+- `NavigationSystem` 기본 구현은 `NotReady`다(출력은 비운다). `NavigationWorldSubsystem`은 고른 agent의 `NavMesh` 함수로 넘긴다.
+- Detour: `dtNavMeshQuery::findPolysWithinPathDistance`(`Rocks.patch`)가 주 node pool에 쓰고, `NavMesh::SearchPathingDistance`가 pool 차례(1..`getNodeCount`)로 읽는다. 펼침 = flags에 OPEN·CLOSED가 있음, 거리 = 펼쳤으면 `total`, 아니면 `cost`(거절된 가장 작은 거리). patch 재생성은 upstream 복원(현재 파일에 patch 역적용) → 고친 파일 복사 → `git diff --cached`로 하고, `ThirdParty.json`의 두 파일 해시·이유를 고친다.
+- 여러 높이 투영은 `queryPolygons`(256칸) 뒤 지면 다각형만 `getPolyHeight`(점을 수평으로 품을 때만 성공)로 높이를 얻는다.
+- 시험 조정: batch 투영의 "상자 밖이지만 구 안" 점은 질의 상자로 이미 걸러져 BV 부정확이 있을 때만 생겨 장면으로 만들 수 없다 — 두 확인의 식(구 반경² = 범위 길이²)만 코드로 둔다. 두 부모 node golden 대신 같은 장면에서 거리를 50 cm 간격으로 넓혀 가며 모든 결과의 불변식(펼친 node 거리 < 검색 거리 ≤ 펼치지 않은 node 거리, `Find` 일치)과 펼치지 않은 node가 생김을 단언한다.

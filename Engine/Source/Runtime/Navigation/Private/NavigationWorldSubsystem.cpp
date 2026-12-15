@@ -2446,6 +2446,27 @@ NavRaycastResult NavigationWorldSubsystem::Raycast(const Vec3d& start, const Vec
     return Selected(agent).Raycast(start, end, filter);
 }
 
+Result<void> NavigationWorldSubsystem::BatchProjectPoints(Span<NavProjectionWork> work,
+                                                          const Optional<Vec3d>& extent,
+                                                          const NavAgentProperties& agent,
+                                                          const NavQueryFilter* filter) noexcept {
+    return Selected(agent).BatchProjectPoints(work, extent, filter);
+}
+
+Result<void> NavigationWorldSubsystem::ProjectPointMulti(const Vec3d& point, const Vec3d& extent,
+                                                         double minZ, double maxZ,
+                                                         Array<NavLocation>& out,
+                                                         const NavAgentProperties& agent,
+                                                         const NavQueryFilter* filter) noexcept {
+    return Selected(agent).ProjectPointMulti(point, extent, minZ, maxZ, out, filter);
+}
+
+Result<void> NavigationWorldSubsystem::SearchPathingDistance(
+    const Vec3d& origin, double distance, NavPathingDistanceResult& out,
+    const NavAgentProperties& agent, const NavQueryFilter* filter) noexcept {
+    return Selected(agent).SearchPathingDistance(origin, distance, out, filter);
+}
+
 Result<NavLocation> NavigationWorldSubsystem::RandomReachablePointInRadius(
     const Vec3d& origin, double radius, RandomStream& random, const NavAgentProperties& agent,
     const NavQueryFilter* filter) noexcept {

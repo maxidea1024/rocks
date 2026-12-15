@@ -70,6 +70,7 @@ void VulkanDevice::QueryDeviceCaps() noexcept {
     DeviceFeatures& features = caps_.features;
     features.computeShaders = true;
     features.depthClamp = enabledFeatures_.depthClamp == VK_TRUE;
+    features.wireframeFill = enabledFeatures_.fillModeNonSolid == VK_TRUE;
     features.depthBiasClamp = enabledFeatures_.depthBiasClamp == VK_TRUE;
     features.alphaToCoverage = true;
     features.sampleRateShading = enabledFeatures_.sampleRateShading == VK_TRUE;

@@ -303,6 +303,8 @@ void MetalDevice::QueryCaps() noexcept {
     // dispatch 그룹 크기는 Metal 코드 머리(ShaderMetalCodeHeader)에서 읽는다.
     features.computeShaders = true;
     features.depthClamp = true;
+    // wireframe 채우기(setTriangleFillMode — Renderer 42.5c절 RN6c)다.
+    features.wireframeFill = true;
     features.depthBiasClamp = true;
     features.alphaToCoverage = true;
     features.sampleRateShading = true;

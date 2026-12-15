@@ -203,6 +203,19 @@ public:
     NavRaycastResult Raycast(const Vec3d& start, const Vec3d& end,
                              const NavAgentProperties& agent = {},
                              const NavQueryFilter* filter = nullptr) noexcept override;
+    // EQS 질의 보조다(Docs/Design/Navigation 3.7절 — 고른 agent의 NavMesh 함수).
+    Result<void> BatchProjectPoints(Span<NavProjectionWork> work,
+                                    const Optional<Vec3d>& extent = {},
+                                    const NavAgentProperties& agent = {},
+                                    const NavQueryFilter* filter = nullptr) noexcept override;
+    Result<void> ProjectPointMulti(const Vec3d& point, const Vec3d& extent, double minZ,
+                                   double maxZ, Array<NavLocation>& out,
+                                   const NavAgentProperties& agent = {},
+                                   const NavQueryFilter* filter = nullptr) noexcept override;
+    Result<void> SearchPathingDistance(const Vec3d& origin, double distance,
+                                       NavPathingDistanceResult& out,
+                                       const NavAgentProperties& agent = {},
+                                       const NavQueryFilter* filter = nullptr) noexcept override;
     Result<NavLocation>
     RandomReachablePointInRadius(const Vec3d& origin, double radius, RandomStream& random,
                                  const NavAgentProperties& agent = {},

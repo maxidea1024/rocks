@@ -244,7 +244,9 @@ Result<PipelineHandle> D3D12Device::CreatePipeline(const PipelineDesc& desc) noe
     }
 
     state.SampleMask = D3D12_DEFAULT_SAMPLE_MASK;
-    state.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    state.RasterizerState.FillMode = desc.raster.fillMode == FillMode::Wireframe
+                                         ? D3D12_FILL_MODE_WIREFRAME
+                                         : D3D12_FILL_MODE_SOLID;
     state.RasterizerState.CullMode = RasterCullMode(desc.raster.cullMode);
     // 앞면은 화면 반시계다(Graphics CullMode 규약, UE D3D12State.cpp:353과 같다).
     state.RasterizerState.FrontCounterClockwise = TRUE;

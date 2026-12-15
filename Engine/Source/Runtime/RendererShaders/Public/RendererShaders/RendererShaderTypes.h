@@ -300,6 +300,14 @@ ROCKS_SHADER_TYPE_NAME(ShadowCacheCopyPixelType, "ShadowCacheCopyPixel");
 ROCKS_SHADER_TYPE_NAME(DepthPositionOnlyVertexType, "DepthPositionOnlyVertex");
 ROCKS_SHADER_TYPE_NAME(VelocityPositionOnlyVertexType, "VelocityPositionOnlyVertex");
 ROCKS_SHADER_TYPE_NAME(VelocityPositionOnlyPixelType, "VelocityPositionOnlyPixel");
+// 편집 보기 모드 Wireframe(Renderer 42.5c절 RN6c, 원문 /Engine/Private/BasePass/WireframePass.rsf —
+// 엔진 타입, 정점 입력 축)이다. 머티리얼 없는 section을 인스턴스 Wireframe 색으로 그린다.
+ROCKS_SHADER_TYPE_NAME(WireframeVertexType, "WireframeVertex");
+ROCKS_SHADER_TYPE_NAME(WireframePixelType, "WireframePixel");
+// WPO 머티리얼의 Wireframe(원문 /Engine/Private/BasePass/WireframeMaterialPass.rsf — 머티리얼
+// 타입, WireframeMaterialNeeded일 때만)이다.
+ROCKS_SHADER_TYPE_NAME(WireframeMaterialVertexType, "WireframeMaterialVertex");
+ROCKS_SHADER_TYPE_NAME(WireframeMaterialPixelType, "WireframeMaterialPixel");
 // HZB 생성 CS다(22.9.1절 개정 30, 원문 /Engine/Private/Scene/BuildHzb.rsf). 퍼뮤테이션
 // HZB_FORMAT(HzbFormat — GLES는 R32f만). 자원은 원문 선언 + 아래 이름(쓰기 slot 0 furthest, 1
 // closest), dispatch별 상수는 HzbBuildConstants다.
@@ -512,6 +520,11 @@ DistortionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept
 // 갖는다 — UE와 같다).
 ROCKS_RENDERERSHADERS_API bool
 SingleLayerWaterPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// WireframeMaterialVertex·WireframeMaterialPixel: Surface 영역이고 WPO를 쓴다(Renderer 42.5c절 RN6c
+// — UE는 위치를 바꾸는 머티리얼만 원래 머티리얼로 그린다, PrimitiveDrawingUtils.cpp:1640–1650).
+// 블렌드와 무관하다(투명·물 section도 Wireframe 항목을 갖는다).
+ROCKS_RENDERERSHADERS_API bool
+WireframeMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // DepthPassPixel: 마스크 또는 PDO를 쓴다.
 ROCKS_RENDERERSHADERS_API bool
 DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;

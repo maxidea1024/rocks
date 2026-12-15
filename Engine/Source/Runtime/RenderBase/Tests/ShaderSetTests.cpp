@@ -518,8 +518,11 @@ TEST(PipelineCache_HitsMissesLinkAndRetire) {
         CHECK(!(culled.Value() == first.Value()));
         request.state.raster.cullMode = graphics::CullMode::None;
         REQUIRE(cache.FindOrCreate(request));
-        CHECK(cache.Misses() == 3 && cache.Size() == 3);
-        CHECK(set.LeaseCount() == 3);
+        // fill mode도 키다(Renderer 42.5c절 RN6c).
+        request.state.raster.fillMode = graphics::FillMode::Wireframe;
+        REQUIRE(cache.FindOrCreate(request));
+        CHECK(cache.Misses() == 4 && cache.Size() == 4);
+        CHECK(set.LeaseCount() == 4);
         // VS·PS 순서가 뒤바뀐 요청은 단계 검사로 거부한다.
         GraphicsPipelineRequest swapped = request;
         swapped.vertexEntry = request.pixelEntry;
@@ -532,7 +535,7 @@ TEST(PipelineCache_HitsMissesLinkAndRetire) {
             retired += call.op == RecordingDevice::Op::RetirePipeline ? 1 : 0;
         }
 
-        CHECK(retired == 3);
+        CHECK(retired == 4);
     }
 
     {
