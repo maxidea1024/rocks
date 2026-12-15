@@ -302,7 +302,13 @@ void PlumeScriptTranslator::CodeFinishOutputs(uint32 node, const FrontCodeContex
 
         const PlumePinTypeRef type = PlumePinTypeOf(pin.type);
         if (type.type == PlumeTypes::ParameterMap) {
-            AddOutput(node, pin.key, mapValue != FrontNone ? mapValue : MakeMap(FrontNone));
+            // 코드가 맵 이름을 썼으면 노드 안 사슬 머리다(입력 맵 + 코드 쓰기 — PU4d4c2).
+            if (context.mapWritten) {
+                AddOutput(node, pin.key, MakeMap(context.mapHead));
+            } else {
+                AddOutput(node, pin.key, mapValue != FrontNone ? mapValue : MakeMap(FrontNone));
+            }
+
             continue;
         }
 
@@ -421,8 +427,10 @@ void PlumeScriptTranslator::CodeAssign(FrontCodeContext& context, uint32 assign)
     const PlumeCodeNode& node = CodeNode(context, assign);
     const uint32 valueIndex = CodeChild(context, assign, 1);
     const FrontCodeValue value = CodeEvaluate(context, valueIndex);
+    const PlumeCodeOperator binary = CodeCompoundOperator(node.operation);
     FrontCodeTarget target;
-    if (!CodeTarget(context, CodeChild(context, assign, 0), target)) {
+    if (!CodeTarget(context, CodeChild(context, assign, 0),
+                    binary == PlumeCodeOperator::None ? &value : nullptr, target)) {
         return;
     }
 
@@ -431,7 +439,6 @@ void PlumeScriptTranslator::CodeAssign(FrontCodeContext& context, uint32 assign)
     }
 
     FrontCodeValue result = value;
-    const PlumeCodeOperator binary = CodeCompoundOperator(node.operation);
     if (binary != PlumeCodeOperator::None) {
         if (target.type.base == PlumeIrType::Bool) {
             CodeReport(context, PlumeCompileMessageCode::CodeTypeMismatch, node);
@@ -446,14 +453,14 @@ void PlumeScriptTranslator::CodeAssign(FrontCodeContext& context, uint32 assign)
         binary == PlumeCodeOperator::None ? CodeStartOf(CodeNode(context, valueIndex)) : node;
     const FrontCodeValue converted = CodeConvert(context, result, target.type, at, false);
     if (!converted.IsError()) {
-        CodeWriteTarget(target, converted);
+        CodeWriteTarget(context, target, converted);
     }
 }
 
 void PlumeScriptTranslator::CodeStep(FrontCodeContext& context, uint32 step) noexcept {
     const PlumeCodeNode& node = CodeNode(context, step);
     FrontCodeTarget target;
-    if (!CodeTarget(context, CodeChild(context, step, 0), target)) {
+    if (!CodeTarget(context, CodeChild(context, step, 0), nullptr, target)) {
         return;
     }
 
@@ -469,11 +476,12 @@ void PlumeScriptTranslator::CodeStep(FrontCodeContext& context, uint32 step) noe
     const FrontCodeValue result = CodeBinary(context, node, binary, CodeTargetValue(target), one);
     const FrontCodeValue converted = CodeConvert(context, result, target.type, node, false);
     if (!converted.IsError()) {
-        CodeWriteTarget(target, converted);
+        CodeWriteTarget(context, target, converted);
     }
 }
 
 bool PlumeScriptTranslator::CodeTarget(FrontCodeContext& context, uint32 target,
+                                       const FrontCodeValue* assigned,
                                        FrontCodeTarget& out) noexcept {
     // 사슬을 바깥부터 모으고 뿌리 이름부터 거꾸로 푼다(긴 사슬도 재귀하지 않는다).
     Array<uint32> chain(allocator_);
@@ -491,6 +499,12 @@ bool PlumeScriptTranslator::CodeTarget(FrontCodeContext& context, uint32 target,
     const PlumeCodeNode& root = CodeNode(context, current);
     const int32 found = CodeFindVariable(root.text);
     if (found < 0) {
+        // 맵 핀이 있는 노드에서 지역·핀이 아닌 뿌리의 멤버 사슬은 맵 이름 쓰기다(PU4d4c2).
+        if (context.hasMap && root.kind == PlumeCodeNodeKind::Name && !chain.IsEmpty() &&
+            CodeNode(context, chain[chain.Size() - 1]).kind == PlumeCodeNodeKind::Member) {
+            return CodeMapTarget(context, chain.View(), root, assigned, out);
+        }
+
         CodeReport(context, PlumeCompileMessageCode::CodeUnknownName, root);
         return false;
     }
@@ -511,7 +525,12 @@ bool PlumeScriptTranslator::CodeTarget(FrontCodeContext& context, uint32 target,
         out.components[index] = static_cast<uint8>(index);
     }
 
-    for (usize step = chain.Size(); step > 0; --step) {
+    return CodeTargetSelect(context, chain.View(), chain.Size(), out);
+}
+
+bool PlumeScriptTranslator::CodeTargetSelect(FrontCodeContext& context, Span<const uint32> chain,
+                                             usize limit, FrontCodeTarget& out) noexcept {
+    for (usize step = limit; step > 0; --step) {
         const uint32 link = chain[step - 1];
         const PlumeCodeNode& node = CodeNode(context, link);
         uint8 picks[FrontCodeMaxComponents] = {};
@@ -561,7 +580,8 @@ bool PlumeScriptTranslator::CodeTarget(FrontCodeContext& context, uint32 target,
 }
 
 FrontCodeValue PlumeScriptTranslator::CodeTargetValue(const FrontCodeTarget& target) noexcept {
-    const FrontCodeValue variable = codeVariables_[target.variable].value;
+    const FrontCodeValue variable =
+        target.map ? target.mapCurrent : codeVariables_[target.variable].value;
     PlumeIrValue components[FrontCodeMaxComponents];
     for (uint32 index = 0; index < target.type.Count(); ++index) {
         components[index] = CodeComponent(variable, target.components[index]);
@@ -570,9 +590,11 @@ FrontCodeValue PlumeScriptTranslator::CodeTargetValue(const FrontCodeTarget& tar
     return CodeMake(target.type, Span<const PlumeIrValue>(components, target.type.Count()));
 }
 
-void PlumeScriptTranslator::CodeWriteTarget(const FrontCodeTarget& target,
+void PlumeScriptTranslator::CodeWriteTarget(FrontCodeContext& context,
+                                            const FrontCodeTarget& target,
                                             const FrontCodeValue& value) noexcept {
-    const FrontCodeValue variable = codeVariables_[target.variable].value;
+    const FrontCodeValue variable =
+        target.map ? target.mapCurrent : codeVariables_[target.variable].value;
     PlumeIrValue components[FrontCodeMaxComponents];
     for (uint32 index = 0; index < variable.type.Count(); ++index) {
         components[index] = CodeComponent(variable, index);
@@ -580,6 +602,24 @@ void PlumeScriptTranslator::CodeWriteTarget(const FrontCodeTarget& target,
 
     for (uint32 index = 0; index < target.type.Count(); ++index) {
         components[target.components[index]] = CodeComponent(value, index);
+    }
+
+    if (target.map) {
+        // 맵 이름 쓰기는 노드 안 사슬에 쓰기 규칙으로 더한다(6.12.4절 — 거부면 사슬은 그대로다).
+        const uint32 written =
+            MakeValue(target.mapType, Span<const PlumeIrValue>(components, variable.type.Count()));
+        const usize firstMessage = messages_.Size();
+        const uint32 head =
+            WriteParameter(context.mapHead, target.mapName, written, context.node, Name());
+        CodeMapPlaceMessages(context, firstMessage, target.line, target.column);
+        if (head == context.mapHead) {
+            context.failed = true;
+            return;
+        }
+
+        context.mapHead = head;
+        context.mapWritten = true;
+        return;
     }
 
     // 쓴 변수는 상수 정수 식이 아니다(const 지역은 쓸 수 없다).

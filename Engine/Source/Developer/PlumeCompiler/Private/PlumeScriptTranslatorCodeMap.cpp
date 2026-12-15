@@ -4,10 +4,10 @@
 #include <Core/Text/StringBuilder.h>
 #include <Plume/PlumeEngineConstants.h>
 
-// Plume 코드 노드의 맵 이름 읽기다(Docs/Design/Plume/06-ScriptGraphAndCompile/
-// 06.12.9-OptimizeAndCode.ko.md PU4d4c1). 점 이름 사슬을 맵 이름으로 풀고, 타입 근원에서 타입을
-// 정해 6.12.4절 읽기 규칙으로 읽는다. 모은 표(PlumeFrontGatheredTable.h)가 타입·기본값을 낮추는
-// 차례에서 떼어 낸다.
+// Plume 코드 노드의 맵 이름 읽기·쓰기다(Docs/Design/Plume/06-ScriptGraphAndCompile/
+// 06.12.9-OptimizeAndCode.ko.md PU4d4c1·PU4d4c2). 점 이름 사슬을 맵 이름으로 풀고, 타입 근원에서
+// 타입을 정해 6.12.4절 읽기 규칙으로 읽는다. 모은 표(PlumeFrontGatheredTable.h)가 타입·기본값을
+// 낮추는 차례에서 떼어 낸다.
 namespace rocks::plume_compiler_detail {
 
 namespace {
@@ -133,62 +133,26 @@ FrontCodeValue PlumeScriptTranslator::CodeMapRead(FrontCodeContext& context,
 bool PlumeScriptTranslator::CodeMapReadPath(FrontCodeContext& context, const PlumeCodeNode& at,
                                             StringView text, FrontCodeValue& out) noexcept {
     out = FrontCodeValue{};
-    auto interned = request_.registry.Names().TryIntern(text);
-    if (!interned) {
-        outOfMemory_ = outOfMemory_ || interned.Error() == ErrorCode::OutOfMemory;
-        CodeReportSubject(context, PlumeCompileMessageCode::InternalError, CodeStartOf(at), text);
+    FrontCodeMapName name;
+    if (!CodeMapResolve(context, at, text, name)) {
         return true;
     }
 
-    // 별칭·읽기 규칙의 메시지(그래프 노드 꼴)에도 코드 위치를 붙인다.
-    const usize firstMessage = messages_.Size();
-    const Name original = interned.Value();
-    // 생성자는 pool에 있는 이름만 찾는다. 코드 원문이 남김 mask 이름을 처음 들였으면 여기서 정한다
-    // (모으기 번역과 마지막 번역이 같은 이름을 보아야 한다).
-    if (dataInstanceAlive_.IsNone() && text == TranslatorDataInstanceAlive) {
-        dataInstanceAlive_ = original;
-    }
-
-    const Name name = AliasName(context.graphNode, original, context.node, Name());
-    if (name.IsNone()) {
-        CodeMapPlaceMessages(context, firstMessage, at);
-        context.failed = true;
-        return true;
-    }
-
-    NameLease lease;
-    const StringView aliased = NameText(name, lease);
-    bool isStatic = false;
-    bool erroneous = false;
-    const PlumeTypeId type = CodeMapKnownType(context, name, aliased, isStatic, erroneous);
-    if (erroneous) {
-        CodeMapPlaceMessages(context, firstMessage, at);
-        context.failed = true;
-        return true;
-    }
-
-    if (!type.IsValid()) {
-        // 모으기 번역은 모른 이름을 남긴다(모은 표에 생기면 모으기를 다시 한다).
-        bool known = false;
-        for (const Name unknown : codeUnknownNames_) {
-            known = known || unknown == name;
-        }
-
-        if (collect_ && !known && !codeUnknownNames_.TryPushBack(name)) {
-            outOfMemory_ = true;
-        }
-
+    if (!name.type.IsValid()) {
+        CodeMapNoteUnknown(name.name);
         return false;
     }
 
-    const FrontCodeType codeType = CodeTypeOfPin(type);
+    const FrontCodeType codeType = CodeTypeOfPin(name.type);
     if (!codeType.IsValid()) {
         CodeReportSubject(context, PlumeCompileMessageCode::UnsupportedType, CodeStartOf(at), text);
         return true;
     }
 
-    const uint32 value = CodeMapReadValue(context, name, original, type, isStatic);
-    CodeMapPlaceMessages(context, firstMessage, at);
+    // 읽기 규칙의 메시지(그래프 노드 꼴)에도 코드 위치를 붙인다.
+    const usize firstMessage = messages_.Size();
+    const uint32 value = CodeMapReadValue(context, name);
+    CodeMapPlaceMessages(context, firstMessage, at.line, at.column);
     const Span<const PlumeIrValue> components = Components(value);
     if (values_[value].IsError() || outOfMemory_ || components.Size() != codeType.Count()) {
         // 읽기 규칙이 알렸다(성분 수 어긋남은 핀 타입 대응 결함이다).
@@ -205,38 +169,215 @@ bool PlumeScriptTranslator::CodeMapReadPath(FrontCodeContext& context, const Plu
     return true;
 }
 
-uint32 PlumeScriptTranslator::CodeMapReadValue(FrontCodeContext& context, Name name, Name original,
-                                               PlumeTypeId type, bool isStatic) noexcept {
+bool PlumeScriptTranslator::CodeMapResolve(FrontCodeContext& context, const PlumeCodeNode& at,
+                                           StringView text, FrontCodeMapName& out) noexcept {
+    out = FrontCodeMapName{};
+    auto interned = request_.registry.Names().TryIntern(text);
+    if (!interned) {
+        outOfMemory_ = outOfMemory_ || interned.Error() == ErrorCode::OutOfMemory;
+        CodeReportSubject(context, PlumeCompileMessageCode::InternalError, CodeStartOf(at), text);
+        return false;
+    }
+
+    // 별칭 메시지(그래프 노드 꼴)에도 코드 위치를 붙인다.
+    const usize firstMessage = messages_.Size();
+    out.original = interned.Value();
+    // 생성자는 pool에 있는 이름만 찾는다. 코드 원문이 남김 mask 이름을 처음 들였으면 여기서 정한다
+    // (모으기 번역과 마지막 번역이 같은 이름을 보아야 한다).
+    if (dataInstanceAlive_.IsNone() && text == TranslatorDataInstanceAlive) {
+        dataInstanceAlive_ = out.original;
+    }
+
+    out.name = AliasName(context.graphNode, out.original, context.node, Name());
+    if (out.name.IsNone()) {
+        CodeMapPlaceMessages(context, firstMessage, at.line, at.column);
+        context.failed = true;
+        return false;
+    }
+
+    NameLease lease;
+    const StringView aliased = NameText(out.name, lease);
+    bool erroneous = false;
+    out.type = CodeMapKnownType(context, out.name, aliased, out.isStatic, erroneous);
+    if (erroneous) {
+        CodeMapPlaceMessages(context, firstMessage, at.line, at.column);
+        context.failed = true;
+        return false;
+    }
+
+    return true;
+}
+
+void PlumeScriptTranslator::CodeMapNoteUnknown(Name name) noexcept {
+    // 모으기 번역은 모른 이름을 남긴다(모은 표에 생기면 모으기를 다시 한다).
+    if (!collect_) {
+        return;
+    }
+
+    for (const Name unknown : codeUnknownNames_) {
+        if (unknown == name) {
+            return;
+        }
+    }
+
+    if (!codeUnknownNames_.TryPushBack(name)) {
+        outOfMemory_ = true;
+    }
+}
+
+uint32 PlumeScriptTranslator::CodeMapReadValue(FrontCodeContext& context,
+                                               const FrontCodeMapName& name) noexcept {
     // 기본값은 모은 표의 처음 기록이다(MapGet·Input 노드와 같은 값 — 낮추는 차례에 매이지 않는다).
-    const FrontGatheredRead* gathered = gathered_.Find(name);
-    const bool sameType = gathered != nullptr && gathered->type == type;
+    const FrontGatheredRead* gathered = gathered_.Find(name.name);
+    const bool sameType = gathered != nullptr && gathered->type == name.type;
     const Span<const uint8> stored =
         sameType ? gathered_.DefaultBytes(*gathered) : Span<const uint8>();
     // 즉시 상수 후보는 MapGet과 같다(별칭 전 Module., 호출 깊이 ≤ 1 — 6.12.7절).
-    const bool candidate = IsModuleInputName(original) && DepthOf(context.graphNode) <= 1;
-    if (isStatic) {
+    const bool candidate = IsModuleInputName(name.original) && DepthOf(context.graphNode) <= 1;
+    if (name.isStatic) {
         NameLease lease;
         StringBuilder<> rapid(allocator_);
-        if (candidate && !RapidName(NameText(name, lease), rapid)) {
+        if (candidate && !RapidName(NameText(name.name, lease), rapid)) {
             outOfMemory_ = true;
             return ErrorValue();
         }
 
-        const uint32 fallback = MakeStatic(type, sameType ? gathered->staticFallback : 0);
-        return ReadStaticParameter(context.graphNode, name, type, context.mapHead, fallback,
-                                   rapid.View(), context.node, Name());
+        const uint32 fallback = MakeStatic(name.type, sameType ? gathered->staticFallback : 0);
+        return ReadStaticParameter(context.graphNode, name.name, name.type, context.mapHead,
+                                   fallback, rapid.View(), context.node, Name());
     }
 
-    if (candidate && IsRapidIterationType(type)) {
-        return ReadRapidParameter(name, type, context.mapHead, stored, context.node, Name());
+    if (candidate && IsRapidIterationType(name.type)) {
+        return ReadRapidParameter(name.name, name.type, context.mapHead, stored, context.node,
+                                  Name());
     }
 
     uint32 defaultValue = FrontNone;
     if (!stored.IsEmpty()) {
-        defaultValue = BytesValue(PlumePinTypeRef{type, false}, stored, context.node, Name());
+        defaultValue = BytesValue(PlumePinTypeRef{name.type, false}, stored, context.node, Name());
     }
 
-    return ReadParameter(name, type, context.mapHead, defaultValue, context.node, Name());
+    return ReadParameter(name.name, name.type, context.mapHead, defaultValue, context.node, Name());
+}
+
+bool PlumeScriptTranslator::CodeMapTarget(FrontCodeContext& context, Span<const uint32> chain,
+                                          const PlumeCodeNode& root, const FrontCodeValue* assigned,
+                                          FrontCodeTarget& out) noexcept {
+    // 이름 부분은 뿌리 바로 위 Member 고리들이다(첫 index부터 바깥은 성분 고르기).
+    usize members = 0;
+    while (members < chain.Size() &&
+           CodeNode(context, chain[chain.Size() - 1 - members]).kind == PlumeCodeNodeKind::Member) {
+        ++members;
+    }
+
+    const bool pinRoot = (!context.mapInputPin.IsEmpty() && root.text == context.mapInputPin) ||
+                         (!context.mapOutputPin.IsEmpty() && root.text == context.mapOutputPin);
+    StringBuilder<> path(allocator_);
+    bool appended = pinRoot || path.TryAppend(root.text);
+    for (usize step = 0; step < members && appended; ++step) {
+        const PlumeCodeNode& member = CodeNode(context, chain[chain.Size() - 1 - step]);
+        appended = (path.View().IsEmpty() || path.TryAppend(CodeMapSeparator)) &&
+                   path.TryAppend(member.text);
+    }
+
+    if (!appended) {
+        outOfMemory_ = true;
+        return false;
+    }
+
+    const PlumeCodeNode at = CodeStartOf(root);
+    // 쓴 값이 나갈 맵 출력 핀이 없다(쓰기가 사라진다).
+    if (context.mapOutputPin.IsEmpty()) {
+        CodeReportSubject(context, PlumeCompileMessageCode::CodeMapWriteWithoutOutput, at,
+                          path.View());
+        return false;
+    }
+
+    // 맵 입력·대입 값이 오류면 그 결함은 이미 알렸다.
+    if (context.mapFailed || (assigned != nullptr && assigned->IsError())) {
+        context.failed = true;
+        return false;
+    }
+
+    // 가장 긴 알려진 앞부분 이름을 찾는다(읽기와 같다 — 뗀 마디는 성분 고르기).
+    usize stripped = 0;
+    usize length = path.View().ByteCount();
+    StringView tried;
+    FrontCodeMapName name;
+    while (true) {
+        tried = StringView(path.View().Data(), length);
+        if (!CodeMapResolve(context, at, tried, name)) {
+            return false;
+        }
+
+        if (name.type.IsValid()) {
+            break;
+        }
+
+        const usize segments = members + (pinRoot ? 0 : 1) - stripped;
+        const usize outer = chain.Size() - members + stripped;
+        if (segments <= CodeMapMinSegments ||
+            !CodeMapIsSwizzleWord(CodeNode(context, chain[outer]).text)) {
+            break;
+        }
+
+        length -= CodeNode(context, chain[outer]).text.ByteCount() + CodeMapSeparator.ByteCount();
+        ++stripped;
+    }
+
+    // 모르는 이름은 쓸 수 없다(코드는 새 이름을 만들지 않는다 — UE와 같다). 그래프가 타입을
+    // 알려 주면 모으기 반복이 다시 번역한다.
+    if (!name.type.IsValid()) {
+        CodeMapNoteUnknown(name.name);
+        CodeReportSubject(context, PlumeCompileMessageCode::CodeUnknownParameterType, at, tried);
+        return false;
+    }
+
+    // 성분 고르기는 뗀 마디와 바깥 고리다.
+    const usize limit = chain.Size() - members + stripped;
+    const StringView subject = tried;
+    // 코드 값은 리터럴이어도 static 값이 아니다(static 전파는 그래프만).
+    if (name.isStatic) {
+        CodeReportSubject(context, PlumeCompileMessageCode::StaticNotResolved, at, subject);
+        return false;
+    }
+
+    const FrontCodeType codeType = CodeTypeOfPin(name.type);
+    if (!codeType.IsValid()) {
+        CodeReportSubject(context, PlumeCompileMessageCode::UnsupportedType, at, subject);
+        return false;
+    }
+
+    out.map = true;
+    out.mapName = name.name;
+    out.mapType = name.type;
+    out.type = codeType;
+    out.line = at.line;
+    out.column = at.column;
+    for (uint32 index = 0; index < codeType.Count(); ++index) {
+        out.components[index] = static_cast<uint8>(index);
+    }
+
+    if (assigned != nullptr && limit == 0) {
+        out.mapCurrent = CodeZero(codeType);
+    } else {
+        const usize firstMessage = messages_.Size();
+        const uint32 value = CodeMapReadValue(context, name);
+        CodeMapPlaceMessages(context, firstMessage, at.line, at.column);
+        const Span<const PlumeIrValue> components = Components(value);
+        if (values_[value].IsError() || outOfMemory_ || components.Size() != codeType.Count()) {
+            if (!values_[value].IsError() && !outOfMemory_) {
+                CodeReportSubject(context, PlumeCompileMessageCode::InternalError, at, subject);
+            }
+
+            context.failed = true;
+            return false;
+        }
+
+        out.mapCurrent = CodeMake(codeType, components);
+    }
+
+    return CodeTargetSelect(context, chain, limit, out);
 }
 
 PlumeTypeId PlumeScriptTranslator::CodeMapKnownType(FrontCodeContext& context, Name name,
@@ -297,11 +438,13 @@ PlumeTypeId PlumeScriptTranslator::CodeMapKnownType(FrontCodeContext& context, N
 }
 
 void PlumeScriptTranslator::CodeMapPlaceMessages(const FrontCodeContext& context, usize first,
-                                                 const PlumeCodeNode& at) noexcept {
+                                                 uint32 line, uint32 column) noexcept {
+    // first 뒤 이 노드의 위치 없는 메시지는 호출자가 방금 부른 별칭·읽기·쓰기 규칙의 것뿐이다
+    // (노드 핀 메시지는 코드 실행 전에 나고, 코드 메시지는 늘 위치가 있다).
     for (usize index = first; index < messages_.Size(); ++index) {
         if (messages_[index].node == context.node && messages_[index].line == 0) {
-            messages_[index].line = at.line;
-            messages_[index].column = at.column;
+            messages_[index].line = line;
+            messages_[index].column = column;
         }
     }
 }

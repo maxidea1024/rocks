@@ -337,8 +337,9 @@ bool PlumeScriptTranslator::LowerMapGet(uint32 node) noexcept {
 
         ++outputIndex;
         // 맵 이름은 별칭을 푼 이름이다(6.12.7절). 즉시 상수 후보: 별칭 전 Module. 이름, 깊이 ≤ 1,
-        // 기본값 핀 연결 없음(타입 조건은 static이 아닌 읽기만).
-        const Name name = mapFailed ? Name() : AliasName(node, pin.key, id, pin.key);
+        // 기본값 핀 연결 없음(타입 조건은 static이 아닌 읽기만). 맵 입력이 오류여도 이름은 모은다
+        // (앞 코드 노드가 모르는 이름으로 실패해도 이 타입으로 모으기를 다시 한다).
+        const Name name = AliasName(node, pin.key, id, pin.key);
         const bool candidate = IsModuleInputName(pin.key) && DepthOf(node) <= 1 && !defaultLinked;
         const bool rapidPath = candidate && !type.isStatic && IsRapidIterationType(type.type);
         if (storedValid && !rapidPath) {
@@ -395,6 +396,19 @@ bool PlumeScriptTranslator::LowerMapSet(uint32 node) noexcept {
     const uint32 map =
         InputValue(node, sourcePin_, PlumePinTypeRef{PlumeTypes::ParameterMap, false});
     if (values_[map].IsError()) {
+        // 맵 입력이 오류여도 쓰는 이름은 모은다(UE 이력은 모든 이름을 모은다 — 6.12.9절).
+        for (const nodegraph::PinDescriptor& pin : Pins(node)) {
+            if (pin.direction != nodegraph::PinDirection::Input || pin.key == sourcePin_) {
+                continue;
+            }
+
+            const Name name = AliasName(node, pin.key, id, pin.key);
+            if (!name.IsNone() &&
+                !NoteGathered(name, PlumePinTypeOf(pin.type), Span<const uint8>(), 0)) {
+                return true;
+            }
+        }
+
         AddOutput(node, destPin_, ErrorValue());
         return true;
     }
