@@ -151,7 +151,7 @@ UE `ULandscapeLayerInfoObject`와 같은 필드: `layerName`, `physicalMaterial`
 
 - `TerrainWorldSubsystem`(World subsystem)이 GUID → `TerrainInfo`와 LOD 그룹 키 → 지형 목록(TND16)을 갖는다. proxy가 World에 등록·해제될 때 갱신된다(UE `ULandscapeInfo::RegisterActor`·`RegisterActorComponent`).
 - `TerrainInfo`: 주인(`Terrain`, 없을 수 있음 — region만 로드된 경우), region 목록(정렬), `(componentX, componentY) → TerrainComponent`, 칠 layer 사용 표, 선택 영역 mask(편집 — 8.1절).
-- subsystem Tick: 에디터 병합 갱신(5.4절), grass 갱신(6.6절), 에디터에서 이웃 region이 로드·내림될 때 가장자리 법선 재계산과 `neighborEdges` 갱신(9.3절). 런타임 가장자리 보정은 없다(TND15).
+- subsystem은 에디터 병합 예약 표를 갖는다(5.4절 — 처리는 `TerrainEditor`의 편집 World subsystem이 한다. 병합은 Developer 모듈 `TerrainTools`라 게임 빌드의 런타임 모듈이 부르지 않는다). subsystem Tick: grass 갱신(6.6절), 에디터에서 이웃 region이 로드·내림될 때 가장자리 법선 재계산과 `neighborEdges` 갱신(9.3절). 런타임 가장자리 보정은 없다(TND15).
 
 ### 2.8 크기 계산 예
 
