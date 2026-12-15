@@ -271,6 +271,7 @@ UE 수학 옮김은 내부 헤더 `MeshTools/Private/Clothing/ClothMath.h`에 �
    - **원본 검사**를 먼저 한다(개정 13). 로드 검증(`ValidateSkeletalMesh`)은 운영 로드에서 불리지 않으므로 쿠킹이 원본에서 직접 본다.
      - 메시 단위 천 규칙: 이름이 None이 아니고 앞 천과 다름, 공유 설정이 천 0과 같음(`ValidateClothingSet` — 7.4절 `ClothName`·`ClothSharedConfig`). detail = 천 번호.
      - 원본 LOD마다 `clothBindings`(`ValidateSkeletalMeshClothBindings` — 7.7.6절: section 엄격 증가, `dataIndex` < 천 수·LOD 안 유일, `clothLod` = `lodMap[원본 LOD]`). detail = 원본 LOD.
+     - 천마다 원본 `lodMap` 전체(`ValidateClothLodMap` — 7.4절 `ClothLodMap`, 메시 LOD 수 = 원본 LOD 수: 길이·범위·중복). LOD를 빼기 전에 본다. 뺀 LOD에만 있는 위반이나 원본 LOD 수보다 긴 `lodMap`이 쿠킹 값에서 조용히 사라지지 않게 한다(개정 15). detail = 천 번호.
      - 위반은 `InvalidSource`(`InvalidArgument`)다. 에디터 객체에 `ValidateSkeletalMeshClothing`을 그대로 부르지 않는다(원본 `usedBoneIndices`가 비어 `ClothBoneData`에 걸린다 — 천 단위 규칙은 아래 천 단위 검사가 쿠킹 값으로 본다).
    - 천마다 원본 `ClothingData`를 깊은 복사한다(내부 `MeshTools/Private/SkeletalMeshClothCook.h` — `ClothingData`는 `ObjectRef`를 담아 nothrow 이동이 아니므로 `UniquePtr`로 쥔다). `physicsAsset`은 쓰기에서 바꾸지 않으므로 복사하지 않는다. 비싼 칸(자기 충돌·tether·전환)은 비워 둔다(개정 11).
    - `lodMap`을 쿠킹 LOD로 옮긴다: 쿠킹 LOD k의 값 = 원본 `lodMap[원본 LOD 번호]`. 원본이 없어 뺀 LOD는 쿠킹 LOD가 아니므로 빠진다.
