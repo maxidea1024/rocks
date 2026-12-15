@@ -127,8 +127,9 @@ struct SystemDoc {
                         {StageEmitterRef(doc, StageEmitterId(0), PlumeScriptRole::EmitterUpdate)});
     }
 
-    PlumeCompiledSystem Compile(ScriptEnv& env,
-                                Span<const PlumeSystemCompileEmitter> emitters) noexcept {
+    // 이 문서와 필드로 만든 요청이다(문서를 정규 순서로 둔다 — 키 시험도 같은 요청을 쓴다).
+    PlumeSystemCompileRequest Request(ScriptEnv& env,
+                                      Span<const PlumeSystemCompileEmitter> emitters) noexcept {
         doc.Canonicalize();
         PlumeSystemCompileRequest request{doc.document, env.registry};
         request.spawnOutput = spawn;
@@ -136,11 +137,18 @@ struct SystemDoc {
         request.emitters = emitters;
         request.trimAttributes = trim;
         request.compressAttributes = compress;
+        request.optimize = optimize;
         request.scripts = scripts;
         request.rapidIteration = rapidIteration;
         request.rapidIterationValues = rapidIterationValues;
         request.userParameters = userParameters;
-        auto compiled = CompilePlumeSystem(request);
+        request.staticValues = staticValues;
+        return request;
+    }
+
+    PlumeCompiledSystem Compile(ScriptEnv& env,
+                                Span<const PlumeSystemCompileEmitter> emitters) noexcept {
+        auto compiled = CompilePlumeSystem(Request(env, emitters));
         Need(static_cast<bool>(compiled), "CompilePlumeSystem failed");
         return Move(compiled.Value());
     }
@@ -152,11 +160,15 @@ struct SystemDoc {
     bool trim = false;
     // 요청 compressAttributes다(PU4e2b2).
     bool compress = false;
+    // 요청 optimize다.
+    bool optimize = true;
     // 요청 scripts·rapidIteration·rapidIterationValues·userParameters다(PU4e2c).
     const PlumeScriptResolver* scripts = nullptr;
     bool rapidIteration = true;
     Span<const PlumeCompileConstant> rapidIterationValues;
     Span<const PlumeUserParameterDecl> userParameters;
+    // 요청 staticValues다(PU4e4 키 시험).
+    Span<const PlumeStaticValue> staticValues;
 };
 
 // layout 변수 이름이 names와 같은 순서로 같은가.
