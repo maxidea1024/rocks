@@ -3527,6 +3527,124 @@ dtStatus dtNavMeshQuery::findWallsInNeighbourhood(dtPolyRef startRef, const floa
 	return status;
 }
 
+dtStatus dtNavMeshQuery::findPolysWithinPathDistance(dtPolyRef startRef, const float* centerPos,
+													 const float pathDistance, const dtQueryFilter* filter) const
+{
+	dtAssert(m_nav);
+	dtAssert(m_nodePool);
+	dtAssert(m_openList);
+
+	if (!m_nav->isValidPolyRef(startRef) ||
+		!centerPos || !dtVisfinite(centerPos) ||
+		!(pathDistance > 0) || !dtMathIsfinite(pathDistance) ||
+		!filter)
+	{
+		return DT_FAILURE | DT_INVALID_PARAM;
+	}
+
+	m_nodePool->clear();
+	m_openList->clear();
+
+	dtNode* startNode = m_nodePool->getNode(startRef);
+	dtVcopy(startNode->pos, centerPos);
+	startNode->pidx = 0;
+	startNode->cost = 0;
+	startNode->total = 0;
+	startNode->id = startRef;
+	startNode->flags = DT_NODE_OPEN;
+	m_openList->push(startNode);
+
+	dtStatus status = DT_SUCCESS;
+	const float pathDistanceSqr = dtSqr(pathDistance);
+
+	while (!m_openList->empty())
+	{
+		dtNode* bestNode = m_openList->pop();
+		bestNode->flags &= ~DT_NODE_OPEN;
+		bestNode->flags |= DT_NODE_CLOSED;
+
+		const dtPolyRef bestRef = bestNode->id;
+		const dtMeshTile* bestTile = 0;
+		const dtPoly* bestPoly = 0;
+		m_nav->getTileAndPolyByRefUnsafe(bestRef, &bestTile, &bestPoly);
+
+		dtPolyRef parentRef = 0;
+		if (bestNode->pidx)
+			parentRef = m_nodePool->getNodeAtIdx(bestNode->pidx)->id;
+
+		for (unsigned int i = bestPoly->firstLink; i != DT_NULL_LINK; i = bestTile->links[i].next)
+		{
+			const dtLink* link = &bestTile->links[i];
+			const dtPolyRef neighbourRef = link->ref;
+			// Skip invalid neighbours and do not follow back to parent.
+			if (!neighbourRef || neighbourRef == parentRef)
+				continue;
+
+			const dtMeshTile* neighbourTile = 0;
+			const dtPoly* neighbourPoly = 0;
+			m_nav->getTileAndPolyByRefUnsafe(neighbourRef, &neighbourTile, &neighbourPoly);
+
+			if (!filter->passFilter(neighbourRef, neighbourTile, neighbourPoly))
+				continue;
+
+			float va[3], vb[3];
+			if (dtStatusFailed(getPortalPoints(bestRef, bestPoly, bestTile, neighbourRef, neighbourPoly,
+											   neighbourTile, va, vb)))
+				continue;
+
+			// The portal must touch the search circle.
+			float tseg = 0;
+			if (dtDistancePtSegSqr2D(centerPos, va, vb, tseg) > pathDistanceSqr)
+				continue;
+
+			dtNode* neighbourNode = m_nodePool->getNode(neighbourRef);
+			if (!neighbourNode)
+			{
+				status |= DT_OUT_OF_NODES;
+				continue;
+			}
+
+			if (neighbourNode->flags & DT_NODE_CLOSED)
+				continue;
+
+			// Until the node is opened its position follows the latest portal (Unreal Engine).
+			if (neighbourNode->flags == 0)
+				dtVlerp(neighbourNode->pos, va, vb, 0.5f);
+
+			const float total = bestNode->total + dtVdist(bestNode->pos, neighbourNode->pos);
+
+			// The node is already in open list and the new result is worse, skip.
+			if ((neighbourNode->flags & DT_NODE_OPEN) && total >= neighbourNode->total)
+				continue;
+
+			if (dtSqr(total) >= pathDistanceSqr)
+			{
+				// A node that was never opened keeps the smallest rejected distance in cost (a fresh node has
+				// cost 0; Unreal Engine keeps nothing).
+				if (neighbourNode->flags == 0 && (neighbourNode->cost == 0 || total < neighbourNode->cost))
+					neighbourNode->cost = total;
+				continue;
+			}
+
+			neighbourNode->id = neighbourRef;
+			neighbourNode->pidx = m_nodePool->getNodeIdx(bestNode);
+			neighbourNode->total = total;
+
+			if (neighbourNode->flags & DT_NODE_OPEN)
+			{
+				m_openList->modify(neighbourNode);
+			}
+			else
+			{
+				neighbourNode->flags = DT_NODE_OPEN;
+				m_openList->push(neighbourNode);
+			}
+		}
+	}
+
+	return status;
+}
+
 
 struct dtSegInterval
 {

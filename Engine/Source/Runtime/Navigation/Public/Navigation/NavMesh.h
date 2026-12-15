@@ -14,6 +14,8 @@
 #include <Navigation/NavMeshGenerationSettings.h>
 #include <World/Navigation/NavPathQuery.h>
 #include <World/Navigation/NavPathResult.h>
+#include <World/Navigation/NavPathingDistanceResult.h>
+#include <World/Navigation/NavProjectionWork.h>
 #include <World/Navigation/NavQueryFilter.h>
 #include <World/Navigation/NavRaycastResult.h>
 
@@ -130,6 +132,24 @@ public:
     // 안에서 그 점을 수평으로 품는 다각형에 놓는다. 비유한 위치는 Invalid, 빈 navmesh는 Error다.
     NavRaycastResult Raycast(const Vec3d& start, const Vec3d& end,
                              const NavQueryFilter* filter = nullptr) noexcept;
+
+    // 점들을 한 번에 투영한다(3.7절 ND52 — UE BatchProjectPoints: 3차원 가장 가까운 다각형, 범위
+    // 대각 구 확인). 실패: InvalidArgument(비유한·음수 범위, 잘못된 filter), NotReady(빈 navmesh).
+    Result<void> BatchProjectPoints(Span<NavProjectionWork> work,
+                                    const Optional<Vec3d>& extent = {},
+                                    const NavQueryFilter* filter = nullptr) noexcept;
+
+    // 점을 수평으로 품는 minZ..maxZ 사이 지면 다각형마다 투영한다(3.7절 ND53 — UE
+    // ProjectPointMulti). 실패: InvalidArgument, NotReady, OutOfMemory(out).
+    Result<void> ProjectPointMulti(const Vec3d& point, const Vec3d& extent, double minZ,
+                                   double maxZ, Array<NavLocation>& out,
+                                   const NavQueryFilter* filter = nullptr) noexcept;
+
+    // origin에서 경로 거리 distance 안의 다각형을 찾는다(3.7절 ND54 — UE
+    // GetPolysWithinPathingDistance). 실패: InvalidArgument, NotReady, OutOfMemory(out은 빈다).
+    Result<void> SearchPathingDistance(const Vec3d& origin, double distance,
+                                       NavPathingDistanceResult& out,
+                                       const NavQueryFilter* filter = nullptr) noexcept;
 
     // origin에서 이어진 다각형 가운데 반경 radius(cm) 원과 닿는 것을 면적 비례로 골라 그 안 임의
     // 점을 돌려준다(3.5절 — UE GetRandomReachablePointInRadius). 점은 원 밖일 수 있다(고른 다각형이

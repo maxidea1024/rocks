@@ -24,6 +24,8 @@ namespace {
 constexpr double NavSamePointTolerance = 1.0e-4;
 // 임의 점 질의의 높이 무제한 범위다(UE GetRandomReachablePointInRadius — 높이를 보지 않는다).
 constexpr float NavUnlimitedQueryHeight = 1.0e30f;
+// 여러 높이 투영이 받는 다각형 수 상한이다(UE ProjectPointMulti MaxHitPolys).
+constexpr int NavMultiProjectionMaxPolys = 256;
 
 // 질의 범위(월드 반 크기)다: 인자가 없으면 agent 기본 범위, 높이에 수직 보정을 더한다(3.1절 — UE
 // GetModifiedQueryExtent).
@@ -649,6 +651,7 @@ NavRaycastResult NavMesh::Raycast(const Vec3d& start, const Vec3d& end,
     if (containing.Best() == 0) {
         out.hit = true;
         out.hitLocation = start;
+        out.startNotNavigable = true;
         out.needsStreaming = PointTileUnloaded(state, from);
         return out;
     }
@@ -700,6 +703,197 @@ NavRaycastResult NavMesh::Raycast(const Vec3d& start, const Vec3d& end,
     }
 
     return out;
+}
+
+Result<void> NavMesh::BatchProjectPoints(Span<NavProjectionWork> work,
+                                         const Optional<Vec3d>& extent,
+                                         const NavQueryFilter* queryFilter) noexcept {
+    for (NavProjectionWork& item : work) {
+        item.projected = false;
+    }
+
+    if (extent.HasValue() && !navigation::IsValidExtent(extent.Value())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!IsValid()) {
+        EmptyNavMesh("BatchProjectPoints");
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    State& state = *state_;
+    const navigation::NavDetourFilter* filter =
+        ResolveFilter(state, state.context, queryFilter, "BatchProjectPoints");
+    if (filter == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Vec3d modified = ModifiedQueryExtent(state, extent);
+    const double acceptSquared = modified.LengthSquared();
+    float queryExtent[3];
+    navigation::ToRecastExtent(modified, queryExtent);
+    for (NavProjectionWork& item : work) {
+        if (!navigation::IsFiniteVector(item.point)) {
+            continue;
+        }
+
+        float center[3];
+        navigation::ToRecastPoint(item.point, state.origin, center);
+        dtPolyRef ref = 0;
+        float nearest[3];
+        const dtStatus status =
+            state.context.query->findNearestPoly(center, queryExtent, filter, &ref, nearest);
+        if (dtStatusFailed(status)) {
+            DetourQueryFailed("BatchProjectPoints", status);
+            continue;
+        }
+
+        if (ref == 0) {
+            continue;
+        }
+
+        // UE batch 투영은 범위 상자 대각의 구로 거른다(단일 투영의 상자 확인과 다르다 — ND52).
+        const Vec3d projected = navigation::FromRecastPoint(nearest, state.origin);
+        if ((projected - item.point).LengthSquared() <= acceptSquared) {
+            item.location = NavLocation{projected, ref};
+            item.projected = true;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> NavMesh::ProjectPointMulti(const Vec3d& point, const Vec3d& extent, double minZ,
+                                        double maxZ, Array<NavLocation>& out,
+                                        const NavQueryFilter* queryFilter) noexcept {
+    out.Clear();
+    if (!navigation::IsFiniteVector(point) || !navigation::IsValidExtent(extent) ||
+        !math::IsFinite(minZ) || !math::IsFinite(maxZ) || minZ > maxZ) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!IsValid()) {
+        EmptyNavMesh("ProjectPointMulti");
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    State& state = *state_;
+    const navigation::NavDetourFilter* filter =
+        ResolveFilter(state, state.context, queryFilter, "ProjectPointMulti");
+    if (filter == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 높이는 수직 보정 없이 minZ..maxZ다(UE AdjustedExtent).
+    const Vec3d modified = ModifiedQueryExtent(state, extent);
+    const Vec3d boxCenter(point.x, point.y, (minZ + maxZ) * 0.5);
+    const Vec3d boxExtent(modified.x, modified.y, (maxZ - minZ) * 0.5);
+    float center[3];
+    navigation::ToRecastPoint(boxCenter, state.origin, center);
+    float queryExtent[3];
+    navigation::ToRecastExtent(boxExtent, queryExtent);
+    dtPolyRef polys[NavMultiProjectionMaxPolys];
+    int count = 0;
+    const dtStatus status = state.context.query->queryPolygons(center, queryExtent, filter, polys,
+                                                               &count, NavMultiProjectionMaxPolys);
+    if (dtStatusFailed(status)) {
+        DetourQueryFailed("ProjectPointMulti", status);
+        return Result<void>::Success();
+    }
+
+    const dtNavMesh& mesh = *state.mesh;
+    for (int i = 0; i < count; ++i) {
+        const dtMeshTile* tile = nullptr;
+        const dtPoly* poly = nullptr;
+        if (dtStatusFailed(mesh.getTileAndPolyByRef(polys[i], &tile, &poly)) ||
+            poly->getType() != DT_POLYTYPE_GROUND) {
+            continue;
+        }
+
+        // getPolyHeight는 점을 수평으로 품는 지면 다각형에서만 성공한다(UE projectedPointOnPoly의
+        // 안쪽 확인).
+        float height = 0.0f;
+        if (dtStatusFailed(state.context.query->getPolyHeight(polys[i], center, &height))) {
+            continue;
+        }
+
+        float onPoly[3] = {center[0], height, center[2]};
+        if (auto pushed = out.TryPushBack(
+                NavLocation{navigation::FromRecastPoint(onPoly, state.origin), polys[i]});
+            !pushed) {
+            out.Clear();
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> NavMesh::SearchPathingDistance(const Vec3d& origin, double distance,
+                                            NavPathingDistanceResult& out,
+                                            const NavQueryFilter* queryFilter) noexcept {
+    out.Reset();
+    if (!navigation::IsFiniteVector(origin) || !math::IsFinite(distance) || !(distance > 0.0)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!IsValid()) {
+        EmptyNavMesh("SearchPathingDistance");
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    State& state = *state_;
+    const navigation::NavDetourFilter* filter =
+        ResolveFilter(state, state.context, queryFilter, "SearchPathingDistance");
+    if (filter == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    float queryExtent[3];
+    QueryExtent(state, Optional<Vec3d>(), queryExtent);
+    float center[3];
+    navigation::ToRecastPoint(origin, state.origin, center);
+    dtPolyRef start = 0;
+    dtStatus status =
+        state.context.query->findNearestPoly(center, queryExtent, filter, &start, nullptr);
+    if (dtStatusFailed(status)) {
+        DetourQueryFailed("SearchPathingDistance start search", status);
+        return Result<void>::Success();
+    }
+
+    // 시작 다각형이 없으면 빈 결과다(UE는 지난 질의 node pool을 남긴다 — 3.7.4절 1).
+    if (start == 0) {
+        return out.Finish(false);
+    }
+
+    status = state.context.query->findPolysWithinPathDistance(start, center,
+                                                              static_cast<float>(distance), filter);
+    if (dtStatusFailed(status)) {
+        DetourQueryFailed("SearchPathingDistance", status);
+        return out.Finish(false);
+    }
+
+    const dtNodePool& pool = *state.context.query->getNodePool();
+    const int nodeCount = pool.getNodeCount();
+    for (int index = 1; index <= nodeCount; ++index) {
+        const dtNode* node = pool.getNodeAtIdx(static_cast<unsigned int>(index));
+        NavPathingDistanceNode value;
+        value.poly = node->id;
+        value.position = navigation::FromRecastPoint(node->pos, state.origin);
+        value.expanded = (node->flags & (DT_NODE_OPEN | DT_NODE_CLOSED)) != 0;
+        // 펼치지 않은 node는 거절된 가장 작은 거리를 cost 칸에 둔다(Rocks.patch — UE는 0).
+        value.distance = static_cast<double>(value.expanded ? node->total : node->cost);
+        if (auto added = out.Add(value); !added) {
+            out.Reset();
+            return added;
+        }
+    }
+
+    if (auto finished = out.Finish(dtStatusDetail(status, DT_OUT_OF_NODES)); !finished) {
+        return finished;
+    }
+
+    return Result<void>::Success();
 }
 
 Result<NavLocation>
