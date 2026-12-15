@@ -453,3 +453,12 @@
 | 18 | 낮음 | 같은 역할 출력 노드 둘을 조용히 넘김 | `DuplicateOutputNode` Warning(PUD91) |
 | 19 | 낮음 | 다듬기를 끈 요청도 보존·렌더러 목록이 키를 바꿈, 비활성 이미터 문서가 키를 바꿈 | 다듬기 켤 때만, 비활성은 id·이름·활성만 |
 | 20 | 시험 | 위 규칙의 시험 빠짐 | 6.12.12절에 더함 |
+
+반영 확인에서 같은 리뷰어가 넷을 더 지적했다.
+
+| # | 심각도 | 지적 | 조치 |
+|---|---|---|---|
+| 21 | 중간 | 시스템 컴파일 이미터 틀의 `System.X` 쓰기를 받는다고 함 — UE 쓰기 검사는 지금 용도 문맥(`GetCurrentUsageContext`, 이미터 노드 안은 이미터 용도)으로 해 막는다 | 이미터 틀은 혼자 컴파일하는 이미터 단계와 같은 금지 규칙, 시험 고침 |
+| 22 | 중간 | `Engine.<이름>.ID`를 int 상수라 함 — 엔진 상수 표 타입은 `PlumeEmitterId` | 표 타입 상수(`ID` = slot 번호), 시험 |
+| 23 | 낮음 | `System.ExecutionState` 결합 규칙 없음(UE `SystemExecutionStateAccessor`) | `systemExecutionState`·`SystemStateNotWritten` Warning |
+| 24 | 낮음 | 즉시 상수 값 타입 다름을 조용히 기본값으로 | `LiveConstantTypeMismatch` Warning, 덮어쓰기는 Warning 로그 |
