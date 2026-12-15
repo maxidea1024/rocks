@@ -311,9 +311,14 @@ uint32 PlumeScriptTranslator::ReadAttribute(Name name, StringView text, PlumeTyp
         return ReadModified(name, text, modifier, source, type, FrontNone, defaultValue, node, pin);
     }
 
-    if (spawn_ && (text == TranslatorParticleIdName || text == TranslatorParticleUniqueIdName)) {
-        Report(PlumeCompileMessageCode::UnsupportedFeature, node, pin, text);
+    // 영속 ID 검사는 갱신 단계 AttributeNotWritten보다 먼저다(06.12.11 PU4e2).
+    if (PersistentIdsMissing(text, node, pin)) {
         return ErrorValue();
+    }
+
+    if (spawn_ && !instance_ &&
+        (text == TranslatorParticleIdName || text == TranslatorParticleUniqueIdName)) {
+        return SpawnIdentity(name, text, type, node, pin);
     }
 
     if (!NoteRead(name)) {
@@ -349,6 +354,60 @@ uint32 PlumeScriptTranslator::ReadAttribute(Name name, StringView text, PlumeTyp
     }
 
     return AttributeInput(*attribute);
+}
+
+bool PlumeScriptTranslator::PersistentIdsMissing(StringView text, Guid node, Name pin) noexcept {
+    if (instance_ || text != TranslatorParticleIdName ||
+        FindAttribute(particleIdName_) != nullptr) {
+        return false;
+    }
+
+    Report(PlumeCompileMessageCode::PersistentIdsRequired, node, pin, text);
+    return true;
+}
+
+uint32 PlumeScriptTranslator::SpawnIdentity(Name name, StringView text, PlumeTypeId type, Guid node,
+                                            Name pin) noexcept {
+    const bool unique = text == TranslatorParticleUniqueIdName;
+    const PlumeTypeId expected = unique ? PlumeTypes::Int : PlumeTypes::Id;
+    if (type != expected) {
+        ReportName(PlumeCompileMessageCode::TypeMismatch, node, pin, name);
+        return ErrorValue();
+    }
+
+    uint32& cached = unique ? spawnUniqueId_ : spawnId_;
+    if (cached != FrontNone) {
+        return cached;
+    }
+
+    if (!unique) {
+        const PlumeIrValue acquired = builder_.AcquireId(0);
+        const PlumeIrValue parts[] = {builder_.Project(acquired, 0), builder_.Project(acquired, 1)};
+        cached = MakeValue(PlumeTypes::Id, Span<const PlumeIrValue>(parts));
+        return cached;
+    }
+
+    // UE Context.Map.Particles.UniqueID = Engine_Emitter_TotalSpawnedParticles + ExecIndex()(별칭
+    // 뒤 이름 — 이미터 이름이 없으면 Engine.Emitter.TotalSpawnedParticles).
+    const StringView emitter = frames_[0].emitter;
+    StringBuilder<> total(allocator_);
+    if (!total.TryAppend(TranslatorEngineNamespace) || !total.TryAppend(TranslatorNameSeparator) ||
+        !total.TryAppend(emitter.IsEmpty() ? TranslatorEmitterNamespace : emitter) ||
+        !total.TryAppend(TranslatorNameSeparator) ||
+        !total.TryAppend(TranslatorTotalSpawnedMember)) {
+        outOfMemory_ = true;
+        return ErrorValue();
+    }
+
+    const uint32 spawned = ReadExternal(total.View(), PlumeTypes::Int, node, pin);
+    if (values_[spawned].IsError()) {
+        return spawned;
+    }
+
+    const PlumeIrValue operands[] = {Components(spawned)[0], builder_.ExecIndex()};
+    const PlumeIrValue sum = builder_.Compute(PlumeVmOp::AddI, operands);
+    cached = MakeValue(PlumeTypes::Int, Span<const PlumeIrValue>(&sum, 1));
+    return cached;
 }
 
 uint32 PlumeScriptTranslator::AttributeInput(const FrontAttribute& attribute) noexcept {
@@ -549,6 +608,8 @@ bool PlumeScriptTranslator::Commit(uint32 head, Guid node) noexcept {
         return true;
     }
 
+    uint32 idValue = FrontNone;
+
     for (const FrontAttribute& attribute : attributes_) {
         uint32 value = FrontNone;
         NameLease lease;
@@ -563,15 +624,12 @@ bool PlumeScriptTranslator::Commit(uint32 head, Guid node) noexcept {
                 continue;
             }
         } else if (!LatestWrite(head, attribute.name, value)) {
+            // 생성 단계 엔진 배정 값(UE AcquireID·UniqueID 계수기 — PU4e2), 그 밖의 생성 단계는
+            // 앞선 읽기가 정한 값(떨어진 값 기록 — PUD62), 없으면 기본값 표다.
             if (spawn_ && !instance_ &&
                 (text == TranslatorParticleIdName || text == TranslatorParticleUniqueIdName)) {
-                // 입자 id 배정(UE AcquireID·UniqueID 계수기)은 합성(PU4e)이다(6.12.4절).
-                Report(PlumeCompileMessageCode::UnsupportedFeature, node, Name(), text);
-                continue;
-            }
-
-            // 생성 단계는 앞선 읽기가 정한 값(떨어진 값 기록 — PUD62), 없으면 기본값 표다.
-            if (!spawn_) {
+                value = SpawnIdentity(attribute.name, text, attribute.type, node, Name());
+            } else if (!spawn_) {
                 value = AttributeInput(attribute);
             } else if (!FindImplicit(attribute.name, value)) {
                 value = AttributeDefault(text, attribute.type, node, Name());
@@ -583,6 +641,11 @@ bool PlumeScriptTranslator::Commit(uint32 head, Guid node) noexcept {
 
         if (values_[value].IsError()) {
             continue;
+        }
+
+        // 영속 ID는 커밋 뒤 ID 표를 갱신한다(UE UpdateID — index 성분).
+        if (!instance_ && attribute.name == particleIdName_) {
+            idValue = value;
         }
 
         const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(attribute.type);
@@ -609,6 +672,10 @@ bool PlumeScriptTranslator::Commit(uint32 head, Guid node) noexcept {
                             static_cast<uint16>(attribute.halfStart + index),
                             components[component++]);
         }
+    }
+
+    if (idValue != FrontNone) {
+        builder_.UpdateId(0, Components(idValue)[0]);
     }
 
     return true;

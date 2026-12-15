@@ -51,6 +51,51 @@ usize ClusterOf(Span<const usize> ends, usize offset) noexcept {
     return low < ends.Size() ? low : ends.Size() - 1;
 }
 
+// 거리장 칸 가장자리에서 안쪽으로 들이는 texel이다(이웃 칸과 보간되지 않게 — UE StartU + 0.5,
+// USize − 1).
+constexpr float FieldEdgeTexel = 0.5f;
+
+// 거리장 글리프 하나의 그릴 자리다(Docs/Design/UiToolkit 49.2절 UO1b2). offset·size는 key 배율의
+// 화소이고 offset은 펜 위치에서 왼쪽 위까지(y는 아래가 양수)다.
+struct FontFieldPlacement {
+    Vec2 offset{};
+    Vec2 size{};
+    Box2<float> uv{};
+    PaintDistanceField field{};
+};
+
+// cache의 거리장 글리프를 그릴 자리로 바꾼다(UE ElementBatcher 3447–3461행 — quad 사각형, 칸 안쪽
+// uv, spread·bias). 그릴 화소가 없으면 false다.
+bool PlaceFontField(const text::CachedGlyph& entry, const text::FontTextureInfo& info,
+                    const text::GlyphKey& key, FontFieldPlacement& out) noexcept {
+    const float emSpread = entry.emInnerSpread + entry.emOuterSpread;
+    if (!(entry.quadWidth > 0) || !(entry.quadHeight > 0) || !(emSpread > 0) || info.width == 0 ||
+        info.height == 0) {
+        return false;
+    }
+
+    const float width = static_cast<float>(info.width);
+    const float height = static_cast<float>(info.height);
+    const float left = static_cast<float>(entry.rect.x);
+    const float top = static_cast<float>(entry.rect.y);
+    out.offset = Vec2(entry.quadBearingX, -entry.quadBearingY);
+    out.size = Vec2(entry.quadWidth, entry.quadHeight);
+    out.uv = {Vec2((left + FieldEdgeTexel) / width, (top + FieldEdgeTexel) / height),
+              Vec2((left + static_cast<float>(entry.rect.width) - FieldEdgeTexel) / width,
+                   (top + static_cast<float>(entry.rect.height) - FieldEdgeTexel) / height)};
+    // 목표 ppem은 cache가 spread를 정할 때와 같은 값이다(GlyphCache FindOrAddDistanceField).
+    const uint32 targetPixels = text::ComputeFontPixelSize(key.size, key.scale);
+    const float targetPpem = targetPixels > 1 ? static_cast<float>(targetPixels) : 1.0f;
+    out.field.multichannel = entry.content == text::FontAtlasContent::DistanceField;
+    out.field.mode =
+        out.field.multichannel ? PaintDistanceFieldMode::Msdf : PaintDistanceFieldMode::Sdf;
+    out.field.emSpread = emSpread;
+    out.field.pixelSpread = emSpread * static_cast<float>(key.distanceFieldPpem);
+    out.field.bias = entry.emOuterSpread / emSpread;
+    out.field.emSize = targetPpem / key.scale;
+    return true;
+}
+
 } // namespace
 
 FontText::FontText(Allocator& allocator, UiRenderer& renderer) noexcept
@@ -117,6 +162,32 @@ Result<void> FontText::SetCulture(StringView culture) noexcept {
     culture_ = Move(copy);
     ++generation_;
     return Result<void>::Success();
+}
+
+void FontText::SetRasterPolicy(const text::FontRasterPolicy& policy) noexcept {
+    if (policy == policy_) {
+        return;
+    }
+
+    // 옛 방식의 글리프는 cache에 남는다(같은 키로 다시 쓰일 수 있다). 레이블은 새 키로 다시
+    // 셰이핑한다.
+    policy_ = policy;
+    ++generation_;
+}
+
+text::GlyphKey FontText::MakeKey(text::BackendFace* face, uint32 glyphIndex, float size,
+                                 float scale, const text::GlyphOutline& outline) const noexcept {
+    text::GlyphKey key{
+        .face = face, .glyphIndex = glyphIndex, .size = size, .scale = scale, .outline = outline};
+    const text::FontDistanceFieldSettings* settings =
+        font_.Get() != nullptr ? font_->DistanceFieldSettings(face) : nullptr;
+    if (settings != nullptr) {
+        const text::FontFaceRaster raster = text::ResolveFontFaceRaster(*settings, policy_);
+        key.mode = raster.mode;
+        key.distanceFieldPpem = raster.distanceFieldPpem;
+    }
+
+    return key;
 }
 
 Result<void> FontText::SetText(TextLabel& label, StringView value, int32 pixelHeight) noexcept {
@@ -269,8 +340,8 @@ Result<void> FontText::Shape(TextLabel& label, StringView value, float size, Str
 
 Result<bool> FontText::RasterGlyph(const text::ShapedGlyph& glyph, float size, float penX,
                                    float top, usize cluster, PendingGlyph& out) noexcept {
-    auto cached = cache_->FindOrAdd(
-        {.face = glyph.face, .glyphIndex = glyph.glyphIndex, .size = size, .scale = 1.0f});
+    const text::GlyphKey key = MakeKey(glyph.face, glyph.glyphIndex, size, 1.0f, {});
+    auto cached = cache_->FindOrAdd(key);
     if (!cached) {
         return Result<bool>::Failure(cached.Error());
     }
@@ -283,6 +354,29 @@ Result<bool> FontText::RasterGlyph(const text::ShapedGlyph& glyph, float size, f
     auto info = cache_->Texture(entry.texture);
     if (!info) {
         return Result<bool>::Failure(info.Error());
+    }
+
+    if (entry.distanceField) {
+        // 거리장 글리프는 목표 크기 quad를 펜 기준으로 놓는다(화소에 맞추지 않는다 — 49.2절
+        // UO1b2).
+        FontFieldPlacement field;
+        if (!PlaceFontField(entry, info.Value(), key, field)) {
+            return Result<bool>::Success(false);
+        }
+
+        const Vec2 pen(penX + glyph.offsetX, top - glyph.offsetY);
+        PaintGlyph paint;
+        paint.position = pen + field.offset;
+        paint.size = field.size;
+        paint.uv = field.uv;
+        paint.distanceField = field.field;
+        paint.source = {.resolver = this,
+                        .face = glyph.face,
+                        .glyphIndex = glyph.glyphIndex,
+                        .size = size,
+                        .penOffset = -field.offset};
+        out = {{cluster, paint}, entry.texture};
+        return Result<bool>::Success(true);
     }
 
     const float width = static_cast<float>(info.Value().width);
@@ -330,8 +424,7 @@ Result<ResolvedGlyph> FontText::Resolve(const PaintGlyphSource& source, float sc
         // 외곽선을 지원하지 않는 글리프(비트맵 strike·색 글리프)는 외곽선 pass가 건너뛴다(UE
         // SupportsOutline 거짓 — 채움 글리프가 그대로 나온다). 지원 여부는 셰이핑 때 cache에 든
         // 배율 1 채움 칸에서 먼저 본다 — 외곽선 키로 래스터해 atlas 칸을 쓰고 버리지 않게.
-        auto fill = cache_->FindOrAdd(
-            {.face = face, .glyphIndex = source.glyphIndex, .size = source.size, .scale = 1.0f});
+        auto fill = cache_->FindOrAdd(MakeKey(face, source.glyphIndex, source.size, 1.0f, {}));
         if (!fill) {
             return Result<ResolvedGlyph>::Failure(fill.Error());
         }
@@ -342,13 +435,12 @@ Result<ResolvedGlyph> FontText::Resolve(const PaintGlyphSource& source, float sc
     }
 
     // 외곽선은 cache 키의 일부다(UE FFontOutlineSettings::IsIdenticalToForCaching — 색은 빠진다).
-    auto cached = cache_->FindOrAdd({.face = face,
-                                     .glyphIndex = source.glyphIndex,
-                                     .size = source.size,
-                                     .scale = scale,
-                                     .outline = {.size = outline.size,
-                                                 .mitered = outline.mitered,
-                                                 .separateFillAlpha = outline.separateFillAlpha}});
+    // 거리장 글리프는 외곽선으로 바깥 spread를 넓힌다(UE FontCache 1349행).
+    const text::GlyphKey key = MakeKey(face, source.glyphIndex, source.size, scale,
+                                       {.size = outline.size,
+                                        .mitered = outline.mitered,
+                                        .separateFillAlpha = outline.separateFillAlpha});
+    auto cached = cache_->FindOrAdd(key);
     if (!cached) {
         return Result<ResolvedGlyph>::Failure(cached.Error());
     }
@@ -370,12 +462,26 @@ Result<ResolvedGlyph> FontText::Resolve(const PaintGlyphSource& source, float sc
         }
     }
 
+    ResolvedGlyph resolved;
+    if (entry.distanceField) {
+        FontFieldPlacement field;
+        if (!PlaceFontField(entry, info.Value(), key, field)) {
+            return Result<ResolvedGlyph>::Success({});
+        }
+
+        resolved.resource = textures_.Resource(entry.texture);
+        resolved.uv = field.uv;
+        resolved.offset = field.offset;
+        resolved.size = field.size;
+        resolved.distanceField = field.field;
+        return Result<ResolvedGlyph>::Success(resolved);
+    }
+
     const float width = static_cast<float>(info.Value().width);
     const float height = static_cast<float>(info.Value().height);
     const Vec2 extent(static_cast<float>(entry.rect.width), static_cast<float>(entry.rect.height));
     const Vec2 low(static_cast<float>(entry.rect.x) / width,
                    static_cast<float>(entry.rect.y) / height);
-    ResolvedGlyph resolved;
     resolved.resource = textures_.Resource(entry.texture);
     resolved.uv = {low, low + Vec2(extent.x / width, extent.y / height)};
     resolved.offset = Vec2(static_cast<float>(entry.bearingX), -static_cast<float>(entry.bearingY));

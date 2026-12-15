@@ -245,6 +245,34 @@ public static class InstalledSdk
     private static readonly string[] PluginDataDirectories = ["Config", "Content", "Shaders"];
 
     /// <summary>
+    /// 선행 타깃 파일(<paramref name="companions"/>)을 Editor 변형의 <paramref name="binaries"/>에 싣는다(Docs/Design/ScriptRuntime/33-EI6d.ko.md 32.91절
+    /// f3r-D1). 같은 이름이 이미 있으면 내용이 같을 때 하나로 받고, 다르면 두 출처(앞 동반 파일 또는 <paramref name="target"/> 빌드 출력)를 넣은 예외다.
+    /// </summary>
+    internal static void CopyCompanions(string binaries, IReadOnlyList<string> companions, string target)
+    {
+        var sources = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string companion in companions)
+        {
+            string name = Path.GetFileName(companion);
+            string destination = Path.Combine(binaries, name);
+            if (File.Exists(destination))
+            {
+                if (Hashing.Sha256File(companion) == Hashing.Sha256File(destination))
+                {
+                    continue;
+                }
+
+                string earlier = sources.TryGetValue(name, out string? source) ? source : $"the {target} build output";
+                throw new InvalidOperationException($"Editor variant: the companion file {companion} differs from the file of the same name from " +
+                    $"{earlier}.");
+            }
+
+            File.Copy(companion, destination);
+            sources[name] = companion;
+        }
+    }
+
+    /// <summary>
     /// Editor 타깃(Modular, Editor 매크로 조합)의 빌드 출력 하나를 Editor 변형 배치로 stage에 만든다(Docs/Design/RocksStrata 30.4절 1). 출력의
     /// bin·lib·Plugins와 동반 실행 파일(선행 타깃 — ShaderCompileWorker)은 <c>Editor/</c> 아래로, 모듈 공개 헤더는 <c>Editor/Headers/</c>로,
     /// descriptor·명세는 <c>Editor/Metadata/</c>로, 엔진 데이터와 엔진 플러그인 기술자·데이터는 <c>Engine/</c>로 간다. 구성 디렉터리로 옮기는
@@ -263,19 +291,7 @@ public static class InstalledSdk
             }
         }
 
-        string binaries = Path.Combine(stage, EditorDirectory, "bin");
-        foreach (string companion in companionBinaries)
-        {
-            string destination = Path.Combine(binaries, Path.GetFileName(companion));
-            if (File.Exists(destination))
-            {
-                throw new InvalidOperationException($"Editor variant: the companion file {Path.GetFileName(companion)} has the same name as a file " +
-                    $"of the {target} build output.");
-            }
-
-            File.Copy(companion, destination);
-        }
-
+        CopyCompanions(Path.Combine(stage, EditorDirectory, "bin"), companionBinaries, target);
         string manifestName = ModuleManifests.FileName(target, platform, configuration);
         string manifestPath = Path.Combine(output, "bin", manifestName);
         if (!File.Exists(manifestPath))

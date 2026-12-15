@@ -261,6 +261,12 @@ Result<VolumetricFogOutputs> AddVolumetricFogPasses(RenderGraph& graph, Pipeline
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (inputs.distantSkyLightLut.IsNull()) {
+        Log::Error(LogRenderer, "Renderer volumetric fog needs the distant sky light LUT (or the "
+                                "black LUT without an atmosphere); it adds no volumetric fog");
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
     auto vBufferA = CreateVolumetricFogVolume(graph, inputs.grid, "VolumetricFogVBufferA");
     auto vBufferB = CreateVolumetricFogVolume(graph, inputs.grid, "VolumetricFogVBufferB");
     auto scattering = CreateVolumetricFogVolume(graph, inputs.grid, "VolumetricFogLightScattering");
@@ -339,6 +345,7 @@ Result<VolumetricFogOutputs> AddVolumetricFogPasses(RenderGraph& graph, Pipeline
                                                : inputs.prevConservativeDepth;
     light->lightScatteringHistory.texture =
         inputs.lightScatteringHistory.IsNull() ? vBufferA.Value() : inputs.lightScatteringHistory;
+    light->skyDistantLightLut.texture = inputs.distantSkyLightLut;
     FillVolumetricFogLighting(*inputs.lighting, *light);
     if (auto added = AddVolumetricFogPass(
             graph, cache, shaders, opened, VolumetricFogPass::LightScattering, *inputs.bindings,

@@ -6,10 +6,11 @@
 #include <UiCore/Element.h>
 #include <UiCore/PaintList.h>
 
-// 거리장 글리프 기록 시험이다(Docs/Design/UiToolkit 49.2절 UO1a). 거리장 글리프는 화소에 맞추지
-// 않고 다시 래스터하지 않으며(UE ElementBatcher 3793–3806행), 외곽선은 같은 거리장에 낮춘 bias로
-// 그리고(3441–3461행), MTSDF 외곽선은 모서리가 mitered가 아니면 Sdf 모드다(3530–3532행). 거리장
-// 값이 다른 명령은 묶지 않는다(3504행).
+// 거리장 글리프 기록 시험이다(Docs/Design/UiToolkit 49.2절 UO1a·UO1b2). 거리장 글리프는 화소에
+// 맞추지 않고(UE ElementBatcher 3793–3806행), resolver가 있으면 그리는 배율·외곽선의 거리장을
+// 받는다(UE FontScale별 spread — FontCache 1339–1349행). 외곽선은 낮춘 bias로 그리고(3441–3461행),
+// MTSDF 외곽선은 모서리가 mitered가 아니면 Sdf 모드다(3530–3532행). 셰이더 값이 다른 명령은 묶지
+// 않는다(3504행).
 
 namespace rocks::ui {
 
@@ -22,19 +23,29 @@ constexpr float FillBias = 0.6f;
 constexpr float EmSize = 16;
 constexpr float ValueTolerance = 1e-5f;
 
-// 부르면 세기만 하는 resolver다(거리장 글리프는 부르지 않아야 한다).
+// 부른 배율·외곽선을 기억하는 resolver다. field가 거리장이면 거리장 글리프를, 아니면 비트맵
+// 글리프를 준다.
 class CountingGlyphs final : public GlyphResolver {
 public:
-    Result<ResolvedGlyph> Resolve(const PaintGlyphSource&, float,
-                                  const PaintGlyphOutline&) noexcept override {
+    Result<ResolvedGlyph> Resolve(const PaintGlyphSource&, float scale,
+                                  const PaintGlyphOutline& outline) noexcept override {
         ++calls;
+        lastScale = scale;
+        lastOutline = outline;
         ResolvedGlyph resolved;
         resolved.resource = SlotHandle{9, 1};
-        resolved.size = {4, 4};
+        resolved.distanceField = field;
+        // 거리장은 화소 경계가 아닌 quad 값, 비트맵은 정수 bearing·크기다(실제 cache와 같다).
+        const bool distanceField = field.mode != PaintDistanceFieldMode::None;
+        resolved.offset = distanceField ? Vec2{1.25f, -9.5f} : Vec2{1, -9};
+        resolved.size = distanceField ? Vec2{13, 20.5f} : Vec2{13, 20};
         return Result<ResolvedGlyph>::Success(resolved);
     }
 
     int32 calls = 0;
+    float lastScale = 0;
+    PaintGlyphOutline lastOutline{};
+    PaintDistanceField field{};
 };
 
 PaintDistanceField MakeField(PaintDistanceFieldMode mode, bool multichannel) noexcept {
@@ -48,10 +59,11 @@ PaintDistanceField MakeField(PaintDistanceFieldMode mode, bool multichannel) noe
     return field;
 }
 
-PaintGlyph MakeFieldGlyph(CountingGlyphs& resolver, Vec2 position,
+// resolver가 null이면 셰이핑 때 받은 거리장을 그대로 그리는 글리프다(UO1a 규칙).
+PaintGlyph MakeFieldGlyph(GlyphResolver* resolver, Vec2 position,
                           const PaintDistanceField& field) noexcept {
     PaintGlyph glyph{position, {6.5f, 10.25f}, SlotHandle{3, 1}, {{0.125f, 0}, {0.5f, 0.5f}}};
-    glyph.source = {.resolver = &resolver, .glyphIndex = 7, .size = 12, .penOffset = {-1, 8}};
+    glyph.source = {.resolver = resolver, .glyphIndex = 7, .size = 12, .penOffset = {-1, 8}};
     glyph.distanceField = field;
     return glyph;
 }
@@ -81,8 +93,8 @@ public:
 
 } // namespace distance_field_glyph_file
 
-// 축 정렬 배율 2(비트맵이면 다시 래스터하고 화소에 맞춘다)에서도 거리장 글리프는 그 사각형을 그대로
-// 그리고 거리장 값을 상자에 싣는다.
+// resolver 없는 거리장 글리프는 축 정렬 배율 2(비트맵이면 다시 래스터하고 화소에 맞춘다)에서도 그
+// 사각형을 그대로 그리고 거리장 값을 상자에 싣는다.
 TEST(UiCore_DistanceFieldGlyphRunNeitherSnapsNorRerasters) {
     SystemAllocator allocator;
     PaintList list(allocator);
@@ -90,7 +102,7 @@ TEST(UiCore_DistanceFieldGlyphRunNeitherSnapsNorRerasters) {
     const PaintDistanceField field =
         distance_field_glyph_file::MakeField(PaintDistanceFieldMode::Msdf, true);
     const PaintGlyph glyph =
-        distance_field_glyph_file::MakeFieldGlyph(resolver, {0.3f, 0.2f}, field);
+        distance_field_glyph_file::MakeFieldGlyph(nullptr, {0.3f, 0.2f}, field);
     const Geometry label = Geometry::Root({100, 20}, {2, 0, 0, 2, 10.25f, 4.5f});
     REQUIRE(list.TryAddGlyphRun(label, {&glyph, 1}, {1, 1, 1, 1}, 0));
     REQUIRE(list.Boxes().Size() == 1);
@@ -120,7 +132,7 @@ TEST(UiCore_DistanceFieldOutlineLowersBiasAndPicksChannel) {
     distance_field_glyph_file::CountingGlyphs resolver;
     const PaintDistanceField msdf =
         distance_field_glyph_file::MakeField(PaintDistanceFieldMode::Msdf, true);
-    const PaintGlyph glyph = distance_field_glyph_file::MakeFieldGlyph(resolver, {3, 4}, msdf);
+    const PaintGlyph glyph = distance_field_glyph_file::MakeFieldGlyph(nullptr, {3, 4}, msdf);
     const LinearColor outlineColor{0, 0, 0, 1};
     const PaintGlyphOutline rounded{2, false, false};
 
@@ -161,7 +173,7 @@ TEST(UiCore_DistanceFieldOutlineLowersBiasAndPicksChannel) {
 
     // 한 채널 거리장은 모서리와 무관하게 Sdf다.
     const PaintGlyph single = distance_field_glyph_file::MakeFieldGlyph(
-        resolver, {3, 4}, distance_field_glyph_file::MakeField(PaintDistanceFieldMode::Sdf, false));
+        nullptr, {3, 4}, distance_field_glyph_file::MakeField(PaintDistanceFieldMode::Sdf, false));
     PaintList singleRing(allocator);
     REQUIRE(singleRing.TryAddGlyphOutlineRun(Geometry::Root({100, 20}, {}), {&single, 1},
                                              {2, true, false}, outlineColor, 0));
@@ -192,7 +204,7 @@ TEST(UiCore_DistanceFieldGlyphRejectsBadValues) {
     bad[9].bias = 0;
     bad[10].bias = 1;
     for (const PaintDistanceField& field : bad) {
-        const PaintGlyph glyph = distance_field_glyph_file::MakeFieldGlyph(resolver, {1, 1}, field);
+        const PaintGlyph glyph = distance_field_glyph_file::MakeFieldGlyph(nullptr, {1, 1}, field);
         PaintList list(allocator);
         CHECK(list.TryAddGlyphRun(label, {&glyph, 1}, {1, 1, 1, 1}, 0).Error() ==
               ErrorCode::InvalidArgument);
@@ -202,16 +214,18 @@ TEST(UiCore_DistanceFieldGlyphRejectsBadValues) {
     }
 
     // 거리장 외곽선 글리프는 텍스처가 있어야 한다.
-    PaintGlyph missing = distance_field_glyph_file::MakeFieldGlyph(resolver, {1, 1}, good);
+    PaintGlyph missing = distance_field_glyph_file::MakeFieldGlyph(nullptr, {1, 1}, good);
     missing.resource = {};
     PaintList list(allocator);
     CHECK(list.TryAddGlyphOutlineRun(label, {&missing, 1}, {1, false, false}, {0, 0, 0, 1}, 0)
               .Error() == ErrorCode::InvalidArgument);
 
     // 바깥 spread(0.15 em = 2.4 단위)보다 두꺼운 외곽선은 bias가 0 이하라 그릴 수 없다.
-    const PaintGlyph glyph = distance_field_glyph_file::MakeFieldGlyph(resolver, {1, 1}, good);
+    const PaintGlyph glyph = distance_field_glyph_file::MakeFieldGlyph(nullptr, {1, 1}, good);
     CHECK(list.TryAddGlyphOutlineRun(label, {&glyph, 1}, {3, false, false}, {0, 0, 0, 1}, 0)
               .Error() == ErrorCode::InvalidArgument);
+    // 투명한 외곽선은 그리지 않으므로 두께를 보지 않는다(49.2절 UO1a 리뷰 반영).
+    CHECK(list.TryAddGlyphOutlineRun(label, {&glyph, 1}, {3, false, false}, {0, 0, 0, 0}, 0));
     CHECK(list.Boxes().IsEmpty());
     CHECK(resolver.calls == 0);
 }
@@ -249,12 +263,12 @@ TEST(UiCore_DistanceFieldCommandsSplitOnFieldValues) {
         distance_field_glyph_file::MakeField(PaintDistanceFieldMode::Sdf, false);
     PaintDistanceField lowered = field;
     lowered.bias = field.bias - 0.5f;
-    PaintGlyph bitmap = distance_field_glyph_file::MakeFieldGlyph(resolver, {30, 1}, {});
+    PaintGlyph bitmap = distance_field_glyph_file::MakeFieldGlyph(nullptr, {30, 1}, {});
     bitmap.source = {};
     const PaintGlyph glyphs[] = {
-        distance_field_glyph_file::MakeFieldGlyph(resolver, {1, 1}, field),
-        distance_field_glyph_file::MakeFieldGlyph(resolver, {8, 1}, field),
-        distance_field_glyph_file::MakeFieldGlyph(resolver, {15, 1}, lowered), bitmap};
+        distance_field_glyph_file::MakeFieldGlyph(nullptr, {1, 1}, field),
+        distance_field_glyph_file::MakeFieldGlyph(nullptr, {8, 1}, field),
+        distance_field_glyph_file::MakeFieldGlyph(nullptr, {15, 1}, lowered), bitmap};
     PaintList list(allocator);
     REQUIRE(list.TryAddGlyphRun(Geometry::Root({100, 20}, {}), glyphs, {1, 1, 1, 1}, 0));
     DrawBatch batch(allocator);
@@ -271,9 +285,8 @@ TEST(UiCore_DistanceFieldCommandsSplitOnFieldValues) {
     // 셰이더가 쓰지 않는 emSize만 다르면 한 명령이다(UE 3504행은 spread·bias만 비교한다).
     PaintDistanceField larger = field;
     larger.emSize = field.emSize * 2;
-    const PaintGlyph sizes[] = {
-        distance_field_glyph_file::MakeFieldGlyph(resolver, {1, 1}, field),
-        distance_field_glyph_file::MakeFieldGlyph(resolver, {8, 1}, larger)};
+    const PaintGlyph sizes[] = {distance_field_glyph_file::MakeFieldGlyph(nullptr, {1, 1}, field),
+                                distance_field_glyph_file::MakeFieldGlyph(nullptr, {8, 1}, larger)};
     PaintList mixed(allocator);
     REQUIRE(mixed.TryAddGlyphRun(Geometry::Root({100, 20}, {}), sizes, {1, 1, 1, 1}, 0));
     DrawBatch merged(allocator);
@@ -305,6 +318,105 @@ TEST(UiCore_CacheRootRebatchesDistanceFieldChanges) {
     REQUIRE(cache.Update(*probe, 0));
     CHECK(!cache.CanUpdateVertices(recolored));
     CHECK(cache.List().Boxes()[0].distanceField.bias == 0.3f);
+}
+
+// resolver가 있는 거리장 글리프는 그리는 배율로 resolve해 받은 거리장을 반올림 없이 놓는다(UE
+// FontScale별 spread). 배율 1·회전은 셰이핑 때 거리장 그대로다. 그릴 수 없는 값은 계약 위반이다.
+TEST(UiCore_DistanceFieldGlyphRunResolvesAtTheDrawScale) {
+    SystemAllocator allocator;
+    distance_field_glyph_file::CountingGlyphs resolver;
+    resolver.field = distance_field_glyph_file::MakeField(PaintDistanceFieldMode::Msdf, true);
+    resolver.field.emSize = 32;
+    const PaintDistanceField shaped =
+        distance_field_glyph_file::MakeField(PaintDistanceFieldMode::Msdf, true);
+    const PaintGlyph glyph =
+        distance_field_glyph_file::MakeFieldGlyph(&resolver, {0.3f, 0.2f}, shaped);
+
+    PaintList scaled(allocator);
+    REQUIRE(scaled.TryAddGlyphRun(Geometry::Root({100, 20}, {2, 0, 0, 2, 10.25f, 4.5f}),
+                                  {&glyph, 1}, {1, 1, 1, 1}, 0));
+    REQUIRE(scaled.Boxes().Size() == 1);
+    CHECK(resolver.calls == 1);
+    CHECK(resolver.lastScale == 2);
+    CHECK(resolver.lastOutline.size == 0);
+    const PaintBox& box = scaled.Boxes()[0];
+    // 펜 (0.3 − 1, 0.2 + 8) + offset ÷ 2 = (−0.075, 3.45) → 창 10.25 − 0.15, 4.5 + 6.9.
+    CHECK(distance_field_glyph_file::Near(box.geometry.render.tx, 10.1f));
+    CHECK(distance_field_glyph_file::Near(box.geometry.render.ty, 11.4f));
+    CHECK(distance_field_glyph_file::Near(box.geometry.size.x, 6.5f));
+    CHECK(distance_field_glyph_file::Near(box.geometry.size.y, 10.25f));
+    CHECK((box.resource == SlotHandle{9, 1}));
+    CHECK((box.distanceField == resolver.field));
+
+    // 배율 1과 회전은 셰이핑 때 거리장 그대로다(resolver를 부르지 않는다).
+    PaintList identity(allocator);
+    REQUIRE(identity.TryAddGlyphRun(Geometry::Root({100, 20}, {}), {&glyph, 1}, {1, 1, 1, 1}, 0));
+    PaintList rotated(allocator);
+    REQUIRE(rotated.TryAddGlyphRun(Geometry::Root({100, 20}, {0, 1, -1, 0, 5, 5}), {&glyph, 1},
+                                   {1, 1, 1, 1}, 0));
+    CHECK(resolver.calls == 1);
+    CHECK((identity.Boxes()[0].distanceField == shaped));
+    CHECK((rotated.Boxes()[0].distanceField == shaped));
+
+    // 만들 수 없는 거리장이라 비트맵을 받으면 비트맵처럼 화소에 맞춘다.
+    resolver.field = {};
+    PaintList bitmap(allocator);
+    REQUIRE(bitmap.TryAddGlyphRun(Geometry::Root({100, 20}, {2, 0, 0, 2, 10.25f, 4.5f}),
+                                  {&glyph, 1}, {1, 1, 1, 1}, 0));
+    CHECK(bitmap.Boxes()[0].distanceField.mode == PaintDistanceFieldMode::None);
+    const float snapped = bitmap.Boxes()[0].geometry.render.tx;
+    CHECK(snapped == math::Round(snapped));
+
+    // resolver가 그릴 수 없는 거리장을 주면 InvalidArgument다.
+    resolver.field = distance_field_glyph_file::MakeField(PaintDistanceFieldMode::Msdf, true);
+    resolver.field.bias = 0;
+    PaintList broken(allocator);
+    CHECK(broken
+              .TryAddGlyphRun(Geometry::Root({100, 20}, {2, 0, 0, 2, 0, 0}), {&glyph, 1},
+                              {1, 1, 1, 1}, 0)
+              .Error() == ErrorCode::InvalidArgument);
+}
+
+// 외곽선은 resolver가 그 배율·외곽선으로 만든 거리장(바깥 spread에 외곽선이 든다)을 받아, 같은
+// 배율로 반올림한 외곽선 em만큼 bias를 낮춘다(UE RoundToFloat(OutlineSize × FontScale) ÷
+// TargetPpem).
+TEST(UiCore_DistanceFieldOutlineResolvesWithTheOutline) {
+    SystemAllocator allocator;
+    distance_field_glyph_file::CountingGlyphs resolver;
+    resolver.field = distance_field_glyph_file::MakeField(PaintDistanceFieldMode::Msdf, true);
+    const PaintGlyph glyph = distance_field_glyph_file::MakeFieldGlyph(
+        &resolver, {3, 4},
+        distance_field_glyph_file::MakeField(PaintDistanceFieldMode::Msdf, true));
+    const PaintGlyphOutline outline{1.5f, false, false};
+
+    PaintList scaled(allocator);
+    REQUIRE(scaled.TryAddGlyphOutlineRun(Geometry::Root({100, 20}, {1.5f, 0, 0, 1.5f, 0, 0}),
+                                         {&glyph, 1}, outline, {0, 0, 0, 1}, 0));
+    REQUIRE(scaled.Boxes().Size() == 1);
+    CHECK(resolver.lastScale == 1.5f);
+    CHECK((resolver.lastOutline == outline));
+    const PaintBox& ring = scaled.Boxes()[0];
+    // 외곽선 1.5 × 1.5 = 2.25 → 2 화소, em 16 × 1.5 = 24 → 2 ÷ 24 em.
+    CHECK(distance_field_glyph_file::Near(ring.distanceField.bias, 0.6f - (2.0f / 24.0f) / 0.25f));
+    CHECK(ring.distanceField.mode == PaintDistanceFieldMode::Sdf);
+    // 펜 (2, 12) + offset ÷ 1.5다(반올림하지 않는다).
+    CHECK(distance_field_glyph_file::Near(ring.geometry.render.tx, 1.5f * (2 + 1.25f / 1.5f)));
+    CHECK(distance_field_glyph_file::Near(ring.geometry.size.x, 13 / 1.5f));
+
+    // 배율 1이면 배율 1로 resolve한다(셰이핑 때 거리장에는 외곽선이 없다).
+    PaintList identity(allocator);
+    REQUIRE(identity.TryAddGlyphOutlineRun(Geometry::Root({100, 20}, {}), {&glyph, 1}, outline,
+                                           {0, 0, 0, 1}, 0));
+    CHECK(resolver.lastScale == 1);
+    CHECK(distance_field_glyph_file::Near(identity.Boxes()[0].distanceField.bias,
+                                          0.6f - (2.0f / 16.0f) / 0.25f));
+
+    // 받은 거리장의 바깥 spread가 외곽선보다 좁으면 계약 위반이다.
+    PaintList thick(allocator);
+    CHECK(thick
+              .TryAddGlyphOutlineRun(Geometry::Root({100, 20}, {}), {&glyph, 1}, {3, false, false},
+                                     {0, 0, 0, 1}, 0)
+              .Error() == ErrorCode::InvalidArgument);
 }
 
 } // namespace rocks::ui

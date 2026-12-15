@@ -57,9 +57,22 @@ public:
         return culture_.View();
     }
 
-    // 글꼴 언어가 바뀐 횟수다(TextShaper::ShapingGeneration — 묶인 레이블이 다시 셰이핑할지 본다).
+    // 글꼴 언어나 래스터 정책이 바뀐 횟수다(TextShaper::ShapingGeneration — 묶인 레이블이 다시
+    // 셰이핑할지 본다).
     uint64 ShapingGeneration() const noexcept {
         return generation_;
+    }
+
+    // 기기 래스터 정책(ui.font.distance_field_* — UiWindowSet::SetFontRasterPolicySource가 창마다
+    // 그리기 앞에서 넘긴다, Docs/Design/UiToolkit 49.2절 UO1b1)을 정한다. face의 거리장
+    // 설정(FontFaceDesc:: distanceField)과 합쳐 글리프마다 비트맵·거리장을
+    // 고른다(text::ResolveFontFaceRaster). 바뀌면 ShapingGeneration이 올라 레이블이 새 방식으로
+    // 다시 셰이핑하고, 같으면 아무것도 하지 않는다. Initialize 전에도 부를 수 있다. 처음 값은
+    // text::FontRasterPolicy 기본값(켜짐·Bitmap — UE 기본)이다.
+    void SetRasterPolicy(const text::FontRasterPolicy& policy) noexcept;
+
+    const text::FontRasterPolicy& RasterPolicy() const noexcept {
+        return policy_;
     }
 
     // value를 픽셀 높이 pixelHeight(96 DPI 기준 em 크기)로 shaping해 label에 넣는다. 실패하면
@@ -109,6 +122,9 @@ private:
                              usize cluster, PendingGlyph& out) noexcept;
     // cache 텍스처를 GPU에 맞추고 브러시 handle을 채워 클러스터 순(안정)으로 out에 둔다.
     Result<void> PublishGlyphs(Span<PendingGlyph> pending, Array<LabelGlyph>& out) noexcept;
+    // face의 cache 키다(face 거리장 설정과 정책으로 래스터 방식을 고른다).
+    text::GlyphKey MakeKey(text::BackendFace* face, uint32 glyphIndex, float size, float scale,
+                           const text::GlyphOutline& outline) const noexcept;
 
     Allocator& allocator_;
     GlyphCacheTextures textures_;
@@ -117,6 +133,7 @@ private:
     UniquePtr<text::GlyphCache> cache_;
     String culture_;
     uint64 generation_ = 0;
+    text::FontRasterPolicy policy_{};
 };
 
 } // namespace rocks::ui

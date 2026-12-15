@@ -7659,6 +7659,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             volumeInputs.bindings = fogBindings;
             volumeInputs.sceneDepth = depth.Value();
             volumeInputs.conservativeDepth = volumetricFogSettings.conservativeDepth;
+            volumeInputs.distantSkyLightLut = skyDistantLight;
             if (volumetricFogHistoryUsable) {
                 auto history = graph.ImportTexture(volumetricFogHistoryEntry->scattering,
                                                    "VolumetricFogScatteringHistory");

@@ -99,10 +99,11 @@ enum class PlumeCompileMessageCode : uint16 {
     DuplicateEmitterRef,
     EmitterRefMissing,
     DuplicateOutputNode,
-    StaticSwitchConstantUnresolved
+    StaticSwitchConstantUnresolved,
+    PersistentIdsRequired
 };
 
-inline constexpr uint32 PlumeCompileMessageCodeCount = 68;
+inline constexpr uint32 PlumeCompileMessageCodeCount = 69;
 
 // code의 영어 문구 틀이다. 모르는 값이면 빈 문자열이다.
 ROCKS_PLUMECOMPILER_API StringView PlumeCompileMessageText(PlumeCompileMessageCode code) noexcept;

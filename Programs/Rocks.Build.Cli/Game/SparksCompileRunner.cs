@@ -218,7 +218,7 @@ internal static class SparksCompileRunner
     {
         if (!File.Exists(tool))
         {
-            throw new InvalidOperationException($"The Sparks compiler was not found at {tool}; build the SparksCli target (Development).");
+            throw new InvalidOperationException($"The installed SDK carries no Sparks compiler at {tool}; export the SDK again.");
         }
     }
 

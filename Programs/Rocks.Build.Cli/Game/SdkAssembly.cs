@@ -64,12 +64,16 @@ internal sealed class SdkAssembly : IDisposable
     /// <summary>SDK를 게시할 대상 디렉터리다(디스크 철자, 끝 구분자 없음).</summary>
     public string Destination { get; }
 
-    // 네이티브 도구 bin에서 싣는 공유 라이브러리 확장자다(디버그 기호·import 라이브러리는 싣지 않는다).
-    private static readonly string[] ToolLibraryExtensions = [".dll", ".dylib", ".so"];
+    // 네이티브 도구 bin에서 실행 파일과 함께 싣는 확장자다: 공유 라이브러리와 Windows 디버그 기호(도구가 죽었을 때 — Editor/bin과 같다). import
+    // 라이브러리는 싣지 않는다.
+    private static readonly string[] ToolFileExtensions = [".dll", ".dylib", ".so", ".pdb"];
+
+    // Linux의 버전 붙은 공유 라이브러리 이름에 들어가는 조각이다(libX.so.1).
+    private const string VersionedSharedLibrary = ".so.";
 
     /// <summary>
-    /// 빌드한 네이티브 도구(<paramref name="name"/> 실행 파일과 같은 폴더의 공유 라이브러리)를 한 벌 <c>Tools/&lt;name&gt;/</c>에 싣는다(Docs/Design/
-    /// ScriptRuntime/33-EI6d.ko.md 32.89절 f3-D3). 실행 파일이 없으면 예외다. 한 번만 부른다.
+    /// 빌드한 네이티브 도구(<paramref name="name"/> 실행 파일과 같은 폴더의 공유 라이브러리·디버그 기호)를 한 벌 <c>Tools/&lt;name&gt;/</c>에 싣는다(Docs/
+    /// Design/ScriptRuntime/33-EI6d.ko.md 32.89절 f3-D3, 32.91절 f3r-D3). 실행 파일이 없으면 예외다. 한 번만 부른다.
     /// </summary>
     public void AddTool(string name, string binaries)
     {
@@ -88,7 +92,8 @@ internal sealed class SdkAssembly : IDisposable
         Directory.CreateDirectory(destination);
         foreach (string file in Directory.GetFiles(binaries).Order(StringComparer.Ordinal))
         {
-            if (file == executable || ToolLibraryExtensions.Contains(Path.GetExtension(file), StringComparer.OrdinalIgnoreCase))
+            if (file == executable || ToolFileExtensions.Contains(Path.GetExtension(file), StringComparer.OrdinalIgnoreCase) ||
+                Path.GetFileName(file).Contains(VersionedSharedLibrary, StringComparison.Ordinal))
             {
                 File.Copy(file, Path.Combine(destination, Path.GetFileName(file)));
             }

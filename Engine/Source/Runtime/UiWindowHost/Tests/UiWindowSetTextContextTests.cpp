@@ -575,6 +575,68 @@ TEST(UiWindowHost_FontCultureFollowsTheProviderLanguage) {
     windows.SetFontText(nullptr);
 }
 
+// 글꼴 래스터 정책은 창 묶음의 정책 공급자를 따른다(Docs/Design/UiToolkit 49.2절 UO1b1): 공급자를
+// 걸 때와 창마다 그리기 앞에서 맞추고, 바뀌면 세대가 올라 모든 창이 다시 셰이핑한다. 같은 정책은
+// 세대 그대로다. 공급자가 없으면 정책을 바꾸지 않는다.
+TEST(UiWindowHost_FontRasterPolicyFollowsTheSource) {
+    SystemAllocator allocator;
+    NullUiRenderer renderer(allocator);
+    FontText font(allocator, renderer);
+    VectorImageAtlas icons(allocator, renderer);
+    UiWindowSet windows(allocator, renderer, {}, icons, {});
+    windows.SetFontText(&font);
+    const uint64 start = font.ShapingGeneration();
+    CHECK((font.RasterPolicy() == text::FontRasterPolicy{}));
+
+    auto shaper = SharedPtr<FixedShaper>::TryMake(allocator, allocator);
+    auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    auto native = UniquePtr<FakeTextWindow>::TryMake(allocator, allocator);
+    REQUIRE(shaper && label && native);
+    shaper.Value()->font = &font;
+    REQUIRE(label.Value()->BindText(Invariant("Plain"), shaper.Value(), FontStyle{}));
+    auto window = windows.Add(UniquePtr<platform::Window>(Move(native.Value())), label.Value(),
+                              Invariant("Main"));
+    REQUIRE(window);
+    REQUIRE(windows.Step());
+    const uint32 settled = shaper.Value()->styledShapes;
+    CHECK(font.ShapingGeneration() == start);
+
+    // 공급자를 걸면 바로 맞춘다(기본과 같은 정책이면 세대 그대로다).
+    text::FontRasterPolicy policy;
+    windows.SetFontRasterPolicySource(
+        Delegate<text::FontRasterPolicy()>::CreateLambda([&policy]() noexcept { return policy; }));
+    CHECK(font.ShapingGeneration() == start);
+
+    // 모드가 바뀌면 다음 Step의 그리기 앞에서 세대가 오르고 레이블이 다시 셰이핑한다.
+    policy.mode = text::FontRasterMode::Msdf;
+    REQUIRE(windows.Step());
+    CHECK(font.RasterPolicy().mode == text::FontRasterMode::Msdf);
+    CHECK(font.ShapingGeneration() == start + 1);
+    CHECK(shaper.Value()->styledShapes == settled + 1);
+
+    // 같은 정책은 아무것도 하지 않는다.
+    REQUIRE(windows.Step());
+    CHECK(font.ShapingGeneration() == start + 1);
+    CHECK(shaper.Value()->styledShapes == settled + 1);
+
+    // 등급·켜기도 정책이다.
+    policy.level = text::HighFontDistanceFieldLevel;
+    REQUIRE(windows.Step());
+    CHECK(font.ShapingGeneration() == start + 2);
+    policy.enabled = false;
+    REQUIRE(windows.Step());
+    CHECK(font.ShapingGeneration() == start + 3);
+    CHECK(!font.RasterPolicy().enabled);
+
+    // 공급자를 떼면 마지막 정책을 그대로 둔다.
+    windows.SetFontRasterPolicySource({});
+    policy.enabled = true;
+    REQUIRE(windows.Step());
+    CHECK(font.ShapingGeneration() == start + 3);
+    CHECK(!font.RasterPolicy().enabled);
+    windows.SetFontText(nullptr);
+}
+
 TEST(UiWindowHost_ModalWindowTitleFollowsTheHostLanguage) {
     SystemAllocator allocator;
     SwitchingProvider provider(allocator);
