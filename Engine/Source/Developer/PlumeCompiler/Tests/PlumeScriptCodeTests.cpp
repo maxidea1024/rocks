@@ -696,9 +696,7 @@ TEST(PlumeCompiler_CodeSemanticErrors) {
     // 구문 결함은 노드 메시지로 위치와 함께 온다.
     CHECK(LowerErrorIs("Out = ;", Code::CodeSyntax, ";", 1, 7));
     CHECK(LowerErrorIs("x = 1;\n  y = = 2;", Code::CodeUnsupported, "=", 2, 7));
-    // 분기·루프·맵 이름은 PU4d4c·PU4d4d 전까지 받지 않는다.
-    CHECK(LowerErrorIs("if (true) { Out = 1; }", Code::CodeUnsupported, "if", 1, 1));
-    CHECK(LowerErrorIs("for (int i = 0; i < 2; i++) { }", Code::CodeUnsupported, "for", 1, 1));
+    // 맵 핀이 없는 노드에서 맵 이름은 알 수 없는 이름이다(분기·루프는 CodeFlow 시험).
     CHECK(LowerErrorIs("Out = Particles.Age;", Code::CodeUnknownName, "Particles", 1, 7));
 }
 

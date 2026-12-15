@@ -826,6 +826,42 @@ TEST(PlumeCompiler_CodeMapModuleAlias) {
     CHECK(run.OutFloat("Particles.Other", 0, 0) == CodeMapModuleAccel * 2.0f + 1.0f);
 }
 
+TEST(PlumeCompiler_CodeMapModuleAliasBranch) {
+    // if 한 쪽의 Module. 쓰기도 호출 틀 별칭으로 합친다(쓰지 않은 쪽은 MapGet과 같은 읽기 규칙 —
+    // 즉시 상수 후보, PU4d4d).
+    ScriptEnv env;
+    ScriptDoc callee(env);
+    const ModuleShell shell = MakeModuleShell(callee);
+    const Guid code =
+        CodeMapNode(env, callee, "if (Module.Accel > 0) Module.T = Module.Accel * 2; Out = 0;",
+                    "float", "Map", false, "MapOut");
+    callee.Connect(shell.map, "Output", code, "Map");
+    callee.Connect(code, "MapOut", shell.output, "Source");
+    ScriptLibrary scripts;
+    scripts.Add(CallScriptId(1), callee);
+
+    ScriptDoc doc(env);
+    doc.scripts = &scripts;
+    const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
+    const Guid accel = doc.MapSet({{"M.Accel", "float"}});
+    doc.SetValue(accel, "M.Accel", FloatBytes({CodeMapModuleAccel}));
+    const Guid call = ModuleCall(doc, "M", CallScriptId(1));
+    const Guid get = doc.MapGet({{"M.T", "float"}});
+    const Guid set = doc.MapSet({{"Particles.Out", "float"}});
+    const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
+    doc.Connect(map, "Output", accel, "Source");
+    doc.Connect(accel, "Dest", call, "Source");
+    doc.Connect(call, "Dest", get, "Source");
+    doc.Connect(call, "Dest", set, "Source");
+    doc.Connect(get, "M.T", set, "Particles.Out");
+    doc.Connect(set, "Dest", output, "Source");
+    const PlumeCompiledScript compiled = CodeMapCompileDoc(doc, output);
+    REQUIRE(CodeMapClean("if (Module.Accel > 0) Module.T = Module.Accel * 2;", compiled));
+    ScriptRun run(compiled, CodeMapRows);
+    run.Execute();
+    CHECK(run.OutFloat("Particles.Out", 0, 0) == CodeMapModuleAccel * 2.0f);
+}
+
 TEST(PlumeCompiler_CodeMapWriteErrors) {
     using Code = PlumeCompileMessageCode;
     // 지금 값을 읽어야 하는 쓰기(복합 대입·증감·index)는 타입을 알아야 한다.

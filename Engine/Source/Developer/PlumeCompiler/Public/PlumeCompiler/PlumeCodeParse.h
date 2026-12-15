@@ -32,6 +32,8 @@ inline constexpr usize PlumeCodeMaxNameBytes = 255;
 // 넘으면 CodeTooDeep이다(재귀 파서의 stack 보호 — 깊이 하나에 파서 frame 수는 이항 연산 수와
 // 무관하게 정해져 있다).
 inline constexpr uint32 PlumeCodeMaxDepth = 256;
+// for 펼침 반복 수 상한이다(6.6절 VM 명령 상한을 지키는 묶음 — 넘으면 CodeLoopLimit).
+inline constexpr uint32 PlumeCodeMaxUnrolledIterations = 256;
 
 ROCKS_PLUMECOMPILER_API Result<PlumeCodeTree> ParsePlumeCode(StringView code, PlumeCodeForm form,
                                                              Allocator& allocator) noexcept;
