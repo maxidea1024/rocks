@@ -83,6 +83,7 @@ struct SystemDoc {
         request.updateOutput = update;
         request.emitters = emitters;
         request.trimAttributes = trim;
+        request.compressAttributes = compress;
         auto compiled = CompilePlumeSystem(request);
         Need(static_cast<bool>(compiled), "CompilePlumeSystem failed");
         return Move(compiled.Value());
@@ -93,6 +94,8 @@ struct SystemDoc {
     Guid update;
     // 요청 trimAttributes다(PU4e2b).
     bool trim = false;
+    // 요청 compressAttributes다(PU4e2b2).
+    bool compress = false;
 };
 
 // layout 변수 이름이 names와 같은 순서로 같은가.
