@@ -73,13 +73,18 @@ struct StepPlan {
     uint64 frameIndex = 0;
     // 이 계획의 첫 고정 스텝 번호다. fixedSteps가 0이면 다음에 실행할 번호다. 첫 스텝이 0이다.
     uint64 firstFixedStepIndex = 0;
-    // pause 중 RequestSingleStep을 소비한 디버그 단일 스텝 프레임이다. 이 프레임은 pause가 아닌
-    // 것처럼 실행한다(일반 게임플레이 Tick도 돈다). deltaSeconds는 요청한 디버그 delta다.
+    // pause 중 RequestSingleStep을 소비한 디버그 단일 스텝 프레임이다. 이 프레임은 게임 pause와
+    // 디버그 pause를 모두 무시하고 pause가 아닌 것처럼 실행한다(일반 게임플레이 Tick도 돈다).
+    // deltaSeconds는 요청한 디버그 delta다.
     bool singleStep = false;
 };
 
 // 한 시간 도메인(엔진 전체 또는 World 하나)의 게임 시계다. pause와 timeScale은 서로 독립 상태라서
 // pause를 풀면 직전 scale이 그대로 적용된다. 상태 변경은 다음 Advance부터 반영된다(프레임 경계).
+//
+// pause는 두 상태다(엔진 런타임 5.1절). 게임이 스스로 거는 게임 pause(SetPaused)와 에디터·디버거가
+// 거는 디버그 pause(SetDebugPaused)는 서로의 값을 바꾸지 않으며, 둘 중 하나라도 켜져 있으면
+// 멈춘다(IsPaused). 그래서 에디터가 Pause 뒤 Resume해도 게임이 건 pause는 남는다.
 class ROCKS_CORE_API GameClock {
 public:
     GameClock() noexcept = default;
@@ -97,17 +102,19 @@ public:
     // InvalidArgument이며 상태를 바꾸지 않는다. 0은 허용한다(같은 시각에 두 번 호출).
     Result<StepPlan> Advance(double realDeltaSeconds) noexcept;
 
-    // pause 상태에서 디버그 단일 스텝을 요청한다. 다음 Advance가 이를 소비해 고정 스텝 정확히 한
-    // 번(fixedSteps = 1)과 가변 delta = debugDeltaSeconds(생략하면 fixedStepSeconds)를 계획하고
-    // singleStep을 세운다. 실제·unscaled 시간은 측정값 그대로 흐르고 고정 누적은 바뀌지 않는다.
-    // 같은 프레임의 중복 요청은 마지막 delta로 덮는다. pause가 아니거나 delta가 음수·비유한 값이면
-    // InvalidArgument다.
+    // pause 상태(게임·디버그 어느 쪽이든)에서 디버그 단일 스텝을 요청한다. 다음 Advance가 이를
+    // 소비해 두 pause를 모두 무시하고 고정 스텝 정확히 한 번(fixedSteps = 1)과 가변 delta =
+    // debugDeltaSeconds(생략하면 fixedStepSeconds)를 계획하고 singleStep을 세운다. pause 상태는
+    // 바꾸지 않으므로 그다음 Advance는 다시 멈춘다. 실제·unscaled 시간은 측정값 그대로 흐르고 고정
+    // 누적은 바뀌지 않는다. 같은 프레임의 중복 요청은 마지막 delta로 덮는다. IsPaused가 거짓이거나
+    // delta가 음수·비유한 값이면 InvalidArgument다.
     Result<void> RequestSingleStep() noexcept;
     Result<void> RequestSingleStep(double debugDeltaSeconds) noexcept;
 
     // 시간 배율이다. [0, MaxTimeScale] 범위의 유한한 값만 허용하며 그 외는 InvalidArgument다. 0은
     // 게임 시간을 멈추지만 pause와는 별개 상태다: IsPaused는 false로 남고, 단일 스텝 요청은
-    // 거부되며, World의 "pause 중 실행" Tick도 돌지 않는다. 디버그 정지에는 SetPaused를 쓴다.
+    // 거부되며, World의 "pause 중 실행" Tick도 돌지 않는다. 정지에는 SetPaused(게임)·
+    // SetDebugPaused(디버그)를 쓴다.
     // 역재생은 seek 경로를 쓴다.
     Result<void> SetTimeScale(double scale) noexcept;
 
@@ -118,16 +125,41 @@ public:
         return timeScale_;
     }
 
-    // pause를 바꾼다. pause를 풀면 대기 중인 단일 스텝 요청은 버린다.
+    // 게임 pause를 바꾼다. 게임 코드·스크립트가 쓴다(UE UGameplayStatics::SetGamePaused 대응).
+    // 디버그 pause는 그대로 둔다. 풀어서 두 pause가 모두 꺼지면 대기 중인 단일 스텝 요청은 버린다 —
+    // 디버그 pause가 남아 있으면 요청도 남는다.
     void SetPaused(bool paused) noexcept {
-        paused_ = paused;
-        if (!paused) {
-            singleStepPending_ = false;
-        }
+        gamePaused_ = paused;
+        DropSingleStepWhenRunning();
     }
 
+    // 디버그 pause를 바꾼다. 에디터 Tryout의 Pause·Resume과 디버거만 쓴다(UE
+    // UWorld::bDebugPauseExecution 대응). 게임 pause는 그대로 둔다. 풀어서 두 pause가 모두 꺼지면
+    // 대기 중인 단일 스텝 요청은 버린다.
+    //
+    // 사용 예(에디터 Resume — 게임이 스스로 건 pause는 남는다):
+    //   clock.SetDebugPaused(false);
+    //   if (clock.IsPaused()) { ... }   // 게임 pause가 켜져 있으면 여전히 참
+    void SetDebugPaused(bool paused) noexcept {
+        debugPaused_ = paused;
+        DropSingleStepWhenRunning();
+    }
+
+    // 실제로 멈췄는가다(게임 pause 또는 디버그 pause). 게임 delta 0과 World의 "pause 중 실행"
+    // Tick은 이 값을 따른다.
     bool IsPaused() const noexcept {
-        return paused_;
+        return gamePaused_ || debugPaused_;
+    }
+
+    // 게임 pause만 본다. UE UGameplayStatics::IsGamePaused는 이름과 달리 실제 정지(디버그 pause
+    // 포함)를 돌려준다 — 그 대응은 IsPaused다.
+    bool IsGamePaused() const noexcept {
+        return gamePaused_;
+    }
+
+    // 디버그 pause만 본다.
+    bool IsDebugPaused() const noexcept {
+        return debugPaused_;
     }
 
     // 지금까지 진행한 게임 시간(가변 delta의 합)이다.
@@ -158,9 +190,17 @@ public:
     }
 
 private:
+    // 두 pause가 모두 꺼졌으면 대기 중인 단일 스텝 요청을 버린다.
+    void DropSingleStepWhenRunning() noexcept {
+        if (!IsPaused()) {
+            singleStepPending_ = false;
+        }
+    }
+
     TimeStepPolicy policy_;
     double timeScale_ = 1.0;
-    bool paused_ = false;
+    bool gamePaused_ = false;
+    bool debugPaused_ = false;
     double accumulator_ = 0.0;
     double gameTime_ = 0.0;
     double unscaledTime_ = 0.0;

@@ -65,7 +65,7 @@ const char* ServiceHookName(ExternalLifecycleHook hook) noexcept {
 ExternalLifecycleCall ServiceCall(const World& world, ExternalLifecycleHook hook) noexcept {
     ExternalLifecycleCall call;
     call.hook = hook;
-    call.paused = world.IsPaused() && !world.LastStep().singleStep;
+    call.paused = world.IsFramePaused();
     call.phase = static_cast<uint8>(TickPhase::PrePhysics);
     call.frameIndex = world.LastStep().frameIndex;
     return call;

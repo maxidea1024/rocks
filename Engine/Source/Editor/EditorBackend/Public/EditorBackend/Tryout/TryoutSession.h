@@ -105,8 +105,10 @@ public:
     // (Engine이 이미 기록했다 — 세션은 계속 돈다), Shutdown의 Busy 밖 오류.
     Result<void> Step() noexcept;
 
-    // 세션 Engine의 모든 World를 pause·resume한다(UE bDebugPauseExecution — 35.5절 5). pause 중에도
-    // Step은 RunFrame을 돌린다. 오류: Running이 아님 InvalidArgument, RunFrame 안 Busy.
+    // 세션 Engine의 모든 World를 pause·resume한다(UE bDebugPauseExecution — 35.5절 5). World의
+    // 디버그 pause(World::SetDebugPaused)라서 게임이 스스로 건 pause는 Resume 뒤에도 남는다(엔진
+    // 런타임 5.1절). pause 중에도 Step은 RunFrame을 돌린다. 오류: Running이 아님 InvalidArgument,
+    // RunFrame 안 Busy.
     Result<void> SetPaused(bool paused) noexcept;
 
     bool IsPaused() const noexcept {

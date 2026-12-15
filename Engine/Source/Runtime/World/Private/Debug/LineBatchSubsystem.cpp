@@ -48,7 +48,8 @@ void LineBatchSubsystem::OnTick(World& world, const TickContext& context) noexce
         foreground_.RemoveBefore(frame - LineBatcherTransientKeepFrames);
     }
 
-    if (!world.IsPaused()) {
+    // 디버그 단일 스텝 프레임은 pause가 아니므로 수명이 준다(World::IsFramePaused).
+    if (!world.IsFramePaused()) {
         const float seconds = static_cast<float>(context.deltaSeconds);
         worldPersistent_.Tick(seconds);
         foregroundPersistent_.Tick(seconds);

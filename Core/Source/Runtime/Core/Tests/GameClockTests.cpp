@@ -211,6 +211,111 @@ TEST(GameClock_SingleStepUsesExplicitDebugDeltaAndUnpauseDropsRequest) {
     CHECK(clock.RequestSingleStep().Error() == ErrorCode::InvalidArgument);
 }
 
+TEST(GameClock_DebugPauseIsSeparateFromGamePause) {
+    GameClock clock;
+    REQUIRE(clock.SetPolicy({0.1, 1.0, 8}));
+    clock.SetDebugPaused(true);
+    CHECK(clock.IsPaused() && clock.IsDebugPaused() && !clock.IsGamePaused());
+    auto debugOnly = clock.Advance(0.2);
+    REQUIRE(debugOnly);
+    CHECK(debugOnly.Value().deltaSeconds == 0.0 && debugOnly.Value().fixedSteps == 0);
+
+    // 게임이 pause를 더 건 뒤 디버그 pause를 풀어도(에디터 Resume) 게임 pause는 남는다.
+    clock.SetPaused(true);
+    CHECK(clock.IsGamePaused() && clock.IsDebugPaused());
+    clock.SetDebugPaused(false);
+    CHECK(clock.IsPaused() && clock.IsGamePaused() && !clock.IsDebugPaused());
+    auto gameOnly = clock.Advance(0.2);
+    REQUIRE(gameOnly);
+    CHECK(gameOnly.Value().deltaSeconds == 0.0 && gameOnly.Value().fixedSteps == 0);
+
+    // 반대로 게임 pause만 풀어도 디버그 pause가 남아 있으면 멈춘다.
+    clock.SetDebugPaused(true);
+    clock.SetPaused(false);
+    CHECK(clock.IsPaused() && !clock.IsGamePaused() && clock.IsDebugPaused());
+    auto stillPaused = clock.Advance(0.2);
+    REQUIRE(stillPaused);
+    CHECK(stillPaused.Value().deltaSeconds == 0.0 && stillPaused.Value().fixedSteps == 0);
+
+    // 둘 다 풀어야 흐른다. 멈춘 동안의 시간을 따라잡지 않는다.
+    clock.SetDebugPaused(false);
+    CHECK(!clock.IsPaused());
+    auto running = clock.Advance(0.2);
+    REQUIRE(running);
+    CHECK(Near(running.Value().deltaSeconds, 0.2) && running.Value().fixedSteps == 2);
+    CHECK(Near(clock.GameTimeSeconds(), 0.2));
+    CHECK(Near(clock.UnscaledTimeSeconds(), 0.8));
+}
+
+TEST(GameClock_SingleStepIgnoresBothPausesAndSurvivesPartialUnpause) {
+    GameClock clock;
+    REQUIRE(clock.SetPolicy({0.1, 1.0, 8}));
+
+    // 디버그 pause만 켜도 단일 스텝을 받고, 그다음 프레임은 다시 멈춘다.
+    clock.SetDebugPaused(true);
+    REQUIRE(clock.RequestSingleStep());
+    auto debugStep = clock.Advance(0.016);
+    REQUIRE(debugStep);
+    CHECK(debugStep.Value().singleStep && debugStep.Value().fixedSteps == 1);
+    CHECK(Near(debugStep.Value().deltaSeconds, 0.1));
+    auto debugAfter = clock.Advance(0.016);
+    REQUIRE(debugAfter);
+    CHECK(!debugAfter.Value().singleStep && debugAfter.Value().deltaSeconds == 0.0);
+    CHECK(clock.IsDebugPaused() && !clock.IsGamePaused());
+
+    // 두 pause가 모두 켜져 있어도 한 프레임만 흐르고, 두 pause 상태는 바뀌지 않는다.
+    clock.SetPaused(true);
+    REQUIRE(clock.RequestSingleStep(0.05));
+    auto bothStep = clock.Advance(0.016);
+    REQUIRE(bothStep);
+    CHECK(bothStep.Value().singleStep && bothStep.Value().fixedSteps == 1);
+    CHECK(Near(bothStep.Value().deltaSeconds, 0.05));
+    CHECK(clock.IsGamePaused() && clock.IsDebugPaused());
+    auto bothAfter = clock.Advance(0.016);
+    REQUIRE(bothAfter);
+    CHECK(!bothAfter.Value().singleStep && bothAfter.Value().deltaSeconds == 0.0 &&
+          bothAfter.Value().fixedSteps == 0);
+
+    // 다른 pause가 남은 채 한쪽을 풀면 대기 중인 요청은 남는다(디버그를 풀고 게임 pause가 남음).
+    REQUIRE(clock.RequestSingleStep());
+    clock.SetDebugPaused(false);
+    auto keptByGame = clock.Advance(0.016);
+    REQUIRE(keptByGame);
+    CHECK(keptByGame.Value().singleStep && keptByGame.Value().fixedSteps == 1);
+
+    // 게임 pause를 풀고 디버그 pause가 남은 경우도 같다.
+    clock.SetDebugPaused(true);
+    REQUIRE(clock.RequestSingleStep());
+    clock.SetPaused(false);
+    auto keptByDebug = clock.Advance(0.016);
+    REQUIRE(keptByDebug);
+    CHECK(keptByDebug.Value().singleStep && keptByDebug.Value().fixedSteps == 1);
+
+    // 마지막 pause를 풀면 요청을 버린다. 다시 pause해도 그 요청으로 흐르지 않는다.
+    REQUIRE(clock.RequestSingleStep());
+    clock.SetDebugPaused(false);
+    CHECK(!clock.IsPaused());
+    clock.SetDebugPaused(true);
+    auto dropped = clock.Advance(0.016);
+    REQUIRE(dropped);
+    CHECK(!dropped.Value().singleStep && dropped.Value().deltaSeconds == 0.0 &&
+          dropped.Value().fixedSteps == 0);
+
+    // pause가 하나도 없으면 단일 스텝 요청은 거부한다.
+    clock.SetDebugPaused(false);
+    CHECK(clock.RequestSingleStep().Error() == ErrorCode::InvalidArgument);
+
+    // scale 0은 pause가 아니지만, 그 위에 디버그 pause를 걸면 단일 스텝을 받고 요청한 delta로
+    // 흐른다(단일 스텝 delta는 scale을 곱하지 않는다).
+    REQUIRE(clock.SetTimeScale(0.0));
+    CHECK(clock.RequestSingleStep().Error() == ErrorCode::InvalidArgument);
+    clock.SetDebugPaused(true);
+    REQUIRE(clock.RequestSingleStep());
+    auto scaledZero = clock.Advance(0.016);
+    REQUIRE(scaledZero);
+    CHECK(scaledZero.Value().singleStep && Near(scaledZero.Value().deltaSeconds, 0.1));
+}
+
 TEST(GameClock_FixedTimeSurvivesStepLengthChange) {
     GameClock clock;
     REQUIRE(clock.SetPolicy({0.1, 1.0, 16}));
