@@ -38,7 +38,7 @@ struct LaneBench {
 };
 
 // UI 렌더러 고정 파이프라인 수다(UiLaneRenderer::Pipelines — 묶음 하나).
-inline constexpr uint64 UiFixedPipelineCount = 11;
+inline constexpr uint64 UiFixedPipelineCount = 13;
 inline constexpr graphics::PixelFormat BgraWindow = graphics::PixelFormat::BGRA8UnormSrgb;
 inline constexpr graphics::PixelFormat SurfaceFormat = graphics::PixelFormat::RGBA8UnormSrgb;
 // 바인딩 layout 상수 버퍼 크기다(유리 모양 배열 자리 — 기록 장치는 내용을 보지 않는다).
