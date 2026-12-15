@@ -1072,8 +1072,12 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     // 볼륨 안개(40.5b절 VF2 — UE ShouldRenderVolumetricFog·SetupVolumetricFogGlobalData)다.
     result.volumetricFog =
         fogDrawn ? ComputeVolumetricFogView(fog, volumetricFog_, result.view) : VolumetricFogView{};
+    // sky volumetric 배율은 sky light가 없으면 0이다(40.5b절 VF2r — UE
+    // SceneRendering.cpp:2110–2118).
+    const RenderSkyLightDesc& fogSkyLight = scene.Lights().SkyLight();
     ApplyVolumetricFogConstants(fog, volumetricFog_, result.volumetricFog,
-                                scene.Lights().SkyLight().volumetricScatteringIntensity,
+                                fogSkyLight.present ? fogSkyLight.volumetricScatteringIntensity
+                                                    : 0.0f,
                                 result.fogConstants);
 
     // 지역 안개 볼륨(40.5e절 LFV1 — UE InitLocalFogVolumesForViews, Fog show flag와 같은 조건).
