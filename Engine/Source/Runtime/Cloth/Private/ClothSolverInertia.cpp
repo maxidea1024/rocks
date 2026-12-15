@@ -348,11 +348,13 @@ void ApplyPreSimulationTransforms(ClothSolverState& state, float maxRelativeVelo
                                          ? maxRelativeVelocity * maxRelativeVelocity
                                          : NumericLimits<float>::Max();
     const float deltaTime = state.deltaTime;
-    for (const ClothSolverCloth& cloth : state.cloths) {
+    for (ClothSolverCloth& cloth : state.cloths) {
         if (cloth.activeLod == ClothNoLod) {
             continue;
         }
 
+        // 11.3.5절: 충돌 입자를 먼저 옮긴다(UE :1899–1916).
+        ApplyCollisionPreSimulationTransforms(cloth, deltaLocation);
         const ClothSolverLod& lod = cloth.lods[static_cast<usize>(cloth.activeLod)];
         const Quat& rotation = cloth.groupRotation;
         const Vec3& translation = cloth.groupTranslation;

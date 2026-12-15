@@ -1,5 +1,6 @@
 #include <Base/NumericLimits.h>
 #include <SparksCompiler/Literal.h>
+#include <SparksVm/Bytecode.h>
 
 #include "CompilationChecker.h"
 #include "LanguageNames.h"
@@ -14,9 +15,6 @@ namespace {
 
 // 타입 없는 정수 상수의 범위(SD66): −2^63..2^64−1.
 constexpr uint64 MaxNegativeMagnitude = uint64(1) << 63;
-
-// float32 최근접 짝수 반올림이 무한대가 되는 절댓값(2^128 - 2^103)이다. 이보다 작으면 유한하다.
-constexpr double Float32RoundingLimit = 340282356779733661637539395458142568448.0;
 
 // float32·float64가 정수를 정확히 담는 가수 bit 수다.
 constexpr uint32 Float32Mantissa = 24;

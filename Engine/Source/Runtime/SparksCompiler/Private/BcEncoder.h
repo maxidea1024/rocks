@@ -33,6 +33,9 @@ public:
     bool EncodeClasses(Span<const uint64> bodies) noexcept;
     // 이 모듈이 선언한 enum·struct를 모두 TYPE 표에 싣는다(형식 12 — ScriptRuntime 12절 EI2f8e1).
     bool EncodeDeclaredTypes() noexcept;
+    // 모듈을 끝낼 때 struct 멤버 범위가 남지 않았는지다(EncodeDeclaredTypes 뒤에 모은 범위는 내림의
+    // 결함 — InvalidArgument로 실패하고 false).
+    bool MemberRangesFlushed() noexcept;
     // struct symbol의 TYPE 항목에 기본값 함수 번호를 싣는다(형식 13 — ScriptRuntime 12절 EI2f8e3b).
     bool SetStructDefault(uint32 symbol, uint32 function) noexcept;
 

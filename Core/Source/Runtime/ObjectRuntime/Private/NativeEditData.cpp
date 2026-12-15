@@ -106,6 +106,96 @@ Result<void> NativeEditBlockCorrupt(StringView reason) noexcept {
 
 } // namespace
 
+Result<void> WriteNodeNativeEditData(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                     ObjectHandle node, NativeEditDataPurpose purpose,
+                                     Array<uint8>& out) noexcept {
+    auto lease = registry.AcquireType(access, node);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    const RuntimeTypeOps::EditHookOps& hooks = lease.Value().Ops().editHooks;
+    if (hooks.writeNativeEditData == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    auto borrowed = registry.Resolve<Object>(access, node);
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    auto target = borrowed.Value().Get();
+    if (!target) {
+        return Result<void>::Failure(target.Error());
+    }
+
+    const usize start = out.Size();
+    Result<void> written = Result<void>::Success();
+    {
+        NativeEditDataWriter writer(out, purpose);
+        ObjectAccessScope scope(access);
+        written = hooks.writeNativeEditData(*target.Value(), writer);
+    }
+
+    if (!written) {
+        Log::Error(LogNativeEditData,
+                   "The native edit data of {Type} #{Slot} could not be written ({Error})",
+                   NativeEditTypeName(lease.Value()), node.slot, ErrorCodeName(written.Error()));
+        // 줄이기는 실패하지 않는다(저장소를 유지한다).
+        (void)out.TryResize(start);
+        return written;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ReadNodeNativeEditData(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                    ObjectHandle node, NativeEditDataPurpose purpose,
+                                    Span<const uint8> bytes) noexcept {
+    auto lease = registry.AcquireType(access, node);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    const StringView typeName = NativeEditTypeName(lease.Value());
+    const RuntimeTypeOps::EditHookOps& hooks = lease.Value().Ops().editHooks;
+    if (hooks.readNativeEditData == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    auto borrowed = registry.Resolve<Object>(access, node);
+    if (!borrowed) {
+        Log::Error(LogNativeEditData,
+                   "The native edit data of {Type} #{Slot} has no object to read into ({Error})",
+                   typeName, node.slot, ErrorCodeName(borrowed.Error()));
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    auto target = borrowed.Value().Get();
+    if (!target) {
+        Log::Error(LogNativeEditData,
+                   "The native edit data of {Type} #{Slot} has no object to read into ({Error})",
+                   typeName, node.slot, ErrorCodeName(target.Error()));
+        return Result<void>::Failure(target.Error());
+    }
+
+    Result<void> read = Result<void>::Success();
+    {
+        NativeEditDataReader reader(bytes, purpose);
+        ObjectAccessScope scope(access);
+        read = hooks.readNativeEditData(*target.Value(), reader);
+    }
+
+    if (!read) {
+        Log::Error(LogNativeEditData,
+                   "The native edit data of {Type} #{Slot} could not be read ({Error})", typeName,
+                   node.slot, ErrorCodeName(read.Error()));
+        return read;
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> AppendNativeEditData(ObjectRegistry& registry, const ObjectAccessContext& access,
                                   Span<const ObjectHandle> nodes, Array<uint8>& out,
                                   NativeEditDataPurpose purpose) noexcept {
@@ -123,19 +213,8 @@ Result<void> AppendNativeEditData(ObjectRegistry& registry, const ObjectAccessCo
             return fail(lease.Error());
         }
 
-        const RuntimeTypeOps::EditHookOps& hooks = lease.Value().Ops().editHooks;
-        if (hooks.writeNativeEditData == nullptr) {
+        if (lease.Value().Ops().editHooks.writeNativeEditData == nullptr) {
             continue;
-        }
-
-        auto borrowed = registry.Resolve<Object>(access, nodes[index]);
-        if (!borrowed) {
-            return fail(borrowed.Error());
-        }
-
-        auto target = borrowed.Value().Get();
-        if (!target) {
-            return fail(target.Error());
         }
 
         // 첫 레코드 앞에 블록 머리(판·레코드 수 — 수는 끝에 채운다)를 둔다.
@@ -178,17 +257,8 @@ Result<void> AppendNativeEditData(ObjectRegistry& registry, const ObjectAccessCo
         }
 
         const usize lengthAt = out.Size() - NativeEditFieldBytes;
-        Result<void> written = Result<void>::Success();
-        {
-            NativeEditDataWriter writer(out, purpose);
-            ObjectAccessScope scope(access);
-            written = hooks.writeNativeEditData(*target.Value(), writer);
-        }
-
-        if (!written) {
-            Log::Error(LogNativeEditData,
-                       "The native edit data of {Type} #{Slot} could not be written ({Error})",
-                       typeName, nodes[index].slot, ErrorCodeName(written.Error()));
+        if (auto written = WriteNodeNativeEditData(registry, access, nodes[index], purpose, out);
+            !written) {
             return fail(written.Error());
         }
 
@@ -299,8 +369,7 @@ Result<void> ApplyNativeEditData(ObjectRegistry& registry, const ObjectAccessCon
         }
 
         const StringView current = NativeEditTypeName(lease.Value());
-        const RuntimeTypeOps::EditHookOps& hooks = lease.Value().Ops().editHooks;
-        if (current != recorded || hooks.readNativeEditData == nullptr) {
+        if (current != recorded || lease.Value().Ops().editHooks.readNativeEditData == nullptr) {
             Log::Error(LogNativeEditData,
                        "The native edit data recorded for {Type} cannot be read by #{Slot} of type "
                        "{Current}",
@@ -309,37 +378,8 @@ Result<void> ApplyNativeEditData(ObjectRegistry& registry, const ObjectAccessCon
             continue;
         }
 
-        auto borrowed = registry.Resolve<Object>(access, nodes[index]);
-        if (!borrowed) {
-            Log::Error(LogNativeEditData,
-                       "The native edit data of {Type} #{Slot} has no object to read into "
-                       "({Error})",
-                       recorded, nodes[index].slot, ErrorCodeName(borrowed.Error()));
-            note(borrowed.Error());
-            continue;
-        }
-
-        auto target = borrowed.Value().Get();
-        if (!target) {
-            Log::Error(LogNativeEditData,
-                       "The native edit data of {Type} #{Slot} has no object to read into "
-                       "({Error})",
-                       recorded, nodes[index].slot, ErrorCodeName(target.Error()));
-            note(target.Error());
-            continue;
-        }
-
-        Result<void> read = Result<void>::Success();
-        {
-            NativeEditDataReader reader(data, purpose);
-            ObjectAccessScope scope(access);
-            read = hooks.readNativeEditData(*target.Value(), reader);
-        }
-
-        if (!read) {
-            Log::Error(LogNativeEditData,
-                       "The native edit data of {Type} #{Slot} could not be read ({Error})",
-                       recorded, nodes[index].slot, ErrorCodeName(read.Error()));
+        if (auto read = ReadNodeNativeEditData(registry, access, nodes[index], purpose, data);
+            !read) {
             note(read.Error());
         }
     }

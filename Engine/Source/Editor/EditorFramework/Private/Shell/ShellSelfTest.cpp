@@ -1925,6 +1925,10 @@ void CheckEditorWorldSubsystems(World& world, const config::ConfigContext* setti
     expect(settings != nullptr && world.Settings() == settings,
            "the editor World uses the shell settings context");
     expect(world.Objects().Names() == &names, "the editor World uses the shell asset name pool");
+    // 셸 pool은 호스트 설정 pool 하나다(40.12절 SN1a — Navigation 설정 area 이름을 다시 넣지
+    // 않는다).
+    expect(settings != nullptr && settings->Names() == world.Objects().Names(),
+           "the editor World and the shell settings share one name pool");
 }
 
 // New Level 만들기 검사다(38장 38.4절 — SL2, self-test 프로젝트에서만 — 레벨을 만든다): 열린 레벨

@@ -108,7 +108,11 @@ Result<void> ClothExtractBody(const SimpleCollision& geometry, int32 bone,
         box.bone = bone;
         box.localPosition = source.center;
         box.localRotation = source.rotation.ToQuaternion();
-        box.halfExtents = source.size * 0.5;
+        // UE FKBoxElem X·Y·Z는 float다(FVector(X, Y, Z) * 0.5f — 11.2.2절).
+        box.halfExtents = Vec3d(static_cast<double>(static_cast<float>(source.size.x)),
+                                static_cast<double>(static_cast<float>(source.size.y)),
+                                static_cast<double>(static_cast<float>(source.size.z))) *
+                          0.5;
         if (auto pushed = ClothExtractPush(out.boxes, box); !pushed) {
             return pushed;
         }

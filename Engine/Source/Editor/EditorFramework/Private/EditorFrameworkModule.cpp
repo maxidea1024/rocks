@@ -325,7 +325,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         scratchProject = true;
     }
 
-    ShellAssets assets(allocator, *args.modules);
+    // 셸 이름 pool은 호스트 설정 pool 하나다(40.12절 SN1a — 에셋·편집 World·Tryout이 나눈다).
+    ShellAssets assets(allocator, *args.modules,
+                       args.settings != nullptr ? args.settings->Names() : nullptr);
     if (auto opened = assets.Open(projectDirectory); !opened) {
         return ExitCode(ShellExit::ProjectOpenFailed);
     }

@@ -7,11 +7,16 @@
 #include <Core/Error.h>
 #include <Object/ObjectHandle.h>
 
-// 리플렉션 밖 편집 데이터(native 편집 데이터)를 구조 스냅샷·복제에 싣는 타입 hook 짝의 형식과
-// 노드 목록 블록이다(Docs/Design/ChangeNotification.ko.md CN-D30, Docs/Design/RocksStrata/
-// 40-PeerRequests.ko.md 40.6절 — UE는 FTransaction이 Serialize로 객체를 통째로 기록해 리플렉션 밖
-// 데이터도 실린다). writer·reader 형식은 모든 빌드에 있고(함수표 칸 배치가 조합마다 같게), 블록
-// 함수는 에디터 데이터 빌드만이다.
+// 리플렉션 밖 편집 데이터(native 편집 데이터)를 구조 스냅샷·복제·레벨 저장에 싣는 타입 hook 짝의
+// 형식과 노드 목록 블록이다(Docs/Design/ChangeNotification.ko.md CN-D30, Docs/Design/RocksStrata/
+// 40-PeerRequests.ko.md 40.6절, Docs/Design/LevelPackage/07-ComponentData.ko.md 7.3절 — UE는
+// FTransaction이 Serialize로 객체를 통째로 기록해 리플렉션 밖 데이터도 실린다). writer·reader
+// 형식은 모든 빌드에 있고(함수표 칸 배치가 조합마다 같게), 노드·블록 함수는 에디터 데이터
+// 빌드만이다.
+//
+// LevelSave 용도의 byte는 레벨 패키지에 남아 다른 빌드가 읽는다. 그래서 형은 자기 byte 안에 형식 판
+// 번호를 두고, 이 코드보다 새 판이면 Unsupported, 손상이면 CorruptData를 돌려준다(아래 예의
+// FormatVersion). 다른 용도의 byte는 같은 프로세스 안에서만 쓰인다.
 //
 // 형의 hook 짝(둘 다 선언한다 — 하나만이면 RMC2906):
 //   Result<void> WriteNativeEditData(NativeEditDataWriter& out) const noexcept {
@@ -41,7 +46,11 @@ enum class NativeEditDataPurpose : uint8 {
     // Tryout World 복제(40.8절)다.
     Tryout,
     // 편집 복제·붙여넣기(NP3)다.
-    Duplicate
+    Duplicate,
+    // 레벨 패키지 저장·열기(Docs/Design/LevelPackage/07-ComponentData.ko.md 7.3절 — UE
+    // ULandscapeComponent::Serialize의 패키지 저장 몫)다. byte가 디스크에 남으므로 형식 판을
+    // 싣는다.
+    LevelSave
 };
 
 // write hook이 byte를 붙이는 곳이다(끝에 붙이기만 한다). 형식과 판 번호는 형이 정해 자기 byte 안에
@@ -123,6 +132,43 @@ ROCKS_OBJECTRUNTIME_API Result<bool> HasNativeEditData(ObjectRegistry& registry,
                                                        ObjectHandle node) noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
+
+// node의 write hook이 쓴 byte를 out 끝에 붙인다(노드 하나 — 레벨 저장 7.3절). 객체 소유 스레드·접근
+// 문맥에서 부른다.
+//
+// 오류: write hook 없음 NotFound, 타입 조회·Resolve의 오류(StaleHandle 등), hook 오류(형 이름·
+// handle과 Error 로그), 할당 실패. 실패하면 out은 호출 전 크기로 되돌린다.
+//
+// 사용 예:
+//   Array<uint8> bytes(allocator);
+//   if (auto written = WriteNodeNativeEditData(registry, access, component,
+//                                              NativeEditDataPurpose::LevelSave, bytes);
+//       !written) {
+//       return written;
+//   }
+ROCKS_OBJECTRUNTIME_API Result<void> WriteNodeNativeEditData(ObjectRegistry& registry,
+                                                             const ObjectAccessContext& access,
+                                                             ObjectHandle node,
+                                                             NativeEditDataPurpose purpose,
+                                                             Array<uint8>& out) noexcept;
+
+// node의 read hook에 bytes(같은 용도의 write hook이 쓴 byte 전체)를 준다(노드 하나 — 레벨 열기
+// 7.3절). 객체 소유 스레드·접근 문맥에서 부른다.
+//
+// 오류: read hook 없음 NotFound, 타입 조회·Resolve의 오류, hook 오류(형이 그 객체를 빈 상태로
+// 둔다 — 형 이름·handle과 Error 로그).
+//
+// 사용 예:
+//   if (auto read = ReadNodeNativeEditData(registry, access, component,
+//                                          NativeEditDataPurpose::LevelSave, bytes.View());
+//       !read) {
+//       ...   // 객체는 있고 native 상태만 빈 상태다
+//   }
+ROCKS_OBJECTRUNTIME_API Result<void> ReadNodeNativeEditData(ObjectRegistry& registry,
+                                                            const ObjectAccessContext& access,
+                                                            ObjectHandle node,
+                                                            NativeEditDataPurpose purpose,
+                                                            Span<const uint8> bytes) noexcept;
 
 // nodes 순서대로 write hook이 있는 객체마다 레코드를 out 끝에 붙인다(형식 판 1 — 40.6절 2). hook
 // 있는 노드가 없으면 아무것도 붙이지 않는다(빈 블록). purpose는 writer가 싣는다(읽는 쪽도 같은

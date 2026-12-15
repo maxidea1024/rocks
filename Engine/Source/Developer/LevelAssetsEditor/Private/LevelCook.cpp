@@ -30,7 +30,7 @@ constexpr ContextId LevelCookRegistryContext{0x4c45564c434f4f4bull, 1};
 struct LevelCookValues {
     explicit LevelCookValues(Allocator& allocator) noexcept
         : types(allocator), subobjects(allocator), soft(allocator), entities(allocator),
-          references(allocator) {
+          references(allocator), componentData(allocator) {
     }
 
     BulkDataRef body{};
@@ -48,6 +48,9 @@ struct LevelCookValues {
     BulkDataRef navigation{};
     WorldBodyCodec navigationCodec = WorldBodyCodec::None;
     uint64 navigationRawBytes = 0;
+    // 쿠킹 componentData 행이다(Docs/Design/LevelPackage/07-ComponentData.ko.md 7.4절 — 쿠커가 없는
+    // 타입의 에디터 행은 싣지 않는다).
+    Array<LevelComponentData> componentData;
 };
 
 template <class T>
@@ -108,6 +111,7 @@ Result<void> ExchangeLevelValues(ObjectRegistry& registry, const ObjectAccessCon
     SwapValue(level.navigationData, values.navigation);
     SwapValue(level.navigationCodec, values.navigationCodec);
     SwapValue(level.navigationRawBytes, values.navigationRawBytes);
+    SwapValue(level.componentData, values.componentData);
     return Result<void>::Success();
 }
 
@@ -355,6 +359,28 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         editorNavigationCodec = level.navigationCodec;
         editorNavigationRawBytes = level.navigationRawBytes;
         editorReferences = level.assetReferences.Size();
+        // 에디터 componentData 행(native 편집 데이터)은 정의상 편집 전용이다. 쿠커가 걸린 타입이
+        // 없으면 싣지 않고 타입마다 Info를 남긴다(07-ComponentData.ko.md 7.4절 순서 4).
+        Array<Guid> rowTypes(allocator);
+        if (!rowTypes.TryReserve(level.componentData.Size())) {
+            return LevelCookFail(context, AssetDiagnosticCode::None, ErrorCode::OutOfMemory);
+        }
+
+        for (const LevelComponentData& row : level.componentData) {
+            (void)rowTypes.TryPushBack(row.type);
+        }
+
+        algo::Sort(rowTypes.View(), &GuidLess);
+        for (usize index = 0; index < rowTypes.Size(); ++index) {
+            if (index != 0 && rowTypes[index - 1] == rowTypes[index]) {
+                continue;
+            }
+
+            Log::Info(LogLevelCook,
+                      "Level {Level} component data of type {Type} has no cooker; it is not cooked",
+                      context.entry != nullptr ? context.entry->id.value : Guid{}, rowTypes[index]);
+        }
+
         for (const WorldBodyType& row : level.bodyTypes) {
             if (auto pushed = values.types.TryPushBack(row); !pushed) {
                 return LevelCookFail(context, AssetDiagnosticCode::None, pushed.Error());

@@ -1,3 +1,4 @@
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/Fatal.h>
@@ -688,7 +689,8 @@ void TypeChecker::LowerModule(uint32 module) noexcept {
         if (uint32 failed = 0; !builder.Validate(failed)) {
             const IrInstruction* const broken =
                 failed < function.instructions.Size() ? &function.instructions[failed] : nullptr;
-            const uint32 op = broken != nullptr ? static_cast<uint32>(broken->op) : ~uint32(0);
+            const uint32 op =
+                broken != nullptr ? static_cast<uint32>(broken->op) : NumericLimits<uint32>::Max();
             const uint32 offset = broken != nullptr ? broken->span.begin : 0u;
             Log::Error(LogSparksIr,
                        "Sparks typed IR invariant violated at instruction {Index} (op {Op}, byte "
@@ -800,7 +802,7 @@ void TypeChecker::LowerModule(uint32 module) noexcept {
         return;
     }
 
-    if (!encoder.EncodeDeclaredTypes()) {
+    if (!encoder.EncodeDeclaredTypes() || !encoder.MemberRangesFlushed()) {
         return;
     }
 
