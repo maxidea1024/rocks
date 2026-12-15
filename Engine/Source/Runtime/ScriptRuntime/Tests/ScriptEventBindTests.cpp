@@ -158,4 +158,29 @@ TEST(ScriptEventBind_RefusesAndShares) {
     REQUIRE(types.Shutdown());
 }
 
+// 주인이 Sparks 클래스인 안정 ID 이벤트는 거부한다(컴파일러는 엔진 이벤트에만 ID를 싣는다 —
+// ScriptRuntime 28장 32.69절 c5d4-D3).
+TEST(ScriptEventBind_RefusesSparksOwner) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration registration(types, allocator);
+    REQUIRE(generated::ReflectionTestFixtures::RegisterModuleTypes(registration));
+    {
+        ObjectRegistry registry(allocator, types, {0x5345, 3});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        ScriptHost host(allocator, registry, access);
+        sparks::BytecodeModule module(allocator);
+        sparks::BytecodeClass entry;
+        entry.id = StableOf(TypeIdOf<EventBeacon>());
+        REQUIRE(module.classes.TryPushBack(entry));
+        REQUIRE(host.AddScriptClasses(module));
+        ExpectRefused(host, EventRequest(types, "scored", "EventBeacon.Scored", "x,i32>void"),
+                      ErrorCode::InvalidArgument, "names a Sparks class", allocator);
+        REQUIRE(registry.Shutdown(access));
+    }
+
+    REQUIRE(registration.Unregister());
+    REQUIRE(types.Shutdown());
+}
+
 } // namespace script_event_bind_tests_file

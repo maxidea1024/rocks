@@ -732,15 +732,18 @@ void MovementComponent::RetargetForRegeneration(ObjectHandle fresh) noexcept {
     // 같다).
     (void)GetWorld().AddTickPrerequisite({fresh}, {Handle()}, TickEdgeSource::Framework);
     SubscribePhysicsVolume();
-    // 대상의 볼륨 추적은 이 component의 설정이다(SetUpdatedComponent가 정한다). 편집 데이터 없는
-    // 빌드는 엔진 필드를 옮기지 않으므로 여기서 다시 둔다 — 볼륨은 새 대상의 시작 overlap 갱신이
-    // 고른다(ScriptRuntime 28장 32.69절 c5d4-D2).
+#if !ROCKS_WITH_EDITOR_DATA
+    // 편집 데이터 없는 빌드는 엔진 필드를 옮기지 않으므로 대상의 볼륨 추적을 이 component의
+    // 설정(SetUpdatedComponent가 정한 값)으로 다시 둔다. 편집 데이터 빌드는 옮긴 대상 값(게임이
+    // 바꿨으면 그 값)을 둔다 — 볼륨은 새 대상의 시작 overlap 갱신이 고른다(ScriptRuntime 28장
+    // 32.70절 c5e3-D2).
     if (autoRegisterPhysicsVolumeUpdates_) {
         const bool track = componentShouldUpdatePhysicsVolume_;
         (void)GetWorld().With<SceneComponent>(fresh, [track](SceneComponent& scene) noexcept {
             scene.SetShouldUpdatePhysicsVolume(track);
         });
     }
+#endif
 }
 
 } // namespace rocks
