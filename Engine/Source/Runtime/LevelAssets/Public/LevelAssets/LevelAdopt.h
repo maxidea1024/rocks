@@ -37,14 +37,32 @@ struct LevelBodyAdoptChecks {
     AssetId level{};
 };
 
+// 본문을 Commit하고 쿠킹 본문 검사를 마친 뒤·World::AdoptLevel(장부·등록·FinishSpawning) 전에
+// 부르는 콜백이다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.8절 5 — Tryout 복제가 리플렉션
+// 밖 native 편집 데이터를 등록 전에 읽는다, UE PIE 복제 뒤 RegisterAllComponents 순서). level은
+// world.Objects()에 만든 아직 편입하지 않은 Level이다. 실패를 돌려주지 않는다 — 콜백이 자기 실패를
+// 기록한다. 콜백 안에서 World 구조(Spawn·파괴·부착)를 바꾸지 않는다. Commit·검사가 실패하면 부르지
+// 않는다. function이 null이면 부르지 않는다.
+//
+// 사용 예:
+//   LevelBodyLoaded loaded{+[](void* user, ObjectHandle level) noexcept { ... }, &state};
+//   auto adopted = AdoptLevelBody(allocator, world, stage, Move(options), checks, loaded);
+struct LevelBodyLoaded {
+    void (*function)(void* user, ObjectHandle level) noexcept = nullptr;
+    void* user = nullptr;
+};
+
 // stage(world.Objects()로 시작한 검증 끝난 본문)를 world에 편입한다. options는 World::AdoptLevel의
 // 편입 옵션이다(인스턴스 Guid — WE-D15, 레벨 패키지 AssetId, keepAlive — 편입이 성공하면 Level
 // 레코드로 옮기고 실패하면 options에 남는다). 오류: 생성 허가 발급의 오류(Created World
 // InvalidArgument, 종료 ShuttingDown 등), CommitLevelBody의 오류(stage가 다른 Registry면
 // WrongContext 등), JoinLevelCluster의 오류, 쿠킹 본문 검사 위반 CorruptData, AdoptLevel의
 // 오류(같은 Entity ID AlreadyExists 등 — 그때 만든 객체는 장부 밖에 남아 GC가 회수한다), 할당 실패.
-ROCKS_LEVELASSETS_API Result<LevelAdoption>
-AdoptLevelBody(Allocator& allocator, World& world, WorldBodyStage& stage,
-               LevelAdoptOptions&& options = {}, LevelBodyAdoptChecks checks = {}) noexcept;
+// loaded가 있으면 Commit·검사 뒤·편입 전에 한 번 부른다.
+ROCKS_LEVELASSETS_API Result<LevelAdoption> AdoptLevelBody(Allocator& allocator, World& world,
+                                                           WorldBodyStage& stage,
+                                                           LevelAdoptOptions&& options = {},
+                                                           LevelBodyAdoptChecks checks = {},
+                                                           LevelBodyLoaded loaded = {}) noexcept;
 
 } // namespace rocks
