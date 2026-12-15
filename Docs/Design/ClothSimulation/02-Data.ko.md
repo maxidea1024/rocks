@@ -81,7 +81,7 @@ UE 기본값 그대로다. `ClothWeightedValue{low, high}`(UE `FChaosClothWeight
 ### 2.6 섹션 바인딩과 렌더 매핑
 
 - UE: 렌더 섹션 `FSkelMeshRenderSection`에 `ClothingData`(바인딩)·`CorrespondClothAssetIndex`·`ClothMappingDataLODs`(LOD bias별 `TArray<FMeshToMeshVertData>` — `E/Public/Rendering/SkeletalMeshLODRenderData.h:55–83`)가 있다. 렌더 정점 하나마다 매핑 하나: 시뮬레이션 삼각형 세 정점 번호와 플래그(0xFFFF면 천 없이 skin만), 위치·법선 끝점·tangent 끝점의 무게중심 좌표와 법선 방향 거리, 여러 삼각형 평균용 가중치(`E/Public/SkeletalMeshTypes.h:94–131`).
-- Rocks: `SkinnedRenderSection`에 `clothing` struct를 더한다 — `dataIndex`(int16, −1 = 천 없음), `clothLod`(int32), `mappings` `Array<ClothRenderMapping>`(섹션 정점 수 × 영향 수 — `useMultipleInfluences`면 정점마다 여러 개, UE `NumInfluences`), `influenceCount`. `ClothRenderMapping`은 UE와 같은 칸이다(`Vec4f` 셋, `uint16` 넷, `weight` float).
+- Rocks: 쿠킹 LOD `SkinnedRenderLod::clothSections`(섹션 번호·천 데이터 번호·천 LOD·영향 수·매핑 stream — 섹션 정점 수 × 영향 수, `useMultipleInfluences`면 정점마다 여러 개, UE `NumInfluences`)와 원본 LOD `SkeletalMeshSourceLod::clothBindings`다(7.7절 — 개정 3에서 섹션 struct 칸 대신 별도 배열로 정정). `ClothRenderMapping`은 UE와 같은 칸이다(`Vec4` 셋, `uint16` 넷, `weight` float).
 - LOD bias별 매핑(`ClothMappingDataLODs[1..]` — ray tracing LOD가 렌더 LOD와 다를 때)은 Rocks ray tracing 단계 전까지 0번만 굽는다(CXD9).
 - 매핑 계산은 쿠킹이 한다(UE는 편집기 바인딩 `BindToSkeletalMesh` 때 계산해 메시 모델에 둔다 — `ClothingMeshUtils::GenerateMeshToMeshVertData`). 같은 식(CX2 세부 — 가장 가까운 삼각형, `skinningKernelRadius` 안 여러 삼각형 가중, `smoothTransition` 가장자리 섞기)이다. 결정적 double 계산 후 float로 굽는다.
 - 바인딩된 섹션의 렌더 정점은 쿠킹 렌더 데이터에 그대로 있다(UE처럼 skin 결과가 섞기 무게 0일 때 쓰인다 — 5.3절).
