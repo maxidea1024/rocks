@@ -1,5 +1,7 @@
+#include "PrefabLayeredTestScene.h"
 #include "PrefabPlacementTestScene.h"
 
+#include <AssetRuntime/AssetDuplicateGroup.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <PrefabEditor/PrefabNestedEdit.h>
 
@@ -24,6 +26,14 @@ constexpr const char* CopyPath = "/Game/Maps/PlacedCopy";
 constexpr uint64 DuplicateLeafId = 5712;
 constexpr const char* DuplicateLeafPath = "/Game/Prefabs/DuplicateLeaf";
 constexpr Guid DuplicateLayerNode{0x444c4159ull, 1};
+// 묶음 복제(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.3절 PA1f3c1)의 prefab 사본, prefab
+// 없이 복사한 레벨 사본, 원형 칸을 비운 레벨 사본이다.
+constexpr uint64 GroupPrefabCopyId = 5714;
+constexpr const char* GroupPrefabCopyPath = "/Game/Prefabs/PlacedPrefabCopy";
+constexpr uint64 AloneCopyId = 5715;
+constexpr const char* AloneCopyPath = "/Game/Maps/PlacedAloneCopy";
+constexpr uint64 EmptySlotCopyId = 5716;
+constexpr const char* EmptySlotCopyPath = "/Game/Maps/PlacedEmptySlotCopy";
 
 // 복제 hook 결과를 담는 sink다(결정성 — 같은 입력이면 같은 byte).
 class CaptureDuplicate final : public AssetDuplicateSink {
@@ -97,11 +107,12 @@ Guid TargetOf(World& world, ObjectHandle actor) noexcept {
     return target ? target.Value() : Guid{};
 }
 
-// 인스턴스 instance의 펼친 Actor ID가 모두 DerivePrefabEntityId(instance, 원형 노드)인지다.
-bool EntitiesDerivedFrom(EditorSide& side, PrefabInstanceId id, Guid instance) noexcept {
+// 인스턴스 instance의 펼친 Actor ID가 모두 DerivePrefabEntityId(instance, prefab 원형 노드)인지다.
+bool EntitiesDerivedFrom(EditorSide& side, PrefabInstanceId id, Guid instance,
+                         uint64 prefab = PrefabId) noexcept {
     const PrefabInstanceRecord* record = side.prefabs->FindInstance(id);
     const PrefabPlacementArchetypes archetypes = MakePrefabPlacementArchetypes(side.source);
-    auto archetype = archetypes.resolve(FixedId(PrefabId), nullptr, archetypes.user);
+    auto archetype = archetypes.resolve(FixedId(prefab), nullptr, archetypes.user);
     if (record == nullptr || record->actors.IsEmpty() || !archetype) {
         return false;
     }
@@ -120,6 +131,84 @@ bool EntitiesDerivedFrom(EditorSide& side, PrefabInstanceId id, Guid instance) n
     }
 
     return true;
+}
+
+// 원형을 SubobjectActor·SaveActor 두 root로 다시 저장한다.
+bool SavePairPrefab(PlacementScene& scene) noexcept {
+    auto level = scene.author->GetActorLevel(scene.authored);
+    if (!level) {
+        return false;
+    }
+
+    SpawnParams params;
+    params.level = level.Value();
+    auto save = scene.author->SpawnActor<SaveActor>(params);
+    if (!save) {
+        return false;
+    }
+
+    const ObjectHandle roots[] = {scene.authored, save.Value()};
+    return SavePrefab(scene.env.allocator, *scene.set, scene.lock, *scene.author,
+                      MakePrefabBodySaveInput(roots), FixedId(PrefabId))
+        .IsOk();
+}
+
+// 묶음 원본 찾기다(세션과 같은 꼴 — 열린 패키지의 대표 객체).
+Result<ObjectHandle> FindPlacementGroupSource(void* user, AssetId original) noexcept {
+    auto& packages = *static_cast<EditorPackageSet*>(user);
+    const EditorPackageInfo* info = packages.Find(original);
+    if (info == nullptr) {
+        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+    }
+
+    return packages.Registry().FindChild(packages.Access(), info->package, StringView());
+}
+
+// 묶음 원본 bulk 읽기다(세션과 같은 꼴 — 열린 패키지 저장소).
+Result<Span<const uint8>> ReadPlacementGroupBulk(void* user, AssetId original,
+                                                 const BulkDataRef& ref) noexcept {
+    auto& packages = *static_cast<EditorPackageSet*>(user);
+    const EditorPackageInfo* info = packages.Find(original);
+    if (info == nullptr || info->store == nullptr) {
+        return Result<Span<const uint8>>::Failure(ErrorCode::NotFound);
+    }
+
+    return info->store->ReadBulk(ref);
+}
+
+// table(from 정렬)로 original을 copy로 묶음 복제한다.
+Result<void> CopyPlacedInGroup(PlacementScene& scene, AssetDuplicateGroup& group,
+                               Span<const PackageAssetRemap> table, uint64 original, uint64 copy,
+                               StringView path, Array<EditorWarning>* warnings = nullptr) noexcept {
+    auto logical = ParseLogicalPath(scene.env.allocator, path);
+    if (!logical) {
+        return Result<void>::Failure(logical.Error());
+    }
+
+    return scene.set->Duplicate(FixedId(original), logical.Value(), FixedId(copy), table,
+                                scene.lock, warnings, nullptr, &group);
+}
+
+// level 첫 배치 기록의 prefab id와 baseRevision이다(읽지 못하면 빈 값).
+struct PlacedRecord {
+    AssetId prefab{};
+    ContentHash baseRevision{};
+};
+
+PlacedRecord FirstPlacementOf(World& world, ObjectHandle level) noexcept {
+    auto read = world.With<Level>(level, [](Level& value) noexcept {
+        PlacedRecord out;
+        const Span<const InstancedStruct<>> placements = value.Placements();
+        const PrefabPlacement* first =
+            placements.IsEmpty() ? nullptr : placements[0].Get<PrefabPlacement>();
+        if (first != nullptr) {
+            out.prefab = first->prefab.asset;
+            out.baseRevision = first->baseRevision;
+        }
+
+        return out;
+    });
+    return read ? read.Value() : PlacedRecord{};
 }
 
 } // namespace
@@ -396,6 +485,140 @@ TEST(PrefabPlacementRemap_NestedInstanceLayerEntities) {
     auto originalLayer = FindPrefabNode(*side.prefabs, originalA, layer, leafNode);
     REQUIRE(originalLayer);
     CHECK(TargetOf(*side.world, originalLayer.Value()) == keeperEntity);
+}
+
+// 레벨 배치의 묶음 복제(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G9 PA1f3c1): 레벨이
+// prefab P 인스턴스 A·B와 keeper를 둔다. keeper는 A의 펼친 SaveActor를, A의 SaveActor override는
+// keeper를, B의 SaveActor override는 B 자신의 SubobjectActor(배치 지역 값)를 SoftEntityId로
+// 가리킨다. 레벨과 P를 한 묶음으로 복사하면(레벨 먼저 — 기록은 쓰기 차례와 상관없다) 사본 레벨의
+// 배치가 P'를 펼치고 baseRevision이 P' 키이며, 펼친 Entity가 P' 노드로 센 값이고 세 값이 모두 사본
+// 쪽 객체를 가리킨다(override 주소가 P' 노드다). 레벨만 묶음으로 복사하면 지금처럼 P를 펼친다.
+// 레벨의 원형 칸을 비우고 묶음 복사하면 배치 hook이 묶음 원형을 못 찾아 Error 로그 한 번과 실패다.
+TEST(PrefabPlacement_GroupDuplicateFollowsPrefabCopy) {
+    PlacementScene scene("prefab-placement-group-duplicate");
+    REQUIRE(scene.ready);
+    REQUIRE(SavePairPrefab(scene));
+    Guid keeperEntity;
+    {
+        EditorSide side(scene);
+        REQUIRE(side.Start(31));
+        REQUIRE(side.Open());
+        auto a = side.Place(FirstInstance, At(FirstX, 0.0, 0.0));
+        auto b = side.Place(SecondInstance, At(0.0, SecondY, 0.0));
+        REQUIRE(a && b);
+        const ExpandedPair pairA = PairOf(side, a.Value());
+        const ExpandedPair pairB = PairOf(side, b.Value());
+        REQUIRE(!pairA.save.IsNull() && !pairB.save.IsNull() && !pairB.subobject.IsNull());
+        SpawnParams params;
+        params.level = side.level;
+        auto keeper = side.world->SpawnActor<SaveActor>(params);
+        REQUIRE(keeper);
+        keeperEntity = side.world->GetEntityId(keeper.Value());
+        REQUIRE(SetTarget(*side.world, keeper.Value(), EntityOf(*side.world, pairA.save)));
+        REQUIRE(SetTarget(*side.world, pairA.save, keeperEntity));
+        REQUIRE(SetTarget(*side.world, pairB.save, EntityOf(*side.world, pairB.subobject)));
+        REQUIRE(side.Save());
+    }
+
+    REQUIRE(scene.set->Open(FixedId(LevelId)));
+    REQUIRE(scene.set->Open(FixedId(PrefabId)));
+    const ObjectAccessContext access = scene.set->Access();
+    {
+        PackageAssetRemap table[] = {{FixedId(PrefabId), FixedId(GroupPrefabCopyId)},
+                                     {FixedId(LevelId), FixedId(CopyId)}};
+        algo::Sort(Span<PackageAssetRemap>(table),
+                   [](const PackageAssetRemap& left, const PackageAssetRemap& right) noexcept {
+                       return GuidLess(left.from.value, right.from.value);
+                   });
+        AssetDuplicateGroup group(scene.env.allocator, scene.set->Registry(), access, scene.hooks,
+                                  table, &FindPlacementGroupSource, scene.set.Get(),
+                                  &ReadPlacementGroupBulk);
+        Array<EditorWarning> warnings(scene.env.allocator);
+        REQUIRE(CopyPlacedInGroup(scene, group, table, LevelId, CopyId, CopyPath, &warnings));
+        for (const EditorWarning& warning : warnings) {
+            CHECK(warning.kind != EditorWarningKind::DuplicateWarning);
+        }
+
+        REQUIRE(CopyPlacedInGroup(scene, group, table, PrefabId, GroupPrefabCopyId,
+                                  GroupPrefabCopyPath));
+    }
+    {
+        const PackageAssetRemap table[] = {{FixedId(LevelId), FixedId(AloneCopyId)}};
+        AssetDuplicateGroup group(scene.env.allocator, scene.set->Registry(), access, scene.hooks,
+                                  table, &FindPlacementGroupSource, scene.set.Get(),
+                                  &ReadPlacementGroupBulk);
+        REQUIRE(CopyPlacedInGroup(scene, group, table, LevelId, AloneCopyId, AloneCopyPath));
+    }
+
+    EditorSide side(scene);
+    REQUIRE(side.Start(32));
+    auto copy = OpenLevel(scene.env.allocator, *scene.set, *side.world, FixedId(CopyId));
+    REQUIRE(copy);
+    CHECK(copy.Value().failedPlacements == 0 && copy.Value().orphanedReferences == 0);
+    const PlacedRecord placed = FirstPlacementOf(*side.world, copy.Value().level);
+    CHECK(placed.prefab == FixedId(GroupPrefabCopyId));
+    CHECK(placed.baseRevision == side.Revision(GroupPrefabCopyId));
+
+    const Guid copyValue = FixedId(CopyId).value;
+    const Guid newA = DeriveGuid(World::DuplicatedPlacementDomain, copyValue, FirstInstance);
+    const Guid newB = DeriveGuid(World::DuplicatedPlacementDomain, copyValue, SecondInstance);
+    const PrefabInstanceId copyA = side.prefabs->FindInstanceByGuid(newA);
+    const PrefabInstanceId copyB = side.prefabs->FindInstanceByGuid(newB);
+    REQUIRE(side.prefabs->FindInstance(copyA) != nullptr &&
+            side.prefabs->FindInstance(copyB) != nullptr);
+    CHECK(EntitiesDerivedFrom(side, copyA, newA, GroupPrefabCopyId));
+    CHECK(EntitiesDerivedFrom(side, copyB, newB, GroupPrefabCopyId));
+    const ExpandedPair pairA = PairOf(side, copyA);
+    const ExpandedPair pairB = PairOf(side, copyB);
+    REQUIRE(!pairA.save.IsNull() && !pairB.save.IsNull() && !pairB.subobject.IsNull());
+    const Guid copyKeeperEntity =
+        DeriveGuid(World::DuplicatedEntityDomain, copyValue, keeperEntity);
+    const ObjectHandle copyKeeper = side.world->FindActorByEntityId(copyKeeperEntity);
+    REQUIRE(!copyKeeper.IsNull());
+    CHECK(TargetOf(*side.world, copyKeeper) == EntityOf(*side.world, pairA.save));
+    CHECK(TargetOf(*side.world, pairA.save) == copyKeeperEntity);
+    CHECK(TargetOf(*side.world, pairB.save) == EntityOf(*side.world, pairB.subobject));
+
+    // 레벨만 복사한 사본은 원본 P를 펼친다(지금 동작).
+    auto alone = OpenLevel(scene.env.allocator, *scene.set, *side.world, FixedId(AloneCopyId));
+    REQUIRE(alone);
+    CHECK(alone.Value().failedPlacements == 0);
+    const PlacedRecord aloneRecord = FirstPlacementOf(*side.world, alone.Value().level);
+    CHECK(aloneRecord.prefab == FixedId(PrefabId));
+    CHECK(aloneRecord.baseRevision == side.Revision(PrefabId));
+    const Guid aloneA =
+        DeriveGuid(World::DuplicatedPlacementDomain, FixedId(AloneCopyId).value, FirstInstance);
+    CHECK(EntitiesDerivedFrom(side, side.prefabs->FindInstanceByGuid(aloneA), aloneA));
+
+    // 원형 칸을 비운 레벨(미해결 import를 버린 저장과 같은 꼴)은 묶음 원형을 못 찾아 실패한다.
+    auto level = FindPlacementGroupSource(scene.set.Get(), FixedId(LevelId));
+    REQUIRE(level);
+    {
+        auto borrowed = scene.set->Registry().ResolveForWrite<LevelAsset>(access, level.Value());
+        REQUIRE(borrowed);
+        LevelAsset& asset = *borrowed.Value().Get().Value();
+        REQUIRE(!asset.assetReferences.IsEmpty());
+        for (usize slot = 0; slot < asset.assetReferences.Size(); ++slot) {
+            REQUIRE(scene.set->Registry().SetReferenceAt(
+                access, level.Value(), asset.assetReferences, slot, ObjectHandle{}));
+        }
+    }
+    {
+        const PackageAssetRemap table[] = {{FixedId(PrefabId), FixedId(GroupPrefabCopyId)},
+                                           {FixedId(LevelId), FixedId(EmptySlotCopyId)}};
+        AssetDuplicateGroup group(scene.env.allocator, scene.set->Registry(), access, scene.hooks,
+                                  table, &FindPlacementGroupSource, scene.set.Get(),
+                                  &ReadPlacementGroupBulk);
+        layered_test::LogCount logged("its expanded entity ids cannot be renumbered");
+        REQUIRE(logged.started);
+        auto refused =
+            CopyPlacedInGroup(scene, group, table, LevelId, EmptySlotCopyId, EmptySlotCopyPath);
+        REQUIRE(!refused);
+        CHECK(refused.Error() == ErrorCode::NotFound);
+        CHECK(logged.Count() == 1);
+    }
+
+    CHECK(scene.set->Find(FixedId(EmptySlotCopyId)) == nullptr);
 }
 
 } // namespace rocks::prefab_placement_duplicate_tests_file

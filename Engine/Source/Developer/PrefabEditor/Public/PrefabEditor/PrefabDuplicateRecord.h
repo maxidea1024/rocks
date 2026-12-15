@@ -40,6 +40,9 @@ public:
     // 그 기록의 키로 센다). 사본을 놓은 배치의 baseRevision이 이 값이다(G7). 바꿀 것이 없는 사본은
     // 원본 키와 같다.
     ContentHash resolvedRevision{};
+    // 원본의 지금 Editor 구성 해석 키다(G6 걷기의 뿌리 키). 원본을 놓은 레벨 배치의 baseRevision이
+    // 이 값과 같으면(낡지 않음) 사본 배치의 baseRevision을 resolvedRevision으로 쓴다(G9 PA1f3c1).
+    ContentHash sourceRevision{};
 };
 
 } // namespace rocks

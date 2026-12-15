@@ -103,6 +103,15 @@ StringView PlumeCompileMessageText(PlumeCompileMessageCode code) noexcept {
         return "The script is too large for the VM ({Name})";
     case PlumeCompileMessageCode::InternalError:
         return "Internal compiler error in {Name}";
+    case PlumeCompileMessageCode::CodeSyntax:
+        return "Plume code syntax error near '{Name}'";
+    case PlumeCompileMessageCode::CodeUnsupported:
+        return "'{Name}' is not supported in Plume code";
+    case PlumeCompileMessageCode::CodeExpressionStatement:
+        return "The statement starting at '{Name}' is an expression, not an assignment or "
+               "declaration";
+    case PlumeCompileMessageCode::CodeTooDeep:
+        return "Plume code is nested too deeply at '{Name}'";
     }
 
     return StringView();

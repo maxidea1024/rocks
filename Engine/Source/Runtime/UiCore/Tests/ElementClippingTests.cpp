@@ -2,6 +2,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
+#include <UiCore/CacheRoot.h>
 #include <UiCore/Element.h>
 #include <UiCore/HitGrid.h>
 #include <UiCore/PaintList.h>
@@ -12,9 +13,12 @@
 //   - Element 그리기: 방식마다 자식 기록의 clip 사각형.
 //   - hit: 같은 점을 Element::HitTest와 HitGrid::Find 둘로 판정해 결과가 같다. 교차 없는 요소
 //     자신은 조상 clip 밖에서 맞지 않고 자식은 맞는다. 장벽 밖은 맞지 않는다. 들어온 clip 밖에서
-//     잘린 자르는 요소 아래는 등록하지 않는다(culling). 자손 clip은 ClipGeometry()를 쓴다.
+//     잘린 자르는 요소 아래는 하위 트리에 교차 없는 요소가 없을 때만 등록하지 않는다(culling).
+//     그 수는 요소마다 하위 트리 단위로 센다. 자손 clip은 ClipGeometry()를 쓴다.
 //   - 기하 navigation이 교차 없는 자식으로 간다.
-//   - OnDemand는 1 넘는 넘침만 자르고, 판정은 로컬 배치 단위다.
+//   - OnDemand는 1 넘는 넘침만 자르고, 판정은 로컬 배치 단위다. 배치를 다시 하면 그리기 clip과
+//     두 hit 경로가 함께 바뀐다.
+//   - CacheRoot 부분 재기록은 회전한 장벽 zone을 그대로 옮긴다.
 
 namespace rocks::ui {
 
@@ -94,6 +98,42 @@ public:
 
 private:
     Vec2 desired_{};
+};
+
+// 자식마다 자기 영역의 왼쪽 위 SlotSize 칸을 주는 요소다(OnDemand가 배치 경로로 판정되게 한다).
+constexpr Vec2 SlotSize{60, 60};
+
+class SlotFrameProbe final : public Element {
+    ROCKS_UI_ELEMENT(SlotFrameProbe, Element)
+
+public:
+    explicit SlotFrameProbe(Allocator& allocator) noexcept : Element(allocator) {
+    }
+
+    Result<void> Arrange(const Geometry& geometry) noexcept override {
+        SetGeometry(geometry);
+        for (usize i = 0; i < ChildCount(); ++i) {
+            auto arranged = ChildAt(i)->ArrangeIfNeeded(geometry.MakeChild(SlotSize, {}, {}, {}));
+            if (!arranged) {
+                return arranged;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+};
+
+// 보호된 WrapAttachedChild를 시험에서 부르는 요소다.
+class WrapperProbe final : public Element {
+    ROCKS_UI_ELEMENT(WrapperProbe, Element)
+
+public:
+    explicit WrapperProbe(Allocator& allocator) noexcept : Element(allocator) {
+    }
+
+    static Result<void> Wrap(Element& child, const SharedPtr<Element>& wrapper) noexcept {
+        return WrapAttachedChild(child, wrapper);
+    }
 };
 
 template <typename T>
@@ -211,6 +251,8 @@ TEST(UiCore_ElementClippingModesPaintAndHitAlike) {
         {ElementClipping::ClipToBounds, Rect({80, 80}, {100, 100}), false},
         {ElementClipping::ClipToBoundsAlways, Rect({80, 80}, {100, 100}), false},
         {ElementClipping::ClipToBoundsWithoutIntersecting, Rect({80, 80}, {140, 140}), true},
+        // 원하는 크기가 0이라 넘치지 않아 Inherit로 풀린다.
+        {ElementClipping::OnDemand, Rect({0, 0}, {100, 100}), false},
     };
     for (const Case& test : cases) {
         auto root = MakeWindow(allocator);
@@ -267,8 +309,8 @@ TEST(UiCore_ClipWithoutIntersectingStaysInsideTheAlwaysAncestor) {
 }
 
 // 들어온 clip 밖에서 잘린 자르는 요소(far) 아래의 교차 없는 손자는 그려진 자리(장벽 ∩ 자기)에서
-// 맞는다. Rocks 그리기에는 culling이 없으므로 hit도 교차 없는 요소가 있으면 culling하지 않는다
-// (48.2.4절 — 의도한 차이). far 아래 보통 자식은 clip이 비어 맞지 않는다.
+// 맞는다. Rocks 그리기에는 culling이 없으므로 hit도 하위 트리에 교차 없는 요소가 있으면 culling하지
+// 않는다(48.2.4절 — 의도한 차이). far 아래 보통 자식은 clip이 비어 맞지 않는다.
 TEST(UiCore_ClipWithoutIntersectingUnderAClippedOutParentHitsWherePainted) {
     SystemAllocator allocator;
     auto root = MakeWindow(allocator);
@@ -382,6 +424,160 @@ TEST(UiCore_OnDemandClipsOnlyPastOnePixelOverflow) {
     CHECK(probe.GetClipping() == ElementClipping::ClipToBounds);
     probe.SetClipToBounds(false);
     CHECK(probe.GetClipping() == ElementClipping::Inherit);
+}
+
+// 교차 없는 요소 수는 하위 트리 단위다. 다른 트리의 교차 없는 요소는 이 트리의 culling을 끄지
+// 않고, 방식 바꾸기·붙이기·떼기·감싸기에 따라 조상 사슬이 함께 바뀐다(48.2.4절 culling).
+TEST(UiCore_ClipWithoutIntersectingCountFollowsTheSubtree) {
+    SystemAllocator allocator;
+    auto root = MakeWindow(allocator);
+    auto other = MakeWindow(allocator);
+    REQUIRE(root && other);
+    auto panel = AddTo<Element>(allocator, *root.Value(), At({0, 0}, {100, 100}),
+                                ElementClipping::ClipToBounds);
+    REQUIRE(panel);
+    auto badge = AddTo<Element>(allocator, *panel.Value(), At({80, 80}, {60, 60}));
+    REQUIRE(badge);
+    auto stray = AddTo<Element>(allocator, *other.Value(), At({0, 0}, {10, 10}),
+                                ElementClipping::ClipToBoundsWithoutIntersecting);
+    REQUIRE(stray);
+    CHECK(other.Value()->HasClipWithoutIntersectingInSubtree());
+    CHECK(!root.Value()->HasClipWithoutIntersectingInSubtree());
+    CHECK(!panel.Value()->HasClipWithoutIntersectingInSubtree());
+
+    Element& badgeElement = *badge.Value();
+    badgeElement.SetClipping(ElementClipping::ClipToBoundsWithoutIntersecting);
+    CHECK(badgeElement.HasClipWithoutIntersectingInSubtree());
+    CHECK(panel.Value()->HasClipWithoutIntersectingInSubtree());
+    CHECK(root.Value()->HasClipWithoutIntersectingInSubtree());
+
+    // 떼면 옛 조상은 꺼지고 뗀 하위 트리는 그대로다. 다시 붙이면 켜진다.
+    const SharedPtr<Element> held = badge.Value();
+    REQUIRE(panel.Value()->RemoveChild(badgeElement));
+    CHECK(!panel.Value()->HasClipWithoutIntersectingInSubtree());
+    CHECK(!root.Value()->HasClipWithoutIntersectingInSubtree());
+    CHECK(badgeElement.HasClipWithoutIntersectingInSubtree());
+    REQUIRE(panel.Value()->TryAddChild(held));
+    CHECK(root.Value()->HasClipWithoutIntersectingInSubtree());
+
+    // 감싸도 사슬이 이어진다.
+    auto wrapper = SharedPtr<Element>::TryMake(allocator, allocator);
+    REQUIRE(wrapper);
+    REQUIRE(WrapperProbe::Wrap(badgeElement, wrapper.Value()));
+    CHECK(wrapper.Value()->HasClipWithoutIntersectingInSubtree());
+    CHECK(panel.Value()->HasClipWithoutIntersectingInSubtree());
+
+    // 같은 요소에 두 번 세지 않고, 방식을 되돌리면 사슬 전체가 꺼진다.
+    badgeElement.SetClipping(ElementClipping::ClipToBoundsWithoutIntersecting);
+    badgeElement.SetClipping(ElementClipping::ClipToBounds);
+    CHECK(!badgeElement.HasClipWithoutIntersectingInSubtree());
+    CHECK(!wrapper.Value()->HasClipWithoutIntersectingInSubtree());
+    CHECK(!root.Value()->HasClipWithoutIntersectingInSubtree());
+    CHECK(other.Value()->HasClipWithoutIntersectingInSubtree());
+}
+
+// OnDemand는 배치 경로(ArrangeIfNeeded)로 판정되고, 넘침이 바뀌면 cache root 기록과 hit grid가
+// 다시 만들어져 그리기 clip과 두 hit 경로가 함께 바뀐다. frame이 자식에게 왼쪽 위 60×60 칸을 주고,
+// 자식 아래 상자(40..80)가 그 칸 밖에 걸친다.
+TEST(UiCore_OnDemandFollowsTheArrangePass) {
+    SystemAllocator allocator;
+    auto frameMade = SharedPtr<SlotFrameProbe>::TryMake(allocator, allocator);
+    REQUIRE(frameMade);
+    const SharedPtr<Element> frame = frameMade.Value();
+    auto child =
+        AddTo<DesiredProbe>(allocator, *frame, At({0, 0}, SlotSize), ElementClipping::OnDemand);
+    REQUIRE(child);
+    auto box = AddTo<ClipBoxProbe>(allocator, *child.Value(), At({40, 40}, {40, 40}));
+    REQUIRE(box);
+    child.Value()->SetDesired(SlotSize);
+
+    CacheRoot cache(allocator);
+    HitGrid grid(allocator);
+    const Geometry window = Geometry::Root(ClipWindow, {});
+    // 배치한 뒤 cache root 기록과 두 hit 경로를 본다. 두 경로가 다르면 nullptr이다.
+    const auto layoutAndHit = [&](Vec2 point) noexcept -> const Element* {
+        if (!frame->Prepass(1) || !frame->ArrangeIfNeeded(window) || !cache.Update(*frame, 0) ||
+            !grid.Update(frame)) {
+            return nullptr;
+        }
+
+        const Element* direct = frame->HitTest(point);
+        return direct == grid.Find(point, *frame).Get() ? direct : nullptr;
+    };
+    const Vec2 outsideSlot{70, 70};
+    CHECK(layoutAndHit(outsideSlot) == box.Value().Get());
+    CHECK(child.Value()->GetEffectiveClipping() == ElementClipping::Inherit);
+    REQUIRE(cache.List().Boxes().Size() == 1);
+    CHECK(!cache.List().Boxes()[0].hasClip);
+
+    // 원하는 크기만 넓히면 다시 배치되며 칸으로 자른다.
+    child.Value()->SetDesired({SlotSize.x + 20, SlotSize.y});
+    CHECK(layoutAndHit(outsideSlot) == frame.Get());
+    CHECK(child.Value()->GetEffectiveClipping() == ElementClipping::ClipToBounds);
+    REQUIRE(cache.List().Boxes().Size() == 1);
+    CHECK(cache.List().Boxes()[0].hasClip);
+    CHECK(cache.List().Boxes()[0].clip == Rect({0, 0}, SlotSize));
+    CHECK(layoutAndHit({50, 50}) == box.Value().Get());
+
+    // 1 이하 넘침으로 돌아가면 다시 자르지 않는다.
+    child.Value()->SetDesired({SlotSize.x + 0.5f, SlotSize.y});
+    CHECK(layoutAndHit(outsideSlot) == box.Value().Get());
+    REQUIRE(cache.List().Boxes().Size() == 1);
+    CHECK(!cache.List().Boxes()[0].hasClip);
+}
+
+// CacheRoot 부분 재기록은 회전한 always 장벽 → 보통 clip → 교차 없는 clip 아래 기록의 장벽 zone을
+// 그대로 옮긴다. 교차 없는 요소 자신을 다시 기록해도(기록된 clip 상태를 다시 쌓는다), 그 자식만
+// 다시 기록해도 첫 기록과 같다.
+TEST(UiCore_CacheRootRefreshKeepsTheBarrierZoneUnderClipWithoutIntersecting) {
+    SystemAllocator allocator;
+    auto root = MakeWindow(allocator);
+    REQUIRE(root);
+    const Geometry rotated = Geometry::Root({30, 12}, {Cosine, Sine, -Sine, Cosine, 40, 8});
+    auto wall = SharedPtr<Element>::TryMake(allocator, allocator);
+    REQUIRE(wall);
+    REQUIRE(root.Value()->TryAddChild(wall.Value()));
+    wall.Value()->SetGeometry(rotated);
+    wall.Value()->SetClipping(ElementClipping::ClipToBoundsAlways);
+    auto middle = AddTo<Element>(allocator, *wall.Value(), At({0, 0}, {45, 45}),
+                                 ElementClipping::ClipToBounds);
+    REQUIRE(middle);
+    const Geometry rect = At({50, 10}, {40, 30});
+    auto escaping = AddTo<Element>(allocator, *middle.Value(), rect,
+                                   ElementClipping::ClipToBoundsWithoutIntersecting);
+    REQUIRE(escaping);
+    auto probe = AddTo<ClipBoxProbe>(allocator, *escaping.Value(), rect);
+    REQUIRE(probe);
+
+    CacheRoot cache(allocator);
+    const Box2<float> rotatedBounds = ZoneOf(rotated).Bounds();
+    const Box2<float> expected = Rect(ComponentMax(Vec2{50, 10}, rotatedBounds.min),
+                                      ComponentMin(Vec2{90, 40}, rotatedBounds.max));
+    const auto keepsBarrier = [&]() noexcept {
+        if (!cache.Update(*root.Value(), 0) || cache.List().Boxes().Size() != 1) {
+            return false;
+        }
+
+        const PaintBox& box = cache.List().Boxes()[0];
+        return box.hasClip && box.clip == expected && box.clipZoneCount == 1 &&
+               cache.List().ClipZones()[box.clipZoneFirst] == ZoneOf(rotated);
+    };
+    CHECK(keepsBarrier());
+
+    probe.Value()->InvalidatePaint();
+    CHECK(keepsBarrier());
+    CHECK(!cache.LastUpdate().rebuilt);
+
+    escaping.Value()->InvalidatePaint();
+    CHECK(keepsBarrier());
+    CHECK(!cache.LastUpdate().rebuilt);
+
+    // 전체 재기록(항목 zone 배열 바꿔치기) 뒤의 부분 재기록도 같다.
+    escaping.Value()->InvalidateLayout();
+    CHECK(keepsBarrier());
+    escaping.Value()->InvalidatePaint();
+    CHECK(keepsBarrier());
+    CHECK(!cache.LastUpdate().rebuilt);
 }
 
 } // namespace element_clipping_tests_file

@@ -38,6 +38,10 @@ inline constexpr StringView TextCatalogStateNeedsReview = "needs-review";
 inline constexpr StringView TextCatalogStateTranslated = "translated";
 inline constexpr StringView TextCatalogStateReviewed = "reviewed";
 
+// 번역이 없는 항목의 state다(7.2절 — text-sync가 새 키에, text-import `--allow-clear`가 지운 항목에
+// 쓴다).
+inline constexpr StringView TextCatalogStateNew = "new";
+
 // 지원하는 번역 파일 판(`format`)이다.
 inline constexpr int64 TextCatalogFileFormat = 1;
 

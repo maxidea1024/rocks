@@ -481,8 +481,9 @@ TEST(ScriptWorld_RegenerationCarriesRuntimeComponents) {
     auto follower = fixture.world->SpawnActor(ObjectTypeIdOf<Actor>());
     REQUIRE(follower);
     const ObjectHandle owner = rig.scene.host;
-    REQUIRE(fixture.world->With<Actor>(
-        follower.Value(), [owner](Actor& actor) noexcept { return actor.SetOwner(owner); }));
+    REQUIRE(fixture.world->With<Actor>(follower.Value(), [owner](Actor& actor) noexcept {
+        return actor.SetOwner(owner).IsOk() && actor.SetInstigator(owner).IsOk();
+    }));
 
     REQUIRE(fixture.Request(Revision::Rig));
     REQUIRE(fixture.Tick());
@@ -497,9 +498,10 @@ TEST(ScriptWorld_RegenerationCarriesRuntimeComponents) {
     const ObjectHandle fresh = fixture.world->FindActorByEntityId(rig.entity);
     REQUIRE(!fresh.IsNull());
     CheckCarried(fixture, rig, fresh);
-    auto followed = fixture.world->With<Actor>(follower.Value(),
-                                               [](Actor& actor) noexcept { return actor.Owner(); });
-    CHECK(followed && followed.Value() == fresh);
+    auto followed = fixture.world->With<Actor>(follower.Value(), [fresh](Actor& actor) noexcept {
+        return actor.Owner() == fresh && actor.Instigator() == fresh;
+    });
+    CHECK(followed && followed.Value());
 
     REQUIRE(fixture.Tick());
     CHECK(fixture.Int(fixture.ComponentAt(fresh, CounterPosition), ValueId) == 42);

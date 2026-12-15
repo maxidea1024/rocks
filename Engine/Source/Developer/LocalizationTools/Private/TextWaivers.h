@@ -34,6 +34,14 @@ struct TextWaiverRevision {
 //   const TextWaiverRevision text = FormatTextWaiverRevision(CodeTextSourceRevision(source));
 TextWaiverRevision FormatTextWaiverRevision(uint64 revision) noexcept;
 
+// 소문자 16진수 16자(FormatTextWaiverRevision의 글자)를 revision으로 읽는다. 꼴이 아니면 거짓이고
+// out은 그대로다(승인 파일·내보내기 기록·PO 보조 지문이 쓴다).
+bool ParseTextWaiverRevision(StringView text, uint64& out) noexcept;
+
+// 소문자 16진수 8자(TextAcceptanceHash의 글자)를 확정 해시로 읽는다. 꼴이 아니면 거짓이고 out은
+// 그대로일 수도, 일부 바뀌었을 수도 있다(거짓이면 쓰지 않는다).
+bool ParseTextAcceptance(StringView text, TextAcceptance& out) noexcept;
+
 // 승인 하나다: (key, issue)의 Warning 발견을 원문 revision이 sourceRevision이고 번역문 확정
 // 해시가 translation일 때 끈다. file은 TextWaiverSet::files 색인, line·column은 종류 항목의 자리다.
 struct TextWaiver {
