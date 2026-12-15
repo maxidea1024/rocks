@@ -3,9 +3,11 @@
 #include <LevelAssets/LevelBody.h>
 #include <Object/ConstructionContext.h>
 #include <TestSupport/Test.h>
+#include <World/LevelSaveChecks.h>
 #include <World/World.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
+#include <World/LevelExpandedReference.generated.h>
 #include <World/WorldTypes.generated.h>
 #include <WorldTestFixtures/PrefabFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
@@ -152,9 +154,20 @@ TEST(CreationOrigin_RuntimeComponentsNotSaved) {
                                                 component.sibling, runningPart.Value());
         }));
 
+    // 편입한 Level에 spawnedActors(Runtime Actor)가 있으므로 저장 경로대로 저장 검증이 만든 펼친
+    // 노드 참조 행을 넘긴다(Prefab 14.8절 — 행 없이 인코딩하면 계약 위반 InvalidArgument). Runtime
+    // Actor는 펼친 노드가 아니라 행이 없다.
     LevelBodyEncodeResult body(fixture.allocator);
+    CHECK(EncodeLevelBody(fixture.allocator, world.Objects(), fixture.types, world.Access(),
+                          level.Value(), LevelSaveConfig::Editor, body)
+              .Error() == ErrorCode::InvalidArgument);
+    Array<LevelDiagnostic> found(fixture.allocator);
+    Array<LevelExpandedReference> rows(fixture.allocator);
+    REQUIRE(ValidateLevelForSave(world.Objects(), fixture.types, world.Access(), level.Value(),
+                                 LevelCheckPoint::EditorSave, found, &rows));
+    CHECK(found.IsEmpty() && rows.IsEmpty());
     REQUIRE(EncodeLevelBody(fixture.allocator, world.Objects(), fixture.types, world.Access(),
-                            level.Value(), LevelSaveConfig::Editor, body));
+                            level.Value(), LevelSaveConfig::Editor, body, {}, &rows));
     CHECK(body.actorCount == 2);
 
     ObjectRegistry target(fixture.allocator, fixture.types, {0x4f5247ull, 2});

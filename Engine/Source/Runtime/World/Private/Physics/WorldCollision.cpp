@@ -76,7 +76,7 @@ struct ComponentQuery {
     // 질의 동안 컴포넌트가 바뀌지 않아 유효하다.
     bool perBody = false;
     Span<const PhysicsBodyHandle> bodies;
-    // body에 마지막으로 전한 컴포넌트 자세(위치·회전 — body 상대 자세의 기준, BodyReferencePose)다.
+    // body와 마지막으로 맞춘 컴포넌트 자세(위치·회전 — body 상대 자세의 기준, BodyReferencePose)다.
     Vec3d componentLocation = Vec3d::Zero();
     Quatd componentRotation;
 };

@@ -396,6 +396,18 @@ Result<void> World::CaptureActorRegeneration(ObjectHandle actor,
 
             record.parentIndex = placed.Value();
         }
+
+        // 앵커(추적 인스턴스 최상위 root — 앵커 없음은 NotFound)와 frame이다(c6a-D3).
+        if (auto anchor = GetComponentAnchor(record.root)) {
+            auto frame = GetComponentAnchorFrame(record.root);
+            if (!frame) {
+                return fail(frame.Error());
+            }
+
+            record.rootAnchored = true;
+            record.rootAnchor = anchor.Value();
+            record.rootAnchorFrame = frame.Value();
+        }
     }
 
     // 이 Actor의 component에 붙은 다른 Actor의 component다. 자식 목록을 먼저 옮겨 두고(빌린 부모를
@@ -660,7 +672,7 @@ Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) no
         slot.entity = entry->entityId;
         slot.level = entry->level;
         slot.actor = actor;
-        slot.position = entry->levelPosition;
+        slot.position = OriginalRegenerationPosition(entry->level, entry->levelPosition, first);
         slot.spawnedList = entry->spawnedList;
         slot.origin = origin.Value();
         slot.ledgerEntry = entry->ledgerEntry;
@@ -676,6 +688,31 @@ Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) no
     }
 
     return Result<void>::Success();
+}
+
+uint32 World::OriginalRegenerationPosition(ObjectHandle level, uint32 position,
+                                           usize count) const noexcept {
+    // 앞 묶음의 채우지 않은 자리(끝냈고 아직 만들지 않았거나 잃은 Actor)는 지금 목록에 없다. 표의
+    // 모든 자리를 같은 기준(표를 시작할 때의 목록)으로 두려고 지금 자리를 그 기준으로 바꾼다:
+    // 기준 번호 o는 o = position + #(o보다 앞인 빠진 자리)를 만족하는 가장 작은 값이다(빠진
+    // 자리마다 뒤를 한 칸씩 민다 — 32.76절 c6a2-D3).
+    uint32 original = position;
+    for (;;) {
+        uint32 missing = 0;
+        for (usize index = 0; index < count; ++index) {
+            const RegenerationSlot& other = regenerationSlots_[index];
+            if (!other.filled && !other.spawnedList && other.level == level &&
+                other.position <= original) {
+                ++missing;
+            }
+        }
+
+        if (position + missing == original) {
+            return original;
+        }
+
+        original = position + missing;
+    }
 }
 
 usize World::FindOpenRegenerationSlot(Guid entity) const noexcept {
@@ -701,7 +738,8 @@ void World::ReleaseRegenerationSlotAt(usize index) noexcept {
     const ObjectHandle actor = slot.actor;
     slot.ledgerEntry = 0;
     slot.ledgerInstance = 0;
-    // 모두 놓았으면 표를 비운다(놓은 자리도 그때까지 다른 자리의 끼울 번호 계산에 남는다).
+    // 모두 놓았으면 표를 비운다. 채우지 않고 놓은 자리는 그 Actor가 영구히 빠졌다는 뜻이라 그때까지
+    // 다른 자리의 끼울 번호 계산에 빠진 자리로 남는다(32.76절 c6a2-D3).
     bool open = false;
     for (const RegenerationSlot& other : regenerationSlots_) {
         open = open || !other.released;
@@ -716,6 +754,24 @@ void World::ReleaseRegenerationSlotAt(usize index) noexcept {
     if (ledgerEntry != 0 && ledgerRelease_ != nullptr) {
         ledgerRelease_(actor, ledgerEntry, ledgerInstance, ledgerUser_);
     }
+}
+
+void World::ReleaseOpenRegenerationSlots() noexcept {
+    // 놓을 때 표가 비면 Size가 0이 되어 끝난다.
+    for (usize index = 0; index < regenerationSlots_.Size(); ++index) {
+        if (regenerationSlots_[index].released) {
+            continue;
+        }
+
+        LogContextScope context("World", Name());
+        Log::Error(LogWorld,
+                   "The World is shutting down with the regeneration slot of Actor #{Actor} "
+                   "still open; the regeneration batch never released it, so it is released now",
+                   regenerationSlots_[index].actor.slot);
+        ReleaseRegenerationSlotAt(index);
+    }
+
+    regenerationSlots_.Clear();
 }
 
 void World::ReleaseRegenerationSlot(ObjectHandle oldActor) noexcept {
@@ -977,6 +1033,11 @@ Result<void> World::RestoreActorRegeneration(ObjectHandle actor, ActorRegenerati
         if (!placed) {
             return placed;
         }
+
+        // 앵커는 부착 뒤에 둔다(부착이 앵커를 지운다 — c6a-D3).
+        if (record.rootAnchored) {
+            RestoreRegenerationAnchor(actor, root, record.rootAnchor, record.rootAnchorFrame);
+        }
     }
 
     for (const ActorChildAttachment& attachment : record.children) {
@@ -1080,6 +1141,28 @@ Result<void> World::CaptureComponentRegeneration(ObjectHandle component,
     record.component = component;
     record.type = type.Value().Id();
     record.actor = actor;
+    // 이름·출처(c6a-D5)와 앵커·frame(c6a-D3)이다.
+    if (auto named = objects_.GetName(Access(), component, record.name); !named) {
+        return fail(named.Error());
+    }
+
+    auto origin = objects_.GetOrigin(Access(), component);
+    if (!origin) {
+        return fail(origin.Error());
+    }
+
+    record.origin = origin.Value();
+    if (auto anchor = GetComponentAnchor(component)) {
+        auto frame = GetComponentAnchorFrame(component);
+        if (!frame) {
+            return fail(frame.Error());
+        }
+
+        record.anchored = true;
+        record.anchor = anchor.Value();
+        record.anchorFrame = frame.Value();
+    }
+
     const usize position = owner->components.Find(component);
     record.position =
         position != Array<ObjectHandle>::NotFound ? position : owner->components.Size();
@@ -1221,6 +1304,9 @@ Result<void> World::EndComponentsNow(Span<const ObjectHandle> components) noexce
         }
 
         DestroyComponentNow(actor, component, false);
+        // 같은 Actor 아래 새 component가 옛 이름을 쓰도록 끝낸 부분 트리의 이름을 놓는다(c6a-D5 —
+        // 객체는 회수까지 남는다).
+        DiscardOwnedNames(component);
         const usize queued = destroyComponents_.Find(component);
         if (queued != Array<ObjectHandle>::NotFound) {
             if (auto removed = destroyComponents_.TryRemoveAt(queued); !removed) {
@@ -1235,7 +1321,21 @@ Result<void> World::EndComponentsNow(Span<const ObjectHandle> components) noexce
 Result<ObjectHandle>
 World::AddComponentForRegeneration(ObjectHandle actor, TypeId type,
                                    const ComponentRegenerationRecord& record) noexcept {
-    return AddComponentAt(actor, type, record.position, false);
+    return AddComponentAt(actor, type, record.position, false, &record);
+}
+
+void World::RestoreRegenerationAnchor(ObjectHandle actor, ObjectHandle component,
+                                      const Transform& anchor,
+                                      const ComponentAnchorFrame& frame) noexcept {
+    if (auto anchored = SetComponentAnchor(component, anchor, frame); !anchored) {
+        // 객체는 잃지 않는다 — 추적 인스턴스의 원점만 풀린다.
+        LogContextScope context("World", Name());
+        Log::Warning(LogWorld,
+                     "The anchor of regenerated component #{Component} on Actor #{Actor} could "
+                     "not be restored; it keeps its relative transform without the instance "
+                     "anchor ({Error})",
+                     component.slot, actor.slot, ErrorCodeName(anchored.Error()));
+    }
 }
 
 Result<void> World::RestoreComponentRegeneration(ObjectHandle component,
@@ -1343,6 +1443,11 @@ Result<void> World::RestoreComponentRegeneration(ObjectHandle component,
                      "component #{Parent} where #{Old} was attached; it stays detached ({Error})",
                      child.slot, component.slot, attachment.child.slot,
                      ErrorCodeName(attached.Error()));
+    }
+
+    // 앵커는 부착 뒤에 둔다(부착이 앵커를 지운다 — c6a-D3).
+    if (record.anchored) {
+        RestoreRegenerationAnchor(record.actor, component, record.anchor, record.anchorFrame);
     }
 
     return Result<void>::Success();

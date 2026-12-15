@@ -1571,7 +1571,7 @@ TEST(World_NativeDerivedTypesInheritReflectedBase) {
         {NativeTypeIdOf<PausedTicker>(), ObjectTypeIdOf<Actor>(), 9 + ActorEditorFields},
         {NativeTypeIdOf<BuilderActor>(), ObjectTypeIdOf<Actor>(), 9 + ActorEditorFields},
         {NativeTypeIdOf<BadTickActor>(), ObjectTypeIdOf<Actor>(), 9 + ActorEditorFields},
-        {NativeTypeIdOf<TickingScene>(), ObjectTypeIdOf<SceneComponent>(), 14},
+        {NativeTypeIdOf<TickingScene>(), ObjectTypeIdOf<SceneComponent>(), 15},
     };
     for (const Expected& entry : expected) {
         auto lease = fixture.types.Acquire(entry.id);

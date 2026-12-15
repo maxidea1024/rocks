@@ -67,16 +67,9 @@ bool SceneComponent::WorldTransformDiffers(const Transform& initial) const noexc
            !NearScopedVector(now.scale, initial.scale);
 }
 
-void SceneComponent::BodyReferencePose(Vec3d& location, Quatd& rotation) const noexcept {
-    if (IsDeferringMovementUpdates()) {
-        const Transform& initial = scopedMovements_[0].initialWorld;
-        location = initial.translation;
-        rotation = initial.rotation;
-        return;
-    }
-
-    location = WorldLocation();
-    rotation = WorldQuaternion();
+bool SceneComponent::ScopedMovementMatches(usize depth, uint64 serial) const noexcept {
+    return depth != 0 && depth <= scopedMovements_.Size() &&
+           scopedMovements_[depth - 1].serial == serial;
 }
 
 void SceneComponent::MarkScopedMovementMoved() noexcept {
@@ -92,9 +85,11 @@ void SceneComponent::RecordScopedMovementTeleport() noexcept {
     }
 }
 
-usize SceneComponent::BeginScopedMovement() noexcept {
+usize SceneComponent::BeginScopedMovement(uint64& serial) noexcept {
+    serial = 0;
     ScopedMovementRecord record;
     record.initialWorld = WorldTransformComponents();
+    record.serial = scopedMovementSerial_ + 1;
     ScopedMovementListSizes(record.overlapMark, record.hitMark);
     if (!scopedMovements_.TryPushBack(record)) {
         Log::Error(LogWorld,
@@ -104,12 +99,15 @@ usize SceneComponent::BeginScopedMovement() noexcept {
         return 0;
     }
 
+    scopedMovementSerial_ = record.serial;
+    serial = record.serial;
     return scopedMovements_.Size();
 }
 
-void SceneComponent::EndScopedMovement(usize depth) noexcept {
-    // 파괴가 비웠으면 끝낼 것이 없다(UE "Special case when shutting down" — SC:1257).
-    if (depth == 0 || scopedMovements_.Size() < depth) {
+void SceneComponent::EndScopedMovement(usize depth, uint64 serial) noexcept {
+    // 파괴가 비웠으면(그 뒤 같은 깊이에 새 범위가 열렸어도) 끝낼 것이 없다(UE "Special case when
+    // shutting down" — SC:1257).
+    if (!ScopedMovementMatches(depth, serial)) {
         return;
     }
 
@@ -151,37 +149,37 @@ void SceneComponent::EndScopedMovement(usize depth) noexcept {
 
 void SceneComponent::CompleteScopedMovement(const ScopedMovementRecord& record) noexcept {
     // UE EndScopedMovementUpdate(SC:1288-1330): 바뀌었으면 범위 이동 방식으로 전파, 바뀌었거나
-    // 움직였으면(갔다가 돌아와도 지나며 겹친 것은 갱신) overlap 갱신, 그리고 미룬 hit 발행이다.
+    // 움직였으면(갔다가 돌아와도 지나며 겹친 것은 갱신) overlap 갱신이다.
+    if (PropagateScopedMovement(record)) {
+        UpdateOverlaps();
+    }
+}
+
+bool SceneComponent::PropagateScopedMovement(const ScopedMovementRecord& record) noexcept {
     const bool changed = WorldTransformDiffers(record.initialWorld);
     if (changed) {
         detail::MoveTeleportScope teleport(record.teleport);
         PropagateTransformUpdated();
     }
 
-    FinishScopedMovement(changed || record.moved);
+    return changed || record.moved;
 }
 
-void SceneComponent::FinishScopedMovement(bool updateOverlaps) noexcept {
-    if (updateOverlaps) {
-        UpdateOverlaps();
-    }
+bool SceneComponent::ScopedMovementHasMoved(usize depth, uint64 serial) const noexcept {
+    return ScopedMovementMatches(depth, serial) && scopedMovements_[depth - 1].moved;
 }
 
-bool SceneComponent::ScopedMovementHasMoved(usize depth) const noexcept {
-    return depth != 0 && depth <= scopedMovements_.Size() && scopedMovements_[depth - 1].moved;
+TeleportMode SceneComponent::ScopedMovementTeleport(usize depth, uint64 serial) const noexcept {
+    return ScopedMovementMatches(depth, serial) ? scopedMovements_[depth - 1].teleport
+                                                : TeleportMode::None;
 }
 
-TeleportMode SceneComponent::ScopedMovementTeleport(usize depth) const noexcept {
-    return depth != 0 && depth <= scopedMovements_.Size() ? scopedMovements_[depth - 1].teleport
-                                                          : TeleportMode::None;
-}
-
-void SceneComponent::RevertScopedMovement(usize depth, const Transform& relative,
+void SceneComponent::RevertScopedMovement(usize depth, uint64 serial, const Transform& relative,
                                           ObjectHandle parent,
                                           const Transform& initialWorld) noexcept {
     if (depth != 0) {
-        // 파괴가 비웠으면 되돌릴 것이 없다.
-        if (scopedMovements_.Size() < depth) {
+        // 파괴가 비웠으면(그 뒤 같은 깊이에 새 범위가 열렸어도) 되돌릴 것이 없다.
+        if (!ScopedMovementMatches(depth, serial)) {
             return;
         }
 

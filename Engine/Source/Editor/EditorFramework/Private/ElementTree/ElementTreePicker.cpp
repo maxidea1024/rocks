@@ -37,11 +37,13 @@ Result<void> ElementTreePicker::Start() noexcept {
     Result<void> stored = Result<void>::Success();
     for (usize index = 0; stored && index < live_.Size(); ++index) {
         ui::UiWindow* window = live_[index];
-        auto id =
-            window->App().AddInputPreprocessor(ui::Application::InputPreprocessor::CreateLambda(
+        // 고르는 동안 누름을 소비하는 에디터 도구라 Editor 구간이다(UiToolkit 48.4절).
+        auto id = window->App().AddInputPreprocessor(
+            ui::Application::InputPreprocessor::CreateLambda(
                 [self, window](const ui::InputPreview& input) noexcept {
                     return self->Preview(*window, input);
-                }));
+                }),
+            {.stage = ui::InputPreprocessorStage::Editor});
         stored = id ? hooks_.TryPushBack({.window = window, .id = id.Value()})
                     : Result<void>::Failure(id.Error());
         if (!stored && id) {

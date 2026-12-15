@@ -317,6 +317,7 @@ void StampMount(AssetMount mount, Array<AssetIndexEntry>& found, usize firstEntr
 
 void AssetIndexRefresh::Reset() noexcept {
     ready_ = false;
+    index_ = nullptr;
     added_.Clear();
     fileDiagnostics_.Clear();
     neighbors_.Clear();
@@ -605,13 +606,14 @@ Result<void> AssetIndex::PlanPublish(Span<AssetIndexEntry* const> entries,
     });
     plan.byId_ = Move(byId);
     plan.byOwner_ = Move(byOwner);
+    plan.index_ = this;
     plan.revision_ = revision_;
     plan.ready_ = true;
     return Result<void>::Success();
 }
 
 void AssetIndex::CommitPublish(AssetIndexRefresh& plan) noexcept {
-    ROCKS_ASSERT(plan.ready_ && plan.revision_ == revision_);
+    ROCKS_ASSERT(plan.ready_ && plan.index_ == this && plan.revision_ == revision_);
     for (usize position = 0; position < plan.entryOrder_.Size(); ++position) {
         AssetIndexEntry& entry = *plan.entryOrder_[position];
         entry.duplicatePath = (plan.flags_[position] & DuplicatePathFlag) != 0;
@@ -676,6 +678,8 @@ Result<bool> AssetIndex::IndexCached(platform::FileSystem& files, const AssetInd
                                                       : Result<bool>::Success(false);
     }
 
+    // AssetIndexEntry에 칸을 더하면 스냅숏 항목 복사(AssetIndexCopy.cpp CopySnapshotEntry)도
+    // 함께 고친다.
     AssetIndexEntry entry(*allocator_);
     entry.id = cached->id;
     entry.type = cached->type;
