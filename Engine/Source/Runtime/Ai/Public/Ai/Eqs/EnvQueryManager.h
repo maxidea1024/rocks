@@ -113,6 +113,11 @@ public:
                                                               const ObjectAccessContext& access,
                                                               ObjectHandle query) noexcept;
 
+    // manager 할당기다(World 수명 — 실행 중 요청·매개변수 사본을 여기에 만든다, 13.3절).
+    Allocator& GetAllocator() const noexcept {
+        return allocator_;
+    }
+
     // template 캐시를 비운다(편집기가 에셋을 고칠 때).
     void ClearTemplateCache() noexcept {
         templates_.Clear();

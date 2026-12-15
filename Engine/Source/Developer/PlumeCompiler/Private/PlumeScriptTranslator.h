@@ -11,6 +11,7 @@
 #include "PlumeFrontAttribute.h"
 #include "PlumeFrontModifier.h"
 #include "PlumeFrontCodeContext.h"
+#include "PlumeFrontCodeFunction.h"
 #include "PlumeFrontCodeTarget.h"
 #include "PlumeFrontCodeType.h"
 #include "PlumeFrontCodeValue.h"
@@ -376,6 +377,37 @@ private:
                             uint8 (&out)[FrontCodeMaxComponents]) noexcept;
     FrontCodeValue CodeConstruct(FrontCodeContext& context, const PlumeCodeNode& at,
                                  Span<const FrontCodeValue> arguments) noexcept;
+
+    // Plume 코드 내장 함수(PlumeScriptTranslatorCodeCalls.cpp — 6.12.9절 내장 함수 표, PU4d4b1).
+    // 표에 없으면 CodeUnknownFunction, 인자가 맞지 않으면 CodeArgumentMismatch(오류 값)다.
+    FrontCodeValue CodeCall(FrontCodeContext& context, const PlumeCodeNode& at,
+                            Span<const FrontCodeValue> arguments) noexcept;
+    // 인자들의 공통 모양이다(스칼라가 아닌 인자끼리 같아야 한다 — 아니면 오류 타입).
+    static FrontCodeType CodeCallShape(Span<const FrontCodeValue> arguments) noexcept;
+    // 코드 타입의 Plume 타입이다(float 스칼라·벡터, int·bool 스칼라, float4x4 — 없으면 무효).
+    static PlumeTypeId CodePlumeTypeOf(FrontCodeType type) noexcept;
+    FrontCodeValue CodeCallDot(FrontCodeFunction kind, Span<const FrontCodeValue> arguments,
+                               FrontCodeType shape, PlumeIrType base) noexcept;
+    FrontCodeValue CodeCallMul(FrontCodeContext& context, const PlumeCodeNode& at,
+                               Span<const FrontCodeValue> arguments) noexcept;
+    // 4×4 행렬의 전치다(성분 재배치 — 성분 형 그대로).
+    FrontCodeValue CodeTranspose(const FrontCodeValue& matrix) noexcept;
+    // 연산 표 줄 opName을 성분마다 스칼라 값(성분 형 base, 결과 result)으로 부른다.
+    FrontCodeValue CodeCallEach(FrontCodeContext& context, const PlumeCodeNode& at,
+                                StringView opName, Span<const FrontCodeValue> arguments,
+                                FrontCodeType shape, PlumeIrType base, PlumeIrType result) noexcept;
+    // 연산 표 줄 opName을 값 그대로(float 벡터·행렬) 부른다. 결과 타입은 result다.
+    FrontCodeValue CodeCallWhole(FrontCodeContext& context, const PlumeCodeNode& at,
+                                 StringView opName, Span<const FrontCodeValue> arguments,
+                                 FrontCodeType result) noexcept;
+    // 연산 표를 부르지 않는 성분 함수(step·smoothstep·asint·asfloat·isnan·isinf·isfinite)다.
+    FrontCodeValue CodeCallComponents(FrontCodeContext& context, const PlumeCodeNode& at,
+                                      FrontCodeFunction kind, Span<const FrontCodeValue> arguments,
+                                      FrontCodeType shape) noexcept;
+    PlumeIrValue CodeSmoothstep(PlumeIrValue lower, PlumeIrValue upper,
+                                PlumeIrValue input) noexcept;
+    // isnan·isinf·isfinite 한 성분이다(fasi 뒤 지수·가수 mask).
+    PlumeIrValue CodeFloatClass(FrontCodeFunction kind, PlumeIrValue value) noexcept;
 
     // Plume 코드 타입·연산(PlumeScriptTranslatorCodeTypes.cpp — HLSL 규칙, PUD76).
     // 타입 낱말("float3"·"half"·"float4x4")의 타입이다(모르면 오류 타입).

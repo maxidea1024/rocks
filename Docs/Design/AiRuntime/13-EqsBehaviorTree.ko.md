@@ -177,3 +177,26 @@ UE 에셋에 남은 `bUseBBKey`(쓰지 않는 필드)와 item 형식 `AddBlackbo
   - service: 주기 질의가 Actor·Vector를 key에 저장, 끝나기 전 새 질의 없음, 실패 때 `updateBlackboardOnFail` 참이면 지움·거짓이면 둠, 저장 실패 Warning, relevant가 끝나면 질의 중단(key 그대로 — Aborted 완료는 무시되고 id는 `OnCeaseRelevant`가 푼다), 탐색 시작 tick Warning 뒤 끔, querier는 Pawn, 질의 중 querier Pawn 파괴(OwnerLost — 실패로 id를 풀고 다음 tick에 다시 질의), StopTree(Forced)에서 service·task 질의 중단과 `CleanupMemory` Error 0번, manager 정리 때 기다리던 질의(component 살아 있음·죽음), 같은 트리를 재귀로 돌린 두 instance가 각자 결과를 받음.
   - task: 성공 저장 뒤 Succeeded, 실패 Failed(key 지움), 질의 없음 Failed, 중단 Aborted와 질의 중단, 병렬 가지 두 질의 task가 각자 끝을 받음(첫 질의 id 0), 다른 Controller가 Pawn을 가져도 시작한 트리에 결과, 완료 메시지가 대기열에 있는 동안 중단, 저장한 key를 관찰하는 decorator의 다시 실행 요청과 메시지 처리 순서.
   - AI task: 결과·알림 뒤 끝남, Pawn 없음 Warning 뒤 끝남, blackboard 없이 실행, 파괴하면 질의 중단(알림 0번·Error 0번), `RunEqs` InvalidArgument(query null, AiController 아님).
+
+### 13.14 AI8c 구현 반영(개정 56)
+
+- **커밋**: AI8c1·AI8c2를 한 커밋으로 넣었다 — 준비 요청(`PrepareEnvQueryRequest`)은 노드 template 만들기(`BtBuildContext`) 안에서만 돌아 노드 실행으로 시험한다.
+- **파일**: Public `Ai/Eqs/AiDynamicParam.h`·`EnvQueryParametrizedRequest.h`·`EnvQueryPreparedRequest.h`·`EnvQueryParamCollect.h`, `Ai/BehaviorTree/Services/BtServiceRunEqs.h`·`Tasks/BtTaskRunEqsQuery.h`, `Ai/Tasks/AiTaskRunEqs.h`. Private `Eqs/EnvQueryPreparedRequest.cpp`(`ConfigureBlackboardKey`·준비·실행), `Eqs/EnvQueryParamCollect.cpp`, `BehaviorTree/BtEqsNodes.cpp`(두 노드 — 실행 노드 `Services/BtRuntimeRunEqsService.h`·`Tasks/BtRuntimeRunEqsQuery.h`, memory `BtEqsQueryMemory.h`), `Tasks/AiTaskRunEqs.cpp`. `EqsQueryRequestId`·`NextEnvQueryId`는 `EnvQueryTypes.h`의 constexpr 함수다.
+- **묶음 질의 template**: `BtBuildContext`가 만들기의 캐시 배열(`BuiltQuery` — 만들기 소유)을 참조로 받는다. 실패 로그의 질의 이름은 에셋 Registry `GetName`이다.
+- **수집**: 필드 순회는 노드 타입 lease의 펼친 필드 표(기반 필드 포함)다. 값은 문자열 경로(`필드.binding`·`필드.binding.paramName`·`필드.defaultValue`·`필드[i]`)를 `ParsePropertyPath`로 풀어 `PathReadInstancedType`·`PathRead`·`PathCount`로 읽는다. `TypeRegistry::IsA`는 클래스만 받아 QueryParams 파생 판정은 struct 스키마 `baseType` 사슬을 따른다. 노드 안 노드 깊이 상한 32(넘으면 Error 뒤 CapacityExceeded).
+- **노드 delegate**: `World*`·component handle·실행 노드·그 instance의 묶음 `SharedPtr`를 담는다(48 byte 안 — 할당 없음). task는 결과를 저장한 뒤 component를 놓고 나서 메시지를 보낸다.
+- **AI task**: AiController의 GameplayTasksComponent는 Pawn에 붙는다(7장) — Pawn이 없으면 task는 활성화 전에 끝나 Activate의 Warning 갈래(`AiTaskRunEqs can't run: {Reason}`)는 질의가 없거나 질의가 시작되지 않은 경우에 온다.
+- **시험**(`Ai/Tests/EqsBehaviorTreeTests.cpp` 10개): 요청 id·다음 id, 매개변수 filter, task 저장·실패 지우기·질의 없음, Int key → Float 매개변수, key 허용·형식 Warning, service 저장·탐색 시작 tick Warning, 수집(형식 바뀜·필요 없는 이름·Random·생성기 없는 option·편집 값 보존·null 질의), AI task(결과·알림, 파괴 중단 알림 0번·Error 0번, InvalidArgument, Pawn 없음).
+- **남은 시험**(13.13절 중 — 13.15절에서 일부 더했다): 병렬 가지 두 질의 task(id 0), 재귀 하위 트리 service, StopTree(Forced)·`CleanupMemory`, manager 정리, querier Pawn 파괴(OwnerLost), 완료 메시지 대기 중 중단, decorator 다시 실행 순서, Actor item → Object key, service relevant 끝 중단, 다른 Controller가 Pawn을 가진 경우, 저장·다시 읽기 뒤 filter.
+
+### 13.15 AI8c 리뷰 반영(개정 57)
+
+- **service 완료 순서**: id가 같은 memory를 찾은 뒤 `requestId`를 먼저 비우고 저장한다. 저장은 blackboard 관찰자를 동기로 부르고 그 안에서 트리가 멈추면 memory가 정리·재초기화되므로 저장 뒤에는 memory를 건드리지 않는다(UE와 같은 순서였다 — 정리의 가짜 `memory was cleaned up with a running query` Error와 해제된 memory 쓰기를 없앤다).
+- **바깥 중단**: Aborted 완료도 id가 같은 memory를 찾아 비운다(자기 중단은 이미 비웠다). `RemoveAllQueriesByQuerier(…, true)`처럼 바깥에서 중단된 질의가 service를 영구히 멈추지 않는다.
+- **수집 원자성**: 할당이 드는 준비(형식이 바뀐 이름의 새 항목, 더할 항목, 용량 확보)를 먼저 끝내고 할당 없이 적용한다 — 오류면 `params`는 그대로다(13.5절).
+- **실행 중 할당**: 요청 매개변수는 `EnvQueryManager::GetAllocator()`(World 수명 — 새 공개 함수)에 만든다. 묶음 할당기는 여러 World가 함께 쓴다. manager가 없으면 Warning `Missing EQS manager!` 뒤 무효 id다.
+- **묶음 못 찾음**: memory를 담은 instance를 찾지 못하면(계약 위반) Error `Behavior tree ({Asset}) node ({Node}) can't find the instance of its memory; the query is not started` 뒤 질의하지 않는다(task는 Failed).
+- **저장 중 component 끝남**: task는 저장 뒤 component가 살아 있을 때만 메시지를 보낸다.
+- **주의**: 수집은 이름 경로로 읽으므로 파생 클래스가 기반과 같은 이름의 필드를 가리면 경로가 파생 필드를 가리킨다(리플렉션 실효 이름은 사슬 안에서 유일해야 해 생기지 않는다).
+- **시험 더함**: 저장 key를 관찰하는 decorator가 질의 끝에서 낮은 우선순위를 중단하고 실행(중첩 빌림), 질의 중 StopTree(Forced) — 질의 Aborted·정리 Error 0번, querier Pawn 파괴(OwnerLost) — key 지움·task Failed, 수집 Composite 자식·Int 기본값·Bool −1, AI task 중단 전 질의 실행 확인·질의 없음 Warning.
+- **남은 시험**: 병렬 가지 두 질의 task(id 0), 재귀 하위 트리 service, service relevant 끝 → 다시 relevant, manager 정리, 완료 메시지 대기 중 중단, Actor item → Object key, 다른 Controller가 Pawn을 가진 경우.

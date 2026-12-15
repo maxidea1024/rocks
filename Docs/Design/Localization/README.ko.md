@@ -34,7 +34,7 @@ UE 근거는 UE 5.8.4(`release`, 로컬 클론 `C:\github\UnrealEngine`)다. 경
 - [4. 코드 문구: Loc](04-CodeText.ko.md)
 - [5. 서식](05-Formatting.ko.md)
 - [6. 문구의 출처](06-Sources.ko.md)
-- [7. 번역 파일과 도구](07-TranslationFiles.ko.md)
+- [7. 번역 파일과 도구](07-TranslationFiles/README.ko.md)
 - [8. 실행 중 언어](08-Runtime.ko.md)
 - [9. UI 연결](09-Ui.ko.md)
 - [10. 시험](10-Tests.ko.md)

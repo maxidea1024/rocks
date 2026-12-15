@@ -18,6 +18,11 @@ namespace rocks {
 // --- Spawn ---
 
 Result<ObjectHandle> World::SpawnActorDeferred(TypeId type, const SpawnParams& params) noexcept {
+    return SpawnActorPlaced(type, params, nullptr);
+}
+
+Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& params,
+                                             const ActorPlacement* placement) noexcept {
     if (!CanMutate()) {
         return Result<ObjectHandle>::Failure(
             state_ == WorldState::Created ? ErrorCode::InvalidArgument : ErrorCode::ShuttingDown);
@@ -87,13 +92,17 @@ Result<ObjectHandle> World::SpawnActorDeferred(TypeId type, const SpawnParams& p
     usize subobjectCount = 0;
     // 게임 실행 중 생성은 Runtime 출처이고(선언 subobject는 ClassSubobject 그대로) Level의 실행 중
     // 생성 목록(spawnedActors — Transient, 레벨 저장 밖)에 넣는다(Docs/Design/Prefab 14.4절·D15).
-    const bool runtime = CreatesRuntimeObjects();
+    // 재생성은 옛 Actor의 목록·출처를 잇는다(placement — ScriptRuntime 28장 32.75절 c6a-D1).
+    const bool runtime = placement != nullptr ? placement->spawnedList : CreatesRuntimeObjects();
+    const ObjectOrigin origin = placement != nullptr ? placement->origin
+                                : runtime            ? ObjectOrigin::Runtime
+                                                     : ObjectOrigin::Default;
     Result<RootRef<Object>> created = Result<RootRef<Object>>::Failure(ErrorCode::InvalidArgument);
     {
         ConstructionContext transaction(objects_, Access(), CreationKey());
-        if (runtime) {
-            if (auto origin = transaction.SetCreationOrigin(ObjectOrigin::Runtime); !origin) {
-                return Result<ObjectHandle>::Failure(origin.Error());
+        if (origin != ObjectOrigin::Default) {
+            if (auto set = transaction.SetCreationOrigin(origin); !set) {
+                return Result<ObjectHandle>::Failure(set.Error());
             }
         }
 
@@ -190,8 +199,15 @@ Result<ObjectHandle> World::SpawnActorDeferred(TypeId type, const SpawnParams& p
 
     // Level의 강한 간선으로 소유를 넘긴다. 이후 임시 루트를 놓아도 Level이 살아 있는 동안 보존된다.
     uint32 levelPosition = 0;
+    bool inserted = false;
     auto owned = With<Level>(level, [&](Level& owner) noexcept {
         ObjectRefArray<Actor>& list = runtime ? owner.spawnedActors_ : owner.actors_;
+        if (placement != nullptr && placement->insert && placement->insertAt < list.Size()) {
+            levelPosition = placement->insertAt;
+            inserted = true;
+            return objects_.InsertReferenceAt(Access(), level, list, placement->insertAt, handle);
+        }
+
         levelPosition = static_cast<uint32>(list.Size());
         return objects_.AddReference(Access(), level, list, handle);
     });
@@ -220,6 +236,24 @@ Result<ObjectHandle> World::SpawnActorDeferred(TypeId type, const SpawnParams& p
     created.Value().Reset();
     FindLevelRecord(level)->actorCount += 1;
     record.spawnOrder = ++spawnedTotal_;
+    // 끼웠으면 뒤로 밀린 Actor들의 위치를 고친다(편집 World 재생성 — c6a-D2).
+    if (inserted) {
+        auto shifted = With<Level>(level, [&](Level& owner) noexcept {
+            const ObjectRefArray<Actor>& list = runtime ? owner.spawnedActors_ : owner.actors_;
+            for (usize index = levelPosition + 1; index < list.Size(); ++index) {
+                ActorRecord* moved = FindActorRecord(list[index]);
+                if (moved == nullptr) {
+                    platform::Fatal("Level array holds an actor without a record");
+                }
+
+                moved->levelPosition = static_cast<uint32>(index);
+            }
+        });
+        if (!shifted) {
+            platform::Fatal("World could not borrow the Level it just inserted an actor into");
+        }
+    }
+
     // 부착 실행 상태는 레코드가 다 찬 뒤 만든다(용량은 RecordDeclaredSubobjects가 확보했다).
     LinkDeclaredSubobjects(declared);
 
