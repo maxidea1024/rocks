@@ -287,39 +287,6 @@ const FieldSchema* MigrateResolveField(const TypeLease& lease, Span<const Guid> 
     return nullptr;
 }
 
-// 원형 노드 node의 타입이다(선언 subobject는 소유 노드 타입의 subobject 표로 푼다 — M1a). 모르면
-// 빈 TypeId다. depth는 소유 사슬 상한이다(잘못된 표의 순환을 끊는다).
-Result<TypeId> MigrateArchetypeNodeType(TypeRegistry& types, const PrefabArchetype& archetype,
-                                        uint32 node, uint32 depth) noexcept {
-    const PrefabArchetypeNodeType slot = archetype.NodeType(node);
-    if (!(slot.type == TypeId{})) {
-        return Result<TypeId>::Success(slot.type);
-    }
-
-    if (depth == 0 || slot.owner >= archetype.NodeCount()) {
-        return Result<TypeId>::Success(TypeId{});
-    }
-
-    auto owner = MigrateArchetypeNodeType(types, archetype, slot.owner, depth - 1);
-    if (!owner || owner.Value() == TypeId{}) {
-        return owner;
-    }
-
-    auto lease = types.Acquire(owner.Value());
-    if (!lease) {
-        return lease.Error() == ErrorCode::NotFound ? Result<TypeId>::Success(TypeId{})
-                                                    : Result<TypeId>::Failure(lease.Error());
-    }
-
-    for (const SubobjectSchema& subobject : lease.Value().Schema().subobjects) {
-        if (subobject.id == slot.subobject) {
-            return Result<TypeId>::Success(subobject.type);
-        }
-    }
-
-    return Result<TypeId>::Success(TypeId{});
-}
-
 // 같은 (주소, 경로)의 key 항목 [first, last)를 Set·Map wire 하나로 묶는다(M3). 거짓이면 묶을 수
 // 없다(로그를 남겼다 — 그 타입을 올리지 않는다).
 Result<bool> MigrateMakeProbe(const TypeLease& lease, const PrefabOverrideSet& set, usize first,
@@ -901,7 +868,8 @@ Result<bool> MigrateOverrideSet(Allocator& allocator, TypeRegistry& types,
         (void)records.TryPushBack(Array<uint8>(setAllocator));
         const PrefabAddedNode& node = set.added[index];
         const AddedNodePlan& nodePlan = plan.added[index];
-        if (!nodePlan.known || nodePlan.stripped || node.record.IsEmpty() ||
+        // header 형이 표 형과 다른 Record(16.40.5절 개정 174)는 표 형의 migrate로 올리지 않는다.
+        if (!nodePlan.known || nodePlan.stripped || nodePlan.retyped || node.record.IsEmpty() ||
             node.schemaVersion >= nodePlan.lease.Schema().version) {
             continue;
         }
@@ -974,13 +942,13 @@ Result<bool> MigrateOverrideSet(Allocator& allocator, TypeRegistry& types,
                 }
 
                 const PrefabArchetype& archetype = *layers[layer].archetype;
-                auto resolved = MigrateArchetypeNodeType(
+                auto resolved = ResolveArchetypeNodeTypes(
                     types, archetype, effective - plan.layerStarts[layer], archetype.NodeCount());
                 if (!resolved) {
                     return Result<bool>::Failure(resolved.Error());
                 }
 
-                type = resolved.Value();
+                type = resolved.Value().type;
                 node = !(type == TypeId{});
             }
         } else {
@@ -996,7 +964,13 @@ Result<bool> MigrateOverrideSet(Allocator& allocator, TypeRegistry& types,
         }
 
         if (node) {
-            const uint32 row = MigrateFindRow(set.typeVersions.View(), type);
+            // 교체가 바뀐 원형 선언 subobject 노드는 표 형에 행이 없으면 대신 행으로 올린다(Docs/
+            // Design/Prefab 16.40.5절 개정 174 — 그 행 형의 migrate가 이 주소 항목을 쓴 형이다).
+            uint32 row = MigrateFindRow(set.typeVersions.View(), type);
+            if (row == MigrateNoRow) {
+                row = plan.Retyped(address).row;
+            }
+
             if (row != MigrateNoRow && rows[row].state == MigrateRowState::Pending) {
                 owner[address] = row;
             }

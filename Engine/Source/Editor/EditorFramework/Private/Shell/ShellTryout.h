@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ShellSparksReload.h"
+#include "ShellTryoutPlayRequests.h"
 #include "ShellTryoutSettings.h"
 #include "ShellTryoutSparks.h"
 
@@ -30,6 +32,7 @@ class ConfigContext;
 namespace rocks::ui {
 
 class Application;
+class NotificationItem;
 
 } // namespace rocks::ui
 
@@ -85,11 +88,14 @@ public:
     ShellTryout(const ShellTryout&) = delete;
     ShellTryout& operator=(const ShellTryout&) = delete;
 
-    // Sparks 저장 compile을 단다(없으면 null — Play가 원천을 훑는다). 이 객체보다 오래 산다
-    // (ScriptRuntime 35장 32.97절 b-D8·b-D9).
-    void SetSparksSave(const ShellSparksSave* save) noexcept {
-        sparksSave_ = save;
-    }
+    // Sparks 저장 compile을 단다(없으면 null — Play가 원천을 훑는다). 이 객체보다 오래 살거나 먼저
+    // null로 뗀다(ScriptRuntime 35장 32.97절 b-D8·b-D9, 32.98절 — compile 결과 반영·Play 대기).
+    void SetSparksSave(ShellSparksSave* save) noexcept;
+
+    // 재시작이다(ScriptRuntime 35장 32.98절 c-D4 — Sparks 재시작 알림의 단추): 세션이 있으면
+    // Stop하고 세션을 놓은 다음 Tick에 Play를 요청한다. 없으면 바로 Play다. 열린 재시작 알림은
+    // 닫는다.
+    void RequestRestart() noexcept;
 
     // Strata.PlayWorld 명령 목록을 만들고 레벨 세션 관찰을 시작한다(단축키는 bindings의 지금 값).
     // 셋· bindings는 이 객체보다 오래 산다. 두 번 부르면 AlreadyExists, 그 밖은 매핑·할당 오류다.
@@ -110,6 +116,11 @@ public:
     bool CanPlay() const noexcept;
     // 세션이 Running일 때 참이다.
     bool CanStop() const noexcept;
+    // Stop 명령이 켜지는지다: 세션이 Running이거나 Play가 저장 compile을 기다린다(32.101절 S1 —
+    // 기다림도 Stop으로 끝낸다).
+    bool CanStopOrCancelWait() const noexcept {
+        return CanStop() || playRequests_.IsWaiting();
+    }
     // 세션이 Running이고 pause인지다.
     bool IsPaused() const noexcept;
 
@@ -128,7 +139,7 @@ public:
     // 셸이 쉬지 않고 프레임을 돌아야 하는지다(세션·시작 요청이 있을 때 — 백그라운드 갱신이 참을
     // 돌려 유휴 대기를 짧게 한다, 35.13절 9). 그리는 것이 없어도 RunFrame이 실제 시간으로 돈다.
     bool NeedsFrames() const noexcept {
-        return session_ || playRequested_;
+        return session_ || playRequests_.IsRequested();
     }
 
     // ShellTryoutState다(36.3절 16 — 세션이나 시작 요청이 있음, NeedsFrames와 같다).
@@ -170,6 +181,17 @@ private:
     // Sparks 경고 알림이다(Show Log — detail은 부제, ShellTryoutSparks의 알림 함수 — state는 이
     // 객체).
     static void NotifySparks(const TextLiteral& text, StringView detail, void* state) noexcept;
+    // Sparks 반영 알림이다(ShellSparksReload의 알림 함수 — 실패면 Show Log, 재시작이면 단추·남음).
+    static void NotifySparksReload(const SparksReloadNotice& notice, void* state) noexcept;
+    // 저장 compile이 끝났으면 반영한다(32.98절 c-D2 — Tryout 설정 lane 안).
+    void ApplySparksCompile() noexcept;
+    // Play 요청을 처리한다(c-D5 — 저장 compile이 dirty면 지금 판정하고 기다린다, 기다림은 알림
+    // 하나).
+    void TickPlayRequest() noexcept;
+    // 기다림 알림을 닫는다(시작·Stop).
+    void CloseWaitNotice() noexcept;
+    // 열린 재시작 알림을 닫는다(재시작·세션 시작·세션 놓기 — 32.101절 S2).
+    void CloseRestartNotice() noexcept;
     // 세션·게임 시작 설명·Tryout 설정 문맥을 이 순서로 놓는다(Engine이 문맥을 빌린다).
     void ReleaseSession() noexcept;
     // pause를 바꾼다(Pause·Resume 공용).
@@ -195,7 +217,18 @@ private:
     // Sparks 프로그램 재료다(f-D1).
     ShellTryoutScripts scripts_;
     // Sparks 저장 compile이다(없으면 null — b-D8).
-    const ShellSparksSave* sparksSave_ = nullptr;
+    ShellSparksSave* sparksSave_ = nullptr;
+    // 저장 compile 반영·표시다(32.98절 — 세션 ScriptSession의 관찰자가 가리키므로 session_보다
+    // 먼저 선언해 나중에 부순다).
+    ShellSparksReload sparksReload_;
+    // 본 저장 compile 수다(늘면 반영 — c-D2).
+    uint32 seenSparksCompiles_ = 0;
+    // 열린 재시작 알림이다(하나만 — c-D4).
+    WeakPtr<ui::NotificationItem> restartNotice_;
+    // 열린 Sparks 실패 알림이다(새 실패가 바꾼다 — 32.101절 N3).
+    WeakPtr<ui::NotificationItem> failureNotice_;
+    // Play가 저장 compile을 기다리는 알림이다(32.101절 S1).
+    WeakPtr<ui::NotificationItem> waitNotice_;
     // Tryout Engine의 EngineSubsystem 목록 저장소다(EngineAssets·ScriptGame — 세션 동안 Engine이
     // 가리킨다).
     EngineSubsystemType engineSubsystems_[TryoutEngineSubsystemCapacity]{};
@@ -205,7 +238,8 @@ private:
     UniquePtr<TryoutSession> session_;
     double fixedFrameDeltaSeconds_ = 0.0;
     uint32 nextSessionId_ = 1;
-    bool playRequested_ = false;
+    // Play 요청·저장 compile 대기·재시작이다(c-D4·c-D5).
+    ShellTryoutPlayRequests playRequests_;
     bool engineGroupHeld_ = false;
     bool listening_ = false;
     bool ticking_ = false;

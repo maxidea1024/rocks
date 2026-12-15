@@ -18,7 +18,10 @@
 | CX2b | 처리기 통합(쿠킹 천 값·섹션 바인딩 패킹·쓰기와 되돌리기·너겟 part·키·verify·경고 — 8.9–8.11절). CX2b1(패킹 천 매핑 stream·머리 버전 2·천 계산 값 codec)과 CX2b2(처리기 흐름)로 나눈다 | CX2a |
 | CX2c | 매핑 가까운 삼각형 탐색 가속(결과 불변 — 8.6·8.12절) | CX2b |
 | CX3 | `Cloth` 모듈 solver 핵심: 입자·질량 방식·적분·중력·감쇠, 가장자리·굽힘(spring·요소)·면적·tether·최대 거리·backstop·anim drive·압력, PBD 강성 식(legacy `FPBDEvolution` 경로), 시간 의존 반복(자른 delta·substep마다 같은 수)·substep, 출력 공간 결과·법선 뒤집기(mirrored 포함). CX3a–CX3f로 나눈다(9.1절) | CX2 |
-| CX4 | solver 공간·관성 비율·가상 힘·속도 자르기, teleport 네 모드, LOD 전환(전환 자료로 얹기 — CX3a는 reset만) | CX3 |
+| CX4a | frame 문맥 값(teleport 모드·관성 비율·시간 스텝 smoothing·상대 속도 상한), reset·teleport 판정, solver 원점 이동, 기준 공간 선·각 비율과 그룹 변환, 시뮬레이션 전 변환, 상대 속도 자르기(10.2절) | CX3 |
+| CX4b | 기준 공간 선·각 속도·가속도 자르기, 전역 상한 CVar, 지난 적용 속도 보관(10.3절) | CX4a |
+| CX4c | 가상 힘(원심력) — 모델 넷·각 배율·기준 공간 위치·외력 자리(10.4절) | CX4b |
+| CX4d | LOD 전환 얹기(`WrapDeformLOD` — 입자·속도·지난 skin, 실패면 reset), 전환 자료 검사 정정(10.5절) | CX4c |
 | CX5 | 충돌: 천 데이터 physics asset 원소 다섯 종류·충돌 원천·환경(WorldStatic, 32개·padding·thickness, game World만, 정렬), 외부 충돌 공간 변환, 두께·마찰·CCD, substep 보간 | CX4 |
 | CX6a | 공기역학(drag·lift·바깥 면·점 기반), 바람·공기 밀도 | CX5 |
 | CX6b | 자기 충돌(반발·엉킴 풀기·구) | CX5 |
@@ -53,7 +56,7 @@
 | CXD20 | 면적 강성 weight map 번호는 결합 역질량 제거 뒤 목록으로 | UE shipping도 첫 Update 재생성으로 같은 번호다. UE 생성자의 제거 전 번호(개발 빌드 `check` 멈춤)는 옮기지 않는다 |
 | CXD21 | 굽힘 요소 각도의 Atan2는 UE float 다항식(Core `math::Atan2(float)` 공용 함수) | UE `FMath::Atan2(float)`는 CRT가 아니라 float 연산만 쓰는 최소최대 다항식이고 Core `PlatformMath::Atan2`가 같은 식이라 비트가 같다. DeterministicMath(double)로 바꾸면 rest angle·buckled 판정이 마지막 비트에서 갈린다 |
 | CXD22 | frame `meshScale`·`maxDistanceScale`을 `Step`이 검사(유한, > 0·≥ 0) | UE는 검사 없이 tether·최대 거리·backstop·충돌 두께에 곱한다. NaN·음수 배율은 구속을 조용히 망가뜨리므로 계약 위반으로 크게 알린다. `maxDistanceScale` 0은 천을 skin에 붙이는 정상 값이라 허용한다. 모든 축이 음수인 컴포넌트 scale(`meshScale` < 0)도 UE와 달리 거부한다 |
-| CXD24 | solver 공간 원점·배율은 첫 `AddCloth`가 정한다. CX4 전에는 delta > 0 `Step`에서 원점이 바뀌면 `Unsupported`, 배율이 바뀌면 영구히 `InvalidArgument` | UE는 진행하는 프레임마다 원점을 컴포넌트 위치로 옮기고 그 차이만큼 입자를 옮긴다(CX4 `ApplyPreSimulationTransforms` — reset `Step`은 새 원점을 옮김 없이 받는다). 옮기기 없이 원점만 바꾸면 천이 조용히 틀린 자리에 놓이므로 CX4 전까지 막는다. 배율은 UE에서도 solver 수명 동안 상수다(진행 중 변경은 assert — `ChaosClothingSimulationSolver.cpp:1698`). 같은 solver의 천은 한 공간을 쓰므로 다른 원점·배율의 `AddCloth`는 `InvalidArgument`다 |
+| CXD24 | solver 공간 원점·배율은 첫 `AddCloth`가 정한다. CX4a(개정 30)부터 delta > 0 `Step`의 원점 변경을 받아 그 차이만큼 입자를 옮긴다(10.2.2·10.2.5절 — 그 전에는 `Unsupported`). 배율이 바뀌면 영구히 `InvalidArgument` | UE는 진행하는 프레임마다 원점을 컴포넌트 위치로 옮기고 그 차이만큼 입자를 옮긴다(CX4 `ApplyPreSimulationTransforms` — reset `Step`은 새 원점을 옮김 없이 받는다). 옮기기 없이 원점만 바꾸면 천이 조용히 틀린 자리에 놓이므로 CX4 전까지 막는다. 배율은 UE에서도 solver 수명 동안 상수다(진행 중 변경은 assert — `ChaosClothingSimulationSolver.cpp:1698`). 같은 solver의 천은 한 공간을 쓰므로 다른 원점·배율의 `AddCloth`는 `InvalidArgument`다 |
 | CXD25 | 결과의 기준 본·leader map 번호가 범위 밖이면 `GetResult`가 `InvalidArgument` | UE는 경고 한 번 뒤 그 호출의 남은 천 결과를 건너뛴다(return)(`ChaosClothingSimulation.cpp:735–741`). 잘못된 본 배열은 호출자 계약 위반이라 크게 알린다 |
 | CXD23 | 압력(CX3e)이 속도장 힘 식 전체와 자료를 옮기고 공기역학 값은 CX6a까지 0 | UE는 압력과 공기역학을 한 속도장(`FVelocityAndPressureField`)·한 식으로 계산한다. 식을 나눠 옮기면 CX6a에서 압력 결과의 bit가 바뀔 수 있으므로 식은 처음부터 그대로 두고, CX6a는 drag·lift·밀도·바람·난류 값만 채운다. 그 전에는 UE 기본(drag·lift·밀도 1.225 켜짐)과 결과가 다르다(단계 차이) |
 
@@ -122,6 +125,8 @@
 - 개정 27(2026-12-16): CX3f 세부(9.8절) — solver 공간 축은 월드 축(1.5절·3.5절 정정 — UE `LocalSpaceRotation` 미적용), frame `componentToSolver`를 `componentToWorld`·`solverOrigin`·`solverScale`·`boneTransforms`로 바꾸고 변환은 solver가 만듦(CXD24), Update 자리(delta > 0 또는 LOD가 바뀐 `Step`)에 기준 공간을 잡고 tether 배율 규칙도 같은 자리로(9.6.3절 개정), `GetResult`·`ClothResultInput`·`ClothSimResult`(위치 R⁻¹(s x + L), 법선 반대·mirrored면 다시 반대, `lodMap` 첫 일치), 범위 밖 기준 본은 오류(CXD25).
 - 개정 28(2026-12-16): 9.8절 리뷰 반영 — Update 자리가 아닌 `Step`(delta 0 ∧ LOD 그대로)은 검사만 하고 상태를 바꾸지 않음(맞바꾸기·skin 포함, 9.2.5절), tether 배율 dirty 확정은 delta > 0 `Step`에서만(Update(0)은 적용만 — 9.6.3절), 배율 s는 solver 수명 동안 상수(다르면 `InvalidArgument`, CXD24), 배율 문턱 (double)1e-8f, `componentToWorld`·기준 본·결과 입력은 `IsValid()`, 결과 역변환은 `UnrotateVector`(UE와 같은 bit), 활성 LOD ≠ 진행한 LOD면 `GetResult`가 `NotReady`, `LocalSpaceRotation` 쓰임 목록(경계 CX7·바람 CX6a), CX4 reset `Step`의 새 원점, `Update(0)` 천 차례 차이.
 - 개정 29(2026-12-16): CX3f 구현 리뷰 반영 — skin은 회전을 다시 정규화하지 않음(UE `FTransform3f::TransformPosition` — Core `Quaternion::RotateVector` 직접, 9.2.3절), delta 0 Update 자리에서 tether 배율을 적용하면 확정을 풂(A → B → A 경우 — 9.8.3절), 정밀도 단서는 음수 scale 행렬 경로만(9.8.4절), Update 자리 밖 `Step`의 통계 0은 UE 차이(9.8.5절).
+- 개정 30(2026-12-16): CX4 세부(10장) — 단계를 CX4a–CX4d로 나눔, frame 문맥 값(`teleportMode`·`velocityScale`·`timeStepSmoothing`·`maxRelativeVelocity`·전역 상한 넷), solver smoothing delta·관성 비율·reset·teleport 판정, CXD24 원점 변경 허용(옮김), 그룹 변환·시뮬레이션 전 변환·상대 속도 자르기, 기준 공간 속도·가속도 자르기, 가상 힘(원심력 — float 빼기 뒤 double), LOD 전환 얹기와 전환 자료 검사 정정(flag 무관), 9.2.5절·9.7.4절 정정 자리, 4.5절 CVar 다섯 더함.
+- 개정 31(2026-12-16): 10장 리뷰 반영 — θ 접기는 float π(π_f), `GetRotationAxis` 제곱합 (x² + z²) + y²(UE 기본 SSE2)·작은 각 축 (1, 0, 0) 유지, reset·teleport 갈래 공간은 기준 본, Lrot는 상태 `componentRotation`(첫 `AddCloth`·delta > 0 `Step`만 갱신), reset G를 항등으로 특수 처리하지 않음, 상대 속도 비교는 꺼져도 FLT_MAX, dt 0의 UE NaN 설명 정정, α 문턱 (double)1e-4f·길이 차례, `Inverse` 이동은 돌린 뒤 부호, deterministic acos·sin·cos, 시험 보강.
 - 개정 17(2026-12-16): CX3a 구현 맞춤(9.2절) — 모듈 의존에 DeterministicMath(감쇠 ln·exp를 `Log2`·`Exp2`로), `ClothMath.h`를 Cloth 공개 헤더로 옮김, 조회 `ClothCount`·`ActiveLod`·`Masses`·`InverseMasses`·`LastIterationCount`·`LastSubstepCount`, 음수 `usedBoneIndices`도 `InvalidArgument`.
 - 개정 16(2026-12-16): 9장 리뷰 반영 — 같은 번호 삼각형 제거(9.2.2), `AddCloth`가 모든 LOD를 만들고 활성 LOD는 따로(질량·기준값은 만들 때 skin pose), 활성화 첫 진행 reset, 고정 수는 solver 통계(쿠킹 `fixedVertexCount`와 다름), 지역 감쇠는 강체 회전도 줄임(시험 golden), 천 중력 override 허용 조건, delta 0 전처리 건너뜀, 반올림 시험, 결정적 수학·`GetSafeNormal`. 3.4절 기준 길이·고정 문턱·굽힘 요소 조건, 극단 변형 reset은 UE skeletal에서 동작 없음(두지 않음), CVar `gravityMultiplier`·`maxVelocity`.
 - 개정 12(2026-12-15): CX2c 세부(8.12절) — 삼각형 격자(넓힌 AABB·칸 목록 번호 오름차순), 최근접의 멈춤 조건과 전수와 같은 까닭, 후보 상자 격자 모으기·정렬, 전수로 남는 곳, 시험.

@@ -751,15 +751,17 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         Log::SetFrame(++frame->shellFrame);
         // 원천 준비를 Tryout 프레임 앞에서 거둔다(39.3절 4 — Tryout Engine이 같은 프레임에 받는다).
         frame->assetSource->Tick();
-        frame->tryout->Tick();
-        frame->progress->SyncWindow();
-        frame->assetWindows->Tick();
-        // 원천 감시와 지연 뒤 다시 쓰기다(34장 STD173 — 단조 초). 저장 compile은 다시 빌드 창보다
-        // 먼저 돈다(창이 취소한 compile의 끝을 같은 프레임에 본다 — ScriptRuntime 35장 b-D7).
+        // 원천 감시와 지연 뒤 다시 쓰기다(34장 STD173 — 단조 초). 저장 compile은 Tryout보다 먼저
+        // 돈다(끝난 compile의 반영·Play 대기 판정을 같은 프레임에 한다 — ScriptRuntime 35장
+        // 32.98절 c-D2). 다시 빌드 창보다도 먼저다(창이 취소한 compile의 끝을 같은 프레임에 본다 —
+        // b-D7).
         const double seconds = static_cast<double>(platform::MonotonicTicks()) /
                                static_cast<double>(platform::MonotonicTickFrequency());
         frame->sparks->Tick(seconds);
         frame->sparksSave->Tick(seconds);
+        frame->tryout->Tick();
+        frame->progress->SyncWindow();
+        frame->assetWindows->Tick();
         if (frame->rebuild != nullptr) {
             frame->rebuild->Tick();
         }

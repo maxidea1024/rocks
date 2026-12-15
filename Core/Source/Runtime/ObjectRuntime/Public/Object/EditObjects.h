@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Object/DetachedPath.h>
 #include <Object/EditChange.h>
@@ -52,7 +53,10 @@ struct EditObjectResult {
 // 다르다). serial은 편집 진입점 호출 하나의 번호다(Registry마다 1부터 늘어난다 — EditObjects·
 // EditField 호출마다, Interactive는 Begin부터 Commit·Cancel까지 같은 번호, ApplyUndo 호출마다):
 // 관찰자가 Before·After·Cancelled를 짝짓고 콜백 안의 재진입 편집과 가른다(Transaction 기록 —
-// Docs/Design/RocksStrata/15-Transactions.ko.md 15.4절, SP-RF7). 모든 view는 콜백 동안만 유효하다.
+// Docs/Design/RocksStrata/15-Transactions.ko.md 15.4절, SP-RF7). companions는 형 hook이 알린 편집
+// 동반 필드다(CN-D31 — objectIndex 순, 객체 안은 처음 알린 순, 편집 항목의 최상위 필드는 없다):
+// 그 편집의 Before·After·Cancelled가 같은 목록이고(Interactive는 Begin부터 Commit·Cancel까지)
+// OnUndoApplied는 비어 있다. 모든 view는 콜백 동안만 유효하다.
 struct EditBatch {
     Span<const ObjectHandle> objects{};
     Span<const EditItem> items{};
@@ -61,6 +65,7 @@ struct EditBatch {
     Span<const EditObjectResult> results{};
     Span<const UndoEvent> undo{};
     uint64 serial = 0;
+    Span<const EditCompanion> companions{};
 };
 
 // 편집 관찰자다(UE OnObjectPropertyChanged 계열 — CN-D18). 소유 스레드에서 불린다. 콜백 안의 다른
@@ -126,7 +131,7 @@ private:
 };
 
 // 대상 색인이 없다는 표지다(CanEditTargets — 모두 받음).
-inline constexpr uint32 NoTargetIndex = ~0u;
+inline constexpr uint32 NoTargetIndex = NumericLimits<uint32>::Max();
 
 // 편집 결과다(EditObjects — 부분 실패는 여기서 알린다).
 struct EditOutcome {
@@ -151,14 +156,16 @@ using EditDiffersFunction = bool (*)(void* user, ObjectHandle object, uint32 obj
 
 // 다중 선택 편집 하나를 한다(Docs/Design/ChangeNotification.ko.md CN-D19 순서): (0) differs가
 // 거짓인 객체를 뺀다(남은 객체가 없으면 아무것도 하지 않고 Success); (1) 객체·항목마다 CanEdit —
-// 하나라도 거짓이면 Unsupported(아무것도 하지 않음); (2) 관찰자 OnBeforeEdit → 객체·항목마다
-// BeforeEdit — 실패하면 이미 Before를 받은 객체에 AfterEdit(cancelled)·관찰자 OnEditCancelled를
-// 보내고 그 오류(쓰지 않았다); (3) 객체마다 write — 실패는 그 객체만 건너뛴다; (4) 모든 객체·항목에
+// 하나라도 거짓이면 Unsupported(아무것도 하지 않음); (1b) 객체·항목마다 동반 필드 hook
+// CollectEditCompanions(CN-D31) — 형의 최상위 필드가 아니면 InvalidArgument, hook 오류는 그 오류(둘
+// 다 원인 Error 로그, 아무것도 하지 않음); (2) 관찰자 OnBeforeEdit → 객체·항목마다 BeforeEdit —
+// 실패하면 이미 Before를 받은 객체에 AfterEdit(cancelled)·관찰자 OnEditCancelled를 보내고 그
+// 오류(쓰지 않았다); (3) 객체마다 write — 실패는 그 객체만 건너뛴다; (4) 모든 객체·항목에
 // AfterEdit(write·changed·result) → 관찰자 OnAfterEdit(객체별 결과). 성공한 BeforeEdit마다
 // AfterEdit가 하나다. 오류(Failure): 빈 객체·항목·항목 경로, 접근(WrongThread·WrongContext),
 // 종료 ShuttingDown, 묶음 게시·처리 구간 안이나 진행 중인 InteractiveEdit가 있으면 Busy, 타입
-// 조회 오류(StaleHandle 등), CanEdit 거부 Unsupported, BeforeEdit의 오류. 그 밖은 Success이고
-// 부분 실패는 outcome이 알린다.
+// 조회 오류(StaleHandle 등), CanEdit 거부 Unsupported, 동반 필드 오류, BeforeEdit의 오류. 그 밖은
+// Success이고 부분 실패는 outcome이 알린다.
 //
 // 사용 예(대입 묶음을 도구 편집으로 — asset-set):
 //   const EditItem items[] = {{labelPath, EditChangeKind::Committed}};
@@ -196,14 +203,14 @@ EditField(ObjectRegistry& registry, const ObjectAccessContext& access,
           EditChangeKind kind, EditOrigin origin) noexcept;
 
 // 드래그 같은 Interactive 편집이다(CN-D19·CN-D27): Begin이 (0)–(2)를 한 번 하고 객체마다 항목
-// 최상위 필드의 시작 값(메모리 값)을 둔다, Update가 kind Interactive로 BeforeEdit → (3)·(4),
-// Commit이 Committed로 같은 갱신을 하고 끝낸다, Cancel은 시작 값을 setter 없이 되쓰고(Apply·통지)
-// AfterEdit (cancelled)·OnEditCancelled다. 끝내지 않고 소멸하면 Cancel이다(실패는 오류 로그).
-// Begin의 BeforeEdit는 열린 짝이다: 다음 갱신(Update·Commit)이 그 객체의 BeforeEdit를 생략하고 그
-// 갱신의 AfterEdit가 닫는다, Cancel은 열린 짝을 닫고 닫힌 짝은 BeforeEdit를 다시 연다(성공한
-// 항목에만 AfterEdit — 되쓰기는 결과와 무관). Begin 시작부터 Commit·Cancel 끝까지 그 Registry의
-// 다른 편집은 hook·관찰자 안이어도 Busy다. 이동만 된다. access는 복사해 두고, Registry·request의
-// view는 끝날 때까지 살아야 한다.
+// 최상위 필드와 그 객체의 동반 필드(CN-D31 — Begin에서 한 번 모은다)의 시작 값(메모리 값)을 둔다,
+// Update가 kind Interactive로 BeforeEdit → (3)·(4), Commit이 Committed로 같은 갱신을 하고 끝낸다,
+// Cancel은 시작 값을 setter 없이 되쓰고(Apply·통지) AfterEdit (cancelled)·OnEditCancelled다. 끝내지
+// 않고 소멸하면 Cancel이다(실패는 오류 로그). Begin의 BeforeEdit는 열린 짝이다: 다음
+// 갱신(Update·Commit)이 그 객체의 BeforeEdit를 생략하고 그 갱신의 AfterEdit가 닫는다, Cancel은 열린
+// 짝을 닫고 닫힌 짝은 BeforeEdit를 다시 연다(성공한 항목에만 AfterEdit — 되쓰기는 결과와 무관).
+// Begin 시작부터 Commit·Cancel 끝까지 그 Registry의 다른 편집은 hook·관찰자 안이어도 Busy다. 이동만
+// 된다. access는 복사해 두고, Registry·request의 view는 끝날 때까지 살아야 한다.
 //
 // 사용 예(슬라이더 드래그):
 //   auto edit = InteractiveEdit::Begin(registry, access, {selected, items, EditOrigin::User});
@@ -219,7 +226,7 @@ public:
     InteractiveEdit& operator=(const InteractiveEdit&) = delete;
     ~InteractiveEdit();
 
-    // 오류는 EditObjects의 (0)–(2)와 같고, 강한 참조를 담은 항목 필드는 시작 값을 둘 수 없어
+    // 오류는 EditObjects의 (0)–(2)와 같고, 강한 참조를 담은 항목·동반 필드는 시작 값을 둘 수 없어
     // Unsupported다. 편집할 객체가 없으면(모두 같은 값) InvalidArgument다.
     static Result<InteractiveEdit>
     Begin(ObjectRegistry& registry, const ObjectAccessContext& access, const EditRequest& request,
