@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Math/Transform.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
@@ -27,11 +28,15 @@ struct ClothSolverCloth {
     // 이번 Step의 frame 메시 배율과 최대 거리 배율이다(9.6.2절).
     float meshScale = 1.0f;
     float maxDistanceScale = 1.0f;
-    // tether 배율 표에 쓰는 메시 배율과 그때 본 천 설정 tetherScale이다. delta > 0인 첫 Step과
-    // tetherScale이 바뀐 Step에서만 frame 값으로 바꾼다(9.6.3절 — UE dirty 규칙).
+    // tether 배율 표에 쓰는 메시 배율과 마지막으로 확정한 천 설정 tetherScale이다. dirty(아직 확정
+    // 안 함 ∨ 확정 값과 다름)인 Update 자리에서 frame 값으로 바꾸고, 확정은 delta > 0 Step에서만
+    // 한다(9.6.3절·9.8.3절 — UE dirty 규칙, Update(0)은 dirty를 지우지 않는다).
     float tetherMeshScale = 1.0f;
-    ClothWeightedValue observedTetherScale{};
-    bool tetherScaleObserved = false;
+    ClothWeightedValue confirmedTetherScale{};
+    bool tetherScaleConfirmed = false;
+    // 시뮬레이션 기준 공간(기준 본 → 월드, scale 1 — UE ReferenceSpaceTransform)이다. Update
+    // 자리마다 다시 잡고, 처음 잡기 전에는 항등이다(9.8.3절).
+    Transform3d referenceSpace = Transform3d::Identity();
 };
 
 } // namespace rocks

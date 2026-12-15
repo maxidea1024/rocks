@@ -16,6 +16,7 @@
 #include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/WorldTypes.generated.h>
+#include <WorldTestFixtures/AssetReferenceFixture.generated.h>
 #include <WorldTestFixtures/SubobjectFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
@@ -24,8 +25,10 @@
 // 등록), base hook 뒤에 파생 hook의 With<U>가 돌며, 교체하지 않은 클래스의 With<U>는
 // InvalidArgument(instancing·기록 두 모드)다. 파괴 시 교체 항목 필드를 비우고, 레벨 저장·로드가
 // 형과 파생 필드 값을 잇는다. 교체를 더하거나 뺀 뒤 옛 저장본도 열린다(표 형이 이긴다 — 진단
-// SubobjectTypeChanged, 빠진 파생 필드는 모르는 필드 규칙). 저장 형이 미등록이면 NotFound, 소유
-// 필드 형의 파생이 아니면 CorruptData다.
+// SubobjectTypeChanged, 빠진 파생 필드는 모르는 필드 규칙). 버전·migrate는 저장 형 기준이다. 저장
+// 형이 미등록이면 NotFound(모르는 노드 타입 건너뛰기면 Record를 적용하지 않고
+// SubobjectRecordSkipped), 클래스가 아니면 CorruptData이고, 소유 필드 형의 파생이 아니어도 ID로
+// 읽는다(개정 174).
 namespace rocks::test::world_subobject_class_tests_file {
 
 using world_fixture::SubobjectActor;
@@ -55,8 +58,23 @@ constexpr usize RecordSchemaOffset = 12;
 constexpr usize RecordSchemaBytes = 16;
 constexpr char RecordMagic[] = "ROCKSREC";
 constexpr usize RecordMagicBytes = sizeof(RecordMagic) - 1;
+// Record header 안 schema version(u32 little-endian)의 위치다(schema Guid 뒤 — Record.h).
+constexpr usize RecordVersionOffset = 28;
+constexpr usize RecordVersionBytes = 4;
+constexpr uint32 BitsPerByte = 8;
+constexpr uint32 ByteMask = 0xFF;
 // 저장 형을 등록되지 않은 형으로 바꾸는 시험의 형 ID다.
 constexpr TypeId UnknownStoredType{0x5357415055534B31ull, 1};
+// 저장 형 버전·migrate 시험의 별칭 형이다(SubobjectFancySceneComponent 스키마를 복사해 ID·도구
+// 이름·버전·migrate만 바꾼다). 저장본 Record는 버전 1이다.
+constexpr TypeId MigratingStoredType{0x535741504D494731ull, 1};
+constexpr char MigratingToolName[] = "SubobjectClassMigratingPart";
+constexpr uint32 StoredRecordVersion = 1;
+constexpr uint32 MigratingVersion = 2;
+// 지금 버전보다 높은 저장 버전이다.
+constexpr uint32 NewerStoredVersion = 3;
+// 교체 형 Record 수다(root·part — logic은 다른 형).
+constexpr usize FancyRecordCount = 2;
 // 진단 기록 칸 수다(한 로드의 선언 subobject 노드 수 이상).
 constexpr usize MaxTypeChanges = 4;
 
@@ -87,6 +105,10 @@ struct SwapWorld {
 
     ~SwapWorld() {
         world.Reset();
+        if (storedRegistered) {
+            CHECK(types.Unregister(storedToken).IsOk());
+        }
+
         if (aliasRegistered) {
             CHECK(types.Unregister(aliasToken).IsOk());
         }
@@ -139,6 +161,9 @@ struct SwapWorld {
     SubobjectSchema entries[DeclaredCount];
     TypeRegistrationToken aliasToken{};
     bool aliasRegistered = false;
+    // 시험이 더 등록한 저장 형(MigratingStoredType)이다 — World를 버린 뒤 별칭보다 먼저 푼다.
+    TypeRegistrationToken storedToken{};
+    bool storedRegistered = false;
     bool registered = false;
     UniquePtr<World> world;
 };
@@ -156,7 +181,8 @@ DeclaredHandles HandlesOf(World& world, ObjectHandle actor) noexcept {
     return read ? read.Value() : DeclaredHandles{};
 }
 
-// 그래프 로드 진단 중 SubobjectTypeChanged(표 형·저장 형 쌍)와 UnknownField를 센다.
+// 그래프 로드 진단 중 SubobjectTypeChanged(표 형·저장 형 쌍)·SubobjectRecordSkipped·UnknownField·
+// NewerVersion을 센다.
 class LoadDiagnostics final : public FieldCodecHooks {
 public:
     Result<void> Report(const FieldDiagnostic& diagnostic) noexcept override {
@@ -167,8 +193,14 @@ public:
             }
 
             ++typeChanges;
+        } else if (diagnostic.kind == FieldDiagnosticKind::SubobjectRecordSkipped) {
+            ++recordSkips;
+            skippedTable = diagnostic.objectType;
+            skippedStored = diagnostic.valueType;
         } else if (diagnostic.kind == FieldDiagnosticKind::UnknownField) {
             ++unknownFields;
+        } else if (diagnostic.kind == FieldDiagnosticKind::NewerVersion) {
+            ++newerVersions;
         }
 
         return Result<void>::Success();
@@ -186,10 +218,81 @@ public:
     }
 
     usize typeChanges = 0;
+    usize recordSkips = 0;
     usize unknownFields = 0;
+    usize newerVersions = 0;
     TypeId tables[MaxTypeChanges]{};
     TypeId stored[MaxTypeChanges]{};
+    TypeId skippedTable{};
+    TypeId skippedStored{};
 };
+
+// 저장 형 migrate 호출 기록이다(로드 옵션 override는 user로, 형 자신의 migrate는 user가 없어
+// 아래 OwnMigrationCalls로 받는다).
+struct MigrationCalls {
+    usize count = 0;
+    TypeId type{};
+    uint32 from = 0;
+    uint32 to = 0;
+};
+
+// 형 자신의 migrate(MigrateStoredPart) 호출 기록이다(RecordMigration은 user 인자가 없다).
+MigrationCalls& OwnMigrationCalls() noexcept {
+    static MigrationCalls calls;
+    return calls;
+}
+
+void Note(MigrationCalls& calls, TypeId type, uint32 from, uint32 to) noexcept {
+    ++calls.count;
+    calls.type = type;
+    calls.from = from;
+    calls.to = to;
+}
+
+// record 사본의 header schema version을 to로 바꾼다(필드는 그대로 — 버전만 올리는 migrate).
+Result<Array<uint8>> WithRecordVersion(Allocator& allocator, Span<const uint8> record,
+                                       uint32 to) noexcept {
+    if (record.Size() < RecordVersionOffset + RecordVersionBytes) {
+        return Result<Array<uint8>>::Failure(ErrorCode::CorruptData);
+    }
+
+    Array<uint8> copy(allocator);
+    if (!copy.TryAppend(record)) {
+        return Result<Array<uint8>>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize index = 0; index < RecordVersionBytes; ++index) {
+        copy[RecordVersionOffset + index] =
+            static_cast<uint8>((to >> (index * BitsPerByte)) & ByteMask);
+    }
+
+    return Result<Array<uint8>>::Success(Move(copy));
+}
+
+// MigratingStoredType 자신의 migrate다(버전만 올린다).
+Result<Array<uint8>> MigrateStoredPart(Allocator& allocator, TypeId type, uint32 from, uint32 to,
+                                       Span<const uint8> record) noexcept {
+    Note(OwnMigrationCalls(), type, from, to);
+    return WithRecordVersion(allocator, record, to);
+}
+
+// 로드 옵션 override다: 호출을 기록하고 Unsupported로 형 자신의 migrate에 넘긴다.
+Result<Array<uint8>> DeferStoredMigration(Allocator&, TypeId type, uint32 from, uint32 to,
+                                          Span<const uint8>, void* user) noexcept {
+    Note(*static_cast<MigrationCalls*>(user), type, from, to);
+    return Result<Array<uint8>>::Failure(ErrorCode::Unsupported);
+}
+
+// MigratingStoredType을 등록한다(버전 MigratingVersion, migrate MigrateStoredPart).
+Result<TypeRegistrationToken> RegisterMigratingStoredType(TypeRegistry& types) noexcept {
+    TypeSchema schema = GeneratedType<SubobjectFancySceneComponent>::Schema();
+    schema.id = MigratingStoredType;
+    schema.toolName = Span<const char>(MigratingToolName, sizeof(MigratingToolName) - 1);
+    schema.version = MigratingVersion;
+    RuntimeTypeOps ops = GeneratedType<SubobjectFancySceneComponent>::Ops();
+    ops.migrate = &MigrateStoredPart;
+    return types.Register(schema, Move(ops));
+}
 
 // schema가 선언한 필드 중 실효 도구 이름이 name인 필드의 ID다(없으면 0).
 Guid FieldIdNamed(const TypeSchema& schema, StringView name) noexcept {
@@ -273,15 +376,45 @@ usize RewriteRecordSchemas(Array<uint8>& bytes, const uint8 (&from)[RecordSchema
     return rewritten;
 }
 
-// 저장본을 그래프로 읽기만 한다(편입하지 않는다). 실패하면 그 오류다.
+// bytes 안 Record header마다 schema가 schema면 schema version을 version으로 바꾸고 바꾼 수를
+// 돌려준다.
+usize RewriteRecordVersions(Array<uint8>& bytes, const uint8 (&schema)[RecordSchemaBytes],
+                            uint32 version) noexcept {
+    usize rewritten = 0;
+    for (usize at = 0; at + RecordVersionOffset + RecordVersionBytes <= bytes.Size(); ++at) {
+        bool matched = true;
+        for (usize index = 0; index < RecordMagicBytes && matched; ++index) {
+            matched = bytes[at + index] == static_cast<uint8>(RecordMagic[index]);
+        }
+
+        for (usize index = 0; index < RecordSchemaBytes && matched; ++index) {
+            matched = bytes[at + RecordSchemaOffset + index] == schema[index];
+        }
+
+        if (!matched) {
+            continue;
+        }
+
+        for (usize index = 0; index < RecordVersionBytes; ++index) {
+            bytes[at + RecordVersionOffset + index] =
+                static_cast<uint8>((version >> (index * BitsPerByte)) & ByteMask);
+        }
+
+        ++rewritten;
+    }
+
+    return rewritten;
+}
+
+// 저장본을 그래프로 읽기만 한다(편입하지 않는다 — options의 생성 키는 여기서 채운다). 실패하면 그
+// 오류다.
 Result<void> TryLoad(World& world, TypeRegistry& types, Allocator& allocator,
-                     Span<const uint8> bytes) noexcept {
+                     Span<const uint8> bytes, ObjectGraphLoadOptions options) noexcept {
     auto permit = world.BeginExternalCreation();
     if (!permit) {
         return Result<void>::Failure(permit.Error());
     }
 
-    ObjectGraphLoadOptions options;
     options.worldOnlyCreationKey = permit.Value().CreationKey();
     Result<void> outcome = Result<void>::Success();
     {
@@ -306,18 +439,24 @@ Result<Array<uint8>> SaveLevel(World& world, Allocator& allocator, ObjectHandle 
     return SaveObjectGraph(allocator, world.Objects(), world.Access(), level, options);
 }
 
-// 저장본을 레벨 인스턴스로 다시 읽어 편입하고 그 레벨의 첫 Actor를 돌려준다(없으면 null).
+// options에 진단 hook만 둔다.
+ObjectGraphLoadOptions WithHooks(FieldCodecHooks* hooks) noexcept {
+    ObjectGraphLoadOptions options;
+    options.hooks = hooks;
+    return options;
+}
+
+// 저장본을 레벨 인스턴스로 다시 읽어 편입하고 그 레벨의 첫 Actor를 돌려준다(없으면 null — options의
+// 생성 키는 여기서 채운다).
 ObjectHandle AdoptFirstActor(World& world, TypeRegistry& types, Allocator& allocator,
                              Span<const uint8> bytes, uint64 instance,
-                             FieldCodecHooks* hooks) noexcept {
+                             ObjectGraphLoadOptions options) noexcept {
     auto permit = world.BeginExternalCreation();
     if (!permit) {
         return {};
     }
 
-    ObjectGraphLoadOptions options;
     options.worldOnlyCreationKey = permit.Value().CreationKey();
-    options.hooks = hooks;
     auto loaded =
         LoadObjectGraph(allocator, world.Objects(), types, world.Access(), bytes, options);
     if (!loaded) {
@@ -464,8 +603,9 @@ TEST(SubobjectClass_LevelRoundTripKeepsTypeAndDerivedValues) {
         REQUIRE(bytes);
         PresentDerivedFields present;
         REQUIRE(present.shine != Guid{} && present.setting != Guid{});
-        const ObjectHandle actor = AdoptFirstActor(world, fixture.types, fixture.allocator,
-                                                   bytes.Value().View(), ++instance, &present);
+        const ObjectHandle actor =
+            AdoptFirstActor(world, fixture.types, fixture.allocator, bytes.Value().View(),
+                            ++instance, WithHooks(&present));
         REQUIRE(!actor.IsNull() && actor != original.Value());
         CHECK(present.count == (baseline == GraphBaseline::None ? 4u : 1u));
         const DeclaredHandles parts = HandlesOf(world, actor);
@@ -516,7 +656,7 @@ TEST(SubobjectClass_OldDataOpensAfterReplacementChange) {
     REQUIRE(plainBytes);
     LoadDiagnostics added;
     const ObjectHandle opened = AdoptFirstActor(swappedWorld, swapped.types, swapped.allocator,
-                                                plainBytes.Value().View(), 1, &added);
+                                                plainBytes.Value().View(), 1, WithHooks(&added));
     REQUIRE(!opened.IsNull());
     CHECK(added.typeChanges == DeclaredCount);
     CHECK(added.unknownFields == 0);
@@ -551,7 +691,7 @@ TEST(SubobjectClass_OldDataOpensAfterReplacementChange) {
         LoadDiagnostics removed;
         const ObjectHandle reverted =
             AdoptFirstActor(plainWorld, plain.types, plain.allocator, swappedBytes.Value().View(),
-                            ++instance, &removed);
+                            ++instance, WithHooks(&removed));
         REQUIRE(!reverted.IsNull());
         CHECK(removed.typeChanges == DeclaredCount);
         CHECK(removed.unknownFields == (baseline == GraphBaseline::None ? 2u : 1u));
@@ -574,45 +714,196 @@ TEST(SubobjectClass_OldDataOpensAfterReplacementChange) {
     REQUIRE(plainWorld.Shutdown());
 }
 
-// 선언 subobject Record의 저장 형은 대상 TypeRegistry에 등록돼 있어야 하고(아니면 NotFound) 소유
-// 필드 선언 형의 파생이어야 한다(아니면 CorruptData — root·part 필드 형 SubobjectSceneComponent에
-// SubobjectQuietLogicComponent Record). 교체 형 header를 바꾼 저장본으로 본다.
-TEST(SubobjectClass_StoredTypeMustBeRegisteredAndDerived) {
+namespace {
+
+// SwapActor 하나(part.shine = AuthoredShine)를 둔 레벨을 전부 저장한 byte다.
+Result<Array<uint8>> SaveAuthoredSwapLevel(World& world, Allocator& allocator,
+                                           const char* name) noexcept {
+    auto level = world.CreateLevel(name);
+    if (!level) {
+        return Result<Array<uint8>>::Failure(level.Error());
+    }
+
+    SpawnParams params;
+    params.level = level.Value();
+    auto actor = world.SpawnActor<SubobjectSwapActor>(params);
+    if (!actor) {
+        return Result<Array<uint8>>::Failure(actor.Error());
+    }
+
+    auto authored = world.With<SubobjectFancySceneComponent>(
+        HandlesOf(world, actor.Value()).part,
+        [](SubobjectFancySceneComponent& value) noexcept { value.shine = AuthoredShine; });
+    if (!authored) {
+        return Result<Array<uint8>>::Failure(authored.Error());
+    }
+
+    return SaveLevel(world, allocator, level.Value(), GraphBaseline::None);
+}
+
+// actor의 part가 교체 형이고 shine이 shine인지다.
+bool PartShineIs(World& world, ObjectHandle actor, int32 shine) noexcept {
+    auto part = world.With<SubobjectFancySceneComponent>(
+        HandlesOf(world, actor).part,
+        [&](SubobjectFancySceneComponent& value) noexcept { return value.shine == shine; });
+    return part && part.Value();
+}
+
+} // namespace
+
+// 선언 subobject Record의 저장 형 규칙(16.40.5 개정 174 — 교체 형 header를 바꾼 저장본으로 본다):
+// 미등록이면 NotFound다. 모르는 노드 타입 건너뛰기 로드는 그 Record를 적용하지 않고(part.shine이
+// 본문 값이 아니라 기본값) 노드마다 SubobjectRecordSkipped(표 형, 저장 형)를 낸다. 클래스가 아닌
+// 형(리플렉션 struct)이면 CorruptData다. 소유 필드 선언 형의 파생이 아닌 등록 클래스(root·part 필드
+// 형 SubobjectSceneComponent에 SubobjectQuietLogicComponent)여도 필드를 ID로 읽는다.
+TEST(SubobjectClass_StoredTypeRegistrationRules) {
     SwapWorld fixture(7, AliasTable::None);
     REQUIRE(fixture.Ready());
     World& world = *fixture.world;
     REQUIRE(world.Initialize());
-    auto level = world.CreateLevel("Stored");
-    REQUIRE(level);
-    SpawnParams params;
-    params.level = level.Value();
-    REQUIRE(world.SpawnActor<SubobjectSwapActor>(params));
-    auto bytes = SaveLevel(world, fixture.allocator, level.Value(), GraphBaseline::None);
+    auto bytes = SaveAuthoredSwapLevel(world, fixture.allocator, "Stored");
     REQUIRE(bytes);
 
     uint8 fancy[RecordSchemaBytes]{};
     uint8 quiet[RecordSchemaBytes]{};
     uint8 unknown[RecordSchemaBytes]{};
-    REQUIRE(
-        SchemaBytes(fixture.allocator, GeneratedType<SubobjectFancySceneComponent>::Id(), fancy));
-    REQUIRE(
-        SchemaBytes(fixture.allocator, GeneratedType<SubobjectQuietLogicComponent>::Id(), quiet));
+    uint8 entry[RecordSchemaBytes]{};
+    const TypeId fancyType = GeneratedType<SubobjectFancySceneComponent>::Id();
+    const TypeId quietType = GeneratedType<SubobjectQuietLogicComponent>::Id();
+    REQUIRE(SchemaBytes(fixture.allocator, fancyType, fancy));
+    REQUIRE(SchemaBytes(fixture.allocator, quietType, quiet));
     REQUIRE(SchemaBytes(fixture.allocator, UnknownStoredType, unknown));
+    REQUIRE(SchemaBytes(fixture.allocator, GeneratedType<world_fixture::AssetReferenceEntry>::Id(),
+                        entry));
     // 손대지 않은 저장본은 열린다(대조).
-    CHECK(TryLoad(world, fixture.types, fixture.allocator, bytes.Value().View()));
+    CHECK(TryLoad(world, fixture.types, fixture.allocator, bytes.Value().View(), {}));
 
     Array<uint8> unregistered(fixture.allocator);
     REQUIRE(unregistered.TryAppend(bytes.Value().View()));
-    // root·part 두 Record header다.
-    REQUIRE(RewriteRecordSchemas(unregistered, fancy, unknown) == 2);
-    auto missing = TryLoad(world, fixture.types, fixture.allocator, unregistered.View());
+    REQUIRE(RewriteRecordSchemas(unregistered, fancy, unknown) == FancyRecordCount);
+    auto missing = TryLoad(world, fixture.types, fixture.allocator, unregistered.View(), {});
     CHECK(!missing && missing.Error() == ErrorCode::NotFound);
+
+    LoadDiagnostics skipped;
+    ObjectGraphLoadOptions skipping = WithHooks(&skipped);
+    skipping.skipUnknownNodeTypes = true;
+    const ObjectHandle defaulted =
+        AdoptFirstActor(world, fixture.types, fixture.allocator, unregistered.View(), 1, skipping);
+    REQUIRE(!defaulted.IsNull());
+    CHECK(skipped.recordSkips == FancyRecordCount);
+    CHECK(skipped.skippedTable == fancyType && skipped.skippedStored == UnknownStoredType);
+    CHECK(skipped.typeChanges == 0);
+    CHECK(PartShineIs(world, defaulted, SubobjectSwapActor::DefaultShine));
+    CHECK(world.Resolve<SubobjectQuietLogicComponent>(HandlesOf(world, defaulted).logic));
+
+    Array<uint8> structured(fixture.allocator);
+    REQUIRE(structured.TryAppend(bytes.Value().View()));
+    REQUIRE(RewriteRecordSchemas(structured, fancy, entry) == FancyRecordCount);
+    auto notClass = TryLoad(world, fixture.types, fixture.allocator, structured.View(), {});
+    CHECK(!notClass && notClass.Error() == ErrorCode::CorruptData);
 
     Array<uint8> unrelated(fixture.allocator);
     REQUIRE(unrelated.TryAppend(bytes.Value().View()));
-    REQUIRE(RewriteRecordSchemas(unrelated, fancy, quiet) == 2);
-    auto foreign = TryLoad(world, fixture.types, fixture.allocator, unrelated.View());
-    CHECK(!foreign && foreign.Error() == ErrorCode::CorruptData);
+    REQUIRE(RewriteRecordSchemas(unrelated, fancy, quiet) == FancyRecordCount);
+    LoadDiagnostics foreign;
+    const ObjectHandle read = AdoptFirstActor(world, fixture.types, fixture.allocator,
+                                              unrelated.View(), 2, WithHooks(&foreign));
+    REQUIRE(!read.IsNull());
+    CHECK(foreign.typeChanges == FancyRecordCount && foreign.Saw(fancyType, quietType));
+    CHECK(foreign.unknownFields == 0);
+    CHECK(PartShineIs(world, read, AuthoredShine));
+    REQUIRE(world.Shutdown());
+}
+
+// 저장 형 Record가 그 형의 옛 버전이면 버전·migrate는 저장 형 기준이다(16.40.5): 로드 옵션
+// override가 먼저 저장 형 TypeId·(저장 버전 → 저장 형 지금 버전)으로 불리고, Unsupported면 저장 형
+// 자신의 migrate가 같은 인자로 불린다. 그 결과를 저장 형 지금 버전으로 다시 연 뒤 필드를 ID로 표
+// 형에 읽는다(part.shine 본문 값). 표 형(SubobjectFancySceneComponent)의 버전은 판정에 쓰지 않는다.
+TEST(SubobjectClass_StoredTypeVersionDrivesMigration) {
+    SwapWorld fixture(8, AliasTable::None);
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto token = RegisterMigratingStoredType(fixture.types);
+    REQUIRE(token);
+    fixture.storedToken = token.Value();
+    fixture.storedRegistered = true;
+    REQUIRE(GeneratedType<SubobjectFancySceneComponent>::Schema().version == StoredRecordVersion);
+    auto bytes = SaveAuthoredSwapLevel(world, fixture.allocator, "Migrating");
+    REQUIRE(bytes);
+
+    uint8 fancy[RecordSchemaBytes]{};
+    uint8 migrating[RecordSchemaBytes]{};
+    const TypeId fancyType = GeneratedType<SubobjectFancySceneComponent>::Id();
+    REQUIRE(SchemaBytes(fixture.allocator, fancyType, fancy));
+    REQUIRE(SchemaBytes(fixture.allocator, MigratingStoredType, migrating));
+    Array<uint8> older(fixture.allocator);
+    REQUIRE(older.TryAppend(bytes.Value().View()));
+    REQUIRE(RewriteRecordSchemas(older, fancy, migrating) == FancyRecordCount);
+
+    // 로드 옵션 override는 기록만 하고 Unsupported로 넘긴다 — 저장 형 자신의 migrate가 올린다.
+    MigrationCalls overrides;
+    const MigrationCalls ownBefore = OwnMigrationCalls();
+    LoadDiagnostics diagnostics;
+    ObjectGraphLoadOptions options = WithHooks(&diagnostics);
+    options.migrate = &DeferStoredMigration;
+    options.migrationUser = &overrides;
+    const ObjectHandle actor =
+        AdoptFirstActor(world, fixture.types, fixture.allocator, older.View(), 1, options);
+    REQUIRE(!actor.IsNull());
+    CHECK(overrides.count == FancyRecordCount);
+    CHECK(overrides.type == MigratingStoredType && overrides.from == StoredRecordVersion &&
+          overrides.to == MigratingVersion);
+    const MigrationCalls own = OwnMigrationCalls();
+    CHECK(own.count == ownBefore.count + FancyRecordCount);
+    CHECK(own.type == MigratingStoredType && own.from == StoredRecordVersion &&
+          own.to == MigratingVersion);
+    CHECK(diagnostics.typeChanges == FancyRecordCount &&
+          diagnostics.Saw(fancyType, MigratingStoredType));
+    CHECK(diagnostics.unknownFields == 0);
+    CHECK(PartShineIs(world, actor, AuthoredShine));
+    REQUIRE(world.Shutdown());
+}
+
+// 저장 형 Record 버전이 저장 형 지금 버전보다 높으면 더 높은 버전 정책을 따른다(16.40.5): 기본은
+// Unsupported이고 migrate를 부르지 않는다. LoadNewerSkippingUnknown이면 노드마다 NewerVersion을
+// 내고 필드를 ID로 표 형에 읽는다.
+TEST(SubobjectClass_NewerStoredTypeVersionFollowsPolicy) {
+    SwapWorld fixture(9, AliasTable::None);
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto token = RegisterMigratingStoredType(fixture.types);
+    REQUIRE(token);
+    fixture.storedToken = token.Value();
+    fixture.storedRegistered = true;
+    auto bytes = SaveAuthoredSwapLevel(world, fixture.allocator, "Newer");
+    REQUIRE(bytes);
+
+    uint8 fancy[RecordSchemaBytes]{};
+    uint8 migrating[RecordSchemaBytes]{};
+    const TypeId fancyType = GeneratedType<SubobjectFancySceneComponent>::Id();
+    REQUIRE(SchemaBytes(fixture.allocator, fancyType, fancy));
+    REQUIRE(SchemaBytes(fixture.allocator, MigratingStoredType, migrating));
+    Array<uint8> newer(fixture.allocator);
+    REQUIRE(newer.TryAppend(bytes.Value().View()));
+    REQUIRE(RewriteRecordSchemas(newer, fancy, migrating) == FancyRecordCount);
+    REQUIRE(RewriteRecordVersions(newer, migrating, NewerStoredVersion) == FancyRecordCount);
+
+    const MigrationCalls ownBefore = OwnMigrationCalls();
+    auto rejected = TryLoad(world, fixture.types, fixture.allocator, newer.View(), {});
+    CHECK(!rejected && rejected.Error() == ErrorCode::Unsupported);
+
+    LoadDiagnostics diagnostics;
+    ObjectGraphLoadOptions options = WithHooks(&diagnostics);
+    options.policy.newerVersion = NewerVersionPolicy::LoadNewerSkippingUnknown;
+    const ObjectHandle actor =
+        AdoptFirstActor(world, fixture.types, fixture.allocator, newer.View(), 1, options);
+    REQUIRE(!actor.IsNull());
+    CHECK(diagnostics.newerVersions == FancyRecordCount);
+    CHECK(diagnostics.typeChanges == FancyRecordCount);
+    CHECK(OwnMigrationCalls().count == ownBefore.count);
+    CHECK(PartShineIs(world, actor, AuthoredShine));
     REQUIRE(world.Shutdown());
 }
 

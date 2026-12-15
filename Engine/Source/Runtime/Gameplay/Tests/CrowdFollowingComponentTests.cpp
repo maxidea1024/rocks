@@ -1519,6 +1519,11 @@ TEST(CrowdAiController_PossessMovesThroughCrowd) {
         ai.Value(), [&](AiController& value) noexcept { return value.MoveToLocation(goal); });
     REQUIRE(moved);
     REQUIRE(moved.Value().code == PathFollowingRequestResultCode::RequestSuccessful);
+    // crowd 이동 방향은 crowd 갱신 hook만 정한다(부모 경로 추종 이동이면 0으로 남는다).
+    fixture.Frames(SettleFrames);
+    CHECK(WithCrowd(world, walker, [](CrowdFollowingComponent& value) noexcept {
+              return value.CrowdAgentMoveDirection().x > 0.0;
+          }).Value());
     CHECK(RunUntilIdle(fixture, world, walker) < MaxMoveFrames);
     CHECK(Distance2D(FeetOf(world, walker), goal) < ArriveTolerance);
     CHECK(MovementOf(world, walker).directMoves > 0);
