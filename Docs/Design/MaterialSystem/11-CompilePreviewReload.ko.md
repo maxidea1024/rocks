@@ -262,7 +262,7 @@
   - MDS-3c(WorldIntegration): `IsReady` 원천 조건.
     - 단위(가짜 호스트·게시): Provider·기본 묶음 없음 → 거짓, 있음 → 참. Cooked → 지금 규칙. None이고 공급자만 → 거짓. Fatal 두 갈래는 로그 sink로 Fatal 직전 판정 함수를 시험한다(판정은 함수로 나눈다).
 
-**MDS-3 구현 기록(개정 135).** MDS-3a 04554ac0d, MDS-3b a687cd56d, MDS-3c 092fda8f0.
+**MDS-3 구현 기록(개정 135).** MDS-3a fb8472a6e, MDS-3b b7bec52c7, MDS-3c 32329fa2b.
 - MDS-3a: `ProjectBundlePublication`(RenderBase — 출처 None·Cooked·Provider, 형식 id, 오름차순 묶음 목록, 세대, 자기 잠금)을 `EngineShaderHost::ProjectBundles`로 둔다. 공급자 경로 `Open`이 `Project` 집합도 공급자로 열고(실패는 Error·집합 없음), `ApplyShaderUpdates`가 Project revision을 엔진 집합과 같은 Propose·ApplyPending으로 바꾼 뒤 게시한다. `DevelopmentShaderProvider`는 `BundleProvision` override와 다시 만들기마다 오르는 `provisionGeneration` 세대를 준다(매터리얼 세션 요청 — `ProcessedMaterialGeneration`과 따로).
 - MDS-3b: `RendererGpu::Open`은 엔진·Project 집합 lease를 끝에서 잡고 `Close`·`ReplaceProjectShaders`가 놓는다. 교체는 옛 집합 pipeline을 `RetireSet`, MaterialGpu를 모두 놓을 목록으로 옮기고 판정 문맥을 다시 건다(null이면 뗀다). `RendererLaneScenes::SetProjectShaders`는 문맥이 없으면 다시 설치하고, `Record` 첫머리 `RefreshBundleProvision`이 공급 세대 변화로 다시 판정한다. `RendererGpuMaterialHooks::provider`는 끝 멤버다(기존 집합 초기화 유지).
 - MDS-3c: 판정은 `JudgeRenderSceneShaderReadiness`(WorldIntegration — NotSource·Waiting·Ready·ProviderFailed·ProviderUnknown·NoArtifact) 함수로 나눴다. 형식·목록을 따로 읽으므로 앞뒤 게시 세대가 다르면 Waiting이다. 공급자가 떨어진 Provider 게시는 Unknown과 같은 무게다. 연결은 `AttachShaderHost`로 호스트를 받고(Sandbox는 서비스 `EngineShaderHost`), WorldIntegration은 artifact 고르기 때문에 MaterialRuntime을 비공개 의존으로 둔다.
