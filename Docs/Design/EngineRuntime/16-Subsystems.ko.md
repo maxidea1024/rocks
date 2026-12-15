@@ -55,3 +55,12 @@
 - hook 순서: Initialize → PostInitialize → OnWorldBeginPlay → (Actor OnStart) → … → Actor 정리 → OnWorldEndPlay → PreDeinitialize(역순) → Deinitialize(역순).
 - Tickable: 실행 자리(LateUpdate 시작, Timers 뒤·CameraUpdate 전), pause 정책.
 - GameInstance·LocalPlayer Subsystem의 초기화·정리 시점(18절 시나리오와 함께).
+
+### 16.7 요청 — 계약 키 객체와 World 끝 통지(ScriptRuntime 34장, 2026-12-15)
+
+[ScriptRuntime](../ScriptRuntime/34-EI6e.ko.md) 32.92절 EI6e가 스크립트 session 소유자를 Engine Subsystem으로 둔다. World `Shutdown`의 정리 hook이 runtime을 쓰고 session 풀기는 `Shutdown` 뒤여야 하는데, GameInstance Subsystem은 그보다 먼저 정리되기 때문이다(UE `PreExit` 순서와 같다). 그래서 다음을 더한다(구현은 ScriptRuntime EI6e3).
+
+- **계약 키 객체(ERD10 보충):** `EngineSubsystem::FindOuterObject(SubsystemKey)`(기본 nullptr)는 Subsystem이 아닌 객체를 계약 키로 World 창에 내놓는다(예: `SubsystemKeyOf<ScriptSession>()` → `ScriptSession*`). `Engine::FindOuterObject(key)`는 `FindSubsystem(key)`가 없으면 초기화된 Engine Subsystem을 초기화 순서로 물어 처음 non-null을 돌려준다. Subsystem 키의 뜻(Base 포인터)과 `GetEngineSubsystem<T>`는 그대로다.
+- **GameInstance 창의 계약 키:** 창 순서는 GameInstance Subsystem → GameInstance 계약 키 → `Engine::FindOuterObject`다. GameInstance 계약 키는 지금 `SubsystemKeyOf<input::ActionNameDictionary>()`(`GameInstance::ActionNames()`) 하나다(`visible` 동안).
+- **World 끝 통지:** `EngineSubsystem::OnWorldDestroyed(Engine&, World&)`(UE `FWorldDelegates::OnPreWorldFinishDestroy` 자리). `DestroyWorldNow`가 `Shutdown` 성공 뒤 client 통지 다음, 저장소 해제 전에 초기화된 Engine Subsystem마다 부른다. 이 안의 `DestroyWorld`는 client 통지와 같이 5단계로 미뤄진다.
+- **시험:** 13절 목록에 더한다 — 계약 키 조회(Subsystem 키 우선, 처음 non-null, 정리 뒤 null), 액션 사전 키, `OnWorldDestroyed` 시점(World 포인터 유효, `Shutdown` 뒤).
