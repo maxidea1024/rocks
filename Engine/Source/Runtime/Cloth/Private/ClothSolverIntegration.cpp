@@ -114,11 +114,11 @@ void ComputeClothLocalDamping(const ClothSolverState& state, const ClothSolverLo
 } // namespace
 
 // UE CRT 값과는 마지막 비트가 다를 수 있다(8.1절과 같은 규칙).
-float Loge(float value) noexcept {
+float ClothLoge(float value) noexcept {
     return static_cast<float>(deterministic::Log2(static_cast<double>(value)) * ClothLn2);
 }
 
-float Exp(float value) noexcept {
+float ClothExp(float value) noexcept {
     return static_cast<float>(deterministic::Exp2(static_cast<double>(value) * ClothLog2E));
 }
 
@@ -191,8 +191,8 @@ void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth, 
         dampingPowDt = 0.0f;
         dampingIntegrated = 0.0f;
     } else if (damping > ClothDampingZeroThreshold) {
-        const float logValueByFrequency = Loge(1.0f - damping) * ClothSolverFrequency;
-        dampingPowDt = Exp(logValueByFrequency * dt);
+        const float logValueByFrequency = ClothLoge(1.0f - damping) * ClothSolverFrequency;
+        dampingPowDt = ClothExp(logValueByFrequency * dt);
         dampingIntegrated = (dampingPowDt - 1.0f) / logValueByFrequency;
     }
 
@@ -217,6 +217,7 @@ void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth, 
     // 구속 init: 켜진 구속의 강성 표를 이번 dt·반복 수로 준비한다(9.4.4절).
     ClothSpringConstraints& edgeSprings = lod.edgeSprings;
     ClothSpringConstraints& bendingSprings = lod.bendingSprings;
+    ClothBendingElements& bendingElements = lod.bendingElements;
     ClothAreaConstraints& areas = lod.areas;
     if (edgeSprings.enabled) {
         PrepareStiffness(edgeSprings.stiffness, config.edgeStiffnessWeighted, dt, iterationCount);
@@ -225,6 +226,16 @@ void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth, 
     if (bendingSprings.enabled) {
         PrepareStiffness(bendingSprings.stiffness, config.bendingStiffnessWeighted, dt,
                          iterationCount);
+    }
+
+    // 9.5.4절: 굽힘·buckling 강성 표와 buckling 비율을 준비하고 요소마다 buckled를 x로 정한다.
+    if (bendingElements.enabled) {
+        PrepareStiffness(bendingElements.stiffness, config.bendingStiffnessWeighted, dt,
+                         iterationCount);
+        PrepareStiffness(bendingElements.bucklingStiffness, config.bucklingStiffnessWeighted, dt,
+                         iterationCount);
+        bendingElements.bucklingRatio = ClothClamp(config.bucklingRatio, 0.0f, 1.0f);
+        InitBendingElements(state, bendingElements);
     }
 
     if (areas.enabled) {
@@ -239,6 +250,10 @@ void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth, 
 
         if (bendingSprings.enabled) {
             ApplySprings(state, bendingSprings);
+        }
+
+        if (bendingElements.enabled) {
+            ApplyBendingElements(state, bendingElements);
         }
 
         if (areas.enabled) {
