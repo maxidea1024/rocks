@@ -5,6 +5,7 @@
 #include <PlumeCompiler/PlumeCompileMessage.h>
 #include <PlumeCompiler/PlumeCompiledEmitter.h>
 #include <PlumeCompiler/PlumeCompiledScript.h>
+#include <Plume/PlumeLiveConstant.h>
 
 // 시스템 합성 결과다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md PU4e2
 // 결과).
@@ -13,7 +14,11 @@
 //   메시지다(단계 스크립트 결과의 messages에도 같은 것이 있다).
 // - systemSpawn·systemUpdate: 시스템 단계 컴파일 결과다(이미터 검사 오류면 비어 있다).
 // - instanceLayout: 인스턴스 데이터셋 layout이다(모은 인스턴스 속성 — 이름 순).
-// - systemExecutionState: 인스턴스 layout의 System.ExecutionState 번호다(-1 — PU4e2c).
+// - systemExecutionState: 인스턴스 layout의 System.ExecutionState(PlumeExecutionState 타입)
+//   번호다. 없으면 -1이고 런타임은 Disabled로 본다(SystemStateNotWritten Warning).
+// - liveConstants: rapidIteration이 참이면 모든 스크립트의 즉시 상수(처음 나온 순서), 거짓이면
+//   비어 있다.
+// 결합(스크립트 uniformSources·liveConstants·실행 상태 열)은 모든 단계가 성공했을 때만 한다.
 // - emitters: 요청 slot 순서다(비활성 이미터는 스크립트 없이 자리만).
 //
 // 사용 예:
@@ -39,6 +44,7 @@ struct ROCKS_PLUMECOMPILER_API PlumeCompiledSystem {
     PlumeDataSetLayout instanceLayout;
     int32 systemExecutionState = -1;
     Array<PlumeCompiledEmitter> emitters;
+    Array<PlumeLiveConstant> liveConstants;
 };
 
 } // namespace rocks

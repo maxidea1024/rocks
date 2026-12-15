@@ -4,6 +4,7 @@
 #include <Mesh/SkeletalMesh/Clothing/SkeletalMeshClothingValidation.h>
 
 #include "../Common/MeshRenderLodChecks.h"
+#include "Clothing/SkeletalClothingRefs.h"
 
 // 스킨 메시 로드 검증과 확장 bounds다(Docs/Design/MeshAnimationAssets 6.7.1절 7). 공통 LOD 검사는
 // MeshRenderLodChecks.h다.
@@ -219,7 +220,7 @@ bool ClothSectionRangesOverlap(const MeshRenderSection& left,
 
 // 천 섹션 구조다(Docs/Design/ClothSimulation 7.7.4절 1–7 — 섹션 검사 뒤라 섹션 범위는 맞다).
 Result<void> ValidateClothSections(const SkinnedRenderLod& lod, uint32 index, bool streams,
-                                   const StructRefArray<ClothingData>& clothing,
+                                   const SkeletalClothingRefs& clothing,
                                    MeshDiagnostic* failure) noexcept {
     for (usize position = 0; position < lod.clothSections.Size(); ++position) {
         const SkinnedClothSection& cloth = lod.clothSections[position];
@@ -280,7 +281,7 @@ bool IsClothMappingFinite(const ClothRenderMapping& mapping) noexcept {
 
 // 천 섹션 bulk다(7.7.5절): 섹션 index가 섹션 정점 구간 안, 매핑의 천 정점 번호·유한 float·채움 0.
 Result<void> ValidateClothSectionValues(const SkinnedRenderLod& lod, uint32 lodIndex,
-                                        const StructRefArray<ClothingData>& clothing,
+                                        const SkeletalClothingRefs& clothing,
                                         Span<const uint8> data, MeshDiagnostic* failure) noexcept {
     const graphics::IndexFormat format = graphics::IndexFormatFromNumber(lod.indexFormat).Value();
     const bool wide = format == graphics::IndexFormat::UInt32;
@@ -366,12 +367,9 @@ Result<void> ValidateInfluenceValues(const SkinnedRenderLod& lod, const MeshRend
     return Result<void>::Success();
 }
 
-} // namespace
-
-Result<void> ValidateSkeletalMeshRenderData(const SkeletalMeshRenderData& renderData,
-                                            usize boneCount,
-                                            const StructRefArray<ClothingData>& clothing,
-                                            MeshDiagnostic* failure) noexcept {
+Result<void> ValidateSkeletalRenderData(const SkeletalMeshRenderData& renderData, usize boneCount,
+                                        const SkeletalClothingRefs& clothing,
+                                        MeshDiagnostic* failure) noexcept {
     if (renderData.lods.Size() > SkeletalMeshMaxLods) {
         return mesh_render_checks::Corrupt(failure, MeshIssue::RenderLodCount, MeshNoIndex);
     }
@@ -423,10 +421,9 @@ Result<void> ValidateSkeletalMeshRenderData(const SkeletalMeshRenderData& render
     return Result<void>::Success();
 }
 
-Result<void> ValidateSkinnedRenderLodBulk(const SkinnedRenderLod& lod, uint32 lodIndex,
-                                          const StructRefArray<ClothingData>& clothing,
-                                          Span<const uint8> data,
-                                          MeshDiagnostic* failure) noexcept {
+Result<void> ValidateSkinnedLodBulk(const SkinnedRenderLod& lod, uint32 lodIndex,
+                                    const SkeletalClothingRefs& clothing, Span<const uint8> data,
+                                    MeshDiagnostic* failure) noexcept {
     // data가 빈 LOD(장치 없는 프로파일)는 읽을 byte가 없다.
     if (lod.data.IsEmpty()) {
         if (!data.IsEmpty()) {
@@ -473,6 +470,38 @@ Result<void> ValidateSkinnedRenderLodBulk(const SkinnedRenderLod& lod, uint32 lo
     }
 
     return ValidateClothSectionValues(lod, lodIndex, clothing, data, failure);
+}
+
+} // namespace
+
+Result<void> ValidateSkeletalMeshRenderData(const SkeletalMeshRenderData& renderData,
+                                            usize boneCount,
+                                            const StructRefArray<ClothingData>& clothing,
+                                            MeshDiagnostic* failure) noexcept {
+    return ValidateSkeletalRenderData(renderData, boneCount, SkeletalClothingRefs(clothing),
+                                      failure);
+}
+
+Result<void> ValidateSkeletalMeshRenderData(const SkeletalMeshRenderData& renderData,
+                                            usize boneCount,
+                                            Span<const ClothingData* const> clothing,
+                                            MeshDiagnostic* failure) noexcept {
+    return ValidateSkeletalRenderData(renderData, boneCount, SkeletalClothingRefs(clothing),
+                                      failure);
+}
+
+Result<void> ValidateSkinnedRenderLodBulk(const SkinnedRenderLod& lod, uint32 lodIndex,
+                                          const StructRefArray<ClothingData>& clothing,
+                                          Span<const uint8> data,
+                                          MeshDiagnostic* failure) noexcept {
+    return ValidateSkinnedLodBulk(lod, lodIndex, SkeletalClothingRefs(clothing), data, failure);
+}
+
+Result<void> ValidateSkinnedRenderLodBulk(const SkinnedRenderLod& lod, uint32 lodIndex,
+                                          Span<const ClothingData* const> clothing,
+                                          Span<const uint8> data,
+                                          MeshDiagnostic* failure) noexcept {
+    return ValidateSkinnedLodBulk(lod, lodIndex, SkeletalClothingRefs(clothing), data, failure);
 }
 
 Result<void> ValidateSkeletalMesh(const SkeletalMesh& mesh, Allocator& scratch,

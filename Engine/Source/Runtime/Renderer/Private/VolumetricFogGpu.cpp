@@ -44,6 +44,9 @@ constexpr uint32 VolumetricFogIntegrationGroupSize = 8;
 // 광원 자원 버퍼 view 이름 자리다(조명 pass와 같은 HLSL 이름).
 constexpr uint32 VolumetricFogLightDataSlot = 0;
 constexpr uint32 VolumetricFogLightGridSlot = 1;
+// 지역 안개 볼륨 buffer view 이름 자리다(MaterialSetup — 안개 pass와 같은 HLSL 이름).
+constexpr uint32 VolumetricFogLocalFogVolumeDataSlot = 0;
+constexpr uint32 VolumetricFogLocalFogVolumeTilesSlot = 1;
 
 graphics::PipelineBindingNames VolumetricFogBindingNames(VolumetricFogPass pass) noexcept {
     graphics::PipelineBindingNames names;
@@ -54,6 +57,8 @@ graphics::PipelineBindingNames VolumetricFogBindingNames(VolumetricFogPass pass)
     case VolumetricFogPass::MaterialSetup:
         names.writableTextures[0] = "vBufferATarget";
         names.writableTextures[1] = "vBufferBTarget";
+        names.bufferViews[VolumetricFogLocalFogVolumeDataSlot] = "localFogVolumeData";
+        names.bufferViews[VolumetricFogLocalFogVolumeTilesSlot] = "localFogVolumeTiles";
         break;
     case VolumetricFogPass::LightScattering:
         names.writableTextures[0] = "lightScatteringTarget";
@@ -267,6 +272,13 @@ Result<VolumetricFogOutputs> AddVolumetricFogPasses(RenderGraph& graph, Pipeline
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (inputs.localFogVolumeData.IsNull() || inputs.localFogVolumeTiles.IsNull()) {
+        Log::Error(LogRenderer, "Renderer volumetric fog needs the local fog volume data and tiles "
+                                "(a header with no volumes when there are none); it adds no "
+                                "volumetric fog");
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
     auto vBufferA = CreateVolumetricFogVolume(graph, inputs.grid, "VolumetricFogVBufferA");
     auto vBufferB = CreateVolumetricFogVolume(graph, inputs.grid, "VolumetricFogVBufferB");
     auto scattering = CreateVolumetricFogVolume(graph, inputs.grid, "VolumetricFogLightScattering");
@@ -325,6 +337,8 @@ Result<VolumetricFogOutputs> AddVolumetricFogPasses(RenderGraph& graph, Pipeline
     setup->vBufferATarget.view = writeA.Value();
     setup->vBufferBTarget.view = writeB.Value();
     setup->sceneDepth.texture = inputs.sceneDepth;
+    setup->localFogVolumeData.view = inputs.localFogVolumeData;
+    setup->localFogVolumeTiles.view = inputs.localFogVolumeTiles;
     if (auto added = AddVolumetricFogPass(
             graph, cache, shaders, opened, VolumetricFogPass::MaterialSetup, *inputs.bindings,
             setup, cellGroups, VolumetricFogMaterialSetupPassName, "material setup");

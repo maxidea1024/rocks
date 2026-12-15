@@ -3,6 +3,8 @@
 #include <AssetCooker/CookBulkSource.h>
 #include <AssetNugget/NuggetReflected.h>
 #include <AssetNugget/NuggetScc.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Diagnostics/LogCategory.h>
 #include <Core/Encoding/ByteWriter.h>
 #include <Core/Text/NamePool.h>
 #include <Mesh/MeshBuildSettings.generated.h>
@@ -16,6 +18,7 @@
 #include <Platform/Memory.h>
 
 #include "MeshCookCommon.h"
+#include "SkeletalMeshClothCook.h"
 
 // 스킨 메시 쿠킹 처리기다(Docs/Design/MeshAnimationAssets 6.7.2절 — MA5b2). 흐름은 정적 처리기
 // (StaticMeshCook.cpp)와 같고 같은 단계는 MeshCookCommon.h다.
@@ -28,15 +31,22 @@ using mesh_cook::CookFail;
 using mesh_cook::CookWarn;
 using mesh_cook::PendingBulkId;
 using reflection_text::AssignmentTarget;
+using skeletal_mesh_cloth_cook::ClothCookValues;
 
-// 너겟 값 part 번호다(머리, inverse-bind, LOD 0부터의 덩어리).
+// 너겟 값 part 번호다(머리, inverse-bind, 천 계산 값, LOD 0부터의 덩어리 — Docs/Design/
+// ClothSimulation 8.10절).
 constexpr uint32 PartHeader = 0;
 constexpr uint32 PartInverseBind = 1;
-constexpr uint32 PartFirstLod = 2;
+constexpr uint32 PartClothValues = 2;
+constexpr uint32 PartFirstLod = 3;
 
-// 쿠킹 LOD 하나의 입력이다(원본 LOD 번호, baked를 쓰는지, 유효 빌드 설정, 너겟 밖 값, 머티리얼 맵).
+constexpr LogCategory LogSkeletalMeshCook{"SkeletalMeshCook"};
+
+// 쿠킹 LOD 하나의 입력이다(원본 LOD 번호, baked를 쓰는지, 유효 빌드 설정, 너겟 밖 값, 머티리얼 맵,
+// 원본 LOD의 천 바인딩 — 빌드는 읽기 Borrow 밖이라 복사해 둔다).
 struct LodInput {
-    explicit LodInput(Allocator& allocator) noexcept : materialMap(allocator) {
+    explicit LodInput(Allocator& allocator) noexcept
+        : materialMap(allocator), clothBindings(allocator) {
     }
 
     uint32 sourceLod = 0;
@@ -45,6 +55,7 @@ struct LodInput {
     float screenSize = 0.0f;
     float lodHysteresis = 0.0f;
     Array<int32> materialMap;
+    Array<SkeletalMeshClothBinding> clothBindings;
 };
 
 const MeshSourceData& InputData(const SkeletalMesh& mesh, const LodInput& input) noexcept {
@@ -70,11 +81,12 @@ Result<void> CopyBones(const BoneHierarchy& source, BoneHierarchy& out) noexcept
     return out.referencePose.TryAppend(source.referencePose.View());
 }
 
-// 지역 키다(6.7.2절 7 — 정적 키 항목 + 스킨 빌드 버전, 메시 본, LOD마다 머티리얼 맵). 스켈레톤은
-// 넣지 않는다(6.7.2절 3).
+// 지역 키다(6.7.2절 7 — 정적 키 항목 + 스킨 빌드 버전, 메시 본, LOD마다 머티리얼 맵, 천 항목 —
+// Docs/Design/ClothSimulation 8.10절). 스켈레톤은 넣지 않는다(6.7.2절 3).
 Result<ContentHash> LocalKey(const CookContext& context, NamePool& names, const SkeletalMesh& mesh,
-                             Span<const LodInput> inputs, Span<const StringView> slots,
-                             MeshColorFormat color, bool device) noexcept {
+                             Span<const LodInput> inputs, Span<const uint32> sourceLods,
+                             Span<const StringView> slots, MeshColorFormat color,
+                             bool device) noexcept {
     auto lease = context.registry->Types().AcquireValueType(
         GeneratedType<SkinnedMeshBuildSettings>::Id(), TypeKind::Struct);
     if (!lease) {
@@ -141,6 +153,7 @@ Result<ContentHash> LocalKey(const CookContext& context, NamePool& names, const 
         }
     }
 
+    skeletal_mesh_cloth_cook::WriteClothKey(writer, mesh, sourceLods);
     return writer.Finish();
 }
 
@@ -200,7 +213,11 @@ Result<void> CopyLodShape(const SkinnedRenderLod& source, SkinnedRenderLod& out)
         return copied;
     }
 
-    return out.skinWeightProfiles.TryAppend(source.skinWeightProfiles.View());
+    if (auto copied = out.skinWeightProfiles.TryAppend(source.skinWeightProfiles.View()); !copied) {
+        return copied;
+    }
+
+    return out.clothSections.TryAppend(source.clothSections.View());
 }
 
 // 메시 객체 renderData와 같은 모양의 값(머리 쓰기용 — data는 크기만)을 만든다.
@@ -224,8 +241,8 @@ Result<void> ShapeOf(const CookedMesh& cooked, SkeletalMeshRenderData& out) noex
     return Result<void>::Success();
 }
 
-// 장치 없는 프로파일: stream·data를 비운다(섹션·정점 수·bounds·bone map·필요 본·이름은 남는다 —
-// 6.7.1절 7).
+// 장치 없는 프로파일: stream·data를 비운다(섹션·정점 수·bounds·bone map·필요 본·이름·천 섹션
+// 값은 남는다 — 6.7.1절 7, Docs/Design/ClothSimulation 7.7.4절).
 void StripStreams(SkinnedRenderLod& lod) noexcept {
     lod.data = BulkDataRef{};
     lod.positions = MeshRenderStream{};
@@ -245,6 +262,10 @@ void StripStreams(SkinnedRenderLod& lod) noexcept {
     for (SkinnedMorphTarget& target : lod.morphTargets) {
         target.deltaCount = 0;
         target.deltas = MeshRenderStream{};
+    }
+
+    for (SkinnedClothSection& cloth : lod.clothSections) {
+        cloth.mappings = MeshRenderStream{};
     }
 }
 
@@ -302,14 +323,28 @@ Result<void> BuildNames(NamePool& names, const MeshSource& source,
     return Result<void>::Success();
 }
 
-// 적중 값을 받아들일 수 있으면 cooked에 채운다(6.7.2절 7 — 아니면 false). 오류는 할당 실패뿐이다.
+// 적중 값을 받아들일 수 있으면 cooked에 채운다(6.7.2절 7 — 아니면 false). 천 계산 값(part 2)은
+// cloth에 읽고, 검증은 쿠킹 천 값으로 한다(Docs/Design/ClothSimulation 8.9절 5·8.10절). false면
+// cloth의 비싼 칸이 읽다 만 값일 수 있다(다시 빌드가 덮는다). 오류는 할당 실패뿐이다.
 Result<bool> AcceptHit(const NuggetCacheGetResult& got, usize lodCount, usize boneCount,
-                       const StructRefArray<ClothingData>& clothing, bool device, NamePool& names,
-                       Allocator& allocator, CookedMesh& cooked) noexcept {
+                       ClothCookValues& cloth, bool device, NamePool& names, Allocator& allocator,
+                       CookedMesh& cooked) noexcept {
     const usize parts = PartFirstLod + (device ? lodCount : 0);
     if (got.values.Size() != parts || got.values[0].id != NuggetSccValueId(0, PartHeader) ||
         got.values[1].id != NuggetSccValueId(0, PartInverseBind) ||
-        got.values[1].bytes.Size() != boneCount * SkinnedInverseBindMatrixBytes) {
+        got.values[1].bytes.Size() != boneCount * SkinnedInverseBindMatrixBytes ||
+        got.values[PartClothValues].id != NuggetSccValueId(0, PartClothValues)) {
+        return Result<bool>::Success(false);
+    }
+
+    if (auto read = skeletal_mesh_cloth_cook::ReadClothPart(
+            got.values[PartClothValues].bytes.View(), cloth);
+        !read) {
+        return read.Error() == ErrorCode::OutOfMemory ? Result<bool>::Failure(read.Error())
+                                                      : Result<bool>::Success(false);
+    }
+
+    if (!skeletal_mesh_cloth_cook::ValidateClothValues(cloth, boneCount, lodCount, nullptr)) {
         return Result<bool>::Success(false);
     }
 
@@ -338,15 +373,15 @@ Result<bool> AcceptHit(const NuggetCacheGetResult& got, usize lodCount, usize bo
         lod.data.bulkId = PendingBulkId;
     }
 
-    if (!ValidateSkeletalMeshRenderData(shape, boneCount, clothing)) {
+    if (!ValidateSkeletalMeshRenderData(shape, boneCount, cloth.views.View())) {
         return Result<bool>::Success(false);
     }
 
     for (usize index = 0; index < lodCount; ++index) {
         const Span<const uint8> bytes =
             device ? got.values[PartFirstLod + index].bytes.View() : Span<const uint8>{};
-        if (!ValidateSkinnedRenderLodBulk(shape.lods[index], static_cast<uint32>(index), clothing,
-                                          bytes)) {
+        if (!ValidateSkinnedRenderLodBulk(shape.lods[index], static_cast<uint32>(index),
+                                          cloth.views.View(), bytes)) {
             return Result<bool>::Success(false);
         }
     }
@@ -400,17 +435,36 @@ bool SameCooked(Span<const uint8> leftHeader, const CookedMesh& left, Span<const
     return true;
 }
 
-// 에디터 객체의 renderData·플랫폼 값을 되돌린다(할당하지 않는다 — 에디터 패키지의 renderData는 늘
-// 비어 있다).
+// 맞바꾼 천 칸을 되돌리지 못했음을 알린다(swapped가 nullptr면 맞바꾸지 않았으므로 알릴 것이 없다).
+// 객체에 쿠킹 천 값이 남고 원본 천 값은 사라진다(ClothSimulation 8.9절 6).
+void ReportClothRestoreLost(const ClothCookValues* swapped, ErrorCode error) noexcept {
+    if (swapped == nullptr) {
+        return;
+    }
+
+    Log::Error(
+        LogSkeletalMeshCook,
+        "The cloth fields of the editor skeletal mesh could not be restored after the cook "
+        "({Error}); the object keeps the cooked cloth values and its source cloth values are "
+        "lost",
+        ErrorCodeName(error));
+}
+
+// 에디터 객체의 renderData·플랫폼 값·천 칸을 되돌린다(할당하지 않는다 — 에디터 패키지의
+// renderData는 늘 비어 있다). swapped는 쓰기 전에 맞바꾼 쿠킹 천 값이다(없으면 nullptr — 다시
+// 맞바꾸면 제자리다). 천 칸을 되돌리지 못하면 원본 천 값(원본 LOD 번호의 lodMap·정규화 전
+// boneData 등)을 잃으므로 Error 로그로 알린다.
 Result<void> Restore(ObjectRegistry& registry, const ObjectAccessContext& access,
-                     ObjectHandle handle, int32 savedMinLod) noexcept {
+                     ObjectHandle handle, int32 savedMinLod, ClothCookValues* swapped) noexcept {
     auto borrowed = registry.ResolveForWrite<SkeletalMesh>(access, handle);
     if (!borrowed) {
+        ReportClothRestoreLost(swapped, borrowed.Error());
         return Result<void>::Failure(borrowed.Error());
     }
 
     auto value = borrowed.Value().Get();
     if (!value) {
+        ReportClothRestoreLost(swapped, value.Error());
         return Result<void>::Failure(value.Error());
     }
 
@@ -418,6 +472,13 @@ Result<void> Restore(ObjectRegistry& registry, const ObjectAccessContext& access
     SkeletalMeshRenderData empty(mesh.renderData.lods.GetAllocator());
     mesh.renderData = Move(empty);
     mesh.minLod.defaultValue = savedMinLod;
+    if (swapped != nullptr) {
+        if (auto restored = skeletal_mesh_cloth_cook::SwapClothValues(mesh, *swapped); !restored) {
+            ReportClothRestoreLost(swapped, restored.Error());
+            return restored;
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -457,6 +518,8 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
 
     // 2. 본 계층·LOD 입력·키·조회·(미적중이면) 원본 로드 — 읽기 Borrow 안.
     Array<LodInput> inputs(allocator);
+    Array<uint32> sourceLods(allocator);
+    ClothCookValues cloth(allocator);
     Array<MeshCookWarning> selection(allocator);
     Array<NameLease> slotLeases(allocator);
     Array<StringView> slots(allocator);
@@ -514,6 +577,10 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
                 return CookFail(context, AssetDiagnosticCode::None, copied.Error());
             }
 
+            if (auto copied = input.clothBindings.TryAppend(lod.clothBindings.View()); !copied) {
+                return CookFail(context, AssetDiagnosticCode::None, copied.Error());
+            }
+
             const bool generated = IsSkeletalMeshLodGenerated(lod, static_cast<int32>(index));
             if (generated && lod.hasBakedSource) {
                 // 교환 경로의 baked는 법선·tangent가 이미 들어 있다(5.5.2절 5와 같다).
@@ -551,6 +618,21 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
             }
         }
 
+        if (auto reserved = sourceLods.TryReserve(inputs.Size()); !reserved) {
+            return CookFail(context, AssetDiagnosticCode::None, reserved.Error());
+        }
+
+        for (const LodInput& input : inputs) {
+            (void)sourceLods.TryPushBack(input.sourceLod);
+        }
+
+        // 쿠킹 천 값은 적중이어도 매번 만든다(객체 값이라 싸다 — ClothSimulation 8.9절 1).
+        if (auto prepared = skeletal_mesh_cloth_cook::PrepareClothValues(context, mesh,
+                                                                         sourceLods.View(), cloth);
+            !prepared) {
+            return prepared;
+        }
+
         if (auto acquired =
                 mesh_cook::AcquireSlotNames(*names, mesh.materialSlots, slotLeases, slots);
             !acquired) {
@@ -573,8 +655,8 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
         }
 
         if (nuggets != nullptr) {
-            auto localKey =
-                LocalKey(context, *names, mesh, inputs.View(), slots.View(), color, device);
+            auto localKey = LocalKey(context, *names, mesh, inputs.View(), sourceLods.View(),
+                                     slots.View(), color, device);
             if (!localKey) {
                 return CookFail(context, AssetDiagnosticCode::None, localKey.Error());
             }
@@ -594,8 +676,8 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
             }
 
             if (got.status == NuggetStatus::Hit) {
-                auto accepted = AcceptHit(got, inputs.Size(), bones.bones.Size(), mesh.clothing,
-                                          device, *names, allocator, hitMesh);
+                auto accepted = AcceptHit(got, inputs.Size(), bones.bones.Size(), cloth, device,
+                                          *names, allocator, hitMesh);
                 if (!accepted) {
                     return CookFail(context, AssetDiagnosticCode::None, accepted.Error());
                 }
@@ -634,10 +716,17 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
     // 3. 미적중이거나 verify면 빌드·패킹한다.
     CookedMesh builtMesh(allocator);
     Array<uint8> builtHeader(allocator);
+    Array<uint8> builtCloth(allocator);
     const bool rebuild = !hit || context.verifyNuggets;
     if (rebuild) {
         if (auto reserved = builtMesh.lods.TryReserve(inputs.Size()); !reserved) {
             return CookFail(context, AssetDiagnosticCode::None, reserved.Error());
+        }
+
+        // 천의 비싼 계산(tether·자기 충돌·전환 — 적중 판정이 읽다 만 값과 퇴화 여부를 덮는다).
+        if (auto computed = skeletal_mesh_cloth_cook::ComputeClothExpensive(context, cloth);
+            !computed) {
+            return computed;
         }
 
         for (usize index = 0; index < inputs.Size(); ++index) {
@@ -670,11 +759,21 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
                 return CookFail(context, AssetDiagnosticCode::None, named.Error());
             }
 
+            // 천 섹션 바인딩과 렌더 매핑(ClothSimulation 8.9절 3).
+            Array<Array<ClothRenderMapping>> clothMappings(allocator);
+            Array<SkinnedClothSectionPack> clothPacks(allocator);
+            if (auto bound = skeletal_mesh_cloth_cook::BindClothSections(
+                    context, inputs[index].clothBindings.View(), static_cast<uint32>(index),
+                    built.mesh, cloth, clothMappings, clothPacks);
+                !bound) {
+                return bound;
+            }
+
             CookedLod lod(allocator);
             if (auto packed = PackSkinnedMeshLod(
                     built, inputs[index].build, packSections[index].View(),
                     inputs[index].materialMap.View(), static_cast<uint32>(slots.Size()), color,
-                    profileNames.View(), morphNames.View(), lod.bytes, lod.lod);
+                    profileNames.View(), morphNames.View(), clothPacks.View(), lod.bytes, lod.lod);
                 !packed) {
                 return CookFail(context, AssetDiagnosticCode::None, packed.Error(), index);
             }
@@ -716,8 +815,37 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
                             written.Error());
         }
 
+        if (auto written = skeletal_mesh_cloth_cook::WriteClothPart(cloth, builtCloth); !written) {
+            return CookFail(context, AssetDiagnosticCode::None, written.Error());
+        }
+
+        // 저장 전에 쿠킹 계산·패킹 결과를 로드 검증으로 본다(ClothSimulation 8.9절 5 — 위반은
+        // 쿠킹 버그라 진단 None, detail = 위반 위치).
+        MeshDiagnostic invalid;
+        if (auto valid = skeletal_mesh_cloth_cook::ValidateClothValues(
+                cloth, bones.bones.Size(), builtMesh.lods.Size(), &invalid);
+            !valid) {
+            return CookFail(context, AssetDiagnosticCode::None, valid.Error(), invalid.index);
+        }
+
+        if (auto valid = ValidateSkeletalMeshRenderData(shape, bones.bones.Size(),
+                                                        cloth.views.View(), &invalid);
+            !valid) {
+            return CookFail(context, AssetDiagnosticCode::None, valid.Error(), invalid.index);
+        }
+
+        for (usize index = 0; index < builtMesh.lods.Size(); ++index) {
+            if (auto valid = ValidateSkinnedRenderLodBulk(
+                    shape.lods[index], static_cast<uint32>(index), cloth.views.View(),
+                    builtMesh.lods[index].bytes.View(), &invalid);
+                !valid) {
+                return CookFail(context, AssetDiagnosticCode::None, valid.Error(), invalid.index);
+            }
+        }
+
         if (hit &&
-            !SameCooked(got.values[0].bytes.View(), hitMesh, builtHeader.View(), builtMesh)) {
+            (!SameCooked(got.values[0].bytes.View(), hitMesh, builtHeader.View(), builtMesh) ||
+             !SameBytes(got.values[PartClothValues].bytes.View(), builtCloth.View()))) {
             return CookFail(context, AssetDiagnosticCode::NuggetMismatch,
                             ErrorCode::InvalidArgument);
         }
@@ -732,10 +860,17 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
         return warned;
     }
 
-    // 5. renderData·inverse-bind·플랫폼 값을 채우고 쓰고, 성공·실패 모두 되돌린다. 화면 크기는 LOD
-    // 정보 값이다(자동 계산 없음 — 6.7.2절 2).
+    // 천 경고는 메시 경고 다음, 천 번호 순서다(ClothSimulation 8.9절 7).
+    if (auto warned = skeletal_mesh_cloth_cook::ReportClothWarnings(context, cloth); !warned) {
+        return warned;
+    }
+
+    // 5. renderData·inverse-bind·플랫폼 값·쿠킹 천 값을 채우고 쓰고, 성공·실패 모두 되돌린다. 화면
+    // 크기는 LOD 정보 값이다(자동 계산 없음 — 6.7.2절 2). 천 칸은 맞바꾸고 되돌릴 때 다시
+    // 맞바꾼다(ClothSimulation 8.9절 6).
     CookChainedBulkSource bulk(allocator, context.bulkSource);
     Result<void> filled = Result<void>::Success();
+    ClothCookValues* swapped = nullptr;
     {
         auto borrowed = registry.ResolveForWrite<SkeletalMesh>(access, asset.Value());
         if (!borrowed) {
@@ -748,6 +883,11 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
         }
 
         SkeletalMesh& mesh = *value.Value();
+        if (auto exchanged = skeletal_mesh_cloth_cook::SwapClothValues(mesh, cloth); !exchanged) {
+            return CookFail(context, AssetDiagnosticCode::None, exchanged.Error());
+        }
+
+        swapped = &cloth;
         mesh.minLod.defaultValue = mesh_cook::MapLod(inputs.View(), minLod);
         SkeletalMeshRenderData& data = mesh.renderData;
         data.lods.Clear();
@@ -793,7 +933,7 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
         written = CookFail(context, AssetDiagnosticCode::None, filled.Error());
     }
 
-    Result<void> restored = Restore(registry, access, asset.Value(), savedMinLod);
+    Result<void> restored = Restore(registry, access, asset.Value(), savedMinLod, swapped);
     if (!written) {
         return written;
     }
@@ -820,6 +960,10 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
     binds.id = NuggetSccValueId(0, PartInverseBind);
     binds.bytes = Move(builtMesh.inverseBind);
     (void)values.TryPushBack(Move(binds));
+    NuggetValue clothPart(allocator);
+    clothPart.id = NuggetSccValueId(0, PartClothValues);
+    clothPart.bytes = Move(builtCloth);
+    (void)values.TryPushBack(Move(clothPart));
     for (usize index = 0; device && index < builtMesh.lods.Size(); ++index) {
         NuggetValue part(allocator);
         part.id = NuggetSccValueId(0, static_cast<uint32>(PartFirstLod + index));

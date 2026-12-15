@@ -3,18 +3,23 @@
 #include "ShellAssets.h"
 #include "ShellCommandSets.h"
 #include "ShellLevels.h"
+#include "ShellPreviewText.h"
 #include "ShellTryout.h"
 
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
 
+#include <Config/CVarAccess.h>
+#include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Text/String.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <Engine/Engine.h>
+#include <EngineAssets/EngineAssetsSubsystem.h>
 #include <Input/InputEvent.h>
 #include <UiFramework/Application/Application.h>
 #include <UiWindowHost/Window/UiWindow.h>
@@ -31,6 +36,9 @@ namespace {
 constexpr StringView TryoutSelfTestLevelPath = "/Game/Maps/TryoutSelfTest";
 // 레벨에 둘 Actor 수다.
 constexpr uint32 TryoutSelfTestActors = 2;
+// 셸 문맥에만 넣는 미리보기 언어 값과 그 콘솔 쓰기 이름이다(Tryout 설정 문맥 검사 — 39장 ES4b).
+constexpr StringView TryoutSelfTestShellCulture = "ko";
+constexpr StringView TryoutSelfTestShellTag = "tryout-self-test";
 // self-test 프레임 delta(초)다(STD180 — 실제 시간에 기대지 않는다).
 constexpr double TryoutSelfTestFrameSeconds = 1.0 / 60.0;
 // 한 검사 단계에서 돌릴 셸 프레임 수다(Tick 한 번이면 되지만 RunFrame도 몇 번 돌린다).
@@ -146,10 +154,63 @@ bool SpawnTryoutActor(EditorLevelSession& level, uint64& requestId) noexcept {
     return rooted.status == CommandStatus::Success;
 }
 
+// Tryout 설정 문맥 검사다(39장 STD218·ES4b): Tryout Engine 문맥은 셸 문맥과 다른 Tryout 문맥이고,
+// EngineAssets가 에디터 에셋 원천으로 읽는다. 셸 문맥에만 미리보기 언어를 넣고 Tryout
+// 프레임(Tick)을 직접 돌린 뒤 셸 스레드가 셸 값을 읽고(묶음이 셸로 돌아옴) Tryout 문맥은 쓰기 전
+// 값 그대로다. 프로젝트 파일이 미리보기 언어를 정했을 수 있으므로 쓰기 전 값과 비교한다.
+// 끝나면(일찍 끝나도) 자기 태그의 대입만 뺀다. 세션은 Running이다.
+void CheckTryoutSettings(Allocator& allocator, ShellTryout& tryout, TryoutSession& session,
+                         config::ConfigContext* settings, const auto& expect) noexcept {
+    Engine* engine = session.GetEngine();
+    config::ConfigContext* tryoutSettings = tryout.TryoutSettings();
+    if (!expect(engine != nullptr && settings != nullptr && tryoutSettings != nullptr,
+                "the Tryout session has its own settings context")) {
+        return;
+    }
+
+    expect(engine->Settings() == tryoutSettings && tryoutSettings != settings,
+           "the Tryout engine reads the Tryout settings context, not the shell one");
+    const EngineAssetsSubsystem* assets = engine->GetSubsystem<EngineAssetsSubsystem>();
+    expect(assets != nullptr && assets->Stats().editorSource,
+           "the Tryout engine reads assets from the editor asset source");
+    String shellBefore(allocator);
+    String tryoutBefore(allocator);
+    bool copied = shellBefore.TryAssign(ReadPreviewCultureSetting()).IsOk();
+    {
+        const cvar::SnapshotBinding bound{tryoutSettings->Acquire()};
+        copied = tryoutBefore.TryAssign(ReadPreviewCultureSetting()).IsOk() && copied;
+    }
+
+    if (!expect(copied && shellBefore.View() != TryoutSelfTestShellCulture,
+                "the preview culture before the check is kept and is not the shell-only value")) {
+        return;
+    }
+
+    const bool written = settings
+                             ->AddAssignment(config::ConfigLayer::Console, TryoutSelfTestShellTag,
+                                             PreviewCultureSettingName, TryoutSelfTestShellCulture)
+                             .IsOk() &&
+                         settings->Sync().IsOk();
+    if (expect(written && ReadPreviewCultureSetting() == TryoutSelfTestShellCulture,
+               "the shell settings take a shell-only preview culture")) {
+        tryout.Tick();
+        expect(ReadPreviewCultureSetting() == TryoutSelfTestShellCulture,
+               "the shell thread reads the shell settings after a Tryout frame");
+        const cvar::SnapshotBinding bound{tryoutSettings->Acquire()};
+        expect(ReadPreviewCultureSetting() == tryoutBefore.View(),
+               "the Tryout settings do not see the shell-only value");
+    }
+
+    expect(settings->Unset(config::ConfigLayer::Console, TryoutSelfTestShellTag).IsOk() &&
+               settings->Sync().IsOk() && ReadPreviewCultureSetting() == shellBefore.View(),
+           "the shell-only preview culture is removed");
+}
+
 } // namespace
 
 bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
-                       ShellAssets& assets, ShellLevels& levels, ShellTryout& tryout) noexcept {
+                       ShellAssets& assets, ShellLevels& levels, ShellTryout& tryout,
+                       config::ConfigContext* settings) noexcept {
     bool passed = true;
     const auto expect = [&passed](bool condition, StringView what) noexcept {
         if (!condition) {
@@ -209,6 +270,7 @@ bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     expect(levels.IsTryoutRunning() && !levels.CanNewLevel() && !levels.CanOpenLevelDialog(),
            "New Level and Open Level are disabled during Tryout");
     if (session != nullptr) {
+        CheckTryoutSettings(allocator, tryout, *session, settings, expect);
         CheckTryoutPause(windows, app, *commands, tryout, expect);
     }
 

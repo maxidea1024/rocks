@@ -198,6 +198,31 @@ void UiWindowSet::SyncFontRasterPolicy() noexcept {
     }
 }
 
+void UiWindowSet::PumpFontDistanceFields() noexcept {
+    if (font_ == nullptr) {
+        return;
+    }
+
+    auto pumped = font_->PumpDistanceFields();
+    if (!pumped) {
+        if (pumped.Error() != fontPumpError_) {
+            fontPumpError_ = pumped.Error();
+            Log::Error(LogUiWindowHost,
+                       "Font distance field generation could not continue ({Error}); the glyphs "
+                       "keep their placeholders",
+                       ErrorCodeName(pumped.Error()));
+        }
+
+        return;
+    }
+
+    fontPumpError_ = ErrorCode::None;
+    // 자리와 metric이 같아 다시 셰이핑하지 않는다. 바뀐 페이지는 그리기의 Upload가 올린다.
+    if (pumped.Value()) {
+        ++fontCommitSerial_;
+    }
+}
+
 void UiWindowSet::InvalidateAllTextShaping() noexcept {
     for (usize index = 0; index < windows_.SlotCount(); ++index) {
         const SlotHandle handle = windows_.HandleAt(index);
@@ -796,6 +821,9 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     // 창이 그 머티리얼을 쓰는지는 렌더 lane만 알아 모든 창을 다시 그린다.
     bool repaint = host.window_->ConsumeRepaint();
     repaint = renderer_.HasPendingMaterialUpdates() || repaint;
+    // 이 창이 그린 뒤 거리장 글리프가 자리표시에서 바뀌었다(어느 창이 그 글리프를 쓰는지 몰라 모두
+    // 다시 그린다 — 49.2절 UO1b4).
+    repaint = host.fontSerialPainted_ != fontCommitSerial_ || repaint;
     if (host.window_->ConsumeResize(width, height) && width && height) {
         auto resized = renderer_.ResizeWindowSurface(host.surface_, width, height);
         if (!resized) {
@@ -920,6 +948,7 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     host.presentedWidth_ = host.window_->Width();
     host.presentedHeight_ = host.window_->Height();
     host.presentedIconsRevision_ = icons_.Revision();
+    host.fontSerialPainted_ = fontCommitSerial_;
     return Result<bool>::Success(true);
 }
 
@@ -1141,6 +1170,11 @@ uint32 UiWindowSet::IdleWaitMilliseconds() const noexcept {
         return 0;
     }
 
+    // Step 끝에 반영한 거리장 글리프는 기다리지 않고 다음 Step에서 그린다.
+    if (fontStepSerial_ != fontCommitSerial_) {
+        return 0;
+    }
+
     const uint32 cap = backgroundPending_ ? BackgroundUpdateMilliseconds : MaxIdleWaitMilliseconds;
     return milliseconds >= cap ? cap : static_cast<uint32>(milliseconds);
 }
@@ -1152,6 +1186,8 @@ Result<bool> UiWindowSet::Step() noexcept {
 
     // 비동기 작업의 완료를 이번 바퀴에 반영한다(33.13절 — 남은 작업이 있으면 Run이 짧게 기다린다).
     backgroundPending_ = backgroundUpdate_.IsBound() && backgroundUpdate_.Execute();
+    // 거리장 생성 Task를 거두고 반영한다(49.2절 UO1b4 — 반영했으면 이번 Step에서 모든 창을 그린다).
+    PumpFontDistanceFields();
     // 창 집합을 바꿔도 되는 자리다(33.16절 — 아직 창을 돌지 않는다).
     frameUpdate_.ExecuteIfBound();
     bool painted = false;
@@ -1227,6 +1263,7 @@ Result<bool> UiWindowSet::Step() noexcept {
         }
     }
 
+    fontStepSerial_ = fontCommitSerial_;
     submitStats_.Begin();
     auto drawn = DrawFrame(frame_);
     submitStats_.Mark(FrameStage::Submit);
@@ -1234,6 +1271,10 @@ Result<bool> UiWindowSet::Step() noexcept {
     if (!drawn) {
         return Result<bool>::Failure(drawn.Error());
     }
+
+    // 이번 Step의 배치·기록이 만든 거리장 작업의 Task를 바로 띄운다(다음 Step까지 기다리면 Run이
+    // 상한만큼 잔다 — 49.2절 UO1b4). 반영했으면 IdleWaitMilliseconds가 0을 돌려준다.
+    PumpFontDistanceFields();
 
     for (const SlotHandle handle : closed_) {
         RemoveAt(handle);

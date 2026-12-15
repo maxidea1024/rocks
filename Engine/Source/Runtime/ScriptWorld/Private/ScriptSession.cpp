@@ -72,12 +72,13 @@ Result<void> ScriptSession::RegisterGroup(Span<const sparks::BytecodeModule* con
 
     auto registered = runtime_->RegisterClasses(linked.View(), reason);
     if (!registered) {
+        // 등록은 되돌려졌다: 링크도 빼서 고친 묶음을 같은 runtime에 다시 더할 수 있게 한다(34장
+        // 32.92절 e-D8 리뷰 S1 — 그 사이 더한 것이 없다).
+        runtime_->RemoveAddedModules(linked.View());
         undeclare();
-        // runtime은 링크를 되돌리지 않는다 — 모듈은 이 runtime이 끝날 때까지 남는다(session
-        // 목록에는 넣지 않는다).
         Log::Warning(LogScriptWorld,
-                     "Sparks module classes could not be registered ({Error}); the linked module "
-                     "stays in the runtime until EndWorld: {Reason}",
+                     "Sparks module classes could not be registered ({Error}); the modules were "
+                     "removed from the runtime: {Reason}",
                      ErrorCodeName(registered.Error()), reason.View());
     }
 
@@ -153,7 +154,11 @@ void ScriptSession::RemoveGroup(usize begin, usize end) noexcept {
 }
 
 void ScriptSession::ResetGroupEnds() noexcept {
-    // 자리는 reload가 목록 크기 + 1만큼 잡았다.
+    // 자리는 reload가 목록 크기 + 1만큼 잡았다(등록한 앞부분마다 하나와 꼬리 하나).
+    if (groupEnds_.Capacity() < registered_ + 1 || registered_ > modules_.Size()) {
+        platform::Fatal("Script session group ends were not reserved for the module list");
+    }
+
     groupEnds_.Clear();
     for (usize at = 1; at <= registered_; ++at) {
         static_cast<void>(groupEnds_.TryPushBack(at));
@@ -164,13 +169,39 @@ void ScriptSession::ResetGroupEnds() noexcept {
     }
 }
 
+bool ScriptSession::HoldsReplacedBytecode() const noexcept {
+    const ScriptRuntime* runtime = runtime_.Get();
+    return runtime != nullptr &&
+           (runtime->RetiredModules() != 0 || runtime->RetiredClassRecords() != 0 ||
+            runtime->RetiredValueRecords() != 0 || runtime->PendingReplacements() != 0);
+}
+
 Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) noexcept {
     if (world_ != nullptr) {
+        // 묶인 World의 Shutdown이 불렸지만 끝나지 못했다(미룬 파괴 — 34장 e-D7 S1: 외부 보유로
+        // TearingDown에서 멈춤, 바깥 생성 허가·tick·hook 중이라 EndPlay 뒤 상태 그대로). 파괴가
+        // 끝나 소유 계층이 풀기 전에는 새 World를 묶지 않는다(새 World 생성을 기다리게 하지
+        // 않는다).
+        if (world_->ShutdownRequested()) {
+            Log::Error(LogScriptWorld,
+                       "Script session could not bind World {World}: it is still bound to World "
+                       "{Bound}, whose destruction is deferred (an outside hold, or a tick or "
+                       "hook still running)",
+                       world.Name(), world_->Name());
+            reason.AppendFormat("the script session is still bound to World {}, whose "
+                                "destruction is deferred (an outside hold, or a tick or hook "
+                                "still running); let that destruction finish before opening "
+                                "another World",
+                                world_->Name());
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
         Log::Error(LogScriptWorld,
                    "Script session is already bound to World {Bound}; it cannot also bind World "
-                   "{World} (one World per session until travel support)",
+                   "{World} (a session serves one World at a time; end the bound World with "
+                   "EndWorld first)",
                    world_->Name(), world.Name());
-        reason.Append("the script session is already bound to a World");
+        reason.Append("the script session is already bound to a World; end that World first");
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

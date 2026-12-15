@@ -5,6 +5,7 @@
 #include "EditorAssetSourceDeliverSupport.h"
 
 #include <AssetCooker/CookProcessor.h>
+#include <EditorAssetSource/EditorAssetSourceListener.h>
 #include <Platform/Atomics.h>
 #include <Platform/Clock.h>
 #include <Platform/Sync.h>
@@ -31,6 +32,28 @@ public:
         while (!worker.done) {
             ROCKS_ASSERT(worker.changed.Wait(worker.gate) != platform::WaitResult::Failed);
         }
+    }
+
+    // Game이 끝나지 않은 일을 기다리기 시작하기를 기다린다(helper 스레드에서 부른다 — 표지
+    // gameWaiting, 시간 없음). 그 뒤 처리기 gate를 풀면 Game은 기다리는 분기를 지난다(22.4.2 9
+    // AS5f4). 표지를 봤으면 참이다. Game이 기다리지 않고 돌아왔으면 StopGameWaiting이 stop을 세워
+    // 거짓으로 돌아오게 한다(검출이 빠져도 helper가 멈추지 않는다).
+    static bool WaitGameWaiting(EditorAssetSource& source, const bool& stop) noexcept {
+        EditorPrepareWorker& worker = source.impl_->worker;
+        platform::LockGuard lock(worker.gate);
+        while (!worker.gameWaiting && !stop) {
+            ROCKS_ASSERT(worker.changed.Wait(worker.gate) != platform::WaitResult::Failed);
+        }
+
+        return worker.gameWaiting;
+    }
+
+    // WaitGameWaiting을 끝낸다(Game 스레드에서 — stop을 gate 안에서 세우고 알린다).
+    static void StopGameWaiting(EditorAssetSource& source, bool& stop) noexcept {
+        EditorPrepareWorker& worker = source.impl_->worker;
+        platform::LockGuard lock(worker.gate);
+        stop = true;
+        worker.changed.NotifyAll();
     }
 };
 
@@ -118,17 +141,29 @@ public:
         Arm(oneBasedAttempt, true);
     }
 
+    // 겨눈 실패 지점에 닿았는가이다(주입한 스레드가 아니면 완료 신호 뒤에 읽는다).
+    bool Fired() const noexcept {
+        return failureAttempt_ != 0 && attempts_ >= failureAttempt_;
+    }
+
+    // 마지막으로 실패시킨 할당의 tag다(Fired와 같이 읽는다).
+    uint32 FailedTag() const noexcept {
+        return failedTag_;
+    }
+
     // 주입한 스레드에서 부른다(다른 스레드면 그 스레드의 할당이 끝난 뒤 — 완료 신호 뒤).
     void DisableFailure() noexcept {
         thread_.Store<platform::MemoryOrder::Release>(0);
         failureAttempt_ = 0;
         attempts_ = 0;
+        failedTag_ = 0;
     }
 
     Result<void*> Allocate(usize bytes, usize alignment, uint32 tag = 0) noexcept override {
         if (thread_.Load<platform::MemoryOrder::Acquire>() == platform::CurrentThreadId()) {
             ++attempts_;
             if (attempts_ == failureAttempt_ || (persistent_ && attempts_ > failureAttempt_)) {
+                failedTag_ = tag;
                 return Result<void*>::Failure(ErrorCode::OutOfMemory);
             }
         }
@@ -155,6 +190,7 @@ public:
 private:
     void Arm(uint64 oneBasedAttempt, bool persistent) noexcept {
         attempts_ = 0;
+        failedTag_ = 0;
         failureAttempt_ = oneBasedAttempt;
         persistent_ = persistent;
         thread_.Store<platform::MemoryOrder::Release>(platform::CurrentThreadId());
@@ -164,23 +200,32 @@ private:
     platform::Atomic<uint64> thread_{0};
     uint64 attempts_ = 0;
     uint64 failureAttempt_ = 0;
+    uint32 failedTag_ = 0;
     bool persistent_ = false;
 };
 
-// Thread 방식 원천 장면이다: 원천 장면에 잠금 파일 시스템과 원천만 쓰는 gate 처리기 표를 더한다.
-// 셸 쪽 색인 갱신(Reindex)도 잠금 파일 시스템으로 한다.
+// Thread 방식 원천 장면이다: 원천 장면에 잠금 파일 시스템과 원천만 쓰는 gate 처리기 표·nugget
+// 캐시를 더한다. nugget 캐시는 backend IO를 캐시 잠금 밖에서 하므로 backend도 잠금 파일 시스템이다
+// (22.4.2 2 nuggets). 셸 쪽 색인 갱신(Reindex)도 잠금 파일 시스템으로 한다.
 struct ThreadScene {
     ThreadScene(AssetEnv& sceneEnv, const char* tag) noexcept
         : scene(sceneEnv, tag), files(sceneEnv.allocator, scene.project.files),
-          processors(sceneEnv.allocator, sceneEnv.types, processor) {
+          processors(sceneEnv.allocator, sceneEnv.types, processor),
+          nuggets(sceneEnv.allocator, files, scene.clock) {
     }
 
-    // Thread 방식 설정이다(files·processors는 원천 전용 — 22.4.2 2).
+    // Thread 방식 설정이다(files·processors·nuggets는 원천 전용 — 22.4.2 2).
     EditorAssetSourceConfig Config() noexcept {
+        return ConfigFor(EditorPrepareMode::Thread);
+    }
+
+    // 같은 원천 전용 자원으로 방식만 고른 설정이다(두 방식을 같은 장면으로 견주는 시험).
+    EditorAssetSourceConfig ConfigFor(EditorPrepareMode mode) noexcept {
         EditorAssetSourceConfig config = scene.Config();
         config.files = &files;
         config.processors = &processors;
-        config.prepareMode = EditorPrepareMode::Thread;
+        config.nuggets = &nuggets;
+        config.prepareMode = mode;
         return config;
     }
 
@@ -193,6 +238,47 @@ struct ThreadScene {
     asset_database_test::LockedFileSystem files;
     GatedProcessor processor;
     CookProcessorTable processors;
+    NuggetCache nuggets;
+};
+
+// 일 하나를 거두기까지 돈다: 넘긴 일의 완료를 기다리고 Tick으로 거둔다.
+inline bool HarvestThreadJob(EditorAssetSource& source) noexcept {
+    EditorAssetSourceTestAccess::WaitPrepared(source);
+    return static_cast<bool>(source.Tick());
+}
+
+// Begin → Tick(넘기기) → 완료 대기 → Tick(거두기)이다(실패하면 빈 handle).
+inline AssetPrepareHandle CookOnThread(DeliverRig& rig, uint64 id) noexcept {
+    auto begun = rig.client->Begin(FixedId(id), LoadPriority::Normal);
+    if (!begun || !rig.source->Tick() || !HarvestThreadJob(*rig.source)) {
+        return AssetPrepareHandle{};
+    }
+
+    return begun.Value();
+}
+
+// OnPrepared에서 원천 집합으로 Base를 열어 두고 그 스레드의 할당을 모두 실패시킨다(뒤이은 닫기가
+// 실패한다 — 준비 스레드 쪽 고장).
+class BreakingListener final : public EditorAssetSourceListener {
+public:
+    explicit BreakingListener(ThreadFailAllocator& failing) noexcept : failing_(failing) {
+    }
+
+    void OnPrepared(const CookArtifactRequest& request) noexcept override {
+        opened = static_cast<bool>(request.editorPackages->Open(FixedId(BaseId)));
+        ++prepared;
+        failing_.FailFromAttempt(1);
+    }
+
+    void OnEntriesChanged(const EditorAssetSourceClient&, Span<const CookedManifestEntry* const>,
+                          Span<const CookedManifestEntry* const>) noexcept override {
+    }
+
+    bool opened = false;
+    uint32 prepared = 0;
+
+private:
+    ThreadFailAllocator& failing_;
 };
 
 inline EditorAssetSourceStats ThreadStats(const EditorAssetSource& source) noexcept {

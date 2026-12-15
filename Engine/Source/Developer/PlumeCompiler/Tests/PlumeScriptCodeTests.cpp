@@ -142,7 +142,7 @@ constexpr int32 LowerEnumMiddle = 5;
 constexpr int32 LowerEnumHigh = 9;
 constexpr int32 LowerStaticInput = 7;
 // Warning code 수다(StaticSwitchOutOfRange, 위치 검사 아홉, CodeImplicitTruncation).
-constexpr uint32 LowerWarningCodes = 13;
+constexpr uint32 LowerWarningCodes = 17;
 constexpr usize LowerVectorComponents = 3;
 constexpr uint32 LowerMatrixComponents = 16;
 constexpr uint32 LowerVec4Components = 4;

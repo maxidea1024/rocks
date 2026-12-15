@@ -284,7 +284,7 @@
 - **ES3 전제(개정 138).** 지금 `Main.cpp`는 `--showcase materials`에 `asset.cooked_root`가 없으면 TestContent 쿠킹을 찾아 Session 설정에 넣고, 없으면 종료 1이다. 원천 모드(`--editor-source`)는 이 검사와 주입을 건너뛴다(ES3 — Studio 세션에 알림). 쿠킹이 없는 기계에서도 실행 A가 시작해야 한다.
 - **확인 절차(`Programs/Sandbox/TestContent/Sources/Showcase/check_source_mode.py` — 개정 139: 상수를 JSON으로 고치므로 Python 하나다).** 원본 TestContent는 바꾸지 않는다. 스크립트는 실행·로그 요약·캡처 경로만 내고, 표본 색은 머티리얼 세션이 캡처를 직접 보고 잰다(표본 자리 계산을 스크립트에 복제하지 않는다).
   1. 작업 복사본 `out/MaterialSourceCheck/TestContent`: TestContent의 `Config`·`Content`·`Sources/Showcase`·`.rocksproject`를 복사하고 `Saved`·`Intermediate`는 빼서 빈 쿠킹 루트로 시작한다.
-  2. 실행 A: `SandboxSource --editor-source=<복사본> --engine --window --no-splash --graphics=d3d12 --showcase materials --showcase-focus M_CarPaint --ignore-input --fixed-frame-delta --frames <상한> --capture <A.png> --capture-after-supply <K>`. K는 299다 — 쿠킹 쇼케이스 시험(`CheckMaterialShowcase`)이 `ShowcaseFrames`(300) 실행의 299번째 프레임에 찍는 것과 같은 수다(노출이 같은 수만큼 적응한다). 종료 0, 원천 ready·EngineAssets 원천 모드·공급 로그(Compiling이 0보다 큰 줄 — 기본 머티리얼로 그린 프레임)·가라앉음 줄을 본다.
+  2. 실행 A: `SandboxSource --editor-source=<복사본> --engine --window --no-splash --graphics=d3d12 --showcase materials --showcase-focus M_CarPaint --ignore-input --fixed-frame-delta --frames <상한> --capture <A.png> --capture-after-supply <K>`. K는 299다 — 쿠킹 쇼케이스 시험(`CheckMaterialShowcase`)이 `ShowcaseFrames`(300) 실행의 299번째 프레임에 찍는 것과 같은 수다(노출이 같은 수만큼 적응한다). 종료 0, 원천 ready·EngineAssets 원천 모드·공급 로그·가라앉음 줄을 본다. Compiling이 0보다 큰 줄은 나오지 않을 수 있다(개정 141 — 실측: 머티리얼이 렌더에서 Ready가 되기 전에 묶음 공급이 끝나 Loading에서 바로 Supplied로 넘어갔다). 기본 머티리얼로 그린 프레임은 판정하지 않는다(5번).
   3. 그래프 바꾸기: 복사본의 `Sources/Showcase/Materials/M_CarPaint.rmaterial`에서 바탕색 lerp의 Constant3 둘(바탕 (0.32, 0.015, 0.03)·flake (0.9, 0.25, 0.2))을 모두 초록 계열로 바꾼다(R·G 자리 바꿈, 스크립트 안 Python). 그리고 `asset-reimport /Game/Showcase/Materials/M_CarPaint --source=<복사본 원천 파일> --project=<복사본>`으로 제자리에 다시 저장한다(id 유지). `asset-import --asset-id`는 쓰지 않는다 — 이미 있는 id는 거절한다. `--source`는 꼭 준다(빼면 기록된 원래 TestContent 원천을 다시 읽는다). Sandbox가 내려간 뒤다 — 원천 실행 중에는 DB 잠금을 쥐어(RocksStrata 39.3절 2 — 대기 0) 다른 프로세스가 저장할 수 없다.
   4. 실행 B: 같은 명령으로 캡처 B를 찍는다. 원천은 바뀐 패키지만 다시 쿠킹한다(나머지는 쿠킹 기록·너겟 재사용).
   5. 판정(직접 확인 — 사람 확인 아님): A의 M_CarPaint 구체는 빨간 클리어코트이고 쿠킹 쇼케이스 캡처와 같은 모양이다(표본: `ShowcaseProbes`의 M_CarPaint — 채널 0이 채널 1의 1.8배 이상, 37 이상). B는 같은 자리가 초록이다(같은 표본 자리에서 채널 1이 채널 0의 1.8배 이상, 37 이상). 다른 것은 같다. 이른 프레임 기본 머티리얼 모습은 판정하지 않는다(시점이 기계마다 다르다 — 공급 로그의 Compiling 줄이 근거다). 필요하면 `--capture-frame`이 작은 실행으로 눈으로만 본다.
@@ -292,6 +292,12 @@
 - **나눔.**
   - MDS-4a: `MaterialShowcaseSupply`와 `--capture-after-supply`. ES3 push 뒤에 한다(같은 `RunEngine`·host bridge 자리를 ES3이 고친다). 확인: 옵션 사용 오류(종료 2) 셋, 쿠킹 실행에서는 판정하지 않음(기존 `CheckMaterialShowcase` 회귀).
   - MDS-4b: 확인 스크립트와 실행 A·B. 캡처를 직접 확인하고 결과(가라앉은 프레임, 다시 쿠킹한 패키지 수, 표본 색)를 이 절에 적는다.
+- **MDS-4b 결과(개정 141, 2026-12-15, Windows D3D12 Debug, GTX 1060).**
+  - 첫 실행은 공급은 가라앉았으나 캡처가 빈 화면이었다. 장면 renderer가 Engine 셰이더 집합 교체를 따라가지 않아(시작 직후 같은 내용의 revision 1 교체 → 옛 집합 Retired) 매 프레임 HZB 셰이더가 NotReady였다. 렌더 RS0b6(3a40a8226 — Renderer 23.10절, `ReplaceEngineShaders`·첫 집합 revision 1)로 고친 뒤 다시 돌렸다. 공급 판정은 장면 pass 실패를 보지 않으므로(위 한계) 캡처 직접 확인이 실제 판정이다.
+  - 실행 A: 빈 쿠킹 루트에서 원천 준비 287 쿠킹·301 재사용, 공급 판정 259개(쇼케이스가 스폰한 머티리얼 전부), frame 806에 259 Supplied·0 Failed로 가라앉음, frame 1105(806 + 299)에 캡처, 종료 0, Error 0. 표본 (640, 378) 5×5 평균 (45.5, 20.6, 27.0) — 채널 0이 채널 1의 2.21배·37 이상(통과). 쿠킹 쇼케이스 시험의 같은 표본 (46.0, 20.7)과 같다.
+  - asset-reimport(Constant3 둘 R·G 바꿈) 종료 0.
+  - 실행 B: 원천 준비 1 쿠킹(M_CarPaint)·587 재사용, frame 823에 가라앉음, 종료 0, Error 0. 표본 (16.1, 52.7, 28.8) — 채널 1이 채널 0의 3.27배·37 이상(통과). A와 B에서 8 넘게 다른 화소 5247개는 모두 Car Paint 구체 사각형 (599–680, 319–400) 안이다(나머지 화면은 같다).
+  - 가라앉기 전 공급 로그는 Loading → Supplied만 있었다(Compiling 0 — 2번 주석).
 
 **단계.**
 

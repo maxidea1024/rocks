@@ -1,6 +1,7 @@
 #include <ScriptRuntime/ScriptRuntime.h>
 
 #include <Core/Error.h>
+#include <Platform/Fatal.h>
 #include "ScriptClasses.h"
 #include "ScriptModuleOrder.h"
 
@@ -110,12 +111,40 @@ Result<void> ScriptRuntime::AddModules(Span<const sparks::BytecodeModule* const>
         ++entered;
     }
 
+    const usize begin = modules_.Size();
     for (UniquePtr<sparks::VmLinkedModule>& made : fresh) {
         static_cast<void>(linked.TryPushBack(made.Get()));   // 예약했다
         static_cast<void>(modules_.TryPushBack(Move(made))); // 예약했다
     }
 
+    lastAdded_ = AddedGroup{begin,         modules.Size(),       bindings,
+                            scriptClasses, host_.BindingCount(), host_.ScriptClassCount()};
     return Result<void>::Success();
+}
+
+void ScriptRuntime::RemoveAddedModules(Span<const sparks::VmLinkedModule* const> linked) noexcept {
+    // 계약: 마지막으로 더한 묶음 그대로이고, 그 뒤 더한 것이 없고, 등록되지 않았다.
+    bool tail = !linked.IsEmpty() && linked.Size() == lastAdded_.count &&
+                lastAdded_.begin + lastAdded_.count == modules_.Size() &&
+                registeredModules_.Size() <= lastAdded_.begin;
+    for (usize at = 0; tail && at < linked.Size(); ++at) {
+        tail = modules_[lastAdded_.begin + at].Get() == linked[at];
+    }
+
+    if (!tail || host_.BindingCount() != lastAdded_.bindingsAfter ||
+        host_.ScriptClassCount() != lastAdded_.scriptClassesAfter) {
+        platform::Fatal("RemoveAddedModules was given modules that are not the last added, "
+                        "unregistered group");
+    }
+
+    for (usize at = modules_.Size(); at > lastAdded_.begin; --at) {
+        session_.DropModule(*modules_[at - 1]);
+        static_cast<void>(modules_.TryPopBack());
+    }
+
+    host_.TruncateBindings(lastAdded_.bindingsBefore);
+    host_.TruncateScriptClasses(lastAdded_.scriptClassesBefore);
+    lastAdded_ = AddedGroup{};
 }
 
 Result<void> ScriptRuntime::RegisterClasses(Span<const sparks::VmLinkedModule* const> group,
@@ -161,15 +190,17 @@ Result<void> ScriptRuntime::RegisterClasses(Span<const sparks::VmLinkedModule* c
 
     groupRegistering_ = false;
     // 탐침 대조(SR-D13)는 묶음을 모두 등록한 뒤다. 합류한 모듈(제공자가 앞에 있다)은 등록
-    // runtime이 이미 보았다.
-    for (usize module = firstModule; module < registeredModules_.Size(); ++module) {
+    // runtime이 이미 보았다. 탐침 하나를 회수하지 못하면(probeHeld_) 남은 대조를 건너뛴다 — 그
+    // 타입은 객체가 남아 되돌릴 수 없고, 대조가 이 호출의 마지막 실패 원인이다.
+    probeHeld_ = false;
+    for (usize module = firstModule; module < registeredModules_.Size() && !probeHeld_; ++module) {
         const RegisteredModule& range = registeredModules_[module];
         if (range.shared != nullptr && range.shared->providers > 1) {
             continue;
         }
 
         const usize begin = module > 0 ? registeredModules_[module - 1].classEnd : 0;
-        for (usize at = begin; at < range.classEnd; ++at) {
+        for (usize at = begin; at < range.classEnd && !probeHeld_; ++at) {
             if (auto probed = ProbeDefaults(*classes_[at], reason); !probed) {
                 return undo(probed.Error());
             }

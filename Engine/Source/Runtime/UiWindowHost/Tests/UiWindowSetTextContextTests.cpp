@@ -1,3 +1,5 @@
+#include "../../TextLayoutBackend/Tests/TextLibrariesTestSupport.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/String.h>
@@ -17,7 +19,10 @@
 #include <UiFramework/Text/TextKeyViewer.h>
 #include <UiFramework/Text/TextShaper.h>
 #include <UiRender/VectorImageAtlas.h>
+#include <TextLayout/FontFaceData.h>
+#include <TextLayoutBackend/TextLayoutBackend.h>
 #include <UiWindowHost/Text/FontText.h>
+#include <UiWindowHost/Text/FontTextShaper.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
 
 // 창 집합의 해석 문맥 공급자다(Docs/Design/Localization 9.2a절): 건 공급자가 지금 창과 나중에
@@ -117,8 +122,15 @@ public:
         return Result<void>::Success();
     }
 
+    bool ConsumeRepaint() noexcept override {
+        return osRepaint;
+    }
+
     String title;
     int32 titleSets = 0;
+    // OS가 매 Step 다시 그리기를 요청하는지다(기본 platform::Window와 같다). 거짓이면 바뀐 것이
+    // 없는 Step은 그리지 않는다(거리장 반영 다시 그리기 시험).
+    bool osRepaint = true;
     bool minimized = false;
     // 닫기 요청(시험이 켠다)과 그것을 지운 횟수다(33.15절 닫기 guard).
     bool closeRequested = false;
@@ -332,6 +344,44 @@ bool RegisterTitleBarIcons(VectorImageAtlas& icons) noexcept {
         }
     }
 
+    return true;
+}
+
+constexpr const char* DistanceFieldFontPath =
+    "Engine/Source/ThirdParty/TestFontRoboto/roboto-3-classic-v3.016/hinted/static/"
+    "Roboto-Regular.ttf";
+// 거리장 견본 레이블 크기다(24 pt = 96 DPI 32 px).
+constexpr float DistanceFieldLabelSize = 24.0f;
+
+// font를 거리장 설정을 켠 Roboto Regular 하나로 준비하고 정책을 Msdf로 둔다.
+bool InitializeDistanceFieldFont(Allocator& allocator, FontText& font) noexcept {
+    if (!textlayouttest::EnsureTextLibraries()) {
+        return false;
+    }
+
+    auto backend = text::CreateTextBackend({.allocator = &allocator});
+    Array<uint8> bytes(allocator);
+    if (!backend || !textlayouttest::ReadTestFile(DistanceFieldFontPath, bytes)) {
+        return false;
+    }
+
+    auto data =
+        text::FontFaceData::TryCreate(allocator, Span<const uint8>(bytes.Data(), bytes.Size()));
+    if (!data) {
+        return false;
+    }
+
+    text::FontDistanceFieldSettings settings;
+    settings.enabled = true;
+    const text::CompositeTypefaceEntry regular[] = {
+        {.name = "Regular", .face = {.data = Move(data.Value()), .distanceField = settings}}};
+    if (!font.Initialize(Move(backend.Value()), {.defaultTypeface = regular})) {
+        return false;
+    }
+
+    text::FontRasterPolicy policy;
+    policy.mode = text::FontRasterMode::Msdf;
+    font.SetRasterPolicy(policy);
     return true;
 }
 
@@ -837,6 +887,109 @@ TEST(UiWindowHost_TextKeyViewerReachesEveryWindow) {
     REQUIRE(windows.SetTextKeyViewer({}));
     CHECK(!PressKeyViewerOver(firstApp, *first.Value()));
     CHECK(!PressKeyViewerOver(secondApp, *second.Value()));
+}
+
+// 거리장 글리프는 셰이핑 때 자리표시로 그려지고 생성 작업이 남는다. 그 Step 끝의 Pump가 생성
+// Task를 띄우고(다음 Step까지 기다리지 않는다), Task가 끝난 뒤 Step의 Pump가 반영해 그 Step이 창을
+// 그린다. 자리와 metric이 같아 다시 셰이핑하지 않고 batch도 같으므로, 반영 횟수가 아니면 그 Step은
+// 그리지 않는다(바로 다음 조용한 Step이 그리지 않는 것으로 확인한다 — Docs/Design/UiToolkit 49.2절
+// UO1b4).
+TEST(UiWindowHost_DistanceFieldGlyphsRepaintAfterGeneration) {
+    SystemAllocator allocator;
+    NullUiRenderer renderer(allocator);
+    FontText font(allocator, renderer);
+    REQUIRE(InitializeDistanceFieldFont(allocator, font));
+    VectorImageAtlas icons(allocator, renderer);
+    UiWindowSet windows(allocator, renderer, {}, icons, {});
+    windows.SetFontText(&font);
+
+    auto shaper = SharedPtr<FontTextShaper>::TryMake(allocator, allocator, font);
+    auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    auto native = UniquePtr<FakeTextWindow>::TryMake(allocator, allocator);
+    REQUIRE(shaper && label && native);
+    native.Value()->osRepaint = false;
+    REQUIRE(label.Value()->BindText(Invariant("Field"), shaper.Value(),
+                                    FontStyle{.size = DistanceFieldLabelSize}));
+    auto window = windows.Add(UniquePtr<platform::Window>(Move(native.Value())), label.Value(),
+                              Invariant("Main"));
+    REQUIRE(window);
+    // 반영은 소유 스레드의 Pump만 하므로 Task가 끝났어도 다음 Step 전에는 남은 작업으로 센다.
+    REQUIRE(windows.Step());
+    CHECK(font.PendingDistanceFieldCount() > 0);
+    const uint64 generation = font.ShapingGeneration();
+
+    REQUIRE(font.WaitDistanceFieldTask());
+    auto replaced = windows.Step();
+    REQUIRE(replaced);
+    CHECK(replaced.Value());
+    CHECK(font.PendingDistanceFieldCount() == 0);
+    CHECK(font.ShapingGeneration() == generation);
+
+    // 남은 작업이 없으면 Pump는 Task를 띄우지 않고 창도 다시 그리지 않는다.
+    auto quiet = windows.Step();
+    REQUIRE(quiet);
+    CHECK(!quiet.Value());
+    CHECK(font.PendingDistanceFieldCount() == 0);
+    REQUIRE(font.WaitDistanceFieldTask());
+}
+
+// 막는 작업의 모달 프레임도 거리장 생성을 이어 간다(바깥 Step이 돌지 않는다 — 49.2절 UO1b4).
+// 모달 프레임은 Task를 거둬 반영하고 남은 작업의 Task를 띄우며, 반영한 프레임은 맨 위 모달을 다시
+// 그린다.
+TEST(UiWindowHost_ModalFramePumpsDistanceFields) {
+    SystemAllocator allocator;
+    NullUiRenderer renderer(allocator);
+    FontText font(allocator, renderer);
+    REQUIRE(InitializeDistanceFieldFont(allocator, font));
+    VectorImageAtlas icons(allocator, renderer);
+    UiWindowSet windows(allocator, renderer, {}, icons, {});
+    windows.SetFontText(&font);
+    windows.SetWindowFactory(UiWindowSet::WindowFactory::CreateLambda(
+        [&allocator](
+            const platform::WindowDesc& desc) noexcept -> Result<UniquePtr<platform::Window>> {
+            auto window = UniquePtr<FakeTextWindow>::TryMake(allocator, allocator, desc.frame);
+            if (!window) {
+                return Result<UniquePtr<platform::Window>>::Failure(window.Error());
+            }
+
+            window.Value()->osRepaint = false;
+            return Result<UniquePtr<platform::Window>>::Success(
+                UniquePtr<platform::Window>(Move(window.Value())));
+        }));
+
+    auto shaper = SharedPtr<FontTextShaper>::TryMake(allocator, allocator, font);
+    auto ownerContent = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    auto modalLabel = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    auto native = UniquePtr<FakeTextWindow>::TryMake(allocator, allocator);
+    REQUIRE(shaper && ownerContent && modalLabel && native);
+    REQUIRE(modalLabel.Value()->BindText(Invariant("Field"), shaper.Value(),
+                                         FontStyle{.size = DistanceFieldLabelSize}));
+    auto owner = windows.Add(UniquePtr<platform::Window>(Move(native.Value())),
+                             ownerContent.Value(), Invariant("Owner"));
+    REQUIRE(owner);
+    REQUIRE(windows.Step());
+    auto opened = windows.AddModalWindow({.title = Invariant("Modal"), .size = {160, 100}},
+                                         modalLabel.Value(), *owner.Value());
+    REQUIRE(opened);
+
+    // 첫 모달 프레임이 자리표시로 그리고 작업을 남긴다. 다음 프레임이 Task를 띄운다.
+    REQUIRE(windows.PumpModalFrame());
+    CHECK(font.PendingDistanceFieldCount() > 0);
+    REQUIRE(windows.PumpModalFrame());
+    CHECK(font.PendingDistanceFieldCount() > 0);
+    REQUIRE(font.WaitDistanceFieldTask());
+
+    // Task가 끝난 뒤의 모달 프레임이 반영하고 모달을 다시 그린다. 바로 다음 프레임은 조용하다.
+    auto replaced = windows.PumpModalFrame();
+    REQUIRE(replaced);
+    CHECK(replaced.Value());
+    CHECK(font.PendingDistanceFieldCount() == 0);
+    auto quiet = windows.PumpModalFrame();
+    REQUIRE(quiet);
+    CHECK(!quiet.Value());
+    REQUIRE(windows.CloseModalWindow(opened.Value()));
+    REQUIRE(windows.Step());
+    REQUIRE(font.WaitDistanceFieldTask());
 }
 
 } // namespace window_text_context_tests_file

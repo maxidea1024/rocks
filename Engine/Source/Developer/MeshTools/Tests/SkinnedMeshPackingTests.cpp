@@ -1,8 +1,9 @@
-#include <Mesh/Tests/NoClothingTestData.h>
 #include <Base/Endian.h>
 #include <Core/Math/Float16.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
+#include <Mesh/SkeletalMesh/Clothing/ClothRenderMappingCodec.h>
+#include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
 #include <GraphicsTypes/VertexFormat.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshSourceLod.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshValidation.h>
@@ -13,7 +14,8 @@
 // 스킨 메시 쿠킹 LOD 패킹 시험이다(Docs/Design/MeshAnimationAssets 6.7.1절 6·6.7.2절 1·7): 배치
 // 순서(정적 stream → 영향 번호 → 가중치 → 프로필 → morph → index)와 16 byte 정렬, 영향 4·8칸, 번호
 // UByte4·UShort4 경계(bone map 256·257개), 가중치 8·16비트, 프로필·morph 이름과 byte(Δ half, w =
-// 0), LOD 머티리얼 맵 굽기, 인자 오류, 결정성, 로드 검증 통과.
+// 0), LOD 머티리얼 맵 굽기, 인자 오류, 결정성, 로드 검증 통과, 천 매핑 stream(morph 다음·index 앞,
+// 섹션 순서, 영향 1·5, 수·순서 오류 — Docs/Design/ClothSimulation 8.9절 4).
 using namespace rocks;
 namespace skinned_mesh_packing_tests_file {
 
@@ -83,14 +85,16 @@ constexpr uint16 HalfOnePlusTwoUlp = 0x3C02;
 
 Result<void> Pack(const SkinnedMeshBuildResult& built, Array<uint8>& bytes, SkinnedRenderLod& lod,
                   Span<const int32> map = {}, Span<const Name> profiles = {},
-                  Span<const Name> morphs = {}) noexcept {
+                  Span<const Name> morphs = {},
+                  Span<const SkinnedClothSectionPack> cloth = {}) noexcept {
     return PackSkinnedMeshLod(built, MeshBuildSettings{}, Span<const MeshSectionInfo>(), map,
-                              TestSlots, MeshColorFormat::Bgra8Unorm, profiles, morphs, bytes, lod);
+                              TestSlots, MeshColorFormat::Bgra8Unorm, profiles, morphs, cloth,
+                              bytes, lod);
 }
 
 // 패킹 결과가 로드 검증(모양·bulk 값)을 통과하는지다. boneCount는 메시 본 수다.
 bool Validates(Allocator& allocator, const SkinnedRenderLod& lod, Span<const uint8> bytes,
-               usize boneCount) noexcept {
+               usize boneCount, Span<const ClothingData* const> clothing = {}) noexcept {
     SkeletalMeshRenderData data(allocator);
     SkinnedRenderLod copy(allocator);
     copy.vertexCount = lod.vertexCount;
@@ -109,7 +113,8 @@ bool Validates(Allocator& allocator, const SkinnedRenderLod& lod, Span<const uin
         !copy.boneMap.TryAppend(lod.boneMap.View()) ||
         !copy.requiredBones.TryAppend(lod.requiredBones.View()) ||
         !copy.morphTargets.TryAppend(lod.morphTargets.View()) ||
-        !copy.skinWeightProfiles.TryAppend(lod.skinWeightProfiles.View())) {
+        !copy.skinWeightProfiles.TryAppend(lod.skinWeightProfiles.View()) ||
+        !copy.clothSections.TryAppend(lod.clothSections.View())) {
         return false;
     }
 
@@ -117,8 +122,8 @@ bool Validates(Allocator& allocator, const SkinnedRenderLod& lod, Span<const uin
         return false;
     }
 
-    return ValidateSkeletalMeshRenderData(data, boneCount, mesh_test::NoClothing()).IsOk() &&
-           ValidateSkinnedRenderLodBulk(data.lods[0], 0, mesh_test::NoClothing(), bytes).IsOk();
+    return ValidateSkeletalMeshRenderData(data, boneCount, clothing).IsOk() &&
+           ValidateSkinnedRenderLodBulk(data.lods[0], 0, clothing, bytes).IsOk();
 }
 
 } // namespace
@@ -358,6 +363,133 @@ TEST(SkinnedMeshPacking_Deterministic) {
     CHECK(first.Size() == second.Size() &&
           platform::MemoryEquals(first.Data(), second.Data(), first.Size()));
     CHECK(Validates(allocator, lod, second.View(), 3));
+}
+
+// 시험 매핑 값이다(위치 성분이 번호라 byte로 어느 매핑인지 안다).
+ClothRenderMapping PackTestMapping(uint32 number) noexcept {
+    ClothRenderMapping mapping;
+    mapping.positionBaryCoordsAndDist = Vec4(static_cast<float>(number), 0.25f, 0.5f, 1.0f);
+    mapping.sourceIndices[0] = static_cast<uint16>(number);
+    mapping.weight = 1.0f;
+    return mapping;
+}
+
+// 천 매핑: 섹션 둘(정점 0–2·3–5)에 영향 1·5 매핑을 얹으면 morph 다음·index 앞에 천 섹션 순서로
+// 16 byte 정렬 stream이 생기고 byte는 WriteClothRenderMapping 그대로다. 오류: 섹션 번호 역순·같음,
+// 범위 밖, 영향 수 1·5 아님, 매핑 수 불일치, 삼각형 0 섹션.
+TEST(SkinnedMeshPacking_ClothMappings) {
+    SystemAllocator allocator;
+    SkinnedMeshBuildResult built(allocator);
+    Fill(built, 6, MeshCookedInfluencesLow, 2, false);
+    MeshBuildSection second = built.mesh.sections[0];
+    built.mesh.sections[0].triangleCount = 1;
+    built.mesh.sections[0].maxVertex = 2;
+    second.firstIndex = 3;
+    second.triangleCount = 1;
+    second.minVertex = 3;
+    second.maxVertex = 5;
+    REQUIRE(built.mesh.sections.TryPushBack(second));
+    MorphTargetBuild morph(allocator);
+    REQUIRE(morph.deltas.TryPushBack(
+        MorphTargetDelta{0, Vec3(1.0f, 0.0f, 0.0f), Vec3(0.0f, 0.0f, 0.0f)}));
+    REQUIRE(built.morphTargets.TryPushBack(Move(morph)));
+    NamePool names(allocator);
+    REQUIRE(names.Initialize());
+    const Name morphNames[1] = {names.TryIntern("Smile").Value()};
+
+    Array<ClothRenderMapping> single(allocator);
+    Array<ClothRenderMapping> multiple(allocator);
+    for (uint32 index = 0; index < 3; ++index) {
+        REQUIRE(single.TryPushBack(PackTestMapping(index)));
+    }
+
+    for (uint32 index = 0; index < 3 * ClothRenderInfluencesMultiple; ++index) {
+        REQUIRE(multiple.TryPushBack(PackTestMapping(100 + index)));
+    }
+
+    SkinnedClothSectionPack cloth[2];
+    cloth[0].section.sectionIndex = 0;
+    cloth[0].section.dataIndex = 1;
+    cloth[0].section.clothLod = 2;
+    cloth[0].mappings = single.View();
+    cloth[1].section.sectionIndex = 1;
+    cloth[1].section.influenceCount = ClothRenderInfluencesMultiple;
+    cloth[1].mappings = multiple.View();
+    // 넘긴 mappings stream 값은 보지 않는다.
+    cloth[1].section.mappings = MeshRenderStream{MeshRenderStreamNone, 7, 9};
+    Array<uint8> bytes(allocator);
+    SkinnedRenderLod lod(allocator);
+    REQUIRE(Pack(built, bytes, lod, {}, {}, Span<const Name>(morphNames),
+                 Span<const SkinnedClothSectionPack>(cloth)));
+    REQUIRE(lod.clothSections.Size() == 2);
+    const SkinnedClothSection& first = lod.clothSections[0];
+    const SkinnedClothSection& last = lod.clothSections[1];
+    const SkinnedMorphTarget& smile = lod.morphTargets[0];
+    CHECK(first.sectionIndex == 0 && first.dataIndex == 1 && first.clothLod == 2 &&
+          first.influenceCount == ClothRenderInfluencesSingle);
+    CHECK(last.sectionIndex == 1 && last.influenceCount == ClothRenderInfluencesMultiple);
+    CHECK(first.mappings.vertexFormat == MeshRenderStreamNone &&
+          first.mappings.byteSize == 3 * ClothRenderMappingBytes &&
+          last.mappings.byteSize == 15 * ClothRenderMappingBytes);
+    CHECK(Aligned(first.mappings) && Aligned(last.mappings) &&
+          first.mappings.offset >= smile.deltas.offset + smile.deltas.byteSize &&
+          last.mappings.offset >= first.mappings.offset + first.mappings.byteSize &&
+          lod.indices.offset >= last.mappings.offset + last.mappings.byteSize);
+    uint8 expected[ClothRenderMappingBytes];
+    WriteClothRenderMapping(single[2], expected);
+    CHECK(platform::MemoryEquals(bytes.Data() + first.mappings.offset + 2 * ClothRenderMappingBytes,
+                                 expected, ClothRenderMappingBytes));
+    WriteClothRenderMapping(multiple[14], expected);
+    CHECK(platform::MemoryEquals(bytes.Data() + last.mappings.offset + 14 * ClothRenderMappingBytes,
+                                 expected, ClothRenderMappingBytes));
+    CHECK(ReadClothRenderMapping(bytes.Data() + last.mappings.offset).sourceIndices[0] == 100);
+
+    // 로드 검증(Docs/Design/ClothSimulation 7.7.4·7.7.5절)을 통과한다: 천 0(LOD 하나, sim 정점·법선
+    // 115 — 매핑 번호 100–114)과 천 1(LOD 셋, lodMap[0] = 2, LOD 2 sim 정점·법선 3 — 매핑 번호
+    // 0–2).
+    ClothingData cape(allocator);
+    ClothingData skirt(allocator);
+    REQUIRE(cape.lods.TryPushBack(ClothingLod(allocator)) && cape.lodMap.TryPushBack(0));
+    REQUIRE(cape.lods[0].simMesh.positions.TryResize(115) &&
+            cape.lods[0].simMesh.normals.TryResize(115));
+    for (uint32 index = 0; index < 3; ++index) {
+        REQUIRE(skirt.lods.TryPushBack(ClothingLod(allocator)));
+    }
+
+    REQUIRE(skirt.lodMap.TryPushBack(2) && skirt.lods[2].simMesh.positions.TryResize(3) &&
+            skirt.lods[2].simMesh.normals.TryResize(3));
+    const ClothingData* clothing[2] = {&cape, &skirt};
+    CHECK(Validates(allocator, lod, bytes.View(), 2, Span<const ClothingData* const>(clothing)));
+    // sim 정점이 하나 모자라면 매핑 번호가 범위 밖이다.
+    REQUIRE(skirt.lods[2].simMesh.positions.TryResize(2) &&
+            skirt.lods[2].simMesh.normals.TryResize(2));
+    CHECK(!Validates(allocator, lod, bytes.View(), 2, Span<const ClothingData* const>(clothing)));
+
+    // 다시 패킹하면 앞 천 섹션을 지운다.
+    REQUIRE(Pack(built, bytes, lod, {}, {}, Span<const Name>(morphNames)));
+    CHECK(lod.clothSections.IsEmpty());
+
+    const auto rejected = [&](SkinnedClothSectionPack* sections, usize count) {
+        return Pack(built, bytes, lod, {}, {}, Span<const Name>(morphNames),
+                    Span<const SkinnedClothSectionPack>(sections, count))
+                   .Error() == ErrorCode::InvalidArgument;
+    };
+
+    SkinnedClothSectionPack reversed[2] = {cloth[1], cloth[0]};
+    CHECK(rejected(reversed, 2));
+    SkinnedClothSectionPack same[2] = {cloth[0], cloth[0]};
+    CHECK(rejected(same, 2));
+    SkinnedClothSectionPack outside = cloth[0];
+    outside.section.sectionIndex = 2;
+    CHECK(rejected(&outside, 1));
+    SkinnedClothSectionPack influences = cloth[0];
+    influences.section.influenceCount = 4;
+    CHECK(rejected(&influences, 1));
+    SkinnedClothSectionPack shortMappings = cloth[1];
+    shortMappings.mappings = multiple.View().Slice(0, 14);
+    CHECK(rejected(&shortMappings, 1));
+    built.mesh.sections[0].triangleCount = 0;
+    CHECK(rejected(&cloth[0], 1));
 }
 
 } // namespace skinned_mesh_packing_tests_file

@@ -1,4 +1,5 @@
 #include <Renderer/VolumetricFog.h>
+#include <Renderer/LocalFogVolume.h>
 
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
@@ -296,13 +297,27 @@ Vec4d EvaluateVolumetricFogColumnAtDepth(const RenderHeightFogDesc& fog,
         const double centerDistance =
             VolumetricFogDepthFromZSlice(slice + 0.5, volume.zParams) / inputs.cosToForward;
         const Vec3d position = inputs.cameraLocation + inputs.rayDirection * centerDistance;
-        const double extinction = VolumetricFogExtinction(fog, position.z);
-        const Vec3d scattering = fog.volumetricFogAlbedo * extinction;
+        double extinction = VolumetricFogExtinction(fog, position.z);
+        Vec3d scattering = fog.volumetricFogAlbedo * extinction;
+        Vec3d sliceEmissive = emissive;
+        // 지역 안개 볼륨 주입(40.5f절 LFV2): froxel 앞·뒤 면은 slice 경계까지 광선 거리다.
+        if (inputs.localFogVolumes != nullptr && inputs.localFogVolumes->intoVolumetricFog) {
+            const LocalFogVolumeView& local = *inputs.localFogVolumes;
+            const LocalFogVolumeMedium medium = EvaluateLocalFogVolumeFroxelMedium(
+                local.instances.View(), inputs.rayDirection * centerDistance,
+                VolumetricFogDepthFromZSlice(slice, volume.zParams) / inputs.cosToForward,
+                VolumetricFogDepthFromZSlice(slice + 1.0, volume.zParams) / inputs.cosToForward,
+                local.globalStartDistance, local.maxDensityIntoVolumetricFog, inputs.emissive);
+            extinction += medium.extinction;
+            scattering = scattering + medium.scattering;
+            sliceEmissive = sliceEmissive + medium.emissive;
+        }
+
         // 산란광 = 광원 색 × 위상 + sky(40.5b절 VF2r — 위상 없음)다.
         const Vec3d lighting = inputs.lightColor * phase + inputs.skyLighting;
         const Vec3d source =
             Vec3d(lighting.x * scattering.x, lighting.y * scattering.y, lighting.z * scattering.z) +
-            emissive;
+            sliceEmissive;
         const double step = centerDistance - previousDistance;
         previousDistance = centerDistance;
         accumulated += step;

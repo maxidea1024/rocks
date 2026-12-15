@@ -76,6 +76,7 @@
 #include <UiWindowHost/Text/FontTextShaper.h>
 #include <UiWindowHost/Text/UiFontSettings.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
+#include <World/WorldSubsystemCatalog.h>
 
 namespace rocks::editor {
 
@@ -344,7 +345,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 셸 레벨 재료다(24.5절 세부 9): 패널이 레벨 세션을 빌리고(패널 내용은 독 영역이 쥔다 — 독
     // 영역보다 오래 산다) 메뉴·창 제목·닫기 guard가 쓰므로 독 영역·등록부·창 집합보다 먼저 만들어
     // 나중에 부순다. 에셋 재료보다는 먼저 부서진다(세션 closer).
-    ShellLevels levels(allocator, assets, shaper.Value());
+    // 편집 World는 모듈 subsystem catalog와 셸 설정 문맥으로 연다(40장 STD219·STD221 — 엔진
+    // 묶음은 Main이 셸 앞에서 세웠다).
+    ShellLevels levels(allocator, assets, shaper.Value(),
+                       args.modules->Services().Find<WorldSubsystemCatalog>(), args.settings);
     if (auto initialized = levels.Initialize(shellCommands.Generic(), shellCommands.MainFrame(),
                                              commands.Bindings());
         !initialized) {
@@ -362,7 +366,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 셸 Tryout 재료다(35.13절 2 — 레벨 세션을 관찰하므로 레벨 재료 뒤에 만들어 먼저 부순다).
     // 소멸이 세션을 끝내고 엔진 묶음을 놓는다(창 집합보다 나중에 부서진다).
     ShellTryout tryout(allocator, *args.modules, levels, notifications, args.settings,
-                       assets.Session().Layout(), args.previewTextService);
+                       assets.Session().Layout(), &assetSource,
+                       {args.bootTryoutSettings, args.bootTryoutState}, args.previewTextService);
     if (auto initialized = tryout.Initialize(shellCommands.PlayWorld(), commands.Bindings());
         !initialized) {
         Log::Error(LogEditorFramework, "The Tryout commands could not be made ({Error})",

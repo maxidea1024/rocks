@@ -8,6 +8,7 @@
 #include <Object/ObjectRefArray.h>
 #include <Plume/PlumeScriptRole.h>
 #include <Plume/PlumeScriptVersion.h>
+#include <Plume/PlumeStoredParameter.h>
 
 namespace rocks {
 
@@ -28,7 +29,7 @@ class ROCKS_PLUME_API PlumeScript final : public Asset {
 public:
     explicit PlumeScript(Allocator& allocator) noexcept
 #if ROCKS_WITH_EDITOR_DATA
-        : versions(allocator)
+        : versions(allocator), liveConstants(allocator)
 #endif
     {
         (void)allocator;
@@ -42,6 +43,10 @@ public:
     ROCKS_PROPERTY(EditorOnly) Guid exposedVersion;
     // 거짓이면 버전 하나만 쓰고 버전 패널을 숨긴다(UE bVersioningEnabled 기본 거짓).
     ROCKS_PROPERTY(EditorOnly) bool versioningEnabled = false;
+    // 단계 스크립트의 즉시 상수·static 값이다(UE RapidIterationParameters — 스택이 정한 모듈 입력
+    // 값, 이름은 "Constants.<이미터>.<모듈>.<입력>" 꼴). 시스템 컴파일 요청이 모은다(06.12.11
+    // PU4e2).
+    ROCKS_PROPERTY(EditorOnly) Array<PlumeStoredParameter> liveConstants;
 #endif
 };
 

@@ -1,0 +1,777 @@
+#include <Plume/PlumeCompiledFormat.h>
+
+#include "PlumeAllocator.h"
+#include "PlumeLog.h"
+
+#include <Core/Encoding/ByteReader.h>
+#include <Core/Move.h>
+#include <Core/Text/Name.h>
+#include <Plume/PlumeEmitterNameRules.h>
+#include <Plume/PlumeEngineConstants.h>
+#include <Plume/PlumeTypeLayout.h>
+#include <Plume/PlumeTypeRegistry.h>
+
+namespace rocks {
+
+namespace {
+
+// 문자열·값 byte 정렬과 바이트 코드 정렬이다(06.12.11 PU4e3 공통 꼴).
+constexpr usize CompiledReadTextAlignment = 4;
+constexpr usize CompiledReadBytecodeAlignment = 8;
+// 이미터 표지 bit다.
+constexpr uint32 CompiledReadEnabledFlag = 1u << 0;
+constexpr uint32 CompiledReadPersistentIdsFlag = 1u << 1;
+constexpr uint32 CompiledReadKnownFlags = CompiledReadEnabledFlag | CompiledReadPersistentIdsFlag;
+// 활성 이미터의 스크립트 수다(입자 생성·갱신).
+constexpr uint32 CompiledReadEmitterScripts = 2;
+// 근원 없음 번호다.
+constexpr int32 CompiledReadNone = -1;
+// 이름 표 첫 마디다.
+constexpr StringView CompiledReadEnginePrefix = "Engine.";
+constexpr StringView CompiledReadUserPrefix = "User.";
+
+// 구역 이름이다(로그 원인 칸).
+constexpr const char* CompiledReadSectionNames[PlumeCompiledSectionCount] = {
+    "SystemScripts", "EmitterScripts", "ParticleLayouts",  "SystemLayout", "ParameterLayouts",
+    "PortBindings",  "LiveConstants",  "RendererBindings", "Stats"};
+
+Result<void> CompiledReadCorrupt(PlumeCompiledSection section, const char* cause) noexcept {
+    Log::Error(LogPlume, "Compiled Plume system data is corrupt in {Section}: {Cause}",
+               CompiledReadSectionNames[static_cast<uint32>(section) - 1], cause);
+    return Result<void>::Failure(ErrorCode::CorruptData);
+}
+
+// 구역 하나를 읽는 cursor다. 첫 실패 원인을 남긴다.
+struct CompiledReadCursor {
+    CompiledReadCursor(PlumeCompiledSection sectionIn, Span<const uint8> bytes) noexcept
+        : section(sectionIn), reader(bytes) {
+    }
+
+    bool Fail(const char* why) noexcept {
+        if (cause == nullptr) {
+            cause = why;
+        }
+
+        reader.MarkFailed();
+        return false;
+    }
+
+    Result<void> Corrupt() const noexcept {
+        return CompiledReadCorrupt(section, cause != nullptr ? cause : "unknown cause");
+    }
+
+    bool U32(uint32& value) noexcept {
+        value = reader.ReadU32LE();
+        return !reader.Failed() || Fail("a value runs past the section");
+    }
+
+    bool I32(int32& value) noexcept {
+        uint32 bits = 0;
+        if (!U32(bits)) {
+            return false;
+        }
+
+        value = static_cast<int32>(bits);
+        return true;
+    }
+
+    bool U64(uint64& value) noexcept {
+        value = reader.ReadU64LE();
+        return !reader.Failed() || Fail("a value runs past the section");
+    }
+
+    bool Pad(usize alignment) noexcept {
+        const usize rest = reader.Position() % alignment;
+        if (rest == 0) {
+            return true;
+        }
+
+        const Span<const uint8> padding = reader.Take(alignment - rest);
+        if (reader.Failed()) {
+            return Fail("padding runs past the section");
+        }
+
+        for (const uint8 value : padding) {
+            if (value != 0) {
+                return Fail("a padding byte is not zero");
+            }
+        }
+
+        return true;
+    }
+
+    // uint32 길이 + byte, alignment 정렬이다.
+    bool Bytes(Span<const uint8>& out, usize alignment) noexcept {
+        uint32 length = 0;
+        if (!U32(length)) {
+            return false;
+        }
+
+        if (!reader.CanRead(length)) {
+            return Fail("a length runs past the section");
+        }
+
+        out = reader.Take(length);
+        return Pad(alignment);
+    }
+
+    bool Text(StringView& out) noexcept {
+        Span<const uint8> bytes;
+        if (!Bytes(bytes, CompiledReadTextAlignment)) {
+            return false;
+        }
+
+        out = StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size());
+        return static_cast<bool>(out.ValidateUtf8()) || Fail("text is not UTF-8");
+    }
+
+    bool Type(PlumeTypeId& out) noexcept {
+        StringView name;
+        if (!Text(name)) {
+            return false;
+        }
+
+        auto found = PlumeTypeRegistry::Find(name);
+        if (!found) {
+            return Fail("a type name is not registered");
+        }
+
+        out = found.Value();
+        return true;
+    }
+
+    bool Role(PlumeScriptRole expected) noexcept {
+        uint32 role = 0;
+        if (!U32(role)) {
+            return false;
+        }
+
+        if (role > static_cast<uint32>(PlumeScriptRole::SystemUpdate)) {
+            return Fail("a script role is unknown");
+        }
+
+        return role == static_cast<uint32>(expected) || Fail("script roles are out of order");
+    }
+
+    bool End() noexcept {
+        return reader.AtEnd() || Fail("the section has bytes left over");
+    }
+
+    PlumeCompiledSection section;
+    ByteReader reader;
+    const char* cause = nullptr;
+};
+
+// 바이트 코드 하나를 script에 복사한다. 형식 오류는 cursor에, 할당 실패는 OutOfMemory다.
+Result<bool> CompiledReadScript(CompiledReadCursor& cursor, PlumeScriptRole role,
+                                PlumeCompiledScriptData& script) noexcept {
+    Span<const uint8> bytecode;
+    if (!cursor.Role(role) || !cursor.Bytes(bytecode, CompiledReadBytecodeAlignment)) {
+        return Result<bool>::Success(false);
+    }
+
+    if (bytecode.IsEmpty()) {
+        return Result<bool>::Success(cursor.Fail("a bytecode is empty"));
+    }
+
+    script.role = role;
+    if (!script.bytecode.TryAppend(bytecode)) {
+        return Result<bool>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<bool>::Success(true);
+}
+
+// 변수 목록으로 layout을 다시 만든다.
+Result<bool> CompiledReadLayout(CompiledReadCursor& cursor, PlumeDataSetLayout& layout) noexcept {
+    uint32 count = 0;
+    if (!cursor.U32(count)) {
+        return Result<bool>::Success(false);
+    }
+
+    for (uint32 index = 0; index < count; ++index) {
+        StringView name;
+        PlumeTypeId type;
+        if (!cursor.Text(name) || !cursor.Type(type)) {
+            return Result<bool>::Success(false);
+        }
+
+        auto added = layout.AddVariable(name, type);
+        if (!added) {
+            if (added.Error() == ErrorCode::OutOfMemory) {
+                return Result<bool>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            return Result<bool>::Success(
+                cursor.Fail("the layout cannot be rebuilt (duplicate or invalid variable)"));
+        }
+    }
+
+    return Result<bool>::Success(true);
+}
+
+bool CompiledReadStateIndex(int32 index, const PlumeDataSetLayout& layout) noexcept {
+    return index == CompiledReadNone || (index >= 0 && index < layout.VariableCount());
+}
+
+// 읽기 결과 전달이다(성공·형식 오류·할당 실패).
+Result<void> CompiledReadFinish(Result<bool> read, CompiledReadCursor& cursor) noexcept {
+    if (!read) {
+        return Result<void>::Failure(read.Error());
+    }
+
+    if (!read.Value() || !cursor.End()) {
+        return cursor.Corrupt();
+    }
+
+    return Result<void>::Success();
+}
+
+Result<bool> CompiledReadSystemScripts(CompiledReadCursor& cursor,
+                                       PlumeCompiledSystemData& data) noexcept {
+    auto spawn = CompiledReadScript(cursor, PlumeScriptRole::SystemSpawn, data.systemSpawn);
+    if (!spawn || !spawn.Value()) {
+        return spawn;
+    }
+
+    return CompiledReadScript(cursor, PlumeScriptRole::SystemUpdate, data.systemUpdate);
+}
+
+Result<bool> CompiledReadSystemLayout(CompiledReadCursor& cursor,
+                                      PlumeCompiledSystemData& data) noexcept {
+    auto layout = CompiledReadLayout(cursor, data.instanceLayout);
+    if (!layout || !layout.Value()) {
+        return layout;
+    }
+
+    if (!cursor.I32(data.systemExecutionState)) {
+        return Result<bool>::Success(false);
+    }
+
+    return Result<bool>::Success(
+        CompiledReadStateIndex(data.systemExecutionState, data.instanceLayout) ||
+        cursor.Fail("the system execution state index is outside the system layout"));
+}
+
+// 이미터 하나다(이름 검사·겹침은 앞 이미터들과).
+Result<bool> CompiledReadEmitter(CompiledReadCursor& cursor, PlumeCompiledSystemData& data,
+                                 PlumeCompiledEmitterData& emitter) noexcept {
+    StringView name;
+    uint32 flags = 0;
+    uint32 scripts = 0;
+    if (!cursor.U64(emitter.id.high) || !cursor.U64(emitter.id.low) || !cursor.Text(name)) {
+        return Result<bool>::Success(false);
+    }
+
+    if (!PlumeIsValidEmitterName(name)) {
+        return Result<bool>::Success(cursor.Fail("an emitter name is not valid"));
+    }
+
+    for (const PlumeCompiledEmitterData& earlier : data.emitters) {
+        if (earlier.id == emitter.id || EqualsIgnoringAsciiCase(earlier.name.View(), name)) {
+            return Result<bool>::Success(cursor.Fail("an emitter id or name appears twice"));
+        }
+    }
+
+    if (!emitter.name.TryAppend(name)) {
+        return Result<bool>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (!cursor.U32(flags) || !cursor.U32(scripts)) {
+        return Result<bool>::Success(false);
+    }
+
+    if ((flags & ~CompiledReadKnownFlags) != 0) {
+        return Result<bool>::Success(cursor.Fail("emitter flags have unknown bits"));
+    }
+
+    emitter.enabled = (flags & CompiledReadEnabledFlag) != 0;
+    emitter.persistentIds = (flags & CompiledReadPersistentIdsFlag) != 0;
+    if (scripts != (emitter.enabled ? CompiledReadEmitterScripts : 0)) {
+        return Result<bool>::Success(
+            cursor.Fail("the emitter script count does not match its enabled flag"));
+    }
+
+    if (emitter.enabled) {
+        auto spawn =
+            CompiledReadScript(cursor, PlumeScriptRole::ParticleSpawn, emitter.particleSpawn);
+        if (!spawn || !spawn.Value()) {
+            return spawn;
+        }
+
+        auto update =
+            CompiledReadScript(cursor, PlumeScriptRole::ParticleUpdate, emitter.particleUpdate);
+        if (!update || !update.Value()) {
+            return update;
+        }
+    }
+
+    uint32 spawnInfos = 0;
+    if (!cursor.I32(emitter.executionState) || !cursor.U32(spawnInfos)) {
+        return Result<bool>::Success(false);
+    }
+
+    if (!CompiledReadStateIndex(emitter.executionState, data.instanceLayout)) {
+        return Result<bool>::Success(
+            cursor.Fail("an emitter execution state index is outside the system layout"));
+    }
+
+    for (uint32 index = 0; index < spawnInfos; ++index) {
+        int32 variable = 0;
+        if (!cursor.I32(variable)) {
+            return Result<bool>::Success(false);
+        }
+
+        if (variable < 0 || variable >= data.instanceLayout.VariableCount()) {
+            return Result<bool>::Success(
+                cursor.Fail("a spawn info index is outside the system layout"));
+        }
+
+        if (!emitter.spawnInfos.TryPushBack(variable)) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<bool>::Success(true);
+}
+
+Result<bool> CompiledReadEmitters(CompiledReadCursor& cursor,
+                                  PlumeCompiledSystemData& data) noexcept {
+    uint32 count = 0;
+    if (!cursor.U32(count)) {
+        return Result<bool>::Success(false);
+    }
+
+    for (uint32 index = 0; index < count; ++index) {
+        PlumeCompiledEmitterData emitter;
+        auto read = CompiledReadEmitter(cursor, data, emitter);
+        if (!read || !read.Value()) {
+            return read;
+        }
+
+        if (!data.emitters.TryPushBack(Move(emitter))) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<bool>::Success(true);
+}
+
+Result<bool> CompiledReadParticleLayouts(CompiledReadCursor& cursor,
+                                         PlumeCompiledSystemData& data) noexcept {
+    uint32 count = 0;
+    if (!cursor.U32(count)) {
+        return Result<bool>::Success(false);
+    }
+
+    if (count != data.emitters.Size()) {
+        return Result<bool>::Success(cursor.Fail("the emitter count differs from EmitterScripts"));
+    }
+
+    for (PlumeCompiledEmitterData& emitter : data.emitters) {
+        auto layout = CompiledReadLayout(cursor, emitter.particleLayout);
+        if (!layout || !layout.Value()) {
+            return layout;
+        }
+
+        if (!emitter.enabled && emitter.particleLayout.VariableCount() != 0) {
+            return Result<bool>::Success(cursor.Fail("a disabled emitter has particle attributes"));
+        }
+
+        emitter.particleLayout.SetRequiresPersistentIds(emitter.persistentIds);
+    }
+
+    return Result<bool>::Success(true);
+}
+
+Result<bool> CompiledReadLiveConstants(CompiledReadCursor& cursor,
+                                       PlumeCompiledSystemData& data) noexcept {
+    uint32 count = 0;
+    if (!cursor.U32(count)) {
+        return Result<bool>::Success(false);
+    }
+
+    for (uint32 index = 0; index < count; ++index) {
+        StringView name;
+        PlumeTypeId type;
+        Span<const uint8> defaultValue;
+        Span<const uint8> value;
+        if (!cursor.Text(name) || !cursor.Type(type) ||
+            !cursor.Bytes(defaultValue, CompiledReadTextAlignment) ||
+            !cursor.Bytes(value, CompiledReadTextAlignment)) {
+            return Result<bool>::Success(false);
+        }
+
+        const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(type);
+        if (layout == nullptr || defaultValue.Size() != layout->valueBytes ||
+            value.Size() != layout->valueBytes) {
+            return Result<bool>::Success(
+                cursor.Fail("a live constant value size does not match its type"));
+        }
+
+        for (const PlumeLiveConstant& earlier : data.liveConstants) {
+            if (NameTextEquals(earlier.name.View(), name)) {
+                return Result<bool>::Success(cursor.Fail("a live constant name appears twice"));
+            }
+        }
+
+        PlumeLiveConstant constant(detail::PlumeAllocator());
+        constant.type = type;
+        if (!constant.name.TryAppend(name) || !constant.defaultValue.TryAppend(defaultValue) ||
+            !constant.value.TryAppend(value) || !data.liveConstants.TryPushBack(Move(constant))) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<bool>::Success(true);
+}
+
+// 스크립트 순서다(시스템 생성·갱신, 활성 이미터 slot 순서로 입자 생성·갱신).
+Result<void> CompiledReadScriptOrder(PlumeCompiledSystemData& data,
+                                     Array<PlumeCompiledScriptData*>& scripts) noexcept {
+    if (!scripts.TryPushBack(&data.systemSpawn) || !scripts.TryPushBack(&data.systemUpdate)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (PlumeCompiledEmitterData& emitter : data.emitters) {
+        if (emitter.enabled && (!scripts.TryPushBack(&emitter.particleSpawn) ||
+                                !scripts.TryPushBack(&emitter.particleUpdate))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 타입의 uniform slot 수다(float·int32·half 성분).
+uint32 CompiledReadSlotCount(PlumeTypeId type) noexcept {
+    const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(type);
+    if (layout == nullptr) {
+        return 0;
+    }
+
+    return static_cast<uint32>(layout->floatOffsets.Size() + layout->int32Offsets.Size() +
+                               layout->halfOffsets.Size());
+}
+
+bool CompiledReadEmitterField(const PlumeCompiledSystemData& data,
+                              const PlumeUniformSource& source) noexcept {
+    if (source.kind == PlumeUniformSourceKind::Unbound) {
+        return source.emitter == CompiledReadNone;
+    }
+
+    if (source.emitter == CompiledReadNone) {
+        return true;
+    }
+
+    return source.emitter >= 0 && static_cast<usize>(source.emitter) < data.emitters.Size() &&
+           data.emitters[source.emitter].enabled;
+}
+
+// 스크립트 하나의 uniform 표다(Engine·User index는 이름 표 번호 그대로 — 뒤에 바꾼다).
+Result<bool> CompiledReadUniforms(CompiledReadCursor& cursor, const PlumeCompiledSystemData& data,
+                                  PlumeCompiledScriptData& script) noexcept {
+    uint32 count = 0;
+    if (!cursor.U32(count)) {
+        return Result<bool>::Success(false);
+    }
+
+    uint64 slotEnd = 0;
+    for (uint32 index = 0; index < count; ++index) {
+        StringView name;
+        PlumeCompiledUniformData uniform(detail::PlumeAllocator());
+        uint32 kind = 0;
+        if (!cursor.Text(name) || !cursor.Type(uniform.type) || !cursor.U32(uniform.firstSlot) ||
+            !cursor.U32(uniform.slotCount) || !cursor.U32(kind) ||
+            !cursor.I32(uniform.source.index) || !cursor.I32(uniform.source.emitter)) {
+            return Result<bool>::Success(false);
+        }
+
+        for (const PlumeCompiledUniformData& earlier : script.uniforms) {
+            if (NameTextEquals(earlier.name.View(), name)) {
+                return Result<bool>::Success(
+                    cursor.Fail("a uniform name appears twice in a script"));
+            }
+        }
+
+        if (uniform.slotCount != CompiledReadSlotCount(uniform.type)) {
+            return Result<bool>::Success(
+                cursor.Fail("a uniform slot count does not match its type"));
+        }
+
+        if (uniform.firstSlot < slotEnd) {
+            return Result<bool>::Success(cursor.Fail("uniform slots overlap or are out of order"));
+        }
+
+        slotEnd = static_cast<uint64>(uniform.firstSlot) + uniform.slotCount;
+        if (kind > static_cast<uint32>(PlumeUniformSourceKind::Unbound)) {
+            return Result<bool>::Success(cursor.Fail("a uniform source kind is unknown"));
+        }
+
+        uniform.source.kind = static_cast<PlumeUniformSourceKind>(kind);
+        if (!CompiledReadEmitterField(data, uniform.source)) {
+            return Result<bool>::Success(
+                cursor.Fail("a uniform source emitter does not match its kind"));
+        }
+
+        const int32 source = uniform.source.index;
+        switch (uniform.source.kind) {
+        case PlumeUniformSourceKind::InstanceAttribute:
+            if (source < 0 || source >= data.instanceLayout.VariableCount()) {
+                return Result<bool>::Success(
+                    cursor.Fail("a uniform source index is out of range (instance attribute)"));
+            }
+
+            if (data.instanceLayout.Variable(source).type != uniform.type) {
+                return Result<bool>::Success(
+                    cursor.Fail("an instance attribute type differs from the system layout"));
+            }
+
+            break;
+        case PlumeUniformSourceKind::LiveConstant:
+            if (source < 0 || static_cast<usize>(source) >= data.liveConstants.Size()) {
+                return Result<bool>::Success(
+                    cursor.Fail("a uniform source index is out of range (live constant)"));
+            }
+
+            break;
+        case PlumeUniformSourceKind::Unbound:
+            if (source != CompiledReadNone) {
+                return Result<bool>::Success(
+                    cursor.Fail("a uniform source index is out of range (unbound)"));
+            }
+
+            break;
+        default:
+            break;
+        }
+
+        if (!uniform.name.TryAppend(name) || !script.uniforms.TryPushBack(Move(uniform))) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<bool>::Success(true);
+}
+
+// 이름 표 한 줄이 가리키는 근원이다(엔진 상수 표 번호 또는 userNames 번호).
+struct CompiledReadName {
+    PlumeUniformSourceKind kind = PlumeUniformSourceKind::Unbound;
+    int32 index = CompiledReadNone;
+};
+
+Result<bool> CompiledReadNameTable(CompiledReadCursor& cursor, PlumeCompiledSystemData& data,
+                                   Array<CompiledReadName>& table) noexcept {
+    uint32 count = 0;
+    if (!cursor.U32(count)) {
+        return Result<bool>::Success(false);
+    }
+
+    const Span<const PlumeEngineConstant> engine = PlumeEngineConstants();
+    Array<StringView> seen(detail::PlumeAllocator());
+    for (uint32 index = 0; index < count; ++index) {
+        StringView name;
+        if (!cursor.Text(name)) {
+            return Result<bool>::Success(false);
+        }
+
+        for (const StringView earlier : seen) {
+            if (earlier == name) {
+                return Result<bool>::Success(cursor.Fail("a name table entry appears twice"));
+            }
+        }
+
+        CompiledReadName entry;
+        if (name.StartsWith(CompiledReadEnginePrefix)) {
+            const PlumeEngineConstant* constant = FindPlumeEngineConstant(name);
+            if (constant == nullptr) {
+                return Result<bool>::Success(
+                    cursor.Fail("an engine name is not in the engine constant table"));
+            }
+
+            entry = CompiledReadName{PlumeUniformSourceKind::Engine,
+                                     static_cast<int32>(constant - engine.Data())};
+        } else if (name.StartsWith(CompiledReadUserPrefix)) {
+            String user(detail::PlumeAllocator());
+            if (!user.TryAppend(name) || !data.userNames.TryPushBack(Move(user))) {
+                return Result<bool>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            entry = CompiledReadName{PlumeUniformSourceKind::User,
+                                     static_cast<int32>(data.userNames.Size() - 1)};
+        } else {
+            return Result<bool>::Success(
+                cursor.Fail("a name table entry is neither an Engine nor a User name"));
+        }
+
+        if (!seen.TryPushBack(name) || !table.TryPushBack(entry)) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<bool>::Success(true);
+}
+
+Result<bool> CompiledReadParameters(CompiledReadCursor& cursor, PlumeCompiledSystemData& data,
+                                    Span<PlumeCompiledScriptData* const> scripts) noexcept {
+    uint32 count = 0;
+    if (!cursor.U32(count)) {
+        return Result<bool>::Success(false);
+    }
+
+    if (count != scripts.Size()) {
+        return Result<bool>::Success(
+            cursor.Fail("the script count does not match the active scripts"));
+    }
+
+    for (PlumeCompiledScriptData* script : scripts) {
+        auto read = CompiledReadUniforms(cursor, data, *script);
+        if (!read || !read.Value()) {
+            return read;
+        }
+    }
+
+    Array<CompiledReadName> table(detail::PlumeAllocator());
+    auto names = CompiledReadNameTable(cursor, data, table);
+    if (!names || !names.Value()) {
+        return names;
+    }
+
+    for (PlumeCompiledScriptData* script : scripts) {
+        for (PlumeCompiledUniformData& uniform : script->uniforms) {
+            PlumeUniformSource& source = uniform.source;
+            if (source.kind != PlumeUniformSourceKind::Engine &&
+                source.kind != PlumeUniformSourceKind::User) {
+                continue;
+            }
+
+            if (source.index < 0 || static_cast<usize>(source.index) >= table.Size()) {
+                return Result<bool>::Success(
+                    cursor.Fail("a uniform source index is out of range (name table)"));
+            }
+
+            const CompiledReadName& entry = table[source.index];
+            if (entry.kind != source.kind) {
+                return Result<bool>::Success(
+                    cursor.Fail("a uniform source kind does not match its name table entry"));
+            }
+
+            source.index = entry.index;
+        }
+    }
+
+    return Result<bool>::Success(true);
+}
+
+Result<bool> CompiledReadStats(CompiledReadCursor& cursor,
+                               Span<PlumeCompiledScriptData* const> scripts) noexcept {
+    uint32 count = 0;
+    if (!cursor.U32(count)) {
+        return Result<bool>::Success(false);
+    }
+
+    if (count != scripts.Size()) {
+        return Result<bool>::Success(
+            cursor.Fail("the stats script count differs from ParameterLayouts"));
+    }
+
+    for (PlumeCompiledScriptData* script : scripts) {
+        PlumeCompiledScriptStats& stats = script->stats;
+        if (!cursor.U32(stats.instructionCount) || !cursor.U32(stats.registerCount) ||
+            !cursor.U32(stats.literalCount) || !cursor.U32(stats.uniformCount) ||
+            !cursor.U32(stats.bytecodeBytes)) {
+            return Result<bool>::Success(false);
+        }
+
+        if (stats.bytecodeBytes != script->bytecode.Size()) {
+            return Result<bool>::Success(
+                cursor.Fail("the stats bytecode size differs from the bytecode"));
+        }
+    }
+
+    return Result<bool>::Success(true);
+}
+
+Result<void> CompiledReadAll(const PlumeCompiledSections& sections,
+                             PlumeCompiledSystemData& data) noexcept {
+    const PlumeCompiledSection required[] = {
+        PlumeCompiledSection::SystemScripts,    PlumeCompiledSection::EmitterScripts,
+        PlumeCompiledSection::ParticleLayouts,  PlumeCompiledSection::SystemLayout,
+        PlumeCompiledSection::ParameterLayouts, PlumeCompiledSection::Stats};
+    for (const PlumeCompiledSection kind : required) {
+        if (sections.Get(kind).IsEmpty()) {
+            return CompiledReadCorrupt(kind, "a required section is missing");
+        }
+    }
+
+    CompiledReadCursor system(PlumeCompiledSection::SystemScripts,
+                              sections.Get(PlumeCompiledSection::SystemScripts));
+    if (auto read = CompiledReadFinish(CompiledReadSystemScripts(system, data), system); !read) {
+        return read;
+    }
+
+    CompiledReadCursor layout(PlumeCompiledSection::SystemLayout,
+                              sections.Get(PlumeCompiledSection::SystemLayout));
+    if (auto read = CompiledReadFinish(CompiledReadSystemLayout(layout, data), layout); !read) {
+        return read;
+    }
+
+    CompiledReadCursor emitters(PlumeCompiledSection::EmitterScripts,
+                                sections.Get(PlumeCompiledSection::EmitterScripts));
+    if (auto read = CompiledReadFinish(CompiledReadEmitters(emitters, data), emitters); !read) {
+        return read;
+    }
+
+    CompiledReadCursor particles(PlumeCompiledSection::ParticleLayouts,
+                                 sections.Get(PlumeCompiledSection::ParticleLayouts));
+    if (auto read = CompiledReadFinish(CompiledReadParticleLayouts(particles, data), particles);
+        !read) {
+        return read;
+    }
+
+    const Span<const uint8> constantBytes = sections.Get(PlumeCompiledSection::LiveConstants);
+    if (!constantBytes.IsEmpty()) {
+        CompiledReadCursor constants(PlumeCompiledSection::LiveConstants, constantBytes);
+        if (auto read = CompiledReadFinish(CompiledReadLiveConstants(constants, data), constants);
+            !read) {
+            return read;
+        }
+    }
+
+    Array<PlumeCompiledScriptData*> scripts(detail::PlumeAllocator());
+    if (auto ordered = CompiledReadScriptOrder(data, scripts); !ordered) {
+        return ordered;
+    }
+
+    CompiledReadCursor parameters(PlumeCompiledSection::ParameterLayouts,
+                                  sections.Get(PlumeCompiledSection::ParameterLayouts));
+    if (auto read = CompiledReadFinish(CompiledReadParameters(parameters, data, scripts.View()),
+                                       parameters);
+        !read) {
+        return read;
+    }
+
+    CompiledReadCursor stats(PlumeCompiledSection::Stats,
+                             sections.Get(PlumeCompiledSection::Stats));
+    return CompiledReadFinish(CompiledReadStats(stats, scripts.View()), stats);
+}
+
+} // namespace
+
+Result<void> ReadPlumeCompiledSystemData(Span<const uint8> bytes,
+                                         PlumeCompiledSystemData& out) noexcept {
+    PlumeCompiledSections sections;
+    if (auto framed = ReadPlumeCompiledSystem(bytes, sections); !framed) {
+        return framed;
+    }
+
+    PlumeCompiledSystemData data;
+    if (auto read = CompiledReadAll(sections, data); !read) {
+        return read;
+    }
+
+    out = Move(data);
+    return Result<void>::Success();
+}
+
+} // namespace rocks

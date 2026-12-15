@@ -18,22 +18,6 @@ using namespace rocks::editor_source_test;
 // 할당 실패 지점을 도는 상한이다(넘으면 시험 실패 — 끝나지 않는 실패 주입).
 constexpr uint64 ThreadFailureAttemptLimit = 1000;
 
-// 일 하나를 거두기까지 돈다: 넘긴 일의 완료를 기다리고 Tick으로 거둔다.
-bool HarvestThreadJob(EditorAssetSource& source) noexcept {
-    EditorAssetSourceTestAccess::WaitPrepared(source);
-    return static_cast<bool>(source.Tick());
-}
-
-// Begin → Tick(넘기기) → 완료 대기 → Tick(거두기)이다(실패하면 빈 handle).
-AssetPrepareHandle CookOnThread(DeliverRig& rig, uint64 id) noexcept {
-    auto begun = rig.client->Begin(FixedId(id), LoadPriority::Normal);
-    if (!begun || !rig.source->Tick() || !HarvestThreadJob(*rig.source)) {
-        return AssetPrepareHandle{};
-    }
-
-    return begun.Value();
-}
-
 // sink 두 개의 항목이 asset·패키지 해시·크기·쿠킹 키까지 같은지다.
 bool SameThreadEntries(const TestSink& left, const TestSink& right) noexcept {
     if (left.entries.Size() != right.entries.Size()) {
@@ -55,30 +39,6 @@ bool SameThreadEntries(const TestSink& left, const TestSink& right) noexcept {
 
     return true;
 }
-
-// OnPrepared에서 원천 집합으로 Base를 열어 두고 그 스레드의 할당을 모두 실패시킨다(뒤이은 닫기가
-// 실패한다 — 준비 스레드 쪽 고장).
-class BreakingListener final : public EditorAssetSourceListener {
-public:
-    explicit BreakingListener(ThreadFailAllocator& failing) noexcept : failing_(failing) {
-    }
-
-    void OnPrepared(const CookArtifactRequest& request) noexcept override {
-        opened = static_cast<bool>(request.editorPackages->Open(FixedId(BaseId)));
-        ++prepared;
-        failing_.FailFromAttempt(1);
-    }
-
-    void OnEntriesChanged(const EditorAssetSourceClient&, Span<const CookedManifestEntry* const>,
-                          Span<const CookedManifestEntry* const>) noexcept override {
-    }
-
-    bool opened = false;
-    uint32 prepared = 0;
-
-private:
-    ThreadFailAllocator& failing_;
-};
 
 // 시작: Thread Initialize는 스냅숏 하나를 복사하고 준비 스레드를 연다. Tick은 넘기고 돌아오며,
 // 완료 뒤에도 Describe·Status는 거두지 않는다(preparing 참, Pending). 다음 Tick이 거두고 Deliver로

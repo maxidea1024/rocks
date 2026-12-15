@@ -231,6 +231,53 @@ public:
     // 오류: 음수·비유한, Mobility.
     Result<void> SetDisabledBrightness(float brightness) noexcept;
 
+    // 광선 축 bloom 기본값이다(UE 생성자 — LightComponent.cpp:492–495, Renderer 40.5g절 LS1).
+    static constexpr float DefaultBloomScale = 0.2f;
+    static constexpr float DefaultBloomMaxBrightness = 100.0f;
+
+    // 광선 축 bloom이다(UE bEnableLightShaftBloom — 기본 끔). 켜면 광원 쪽 화면 색을 방사로 흐려
+    // 장면 색에 더한다. 지금은 directional만 쓴다(UE와 같다).
+    //   (void)sun.SetEnableLightShaftBloom(true);
+    //   (void)sun.SetBloomScale(0.5f);
+    bool IsLightShaftBloomEnabled() const noexcept {
+        return enableLightShaftBloom_;
+    }
+
+    // 오류: Mobility.
+    Result<void> SetEnableLightShaftBloom(bool enable) noexcept;
+
+    // 더하는 색의 배율이다(UE BloomScale — 기본 0.2).
+    float BloomScale() const noexcept {
+        return bloomScale_;
+    }
+
+    // 오류: 음수·비유한, Mobility.
+    Result<void> SetBloomScale(float scale) noexcept;
+
+    // bloom이 되려면 넘어야 하는 장면 색 휘도다(UE BloomThreshold — 노출 뒤, 기본 0).
+    float BloomThreshold() const noexcept {
+        return bloomThreshold_;
+    }
+
+    // 오류: 음수·비유한, Mobility.
+    Result<void> SetBloomThreshold(float threshold) noexcept;
+
+    // 노출 뒤 이보다 밝은 장면 색은 이 값으로 줄인다(UE BloomMaxBrightness — 기본 100).
+    float BloomMaxBrightness() const noexcept {
+        return bloomMaxBrightness_;
+    }
+
+    // 오류: 음수·비유한, Mobility.
+    Result<void> SetBloomMaxBrightness(float brightness) noexcept;
+
+    // 장면 색에 곱하는 bloom 색이다(UE BloomTint — sRGB 8 bit, 기본 흰색).
+    Color BloomTint() const noexcept {
+        return bloomTint_;
+    }
+
+    // 오류: Mobility.
+    Result<void> SetBloomTint(Color tint) noexcept;
+
 protected:
     // 그림자 편향을 [0, MaxShadowBias]로 제한하는지다(방향광만 — UE
     // DirectionalLightComponent.cpp:1107).
@@ -335,6 +382,23 @@ protected:
                    SliderMin = 0, SliderMax = 1,
                    Help = "Brightness factor used where the light function is faded out.")
     float disabledBrightness_ = DefaultDisabledBrightness;
+    ROCKS_PROPERTY(ReadOnly, Name = "enableLightShaftBloom", Edit, Category = "Light Shafts",
+                   DisplayName = "Light Shaft Bloom",
+                   Help = "Blur the scene color around the light radially and add it back.")
+    bool enableLightShaftBloom_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "bloomScale", Edit, Category = "Light Shafts", Min = 0,
+                   SliderMax = 10, Help = "Scales the additive color.")
+    float bloomScale_ = DefaultBloomScale;
+    ROCKS_PROPERTY(ReadOnly, Name = "bloomThreshold", Edit, Category = "Light Shafts", Min = 0,
+                   SliderMax = 4, Help = "Scene color must be brighter than this to create bloom.")
+    float bloomThreshold_ = 0.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "bloomMaxBrightness", Edit, Category = "Light Shafts", Min = 0,
+                   SliderMax = 100,
+                   Help = "Scene color brighter than this after exposure is scaled down to it.")
+    float bloomMaxBrightness_ = DefaultBloomMaxBrightness;
+    ROCKS_PROPERTY(ReadOnly, Name = "bloomTint", Edit, Category = "Light Shafts",
+                   Help = "Multiplies the scene color to create the bloom color.")
+    Color bloomTint_ = Color::White();
 };
 
 } // namespace rocks

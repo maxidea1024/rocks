@@ -1,5 +1,5 @@
 #include "PlumeCompilerAllocator.h"
-#include "PlumeEmitterNameRules.h"
+#include <Plume/PlumeEmitterNameRules.h>
 #include "PlumeScriptTranslator.h"
 #include "PlumeTranslatorNames.h"
 
@@ -40,7 +40,7 @@ bool CompilerCheckEmitters(const PlumeScriptCompileRequest& request, PlumeCompil
     // 바꿈을 막는다).
     const bool unexpected = systemStage && !request.emitterName.IsEmpty();
     if (unexpected || ((standalone || !request.emitterName.IsEmpty()) &&
-                       !plume_compiler_detail::PlumeValidEmitterName(request.emitterName))) {
+                       !PlumeIsValidEmitterName(request.emitterName))) {
         valid = false;
         if (!CompilerAddMessage(result, PlumeCompileMessageCode::InvalidEmitterName,
                                 request.emitterName)) {
@@ -50,7 +50,7 @@ bool CompilerCheckEmitters(const PlumeScriptCompileRequest& request, PlumeCompil
 
     for (usize index = 0; index < request.emitters.Size(); ++index) {
         const PlumeStageEmitter& emitter = request.emitters[index];
-        if (!plume_compiler_detail::PlumeValidEmitterName(emitter.name)) {
+        if (!PlumeIsValidEmitterName(emitter.name)) {
             valid = false;
             if (!CompilerAddMessage(result, PlumeCompileMessageCode::InvalidEmitterName,
                                     emitter.name)) {
@@ -127,14 +127,46 @@ void CompilerSortNames(const plume_compiler_detail::PlumeScriptTranslator& trans
     }
 }
 
-// attributes 순서로 layout을 만든다. 잘못된 속성(빈 이름·데이터셋 타입 아님·중복)은 메시지다.
+// 압축 저장 타입이 값 타입과 맞는가(06.12.11 PU4e2b — UE ConvertFloatToHalf 표).
+bool CompilerStorageMatches(PlumeTypeId type, PlumeTypeId storage) noexcept {
+    if (!storage.IsValid() || storage == type) {
+        return true;
+    }
+
+    if (storage == PlumeTypes::Half) {
+        return type == PlumeTypes::Float;
+    }
+
+    if (storage == PlumeTypes::HalfVec2) {
+        return type == PlumeTypes::Vec2;
+    }
+
+    if (storage == PlumeTypes::HalfVec3) {
+        return type == PlumeTypes::Vec3;
+    }
+
+    return storage == PlumeTypes::HalfVec4 &&
+           (type == PlumeTypes::Vec4 || type == PlumeTypes::Color || type == PlumeTypes::Quat);
+}
+
+// attributes 순서로 layout을 만든다(열은 저장 타입). 잘못된 속성(빈 이름·데이터셋 타입 아님·중복·
+// 맞지 않는 저장 타입)은 메시지다.
 Result<bool> CompilerBuildLayout(const plume_compiler_detail::PlumeScriptTranslator& translator,
                                  Span<const PlumeScriptAttribute> attributes,
                                  PlumeDataSetLayout& layout, PlumeCompiledScript& result) noexcept {
     for (const PlumeScriptAttribute& attribute : attributes) {
         NameLease lease;
         const StringView text = translator.NameText(attribute.name, lease);
-        auto added = layout.AddVariable(text, attribute.type);
+        if (!CompilerStorageMatches(attribute.type, attribute.storageType)) {
+            if (!CompilerAddMessage(result, PlumeCompileMessageCode::UnsupportedType, text)) {
+                return Result<bool>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            return Result<bool>::Success(false);
+        }
+
+        auto added = layout.AddVariable(
+            text, attribute.storageType.IsValid() ? attribute.storageType : attribute.type);
         if (added) {
             continue;
         }
@@ -209,12 +241,6 @@ bool CompilerLearned(const plume_compiler_detail::PlumeScriptTranslator& collect
 }
 
 } // namespace
-
-PlumeCompiledScript::PlumeCompiledScript() noexcept
-    : uniforms(detail::PlumeCompilerAllocator()), attributesRead(detail::PlumeCompilerAllocator()),
-      attributesWritten(detail::PlumeCompilerAllocator()),
-      messages(detail::PlumeCompilerAllocator()) {
-}
 
 Result<PlumeCompiledScript> CompilePlumeScript(const PlumeScriptCompileRequest& request) noexcept {
     using Out = Result<PlumeCompiledScript>;

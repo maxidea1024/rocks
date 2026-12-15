@@ -130,6 +130,19 @@ struct OuterSubsystemLookup {
 
 using WorldSubsystemType = SubsystemType<WorldSubsystem>;
 
+// World Subsystem 공용 생성 판정이다(Docs/Design/RocksStrata 40.5절 1 — UE DoesSupportWorldType을
+// 덮는 하위 형). owner는 판정 중인 World다(SubsystemShouldCreate 꼴 — type.shouldCreate에 그대로
+// 넣는다). 판정이 없으면 World 기본(Game·Editor·Tryout)이다.
+//
+// 사용 예:
+//   WorldSubsystemType type = MakeSubsystemType<WorldSubsystem, LevelLoader>("LevelLoader");
+//   type.shouldCreate = &WorldSubsystemGameOnly;
+//
+// Game·Tryout World(UE IsGameWorld)에서만 참이다 — 편집 World에 두지 않는 런타임 형.
+ROCKS_WORLD_API bool WorldSubsystemGameOnly(const void* owner) noexcept;
+// Editor World에서만 참이다 — 편집 World 전용 형.
+ROCKS_WORLD_API bool WorldSubsystemEditorOnly(const void* owner) noexcept;
+
 // World 모듈의 리플렉션 타입(Level·Actor·Component·SceneComponent — WorldOnly)을 registration에
 // 등록한다(rocks::generated::World::RegisterModuleTypes — 의존 모듈 CoreTypeBindings의 struct를
 // 먼저, 그다음 base 먼저 클래스). 같은 registration에 다시 부르거나, 다른 registration이 같은 C++
@@ -653,6 +666,13 @@ public:
 
     WorldState State() const noexcept {
         return state_;
+    }
+
+    // Shutdown이 한 번이라도 불렸는지다(끝나지 못해 Busy로 미뤄진 경우 포함 — 바깥 생성 허가·tick·
+    // hook 중·외부 보유). 묶인 World가 이미 끝나는 중인지 보는 쪽(ScriptSession의 미룬 파괴 문장)이
+    // 쓴다. 한 번 참이 되면 거짓으로 돌아가지 않는다(끝난 World는 다시 시작하지 않는다).
+    bool ShutdownRequested() const noexcept {
+        return shutdownRequested_;
     }
 
     // 충돌 profile 표다(Docs/Design/CollisionData.ko.md 9절 CD2): Initialize가 설정 문맥의
@@ -2618,6 +2638,8 @@ private:
     uint8 creationKeyTag_ = 0;
     // 살아 있는 바깥 생성 허가 수다(Shutdown이 0이어야 한다).
     uint32 externalPermits_ = 0;
+    // Shutdown이 불렸다(ShutdownRequested).
+    bool shutdownRequested_ = false;
     // 외부 장부(BindActorLedger)다.
     ActorLedgerRelease ledgerRelease_ = nullptr;
     void* ledgerUser_ = nullptr;

@@ -43,8 +43,13 @@
 // `<UserData>/<프로젝트 이름>/Config`다(UserDataDirectory — Windows Roaming AppData, macOS Library/
 // Application Support). Sandbox·RocksCommandlet처럼 프로젝트가 없는 도구는 봉인 모드다.
 //
-// 수명: LogHost·TraceController·엔진보다 오래 산다(LogHost::Stop이 변경 알림을 뺀다). 프로세스에
-// 하나다(문맥이 프로세스 기본 문맥이므로 둘을 함께 살리면 두 번째 Initialize가 AlreadyExists다).
+// 수명: LogHost·TraceController·엔진보다 오래 산다(LogHost::Stop이 변경 알림을 뺀다). 프로세스
+// 기본 문맥은 하나다(processDefault가 참인 둘을 함께 살리면 두 번째 Initialize가 AlreadyExists다).
+// 둘째 호스트 문맥(Strata Tryout 설정 문맥 — Docs/Design/RocksStrata 39장 STD218)은
+// processDefault = false로 만들고 명시 묶음으로만 읽는다. 둘째 문맥의 Initialize·CompleteStartup·
+// Sync는 게시하므로 묶음 없이 부르면 호출 스레드가 그 문맥에 묶인다 — boot는 첫 문맥 snapshot 묶음
+// (cvar::SnapshotBinding) 안에서, 그 문맥으로 엔진을 돌리는 범위는 cvar::ContextLaneBinding 안에서
+// 한다(ConfigSystem 5.4절 개정 19).
 // 스레드: 만든 스레드(게임 스레드)에서만 쓴다.
 namespace rocks {
 
@@ -75,6 +80,11 @@ struct HostSettingsOptions {
     // DeviceTraits)이다. 빌린다: HostSettings보다 오래 살아야 한다.
     Span<const config::QualityGroupRule> qualityRules{};
     Span<const config::QualityBudgetRule> qualityBudgets{};
+    // 참이면 문맥을 프로세스 기본 문맥으로 정한다(묶음 없는 스레드의 Set이 이 문맥에 간다).
+    // 거짓이면 그 단계를 건너뛴다 — 한 프로세스의 둘째 호스트
+    // 문맥이다(Docs/Design/ConfigSystem.ko.md 5.4절 개정 18). 그 문맥은 명시 묶음으로만 읽고, 묶음
+    // 없는 쓰기는 계속 기본 문맥으로 간다.
+    bool processDefault = true;
 };
 
 // 이 실행 파일의 플랫폼 이름이다("Windows"·"Mac"·"IOS"·"Android" — 플랫폼 층 폴더 이름).
@@ -98,8 +108,9 @@ public:
     HostSettings(const HostSettings&) = delete;
     HostSettings& operator=(const HostSettings&) = delete;
 
-    // 1) 문맥을 만들고 타입·설정을 등록하고 프로세스 기본 문맥으로 정한다. 오류: 등록·초기화의
-    // 오류, 다른 문맥이 이미 프로세스 기본이면 AlreadyExists(기록한다).
+    // 1) 문맥을 만들고 타입·설정을 등록하고 프로세스 기본 문맥으로 정한다(processDefault가 거짓이면
+    // 정하지 않는다). 오류: 등록·초기화의 오류, processDefault가 참인데 다른 문맥이 이미 프로세스
+    // 기본이면 AlreadyExists(기록한다).
     Result<void> Initialize(const HostSettingsOptions& options) noexcept;
 
     // 2) 층 파일을 읽는다. 오류: LoadConfigFiles의 오류(진단을 기록한다).
