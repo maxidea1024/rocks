@@ -1340,13 +1340,61 @@ Element* Element::HitTest(Vec2 position, bool ignoreEnabled) noexcept {
     return highest == this ? nullptr : highest->parent_;
 }
 
+Result<void> Element::CollectDeferredHits(Array<Element*>& queue) const noexcept {
+    for (const auto& child : HitTestChildren()) {
+        const Visibility visibility = child->visibility_;
+        if (child->subtreeDeferred_ == 0 || visibility == Visibility::Hidden ||
+            visibility == Visibility::Collapsed || visibility == Visibility::HitTestInvisible) {
+            continue;
+        }
+
+        auto collected = child->paintDeferred_ ? queue.TryPushBack(child.Get())
+                                               : child->CollectDeferredHits(queue);
+        if (!collected) {
+            return collected;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Element* Element::HitTestVisible(Vec2 position) noexcept {
+    // 지연 요소는 창 내용 위에 그린 순서대로 그려진다(48.3절). 그리기와 같은 단계별 대기열(루트
+    // 걸음에서 만난 순서, 그 안에서 만난 것은 끝에)을 모아 뒤에서부터(위부터) 시험한 뒤 보통
+    // 재귀를 한다. 보통 재귀는 지연 요소를 제자리에서 건너뛴다.
+    if (subtreeDeferred_ != 0) {
+        Array<Element*> queue(children_.GetAllocator());
+        auto collected = paintDeferred_ ? queue.TryPushBack(this) : CollectDeferredHits(queue);
+        for (usize i = 0; collected && i < queue.Size(); ++i) {
+            collected = queue[i]->CollectDeferredHits(queue);
+        }
+
+        if (!collected) {
+            Log::Error(LogElementPaint,
+                       "Deferred elements are not hit tested; the hit queue failed: {Error}",
+                       ErrorCodeName(collected.Error()));
+        } else {
+            for (usize i = queue.Size(); i > 0; --i) {
+                HitClip clip;
+                clip.deferredRoot = queue[i - 1];
+                if (Element* hit = queue[i - 1]->HitTestWithin(position, clip)) {
+                    return hit;
+                }
+            }
+        }
+    }
+
     return HitTestWithin(position, HitClip{});
 }
 
 Element* Element::HitTestWithin(Vec2 position, const HitClip& clip) noexcept {
     if (visibility_ == Visibility::Hidden || visibility_ == Visibility::Collapsed ||
         visibility_ == Visibility::HitTestInvisible) {
+        return nullptr;
+    }
+
+    // 지연 요소는 제자리가 아니라 대기열에서 시험한다(HitTestVisible — 48.3절).
+    if (paintDeferred_ && clip.deferredRoot != this) {
         return nullptr;
     }
 
