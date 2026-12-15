@@ -1130,6 +1130,18 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
         }
     }
 
+    // 확정한 기록은 모두 캡처를 시도했다(32.62절 c5b5-D2). 남은 미룬 캡처는 계약 위반이다 — 그
+    // 기록의 선언 component 기본값 요청이 끝없이 Busy가 되므로 크게 알리고 캡처 없음으로 둔다.
+    for (const UniquePtr<detail::ScriptClassRecord>& record : classes_) {
+        if (record->captureDeferred) {
+            Log::Error(LogScriptReloadClasses,
+                       "Sparks class {Class} was committed by a reload without capturing its "
+                       "initial values; its declared component defaults have no record",
+                       record->name.View());
+            record->captureDeferred = false;
+        }
+    }
+
     // instance 교체(b-D5 5): Busy·할당 실패면 교체 대기다(b-D3 덕에 그동안도 필드가 맞다). 이미
     // 기다리는 객체는 항목을 하나만 둔다.
     if (host_.Bound()) {

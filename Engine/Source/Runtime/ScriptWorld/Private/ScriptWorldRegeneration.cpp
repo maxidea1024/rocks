@@ -165,19 +165,10 @@ Result<void> ScriptWorldRegeneration::End(Span<const ObjectHandle> objects) noex
         }
     }
 
-    // component 먼저다(c5c-D3). 두 목록의 허용 자리 검사가 같으므로 component가 끝난 뒤 Actor
-    // 끝내기가 자리 때문에 실패하지는 않는다.
-    if (!components.IsEmpty()) {
-        if (auto ended = world_->EndComponentsForRegeneration(components.View()); !ended) {
-            return ended;
-        }
-    }
-
-    if (actors.IsEmpty()) {
-        return Result<void>::Success();
-    }
-
-    return world_->EndActorsForRegeneration(actors.View());
+    // component 먼저다(c5c-D3). 두 목록을 함께 먼저 검사하므로 끝나는 component의 hook이 묶음의
+    // Actor에 파괴를 요청해도 Actor 끝내기가 실패하지 않는다(32.62절 c5b5-D1 — 실패면 아무것도
+    // 끝내지 않는다).
+    return world_->EndForRegeneration(actors.View(), components.View());
 }
 
 Result<ObjectHandle> ScriptWorldRegeneration::Spawn(ObjectHandle old) noexcept {

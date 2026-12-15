@@ -1267,6 +1267,8 @@ TEST(PropertyPath_RawTargetRules) {
         CHECK(attach("point"));
         CHECK(holder.As<DefaultsHolder>().point.x == 9);
         CHECK(unsupported(attach("weak")));
+        // InstancedStruct 통째 상자는 담긴 타입을 경로가 모른다.
+        CHECK(unsupported(attach("payload")));
 
         CHECK(holder.As<DefaultsHolder>().count == 7);
         CHECK(objects.Shutdown(access));

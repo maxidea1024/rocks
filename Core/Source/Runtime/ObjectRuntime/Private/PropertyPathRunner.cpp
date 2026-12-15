@@ -901,7 +901,10 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
             (!end.target.IsEmpty() &&
              (end.target.ContainsStrongReference() || end.target.ContainsWeakReference()));
         const bool writes = IsMutation(operation) || operation == PathOperation::Attach;
-        if (external || (writes && reference)) {
+        // InstancedStruct 통째 상자는 담긴 타입을 경로가 모른다(참조를 담았는지 볼 수 없다).
+        const bool opaque = operation == PathOperation::Attach &&
+                            target == ValueKind::InstancedStruct && end.target.IsEmpty();
+        if (external || (writes && reference) || opaque) {
             return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::NoPathAccess);
         }
     }

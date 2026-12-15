@@ -1064,3 +1064,15 @@
 - **c5b4-D4 작은 것:** `ReplayFieldWrite`의 Raw 조기 반환 경로도 `lastFault_`를 먼저 비운다.
 - **남긴 것(nit — 동작 변화 없음):** 기반 클래스 hook의 거부도 진단 타입은 소유 클래스다(어느 사슬 hook이 거부했는지는 Info 로그가 말한다). Raw의 `ValueAllocator`는 Registry ObjectAllocator다(게시 객체와 같은 값 allocator — 임시 인스턴스 수명 안에서만 쓴다). root component를 끝내면 같은 Actor 자식도 KeepWorld로 떼고 되쓰기가 다시 붙인다 — 되쓰기·생성 끝이 실패하면 새 component를 버리고 자식은 뗀 채(월드 위치 유지)로 남는다(소유 Actor root는 빈 채, 원인 Error 로그).
 - **시험:** Core `PropertyPath_RawTargetRules`에 상자 붙이기(값 struct 상자 성공, weak 참조 상자 Unsupported)를 더했다. c5b4-D1의 적용 전 구간은 reload 내부 순서라 시험으로 열 수 없다 — 기존 ScriptWorld·Script 시험 전부가 동작 불변을 확인한다.
+
+### 32.62 EI6c5b5 — c5c2·c5b4 리뷰 반영(개정 295)
+
+2026-12-15 리뷰(a8ba7aa86·19810bf95 — must 없음)를 반영한다.
+
+결정·구현:
+
+- **c5b5-D1 component·Actor 함께 끝내기:** 처리기 `End`가 component 목록과 Actor 목록을 따로 끝내면 Actor 쪽 대상 검사(StaleHandle·Destroyed)가 component를 끝낸 뒤에야 돌아, 끝나는 component의 Destroy hook이 묶음의 Actor에 파괴를 요청하면 Actor 끝내기가 실패했다 — 처리기 계약("실패하면 아무것도 끝내지 않는다")이 깨지고 runtime은 끝난 component의 instance를 떼지 못한다. World에 `EndForRegeneration(actors, components)`를 두어 허용 자리와 두 목록 검사를 먼저 모두 하고(`CheckRegenerationEnd`), component → Actor 순서로 끝낸다(`EndComponentsNow`·`EndActorsNow` — 검사 없는 본체, 앞 hook이 낸 파괴 요청은 대기일 뿐이라 묶음의 Actor도 끝낸다). `EndActorsForRegeneration`·`EndComponentsForRegeneration`은 같은 검사·본체를 쓴다. 처리기 `End`는 이 함수 하나를 부른다.
+- **c5b5-D2 미룬 캡처가 남으면 크게:** 확정한 기록이 모두 적용 뒤 캡처를 지나는지는 코드 구조(`stage.classes` 전부가 `fresh`)에 기댄다. 캡처 반복 뒤 `classes_`에 `captureDeferred`가 남으면 계약 위반 Error 로그 뒤 끈다(그 기록은 캡처 없음 — 선언 component 기본값 레코드 없음으로 기억된다, 끝없는 Busy가 되지 않는다).
+- **c5b5-D3 Raw InstancedStruct 통째 붙이기 거부:** 필드 통째 InstancedStruct 상자는 담긴 타입을 경로가 모른다(끝 struct가 비었다 — 참조를 담았는지 볼 수 없다). Raw Attach면 Unsupported다(멤버 단계로 들어간 끝은 담긴 struct로 검사한다).
+- **c5b5-D4 문서:** 기록 모드의 `subobjectTypes`는 필수다(`SubobjectDefaultsContext`·`ApplySubobjectDefaults` 주석). 처리기 `Spawn` 자리 계산의 전제(끝난 component의 hook은 파괴를 요청할 뿐 목록에서 바로 빼지 않는다)는 World 끝내기 규칙과 같다.
+- **시험:** World `ActorRegeneration_EndsComponentsAndActorsTogether`(파괴 대기 Actor·component 아닌 handle이면 아무것도 끝내지 않음, component Destroy hook이 묶음 Actor 파괴를 요청해도 함께 끝남 — component hook 먼저), Core `PropertyPath_RawTargetRules`에 InstancedStruct 통째 상자 Unsupported. 처리기 단위의 생성 순서 강제(자리 내림차순)는 처리기가 비공개라 ScriptWorld 시험(같은 Actor component 둘)으로 대신한다.
