@@ -23,6 +23,9 @@ constexpr uint64 FirstHeld = 0x100;
 constexpr uint64 SecondHeld = 0x200;
 constexpr uint32 CountField = 0; // Box.Count(Scalar 1)
 constexpr uint32 HumField = 1;   // Box.Hum(Ref 1, 유지 자원)
+// BuildUser가 더하는 Game/Use의 Field 참조 번호다.
+constexpr uint32 UseCountRef = 0;
+constexpr uint32 UseHumRef = 1;
 
 // BoxHandle만 살아 있고 유지 자원 해제·필드 쓰기 통지를 기록하는 host다(host 참조는 묶지 않는다).
 class BoxHost final : public VmHost {
@@ -131,6 +134,8 @@ void BuildUser(Assembler& assembler, StringView count, StringView countDescripto
     assembler.module.path = assembler.String("Game/Use");
     const uint32 countRef = FieldRef(assembler, count, countDescriptor);
     const uint32 humRef = FieldRef(assembler, "Game/Lib:Box.Hum", ">x");
+    CHECK(countRef == UseCountRef);
+    CHECK(humRef == UseHumRef);
     Shape touch;
     touch.registers[0] = 1;
     touch.registers[1] = 1;
@@ -153,6 +158,24 @@ void BuildUser(Assembler& assembler, StringView count, StringView countDescripto
     assembler.Emit(EncodeABC(Opcode::Ret, 0, 0, 0));
     assembler.End();
     CHECK(assembler.Verified());
+}
+
+// values에 use 모듈 초안 하나와 그 초안의 local 쓰기 하나(참조 ref, bank, 값 value)를
+// 둔다(컴파일러의 생성 인자 캡처가 만드는 모양 — VmComponentDraft·VmComponentWrite).
+void AddDraftWrite(VmInitialValues& values, const VmLinkedModule& use, uint32 ref,
+                   BytecodeBank bank, uint64 value) noexcept {
+    VmComponentDraft draft;
+    draft.module = &use;
+    CHECK(values.components.TryPushBack(draft));
+    VmComponentWrite write;
+    write.draft = static_cast<uint32>(values.components.Size() - 1);
+    write.ref = ref;
+    write.local = true;
+    write.bank = static_cast<uint8>(bank);
+    write.slots = 1;
+    write.at = static_cast<uint32>(values.componentValues.Size());
+    CHECK(values.componentValues.TryPushBack(value));
+    CHECK(values.componentWrites.TryPushBack(write));
 }
 
 // use의 import를 owner로 푼다. 실패면 reason을 돌려준다.
@@ -312,6 +335,67 @@ TEST(SparksVmForeignField_RunsOnOwnerStorage) {
             session.CheckModuleRemoval(Span<const VmLinkedModule* const>(removing, 1), {}, why);
         CHECK(!removal && removal.Error() == ErrorCode::InvalidArgument);
         CHECK(why.View() == "module Game/Use imports removed module Game/Lib");
+    }
+}
+
+TEST(SparksVmForeignField_DraftWritesUseOwner) {
+    // 다른 모듈 component 클래스 필드의 생성 인자(초안 쓰기)는 주인 링크·주인 클래스로 풀리고
+    // (ScriptRuntime 사슬 검사의 입력 — 설계 리뷰 M1) 주인 instance 저장소에 기본값으로 간다.
+    // 유지 자원 필드는 기본값으로 둘 수 없고(Fits 거짓), 주인을 다시 링크하면 풀리지 않는다.
+    SystemAllocator allocator;
+    BoxHost host;
+    Assembler owner(allocator);
+    Assembler use(allocator);
+    BuildOwner(owner);
+    BuildUser(use, "Game/Lib:Box.Count", ">i64");
+    StringBuilder<256> reason(allocator);
+    REQUIRE(LinkModule(owner.module, &host, owner.linked, reason));
+    REQUIRE(LinkModule(use.module, &host, use.linked, reason));
+    REQUIRE(Resolve(use.linked, owner.linked, reason));
+    VmLinkedModule* ownerOnly[] = {&owner.linked};
+    REQUIRE(LinkImports(Span<VmLinkedModule* const>(ownerOnly, 1), reason));
+    {
+        VmSession session(allocator, &host);
+        REQUIRE(session.AddModule(owner.linked));
+        REQUIRE(session.AddModule(use.linked));
+        VmCallResult init;
+        auto created = session.CreateInstance(BoxHandle, owner.linked, 0, init);
+        REQUIRE(created);
+        VmInitialValues values(allocator);
+        constexpr uint64 Nine = 9;
+        AddDraftWrite(values, use.linked, UseCountRef, BytecodeBank::Scalar, Nine);
+        AddDraftWrite(values, use.linked, UseHumRef, BytecodeBank::Ref, FirstHeld);
+        constexpr uint32 CountWrite = 0;
+        constexpr uint32 HumWrite = 1;
+
+        const VmLinkedModule* fieldOwner = nullptr;
+        uint32 fieldClass = NoBytecodeIndex;
+        CHECK(session.LocalDraftWriteClass(values, CountWrite, fieldOwner, fieldClass));
+        CHECK(fieldOwner == &owner.linked);
+        CHECK(fieldClass == 0);
+        CHECK(session.LocalDraftWriteFits(values, CountWrite));
+        REQUIRE(session.ApplyLocalDraftWrite(values, CountWrite, BoxHandle));
+        CHECK(session.InstanceStorage(created.Value()).scalars[0] == Nine);
+        CHECK(session.FieldWritten(created.Value(), static_cast<uint32>(BytecodeBank::Scalar), 0));
+
+        // 유지 자원 필드는 주인으로 풀리지만 기본값으로 둘 수 없다.
+        CHECK(session.LocalDraftWriteClass(values, HumWrite, fieldOwner, fieldClass));
+        CHECK(fieldOwner == &owner.linked);
+        CHECK(!session.LocalDraftWriteFits(values, HumWrite));
+        auto held = session.ApplyLocalDraftWrite(values, HumWrite, BoxHandle);
+        CHECK(!held && held.Error() == ErrorCode::InvalidArgument);
+        CHECK(session.InstanceStorage(created.Value()).refs[0] == 0);
+        CHECK(host.releases == 0);
+
+        // 주인을 다시 링크하면(세대) 초안 쓰기가 풀리지 않는다.
+        REQUIRE(LinkModule(owner.module, &host, owner.linked, reason));
+        REQUIRE(LinkImports(Span<VmLinkedModule* const>(ownerOnly, 1), reason));
+        CHECK(!session.LocalDraftWriteClass(values, CountWrite, fieldOwner, fieldClass));
+        CHECK(!session.LocalDraftWriteFits(values, CountWrite));
+        auto stale = session.ApplyLocalDraftWrite(values, CountWrite, BoxHandle);
+        CHECK(!stale && stale.Error() == ErrorCode::InvalidArgument);
+        CHECK(session.InstanceStorage(created.Value()).scalars[0] == Nine);
+        session.DetachAll();
     }
 }
 

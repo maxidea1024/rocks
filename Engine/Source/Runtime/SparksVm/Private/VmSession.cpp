@@ -133,21 +133,8 @@ bool VmSession::BaseOf(const VmLinkedModule& module, uint32 classIndex,
             replaced = replaced || pair.old == candidate;
         }
 
-        if (replaced) {
-            continue;
-        }
-
-        const BytecodeModule& other = candidate->Module();
-        if (other.path == NoBytecodeIndex || other.String(other.path) != path) {
-            continue;
-        }
-
-        for (uint32 index = 0; index < other.classes.Size(); ++index) {
-            if (other.String(other.classes[index].name) == className) {
-                baseModule = candidate;
-                baseClass = index;
-                return true;
-            }
+        if (!replaced && find(*candidate)) {
+            return true;
         }
     }
 
