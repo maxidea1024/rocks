@@ -47,6 +47,10 @@ private:
 
     uint32 CellCoordinate(double value, usize axis) const noexcept;
     CellRange RangeOf(const Vec3d& boxMin, const Vec3d& boxMax) const noexcept;
+    // 삼각형 하나의 넓힌 AABB가 겹치는 칸 범위다.
+    CellRange InflatedRange(usize triangle) const noexcept;
+    // 지금 칸 나눔의 칸 항목 수(삼각형마다 겹치는 칸 수의 합)다.
+    uint64 CountEntries() const noexcept;
     usize CellIndex(uint32 x, uint32 y, uint32 z) const noexcept;
     // 새 질의 표지다(돌면 표지 배열을 비운다).
     uint32 NextStamp() noexcept;
@@ -70,7 +74,9 @@ private:
     Array<uint32> unbounded_;
     Array<uint32> stamps_;
     uint32 stamp_ = 0;
+    // 격자 상자(넓힌 AABB 전체)의 두 끝이다.
     Vec3d origin_{};
+    Vec3d end_{};
     double cellSize_[3] = {1.0, 1.0, 1.0};
     uint32 dims_[3] = {1, 1, 1};
     // 넓힌 여유다(8.12절 ε).

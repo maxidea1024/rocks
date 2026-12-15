@@ -178,6 +178,19 @@ Result<ClothMappingOutcome> ClothTransition(const ClothSimMesh& target, const Cl
 
 Result<void> PrepareClothValues(const CookContext& context, const SkeletalMesh& mesh,
                                 Span<const uint32> sourceLods, ClothCookValues& out) noexcept {
+    // 원본 검사다(8.9절 1 — 로드 검증 ValidateSkeletalMesh는 쿠킹 경로에서 불리지 않는다). 천 단위
+    // 규칙은 5의 검증이 쿠킹 값으로 본다(원본 usedBoneIndices는 비어 있다).
+    MeshDiagnostic invalid;
+    if (auto valid = ValidateClothingSet(mesh.clothing, &invalid); !valid) {
+        return mesh_cook::CookFail(context, AssetDiagnosticCode::InvalidSource,
+                                   ErrorCode::InvalidArgument, invalid.index);
+    }
+
+    if (auto valid = ValidateSkeletalMeshClothBindings(mesh, &invalid); !valid) {
+        return mesh_cook::CookFail(context, AssetDiagnosticCode::InvalidSource,
+                                   ErrorCode::InvalidArgument, invalid.index);
+    }
+
     const usize count = mesh.clothing.Size();
     if (!out.cloths.TryReserve(count) || !out.views.TryReserve(count) ||
         !out.targets.TryReserve(count) || !out.mappingDegenerate.TryReserve(count)) {
@@ -403,13 +416,18 @@ Result<void> BindClothSections(const CookContext& context,
         input.smoothTransition = lod.smoothTransition;
         input.multipleInfluences = lod.useMultipleInfluences;
         input.kernelRadius = lod.skinningKernelRadius;
+        // 입력 위반을 먼저 가른다. 그 뒤 매핑 함수의 InvalidArgument는 영향 다섯의 퇴화 원천
+        // 삼각형뿐이다(8.9절 3).
+        if (auto valid = ValidateClothMappingInput(input); !valid) {
+            return mesh_cook::CookFail(context, AssetDiagnosticCode::InvalidSource, valid.Error(),
+                                       binding.dataIndex);
+        }
+
         Array<ClothRenderMapping> mapped(scratch);
         auto outcome = GenerateClothMeshToMeshMappings(input, scratch, mapped);
         if (!outcome) {
-            return ClothStageFail(context,
-                                  lod.useMultipleInfluences ? AssetDiagnosticCode::InvalidSetting
-                                                            : AssetDiagnosticCode::InvalidSource,
-                                  outcome.Error(), binding.dataIndex);
+            return ClothStageFail(context, AssetDiagnosticCode::InvalidSetting, outcome.Error(),
+                                  binding.dataIndex);
         }
 
         if (outcome.Value().degenerate) {
@@ -439,6 +457,10 @@ Result<void> BindClothSections(const CookContext& context,
 
 Result<void> ValidateClothValues(const ClothCookValues& values, usize boneCount, usize lodCount,
                                  MeshDiagnostic* failure) noexcept {
+    if (auto valid = ValidateClothingSet(values.views.View(), failure); !valid) {
+        return valid;
+    }
+
     for (uint32 index = 0; index < values.cloths.Size(); ++index) {
         if (auto valid =
                 ValidateClothingData(*values.cloths[index], index, boneCount, lodCount, failure);
@@ -450,7 +472,18 @@ Result<void> ValidateClothValues(const ClothCookValues& values, usize boneCount,
     return Result<void>::Success();
 }
 
-void SwapClothValues(SkeletalMesh& mesh, ClothCookValues& values) noexcept {
+Result<void> SwapClothValues(SkeletalMesh& mesh, ClothCookValues& values) noexcept {
+    // 크기가 다르면 아무 칸도 바꾸지 않는다(8.9절 6).
+    if (mesh.clothing.Size() != values.cloths.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize index = 0; index < values.cloths.Size(); ++index) {
+        if (mesh.clothing[index].lods.Size() != values.cloths[index]->lods.Size()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
     for (usize index = 0; index < values.cloths.Size(); ++index) {
         ClothingData& object = mesh.clothing[index];
         ClothingData& cooked = *values.cloths[index];
@@ -476,6 +509,8 @@ void SwapClothValues(SkeletalMesh& mesh, ClothCookValues& values) noexcept {
             ClothSwapField(left.transitionDownSkinData, right.transitionDownSkinData);
         }
     }
+
+    return Result<void>::Success();
 }
 
 Result<void> ReportClothWarnings(const CookContext& context,
