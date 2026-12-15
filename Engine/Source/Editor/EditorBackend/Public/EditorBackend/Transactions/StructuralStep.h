@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Error.h>
 #include <Core/Result.h>
 #include <Object/ObjectHandle.h>
 
@@ -17,6 +18,15 @@ public:
 
 protected:
     ~PackageAnchorVisitor() = default;
+};
+
+// 구조 단계 마지막 적용의 native 편집 데이터 결과다(Docs/Design/RocksStrata/40-PeerRequests.ko.md
+// 40.6절 3 개정 7 — 구조 실패와 따로 센다).
+struct StructuralNativeData {
+    // 되살렸지만 native 편집 데이터를 읽지 못한 항목 수와 첫 오류다(객체는 있고 native 상태만 형이
+    // 정한 빈 상태다 — 원인은 항목마다 Error 로그).
+    usize failed = 0;
+    ErrorCode error = ErrorCode::None;
 };
 
 // Transaction의 구조 단계 하나다(생성·삭제·Attach —
@@ -140,6 +150,12 @@ public:
     // 지금 쥔 스냅샷 byte다(스냅샷 예산 — TransactionLimits::maxSnapshotBytes).
     virtual usize SnapshotBytes() const noexcept {
         return 0;
+    }
+
+    // 마지막 Apply의 native 편집 데이터 결과다(40.6절 3 — 되살리기는 성공한 항목이라 구조 실패가
+    // 아니다, 기록부가 TransactionOutcome::nativeDataFailed에 더한다). 기본은 실패 없음이다.
+    virtual StructuralNativeData LastNativeData() const noexcept {
+        return {};
     }
 };
 

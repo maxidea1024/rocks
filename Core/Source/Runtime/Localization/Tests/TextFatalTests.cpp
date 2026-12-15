@@ -112,6 +112,12 @@ int FatalProbe(int argc, const char* const* argv) noexcept {
     } else if (scenario == "format-not-source") {
         Text formatted = Text::Format(pattern, {{"Name", value}});
         (void)Text::Format(formatted, {{"Name", value}});
+    } else if (scenario == "format-metadata-pattern") {
+        // 메타데이터 문구는 서식이 아니다(6.2절). 원문이 맞는 서식이어도 pattern으로 쓸 수 없다.
+        auto metadata = Text::Metadata(TextId{1, 2}, "{Name}");
+        if (metadata) {
+            (void)Text::Format(metadata.Value(), {{"Name", value}});
+        }
     } else if (scenario == "number-min-above-max") {
         TextNumber number = TextNumber::Real(1.5);
         number.minFractionDigits = 2;
@@ -197,6 +203,7 @@ TEST(TextFormatCodePatternMismatchesAreFatal) {
     CheckFatal("format-code-unused", "Text format arguments do not match the pattern");
     CheckFatal("format-code-kind", "Text format arguments do not match the pattern");
     CheckFatal("format-not-source", "Text::Format received a pattern that is not source text");
+    CheckFatal("format-metadata-pattern", "Text::Format received a metadata text as its pattern");
 }
 
 TEST(LocInvalidUtf8IsFatalOnFirstConversion) {

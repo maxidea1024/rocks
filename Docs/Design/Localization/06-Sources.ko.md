@@ -40,6 +40,18 @@ enum class AdditiveType : uint8 {
 - 메타데이터 문구는 패턴이 아니다(노드의 패턴 표지가 꺼짐 — 4.4·5.2절). `{`가 든 도움말이 깨지지 않게 원문도 번역문도 글자 그대로다.
 - 에디터 빌드에만 있다. 인스펙터·노드 그래프·enum 선택기가 표시할 때 `Text`를 만들어 쓴다. 메타데이터 조회 API가 `Text`를 돌려주는 것은 LZ5에서 리플렉션 쪽과 맞춘다.
 - 수집은 `text-sync`가 리플렉션 등록부를 순회해 한다(7.3절). 생성 파일을 따로 두지 않는다. 번역 파일의 항목 키는 TextId이고, 사람이 읽는 경로(`AnimationClip.AdditiveType.LocalSpace.DisplayName`)는 문맥 필드다(이름을 바꿔도 항목이 유지된다).
+- `DisplayName`을 쓰지 않은 필드·타입·열거자도 기본 표시 이름(도구 이름에서 만든 `DefaultDisplayName` — EditorMetadata 1.4절)이 원문인 메타데이터 문구다. UE도 `DisplayName` 메타데이터가 없으면 `FName::NameToDisplayString` 값을 같은 namespace·키로 번역 대상 Text로 만든다(`Runtime/CoreUObject/Private/UObject/Field.cpp` 913–931행 `FField::GetDisplayNameText`). 도구 이름을 바꾸면 원문이 바뀌어 번역이 낡음이 된다(id는 그대로).
+
+**LZ5a1 구현 규칙** (2026-12-16)
+
+- **노드**: `Text::Metadata(id, source) -> Result<Text>`(Localization `Text.h`)는 패턴 표지가 꺼진 Localized 보통 노드다(참조 계수 — intern하지 않는다). sourceRevision은 `CodeTextSourceRevision(source)`(4.3절 — 원문이 바뀌면 낡음)다. 해석은 사슬에서 TextId로 번역을 찾아 글자 그대로 내고(서식 문법으로 읽지 않는다 — `{`가 든 도움말), 없으면 원문 글자 그대로다. 찾기·놓침 셈·낡음 셈·관찰자 알림은 서식 문구와 같다. pseudo 문맥은 원문 전체를 pseudo로 바꾼다(8.5절 — 서식이 아닌 문구와 같다). 오류: id가 0이거나 원문이 비면 InvalidArgument, `MaxTextSourceBytes` 초과 CapacityExceeded, 잘못된 UTF-8은 그 검사 오류, 할당 실패(시험 override)는 그 오류다.
+- 메타데이터 Text는 저장하지 않는다: `TryGetPersistentForm`은 Unsupported(Format·숫자 이력과 같다 — Localized로 저장했다 읽으면 패턴 문구가 되어 다른 값이 된다). `Format`의 pattern으로 쓰면 계약 위반 Fatal(`"Text::Format received a metadata text as its pattern"` — 4.6절 "pattern은 원문을 가진 Text"의 예외, 원문이 서식 문법을 따르지 않는다). `Format`의 Text 인자로는 쓴다. `IsIdentical`은 패턴 표지도 비교한다(같은 id·원문의 에셋 Localized와 다르다). `SourcePattern`은 원문이다. 키 보기(7.8절)는 저장 형태 대신 `ReadTextKeyPart`로 id를 읽어 `meta <TextId>` 줄로 보인다.
+- **id**(Localization `Localization/MetadataTextId.h` — 수집기와 byte 배치가 같아야 하므로 한 곳에 둔다):
+  - `MetadataTextId(owner, item, kind)` = `DeriveGuid("Rocks.Text.Meta.v1", [GuidBytes(owner), GuidBytes(item), [kind]])`. owner는 선언한 타입의 TypeId(상속 필드도 기반 타입 — EditorMetadata 1.3절, enum이면 enum의 TypeId), item은 필드면 FieldId, 타입·enum 자체면 빈 Guid, 열거자면 `Guid{high = 0, low = 값의 2의 보수 uint64}`다.
+  - `MetadataTextKind`(uint8): TypeDisplayName 1, TypeHelp 2, FieldDisplayName 3, FieldHelp 4, EnumDisplayName 5, EnumHelp 6, EnumeratorDisplayName 7, EnumeratorHelp 8. 함수의 표시 문구는 FunctionSchema에 표시 메타가 생길 때 종류를 더한다(지금 없다).
+  - `CategoryTextId(path)` = `DeriveGuid("Rocks.Text.Category.v1", [path byte])`. path는 `|`로 이은 범주 경로 앞부분 전체다(`Rendering|Lighting`).
+- **조회**(ObjectRuntime `Object/EditorDisplayText.h`): 지금 원문을 돌려주는 함수는 이름에 `Source`를 붙인다(`DefaultDisplayName`은 그대로, `FieldDisplayNameSource`·`TypeDisplayNameSource`·`TypeHelpSource`·`FieldHelpSource`·`FieldCategorySource`, 새로 `EnumDisplayNameSource`·`EnumHelpSource`·`EnumeratorDisplayNameSource`·`EnumeratorHelpSource` — 수집기와 검색이 원문을 쓴다. Text 함수는 원문을 인라인 버퍼(256 byte, 넘치면 모듈의 정적 allocator)에 지어 `Text::Metadata`에 넘긴다). 번역 Text를 돌려주는 함수를 더한다: `FieldDisplayName(declaring, field)`·`FieldHelp(declaring, field)`·`TypeDisplayName(schema)`·`TypeHelp(schema)`·`EnumDisplayName(schema)`·`EnumHelp(schema)`·`EnumeratorDisplayName(schema, index)`·`EnumeratorHelp(schema, index)`·`CategoryText(path)` — 모두 `Result<Text>`다. 원문이 빈 도움말은 빈 Text(성공)다. `CategoryText`의 원문은 경로의 끝 조각이다(`Rendering|Lighting` → `Lighting`). declaring은 필드를 가진 가장 먼 조상이고 찾는 일은 호출자가 한다(Inspector는 조상 lease를 이미 쥔다 — 파생 타입의 필드 표에도 상속 필드가 있어 함수가 가릴 수 없다). 오류: declaring의 필드 표에 field.id가 없으면 InvalidArgument, 열거자 색인 범위 밖 InvalidArgument, 빈 경로·빈 조각(`A||B`, 앞뒤 `|`)·잘못된 UTF-8(앞 조각도 id 입력이라 경로 전체를 본다) InvalidArgument, 그리고 `Text::Metadata`·`DefaultDisplayName`의 오류다. enum 표시 이름의 기본값은 enum 이름의 `DefaultDisplayName`이다(도구 이름이 없다).
+- 표시하는 곳(Inspector·PropertyGrid·enum 콤보·배치 목록·설정 화면)을 Text로 바꾸는 것은 LZ5a3이다. LZ5a1은 원문 함수 이름만 바꿔 쓰는 곳을 그대로 둔다.
 
 ### 6.3 Sparks 스크립트
 

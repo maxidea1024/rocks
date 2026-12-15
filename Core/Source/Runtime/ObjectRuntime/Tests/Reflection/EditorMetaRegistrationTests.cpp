@@ -429,10 +429,10 @@ TEST(EditorMeta_DefaultDisplayNameFollowsUnreal) {
 
     // 필드 표시 이름은 displayName이 먼저다.
     const FieldSchema& label = GeneratedType<PropertyNode>::Schema().fields[LabelField];
-    REQUIRE(FieldDisplayName(label, out));
+    REQUIRE(FieldDisplayNameSource(label, out));
     CHECK(out.View() == StringView("\xED\x91\x9C\xEC\x8B\x9C \xEC\x9D\xB4\xEB\xA6\x84"));
     const FieldSchema& child = GeneratedType<PropertyNode>::Schema().fields[1];
-    REQUIRE(FieldDisplayName(child, out));
+    REQUIRE(FieldDisplayNameSource(child, out));
     CHECK(out.View() == StringView("Transient Child"));
 
     // 타입 표시 이름은 DisplayName → 도구 이름 → 이름 순이다. 도움말은 편집 블록 Help다.
@@ -442,19 +442,19 @@ TEST(EditorMeta_DefaultDisplayNameFollowsUnreal) {
     static constexpr char TypeHelp[] = "Probe help";
     TypeSchema type{};
     type.name = {TypeName, sizeof(TypeName) - 1};
-    REQUIRE(TypeDisplayName(type, out));
+    REQUIRE(TypeDisplayNameSource(type, out));
     CHECK(out.View() == StringView("Probe Settings"));
-    CHECK(TypeHelpText(type).IsEmpty());
+    CHECK(TypeHelpSource(type).IsEmpty());
     type.toolName = {TypeToolName, sizeof(TypeToolName) - 1};
-    REQUIRE(TypeDisplayName(type, out));
+    REQUIRE(TypeDisplayNameSource(type, out));
     CHECK(out.View() == StringView("Editor Probe"));
     TypeEditorMeta typeMeta{};
     typeMeta.displayName = {TypeLabel, sizeof(TypeLabel) - 1};
     typeMeta.help = {TypeHelp, sizeof(TypeHelp) - 1};
     type.editor = &typeMeta;
-    REQUIRE(TypeDisplayName(type, out));
+    REQUIRE(TypeDisplayNameSource(type, out));
     CHECK(out.View() == StringView("Probe"));
-    CHECK(TypeHelpText(type) == StringView("Probe help"));
+    CHECK(TypeHelpSource(type) == StringView("Probe help"));
 }
 
 // 생성 코드가 지정자마다 편집 블록을 맞게 낸다(EditorMetadata 2장 CU1b — EditorMetaFixture.h). 편집

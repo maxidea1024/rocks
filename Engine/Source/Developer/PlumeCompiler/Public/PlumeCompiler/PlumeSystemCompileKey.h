@@ -20,7 +20,8 @@
 //   if (auto found = cache.Find(key.Value()); ...) { ... }
 //
 // 수명: request는 CompilePlumeSystem과 같다(호출 동안 문서·해석기가 살아 있고 바뀌지 않는다).
-// 오류: 문서 의미 해시 실패(그 오류 — 재경유 순환 CycleDetected 등), 할당 실패 OutOfMemory.
+// 오류: 문서 의미 해시 실패(그 오류 — 재경유 순환 CycleDetected 등), 요청 이름이 등록표 pool의
+// 이름이 아님·모르는 타입 InvalidArgument, 할당 실패 OutOfMemory.
 // 스레드: CompilePlumeSystem과 같다.
 namespace rocks {
 

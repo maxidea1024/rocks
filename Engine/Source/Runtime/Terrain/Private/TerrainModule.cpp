@@ -3,11 +3,16 @@
 #include <Config/ConfigContext.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Module/ModuleEntry.h>
+#include <ModuleLoader/HostServices.h>
+#include <ModuleLoader/ModuleStartContext.h>
 #include <Terrain/Terrain.module.generated.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainModule.h>
 #include <Terrain/TerrainSettings.generated.h>
 #include <Terrain/TerrainSettings.h>
+#include <Terrain/World/TerrainWorldSubsystem.h>
+#include <World/SubsystemCatalogOffer.h>
+#include <World/WorldSubsystemCatalog.h>
 
 namespace rocks {
 
@@ -15,12 +20,26 @@ namespace {
 
 // Terrain 모듈의 수명 객체다(Docs/Design/ModuleLoader 3.2절). 지형 설정(TerrainSettings — 7.5절)은
 // HostSettings가 설정 파일을 읽기 전에 모든 모듈의 RegisterSettings를 부를 때 등록한다. World
-// Subsystem(TerrainWorldSubsystem)은 TN2c가 Startup에서 World catalog에 올린다.
+// Subsystem(TerrainWorldSubsystem — 2.7절 TN2c1)은 Startup에서 World catalog에 올린다
+// (EngineRuntime 40장 ERD135 — 편집 World도 catalog에서 받는다).
 class TerrainModuleImplementation final : public ModuleImplementation {
 public:
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
         return context.RegisterSettings<TerrainSettings>();
     }
+
+    Result<void> Startup(ModuleStartContext& context) noexcept override {
+        static const WorldSubsystemType types[] = {TerrainWorldSubsystem::Type()};
+        return offer_.Offer(context.Services().Find<WorldSubsystemCatalog>(), "Terrain",
+                            Span<const WorldSubsystemType>(types));
+    }
+
+    void Shutdown() noexcept override {
+        offer_.Withdraw();
+    }
+
+private:
+    SubsystemCatalogOffer<WorldSubsystemCatalog> offer_;
 };
 
 SystemAllocator& TerrainSystemAllocator() noexcept {

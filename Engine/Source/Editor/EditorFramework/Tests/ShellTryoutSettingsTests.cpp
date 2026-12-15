@@ -8,6 +8,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/NamePool.h>
+#include <Core/Text/String.h>
 #include <HostConfig/HostSettings.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
@@ -76,13 +77,17 @@ struct TryoutSettingsShellScene {
 // boot 함수의 상태다(부른 수, 거짓을 돌려줄지).
 struct TryoutSettingsBootProbe {
     uint32 calls = 0;
+    // 마지막 부트가 받은 대입 수다.
+    uint32 assignments = 0;
     bool fail = false;
 };
 
 // 시험 boot 함수다: 둘째 호스트 문맥(processDefault 거짓)으로 Initialize·CompleteStartup한다.
-bool BootTryoutSettingsProbe(HostSettings& settings, void* state) noexcept {
+bool BootTryoutSettingsProbe(HostSettings& settings, Span<const ShellSettingAssignment> assignments,
+                             void* state) noexcept {
     auto* probe = static_cast<TryoutSettingsBootProbe*>(state);
     ++probe->calls;
+    probe->assignments = static_cast<uint32>(assignments.Size());
     if (probe->fail) {
         return false;
     }
@@ -90,7 +95,19 @@ bool BootTryoutSettingsProbe(HostSettings& settings, void* state) noexcept {
     HostSettingsOptions options;
     options.modules = &test::ProcessModules();
     options.processDefault = false;
-    return settings.Initialize(options).IsOk() && settings.CompleteStartup().IsOk();
+    if (!settings.Initialize(options)) {
+        return false;
+    }
+
+    // 호스트(StrataSettings)와 같이 봉인 전에 Session 층으로 넣는다.
+    for (const ShellSettingAssignment& assignment : assignments) {
+        if (!settings.Context().AddAssignment(config::ConfigLayer::Session, "probe",
+                                              assignment.target, assignment.value)) {
+            return false;
+        }
+    }
+
+    return settings.CompleteStartup().IsOk();
 }
 
 // EditorFramework Info·Error 로그를 센다.
@@ -236,6 +253,34 @@ TEST(ShellTryoutSettings_RunFollowsTryoutAndReturnsToShell) {
     settings.Release();
     CHECK(settings.Context() == nullptr);
     CHECK(probe.calls == 1);
+}
+
+TEST(ShellTryoutSettings_AssignmentsReachBootValues) {
+    // 셸이 준 Session 대입은 봉인 전에 들어가 부팅 값(`script.program_file` — ScriptRuntime 35장
+    // 32.93절 f-D1, 설계 리뷰 M1)으로 Tryout 문맥에 보인다. 대입 없는 Boot는 그 값을 두지 않는다.
+    TryoutSettingsShellScene scene;
+    TryoutSettingsBootProbe probe;
+    ShellTryoutSettings settings(scene.allocator, scene.config.Get(),
+                                 ShellTryoutSettingsBoot{&BootTryoutSettingsProbe, &probe});
+    constexpr StringView ProgramFile = "C:/Games/Cave/out/windows-caveeditor-debug/Sparks/"
+                                       "Program.sparkprogram.json";
+    const ShellSettingAssignment assignments[] = {{"script.program_file", ProgramFile}};
+    REQUIRE(settings.Boot(Span<const ShellSettingAssignment>(assignments)));
+    CHECK(probe.assignments == 1);
+    config::ConfigContext* tryout = settings.Context();
+    REQUIRE(tryout != nullptr);
+    String dump(scene.allocator);
+    REQUIRE(tryout->DumpConsoleValues(dump, true));
+    CHECK(dump.View().Contains("script.program_file"));
+    CHECK(dump.View().Contains(ProgramFile));
+
+    REQUIRE(settings.Boot());
+    CHECK(probe.assignments == 0);
+    REQUIRE(settings.Context() != nullptr);
+    dump.Clear();
+    REQUIRE(settings.Context()->DumpConsoleValues(dump, true));
+    CHECK(!dump.View().Contains("script.program_file"));
+    settings.Release();
 }
 
 } // namespace shell_tryout_settings_tests_file
