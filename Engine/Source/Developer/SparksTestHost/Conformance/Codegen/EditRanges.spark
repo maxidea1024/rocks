@@ -14,5 +14,8 @@ class Ranged : WorldService {
     @edit(Max: 18446744073709551615) var Huge: uint64 = 0;
     @edit(Min: -0.5, Max: 2) var Speed: float = 1.0;
     @edit(Min: 0.1) var Narrow: float32 = 0.5;
+    @edit(Min: -0, Max: 3) var Zero: uint8 = 0;
+    @edit(Min: -1, Max: 0.5) var Mixed: float = 0.0;
+    @edit(Min: -3.4028235e38, Max: 3.4028235e38) var Edge: float32 = 0.0;
     var Paint: Tint;
 }

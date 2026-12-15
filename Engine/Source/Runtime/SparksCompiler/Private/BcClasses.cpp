@@ -703,6 +703,15 @@ bool BytecodeEncoder::AppendMemberRanges() noexcept {
     return true;
 }
 
+bool BytecodeEncoder::MemberRangesFlushed() noexcept {
+    if (!memberRanges_.IsEmpty()) {
+        Fail(ErrorCode::InvalidArgument); // AppendMemberRanges 뒤에 붙은 범위다(계약 위반)
+        return false;
+    }
+
+    return true;
+}
+
 bool BytecodeEncoder::AddCVar(uint32 symbol, uint32 declaration, uint32 field) noexcept {
     TypeChecker::CVarAttribute attribute;
     if (!checker_.CVarAttributeOf(module_, declaration, attribute)) {
