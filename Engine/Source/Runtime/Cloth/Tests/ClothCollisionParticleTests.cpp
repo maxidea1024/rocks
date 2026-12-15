@@ -474,16 +474,159 @@ TEST(ClothCollisionParticles_InvalidBone) {
     ParticleCapture(solver, before);
     const Vec3 x = ParticleState(solver).x[2];
 
-    const Transform3f broken[] = {
-        ParticlePoseA,
-        Transform3f(Quat(0.0f, 0.0f, 0.0f, 2.0f), Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 1.0f, 1.0f))};
-    frame.boneTransforms = Span<const Transform3f>(broken, 2);
-    CHECK(solver.Step(frame).Error() == ErrorCode::InvalidArgument);
-    for (usize index = 0; index < ParticleShapeCount; ++index) {
-        CHECK(ParticleSameTransform(ParticleState(solver).transforms[index], before[index]));
+    // 길이 2인 쿼터니언과 NaN 이동 둘 다 거절한다.
+    const float nan = platform::PlatformMath::QuietNaN<float>();
+    const Transform3f brokenBones[] = {
+        Transform3f(Quat(0.0f, 0.0f, 0.0f, 2.0f), Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 1.0f, 1.0f)),
+        Transform3f(Quat::Identity(), Vec3(nan, 0.0f, 0.0f), Vec3(1.0f, 1.0f, 1.0f))};
+    for (const Transform3f& brokenBone : brokenBones) {
+        const Transform3f broken[] = {ParticlePoseA, brokenBone};
+        frame.boneTransforms = Span<const Transform3f>(broken, 2);
+        CHECK(solver.Step(frame).Error() == ErrorCode::InvalidArgument);
+        for (usize index = 0; index < ParticleShapeCount; ++index) {
+            CHECK(ParticleSameTransform(ParticleState(solver).transforms[index], before[index]));
+        }
+
+        CHECK(ParticleSameVec(ParticleState(solver).x[2], x));
+    }
+}
+
+// 다시 켜기(11.3.2절): M → 없음(본을 옮기며 몇 Step) → M의 reset이 지난·이번·X·R·lastSubframe을
+// 모두 이번 변환으로 덮는다. 없음 동안에도 시간은 전역으로 는다.
+TEST(ClothCollisionParticles_Reenable) {
+    SystemAllocator allocator;
+    ClothingData data(allocator);
+    REQUIRE(ParticleCloth(data, allocator, 1));
+    ClothCollisionData collision(allocator);
+    REQUIRE(ParticleCollision(collision, 0));
+    ClothSolver solver(allocator);
+    REQUIRE(ParticleStart(solver, data, collision, ParticleFrame(&ParticlePoseA), 0));
+    REQUIRE(solver.Step(ParticleFrame(&ParticlePoseA)));
+    REQUIRE(solver.SetActiveLod(0, ClothNoLod));
+    float time = ClothSolverTestAccess::State(solver).time;
+    for (int32 step = 0; step < 2; ++step) {
+        REQUIRE(solver.Step(ParticleFrame(step == 0 ? &ParticlePoseB : &ParticlePoseA)));
+        CHECK(ClothSolverTestAccess::State(solver).time > time);
+        time = ClothSolverTestAccess::State(solver).time;
     }
 
-    CHECK(ParticleSameVec(ParticleState(solver).x[2], x));
+    REQUIRE(solver.SetActiveLod(0, 0));
+    const ClothSolverFrame moved = ParticleFrame(&ParticlePoseB);
+    REQUIRE(solver.Step(moved));
+    Transform3f unused[ParticleShapeCount];
+    ParticleCheckStep(solver, moved, unused, true, Vec3(0.0f, 0.0f, 0.0f), time);
+}
+
+// delta 0 Step(11.3.2절): 맞바꾸기와 시뮬레이션 전 변환만 하고 substep이 없어 시간·속도·
+// lastSubframe이 그대로다. LOD 전환과 첫 활성화(시작 pose) 둘 다 본다.
+TEST(ClothCollisionParticles_ZeroDelta) {
+    SystemAllocator allocator;
+    ClothingData data(allocator);
+    REQUIRE(ParticleCloth(data, allocator, 2));
+    ClothCollisionData collision(allocator);
+    REQUIRE(ParticleCollision(collision, 0));
+
+    // 첫 활성화를 delta 0으로: 시작 pose 뒤 지난 = 이번 × G, lastSubframe = 이번이다.
+    ClothSolver first(allocator);
+    ClothSolverFrame idle = ParticleFrame(&ParticlePoseA);
+    idle.deltaTime = 0.0f;
+    REQUIRE(ParticleStart(first, data, collision, idle, 0));
+    REQUIRE(first.Step(idle));
+    CHECK(ClothSolverTestAccess::State(first).time == 0.0f);
+    CHECK(ClothSolverTestAccess::State(first).evolutionTime == 0.0f);
+    {
+        const ClothSolverCloth& cloth = ParticleClothState(first);
+        const ClothCollisionParticles& particles = cloth.collisionParticles;
+        const Transform3f group(cloth.groupRotation, cloth.groupTranslation,
+                                Vec3(1.0f, 1.0f, 1.0f));
+        for (usize index = 0; index < ParticleShapeCount; ++index) {
+            const Transform3f current =
+                ParticleExpectedTransform(cloth.collisionShapes[index], idle);
+            const Transform3f old = Transform3f::MultiplyDiscardShear(current, group);
+            CHECK(ParticleSameTransform(particles.transforms[index], current));
+            CHECK(ParticleSameTransform(particles.oldTransforms[index], old));
+            CHECK(ParticleSameTransform(particles.lastSubframeTransforms[index], current));
+            CHECK(ParticleSameVec(particles.x[index], old.translation));
+            CHECK(ParticleSameQuat(particles.r[index], old.rotation));
+        }
+    }
+
+    // LOD 전환 delta 0 Step: 지난 = 맞바꾼 이번 × G이고 V·W·lastSubframe·시간은 그대로다.
+    ClothSolver solver(allocator);
+    REQUIRE(ParticleStart(solver, data, collision, ParticleFrame(&ParticlePoseA), 0));
+    REQUIRE(solver.Step(ParticleFrame(&ParticlePoseA)));
+    REQUIRE(solver.Step(ParticleFrame(&ParticlePoseB)));
+    Transform3f previous[ParticleShapeCount];
+    ParticleCapture(solver, previous);
+    const ClothSolverState& state = ClothSolverTestAccess::State(solver);
+    const float time = state.time;
+    const float evolution = state.evolutionTime;
+    Vec3 velocities[ParticleShapeCount];
+    Vec3 spins[ParticleShapeCount];
+    Transform3f subframes[ParticleShapeCount];
+    for (usize index = 0; index < ParticleShapeCount; ++index) {
+        velocities[index] = ParticleState(solver).v[index];
+        spins[index] = ParticleState(solver).w[index];
+        subframes[index] = ParticleState(solver).lastSubframeTransforms[index];
+    }
+
+    REQUIRE(solver.SetActiveLod(0, 1));
+    ClothSolverFrame paused = ParticleFrame(&ParticlePoseA);
+    paused.deltaTime = 0.0f;
+    REQUIRE(solver.Step(paused));
+    CHECK(state.time == time);
+    CHECK(state.evolutionTime == evolution);
+    const ClothSolverCloth& cloth = ParticleClothState(solver);
+    const ClothCollisionParticles& particles = cloth.collisionParticles;
+    const Transform3f group(cloth.groupRotation, cloth.groupTranslation, Vec3(1.0f, 1.0f, 1.0f));
+    for (usize index = 0; index < ParticleShapeCount; ++index) {
+        const Transform3f current = ParticleExpectedTransform(cloth.collisionShapes[index], paused);
+        const Transform3f old = Transform3f::MultiplyDiscardShear(previous[index], group);
+        CHECK(ParticleSameTransform(particles.transforms[index], current));
+        CHECK(ParticleSameTransform(particles.oldTransforms[index], old));
+        CHECK(ParticleSameVec(particles.x[index], old.translation));
+        CHECK(ParticleSameQuat(particles.r[index], old.rotation));
+        CHECK(ParticleSameVec(particles.v[index], velocities[index]));
+        CHECK(ParticleSameVec(particles.w[index], spins[index]));
+        CHECK(ParticleSameTransform(particles.lastSubframeTransforms[index], subframes[index]));
+    }
+}
+
+// 천 둘(11.3.2절): 없음 천의 충돌 상태는 그대로이고, 없음 천만 읽는 본이 망가져도 Step은
+// 성공한다. 시간은 활성 천과 무관하게 전역으로 는다.
+TEST(ClothCollisionParticles_TwoCloths) {
+    SystemAllocator allocator;
+    ClothingData data(allocator);
+    REQUIRE(ParticleCloth(data, allocator, 1));
+    ClothCollisionData active(allocator);
+    REQUIRE(ParticleCollision(active, 0));
+    ClothCollisionData idle(allocator);
+    REQUIRE(ParticleCollision(idle, 1));
+    const Transform3f valid[] = {ParticlePoseA, ParticlePoseB};
+    ClothSolverFrame frame = ParticleFrame(valid);
+    frame.boneTransforms = Span<const Transform3f>(valid, 2);
+    ClothSolver solver(allocator);
+    REQUIRE(ParticleStart(solver, data, active, frame, 0));
+    REQUIRE(solver.AddCloth(data, frame, &idle));
+    REQUIRE(solver.Step(frame));
+
+    const float nan = platform::PlatformMath::QuietNaN<float>();
+    const Transform3f broken[] = {
+        ParticlePoseA,
+        Transform3f(Quat::Identity(), Vec3(nan, 0.0f, 0.0f), Vec3(1.0f, 1.0f, 1.0f))};
+    frame.boneTransforms = Span<const Transform3f>(broken, 2);
+    const float time = ClothSolverTestAccess::State(solver).time;
+    REQUIRE(solver.Step(frame));
+    CHECK(ClothSolverTestAccess::State(solver).time > time);
+    const ClothCollisionParticles& particles =
+        ClothSolverTestAccess::State(solver).cloths[1].collisionParticles;
+    REQUIRE(particles.transforms.Size() == ParticleShapeCount);
+    for (usize index = 0; index < ParticleShapeCount; ++index) {
+        CHECK(ParticleSameTransform(particles.transforms[index], Transform3f::Identity()));
+        CHECK(ParticleSameTransform(particles.oldTransforms[index], Transform3f::Identity()));
+        CHECK(ParticleSameVec(particles.x[index], Vec3(0.0f, 0.0f, 0.0f)));
+        CHECK(ParticleSameQuat(particles.r[index], Quat::Identity()));
+    }
 }
 
 // UE float Slerp(11.3.7절): 끝값, 반대 반구, 선형·sin 갈래, 0 길이의 항등.
@@ -513,6 +656,44 @@ TEST(ClothCollisionParticles_Slerp) {
     // 0 길이 결과는 항등이다.
     const Quat zero(0.0f, 0.0f, 0.0f, 0.0f);
     CHECK(ParticleSameQuat(cloth_solver::ClothCollisionSlerp(zero, zero, 0.5f), Quat::Identity()));
+}
+
+// UE Slerp 문턱(11.3.7절 — 0.9999f, `<` 비교): cos 0.9997은 Core 문턱(0.9995) 위지만 UE에선 sin
+// 갈래이고, cos = 0.9999f 정확히는 선형 갈래다. 기대값은 시험 안에서 식을 따로 계산한다.
+TEST(ClothCollisionParticles_SlerpThreshold) {
+    constexpr float alpha = 0.3f;
+    const Quat from = Quat::Identity();
+    const Quat sinTo(0.0244f, 0.0f, 0.0f, 0.9997f);
+    const Quat linearTo(0.01414f, 0.0f, 0.0f, 0.9999f);
+    const Quat sinResult = cloth_solver::ClothCollisionSlerp(from, sinTo, alpha);
+    const Quat linearResult = cloth_solver::ClothCollisionSlerp(from, linearTo, alpha);
+
+    // 내적은 0 성분 셋 뒤 w·w라 cos 그대로다.
+    const float omega = static_cast<float>(deterministic::Acos(static_cast<double>(sinTo.w)));
+    const float inverseSine =
+        1.0f / static_cast<float>(deterministic::Sin(static_cast<double>(omega)));
+    const float sinFrom =
+        static_cast<float>(deterministic::Sin(static_cast<double>((1.0f - alpha) * omega))) *
+        inverseSine;
+    const float sinScale =
+        static_cast<float>(deterministic::Sin(static_cast<double>(alpha * omega))) * inverseSine;
+    const auto normalize = [](const Quat& q) noexcept {
+        const float squareSum = (q.x * q.x + q.y * q.y) + (q.z * q.z + q.w * q.w);
+        const float inverseLength = 1.0f / math::Sqrt(squareSum);
+        return Quat(q.x * inverseLength, q.y * inverseLength, q.z * inverseLength,
+                    q.w * inverseLength);
+    };
+    const auto blend = [](const Quat& a, const Quat& b, float scaleA, float scaleB) noexcept {
+        return Quat(scaleA * a.x + scaleB * b.x, scaleA * a.y + scaleB * b.y,
+                    scaleA * a.z + scaleB * b.z, scaleA * a.w + scaleB * b.w);
+    };
+    const Quat expectedSin = normalize(blend(from, sinTo, sinFrom, sinScale));
+    const Quat linearForSin = normalize(blend(from, sinTo, 1.0f - alpha, alpha));
+    CHECK(ParticleSameQuat(sinResult, expectedSin));
+    CHECK(!ParticleSameQuat(sinResult, linearForSin));
+
+    const Quat expectedLinear = normalize(blend(from, linearTo, 1.0f - alpha, alpha));
+    CHECK(ParticleSameQuat(linearResult, expectedLinear));
 }
 
 } // namespace cloth_collision_particle_tests_file

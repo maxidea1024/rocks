@@ -26,6 +26,17 @@ struct ClothCollisionShape {
     Vec3d point1{0.0, 0.0, 0.0};
     double radius0 = 0.0;
     double radius1 = 0.0;
+    // 거리 식이 읽는 저장 값이다(11.4.2절 — UE 형상 객체의 float 멤버).
+    // - 구: radiusf0 = float(반경).
+    // - 캡슐: segmentOrigin = float(P0), segmentAxis·segmentLength = float(P1) − float(P0)의
+    //   float SafeNormalize, radiusf0 = float(반경).
+    // - 테이퍼드 캡슐: segmentOrigin = float(P0), segmentAxis = float(double SafeNormal(P1 − P0)),
+    //   segmentLength = float(‖P1 − P0‖), radiusf0·radiusf1 = float(반경0·반경1).
+    Vec3 segmentOrigin{0.0f, 0.0f, 0.0f};
+    Vec3 segmentAxis{1.0f, 0.0f, 0.0f};
+    float segmentLength = 0.0f;
+    float radiusf0 = 0.0f;
+    float radiusf1 = 0.0f;
 };
 
 } // namespace rocks

@@ -13,6 +13,8 @@ namespace {
 // UE Slerp의 선형 갈래 문턱(0.9999)·GetNormalized·GetRotationAxis 길이 문턱(1e-8f)이다.
 constexpr float ClothCollisionSlerpLinearCosine = 0.9999f;
 constexpr float ClothCollisionSmallLength = 1.0e-8f;
+// 마찰을 켜는 계수 문턱이다(UE PerGroupFriction > UE_KINDA_SMALL_NUMBER — 11.4.1절).
+constexpr float ClothCollisionFrictionMinimum = 1.0e-4f;
 
 const Vec3 ClothCollisionUnitScale{1.0f, 1.0f, 1.0f};
 
@@ -179,6 +181,60 @@ void ApplyCollisionPreSimulationTransforms(ClothSolverCloth& cloth,
         old.translation = old.translation + (-deltaLocation);
         particles.x[index] = old.translation;
         particles.r[index] = old.rotation;
+    }
+}
+
+void ApplyClothCollisions(ClothSolverState& state, const ClothSolverCloth& cloth,
+                          const ClothSolverLod& lod, float dt, float thickness,
+                          float friction) noexcept {
+    const ClothCollisionParticles& particles = cloth.collisionParticles;
+    const bool withFriction = friction > ClothCollisionFrictionMinimum;
+    for (uint32 i = lod.offset; i < lod.offset + lod.count; ++i) {
+        if (state.invM[i] == 0.0f) {
+            continue;
+        }
+
+        for (usize j = 0; j < cloth.collisionShapes.Size(); ++j) {
+            const Quat& rotation = particles.r[j];
+            const Vec3& origin = particles.x[j];
+            const Vec3 local = rotation.UnrotateVector(state.p[i] - origin);
+            Vec3d normal;
+            const float phi = static_cast<float>(
+                ClothCollisionPhi(cloth.collisionShapes[j],
+                                  Vec3d(static_cast<double>(local.x), static_cast<double>(local.y),
+                                        static_cast<double>(local.z)),
+                                  normal));
+            const float penetration = thickness - phi;
+            if (!(penetration > 0.0f)) {
+                continue;
+            }
+
+            const Vec3 normalWorld = rotation.RotateVector(Vec3(static_cast<float>(normal.x),
+                                                                static_cast<float>(normal.y),
+                                                                static_cast<float>(normal.z)));
+            state.p[i] = state.p[i] + normalWorld * penetration;
+            if (!withFriction) {
+                continue;
+            }
+
+            // 11.4.4절 7: 빠른 위치 기반 마찰이다(UE bFastPositionBasedFriction).
+            const Vec3 toPoint = state.p[i] - origin;
+            const Vec3& angular = particles.w[j];
+            const Vec3 spin(angular.y * toPoint.z - angular.z * toPoint.y,
+                            angular.z * toPoint.x - angular.x * toPoint.z,
+                            angular.x * toPoint.y - angular.y * toPoint.x);
+            const Vec3 displacement = (state.p[i] - state.x[i]) - (particles.v[j] + spin) * dt;
+            const float along = displacement.x * normalWorld.x + displacement.y * normalWorld.y +
+                                displacement.z * normalWorld.z;
+            const Vec3 tangent = displacement - normalWorld * along;
+            const float length =
+                math::Sqrt(tangent.x * tangent.x + tangent.y * tangent.y + tangent.z * tangent.z);
+            if (length >= ClothCollisionSmallLength) {
+                const float limit = penetration * friction;
+                const float correction = limit <= length ? limit : length;
+                state.p[i] = state.p[i] - tangent * (correction / length);
+            }
+        }
     }
 }
 
