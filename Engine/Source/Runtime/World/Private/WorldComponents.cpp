@@ -139,8 +139,20 @@ World::AddComponentAt(ObjectHandle actor, TypeId type, usize position, bool adva
             return Result<ObjectHandle>::Failure(taken.Error());
         }
 
+        // 선언 subobject·prefab 노드의 이름은 정체다(선언 칸·override 경로 키) — 새 이름이면 다른
+        // 객체가 되므로 만들지 않는다(32.77절 c6a3-D5).
+        const bool nameIsIdentity = regeneration->origin == ObjectOrigin::ClassSubobject ||
+                                    regeneration->origin == ObjectOrigin::PrefabNode;
         if (!taken.Value()) {
             chosen = regeneration->name.View();
+        } else if (nameIsIdentity) {
+            LogContextScope context("World", Name());
+            Log::Error(LogWorld,
+                       "Regenerated component #{Component} could not keep its name '{Name}' on "
+                       "Actor #{Actor}; another object has it and the name is its identity, so it "
+                       "is not made again",
+                       regeneration->component.slot, regeneration->name.View(), actor.slot);
+            return Result<ObjectHandle>::Failure(ErrorCode::AlreadyExists);
         } else {
             LogContextScope context("World", Name());
             Log::Warning(LogWorld,

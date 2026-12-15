@@ -9,8 +9,13 @@ namespace rocks {
 enum class NavCollectWarningKind : uint8 {
     // 형상 원소(삼각형)를 건너뜀.
     Geometry,
-    // area modifier(장애물·modifier volume·원소 modifier)를 건너뜀.
+    // area modifier(장애물·modifier volume·원소 modifier)를 건너뜀. nav 관여 컴포넌트 수집 거부도
+    // 여기다.
     Modifier,
+    // nav 관여 컴포넌트가 주인 Primitive·충돌 원소 하나를 건너뜀(Docs/Design/Navigation 2.7.1절).
+    OwnerElement,
+    // nav 관여 컴포넌트가 모양 원천을 찾지 못함(spline modifier의 spline — 2.7.1절).
+    Source,
 };
 
 // navigation 수집 Warning을 남긴 (대상 컴포넌트, 종류) 집합이다(Docs/Design/Navigation 4.10절
@@ -43,6 +48,8 @@ private:
 
     HashSet<ObjectHandle> warnedGeometry_;
     HashSet<ObjectHandle> warnedModifier_;
+    HashSet<ObjectHandle> warnedOwnerElement_;
+    HashSet<ObjectHandle> warnedSource_;
 };
 
 } // namespace rocks

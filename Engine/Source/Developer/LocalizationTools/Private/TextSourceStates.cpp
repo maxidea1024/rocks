@@ -14,9 +14,6 @@ constexpr StringView SourceStateNames[] = {
 static_assert(sizeof(SourceStateNames) / sizeof(SourceStateNames[0]) == TextSourceStateCount,
               "every text source state has a name");
 
-// 키의 segment 구분자다(TextKeyArea).
-constexpr char SourceAreaSeparator = '.';
-
 // 원문마다 그 키의 언어 항목에서 모은 표지(비트)다.
 constexpr uint8 SourceMarkRejected = 1u << 0;
 constexpr uint8 SourceMarkHasText = 1u << 1;
@@ -105,16 +102,6 @@ bool TryParseTextSourceState(StringView name, TextSourceState& out) noexcept {
     }
 
     return false;
-}
-
-StringView TextKeyArea(StringView key) noexcept {
-    for (usize index = 0; index < key.ByteCount(); ++index) {
-        if (key.Data()[index] == SourceAreaSeparator) {
-            return key.SliceBytes(0, index);
-        }
-    }
-
-    return key;
 }
 
 Result<void> ClassifyTextSources(const TextCatalogInspection& inspection,

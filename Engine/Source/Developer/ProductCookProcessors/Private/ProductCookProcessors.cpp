@@ -1,9 +1,10 @@
-#include "ProductAssetSetup.h"
+#include <ProductCookProcessors/ProductCookProcessors.h>
 
+#include <Core/Module/ModuleEntry.h>
 #include <MaterialCook/MaterialCookFormats.h>
-#include <TextureTools/TextureImport.h>
 
-// 제품 명령 실행 파일의 에셋 처리기·타입 hook 묶음이다(Docs/Design/MeshAnimationAssets 13.1절 1).
+// 제품 에셋 쿠킹 처리기 묶음이다(Docs/Design/MeshAnimationAssets 13.1절 1, RocksStrata 39장
+// STD212).
 namespace rocks {
 
 Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& table) noexcept {
@@ -12,6 +13,11 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
     }
 
     ProductCookProcessors& processors = *static_cast<ProductCookProcessors*>(state);
+    if (processors.registered) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    processors.registered = true;
     // 정적 메시 물리 쿠킹 형상은 실행 중 장면과 같은 프로젝트 물리 설정으로 굽는다(PhysicsModule
     // 7.1.30절 PH6e3c — 설정 부팅 실패·Physics 설정 없음은 기본값으로 굽지 않고 실패).
     if (auto set = ConfigureStaticMeshCookPhysics(processors.staticMesh, processors.settings);
@@ -82,14 +88,10 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
-    // 레벨 쿠킹이 prefab 배치 기록을 쿠킹 prefab에 맞춘다(처리기 상태라 표마다가 아니라 한 번).
-    if (!processors.prefabPlacementLinked) {
-        if (auto linked = RegisterPrefabPlacementCooker(processors.level, processors.prefab);
-            !linked) {
-            return linked;
-        }
-
-        processors.prefabPlacementLinked = true;
+    // 레벨 쿠킹이 prefab 배치 기록을 쿠킹 prefab에 맞춘다(처리기 상태 — 등록이 한 번뿐이라 한 번
+    // 건다).
+    if (auto linked = RegisterPrefabPlacementCooker(processors.level, processors.prefab); !linked) {
+        return linked;
     }
 
     // 머티리얼: 형식 정의 사실(처리기는 프로필 형식을 이 표에서 고른다)과 실행 안 셰이더 묶음 표다.
@@ -101,21 +103,6 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
 
     processors.material.SetFormats(processors.formats.View());
     processors.material.SetBundleTable(&processors.bundles);
-    if (!processors.binding) {
-        auto binding = UniquePtr<MaterialCookRunBinding>::TryMake(
-            processors.formats.GetAllocator(), MaterialCookShaderBundles(), &processors.bundles,
-            &processors.rebuilder, processors.formats.View());
-        if (!binding) {
-            return Result<void>::Failure(binding.Error());
-        }
-
-        if (!binding.Value()->Bound()) {
-            return Result<void>::Failure(ErrorCode::Busy);
-        }
-
-        processors.binding = Move(binding.Value());
-    }
-
     if (auto registered = RegisterMaterialCookProcessor(&processors.material, table); !registered) {
         return registered;
     }
@@ -124,3 +111,6 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
 }
 
 } // namespace rocks
+
+// ProductCookProcessors 모듈의 진입점이다(Docs/Design/ModuleLoader 3.2절).
+ROCKS_IMPLEMENT_MODULE(rocks::DefaultModuleImplementation, ProductCookProcessors)
