@@ -168,7 +168,8 @@ Result<void> BuildLodAttachments(ClothSolverLod& lod, const ClothConfig& config,
 
 // 9.6.2절·9.6.3절: Update 자리(9.8.3절)에서 이번 Step의 frame 배율을 천에 넣고, tether 배율이
 // dirty(아직 확정 안 함 ∨ 천 설정 tetherScale이 확정 값과 다름)면 배율 표에 쓸 메시 배율도 바꾼다.
-// advancing(delta > 0 Step)이면 지금 tetherScale을 확정한다(UE ClearDirtyFlags).
+// advancing(delta > 0 Step)이면 지금 tetherScale을 확정하고(UE ClearDirtyFlags), 아니면서 dirty라
+// 적용했으면 확정을 푼다(UE dirty가 남는다).
 void UpdateClothScales(ClothSolverCloth& cloth, const ClothSolverFrame& frame,
                        bool advancing) noexcept;
 
