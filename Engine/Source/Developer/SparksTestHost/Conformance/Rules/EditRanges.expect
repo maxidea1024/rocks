@@ -1,0 +1,14 @@
+# '@edit' ranges (ScriptRuntime 35-EI6f 32.107 f3b-D2, SL 3.13): on a number field a bound of an integer field is an integer or
+# an integer constant, a bound of an unsigned field is not negative, every bound fits the field type (the bit width of an integer,
+# the float range for 'float32'), and Min <= Max. Struct members follow the same rules. The edge values of each type are accepted.
+error S0623 22:16
+error S0623 23:16
+error S0623 24:16
+error S0623 25:16
+error S0623 26:16
+error S0623 27:16
+error S0623 28:16
+error S0623 29:16
+error S0623 30:20
+error S0623 31:21
+error S0623 32:24

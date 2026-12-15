@@ -1,0 +1,18 @@
+const Top: int = 200;
+
+struct Tint {
+    @edit(Min: 0, Max: 255) var Level: uint8 = 0;
+    var Plain: int = 0;
+    @edit(Max: 1.0) var Alpha: float32 = 1.0;
+}
+
+class Ranged : WorldService {
+    @edit(Min: -128, Max: 127) var Small: int8 = 0;
+    @edit var Plain: int = 0;
+    @edit(Min: 0, Max: Top) var Count: uint8 = 0;
+    @edit(Min: -9223372036854775808, Max: 9223372036854775807) var Wide: int = 0;
+    @edit(Max: 18446744073709551615) var Huge: uint64 = 0;
+    @edit(Min: -0.5, Max: 2) var Speed: float = 1.0;
+    @edit(Min: 0.1) var Narrow: float32 = 0.5;
+    var Paint: Tint;
+}

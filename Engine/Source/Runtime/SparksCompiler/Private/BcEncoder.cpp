@@ -140,10 +140,10 @@ BytecodeEncoder::BytecodeEncoder(TypeChecker& checker, uint32 module, BytecodeMo
       scalarIndex_(checker.allocator_), stringIndex_(checker.allocator_),
       stringNext_(checker.allocator_), refIndex_(checker.allocator_),
       functionIndex_(checker.allocator_), typeIndex_(checker.allocator_),
-      fieldIndex_(checker.allocator_), order_(checker.allocator_), layoutOf_(checker.allocator_),
-      firstPos_(checker.allocator_), start_(checker.allocator_), end_(checker.allocator_),
-      physFirst_(checker.allocator_), stringOf_(checker.allocator_),
-      blockAddress_(checker.allocator_), fixups_(checker.allocator_),
+      fieldIndex_(checker.allocator_), memberRanges_(checker.allocator_),
+      order_(checker.allocator_), layoutOf_(checker.allocator_), firstPos_(checker.allocator_),
+      start_(checker.allocator_), end_(checker.allocator_), physFirst_(checker.allocator_),
+      stringOf_(checker.allocator_), blockAddress_(checker.allocator_), fixups_(checker.allocator_),
       switchFixups_(checker.allocator_) {
 }
 
@@ -721,6 +721,15 @@ uint32 BytecodeEncoder::TypeTable(uint32 symbol) noexcept {
                                                                            : 0u) |
                 (checker_.HasAttribute(member.module, member.node, "net") ? BytecodeFieldNet : 0u) |
                 ((member.flags & SymbolFlags::Let) != 0 ? BytecodeFieldLet : 0u);
+            // 형식 20: 이 모듈이 선언한 struct 멤버의 `@edit` 범위(typeFields 번호는 아래 push
+            // 자리).
+            if ((item.attributes & BytecodeFieldEdit) != 0 &&
+                (type.flags & BytecodeTypeDeclared) != 0 &&
+                !AddEditRange(field, member.module, member.node, BytecodeEditOwner::StructMember,
+                              static_cast<uint32>(out_.typeFields.Size()))) {
+                return NoBytecodeIndex;
+            }
+
             const IrLayout layout = IrBuilder::Layout(checker_, checker_.FieldType(field));
             item.bank = static_cast<uint8>(layout.bank);
             item.slots = static_cast<uint8>(layout.slots);

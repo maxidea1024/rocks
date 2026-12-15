@@ -173,6 +173,8 @@ public abstract class TestsModule : ModuleRules
         ["Base"] = ["Core"],
         ["Compression"] = ["AsyncCompression", "Task"],
         ["CompressionTraining"] = ["Task"],
+        // The cloth collision extraction tests build physics assets in test packages (ClothSimulation 11.2.5).
+        ["Cloth"] = ["AssetTestFixtures", "ContentHashing"],
         ["Collision"] = ["ConfigTestFixtures"],
         ["Config"] = ["ConfigTestFixtures", "CoreTypeBindings"],
         // The segment stream negative tests compress their payloads.

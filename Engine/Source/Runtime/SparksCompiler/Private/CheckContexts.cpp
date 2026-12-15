@@ -1,4 +1,5 @@
 #include <Core/Algorithms.h>
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <SparksCompiler/Literal.h>
 #include <SparksCompiler/LanguageCatalog.h>
@@ -134,8 +135,8 @@ constexpr StringView TickPhaseNames[] = {"PrePhysics", "PostPhysics", "PreRender
 constexpr uint8 TickPhaseFlag = 1u << 0;
 constexpr uint8 TickIntervalFlag = 1u << 1;
 constexpr uint8 TickPriorityFlag = 1u << 2;
-constexpr uint64 Int32MaxMagnitude = 0x7FFFFFFFull;
-constexpr uint64 Int32MinMagnitude = 0x80000000ull;
+constexpr uint64 Int32MaxMagnitude = static_cast<uint64>(NumericLimits<int32>::Max());
+constexpr uint64 Int32MinMagnitude = Int32MaxMagnitude + 1;
 
 // Priority가 int32 범위인 정수 값인지다.
 bool FitsInt32(const ConstantValue& value) noexcept {
@@ -153,6 +154,62 @@ double SecondsOf(const ConstantValue& value) noexcept {
     return math::IsFinite(value.real) ? value.real : -1.0;
 }
 // attribute 범위 인자 값(정수 리터럴·const는 Integer)이다.
+// `@edit` 범위 값이 숫자 필드 타입에 들어가는지다(32.107절 f3b-D2 — 정수는 비트 폭, float32는
+// float 최댓값 이하의 크기).
+bool EditRangeFits(const ConstantValue& value, NumericInfo numeric) noexcept {
+    if (numeric.kind == NumericKind::Float) {
+        if (numeric.bits != 32) {
+            return true;
+        }
+
+        const double number = value.kind == ConstantValue::Kind::Integer
+                                  ? static_cast<double>(value.magnitude)
+                                  : (value.real < 0.0 ? -value.real : value.real);
+        return number <= static_cast<double>(NumericLimits<float>::Max());
+    }
+
+    if (value.kind != ConstantValue::Kind::Integer || numeric.bits == 0 || numeric.bits > 64) {
+        return false;
+    }
+
+    if (numeric.kind == NumericKind::Unsigned) {
+        return !value.negative &&
+               (numeric.bits == 64 || value.magnitude <= (uint64(1) << numeric.bits) - 1);
+    }
+
+    const uint64 limit = uint64(1) << (numeric.bits - 1);
+    return value.negative ? value.magnitude <= limit : value.magnitude < limit;
+}
+
+// 정수 범위 값 left가 right보다 큰지다(정확한 비교 — float을 거치지 않는다).
+bool EditRangeIntegerGreater(const ConstantValue& left, const ConstantValue& right) noexcept {
+    if (left.negative != right.negative) {
+        return right.negative;
+    }
+
+    return left.negative ? left.magnitude < right.magnitude : left.magnitude > right.magnitude;
+}
+
+// 숫자 필드 타입의 언어 이름이다(진단 글).
+StringView EditRangeTypeName(NumericInfo numeric) noexcept {
+    switch (numeric.kind) {
+    case NumericKind::Signed:
+        return numeric.bits == 8    ? StringView("int8")
+               : numeric.bits == 16 ? StringView("int16")
+               : numeric.bits == 32 ? StringView("int32")
+                                    : StringView("int");
+    case NumericKind::Unsigned:
+        return numeric.bits == 8    ? StringView("uint8")
+               : numeric.bits == 16 ? StringView("uint16")
+               : numeric.bits == 32 ? StringView("uint32")
+                                    : StringView("uint64");
+    case NumericKind::Float:
+        return numeric.bits == 32 ? StringView("float32") : StringView("float");
+    default:
+        return StringView();
+    }
+}
+
 double BoundOf(const ConstantValue& value) noexcept {
     if (value.kind == ConstantValue::Kind::Integer) {
         const double magnitude = static_cast<double>(value.magnitude);
@@ -483,8 +540,17 @@ void TypeChecker::CheckAttributeArguments(const CheckContext& context, uint32 de
 
         break;
     case AttributeArguments::EditRange: {
+        // 범위 규칙(SL 3.13, ScriptRuntime 35장 32.107절 f3b-D2): 숫자 필드만, 정수 필드는 정수,
+        // 부호 없는 필드는 음수 아님, 필드 타입에 들어감, Min ≤ Max.
         bool seenMin = false;
         bool seenMax = false;
+        const uint32 field = c.NodeSymbol(context.module, tree.Child(declaration, 2));
+        const uint32 type = field == NoSymbol ? NoType : c.symbols_[field].type;
+        const NumericInfo numeric = type == NoType ? NumericInfo{} : Numeric(type);
+        const bool integer =
+            numeric.kind == NumericKind::Signed || numeric.kind == NumericKind::Unsigned;
+        ConstantValue bounds[2];
+        uint32 last = NoNode;
         for (const uint32 argument : arguments) {
             const StringView key = argumentName(argument);
             const bool isMin = key == "Min";
@@ -495,19 +561,47 @@ void TypeChecker::CheckAttributeArguments(const CheckContext& context, uint32 de
             }
 
             (isMin ? seenMin : seenMax) = true;
-            const uint32 field = c.NodeSymbol(context.module, tree.Child(declaration, 2));
-            const uint32 type = field == NoSymbol ? NoType : c.symbols_[field].type;
-            if (type != NoType && Numeric(type).kind == NumericKind::None) {
+            if (type != NoType && numeric.kind == NumericKind::None) {
                 bad(argument, "'Min' and 'Max' are only for number fields.", "Remove the range.");
                 return;
             }
 
-            if (AttributeNumber(context.module, tree.Child(argument, 1), false, false).kind ==
-                ConstantValue::Kind::None) {
-                bad(tree.Child(argument, 1), "A range bound is a number or a number constant.",
+            const uint32 value = tree.Child(argument, 1);
+            const ConstantValue bound = AttributeNumber(context.module, value, integer, false);
+            if (bound.kind == ConstantValue::Kind::None) {
+                bad(value == NoNode ? argument : value,
+                    integer ? StringView("A range bound of an integer field is an integer or an "
+                                         "integer constant.")
+                            : StringView("A range bound is a number or a number constant."),
                     "Write a number, as in 'Min: 0'.");
                 return;
             }
+
+            if (numeric.kind == NumericKind::Unsigned && bound.negative) {
+                bad(value, "A range bound of an unsigned field is not negative.",
+                    "Write 0 or a positive bound.");
+                return;
+            }
+
+            if (numeric.kind != NumericKind::None && !EditRangeFits(bound, numeric)) {
+                StringBuilder<CompilationMessageInlineBytes> message(allocator_);
+                message.AppendFormat("The range bound does not fit the field type '{}'.",
+                                     EditRangeTypeName(numeric));
+                if (binder_.Succeeded(message)) {
+                    bad(value, message.View(), "Write a bound inside the type's range.");
+                }
+
+                return;
+            }
+
+            bounds[isMin ? 0 : 1] = bound;
+            last = argument;
+        }
+
+        if (seenMin && seenMax && numeric.kind != NumericKind::None &&
+            (integer ? EditRangeIntegerGreater(bounds[0], bounds[1])
+                     : BoundOf(bounds[0]) > BoundOf(bounds[1]))) {
+            bad(last, "'Min' is greater than 'Max'.", "Swap the bounds.");
         }
 
         break;
@@ -765,6 +859,46 @@ void TypeChecker::CheckCVarArguments(const CheckContext& context, uint32 declara
                "The initial value is the default the CVar is registered with.",
                "Write a literal, as in '= 1.0'.");
     }
+}
+
+bool TypeChecker::EditRangeOf(uint32 module, uint32 declaration, bool integer,
+                              EditRangeAttribute& out) noexcept {
+    const SyntaxTree& tree = compilation_.trees_[module];
+    const uint32 attributes = tree.Child(declaration, 1);
+    if (attributes == NoNode || tree.Node(attributes).kind != SyntaxKind::List) {
+        return false;
+    }
+
+    for (const uint32 attribute : tree.Children(attributes)) {
+        if (tree.Node(attribute).kind != SyntaxKind::Attribute ||
+            TokenText(module, attribute) != "edit") {
+            continue;
+        }
+
+        const uint32 list = tree.Child(attribute, 0);
+        if (list == NoNode || tree.Node(list).kind != SyntaxKind::List) {
+            return false;
+        }
+
+        out = EditRangeAttribute{};
+        for (const uint32 argument : tree.Children(list)) {
+            const uint32 nameNode = tree.Child(argument, 0);
+            const StringView key = nameNode == NoNode ? StringView() : TokenText(module, nameNode);
+            if (key != "Min" && key != "Max") {
+                continue;
+            }
+
+            const ConstantValue bound =
+                AttributeNumber(module, tree.Child(argument, 1), integer, false);
+            out.readable = out.readable && bound.kind != ConstantValue::Kind::None;
+            (key == "Min" ? out.hasMin : out.hasMax) = true;
+            (key == "Min" ? out.min : out.max) = bound;
+        }
+
+        return out.hasMin || out.hasMax;
+    }
+
+    return false;
 }
 
 bool TypeChecker::CVarAttributeOf(uint32 module, uint32 declaration, CVarAttribute& out) noexcept {
