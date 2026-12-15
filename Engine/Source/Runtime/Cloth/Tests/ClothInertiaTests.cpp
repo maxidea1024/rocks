@@ -205,11 +205,12 @@ TEST(ClothInertia_OriginMove) {
 }
 
 // 각 비율(10.2.4절 4·6): 기준 공간이 z축으로 90도 돌면 각 비율 0.75 몫은 월드에 남고 22.5도만 따라
-// 돈다(기준 공간 원점 둘레).
+// 돈다(기준 공간 원점 둘레). 원심력(10.4절)은 꺼서 그룹 회전만 본다.
 TEST(ClothInertia_AngularRatio) {
     SystemAllocator allocator;
     ClothingData data(allocator);
     REQUIRE(InertiaTestCloth(data, allocator, 1));
+    data.config.fictitiousForcesModel = ClothFictitiousForces::None;
     ClothSolver solver(allocator);
     ClothSolverFrame frame = InertiaTestFrame();
     REQUIRE(InertiaTestStart(solver, data, frame));
@@ -366,7 +367,8 @@ TEST(ClothInertia_LodResetWithOriginMove) {
 }
 
 // 시뮬레이션 전 변환(10.2.5절): 그룹 변환·원점 이동을 x·p·v·지난 skin에 걸고, dt > 0이면
-// animVelocities와 상대 속도 자르기를 한다. dt 0이면 둘 다 하지 않는다(NaN 없음).
+// animVelocities와 상대 속도 자르기를 한다. dt 0이면 둘 다 하지 않는다(NaN 없음). animVelocities는
+// 성분 나눗셈이다 — dt = float(1/7)에서 10 / dt = 70이고 역수 곱 10 × (1 / dt)는 69.99999다.
 TEST(ClothInertia_PreSimulationTransforms) {
     SystemAllocator allocator;
     ClothSolverState state(allocator);
@@ -388,18 +390,21 @@ TEST(ClothInertia_PreSimulationTransforms) {
     state.solverOrigin = Vec3d(4.0, 0.0, 0.0);
     state.oldSolverOrigin = Vec3d(0.0, 0.0, 0.0);
     state.solverScale = 2.0;
-    state.deltaTime = 0.5f;
+    const float delta = static_cast<float>(1.0 / 7.0);
+    state.deltaTime = delta;
 
     const Vec3 x(2.0f, 0.0f, 0.0f);
     const Vec3 v(0.0f, 30.0f, 0.0f);
-    const Vec3 anim(3.0f, 0.0f, 0.0f);
-    const Vec3 oldAnim(1.0f, 0.0f, 0.0f);
+    const Vec3 anim(9.0f, 0.0f, 0.0f);
+    const Vec3 oldAnim(0.0f, 0.0f, 0.0f);
     const Quat& rotation = state.cloths[0].groupRotation;
     const Vec3 shift(2.0f, 0.0f, 0.0f);
     const Vec3 movedX = rotation.RotateVector(x) + Vec3(1.0f, 0.0f, 0.0f) - shift;
     const Vec3 movedV = rotation.RotateVector(v);
     const Vec3 movedOld = rotation.RotateVector(oldAnim) + Vec3(1.0f, 0.0f, 0.0f) - shift;
-    const Vec3 animVelocity = (anim - movedOld) / 0.5f;
+    const Vec3 animVelocity = (anim - movedOld) / delta;
+    CHECK(animVelocity.x == 70.0f);
+    CHECK(!(animVelocity == (anim - movedOld) * (1.0f / delta)));
     const float limits[] = {0.0f, 4.0f};
     for (const float limit : limits) {
         state.x[0] = x;
@@ -530,7 +535,7 @@ TEST(ClothInertia_TeleportSpaceIgnoresConfig) {
         ClothSolver solver(allocator);
         ClothSolverFrame frame = InertiaTestFrame();
         frame.solverScale = 3.0;
-        frame.componentToWorld.rotation = InertiaTestTurn(Vec3d(0.3, 0.4, 0.866), 37.0);
+        frame.componentToWorld.rotation = InertiaTestTurn(Vec3d(0.6, 0.0, 0.8), 37.0);
         REQUIRE(InertiaTestStart(solver, data, frame));
         frame.componentToWorld.translation = Vec3d(13.7, -4.1, 2.9);
         frame.teleportMode = ClothTeleportMode::Teleport;
@@ -571,6 +576,61 @@ TEST(ClothInertia_ComponentRotationHeldAtPause) {
                                         Vec3d(10.0, 20.0, 0.0), Vec3d(1.0, 1.0, 1.0));
     REQUIRE(solver.Step(paused));
     CHECK(InertiaTestShifted(solver, Vec3(0.0f, 20.0f, 0.0f)));
+}
+
+// 정지한 float 본(9.8.3절, 개정 32): float 90° 본 회전은 넓히면 |q|² ≈ 1 − 3e-8이지만 double로
+// 정규화하므로, 기준 본이 멈춰 있으면 여러 보통 진행 뒤에도 위치가 bit 그대로다(정규화가 없으면
+// 매 진행 약 1.3e-4 rad씩 x축 둘레로 돈다).
+TEST(ClothInertia_StationaryFloatBoneNoDrift) {
+    SystemAllocator allocator;
+    ClothingData data(allocator);
+    REQUIRE(InertiaTestCloth(data, allocator, 1));
+    data.referenceBoneIndex = 0;
+    const Transform3f boneSpace[] = {Transform3f(Quat(0.0f, 0.0f, 0.70710677f, 0.70710677f),
+                                                 Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 1.0f, 1.0f))};
+    ClothSolver solver(allocator);
+    ClothSolverFrame frame = InertiaTestFrame();
+    frame.boneTransforms = Span<const Transform3f>(boneSpace, 1);
+    REQUIRE(InertiaTestStart(solver, data, frame));
+    for (int32 step = 0; step < 5; ++step) {
+        REQUIRE(solver.Step(frame));
+    }
+
+    CHECK(InertiaTestShifted(solver, Vec3(0.0f, 0.0f, 0.0f)));
+}
+
+// smoothing을 켠 관성 비율(10.2.2절): v_s = vs × sm / raw다. vs = 0.5, raw = 1/60이면 sm(두 번째
+// 진행) ≈ 0.0302라 c = 0.75 × v_s ≈ 0.68이고 남는 몫 40 − 40c만 따라간다(smoothing 끄면 25).
+TEST(ClothInertia_SmoothedVelocityScale) {
+    SystemAllocator allocator;
+    ClothingData data(allocator);
+    REQUIRE(InertiaTestCloth(data, allocator, 1));
+    ClothSolver solver(allocator);
+    ClothSolverFrame frame = InertiaTestFrame();
+    frame.timeStepSmoothing = true;
+    frame.velocityScale = 0.5f;
+    REQUIRE(InertiaTestStart(solver, data, frame));
+    frame.componentToWorld.translation = Vec3d(40.0, 0.0, 0.0);
+    REQUIRE(solver.Step(frame));
+    float smoothed = static_cast<float>(1.0 / 30.0);
+    smoothed = smoothed + (InertiaTestDelta - smoothed) * 0.1f;
+    smoothed = smoothed + (InertiaTestDelta - smoothed) * 0.1f;
+    CHECK(solver.LastDeltaTime() == smoothed);
+    const double scale = static_cast<double>(frame.velocityScale) * static_cast<double>(smoothed) /
+                         static_cast<double>(InertiaTestDelta);
+    const double ratio = scale * static_cast<double>(0.75f);
+    CHECK(ratio < 1.0);
+    // A_T = (A_T / dt) × dt 왕복(10.2.4절 7)까지 같은 차례로 계산한다.
+    const double dt = static_cast<double>(smoothed);
+    const double applied = ((ratio * 40.0) / dt) * dt;
+    const double remaining = (40.0 - applied) * 1.0;
+    // 남는 몫 12.85가 float로 정확하지 않아 변 길이가 ulp만큼 달라지고 구속 풀이가 그만큼
+    // 고친다(재 보니 입자 하나는 bit 같고 둘은 1 ulp) — 허용 오차로 본다. 이 시험이 가르는 것은
+    // smoothing을 켰을 때 v_s가 sm / raw를 반영하는지다(끄면 25).
+    const Vec3 offset(static_cast<float>(remaining), 0.0f, 0.0f);
+    for (usize i = 0; i < 3; ++i) {
+        CHECK(InertiaTestNear(solver.Positions(0)[i], InertiaTestTriangle[i] + offset));
+    }
 }
 
 // 결정성: 같은 입력 두 번이 같은 bit다(회전·이동·teleport 섞음).

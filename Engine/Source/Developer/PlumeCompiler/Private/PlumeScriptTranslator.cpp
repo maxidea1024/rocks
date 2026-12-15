@@ -69,11 +69,11 @@ PlumeScriptTranslator::PlumeScriptTranslator(const PlumeScriptCompileRequest& re
       instance_(TranslatorStageContext(request.role) != PlumeScriptContext::Particle),
       calledNames_(allocator), loweredEmitters_(allocator), messages_(allocator),
       uniforms_(allocator), uniformValues_(allocator), written_(allocator), read_(allocator),
-      attributes_(allocator), frames_(allocator), nodes_(allocator), outputs_(allocator),
-      values_(allocator), components_(allocator), entries_(allocator), implicit_(allocator),
-      moduleAliased_(allocator), stack_(allocator), codeVariables_(allocator),
-      codeMapWrites_(allocator), codeWork_(allocator), codeValues_(allocator),
-      codePinNames_(allocator) {
+      missing_(allocator), storedBytes_(allocator), attributes_(allocator), frames_(allocator),
+      nodes_(allocator), outputs_(allocator), values_(allocator), components_(allocator),
+      entries_(allocator), implicit_(allocator), moduleAliased_(allocator), stack_(allocator),
+      codeVariables_(allocator), codeMapWrites_(allocator), codeWork_(allocator),
+      codeValues_(allocator), codePinNames_(allocator) {
     NamePool& names = request.registry.Names();
     sourcePin_ = TranslatorFindName(names, PlumeSourcePinName);
     destPin_ = TranslatorFindName(names, PlumeDestPinName);
@@ -931,7 +931,22 @@ uint32 PlumeScriptTranslator::BytesValue(PlumePinTypeRef type, Span<const uint8>
         return ErrorValue();
     }
 
-    return MakeValue(type.type, components.View());
+    // 저장 값 byte를 값에 표지한다(갱신만 읽는 속성의 기본값 — 6.12.13절 PU4f1b).
+    const uint32 value = MakeValue(type.type, components.View());
+    if (values_[value].IsError()) {
+        return value;
+    }
+
+    const usize offset = storedBytes_.Size();
+    if (!storedBytes_.TryAppend(bytes)) {
+        outOfMemory_ = true;
+        return ErrorValue();
+    }
+
+    values_[value].stored = true;
+    values_[value].storedOffset = static_cast<uint32>(offset);
+    values_[value].storedSize = static_cast<uint32>(bytes.Size());
+    return value;
 }
 
 Span<const PlumeIrValue> PlumeScriptTranslator::Components(uint32 value) noexcept {

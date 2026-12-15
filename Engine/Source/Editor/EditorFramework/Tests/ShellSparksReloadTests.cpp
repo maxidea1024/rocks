@@ -143,18 +143,24 @@ TEST(ShellSparksReload_ObserverQueuesLastResult) {
     CHECK(notices.failure);
     CHECK(notices.Detail() == "class Hero changed a field type");
 
+    // 세션을 놓으면 남은 적용 결과를 알린다(32.101절 N1). 재시작은 알리지 않는다(세션이 끝났다).
     ShellSparksReload::ObserveReload(&reload, applied);
     reload.OnSessionEnded();
     CHECK(!reload.HasPendingResult());
+    CHECK(notices.count == 4);
+    CHECK(notices.key == "Shell.Tryout.SparksReloaded");
+    ShellSparksReload::ObserveReload(&reload, unsupported);
+    reload.OnSessionEnded();
+    CHECK(!reload.HasPendingResult());
     reload.Flush();
-    CHECK(notices.count == 3);
+    CHECK(notices.count == 4);
 
     // 바뀐 모듈이 없는 적용은 알리지 않는다(32.101절 N4).
     ScriptSessionReload unchanged;
     ShellSparksReload::ObserveReload(&reload, unchanged);
     reload.Flush();
     CHECK(!reload.HasPendingResult());
-    CHECK(notices.count == 3);
+    CHECK(notices.count == 4);
 }
 
 // 실제 Tryout 세션(c-D2·c-D3): 스크립트 없이 시작한 세션은 재시작 알림이다. 모듈 없는 목록은

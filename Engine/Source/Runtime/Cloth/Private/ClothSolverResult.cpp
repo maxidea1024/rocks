@@ -1,5 +1,6 @@
 #include <Cloth/ClothSolver.h>
 
+#include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 
 #include "ClothSolverInternal.h"
@@ -13,6 +14,17 @@ namespace {
 // UE check(LocalSpaceScale > UE_SMALL_NUMBER)의 문턱이다. UE_SMALL_NUMBER는 float 1e-8f라 double로
 // 넓힌 값(9.99999994e-9)과 비교한다(9.8.2절).
 constexpr double ClothSolverScaleMinimum = static_cast<double>(1.0e-8f);
+
+// float 본 transform을 넓히고 회전을 double로 정규화한다. UE BoneTransforms는 double pose라,
+// 넓히기만 한 |q|² 오차 1e-7이 관성 계산에 매 Step 가짜 회전을 만든다(9.8.3절, 10.2.4절 4).
+// IsValid 검사를 지난 본만 받으므로 정규화는 실패하지 않는다.
+Transform3d ClothWidenBone(const Transform3f& bone) noexcept {
+    Transform3d wide = bone.ToTransform3d();
+    const Result<Quatd> unit = wide.rotation.TryNormalize();
+    ROCKS_ASSERT(unit);
+    wide.rotation = unit.Value();
+    return wide;
+}
 
 } // namespace
 
@@ -47,13 +59,15 @@ bool ValidSolverSpace(const ClothSolverFrame& frame) noexcept {
 
 void CaptureReferenceSpace(ClothSolverCloth& cloth, const ClothSolverFrame& frame) noexcept {
     // UE GetReferenceBoneTransform: 본이 있으면 BoneTransforms[i] * ComponentToWorld, 없으면
-    // ComponentToWorld다. 그 뒤 scale을 1로 둔다(ChaosClothingSimulationCloth.cpp:1005–1006).
+    // ComponentToWorld다. 그 뒤 scale을 1로 둔다(ChaosClothingSimulationCloth.cpp:1005–1006). 본은
+    // double로 정규화한다(ClothWidenBone).
     const int32 bone = cloth.data->referenceBoneIndex;
     const Transform3d componentToWorld = frame.componentToWorld.ToTransform3d();
     Transform3d reference = componentToWorld;
     if (bone >= 0 && static_cast<usize>(bone) < frame.boneTransforms.Size()) {
+        // ValidReferenceBone(IsValid) 검사를 지난 본이다.
         reference = Transform3d::MultiplyDiscardShear(
-            frame.boneTransforms[static_cast<usize>(bone)].ToTransform3d(), componentToWorld);
+            ClothWidenBone(frame.boneTransforms[static_cast<usize>(bone)]), componentToWorld);
     }
 
     reference.scale = Vec3d(1.0, 1.0, 1.0);
@@ -119,10 +133,10 @@ Result<bool> ClothSolver::GetResult(uint32 cloth, const ClothResultInput& input,
     }
 
     // 9.8.4절 1–3: 지금 pose의 기준 본 → 월드(scale 1)와 컴포넌트 상대 transform, mirrored
-    // 판정이다.
+    // 판정이다. 본은 시뮬레이션 기준 공간과 같이 double로 정규화한다(9.8.3절).
     const Transform3d componentToWorld = input.componentToWorld.ToTransform3d();
-    Transform3d current =
-        Transform3d::MultiplyDiscardShear(boneTransform.ToTransform3d(), componentToWorld);
+    Transform3d current = Transform3d::MultiplyDiscardShear(
+        cloth_solver::ClothWidenBone(boneTransform), componentToWorld);
     const bool mirrored = (current.scale.x * current.scale.y) * current.scale.z < 0.0;
     current.scale = Vec3d(1.0, 1.0, 1.0);
     out.transform = current.ToTransform();

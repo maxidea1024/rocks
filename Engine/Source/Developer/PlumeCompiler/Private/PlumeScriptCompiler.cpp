@@ -130,6 +130,28 @@ void CompilerSortNames(const plume_compiler_detail::PlumeScriptTranslator& trans
     }
 }
 
+// 미룬 갱신 읽기를 이름 글 순(byte 순)으로 정렬한다(6.12.13절 PU4f1b).
+void CompilerSortMissing(const plume_compiler_detail::PlumeScriptTranslator& translator,
+                         Array<PlumeMissingAttribute>& missing) noexcept {
+    for (usize index = 1; index < missing.Size(); ++index) {
+        usize slot = index;
+        while (slot > 0) {
+            NameLease leftLease;
+            NameLease rightLease;
+            if (StringView::CompareBytes(translator.NameText(missing[slot - 1].name, leftLease),
+                                         translator.NameText(missing[slot].name, rightLease)) <=
+                0) {
+                break;
+            }
+
+            PlumeMissingAttribute moved = Move(missing[slot]);
+            missing[slot] = Move(missing[slot - 1]);
+            missing[slot - 1] = Move(moved);
+            --slot;
+        }
+    }
+}
+
 // 압축 저장 타입이 값 타입과 맞는가(06.12.11 PU4e2b — UE ConvertFloatToHalf 표).
 bool CompilerStorageMatches(PlumeTypeId type, PlumeTypeId storage) noexcept {
     if (!storage.IsValid() || storage == type) {
@@ -405,6 +427,8 @@ Result<PlumeCompiledScript> CompilePlumeScript(const PlumeScriptCompileRequest& 
 
     CompilerSortNames(translator, result.attributesRead);
     CompilerSortNames(translator, result.attributesWritten);
+    result.attributesMissing = Move(translator.Missing());
+    CompilerSortMissing(translator, result.attributesMissing);
     return Out::Success(Move(result));
 }
 

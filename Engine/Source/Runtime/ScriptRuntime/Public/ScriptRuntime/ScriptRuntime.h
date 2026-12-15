@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Memory/UniquePtr.h>
@@ -345,6 +346,15 @@ public:
     ScriptRegenerationOutcome LastRegeneration() const noexcept {
         return ScriptRegenerationOutcome{regenerationPairs_.View(), regenerationEnded_.View(),
                                          regenerationIncomplete_};
+    }
+
+    // 이 runtime의 마지막 reload가 새 TypeSchema revision을 등록한 Sparks 클래스의 TypeId다
+    // (Docs/Design/ScriptRuntime/35-EI6f.ko.md 32.102절 f3-D6 — R2 제자리 교체와 R3 재생성 모두,
+    // 등록 순서). 편집기가 Inspector·거래 기록의 옛 revision 값을 다시 붙이는 데 쓴다. 이
+    // runtime에 닿는 reload(단독·공유)가 처음에 비우고 확정 때 채우므로 거부된 reload 뒤에는
+    // 비었다. span은 다음 reload·runtime 소멸까지 유효하다.
+    Span<const TypeId> LastRevisedTypes() const noexcept {
+        return revisedTypes_.View();
     }
 
     // linked(AddModule 결과)가 선언한 Sparks enum(12절 EI2f8e2)·struct(EI2f8e3d — 멤버 의존 순,
@@ -699,7 +709,7 @@ private:
         bool initialized = false;
     };
 
-    static constexpr uint32 NoStartSlot = ~uint32{0};
+    static constexpr uint32 NoStartSlot = NumericLimits<uint32>::Max();
 
     // 수명 통로(ScriptRuntimeLifecycle.cpp — 등록이 lifecycle 칸에 싣는다).
     Result<ExternalLifecycleOutcome> RunLifecycle(ObjectHandle handle,
@@ -810,6 +820,8 @@ private:
     void DropRegeneration(detail::ScriptRegeneration& work) noexcept;
     // 마지막 재생성 결과를 비운다(reload 시작·ReleaseWorld — 32.80절 c6c-D1).
     void ClearRegenerationOutcome() noexcept;
+    // reload 시작: 마지막 재생성 결과와 revision을 바꾼 클래스 목록을 비운다(32.102절 f3-D6).
+    void ClearReloadOutcome() noexcept;
     // work의 최종 쌍과 짝 없이 끝난 옛 객체를 마지막 재생성 결과로 둔다(FinishRegeneration의 생성
     // 끝 뒤 — c6c-D2). 할당 실패면 비운 채 incomplete와 Error 로그다.
     void RecordRegenerationOutcome(const detail::ScriptRegeneration& work) noexcept;
@@ -977,6 +989,8 @@ private:
     Array<ScriptRegenerationPair> regenerationPairs_;
     Array<ObjectHandle> regenerationEnded_;
     bool regenerationIncomplete_ = false;
+    // 마지막 reload가 revision을 바꾼 클래스다(f3-D6 — LastRevisedTypes).
+    Array<TypeId> revisedTypes_;
     // 재생성 종료 중 새 객체를 붙이지 않을 클래스 기록이다(30장 32.44절 c4c-D1 — End 동안만
     // 걸린다).
     Span<const detail::ScriptClassRecord* const> ending_;

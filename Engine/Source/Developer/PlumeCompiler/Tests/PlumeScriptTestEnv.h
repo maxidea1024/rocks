@@ -298,6 +298,8 @@ struct ScriptDoc {
         request.rapidIteration = rapidIteration;
         request.rapidIterationValues = rapidIterationValues;
         request.optimize = optimize;
+        request.deferMissingAttributes = deferMissingAttributes;
+        request.missingDefaults = missingDefaults;
         auto compiled = CompilePlumeScript(request);
         Need(static_cast<bool>(compiled), "CompilePlumeScript failed");
         if (optimize) {
@@ -323,6 +325,9 @@ struct ScriptDoc {
     bool localSpace = false;
     bool determinism = false;
     bool interpolatedSpawn = false;
+    // 갱신만 읽는 속성 미루기와 입자 생성 기본값이다(PU4f1b — 6.12.13절 요청 더함).
+    bool deferMissingAttributes = false;
+    Span<const PlumeMissingAttribute> missingDefaults;
 };
 
 // 메시지 수다(code가 같은 것).

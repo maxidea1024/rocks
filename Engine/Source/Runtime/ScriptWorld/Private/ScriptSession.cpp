@@ -20,7 +20,7 @@ namespace rocks {
 ScriptSession::ScriptSession(Allocator& allocator, ScriptTypeShare* share) noexcept
     : allocator_(&allocator), share_(share), modules_(allocator), groupEnds_(allocator),
       pendingReload_(allocator), reloadReason_(allocator), reloadPairs_(allocator),
-      reloadEnded_(allocator) {
+      reloadEnded_(allocator), reloadRevised_(allocator) {
 }
 
 ScriptSession::~ScriptSession() noexcept {

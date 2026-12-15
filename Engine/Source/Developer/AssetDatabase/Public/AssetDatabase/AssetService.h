@@ -307,6 +307,23 @@ public:
                         Array<EditorWarning>* warnings = nullptr,
                         AssetDiagnostic* failure = nullptr) noexcept;
 
+    // asset-new … --asset-id=<AssetId>(7.1절 27 A2l): id가 0이 아니면 그 값을 새 패키지 id로 쓴다
+    // (0이면 위 New와 같다 — 새 id). 형식 판을 올린 뒤 원본 없는 엔진 콘텐츠를 같은 id로 다시
+    // 만든다. 판정은 지정 id 임포트의 주 id와 같다(22 A2g — RequestedIdTaken).
+    //
+    // 오류(failure 진단): 위 New의 오류에 더해, 경로·별칭 판정 뒤 id가 색인 항목(중복 id 포함)·열린
+    // 패키지·색인 진단의 asset(읽지 못하는 옛 판 파일)과 같으면 DuplicateAssetId / AlreadyExists
+    // (related = 그 id — 아무것도 만들지 않는다).
+    //
+    // 사용 예:
+    //   auto made = service.New(lock, "TerrainLayerInfo", "/Engine/Terrain/HoleLayer",
+    //                           EngineTerrainHoleLayerId, assignments, diagnostics, &warnings,
+    //                           &failure);
+    Result<AssetId> New(const AssetDatabaseLock& lock, StringView type, StringView path, AssetId id,
+                        Span<const reflection_text::TextAssignment> assignments,
+                        reflection_text::TextDiagnostics& diagnostics,
+                        Array<EditorWarning>* warnings, AssetDiagnostic* failure) noexcept;
+
     // asset-set <path|AssetId> <속성>=<값>…: 대상을 열고(Hard·EditorOnly 닫힘째) 대입을 모두
     // 검증한 뒤 한꺼번에 게시하고 저장한다. Weak 참조는 대상 패키지 안의 객체만 받는다(5.1절 —
     // 밖은 진단 Unresolved). force는 미해결 import를 null로 저장한다(--force —
@@ -674,6 +691,14 @@ private:
     // AlreadyExists(detail), Stat 오류는 그 오류다.
     Result<void> DiskPathFree(const LogicalPath& path, uint64 detail,
                               AssetDiagnostic* failure) noexcept;
+    // 새 패키지 경로의 점유다(7.1절 22 A2g·27 A2l — 지정 id보다 먼저 본다): 별칭(related = 별칭
+    // 대상), 색인 항목(중복 경로 포함), 저장하지 않은 열린 새 패키지, 색인 밖 디스크 파일이면
+    // DuplicatePath / AlreadyExists다. 그 밖의 실패는 원인 오류다.
+    Result<void> NewPathFree(const LogicalPath& path, const AssetAliasTable& aliases,
+                             AssetDiagnostic* failure) noexcept;
+    // 지정 id가 점유됐는지다(7.1절 22 A2g·27 A2l): 색인 항목(중복 id 항목 포함), 열린 패키지, 색인
+    // 진단의 asset(읽지 못하는 옛 판 파일 등).
+    bool RequestedIdTaken(AssetId id) noexcept;
     // 지정 id 판정(7.1절 22 A2g — 원본을 읽기 전)이다.
     Result<void> CheckRequestedIds(const ImportRun& run, const LogicalPath& path,
                                    const AssetAliasTable& aliases,

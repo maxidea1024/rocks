@@ -55,6 +55,14 @@ void ShellSparksReload::OnSessionStarted(TryoutSession& session, bool scripts) n
 }
 
 void ShellSparksReload::OnSessionEnded() noexcept {
+    if (pending_ && pendingError_ == ErrorCode::Unsupported) {
+        pending_ = false;
+        Log::Info(LogSparksSave,
+                  "The Sparks changes will apply when Tryout starts again ({Reason})",
+                  pendingReason_.View());
+    }
+
+    Flush();
     sessionScripts_ = false;
     pending_ = false;
     pendingReason_.Clear();
