@@ -24,15 +24,19 @@ int32 ClothShapeBone(const ClothCollisionData& collision, int32 bone) noexcept {
                : -1;
 }
 
-bool ClothShapeIsCapsuleEnd(const ClothCollisionData& collision, usize sphere) noexcept {
-    for (const ClothCollisionConnection& connection : collision.connections) {
-        if (static_cast<usize>(connection.sphere0) == sphere ||
-            static_cast<usize>(connection.sphere1) == sphere) {
-            return true;
-        }
+// 캡슐 끝인 구 표시다(UE CapsuleEnds bit 배열 — 연결을 한 번 훑는다). 연결은 검사를 마친 값이다.
+Result<void> ClothShapeMarkCapsuleEnds(const ClothCollisionData& collision,
+                                       Array<bool>& ends) noexcept {
+    if (auto resized = ends.TryResize(collision.spheres.Size()); !resized) {
+        return resized;
     }
 
-    return false;
+    for (const ClothCollisionConnection& connection : collision.connections) {
+        ends[static_cast<usize>(connection.sphere0)] = true;
+        ends[static_cast<usize>(connection.sphere1)] = true;
+    }
+
+    return Result<void>::Success();
 }
 
 bool ClothShapeValidConnection(const ClothCollisionData& collision,
@@ -121,8 +125,13 @@ Result<void> BuildClothCollisionShapes(const ClothCollisionData& collision, cons
         }
     }
 
+    Array<bool> capsuleEnds(out.GetAllocator());
+    if (auto marked = ClothShapeMarkCapsuleEnds(collision, capsuleEnds); !marked) {
+        return marked;
+    }
+
     for (usize index = 0; index < collision.spheres.Size(); ++index) {
-        if (ClothShapeIsCapsuleEnd(collision, index)) {
+        if (capsuleEnds[index]) {
             continue;
         }
 
