@@ -2878,8 +2878,16 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         }
     }
 
+    // Volume 머티리얼은 볼륨 안개 voxel화 PS만 연다(40.5i절 VF5 — 메시 pass 타입이 없다).
+    const bool volume = found->traits.domain == MaterialDomain::Volume;
+    if (volume) {
+        if (const char* reason = PrepareVolumetricFogVoxelizePass(*found, textureCount, *entry)) {
+            return fail(reason);
+        }
+    }
+
     // 메시 pass가 없는 영역이다.
-    const bool meshless = decal || lightFunction;
+    const bool meshless = decal || lightFunction || volume;
 
     // 메시 pass(투명·물·base·GBuffer·머티리얼 depth·그림자·voxel)를 meshInput으로 target에 연다.
     // 실패 원인 또는 nullptr이다.
@@ -7795,6 +7803,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             volumeInputs.sceneDepth = depth.Value();
             volumeInputs.conservativeDepth = volumetricFogSettings.conservativeDepth;
             volumeInputs.distantSkyLightLut = skyDistantLight;
+            // 볼륨 머티리얼 voxel화(40.5i절 VF5 — MaterialSetup 앞)다.
+            auto voxels = AddVolumetricFogVoxelizePasses(
+                device, handles, graph, cache, importedTextures, parameters, *fogBindings,
+                view.volumetricFogVoxelizeBatches.View(), view.volumetricFog.grid);
+            if (!voxels) {
+                return Result<void>::Failure(voxels.Error());
+            }
+
+            volumeInputs.voxels = voxels.Value();
             volumeInputs.localFogVolumeData = localFogVolumeData;
             volumeInputs.localFogVolumeTiles = localFogVolumeTiles;
             if (volumetricFogHistoryUsable) {

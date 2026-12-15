@@ -1,0 +1,68 @@
+// 볼륨 머티리얼 voxel화 PS다(머티리얼 셰이더 타입 VolumetricFogVoxelizePixel — Docs/Design/Renderer 40.5i절 VF5, UE
+// VolumetricFogVoxelization.usf VoxelizePS). Volume 영역 머티리얼 하나를 볼륨 안개 atlas tile에 그린다: atlas
+// texel에서 (셀, slice)를 되돌려 셀 중심 위치(jitter 없음 — MaterialSetup과 같다)로 머티리얼을 평가하고, 산란 =
+// albedo × 소멸, 소멸·발광은 [0, 65000]으로 자른 뒤 인스턴스 local 경계 상자 밖을 가린다(UE OBJECT_BOX_MODE).
+// 출력은 A (산란, 소멸)·B (발광, 0)이고 혼합은 One·One이다. VS는 엔진 VolumetricFogVoxelizeVertex다.
+
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 1
+
+#define MATERIAL_SUPPLY_VIEW 1
+#define MATERIAL_SUPPLY_VERTEX 1
+#define MATERIAL_SUPPLY_PRIMITIVE 1
+
+#include "/Engine/Private/Material/MaterialContext.rsh"
+#include "/Engine/Private/BasePass/MaterialPassSupply.rsh"
+#include "/Engine/Private/Material/MaterialCommon.rsh"
+#include "/Engine/Private/Fog/VolumetricFogCommon.rsh"
+#include "/Engine/Private/Fog/VolumetricFogCell.rsh"
+#include "/Engine/Private/Fog/VolumetricFogVoxelizeCommon.rsh"
+
+// 소멸·발광 상한(UE SampleExtinctionCoefficients·SampleEmissive — 65000)이다.
+static const float VolumetricFogVoxelMaxValue = 65000.0;
+// 셀 중심 offset이다.
+static const float3 VolumetricFogVoxelCellCenter = float3(0.5, 0.5, 0.5);
+
+void VolumetricFogVoxelizePixel(float4 svPosition : SV_Position, nointerpolation uint instanceIndex : TEXCOORD0,
+                                out float4 outScattering : SV_Target0, out float4 outEmissive : SV_Target1) {
+    const uint3 cell = VolumetricFogVoxelCellAt(uint2(svPosition.xy));
+    float viewDepth;
+    const float3 translated = VolumetricFogCellPositionAt(cell, VolumetricFogVoxelCellCenter, viewDepth);
+    MaterialPassInstance = LoadGpuSceneInstance(instanceIndex);
+    [unroll] for (uint channel = 0; channel < MATERIAL_MAX_TEXCOORDS; ++channel) {
+        MaterialPassTexCoords[channel] = float2(0.0, 0.0);
+    }
+
+    const float3 toCamera = normalize(-translated);
+    MaterialInputs inputs = (MaterialInputs)0;
+    MATERIAL_PASS_FILL_VIEW_FIELDS(inputs);
+    MATERIAL_PASS_FILL_PRIMITIVE_FIELDS(inputs);
+    inputs.svPosition = svPosition;
+    inputs.screenPosition = mul(float4(translated, 1.0), translatedWorldToClip);
+    inputs.cameraVector = toCamera;
+    inputs.reflectionVector = -toCamera;
+    inputs.twoSidedSign = 1.0;
+    inputs.vertexColor = float4(1.0, 1.0, 1.0, 1.0);
+    inputs.vertexNormal = float3(0.0, 0.0, 1.0);
+    inputs.vertexTangent = float3(1.0, 0.0, 0.0);
+    inputs.tangentToWorld = float3x3(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);
+    inputs.unMirrored = 1.0;
+    inputs.translatedWorldPosition = translated;
+    inputs.translatedWorldPositionNoShaderOffsets = translated;
+    inputs.worldPosition = MaterialPassDoubleFromParts(cameraPositionHigh, cameraPositionLow + translated);
+    inputs.worldPositionNoShaderOffsets = inputs.worldPosition;
+    inputs.localPosition = MaterialPassTranslatedWorldPositionToLocal(translated);
+    inputs.localPositionNoShaderOffsets = inputs.localPosition;
+    inputs.primitivePosition = inputs.localPosition;
+    inputs.primitivePositionNoShaderOffsets = inputs.localPosition;
+    inputs.pixelNormal = float3(0.0, 0.0, 1.0);
+    const SurfaceAttributes surface = EvaluateMaterialSurface(inputs);
+
+    // 인스턴스 local 경계 상자 안만 남긴다(UE ComputeVolumeShapeMasking OBJECT_BOX_MODE).
+    const float3 fromCenter = abs(inputs.localPosition - MaterialPassInstance.localBoundsCenter);
+    const float mask = all(fromCenter <= MaterialPassInstance.localBoundsExtent) ? 1.0 : 0.0;
+    const float extinction = clamp(surface.subsurfaceColor.r, 0.0, VolumetricFogVoxelMaxValue);
+    const float3 emissive = clamp(surface.emissive, 0.0, VolumetricFogVoxelMaxValue);
+    outScattering = float4(surface.baseColor * extinction * mask, extinction * mask);
+    outEmissive = float4(emissive * mask, 0.0);
+}
