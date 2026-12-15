@@ -5,7 +5,7 @@
 #include <Core/Math/Vector4.h>
 #include <DeterministicMath/DeterministicMath.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothRenderMapping.h>
-#include "ClothMath.h"
+#include <Cloth/ClothMath.h>
 #include "ClothTriangleGrid.h"
 #include "ClothUeAlgo.h"
 
