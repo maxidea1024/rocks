@@ -78,7 +78,15 @@ UE `SLandscapeEditor`의 배치를 따른다. 위에서 아래로:
 
 설정은 프로젝트 사용자 설정에 저장한다(UE `config=EditorPerProjectUserSettings`).
 
-`TerrainSettings`(프로젝트 설정 — UE `ULandscapeSettings`, `L/Public/LandscapeSettings.h`): maxNumberOfLayers 8(98), showDialogForAutomaticLayerCreation 참(102), maxComponents 256(105), paintStrengthGamma 2.2(111), disablePaintingStartupSlowdown 참(114), defaultLayerInfoObject(128), brushSizeUiMax 8192·brushSizeClampMax 65536(131·134), updateEditLayersDuringInteractiveChanges 끔(141), displayTargetLayerThumbnails 참(159), targetLayerDefaultBlendMethod None(165–167), restrictiveMode·sideResolutionLimit 2048(122 — restrictive mode에서만), defaultTerrainMaterial(125 — UE `DefaultLandscapeMaterial`, 새 지형 화면에 미리 채우는 값).
+`TerrainSettings`(프로젝트 설정 — UE `ULandscapeSettings`, `L/Public/LandscapeSettings.h`): maxNumberOfLayers 8(98), showDialogForAutomaticLayerCreation 참(102), maxComponents 256(105), paintStrengthGamma 2.2(111), disablePaintingStartupSlowdown 참(114), defaultLayerInfoObject(128), brushSizeUiMax 8192·brushSizeClampMax 65536(131·134), updateEditLayersDuringInteractiveChanges 끔(141), displayTargetLayerThumbnails 참(159), targetLayerDefaultBlendMethod None(165–167), sideResolutionLimit 2048(122 — restrictive mode에서만), defaultTerrainMaterial(125 — UE `DefaultLandscapeMaterial`, 새 지형 화면에 미리 채우는 값).
+
+TN2a 세부(UE 목록과 다 맞춤 — `LandscapeSettings.h:97–167`):
+
+- 더하는 UE 값: maxImageImportCacheSizeMegaBytes 256(1–1024, 108 — TN11 가져오기), splineIconWorldZOffset 100(0 이상, 151 — TN12), splineIconScale 125(32 이상, 155 — TN12), disableTemporalAntiAliasingInTerrainMode 참(163 — TN6 편집 모드).
+- 범위: maxNumberOfLayers 1–32, paintStrengthGamma 0–10(UE ClampMin·ClampMax). 설정 파일을 손으로 고쳐 범위 밖이 된 층은 `TerrainSettings::Validate`(설정 문맥의 Validate 훅 — `NavigationSettings`와 같은 방식)가 얹을 때 거부하고 칸 이름을 담은 Warning을 남긴다(조용히 자르지 않는다). 검사: 위 범위와 더한 값의 범위, maxComponents·sideResolutionLimit 1 이상(UE는 범위가 없다 — 0 이하는 쓸 수 없는 값), 실수 칸은 유한(brushSizeUiMax·brushSizeClampMax는 양수), targetLayerDefaultBlendMethod는 알려진 값.
+- 들이지 않는 UE 값: restrictiveMode(147, UE `transient` — 설정 파일 값이 아니고 편집 모드 상태다, TN6), LandscapeDirtyingMode(118 — Rocks 패키지 dirty는 Strata 저장 규칙이 정한다), HLODMaxTextureSize(137 — HLOD는 TN14가 더한다), FoliageLandscapeSnappingMode(144 — 식생은 이 문서 밖).
+- defaultTerrainMaterial·defaultLayerInfoObject는 패키지 경로 문자열이다(UE `TSoftObjectPtr` 경로 저장 — `MapsSettings`처럼, 빈 문자열은 지정 안 함).
+- 등록: `Terrain` 모듈 수명 객체의 `RegisterSettings`(Navigation과 같은 방식).
 
 ### 7.6 Details의 지형 Actor·component
 

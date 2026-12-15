@@ -1,9 +1,9 @@
-#include <Mesh/Tests/NoClothingTestData.h>
 #include <Base/Endian.h>
 #include <Core/Math/Float16.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothRenderMappingCodec.h>
+#include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
 #include <GraphicsTypes/VertexFormat.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshSourceLod.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshValidation.h>
@@ -94,7 +94,7 @@ Result<void> Pack(const SkinnedMeshBuildResult& built, Array<uint8>& bytes, Skin
 
 // 패킹 결과가 로드 검증(모양·bulk 값)을 통과하는지다. boneCount는 메시 본 수다.
 bool Validates(Allocator& allocator, const SkinnedRenderLod& lod, Span<const uint8> bytes,
-               usize boneCount) noexcept {
+               usize boneCount, Span<const ClothingData* const> clothing = {}) noexcept {
     SkeletalMeshRenderData data(allocator);
     SkinnedRenderLod copy(allocator);
     copy.vertexCount = lod.vertexCount;
@@ -113,7 +113,8 @@ bool Validates(Allocator& allocator, const SkinnedRenderLod& lod, Span<const uin
         !copy.boneMap.TryAppend(lod.boneMap.View()) ||
         !copy.requiredBones.TryAppend(lod.requiredBones.View()) ||
         !copy.morphTargets.TryAppend(lod.morphTargets.View()) ||
-        !copy.skinWeightProfiles.TryAppend(lod.skinWeightProfiles.View())) {
+        !copy.skinWeightProfiles.TryAppend(lod.skinWeightProfiles.View()) ||
+        !copy.clothSections.TryAppend(lod.clothSections.View())) {
         return false;
     }
 
@@ -121,8 +122,8 @@ bool Validates(Allocator& allocator, const SkinnedRenderLod& lod, Span<const uin
         return false;
     }
 
-    return ValidateSkeletalMeshRenderData(data, boneCount, mesh_test::NoClothing()).IsOk() &&
-           ValidateSkinnedRenderLodBulk(data.lods[0], 0, mesh_test::NoClothing(), bytes).IsOk();
+    return ValidateSkeletalMeshRenderData(data, boneCount, clothing).IsOk() &&
+           ValidateSkinnedRenderLodBulk(data.lods[0], 0, clothing, bytes).IsOk();
 }
 
 } // namespace
@@ -442,6 +443,27 @@ TEST(SkinnedMeshPacking_ClothMappings) {
     CHECK(platform::MemoryEquals(bytes.Data() + last.mappings.offset + 14 * ClothRenderMappingBytes,
                                  expected, ClothRenderMappingBytes));
     CHECK(ReadClothRenderMapping(bytes.Data() + last.mappings.offset).sourceIndices[0] == 100);
+
+    // 로드 검증(Docs/Design/ClothSimulation 7.7.4·7.7.5절)을 통과한다: 천 0(LOD 하나, sim 정점·법선
+    // 115 — 매핑 번호 100–114)과 천 1(LOD 셋, lodMap[0] = 2, LOD 2 sim 정점·법선 3 — 매핑 번호
+    // 0–2).
+    ClothingData cape(allocator);
+    ClothingData skirt(allocator);
+    REQUIRE(cape.lods.TryPushBack(ClothingLod(allocator)) && cape.lodMap.TryPushBack(0));
+    REQUIRE(cape.lods[0].simMesh.positions.TryResize(115) &&
+            cape.lods[0].simMesh.normals.TryResize(115));
+    for (uint32 index = 0; index < 3; ++index) {
+        REQUIRE(skirt.lods.TryPushBack(ClothingLod(allocator)));
+    }
+
+    REQUIRE(skirt.lodMap.TryPushBack(2) && skirt.lods[2].simMesh.positions.TryResize(3) &&
+            skirt.lods[2].simMesh.normals.TryResize(3));
+    const ClothingData* clothing[2] = {&cape, &skirt};
+    CHECK(Validates(allocator, lod, bytes.View(), 2, Span<const ClothingData* const>(clothing)));
+    // sim 정점이 하나 모자라면 매핑 번호가 범위 밖이다.
+    REQUIRE(skirt.lods[2].simMesh.positions.TryResize(2) &&
+            skirt.lods[2].simMesh.normals.TryResize(2));
+    CHECK(!Validates(allocator, lod, bytes.View(), 2, Span<const ClothingData* const>(clothing)));
 
     // 다시 패킹하면 앞 천 섹션을 지운다.
     REQUIRE(Pack(built, bytes, lod, {}, {}, Span<const Name>(morphNames)));

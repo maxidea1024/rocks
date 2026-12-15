@@ -137,18 +137,25 @@ struct ProgramExpected {
 
 constexpr int64 ProgramNoCycle = -1;
 
-// 출력 폴더 기준 상대 경로(`Out/` 아래)의 파일 시스템 경로다.
-String ProgramOutPath(Allocator& allocator, TempFolder& temp, StringView file) noexcept {
+// 목록 항목 file(목록 폴더 기준 — 7.5절 개정 24)의 파일 시스템 경로다. listFolder는 목록 폴더의
+// temp 기준 경로(`Out/`이거나 빈 값)다.
+String ProgramOutPath(Allocator& allocator, TempFolder& temp, StringView listFolder,
+                      StringView file) noexcept {
     String relative(allocator);
-    CHECK(relative.TryAppend("Out/"));
+    CHECK(relative.TryAppend(listFolder));
     CHECK(relative.TryAppend(file));
     return temp.PathOf(relative.View());
 }
 
-// 목록 파일이 expected 순서·값인지, 모듈 이름이 내용 주소인지, hash가 파일 byte·`.sparkc` 머리와
-// 같은지 본다. 항목마다 file 값을 files에 돌려준다.
+// 목록이 `Out/`에 있고 `--out`이 `Out`인 배치(file에 폴더 접두 없음)다.
+constexpr StringView ProgramListInOut = "Out/";
+
+// 목록 파일이 expected 순서·값인지, 모듈 이름이 내용 주소인지(moduleFolder — `--out`의 목록 폴더
+// 기준 접두), hash가 파일 byte·`.sparkc` 머리와 같은지 본다. 항목마다 file 값을 files에 돌려준다.
 void ProgramCheckList(Allocator& allocator, TempFolder& temp, StringView program,
-                      Span<const ProgramExpected> expected, Array<String>& files) noexcept {
+                      Span<const ProgramExpected> expected, Array<String>& files,
+                      StringView listFolder = ProgramListInOut,
+                      StringView moduleFolder = StringView()) noexcept {
     files.Clear();
     Array<uint8> bytes(allocator);
     REQUIRE(ProgramReadBytes(program, bytes));
@@ -181,13 +188,14 @@ void ProgramCheckList(Allocator& allocator, TempFolder& temp, StringView program
         String copy(allocator);
         REQUIRE(copy.TryAssign(file));
         REQUIRE(files.TryPushBack(Move(copy)));
-        const String path = ProgramOutPath(allocator, temp, file);
+        const String path = ProgramOutPath(allocator, temp, listFolder, file);
         Array<uint8> encoded(allocator);
         REQUIRE(ProgramReadBytes(path.View(), encoded));
         String hex(allocator);
         ProgramHex(ContentHasher::Hash(encoded.View()), hex);
         CHECK(item.Find("fileHash").GetString() == hex.View());
         String name(allocator);
+        REQUIRE(name.TryAppend(moduleFolder));
         REQUIRE(name.TryAppend(want.stem));
         REQUIRE(name.TryAppend("."));
         REQUIRE(name.TryAppend(StringView(hex.Data(), ProgramNameHashDigits)));
@@ -227,12 +235,15 @@ String ProgramUseFile(Allocator& allocator, TempFolder& temp, StringView program
     Array<String> files(allocator);
     ProgramCheckList(allocator, temp, program, order, files);
     CHECK(files.Size() == 2);
-    return files.Size() == 2 ? ProgramOutPath(allocator, temp, files[1].View()) : String(allocator);
+    return files.Size() == 2 ? ProgramOutPath(allocator, temp, ProgramListInOut, files[1].View())
+                             : String(allocator);
 }
 
 } // namespace
 
-TEST(SparksTools_BuildWritesProgramList) {
+// `--out`이 목록 폴더 밖이면 사용법 오류(2)이고 아무것도 쓰지 않는다(7.5절 개정 24 — 목록의 file은
+// 목록 폴더 기준이다). 목록 폴더 그 자체는 받는다(file에 접두 없음).
+TEST(SparksTools_BuildProgramNeedsOutInsideListFolder) {
     SystemAllocator allocator;
     {
         TempFolder temp(allocator);
@@ -242,6 +253,66 @@ TEST(SparksTools_BuildWritesProgramList) {
         const String program = temp.PathOf("Lists/Program.sparkprogram.json");
         const StringView arguments[] = {"build",     "--out",        out.View(),
                                         "--program", program.View(), source.View()};
+        BufferOutput output(allocator);
+        CHECK(ProgramRun(allocator, arguments, output) == ExitUsage);
+        CHECK(output.error.View().StartsWith("sparks: '--out' must be the folder of the --program "
+                                             "file or a folder below it\n",
+                                             StringComparison::CaseSensitive));
+        CHECK(output.output.IsEmpty());
+        CHECK(!ProgramFolderExists(out.View()));
+        CHECK(!ProgramExists(program.View()));
+
+        // 한 단계 위로 나갔다 들어오는 경로도 문자 단위로 정규화해 본다(`Lists/../Out` 밖).
+        const String sibling = temp.PathOf("Lists/../Out");
+        const StringView climbing[] = {"build",     "--out",        sibling.View(),
+                                       "--program", program.View(), source.View()};
+        BufferOutput climbed(allocator);
+        CHECK(ProgramRun(allocator, climbing, climbed) == ExitUsage);
+    }
+}
+
+// Windows에서는 대소문자·구분자만 다른 같은 폴더가 목록 폴더다(리뷰 nit — 호출자마다 표기가 다를 수
+// 있다). 목록의 file은 `--out` 표기를 따른다.
+TEST(SparksTools_BuildProgramFolderIgnoresCaseOnWindows) {
+    if (Path::HostStyle() != PathStyle::Windows) {
+        return;
+    }
+
+    SystemAllocator allocator;
+    {
+        TempFolder temp(allocator);
+        REQUIRE(ProgramWriteSources(temp));
+        const String source = temp.PathOf("Src");
+        const String out = temp.PathOf("Out");
+        String program = temp.PathOf("Program.sparkprogram.json");
+        program.ToLowerAscii();
+        REQUIRE(program.TryReplace("/", "\\", StringComparison::CaseSensitive));
+        const StringView arguments[] = {"build",     "--out",        out.View(),
+                                        "--program", program.View(), source.View()};
+        BufferOutput output(allocator);
+        CHECK(ProgramRun(allocator, arguments, output) == ExitSuccess);
+        CHECK(output.error.IsEmpty());
+        Array<uint8> bytes(allocator);
+        REQUIRE(ProgramReadBytes(program.View(), bytes));
+        const StringView list(reinterpret_cast<const char*>(bytes.Data()), bytes.Size());
+        // file 값만 `Out/Game/`으로 시작한다(package·path에는 `Out/`이 없다).
+        CHECK(list.Contains("\"Out/Game/", StringComparison::CaseSensitive));
+    }
+}
+
+TEST(SparksTools_BuildWritesProgramList) {
+    SystemAllocator allocator;
+    {
+        TempFolder temp(allocator);
+        REQUIRE(ProgramWriteSources(temp));
+        const String source = temp.PathOf("Src");
+        const String out = temp.PathOf("Out");
+        // 목록은 temp 뿌리, 모듈은 그 아래 `Out`이다: file은 `Out/<패키지>/…`다(7.5절 개정 24).
+        const String program = temp.PathOf("Program.sparkprogram.json");
+        const StringView arguments[] = {"build",     "--out",        out.View(),
+                                        "--program", program.View(), source.View()};
+        constexpr StringView ListFolder = "";
+        constexpr StringView ModuleFolder = "Out/";
 
         // 놓을 수 있는 묶음 중 (패키지, 경로)가 앞선 것 먼저: {Ping, Pong}(순환 0) → Zed →
         // Lib.Util → Main(Lib.Util·Ping 뒤).
@@ -263,8 +334,8 @@ TEST(SparksTools_BuildWritesProgramList) {
         }
 
         Array<String> files(allocator);
-        ProgramCheckList(allocator, temp, program.View(), all, files);
-        const String zedFirst = ProgramOutPath(allocator, temp, files[ZedEntry].View());
+        ProgramCheckList(allocator, temp, program.View(), all, files, ListFolder, ModuleFolder);
+        const String zedFirst = ProgramOutPath(allocator, temp, ListFolder, files[ZedEntry].View());
         Array<uint8> first(allocator);
         REQUIRE(ProgramReadBytes(program.View(), first));
 
@@ -303,8 +374,9 @@ TEST(SparksTools_BuildWritesProgramList) {
             CHECK(ProgramExists(zedFirst.View()));
         }
 
-        ProgramCheckList(allocator, temp, program.View(), all, files);
-        const String zedSecond = ProgramOutPath(allocator, temp, files[ZedEntry].View());
+        ProgramCheckList(allocator, temp, program.View(), all, files, ListFolder, ModuleFolder);
+        const String zedSecond =
+            ProgramOutPath(allocator, temp, ListFolder, files[ZedEntry].View());
         CHECK(zedSecond.View() != zedFirst.View());
 
         // 그다음 세대에서 첫 세대 파일이 지워진다.
@@ -353,8 +425,8 @@ TEST(SparksTools_BuildWritesProgramList) {
         }
 
         // 모듈을 지우면 목록에서 빠진다. 그 파일은 바로 앞 세대라 남고, 그 앞 세대는 지워진다.
-        ProgramCheckList(allocator, temp, program.View(), all, files);
-        const String zedThird = ProgramOutPath(allocator, temp, files[ZedEntry].View());
+        ProgramCheckList(allocator, temp, program.View(), all, files, ListFolder, ModuleFolder);
+        const String zedThird = ProgramOutPath(allocator, temp, ListFolder, files[ZedEntry].View());
         const String zed = temp.PathOf("Src/Game/Zed.spark");
         REQUIRE(platform::PhysicalFileSystem().Delete(zed.Data(), zed.ByteCount()));
         {
@@ -373,7 +445,7 @@ TEST(SparksTools_BuildWritesProgramList) {
             {"Lib", "Util", "Lib/Util", ProgramNoCycle},
             {"Game", "Main", "Game/Main", ProgramNoCycle},
         };
-        ProgramCheckList(allocator, temp, program.View(), kept, files);
+        ProgramCheckList(allocator, temp, program.View(), kept, files, ListFolder, ModuleFolder);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

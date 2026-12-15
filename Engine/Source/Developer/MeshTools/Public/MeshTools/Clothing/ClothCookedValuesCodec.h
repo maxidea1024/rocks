@@ -13,11 +13,11 @@ namespace rocks {
 inline constexpr uint32 ClothCookedValuesVersion = 1;
 
 // cloths(쿠킹 천 값 — ClothingData는 ObjectRef를 담아 옮길 수 없으므로 포인터로 받는다)의 LOD마다
-// selfCollisionVertices·euclideanTethers·geodesicTethers·
-// transitionUpSkinData·transitionDownSkinData와 천마다 mappingDegenerate(같은 길이)를 out에
-// 쓴다(out을 비우고 채운다 — little-endian). 배치: 버전, 천 수, 천마다 LOD 수·LOD 값(정점 수와
-// int32, tether 수와 (int32, int32, float)·묶음 수와 uint32 — Euclidean 다음 geodesic, 전환 매핑
-// 수와 64 byte — 위 다음 아래)·퇴화 여부 uint8.
+// selfCollisionVertices·euclideanTethers·geodesicTethers·transitionUpSkinData·
+// transitionDownSkinData와 천마다 mappingDegenerate(같은 길이)를 out에 쓴다(out을 비우고 채운다 —
+// little-endian). 배치: 버전, 천 수, 천마다 LOD 수·LOD 값(정점 수와 int32, tether 수와 (int32,
+// int32, float)·묶음 수와 uint32 — Euclidean 다음 geodesic, 전환 매핑 수와 64 byte — 위 다음
+// 아래)·퇴화 여부 uint8.
 //
 // 사용 예(쿠킹 처리기 — Put 값의 part 2):
 //   Array<uint8> part(allocator);

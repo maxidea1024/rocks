@@ -539,6 +539,13 @@ TEST(UiFramework_DefaultShapeStyledSupportsOnlyPlainStyles) {
     CHECK(skewedResult.Error() == ErrorCode::Unsupported);
     CHECK(shaper.Value()->shapes == 1);
 
+    // 유한하지 않은 기울임은 기본 구현에서도 지원 여부보다 먼저 잘못된 인자다(FontText와 같다).
+    const FontStyle brokenSkew{.skew = platform::PlatformMath::QuietNaN<float>()};
+    auto broken = shaper.Value()->ShapeStyled(*label.Value(), GreetingSource, brokenSkew);
+    REQUIRE(!broken);
+    CHECK(broken.Error() == ErrorCode::InvalidArgument);
+    CHECK(shaper.Value()->shapes == 1);
+
     // 셰이핑에 실패한 묶기는 이전 묶음(보통 양식)과 이전 글자를 그대로 둔다.
     CHECK(label.Value()->IsTextBound());
     CHECK(label.Value()->GetText() == StringView(GreetingSource));

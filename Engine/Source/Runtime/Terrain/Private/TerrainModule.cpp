@@ -1,12 +1,29 @@
-// Terrain 모듈 진입점, 형식 등록과 모듈 할당기(Docs/Design/Terrain 10.1절 TN1a).
+// Terrain 모듈 진입점, 형식·설정 등록과 모듈 할당기(Docs/Design/Terrain 10.1절 TN1a·TN2a).
 #include <Base/PlacementNew.h>
+#include <Config/ConfigContext.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Module/ModuleEntry.h>
 #include <Terrain/Terrain.module.generated.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainModule.h>
+#include <Terrain/TerrainSettings.generated.h>
+#include <Terrain/TerrainSettings.h>
 
 namespace rocks {
+
+namespace {
+
+// Terrain 모듈의 수명 객체다(Docs/Design/ModuleLoader 3.2절). 지형 설정(TerrainSettings — 7.5절)은
+// HostSettings가 설정 파일을 읽기 전에 모든 모듈의 RegisterSettings를 부를 때 등록한다. World
+// Subsystem(TerrainWorldSubsystem)은 TN2c가 Startup에서 World catalog에 올린다.
+class TerrainModuleImplementation final : public ModuleImplementation {
+public:
+    static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
+        return context.RegisterSettings<TerrainSettings>();
+    }
+};
+
+} // namespace
 
 Allocator& TerrainAllocator() noexcept {
     // 소멸하지 않는 정적 저장소다(프로세스 종료 때 남은 편집 원천이 있어도 할당기가 먼저 사라지지
@@ -23,4 +40,4 @@ Result<void> RegisterTerrainTypes(ModuleRegistration& registration) noexcept {
 } // namespace rocks
 
 // Terrain 모듈의 진입점이다(Docs/Design/ModuleLoader 3.2절).
-ROCKS_IMPLEMENT_MODULE(rocks::DefaultModuleImplementation, Terrain)
+ROCKS_IMPLEMENT_MODULE(rocks::TerrainModuleImplementation, Terrain)
