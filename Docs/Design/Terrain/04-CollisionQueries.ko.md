@@ -40,13 +40,33 @@
 | `TerrainProxy::GetHeightAtLocation(worldPos, source = Complex) → Optional<double>` | 충돌 형상(UE 6과 같다) | world Z. component·형상 없으면 비움 |
 | `TerrainProxy::GetPhysicalMaterialAtLocation(worldPos, source)` | 칸 표지 | 물리 머티리얼 또는 null |
 | `TerrainInfo::SampleHeight(quadX, quadY)` | 병합 높이 배열(에디터) 또는 쿠킹 충돌 높이(게임) | 정수 격자 높이(cm, 로컬) |
-| `TerrainInfo::SampleHeightBilinear(localXY)`·`SampleNormal` | 같음, 칸 삼각형 보간(대각선 (x, y)–(x + 1, y + 1) — 물리 U3) | |
+| `TerrainInfo::SampleHeightAt(localXY)`·`SampleNormalAt` | 같음, 칸 삼각형 보간(대각선 (x, y)–(x + 1, y + 1) — 물리 U3) | |
 | `TerrainInfo::RayCast(ray, maxDistance)` | `SampleHeight`와 같은 원천(7.4절 — TND14) | 맞은 위치·법선·component |
 | `TerrainInfo::GetLayerWeight(layerInfo, quadXY)` | 병합 weight — 에디터 전용(`#if ROCKS_WITH_EDITOR_DATA`) | 0–1 |
 
 - 게임에서는 칠 layer weight를 질의하지 않는다(UE `GetLayerWeightAtLocation`도 `WITH_EDITOR` — 1.3절). 게임에서 표면 종류가 필요하면 물리 머티리얼 질의를 쓴다. grass map에는 grass type별 밀도와 높이만 있고 칠 weight는 없다(6.6절).
 - 삼각형 보간은 충돌·렌더와 같은 대각선을 쓴다(렌더 index buffer도 같은 대각선 — TN4 시험).
 - 질의는 world → 지형 로컬(주인 transform 역) → quad 좌표다. 범위 밖이면 비움(오류 아님).
+
+**TN1f 세부(World 없는 핵심 `TerrainHeightQuery`).** `Terrain` 모듈(게임·에디터 공용)의 높이 질의 핵심이다. TN2의 `TerrainInfo`가 component 높이 배열(에디터는 병합 높이, 게임은 쿠킹 충돌 높이)과 transform을 넣어 이것을 부른다.
+
+- **좌표.** 지형 로컬 공간이다: x·y는 지형 정점 좌표(quad 단위 — UE Landscape Actor 공간과 같다), z는 로컬 높이(cm, Actor scale 전 — `TerrainHeightCodec::ToLocalHeight`). world 변환과 scale은 `TerrainInfo`가 한다(UE `GetHeightAtLocation`이 Actor 공간으로 바꾼 뒤 component를 찾는 것과 같다 — `L/Private/LandscapeCollision.cpp:2714–2733`).
+- **만들기** `TerrainHeightQuery::Create(componentSizeQuads, components)`.
+  - `TerrainHeightQueryComponent`: `sectionBase`(`IntVec2`), `heights`(`Span<const uint16>` — (CSQ + 1)² 행 우선, 2.1절 부호), `holes`(`Span<const uint8>` — CSQ² 칸 행 우선, 0 아님 = 구멍. 비면 구멍 없음).
+  - 입력 오류(`InvalidArgument`): 허용 밖 component 크기, `heights` 길이 다름, `holes` 길이가 0도 CSQ²도 아님, `sectionBase`가 CSQ 배수가 아님·`sectionBase + CSQ`가 int32를 넘침·같은 `sectionBase` 두 번. 할당 실패는 `OutOfMemory`.
+  - 만들 때 component마다 높이 범위(최소·최대)와 4×4 칸 블록마다 높이 범위를 구해 둔다(`RayCast` 거르기 — 7.4절).
+  - 수명: 배열은 빌린다. 높이가 바뀌면 `RefreshBounds(componentIndex)`로 그 component의 범위를 다시 구한다(O(정점 수)). component가 더해지거나 빠지면 다시 만든다. 범위를 다시 구하지 않고 높이를 올리면 `RayCast`가 그 부분을 놓칠 수 있다(계약).
+- **component 찾기.** 점 (x, y)는 칸 키 (floor(x / CSQ), floor(y / CSQ))의 component가 먼저다. 그 칸에 component가 없고 점이 칸의 왼쪽 열·위쪽 행 선 위에 있으면 그 선을 가진 왼쪽·위·왼쪽 위 component가 답한다. UE `GetHeightAtLocation`은 키 component만 보므로 지형 오른쪽·아래 끝 선 위 점이 비지만(`:2719–2721`), Rocks는 그 선을 가진 component로 답한다(값은 같은 정점이다). component 안 칸은 clamp(floor(로컬), 0, CSQ − 1), 분수는 로컬 − 칸(0–1)이다.
+- **`SampleHeight(vertexX, vertexY)` → `Optional<float>`.** 정수 정점의 로컬 높이(cm)다. 정점을 가진 component 가운데 위 규칙으로 고른 것에서 읽는다(겹친 정점은 맞춰져 있다 — 5.5절). 없으면 비움.
+- **`SampleHeightAt(x, y)` → `Optional<double>`.** 칸 삼각형 보간이다. Chaos `GetHeightNormalAt`(`Engine/Source/Runtime/Experimental/Chaos/Private/Chaos/HeightField.cpp:921–970`)과 같다: 칸 네 점 P0 = (x, y)·P1 = (x + 1, y)·P2 = (x, y + 1)·P3 = (x + 1, y + 1)(`Public/Chaos/HeightField.h:501–515`)에서 분수 fx < fy이면 삼각형 P0·P3·P2, 아니면 P0·P1·P3의 무게중심 보간이다(대각선 P0–P3). double로 계산한다. 구멍 칸도 값을 준다(Chaos `GetHeightAt`은 구멍을 보지 않는다). 지형 밖이면 비움. x·y가 유한하지 않으면 계약 위반(assert)이다.
+- **`SampleNormalAt(x, y, scale)` → `Optional<Vec3d>`.** 같은 삼각형의 단위 법선이다. 점을 (x · scale.x, y · scale.y, z · scale.z)로 늘린 뒤 fx < fy이면 cross(P3 − P0, P2 − P0), 아니면 cross(P1 − P0, P3 − P0)를 정규화한다(Chaos와 같은 순서). 두 삼각형 모두 z 성분이 scale.x · scale.y라 scale.z와 상관없이 scale.x · scale.y > 0이면 위쪽(+z), < 0이면 아래쪽을 향한다(Chaos와 같다). `scale`은 Actor scale이다. 성분이 0이거나 유한하지 않으면 계약 위반(assert)이다.
+- **`RayCast(origin, direction, maxDistance, scale)` → `Optional<TerrainRayHit>`.** 로컬 공간 ray origin + t · direction(t ∈ [0, maxDistance])과 가장 가까운 삼각형의 교차다(Chaos `FHeightfieldRaycastVisitor::VisitRaycast` — `HeightField.cpp:64–108`).
+  - 칸마다 삼각형 P0·P1·P3과 P0·P3·P2를 시험한다. 양면이고, 구멍 칸은 건너뛴다(Chaos 재질 번호 255 — 4.2절).
+  - 시험은 Chaos처럼 scale을 적용한 공간(점 (x · scale.x, y · scale.y, z · scale.z))에서 단위 방향으로 한다. 그래서 허용 오차의 뜻이 UE와 같다. 결과 t는 로컬 매개변수로 되돌린다(scale 공간 거리 / |scale · direction|).
+  - 삼각형 시험은 Chaos `RayTriangleIntersectionAndBary`(`Public/Chaos/Triangle.h:375–418`) 식 그대로다: |분모| < 1e-8이면 평행으로 놓치고, 무게중심 허용 오차 1e-8(UE `UE_SMALL_NUMBER`), double 계산. Core `Raycast(Ray, Triangle)`은 숨은 허용 오차가 없는 닫힌 집합 계약이라 대각선·칸 경계를 지나는 ray가 반올림으로 두 삼각형을 모두 놓칠 수 있다. heightfield는 UE처럼 허용 오차로 이음매를 덮어야 하므로 그것을 쓰지 않는다. component 상자 진입 거리는 Core `Raycast(Ray, Box)`를 쓴다.
+  - 결과 `TerrainRayHit`: `distance`(t), `position`(로컬), `normal`(scale을 적용한 단위 법선 — Chaos처럼 ray 쪽을 향하게 뒤집는다), `component`(입력 번호), `quad`(지형 quad 좌표 `IntVec2`).
+  - 거르기: component 높이 범위 상자 → 4×4 칸 블록 → 칸 순서로 좁힌다. component는 행 우선(`sectionBase`의 y 먼저, 그다음 x) 순서로 보고, 높이 범위 상자 진입 거리가 지금 찾은 t보다 늦으면 건너뛴다. component 안에서는 블록과 칸을 ray가 지나는 순서(2D DDA — Amanatides–Woo)로 보고, 찾은 t보다 늦게 들어가는 블록·칸에서 그 component를 멈춘다. 상자·블록 높이 범위는 1/128 cm 여유를 둔다(경계에 닿는 ray를 거르지 않게). 같은 t면 먼저 본 삼각형이 이긴다(행 우선 앞 component, component 안은 ray가 먼저 지나는 칸, 칸 안은 P0·P1·P3 먼저).
+  - `direction`이 0이거나 유한하지 않은 값·음수 또는 NaN `maxDistance`는 계약 위반(assert)이다. 맞지 않으면 비움.
 
 ### 4.5 내비게이션
 

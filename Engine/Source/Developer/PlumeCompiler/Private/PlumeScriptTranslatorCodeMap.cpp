@@ -197,6 +197,20 @@ bool PlumeScriptTranslator::CodeMapResolve(FrontCodeContext& context, const Plum
 
     NameLease lease;
     const StringView aliased = NameText(out.name, lease);
+    if (InstanceReadsParticles(aliased, context.node, Name())) {
+        CodeMapPlaceMessages(context, firstMessage, at.line, at.column);
+        context.failed = true;
+        return false;
+    }
+
+    // 컴파일 상수는 그 상수 타입이다(모은 표·사슬보다 먼저 — 06.12.11 PU4e1).
+    const PlumeTypeId constantType = CompileConstantType(context.graphNode, text, false);
+    if (constantType.IsValid()) {
+        out.type = constantType;
+        out.isStatic = false;
+        return true;
+    }
+
     bool erroneous = false;
     out.type = CodeMapKnownType(context, out.name, aliased, out.isStatic, erroneous);
     if (erroneous) {
@@ -240,12 +254,20 @@ uint32 PlumeScriptTranslator::CodeMapReadRule(FrontCodeContext& context,
     const bool sameType = gathered != nullptr && gathered->type == name.type;
     const Span<const uint8> stored =
         sameType ? gathered_.DefaultBytes(*gathered) : Span<const uint8>();
+    // 컴파일 상수는 MapGet처럼 먼저다(별칭 전 이름 — 06.12.11 PU4e1).
+    uint32 constant = FrontNone;
+    if (ReadCompileConstant(context.graphNode, name.original,
+                            PlumePinTypeRef{name.type, name.isStatic}, context.node, Name(), true,
+                            constant)) {
+        return constant;
+    }
+
     // 즉시 상수 후보는 MapGet과 같다(별칭 전 Module., 호출 깊이 ≤ 1 — 6.12.7절).
     const bool candidate = IsModuleInputName(name.original) && DepthOf(context.graphNode) <= 1;
     if (name.isStatic) {
         NameLease lease;
         StringBuilder<> rapid(allocator_);
-        if (candidate && !RapidName(NameText(name.name, lease), rapid)) {
+        if (candidate && !RapidName(context.graphNode, NameText(name.name, lease), rapid)) {
             outOfMemory_ = true;
             return ErrorValue();
         }
@@ -256,8 +278,8 @@ uint32 PlumeScriptTranslator::CodeMapReadRule(FrontCodeContext& context,
     }
 
     if (candidate && IsRapidIterationType(name.type)) {
-        return ReadRapidParameter(name.name, name.type, context.mapHead, stored, context.node,
-                                  Name());
+        return ReadRapidParameter(context.graphNode, name.name, name.type, context.mapHead, stored,
+                                  context.node, Name());
     }
 
     uint32 defaultValue = FrontNone;
@@ -414,7 +436,10 @@ PlumeTypeId PlumeScriptTranslator::CodeMapKnownType(FrontCodeContext& context, N
             NameLease lease;
             return ModifierSourceType(source, NameText(source, lease), context.mapHead);
         }
+    }
 
+    // 데이터셋 이름(입자 단계 Particles., 시스템·이미터 단계 인스턴스 이름 — PU4e1).
+    if (IsDataSetName(text)) {
         if (const FrontAttribute* attribute = FindAttribute(name)) {
             return attribute->type;
         }
@@ -431,8 +456,14 @@ PlumeTypeId PlumeScriptTranslator::CodeMapKnownType(FrontCodeContext& context, N
         return PlumeTypes::Bool;
     }
 
-    // 6. 엔진 상수 표.
-    if (const PlumeEngineConstant* constant = FindPlumeEngineConstant(text)) {
+    // 6. 엔진 상수 표(별칭 뒤 Engine.<이름>.X는 표 이름 Engine.Emitter.X — PU4e1).
+    const PlumeEngineConstant* engineConstant = FindPlumeEngineConstant(text);
+    StringBuilder<> tableName(allocator_);
+    if (engineConstant == nullptr && EngineTableName(text, tableName)) {
+        engineConstant = FindPlumeEngineConstant(tableName.View());
+    }
+
+    if (const PlumeEngineConstant* constant = engineConstant) {
         auto type = PlumeEngineConstantType(*constant);
         if (!type) {
             outOfMemory_ = outOfMemory_ || type.Error() == ErrorCode::OutOfMemory;

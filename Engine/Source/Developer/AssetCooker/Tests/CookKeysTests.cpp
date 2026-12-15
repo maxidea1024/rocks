@@ -2,6 +2,7 @@
 
 #include <AssetCooker/CookKeys.h>
 #include <Core/FileError.h>
+#include <Platform/Thread.h>
 #include <TestSupport/NFailAllocator.h>
 #include <ContentHashing/ContentHasher.h>
 
@@ -10,7 +11,7 @@
 // 타입 표 지문), 입력마다 바뀌는 키(프로파일·프로젝트 세대·쿠커 버전·처리기 정체성·설정 키·Build
 // 원본 내용·Hard 의존 내용·Hard 순환·Build 순환·PrimaryAsset·제외 Soft·경로·타입 표 — 바뀌지 않아야
 // 할 키는 그대로), 실패(콘텐츠 해시·Build 의존 없음·같은 id·처리기 없음·종류 다름 — 기대는 에셋 키
-// 없음), 요청 거부, 할당 실패.
+// 없음), 미리 구한 타입 표 지문(소유 스레드 밖 — 22.4.2 2), 요청 거부, 할당 실패.
 using namespace rocks;
 
 namespace cook_keys_tests_file {
@@ -217,6 +218,33 @@ Span<const char> Chars(const char* text) noexcept {
 
     return Span<const char>(text, count);
 }
+
+// 소유 스레드가 아닌 스레드에서 쿠킹 키를 구한다(타입 표 지문·클래스 기본값 표를 넘기는 경우와
+// 넘기지 않는 경우 — 22.4.2 2).
+struct OffThreadKeys {
+    Allocator* allocator = nullptr;
+    const CookKeyRequest* request = nullptr;
+    CookKeySet* out = nullptr;
+    ErrorCode error = ErrorCode::None;
+
+    static void Run(void* raw) noexcept {
+        OffThreadKeys& keys = *static_cast<OffThreadKeys*>(raw);
+        const Result<void> computed = ComputeCookKeys(*keys.allocator, *keys.request, *keys.out);
+        keys.error = computed ? ErrorCode::None : computed.Error();
+    }
+
+    // 스레드를 열어 Run을 부르고 join한다(시작·join 실패면 false).
+    bool Compute() noexcept {
+        platform::Thread thread;
+        platform::ThreadOptions options;
+        options.name = "CookKeysOffThread";
+        if (thread.Start(Run, this, options) != platform::ThreadStatus::Success) {
+            return false;
+        }
+
+        return thread.Join() == platform::ThreadStatus::Success;
+    }
+};
 
 } // namespace
 
@@ -549,6 +577,57 @@ TEST(CookKeys_DecisionsAndTypeTable) {
     CHECK(CookChanged(base, typed, KeyTargets, true) &&
           BuildChanged(base, typed, KeyTargets, false));
     REQUIRE(env.types.Unregister(token.Value()));
+}
+
+// 미리 구한 타입 표 지문(CookKeyRequest::typeTable — Docs/Design/AssetSystem 22.4.2 2):
+// HashTypeTable 값을 넘기면 계산한 것과 같은 키이고 keys.typeTable이 그 값이다. 다른 값을 넘기면
+// 모든 cookKey가 바뀌고 build key는 그대로다. 소유 스레드가 아닌 스레드에서는 지문과 클래스 기본값
+// 표를 넘기면 성공하고 같은 키이며, 넘기지 않으면 TypeRegistry 목록이 소유 스레드 전용이라
+// WrongThread다.
+TEST(CookKeys_PrecomputedTypeTable) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    KeyScene scene(env);
+    REQUIRE(scene.ready);
+    CookKeySet base(env.allocator);
+    REQUIRE(Baseline(scene, base));
+    auto typeTable = HashTypeTable(env.allocator, env.types);
+    REQUIRE(typeTable);
+    const ContentHash supplied = typeTable.Value();
+    CookKeyRequest request = scene.Request();
+    request.typeTable = &supplied;
+    CookKeySet same(env.allocator);
+    REQUIRE(ComputeCookKeys(env.allocator, request, same));
+    CHECK(same.diagnostics.IsEmpty() && same.typeTable == supplied);
+    CHECK(CookChanged(base, same, KeyTargets, false) &&
+          BuildChanged(base, same, KeyTargets, false));
+
+    ContentHash other = supplied;
+    other.bytes[0] ^= 1;
+    request.typeTable = &other;
+    CookKeySet changed(env.allocator);
+    REQUIRE(ComputeCookKeys(env.allocator, request, changed));
+    CHECK(changed.typeTable == other);
+    CHECK(CookChanged(base, changed, KeyTargets, true) &&
+          BuildChanged(base, changed, KeyTargets, false));
+
+    CookClassDefaultsTable defaults(env.allocator);
+    REQUIRE(BuildCookClassDefaults(env.allocator, env.types, defaults));
+    request.typeTable = &supplied;
+    request.classDefaults = &defaults;
+    CookKeySet offThread(env.allocator);
+    OffThreadKeys suppliedRun{&env.allocator, &request, &offThread};
+    REQUIRE(suppliedRun.Compute());
+    CHECK(suppliedRun.error == ErrorCode::None);
+    CHECK(offThread.typeTable == supplied);
+    CHECK(CookChanged(base, offThread, KeyTargets, false) &&
+          BuildChanged(base, offThread, KeyTargets, false));
+
+    request.typeTable = nullptr;
+    CookKeySet refused(env.allocator);
+    OffThreadKeys refusedRun{&env.allocator, &request, &refused};
+    REQUIRE(refusedRun.Compute());
+    CHECK(refusedRun.error == ErrorCode::WrongThread);
 }
 
 // 실패: 콘텐츠 해시(파일 없음 MissingFile·읽기 실패 None — error 칸), Build 의존 없음

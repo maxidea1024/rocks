@@ -864,6 +864,9 @@ struct alignas(16) VolumetricFogParameters {
     GraphTextureParameter<shader::ShaderTexture2D<float>> prevConservativeDepth;
     GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
     GraphTextureParameter<shader::ShaderTexture3D<>> lightScatteringHistory;
+    // 먼 하늘빛 LUT(1×1 — 덮어쓰기 sky의 대기 ambient, 40.5b절 VF2r — LightScattering만 Load로
+    // 읽는다)다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> skyDistantLightLut;
     ForwardLightResources forwardLight;
 };
 

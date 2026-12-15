@@ -57,9 +57,12 @@ public:
     // 순번 순, 더 새 판은 옛 판이 덮지 않는다). CookAndDeliver면 먼저 이 client handle이 붙은
     // Pending 기록을 모두(우선순위 → Begin 순) 쿠킹한다. 기록 하나의 넘기기·쿠킹 실패는 그
     // handle들의 Failed이고 Pump 오류가 아니다. Draining이면 그 기록은 다음 Pump로 미룬다.
-    // 오류: 다른 스레드 WrongThread, 모르는 work InvalidArgument, CookAndDeliver에서 원천이 고장
-    // 상태(또는 그 Pump 중 고장)면 이미 쿠킹한 기록을 넘긴 뒤 그 오류다. sink는 이 호출 동안만
-    // 쓴다.
+    // Thread 방식(22.4.2 5)에서는 두 work 모두 먼저 끝난 준비 일을 거둔다(다른 client 기록이어도
+    // — 그 기록은 그 client의 Pump가 넘긴다). CookAndDeliver는 진행 중인 일이 있으면 그 끝을
+    // 기다려 거둔 뒤 자기 기록을 넘기고 기다린다.
+    // 오류: 다른 스레드 WrongThread, 모르는 work InvalidArgument, 거두기가 만난 준비 스레드의 닫기
+    // 오류(두 work 모두 — 원천은 고장 상태가 된다), CookAndDeliver에서 원천이 고장 상태(또는 그
+    // Pump 중 고장)면 이미 쿠킹한 기록을 넘긴 뒤 그 오류다. sink는 이 호출 동안만 쓴다.
     Result<void> Pump(AssetEntrySink& sink, AssetPrepareWork work) noexcept override;
 
     // 셸 색인 조회다. 오류: 다른 스레드 WrongThread, 논리 경로 형식 위반 InvalidArgument, 없음

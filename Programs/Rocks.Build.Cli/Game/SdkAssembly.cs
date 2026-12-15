@@ -23,8 +23,8 @@ internal sealed class SdkAssembly : IDisposable
     // Docs/Design/RocksStrata 30.4절 1). Editor 변형의 공개 헤더(Editor/Headers)는 한 벌이다.
     private static readonly string[] PerConfigurationRoots =
     [
-        "Libraries", "Metadata", .. InstalledSdk.EditorOutputDirectories.Select(directory => $"{InstalledSdk.EditorDirectory}/{directory}"),
-        $"{InstalledSdk.EditorDirectory}/Metadata"
+        "Libraries", "Metadata", InstalledSdk.SparksDirectory, .. InstalledSdk.EditorOutputDirectories.Select(directory => $"{InstalledSdk.EditorDirectory}/{directory}"),
+        $"{InstalledSdk.EditorDirectory}/Metadata", $"{InstalledSdk.EditorDirectory}/{InstalledSdk.SparksDirectory}"
     ];
 
     private readonly string stage;
@@ -63,6 +63,42 @@ internal sealed class SdkAssembly : IDisposable
 
     /// <summary>SDK를 게시할 대상 디렉터리다(디스크 철자, 끝 구분자 없음).</summary>
     public string Destination { get; }
+
+    // 네이티브 도구 bin에서 실행 파일과 함께 싣는 확장자다: 공유 라이브러리와 Windows 디버그 기호(도구가 죽었을 때 — Editor/bin과 같다). import
+    // 라이브러리는 싣지 않는다.
+    private static readonly string[] ToolFileExtensions = [".dll", ".dylib", ".so", ".pdb"];
+
+    // Linux의 버전 붙은 공유 라이브러리 이름에 들어가는 조각이다(libX.so.1).
+    private const string VersionedSharedLibrary = ".so.";
+
+    /// <summary>
+    /// 빌드한 네이티브 도구(<paramref name="name"/> 실행 파일과 같은 폴더의 공유 라이브러리·디버그 기호)를 한 벌 <c>Tools/&lt;name&gt;/</c>에 싣는다(Docs/
+    /// Design/ScriptRuntime/33-EI6d.ko.md 32.89절 f3-D3, 32.91절 f3r-D3). 실행 파일이 없으면 예외다. 한 번만 부른다.
+    /// </summary>
+    public void AddTool(string name, string binaries)
+    {
+        string executable = Path.Combine(binaries, OperatingSystem.IsWindows() ? name + ".exe" : name);
+        if (!File.Exists(executable))
+        {
+            throw new InvalidOperationException($"The SDK tool {name} has no executable at {executable}.");
+        }
+
+        string destination = Path.Combine(stage, "Tools", name);
+        if (Directory.Exists(destination))
+        {
+            throw new InvalidOperationException($"The SDK already has the tool {name}.");
+        }
+
+        Directory.CreateDirectory(destination);
+        foreach (string file in Directory.GetFiles(binaries).Order(StringComparer.Ordinal))
+        {
+            if (file == executable || ToolFileExtensions.Contains(Path.GetExtension(file), StringComparer.OrdinalIgnoreCase) ||
+                Path.GetFileName(file).Contains(VersionedSharedLibrary, StringComparison.Ordinal))
+            {
+                File.Copy(file, Path.Combine(destination, Path.GetFileName(file)));
+            }
+        }
+    }
 
     /// <summary>
     /// 빌드한 구성 하나를 더한다. 모든 구성은 같은 도구 모음(플랫폼·ABI)과 엔진 버전이어야 하고, 같은 엔진 입력으로 빌드됐어야 한다

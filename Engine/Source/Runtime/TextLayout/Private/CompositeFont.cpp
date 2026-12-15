@@ -60,6 +60,11 @@ Result<void> OpenTypeface(Allocator& allocator, TextBackend& backend,
             return named;
         }
 
+        if (!IsValidFontDistanceFieldSettings(entries[index].face.distanceField)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        entry.Value()->distanceField = entries[index].face.distanceField;
         auto face = backend.OpenFace(entries[index].face);
         if (!face) {
             return Result<void>::Failure(face.Error());
@@ -157,12 +162,17 @@ ResolvedCompositeFont::TryCreate(Allocator& allocator, TextBackend& backend,
     }
 
     if (spec.lastResort.data.Get() != nullptr) {
+        if (!IsValidFontDistanceFieldSettings(spec.lastResort.distanceField)) {
+            return Created::Failure(ErrorCode::InvalidArgument);
+        }
+
         auto face = backend.OpenFace(spec.lastResort);
         if (!face) {
             return Created::Failure(face.Error());
         }
 
         font.lastResort_ = Move(face.Value());
+        font.lastResortDistanceField_ = spec.lastResort.distanceField;
     }
 
     // culture 없이 시작한다(일반 구간 표만 — culture 지정 보조 typeface는 무시).
@@ -317,6 +327,39 @@ FontSelection ResolvedCompositeFont::Select(uint32 codePoint, StringView typefac
     const FontSelection replacement =
         SelectOnce(ReplacementCharacter, typefaceName, style, fallback);
     return replacement.glyphIndex != 0 ? replacement : first;
+}
+
+const FontDistanceFieldSettings*
+ResolvedCompositeFont::DistanceFieldSettings(const BackendFace* face) const noexcept {
+    if (face == nullptr) {
+        return nullptr;
+    }
+
+    const auto find =
+        [face](const CompositeFontTypeface& typeface) noexcept -> const FontDistanceFieldSettings* {
+        for (const CompositeFontEntry& entry : typeface.entries) {
+            if (entry.face.Get() == face) {
+                return &entry.distanceField;
+            }
+        }
+
+        return nullptr;
+    };
+    if (const FontDistanceFieldSettings* found = find(defaultTypeface_)) {
+        return found;
+    }
+
+    if (const FontDistanceFieldSettings* found = find(fallbackTypeface_)) {
+        return found;
+    }
+
+    for (const CompositeFontSubTypeface& sub : subTypefaces_) {
+        if (const FontDistanceFieldSettings* found = find(sub.typeface)) {
+            return found;
+        }
+    }
+
+    return lastResort_.Get() == face ? &lastResortDistanceField_ : nullptr;
 }
 
 } // namespace rocks::text

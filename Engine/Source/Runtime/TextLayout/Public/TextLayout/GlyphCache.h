@@ -68,7 +68,9 @@ struct GlyphCacheSettings {
 };
 
 // cache 키다(6.6절). 거리장 모드면 크기·배율·외곽선은 spread를 정하는 데만 쓰고 글리프는 (face,
-// 글리프, 채널, ppem, spread)마다 한 번 만든다(UE FSdfGlyphEntryKey — 기울임은 쓰지 않는다).
+// 글리프, 채널, ppem, spread 범주 floor(ln(바깥 spread)))마다 하나다(UE FSdfGlyphEntryKey —
+// 기울임은 쓰지 않는다). 같은 범주에 저장된 spread가 요청 이상이면 그대로 쓰고, 모자라면 둘의 큰
+// spread로 새로 만들어 바꾼다(옛 칸은 flush까지 남는다 — UE GetSdfGlyphFontAtlasData).
 struct GlyphKey {
     BackendFace* face = nullptr;
     uint32 glyphIndex = 0;
@@ -178,8 +180,8 @@ private:
         uint32 glyphIndex = 0;
         bool multichannel = true;
         uint32 ppem = 0;
-        float emOuterSpread = 0.0f;
-        float emInnerSpread = 0.0f;
+        // floor(ln(바깥 spread))다(UE FSdfGlyphEntryKey::GetSpreadCategory).
+        int32 spreadCategory = 0;
 
         friend constexpr bool operator==(const DistanceFieldKey&,
                                          const DistanceFieldKey&) noexcept = default;

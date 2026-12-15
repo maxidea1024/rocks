@@ -92,9 +92,9 @@ constexpr double HdriSunHeight = 500.0;
 // 돔 충돌 프로필이다(UE sky sphere — 충돌 없음).
 constexpr rocks::StringView HdriNoCollisionProfile = "NoCollision";
 
-// 에셋 관리자(쿠킹 매니페스트 또는 에디터 원천 색인 — Docs/Design/RocksStrata/
-// 39-EditorAssetSourceHost.ko.md 39.3절 3)에서 로직 경로 path의 에셋 id를 찾는다. 없으면 Error
-// 로그와 NotFound다.
+// 에셋 관리자(쿠킹 매니페스트 또는 에디터 원천 색인 —
+// Docs/Design/RocksStrata/39-EditorAssetSourceHost.ko.md 39.3절 3)에서 로직 경로 path의 에셋
+// id를 찾는다. 없으면 Error 로그와 NotFound다.
 rocks::Result<rocks::AssetId> FindHdriAsset(const rocks::AssetManager& manager,
                                             const char* path) noexcept {
     auto found = manager.FindByPath(rocks::StringView(path));

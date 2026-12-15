@@ -71,6 +71,11 @@ struct CookKeyRequest {
     uint32 cookerVersion = CookerVersion;
     // 클래스 기본값 표다(A5c — null이면 ComputeCookKeys가 types로 만든다).
     const CookClassDefaultsTable* classDefaults = nullptr;
+    // 미리 구한 타입 표 지문(HashTypeTable)이다(null이면 ComputeCookKeys가 types로 구한다).
+    // TypeRegistry 전체 목록은 소유 스레드 전용이라, 다른 스레드에서 키를 구하는 쪽(에디터 원천
+    // 준비 스레드 — Docs/Design/AssetSystem 22.4.2 2)은 소유 스레드에서 구해 넘긴다.
+    // classDefaults도 그때 함께 넘긴다.
+    const ContentHash* typeTable = nullptr;
 };
 
 struct CookKey {

@@ -466,6 +466,63 @@ TEST(SparksTools_BuildPreviousProgramUnreadable) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// 경로 없는 관리 출력 build는 빈 프로그램을 쓴다(패키지를 모두 지운 프로젝트 — SparksTools 7.5절
+// 개정 23). 모듈은 두 세대 정리 규칙대로 한 세대 뒤에 지워지고, 빈 패키지 폴더도 지워진다.
+TEST(SparksTools_BuildEmptyProgram) {
+    SystemAllocator allocator;
+    {
+        TempFolder temp(allocator);
+        REQUIRE(ProgramWriteConstSources(temp));
+        const String source = temp.PathOf("Src");
+        const String out = temp.PathOf("Out");
+        const String program = temp.PathOf("Out/Program.sparkprogram.json");
+        const StringView arguments[] = {"build",     "--out",        out.View(),
+                                        "--program", program.View(), source.View()};
+        const StringView empty[] = {"build", "--out", out.View(), "--program", program.View()};
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, arguments, output) == ExitSuccess);
+        }
+
+        const String use = ProgramUseFile(allocator, temp, program.View());
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, empty, output) == ExitSuccess);
+            CHECK(output.output.View() ==
+                  "0 errors in 0 modules\nwrote 0 of 0 modules\nprogram changed\n");
+            CHECK(output.error.IsEmpty());
+            CHECK(ProgramExists(use.View()));
+        }
+
+        Array<String> files(allocator);
+        ProgramCheckList(allocator, temp, program.View(), Span<const ProgramExpected>(), files);
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, empty, output) == ExitSuccess);
+            CHECK(output.output.View() ==
+                  "0 errors in 0 modules\nwrote 0 of 0 modules\nprogram unchanged\n"
+                  "removed 2 modules that are not in the program\n");
+            CHECK(!ProgramExists(use.View()));
+            CHECK(!ProgramFolderExists(temp.PathOf("Out/Game").View()));
+            CHECK(!ProgramFolderExists(temp.PathOf("Out/Lib").View()));
+            CHECK(ProgramExists(program.View()));
+        }
+
+        // 관리 출력이 아닌 build와 다른 명령은 경로가 있어야 한다.
+        const StringView plain[] = {"build", "--out", out.View()};
+        const StringView check[] = {"check"};
+        const Span<const StringView> usages[] = {Span<const StringView>(plain),
+                                                 Span<const StringView>(check)};
+        for (const Span<const StringView> usage : usages) {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, usage, output) == ExitUsage);
+            CHECK(output.error.View().StartsWith("sparks: no path given\n"));
+        }
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // 잠금 파일을 지우지 못하면 body의 성공·실패와 무관하게 한 줄을 쓴다(남은 잠금이 다음 실행을 막는
 // 까닭). body가 성공이었으면 3이다.
 TEST(SparksTools_BuildLockDeleteFailure) {

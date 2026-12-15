@@ -48,6 +48,11 @@ int32 ReportProblem(CommandContext& context, StringView path, StringView message
 }
 
 int32 LoadContext(CommandContext& context) noexcept {
+    // 경로 없는 관리 출력 `build`는 빈 프로그램이다(7.5절 개정 23 — 작업 공간을 읽지 않는다).
+    if (context.arguments.paths.IsEmpty()) {
+        return ExitSuccess;
+    }
+
     StringBuilder<OutputInlineBytes> problem(context.allocator);
     bool ioFailure = false;
     auto loaded = context.workspace.Load(context.files, context.arguments.paths.View(),
@@ -117,7 +122,8 @@ options:
   --check             'fmt' writes nothing and fails when a file is not formatted
   --max-frames <N>    'test' lets a waiting test run N frames (1 to 1000000, default 600)
 a path is a folder (every package below it, or the package it is in) or a .spark file (its package;
-dump, fmt and test use the modules below the path only).
+dump, fmt and test use the modules below the path only). 'build --program' without a path writes an
+empty program.
 )";
 
 // 사용법·오류 문장의 "1 to 1000000"은 이 상한이다.
@@ -289,7 +295,8 @@ bool Parse(Span<const StringView> input, CommandArguments& out, StringView& mess
         return false;
     }
 
-    if (out.paths.IsEmpty()) {
+    // 관리 출력 `build`만 경로 없이 돈다(빈 프로그램 — 패키지를 모두 지운 프로젝트, 7.5절).
+    if (out.paths.IsEmpty() && !(out.command == "build" && out.hasProgram)) {
         message = "no path given";
         return false;
     }

@@ -37,14 +37,12 @@ struct ClothConfig {
     ROCKS_PROPERTY(Edit, Category = "Mass") float totalMass = 0.5f;
     // kg/m².
     ROCKS_PROPERTY(Edit, Category = "Mass") float density = 0.35f;
-    ROCKS_PROPERTY(Edit, Category = "Mass") float minPerParticleMass = 0.0001f;
+    // 편집 칸이 아니다(UE UPROPERTY() — ChaosClothConfig.h:123).
+    ROCKS_PROPERTY() float minPerParticleMass = 0.0001f;
 
     // ---- 탄성 ----
     ROCKS_PROPERTY(Edit, Category = "Material")
-    ClothWeightedValue edgeStiffnessWeighted {
-        1.0f,
-        1.0f
-    };
+    ClothWeightedValue edgeStiffnessWeighted{1.0f, 1.0f};
     ROCKS_PROPERTY(Edit, Category = "Material")
     ClothWeightedValue bendingStiffnessWeighted{1.0f, 1.0f};
     ROCKS_PROPERTY(Edit, Category = "Material") bool useBendingElements = false;
@@ -53,10 +51,7 @@ struct ClothConfig {
     ClothWeightedValue bucklingStiffnessWeighted{1.0f, 1.0f};
     ROCKS_PROPERTY(Edit, Category = "Material") ClothWeightedValue flatnessRatio { 0.0f, 1.0f };
     ROCKS_PROPERTY(Edit, Category = "Material")
-    ClothWeightedValue areaStiffnessWeighted {
-        1.0f,
-        1.0f
-    };
+    ClothWeightedValue areaStiffnessWeighted{1.0f, 1.0f};
     // UE skeletal 경로 미사용(1.3절).
     ROCKS_PROPERTY(Edit, Category = "Material") float volumeStiffness = 0.0f;
 
