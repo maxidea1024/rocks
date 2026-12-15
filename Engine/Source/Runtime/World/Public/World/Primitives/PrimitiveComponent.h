@@ -578,6 +578,18 @@ public:
     //   }
     virtual bool QueryBodies(Span<const PhysicsBodyHandle>& out) const noexcept;
 
+    // 뼈마다 body를 갖는 컴포넌트 종류(skeletal)인지다 — per-poly 충돌이라 지금 뼈 body가 없어도
+    // 참이다. 기본은 거짓이다. ComponentOverlapComponent가 놓는 쪽을 UE처럼 종류로 거른다
+    // (PhysicsModule 11.4.2절 — UE ComponentOverlapComponentImpl의 USkeletalMeshComponent 검사).
+    //
+    // 사용 예(skeletal 파생):
+    //   bool UsesBoneBodies() const noexcept override {
+    //       return true;
+    //   }
+    virtual bool UsesBoneBodies() const noexcept {
+        return false;
+    }
+
     // 물리 body handle이다. World에 물리 장면이 있고 형상과 충돌이 있으면 등록 때 생기고 등록 해제
     // 때 없어진다(없으면 IsNull). weld된 컴포넌트는 자기 body가 없다(PhysicsBody가 루트 body).
     PhysicsBodyHandle BodyHandle() const noexcept {
@@ -1045,9 +1057,10 @@ protected:
     // 묶은 이동 갱신 접점(PhysicsModule 11.3.3절·11.3.5절 — SceneComponent)이다.
     void ScopedMovementListSizes(usize& overlaps, usize& hits) const noexcept override;
     void TruncateScopedMovementLists(usize overlaps, usize hits) noexcept override;
-    // 미룬 겹침으로 overlap을 갱신하고(updateOverlaps면) 미룬 hit를 지금 응답이 Block일 때만
-    // 낸다(UE EndScopedMovementUpdate SC:1288-1330).
-    void FinishScopedMovement(bool updateOverlaps) noexcept override;
+    // 미룬 겹침·hit 목록을 꺼낸 뒤 전파하고, 미룬 겹침으로 overlap을 갱신하고(바뀌었거나
+    // 움직였으면) 미룬 hit를 지금 응답이 Block일 때만 낸다(UE EndScopedMovementUpdate
+    // SC:1288-1330).
+    void CompleteScopedMovement(const ScopedMovementRecord& record) noexcept override;
 
 public:
     // 물리 볼륨을 고른다(UE UPrimitiveComponent::UpdatePhysicsVolume — Docs/Design/EngineRuntime

@@ -635,7 +635,7 @@ Result<bool> JoltPhysicsScene::OverlapBodyWithBody(PhysicsBodyHandle placed,
     const TargetElementFilter filter(targetNumber, TargetRole::Simple);
     for (const ElementShape& element : placedSlot->elementShapes) {
         // UE는 볼록이 아닌 형상을 건너뛴다(삼각형 메시 — 원소 질의 역할은 보지 않는다).
-        if (element.part != placedIndex || element.kind == BodyGeometryKind::TriangleMesh) {
+        if (element.part != placedIndex || !IsConvexGeometryKind(element.kind)) {
             continue;
         }
 
