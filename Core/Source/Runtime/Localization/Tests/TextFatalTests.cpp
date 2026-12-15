@@ -2,6 +2,7 @@
 #include <TestSupport/Test.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/CultureRules.h>
 #include <Localization/Loc.h>
 #include <Localization/Text.h>
 #include <Localization/TextContext.h>
@@ -111,6 +112,17 @@ int FatalProbe(int argc, const char* const* argv) noexcept {
     } else if (scenario == "format-not-source") {
         Text formatted = Text::Format(pattern, {{"Name", value}});
         (void)Text::Format(formatted, {{"Name", value}});
+    } else if (scenario == "number-min-above-max") {
+        TextNumber number = TextNumber::Real(1.5);
+        number.minFractionDigits = 2;
+        number.maxFractionDigits = 1;
+        (void)CultureRules::Root().Cardinal(number);
+    } else if (scenario == "number-max-too-large") {
+        TextNumber number = TextNumber::Real(1.5);
+        number.maxFractionDigits = MaxTextNumberFractionDigits + 1;
+        SystemAllocator allocator;
+        String out(allocator);
+        CultureRules::Root().FormatNumber(number, true, out);
     }
 
     return 0;
@@ -199,6 +211,12 @@ TEST(TextKeyStateNameOutsideTheEnumerationIsFatal) {
 TEST(TextContextProviderScopesClosedOutOfOrderAreFatal) {
     CheckFatal("provider-scope-order",
                "TextContextProviderScope instances were not closed innermost first");
+}
+
+// TextNumber의 소수 자리는 min ≤ max ≤ 15다(5.5절 "LZ4a 구현 규칙").
+TEST(CultureRulesTextNumberFractionDigitContractIsFatal) {
+    CheckFatal("number-min-above-max", "Text number fraction digits break min <= max <= 15");
+    CheckFatal("number-max-too-large", "Text number fraction digits break min <= max <= 15");
 }
 
 TEST(TextFormatContractViolationsAreFatal) {

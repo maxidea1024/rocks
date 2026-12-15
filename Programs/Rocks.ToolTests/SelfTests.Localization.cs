@@ -33,18 +33,89 @@ internal static partial class SelfTests
                 File.Copy(file, temporary.FilePath(relative));
             }
 
-            Verify.That(CldrTables.Check(temporary.Root).Count == 1, "missing generated CLDR tables escaped audit");
+            Verify.That(CldrTables.Check(temporary.Root).Count == 3, "missing generated CLDR tables escaped audit");
             Verify.That(CldrTables.Run(temporary.Root, write: true), "generator must write missing CLDR tables");
             NoFailures(CldrTables.Check(temporary.Root));
             Verify.That(!CldrTables.Run(temporary.Root, write: false), "fresh CLDR tables must not be reported stale");
             File.AppendAllText(temporary.FilePath(CldrTables.OutputPath), "// edited\n");
             Verify.That(CldrTables.Check(temporary.Root).Count == 1, "edited generated CLDR tables escaped audit");
+            File.AppendAllText(temporary.FilePath(CldrTables.RulesOutputPath), "// edited\n");
+            Verify.That(CldrTables.Check(temporary.Root).Count == 2, "edited generated CLDR rule tables escaped audit");
 
             string likely = Path.Combine(library, "cldr-49.0.0", "cldr-core", "supplemental", "likelySubtags.json");
             File.AppendAllText(temporary.FilePath(likely), " ");
             IReadOnlyList<CheckFailure> changed = CldrTables.Check(temporary.Root);
             Verify.That(changed.Count == 1 && changed[0].Message.Contains("differs from the manifest SHA-256", StringComparison.Ordinal),
                 "a CLDR source that differs from the manifest escaped audit");
+        });
+
+        // 언어 규칙 표(LZ4a, Docs/Design/Localization 5.5절 "LZ4a 구현 규칙"): 규칙 문법·패턴·숫자 열 계약, 그리고 원본을 고친 복사본
+        // (manifest 해시도 맞춘다)에서 예시와 맞지 않는 규칙, 비교형이 같은데 내용이 다른 locale, 빠진 numbers.json을 거부한다.
+        suite.Add("Policy.CldrRulesRejectContractBreaks", () =>
+        {
+            CldrTables.CheckPluralCondition("");
+            CldrTables.CheckPluralCondition("i = 1 and v = 0 or n % 100 = 3..10,13");
+            foreach ((string condition, string message) in new[]
+                     {
+                         ("n is 1", "unsupported word 'is'"),
+                         ("n within 0..2", "unsupported word 'within'"),
+                         ("n in 1,2", "unsupported word 'in'"),
+                         ("not n = 1", "unsupported word 'not'"),
+                         ("x = 1", "unsupported word 'x'"),
+                         ("n % 7 = 1", "divisor 7 does not divide"),
+                         ("n = 2..1", "empty range"),
+                         ("n = 1 and", "unsupported word ''"),
+                         ("n = ", "expects a number"),
+                         ("n = 1.5", "unexpected character"),
+                     })
+            {
+                ExpectCldrFailure(() => CldrTables.CheckPluralCondition(condition), message, condition);
+            }
+
+            Verify.That(CldrTables.ParseDecimalPattern("#,##0.###") == (3, 3), "plain grouping is 3 and 3");
+            Verify.That(CldrTables.ParseDecimalPattern("#,##,##0.###") == (3, 2), "Indian grouping is 3 and 2");
+            foreach (string pattern in new[] { "#0.###", "#,##0.00", "#,##0.###;-#,##0.###", "¤#,##0.###", "#,##0", "#,#####0.###" })
+            {
+                ExpectCldrFailure(() => CldrTables.ParseDecimalPattern(pattern), "decimal pattern", pattern);
+            }
+
+            Verify.That(CldrTables.CheckDigits("latn", "0123456789") == 1, "latn digits are one byte");
+            Verify.That(CldrTables.CheckDigits("arab", "٠١٢٣٤٥٦٧٨٩") == 2, "arab digits are two bytes");
+            ExpectCldrFailure(() => CldrTables.CheckDigits("bad", "0123456780"), "consecutive", "non-consecutive digits");
+            ExpectCldrFailure(() => CldrTables.CheckDigits("bad", "012345678"), "consecutive", "nine digits");
+
+            string library = Path.Combine(ThirdPartyManifest.CoreThirdPartyRoot, CldrTables.LibraryName);
+            string upstream = Path.Combine(library, "cldr-49.0.0");
+            void Mutated(string relative, string from, string to, string expected)
+            {
+                using TemporaryDirectory temporary = new();
+                foreach (string file in Directory.EnumerateFiles(Path.Combine(options.Root, library), "*", SearchOption.AllDirectories))
+                {
+                    string copied = Path.GetRelativePath(options.Root, file).Replace('\\', '/');
+                    Directory.CreateDirectory(Path.GetDirectoryName(temporary.FilePath(copied))!);
+                    File.Copy(file, temporary.FilePath(copied));
+                }
+
+                string manifest = temporary.FilePath(Path.Combine(library, "ThirdParty.json"));
+                string target = temporary.FilePath(Path.Combine(upstream, relative));
+                string oldHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(target)));
+                string content = File.ReadAllText(target);
+                Verify.That(content.Contains(from, StringComparison.Ordinal), $"{relative} has no '{from}' to change");
+                File.WriteAllText(target, content.Replace(from, to, StringComparison.Ordinal));
+                string newHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(target)));
+                File.WriteAllText(manifest, File.ReadAllText(manifest).Replace(oldHash, newHash, StringComparison.Ordinal));
+                IReadOnlyList<CheckFailure> failures = CldrTables.Check(temporary.Root);
+                Verify.That(failures.Count == 1 && failures[0].Message.Contains(expected, StringComparison.Ordinal),
+                    $"changed {relative} must fail with '{expected}' but gave: {string.Join(" | ", failures.Select(failure => failure.Message))}");
+            }
+
+            Mutated("cldr-core/supplemental/plurals.json", "\"i = 1 and v = 0 @integer 1\"", "\"i = 2 and v = 0 @integer 1\"",
+                "evaluates to");
+            Mutated("cldr-numbers-full/main/sr-Cyrl/numbers.json", "\"minimumGroupingDigits\": \"1\"", "\"minimumGroupingDigits\": \"2\"",
+                "share the key sr-Cyrl");
+            Mutated("cldr-numbers-full/main/de/numbers.json", "\"standard\": \"#,##0.###\"", "\"standard\": \"#,##0.##\"",
+                "decimal pattern");
+            Mutated("cldr-core/availableLocales.json", "\"pt-PT\",", "\"pt-PT\", \"pt-XX\",", "missing: cldr-numbers-full/main/pt-XX/numbers.json");
         });
 
         suite.Add("Policy.LocalizationUiStringSites", () =>
@@ -335,5 +406,22 @@ internal static partial class SelfTests
             ExpectOne("brace-initialized constant", "constexpr StringView Hint{\"Search\"};\nText t = Text::FromValue(Hint);\n", 2);
             ExpectOne("spread call", "Text t = Text::FromValue(\n    \"Save\");\n", 1);
         });
+    }
+
+    // CLDR 생성기가 FormatException으로 거부하고 메시지에 expected가 드는지 본다.
+    private static void ExpectCldrFailure(Action action, string expected, string what)
+    {
+        try
+        {
+            action();
+        }
+        catch (FormatException error)
+        {
+            Verify.That(error.Message.Contains(expected, StringComparison.Ordinal),
+                $"{what} failed with '{error.Message}', expected '{expected}'");
+            return;
+        }
+
+        throw new InvalidOperationException($"{what} was accepted by the CLDR generator");
     }
 }

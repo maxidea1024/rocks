@@ -533,6 +533,10 @@ TEST(UiFramework_DefaultShapeStyledSupportsOnlyPlainStyles) {
     auto spacedResult = label.Value()->BindText(Greeting(), shaper.Value(), spaced);
     REQUIRE(!spacedResult);
     CHECK(spacedResult.Error() == ErrorCode::Unsupported);
+    const FontStyle skewed{.skew = 0.25f};
+    auto skewedResult = label.Value()->BindText(Greeting(), shaper.Value(), skewed);
+    REQUIRE(!skewedResult);
+    CHECK(skewedResult.Error() == ErrorCode::Unsupported);
     CHECK(shaper.Value()->shapes == 1);
 
     // 셰이핑에 실패한 묶기는 이전 묶음(보통 양식)과 이전 글자를 그대로 둔다.
@@ -562,6 +566,11 @@ TEST(UiFramework_BindTextRejectsEmptyArguments) {
         REQUIRE(!badSize);
         CHECK(badSize.Error() == ErrorCode::InvalidArgument);
     }
+
+    const FontStyle badSkew{.skew = platform::PlatformMath::Infinity<float>()};
+    auto badSkewResult = label.Value()->BindText(Greeting(), shaper.Value(), badSkew);
+    REQUIRE(!badSkewResult);
+    CHECK(badSkewResult.Error() == ErrorCode::InvalidArgument);
 
     CHECK(!label.Value()->IsTextBound());
     CHECK(shaper.Value()->styledShapes == 0);
@@ -601,6 +610,27 @@ TEST(UiFramework_BoundLabelOutlineSurvivesWithoutReshaping) {
     REQUIRE(!refused);
     CHECK(refused.Error() == ErrorCode::InvalidArgument);
     CHECK(label.Value()->GetOutline().size == 3);
+}
+
+// skew는 셰이핑한 글리프가 들고 가는 래스터 값이라 바뀌면 다시 셰이핑한다(Docs/Design/UiToolkit
+// 49.2절 UO1b3 — UE FShapedGlyphFaceData::FontSkew).
+TEST(UiFramework_BoundLabelReshapesWhenTheSkewChanges) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
+    auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    REQUIRE(shaper && label);
+    FontStyle style{.size = PlainFontSize};
+    REQUIRE(label.Value()->BindText(Greeting(), shaper.Value(), style));
+    REQUIRE(shaper.Value()->styledShapes == 1);
+
+    style.skew = 0.25f;
+    CHECK(!style.SameShaping(FontStyle{.size = PlainFontSize}));
+    REQUIRE(label.Value()->BindText(Greeting(), shaper.Value(), style));
+    CHECK(shaper.Value()->styledShapes == 2);
+    CHECK(shaper.Value()->lastStyle.skew == 0.25f);
+
+    REQUIRE(label.Value()->BindText(Greeting(), shaper.Value(), style));
+    CHECK(shaper.Value()->styledShapes == 2);
 }
 
 TEST(UiFramework_DirectShapingUnbindsTheLabel) {
