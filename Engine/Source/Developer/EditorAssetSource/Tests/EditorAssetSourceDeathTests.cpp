@@ -14,14 +14,12 @@
 // 다른 원천의 client 파괴, client가 남은 원천 파괴, 다른 스레드의
 // Status·Release·DestroyClient·접근자. 자식 프로세스 probe가 Fatal로 끝나고 stderr에 그 문구가
 // 있는지 본다.
-using namespace rocks;
-
 namespace rocks::test {
 bool RegisterProcessProbe(const char* mode,
                           int (*function)(int, const char* const*) noexcept) noexcept;
 } // namespace rocks::test
 
-namespace editor_asset_source_death_tests_file {
+namespace rocks::test::editor_asset_source_death_tests_file {
 
 using namespace rocks::editor_source_test;
 
@@ -202,10 +200,6 @@ bool SourceProbeFails(const char* scenario, const char* message) noexcept {
     return abnormal && strstr(error, message) != nullptr;
 }
 
-} // namespace editor_asset_source_death_tests_file
-
-using namespace editor_asset_source_death_tests_file;
-
 // 모르는 handle은 Status·Release 모두 Fatal이다(범위 밖·놓은 칸·세대 다름·다른 client·두 번 놓기).
 TEST(EditorAssetSource_UnknownHandleIsFatal) {
     if (!rocks::test::ProcessSpawnExpected()) {
@@ -246,3 +240,5 @@ TEST(EditorAssetSource_OtherThreadIsFatal) {
         CHECK(SourceProbeFails(scenario, OtherThread));
     }
 }
+
+} // namespace rocks::test::editor_asset_source_death_tests_file

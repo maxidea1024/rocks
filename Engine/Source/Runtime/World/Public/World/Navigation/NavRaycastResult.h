@@ -17,6 +17,9 @@ struct NavRaycastResult {
     // 내려간 레벨 navigation tile(미상주 — Docs/Design/Navigation 5.7절)에 막혔다: 시작점이 미상주
     // tile에 있거나, 막힌 변 너머가 미상주 tile이다.
     bool needsStreaming = false;
+    // 시작점을 품는 다각형이 없어 시간 0에 막혔다(Docs/Design/Navigation 3.7절 ND51 — hit 참,
+    // hitLocation = 시작점). UE BatchRaycast처럼 이 경우를 hit 없음으로 볼 쪽(EQS)이 가른다.
+    bool startNotNavigable = false;
 };
 
 } // namespace rocks

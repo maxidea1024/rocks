@@ -55,7 +55,9 @@ Rocks에는 UE `ANavigationData` Actor가 없다. navmesh는 agent 값(`NavAgent
 
 nav agent(UE `INavAgentInterface`)는 Ai Private `EqsNavAgentOf(World&, ObjectHandle) → Optional<NavAgentProperties>`가 푼다: Controller는 자기 Pawn으로 바꾸고(UE `AController::GetNavAgentPropertiesRef`), Pawn은 첫 이동 컴포넌트가 `NavMovementComponent`면 `NavAgentPropertiesForPaths()`다(UE `APawn` → `MovementComponent::GetNavAgentPropertiesRef`). 이동 컴포넌트가 없는 Pawn과 다른 Actor는 nav agent가 아니다(UE 기본 속성 — 크기 모름이라 3단계를 건너뛴다).
 
-**`EnvQueryContextData::navigationData`**(`Optional<NavAgentProperties>`)를 더한다. context 캐시(11.5절)가 자료째 쥐므로 따로 캐시하지 않는다.
+**`EnvQueryContextData::navigationData`**(`Optional<NavAgentProperties>`)를 더한다. context 캐시(11.5절)는 자료를 복사할 때 이 칸도 복사한다. `PrepareContext(context, EnvQueryContextData&)`는 `navigationData`가 있으면 값이 0개라도 참이고 "missing values" Info를 내지 않는다(개정 49 — NavigationData context는 값 없이 이 칸만 채운다, UE는 Actor 값 하나).
+
+크기 모름 Warning을 한 번만 내는 상태는 navigation system(`NavigationWorldSubsystem`의 World마다 표지 — Navigation 4.6절)이 쥔다. EQS는 따로 두지 않는다.
 
 **`EnvQueryContextNavigationData`**(ROCKS_STRUCT 표지, `EnvQueryContext` 파생 — UE `UEnvQueryContext_NavigationData`)와 실행 객체 **`EnvQueryNavigationDataRuntimeContext`**(공개, `Ai/Eqs/Contexts/` — 생성자가 `NavAgentProperties`를 받아 `ProvideContext`가 `navigationData`만 채운다)를 둔다. UE는 BP 파생이 `NavAgentProperties`를 정하고, Rocks는 쓰는 쪽이 표지 파생 struct를 만들고 그 값으로 이 실행 객체를 만드는 공장을 `RegisterEnvQueryContext`로 넣는다(11.5절 — 설정 값은 실행 객체가 갖는다). 표지 자체는 표에 없어 그대로 쓰면 template 만들 때 등록 안 된 context Error다(11.19절).
 
@@ -69,6 +71,7 @@ nav(AI8b1):
 - filter는 trace 자료의 filter(쓰면) 또는 null(navmesh 기본)이다.
 
 물리(AI8b2):
+- profile 확인(개정 49): GeometryByProfile은 도우미마다 먼저 `World::CollisionProfiles()`에서 profile을 찾는다. 없으면 Error `Query [{Query}]: trace profile {Profile} is not in the collision profile table` 뒤 모든 점을 hit 없음으로 다룬다(Keep이면 그대로, Discard면 모두 빠진다). UE `FBatchTrace`는 찾기 실패를 보지 않고 초기화되지 않은 채널로 질의한다(정의되지 않은 동작 — 차이 10).
 - 질의 filter: GeometryByProfile은 `QueryFilter::ByProfile(profile)`, 그 밖은 `QueryFilter::ByChannel(traceChannel)`(응답 모두 Block — UE `FCollisionResponseParams` 기본). 매개변수 `traceComplex`, 무시 Actor 목록(UE `AddIgnoredActors`).
 - 한 번의 trace(UE `FBatchTrace::Run*Trace`): Line은 `LineTraceFirst`, Sphere는 `ShapeTraceFirst`(구 extentX, 회전 없음), Capsule은 (반경 extentX, 반 높이 extentZ), Box는 반 크기 (extentX, extentY, extentZ)·회전 = (end − start) 방향 Rotator의 quaternion(UE `FQuat((End - Start).Rotation())`). hit 위치는 `hit.location`이다(UE `OutHit.Location`).
 - **`RunPhysRaycasts(query, trace, source, points, ignored, mode = Keep)`**: 점마다 source → 점, hit면 점 = hit 위치(poly ref 없음), 아니면 Discard면 뺀다.
@@ -81,7 +84,7 @@ nav(AI8b1):
 - Navigation: `FindEqsNavAgent(query, navDataOverrideContext)`가 있으면 `RunNavProjection(..., Discard)`.
 - GeometryByChannel·GeometryByProfile: `RunPhysProjection(..., Discard)`.
 - None·NavigationOverLedges: 그대로.
-UE `bHasNavLocations`(option 표지)는 읽는 곳이 없어 두지 않는다. 파생 CurrentLocation·SimpleGrid·Donut·Cone·OnCircle이 모두 이 투영을 거친다. navigation system이 없는 World(AI8a 시험)는 결과가 그대로다.
+UE `bHasNavLocations`(option 표지)는 읽는 곳이 없어 두지 않는다. 파생 CurrentLocation·SimpleGrid·Donut·Cone·OnCircle이 모두 이 투영을 거친다. navigation system이 없는 World(AI8a 시험)는 결과가 그대로다. navigation이 있는 World에서는 AI8b부터 이 생성기들의 결과가 기본으로 navmesh에 투영되고 투영 못 한 점은 빠진다(UE와 같다 — 11.10절에도 적는다).
 
 **OnCircle**(AI8b1·AI8b2): 필드 `traceData`(기본 Navigation, `canProjectDown` 거짓, `canDisableTrace` 참 — UE). 원마다 후보 점을 만든 뒤(11.10절) 원 중심(`center` + Z offset)에서 traceMode로 거른다(UE `GenerateItemsForCircle`): Navigation → `RunNavRaycasts(Keep)`(agent는 override 없이 고른다), Geometry → `RunPhysRaycasts(Keep, ignoreAnyContextActorsWhenGeneratingCircle면 중심 context Actor 무시)`, NavigationOverLedges → `RunRaycastsOnNavHitOnlyWalls(Keep)`, None → 그대로. 그다음 `ProjectAndFilterNavPoints`·`StoreNavPoints`다. AI8a의 OnCircle golden은 navigation 없는 World라 그대로다(11.17절 메모를 닫는다).
 
@@ -92,7 +95,7 @@ UE `bHasNavLocations`(option 표지)는 읽는 곳이 없어 두지 않는다. �
 4. context마다(점이 남아 있는 동안): 최대 경로 거리 = √(점들과 context 거리 제곱의 최댓값) × multiplier. `NavigationSystem::SearchPathingDistance(context, 거리, agent, filter)`(Navigation ND54). 점을 뒤에서 앞으로: 점 poly가 검색 결과에 있으면 남긴다. 없고 poly가 유효하면 `ProjectPointMulti((x, y, context.z), 범위, z − projectDown, z + projectUp)`(Navigation ND53)의 결과 중 검색 결과에 있는 첫 위치로 바꾸고 Z에 postProjectionVerticalOffset을 더한다. 그래도 없으면 뺀다.
 filter 사본 실패는 UE "can't obtain navigation filter" Error와 같은 자리다(만들 때 실패하므로 실행에는 없다).
 
-**`EnvQueryGeneratorPerceivedActors`**(AI8b2, item 형식 Actor — UE): 필드 `allowedActorClass`(Guid, 빈 값 = 모두), `searchRadius`(float provider, −1), `listenerContext`(Guid, Querier), `senseToUse`(Name, None = 모든 감각 — UE `TSubclassOf<UAISense>`, 감각 형식 이름 9.9절), `includeKnownActors`(참). 생성:
+**`EnvQueryGeneratorPerceivedActors`**(AI8b2, item 형식 Actor — UE): 필드 `allowedActorClass`(Guid, 빈 값 = 모두), `searchRadius`(float provider, −1), `listenerContext`(Guid, Querier), `senseToUse`(Name, None = 모든 감각 — UE `TSubclassOf<UAISense>`, 감각 형식 이름 9.9절), `includeKnownActors`(참). 감각 이름은 template Name pool이라 만들 때 문자열로 바꿔 두고, 실행 때 `AiPerceptionSystem::SenseIdOf(StringView)`로 찾는다(개정 49 — perception 쪽 Name pool과 다를 수 있다). 찾지 못하면 Error `Query [{Query}]: perceived actors sense {Sense} is not registered` 뒤 item을 내지 않는다. perception system이 없는 World도 같은 Error다. 생성:
 - listener context의 Actor마다 `IAiPerceptionListener`면 그것, 아니면 Pawn인 listener의 Controller가 listener면 그것(UE는 querier를 Pawn으로 본다 — 차이 5). 둘 다 아니면 Error `Query [{Query}]: perceived actors listener {Actor} is not a perception listener` 뒤 건너뛴다. perception component가 없으면 Error `... listener {Actor} has no perception component`.
 - `includeKnownActors`면 `KnownPerceivedActors(sense)`, 아니면 `CurrentlyPerceivedActors(sense)`. 대상마다 살아 있고, 반경이 0 이하이거나 listener Actor 위치와 거리 제곱 < 반경²이고, 클래스가 맞으면 모은다.
 - 모은 목록을 handle 값 순으로 정렬하고 중복을 뺀 뒤 item으로 더한다(UE 포인터 순 정렬 — 차이 5).
@@ -101,7 +104,7 @@ filter 사본 실패는 UE "can't obtain navigation filter" Error와 같은 자�
 
 모든 시험의 item 형식은 VectorBase다(UE).
 
-**`EnvQueryTestProject`**(Medium, bool): `projectionData`(Navigation, `canProjectDown` 참, `canDisableTrace` 거짓, extentX 0). Navigation(AI8b1): agent(override 없음)가 없으면 아무것도 하지 않는다. 유효한 item마다 위치 + 수직 offset(12.4절과 같음)을 `BatchProjectPoints`, 범위는 12.4절과 같다. item iterator 차례로 투영 결과를 점수(bool `projected`, 바라는 값 boolValue)로 쓰고, item 형식이 Point(파생 포함)이면 성공한 item 값을 결과 + (0,0,postProjectionVerticalOffset)으로 바꾼다(UE `SetItemNavLocation` — Actor item은 검사만). Geometry(AI8b2): hit 표 판 `RunPhysProjection`, hit이면 같게 바꾼다. 질의 실패는 모든 item 투영 실패다.
+**`EnvQueryTestProject`**(Medium, bool): `projectionData`(Navigation, `canProjectDown` 참, `canDisableTrace` 거짓, extentX 0). Navigation(AI8b1): agent(override 없음)가 없으면 아무것도 하지 않는다. 유효한 item마다 위치 + 수직 offset(12.4절과 같음)을 `BatchProjectPoints`, 범위는 12.4절과 같다. 투영 항목마다 item 번호를 함께 두고, item iterator가 보는 item의 번호로 항목을 찾아 그 결과를 점수(bool `projected`, 바라는 값 boolValue)로 쓰고(개정 49 — UE는 항목 0부터 iterator와 함께 세어 시간 조각 둘째 단계부터 다른 item의 결과를 쓴다, 차이 9), item 형식이 Point(파생 포함)이면 성공한 item 값을 결과 + (0,0,postProjectionVerticalOffset)으로 바꾼다(UE `SetItemNavLocation` — Actor item은 검사만). Geometry(AI8b2): hit 표 판 `RunPhysProjection`, hit이면 같게 바꾼다. 질의 실패는 모든 item 투영 실패다.
 
 **`EnvQueryTestPathfinding`**(High, AI8b1): 필드 `testMode`(PathExist), `context`(Querier), `pathFromContext`(bool provider, 참), `skipUnreachable`(bool provider, 참), `useNavigationFilter`·`navigationFilter`, `navDataOverrideContext`. 생성자는 bool 시험(SetWorkOnBoolValues)·`floatValueMin`·`floatValueMax` 1000이다. 실행 시험을 만들 때 testMode가 PathExist가 아니면 float 시험으로 본다: filterType이 Match면 Range로, PathExist면 Match로 맞춘 실행 사본을 만든다(UE `SetWorkOnFloatValues(TestMode != PathExist)` — UE는 PostLoad·편집 때 에셋을 고치고 Rocks는 실행 사본만 고친다). 실행:
 - navigation system·agent(`FindEqsNavAgent(query, override)`)·context 위치가 없으면 아무것도 하지 않는다.
@@ -125,7 +128,9 @@ UE는 pathFromContext가 거짓이면 filter backtracking을 켠다. Rocks navme
 
 **`EnvQueryTestVolume`**(bool, AI8b2): `volumeContext`(Guid, 빈 값 = 없음), `volumeClass`(Guid — Volume 파생 형식, 빈 값 = 없음), `doComplexVolumeTest`(거짓), `skipTestIfNoVolumes`(거짓). 비용은 volumeContext가 있으면 Medium, 없으면 High다(UE PostEditChange — Rocks는 만들 때 정한다). 실행(UE):
 - volumeContext가 있으면 그 Actor 중 `Volume` 파생, 없고 volumeClass가 있으면 World의 그 형식 Actor(파괴 대기 제외, World Actor 차례)를 모은다. 각 Volume의 bounds 상자를 미리 둔다(12.7절).
-- Volume이 하나라도 있거나 (skipTestIfNoVolumes 거짓이고 바라는 값 참)일 때만 돈다: item 위치가 어느 bounds 상자 안이고 (complex가 아니거나 `EncompassesPoint`)면 참.
+- Volume이 하나라도 있거나 (skipTestIfNoVolumes 거짓이고 바라는 값 참)일 때만 돈다: item 위치가 어느 bounds 상자 안(경계 제외 — UE `FBox::IsInside`의 엄격 부등호)이고 (complex가 아니거나 `EncompassesPoint`)면 참.
+
+**만들기 검사**(개정 49 — 11.19절 `CheckActorClass`·`CheckContextType`와 같다): `volumeClass`는 Volume 파생, `allowedActorClass`는 Actor 파생, `listenerContext`·`volumeContext`·`navDataOverrideContext`·Trace `context`·Pathfinding `context`는 등록된 context 형식이어야 한다(빈 값은 없음). 아니면 template 만들기 오류다.
 
 ### 12.7 World `Volume` 점 판정(AI8b2)
 
@@ -143,6 +148,7 @@ UE는 brush 충돌(physics)로 재고 Rocks는 형상 거리다(EngineRuntime 28
 | AID75 | 경로 거리 검색 결과는 UE node pool과 같은 집합(닿은 node 포함)이고, 펼치지 않은 node의 거리는 거절된 가장 작은 거리다(Navigation ND54) | UE `HasPath` 판정을 지키면서 UE의 0 비용 결함을 따르지 않는다 |
 | AID76 | AI8b를 AI8b1(내비)·AI8b2(물리·Volume·PerceivedActors)로 나눈다 | 선행(NV·CR16·AI5)과 시험 장면이 다르다 |
 | AID77 | nav agent 풀기는 Ai Private 함수(`EqsNavAgentOf`)이고 World에 새 interface를 두지 않는다 | Pawn·Controller 두 경우뿐이고 `PathFollowingComponent::AgentProperties`와 같은 원천(NavMovementComponent)이다. 쓰는 곳이 늘면 World 접점으로 올린다 |
+| AID78 | 뜻이 분명한 UE 결함(12.9절 차이 2·5·9·10)은 따르지 않고 차이로 적는다(개정 49) | 결함을 옮기면 같은 결과가 아니라 같은 오작동이다. 애매한 동작은 UE를 따른다 |
 
 ### 12.9 UE와 다른 점
 
@@ -156,6 +162,10 @@ UE는 brush 충돌(physics)로 재고 Rocks는 형상 거리다(EngineRuntime 28
 | 6 | `FEnvTraceData` 판 번호·옛 채널, option `bHasNavLocations` | 없음 | 하위 호환 없음, 읽는 곳 없음 |
 | 7 | Volume 점 판정은 brush 충돌 | 뿌리 형상 거리 | Rocks에 brush가 없다 |
 | 8 | 여러 높이 투영이 off-mesh link 다각형에도 점을 낸다 | 지면 다각형만 | UE도 2차원 확인(ensure)에 걸리는 점이다(Navigation ND53) |
+| 9 | Project 시험이 투영 항목을 iterator와 같이 0부터 센다(시간 조각 둘째 단계부터 어긋남) | item 번호로 찾는다 | UE 결함 |
+| 10 | 물리 도우미가 profile 찾기 실패를 보지 않는다(초기화 안 된 채널) | Error 뒤 hit 없음 | 정의되지 않은 동작, 조용한 실패 금지 |
+
+차이 2·5·9·10은 UE 결함을 따르지 않는 선택이다(AID78 — 결함이 분명하고 UE 주석·뜻이 수정 쪽이다).
 
 ### 12.10 시험
 
@@ -166,7 +176,8 @@ AI8b1(Ai `Tests/EqsNavigationTests.cpp`, navmesh 바닥 장면 — `BtMoveTestSu
 - **Pathfinding**: PathExist(같은 섬·다른 섬, 방향 두 가지), PathCost·PathLength 값 golden(직선 길이), skipUnreachable(Failed·점수 0), float 실행 사본 filterType, NavigationData context로 고른 agent.
 - **PathfindingBatch**: Pathfinding과 같은 장면의 PathExist 일치, PathLength golden(node 거리 + 마지막 구간), 투영 실패 item BigNumber.
 - **Project(nav)**: Point item 값 바뀜·offset, Actor item 검사만, 바닥 밖 item 실패.
-- **고르기**: `FindEqsNavAgent` — querier Pawn·Controller·이동 없는 Actor, override Actor, NavigationData context, navigation 없음.
+- **고르기**: `FindEqsNavAgent` — querier Pawn·Controller·이동 없는 Actor, override Actor, NavigationData context(고른 agent, "missing values" Info 0건), navigation 없음.
+- **개정 49 보강**: PathingGrid context 둘(두 번째 context가 빼는 점), Project 시간 조각(정한 시계로 둘째 단계 item이 자기 결과를 받음), batch 투영의 filter 거름.
 - Navigation 시험(`Navigation/Tests/NavEqsQueryTests.cpp`)은 Navigation 3.7.3절이다.
 
 AI8b2(Ai `Tests/EqsPhysicsTests.cpp`, 물리 바닥·벽 장면):
@@ -177,3 +188,4 @@ AI8b2(Ai `Tests/EqsPhysicsTests.cpp`, 물리 바닥·벽 장면):
 - **Volume**: context·class 두 원천, bounds만·complex(회전한 상자), 볼륨 없음 네 경우(skip·바라는 값 조합).
 - **PerceivedActors**: known·current, 반경(경계 제외), 클래스, 감각 이름, Pawn listener의 Controller, 둘이 같은 대상 중복 제거, listener 아님 Error.
 - **World Volume**: `VolumeBounds`·`EncompassesPoint`(형상 없음 Warning 한 번).
+- **개정 49 보강**: OverLedges 결과 차례(nav 통과 점 → 후보), Box 물리 투영의 회전(아래 방향), 도우미 profile 실패 Error와 Discard, Volume 경계 점(제외), 다른 Name pool의 같은 감각 이름, 모르는 감각 Error.

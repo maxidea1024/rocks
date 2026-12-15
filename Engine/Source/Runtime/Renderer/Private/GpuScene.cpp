@@ -74,8 +74,12 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
                                        static_cast<float>(mesh->bounds.extent.y),
                                        static_cast<float>(mesh->bounds.extent.z), 0.0f};
     const Vec3d actor = scene.ActorWorldPosition(sceneRow) - currentHigh;
+    // w는 편집 Wireframe 색이다(42.5c절 RN6c — 정수값 float).
+    const Color wire = scene.WireframeColor(sceneRow);
+    const uint32 packedWire =
+        wire.r + wire.g * GpuSceneWireframeGreenScale + wire.b * GpuSceneWireframeBlueScale;
     out[GpuSceneActorFloat4] = {static_cast<float>(actor.x), static_cast<float>(actor.y),
-                                static_cast<float>(actor.z), 0.0f};
+                                static_cast<float>(actor.z), static_cast<float>(packedWire)};
 }
 
 GpuScene::GpuScene(Allocator& allocator, const GpuSceneDesc& desc) noexcept

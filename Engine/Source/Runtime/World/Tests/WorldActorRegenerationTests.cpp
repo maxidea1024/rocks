@@ -42,6 +42,8 @@ struct RegenHookLog {
         busyWorld = nullptr;
         busyTarget = {};
         busyError = ErrorCode::None;
+        destroyWorld = nullptr;
+        destroyTarget = {};
     }
 
     void Add(RegenHook hook, ObjectHandle actor) noexcept {
@@ -56,6 +58,9 @@ struct RegenHookLog {
     World* busyWorld = nullptr;
     ObjectHandle busyTarget;
     ErrorCode busyError = ErrorCode::None;
+    // 설정하면 RegenScene의 OnDestroy가 destroyTarget Actor에 파괴를 요청한다(대기).
+    World* destroyWorld = nullptr;
+    ObjectHandle destroyTarget;
 };
 
 RegenHookLog regenHooks;
@@ -100,6 +105,9 @@ public:
 
     void OnDestroy(EndPlayReason) noexcept override {
         regenHooks.Add(RegenHook::Destroy, Handle());
+        if (regenHooks.destroyWorld != nullptr) {
+            static_cast<void>(regenHooks.destroyWorld->DestroyActor(regenHooks.destroyTarget));
+        }
     }
 };
 
@@ -864,6 +872,58 @@ TEST(ActorRegeneration_ComponentChecksLeaveWorldUnchanged) {
     CHECK(fixture.ComponentStateOf(late.Value()) == ComponentState::Constructed);
     REQUIRE(world.FinishSpawning(deferred.Value()));
     CHECK(fixture.ComponentStateOf(late.Value()) == ComponentState::Initialized);
+    REQUIRE(world.Shutdown());
+}
+
+// component와 Actor를 함께 끝낸다(ScriptRuntime 28장 32.61절 c5b5-D1): 두 목록을 먼저 모두 검사해
+// 하나라도 틀리면 아무것도 끝내지 않고, 끝나는 component의 hook이 묶음의 Actor에 파괴를 요청해도
+// 그 Actor까지 끝낸다.
+TEST(ActorRegeneration_EndsComponentsAndActorsTogether) {
+    RegenFixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+
+    auto host = world.SpawnActor<RegenActor>();
+    auto victim = world.SpawnActor<RegenActor>();
+    auto doomed = world.SpawnActor<RegenActor>();
+    REQUIRE(host && victim && doomed);
+    const ObjectHandle part = fixture.AddScene(host.Value(), false, true);
+    const ObjectHandle target = victim.Value();
+    REQUIRE(!part.IsNull());
+    REQUIRE(world.DestroyActor(doomed.Value()));
+
+    // 파괴 대기 Actor가 목록에 있으면 component도 끝내지 않는다.
+    const ObjectHandle stale[] = {victim.Value(), doomed.Value()};
+    CHECK(world
+              .EndForRegeneration(Span<const ObjectHandle>(stale, 2),
+                                  Span<const ObjectHandle>(&part, 1))
+              .Error() == ErrorCode::Destroyed);
+    CHECK(world.EndForRegeneration(Span<const ObjectHandle>(), Span<const ObjectHandle>(&target, 1))
+              .Error() == ErrorCode::StaleHandle);
+    CHECK(fixture.ComponentStateOf(part) == ComponentState::Initialized);
+    CHECK(world.GetActorState(victim.Value()));
+
+    regenHooks.count = 0;
+    regenHooks.destroyWorld = &world;
+    regenHooks.destroyTarget = victim.Value();
+    REQUIRE(world.EndForRegeneration(Span<const ObjectHandle>(&target, 1),
+                                     Span<const ObjectHandle>(&part, 1)));
+    regenHooks.destroyWorld = nullptr;
+    CHECK(!world.GetComponentState(part));
+    CHECK(!world.GetActorState(victim.Value()));
+    CHECK(world.GetActorState(host.Value()));
+    // component의 Destroy가 먼저, 그 뒤 Actor다.
+    REQUIRE(regenHooks.count >= 2);
+    CHECK(regenHooks.entries[0].hook == RegenHook::Disable);
+    CHECK(regenHooks.entries[0].actor == part);
+    bool victimEnded = false;
+    for (usize index = 0; index < regenHooks.count; ++index) {
+        victimEnded = victimEnded || (regenHooks.entries[index].hook == RegenHook::Destroy &&
+                                      regenHooks.entries[index].actor == victim.Value());
+    }
+
+    CHECK(victimEnded);
     REQUIRE(world.Shutdown());
 }
 

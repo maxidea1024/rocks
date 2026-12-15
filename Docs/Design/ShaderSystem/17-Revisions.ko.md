@@ -141,3 +141,4 @@
 - 개정 78(2026-12-10): 7.2절 7항 — PS 출력 `SV_Coverage`를 모든 형식에서 받는다(Renderer 31.10절 RS8c1 masked coverage). SPIR-V 리플렉션은 builtin `SampleMask`를 `SV_Coverage`로 이름 붙인다(전에는 `SV_Unknown`).
 - 개정 77(2026-12-10): 7.2절 7항 — PS 입력 `SV_SampleIndex`(표본 빈도 shading)를 런타임 확인 기능 `sampleRateShading`으로 연다(모든 형식, SC10 정의 `ROCKS_FEATURE_SAMPLE_RATE_SHADING` — 너겟 한 번 무효화). 셰이더 타입 요구 기능, SPIR-V `BuiltIn SampleId` 리플렉션 철자, 셰이더 집합의 장치 확인(`DeviceFeatures::sampleRateShading`). Renderer RS8a(31장) MSAA resolve self-test에서 드러남.
 - 개정 76(2026-12-09): 12.2절 셰이더 타입 표지 `ShaderTypeDomainSpecific`(한 머티리얼 영역 전용 머티리얼 타입 — 엔진 기본 머티리얼 완결 검사 EC3에서 뺀다, Renderer 30.5절 개정 136 deferred decal PS).
+- 개정 137(2026-12-15): 16.3절 SP-AS6 계약 — `ShaderProvider::BundleProvision`·`BundleProvisionGeneration`, `MaterialBundleProvision`(MaterialSystem 11.6절 MDS-3 세부).

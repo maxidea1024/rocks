@@ -75,19 +75,19 @@ AI 런타임 12장(EQS 내비·물리)이 쓰는 질의 넷이다. 모두 `Navig
 - 검색(UE `findPolysInPathDistance`와 같은 Dijkstra, 게임 스레드 질의 context의 node pool — 상한 `maxSearchNodes`): 시작 node 위치 = origin, 거리 0, 열림. 가장 작은 거리 node를 닫고 link마다:
   - 무효 ref·부모로 되돌아가기는 건너뛴다. filter를 지나지 않는 다각형도 건너뛴다.
   - portal 점(`getPortalPoints`)이 없으면 건너뛴다. origin과 portal 선분의 2차원 거리² > distance²면 건너뛴다.
-  - node를 얻는다(pool이 모자라면 `outOfNodes` 뒤 건너뛴다). 닫혔으면 건너뛴다. 처음 얻은 node의 위치는 portal 가운데다.
+  - node를 얻는다(pool이 모자라면 `outOfNodes` 뒤 건너뛴다). 닫혔으면 건너뛴다. 아직 열린 적 없는 node(flags 0)는 시도마다 위치를 이번 portal 가운데로 다시 쓴다(UE — 개정 84).
   - 후보 거리 = 부모 거리 + \|부모 위치 − node 위치\|(3차원). 열린 node보다 나쁘면 건너뛴다.
-  - 후보² ≥ distance²면 펼치지 않는다. 한 번도 연 적 없는 node면 지금까지 거절된 가장 작은 후보 거리와 그 부모를 남긴다(Rocks — UE는 node를 비용 0으로 둔다, 3.7.4절).
+  - 후보² ≥ distance²면 펼치지 않는다. 한 번도 연 적 없는 node면 거절된 가장 작은 후보 거리를 node의 `cost` 칸에 남긴다(Rocks — flags·total·부모는 UE처럼 0으로 두어 집합과 위치 규칙이 UE와 같다. UE는 그 거리를 남기지 않는다, 3.7.4절).
   - 아니면 거리·부모를 쓰고 열거나(처음) 열린 목록에서 고친다.
-- 결과 node는 pool 차례 전부다(닿았으나 펼치지 않은 node 포함 — UE `HasPath`가 pool 전체를 본다). `expanded`는 한 번이라도 열렸는지다. `distance`는 node의 거리(UE `TotalCost` — 비용이 아니라 portal 가운데를 잇는 거리다, UE도 같다), 길이는 같은 값이다(UE는 부모 사슬을 pool 차례로 다시 더해 부모가 뒤인 node가 0이 된다 — 3.7.4절).
+- 결과 node는 pool 차례 전부다(닿았으나 펼치지 않은 node 포함 — UE `HasPath`가 pool 전체를 본다). `expanded`는 한 번이라도 열렸는지다. 펼치지 않은 node의 `distance`는 `cost` 칸(거절된 가장 작은 거리)이고 위치는 마지막으로 닿은 portal 가운데다. `distance`는 node의 거리(UE `TotalCost` — 비용이 아니라 portal 가운데를 잇는 거리다, UE도 같다), 길이는 같은 값이다(UE는 부모 사슬을 pool 차례로 다시 더해 부모가 뒤인 node가 0이 된다 — 3.7.4절).
 - backtracking이 없다(4.4절 17번): 한 방향 off-mesh link는 정방향으로만 지난다.
 
 #### 3.7.3 시험(`Navigation/Tests/NavEqsQueryTests.cpp`)
 
 - raycast: 시작점이 navmesh 밖이면 `startNotNavigable`·hit·start, 안이면 거짓.
-- batch 투영: 바닥 위 점, 범위 밖 점, 상자 밖이지만 구 안인 점(단일 `ProjectPoint`는 NotFound — 두 확인의 차이), 비유한 점 항목, 빈 work, navmesh 없음 NotReady, 잘못된 범위.
+- batch 투영: filter가 뺀 area 위 점(개정 84), 바닥 위 점, 범위 밖 점, 상자 밖이지만 구 안인 점(단일 `ProjectPoint`는 NotFound — 두 확인의 차이), 비유한 점 항목, 빈 work, navmesh 없음 NotReady, 잘못된 범위.
 - 여러 높이 투영: 두 층(바닥·다리)이 겹친 자리 두 결과(높이 golden), 높이 범위로 한 층만, 바닥 밖 빈 결과, minZ > maxZ.
-- 경로 거리 검색: 통로 바닥에서 거리 안 다각형 집합, 벽 너머(수평으로 가깝지만 돌아가야 하는) 다각형은 펼치지 않음(`expanded` 거짓·거리 ≥ distance), 다른 섬 다각형 없음, `Find`, 시작 다각형 없음 빈 결과, node 상한 `outOfNodes`(작은 `maxSearchNodes`).
+- 경로 거리 검색: 두 부모에서 닿는 node(먼저 거절된 뒤 다른 portal로 열림 — 위치·거리 golden, 개정 84), filter가 뺀 다각형, 통로 바닥에서 거리 안 다각형 집합, 벽 너머(수평으로 가깝지만 돌아가야 하는) 다각형은 펼치지 않음(`expanded` 거짓·거리 ≥ distance), 다른 섬 다각형 없음, `Find`, 시작 다각형 없음 빈 결과, node 상한 `outOfNodes`(작은 `maxSearchNodes`).
 
 #### 3.7.4 UE와 다른 점
 
@@ -95,3 +95,11 @@ AI 런타임 12장(EQS 내비·물리)이 쓰는 질의 넷이다. 모두 `Navig
 2. 경로 거리 검색: 펼치지 않은 node의 비용·길이가 UE는 0이고, 길이를 pool 차례로 다시 더해 부모가 뒤인 node는 0이다 — Rocks는 거절된 가장 작은 거리, 거리 하나다(UE 결함 — AI 런타임 AID75).
 3. 여러 높이 투영: off-mesh 점 다각형을 내지 않는다(ND53).
 4. 경로 거리 검색: UE는 `maxSearchNodes`가 4096을 넘으면 실패한다 — Rocks는 설정 상한(65535)까지 그대로 쓴다(검색 상한은 navmesh 설정이 정한다).
+
+#### 3.7.5 구현 반영(개정 85)
+
+- World 형식: `NavProjectionWork`, `NavPathingDistanceNode`, `NavPathingDistanceResult`(`World/Navigation/` — 결과는 node 배열과 poly 오름차순 색인 배열을 쥐고 `Find`는 이분 탐색이다. 검색 구현은 `Reset`·`Add`·`Finish(outOfNodes)`로 채운다).
+- `NavigationSystem` 기본 구현은 `NotReady`다(출력은 비운다). `NavigationWorldSubsystem`은 고른 agent의 `NavMesh` 함수로 넘긴다.
+- Detour: `dtNavMeshQuery::findPolysWithinPathDistance`(`Rocks.patch`)가 주 node pool에 쓰고, `NavMesh::SearchPathingDistance`가 pool 차례(1..`getNodeCount`)로 읽는다. 펼침 = flags에 OPEN·CLOSED가 있음, 거리 = 펼쳤으면 `total`, 아니면 `cost`(거절된 가장 작은 거리). patch 재생성은 upstream 복원(현재 파일에 patch 역적용) → 고친 파일 복사 → `git diff --cached`로 하고, `ThirdParty.json`의 두 파일 해시·이유를 고친다.
+- 여러 높이 투영은 `queryPolygons`(256칸) 뒤 지면 다각형만 `getPolyHeight`(점을 수평으로 품을 때만 성공)로 높이를 얻는다.
+- 시험 조정: batch 투영의 "상자 밖이지만 구 안" 점은 질의 상자로 이미 걸러져 BV 부정확이 있을 때만 생겨 장면으로 만들 수 없다 — 두 확인의 식(구 반경² = 범위 길이²)만 코드로 둔다. 두 부모 node golden 대신 같은 장면에서 거리를 50 cm 간격으로 넓혀 가며 모든 결과의 불변식(펼친 node 거리 < 검색 거리 ≤ 펼치지 않은 node 거리, `Find` 일치)과 펼치지 않은 node가 생김을 단언한다.

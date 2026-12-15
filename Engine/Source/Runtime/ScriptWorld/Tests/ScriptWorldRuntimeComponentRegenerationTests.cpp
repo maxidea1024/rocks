@@ -17,8 +17,8 @@
 
 // 실행 중 더한 component의 reload 시험이다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.54절
 // c5c-D1·D3·D5): native Actor에 더한 Sparks component의 클래스 기반이 바뀌면 소유 Actor는 그대로
-// 두고 component만 같은 Actor·같은 자리에 새로 만든다(UE ReplaceObjectHelper). 소유 Actor도 같이
-// 재생성되면 c5c3 전까지 Unsupported다.
+// 두고 component만 같은 Actor·같은 자리에 새로 만든다(UE ReplaceObjectHelper). 소유 Sparks Actor가
+// 재생성되면 실행 중 component는 새 Actor에 다시 생긴다(32.62절 c5c3 — 값·부착·참조·부분 수).
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using namespace rocks::test::script_world;
@@ -68,6 +68,24 @@ class Watcher : Actor {
 }
 )";
 
+// Rig의 기반만 바꾼다(Rig만 집합 뿌리 — 실행 중 component는 그 부분이다).
+constexpr StringView ProgramRig = R"(class Counter : ScriptableComponent {
+    var Value: int = 1;
+}
+
+open class RigBase : Actor {
+    var Mark: int = 2;
+}
+
+class Rig : RigBase {
+    var Hits: int = 0;
+}
+
+class Watcher : Actor {
+    var Target: Component?;
+}
+)";
+
 // Counter와 Rig의 기반을 함께 바꾼다(Rig과 그 실행 중 Counter가 같이 집합에 든다).
 constexpr StringView ProgramBoth = R"(open class CounterBase : ScriptableComponent {
     var Level: int = 3;
@@ -104,16 +122,20 @@ class Watcher : Actor {
 #define ROCKS_RUNTIME_COUNTER_BASE                                                                 \
     "," ROCKS_RUNTIME_ENTRY("type", "CounterBase", "00000000000000000000000000000e04") ","         \
     ROCKS_RUNTIME_ENTRY("field", "CounterBase.Level", "00000000000000000000000000000e14")
+#define ROCKS_RUNTIME_RIG_BASE                                                                     \
+    "," ROCKS_RUNTIME_ENTRY("type", "RigBase", "00000000000000000000000000000e05") ","             \
+    ROCKS_RUNTIME_ENTRY("field", "RigBase.Mark", "00000000000000000000000000000e15")
 
 constexpr StringView ManifestV1 = "{ \"schema\": 1, \"entries\": [" ROCKS_RUNTIME_COMMON "] }";
 constexpr StringView ManifestRebase =
     "{ \"schema\": 1, \"entries\": [" ROCKS_RUNTIME_COMMON ROCKS_RUNTIME_COUNTER_BASE "] }";
-constexpr StringView ManifestBoth =
-    "{ \"schema\": 1, \"entries\": [" ROCKS_RUNTIME_COMMON ROCKS_RUNTIME_COUNTER_BASE ","
-    ROCKS_RUNTIME_ENTRY("type", "RigBase", "00000000000000000000000000000e05") ","
-    ROCKS_RUNTIME_ENTRY("field", "RigBase.Mark", "00000000000000000000000000000e15") "] }";
+constexpr StringView ManifestRig =
+    "{ \"schema\": 1, \"entries\": [" ROCKS_RUNTIME_COMMON ROCKS_RUNTIME_RIG_BASE "] }";
+constexpr StringView ManifestBoth = "{ \"schema\": 1, \"entries\": [" ROCKS_RUNTIME_COMMON
+    ROCKS_RUNTIME_COUNTER_BASE ROCKS_RUNTIME_RIG_BASE "] }";
 // clang-format on
 
+#undef ROCKS_RUNTIME_RIG_BASE
 #undef ROCKS_RUNTIME_COUNTER_BASE
 #undef ROCKS_RUNTIME_COMMON
 #undef ROCKS_RUNTIME_ENTRY
@@ -125,22 +147,25 @@ constexpr Guid ValueId{0, 0xe11};
 constexpr Guid HitsId{0, 0xe12};
 constexpr Guid TargetId{0, 0xe13};
 constexpr Guid LevelId{0, 0xe14};
+constexpr Guid MarkId{0, 0xe15};
 // Counter 앞뒤의 엔진 component 사이 자리다(Head 0, Counter 1, Tail 2).
 constexpr usize CounterPosition = 1;
 
 enum class Revision : uint32 {
     Rebase,
+    Rig,
     Both,
     Count
 };
 
 const WorldSubsystemType ScriptOnly[] = {ScriptWorldSubsystem::Type()};
 
-// 타입·컴파일(첫 revision과 바꾼 revision 둘)·session·World 하나다.
+// 타입·컴파일(첫 revision과 바꾼 revision 셋)·session·World 하나다.
 struct Fixture {
     Fixture() noexcept
         : types(allocator), modules(types, allocator), schema(allocator), first(allocator),
-          rebase(allocator), both(allocator), session(allocator), reason(allocator) {
+          rebase(allocator), rig(allocator), both(allocator), session(allocator),
+          reason(allocator) {
         prepared = Prepare();
     }
 
@@ -170,9 +195,11 @@ struct Fixture {
         v1 = first.Build(schema.View(), ProgramV1, "Main.spark", ManifestV1);
         revisions[static_cast<uint32>(Revision::Rebase)] =
             rebase.Build(schema.View(), ProgramRebase, "Main.spark", ManifestRebase);
+        revisions[static_cast<uint32>(Revision::Rig)] =
+            rig.Build(schema.View(), ProgramRig, "Main.spark", ManifestRig);
         revisions[static_cast<uint32>(Revision::Both)] =
             both.Build(schema.View(), ProgramBoth, "Main.spark", ManifestBoth);
-        Compiled* const compilers[] = {&rebase, &both};
+        Compiled* const compilers[] = {&rebase, &rig, &both};
         if (v1 == nullptr) {
             return FailWith("compile", first.FirstDiagnostic());
         }
@@ -264,6 +291,7 @@ struct Fixture {
     StringBuilder<1024> schema;
     Compiled first;
     Compiled rebase;
+    Compiled rig;
     Compiled both;
     const sparks::BytecodeModule* v1 = nullptr;
     const sparks::BytecodeModule* revisions[static_cast<uint32>(Revision::Count)] = {};
@@ -390,29 +418,105 @@ TEST(ScriptWorld_RegenerationKeepsRuntimeComponentOrder) {
     CHECK(fixture.Int(later, LevelId) == 3);
 }
 
-// Sparks Actor Rig에 더한 Counter와 Rig이 함께 재생성되면 c5c3 전까지 Unsupported다: 아무것도
-// 바뀌지 않는다(원인 Warning).
-TEST(ScriptWorld_RegenerationRefusesRuntimeComponentWithOwner) {
+// Sparks Actor Rig에 실행 중 더한 Head·Counter·Tail(Head에 부착)과 Rig을 세운다.
+struct RigScene {
+    Scene scene;
+    Guid entity{};
+};
+
+bool PopulateRig(Fixture& fixture, RigScene& rig) noexcept {
+    auto spawned = fixture.world->SpawnActor(RigType);
+    if (!spawned || !fixture.WriteInt(spawned.Value(), HitsId, 4)) {
+        return FailWith("spawn", "rig");
+    }
+
+    rig.entity = fixture.world->GetEntityId(spawned.Value());
+    if (!Populate(fixture, spawned.Value(), rig.scene)) {
+        return false;
+    }
+
+    const ObjectHandle head = rig.scene.head;
+    return static_cast<bool>(fixture.world->With<SceneComponent>(
+               rig.scene.tail,
+               [head](SceneComponent& scene) noexcept { return scene.AttachTo(head); })) ||
+           FailWith("attach", "tail");
+}
+
+ObjectHandle ParentOf(Fixture& fixture, ObjectHandle component) noexcept {
+    auto parent = fixture.world->With<SceneComponent>(
+        component, [](SceneComponent& scene) noexcept { return scene.Parent(); });
+    return parent ? parent.Value() : ObjectHandle{};
+}
+
+// 새 Rig에 실행 중 component가 옛 순서로 다시 생기고 값·꺼짐·부착·참조가 옮는다.
+void CheckCarried(Fixture& fixture, const RigScene& rig, ObjectHandle fresh) noexcept {
+    CHECK(fresh != rig.scene.host);
+    const ObjectHandle head = fixture.ComponentAt(fresh, 0);
+    const ObjectHandle counter = fixture.ComponentAt(fresh, CounterPosition);
+    const ObjectHandle tail = fixture.ComponentAt(fresh, 2);
+    REQUIRE(!head.IsNull() && !counter.IsNull() && !tail.IsNull());
+    CHECK(head != rig.scene.head);
+    CHECK(counter != rig.scene.counter);
+    CHECK(tail != rig.scene.tail);
+    CHECK(ParentOf(fixture, tail) == head);
+    CHECK(fixture.Int(counter, ValueId) == 42);
+    CHECK(fixture.Int(fresh, HitsId) == 4);
+    CHECK(fixture.Int(fresh, MarkId) == 2);
+    CHECK(fixture.Ref(rig.scene.watcher, TargetId) == counter);
+    auto enabled = fixture.world->With<Component>(
+        counter, [](Component& component) noexcept { return component.IsEnabled(); });
+    CHECK(enabled && !enabled.Value());
+    CHECK(!fixture.world->GetComponentState(rig.scene.counter));
+}
+
+// Rig 기반 변경: 실행 중 Head·Counter·Tail이 새 Rig에 순서대로 다시 생긴다(부분 3).
+TEST(ScriptWorld_RegenerationCarriesRuntimeComponents) {
     Logs logs;
     Fixture fixture;
     REQUIRE(fixture.prepared);
     REQUIRE(fixture.Open());
-    auto rig = fixture.world->SpawnActor(RigType);
-    REQUIRE(rig);
-    REQUIRE(fixture.WriteInt(rig.Value(), HitsId, 4));
-    Scene scene;
-    REQUIRE(Populate(fixture, rig.Value(), scene));
+    RigScene rig;
+    REQUIRE(PopulateRig(fixture, rig));
+
+    REQUIRE(fixture.Request(Revision::Rig));
+    REQUIRE(fixture.Tick());
+    const ScriptSessionReload& result = fixture.session.LastReload();
+    REQUIRE(result.error == ErrorCode::None || FailWith("reload", result.reason));
+    CHECK(result.report.regenerated == 1);
+    CHECK(result.report.regenerationLost == 0);
+    CHECK(result.report.regeneratedParts == 3);
+    CHECK(result.report.regenerationDroppedParts == 0);
+    CHECK(!logs.Contains("could not be made again"));
+    const ObjectHandle fresh = fixture.world->FindActorByEntityId(rig.entity);
+    REQUIRE(!fresh.IsNull());
+    CheckCarried(fixture, rig, fresh);
+
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.Int(fixture.ComponentAt(fresh, CounterPosition), ValueId) == 42);
+}
+
+// Rig과 그 실행 중 Counter가 함께 바뀌어도 Counter는 Rig의 부분이다(단독 뿌리에서 옮긴다): 새
+// Counter는 새 기반 필드 기본값이다.
+TEST(ScriptWorld_RegenerationCarriesChangedRuntimeComponent) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Open());
+    RigScene rig;
+    REQUIRE(PopulateRig(fixture, rig));
 
     REQUIRE(fixture.Request(Revision::Both));
     REQUIRE(fixture.Tick());
     const ScriptSessionReload& result = fixture.session.LastReload();
-    CHECK(result.error == ErrorCode::Unsupported);
-    CHECK(logs.Contains("regenerated together with its owning Actor"));
-    CHECK(fixture.ComponentAt(scene.host, 0) == scene.head);
-    CHECK(fixture.ComponentAt(scene.host, CounterPosition) == scene.counter);
-    CHECK(fixture.Int(scene.counter, ValueId) == 42);
-    CHECK(fixture.Int(scene.host, HitsId) == 4);
-    CHECK(fixture.Ref(scene.watcher, TargetId) == scene.counter);
+    REQUIRE(result.error == ErrorCode::None || FailWith("reload", result.reason));
+    CHECK(result.report.regenerated == 1);
+    CHECK(result.report.regenerationLost == 0);
+    CHECK(result.report.regeneratedParts == 3);
+    CHECK(!logs.Contains("listed for regeneration on its own"));
+    const ObjectHandle fresh = fixture.world->FindActorByEntityId(rig.entity);
+    REQUIRE(!fresh.IsNull());
+    CheckCarried(fixture, rig, fresh);
+    CHECK(fixture.Int(fixture.ComponentAt(fresh, CounterPosition), LevelId) == 3);
     REQUIRE(fixture.Tick());
 }
 

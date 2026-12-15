@@ -178,7 +178,7 @@ UE `UEnvQueryManager : UAISubsystem`. Rocks는 따로 WorldSubsystem이다(AID52
 
 모두 `EnvQueryGenerator` 파생 리플렉션 클래스와 실행 생성기다. 값·기본값·식은 UE와 같다(설명 문구는 Strata 편집기 단계).
 
-- **`EnvQueryGeneratorProjectedPoints`**(abstract): item 형식 Point. 실행 기반의 `ProjectAndFilterNavPoints`(AI8a는 무동작)·`StoreNavPoints`. 투영 필드(`projectionData`·`navDataOverrideContext`)와 투영은 trace 자료(물리 채널 대응)와 함께 AI8b가 더한다. 그 전까지 이 파생은 UE trace None과 같이 동작한다.
+- **`EnvQueryGeneratorProjectedPoints`**(abstract): item 형식 Point. 실행 기반의 `ProjectAndFilterNavPoints`(AI8a는 무동작)·`StoreNavPoints`. 투영 필드(`projectionData`·`navDataOverrideContext`)와 투영은 trace 자료(물리 채널 대응)와 함께 AI8b가 더한다. 그 전까지 이 파생은 UE trace None과 같이 동작한다. AI8b부터는 navigation이 있는 World에서 기본(Navigation)으로 투영하고 못 한 점을 뺀다(12.5절).
 - **`CurrentLocation`**: `queryContext = Querier`. 위치를 Point로(UE 기본도 투영 None).
 - **`Composite`**: `Array<ObjectRef<EnvQueryGenerator>> generators`. 자식이 없거나 무효면 무효(UE). 자식 item 형식이 모두 같아야 하고 다르면 만들기 Error `Composite generator children produce different item types ({A}, {B})` 뒤 `InvalidArgument`(AID65 — UE는 조용히 0개). 자식을 차례로 돌린다.
 - **`SimpleGrid`**: `gridSize {500}`(UE 표시 이름 GridHalfSize), `spaceBetween {100}`, `generateAround = Querier`. 개수 = `trunc(2r/d) + 1`, 점 = context − (d·(ix − half), d·(iy − half), 0). 총수 > int32 최대면 Error `{Query}: attempting to generate {N} items. That's way more than expected or supported. Please review the query's config.`, 0 이하 값은 Error(UE 문구).

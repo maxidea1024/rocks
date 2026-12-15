@@ -139,6 +139,10 @@ struct DeviceFeatures {
     // 깊이 clamp(깊이 clip 끄기)를 쓸 수 있다(D3D 늘 참, Vulkan depthClamp, OpenGL ES
     // GL_EXT_depth_clamp).
     bool depthClamp = false;
+    // wireframe 채우기(RasterState::fillMode = Wireframe — Renderer 42.5c절 RN6c)를 쓸 수 있다.
+    // D3D12·D3D11·Metal은 늘 참, Vulkan은 fillModeNonSolid 기능을 지원해 켰을 때, OpenGL은
+    // 데스크톱 core context(glPolygonMode) 또는 ES context의 GL_NV_polygon_mode다.
+    bool wireframeFill = false;
     // 깊이 bias 상한(RasterState::depthBiasClamp)을 쓸 수 있다(D3D 늘 참, Vulkan depthBiasClamp,
     // OpenGL ES GL_EXT_polygon_offset_clamp).
     bool depthBiasClamp = false;

@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Color.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector3.h>
 #include <RenderData/RenderIds.h>
@@ -56,6 +57,10 @@ struct RenderInstanceDesc {
     uint32 flags = RenderInstanceVisible;
     // 최대 그리기 거리(cm — bounds 원점과 카메라 거리, 0 = 무한)다.
     double maxDrawDistance = 0.0;
+    // 편집 보기 모드 Wireframe 색(sRGB 8bit — Renderer 42.5c절 RN6c, UE 프록시 WireframeColor)이다.
+    // 기본은 흰색(UE 프록시 기본)이고 호스트가 UE 규칙(mobility·재정의)으로 채운다. 바꾸려면
+    // 인스턴스를 다시 추가한다(UE 프록시 재생성과 같다).
+    Color wireframeColor = Color(255, 255, 255, 255);
     // section 순 머티리얼이다(UE GetMaterial(sectionIndex) — 메시 section은 slot 번호를 갖지
     // 않는다). 수가 메시 section 수와 같아야 한다(다르면 계약 위반 — 그 추가를 거부). null은
     // 머티리얼 없음이다. 장면이 복사한다(packet arena 수명).

@@ -132,6 +132,9 @@ struct ViewDesc {
     // 편집 보기 모드다(42절 RN6 — 기본 Lit, 에디터 viewport의 View Modes 메뉴). Unlit·Wireframe은
     // 조명·안개·대기·후처리 없이 그린다(UE ApplyViewMode·EngineShowFlagOverride).
     RenderViewMode viewMode = RenderViewMode::Lit;
+    // Wireframe 보기 모드의 배경색(선형 — 42.5c절 RN6c, UE C_WireBackground 검정)이다. r·g·b는
+    // 유한하고 음수가 아니어야 한다(ValidateViewDesc).
+    LinearColor wireframeBackground{0.0f, 0.0f, 0.0f, 1.0f};
     // 후처리 설정이다(29.2절 RS6a — 기본은 UE 기본값).
     PostSettings post;
     // Subsurface 모델의 subsurface 색을 투과율로 보는 거리(m — 32.3절 RS9a1)다. 호스트가 설정

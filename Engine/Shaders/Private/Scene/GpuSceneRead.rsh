@@ -74,6 +74,17 @@ GpuSceneInstance LoadGpuSceneInstance(uint instanceIndex) {
     return instance;
 }
 
+// 편집 Wireframe 색(sRGB 0–1 — Renderer 42.5c절 RN6c)이다. actor float4 w의 정수값 float
+// r + g·256 + b·65536을 푼다.
+float3 GpuSceneWireframeColorSrgb(uint instanceIndex) {
+    const uint packed =
+        (uint)sceneResources_instanceData[instanceIndex * GpuSceneInstanceFloat4Count + GpuSceneActorFloat4].w;
+    const uint3 bytes = uint3(packed % GpuSceneWireframeGreenScale,
+                              (packed / GpuSceneWireframeGreenScale) % GpuSceneWireframeGreenScale,
+                              packed / GpuSceneWireframeBlueScale);
+    return float3(bytes) / 255.0;
+}
+
 // 행렬식 부호(±1)다.
 float GpuSceneDeterminantSign(GpuSceneInstance instance) {
     return (instance.flags & GpuSceneInstanceFlagNegativeDeterminant) != 0u ? -1.0 : 1.0;

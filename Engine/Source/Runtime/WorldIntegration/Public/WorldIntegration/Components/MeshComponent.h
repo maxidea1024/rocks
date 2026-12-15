@@ -2,6 +2,7 @@
 
 #include <Collision/BodyMaterial.h>
 #include <Core/Containers/Array.h>
+#include <Core/Math/Color.h>
 #include <EngineAssets/ComponentAssetSlots.h>
 #include <Material/Material.h>
 #include <Meta/Annotations.h>
@@ -79,6 +80,20 @@ public:
     virtual usize NumMaterials() const noexcept {
         return 0;
     }
+
+    // --- 편집 Wireframe 색(Renderer 42.5c절 RN6c) ---
+
+    // mobility별 색이다(UE MeshComponent.cpp:746–767).
+    static constexpr Color StaticWireframeColor = Color(0, 255, 255, 255);
+    static constexpr Color StationaryWireframeColor = Color(128, 128, 255, 255);
+    static constexpr Color SimulatingWireframeColor = Color(0, 255, 128, 255);
+    static constexpr Color MovableWireframeColor = Color(255, 0, 255, 255);
+
+    // 렌더 등록이 싣는 Wireframe 색이다(UE GetWireframeColorForSceneProxy): Static, Stationary,
+    // 물리 시뮬레이션 중인 Movable, 그 밖의 Movable 순으로 위 색이다. StaticMeshComponent는 재정의
+    // 색을 먼저 본다(UE UStaticMeshComponent::GetWireframeColor). 색이 바뀌는 setter(mobility·
+    // 재정의)는 render state를 다시 만든다.
+    virtual Color WireframeColorForSceneProxy() const noexcept;
 
     // --- override 머티리얼 로드(물리 몫 — PhysicsModule 7.1.32절 PH7b1b) ---
 

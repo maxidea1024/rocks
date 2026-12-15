@@ -39,6 +39,10 @@
 // 요청과 결과 실행(입자 열·uniform 이름으로 채우고 읽는다). 준비 실패는 platform::Fatal로 알린다.
 namespace rocks::plume_compiler_test {
 
+// optimize 참 결과와 거짓 결과가 같은 실행 값인지 본다(아래 ScriptRun 뒤에 정의).
+inline void CheckOptimizedSame(PlumeScriptCompileRequest request,
+                               const PlumeCompiledScript& optimized) noexcept;
+
 inline constexpr ContextId ScriptRegistryContext{0x504c554d45435054ull, 1};
 inline constexpr Guid ScriptMainGraphId{0x504c554d45435047ull, 1};
 inline constexpr uint64 ScriptNodeIdHigh = 0x504c554d4543504eull;
@@ -282,8 +286,13 @@ struct ScriptDoc {
         request.emitterName = emitterName;
         request.rapidIteration = rapidIteration;
         request.rapidIterationValues = rapidIterationValues;
+        request.optimize = optimize;
         auto compiled = CompilePlumeScript(request);
         Need(static_cast<bool>(compiled), "CompilePlumeScript failed");
+        if (optimize) {
+            CheckOptimizedSame(request, compiled.Value());
+        }
+
         return Move(compiled.Value());
     }
 
@@ -296,6 +305,8 @@ struct ScriptDoc {
     StringView emitterName;
     bool rapidIteration = true;
     Span<const PlumeCompileConstant> rapidIterationValues;
+    // IR 최적화 요청이다(PU4d1). 참이면 Compile이 거짓으로도 컴파일해 실행 값을 맞춰 본다.
+    bool optimize = true;
 };
 
 // 메시지 수다(code가 같은 것).
@@ -402,5 +413,91 @@ struct ScriptRun {
     RunData data;
     Array<uint32> uniforms;
 };
+
+inline constexpr usize OptimizeCheckRows = 8;
+
+// 최적화 전후 비교에서 빼는 스크립트인가: 난수는 명령 자리에 묶이고(PUD77), ID·외부 호출은
+// 실행 준비(ID 표·외부 함수)가 따로 있어야 한다.
+inline bool OptimizeCheckSkips(const PlumeIrScript& ir) noexcept {
+    for (const PlumeIrInstruction& instruction : ir.Instructions()) {
+        const bool random =
+            instruction.kind == PlumeIrKind::Compute &&
+            (instruction.op == PlumeVmOp::Random || instruction.op == PlumeVmOp::RandomI);
+        const bool prepared = instruction.kind == PlumeIrKind::AcquireId ||
+                              instruction.kind == PlumeIrKind::UpdateId ||
+                              instruction.kind == PlumeIrKind::ExternalCall;
+        if (random || prepared) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 입자 열·uniform을 고정 무늬로 채우고 실행한다.
+inline PlumeVmExecutionReport OptimizeCheckExecute(ScriptRun& run) noexcept {
+    for (usize column = 0; column < run.data.floatIn.Size(); ++column) {
+        for (usize row = 0; row < run.data.rowCount; ++row) {
+            run.data.floatIn[column][row] = FloatBits(static_cast<float>(row) * 0.375f -
+                                                      static_cast<float>(column) * 1.25f + 0.5f);
+        }
+    }
+
+    for (usize column = 0; column < run.data.intIn.Size(); ++column) {
+        for (usize row = 0; row < run.data.rowCount; ++row) {
+            run.data.intIn[column][row] =
+                static_cast<uint32>(static_cast<int32>(row) * 3 - static_cast<int32>(column) * 5);
+        }
+    }
+
+    for (usize slot = 0; slot < run.uniforms.Size(); ++slot) {
+        run.uniforms[slot] = FloatBits(static_cast<float>(slot) + 0.5f);
+    }
+
+    return run.Execute();
+}
+
+// 두 열 목록이 bit까지 같은지다.
+inline bool OptimizeCheckSameColumns(const Array<Column>& first,
+                                     const Array<Column>& second) noexcept {
+    if (first.Size() != second.Size()) {
+        return false;
+    }
+
+    for (usize column = 0; column < first.Size(); ++column) {
+        for (usize row = 0; row < first[column].Size(); ++row) {
+            if (first[column][row] != second[column][row]) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+// 두 실행의 출력 열이 bit까지 같은지다.
+inline bool OptimizeCheckSameOutputs(const ScriptRun& first, const ScriptRun& second) noexcept {
+    return OptimizeCheckSameColumns(first.data.floatOut, second.data.floatOut) &&
+           OptimizeCheckSameColumns(first.data.intOut, second.data.intOut);
+}
+
+inline void CheckOptimizedSame(PlumeScriptCompileRequest request,
+                               const PlumeCompiledScript& optimized) noexcept {
+    request.optimize = false;
+    auto plain = CompilePlumeScript(request);
+    Need(static_cast<bool>(plain), "CompilePlumeScript without optimize failed");
+    CHECK(plain.Value().succeeded == optimized.succeeded);
+    CHECK(plain.Value().messages.Size() == optimized.messages.Size());
+    if (!optimized.succeeded || !plain.Value().succeeded || OptimizeCheckSkips(plain.Value().ir)) {
+        return;
+    }
+
+    ScriptRun first(optimized, OptimizeCheckRows);
+    ScriptRun second(plain.Value(), OptimizeCheckRows);
+    const PlumeVmExecutionReport firstReport = OptimizeCheckExecute(first);
+    const PlumeVmExecutionReport secondReport = OptimizeCheckExecute(second);
+    CHECK(firstReport.outputCount[0] == secondReport.outputCount[0]);
+    CHECK(OptimizeCheckSameOutputs(first, second));
+}
 
 } // namespace rocks::plume_compiler_test

@@ -82,6 +82,7 @@ DeviceCaps QueryDeviceCaps(ID3D11Device* device, IDXGIAdapter1* adapter) noexcep
     DeviceFeatures& features = caps.features;
     features.computeShaders = true;
     features.depthClamp = true;
+    features.wireframeFill = true;
     features.depthBiasClamp = true;
     features.alphaToCoverage = true;
     features.sampleRateShading = true;
