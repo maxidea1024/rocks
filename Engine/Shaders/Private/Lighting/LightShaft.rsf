@@ -1,0 +1,98 @@
+// 광선 축 PS 다섯이다(엔진 셰이더 타입 LightShaftDownsampleOcclusionPixel·LightShaftDownsampleBloomPixel·
+// LightShaftBlurPixel·LightShaftFinishOcclusionPixel·LightShaftApplyPixel — Docs/Design/Renderer 40.5g절 LS1b,
+// UE LightShaftShader.usf). FullscreenTriangleVertex와 짝이다. CPU 짝은 Renderer/LightShaft.h다.
+// 상수 LightShaft: originAndScales (흐림 원점 xy, 1 ÷ 가림 깊이 범위, bloom 배율), aspectRatio (종횡비 xy, 역수 zw),
+// uvMinMax (bilinear 안전 UV 최소 xy·최대 zw), bloomTintAndThreshold (tint rgb, 문턱), controls (최대 밝기, 가림
+// 어둡기, 첫 pass 거리, pass 번호), sceneRect (장면 view 사각형 min xy, 크기 zw), outputRect (출력 원점 xy,
+// 1 ÷ 출력 크기 zw)다. UV는 다운샘플 텍스처(= view 사각형)의 0–1이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Private/Common/DeviceDepth.rsh"
+#include "/Engine/Generated/RendererShaders/LightShaftConstants.rsh"
+#include "/Engine/Generated/RendererShaders/LightShaftPassParameters.rsh"
+
+// 휘도 가중치·하한, bloom 배, edge 배율, 흐림 거리 증가 기준, 원점 mask 배율, bloom 깊이 시작(범위의 반),
+// 흐림 표본 수다(UE 식 상수).
+static const float3 LightShaftLuminanceWeights = float3(0.3, 0.59, 0.11);
+static const float LightShaftMinLuminance = 6.10352e-5;
+static const float LightShaftBloomGain = 2.0;
+static const float LightShaftEdgeScale = 8.0;
+static const float LightShaftPassScaleBase = 0.4;
+static const float LightShaftBloomOriginScale = 2.0;
+static const float LightShaftOcclusionOriginScale = 0.2;
+static const float LightShaftBloomDepthStart = 0.5;
+static const uint LightShaftBlurSampleCount = 12u;
+
+float2 LightShaftOutputUv(float2 svPosition) {
+    return (svPosition - LightShaft.outputRect.xy) * LightShaft.outputRect.zw;
+}
+
+// view UV의 장면 texel이다(Load — 뒤 끝은 자른다).
+int3 LightShaftSceneTexel(float2 uv) {
+    const int2 size = int2(LightShaft.sceneRect.zw);
+    const int2 texel = clamp(int2(uv * LightShaft.sceneRect.zw), int2(0, 0), size - int2(1, 1));
+    return int3(texel + int2(LightShaft.sceneRect.xy), 0);
+}
+
+// 화면 가장자리에서 1, 가운데서 0인 mask다(UE EdgeMask).
+float LightShaftEdgeMask(float2 uv) {
+    const float2 normalized = (uv - LightShaft.uvMinMax.xy) / LightShaft.uvMinMax.zw;
+    const float edge = 1.0 - normalized.x * (1.0 - normalized.x) * normalized.y * (1.0 - normalized.y) * LightShaftEdgeScale;
+    const float squared = edge * edge;
+    return squared * squared;
+}
+
+float LightShaftOriginDistance(float2 uv) {
+    return length(LightShaft.originAndScales.xy - uv * LightShaft.aspectRatio.zw);
+}
+
+float4 LightShaftDownsampleOcclusionPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const float2 uv = LightShaftOutputUv(svPosition.xy);
+    const float depth = ConvertFromDeviceZ(sceneDepth.Load(LightShaftSceneTexel(uv)));
+    const float mask = saturate(depth * LightShaft.originAndScales.z);
+    return float4(max(mask, LightShaftEdgeMask(uv)), 1.0, 1.0, 1.0);
+}
+
+float4 LightShaftDownsampleBloomPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const float2 uv = LightShaftOutputUv(svPosition.xy);
+    const int3 texel = LightShaftSceneTexel(uv);
+    const float3 color = sceneColor.Load(texel).rgb;
+    const float depth = ConvertFromDeviceZ(sceneDepth.Load(texel));
+    const float luminance = max(dot(color, LightShaftLuminanceWeights), LightShaftMinLuminance);
+    const float adjusted = clamp(luminance - LightShaft.bloomTintAndThreshold.w, 0.0, LightShaft.controls.x);
+    const float3 bloom = LightShaft.originAndScales.w * color / luminance * adjusted * LightShaftBloomGain;
+    // 깊이 범위 뒤 반의 픽셀만 bloom이 된다(UE BloomDistanceMask).
+    const float range = LightShaft.originAndScales.z;
+    const float distanceMask = range > 0.0 ? saturate((depth - LightShaftBloomDepthStart / range) * range) : 0.0;
+    const float originMask = 1.0 - saturate(LightShaftOriginDistance(uv) * LightShaftBloomOriginScale);
+    const float masks = distanceMask * (1.0 - LightShaftEdgeMask(uv)) * originMask * originMask;
+    return float4(bloom * LightShaft.bloomTintAndThreshold.rgb * masks, 1.0);
+}
+
+float4 LightShaftBlurPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const float2 corrected = LightShaftOutputUv(svPosition.xy) * LightShaft.aspectRatio.zw;
+    const float passScale = pow(LightShaftPassScaleBase * float(LightShaftBlurSampleCount), LightShaft.controls.w);
+    const float2 blurVector = (LightShaft.originAndScales.xy - corrected) * min(LightShaft.controls.z * passScale, 1.0);
+    float3 sum = float3(0.0, 0.0, 0.0);
+    [unroll] for (uint index = 0u; index < LightShaftBlurSampleCount; ++index) {
+        const float2 stepUv = (corrected + blurVector * (float(index) / float(LightShaftBlurSampleCount))) * LightShaft.aspectRatio.xy;
+        const float2 clamped = clamp(stepUv, LightShaft.uvMinMax.xy, LightShaft.uvMinMax.zw);
+        sum += lightShaftSource.SampleLevel(lightShaftSourceSampler, clamped, 0.0).rgb;
+    }
+
+    return float4(sum / float(LightShaftBlurSampleCount), 1.0);
+}
+
+float4 LightShaftFinishOcclusionPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const float2 uv = LightShaftOutputUv(svPosition.xy);
+    const float occlusion = lightShaftSource.SampleLevel(lightShaftSourceSampler, uv, 0.0).x;
+    const float darkened = lerp(LightShaft.controls.y, 1.0, occlusion * occlusion);
+    const float originMask = saturate(LightShaftOriginDistance(uv) * LightShaftOcclusionOriginScale);
+    return float4(lerp(darkened, 1.0, originMask), 1.0, 1.0, 1.0);
+}
+
+// 흐린 bloom을 장면 색에 더한다(혼합 One·One, rgb만 — UE ApplyLightShaftsPixelMain).
+float4 LightShaftApplyPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const float2 uv = clamp(LightShaftOutputUv(svPosition.xy), LightShaft.uvMinMax.xy, LightShaft.uvMinMax.zw);
+    return float4(lightShaftSource.SampleLevel(lightShaftSourceSampler, uv, 0.0).rgb, 1.0);
+}

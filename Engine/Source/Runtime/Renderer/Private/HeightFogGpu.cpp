@@ -1,4 +1,5 @@
 #include <Renderer/HeightFogGpu.h>
+#include <Renderer/LightShaftGpu.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -111,6 +112,12 @@ Result<void> AddHeightFogPass(RenderGraph& graph, PipelineCache& cache, ShaderSe
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (inputs.lightShaftOcclusion.IsNull()) {
+        Log::Error(LogRenderer, "Renderer height fog needs the light shaft occlusion (or the white "
+                                "texture without occlusion); the pass adds no fog");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (inputs.distantSkyLightLut.IsNull()) {
         Log::Error(LogRenderer, "Renderer height fog needs the distant sky light LUT (or the "
                                 "black LUT without an atmosphere); the pass adds no fog");
@@ -156,6 +163,8 @@ Result<void> AddHeightFogPass(RenderGraph& graph, PipelineCache& cache, ShaderSe
             single->localFogVolumeData.view = inputs.localFogVolumeData;
             single->localFogVolumeTiles.view = inputs.localFogVolumeTiles;
             single->localFogVolumeSkyIrradiance.texture = inputs.localFogVolumeSkyIrradiance;
+            single->lightShaftOcclusion.texture = inputs.lightShaftOcclusion;
+            single->lightShaftOcclusion.sampler = SamplerOverride::Of(LightShaftSampler());
         }
 
         parameters = single;
@@ -168,6 +177,8 @@ Result<void> AddHeightFogPass(RenderGraph& graph, PipelineCache& cache, ShaderSe
             msaa->localFogVolumeData.view = inputs.localFogVolumeData;
             msaa->localFogVolumeTiles.view = inputs.localFogVolumeTiles;
             msaa->localFogVolumeSkyIrradiance.texture = inputs.localFogVolumeSkyIrradiance;
+            msaa->lightShaftOcclusion.texture = inputs.lightShaftOcclusion;
+            msaa->lightShaftOcclusion.sampler = SamplerOverride::Of(LightShaftSampler());
         }
 
         parameters = msaa;
@@ -187,6 +198,7 @@ Result<void> AddHeightFogPass(RenderGraph& graph, PipelineCache& cache, ShaderSe
         .Texture(inputs.distantSkyLightLut, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.volumetricFogIntegrated, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.localFogVolumeSkyIrradiance, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.lightShaftOcclusion, graphics::ResourceAccess::SrvGraphics)
         .BufferView(inputs.localFogVolumeData, graphics::ResourceAccess::SrvGraphics)
         .BufferView(inputs.localFogVolumeTiles, graphics::ResourceAccess::SrvGraphics);
 

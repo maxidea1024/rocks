@@ -169,6 +169,10 @@ public:
     // 생성 대기·생성 중·반영 대기 작업 수의 합이다. 어느 스레드에서나 부를 수 있다.
     uint32 PendingDistanceFieldCount() const noexcept;
 
+    // 만들어 반영(CommitDistanceFields)을 기다리는 결과 수다. 어느 스레드에서나 부를 수 있다 —
+    // 생성이 중간에 실패해도 그 전에 만든 결과가 있으면 소유 스레드를 깨울 때 본다.
+    uint32 GeneratedDistanceFieldCount() const noexcept;
+
     uint32 TextureCount() const noexcept;
 
     // 텍스처 정보다. 번호가 범위 밖이면 InvalidArgument다.

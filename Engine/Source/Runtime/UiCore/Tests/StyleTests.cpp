@@ -5,6 +5,7 @@
 #include <UiCore/StyleSet.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/Styles/GameWidgetStyles.h>
+#include <UiCore/Styles/Typeface.h>
 
 using namespace rocks;
 using namespace rocks::ui;
@@ -131,6 +132,50 @@ TEST(UiCore_PaintListThemeDefaultsToUeDark) {
     CHECK(&list.Theme() == &custom);
     list.SetTheme(nullptr);
     CHECK(&list.Theme() == &DefaultThemeColors());
+}
+
+// Rocks Typeface 12개의 이름이 UE 기본 조합 글꼴의 typeface 이름(LegacySlateFontInfoCache.cpp
+// 111–122행)과 같고, 게임 스타일(UMGCoreStyle.cpp DEFAULT_FONT → FCoreStyle::GetDefaultFontStyle —
+// 같은 조합 글꼴)이 쓰는 이름(Regular·Mono·Bold·BoldCondensed·Light)을 모두 낸다(UI 툴킷 49.3절
+// UO2c — UV8).
+TEST(UiCore_TypefaceNamesMatchTheUeDefaultFont) {
+    constexpr StringView UeDefaultTypefaces[] = {
+        "Regular", "Italic",      "Bold",   "BoldItalic", "BoldCondensed", "BoldCondensedItalic",
+        "Black",   "BlackItalic", "Medium", "Light",      "VeryLight",     "Mono"};
+    constexpr StringView UmgCoreStyleTypefaces[] = {"Regular", "Mono", "Bold", "BoldCondensed",
+                                                    "Light"};
+    constexpr Typeface AllTypefaces[] = {Typeface::Regular,
+                                         Typeface::Medium,
+                                         Typeface::Light,
+                                         Typeface::VeryLight,
+                                         Typeface::Bold,
+                                         Typeface::Black,
+                                         Typeface::Italic,
+                                         Typeface::BoldItalic,
+                                         Typeface::BlackItalic,
+                                         Typeface::BoldCondensed,
+                                         Typeface::BoldCondensedItalic,
+                                         Typeface::Mono};
+    static_assert(sizeof(AllTypefaces) / sizeof(AllTypefaces[0]) ==
+                  sizeof(UeDefaultTypefaces) / sizeof(UeDefaultTypefaces[0]));
+    const auto named = [&](StringView name) noexcept {
+        for (const Typeface typeface : AllTypefaces) {
+            if (TypefaceName(typeface) == name) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+
+    // 서로 다른 12개 이름이 UE 이름을 하나씩 덮는다.
+    for (const StringView name : UeDefaultTypefaces) {
+        CHECK(named(name));
+    }
+
+    for (const StringView name : UmgCoreStyleTypefaces) {
+        CHECK(named(name));
+    }
 }
 
 TEST(UiCore_GameWidgetStylesMatchUmgCoreStyle) {

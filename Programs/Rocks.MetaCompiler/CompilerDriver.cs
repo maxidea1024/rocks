@@ -212,6 +212,15 @@ internal static class CompilerDriver
                 withinArguments.Add("-");
                 await ResolveWithinAsync(declared,
                     extra => ClangInvocation.RunAsync(new(compiler, withinArguments, root, environment, ValidateGeneratedCode(unit + extra), TimeSpan.FromMinutes(2)), clangCl));
+                // SubobjectClass 교체 형 철자도 같은 방식으로 푼다(Docs/Design/Prefab 16.40절 — 교체가 없으면 실행하지 않는다).
+                List<string> subobjectClassArguments = [.. arguments.Take(arguments.Count - 1)];
+                subobjectClassArguments.AddRange(clangCl
+                    ? ["/w", "/clang:-Xclang", "/clang:-ast-dump-filter=rocksSubobjectClass_"]
+                    : ["-w", "-Xclang", "-ast-dump-filter=rocksSubobjectClass_"]);
+                subobjectClassArguments.Add("-");
+                await ResolveSubobjectClassesAsync(declared,
+                    extra => ClangInvocation.RunAsync(new(compiler, subobjectClassArguments, root, environment, ValidateGeneratedCode(unit + extra),
+                        TimeSpan.FromMinutes(2)), clangCl));
             }
             // 앞단 비교 자료(Docs/Design/ReflectionHeaderParser.ko.md HP2 — 환경 변수가 있을 때만, 결과에 영향 없음).
             FrontEndModelDump.WriteIfRequested("clang", options, declared);
@@ -798,6 +807,58 @@ internal static class CompilerDriver
         {
             throw new MetadataException($"{unresolved.Name}: Clang did not report the Within alias for \"{unresolved.WithinSpelling}\"", "RMC2001",
                 "Use the supported Clang/toolchain; add a reviewed parser case before accepting a new AST shape.").At(unresolved.Site);
+        }
+    }
+
+    // ROCKS_CLASS(SubobjectClass(field = "…")) 교체 형 철자를 정규 이름으로 푼다(Docs/Design/Prefab 16.40절 — Within과 같은 방식): 번역 단위 끝
+    // 전역 범위에 교체마다 `using rocksSubobjectClass_N = ::철자;`를 붙인 Clang 실행의 정규 형식 래퍼 인자를 SubobjectClassResolved에 둔다.
+    // 철자가 타입을 이름하지 않으면 RMC3002다. 교체가 없으면 실행하지 않는다.
+    private static async Task ResolveSubobjectClassesAsync(Dictionary<string, ClassModel> declared, Func<string, Task<ProcessResult>> run)
+    {
+        (ClassModel Model, SubobjectClassSpec Entry)[] entries = [.. declared.Values.OrderBy(model => model.Name, StringComparer.Ordinal)
+            .SelectMany(model => model.SubobjectClassSpellings.Select(entry => (model, entry)))];
+        if (entries.Length == 0)
+        {
+            return;
+        }
+
+        StringBuilder aliases = new();
+        for (int index = 0; index < entries.Length; ++index)
+        {
+            string spelling = entries[index].Entry.Spelling;
+            aliases.Append($"using rocksSubobjectClass_{index} = {(spelling.StartsWith("::", StringComparison.Ordinal) ? spelling : "::" + spelling)};\n");
+        }
+
+        aliases.Append(CanonicalTypeProbe.WrapperTemplate("rocksSubobjectClass_canon"));
+        for (int index = 0; index < entries.Length; ++index)
+        {
+            aliases.Append(CanonicalTypeProbe.WrapperLine("rocksSubobjectClass_canon", index, $"rocksSubobjectClass_{index}"));
+        }
+
+        ProcessResult result = await run(aliases.ToString());
+        if (result.ExitCode != 0)
+        {
+            Match named = Regex.Match(result.StdErr, @"rocksSubobjectClass_(\d+)", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+            (ClassModel model, SubobjectClassSpec entry) = entries[named.Success && int.TryParse(named.Groups[1].Value, out int at) && at < entries.Length ? at : 0];
+            throw new MetadataException($"{model.Name}: SubobjectClass {entry.Field} = \"{entry.Spelling}\" does not name a type visible from the reflected headers:\n" +
+                result.StdErr, "RMC3002", "Spell the replacement class fully qualified from the global scope and include its header before this class.").At(model.Site);
+        }
+
+        Dictionary<int, string> resolved = CanonicalTypeProbe.Read(result.StdOut) ?? [];
+        foreach (ClassModel model in declared.Values.Where(model => model.SubobjectClassSpellings.Count != 0))
+        {
+            model.SubobjectClassResolved = [];
+        }
+
+        for (int index = 0; index < entries.Length; ++index)
+        {
+            if (!resolved.TryGetValue(index, out string? canonical))
+            {
+                throw new MetadataException($"{entries[index].Model.Name}: Clang did not report the SubobjectClass alias for \"{entries[index].Entry.Spelling}\"", "RMC2001",
+                    "Use the supported Clang/toolchain; add a reviewed parser case before accepting a new AST shape.").At(entries[index].Model.Site);
+            }
+
+            entries[index].Model.SubobjectClassResolved.Add(ClangAstParser.CleanType(canonical));
         }
     }
 

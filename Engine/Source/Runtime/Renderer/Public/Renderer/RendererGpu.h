@@ -32,6 +32,7 @@
 #include <Renderer/DistortionGpu.h>
 #include <Renderer/HeightFogGpu.h>
 #include <Renderer/VolumetricFogGpu.h>
+#include <Renderer/LightShaftGpu.h>
 #include <Renderer/IndirectLighting.h>
 #include <Renderer/SceneColorCopyGpu.h>
 #include <Renderer/ShadowSetup.h>
@@ -1541,6 +1542,8 @@ private:
     HeightFogShaders heightFog_;
     // 볼륨 안개 CS 셋(40.5b절 VF2 — 옛 쿠킹이면 열리지 않고, 쓰려는 view에서 Error 한 번)이다.
     VolumetricFogShaders volumetricFog_;
+    // 광선 축 pass 셰이더다(40.5g절 LS1b).
+    LightShaftShaders lightShafts_;
     bool volumetricFogMissingReported_ = false;
     // view 출력 대상(41.6a절 RS14a): (렌더러 프레임 번호, 그래프) 쌍마다 이번에 들인 대상과 그
     // import다. 그래프는 같은 handle의 import를 합치지 않으므로(두 import의 끝 상태 전이가 겹친다)

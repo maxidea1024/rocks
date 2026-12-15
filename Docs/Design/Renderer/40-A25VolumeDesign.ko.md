@@ -97,7 +97,7 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
 | VF2r | sky 항·덮어쓰기 색 UE 정정(skyLightColor 곱, sky 배율 조건, 덮어쓰기 sky SH 계수·대기 ambient, 덮어쓰기 directional 휘도·대상), CPU 참조 sky 입력, 장면 Y sky run 둘 | VF4·LFV1 |
 | LFV1 | `LocalFogVolumeComponent`(CM11)·렌더 데이터·해석 평가(height fog pass 안 합성)·tile 컬링 | VF2 |
 | LFV2 | 볼륨 안개 안 voxel화 | LFV1·VF3 |
-| LS1 | 광선 축 가림(안개 내산란 곱)·bloom(가산) — LS1a 데이터·CPU 참조, LS1b GPU·장면 LS, LS1c TAA(40.5g절) | VF2 |
+| LS1 | 광선 축 가림(안개 내산란 곱)·bloom(가산) — LS1a 데이터·CPU 참조, LS1b GPU·장면 LS(40.5g절), LS1c TAA(40.5h절) | VF2 |
 | VF5 | 볼륨 머티리얼 voxel화(머티리얼 볼륨 domain 뒤) | 머티리얼 볼륨 domain |
 | VC·HV | 볼륨 구름·이종 볼륨(각자 설계 장) | — |
 
@@ -381,7 +381,7 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
   - 장면 LF 볼륨 안개 run은 시간 재투영을 끈 한 프레임이다. A 표본 픽셀은 froxel 중심 바로 옆(55, 135)이고, CPU는 적용 셰이더 xy 삼선형처럼 이웃 froxel 넷의 중심 광선 열을 섞는다(허용 오차 5% — 장면 Y와 같다). 볼륨에서 먼 픽셀은 tile과 이웃 tile 여덟이 모두 비어 있는 것만 본다.
   - 형식 넷 PASS(D3D12·D3D11·GL ES·Vulkan software): 볼륨 주입 A 픽셀 0.2068(CPU 0.2071), 주입 끔 0.2094(CPU 0.2098), 지역 안개 없는 run 0.0954, 볼륨에서 먼 픽셀 15360개가 지역 안개 없는 run과 같음. 기존 장면 LF 값은 그대로다.
 
-#### 40.5g LS1 세부(개정 408)
+#### 40.5g LS1 세부(개정 408, 구현 기록 개정 409)
 
 근거(UE 5.8): R/LightShaftRendering.cpp:18–75(CVar), :77–123(화면 위치·켜는 조건), :143–188(`GetLightShaftParameters`), :300–412(다운샘플·TAA·방사 흐림·설정 pass), :414–506(가림), :508–660(bloom), S/LightShaftShader.usf(전체), S/HeightFogPixelShader.usf:186–189(가림 적용), R/DeferredShadingRenderer.cpp:3722–3731·4092–4096(프레임 위치), E/Classes/Components/DirectionalLightComponent.h:28–49·E/Private/Components/DirectionalLightComponent.cpp:431–442·1033–1034(가림 속성·광원 위치), E/Classes/Components/LightComponent.h:245–265·E/Private/Components/LightComponent.cpp:492–495(bloom 속성).
 
@@ -420,5 +420,34 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
     - (3) bloom 켬: 더해진 색(bloom run − 끔 run)이 CPU 참조(끔 run 장면 색 readback으로 pass 셋)와 같다.
     - (4) 광원이 카메라 뒤인 run과 `render.light_shaft.quality` 0 run은 (1)과 같다.
     - (5) Unlit 보기 모드 run은 가림·bloom이 없다.
+- **구현 기록(개정 409 — LS1a push 4f53a9f83, LS1b push e4863f756).**
+  - LS1a: 광원 속성(LightComponent bloom 다섯·DirectionalLightComponent 가림 넷 — stable ID 등록), `RenderLightDesc`, 광원 읽기, CVar 다섯, CPU 참조(`Renderer/LightShaft.h`)와 단위 시험이다.
+  - **렌더 데이터 정정.** `RenderLightDesc`에는 덮어쓰기 방향만 둔다(`lightShaftOverrideToLight` — 0 벡터면 없음). 광원 회전은 `RenderLightTransform`이 direction만 바꾸므로, 광원 방향을 복사해 두면 회전 뒤 값이 낡는다. 렌더러가 `LightShaftToLight`로 매번 고른다.
+  - **setter.** Rocks 규칙대로 범위 밖 값은 거부한다(UE `Set*`는 편집 범위만 둔다). 가림 깊이 범위는 0 이하도 거부한다(셰이더가 역수를 쓴다).
+  - **형식 정정.** 결과 텍스처는 RG11B10Ufloat 대신 RGBA16Float다. GL ES는 RG11B10 렌더 타깃을 보장하지 않는다(형식 넷이 같은 형식을 쓴다).
+  - **표본.** 다운샘플 pass는 장면 깊이·색을 Load(점 표본)로 읽는다(UE 점 샘플러와 같다). 흐림·마무리·적용은 bilinear clamp다. 안개 pass는 가림 텍스처 크기를 `GetDimensions`로 읽어 view UV를 반 texel 안쪽으로 자른다(상수를 더 두지 않는다).
+  - 셰이더는 `Lighting/LightShaft.rsf`의 PS 다섯이다(엔진 타입 LightShaftDownsampleOcclusion·DownsampleBloom·Blur·FinishOcclusion·ApplyPixel, draw 상수 `LightShaftConstants` 112 byte). 그래프 쪽은 `Renderer/LightShaftGpu.h`다. capture view(sky·반사)는 가림·bloom을 그리지 않는다. bloom은 MSAA 색 resolve 뒤 1표본 장면 색에 더한다.
+  - 장면 LS(`MaterialSceneLightShaft`)는 run 여섯이다: 끔, 가림, bloom, 덮어쓰기 카메라 뒤, 설정 끔, Unlit. CPU 참조는 상자 해석 깊이(하늘은 무한)와 끔 run 장면 색으로 pass를 돌리고, 하늘 픽셀 전체(가림)·모든 픽셀(bloom)을 대조한다(허용 불일치 1%).
+  - 형식 넷 PASS(D3D12·D3D11·GL ES·Vulkan software): 장면 LS 하늘 픽셀 63220개 — 가림 불일치 0(가장 어두운 가림 0.0737), bloom 불일치 0(최대 가산 0.0147), 덮어쓰기 카메라 뒤·설정 끔 run은 끔 run과 byte 같음.
 
+#### 40.5h LS1c 세부(개정 410)
+
+근거(UE 5.8): S/TemporalAA.usf:129–135(`TAA_PASS_CONFIG` 4 — LightShaft), :286–349(기본값: `AA_DYNAMIC` 0, `AA_SAMPLES` 5), :2249–2290(섞기 — `AA_LERP`면 1/64 고정, cut이면 1), :2360–2364(`AA_LOWER_RESOLUTION`), R/LightShaftRendering.cpp:323–339(`AddTemporalAAPass` 조건), :470–476(가림 history — view마다 하나), :585–600(bloom history — 광원 component id마다), :662–683(`TrimHistoryRenderTargets` — 장면에 없는 광원의 history를 버림).
+
+- **조건.** view 안티에일리어싱이 TAA이고(UE `IsTemporalAccumulationBasedMethod`), `render.light_shaft.allow_taa`가 켜져 있으며, capture view가 아니어야 한다. 그 밖의 view는 LS1b와 같다(흐림만).
+- **자리.** 다운샘플 pass 뒤, 방사 흐림 앞이다(UE `AddLightShaftSetupPass` 순서). 가림·bloom 둘 다 같다.
+- **셰이더.** `PostProcess/PostTemporalAA.rsf`에 진입점 `PostTemporalAALightShaftCompute`(엔진 타입 같은 이름)를 더한다. UE config 4와 같다:
+  - 출력 = 입력 = 다운샘플 텍스처 크기다(`AA_LOWER_RESOLUTION` — 출력 UV는 다운샘플 view UV, 최대 UV로 자른다).
+  - 현재 값은 + 모양 다섯 표본의 Gaussian 필터(`AA_FILTERED`, `AA_SAMPLES` 5)이고, history는 YCoCg 이웃 최소·최대로 자른다(`AA_YCOCG`).
+  - velocity 텍스처는 읽지 않는다(`AA_DYNAMIC` 0 — 셰이더 `TemporalFlagNoVelocity` 경로). history UV는 장면 깊이(view UV로 읽음)와 clip → 이전 clip 행렬로 구한다.
+  - 섞기는 1/64 고정이다(`AA_LERP` 64). history가 없거나 cut이면 1(현재 값)이다. history 노출 비 보정(`TemporalFlagExposure`)은 쓰지 않는다(Rocks 결정 — 광선 축 값은 장면 색의 pre-exposure를 그대로 따른다, 노출이 바뀌는 프레임은 1/64 섞기로 늦게 따라간다, 주의).
+  - history 형식은 결과와 같은 RGBA16Float다(UE `HISTORY_PAYLOAD_RGB_OPACITY` — 알파는 쓰지 않는다).
+- **history.** 가림은 view마다 하나, bloom은 (view, 광원 id)마다 하나다. TAA 결과를 그래프에서 export해 다음 프레임 같은 view(와 광원)가 import한다(볼륨 안개 history와 같은 틀). 다음이면 쓰지 않는다(섞기 1): view history reset(cut·큰 카메라 이동), 다운샘플 크기가 바뀜, 그 광원의 history가 없음. 장면에서 빠진 광원·그리지 않은 view의 history는 다음 프레임에 놓는다(UE `TrimHistoryRenderTargets`).
+- **CPU 참조.** `LightShaftTemporalBlend(현재 필터 값, history, 이웃 최소·최대(YCoCg), cut)`이 셰이더와 같은 식을 한 texel에 계산한다(단위 시험 기준).
+- **시험.**
+  - 단위(Renderer): 섞기 1/64·cut 1·클램프(이웃 밖 history는 경계로), YCoCg 왕복.
+  - Sandbox 장면 LS에 TAA run 셋을 더한다(형식 넷, 정지 카메라, 프레임 셋):
+    - (6) TAA·가림·bloom 켬: 첫 프레임은 history가 없어 쓴 history 수 0, 둘째·셋째 프레임은 2(가림 하나, bloom 하나)다. 셋째 프레임 하늘 픽셀이 LS1b CPU 참조(TAA 없음)와 넓은 허용 오차(상대 5%) 안이다(정지 장면이라 필터 값이 수렴한다).
+    - (7) `allow_taa` 0: 쓴 history 수 0이고, 셋째 프레임이 TAA 없는 경로와 같다(LS1b 판정 그대로).
+    - (8) 둘째 프레임을 cut으로 그린다: 그 프레임은 쓴 history 수 0이다.
 (그 뒤 단계는 구현 전에 덧붙인다.)
