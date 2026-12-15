@@ -21,3 +21,4 @@
 - [9.5 CX3c — 굽힘 요소(dihedral)](09.05-CX3cBendingElements.ko.md)
 - [9.6 CX3d — 장거리 부착·최대 거리·backstop·anim drive](09.06-CX3dAttach.ko.md)
 - [9.7 CX3e — 압력(속도장 힘)](09.07-CX3ePressure.ko.md)
+- [9.8 CX3f — solver 공간·출력 공간 결과·법선 뒤집기](09.08-CX3fOutput.ko.md)
