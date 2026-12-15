@@ -20,7 +20,7 @@ AI8(1.5절)이다. UE 5.8 원본은 아래와 같다(`AI/` = `Engine/Source/Runt
 | 단계 | 내용 | 기반 |
 |---|---|---|
 | AI8a | 핵심 — 형식(11.2절), data provider(11.3절), item 형식(11.4절), context(11.5절), 에셋·노드(11.6절), template(11.7절), 질의 실행(11.8절), `EnvQueryManager`(11.9절), 내비·물리 없는 생성기 7(11.10절)과 시험 2(11.11절), IsAtLocation 매개변수 반경(11.12절) | AI1·AI4 |
-| AI8b | 내비·물리 — trace 자료·투영·raycast 도우미, `ProjectedPoints` 투영, `PathingGrid`·`PerceivedActors` 생성기, Project·Trace·Overlap·Pathfinding·PathfindingBatch·Volume 시험, NavigationData context(11.13절 — 상세는 착수 전에 이 장에 더한다) | AI8a, NV, CR16 |
+| AI8b | 내비·물리 — trace 자료·투영·raycast 도우미, `ProjectedPoints` 투영, `PathingGrid`·`PerceivedActors` 생성기, Project·Trace·Overlap·Pathfinding·PathfindingBatch·Volume 시험, NavigationData context(상세 12장 — AI8b1 내비·AI8b2 물리) | AI8a, NV, CR16 |
 | AI8c | 실행 연결 — 매개변수 요청(`EnvQueryParametrizedRequest`), `BtServiceRunEqs`·`BtTaskRunEqsQuery`·`AiTaskRunEqs`(11.14절 — 상세는 착수 전에) | AI8a, AI3b |
 
 - **들이지 않는 것**:
@@ -199,7 +199,7 @@ UE `UEnvQueryManager : UAISubsystem`. Rocks는 따로 WorldSubsystem이다(AID52
 
 ### 11.13 AI8b 개요
 
-`ProjectedPoints`의 `projectionData`(UE 기본 Navigation·`ExtentX = 0`)·`navDataOverrideContext`와 OnCircle `traceData`(기본 Navigation) 필드, `EnvTraceData`(trace 형식 None·Navigation·GeometryByChannel·GeometryByProfile·NavigationOverLedges, 모양 Line·Box·Sphere·Capsule, 위·아래 투영, extent, 투영 뒤 높이), `EnvOverlapData`, trace 도우미(`EnvQueryTraceHelpers` — nav 투영·nav raycast·물리 raycast·물리 투영·벽만 맞는 nav raycast), `ProjectedPoints`의 nav·물리 투영, `PathingGrid`(경로 거리 grid), `PerceivedActors`(perception 기억 Actor), 시험 Project·Trace·Overlap·Pathfinding·PathfindingBatch·Volume, `EnvQueryContextNavigationData`, `FindNavigationDataForQuery`. 상세는 AI8b 착수 전에 이 장에 더한다.
+`ProjectedPoints`의 `projectionData`(UE 기본 Navigation·`ExtentX = 0`)·`navDataOverrideContext`와 OnCircle `traceData`(기본 Navigation) 필드, `EnvTraceData`(trace 형식 None·Navigation·GeometryByChannel·GeometryByProfile·NavigationOverLedges, 모양 Line·Box·Sphere·Capsule, 위·아래 투영, extent, 투영 뒤 높이), `EnvOverlapData`, trace 도우미(`EnvQueryTraceHelpers` — nav 투영·nav raycast·물리 raycast·물리 투영·벽만 맞는 nav raycast), `ProjectedPoints`의 nav·물리 투영, `PathingGrid`(경로 거리 grid), `PerceivedActors`(perception 기억 Actor), 시험 Project·Trace·Overlap·Pathfinding·PathfindingBatch·Volume, `EnvQueryContextNavigationData`, `FindNavigationDataForQuery`. 상세는 [12장](12-EqsNavigationPhysics.ko.md)이다(개정 48).
 
 ### 11.14 AI8c 개요
 
