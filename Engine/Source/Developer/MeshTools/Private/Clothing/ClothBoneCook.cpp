@@ -6,7 +6,7 @@ namespace rocks {
 
 namespace {
 
-bool ContainsBone(Span<const int32> values, int32 bone) noexcept {
+bool ClothBoneContains(Span<const int32> values, int32 bone) noexcept {
     for (const int32 value : values) {
         if (value == bone) {
             return true;
@@ -83,7 +83,7 @@ Result<int32> ClothReferenceBone(Span<const ClothingLod> lods, Span<const int32>
                     return Result<int32>::Failure(ErrorCode::InvalidArgument);
                 }
 
-                if (!ContainsBone(weighted.View(), bone)) {
+                if (!ClothBoneContains(weighted.View(), bone)) {
                     if (auto pushed = weighted.TryPushBack(bone); !pushed) {
                         return Result<int32>::Failure(pushed.Error());
                     }
@@ -137,7 +137,7 @@ Result<int32> ClothReferenceBone(Span<const ClothingLod> lods, Span<const int32>
     for (const int32 query : pathView(0)) {
         bool common = true;
         for (usize path = 1; path < pathCount && common; ++path) {
-            common = ContainsBone(pathView(path), query);
+            common = ClothBoneContains(pathView(path), query);
         }
 
         if (!common) {

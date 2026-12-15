@@ -1,5 +1,6 @@
 #include "ShellTryout.h"
 
+#include "ShellAssetSource.h"
 #include "ShellLevels.h"
 #include "ShellPreviewText.h"
 
@@ -8,10 +9,14 @@
 #include <EditorFramework/Notifications/EditorNotifications.h>
 
 #include <AssetDatabase/ProjectLayout.h>
+#include <Config/CVarAccess.h>
+#include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <Engine/PendingWorkRegistry.h>
+#include <EngineAssets/EngineAssetsSubsystem.h>
+#include <HostConfig/HostSettings.h>
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <LevelAssetsEditor/TryoutLevelCopy.h>
 #include <Localization/Loc.h>
@@ -31,13 +36,45 @@ constexpr TextLiteral TryoutStartFailedText =
 // 시작 실패 알림이 남는 시간(초)이다(사용자 파일 실패 알림과 같다).
 constexpr float TryoutStartFailedExpire = 6.0f;
 
+// Tryout 설정 문맥 묶음 안에서 fn을 부른다(39.3절 4 ES4b 세부 4): 지금 snapshot으로 바깥 묶음 →
+// Sync(명시 묶음이 있어 셸 스레드 묶음을 바꾸지 않는다) → 새 snapshot으로 안쪽 묶음 → fn. 두 범위가
+// 끝나면 셸 묶음으로 돌아온다. 문맥이 없으면 fn만 부른다. Sync 실패는 처음만 Error이고 앞 값으로
+// 계속한다(Engine 프레임 Sync와 같은 규칙).
+template <class Fn>
+void RunInTryoutSettings(HostSettings* settings, bool& syncFailing, Fn&& fn) noexcept {
+    if (settings == nullptr) {
+        fn();
+        return;
+    }
+
+    config::ConfigContext& context = settings->Context();
+    const cvar::SnapshotBinding outer{context.Acquire()};
+    if (auto synced = context.Sync(); !synced) {
+        if (!syncFailing) {
+            Log::Error(LogEditorFramework,
+                       "The Tryout settings could not be synced ({Error}); the previous values "
+                       "stay",
+                       ErrorCodeName(synced.Error()));
+        }
+
+        syncFailing = true;
+    } else {
+        syncFailing = false;
+    }
+
+    const cvar::SnapshotBinding inner{context.Acquire()};
+    fn();
+}
+
 } // namespace
 
 ShellTryout::ShellTryout(Allocator& allocator, ModuleLoader& modules, ShellLevels& levels,
                          EditorNotifications& notifications, const config::ConfigContext* settings,
-                         const ProjectLayout& layout, TextService* preview) noexcept
+                         const ProjectLayout& layout, const ShellAssetSource* assetSource,
+                         ShellTryoutSettingsBoot settingsBoot, TextService* preview) noexcept
     : allocator_(allocator), modules_(modules), levels_(levels), notifications_(notifications),
-      preview_(preview), settings_(settings), layout_(layout) {
+      preview_(preview), settings_(settings), layout_(layout), assetSource_(assetSource),
+      settingsBoot_(settingsBoot) {
     // 레벨 재료의 New Level·Open Level 켜짐이 Tryout 상태를 본다(38장 세부 4).
     levels_.SetTryout(this);
 }
@@ -58,10 +95,12 @@ ShellTryout::~ShellTryout() noexcept {
         const TextContextProviderScope previewText(TryoutTextProvider(preview_));
         session_->RequestStop();
         // 끝나지 않으면(Stopping) 세션 소멸자가 Warning과 함께 Shutdown한다 — 여기서 다시
-        // 남기지 않는다.
-        (void)session_->Step();
-        session_.Reset();
-        start_.Reset();
+        // 남기지 않는다. Engine 호출은 Tryout 설정 묶음 안이다(STD218).
+        RunInTryoutSettings(tryoutSettings_.Get(), settingsSyncFailing_, [this]() noexcept {
+            (void)session_->Step();
+            session_.Reset();
+        });
+        ReleaseSession();
     }
 
     if (engineGroupHeld_) {
@@ -291,13 +330,14 @@ void ShellTryout::TickSession() noexcept {
         }
 
         if (session_) {
-            (void)session_->Step();
+            // RunFrame·끝(Shutdown)은 Tryout 설정 묶음 안이다(STD218).
+            RunInTryoutSettings(tryoutSettings_.Get(), settingsSyncFailing_,
+                                [this]() noexcept { (void)session_->Step(); });
             const TryoutState state = session_->State();
             if (state == TryoutState::Stopped || state == TryoutState::Failed) {
-                // 게임 시작 설명은 세션을 부순 뒤 놓는다(client가 그 문자열을 가리켰다 — 35.15절
-                // 1).
-                session_.Reset();
-                start_.Reset();
+                // 게임 시작 설명·설정 문맥은 세션을 부순 뒤 놓는다(client가 그 문자열을, Engine이
+                // 문맥을 가리켰다 — 35.15절 1).
+                ReleaseSession();
             }
 
             return;
@@ -416,19 +456,34 @@ void ShellTryout::StartSession() noexcept {
     }
 
     start_ = Move(start.Value());
+    // Tryout 설정 문맥을 세운다(STD218 — 원인 Error는 boot 함수가 남겼다).
+    if (!BootTryoutSettings()) {
+        start_.Reset();
+        NotifyStartFailed(ErrorCode::DependencyFailed);
+        return;
+    }
+
+    config::ConfigContext* tryoutContext = TryoutSettings();
+    const config::ConfigContext* startSettings =
+        tryoutContext != nullptr ? tryoutContext : settings_;
     const StringView projectDirectory =
         layout_.HasMount(AssetMount::Game) ? layout_.Root() : StringView();
     // 실패는 BuildGameStartConfig가 단계 이름과 함께 Error로 남긴다(엔진 런타임 40장 ERD136 —
-    // 호출자는 다시 기록하지 않는다, 35.15절 4).
-    if (auto built = BuildGameStartConfig({.settings = settings_,
-                                           .netMode = NetMode::Standalone,
-                                           .engineDirectory = layout_.EngineDirectory(),
-                                           .projectDirectory = projectDirectory,
-                                           // 플러그인 폴더는 아직 없다(35.15절 1).
-                                           .pluginDirectories = {}},
-                                          *start_);
-        !built) {
-        start_.Reset();
+    // 호출자는 다시 기록하지 않는다, 35.15절 4). Tryout 설정 묶음 안에서 읽는다(39.3절 4 세부 5).
+    Result<void> built = Result<void>::Success();
+    RunInTryoutSettings(tryoutSettings_.Get(), settingsSyncFailing_,
+                        [this, &built, startSettings, projectDirectory]() noexcept {
+                            built =
+                                BuildGameStartConfig({.settings = startSettings,
+                                                      .netMode = NetMode::Standalone,
+                                                      .engineDirectory = layout_.EngineDirectory(),
+                                                      .projectDirectory = projectDirectory,
+                                                      // 플러그인 폴더는 아직 없다(35.15절 1).
+                                                      .pluginDirectories = {}},
+                                                     *start_);
+                        });
+    if (!built) {
+        ReleaseSession();
         NotifyStartFailed(built.Error());
         return;
     }
@@ -440,6 +495,7 @@ void ShellTryout::StartSession() noexcept {
     if (!made) {
         Log::Error(LogEditorFramework, "The Tryout session could not be made ({Error})",
                    ErrorCodeName(made.Error()));
+        ReleaseSession();
         NotifyStartFailed(made.Error());
         return;
     }
@@ -447,20 +503,75 @@ void ShellTryout::StartSession() noexcept {
     session_ = Move(made.Value());
     TryoutStartArgs args;
     args.modules = &modules_;
-    // Tryout 설정 문맥은 아직 없다(35.13절 7 — CVar·프로젝트 설정 기본값으로 돈다).
-    args.settings = nullptr;
+    // Tryout 설정 문맥이다(STD218 — 없으면 null, CVar·프로젝트 설정 기본값으로 돈다).
+    args.settings = tryoutContext;
+    // 설정 문맥이 있고 에디터 에셋 원천이 돌면 EngineAssets가 원천으로 에셋을 읽는다(39.3절 4 —
+    // EngineAssets는 설정 문맥이 필수, 원천이 없으면 쿠킹 루트가 없는 개발 트리에서 시작이
+    // 실패한다).
+    if (tryoutContext != nullptr && assetSource_ != nullptr && assetSource_->IsRunning()) {
+        engineAssetsSubsystem_ = EngineAssetsSubsystemType();
+        args.subsystems = Span<const EngineSubsystemType>(&engineAssetsSubsystem_, 1);
+    }
+
     args.game = start_->Game();
     args.fixedFrameDeltaSeconds = fixedFrameDeltaSeconds_;
     args.sessionId = nextSessionId_++;
     args.mapName = mapName.View();
-    if (auto started = session_->Start(Move(args), Move(body)); !started) {
+    // Engine 초기화는 Tryout 설정 묶음 안이다(STD218).
+    Result<void> started = Result<void>::Success();
+    RunInTryoutSettings(tryoutSettings_.Get(), settingsSyncFailing_,
+                        [this, &args, &body, &started]() noexcept {
+                            started = session_->Start(Move(args), Move(body));
+                        });
+    if (!started) {
         NotifyStartFailed(started.Error());
         // 실패 정리가 남았으면(Stopping) Tick이 마저 돌린다.
         if (session_->State() != TryoutState::Stopping) {
-            session_.Reset();
-            start_.Reset();
+            ReleaseSession();
         }
     }
+}
+
+config::ConfigContext* ShellTryout::TryoutSettings() const noexcept {
+    return tryoutSettings_ ? &tryoutSettings_->Context() : nullptr;
+}
+
+bool ShellTryout::BootTryoutSettings() noexcept {
+    if (settingsBoot_.boot == nullptr) {
+        Log::Info(LogEditorFramework, "Tryout runs without its own settings context");
+        return true;
+    }
+
+    auto made = UniquePtr<HostSettings>::TryMake(allocator_, allocator_);
+    if (!made) {
+        Log::Error(LogEditorFramework, "The Tryout settings could not be made ({Error})",
+                   ErrorCodeName(made.Error()));
+        return false;
+    }
+
+    bool booted = false;
+    if (settings_ != nullptr) {
+        // 시작 완료의 게시가 묶음 없는 셸 스레드를 Tryout 문맥에 묶지 않게 셸 snapshot에 묶어 둔다
+        // (39.3절 4 세부 2).
+        const cvar::SnapshotBinding keepShell{settings_->Acquire()};
+        booted = settingsBoot_.boot(*made.Value(), settingsBoot_.state);
+    } else {
+        booted = settingsBoot_.boot(*made.Value(), settingsBoot_.state);
+    }
+
+    if (!booted) {
+        return false;
+    }
+
+    tryoutSettings_ = Move(made.Value());
+    settingsSyncFailing_ = false;
+    return true;
+}
+
+void ShellTryout::ReleaseSession() noexcept {
+    session_.Reset();
+    start_.Reset();
+    tryoutSettings_.Reset();
 }
 
 void ShellTryout::NotifyStartFailed(ErrorCode error) noexcept {

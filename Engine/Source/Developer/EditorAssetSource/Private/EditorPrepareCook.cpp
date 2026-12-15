@@ -204,6 +204,17 @@ Result<void> RunEditorCook(EditorAssetSource::Impl& impl) noexcept {
     }
 
     job.targets = targets.targets.Size();
+    // 해시 돌려주기의 대상 id다(Thread만 — Inline은 셸 색인이 곧 쿠킹 쪽 색인, 22.4.2 9 AS5f3c).
+    if (detail::EditorPrepareThreaded(impl)) {
+        if (auto reserved = job.targetIds.TryReserve(targets.targets.Size()); !reserved) {
+            return reserved;
+        }
+
+        for (const CookTarget& target : targets.targets) {
+            (void)job.targetIds.TryPushBack(target.id);
+        }
+    }
+
     CookKeyRequest keyRequest;
     keyRequest.index = impl.cookIndex;
     keyRequest.files = config.files;
@@ -420,6 +431,7 @@ bool PrepareEditorJob(EditorAssetSource::Impl& impl, uint32 recordIndex) noexcep
     job.error = ErrorCode::None;
     job.diagnostic = AssetDiagnostic{};
     job.entries.Clear();
+    job.targetIds.Clear();
     job.targets = 0;
     job.cooked = 0;
     job.reused = 0;
@@ -532,6 +544,12 @@ Result<void> ApplyEditorJob(EditorAssetSource::Impl& impl) noexcept {
     const bool abandoned = record.abandoned;
     job.active = false;
     record.cooking = false;
+    // 해시 돌려주기(Thread — 22.4.2 4·9): 준비 스레드가 스냅숏에 계산한 해시를 셸 색인에 옮긴다.
+    // 해시는 크기·수정 시각과 함께 가므로 버린 일·Failed 일도 맞다. 준비 스레드는 쉬고 있다.
+    if (detail::EditorPrepareThreaded(impl)) {
+        impl.config.index->AdoptContentHashes(*impl.snapshot, job.targetIds.View());
+    }
+
     EditorAssetSourceStats& totals = impl.totals;
     ++totals.preparations;
     totals.cookedPackages += job.cooked;
@@ -591,6 +609,7 @@ Result<void> HarvestEditorJob(EditorAssetSource::Impl& impl) noexcept {
     Result<void> applied = ApplyEditorJob(impl);
     impl.job.entries.Clear();
     impl.job.prepared.Clear();
+    impl.job.targetIds.Clear();
     return applied;
 }
 
