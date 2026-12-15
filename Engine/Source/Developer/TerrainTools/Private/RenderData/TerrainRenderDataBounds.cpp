@@ -1,5 +1,6 @@
 // cachedLocalBox·mipToMipMaxDeltas(Docs/Design/Terrain 2.4절 렌더 데이터 규칙 7·8 — UE
 // UpdateCachedBounds·ComputeMipToMipMaxDeltas, LandscapeEdit.cpp:172–464).
+#include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <Terrain/TerrainHeightCodec.h>
 #include <TerrainTools/RenderData/TerrainRenderData.h>
@@ -10,6 +11,10 @@ namespace {
 
 constexpr uint32 BoundsByteBits = 8;
 constexpr double BoundsQuadSamples = 4.0;
+// 묶음 하나는 2 × 2 texel이다.
+constexpr int32 BoundsQuadFootprint = 2;
+// mip 수 상한이다(subsectionSizeQuads 255 → S 256 → M 9 — TerrainSizing 최대).
+constexpr int32 BoundsMaxMipCount = 9;
 // 높이 범위가 0이면 Z를 이만큼 넓힌다(UE NewLocalBox.ExpandBy(FVector(0, 0, 1))).
 constexpr double FlatBoundsExpand = 1.0;
 
@@ -33,10 +38,11 @@ double BoundsTexelHeight(const uint8* mip, int32 x, int32 y, int32 side) noexcep
 // mip의 묶음 (quadX, quadY) = texel (2·quadX + {0, 1}, 2·quadY + {0, 1})다. UE는 정점 좌표로 읽지만
 // subsection 경계 texel 둘이 같은 값이라 같다(LandscapeEdit.cpp:411–421).
 BoundsQuadInfo ReadBoundsQuad(const uint8* mip, int32 side, int32 quadX, int32 quadY) noexcept {
-    const double values[4] = {BoundsTexelHeight(mip, 2 * quadX, 2 * quadY, side),
-                              BoundsTexelHeight(mip, 2 * quadX + 1, 2 * quadY, side),
-                              BoundsTexelHeight(mip, 2 * quadX, 2 * quadY + 1, side),
-                              BoundsTexelHeight(mip, 2 * quadX + 1, 2 * quadY + 1, side)};
+    const int32 x = BoundsQuadFootprint * quadX;
+    const int32 y = BoundsQuadFootprint * quadY;
+    const double values[4] = {
+        BoundsTexelHeight(mip, x, y, side), BoundsTexelHeight(mip, x + 1, y, side),
+        BoundsTexelHeight(mip, x, y + 1, side), BoundsTexelHeight(mip, x + 1, y + 1, side)};
     BoundsQuadInfo info;
     info.min = math::Min(values[0], math::Min(values[1], math::Min(values[2], values[3])));
     info.max = math::Max(values[0], math::Max(values[1], math::Max(values[2], values[3])));
@@ -84,25 +90,32 @@ TerrainRenderData::ComputeHeightBounds(const TerrainComponentTexels& texels,
         delta = 0.0;
     }
 
+    // mip마다 시작 자리·한 변 texel 수를 한 번만 구한다.
     const int32 relevant = texels.RelevantMipCount();
+    ROCKS_ASSERT(texels.MipCount() <= BoundsMaxMipCount);
+    const uint8* mipData[BoundsMaxMipCount] = {};
+    int32 mipSides[BoundsMaxMipCount] = {};
+    for (int32 mip = 0; mip < relevant; ++mip) {
+        mipData[mip] = heightmapMipChain.Data() + texels.MipByteOffset(mip);
+        mipSides[mip] = texels.MipTexels(mip);
+    }
+
     for (int32 sourceMip = 0; sourceMip + 1 < relevant; ++sourceMip) {
-        const int32 sourceSide = texels.MipTexels(sourceMip);
-        const uint8* source = heightmapMipChain.Data() + texels.MipByteOffset(sourceMip);
-        const int32 sourceQuads = sourceSide / 2;
+        const int32 sourceSide = mipSides[sourceMip];
+        const int32 sourceQuads = sourceSide / BoundsQuadFootprint;
+        // 대상 sourceMip + 1의 자리이고, 대상 k는 그 뒤 k − sourceMip − 1번째다.
+        const usize firstIndex = texels.MipToMipMaxDeltaIndex(sourceMip, sourceMip + 1);
         for (int32 quadY = 0; quadY < sourceQuads; ++quadY) {
             for (int32 quadX = 0; quadX < sourceQuads; ++quadX) {
-                const BoundsQuadInfo sourceQuad = ReadBoundsQuad(source, sourceSide, quadX, quadY);
-                double& next =
-                    mipToMipMaxDeltas[texels.MipToMipMaxDeltaIndex(sourceMip, sourceMip + 1)];
+                const BoundsQuadInfo sourceQuad =
+                    ReadBoundsQuad(mipData[sourceMip], sourceSide, quadX, quadY);
+                double& next = mipToMipMaxDeltas[firstIndex];
                 next = math::Max(next, QuadMaxDelta(sourceQuad, sourceQuad));
                 for (int32 targetMip = sourceMip + 2; targetMip < relevant; ++targetMip) {
                     const int32 shift = targetMip - sourceMip;
-                    const uint8* target =
-                        heightmapMipChain.Data() + texels.MipByteOffset(targetMip);
                     const BoundsQuadInfo targetQuad = ReadBoundsQuad(
-                        target, texels.MipTexels(targetMip), quadX >> shift, quadY >> shift);
-                    double& delta =
-                        mipToMipMaxDeltas[texels.MipToMipMaxDeltaIndex(sourceMip, targetMip)];
+                        mipData[targetMip], mipSides[targetMip], quadX >> shift, quadY >> shift);
+                    double& delta = mipToMipMaxDeltas[firstIndex + static_cast<usize>(shift - 1)];
                     delta = math::Max(delta, QuadMaxDelta(sourceQuad, targetQuad));
                 }
             }
