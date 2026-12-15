@@ -106,6 +106,12 @@ weight alpha 평면은 height alpha와 같은 `uint16`(상위 14 bit alpha·하�
 | 렌더·충돌 설정 | 2.5절 | |
 
 - 바뀐 component만 다시 staging한다. 쿠킹 패키지에는 편집 원천이 없다(에디터 데이터). 쿠킹 렌더 데이터는 2.4절.
+- **구조 스냅샷·복제(TN2f — TNR15).** 편집 원천은 리플렉션 밖이라 구조 삭제 undo 스냅샷·Tryout World 복제·복제 명령이 싣지 않는다. `TerrainComponent`가 타입 hook 짝 `WriteNativeEditData`·`ReadNativeEditData`(`<Object/NativeEditData.h>` — 에디터 데이터 빌드, UE는 `ULandscapeComponent::Serialize`가 리플렉션 밖 데이터도 쓴다)로 이 byte 형식(`TerrainEditDataFormat`) 그대로를 쓰고 읽는다.
+  - 용도(`NativeEditDataPurpose` Undo·Tryout·Duplicate)와 관계없이 같은 byte다(UE `Serialize`도 PIE 복제·복제에 같은 데이터를 쓴다).
+  - 편집 원천이 없으면 0 byte를 쓴다. 0 byte를 읽으면 `ResetEditData`다(편집 원천 없음도 그대로 옮긴다).
+  - 쓰기 오류는 `TryWrite`의 오류 그대로다(`Validate` 실패 `InvalidArgument`, 할당 `OutOfMemory` — 스냅샷·Tryout 시작이 실패한다).
+  - 읽기 오류(`TryRead` — 손상 `CorruptData`, 새 판 `Unsupported`, 할당 `OutOfMemory`)는 `ResetEditData`(형이 정한 빈 상태)와 그 오류다. 로그는 부르는 쪽(`ApplyNativeEditData`)이 형 이름·handle과 남긴다. 읽은 값은 `SetEditData`로 넣는다(그 오류도 같게 — 빈 상태와 오류).
+  - 읽기는 World 등록 전이다(Strata 40.6절 3 — 되살리기·Tryout 편입 전). 등록 뒤 색인·질의는 그때의 편집 원천을 본다.
 - 정점 배열은 component 경계 줄을 이웃과 겹쳐 갖는다(UE와 같다). 겹친 정점은 늘 같은 값이어야 한다. 편집 쓰기(`TerrainEditData` — 5.5절)가 영역을 쓸 때 걸친 component 모두에 같은 값을 쓴다. 열기 검사가 다른 값을 찾으면 계약 위반이므로 Error 로그(지형·component 이름·첫 어긋난 정점)와 함께 sectionBase가 작은 쪽 값으로 맞추고, 다음 저장에 맞춘 값이 들어간다. bulk가 빠졌거나 잘렸으면 그 component 열기가 `CorruptData`다(12.1절).
 
 ### 2.4 런타임 렌더 데이터(쿠킹 결과)
