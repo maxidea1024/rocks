@@ -2,9 +2,9 @@
 
 #include "EditorAssetSourceTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <EditorAssetSource/EditorAssetSourceClient.h>
 #include <TestSupport/Test.h>
-#include <initializer_list>
 
 // 넘기기·listener 시험이 같이 쓰는 손 sink·원천 rig다(Docs/Design/AssetSystem 22.4절 5 "AS5d3
 // 세부", 22.4.1).

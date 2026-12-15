@@ -25,7 +25,7 @@ struct ROCKS_TERRAINTOOLS_API TerrainAlphaCodec {
 
     // alpha(0–1)와 표지를 16 bit로 만든다(UE PackHeightAlpha: (uint)clamp(alpha × 65535, 0,
     // 65535)를 정수로 자른 뒤 하위 2 bit를 표지로 바꾼다). NaN은 계약 위반이며 Debug 빌드에서
-    // assert로 멈춘다.
+    // assert로 멈추고 Release에서는 alpha 0으로 포장한다.
     static uint16 Pack(float alpha, uint8 flags) noexcept;
 
     // 상위 14 bit alpha를 0–1로 푼다(UE UnpackHeightAlpha: (값 >> 2) / (2¹⁴ − 1)).

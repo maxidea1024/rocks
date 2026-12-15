@@ -47,6 +47,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUO8 | `DataTablePort`: Rocks 데이터 표 자산 형식 | 데이터 표 자산 스펙이 생길 때 | 등급 C, 그 전엔 배열 포트로 대신 |
 | PUO9 | GeometryCache 렌더러(10.7절): Rocks에 geometry cache 자산이 없다 | geometry cache 자산 스펙이 생길 때(메시·애니메이션 에셋 문서) | 렌더러 설정·binding만 정의, 그리기는 자산 뒤 |
 | PUO10 | 스크립트 변수 메타데이터(UE `UNiagaraScriptVariable` — 기본값 모드 Value·Binding·Custom·FailIfPreviouslyNotSet, binding 이름)의 저장 자리와 컴파일 규칙(6.12.7절 즉시 상수 읽기). Custom 모드의 MapGet 기본값 핀 연결(UE `bNotConnectable` 해제)과 그 사슬 뿌리 `Begin Defaults`(UE는 쓰지 않은 변수에서만 기본값 핀을 컴파일하고 `Begin Defaults`가 그때의 단계 맵) | 스크립트 편집기 Selected Details(17장, PU17) 설계 때 | 그 전엔 모든 입력이 Value 기본값 모드 |
+| PUO11 | 그래프 `Hash Integer`·`Hash Float` 핀과 낮추기의 어긋남: 연산 표 핀은 float(`numericsCanBeFloats`)을 받는데 낮추기(6.12.5절 해시)는 int만 받아 `IncompatibleOperandTypes`다. 표를 int로 좁힐지, `Hash Float` 첫 입력 float을 UE float 판 `hash_float(float, int)`(`f2i(a × 2²⁴)` — 코드 노드는 받는다, 6.12.9절 PU4d4b2)으로 받을지 | 스크립트 편집기 Op 노드 핀 표시(17장, PU17) 전 | 그 전엔 float 연결이 낮추기 오류 |
 
 ## 23.3 미확인 목록
 

@@ -134,6 +134,17 @@ inline constexpr char DiagLevelPlacementEmptyDropped[] = "LevelPlacementEmptyDro
 // - ExpandedActorHoldRejected: 펼친 prefab 인스턴스의 Actor(spawnedActors·장부 칸)를 되살릴 삭제로
 //   지우려 했다(Error — 인스턴스 단위로 지운다, 14.7절).
 inline constexpr char DiagExpandedActorHoldRejected[] = "ExpandedActorHoldRejected";
+// - ScopedMovementContract: 묶은 이동 갱신 범위(ScopedMovementUpdate)의 계약 위반이다 — 미루는 범위
+//   안의 Immediate(Deferred로 바꾼다), 범위 순서 어긋남, 안쪽 범위가 살아 있을 때 바깥 범위
+//   RevertMove, SceneComponent가 아닌 객체, 범위 기록 할당 실패, 컴포넌트를 다시 빌리지 못함(Error
+//   — Docs/Design/PhysicsModule 11.3.2절).
+inline constexpr char DiagScopedMovementContract[] = "ScopedMovementContract";
+// - ScopedBlockingHitDropped: 묶은 이동 갱신 범위의 미룬 막는 hit를 목록에 넣지 못해 잃었다
+//   (Warning — 11.3.3절).
+inline constexpr char DiagScopedBlockingHitDropped[] = "ScopedBlockingHitDropped";
+// - ScopedRevertReparented: RevertMove가 범위 중 다른 부모로 다시 붙은 컴포넌트의 상대 transform을
+//   되돌렸다(새 부모 기준이라 시작 월드 자리가 아니다 — Warning, 11.3.6절, UE도 같은 한계).
+inline constexpr char DiagScopedRevertReparented[] = "ScopedRevertReparented";
 inline constexpr char DiagAutoTickPrerequisiteCycleSkipped[] = "AutoTickPrerequisiteCycleSkipped";
 inline constexpr char DiagBeginPlayDispatchContractViolated[] = "BeginPlayDispatchContractViolated";
 
