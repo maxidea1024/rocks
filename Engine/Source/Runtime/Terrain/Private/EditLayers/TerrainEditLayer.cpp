@@ -83,7 +83,8 @@ float TerrainEditLayer::AlphaForTargetType(TerrainToolTargetType type) const noe
 }
 
 bool TerrainEditLayer::CanEdit(const EditQuery& query) const noexcept {
-    if (query.origin != EditOrigin::User && query.origin != EditOrigin::Tool) {
+    // UE CanEditChange는 속성 편집기만 부른다(조작 API·스크립트 쓰기는 잠금을 보지 않는다).
+    if (query.origin != EditOrigin::User) {
         return true;
     }
 

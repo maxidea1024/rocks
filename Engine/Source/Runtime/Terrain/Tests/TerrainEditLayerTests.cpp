@@ -248,13 +248,15 @@ bool EditLayerCanEdit(const TerrainEditLayer& layer, Guid field, EditOrigin orig
     return layer.CanEdit(EditQuery{field, PropertyPath{}, origin});
 }
 
-constexpr EditOrigin EditLayerSourcedOrigins[] = {EditOrigin::User, EditOrigin::Tool};
-constexpr EditOrigin EditLayerPassingOrigins[] = {EditOrigin::Propagation, EditOrigin::Undo};
+constexpr EditOrigin EditLayerSourcedOrigins[] = {EditOrigin::User};
+constexpr EditOrigin EditLayerPassingOrigins[] = {EditOrigin::Tool, EditOrigin::Propagation,
+                                                  EditOrigin::Undo};
 
 } // namespace
 
 // 잠금 hook(UE ULandscapeEditLayerBase::CanEditChange): locked는 늘 열림, 잠긴 layer의 다른 필드는
-// User·Tool에 닫힘, alpha는 그 대상 종류를 지원할 때만(spline은 닫힘). 복사·undo 출처는 늘 열림.
+// User에 닫힘, alpha는 그 대상 종류를 지원할 때만(spline은 닫힘). 도구·복사·undo 출처는 늘 열림.
+// spline alpha도 User만 닫힌다(조작 함수는 AlphaUnsupported 거부로 막는다).
 TEST(Terrain_EditLayerCanEditMatchesUe) {
     SystemAllocator allocator;
     const Guid lockedField = EditLayerFieldId("locked");
@@ -291,6 +293,10 @@ TEST(Terrain_EditLayerCanEditMatchesUe) {
         CHECK(EditLayerCanEdit(spline, visibleField, origin));
         CHECK(!EditLayerCanEdit(spline, heightAlphaField, origin));
         CHECK(!EditLayerCanEdit(spline, weightAlphaField, origin));
+    }
+
+    for (const EditOrigin origin : EditLayerPassingOrigins) {
+        CHECK(EditLayerCanEdit(spline, heightAlphaField, origin));
     }
 }
 #endif

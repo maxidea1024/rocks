@@ -133,10 +133,11 @@ public:
 
     // 편집 가능 판정 hook이다(Docs/Design/Terrain 5.5절 TN2d2 — UE
     // ULandscapeEditLayerBase::CanEditChange, LandscapeEditLayer.cpp:295).
-    // 출처가 User·Tool인 편집만 본다(복사·undo는 참 — region 잠금과 같은 Rocks 규칙): locked는 늘
-    // 참, 잠긴 layer의 다른 필드는 거짓, heightAlpha·weightAlpha는 그 대상 종류의 alpha를
-    // 지원할 때만 참이다. 편집 진입점(EditObjects·EditField·InteractiveEdit)과 CanEditTargets가
-    // 부른다. 예:
+    // 출처가 User인 편집(Inspector)만 본다(UE CanEditChange는 속성 편집기만 부른다 — 도구·조작
+    // 함수(Tool)·복사·undo는 참이고, 조작 함수 TerrainEditLayerOps는 메뉴 거부 규칙을 스스로
+    // 본다): locked는 늘 참, 잠긴 layer의 다른 필드는 거짓, heightAlpha·weightAlpha는 그 대상
+    // 종류의 alpha를 지원할 때만 참이다. 편집 진입점(EditObjects·EditField·InteractiveEdit)과
+    // CanEditTargets가 부른다. 예:
     //   bool editable = layer.CanEdit(EditQuery{visibleField, path, EditOrigin::User});
     bool CanEdit(const EditQuery& query) const noexcept;
 #endif
