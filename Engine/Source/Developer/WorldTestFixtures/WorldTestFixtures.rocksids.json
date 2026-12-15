@@ -773,6 +773,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::NativePayloadComponent::level",
+      "id": "d52167b3cbe940f985358c8663ce9a27",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::NeedyComponent::needed",
       "id": "6cf66f7a989b4e579fab764ee617396e",
       "aliases": [],
@@ -1869,6 +1876,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::InspectorProbeTint",
       "id": "6a8628d50be04402adb7840b767a895a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::NativePayloadComponent",
+      "id": "2181d1da4c1548ce82b1bfc144e4c028",
       "aliases": [],
       "retired": false
     },

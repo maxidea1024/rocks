@@ -3807,6 +3807,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::NativeEditHolder::level",
+      "id": "ea28f93e28594535b069866f04b8f7e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::NativeEditHolderChild::extra",
+      "id": "6d001fe830f148ad97c49a2f12b7f168",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::Node::enabled",
       "id": "ad100000000000000000000000000023",
       "aliases": [],
@@ -7766,6 +7780,20 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::NameWrapper",
       "id": "ca758c4120ad474cbbc6ea6875a87f03",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::NativeEditHolder",
+      "id": "2f71f7710206422296d3312e460baab0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::NativeEditHolderChild",
+      "id": "97117de94ac040af8d5a472dea595c23",
       "aliases": [],
       "retired": false
     },
