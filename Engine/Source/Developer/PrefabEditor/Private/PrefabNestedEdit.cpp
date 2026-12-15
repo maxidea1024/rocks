@@ -747,6 +747,8 @@ Result<PrefabInstanceId> RemoveNestedLayer(const PrefabNestedEditTarget& target,
     const Guid removedLayers[] = {node};
     collect.carried.set = &record.overrides;
     collect.carried.entries = record.unapplied.View();
+    collect.carried.incomplete = record.unappliedIncomplete;
+    collect.lostNodes = record.lostNodes.View();
     collect.carried.removedLayers = removedLayers;
 
     Array<PrefabOverrideIssue> nextIssues(allocator);

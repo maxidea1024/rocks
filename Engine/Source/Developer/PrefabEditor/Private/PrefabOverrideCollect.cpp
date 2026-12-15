@@ -103,12 +103,12 @@ public:
               Array<PrefabOverrideIssue>& issues) noexcept
         : allocator_(allocator), world_(world), registry_(world.Objects()), access_(world.Access()),
           archetype_(archetype), input_(input), out_(out), issues_(issues), table_(allocator),
-          records_(allocator), alive_(allocator), expected_(allocator), numbers_(allocator),
-          entities_(allocator), topRoots_(allocator), detachedRoots_(allocator),
-          instanceIndex_(allocator), bodyIndex_(allocator), baseIndex_(allocator),
-          explicitUsed_(allocator), nodeGuids_(allocator), removedActors_(allocator),
-          excluded_(allocator), addedHandles_(allocator), addedLeases_(allocator),
-          addedRootComponents_(allocator), removedArchetype_(allocator),
+          records_(allocator), alive_(allocator), lost_(allocator), expected_(allocator),
+          numbers_(allocator), entities_(allocator), topRoots_(allocator),
+          detachedRoots_(allocator), instanceIndex_(allocator), bodyIndex_(allocator),
+          baseIndex_(allocator), explicitUsed_(allocator), nodeGuids_(allocator),
+          removedActors_(allocator), excluded_(allocator), addedHandles_(allocator),
+          addedLeases_(allocator), addedRootComponents_(allocator), removedArchetype_(allocator),
           carry_(allocator, registry_.Types(), archetype, input.carried, input.instanceGuid) {
         entityGuidField_ = FindFieldId(GeneratedType<Actor>::Schema().fields, "entityGuid");
         rootComponentField_ = FindFieldId(GeneratedType<Actor>::Schema().fields, "rootComponent");
@@ -256,6 +256,8 @@ private:
     Array<uint8> records_;
     // 노드마다 살아 있는지(1)다.
     Array<uint8> alive_;
+    // 노드마다 스크립트 재생성이 잃었는지(1)다(input lostNodes — 32.79절 c6b-D4).
+    Array<uint8> lost_;
     // 노드마다 원형 노드 타입이다(Object 노드는 NodeTable 타입, 선언 subobject는 소유 타입 표).
     Array<TypeLease> expected_;
     // 살아 있는 노드 handle → 주소 번호다.
@@ -325,8 +327,37 @@ Result<void> Collector::Run(AssetDiagnosticCode& code) noexcept {
         platform::Fatal("Prefab collect: archetype node table differs from node info");
     }
 
+    // 재생성 listener가 고아 override를 다 남기지 못한 인스턴스다(ScriptRuntime 28장 32.79절
+    // c6b-D4).
+    if (input_.carried.incomplete) {
+        Log::Error(LogPrefabCollect,
+                   "Prefab collect instance {Instance} lost overrides of nodes removed by a script "
+                   "regeneration; spawn the instance again before collecting",
+                   input_.instanceGuid);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (auto checked = CheckNodes(code); !checked) {
         return checked;
+    }
+
+    if (!lost_.TryResize(table_.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize node = 0; node < table_.Size(); ++node) {
+        lost_[node] = 0;
+    }
+
+    for (usize index = 0; index < input_.lostNodes.Size(); ++index) {
+        const uint32 node = input_.lostNodes[index];
+        if (node >= table_.Size() || (index != 0 && input_.lostNodes[index - 1] >= node)) {
+            Log::Error(LogPrefabCollect,
+                       "Prefab collect lost node {Node} is out of range or out of order", node);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        lost_[node] = 1;
     }
 
     // 빼는 객체는 수집하지 않는 객체다 — 그것을 가리키는 참조는 null과 진단(15.29.20절).
@@ -449,6 +480,7 @@ Result<void> Collector::Run(AssetDiagnosticCode& code) noexcept {
     prefab_editor_detail::PrefabCarryNodes carryNodes;
     carryNodes.archetypeTypes = expected_.View();
     carryNodes.alive = alive_.View();
+    carryNodes.lost = lost_.View();
     carryNodes.addedTypes = addedLeases_.View();
     const usize normalValues = out_.values.Size();
     const usize normalKeys = out_.keys.Size();
@@ -563,7 +595,8 @@ Result<void> Collector::CheckNodes(AssetDiagnosticCode&) noexcept {
 
 Result<void> Collector::CollectRemoved(AssetDiagnosticCode& code) noexcept {
     for (usize node = 0; node < table_.Size(); ++node) {
-        if (alive_[node] != 0) {
+        // 재생성이 잃은 노드는 사용자가 지운 것이 아니다(32.79절 c6b-D4).
+        if (alive_[node] != 0 || lost_[node] != 0) {
             continue;
         }
 
@@ -591,9 +624,10 @@ Result<void> Collector::CollectRemoved(AssetDiagnosticCode& code) noexcept {
 Result<void> Collector::CheckRooted(AssetDiagnosticCode& code) noexcept {
     // 실효 루트 = 살아 있는 원형 루트 + 추가 루트(13.6.3절 — 원형 루트를 다 지우고 추가 루트만
     // 남겨도 된다).
+    // 재생성이 잃은 루트도 센다(지운 것이 아니다 — 32.79절 c6b-D4).
     bool rooted = false;
     for (const uint32 root : archetype_.Roots()) {
-        rooted = rooted || alive_[root] != 0;
+        rooted = rooted || alive_[root] != 0 || lost_[root] != 0;
     }
 
     for (const PrefabAddedNode& added : out_.added) {
