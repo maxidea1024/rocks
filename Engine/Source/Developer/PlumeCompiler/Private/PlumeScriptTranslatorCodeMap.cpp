@@ -227,6 +227,14 @@ void PlumeScriptTranslator::CodeMapNoteUnknown(Name name) noexcept {
 
 uint32 PlumeScriptTranslator::CodeMapReadValue(FrontCodeContext& context,
                                                const FrontCodeMapName& name) noexcept {
+    codeRead_ = true;
+    const uint32 value = CodeMapReadRule(context, name);
+    codeRead_ = false;
+    return value;
+}
+
+uint32 PlumeScriptTranslator::CodeMapReadRule(FrontCodeContext& context,
+                                              const FrontCodeMapName& name) noexcept {
     // 기본값은 모은 표의 처음 기록이다(MapGet·Input 노드와 같은 값 — 낮추는 차례에 매이지 않는다).
     const FrontGatheredRead* gathered = gathered_.Find(name.name);
     const bool sameType = gathered != nullptr && gathered->type == name.type;

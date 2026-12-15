@@ -139,6 +139,11 @@ struct EditorAssetSourceStats {
     // 뺀 쿠킹 시간이다.
     uint64 lastListenerNanoseconds = 0;
     uint64 listenerNanoseconds = 0;
+    // 지금 준비 일이 있는지다(넘겼고 아직 거두지 않음 — 22.4.2 9). 그 기록은 Pending으로 센다.
+    // Inline 방식에서는 OnPrepared 안에서만 참이다(넘기기·일·거두기가 한 호출 안이다).
+    bool preparing = false;
+    // 누계: 일 도중 마지막 handle이 놓여 결과를 버린 준비 수다(preparations에도 센다).
+    uint64 cancelledPreparations = 0;
 };
 
 // 기록 파일 이름이다(원천 루트 바로 아래).

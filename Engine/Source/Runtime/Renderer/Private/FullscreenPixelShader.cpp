@@ -28,6 +28,7 @@ Result<void> OpenFullscreenPixelShader(Allocator& allocator, ShaderSet& shaders,
                                        const SharedConstantSlotTable& slots, uint32 vertexEntry,
                                        uint32 pixelEntry,
                                        const shader::ShaderParameterLayout& layout,
+                                       const graphics::PipelineBindingNames& bindings,
                                        const char* what, FullscreenPixelShader& out) noexcept {
     const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(vertexEntry),
                                                    shaders.BindingLayout(pixelEntry)};
@@ -39,8 +40,7 @@ Result<void> OpenFullscreenPixelShader(Allocator& allocator, ShaderSet& shaders,
         return Result<void>::Failure(slotMap.Error());
     }
 
-    auto resourceMap = ShaderResourceMap::Build(allocator, layout, stages,
-                                                graphics::PipelineBindingNames{}, &reason);
+    auto resourceMap = ShaderResourceMap::Build(allocator, layout, stages, bindings, &reason);
     if (!resourceMap) {
         Log::Error(LogRenderer, "Renderer {Pass} resource map failed: {Reason}", StringView(what),
                    StringView(reason != nullptr ? reason : "no reason"));
@@ -75,7 +75,7 @@ Result<void> OpenSampledFullscreenPixelShaders(Allocator& allocator, ShaderSet& 
 
     if (auto opened =
             OpenFullscreenPixelShader(allocator, shaders, slots, vertexEntry, singleEntry.Value(),
-                                      single.layout, what, out.single);
+                                      single.layout, single.bindings, what, out.single);
         !opened) {
         return opened;
     }
@@ -119,7 +119,7 @@ Result<void> OpenSampledFullscreenPixelShaders(Allocator& allocator, ShaderSet& 
 
         if (auto opened =
                 OpenFullscreenPixelShader(allocator, shaders, slots, vertexEntry, entry.Value(),
-                                          msaa.layout, what, out.msaa[permutation]);
+                                          msaa.layout, msaa.bindings, what, out.msaa[permutation]);
             !opened) {
             return opened;
         }

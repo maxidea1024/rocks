@@ -7746,6 +7746,27 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             fogInputs.bindings = fogBindings;
             fogInputs.distantSkyLightLut = skyDistantLight;
             fogInputs.volumetricFogIntegrated = volumetricFogIntegrated;
+            // 지역 안개 볼륨(40.5e절 LFV1): 머리·볼륨 값과 tile 목록을 올린다(없으면 머리만).
+            Array<shader::ShaderFloat4> fogVolumeData(*allocator_);
+            if (auto packed =
+                    PackLocalFogVolumeData(view.localFogVolumes, view.localFogVolumeLighting,
+                                           view.localFogVolumeSkyColor, fogVolumeData);
+                !packed) {
+                return packed;
+            }
+
+            auto fogVolumeView =
+                UploadFloat4Buffer(graph, fogVolumeData.View(), "LocalFogVolumeData");
+            auto fogVolumeTiles = UploadUintBuffer(graph, view.localFogVolumes.tileData.View(),
+                                                   "LocalFogVolumeTiles");
+            if (!fogVolumeView || !fogVolumeTiles) {
+                return Result<void>::Failure(!fogVolumeView ? fogVolumeView.Error()
+                                                            : fogVolumeTiles.Error());
+            }
+
+            fogInputs.localFogVolumeData = fogVolumeView.Value();
+            fogInputs.localFogVolumeTiles = fogVolumeTiles.Value();
+            fogInputs.localFogVolumeSkyIrradiance = sky.irradiance;
             if (auto added = AddHeightFogPass(graph, cache, *shaders_, heightFog_, fogInputs);
                 !added) {
                 return added;
