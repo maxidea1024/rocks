@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 
 namespace rocks::ui {
@@ -26,5 +27,10 @@ Result<void> ReadEngineFile(StringView relative, Array<uint8>& out) noexcept;
 // 돌려준다. 엔진 폴더를 찾지 못하면 NotFound, 경로가 너무 길면 Overflow, 등록 실패는 그 오류다.
 // 실패는 경로·원인과 함께 경고 로그다.
 Result<usize> RegisterDemoIcons(VectorImageAtlas& atlas) noexcept;
+
+// 저장소 루트(엔진 폴더의 부모) 기준 relative 경로를 out에 만든다(예: "Programs/UiDemo/Content/
+// PixelReference" — 기준 이미지 폴더). 엔진 폴더나 그 부모를 찾지 못하면 NotFound, 경로가 버퍼를
+// 넘으면 Overflow, 할당 실패는 OutOfMemory다.
+Result<void> RepositoryPath(StringView relative, String& out) noexcept;
 
 } // namespace rocks::ui
