@@ -1,5 +1,6 @@
 #include "PrefabExpandTestScene.h"
 
+#include <Base/Compiler.h>
 #include <Object/PropertyPath.h>
 #include <World/LevelExpandedReference.generated.h>
 
