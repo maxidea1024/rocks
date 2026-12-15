@@ -1098,13 +1098,7 @@ TEST(ActorRegeneration_DiscardAndLossKeepOrder) {
     env.failing.FailFromAttempt(1);
     const Result<void> discarded = world.EndActorsForRegeneration(discard);
     env.failing.DisableFailure();
-    if (!discarded) {
-        // 끝내기 단계의 할당이 실패했으면 아무것도 바뀌지 않았다 — 다시 버린다.
-        CHECK(discarded.Error() == ErrorCode::OutOfMemory);
-        CHECK(world.FindActorByEntityId(ids[1]) == a.Value());
-        REQUIRE(world.EndActorsForRegeneration(discard));
-    }
-
+    REQUIRE(discarded);
     CHECK(world.FindActorByEntityId(ids[1]).IsNull());
     auto b = world.SpawnActorForRegeneration(records[1].type, records[1]);
     REQUIRE(b);
@@ -1125,6 +1119,62 @@ TEST(ActorRegeneration_DiscardAndLossKeepOrder) {
     CHECK(listed[2] == ids[4]);
     REQUIRE(world.Shutdown());
     CHECK(logs.Errors() == 0);
+}
+
+// 자리가 열린 채 그 자리를 채운 새 Actor를 다시 끝내기(32.79절 c6a4 리뷰 should 1): 생성을 끝낸
+// A'은 버리기가 아니므로 앞 묶음이 놓지 않은 자리는 계약 위반이다(Error 하나 뒤 놓는다). 다시 만든
+// A''이 장부 칸을 쥐고, 두 자리를 놓아도 release가 없으며 표가 빈다(Shutdown에 Error가 없다).
+TEST(ActorRegeneration_RegenerateFreshWhileSlotOpen) {
+    SlotLogs logs;
+    REQUIRE(logs.started);
+    SlotWorld env(WorldKind::Game);
+    REQUIRE(env.Ready());
+    World& world = *env.world;
+    SlotLedgerLog log;
+    REQUIRE(world.BindActorLedger(&SlotLedgerRelease, &log));
+    RootRef<Object> held[2];
+    REQUIRE(env.Build(2, ObjectOrigin::Default, held));
+    const ObjectHandle adopted[] = {held[0].Handle(), held[1].Handle()};
+    ActorAdoptGroup group;
+    group.actorCount = 2;
+    group.ledgerEntry = 5;
+    group.ledgerInstance = 9;
+    const Guid ids[] = {Guid{0x1EE, 1}, Guid{0x1EE, 2}};
+    ActorAdoptOptions options;
+    options.entityIds = ids;
+    options.groups = Span<const ActorAdoptGroup>(&group, 1);
+    REQUIRE(world.AdoptActors(held, options));
+    REQUIRE(world.BeginPlay());
+
+    // 앞 묶음: A를 끝내고 A'을 끝까지 만들지만 자리를 놓지 않는다.
+    ActorRegenerationRecord first(env.allocator);
+    REQUIRE(world.CaptureActorRegeneration(adopted[1], first));
+    const ObjectHandle olds[] = {adopted[1]};
+    REQUIRE(world.EndActorsForRegeneration(olds));
+    auto fresh = world.SpawnActorForRegeneration(first.type, first);
+    REQUIRE(fresh);
+    REQUIRE(world.FinishSpawning(fresh.Value()));
+    REQUIRE(logs.Errors() == 0);
+
+    // 뒤 묶음: A'을 다시 끝낸다.
+    ActorRegenerationRecord second(env.allocator);
+    REQUIRE(world.CaptureActorRegeneration(fresh.Value(), second));
+    const ObjectHandle again[] = {fresh.Value()};
+    REQUIRE(world.EndActorsForRegeneration(again));
+    CHECK(logs.Errors() == 1);
+    auto last = world.SpawnActorForRegeneration(second.type, second);
+    REQUIRE(last);
+    REQUIRE(world.FinishSpawning(last.Value()));
+    CHECK(world.GetActorLedgerEntry(last.Value()) == 5);
+    CHECK(world.GetActorLedgerInstance(last.Value()) == 9);
+    CHECK(world.FindActorByEntityId(ids[1]) == last.Value());
+    world.ReleaseRegenerationSlot(fresh.Value());
+    world.ReleaseRegenerationSlot(adopted[1]);
+    REQUIRE(env.Frame());
+    CHECK(log.count == 0);
+    REQUIRE(world.Shutdown());
+    CHECK(logs.Errors() == 1);
+    CHECK(log.count == 2);
 }
 
 // 이름이 정체인 출처(32.77절 c6a3-D5 — c6a2 리뷰 should 1): 선언 subobject의 옛 이름을 다른 객체가

@@ -32,6 +32,10 @@ class PrefabExplicitOverrides;
 struct PrefabCollectCarried {
     const PrefabOverrideSet* set = nullptr;
     Span<const PrefabOverrideEntryRef> entries{};
+    // entries가 모자라다(추적 항목 unappliedIncomplete — 스크립트 재생성 listener가 잃은 노드의
+    // override를 다 넣지 못했다, Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.79절 c6b-D4).
+    // 참이면 수집은 Error 로그 뒤 InvalidArgument다(고아 override를 조용히 잃지 않는다).
+    bool incomplete = false;
     // 이번 수집에서 빼는 추가 중첩 층의 NodeGuid G다(Docs/Design/Prefab 16.18절 — 세션의 층 빼기).
     // 경로 머리가 G인 옛 원형 주소는 원형 부분 끝에 넣지 않고 사용자가 지운 대상으로 본다: 그
     // 주소의 값·key와 그 아래 추가 노드는 Warning 뒤 버리고, payload 참조는 null과
@@ -53,6 +57,12 @@ struct PrefabCollectInput {
     // spawn이 만든 추가 노드 대응이다(spawn의 added 출력 — 주소 순, null·죽은 handle은 지운 추가
     // 노드). 이 순서가 추가 노드 주소의 앞부분이라 수집 → spawn → 수집이 같은 주소다.
     Span<const PrefabSpawnedNode> added{};
+    // 스크립트 재생성이 잃은 원형 노드 번호다(추적 항목 lostNodes — 오름차순, 원형 노드 수 미만,
+    // Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.79절 c6b-D4). 그 노드는 nodes에서 null이어도
+    // 삭제로 적지 않고(선언 subobject도 오류가 아니다), 최상위 root면 뿌리로 센다. 그 노드를
+    // 가리키는 옮긴 항목(carried)은 버리지 않고 옛 주소째 옮긴다. 범위 밖이거나 정렬되지 않았으면
+    // Error 로그 뒤 InvalidArgument다.
+    Span<const uint32> lostNodes{};
     // 편집 중 더한 최상위 Actor다(그 아래 객체도 모은다 — 원형 노드는 넣지 않는다, 회수·파괴
     // 요청한 루트와 이미 모은 루트는 건너뛴다).
     Span<const ObjectHandle> addedRoots{};

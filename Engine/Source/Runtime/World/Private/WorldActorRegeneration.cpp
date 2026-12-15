@@ -541,8 +541,79 @@ Result<uint32> World::RemapRegeneratedHandles(ActorRegenerationRemap remap, void
         changed += entry.listener(entry.owner, remap, user);
     }
 
+    // 끝낸 객체 표는 이 참조 교체가 유일한 소비자다(32.79절 c6b-D1).
+    regenerationEnded_.Clear();
     remappingHandles_ = false;
     return Result<uint32>::Success(changed);
+}
+
+bool World::IsEndedForRegeneration(ObjectHandle object) const noexcept {
+    if (regenerationEnded_.IsEmpty()) {
+        return false;
+    }
+
+    // Outer 사슬은 유한하다(패키지에서 끝난다). 회수된 객체는 표만 본다.
+    ObjectHandle current = object;
+    while (!current.IsNull()) {
+        if (regenerationEnded_.Contains(current)) {
+            return true;
+        }
+
+        auto outer = objects_.GetOuter(Access(), current);
+        if (!outer) {
+            return false;
+        }
+
+        current = outer.Value();
+    }
+
+    return false;
+}
+
+bool World::RecordsRegenerationEnd(ObjectHandle object, bool actor) noexcept {
+    // 버리는 새 객체(Constructed — 재생성이 만든 뒤 버린다)는 넣지 않는다. 그 handle을 가리키는
+    // 장부 밖 handle은 참조 교체 전에는 없고, 버리기만 하는 묶음은 할당하지 않는다(32.78절
+    // c6a4-D1).
+    if (actor) {
+        return FindActorRecord(object)->state != ActorState::Constructed;
+    }
+
+    auto state = ReadComponentState(object);
+    return !state || state.Value() != ComponentState::Constructed;
+}
+
+Result<void> World::ReserveRegenerationEnded(Span<const ObjectHandle> actors,
+                                             Span<const ObjectHandle> components) noexcept {
+    usize count = 0;
+    for (const ObjectHandle actor : actors) {
+        count += RecordsRegenerationEnd(actor, true) ? 1 : 0;
+    }
+
+    for (const ObjectHandle component : components) {
+        count += RecordsRegenerationEnd(component, false) ? 1 : 0;
+    }
+
+    if (count == 0) {
+        return Result<void>::Success();
+    }
+
+    return regenerationEnded_.Reserve(regenerationEnded_.Count() + count);
+}
+
+void World::RecordRegenerationEnded(Span<const ObjectHandle> actors,
+                                    Span<const ObjectHandle> components) noexcept {
+    // 중복은 AlreadyPresent일 뿐이고 용량은 확보했다.
+    for (const ObjectHandle actor : actors) {
+        if (RecordsRegenerationEnd(actor, true)) {
+            static_cast<void>(regenerationEnded_.Add(actor));
+        }
+    }
+
+    for (const ObjectHandle component : components) {
+        if (RecordsRegenerationEnd(component, false)) {
+            static_cast<void>(regenerationEnded_.Add(component));
+        }
+    }
 }
 
 Result<void> World::AddRegenerationHandleListener(RegenerationHandleListener listener,
@@ -638,15 +709,19 @@ Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) no
     }
 
     // 같은 Entity의 놓지 않은 자리는 앞 묶음이 놓지 않은 것이다(계약 위반 — 크게 알리고 놓는다).
-    // 끝내는 Actor가 그 자리를 채운 새 Actor(Constructed)면 처리기가 그 Actor를 버리는 것이다
+    // 끝내는 Actor가 그 자리를 채운 새 Actor이고 Constructed면 처리기가 그 Actor를 버리는 것이다
     // (기록할 수 없는 Actor라 다시 만들 대상이 아니다 — 28장 32.77절 c6a3-D1): 레코드 삭제가 자리를
     // 채우지 않음으로 되돌리고(UnfillRegenerationSlot — 그 Actor가 목록에서 다시 빠진다) 새 자리는
     // 만들지 않는다. 장부 칸은 새 레코드에 있어 레코드 삭제가 보통처럼 release를 한 번 부른다.
     for (const ObjectHandle actor : actors) {
         const ActorRecord* entry = FindActorRecord(actor);
+        // 생성을 끝낸 새 Actor는 버리기가 아니다(32.79절 c6a4 리뷰 should 1 — 그 자리를 그대로 두면
+        // 같은 Entity에 열린 자리가 둘이 되어 장부 칸이 엉뚱한 자리에 남는다).
+        const bool discarding = entry->state == ActorState::Constructed;
         for (usize index = 0; index < regenerationSlots_.Size(); ++index) {
             RegenerationSlot& stale = regenerationSlots_[index];
-            if (stale.released || stale.entity != entry->entityId || stale.fresh == actor) {
+            if (stale.released || stale.entity != entry->entityId ||
+                (discarding && stale.fresh == actor)) {
                 continue;
             }
 
@@ -815,10 +890,15 @@ Result<void> World::EndActorsForRegeneration(Span<const ObjectHandle> actors) no
         return checked;
     }
 
+    if (auto reserved = ReserveRegenerationEnded(actors, {}); !reserved) {
+        return reserved;
+    }
+
     if (auto prepared = PrepareRegenerationSlots(actors); !prepared) {
         return prepared;
     }
 
+    RecordRegenerationEnded(actors, {});
     return EndActorsNow(actors);
 }
 
@@ -827,6 +907,11 @@ Result<void> World::EndComponentsForRegeneration(Span<const ObjectHandle> compon
         return checked;
     }
 
+    if (auto reserved = ReserveRegenerationEnded({}, components); !reserved) {
+        return reserved;
+    }
+
+    RecordRegenerationEnded({}, components);
     return EndComponentsNow(components);
 }
 
@@ -836,10 +921,15 @@ Result<void> World::EndForRegeneration(Span<const ObjectHandle> actors,
         return checked;
     }
 
+    if (auto reserved = ReserveRegenerationEnded(actors, components); !reserved) {
+        return reserved;
+    }
+
     if (auto prepared = PrepareRegenerationSlots(actors); !prepared) {
         return prepared;
     }
 
+    RecordRegenerationEnded(actors, components);
     // 끝나는 component의 hook이 낸 파괴 요청은 대기일 뿐이다 — 묶음의 Actor는 파괴 대기여도
     // 끝낸다(다시 검사하지 않는다).
     if (auto ended = EndComponentsNow(components); !ended) {
