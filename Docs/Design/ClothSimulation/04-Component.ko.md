@@ -38,7 +38,7 @@ Rocks에는 끝 단계(end tick group)·병렬 tick이 없다. 같은 순서를 
    - 보이는지 판정(UE: `VisibilityBasedAnimTickOption`이 AlwaysTickPose 계열이거나 최근 렌더됨 — Rocks는 skeletal 애니메이션 tick 판정과 같은 값을 쓴다)이 거짓이면 `TeleportAndReset`만 걸고 끝.
    - 앞 프레임 작업이 남아 있으면 기다린다(UE `HandleExistingParallelClothSimulation`).
    - 문맥 채우기(4.3절), worker 작업 보내기(`WorkerScheduler` — 한 컴포넌트 한 작업).
-2. **물리 섞기 중**(skeletal이 시뮬레이션·물리 섞기 중이라 end physics 콜백이 등록된 경우 — 물리 9.5절 PH9d2): UE는 천 tick에 end physics tick 선행을 건다(`SMC:808` — "we are doing physics blending so we should wait for its results"). Rocks는 그때 천 시작을 PostPhysics 항목으로 옮긴다(end physics 마무리 뒤).
+2. **물리 섞기 중**(skeletal이 시뮬레이션·물리 섞기 중이라 end physics 콜백이 등록된 경우 — 물리 9.5절 PH9d2): UE는 천 tick에 end physics tick 선행을 건다(`SMC:808` — "we are doing physics blending so we should wait for its results"). Rocks 선행 늦춤(엔진 런타임 15장 ERD3)은 다음 프레임부터 적용되어, 섞기가 시작되는 첫 프레임에 천이 물리 마무리 전에 시작한다. 그래서 늦춤을 쓰지 않고 시작 항목을 둘 둔다(CXD14): PrePhysics 항목과 PostPhysics 항목(end physics 마무리 뒤). 그 프레임에 PrePhysics 항목이 섞기 여부를 판정해, 섞기 중이면 시작을 PostPhysics 항목에 넘긴다. 아니면 PostPhysics 항목은 할 일 없이 끝난다.
 3. **합류.** `waitForParallelClothTask`(또는 CVar `physics.cloth.waitForTask`)면 PostPhysics 처음 항목이 기다리고 결과를 되돌린다(그 뒤 PostPhysics 항목이 결과를 본다 — UE `DontCompleteUntil`과 같은 관찰). 아니면 PreRender에서 렌더 상태 보내기 전에 기다린다(UE `TG_LastDemotable` 끝 tick). 합류 항목도 컴포넌트가 등록한다(같은 단계 선행 규칙 안).
 4. **되돌림.** 합류가 끝나면 게임 스레드에서 결과를 컴포넌트에 쓴다(UE `WritebackClothingSimulationData` — leader pose면 bone map이 비었을 때 비움).
 
@@ -48,7 +48,11 @@ Rocks에는 끝 단계(end tick group)·병렬 tick이 없다. 같은 순서를 
 
 - 진행 가능(UE `CanSimulateClothing` — `SMC:871–889`): 메시 있음, `allowClothActors`, CVar `physics.cloth.enabled`, LOD 문턱 통과, 메시에 쓰이는 천 있음, (전용 서버 아님 — 1.3절). 진행(`ShouldRunClothTick`): 가능 + 일시 정지 아님 + 예측 LOD에 활성 천 있음.
 - 천 만들기(UE `RecreateClothingActors` — `SMCP:3132–3205`): 등록된 컴포넌트, World가 물리를 진행할 때(UE `bShouldSimulatePhysics` — Rocks는 World 물리 장면이 있고 진행 중), 허용 칸·CVar. 메시 변경·등록·`RecreateClothingActors` 호출 때 다시 만든다. 만들 때 결과를 한 번 쓴다(UE와 같음).
-- 문맥(UE `FillContextAndPrepareTick`): delta, 컴포넌트 transform(double)·이전 transform, 본 행렬(쓰는 본만), 기준 본, 예측 LOD, teleport 모드, 중력, 바람, 천 데이터 physics asset 원소 본 transform, 외부 충돌 형상(3.8절), `clothMaxDistanceScale`·`clothVelocityScale`, interactor 바뀐 값. 문맥은 컴포넌트가 가진 버퍼 둘을 번갈아 쓴다(작업이 읽는 동안 다음 프레임을 채우지 않는다 — 앞 작업 합류 뒤 채운다).
+- hitch 처리(UE `FillDeltaSeconds`·`FillTeleportMode` — `CRC/Private/ClothingSimulation.cpp:166–182`):
+  - delta는 min(delta, 최대 물리 delta)로 자른다(최대 물리 delta 1/30 — 3.6절).
+  - delta > 최대 물리 delta × `physics.cloth.maxDeltaTimeTeleportMultiplier`(1.5)이면 `Teleport`(3.6절).
+  - 관성 비율 = clamp(`clothVelocityScale`, 0, `physics.cloth.maxVelocityScale`(1)) × min(delta, 최대)/delta. teleport 모드이거나 delta가 0이면 0이다.
+- 문맥(UE `FillContextAndPrepareTick`): 자른 delta와 관성 비율, 컴포넌트 transform(double)·이전 transform, 본 행렬(쓰는 본만), 기준 본, 예측 LOD, teleport 모드, 중력, 바람, 천 데이터 physics asset 원소 본 transform, 외부 충돌 형상(3.8절 — 외부 충돌 공간), `clothMaxDistanceScale`, interactor 바뀐 값. 문맥은 컴포넌트가 가진 버퍼 둘을 번갈아 쓴다(작업이 읽는 동안 다음 프레임을 채우지 않는다 — 앞 작업 합류 뒤 채운다).
 
 ### 4.4 API(UE 공개 함수 — `SkeletalMeshComponent.h:1371–1700, 2556–2760`)
 
@@ -63,7 +67,7 @@ Rocks에는 끝 단계(end tick group)·병렬 tick이 없다. 같은 순서를 
 | `GetClothingSimulationInteractor(name)` | 같음 | 4.6절 |
 | `GetCurrentClothingData`(게임 스레드) | `GetCurrentClothingData_GameThread` | `waitForParallelClothTask`가 거짓이면 Warning 한 번 + 빈 결과 + 다음 프레임부터 기다리게 켬(UE와 같은 동작 — 계약 위반을 크게 알림) |
 | `GetClothSimulatedPosition(dataIndex, vertex, out)` | `GetClothSimulatedPosition_GameThread(AssetGuid, …)` | 번호로(2.1절) |
-| `AddClothCollisionSource(component, physicsAsset)`·`RemoveClothCollisionSources(component)`·`RemoveClothCollisionSource(component, physicsAsset)`·`ResetClothCollisionSources` | 같음 | 원천 추가는 천 시작 항목에 원천 컴포넌트 주 tick 선행을 건다(UE — 원천 pose가 먼저). 같은 단계가 아니면 거부(Error — Rocks 선행 규칙). 원천이 사라지면 그 항목은 건너뜀 |
+| `AddClothCollisionSource(component, physicsAsset)`·`RemoveClothCollisionSources(component)`·`RemoveClothCollisionSource(component, physicsAsset)`·`ResetClothCollisionSources` | 같음 | 원천 추가는 천 시작 항목에 원천 컴포넌트 주 tick 선행을 건다(UE — 원천 pose가 먼저). 원천이 더 늦은 단계면 엔진 런타임 15장 늦춤을 따른다(UE도 선행에 따라 group을 늦춘다). 늦춤은 다음 프레임부터라, 추가한 프레임에는 원천의 앞 프레임 pose로 모은다(문서화된 한 프레임 차이). 원천의 pose 확정 알림이 외부 충돌 다시 모으기 표지를 건다(3.8절 — 알림은 CX7에서 SkeletalMeshComponent에 더한다). 원천이 사라지면 그 원천은 건너뜀 |
 | `SetTeleportDistanceThreshold`·`SetTeleportRotationThreshold`와 getter | 같음 | |
 | `WaitForExistingParallelClothSimulation` | `WaitForExistingParallelClothSimulation_GameThread` | |
 
@@ -79,8 +83,11 @@ Rocks에는 끝 단계(end tick group)·병렬 tick이 없다. 같은 순서를 
 | `physics.cloth.waitForTask` | `p.ClothPhysics.WaitForParallelClothTask` | 0 |
 | `physics.cloth.transformTeleport` | `p.ClothPhysics.OnUpdateTransformTeleport` | 1 |
 | `physics.cloth.teleportOverride`·`resetAfterTeleport`·`teleportDistanceThreshold`·`teleportRotationThreshold` | `p.Cloth.TeleportOverride` 외 셋 | 0·1·300·0 |
+| `physics.cloth.maxDeltaTimeTeleportMultiplier` | `p.Cloth.MaxDeltaTimeTeleportMultiplier`(`CRC/Private/ClothingSimulation.cpp:17–21`) | 1.5 |
+| `physics.cloth.maxVelocityScale` | `p.Cloth.MaxVelocityScale`(같은 파일 `:23–28` — 0이면 관성 없음) | 1 |
+| `physics.cloth.disableTimeDependentIterations` | `p.ChaosCloth.Solver.DisableTimeDependentNumIterations`(`ChaosClothingSimulationSolver.cpp:65, 83`) | 0 |
 
-UE `p.ClothPhysics.UseEndTickWait`(끝 tick 대신 end-of-frame 기다림 끄기 스위치)·`TickWithMontages`(옛 동작)는 들이지 않는다 — Rocks 합류 자리는 하나다(4.2절). 품질 묶음(CVarGroup) 연결은 CVar 체계 규칙대로.
+UE `p.ClothPhysics.UseEndTickWait`(끝 tick 대신 end-of-frame 기다림 끄기 스위치)·`TickWithMontages`(옛 동작)는 들이지 않는다 — Rocks 합류 자리는 하나다(4.2절). `p.ChaosCloth.UseLegacyEvolution`(legacy 경로만 — CXD13)·`p.ChaosCloth.Solver.UseVelocityScale`(늘 곱함 — 3.5절)도 들이지 않는다. 품질 묶음(CVarGroup) 연결은 CVar 체계 규칙대로.
 
 ### 4.6 interactor(UE `UClothingSimulationInteractor`·`UChaosClothingSimulationInteractor`·`UChaosClothingInteractor`)
 
