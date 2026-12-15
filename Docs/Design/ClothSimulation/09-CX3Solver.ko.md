@@ -269,7 +269,7 @@ legacy 경로에서 생기는 구속만 적는다. XPBD·비등방 갈래는 생
   5. 기준 길이 = |x_i1 − ((x_i2 − x_i3) × b + x_i3)|다.
 - **색칠(UE `ComputeGraphColoringParticlesOrRange` — 결과 적용 순서를 정한다).** 구속을 목록 순서로 보며, 동적 꼭짓점들이 이미 쓴 색이 아닌 가장 작은 색(0부터)을 준다. 그 색은 **모든** 꼭짓점(고정 포함)의 사용 색에 더한다. 그다음 구속을 색 오름차순, 같은 색 안에서는 원래 순서로 다시 늘어놓는다(기준 길이·bary도 같이).
   - 가장자리 spring·면적은 한 번 색칠한다.
-  - UE는 굽힘 spring을 두 번 색칠한다(기반 생성자 `bInitColor` 기본 참과 `FPBDBendingSpringConstraints` 생성자 본문). 두 번째 색칠은 첫 결과와 같은 순서를 만든다. 색 k를 받은 구속을 막은 앞 구속은 모두 색 < k라 다시 칠해도 앞에 오고, 같은 색 구속은 동적 입자를 공유하지 않기 때문이다. Rocks는 한 번 칠한다.
+  - UE는 굽힘 spring을 두 번 색칠한다(기반 생성자 `bInitColor` 기본 참과 `FPBDBendingSpringConstraints` 생성자 본문). 두 번째 색칠은 첫 결과와 같은 순서를 만든다. 색 k를 받은 구속을 막은 앞 구속은 모두 색 < k라 다시 칠해도 앞에 오고, 같은 색 구속은 동적 입자를 공유하지 않기 때문이다. 이 논증은 두 색칠 사이에 invM이 같고(같은 생성자 안이다) 재배치가 색 안에서 원래 순서를 지킬 때 성립한다(UE·Rocks 모두 그렇다). Rocks는 한 번 칠한다.
   - UE shipping·test 빌드는 구속이 100개 이하이면 색칠하지 않는다(개발 빌드는 늘 색칠). Rocks는 늘 색칠한다(CXD19).
   - 같은 색 안의 구속은 동적 입자를 공유하지 않는다. 그래서 한 스레드로 차례로 적용해도 UE 병렬 적용과 같은 결과다.
 
@@ -309,6 +309,7 @@ legacy 경로에서 생기는 구속만 적는다. XPBD·비등방 갈래는 생
 - **기준 길이.** `componentToSolver` scale 2로 더하면 기준 길이 2배다. LOD 전환 뒤에도 기준 길이는 그대로다(9.2.4 2).
 - **켜짐.** 강성 0·0이면 구속 없음, `useBendingElements` 참이면 굽힘 spring 없음, 실행 중 low·high를 바꾸면 다음 Step의 표가 바뀜.
 - **진행.** 고정 윗변 정사각형 격자가 중력 아래 매달려 가장자리 길이가 기준 길이 근처에 머문다(강성 1, 반복 10). 결정성(두 solver 비트 같음).
+- **되돌림·중복.** `AddCloth`의 n번째 할당이 실패할 때마다 `OutOfMemory`이고 solver는 그대로다(굽힘 요소 포함 모든 할당 자리). 반대 감기 삼각형 둘의 면적 구속은 하나다. 제거 뒤 목록의 면적 map 번호(golden). 실행 중 강성 0·0은 구속이 남아도 구속 없는 천과 비트 같다.
 
 ### 9.5 CX3c — 굽힘 요소(dihedral)
 
@@ -323,7 +324,7 @@ legacy 경로에서 생기는 구속만 적는다. XPBD·비등방 갈래는 생
 | --- | --- | --- | --- |
 | 굽힘 강성 | `bendingStiffnessWeighted` | `BendingStiffness` | PBD 강성(9.4.2) |
 | buckling 강성 | `bucklingStiffnessWeighted` | `BucklingStiffness` | PBD 강성(9.4.2) |
-| buckling 비율 | `bucklingRatio`(low = high, [0, 1]로 자름) | 없음(UE 대상 목록에 없다 — 표 1칸) | weight map 값(강성 식 없이 그대로) |
+| buckling 비율 | `bucklingRatio`(low = high, [0, 1]로 자름) | 없음(표 1칸 — legacy 변환이 `AddValue`만 하고 `SetStringValue`를 하지 않아 map 이름이 빈 문자열이다(`ChaosClothingSimulationConfig.cpp:98`). `EChaosWeightMapTarget`에도 대상이 없다) | weight map 값(강성 식 없이 그대로 — `ApplyValues`, 표[0] = 자른 low) |
 | 평평함 비율 | `flatnessRatio` | `FlatnessRatio` | rest angle 만들 때만(animatable 아님) |
 
 - 강성 둘과 buckling 비율은 `Step`마다 천 설정에서 읽는다(9.4.1과 같다). 평평함은 `AddCloth` 때만 읽는다.
@@ -331,12 +332,12 @@ legacy 경로에서 생기는 구속만 적는다. XPBD·비등방 갈래는 생
 
 #### 9.5.2 목록과 rest angle
 
-1. 요소 목록은 9.4.3 건너 가장자리 1·2의 요소 (e0, e1, p, q) 전체다(UE `GetUniqueAdjacentElements` — 가장자리 첫 순서, 가장자리 안 항목 쌍 순서). 정리는 Valence 2 쌍 집합이 아니다. 네 입자가 모두 고정인 요소만 버리고 순서는 그대로 둔다(`TrimKinematicConstraints`). 중복 제거는 하지 않는다.
+1. 요소 목록은 9.4.3 건너 가장자리 1·2의 요소 (e0, e1, p, q) 전체다(UE `GetUniqueAdjacentElements` — 가장자리 첫 순서, 가장자리 안 항목 쌍 순서). 정리는 Valence 2 쌍 집합이 아니다. 네 입자가 모두 고정인 요소만 버리고 순서는 그대로 둔다(`TrimKinematicConstraints`). 중복 제거는 하지 않는다. p = q 요소(같은 세 정점을 반대 감기로 가진 삼각형 둘 — 9.4.3)도 남는다. 그 요소는 N2 = −N1이라 각도 π이고, 평평함 1이면 rest 0이라 겹친 두 삼각형을 펴려 한다(UE와 같다).
 2. rest angle은 `AddCloth`의 시작 pose x로 정리 직후 목록 순서에서 만든다(UE `CalculateFlatnessRestAngles`).
    - LOD 입자 수와 길이가 같은 `FlatnessRatio` map이 없고 low = 1이면 모두 0이다.
    - 요소마다 평평함 = clamp(v, 0, 1)이다. map이 있으면 v = low + ((high − low) × (m(e0) + m(e1))) × 0.5(map 값은 자르지 않는다), 없으면 v = low다.
    - rest = clamp((1 − 평평함) × 각도(x_e0, x_e1, x_p, x_q), −π, π)다.
-3. 요소가 100개를 넘을 때만 색칠한다(UE `Chaos_Bending_ParallelConstraintCount` 100 — 모든 빌드). 색칠은 9.4.3과 같은 greedy(꼭짓점 넷)이고 rest angle도 같이 옮긴다. 100개 이하면 1의 순서 그대로 적용한다.
+3. 요소 수와 무관하게 늘 색칠한다(CXD19를 굽힘 요소까지 넓힘). UE `FPBDBendingConstraints::InitColor`는 문턱(`Chaos_Bending_ParallelConstraintCount` 100)을 `UE_BUILD_SHIPPING || UE_BUILD_TEST` 안에서만 본다. 개발 빌드는 늘 색칠하고, `Apply`는 100개 이하면 그 (색칠된) 목록을 차례로 돈다. 색칠은 9.4.3과 같은 greedy(꼭짓점 넷)이고 rest angle도 같이 옮긴다.
 4. 강성 번호(9.5.1)는 3 뒤의 목록으로 만든다.
 
 #### 9.5.3 각도·기울기
@@ -345,7 +346,7 @@ legacy 경로에서 생기는 구속만 적는다. XPBD·비등방 갈래는 생
 
 - `SafeNormal`(v)은 UE `GetSafeNormal`이다(CX3a `cloth_math::GetSafeNormal` — |v|² = 1이면 v, < 1e-8이면 0, 아니면 v × (1 / sqrt(|v|²))).
 - `SafeDivide`(a, d)는 d > 1e-8이면 a / d, 아니면 0이다.
-- **Atan2**(y, x)는 UE `FGenericPlatformMath::Atan2(float)`의 최소최대 다항식을 그대로 옮긴다(`Core/Private/GenericPlatform/GenericPlatformMath.cpp:33–76` — 7항 계수, max(|x|, |y|) = 0이면 0, 부호·사분면 보정 순서 그대로). float 연산만 쓰고 빌드가 FMA 축약을 끄므로(`-ffp-contract=off`) UE와 비트가 같다(CXD21).
+- **Atan2**(y, x)는 Core `math::Atan2(float)`(`PlatformMath::Atan2` — UE `FGenericPlatformMath::Atan2(float)`의 최소최대 다항식을 계수·연산 순서·분기까지 그대로 옮긴 공용 함수, `GenericPlatformMath.cpp:33–76`)다. float 연산만 쓰고 두 빌드가 모두 FMA 축약을 끄므로(Rocks `-ffp-contract=off`, UE UBT 기본 `FPSemanticsMode::Precise` — clang `-ffp-contract=off`, VC `/fp:precise`) UE와 비트가 같다(CXD21). 조건: UE C++ 갈래 기준이다(ISPC 갈래의 atan2는 따로다). denormal 처리(FTZ·DAZ)가 같아야 한다(비율 t1/t0 < 약 1e-19면 t4가 subnormal이다). 부호 판정이 `y < 0`·`x < 0`이라 −0은 양수 쪽이다: Atan2(−0, −1) = +π(std `atan2`는 −π). NaN 입력만 UE와 다르지만(Rocks는 NaN 전파) 각도의 입력은 clamp를 거쳐 NaN이 아니다.
 - **각도**(P1, P2, P3, P4) — `CalcAngle`:
   - N1 = SafeNormal(Cross(P1 − P3, P2 − P3)), N2 = SafeNormal(Cross(P2 − P4, P1 − P4)), E = SafeNormal(P2 − P1)다.
   - cos = clamp(Dot(N1, N2), −1, 1), sin = clamp(Dot(Cross(N2, N1), E), −1, 1)이다. clamp는 UE `FMath::Clamp`라 NaN은 위 끝이다.
@@ -370,12 +371,13 @@ legacy 경로에서 생기는 구속만 적는다. XPBD·비등방 갈래는 생
 
 #### 9.5.5 시험
 
-- **Atan2.** 여덟 방향·축 위·(0, 0)·작은 비율 입력이 UE 다항식 golden(float 손 계산)과 비트 같고, double `atan2`와 상대 오차 7.2e-7 안이다.
-- **각도.** 평평한 정사각형 0, 90° 접힘 ±π/2(부호는 접는 쪽), 퇴화 삼각형 0.
+- **Atan2.** golden·signed zero·double 비교는 Core `PlatformMathTests`가 본다(공용 함수라 천 시험에서 되풀이하지 않는다). 천 시험은 각도 시험의 π·±π/2·0으로 쓰임을 확인한다.
+- **각도.** 평평한 정사각형 0, 90° 접힘 ±π/2(부호는 접는 쪽), 퇴화 삼각형 0, p = q 요소 π. 1e-8 < |C| < 1e-4(|C|² < 1e-8)인 작은 삼각형은 각도 0(GetSafeNormal이 0)이지만 기울기는 0이 아니다(이동 golden).
 - **목록.** 정사각형 요소 (1, 2, 0, 3), 네 입자 고정 요소만 버림·순서 유지, 비다양체 가장자리의 모든 쌍.
-- **rest angle.** map 없는 low 1 → 0, low 0.5 → 각도의 절반, `FlatnessRatio` map 평균, 길이 다른 map은 없음.
-- **색칠 문턱.** 요소 100개면 원래 순서, 101개면 색칠 순서(golden).
-- **buckled.** 비율 0이면 늘 거짓, 비율 1이면 rest보다 더 접힐 때 참, 그때 buckling 강성을 쓴다.
-- **적용 golden.** 요소 하나의 네 입자 이동(float 같은 식), Δ의 π/4 자르기, 분모 ≤ 1e-8이면 움직이지 않음.
+- **rest angle.** map 없는 low 1 → 0, low 0.5 → 각도의 절반, `FlatnessRatio` map 평균, 길이 다른 map은 없음. map 값이 [0, 1] 밖이어도 자르지 않고 최종 평평함만 자른다. map이 있고 low 1·high 0이면 지름길을 타지 않는다(rest ≠ 0).
+- **색칠.** 요소 수와 무관하게(100개 이하도) 색칠 순서이고 rest angle이 같이 옮겨진다.
+- **buckled.** 비율 0이면 늘 거짓, 비율 1이면 rest보다 더 접힐 때 참, 그때 buckling 강성을 쓴다. 판정은 p가 아니라 x로 한다(x ≠ p인 입력).
+- **강성 번호.** 굽힘·buckling 번호는 공유 가장자리 (e0, e1)의 map 값이다(offset ≠ 0). map이 한쪽에만 있으면 `HasWeightMap`이 강성마다 따로다.
+- **적용 golden.** 요소 하나의 네 입자 이동(float 같은 식), Δ의 π/4 자르기, 분모 ≤ 1e-8이면 움직이지 않음, 고정 입자는 (S × 0) × g를 거쳐도 비트가 그대로.
 - **켜짐.** 굽힘 0·buckling > 0이면 요소가 켜지고 굽힘 spring은 없다. `useBendingElements` 거짓이면 요소가 없다.
-- **진행.** 90° 접힌 두 삼각형(한쪽 고정)이 평평함 1에서 평평해지고, 평평함 0에서 접힌 채 머문다. 결정성.
+- **진행.** 90° 접힌 두 삼각형(한쪽 고정)이 평평함 1에서 평평해지고, 평평함 0에서 접힌 채 머문다. 결정성. 실행 중 buckling 비율·강성 변경이 다음 `Step`에 반영된다. LOD 전환 뒤에는 활성 LOD의 요소만 적용된다.
