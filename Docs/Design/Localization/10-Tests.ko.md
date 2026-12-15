@@ -56,6 +56,8 @@
 | 메모리 안 catalog(LZ3a) | 항목 `MaxCatalogEntries`개에서 조회가 이진 탐색(작업량 1 — 한도 4는 실패·5는 성공, 정렬 순서의 처음·끝 항목), 하나 더 많으면 CapacityExceeded, 정렬 안 된 입력의 모든 항목·high가 같으면 low로 가름·없음·낡음, 멀리 떨어진 중복 AlreadyExists, 하드 상한보다 큰 한도 InvalidArgument, 한도 기본값이 상수, 할당 실패마다 남는 것 없음, 사슬 단계마다 작업량 1(빈 단계 0), 정렬상 마지막 항목의 빈 번역·번역이 모두 빈 catalog |
 | 이진 catalog | 쓰기·읽기 왕복, 결정적 byte, 손상(표지·판·해시·오프셋 범위·정렬 순서·중복·UTF-8) CorruptData |
 | 부트 | 시작 화면이 부트 TextService로 문구를 품, TextService 없는 Application의 해석은 Fatal |
+| 키 보기 데이터(LZ3k2a) | `CollectTextKeyParts`: 코드 문구 하나, Format의 패턴 다음 인자 순(중첩 Format 포함), 같은 노드 한 번, FromValue·Invariant·숫자 빠짐, `maxParts` 넘으면 멈춤과 `truncated`, 저장된 Localized(키 없음). `DescribeTextKeyPart`: 원문 언어 `source`, pseudo `pseudo`, 맞는 번역 `translated`, 다른 revision만 `stale`, 없음 `missing`, 공급자가 확정 전이라 하면 `unaccepted`. TextService: 확정 전 항목(빈 `translatedFrom`·손으로 고친 낡은 항목)이 `IsUnacceptedText` 참, 확정 항목·원문 언어·다른 언어로 바꾼 뒤는 거짓, 파일을 고쳐 다시 읽으면 집합이 바뀜, 사슬(ko-KR → ko)의 확정 전도 참 |
+| 키 보기 UI(LZ3k2b) | `ShowToolTipAt`: 지연 없이 열림·위치·열린 툴팁 대체·무효 사용자와 빈 내용 InvalidArgument·포인터 이동으로 닫힘. `TextKeyViewer`: 레이블 위 `Ctrl+Alt+K`가 툴팁 줄(키·영역·상태)을 열고 소비, 버튼 안 레이블(맞은 요소 아래에서 찾음), 레이블 밖 빈 자리는 조상 쪽, 묶이지 않은 레이블·포인터 위치 없음은 툴팁 없이 소비·Info, 수정키가 다르거나 반복 KeyDown은 소비하지 않음, 다른 키는 그대로 지나감, 부분 8개 넘음 `…and more`, 값 문구 `Not localized`. UiDemo self-test가 실제 창에서 단축키 툴팁을 열고 스냅샷으로 확인 |
 
 ### 10.3 도구 (LZ3·LZ5·LZ6)
 
