@@ -76,8 +76,8 @@ public:
     Result<TerrainEditAccess> ReadHeightAlpha(const Guid& layerGuid, const TerrainVertexRect& rect,
                                               Span<uint16> out) const noexcept;
 
-    // edit layer의 칠 layer weight를 읽는다. 평면이 없는 component는 0이다. 실패는 ReadHeights와
-    // 같다.
+    // edit layer의 칠 layer weight를 읽는다. 평면이 없는 component는 0이다. 실패: ReadHeights와
+    // 같고, null layerInfo도 InvalidArgument다.
     Result<TerrainEditAccess> ReadWeights(const Guid& layerGuid, const AssetId& layerInfo,
                                           const TerrainVertexRect& rect,
                                           Span<uint8> out) const noexcept;
@@ -86,8 +86,8 @@ public:
     Result<TerrainEditAccess> ReadMergedHeights(const TerrainVertexRect& rect,
                                                 Span<uint16> out) const noexcept;
 
-    // 병합 결과의 칠 layer weight를 읽는다. 평면이 없는 component는 0이다. 실패는
-    // ReadMergedHeights와 같다.
+    // 병합 결과의 칠 layer weight를 읽는다. 평면이 없는 component는 0이다. 실패:
+    // ReadMergedHeights와 같고, null layerInfo도 InvalidArgument다.
     Result<TerrainEditAccess> ReadMergedWeights(const AssetId& layerInfo,
                                                 const TerrainVertexRect& rect,
                                                 Span<uint8> out) const noexcept;
@@ -113,8 +113,9 @@ public:
                                                Span<const uint16> values) noexcept;
 
     // edit layer의 칠 layer weight를 쓴다. 평면이 없는 component에는 0이 아닌 값을 쓸 때만 평면을
-    // 만들고, 쓴 뒤 component 평면이 전부 0이면 평면(alpha 평면 포함)을 뺀다(UE SetAlphaData의
-    // DeleteLayerIfAllZero). 칠 제한·다른 layer 맞춤(5.6절)은 하지 않는다(TN8). 실패:
+    // 만들고(alpha 평면 없이 — alpha 1·더하기), 쓴 뒤 component 평면이 전부 0이면 평면을 뺀다(UE
+    // SetAlphaData의 DeleteLayerIfAllZero). alpha 평면이 있는 weight 평면은 0이어도 섞기 표지로
+    // 병합을 바꾸므로 빼지 않는다. 칠 제한·다른 layer 맞춤(5.6절)은 하지 않는다(TN8). 실패:
     // WriteHeights와 같고, null layerInfo도 InvalidArgument다.
     Result<TerrainEditAccess> WriteWeights(const Guid& layerGuid, const AssetId& layerInfo,
                                            const TerrainVertexRect& rect,
@@ -122,16 +123,18 @@ public:
 
     // component 경계의 겹친 정점을 맞춘다(2.3절). 정점마다 그 정점을 가진 component 가운데
     // sectionBase가 행 우선으로 가장 작은 것의 값이 기준이고, layer 높이·height alpha·edit layer
-    // weight·병합 높이·법선 X·Y·병합 weight를 맞춘다(없는 height alpha·weight 평면은 0 — 기준에 0
-    // 아닌 값이 있으면 평면을 만든다). 어긋난 (component, 기준 component, 평면)마다 Error 로그
-    // 하나(terrainName, 두 sectionBase, 평면, 첫 어긋난 정점, 맞춘 수)를 남긴다. sink는 부르지
-    // 않는다. 맞춘 값 수(평면마다 센다)를 돌려준다. 실패: 할당 실패는 OutOfMemory(이미 맞춘 평면은
-    // 그대로 둔다 — 다시 부르면 이어서 맞춘다).
+    // weight와 그 alpha·병합 높이·법선 X·Y·병합 weight를 맞춘다. 없는 height alpha·weight 평면은
+    // 0, 없는 weight alpha 평면은 alpha 1·더하기(TerrainAlphaCodec::PackedOpaqueAdditive)로 보고,
+    // 기준에 그와 다른 값이 있으면 평면을 만든다. 어긋난 (component, 기준 component, 평면)마다
+    // Error 로그 하나(terrainName, 두 sectionBase, 평면, 첫 어긋난 정점, 맞춘 수)를 남긴다. sink는
+    // 부르지 않는다. 맞춘 값 수(평면마다 센다)를 돌려준다. 실패: 할당 실패는 OutOfMemory(이미 맞춘
+    // 평면은 그대로 둔다 — 다시 부르면 이어서 맞춘다).
     Result<usize> ReconcileSharedVertices(StringView terrainName) noexcept;
 
     // 모든 component에서 전부 0인 weight 평면(edit layer weight와 병합 weight)을 뺀다(UE
-    // DeleteUnusedLayers). 병합 결과를 넣은 뒤 부른다. 읽는 값은 바뀌지 않으므로 sink는 부르지
-    // 않는다. 뺀 평면 수를 돌려준다.
+    // DeleteUnusedLayers). alpha 평면이 있는 edit layer weight 평면은 병합을 바꿀 수 있어 남긴다.
+    // 병합 결과를 넣은 뒤 부른다. 읽는 값·병합 결과는 바뀌지 않으므로 sink는 부르지 않는다. 뺀
+    // 평면 수를 돌려준다.
     usize RemoveUnusedPaintLayers() noexcept;
 
 private:
@@ -145,6 +148,12 @@ private:
         int32 maxY = 0;
     };
 
+    // 걸친 component를 도는 차례다.
+    enum class TouchOrder : uint8 {
+        RowMajor,
+        ReverseRowMajor,
+    };
+
     Result<void> ValidateRect(const TerrainVertexRect& rect, usize valueCount) const noexcept;
     const TerrainEditLayerState* FindLayerState(const Guid& layerGuid) const noexcept;
     bool Overlap(int32 componentIndex, const TerrainVertexRect& rect,
@@ -152,6 +161,11 @@ private:
     // 칸(sectionBase / componentSizeQuads)의 component 입력 번호다. 없으면 −1이다.
     int32 FindComponentAt(int64 cellX, int64 cellY) const noexcept;
     usize CountSkippedVertices(const TerrainVertexRect& rect) const noexcept;
+    // 사각형에 걸친 component마다 visit(component 번호, LocalRect)를 order 차례로 부른다. 할당하지
+    // 않는다(정의는 Private/Edit/TerrainEditDataInternal.h).
+    template <typename Visit>
+    void ForEachTouched(const TerrainVertexRect& rect, TouchOrder order,
+                        Visit&& visit) const noexcept;
     // 걸친 component를 큰 sectionBase부터 돌며 select(component 번호)가 준 평면(비면 0)을 out에
     // 복사한다. 그래서 겹친 정점은 가장 작은 sectionBase 값이 남는다. 이 파일 밖에서 쓰지 않는다
     // (정의는 TerrainEditDataRead.cpp).

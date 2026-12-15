@@ -4,6 +4,8 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "TerrainEditDataInternal.h"
+
 #include <Core/Assert.h>
 #include <TerrainTools/Edit/TerrainChangeSink.h>
 #include <TerrainTools/Edit/TerrainEditData.h>
@@ -27,16 +29,6 @@ usize WriteFindWeightsIndex(const TerrainEditLayerData& layer, const AssetId& la
     }
 
     return layer.weights.Size();
-}
-
-bool WriteIsAllZero(Span<const uint8> plane) noexcept {
-    for (const uint8 value : plane) {
-        if (value != 0) {
-            return false;
-        }
-    }
-
-    return true;
 }
 
 } // namespace
@@ -90,19 +82,16 @@ TerrainEditData::WritePlane(const Guid& layerGuid, TerrainChangePlane plane,
     // 걸친 component와 그 안 사각형(행 우선 sectionBase 순서).
     Array<int32> touched(TerrainAllocator());
     Array<LocalRect> locals(TerrainAllocator());
-    for (const int32 componentIndex : sorted_) {
-        LocalRect local;
-        if (!Overlap(componentIndex, rect, local)) {
-            continue;
-        }
-
-        if (auto pushed = touched.TryPushBack(componentIndex); !pushed) {
-            return WriteResult::Failure(pushed.Error());
-        }
-
-        if (auto pushed = locals.TryPushBack(local); !pushed) {
-            return WriteResult::Failure(pushed.Error());
-        }
+    bool outOfMemory = false;
+    ForEachTouched(rect, TouchOrder::RowMajor,
+                   [&](int32 componentIndex, const LocalRect& local) noexcept {
+                       if (!outOfMemory &&
+                           (!touched.TryPushBack(componentIndex) || !locals.TryPushBack(local))) {
+                           outOfMemory = true;
+                       }
+                   });
+    if (outOfMemory) {
+        return WriteResult::Failure(ErrorCode::OutOfMemory);
     }
 
     const int64 width = static_cast<int64>(rect.max.x) - rect.min.x + 1;
@@ -267,7 +256,9 @@ TerrainEditData::WritePlane(const Guid& layerGuid, TerrainChangePlane plane,
             }
         }
 
-        if (WriteIsAllZero(Span<const uint8>(target.Data(), target.Size()))) {
+        // alpha 평면이 있으면 0 weight도 섞기 표지로 병합을 바꾸므로 남긴다.
+        if (layer.weights[index].alpha.IsEmpty() &&
+            TerrainEditIsAllZero(Span<const uint8>(target.Data(), target.Size()))) {
             const bool erased = static_cast<bool>(layer.weights.TryRemoveAt(index));
             ROCKS_ASSERT(erased);
         }

@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
@@ -509,6 +510,16 @@ TEST(TerrainTools_EditDataCombinedAndMergedReads) {
         }
     }
 
+    // 왼쪽 component의 spline layer에만 alpha 평면(올림·내림 둘 다)을 준다.
+    constexpr uint32 AlphaSteps = 5;
+    constexpr float AlphaStep = 0.25f;
+    TerrainEditLayerData& leftSpline = fixture.Layer(0, SplineLayer);
+    REQUIRE(leftSpline.heightAlpha.TryResize(VertexCount));
+    for (uint16& alpha : leftSpline.heightAlpha) {
+        alpha = TerrainAlphaCodec::Pack(AlphaStep * static_cast<float>(random.Next() % AlphaSteps),
+                                        TerrainAlphaCodec::FlagAlphaBlend);
+    }
+
     // 겹친 정점(x = 7)은 작은 sectionBase(왼쪽) 값으로 읽는다.
     TerrainDiscardChangeSink sink;
     auto edit = fixture.Create(sink);
@@ -526,8 +537,12 @@ TEST(TerrainTools_EditDataCombinedAndMergedReads) {
             uint16 zeroAlpha[VertexCount] = {};
             for (usize index = 0; index <= selected; ++index) {
                 const TerrainEditLayerState& state = fixture.layers[index];
-                layers[index].heights = fixture.Layer(component, state.layerGuid).heights.View();
-                layers[index].heightAlpha = Span<const uint16>(zeroAlpha);
+                const TerrainEditLayerData& data = fixture.Layer(component, state.layerGuid);
+                layers[index].heights = data.heights.View();
+                layers[index].heightAlpha =
+                    data.heightAlpha.IsEmpty()
+                        ? Span<const uint16>(zeroAlpha)
+                        : Span<const uint16>(data.heightAlpha.Data(), data.heightAlpha.Size());
                 layers[index].blendMode = state.heightBlendMode;
                 layers[index].alpha = state.heightAlpha;
                 layers[index].visible = state.visible;
@@ -549,14 +564,25 @@ TEST(TerrainTools_EditDataCombinedAndMergedReads) {
         }
     }
 
-    // spline layer(LegacyAlphaBlend)에 alpha 평면이 없으면 0(표지 없음 — 앞 값 그대로).
+    // spline layer(LegacyAlphaBlend): alpha 평면이 있는 왼쪽은 값이 바뀌고, 없는 오른쪽은 0
+    // 평면(표지 없음 — 앞 값 그대로)이다.
     uint16 two[RectCount] = {};
     uint16 three[RectCount] = {};
     REQUIRE(edit.Value().ReadCombinedHeights(TopLayer, rect, two));
     REQUIRE(edit.Value().ReadCombinedHeights(SplineLayer, rect, three));
-    for (usize index = 0; index < RectCount; ++index) {
-        CHECK(two[index] == three[index]);
+    bool leftChanged = false;
+    for (int32 y = 0; y < Side; ++y) {
+        for (int32 x = 0; x < 15; ++x) {
+            const usize at = static_cast<usize>(y) * 15 + static_cast<usize>(x);
+            if (x <= Size) {
+                leftChanged = leftChanged || two[at] != three[at];
+            } else {
+                CHECK(two[at] == three[at]);
+            }
+        }
     }
+
+    CHECK(leftChanged);
 
     uint16 merged[RectCount] = {};
     REQUIRE(edit.Value().ReadMergedHeights(rect, merged));
@@ -710,6 +736,549 @@ TEST(TerrainTools_EditDataRejectInvalidArguments) {
     CHECK(!nullInfo && nullInfo.Error() == ErrorCode::InvalidArgument);
     Array<int32> touched(TerrainAllocator());
     CHECK(!edit.Value().ComponentsInRect({IntVec2(1, 0), IntVec2(0, 0)}, touched));
+
+    // weight 읽기의 null layerInfo.
+    uint8 readWeights[4] = {};
+    auto nullRead =
+        edit.Value().ReadWeights(BaseLayer, AssetId{}, {IntVec2(0, 0), IntVec2(1, 1)}, readWeights);
+    CHECK(!nullRead && nullRead.Error() == ErrorCode::InvalidArgument);
+    auto nullMerged =
+        edit.Value().ReadMergedWeights(AssetId{}, {IntVec2(0, 0), IntVec2(1, 1)}, readWeights);
+    CHECK(!nullMerged && nullMerged.Error() == ErrorCode::InvalidArgument);
+
+    // int32 전체 사각형: 정점 수 2⁶⁴가 넘쳐 0이 되어도 빈 배열을 받아들이지 않는다.
+    const TerrainVertexRect whole{
+        IntVec2(NumericLimits<int32>::Min(), NumericLimits<int32>::Min()),
+        IntVec2(NumericLimits<int32>::Max(), NumericLimits<int32>::Max())};
+    auto wholeRead = edit.Value().ReadHeights(BaseLayer, whole, Span<uint16>());
+    CHECK(!wholeRead && wholeRead.Error() == ErrorCode::InvalidArgument);
+    auto wholeWrite = edit.Value().WriteHeights(BaseLayer, whole, Span<const uint16>());
+    CHECK(!wholeWrite && wholeWrite.Error() == ErrorCode::InvalidArgument);
+    REQUIRE(edit.Value().ComponentsInRect(whole, touched));
+    REQUIRE(touched.Size() == 2);
+    CHECK(touched[0] == 0 && touched[1] == 1);
+}
+
+namespace {
+
+// 무차별 맞춤 참조의 평면 종류: edit layer마다 다섯(높이·height alpha·Grass weight·Grass weight
+// alpha·Rock weight), 그 뒤 병합 다섯(높이·법선 X·법선 Y·Grass·Rock).
+constexpr int32 EditLayerHeights = 0;
+constexpr int32 EditLayerHeightAlpha = 1;
+constexpr int32 EditLayerGrass = 2;
+constexpr int32 EditLayerGrassAlpha = 3;
+constexpr int32 EditLayerRock = 4;
+constexpr int32 EditLayerPlaneKinds = 5;
+constexpr int32 EditMergedFirst = 3 * EditLayerPlaneKinds;
+constexpr int32 EditMergedHeights = EditMergedFirst;
+constexpr int32 EditMergedNormalX = EditMergedFirst + 1;
+constexpr int32 EditMergedNormalY = EditMergedFirst + 2;
+constexpr int32 EditMergedGrass = EditMergedFirst + 3;
+constexpr int32 EditMergedRock = EditMergedFirst + 4;
+constexpr int32 EditPlaneKinds = EditMergedFirst + 5;
+constexpr uint32 EditMissingAlpha = TerrainAlphaCodec::PackedOpaqueAdditive;
+constexpr AssetId EditPaintLayers[] = {Grass, Rock};
+
+const TerrainMergedWeights* EditFindMerged(const TerrainComponentEditData& data,
+                                           const AssetId& layerInfo) noexcept {
+    for (const TerrainMergedWeights& weights : data.merged.weights) {
+        if (weights.layerInfo == layerInfo) {
+            return &weights;
+        }
+    }
+
+    return nullptr;
+}
+
+// 평면이 없을 때의 값이다(weight alpha는 alpha 1·더하기, 나머지는 0).
+uint32 EditPlaneMissing(int32 kind) noexcept {
+    return kind < EditMergedFirst && kind % EditLayerPlaneKinds == EditLayerGrassAlpha
+               ? EditMissingAlpha
+               : 0;
+}
+
+// 높이·법선처럼 늘 있는 평면은 참이다.
+bool EditPlanePresent(const TerrainComponentEditData& data, int32 kind) noexcept {
+    if (kind >= EditMergedFirst) {
+        if (kind == EditMergedGrass || kind == EditMergedRock) {
+            return EditFindMerged(data, kind == EditMergedGrass ? Grass : Rock) != nullptr;
+        }
+
+        return true;
+    }
+
+    const TerrainEditLayerData& layer = *data.FindLayer(AllLayers[kind / EditLayerPlaneKinds]);
+    const TerrainEditLayerWeights* grass = layer.FindWeights(Grass);
+    switch (kind % EditLayerPlaneKinds) {
+    case EditLayerHeightAlpha:
+        return !layer.heightAlpha.IsEmpty();
+    case EditLayerGrass:
+        return grass != nullptr;
+    case EditLayerGrassAlpha:
+        return grass != nullptr && !grass->alpha.IsEmpty();
+    case EditLayerRock:
+        return layer.FindWeights(Rock) != nullptr;
+    default:
+        return true;
+    }
+}
+
+uint32 EditPlaneValue(const TerrainComponentEditData& data, int32 kind, usize vertex) noexcept {
+    if (!EditPlanePresent(data, kind)) {
+        return EditPlaneMissing(kind);
+    }
+
+    if (kind >= EditMergedFirst) {
+        switch (kind) {
+        case EditMergedHeights:
+            return data.merged.heights[vertex];
+        case EditMergedNormalX:
+            return data.merged.normalX[vertex];
+        case EditMergedNormalY:
+            return data.merged.normalY[vertex];
+        default:
+            return EditFindMerged(data, kind == EditMergedGrass ? Grass : Rock)->weights[vertex];
+        }
+    }
+
+    const TerrainEditLayerData& layer = *data.FindLayer(AllLayers[kind / EditLayerPlaneKinds]);
+    switch (kind % EditLayerPlaneKinds) {
+    case EditLayerHeights:
+        return layer.heights[vertex];
+    case EditLayerHeightAlpha:
+        return layer.heightAlpha[vertex];
+    case EditLayerGrass:
+        return layer.FindWeights(Grass)->weights[vertex];
+    case EditLayerGrassAlpha:
+        return layer.FindWeights(Grass)->alpha[vertex];
+    default:
+        return layer.FindWeights(Rock)->weights[vertex];
+    }
+}
+
+// 작은 값 범위(같은 값·0·기본값이 자주 나오게)로 평면을 채우고, 선택 평면은 무작위로 둔다.
+bool EditFillRandomPlanes(TerrainComponentEditData& data, EditTestRandom& random) noexcept {
+    constexpr uint32 ValueRange = 3;
+    constexpr uint16 OtherAlpha = EditMissingAlpha - 4;
+    auto small = [&random]() noexcept { return random.Next() % ValueRange; };
+    for (const Guid& guid : AllLayers) {
+        TerrainEditLayerData& layer = *data.FindLayer(guid);
+        for (uint16& height : layer.heights) {
+            height = static_cast<uint16>(Flat + small());
+        }
+
+        if (random.Next() % 2 == 0) {
+            if (!layer.heightAlpha.TryResize(VertexCount)) {
+                return false;
+            }
+
+            for (uint16& alpha : layer.heightAlpha) {
+                alpha = static_cast<uint16>(small() == 0 ? small() : 0);
+            }
+        }
+
+        if (random.Next() % 2 == 0) {
+            auto grass = layer.TryAddWeights(Grass, VertexCount);
+            if (!grass) {
+                return false;
+            }
+
+            for (uint8& weight : grass.Value()->weights) {
+                weight = static_cast<uint8>(small());
+            }
+
+            if (random.Next() % 2 == 0) {
+                if (!grass.Value()->alpha.TryResize(VertexCount)) {
+                    return false;
+                }
+
+                for (uint16& alpha : grass.Value()->alpha) {
+                    alpha = small() == 0 ? OtherAlpha : static_cast<uint16>(EditMissingAlpha);
+                }
+            }
+        }
+
+        if (random.Next() % 3 == 0) {
+            auto rock = layer.TryAddWeights(Rock, VertexCount);
+            if (!rock) {
+                return false;
+            }
+
+            for (uint8& weight : rock.Value()->weights) {
+                weight = static_cast<uint8>(small() == 0 ? 1 : 0);
+            }
+        }
+    }
+
+    for (uint16& height : data.merged.heights) {
+        height = static_cast<uint16>(Flat + small());
+    }
+
+    if (!data.merged.normalX.TryResize(VertexCount) ||
+        !data.merged.normalY.TryResize(VertexCount)) {
+        return false;
+    }
+
+    for (usize vertex = 0; vertex < VertexCount; ++vertex) {
+        data.merged.normalX[vertex] = static_cast<uint8>(small());
+        data.merged.normalY[vertex] = static_cast<uint8>(small());
+    }
+
+    for (const AssetId& layerInfo : EditPaintLayers) {
+        if (random.Next() % 2 != 0) {
+            continue;
+        }
+
+        TerrainMergedWeights merged;
+        merged.layerInfo = layerInfo;
+        if (!merged.weights.TryResize(VertexCount)) {
+            return false;
+        }
+
+        for (uint8& weight : merged.weights) {
+            weight = static_cast<uint8>(small() == 0 ? small() : 0);
+        }
+
+        if (!data.merged.weights.TryPushBack(Move(merged))) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 행 우선(y 먼저, 그다음 x)으로 작은가.
+bool EditCellLess(IntVec2 left, IntVec2 right) noexcept {
+    return left.y != right.y ? left.y < right.y : left.x < right.x;
+}
+
+} // namespace
+
+// 무작위 묶음(음수 칸 포함)의 모든 평면을 정점마다 "그 정점을 가진 component 가운데 sectionBase가
+// 행 우선으로 가장 작은 것"의 원래 값과 비교한다. L·T·TL·TR 모서리, 평면 만들기(없는 값은 0,
+// weight alpha는 alpha 1·더하기), 대상에만 있는 평면을 기본값으로 맞추기, 맞춘 수를 모두 본다.
+TEST(TerrainTools_EditDataReconcileMatchesBruteForce) {
+    EditLogs logs;
+    REQUIRE(logs.ready);
+    LogInstallScope installed(logs.logs);
+    constexpr int32 Trials = 40;
+    constexpr int32 GridSide = 4;
+    constexpr int32 GridOffset = 2;
+    EditTestRandom random;
+    for (int32 trial = 0; trial < Trials; ++trial) {
+        IntVec2 cells[MaxComponents];
+        usize count = 0;
+        for (int32 y = 0; y < GridSide; ++y) {
+            for (int32 x = 0; x < GridSide; ++x) {
+                if (random.Next() % 3 != 0) {
+                    cells[count] = IntVec2(x - GridOffset, y - GridOffset);
+                    ++count;
+                }
+            }
+        }
+
+        if (count == 0) {
+            continue;
+        }
+
+        EditFixture fixture(Span<const IntVec2>(cells, count));
+        REQUIRE(fixture.ready);
+        for (usize component = 0; component < count; ++component) {
+            REQUIRE(EditFillRandomPlanes(fixture.data[component], random));
+        }
+
+        auto slot = [](usize component, int32 kind, usize vertex) noexcept {
+            return (component * EditPlaneKinds + static_cast<usize>(kind)) * VertexCount + vertex;
+        };
+
+        Array<uint32> original(TerrainAllocator());
+        Array<uint8> presentBefore(TerrainAllocator());
+        REQUIRE(original.TryResize(count * EditPlaneKinds * VertexCount));
+        REQUIRE(presentBefore.TryResize(count * EditPlaneKinds));
+        for (usize component = 0; component < count; ++component) {
+            for (int32 kind = 0; kind < EditPlaneKinds; ++kind) {
+                presentBefore[component * EditPlaneKinds + static_cast<usize>(kind)] =
+                    EditPlanePresent(fixture.data[component], kind) ? 1 : 0;
+                for (usize vertex = 0; vertex < VertexCount; ++vertex) {
+                    original[slot(component, kind, vertex)] =
+                        EditPlaneValue(fixture.data[component], kind, vertex);
+                }
+            }
+        }
+
+        TerrainDiscardChangeSink sink;
+        auto edit = fixture.Create(sink);
+        REQUIRE(edit);
+        auto reconciled = edit.Value().ReconcileSharedVertices("Grid");
+        REQUIRE(reconciled);
+
+        usize expectedFixes = 0;
+        for (usize component = 0; component < count; ++component) {
+            const IntVec2 cell = cells[component];
+            for (int32 kind = 0; kind < EditPlaneKinds; ++kind) {
+                bool needsPlane = false;
+                for (int32 y = 0; y < Side; ++y) {
+                    for (int32 x = 0; x < Side; ++x) {
+                        // 정점을 가진 component 가운데 행 우선으로 가장 작은 것.
+                        const int32 globalX = cell.x * Size + x;
+                        const int32 globalY = cell.y * Size + y;
+                        usize owner = component;
+                        for (usize other = 0; other < count; ++other) {
+                            const IntVec2 base(cells[other].x * Size, cells[other].y * Size);
+                            const bool contains = globalX >= base.x && globalX <= base.x + Size &&
+                                                  globalY >= base.y && globalY <= base.y + Size;
+                            if (contains && EditCellLess(cells[other], cells[owner])) {
+                                owner = other;
+                            }
+                        }
+
+                        const usize ownerVertex = VertexIndex(globalX - cells[owner].x * Size,
+                                                              globalY - cells[owner].y * Size);
+                        const uint32 expected = original[slot(owner, kind, ownerVertex)];
+                        const uint32 before = original[slot(component, kind, VertexIndex(x, y))];
+                        expectedFixes += before != expected ? 1 : 0;
+                        needsPlane = needsPlane || expected != EditPlaneMissing(kind);
+                        CHECK(EditPlaneValue(fixture.data[component], kind, VertexIndex(x, y)) ==
+                              expected);
+                    }
+                }
+
+                // 평면은 원래 있었거나 기본값과 다른 기대값이 있을 때만 있다(Grass weight 평면은
+                // 그 alpha 때문에도 생긴다).
+                if (kind < EditMergedFirst && kind % EditLayerPlaneKinds == EditLayerGrass) {
+                    continue;
+                }
+
+                const bool before =
+                    presentBefore[component * EditPlaneKinds + static_cast<usize>(kind)] != 0;
+                CHECK(EditPlanePresent(fixture.data[component], kind) == (before || needsPlane));
+            }
+        }
+
+        CHECK(reconciled.Value() == expectedFixes);
+        auto again = edit.Value().ReconcileSharedVertices("Grid");
+        REQUIRE(again);
+        CHECK(again.Value() == 0);
+    }
+}
+
+// ComponentsInRect·ReadHeights: 무작위 묶음·사각형(작은 것은 칸마다 찾기, 큰 것은 모든 component
+// 보기)을 무차별 참조(정점 범위 겹침·행 우선 순서, 겹친 정점은 가장 작은 sectionBase 값, 없는
+// 정점은 그대로)와 비교한다.
+TEST(TerrainTools_EditDataComponentsInRectMatchesBruteForce) {
+    constexpr int32 Trials = 200;
+    constexpr int32 GridSide = 6;
+    constexpr int32 GridOffset = 3;
+    constexpr uint32 SmallSpan = 3 * Size;
+    constexpr uint32 LargeSpan = 12 * Size;
+    constexpr uint32 StartRange = (GridSide + 1) * Size;
+    constexpr uint16 Untouched = 0x1234;
+    EditTestRandom random;
+    for (int32 trial = 0; trial < Trials; ++trial) {
+        IntVec2 cells[MaxComponents];
+        usize count = 0;
+        for (int32 y = 0; y < GridSide && count < MaxComponents; ++y) {
+            for (int32 x = 0; x < GridSide && count < MaxComponents; ++x) {
+                if (random.Next() % 3 == 0) {
+                    cells[count] = IntVec2(x - GridOffset, y - GridOffset);
+                    ++count;
+                }
+            }
+        }
+
+        EditFixture fixture(Span<const IntVec2>(cells, count));
+        REQUIRE(fixture.ready);
+        for (usize component = 0; component < count; ++component) {
+            for (uint16& height : fixture.Layer(component, BaseLayer).heights) {
+                height = static_cast<uint16>(random.Next());
+            }
+        }
+
+        TerrainDiscardChangeSink sink;
+        auto edit = fixture.Create(sink);
+        REQUIRE(edit);
+        const uint32 span = trial % 2 == 0 ? SmallSpan : LargeSpan;
+        const int32 low = -GridOffset * Size - Size;
+        const IntVec2 min(low + static_cast<int32>(random.Next() % StartRange),
+                          low + static_cast<int32>(random.Next() % StartRange));
+        const IntVec2 max(min.x + static_cast<int32>(random.Next() % span),
+                          min.y + static_cast<int32>(random.Next() % span));
+        Array<int32> touched(TerrainAllocator());
+        REQUIRE(edit.Value().ComponentsInRect({min, max}, touched));
+
+        int32 expected[MaxComponents];
+        usize expectedCount = 0;
+        for (usize component = 0; component < count; ++component) {
+            const IntVec2 base(cells[component].x * Size, cells[component].y * Size);
+            if (base.x <= max.x && base.x + Size >= min.x && base.y <= max.y &&
+                base.y + Size >= min.y) {
+                expected[expectedCount] = static_cast<int32>(component);
+                ++expectedCount;
+            }
+        }
+
+        for (usize index = 1; index < expectedCount; ++index) {
+            for (usize back = index; back > 0; --back) {
+                if (!EditCellLess(cells[static_cast<usize>(expected[back])],
+                                  cells[static_cast<usize>(expected[back - 1])])) {
+                    break;
+                }
+
+                const int32 swapped = expected[back];
+                expected[back] = expected[back - 1];
+                expected[back - 1] = swapped;
+            }
+        }
+
+        REQUIRE(touched.Size() == expectedCount);
+        for (usize index = 0; index < expectedCount; ++index) {
+            CHECK(touched[index] == expected[index]);
+        }
+
+        const usize width = static_cast<usize>(max.x - min.x + 1);
+        const usize height = static_cast<usize>(max.y - min.y + 1);
+        Array<uint16> read(TerrainAllocator());
+        REQUIRE(read.TryResize(width * height));
+        for (uint16& value : read) {
+            value = Untouched;
+        }
+
+        auto readBack = edit.Value().ReadHeights(BaseLayer, {min, max}, read.View());
+        REQUIRE(readBack);
+        usize skipped = 0;
+        for (int32 y = min.y; y <= max.y; ++y) {
+            for (int32 x = min.x; x <= max.x; ++x) {
+                const usize at =
+                    static_cast<usize>(y - min.y) * width + static_cast<usize>(x - min.x);
+                usize owner = count;
+                for (usize component = 0; component < count; ++component) {
+                    const IntVec2 base(cells[component].x * Size, cells[component].y * Size);
+                    const bool contains =
+                        x >= base.x && x <= base.x + Size && y >= base.y && y <= base.y + Size;
+                    if (contains &&
+                        (owner == count || EditCellLess(cells[component], cells[owner]))) {
+                        owner = component;
+                    }
+                }
+
+                if (owner == count) {
+                    ++skipped;
+                    CHECK(read[at] == Untouched);
+                    continue;
+                }
+
+                const usize vertex =
+                    VertexIndex(x - cells[owner].x * Size, y - cells[owner].y * Size);
+                CHECK(read[at] == fixture.Layer(owner, BaseLayer).heights[vertex]);
+            }
+        }
+
+        CHECK(readBack.Value().skippedVertices == skipped);
+    }
+}
+
+// 쓰기 세부: 첫 기록에서 sink 실패, 음수 sectionBase 왕복, 일부 component에만 있는 height alpha
+// 평면, 한 component에만 0 아닌 weight, alpha 평면이 있는 weight 평면은 0이어도 남는다.
+TEST(TerrainTools_EditDataWriteDetails) {
+    const IntVec2 cells[] = {IntVec2(-1, -1), IntVec2(0, -1), IntVec2(-1, 0), IntVec2(0, 0)};
+    EditFixture fixture(cells);
+    REQUIRE(fixture.ready);
+    // (−1, −1) component의 spline layer에만 height alpha 평면, Base layer Rock weight에 alpha 평면.
+    REQUIRE(fixture.Layer(0, SplineLayer).heightAlpha.TryResize(VertexCount));
+    for (uint16& alpha : fixture.Layer(0, SplineLayer).heightAlpha) {
+        alpha = 5;
+    }
+
+    auto rock = fixture.Layer(3, BaseLayer).TryAddWeights(Rock, VertexCount);
+    REQUIRE(rock);
+    REQUIRE(rock.Value()->alpha.TryResize(VertexCount));
+    for (uint16& alpha : rock.Value()->alpha) {
+        alpha = TerrainAlphaCodec::Pack(0.5f, TerrainAlphaCodec::FlagAlphaBlend);
+    }
+
+    RecordingSink sink;
+    auto edit = fixture.Create(sink);
+    REQUIRE(edit);
+
+    // 첫 기록에서 실패: 아무것도 바뀌지 않는다.
+    const TerrainVertexRect cross{IntVec2(-3, -3), IntVec2(3, 3)};
+    constexpr usize CrossCount = 7 * 7;
+    uint16 heights[CrossCount];
+    EditTestRandom random;
+    for (uint16& height : heights) {
+        height = static_cast<uint16>(random.Next());
+    }
+
+    sink.failAt = 0;
+    auto failed = edit.Value().WriteHeights(BaseLayer, cross, heights);
+    CHECK(!failed && failed.Error() == ErrorCode::Cancelled);
+    CHECK(sink.count == 1);
+    for (usize component = 0; component < 4; ++component) {
+        for (const uint16 height : fixture.Layer(component, BaseLayer).heights) {
+            CHECK(height == Flat);
+        }
+    }
+
+    // 음수 sectionBase를 걸친 왕복: 네 component에 쓰고 그대로 읽는다.
+    sink.failAt = -1;
+    sink.count = 0;
+    auto written = edit.Value().WriteHeights(BaseLayer, cross, heights);
+    REQUIRE(written);
+    CHECK(written.Value().skippedVertices == 0);
+    CHECK(sink.count == 4);
+    uint16 readBack[CrossCount] = {};
+    REQUIRE(edit.Value().ReadHeights(BaseLayer, cross, readBack));
+    for (usize index = 0; index < CrossCount; ++index) {
+        CHECK(readBack[index] == heights[index]);
+    }
+
+    // 지형 정점 (0, 0)은 네 component의 모서리다: 모두 같은 값이다.
+    const uint16 corner = heights[3 * 7 + 3];
+    CHECK(fixture.Layer(0, BaseLayer).heights[VertexIndex(Size, Size)] == corner);
+    CHECK(fixture.Layer(1, BaseLayer).heights[VertexIndex(0, Size)] == corner);
+    CHECK(fixture.Layer(2, BaseLayer).heights[VertexIndex(Size, 0)] == corner);
+    CHECK(fixture.Layer(3, BaseLayer).heights[VertexIndex(0, 0)] == corner);
+
+    // height alpha: 평면이 있는 component는 그대로 쓰고, 없는 component에는 0 평면을 만든다.
+    sink.count = 0;
+    const TerrainVertexRect row{IntVec2(-2, -1), IntVec2(1, -1)};
+    const uint16 alpha[4] = {11, 12, 13, 14};
+    REQUIRE(edit.Value().WriteHeightAlpha(SplineLayer, row, alpha));
+    REQUIRE(sink.count == 2); // y = −1은 위 두 component에만 있다
+    CHECK(sink.records[0].record.componentIndex == 0 && sink.records[0].record.planeExisted);
+    CHECK(sink.records[0].values[0] == 5);
+    CHECK(sink.records[1].record.componentIndex == 1 && !sink.records[1].record.planeExisted);
+    CHECK(sink.records[1].values[0] == 0);
+    const TerrainEditLayerData& topRight = fixture.Layer(1, SplineLayer);
+    REQUIRE(topRight.heightAlpha.Size() == VertexCount);
+    CHECK(topRight.heightAlpha[VertexIndex(0, Size - 1)] == 13);
+    CHECK(topRight.heightAlpha[VertexIndex(1, Size - 1)] == 14);
+    CHECK(topRight.heightAlpha[VertexIndex(2, Size - 1)] == 0);
+    CHECK(fixture.Layer(0, SplineLayer).heightAlpha[VertexIndex(Size - 2, Size - 1)] == 11);
+    CHECK(fixture.Layer(0, SplineLayer).heightAlpha[VertexIndex(0, 0)] == 5);
+
+    // weight: 왼쪽 component에만 0 아닌 값 → 오른쪽에는 평면을 만들지 않는다.
+    sink.count = 0;
+    const TerrainVertexRect line{IntVec2(-2, 2), IntVec2(2, 2)};
+    const uint8 weights[5] = {10, 20, 0, 0, 0};
+    REQUIRE(edit.Value().WriteWeights(BaseLayer, Grass, line, weights));
+    REQUIRE(sink.count == 2);
+    CHECK(!sink.records[0].record.planeExisted && !sink.records[1].record.planeExisted);
+    const TerrainEditLayerWeights* left = fixture.Layer(2, BaseLayer).FindWeights(Grass);
+    REQUIRE(left != nullptr);
+    CHECK(left->weights[VertexIndex(Size - 2, 2)] == 10 &&
+          left->weights[VertexIndex(Size, 2)] == 0);
+    CHECK(fixture.Layer(3, BaseLayer).FindWeights(Grass) == nullptr);
+
+    // alpha 평면이 있는 weight 평면은 0으로 써도, 안 쓰는 칠 layer 빼기에도 남는다.
+    const TerrainVertexRect block{IntVec2(0, 0), IntVec2(1, 0)};
+    const uint8 zeros[2] = {0, 0};
+    REQUIRE(edit.Value().WriteWeights(BaseLayer, Rock, block, zeros));
+    const TerrainEditLayerWeights* kept = fixture.Layer(3, BaseLayer).FindWeights(Rock);
+    REQUIRE(kept != nullptr);
+    CHECK(kept->alpha.Size() == VertexCount);
+    CHECK(edit.Value().RemoveUnusedPaintLayers() == 0);
+    CHECK(fixture.Layer(3, BaseLayer).FindWeights(Rock) != nullptr);
 }
 
 } // namespace rocks::test::terrain_edit_data_tests_file

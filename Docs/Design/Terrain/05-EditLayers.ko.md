@@ -93,15 +93,15 @@ UE `FLandscapeEditDataInterface`(`L/Public/LandscapeEdit.h`) 대응. `TerrainToo
     - layer 쪽: null이거나 겹친 `layerGuid`, layer 데이터가 없는 component.
     - `data->Validate()` 실패는 그 오류 그대로 돌려준다.
   - 수명: component 편집 원천과 sink는 `TerrainEditData`가 사는 동안 빌린다. 묶음이 바뀌면 다시 만든다(component 추가·삭제, edit layer 추가·삭제·순서·속성). 병행 사용은 소유자가 막는다.
-- **사각형.** `TerrainVertexRect`(`min`·`max`)는 지형 정점 좌표이고 양끝을 포함한다(UE X1·Y1·X2·Y2). 값 배열은 행 우선이고 길이가 (max.x − min.x + 1) × (max.y − min.y + 1)이다. min > max이거나 길이가 다르면 `InvalidArgument`다.
-- **걸친 component.** component의 정점 범위 [sectionBase, sectionBase + CSQ]가 사각형과 겹치면 걸친 것이다. 경계 줄을 함께 가진 이웃도 모두 든다(UE `CalcComponentIndicesOverlap`). `ComponentsInRect(rect, out)`는 걸친 component의 입력 번호를 행 우선 `sectionBase` 순서(y 먼저, 그다음 x)로 준다.
+- **사각형.** `TerrainVertexRect`(`min`·`max`)는 지형 정점 좌표이고 양끝을 포함한다(UE X1·Y1·X2·Y2). 값 배열은 행 우선이고 길이가 (max.x − min.x + 1) × (max.y − min.y + 1)이다. min > max이거나 길이가 다르면 `InvalidArgument`다. 길이 비교는 곱이 넘치지 않게 나눗셈으로 한다(int32 전체 사각형의 정점 수 2⁶⁴가 0으로 넘쳐 빈 배열이 통과하지 않게).
+- **걸친 component.** component의 정점 범위 [sectionBase, sectionBase + CSQ]가 사각형과 겹치면 걸친 것이다. 경계 줄을 함께 가진 이웃도 모두 든다(UE `CalcComponentIndicesOverlap`). `ComponentsInRect(rect, out)`는 걸친 component의 입력 번호를 행 우선 `sectionBase` 순서(y 먼저, 그다음 x)로 준다. 걸친 칸 범위가 component 수보다 작으면 칸마다 찾고(칸 수 · log N — UE처럼 붓 크기에 비례), 아니면 모든 component를 본다(N). 읽기·쓰기도 같은 순회를 쓴다.
 - **건너뛴 정점.** 읽기·쓰기 결과 `TerrainEditAccess::skippedVertices`는 사각형 정점 가운데 어느 component에도 없는 정점 수다. 읽기는 그 자리의 값을 바꾸지 않는다(UE `GetHeightDataFast`와 같다 — 보간하지 않는다).
 - **읽기.**
   - `ReadHeights(layerGuid, rect, out)`.
   - `ReadHeightAlpha(layerGuid, rect, out)`: 평면이 없는 component는 0이다(alpha 0, 표지 없음 — 섞기에 영향이 없다).
-  - `ReadWeights(layerGuid, layerInfo, rect, out)`: 평면이 없는 component는 0이다.
+  - `ReadWeights(layerGuid, layerInfo, rect, out)`: 평면이 없는 component는 0이다. null `layerInfo`는 `InvalidArgument`다(쓰기와 같다).
   - `ReadMergedHeights(rect, out)`.
-  - `ReadMergedWeights(layerInfo, rect, out)`: 평면이 없는 component는 0이다.
+  - `ReadMergedWeights(layerInfo, rect, out)`: 평면이 없는 component는 0이다. null `layerInfo`는 `InvalidArgument`다.
   - `ReadCombinedHeights(layerGuid, rect, out)`: 0번 layer부터 그 layer까지를 component마다 `TerrainMerge::MergeHeights`로 병합한 값이다. 보임·alpha·섞기 방식은 layer 상태 그대로다(5.3절 2).
   - 겹친 정점은 그 정점을 가진 component 가운데 `sectionBase`가 행 우선으로 가장 작은 것에서 읽는다. 겹침 맞춤과 같은 기준이다.
   - 모르는 `layerGuid`는 `InvalidArgument`다.
@@ -116,18 +116,19 @@ UE `FLandscapeEditDataInterface`(`L/Public/LandscapeEdit.h`) 대응. `TerrainToo
     - 쓰기 전에 평면이 있었는가.
   - 모든 기록이 성공한 뒤에만 평면을 바꾼다. sink가 실패하면 그 오류를 돌려주고 아무 평면도 바꾸지 않는다. 이미 받은 기록은 바뀌지 않은 값이라 되돌려도 결과가 같다.
   - **평면 만들기·빼기.**
-    - 없는 평면(height alpha·weight)은 0으로 채워 만든다. weight 쓰기가 그 component에 0만 쓰고 평면이 없으면 만들지 않는다.
+    - 없는 평면(height alpha·weight)은 0으로 채워 만든다. weight 쓰기가 그 component에 0만 쓰고 평면이 없으면 만들지 않는다. 새 weight 평면에는 alpha 평면을 두지 않는다(alpha 1·더하기 — 5.3절 3).
     - 평면을 다 만든 뒤에 값을 쓴다. 만들다 할당에 실패하면 이번 호출에서 만든 평면을 빼고 `OutOfMemory`를 돌려준다(바뀐 값 없음).
-    - weight 쓰기 뒤 그 component의 평면이 전부 0이면 평면을 뺀다(UE `SetAlphaData`의 `DeleteLayerIfAllZero` — `L/Private/LandscapeEditInterface.cpp:2347–2365`·`:1447`). 같이 있던 alpha 평면도 빠진다.
+    - weight 쓰기 뒤 그 component의 평면이 전부 0이면 평면을 뺀다(UE `SetAlphaData`의 `DeleteLayerIfAllZero` — `L/Private/LandscapeEditInterface.cpp:2347–2365`·`:1447`). alpha 평면이 있는 weight 평면(절차 alpha 섞기 layer — TN15)은 빼지 않는다. 0 weight도 섞기 표지(AlphaBlend·Min·Max)로 병합 값을 바꾸기 때문이다. 그래서 빼기로 alpha 값을 잃는 일이 없고 기록은 weight 값만으로 되돌릴 수 있다. UE 표준 layer에는 weight alpha가 없어 같은 결과다.
   - 병합은 부르지 않는다. 쓴 쪽이 병합을 예약한다(5.3절·5.4절).
 - **겹침 맞춤** `ReconcileSharedVertices(terrainName)`.
   - 기준: component 경계 정점마다, 그 정점을 가진 component 가운데 `sectionBase`가 행 우선으로 가장 작은 것의 값이다(2.3절).
-  - 맞추는 평면: layer 높이, height alpha, edit layer weight, 병합 높이, 법선 X·Y, 병합 weight. 없는 height alpha·weight 평면은 0으로 본다. 기준에 0 아닌 값이 있는데 맞출 쪽에 평면이 없으면 평면을 만든다.
+  - 맞추는 평면: layer 높이, height alpha, edit layer weight와 그 alpha, 병합 높이, 법선 X·Y, 병합 weight. 없는 height alpha·weight 평면은 0, 없는 weight alpha 평면은 alpha 1·더하기(`TerrainAlphaCodec::PackedOpaqueAdditive` = 0xFFFC — UE `PackWeightAlpha(1, NONE)`)로 본다. 기준에 그와 다른 값이 있는데 맞출 쪽에 평면이 없으면 그 값으로 채운 평면을 만든다(weight 평면은 weight나 alpha 어느 쪽이 달라도 만든다).
   - 어긋난 (component, 기준 component, 평면)마다 Error 로그 하나를 남긴다. 로그에는 지형 이름, 두 component의 `sectionBase`, 평면(edit layer 평면이면 layer GUID), 첫 어긋난 정점의 지형 좌표, 맞춘 값 수가 든다.
   - 맞춘 값 수(평면마다 센다)를 돌려준다. sink는 부르지 않는다(열 때 하는 검사라 기록할 Transaction이 없다). 정점 배열에는 subsection 경계 중복이 없으므로, 맞출 것은 component 경계뿐이다.
 - **안 쓰는 칠 layer 빼기** `RemoveUnusedPaintLayers()`. 모든 component에서 전부 0인 weight 평면을 뺀다(edit layer weight 평면과 병합 weight 평면 모두). UE `DeleteUnusedLayers`(`L/Private/LandscapeEditLayers.cpp:1949`·`:7703–7773`)와 같다.
   - 병합 결과를 넣은 뒤(5.3절 6) 부르고, 뺀 평면 수를 돌려준다.
-  - sink는 부르지 않는다. 읽는 값이 바뀌지 않기 때문이다. 배치 필드(`weightmapLayerAllocations`)의 변경은 TN2의 Transaction 필드 단계가 기록한다.
+  - alpha 평면이 있는 edit layer weight 평면은 남긴다(쓰기의 빼기 규칙과 같은 까닭).
+  - sink는 부르지 않는다. 읽는 값과 병합 결과가 바뀌지 않기 때문이다. 배치 필드(`weightmapLayerAllocations`)의 변경은 TN2의 Transaction 필드 단계가 기록한다.
 
 **edit layer 조작**(`Terrain` 쪽 함수, 모두 Transaction 하나 — UE 5.1절 8 대응):
 

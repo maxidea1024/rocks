@@ -3,6 +3,8 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "TerrainEditDataInternal.h"
+
 #include <Base/NumericLimits.h>
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
@@ -16,12 +18,6 @@ namespace {
 
 constexpr int64 EditInt32Max = NumericLimits<int32>::Max();
 
-// 음수 쪽으로 내리는 나눗셈이다(sectionBase는 음수일 수 있다).
-int64 EditFloorDiv(int64 value, int64 divisor) noexcept {
-    const int64 quotient = value / divisor;
-    return (value % divisor != 0 && value < 0) ? quotient - 1 : quotient;
-}
-
 // 행 우선(y 먼저, 그다음 x) 순서다.
 bool EditRowMajorLess(IntVec2 left, IntVec2 right) noexcept {
     if (left.y != right.y) {
@@ -29,16 +25,6 @@ bool EditRowMajorLess(IntVec2 left, IntVec2 right) noexcept {
     }
 
     return left.x < right.x;
-}
-
-bool EditIsAllZero(Span<const uint8> plane) noexcept {
-    for (const uint8 value : plane) {
-        if (value != 0) {
-            return false;
-        }
-    }
-
-    return true;
 }
 
 } // namespace
@@ -124,9 +110,11 @@ Result<void> TerrainEditData::ValidateRect(const TerrainVertexRect& rect,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 곱이 넘치지 않게 나눗셈으로 비교한다(너비·높이는 각각 2³²까지).
     const uint64 width = static_cast<uint64>(static_cast<int64>(rect.max.x) - rect.min.x + 1);
     const uint64 height = static_cast<uint64>(static_cast<int64>(rect.max.y) - rect.min.y + 1);
-    if (width * height != static_cast<uint64>(valueCount)) {
+    const uint64 count = valueCount;
+    if (count % width != 0 || count / width != height) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -194,10 +182,10 @@ int32 TerrainEditData::FindComponentAt(int64 cellX, int64 cellY) const noexcept 
 // 모서리는 셋 중 하나가 가진다.
 usize TerrainEditData::CountSkippedVertices(const TerrainVertexRect& rect) const noexcept {
     const int64 size = componentSizeQuads_;
-    const int64 firstCellX = EditFloorDiv(rect.min.x, size);
-    const int64 lastCellX = EditFloorDiv(rect.max.x, size);
-    const int64 firstCellY = EditFloorDiv(rect.min.y, size);
-    const int64 lastCellY = EditFloorDiv(rect.max.y, size);
+    const int64 firstCellX = TerrainEditFloorDiv(rect.min.x, size);
+    const int64 lastCellX = TerrainEditFloorDiv(rect.max.x, size);
+    const int64 firstCellY = TerrainEditFloorDiv(rect.min.y, size);
+    const int64 lastCellY = TerrainEditFloorDiv(rect.max.y, size);
     usize skipped = 0;
     for (int64 cellY = firstCellY; cellY <= lastCellY; ++cellY) {
         const int64 lowY = math::Max<int64>(rect.min.y, cellY * size);
@@ -235,16 +223,16 @@ Result<void> TerrainEditData::ComponentsInRect(const TerrainVertexRect& rect,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    for (const int32 componentIndex : sorted_) {
-        LocalRect local;
-        if (!Overlap(componentIndex, rect, local)) {
-            continue;
-        }
-
-        if (auto pushed = out.TryPushBack(componentIndex); !pushed) {
-            out.Clear();
-            return pushed;
-        }
+    bool outOfMemory = false;
+    ForEachTouched(rect, TouchOrder::RowMajor,
+                   [&](int32 componentIndex, const LocalRect&) noexcept {
+                       if (!outOfMemory && !out.TryPushBack(componentIndex)) {
+                           outOfMemory = true;
+                       }
+                   });
+    if (outOfMemory) {
+        out.Clear();
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     return Result<void>::Success();
@@ -255,7 +243,9 @@ usize TerrainEditData::RemoveUnusedPaintLayers() noexcept {
     for (TerrainEditComponent& component : components_) {
         for (TerrainEditLayerData& layer : component.data->layers) {
             for (usize index = layer.weights.Size(); index > 0; --index) {
-                if (EditIsAllZero(layer.weights[index - 1].weights.View())) {
+                // alpha 평면이 있으면 0 weight도 섞기 표지로 병합을 바꾸므로 남긴다.
+                const TerrainEditLayerWeights& weights = layer.weights[index - 1];
+                if (weights.alpha.IsEmpty() && TerrainEditIsAllZero(weights.weights.View())) {
                     // 범위 안 제거는 실패하지 않는다.
                     const bool erased = static_cast<bool>(layer.weights.TryRemoveAt(index - 1));
                     ROCKS_ASSERT(erased);
@@ -266,7 +256,7 @@ usize TerrainEditData::RemoveUnusedPaintLayers() noexcept {
 
         Array<TerrainMergedWeights>& merged = component.data->merged.weights;
         for (usize index = merged.Size(); index > 0; --index) {
-            if (EditIsAllZero(merged[index - 1].weights.View())) {
+            if (TerrainEditIsAllZero(merged[index - 1].weights.View())) {
                 const bool erased = static_cast<bool>(merged.TryRemoveAt(index - 1));
                 ROCKS_ASSERT(erased);
                 ++removed;

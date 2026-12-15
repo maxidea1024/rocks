@@ -8,6 +8,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
 #include <TerrainTools/Edit/TerrainEditData.h>
+#include <TerrainTools/Merge/TerrainAlphaCodec.h>
 
 namespace rocks {
 
@@ -17,6 +18,15 @@ namespace {
 struct ReconcilePair {
     usize target = 0;
     usize source = 0;
+};
+
+// 대상보다 sectionBase가 행 우선으로 작은 이웃이다(기준이 될 수 있는 component).
+enum class ReconcileNeighbor : uint8 {
+    Left,
+    Top,
+    TopLeft,
+    TopRight,
+    Count,
 };
 
 // 대상 component의 경계 가운데 기준 component 하나가 정하는 정점들이다.
@@ -31,14 +41,15 @@ struct ReconcileTally {
     usize firstTarget = 0;
 };
 
+// 기준 평면(비면 missing)에 missing과 다른 값이 있는가.
 template <typename T>
-bool ReconcileHasNonZero(Span<const T> source, Span<const ReconcilePair> pairs) noexcept {
+bool ReconcileHasOther(Span<const T> source, Span<const ReconcilePair> pairs, T missing) noexcept {
     if (source.Size() == 0) {
         return false;
     }
 
     for (const ReconcilePair& pair : pairs) {
-        if (source[pair.source] != T{0}) {
+        if (source[pair.source] != missing) {
             return true;
         }
     }
@@ -46,13 +57,13 @@ bool ReconcileHasNonZero(Span<const T> source, Span<const ReconcilePair> pairs) 
     return false;
 }
 
-// target을 source(비면 0)로 맞춘다.
+// target을 source(비면 missing)로 맞춘다.
 template <typename T>
-ReconcileTally ReconcileCopy(Span<T> target, Span<const T> source,
-                             Span<const ReconcilePair> pairs) noexcept {
+ReconcileTally ReconcileCopy(Span<T> target, Span<const T> source, Span<const ReconcilePair> pairs,
+                             T missing = T{0}) noexcept {
     ReconcileTally tally;
     for (const ReconcilePair& pair : pairs) {
-        const T reference = source.Size() == 0 ? T{0} : source[pair.source];
+        const T reference = source.Size() == 0 ? missing : source[pair.source];
         if (target[pair.target] != reference) {
             if (tally.fixed == 0) {
                 tally.firstTarget = pair.target;
@@ -106,34 +117,43 @@ void ReconcileReport(ReconcileContext& context, StringView plane, const Guid* la
                context.sourceBase.x, context.sourceBase.y, vertexX, vertexY, tally.fixed);
 }
 
-// 선택 평면(height alpha 등): 대상에 없고 기준에 0 아닌 값이 있으면 0 평면을 만든다.
+// 선택 평면(height alpha·weight alpha): 없는 평면의 값은 missing이다. 대상에 없고 기준에 그와
+// 다른 값이 있으면 missing으로 채운 평면을 만든다.
 template <typename T>
 Result<void> ReconcileOptional(Array<T>& target, Span<const T> source,
-                               Span<const ReconcilePair> pairs, usize vertexCount,
+                               Span<const ReconcilePair> pairs, T missing, usize vertexCount,
                                ReconcileContext& context, StringView plane,
                                const Guid* layerGuid) noexcept {
     if (target.Size() == 0) {
-        if (!ReconcileHasNonZero(source, pairs)) {
+        if (!ReconcileHasOther(source, pairs, missing)) {
             return Result<void>::Success();
         }
 
         if (auto resized = target.TryResize(vertexCount); !resized) {
             return resized;
         }
+
+        for (T& value : target) {
+            value = missing;
+        }
     }
 
-    ReconcileReport(context, plane, layerGuid, ReconcileCopy(target.View(), source, pairs));
+    ReconcileReport(context, plane, layerGuid,
+                    ReconcileCopy(target.View(), source, pairs, missing));
     return Result<void>::Success();
 }
 
-// edit layer 하나의 칠 layer weight들(합집합 — 없는 쪽은 0).
+// edit layer 하나의 칠 layer weight들과 그 alpha(합집합 — 없는 weight는 0, 없는 alpha는 alpha
+// 1·더하기).
 Result<void> ReconcileLayerWeights(TerrainEditLayerData& target, const TerrainEditLayerData& source,
                                    Span<const ReconcilePair> pairs, usize vertexCount,
                                    ReconcileContext& context) noexcept {
+    constexpr uint16 MissingAlpha = TerrainAlphaCodec::PackedOpaqueAdditive;
     for (const TerrainEditLayerWeights& reference : source.weights) {
         TerrainEditLayerWeights* weights = target.FindWeights(reference.layerInfo);
         if (weights == nullptr) {
-            if (!ReconcileHasNonZero(reference.weights.View(), pairs)) {
+            if (!ReconcileHasOther(reference.weights.View(), pairs, uint8{0}) &&
+                !ReconcileHasOther(reference.alpha.View(), pairs, MissingAlpha)) {
                 continue;
             }
 
@@ -147,12 +167,23 @@ Result<void> ReconcileLayerWeights(TerrainEditLayerData& target, const TerrainEd
 
         ReconcileReport(context, "weights", &target.layerGuid,
                         ReconcileCopy(weights->weights.View(), reference.weights.View(), pairs));
+        if (auto done =
+                ReconcileOptional(weights->alpha, reference.alpha.View(), pairs, MissingAlpha,
+                                  vertexCount, context, "weight alpha", &target.layerGuid);
+            !done) {
+            return done;
+        }
     }
 
     for (TerrainEditLayerWeights& weights : target.weights) {
         if (source.FindWeights(weights.layerInfo) == nullptr) {
             ReconcileReport(context, "weights", &target.layerGuid,
                             ReconcileCopy(weights.weights.View(), Span<const uint8>(), pairs));
+            if (!weights.alpha.IsEmpty()) {
+                ReconcileReport(
+                    context, "weight alpha", &target.layerGuid,
+                    ReconcileCopy(weights.alpha.View(), Span<const uint16>(), pairs, MissingAlpha));
+            }
         }
     }
 
@@ -176,7 +207,7 @@ Result<void> ReconcileMergedWeights(TerrainMergedData& target, const TerrainMerg
     for (const TerrainMergedWeights& reference : source.weights) {
         usize found = ReconcileFindMerged(target, reference.layerInfo);
         if (found == target.weights.Size()) {
-            if (!ReconcileHasNonZero(reference.weights.View(), pairs)) {
+            if (!ReconcileHasOther(reference.weights.View(), pairs, uint8{0})) {
                 continue;
             }
 
@@ -221,7 +252,8 @@ Result<void> ReconcileComponent(TerrainComponentEditData& target,
         ReconcileReport(context, "heights", &layer.layerGuid,
                         ReconcileCopy(layer.heights.View(), reference->heights.View(), pairs));
         if (auto done = ReconcileOptional(layer.heightAlpha, reference->heightAlpha.View(), pairs,
-                                          vertexCount, context, "height alpha", &layer.layerGuid);
+                                          uint16{0}, vertexCount, context, "height alpha",
+                                          &layer.layerGuid);
             !done) {
             return done;
         }
@@ -258,7 +290,10 @@ Result<usize> TerrainEditData::ReconcileSharedVertices(StringView terrainName) n
     context.componentSizeQuads = size;
     // 기준은 행 우선으로 가장 작은 sectionBase다: 왼쪽(L)·위(T)·왼쪽 위(TL)·오른쪽 위(TR) 이웃만
     // 대상보다 작다. 모서리마다 가장 작은 이웃이 정한다(TL < T < L, T < TR).
-    ReconcileSource sources[4];
+    ReconcileSource sources[static_cast<usize>(ReconcileNeighbor::Count)];
+    auto sourceOf = [&sources](ReconcileNeighbor neighbor) noexcept -> ReconcileSource& {
+        return sources[static_cast<usize>(neighbor)];
+    };
     for (const int32 componentIndex : sorted_) {
         const TerrainEditComponent& component = components_[static_cast<usize>(componentIndex)];
         const int64 cellX = component.sectionBase.x / size;
@@ -283,37 +318,41 @@ Result<usize> TerrainEditData::ReconcileSharedVertices(StringView terrainName) n
         };
 
         if (left >= 0) {
-            sources[0].component = left;
+            ReconcileSource& source = sourceOf(ReconcileNeighbor::Left);
+            source.component = left;
             for (int32 y = 1; y < size; ++y) {
-                add(sources[0], index(0, y), index(size, y));
+                add(source, index(0, y), index(size, y));
             }
 
-            add(sources[0], index(0, size), index(size, size));
+            add(source, index(0, size), index(size, size));
             if (topLeft < 0 && top < 0) {
-                add(sources[0], index(0, 0), index(size, 0));
+                add(source, index(0, 0), index(size, 0));
             }
         }
 
         if (top >= 0) {
-            sources[1].component = top;
+            ReconcileSource& source = sourceOf(ReconcileNeighbor::Top);
+            source.component = top;
             for (int32 x = 1; x < size; ++x) {
-                add(sources[1], index(x, 0), index(x, size));
+                add(source, index(x, 0), index(x, size));
             }
 
-            add(sources[1], index(size, 0), index(size, size));
+            add(source, index(size, 0), index(size, size));
             if (topLeft < 0) {
-                add(sources[1], index(0, 0), index(0, size));
+                add(source, index(0, 0), index(0, size));
             }
         }
 
         if (topLeft >= 0) {
-            sources[2].component = topLeft;
-            add(sources[2], index(0, 0), index(size, size));
+            ReconcileSource& source = sourceOf(ReconcileNeighbor::TopLeft);
+            source.component = topLeft;
+            add(source, index(0, 0), index(size, size));
         }
 
         if (topRight >= 0 && top < 0) {
-            sources[3].component = topRight;
-            add(sources[3], index(size, 0), index(0, size));
+            ReconcileSource& source = sourceOf(ReconcileNeighbor::TopRight);
+            source.component = topRight;
+            add(source, index(size, 0), index(0, size));
         }
 
         if (outOfMemory) {

@@ -3,6 +3,8 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "TerrainEditDataInternal.h"
+
 #include <Core/Assert.h>
 #include <TerrainTools/Edit/TerrainEditData.h>
 #include <TerrainTools/Merge/TerrainMerge.h>
@@ -38,24 +40,21 @@ TerrainEditAccess TerrainEditData::CopyOut(const TerrainVertexRect& rect, Span<T
                                            SelectPlane&& select) const noexcept {
     const int64 width = static_cast<int64>(rect.max.x) - rect.min.x + 1;
     const int64 side = static_cast<int64>(componentSizeQuads_) + 1;
-    for (usize order = sorted_.Size(); order > 0; --order) {
-        const int32 componentIndex = sorted_[order - 1];
-        LocalRect local;
-        if (!Overlap(componentIndex, rect, local)) {
-            continue;
-        }
-
-        const IntVec2 base = components_[static_cast<usize>(componentIndex)].sectionBase;
-        const Span<const T> plane = select(componentIndex);
-        for (int32 y = local.minY; y <= local.maxY; ++y) {
-            const int64 outRow = (static_cast<int64>(base.y) + y - rect.min.y) * width;
-            const int64 outColumn = static_cast<int64>(base.x) - rect.min.x;
-            for (int32 x = local.minX; x <= local.maxX; ++x) {
-                const T value = plane.Size() == 0 ? T{0} : plane[static_cast<usize>(y * side + x)];
-                out[static_cast<usize>(outRow + outColumn + x)] = value;
+    ForEachTouched(
+        rect, TouchOrder::ReverseRowMajor,
+        [&](int32 componentIndex, const LocalRect& local) noexcept {
+            const IntVec2 base = components_[static_cast<usize>(componentIndex)].sectionBase;
+            const Span<const T> plane = select(componentIndex);
+            for (int32 y = local.minY; y <= local.maxY; ++y) {
+                const int64 outRow = (static_cast<int64>(base.y) + y - rect.min.y) * width;
+                const int64 outColumn = static_cast<int64>(base.x) - rect.min.x;
+                for (int32 x = local.minX; x <= local.maxX; ++x) {
+                    const T value =
+                        plane.Size() == 0 ? T{0} : plane[static_cast<usize>(y * side + x)];
+                    out[static_cast<usize>(outRow + outColumn + x)] = value;
+                }
             }
-        }
-    }
+        });
 
     TerrainEditAccess access;
     access.skippedVertices = CountSkippedVertices(rect);
@@ -103,7 +102,7 @@ Result<TerrainEditAccess> TerrainEditData::ReadWeights(const Guid& layerGuid,
                                                        const TerrainVertexRect& rect,
                                                        Span<uint8> out) const noexcept {
     using ReadResult = Result<TerrainEditAccess>;
-    if (FindLayerState(layerGuid) == nullptr) {
+    if (FindLayerState(layerGuid) == nullptr || layerInfo.IsNull()) {
         return ReadResult::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -135,6 +134,10 @@ Result<TerrainEditAccess> TerrainEditData::ReadMergedWeights(const AssetId& laye
                                                              const TerrainVertexRect& rect,
                                                              Span<uint8> out) const noexcept {
     using ReadResult = Result<TerrainEditAccess>;
+    if (layerInfo.IsNull()) {
+        return ReadResult::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (auto valid = ValidateRect(rect, out.Size()); !valid) {
         return ReadResult::Failure(valid.Error());
     }
@@ -172,36 +175,28 @@ Result<TerrainEditAccess> TerrainEditData::ReadCombinedHeights(const Guid& layer
     Array<uint16> zeroAlpha(TerrainAllocator());
     Array<TerrainHeightMergeLayer> mergeLayers(TerrainAllocator());
     Array<uint16> combined(TerrainAllocator());
-    Array<int32> slotOfComponent(TerrainAllocator());
+    Array<int32> touched(TerrainAllocator());
     if (auto resized = mergeLayers.TryResize(selected + 1); !resized) {
         return ReadResult::Failure(resized.Error());
     }
 
-    if (auto resized = slotOfComponent.TryResize(components_.Size()); !resized) {
+    bool outOfMemory = false;
+    ForEachTouched(rect, TouchOrder::RowMajor,
+                   [&](int32 componentIndex, const LocalRect&) noexcept {
+                       if (!outOfMemory && !touched.TryPushBack(componentIndex)) {
+                           outOfMemory = true;
+                       }
+                   });
+    if (outOfMemory) {
+        return ReadResult::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (auto resized = combined.TryResize(touched.Size() * vertexCount); !resized) {
         return ReadResult::Failure(resized.Error());
     }
 
-    usize touched = 0;
-    for (const int32 componentIndex : sorted_) {
-        LocalRect local;
-        slotOfComponent[static_cast<usize>(componentIndex)] = -1;
-        if (Overlap(componentIndex, rect, local)) {
-            slotOfComponent[static_cast<usize>(componentIndex)] = static_cast<int32>(touched);
-            ++touched;
-        }
-    }
-
-    if (auto resized = combined.TryResize(touched * vertexCount); !resized) {
-        return ReadResult::Failure(resized.Error());
-    }
-
-    for (const int32 componentIndex : sorted_) {
-        const int32 slot = slotOfComponent[static_cast<usize>(componentIndex)];
-        if (slot < 0) {
-            continue;
-        }
-
-        const TerrainEditComponent& component = components_[static_cast<usize>(componentIndex)];
+    for (usize slot = 0; slot < touched.Size(); ++slot) {
+        const TerrainEditComponent& component = components_[static_cast<usize>(touched[slot])];
         for (usize index = 0; index <= selected; ++index) {
             const TerrainEditLayerState& state = layers_[index];
             const TerrainEditLayerData& data = ReadLayerData(component, state.layerGuid);
@@ -223,17 +218,29 @@ Result<TerrainEditAccess> TerrainEditData::ReadCombinedHeights(const Guid& layer
             }
         }
 
-        const Span<uint16> output =
-            combined.View().Mid(static_cast<usize>(slot) * vertexCount, vertexCount);
+        const Span<uint16> output = combined.View().Mid(slot * vertexCount, vertexCount);
         if (auto merged = TerrainMerge::MergeHeights(mergeLayers.View(), output); !merged) {
             return ReadResult::Failure(merged.Error());
         }
     }
 
+    // touched는 행 우선 sectionBase 순서라 component 번호의 칸을 이분 탐색으로 찾는다.
     return ReadResult::Success(CopyOut(rect, out, [&](int32 componentIndex) noexcept {
-        const int32 slot = slotOfComponent[static_cast<usize>(componentIndex)];
-        return Span<const uint16>(combined.Data() + static_cast<usize>(slot) * vertexCount,
-                                  vertexCount);
+        const IntVec2 base = components_[static_cast<usize>(componentIndex)].sectionBase;
+        usize low = 0;
+        usize high = touched.Size();
+        while (low < high) {
+            const usize middle = low + (high - low) / 2;
+            const IntVec2 other = components_[static_cast<usize>(touched[middle])].sectionBase;
+            if (other.y != base.y ? other.y < base.y : other.x < base.x) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+
+        ROCKS_ASSERT(low < touched.Size() && touched[low] == componentIndex);
+        return Span<const uint16>(combined.Data() + low * vertexCount, vertexCount);
     }));
 }
 
