@@ -1,3 +1,4 @@
+#include "Budget/BudgetRunner.h"
 #include "DemoColorThemes.h"
 #include "DemoEditorSettings.h"
 #include "DemoFiles.h"
@@ -144,6 +145,11 @@ constexpr StringView FrameStatsArgument = "--frame-stats";
 constexpr StringView PixelCheckArgument = "--pixel-check";
 // --pixel-check가 비교 대신 기준 PNG를 쓴다(D3D11 WARP·Thread lane에서 쓰고 눈으로 확인한다).
 constexpr StringView WriteReferenceArgument = "--write-reference";
+// UI 예산 측정 장면이다(Game·Editor·VirtualList — Docs/Design/UiToolkit 50.2절). 창을 띄우는
+// 하드웨어 실행이고 결과는 Saved/UiDemo/Budget에 남는다.
+constexpr StringView BudgetArgument = "--budget=";
+// 경우마다 잴 프레임 수다(기본 600 — 데움 120은 따로).
+constexpr StringView BudgetFramesArgument = "--budget-frames=";
 constexpr uint32 MaxSnapshotHeight = 8192;
 // 탭 캡처 밀도다(compact·default·comfortable — Docs/Design/UiToolkit 42.7절 UWS5).
 constexpr StringView DensityArgument = "--density=";
@@ -309,6 +315,8 @@ int Run(launch::ApplicationContext& context) noexcept {
     bool pixelCheck = false;
     bool writeReference = false;
     bool webImagesPriorityTest = false;
+    StringView budgetScene;
+    uint32 budgetFrames = budget::BudgetDefaultFrames;
     StringView startTab;
     StringView galleryContent;
     StringView webImageTestUrl;
@@ -413,6 +421,23 @@ int Run(launch::ApplicationContext& context) noexcept {
             writeReference = true;
         }
 
+        if (argument.StartsWith(BudgetArgument)) {
+            budgetScene = argument.SliceBytes(BudgetArgument.ByteCount(),
+                                              argument.ByteCount() - BudgetArgument.ByteCount());
+        }
+
+        if (argument.StartsWith(BudgetFramesArgument)) {
+            auto frames = TryParseUInt32(
+                argument.SliceBytes(BudgetFramesArgument.ByteCount(),
+                                    argument.ByteCount() - BudgetFramesArgument.ByteCount()));
+            if (!frames || frames.Value() == 0) {
+                Log::Error(LogUiDemo, "Invalid budget frame count: {Argument}", argument);
+                return StartArgumentExitCode;
+            }
+
+            budgetFrames = frames.Value();
+        }
+
         if (argument.StartsWith(SnapshotHeightArgument)) {
             auto height = TryParseUInt32(
                 argument.SliceBytes(SnapshotHeightArgument.ByteCount(),
@@ -434,8 +459,8 @@ int Run(launch::ApplicationContext& context) noexcept {
     }
 
     const bool unattended = selfTest || snapshot || surfaceTest || pixelCheck ||
-                            webImagesPriorityTest || !webImageTestUrl.IsEmpty() ||
-                            !webImagesGalleryTestUrl.IsEmpty();
+                            !budgetScene.IsEmpty() || webImagesPriorityTest ||
+                            !webImageTestUrl.IsEmpty() || !webImagesGalleryTestUrl.IsEmpty();
     auto textService = StartDemoTextService(context.Arguments(), unattended);
     if (!textService) {
         return TextServiceExitCode;
@@ -678,6 +703,22 @@ int Run(launch::ApplicationContext& context) noexcept {
             .adapter = device.adapterName,
             .lane = inlineLane ? PixelCheckInlineLane : PixelCheckThreadLane};
         return RunPixelCheck(allocator, renderer, icons, font, fonts.Spec(), options);
+    }
+
+    // UI 예산 측정(Docs/Design/UiToolkit 50.2절)도 글꼴·아이콘만 쓰고 갤러리를 만들지 않는다. 창을
+    // 띄우는 실행이라 위에서 DPI 인식을 켰다.
+    if (!budgetScene.IsEmpty()) {
+        const graphics::DeviceInfo device = created.Value()->Info();
+        const budget::BudgetRunDesc desc{.allocator = allocator,
+                                         .renderer = renderer,
+                                         .lane = lane,
+                                         .device = device,
+                                         .icons = icons,
+                                         .font = font,
+                                         .scene = budgetScene,
+                                         .frames = budgetFrames,
+                                         .inlineLane = inlineLane};
+        return budget::RunUiBudget(desc);
     }
 
     if (selfTest) {
