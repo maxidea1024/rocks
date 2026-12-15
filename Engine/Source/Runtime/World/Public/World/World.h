@@ -757,6 +757,9 @@ public:
     // 있으면(앞 묶음이 ReleaseRegenerationSlot을 부르지 않았다) Error 로그 뒤 그 자리를 놓는다.
     // 다른 묶음의 열린 자리가 있어도(묶음이 겹쳐도) 끝내기 전 자리를 표의 기준 목록으로 바꿔 쥐므로
     // 순서가 맞다(32.76절 c6a2-D3). 놓지 않은 자리는 World::Shutdown이 Error 로그 뒤 놓는다.
+    // Constructed Actor(FinishSpawning 전 — 재생성이 만든 뒤 버리는 새 Actor)는 자리를 만들지 않고
+    // 장부 칸이 레코드에 남아 보통처럼 release한다. 그 Entity의 채운 자리는 채우지 않음으로
+    // 되돌린다(32.77절 c6a3-D1 — Error 로그 없음).
     // 오류: 그 밖의 Tick·hook 안이면 Busy, 목록에 이 World의 Actor가 아닌 것(StaleHandle)이나 파괴
     // 대기인 것(Destroyed)이 있으면 그 오류, 자리 할당 실패 OutOfMemory다 — 모두 아무것도 끝내지
     // 않는다(먼저 모두 검사한다).
@@ -2170,6 +2173,9 @@ private:
     // 끝내기 전). 실패(할당·출처 읽기)면 아무것도 바꾸지 않은 그 오류다.
     Result<void> PrepareRegenerationSlots(Span<const ObjectHandle> actors) noexcept;
     // entity의 아직 채우지 않고 놓지 않은 재생성 자리 번호다(없으면 NotFound 값).
+    // fresh가 채운 열린 자리를 채우지 않음으로 되돌린다(새 Actor 레코드 삭제 — 32.77절 c6a3-D1,
+    // 32.78절 c6a4-D2).
+    void UnfillRegenerationSlot(ObjectHandle fresh) noexcept;
     usize FindOpenRegenerationSlot(Guid entity) const noexcept;
     // level의 지금 자리 position을 표의 기준 목록 자리로 바꾼다(표의 앞 count 자리 중 채우지 않은
     // 자리가 빠진 Actor다 — 32.76절 c6a2-D3).
@@ -2604,6 +2610,8 @@ private:
         uint32 ledgerInstance = 0;
         bool filled = false;
         bool released = false;
+        // 자리를 채운 새 Actor다(채우지 않았거나 되돌렸으면 null — 32.78절 c6a4-D2).
+        ObjectHandle fresh;
     };
     // 배치 원소 타입별 hook이다(BindLevelPlacementHooks — 묶은 순서, 한도
     // MaxLevelPlacementHookTypes).

@@ -681,8 +681,6 @@ Result<void> PrimitiveComponent::CreateOwnBody() noexcept {
     }
 
     bodyHandle_ = created.Value();
-    // 새 body는 지금 자세다(PhysicsModule 11.3.3절 — 범위 안에서 다시 만들어도 기준이 맞는다).
-    RecordBodyReferencePose();
     return Result<void>::Success();
 }
 
