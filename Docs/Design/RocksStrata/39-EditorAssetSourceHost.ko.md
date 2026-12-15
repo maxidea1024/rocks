@@ -1,6 +1,6 @@
 ## 39. 에디터 에셋 원천 셸 연결(ES 상세 설계)
 
-상태: 개정 8(2026-12-15 — ES3 타깃: Game 타깃 Sandbox에는 에디터 데이터가 없어 원천 모드는 Program 타깃 `SandboxSource`). 개정 7(2026-12-15 — ES2 리뷰 반영: 미리보기 backend 판정·기술자 없음 판정·로그 정보·잠금 저장 안 함·시험 보강). 개정 6(2026-12-15 — ES3 세부: Engine 전 Start·auto backend·Release). 개정 5(2026-12-15 — ES2 구현 맞춤: desc `sourceAllocator`, `EditorAssetSourceProjectOptions`, 로그 문구, 시험 나눔). 개정 4(2026-12-15 — DB 잠금은 호스트가 원천 `Initialize` 동안만 잡는다). 개정 3(2026-12-15 — ES2 세부: 등록 칸 struct·머티리얼 재료 함수·엔진 설정 디렉터리 칸·단계 이름, ES3 세부: 쇼케이스 쿠킹 찾기 건너뛰기·host bridge 자리). 개정 2(2026-12-15 — 설계 리뷰 반영: Tryout Engine에 EngineAssets가 없음, 쿠커 타입 등록, 설정 문맥, 셸 자리·Tick 자리, 구독자는 Start 때만, 등록 함수 주입, Sandbox 단계를 Strata 앞으로). 개정 1(2026-12-15 — 첫 설계).
+상태: 개정 9(2026-12-15 — ES3 확인 결과: 프로젝트 프로필의 OpenGL 미리보기, 쇼케이스 경로 찾기는 에셋 관리자, 실패 확인은 `--graphics=metal`). 개정 8(2026-12-15 — ES3 타깃: Game 타깃 Sandbox에는 에디터 데이터가 없어 원천 모드는 Program 타깃 `SandboxSource`). 개정 7(2026-12-15 — ES2 리뷰 반영: 미리보기 backend 판정·기술자 없음 판정·로그 정보·잠금 저장 안 함·시험 보강). 개정 6(2026-12-15 — ES3 세부: Engine 전 Start·auto backend·Release). 개정 5(2026-12-15 — ES2 구현 맞춤: desc `sourceAllocator`, `EditorAssetSourceProjectOptions`, 로그 문구, 시험 나눔). 개정 4(2026-12-15 — DB 잠금은 호스트가 원천 `Initialize` 동안만 잡는다). 개정 3(2026-12-15 — ES2 세부: 등록 칸 struct·머티리얼 재료 함수·엔진 설정 디렉터리 칸·단계 이름, ES3 세부: 쇼케이스 쿠킹 찾기 건너뛰기·host bridge 자리). 개정 2(2026-12-15 — 설계 리뷰 반영: Tryout Engine에 EngineAssets가 없음, 쿠커 타입 등록, 설정 문맥, 셸 자리·Tick 자리, 구독자는 Start 때만, 등록 함수 주입, Sandbox 단계를 Strata 앞으로). 개정 1(2026-12-15 — 첫 설계).
 
 에디터 에셋 원천(`EditorAssetSource` — AssetSystem 22장, SP-AS5)은 런타임 세션이 AS5e까지 만들었다. 원천을 실제로 만드는 호스트는 아직 없다. 그래서 머티리얼 셰이더 묶음 구독자(`EditorSourceMaterialBundles` — MaterialSystem 11.6절 MDS-2)는 붙을 곳이 없다. 이 장은 다음을 정한다.
 
@@ -32,7 +32,7 @@
   9. **Tryout Engine에는 EngineAssets가 없다.** `ShellTryout`은 `args.settings = nullptr`(35.13절 7 — Tryout 설정 문맥 후속)로 시작하고 `args.subsystems`는 비어 있다. `TryoutSession`은 조건 없이 Warning("Tryout session {Id} has no editor asset source; asset references stay unloaded")을 남긴다. 그래서 서비스를 올리는 것만으로는 Tryout이 에셋을 읽지 않는다.
   10. Sandbox(`Programs/Sandbox`)는 `--engine` 실행에서 쿠킹 매니페스트가 있을 때만 EngineAssets를 넣는다(`EngineHost.cpp` `RunEngine` — 쿠킹 루트는 `asset.cooked_root`, 쇼케이스 머티리얼은 `Programs/Sandbox/TestContent` 쿠킹). 엔진 셰이더는 비출시 빌드에서 `DevelopmentShaderProvider`가 공급한다. Developer 모듈 의존은 Release 밖으로만 둔다(`Sandbox.Build.cs` `shaderProvider`). Sandbox에는 에셋 세션(타입 세션·`AssetService`·DB 잠금)이 없다.
   11. 셰이더 타입 등록부는 `EngineShaderHost`가 가진다. Sandbox에는 있고 Strata에는 아직 없다(장면 렌더러는 ST9b4).
-  12. 장치 backend의 엔진 셰이더 형식은 `EngineShaderFormat(graphics::Backend)`(RenderBase)다. Windows 호스트 프로필(`Engine/Config/TargetProfiles/Windows.json5`)의 backend는 D3D12·D3D11·Vulkan이고 미리보기 backend는 없다. 그래서 OpenGL 장치는 원천 프로필을 만들 수 없다(`MakeEditorSourceProfile` `InvalidArgument`).
+  12. 장치 backend의 엔진 셰이더 형식은 `EngineShaderFormat(graphics::Backend)`(RenderBase)다. Windows 호스트 프로필(`Engine/Config/TargetProfiles/Windows.json5`)의 backend는 D3D12·D3D11·Vulkan이고 미리보기 backend는 없다. 그래서 OpenGL 장치는 엔진 프로필만으로는 원천 프로필을 만들 수 없다(`MakeEditorSourceProfile` `InvalidArgument`). 프로젝트가 자기 `Config/TargetProfiles/Windows.json5`에 미리보기 backend를 두면 된다 — `Programs/Sandbox/TestContent`는 `previewGraphicsBackends: ["OpenGL"]`(GLES31_PC, Renderer RS8c2)를 둔다(ES3 확인).
   13. 셸 에셋 세션의 Registry 문맥은 고정 상수 `EditorAssetContext`, 명령은 `CommandletAssetContext`다. `EditorAssetSession`은 DB 잠금을 private 칸으로 두고 공개 접근자가 없다. 잠금은 쓰기 범위(`BeginWrite`)와 색인 캐시 flush 동안만 쥔다. 원천은 `Initialize`에서만 `IsHeldFor(layout)`을 본다(22.4절 "원천은 셸이 쥔 잠금 안에서 만든다"). `ShellAssets`에는 이름 pool 접근자가 없다.
   14. 창 집합의 background update는 live resize·OS 끌기 modal 루프의 `RenderNow`에서도 불린다(`UiWindowSet.cpp`). 그린 것이 없으면 다음 프레임까지 최대 1초 잔다.
   15. Sandbox `RunEngine` 순서(ES3 때 확인): 창·입력 큐 → `engine.Initialize`(엔진 묶음·PostEngineInit 모듈이 셰이더 타입 등록 — EngineAssets가 이때 서비스를 보고 준비자를 만든다) → `shaders::Host().Freeze()` → 장치·`ScreenHost`(창 렌더 경로) → `engine.Run`이다. 장치는 Engine 뒤에 만들고, `--graphics=auto`의 backend는 장치를 만들 때 정해진다(`CreateScreenDevice` — Metal → D3D12 → Vulkan → OpenGL ES 차례로 시도). `ShaderTypeRegistry`는 Freeze 전에도 `Find`가 된다(선형 탐색). EngineAssets 원천 모드 Initialize는 기다리지 않는다(준비자만 만든다).
@@ -94,13 +94,13 @@
    - 한계: 호스트 타입 세션의 TypeRegistry가 바뀌면(모듈 적재) 원천을 다시 만들어야 한다(22.4절 5 Initialize 한계). 호스트는 다시 만들지 않는다 — 다시 시작해야 한다.
 3. **Sandbox 원천 모드(ES3 — STD214·STD215).**
    - 옵션: `--editor-source=<프로젝트 디렉터리>`(`--engine`과 같이 — 없으면 사용법 오류 2). `SandboxSource` 타깃의 비출시 Windows·macOS 빌드만 받는다(STD217). 그 밖(Game 타깃 `Sandbox`·Release)은 "error: --editor-source needs the SandboxSource target outside Release builds"와 종료 2다. Developer 모듈 의존(`EditorAssetSourceHost`)과 정의 `SANDBOX_EDITOR_SOURCE=1`은 `SandboxSource` 모듈 규칙에만 있다.
-   - 장치 backend(39.1절 15 — 원천은 Engine 전에 backend가 정해져야 한다): `--graphics`가 backend를 고르면 그것이다. `auto`면 플랫폼 기본 backend(Windows D3D12, macOS Metal, 그 밖 Vulkan)로 정하고, 창 렌더 경로의 장치도 그 backend 하나로 만든다(auto 차례 시도를 하지 않는다 — 원천 형식과 장치 형식이 같아야 머티리얼 묶음을 쓴다). 그 장치를 만들지 못하면 지금처럼 렌더 없이 계속한다(Warning). 헤드리스 실행도 같은 backend로 원천을 만든다. 형식은 `EngineShaderFormat(backend)`, 이름은 `graphics::BackendName(backend)`다. OpenGL은 Windows 호스트 프로필에 없어 원천 시작이 실패한다(39.6절 4).
+   - 장치 backend(39.1절 15 — 원천은 Engine 전에 backend가 정해져야 한다): `--graphics`가 backend를 고르면 그것이다. `auto`면 플랫폼 기본 backend(Windows D3D12, macOS Metal, 그 밖 Vulkan)로 정하고, 창 렌더 경로의 장치도 그 backend 하나로 만든다(auto 차례 시도를 하지 않는다 — 원천 형식과 장치 형식이 같아야 머티리얼 묶음을 쓴다). 그 장치를 만들지 못하면 지금처럼 렌더 없이 계속한다(Warning). 헤드리스 실행도 같은 backend로 원천을 만든다. 형식은 `EngineShaderFormat(backend)`, 이름은 `graphics::BackendName(backend)`다. 프로필(엔진 프로필에 프로젝트 프로필을 겹친 것)에 없는 backend는 원천 시작이 실패한다(Metal on Windows 등). OpenGL은 프로젝트 프로필의 미리보기 backend일 때만 된다(39.1절 12·39.6절 4).
    - 순서(`RunEngine` 안): 창·입력 큐·bridge 옵션 뒤, Engine Initialize 전에 `EditorAssetSourceProject::Open`(기본 옵션 — 제품 타입 모듈·제품 hook) → `EditorAssetSourceHost::Start`(desc: 프로젝트 세션 칸, Sandbox 설정 문맥, 위 backend 이름·형식, `shaders::Host().Registry()` — 아직 Freeze 전이고 Run 전에 Freeze된다, STD214). 실패면 종료 1이다(원인 Error는 프로젝트 세션·호스트가 한 번 남긴다 — STD215). 프로젝트 세션·호스트는 bridge보다 먼저 선언해 Engine·bridge 뒤, 장치·창보다 먼저 부서진다.
    - Engine 하위 시스템: 원천 모드면 `HasEngineCook`과 상관없이 EngineAssets를 넣는다(서비스가 있어 원천 모드가 된다). 쿠킹 셰이더 라이브러리 붙이기(`CookedShaderAttachment`)는 하지 않는다(엔진·머티리얼 셰이더는 개발 공급자 — MDS-3).
    - 프레임: `HostLoopBridge::Options`에 원천 호스트 포인터(`editorSource` — 원천 모드가 아니면 null)를 둔다. bridge가 `PumpEvents` 끝(입력 `BeginFrame` 뒤)에서 호스트 `Tick`을 부른다. Engine 프레임의 하위 시스템 단계보다 앞이라 그 프레임에 끝난 준비를 같은 프레임에 거둔다.
    - 머티리얼 MDS-4a 자리: 머티리얼 세션이 ES3 뒤에 `MaterialShowcaseSupply`(bridge `EndFrame`에서 프레임마다 `HasPendingWork`를 읽는 쇼케이스 공급 판정)와 `--capture-after-supply <K>`를 더한다. 같은 bridge 포인터를 쓴다.
    - 종료: Engine Shutdown·파괴 → 호스트 `Stop` → 프로젝트 세션 닫기. 장치보다 먼저다(구독자가 올린 snapshot은 공급자가 쥐어도 유효하다 — MDS-2 메모리 규칙).
-   - 쇼케이스: `--showcase materials`의 머티리얼은 프로젝트 `Programs/Sandbox/TestContent`에서 원천이 준다. 원천 모드에서는 `asset.cooked_root`를 쓰지 않는다(EngineAssets가 무시하고 Info — 22.4.1절). `Main.cpp`의 TestContent 쿠킹 찾기(`FindTestContentCook`)와 `asset.cooked_root` 주입(`--showcase materials`·`--sky hdri`)도 원천 모드에서는 건너뛴다. 쿠킹이 없는 기계나 빈 쿠킹 루트 복사본에서도 실행이 `RunEngine`까지 가야 한다(머티리얼 MDS-4 실행 A).
+   - 쇼케이스: `--showcase materials`의 머티리얼은 프로젝트 `Programs/Sandbox/TestContent`에서 원천이 준다. 원천 모드에서는 `asset.cooked_root`를 쓰지 않는다(EngineAssets가 무시하고 Info — 22.4.1절). `Main.cpp`의 TestContent 쿠킹 찾기(`FindTestContentCook`)와 `asset.cooked_root` 주입(`--showcase materials`·`--sky hdri`)도 원천 모드에서는 건너뛴다. 쿠킹이 없는 기계나 빈 쿠킹 루트 복사본에서도 실행이 `RunEngine`까지 가야 한다(머티리얼 MDS-4 실행 A). 쇼케이스·HDRI 하늘의 로직 경로 찾기는 `AssetManager::FindByPath`다(원천 모드면 준비자 색인이 권위 — 로더 `FindByPath`는 매니페스트만 본다). 찾지 못한 Error 문구는 "was not found ({Error}); ... cook Programs/Sandbox/TestContent or run SandboxSource --editor-source"다.
    - 확인: `SandboxSource --editor-source=Programs/Sandbox/TestContent --engine --showcase materials --frames N`(Windows Debug 출력 `out/dotnet-windows-sandboxsource-debug/bin/SandboxSource.exe`)이 시작 로그(원천 ready·EngineAssets 원천 모드)를 남기고 0으로 끝난다. 쿠킹 루트는 `Programs/Sandbox/TestContent/Saved/EditorCooked/Windows`다. 캡처 확인은 MDS-4(머티리얼 세션)가 한다.
 4. **Strata 셸(ES4 — STD215·STD216).**
    - `ShellAssets::Names()`를 더한다. DB 잠금은 호스트가 잡으므로 `EditorAssetSession`에 잠금 접근자를 더하지 않는다.
@@ -123,7 +123,7 @@
   - `EditorAssetSourceProject_OpenClose`: 프로젝트 세션 칸이 채워짐(배치 루트·Game 마운트·엔진 디렉터리·색인 — `/Engine` 마운트도 색인하므로 비지 않음·설정 Registry 문맥), 연 동안 다른 객체가 DB 잠금을 잡을 수 있음, 두 번째 Open `InvalidArgument`·연 세션 그대로, 닫은 뒤 다시 열림.
   - `EditorAssetSourceProject_OpenFailures`: 빈 디렉터리 `InvalidArgument`, 기술자 없는 디렉터리 `NotFound`와 기술자 없음 Error, 없는 디렉터리 실패, 실패마다 Error("could not open")와 닫힌 상태.
   - `EditorAssetSourceProject_Contexts`: 문맥 상수 셋(`EditorAssetSourceContext`·`EditorAssetSourceProjectContext`·`CommandletAssetContext`)이 서로 다름. 셸 `EditorAssetContext`와의 비교는 ES4 EditorTests가 한다(EngineTests는 Editor 층 모듈을 보지 않는다).
-- **ES3(Sandbox 실행):** 39.3절 3 확인 실행. 원천 시작 실패(없는 프로젝트) → 종료 1과 Error. `--editor-source`에 `--engine`이 없으면 종료 2. `--graphics=opengl` → 원천 단계 실패·종료 1. Game 타깃 `Sandbox`의 `--editor-source` → 종료 2. Game 타깃 `Sandbox` 빌드가 회귀하지 않음.
+- **ES3(Sandbox 실행):** 39.3절 3 확인 실행. 원천 시작 실패(없는 프로젝트) → 종료 1과 Error. `--editor-source`에 `--engine`이 없으면 종료 2. `--graphics=metal`(Windows) → 원천 단계 실패·종료 1. `--graphics=opengl` → TestContent 미리보기 backend로 시작·종료 0. Game 타깃 `Sandbox`의 `--editor-source` → 종료 2. Game 타깃 `Sandbox` 빌드가 회귀하지 않음.
 - **ES4(EditorTests·self-test):** 위 self-check, Tryout이 원천 모드로 시작해 에셋 참조를 읽음, 원천이 없을 때 Warning, 원천 문맥 상수 둘이 셸 `EditorAssetContext`와 다름.
 
 ### 39.5 단계
@@ -131,7 +131,7 @@
 | 단계 | 내용 | 완료 기준 |
 |---|---|---|
 | ES1 | `ProductCookProcessors` 모듈로 옮김, 명령 쪽 전역 binding 감싸개(STD212·세부 1) | 빌드, 쿠킹 명령 시험 — 끝(5fdc75781, 리뷰 반영: 한 state 한 번 등록·문서 위치) |
-| ES2 | `EditorAssetSourceHost`·`EditorAssetSourceProject`(STD211·STD213·STD214·세부 2) | EngineTests |
+| ES2 | `EditorAssetSourceHost`·`EditorAssetSourceProject`(STD211·STD213·STD214·세부 2) | EngineTests — 끝(787cba9bc, 리뷰 반영 e8c3bc9c0) |
 | ES3 | Sandbox 원천 모드(세부 3 — 타깃 `SandboxSource`, STD217). push 뒤 머티리얼 세션(MDS-4)에 알림 | Sandbox 확인 실행 |
 | ES4 | Strata 셸 `ShellAssetSource`·Tryout EngineAssets(세부 4 — Tryout 설정 문맥 세부를 먼저 적는다) | EditorTests, self-test |
 
@@ -142,7 +142,7 @@
 1. **에디터도 쿠킹 결과를 읽는다.** UE 에디터는 쿠킹하지 않은 패키지를 읽고 파생 데이터만 따로 빌드한다. Rocks는 에디터 안에서도 원천이 쿠킹한 결과를 Engine이 읽는다(22장 EPS1). 그래서 원천 호스트라는 UE에 없는 층이 생긴다.
 2. **원천 시작 실패에도 편집기는 뜬다.** UE에는 대응하는 실패가 없다. Rocks는 알림 뒤 Tryout이 에셋 없이 돈다(STD215).
 3. **처리기 설정 층.** 원천 처리기는 호스트 설정 문맥을 그대로 읽는다(Strata는 사용자 층 포함). `asset-cook`은 엔진·프로젝트 층만이다. 사용자 층이 물리·navigation 쿠킹 값을 바꾸면 원천 결과가 `asset-cook`과 다를 수 있다. 원천 루트(`EditorCooked`)는 게임 쿠킹 루트와 따로라 섞이지 않는다.
-4. **OpenGL 장치.** Windows 호스트 프로필에 OpenGL이 없어 `--graphics=opengl` 실행은 원천을 만들지 못한다(Error·알림). 프로필에 미리보기 backend를 두는 일은 렌더 쪽 후속이다.
+4. **OpenGL 장치.** 엔진 Windows 프로필에는 OpenGL이 없어 프로젝트 프로필이 미리보기 backend로 두지 않으면 `--graphics=opengl` 실행은 원천을 만들지 못한다(Error·알림). TestContent는 둔다(RS8c2). 미리보기 backend를 바꾸면 원천 쿠킹 기록이 다른 프로필로 보고 처음부터 다시 쿠킹한다("was made with another profile or settings; starting over").
 5. **원천 모드는 따로 빌드한 실행 파일이다.** UE는 에디터 실행 파일 하나가 `-game`으로 같은 일을 한다. Rocks는 Sandbox 소스를 에디터 데이터 Program 타깃(`SandboxSource`)으로 한 번 더 컴파일한다(STD217). 모듈 규칙이 타깃 종류를 보게 되면 다시 본다.
 
 ### 39.7 개정 이력
@@ -157,3 +157,4 @@
 | 6 | 2026-12-15 | ES3 세부: Sandbox `RunEngine` 순서 확인(39.1절 15 — Freeze·장치는 Engine 뒤). 호스트 `Start`는 Engine Initialize 전(등록부는 첫 `Tick` 전 Freeze — STD214 문구, 호스트 `Tick` Fatal 계약). `auto` 장치 backend는 플랫폼 기본(Windows D3D12)으로 정하고 장치도 그 backend로 만듦. Release·`--engine` 없음 종료 2, 선언 순서 |
 | 7 | 2026-12-15 | ES2 리뷰 반영: 장치 backend 진단은 미리보기 backend도 봄, 프로젝트 기술자를 못 찾은 것도 기술자 없음 Error·`NotFound`, 설정 거부 로그에 item, 너겟 `Open` 실패 경로 로그, 원천이 DB 잠금 포인터를 저장하지 않음(AssetSystem 22.4절), 시험 보강(고장 상태 확인·서비스 단계 `AlreadyRegistered`·기술자 없음 로그), 재료 전달·제품 기본 등록은 ES3 실행이 덮음 |
 | 8 | 2026-12-15 | ES3 타깃: Game 타깃 Sandbox는 에디터 데이터가 없어 쿠킹 모듈을 컴파일하지 못함(39.1절 16). 원천 모드는 Program 타깃 `SandboxSource`·모듈 규칙 `SandboxSource`(같은 소스, STD217), 그 밖 실행은 종료 2와 새 문구, 확인 실행 경로, 시험·한계 5 |
+| 9 | 2026-12-15 | ES3 확인 결과: OpenGL은 프로젝트 프로필 미리보기 backend면 됨(39.1절 12 — TestContent RS8c2), 실패 확인은 `--graphics=metal`, 쇼케이스·HDRI 하늘 경로 찾기는 `AssetManager::FindByPath`(원천 색인)·Error 문구, ES2 끝 표시, 한계 4 |
