@@ -7,6 +7,7 @@
 #include <Core/Optional.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/SelectionCause.h>
+#include <UiFramework/Lists/ListViewStats.h>
 #include <UiFramework/Lists/TableRowSource.h>
 
 namespace rocks::ui {
@@ -177,6 +178,9 @@ public:
     void SetScrollIntoViewAlignment(ScrollIntoViewAlignment alignment) noexcept;
     void CancelScrollIntoView() noexcept;
     bool IsRefreshPending() const noexcept;
+    // 가상화 진단 횟수다(ListViewStats — 예산 측정·시험).
+    const ListViewStats& Stats() const noexcept;
+    void ResetStats() noexcept;
     void ClearSelection() noexcept;
     Optional<uint64> SelectedKey() const noexcept;
     // 아직 표시되지 않은 행은 다음 배치에서 생성한다. 키보드 이동은 사용자의 포커스를 함께 옮긴다.
@@ -205,6 +209,8 @@ public:
     usize RowCount() const noexcept;
 
 protected:
+    // 파생 보기의 항목 수 비례 다시 만들기를 센다(TreeView::RebuildHierarchy — ListViewStats).
+    void NoteHierarchyRebuild() noexcept;
     // 막대 여백 테마 값을 받는다. 파생 뷰가 재정의하면 먼저 이것을 부른다.
     void ApplyStyles(const UiHostServices& host) noexcept override;
     // 키보드 선택 자리다(UE SelectorItem — Docs/Design/UiToolkit 26.10절): 초점이 있는 행, 아니면
@@ -309,6 +315,7 @@ private:
     double offset_ = 0;
     double maxOffset_ = 0;
     bool refresh_ = true;
+    ListViewStats stats_;
     bool arranging_ = false;
     bool refreshDeferred_ = false;
     bool pointerScrolling_ = true;

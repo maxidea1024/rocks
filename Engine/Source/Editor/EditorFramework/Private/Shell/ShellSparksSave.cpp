@@ -8,6 +8,8 @@
 #include <EditorBackend/ProjectBuild/ProjectBuildProcess.h>
 #include <EditorBackend/ProjectBuild/ProjectRebuildRequest.h>
 #include <EditorBackend/ProjectBuild/SparksTryoutPlan.h>
+#include <Platform/Clock.h>
+#include <Platform/Fatal.h>
 #include <Platform/File.h>
 
 namespace rocks::editor {
@@ -52,6 +54,9 @@ SparksSaveMark ClassifySparksSavePath(StringView path, platform::DirectoryChange
                                                           : SparksSaveMark::None;
 }
 
+// 훑기 시간 로그의 단위 환산이다.
+constexpr double SparksSaveMillisecondsPerSecond = 1000.0;
+
 SparksSaveMark StrongerSparksSaveMark(SparksSaveMark left, SparksSaveMark right) noexcept {
     return static_cast<uint8>(left) >= static_cast<uint8>(right) ? left : right;
 }
@@ -68,7 +73,8 @@ ShellSparksSave::ShellSparksSave(Allocator& allocator, ProjectBuildProcess& proc
                                  ShellTryoutScripts scripts, StringView tool, StringView sdkRoot,
                                  ErrorCode toolProblem) noexcept
     : allocator_(allocator), scripts_(scripts), tool_(tool), sdkRoot_(sdkRoot),
-      toolProblem_(toolProblem), compile_(process) {
+      toolProblem_(toolProblem), compile_(process), sourceFolders_(allocator),
+      scanFolders_(allocator) {
 }
 
 ShellSparksSave::~ShellSparksSave() noexcept {
@@ -114,9 +120,7 @@ Result<void> ShellSparksSave::Start(SparksSaveMode mode) noexcept {
         }
     }
 
-    if (auto scanned =
-            ScanSparksSources(platform::PhysicalFileSystem(), scripts_.projectDirectory, baseline_);
-        !scanned) {
+    if (auto scanned = ScanSources(baseline_); !scanned) {
         Log::Warning(LogSparksSave,
                      "The Sparks sources under {Directory} could not be scanned "
                      "({Error}); the next change compiles them",
@@ -131,8 +135,15 @@ Result<void> ShellSparksSave::Start(SparksSaveMode mode) noexcept {
     auto plan = PlanSparksTryout(platform::PhysicalFileSystem(), scripts_.projectDirectory,
                                  scripts_.projectName, scripts_.configuration, &baseline_,
                                  programFile, failed);
-    if (plan && (plan.Value() == SparksTryoutState::NoProgram ||
-                 plan.Value() == SparksTryoutState::Stale)) {
+    if (!plan) {
+        // 목록을 읽지 못했다 — 첫 Tick 뒤 compile이 다시 쓴다(원인은 compile이 다시 알린다).
+        Log::Warning(LogSparksSave,
+                     "The Sparks program state of {Directory} could not be read ({Error}); the "
+                     "sources are compiled",
+                     scripts_.projectDirectory, ErrorCodeName(plan.Error()));
+        startupMark_ = true;
+    } else if (plan.Value() == SparksTryoutState::NoProgram ||
+               plan.Value() == SparksTryoutState::Stale) {
         startupMark_ = true;
     }
 
@@ -163,6 +174,13 @@ SparksSaveMark ShellSparksSave::NoteChange(const platform::DirectoryChange& chan
             ClassifySparksSavePath(path, change.kind, change.entry),
             ClassifySparksSavePath(StringView(change.oldPath, change.oldPathBytes), change.kind,
                                    change.entry));
+        // 폴더인지 모르는 지우기는 원천 폴더(또는 그 조상)일 때만 훑는다(c-D8 — 다른 파일을 지울
+        // 때마다 프로젝트를 훑지 않는다).
+        if (mark == SparksSaveMark::Verify &&
+            change.kind == platform::DirectoryChangeKind::Removed && !MayHoldSources(path)) {
+            mark = SparksSaveMark::None;
+        }
+
         break;
     }
 
@@ -210,6 +228,21 @@ void ShellSparksSave::Tick(double nowSeconds) noexcept {
     }
 
     Settle();
+}
+
+void ShellSparksSave::CompileNow() noexcept {
+    if (!enabled_ || held_ || !IsToolIdle()) {
+        return;
+    }
+
+    if (startupMark_) {
+        startupMark_ = false;
+        Mark(SparksSaveMark::Change, lastNow_);
+    }
+
+    if (mark_ != SparksSaveMark::None) {
+        Settle();
+    }
 }
 
 void ShellSparksSave::HoldForRebuild() noexcept {
@@ -261,12 +294,70 @@ void ShellSparksSave::PollWatch(double nowSeconds) noexcept {
     Mark(SparksSaveMark::Verify, nowSeconds);
 }
 
+Result<void> ShellSparksSave::ScanSources(SparksSourceScan& out) noexcept {
+    scanFolders_.Clear();
+    scanFoldersFailed_ = false;
+    auto scanned = ScanSparksSources(platform::PhysicalFileSystem(), scripts_.projectDirectory, out,
+                                     &ShellSparksSave::NoteSourceFolder, this);
+    if (!scanned) {
+        scanFolders_.Clear();
+        return scanned;
+    }
+
+    sourceFolders_ = Move(scanFolders_);
+    foldersKnown_ = !scanFoldersFailed_;
+    if (scanFoldersFailed_) {
+        Log::Warning(LogSparksSave,
+                     "The Sparks source folders could not be recorded ({Error}); every removal is "
+                     "scanned",
+                     ErrorCodeName(ErrorCode::OutOfMemory));
+    }
+
+    return scanned;
+}
+
+void ShellSparksSave::NoteSourceFolder(StringView relativeFolder, void* context) noexcept {
+    auto& self = *static_cast<ShellSparksSave*>(context);
+    if (self.scanFoldersFailed_) {
+        return;
+    }
+
+    String folder(self.allocator_);
+    if (!folder.TryAssign(relativeFolder) || !self.scanFolders_.TryPushBack(Move(folder))) {
+        self.scanFoldersFailed_ = true;
+    }
+}
+
+bool ShellSparksSave::MayHoldSources(StringView relative) const noexcept {
+    if (!baselineValid_ || !foldersKnown_) {
+        return true;
+    }
+
+    // Windows 경로는 대소문자를 가리지 않는다(넓게 보면 훑기 한 번이다).
+    for (const String& folder : sourceFolders_) {
+        const StringView known = folder.View();
+        if (known.StartsWith(relative, StringComparison::IgnoreAsciiCase) &&
+            (known.ByteCount() == relative.ByteCount() ||
+             known.Data()[relative.ByteCount()] == '/')) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void ShellSparksSave::Settle() noexcept {
     const SparksSaveMark mark = mark_;
     mark_ = SparksSaveMark::None;
     SparksSourceScan scan;
-    auto scanned =
-        ScanSparksSources(platform::PhysicalFileSystem(), scripts_.projectDirectory, scan);
+    const uint64 scanStart = platform::MonotonicTicks();
+    auto scanned = ScanSources(scan);
+    Log::Debug(LogSparksSave,
+               "The Sparks sources were scanned in {Milliseconds} ms ({Sources} files)",
+               static_cast<double>(platform::MonotonicTicks() - scanStart) *
+                   SparksSaveMillisecondsPerSecond /
+                   static_cast<double>(platform::MonotonicTickFrequency()),
+               scan.packages + scan.sources);
     if (mark == SparksSaveMark::Verify && scanned && baselineValid_ &&
         scan.SameSources(baseline_)) {
         return;
@@ -299,8 +390,12 @@ void ShellSparksSave::StartCompile() noexcept {
         // 도구를 시작하지 못한 까닭(Failed)은 ProjectRebuild가 남겼다. 입력이 칸을 넘는 등 그 앞의
         // 거부는 여기서 남긴다. 다음 저장이 다시 돈다.
         const ErrorCode error = started.Error();
-        if (error == ErrorCode::Busy || error == ErrorCode::InvalidArgument ||
-            error == ErrorCode::CapacityExceeded) {
+        // 도구가 도는 동안은 시작하지 않는다(Tick·CompileNow가 IsToolIdle을 본다).
+        if (error == ErrorCode::Busy) {
+            platform::Fatal("The Sparks save compile started while the tool was running");
+        }
+
+        if (error == ErrorCode::InvalidArgument || error == ErrorCode::CapacityExceeded) {
             Log::Warning(LogSparksSave, "The Sparks compile could not start ({Error})",
                          ErrorCodeName(started.Error()));
         }

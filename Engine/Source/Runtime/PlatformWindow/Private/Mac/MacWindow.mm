@@ -1976,6 +1976,10 @@ DesktopSessionState QueryDesktopSessionState() noexcept {
     return DesktopSessionState::Unknown;
 }
 
+Result<bool> QueryDesktopSessionLocked() noexcept {
+    return Result<bool>::Failure(ErrorCode::Unsupported);
+}
+
 bool Window::SupportsFrame(WindowFrame frame) noexcept {
     return frame == WindowFrame::System;
 }

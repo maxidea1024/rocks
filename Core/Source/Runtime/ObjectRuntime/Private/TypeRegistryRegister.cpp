@@ -1311,6 +1311,8 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
         hooks.afterEdit = hooks.afterEdit ? hooks.afterEdit : inherited.afterEdit;
         hooks.afterUndo = hooks.afterUndo ? hooks.afterUndo : inherited.afterUndo;
         hooks.canEdit = hooks.canEdit ? hooks.canEdit : inherited.canEdit;
+        hooks.collectEditCompanions = hooks.collectEditCompanions ? hooks.collectEditCompanions
+                                                                  : inherited.collectEditCompanions;
         // native 편집 데이터 짝은 함께 물려받는다(한쪽만 물려받으면 기반 형식과 파생 형식이 섞인다
         // — 위에서 자기 짝이 둘 다 있거나 둘 다 없음을 확인했다).
         if (hooks.writeNativeEditData == nullptr) {

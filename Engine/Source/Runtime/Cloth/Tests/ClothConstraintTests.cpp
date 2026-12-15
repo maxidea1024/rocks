@@ -546,6 +546,8 @@ TEST(ClothConstraint_RestLengthsFromAddFrame) {
                                  Span<const uint32>(ConstraintTestSquareIndices, 3), {}));
     const Mat4 bones[] = {Mat4::Identity()};
     ClothSolverFrame frame;
+    // 이 시험 값은 smoothing 없는 delta 기준이다(10.2.2절).
+    frame.timeStepSmoothing = false;
     frame.deltaTime = ConstraintTestDelta;
     frame.boneMatrices = Span<const Mat4>(bones, 1);
     frame.gravity = Vec3(0.0f, 0.0f, 0.0f);
@@ -605,6 +607,8 @@ TEST(ClothConstraint_HangingGridHoldsLength) {
     data.sharedConfig.maxIterationCount = 10;
     const Mat4 bones[] = {Mat4::Identity()};
     ClothSolverFrame frame;
+    // 이 시험 값은 smoothing 없는 delta 기준이다(10.2.2절).
+    frame.timeStepSmoothing = false;
     frame.deltaTime = ConstraintTestDelta;
     frame.boneMatrices = Span<const Mat4>(bones, 1);
     frame.timeDependentIterations = false;
@@ -662,6 +666,8 @@ TEST(ClothConstraint_RuntimeStiffnessChange) {
     unconstrained.config.areaStiffnessWeighted = off;
     const Mat4 bones[] = {Mat4::Identity()};
     ClothSolverFrame frame;
+    // 이 시험 값은 smoothing 없는 delta 기준이다(10.2.2절).
+    frame.timeStepSmoothing = false;
     frame.deltaTime = ConstraintTestDelta;
     frame.boneMatrices = Span<const Mat4>(bones, 1);
 
@@ -728,6 +734,8 @@ TEST(ClothConstraint_AddClothRollback) {
 
     const Mat4 bones[] = {Mat4::Identity()};
     ClothSolverFrame frame;
+    // 이 시험 값은 smoothing 없는 delta 기준이다(10.2.2절).
+    frame.timeStepSmoothing = false;
     frame.deltaTime = ConstraintTestDelta;
     frame.boneMatrices = Span<const Mat4>(bones, 1);
 

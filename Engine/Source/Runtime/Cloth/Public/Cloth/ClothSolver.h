@@ -69,9 +69,9 @@ public:
     //
     // 오류: deltaTime이 음수·비유한이거나, boneMatrices가 어느 천의 usedBoneIndices 최대 번호보다
     // 길지 않거나, componentToWorld나 boneTransforms 안의 기준 본이 IsValid가 아니거나, delta >
-    // 0인데 solverOrigin·solverScale이 잘못됐거나 천이 있는 solver와 배율이 다르면(배율은 solver
-    // 수명 동안 상수) InvalidArgument. delta > 0인데 천이 있는 solver와 원점이 다르면
-    // Unsupported(입자를 옮기는 CX4 전까지 — CXD24). 오류면 아무것도 바꾸지 않는다.
+    // 0인데 solverOrigin·solverScale이 잘못됐거나 천이 있는 solver와 배율이 다르거나(배율은 solver
+    // 수명 동안 상수), teleportMode가 범위 밖이거나 velocityScale·maxRelativeVelocity가 음수·
+    // 비유한이면 InvalidArgument. 오류면 아무것도 바꾸지 않는다.
     Result<void> Step(const ClothSolverFrame& frame) noexcept;
 
     // 천 하나의 출력 공간 결과를 out에 쓴다(9.8.4절 — UE AppendSimulationData). 위치는 시뮬레이션
@@ -109,6 +109,10 @@ public:
     // 마지막으로 진행한 Step의 반복 수·substep 수다(진행하지 않았으면 0 — interactor 통계).
     uint32 LastIterationCount() const noexcept;
     uint32 LastSubstepCount() const noexcept;
+
+    // solver가 마지막 Update 자리에서 쓴 delta(smoothing 뒤, 초)다(UE GetDeltaTime — 10.2.2절).
+    // 처음은 1/30이고, LOD가 바뀐 delta 0 Step 뒤에는 0이다. 천이 없으면 1/30이다.
+    float LastDeltaTime() const noexcept;
 
 private:
     Allocator* allocator_;
