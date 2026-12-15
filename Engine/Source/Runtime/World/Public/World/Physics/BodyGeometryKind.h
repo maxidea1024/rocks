@@ -20,4 +20,29 @@ enum class BodyGeometryKind : uint8 {
     Cylinder
 };
 
+// 볼록 원소 종류인지다(UE FImplicitObject::IsConvex). 질의 형상·놓는 형상·거리 대상은 볼록
+// 원소만이다. 볼록 종류를 양성 목록으로 고르므로 볼록이 아닌 종류(삼각형 메시, 뒤에 더할
+// heightfield)는 따로 적지 않아도 거짓이다.
+//
+// 사용 예:
+//   if (!IsConvexGeometryKind(element.kind)) {
+//       continue; // 삼각형 메시는 놓는 형상이 될 수 없다
+//   }
+constexpr bool IsConvexGeometryKind(BodyGeometryKind kind) noexcept {
+    switch (kind) {
+    case BodyGeometryKind::Box:
+    case BodyGeometryKind::Sphere:
+    case BodyGeometryKind::Capsule:
+    case BodyGeometryKind::TaperedCapsule:
+    case BodyGeometryKind::Convex:
+    case BodyGeometryKind::Cylinder:
+        return true;
+    case BodyGeometryKind::None:
+    case BodyGeometryKind::TriangleMesh:
+        break;
+    }
+
+    return false;
+}
+
 } // namespace rocks

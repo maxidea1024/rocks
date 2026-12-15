@@ -440,6 +440,11 @@ public:
         return true;
     }
 
+    // skeletal은 per-poly여도 뼈 body 종류다(PhysicsModule 11.4.2절 — UE 종류 검사).
+    bool UsesBoneBodies() const noexcept override {
+        return true;
+    }
+
     // physics asset constraint 순 handle이다(만들지 않은 constraint는 빈 handle).
     Span<const PhysicsConstraintHandle> PhysicsConstraints() const noexcept {
         return constraints_.View();

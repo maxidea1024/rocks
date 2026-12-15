@@ -196,7 +196,12 @@ public:
     ObjectHandle PathFollowingAgent() const noexcept override;
 
     // 이 Pawn이 서 있는 이동 base 컴포넌트다(UE GetMovementBaseInterfaceData — 기본 null).
-    // Character는 캐릭터 이동의 MovementBase다.
+    // Character는 캐릭터 이동의 MovementBase다. IsBasedOnActor가 이 컴포넌트의 소유 Actor를 base
+    // Actor로 본다(PhysicsModule 11.4.1절). 값은 이동이 바닥을 찾을 때마다 바뀐다.
+    //
+    // 사용 예(움직이는 바닥 위인지):
+    //   const ObjectHandle base = pawn.MovementBaseComponent();
+    //   const bool onPlatform = !base.IsNull() && base == platformComponent;
     virtual ObjectHandle MovementBaseComponent() const noexcept {
         return {};
     }

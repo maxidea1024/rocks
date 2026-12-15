@@ -13,6 +13,7 @@
 #include "PlumeFrontCodeContext.h"
 #include "PlumeFrontGatheredTable.h"
 #include "PlumeFrontCodeFunction.h"
+#include "PlumeFrontCodeMapName.h"
 #include "PlumeFrontCodeTarget.h"
 #include "PlumeFrontCodeType.h"
 #include "PlumeFrontCodeValue.h"
@@ -356,10 +357,16 @@ private:
     void CodeDeclaration(FrontCodeContext& context, uint32 declaration) noexcept;
     void CodeAssign(FrontCodeContext& context, uint32 assign) noexcept;
     void CodeStep(FrontCodeContext& context, uint32 step) noexcept;
-    // 대입 대상(Name·Member·Index 사슬)을 푼다. 실패면 메시지를 남기고 false.
-    bool CodeTarget(FrontCodeContext& context, uint32 target, FrontCodeTarget& out) noexcept;
+    // 대입 대상(Name·Member·Index 사슬)을 푼다. 실패면 메시지를 남기고 false. assigned는 단순
+    // 대입(=)의 값이다(새 맵 이름의 타입 — 복합 대입·증감은 nullptr).
+    bool CodeTarget(FrontCodeContext& context, uint32 target, const FrontCodeValue* assigned,
+                    FrontCodeTarget& out) noexcept;
+    // chain(바깥부터)의 앞 limit개 고리를 안쪽부터 성분 고르기(swizzle·index)로 out에 건다.
+    bool CodeTargetSelect(FrontCodeContext& context, Span<const uint32> chain, usize limit,
+                          FrontCodeTarget& out) noexcept;
     FrontCodeValue CodeTargetValue(const FrontCodeTarget& target) noexcept;
-    void CodeWriteTarget(const FrontCodeTarget& target, const FrontCodeValue& value) noexcept;
+    void CodeWriteTarget(FrontCodeContext& context, const FrontCodeTarget& target,
+                         const FrontCodeValue& value) noexcept;
     // 안쪽 범위부터 찾은 이름의 codeVariables_ 자리다(없으면 -1).
     int32 CodeFindVariable(StringView name) const noexcept;
     // 마디 자리에 메시지를 남긴다(subject — 마디 text, 없으면 연산자 글). 자리는 연산 기호
@@ -387,16 +394,26 @@ private:
     // 경로 이름 text의 타입을 알면 읽어 out에 두고 true(읽기 결함은 오류 값), 모르면 false다.
     bool CodeMapReadPath(FrontCodeContext& context, const PlumeCodeNode& at, StringView text,
                          FrontCodeValue& out) noexcept;
-    // CodeMapReadPath 본체다(별칭을 푼 뒤).
-    uint32 CodeMapReadValue(FrontCodeContext& context, Name name, Name original, PlumeTypeId type,
-                            bool isStatic) noexcept;
+    // 경로 이름 text를 풀어 out에 둔다(별칭·타입 근원). 결함이면 메시지를 남기고 false, 타입
+    // 근원이 없으면 true이고 out.type이 무효다.
+    bool CodeMapResolve(FrontCodeContext& context, const PlumeCodeNode& at, StringView text,
+                        FrontCodeMapName& out) noexcept;
+    // 모으기 번역에서 코드가 타입을 모른 이름을 남긴다.
+    void CodeMapNoteUnknown(Name name) noexcept;
+    // 푼 이름을 읽기 규칙으로 읽은 값이다(모은 표 기본값).
+    uint32 CodeMapReadValue(FrontCodeContext& context, const FrontCodeMapName& name) noexcept;
+    // 맵 이름 쓰기 대상이다(PlumeScriptTranslatorCodeMap.cpp — 6.12.9절 PU4d4c2). chain은 뿌리
+    // root 위 고리(바깥부터)이고 안쪽 고리는 Member다.
+    bool CodeMapTarget(FrontCodeContext& context, Span<const uint32> chain,
+                       const PlumeCodeNode& root, const FrontCodeValue* assigned,
+                       FrontCodeTarget& out) noexcept;
     // 맵 이름의 타입 근원(사슬 쓰기·수식·속성·모은 표·남김 mask·엔진 상수 순)이다. 모르면 무효
     // 타입, 근원 값이 오류면 erroneous가 참이다.
     PlumeTypeId CodeMapKnownType(FrontCodeContext& context, Name name, StringView text,
                                  bool& isStatic, bool& erroneous) noexcept;
     // first부터 새로 남은 이 노드의 위치 없는 메시지에 at의 시작 자리를 붙인다(읽기 규칙 메시지).
-    void CodeMapPlaceMessages(const FrontCodeContext& context, usize first,
-                              const PlumeCodeNode& at) noexcept;
+    void CodeMapPlaceMessages(const FrontCodeContext& context, usize first, uint32 line,
+                              uint32 column) noexcept;
     // 맵 이름을 모은 표에 더한다(같은 이름은 처음 것 — defaultBytes는 저장 기본값).
     bool NoteGathered(Name name, PlumePinTypeRef type, Span<const uint8> defaultBytes,
                       int32 staticFallback) noexcept;
