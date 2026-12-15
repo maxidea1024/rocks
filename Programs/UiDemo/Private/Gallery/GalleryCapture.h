@@ -6,6 +6,14 @@
 #include <UiRender/VectorImageAtlas.h>
 #include <UiWindowHost/Text/FontText.h>
 
+namespace rocks::ui {
+
+class Application;
+class TextLabel;
+class TextShaper;
+
+} // namespace rocks::ui
+
 // 갤러리 탭 캡처다(Docs/Design/UiToolkit 16.8절 `--snapshot`). tabs의 탭을 하나씩 앞에 띄워 그리고
 // Saved/UiDemo/Gallery-<탭>.ppm으로 쓴다. 사람이 UE 갤러리와 나란히 비교하는 자료다.
 namespace rocks::ui::gallery {
@@ -40,5 +48,27 @@ inline constexpr float ElementCaptureMeasureExtent = 2048.0f;
 Result<void> CaptureElement(Allocator& allocator, UiRenderer& renderer,
                             const SharedPtr<Element>& element, VectorImageAtlas& icons,
                             FontText& font, StringView name) noexcept;
+
+// 키 보기 견본이다(Docs/Design/Localization 7.8절): root 아래에서 중심이 viewport 안에 보이는 첫
+// 코드 문구 레이블(Loc 하나로 묶인 TextLabel — BoundText의 키가 있다)이다. 없으면 null이다.
+TextLabel* FindKeyViewSample(Element& root, Vec2 viewport) noexcept;
+
+// tabs를 차례로 area 앞에 띄우고(app 루트 아래, viewport 크기로 배치) 처음 보이는
+// FindKeyViewSample 레이블을 돌려준다. 그 탭이 앞에 남는다. 탭을 띄우거나 배치하지 못하면 그
+// 오류, 어느 탭에도 견본이 없으면 NotFound다.
+Result<TextLabel*> ShowKeyViewSample(Application& app, DockManager& area,
+                                     Span<const StringView> tabs, Vec2 viewport) noexcept;
+
+// 사용자 0의 포인터를 point로 옮기고 Ctrl+Alt+K를 눌렀다 뗀다. K를 누군가 소비했으면 참이다.
+bool PressTextKeyViewer(Application& app, Vec2 point) noexcept;
+
+// 키 보기 장면을 찍는다(Docs/Design/Localization 7.8절 — Saved/UiDemo/Gallery-TextKeyViewer.ppm).
+// ShowKeyViewSample로 tabs 중 견본이 보이는 탭을 띄우고 shaper로 TextKeyViewer를 단 뒤 그 레이블
+// 위에서 단축키를 눌러 연 툴팁을 그린다. 견본이 없거나 툴팁이 열리지 않으면 NotFound다.
+Result<void> CaptureTextKeyViewer(Allocator& allocator, UiRenderer& renderer,
+                                  const SharedPtr<DockManager>& area, VectorImageAtlas& icons,
+                                  FontText& font, Span<const StringView> tabs,
+                                  const SharedPtr<TextShaper>& shaper, uint32 width,
+                                  uint32 height) noexcept;
 
 } // namespace rocks::ui::gallery

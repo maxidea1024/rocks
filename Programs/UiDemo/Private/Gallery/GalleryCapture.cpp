@@ -12,11 +12,15 @@
 #include <UiCore/Rendering/SurfaceRecorder.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Text/TextKeyViewer.h>
+#include <UiFramework/Text/TextLabel.h>
 
 namespace rocks::ui::gallery {
 
 namespace {
 
+// 키 보기 견본 영역의 가운데를 구하는 비율이다.
+constexpr float KeyViewSampleHalf = 0.5f;
 constexpr StringView CaptureDirectory = "Saved/UiDemo";
 // RGBA 한 화소의 byte 수와 PPM이 쓰는 RGB byte 수다.
 constexpr usize CaptureRgbaBytes = 4;
@@ -311,6 +315,138 @@ Result<void> CaptureElement(Allocator& allocator, UiRenderer& renderer,
     }
 
     return WritePpm(allocator, name, rgba.View(), width, height);
+}
+
+TextLabel* FindKeyViewSample(Element& root, Vec2 viewport) noexcept {
+    if (root.GetVisibility() == Visibility::Collapsed ||
+        root.GetVisibility() == Visibility::Hidden) {
+        return nullptr;
+    }
+
+    if (auto* label = ElementCast<TextLabel>(&root); label && label->IsTextBound()) {
+        TextPersistentView view;
+        auto bounds = label->GetGeometry().WindowBounds();
+        if (label->BoundText().TryGetPersistentForm(view) && !view.key.IsEmpty() && bounds) {
+            const Vec2 center = (bounds.Value().min + bounds.Value().max) * KeyViewSampleHalf;
+            if (center.x > 0 && center.y > 0 && center.x < viewport.x && center.y < viewport.y) {
+                return label;
+            }
+        }
+    }
+
+    for (const auto& child : root.ActiveChildren()) {
+        if (auto* found = FindKeyViewSample(*child, viewport)) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
+Result<TextLabel*> ShowKeyViewSample(Application& app, DockManager& area,
+                                     Span<const StringView> tabs, Vec2 viewport) noexcept {
+    for (const StringView tab : tabs) {
+        if (auto activated = area.ActivateTab(tab); !activated) {
+            return Result<TextLabel*>::Failure(activated.Error());
+        }
+
+        if (auto painted = app.UpdatePaintCache(Geometry::Root(viewport, {}), 1); !painted) {
+            return Result<TextLabel*>::Failure(painted.Error());
+        }
+
+        if (Element* root = app.GetRoot().Get()) {
+            if (TextLabel* sample = FindKeyViewSample(*root, viewport)) {
+                return Result<TextLabel*>::Success(sample);
+            }
+        }
+    }
+
+    return Result<TextLabel*>::Failure(ErrorCode::NotFound);
+}
+
+bool PressTextKeyViewer(Application& app, Vec2 point) noexcept {
+    const bool moved = static_cast<bool>(app.RoutePointer({PointerEventType::Move, point}));
+    (void)app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftControl));
+    (void)app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftAlt));
+    auto pressed = app.RouteKey(0, input::InputEvent::KeyDown(input::Key::K));
+    (void)app.RouteKey(0, input::InputEvent::KeyUp(input::Key::K));
+    (void)app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftAlt));
+    (void)app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftControl));
+    return moved && pressed && pressed.Value();
+}
+
+Result<void> CaptureTextKeyViewer(Allocator& allocator, UiRenderer& renderer,
+                                  const SharedPtr<DockManager>& area, VectorImageAtlas& icons,
+                                  FontText& font, Span<const StringView> tabs,
+                                  const SharedPtr<TextShaper>& shaper, uint32 width,
+                                  uint32 height) noexcept {
+    auto target = renderer.CreateRenderTarget(width, height, UiTextureSampling::Image);
+    if (!target) {
+        return Result<void>::Failure(target.Error());
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        renderer.ReleaseTexture(target.Value());
+    };
+    ManualClock clock;
+    Application app(allocator);
+    app.SetClock(clock.Function());
+    auto host = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    if (!host) {
+        return Result<void>::Failure(host.Error());
+    }
+
+    if (auto added = host.Value()->TryAddSlot(area, 0); !added) {
+        return added;
+    }
+
+    app.SetRoot(host.Value());
+    app.SetVectorImageResolver(&icons);
+    ROCKS_ON_SCOPE_EXIT {
+        app.SetRoot({});
+    };
+    const Vec2 size(static_cast<float>(width), static_cast<float>(height));
+    const Geometry viewport = Geometry::Root(size, {});
+    app.BeginFrame();
+    auto sample = ShowKeyViewSample(app, *area, tabs, size);
+    if (!sample) {
+        return Result<void>::Failure(sample.Error());
+    }
+
+    auto viewer = TextKeyViewer::Attach(app, allocator, shaper);
+    if (!viewer) {
+        return Result<void>::Failure(viewer.Error());
+    }
+
+    auto bounds = sample.Value()->GetGeometry().WindowBounds();
+    if (!bounds ||
+        !PressTextKeyViewer(app, (bounds.Value().min + bounds.Value().max) * KeyViewSampleHalf) ||
+        !app.IsToolTipOpen(0)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 툴팁 층을 배치하고 그린다(지연 없이 열리지만 테마의 나타남 페이드는 따른다 — 첫 프레임은
+    // 투명이고 1초 뒤 프레임이 불투명하다).
+    clock.Advance(CaptureFrameSeconds);
+    app.BeginFrame();
+    if (auto arranged = app.PrepareLayout(viewport, 1); !arranged) {
+        return arranged;
+    }
+
+    clock.Advance(1.0);
+    app.BeginFrame();
+    if (auto arranged = app.PrepareLayout(viewport, 1); !arranged) {
+        return arranged;
+    }
+
+    Array<uint8> rgba(allocator);
+    auto rendered = Render(allocator, renderer, target.Value(), app, app.GetRoot(), icons, font,
+                           width, height, 0, nullptr, rgba);
+    if (!rendered) {
+        return rendered;
+    }
+
+    return WritePpm(allocator, "Gallery-TextKeyViewer.ppm", rgba.View(), width, height);
 }
 
 } // namespace rocks::ui::gallery

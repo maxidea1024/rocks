@@ -519,6 +519,12 @@ protected:
         return collidedWithGoal_;
     }
 
+    // 경로가 죽었고 다시 찾지 못하는지다(다음 UpdatePathSegment가 InvalidPath로 끝낸다 — 다시 찾기
+    // 대기 중이면 거짓, UE !Path->IsValid() && !IsWaitingForRepath()).
+    bool IsPathInvalid() const noexcept {
+        return pathInvalid_;
+    }
+
     // 도착 판정에 agent 반경을 넣는지다(UE bReachTestIncludesAgentRadius).
     bool ReachTestIncludesAgentRadius() const noexcept {
         return reachTestIncludesAgentRadius_;

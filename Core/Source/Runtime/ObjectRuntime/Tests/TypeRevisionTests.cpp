@@ -13,7 +13,7 @@
 // 무효, 도구 이름 교체, 거부 사례, retire와 소유 스레드 회수(lease·의존이 0이 된 뒤, 사슬),
 // 목록 순회의 retired 제외(ListTypeVersions·Stats), 옛 base에 묶인 현재 클래스 수, GC 타입 표가
 // revision을 거듭해도 자라지 않음, revision 레코드 존재 조회(HasRevision — ScriptRuntime 28장
-// 32.7절 b-D6), struct·enum revision(TR-D2 개정 5 — ScriptRuntime 28장 32.13절 EI6b4), revision
+// 32.7절 b-D6), struct·enum revision(TR-D2 개정 5 — ScriptRuntime 29장 32.13절 EI6b4), revision
 // 되돌리기(TR-D2 개정 6 — 32.15절 b4b-D1).
 using namespace rocks;
 

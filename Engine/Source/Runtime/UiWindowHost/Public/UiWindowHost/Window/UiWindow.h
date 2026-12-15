@@ -12,6 +12,7 @@
 #include <UiCore/Rendering/UiRenderer.h>
 #include <UiCore/Rendering/SurfaceRecorder.h>
 #include <UiFramework/Application/InputAdapter.h>
+#include <UiFramework/Text/TextKeyViewer.h>
 #include <UiFramework/Window/WindowChrome.h>
 #include <UiWindowHost/Services/DesktopScreenColor.h>
 #include <UiWindowHost/Services/NativeWindowAttention.h>
@@ -85,6 +86,8 @@ private:
     // 직접 그린 창 테두리다(창이 WindowFrame::Custom일 때만 — 루트가 된다).
     SharedPtr<WindowChrome> chrome_;
     Application app_;
+    // 키 보기 전처리기다(UiWindowSet::SetTextKeyViewer — 없으면 null). app_ 뒤에 두어 먼저 버린다.
+    UniquePtr<TextKeyViewer> textKeyViewer_;
     InputAdapter adapter_;
     input::InputQueue queue_;
     // 모달 프레임 동안 막힌 이 창의 창 상태 이벤트다(Docs/Design/UiToolkit 33.17절 — 다음 Step

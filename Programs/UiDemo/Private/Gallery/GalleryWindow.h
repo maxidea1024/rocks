@@ -98,6 +98,9 @@ public:
     // 창 하나의 알림 목록을 만든다(Docs/Design/UiToolkit 41.2절 — 갤러리 글꼴·창 세션 클립보드).
     // 창 내용 Overlay 맨 위에 두고 그 창 Application에 단다.
     Result<SharedPtr<NotificationList>> MakeNotificationList() noexcept;
+    // 갤러리 글꼴로 셰이핑하는 새 shaper다(키 보기 viewer처럼 제 레이블을 만드는 도구가 쓴다). 할당
+    // 실패는 그 오류다.
+    Result<SharedPtr<TextShaper>> MakeTextShaper() noexcept;
 
     // 탭의 행 격자와 배치 탭의 도킹 영역이다(Create 뒤에만 유효하다 — self-test가 쓴다).
     const GalleryGrid* Widgets() const noexcept;

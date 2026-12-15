@@ -95,6 +95,15 @@ Result<SharedPtr<NotificationList>> GalleryWindow::MakeNotificationList() noexce
                  .writeClipboardText = &platform::WriteClipboardText});
 }
 
+Result<SharedPtr<TextShaper>> GalleryWindow::MakeTextShaper() noexcept {
+    auto shaper = SharedPtr<FontTextShaper>::TryMake(allocator_, allocator_, context_.text);
+    if (!shaper) {
+        return Result<SharedPtr<TextShaper>>::Failure(shaper.Error());
+    }
+
+    return Result<SharedPtr<TextShaper>>::Success(SharedPtr<TextShaper>(shaper.Value()));
+}
+
 Result<SharedPtr<DockManager>> GalleryWindow::CreateProjectSettings() noexcept {
     if (!projectSettings_) {
         auto shaper = SharedPtr<FontTextShaper>::TryMake(allocator_, allocator_, context_.text);

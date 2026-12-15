@@ -285,7 +285,8 @@ void PathFollowingComponent::SetNavMovement(ObjectHandle movement) noexcept {
                 return true;
             });
         // 경로 추종 컴포넌트가 아닌 agent(PathFollowingAgentComponent 파생)는 끊을 연결이 없어
-        // 알리기만 한다. 이미 다른 이동으로 옮긴 경로 추종은 넘겨받기가 아니다.
+        // 알리기만 한다. 이미 다른 이동으로 옮긴 경로 추종은 넘겨받기가 아니다. 이전 쪽을 빌리지
+        // 못한 경우(이미 빌려 있음)도 연결을 끊지 못한 채 Warning이 난다(드묾).
         if (!taken || taken.Value()) {
             Log::Warning(LogGameplay,
                          "PathFollowingComponent #{Slot} takes over nav movement #{Movement} from "

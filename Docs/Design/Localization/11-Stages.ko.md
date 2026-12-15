@@ -79,7 +79,7 @@ LZ3도 하위 단계로 나눈다(2026-12-12). LZ3a·LZ3b는 Localization(Core) 
 | LZ3k | 시작 화면·진행 표시 연결(9.1절 — 부트 TextService로 풀기), 키 보기 단축키(7.8절 `Ctrl+Alt+K`), pseudo로 갤러리 확인 — 하위 단계 LZ3k1–LZ3k3 |
 | LZ3k1 | 시작 화면·진행 표시 확인(코드 변경 없음): Sandbox 시작 화면은 LZ3d4부터 부트 TextService 문맥으로 풀고(`MakeSplashSource(allocator, textContext)`), catalog 문맥 시험은 `StartupProgress_SourceUsesCatalogAndEndsWithTheHub`다. 진행 제목은 LZ1e부터 Text로 쥐고 표시하는 쪽이 푼다. 남은 원문 문맥 해석(`EditorNotifications` 버린 알림 로그, `GraphSessionModel` 편집 기록 제목, `FontTextShaper::Shape`의 값 Text)은 로그·값이라 맞다(2026-12-15 확인) |
 | LZ3k2a | 키 보기 데이터(7.8절 "키 보기 구현 규칙"): Localization `CollectTextKeyParts`·`TextKeyState`·`DescribeTextKeyPart`·`TextKeyStateName`·`TextKeyArea`(LocalizationTools에서 옮김), `CatalogEntry::unaccepted`와 해석의 `unacceptedTranslations`, `ReadCultureCatalog` 미리보기 읽기의 확정 전 표시 |
-| LZ3k2b | 키 보기 UI: `TextLabel::BoundText`, `Application::ShowToolTipAt`, `TextKeyViewer` 전처리기(마지막 포인터 위치·`Ctrl+Alt+K`·가장 안쪽 묶인 레이블·줄 만들기), 개발 빌드 UiDemo·Strata 연결과 화면 확인 |
+| LZ3k2b | 키 보기 UI: `TextLabel::BoundText`, `Application::ShowToolTipAt`, `DescribeTextKeyLines`, `TextKeyViewer` 전처리기(마지막 포인터 위치·`Ctrl+Alt+K`·가장 안쪽 묶인 레이블·줄 만들기), 개발 빌드 UiDemo·Strata 연결과 화면 확인 |
 | LZ3k3 | pseudo로 갤러리 확인(8.5절 "남은 것"): UiDemo 갤러리를 `--culture=pseudo`로 띄워 스냅샷에서 대괄호 없는 글자(번역 대상이 아닌 표시 문구)를 찾아 고치거나 Invariant·값으로 정함 |
 
 ### 11.2 순서와 선행

@@ -19,7 +19,7 @@ namespace rocks {
 
 ScriptSession::ScriptSession(Allocator& allocator, ScriptTypeShare* share) noexcept
     : allocator_(&allocator), share_(share), modules_(allocator), pendingReload_(allocator),
-      reloadReason_(allocator) {
+      reloadReason_(allocator), reloadPairs_(allocator), reloadEnded_(allocator) {
 }
 
 ScriptSession::~ScriptSession() noexcept {
@@ -281,9 +281,9 @@ void ScriptSession::SetWorldCallbacks(World* world) noexcept {
     // Tick 계열 fault·격리는 그 객체의 외부 Tick 등록을 빼고(EI3b2 D5 — C++ Tick은 남는다),
     // reload의 Tick 중지 해제는 되살린다(a-D7).
     runtime_->SetTickStateObserver(&OnTickState, world);
-    // R2 reload가 revision을 바꾼 객체의 hook·`@tick`을 World에 맞춘다(28장 32.9절 b2-D3).
+    // R2 reload가 revision을 바꾼 객체의 hook·`@tick`을 World에 맞춘다(29장 32.9절 b2-D3).
     runtime_->SetRevisionObserver(&OnRevision, world);
-    // 기반·엔진 배치가 바뀐 클래스의 Actor를 reload가 새로 만든다(28장 32.42절 c4b-D5). 만들지
+    // 기반·엔진 배치가 바뀐 클래스의 Actor를 reload가 새로 만든다(30장 32.42절 c4b-D5). 만들지
     // 못하면 그 reload는 처리기 없음으로 거부된다.
     if (!regeneration_) {
         auto made = UniquePtr<detail::ScriptWorldRegeneration>::TryMake(*allocator_, *allocator_);
@@ -454,7 +454,7 @@ Result<void> ScriptSession::EndWorld(World& world, ScriptWorldEnd end) noexcept 
         SetWorldCallbacks(nullptr);
         cvars_->Unwatch();
         // 재생성 결과는 끝난 World의 handle이다(32.80절 c6c-D3).
-        lastReload_.regeneration = ScriptRegenerationOutcome{};
+        ClearReloadRegeneration();
         world_ = nullptr;
         return Result<void>::Success();
     }
@@ -488,7 +488,7 @@ Result<void> ScriptSession::EndWorld(World& world, ScriptWorldEnd end) noexcept 
     // World를 가리키는 콜백을 먼저 푼다(runtime 소멸 전 — D6 순서).
     SetWorldCallbacks(nullptr);
     cvars_->Unwatch();
-    lastReload_.regeneration = ScriptRegenerationOutcome{};
+    ClearReloadRegeneration();
     runtime_.Reset();
     registered_ = 0;
     world_ = nullptr;
@@ -523,7 +523,7 @@ Result<void> ScriptSession::Close() noexcept {
         return unregistered;
     }
 
-    lastReload_.regeneration = ScriptRegenerationOutcome{};
+    ClearReloadRegeneration();
     runtime_.Reset();
     registered_ = 0;
     return Result<void>::Success();
