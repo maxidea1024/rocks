@@ -1,13 +1,13 @@
 #include "LoaderTestSupport.h"
 
 #include <AssetTestFixtures/TestAssets.generated.h>
+#include <Base/InitializerList.h>
 #include <Core/Math/RandomStream.h>
 #include <Platform/Process.h>
 #include <Platform/Thread.h>
 #include <TestSupport/HostFailure.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/ProcessProbe.h>
-#include <initializer_list>
 #include <string.h>
 
 // 로더 항목 표 바꾸기 시험이다(Docs/Design/AssetSystem 22.4절 1 — AS5a): 덧붙인 항목 로드, 같은

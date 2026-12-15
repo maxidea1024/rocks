@@ -152,7 +152,9 @@ public abstract class TestsModule : ModuleRules
         ["AssetBrowser"] = ["AssetTestFixtures", "Curves", "LevelAssetsEditor"],
         ["AssetCommandlets"] = ["AssetTestFixtures", "CoreTypeBindings", "Curves"],
         ["AssetCooker"] = ["AssetTestFixtures", "CoreTypeBindings", "Curves"],
-        ["EditorAssetSource"] = ["AssetTestFixtures", "CoreTypeBindings", "Curves"],
+        // The two-AssetManager tests (Docs/Design/AssetSystem section 22.4.1 AS5e3) build each AssetManager with CreateEngineAssetManager, the
+        // rule the editor shell viewport shares with EngineAssets.
+        ["EditorAssetSource"] = ["AssetTestFixtures", "CoreTypeBindings", "Curves", "EngineAssets"],
         ["AssetDatabase"] = ["AssetTestFixtures", "CoreTypeBindings", "Curves"],
         ["AssetNugget"] = ["AssetDatabase", "AssetRuntime", "AssetTestFixtures", "ObjectSerialization"],
         // The package event binding tests put the reflection fixture's event publisher and call target in a package (Docs/Design/EventReflection EV3a2).
