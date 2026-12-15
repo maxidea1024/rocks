@@ -921,7 +921,9 @@ public:
     // --- 컴포넌트 대상 질의(Docs/Design/PhysicsModule 11.2절 PH12a — UE 이름) ---
     // 이 컴포넌트 충돌 하나에만 하는 질의다. 장면의 다른 body와 응답·채널·무시 목록은 보지 않는다.
     // 대상은 이 컴포넌트 자기 원소다(weld 자식이면 weld body의 자기 부분, skeletal은 뼈 body마다
-    // 합친다). body가 없으면(물리 장면 없음·등록 전·충돌 없음) hit 없음이다.
+    // 합친다). body가 없으면(물리 장면 없음·등록 전·충돌 없음·per-poly skeletal — UE Bodies가
+    // 비어 있다) hit 없음이다. 컴포넌트가 쥔 body가 장면에 없으면(엔진 장부 어긋남) Error를 남기고
+    // hit 없음이다.
 
     // start → end 선이 이 컴포넌트 충돌에 처음 닿는 hit를 out에 쓴다(UE LineTraceComponent).
     // params는 traceComplex(참이면 complex 역할 원소, 아니면 단순 역할)·returnPhysicalMaterial만

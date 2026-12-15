@@ -173,6 +173,8 @@ overlap은 질의 기반 장부다(5.3절 — 시뮬레이션 접촉이 아니�
 
 ### 7.1.13 PH4d 구현 세부(2026-11-27)
 
+(개정 108 덧붙임: `ComputePenetration`의 대상은 PH12a부터 (body, 부분)의 단순 역할 원소만이고 장면 접점은 `Result<bool>`이다 — 11.2.1·11.2.4절. 아래 "body 형상 전체" 서술은 그 전 기록이다.)
+
 침투 해소 도우미다(5.2절). UE `UPrimitiveComponent::ComputePenetration`(`PrimitiveComponent.cpp:3984–3992` → `FBodyInstance::OverlapTest` `BodyInstance.cpp:4331`), `GetCollisionShape`(`PrimitiveComponent.cpp:3243`, `SphereComponent.cpp:201`·`BoxComponent.cpp:251`·`CapsuleComponent.cpp:240`), `UMovementComponent::SafeMoveUpdatedComponent`·`GetPenetrationAdjustment`·`ResolvePenetrationImpl`·`OverlapTest`(`MovementComponent.cpp:398–699`)를 따른다.
 
 **자리.** UE처럼 `ComputePenetration`·`GetCollisionShape`는 `PrimitiveComponent`, `SafeMoveUpdatedComponent`·`GetPenetrationAdjustment`·`ResolvePenetration`은 `MovementComponent`(D4 — 엔진 런타임 26.3절)다. 5.2절의 "D4 이동 컴포넌트는 sweep 없이"는 그대로다: 이 단계는 도우미와 sweep 이동 overload만 더하고, 파생(투사체·경로 이동)을 sweep으로 바꾸는 일은 CM12다.

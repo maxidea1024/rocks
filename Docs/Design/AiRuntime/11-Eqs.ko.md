@@ -79,7 +79,7 @@ UE `FAIDataProvider*Value`(기본값 + `Instanced` provider 객체 + 속성 이�
 
 UE item 형식은 `UClass` 계층이고 CDO가 값 크기와 읽기 함수를 가진다. Rocks item 형식은 리플렉션하지 않은 C++ 서술자 단일 객체다(AID65).
 
-- `EnvQueryItemType`(abstract): `Parent()`(계층 — `IsChildOf(const EnvQueryItemType&)`), `ValueSize()`(uint16), `Name()`(설명·로그), `Description(world, raw) → String`(기본 `item`), `StoreInBlackboard(BlackboardComponent&, const BlackboardKeySelector&, raw) → bool`(기본 거짓), `AddBlackboardFilters(BlackboardKeySelector&)`(AI8c 노드 key 거르기).
+- `EnvQueryItemType`(abstract): `Parent()`(계층 — `IsChildOf(const EnvQueryItemType&)`), `ValueSize()`(uint16), `Name()`(설명·로그), `Description(world, raw) → String`(기본 `item`), `StoreInBlackboard(World&, BlackboardComponent&, BlackboardKey, raw) → bool`(기본 거짓). UE `AddBlackboardFilters`는 UE도 부르지 않아 들이지 않는다(13.8절).
 - `EnvQueryItemTypeVectorBase`(abstract): `ItemLocation(world, raw) → Vec3d`(기본 0), `ItemRotation(world, raw) → Rotator<double>`(기본 0). blackboard: Vector key면 위치를 쓴다. 설명 `(X=%.0f,Y=%.0f,Z=%.0f)`.
 - `EnvQueryItemTypeActorBase : VectorBase`(abstract): `ItemActor(world, raw) → ObjectHandle`. blackboard: 부모가 못 쓰면 Object key에 Actor를 쓴다. 설명은 Actor 이름(null은 `None`).
 - 구체 셋(`Get()` 정적 단일 객체):
@@ -203,7 +203,7 @@ UE `UEnvQueryManager : UAISubsystem`. Rocks는 따로 WorldSubsystem이다(AID52
 
 ### 11.14 AI8c 개요
 
-`AiDynamicParam`(이름·형식·값·blackboard key — UE `FAIDynamicParam`), `EnvQueryParametrizedRequest`(template·매개변수·run mode — 노드 template 만들기에서 key를 푼다), `BtServiceRunEqs`(service — 결과 하나를 blackboard에, `OnCeaseRelevant`가 중단), `BtTaskRunEqsQuery`(task — 결과 하나를 key에, `AiMessage` QueryFinished로 끝냄, 중단은 `AbortQuery`), `AiTaskRunEqs`, 실패 때 key 지우기(`updateBlackboardOnFail` 기본 = `clearBlackboardEntryOnBtEqsFail`). behavior tree의 질의 에셋 참조는 Hard다(하위 트리와 같다 — template 묶음 만들 때 질의 template도 만든다). 상세는 AI8c 착수 전에.
+`AiDynamicParam`(이름·형식·값·blackboard key — UE `FAIDynamicParam`), `EnvQueryParametrizedRequest`(template·매개변수·run mode — 노드 template 만들기에서 key를 푼다), `BtServiceRunEqs`(service — 결과 하나를 blackboard에, `OnCeaseRelevant`가 중단), `BtTaskRunEqsQuery`(task — 결과 하나를 key에, `AiMessage` QueryFinished로 끝냄, 중단은 `AbortQuery`), `AiTaskRunEqs`, 실패 때 key 지우기(`updateBlackboardOnFail`). behavior tree의 질의 에셋 참조는 Hard다(하위 트리와 같다 — template 묶음 만들 때 질의 template도 만든다). 상세는 [13장](13-EqsBehaviorTree.ko.md)이다(개정 54).
 
 ### 11.15 결정
 
@@ -264,7 +264,7 @@ AI8a를 둘로 나눠 커밋한다: AI8a1(형식·data provider·item 형식·co
 - **시험 값 표**: item × 시험 수의 평평한 배열이고 `SortScores`가 item과 함께 옮긴다. `PickSingleItem`은 고른 item의 줄만 남긴다. 마지막 거름 탐색이 끝나도 표를 비우지 않는다(UE는 비운다 — 뒤에서 읽지 않으니 결과는 같다).
 - **item 저장 실패**: `AddItemData`·`ReserveItemData`·시험 값 표의 할당 실패는 Error `Query {Query} failed to store items: {Error}` 뒤 질의 `Failed`다. 값 크기가 질의 값 칸보다 크면 계약 위반 Fatal(UE check).
 - **질의 이름**: 에셋 객체 이름, 비면 형식 이름(`EnvQuery`). 노드 로그 이름도 같다.
-- **AI8c로 옮긴 것**: `CollectEnvQueryParams`(리플렉션 필드 순회 — 쓰는 곳이 매개변수 요청), item 형식 `StoreInBlackboard`·`AddBlackboardFilters`의 시험(behavior tree 노드와 함께).
+- **AI8c로 옮긴 것**: `CollectEnvQueryParams`(리플렉션 필드 순회 — 쓰는 곳이 매개변수 요청), item 형식 `StoreInBlackboard`의 시험(behavior tree 노드와 함께 — `AddBlackboardFilters`는 들이지 않는다, 13.8절).
 - **시험 fixture**(AiTestFixtures): `TestEqsGenerator`(정한 점·around context·무효 item 형식·만들기 실패·생성 시간 — 시험 시계를 민다), `TestEqsTest`(만든 차례 번호로 값·둘째 값·강제 상태, bool 시험, 비용, Actor item만, 형식 검사 context), 표지 `TestEqsContext`·`TestEqsUnregisteredContext`. 시험 공용 환경 `Ai/Tests/EqsTestSupport.h`(에셋 장면·정한 시계·AiSystem·EnvQueryManager World).
 - **시험**(30개 — `EqsCoreTests.cpp`·`EqsExecutionTests.cpp`): 매개변수 변환, provider·context 전역 표, provider 값(Random seed golden·World 없음 Error·깊은 복사), item 형식, template(거르기·형식 검사·시험 순서), run mode 넷, 동점 순서, 거름 탐색, context 연산·점수 연산, bool 시험, 강제 상태, 정규화 식·reference·clamp·Relative, 0 점수, option 넘어가기·OwnerLost, 이름 있는 매개변수, Querier context(Actor·Component·Controller), 사용자 context 캐시, manager 실행·중단·querier 제거·breadth/depth·재진입·시간 조각·시간 부족 golden·경고 넷·template 캐시·정리.
 

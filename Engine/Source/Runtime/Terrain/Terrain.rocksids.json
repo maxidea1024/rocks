@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "type",
+      "name": "rocks::TerrainLayerBlendMethod",
+      "id": "793e5da0c76049f885b3254aa7218b0c",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

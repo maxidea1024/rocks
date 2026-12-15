@@ -1,0 +1,987 @@
+#include "PlumeScriptOpTestEnv.h"
+
+#include <Base/InitializerList.h>
+#include <Base/NumericLimits.h>
+#include <Core/Math/Float16.h>
+#include <Plume/PlumeTypeRegistry.h>
+#include <PlumeSchema/PlumeCustomCodeNodeProperties.generated.h>
+
+#include <stdio.h>
+
+// Plume 코드 노드 낮추기 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
+// 06.12.9-OptimizeAndCode.ko.md PU4d4a, 06.12.10절 PU4d4 목록): HLSL 뜻 golden(산술·변환·비교·
+// bit·삼항·복합 대입), 그래프 연산과 같은 bit, 벡터·행렬·swizzle·index, 핀 타입·사본·출력 0·범위,
+// 식 꼴, 메시지 위치(연산 결함은 기호 자리).
+namespace rocks::plume_compiler_test {
+
+namespace {
+
+constexpr usize LowerRows = 2;
+constexpr uint32 LowerBoolTrue = 0xFFFFFFFFu;
+constexpr uint32 LowerLongTerms = 5000;
+constexpr uint32 LowerRuntimeTerms = 2000;
+constexpr float LowerInputA = 2.5f;
+constexpr int32 LowerInputI = 6;
+
+Guid LowerNodeAdd(ScriptEnv& env, ScriptDoc& doc, StringView code,
+                  std::initializer_list<ScriptPin> inputs, std::initializer_list<ScriptPin> outputs,
+                  bool expression = false, bool gpuOnly = false) noexcept {
+    PlumeCustomCodeNodeProperties properties(env.allocator);
+    Need(properties.code.TryAssign(code).IsOk(), "code text failed");
+    properties.expression = expression;
+    properties.gpuOnly = gpuOnly;
+    env.Pins(properties.inputs, inputs);
+    env.Pins(properties.outputs, outputs);
+    return doc.Add(PlumeNodeKind::CustomCode, properties);
+}
+
+// map → set(Particles.Out ← node.pin) → output(갱신)으로 컴파일한다.
+PlumeCompiledScript LowerCompileInto(ScriptDoc& doc, Guid node, StringView type,
+                                     StringView pin = "Out") noexcept {
+    const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
+    const Guid set = doc.MapSet({{"Particles.Out", type}});
+    const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
+    doc.Connect(map, "Output", set, "Source");
+    doc.Connect(node, pin, set, "Particles.Out");
+    doc.Connect(set, "Dest", output, "Source");
+    return doc.Compile(output, PlumeScriptRole::ParticleUpdate);
+}
+
+void LowerPrintMessages(StringView code, const PlumeCompiledScript& compiled) noexcept {
+    fprintf(stderr, "code: %.*s\n", static_cast<int>(code.ByteCount()), code.Data());
+    for (const PlumeCompileMessage& message : compiled.messages) {
+        fprintf(stderr, "  message %u \"%.*s\" @%u:%u\n", static_cast<uint32>(message.code),
+                static_cast<int>(message.subject.View().ByteCount()), message.subject.View().Data(),
+                message.line, message.column);
+    }
+}
+
+// 출력 Out(type)이 하나인 코드 몸을 컴파일·1행 실행해 Particles.Out 성분 bit를 돌려준다.
+// 컴파일이 실패하거나 메시지가 있으면(expectWarning이 아니면) 실패를 남기고 0이다.
+uint32 LowerBits(StringView code, StringView type, uint32 component,
+                 bool expectWarning = false) noexcept {
+    ScriptEnv env;
+    ScriptDoc doc(env);
+    const Guid node = LowerNodeAdd(env, doc, code, {}, {{"Out", type}});
+    const PlumeCompiledScript compiled = LowerCompileInto(doc, node, type);
+    const bool clean = compiled.succeeded && (compiled.messages.IsEmpty() || expectWarning);
+    if (!clean) {
+        LowerPrintMessages(code, compiled);
+        CHECK(clean);
+        return 0;
+    }
+
+    ScriptRun run(compiled, LowerRows);
+    run.Execute();
+    const PlumeDataSetVariable variable = run.Variable("Particles.Out");
+    const bool integer = type == "int" || type == "bool";
+    return integer ? run.data.intOut[variable.int32Start + component][0]
+                   : run.data.floatOut[variable.floatStart + component][0];
+}
+
+float LowerFloat(StringView code, StringView type = "float", uint32 component = 0) noexcept {
+    return platform::BitCast<float>(LowerBits(code, type, component));
+}
+
+int32 LowerInt(StringView code) noexcept {
+    return static_cast<int32>(LowerBits(code, "int", 0));
+}
+
+bool LowerBool(StringView code) noexcept {
+    const uint32 bits = LowerBits(code, "bool", 0);
+    CHECK((bits == 0 || bits == LowerBoolTrue));
+    return bits == LowerBoolTrue;
+}
+
+bool LowerVector(StringView code, std::initializer_list<float> expected,
+                 StringView type = "vec3") noexcept {
+    uint32 component = 0;
+    bool same = true;
+    for (const float value : expected) {
+        const float actual = LowerFloat(code, type, component++);
+        if (actual != value) {
+            fprintf(stderr, "code %.*s component %u: %g != %g\n",
+                    static_cast<int>(code.ByteCount()), code.Data(), component - 1,
+                    static_cast<double>(actual), static_cast<double>(value));
+            same = false;
+        }
+    }
+
+    return same;
+}
+
+// 메시지가 정확히 하나이고 그 code·subject·위치인가(아니면 실제를 stderr에 찍는다).
+bool LowerOnlyMessage(const PlumeCompiledScript& compiled, StringView code,
+                      PlumeCompileMessageCode expected, StringView subject, uint32 line,
+                      uint32 column) noexcept {
+    const bool same = compiled.messages.Size() == 1 && compiled.messages[0].code == expected &&
+                      compiled.messages[0].subject.View() == subject &&
+                      compiled.messages[0].line == line && compiled.messages[0].column == column;
+    if (!same) {
+        LowerPrintMessages(code, compiled);
+    }
+
+    return same;
+}
+
+// 출력 Out(type) 하나인 코드 몸의 메시지가 하나이고 그것인가.
+bool LowerErrorIs(StringView code, PlumeCompileMessageCode expected, StringView subject,
+                  uint32 line, uint32 column, StringView type = "float") noexcept {
+    ScriptEnv env;
+    ScriptDoc doc(env);
+    const Guid node = LowerNodeAdd(env, doc, code, {}, {{"Out", type}});
+    const PlumeCompiledScript compiled = LowerCompileInto(doc, node, type);
+    const bool severityOk = PlumeCompileMessageSeverity(expected) == PlumeCompileSeverity::Warning
+                                ? compiled.succeeded
+                                : !compiled.succeeded;
+    return severityOk && LowerOnlyMessage(compiled, code, expected, subject, line, column);
+}
+
+constexpr StringView LowerEnumName = "PlumeCompilerTestCodeEnum";
+constexpr int32 LowerEnumMiddle = 5;
+constexpr int32 LowerEnumHigh = 9;
+constexpr int32 LowerStaticInput = 7;
+// Warning code 수다(StaticSwitchOutOfRange, 위치 검사 아홉, CodeImplicitTruncation).
+constexpr uint32 LowerWarningCodes = 11;
+constexpr usize LowerVectorComponents = 3;
+constexpr uint32 LowerMatrixComponents = 16;
+constexpr uint32 LowerVec4Components = 4;
+// 행렬 마지막 행 첫 성분 자리다(m[3].x).
+constexpr uint32 LowerMatrixLastRow = 12;
+constexpr StringView LowerOpPins[] = {"A", "B"};
+
+// 그래프 연산 노드 하나와 같은 뜻의 코드다(입력 A·B는 User.In0·In1 uniform).
+struct LowerOpCase {
+    StringView op;
+    StringView code;
+    OpTestArg args[2];
+    usize argCount;
+    StringView result;
+};
+
+// 연산 노드 그래프와 코드 노드 그래프를 같은 uniform으로 실행해 결과 bit가 같은지 본다.
+bool LowerSameAsGraph(const LowerOpCase& entry) noexcept {
+    const Span<const OpTestArg> args(entry.args, entry.argCount);
+    const usize count = entry.result == "vec3" ? LowerVectorComponents : 1;
+    const bool integer = entry.result == "int" || entry.result == "bool";
+    uint32 graphBits[OpTestMaxComponents] = {};
+    {
+        ScriptEnv env;
+        ScriptDoc doc(env);
+        const PlumeCompiledScript compiled = OpTestCompile(env, doc, entry.op, args, entry.result);
+        if (!compiled.succeeded) {
+            LowerPrintMessages(entry.op, compiled);
+            return false;
+        }
+
+        OpTestRun run(compiled, args);
+        for (usize component = 0; component < count; ++component) {
+            const uint32 index = static_cast<uint32>(component);
+            graphBits[component] = integer ? static_cast<uint32>(run.Int(index)) : run.Bits(index);
+        }
+    }
+
+    ScriptEnv env;
+    ScriptDoc doc(env);
+    const Guid node = entry.argCount == 1
+                          ? LowerNodeAdd(env, doc, entry.code, {{"A", entry.args[0].type}},
+                                         {{"Out", entry.result}})
+                          : LowerNodeAdd(env, doc, entry.code,
+                                         {{"A", entry.args[0].type}, {"B", entry.args[1].type}},
+                                         {{"Out", entry.result}});
+    for (usize index = 0; index < entry.argCount; ++index) {
+        const Guid input =
+            doc.Input(OpTestInputNames[index], entry.args[index].type, PlumeInputUsage::Parameter);
+        doc.Connect(input, "Output", node, LowerOpPins[index]);
+    }
+
+    const Guid output = OpTestWriteResult(doc, node, "Out", entry.result);
+    const PlumeCompiledScript compiled = doc.Compile(output, PlumeScriptRole::ParticleUpdate);
+    if (!compiled.succeeded || !compiled.messages.IsEmpty()) {
+        LowerPrintMessages(entry.code, compiled);
+        return false;
+    }
+
+    OpTestRun run(compiled, args);
+    bool same = true;
+    for (usize component = 0; component < count; ++component) {
+        const uint32 index = static_cast<uint32>(component);
+        const uint32 bits = integer ? static_cast<uint32>(run.Int(index)) : run.Bits(index);
+        if (bits != graphBits[component]) {
+            fprintf(stderr, "%.*s vs %.*s component %u: 0x%08x != 0x%08x\n",
+                    static_cast<int>(entry.code.ByteCount()), entry.code.Data(),
+                    static_cast<int>(entry.op.ByteCount()), entry.op.Data(), index, bits,
+                    graphBits[component]);
+            same = false;
+        }
+    }
+
+    return same;
+}
+
+// 코드 노드 출력 Out을 Particles.Out(type)에 써서 컴파일한다(실패·메시지는 stderr에 찍는다).
+PlumeCompiledScript LowerCompileNode(ScriptDoc& doc, Guid node, StringView type) noexcept {
+    PlumeCompiledScript compiled = LowerCompileInto(doc, node, type);
+    if (!compiled.succeeded || !compiled.messages.IsEmpty()) {
+        LowerPrintMessages("(pin types)", compiled);
+    }
+
+    return compiled;
+}
+
+// half 핀 저장 값 byte다(성분마다 half 2 byte).
+Array<uint8> LowerHalfBytes(std::initializer_list<float> values) noexcept {
+    Array<uint8> bytes(TestAllocator());
+    for (const float value : values) {
+        const uint16 bits = Float16::FromFloat(value).bits;
+        const uint8* raw = reinterpret_cast<const uint8*>(&bits);
+        Need(static_cast<bool>(bytes.TryAppend(Span<const uint8>(raw, sizeof(bits)))),
+             "half bytes failed");
+    }
+
+    return bytes;
+}
+
+void LowerEnumType() noexcept {
+    const PlumeEnumValue values[] = {
+        {"Low", 0}, {"Middle", LowerEnumMiddle}, {"High", LowerEnumHigh}};
+    auto registered = PlumeTypeRegistry::RegisterEnum(LowerEnumName, values);
+    Need(static_cast<bool>(registered), "Plume code test enum was not registered");
+}
+
+} // namespace
+
+TEST(PlumeCompiler_CodeArithmeticGolden) {
+    // HLSL 뜻: 정수 나머지는 0 쪽 버림, 0으로 나누면 VM divi(0)라 나머지는 a다.
+    CHECK(LowerInt("Out = -7 % 3;") == -1);
+    CHECK(LowerInt("Out = 7 % -3;") == 1);
+    CHECK(LowerInt("Out = 7 % 0;") == 7);
+    CHECK(LowerInt("Out = 7 / 0;") == 0);
+    CHECK(LowerInt("Out = -2147483648 / -1;") == NumericLimits<int32>::Max());
+    CHECK(LowerInt("int a = -7; int b = 3; Out = a % b;") == -1);
+    CHECK(LowerInt("int a = 7; int b = 0; Out = a % b;") == 7);
+    CHECK(LowerFloat("Out = 1 / 2;") == 0.0f);
+    CHECK(LowerFloat("Out = 1.0 / 2;") == 0.5f);
+    CHECK(LowerFloat("Out = 7.5 % 2;") == 1.5f);
+    CHECK(LowerFloat("Out = 2 + 3 * 4 - 6 / 2;") == 11.0f);
+    CHECK(LowerFloat("Out = (2 + 3) * 4;") == 20.0f);
+    CHECK(LowerInt("Out = true + true;") == 2);
+    CHECK(LowerInt("Out = -true;") == -1);
+    CHECK(LowerInt("Out = +true;") == 1);
+    // 정수 wrap(VM addi·muli).
+    CHECK(LowerInt("Out = 2147483647 + 1;") == NumericLimits<int32>::Min());
+    CHECK(LowerInt("int a = 2147483647; Out = a + 1;") == NumericLimits<int32>::Min());
+}
+
+TEST(PlumeCompiler_CodeConversionGolden) {
+    // bool로는 0이 아니면 참(음수도 참 — 그래프 핀 a > 0과 다르다, PUD76).
+    CHECK(LowerBool("Out = bool(-1.0);"));
+    CHECK(LowerBool("Out = -0.5;"));
+    CHECK(!LowerBool("Out = !(-1);"));
+    CHECK(LowerBool("Out = !0;"));
+    CHECK(!LowerBool("Out = 0.0;"));
+    CHECK(LowerBool("Out = (bool)-3;"));
+    // float → int는 0 쪽 버림이다.
+    CHECK(LowerInt("Out = 3.9;") == 3);
+    CHECK(LowerInt("Out = -3.9;") == -3);
+    CHECK(LowerInt("Out = (int)-2.5;") == -2);
+    CHECK(LowerInt("Out = int(2.5) + 1;") == 3);
+    CHECK(LowerFloat("Out = (float)7 / 2;") == 3.5f);
+    CHECK(LowerFloat("Out = true;") == 1.0f);
+    CHECK(LowerFloat("Out = 1.5 > 1 && 2 < 3;") == 1.0f);
+    CHECK(LowerFloat("Out = 1 == 1.0;") == 1.0f);
+    CHECK(LowerFloat("Out = true == 1;") == 1.0f);
+    CHECK(LowerFloat("Out = 0.5h + 1.0f;") == 1.5f);
+}
+
+TEST(PlumeCompiler_CodeBitAndCompareGolden) {
+    CHECK(LowerInt("Out = 5 & 3 | 8 ^ 1;") == 9);
+    CHECK(LowerInt("Out = ~0;") == -1);
+    CHECK(LowerInt("Out = -8 >> 1;") == -4);
+    CHECK(LowerInt("Out = 1 << 33;") == 2);
+    CHECK(LowerInt("Out = 0x7FFFFFFF ^ -1;") == NumericLimits<int32>::Min());
+    CHECK(LowerInt("Out = true & 3;") == 1);
+    CHECK(LowerBool("Out = 2 < 3 == true;"));
+    CHECK(LowerBool("Out = -1 < 0;"));
+    CHECK(!LowerBool("Out = 1.5 >= 2;"));
+    CHECK(LowerBool("Out = 2 != 3 || false;"));
+    CHECK(!LowerBool("Out = true && 0.0;"));
+}
+
+TEST(PlumeCompiler_CodeConditionalAndCompound) {
+    CHECK(LowerFloat("Out = true ? 1.5 : 2;") == 1.5f);
+    CHECK(LowerFloat("Out = 0 ? 1.5 : 2;") == 2.0f);
+    CHECK(LowerFloat("Out = -2 ? 1 : 2;") == 1.0f);
+    CHECK(LowerFloat("Out = 1 > 2 ? 1 : 2 > 1 ? 3 : 4;") == 3.0f);
+    CHECK(LowerVector("Out = bool3(true, false, true) ? float3(1, 2, 3) : 9;", {1.0f, 9.0f, 3.0f}));
+    CHECK(LowerFloat("float a = 2; a += 3; a *= 2; a -= 1; a /= 3; Out = a;") == 3.0f);
+    CHECK(LowerInt("int i = 5; i++; ++i; i--; i %= 4; i <<= 2; i |= 1; i ^= 3; i &= 14; "
+                   "i >>= 1; --i; Out = i;") == 4);
+    CHECK(LowerFloat("float a = 1; a++; Out = a;") == 2.0f);
+    CHECK(LowerInt("int i = 7; i /= 2.5; Out = i;") == 2);
+    CHECK(LowerVector("float3 v = 1; v *= float3(1, 2, 3); v.y += 10; Out = v;",
+                      {1.0f, 12.0f, 3.0f}));
+}
+
+TEST(PlumeCompiler_CodeVectorsAndSwizzles) {
+    CHECK(LowerVector("float3 a = float3(1, 2, 3); Out = a.zyx * 2;", {6.0f, 4.0f, 2.0f}));
+    CHECK(LowerVector("Out = float3(1, 2, 3).xxy + 1;", {2.0f, 2.0f, 3.0f}));
+    CHECK(LowerVector("float3 a = 0; a.xz = float2(4, 5); a[1] = 7; Out = a;", {4.0f, 7.0f, 5.0f}));
+    CHECK(LowerVector("Out = 2;", {2.0f, 2.0f, 2.0f}));
+    CHECK(LowerVector("float4 c = float4(1, 2, 3, 4); Out = c.bgr;", {3.0f, 2.0f, 1.0f}));
+    CHECK(LowerVector("float s = 3; Out = s.xxx;", {3.0f, 3.0f, 3.0f}));
+    CHECK(LowerVector("Out = float3(float2(1, 2), 3);", {1.0f, 2.0f, 3.0f}));
+    CHECK(LowerVector("int3 i = int3(1, 2, 3); Out = i / 2;", {0.0f, 1.0f, 1.0f}));
+    CHECK(LowerVector("Out = -float3(1, -2, 3);", {-1.0f, 2.0f, -3.0f}));
+    CHECK(LowerVector("float3 a = float3(1, 2, 3); a.zx = a.xz; Out = a;", {3.0f, 2.0f, 1.0f}));
+    CHECK(LowerVector("const int k = 2; float3 a = float3(1, 2, 3); Out = a[k] + a[k - 2];",
+                      {4.0f, 4.0f, 4.0f}));
+    CHECK(LowerVector("Out = float3(1, 2, 3) == float3(1, 0, 3);", {1.0f, 0.0f, 1.0f}));
+    CHECK(LowerFloat("float3 a = float3(1, 2, 3); Out = a.r + a[2];") == 4.0f);
+    CHECK(LowerFloat("Out = float3(1, 2, 3).yz.y;") == 3.0f);
+}
+
+TEST(PlumeCompiler_CodeTruncationWarning) {
+    // 큰 벡터 → 작은 벡터·스칼라는 앞 성분이고 Warning이다(HLSL X3206). 캐스트는 Warning이 없다.
+    CHECK(LowerErrorIs("Out = float4(1, 2, 3, 4);", PlumeCompileMessageCode::CodeImplicitTruncation,
+                       "float4", 1, 7, "vec3"));
+    CHECK(LowerFloat("Out = (float3)float4(1, 2, 3, 4);", "vec3", 2) == 3.0f);
+    CHECK(LowerBits("Out = float4(5, 6, 7, 8);", "vec3", 2, true) == FloatBits(7.0f));
+    CHECK(LowerErrorIs("float a = float2(1, 2);", PlumeCompileMessageCode::CodeImplicitTruncation,
+                       "float2", 1, 11));
+    CHECK(LowerErrorIs("Out = float3(1, 2, 3) + float2(10, 20);",
+                       PlumeCompileMessageCode::CodeImplicitTruncation, "+", 1, 23, "vec2"));
+    CHECK(LowerBits("float2 v = float3(1, 2, 3) + float2(10, 20); Out = v.y;", "float", 0, true) ==
+          FloatBits(22.0f));
+    CHECK(LowerErrorIs("float x = 1; x += float3(1, 2, 3);",
+                       PlumeCompileMessageCode::CodeImplicitTruncation, "+=", 1, 16));
+}
+
+TEST(PlumeCompiler_CodeMatrices) {
+    CHECK(LowerVector("float4x4 m = 1; m[2].y = 5; Out = m[2] * m[0];", {1.0f, 5.0f, 1.0f, 1.0f},
+                      "vec4"));
+    CHECK(
+        LowerVector("float4x4 m = float4x4(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16); "
+                    "Out = m[3] + m[1] * 2;",
+                    {23.0f, 26.0f, 29.0f, 32.0f}, "vec4"));
+    CHECK(LowerVector("float4x4 m = 2; m = m * m + 1; Out = m[1];", {5.0f, 5.0f, 5.0f, 5.0f},
+                      "vec4"));
+    CHECK(LowerVector("float4x4 m = 0; m[0][3] = 7; Out = (float4)m[0].w;",
+                      {7.0f, 7.0f, 7.0f, 7.0f}, "vec4"));
+    CHECK(LowerErrorIs("float4x4 m = 0; float3 v = m;", PlumeCompileMessageCode::CodeTypeMismatch,
+                       "m", 1, 28));
+    CHECK(LowerErrorIs("float4x4 m = 0; Out = m + float3(1, 2, 3);",
+                       PlumeCompileMessageCode::CodeTypeMismatch, "+", 1, 25, "vec3"));
+    CHECK(LowerErrorIs("float4x4 m = float4(1, 2, 3, 4);",
+                       PlumeCompileMessageCode::CodeTypeMismatch, "float4", 1, 14));
+    CHECK(LowerErrorIs("float4x4 m = 0; Out = m.x;", PlumeCompileMessageCode::CodeTypeMismatch, "x",
+                       1, 25));
+    CHECK(LowerErrorIs("float4x4 m = 0; Out = m._m00;", PlumeCompileMessageCode::CodeTypeMismatch,
+                       "_m00", 1, 25));
+    CHECK(LowerErrorIs("float4x4 m = 0; Out = m[4].x;", PlumeCompileMessageCode::CodeTypeMismatch,
+                       "[", 1, 24));
+}
+
+TEST(PlumeCompiler_CodeScopesAndPins) {
+    CHECK(LowerFloat("float a = 1; { float a = 2; Out = a; }") == 2.0f);
+    CHECK(LowerFloat("float a = 1; { float a = 2; } Out = a;") == 1.0f);
+    CHECK(LowerFloat("float x = 3; { float y = x + 1; x = y; } Out = x;") == 4.0f);
+    CHECK(LowerFloat("float a = 1; float b = a, c = b + 1; Out = c;") == 2.0f);
+    // 이름은 제 선언자부터 보인다(HLSL): 오른쪽 a는 아직 값이 없는 새 a(0)다.
+    CHECK(LowerFloat("float a = 5; { float a = a + 1; Out = a; }") == 1.0f);
+    CHECK(LowerInt("int i = i + 2; Out = i;") == 2);
+    CHECK(LowerFloat("float a; int i; bool b; Out = a + i + b;") == 0.0f);
+    // 출력 핀은 0에서 시작한다(PUD73).
+    CHECK(LowerFloat("Out += 1;") == 1.0f);
+    CHECK(LowerFloat("") == 0.0f);
+    CHECK(LowerFloat("{ float Out = 3; } Out = Out + 1;") == 1.0f);
+
+    // 입력 핀은 저장 값이고 대입은 지역 사본이다. 출력 핀 둘째는 쓰지 않아도 된다.
+    ScriptEnv env;
+    ScriptDoc doc(env);
+    const Guid node = LowerNodeAdd(env, doc, "A = A * 2; Out = A + B.y + I + Flag; Other = 1;",
+                                   {{"A", "float"}, {"B", "vec3"}, {"I", "int"}, {"Flag", "bool"}},
+                                   {{"Out", "float"}, {"Other", "int"}});
+    doc.SetValue(node, "A", FloatBytes({LowerInputA}));
+    doc.SetValue(node, "B", FloatBytes({1.0f, 10.0f, 100.0f}));
+    doc.SetValue(node, "I", IntBytes({LowerInputI}));
+    doc.SetValue(node, "Flag", IntBytes({-1}));
+    const PlumeCompiledScript compiled = LowerCompileInto(doc, node, "float");
+    REQUIRE(compiled.succeeded);
+    CHECK(compiled.messages.IsEmpty());
+    ScriptRun run(compiled, LowerRows);
+    run.Execute();
+    for (usize row = 0; row < LowerRows; ++row) {
+        CHECK(run.OutFloat("Particles.Out", 0, row) ==
+              LowerInputA * 2 + 10.0f + static_cast<float>(LowerInputI) + 1.0f);
+    }
+}
+
+TEST(PlumeCompiler_CodeMapPassThrough) {
+    // 맵 입력은 맵 출력으로 넘어가고, 그 사슬의 앞선 쓰기가 남는다.
+    ScriptEnv env;
+    ScriptDoc doc(env);
+    const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
+    const Guid first = doc.MapSet({{"Particles.Age", "float"}});
+    doc.SetValue(first, "Particles.Age", FloatBytes({4.0f}));
+    const Guid node = LowerNodeAdd(env, doc, "Out = 2;", {{"Map", "parameterMap"}},
+                                   {{"MapOut", "parameterMap"}, {"Out", "float"}});
+    const Guid second = doc.MapSet({{"Particles.Out", "float"}});
+    const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
+    doc.Connect(map, "Output", first, "Source");
+    doc.Connect(first, "Dest", node, "Map");
+    doc.Connect(node, "MapOut", second, "Source");
+    doc.Connect(node, "Out", second, "Particles.Out");
+    doc.Connect(second, "Dest", output, "Source");
+    const PlumeCompiledScript compiled = doc.Compile(output, PlumeScriptRole::ParticleUpdate);
+    REQUIRE(compiled.succeeded);
+    ScriptRun run(compiled, LowerRows);
+    run.Execute();
+    CHECK(run.OutFloat("Particles.Age", 0, 0) == 4.0f);
+    CHECK(run.OutFloat("Particles.Out", 0, 0) == 2.0f);
+}
+
+TEST(PlumeCompiler_CodeExpressionForm) {
+    // 식 꼴: 몸은 식 하나이고 출력 핀 타입으로 캐스트한다(Warning 없음).
+    struct ExpressionCase {
+        StringView code;
+        StringView type;
+        uint32 bits;
+    };
+
+    const ExpressionCase cases[] = {
+        {"A * 2 + 1", "float", FloatBits(LowerInputA * 2 + 1)},
+        {"2.7", "int", 2},
+        {"A > 2", "bool", LowerBoolTrue},
+    };
+    for (const ExpressionCase& entry : cases) {
+        ScriptEnv env;
+        ScriptDoc doc(env);
+        const Guid node =
+            LowerNodeAdd(env, doc, entry.code, {{"Map", "parameterMap"}, {"A", "float"}},
+                         {{"Out", entry.type}}, true);
+        doc.SetValue(node, "A", FloatBytes({LowerInputA}));
+        const PlumeCompiledScript compiled = LowerCompileInto(doc, node, entry.type);
+        REQUIRE(compiled.succeeded);
+        CHECK(compiled.messages.IsEmpty());
+        ScriptRun run(compiled, LowerRows);
+        run.Execute();
+        const PlumeDataSetVariable variable = run.Variable("Particles.Out");
+        const uint32 bits = entry.type == "float" ? run.data.floatOut[variable.floatStart][0]
+                                                  : run.data.intOut[variable.int32Start][0];
+        CHECK(bits == entry.bits);
+    }
+
+    {
+        ScriptEnv env;
+        ScriptDoc doc(env);
+        const Guid node = LowerNodeAdd(env, doc, "float4(1, 2, 3, 4)", {{"Map", "parameterMap"}},
+                                       {{"Out", "vec3"}}, true);
+        const PlumeCompiledScript compiled = LowerCompileInto(doc, node, "vec3");
+        REQUIRE(compiled.succeeded);
+        CHECK(compiled.messages.IsEmpty());
+    }
+
+    // 표지와 몸 꼴이 어긋나면 그 꼴의 파싱 오류다.
+    struct MismatchCase {
+        StringView code;
+        bool expression;
+        PlumeCompileMessageCode expected;
+        StringView subject;
+        uint32 column;
+    };
+
+    const MismatchCase mismatches[] = {
+        {"Out = 1;", true, PlumeCompileMessageCode::CodeUnsupported, "=", 5},
+        {"1;", true, PlumeCompileMessageCode::CodeSyntax, ";", 2},
+        {"A + 1", false, PlumeCompileMessageCode::CodeExpressionStatement, "A", 1},
+        {"Out = 1", false, PlumeCompileMessageCode::CodeSyntax, "end of code", 8},
+    };
+    for (const MismatchCase& entry : mismatches) {
+        ScriptEnv env;
+        ScriptDoc doc(env);
+        const Guid node =
+            LowerNodeAdd(env, doc, entry.code, {{"Map", "parameterMap"}, {"A", "float"}},
+                         {{"Out", "float"}}, entry.expression);
+        const PlumeCompiledScript compiled = LowerCompileInto(doc, node, "float");
+        CHECK(!compiled.succeeded);
+        CHECK(
+            LowerOnlyMessage(compiled, entry.code, entry.expected, entry.subject, 1, entry.column));
+    }
+
+    // 동적 입력 서명: 출력은 하나, 첫 입력은 맵 핀이다(UE 문구).
+    {
+        ScriptEnv env;
+        ScriptDoc doc(env);
+        const Guid node = LowerNodeAdd(env, doc, "1", {{"A", "float"}, {"Map", "parameterMap"}},
+                                       {{"Out", "float"}, {"Other", "float"}}, true);
+        const PlumeCompiledScript compiled = LowerCompileInto(doc, node, "float");
+        CHECK(!compiled.succeeded);
+        CHECK(OnlyMessage(compiled, PlumeCompileMessageCode::CustomHlslDynamicInputMissingOutputs,
+                          StringView()));
+    }
+
+    {
+        // 출력은 하나지만 첫 입력이 맵이 아니다. 몸의 결함은 서명 결함 뒤에 보지 않는다(UE).
+        ScriptEnv env;
+        ScriptDoc doc(env);
+        const Guid node = LowerNodeAdd(env, doc, "foo", {{"A", "float"}, {"Map", "parameterMap"}},
+                                       {{"Out", "float"}}, true);
+        const PlumeCompiledScript compiled = LowerCompileInto(doc, node, "float");
+        CHECK(!compiled.succeeded);
+        CHECK(OnlyMessage(compiled, PlumeCompileMessageCode::CustomHlslDynamicInputMissingInputs,
+                          StringView()));
+    }
+
+    {
+        // 하나뿐인 출력이 맵이면 식 값을 담을 곳이 없다.
+        ScriptEnv env;
+        ScriptDoc doc(env);
+        const Guid node = LowerNodeAdd(env, doc, "float2(1, 2)", {{"Map", "parameterMap"}},
+                                       {{"MapOut", "parameterMap"}}, true);
+        const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
+        const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
+        doc.Connect(map, "Output", node, "Map");
+        doc.Connect(node, "MapOut", output, "Source");
+        const PlumeCompiledScript compiled = doc.Compile(output, PlumeScriptRole::ParticleUpdate);
+        CHECK(!compiled.succeeded);
+        CHECK(LowerOnlyMessage(compiled, "float2(1, 2)", PlumeCompileMessageCode::CodeTypeMismatch,
+                               "float2", 1, 1));
+    }
+}
+
+TEST(PlumeCompiler_CodeLongExpressions) {
+    // 이항 사슬 나무는 깊이가 항 수만큼이다 — 명시 stack이라 stack을 넘지 않는다.
+    ScriptEnv env;
+    String constant(env.allocator);
+    Need(constant.TryAppend("Out = 1").IsOk(), "text failed");
+    for (uint32 term = 1; term < LowerLongTerms; ++term) {
+        Need(constant.TryAppend(" + 1").IsOk(), "text failed");
+    }
+
+    Need(constant.TryAppend(";").IsOk(), "text failed");
+    CHECK(LowerInt(constant.View()) == static_cast<int32>(LowerLongTerms));
+
+    String runtime(env.allocator);
+    Need(runtime.TryAppend("float x = 1; Out = x").IsOk(), "text failed");
+    for (uint32 term = 1; term < LowerRuntimeTerms; ++term) {
+        Need(runtime.TryAppend(" + x").IsOk(), "text failed");
+    }
+
+    Need(runtime.TryAppend(";").IsOk(), "text failed");
+    CHECK(LowerFloat(runtime.View()) == static_cast<float>(LowerRuntimeTerms));
+}
+
+TEST(PlumeCompiler_CodeSemanticErrors) {
+    using Code = PlumeCompileMessageCode;
+    CHECK(LowerErrorIs("Out = foo;", Code::CodeUnknownName, "foo", 1, 7));
+    CHECK(LowerErrorIs("Out = foo(1);", Code::CodeUnknownFunction, "foo", 1, 7));
+    CHECK(LowerErrorIs("foo = 1;", Code::CodeUnknownName, "foo", 1, 1));
+    CHECK(LowerErrorIs("float a; float a;", Code::CodeDuplicateName, "a", 1, 16));
+    CHECK(LowerErrorIs("float a, a;", Code::CodeDuplicateName, "a", 1, 10));
+    CHECK(LowerErrorIs("float Out = 1;", Code::CodeDuplicateName, "Out", 1, 7));
+    CHECK(LowerErrorIs("const float k = 1;\nk = 2;", Code::CodeNotAssignable, "k", 2, 1));
+    CHECK(LowerErrorIs("const float k = 1; k++;", Code::CodeNotAssignable, "k", 1, 20));
+    CHECK(LowerErrorIs("const int k;", Code::CodeSyntax, "k", 1, 11));
+    CHECK(LowerErrorIs("float3 a = 0; a.xx = 1;", Code::CodeNotAssignable, "xx", 1, 17));
+    CHECK(LowerErrorIs("float3 a = 0; Out = a.w;", Code::CodeTypeMismatch, "w", 1, 23));
+    CHECK(LowerErrorIs("float3 a = 0; Out = a.xg;", Code::CodeSyntax, "xg", 1, 23));
+    CHECK(LowerErrorIs("float3 a = 0; Out = a.foo;", Code::CodeTypeMismatch, "foo", 1, 23));
+    CHECK(LowerErrorIs("float3 a = 0; Out = a.xyzwx;", Code::CodeTypeMismatch, "xyzwx", 1, 23));
+    // index: 실행 int는 받지 않고(CodeUnsupported), int 스칼라가 아니면 타입 결함이다.
+    CHECK(LowerErrorIs("float3 a = 0; int i = 1; Out = a[i];", Code::CodeUnsupported, "[", 1, 33));
+    CHECK(LowerErrorIs("float3 a = 0; Out = a[3];", Code::CodeTypeMismatch, "[", 1, 22));
+    CHECK(LowerErrorIs("float3 a = 0; Out = a[-1];", Code::CodeTypeMismatch, "[", 1, 22));
+    CHECK(LowerErrorIs("float s = 1; Out = s[0];", Code::CodeTypeMismatch, "[", 1, 21));
+    CHECK(LowerErrorIs("float3 a = 0; a[1.0] = 1;", Code::CodeTypeMismatch, "[", 1, 16));
+    CHECK(LowerErrorIs("float3 a = 0; Out = a[true];", Code::CodeTypeMismatch, "[", 1, 22));
+    CHECK(
+        LowerErrorIs("float3 a = 0; float x = 1; Out = a[x];", Code::CodeTypeMismatch, "[", 1, 35));
+    CHECK(LowerErrorIs("Out = float3(1, 2);", Code::CodeArgumentMismatch, "float3", 1, 7));
+    CHECK(LowerErrorIs("Out = int2(1, 2, 3);", Code::CodeArgumentMismatch, "int2", 1, 7));
+    CHECK(LowerErrorIs("Out = 1.5 & 1;", Code::CodeTypeMismatch, "&", 1, 11));
+    CHECK(LowerErrorIs("Out = 1 << 2.0;", Code::CodeTypeMismatch, "<<", 1, 9));
+    CHECK(LowerErrorIs("Out = ~1.5;", Code::CodeTypeMismatch, "~", 1, 7));
+    CHECK(LowerErrorIs("bool b = true; b++;", Code::CodeTypeMismatch, "++", 1, 17));
+    CHECK(LowerErrorIs("bool b = true; ++b;", Code::CodeTypeMismatch, "++", 1, 16));
+    CHECK(LowerErrorIs("bool b = true; b += 1;", Code::CodeTypeMismatch, "+=", 1, 18));
+    CHECK(LowerErrorIs("float x = 1; x &= 1;", Code::CodeTypeMismatch, "&=", 1, 16));
+    CHECK(LowerErrorIs("float4x4 m = 0; Out = true ? m : float3(1, 2, 3);", Code::CodeTypeMismatch,
+                       "?", 1, 28));
+    CHECK(LowerErrorIs("float2 v = float3(1, 2, 3).xy; float3 w = v;", Code::CodeTypeMismatch, "v",
+                       1, 43));
+    // 구문 결함은 노드 메시지로 위치와 함께 온다.
+    CHECK(LowerErrorIs("Out = ;", Code::CodeSyntax, ";", 1, 7));
+    CHECK(LowerErrorIs("x = 1;\n  y = = 2;", Code::CodeUnsupported, "=", 2, 7));
+    // 분기·루프·맵 이름은 PU4d4c·PU4d4d 전까지 받지 않는다.
+    CHECK(LowerErrorIs("if (true) { Out = 1; }", Code::CodeUnsupported, "if", 1, 1));
+    CHECK(LowerErrorIs("for (int i = 0; i < 2; i++) { }", Code::CodeUnsupported, "for", 1, 1));
+    CHECK(LowerErrorIs("Out = Particles.Age;", Code::CodeUnknownName, "Particles", 1, 7));
+}
+
+TEST(PlumeCompiler_CodeErrorsKeepGoing) {
+    // 같은 오류도 위치가 다르면 둘 다 남는다. 오류 값을 쓴 식은 새 메시지를 내지 않는다.
+    ScriptEnv env;
+    ScriptDoc doc(env);
+    const StringView code = "Out = foo + foo;\nfloat a = foo * 2; Out = a + bar;";
+    const Guid node = LowerNodeAdd(env, doc, code, {}, {{"Out", "float"}});
+    const PlumeCompiledScript compiled = LowerCompileInto(doc, node, "float");
+    CHECK(!compiled.succeeded);
+    CHECK(CountMessages(compiled, PlumeCompileMessageCode::CodeUnknownName) == 4);
+    CHECK(compiled.messages.Size() == 4);
+    if (compiled.messages.Size() == 4) {
+        CHECK(compiled.messages[1].line == 1);
+        CHECK(compiled.messages[1].column == 13);
+        CHECK(compiled.messages[2].line == 2);
+        CHECK(compiled.messages[2].column == 11);
+        CHECK(compiled.messages[3].subject.View() == "bar");
+        CHECK(compiled.messages[0].node == node);
+    }
+}
+
+TEST(PlumeCompiler_CodeNodeErrors) {
+    // GPU 전용 원문은 CPU 대상에서 오류다(subject 노드 id).
+    {
+        ScriptEnv env;
+        ScriptDoc doc(env);
+        const Guid node = LowerNodeAdd(env, doc, "Out = 1;", {}, {{"Out", "float"}}, false, true);
+        const PlumeCompiledScript compiled = LowerCompileInto(doc, node, "float");
+        CHECK(!compiled.succeeded);
+        REQUIRE(compiled.messages.Size() == 1);
+        CHECK(compiled.messages[0].code == PlumeCompileMessageCode::CodeGpuOnly);
+        CHECK(compiled.messages[0].node == node);
+        StringBuilder<> id(env.allocator);
+        Need(static_cast<bool>(id.TryAppendFormat("{}", node)), "id text failed");
+        CHECK(compiled.messages[0].subject.View() == id.View());
+    }
+
+    // static 출력 핀·받지 않는 핀 타입·맵 핀 둘은 핀 자리 오류다.
+    struct PinCase {
+        ScriptPin input;
+        ScriptPin output;
+        PlumeCompileMessageCode expected;
+        StringView subject;
+        StringView pin;
+    };
+
+    const PinCase cases[] = {
+        {{"A", "float"},
+         {"Flag", "bool", true},
+         PlumeCompileMessageCode::CodeUnsupported,
+         "Flag",
+         "Flag"},
+        {{"Id", "id"}, {"Other", "float"}, PlumeCompileMessageCode::UnsupportedType, "id", "Id"},
+        {{"A", "float"}, {"OutId", "id"}, PlumeCompileMessageCode::UnsupportedType, "id", "OutId"},
+        // 코드에서 부를 수 없는 핀 이름(키워드·타입 낱말·이름이 아닌 글)이다.
+        {{"float", "float"},
+         {"Other", "float"},
+         PlumeCompileMessageCode::CodeSyntax,
+         "float",
+         "float"},
+        {{"if", "float"}, {"Other", "float"}, PlumeCompileMessageCode::CodeSyntax, "if", "if"},
+        {{"A", "float"},
+         {"My Out", "float"},
+         PlumeCompileMessageCode::CodeSyntax,
+         "My Out",
+         "My Out"},
+        {{"Map", "parameterMap"},
+         {"Other", "float"},
+         PlumeCompileMessageCode::CodeUnsupported,
+         "Map2",
+         "Map2"},
+    };
+    for (const PinCase& entry : cases) {
+        ScriptEnv env;
+        ScriptDoc doc(env);
+        const bool twoMaps = entry.subject == "Map2";
+        const Guid node = twoMaps
+                              ? LowerNodeAdd(env, doc, "Out = 1;",
+                                             {{"Map", "parameterMap"}, {"Map2", "parameterMap"}},
+                                             {{"Out", "float"}})
+                              : LowerNodeAdd(env, doc, "Out = 1;", {entry.input},
+                                             {{"Out", "float"}, entry.output});
+        const PlumeCompiledScript compiled = LowerCompileInto(doc, node, "float");
+        CHECK(!compiled.succeeded);
+        REQUIRE(compiled.messages.Size() == 1);
+        CHECK(compiled.messages[0].code == entry.expected);
+        CHECK(compiled.messages[0].subject.View() == entry.subject);
+        CHECK(compiled.messages[0].pin == env.Intern(entry.pin));
+        CHECK(compiled.messages[0].line == 0);
+    }
+}
+
+TEST(PlumeCompiler_CodeMatchesGraphOps) {
+    // 같은 연산은 그래프 연산 노드와 같은 bit다(정수 wrap·divi·shift & 31·float div
+    // 0·fmod·비교·논리).
+    const int32 intMin = NumericLimits<int32>::Min();
+    const int32 intMax = NumericLimits<int32>::Max();
+    const LowerOpCase cases[] = {
+        {"Numeric::Add", "Out = A + B;", {OpTestFloat(1.5f), OpTestFloat(-2.25f)}, 2, "float"},
+        {"Numeric::Subtract", "Out = A - B;", {OpTestFloat(1.5f), OpTestFloat(4.0f)}, 2, "float"},
+        {"Numeric::Mul", "Out = A * B;", {OpTestFloat(3.0f), OpTestFloat(-0.5f)}, 2, "float"},
+        {"Numeric::Div", "Out = A / B;", {OpTestFloat(7.0f), OpTestFloat(2.0f)}, 2, "float"},
+        {"Numeric::Div", "Out = A / B;", {OpTestFloat(5.0f), OpTestFloat(0.0f)}, 2, "float"},
+        {"Numeric::FMod", "Out = A % B;", {OpTestFloat(-7.5f), OpTestFloat(2.0f)}, 2, "float"},
+        {"Numeric::FMod", "Out = A % B;", {OpTestFloat(7.5f), OpTestFloat(-2.0f)}, 2, "float"},
+        {"Numeric::Negate", "Out = -A;", {OpTestFloat(2.5f)}, 1, "float"},
+        {"Numeric::Add",
+         "Out = A + B;",
+         {OpTestFloats("vec3", {1.0f, 2.0f, 3.0f}), OpTestFloats("vec3", {0.5f, -1.0f, 4.0f})},
+         2,
+         "vec3"},
+        {"Numeric::Add", "Out = A + B;", {OpTestInt(intMax), OpTestInt(1)}, 2, "int"},
+        {"Numeric::Subtract", "Out = A - B;", {OpTestInt(intMin), OpTestInt(1)}, 2, "int"},
+        {"Numeric::Mul", "Out = A * B;", {OpTestInt(65536), OpTestInt(65536)}, 2, "int"},
+        {"Numeric::Div", "Out = A / B;", {OpTestInt(intMin), OpTestInt(-1)}, 2, "int"},
+        {"Numeric::Div", "Out = A / B;", {OpTestInt(7), OpTestInt(0)}, 2, "int"},
+        {"Numeric::Div", "Out = A / B;", {OpTestInt(-7), OpTestInt(2)}, 2, "int"},
+        {"Numeric::Negate", "Out = -A;", {OpTestInt(intMin)}, 1, "int"},
+        {"Integer::BitAnd", "Out = A & B;", {OpTestInt(12), OpTestInt(10)}, 2, "int"},
+        {"Integer::BitOr", "Out = A | B;", {OpTestInt(12), OpTestInt(10)}, 2, "int"},
+        {"Integer::BitXOr", "Out = A ^ B;", {OpTestInt(12), OpTestInt(10)}, 2, "int"},
+        {"Integer::BitNot", "Out = ~A;", {OpTestInt(5)}, 1, "int"},
+        {"Integer::BitLShift", "Out = A << B;", {OpTestInt(1), OpTestInt(33)}, 2, "int"},
+        {"Integer::BitLShift", "Out = A << B;", {OpTestInt(1), OpTestInt(-1)}, 2, "int"},
+        {"Integer::BitRShift", "Out = A >> B;", {OpTestInt(-16), OpTestInt(2)}, 2, "int"},
+        {"Integer::BitRShift", "Out = A >> B;", {OpTestInt(-16), OpTestInt(34)}, 2, "int"},
+        {"Numeric::CmpLT", "Out = A < B;", {OpTestFloat(1.0f), OpTestFloat(2.0f)}, 2, "bool"},
+        {"Numeric::CmpLE", "Out = A <= B;", {OpTestFloat(2.0f), OpTestFloat(2.0f)}, 2, "bool"},
+        {"Numeric::CmpGT", "Out = A > B;", {OpTestFloat(1.0f), OpTestFloat(2.0f)}, 2, "bool"},
+        {"Numeric::CmpGE", "Out = A >= B;", {OpTestFloat(2.0f), OpTestFloat(2.0f)}, 2, "bool"},
+        {"Numeric::CmpEQ", "Out = A == B;", {OpTestFloat(2.0f), OpTestFloat(2.0f)}, 2, "bool"},
+        {"Numeric::CmpNEQ", "Out = A != B;", {OpTestFloat(2.0f), OpTestFloat(2.0f)}, 2, "bool"},
+        {"Numeric::CmpLT", "Out = A < B;", {OpTestInt(-1), OpTestInt(0)}, 2, "bool"},
+        {"Boolean::LogicAnd", "Out = A && B;", {OpTestBool(true), OpTestBool(false)}, 2, "bool"},
+        {"Boolean::LogicOr", "Out = A || B;", {OpTestBool(true), OpTestBool(false)}, 2, "bool"},
+        {"Boolean::LogicNot", "Out = !A;", {OpTestBool(true)}, 1, "bool"},
+    };
+    for (const LowerOpCase& entry : cases) {
+        CHECK(LowerSameAsGraph(entry));
+    }
+}
+
+TEST(PlumeCompiler_CodeRuntimeIntRules) {
+    // 실행 정수(상수가 아닌 변수)도 VM 규칙이다: divi, 나머지 subi(a, muli(b, divi(a, b))),
+    // shift & 31. 상수 접기도 같은 값이다.
+    CHECK(LowerInt("int a = -2147483648; int b = -1; Out = a / b;") == NumericLimits<int32>::Max());
+    CHECK(LowerInt("int a = -2147483648; int b = -1; Out = a % b;") == -1);
+    CHECK(LowerInt("Out = -2147483648 % -1;") == -1);
+    CHECK(LowerInt("int s = 33; Out = 1 << s;") == 2);
+    CHECK(LowerInt("int s = 33; Out = -8 >> s;") == -4);
+    CHECK(LowerInt("int s = -1; Out = 1 << s;") == NumericLimits<int32>::Min());
+    CHECK(LowerInt("Out = 1 << -1;") == NumericLimits<int32>::Min());
+    CHECK(LowerInt("Out = -8 >> 33;") == -4);
+    // bit 연산·~도 상수 정수 식이다(index에 쓸 수 있다).
+    CHECK(LowerFloat("const int k = 1 << 33; float3 a = float3(1, 2, 3); Out = a[k];") == 3.0f);
+    CHECK(LowerFloat("float3 a = float3(1, 2, 3); Out = a[~-2] + a[5 & 3] + a[6 >> 2];") == 6.0f);
+    CHECK(LowerInt("Out = ~true;") == -2);
+}
+
+TEST(PlumeCompiler_CodeBoolVectorsAndTernary) {
+    CHECK(LowerVector("Out = bool3(true, false, true) == bool3(true, true, true);",
+                      {1.0f, 0.0f, 1.0f}));
+    CHECK(LowerVector("Out = bool3(true, false, true) & bool3(true, true, false);",
+                      {1.0f, 0.0f, 0.0f}));
+    CHECK(LowerVector("Out = ~bool3(true, false, true);", {-2.0f, -1.0f, -2.0f}));
+    CHECK(LowerVector("Out = bool3(true, false, true) ? 1.5 : 2;", {1.5f, 2.0f, 1.5f}));
+    CHECK(LowerInt("Out = true ? 2 : false;") == 2);
+    CHECK(LowerInt("Out = false ? 2 : true;") == 1);
+}
+
+TEST(PlumeCompiler_CodePinTypes) {
+    // half 핀은 float이다(저장 값은 half bit).
+    {
+        ScriptEnv env;
+        ScriptDoc doc(env);
+        const Guid node = LowerNodeAdd(env, doc, "Out = float4(H2, H4.zw) + H + H4.x;",
+                                       {{"H", "half"}, {"H2", "halfVec2"}, {"H4", "halfVec4"}},
+                                       {{"Out", "vec4"}});
+        doc.SetValue(node, "H", LowerHalfBytes({0.25f}));
+        doc.SetValue(node, "H2", LowerHalfBytes({1.5f, 2.0f}));
+        doc.SetValue(node, "H4", LowerHalfBytes({-0.5f, 0.25f, 2.0f, 1.5f}));
+        const PlumeCompiledScript compiled = LowerCompileNode(doc, node, "vec4");
+        REQUIRE(compiled.succeeded);
+        ScriptRun run(compiled, LowerRows);
+        run.Execute();
+        const float expected[] = {1.25f, 1.75f, 1.75f, 1.25f};
+        for (uint32 component = 0; component < LowerVec4Components; ++component) {
+            CHECK(run.OutFloat("Particles.Out", component, 0) == expected[component]);
+        }
+    }
+
+    {
+        ScriptEnv env;
+        ScriptDoc doc(env);
+        const Guid node =
+            LowerNodeAdd(env, doc, "Out = H3 * 2;", {{"H3", "halfVec3"}}, {{"Out", "vec3"}});
+        doc.SetValue(node, "H3", LowerHalfBytes({1.5f, -0.5f, 0.25f}));
+        const PlumeCompiledScript compiled = LowerCompileNode(doc, node, "vec3");
+        REQUIRE(compiled.succeeded);
+        ScriptRun run(compiled, LowerRows);
+        run.Execute();
+        CHECK(run.OutFloat("Particles.Out", 0, 0) == 3.0f);
+        CHECK(run.OutFloat("Particles.Out", 1, 0) == -1.0f);
+        CHECK(run.OutFloat("Particles.Out", 2, 0) == 0.5f);
+    }
+
+    // position·color·quat 핀은 float 성분이다(입력·출력).
+    {
+        ScriptEnv env;
+        ScriptDoc doc(env);
+        const Guid node =
+            LowerNodeAdd(env, doc, "Out = P * 2 + C.a + Q.x;",
+                         {{"P", "position"}, {"C", "color"}, {"Q", "quat"}}, {{"Out", "position"}});
+        doc.SetValue(node, "P", FloatBytes({1.0f, 2.0f, 3.0f}));
+        doc.SetValue(node, "C", FloatBytes({0.0f, 0.0f, 0.0f, 0.5f}));
+        doc.SetValue(node, "Q", FloatBytes({0.25f, 0.0f, 0.0f, 1.0f}));
+        const PlumeCompiledScript compiled = LowerCompileNode(doc, node, "position");
+        REQUIRE(compiled.succeeded);
+        ScriptRun run(compiled, LowerRows);
+        run.Execute();
+        CHECK(run.OutFloat("Particles.Out", 0, 0) == 2.75f);
+        CHECK(run.OutFloat("Particles.Out", 1, 0) == 4.75f);
+        CHECK(run.OutFloat("Particles.Out", 2, 0) == 6.75f);
+    }
+
+    {
+        ScriptEnv env;
+        ScriptDoc doc(env);
+        const Guid node = LowerNodeAdd(env, doc, "Out = C.bgra; Q = Out.wzyx;", {{"C", "color"}},
+                                       {{"Out", "color"}, {"Q", "quat"}});
+        doc.SetValue(node, "C", FloatBytes({1.0f, 2.0f, 3.0f, 4.0f}));
+        const PlumeCompiledScript compiled = LowerCompileNode(doc, node, "color");
+        REQUIRE(compiled.succeeded);
+        ScriptRun run(compiled, LowerRows);
+        run.Execute();
+        const float expected[] = {3.0f, 2.0f, 1.0f, 4.0f};
+        for (uint32 component = 0; component < LowerVec4Components; ++component) {
+            CHECK(run.OutFloat("Particles.Out", component, 0) == expected[component]);
+        }
+    }
+
+    // matrix 핀 저장 순서는 행이다(m[r]은 성분 r*4..r*4+3).
+    {
+        ScriptEnv env;
+        ScriptDoc doc(env);
+        const Guid node =
+            LowerNodeAdd(env, doc, "Out = M[2] + M[0].y;", {{"M", "matrix"}}, {{"Out", "vec4"}});
+        doc.SetValue(node, "M",
+                     FloatBytes({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}));
+        const PlumeCompiledScript compiled = LowerCompileNode(doc, node, "vec4");
+        REQUIRE(compiled.succeeded);
+        ScriptRun run(compiled, LowerRows);
+        run.Execute();
+        const float expected[] = {11.0f, 12.0f, 13.0f, 14.0f};
+        for (uint32 component = 0; component < LowerVec4Components; ++component) {
+            CHECK(run.OutFloat("Particles.Out", component, 0) == expected[component]);
+        }
+    }
+
+    {
+        ScriptEnv env;
+        ScriptDoc doc(env);
+        const Guid node = LowerNodeAdd(env, doc, "Out = M * 2; Out[3].x = -1;", {{"M", "matrix"}},
+                                       {{"Out", "matrix"}});
+        doc.SetValue(node, "M",
+                     FloatBytes({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}));
+        const PlumeCompiledScript compiled = LowerCompileNode(doc, node, "matrix");
+        REQUIRE(compiled.succeeded);
+        ScriptRun run(compiled, LowerRows);
+        run.Execute();
+        for (uint32 component = 0; component < LowerMatrixComponents; ++component) {
+            const float expected =
+                component == LowerMatrixLastRow ? -1.0f : static_cast<float>(component + 1) * 2;
+            CHECK(run.OutFloat("Particles.Out", component, 0) == expected);
+        }
+    }
+
+    // enum 핀은 int다(입력·출력).
+    {
+        LowerEnumType();
+        ScriptEnv env;
+        ScriptDoc doc(env);
+        const Guid node =
+            LowerNodeAdd(env, doc, "Out = E * 2 + 1;", {{"E", LowerEnumName}}, {{"Out", "int"}});
+        doc.SetValue(node, "E", IntBytes({LowerEnumHigh}));
+        const PlumeCompiledScript compiled = LowerCompileNode(doc, node, "int");
+        REQUIRE(compiled.succeeded);
+        ScriptRun run(compiled, LowerRows);
+        run.Execute();
+        CHECK(run.OutInt("Particles.Out", 0, 0) == LowerEnumHigh * 2 + 1);
+    }
+
+    {
+        LowerEnumType();
+        ScriptEnv env;
+        ScriptDoc doc(env);
+        const Guid node = LowerNodeAdd(env, doc, "Out = 5;", {}, {{"Out", LowerEnumName}});
+        const PlumeCompiledScript compiled = LowerCompileNode(doc, node, LowerEnumName);
+        REQUIRE(compiled.succeeded);
+        ScriptRun run(compiled, LowerRows);
+        run.Execute();
+        CHECK(run.OutInt("Particles.Out", 0, 0) == LowerEnumMiddle);
+    }
+
+    // static 입력 핀은 저장 값 상수다.
+    {
+        ScriptEnv env;
+        ScriptDoc doc(env);
+        const Guid node = LowerNodeAdd(env, doc, "Out = S * 2 + (F ? 1 : 0);",
+                                       {{"S", "int", true}, {"F", "bool", true}}, {{"Out", "int"}});
+        doc.SetValue(node, "S", IntBytes({LowerStaticInput}));
+        doc.SetValue(node, "F", IntBytes({1}));
+        const PlumeCompiledScript compiled = LowerCompileNode(doc, node, "int");
+        REQUIRE(compiled.succeeded);
+        ScriptRun run(compiled, LowerRows);
+        run.Execute();
+        CHECK(run.OutInt("Particles.Out", 0, 0) == LowerStaticInput * 2 + 1);
+    }
+}
+
+TEST(PlumeCompiler_CodeFailedNodeIsQuiet) {
+    // 실패한 노드의 출력(맵 출력 포함)은 오류 값이고, 그것을 쓴 뒤 노드는 새 메시지를 내지 않는다.
+    ScriptEnv env;
+    ScriptDoc doc(env);
+    const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
+    const Guid node = LowerNodeAdd(env, doc, "Out = foo;", {{"Map", "parameterMap"}},
+                                   {{"MapOut", "parameterMap"}, {"Out", "float"}});
+    const Guid set = doc.MapSet({{"Particles.Out", "float"}});
+    const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
+    doc.Connect(map, "Output", node, "Map");
+    doc.Connect(node, "MapOut", set, "Source");
+    doc.Connect(node, "Out", set, "Particles.Out");
+    doc.Connect(set, "Dest", output, "Source");
+    const PlumeCompiledScript compiled = doc.Compile(output, PlumeScriptRole::ParticleUpdate);
+    CHECK(OnlyMessage(compiled, PlumeCompileMessageCode::CodeUnknownName, "foo"));
+}
+
+TEST(PlumeCompiler_CodeMessageTable) {
+    // 모든 code에 영어 문구가 있고, Warning은 StaticSwitchOutOfRange·위치 검사 아홉·
+    // CodeImplicitTruncation뿐이다.
+    uint32 warnings = 0;
+    for (uint32 index = 0; index < PlumeCompileMessageCodeCount; ++index) {
+        const auto code = static_cast<PlumeCompileMessageCode>(index);
+        CHECK(!PlumeCompileMessageText(code).IsEmpty());
+        warnings += PlumeCompileMessageSeverity(code) == PlumeCompileSeverity::Warning ? 1 : 0;
+    }
+
+    CHECK(warnings == LowerWarningCodes);
+    CHECK(
+        PlumeCompileMessageText(static_cast<PlumeCompileMessageCode>(PlumeCompileMessageCodeCount))
+            .IsEmpty());
+    using Code = PlumeCompileMessageCode;
+    for (const Code code : {Code::StaticSwitchOutOfRange, Code::PositionOperand,
+                            Code::ComparePositions, Code::CodeImplicitTruncation}) {
+        CHECK(PlumeCompileMessageSeverity(code) == PlumeCompileSeverity::Warning);
+    }
+
+    for (const Code code : {Code::ScriptTooLarge, Code::InternalError, Code::CodeSyntax,
+                            Code::CodeGpuOnly, Code::CustomHlslDynamicInputMissingInputs}) {
+        CHECK(PlumeCompileMessageSeverity(code) == PlumeCompileSeverity::Error);
+    }
+
+    CHECK(PlumeCompileMessageText(Code::CustomHlslDynamicInputMissingOutputs) ==
+          "Custom hlsl dynamic input signature should have one and only one output.");
+}
+
+} // namespace rocks::plume_compiler_test

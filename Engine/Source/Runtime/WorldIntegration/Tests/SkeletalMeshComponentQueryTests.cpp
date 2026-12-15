@@ -440,4 +440,41 @@ TEST(SkeletalQuery_ComponentTargetQueriesPerBody) {
     });
 }
 
+// 11.2.2절 2: time이 같으면 먼저 본 body다(UE SMP:2998-3011 — body 순서). root(x 0)와 arm(x 10)
+// 사이에서 둘 다 겹쳐 시작한 sweep은 둘 다 time 0이고 body 순서 0번인 arm이다. 뼈 body 안의 점은
+// 거리 0·점 그대로이고(UE Phi ≤ 0에서 멈춘다), 컴포넌트가 NoCollision이면 거리를 잴 수 없다
+// (UE SMP:2873-2908).
+TEST(SkeletalQuery_ComponentTargetTiesAndCollisionOff) {
+    // 사이 점에서 두 body 면까지 3 cm라 반경 4 구는 둘 다 1 cm 겹친다.
+    constexpr double BetweenX = BoneSpacing * 0.5;
+    constexpr double StraddleRadius = 4.0;
+    constexpr double SweepReach = 100.0;
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = SpawnQueryRagdoll(rig);
+    REQUIRE(!mesh.IsNull());
+    const Name arm = rig.assets.Intern("arm");
+
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        REQUIRE(component.PhysicsBodies().Size() > static_cast<usize>(ArmBody));
+        HitResult straddle;
+        REQUIRE(component.SweepComponent(straddle, Vec3d(BetweenX, 0.0, 0.0),
+                                         Vec3d(BetweenX, 0.0, SweepReach), Quatd(),
+                                         CollisionShape::Sphere(StraddleRadius)));
+        CHECK(straddle.startPenetrating);
+        CHECK(straddle.time == 0.0);
+        CHECK(straddle.boneName == arm);
+
+        const Vec3d insideArm(BoneSpacing, 0.0, 0.0);
+        Vec3d closest;
+        CHECK(component.GetDistanceToCollision(insideArm, closest) == 0.0);
+        CHECK(closest == insideArm);
+
+        REQUIRE(component.SetCollisionEnabled(CollisionEnabled::NoCollision).IsOk());
+        Vec3d untouched;
+        CHECK(component.GetDistanceToCollision(Vec3d(BetweenX, 0.0, 0.0), untouched) == -1.0);
+        CHECK(untouched == Vec3d(BetweenX, 0.0, 0.0));
+    });
+}
+
 } // namespace rocks::test::skeletal_mesh_component_query_tests_file
