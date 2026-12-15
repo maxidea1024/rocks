@@ -239,8 +239,8 @@ Result<void> GrowConvexHull(double expandBy, Span<const Vec2d> points, Array<Vec
 }
 
 Result<void> PrepareAreaModifiers(const NavGeometry& geometry, const NavAreaTable& areas,
-                                  const Vec3d& origin, double agentRadius, double cellHeight,
-                                  NavMarkPlan& plan) noexcept {
+                                  const Vec3d& origin, double agentRadius, double agentHeight,
+                                  double cellHeight, NavMarkPlan& plan) noexcept {
     plan.modifiers.Clear();
     plan.points.Clear();
     if (geometry.modifiers.Size() > static_cast<usize>(NumericLimits<uint32>::Max())) {
@@ -269,28 +269,34 @@ Result<void> PrepareAreaModifiers(const NavGeometry& geometry, const NavAreaTabl
         mark.area = modifier.area;
         mark.replaceArea = modifier.replaceArea;
         const Box<double>& bounds = modifier.bounds;
+        // 아래 넓힘은 cellHeight, agent 높이 포함이면 더해 agent 높이다(UE OffsetZMin — 2.7.2절).
+        const double below = cellHeight + (modifier.includeAgentHeight ? agentHeight : 0.0);
         switch (modifier.shape) {
         case NavAreaShape::Box:
-            // 수평 ±r, 아래·위로 cellHeight(UE bUseExtraTopCellWhenMarkingAreas 기본 참).
+            // 수평 ±r, 아래로 below, 위로 cellHeight(UE bUseExtraTopCellWhenMarkingAreas 기본 참).
             // Recast x·z는 Rocks X·Y의 부호를 바꾸므로 Rocks 최대 모서리가 Recast 최소다.
-            navigation::ToRecastPoint(Vec3d(bounds.max.x + agentRadius, bounds.max.y + agentRadius,
-                                            bounds.min.z - cellHeight),
-                                      origin, mark.bmin);
+            navigation::ToRecastPoint(
+                Vec3d(bounds.max.x + agentRadius, bounds.max.y + agentRadius, bounds.min.z - below),
+                origin, mark.bmin);
             navigation::ToRecastPoint(Vec3d(bounds.min.x - agentRadius, bounds.min.y - agentRadius,
                                             bounds.max.z + cellHeight),
                                       origin, mark.bmax);
             break;
         case NavAreaShape::Cylinder: {
-            // 반경 + r. 위·아래 넓힘이 같아 UE 중심 이동((위 − 아래) / 2)과 높이 늘림은 0이다.
+            // 반경 + r. UE는 밑면을 (위 − 아래 넓힘) / 2 옮기고 높이를 그 두 배만큼 늘린다 — 위·
+            // 아래가 같으면 0이고, agent 높이 포함이면 밑면이 그 반만큼 내려가고 위가 그 반만큼
+            // 올라간다(UE 식 그대로).
+            const double shift = (below - cellHeight) * 0.5;
             mark.radius = modifier.radius + agentRadius;
             navigation::ToRecastPoint(Vec3d((bounds.min.x + bounds.max.x) * 0.5,
-                                            (bounds.min.y + bounds.max.y) * 0.5, bounds.min.z),
+                                            (bounds.min.y + bounds.max.y) * 0.5,
+                                            bounds.min.z - shift),
                                       origin, mark.center);
             mark.bmin[0] = mark.center[0] - mark.radius;
             mark.bmin[1] = mark.center[1];
             mark.bmin[2] = mark.center[2] - mark.radius;
             mark.bmax[0] = mark.center[0] + mark.radius;
-            mark.bmax[1] = bounds.max.z - origin.z;
+            mark.bmax[1] = bounds.max.z + shift - origin.z;
             mark.bmax[2] = mark.center[2] + mark.radius;
             break;
         }
@@ -332,7 +338,7 @@ Result<void> PrepareAreaModifiers(const NavGeometry& geometry, const NavAreaTabl
                 mark.bmax[2] = i == 0 ? point[2] : math::Max(mark.bmax[2], point[2]);
             }
 
-            mark.bmin[1] = bounds.min.z - cellHeight - origin.z;
+            mark.bmin[1] = bounds.min.z - below - origin.z;
             mark.bmax[1] = bounds.max.z + cellHeight - origin.z;
             break;
         }

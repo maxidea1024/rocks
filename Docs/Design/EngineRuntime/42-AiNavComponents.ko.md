@@ -168,3 +168,13 @@ CM16a2b: Core `CubicBezierTessellate`(직선 → 끝점 하나, 곡선 → 문�
 - 통지·사건 안에서는 const 판정 `FollowsChangeOf`와 대기 넣기만 한다(재진입 없음 — `OnOwnerNavigationChanged`·`OnTransformSourceUpdated` virtual을 없앴다). 주인 통지는 `OnNavigationElementChanged`의 모든 출구에서 넣는다.
 - 해제는 Primitive 통지와 같은 관문(`EndingPlay`·`Static`·색인)을 지난다. 구독은 Tick 처음 대기 처리에서도 맞춘다(root 바꾸기).
 - 퇴화 캡슐 원통 길이 0, Convex 회전 순서 차이(차이 7), spline 통지는 `NotifyNavigationDataChanged()`, 시험 보강(42.8절).
+
+### 42.12 CM16a2a 구현 반영
+
+- 파일: Navigation `NavRelevantComponent.h`·`NavModifierComponent.h`·`NavModifierAreas.h`(공용 area 규칙 — `NavModifierVolume` 수집도 쓴다)·`NavModifierCollectContext.h`, Private `NavRelevantComponent.cpp`·`NavModifierComponent.cpp`·`NavModifierAreas.cpp`. World `SceneComponent::transformUpdated`(Broadcast는 `PropagateTransformUpdated`의 `OnTransformUpdated` 뒤).
+- subsystem: `RegisterNavRelevant`·`UpdateNavRelevant`·`UnregisterNavRelevant`, 진단 `PendingNavRelevantCount`·`NavRelevantCollectCount`. 대기 처리는 Tick의 link 투영 바로 뒤다. 파괴 요청된 컴포넌트는 대기 처리가 건너뛴다(같은 프레임 등록 → 파괴는 수집 없음 — 정리 단계의 `OnUnregister`가 장부를 푼다).
+- 주인 따라가기는 `OnNavigationElementChanged`의 세 관문 바로 뒤 한 번(모든 갈래 앞)이라 어느 출구든 따른다.
+- 수집 거부 Warning은 수집 Warning 형식 그대로다(`Navigation area modifier of component #{Slot} skipped: the nav relevant component names an area that is not in the navigation area table` 또는 `... modifiers were rejected` — 대상마다 한 번, 다음 전체 빌드까지).
+- `NavAreaMarking`의 원기둥은 agent 높이 포함이면 UE 식대로 밑면을 그 반만큼 내리고 위를 그 반만큼 올린다(지금 원천 없음).
+- 시험 `Navigation/Tests/NavModifierComponentTests.cpp` 10개(42.8절 CM16a2a 가운데): 상자 주인 구멍 따라가기·증분 = 전체, 일반 root failsafe 따라가기·한 프레임 묶기, area·관여·여러 Refresh 한 번·파괴, 같은 프레임 등록 → 파괴, 거부 area Warning 두 번(대상마다 한 번), agent 높이 포함 참·거짓과 옮김, 주인 상자 크기 따라가기, `DynamicModifiersOnly`·`Static`(Info), 원소 상자(캡슐 원통 길이·반구 캡슐 0·45° Convex), `transformUpdated` 루트·자손.
+- 미룬 시험(42.8절 나머지): Editor World 등록, `EndingPlay` 중 해제, 색인 채우기 전 등록, link 주인 통지, 수집 OutOfMemory 재시도, 높이 다른 agent 둘, root 바꾸기, 음수 scale·convex 원소 위치, 미루는 이동 범위 안 사건.

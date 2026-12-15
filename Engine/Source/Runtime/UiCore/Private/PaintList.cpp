@@ -2,6 +2,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/Atomics.h>
+#include <UiCore/Element.h>
 #include <UiCore/PaintList.h>
 
 namespace rocks::ui {
@@ -57,7 +58,7 @@ void ReportGlyphOutlineFailure(ErrorCode error) noexcept {
 
 PaintList::PaintList(Allocator& allocator) noexcept
     : boxes_(allocator), clips_(allocator), zones_(allocator), points_(allocator),
-      glass_(allocator), deferred_(allocator) {
+      glass_(allocator), deferred_(allocator), deferredPopups_(allocator) {
 }
 
 namespace {
@@ -1464,15 +1465,32 @@ void PaintList::Clear() noexcept {
     points_.Clear();
     glass_.Clear();
     deferred_.Clear();
+    deferredPopups_.Clear();
     resolvingDeferred_ = nullptr;
 }
 
 Result<void> PaintList::QueueDeferredPaint(const Element& element) noexcept {
-    return deferred_.TryPushBack(&element);
+    switch (element.GetPaintDeferral()) {
+    case PaintDeferral::Content:
+        return deferred_.TryPushBack(&element);
+    case PaintDeferral::Popup:
+        return deferredPopups_.TryPushBack(&element);
+    case PaintDeferral::None:
+        break;
+    }
+
+    Log::Error(LogUiPaintList,
+               "A {Type} element without a paint deferral cannot be queued for deferred paint",
+               element.GetType().name);
+    return Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
 Span<const Element* const> PaintList::DeferredPaints() const noexcept {
     return deferred_.View();
+}
+
+Span<const Element* const> PaintList::DeferredPopupLayers() const noexcept {
+    return deferredPopups_.View();
 }
 
 PaintList::RecordMark PaintList::Mark() const noexcept {

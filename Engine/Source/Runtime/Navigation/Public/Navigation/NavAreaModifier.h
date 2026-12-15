@@ -34,6 +34,9 @@ struct NavAreaModifier {
     uint32 pointCount = 0;
     uint8 area = 0;
     int replaceArea = NavNoReplaceArea;
+    // 칠하기 아래 넓힘에 agent 높이를 더한다(UE bIncludeAgentHeight — Docs/Design/Navigation
+    // 2.7.2절). 만든 뒤 쓰는 쪽이 정한다(NavModifierComponent).
+    bool includeAgentHeight = false;
 };
 
 } // namespace rocks
