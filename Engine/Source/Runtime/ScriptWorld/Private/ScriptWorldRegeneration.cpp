@@ -443,8 +443,18 @@ void ScriptWorldRegeneration::Discard(ObjectHandle fresh) noexcept {
 
 Result<void>
 ScriptWorldRegeneration::BuildMoves(Span<const ScriptRegenerationPair> pairs) noexcept {
+    // 같은 버퍼·수라도 내용이 다르면(runtime이 다시 채웠다) 다시 만든다 — 쌍마다 표를 확인한다
+    // (28장 32.67절 c5d3-D3, runtime의 목록 불변식에 기대지 않는다).
     if (movesReady_ && movesFrom_ == pairs.Data() && movesCount_ == pairs.Size()) {
-        return Result<void>::Success();
+        bool same = true;
+        for (usize at = 0; same && at < pairs.Size(); ++at) {
+            const ObjectHandle* fresh = moves_.Find(pairs[at].old);
+            same = fresh != nullptr && *fresh == pairs[at].fresh;
+        }
+
+        if (same) {
+            return Result<void>::Success();
+        }
     }
 
     // 옮김 표: 묶음의 옛 객체 → 새 객체(Actor·component·선언·실행 중 부분), 그다음 짝 없는 옛
