@@ -122,6 +122,17 @@ struct ScriptRuntimeListener {
 //   runtime.FlushFieldWrites();                          // VM 진입이 끝난 뒤(VM 실행 밖)
 //   (void)registry.Shutdown(access);
 //   (void)runtime.UnregisterClasses();
+// reload가 next를 now의 새 revision으로 보는지다(28장 32.4절 a-D1 — 원문 content hash, 함수 수,
+// 함수 이름·본문 hash 중 하나라도 다르다. 같은 객체는 바뀌지 않았다). ReloadModules는 바뀌지 않은
+// 모듈의 지금 revision(now 객체)을 계속 쓴다. 그래서 프로그램을 세대로 쥐는 쪽은 바뀌지 않은 모듈을
+// 새 세대에서도 now 객체로 넘기고 살려 둔다(ScriptGameSubsystem — 34장 32.92절 EI6e3b 리뷰 M1).
+//
+// 사용 예:
+//   if (!ScriptModuleRevisionChanged(current, loaded)) { /* current를 새 세대에 넣는다 */ }
+ROCKS_SCRIPTRUNTIME_API bool
+ScriptModuleRevisionChanged(const sparks::BytecodeModule& now,
+                            const sparks::BytecodeModule& next) noexcept;
+
 // 물리 hook 종류다(SL 5.1절 — 15장 19.9절 f3-D5).
 enum class ScriptPhysicsHook : uint8 {
     TriggerEnter,
@@ -266,6 +277,8 @@ public:
     // 그 모듈이 등록되어 있으면 계약 위반이다(Fatal — 자르기가 남의 것까지 자른다).
     void RemoveAddedModules(Span<const sparks::VmLinkedModule* const> linked) noexcept;
 
+    // 바뀌지 않은 모듈(ScriptModuleRevisionChanged가 거짓)은 지금 revision 객체를 계속 쓰므로 그
+    // 객체도 runtime보다 오래 살아야 한다(modules의 같은 경로 객체는 쓰지 않는다).
     // 새 프로그램 modules(모듈 전체 — 경로 집합이 지금 모듈과 같다, 이 runtime보다 오래 산다)로
     // reload를 한다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.4절 a-D1–a-D5·32.7절).
     // bytecode가 바뀐 모듈(원문 hash 또는 함수 본문 hash가 다르다)과 그것을 함수 import로

@@ -20,7 +20,9 @@
 #include <ScriptWorld/Tests/ScriptWorldTestSupport.h>
 #include <SparksVm/BytecodeFile.h>
 #include <TestSupport/Test.h>
+#include <World/Subsystem.h>
 #include <World/World.h>
+#include <World/WorldCreationPermit.h>
 #include <stdio.h>
 
 // ScriptGameSubsystem 시험이다(Docs/Design/ScriptRuntime/34-EI6e.ko.md 32.92절 e-D1·e-D5–e-D9,
@@ -70,17 +72,69 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Walker.Trace", "id": "00000000000000000000000000000b11", "aliases": [], "retired": false }
 ] })json";
 
+constexpr StringView ThirdProgram = R"(class Walker : Actor {
+    var Trace: int = 0;
+
+    on Tick() {
+        Trace = Trace + 100;
+    }
+}
+)";
+
+// 두 번째 모듈이다(Tick마다 Count를 센다 — 바뀌지 않은 채 reload를 넘는 모듈).
+constexpr StringView ExtraProgram = R"(open class Hopper : Actor {
+    var Count: int = 0;
+
+    on Tick() {
+        Count = Count + 1;
+    }
+}
+)";
+
+// Walker가 다른 모듈 Hopper를 상속하게 바뀐 revision이다: 표 앞 Main이 표 뒤 Extra의 타입을 쓰게
+// 되어 reload가 순서 바뀜으로 거부한다.
+constexpr StringView InheritingProgram = R"(import Extra;
+
+class Walker : Hopper {
+    var Trace: int = 0;
+}
+)";
+
+constexpr StringView PairManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Walker", "id": "00000000000000000000000000000b01", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Walker.Trace", "id": "00000000000000000000000000000b11", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Extra.Hopper", "id": "00000000000000000000000000000b02", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Extra.Hopper.Count", "id": "00000000000000000000000000000b21", "aliases": [], "retired": false }
+] })json";
+
 constexpr TypeId WalkerType{0, 0xb01};
 constexpr Guid WalkerTraceId{0, 0xb11};
+constexpr TypeId HopperType{0, 0xb02};
+constexpr Guid HopperCountId{0, 0xb21};
 
 constexpr StringView ListName = "Program.sparkprogram.json";
-constexpr StringView ModuleFile = "Modules/Main.sparkc";
+
+// ScriptWorldSubsystem 뒤에서 초기화가 실패할 수 있는 World Subsystem이다(failWorldInit).
+bool failWorldInit = false;
+
+class FailingWorldSubsystem final : public WorldSubsystem {
+public:
+    Result<void> Initialize(World&) noexcept override {
+        return failWorldInit ? Result<void>::Failure(ErrorCode::DependencyFailed)
+                             : Result<void>::Success();
+    }
+};
 
 const WorldSubsystemType ScriptWorldOnly[] = {ScriptWorldSubsystem::Type()};
+const WorldSubsystemType ScriptThenFailing[] = {
+    ScriptWorldSubsystem::Type(),
+    MakeSubsystemType<WorldSubsystem, FailingWorldSubsystem>("FailingAfterScript")};
 const EngineSubsystemType ScriptGameOnly[] = {ScriptGameSubsystem::Type()};
 
-// 맵 populate가 만든 Walker다(맵마다 다시 쓴다).
+// 맵 populate가 만든 Walker·Hopper다(맵마다 다시 쓴다). Hopper는 spawnHopper일 때만 만든다.
 ObjectHandle spawnedWalker;
+ObjectHandle spawnedHopper;
+bool spawnHopper = false;
 
 Result<void> SpawnWalker(World& world, void*) noexcept {
     auto spawned = world.SpawnActor(WalkerType);
@@ -89,6 +143,15 @@ Result<void> SpawnWalker(World& world, void*) noexcept {
     }
 
     spawnedWalker = spawned.Value();
+    if (spawnHopper) {
+        auto hopper = world.SpawnActor(HopperType);
+        if (!hopper) {
+            return Result<void>::Failure(hopper.Error());
+        }
+
+        spawnedHopper = hopper.Value();
+    }
+
     return Result<void>::Success();
 }
 
@@ -117,8 +180,8 @@ struct ProgramFolder {
         CHECK(modules.Unregister().IsOk());
     }
 
-    // program을 컴파일해 모듈 파일과 목록을 쓴다. hashOf가 있으면 목록의 fileHash는 그 byte의
-    // hash다(섞인 읽기 장면).
+    // program을 컴파일해 모듈 파일과 목록을 쓴다(모듈 하나 — Main). hashOf가 있으면 목록의
+    // fileHash는 그 byte의 hash다(섞인 읽기 장면).
     bool Write(StringView program, Span<const uint8> hashOf = {}) noexcept {
         if (!made || !registered) {
             return FailWith("folder", schema.View());
@@ -131,26 +194,65 @@ struct ProgramFolder {
             return FailWith("compile", compiled.FirstDiagnostic());
         }
 
-        Array<uint8> bytes(allocator);
-        if (!WriteBytecodeFile(*module, bytes).IsOk()) {
-            return FailWith("bytecode", "write");
+        const sparks::BytecodeModule* modules[] = {module};
+        return WriteProgram(modules, hashOf);
+    }
+
+    // main(Main)과 extra(Extra)를 함께 컴파일해 목록 순 Main → Extra로 쓴다.
+    bool WritePair(StringView main, StringView extra) noexcept {
+        if (!made || !registered) {
+            return FailWith("folder", schema.View());
         }
 
-        StringBuilder<192> modulePath(allocator);
-        modulePath.AppendFormat("{}/{}", StringView(root, rootBytes), ModuleFile);
-        char hex[ContentHash::HexBytes + 1];
-        ContentHasher::Hash(hashOf.Size() != 0 ? hashOf : bytes.View()).ToHex(hex);
-        StringBuilder<512> list(allocator);
-        list.AppendFormat("{{\"format\": 1, \"modules\": [{{\"package\": \"Game\", \"path\": "
-                          "\"{}\", \"file\": \"{}\", \"fileHash\": \"{}\"}}]}}\n",
-                          module->String(module->path), ModuleFile,
-                          StringView(hex, ContentHash::HexBytes));
-        if (!WriteBytes(modulePath.View(), bytes.View()) || !WriteList(list.View())) {
-            return false;
+        Compiled compiled(allocator);
+        if (!compiled.BuildPair(schema.View(), "Main.spark", main, "Extra.spark", extra,
+                                PairManifest)) {
+            return FailWith("compile", compiled.FirstDiagnostic());
+        }
+
+        const sparks::BytecodeModule* modules[] = {compiled.Module(0), compiled.Module(1)};
+        return WriteProgram(modules, {});
+    }
+
+    // 모듈 파일(`Modules/M<번호>.sparkc`)과 목록을 쓴다. hashOf는 첫 모듈의 목록 hash를 바꾼다.
+    bool WriteProgram(Span<const sparks::BytecodeModule* const> modules,
+                      Span<const uint8> hashOf) noexcept {
+        StringBuilder<1024> list(allocator);
+        list.Append("{\"format\": 1, \"modules\": [");
+        Array<uint8> first(allocator);
+        for (usize at = 0; at < modules.Size(); ++at) {
+            const sparks::BytecodeModule& module = *modules[at];
+            Array<uint8> bytes(allocator);
+            if (!WriteBytecodeFile(module, bytes).IsOk()) {
+                return FailWith("bytecode", "write");
+            }
+
+            StringBuilder<32> file(allocator);
+            file.AppendFormat("Modules/M{}.sparkc", at);
+            StringBuilder<192> modulePath(allocator);
+            modulePath.AppendFormat("{}/{}", StringView(root, rootBytes), file.View());
+            char hex[ContentHash::HexBytes + 1];
+            ContentHasher::Hash(at == 0 && hashOf.Size() != 0 ? hashOf : bytes.View()).ToHex(hex);
+            list.AppendFormat("{}{{\"package\": \"Game\", \"path\": \"{}\", \"file\": \"{}\", "
+                              "\"fileHash\": \"{}\"}}",
+                              at == 0 ? "" : ", ", module.String(module.path), file.View(),
+                              StringView(hex, ContentHash::HexBytes));
+            if (!WriteBytes(modulePath.View(), bytes.View())) {
+                return false;
+            }
+
+            if (at == 0) {
+                first = Move(bytes);
+            }
+        }
+
+        list.Append("]}\n");
+        if (list.HasFailed() || !WriteList(list.View())) {
+            return FailWith("list", "write");
         }
 
         // 다음 Write의 섞인 읽기 장면이 쓸 byte다(hash는 위에서 이미 셌다).
-        lastBytes = Move(bytes);
+        lastBytes = Move(first);
         return true;
     }
 
@@ -189,6 +291,9 @@ struct ProgramFolder {
 struct GameHarness {
     explicit GameHarness(StringView programFile = {}, bool withSettings = true) noexcept {
         spawnedWalker = ObjectHandle();
+        spawnedHopper = ObjectHandle();
+        spawnHopper = false;
+        failWorldInit = false;
         game.worldSubsystems = ScriptWorldOnly;
         game.timeStep = {Frame, 0.25, 8};
         game.defaultMap.name = "Arena";
@@ -258,6 +363,17 @@ struct GameHarness {
         return same && same.Value();
     }
 
+    // GameInstance로 map을 연다(tick 밖이라 바로 연다 — 결과가 열기 결과다).
+    Result<void> OpenMap(const MapDesc& map) noexcept {
+        return client->WithInstance(
+            [&map](GameInstance& instance) noexcept { return instance.OpenWorld(map); });
+    }
+
+    bool Open(const MapDesc& map) noexcept {
+        auto opened = OpenMap(map);
+        return opened ? true : FailWith("open", ErrorCodeName(opened.Error()));
+    }
+
     bool Frames(uint32 count) noexcept {
         for (uint32 at = 0; at < count; ++at) {
             if (!engine->RunFrame()) {
@@ -268,16 +384,16 @@ struct GameHarness {
         return true;
     }
 
-    // Walker의 Trace를 out에 읽는다.
-    bool ReadTrace(int64& out) noexcept {
+    // object의 int 필드 id를 out에 읽는다.
+    bool ReadInt(ObjectHandle object, Guid id, int64& out) noexcept {
         World* world = Current();
         if (world == nullptr) {
-            return FailWith("trace", "no current World");
+            return FailWith("read", "no current World");
         }
 
         FieldValue value(allocator);
-        const PathStep step{WalkerTraceId};
-        if (auto read = PathRead(world->Objects(), world->Access(), spawnedWalker,
+        const PathStep step{id};
+        if (auto read = PathRead(world->Objects(), world->Access(), object,
                                  PropertyPath{Span<const PathStep>(&step, 1)}, value);
             !read) {
             return FailWith("read", ErrorCodeName(read.Error()));
@@ -285,6 +401,11 @@ struct GameHarness {
 
         out = value.signedInteger;
         return true;
+    }
+
+    // Walker의 Trace를 out에 읽는다.
+    bool ReadTrace(int64& out) noexcept {
+        return ReadInt(spawnedWalker, WalkerTraceId, out);
     }
 
     bool TraceIs(int64 expected) noexcept {
@@ -435,6 +556,190 @@ TEST(ScriptGame_ReloadProgramAppliesAndReleasesGenerations) {
     CHECK(script.CurrentProgram() == second);
     CHECK(script.ProgramGenerationCount() == 1);
     CHECK(logs.Contains("Sparks program reload was not requested (Busy)"));
+}
+
+// 바뀌지 않은 모듈(Extra)은 새 세대도 지금 객체를 함께 쥔다: runtime이 그 객체를 계속 쓰므로 앞
+// 세대를 놓은 뒤에도 runtime 모듈 표의 모든 모듈이 현재 세대의 것이고 Hopper hook이 그대로 돈다
+// (EI6e3b 리뷰 M1).
+TEST(ScriptGame_ReloadKeepsUnchangedModules) {
+    Logs logs;
+    ProgramFolder folder("unchanged");
+    REQUIRE(folder.WritePair(FirstProgram, ExtraProgram));
+    GameHarness harness(folder.listPath.View());
+    REQUIRE(harness.configured);
+    spawnHopper = true;
+    REQUIRE(harness.Start());
+    ScriptGameSubsystem& script = harness.Script();
+    const ScriptProgram* first = script.CurrentProgram();
+    REQUIRE(first->ModuleCount() == 2);
+    const sparks::BytecodeModule* extra = &first->Module(1);
+    // 앞 세대는 reload 뒤 놓이므로 비교할 주소를 미리 받는다.
+    const sparks::BytecodeModule* oldMain = &first->Module(0);
+    REQUIRE(harness.Frames(1));
+
+    REQUIRE(folder.WritePair(SecondProgram, ExtraProgram));
+    REQUIRE(script.ReloadProgram());
+    REQUIRE(harness.Frames(2));
+    const ScriptProgram* second = script.CurrentProgram();
+    CHECK(second != first);
+    CHECK(script.ProgramGenerationCount() == 1);
+    CHECK(&second->Module(1) == extra);
+    CHECK(&second->Module(0) != oldMain);
+    const ScriptRuntime* runtime = script.Session().Runtime();
+    REQUIRE(runtime != nullptr);
+    REQUIRE(runtime->ModuleCount() == 2);
+    for (usize at = 0; at < runtime->ModuleCount(); ++at) {
+        const sparks::BytecodeModule* held = &runtime->ModuleAt(at);
+        CHECK(held == &second->Module(0) || held == &second->Module(1));
+    }
+
+    int64 walker = 0;
+    int64 hopper = 0;
+    REQUIRE(harness.ReadTrace(walker));
+    REQUIRE(harness.ReadInt(spawnedHopper, HopperCountId, hopper));
+    REQUIRE(harness.Frames(1));
+    CHECK(harness.TraceIs(walker + 10));
+    int64 counted = 0;
+    REQUIRE(harness.ReadInt(spawnedHopper, HopperCountId, counted));
+    CHECK(counted == hopper + 1);
+    CHECK(logs.Warnings() == 0);
+}
+
+// 적용 전에 다시 요청하면 앞 요청이 덮인다: 덮인 세대는 어디에도 없으므로 놓이고 마지막 요청이
+// 적용된다.
+TEST(ScriptGame_ConsecutiveReloadsApplyTheLast) {
+    Logs logs;
+    ProgramFolder folder("consecutive");
+    REQUIRE(folder.Write(FirstProgram));
+    GameHarness harness(folder.listPath.View());
+    REQUIRE(harness.configured);
+    REQUIRE(harness.Start());
+    ScriptGameSubsystem& script = harness.Script();
+    REQUIRE(folder.Write(SecondProgram));
+    REQUIRE(script.ReloadProgram());
+    REQUIRE(folder.Write(ThirdProgram));
+    REQUIRE(script.ReloadProgram());
+    CHECK(script.ProgramGenerationCount() == 3);
+    REQUIRE(harness.Frames(2));
+    CHECK(script.ProgramGenerationCount() == 1);
+    int64 before = 0;
+    REQUIRE(harness.ReadTrace(before));
+    REQUIRE(harness.Frames(1));
+    CHECK(harness.TraceIs(before + 100));
+}
+
+// 거부된 reload(표 앞 Main이 표 뒤 Extra를 상속하게 되어 순서 바뀜)는 앞 프로그램을 두고, 거부된
+// 세대는 다음 프레임 끝에 놓인다.
+TEST(ScriptGame_RejectedReloadKeepsTheProgram) {
+    Logs logs;
+    ProgramFolder folder("rejected");
+    REQUIRE(folder.WritePair(FirstProgram, ExtraProgram));
+    GameHarness harness(folder.listPath.View());
+    REQUIRE(harness.configured);
+    REQUIRE(harness.Start());
+    ScriptGameSubsystem& script = harness.Script();
+    const ScriptProgram* first = script.CurrentProgram();
+    REQUIRE(folder.WritePair(InheritingProgram, ExtraProgram));
+    REQUIRE(script.ReloadProgram());
+    REQUIRE(harness.Frames(2));
+    CHECK(script.Session().LastReload().error != ErrorCode::None);
+    CHECK(script.CurrentProgram() == first);
+    CHECK(script.ProgramGenerationCount() == 1);
+    int64 before = 0;
+    REQUIRE(harness.ReadTrace(before));
+    REQUIRE(harness.Frames(1));
+    CHECK(harness.TraceIs(before + 1));
+}
+
+// Initialize 전 ReloadProgram은 WrongContext다(목록 경로가 정해지지 않았다).
+TEST(ScriptGame_ReloadBeforeInitializeIsRefused) {
+    Logs logs;
+    SystemAllocator allocator;
+    ScriptGameSubsystem script(allocator);
+    CHECK(script.ReloadProgram().Error() == ErrorCode::WrongContext);
+    CHECK(logs.Contains("ReloadProgram was called before the subsystem was initialized"));
+}
+
+// ScriptWorldSubsystem 뒤의 World Subsystem이 초기화에 실패하면(session은 이미 묶였다) 그 World의
+// 정리가 session을 travel로 푼다: 다음 OpenWorld가 같은 runtime으로 묶이고, 종료 때 Close가
+// 성공한다(34장 e-D7 리뷰 M1).
+TEST(ScriptGame_WorldInitFailureReleasesTheSession) {
+    Logs logs;
+    ProgramFolder folder("worldfail");
+    REQUIRE(folder.Write(FirstProgram));
+    GameHarness harness(folder.listPath.View());
+    REQUIRE(harness.configured);
+    harness.game.worldSubsystems = ScriptThenFailing;
+    REQUIRE(harness.Start());
+    ScriptGameSubsystem& script = harness.Script();
+    ScriptRuntime* runtime = script.Session().Runtime();
+    REQUIRE(runtime != nullptr);
+
+    failWorldInit = true;
+    CHECK(harness.OpenMap(harness.nextMap).Error() == ErrorCode::DependencyFailed);
+    CHECK(script.Session().BoundWorld() == nullptr);
+    CHECK(script.Session().Runtime() == runtime);
+
+    failWorldInit = false;
+    REQUIRE(harness.Open(harness.nextMap));
+    REQUIRE(script.Session().BoundWorld() != nullptr);
+    CHECK(script.Session().BoundWorld()->Name() == "Harbor");
+    CHECK(script.Session().Runtime() == runtime);
+    REQUIRE(harness.Frames(2));
+    CHECK(harness.TraceIs(2));
+}
+
+// 바깥 생성 허가가 앞 World의 파괴를 미루는 동안 travel은 새 World의 묶기가 미룬 파괴 문장으로
+// 실패한다. 허가를 놓으면 다음 프레임에 파괴가 끝나 session이 풀리고, 다시 연 World가 묶인다(e-D7
+// 리뷰 S1).
+TEST(ScriptGame_TravelWaitsForDeferredDestroy) {
+    Logs logs;
+    ProgramFolder folder("deferred");
+    REQUIRE(folder.Write(FirstProgram));
+    GameHarness harness(folder.listPath.View());
+    REQUIRE(harness.configured);
+    REQUIRE(harness.Start());
+    ScriptGameSubsystem& script = harness.Script();
+    World* arena = script.Session().BoundWorld();
+    REQUIRE(arena != nullptr);
+    {
+        auto permit = arena->BeginExternalCreation();
+        REQUIRE(permit);
+        CHECK(harness.OpenMap(harness.nextMap).Error() == ErrorCode::InvalidArgument);
+        CHECK(script.Session().BoundWorld() == arena);
+        CHECK(logs.Contains("whose destruction is deferred"));
+    }
+
+    REQUIRE(harness.Frames(1));
+    CHECK(script.Session().BoundWorld() == nullptr);
+    REQUIRE(harness.Open(harness.nextMap));
+    REQUIRE(script.Session().BoundWorld() != nullptr);
+    CHECK(script.Session().BoundWorld()->Name() == "Harbor");
+}
+
+// Engine::Shutdown의 World 파괴가 바깥 생성 허가로 실패하면 Engine Subsystem 정리(Close)가 돌지
+// 않는다. 허가를 놓고 다시 부른 Shutdown이 World를 파괴하고(travel로 풂) Close한다(e-D7 리뷰 S2).
+TEST(ScriptGame_ShutdownRetryClosesOnce) {
+    Logs logs;
+    ProgramFolder folder("shutdown");
+    REQUIRE(folder.Write(FirstProgram));
+    GameHarness harness(folder.listPath.View());
+    REQUIRE(harness.configured);
+    REQUIRE(harness.Start());
+    ScriptGameSubsystem& script = harness.Script();
+    World* arena = script.Session().BoundWorld();
+    REQUIRE(arena != nullptr);
+    {
+        auto permit = arena->BeginExternalCreation();
+        REQUIRE(permit);
+        CHECK(!harness.engine->Shutdown());
+        CHECK(script.Session().BoundWorld() == arena);
+        CHECK(script.Session().Runtime() != nullptr);
+    }
+
+    CHECK(harness.engine->Shutdown());
+    harness.started = false;
+    CHECK(!logs.Contains("could not be closed"));
 }
 
 } // namespace script_game_subsystem_tests_file
