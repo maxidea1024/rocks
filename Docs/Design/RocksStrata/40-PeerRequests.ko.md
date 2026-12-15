@@ -1,6 +1,6 @@
 ## 40. 다른 세션 요청(편집 World subsystem·native 부가 byte)
 
-상태: 개정 13(2026-12-16 — OS1 세부, 40.10절). 개정 12(2026-12-16 — Sparks EI6f3 요청 접수: OS1·RM1 단계, 40.1절·40.4절). 개정 11(2026-12-16 — EF1 리뷰 반영: Interactive kind 계약, 관찰자 사실, Busy 범위, 시험 보강, 40.9절). 개정 10(2026-12-16 — EF1 세부, 40.9절). 개정 9(2026-12-16 — NP2 리뷰 반영: 노드는 Tryout에 실리는 본문 노드에서 고름, 이름 경로 되찾기 확인, 40.8절). 개정 8(2026-12-16 — NP2 세부, 40.8절). 개정 7(2026-12-16 — NP1 리뷰 반영: 짝은 같은 클래스 선언, 되살리기는 등록 전에 읽음, native 실패는 구조 실패와 따로). 개정 6(2026-12-16 — NP1 세부, 40.6절). 개정 5(2026-12-16 — WS1 리뷰 반영: ComponentAssetLoader·BodyMaterialResolver 기본 판정, 40.2절 순서, 공용 pool 후속 SN1. 지형 TNR17 접수, 단계 EF1). 개정 4(2026-12-16 — WS1 구현: Audio는 둘 다, BodyMaterialResolver는 게임 전용, 호스트 폐포 사실, 편집 World 이름 pool). 개정 3(2026-12-15 — WS1 세부, STD221). 개정 2(2026-12-15 — 지형 답: 시작 묶음 요구). 개정 1(2026-12-15 — 지형 TNR14·TNR15 접수, 방향과 단계만. 세부는 단계 착수 때 이 장에 먼저 적는다).
+상태: 개정 14(2026-12-16 — Sparks f3-D3: 편집 World 끝 hook `EditorLevelSessionConfig::worldEnded`, 40.10절). 개정 13(2026-12-16 — OS1 세부, 40.10절). 개정 12(2026-12-16 — Sparks EI6f3 요청 접수: OS1·RM1 단계, 40.1절·40.4절). 개정 11(2026-12-16 — EF1 리뷰 반영: Interactive kind 계약, 관찰자 사실, Busy 범위, 시험 보강, 40.9절). 개정 10(2026-12-16 — EF1 세부, 40.9절). 개정 9(2026-12-16 — NP2 리뷰 반영: 노드는 Tryout에 실리는 본문 노드에서 고름, 이름 경로 되찾기 확인, 40.8절). 개정 8(2026-12-16 — NP2 세부, 40.8절). 개정 7(2026-12-16 — NP1 리뷰 반영: 짝은 같은 클래스 선언, 되살리기는 등록 전에 읽음, native 실패는 구조 실패와 따로). 개정 6(2026-12-16 — NP1 세부, 40.6절). 개정 5(2026-12-16 — WS1 리뷰 반영: ComponentAssetLoader·BodyMaterialResolver 기본 판정, 40.2절 순서, 공용 pool 후속 SN1. 지형 TNR17 접수, 단계 EF1). 개정 4(2026-12-16 — WS1 구현: Audio는 둘 다, BodyMaterialResolver는 게임 전용, 호스트 폐포 사실, 편집 World 이름 pool). 개정 3(2026-12-15 — WS1 세부, STD221). 개정 2(2026-12-15 — 지형 답: 시작 묶음 요구). 개정 1(2026-12-15 — 지형 TNR14·TNR15 접수, 방향과 단계만. 세부는 단계 착수 때 이 장에 먼저 적는다).
 
 ### 40.1 받은 요청
 
@@ -44,7 +44,7 @@
 | EF1 | 편집 동반 필드(TNR17): 세부는 40.9절(개정 10 — ChangeNotification CN-D31·15장 개정 6과 함께. CU5 담당 세션은 몫을 끝냈고 기록·undo가 EditorBackend 소관이라 Strata가 맡는다) | 동반 필드를 hook이 쓰는 편집 → undo가 둘 다 되돌림(`AfterUndo` fields 포함), Interactive(drag) 경로도 같음 |
 | SN1 | 공용 이름 pool(40.2절 11): 호스트 설정 문맥(`HostSettings`)과 셸 에셋 타입 세션이 이름 pool 하나를 나눈다 — 편집 World의 Navigation "different name pool" Warning을 없앤다(Tryout·게임 World 쪽은 엔진 pool과 설정 pool의 같은 문제라 함께 본다). 세부는 착수 때 | 셸 편집 World 열기에 그 Warning 없음(self-test 로그), 설정 Name과 World Name 직접 비교 |
 
-| OS1 | `EditorLevelSessionConfig::outerSubsystems`(선택 — `OuterSubsystemLookup`, Open마다 WorldDesc로 넘김 — 37장 ST9b3이 쓰려던 칸을 앞당김)와 셸 표 `ShellOuterSubsystems`: Sparks EI6f3 편집 session 입구, 세부는 40.10절(개정 13) | EditorBackend 시험(창 lookup이 편집 World의 바깥 subsystem 조회에 보임·없으면 빈 창) |
+| OS1 | `EditorLevelSessionConfig::outerSubsystems`(선택 — `OuterSubsystemLookup`, Open마다 WorldDesc로 넘김 — 37장 ST9b3이 쓰려던 칸을 앞당김)와 셸 표 `ShellOuterSubsystems`, 편집 World 끝 hook `EditorLevelSessionConfig::worldEnded`(Sparks f3-D3 — Engine `OnWorldDestroyed` 자리): Sparks EI6f3 편집 session 입구, 세부는 40.10절(개정 13·14) | EditorBackend 시험(창 lookup이 편집 World의 바깥 subsystem 조회에 보임·없으면 빈 창, 끝 hook이 닫기·바꿔 열기·열기 실패·세션 소멸에 World마다 한 번) |
 | RM1 | reload remap(Sparks EI6f3): `TransactionHistory::RemapObjects(pairs, ended, revisedTypes)`(SubtreeRecord hold·pin 포함 handle 교체, revisedTypes 형의 값 기록은 FieldId로 새 배치에 다시 붙임·없어진 필드는 버리고 수를 결과로, ended 객체를 건드리는 기록이 있으면 `RequestReset`·Info 한 줄)와 `SelectionSet::Remap(pairs, ended, revisedTypes)`(`SelectionCause::Reinstanced` 통지 한 번 — handle이 같아도 선택한 객체 형이 revisedTypes에 들면 낸다, Inspector는 선택 통지로 다시 짓는다): 세부는 착수 때 15장·17장·18장에 먼저 적는다 | EditorTests(remap 뒤 undo·redo, 없어진 필드 수, ended Reset, 선택 통지) |
 
 순서: ES4b 뒤 WS1 → NP1 → NP2 → EF1 → OS1 → SN1 → RM1. NP3은 복제 명령 단계와 같이 간다. 지형 쪽이 먼저 필요하면(TN2b2b·TN2f·TN6 착수) 그 단계를 앞으로 당긴다.
@@ -101,6 +101,7 @@ UE 근거: `FTransaction::FObjectRecord`는 객체를 `Serialize`로 통째로 �
 | 11 | 2026-12-16 | EF1 리뷰 반영(40.9절): hook은 kind로 거르지 않음(Interactive는 Begin 한 번), 관찰자 사실 정정(`AssetEditing`은 동반 필드를 override로 기록하지 않음), 강한 참조 동반 필드 원인 로그, Busy는 Begin hook보다 먼저, fixture 파일, 시험 보강(재번호·다중 객체 Cancel·부분 철회), UE 경로 |
 | 12 | 2026-12-16 | Sparks EI6f3 요청 접수(40.1절): OS1(`outerSubsystems` 칸)·RM1(거래 기록·선택 remap, revisedTypes) 단계, 순서 EF1 → OS1 → SN1 → RM1 |
 | 13 | 2026-12-16 | OS1 세부(40.10절): 세션 설정 칸, 셸 표 `ShellOuterSubsystems`(키 → 바깥 subsystem, Render·Sparks가 함께 쓰는 창 하나), 시험 |
+| 14 | 2026-12-16 | Sparks f3-D3(ScriptRuntime 32.102절) 접수: 편집 World 끝 hook `EditorLevelSessionConfig::worldEnded`(Shutdown 성공 뒤·소멸 전, 열기 실패 World 포함), `ShellLevels` 인자, 시험(40.10절 5·6) |
 
 ### 40.8 NP2 세부(개정 8)
 
@@ -158,3 +159,9 @@ UE 근거: 에디터 World의 `UWorldSubsystem`은 `GEditor`·`GEngine`의 subsy
 2. **셸 표(EditorFramework private `Shell/ShellOuterSubsystems`).** 편집 World의 바깥 subsystem을 키(`SubsystemKey`)로 담는 표다. `Add(key, subsystem)`(빈 키·null은 InvalidArgument, 같은 키는 AlreadyExists, 할당 실패), `Remove(key)`(없으면 아무것도 하지 않는다), `Find(key)`, `Lookup()`(이 표를 context로 하는 창 — 표에 없으면 nullptr)다. 창 하나를 Render(37장 STD194 `RenderSceneEngineSubsystem`, ST9b3)와 Sparks(EI6f3 편집 ScriptSession)가 함께 쓴다. UI 스레드 전용이다.
 3. **셸 배선.** `RunWindows`가 표를 `ShellLevels`보다 먼저 만들고(나중에 부서진다) `ShellLevels`가 세션 설정에 `Lookup()`을 넣는다. 표에 넣는 쪽(Sparks `ShellSparksEditScripts`·ST9b3 장면 연결)은 첫 레벨 열기 전에 넣어야 그 World의 subsystem Initialize가 본다(40.2절 5와 같은 규칙 — 늦게 넣은 것은 다음 조회부터 보이지만 이미 Initialize한 subsystem은 다시 찾지 않는다). 지울 때는 그 subsystem을 쓰는 레벨을 먼저 닫는다.
 4. **시험.** EditorBackend(`EditorLevelSessionTests`): 창을 준 세션의 편집 World `FindOuterSubsystem`이 그 subsystem, 없는 키 nullptr, 창 없는 세션은 nullptr. EditorFramework(`ShellOuterSubsystemsTests`): Add·Find·Remove, 같은 키 AlreadyExists·빈 키·null InvalidArgument, `Lookup()` 창이 표를 읽음(뒤에 넣은 것도 보임).
+5. **편집 World 끝 hook(개정 14, Sparks f3-D3).** 바깥 subsystem은 World subsystem이 아니어서 World의 Deinitialize를 받지 못한다. Tryout World는 Engine `EngineClient·EngineSubsystem::OnWorldDestroyed`(Engine 18.6절 — UE `FWorldDelegates::OnPreWorldFinishDestroy`)가 그 자리를 주지만 편집 World는 Engine 밖에서 세션이 만든다. 그래서 세션 설정에 같은 자리를 둔다.
+   - `EditorWorldEndHook{ended(context, World&), context}`(EditorBackend 공개, `EditorLevelSession.h`)와 `EditorLevelSessionConfig::worldEnded`(선택 — 비면 부르지 않는다).
+   - 세션이 편집 World를 놓는 모든 길(Close·ClosePackage·다른 레벨 Open 앞의 닫기·세션 소멸·Open 실패 정리)이 `World::Shutdown()`을 직접 부르고, 성공하면 `ended`를 한 번 부른 뒤 World를 소멸한다. Engine처럼 생성·Initialize가 끝나지 않은 World(Open 실패)에도 온다 — Initialize 중 바깥 subsystem에 묶였을 수 있다. Shutdown이 실패하면(외부 Borrow·RootRef) hook 없이 `~World`가 Fatal이다(지금과 같다 — 세션은 World를 미뤄 다시 놓을 표가 없다).
+   - hook 안에서 World는 정리를 마쳤지만 저장소는 살아 있다(포인터 비교·묶음 해제용). hook 안에서 세션을 부르면 안 된다(열기·닫기 재진입 — 세션 상태가 바뀌는 중이다).
+   - 셸: `ShellLevels` 생성자가 `worldEnded`를 `outerSubsystems` 다음 인자로 받아 세션 설정에 넣는다. 지금은 빈 hook이고, Sparks EI6f3b가 `ShellSparksEditScripts`를 `ShellOuterSubsystems` 뒤·`ShellLevels` 앞에 만들어(세션보다 오래 산다) 그 hook을 넘긴다. hook 받는 쪽이 둘이 되면 셸이 나눠 주는 표를 그때 만든다.
+6. **끝 hook 시험.** EditorBackend(`EditorLevelSessionTests`): Close·다른 레벨 Open·세션 소멸에서 World마다 한 번(받은 World가 닫힌 그 World), hook 안에서 World 상태가 `WorldState::Destroyed`, Open 실패(없는 id)에도 한 번, hook 없는 세션은 그대로 닫힘.
