@@ -372,4 +372,8 @@ Prefab 16.40절(PF1f — 상속 subobject 형 교체, `SubobjectClass` 지정자
   - 빙의 → crowd agent 하나 늚, `MoveToLocation`이 crowd로 목표에 닿는다(crowd 시뮬레이션 상태 `Enabled`·
     넘겨받기 Warning 0번).
   - 빙의 해제 → agent 줄어듦, 다시 빙의 → 다시 늚.
+- **리뷰 반영**:
+  - crowd를 거쳤다는 관찰은 이동 중 crowd 이동 방향(`CrowdAgentMoveDirection` — crowd 갱신 hook `UpdateCachedDirections`만 정한다)이 목표 쪽인지로 한다. 직접 이동 속도 수는 부모 경로 추종도 쓰므로 증거가 아니다.
+  - BT `MoveTo`(→ `AiTaskMoveTo`) 시험(`Ai/Tests/BtMoveNodeTests.cpp` `BtTaskMoveTo_CrowdAiController` — `SpawnMoveAgent<CrowdAiController>`): crowd 등록·이동 중 crowd 방향·목표 도착·task 끝. crowd는 navmesh를 지은 다음 Tick에 생기므로 빙의 전에 frame을 흘린다.
+  - 바꾼 subobject의 저장·다시 읽기는 이 클래스로 따로 시험하지 않는다. 메커니즘은 World 시험(`SubobjectClass_LevelRoundTripKeepsTypeAndDerivedValues` 등)이 덮고, 이 클래스만의 위험(교체 형 철자·include 순서)은 빌드 검사와 생성 형 확인(위 시험의 crowd 형 변환)이 잡는다.
 - ERD145는 풀렸다(대기 끝).
