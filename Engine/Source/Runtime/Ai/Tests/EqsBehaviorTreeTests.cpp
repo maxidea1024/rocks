@@ -1133,7 +1133,9 @@ TEST(EqsBt_RecursiveSubtreeService) {
     }));
     REQUIRE(stackSize() == RecursiveInstances);
 
-    // 두 instance의 service가 각자 질의한다 — 끝나지 않은 질의 둘이 함께 있는 frame이 있다.
+    // 두 instance의 service가 각자 질의한다 — 끝나지 않은 질의 둘이 함께 있는 frame이 있다. 질의
+    // id는 0부터 차례로 나므로 그 frame은 RecursiveQueryCount 안에 온다(앞 단계가 질의를 더 내면
+    // 범위를 넓힌다 — 놓치면 거짓 통과가 아니라 실패다).
     CHECK(setup.RunUntil([&]() noexcept {
         usize running = 0;
         for (int32 id = 0; id <= RecursiveQueryCount; ++id) {
@@ -1155,9 +1157,9 @@ TEST(EqsBt_RecursiveSubtreeService) {
     CHECK(setup.logs.Count(LogLevel::Error, NotWaiting) == 0);
 }
 
-// 13.13절(manager 정리): 질의 중 World가 끝나면 Actor 정리(BT 멈춤 — task·service 질의 중단)가
-// Subsystem 정리보다 앞이라 manager 정리 때 살아 있는 component의 대기 질의는 없다. 끝내기에서
-// Error가 없다.
+// 13.13절(manager 정리): 질의 중 World가 끝나도 Error·실행 없이 끝난다(끝내기 연기 시험). 정리
+// 순서(Actor 정리 — BT 멈춤·질의 중단 — 가 Subsystem 정리보다 앞)는 World::Shutdown이 정한다 —
+// 이 시험은 그 순서를 가려내지 못한다(거꾸로여도 task 완료는 Error 경로가 없다).
 TEST(EqsBt_WorldShutdownWhileQuerying) {
     Setup setup;
     REQUIRE(setup.ready);
@@ -1177,7 +1179,9 @@ TEST(EqsBt_WorldShutdownWhileQuerying) {
     CHECK(setup.world.engine->Shutdown().IsOk());
     setup.world.engine.Reset();
 
-    (void)setup.logs.Count(LogLevel::Error, RunningCleanup);
+    (void)setup.logs.logs.Pump();
+    // 기록 상한에 닿으면 뒤의 Error를 놓친다.
+    CHECK(setup.logs.capture.count < ai_bt_test::TreeLogCapture::MaxRecords);
     uint32 errors = 0;
     for (uint32 index = 0; index < setup.logs.capture.count; ++index) {
         if (setup.logs.capture.levels[index] == LogLevel::Error) {
