@@ -224,6 +224,7 @@ WorldSubsystemType LevelLoader::Type() noexcept {
         return Result<UniquePtr<WorldSubsystem>>::Success(
             UniquePtr<WorldSubsystem>(Move(created.Value())));
     };
+
     // 게임 World 전용이다 — 편집 World 레벨은 EditorLevelSession이 원천 패키지로 연다
     // (Docs/Design/RocksStrata 40.5절 2).
     type.shouldCreate = &WorldSubsystemGameOnly;
