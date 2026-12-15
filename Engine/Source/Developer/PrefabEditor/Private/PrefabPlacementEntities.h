@@ -60,11 +60,16 @@ struct PrefabAddressLayer {
 // 주소 (path, node)의 node가 속한 층 prefab(기준 사슬 끝의 본문 있는 prefab)을 찾는다(16.39.2절 G7
 // 주소 층 찾기). start는 path가 시작하는 층 prefab, copied는 그 층 참조의 복사 표지, set은 그 층에
 // 놓인 집합(추가 중첩 인스턴스가 path 첫 걸음일 수 있다 — null 가능)이다. path 한 걸음은 지금 층
-// 기준 사슬 끝의 nested instanceGuid, 없으면 사슬 variant 집합·지금 층 집합의 추가 중첩 인스턴스다.
-// 다음 층 표지는 `지금 표지 && 지금 층 prefab이 묶음에 있음`이다(variant를 지날 때도 같다).
+// 기준 사슬 끝의 nested instanceGuid, 없으면 사슬 variant 집합·지금 층 집합의 추가 중첩 인스턴스,
+// 그래도 없으면 사슬 끝 prefab의 접두 별칭(남은 경로 접두인 가장 긴 from → [to], 원형 찾기와 같은
+// 규칙)으로 바꾼 걸음이다(path 자체는 바꾸지 않는다). 다음 층 표지는 걷기와 같다: 사슬 끝 nested는
+// `지금 표지 && 사슬 끝 prefab이 묶음에 있음`, variant 기준은 `지금 표지 && 그 variant가 묶음에
+// 있음`, 집합의 추가 중첩 후보는 그 집합의 표지다. 별칭으로도 못 찾은 걸음(원형에서 사라진 가지)은
+// found 거짓이다.
 //
-// 오류: 경로·기준 사슬 한도 초과 CapacityExceeded(Error 로그), 찾기 오류(NotFound 밖), 할당 실패.
-// 열리지 않은 prefab(NotFound)은 found 거짓이다.
+// 오류: 찾기 없음·null 찾기 결과 InvalidArgument(Error 로그 — null handle은 Error 없음), 경로·기준
+// 사슬 한도 초과 CapacityExceeded(Error 로그), 열리지 않은 prefab NotFound(Error 로그 — 구성 대상은
+// 모두 열린 Hard 의존이다), 찾기·접근 오류, 대표가 PrefabAsset 아님 TypeMismatch, 할당 실패.
 Result<PrefabAddressLayer> FindPrefabAddressLayer(const EntityRemapAssets& assets,
                                                   AssetDuplicateGroup* group, AssetId start,
                                                   bool copied, const PrefabOverrideSet* set,
