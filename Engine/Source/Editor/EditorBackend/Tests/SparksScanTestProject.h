@@ -33,8 +33,10 @@ struct SparksScanProject {
         return StringView(root, rootBytes);
     }
 
-    // root 아래 relative에 빈 파일을 만들고(부모 폴더도) 수정 시각을 ticks로 둔다.
-    bool Write(const char* relative, int64 ticks) const noexcept {
+    // root 아래 relative에 content 파일을 만들고(부모 폴더도 — 기본은 빈 파일) 수정 시각을 ticks로
+    // 둔다.
+    bool Write(const char* relative, int64 ticks,
+               StringView content = StringView()) const noexcept {
         char path[512];
         const int count = snprintf(path, sizeof(path), "%s/%s", root, relative);
         if (count <= 0 || static_cast<usize>(count) >= sizeof(path)) {
@@ -53,7 +55,16 @@ struct SparksScanProject {
         }
 
         platform::File file;
-        if (!file.Open(files, path, bytes, platform::FileOpenMode::CreateAlways) || !file.Close()) {
+        if (!file.Open(files, path, bytes, platform::FileOpenMode::CreateAlways)) {
+            return false;
+        }
+
+        if (!content.IsEmpty() && !file.WriteAll(content.Data(), content.ByteCount()).status) {
+            (void)file.Close();
+            return false;
+        }
+
+        if (!file.Close()) {
             return false;
         }
 

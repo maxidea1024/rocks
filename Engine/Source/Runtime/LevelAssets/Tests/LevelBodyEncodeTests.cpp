@@ -109,6 +109,10 @@ TEST(LevelBody_EncodeWorldLevel) {
     LevelBodyEncodeResult editor(fixture.allocator);
     REQUIRE(EncodeLevelBody(fixture.allocator, world.Objects(), fixture.types, world.Access(),
                             level.Value(), LevelSaveConfig::Editor, editor));
+    // 본문 노드 handle(40.8절 4): graph 노드 수와 같고 첫 노드가 Level이다.
+    REQUIRE(!editor.nodes.IsEmpty());
+    CHECK(editor.nodes[0] == level.Value());
+    CHECK(editor.nodes.Size() == editor.description.objectCount);
     CHECK(editor.actorCount == 2);
     CHECK(editor.description.objectCount >= 3);
     REQUIRE(editor.softUses.Size() == 1);
@@ -265,7 +269,8 @@ TEST(WorldBody_SoftRewriteTable) {
 // 편입(3.3절 5단계 — AdoptLevelBody): 원본 World에서 인코딩한 본문을 다른 World registry로 해석해
 // 생성 허가 문맥으로 Commit하고 편입한다(Actor 둘). 같은 본문을 인스턴스 Guid 없이 다시 편입하면
 // 같은 Entity ID라 AlreadyExists, 인스턴스 Guid를 주면 된다. 초기화 전 World는 허가 발급이
-// InvalidArgument다.
+// InvalidArgument다. 편입 전 콜백(RocksStrata 40.8절 5)은 허가·Commit이 실패하면 불리지 않고,
+// 편입(AdoptLevel) 실패 전에는 불린다.
 TEST(LevelBody_AdoptIntoWorld) {
     EncodeWorld source;
     REQUIRE(source.registered && source.world.Get() != nullptr);
@@ -296,7 +301,8 @@ TEST(LevelBody_AdoptIntoWorld) {
         CHECK(stage && ValidateWorldBody(*stage.Value()));
         return stage;
     };
-    // 편입 전 콜백(40.8절 5): 허가·Commit이 실패하면 부르지 않고, 성공하면 편입 전에 한 번 부른다.
+    // 편입 전 콜백(40.8절 5): 허가·Commit이 실패하면 부르지 않고, 성공하면 편입 전에 한 번
+    // 부른다(쿠킹 본문 검사 CookedLoad는 지금 늘 성공이다 — LD5는 LevelScript 단계).
     LoadedProbe probe;
     probe.world = &target;
     const LevelBodyLoaded loaded{&RecordLoaded, &probe};
@@ -309,6 +315,16 @@ TEST(LevelBody_AdoptIntoWorld) {
     }
 
     REQUIRE(target.Initialize());
+    // Commit 실패(Validate 전 stage — InvalidArgument).
+    {
+        auto stage = BeginLevelBody(source.allocator, target.Objects(), source.types,
+                                    target.Access(), body.bytes.View(), tables, options);
+        REQUIRE(stage);
+        CHECK(AdoptLevelBody(source.allocator, target, *stage.Value(), {}, {}, loaded).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(probe.calls == 0);
+    }
+
     {
         auto stage = begin();
         REQUIRE(stage);
@@ -320,11 +336,13 @@ TEST(LevelBody_AdoptIntoWorld) {
         CHECK(!probe.adoptedAtCall && !probe.inWorldAtCall);
     }
 
+    // 편입이 AlreadyExists로 실패해도 콜백은 그 전에 불렸다(Commit·검사 뒤 — 편입 전).
     {
         auto stage = begin();
         REQUIRE(stage);
-        CHECK(AdoptLevelBody(source.allocator, target, *stage.Value()).Error() ==
+        CHECK(AdoptLevelBody(source.allocator, target, *stage.Value(), {}, {}, loaded).Error() ==
               ErrorCode::AlreadyExists);
+        CHECK(probe.calls == 2 && !probe.inWorldAtCall);
     }
 
     {

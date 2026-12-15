@@ -1,6 +1,7 @@
 #include "ProjectRebuildWindow.h"
 
 #include "ShellRelaunch.h"
+#include "ShellSparksSave.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
 
@@ -82,6 +83,13 @@ void ProjectRebuildWindow::Tick() noexcept {
                        "engine modules only",
                        ErrorCodeName(shown.Error()));
         }
+    }
+
+    // 저장 compile 도구가 끝났으면 빌드 도구를 시작한다(b-D7 — 셸 프레임이 저장 compile Tick을 먼저
+    // 부른다).
+    if (waitingForCompile_ && sparksSave_ != nullptr && sparksSave_->IsToolIdle()) {
+        waitingForCompile_ = false;
+        LaunchTool();
     }
 
     if (phase_ != ProjectRebuildPhase::Building) {
@@ -240,6 +248,21 @@ void ProjectRebuildWindow::StartRebuild() noexcept {
         return;
     }
 
+    // 한 번에 도구 하나다: 돌던 저장 compile은 취소하고 끝난 것을 본 뒤 시작한다(b-D7).
+    if (sparksSave_ != nullptr) {
+        sparksSave_->HoldForRebuild();
+        if (!sparksSave_->IsToolIdle()) {
+            waitingForCompile_ = true;
+            SetPhase(ProjectRebuildPhase::Building);
+            SetStatusLine(ProjectRebuildWaitingText);
+            return;
+        }
+    }
+
+    LaunchTool();
+}
+
+void ProjectRebuildWindow::LaunchTool() noexcept {
     const ProjectRebuildRequest request{.tool = tool_.Tool(),
                                         .sdkRoot = tool_.SdkRoot(),
                                         .projectDirectory = input_.projectDirectory,
@@ -247,6 +270,8 @@ void ProjectRebuildWindow::StartRebuild() noexcept {
                                         .configuration = input_.configuration};
     if (auto started = rebuild_.Start(request); !started) {
         // 까닭은 ProjectRebuild가 Error로 남겼다.
+        ReleaseSparksSave();
+        SetPhase(ProjectRebuildPhase::Prompt);
         SetStatusLine(
             ProjectRebuildFailedText.Format({{"Reason", Text::FromValue(rebuild_.FailureText())}}));
         return;
@@ -258,10 +283,27 @@ void ProjectRebuildWindow::StartRebuild() noexcept {
          {"Configuration", Text::FromValue(input_.configuration)}}));
 }
 
-void ProjectRebuildWindow::CancelRebuild() noexcept {
-    if (phase_ == ProjectRebuildPhase::Building) {
-        rebuild_.Cancel();
+void ProjectRebuildWindow::ReleaseSparksSave() noexcept {
+    waitingForCompile_ = false;
+    if (sparksSave_ != nullptr) {
+        sparksSave_->ReleaseRebuild();
     }
+}
+
+void ProjectRebuildWindow::CancelRebuild() noexcept {
+    if (phase_ != ProjectRebuildPhase::Building) {
+        return;
+    }
+
+    // 아직 빌드 도구를 시작하지 않았다(저장 compile을 기다리는 중).
+    if (waitingForCompile_) {
+        ReleaseSparksSave();
+        SetPhase(ProjectRebuildPhase::Prompt);
+        SetStatusLine(ProjectRebuildCancelledText);
+        return;
+    }
+
+    rebuild_.Cancel();
 }
 
 void ProjectRebuildWindow::ContinueWithoutModules() noexcept {
@@ -307,7 +349,12 @@ void ProjectRebuildWindow::HandleClosed(int32) noexcept {
     case ProjectRebuildPhase::Building:
         Log::Info(LogEditorFramework,
                   "The project rebuild window was closed; cancelling the build");
-        rebuild_.Cancel();
+        if (waitingForCompile_) {
+            ReleaseSparksSave();
+        } else {
+            rebuild_.Cancel();
+        }
+
         phase_ = ProjectRebuildPhase::Prompt;
         ContinueWithoutModules();
         break;
@@ -327,6 +374,8 @@ void ProjectRebuildWindow::OnOutputLine(StringView, bool) noexcept {
 }
 
 void ProjectRebuildWindow::OnFinished(const ProjectRebuild& rebuild) noexcept {
+    // 빌드 도구가 끝났다 — 저장 compile을 놓는다(남은 표시는 다음 Tick이 compile한다, b-D7).
+    ReleaseSparksSave();
     // 창을 닫아 취소한 빌드다(창이 없다).
     if (phase_ != ProjectRebuildPhase::Building) {
         return;

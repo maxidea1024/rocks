@@ -13,20 +13,35 @@
 //   ClothSolverFrame frame;
 //   frame.deltaTime = 1.0f / 60.0f;
 //   frame.boneMatrices = refToComponent.View();          // 메시 본마다 기준 pose → 컴포넌트
-//   frame.componentToSolver = Transform3f::Identity();
+//   frame.boneTransforms = component.ComponentSpaceTransforms();
+//   frame.componentToWorld = componentWorld;
+//   frame.solverOrigin = componentWorld.translation;     // solver 공간 원점(월드)
 //   solver.Step(frame);
 //
-// 수명: boneMatrices가 가리키는 배열은 이 값을 넘긴 호출이 끝날 때까지만 살아 있으면 된다.
+// 수명: boneMatrices·boneTransforms가 가리키는 배열은 이 값을 넘긴 호출이 끝날 때까지만 살아
+// 있으면 된다.
 namespace rocks {
 
 struct ClothSolverFrame {
-    // 진행 시간(초)이다. 0이면 진행하지 않고 법선만 다시 계산한다. 음수·비유한은 오류다.
+    // 진행 시간(초)이다. 0이면 진행하지 않는다(활성 LOD가 바뀐 천이 있을 때만 skin·reset한다 —
+    // 9.8.3절). 음수·비유한은 오류다.
     float deltaTime = 0.0f;
     // 메시 본마다 기준 pose → 컴포넌트 행렬이다(UE RefToLocals). 천의 usedBoneIndices가 이
     // 번호를 가리킨다.
     Span<const Mat4> boneMatrices;
-    // 컴포넌트 → solver 공간 변환이다(scale 포함 — UE ComponentToLocalSpace).
-    Transform3f componentToSolver;
+    // 메시 본마다 컴포넌트 공간 transform이다(UE Context->BoneTransforms). 천의 기준 공간을 잡을
+    // 때 referenceBoneIndex 칸만 읽는다(범위 밖이면 componentToWorld를 쓴다 — 9.8.3절). 읽는 칸은
+    // IsValid여야 한다.
+    Span<const Transform3f> boneTransforms;
+    // 컴포넌트 → 월드다(UE Context->ComponentToWorld). IsValid(성분 유한 ∧ 회전 정규화)여야 한다.
+    Transform componentToWorld;
+    // solver 공간의 월드 원점 L과 길이 배율 s다(월드 = s × solver 위치 + L, 축은 월드 축 — UE
+    // LocalSpaceLocation·LocalSpaceScale, 9.8.1절). 첫 AddCloth가 정하고 뒤 AddCloth는 같은
+    // 값이어야 한다. delta > 0 Step에서 원점이 바뀌면 CX4 전까지 Unsupported, 배율은 solver 수명
+    // 동안 상수라 바뀌면 InvalidArgument다. delta 0 Step은 읽지 않는다. 유한하고 solverScale >
+    // 1e-8f(UE UE_SMALL_NUMBER)여야 한다.
+    Vec3d solverOrigin{0.0, 0.0, 0.0};
+    double solverScale = 1.0;
     // solver 중력(cm/s², solver 공간)이다. interactor override면 그 값, 아니면 World 중력이다.
     Vec3 gravity{0.0f, 0.0f, ClothDefaultGravityZ};
     // 천 설정 useGravityOverride를 쓸 수 있는가다(interactor override 중이면 거짓).

@@ -175,7 +175,8 @@ struct WorldBodyEncodeOptions {
 // EncodeWorldBody의 결과다.
 struct WorldBodyEncodeResult {
     explicit WorldBodyEncodeResult(Allocator& allocator) noexcept
-        : bytes(allocator), description(allocator), softUses(allocator), externals(allocator) {
+        : bytes(allocator), description(allocator), softUses(allocator), externals(allocator),
+          nodes(allocator) {
     }
 
     // graph v2 본문(NodeTable 있음, BaseOuter 없음).
@@ -187,6 +188,10 @@ struct WorldBodyEncodeResult {
     // 외부 참조 대상이다(slot − 1 위치 — graph 저장 결과 Externals(), Fixed만 비지 않을 수 있다).
     // 해석은 type을 importTypes로, target이 가리키는 객체를 imports로 준다(16.38.1절 W2).
     Array<GraphExternal> externals;
+    // 본문에 쓴 노드의 handle이다(local ID − 1 위치 — graph 저장 노드, 첫 노드가 roots[0]). 본문에
+    // 실린 객체가 무엇인지 볼 때 쓴다(Tryout native 편집 데이터 노드 — Docs/Design/RocksStrata/
+    // 40-PeerRequests.ko.md 40.8절 4). 인코딩한 Registry의 handle이다.
+    Array<ObjectHandle> nodes;
 };
 
 // roots를 options대로 인코딩한다(Required null 거부, NodeTable 있음). 소유 스레드 전용이다. 같은

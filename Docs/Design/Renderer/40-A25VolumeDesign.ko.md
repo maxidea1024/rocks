@@ -98,7 +98,7 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
 | LFV1 | `LocalFogVolumeComponent`(CM11)·렌더 데이터·해석 평가(height fog pass 안 합성)·tile 컬링 | VF2 |
 | LFV2 | 볼륨 안개 안 voxel화 | LFV1·VF3 |
 | LS1 | 광선 축 가림(안개 내산란 곱)·bloom(가산) — LS1a 데이터·CPU 참조, LS1b GPU·장면 LS(40.5g절), LS1c TAA(40.5h절) | VF2 |
-| VF5 | 볼륨 머티리얼 voxel화(머티리얼 볼륨 domain 뒤) | 머티리얼 볼륨 domain |
+| VF5 | 볼륨 머티리얼 voxel화(머티리얼 볼륨 domain 뒤 — 40.5i절, VF5a·VF5b) | 머티리얼 볼륨 domain |
 | VC·HV | 볼륨 구름·이종 볼륨(각자 설계 장) | — |
 
 ### 40.4 완료 기준
@@ -457,4 +457,21 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
   - jitter는 view jitter × (다운샘플 크기 ÷ render 크기)다(다운샘플 texel 단위). history 노출 비 보정은 하지 않는다(스펙대로).
   - **시험 정정 — 장면 LS TAA run.** 스펙의 (6)–(8)을 run 넷으로 나눴다: 가림·bloom(history 0/2/2), 가림만(0/1/1 — CPU 참조 대조), `allow_taa` 0(가림만, 0/0/0 — CPU 대조), 둘째 프레임 cut(가림·bloom, 0/0/2). 가림·bloom을 같이 켠 run은 bloom 입력이 가려진 장면 색이라 CPU 대조를 가림만 run에서 한다(허용 상대 5%, 불일치 2%).
   - 형식 넷 PASS(D3D12·D3D11·GL ES·Vulkan software): TAA run history 0/2/2·cut 0/0/2, TAA 가림 run 불일치 0, allow_taa 끔 run 102–103(허용 1264), LS1b 값 그대로.
+#### 40.5i VF5 세부(개정 412)
+
+근거(UE 5.8): R/VolumetricFogVoxelization.cpp:30–45(GS·VS layer 지원, pass당 slice 수), :640–687(`VoxelizeVolumePrimitive` — MD_Volume만, 사각형 메시로 덮어씀, 경계 구로 near·far slice), :700–790(`VoxelizeFogVolumePrimitives` — 볼륨 안개 view의 MD_Volume 메시), S/VolumetricFogVoxelization.usf:29–63(extinction·emissive·albedo 표본, 0–65000 자름), :102–200(slice마다 카메라를 향한 사각형 — `FrameJitterOffset0.z` slice 깊이), :260–290(`ComputeVolumeShapeMasking` — 구·물체 상자), :295–345(`VoxelizePS` — VBufferA (산란, 소멸)·VBufferB 발광 가산), MaterialSystem 10절 `SurfaceVolumetricFogCloud`(Volume 영역 출력 albedo·extinction·emissive·AO).
+
+- **대상.** 볼륨 안개를 그리는 view에서, 보이는 인스턴스 중 섹션 머티리얼 영역이 Volume인 것이다(UE MD_Volume). 메시 정점은 쓰지 않는다. UE `bOverrideWithQuadMesh`처럼 카메라를 향한 사각형으로 그리고, 물체 상자 모드(UE `OBJECT_BOX_MODE`)로 로컬 경계 상자 밖을 가린다. 파티클 구 모드는 파티클이 들어올 때 덧붙인다(주의).
+- **slice 범위.** 인스턴스 경계 구(world 경계의 중심·반경)의 view 깊이 ± 반경을 Z slice로 바꿔 [0, 격자 z − 1]로 자른다(UE와 같다 — 보수적).
+- **그리기(Rocks — GS·VS layer 없이).** GLES에 geometry shader가 없고 VS layer 출력도 형식 넷 공통이 아니다. 그래서 slice를 2D atlas의 tile로 펼친다:
+  - atlas는 RGBA16Float 두 장(A: (산란, 소멸), B: 발광)이다. tile 하나 = 격자 x × y이고, tile은 slice 번호 순으로 가로로 놓는다(가로 tile 수 = floor(atlas 최대 폭 ÷ 격자 x)). atlas 크기는 격자 z개가 들어가는 최소 행 수다.
+  - 인스턴스 하나 = instanced draw 하나다(instance i = near slice + i). 엔진 VS `VolumetricFogVoxelizeVertex`가 정점 번호로 사각형 꼭짓점을 만든다. 사각형은 물체 상자 여덟 꼭짓점을 그 slice 깊이 평면에 투영한 화면 사각형(격자 셀 단위로 넓힘)이고, tile 안 위치로 옮긴 뒤 tile 경계로 자른다(사각형이라 자르기가 정확하다).
+  - PS는 머티리얼 타입 `VolumetricFogVoxelizePixel`이다(Volume 영역 전용, 정점 입력 축 없음 — 광원 함수 atlas PS와 같은 틀). atlas 픽셀에서 slice·셀을 되돌려 셀 위치(jitter 없는 행렬, 셀 중심 — MaterialSetup과 같다)를 만들고, 그 위치로 머티리얼을 평가한다. 출력은 UE와 같다: 산란 = albedo × 소멸, (산란, 소멸) × 상자 mask, 발광 × mask다. 소멸·발광은 [0, 65000]으로 자른다. 혼합은 One·One 가산이다.
+  - 해소 CS `VolumetricFogVoxelResolveCompute`가 atlas 두 장을 VBufferA·B에 더한다(MaterialSetup 뒤, LightScattering 앞 — UE 순서). 볼륨 머티리얼 인스턴스가 없으면 atlas·해소를 만들지 않는다.
+- **머티리얼 쪽.** 머티리얼 컴파일러는 Volume 영역에 `VolumetricFogVoxelizePixel` 타입을 낸다(MaterialSystem 쪽 요청 — 이미 있는 Volume 출력 albedo·extinction·emissive를 쓴다). 쿠킹이 없으면 그 머티리얼은 voxel화하지 않고 Warning 한 번이다.
+- **CVar.** 없다(UE `r.VolumetricFog.VoxelizationSlicesPerGSPass`는 GS용이라 두지 않는다).
+- **시험.**
+  - 단위(Renderer): slice 범위(경계 구 → near·far, 자르기), atlas 배치(tile 좌표 ↔ slice·셀 왕복), 화면 사각형(상자 투영 → 셀 단위 넓힘).
+  - Sandbox 장면 VV(형식 넷): height fog 볼륨 안개 위에 상수 Volume 머티리얼(albedo·extinction·emissive 상수) 상자 하나. (1) 상자 안 열의 적분이 CPU 열 참조(slice마다 상자 안이면 상수 매질 더함)와 장면 Y 허용 오차 안이다. (2) 상자 밖 열은 볼륨 머티리얼 없는 run과 같다(±1). (3) 숨긴 상자는 효과가 없다.
+- **나눔.** VF5a: 머티리얼 타입·CPU 몫(slice 범위·atlas 배치·사각형)과 단위 시험. VF5b: 셰이더·pass·장면 VV.
 (그 뒤 단계는 구현 전에 덧붙인다.)

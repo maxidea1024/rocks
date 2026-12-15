@@ -37,9 +37,29 @@ inline bool ClothWeightedEnabled(const ClothWeightedValue& value) noexcept {
 Result<void> BuildSimTriangles(const ClothSimMesh& mesh, Array<uint32>& out) noexcept;
 
 // 9.2.3절: LOD 정점마다 skin 위치·법선(solver 공간)을 positions·normals에 쓴다. 두 span 길이는
-// 정점 수다. frame.boneMatrices 길이는 호출자가 이미 보았다.
+// 정점 수다. frame.boneMatrices 길이는 호출자가 이미 보았다. componentToSolver는
+// ComponentToSolver 값이다.
 void SkinLod(const ClothingData& data, const ClothSimMesh& mesh, const ClothSolverFrame& frame,
-             Span<Vec3> positions, Span<Vec3> normals) noexcept;
+             const Transform3f& componentToSolver, Span<Vec3> positions,
+             Span<Vec3> normals) noexcept;
+
+// 9.8.1절: 컴포넌트 → solver 변환이다(UE ComponentToLocalSpace — double로 이동 −L, 이동·scale
+// × (1 / s) 뒤 float로 좁힘).
+Transform3f ComponentToSolver(const Transform& componentToWorld, const Vec3d& solverOrigin,
+                              double solverScale) noexcept;
+
+// 9.8.2절: frame의 컴포넌트 → 월드가 IsValid(성분 유한 ∧ 회전 정규화)인가다.
+bool ValidComponentToWorld(const ClothSolverFrame& frame) noexcept;
+
+// 9.8.2절: 천의 기준 본이 frame.boneTransforms 안이면 그 본이 IsValid인가다(밖이면 참 — 기준 공간은
+// componentToWorld다).
+bool ValidReferenceBone(const ClothingData& data, const ClothSolverFrame& frame) noexcept;
+
+// 9.8.2절: frame의 solver 원점이 유한하고 배율이 유한하며 (double)1e-8f보다 큰가다.
+bool ValidSolverSpace(const ClothSolverFrame& frame) noexcept;
+
+// 9.8.3절: 천의 기준 공간을 frame으로 다시 잡는다(Update 자리마다).
+void CaptureReferenceSpace(ClothSolverCloth& cloth, const ClothSolverFrame& frame) noexcept;
 
 // 9.2.4절 1의 4: LOD 구간을 지금 skin 값(animPositions·animNormals)의 시작 pose로 놓는다.
 void ResetStartPose(ClothSolverState& state, const ClothSolverLod& lod) noexcept;
@@ -146,10 +166,11 @@ void ApplyBendingElements(ClothSolverState& state, const ClothBendingElements& e
 Result<void> BuildLodAttachments(ClothSolverLod& lod, const ClothConfig& config,
                                  const ClothSimMesh& mesh) noexcept;
 
-// 9.6.2절·9.6.3절: 이번 Step의 frame 배율을 천에 넣고, delta > 0인 첫 Step이거나 천 설정
-// tetherScale이 바뀐 delta > 0 Step이면 tether 배율 표에 쓸 메시 배율도 바꾼다(delta 0 Step은 세지
-// 않는다).
-void UpdateClothScales(ClothSolverCloth& cloth, const ClothSolverFrame& frame) noexcept;
+// 9.6.2절·9.6.3절: Update 자리(9.8.3절)에서 이번 Step의 frame 배율을 천에 넣고, tether 배율이
+// dirty(아직 확정 안 함 ∨ 천 설정 tetherScale이 확정 값과 다름)면 배율 표에 쓸 메시 배율도 바꾼다.
+// advancing(delta > 0 Step)이면 지금 tetherScale을 확정한다(UE ClearDirtyFlags).
+void UpdateClothScales(ClothSolverCloth& cloth, const ClothSolverFrame& frame,
+                       bool advancing) noexcept;
 
 // 9.6.3절: tether 배율 표를 clamp(low·high, 0.01, 10) × meshScale로 준비한다(값이 바뀌었을 때만).
 void PrepareTetherScale(ClothWeightTable& scale, const ClothWeightedValue& value,

@@ -1,3 +1,5 @@
+#include "FakeProjectBuildProcess.h"
+
 #include <cstdio>
 #include <cstring>
 
@@ -16,117 +18,14 @@ namespace project_rebuild_tests_file {
 
 using namespace rocks;
 using namespace rocks::editor;
+using project_build_test::FakeBuildProcess;
+using project_build_test::FakeNativeError;
 
 namespace {
 
-constexpr usize MaxChunks = 32;
 constexpr usize MaxRecordedLines = 32;
-constexpr usize ArgumentTextBytes = 8192;
-constexpr uint32 FakeNativeError = 5;
 // 저장 compile 요청이 쓰는 시험 로그 카테고리다(요청이 고른다 — 32.93절 f-D2).
 constexpr LogCategory SparksTestLog{"SparksTest"};
-
-// 출력 조각을 차례로 돌려주는 가짜 빌드 프로세스다. 한 번 읽기는 조각 하나를 넘지 않는다.
-class FakeBuildProcess final : public ProjectBuildProcess {
-public:
-    platform::FileStatus Start(StringView tool,
-                               Span<const StringView> arguments) noexcept override {
-        ++starts;
-        toolBytes = 0;
-        argumentCount = 0;
-        usize used = 0;
-        for (usize index = 0; index < tool.ByteCount() && index < sizeof(toolText); ++index) {
-            toolText[toolBytes++] = tool.Data()[index];
-        }
-
-        for (const StringView argument : arguments) {
-            if (argumentCount >= MaxRecordedLines ||
-                used + argument.ByteCount() > ArgumentTextBytes) {
-                CHECK(!"fake argument storage is full");
-                break;
-            }
-
-            memcpy(argumentText + used, argument.Data(), argument.ByteCount());
-            argumentViews[argumentCount++] = StringView(argumentText + used, argument.ByteCount());
-            used += argument.ByteCount();
-        }
-
-        return startStatus;
-    }
-
-    platform::FileTransfer ReadOutput(Span<char> buffer) noexcept override {
-        if (readFailure) {
-            return {
-                .status = {.code = platform::FileCode::SystemError, .nativeError = FakeNativeError},
-                .bytes = 0};
-        }
-
-        if (cursor < chunkCount) {
-            const StringView chunk = chunks[cursor];
-            const usize remaining = chunk.ByteCount() - offset;
-            const usize bytes = remaining < buffer.Size() ? remaining : buffer.Size();
-            memcpy(buffer.Data(), chunk.Data() + offset, bytes);
-            offset += bytes;
-            if (offset == chunk.ByteCount()) {
-                ++cursor;
-                offset = 0;
-            }
-
-            return {.status = {}, .bytes = bytes};
-        }
-
-        return {.status = {.code = ended ? platform::FileCode::EndOfFile
-                                         : platform::FileCode::NoProgress,
-                           .nativeError = 0},
-                .bytes = 0};
-    }
-
-    bool TryGetExit(ProjectBuildExit& exit) noexcept override {
-        if (!hasExit) {
-            return false;
-        }
-
-        exit = exitValue;
-        return true;
-    }
-
-    void Terminate() noexcept override {
-        ++terminates;
-        hasExit = true;
-        exitValue = {.exited = false, .code = 1};
-    }
-
-    void Push(StringView chunk) noexcept {
-        REQUIRE(chunkCount < MaxChunks);
-        chunks[chunkCount++] = chunk;
-    }
-
-    void Exit(uint32 code) noexcept {
-        hasExit = true;
-        exitValue = {.exited = true, .code = code};
-    }
-
-    StringView Tool() const noexcept {
-        return StringView(toolText, toolBytes);
-    }
-
-    platform::FileStatus startStatus{};
-    bool readFailure = false;
-    bool ended = false;
-    bool hasExit = false;
-    ProjectBuildExit exitValue{};
-    usize starts = 0;
-    usize terminates = 0;
-    StringView chunks[MaxChunks];
-    usize chunkCount = 0;
-    usize cursor = 0;
-    usize offset = 0;
-    char toolText[512]{};
-    usize toolBytes = 0;
-    char argumentText[ArgumentTextBytes]{};
-    StringView argumentViews[MaxRecordedLines];
-    usize argumentCount = 0;
-};
 
 // 받은 줄을 모으는 listener다. MaxRecordedLines 뒤의 줄은 세기만 한다(totalLines).
 class RecordingListener final : public ProjectRebuildListener {

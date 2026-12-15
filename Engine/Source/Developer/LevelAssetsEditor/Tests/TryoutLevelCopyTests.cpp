@@ -4,6 +4,7 @@
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <LevelAssetsEditor/TryoutLevelCopy.h>
+#include <World/Actor.generated.h>
 #include <World/Level.generated.h>
 #include <World/World.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
@@ -19,7 +20,10 @@
 // 리플렉션 밖 native 편집 데이터는 본문 옆 블록으로 가서 등록 전에 읽힌다(RocksStrata 40.8절 NP2).
 using namespace rocks;
 using namespace rocks::editor_set_test;
+using world_fixture::NativeInnerComponent;
+using world_fixture::NativePayloadActor;
 using world_fixture::NativePayloadComponent;
+using world_fixture::NativePayloadObject;
 using world_fixture::SaveActor;
 using world_fixture::SaveComponent;
 
@@ -155,6 +159,8 @@ struct NativeLevel {
     ObjectHandle level{};
     ObjectHandle payload{};
     ObjectHandle strippedPayload{};
+    // EditorOnly Actor의 같은 레벨 entityGuid다(노드에 없어야 한다).
+    Guid strippedEntity{};
 };
 
 bool SetPayload(World& world, ObjectHandle component, Span<const uint8> bytes,
@@ -201,7 +207,120 @@ bool BuildNativeLevel(World& edit, Span<const uint8> bytes, NativeLevel& out) no
     }
 
     out.strippedPayload = stripped.Value();
+    auto entity = edit.With<Actor>(marker.Value(),
+                                   [](Actor& value) noexcept { return value.GetEntityGuid(); });
+    if (!entity) {
+        return false;
+    }
+
+    out.strippedEntity = entity.Value();
     return true;
+}
+
+// 노드 고르기 시험 레벨이다(40.8절 4): hook 있는 Actor 하나와, hook 있는 Inner 셋(inner 참조 —
+// 실림, editorInner EditorOnly 참조로만 — 쿠킹 구성이 따라가지 않음, 참조 없음 — 본문에 없음)을 단
+// Component를 가진 Actor 하나.
+struct NodeLevel {
+    ObjectHandle level{};
+    ObjectHandle hookActor{};
+    ObjectHandle component{};
+    ObjectHandle inner{};
+    ObjectHandle editorInner{};
+    ObjectHandle loose{};
+    RootRef<NativePayloadObject> roots[3];
+};
+
+// 노드 고르기 시험 레벨의 payload다.
+constexpr uint8 HookActorBytes[] = {7, 8};
+constexpr uint8 InnerBytes[] = {9};
+constexpr uint8 HiddenBytes[] = {4, 4};
+
+bool SetObjectPayload(World& world, ObjectHandle object, Span<const uint8> bytes) noexcept {
+    auto set = world.With<NativePayloadObject>(object, [&](NativePayloadObject& value) noexcept {
+        value.payload.Clear();
+        return value.payload.TryAppend(bytes);
+    });
+    return set.IsOk();
+}
+
+bool BuildNodeLevel(World& edit, NodeLevel& out) noexcept {
+    auto made = edit.CreateLevel("TryoutNodes");
+    if (!made) {
+        return false;
+    }
+
+    out.level = made.Value();
+    SpawnParams params;
+    params.level = out.level;
+    auto hook = edit.SpawnActorDeferred<NativePayloadActor>(params);
+    if (!hook) {
+        return false;
+    }
+
+    auto filled =
+        edit.With<NativePayloadActor>(hook.Value(), [](NativePayloadActor& value) noexcept {
+            return value.payload.TryAppend(
+                Span<const uint8>(HookActorBytes, sizeof(HookActorBytes)));
+        });
+    if (!filled || !edit.FinishSpawning(hook.Value())) {
+        return false;
+    }
+
+    out.hookActor = hook.Value();
+    auto holder = edit.SpawnActorDeferred<SaveActor>(params);
+    if (!holder) {
+        return false;
+    }
+
+    auto component = edit.AddComponent<NativeInnerComponent>(holder.Value());
+    if (!component || !edit.FinishSpawning(holder.Value())) {
+        return false;
+    }
+
+    out.component = component.Value();
+    const StringView names[] = {"Inner", "EditorInner", "Loose"};
+    ObjectHandle* handles[] = {&out.inner, &out.editorInner, &out.loose};
+    const Span<const uint8> payloads[] = {Span<const uint8>(InnerBytes, sizeof(InnerBytes)),
+                                          Span<const uint8>(HiddenBytes, sizeof(HiddenBytes)),
+                                          Span<const uint8>(HiddenBytes, sizeof(HiddenBytes))};
+    for (usize index = 0; index < 3; ++index) {
+        auto object = edit.Objects().NewObject<NativePayloadObject>(
+            edit.Access(), ObjectTypeIdOf<NativePayloadObject>(), out.component, names[index]);
+        if (!object) {
+            return false;
+        }
+
+        *handles[index] = object.Value().Handle();
+        out.roots[index] = Move(object.Value());
+        if (!SetObjectPayload(edit, *handles[index], payloads[index])) {
+            return false;
+        }
+    }
+
+    auto linked =
+        edit.With<NativeInnerComponent>(out.component, [&](NativeInnerComponent& value) noexcept {
+            auto set =
+                edit.Objects().SetReference(edit.Access(), out.component, value.inner, out.inner);
+            if (set) {
+                set = edit.Objects().SetReference(edit.Access(), out.component, value.editorInner,
+                                                  out.editorInner);
+            }
+
+            return set;
+        });
+    return linked.IsOk();
+}
+
+// Tryout 쪽 hook 객체(Actor 또는 Inner)의 payload와 read hook 수다.
+template <class T>
+bool ReadNodePayload(World& tryout, const EntityRef& ref, ObjectHandle level, Array<uint8>& payload,
+                     uint32& reads) noexcept {
+    const ObjectHandle node = tryout.Resolve(ref, level);
+    auto read = tryout.With<T>(node, [&](T& value) noexcept {
+        reads = value.reads;
+        return payload.TryAppend(value.payload.View());
+    });
+    return read.IsOk();
 }
 
 // Tryout 쪽 payload Component의 상태다.
@@ -453,6 +572,11 @@ TEST(TryoutLevelCopy_CarriesNativeEditData) {
     REQUIRE(EncodeLevelForTryout(env.allocator, *edit, native.level, body));
     REQUIRE(body.nativeNodes.Size() == 1);
     CHECK(!body.nativeData.IsEmpty());
+    // EditorOnly Actor 아래 payload는 노드가 아니다(쿠킹이 Actor째 뺀다).
+    CHECK(native.strippedEntity != Guid{});
+    for (const EntityRef& ref : body.nativeNodes) {
+        CHECK(ref.entity != native.strippedEntity);
+    }
     {
         UniquePtr<World> tryout =
             MakeCopyWorld(tryoutTypes.allocator, tryoutTypes.types, WorldKind::Tryout, 9);
@@ -493,9 +617,92 @@ TEST(TryoutLevelCopy_CarriesNativeEditData) {
     CHECK(EncodeLevelForTryout(env.allocator, *edit, native.level, body).Error() ==
           ErrorCode::OutOfMemory);
     CHECK(body.bytes.IsEmpty() && body.nativeData.IsEmpty() && body.nativeNodes.IsEmpty());
+    REQUIRE(edit->Shutdown());
+}
 
-    // EditorOnly Actor 아래 payload는 노드가 아니었다(쿠킹이 뺀다).
-    CHECK(!native.strippedPayload.IsNull());
+// 노드 고르기(40.8절 4 개정 9): 노드는 Tryout에 실리는 본문 노드다 — hook 있는 Actor 자신(빈
+// 경로)과 참조로 닿는 Inner(Component 아래 다단 경로)가 본문 노드 순서로 실리고, EditorOnly
+// 필드로만 닿는 Inner와 참조 없는 Inner는 노드가 아니다. 본문의 노드 경로가 어긋나면 그 노드만
+// NotFound이고 다른 노드는 읽힌다.
+TEST(TryoutLevelCopy_NativeNodesFollowTheBody) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterWorldTypes(env.modules));
+    REQUIRE(RegisterLevelAssetsTypes(env.modules));
+    REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(env.modules));
+    TryoutTypes tryoutTypes(true);
+    REQUIRE(tryoutTypes.registered);
+    UniquePtr<World> edit = MakeCopyWorld(env.allocator, env.types, WorldKind::Editor, 11);
+    REQUIRE(edit.Get() != nullptr);
+
+    NodeLevel nodes;
+    REQUIRE(BuildNodeLevel(*edit, nodes));
+    REQUIRE(SyncLevelsForTryout(*edit));
+    TryoutLevelBody body(env.allocator);
+    REQUIRE(EncodeLevelForTryout(env.allocator, *edit, nodes.level, body));
+    REQUIRE(body.nativeNodes.Size() == 2);
+    // 본문 노드 순서: Level의 Actor(hook Actor 먼저) 다음에 Component의 Inner다.
+    CHECK(edit->Resolve(body.nativeNodes[0], nodes.level) == nodes.hookActor);
+    CHECK(body.nativeNodes[0].subPath.View().IsEmpty());
+    CHECK(edit->Resolve(body.nativeNodes[1], nodes.level) == nodes.inner);
+    // 다단 경로는 조각마다 이름 하나다(Component 이름 + "." + Inner 이름 — MakeEntityRef).
+    String expected(env.allocator);
+    REQUIRE(edit->Objects().GetName(edit->Access(), nodes.component, expected));
+    REQUIRE(expected.TryAppend(World::EntityRefPathSeparator));
+    REQUIRE(expected.TryAppend(StringView("Inner")));
+    CHECK(body.nativeNodes[1].subPath.View() == expected.View());
+
+    {
+        UniquePtr<World> tryout =
+            MakeCopyWorld(tryoutTypes.allocator, tryoutTypes.types, WorldKind::Tryout, 12);
+        REQUIRE(tryout.Get() != nullptr);
+        auto adopted = AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body);
+        REQUIRE(adopted);
+        CHECK(adopted.Value().nativeDataNodes == 2);
+        CHECK(adopted.Value().nativeDataError == ErrorCode::None);
+        const ObjectHandle level = adopted.Value().adopted.level;
+        Array<uint8> actorPayload(tryoutTypes.allocator);
+        uint32 actorReads = 0;
+        REQUIRE(ReadNodePayload<NativePayloadActor>(*tryout, body.nativeNodes[0], level,
+                                                    actorPayload, actorReads));
+        CHECK(actorReads == 1);
+        CHECK(SameBytes(actorPayload.View(),
+                        Span<const uint8>(HookActorBytes, sizeof(HookActorBytes))));
+        Array<uint8> innerPayload(tryoutTypes.allocator);
+        uint32 innerReads = 0;
+        REQUIRE(ReadNodePayload<NativePayloadObject>(*tryout, body.nativeNodes[1], level,
+                                                     innerPayload, innerReads));
+        CHECK(innerReads == 1);
+        CHECK(SameBytes(innerPayload.View(), Span<const uint8>(InnerBytes, sizeof(InnerBytes))));
+        REQUIRE(tryout->Shutdown());
+    }
+
+    // 본문의 둘째 노드 경로를 바꾼다: 그 노드만 NotFound이고 첫 노드는 읽힌다.
+    body.nativeNodes[1].subPath.Clear();
+    REQUIRE(body.nativeNodes[1].subPath.TryAppend(StringView("Missing")));
+    {
+        UniquePtr<World> tryout =
+            MakeCopyWorld(tryoutTypes.allocator, tryoutTypes.types, WorldKind::Tryout, 13);
+        REQUIRE(tryout.Get() != nullptr);
+        auto adopted = AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body);
+        REQUIRE(adopted);
+        CHECK(adopted.Value().nativeDataNodes == 2);
+        CHECK(adopted.Value().nativeDataError == ErrorCode::NotFound);
+        Array<uint8> actorPayload(tryoutTypes.allocator);
+        uint32 actorReads = 0;
+        REQUIRE(ReadNodePayload<NativePayloadActor>(
+            *tryout, body.nativeNodes[0], adopted.Value().adopted.level, actorPayload, actorReads));
+        CHECK(actorReads == 1);
+        CHECK(SameBytes(actorPayload.View(),
+                        Span<const uint8>(HookActorBytes, sizeof(HookActorBytes))));
+        REQUIRE(tryout->Shutdown());
+    }
+
+    // 시험이 쥔 root를 놓아야 편집 World가 닫힌다.
+    for (RootRef<NativePayloadObject>& root : nodes.roots) {
+        root.Reset();
+    }
+
     REQUIRE(edit->Shutdown());
 }
 
