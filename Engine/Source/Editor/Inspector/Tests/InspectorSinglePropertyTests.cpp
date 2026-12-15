@@ -1,12 +1,13 @@
 #include "InspectorTestFixture.h"
 
+#include <Base/Compiler.h>
 #include <Inspector/InspectorSinglePropertyView.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <ToolElements/Controls/ResetToDefaultButton.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Text/TextLabel.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // Inspector 단일 속성 보기 시험이다(Docs/Design/RocksStrata 29장 ST6d3c — 창 없이): 값 칸 쓰기가
 // Transaction 하나(제목 "Edit {Name}")·undo, 받지 못하는 필드(없음·숨김·컨테이너·값 칸 없는

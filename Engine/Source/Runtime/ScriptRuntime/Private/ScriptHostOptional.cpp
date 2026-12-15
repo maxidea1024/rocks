@@ -216,8 +216,7 @@ sparks::VmFaultKind ScriptHost::SetOptionalField(sparks::VmHostCall& call, const
 
     // 값 거부(setter·값 검증의 InvalidArgument)는 B33 경고 뒤 값 유지(단일 값 쓰기와 같다 — 기본값
     // 재생은 실패).
-    if (written.Error() == ErrorCode::InvalidArgument &&
-        target.GetKind() != PathTarget::Kind::Staged) {
+    if (written.Error() == ErrorCode::InvalidArgument && !IsConstructionTarget(target)) {
         Log::Warning(LogScriptHostOptional,
                      "Script assignment to engine field '{Member}' was rejected ({Error}); the "
                      "field keeps its value",

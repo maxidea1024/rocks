@@ -44,6 +44,17 @@ enum class PlumeCompileMessageCode : uint16 {
     // 연산이 받지 않는 수치 입력(UE bNumericsCanBeFloats·bNumericsCanBeIntegers).
     FloatNumericInput,
     IntegerNumericInput,
+    // 호출(6.12.7절): 부른 스크립트를 찾지 못함, 부르는 중인 스크립트를 다시 부름(자기 호출과
+    // A→B→A 같은 상호 재귀), 호출 핀이 부른 스크립트와
+    // 맞지 않음(낡은 interface 사본), override MapSet이 static 입력을 바로 씀.
+    ScriptNotFound,
+    CallCycle,
+    CallInterfaceMismatch,
+    StaticSwitchSetDirectly,
+    // 즉시 상수 Input(6.12.7절 RapidIterationParameter usage): 즉시 상수 타입이 아님(bool·enum·
+    // parameterMap·객체·포트), 호출 틀 안에서 씀.
+    RapidIterationType,
+    RapidIterationFunctionParameter,
     // 경고(컴파일은 이어진다 — UE InputTypeValidationFunction·StaticSwitch clamp).
     StaticSwitchOutOfRange,
     PositionOperand,
@@ -61,7 +72,7 @@ enum class PlumeCompileMessageCode : uint16 {
     InternalError
 };
 
-inline constexpr uint32 PlumeCompileMessageCodeCount = 37;
+inline constexpr uint32 PlumeCompileMessageCodeCount = 43;
 
 // code의 영어 문구 틀이다. 모르는 값이면 빈 문자열이다.
 ROCKS_PLUMECOMPILER_API StringView PlumeCompileMessageText(PlumeCompileMessageCode code) noexcept;

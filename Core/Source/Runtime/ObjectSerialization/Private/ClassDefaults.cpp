@@ -1,7 +1,9 @@
 #include "GraphSaveInternal.h"
 
+#include <Base/PlacementNew.h>
 #include <ContentHashing/ContentHasher.h>
 #include <Object/ClassRef.h>
+#include <Object/ObjectRefs.h>
 #include <Object/SubobjectDefaultsContext.h>
 #include <Object/TypeRegistry.h>
 #include <ObjectSerialization/ClassDefaults.h>
@@ -177,12 +179,50 @@ private:
     const TypeLease& lease_;
 };
 
+// Registry 밖 임시 인스턴스 하나를 memory에 만든다. 저장소는 Registry 생성과 같은 배치다(native
+// 크기 뒤 런타임 참조 칸 — Docs/Design/ExternalFieldStorage.ko.md XF-D33)이고 칸은 null로 채운다
+// (Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.57절 c5b3-D1). 기반 위치는 기록하지 않는다 — 타입
+// 레코드의 첫 기록은 Registry 첫 생성이 GC 참조 위치 표를 다시 정하는 신호다. 이미 기록된 위치와
+// 다르면 함수표 오류다(Registry 생성과 같은 Fatal).
+Result<Object*> ConstructDefaultsInstance(Allocator& allocator, const TypeLease& lease,
+                                          void*& memory) noexcept {
+    const RuntimeTypeOps& ops = lease.Ops();
+    auto allocated =
+        allocator.Allocate(detail::ObjectStorageSize(ops), detail::ObjectStorageAlignment(ops));
+    if (!allocated) {
+        return Result<Object*>::Failure(allocated.Error());
+    }
+
+    memory = allocated.Value();
+    Object* object = ops.construct(memory, allocator);
+    if (!object) {
+        platform::Fatal("A noexcept object constructor must return its object");
+    }
+
+    const uptr base = reinterpret_cast<uptr>(object);
+    const uptr start = reinterpret_cast<uptr>(memory);
+    const usize recorded = lease.ObjectOffset();
+    if (base < start || base - start >= ops.size ||
+        (recorded != TypeLease::NoObjectOffset && recorded != base - start)) {
+        platform::Fatal("Object base offset differs between objects of one type");
+    }
+
+    if (ops.referenceSlotCount != 0) {
+        auto* slots = static_cast<unsigned char*>(memory) + detail::ReferenceSlotStart(ops);
+        for (uint32 slot = 0; slot < ops.referenceSlotCount; ++slot) {
+            ::new (slots + usize(slot) * detail::ReferenceSlotSize) ObjectRef<Object>();
+        }
+    }
+
+    return Result<Object*>::Success(object);
+}
+
 // Registry 밖 임시 인스턴스 하나다(저장소 시작 주소를 기억해 그것을 반환한다 — construct가 준
 // Object*는 vfptr 등으로 저장소 시작과 다를 수 있다).
 class TemporaryInstance {
 public:
-    TemporaryInstance(Allocator& allocator, const RuntimeTypeOps& ops) noexcept
-        : allocator_(allocator), ops_(ops) {
+    TemporaryInstance(Allocator& allocator, const TypeLease& lease) noexcept
+        : allocator_(allocator), lease_(lease) {
     }
 
     TemporaryInstance(const TemporaryInstance&) = delete;
@@ -190,7 +230,7 @@ public:
 
     ~TemporaryInstance() {
         if (object_ != nullptr) {
-            ops_.destroy(object_);
+            lease_.Ops().destroy(object_);
         }
 
         if (memory_ != nullptr && !allocator_.Deallocate(memory_)) {
@@ -199,13 +239,12 @@ public:
     }
 
     Result<void> Create() noexcept {
-        auto memory = allocator_.Allocate(ops_.size, ops_.alignment);
-        if (!memory) {
-            return Result<void>::Failure(memory.Error());
+        auto object = ConstructDefaultsInstance(allocator_, lease_, memory_);
+        if (!object) {
+            return Result<void>::Failure(object.Error());
         }
 
-        memory_ = memory.Value();
-        object_ = ops_.construct(memory_, allocator_);
+        object_ = object.Value();
         return Result<void>::Success();
     }
 
@@ -220,7 +259,7 @@ public:
 
 private:
     Allocator& allocator_;
-    const RuntimeTypeOps& ops_;
+    const TypeLease& lease_;
     void* memory_ = nullptr;
     Object* object_ = nullptr;
 };
@@ -353,16 +392,16 @@ Result<void> BuildDefaults(void* user, const TypeLease& lease, TypeRegistry& typ
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    // 런타임 참조 칸이 있는 타입(손 함수표 — Docs/Design/ExternalFieldStorage.ko.md XF-D35)은 임시
-    // 인스턴스(native 크기)에 칸이 없다(지금은 위 생성 코덱 검사가 먼저 거른다 — 방어).
-    if (!lease.HasGeneratedFieldCodecs() || ops.referenceSlotCount != 0) {
+    // 런타임 참조 칸(Docs/Design/ExternalFieldStorage.ko.md XF-D35)은 임시 인스턴스에도 null로 있고
+    // 칸 필드는 null로 쓴다(32.57절 c5b3-D1·D2).
+    if (!lease.HasGeneratedFieldCodecs()) {
         diagnostic.reason = ClassDefaultsReason::ManualFields;
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
     // 두 인스턴스를 동시에 산 채로 둔다(주소에 기대는 값이 저장소 재사용으로 가려지지 않게).
-    TemporaryInstance first(scratch, ops);
-    TemporaryInstance second(scratch, ops);
+    TemporaryInstance first(scratch, lease);
+    TemporaryInstance second(scratch, lease);
     if (auto created = first.Create(); !created) {
         return created;
     }
@@ -427,7 +466,7 @@ class TemporarySubobjectSet {
 public:
     TemporarySubobjectSet(Allocator& allocator, const TypeLease& owner,
                           Span<const TypeLease> types) noexcept
-        : allocator_(allocator), owner_(allocator, owner.Ops()), types_(types) {
+        : allocator_(allocator), owner_(allocator, owner), types_(types) {
     }
 
     TemporarySubobjectSet(const TemporarySubobjectSet&) = delete;
@@ -448,14 +487,12 @@ public:
         }
 
         for (usize index = 0; index < types_.Size(); ++index) {
-            const RuntimeTypeOps& ops = types_[index].Ops();
-            auto memory = allocator_.Allocate(ops.size, ops.alignment);
-            if (!memory) {
-                return Result<void>::Failure(memory.Error());
+            auto object = ConstructDefaultsInstance(allocator_, types_[index], memory_[index]);
+            if (!object) {
+                return Result<void>::Failure(object.Error());
             }
 
-            memory_[index] = memory.Value();
-            objects_[index] = ops.construct(memory_[index], allocator_);
+            objects_[index] = object.Value();
             created_ = index + 1;
         }
 
@@ -486,13 +523,6 @@ Result<void> BuildSubobjectDefaults(void* user, const TypeLease& lease, TypeRegi
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    // 런타임 참조 칸 소유 클래스(손 함수표 — Docs/Design/ExternalFieldStorage.ko.md XF-D35)는 기록
-    // 모드 임시 인스턴스(native 크기)에 칸이 없다.
-    if (lease.Ops().referenceSlotCount != 0) {
-        diagnostic.reason = ClassDefaultsReason::ManualFields;
-        return Result<void>::Failure(ErrorCode::Unsupported);
-    }
-
     // subobject 타입마다 클래스 레코드와 같은 조건(구체·완전한 필드 배치·생성 코덱)을 요구한다.
     const Span<const SubobjectSchema> table = lease.Schema().subobjects;
     TypeLease leases[MaxClassSubobjects];
@@ -506,12 +536,11 @@ Result<void> BuildSubobjectDefaults(void* user, const TypeLease& lease, TypeRegi
         // 이후 진단은 그 subobject 타입 기준이다(필드 경로가 그 타입의 필드).
         diagnostic.type = table[index].type;
         const RuntimeTypeOps& ops = leases[index].Ops();
-        diagnostic.reason =
-            ops.construct == nullptr   ? ClassDefaultsReason::Abstract
-            : !ops.completeFieldLayout ? ClassDefaultsReason::IncompleteLayout
-            : !leases[index].HasGeneratedFieldCodecs() || ops.referenceSlotCount != 0
-                ? ClassDefaultsReason::ManualFields
-                : ClassDefaultsReason::None;
+        diagnostic.reason = ops.construct == nullptr   ? ClassDefaultsReason::Abstract
+                            : !ops.completeFieldLayout ? ClassDefaultsReason::IncompleteLayout
+                            : !leases[index].HasGeneratedFieldCodecs()
+                                ? ClassDefaultsReason::ManualFields
+                                : ClassDefaultsReason::None;
         if (diagnostic.reason != ClassDefaultsReason::None) {
             return Result<void>::Failure(ErrorCode::Unsupported);
         }
@@ -522,12 +551,21 @@ Result<void> BuildSubobjectDefaults(void* user, const TypeLease& lease, TypeRegi
     const Span<const TypeLease> typeSpan(leases, table.Size());
     TemporarySubobjectSet first(scratch, lease, typeSpan);
     TemporarySubobjectSet second(scratch, lease, typeSpan);
+    // 기록 모드를 못 쓰는 hook(Unsupported)은 레코드 없는 소유 클래스다(32.57절 c5b3-D4).
+    const auto refused = [&](ErrorCode error) noexcept {
+        if (error == ErrorCode::Unsupported) {
+            diagnostic.type = lease.Schema().id;
+            diagnostic.reason = ClassDefaultsReason::SubobjectHookUnsupported;
+        }
+
+        return Result<void>::Failure(error);
+    };
     if (auto created = first.Create(types, lease); !created) {
-        return created;
+        return refused(created.Error());
     }
 
     if (auto created = second.Create(types, lease); !created) {
-        return created;
+        return refused(created.Error());
     }
 
     Array<Array<uint8>>& records = *input.records;

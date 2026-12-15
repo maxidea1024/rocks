@@ -3,8 +3,29 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::PlumeAssignmentDefault::binding",
+      "id": "72098564ef4543d2a0e54a3b57f28be6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeAssignmentDefault::value",
+      "id": "565d5fd957c74e1db7e9c6df5ff83fc8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeAssignmentNodeProperties::defaults",
       "id": "36805ba111ff4a2784346d230ce6166e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeAssignmentNodeProperties::name",
+      "id": "f04fce69e38841c78d3badbd72894867",
       "aliases": [],
       "retired": false
     },
@@ -33,6 +54,13 @@
       "kind": "field",
       "name": "rocks::PlumeCallNodeProperties::inputs",
       "id": "583a91f0b7774e7cb2d5606d6af6bba0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCallNodeProperties::name",
+      "id": "f77774e48af54acf85688c7f2516d02d",
       "aliases": [],
       "retired": false
     },
@@ -404,6 +432,13 @@
       "kind": "field",
       "name": "rocks::PlumeStaticSwitchNodeProperties::switchType",
       "id": "e9535fac61a34ebab85837f47e1dd7ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeAssignmentDefault",
+      "id": "56ee1f7245ba40a3b749062ba69dc1ca",
       "aliases": [],
       "retired": false
     },

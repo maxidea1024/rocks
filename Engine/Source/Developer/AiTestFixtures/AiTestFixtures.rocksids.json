@@ -73,6 +73,104 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ai_fixture::TestEqsGenerator::around",
+      "id": "476351d412d4434c80dad7d0cbe5a4f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ai_fixture::TestEqsGenerator::directions",
+      "id": "6f9b88288d5b4e6f80519f381bd8ab44",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ai_fixture::TestEqsGenerator::failCreate",
+      "id": "8673a9d90bc1485995252fb141b12e1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ai_fixture::TestEqsGenerator::generationSeconds",
+      "id": "69b64733b2fe49f4bed93412d9c60b1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ai_fixture::TestEqsGenerator::invalid",
+      "id": "5be888132fc34f29b969641d44308d67",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ai_fixture::TestEqsGenerator::points",
+      "id": "5a71628453014207b544c5359fb1685f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ai_fixture::TestEqsTest::actorItemsOnly",
+      "id": "dbb98125f1de4cbdb368c751e4e9460f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ai_fixture::TestEqsTest::boolMode",
+      "id": "3495a74db151425baef3c6cb2c40daef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ai_fixture::TestEqsTest::checkedContext",
+      "id": "61d178008001435fb4c16119a6704c6e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ai_fixture::TestEqsTest::cost",
+      "id": "b34923d2765746628dd7fce2e19d08e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ai_fixture::TestEqsTest::failCreate",
+      "id": "dcebd9bd05e144fb92c09a5771acd8aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ai_fixture::TestEqsTest::forceStates",
+      "id": "85b15c04e2ee4bb79f04e8dcbff44c5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ai_fixture::TestEqsTest::secondValues",
+      "id": "dd5828d8c9f141598472c90c803b53db",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ai_fixture::TestEqsTest::values",
+      "id": "daa6c4a5b12049a18cefaa2873bdcacf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ai_fixture::TestGameplayTask::claimMovement",
       "id": "311dafe21c854c6cb35bf14d387c2f8b",
       "aliases": [],
@@ -180,6 +278,34 @@
       "kind": "type",
       "name": "rocks::ai_fixture::TestDecorator",
       "id": "868880c4bdfb47888a688d3e599c0ce9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ai_fixture::TestEqsContext",
+      "id": "61aa574c401a4826829dd13ff20d9831",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ai_fixture::TestEqsGenerator",
+      "id": "f757eac1bc87488c9f774c865a2437b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ai_fixture::TestEqsTest",
+      "id": "ce46aab64cd24afd8e4bf1ee1ef75c06",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ai_fixture::TestEqsUnregisteredContext",
+      "id": "7fd707a9a3b442a9b1ea081fbed9b573",
       "aliases": [],
       "retired": false
     },

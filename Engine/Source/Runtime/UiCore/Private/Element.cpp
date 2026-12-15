@@ -465,6 +465,9 @@ void Element::OnFocusReceived(uint32) noexcept {
 void Element::OnFocusLost(uint32) noexcept {
 }
 
+void Element::OnFocusHolderEnabledChanged(uint32, bool) noexcept {
+}
+
 Result<void> Element::OnPaint(PaintList&, int32) const noexcept {
     return Result<void>::Success();
 }

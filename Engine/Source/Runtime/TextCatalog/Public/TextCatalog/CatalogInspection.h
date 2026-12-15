@@ -29,11 +29,24 @@ enum class TextEntryStatus : uint8 {
     Unaccepted      // 확정 전이다(accepted가 번역문 해시와 다르거나 없다 — 손으로 고침)
 };
 
-// 합친 원문 항목 하나다. 뷰는 TextCatalogInspection::storage를 가리킨다. file은
-// TextCatalogInspection::files 색인(그 키를 처음 정의한 원문 파일), line·column은 항목 자리다.
+// 원문 항목의 args 선언 하나다(이름 — storage를 가리킨다 — 과 형식).
+struct TextArgumentInspection {
+    StringView name;
+    TextArgumentKind kind = TextArgumentKind::Text;
+};
+
+// 합친 원문 항목 하나다. 뷰는 TextCatalogInspection::storage를 가리킨다. note는 메모(없으면 빈
+// 값), maxChars는 글자 수 한도(0은 없음), args 선언은 TextCatalogInspection::arguments의
+// [firstArgument, firstArgument + argumentCount) 구간(적힌 순)이다 — 내보내기(text-export)가 쓴다.
+// file은 TextCatalogInspection::files 색인(그 키를 처음 정의한 원문 파일), line·column은 항목
+// 자리다.
 struct TextSourceInspection {
     StringView key;
     StringView source;
+    StringView note;
+    uint64 maxChars = 0;
+    usize firstArgument = 0;
+    usize argumentCount = 0;
     usize file = 0;
     uint32 line = 0;
     uint32 column = 0;
@@ -83,15 +96,17 @@ struct TextFindingInspection {
 // 안다). findingErrors는 Error 발견 수다.
 struct TextCatalogInspection {
     TextCatalogInspection() noexcept
-        : files(TextAllocator()), sources(TextAllocator()), rejectedSources(TextAllocator()),
-          entries(TextAllocator()), findings(TextAllocator()), diagnostics(TextAllocator()),
-          storage(TextAllocator()) {
+        : files(TextAllocator()), sources(TextAllocator()), arguments(TextAllocator()),
+          rejectedSources(TextAllocator()), entries(TextAllocator()), findings(TextAllocator()),
+          diagnostics(TextAllocator()), storage(TextAllocator()) {
     }
 
     // 읽은 파일 경로다(원문 언어 파일 → 언어 파일, 읽은 순 — 거부한 파일 포함).
     Array<String> files;
     // 합친 원문 항목이다(키 byte 순, 키마다 하나 — 필드 검사에서 거부한 원문 항목은 없다).
     Array<TextSourceInspection> sources;
+    // 원문 항목의 args 선언이다(원문 순, 원문 안은 적힌 순 — TextSourceInspection이 구간을 가진다).
+    Array<TextArgumentInspection> arguments;
     // 필드 검사에서 거부한 원문 항목의 키다(키 byte 순 — 두 원문 파일에서 거부했으면 두 번 있다).
     // 그 키의 언어 항목이 없거나 다른 까닭으로 거부돼도 원문이 거부됐음을 안다.
     Array<StringView> rejectedSources;

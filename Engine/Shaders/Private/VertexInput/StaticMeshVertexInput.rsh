@@ -34,6 +34,7 @@
 #endif
 
 #include "/Engine/Private/VertexInput/StaticMeshVertexFetch.rsh"
+#include "/Engine/Private/Common/ViewModeIds.rsh"
 
 #if VERTEX_INPUT_MATERIAL_PASS
 
@@ -312,6 +313,12 @@ MaterialInputs VertexInputGetMaterialInputs(VertexInputVaryings varyings, bool i
 // ReflectionAboutCustomWorldNormal — MaterialTemplate.ush:4383).
 void VertexInputFinishMaterialInputs(inout MaterialInputs inputs) {
     inputs.pixelNormal = EvaluateMaterialNormal(inputs);
+    // Lighting Only·Reflections 보기 모드는 머티리얼 법선 대신 정점 법선이다(42.5b절 RN6b — UE 법선 재정의
+    // (0, 0, 1, 0): tangent 공간 (0, 0, 1) × 양면 부호를 월드로 바꾼 값 = TangentToWorld[2]).
+    if (viewMode == ViewModeLightingOnly || viewMode == ViewModeReflections) {
+        inputs.pixelNormal = normalize(inputs.tangentToWorld[2]) * inputs.twoSidedSign;
+    }
+
     inputs.reflectionVector =
         -inputs.cameraVector + inputs.pixelNormal * dot(inputs.pixelNormal, inputs.cameraVector) * 2.0;
 }

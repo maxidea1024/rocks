@@ -81,6 +81,8 @@ float4 TranslucentFog(MaterialInputs inputs) {
 TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace) {
     MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
     SurfaceAttributes surface = ApplyShadingModelSurfaceRules(EvaluateMaterialSurface(inputs));
+    // 보기 모드 거칠기 재정의(42.5b절 RN6b)다.
+    ApplyViewModeSurface(surface);
     // ClearCoat 아래 법선(32.4절 RS9a2)은 직접광·sky가 같이 쓰도록 한 번 평가한다.
     surface.clearCoatBottomNormal = EvaluateMaterialClearCoatBottomNormal(inputs);
     EvaluateMaterialEyeCodes(inputs, surface);
@@ -100,7 +102,8 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
     float surfaceCoverage;
     EvaluateMaterialThinTranslucent(inputs, transmittanceColor, surfaceCoverage);
     const ThinTranslucentSurface thin = AccumulateThinTranslucent(
-        inputs.pixelNormal, inputs.cameraVector, MakeShadingParameters(surface).f0, direct.diffuse + sky.diffuse + voxelDiffuse,
+        inputs.pixelNormal, inputs.cameraVector, MakeViewShadingParameters(surface).f0,
+        direct.diffuse + sky.diffuse + voxelDiffuse,
         direct.specular + sky.specular, surface.emissive, opacity, transmittanceColor, saturate(surfaceCoverage));
     // 안개를 coverage만큼 더하고 표면 휘도를 안개 투과로 줄인다(UE :2262–2264).
     const float3 add = thin.coverage * fog.rgb + fog.a * thin.luminance * preExposure;

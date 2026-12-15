@@ -141,7 +141,7 @@ AI4b는 둘로 나눈다(AID39).
 | AI4b2 | decorator `ConeCheck`·`KeepInCone`·`DoesPathExist`·`IsAtLocation`·`ReachedMoveGoal`, task `RotateToFaceBlackboardEntry`, service `BtServiceBlackboardBase`·`DefaultFocus`(8.13절) | 8.13 |
 
 - **쓰는 기반**: AI4b1은 gameplay task(7장)와 경로 추종(39장), AI4b2는 focus(AiController — 39장)·navmesh 질의·경로 추종 도착 판정이다. AI4b1이 behavior tree를 task owner로 만들어야 MoveTo가 선다.
-- **들이지 않는 것**: IsAtLocation의 `ParametrizedAcceptableRadius`·`bUseParametrizedRadius`(UE `FAIDataProviderFloatValue` — 데이터 제공자는 EQS 단계 AI8), MoveTo의 경로 추종 직접 요청 갈래(UE 5.8 `MoveRequestID`는 늘 무효라 쓰이지 않는다 — task만 쓴다), MoveTo `OnMessage`의 `RepathFailed` 처리(같은 까닭 — 메시지를 기다리지 않는다), `bUseSelf`·`bUseSelfAsOrigin`·`bUseSelfAsObserved`(옛 에셋 대응 — 하위호환), 편집기 아이콘 이름·`GetErrorMessage`(Strata BT 편집기).
+- **들이지 않는 것**: IsAtLocation의 `ParametrizedAcceptableRadius`·`bUseParametrizedRadius`(UE `FAIDataProviderFloatValue` — 데이터 제공자와 함께 AI8a가 더한다, 11.12절), MoveTo의 경로 추종 직접 요청 갈래(UE 5.8 `MoveRequestID`는 늘 무효라 쓰이지 않는다 — task만 쓴다), MoveTo `OnMessage`의 `RepathFailed` 처리(같은 까닭 — 메시지를 기다리지 않는다), `bUseSelf`·`bUseSelfAsOrigin`·`bUseSelfAsObserved`(옛 에셋 대응 — 하위호환), 편집기 아이콘 이름·`GetErrorMessage`(Strata BT 편집기).
 
 ### 8.10 behavior tree task owner(AI4b1)
 

@@ -12,12 +12,14 @@ struct ScriptRegenerationPair {
     ObjectHandle fresh;
 };
 
-// 처리기 Restore들의 엔진 필드 결과다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.52절 c5b-D6 —
-// 처리기가 더한다). fields는 새 객체에 옮긴 엔진 필드 수, droppedFields는 버린 수(새 객체가 없는
-// 부분·새 타입에 없거나 모양이 다름·분리할 수 없는 모양)다.
+// 처리기 Restore 하나의 엔진 필드 결과다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.52절
+// c5b-D6· 32.56절 c5b2-D2 — 처리기가 더한다). fields는 새 객체에 옮긴 엔진 필드 수, droppedFields는
+// 버린 수(새 객체가 없는 부분·새 타입에 없거나 모양이 다름·참조 대상이 재생성되지 않고 끝남·분리할
+// 수 없는 모양), lostFields는 쓰기 실패로 잃은 수다.
 struct ScriptRegenerationRestoreReport {
     uint32 fields = 0;
     uint32 droppedFields = 0;
+    uint32 lostFields = 0;
 };
 
 // R3 reload가 instance를 새로 만들 때 엔진 쪽을 맡는 처리기다(Docs/Design/ScriptRuntime/

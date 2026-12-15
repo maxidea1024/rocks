@@ -5,7 +5,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // 메뉴 등록부 시험이다(Docs/Design/RocksStrata/25-MenuRegistry.ko.md — UE UToolMenus): 자리 규칙
 // 다섯과 늦게 온 대상·없는 대상, 등록 전 확장, 같은 이름(같은·다른 소유자), 소유자 놓기, 부모

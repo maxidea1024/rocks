@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetRuntime/AssetTypeHooks.h>
+#include <AssetRuntime/BulkData.h>
 #include <AssetRuntime/PackageAssetRemap.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -14,7 +15,8 @@
 // 아직 쓰이지 않았을 수 있으므로 쓰기 차례와 상관없이 원본에서 센다.
 //
 // 사용 예(세션이 쓰기 구간 동안 쥐고 집합 복제에 넘긴다):
-//   AssetDuplicateGroup group(allocator, registry, access, hooks, remapTable, &FindSource, &set);
+//   AssetDuplicateGroup group(allocator, registry, access, hooks, remapTable, &FindSource, &set,
+//                             &ReadSourceBulk);
 //   set.Duplicate(..., &group);
 //   // 복제 hook 안에서:
 //   auto record = context.group->Record(prototype, PrefabDuplicateRecordKind);
@@ -29,14 +31,21 @@ namespace rocks {
 // 모두 열려 있다). 열리지 않았으면 NotFound를 돌려준다.
 using AssetDuplicateSourceLookup = Result<ObjectHandle> (*)(void* user, AssetId original) noexcept;
 
+// 원본 id 패키지 저장소에서 bulk ref의 byte를 읽는다(세션이 만든다 — 기록 hook은 복제 sink가
+// 없으므로 원본 본문을 이 길로 읽는다, 16.39.2절 G1). 돌려준 byte는 그 원본 패키지가 열려 있는
+// 동안 유효하다. 열리지 않았으면 NotFound를 돌려준다.
+using AssetDuplicateBulkReader = Result<Span<const uint8>> (*)(void* user, AssetId original,
+                                                               const BulkDataRef& ref) noexcept;
+
 class ROCKS_ASSETRUNTIME_API AssetDuplicateGroup {
 public:
     // table은 원본 → 사본(from 오름차순, 중복 없음 — PackageAssetRemap.h 계약; 표를 만든 쪽이
-    // 검사한다)이고 묶음보다 오래 산다. lookup·user는 원본 대표 객체 찾기다.
+    // 검사한다)이고 묶음보다 오래 산다. lookup·user는 원본 대표 객체 찾기다. readBulk(기본값 없음,
+    // null이면 ReadSourceBulk는 NotFound)는 원본 bulk 읽기이고 user를 같이 쓴다.
     AssetDuplicateGroup(Allocator& allocator, ObjectRegistry& registry,
                         const ObjectAccessContext& access, const AssetTypeHookTable& hooks,
                         Span<const PackageAssetRemap> table, AssetDuplicateSourceLookup lookup,
-                        void* user) noexcept;
+                        void* user, AssetDuplicateBulkReader readBulk) noexcept;
     AssetDuplicateGroup(const AssetDuplicateGroup&) = delete;
     AssetDuplicateGroup& operator=(const AssetDuplicateGroup&) = delete;
     ~AssetDuplicateGroup() noexcept = default;
@@ -56,6 +65,12 @@ public:
     // 원본 찾기·타입 조회·hook의 오류. 실패한 기록은 담아 두지 않는다(다시 찾으면 다시 만든다).
     Result<const AssetDuplicateRecord*> Record(AssetId original, Guid kind) noexcept;
 
+    // original(묶음 원본) 패키지의 bulk ref byte다(기록 hook이 원본 본문을 읽는다). 돌려준 byte는
+    // 그 원본이 열려 있는 동안 유효하다. 오류: 표에 없는 원본 InvalidArgument, 읽기 길 없음
+    // NotFound, 읽기 오류 그대로.
+    Result<Span<const uint8>> ReadSourceBulk(AssetId original,
+                                             const BulkDataRef& ref) const noexcept;
+
 private:
     struct Entry {
         AssetId original{};
@@ -74,6 +89,7 @@ private:
     Span<const PackageAssetRemap> table_;
     AssetDuplicateSourceLookup lookup_;
     void* user_;
+    AssetDuplicateBulkReader readBulk_;
     Array<Entry> entries_;
 };
 

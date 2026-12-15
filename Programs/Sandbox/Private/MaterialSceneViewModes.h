@@ -37,4 +37,45 @@ using ViewModeSceneCheck = void (*)(bool, const char*) noexcept;
 // (gamma만 tone map — UE bGammaOnly). (b) Lit view의 같은 픽셀은 그 값과 다르다(조명이 들어감).
 void CheckViewModeScene(const ViewModeSceneReadback& run, ViewModeSceneCheck check) noexcept;
 
+// 장면 VO(보기 모드 재정의 — 42.5b절 RN6b)다. 안개·sky·반사 capture 없이 directional 광원 하나 아래
+// 상자 둘(0 M_LitConstant — 발광 있음, 1 M_LitOccluded — 발광 없는 DefaultLit)을 view 여섯으로
+// 그린다(SSR·AO 끔, 수동 노출). 엔진 기본 머티리얼은 보기 모드와 무관한 발광 격자라 쓰지 않는다.
+inline constexpr rocks::uint32 ViewOverrideSceneLitForward = 0;
+inline constexpr rocks::uint32 ViewOverrideSceneDetailForward = 1;
+inline constexpr rocks::uint32 ViewOverrideSceneDetailDeferred = 2;
+inline constexpr rocks::uint32 ViewOverrideSceneLightingOnlyForward = 3;
+inline constexpr rocks::uint32 ViewOverrideSceneReflectionsForward = 4;
+inline constexpr rocks::uint32 ViewOverrideSceneReflectionsDeferred = 5;
+inline constexpr rocks::uint32 ViewOverrideSceneViewCount = 6;
+inline constexpr rocks::uint32 ViewOverrideSceneBoxCount = 2;
+// 상자 앞면 가운데 평균을 내는 정사각형의 반 변(픽셀)이다.
+inline constexpr rocks::int32 ViewOverrideSceneProbeHalf = 6;
+
+// run readback이다: view마다 RGBA8 sRGB 행, 상자마다 앞면 가운데 픽셀(Lit view 투영 — view 여섯이
+// 같은 카메라다).
+struct ViewOverrideSceneReadback {
+    explicit ViewOverrideSceneReadback(rocks::Allocator& allocator) noexcept
+        : images{rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
+                 rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
+                 rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)} {
+    }
+
+    bool present = false;
+    rocks::IntVec2 size;
+    rocks::IntVec2 probes[ViewOverrideSceneBoxCount];
+    rocks::Array<rocks::uint8> images[ViewOverrideSceneViewCount];
+};
+
+// 장면 VO 대조다(상자 앞면 가운데 정사각형 평균, byte):
+// (a) Lighting Only의 두 상자가 같다(±1 — 확산 0.3·반사 0·정점 법선이라 머티리얼과 무관).
+// (b) Detail Lighting은 Forward+와 Deferred가 같고(±1), 상자마다 Lighting Only 이상이다(같은 확산
+// 0.3에
+//     F0 0.1 반사가 더해진다 — 거칠기는 재정의하지 않아 머티리얼마다 반사가 다르다).
+// (c) Lit은 두 상자가 다르다(머티리얼이 보인다).
+// (d) Reflections: 두 상자가 같고 두 경로가 같다(±1 — 직접광·확산이 빠지고 두 머티리얼의 같은 발광
+// 0.01만
+//     남는다, 반사 환경 없음), 상자마다 Lighting Only보다 4배 넘게 어둡다.
+void CheckViewOverrideScene(const ViewOverrideSceneReadback& run,
+                            ViewModeSceneCheck check) noexcept;
+
 } // namespace sandbox

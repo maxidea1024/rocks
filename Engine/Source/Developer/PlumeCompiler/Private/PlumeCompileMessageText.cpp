@@ -57,6 +57,21 @@ StringView PlumeCompileMessageText(PlumeCompileMessageCode code) noexcept {
         return "The {Name} node cannot have float based numeric input pins.";
     case PlumeCompileMessageCode::IntegerNumericInput:
         return "The {Name} node cannot have integer based numeric input pins.";
+    case PlumeCompileMessageCode::ScriptNotFound:
+        return "Function call missing FunctionScript and invalid signature ({Name})";
+    case PlumeCompileMessageCode::CallCycle:
+        return "Function call {Name} calls a script that is already being called";
+    case PlumeCompileMessageCode::CallInterfaceMismatch:
+        return "Function call is stale and needs to be refreshed.";
+    case PlumeCompileMessageCode::StaticSwitchSetDirectly:
+        return "A switch node pin exists but is being set directly using Set node! Please use the "
+               "stack UI to resolve the conflict. Output Pin: {Name}";
+    case PlumeCompileMessageCode::RapidIterationType:
+        return "Variable: {Name} cannot be a RapidIterationParameter input node because it isn't "
+               "a supported type";
+    case PlumeCompileMessageCode::RapidIterationFunctionParameter:
+        return "Variable: {Name} cannot be a function parameter because it is a "
+               "RapidIterationParameter type.";
     case PlumeCompileMessageCode::StaticSwitchOutOfRange:
         return "The static switch value {Name} has no matching case; the nearest case is used";
     case PlumeCompileMessageCode::PositionOperand:

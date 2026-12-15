@@ -499,22 +499,8 @@ Result<void> ScriptRuntime::ProbeDefaults(const detail::ScriptClassRecord& recor
 
     ObjectRegistry& registry = host_.Registry();
     const ObjectAccessContext& access = host_.Access();
-    // 클래스 기본값 레코드가 없는 클래스(소유 component — 선언 subobject 기본값 기록 모드는
-    // Unsupported, Docs/Design/ScriptRuntime/08-EI2f9.ko.md f9-D5)는 대조할 기준이 없다 — 원인을
-    // 남기고 건너뛴다.
-    if (auto lease = registry.Types().Acquire(record.id); lease && !record.owned.IsEmpty()) {
-        auto status = ClassifyClassDefaults(lease.Value(), *allocator_);
-        if (status && status.Value().availability == ClassDefaultsAvailability::WithoutRecord &&
-            status.Value().diagnostic.reason == ClassDefaultsReason::ManualFields) {
-            Log::Info(LogScriptRuntime,
-                      "Sparks class {Class}: class defaults check skipped, a class with owned "
-                      "components has no defaults record ({Reason})",
-                      record.name.View(),
-                      ClassDefaultsReasonName(status.Value().diagnostic.reason));
-            return Result<void>::Success();
-        }
-    }
-
+    // 소유 component가 있는 클래스도 클래스 기본값 레코드가 있다(런타임 참조 칸은 null — 28장
+    // 32.57절 c5b3-D5).
     auto probe = registry.NewObject<Object>(access, record.id);
     if (!probe) {
         // World registry는 WorldOnly 클래스(Sparks Actor·component)를 그 World의 생성으로만 만든다

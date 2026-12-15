@@ -6166,6 +6166,225 @@ void RunViewModeScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
+// 장면 VO(보기 모드 재정의 — 42.5b절 RN6b)다: 안개·sky·반사 capture 없이 directional 광원 하나 아래
+// 상자 둘(M_LitConstant, M_LitOccluded — 발광 없는 DefaultLit)을 view 여섯(Lit·Detail Lighting
+// 둘·Lighting Only·Reflections 둘)으로 그리고 둘째 프레임 표시 텍스처를 읽는다.
+constexpr render::RenderSceneId ViewOverrideSceneId{20, 1, 0};
+constexpr uint64 ViewOverrideSceneExportFrame = FirstFrame + 1;
+// 상자 중심 y(cm — 카메라 앞 양옆)와 광원 쪽 방향(앞면 −X를 비스듬히 비춘다)이다.
+constexpr double ViewOverrideSceneBoxOffsetY = 80.0;
+const Vec3d ViewOverrideSceneToLight(-0.6, 0.3, 0.75);
+constexpr double ViewOverrideSceneLightLevel = 3.0;
+
+void RunViewOverrideScene(graphics::Device& device, Allocator& allocator,
+                          render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                          render::ShaderSet& projectShaders,
+                          const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                          const MaterialMesh& cube, Array<render::RenderHandle>& removals,
+                          ViewOverrideSceneReadback& out) noexcept {
+    out.size = IntVec2(SceneSize, SceneSize);
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene VO renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId boxMaterials[ViewOverrideSceneBoxCount] = {
+        MaterialIdOf(TestMaterial::LitConstant), MaterialIdOf(TestMaterial::LitOccluded)};
+    render::RenderInstanceAdd instances[ViewOverrideSceneBoxCount];
+    Vec3d faceCenters[ViewOverrideSceneBoxCount];
+    for (uint32 box = 0; box < ViewOverrideSceneBoxCount; ++box) {
+        const Vec3d center =
+            SimpleSceneCubeCenter +
+            Vec3d(0.0, box == 0 ? -ViewOverrideSceneBoxOffsetY : ViewOverrideSceneBoxOffsetY, 0.0);
+        faceCenters[box] = center - Vec3d(SimpleSceneCubeHalf, 0.0, 0.0);
+        instances[box].id = render::RenderInstanceId{SlotHandle{box, 1}};
+        instances[box].desc.mesh = meshAdds[0].id;
+        instances[box].desc.localToWorld = Mat4d::Translation(center);
+        instances[box].desc.actorWorldPosition = center;
+        instances[box].desc.flags = render::RenderInstanceVisible;
+        instances[box].desc.sectionMaterials =
+            Span<const render::RenderMaterialId>(&boxMaterials[box], 1);
+    }
+
+    render::RenderLightDesc sun;
+    sun.kind = render::RenderLightKind::Directional;
+    sun.direction = ViewOverrideSceneToLight.TryNormalize().Value();
+    sun.tangent = (Vec3d(0.0, 0.0, 1.0) - sun.direction * Dot(Vec3d(0.0, 0.0, 1.0), sun.direction))
+                      .TryNormalize()
+                      .Value();
+    sun.color = Vec3d(ViewOverrideSceneLightLevel, ViewOverrideSceneLightLevel,
+                      ViewOverrideSceneLightLevel);
+    const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}}, sun};
+    render::ViewDesc views[ViewOverrideSceneViewCount];
+    views[ViewOverrideSceneLitForward].cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    views[ViewOverrideSceneLitForward].renderSize = out.size;
+    views[ViewOverrideSceneLitForward].bufferSize = out.size;
+    views[ViewOverrideSceneLitForward].post.antiAliasing = render::AntiAliasingMethod::None;
+    views[ViewOverrideSceneLitForward].post.ambientOcclusionIntensity = 0.0f;
+    views[ViewOverrideSceneLitForward].post.screenSpaceReflectionIntensity = 0.0f;
+    // view마다 노출이 달라지지 않게 수동 노출(EV100 0)이다(view 사이 픽셀 대조).
+    views[ViewOverrideSceneLitForward].post.exposureMethod = render::AutoExposureMethod::Manual;
+    views[ViewOverrideSceneLitForward].post.applyPhysicalCameraExposure = false;
+    const render::RenderViewMode modes[ViewOverrideSceneViewCount] = {
+        render::RenderViewMode::Lit,
+        render::RenderViewMode::DetailLighting,
+        render::RenderViewMode::DetailLighting,
+        render::RenderViewMode::LightingOnly,
+        render::RenderViewMode::Reflections,
+        render::RenderViewMode::Reflections};
+    const bool deferredViews[ViewOverrideSceneViewCount] = {false, false, true, false, false, true};
+    for (uint32 index = 0; index < ViewOverrideSceneViewCount; ++index) {
+        views[index] = views[ViewOverrideSceneLitForward];
+        views[index].id = render::ViewId{SlotHandle{index, 1}};
+        views[index].viewMode = modes[index];
+        views[index].renderPath =
+            deferredViews[index] ? render::RenderPath::Deferred : render::RenderPath::ForwardPlus;
+    }
+
+    for (uint64 frame = FirstFrame; frame <= ViewOverrideSceneExportFrame; ++frame) {
+        render::RendererFramePacket packet;
+        packet.scene = ViewOverrideSceneId;
+        packet.views = Span<const render::ViewDesc>(views, ViewOverrideSceneViewCount);
+        if (frame == FirstFrame) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds =
+                Span<const render::RenderInstanceAdd>(instances, ViewOverrideSceneBoxCount);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[ViewOverrideSceneViewCount] = {};
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, ViewOverrideSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, ViewOverrideSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == ViewOverrideSceneViewCount;
+            Check(ok, "scene VO applies, uploads and adds the scene passes of six views");
+            if (ok && frame == ViewOverrideSceneExportFrame) {
+                for (uint32 index = 0; ok && index < ViewOverrideSceneViewCount; ++index) {
+                    const render::GraphTexture texture = outputs[index].displayColor;
+                    auto handle =
+                        texture.IsNull()
+                            ? Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument)
+                            : graph.ExportTexture(texture);
+                    ok = handle.IsOk();
+                    exported[index] = handle ? handle.Value() : render::RenderHandle{};
+                }
+
+                Check(ok, "scene VO outputs export");
+                // 상자 앞면 가운데의 픽셀이다(Lit view 투영 — 모든 view가 같은 카메라).
+                for (const render::RenderViewResult& result : renderer.Views()) {
+                    if (result.view.id != views[ViewOverrideSceneLitForward].id) {
+                        continue;
+                    }
+
+                    for (uint32 box = 0; box < ViewOverrideSceneBoxCount; ++box) {
+                        const Vec3d relative = faceCenters[box] - result.view.cameraLocation;
+                        const Vec4d clip = result.view.translatedWorldToClip.TransformVector4(
+                            Vec4d(relative.x, relative.y, relative.z, 1.0));
+                        out.probes[box] =
+                            IntVec2(static_cast<int32>((clip.x / clip.w * 0.5 + 0.5) * out.size.x),
+                                    static_cast<int32>((0.5 - clip.y / clip.w * 0.5) * out.size.y));
+                    }
+                }
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene VO graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene VO frame");
+        if (ok && frame == ViewOverrideSceneExportFrame) {
+            const usize bytes = static_cast<usize>(SceneSize) * SceneSize * 4;
+            out.present = true;
+            for (uint32 index = 0; index < ViewOverrideSceneViewCount; ++index) {
+                out.present = out.present && ReadExported(device, handles, exported[index], bytes,
+                                                          out.images[index]);
+            }
+
+            for (uint32 box = 0; box < ViewOverrideSceneBoxCount; ++box) {
+                out.present = out.present && out.probes[box].x >= ViewOverrideSceneProbeHalf &&
+                              out.probes[box].x + ViewOverrideSceneProbeHalf <= out.size.x &&
+                              out.probes[box].y >= ViewOverrideSceneProbeHalf &&
+                              out.probes[box].y + ViewOverrideSceneProbeHalf <= out.size.y;
+            }
+
+            Check(out.present, "scene VO outputs read back with both boxes on screen");
+        }
+
+        for (const render::RenderHandle handle : exported) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+    }
+
+    close();
+}
+
 // 장면 SC(whole-scene 그림자 캐시 — 43.5c절 BW3a·43.5d절 BW3b)다: 수신 벽(정적), 정적 상자 A(spot
 // 근처 — point 영향 밖), Movable 상자 B, 그림자 spot·point·directional을 프레임 여덟로 그린다(추가,
 // 변경 없음, B 이동, A 이동, 변경 없음, directional 방향 변경, 변경 없음 둘). cacheEnabled가
@@ -14654,6 +14873,13 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                  *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
                                  content, cube, removals, viewModeRun);
                 CheckViewModeScene(viewModeRun, &Check);
+                // 장면 VO(보기 모드 재정의 — 42.5b절 RN6b): Detail Lighting·Lighting
+                // Only·Reflections.
+                ViewOverrideSceneReadback viewOverrideRun(allocator);
+                RunViewOverrideScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube, removals, viewOverrideRun);
+                CheckViewOverrideScene(viewOverrideRun, &Check);
             }
 
             // 장면 SC(whole-scene 그림자 캐시 — 43.5c절 BW3a): 캐시 켬·끔 run의 atlas·화면이 같다.

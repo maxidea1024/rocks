@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Error.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -17,8 +18,6 @@
 #include <World/World.h>
 #include <WorldTestFixtures/ScriptTagFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
-
-#include <initializer_list>
 
 // 엔진 태그 값 시험이다(Docs/Design/ScriptRuntime/18-EI5a.ko.md 22.5절 EI5a2a·EI5a2b): 엔진
 // tags::Tag·TagSet 필드(`Tag?`·`TagSet`)의 읽기·쓰기, native 인자·결과, 엔진 struct 멤버, 컨테이너

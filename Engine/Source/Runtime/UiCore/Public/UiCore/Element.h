@@ -429,6 +429,19 @@ public:
 
     virtual void OnFocusLost(uint32) noexcept;
 
+    // 초점을 쥔 채 이 요소(또는 조상)가 비활성이 되었거나(enabled 거짓) 다시 활성이 되었다
+    // (Docs/Design/UiToolkit 20.5절). 초점은 그대로라 OnFocusLost는 오지 않는다. 비활성인 동안
+    // 키는 이 요소를 건너뛴다 — 키 밖에서 오는 입력(IME 확정 등)을 받는 요소는 여기서 멈춘다.
+    // Application이 배치 전 정리에서 사용자마다 한 번씩 부른다. 기본은 아무것도 하지 않는다.
+    //
+    // 사용 예(EditableText — 비활성이 되면 조합을 버리고 IME를 끄며, 다시 활성이 되면 켠다):
+    //   void OnFocusHolderEnabledChanged(uint32 user, bool enabled) noexcept override {
+    //       if (!enabled) { CancelComposition(); service->Deactivate(*this); }
+    //       else { service->Activate(*this); }
+    //   }
+    // user는 초점을 쥔 사용자다. 알림 안의 SetFocus는 Busy로 거절된다.
+    virtual void OnFocusHolderEnabledChanged(uint32 user, bool enabled) noexcept;
+
     // 키보드 초점 외곽선을 켜고 끈다(Docs/Design/UiToolkit 9.1절 UW4f1). Application이 키보드·
     // 게임패드 이동으로 옮긴 초점에만 켠다. 여러 사용자가 같은 요소에 켤 수 있어 켠 수를 센다.
     // 켜져 있으면 자식과 OnPaintOverlay 뒤에 FocusOutlineBrush()를 요소 크기로 그린다.

@@ -80,8 +80,10 @@
     - 키는 초점 경로에서 막힌 부분을 건너뛴다. 막힌 부분은 루트에서 내려가 처음 만나는 비활성 Element와 그 아래 전부다(포인터 경로 자름과 같은 기준 — 위 `DisabledPath` 차이는 그대로). 그 위의 활성 조상이 preview·bubble로 키를 받는다.
     - navigation의 `OnNavigation` 걸음도 막힌 부분을 건너뛴다(UE는 비활성 위젯만 건너뛴다 — `SlateApplication.cpp` 3686행). 탐색은 보유자 자리에서 시작한다. Tab은 보유자 다음 Element로, 방향은 보유자 기하에서 훑는다.
     - 활성 조상 중 아무도 키를 처리하지 않으면 창 단계(20.7절)가 navigation으로 바꾼다. UE에서는 초점 경로 맨 위의 `SWindow`가 같은 일을 한다.
-    - `SetFocus`가 비활성 하위 트리를 거절하는 규칙은 그대로다. 쥐는 것은 이미 가진 초점뿐이다.
-    - 비활성 Element의 초점 외곽선은 그리지 않는다(활성이 돌아오면 원인대로 다시 그린다).
+    - `SetFocus`가 비활성 하위 트리를 거절하는 규칙은 그대로다. 쥐는 것은 이미 가진 초점뿐이다. UE `SetUserFocus`는 비활성 위젯에도 초점을 준다(47.6절 차이 표 `FocusDisabledDirect`).
+    - 비활성 Element의 초점 외곽선은 그리지 않는다(활성이 돌아오면 원인대로 다시 그린다). Application이 배치 전 정리(`ReleaseInactiveTargets`)에서 끄고 켠다.
+    - 보유자에게 활성 변화를 알린다(UP3b 리뷰 M1). 키는 막힌 부분을 건너뛰지만 키 밖에서 오는 입력(IME 기록 — 19.2절)은 문맥으로 바로 간다. 그래서 같은 정리에서 바뀔 때마다 사용자별로 한 번 `Element::OnFocusHolderEnabledChanged(user, enabled)`를 부른다(같은 대상에 `SetFocus`를 다시 해 활성으로 돌아와도 부른다). IME 기록을 적용하는 `ProcessTextInput`은 적용 전에 이 정리를 앞당겨, 같은 메시지 펌프에서 비활성이 된 보유자가 기록보다 먼저 멈춘다(UP3b 재리뷰 L2). 활성을 속성 묶음(`BindEnabled`)으로 정한 요소는 프레임의 묶음 평가에서 값이 바뀌므로, 그 전까지는 아직 활성이고 그 사이의 IME 기록을 받는다(값이 바뀌는 시점이 프레임이라는 묶음의 뜻 그대로다 — 즉시 막으려면 `SetEnabled`를 쓴다). 알림 안의 `SetFocus`는 Busy다. `EditableText`는 비활성이 되면 조합을 버리고(값을 바꾸지 않는다 — 확정하지 않는다) IME를 끄며, 다시 활성이 되면 켠다. UE는 비활성 편집 상자에도 IME 문맥이 남는다 — 비활성 입력란이 값을 바꾸지 않게 하는 Rocks 결정이다.
+    - Tab 순서 목록에 없는 초점(비활성 보유자, Tab 멈춤이 아닌 초점 요소)은 Tab 순서 자리(활성 자식 앞 순회)에 끼워 거기서 출발한다. UE `ToNextFocusedPath`도 초점 위젯 자리에서 출발한다.
 
 ### 20.6 속성 갱신과 보이기 묶기(UW8d)
 
@@ -112,11 +114,11 @@
   - `Application`이 키마다 방향·동작을 계산해 `KeyEvent`에 넣는다(Element는 Application을 모른다).
 - `InputAdapter`의 대체 변환을 지운다. Ctrl+F1 툴팁(UW4t, UE에 없음)은 처리 안 된 키 단계에 남긴다.
 - **창 초점과 창 단계 navigation(47장 UP3b).** UE 초점 경로 맨 위에는 늘 `SWindow`가 있고 창은 초점을 받을 수 있다(`SWindow.cpp` 1783행). 그래서 경로의 어떤 위젯도 처리하지 않은 Tab·방향키는 마지막에 창의 기본 `OnKeyDown`이 navigation으로 바꾼다. 빈 곳을 눌러 창이 초점을 가진 뒤의 Tab도 이 길로 안쪽 첫 위젯에 간다. Rocks에는 창 Element가 없으므로 `Application`에 다음을 넣는다.
-  - **창 초점.** 사용자별로 "요소 초점 없음"과 "창 초점"을 나눈다. 누름이 초점 가능한 Element를 찾지 못했고 그 사용자에게 요소 초점이 없으면 창 초점(원인 Pointer)이 된다. 요소 초점이 있으면 지금처럼 그 초점을 쥔다(9장 UW4f1 — 빈 곳을 누르면 초점은 두고 외곽선만 끈다. 편집 중인 값의 확정을 피하는 Rocks 결정이고, UE는 창이 초점을 가져간다. UP3b 장면에서 의도한 차이로 고정한다). `SetFocus(user, element)`는 창 초점을 요소 초점으로 바꾸고, `SetFocus(user, {})`(`ClearFocus`)는 둘 다 지운다. `GetFocus`는 창 초점에서 없음을 돌려주고, `HasWindowFocus(user)`가 창 초점을 알려 준다. 창 초점은 Application(창 하나)마다다.
-  - **창 단계.** 키 라우팅은 초점 경로 bubble → 전역 명령(`ProcessCommands(nullptr)`) → 창 단계 순서다. 창 단계는 처리되지 않은 KeyDown에 `KeyEvent::navigation`이 있고 사용자에게 요소 초점(비활성이 된 보유자 포함 — 20.5절)이나 창 초점이 있으면 그 방향으로 탐색한다. 찾지 못해도 키는 처리된 것이다(UE 창 응답과 같다). 전역 명령을 창 단계보다 먼저 보는 까닭: Rocks 전역 명령은 UE에서 창 아래 최상위 위젯의 명령 목록에 해당한다.
-  - **창에서 시작하는 탐색.** 창 초점의 Next는 트리 순서 첫 Element, Previous는 마지막 Element로 간다(UE `ToNextFocusedPath`가 창에서 `MoveFocus`). 방향은 UP3b 덤프 결과를 따른다(UE는 창 사각형에서 hit grid를 훑는다).
+  - **창 초점.** 사용자별로 "요소 초점 없음"과 "창 초점"을 나눈다. 누름이 초점 가능한 Element를 찾지 못했고 그 사용자에게 요소 초점이 없으면 창 초점(원인 Pointer)이 된다. 요소 초점이 있으면 지금처럼 그 초점을 쥔다(9장 UW4f1 — 빈 곳을 누르면 초점은 두고 외곽선만 끈다. 편집 중인 값의 확정을 피하는 Rocks 결정이고, UE는 창이 초점을 가져간다. UP3b 장면에서 의도한 차이로 고정한다). 그렇게 쥔 초점이 같은 누름의 관찰자(바깥 누름으로 닫히는 메뉴 — 20.15절)로 경로를 잃었거나 이미 만료됐으면 누름 처리 끝에서 지우고 창 초점을 준다(UE에서는 창이 초점을 가져가 메뉴가 닫힌다). 창 초점은 scope 없는 라우팅(`RoutePointer`)의 누름만 만든다. scope 라우팅(`RoutePointerWithin` — 활성 화면·팝업)의 누름은 요소 초점을 지울 수는 있어도 창 초점을 만들지 않는다(UP3b 리뷰 H1·H2 — 아래 창 단계). 초점을 비우는 알림(`OnFocusLost`) 안에서 다른 요소에 초점을 주었으면 창 초점은 주지 않는다(요소 초점과 창 초점은 함께 있지 않다). `SetFocus(user, element)`는 창 초점을 요소 초점으로 바꾸고, `SetFocus(user, {})`(`ClearFocus`)는 둘 다 지운다. `GetFocus`는 창 초점에서 없음을 돌려주고, `HasWindowFocus(user)`가 창 초점을 알려 준다(`GetFocusCause`는 Pointer). 창 초점은 Application(창 하나)마다다. 입력 초기화(`ResetInput` — 창이 OS 초점을 잃음)는 요소 초점과 함께 창 초점도 지운다.
+  - **창 단계.** 키 라우팅은 초점 경로 bubble → 전역 명령(`ProcessCommands(nullptr)`) → 창 단계 순서다. 창 단계는 처리되지 않은 KeyDown에 `KeyEvent::navigation`이 있고 사용자에게 요소 초점(비활성이 된 보유자 포함 — 20.5절)이나 창 초점이 있으면 그 방향으로 탐색한다. 찾지 못해도 키는 처리된 것이다(UE 창 응답과 같다). 요소 초점의 창 단계는 scope 라우팅(`RouteKeyWithin` — 팝업·modal·활성 화면)에서도 돌고 scope가 그 창이다. 창 초점의 창 단계는 scope 없는 라우팅에서만 돈다. scope 라우팅이면 처리 안 됨으로 돌려 범위의 주인이 정한다 — UiScreens 화면의 원하는 초점 대상(20.8절 초기 초점)과 GameAndMenu의 게임 입력(Tab·방향키·D-pad)이 창 초점에 삼켜지지 않는다(UP3b 리뷰 H1·H2). 전역 명령을 창 단계보다 먼저 보는 까닭: Rocks 전역 명령은 UE에서 창 아래 최상위 위젯의 명령 목록에 해당한다.
+  - **창에서 시작하는 탐색(UP3b 덤프로 정함).** 창 초점의 Next는 Tab 순서 첫 Element로 간다(UE와 같다 — `ToNextFocusedPath`가 창에서 첫 초점 가능 자손으로 넓힌다). Previous는 마지막 Element로 간다. UE는 잎(창)에서 Previous면 `MoveFocus`가 false라 창에 머문다(`WidgetPath.cpp` 172–181행). Rocks는 Shift+Tab도 Tab의 정확한 역이 되게 한다(UP3a `TabNested`와 같은 결정 — 47.6절 차이 표 `WindowFocusShiftTab`). 방향키는 출발 기하가 없어 옮기지 않고 처리된 것으로 끝난다(UE와 같다 — 덤프 `WindowFocusArrows`). 창 초점은 scope 없는 라우팅만 쓰므로 첫·마지막은 Application 루트 안에서 고른다.
   - 초점이 아예 없으면(입력 전, `ClearFocus` 뒤) 키는 지금처럼 위젯 경로·창 단계 없이 전역 명령만 본다. UE도 사용자 초점 경로가 비면 아무 위젯도 키를 받지 않는다.
-  - 창 활성화로 생기는 UE 창 초점(`EFocusCause::WindowActivate`)은 Rocks 입력에 창 활성화 사건이 없어 UP3b에서 함께 정한다(활성화 때 요소 초점이 없으면 창 초점).
+  - 창 활성화로 생기는 UE 창 초점(`EFocusCause::WindowActivate`)은 후속으로 둔다(UP3b 결정). Rocks 입력(`InputEventType`)에는 OS 초점을 잃는 `FocusLost`만 있고 얻는 사건이 없다. Input에 창 활성화 사건이 생기면 InputAdapter가 그때 요소 초점이 없는 사용자에게 창 초점을 준다. 그 전까지 창 초점은 누름으로만 생긴다. Application에는 사용자를 지우는 API가 없어 사용자별 창 초점은 `ResetInput`·`SetFocus`로만 끝난다. 사용자 제거(패드 끊김의 사용자 반납 등)가 생기면 그때 요소 초점과 함께 지운다(UP3b 리뷰 L3 — 후속).
 - **회귀 시험.** 메뉴(구분선·하위 메뉴·Tab)·목록 선택·스크롤·슬라이더의 키보드 동작을 이 단계 전 시험과 같은 결과로 확인한다.
 
 ### 20.8 게임패드·초기 초점(UW8e2 — UW8a·UW8e1 뒤)
@@ -127,7 +129,7 @@
 - `ScreenInputRouter`의 직접 `Navigate`·Enter 합성을 지운다. 확인·뒤로는 `NavigationConfig` 동작으로 처리한다(South = 확인, East = 뒤로 — UE `Virtual_Gamepad_Accept`·`Back`). 키를 보던 분기(메뉴 닫기 Escape, 콤보 고르기 Enter, 메뉴 팝업 preview)는 동작이나 패드 버튼으로 판정한다. 순서는 키보드와 같이 화면 action 매핑이 먼저다.
 - 끊긴 패드와 UI가 받지 않는 입력(Game 모드, 매핑·초기 초점이 소비)의 뗌은 초점 경로에 누름 취소(`OnKeyCancelled`)로 보낸다. 뗌으로 보내면 버튼이 눌린다.
 - 스틱을 민 채 이벤트가 오지 않아도(backend는 상태가 바뀔 때만 보낸다) `PrepareLayout`이 프레임마다 반복을 잇는다(UE는 analog를 매 tick 보낸다).
-- **초기 초점.** UE Slate는 초점이 없으면 아무것도 하지 않고, 게임 UI는 화면 활성화 때 원하는 초점 대상에 초점을 준다(UE `UUserWidget::DesiredFocusWidget`, CommonUI `GetDesiredFocusTarget`). Rocks도 `Application`은 초점 없는 navigation을 하지 않는다. 대신 UiScreens 화면이 활성화될 때와 초점이 사라진 채 navigation·확인 입력이 올 때 화면의 원하는 초점 대상에 초점을 준다. 지금 Navigation.cpp 66행의 "첫 후보" 동작은 이 정책으로 옮긴다.
+- **초기 초점.** UE Slate는 초점이 없으면 아무것도 하지 않고, 게임 UI는 화면 활성화 때 원하는 초점 대상에 초점을 준다(UE `UUserWidget::DesiredFocusWidget`, CommonUI `GetDesiredFocusTarget`). Rocks도 `Application`은 초점 없는 navigation을 하지 않는다(창 초점의 창 단계 — 20.7절 — 는 scope 없는 라우팅만이라 화면 라우팅에는 닿지 않는다). 대신 UiScreens 화면이 활성화될 때와 초점이 사라진 채 navigation·확인 입력이 올 때 화면의 원하는 초점 대상에 초점을 준다. 지금 Navigation.cpp 66행의 "첫 후보" 동작은 이 정책으로 옮긴다.
 
 ### 20.9 방향 탐색 UE 규칙(UW8f — UW8b·UW8c·UW8e1 뒤)
 
@@ -231,6 +233,7 @@
   - cache root 빠른 경로를 다시 쓰고, volatile Element만 다시 그린다.
   - volatile 여부 변경(`SetVolatile`·`SetForceVolatile`)은 그 Element만 Paint로 무효화한다(UE `SWidget::Invalidate`가 Volatility를 PaintAndVolatility로 넓히고 fast path는 그 위젯의 `UpdateFastPathVolatility`만 한다 — SWidget.cpp 1317–1359행). 그리기 계획 revision은 올리지 않는다. 대신 자신과 조상의 volatility revision을 올린다. cache root는 계획이 같고 volatility revision만 다르면 다시 기록하지 않고 항목의 `everyFrame`(자기 volatile 또는 부모 본문 항목의 `everyFrame`)과 volatile 목록만 트리 순서로 다시 계산한다. 형제는 다시 그리지 않는다. 다시 비volatile이 된 Element는 Paint 무효화로 한 번 더 기록되어 캐시에 최신 모양이 남는다.
   - 기본 경로(창 전체 cache 꺼짐)의 다시 그린 Element 수를 센다.
+  - **RenderTransform 변경(47장 UP4b에서 정함).** UE는 그 위젯에 `Layout | RenderTransform`을 걸고(`SWidget.cpp` 191행) fast path가 원하는 크기와 상관없이 부모에 Layout을 건다(`WidgetProxy.cpp` 164행 — 자식 기하는 부모 ArrangeChildren으로만 다시 얻는다). Rocks는 원하는 크기를 다시 재지 않고 배치만 다시 한다(`InvalidateArrangement` — 조상 사슬이 다시 배치하고 할당이 같은 형제는 건너뛴다). render 변환은 원하는 크기를 바꾸지 않으므로 결과 기하는 같고 처리 횟수만 다르다(의도한 차이 — 시험 `UiFramework_ParityRenderTransformRearrangesWithoutMeasure`).
   - 보이기 묶음 평가 순서(20.6절)와 Hidden 하위 트리 갱신을 본다.
 - **UV3 입력 라우팅.**
   - 전처리기 구간과 capture를 본다.
@@ -238,7 +241,7 @@
   - 보이기 5종과 겹친 layer를 본다.
   - 비활성 경로 자름(20.5절)과 툴팁의 비활성 무시를 본다.
   - 팝업 바깥 클릭과 IME 조합 중 게임 전처리기를 본다.
-  - modal 창은 기능이 생길 때(지금은 없음) 더한다.
+  - modal 창은 41.3절 모달 창 시험이 본다.
   - UE와 다르게 정한 것(47장 UP2a 덤프에서 확인, 47.6절 차이 표):
     - **capture는 잡은 버튼의 뗌에서 풀린다.** UE는 위젯이 `FReply::ReleaseMouseCapture`를 돌려줄 때까지 capture를 쥔다(뗌을 처리해도 풀지 않는다). 풀기를 잊은 위젯이 다음 입력을 모두 가두는 일을 막으려고 Rocks는 잡은 버튼의 뗌에서 푼다(`PointerReply::capture` 계약). 뗌 reply가 capture를 다시 요청하면 쥔 채 둔다(25.8절 스포이드). 그래서 뗌 뒤에도 쥐는 UE 동작이 필요한 요소는 뗌 reply에서 capture를 요청한다.
     - **이미 초점을 가진 요소에 다시 `SetFocus`하면 원인·외곽선을 새 원인으로 바꾼다.** UE `SetUserFocus`는 같은 위젯이면 아무것도 바꾸지 않는다(SlateApplication.cpp 3026–3032행). Rocks 외곽선은 마지막 입력을 따르기로 정했다(9장 UW4f1 — 빈 곳·초점 요소를 누르면 외곽선을 끄고, 키보드로 연 메뉴는 복원에 외곽선을 잇는다).
@@ -253,10 +256,9 @@
   - `OnNavigation` 경계와 기하 navigation(20.9절)을 본다.
   - 규칙 6종, 사용자 2명, 비활성·접힘 Element 포함 장면을 본다.
 - **구현(UW8i) — 남은 항목.** 시험은 `BehaviorParityTests`(UV2 같은 값·보이기·크기 불변·cache root·volatile·기본 경로, UV3 tunnel·bubble·보이기 5종, UV4 Explicit·Custom·사용자 둘·tab 순서)와 단계별 시험(`FrameClockTests`·`HitOrderTests`·`DisabledHitTests`·`VisibilityBindingTests`·`KeyNavigationTests`·`NavigationSearchTests`·`StyleRegistryTests`)이다. 다음은 이 단계에서 시험하지 못했다.
-  - 전처리기 구간과 IME 조합 중 게임 전처리기: 이 단계 때는 전처리기가 없었다. 전처리기는 44장에서 `Application::AddInputPreprocessor`로 들어왔다. 처리·미처리 구간은 47장 UP2 UE 실행 기준값으로 시험한다. IME 조합 중 게임 전처리기는 UE 화면 없는 실행에서 조합을 만들 수 없어 소스 근거 기준값으로 남긴다(47.7절).
-  - RenderTransform 변경: 지금은 자기 배치만 다시 한다(부모 재측정 없음). UE 무효화 사유 정규화(`EInvalidateWidgetReason`)와 대조해 부모 Layout이 맞는지 정한 뒤 시험한다.
-  - modal 창: 기능이 생길 때 더한다.
-- **UE 실행 기준값(UD6).** UE 5.8로 빌드한 덤프 프로그램 결과는 UE 빌드 환경이 필요해 이 단계에서 만들지 않는다. 소스 근거 기준값만 둔다. 덤프는 UT1 판정 때 한다(10장 위험 목록에 남긴다). 설계는 47장이다.
+  - 전처리기: 44장 `Application::AddInputPreprocessor`의 처리·미처리는 47장 UP2 UE 실행 기준값으로 시험했다. UE 등록 구간과 "전처리기는 문자 입력을 보지 않음"은 48장 UC3이다(IME 조합 중 게임 전처리기 — UE 화면 없는 실행에서 조합을 만들 수 없어 Rocks 시험만 둔다, 47.7절).
+  - modal 창: 41.3절 모달 창이 들어왔다. 소유 창 입력 막기·쌓기는 `UiWindowHost_ModalWindowBlocksOwnerInputAndStacks` 등이 본다.
+- **UE 실행 기준값(UD6).** 47장 UP0–UP4에서 UE 5.8.4 덤프 기준값을 받았다(10장 UR9 해소). 다른 항목은 47.6절 표가 의도한 차이로 받는다. UT1 판정은 9.1절이다.
 
 ### 20.13 단계
 
@@ -314,14 +316,14 @@
   - 바깥 누름은 아래 위젯 경로로 간다(`RoutePointerDownEvent`). 그 뒤 누름 처리기가 초점을 바꾸지 않았으면 누른 경로의 가장 안쪽 초점 가능 위젯(없으면 창)이 초점을 받는다(SlateApplication.cpp 5485–5505행).
   - 메뉴 내용 감싸개(`SMenuContentWrapper::OnFocusChanging`, MenuStack.cpp 165–171행)가 초점이 메뉴를 떠난 것을 알리고, `FMenuStack::OnMenuContentLostFocus`(752–790행)가 새 초점이 모든 메뉴 밖이면 메뉴 stack 전부를 닫는다(`DismissAll`). 새 초점이 어떤 메뉴 안이면 그 메뉴 아래의 하위 메뉴만 닫는다.
   - 콤보 버튼은 누를 때 연다(`SComboButton` `ClickMethod(MouseDown)`, 54행). 열린 동안 콤보를 누르면 `ShouldOpenDueToClick`(SMenuAnchor.cpp 660–663행)이 거짓이라 닫고 다시 열지 않는다.
-  - 메뉴 항목은 뗄 때 실행한다. 고른 뒤 닫히는 메뉴(기본)의 항목 버튼은 `EButtonClickMethod::MouseUp`, 닫히지 않는 메뉴는 `DownAndUp`이다(`SMenuEntryBlock.cpp` 485–495·788–796행). 누른 채 끌어 다른 항목에서 떼면 그 항목이 실행된다.
+  - 메뉴 항목은 뗄 때 실행한다. 고른 뒤 닫히는 메뉴(기본)의 항목 버튼은 `EButtonClickMethod::MouseUp`, 닫히지 않는 메뉴는 `DownAndUp`이다(`SMenuEntryBlock.cpp` 485–495·788–796행). `MouseDown` 버튼(여는 버튼)은 capture하지 않고(`SButton.cpp` 361–367행 — 그 밖의 방식만 capture, 374–375행) 커서가 떠나면 눌림을 푼다(`OnMouseLeave` 551–556행). 그래서 메뉴 막대·콤보에서 누른 채 끌어 항목 위에서 떼면 뗌이 그 항목에 가고, `MouseUp` 항목은 누름 없이도 hover 중이면 실행한다(403–445행). 같은 메뉴 안에서 항목 A를 누르고 B에서 떼면 A가 capture를 쥐어 뗌이 A로 가고, A 위가 아니라 실행하지 않는다.
 - **Rocks 규칙.**
   - 메뉴 층(`MenuPopupLayer`)은 창을 덮지만 자신은 hit되지 않는다(`SelfHitTestInvisible`). 메뉴 내용만 hit되고, 메뉴 밖은 아래 요소가 hover·누름을 받는다.
   - 바깥 누름 닫기는 anchor 설정 `MenuAnchor::SetCloseOnOutsidePress(bool)`다(기본 켬, 옛 `SetCatchOutsidePresses`). 켠 anchor는 메뉴가 열린 동안 `Application` 누름 관찰자를 붙이고, 닫히면 뗀다. 메뉴 막대 버튼·초점을 받지 않는 팝업(편집 상자 오류 표지, 제안 목록)은 끈다 — 메뉴 막대 메뉴는 막대 관찰자가 닫는다. 하위 메뉴 행은 켠다 — 부모 메뉴 안의 다른 곳(하위 메뉴 행과 하위 메뉴 밖)을 누르면 하위 메뉴만 닫힌다(UE `OnMenuContentLostFocus`가 새 초점이 든 메뉴 아래 하위 메뉴만 닫는 것과 같다).
   - **누름 관찰자(`Application::AddPressObserver`)는 누름을 경로로 보낸 뒤 부른다.** capture가 없는 실제 누름(`Down`)마다, 경로 라우팅과 누름 초점(20.12절)을 마친 뒤 부른다. 소비하지 않는다(누름은 이미 갔다). 인자는 **누름 경로**다 — 라우팅 **전에** 잡은 맞은 요소와 그 부모들(창 루트까지)이고, 팝업 층(메뉴·툴팁 — `Overlay`가 품은 팝업)에 닿으면 그 층을 연 요소로 건너가 이어 간다. 라우팅 중 처리기가 메뉴를 닫거나 요소를 떼어도 경로는 바뀌지 않는다(항목을 누르는 순간 메뉴가 닫혀 층이 해제되면 그 뒤 부모 사슬로는 판정할 수 없다 — 리뷰 M1). 맞은 요소가 없으면 빈 경로로 부른다. 경로를 만들지 못하면(메모리) 오류를 남기고 이번 누름은 알리지 않는다(바깥 닫기가 빠질 뿐 잘못 닫지 않는다). 라우팅 중에 붙인 관찰자는 이번 누름을 받지 않는다 — 그 누름이 연 메뉴(다른 노드 위 오른쪽 클릭의 문맥 메뉴)를 바로 닫지 않게 한다. 같은 anchor가 닫고 다시 열면(`OpenAt`) 새 관찰자라 이번 누름을 받지 않는다. 알림 중에 붙인 관찰자(관찰자 안 닫기가 초점을 되돌려 연 팝업)도 거절하지 않고 알림이 끝난 뒤 붙는다 — 이번 누름은 받지 않는다.
   - **메뉴 stack 안 판정.** 누름 경로에 anchor 자신이나 그 메뉴 층이 있으면 안이다. 경로가 팝업 층에서 그 층을 연 요소로 건너가므로 하위 메뉴·메뉴 안 콤보가 연 메뉴 안 누름도 부모 메뉴 안이다(UE `FindMenuInWidgetPath`). 그 밖은 밖이다.
-  - **anchor 누름.** anchor를 누른 것은 안으로 보고 anchor 활성이 열고 닫는다. **여는 버튼**(`ComboButton`·`ToolBarComboButton`·`ActionButton` 콤보·`ColorPaletteCombo`·`MenuBarButton`)의 마우스 활성은 누를 때다(`ButtonClickMethod::Down` — UE `SComboButton` `ClickMethod(MouseDown)`). 열린 동안 누르면 닫고 다시 열지 않는다(UE `ShouldOpenDueToClick`과 같은 결과). 터치는 뗄 때 활성이다(끌어 스크롤과 겹치지 않게) — 누름은 안이라 닫지 않고, 뗄 때 닫는다. `MenuAnchor` 기본과 그 밖의 하위 클래스(`ActionButton` 누름 모드·`ColorPickerButton`·`ChordEditBox`)는 `Button` 기본(누르고 뗌)이다 — 누른 채 벗어나 취소할 수 있다.
-  - **메뉴 항목.** `MenuRow`의 마우스 활성은 뗄 때다(`ButtonClickMethod::Up` — UE 고른 뒤 닫히는 메뉴 항목의 `MouseUp`). 누름에서 실행해 메뉴를 닫으면 이어지는 뗌이 메뉴가 있던 자리 아래 요소로 가서(짝 없는 뗌 — `Up` 활성 버튼은 눌림) 뚫고 클릭이 된다. 누른 채 끌어 다른 항목에서 떼면 그 항목이 실행된다(UE와 같다). 터치는 뗄 때다(누르고 뗌).
+  - **anchor 누름.** anchor를 누른 것은 안으로 보고 anchor 활성이 열고 닫는다. **여는 버튼**(`ComboButton`·`ToolBarComboButton`·`ActionButton` 콤보·`ColorPaletteCombo`·`MenuBarButton`)의 마우스 활성은 누를 때다(`ButtonClickMethod::Down` — UE `SComboButton` `ClickMethod(MouseDown)`). `Down` 활성은 capture하지 않고 커서가 버튼을 떠나면 눌림을 푼다(UE와 같다 — UP2c 리뷰 M1). 터치 누름은 활성 방식과 상관없이 capture한다. Rocks 터치에는 hover·이탈이 없어 이탈로 눌림을 풀 수 없기 때문이다(UE는 터치에도 이탈을 만든다 — UP3b 리뷰 M3. 47장 덤프는 터치 사건이 없어 의도한 차이를 여기 적는다). 그래서 터치로 누른 채 끌어 메뉴 항목에서 떼는 조작은 없다. 터치가 끝날 때 이탈을 보내게 되면(UE처럼) 마우스와 같은 capture 없는 Down으로 맞춘다(후속). 열린 동안 누르면 닫고 다시 열지 않는다(UE `ShouldOpenDueToClick`과 같은 결과). 터치는 뗄 때 활성이다(끌어 스크롤과 겹치지 않게) — 누름은 안이라 닫지 않고, 뗄 때 닫는다. `MenuAnchor` 기본과 그 밖의 하위 클래스(`ActionButton` 누름 모드·`ColorPickerButton`·`ChordEditBox`)는 `Button` 기본(누르고 뗌)이다 — 누른 채 벗어나 취소할 수 있다.
+  - **메뉴 항목.** `MenuRow`의 마우스 활성은 뗄 때다(`ButtonClickMethod::Up` — UE 고른 뒤 닫히는 메뉴 항목의 `MouseUp`). 누름에서 실행해 메뉴를 닫으면 이어지는 뗌이 메뉴가 있던 자리 아래 요소로 가서(짝 없는 뗌 — `Up` 활성 버튼은 눌림) 뚫고 클릭이 된다. 여는 버튼에서 누른 채 끌어 항목 위에서 떼면 그 항목이 실행된다. 누름 없는 뗌은 마우스면 뗀 사용자의 hover 중일 때만(UE `IsHovered` — `Application::IsHovered(element, user)`, UP3b 리뷰 L4), 터치면 기하 안일 때 실행한다(UP2c 리뷰 L1 — 커서 아래에 열린 메뉴의 뗌이 이동 없이 항목을 실행하지 않는다). 같은 메뉴 안에서 다른 항목을 누르고 끌어 떼면 누른 항목이 capture해 아무것도 실행하지 않는다(UE와 같다). 터치는 뗄 때다(누르고 뗌).
   - 메뉴 막대(`MenuBar`)·서랍 막대(`DrawerBar`) 관찰자도 같은 순서다. 바깥 누름은 닫기만 하고 누름은 아래 요소에 간다. 막대 위 누름은 막대 버튼이 처리한다(지금과 같음). 메뉴 막대는 누름 경로에 막대나 열린 메뉴 안 요소가 있으면 안이다. 서랍은 누름 경로에 서랍이나 막대가 있으면 안이다(서랍 안에서 연 문맥 메뉴의 누름 — 항목이 그 누름에서 메뉴를 닫아도 안이다). 전에는 "열린 메뉴가 있으면 메뉴 몫"으로 건너뛰었는데, 누름 뒤 순서에서는 서랍 밖 누름이 메뉴만 닫고 서랍을 남기므로 바꾼다(UE는 초점이 서랍과 메뉴 밖으로 가 둘 다 닫힌다).
   - **초점.** 누른 요소가 누름 초점(20.12절)으로 초점을 받은 뒤 메뉴가 닫히므로, 닫힘의 초점 되돌림(초점이 메뉴·막대 안이거나 트리에서 떨어졌을 때만 — UW7c R1)은 일어나지 않는다. 초점을 받지 않는 곳을 누르면 Rocks는 초점을 그대로 두므로(UE는 창이 받는다 — 47.6절 `WindowFocusReason`) 메뉴 안에 남은 초점을 되돌림이 메뉴를 열기 전 초점으로 돌린다.
 - **UE와 다르게 정한 것.**

@@ -3,6 +3,12 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 293(2026-12-15): EI6c5c2 구현(28장 32.59절 — 처리기 component 단독 재생성, 소유 Actor와 함께면 Unsupported, 같은 Actor 여러 component의 자리 계산).
+- 개정 292(2026-12-15): EI6c5b3a·c5b3b 구현(28장 32.58절 — 임시 인스턴스 칸(기반 위치 미기록)·칸 필드 null encode·PathTarget::Raw(참조 쓰기 Unsupported)·SubobjectHookUnsupported·host 기록 모드·ProbeDefaults 건너뛰기 제거).
+- 개정 291(2026-12-15): EI6c5b3 상세(28장 32.57절 — 소유 component가 있는 Sparks 클래스의 기본값 레코드: 임시 인스턴스 칸·칸 필드 원본 encode·PathTarget::Raw·host 기록 모드, c5b3a·c5b3b).
+- 개정 290(2026-12-15): EI6c5b2 c5a2·c5b 리뷰 반영(28장 32.56절 — 참조 필드 단위 쓰기·잃은 필드 수·생성 끝 집계·다시 묶기 되돌리기, EI6c5b3 기본값 레코드 남김).
+- 개정 289(2026-12-15): EI6c5c1 구현(28장 32.55절 — World component 재생성 API·AddComponentAt 자리 삽입).
+- 개정 288(2026-12-15): EI6c5c 상세(28장 32.54절 — 실행 중 더한 component: 단독 재생성(UE ReplaceObjectHelper)·World component 재생성 API·Actor graph의 실행 중 부분, c5c1–c5c3).
 - 개정 287(2026-12-15): EI6c5b 구현(28장 32.53절 — Core `AssignDetachedValues`(상자 다시 묶기), World 재생성 기록의 엔진 필드 분리·쓰기, 보고).
 - 개정 286(2026-12-15): EI6c5b 정정(28장 32.52절 — 엔진 필드 분리·쓰기는 World 재생성 기록, 엔진 상태·이벤트 필드 제외, Core `AssignDetachedValues` 대상 하나, 보고 경로).
 - 개정 285(2026-12-15): EI6c5a2 리뷰 반영(28장 32.51절 — 제자리 R2의 소유 Ref 옮김, 보관 놓기 수거, 표지 정리, 새 클래스 동결, 짝 보고).

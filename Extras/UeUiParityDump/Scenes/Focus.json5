@@ -199,6 +199,9 @@
         {id: 'focus', kind: 'focus', node: 'g2'},
         {id: 'right', kind: 'keyDown', key: 'Right'},
         {id: 'rightUp', kind: 'keyUp', key: 'Right'},
+        {id: 'refocus', kind: 'focus', node: 'g2'},
+        {id: 'tab', kind: 'keyDown', key: 'Tab'},
+        {id: 'tabUp', kind: 'keyUp', key: 'Tab'},
       ],
     },
     {
@@ -303,7 +306,7 @@
               {
                 id: 'g1',
                 type: 'Probe',
-                props: {size: [30, 20], focusable: true, navigation: {Right: {rule: 'Explicit', target: 'out'}, Left: {rule: 'Explicit', target: 'plain'}}},
+                props: {size: [30, 20], focusable: true, navigation: {Right: {rule: 'Explicit', target: 'out'}, Left: {rule: 'Explicit', target: 'plain'}, Next: {rule: 'Explicit', target: 'out'}}},
                 slot: {rule: 'Auto'},
               },
               {id: 'g2', type: 'Probe', props: {size: [30, 20], focusable: true}, slot: {rule: 'Auto'}},
@@ -320,10 +323,14 @@
         {id: 'toPlainUp', kind: 'keyUp', key: 'Left'},
         {id: 'toOut', kind: 'keyDown', key: 'Right'},
         {id: 'toOutUp', kind: 'keyUp', key: 'Right'},
+        {id: 'refocus', kind: 'focus', node: 'g1'},
+        {id: 'tab', kind: 'keyDown', key: 'Tab'},
+        {id: 'tabUp', kind: 'keyUp', key: 'Tab'},
       ],
     },
     {
-      // Custom: 위임이 돌려준 마디로 간다. 경계를 보지 않는다.
+      // Custom: 위임이 돌려준 마디로 간다. 경계를 보지 않는다. 초점 받지 않는 마디를 돌려주면 UE는 그대로
+      // 초점을 주고 Rocks는 옮기지 않는다(47.6절 차이 표).
       id: 'RuleCustom',
       window: [200, 60],
       root: {
@@ -337,11 +344,12 @@
               {
                 id: 'g1',
                 type: 'Probe',
-                props: {size: [30, 20], focusable: true, navigation: {Right: {rule: 'Custom', target: 'out'}, Next: {rule: 'Custom', target: 'out'}}},
+                props: {size: [30, 20], focusable: true, navigation: {Right: {rule: 'Custom', target: 'out'}, Next: {rule: 'Custom', target: 'out'}, Left: {rule: 'Custom', target: 'plain'}}},
                 slot: {rule: 'Auto'},
               },
               {id: 'g2', type: 'Probe', props: {size: [30, 20], focusable: true}, slot: {rule: 'Auto'}},
               {id: 'out', type: 'Probe', props: {size: [30, 20], focusable: true}, slot: {rule: 'Auto'}},
+              {id: 'plain', type: 'Probe', props: {size: [30, 20]}, slot: {rule: 'Auto'}},
             ],
           },
         ],
@@ -354,6 +362,9 @@
         {id: 'refocus', kind: 'focus', node: 'g1'},
         {id: 'tab', kind: 'keyDown', key: 'Tab'},
         {id: 'tabUp', kind: 'keyUp', key: 'Tab'},
+        {id: 'refocus2', kind: 'focus', node: 'g1'},
+        {id: 'toPlain', kind: 'keyDown', key: 'Left'},
+        {id: 'toPlainUp', kind: 'keyUp', key: 'Left'},
       ],
     },
     {
@@ -400,6 +411,326 @@
         {id: 'refocus', kind: 'focus', node: 'g2'},
         {id: 'tab', kind: 'keyDown', key: 'Tab'},
         {id: 'tabUp', kind: 'keyUp', key: 'Tab'},
+      ],
+    },
+    {
+      // 창 초점(UP3b): 빈 곳을 누르면 창이 초점을 가지고, 그 뒤 Tab은 첫 마디로 간다(UE와 같다).
+      id: 'WindowFocusTab',
+      window: [200, 60],
+      root: {
+        id: 'root',
+        type: 'Probe',
+        children: [
+          {
+            id: 'row',
+            type: 'HStack',
+            children: [
+              {id: 'a', type: 'Probe', props: {size: [30, 20], focusable: true}, slot: {rule: 'Auto'}},
+              {id: 'b', type: 'Probe', props: {size: [30, 20], focusable: true}, slot: {rule: 'Auto'}},
+            ],
+          },
+        ],
+      },
+      steps: [
+        {id: 'enter', kind: 'move', pos: [190, 50]},
+        {id: 'press1', kind: 'down', pos: [190, 50]},
+        {id: 'release1', kind: 'up', pos: [190, 50]},
+        {id: 'tab', kind: 'keyDown', key: 'Tab'},
+        {id: 'tabUp', kind: 'keyUp', key: 'Tab'},
+      ],
+    },
+    {
+      // 창 초점에서 Shift+Tab: UE는 창에 머물고, Rocks는 마지막 대상으로 간다(20.7절 — 의도한 차이).
+      id: 'WindowFocusShiftTab',
+      window: [200, 60],
+      root: {
+        id: 'root',
+        type: 'Probe',
+        children: [
+          {
+            id: 'row',
+            type: 'HStack',
+            children: [
+              {id: 'a', type: 'Probe', props: {size: [30, 20], focusable: true}, slot: {rule: 'Auto'}},
+              {id: 'b', type: 'Probe', props: {size: [30, 20], focusable: true}, slot: {rule: 'Auto'}},
+            ],
+          },
+        ],
+      },
+      steps: [
+        {id: 'enter', kind: 'move', pos: [190, 50]},
+        {id: 'press', kind: 'down', pos: [190, 50]},
+        {id: 'release', kind: 'up', pos: [190, 50]},
+        {id: 'shift', kind: 'keyDown', key: 'LeftShift'},
+        {id: 'back', kind: 'keyDown', key: 'Tab'},
+        {id: 'backUp', kind: 'keyUp', key: 'Tab'},
+        {id: 'shiftUp', kind: 'keyUp', key: 'LeftShift'},
+      ],
+    },
+    {
+      // 창 초점에서 방향키: 출발 기하가 없어 옮기지 않는다(UE와 같다).
+      id: 'WindowFocusArrows',
+      window: [200, 60],
+      root: {
+        id: 'root',
+        type: 'Probe',
+        children: [
+          {
+            id: 'row',
+            type: 'HStack',
+            children: [
+              {id: 'a', type: 'Probe', props: {size: [30, 20], focusable: true}, slot: {rule: 'Auto'}},
+              {id: 'b', type: 'Probe', props: {size: [30, 20], focusable: true}, slot: {rule: 'Auto'}},
+            ],
+          },
+        ],
+      },
+      steps: [
+        {id: 'enter', kind: 'move', pos: [190, 50]},
+        {id: 'press', kind: 'down', pos: [190, 50]},
+        {id: 'release', kind: 'up', pos: [190, 50]},
+        {id: 'right', kind: 'keyDown', key: 'Right'},
+        {id: 'rightUp', kind: 'keyUp', key: 'Right'},
+        {id: 'down', kind: 'keyDown', key: 'Down'},
+        {id: 'downUp', kind: 'keyUp', key: 'Down'},
+      ],
+    },
+    {
+      // 요소 초점이 있을 때 빈 곳 누름: UE는 창이 초점을 가져가고, Rocks는 요소 초점을 쥔다(9장 UW4f1).
+      id: 'WindowFocusFromElement',
+      window: [200, 60],
+      root: {
+        id: 'root',
+        type: 'Probe',
+        children: [
+          {
+            id: 'row',
+            type: 'HStack',
+            children: [
+              {id: 'a', type: 'Probe', props: {size: [30, 20], focusable: true}, slot: {rule: 'Auto'}},
+              {id: 'b', type: 'Probe', props: {size: [30, 20], focusable: true}, slot: {rule: 'Auto'}},
+            ],
+          },
+        ],
+      },
+      steps: [
+        {id: 'enter', kind: 'move', pos: [190, 50]},
+        {id: 'focus', kind: 'focus', node: 'b'},
+        {id: 'press', kind: 'down', pos: [190, 50]},
+        {id: 'release', kind: 'up', pos: [190, 50]},
+        {id: 'tab', kind: 'keyDown', key: 'Tab'},
+        {id: 'tabUp', kind: 'keyUp', key: 'Tab'},
+      ],
+    },
+    {
+      // 비활성 마디에 직접 초점: UE SetUserFocus는 활성을 보지 않아 받고, Rocks SetFocus는 거절한다
+      // (20.5절 — 의도한 차이).
+      id: 'FocusDisabledDirect',
+      window: [200, 60],
+      root: {
+        id: 'root',
+        type: 'Probe',
+        children: [
+          {
+            id: 'row',
+            type: 'HStack',
+            children: [
+              {id: 'a', type: 'Probe', props: {size: [30, 20], focusable: true}, slot: {rule: 'Auto'}},
+              {id: 'b', type: 'Probe', enabled: false, props: {size: [30, 20], focusable: true}, slot: {rule: 'Auto'}},
+            ],
+          },
+        ],
+      },
+      steps: [
+        {id: 'enter', kind: 'move', pos: [190, 50]},
+        {id: 'focus', kind: 'focus', node: 'b'},
+      ],
+    },
+    {
+      // 창이 바꾸는 navigation: 키를 바꾸지 않는 초점 마디 위에 초점 받는 조상이 없으면 창이 바꾼다.
+      id: 'WindowConvert',
+      window: [200, 60],
+      root: {
+        id: 'root',
+        type: 'Probe',
+        children: [
+          {
+            id: 'row',
+            type: 'HStack',
+            children: [
+              {id: 'inner', type: 'Probe', props: {size: [30, 20], focusable: true, keyNavigation: false}, slot: {rule: 'Auto'}},
+              {id: 'right', type: 'Probe', props: {size: [30, 20], focusable: true}, slot: {rule: 'Auto'}},
+            ],
+          },
+        ],
+      },
+      steps: [
+        {id: 'enter', kind: 'move', pos: [190, 50]},
+        {id: 'focus', kind: 'focus', node: 'inner'},
+        {id: 'arrow', kind: 'keyDown', key: 'Right'},
+        {id: 'arrowUp', kind: 'keyUp', key: 'Right'},
+        {id: 'refocus', kind: 'focus', node: 'inner'},
+        {id: 'tab', kind: 'keyDown', key: 'Tab'},
+        {id: 'tabUp', kind: 'keyUp', key: 'Tab'},
+      ],
+    },
+    {
+      // 누르면 스스로 비활성이 되는 초점 마디 뒤의 Tab·Shift+Tab·방향키: 그 자리에서 탐색한다.
+      id: 'DisabledHolderTab',
+      window: [200, 60],
+      root: {
+        id: 'root',
+        type: 'Probe',
+        children: [
+          {
+            id: 'row',
+            type: 'HStack',
+            children: [
+              {id: 'a', type: 'Probe', props: {size: [30, 20], focusable: true}, slot: {rule: 'Auto'}},
+              {id: 'b', type: 'Probe', props: {size: [30, 20], focusable: true}, slot: {rule: 'Auto'}},
+              {id: 'c', type: 'Probe', props: {size: [30, 20], focusable: true}, slot: {rule: 'Auto'}},
+            ],
+          },
+        ],
+      },
+      steps: [
+        {id: 'enter', kind: 'move', pos: [190, 50]},
+        {id: 'focus', kind: 'focus', node: 'b'},
+        {id: 'disable', kind: 'setEnabled', node: 'b', enabled: false},
+        {id: 'tab', kind: 'keyDown', key: 'Tab'},
+        {id: 'tabUp', kind: 'keyUp', key: 'Tab'},
+        {id: 'enable1', kind: 'setEnabled', node: 'b', enabled: true},
+        {id: 'refocus', kind: 'focus', node: 'b'},
+        {id: 'disable1', kind: 'setEnabled', node: 'b', enabled: false},
+        {id: 'shift', kind: 'keyDown', key: 'LeftShift'},
+        {id: 'back', kind: 'keyDown', key: 'Tab'},
+        {id: 'backUp', kind: 'keyUp', key: 'Tab'},
+        {id: 'shiftUp', kind: 'keyUp', key: 'LeftShift'},
+        {id: 'enable', kind: 'setEnabled', node: 'b', enabled: true},
+        {id: 'refocus2', kind: 'focus', node: 'b'},
+        {id: 'disable2', kind: 'setEnabled', node: 'b', enabled: false},
+        {id: 'right', kind: 'keyDown', key: 'Right'},
+        {id: 'rightUp', kind: 'keyUp', key: 'Right'},
+      ],
+    },
+    {
+      // 비활성이 된 초점 마디의 활성 조상(대화상자 Esc 처리 같은)이 키를 받는다.
+      id: 'DisabledHolderAncestorKey',
+      window: [200, 60],
+      root: {
+        id: 'dialog',
+        type: 'Probe',
+        props: {handles: ['KeyDown', 'KeyUp']},
+        children: [
+          {
+            id: 'row',
+            type: 'HStack',
+            children: [
+              {id: 'apply', type: 'Probe', props: {size: [30, 20], focusable: true}, slot: {rule: 'Auto'}},
+              {id: 'cancel', type: 'Probe', props: {size: [30, 20], focusable: true}, slot: {rule: 'Auto'}},
+            ],
+          },
+        ],
+      },
+      steps: [
+        {id: 'enter', kind: 'move', pos: [190, 50]},
+        {id: 'focus', kind: 'focus', node: 'apply'},
+        {id: 'disable', kind: 'setEnabled', node: 'apply', enabled: false},
+        {id: 'escape', kind: 'keyDown', key: 'Escape'},
+        {id: 'escapeUp', kind: 'keyUp', key: 'Escape'},
+      ],
+    },
+    {
+      // 사용자 2명: 초점과 탐색은 사용자별이고, 같은 마디에 둘이 초점을 둘 수 있다.
+      id: 'TwoUsers',
+      window: [200, 60],
+      users: 2,
+      root: {
+        id: 'root',
+        type: 'Probe',
+        children: [
+          {
+            id: 'row',
+            type: 'HStack',
+            children: [
+              {id: 'a', type: 'Probe', props: {size: [30, 20], focusable: true}, slot: {rule: 'Auto'}},
+              {id: 'b', type: 'Probe', props: {size: [30, 20], focusable: true}, slot: {rule: 'Auto'}},
+              {id: 'c', type: 'Probe', props: {size: [30, 20], focusable: true}, slot: {rule: 'Auto'}},
+            ],
+          },
+        ],
+      },
+      steps: [
+        {id: 'enter', kind: 'move', pos: [190, 50]},
+        {id: 'enter1', kind: 'move', pos: [180, 50], user: 1},
+        {id: 'focus', kind: 'focus', node: 'a'},
+        {id: 'focus1', kind: 'focus', node: 'c', user: 1},
+        {id: 'tab', kind: 'keyDown', key: 'Tab'},
+        {id: 'tabUp', kind: 'keyUp', key: 'Tab'},
+        {id: 'left1', kind: 'keyDown', key: 'Left', user: 1},
+        {id: 'left1Up', kind: 'keyUp', key: 'Left', user: 1},
+        {id: 'tab1', kind: 'keyDown', key: 'Tab', user: 1},
+        {id: 'tab1Up', kind: 'keyUp', key: 'Tab', user: 1},
+      ],
+    },
+    {
+      // 비활성·접힌 마디는 Tab·방향 탐색에서 건너뛴다.
+      id: 'SkipDisabledCollapsed',
+      window: [200, 60],
+      root: {
+        id: 'root',
+        type: 'Probe',
+        children: [
+          {
+            id: 'row',
+            type: 'HStack',
+            children: [
+              {id: 'a', type: 'Probe', props: {size: [30, 20], focusable: true}, slot: {rule: 'Auto'}},
+              {id: 'b', type: 'Probe', enabled: false, props: {size: [30, 20], focusable: true}, slot: {rule: 'Auto'}},
+              {id: 'c', type: 'Probe', visibility: 'Collapsed', props: {size: [30, 20], focusable: true}, slot: {rule: 'Auto'}},
+              {id: 'h', type: 'Probe', visibility: 'Hidden', props: {size: [30, 20], focusable: true}, slot: {rule: 'Auto'}},
+              {id: 'd', type: 'Probe', props: {size: [30, 20], focusable: true}, slot: {rule: 'Auto'}},
+            ],
+          },
+        ],
+      },
+      steps: [
+        {id: 'enter', kind: 'move', pos: [190, 50]},
+        {id: 'focus', kind: 'focus', node: 'a'},
+        {id: 'tab', kind: 'keyDown', key: 'Tab'},
+        {id: 'tabUp', kind: 'keyUp', key: 'Tab'},
+        {id: 'left', kind: 'keyDown', key: 'Left'},
+        {id: 'leftUp', kind: 'keyUp', key: 'Left'},
+        {id: 'right', kind: 'keyDown', key: 'Right'},
+        {id: 'rightUp', kind: 'keyUp', key: 'Right'},
+      ],
+    },
+    {
+      // Alt를 누른 Tab은 navigation으로 바꾸지 않는다(UE NavigationConfig.cpp 71–76행 — Ctrl+Tab은 에디터 명령이
+      // 가로채 덤프에 넣지 않는다, 47.3.5절).
+      id: 'TabWithAlt',
+      window: [200, 60],
+      root: {
+        id: 'root',
+        type: 'Probe',
+        children: [
+          {
+            id: 'row',
+            type: 'HStack',
+            children: [
+              {id: 'a', type: 'Probe', props: {size: [30, 20], focusable: true}, slot: {rule: 'Auto'}},
+              {id: 'b', type: 'Probe', props: {size: [30, 20], focusable: true}, slot: {rule: 'Auto'}},
+            ],
+          },
+        ],
+      },
+      steps: [
+        {id: 'enter', kind: 'move', pos: [190, 50]},
+        {id: 'focus', kind: 'focus', node: 'a'},
+        {id: 'alt', kind: 'keyDown', key: 'LeftAlt'},
+        {id: 'tab', kind: 'keyDown', key: 'Tab'},
+        {id: 'tabUp', kind: 'keyUp', key: 'Tab'},
+        {id: 'altUp', kind: 'keyUp', key: 'LeftAlt'},
       ],
     },
   ],

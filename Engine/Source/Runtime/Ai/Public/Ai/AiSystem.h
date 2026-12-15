@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Math/RandomStream.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/TypeKey.h>
@@ -69,6 +70,19 @@ public:
     // asset 밑에 등록된 component 수다(진단·시험).
     usize BlackboardComponentCount(ObjectHandle asset) const noexcept;
 
+    // AI 공용 난수의 기본 seed다(Docs/Design/AiRuntime 11.9절 — SetRandomSeed로 바꾼다).
+    static constexpr uint64 DefaultAiRandomSeed = 0xa1eb5eedull;
+
+    // AI 공용 난수다(UE UAISystem::GetRandomStream — EQS RandomBest 고르기와 Random data provider가
+    // 나눈다, AID69).
+    RandomStream& Random() noexcept {
+        return random_;
+    }
+
+    void SetRandomSeed(uint64 seed) noexcept {
+        random_.Seed(seed);
+    }
+
 private:
     struct BlackboardRegistration {
         ObjectHandle asset;
@@ -100,6 +114,7 @@ private:
     // 등록 순서다(에셋 수·component 수가 작아 선형으로 찾는다).
     Array<BlackboardRegistration> entries_;
     mutable uint32 iterationDepth_ = 0;
+    RandomStream random_{DefaultAiRandomSeed};
 };
 
 } // namespace rocks

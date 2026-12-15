@@ -185,10 +185,10 @@ constexpr Guid SpareId{0, 0xf16};
 constexpr Guid LampId{0, 0xf17};
 constexpr Guid LevelId{0, 0xf18};
 constexpr Guid SeenId{0, 0xf19};
-// Sparks 클래스는 클래스 기본값 레코드가 없어 옮길 엔진 필드(편집 노출)를 모두 옮긴다(28장 32.50절
-// c5b-D2): Actor label·tickSettings·enabled·tags, Component tickSettings·enabled·componentTags.
-constexpr uint32 ActorEngineFields = 4;
-constexpr uint32 ComponentEngineFields = 3;
+// 재생성은 기준(클래스·선언 component 기본값 레코드 — 28장 32.57절 c5b3-D5)과 다른 엔진 필드만
+// 옮긴다(32.50절 c5b-D2): 아래 시험은 Rig label·Gear enabled를 하나씩 바꾼다.
+constexpr uint32 ActorEngineFields = 1;
+constexpr uint32 ComponentEngineFields = 1;
 
 enum class Revision : uint32 {
     Field,
@@ -542,6 +542,7 @@ TEST(ScriptWorld_RegenerationCarriesEngineFields) {
     CHECK(result.report.regenerated == 1);
     CHECK(result.report.regenerationFields == ActorEngineFields + ComponentEngineFields);
     CHECK(result.report.regenerationFieldsDropped == 0);
+    CHECK(result.report.regenerationFieldsLost == 0);
     CHECK(!logs.Contains("were not carried"));
 
     const ObjectHandle rig = fixture.world->FindActorByEntityId(scene.entity);
@@ -578,6 +579,7 @@ TEST(ScriptWorld_RegenerationDropsEngineFieldsOfRemovedComponent) {
     CHECK(result.report.regenerated == 1);
     CHECK(result.report.regenerationDroppedParts == 1);
     CHECK(result.report.regenerationFieldsDropped == ComponentEngineFields);
+    CHECK(result.report.regenerationFieldsLost == 0);
     CHECK(!logs.Contains("were not carried"));
 }
 
