@@ -203,7 +203,7 @@ bool IsClothRenderInfluenceCount(uint32 count) noexcept {
 }
 
 // 천 섹션이 쓰는 천 LOD가 그 천의 lodMap[LOD]와 같고 범위 안이며, 그 sim 메시의 위치 수 = 법선
-// 수인지다 (천 렌더러가 둘을 같은 번호로 읽는다 — 7.7.4절 4).
+// 수인지다(천 렌더러가 둘을 같은 번호로 읽는다 — 7.7.4절 4).
 bool IsClothLodForMeshLod(const ClothingData& data, uint32 lodIndex, uint32 clothLod) noexcept {
     return lodIndex < data.lodMap.Size() && data.lodMap[lodIndex] >= 0 &&
            static_cast<uint32>(data.lodMap[lodIndex]) == clothLod && clothLod < data.lods.Size() &&

@@ -1,5 +1,7 @@
 #include "SkinnedMeshTestSupport.h"
 
+#include <Base/Compiler.h>
+
 // skinned 메시 컴포넌트 시험이다(Docs/Design/EngineRuntime 38.14절 1–4): 기본값, setter
 // 검증, 리플렉션 형태와 저장 왕복, 공유 로드 사본·넣기·bounds·슬롯 머티리얼, 질의·숨기기·LOD·
 // skinning·leader pose.

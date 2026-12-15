@@ -112,8 +112,8 @@ StringView MenuRow::LabelText() const noexcept {
     return label_ ? label_->GetText() : StringView{};
 }
 
-StringView MenuRow::KeybindingText() const noexcept {
-    return keybinding_ ? keybinding_->GetText() : StringView{};
+Text MenuRow::KeybindingText() const noexcept {
+    return keybinding_ ? keybinding_->BoundText().Clone() : Text();
 }
 
 VectorImageKey MenuRow::Icon() const noexcept {

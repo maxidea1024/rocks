@@ -284,10 +284,13 @@ TEST(ToolElements_MenuBuilderLaysOutEntriesSeparatorsAndSections) {
     CHECK(panel->ChildAt(2)->GetVisibility() == Visibility::HitTestInvisible);
     CHECK(panel->ChildAt(5)->GetVisibility() == Visibility::HitTestInvisible);
     CHECK(panel->ChildAt(6)->GetVisibility() == Visibility::HitTestInvisible);
-    // 단축키 글자는 FormatKeyChord 규칙이다.
+    // 단축키 칸은 KeyChordText를 묶은 레이블이다(Docs/Design/Localization 8.5절 LZ3k3b).
     MenuRow* save = RowAt(*panel, 0);
     REQUIRE(save->ChildCount() == 2);
     CHECK(StaticElementCast<TextLabel>(save->ChildAt(1))->GetText() == "Ctrl+S");
+    auto saveChord = KeyChordText({.key = input::Key::S, .control = true});
+    REQUIRE(saveChord);
+    CHECK(save->KeybindingText().IsIdentical(saveChord.Value()));
     // 실행할 수 없는 항목은 꺼진다. 하위 메뉴·체크 표시.
     CHECK(!RowAt(*panel, 1)->IsEnabled());
     CHECK(RowAt(*panel, 3)->HasSubMenu());
@@ -298,15 +301,10 @@ TEST(ToolElements_MenuBuilderLaysOutEntriesSeparatorsAndSections) {
     // 아이콘과 설명 툴팁이 항목에 붙는다.
     CHECK(RowAt(*panel, 0)->Icon() == SaveIcon && RowAt(*panel, 0)->HasToolTip());
     CHECK(!RowAt(*panel, 3)->HasToolTip());
-    String chord(bench.allocator);
-    REQUIRE(
-        FormatKeyChord({.key = input::Key::S, .shift = true, .control = true, .alt = true}, chord));
-    CHECK(chord.View() == "Ctrl+Alt+Shift+S");
-    // 단축키 없는 항목은 단축키 칸이 없고("None"을 쓰지 않는다), 빈 단축키는 글자가 없다.
+    // 단축키 없는 항목은 단축키 칸이 없다("None"을 쓰지 않는다 — 빈 단축키 글자는
+    // UiFramework_KeyChordTextEmptyAndInvalidChords).
     CHECK(RowAt(*panel, 3)->ChildCount() == 1);
-    String empty(bench.allocator);
-    REQUIRE(FormatKeyChord({}, empty));
-    CHECK(empty.IsEmpty());
+    CHECK(!RowAt(*panel, 3)->KeybindingText().IsValid());
 }
 
 TEST(ToolElements_MenuBarLabelsAreBoundToTheirText) {

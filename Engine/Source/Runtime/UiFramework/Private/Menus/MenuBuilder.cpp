@@ -63,13 +63,12 @@ Result<void> MenuBuilder::AddRow(const Text& label, MenuAction&& action, KeyChor
     }
 
     SharedPtr<TextLabel> keys;
-    // 단축키가 없으면(빈 KeyChord) 칸을 비운다. 단축키 표시는 실행 중 값이다(FromValue).
+    // 단축키가 없으면(빈 KeyChord) 칸을 비운다. 단축키 글자는 수정키·키 이름 Text라 창 언어를
+    // 따른다(Docs/Design/Localization 8.5절 LZ3k3b).
     if (shortcut.IsValid() && shortcut != KeyChord{}) {
-        String chord(context_->GetAllocator());
-        auto formatted = FormatKeyChord(shortcut, chord);
-        auto made = formatted
-                        ? context_->MakeLabel(Text::FromValue(chord.View()), style.keybinding.font)
-                        : Result<SharedPtr<TextLabel>>::Failure(formatted.Error());
+        auto chord = KeyChordText(shortcut);
+        auto made = chord ? context_->MakeLabel(chord.Value(), style.keybinding.font)
+                          : Result<SharedPtr<TextLabel>>::Failure(chord.Error());
         if (!made) {
             return Result<void>::Failure(made.Error());
         }

@@ -15,7 +15,9 @@
 //   ...
 //   source.RemoveListener(token.Value());         // 원천을 파괴하기 전에
 //
-// 호출: 원천 스레드(Game)에서만 부른다. 호출 동안 원천·client의 상태 변경 함수는 WrongContext
+// 호출: 원천 스레드(Game)에서만 부른다(Inline 방식). Thread 방식의 OnPrepared는 준비 스레드에서
+// 부르고 호출 중 표지를 세우지 않는다 — 그 호출에서 지킬 규칙은 22.4.2 6절이며 AS5f4가 확정한다.
+// Inline 호출 동안 원천·client의 상태 변경 함수는 WrongContext
 // (Result 함수) 또는 platform::Fatal(Release·DestroyClient·RemoveListener)이고, 읽기 함수
 // (Describe·접근자·Status·FindByPath·AssetType·PrimaryInfo·DeliveredEntries)는 된다. 인자 포인터는
 // 호출 동안만 유효하다. listener 안에서 이 원천을 쓰는 AssetManager의 Pump·Release(lease·티켓

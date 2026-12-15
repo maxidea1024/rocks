@@ -68,6 +68,14 @@
       "source": "Yes",
       "note": "Answer button in a question dialog."
     },
+    "InputKeySelector.Empty": {
+      "source": "Empty",
+      "note": "Shown in a key selector with no key."
+    },
+    "InputKeySelector.Selecting": {
+      "source": "...",
+      "note": "Shown in a key selector while it waits for a key press."
+    },
     "UiFramework.EditableText.Cut": {
       "source": "Cut",
       "note": "Verb. Command name."

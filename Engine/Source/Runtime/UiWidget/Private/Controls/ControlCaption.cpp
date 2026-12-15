@@ -7,9 +7,9 @@
 
 namespace rocks::ui {
 
-Result<Delegate<Result<void>(StringView)>>
+Result<Delegate<Result<void>(const Text&)>>
 AttachControlCaption(ObjectRegistry& objects, ObjectHandle owner, Element& control) noexcept {
-    using Caption = Delegate<Result<void>(StringView)>;
+    using Caption = Delegate<Result<void>(const Text&)>;
     auto& allocator = objects.ObjectAllocator();
     const auto access = objects.OwnerAccess();
     auto outer = objects.GetOuter(access, owner);
@@ -38,14 +38,14 @@ AttachControlCaption(ObjectRegistry& objects, ObjectHandle owner, Element& contr
     }
 
     return Caption::TryCreateLambda(allocator, [shaper = Move(shaper), label = Move(label.Value())](
-                                                   StringView caption) noexcept {
+                                                   const Text& caption) noexcept {
         if (caption.IsEmpty()) {
             return label->SetShapedText({}, {}, {}, DefaultWidgetFontSize, false);
         }
 
-        // 값이지만 묶는다 — 컨트롤 안(트리 안)이라 글꼴 언어가 바뀌면 스스로 다시
-        // 셰이핑한다(Docs/Design/Localization 9.3절 LZ3f4).
-        return BindPlainLabel(*label, shaper, Text::FromValue(caption), DefaultWidgetFontSize);
+        // 묶는다 — 컨트롤 안(트리 안)이라 언어가 바뀌면 스스로 다시 푼다(Docs/Design/
+        // Localization 9.3절 LZ3f4, 8.5절 LZ3k3b).
+        return BindPlainLabel(*label, shaper, caption, DefaultWidgetFontSize);
     });
 }
 

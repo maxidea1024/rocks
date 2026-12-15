@@ -335,3 +335,9 @@ CM16a2b: Core `CubicBezierTessellate`(직선 → 끝점 하나, 곡선 → 문�
 - 시험 중 찾음: navmesh 다시 짓기 직후 crowd 넘기기 실패를 `InvalidPath`로 끝내 다시 찾기 질의가 있는 이동도 끊겼다. crowd 넘기기 실패가 잠깐의 대기면 이동을 남긴다 — crowd를 다시 만드는 중(`NavCrowd::IsRebuildPending()` — [Navigation](../Navigation/07-Crowd.ko.md) 7.3절 개정 92, `OnCrowdReset`이 조각을 다시 건다)이거나, 옛 navmesh 빌드 경로를 관찰 중(다시 찾은 경로가 조각을 다시 건다)이면. 그 밖은 42.5.5절 그대로 Warning 뒤 다시 찾기 대기면 유지, 아니면 `InvalidPath`다.
 - L-4: Initialize 없이 받은 이동(재생성 뒤 다시 Initialize하지 않음 등)은 crowd 밖이고 컴포넌트마다 한 번 Warning `CrowdFollowingComponent #{Slot} moves before Initialize; crowd simulation is off until Initialize`.
 - 재확인 L-a·L-b·L-c: crowd를 만들지 못하는 동안(만들기 실패 다시 시도)은 넘기기가 대기라 이동은 속도 없이 기다리다 막힘 감지가 `Blocked`로 끝낸다(Navigation 7.3절). 거부는 표지만 세우고 끝내기는 다음 경로 추종 Tick(`UpdatePathSegment` 처음)이 한다 — crowd Tick 안에서 게임 hook(`requestFinished`·brain 메시지)을 부르지 않는다. 등록이 남은 채 소멸하면 `platform::Fatal`이다(다음 crowd Tick이 풀린 주소를 부른다 — 계약 위반).
+
+### 42.21 CM16b2 미룬 시험 보강
+
+- 더한 시험 넷(26개): 떨어지는 중 crowd 속도 무시·`affectFallingVelocity`면 넣음·move focus는 이동 대상 전방(시험 이동의 `IsFalling` 흉내), navmesh 경로 마지막 조각의 움직이는 목표 Actor(`CrowdTrackMovingGoal`이 목표 이동만큼 옮고 `OnCrowdMovingGoalUpdated`가 목적지, 직선 경로는 쓰지 않음), 멈춘 동안 navmesh 다시 짓기(다시 찾기 질의 — 멈춘 채 남고 재개하면 새 경로로 도착), 제외 area filter로 찾은 경로(가운데 Obstacle volume을 지나지 않고 도착).
+- 제외 area 시험은 이 장면에서 crowd 통로 다듬기가 질러가지 않아 filter를 crowd에 넘기지 않아도 통과한다(임시로 빼 보고 확인) — filter를 넘기는지 가르는 장면(가시 최적화가 질러가는 통로)은 아직 없다. crowd가 받은 filter로 비용·제외를 적용하는 것은 Navigation `NavCrowdManagerTests`의 filter 칸 시험이 본다.
+- 남은 미룬 시험: `CharacterMovementComponent` 장면의 두 agent 회피(그룹 bit), filter를 가르는 crowd 장면, link 앞뒤 조각 끝 조정(연달은 두 link → 끝 − 3, 시작 link − 1), custom link 시작·끝(`OnAgentFinishedCustomLink`), 통로 ≤ 2 → 다음 조각(긴 통로 시험이 조각 넘김은 본다), 다시 빙의 → 다시 등록(b3), Preview World 조용.
