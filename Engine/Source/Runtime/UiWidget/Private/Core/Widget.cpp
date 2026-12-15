@@ -49,7 +49,7 @@ Result<SharedPtr<Element>> Widget::TakeElement(ObjectRegistry& objects) noexcept
         // ApplyVisibility를 재정의한다.
         built.Value()->SetEnabled(enabled_);
         ApplyVisibility(*built.Value());
-        built.Value()->SetClipToBounds(ToElement(clipping_));
+        built.Value()->SetClipping(ToElement(clipping_));
         // 기반 값과 하위 클래스 값의 실패를 한 보고에 모은다(46.7절).
         PropertyApplyReport report;
         report.Check("renderOpacity", built.Value()->SetRenderOpacity(renderOpacity_));
@@ -229,11 +229,19 @@ bool Widget::IsForceVolatile() const noexcept {
     return forceVolatile_;
 }
 
-void Widget::SetClipToBounds(bool enabled) noexcept {
-    clipping_ = ToWidgetClipping(enabled);
+void Widget::SetClipping(WidgetClipping clipping) noexcept {
+    clipping_ = clipping;
     if (auto live = CachedElement()) {
-        live->SetClipToBounds(enabled);
+        live->SetClipping(ToElement(clipping));
     }
+}
+
+WidgetClipping Widget::GetClipping() const noexcept {
+    return clipping_;
+}
+
+void Widget::SetClipToBounds(bool enabled) noexcept {
+    SetClipping(enabled ? WidgetClipping::ClipToBounds : WidgetClipping::Inherit);
 }
 
 ObjectHandle Widget::Slot() const noexcept {

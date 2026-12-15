@@ -16,7 +16,12 @@ bool Widget::IsRendered() const noexcept {
 
 bool Widget::ClipsToBounds() const noexcept {
     auto live = CachedElement();
-    return live ? live->ClipsToBounds() : ToElement(clipping_);
+    if (live) {
+        return live->ClipsToBounds();
+    }
+
+    // 만들기 전에는 배치가 없어 OnDemand가 넘치지 않은 것(Inherit)으로 풀린다(Element와 같다).
+    return clipping_ != WidgetClipping::Inherit && clipping_ != WidgetClipping::OnDemand;
 }
 
 void Widget::InitDefaultVisibility(WidgetVisibility visibility) noexcept {

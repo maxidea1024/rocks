@@ -76,6 +76,9 @@ void OffscreenLayer::SetManagedSurface(SlotHandle texture) noexcept {
 
 OffscreenLayer::OffscreenLayer(Allocator& allocator) noexcept
     : SizeBox(allocator), contentCache_(allocator) {
+    // 자식은 표면에 그려지고 표면 밖은 없다 — 자손 clip의 장벽이다(48.2.3절). 표면이 없어 창에
+    // 바로 그리는 경로와 hit도 같은 경계를 따른다.
+    SetClipBarrier(true);
 }
 
 OffscreenLayer::~OffscreenLayer() noexcept {
@@ -383,8 +386,18 @@ Result<void> OffscreenLayer::RecordContent(PaintList& output) const noexcept {
         return painted;
     }
 
+    // 표면 전체가 장벽이다(48.2.3절 — 안의 교차 없는 clip도 표면 밖으로 나가지 않는다).
+    PaintList::ClipOptions barrier;
+    barrier.always = true;
+    auto pushed =
+        output.PushClip(SurfaceClipGeometry(SurfaceBounds(GetGeometry().size), key.scale), barrier);
+    if (!pushed) {
+        return pushed;
+    }
+
     auto appended =
         output.TryAppendRecorded(contentCache_.List().Boxes(), contentCache_.List().Pools());
+    output.PopClip();
     if (!appended) {
         return appended;
     }
