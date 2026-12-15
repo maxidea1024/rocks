@@ -52,6 +52,9 @@ struct PlumeScriptCompileRequest {
     // (이름·타입이 같은 값, 없으면 기본값, 없으면 0).
     bool rapidIteration = true;
     Span<const PlumeCompileConstant> rapidIterationValues;
+    // 참이면 IR을 최적화한다(상수 접기·상수 조건 select — 6.12.9절 PU4d1). 거짓은 시험·생성 코드
+    // 비교용이다(실행 값은 같다).
+    bool optimize = true;
 };
 
 } // namespace rocks

@@ -252,6 +252,8 @@ TEST(PlumeCompiler_ScriptRapidUniformGolden) {
     ScriptLibrary scripts;
     scripts.Add(CallScriptId(1), callee);
     ScriptDoc doc(env);
+    // 번역 golden은 최적화하지 않는다(6.12.10절 PU4d1).
+    doc.optimize = false;
     doc.scripts = &scripts;
     doc.emitterName = RapidEmitter;
     const PlumeCompiledScript compiled =

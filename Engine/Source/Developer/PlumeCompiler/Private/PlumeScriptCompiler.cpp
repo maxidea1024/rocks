@@ -3,6 +3,7 @@
 
 #include <Core/Move.h>
 #include <Plume/PlumeTypeRegistry.h>
+#include <PlumeCompiler/PlumeIrOptimize.h>
 #include <PlumeCompiler/PlumeScriptCompiler.h>
 #include <PlumeCompiler/PlumeVmBackend.h>
 
@@ -23,6 +24,26 @@ bool CompilerAddMessage(PlumeCompiledScript& result, PlumeCompileMessageCode cod
 PlumeCompileMessageCode CompilerFailureCode(ErrorCode error) noexcept {
     return error == ErrorCode::CapacityExceeded ? PlumeCompileMessageCode::ScriptTooLarge
                                                 : PlumeCompileMessageCode::InternalError;
+}
+
+// IR을 최적화해 script를 바꾼다(6.12.9절 PU4d1). 거부는 메시지(한도 초과는 스크립트 크기, 나머지는
+// 컴파일러 결함)이고 false는 할당 실패뿐이다.
+bool CompilerOptimize(plume_compiler_detail::PlumeScriptTranslator& translator,
+                      const PlumeScriptCompileRequest& request, PlumeIrScript& script,
+                      PlumeIrOptimizeStats& stats) noexcept {
+    auto optimized = OptimizePlumeIr(script, stats);
+    if (optimized) {
+        script = Move(optimized.Value());
+        return true;
+    }
+
+    if (optimized.Error() == ErrorCode::OutOfMemory) {
+        return false;
+    }
+
+    translator.Report(CompilerFailureCode(optimized.Error()), request.outputNode, Name(),
+                      "IR optimizer");
+    return true;
 }
 
 // 이름 글 순(byte 순)으로 정렬한다. 같은 글은 없다(호출자가 중복을 뺐다).
@@ -174,7 +195,10 @@ Result<PlumeCompiledScript> CompilePlumeScript(const PlumeScriptCompileRequest& 
 
             translator.Report(CompilerFailureCode(script.Error()), request.outputNode, Name(),
                               "IR builder");
-        } else {
+        } else if (request.optimize &&
+                   !CompilerOptimize(translator, request, script.Value(), result.optimizeStats)) {
+            return Out::Failure(ErrorCode::OutOfMemory);
+        } else if (!translator.HasErrors()) {
             auto vm = CompilePlumeIrToVm(script.Value());
             if (!vm) {
                 if (vm.Error() == ErrorCode::OutOfMemory) {

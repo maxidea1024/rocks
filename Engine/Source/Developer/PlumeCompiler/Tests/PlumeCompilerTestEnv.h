@@ -125,6 +125,8 @@ struct RunData {
     Span<const uint32> uniforms;
     Span<const PlumeVmBoundExternal> externals;
     PlumeVmIdTable* ids = nullptr;
+    // 실행 폭이다(기본 Auto).
+    PlumeVmWidth width = PlumeVmWidth::Auto;
 };
 
 inline Result<PlumeVmExecutionReport> Run(const PlumeVmProgram& program, RunData& data) noexcept {
@@ -177,6 +179,7 @@ inline Result<PlumeVmExecutionReport> Run(const PlumeVmProgram& program, RunData
     args.uniforms = data.uniforms;
     args.dataSets = Span<const PlumeVmDataSetBinding>(&binding, 1);
     args.externals = data.externals;
+    args.options.width = data.width;
     return ExecutePlumeVm(program, args);
 }
 
