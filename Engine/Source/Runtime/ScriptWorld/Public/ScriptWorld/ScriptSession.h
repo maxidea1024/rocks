@@ -41,6 +41,11 @@ struct ScriptSessionReload {
     // ApplyPendingReload까지 유효하고 EndWorld·Close가 비운다. 복사 할당이 실패하면 비운 채
     // incomplete다. 공유 사슬의 다른 runtime 몫은 그 runtime의 LastRegeneration에 있다.
     ScriptRegenerationOutcome regeneration{};
+    // 이번 적용에서 새 TypeSchema revision을 등록한 Sparks 클래스다(35-EI6f.ko.md 32.102절 f3-D6 —
+    // R2 제자리 교체와 R3 재생성 모두). 편집기가 그 형 객체의 Inspector·거래 기록 값을 FieldId로
+    // 다시 붙인다. regeneration처럼 session 사본이고(다음 ApplyPendingReload까지, EndWorld·
+    // Close가 비운다) 복사 할당이 실패하면 비운 채 regeneration.incomplete다. 거부면 비었다.
+    Span<const TypeId> revisedTypes{};
 };
 
 // 내장 host 정의 엔진 함수 `World.SpawnActor(type: Class<Actor>, at: Transform): Result<Actor>`의
@@ -300,7 +305,7 @@ private:
     // 재생성 결과를 담는다(c6c-D3).
     Result<void> FinishReload(ErrorCode error, const ScriptReloadReport& report,
                               bool ranRuntime) noexcept;
-    // lastReload_.regeneration과 그 사본을 비운다(EndWorld·Close — c6c2-D5).
+    // lastReload_.regeneration·revisedTypes와 그 사본을 비운다(EndWorld·Close — c6c2-D5·f3-D6).
     void ClearReloadRegeneration() noexcept;
 
     Allocator* allocator_;
@@ -337,6 +342,8 @@ private:
     // lastReload_.regeneration이 가리키는 session 사본이다(c6c2-D5).
     Array<ScriptRegenerationPair> reloadPairs_;
     Array<ObjectHandle> reloadEnded_;
+    // lastReload_.revisedTypes가 가리키는 session 사본이다(f3-D6).
+    Array<TypeId> reloadRevised_;
     ReloadObserver reloadObserver_ = nullptr;
     void* reloadObserverContext_ = nullptr;
 };

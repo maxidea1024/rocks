@@ -1,6 +1,7 @@
 #include <ScriptRuntime/ScriptRuntime.h>
 
 #include <Core/Containers/HashMap.h>
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Meta/TypeSchema.h>
@@ -91,6 +92,11 @@ void ScriptRuntime::ClearRegenerationOutcome() noexcept {
     regenerationPairs_.Clear();
     regenerationEnded_.Clear();
     regenerationIncomplete_ = false;
+}
+
+void ScriptRuntime::ClearReloadOutcome() noexcept {
+    ClearRegenerationOutcome();
+    revisedTypes_.Clear();
 }
 
 void ScriptRuntime::RecordRegenerationOutcome(const detail::ScriptRegeneration& work) noexcept {
