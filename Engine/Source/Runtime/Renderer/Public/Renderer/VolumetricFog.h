@@ -108,13 +108,16 @@ ROCKS_RENDERER_API double VolumetricFogExtinction(const RenderHeightFogDesc& fog
                                                   double worldZ) noexcept;
 
 // CPU 참조 한 화면 열 입력이다: 카메라 위치, 열 방향(단위), view 전방과의 cos, directional 광원
-// 하나(색 × volumetric 배율, 광원 쪽 단위 벡터 — 그림자 없음), 발광 포함 여부.
+// 하나(색 × volumetric 배율, 광원 쪽 단위 벡터 — 그림자 없음), sky 산란광, 발광 포함 여부.
+// skyLighting은 셰이더 sky 항 값이다(40.5b절 VF2r — skyLightColor × SH 확산(−g·V) × sky 배율,
+// 덮어쓰기면 안개 inscattering 색 ÷ 2√π × 배율). 위상 없이 열 전체에 같고, 없으면 0이다.
 struct VolumetricFogColumnInputs {
     Vec3d cameraLocation;
     Vec3d rayDirection;
     double cosToForward = 1.0;
     Vec3d lightColor;
     Vec3d toLight;
+    Vec3d skyLighting;
     bool emissive = true;
 };
 

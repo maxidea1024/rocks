@@ -13,7 +13,8 @@
 | CX0 | 이 설계(개정 1·2) | — |
 | CX1a | 데이터 타입(2.2–2.5절)·리플렉션·검증(2.7절), SkeletalMesh `clothing`, UE 미사용 칸 판정(7장) | — |
 | CX1b | 렌더 바인딩(2.6절): `SkinnedRenderLod::clothSections`·매핑 stream·원본 LOD 바인딩·검증(7.7절) | CX1a |
-| CX2 | 쿠킹 계산(`MeshTools/Clothing/` — 기준 본, tether 두 방식, 자기 충돌 정점, 고정 정점 수, LOD 전환 skin 자료, 렌더 매핑), 처리기·너겟·verify | CX1 |
+| CX1c | 스킨 빌드 섹션별 연속 정점(MeshAnimationAssets 6.5절 18 — 묶음 안에서만 용접, 섹션 순서·처음 쓰는 순서 번호, `SkinnedMeshBuildVersion` 2) — 천 매핑 전제(7.7.3절) | CX1b |
+| CX2 | 쿠킹 계산(`MeshTools/Clothing/` — 기준 본, tether 두 방식, 자기 충돌 정점, 고정 정점 수, LOD 전환 skin 자료, 렌더 매핑), 처리기·너겟·verify | CX1a–CX1c |
 | CX3 | `Cloth` 모듈 solver 핵심: 입자·질량 방식·적분·중력·감쇠, 가장자리·굽힘(spring·요소)·면적·tether·최대 거리·backstop·anim drive·압력, PBD 강성 식(legacy `FPBDEvolution` 경로), 시간 의존 반복(자른 delta·substep마다 같은 수)·substep, 출력 공간 결과·법선 뒤집기(mirrored 포함) | CX2 |
 | CX4 | solver 공간·관성 비율·가상 힘·속도 자르기, teleport 네 모드, 극단 변형 reset, LOD 전환 | CX3 |
 | CX5 | 충돌: 천 데이터 physics asset 원소 다섯 종류·충돌 원천·환경(WorldStatic, 32개·padding·thickness, game World만, 정렬), 외부 충돌 공간 변환, 두께·마찰·CCD, substep 보간 | CX4 |
@@ -21,7 +22,7 @@
 | CX6b | 자기 충돌(반발·엉킴 풀기·구) | CX5 |
 | CX7 | SkeletalMeshComponent 연결: 칸·API·tick(시작 항목 둘 — CXD14)·worker 작업·합류·되돌림·bounds·CVar·interactor·leader pose·수명, hitch 처리(delta 자르기·자동 teleport·관성 비율 — 물리 설정 `maxPhysicsDeltaTime`), pose 확정 알림과 다시 모으기 표지 | CX5 |
 | CX8 | 렌더 연결 — 렌더 세션 구현(요청 CXR1), 천 쪽은 장면 결과 공급 | CX7, 렌더 RS12d |
-| CX9 | 작성·가져오기: UnrealExchange 천 데이터(CXR5), Strata 섹션에서 천 만들기·weight map 칠하기(CXR4) | CX2 |
+| CX9 | 작성·가져오기: UnrealExchange 천 데이터(CXR5), Strata 섹션에서 천 만들기·weight map 칠하기(CXR4), `ClothConfig` 편집 메타데이터(UE `ClampMin`·`UIMin`·`EditCondition` — 질량·두께·반경 `Min = 0`, `massMode`별 질량 칸 조건 — CX1a 리뷰) | CX2 |
 | CX10 | 패턴 천 에셋·천 컴포넌트(UE `ChaosClothAsset` 플러그인)·Dataflow | CX8, Dataflow 체계 |
 
 ### 6.2 결정
@@ -89,3 +90,6 @@
 - 개정 1(2026-12-15): 첫 설계 — UE 5.8 skeletal mesh clothing·ChaosCloth 조사(에셋·설정 기본값·solver 프레임 순서·tick·teleport·충돌 원천·환경 충돌·렌더 매핑), Jolt 5.7 SoftBody 비교, 단계 CX0–CX10, 결정 CXD1–CXD12, 요청 CXR1–CXR8.
 - 개정 2(2026-12-15): 리뷰 반영 — 공간을 solver(컴포넌트 위치·회전)·출력(기준 본)·외부 충돌(scale 뺀 컴포넌트) 셋으로 나눔, `useLocalSpaceSimulation` 미사용, hitch 처리(delta 자르기·자동 teleport·관성 비율, CVar 셋), UE skeletal 경로가 읽지 않는 칸(모양 목표 구속 삭제·Warning), 외부 충돌 다시 모으기 계기(원천 pose 확정), 렌더 상대 행렬·법선 뒤집기·mirrored·LOD 규칙, 선행 늦춤과 CXD14, CXD1 근거 정정, legacy evolution(CXD13), 반복 수 substep 규칙, 결정적 충돌 순서, 공기 밀도 단위, 환경 충돌 game World 조건, `ClothSimulationSpace` 값.
 - 개정 3(2026-12-15): CX1 세부(7장) — 타입·파일, `SkeletalMesh::clothing`, 검증 규칙과 `MeshIssue` 열둘, UE 미사용 칸 판정, 시험, CX1b 렌더 바인딩 방향(2.6절 정정 — 섹션 struct가 아니라 `SkinnedRenderLod` 별도 배열), CX1을 CX1a·CX1b로 나눔, 열거 범위는 리플렉션 로드 규칙.
+- 개정 4(2026-12-15): CX1 세부 리뷰 반영 — `TetherEndsMask` 201(202는 틀림), 가져오기 정규화(bone 빈 칸·`lodMap` 길이·정점 상한 65536), 쿠킹 weight map 규칙(빈 map 안 넣음·같은 대상 뒤 것), `lodMap` 천 LOD 중복 금지, tether 같은 입자·음수 거리, `clothing`은 `StructRefArray`, `maxBoneWeights`·`fixedVertexCount`의 UE 뜻과 두 고정 문턱, `sourceIndices[3]` 비율 뜻, CX1b 규칙(바인딩 ↔ `lodMap` 일치·LOD 안 천 유일·영향 {1, 5}·연속 정점 구간), 검사 순서(이름·공유 설정 먼저).
+- 개정 5(2026-12-15): CX1b 세부(7.7절) — `SkinnedClothSection`·`SkeletalMeshClothBinding`과 상수, 섹션 번호 공간(빌드 섹션 = 다각형 묶음 번호, UE `OriginalDataSectionIndex`와 같음, 재가져오기는 같은 번호·없으면 Warning), 매핑 64 byte 배치와 읽기·쓰기 함수, 렌더 검증 인자는 `StructRefArray`(개정 4의 `Span` 정정), 규칙 순서와 진단, 원본 바인딩 검증 `ClothSourceBinding`, 시험. CX1a 리뷰 반영: LOD 전환 검사는 모든 LOD 구조 뒤(7.4절), 쿠킹 LOD 수가 상한을 넘으면 렌더 검증에 맡김, CX9에 `ClothConfig` 편집 메타데이터.
+- 개정 6(2026-12-15): CX1b 세부 리뷰 반영 — 섹션 정점 연속·전용 전제(7.7.3절)와 새 단계 CX1c(스킨 빌드를 UE처럼 섹션별 용접·연속 배치 — Rocks 빌드는 묶음을 가리지 않고 용접해 규칙 6이 실제 콘텐츠에서 깨짐), UE 인용 정정(`LODUtilities.cpp` 경로·`UnbindClothingAndBackup`, 다시 붙이기 실패도 `ClothBindingDropped`), 규칙 4에 천 LOD 위치 수 = 법선 수, bulk 호출자 목록.

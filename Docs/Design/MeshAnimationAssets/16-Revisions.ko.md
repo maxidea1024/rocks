@@ -39,3 +39,4 @@
 - 개정 29(2026-12-02): 물리 PH6e5a가 `RegisterMeshTypeHooks`에 더한 `StaticMesh` complex 충돌 메시 Build 의존 hook을 5.6절 5에 적었다(코드는 물리 세션 58085b0ee).
 - 개정 30(2026-12-04): 물리 PH7b2b(코드는 물리 세션) — 5.5.2절 13: 쿠킹 삼각형이 섹션 머티리얼 슬롯을 삼각형 재질 index로 싣고 `StaticMeshCookedCollision::triangleSlots`(압축 번호 → 슬롯, 32개 이하)를 둔다. 너겟 머리 판 4(꼬리에 슬롯 수 u32·슬롯 u16), 쿠킹 schema 판 2. `ExtractStaticMeshCollisionTriangles`에 삼각형 슬롯 선택 출력. 5.6절 hook은 바뀌지 않았다.
 - 개정 31(2026-12-08): AnimationRuntime AR5b — 7.1절 저장 필드·7.3절: `ClipEvent`에 `triggerWeightThreshold`·`filterType`(`ClipEventFilterType`)·`filterLod`, 검증 `ClipIssue::EventFilter`. 교환 내보내기·읽기도 싣는다(UnrealExchange 7.2절 3 — 옛 묶음은 기본값 + 경고 로그).
+- 개정 32(2026-12-15): 천 CX1c(물리 세션) — 6.5절 18: 스킨 빌드는 UE처럼 묶음 안에서만 용접하고 렌더 정점을 섹션 순서·섹션 안 처음 쓰는 순서로 연속 배치한다(붕괴 삼각형만 쓴 정점은 버림). 천 렌더 매핑이 섹션 정점 연속·전용을 전제한다(ClothSimulation 7.7.3절). `SkinnedMeshBuildVersion` 2.

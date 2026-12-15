@@ -2,6 +2,7 @@
 
 이 문서는 Sparks 언어 코어의 LC8(도구)을 정한다: CLI `sparks`(`check`·`dump`·`build`·`ids`·`fmt`·`test`), 공식 formatter, `@test` 실행기, 언어 서버 `sparks-lsp`(진단·의미 강조 → 자동완성·hover·정의 이동·빠른 수정·서식). 언어 의미·진단 형식은 SparksLanguage(SL) §8.1·§13이 정본이고, 이 문서는 그것을 어떤 모듈·프로그램·형식으로 실현하는지 정한다. 선행은 표준 입출력 API(SparksEngineIntegration SE-B7)뿐이며 LC8a가 함께 만든다.
 
+- 개정 23(2026-12-15): 7.5절 — 관리 출력 모드의 `build`는 경로 없이도 돈다(빈 프로그램 — 패키지를 모두 지운 프로젝트의 출력을 비운다, ScriptRuntime 33장 32.86절 EI6d2).
 - 개정 22(2026-12-15): 7.5절 관리 출력 모드(`build --program` — 내용 주소 모듈 이름, 프로그램 목록, 두 세대 정리, 출력 잠금)와 발급 대기 거부·`--issue-ids`(ScriptRuntime 33장 32.83절 EI6d1). 7.1절의 "대기가 있어도 ID 0으로 쓴다"를 바꾼다.
 - 개정 21(2026-12-14): 다른 시스템 요청 PUR7(Plume — 효과 자산 User 매개변수 자동완성·형 검사)을 13절에 받아 적음.
 - 개정 20(2026-12-12): 리터럴 인자 자동완성·태그 redirect 수정(ScriptRuntime 24장 28.8·28.9절) — 11.6절 자리·trigger `"`, 11.7절 표 Q11, 13절 EI 항목에서 뺌.
@@ -142,6 +143,7 @@ Rocks.Build compile action(ScriptRuntime 33장 32.83절)이 쓰는 모드다. �
   - 새 목록과 바로 앞 목록 어디에도 없는 `.sparkc`를 파일 이름으로 비교해 지운다.
   - `<out>/.lock`을 CreateNew로 잡고 끝에 지운다(있으면 1).
   - 출력 줄: `wrote K of M modules` 다음에 `program changed`·`program unchanged`, 지운 것이 있으면 `removed N modules that are not in the program`.
+  - 경로가 없으면(개정 23) 작업 공간을 읽지 않고 빈 프로그램(`"modules": []`)을 쓰고 정리한다(`0 errors in 0 modules`). 경로를 줬는데 패키지가 없으면 지금처럼 오류다(`no package found`). 관리 출력이 아닌 명령은 지금처럼 `no path given`이다.
 - **사용법 오류:** `'--program' is only for 'build'`, `'build' takes one --program`, `'--program' needs a file`, `'--issue-ids' is only for 'build'`, `'--issue-ids' is given twice`.
 
 ## 8. LC8c 설계(개정 5)

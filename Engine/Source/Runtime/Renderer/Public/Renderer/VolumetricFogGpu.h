@@ -57,6 +57,9 @@ struct VolumetricFogInputs {
     // 않는다)다.
     GraphTexture lightScatteringHistory;
     GraphTexture prevConservativeDepth;
+    // 먼 하늘빛 LUT(1×1 — 덮어쓰기 sky의 대기 ambient, 40.5b절 VF2r; 대기가 없으면 검은 LUT)다.
+    // 없으면 InvalidArgument다.
+    GraphTexture distantSkyLightLut;
 };
 
 // pass 결과다: 적분 볼륨, 이번 산란 볼륨(history로 export), 보수 깊이(켬일 때만 — 아니면 null).

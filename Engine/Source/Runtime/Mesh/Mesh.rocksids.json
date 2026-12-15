@@ -3,6 +3,783 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::ClothConfig::angularVelocityScale",
+      "id": "fcbf3377a239461c91800b7fa85720b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::animDriveDamping",
+      "id": "ceee331141244c31be84cb5b8db1e085",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::animDriveStiffness",
+      "id": "f5ebc6bd6c8e4bbdb2e8115eb2ec70e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::areaStiffnessWeighted",
+      "id": "c37bf21e3488491e9a23849c36c28946",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::bendingStiffnessWeighted",
+      "id": "452017556b1143309d998a07200c56ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::bucklingRatio",
+      "id": "a9230e7d77094bb3be6ac536b3509bdb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::bucklingStiffnessWeighted",
+      "id": "5c121b374d6244a395adada7584fcd8c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::collisionThickness",
+      "id": "98c65b244b7b47fcae286596fb32f356",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::dampingCoefficient",
+      "id": "fa3ea931634445e089d49e1f241399b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::density",
+      "id": "650031ec35b042d69e1a5350b91ccb28",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::drag",
+      "id": "07162020801a42c1a2b71b2013f3d20d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::edgeStiffnessWeighted",
+      "id": "5757e2db2c3f426b9a9a4430c6ea085a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::enableAngularAccelerationClamping",
+      "id": "d8f9609dbcc348f8884c84045a4787ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::enableAngularVelocityClamping",
+      "id": "9fb917e532a943edb0f608acd8ccb56d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::enableLinearAccelerationClamping",
+      "id": "515d3c734ea448b4b1ebede10027cb0a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::enableLinearVelocityClamping",
+      "id": "53efa37ea60948d190c58912691446aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::enableOuterDrag",
+      "id": "3f98cbd6be254a199a7bb36257353b83",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::enableOuterLift",
+      "id": "fb36ae61841d4a00bea3f9ee4f8417bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::fictitiousAngularScale",
+      "id": "de08e986c4424d729ad18306e622b922",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::fictitiousForcesModel",
+      "id": "f11ab785886d46c49536702dbde94b39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::flatnessRatio",
+      "id": "69d9a8f93c274d03be7b177e9324dd53",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::frictionCoefficient",
+      "id": "62ee60d4217b40129914896002dc712e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::gravity",
+      "id": "ac5d9b1ddc234ddc8b830bc7c0ff8959",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::gravityScale",
+      "id": "58ee5e4c63814e3ead33ecf9286a86c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::lift",
+      "id": "264c905525f44439ac93b5cffc7dfcb5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::linearVelocityScale",
+      "id": "ad897ebd76084704a3251dae5c506abc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::localDampingCoefficient",
+      "id": "06ca13426d744bce95a5facfcc139d79",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::massMode",
+      "id": "44365386936c470a823d4d1dd0b54be5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::maxAngularAcceleration",
+      "id": "450da65561ab46159d0863f28a3eb7c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::maxAngularVelocity",
+      "id": "81ad81bfc06849f5b005411aca3da10a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::maxLinearAcceleration",
+      "id": "0829be2658f6488ab796a176a5b2f10f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::maxLinearVelocity",
+      "id": "a556f1c0e1e0401d8ee4c76843b359e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::minPerParticleMass",
+      "id": "2bc1f9ab214d4f2cb9db680cb2adb27f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::outerDrag",
+      "id": "16c90054c23c45daa8303b29084dd769",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::outerLift",
+      "id": "a14284074ec24d189c6a66584f971e67",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::pressure",
+      "id": "e5c12649780d40928d04836c5e1c8ab7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::selfCollisionFriction",
+      "id": "fe931b8c729246b6b7fd44fa3cfc5e96",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::selfCollisionSphereRadius",
+      "id": "716f30ba40bd49298531f62425baf651",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::selfCollisionSphereRadiusCullMultiplier",
+      "id": "32a0bacac8cb40ad83c227f9d40022c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::selfCollisionSphereStiffness",
+      "id": "19ee18a0518f477db279162744c0a71c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::selfCollisionThickness",
+      "id": "ca19fba961c94808be9bda25a9f92287",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::shapeTargetStiffness",
+      "id": "89c599ddb1e44b8a9cdb9863b596838c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::tetherScale",
+      "id": "80623503eba544e5be4384541f7cc280",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::tetherStiffness",
+      "id": "1a94f5e8819940f9b57b822884f2f649",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::totalMass",
+      "id": "1568ceb132424502a725db8584ce6c7b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::uniformMass",
+      "id": "160fc1fc0c9b4af1ad7da135fd5bd36e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::useBendingElements",
+      "id": "83547cce156146ca8be574acd5179314",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::useCcd",
+      "id": "158e72023c0744a4aaf5de3dda5075c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::useGeodesicDistance",
+      "id": "035326bf23ae4861b44f0d7594eec333",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::useGravityOverride",
+      "id": "2531e3b5e25b4c59aac305b69e3a3bc0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::useLegacyBackstop",
+      "id": "693390b0cbd549f3835577c1a63c6032",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::usePointBasedWindModel",
+      "id": "8160c0da9ac34e2b90195f38c3a658bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::useSelfCollisionSpheres",
+      "id": "5ff1e88e8f274f73b7739e9d45c7bc56",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::useSelfCollisions",
+      "id": "445077388c8742ddb20e7e78c43fa839",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::useSelfIntersections",
+      "id": "822804657931442f9c879c963a0e209e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::useTetrahedralConstraints",
+      "id": "28d3278d1073428991f02e6090122ebe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::useThinShellVolumeConstraints",
+      "id": "1b3fa77d8a2249378c8a4884e61fb82e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::velocityScaleSpace",
+      "id": "813e37ec02c34537bb86af9899ae18f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::volumeStiffness",
+      "id": "605f155291c64483ad47dcea29fb2f4a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothRenderMapping::normalBaryCoordsAndDist",
+      "id": "538cea790317469aa049ac899f9be2d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothRenderMapping::positionBaryCoordsAndDist",
+      "id": "5d1d557d239e4926bdc2c9a8128bd49d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothRenderMapping::sourceIndices",
+      "id": "1ac8df8618554e72b0338c6db3b9218e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothRenderMapping::tangentBaryCoordsAndDist",
+      "id": "1f6221a3497040c386cc7c69f531fcf7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothRenderMapping::weight",
+      "id": "4371655c2cc7487ab9dbdebbcea85e05",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSharedConfig::iterationCount",
+      "id": "601fe6093e2e456987f0cf5047eaf13c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSharedConfig::maxIterationCount",
+      "id": "77044e1de35543db9a9d7ce179d3272e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSharedConfig::subdivisionCount",
+      "id": "c1869c027183489988c0dc522e78f6ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSharedConfig::useLocalSpaceSimulation",
+      "id": "b267a6a69a7644d7ade37f8c1d45cfc7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSharedConfig::useXpbdConstraints",
+      "id": "35522fb22a164d159078620c5bc0b07e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSimMesh::boneData",
+      "id": "e205f980c94442e180620fd296ed93a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSimMesh::euclideanTethers",
+      "id": "92b2ca4fbe6b4996bb943af214708de2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSimMesh::fixedVertexCount",
+      "id": "ce021e5bb4b442fca7ceb58364839fc5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSimMesh::geodesicTethers",
+      "id": "4fae4c1ad8d4486f8f5e34eff02c2a45",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSimMesh::indices",
+      "id": "3446c1a58ed444bea0fa05f02d7ae166",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSimMesh::maxBoneWeights",
+      "id": "4a0e7a6a07fb4534b17c9749877a6a86",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSimMesh::normals",
+      "id": "0f29cdf539174484af6728ed4c394e22",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSimMesh::positions",
+      "id": "b1ea4bb5df984276bf2bfabe31c3768a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSimMesh::selfCollisionVertices",
+      "id": "3616aece35cc43bfb6c86182eef3e2df",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSimMesh::weightMaps",
+      "id": "311f462912ec4ae0ad4b7bda1421d166",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothTargetWeights::target",
+      "id": "4ee1c688fb284f4f8793e9be0255a79c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothTargetWeights::values",
+      "id": "777194e984104b869d032ae30d26c01c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothTether::dynamicIndex",
+      "id": "688dfff3dcf0407c90a2c4a2b9492d21",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothTether::kinematicIndex",
+      "id": "831588e3b06f4d789c289fb623658593",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothTether::referenceLength",
+      "id": "f2c79b456715420687fbb3f2613e9acc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothTethers::batchStarts",
+      "id": "0b9d24674e7e4c0da379aae45c1a281a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothTethers::tethers",
+      "id": "0b26f14fa15c4bf8889847c381aa6f20",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothVertexBones::boneIndices",
+      "id": "0b30ac53a0c44d0194ae4213bc2c4631",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothVertexBones::boneWeights",
+      "id": "b8485ad758a0462292e4d9e82749598e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothVertexBones::influenceCount",
+      "id": "3484a0a77ff44f9e8be79f54a967b6a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothWeightMap::enabled",
+      "id": "7f20d542115e4f2db2592b738fe8c67a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothWeightMap::name",
+      "id": "c6ec1ecd46f740e69c006c21fa495e6e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothWeightMap::target",
+      "id": "d6a7988bd9b04f6690e24bc22d4255c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothWeightMap::values",
+      "id": "a0f17f98d80743729e6020faf5634ca3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothWeightedValue::high",
+      "id": "fac7a4b4fcd2405a9456c273c29ab1e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothWeightedValue::low",
+      "id": "ce083965e9ec44fe818c9e41f4f55046",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingData::config",
+      "id": "e584b5ab9b69411f821de7284534356a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingData::lodMap",
+      "id": "9dfc92a1f1574c9f93df4fef714c973a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingData::lods",
+      "id": "345a1317588c4f02b257bc03f88df0fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingData::name",
+      "id": "f52c523d5c9445709b9542d4a0c94dbd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingData::physicsAsset",
+      "id": "bf52ea8f2dc44cd293f1243369f14992",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingData::referenceBoneIndex",
+      "id": "6f2c2094659c40129ad9d237aab672ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingData::sharedConfig",
+      "id": "c4c02b1efb654bfe86926c46651d3cd3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingData::usedBoneIndices",
+      "id": "bdda6f58331b4929b55982cfe3e969fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingData::usedBoneNames",
+      "id": "9412af5911bc4d908897ffd2aa67ce60",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingLod::simMesh",
+      "id": "a56645be2d9f4b70a5b2f18169b6316a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingLod::skinningKernelRadius",
+      "id": "7a3b477656e3453ab1ef86c823add6cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingLod::smoothTransition",
+      "id": "02f716673110465881be233cd0564ee8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingLod::transitionDownSkinData",
+      "id": "41341d4b87a046ecb946dc30c5022c91",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingLod::transitionUpSkinData",
+      "id": "d2e8c1ad6a3145aca9a3682c6d9aa09c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingLod::useMultipleInfluences",
+      "id": "544b6471897147a9a70347d8f885f266",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingLod::weightMaps",
+      "id": "d5cb6fe322f74e1985a63c69f51bd1fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MeshBuildSettings::buildReversedIndexBuffer",
       "id": "4f8d9921782945279e7e2c3ee19afe41",
       "aliases": [],
@@ -521,6 +1298,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMesh::clothing",
+      "id": "978e2067e5204b098328ee39e756c29a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMesh::enablePerPolyCollision",
       "id": "34f3c381d3484aeaa9f0407abfe71d5b",
       "aliases": [],
@@ -607,6 +1391,27 @@
       "kind": "field",
       "name": "rocks::SkeletalMesh::virtualGeometry",
       "id": "0ea59c9d728145aaac3e5671f414b9e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshClothBinding::clothLod",
+      "id": "78b96c7c394345c7890a8fae7e865790",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshClothBinding::dataIndex",
+      "id": "6da57e5595a6421a87f8da8a3b90c2a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshClothBinding::section",
+      "id": "02aaeeee70134f2cbf5ceb895afe9cb1",
       "aliases": [],
       "retired": false
     },
@@ -843,6 +1648,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::clothBindings",
+      "id": "66f2dd183c4d4fe1a3521ecfe9d153f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMeshSourceLod::hasBakedSource",
       "id": "7788e3e08b24444383c5ad718da56a49",
       "aliases": [],
@@ -941,6 +1753,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkinnedClothSection::clothLod",
+      "id": "84eea3adbe924609adf13d2ece13040b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedClothSection::dataIndex",
+      "id": "9a8323172b6648eeafccab147f623a2d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedClothSection::influenceCount",
+      "id": "068e84a644ec4a30ba280b5276b4589c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedClothSection::mappings",
+      "id": "73f7bce5c3ef4071a73dda577eb75548",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedClothSection::sectionIndex",
+      "id": "84be32b70d404f8b90e5c02e1039160b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkinnedMeshBuildSettings::boneInfluenceLimit",
       "id": "bf5399a89531429fb51f4b8348807418",
       "aliases": [],
@@ -1020,6 +1867,13 @@
       "kind": "field",
       "name": "rocks::SkinnedRenderLod::boneWeights",
       "id": "703502ff596240699a79cd7d2ebe5d7a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedRenderLod::clothSections",
+      "id": "6be41bbb9ccc4342b0441f47396d3624",
       "aliases": [],
       "retired": false
     },
@@ -1620,6 +2474,118 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ClothConfig",
+      "id": "a05ae9ea2ad74ab08f53392fe1761064",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothFictitiousForces",
+      "id": "a6c68c9968e54ae596a0e6ee41c829f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothMassMode",
+      "id": "9272a0f447fd4f70acfb45c329895c71",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothRenderMapping",
+      "id": "9063687493ba4d639b7263a4a7e6d47c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothSharedConfig",
+      "id": "a39257faf09142bc928c3ecbbc9ad3b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothSimMesh",
+      "id": "f294aadc3d4e47c89e4924b2c65b6a92",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothSimulationSpace",
+      "id": "d856161b474f4aa18ce37366c5896fba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothTargetWeights",
+      "id": "c2ef5516918943ea8b6a21e190c7af93",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothTether",
+      "id": "f6943a2abd8d487cae5fc55e19c71289",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothTethers",
+      "id": "e0320c38bd6540f79024956035f59d5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothVertexBones",
+      "id": "309adf38fdd941169c360a21afce6511",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothWeightMap",
+      "id": "986654f1c8514c609406f0d28c3eb2a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothWeightTarget",
+      "id": "7ef2e1cb79724e03bae36dfc413f82b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothWeightedValue",
+      "id": "73dd6cda615c46b09b29b12f771f1e9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothingData",
+      "id": "e3e43560aeae4b0eabc0bc3f6fadfd07",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothingLod",
+      "id": "db4ded8bbe5644eab47ca47339c2dcaf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::MeshBuildSettings",
       "id": "5a5e1138c19c41fa870a58eeb11173ba",
       "aliases": [],
@@ -1704,6 +2670,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::SkeletalMeshClothBinding",
+      "id": "dc1ee025999a46ad8ea6a90390ed6ad6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::SkeletalMeshReductionMethod",
       "id": "9866b0c9cfa74810aacdfe8f1205125d",
       "aliases": [],
@@ -1755,6 +2728,13 @@
       "kind": "type",
       "name": "rocks::SkinnedAsset",
       "id": "d73dac8651544216b0302c7309941198",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkinnedClothSection",
+      "id": "4b5caee07d1f49dc91d0481429069b40",
       "aliases": [],
       "retired": false
     },

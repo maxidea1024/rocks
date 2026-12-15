@@ -1,5 +1,8 @@
 #include <Mesh/SkeletalMesh/SkeletalMeshValidation.h>
 
+#include <Mesh/SkeletalMesh/Clothing/ClothRenderMappingCodec.h>
+#include <Mesh/SkeletalMesh/Clothing/SkeletalMeshClothingValidation.h>
+
 #include "../Common/MeshRenderLodChecks.h"
 
 // 스킨 메시 로드 검증과 확장 bounds다(Docs/Design/MeshAnimationAssets 6.7.1절 7). 공통 LOD 검사는
@@ -73,6 +76,13 @@ public:
             }
         }
 
+        for (usize cloth = 0; cloth < lod_.clothSections.Size(); ++cloth) {
+            if (lod_.clothSections[cloth].mappings.vertexFormat != MeshRenderStreamNone) {
+                return CorruptAt(failure_, MeshIssue::RenderClothSection, index_, 0,
+                                 static_cast<uint32>(cloth));
+            }
+        }
+
         return Result<void>::Success();
     }
 
@@ -126,6 +136,12 @@ public:
             }
         }
 
+        for (const SkinnedClothSection& value : lod_.clothSections) {
+            if (!walk.Next(value.mappings)) {
+                return false;
+            }
+        }
+
         return true;
     }
 
@@ -160,6 +176,13 @@ Result<void> ValidateStreamlessSkin(const SkinnedRenderLod& lod, uint32 index,
         }
     }
 
+    for (usize cloth = 0; cloth < lod.clothSections.Size(); ++cloth) {
+        if (!mesh_render_checks::IsEmptyStream(lod.clothSections[cloth].mappings)) {
+            return CorruptAt(failure, MeshIssue::RenderClothSection, index, 0,
+                             static_cast<uint32>(cloth));
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -169,6 +192,134 @@ Result<void> ValidateBoneList(const Array<uint16>& list, usize boneCount, uint32
     for (usize position = 0; position < list.Size(); ++position) {
         if (list[position] >= boneCount || (position > 0 && list[position] <= list[position - 1])) {
             return mesh_render_checks::Corrupt(failure, MeshIssue::RenderBoneMap, index, position);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool IsClothRenderInfluenceCount(uint32 count) noexcept {
+    return count == ClothRenderInfluencesSingle || count == ClothRenderInfluencesMultiple;
+}
+
+// 천 섹션이 쓰는 천 LOD가 그 천의 lodMap[LOD]와 같고 범위 안이며, 그 sim 메시의 위치 수 = 법선
+// 수인지다 (천 렌더러가 둘을 같은 번호로 읽는다 — 7.7.4절 4).
+bool IsClothLodForMeshLod(const ClothingData& data, uint32 lodIndex, uint32 clothLod) noexcept {
+    return lodIndex < data.lodMap.Size() && data.lodMap[lodIndex] >= 0 &&
+           static_cast<uint32>(data.lodMap[lodIndex]) == clothLod && clothLod < data.lods.Size() &&
+           data.lods[clothLod].simMesh.positions.Size() ==
+               data.lods[clothLod].simMesh.normals.Size();
+}
+
+// 두 섹션의 정점 구간이 겹치는지다.
+bool ClothSectionRangesOverlap(const MeshRenderSection& left,
+                               const MeshRenderSection& right) noexcept {
+    return left.minVertex <= right.maxVertex && right.minVertex <= left.maxVertex;
+}
+
+// 천 섹션 구조다(Docs/Design/ClothSimulation 7.7.4절 1–7 — 섹션 검사 뒤라 섹션 범위는 맞다).
+Result<void> ValidateClothSections(const SkinnedRenderLod& lod, uint32 index, bool streams,
+                                   const StructRefArray<ClothingData>& clothing,
+                                   MeshDiagnostic* failure) noexcept {
+    for (usize position = 0; position < lod.clothSections.Size(); ++position) {
+        const SkinnedClothSection& cloth = lod.clothSections[position];
+        const auto attribute = static_cast<uint32>(position);
+        const bool ordered =
+            position == 0 || cloth.sectionIndex > lod.clothSections[position - 1].sectionIndex;
+        if (cloth.sectionIndex >= lod.sections.Size() || !ordered ||
+            lod.sections[cloth.sectionIndex].triangleCount == 0 ||
+            cloth.dataIndex >= clothing.Size()) {
+            return CorruptAt(failure, MeshIssue::RenderClothSection, index, 0, attribute);
+        }
+
+        for (usize earlier = 0; earlier < position; ++earlier) {
+            if (lod.clothSections[earlier].dataIndex == cloth.dataIndex) {
+                return CorruptAt(failure, MeshIssue::RenderClothSection, index, 0, attribute);
+            }
+        }
+
+        if (!IsClothLodForMeshLod(clothing[cloth.dataIndex], index, cloth.clothLod) ||
+            !IsClothRenderInfluenceCount(cloth.influenceCount)) {
+            return CorruptAt(failure, MeshIssue::RenderClothSection, index, 0, attribute);
+        }
+
+        const MeshRenderSection& section = lod.sections[cloth.sectionIndex];
+        for (usize other = 0; other < lod.sections.Size(); ++other) {
+            const MeshRenderSection& value = lod.sections[other];
+            if (other != cloth.sectionIndex && value.triangleCount > 0 &&
+                ClothSectionRangesOverlap(section, value)) {
+                return CorruptAt(failure, MeshIssue::RenderClothSection, index, 0, attribute);
+            }
+        }
+
+        const uint64 mappings =
+            (uint64{section.maxVertex} - section.minVertex + 1) * cloth.influenceCount;
+        if (streams && !mesh_render_checks::SizeMatches(cloth.mappings, mappings,
+                                                        ClothRenderMappingBytes, 1)) {
+            return CorruptAt(failure, MeshIssue::RenderClothSection, index, 0, attribute);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool IsClothMappingFinite(const ClothRenderMapping& mapping) noexcept {
+    const Vec4* vectors[] = {&mapping.positionBaryCoordsAndDist, &mapping.normalBaryCoordsAndDist,
+                             &mapping.tangentBaryCoordsAndDist};
+    for (const Vec4* value : vectors) {
+        if (!mesh_render_checks::RenderFiniteValue(value->x) ||
+            !mesh_render_checks::RenderFiniteValue(value->y) ||
+            !mesh_render_checks::RenderFiniteValue(value->z) ||
+            !mesh_render_checks::RenderFiniteValue(value->w)) {
+            return false;
+        }
+    }
+
+    return mesh_render_checks::RenderFiniteValue(mapping.weight);
+}
+
+// 천 섹션 bulk다(7.7.5절): 섹션 index가 섹션 정점 구간 안, 매핑의 천 정점 번호·유한 float·채움 0.
+Result<void> ValidateClothSectionValues(const SkinnedRenderLod& lod, uint32 lodIndex,
+                                        const StructRefArray<ClothingData>& clothing,
+                                        Span<const uint8> data, MeshDiagnostic* failure) noexcept {
+    const graphics::IndexFormat format = graphics::IndexFormatFromNumber(lod.indexFormat).Value();
+    const bool wide = format == graphics::IndexFormat::UInt32;
+    const uint64 width = graphics::IndexFormatSize(format);
+    const uint8* indices = data.Data() + lod.indices.offset;
+    for (usize position = 0; position < lod.clothSections.Size(); ++position) {
+        const SkinnedClothSection& cloth = lod.clothSections[position];
+        const auto attribute = static_cast<uint32>(position);
+        const MeshRenderSection& section = lod.sections[cloth.sectionIndex];
+        const uint64 first = section.firstIndex;
+        const uint64 end =
+            first + uint64{section.triangleCount} * mesh_render_checks::IndicesPerTriangle;
+        for (uint64 at = first; at < end; ++at) {
+            const uint8* bytes = indices + at * width;
+            const uint32 vertex =
+                wide ? LoadLittleEndian<uint32>(bytes) : LoadLittleEndian<uint16>(bytes);
+            if (vertex < section.minVertex || vertex > section.maxVertex) {
+                return CorruptAt(failure, MeshIssue::RenderClothSection, lodIndex, at, attribute);
+            }
+        }
+
+        const usize clothVertices =
+            clothing[cloth.dataIndex].lods[cloth.clothLod].simMesh.positions.Size();
+        const uint64 count = cloth.mappings.byteSize / ClothRenderMappingBytes;
+        const uint8* mappings = data.Data() + cloth.mappings.offset;
+        for (uint64 at = 0; at < count; ++at) {
+            const uint8* bytes = mappings + at * ClothRenderMappingBytes;
+            const ClothRenderMapping mapping = ReadClothRenderMapping(bytes);
+            bool valid = IsClothMappingFinite(mapping) && IsClothRenderMappingPaddingZero(bytes);
+            if (valid && mapping.sourceIndices[ClothRenderMappingIndexSlots - 1] !=
+                             ClothRenderMappingSkinOnly) {
+                for (uint32 slot = 0; slot + 1 < ClothRenderMappingIndexSlots; ++slot) {
+                    valid = valid && mapping.sourceIndices[slot] < clothVertices;
+                }
+            }
+
+            if (!valid) {
+                return CorruptAt(failure, MeshIssue::RenderClothMapping, lodIndex, at, attribute);
+            }
         }
     }
 
@@ -218,7 +369,9 @@ Result<void> ValidateInfluenceValues(const SkinnedRenderLod& lod, const MeshRend
 } // namespace
 
 Result<void> ValidateSkeletalMeshRenderData(const SkeletalMeshRenderData& renderData,
-                                            usize boneCount, MeshDiagnostic* failure) noexcept {
+                                            usize boneCount,
+                                            const StructRefArray<ClothingData>& clothing,
+                                            MeshDiagnostic* failure) noexcept {
     if (renderData.lods.Size() > SkeletalMeshMaxLods) {
         return mesh_render_checks::Corrupt(failure, MeshIssue::RenderLodCount, MeshNoIndex);
     }
@@ -261,12 +414,17 @@ Result<void> ValidateSkeletalMeshRenderData(const SkeletalMeshRenderData& render
             !required) {
             return required;
         }
+
+        if (auto cloth = ValidateClothSections(lod, index, streams, clothing, failure); !cloth) {
+            return cloth;
+        }
     }
 
     return Result<void>::Success();
 }
 
 Result<void> ValidateSkinnedRenderLodBulk(const SkinnedRenderLod& lod, uint32 lodIndex,
+                                          const StructRefArray<ClothingData>& clothing,
                                           Span<const uint8> data,
                                           MeshDiagnostic* failure) noexcept {
     // data가 빈 LOD(장치 없는 프로파일)는 읽을 byte가 없다.
@@ -314,7 +472,7 @@ Result<void> ValidateSkinnedRenderLodBulk(const SkinnedRenderLod& lod, uint32 lo
         }
     }
 
-    return Result<void>::Success();
+    return ValidateClothSectionValues(lod, lodIndex, clothing, data, failure);
 }
 
 Result<void> ValidateSkeletalMesh(const SkeletalMesh& mesh, Allocator& scratch,
@@ -329,6 +487,10 @@ Result<void> ValidateSkeletalMesh(const SkeletalMesh& mesh, Allocator& scratch,
         return mesh_render_checks::Corrupt(failure, MeshIssue::InvalidBoneHierarchy, bone);
     }
 
+    if (auto clothing = ValidateSkeletalMeshClothing(mesh, failure); !clothing) {
+        return clothing;
+    }
+
     // 쿠킹 LOD가 있으면 inverse-bind는 본마다 행렬 하나, 없으면(에디터 패키지) 빈다.
     const uint64 boneCount = mesh.bones.bones.Size();
     const uint64 expected =
@@ -338,7 +500,8 @@ Result<void> ValidateSkeletalMesh(const SkeletalMesh& mesh, Allocator& scratch,
         return mesh_render_checks::Corrupt(failure, MeshIssue::RenderInverseBind, MeshNoIndex);
     }
 
-    return ValidateSkeletalMeshRenderData(mesh.renderData, mesh.bones.bones.Size(), failure);
+    return ValidateSkeletalMeshRenderData(mesh.renderData, mesh.bones.bones.Size(), mesh.clothing,
+                                          failure);
 }
 
 MeshBounds SkeletalMeshExtendedBounds(const SkeletalMesh& mesh) noexcept {

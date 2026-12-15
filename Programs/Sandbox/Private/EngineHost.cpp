@@ -65,6 +65,11 @@
 #include <RenderBase/CookedManifestShaderLibraries.h>
 #include <SplashScreen/SplashScreen.h>
 #include <SplashScreen/StartupProgress.h>
+#if SANDBOX_EDITOR_SOURCE
+#include "SandboxEditorSource.h"
+
+#include <GraphicsTypes/GraphicsBackend.h>
+#endif
 #if SANDBOX_TRACE_ANALYSIS
 #include <TraceAnalysis/TraceModel.h>
 #endif
@@ -285,6 +290,11 @@ public:
         StartupShaderStep* shaderStep = nullptr;
         // 0이 아니면 이 번째 프레임 끝에서 화면 capture를 요청한다(`--capture` — RS0b4e).
         uint64 captureAtFrame = 0;
+#if SANDBOX_EDITOR_SOURCE
+        // 에디터 에셋 원천 호스트(선택 — `--editor-source`, Docs/Design/RocksStrata 39.3절 3)다.
+        // PumpEvents 끝에서 Tick한다. 원천 모드가 아니면 null이다. hook보다 오래 산다.
+        SandboxEditorSource* editorSource = nullptr;
+#endif
     };
 
     HostLoopBridge(input::InputQueue& queue, const Options& options) noexcept
@@ -404,6 +414,13 @@ public:
         input_.BeginFrame(queue_.Events(), dropped != droppedSeen_);
         droppedSeen_ = dropped;
         queue_.Clear();
+#if SANDBOX_EDITOR_SOURCE
+        // 원천 준비를 거둔다(39.3절 3 — Engine 하위 시스템 단계보다 앞이라 이번 프레임에 끝난
+        // 준비를 같은 프레임에 쓴다).
+        if (options_.editorSource != nullptr) {
+            options_.editorSource->Tick();
+        }
+#endif
     }
 
     // 창 모드면 프레임 간격을 WindowFrameNanoseconds로 맞춘다. OS sleep 해상도(Windows 기본 약
@@ -820,6 +837,48 @@ bool WriteScreenCapture(Allocator& allocator, const screen::ScreenHost* screen,
     return true;
 }
 
+#if SANDBOX_EDITOR_SOURCE
+// 원천 모드의 장치 backend다(화면 장치 선택과 원천 형식의 graphics backend 한 쌍).
+struct SandboxSourceBackend {
+    screen::ScreenBackend screen = screen::ScreenBackend::Auto;
+    graphics::Backend graphics = graphics::Backend::D3D12;
+};
+
+// 원천 모드의 장치 backend를 정한다(Docs/Design/RocksStrata 39.3절 3 — 원천은 Engine 전에 형식이
+// 정해져야 한다). `--graphics`가 고르면 그것이고 auto면 플랫폼 기본(Windows D3D12, macOS Metal,
+// 그 밖 Vulkan)이다. 창 장치도 이 backend 하나로 만든다(원천 형식과 장치 형식이 같아야 머티리얼
+// 묶음을 쓴다).
+SandboxSourceBackend ResolveSandboxSourceBackend(screen::ScreenBackend requested) noexcept {
+    switch (requested) {
+    case screen::ScreenBackend::D3D12:
+        return {requested, graphics::Backend::D3D12};
+    case screen::ScreenBackend::D3D11:
+        return {requested, graphics::Backend::D3D11};
+    case screen::ScreenBackend::Vulkan:
+        return {requested, graphics::Backend::Vulkan};
+    case screen::ScreenBackend::OpenGL:
+        return {requested, graphics::Backend::OpenGL};
+    case screen::ScreenBackend::Metal:
+        return {requested, graphics::Backend::Metal};
+    case screen::ScreenBackend::Auto:
+        break;
+    }
+
+    SandboxSourceBackend chosen{screen::ScreenBackend::Vulkan, graphics::Backend::Vulkan};
+    if constexpr (IsWindows) {
+        chosen = {screen::ScreenBackend::D3D12, graphics::Backend::D3D12};
+    } else if constexpr (IsMac) {
+        chosen = {screen::ScreenBackend::Metal, graphics::Backend::Metal};
+    }
+
+    Log::Info(LogSandboxHost,
+              "The editor asset source uses the platform graphics backend {Backend} for auto",
+              StringView(graphics::BackendName(chosen.graphics)));
+    return chosen;
+}
+
+#endif
+
 int RunEngine(Allocator& allocator, const EngineHostOptions& options,
               config::ConfigContext& settings, ModuleLoader& modules, StringView engineDirectory,
               splash::SplashScreen* splash, splash::StartupProgress* startup) noexcept {
@@ -829,6 +888,12 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     // 개발 트리는 쿠킹 없이 공급자로 돈다).
     EngineAssetsSubsystem::SetEngineOnlyDirectory(engineDirectory);
     const bool engineCook = HasEngineCook(allocator, engineDirectory, settings);
+    // 에디터 에셋 원천 모드(`--editor-source` — Docs/Design/RocksStrata 39.3절 3)다. 원천 모드면
+    // 쿠킹과 상관없이 EngineAssets를 넣고(준비 서비스가 있어 원천 모드가 된다) 쿠킹 셰이더
+    // 라이브러리를 붙이지 않는다(엔진·머티리얼 셰이더는 개발 공급자). 창 장치는 원천 backend로
+    // 만든다.
+    const bool sourceMode = options.editorSourceProject != nullptr;
+    screen::ScreenBackend deviceBackend = options.graphics;
     // 오디오는 늘 넣고(장치가 없으면 Null — 3.35.9절), EngineAssets는 엔진 쿠킹이 있을 때만 넣는다.
     // 렌더 장면 연결 자리(Docs/Design/Renderer 23.7절 RS0b4d)는 늘 넣는다(연결은 렌더 lane을 연 뒤
     // 붙인다 — 그 뒤 만드는 월드가 연결에 등록된다).
@@ -892,6 +957,22 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                                       : (options.frames > 1 ? options.frames - 1 : options.frames);
     }
 
+#if SANDBOX_EDITOR_SOURCE
+    // 프로젝트 세션·원천 호스트다(39.3절 3). bridge보다 먼저 선언해 Engine·bridge 뒤, 장치·창보다
+    // 먼저 부서진다(호스트 소멸이 Stop, 세션 소멸이 Close — Engine이 준비자를 먼저 놓는다).
+    SandboxEditorSource editorSource;
+    if (sourceMode) {
+        const SandboxSourceBackend backend = ResolveSandboxSourceBackend(options.graphics);
+        deviceBackend = backend.screen;
+        if (!editorSource.Start(allocator, modules, settings,
+                                StringView(options.editorSourceProject), backend.graphics)) {
+            return 1;
+        }
+
+        hookOptions.editorSource = &editorSource;
+    }
+#endif
+
     HostLoopBridge bridge(queue, hookOptions);
     EngineConfig config;
     config.hooks = &bridge;
@@ -902,8 +983,8 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     config.fixedFrameDeltaSeconds =
         options.window && !options.fixedFrameDelta ? 0.0 : HeadlessFrameSeconds;
     config.registerTypes = &RegisterSandboxTypes;
-    config.subsystems = engineCook ? Span<const EngineSubsystemType>(withAssets)
-                                   : Span<const EngineSubsystemType>(audioOnly);
+    config.subsystems = engineCook || sourceMode ? Span<const EngineSubsystemType>(withAssets)
+                                                 : Span<const EngineSubsystemType>(audioOnly);
 
     Engine engine(allocator);
     if (startup != nullptr) {
@@ -918,8 +999,18 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         startup->Enter(splash::StartupStep::FirstFrame);
     }
 
-    if (const EngineAssetsSubsystem* assets = engine.GetSubsystem<EngineAssetsSubsystem>()) {
-        cooked.Attach(allocator, *assets);
+    const EngineAssetsSubsystem* engineAssets = engine.GetSubsystem<EngineAssetsSubsystem>();
+    // 원천 모드를 골랐는데 EngineAssets가 원천을 쓰지 않으면(asset.editor_source를 끈 설정 등)
+    // 매니페스트 모드로 조용히 돌지 않고 끝낸다(39.3절 3).
+    if (sourceMode && (engineAssets == nullptr || !engineAssets->Stats().editorSource)) {
+        Log::Error(LogSandboxHost,
+                   "--editor-source was given but EngineAssets is not in editor source mode");
+        (void)engine.Shutdown();
+        return 1;
+    }
+
+    if (engineAssets != nullptr && !sourceMode) {
+        cooked.Attach(allocator, *engineAssets);
     }
 
     // 엔진 묶음·PostEngineInit 모듈이 셰이더 타입을 등록했다. 렌더 lane 시작 전 자리에서 등록부를
@@ -946,14 +1037,15 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 
     if (window && options.render) {
         // 쿠킹 원천이 있으면 그 backend 순서로 장치를 고르고(auto), 셰이더 없는 쿠킹이면 장치를
-        // 만들지 않는다(SSD48 — UE 전용 서버의 NullDrv 자리).
+        // 만들지 않는다(SSD48 — UE 전용 서버의 NullDrv 자리). 원천 모드는 원천 backend 하나로
+        // 만든다(deviceBackend — 쿠킹 원천을 붙이지 않는다).
         const render::CookedShaderLibrarySource* source = cooked.Source();
         const bool shaderless = source != nullptr && source->Backends().IsEmpty();
         auto create = [&]() noexcept {
-            return source != nullptr && options.graphics == screen::ScreenBackend::Auto
+            return source != nullptr && deviceBackend == screen::ScreenBackend::Auto
                        ? screen::CreateScreenDeviceInOrder(allocator, source->Backends(),
                                                            options.graphicsValidation)
-                       : screen::CreateScreenDevice(allocator, options.graphics,
+                       : screen::CreateScreenDevice(allocator, deviceBackend,
                                                     options.graphicsValidation);
         };
         if (shaderless) {
@@ -1387,7 +1479,7 @@ constexpr splash::StartupStep SandboxRenderStartupSteps[] = {
 
 // 시작 단계 보정 프로필의 엔진 폴더 기준 경로·대상 이름·경로 칸 크기다(8.2절).
 constexpr StringView SandboxStartupProfileRelative = "Saved/Startup/StartupProfile.json";
-constexpr StringView SandboxStartupProfileTarget = "Sandbox";
+constexpr StringView SandboxStartupProfileTarget = SandboxProgramName;
 constexpr usize SandboxStartupProfilePathBytes = 4096;
 
 // 띄운 시작 화면과 그 진행이다. 진행은 스플래시가 뜰 때만 있다.
@@ -1580,7 +1672,7 @@ int RunEngineHost(launch::ApplicationContext& context, const EngineHostOptions& 
             }
         }
     } hostScope{&host};
-    if (!host.Start(LogSystemConfig::ForEngineHost(), &settings.Context(), "Sandbox")) {
+    if (!host.Start(LogSystemConfig::ForEngineHost(), &settings.Context(), SandboxProgramName)) {
         Log::Error(LogSandboxHost, "The log system could not start");
         return 1;
     }

@@ -9,8 +9,8 @@
 //
 // 사용 예(로드):
 //   // 먼저 배치(구간·형식·섹션)와 bulk 값을 본다
-//   if (!ValidateSkeletalMeshRenderData(mesh.renderData, boneCount) ||
-//       !ValidateSkinnedRenderLodBulk(lod, 0, bytes)) { return; }
+//   if (!ValidateSkeletalMeshRenderData(mesh.renderData, boneCount, mesh.clothing) ||
+//       !ValidateSkinnedRenderLodBulk(lod, 0, mesh.clothing, bytes)) { return; }
 //   SkeletalMeshPerPolySource source(allocator);
 //   if (auto read = ExtractSkeletalMeshPerPolySource(lod, bytes, source); !read) { ... }
 namespace rocks {

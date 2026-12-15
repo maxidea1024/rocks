@@ -3,7 +3,9 @@
 #include "PlumeFrontNone.h"
 
 #include <Core/Text/Name.h>
+#include <Core/Text/StringView.h>
 #include <NodeGraph/GraphDocument.h>
+#include <Plume/PlumeScriptContext.h>
 
 // 단계 스크립트 번역기(PlumeScriptTranslator) 내부 자료다. 모듈 밖에 보이지 않는다.
 namespace rocks::plume_compiler_detail {
@@ -26,6 +28,22 @@ struct FrontFrame {
     uint32 output = FrontNone;
     // 피호출 출력 노드 역할이 모듈이다(결과는 맵 하나). 아니면 함수·동적 입력이다(출력 핀들).
     bool module = false;
+    // 틀의 이미터 이름이다(`Emitter` 별칭 — 06.12.11 PU4e1). 이미터 틀은 그 이미터, 호출 틀은 부른
+    // 틀 것, 단계 틀은 요청 emitterName(시스템 단계는 빈 값)이다. 요청이 빌려준 글이다.
+    StringView emitter;
+    // 틀의 이미터 slot 번호(요청 emitters 자리)다. 이미터 틀과 그 호출 틀만 0 이상이다.
+    int32 emitterSlot = -1;
+    // 틀 문맥이다(UE GetCurrentUsageContext — Script.Context·UsageSelect·쓰기 이름공간 규칙). 호출
+    // 틀은 부른 틀 것이다.
+    PlumeScriptContext context = PlumeScriptContext::Particle;
+    // 이미터 틀을 연 Plume.EmitterRef 노드(전역 노드 번호)다. 이미터 틀이 아니면 FrontNone이다.
+    // 이미터 틀은 호출 틀이 아니다(caller는 FrontNone — 맵 뿌리·출력만 EmitterRef로 잇는다).
+    uint32 emitterRef = FrontNone;
+    // 이미터 틀의 맵 뿌리 값(values_ 자리 — EmitterRef InputMap 값에서 모듈 매개변수를 가린
+    // 맵)이다.
+    uint32 mapRoot = FrontNone;
+    // 이미터 틀을 열 때의 만난 모듈 이름 수다(닫을 때 그 뒤 이름이 이 틀 안에서 만난 모듈이다).
+    uint32 calledStart = 0;
 };
 
 } // namespace rocks::plume_compiler_detail

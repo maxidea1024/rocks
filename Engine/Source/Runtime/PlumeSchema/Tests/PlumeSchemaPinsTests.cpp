@@ -300,6 +300,14 @@ TEST(PlumeSchema_PinsSwitches) {
     enumSwitch.exposeAsPin = true;
     REQUIRE(enumSwitch.outputs.TryPushBack(env.Pin("Value", "float")));
     const Guid enumNode = doc.Add(PlumeNodeKind::StaticSwitch, enumSwitch);
+    // 컴파일러가 정하는 switch는 exposeAsPin이어도 Selector 핀이 없다(UE IsSetByPin).
+    PlumeStaticSwitchNodeProperties constantSwitch(objects);
+    constantSwitch.switchType = PlumeStaticSwitchType::Integer;
+    constantSwitch.caseCount = 2;
+    constantSwitch.exposeAsPin = true;
+    constantSwitch.switchConstant = env.Intern("Script.Usage");
+    REQUIRE(constantSwitch.outputs.TryPushBack(env.Pin("Value", "float")));
+    const Guid constantNode = doc.Add(PlumeNodeKind::StaticSwitch, constantSwitch);
     PlumeStaticSwitchNodeProperties oneCase(objects);
     oneCase.switchType = PlumeStaticSwitchType::Integer;
     oneCase.caseCount = 1;
@@ -343,6 +351,9 @@ TEST(PlumeSchema_PinsSwitches) {
                {"Value if High", In, floatPin},
                {"Selector", In, PinOf(quality, true)},
                {"Value", Out, floatPin}});
+    CheckPins(
+        doc, constantNode,
+        {{"Value if 0", In, floatPin}, {"Value if 1", In, floatPin}, {"Value", Out, floatPin}});
     CheckRejected(doc, oneCaseNode);
     CheckRejected(doc, notEnumNode);
     // 경우 핀은 표시 이름이 비어 화면이 키를 보인다.

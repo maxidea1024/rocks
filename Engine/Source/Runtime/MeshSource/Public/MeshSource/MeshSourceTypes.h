@@ -174,7 +174,27 @@ enum class MeshIssue : uint8 {
     RenderBoneIndexValue,    // 영향 번호 >= bone map 크기(count = 영향 위치)
     RenderSkinWeightSum,     // 정점 영향 가중치 합이 255·65535가 아님(count = 정점)
     RenderMorphVertex, // morph 항목 정점 번호가 정점 수 이상이거나 엄격 증가가 아님(count = 항목)
-    RenderInverseBind  // inverse-bind 행렬 bulk 크기가 본 수 × 64 byte가 아님
+    RenderInverseBind, // inverse-bind 행렬 bulk 크기가 본 수 × 64 byte가 아님
+    // 스킨 메시 천 데이터(Mesh ValidateSkeletalMeshClothing·ValidateClothingData —
+    // Docs/Design/ClothSimulation 7.4절). 모두 CorruptPackage, index = 천 데이터, attribute = 천
+    // LOD(데이터 단위 규칙은 MeshNoAttribute).
+    ClothName,         // 이름이 None이거나 앞 천과 같음(count = 같은 이름의 앞 천)
+    ClothLodMap,       // LOD가 없거나 lodMap 길이·값이 메시 LOD·천 LOD 밖·천 LOD 중복(count = 위치)
+    ClothBones,        // 쓰는 본 목록 길이 불일치·메시 본 밖, 기준 본이 메시 본 밖(count = 위치)
+    ClothSharedConfig, // 공유 설정이 0번 천과 다름
+    ClothSimMeshLayout, // 정점 3–65536 밖·법선·bone 길이·index 수·maxBoneWeights·fixedVertexCount
+    ClothSimMeshIndex,  // index 값 >= 정점 수(count = index 위치)
+    ClothWeightMap,     // 대상이 None이거나 엄격 증가가 아님·값 수 != 정점 수(count = map)
+    ClothBoneData,      // 영향 수 > 12·번호가 쓰는 본 밖·빈 칸이 (0xFFFF, 0)이 아님(count = 정점)
+    ClothTether, // 묶음 시작 규칙·입자 번호가 정점 밖·두 입자 같음·음수 거리(count = 묶음·tether)
+    ClothSelfCollision, // 자기 충돌 정점이 엄격 증가가 아니거나 정점 밖(count = 위치)
+    ClothTransition,    // LOD 전환 자료 위치·길이·이웃 LOD 정점 번호(count = 매핑)
+    ClothNonFinite,     // 설정·메시·map·가중치·tether·전환 매핑에 비유한 float
+    // 쿠킹 LOD 천 섹션(Docs/Design/ClothSimulation 7.7.4–7.7.5절 — index = LOD, attribute = 천
+    // 섹션 위치)과 원본 LOD 천 바인딩(7.7.6절 — index = 원본 LOD, count = 바인딩 위치)이다.
+    RenderClothSection, // 섹션 번호·빈 섹션·천 번호·lodMap·영향 수·정점 구간·stream·섹션 index
+    RenderClothMapping, // 매핑의 천 정점 번호·비유한 float·채움 byte(count = 매핑)
+    ClothSourceBinding  // 원본 바인딩 섹션 순서·천 번호·lodMap
 };
 
 // name이 prefix(엔진 접두 이름 — MeshAttributeName::SkinWeightsPrefix·MorphPrefix·
@@ -201,7 +221,8 @@ struct MeshDiagnostic {
     uint32 attribute = MeshNoAttribute;
     // 처음 걸린 요소 번호다(속성 값이면 그 요소 번호). 없으면 MeshNoIndex다.
     uint32 index = MeshNoIndex;
-    // 경고가 센 값 수다(고친 값·범위 밖 값·정규화한 정점). 오류는 0이다.
+    // 경고가 센 값 수다(고친 값·범위 밖 값·정규화한 정점). 원본 내용 오류는 0이고, 쿠킹 렌더·천
+    // 검증 오류는 issue 주석이 정한 위치(섹션·stream·정점·index 등)다.
     uint64 count = 0;
 };
 

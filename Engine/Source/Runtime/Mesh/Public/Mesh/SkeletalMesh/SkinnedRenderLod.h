@@ -6,12 +6,13 @@
 #include <Mesh/Common/MeshRenderSection.h>
 #include <Mesh/Common/MeshRenderStream.h>
 #include <Mesh/SkeletalMesh/SkinWeightProfileRenderLod.h>
+#include <Mesh/SkeletalMesh/SkinnedClothSection.h>
 #include <Mesh/SkeletalMesh/SkinnedMorphTarget.h>
 #include <MeshSource/MeshSourceTypes.h>
 
 // 스킨 메시 쿠킹 LOD 하나다(Docs/Design/MeshAnimationAssets 6.3절·6.7.1절 6, UE
 // FSkeletalMeshLODRenderData). 정적 메시 LOD(StaticMeshRenderLod)의 필드에 영향·bone map·필요 본·
-// morph target·가중치 프로필을 더한다. stream은 LOD 덩어리(data) 안 구간이다(5.3절과 같다).
+// morph target·가중치 프로필·천 섹션을 더한다. stream은 LOD 덩어리(data) 안 구간이다(5.3절과 같다).
 namespace rocks {
 
 // 영향 번호 형식을 UByte4로 둘 수 있는 bone map 크기 상한이다(그보다 크면 UShort4 — 6.3절,
@@ -37,7 +38,7 @@ struct SkinnedRenderLod {
 
     explicit SkinnedRenderLod(Allocator& allocator) noexcept
         : texCoords(allocator), sections(allocator), boneMap(allocator), requiredBones(allocator),
-          morphTargets(allocator), skinWeightProfiles(allocator) {
+          morphTargets(allocator), skinWeightProfiles(allocator), clothSections(allocator) {
     }
 
     // 쿠킹 프로파일의 화면 크기와 LOD 전환 여유다(UE ScreenSize·LODHysteresis).
@@ -64,6 +65,9 @@ struct SkinnedRenderLod {
     ROCKS_PROPERTY() Array<uint16> requiredBones;
     ROCKS_PROPERTY() Array<SkinnedMorphTarget> morphTargets;
     ROCKS_PROPERTY() Array<SkinWeightProfileRenderLod> skinWeightProfiles;
+    // 천에 얹는 섹션이다(sectionIndex 엄격 증가 — Docs/Design/ClothSimulation 7.7절). 매핑 stream은
+    // morph target 다음, index 앞에 이 순서로 놓인다.
+    ROCKS_PROPERTY() Array<SkinnedClothSection> clothSections;
 };
 
 } // namespace rocks

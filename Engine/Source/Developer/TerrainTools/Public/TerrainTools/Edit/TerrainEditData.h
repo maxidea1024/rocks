@@ -11,6 +11,7 @@
 #include <Core/Text/StringView.h>
 #include <Object/AssetId.h>
 #include <Terrain/TerrainAllocator.h>
+#include <Terrain/TerrainComponentGrid.h>
 #include <TerrainTools/Edit/TerrainChangePlane.h>
 #include <TerrainTools/Edit/TerrainEditAccess.h>
 #include <TerrainTools/Edit/TerrainEditComponent.h>
@@ -158,8 +159,6 @@ private:
     const TerrainEditLayerState* FindLayerState(const Guid& layerGuid) const noexcept;
     bool Overlap(int32 componentIndex, const TerrainVertexRect& rect,
                  LocalRect& local) const noexcept;
-    // 칸(sectionBase / componentSizeQuads)의 component 입력 번호다. 없으면 −1이다.
-    int32 FindComponentAt(int64 cellX, int64 cellY) const noexcept;
     usize CountSkippedVertices(const TerrainVertexRect& rect) const noexcept;
     // 사각형에 걸친 component마다 visit(component 번호, LocalRect)를 order 차례로 부른다. 할당하지
     // 않는다(정의는 Private/Edit/TerrainEditDataInternal.h).
@@ -180,8 +179,8 @@ private:
     int32 componentSizeQuads_ = 0;
     Array<TerrainEditComponent> components_{TerrainAllocator()};
     Array<TerrainEditLayerState> layers_{TerrainAllocator()};
-    // 입력 번호를 sectionBase 행 우선 순서로 둔다(찾기·순회).
-    Array<int32> sorted_{TerrainAllocator()};
+    // 입력 번호의 sectionBase 칸 색인이다(찾기·행 우선 순회).
+    TerrainComponentGrid grid_;
     TerrainChangeSink* sink_ = nullptr;
 };
 

@@ -85,6 +85,7 @@ public:
     uint32 AgentCount() const noexcept override;
     uint32 AgentIndex() const noexcept override;
     uint64 BuildSerial() const noexcept override;
+    bool IsRebuildPending() const noexcept override;
     bool AvoidanceConfig(uint32 index, NavCrowdAvoidanceConfig& out) const noexcept override;
     bool SetAvoidanceConfig(uint32 index, const NavCrowdAvoidanceConfig& config) noexcept override;
     void SetOffmeshConnectionPruning(bool prune) noexcept override;

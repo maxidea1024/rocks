@@ -38,7 +38,8 @@ void TerrainEditData::ForEachTouched(const TerrainVertexRect& rect, TouchOrder o
     const int64 lastY = TerrainEditFloorDiv(rect.max.y, size);
     const uint64 columns = static_cast<uint64>(lastX - firstX + 1);
     const uint64 rows = static_cast<uint64>(lastY - firstY + 1);
-    const uint64 componentCount = sorted_.Size();
+    const Span<const int32> rowMajor = grid_.RowMajorOrder();
+    const uint64 componentCount = rowMajor.Size();
     const bool reverse = order == TouchOrder::ReverseRowMajor;
     auto consider = [&](int32 componentIndex) noexcept {
         LocalRect local;
@@ -51,9 +52,8 @@ void TerrainEditData::ForEachTouched(const TerrainVertexRect& rect, TouchOrder o
         const uint64 cells = columns * rows;
         for (uint64 step = 0; step < cells; ++step) {
             const uint64 cell = reverse ? cells - 1 - step : step;
-            const int32 componentIndex =
-                FindComponentAt(firstX + static_cast<int64>(cell % columns),
-                                firstY + static_cast<int64>(cell / columns));
+            const int32 componentIndex = grid_.Find(firstX + static_cast<int64>(cell % columns),
+                                                    firstY + static_cast<int64>(cell / columns));
             if (componentIndex >= 0) {
                 consider(componentIndex);
             }
@@ -62,8 +62,8 @@ void TerrainEditData::ForEachTouched(const TerrainVertexRect& rect, TouchOrder o
         return;
     }
 
-    for (usize step = 0; step < sorted_.Size(); ++step) {
-        consider(sorted_[reverse ? sorted_.Size() - 1 - step : step]);
+    for (usize step = 0; step < rowMajor.Size(); ++step) {
+        consider(rowMajor[reverse ? rowMajor.Size() - 1 - step : step]);
     }
 }
 
