@@ -133,6 +133,12 @@ Result<bool> LiveValuesRead(LiveValuesCursor& cursor, usize sectionOffset,
                 cursor.Fail("a live constant value size does not match its type"));
         }
 
+        for (const LiveValuesElement& earlier : elements) {
+            if (NameTextEquals(earlier.name, element.name)) {
+                return Result<bool>::Success(cursor.Fail("a live constant name appears twice"));
+            }
+        }
+
         element.valueOffset = sectionOffset + valueAt;
         if (!elements.TryPushBack(element)) {
             return Result<bool>::Failure(ErrorCode::OutOfMemory);

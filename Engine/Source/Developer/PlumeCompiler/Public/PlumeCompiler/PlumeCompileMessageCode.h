@@ -105,10 +105,12 @@ enum class PlumeCompileMessageCode : uint16 {
     ParameterNotProvided,
     EmitterStateNotWritten,
     SystemStateNotWritten,
-    LiveConstantTypeMismatch
+    LiveConstantTypeMismatch,
+    // 같은 이름 매개변수가 요청에 둘 이상(PU4e4 리뷰 반영 — 입력 순서가 결과를 바꾸지 않게).
+    DuplicateParameter
 };
 
-inline constexpr uint32 PlumeCompileMessageCodeCount = 73;
+inline constexpr uint32 PlumeCompileMessageCodeCount = 74;
 
 // code의 영어 문구 틀이다. 모르는 값이면 빈 문자열이다.
 ROCKS_PLUMECOMPILER_API StringView PlumeCompileMessageText(PlumeCompileMessageCode code) noexcept;

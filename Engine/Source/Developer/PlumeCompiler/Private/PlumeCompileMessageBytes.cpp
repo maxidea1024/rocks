@@ -132,6 +132,8 @@ Result<void> ReadPlumeCompileMessages(Span<const uint8> bytes, NamePool& names,
                                       Array<PlumeCompileMessage>& out) noexcept {
     Allocator& allocator = out.GetAllocator();
     Array<PlumeCompileMessage> read(allocator);
+    // pin 글은 모든 검사를 마친 뒤 pool에 넣는다(손상 byte의 글이 pool에 쌓이지 않게).
+    Array<StringView> pins(allocator);
     MessageBytesCursor cursor(bytes);
     uint32 version = 0;
     uint32 count = 0;
@@ -178,26 +180,31 @@ Result<void> ReadPlumeCompileMessages(Span<const uint8> bytes, NamePool& names,
         message.node = Guid{high, low};
         message.line = line;
         message.column = column;
-        if (!pin.IsEmpty()) {
-            auto interned = names.TryIntern(pin);
-            if (!interned) {
-                if (interned.Error() == ErrorCode::OutOfMemory) {
-                    return Result<void>::Failure(ErrorCode::OutOfMemory);
-                }
-
-                return MessageBytesCorrupt("a pin name cannot be a name");
-            }
-
-            message.pin = interned.Value();
-        }
-
-        if (!message.subject.TryAppend(subject) || !read.TryPushBack(Move(message))) {
+        if (!message.subject.TryAppend(subject) || !pins.TryPushBack(pin) ||
+            !read.TryPushBack(Move(message))) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
     }
 
     if (!cursor.reader.AtEnd()) {
         return MessageBytesCorrupt("bytes remain after the messages");
+    }
+
+    for (usize index = 0; index < read.Size(); ++index) {
+        if (pins[index].IsEmpty()) {
+            continue;
+        }
+
+        auto interned = names.TryIntern(pins[index]);
+        if (!interned) {
+            if (interned.Error() == ErrorCode::OutOfMemory) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            return MessageBytesCorrupt("a pin name cannot be a name");
+        }
+
+        read[index].pin = interned.Value();
     }
 
     out = Move(read);
