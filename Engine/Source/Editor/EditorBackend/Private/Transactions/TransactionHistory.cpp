@@ -1992,6 +1992,15 @@ Result<TransactionOutcome> TransactionHistory::Apply(Transaction& transaction,
         if (step.IsStructural()) {
             StructuralStep& structuralStep = *step.structural;
             auto structural = structuralStep.Apply(!wantRedoSide);
+            // native 편집 데이터 실패는 구조 실패와 따로 센다(40.6절 3 — 항목은 되살았다).
+            const StructuralNativeData native = structuralStep.LastNativeData();
+            if (native.failed != 0) {
+                applied.nativeDataFailed += native.failed;
+                if (applied.nativeDataError == ErrorCode::None) {
+                    applied.nativeDataError = native.error;
+                }
+            }
+
             // 바꾼 객체는 성공·실패와 관계없이 통지 목록에 싣고(자리는 확보했다), 덮인 고정을
             // 기록부 전체에서 놓은 뒤 단계가 마무리(회수)한다.
             const usize changed = structuralStep.AppendChanged(revived_, removed_);
