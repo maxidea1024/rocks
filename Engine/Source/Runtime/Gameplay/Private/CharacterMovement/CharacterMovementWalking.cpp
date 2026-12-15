@@ -7,6 +7,7 @@
 #include <Gameplay/Components/CharacterMovementComponent.generated.h>
 #include <Gameplay/Components/PawnMovementComponent.generated.h>
 #include <Gameplay/Pawn.generated.h>
+#include <World/ScopedMovementUpdate.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/ComponentValueChecks.h>
@@ -349,7 +350,9 @@ bool CharacterMovementComponent::CanStepUp(const HitResult& hit) const noexcept 
 bool CharacterMovementComponent::StepUp(const Vec3d& gravityDirection, const Vec3d& delta,
                                         const HitResult& inHit,
                                         StepDownResult* outStepDown) noexcept {
-    // UE StepUp(CMC): 위로 → 앞으로 → 아래로 sweep. 실패하면 시작 자리로 되돌린다(35.10절 3).
+    // UE StepUp(CMC): 위로 → 앞으로 → 아래로 sweep. 실패하면 시작 자리로 되돌린다(35.10절 3 —
+    // 묶은 이동 갱신 범위의 RevertMove라 실패한 오르기의 겹침·hit 알림이 없다, PhysicsModule
+    // 11.3.7절).
     if (!CanStepUp(inHit) || settings_.maxStepHeight <= 0.0) {
         return false;
     }
@@ -399,12 +402,9 @@ bool CharacterMovementComponent::StepUp(const Vec3d& gravityDirection, const Vec
         return false;
     }
 
-    const auto revert = [&]() noexcept {
-        MoveOptions teleport;
-        teleport.teleport = TeleportMode::TeleportPhysics;
-        (void)MoveUpdatedComponentWith(oldLocation - UpdatedLocation(), pawnRotation, false,
-                                       nullptr, teleport);
-    };
+    // 늘 켠 범위다(UE FScopedCapsuleMovementUpdate(UpdatedComponent, true) — CMC:7623).
+    ScopedMovementUpdate scopedStepUp(GetWorld(), UpdatedComponent());
+    const auto revert = [&scopedStepUp]() noexcept { scopedStepUp.RevertMove(); };
 
     // 위로.
     HitResult sweepUpHit;

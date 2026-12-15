@@ -15,6 +15,7 @@
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/Primitives/ShapeComponent.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/ScopedMovementUpdate.h>
 #include <World/World.h>
 
 namespace rocks::test::world_navigation_tests_file {
@@ -358,6 +359,60 @@ TEST(WorldNavigation_ElementChangeNotifies) {
         return value.SetBoxExtent({20, 20, 20}).IsOk();
     }));
     CHECK(navigation.Count(NavElementChange::DataChanged) == dataBefore);
+}
+
+// 묶은 이동 갱신 범위(Docs/Design/PhysicsModule 11.3.8절 8): 범위 안 이동의 Moved 통지는 끝에서
+// 한 번이다(부착 자식도 한 번). 갔다가 제자리로 온 범위와 되돌린 범위는 알리지 않는다.
+TEST(WorldNavigation_ScopedMovementNotifiesOnce) {
+    constexpr double Step = 10.0;
+    SystemAllocator navigationAllocator;
+    CountingNavigation navigation(navigationAllocator);
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.SetNavigationSystem(&navigation));
+    navigation.trackOnRegister = true;
+    auto owner = world.SpawnActor<NavEmptyActor>();
+    REQUIRE(owner);
+    auto parent = world.AddComponent<BoxComponent>(owner.Value());
+    auto child = world.AddComponent<BoxComponent>(owner.Value());
+    REQUIRE(parent);
+    REQUIRE(child);
+    const ObjectHandle parentHandle = parent.Value();
+    REQUIRE(fixture.WithBox(child.Value(), [&](BoxComponent& value) noexcept {
+        return value.AttachTo(parentHandle).IsOk();
+    }));
+    auto moveBy = [&](double x) noexcept {
+        return fixture.WithBox(parentHandle, [x](BoxComponent& value) noexcept {
+            return value.SetRelativeLocation(value.RelativeLocation() + Vec3d(x, 0.0, 0.0)).IsOk();
+        });
+    };
+
+    const uint32 before = navigation.Count(NavElementChange::Moved);
+    {
+        const ScopedMovementUpdate scope(world, parentHandle);
+        REQUIRE(moveBy(Step));
+        REQUIRE(moveBy(Step));
+        REQUIRE(moveBy(Step));
+        CHECK(navigation.Count(NavElementChange::Moved) == before);
+    }
+
+    CHECK(navigation.Count(NavElementChange::Moved) == before + 2u);
+
+    {
+        const ScopedMovementUpdate scope(world, parentHandle);
+        REQUIRE(moveBy(Step));
+        REQUIRE(moveBy(-Step));
+    }
+
+    {
+        ScopedMovementUpdate scope(world, parentHandle);
+        REQUIRE(moveBy(Step));
+        scope.RevertMove();
+    }
+
+    CHECK(navigation.Count(NavElementChange::Moved) == before + 2u);
 }
 
 } // namespace rocks::test::world_navigation_tests_file
