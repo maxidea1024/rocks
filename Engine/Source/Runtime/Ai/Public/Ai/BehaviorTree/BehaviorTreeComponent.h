@@ -411,6 +411,9 @@ public:
     void CopyInstanceMemoryFromPersistent() noexcept;
 
 protected:
+    // 재생성 뒤 반사 밖 native handle을 새 객체로 옮긴다(Docs/Design/EngineRuntime 41장).
+    uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
+
     // 주인 Actor의 blackboard를 찾아 두고, 기본 트리 에셋 로드를 요청한다(6.6절).
     Result<void> OnRegister() noexcept override;
     // 기본 트리 로드를 놓고 instance를 지운다.

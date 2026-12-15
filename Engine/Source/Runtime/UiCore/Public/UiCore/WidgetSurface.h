@@ -37,6 +37,19 @@ ROCKS_UICORE_API float QuantizedSurfaceScale(const AffineTransform2D& layout) no
 ROCKS_UICORE_API float LimitSurfaceScale(float scale, const Box2<float>& bounds,
                                          float maxPixels = MaxSurfacePixels) noexcept;
 
+// 보관 표면 전체를 덮는 표면 좌표 기하다(원점에서 ceil(bounds 크기 × scale) 화소 — 타깃 크기).
+// 표면 기록(RecordContent)은 이 기하의 always clip을 쌓고 기록을 붙인다. 표면 밖은 그려지지
+// 않으므로 그 안의 교차 없는 clip도 표면 밖으로 나가지 않는다는 것을 clip 상태로 나타낸다
+// (Docs/Design/UiToolkit 48.2.3절 — 장벽).
+//   bounds: SurfaceBounds(요소 크기)가 준 로컬 사각형. scale: SurfaceScale().
+//   PaintList::ClipOptions barrier;
+//   barrier.always = true;
+//   if (auto pushed = output.PushClip(SurfaceClipGeometry(bounds, scale), barrier); pushed) {
+//       auto appended = output.TryAppendRecorded(boxes, pools);
+//       output.PopClip();
+//   }
+ROCKS_UICORE_API Geometry SurfaceClipGeometry(const Box2<float>& bounds, float scale) noexcept;
+
 class ROCKS_UICORE_API WidgetSurface {
 public:
     virtual ~WidgetSurface() noexcept = default;

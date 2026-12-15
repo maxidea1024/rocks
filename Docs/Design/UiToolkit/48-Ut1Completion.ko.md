@@ -1,6 +1,6 @@
 ## 48. UT1 마무리: clip 방식·지연 그리기·전처리기 구간(UC)
 
-- 상태: 개정 4(2026-12-15 — UC1a 리뷰 반영: culling 끄기는 앱 전체 수가 아니라 요소마다 하위 트리 단위 교차 없는 요소 수로 판정). 개정 3(2026-12-15 — 재리뷰 반영: ShadowBox는 마스크 캡처에서만 장벽·지연 묶음이고 창 그리기·hit에서는 보통 요소, OffscreenLayer 안 지연은 창 목록으로 옮김(UE retainer), OffscreenLayer 표면 없는 경로도 always clip, hit culling은 교차 없는 요소가 없을 때만(Rocks 그리기에 culling이 없음), 상자 표시는 상태마다 물려주는 바깥 범위 값이고 `PushRecordedClip`은 기록 값을 그대로 옮김, 지연 요소 hit는 그리기와 같은 단계별 대기열, 전처리기 위치는 UE처럼 빈 칸을 허용하고 처리 중 등록을 미룸). 개정 2(2026-12-15 — 설계 리뷰 반영: hit 두 경로(`HitTestVisible` 재귀, `HitGrid` 기록·검사)의 clip 규칙과 자기·자식 비대칭, 기록 그리기 네 경로의 상자 표시, LocalPaintCache 옮김, 지연 그리기의 hit 등록, 전처리기 구간 안 위치 번호와 기존 사용처 구간, OnDemand 비교 단위). 개정 1(2026-12-15 — 47장 UP4c 판정에서 찾은 UT1 빈자리 셋의 설계). 구현 중이다(UC1a).
+- 상태: 개정 5(2026-12-15 — UC1b 설계 정정: "장벽만" 상자를 붙일 때 표시는 받는 쪽 장벽의 바깥 범위 값(장벽이 없으면 그대로), OffscreenLayer 장벽은 요소의 장벽 표시로 `GetEffectiveClipping`이 always를 돌려주게 하고 표면 캡처는 표면 전체 always clip으로 시작). 개정 4(2026-12-15 — UC1a 리뷰 반영: culling 끄기는 앱 전체 수가 아니라 요소마다 하위 트리 단위 교차 없는 요소 수로 판정). 개정 3(2026-12-15 — 재리뷰 반영: ShadowBox는 마스크 캡처에서만 장벽·지연 묶음이고 창 그리기·hit에서는 보통 요소, OffscreenLayer 안 지연은 창 목록으로 옮김(UE retainer), OffscreenLayer 표면 없는 경로도 always clip, hit culling은 교차 없는 요소가 없을 때만(Rocks 그리기에 culling이 없음), 상자 표시는 상태마다 물려주는 바깥 범위 값이고 `PushRecordedClip`은 기록 값을 그대로 옮김, 지연 요소 hit는 그리기와 같은 단계별 대기열, 전처리기 위치는 UE처럼 빈 칸을 허용하고 처리 중 등록을 미룸). 개정 2(2026-12-15 — 설계 리뷰 반영: hit 두 경로(`HitTestVisible` 재귀, `HitGrid` 기록·검사)의 clip 규칙과 자기·자식 비대칭, 기록 그리기 네 경로의 상자 표시, LocalPaintCache 옮김, 지연 그리기의 hit 등록, 전처리기 구간 안 위치 번호와 기존 사용처 구간, OnDemand 비교 단위). 개정 1(2026-12-15 — 47장 UP4c 판정에서 찾은 UT1 빈자리 셋의 설계). 구현 중이다(UC1a).
 - 근거: 9장 UT1 완료 조건(UV1–UV4, UV6 CPU), 8장 UV3·UV6 장면, 3장 3.4절 지연 그리기·3.7절 clip·3.8절 입력 전처리기. UE 기준은 5.8(`C:\github\UnrealEngine`, 읽기만)이다.
 
 ### 48.1 빈자리
@@ -49,10 +49,12 @@ UE `EWidgetClipping`(`Clipping.h` 19–54행)과 `SWidget::CalculateCullingAndCl
 기록한 상자를 다른 목록에 붙이는 경로는 넷이다: CacheRoot 조립(`CacheRoot.cpp` 기록·`PushRecordedClip`), Element `LocalPaintCache`(`Element.cpp` 548–571행 `TryAppendRecorded`), `OffscreenLayer` 표면 캡처(`OffscreenLayer.cpp` 387행), `ShadowBox` 마스크 캡처(`ShadowBox.cpp` 325·380행). 모두 `PaintList::TryAppendRecorded`·`AppendRecorded`를 거치며, 지금은 붙이는 쪽의 현재 clip과 늘 교차한다. 교차 없는 clip 아래 상자는 그러면 안 된다.
 
 - **표시.** `PaintBox`에 바깥 범위(`outerBarrierOnly`)를 둔다. 상자를 기록할 때 현재 상태의 값을 가져간다(상태가 없으면 "다 입힘"). 예: 기록 안에 교차 없는 W → always K → T가 있으면 T의 값은 K가 W에게서 물려받은 "장벽만"이다. 그래서 받는 쪽의 보통 clip(스크롤 목록 등)은 입히지 않는다(UE 결과 = 바깥 장벽 ∩ W ∩ K).
-- **붙이기.** `AppendRecorded`는 "다 입힘" 상자를 지금처럼 받는 쪽 현재 clip과 교차한다. "장벽만" 상자는 받는 쪽 현재 상태의 장벽과만 교차하고(장벽이 없으면 자르지 않는다), 표시를 받는 쪽 현재 상태의 바깥 범위 값으로 바꾼다. 그래서 겹친 cache(LocalPaintCache 안의 상자가 CacheRoot를 거쳐 창 목록에 붙는 경우)도 같은 규칙으로 이어진다.
+- **붙이기.** `AppendRecorded`는 "다 입힘" 상자를 지금처럼 받는 쪽 현재 clip과 교차하고, 표시를 받는 쪽 현재 상태의 바깥 범위 값으로 바꾼다. "장벽만" 상자는 받는 쪽 현재 상태의 장벽과만 교차하고, 표시를 그 장벽의 바깥 범위 값으로 바꾼다. 받는 쪽에 장벽이 없으면 자르지 않고 "장벽만" 그대로 둔다(받는 목록이 다시 다른 목록에 붙어도 바깥 보통 clip을 입지 않는다 — 48.2.2절 교차 없는 push의 바깥 범위 규칙과 같다). 받는 쪽에 clip 상태가 없으면 표시도 그대로다. 그래서 겹친 cache(LocalPaintCache 안의 상자가 CacheRoot를 거쳐 창 목록에 붙는 경우)도 같은 규칙으로 이어진다. CacheRoot 조립은 상자를 다시 자르지 않고 옮기므로(`AppendBoxesWithPools`) 기록 때 표시가 그대로 남는다.
 - **CacheRoot.** 항목마다 기록 때의 clip 상태(장벽·바깥 범위·장벽 zone 포함)를 저장해 다시 기록할 때 `PushRecordedClip`으로 옮긴다. 조립(`AppendClipped`)은 위 붙이기 규칙을 따른다.
 - **OffscreenLayer는 장벽이다.** 내용은 표면(render target) 좌표로 기록되고 표면 밖은 그려지지 않으므로, 내용 기록은 표면 경계의 always clip으로 시작한다. 안의 교차 없는 clip은 표면 밖으로 나갈 수 없다(UE `SRetainerWidget`의 render target과 같다). 표면이 없어 자식을 창 목록에 바로 그리는 경로(`OffscreenLayer::PaintChildren`, `retained_` 없음)도 자기 기하로 always clip을 쌓아 같은 결과를 낸다. hit도 같다(48.2.4절).
-- **ShadowBox는 장벽이 아니다.** 자식은 창 목록에 직접 그려지고(`ReplacesContent()` 거짓) 표면은 그림자 마스크일 뿐이다. 마스크 캡처 기록만 표면 경계의 always clip으로 시작한다(마스크 밖은 없다). 창 그리기와 hit에서는 보통 요소다.
+  - 구현: `Element`에 장벽 표시(보호된 `SetClipBarrier(bool)`)를 둔다. 켜면 `GetEffectiveClipping()`이 설정(`GetClipping()`)과 관계없이 `ClipToBoundsAlways`다. 그래서 `Element::Paint`의 clip push(직접 경로 — 표면 경로에서는 합성 상자 하나를 자기 기하로 자른다)와 hit 두 경로가 한 값을 따른다. OffscreenLayer는 생성 때 켠다.
+  - 표면 캡처 기록(`RecordContent`)은 표면 전체(표면 좌표 원점에서 ceil(표면 사각형 크기 × 배율) 화소 — UiCore `SurfaceClipGeometry`)의 always clip을 쌓고 붙인다.
+- **ShadowBox는 장벽이 아니다.** 자식은 창 목록에 직접 그려지고(`ReplacesContent()` 거짓) 표면은 그림자 마스크일 뿐이다. 마스크 캡처 기록만 표면 경계의 always clip(`SurfaceClipGeometry`)으로 시작한다(마스크 밖은 없다). 창 그리기와 hit에서는 보통 요소다(장벽 표시를 켜지 않는다).
 
 #### 48.2.4 hit 판정
 

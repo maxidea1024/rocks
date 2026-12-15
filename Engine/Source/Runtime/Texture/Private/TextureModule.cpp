@@ -5,7 +5,7 @@
 #include <Texture/Texture.module.generated.h>
 
 // Texture 모듈의 진입점과 등록·값 검증 hook이다(Docs/Design/ModuleLoader.ko.md 3.2절, AssetSystem
-// 12.8절). 시작할 일이 없다.
+// 12.8절).
 ROCKS_IMPLEMENT_MODULE(rocks::DefaultModuleImplementation, Texture)
 
 namespace rocks {

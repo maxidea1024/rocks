@@ -283,6 +283,8 @@ Result<void> PaintList::RecordBox(const PaintBox& box, const ClipZone* directZon
     const usize zoneMark = zones_.Size();
     const bool hasCurrent = !clips_.IsEmpty();
     const ClipState current = hasCurrent ? clips_[clips_.Size() - 1] : ClipState{};
+    // 바깥 범위는 지금 clip 상태 값이다(48.2.3절).
+    clipped.outerBarrierOnly = current.outerBarrierOnly;
     if (directZone) {
         // 축 정렬이 아닌 직접 clip은 지금 clip 상태 아래에 zone 하나를 더한 상태다(45.7절 SH-F4
         // 1항).
@@ -1527,8 +1529,12 @@ Result<void> PaintList::AppendRecorded(Span<const PaintBox> boxes,
 
     const bool hasCurrent = !clips_.IsEmpty();
     const ClipState current = hasCurrent ? clips_[clips_.Size() - 1] : ClipState{};
-    // 같은 zone 목록을 가리키는 연속 기록은 합친 목록 하나를 함께 쓴다.
+    // 받는 쪽에서 입힐 영역이다(48.2.3절). "다 입힘" 기록은 지금 clip, "장벽만" 기록은 지금
+    // 장벽이다. 장벽이 없으면 "장벽만" 기록은 자르지 않고 표시도 그대로다.
+    const ClipRegion all{current.bounds, current.empty, current.zoneFirst, current.zoneCount};
+    // 같은 (받는 영역, 기록 zone 목록)을 가리키는 연속 기록은 합친 목록 하나를 함께 쓴다.
     bool haveLastZones = false;
+    bool lastBarrierOnly = false;
     uint32 lastSourceFirst = 0;
     uint32 lastSourceCount = 0;
     uint32 lastFirst = 0;
@@ -1540,7 +1546,10 @@ Result<void> PaintList::AppendRecorded(Span<const PaintBox> boxes,
             box.endColor.a *= opacity_;
         }
 
-        // zone 목록은 [지금 clip 목록..., 기록의 목록...]이다(45.7절 SH-F4 1항). 지금 clip이
+        const bool barrierOnly = box.outerBarrierOnly;
+        const bool applies = hasCurrent && (!barrierOnly || current.hasBarrier);
+        const ClipRegion& region = barrierOnly ? current.barrier : all;
+        // zone 목록은 [받는 영역 목록..., 기록의 목록...]이다(45.7절 SH-F4 1항). 받는 영역이
         // scissor면 그 사각형은 아래 경계 교차가 맡는다.
         if (box.clipZoneCount != 0) {
             if (box.clipZoneFirst > pools.clipZones.Size() ||
@@ -1548,10 +1557,10 @@ Result<void> PaintList::AppendRecorded(Span<const PaintBox> boxes,
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
-            if (!haveLastZones || lastSourceFirst != box.clipZoneFirst ||
-                lastSourceCount != box.clipZoneCount) {
+            if (!haveLastZones || lastBarrierOnly != barrierOnly ||
+                lastSourceFirst != box.clipZoneFirst || lastSourceCount != box.clipZoneCount) {
                 auto joined =
-                    AppendZoneList(current.zoneFirst, current.zoneCount,
+                    AppendZoneList(applies ? region.zoneFirst : 0, applies ? region.zoneCount : 0,
                                    pools.clipZones.Slice(box.clipZoneFirst, box.clipZoneCount),
                                    lastFirst, lastCount);
                 if (!joined) {
@@ -1559,21 +1568,24 @@ Result<void> PaintList::AppendRecorded(Span<const PaintBox> boxes,
                 }
 
                 haveLastZones = true;
+                lastBarrierOnly = barrierOnly;
                 lastSourceFirst = box.clipZoneFirst;
                 lastSourceCount = box.clipZoneCount;
             }
 
             box.clipZoneFirst = lastFirst;
             box.clipZoneCount = lastCount;
-        } else if (hasCurrent) {
-            box.clipZoneFirst = current.zoneFirst;
-            box.clipZoneCount = current.zoneCount;
+        } else if (applies) {
+            box.clipZoneFirst = region.zoneFirst;
+            box.clipZoneCount = region.zoneCount;
         }
 
-        if (hasCurrent) {
-            box.clip = box.hasClip ? IntersectBounds(box.clip, current.bounds) : current.bounds;
+        if (applies) {
+            box.clip = box.hasClip ? IntersectBounds(box.clip, region.bounds) : region.bounds;
             box.hasClip = true;
-            box.emptyClip = box.emptyClip || current.empty || IsEmptyBounds(box.clip);
+            box.emptyClip = box.emptyClip || region.empty || IsEmptyBounds(box.clip);
+            box.outerBarrierOnly =
+                barrierOnly ? current.barrierOuterBarrierOnly : current.outerBarrierOnly;
         }
 
         auto appended = AppendBoxesWithPools({&box, 1}, pools, opacity_, true);
