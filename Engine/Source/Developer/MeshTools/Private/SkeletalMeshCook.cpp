@@ -3,6 +3,8 @@
 #include <AssetCooker/CookBulkSource.h>
 #include <AssetNugget/NuggetReflected.h>
 #include <AssetNugget/NuggetScc.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Diagnostics/LogCategory.h>
 #include <Core/Encoding/ByteWriter.h>
 #include <Core/Text/NamePool.h>
 #include <Mesh/MeshBuildSettings.generated.h>
@@ -37,6 +39,8 @@ constexpr uint32 PartHeader = 0;
 constexpr uint32 PartInverseBind = 1;
 constexpr uint32 PartClothValues = 2;
 constexpr uint32 PartFirstLod = 3;
+
+constexpr LogCategory LogSkeletalMeshCook{"SkeletalMeshCook"};
 
 // 쿠킹 LOD 하나의 입력이다(원본 LOD 번호, baked를 쓰는지, 유효 빌드 설정, 너겟 밖 값, 머티리얼 맵,
 // 원본 LOD의 천 바인딩 — 빌드는 읽기 Borrow 밖이라 복사해 둔다).
@@ -431,18 +435,36 @@ bool SameCooked(Span<const uint8> leftHeader, const CookedMesh& left, Span<const
     return true;
 }
 
+// 맞바꾼 천 칸을 되돌리지 못했음을 알린다(swapped가 nullptr면 맞바꾸지 않았으므로 알릴 것이 없다).
+// 객체에 쿠킹 천 값이 남고 원본 천 값은 사라진다(ClothSimulation 8.9절 6).
+void ReportClothRestoreLost(const ClothCookValues* swapped, ErrorCode error) noexcept {
+    if (swapped == nullptr) {
+        return;
+    }
+
+    Log::Error(
+        LogSkeletalMeshCook,
+        "The cloth fields of the editor skeletal mesh could not be restored after the cook "
+        "({Error}); the object keeps the cooked cloth values and its source cloth values are "
+        "lost",
+        ErrorCodeName(error));
+}
+
 // 에디터 객체의 renderData·플랫폼 값·천 칸을 되돌린다(할당하지 않는다 — 에디터 패키지의
 // renderData는 늘 비어 있다). swapped는 쓰기 전에 맞바꾼 쿠킹 천 값이다(없으면 nullptr — 다시
-// 맞바꾸면 제자리다).
+// 맞바꾸면 제자리다). 천 칸을 되돌리지 못하면 원본 천 값(원본 LOD 번호의 lodMap·정규화 전
+// boneData 등)을 잃으므로 Error 로그로 알린다.
 Result<void> Restore(ObjectRegistry& registry, const ObjectAccessContext& access,
                      ObjectHandle handle, int32 savedMinLod, ClothCookValues* swapped) noexcept {
     auto borrowed = registry.ResolveForWrite<SkeletalMesh>(access, handle);
     if (!borrowed) {
+        ReportClothRestoreLost(swapped, borrowed.Error());
         return Result<void>::Failure(borrowed.Error());
     }
 
     auto value = borrowed.Value().Get();
     if (!value) {
+        ReportClothRestoreLost(swapped, value.Error());
         return Result<void>::Failure(value.Error());
     }
 
@@ -451,7 +473,10 @@ Result<void> Restore(ObjectRegistry& registry, const ObjectAccessContext& access
     mesh.renderData = Move(empty);
     mesh.minLod.defaultValue = savedMinLod;
     if (swapped != nullptr) {
-        skeletal_mesh_cloth_cook::SwapClothValues(mesh, *swapped);
+        if (auto restored = skeletal_mesh_cloth_cook::SwapClothValues(mesh, *swapped); !restored) {
+            ReportClothRestoreLost(swapped, restored.Error());
+            return restored;
+        }
     }
 
     return Result<void>::Success();
@@ -814,7 +839,7 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
                     shape.lods[index], static_cast<uint32>(index), cloth.views.View(),
                     builtMesh.lods[index].bytes.View(), &invalid);
                 !valid) {
-                return CookFail(context, AssetDiagnosticCode::None, valid.Error(), index);
+                return CookFail(context, AssetDiagnosticCode::None, valid.Error(), invalid.index);
             }
         }
 
@@ -858,7 +883,10 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
         }
 
         SkeletalMesh& mesh = *value.Value();
-        skeletal_mesh_cloth_cook::SwapClothValues(mesh, cloth);
+        if (auto exchanged = skeletal_mesh_cloth_cook::SwapClothValues(mesh, cloth); !exchanged) {
+            return CookFail(context, AssetDiagnosticCode::None, exchanged.Error());
+        }
+
         swapped = &cloth;
         mesh.minLod.defaultValue = mesh_cook::MapLod(inputs.View(), minLod);
         SkeletalMeshRenderData& data = mesh.renderData;

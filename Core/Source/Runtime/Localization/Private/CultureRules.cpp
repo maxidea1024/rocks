@@ -415,4 +415,32 @@ bool ShownTextNumberInteger(const TextNumber& value, uint64& integer) noexcept {
     return true;
 }
 
+// 보이는 소수 자리가 있으면 끝 소수 숫자 하나(소수는 한 자리씩 읽는다), 정수면 정수 읽기다. 부호는
+// 보지 않고, NaN·무한대는 Other다(5.4절 "LZ4c 구현 규칙").
+TextJosaSound TextJosaSoundOfNumber(const TextNumber& value) noexcept {
+    CultureRulesDigits parts;
+    CultureRulesSplit(value, parts);
+    if (!parts.finite) {
+        return TextJosaSound::Other;
+    }
+
+    if (!parts.fraction.IsEmpty()) {
+        const char last = parts.fraction.Data()[parts.fraction.ByteCount() - 1];
+        return TextJosaSoundOfDigit(static_cast<uint8>(last - '0'));
+    }
+
+    const StringView integer = parts.integer;
+    usize zeros = 0;
+    for (usize end = integer.ByteCount(); end != 0; --end) {
+        const char digit = integer.Data()[end - 1];
+        if (digit != '0') {
+            return TextJosaSoundOfInteger(static_cast<uint8>(digit - '0'), zeros);
+        }
+
+        ++zeros;
+    }
+
+    return TextJosaSoundOfInteger(TextJosaNoDigit, zeros);
+}
+
 } // namespace rocks::detail

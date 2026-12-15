@@ -113,9 +113,8 @@ Result<void> ScriptGameSubsystem::Initialize(Engine& engine) noexcept {
     UniquePtr<ScriptProgram> program;
     if (loaded) {
         program = Move(loaded.Value());
-    } else if (loaded.Error() == ErrorCode::NotFound && configured.IsEmpty() &&
-               reason.View().StartsWith("the Sparks program list was not found",
-                                        StringComparison::CaseSensitive)) {
+    } else if (loaded.Error() == ErrorCode::NotFound && configured.IsEmpty()) {
+        // Load의 NotFound는 목록 없음뿐이다(모듈 파일 없음은 Busy — 섞인 읽기).
         Log::Info(LogScriptGame, "Sparks: no program at {Path}; the script session has no modules",
                   programFile_.View());
         auto empty = UniquePtr<ScriptProgram>::TryMake(allocator_);
@@ -223,10 +222,13 @@ void ScriptGameSubsystem::OnWorldDestroyed(Engine&, World& world) noexcept {
 }
 
 void ScriptGameSubsystem::Deinitialize(Engine&) noexcept {
+    // 남은 Sparks 객체는 엔진 수명 소유자의 계약 위반이다(World·GameInstance는 이미 끝났다).
+    // 등록이 runtime 함수표를 가리키므로 session을 소멸할 수 없다.
     if (auto closed = session_.Close(); !closed) {
-        Log::Error(LogScriptGame,
-                   "The script session could not be closed at engine shutdown ({Error}); Sparks "
-                   "objects are still held elsewhere",
+        Log::Fatal(LogScriptGame,
+                   "The script session could not be closed at engine shutdown ({Error}); an "
+                   "engine-lifetime owner still holds Sparks objects and must release them before "
+                   "the engine shuts down",
                    ErrorCodeName(closed.Error()));
     }
 }
@@ -241,6 +243,13 @@ void* ScriptGameSubsystem::FindOuterObject(SubsystemKey key) noexcept {
 }
 
 Result<void> ScriptGameSubsystem::ReloadProgram() noexcept {
+    if (current_ == nullptr) {
+        Log::Error(LogScriptGame,
+                   "ScriptGameSubsystem::ReloadProgram was called before the subsystem was "
+                   "initialized");
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
     StringBuilder<ReasonInlineBytes> reason(allocator_);
     auto loaded = ScriptProgram::Load(platform::PhysicalFileSystem(), programFile_.View(), reason);
     if (!loaded) {
@@ -258,6 +267,11 @@ Result<void> ScriptGameSubsystem::ReloadProgram() noexcept {
                      "game to unload every Sparks module",
                      programFile_.View());
         return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 바뀌지 않은 모듈은 runtime이 지금 객체를 계속 쓰므로 그 객체를 새 세대에 둔다(리뷰 M1).
+    if (auto shared = loaded.Value()->ShareUnchangedModules(*current_); !shared) {
+        return shared;
     }
 
     auto kept = Keep(Move(loaded.Value()));

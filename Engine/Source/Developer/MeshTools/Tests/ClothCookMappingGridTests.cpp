@@ -3,11 +3,13 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
+#include "../Private/Clothing/ClothMath.h"
 #include "../Private/Clothing/ClothTriangleGrid.h"
 
 // 천 매핑 삼각형 격자 시험이다(Docs/Design/ClothSimulation 8.12절 — CX2c). 격자의 최근접 삼각형과
 // 상자 겹침 후보가 전수(CX2a의 탐색을 옮긴 시험 쪽 사본)와 같은지를 결정적 무작위 메시로 본다:
-// 삼각형 1·7·150·3000개, 평면·입체, 퇴화 삼각형, 격자 밖 먼 점, 같은 거리가 많은 격자 정점 위 점.
+// 삼각형 1·7·150·3000개, 평면·입체, 퇴화·아주 작은 삼각형, 큰 좌표(1e5 cm), 격자 밖 가까운·먼 점,
+// 같은 거리가 많은 격자 정점 위 점, 다른 고리에 걸친 0 아닌 동률, 칸 항목 예산을 넘는 큰 삼각형.
 using namespace rocks;
 namespace cloth_cook_mapping_grid_tests_file {
 
@@ -16,6 +18,8 @@ namespace {
 // 무작위 좌표 범위(cm)와 먼 점의 거리다.
 constexpr float GridTestExtent = 100.0f;
 constexpr float GridTestFar = 10000.0f;
+// 큰 좌표 메시의 평행 이동이다.
+constexpr float GridTestLargeOffset = 100000.0f;
 // 작은 삼각형의 변 배율이다(변 길이 5e-5 cm 이하 — 외적 제곱이 1e-8보다 훨씬 작다).
 constexpr float GridTestTinyScale = 1.0e-5f;
 
@@ -47,10 +51,12 @@ Vec3 GridTestNextVector(GridTestRandom& random, float low, float high, bool plan
     return Vec3(x, y, z);
 }
 
-// 서로 떨어진 삼각형 count개다(planar면 z = 0).
-void GridTestSoup(GridTestMesh& mesh, GridTestRandom& random, uint32 count, bool planar) noexcept {
+// 서로 떨어진 삼각형 count개다(planar면 z = offset). 모든 좌표에 offset을 더한다.
+void GridTestSoup(GridTestMesh& mesh, GridTestRandom& random, uint32 count, bool planar,
+                  float offset) noexcept {
     for (uint32 triangle = 0; triangle < count; ++triangle) {
-        const Vec3 base = GridTestNextVector(random, 0.0f, GridTestExtent, planar);
+        const Vec3 start = GridTestNextVector(random, 0.0f, GridTestExtent, planar);
+        const Vec3 base(start.x + offset, start.y + offset, start.z + offset);
         const Vec3 edge = GridTestNextVector(random, -5.0f, 5.0f, planar);
         // 일곱째마다 퇴화(한 줄 위 세 점), 열한째마다 아주 작은 삼각형(외적 제곱 < 1e-8 — 면
         // 법선 0이라 변 평면 안쪽은 어디서든 거리 0)이다.
@@ -63,7 +69,7 @@ void GridTestSoup(GridTestMesh& mesh, GridTestRandom& random, uint32 count, bool
         if (!degenerate) {
             other.x = base.x + random.Next(-5.0f, 5.0f) * scale;
             other.y = base.y + random.Next(-5.0f, 5.0f) * scale;
-            other.z = planar ? 0.0f : base.z + random.Next(-5.0f, 5.0f) * scale;
+            other.z = planar ? base.z : base.z + random.Next(-5.0f, 5.0f) * scale;
         }
 
         const uint32 first = static_cast<uint32>(mesh.positions.Size());
@@ -96,13 +102,18 @@ void GridTestSheet(GridTestMesh& mesh, uint32 side, float spacing) noexcept {
     }
 }
 
-// CX2a의 전수 최근접(번호 오름차순, float 거리²가 엄격히 작을 때 바꿈)이다.
-usize GridTestBruteClosest(const ClothTriangleGrid& grid, usize triangleCount,
-                           const Vec3d& point) noexcept {
+// CX2a의 전수 최근접(번호 오름차순, float 거리²가 엄격히 작을 때 바꿈 — 거리는 격자를 거치지 않고
+// UE 최근접점 함수로 직접 계산한다)이다.
+usize GridTestBruteClosest(const GridTestMesh& mesh, const Vec3d& point) noexcept {
     float minimum = NumericLimits<float>::Max();
     usize closest = 0;
-    for (usize triangle = 0; triangle < triangleCount; ++triangle) {
-        const float distance = grid.DistanceSquared(point, triangle);
+    for (usize triangle = 0; triangle < mesh.indices.Size() / 3; ++triangle) {
+        const Vec3d a = cloth_math::ToDouble(mesh.positions[mesh.indices[triangle * 3]]);
+        const Vec3d b = cloth_math::ToDouble(mesh.positions[mesh.indices[triangle * 3 + 1]]);
+        const Vec3d c = cloth_math::ToDouble(mesh.positions[mesh.indices[triangle * 3 + 2]]);
+        const Vec3d onTriangle = cloth_math::ClosestPointOnTriangleToPoint(point, a, b, c);
+        const float distance =
+            static_cast<float>(cloth_math::SizeSquared(cloth_math::Sub(onTriangle, point)));
         if (distance < minimum) {
             minimum = distance;
             closest = triangle * 3;
@@ -142,11 +153,18 @@ void GridTestBruteOverlaps(const GridTestMesh& mesh, const Vec3d& boxMin, const 
     }
 }
 
-// 질의 점들이다: 무작위(격자 안팎), 원천 정점 위, 먼 점.
-void GridTestPoints(const GridTestMesh& mesh, GridTestRandom& random, Array<Vec3d>& points) {
+// 질의 점들이다: 무작위(격자 안팎 — 원천 크기의 1–2배 밖까지), 원천 정점 위, 먼 점. offset은 메시의
+// 평행 이동이다.
+void GridTestPoints(const GridTestMesh& mesh, GridTestRandom& random, double offset,
+                    Array<Vec3d>& points) {
     for (uint32 index = 0; index < 200; ++index) {
         const Vec3 point = GridTestNextVector(random, -50.0f, 150.0f, false);
-        (void)points.TryPushBack(Vec3d(point.x, point.y, point.z));
+        (void)points.TryPushBack(Vec3d(point.x + offset, point.y + offset, point.z + offset));
+    }
+
+    for (uint32 index = 0; index < 100; ++index) {
+        const Vec3 point = GridTestNextVector(random, -200.0f, 300.0f, false);
+        (void)points.TryPushBack(Vec3d(point.x + offset, point.y + offset, point.z + offset));
     }
 
     for (usize index = 0; index < mesh.positions.Size(); index += 3) {
@@ -154,24 +172,25 @@ void GridTestPoints(const GridTestMesh& mesh, GridTestRandom& random, Array<Vec3
         (void)points.TryPushBack(Vec3d(position.x, position.y, position.z));
     }
 
-    (void)points.TryPushBack(Vec3d(GridTestFar, -GridTestFar, GridTestFar));
-    (void)points.TryPushBack(Vec3d(-GridTestFar, 0.0, 0.0));
-    (void)points.TryPushBack(Vec3d(50.0, 50.0, GridTestFar));
+    (void)points.TryPushBack(
+        Vec3d(GridTestFar + offset, -GridTestFar + offset, GridTestFar + offset));
+    (void)points.TryPushBack(Vec3d(-GridTestFar + offset, offset, offset));
+    (void)points.TryPushBack(Vec3d(50.0 + offset, 50.0 + offset, GridTestFar + offset));
 }
 
 // 메시 하나에서 최근접·겹침이 전수와 같은지다(다른 첫 점은 실패 표시로 남긴다).
-bool GridTestMatches(GridTestMesh& mesh, GridTestRandom& random, Allocator& allocator) noexcept {
+bool GridTestMatches(GridTestMesh& mesh, GridTestRandom& random, Allocator& allocator,
+                     double offset = 0.0) noexcept {
     ClothTriangleGrid grid(allocator);
     if (!grid.Build(mesh.positions.View(), mesh.indices.View())) {
         return false;
     }
 
-    const usize triangleCount = mesh.indices.Size() / 3;
     Array<Vec3d> points(allocator);
-    GridTestPoints(mesh, random, points);
+    GridTestPoints(mesh, random, offset, points);
     bool same = true;
     for (const Vec3d& point : points) {
-        const usize expected = GridTestBruteClosest(grid, triangleCount, point);
+        const usize expected = GridTestBruteClosest(mesh, point);
         const usize actual = grid.ClosestTriangle(point);
         CHECK(actual == expected);
         same = same && actual == expected;
@@ -202,7 +221,7 @@ bool GridTestMatches(GridTestMesh& mesh, GridTestRandom& random, Allocator& allo
 
 } // namespace
 
-// 삼각형 1·7·150·3000개의 입체·평면 무작위 메시(퇴화 포함)에서 격자 = 전수.
+// 삼각형 1·7·150·3000개의 입체·평면 무작위 메시(퇴화·아주 작은 삼각형 포함)에서 격자 = 전수.
 TEST(ClothCookMappingGrid_SoupsMatchBruteForce) {
     SystemAllocator allocator;
     GridTestRandom random;
@@ -210,10 +229,87 @@ TEST(ClothCookMappingGrid_SoupsMatchBruteForce) {
     for (const uint32 count : counts) {
         for (const bool planar : {false, true}) {
             GridTestMesh mesh(allocator);
-            GridTestSoup(mesh, random, count, planar);
+            GridTestSoup(mesh, random, count, planar, 0.0f);
             CHECK(GridTestMatches(mesh, random, allocator));
         }
     }
+}
+
+// 큰 좌표(1e5 cm 평행 이동 — 넓힘 ε도 커진다)에서도 격자 = 전수.
+TEST(ClothCookMappingGrid_LargeCoordinatesMatchBruteForce) {
+    SystemAllocator allocator;
+    GridTestRandom random;
+    for (const bool planar : {false, true}) {
+        GridTestMesh mesh(allocator);
+        GridTestSoup(mesh, random, 600, planar, GridTestLargeOffset);
+        CHECK(GridTestMatches(mesh, random, allocator, GridTestLargeOffset));
+    }
+}
+
+// 다른 고리에 걸친 0 아닌 동률: 질의 점에서 +x와 +y로 같은 거리(정수 좌표라 거리²가 비트 단위로
+// 같다)에 x·y를 맞바꾼 삼각형 둘을 둔다. 이 배치의 칸 나눔(61×5×1, 칸 한 변 약 16.4)에서 +y
+// 삼각형은 고리 1, +x 삼각형은 고리 2에서 닿는다 — 낮은 번호를 +x에 두어, 고리 1에서 번호 1을
+// 먼저 찾고 고리 2에서 같은 거리의 번호 0으로 바꿔야 한다(멈춤이 동률을 남겨야 한다). 채움
+// 삼각형은 더 멀리 있다. 격자 밖 점(같은 배치를 z로 띄움)도 본다.
+TEST(ClothCookMappingGrid_TieAcrossRings) {
+    SystemAllocator allocator;
+    GridTestRandom random;
+    GridTestMesh mesh(allocator);
+    const Vec3 near[] = {Vec3(530.0f, 19.0f, 0.0f), Vec3(530.0f, 21.0f, 0.0f),
+                         Vec3(531.0f, 20.0f, 0.0f), Vec3(499.0f, 50.0f, 0.0f),
+                         Vec3(501.0f, 50.0f, 0.0f), Vec3(500.0f, 51.0f, 0.0f)};
+    for (usize index = 0; index < 6; ++index) {
+        (void)mesh.positions.TryPushBack(near[index]);
+        (void)mesh.indices.TryPushBack(static_cast<uint32>(index));
+    }
+
+    for (uint32 triangle = 0; triangle < 300; ++triangle) {
+        const float x = random.Next(0.0f, 1000.0f);
+        const float y = random.Next(80.0f, 100.0f);
+        const uint32 first = static_cast<uint32>(mesh.positions.Size());
+        (void)mesh.positions.TryPushBack(Vec3(x, y, 0.0f));
+        (void)mesh.positions.TryPushBack(Vec3(x + 1.0f, y, 0.0f));
+        (void)mesh.positions.TryPushBack(Vec3(x, y + 1.0f, 0.0f));
+        for (uint32 corner = 0; corner < 3; ++corner) {
+            (void)mesh.indices.TryPushBack(first + corner);
+        }
+    }
+
+    ClothTriangleGrid grid(allocator);
+    REQUIRE(grid.Build(mesh.positions.View(), mesh.indices.View()));
+    REQUIRE(grid.CellCount(0) == 61 && grid.CellCount(1) == 5 && grid.CellCount(2) == 1);
+    const Vec3d point(500.0, 20.0, 0.0);
+    REQUIRE(grid.DistanceSquared(point, 0) == 900.0f && grid.DistanceSquared(point, 1) == 900.0f);
+    CHECK(grid.ClosestTriangle(point) == 0 && GridTestBruteClosest(mesh, point) == 0);
+    const Vec3d above(500.0, 20.0, 40.0);
+    CHECK(grid.ClosestTriangle(above) == 0 && GridTestBruteClosest(mesh, above) == 0);
+    CHECK(GridTestMatches(mesh, random, allocator));
+}
+
+// 칸 항목 예산(삼각형마다 64)을 넘는 메시: 삼각형 200개가 모두 평면 대부분을 덮어 칸을 굵게
+// 다시 나눈다. 처음 칸 나눔은 축마다 (길이 / 한 변)의 내림 + 1이라 칸 수가 삼각형 수보다 많다 —
+// 칸 수가 삼각형 수보다 적으면 다시 나눈 것이다. 결과는 그대로 전수와 같다.
+TEST(ClothCookMappingGrid_CoarsensOverBudget) {
+    constexpr uint32 triangleCount = 200;
+    SystemAllocator allocator;
+    GridTestRandom random;
+    GridTestMesh mesh(allocator);
+    for (uint32 triangle = 0; triangle < triangleCount; ++triangle) {
+        const float shift = static_cast<float>(triangle) * 0.25f;
+        const uint32 first = static_cast<uint32>(mesh.positions.Size());
+        (void)mesh.positions.TryPushBack(Vec3(shift, 0.0f, 0.0f));
+        (void)mesh.positions.TryPushBack(Vec3(100.0f, shift, 0.0f));
+        (void)mesh.positions.TryPushBack(Vec3(50.0f - shift * 0.5f, 100.0f, 0.0f));
+        for (uint32 corner = 0; corner < 3; ++corner) {
+            (void)mesh.indices.TryPushBack(first + corner);
+        }
+    }
+
+    ClothTriangleGrid grid(allocator);
+    REQUIRE(grid.Build(mesh.positions.View(), mesh.indices.View()));
+    CHECK(grid.CellCount(0) * grid.CellCount(1) * grid.CellCount(2) < triangleCount);
+    CHECK(grid.EntryCount() <= triangleCount * ClothTriangleGrid::EntriesPerTriangle);
+    CHECK(GridTestMatches(mesh, random, allocator));
 }
 
 // 평면 격자(삼각형 2 × 39²): 격자 정점 위 점은 이웃 여섯과 거리 0이 같아 가장 낮은 번호를 고른다.

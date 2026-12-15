@@ -83,7 +83,12 @@ private:
 
             const TextNode& value = *argument.Value();
             if (style == TextPatternValueStyle::Josa) {
-                return Inserted(Josa(josaPair));
+                TextJosaSound sound = TextJosaSound::Other;
+                if (!Sound(value, sound)) {
+                    return false;
+                }
+
+                return Inserted(Josa(josaPair, sound));
             }
 
             if (value.kind == TextKind::Number) {
@@ -91,8 +96,17 @@ private:
                     value, style != TextPatternValueStyle::NumberUngrouped, output_)));
             }
 
-            // 삽입 인자의 결과는 다시 파싱하지 않는다(그 Text를 따로 푼 결과를 그대로 붙인다).
-            return Inserted(Keep(resolver_.Visit(&value, output_, depth_ + 1)));
+            // 삽입 인자의 결과는 다시 파싱하지 않는다(그 Text를 따로 푼 결과를 그대로 붙인다). 넣은
+            // 결과의 끝소리를 기억해 같은 인자의 josa가 다시 풀지 않게 한다(5.4절 "LZ4c 구현
+            // 규칙").
+            const usize start = output_.ByteCount();
+            if (!Keep(resolver_.Visit(&value, output_, depth_ + 1))) {
+                return false;
+            }
+
+            Remember(
+                TextJosaSoundOfText(output_.View().SliceBytes(start, output_.ByteCount() - start)));
+            return Inserted(true);
         }
 
         bool OnChoiceTarget(StringView name, TextPatternChoice kind, StringView raw,
@@ -183,12 +197,20 @@ private:
                 return Result<const TextNode*>::Success(nullptr);
             }
 
-            auto found = resolver_.FindArgument(*format_, name);
+            auto found = resolver_.FindArgument(*format_, name, found_);
             if (!found) {
                 error_ = found.Error();
             }
 
             return found;
+        }
+
+        // 방금 찾은 인자(found_)를 {Name}으로 넣은 결과의 끝소리를 기억한다.
+        void Remember(TextJosaSound sound) noexcept {
+            if (found_ < MaxTextArguments) {
+                sounds_[found_] = sound;
+                remembered_ |= uint64{1} << found_;
+            }
         }
 
         bool Missing(StringView raw) noexcept {
@@ -201,12 +223,53 @@ private:
             return Keep(resolver_.Append(output_, raw));
         }
 
-        // 조사는 두 형태를 함께 쓴다(5.4절의 "그 밖" 표기 — 받침 판정은 LZ4). 뒤 형태가 앞 형태의
-        // 끝이면 (앞 머리)뒤 꼴(예: (으)로), 아니면 앞(뒤) 꼴(예: 을(를))이다.
-        bool Josa(usize pair) noexcept {
+        // josa가 볼 인자(방금 찾은 found_) 값의 끝소리다(5.4절 "LZ4c 구현 규칙"). 숫자는 보이는
+        // 값을 한국어로 읽고, Text는 그 자리에 넣을 때와 같이 푼 결과(pseudo 포함)의 끝 글자를
+        // 본다. 이 pattern에서 이미 {Name}으로 넣었으면 그때 기억한 소리이고, 아니면 판정용으로 한
+        // 번 더 푼다. 판정용 풀이는 진단에 세지 않고 관찰자에 알리지 않는다(같은 값을 {Name} 자리에
+        // 넣을 때 센다). 작업량·깊이·출력 한도는 같은 규칙이다. 푸는 데 실패하면 거짓이다(error_).
+        bool Sound(const TextNode& value, TextJosaSound& sound) noexcept {
+            if (value.kind == TextKind::Number) {
+                sound = TextJosaSoundOfNumber(ResolveTextNumber(value));
+                return true;
+            }
+
+            if (found_ < MaxTextArguments && (remembered_ & (uint64{1} << found_)) != 0) {
+                sound = sounds_[found_];
+                return true;
+            }
+
+            String shown(resolver_.allocator_);
+            const TextResolveDiagnostics counted = resolver_.diagnostics_;
+            const bool quiet = resolver_.quiet_;
+            resolver_.quiet_ = true;
+            const bool visited = Keep(resolver_.Visit(&value, shown, depth_ + 1));
+            resolver_.quiet_ = quiet;
+            resolver_.diagnostics_ = counted;
+            if (!visited) {
+                return false;
+            }
+
+            sound = TextJosaSoundOfText(shown.View());
+            return true;
+        }
+
+        // 끝소리로 조사 쌍의 형태를 고른다. 정할 수 없으면(Other) 두 형태를 함께 쓴다(5.4절의 "그
+        // 밖" 표기): 뒤 형태가 앞 형태의 끝이면 (앞 머리)뒤 꼴(예: (으)로), 아니면 앞(뒤) 꼴(예:
+        // 을(를))이다.
+        bool Josa(usize pair, TextJosaSound sound) noexcept {
             const TextJosaPair& forms = TextJosaPairs[pair];
             const StringView consonant = forms.consonant;
             const StringView vowel = forms.vowel;
+            if (sound == TextJosaSound::Vowel ||
+                (sound == TextJosaSound::Rieul && forms.rieulTakesVowel)) {
+                return Keep(resolver_.Append(output_, vowel));
+            }
+
+            if (sound != TextJosaSound::Other) {
+                return Keep(resolver_.Append(output_, consonant));
+            }
+
             const usize head = consonant.ByteCount() - vowel.ByteCount();
             const bool suffix = consonant.ByteCount() > vowel.ByteCount() &&
                                 StringView(consonant.Data() + head, vowel.ByteCount()) == vowel;
@@ -230,6 +293,12 @@ private:
         // select 값을 푼 문자열이다(고를 동안만 쓴다 — 고른 뒤 안쪽 select가 다시 쓴다).
         String selected_{resolver_.allocator_};
         ErrorCode error_ = ErrorCode::CapacityExceeded;
+        // 마지막으로 찾은 인자의 Format 인자 색인이다(Find).
+        usize found_ = 0;
+        // {Name}으로 넣은 Text 인자의 끝소리다(인자 색인마다 — remembered_의 bit가 켜진 것만 맞다).
+        static_assert(MaxTextArguments <= 64, "remembered_ has one bit per argument");
+        TextJosaSound sounds_[MaxTextArguments];
+        uint64 remembered_ = 0;
     };
 
     TextResolver(Allocator& allocator, const TextContextData& context, TextResolveLimits limits,
@@ -317,7 +386,7 @@ private:
         }
 
         ++counter;
-        if (context_.observer) {
+        if (context_.observer && !quiet_) {
             TextTranslationMiss miss;
             miss.id = node.id;
             miss.key = node.key.View();
@@ -516,13 +585,14 @@ private:
         return Append(output, source);
     }
 
-    // 인자를 찾는다. 없으면 nullptr이다.
-    Result<const TextNode*> FindArgument(const TextNode& node, StringView name) noexcept {
-        for (usize index = 0; index < node.arguments.Size(); ++index) {
+    // 인자를 찾는다. 없으면 nullptr이다. 찾으면 index에 그 인자의 색인을 쓴다.
+    Result<const TextNode*> FindArgument(const TextNode& node, StringView name,
+                                         usize& index) noexcept {
+        for (usize position = 0; position < node.arguments.Size(); ++position) {
             if (!Spend(1)) {
                 return Result<const TextNode*>::Failure(ErrorCode::CapacityExceeded);
             }
-            const StringView candidate = node.arguments[index].name.View();
+            const StringView candidate = node.arguments[position].name.View();
             if (candidate.ByteCount() != name.ByteCount()) {
                 continue;
             }
@@ -530,7 +600,8 @@ private:
                 return Result<const TextNode*>::Failure(ErrorCode::CapacityExceeded);
             }
             if (candidate == name) {
-                return Result<const TextNode*>::Success(node.arguments[index].value);
+                index = position;
+                return Result<const TextNode*>::Success(node.arguments[position].value);
             }
         }
         return Result<const TextNode*>::Success(nullptr);
@@ -545,6 +616,8 @@ private:
     CultureRules rules_;
     // pseudo 문맥이면 참이다(select의 selector를 풀 동안만 끈다).
     bool pseudo_;
+    // josa 판정용으로 인자를 푸는 동안 참이다(못 찾은 번역을 관찰자에 알리지 않는다).
+    bool quiet_ = false;
 };
 
 } // namespace rocks::detail

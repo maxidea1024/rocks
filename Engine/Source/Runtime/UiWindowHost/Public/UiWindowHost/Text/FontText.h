@@ -33,6 +33,9 @@ namespace rocks::ui {
 
 class ROCKS_UIWINDOWHOST_API FontText final : public GlyphResolver {
 public:
+    // allocator는 거리장 생성 Task(작업 스레드)도 쓰므로 병행 Allocate·Deallocate를 지원해야
+    // 한다(WorkerScheduler와 같은 요구 — 49.2절 UO1b4). allocator와 renderer는 이 객체보다 오래
+    // 살아야 한다.
     FontText(Allocator& allocator, UiRenderer& renderer) noexcept;
     ~FontText() noexcept override;
 
@@ -95,8 +98,9 @@ public:
     Result<void> ShapeRuns(TextLabel& label, StringView plain, Span<const TextShapeRun> runs,
                            const ParagraphShapeOptions& options) noexcept;
 
-    // utf8의 ICU 단어 경계를 out에 쓴다(0은 빼고 끝은 넣는다 — text::TextBackend FindBoundaries
-    // (Word), 편집 텍스트 더블클릭·Ctrl 이동). Initialize 전이면 NotReady다.
+    // utf8의 ICU 단어 경계를 글꼴 언어(Culture)의 규칙으로 out에 쓴다(0은 빼고 끝은 넣는다 —
+    // text::TextBackend FindBoundaries(Word), 편집 텍스트 더블클릭·Ctrl 이동). Initialize 전이면
+    // NotReady다. 줄 경계(SetText·ShapeRuns)도 같은 언어로 구한다(Docs/Design/UiToolkit 49.3절).
     Result<void> FindWordBoundaries(StringView utf8, Array<usize>& out) noexcept;
 
     // 그리기 목록 기록 때 래스터한 글리프의 cache 텍스처를 GPU에 맞춘다. 그 프레임의 모든 기록

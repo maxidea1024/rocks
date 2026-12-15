@@ -8,6 +8,8 @@
 #include <Ai/BehaviorTree/Composites/BtSelector.generated.h>
 #include <Ai/BehaviorTree/Composites/BtSelector.h>
 #include <Ai/BehaviorTree/Composites/BtSequence.h>
+#include <Ai/BehaviorTree/Composites/BtSimpleParallel.generated.h>
+#include <Ai/BehaviorTree/Composites/BtSimpleParallel.h>
 #include <Ai/BehaviorTree/Decorators/BtDecoratorBlackboard.generated.h>
 #include <Ai/BehaviorTree/Decorators/BtDecoratorBlackboard.h>
 #include <Ai/BehaviorTree/Services/BtServiceRunEqs.generated.h>
@@ -27,6 +29,8 @@
 #include <Ai/Eqs/EnvQueryParametrizedRequest.generated.h>
 #include <Ai/Eqs/EnvQueryInstance.h>
 #include <Ai/Eqs/EnvQueryResult.h>
+#include <Ai/Eqs/Generators/EnvQueryGeneratorActorsOfClass.generated.h>
+#include <Ai/Eqs/Generators/EnvQueryGeneratorActorsOfClass.h>
 #include <Ai/Eqs/Generators/EnvQueryGeneratorComposite.generated.h>
 #include <Ai/Eqs/Generators/EnvQueryGeneratorComposite.h>
 #include <Ai/Eqs/Generators/EnvQueryGeneratorOnCircle.generated.h>
@@ -167,6 +171,35 @@ struct Setup {
                            scene.AddChild(root, scene.Node<ai_fixture::TestTask>(tree, "After")) &&
                            scene.SetBoard(tree, board);
         return built ? tree : ObjectHandle{};
+    }
+
+    // key에 결과를 쓰는 RunEqsQuery task 노드다(실패면 null).
+    ObjectHandle RunEqsNode(ObjectHandle tree, const char* name, const char* key,
+                            ObjectHandle query) noexcept {
+        const ObjectHandle node = scene.Node<BtTaskRunEqsQuery>(tree, name);
+        auto* data = scene.Get<BtTaskRunEqsQuery>(node);
+        if (data == nullptr) {
+            return {};
+        }
+
+        data->blackboardKey.selectedKeyName = scene.N(key);
+        const bool referenced = asset_test::WithBorrow<BtTaskRunEqsQuery>(
+            scene.registry, node, [&](BtTaskRunEqsQuery& value) noexcept {
+                return scene.registry
+                    .SetReference(scene.access, node, value.eqsRequest.queryTemplate, query)
+                    .IsOk();
+            });
+        return referenced ? node : ObjectHandle{};
+    }
+
+    // ai blackboard의 Vector key 값이다.
+    Vec3d VectorKey(const char* key) noexcept {
+        Vec3d value = AiInvalidLocation;
+        const Name name = scene.N(key);
+        (void)OnBoard([&](BlackboardComponent& blackboard) noexcept {
+            value = blackboard.GetValueAsVector(name);
+        });
+        return value;
     }
 
     // ai blackboard의 Target 값이다.
@@ -679,6 +712,122 @@ TEST(EqsBt_CollectCompositeIntBool) {
     CHECK(flagged->paramType == AiParamType::Bool);
     CHECK(flagged->value == -1.0f);
     CHECK(flagged->blackboardKey.allowedTypes.Size() == 1);
+}
+
+// 13.13절: SimpleParallel의 main·배경 가지가 각자 질의 task를 돌려 각자 결과를 받는다(첫 질의 id 0
+// — 요청 id는 0 + 1이라 와일드카드와 겹치지 않는다).
+TEST(EqsBt_ParallelQueryTasks) {
+    Setup setup;
+    REQUIRE(setup.ready);
+    const Vec3d mainPoint[] = {Vec3d(60.0, 0.0, 0.0)};
+    const Vec3d backPoint[] = {Vec3d(0.0, 70.0, 0.0)};
+    // main 질의는 두 단계(생성·통과하는 Filter)라 시간 조각에서 배경 가지가 시작한 뒤에 끝난다
+    // — main이 배경 가지 시작 전에 끝나면 배경 가지는 돌지 않는다(UE와 같다).
+    ObjectHandle mainTest;
+    const ObjectHandle mainQuery = setup.MakeQuery(13, Span<const Vec3d>(mainPoint, 1),
+                                                   Span<const float>(SlowValue, 1), &mainTest);
+    auto* mainTestData = setup.scene.TestData(mainTest);
+    REQUIRE(mainTestData != nullptr);
+    mainTestData->filterType = EnvTestFilterType::Minimum;
+    const ObjectHandle backQuery = setup.MakeQuery(14, Span<const Vec3d>(backPoint, 1), {});
+    const ObjectHandle board = setup.MakeBoard(13);
+    REQUIRE(setup.scene.AddKey(board, "Other", BlackboardKeyKind::Vector));
+    // Root(sequence) [P(parallel, 배경 기다림)[Main(Target), Back(sequence)[BackQuery(Other)]],
+    // After] — main이 끝나도 배경 가지의 지금 실행(질의)이 끝나야 P가 끝난다.
+    const ObjectHandle tree = setup.scene.Tree(13);
+    const ObjectHandle root = setup.scene.Node<BtSequence>(tree, "Root");
+    const ObjectHandle parallel = setup.scene.Node<BtSimpleParallel>(tree, "P");
+    const ObjectHandle main = setup.RunEqsNode(tree, "Main", "Target", mainQuery);
+    const ObjectHandle back = setup.scene.Node<BtSequence>(tree, "Back");
+    const ObjectHandle backTask = setup.RunEqsNode(tree, "BackQuery", "Other", backQuery);
+    REQUIRE((!main.IsNull() && !backTask.IsNull()));
+    setup.scene.Get<BtSimpleParallel>(parallel)->finishMode = BtParallelMode::WaitForBackground;
+    REQUIRE(setup.scene.SetRoot(tree, root));
+    REQUIRE(setup.scene.AddChild(root, parallel));
+    REQUIRE(setup.scene.AddChild(parallel, main));
+    REQUIRE(setup.scene.AddChild(parallel, back));
+    REQUIRE(setup.scene.AddChild(back, backTask));
+    REQUIRE(setup.scene.AddChild(root, setup.scene.Node<ai_fixture::TestTask>(tree, "After")));
+    REQUIRE(setup.scene.SetBoard(tree, board));
+    auto built = setup.scene.Build(tree);
+    REQUIRE(built);
+
+    ResetClock(SliceClockStep);
+    REQUIRE(RunBehaviorTree(setup.world.Current(), setup.ai, built.Value()));
+    CHECK(setup.RunUntil([&]() noexcept {
+        return setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) >= 1;
+    }));
+    CHECK(setup.VectorKey("Target") == mainPoint[0]);
+    CHECK(setup.VectorKey("Other") == backPoint[0]);
+    CHECK(setup.logs.Count(LogLevel::Error, NotWaiting) == 0);
+    CHECK(setup.logs.Count(LogLevel::Error, RunningCleanup) == 0);
+}
+
+// 13.9절: Actor item 결과는 Object key에 그 Actor를 쓴다.
+TEST(EqsBt_ActorItemStoresObjectKey) {
+    Setup setup;
+    REQUIRE(setup.ready);
+    const ObjectHandle near = setup.world.ActorAt(Vec3d(100.0, 0.0, 0.0));
+    REQUIRE(!near.IsNull());
+    const ObjectHandle query = setup.scene.Query(15);
+    const ObjectHandle actors = setup.scene.Node<EnvQueryGeneratorActorsOfClass>(query);
+    REQUIRE(!setup.scene.AddOption(query, actors).IsNull());
+    const ObjectHandle board = setup.MakeBoard(15);
+    REQUIRE(setup.scene.AddKey(board, "Goal", BlackboardKeyKind::Object));
+    const ObjectHandle tree = setup.scene.Tree(15);
+    const ObjectHandle root = setup.scene.Node<BtSequence>(tree, "Root");
+    const ObjectHandle runEqs = setup.RunEqsNode(tree, "Query", "Goal", query);
+    REQUIRE(!runEqs.IsNull());
+    REQUIRE(setup.scene.SetRoot(tree, root));
+    REQUIRE(setup.scene.AddChild(root, runEqs));
+    REQUIRE(setup.scene.AddChild(root, setup.scene.Node<ai_fixture::TestTask>(tree, "After")));
+    REQUIRE(setup.scene.SetBoard(tree, board));
+    auto built = setup.scene.Build(tree);
+    REQUIRE(built);
+
+    World& current = setup.world.Current();
+    REQUIRE(RunBehaviorTree(current, setup.ai, built.Value()));
+    CHECK(setup.RunUntil([&]() noexcept {
+        return setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) >= 1;
+    }));
+    ObjectHandle stored;
+    const Name goal = setup.scene.N("Goal");
+    REQUIRE(setup.OnBoard([&](BlackboardComponent& blackboard) noexcept {
+        stored = blackboard.GetValueAsObject(goal);
+    }));
+    REQUIRE(!stored.IsNull());
+    CHECK(current.With<Actor>(stored, [](Actor&) noexcept {}).IsOk());
+}
+
+// 13.13절(manager 정리): 질의 중 AI 컨트롤러(BT component의 주인)가 파괴되면 질의는 중단되고 완료는
+// 죽은 component에 닿지 않는다(정리 Error·대기 아님 Error 없음).
+TEST(EqsBt_ControllerDestroyedWhileQuerying) {
+    Setup setup;
+    REQUIRE(setup.ready);
+    const Vec3d point[] = {Vec3d(80.0, 0.0, 0.0)};
+    const ObjectHandle query =
+        setup.MakeQuery(16, Span<const Vec3d>(point, 1), Span<const float>(SlowValue, 1));
+    const ObjectHandle tree = setup.MakeTaskTree(16, setup.MakeBoard(16), query);
+    REQUIRE(!tree.IsNull());
+    auto built = setup.scene.Build(tree);
+    REQUIRE(built);
+    World& current = setup.world.Current();
+
+    ResetClock(SliceClockStep);
+    REQUIRE(RunBehaviorTree(current, setup.ai, built.Value()));
+    REQUIRE(
+        setup.RunUntil([&]() noexcept { return setup.world.Manager().FindQuery(0) != nullptr; }));
+    REQUIRE(!setup.world.Manager().FindQuery(0)->IsFinished());
+    REQUIRE(current.DestroyActor(setup.ai));
+    for (int frame = 0; frame < 4; ++frame) {
+        CHECK(setup.world.engine->RunFrame());
+    }
+
+    const EnvQueryInstance* const instance = setup.world.Manager().FindQuery(0);
+    CHECK((instance == nullptr || instance->IsAborted()));
+    CHECK(setup.logs.Count(LogLevel::Error, RunningCleanup) == 0);
+    CHECK(setup.logs.Count(LogLevel::Error, NotWaiting) == 0);
+    CHECK(setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) == 0);
 }
 
 } // namespace rocks::eqs_test::behavior_tree_file

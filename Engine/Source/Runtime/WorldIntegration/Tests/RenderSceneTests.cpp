@@ -534,6 +534,11 @@ TEST(WorldIntegration_RenderSceneSendsSpotDirectionalAndRect) {
     REQUIRE(rig.world->With<DirectionalLightComponent>(
         sun, [](DirectionalLightComponent& value) noexcept {
             (void)value.SetForwardShadingPriority(3);
+            (void)value.SetEnableLightShaftOcclusion(true);
+            (void)value.SetOcclusionMaskDarkness(0.25f);
+            (void)value.SetLightShaftOverrideDirection(Vec3d(0.0, 0.0, -2.0));
+            (void)value.SetEnableLightShaftBloom(true);
+            (void)value.SetBloomTint(Color(255, 128, 0));
         }));
     REQUIRE(rig.world->With<PointLightComponent>(
         hidden, [](PointLightComponent& value) noexcept { value.SetVisibility(false); }));
@@ -576,6 +581,13 @@ TEST(WorldIntegration_RenderSceneSendsSpotDirectionalAndRect) {
                                    DirectionalLightComponent::DefaultLightSourceAngle))),
                1e-6));
     CHECK(sunDesc->forwardShadingPriority == 3);
+    // 광선 축(Renderer 40.5g절 LS1): 덮어쓰기 방향은 정규화해 뒤집고(광원 쪽), tint는 sRGB →
+    // 선형이다. 다른 광원은 덮어쓰기가 없다.
+    CHECK(sunDesc->lightShaftOcclusion && sunDesc->occlusionMaskDarkness == 0.25f);
+    CHECK(sunDesc->lightShaftOverrideToLight == Vec3d(0.0, 0.0, 1.0));
+    CHECK(sunDesc->lightShaftBloom && sunDesc->bloomTint.x == 1.0 && sunDesc->bloomTint.z == 0.0);
+    CHECK(Near(sunDesc->bloomTint.y, LinearColor::FromSRGB(Color(255, 128, 0)).g, 1e-6));
+    CHECK(spotDesc->lightShaftOverrideToLight == Vec3d() && !spotDesc->lightShaftBloom);
     CHECK(Near(sunDesc->color.x, DirectionalLightComponent::DefaultDirectionalIntensity));
     rig.connection->Commit(true);
 

@@ -7,6 +7,7 @@
 #include <Task/WorkerScheduler.h>
 #include <TextLayout/TextParagraphShaper.h>
 #include <TextLayout/TextShaper.h>
+#include <TextLayout/Whitespace.h>
 #include <UiWindowHost/WindowHostLog.h>
 
 namespace rocks::ui {
@@ -127,9 +128,30 @@ struct FontText::DistanceFieldWorker {
     explicit DistanceFieldWorker(Allocator& allocator) noexcept : scheduler(allocator) {
     }
 
+    // 끝난 Task의 실패를 남긴다. 같은 오류로 이어 실패하면(매 Step 새 Task) 처음 한 번만 남기고,
+    // 성공하면 다시 남길 수 있게 한다.
+    void Report(WorkerTaskState state, ErrorCode error) noexcept {
+        if (state != WorkerTaskState::Failed) {
+            reportedError = ErrorCode::None;
+            return;
+        }
+
+        if (error == reportedError) {
+            return;
+        }
+
+        reportedError = error;
+        Log::Error(LogUiWindowHost,
+                   "A font distance field task failed ({Error}); the next task retries the "
+                   "remaining jobs",
+                   ErrorCodeName(error));
+    }
+
     WorkerScheduler scheduler;
     // 진행 중(또는 끝났지만 아직 거두지 않은) 생성 Task다.
     WorkerTaskHandle task;
+    // 마지막으로 남긴 Task 실패 오류다.
+    ErrorCode reportedError = ErrorCode::None;
 };
 
 FontText::FontText(Allocator& allocator, UiRenderer& renderer) noexcept
@@ -288,7 +310,7 @@ Result<void> FontText::FindWordBoundaries(StringView utf8, Array<usize>& out) no
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    return backend_->FindBoundaries(text::TextBoundaryKind::Word, utf8, "", out);
+    return backend_->FindBoundaries(text::TextBoundaryKind::Word, utf8, culture_.View(), out);
 }
 
 Result<void> FontText::Shape(TextLabel& label, StringView value, float size, StringView typeface,
@@ -305,7 +327,9 @@ Result<void> FontText::Shape(TextLabel& label, StringView value, float size, Str
         return made;
     }
 
-    // 클러스터는 grapheme 단위(논리 순서)이고, 줄 경계·BiDi 수준을 붙인다.
+    // 클러스터는 grapheme 단위(논리 순서)이고, 줄 경계·BiDi 수준을 붙인다. 줄 경계는 글꼴 언어의
+    // 줄 규칙이다(예: "ko"·"ja"는 작은 가나 앞에서도 나눈다 — 49.3절 UO2a). grapheme 경계는 언어와
+    // 무관하다(UAX #29 — ICU에 언어별 규칙이 없다).
     Array<usize> graphemes(allocator_);
     Array<usize> lineBreaks(allocator_);
     Array<text::BidiRun> runs(allocator_);
@@ -315,7 +339,8 @@ Result<void> FontText::Shape(TextLabel& label, StringView value, float size, Str
         return found;
     }
 
-    if (auto found = backend_->FindBoundaries(text::TextBoundaryKind::Line, value, "", lineBreaks);
+    if (auto found = backend_->FindBoundaries(text::TextBoundaryKind::Line, value, culture_.View(),
+                                              lineBreaks);
         !found) {
         return found;
     }
@@ -355,7 +380,10 @@ Result<void> FontText::Shape(TextLabel& label, StringView value, float size, Str
 
         const bool hardBreak = end > 0 && value.Data()[end - 1] == LineFeed;
         const bool breakAfter = end < value.ByteCount() && IsBoundary(lineBreaks.View(), end);
-        (void)clusters.TryPushBack({end, 0.0f, level, breakAfter || hardBreak, hardBreak});
+        // 공백뿐인 클러스터는 줄 끝에 걸친다(49.3절 UO2a — UE TrimmedWidth).
+        const bool whitespace = text::IsWhitespaceCluster(value, start, end);
+        (void)clusters.TryPushBack(
+            {end, 0.0f, level, breakAfter || hardBreak, hardBreak, whitespace});
         start = end;
     }
 
@@ -496,11 +524,7 @@ Result<bool> FontText::PumpDistanceFields() noexcept {
         }
 
         if (IsFontTextTaskDone(status.Value().state)) {
-            if (status.Value().state == WorkerTaskState::Failed) {
-                Log::Error(LogUiWindowHost, "A font distance field task failed ({Error})",
-                           ErrorCodeName(status.Value().error));
-            }
-
+            worker_->Report(status.Value().state, status.Value().error);
             task.Reset();
         }
     }
@@ -546,11 +570,11 @@ Result<void> FontText::FinishPendingDistanceFields() noexcept {
     WorkerTaskHandle& task = worker_->task;
     if (task.IsValid()) {
         auto status = task.Status();
-        if (status && status.Value().state == WorkerTaskState::Failed) {
-            Log::Error(LogUiWindowHost, "A font distance field task failed ({Error})",
-                       ErrorCodeName(status.Value().error));
+        if (!status) {
+            return Result<void>::Failure(status.Error());
         }
 
+        worker_->Report(status.Value().state, status.Value().error);
         task.Reset();
     }
 

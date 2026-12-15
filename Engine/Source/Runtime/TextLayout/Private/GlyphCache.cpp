@@ -341,8 +341,10 @@ Result<uint32> GlyphCache::GenerateDistanceFields(uint32 maxJobs) noexcept {
                 break;
             }
 
-            // 반영 목록 자리를 먼저 잡는다(만든 뒤 넣지 못해 결과를 잃지 않게).
-            if (auto reserved = generatedFields_.TryReserve(generatedFields_.Size() + 1);
+            // 반영 목록 자리를 먼저 잡는다(만든 뒤 넣지 못해 결과를 잃지 않게). 다른 생성기가
+            // 만드는 중인 작업의 자리까지 잡는다.
+            if (auto reserved =
+                    generatedFields_.TryReserve(generatedFields_.Size() + generatingJobs_ + 1);
                 !reserved) {
                 return Result<uint32>::Failure(reserved.Error());
             }
@@ -361,9 +363,9 @@ Result<uint32> GlyphCache::GenerateDistanceFields(uint32 maxJobs) noexcept {
         if (!generated && generated.Error() == ErrorCode::OutOfMemory) {
             // 작업을 대기 목록 앞으로 돌린다(flush 뒤에 만든 작업이면 버린다).
             if (result.job.generation == flushGeneration_) {
+                // TryInsert는 실패하면 인자를 옮기지 않는다(실패한 작업의 칸을 푼다).
                 if (auto requeued = pendingJobs_.TryInsert(Move(result.job), 0); !requeued) {
-                    Log::Error(LogTextLayout,
-                               "A distance field job was lost after running out of memory");
+                    AbandonDistanceFieldJob(result.job);
                 }
             }
 
@@ -377,6 +379,7 @@ Result<uint32> GlyphCache::GenerateDistanceFields(uint32 maxJobs) noexcept {
 
         result.generated = static_cast<bool>(generated);
         if (auto queued = generatedFields_.TryPushBack(Move(result)); !queued) {
+            AbandonDistanceFieldJob(result.job);
             return Result<uint32>::Failure(queued.Error());
         }
     }
@@ -435,13 +438,29 @@ uint32 GlyphCache::PendingDistanceFieldCount() const noexcept {
     return static_cast<uint32>(pendingJobs_.Size() + generatedFields_.Size()) + generatingJobs_;
 }
 
-bool GlyphCache::TextureLimitReached() const noexcept {
+bool GlyphCache::TextureLimitReached() noexcept {
     if (textures_.Size() < MaxFontTextures) {
         return false;
     }
 
-    Log::Warning(LogTextLayout, "Font cache has reached {Count} textures", MaxFontTextures);
+    if (!textureLimitWarned_) {
+        textureLimitWarned_ = true;
+        Log::Warning(LogTextLayout,
+                     "Font cache has reached {Count} textures; new glyphs are not cached until "
+                     "the next flush",
+                     MaxFontTextures);
+    }
+
     return true;
+}
+
+void GlyphCache::AbandonDistanceFieldJob(const DistanceFieldJob& job) noexcept {
+    Log::Error(LogTextLayout,
+               "A distance field job was lost for lack of memory; the glyph keeps its placeholder");
+    DistanceFieldEntry* entry = distanceFields_.Find(job.key);
+    if (entry != nullptr && entry->glyph.texture == job.texture && entry->glyph.rect == job.inner) {
+        entry->glyph.pending = false;
+    }
 }
 
 Result<CachedGlyph> GlyphCache::Place(const GlyphBitmap& bitmap) noexcept {
@@ -731,6 +750,7 @@ void GlyphCache::Flush() noexcept {
     // 만드는 중인 작업은 세대가 달라 GenerateDistanceFields가 버린다.
     generatedFields_.Clear();
     ++flushGeneration_;
+    textureLimitWarned_ = false;
     textures_.Clear();
     alphaPages_.Clear();
     colorPages_.Clear();

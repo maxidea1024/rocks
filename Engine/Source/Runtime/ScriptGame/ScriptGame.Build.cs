@@ -16,7 +16,7 @@ public sealed class ScriptGame : EngineModuleRules
     protected override string[] PublicDependencies => ["Core", "SparksVm", "Engine", "ScriptWorld"];
 
     // ContentHashing: the BLAKE3 file hash of each module file (the list's fileHash). Config: the script.program_file boot variable
-    // (e-D5). The four bridges and their engine subsystems (EngineAssets, EngineAudio): the session extensions (e-D6).
+    // (e-D5). ScriptRuntime: the revision comparison that shares unchanged modules between program generations (EI6e3b review M1). The four bridges and their engine subsystems (EngineAssets, EngineAudio): the session extensions (e-D6).
     protected override string[] PrivateDependencies =>
-        ["ContentHashing", "Config", "ScriptAssets", "ScriptInput", "ScriptAudio", "ScriptPrefab", "EngineAssets", "EngineAudio"];
+        ["ContentHashing", "Config", "ScriptRuntime", "ScriptAssets", "ScriptInput", "ScriptAudio", "ScriptPrefab", "EngineAssets", "EngineAudio"];
 }

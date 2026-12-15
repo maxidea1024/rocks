@@ -148,9 +148,9 @@ public:
 
     // 남은 거리장 생성 작업을 최대 maxJobs개 만들어 반영 대기 목록에 두고 만든 수를 낸다
     // (Docs/Design/UiToolkit 49.2절 UO1b4). 생성은 cache 잠금 밖에서 하고 페이지는 건드리지
-    // 않으므로 어느 스레드에서나 부를 수 있다(호스트 Task). 결과는 소유 스레드의
+    // 않으므로 어느 스레드에서나, 여러 생성기가 함께 불러도 된다(호스트 Task). 결과는 소유 스레드의
     // CommitDistanceFields가 칸에 쓴다. 할당 실패는 OutOfMemory다(그 작업은 대기 목록 앞으로
-    // 돌아간다).
+    // 돌아간다. 돌리지도 못하면 그 글리프는 자리표시로 남고 pending이 풀린다).
     //
     // 사용 예(Task):
     //   auto made = cache.GenerateDistanceFields(DistanceFieldJobBudget);
@@ -268,8 +268,12 @@ private:
     Result<SharedPtr<const GlyphGeometry>> GeometryOf(BackendFace& face,
                                                       uint32 glyphIndex) noexcept;
     Result<CachedGlyph> Place(const GlyphBitmap& bitmap) noexcept;
-    // 텍스처를 하나 더 둘 수 없으면 경고를 남기고 참이다(새 페이지를 만들기 전에 본다).
-    bool TextureLimitReached() const noexcept;
+    // 텍스처를 하나 더 둘 수 없으면 참이다(새 페이지를 만들기 전에 본다). 경고는 flush마다 처음
+    // 한 번만 남긴다.
+    bool TextureLimitReached() noexcept;
+    // 결과를 반영 목록에 둘 수 없어 잃은 작업이다. 항목이 아직 그 칸을 가리키면 pending을 풀어
+    // 자리표시를 그대로 쓰게 한다(잠금 안에서 부른다).
+    void AbandonDistanceFieldJob(const DistanceFieldJob& job) noexcept;
     Result<bool> AddTexture(FontTexture&& texture, uint32& outIndex) noexcept;
     Array<uint32>& PagesOf(FontAtlasContent content) noexcept;
     uint32 AtlasSizeOf(FontAtlasContent content) const noexcept;
@@ -303,6 +307,8 @@ private:
     uint32 generatingJobs_ = 0;
     // flush마다 늘어 생성 중이던 작업의 결과를 버리게 한다.
     uint64 flushGeneration_ = 0;
+    // 이번 flush 동안 텍스처 상한 경고를 남겼다.
+    bool textureLimitWarned_ = false;
     Array<FontTexture> textures_;
     Array<uint32> alphaPages_;
     Array<uint32> colorPages_;

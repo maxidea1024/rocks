@@ -40,6 +40,12 @@ constexpr StringView AssetRequestCorruptError =
 constexpr StringView AssetRequestNoVersionError =
     "Plume system compile request was not built: the emitter of a slot has no version {Version}";
 
+constexpr StringView AssetRequestOutputError =
+    "Plume system compile request was not built: output node {Node} properties could not be "
+    "read ({Error})";
+// 읽을 수 없는 property record byte다.
+constexpr uint8 AssetRequestCorruptByte = 0xFF;
+
 Guid AssetRequestGuid(uint64 value) noexcept {
     Guid guid;
     guid.high = AssetRequestGuidHigh;
@@ -314,8 +320,9 @@ TEST(PlumeCompiler_SystemAssetRequest) {
 }
 
 TEST(PlumeCompiler_SystemAssetRequestCookOptions) {
-    // 쿠킹 선택 실효 값: bakeLiveConstants·trimAttributes는 늘, OnCook 값은 쿠킹 때만, 압축은
-    // 그대로.
+    // 쿠킹 선택 실효 값(UE ShouldUseRapidIterationParameters·ShouldTrimAttributes): 편집 컴파일은
+    // bakeLiveConstants·trimAttributes만, 쿠킹은 OnCook 값만 본다(서로 영향 없음). 압축은 늘
+    // compressAttributes다.
     ScriptEnv env;
     SystemEmitterDoc emitterDoc(env);
     SystemDefaultChains(emitterDoc);
@@ -323,35 +330,28 @@ TEST(PlumeCompiler_SystemAssetRequestCookOptions) {
     AssetRequestScene scene;
     REQUIRE(scene.ready);
     const AssetRequestHandles handles = AssetRequestBuildAsset(scene, env, emitterDoc, systemDoc);
-    PlumeCookOptions& cook = scene.At<PlumeSystem>(handles.system)->cookOptions;
-    cook.bakeLiveConstants = true;
-    cook.trimAttributes = true;
-    cook.trimAttributesOnCook = false;
-    cook.bakeLiveConstantsOnCook = false;
-    cook.compressAttributes = true;
-    for (const bool forCook : {false, true}) {
-        PlumeCompilerTestLogs logs;
-        LogInstallScope installed(logs.logs);
-        PlumeSystemCompileInputs inputs(env.registry);
-        REQUIRE(static_cast<bool>(
-            BuildPlumeSystemCompileRequest(scene.Objects(), handles.system, forCook, inputs)));
-        CHECK(!inputs.rapidIteration);
-        CHECK(inputs.trimAttributes);
-        CHECK(inputs.compressAttributes);
+    for (const bool edit : {false, true}) {
+        for (const bool onCook : {false, true}) {
+            PlumeCookOptions& cook = scene.At<PlumeSystem>(handles.system)->cookOptions;
+            cook.bakeLiveConstants = edit;
+            cook.trimAttributes = edit;
+            cook.bakeLiveConstantsOnCook = onCook;
+            cook.trimAttributesOnCook = onCook;
+            cook.compressAttributes = edit != onCook;
+            for (const bool forCook : {false, true}) {
+                PlumeCompilerTestLogs logs;
+                LogInstallScope installed(logs.logs);
+                PlumeSystemCompileInputs inputs(env.registry);
+                REQUIRE(static_cast<bool>(BuildPlumeSystemCompileRequest(
+                    scene.Objects(), handles.system, forCook, inputs)));
+                const bool chosen = forCook ? onCook : edit;
+                CHECK(inputs.rapidIteration == !chosen);
+                CHECK(inputs.trimAttributes == chosen);
+                CHECK(inputs.compressAttributes == (edit != onCook));
+                CHECK(inputs.optimize);
+            }
+        }
     }
-
-    PlumeCookOptions& off = scene.At<PlumeSystem>(handles.system)->cookOptions;
-    off.bakeLiveConstants = false;
-    off.trimAttributes = false;
-    off.compressAttributes = false;
-    PlumeCompilerTestLogs logs;
-    LogInstallScope installed(logs.logs);
-    PlumeSystemCompileInputs inputs(env.registry);
-    REQUIRE(static_cast<bool>(
-        BuildPlumeSystemCompileRequest(scene.Objects(), handles.system, true, inputs)));
-    CHECK(inputs.rapidIteration);
-    CHECK(!inputs.trimAttributes);
-    CHECK(!inputs.compressAttributes);
 }
 
 TEST(PlumeCompiler_SystemAssetRequestVersions) {
@@ -402,6 +402,58 @@ TEST(PlumeCompiler_SystemAssetRequestVersions) {
     REQUIRE(!built);
     CHECK(built.Error() == ErrorCode::NotFound);
     CHECK(logs.Count(LogLevel::Error, AssetRequestBuiltError) == 1);
+}
+
+TEST(PlumeCompiler_SystemAssetRequestSlotsAndOutputs) {
+    // 비활성 slot은 단계 스크립트의 즉시 상수·static 값을 모으지 않는다(겹침 Warning도 없다).
+    // 출력 노드 property를 읽지 못하면 CorruptData와 Error 로그다. 실패하면 이미 채워진 out은
+    // 그대로다.
+    ScriptEnv env;
+    SystemEmitterDoc emitterDoc(env);
+    SystemDefaultChains(emitterDoc);
+    SystemDoc systemDoc(env);
+    const Guid systemSpawn = systemDoc.spawn;
+    AssetRequestScene scene;
+    REQUIRE(scene.ready);
+    const AssetRequestHandles handles = AssetRequestBuildAsset(scene, env, emitterDoc, systemDoc);
+    PlumeSystem* system = scene.At<PlumeSystem>(handles.system);
+    system->emitters[0].enabled = false;
+    {
+        PlumeCompilerTestLogs logs;
+        LogInstallScope installed(logs.logs);
+        PlumeSystemCompileInputs inputs(env.registry);
+        REQUIRE(static_cast<bool>(
+            BuildPlumeSystemCompileRequest(scene.Objects(), handles.system, false, inputs)));
+        REQUIRE(inputs.emitters.Size() == 1);
+        CHECK(!inputs.emitters[0].enabled);
+        CHECK(inputs.rapidIterationValues.IsEmpty());
+        CHECK(inputs.staticValues.IsEmpty());
+        CHECK(logs.Count(LogLevel::Warning, AssetRequestDuplicateWarning) == 0);
+    }
+
+    system->emitters[0].enabled = true;
+    PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    PlumeSystemCompileInputs filled(env.registry);
+    REQUIRE(static_cast<bool>(
+        BuildPlumeSystemCompileRequest(scene.Objects(), handles.system, false, filled)));
+    nodegraph::GraphNode* output = nullptr;
+    for (nodegraph::Graph& graph : system->graph.graphs) {
+        for (nodegraph::GraphNode& node : graph.nodes) {
+            output = node.id == systemSpawn ? &node : output;
+        }
+    }
+
+    REQUIRE(output != nullptr);
+    output->properties.bytes.Clear();
+    REQUIRE(output->properties.bytes.TryPushBack(AssetRequestCorruptByte).IsOk());
+    auto built = BuildPlumeSystemCompileRequest(scene.Objects(), handles.system, false, filled);
+    REQUIRE(!built);
+    CHECK(built.Error() == ErrorCode::CorruptData);
+    CHECK(logs.Count(LogLevel::Error, AssetRequestOutputError) == 1);
+    CHECK(filled.emitters.Size() == 1);
+    CHECK(filled.rapidIterationValues.Size() == 2);
+    CHECK(filled.spawnOutput == systemSpawn);
 }
 
 TEST(PlumeCompiler_SystemAssetRequestBadValues) {

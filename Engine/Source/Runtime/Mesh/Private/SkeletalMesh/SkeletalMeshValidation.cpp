@@ -4,36 +4,12 @@
 #include <Mesh/SkeletalMesh/Clothing/SkeletalMeshClothingValidation.h>
 
 #include "../Common/MeshRenderLodChecks.h"
+#include "Clothing/SkeletalClothingRefs.h"
 
 // 스킨 메시 로드 검증과 확장 bounds다(Docs/Design/MeshAnimationAssets 6.7.1절 7). 공통 LOD 검사는
 // MeshRenderLodChecks.h다.
 namespace rocks {
 namespace {
-
-// 천 섹션 검사가 보는 천 목록이다(객체의 StructRefArray 또는 쿠킹 천 값 포인터 — 쿠킹 처리기가
-// 쿠킹 LOD 번호로 옮긴 lodMap으로 검증한다, Docs/Design/ClothSimulation 8.9절 5).
-class SkeletalClothingRefs {
-public:
-    explicit SkeletalClothingRefs(const StructRefArray<ClothingData>& values) noexcept
-        : values_(&values) {
-    }
-
-    explicit SkeletalClothingRefs(Span<const ClothingData* const> pointers) noexcept
-        : pointers_(pointers) {
-    }
-
-    usize Size() const noexcept {
-        return values_ != nullptr ? values_->Size() : pointers_.Size();
-    }
-
-    const ClothingData& operator[](usize index) const noexcept {
-        return values_ != nullptr ? (*values_)[index] : *pointers_[index];
-    }
-
-private:
-    const StructRefArray<ClothingData>* values_ = nullptr;
-    Span<const ClothingData* const> pointers_;
-};
 
 using graphics::VertexFormat;
 
