@@ -97,7 +97,7 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
 | VF2r | sky 항·덮어쓰기 색 UE 정정(skyLightColor 곱, sky 배율 조건, 덮어쓰기 sky SH 계수·대기 ambient, 덮어쓰기 directional 휘도·대상), CPU 참조 sky 입력, 장면 Y sky run 둘 | VF4·LFV1 |
 | LFV1 | `LocalFogVolumeComponent`(CM11)·렌더 데이터·해석 평가(height fog pass 안 합성)·tile 컬링 | VF2 |
 | LFV2 | 볼륨 안개 안 voxel화 | LFV1·VF3 |
-| LS1 | 광선 축 가림(안개 내산란 곱)·bloom(가산) — LS1a 데이터·CPU 참조, LS1b GPU·장면 LS, LS1c TAA(40.5g절) | VF2 |
+| LS1 | 광선 축 가림(안개 내산란 곱)·bloom(가산) — LS1a 데이터·CPU 참조, LS1b GPU·장면 LS(40.5g절), LS1c TAA(40.5h절) | VF2 |
 | VF5 | 볼륨 머티리얼 voxel화(머티리얼 볼륨 domain 뒤) | 머티리얼 볼륨 domain |
 | VC·HV | 볼륨 구름·이종 볼륨(각자 설계 장) | — |
 
@@ -430,4 +430,24 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
   - 장면 LS(`MaterialSceneLightShaft`)는 run 여섯이다: 끔, 가림, bloom, 덮어쓰기 카메라 뒤, 설정 끔, Unlit. CPU 참조는 상자 해석 깊이(하늘은 무한)와 끔 run 장면 색으로 pass를 돌리고, 하늘 픽셀 전체(가림)·모든 픽셀(bloom)을 대조한다(허용 불일치 1%).
   - 형식 넷 PASS(D3D12·D3D11·GL ES·Vulkan software): 장면 LS 하늘 픽셀 63220개 — 가림 불일치 0(가장 어두운 가림 0.0737), bloom 불일치 0(최대 가산 0.0147), 덮어쓰기 카메라 뒤·설정 끔 run은 끔 run과 byte 같음.
 
+#### 40.5h LS1c 세부(개정 410)
+
+근거(UE 5.8): S/TemporalAA.usf:129–135(`TAA_PASS_CONFIG` 4 — LightShaft), :286–349(기본값: `AA_DYNAMIC` 0, `AA_SAMPLES` 5), :2249–2290(섞기 — `AA_LERP`면 1/64 고정, cut이면 1), :2360–2364(`AA_LOWER_RESOLUTION`), R/LightShaftRendering.cpp:323–339(`AddTemporalAAPass` 조건), :470–476(가림 history — view마다 하나), :585–600(bloom history — 광원 component id마다), :662–683(`TrimHistoryRenderTargets` — 장면에 없는 광원의 history를 버림).
+
+- **조건.** view 안티에일리어싱이 TAA이고(UE `IsTemporalAccumulationBasedMethod`), `render.light_shaft.allow_taa`가 켜져 있으며, capture view가 아니어야 한다. 그 밖의 view는 LS1b와 같다(흐림만).
+- **자리.** 다운샘플 pass 뒤, 방사 흐림 앞이다(UE `AddLightShaftSetupPass` 순서). 가림·bloom 둘 다 같다.
+- **셰이더.** `PostProcess/PostTemporalAA.rsf`에 진입점 `PostTemporalAALightShaftCompute`(엔진 타입 같은 이름)를 더한다. UE config 4와 같다:
+  - 출력 = 입력 = 다운샘플 텍스처 크기다(`AA_LOWER_RESOLUTION` — 출력 UV는 다운샘플 view UV, 최대 UV로 자른다).
+  - 현재 값은 + 모양 다섯 표본의 Gaussian 필터(`AA_FILTERED`, `AA_SAMPLES` 5)이고, history는 YCoCg 이웃 최소·최대로 자른다(`AA_YCOCG`).
+  - velocity 텍스처는 읽지 않는다(`AA_DYNAMIC` 0 — 셰이더 `TemporalFlagNoVelocity` 경로). history UV는 장면 깊이(view UV로 읽음)와 clip → 이전 clip 행렬로 구한다.
+  - 섞기는 1/64 고정이다(`AA_LERP` 64). history가 없거나 cut이면 1(현재 값)이다. history 노출 비 보정(`TemporalFlagExposure`)은 쓰지 않는다(Rocks 결정 — 광선 축 값은 장면 색의 pre-exposure를 그대로 따른다, 노출이 바뀌는 프레임은 1/64 섞기로 늦게 따라간다, 주의).
+  - history 형식은 결과와 같은 RGBA16Float다(UE `HISTORY_PAYLOAD_RGB_OPACITY` — 알파는 쓰지 않는다).
+- **history.** 가림은 view마다 하나, bloom은 (view, 광원 id)마다 하나다. TAA 결과를 그래프에서 export해 다음 프레임 같은 view(와 광원)가 import한다(볼륨 안개 history와 같은 틀). 다음이면 쓰지 않는다(섞기 1): view history reset(cut·큰 카메라 이동), 다운샘플 크기가 바뀜, 그 광원의 history가 없음. 장면에서 빠진 광원·그리지 않은 view의 history는 다음 프레임에 놓는다(UE `TrimHistoryRenderTargets`).
+- **CPU 참조.** `LightShaftTemporalBlend(현재 필터 값, history, 이웃 최소·최대(YCoCg), cut)`이 셰이더와 같은 식을 한 texel에 계산한다(단위 시험 기준).
+- **시험.**
+  - 단위(Renderer): 섞기 1/64·cut 1·클램프(이웃 밖 history는 경계로), YCoCg 왕복.
+  - Sandbox 장면 LS에 TAA run 셋을 더한다(형식 넷, 정지 카메라, 프레임 셋):
+    - (6) TAA·가림·bloom 켬: 첫 프레임은 history가 없어 쓴 history 수 0, 둘째·셋째 프레임은 2(가림 하나, bloom 하나)다. 셋째 프레임 하늘 픽셀이 LS1b CPU 참조(TAA 없음)와 넓은 허용 오차(상대 5%) 안이다(정지 장면이라 필터 값이 수렴한다).
+    - (7) `allow_taa` 0: 쓴 history 수 0이고, 셋째 프레임이 TAA 없는 경로와 같다(LS1b 판정 그대로).
+    - (8) 둘째 프레임을 cut으로 그린다: 그 프레임은 쓴 history 수 0이다.
 (그 뒤 단계는 구현 전에 덧붙인다.)
