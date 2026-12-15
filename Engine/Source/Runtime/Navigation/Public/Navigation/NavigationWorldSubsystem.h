@@ -447,6 +447,11 @@ private:
                           ObjectHandle dataLevel) noexcept;
     // primitive 주인의 nav 관여 컴포넌트를 대기에 넣는다(2.7.1절 ND58 — 판정·대기 넣기만).
     void QueueOwnerRelevant(const PrimitiveComponent& primitive) noexcept;
+    // owner의 등록된 nav 관여 컴포넌트마다 visit(NavRelevantComponent&)다. 목록 할당 실패면 거짓.
+    template <class Visit>
+    bool ForEachOwnerRelevant(ObjectHandle owner, Visit&& visit) noexcept;
+    // 등록된 모든 nav 관여 컴포넌트의 변환 구독을 맞춘다(색인 채운 뒤 — root가 늦게 정해진 것).
+    void SyncRelevantSubscriptions() noexcept;
     // 대기에 넣는다(실패는 다음 Tick 전체 다시 짓기).
     void QueueRelevant(ObjectHandle component) noexcept;
     // nav 관여 컴포넌트 바뀜을 대기에 넣을지다(게임 끝 중·Static·색인 채우기 전은 거짓).

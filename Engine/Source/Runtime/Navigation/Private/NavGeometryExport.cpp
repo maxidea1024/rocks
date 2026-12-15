@@ -690,7 +690,7 @@ Result<void> CollectModifierVolume(World& world, const NavModifierVolume& volume
     return Result<void>::Success();
 }
 
-// nav 관여 컴포넌트 하나의 modifier를 더한다(2.7.1절). NotFound·InvalidArgument면 낸 것을 되돌리고
+// nav 관여 컴포넌트 하나의 modifier를 더한다(2.7.1절). OutOfMemory가 아닌 오류면 낸 것을 되돌리고
 // 그 컴포넌트를 뺀다(Warning). 할당 실패만 돌려준다.
 Result<void> CollectRelevant(World& world, const NavRelevantComponent& component,
                              const PhysicsSettings& physics, const NavAreaTable& areas,
@@ -701,7 +701,7 @@ Result<void> CollectRelevant(World& world, const NavRelevantComponent& component
 
     const usize modifiers = out.modifiers.Size();
     const usize points = out.modifierPoints.Size();
-    const NavModifierCollectContext context{world, areas, physics};
+    const NavModifierCollectContext context{world, areas, physics, target.warnings};
     Result<void> appended = component.AppendNavigationModifiers(context, out);
     if (appended) {
         return appended;
@@ -713,11 +713,8 @@ Result<void> CollectRelevant(World& world, const NavRelevantComponent& component
         return appended;
     }
 
-    (void)SkipModifier(target,
-                       appended.Error() == ErrorCode::NotFound
-                           ? "the nav relevant component names an area that is not in the "
-                             "navigation area table"
-                           : "the nav relevant component's modifiers were rejected",
+    // 원인은 오류 이름이다(area 이름·바꾸기 규칙·failsafe 크기·파생 규칙 — 2.7.1절).
+    (void)SkipModifier(target, "the nav relevant component's modifiers were rejected",
                        appended.Error());
     return Result<void>::Success();
 }
