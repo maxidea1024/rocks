@@ -327,8 +327,20 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
     remap.table = &context.table;
     remap.soft = context.group != nullptr ? context.group->Table()
                                           : Span<const PackageAssetRemap>(selfRewrite);
-    for (const ObjectHandle reference : references) {
+    for (usize slot = 0; slot < references.Size(); ++slot) {
+        const ObjectHandle reference = references[slot];
         if (reference.IsNull()) {
+            // 미해결 import를 null로 저장한 칸이다. 묶음이 있으면 그 대상이 묶음 prefab(배치
+            // 원형)인지 가를 수 없다 — hook은 import id를 보지 못한다(16.39.2절 G4, PA1f3c가
+            // 판정을 배치 원형 id로 옮기며 없앤다).
+            if (context.group != nullptr) {
+                Log::Error(LogLevelDuplicate,
+                           "Level {Level} has an empty hard dependency slot {Slot}; a group copy "
+                           "cannot tell whether it was a prefab copied in the same group",
+                           original.value, static_cast<uint64>(slot));
+                return Result<void>::Failure(ErrorCode::Unsupported);
+            }
+
             continue;
         }
 
@@ -363,6 +375,10 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
         {
             auto lease = registry.AcquireType(context.access, reference);
             if (!lease) {
+                Log::Error(LogLevelDuplicate,
+                           "Level {Level} could not read the type of hard dependency {Target}: "
+                           "{Error}",
+                           original.value, target.value, ErrorCodeName(lease.Error()));
                 return Result<void>::Failure(lease.Error());
             }
 
@@ -371,6 +387,10 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
 
         auto graph = context.table.IsValueGraphRepresentative(type);
         if (!graph) {
+            Log::Error(LogLevelDuplicate,
+                       "Level {Level} could not tell whether hard dependency {Target} is a value "
+                       "graph asset: {Error}",
+                       original.value, target.value, ErrorCodeName(graph.Error()));
             return Result<void>::Failure(graph.Error());
         }
 

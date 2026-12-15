@@ -441,6 +441,30 @@ private:
     Span<const uint64> order_;
 };
 
+bool DeliverEntryPointerLess(const CookedManifestEntry* left,
+                             const CookedManifestEntry* right) noexcept {
+    return GuidLess(left->asset.value, right->asset.value);
+}
+
+// 이번 넘기기가 덮거나 remove할 복사본 수다(listener removed — 옮겨 둘 배열의 크기).
+usize CountReplacedCopies(const DeliverPlan& plan,
+                          Span<const CookedManifestEntry> delivered) noexcept {
+    usize count = 0;
+    for (const AssetId removed : plan.removeSet) {
+        if (DeliveredPosition(delivered, removed) != algo::NotFound) {
+            ++count;
+        }
+    }
+
+    for (usize at = 0; at < plan.batch.Size(); ++at) {
+        if (plan.Kept(at) && DeliveredPosition(delivered, plan.Entry(at).asset) != algo::NotFound) {
+            ++count;
+        }
+    }
+
+    return count;
+}
+
 bool HeldWarningLess(AssetId leftAsset, const ContentHash& leftKey, AssetId rightAsset,
                      const ContentHash& rightKey) noexcept {
     if (!(leftAsset == rightAsset)) {
@@ -456,6 +480,10 @@ Result<void> EditorAssetSourceClient::Pump(AssetEntrySink& sink, AssetPrepareWor
     EditorAssetSource::Impl& impl = *source_;
     if (!detail::OnEditorSourceThread(impl)) {
         return Result<void>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (impl.inListener) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
     if (work != AssetPrepareWork::Deliver && work != AssetPrepareWork::CookAndDeliver) {
@@ -607,10 +635,19 @@ void EditorAssetSourceClient::DeliverRecord(AssetEntrySink& sink, uint32 recordI
         return;
     }
 
+    // listener가 있으면 옛 복사본을 옮겨 둘 배열과 통지 포인터 배열도 sink 전에 잡는다(22.4.1 1).
+    // 통지 배열 용량 delivered + kept는 removed + added와 넘기기 뒤 복사본 수 둘 다의 상한이다.
+    const bool notify = detail::HasEditorListeners(impl);
+    Array<CookedManifestEntry> moved(impl.allocator);
     Array<CookedManifestEntry> add(impl.allocator);
     bool copied = static_cast<bool>(add.TryReserve(kept)) &&
                   static_cast<bool>(delivered_.TryReserve(delivered_.Size() + kept)) &&
                   static_cast<bool>(deliveredOrder_.TryReserve(deliveredOrder_.Size() + kept));
+    if (copied && notify) {
+        copied =
+            static_cast<bool>(moved.TryReserve(CountReplacedCopies(plan, delivered_.View()))) &&
+            static_cast<bool>(notify_.TryReserve(delivered_.Size() + kept));
+    }
     for (usize at = 0; copied && at < plan.batch.Size(); ++at) {
         if (!plan.Kept(at)) {
             continue;
@@ -636,6 +673,10 @@ void EditorAssetSourceClient::DeliverRecord(AssetEntrySink& sink, uint32 recordI
     for (const AssetId removed : plan.removeSet) {
         const usize at = DeliveredPosition(delivered_.View(), removed);
         if (at != algo::NotFound) {
+            if (notify) {
+                (void)moved.TryPushBack(Move(delivered_[at]));
+            }
+
             (void)delivered_.TryRemoveAt(at);
             (void)deliveredOrder_.TryRemoveAt(at);
         }
@@ -644,6 +685,10 @@ void EditorAssetSourceClient::DeliverRecord(AssetEntrySink& sink, uint32 recordI
     for (CookedManifestEntry& entry : add) {
         const usize at = algo::LowerBound(delivered_.View(), entry.asset, &DeliverEntryIdLess);
         if (at < delivered_.Size() && delivered_[at].asset == entry.asset) {
+            if (notify) {
+                (void)moved.TryPushBack(Move(delivered_[at]));
+            }
+
             delivered_[at] = Move(entry);
             deliveredOrder_[at] = record.cookSequence;
         } else {
@@ -654,6 +699,55 @@ void EditorAssetSourceClient::DeliverRecord(AssetEntrySink& sink, uint32 recordI
 
     RaiseDeliveredOrders(record, sink, delivered_.View(), deliveredOrder_.View());
     ReadyDeliverHandles(impl, *this, recordIndex);
+    if (!notify) {
+        return;
+    }
+
+    // 4: removed는 옮긴 옛 복사본(id 오름차순), added는 넣은 새 복사본(B 순서 = id 오름차순)이다.
+    // 5: 옛 복사본은 moved와 함께 놓인다.
+    notify_.Clear();
+    for (const CookedManifestEntry& old : moved) {
+        (void)notify_.TryPushBack(&old);
+    }
+
+    const usize removedCount = notify_.Size();
+    algo::Sort(Span<const CookedManifestEntry*>(notify_.Data(), removedCount),
+               &DeliverEntryPointerLess);
+    for (usize at = 0; at < plan.batch.Size(); ++at) {
+        if (plan.Kept(at)) {
+            const usize position = DeliveredPosition(delivered_.View(), plan.Entry(at).asset);
+            (void)notify_.TryPushBack(&delivered_[position]);
+        }
+    }
+
+    const Span<const CookedManifestEntry* const> pointers(notify_.Data(), notify_.Size());
+    detail::NotifyEditorEntriesChanged(
+        impl, *this, pointers.Slice(0, removedCount),
+        pointers.Slice(removedCount, pointers.Size() - removedCount));
+    notify_.Clear();
+}
+
+void EditorAssetSourceClient::ReportDestroyed() noexcept {
+    EditorAssetSource::Impl& impl = *source_;
+    if (delivered_.IsEmpty() || !detail::HasEditorListeners(impl)) {
+        return;
+    }
+
+    // listener는 첫 client 전에만 더해지므로 이 client의 넘기기마다 용량을 잡았다(22.4.1).
+    if (notify_.Capacity() < delivered_.Size()) {
+        Log::Fatal(detail::LogEditorAssetSource,
+                   "EditorAssetSourceClient lost its listener notification capacity");
+    }
+
+    notify_.Clear();
+    for (const CookedManifestEntry& entry : delivered_) {
+        (void)notify_.TryPushBack(&entry);
+    }
+
+    detail::NotifyEditorEntriesChanged(
+        impl, *this, Span<const CookedManifestEntry* const>(notify_.Data(), notify_.Size()),
+        Span<const CookedManifestEntry* const>());
+    notify_.Clear();
 }
 
 void EditorAssetSourceClient::WarnHeld(const CookedManifestEntry& entry) noexcept {
