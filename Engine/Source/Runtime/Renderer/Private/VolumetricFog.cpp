@@ -298,10 +298,10 @@ Vec4d EvaluateVolumetricFogColumnAtDepth(const RenderHeightFogDesc& fog,
         const Vec3d position = inputs.cameraLocation + inputs.rayDirection * centerDistance;
         const double extinction = VolumetricFogExtinction(fog, position.z);
         const Vec3d scattering = fog.volumetricFogAlbedo * extinction;
+        // 산란광 = 광원 색 × 위상 + sky(40.5b절 VF2r — 위상 없음)다.
+        const Vec3d lighting = inputs.lightColor * phase + inputs.skyLighting;
         const Vec3d source =
-            Vec3d(inputs.lightColor.x * scattering.x, inputs.lightColor.y * scattering.y,
-                  inputs.lightColor.z * scattering.z) *
-                phase +
+            Vec3d(lighting.x * scattering.x, lighting.y * scattering.y, lighting.z * scattering.z) +
             emissive;
         const double step = centerDistance - previousDistance;
         previousDistance = centerDistance;

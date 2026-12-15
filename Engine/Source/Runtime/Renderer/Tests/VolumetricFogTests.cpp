@@ -98,6 +98,33 @@ TEST(VolumetricFog_UniformColumnMatchesAnalytic) {
     CHECK(fadedColumn.x < column.x && fadedColumn.w > column.w);
 }
 
+// sky 항(40.5b절 VF2r): 광원 없이 sky 산란광만 있는 균일 열은 해석 해 skyLighting × (1 − e^(−σt·d))
+// (albedo 1 — 위상 없음)와 같다.
+TEST(VolumetricFog_SkyLightingColumnMatchesAnalytic) {
+    const double density = 2.0e-4;
+    const render::RenderHeightFogDesc fog = UniformFog(density);
+    const render::VolumetricFogSettings settings;
+    const render::VolumetricFogView volume =
+        render::ComputeVolumetricFogView(fog, settings, TestView());
+    REQUIRE(volume.enabled);
+    render::VolumetricFogColumnInputs inputs;
+    inputs.rayDirection = Vec3d(1.0, 0.0, 0.0);
+    inputs.cosToForward = 1.0;
+    inputs.toLight = Vec3d(0.0, 0.0, 1.0);
+    inputs.skyLighting = Vec3d(0.5, 1.0, 1.5);
+    inputs.emissive = false;
+    const Vec4d column = render::EvaluateVolumetricFogColumn(fog, volume, inputs);
+    const double sigma = density * 0.5;
+    const double distance =
+        render::VolumetricFogDepthFromZSlice(volume.grid.z - 0.5, volume.zParams) -
+        render::VolumetricFogDepthFromZSlice(0.0, volume.zParams);
+    const double covered = 1.0 - platform::PlatformMath::Exp(-sigma * distance);
+    CHECK(math::Abs(column.w - (1.0 - covered)) <= FogTolerance);
+    CHECK(math::Abs(column.x - 0.5 * covered) <= FogTolerance);
+    CHECK(math::Abs(column.y - 1.0 * covered) <= FogTolerance);
+    CHECK(math::Abs(column.z - 1.5 * covered) <= FogTolerance);
+}
+
 // 깊이 읽기: slice i 중심 깊이(좌표 i + 0.5)는 slice i 누적 값 그대로이고, 두 중심 사이는 선형
 // 보간이며, 원평면 너머는 전체 열과 같다. 첫 중심보다 가까우면 slice 0 값이다.
 TEST(VolumetricFog_ColumnAtDepthInterpolatesSlices) {

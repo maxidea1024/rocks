@@ -272,4 +272,71 @@ TEST(TextLayoutBackend_GlyphCacheDistanceFieldPlaceholders) {
     CHECK(none && none.Value() == 0 && cache.Stats().glyphs == 0);
 }
 
+TEST(TextLayoutBackend_GlyphCacheDistanceFieldSpreadCategories) {
+    // 목표 32 px에서 외곽선 2 화소는 바깥 spread 4 화소(1/8 em — ln은 외곽선 없는 1/16 em과 같은
+    // 범주 -3), 6 화소는 8 화소(1/4 em — 범주 -2)다(UE GetSpreadCategory).
+    constexpr float SameCategoryOutline = 2.0f;
+    constexpr float OtherCategoryOutline = 6.0f;
+    constexpr float WideSpread = 4.0f / 32.0f;
+    constexpr float ThickSpread = 8.0f / 32.0f;
+
+    Fixture fixture;
+    CHECK(fixture.Open(RobotoPath));
+    if (fixture.face.Get() == nullptr) {
+        return;
+    }
+
+    auto created = text::GlyphCache::TryCreate(fixture.allocator, {}, fixture.backend.Get());
+    if (!created) {
+        CHECK(false);
+        return;
+    }
+
+    text::GlyphCache& cache = *created.Value();
+    const auto key = [&](float outline) noexcept {
+        return text::GlyphKey{.face = fixture.face.Get(),
+                              .glyphIndex = fixture.face->GlyphIndex('I'),
+                              .size = TestSize,
+                              .scale = 1.0f,
+                              .outline = {.size = outline},
+                              .mode = text::FontRasterMode::Msdf,
+                              .distanceFieldPpem = TestPpem};
+    };
+
+    auto plain = cache.FindOrAdd(key(0.0f));
+    CHECK(plain && plain.Value().emOuterSpread == TestSpread && plain.Value().pending);
+    CHECK(cache.PendingDistanceFieldCount() == 1);
+
+    // 같은 범주의 더 넓은 요청은 큰 spread로 새 칸을 만들어 항목을 바꾼다.
+    auto outlined = cache.FindOrAdd(key(SameCategoryOutline));
+    CHECK(outlined && outlined.Value().emOuterSpread == WideSpread &&
+          outlined.Value().emInnerSpread == TestSpread && outlined.Value().pending);
+    CHECK(outlined && plain && !(outlined.Value().rect == plain.Value().rect));
+    CHECK(cache.PendingDistanceFieldCount() == 2);
+
+    // 좁은 요청은 넓어진 항목을 그대로 쓴다(새 작업 없음).
+    auto narrow = cache.FindOrAdd(key(0.0f));
+    CHECK(narrow && outlined && narrow.Value().rect == outlined.Value().rect &&
+          narrow.Value().emOuterSpread == WideSpread);
+    CHECK(cache.PendingDistanceFieldCount() == 2);
+
+    // 다른 범주는 따로 두고 기존 항목을 바꾸지 않는다.
+    auto thick = cache.FindOrAdd(key(OtherCategoryOutline));
+    CHECK(thick && thick.Value().emOuterSpread == ThickSpread);
+    CHECK(cache.PendingDistanceFieldCount() == 3);
+    auto wide = cache.FindOrAdd(key(SameCategoryOutline));
+    CHECK(wide && outlined && wide.Value().rect == outlined.Value().rect);
+
+    // 옛 칸의 작업(첫 작업)은 바뀐 항목의 pending을 풀지 않고, 제 작업이 푼다.
+    auto first = cache.RunPendingDistanceFields(1);
+    CHECK(first && first.Value() == 1);
+    auto waiting = cache.FindOrAdd(key(SameCategoryOutline));
+    CHECK(waiting && waiting.Value().pending);
+    auto second = cache.RunPendingDistanceFields(1);
+    CHECK(second && second.Value() == 1);
+    auto finished = cache.FindOrAdd(key(SameCategoryOutline));
+    CHECK(finished && !finished.Value().pending);
+    CHECK(cache.PendingDistanceFieldCount() == 1);
+}
+
 } // namespace distance_field_tests_file

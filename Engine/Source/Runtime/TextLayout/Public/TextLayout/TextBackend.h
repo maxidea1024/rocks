@@ -2,6 +2,7 @@
 
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <TextLayout/FontDistanceFieldSettings.h>
 #include <TextLayout/FontFaceData.h>
 #include <TextLayout/FontTypes.h>
 #include <TextLayout/GlyphGeometry.h>
@@ -29,6 +30,9 @@ struct FontFaceDesc {
     int32 ascentOverride = 0;
     bool overrideDescent = false;
     int32 descentOverride = 0;
+    // 거리장 래스터 설정이다(4.2절 — 조합 글꼴이 face마다 들고 글자 경로가 기기 정책과 합친다).
+    // backend는 보지 않는다.
+    FontDistanceFieldSettings distanceField = {};
 };
 
 // 열린 face 하나다. 스레드 안전하지 않다 — 한 번에 한 호출자가 쓴다(6.2절 face 잠금은 호출자 몫).

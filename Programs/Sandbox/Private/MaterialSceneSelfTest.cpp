@@ -5568,6 +5568,14 @@ void RunVolumetricFogScene(graphics::Device& device, Allocator& allocator,
     desc.volumetricFog.filteringQuality = mode == VolumetricFogSceneMode::Bicubic    ? 1u
                                           : mode == VolumetricFogSceneMode::Tricubic ? 2u
                                                                                      : 0u;
+    // sky run(40.5b절 VF2r)은 capture 전 첫 프레임의 history를 섞지 않게 시간 재투영을 끈다.
+    const bool skyRun =
+        mode == VolumetricFogSceneMode::Sky || mode == VolumetricFogSceneMode::SkyOverride;
+    if (skyRun) {
+        desc.volumetricFog.temporalReprojection = false;
+    }
+
+    out.overrideColors = mode == VolumetricFogSceneMode::SkyOverride;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
     gpuDesc.screenSpaceReflectionQuality = 0;
@@ -5663,6 +5671,17 @@ void RunVolumetricFogScene(graphics::Device& device, Allocator& allocator,
             packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
             packet.changes.fogChanged = true;
             packet.changes.fog = VolumetricFogSceneFog(volumetric);
+            if (out.overrideColors) {
+                packet.changes.fog.overrideLightColorsWithFogInscatteringColors = true;
+                packet.changes.fog.directionalInscatteringColor =
+                    VolumetricFogSceneDirectionalInscattering;
+            }
+
+            if (skyRun) {
+                packet.changes.skyLightChanged = true;
+                packet.changes.skyLight = VolumetricFogSceneSkyLight();
+                packet.changes.skyLight.capturePosition = Vec3d(CameraX, 0.0, 0.0);
+            }
         }
 
         render::RenderGraphDesc graphDesc;
@@ -5743,6 +5762,30 @@ void RunVolumetricFogScene(graphics::Device& device, Allocator& allocator,
 
         if (!ok) {
             break;
+        }
+    }
+
+    // sky run은 마지막 조도 SH와 셰이딩 sky 색을 읽는다(CPU 열의 sky 항 — 40.5b절 VF2r).
+    if (skyRun && out.present) {
+        const render::SkyLightFrame& skyFrame = renderer.SkyLight();
+        const render::RendererGpu::SkyLightHandles skyHandles =
+            gpu.LatestSkyLight(VolumetricFogSceneId);
+        auto irradiance = handles.Texture(skyHandles.irradiance);
+        Array<uint8> bytes(allocator);
+        const bool read = skyFrame.present && irradiance &&
+                          bytes.TryResize(render::SkyIrradianceElementCount * 4 * sizeof(float)) &&
+                          device.ReadTexture(irradiance.Value(), 0, 0, bytes.View()).IsOk();
+        Check(read, "scene Y sky irradiance reads back");
+        if (read) {
+            for (uint32 element = 0; element < render::SkyIrradianceElementCount; ++element) {
+                float values[4] = {};
+                memcpy(values, bytes.Data() + element * sizeof(values), sizeof(values));
+                out.skyIrradiance[element] = Vec4d(values[0], values[1], values[2], values[3]);
+            }
+
+            out.skyColor = skyFrame.desc.color * static_cast<double>(skyFrame.colorScale);
+            out.skyIntensity = skyFrame.desc.volumetricScatteringIntensity;
+            out.sky = true;
         }
     }
 
@@ -15477,6 +15520,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     VolumetricFogSceneReadback(allocator), VolumetricFogSceneReadback(allocator),
                     VolumetricFogSceneReadback(allocator), VolumetricFogSceneReadback(allocator),
                     VolumetricFogSceneReadback(allocator), VolumetricFogSceneReadback(allocator),
+                    VolumetricFogSceneReadback(allocator), VolumetricFogSceneReadback(allocator),
                     VolumetricFogSceneReadback(allocator)};
                 const VolumetricFogSceneMode fogModes[] = {
                     VolumetricFogSceneMode::On,
@@ -15485,8 +15529,13 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     VolumetricFogSceneMode::NoConservativeDepth,
                     VolumetricFogSceneMode::LightFunction,
                     VolumetricFogSceneMode::Bicubic,
-                    VolumetricFogSceneMode::Tricubic};
-                for (uint32 index = 0; index < 7; ++index) {
+                    VolumetricFogSceneMode::Tricubic,
+                    VolumetricFogSceneMode::Sky,
+                    VolumetricFogSceneMode::SkyOverride};
+                constexpr uint32 fogRunCount = sizeof(fogModes) / sizeof(fogModes[0]);
+                static_assert(fogRunCount == sizeof(fogRuns) / sizeof(fogRuns[0]),
+                              "every scene Y mode has a readback");
+                for (uint32 index = 0; index < fogRunCount; ++index) {
                     RunVolumetricFogScene(device, allocator, handles, *resources.Shaders(),
                                           *resources.ProjectShaders(),
                                           cooked.Host().SharedConstantSlots(), content, cube, plane,
@@ -15500,6 +15549,8 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckVolumetricFogLightFunction(fogRuns[0], fogRuns[4], &Check);
                 // 적분 결과 필터(43.5g절 BW6a).
                 CheckVolumetricFogFiltering(fogRuns[0], fogRuns[5], fogRuns[6], &Check);
+                // sky 항·덮어쓰기 색(40.5b절 VF2r).
+                CheckVolumetricFogSky(fogRuns[0], fogRuns[7], fogRuns[8], &Check);
             }
 
             // 장면 LF(지역 안개 볼륨 — 40.5e절 LFV1): 볼륨 하나·겹침·우선순위·빈 tile·height fog
