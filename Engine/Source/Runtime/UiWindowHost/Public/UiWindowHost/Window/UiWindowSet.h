@@ -305,7 +305,8 @@ public:
         return systemModal_;
     }
     // Run이 다음 Step 전에 기다릴 시간(ms)이다: 모든 창의 다음 타이머 마감까지(상한 있음), 남은
-    // 시스템 모달 task가 있으면 0이다(시험·진단).
+    // 시스템 모달 task가 있거나 반영한 거리장 글리프를 아직 그리지 않은 창이 있으면
+    // 0이다(시험·진단).
     uint32 IdleWaitMilliseconds() const noexcept;
 
     // 창 제목 글자 레이블을 만든다(TitleFactory — 없으면 빈 레이블 없이 nullptr 성공).
@@ -478,8 +479,6 @@ private:
     // 거리장 글리프를 칸에 반영한 횟수다(PumpFontDistanceFields). 창마다 마지막으로 그린 값과
     // 다르면 그 창을 다시 그린다(모달 프레임이 맨 위 창만 그려도 나머지 창이 다음 Step에 그린다).
     uint64 fontCommitSerial_ = 0;
-    // Step의 창 차례가 본 반영 횟수다(Step 끝에 반영했으면 Run이 기다리지 않고 다음 Step을 돈다).
-    uint64 fontStepSerial_ = 0;
     // 마지막 거리장 생성 진행 오류다(같은 오류를 Step마다 남기지 않는다).
     ErrorCode fontPumpError_ = ErrorCode::None;
     StringView appStyle_ = EditorStyleName;
