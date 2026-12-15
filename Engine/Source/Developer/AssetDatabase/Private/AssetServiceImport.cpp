@@ -1601,6 +1601,21 @@ Result<void> AssetService::DiskPathFree(const LogicalPath& path, uint64 detail,
     return Result<void>::Success();
 }
 
+bool AssetService::RequestedIdTaken(AssetId id) noexcept {
+    auto indexed = index_.FindById(id);
+    if (indexed || indexed.Error() == ErrorCode::AlreadyExists || set_.Find(id) != nullptr) {
+        return true;
+    }
+
+    for (const AssetIndexDiagnostic& diagnostic : index_.Diagnostics()) {
+        if (diagnostic.asset == id) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 Result<void> AssetService::CheckRequestedIds(const ImportRun& run, const LogicalPath& path,
                                              const AssetAliasTable& aliases,
                                              AssetDiagnostic* failure) noexcept {
@@ -1627,22 +1642,8 @@ Result<void> AssetService::CheckRequestedIds(const ImportRun& run, const Logical
         }
     }
 
-    // 점유: 색인 항목(중복 id 포함), 열린 패키지, 색인 진단(읽지 못하는 옛 파일 등), 같은 요청의
-    // 다른 지정 id.
-    const auto taken = [&](AssetId id) noexcept {
-        auto indexed = index_.FindById(id);
-        if (indexed || indexed.Error() == ErrorCode::AlreadyExists || set_.Find(id) != nullptr) {
-            return true;
-        }
-
-        for (const AssetIndexDiagnostic& diagnostic : index_.Diagnostics()) {
-            if (diagnostic.asset == id) {
-                return true;
-            }
-        }
-
-        return false;
-    };
+    // 점유: RequestedIdTaken, 같은 요청의 다른 지정 id.
+    const auto taken = [&](AssetId id) noexcept { return RequestedIdTaken(id); };
     if (!ids.main.IsNull() && taken(ids.main)) {
         return FailTakenId<void>(failure, ids.main);
     }

@@ -14,6 +14,7 @@
 // 실제 임포터만 등록하므로 명령 함수를 이 프로세스에서 부른다 — 문맥이 시험 타입 모듈
 // (AssetTestFixtures)과 시험 임포터를 준다. 성공 줄·출력 줄·경고 줄·캐시 쓰기, 역할 원본, 상대 원본
 // 경로(작업 디렉터리 기준), 실패 줄(원본 없음·옵션 오류·임포터 없음·등록 실패), 사용법·도움말.
+// 같은 지정 id 규칙을 쓰는 asset-new `--asset-id`(7.1절 27 A2l)도 여기서 본다.
 using namespace rocks;
 namespace asset_import_commandlet_tests_file {
 
@@ -45,6 +46,18 @@ struct Run {
     int32 Reimport(Span<const StringView> args) noexcept {
         CommandletOutput output = captured.Output();
         auto ran = RunAssetReimportCommand(&context, args, output);
+        return ran ? ran.Value() : -1;
+    }
+
+    int32 New(Span<const StringView> args) noexcept {
+        CommandletOutput output = captured.Output();
+        auto ran = RunAssetNewCommand(&context, args, output);
+        return ran ? ran.Value() : -1;
+    }
+
+    int32 Set(Span<const StringView> args) noexcept {
+        CommandletOutput output = captured.Output();
+        auto ran = RunAssetSetCommand(&context, args, output);
         return ran ? ran.Value() : -1;
     }
 
@@ -760,6 +773,116 @@ TEST(AssetImportCommand_FixedId) {
                                    projectOption.View()};
         CHECK(run.Call(args) == 0);
         CHECK(IdAfter(run.captured.out.View(), "asset-import: /Game/Old ") == oldId.View());
+    }
+}
+
+// id 지정 asset-new(Docs/Design/AssetSystem 7.1절 27 A2l): `--asset-id=`(이름은 대소문자 무시)이면
+// 출력 줄 `<path> <id>`가 그 id이고, 없으면 새 id다. 점유(색인 항목·옛 판 파일의 id)는 실행
+// 실패(1)이고 파일을 만들지 않는다. 옛 판 파일을 지우면 같은 id로 다시 만든다. 0 id·형식 오류·같은
+// 인자 둘은 사용법 오류(2)이고, asset-set은 `--asset-id`를 받지 않는다.
+TEST(AssetCommand_NewFixedId) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CommandScene scene("new-command-fixed-id");
+    REQUIRE(scene.ready);
+    char project[512] = {};
+    FixedStringBuilder projectOption{Span<char>(project)};
+    REQUIRE(projectOption.TryAppendFormat("--project={}", scene.root.Root()));
+    constexpr StringView FixedText = "0a2c0000-0000-4000-8000-0000000000a1";
+    constexpr StringView UpperText = "0a2c0000-0000-4000-8000-0000000000b1";
+    constexpr StringView OldText = "0a2c0000-0000-4000-8000-0000000000c1";
+    {
+        Run run(env.allocator, nullptr);
+        const StringView args[] = {"TestAsset", "/Game/Fixed", "value=2",
+                                   "--asset-id=0a2c0000-0000-4000-8000-0000000000a1",
+                                   projectOption.View()};
+        CHECK(run.New(args) == 0);
+        CHECK(run.captured.out.View() == "/Game/Fixed 0a2c0000-0000-4000-8000-0000000000a1\n");
+    }
+
+    // 이름은 대소문자 무시.
+    {
+        Run run(env.allocator, nullptr);
+        const StringView args[] = {"TestAsset", "/Game/Upper",
+                                   "--ASSET-ID=0a2c0000-0000-4000-8000-0000000000b1",
+                                   projectOption.View()};
+        CHECK(run.New(args) == 0);
+        CHECK(IdAfter(run.captured.out.View(), "/Game/Upper ") == UpperText);
+    }
+
+    // 지정하지 않으면 새 id다.
+    {
+        Run run(env.allocator, nullptr);
+        const StringView args[] = {"TestAsset", "/Game/Free", projectOption.View()};
+        CHECK(run.New(args) == 0);
+        const StringView id = IdAfter(run.captured.out.View(), "/Game/Free ");
+        CHECK(!id.IsEmpty() && id != FixedText && id != UpperText);
+    }
+
+    // 색인 항목의 id는 실행 실패이고 파일을 만들지 않는다.
+    {
+        Run run(env.allocator, nullptr);
+        const StringView args[] = {"TestAsset", "/Game/Other",
+                                   "--asset-id=0a2c0000-0000-4000-8000-0000000000a1",
+                                   projectOption.View()};
+        CHECK(run.New(args) == 1);
+        const StringView error = run.captured.error.View();
+        CHECK(error.Contains("asset-new: DuplicateAssetId: /Game/Other") &&
+              error.Contains("(related 0a2c0000-0000-4000-8000-0000000000a1)"));
+        CHECK(run.captured.out.View().IsEmpty() && !scene.Exists("Content/Other.rasset"));
+    }
+
+    // 옛 판 파일(색인 진단 asset)의 id도 점유다. 파일을 지우면 같은 id로 다시 만든다.
+    {
+        Run run(env.allocator, nullptr);
+        const StringView args[] = {"TestAsset", "/Game/Old",
+                                   "--asset-id=0a2c0000-0000-4000-8000-0000000000c1",
+                                   projectOption.View()};
+        REQUIRE(run.New(args) == 0);
+    }
+
+    REQUIRE(MakeOldVersion(env.allocator, scene, "Content/Old.rasset"));
+    {
+        Run run(env.allocator, nullptr);
+        const StringView args[] = {"TestAsset", "/Game/Other",
+                                   "--asset-id=0a2c0000-0000-4000-8000-0000000000c1",
+                                   projectOption.View()};
+        CHECK(run.New(args) == 1);
+        CHECK(StringView(run.captured.error.View()).Contains("asset-new: DuplicateAssetId"));
+        CHECK(!scene.Exists("Content/Other.rasset"));
+    }
+
+    REQUIRE(scene.RemoveFile("Content/Old.rasset"));
+    {
+        Run run(env.allocator, nullptr);
+        const StringView args[] = {"TestAsset", "/Game/Old",
+                                   "--asset-id=0a2c0000-0000-4000-8000-0000000000c1",
+                                   projectOption.View()};
+        CHECK(run.New(args) == 0);
+        CHECK(IdAfter(run.captured.out.View(), "/Game/Old ") == OldText);
+    }
+
+    const StringView id = "--asset-id=0a2c0000-0000-4000-8000-0000000000d1";
+    const StringView nullId[] = {"TestAsset", "/Game/A",
+                                 "--asset-id=00000000-0000-0000-0000-000000000000"};
+    const StringView badId[] = {"TestAsset", "/Game/A", "--asset-id=nope"};
+    const StringView emptyId[] = {"TestAsset", "/Game/A", "--asset-id="};
+    const StringView idTwice[] = {"TestAsset", "/Game/A", id, id};
+    const StringView caseTwice[] = {"TestAsset", "/Game/A", id,
+                                    "--Asset-Id=0a2c0000-0000-4000-8000-0000000000d2"};
+    const Span<const StringView> usage[] = {nullId, badId, emptyId, idTwice, caseTwice};
+    for (Span<const StringView> args : usage) {
+        Run run(env.allocator, nullptr);
+        CHECK(run.New(args) == 2);
+        CHECK(run.captured.error.View().StartsWith("usage: asset-new"));
+    }
+
+    // asset-set은 `--asset-id`를 받지 않는다.
+    {
+        Run run(env.allocator, nullptr);
+        const StringView args[] = {"/Game/Fixed", id};
+        CHECK(run.Set(args) == 2);
+        CHECK(run.captured.error.View().StartsWith("usage: asset-set"));
     }
 }
 

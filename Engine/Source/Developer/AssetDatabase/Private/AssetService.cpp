@@ -1597,6 +1597,13 @@ Result<AssetId> AssetService::New(const AssetDatabaseLock& lock, StringView type
                                   Span<const TextAssignment> assignments,
                                   TextDiagnostics& diagnostics, Array<EditorWarning>* warnings,
                                   AssetDiagnostic* failure) noexcept {
+    return New(lock, type, path, AssetId{}, assignments, diagnostics, warnings, failure);
+}
+
+Result<AssetId> AssetService::New(const AssetDatabaseLock& lock, StringView type, StringView path,
+                                  AssetId id, Span<const TextAssignment> assignments,
+                                  TextDiagnostics& diagnostics, Array<EditorWarning>* warnings,
+                                  AssetDiagnostic* failure) noexcept {
     if (!initialized_) {
         return FailAsset<AssetId>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
     }
@@ -1627,6 +1634,18 @@ Result<AssetId> AssetService::New(const AssetDatabaseLock& lock, StringView type
         return Result<AssetId>::Failure(ErrorCode::AlreadyExists);
     }
 
+    // 지정 id(7.1절 27 A2l — 판정은 지정 id 임포트의 주 id와 같다)는 클래스·대입 전에 본다.
+    if (!id.IsNull() && RequestedIdTaken(id)) {
+        if (failure != nullptr) {
+            *failure = AssetDiagnostic{};
+            failure->code = AssetDiagnosticCode::DuplicateAssetId;
+            failure->error = ErrorCode::AlreadyExists;
+            failure->related = id;
+        }
+
+        return Result<AssetId>::Failure(ErrorCode::AlreadyExists);
+    }
+
     auto lease = FindClass(type, true, failure);
     if (!lease) {
         return Result<AssetId>::Failure(lease.Error());
@@ -1636,13 +1655,12 @@ Result<AssetId> AssetService::New(const AssetDatabaseLock& lock, StringView type
     resolver.SetAliases(&aliasLookup_);
     const TextCodecOptions options = asset_database_detail::CodecOptions(set_, resolver);
     AssignInitializer initializer(*allocator_, assignments, options, diagnostics);
-    auto created = set_.Create(parsed.Value(), lease.Value().Id(), {}, failure, &initializer);
+    auto created = set_.Create(parsed.Value(), lease.Value().Id(), id, failure, &initializer);
     if (!created) {
         return Result<AssetId>::Failure(created.Error());
     }
 
-    // 방금 만든 패키지다(집합이 연 정보가 있다).
-    AssetId id{};
+    // 방금 만든 패키지다(집합이 연 정보가 있다 — 지정 id면 그 값).
     for (usize index = 0; index < set_.Count(); ++index) {
         if (set_.At(index).package == created.Value()) {
             id = set_.At(index).id;
