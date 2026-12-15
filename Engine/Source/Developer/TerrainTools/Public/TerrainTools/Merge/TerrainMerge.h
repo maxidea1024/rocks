@@ -28,7 +28,7 @@ struct ROCKS_TERRAINTOOLS_API TerrainMerge {
     // previous는 앞 layer들의 병합 값, current는 이 layer 값, heightAlpha는 이 layer
     // alpha·표지(Additive면 읽지 않는다), alpha는 edit layer 높이 alpha다. 결과는 32768을 더해 [0,
     // 65535]로 자르고 반올림한 16 bit 값이다(layer마다 양자화 — UE PackHeight). alpha는 유한해야
-    // 한다(Debug assert).
+    // 한다(어기면 assert로 멈춘다 — 모든 빌드).
     static uint16 BlendHeight(uint16 previous, uint16 current, uint16 heightAlpha,
                               TerrainHeightBlendMode blendMode, float alpha) noexcept;
 

@@ -14,8 +14,9 @@ namespace rocks {
 //   auto texels = TerrainComponentTexels::Create(63, 1);      // S 64, T 64, M 7
 //   if (!texels) { return texels.Error(); }
 //   Array<uint8> chain(allocator);
-//   chain.TryResize(texels.Value().MipChainByteSize());
-//   TerrainRenderData::BuildHeightmapMips(texels.Value(), heights, normalX, normalY, chain.View());
+//   if (!chain.TryResize(texels.Value().MipChainByteSize())) { return ErrorCode::OutOfMemory; }
+//   auto built = TerrainRenderData::BuildHeightmapMips(texels.Value(), heights, normalX,
+//                                                      normalY, chain.View());
 //
 // 값 형식이다(소유 자원 없음). Create가 만든 값만 쓴다(기본값은 크기 0인 무효 값이다).
 class ROCKS_TERRAINTOOLS_API TerrainComponentTexels {
@@ -59,7 +60,7 @@ public:
     // 정점 수((componentSizeQuads + 1)²)다.
     usize VertexCount() const noexcept;
 
-    // mip의 영역 한 변 texel 수(T >> mip)다. mip은 0 – M − 1이어야 한다(Debug assert).
+    // mip의 영역 한 변 texel 수(T >> mip)다. mip은 0 – M − 1이어야 한다(어기면 assert로 멈춘다).
     int32 MipTexels(int32 mip) const noexcept;
 
     // mip의 subsection 한 변 texel 수(S >> mip)다.
@@ -81,7 +82,7 @@ public:
     usize MipToMipMaxDeltaCount() const noexcept;
 
     // 원천 mip s·대상 번호 k(0 ≤ s < k < R)의 mipToMipMaxDeltas 자리다(UE
-    // ComputeMipToMipMaxDeltasIndex). 범위 밖이면 Debug assert.
+    // ComputeMipToMipMaxDeltasIndex). 범위 밖이면 assert로 멈춘다.
     usize MipToMipMaxDeltaIndex(int32 sourceMip, int32 targetMip) const noexcept;
 
 private:
