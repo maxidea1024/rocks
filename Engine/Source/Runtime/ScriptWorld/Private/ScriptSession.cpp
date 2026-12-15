@@ -72,12 +72,13 @@ Result<void> ScriptSession::RegisterGroup(Span<const sparks::BytecodeModule* con
 
     auto registered = runtime_->RegisterClasses(linked.View(), reason);
     if (!registered) {
+        // 등록은 되돌려졌다: 링크도 빼서 고친 묶음을 같은 runtime에 다시 더할 수 있게 한다(34장
+        // 32.92절 e-D8 리뷰 S1 — 그 사이 더한 것이 없다).
+        runtime_->RemoveAddedModules(linked.View());
         undeclare();
-        // runtime은 링크를 되돌리지 않는다 — 모듈은 이 runtime이 끝날 때까지 남는다(session
-        // 목록에는 넣지 않는다).
         Log::Warning(LogScriptWorld,
-                     "Sparks module classes could not be registered ({Error}); the linked module "
-                     "stays in the runtime until EndWorld: {Reason}",
+                     "Sparks module classes could not be registered ({Error}); the modules were "
+                     "removed from the runtime: {Reason}",
                      ErrorCodeName(registered.Error()), reason.View());
     }
 
@@ -153,7 +154,11 @@ void ScriptSession::RemoveGroup(usize begin, usize end) noexcept {
 }
 
 void ScriptSession::ResetGroupEnds() noexcept {
-    // 자리는 reload가 목록 크기 + 1만큼 잡았다.
+    // 자리는 reload가 목록 크기 + 1만큼 잡았다(등록한 앞부분마다 하나와 꼬리 하나).
+    if (groupEnds_.Capacity() < registered_ + 1 || registered_ > modules_.Size()) {
+        platform::Fatal("Script session group ends were not reserved for the module list");
+    }
+
     groupEnds_.Clear();
     for (usize at = 1; at <= registered_; ++at) {
         static_cast<void>(groupEnds_.TryPushBack(at));

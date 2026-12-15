@@ -3,6 +3,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <EditorBackend/EditorBackendLog.h>
 #include <EditorBackend/Tryout/TryoutSession.h>
+#include <EngineAssets/EngineAssetsSubsystem.h>
 #include <Gameplay/GameInstanceClient.h>
 #include <Platform/Fatal.h>
 
@@ -151,10 +152,16 @@ Result<void> TryoutSession::Start(TryoutStartArgs&& args, TryoutLevelBody&& body
               "editor-only actors and {EditorOnlyComponents} editor-only components left out",
               sessionId_, mapName_.View(), adoption_.adopted.actors, adoption_.removedActors,
               adoption_.removedComponents);
-    // 에디터 패키지 원천(SP-AS5)이 생기기 전에는 Tryout Engine에 에셋 원천이 없다(35.5절 7).
-    Log::Warning(LogEditorBackend,
-                 "Tryout session {Id} has no editor asset source; asset references stay unloaded",
-                 sessionId_);
+    // 에셋 원천이 없는 Tryout Engine만 알린다(Strata 39.3절 4 ES4b — EngineAssets가 없거나 원천
+    // 모드가 아니면 에셋 참조가 풀리지 않는다).
+    const EngineAssetsSubsystem* assets = engine_->GetSubsystem<EngineAssetsSubsystem>();
+    if (assets == nullptr || !assets->Stats().editorSource) {
+        Log::Warning(LogEditorBackend,
+                     "Tryout session {Id} has no editor asset source; asset references stay "
+                     "unloaded",
+                     sessionId_);
+    }
+
     return Result<void>::Success();
 }
 
