@@ -1,5 +1,6 @@
 #include "PlumeScriptTranslator.h"
 #include "PlumeCompileMessageRules.h"
+#include "PlumeCompilerLog.h"
 #include "PlumeTranslatorNames.h"
 
 #include <Core/Math/Float16.h>
@@ -215,12 +216,13 @@ bool PlumeScriptTranslator::HasErrorsSince(usize first) const noexcept {
 }
 
 void PlumeScriptTranslator::Report(PlumeCompileMessageCode code, Guid node, Name pin,
-                                   StringView subject) noexcept {
-    ReportAt(code, node, pin, subject, 0, 0);
+                                   StringView subject, Guid emitter) noexcept {
+    ReportAt(code, node, pin, subject, 0, 0, emitter);
 }
 
 void PlumeScriptTranslator::ReportAt(PlumeCompileMessageCode code, Guid node, Name pin,
-                                     StringView subject, uint32 line, uint32 column) noexcept {
+                                     StringView subject, uint32 line, uint32 column,
+                                     Guid emitter) noexcept {
     PlumeCompileMessage message(allocator_);
     message.severity = PlumeCompileMessageSeverity(code);
     message.code = code;
@@ -231,6 +233,10 @@ void PlumeScriptTranslator::ReportAt(PlumeCompileMessageCode code, Guid node, Na
     if (!message.subject.TryAppend(subject) || !PlaceMessage(message)) {
         outOfMemory_ = true;
         return;
+    }
+
+    if (!(emitter == Guid())) {
+        message.emitter = emitter;
     }
 
     for (const PlumeCompileMessage& earlier : messages_) {
@@ -273,6 +279,10 @@ uint32 PlumeScriptTranslator::MessageFrame(Guid node) const noexcept {
         }
     }
 
+    // 메시지 node가 찾는 틀 어디에도 없다 — 컴파일러 결함이다(자리는 지금 틀로 둔다).
+    Log::Warning(LogPlumeCompiler,
+                 "Plume compile message node is not in the frames searched; the message is placed "
+                 "in the current frame");
     return current;
 }
 

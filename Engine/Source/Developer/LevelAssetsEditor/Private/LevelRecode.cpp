@@ -1,13 +1,16 @@
 #include "LevelRecode.h"
 
+#include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssets/LevelDiagnostics.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <Object/ConstructionContext.h>
 #include <Object/ObjectAccessContext.h>
+#include <World/Actor.generated.h>
 #include <World/Level.generated.h>
 #include <World/Level.h>
 #include <World/LevelStrip.h>
+#include <World/World.h>
 
 namespace rocks::level_detail {
 
@@ -85,13 +88,137 @@ Result<void> CollectRecodedPlacementValues(Allocator& allocator, ObjectRegistry&
     return Result<void>::Success();
 }
 
+bool LevelEntityActorLess(const LevelEntityActor& left, const LevelEntityActor& right) noexcept {
+    return GuidLess(left.entity, right.entity);
+}
+
+// check의 노드가 level(임시 Registry의 다시 쓴 Level)의 Cooked 본문 노드(nodes)에 있는지 carried에
+// 둔다. 임시 Registry에서 풀리지 않는 노드는 InvalidArgument다(Error 로그).
+Result<void> CheckRecodedNodes(Allocator& allocator, ObjectRegistry& registry,
+                               const ObjectAccessContext& access, ObjectHandle level,
+                               Span<const ObjectHandle> nodes, AssetId asset, StringView use,
+                               const LevelRecodeNodeCheck& check) noexcept {
+    Array<uint8>& carried = *check.carried;
+    carried.Clear();
+    Array<LevelEntityActor> table(allocator);
+    Array<ObjectHandle> sorted(allocator);
+    if (auto built = BuildLevelEntityTable(registry, access, level, table); !built) {
+        return built;
+    }
+
+    if (auto copied = sorted.TryAppend(nodes); !copied) {
+        return copied;
+    }
+
+    if (auto reserved = carried.TryReserve(check.nodes.Size()); !reserved) {
+        return reserved;
+    }
+
+    algo::Sort(sorted.View(), &ObjectHandleLess);
+    for (usize index = 0; index < check.nodes.Size(); ++index) {
+        const EntityRef& ref = check.nodes[index];
+        const ObjectHandle node = FindLevelEntityNode(registry, access, table.View(), ref);
+        if (node.IsNull()) {
+            Log::Error(LogLevelRecode,
+                       "Level {Level} body for {Use} has no object at entity {High}:{Low} path "
+                       "'{Path}' (node {Index})",
+                       asset.value, use, ref.entity.high, ref.entity.low, ref.subPath.View(),
+                       index);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        const usize at = algo::LowerBound(sorted.View(), node, &ObjectHandleLess);
+        (void)carried.TryPushBack(at < sorted.Size() && sorted[at] == node ? 1 : 0);
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
+
+Result<void> BuildLevelEntityTable(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                   ObjectHandle level, Array<LevelEntityActor>& out) noexcept {
+    out.Clear();
+    Array<ObjectHandle> actors(out.GetAllocator());
+    {
+        auto borrowed = registry.Resolve<Level>(access, level);
+        if (!borrowed) {
+            return Result<void>::Failure(borrowed.Error());
+        }
+
+        auto owner = borrowed.Value().Get();
+        if (!owner) {
+            return Result<void>::Failure(owner.Error());
+        }
+
+        if (auto copied = actors.TryAppend(owner.Value()->Actors()); !copied) {
+            return copied;
+        }
+    }
+
+    if (auto reserved = out.TryReserve(actors.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const ObjectHandle actor : actors) {
+        if (actor.IsNull()) {
+            continue;
+        }
+
+        auto borrowed = registry.Resolve<Actor>(access, actor);
+        if (!borrowed) {
+            return Result<void>::Failure(borrowed.Error());
+        }
+
+        auto value = borrowed.Value().Get();
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        (void)out.TryPushBack(LevelEntityActor{value.Value()->GetEntityGuid(), actor});
+    }
+
+    algo::Sort(out.View(), &LevelEntityActorLess);
+    return Result<void>::Success();
+}
+
+ObjectHandle FindLevelEntityNode(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                 Span<const LevelEntityActor> table,
+                                 const EntityRef& ref) noexcept {
+    const usize at =
+        algo::LowerBound(table, LevelEntityActor{ref.entity, {}}, &LevelEntityActorLess);
+    if (at >= table.Size() || table[at].entity != ref.entity) {
+        return ObjectHandle{};
+    }
+
+    ObjectHandle current = table[at].actor;
+    const StringView path = ref.subPath.View();
+    const char separator = World::EntityRefPathSeparator.Data()[0];
+    usize start = 0;
+    while (start < path.ByteCount()) {
+        usize end = start;
+        while (end < path.ByteCount() && path.Data()[end] != separator) {
+            ++end;
+        }
+
+        auto child = registry.FindChild(access, current, path.SliceBytes(start, end - start));
+        if (!child || child.Value().IsNull()) {
+            return ObjectHandle{};
+        }
+
+        current = child.Value();
+        start = end + 1;
+    }
+
+    return current;
+}
 
 Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registry, AssetId asset,
                                    Span<const uint8> editorBytes, const WorldBodyTables& tables,
                                    ContextId context, StringView use, LevelBodyEncodeResult& out,
                                    LevelRecodeReport& report,
-                                   const LevelRecodePlacements* placements) noexcept {
+                                   const LevelRecodePlacements* placements,
+                                   const LevelRecodeNodeCheck* nodeCheck) noexcept {
     report = LevelRecodeReport{};
     RegistryOptions options;
     options.names = registry.Names();
@@ -175,6 +302,17 @@ Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registr
                                        "collected for {Use}: {Error}",
                                        asset.value, use, ErrorCodeName(collected.Error()));
                             error = collected.Error();
+                        }
+                    }
+
+                    // 노드가 Cooked 본문에 실리는지 본다(40.8절 4).
+                    if (error == ErrorCode::None && nodeCheck != nullptr &&
+                        nodeCheck->carried != nullptr) {
+                        if (auto checked =
+                                CheckRecodedNodes(allocator, temporary, access, level,
+                                                  out.nodes.View(), asset, use, *nodeCheck);
+                            !checked) {
+                            error = checked.Error();
                         }
                     }
                 }

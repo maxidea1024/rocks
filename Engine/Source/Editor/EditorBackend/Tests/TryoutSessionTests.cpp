@@ -499,7 +499,7 @@ public:
     }
 
     // 프레임 안에서 부를 세션과 그 결과다(시험 한 개가 쓴다).
-    inline static const TryoutSession* session = nullptr;
+    inline static TryoutSession* session = nullptr;
     inline static ErrorCode inFrame = ErrorCode::None;
     inline static uint32 frames = 0;
 };

@@ -5,6 +5,7 @@
 #include <EditorFramework/EditorFrameworkLog.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <EditorBackend/ProjectBuild/SparksSourceScan.h>
 #include <EditorBackend/ProjectBuild/SparksTryoutPlan.h>
 #include <EditorShellApi/EditorShell.h>
 #include <Localization/Loc.h>
@@ -26,8 +27,10 @@ constexpr StringView TryoutProgramFileSetting = "script.program_file";
 } // namespace
 
 ShellTryoutSparks::ShellTryoutSparks(Allocator& allocator, ShellTryoutScripts scripts,
-                                     NotifyFunction notify, void* notifyState) noexcept
-    : material_(scripts), notify_(notify), notifyState_(notifyState), programFile_(allocator) {
+                                     const SparksSourceScan* known, NotifyFunction notify,
+                                     void* notifyState) noexcept
+    : material_(scripts), known_(known), notify_(notify), notifyState_(notifyState),
+      programFile_(allocator) {
 }
 
 bool ShellTryoutSparks::Boot(ShellTryoutSettings& settings) noexcept {
@@ -71,9 +74,9 @@ bool ShellTryoutSparks::Plan() noexcept {
     }
 
     SparksTryoutStep failed = SparksTryoutStep::Scan;
-    auto plan =
-        PlanSparksTryout(platform::PhysicalFileSystem(), material_.projectDirectory,
-                         material_.projectName, material_.configuration, programFile_, failed);
+    auto plan = PlanSparksTryout(platform::PhysicalFileSystem(), material_.projectDirectory,
+                                 material_.projectName, material_.configuration, known_,
+                                 programFile_, failed);
     if (!plan) {
         if (failed == SparksTryoutStep::Scan) {
             Log::Warning(LogEditorFramework,

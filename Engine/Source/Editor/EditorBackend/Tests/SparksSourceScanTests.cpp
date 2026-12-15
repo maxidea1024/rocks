@@ -6,7 +6,9 @@
 
 // Sparks 원천 훑기 시험이다(Docs/Design/ScriptRuntime/35-EI6f.ko.md 32.93절 f-D1): 패키지·원천 수,
 // 가장 늦은 수정 시각, 빼는 경로(점 폴더·최상위 out·Saved·Intermediate — 깊은 out은 빼지 않음),
-// 없는 폴더·빈 경로, 경로 규칙(IsSparksExcludedPath)을 본다.
+// 없는 폴더·빈 경로, 경로 규칙(IsSparksExcludedPath), 원천 이름(IsSparksSourceFileName),
+// fingerprint (32.97절 b-D3 — 같은 원천 같음, 크기·시각·이름·빠지는 곳 밖 원천 더함에 다름, 빠지는
+// 곳은 무관)를 본다.
 namespace sparks_source_scan_tests_file {
 
 using namespace rocks;
@@ -44,6 +46,63 @@ TEST(SparksSourceScan_CountsSourcesOutsideExcludedFolders) {
     CHECK(scan.packages == 1);
     CHECK(scan.sources == 3);
     CHECK(scan.newestModifiedTicks == NewestTicks);
+}
+
+TEST(SparksSourceScan_FingerprintFollowsSources) {
+    SparksScanProject project("fingerprint");
+    REQUIRE(project.made);
+    REQUIRE(project.Write("Scripts/Game/SparksPackage.json5", PackageTicks, "{}"));
+    REQUIRE(project.Write("Scripts/Game/Main.spark", OlderTicks, "fn a"));
+    SparksSourceScan first;
+    REQUIRE(ScanSparksSources(platform::PhysicalFileSystem(), project.Root(), first));
+    CHECK(first.fingerprint != 0);
+
+    // 같은 원천은 같은 fingerprint다. 빠지는 곳·원천 아닌 파일은 상관없다.
+    REQUIRE(project.Write("out/windows-caveeditor-debug/Sparks/Built.spark", ExcludedTicks, "x"));
+    REQUIRE(project.Write("Scripts/Game/Notes.txt", ExcludedTicks, "notes"));
+    SparksSourceScan same;
+    REQUIRE(ScanSparksSources(platform::PhysicalFileSystem(), project.Root(), same));
+    CHECK(same.SameSources(first));
+    CHECK(same.fingerprint == first.fingerprint);
+
+    // 크기가 바뀌면(시각 같음) 다르다.
+    REQUIRE(project.Write("Scripts/Game/Main.spark", OlderTicks, "fn ab"));
+    SparksSourceScan resized;
+    REQUIRE(ScanSparksSources(platform::PhysicalFileSystem(), project.Root(), resized));
+    CHECK(!resized.SameSources(first));
+
+    // 시각만 바뀌어도 다르다. 되돌리면 같다.
+    REQUIRE(project.Write("Scripts/Game/Main.spark", NewestTicks, "fn a"));
+    SparksSourceScan touched;
+    REQUIRE(ScanSparksSources(platform::PhysicalFileSystem(), project.Root(), touched));
+    CHECK(!touched.SameSources(first));
+    REQUIRE(project.Write("Scripts/Game/Main.spark", OlderTicks, "fn a"));
+    SparksSourceScan restored;
+    REQUIRE(ScanSparksSources(platform::PhysicalFileSystem(), project.Root(), restored));
+    CHECK(restored.SameSources(first));
+
+    // 이름을 바꾸면(내용·시각 같음, 수는 그대로) 다르다.
+    char from[256];
+    const int fromCount = snprintf(from, sizeof(from), "%s/Scripts/Game/Main.spark", project.root);
+    REQUIRE(fromCount > 0);
+    REQUIRE(platform::PhysicalFileSystem().Delete(from, static_cast<usize>(fromCount)));
+    REQUIRE(project.Write("Scripts/Game/Other.spark", OlderTicks, "fn a"));
+    SparksSourceScan renamed;
+    REQUIRE(ScanSparksSources(platform::PhysicalFileSystem(), project.Root(), renamed));
+    CHECK(renamed.sources == first.sources);
+    CHECK(!renamed.SameSources(first));
+}
+
+TEST(SparksSourceScan_SourceFileNames) {
+    CHECK(IsSparksSourceFileName("SparksPackage.json5"));
+    CHECK(IsSparksSourceFileName("sparkspackage.JSON5"));
+    CHECK(IsSparksSourceFileName("Main.spark"));
+    CHECK(!IsSparksSourceFileName(".spark"));
+    CHECK(!IsSparksSourceFileName("Main.SPARK"));
+    CHECK(!IsSparksSourceFileName("Main.Spark"));
+    CHECK(!IsSparksSourceFileName("Main.sparkc"));
+    CHECK(!IsSparksSourceFileName("SparksPackage.json"));
+    CHECK(!IsSparksSourceFileName(""));
 }
 
 TEST(SparksSourceScan_EmptyProjectAndErrors) {

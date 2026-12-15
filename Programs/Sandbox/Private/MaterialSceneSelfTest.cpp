@@ -5989,6 +5989,9 @@ void RunLightShaftScene(graphics::Device& device, Allocator& allocator,
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 64;
     desc.lightShaft.enabled = mode != LightShaftSceneMode::QualityOff;
+    desc.lightShaft.allowTemporalAntiAliasing = mode != LightShaftSceneMode::TemporalOff;
+    const bool temporal = LightShaftSceneTemporal(mode);
+    const uint32 frames = temporal ? LightShaftSceneTemporalFrames : 1u;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
     gpuDesc.screenSpaceReflectionQuality = 0;
@@ -6034,7 +6037,8 @@ void RunLightShaftScene(graphics::Device& device, Allocator& allocator,
     view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
     view.renderSize = out.size;
     view.bufferSize = out.size;
-    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.antiAliasing =
+        temporal ? render::AntiAliasingMethod::TemporalAA : render::AntiAliasingMethod::None;
     view.post.ambientOcclusionIntensity = 0.0f;
     view.post.screenSpaceReflectionIntensity = 0.0f;
     if (mode == LightShaftSceneMode::Unlit) {
@@ -6053,49 +6057,64 @@ void RunLightShaftScene(graphics::Device& device, Allocator& allocator,
     packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
     packet.changes.fogChanged = true;
     packet.changes.fog = LightShaftSceneFog();
-    render::RenderGraphDesc graphDesc;
-    graphDesc.device = &device;
-    graphDesc.handles = &handles;
-    graphDesc.pool = &pool;
-    graphDesc.arena = &arena;
-    graphDesc.frame = FirstFrame;
-    Array<render::RenderHandle> frameRetired(allocator);
-    render::RenderHandle exported;
     bool ok = true;
-    {
-        render::RenderGraph graph(graphDesc);
-        Array<render::RendererSceneOutput> outputs(allocator);
-        ok = renderer.ApplyFrame(packet, FirstFrame).IsOk() &&
-             gpu.UploadScene(device, handles, LightShaftSceneId).IsOk() &&
-             gpu.AddScenePasses(device, handles, graph, cache, LightShaftSceneId, outputs,
-                                frameRetired)
-                 .IsOk() &&
-             outputs.Size() == 1 && !outputs[0].sceneColor.IsNull();
-        Check(ok, "scene LS applies, uploads and adds the scene passes");
-        if (ok) {
-            const render::RenderViewResult& result = renderer.Views()[0];
-            out.view = result.view;
-            out.occlusion = result.lightShaftOcclusion;
-            out.blurPasses = result.lightShaftBlurPasses;
-            out.firstPassDistance = result.lightShaftFirstPassDistance;
-            ok = out.blooms.TryAppend(result.lightShaftBlooms.View()).IsOk();
-            auto handle = graph.ExportTexture(outputs[0].sceneColor);
-            ok = ok && handle.IsOk();
-            exported = handle ? handle.Value() : render::RenderHandle{};
-            Check(ok, "scene LS output exports");
+    render::RenderHandle exported;
+    Array<render::RenderHandle> frameRetired(allocator);
+    for (uint32 frameIndex = 0; ok && frameIndex < frames; ++frameIndex) {
+        const uint64 frame = FirstFrame + frameIndex;
+        const bool last = frameIndex + 1 == frames;
+        // 첫 프레임과 cut run의 둘째 프레임은 cut이다(40.5h절 LS1c — history를 버린다).
+        view.frameIndex = frameIndex;
+        view.cut = frameIndex == 0 || (mode == LightShaftSceneMode::TemporalCut && frameIndex == 1);
+        render::RendererFramePacket framePacket = packet;
+        if (frameIndex > 0) {
+            framePacket.changes = render::SceneChangeList{};
         }
 
-        auto executed = ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
-        Check(executed.IsOk(), "the scene LS graph executes");
-        if (!executed && ok) {
-            printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
-                   graph.LastError().Data());
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(framePacket, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, LightShaftSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, LightShaftSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == 1 && !outputs[0].sceneColor.IsNull();
+            Check(ok, "scene LS applies, uploads and adds the scene passes");
+            out.histories[frameIndex] = gpu.LastFrameLightShaftHistories();
+            if (ok && last) {
+                const render::RenderViewResult& result = renderer.Views()[0];
+                out.view = result.view;
+                out.occlusion = result.lightShaftOcclusion;
+                out.blurPasses = result.lightShaftBlurPasses;
+                out.firstPassDistance = result.lightShaftFirstPassDistance;
+                ok = out.blooms.TryAppend(result.lightShaftBlooms.View()).IsOk();
+                auto handle = graph.ExportTexture(outputs[0].sceneColor);
+                ok = ok && handle.IsOk();
+                exported = handle ? handle.Value() : render::RenderHandle{};
+                Check(ok, "scene LS output exports");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene LS graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
         }
 
-        ok = executed.IsOk();
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene LS frame");
     }
 
-    Check(device.WaitIdle().IsOk(), "the device finishes the scene LS frame");
     if (ok) {
         const usize bytes = static_cast<usize>(out.size.x) * out.size.y * 8;
         out.present = ReadExported(device, handles, exported, bytes, out.color);
@@ -15993,11 +16012,15 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 LightShaftSceneReadback shaftRuns[] = {
                     LightShaftSceneReadback(allocator), LightShaftSceneReadback(allocator),
                     LightShaftSceneReadback(allocator), LightShaftSceneReadback(allocator),
+                    LightShaftSceneReadback(allocator), LightShaftSceneReadback(allocator),
+                    LightShaftSceneReadback(allocator), LightShaftSceneReadback(allocator),
                     LightShaftSceneReadback(allocator), LightShaftSceneReadback(allocator)};
                 const LightShaftSceneMode shaftModes[] = {
-                    LightShaftSceneMode::Off,        LightShaftSceneMode::Occlusion,
-                    LightShaftSceneMode::Bloom,      LightShaftSceneMode::Behind,
-                    LightShaftSceneMode::QualityOff, LightShaftSceneMode::Unlit};
+                    LightShaftSceneMode::Off,         LightShaftSceneMode::Occlusion,
+                    LightShaftSceneMode::Bloom,       LightShaftSceneMode::Behind,
+                    LightShaftSceneMode::QualityOff,  LightShaftSceneMode::Unlit,
+                    LightShaftSceneMode::TemporalOn,  LightShaftSceneMode::TemporalOcclusion,
+                    LightShaftSceneMode::TemporalOff, LightShaftSceneMode::TemporalCut};
                 static_assert(sizeof(shaftModes) / sizeof(shaftModes[0]) ==
                               LightShaftSceneRunCount);
                 for (uint32 index = 0; index < LightShaftSceneRunCount; ++index) {

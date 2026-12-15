@@ -2,6 +2,7 @@
 
 #include "PixelCanvas.h"
 #include "PixelClipScenes.h"
+#include "PixelTextScenes.h"
 
 #include <Core/Math/MathUtility.h>
 #include <UiCore/Brush.h>
@@ -195,20 +196,20 @@ Result<SharedPtr<Element>> SingleCanvasScene(Allocator& allocator, PixelPaint pa
     return Built::Success(SharedPtr<Element>(Move(root.Value())));
 }
 
-Result<SharedPtr<Element>> BuildRoundedBoxes(Allocator& allocator) noexcept {
+Result<SharedPtr<Element>> BuildRoundedBoxes(Allocator& allocator, FontText&) noexcept {
     return SingleCanvasScene(allocator, &PaintRoundedBoxes);
 }
 
-Result<SharedPtr<Element>> BuildLines(Allocator& allocator) noexcept {
+Result<SharedPtr<Element>> BuildLines(Allocator& allocator, FontText&) noexcept {
     return SingleCanvasScene(allocator, &PaintLines);
 }
 
-Result<SharedPtr<Element>> BuildVectorIcons(Allocator& allocator) noexcept {
+Result<SharedPtr<Element>> BuildVectorIcons(Allocator& allocator, FontText&) noexcept {
     return SingleCanvasScene(allocator, &PaintVectorIcons);
 }
 
 // 캔버스에 15° render 변환(가운데 피벗)을 건다(UE RenderTransform — 배치는 바꾸지 않는다).
-Result<SharedPtr<Element>> BuildRotation(Allocator& allocator) noexcept {
+Result<SharedPtr<Element>> BuildRotation(Allocator& allocator, FontText&) noexcept {
     using Built = Result<SharedPtr<Element>>;
     auto root = SharedPtr<Overlay>::TryMake(allocator, allocator);
     if (!root) {
@@ -237,7 +238,7 @@ Result<SharedPtr<Element>> BuildRotation(Allocator& allocator) noexcept {
 
 // 반투명 둥근 상자 셋을 Overlay 층으로 겹친다. 추가 순서(초록 → 파랑 → 빨강)와 zOrder(빨강 0,
 // 초록 1, 파랑 2)가 달라 zOrder가 앞뒤를 정한다(파랑이 맨 앞).
-Result<SharedPtr<Element>> BuildOverlayLayers(Allocator& allocator) noexcept {
+Result<SharedPtr<Element>> BuildOverlayLayers(Allocator& allocator, FontText&) noexcept {
     using Built = Result<SharedPtr<Element>>;
     auto root = SharedPtr<Overlay>::TryMake(allocator, allocator);
     if (!root) {
@@ -278,9 +279,15 @@ constexpr PixelScene PixelSceneTable[] = {
     {"DeferredLayers", PixelSceneWidth, PixelSceneHeight, &BuildPixelDeferredLayers,
      &MaskPixelDeferredLayers},
     {"OffscreenLayerSurface", PixelSceneWidth, PixelSceneHeight, &BuildPixelOffscreenLayer,
-     &MaskPixelOffscreenLayer, true},
+     &MaskPixelOffscreenLayer, PixelSceneSurfaces::Require},
     {"OffscreenLayerDirect", PixelSceneWidth, PixelSceneHeight, &BuildPixelOffscreenLayer,
-     &MaskPixelOffscreenLayer, false},
+     &MaskPixelOffscreenLayer, PixelSceneSurfaces::Skip},
+    {"DistanceFieldModes", PixelTextSceneWidth, PixelTextModesHeight, &BuildPixelTextModes, nullptr,
+     PixelSceneSurfaces::Record, PixelSceneFont::DistanceField},
+    {"DistanceFieldTransforms", PixelTextSceneWidth, PixelTextTransformsHeight,
+     &BuildPixelTextTransforms, nullptr, PixelSceneSurfaces::Record, PixelSceneFont::DistanceField},
+    {"BitmapBesideDistanceField", PixelTextBesideWidth, PixelTextBesideHeight,
+     &BuildPixelTextBeside, nullptr, PixelSceneSurfaces::Record, PixelSceneFont::DistanceField},
 };
 
 } // namespace
