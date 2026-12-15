@@ -79,6 +79,16 @@ internal static class SparksCompileRunnerTests
         Directory.CreateDirectory(linked);
         MakeLink(Path.Combine(linked, "Scripts"), target);
         Throws<IOException>(() => SparksCompileRunner.PackageRoots(linked, Path.Combine(linked, "out"), sdk), "Sparks package discovery cannot follow links: ");
+
+        // 링크인 manifest 파일도 거부한다(파일 symlink는 Windows에서 권한이 필요하므로 만들 수 있을 때만 본다).
+        string fileLinked = Path.Combine(root, "FileLinked");
+        string manifestTarget = Write(root, "ManifestTarget/SparksPackage.json5", PackageManifest);
+        Directory.CreateDirectory(Path.Combine(fileLinked, "Scripts"));
+        if (TryMakeFileLink(Path.Combine(fileLinked, "Scripts", "SparksPackage.json5"), manifestTarget))
+        {
+            Throws<IOException>(() => SparksCompileRunner.PackageRoots(fileLinked, Path.Combine(fileLinked, "out"), sdk),
+                "Sparks package discovery cannot follow links: ");
+        }
         // 링크 자체만 지운다(재귀 삭제는 junction을 따라가지 못한다).
         Directory.Delete(Path.Combine(linked, "Scripts"));
         Console.WriteLine("PASS Sparks package roots");
@@ -107,9 +117,9 @@ internal static class SparksCompileRunnerTests
         Require(SparksCompileRunner.SdkSchemaFolder("S", NativeConfiguration.Debug, false) == Path.Combine("S", "Configurations", "Debug", "Sparks", "Schema") &&
             SparksCompileRunner.SdkSchemaFolder("S", NativeConfiguration.Debug, true) == Path.Combine("S", "Configurations", "Debug", "Editor", "Sparks", "Schema"),
             "SDK schema folders follow the variant layout");
-        Require(SparksCompileRunner.StepLine("0 errors in 2 modules\r\nwrote 1 of 2 modules\r\nprogram changed\r\n", 12) ==
-            "Sparks: wrote 1 of 2 modules, program changed, 12 ms", "step line");
-        Throws<InvalidOperationException>(() => SparksCompileRunner.StepLine("0 errors in 2 modules\nwrote 1 of 2 modules\n", 0),
+        Require(SparksCompileRunner.StepLine("0 errors in 2 modules\r\nwrote 1 of 2 modules\r\nprogram changed\r\n", 12, 3) ==
+            "Sparks: wrote 1 of 2 modules, program changed, 12 ms (package discovery 3 ms)", "step line");
+        Throws<InvalidOperationException>(() => SparksCompileRunner.StepLine("0 errors in 2 modules\nwrote 1 of 2 modules\n", 0, 0),
             "The Sparks compiler did not report the written modules and the program.");
         Console.WriteLine("PASS Sparks compiler arguments");
     }
@@ -144,8 +154,25 @@ internal static class SparksCompileRunnerTests
 
         // sparks 명령은 native 빌드 없이 게임 schema 폴더 검사에 닿는다(먼저 게임 타깃을 빌드해야 한다).
         string metadata = Path.Combine(output, "Metadata");
-        await ThrowsAsync<InvalidOperationException>(() => BuildCommand.RunAsync(["sparks", "--project", project, "--sdk", sdk,
-            "--configuration", "Development"], CancellationToken.None), $"{metadata} does not exist; build the game target first.");
+        string[] save = ["sparks", "--project", project, "--sdk", sdk, "--configuration", "Development"];
+        await ThrowsAsync<InvalidOperationException>(() => BuildCommand.RunAsync(save, CancellationToken.None),
+            $"{metadata} does not exist; build the game target first (the sparks command reads the default game output, not one given with --output).");
+
+        // 다른 호출이 출력 호출 잠금을 쥐고 있으면 기다리지 않고 실패한다(쥔 쪽이 놓으면 다음 저장이 돈다).
+        Directory.CreateDirectory(metadata);
+        await using (FileStream held = await OutputInvocationLock.AcquireAsync(output))
+        {
+            Require(OutputInvocationLock.TryAcquire(output) is null, "a held invocation lock cannot be taken again");
+            await ThrowsAsync<IOException>(() => BuildCommand.RunAsync(save, CancellationToken.None),
+                $"{output}: another build or clean is using the game output; save again after it finishes.");
+        }
+
+        await using (FileStream? taken = OutputInvocationLock.TryAcquire(output))
+        {
+            Require(taken is not null, "a released invocation lock can be taken");
+        }
+
+        Throws<DirectoryNotFoundException>(() => OutputInvocationLock.TryAcquire(Path.Combine(root, "Missing")), "Missing");
         await ThrowsAsync<ArgumentException>(() => BuildCommand.RunAsync(["sparks", "--project", project, "--output", output], CancellationToken.None),
             "Option --output is not supported by 'sparks'.");
         await ThrowsAsync<ArgumentException>(() => BuildCommand.RunAsync(["sparks", "--sdk", sdk], CancellationToken.None),
@@ -238,6 +265,26 @@ internal static class SparksCompileRunnerTests
         else
         {
             Directory.CreateSymbolicLink(link, target);
+        }
+    }
+
+    // 파일 symlink를 만든다. Windows에서 권한(개발자 모드)이 없으면 false다.
+    private static bool TryMakeFileLink(string link, string target)
+    {
+        try
+        {
+            File.CreateSymbolicLink(link, target);
+            return true;
+        }
+        catch (IOException) when (OperatingSystem.IsWindows())
+        {
+            Console.WriteLine("NOTE file symlinks need Developer Mode on this host; the manifest link case was not run");
+            return false;
+        }
+        catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows())
+        {
+            Console.WriteLine("NOTE file symlinks need Developer Mode on this host; the manifest link case was not run");
+            return false;
         }
     }
 
