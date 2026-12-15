@@ -1674,7 +1674,8 @@ TEST(NavModifierComponent_FollowsLinkOwnerDataChange) {
 }
 
 // Navigation 2.7.1절: 게임 중 등록한 modifier의 수집이 OutOfMemory면 Warning 뒤 다음 Tick에 전체를
-// 다시 짓고, 그 수집(두 번째)이 성공해 칠한다 — 할당 실패가 modifier를 조용히 빠뜨리지 않는다.
+// 다시 짓고, 그 수집(두 번째 이후 — 다시 짓기는 색인·tile마다 부를 수 있어 호출 수는 ≥ 2만 본다)이
+// 성공해 칠한다 — 할당 실패가 modifier를 조용히 빠뜨리지 않는다.
 TEST(NavModifierComponent_CollectOutOfMemoryRetries) {
     ModifierScene scene(StringView(DynamicLayer), WorldKind::Game, "nav relevant collection");
     REQUIRE(scene.ready);
