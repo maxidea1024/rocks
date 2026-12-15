@@ -4,6 +4,7 @@
 #include <Base/InitializerList.h>
 #include <PlumeCompiler/PlumeCompileMessageBytes.h>
 #include <PlumeCompiler/PlumeLiveConstantValues.h>
+#include <Platform/Thread.h>
 #include <PlumeCompiler/PlumeMemoryCompileCache.h>
 
 // PU4e4b byte 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md
@@ -36,13 +37,50 @@ constexpr uint8 BytesNotUtf8 = 0xFF;
 constexpr usize BytesEntryBytes = 40;
 constexpr usize BytesSmallBudget = 100;
 constexpr StringView BytesMessagesCorrupt = "Plume compile messages are corrupt: {Cause}";
+// 동시 시험의 스레드 수와 스레드마다 원소 수다.
+constexpr usize BytesThreads = 2;
+constexpr uint8 BytesKeysPerThread = 32;
+// 즉시 상수 구역 칸 크기(uint32)와 첫 원소 이름(Constants.A.Gravity.Accel — 25 byte, 4 정렬 28)
+// 뒤 칸 자리: 타입 이름 "float"(5 byte, 4 정렬 8) → 기본값 길이·기본값 → 값 길이.
+constexpr usize BytesWord = sizeof(uint32);
+constexpr usize BytesValueLengthFromType = 16;
+constexpr uint8 BytesWideLength = 8;
+// 즉시 상수 이름 앞 "Constants.A."의 byte 수다.
+constexpr usize BytesTwinPrefix = 12;
 constexpr StringView BytesValuesCorrupt = "Plume live constant values were not applied: {Cause}";
 
-ContentHash BytesKey(uint8 seed) noexcept {
+ContentHash BytesKey(uint8 seed, uint8 lane = 0) noexcept {
     ContentHash key;
     key.bytes[0] = seed;
+    key.bytes[1] = lane;
     return key;
 }
+
+// 한 스레드가 자기 lane 키를 Store한 뒤 Find한다. 실패 수를 센다.
+struct BytesCacheWorker {
+    static void Run(void* raw) noexcept {
+        BytesCacheWorker& worker = *static_cast<BytesCacheWorker*>(raw);
+        for (uint8 seed = 0; seed < BytesKeysPerThread; ++seed) {
+            PlumeCompileCacheEntry entry;
+            if (!entry.format.TryResize(static_cast<usize>(seed) + 1).IsOk() ||
+                !worker.cache->Store(BytesKey(seed, worker.lane), entry)) {
+                ++worker.failures;
+            }
+        }
+
+        for (uint8 seed = 0; seed < BytesKeysPerThread; ++seed) {
+            auto found = worker.cache->Find(BytesKey(seed, worker.lane));
+            if (!found || !found.Value().HasValue() ||
+                (*found.Value()).format.Size() != static_cast<usize>(seed) + 1) {
+                ++worker.failures;
+            }
+        }
+    }
+
+    PlumeMemoryCompileCache* cache = nullptr;
+    uint8 lane = 0;
+    uint32 failures = 0;
+};
 
 PlumeCompileCacheEntry BytesEntry(usize formatBytes) noexcept {
     PlumeCompileCacheEntry entry;
@@ -187,16 +225,23 @@ TEST(PlumeCompiler_ApplyLiveConstantValuesCorrupt) {
     const Array<uint8> one = FloatBytes({BytesValueOne});
     const PlumeCompileConstant values[] = {{CacheGravity, PlumeTypes::Float, one.View()}};
     const usize typeAt = CacheFirstTypeNameAt(format.View());
+    const usize sectionAt = CacheSectionAt(format.View(), PlumeCompiledSection::LiveConstants);
     // 첫 이름(Constants.A.Gravity.Accel — 25 byte)의 첫 채움 byte는 타입 이름 길이 칸 앞 3 byte다.
     constexpr usize nameTailPadding = 3;
-    const usize paddingAt = typeAt - sizeof(uint32) - nameTailPadding;
+    const usize paddingAt = typeAt - BytesWord - nameTailPadding;
     struct Fault {
         usize at;
         uint8 value;
         StringView cause;
     };
-    const Fault faults[] = {{typeAt, 'Z', "Cause=a type name is not registered;"},
-                            {paddingAt, 1, "Cause=a padding byte is not zero;"}};
+    const Fault faults[] = {
+        {typeAt, 'Z', "Cause=a type name is not registered;"},
+        {paddingAt, 1, "Cause=a padding byte is not zero;"},
+        {sectionAt + BytesWord + BytesWord, BytesNotUtf8, "Cause=text is not UTF-8;"},
+        {typeAt + BytesValueLengthFromType, BytesWideLength,
+         "Cause=a live constant value size does not match its type;"},
+        {sectionAt, 1, "Cause=bytes remain after the live constants;"},
+        {sectionAt, 0, "Cause=an empty section is present;"}};
     for (const Fault& fault : faults) {
         Array<uint8> bytes(TestAllocator());
         REQUIRE(static_cast<bool>(bytes.TryAppend(format.View())));
@@ -211,6 +256,25 @@ TEST(PlumeCompiler_ApplyLiveConstantValuesCorrupt) {
         CHECK(messages.IsEmpty());
         CHECK(logs.CountWith(LogLevel::Error, BytesValuesCorrupt, fault.cause) == 1);
     }
+
+    // 같은 길이 이름 둘(Grav·Drag)의 둘째를 첫째와 같게 바꾸면 이름 겹침이다.
+    CacheScene twins("Grav", "Drag");
+    Array<uint8> doubled(TestAllocator());
+    REQUIRE(static_cast<bool>(doubled.TryAppend(CacheFresh(twins.Request({})).View())));
+    // 이름은 다른 구역(이름표 등)에도 있어 즉시 상수 구역부터 찾는다. 앞 12 byte는
+    // "Constants.A."다.
+    const usize twinSectionAt = CacheSectionAt(doubled.View(), PlumeCompiledSection::LiveConstants);
+    const usize dragAt =
+        CacheFind(doubled.View(), "Constants.A.Drag.Accel", twinSectionAt) + BytesTwinPrefix;
+    doubled[dragAt] = 'G';
+    doubled[dragAt + 1] = 'r';
+    doubled[dragAt + 2] = 'a';
+    doubled[dragAt + 3] = 'v';
+    Array<PlumeCompileMessage> twinMessages(TestAllocator());
+    auto twinApplied = ApplyPlumeLiveConstantValues(doubled.View(), values, twinMessages);
+    CHECK(!twinApplied);
+    CHECK(logs.CountWith(LogLevel::Error, BytesValuesCorrupt,
+                         "Cause=a live constant name appears twice;") == 1);
 
     uint8 junk[] = {1, 2, 3, 4};
     Array<PlumeCompileMessage> messages(TestAllocator());
@@ -245,6 +309,46 @@ TEST(PlumeCompiler_MemoryCompileCache) {
     CHECK(cache.EntryCount() == 2);
     CHECK(cache.ByteCount() == BytesEntryBytes + 1);
     CHECK(cache.Find(BytesKey(1)).Value()->format.Size() == 1);
+}
+
+TEST(PlumeCompiler_CompileMessageBytesPinAfterChecks) {
+    // 손상 byte(남는 byte)를 거부하면 pin 글은 이름 pool에 들어가지 않는다(검사 뒤에 넣는다).
+    ScriptEnv writer;
+    Array<PlumeCompileMessage> messages = BytesOneMessage(writer);
+    messages[0].pin = writer.Intern("PinOnlyInWriter");
+    Array<uint8> bytes(TestAllocator());
+    REQUIRE(static_cast<bool>(
+        WritePlumeCompileMessages(messages.View(), writer.registry.Names(), bytes)));
+    REQUIRE(static_cast<bool>(bytes.TryPushBack(0)));
+    PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    ScriptEnv reader;
+    Array<PlumeCompileMessage> out(TestAllocator());
+    CHECK(!ReadPlumeCompileMessages(bytes.View(), reader.registry.Names(), out));
+    CHECK(!reader.registry.Names().TryFind("PinOnlyInWriter"));
+}
+
+TEST(PlumeCompiler_MemoryCompileCacheThreads) {
+    // 두 스레드가 서로 다른 키를 Store·Find해도 원소·크기가 맞다(결과는 순서와 무관 — 대기 없음).
+    PlumeMemoryCompileCache cache(CacheBudget);
+    BytesCacheWorker workers[BytesThreads];
+    platform::Thread threads[BytesThreads];
+    for (usize index = 0; index < BytesThreads; ++index) {
+        workers[index].cache = &cache;
+        workers[index].lane = static_cast<uint8>(index + 1);
+        REQUIRE(threads[index].Start(BytesCacheWorker::Run, &workers[index]) ==
+                platform::ThreadStatus::Success);
+    }
+
+    for (usize index = 0; index < BytesThreads; ++index) {
+        REQUIRE(threads[index].Join() == platform::ThreadStatus::Success);
+        CHECK(workers[index].failures == 0);
+    }
+
+    // 원소 크기 1..BytesKeysPerThread의 합이 스레드마다다.
+    const usize perThread = static_cast<usize>(BytesKeysPerThread) * (BytesKeysPerThread + 1) / 2;
+    CHECK(cache.EntryCount() == BytesThreads * BytesKeysPerThread);
+    CHECK(cache.ByteCount() == BytesThreads * perThread);
 }
 
 } // namespace rocks::plume_compiler_test

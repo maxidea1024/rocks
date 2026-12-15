@@ -534,7 +534,7 @@ Result<void> InspectorBuilder::CollectAncestors(const TypeLease& base) noexcept 
 }
 
 Result<void> InspectorBuilder::CategoryOf(const FieldSchema& field, String& out) noexcept {
-    const StringView text = FieldCategoryText(field);
+    const StringView text = FieldCategorySource(field);
     if (!text.IsEmpty()) {
         return out.TryAssign(text);
     }
@@ -549,7 +549,7 @@ Result<void> InspectorBuilder::CategoryOf(const FieldSchema& field, String& out)
         declaring = &ancestors_[index];
     }
 
-    return TypeDisplayName(declaring->Schema(), out);
+    return TypeDisplayNameSource(declaring->Schema(), out);
 }
 
 Result<void> InspectorBuilder::ClassOrder(const TypeLease& base,
@@ -664,7 +664,7 @@ Result<void> InspectorBuilder::CollectEntry(const FieldSchema& field, const Type
     frame.displayOnly = frame.displayOnly || field.editor->exposure == EditExposure::DisplayOnly;
     frame.flagReadOnly = frame.flagReadOnly || HasFlag(field.flags, FieldFlags::ReadOnly);
     String structName(allocator_);
-    if (auto named = TypeDisplayName(fieldStruct.Schema(), structName); !named) {
+    if (auto named = TypeDisplayNameSource(fieldStruct.Schema(), structName); !named) {
         return named;
     }
 
@@ -680,7 +680,7 @@ Result<void> InspectorBuilder::CollectEntry(const FieldSchema& field, const Type
             continue;
         }
 
-        const StringView own = FieldCategoryText(member);
+        const StringView own = FieldCategorySource(member);
         const StringView memberCategory =
             own.IsEmpty() || own == structName.View() ? category : own;
         if (auto collected = CollectEntry(member, schema, fieldStruct.FieldStruct(index), frame,
@@ -1004,10 +1004,10 @@ Result<void> InspectorBuilder::FillFieldNode(uint32 index, const FieldSchema& fi
     node.toggle = InlineToggleOf(field, owner, node.toggleWhenTrue);
     node.value = field.value;
     node.internalName = BuilderTextView(EffectiveToolName(field));
-    node.toolTip = FieldHelpText(field);
+    node.toolTip = FieldHelpSource(field);
     node.advanced = topLevel && HasFlag(field.editor->flags, FieldEditFlags::Advanced);
     node.readOnly = frame.displayOnly || (frame.flagReadOnly && !frame.topSetter);
-    if (auto named = FieldDisplayName(field, node.displayName); !named) {
+    if (auto named = FieldDisplayNameSource(field, node.displayName); !named) {
         return named;
     }
 
@@ -1261,7 +1261,7 @@ Result<void> InspectorBuilder::KeyText(ValueType keyType, const PathKey& key,
             return Result<void>::Failure(type.Error());
         }
 
-        return TypeDisplayName(type.Value().Schema(), out);
+        return TypeDisplayNameSource(type.Value().Schema(), out);
     }
     case ValueKind::SoftObjectReference:
         return out.TryAssign(value.text.IsEmpty() ? NoneKeyText : value.text);

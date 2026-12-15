@@ -20,14 +20,16 @@ inline constexpr StringView CacheDrag = "Constants.A.Drag.Accel";
 inline constexpr usize CacheBudget = 1u << 20;
 
 struct CacheScene {
-    CacheScene() noexcept : accel(env), emitterA(env), system(env) {
+    // first·second는 두 호출 이름이다(즉시 상수 Constants.A.<이름>.Accel).
+    explicit CacheScene(StringView first = "Gravity", StringView second = "Drag") noexcept
+        : accel(env), emitterA(env), system(env) {
         SystemAccelModule(accel, "float", "Particles.Age");
         scripts.Add(CallScriptId(1), accel);
         emitterA.Pass(emitterA.emitterSpawn);
         emitterA.Pass(emitterA.emitterUpdate);
         ScriptDoc& doc = emitterA.doc;
-        const Guid gravity = ModuleCall(doc, "Gravity", CallScriptId(1));
-        const Guid drag = ModuleCall(doc, "Drag", CallScriptId(1));
+        const Guid gravity = ModuleCall(doc, first, CallScriptId(1));
+        const Guid drag = ModuleCall(doc, second, CallScriptId(1));
         doc.Connect(emitterA.map, "Output", gravity, "Source");
         doc.Connect(gravity, "Dest", emitterA.particleSpawn, "Source");
         doc.Connect(gravity, "Dest", drag, "Source");
@@ -129,13 +131,36 @@ inline Array<uint8> CacheLiveValue(Span<const uint8> format, StringView name) no
     return value;
 }
 
-// 형식 byte에서 LiveConstants 구역 첫 원소의 타입 이름 첫 byte 자리다.
-inline usize CacheFirstTypeNameAt(Span<const uint8> format) noexcept {
+// 형식 byte에서 kind 구역의 시작 자리다.
+inline usize CacheSectionAt(Span<const uint8> format, PlumeCompiledSection kind) noexcept {
     PlumeCompiledSections sections;
     Need(static_cast<bool>(ReadPlumeCompiledSystem(format, sections)), "frame read failed");
-    const Span<const uint8> section = sections.Get(PlumeCompiledSection::LiveConstants);
-    Need(!section.IsEmpty(), "no live constants section");
-    const usize start = static_cast<usize>(section.Data() - format.Data());
+    const Span<const uint8> section = sections.Get(kind);
+    Need(!section.IsEmpty(), "section is missing");
+    return static_cast<usize>(section.Data() - format.Data());
+}
+
+// 형식 byte의 from 자리부터 text가 처음 나오는 자리다(없으면 Need 실패).
+inline usize CacheFind(Span<const uint8> format, StringView text, usize from = 0) noexcept {
+    for (usize start = from; start + text.ByteCount() <= format.Size(); ++start) {
+        bool same = true;
+        for (usize index = 0; index < text.ByteCount() && same; ++index) {
+            same = format[start + index] == static_cast<uint8>(text.Data()[index]);
+        }
+
+        if (same) {
+            return start;
+        }
+    }
+
+    Need(false, "text is not in the format");
+    return 0;
+}
+
+// 형식 byte에서 LiveConstants 구역 첫 원소의 타입 이름 첫 byte 자리다.
+inline usize CacheFirstTypeNameAt(Span<const uint8> format) noexcept {
+    const usize start = CacheSectionAt(format, PlumeCompiledSection::LiveConstants);
+    const Span<const uint8> section(format.Data() + start, format.Size() - start);
     // 수 → 이름 길이 → 이름(4 정렬) → 타입 이름 길이 → 타입 이름(칸은 uint32, 이름 길이는 2 byte면
     // 충분하다).
     constexpr usize word = sizeof(uint32);

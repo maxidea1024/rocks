@@ -170,6 +170,8 @@ StringView PlumeCompileMessageText(PlumeCompileMessageCode code) noexcept {
     case PlumeCompileMessageCode::LiveConstantTypeMismatch:
         return "Value for {Name} has a different type than the compiled parameter; the default "
                "value is used";
+    case PlumeCompileMessageCode::DuplicateParameter:
+        return "Parameter {Name} is given more than once";
     }
 
     return StringView();

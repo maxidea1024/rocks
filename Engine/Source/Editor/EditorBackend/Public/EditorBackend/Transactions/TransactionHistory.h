@@ -40,6 +40,11 @@ struct TransactionOutcome {
     usize structuralApplied = 0;
     usize structuralFailed = 0;
     ErrorCode structuralError = ErrorCode::None;
+    // 구조 단계가 되살렸지만 native 편집 데이터를 읽지 못한 항목 수와 첫 오류다(Docs/Design/
+    // RocksStrata/40-PeerRequests.ko.md 40.6절 3 — 구조 실패가 아니다: 객체는 있고 native 상태만
+    // 형이 정한 빈 상태, 원인은 Error 로그).
+    usize nativeDataFailed = 0;
+    ErrorCode nativeDataError = ErrorCode::None;
 };
 
 // 취소된 id를 기억하는 수다(바깥 범위의 늦은 End를 받아 주는 창 — 넘으면 오래된 것부터 잊는다).
