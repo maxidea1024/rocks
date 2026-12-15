@@ -109,8 +109,8 @@ weight alpha 평면은 height alpha와 같은 `uint16`(상위 14 bit alpha·하�
 - **구조 스냅샷·복제(TN2f — TNR15).** 편집 원천은 리플렉션 밖이라 구조 삭제 undo 스냅샷·Tryout World 복제·복제 명령이 싣지 않는다. `TerrainComponent`가 타입 hook 짝 `WriteNativeEditData`·`ReadNativeEditData`(`<Object/NativeEditData.h>` — 에디터 데이터 빌드, UE는 `ULandscapeComponent::Serialize`가 리플렉션 밖 데이터도 쓴다)로 이 byte 형식(`TerrainEditDataFormat`) 그대로를 쓰고 읽는다.
   - 용도(`NativeEditDataPurpose` Undo·Tryout·Duplicate)와 관계없이 같은 byte다(UE `Serialize`도 PIE 복제·복제에 같은 데이터를 쓴다).
   - 편집 원천이 없으면 0 byte를 쓴다. 0 byte를 읽으면 `ResetEditData`다(편집 원천 없음도 그대로 옮긴다).
-  - 쓰기 오류는 `TryWrite`의 오류 그대로다(`Validate` 실패 `InvalidArgument`, 할당 `OutOfMemory` — 스냅샷·Tryout 시작이 실패한다).
-  - 읽기 오류(`TryRead` — 손상 `CorruptData`, 새 판 `Unsupported`, 할당 `OutOfMemory`)는 `ResetEditData`(형이 정한 빈 상태)와 그 오류다. 로그는 부르는 쪽(`ApplyNativeEditData`)이 형 이름·handle과 남긴다. 읽은 값은 `SetEditData`로 넣는다(그 오류도 같게 — 빈 상태와 오류).
+  - 쓰기 오류는 `TryWrite`의 오류 그대로이고 아무것도 붙이지 않는다(`Validate` 실패 `InvalidArgument`, uint32를 넘는 항목 수 `Overflow`, 할당 `OutOfMemory` — 스냅샷·Tryout 시작이 실패한다. 0 byte로 바꾸면 편집 원천을 조용히 잃는다).
+  - 읽기 오류(`TryRead` — 손상 `CorruptData`, 새 판 `Unsupported`, 할당 `OutOfMemory`)는 `ResetEditData`(형이 정한 빈 상태)와 그 오류다. 로그는 부르는 쪽(`ApplyNativeEditData`)이 형 이름·handle과 남긴다. 읽은 값은 `SetEditData`로 넣는다(그 오류 — 크기 다름 `InvalidArgument`·할당 `OutOfMemory` — 도 같게 빈 상태와 오류).
   - 읽기는 World 등록 전이다(Strata 40.6절 3 — 되살리기·Tryout 편입 전). 등록 뒤 색인·질의는 그때의 편집 원천을 본다.
 - 정점 배열은 component 경계 줄을 이웃과 겹쳐 갖는다(UE와 같다). 겹친 정점은 늘 같은 값이어야 한다. 편집 쓰기(`TerrainEditData` — 5.5절)가 영역을 쓸 때 걸친 component 모두에 같은 값을 쓴다. 열기 검사가 다른 값을 찾으면 계약 위반이므로 Error 로그(지형·component 이름·첫 어긋난 정점)와 함께 sectionBase가 작은 쪽 값으로 맞추고, 다음 저장에 맞춘 값이 들어간다. bulk가 빠졌거나 잘렸으면 그 component 열기가 `CorruptData`다(12.1절).
 
@@ -228,6 +228,31 @@ UE `ULandscapeLayerInfoObject`와 같은 필드: `layerName`, `physicalMaterial`
   - **world ray** `RayCast(terrainGuid, worldOrigin, worldDirection, maxDistance) → Optional<TerrainWorldRayHit>`: 원점·방향을 frame 역변환(점·벡터)해 TN1f `RayCast`(scale = frame scale)를 부른다. 아핀 변환은 매개변수 t를 바꾸지 않으므로 `maxDistance`·`distance`는 world 방향 기준 t다(world 방향이 단위 벡터면 cm). 결과 `TerrainWorldRayHit`: `distance`, `position`(world), `normal`(world 단위 — scale 공간 법선을 frame 회전으로), `component`(handle), `quad`(지형 quad 좌표). 계약 위반은 TN1f와 같다. 붓 trace(7.4절)가 이것을 쓴다.
   - **칠 weight** `GetLayerWeightAt(terrainGuid, layerInfo, x, y) → Optional<float>`(로컬, 0–1): 점이 든 component(TN1f component 찾기 규칙)의 칸 네 정점 weight를 쌍선형 보간한다(UE `GetLayerWeightAtLocation` — Rocks 평면은 subsection 중복 정점이 없어 색인 바꿈이 없다). 그 component에 그 layer가 없으면 0(UE와 같다), 점을 가진 component가 없으면 비움이다(UE는 component를 고른 뒤 묻는 함수라 밖은 0). null `layerInfo`는 계약 위반(assert)이다.
   - **TN1f 보강.** component 찾기를 공개한다: `TerrainHeightQuery::Locate(x, y) → Optional<TerrainQueryLocation>`(`component` — 입력 번호, `quad` — component 안 칸(clamp), `fraction` — 칸 안 0–1 분수 `Vec2d`). 질의 함수들이 쓰는 규칙과 같다. x·y가 유한하지 않으면 계약 위반(assert)이다.
+
+**TN2d1 세부(World 편집 묶음과 병합 처리).** 근거: `L/Private/LandscapeEditLayers.cpp:7182`(`UpdateLayersContent`), `:6868`·`:6895`(갱신 요청), `:1949`(`DeleteUnusedLayers`), `L/Private/LandscapeEdit.cpp:331–464`(`UpdateCachedBounds`), `:172–328`(`UpdateMipToMipMaxDeltas`), `:3428–3530`(weightmap 배치), `L/Public/LandscapeEdit.h`(`FLandscapeEditDataInterface` — `ULandscapeInfo`로 만든다). 모두 `TerrainTools`의 `TerrainTools/World/`이고 에디터 데이터 빌드만이다(병합은 Developer 모듈 — TND2). 누가 언제 부르는지(처리 시점)는 TN2d4다.
+
+- **사라진 항목 정리 공개.** `TerrainWorldSubsystem::PruneGone(terrainGuid) → usize`(뺀 proxy·component 수): TN2c1 정리 규칙(World API 밖 파괴로 사라진 항목을 Warning과 함께 주인 자리·region 목록·칸 표에서 뺌)을 부르는 쪽이 빌리기 전에 할 수 있게 연다. 없는 지형은 0이다.
+- **편집 묶음** `TerrainWorldEdit::Open(world, terrainGuid, sink) → Result<TerrainWorldEdit>`(TN1e `TerrainEditData`를 `TerrainInfo`에서 채운다 — UE `FLandscapeEditDataInterface(ULandscapeInfo*)`):
+  - 지형이 색인에 없으면 `NotFound`. 주인(`Terrain`)이 없으면 `NotFound`와 Warning(edit layer 목록은 주인에 있다 — UE도 `ALandscape` 없이 edit layer를 고치지 않는다).
+  - edit layer: 주인 `editLayers` 순서(아래가 0번)로 빌려 `MakeTerrainEditLayerState`(5.2절 TN2a)로 바꾼다. null 항목은 `InvalidArgument`, 빌리기 실패·`guid` null은 그 오류이고 모두 Error 로그(지형 GUID·layer 번호)다.
+  - component: `PruneGone` 뒤 `ComponentsInRowMajorOrder` 순서로 `World::Resolve<TerrainComponent>`의 Borrow를 쥔다(Borrow는 여러 개를 함께 쥘 수 있다). 빌리기 실패는 그 오류와 Error 로그다. 편집 원천이 없는 component는 `InvalidArgument`와 Error 로그(component 이름·칸 키 — 에디터에서는 만들기·열기가 늘 넣는다)다. 묶음 자리 `sectionBase`는 칸 키 × CSQ다(질의 묶음과 같다 — TN2c2b).
+  - `TerrainEditData::Create`의 오류(layer 데이터가 없는 component 등)는 그대로 돌려준다.
+  - 공개: `Data()`(`TerrainEditData&`), `ComponentCount()`, `ComponentAt(index)`(handle — `TerrainEditData` 입력 번호와 같다), `EditData(index)`(빌린 편집 원천), `Frame()`(`TerrainToWorld` 값 — 법선 scale).
+  - 수명: World 게임 스레드 전용. Borrow를 쥐므로 조작 하나 동안만 두고 World Tick·Shutdown 전에 놓는다. 사는 동안 그 지형의 component 추가·삭제·`SetEditData`·`ResetEditData`, edit layer 목록·속성 변경을 하지 않는다(빌린 포인터·layer 상태가 낡는다 — TN1e 수명 규칙). 이동만 된다.
+- **칠 layer 섞기 값 원천** `TerrainPaintLayerSource`(interface — `Find(layerInfo, out TerrainPaintLayerBlend) → Result<void>`): 칠 layer info는 soft 참조 에셋이라 `TerrainTools`가 직접 불러오지 않는다. 에디터(TN2d4)는 에셋을 불러 `TerrainLayerInfo::MakePaintLayerBlend`로, 쿠커·commandlet도 자기 에셋 길로, 시험은 표로 답한다. 구멍 layer(`EngineTerrainHoleLayerId`)도 같은 길로 답한다(엔진 콘텐츠 에셋 — 2.6절).
+- **병합 처리** `TerrainWorldMerge::Process(world, terrainGuid, paintLayers, access) → Result<TerrainMergeOutcome>`(UE `UpdateLayersContent` — 5.3절 6의 앞부분):
+  - `TakeMergeRequests`로 예약을 꺼낸다. 없으면 할 일이 없다(결과 모두 0, 편집 묶음을 열지 않는다).
+  - 대상 종류: `full`은 모든 component에, component 예약은 그 component에 OR로 합친다.
+  - 편집 묶음을 `TerrainDiscardChangeSink`로 연다(병합은 layer 평면을 쓰지 않는다 — 기록할 것이 없다).
+  - **높이**(Heightmap 표지인 component마다): edit layer 순서로 `TerrainHeightMergeLayer`(그 component layer 데이터의 높이·height alpha와 layer 상태의 섞기 방식·alpha·보임)를 만들어 `MergeHeights`로 임시 평면에 섞은 뒤 `merged.heights`에 넣는다.
+  - **법선**: 높이를 바꾼 component마다 그 정점 사각형을 한 줄 넓힌 사각형의 법선을 다시 구한다(경계 정점과 이웃 쪽 첫 줄도 바뀐 높이를 삼각형에 쓴다). 격자는 두 줄 넓힌 사각형의 병합 높이(`ReadMergedHeights` — 겹친 정점은 TN1e 기준)와 표본 유무(그 정점을 가진 component가 있는가 — 5.3절 4)이고, scale은 frame scale(UE `LandscapeGridScale`), 원점은 지형 정점 좌표다. 결과는 그 정점을 가진 component 모두의 `merged.normalX`·`normalY`에 쓴다(겹친 정점은 같은 값이 된다). 높이를 모두 넣은 뒤에 구한다(이웃 component가 같은 처리에서 바뀌어도 결과가 처리 순서와 무관하다).
+  - **bounds·LOD 오차**: 높이를 바꾼 component의 `cachedLocalBox`(2.4절 규칙 7 — `ComputeHeightBounds`)와 `mipToMipMaxDeltas`(규칙 8)를 다시 구해 `EditObjects`(origin `Tool`, `access`는 부르는 쪽 문맥)로 쓴다. 값이 같으면 `EditObjects`가 거른다(쓰지 않는다).
+  - **weight**(Weightmap 표지인 component마다): 칠 layer 목록은 그 component의 edit layer weight 평면에 나오는 `layerInfo`의 합집합이고, 순서는 info 칠 layer 표 순서(주인 `targetLayers` 순 — UE target layer 순서, TN2c2a)이며 표에 없는 것은 그 뒤 `AssetId` 순이다(결정적). 섞기 값은 `paintLayers.Find`이고, 실패하면 그 오류와 Error 로그(layer id·component)이며 그 component weight는 그대로다. `MergeWeights` 결과에서 모두 0인 칠 layer는 빼고(UE `DeleteUnusedLayers`) 남은 것을 목록 순서로 `merged.weights`에 넣는다(구멍 layer 포함).
+  - **배치 필드**: weight를 바꾼 component의 0 아닌 칠 layer 집합이 `weightmapLayerAllocations`의 `layerInfo` 집합과 다르면, 그 component의 proxy(주인·region — 2.4절 규칙 6의 묶음) component 모두로 `TerrainWeightmapLayout`을 다시 만들어 값이 바뀐 component의 `weightmapLayerAllocations`를 `EditObjects`(origin `Tool`)로 쓴다. 열린 Transaction이 있으면 그 Transaction이 기록한다(5.4절 — 처리 시점이 Transaction이 끝나기 전에 부른다). 집합이 같으면 배치를 다시 만들지 않는다(UE도 layer 집합이 바뀔 때만 배치를 고친다).
+  - **알림**: 바꾼 component마다 `NotifyMergedDataChanged`(바꾼 종류)를 부른다(World 질의 묶음 — TN2c2b).
+  - 결과 `TerrainMergeOutcome`: 높이를 병합한 component 수, 법선을 다시 구한 component 수, weight를 병합한 component 수, 배치를 쓴 component 수.
+  - 실패: 처리하지 못한 예약은 `RequestMerge`·`RequestFullMerge`로 되돌리고(예약을 잃지 않는다 — 다음 처리 시점이 다시 한다) 첫 오류를 돌려준다. 이미 바꾼 component는 그대로이고 알림도 했다(component마다 독립이다). 되돌리기도 실패하면(할당) Error 로그다.
+  - 렌더 부분 갱신(3.2절)·편집 충돌 형상(TN3)·grass 무효화(TN11)·내비 dirty(TN13)는 그 단계가 이 처리 끝에 더한다.
 
 ### 2.8 크기 계산 예
 
