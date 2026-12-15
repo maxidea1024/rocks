@@ -62,4 +62,14 @@ ROCKS_EDITORBACKEND_API Result<void> ScanSparksSources(platform::FileSystem& fil
                                                        StringView projectDirectory,
                                                        SparksSourceScan& out) noexcept;
 
+// 원천 폴더 알림이다(relativeFolder는 프로젝트 기준 상대 경로 — 구분자 '/', 프로젝트 폴더 자신은
+// 빈 문자열, 호출 동안만 유효).
+using SparksSourceFolderVisitor = void (*)(StringView relativeFolder, void* context) noexcept;
+
+// 위와 같고, 원천 파일이 하나라도 든 폴더마다 visitor를 한 번 부른다(저장 감시가 지운 폴더가
+// 원천을 품었는지 본다 — 32.98절 c-D8). 실패해도 그 앞의 폴더는 이미 알렸다.
+ROCKS_EDITORBACKEND_API Result<void>
+ScanSparksSources(platform::FileSystem& files, StringView projectDirectory, SparksSourceScan& out,
+                  SparksSourceFolderVisitor visitor, void* context) noexcept;
+
 } // namespace rocks::editor

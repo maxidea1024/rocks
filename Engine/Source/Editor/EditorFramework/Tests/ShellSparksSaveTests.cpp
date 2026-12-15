@@ -172,7 +172,8 @@ TEST(ShellSparksSave_ChangeDuringCompileRunsAgain) {
 }
 
 // 사건 규칙(32.97절 b-D4): 빠지는 경로·원천 아닌 파일·폴더 자신의 Modified는 무시, 원천 이름(새
-// 경로·이전 경로)·폴더 만들기·이름 바꾸기는 변경, 폴더인지 모르는 지움과 Overflow는 확인이다.
+// 경로·이전 경로)·폴더 만들기·이름 바꾸기는 변경, Overflow는 확인이다. 폴더인지 모르는 지움은 원천
+// 폴더나 그 조상일 때만 확인이다(32.98절 c-D8 — 대소문자 무시, 경로 성분 단위).
 TEST(ShellSparksSave_EventRules) {
     SaveScene scene("save-rules");
     REQUIRE(FillSaveProject(scene.project, SaveNewerTicks));
@@ -212,7 +213,12 @@ TEST(ShellSparksSave_EventRules) {
           SparksSaveMark::Change);
     CHECK(mark(Kind::Added, Entry::Directory, "Scripts/Game2") == SparksSaveMark::Change);
     CHECK(mark(Kind::Removed, Entry::Directory, "Scripts/Gone") == SparksSaveMark::Change);
-    CHECK(mark(Kind::Removed, Entry::Unknown, "Scripts/Gone") == SparksSaveMark::Verify);
+    CHECK(mark(Kind::Removed, Entry::Unknown, "Scripts/Gone") == SparksSaveMark::None);
+    CHECK(mark(Kind::Removed, Entry::Unknown, "Content/Old.txt") == SparksSaveMark::None);
+    CHECK(mark(Kind::Removed, Entry::Unknown, "Scripts/Ga") == SparksSaveMark::None);
+    CHECK(mark(Kind::Removed, Entry::Unknown, "Scripts/Game") == SparksSaveMark::Verify);
+    CHECK(mark(Kind::Removed, Entry::Unknown, "Scripts") == SparksSaveMark::Verify);
+    CHECK(mark(Kind::Removed, Entry::Unknown, "scripts/GAME") == SparksSaveMark::Verify);
     // 빠지는 곳으로 옮긴 원천은 이전 경로가 변경이다.
     CHECK(mark(Kind::Renamed, Entry::File, "Saved/Main.spark", "Scripts/Game/Main.spark") ==
           SparksSaveMark::Change);
@@ -242,7 +248,7 @@ TEST(ShellSparksSave_VerifyComparesFingerprint) {
 
     // 크기만 바뀐 원천(시각 같음)은 다르다.
     REQUIRE(scene.project.Write("Scripts/Game/Main.spark", SaveSourceTicks, "fn main2"));
-    CHECK(scene.save.NoteChange(SaveChange(Kind::Removed, Entry::Unknown, "Scripts/Old"), 2.0) ==
+    CHECK(scene.save.NoteChange(SaveChange(Kind::Removed, Entry::Unknown, "Scripts"), 2.0) ==
           SparksSaveMark::Verify);
     scene.save.Tick(2.0 + SaveLongWait);
     REQUIRE(scene.process.starts == 1);
@@ -306,6 +312,79 @@ TEST(ShellSparksSave_RebuildHoldsAndCancels) {
     scene.save.ReleaseRebuild();
     scene.save.Tick(2.2);
     CHECK(scene.process.starts == 2);
+}
+
+// 훑기 실패(c-D8): 프로젝트 폴더를 잃은 변경도 compile한다(원인은 도구가 다시 알린다). 기준이
+// 무효이므로 원천 상태를 모르고, 다음 확인은 어느 지움이든 훑어 compile한다.
+TEST(ShellSparksSave_ScanFailureCompiles) {
+    SaveScene scene("save-scan-failure");
+    REQUIRE(FillSaveProject(scene.project, SaveNewerTicks));
+    REQUIRE(scene.save.Start(SparksSaveMode::Manual));
+    REQUIRE(platform::DeleteDirectoryTree(platform::PhysicalFileSystem(), scene.project.root,
+                                          scene.project.rootBytes));
+    (void)scene.save.NoteChange(SaveSourceModified(), 1.0);
+    scene.save.Tick(1.0 + SaveLongWait);
+    REQUIRE(scene.process.starts == 1);
+    scene.process.Exit(1);
+    scene.save.Tick(2.0);
+    CHECK(scene.save.LastResult() == ProjectRebuildState::Failed);
+    CHECK(!scene.save.KnowsSources());
+
+    // 폴더를 되살리면 확인이 훑어 compile한다(기준이 무효 — 어느 지움이든 확인).
+    REQUIRE(FillSaveProject(scene.project, SaveNewerTicks));
+    CHECK(scene.save.NoteChange(SaveChange(platform::DirectoryChangeKind::Removed,
+                                           platform::DirectoryEntryKind::Unknown, "Content/Old"),
+                                3.0) == SparksSaveMark::Verify);
+    scene.save.Tick(3.0 + SaveLongWait);
+    REQUIRE(scene.process.starts == 2);
+    scene.process.Exit(0);
+    scene.save.Tick(4.0);
+    CHECK(scene.save.KnowsSources());
+    CHECK(scene.save.NoteChange(SaveChange(platform::DirectoryChangeKind::Removed,
+                                           platform::DirectoryEntryKind::Unknown, "Content/Old"),
+                                5.0) == SparksSaveMark::None);
+}
+
+// Play 대기(32.98절 c-D5): CompileNow는 조용한 시간 없이 판정한다. 확인만이고 같으면 dirty가
+// 풀린다. 붙잡혔거나 compile 중이면 할 일이 없다. 시작 판정 표시도 바로 compile한다.
+TEST(ShellSparksSave_CompileNow) {
+    SaveScene scene("save-now");
+    REQUIRE(FillSaveProject(scene.project, SaveNewerTicks));
+    REQUIRE(scene.save.Start(SparksSaveMode::Manual));
+    scene.save.Tick(1.0);
+    scene.save.CompileNow();
+    CHECK(scene.process.starts == 0);
+
+    (void)scene.save.NoteChange(SaveChange(platform::DirectoryChangeKind::Overflow,
+                                           platform::DirectoryEntryKind::Unknown, ""),
+                                1.0);
+    CHECK(scene.save.IsDirty());
+    scene.save.CompileNow();
+    CHECK(scene.process.starts == 0);
+    CHECK(!scene.save.IsDirty());
+
+    (void)scene.save.NoteChange(SaveSourceModified(), 1.0);
+    scene.save.HoldForRebuild();
+    scene.save.CompileNow();
+    CHECK(scene.process.starts == 0);
+    scene.save.ReleaseRebuild();
+    scene.save.CompileNow();
+    REQUIRE(scene.process.starts == 1);
+    (void)scene.save.NoteChange(SaveSourceModified(), 1.0);
+    scene.save.CompileNow();
+    CHECK(scene.process.starts == 1);
+    scene.process.Exit(0);
+    scene.save.Tick(1.0);
+    // 끝을 거둔 Tick은 조용한 시간 전이라 시작하지 않는다 — Play 대기는 바로 시작한다.
+    CHECK(scene.process.starts == 1);
+    scene.save.CompileNow();
+    CHECK(scene.process.starts == 2);
+
+    SaveScene stale("save-now-stale");
+    REQUIRE(FillSaveProject(stale.project, 0));
+    REQUIRE(stale.save.Start(SparksSaveMode::Manual));
+    stale.save.CompileNow();
+    CHECK(stale.process.starts == 1);
 }
 
 // 시작 판정(b-D2): 목록이 없거나 원천보다 이르면 첫 Tick 뒤 조용한 시간에 compile한다. 새 목록,

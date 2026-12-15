@@ -155,13 +155,6 @@ uint32 IterationCount(const ClothSharedConfig& config, float delta,
     return static_cast<uint32>(count > 1 ? count : 1);
 }
 
-void PreSimulation(ClothSolverState& state, const ClothSolverLod& lod, float delta) noexcept {
-    for (uint32 i = lod.offset; i < lod.offset + lod.count; ++i) {
-        state.p[i] = state.x[i];
-        state.animVelocities[i] = (state.animPositions[i] - state.oldAnimPositions[i]) / delta;
-    }
-}
-
 void InterpolateAnimation(ClothSolverState& state, const ClothSolverLod& lod,
                           float alpha) noexcept {
     const float oneMinusAlpha = 1.0f - alpha;

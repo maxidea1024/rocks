@@ -2,7 +2,9 @@
 
 #include "ShellTryoutSparks.h"
 
+#include <Core/Containers/Array.h>
 #include <Core/Result.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <EditorBackend/ProjectBuild/ProjectRebuild.h>
 #include <EditorBackend/ProjectBuild/ProjectRebuildListener.h>
@@ -80,6 +82,11 @@ public:
     // 시간이 지났고 compile이 돌지 않고 붙잡히지 않았으면 판정(b-D5)대로 compile을 시작한다.
     void Tick(double nowSeconds) noexcept;
 
+    // Play 대기다(32.98절 c-D5): 조용한 시간을 기다리지 않고 지금 판정(b-D5)한다 — 표시가 있으면
+    // 훑어 compile을 시작하고, 확인만이고 기준과 같으면 표시를 지운다. 꺼졌거나 붙잡혔거나 compile
+    // 중이면 할 일이 없다(끝나면 다음 Tick·CompileNow가 남은 표시를 본다).
+    void CompileNow() noexcept;
+
     // 다시 빌드가 도구를 쓴다(b-D7): 돌던 compile을 취소하고 변경 표시를 남긴다. 놓을 때까지
     // compile을 시작하지 않는다. 여러 번 불러도 된다.
     void HoldForRebuild() noexcept;
@@ -136,6 +143,12 @@ private:
     void OnFinished(const ProjectRebuild& rebuild) noexcept override;
 
     void PollWatch(double nowSeconds) noexcept;
+    // 원천을 훑고 원천 폴더 목록을 새로 둔다(성공할 때만 — 32.98절 c-D8).
+    Result<void> ScanSources(SparksSourceScan& out) noexcept;
+    // 원천 폴더 알림이다(ScanSparksSources visitor — context는 이 객체).
+    static void NoteSourceFolder(StringView relativeFolder, void* context) noexcept;
+    // 지운 경로(폴더인지 모름)가 원천 폴더이거나 그 조상일 수 있는지다(기준·목록이 없으면 참).
+    bool MayHoldSources(StringView relative) const noexcept;
     // 조용한 시간이 지난 표시를 판정해 compile을 시작한다(b-D5).
     void Settle() noexcept;
     void StartCompile() noexcept;
@@ -149,6 +162,9 @@ private:
     ProjectRebuild compile_;
     platform::DirectoryWatcher watcher_;
     SparksSourceScan baseline_;
+    // 기준 훑기에서 원천이 든 폴더다(상대 경로 — c-D8). 훑는 동안은 scanFolders_에 모은다.
+    Array<String> sourceFolders_;
+    Array<String> scanFolders_;
     SparksSaveMode mode_ = SparksSaveMode::Off;
     SparksSaveMark mark_ = SparksSaveMark::None;
     ProjectRebuildState lastResult_ = ProjectRebuildState::Idle;
@@ -159,6 +175,9 @@ private:
     bool started_ = false;
     bool enabled_ = false;
     bool baselineValid_ = false;
+    // sourceFolders_가 기준 훑기의 원천 폴더 전부인지다(할당 실패면 거짓 — 지우기는 훑어 본다).
+    bool foldersKnown_ = false;
+    bool scanFoldersFailed_ = false;
     // 시작 판정이 NoProgram·Stale이었다 — 첫 Tick이 변경 표시를 한다(시각이 Tick에서 온다).
     bool startupMark_ = false;
     bool held_ = false;

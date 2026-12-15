@@ -38,6 +38,7 @@ struct RuntimeStructFieldOps;
 struct EditChange;
 struct EditQuery;
 struct UndoEvent;
+class EditCompanions;
 class NativeEditDataWriter;
 class NativeEditDataReader;
 
@@ -1335,6 +1336,8 @@ struct RuntimeTypeOps {
         Result<void> (*writeNativeEditData)(const Object&,
                                             NativeEditDataWriter&) noexcept = nullptr;
         Result<void> (*readNativeEditData)(Object&, NativeEditDataReader&) noexcept = nullptr;
+        // 편집 동반 필드다(CN-D31 — AfterEdit가 함께 쓰는 최상위 필드를 편집 전에 알린다).
+        Result<void> (*collectEditCompanions)(const Object&, EditCompanions&) noexcept = nullptr;
     };
 
     EditHookOps editHooks{};
