@@ -46,10 +46,11 @@ Result<void> OrderProgram(Allocator& allocator, const Compilation& compilation,
 
 // 프로그램 목록 원문을 out에 붙인다: `{"format": 1, "modules": [...]}`, 항목은 order 순으로
 // `package`·`path`·`file`·`fileHash`·`contentHash`·`interfaceHash`(소문자 hex 64자)와 순환 묶음이면
-// `cycle`,
-// 들여쓰기 2칸·LF·끝 LF(Core JsonWriter 기본 형식). 실패: 할당 실패, 잘못된 UTF-8(InvalidArgument).
+// `cycle`, 들여쓰기 2칸·LF·끝 LF(Core JsonWriter 기본 형식). `file`은 목록 폴더 기준이다:
+// moduleFolder(`--out`의 목록 폴더 기준 상대 경로, `/` 구분, 같으면 빈 값) + `/` + 모듈의 `--out`
+// 기준 경로(SparksTools 7.5절 개정 24). 실패: 할당 실패, 잘못된 UTF-8(InvalidArgument).
 Result<void> AppendProgramList(StringBuilderBase& out, const Compilation& compilation,
                                Span<const ProgramModule> modules, Span<const uint32> order,
-                               Span<const uint32> cycles) noexcept;
+                               Span<const uint32> cycles, StringView moduleFolder) noexcept;
 
 } // namespace rocks::sparks::tools::detail

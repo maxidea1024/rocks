@@ -198,6 +198,29 @@ void UiWindowSet::SyncFontRasterPolicy() noexcept {
     }
 }
 
+void UiWindowSet::PumpFontDistanceFields() noexcept {
+    if (font_ == nullptr) {
+        return;
+    }
+
+    auto pumped = font_->PumpDistanceFields();
+    if (!pumped) {
+        if (pumped.Error() != fontPumpError_) {
+            fontPumpError_ = pumped.Error();
+            Log::Error(LogUiWindowHost,
+                       "Font distance field generation could not continue ({Error}); the glyphs "
+                       "keep their placeholders",
+                       ErrorCodeName(pumped.Error()));
+        }
+
+        return;
+    }
+
+    fontPumpError_ = ErrorCode::None;
+    // 자리와 metric이 같아 다시 셰이핑하지 않는다. 바뀐 페이지는 그리기의 Upload가 올린다.
+    fontRepaint_ = fontRepaint_ || pumped.Value();
+}
+
 void UiWindowSet::InvalidateAllTextShaping() noexcept {
     for (usize index = 0; index < windows_.SlotCount(); ++index) {
         const SlotHandle handle = windows_.HandleAt(index);
@@ -796,6 +819,9 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     // 창이 그 머티리얼을 쓰는지는 렌더 lane만 알아 모든 창을 다시 그린다.
     bool repaint = host.window_->ConsumeRepaint();
     repaint = renderer_.HasPendingMaterialUpdates() || repaint;
+    // 거리장 글리프가 자리표시에서 바뀌었다(어느 창이 그 글리프를 쓰는지 몰라 모두 다시 그린다 —
+    // 49.2절 UO1b4).
+    repaint = fontRepaint_ || repaint;
     if (host.window_->ConsumeResize(width, height) && width && height) {
         auto resized = renderer_.ResizeWindowSurface(host.surface_, width, height);
         if (!resized) {
@@ -1152,6 +1178,8 @@ Result<bool> UiWindowSet::Step() noexcept {
 
     // 비동기 작업의 완료를 이번 바퀴에 반영한다(33.13절 — 남은 작업이 있으면 Run이 짧게 기다린다).
     backgroundPending_ = backgroundUpdate_.IsBound() && backgroundUpdate_.Execute();
+    // 거리장 생성 Task를 거두고 반영한다(49.2절 UO1b4 — 반영했으면 이번 Step에서 모든 창을 그린다).
+    PumpFontDistanceFields();
     // 창 집합을 바꿔도 되는 자리다(33.16절 — 아직 창을 돌지 않는다).
     frameUpdate_.ExecuteIfBound();
     bool painted = false;
@@ -1227,6 +1255,8 @@ Result<bool> UiWindowSet::Step() noexcept {
         }
     }
 
+    // 모든 창이 이번 Step의 거리장 반영을 그렸다.
+    fontRepaint_ = false;
     submitStats_.Begin();
     auto drawn = DrawFrame(frame_);
     submitStats_.Mark(FrameStage::Submit);

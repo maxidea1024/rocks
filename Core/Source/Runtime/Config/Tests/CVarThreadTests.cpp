@@ -437,6 +437,36 @@ int CVarDeathProbe(int argc, const char* const* argv) noexcept {
         return 0;
     }
 
+    if (strcmp(scenario, "lane-off-owner") == 0) {
+        // 문맥 lane 묶음은 문맥의 소유 스레드에서만 만든다(CVar 10.1절 개정 22).
+        struct LaneMaker {
+            static void Run(void* context) noexcept {
+                const cvar::ContextLaneBinding lane{*static_cast<ConfigContext*>(context)};
+            }
+        };
+
+        platform::Thread thread;
+        if (thread.Start(&LaneMaker::Run, &fixture.Context()) != platform::ThreadStatus::Success) {
+            return 28;
+        }
+
+        static_cast<void>(thread.Join());
+        return 0;
+    }
+
+    if (strcmp(scenario, "lane-out-of-order") == 0) {
+        // lane 안에 snapshot 묶음을 두고 lane부터 푼다.
+        auto lane = UniquePtr<cvar::ContextLaneBinding>::TryMake(fixture.system, fixture.Context());
+        auto pinned =
+            UniquePtr<cvar::SnapshotBinding>::TryMake(fixture.system, fixture.Context().Acquire());
+        if (!lane || !pinned) {
+            return 29;
+        }
+
+        lane.Value() = nullptr;
+        return 0;
+    }
+
     return 23;
 }
 
@@ -644,7 +674,8 @@ TEST(CVar_UnboundSetOverlapsContextDestruction) {
     CHECK(RunUnbound(UnboundAction::Set, 6) == ErrorCode::NotFound);
 }
 
-// 게임 lane의 등록 안 된 핸들 Get, 묶음 없는 스레드의 Get, 묶음이 남은 채 문맥 파괴는 Fatal이다.
+// 게임 lane의 등록 안 된 핸들 Get, 묶음 없는 스레드의 Get, 묶음이 남은 채 문맥 파괴, 다른 스레드의
+// 문맥 lane 묶음, 순서를 어긴 lane 풀기는 Fatal이다.
 TEST(CVar_MisuseIsFatal) {
     if (!rocks::test::ProcessSpawnExpected()) {
         return;
@@ -662,6 +693,10 @@ TEST(CVar_MisuseIsFatal) {
         {"binding-out-of-order",
          "cvar::SnapshotBinding released on another thread or out of order"},
         {"destroyed-off-owner", "ConfigContext destroyed on a thread other than its owner"},
+        {"lane-off-owner",
+         "cvar::ContextLaneBinding made on a thread other than the context owner"},
+        {"lane-out-of-order",
+         "cvar::ContextLaneBinding released on another thread or out of order"},
     };
     CHECK(CVarDeathProbeRegistered);
     for (const Case& entry : cases) {

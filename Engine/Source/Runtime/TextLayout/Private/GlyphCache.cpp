@@ -64,8 +64,8 @@ GlyphCache::GlyphCache(Allocator& allocator, const GlyphCacheSettings& settings,
                        const TextBackend* backend) noexcept
     : allocator_(allocator), settings_(settings), backend_(backend), glyphs_(allocator),
       distanceFields_(allocator), geometries_(allocator), pendingJobs_(allocator),
-      textures_(allocator), alphaPages_(allocator), colorPages_(allocator),
-      distanceFieldPages_(allocator), nonAtlasTextures_(allocator) {
+      generatedFields_(allocator), textures_(allocator), alphaPages_(allocator),
+      colorPages_(allocator), distanceFieldPages_(allocator), nonAtlasTextures_(allocator) {
     settings_.alphaAtlasSize = ClampAtlasSize(settings.alphaAtlasSize);
     settings_.colorAtlasSize = ClampAtlasSize(settings.colorAtlasSize);
     settings_.distanceFieldAtlasSize = ClampAtlasSize(settings.distanceFieldAtlasSize);
@@ -216,6 +216,16 @@ Result<CachedGlyph> GlyphCache::FindOrAddDistanceField(const GlyphKey& key) noex
             return Result<CachedGlyph>::Success(finalize(found->glyph));
         }
 
+        // 넓히기에 이미 실패했으면 flush까지 다시 만들지 않는다(생성 실패는 spread와 무관하게 늘
+        // 실패하고, 텍스처 상한은 flush 전에는 풀리지 않는다 — 49.2절 UO1b3 리뷰 L1).
+        if (found->widenFailure == WidenFailure::Unsupported) {
+            return FindOrAddBitmap(key);
+        }
+
+        if (found->widenFailure == WidenFailure::NoSpace) {
+            return Result<CachedGlyph>::Success(CachedGlyph{});
+        }
+
         // 모자라면 둘의 큰 spread로 새로 만든다(같은 범주라 키는 그대로다).
         outerSpread = math::Max(outerSpread, found->glyph.emOuterSpread);
         innerSpread = math::Max(innerSpread, found->glyph.emInnerSpread);
@@ -244,9 +254,18 @@ Result<CachedGlyph> GlyphCache::FindOrAddDistanceField(const GlyphKey& key) noex
         }
     }
 
+    // 넓히기 실패를 좁은 항목에 적는다(항목은 그대로 쓴다).
+    const auto markWidenFailure = [this, &fieldKey](WidenFailure failure) noexcept {
+        if (DistanceFieldEntry* stored = distanceFields_.Find(fieldKey)) {
+            stored->widenFailure = failure;
+        }
+    };
+
     if (!entry.supported) {
         // 넓힌 거리장만 만들 수 없으면 좁은 항목은 그대로 쓰고 이번 요청은 비트맵으로 그린다.
-        if (!widening) {
+        if (widening) {
+            markWidenFailure(WidenFailure::Unsupported);
+        } else {
             if (auto inserted = distanceFields_.InsertOrAssign(DistanceFieldKey(fieldKey),
                                                                DistanceFieldEntry(entry));
                 !inserted) {
@@ -264,6 +283,7 @@ Result<CachedGlyph> GlyphCache::FindOrAddDistanceField(const GlyphKey& key) noex
 
     CachedGlyph glyph = placed.Value();
     if (!glyph.valid && widening) {
+        markWidenFailure(WidenFailure::NoSpace);
         return Result<CachedGlyph>::Success(glyph);
     }
 
@@ -311,41 +331,75 @@ Result<CachedGlyph> GlyphCache::FindOrAddDistanceField(const GlyphKey& key) noex
     return Result<CachedGlyph>::Success(glyph.valid ? finalize(glyph) : glyph);
 }
 
-Result<uint32> GlyphCache::RunPendingDistanceFields(uint32 maxJobs) noexcept {
-    uint32 done = 0;
-    while (done < maxJobs) {
-        DistanceFieldJob job;
+Result<uint32> GlyphCache::GenerateDistanceFields(uint32 maxJobs) noexcept {
+    uint32 made = 0;
+    while (made < maxJobs) {
+        GeneratedField result(allocator_);
         {
             platform::LockGuard guard(mutex_);
             if (pendingJobs_.Size() == 0) {
                 break;
             }
 
-            job = Move(pendingJobs_[0]);
+            // 반영 목록 자리를 먼저 잡는다(만든 뒤 넣지 못해 결과를 잃지 않게).
+            if (auto reserved = generatedFields_.TryReserve(generatedFields_.Size() + 1);
+                !reserved) {
+                return Result<uint32>::Failure(reserved.Error());
+            }
+
+            result.job = Move(pendingJobs_[0]);
             (void)pendingJobs_.TryRemoveAt(0);
+            ++generatingJobs_;
         }
 
-        // 생성은 잠금 밖에서 한다(geometry는 불변, backend 생성은 스레드 안전 — 6.7절).
-        GlyphBitmap field(allocator_);
+        // 생성은 잠금 밖에서 한다(geometry는 불변, backend 생성은 스레드 안전 — 6.7절). 페이지는
+        // 건드리지 않는다(소유 스레드의 Texture·업로드와 겹치지 않게 — 49.2절 UO1b4).
         const Result<void> generated =
-            backend_->GenerateDistanceField(*job.geometry, job.request, field);
+            backend_->GenerateDistanceField(*result.job.geometry, result.job.request, result.field);
+        platform::LockGuard guard(mutex_);
+        --generatingJobs_;
         if (!generated && generated.Error() == ErrorCode::OutOfMemory) {
+            // 작업을 대기 목록 앞으로 돌린다(flush 뒤에 만든 작업이면 버린다).
+            if (result.job.generation == flushGeneration_) {
+                if (auto requeued = pendingJobs_.TryInsert(Move(result.job), 0); !requeued) {
+                    Log::Error(LogTextLayout,
+                               "A distance field job was lost after running out of memory");
+                }
+            }
+
             return Result<uint32>::Failure(ErrorCode::OutOfMemory);
         }
 
-        platform::LockGuard guard(mutex_);
-        ++done;
+        ++made;
+        if (result.job.generation != flushGeneration_) {
+            continue;
+        }
+
+        result.generated = static_cast<bool>(generated);
+        if (auto queued = generatedFields_.TryPushBack(Move(result)); !queued) {
+            return Result<uint32>::Failure(queued.Error());
+        }
+    }
+
+    return Result<uint32>::Success(made);
+}
+
+uint32 GlyphCache::CommitDistanceFields() noexcept {
+    platform::LockGuard guard(mutex_);
+    uint32 committed = 0;
+    for (GeneratedField& result : generatedFields_) {
+        const DistanceFieldJob& job = result.job;
         if (job.generation != flushGeneration_) {
             continue;
         }
 
         // 칸은 flush 전까지 이 작업 것이라 항목이 더 큰 spread로 바뀌었어도 채운다(이미 기록된
         // 그리기가 옛 칸을 쓸 수 있다).
-        if (generated && static_cast<uint32>(field.width) == job.inner.width &&
-            static_cast<uint32>(field.height) == job.inner.height &&
+        if (result.generated && static_cast<uint32>(result.field.width) == job.inner.width &&
+            static_cast<uint32>(result.field.height) == job.inner.height &&
             job.texture < textures_.Size() && textures_[job.texture].page.Get() != nullptr) {
             if (auto replaced =
-                    textures_[job.texture].page->Replace(job.inner, field.pixels.View());
+                    textures_[job.texture].page->Replace(job.inner, result.field.pixels.View());
                 !replaced) {
                 Log::Warning(LogTextLayout, "Cannot replace a distance field placeholder");
             }
@@ -358,14 +412,36 @@ Result<uint32> GlyphCache::RunPendingDistanceFields(uint32 maxJobs) noexcept {
             entry->glyph.rect == job.inner) {
             entry->glyph.pending = false;
         }
+
+        ++committed;
     }
 
-    return Result<uint32>::Success(done);
+    generatedFields_.Clear();
+    return committed;
+}
+
+Result<uint32> GlyphCache::RunPendingDistanceFields(uint32 maxJobs) noexcept {
+    auto made = GenerateDistanceFields(maxJobs);
+    if (!made) {
+        return made;
+    }
+
+    (void)CommitDistanceFields();
+    return made;
 }
 
 uint32 GlyphCache::PendingDistanceFieldCount() const noexcept {
     platform::LockGuard guard(mutex_);
-    return static_cast<uint32>(pendingJobs_.Size());
+    return static_cast<uint32>(pendingJobs_.Size() + generatedFields_.Size()) + generatingJobs_;
+}
+
+bool GlyphCache::TextureLimitReached() const noexcept {
+    if (textures_.Size() < MaxFontTextures) {
+        return false;
+    }
+
+    Log::Warning(LogTextLayout, "Font cache has reached {Count} textures", MaxFontTextures);
+    return true;
 }
 
 Result<CachedGlyph> GlyphCache::Place(const GlyphBitmap& bitmap) noexcept {
@@ -379,6 +455,11 @@ Result<CachedGlyph> GlyphCache::Place(const GlyphBitmap& bitmap) noexcept {
 
     // 한 변이 atlas보다 크면 atlas 밖 텍스처다(UE FontCache.cpp 1100–1143행).
     if (width > atlasSize || height > atlasSize) {
+        // 상한이면 화소를 복사하지 않는다(UE FontCache.cpp 1570–1579행).
+        if (TextureLimitReached()) {
+            return Result<CachedGlyph>::Success(CachedGlyph{});
+        }
+
         Log::Warning(LogTextLayout,
                      "Glyph {Width}x{Height} does not fit a {Size} px font atlas; using a "
                      "separate texture",
@@ -441,7 +522,12 @@ Result<CachedGlyph> GlyphCache::Place(const GlyphBitmap& bitmap) noexcept {
         }
     }
 
-    // 새 페이지다.
+    // 새 페이지다. 상한이면 페이지를 만들지 않는다(UE FontCache.cpp 1570–1579행 — 49.2절 UO1b3
+    // 리뷰 L1).
+    if (TextureLimitReached()) {
+        return Result<CachedGlyph>::Success(CachedGlyph{});
+    }
+
     auto page = FontAtlasPage::TryCreate(allocator_, atlasSize, atlasSize, bitmap.content);
     if (!page) {
         return Result<CachedGlyph>::Failure(page.Error());
@@ -642,6 +728,8 @@ void GlyphCache::Flush() noexcept {
     distanceFields_.Clear();
     geometries_.Clear();
     pendingJobs_.Clear();
+    // 만드는 중인 작업은 세대가 달라 GenerateDistanceFields가 버린다.
+    generatedFields_.Clear();
     ++flushGeneration_;
     textures_.Clear();
     alphaPages_.Clear();

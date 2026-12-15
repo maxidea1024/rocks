@@ -6,7 +6,9 @@ using Rocks.Build.Rules;
 // the edit layer merge reads (TerrainLayerBlendMethod, TerrainPaintLayerBlend) and, in editor data builds only, the edit source of a
 // component (TerrainComponentEditData) with its byte format (TerrainEditDataFormat). Stage TN1f adds the component grid lookup
 // (TerrainComponentGrid) and the World independent height query (TerrainHeightQuery — vertex height, the Chaos triangle
-// interpolation and normal, and the double sided ray cast with component and 4 x 4 quad block height bounds). Generated headers
+// interpolation and normal, and the double sided ray cast with component and 4 x 4 quad block height bounds). Stage TN2a adds the
+// paint layer definition asset (TerrainLayerInfo), the project settings (TerrainSettings), the edit layer classes (TerrainEditLayer and
+// its standard, spline and procedural kinds) and the hole layer engine asset id. Generated headers
 // are <Terrain/*.generated.h>, module registration is rocks::RegisterTerrainTypes, and the identity spec is Terrain.rocksids.json.
 public sealed class Terrain : EngineModuleRules
 {
@@ -14,7 +16,12 @@ public sealed class Terrain : EngineModuleRules
 
     protected override UnityMode Unity => UnityMode.On;
 
-    // Core: containers, results and the byte reader and writer of the edit data format. ObjectRuntime: reflection of the blend
-    // method enum and the AssetId that names a paint layer.
-    protected override string[] PublicDependencies => ["Core", "ObjectRuntime"];
+    // Core: containers, results and the byte reader and writer of the edit data format. ObjectRuntime: reflection and the AssetId that
+    // names a paint layer. AssetRuntime: the Asset base of TerrainLayerInfo. PhysicsAssets and Texture: the physical material and the
+    // spline falloff modulation texture a layer info references. CoreTypeBindings: reflection of the Name, Guid and LinearColor fields.
+    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "AssetRuntime", "PhysicsAssets", "Texture", "CoreTypeBindings"];
+
+    // Config: the settings registration of the module object (TerrainSettings). ContentHashing: the engine content hash that picks the
+    // usage debug color of a new layer info.
+    protected override string[] PrivateDependencies => ["Config", "ContentHashing"];
 }

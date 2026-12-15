@@ -88,7 +88,8 @@ Result<void> Render(Allocator& allocator, UiRenderer& renderer, UiTextureId targ
         return uploaded;
     }
 
-    if (auto uploaded = font.Upload(); !uploaded) {
+    // 거리장 생성을 끝내고 올린다(명시 gate — Docs/Design/UiToolkit 49.2절 UO1b4).
+    if (auto uploaded = font.FinishPendingDistanceFields(); !uploaded) {
         return uploaded;
     }
 

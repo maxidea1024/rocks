@@ -1,4 +1,5 @@
 #include "CldrRules.generated.h"
+#include "LocalizationInternal.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Text/StringBuilder.h>
@@ -266,6 +267,31 @@ uint16 CultureRulesPluralIndex(Span<const detail::cldr::LocaleIndex> table,
 
 } // namespace
 
+// numbers 숫자 profile과 culture의 기수·서수 묶음으로 된 규칙이다. 복수 규칙은 subtag 떼기로
+// 찾는다(parentLocales 없음 — ICU PluralRules와 같다).
+Result<CultureRules> CultureRules::WithPlurals(const CultureTag& culture, uint16 numbers) noexcept {
+    auto expanded = ExpandCultureTag(culture);
+    if (!expanded) {
+        return Result<CultureRules>::Failure(expanded.Error());
+    }
+
+    auto language = CultureTag::Parse(culture.Language());
+    if (!language) {
+        return Result<CultureRules>::Failure(language.Error());
+    }
+
+    auto languageForm = CultureMatchForm(language.Value());
+    if (!languageForm) {
+        return Result<CultureRules>::Failure(languageForm.Error());
+    }
+
+    const uint16 cardinal = CultureRulesPluralIndex(detail::cldr::CardinalLocales, expanded.Value(),
+                                                    languageForm.Value());
+    const uint16 ordinal = CultureRulesPluralIndex(detail::cldr::OrdinalLocales, expanded.Value(),
+                                                   languageForm.Value());
+    return Result<CultureRules>::Success(CultureRules(numbers, cardinal, ordinal));
+}
+
 Result<CultureRules> CultureRules::Find(const CultureTag& culture) noexcept {
     if (culture.IsEmpty() || IsPseudoCulture(culture)) {
         return Result<CultureRules>::Failure(ErrorCode::InvalidArgument);
@@ -287,27 +313,15 @@ Result<CultureRules> CultureRules::Find(const CultureTag& culture) noexcept {
         return Result<CultureRules>::Failure(ErrorCode::NotFound);
     }
 
-    // 복수 규칙은 subtag 떼기로 찾는다(parentLocales 없음 — ICU PluralRules와 같다).
-    auto expanded = ExpandCultureTag(culture);
-    if (!expanded) {
-        return Result<CultureRules>::Failure(expanded.Error());
+    return WithPlurals(culture, numbers->index);
+}
+
+Result<CultureRules> CultureRules::FindWithRootNumbers(const CultureTag& culture) noexcept {
+    if (culture.IsEmpty() || IsPseudoCulture(culture)) {
+        return Result<CultureRules>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto language = CultureTag::Parse(culture.Language());
-    if (!language) {
-        return Result<CultureRules>::Failure(language.Error());
-    }
-
-    auto languageForm = CultureMatchForm(language.Value());
-    if (!languageForm) {
-        return Result<CultureRules>::Failure(languageForm.Error());
-    }
-
-    const uint16 cardinal = CultureRulesPluralIndex(detail::cldr::CardinalLocales, expanded.Value(),
-                                                    languageForm.Value());
-    const uint16 ordinal = CultureRulesPluralIndex(detail::cldr::OrdinalLocales, expanded.Value(),
-                                                   languageForm.Value());
-    return Result<CultureRules>::Success(CultureRules(numbers->index, cardinal, ordinal));
+    return WithPlurals(culture, CultureRulesRootIndex);
 }
 
 CultureRules CultureRules::Root() noexcept {
@@ -371,3 +385,34 @@ Span<const PluralCategory> CultureRules::OrdinalCategories() const noexcept {
 }
 
 } // namespace rocks
+
+namespace rocks::detail {
+
+bool ShownTextNumberInteger(const TextNumber& value, uint64& integer) noexcept {
+    CultureRulesDigits parts;
+    CultureRulesSplit(value, parts);
+    if (!parts.finite || (parts.negative && parts.integer != StringView("0"))) {
+        return false;
+    }
+
+    for (usize index = 0; index < parts.fraction.ByteCount(); ++index) {
+        if (parts.fraction.Data()[index] != '0') {
+            return false;
+        }
+    }
+
+    uint64 whole = 0;
+    for (usize index = 0; index < parts.integer.ByteCount(); ++index) {
+        const uint64 digit = static_cast<uint64>(parts.integer.Data()[index] - '0');
+        if (whole > (NumericLimits<uint64>::Max() - digit) / CultureRulesDecimalBase) {
+            return false;
+        }
+
+        whole = whole * CultureRulesDecimalBase + digit;
+    }
+
+    integer = whole;
+    return true;
+}
+
+} // namespace rocks::detail

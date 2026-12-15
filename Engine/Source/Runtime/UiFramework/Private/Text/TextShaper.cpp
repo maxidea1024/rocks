@@ -1,5 +1,6 @@
 #include <UiFramework/Text/TextShaper.h>
 
+#include <Core/Math/MathUtility.h>
 #include <Localization/Loc.h>
 
 namespace rocks::ui {
@@ -57,6 +58,11 @@ Result<void> TextShaper::ShapeRuns(Allocator&, TextLabel& label, StringView plai
     }
 
     const TextShapeRun& run = runs[0];
+    // 유한하지 않은 기울임은 지원 여부보다 먼저 잘못된 인자다(FontText·BindText와 같다).
+    if (!math::IsFinite(run.font.skew)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (run.object || run.font.typeface != Typeface::Regular || run.font.letterSpacing != 0 ||
         run.font.skew != 0 || options.defaultFont.typeface != Typeface::Regular) {
         return Result<void>::Failure(ErrorCode::Unsupported);
@@ -69,6 +75,10 @@ Result<void> TextShaper::ShapeRuns(Allocator&, TextLabel& label, StringView plai
 
 Result<void> TextShaper::ShapeStyled(TextLabel& label, StringView resolved,
                                      const FontStyle& style) noexcept {
+    if (!math::IsFinite(style.skew)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (style.typeface != Typeface::Regular || style.letterSpacing != 0 || style.skew != 0) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }

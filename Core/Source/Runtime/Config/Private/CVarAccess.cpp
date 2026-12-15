@@ -209,6 +209,10 @@ void RebindGameLane(ConfigState& state) noexcept {
     if (binding.depth == 0) {
         binding.snapshot = state.snapshot.Get();
         binding.gameLane = state.channel.Get();
+    } else if (binding.gameLane == state.channel.Get()) {
+        // 가장 안쪽 묶음이 이 문맥의 lane 묶음(cvar::ContextLaneBinding)이면 깊이를 두고 따라간다
+        // (CVar 10.1절 개정 22).
+        binding.snapshot = state.snapshot.Get();
     }
 }
 
@@ -603,6 +607,35 @@ using config::detail::SnapshotAccess;
 using config::detail::ThreadBinding;
 using config::detail::WriteChannel;
 
+namespace {
+
+// 풀리는 묶음의 앞 묶음으로 되돌린다. 앞 묶음이 lane이면(previousLane) 그 사이 Sync가 snapshot을
+// 바꿨을 수 있으므로 그 문맥의 최신 snapshot에 앞 깊이로 묶는다(문맥이 닫혔으면 앞 깊이의 빈 묶음).
+void RestoreLaneBinding(const ThreadBinding& previous,
+                        const SharedPtr<WriteChannel>& previousLane) noexcept {
+    if (previousLane.Get() == nullptr) {
+        config::detail::CurrentBinding() = previous;
+        return;
+    }
+
+    platform::LockGuard lock(previousLane->mutex);
+    config::detail::CurrentBinding() =
+        previousLane->open
+            ? ThreadBinding{previousLane->current.Get(), previousLane.Get(), previous.depth}
+            : ThreadBinding{nullptr, nullptr, previous.depth};
+}
+
+// 앞 묶음이 lane이면 그 문맥의 통로다(아니면 null).
+SharedPtr<WriteChannel> PreviousLaneOf(const ThreadBinding& previous) noexcept {
+    if (previous.gameLane == nullptr || previous.snapshot == nullptr) {
+        return SharedPtr<WriteChannel>();
+    }
+
+    return SnapshotAccess::Channel(*previous.snapshot);
+}
+
+} // namespace
+
 SnapshotBinding::SnapshotBinding(SharedPtr<const config::ConfigSnapshot> snapshot) noexcept
     : snapshot_(Move(snapshot)), previous_(config::detail::CurrentBinding()),
       thread_(platform::CurrentThreadId()) {
@@ -610,10 +643,7 @@ SnapshotBinding::SnapshotBinding(SharedPtr<const config::ConfigSnapshot> snapsho
         platform::Fatal("cvar::SnapshotBinding needs a snapshot (ConfigContext::Acquire)");
     }
 
-    if (previous_.gameLane != nullptr && previous_.snapshot != nullptr) {
-        previousGameLane_ = SnapshotAccess::Channel(*previous_.snapshot);
-    }
-
+    previousGameLane_ = PreviousLaneOf(previous_);
     depth_ = previous_.depth + 1;
     platform::AtomicFetchAdd<platform::MemoryOrder::AcquireRelease>(
         &SnapshotAccess::Channel(*snapshot_)->bindings, uint64{1});
@@ -628,19 +658,41 @@ SnapshotBinding::~SnapshotBinding() {
         platform::Fatal("cvar::SnapshotBinding released on another thread or out of order");
     }
 
-    if (previousGameLane_.Get() != nullptr) {
-        // 그 사이 Sync가 새 snapshot을 게시했을 수 있으므로 그 문맥의 최신 snapshot에 다시 묶는다.
-        platform::LockGuard lock(previousGameLane_->mutex);
-        config::detail::CurrentBinding() =
-            previousGameLane_->open
-                ? ThreadBinding{previousGameLane_->current.Get(), previousGameLane_.Get(), 0}
-                : ThreadBinding{};
-    } else {
-        config::detail::CurrentBinding() = previous_;
-    }
-
+    RestoreLaneBinding(previous_, previousGameLane_);
     platform::AtomicFetchSub<platform::MemoryOrder::AcquireRelease>(
         &SnapshotAccess::Channel(*snapshot_)->bindings, uint64{1});
+}
+
+ContextLaneBinding::ContextLaneBinding(config::ConfigContext& context) noexcept
+    : previous_(config::detail::CurrentBinding()), thread_(platform::CurrentThreadId()) {
+    SharedPtr<const config::ConfigSnapshot> snapshot = context.Acquire();
+    if (snapshot.Get() == nullptr) {
+        platform::Fatal("cvar::ContextLaneBinding needs an initialized ConfigContext");
+    }
+
+    channel_ = SnapshotAccess::Channel(*snapshot);
+    if (channel_->owner != thread_) {
+        platform::Fatal("cvar::ContextLaneBinding made on a thread other than the context owner");
+    }
+
+    previousLane_ = PreviousLaneOf(previous_);
+    depth_ = previous_.depth + 1;
+    platform::AtomicFetchAdd<platform::MemoryOrder::AcquireRelease>(&channel_->bindings, uint64{1});
+    // snapshot 참조는 문맥(state·통로의 current)이 쥔다 — 게시는 이 스레드에서만 일어나고 그때 다시
+    // 묶으므로 묶은 포인터가 먼저 사라지지 않는다(게임 lane 자동 묶음과 같다).
+    config::detail::CurrentBinding() = ThreadBinding{snapshot.Get(), channel_.Get(), depth_};
+}
+
+ContextLaneBinding::~ContextLaneBinding() {
+    // 깊이와 lane이 같아야 이 묶음이 가장 안쪽이다(snapshot은 범위 안 게시로 바뀌었을 수 있다).
+    if (platform::CurrentThreadId() != thread_ ||
+        config::detail::CurrentBinding().depth != depth_ ||
+        config::detail::CurrentBinding().gameLane != channel_.Get()) {
+        platform::Fatal("cvar::ContextLaneBinding released on another thread or out of order");
+    }
+
+    RestoreLaneBinding(previous_, previousLane_);
+    platform::AtomicFetchSub<platform::MemoryOrder::AcquireRelease>(&channel_->bindings, uint64{1});
 }
 
 namespace detail {

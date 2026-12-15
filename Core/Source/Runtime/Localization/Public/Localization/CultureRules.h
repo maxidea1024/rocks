@@ -107,9 +107,17 @@ public:
     // pt-AO는 pt 규칙, hi-Latn은 hi 규칙). 없으면 root(other만 — CLDR과 같다)다.
     // 예: Find(CultureTag::Parse("pt-AO").Value()).Value().Cardinal(TextNumber::Signed(0)) == One.
     // 오류: 빈 태그·pseudo 태그 InvalidArgument(pseudo는 원문 언어 규칙을 쓴다), 숫자 profile이
-    // 사슬에 없음 NotFound(넣은 CLDR modern 범위 밖 언어 — 쓰는 쪽이 Root를 쓰고 알린다), 사슬
+    // 사슬에 없음 NotFound(넣은 CLDR modern 범위 밖 언어 — 쓰는 쪽이 FindWithRootNumbers를 쓰고 알린다), 사슬
     // 오류(표에 없는 언어 Unsupported, CapacityExceeded) 그대로.
     static Result<CultureRules> Find(const CultureTag& culture) noexcept;
+
+    // 숫자는 root 표기이고 기수·서수는 Find와 같은 찾기(subtag 떼기, 없으면 root)로 찾은 culture
+    // 규칙이다(5.6절 "LZ4b 구현 규칙"). Find가 NotFound인 언어(CLDR modern 밖 — 숫자 데이터는
+    // 없지만 복수 규칙은 있다)에 쓴다. 해석 문맥이 이렇게 만들고 TextService가 경고한다. 예:
+    // FindWithRootNumbers(CultureTag::Parse("mt").Value()).Value().Cardinal(TextNumber::Signed(2))
+    //     == PluralCategory::Two, FormatNumber(Signed(1234))는 "1,234".
+    // 오류: 빈 태그·pseudo 태그 InvalidArgument, likely subtags 표에 없는 언어 Unsupported.
+    static Result<CultureRules> FindWithRootNumbers(const CultureTag& culture) noexcept;
 
     // CLDR root(und)다: latn 숫자, 소수점 ".", 묶음 ",", 음수 "-", 묶음 3·3, 최소 묶음 1, 기수·서수
     // other만. 예: Root().FormatNumber(TextNumber::Real(-1234.5), true, out) → "-1,234.5".
@@ -135,6 +143,9 @@ private:
     CultureRules(uint16 numbers, uint16 cardinal, uint16 ordinal) noexcept
         : numbers_(numbers), cardinal_(cardinal), ordinal_(ordinal) {
     }
+
+    // numbers 숫자 profile에 culture의 기수·서수 묶음을 찾아 붙인다(Find·FindWithRootNumbers 공용).
+    static Result<CultureRules> WithPlurals(const CultureTag& culture, uint16 numbers) noexcept;
 
     uint16 numbers_;
     uint16 cardinal_;
