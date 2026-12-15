@@ -97,6 +97,8 @@ Result<void> ShadowBox::Construct(Args&& args) noexcept {
 
 ShadowBox::ShadowBox(Allocator& allocator) noexcept
     : SizeBox(allocator), contentCache_(allocator), pending_(allocator), captured_(allocator) {
+    // 마스크 캡처의 지연 그리기는 버린다 — 자식은 창에 직접 그려지고 그 그리기가 지연한다(48.3절).
+    contentCache_.SetResolvesDeferred(false);
 }
 
 Result<void> ShadowBox::SetShadow(const BoxShadow& shadow) noexcept {

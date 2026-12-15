@@ -129,7 +129,7 @@ ROCKS_PREFABEDITOR_API WorldBodyReferenceRules PrefabReferenceRules(AssetId asse
 // 밖 오류(깊이·노드 수·없는 중첩), Required Soft 대상 없음 MissingDependency, 의존 패키지 열기
 // 오류, 저장 오류, 할당 실패.
 ROCKS_PREFABEDITOR_API Result<PrefabSaveResult>
-SavePrefab(Allocator& allocator, EditorPackageSet& set, AssetDatabaseLock& lock, World& world,
+SavePrefab(Allocator& allocator, EditorPackageSet& set, const AssetDatabaseLock& lock, World& world,
            const PrefabSaveInput& input, AssetId asset,
            AssetDiagnostic* failure = nullptr) noexcept;
 

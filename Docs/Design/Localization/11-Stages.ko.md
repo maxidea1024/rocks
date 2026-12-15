@@ -71,7 +71,10 @@ LZ3도 하위 단계로 나눈다(2026-12-12). LZ3a·LZ3b는 Localization(Core) 
 | LZ3j3 | CSV 내보내기·가져오기: Core CSV 쓰기(읽기 옆), BOM·CRLF, 수식 칸 `'`, 첫 행 주석 id, `state` 열 표지 — 둘로 나눈다 |
 | LZ3j3a | Core `AppendCsvField`(앞붙임 판 포함)와 `TryParseCsv`의 비ASCII 칸 수정(byte마다 붙이던 것을 구간째로), `text-export --format=csv`(7.7절 "CSV 쓰기" — 주석 행 `Language`·id, 열 열하나, 수식 막기 `TextCsvFormat`, `TextKeyArea` 공용화) |
 | LZ3j3b | `text-import` CSV(7.7절 "CSV 읽기" — 엄격한 따옴표 검사, 주석·머리 행, 열 이름, 넘친 칸, `state` 칸 판정), 가져오기 항목 목록을 형식 공용(`TextImportFile`)으로 |
-| LZ3j4 | XLIFF 1.2 내보내기·가져오기: Core XML 읽기·쓰기(필요한 부분 — 요소·속성·글자·엔티티·CDATA·주석, DTD 없음), `maxwidth`·note·`state`·`alt-trans` |
+| LZ3j4 | XLIFF 1.2 내보내기·가져오기: Core XML 읽기·쓰기(필요한 부분 — 요소·속성·글자·엔티티·CDATA·주석, DTD 없음), `maxwidth`·note·`state`·`alt-trans` — 셋으로 나눈다 |
+| LZ3j4a | Core XML(7.7절 "Core XML" — `TryParseXml` 노드 목록·네임스페이스·엔티티·문자 참조·CDATA·줄 끝·속성 정규화·DTD 거부·깊이 상한, `AppendXmlText`·`AppendXmlAttribute`) |
+| LZ3j4b | `text-export --format=xliff`(7.7절 "XLIFF 쓰기" — `file` 속성 id, `trans-unit` 보조 지문·한도, `target state` 대응, note·`context-group`·`alt-trans`, XML에 쓸 수 없는 글자 거부) |
+| LZ3j4c | `text-import` XLIFF(7.7절 "XLIFF 읽기" — 머리 검사, `body`·`group` 구조, `mrk` 잇기와 inline 요소 거부, `target state` 판정) |
 | LZ3j5 | 번역 도구 왕복: 내보낸 PO를 실제 도구(gettext `msgcat`·`msgfmt --check` 또는 translate-toolkit)로 읽고 다시 쓴 파일을 가져와 같은 결과인지 확인(자동 시험 밖 한 번 — 결과를 기록) |
 | LZ3k | 시작 화면·진행 표시 연결(9.1절 — 부트 TextService로 풀기), 키 보기 단축키(7.8절 `Ctrl+Alt+K`), pseudo로 갤러리 확인 |
 

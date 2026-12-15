@@ -57,7 +57,7 @@ void ReportGlyphOutlineFailure(ErrorCode error) noexcept {
 
 PaintList::PaintList(Allocator& allocator) noexcept
     : boxes_(allocator), clips_(allocator), zones_(allocator), points_(allocator),
-      glass_(allocator) {
+      glass_(allocator), deferred_(allocator) {
 }
 
 namespace {
@@ -1463,6 +1463,16 @@ void PaintList::Clear() noexcept {
     zones_.Clear();
     points_.Clear();
     glass_.Clear();
+    deferred_.Clear();
+    resolvingDeferred_ = nullptr;
+}
+
+Result<void> PaintList::QueueDeferredPaint(const Element& element) noexcept {
+    return deferred_.TryPushBack(&element);
+}
+
+Span<const Element* const> PaintList::DeferredPaints() const noexcept {
+    return deferred_.View();
 }
 
 PaintList::RecordMark PaintList::Mark() const noexcept {

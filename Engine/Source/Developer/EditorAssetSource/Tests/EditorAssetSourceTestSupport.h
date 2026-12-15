@@ -127,6 +127,7 @@ struct SourceScene {
     EditorAssetSourceConfig Config() noexcept {
         EditorAssetSourceConfig config;
         config.types = &env.types;
+        config.names = &env.names;
         config.files = &project.files;
         config.layout = &project.layout;
         config.index = &project.index;

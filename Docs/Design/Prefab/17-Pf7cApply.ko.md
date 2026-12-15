@@ -199,7 +199,7 @@ Result<void> MergePrefabOverrideSets(Allocator&, const PrefabOverrideSet& base,
 
 // 마무리까지 한 번에(16.28.8절)
 struct PrefabApplyInput { PrefabWorld* source; PrefabInstanceId instance; ... selection;
-                          EditorPackageSet* set; AssetDatabaseLock* lock;
+                          EditorPackageSet* set; const AssetDatabaseLock* lock;
                           PrefabLevelPlacements* scratch; ObjectHandle scratchLevel;
                           PrefabExplicitOverrides* explicitOverrides; };
 Result<PrefabApplyResult> ApplyPrefabInstance(const PrefabApplyInput& input, AssetDiagnostic*);

@@ -1,6 +1,6 @@
 ## 48. UT1 마무리: clip 방식·지연 그리기·전처리기 구간(UC)
 
-- 상태: 개정 6(2026-12-15 — UC1b 리뷰 반영: 겹친 cache의 예를 실제 경로(ShadowBox 마스크)로, 교차 없는 요소 수는 설정이 아니라 실제 clipping을 세고 장벽이면 세지 않음, OffscreenLayer가 늘 장벽인 것을 20.12절 의도한 차이로, 시험 항목 보탬). 개정 5(2026-12-15 — UC1b 설계 정정: "장벽만" 상자를 붙일 때 표시는 받는 쪽 장벽의 바깥 범위 값(장벽이 없으면 그대로), OffscreenLayer 장벽은 요소의 장벽 표시로 `GetEffectiveClipping`이 always를 돌려주게 하고 표면 캡처는 표면 전체 always clip으로 시작). 개정 4(2026-12-15 — UC1a 리뷰 반영: culling 끄기는 앱 전체 수가 아니라 요소마다 하위 트리 단위 교차 없는 요소 수로 판정). 개정 3(2026-12-15 — 재리뷰 반영: ShadowBox는 마스크 캡처에서만 장벽·지연 묶음이고 창 그리기·hit에서는 보통 요소, OffscreenLayer 안 지연은 창 목록으로 옮김(UE retainer), OffscreenLayer 표면 없는 경로도 always clip, hit culling은 교차 없는 요소가 없을 때만(Rocks 그리기에 culling이 없음), 상자 표시는 상태마다 물려주는 바깥 범위 값이고 `PushRecordedClip`은 기록 값을 그대로 옮김, 지연 요소 hit는 그리기와 같은 단계별 대기열, 전처리기 위치는 UE처럼 빈 칸을 허용하고 처리 중 등록을 미룸). 개정 2(2026-12-15 — 설계 리뷰 반영: hit 두 경로(`HitTestVisible` 재귀, `HitGrid` 기록·검사)의 clip 규칙과 자기·자식 비대칭, 기록 그리기 네 경로의 상자 표시, LocalPaintCache 옮김, 지연 그리기의 hit 등록, 전처리기 구간 안 위치 번호와 기존 사용처 구간, OnDemand 비교 단위). 개정 1(2026-12-15 — 47장 UP4c 판정에서 찾은 UT1 빈자리 셋의 설계). 구현 중이다(UC1a).
+- 상태: 개정 7(2026-12-15 — UC2 구현 규칙: 지연은 요소 표시로 하위 트리째, 넣을 때 기하·상태를 복사하지 않고 풀 때 조상 사슬로 다시 구함, 풀기 clip은 없음, CacheRoot는 창 cache만 풀고 안쪽 cache의 주인이 지연 요소를 받는 목록에 넣음, UC2를 UC2a 그리기·UC2b hit로 나눔). 개정 6(2026-12-15 — UC1b 리뷰 반영: 겹친 cache의 예를 실제 경로(ShadowBox 마스크)로, 교차 없는 요소 수는 설정이 아니라 실제 clipping을 세고 장벽이면 세지 않음, OffscreenLayer가 늘 장벽인 것을 20.12절 의도한 차이로, 시험 항목 보탬). 개정 5(2026-12-15 — UC1b 설계 정정: "장벽만" 상자를 붙일 때 표시는 받는 쪽 장벽의 바깥 범위 값(장벽이 없으면 그대로), OffscreenLayer 장벽은 요소의 장벽 표시로 `GetEffectiveClipping`이 always를 돌려주게 하고 표면 캡처는 표면 전체 always clip으로 시작). 개정 4(2026-12-15 — UC1a 리뷰 반영: culling 끄기는 앱 전체 수가 아니라 요소마다 하위 트리 단위 교차 없는 요소 수로 판정). 개정 3(2026-12-15 — 재리뷰 반영: ShadowBox는 마스크 캡처에서만 장벽·지연 묶음이고 창 그리기·hit에서는 보통 요소, OffscreenLayer 안 지연은 창 목록으로 옮김(UE retainer), OffscreenLayer 표면 없는 경로도 always clip, hit culling은 교차 없는 요소가 없을 때만(Rocks 그리기에 culling이 없음), 상자 표시는 상태마다 물려주는 바깥 범위 값이고 `PushRecordedClip`은 기록 값을 그대로 옮김, 지연 요소 hit는 그리기와 같은 단계별 대기열, 전처리기 위치는 UE처럼 빈 칸을 허용하고 처리 중 등록을 미룸). 개정 2(2026-12-15 — 설계 리뷰 반영: hit 두 경로(`HitTestVisible` 재귀, `HitGrid` 기록·검사)의 clip 규칙과 자기·자식 비대칭, 기록 그리기 네 경로의 상자 표시, LocalPaintCache 옮김, 지연 그리기의 hit 등록, 전처리기 구간 안 위치 번호와 기존 사용처 구간, OnDemand 비교 단위). 개정 1(2026-12-15 — 47장 UP4c 판정에서 찾은 UT1 빈자리 셋의 설계). 구현 중이다(UC2a).
 - 근거: 9장 UT1 완료 조건(UV1–UV4, UV6 CPU), 8장 UV3·UV6 장면, 3장 3.4절 지연 그리기·3.7절 clip·3.8절 입력 전처리기. UE 기준은 5.8(`C:\github\UnrealEngine`, 읽기만)이다.
 
 ### 48.1 빈자리
@@ -77,8 +77,8 @@ Rocks hit 판정은 그리기와 따로 도는 두 경로다. 둘 다 같은 규
 
 UE `FSlateWindowElementList::QueueDeferredPainting`·`PaintDeferred`(`DrawElements.cpp` 147–170행), `SWindow::PaintWindow`의 `BeginDeferredGroup`·`EndDeferredGroup`(`SWindow.cpp` 2126·2166·2175행), 묶음 경계 `SVirtualWindow`(77행)와 `SWidget::Paint`의 제자리 풀기(1769–1772행), retainer의 지연 옮김(`SRetainerWidget.cpp` 197행 `SetShouldResolveDeferred(false)`, `WidgetRenderer.cpp` 341–346·429–433행), 사용처 `SPopup`(`SPopup.cpp` 33행)과 `SMenuAnchor`의 창 안 메뉴(`ShouldDeferPaintingAfterWindowContent`, 294–297행)를 옮긴다.
 
-- **기록.** `PaintList::QueueDeferredPaint(const Element& element, const Geometry& geometry)`. 요소를 약하게 쥐고 기하·상속 그리기 상태(불투명도·전경색·부모 활성)를 복사한다. 지금 clip은 옮기지 않는다.
-- **풀기.** 창 그리기가 끝날 때 지연 목록을 넣은 순서대로 그린다. 이때 clip은 창 수준(루트 clip)이고, layer는 창 내용의 마지막 layer 다음이다. 지연 그리기 안에서 다시 지연하면 같은 풀기의 끝에 붙는다(UE는 목록 크기를 매 회 다시 읽는다). 요소가 사라졌으면 건너뛴다.
+- **기록.** `PaintList::QueueDeferredPaint(const Element& element)`. 지금 clip은 옮기지 않는다. 기하 인자는 두지 않는다 — Rocks 요소는 자기 `GetGeometry()`(창 좌표)로 그리고 표면 기록 공간은 목록의 기록 공간이 맡으므로, 다른 목록으로 옮겨도 창 좌표로 풀린다. 상속 그리기 상태(불투명도·전경색·부모 활성)도 넣을 때 복사하지 않고 풀 때 조상 사슬로 다시 구한다(아래 구현) — cache를 재사용하는 프레임에 조상 불투명도가 바뀌어도, 안쪽 cache에서 옮겨 와도 같은 값이다. UE는 넣을 때 `FWidgetStyle`을 복사하지만 매 프레임 다시 넣으므로 결과가 같다.
+- **풀기.** 창 그리기가 끝날 때 지연 목록을 넣은 순서대로 그린다. 이때 clip 상태는 없고(창 표면 전체 — UE는 창 culling 사각형), layer는 그때까지 그린 최고 layer 다음이다(항목마다 다시 잰다). 지연 그리기 안에서 다시 지연하면 같은 풀기의 끝에 붙는다(UE는 목록 크기를 매 회 다시 읽는다). 요소가 사라졌으면 건너뛴다.
 - **OffscreenLayer.** 표면 안에서 푸지 않는다. 내용 기록 중 지연한 항목은 기록 공간(표면 좌표)이 아니라 창 좌표 기하로 받는 목록의 지연 목록에 옮긴다. 캡처를 재사용하는 프레임에도 매 프레임 옮긴다(UE retainer: "지연 그리기는 render target이 아니라 주 renderer가 그린다 — 툴팁·팝업 메뉴").
 - **ShadowBox.** 자식은 창 목록에 직접 그리므로 창 그리기의 지연은 보통대로 창 끝에서 풀린다. 마스크 캡처 기록 안의 지연은 마스크에 넣지 않고 버린다(같은 자식의 창 그리기가 이미 지연했다).
 - **기록 그리기 경로.** CacheRoot와 `LocalPaintCache` 안에서 지연한 요소는 기록 상자에 넣지 않고 지연 항목으로 따로 저장한다. 조립·붙이기 때마다 받는 목록의 지연 목록으로 옮긴다. 그래서 cache가 재사용되는 프레임에도 지연 그리기는 매 그리기 창 끝에 남는다(UE도 캐시된 요소 목록과 별개로 `DeferredPaintList`를 창 끝에서 푼다).
@@ -87,6 +87,15 @@ UE `FSlateWindowElementList::QueueDeferredPainting`·`PaintDeferred`(`DrawElemen
   - (b) `HitGrid::Record`는 지연 요소를 만나면 대기열에 넣고, 루트 걸음이 끝난 뒤 넣은 순서대로 기록한다(그 걸음에서 만난 지연은 대기열 끝에 붙는다). 들어온 clip과 장벽은 창 수준이다. 조상이 `HitTestInvisible`이면 거기서 걸음이 멈춰 넣지 않는다.
   - 비활성 조상의 경로 자름은 지금처럼 부모 사슬을 따르므로(`CutAtDisabled`, `Element::HitTest`) 지연 요소에도 그대로 걸린다.
 - **Element.** `DeferredBox`(UE `SPopup`): 자식 하나를 자기 자리에 배치하고 그리기는 지연 목록에 넣는다. 부모 clip·layer를 벗어나 창 맨 위에 그려야 하는 작은 장식(끌기 미리보기의 위치 표시, 잘리는 목록 안의 펼침 표시 등)에 쓴다.
+- **구현(UC2a 그리기).**
+  - `Element`에 지연 표시(보호된 `SetPaintDeferred(bool)`, 공개 `IsPaintDeferred()`)를 둔다. 켠 요소는 자기 하위 트리째 지연된다(UE `SPopup`은 자식을 지연하고 자신은 그리지 않는다 — Rocks `DeferredBox`는 자기를 지연해 자기 불투명도·clip도 함께 옮긴다). 바꾸면 그리기 계획과 입력 경로를 무효화한다. 요소마다 하위 트리(자신 포함)의 지연 요소 수를 조상 사슬로 센다(교차 없는 요소 수와 같은 방식 — 붙이기·떼기·감싸기·표시 바꾸기).
+  - `PaintSubtree`는 지연 요소를 그리지 않고 `QueueDeferredPaint`로 넣는다. 지금 풀고 있는 그 요소만 그린다(목록이 푸는 요소를 기억한다).
+  - 상속 상태: 풀 때 그리기 진입 요소(창 루트)부터 지연 요소의 부모까지 조상 사슬을 내려가며 `PaintSubtree`와 같은 규칙으로 쌓는다 — 불투명도 곱, 비활성(부모 비활성 또는 자기 비활성), 전경색(`ResolveForeground`), volatile(조상 중 하나라도). 시작 값은 진입 때 목록의 값이다. 지연 요소가 진입 요소의 하위 트리가 아니면 계약 위반이라 InvalidArgument로 실패한다.
+  - `Element::Paint`(창 그리기 진입)가 하위 트리를 그린 뒤 푼다. 진입 때 목록의 지연 수를 기억해 그 뒤에 들어온 항목만 풀고 지운다(UE `BeginDeferredGroup`의 시작 색인 — 다른 그리기 안에서 불려도 바깥 항목을 풀지 않는다). 풀다가 들어온 지연은 같은 순회 끝에 붙어 이어 풀린다.
+  - CacheRoot: `SetResolvesDeferred(bool)`(기본 참 — 창 cache). 참이면 Rebuild가 루트 기록 뒤 같은 규칙으로 지연 요소를 기록해 항목 끝에 둔다. 지연 뿌리 항목은 부모 본문이 없고, Refresh·volatile 재계산이 상속 상태를 조상 사슬로 다시 구한다. 그래서 재사용 프레임에도 항목으로 남아 매 그리기에 있다. Refresh의 재기록 중 들어온 지연은 버린다(지연 집합은 그리기 계획이 바뀔 때만 바뀌고 그때는 Rebuild다). 거짓이면 기록 중 들어온 지연을 버린다. 값을 바꾸면 기록을 버린다.
+  - 안쪽 cache(Element 지역 cache·CachePanel, OffscreenLayer·ShadowBox 내용 cache)는 거짓이다. 그 주인은 기록을 붙인 뒤(OffscreenLayer는 표면 합성을 그릴 때) 자기 하위 트리의 지연 요소를 받는 목록에 넣는다(보호된 `QueueDeferredDescendants` — 숨거나 접히지 않은 hit 자식을 순서대로 걸어 지연 요소에서 멈추고, 하위 트리 지연 수가 0인 가지는 건너뛴다). 그래서 캡처·지역 cache를 재사용하는 프레임에도 매 그리기에 옮겨진다. 표면이 없는 OffscreenLayer는 자식을 창 목록에 바로 그리므로 보통대로 들어간다. ShadowBox 마스크 캡처의 지연은 버리고, 창 그리기의 자식이 보통대로 넣는다.
+  - `DeferredBox`(UiFramework Layout, `SizeBox` 파생)는 생성 때 지연 표시를 켠다.
+- **구현(UC2b hit).** 대기열을 모으는 진입은 `Element::HitTestVisible`(`HitTest`가 부른다)과 `HitGrid::Update`다. 지연 요소 자신은 hit clip 상태에 "지금 푸는 요소"를 실어 제자리 건너뛰기에서 뺀다. `HitGrid::Record`의 culling은 하위 트리 지연 수가 0일 때만 한다(그 아래 지연 요소는 clip 밖이어도 창 위에 그려진다). 대기열 요소의 clip과 장벽은 창 수준(없음)이다.
 - **팝업 층과의 관계.** 메뉴·툴팁·콤보 목록은 지금처럼 팝업 층이다(창 안 별도 층 — 화면 영역·바깥 누름·초점 규칙이 층에 있다, 9.1절 UW7d). UE `SMenuAnchor`의 창 안 지연 방식은 Rocks `MenuAnchor`에 두지 않는다(같은 목적을 팝업 층이 이미 한다). 지연 그리기는 층 없이 그리기 순서만 바꾸는 가벼운 수단이다.
 
 ### 48.4 전처리기 구간과 문자 입력(UC3)
@@ -118,9 +127,10 @@ UE `EInputPreProcessorType`(`SlateApplication.h` 189–208행), `FInputPreproces
 |---|---|---|
 | UC1a | `ElementClipping`·`SetClipping`·`GetEffectiveClipping`·`OnDemand` 판정, `PaintList::PushClip` 옵션·always·장벽·바깥 범위 값, CacheRoot 항목의 장벽 zone 복사, hit 두 경로 규칙과 culling, UP4b 시험 넓힘(아래) | 48.5절 clip 시험 중 그리기·hit 항목 통과 |
 | UC1b | 기록 그리기 네 경로의 상자 표시·붙이기, OffscreenLayer 장벽(표면 있음·없음), ShadowBox 마스크 캡처 장벽, 46장 `WidgetClipping` 5종 | 48.5절 clip 시험 전부, UiWidget 반사 시험 |
-| UC2 | 지연 그리기 기록·풀기·기록 경로와 OffscreenLayer 옮김·hit 단계별 대기열, `DeferredBox`, 갤러리 Layout 탭 견본 | 48.5절 지연 그리기 시험, 스냅샷 확인 |
+| UC2a | 지연 그리기 기록·풀기·CacheRoot·안쪽 cache와 OffscreenLayer 옮김, `DeferredBox` | 48.5절 지연 그리기 시험 중 그리기 항목 |
+| UC2b | hit 단계별 대기열(두 경로), 갤러리 Layout 탭 견본 | 48.5절 지연 그리기 시험 전부, 스냅샷 확인 |
 | UC3 | 전처리기 구간·빈 칸 위치·처리 중 등록 미룸, 기존 사용처 구간, 전처리기가 Text·IME 기록을 보지 않음 | 48.4절 시험, UeParity 통과 |
 
 - **UP4b 시험 넓힘(47장 리뷰).** `UiFramework_ParityRenderTransformRearrangesWithoutMeasure`가 결정 문장(기하·hit·그리기가 새 변환을 따름)을 다 확인하도록 `Element::HitTest`와 `HitGrid::Find`, 그리기 기록 상자 위치를 더한다.
 
-순서는 UC1a → UC1b → UC2 → UC3이다. 단계마다 리뷰어 하나가 확인한다. 셋이 끝나면 9.1절 UT1 판정을 완료로 고친다.
+순서는 UC1a → UC1b → UC2a → UC2b → UC3이다. 단계마다 리뷰어 하나가 확인한다. 셋이 끝나면 9.1절 UT1 판정을 완료로 고친다.

@@ -314,6 +314,13 @@ void SceneComponent::UpdatePhysicsVolume(bool notify) noexcept {
 }
 
 void SceneComponent::UpdateOverlaps() noexcept {
+    // 미루는 범위 안이면 범위 끝으로 미룬다(UE UpdateOverlaps의 ForceOverlapUpdate — PhysicsModule
+    // 11.3.3절 2).
+    if (IsDeferringMovementUpdates()) {
+        MarkScopedMovementMoved();
+        return;
+    }
+
     // 자식도 볼륨 갱신도 없으면 Actor 상태를 볼 일이 없다(transform 갱신마다 불린다).
     if ((children_.Size() == 0 && !shouldUpdatePhysicsVolume_) || !HasWorld()) {
         return;
@@ -358,6 +365,14 @@ void SceneComponent::UpdateChildOverlaps(World& world) noexcept {
 
 void SceneComponent::PropagateTransformUpdated() noexcept {
     boundsDirty_ = true;
+    // 미루는 범위 안이면 자기·자손 통지를 범위 끝으로 미루고 이동 방식만 올린다(UE
+    // PropagateTransformUpdate의 IsDeferringMovementUpdates 갈래 — PhysicsModule 11.3.3절 1). 자손
+    // 월드 행렬·bounds는 MarkDirty가 이미 표시했다.
+    if (IsDeferringMovementUpdates()) {
+        RecordScopedMovementTeleport();
+        return;
+    }
+
     // Render 상태는 다시 만들지 않는다 — 변환은 OnTransformUpdated가 보낸다(UE
     // UpdateComponentToWorld → MarkRenderTransformDirty, Docs/Design/Renderer 23.7절 RS0b4b).
     OnTransformUpdated();
@@ -1141,6 +1156,11 @@ Result<void> SceneComponent::ReorderChild(ObjectHandle child, usize index) noexc
 }
 
 void SceneComponent::DetachForDestroy() noexcept {
+    // 묶은 이동 갱신 범위 기록을 비운다(UE OnComponentDestroyed의 ScopedMovementStack.Reset —
+    // PhysicsModule 11.3.2절). 끝나는 범위는 기록이 없어 아무것도 하지 않는다.
+    scopedMovements_.Clear();
+    TruncateScopedMovementLists(0, 0);
+
     // World가 정리하는 Component만 부른다(장부 밖 객체는 DestroyComponent가 거부한다).
     if (!HasWorld()) {
         return;

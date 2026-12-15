@@ -1,12 +1,12 @@
 #include "ManagerTestSupport.h"
 
 #include <AssetTestFixtures/TestAssets.generated.h>
+#include <Base/InitializerList.h>
 #include <Platform/Process.h>
 #include <Platform/Thread.h>
 #include <TestSupport/HostFailure.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/ProcessProbe.h>
-#include <initializer_list>
 #include <string.h>
 
 // AssetManager::AddEntries 시험이다(Docs/Design/AssetSystem 22.4절 1 — AS5a): 로더 표와

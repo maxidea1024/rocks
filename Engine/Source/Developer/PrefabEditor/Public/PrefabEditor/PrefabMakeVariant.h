@@ -46,7 +46,7 @@ struct PrefabMakeVariantInput {
     ObjectHandle scratchLevel;
     // V 패키지를 여는 편집기 패키지 집합과 쥔 에셋 DB 잠금이다.
     EditorPackageSet* set = nullptr;
-    AssetDatabaseLock* lock = nullptr;
+    const AssetDatabaseLock* lock = nullptr;
     // I의 명시 override 표지다(null 가능 — fill이 주는 표지와 같은 객체여야 한다. 옮긴 항목의
     // 표지를 지운다).
     PrefabExplicitOverrides* explicitOverrides = nullptr;

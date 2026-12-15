@@ -1,6 +1,5 @@
-#include "EditorAssetSourceTestSupport.h"
+#include "EditorAssetSourceManagerSupport.h"
 
-#include <AssetRuntime/AssetManager.h>
 #include <EditorAssetSource/EditorAssetSourceClient.h>
 #include <EditorAssetSource/EditorAssetSourceListener.h>
 #include <TestSupport/NFailAllocator.h>
@@ -15,137 +14,8 @@ namespace rocks::test::editor_asset_source_manager_tests_file {
 
 using namespace rocks::editor_source_test;
 
-constexpr uint64 OldId = 2950;
-constexpr uint64 NewId = 2951;
-constexpr uint64 PairId = 2952;
-constexpr StringView SpotPath = "Content/Spot.rasset";
-constexpr StringView PairPath = "Content/Pair.rasset";
-constexpr StringView BasePathText = "Content/Base.rasset";
-constexpr StringView BaseHint = "/Game/Base";
-constexpr StringView HeldWarningText = "changed on disk but stays loaded";
 // AssetManager 에셋 객체 Registry 문맥이다(원천·시험 Registry와 다르다).
 constexpr ContextId ManagerContext{0x4544534d414e4147ull, 3};
-// 한 번의 몰기에서 Tick·Pump를 되풀이하는 상한이다.
-constexpr uint32 DriveRounds = 64;
-
-// 원천 루트(메모리 파일 시스템)를 읽는 IO다. hold면 완료를 쌓아 두고 Complete가 내보낸다.
-class SourcePackageIo final : public CookedPackageIo {
-public:
-    SourcePackageIo(Allocator& allocator,
-                    const asset_database_test::MemoryFileSystem& files) noexcept
-        : held(allocator), files_(files) {
-    }
-
-    Result<void> Begin(CookedPackageRead& read) noexcept override {
-        ++begun;
-        CookedPackageReadResult result;
-        const StringView path(read.path, read.pathBytes);
-        if (!files_.Has(path)) {
-            result.error = ErrorCode::NotFound;
-        } else {
-            const Span<const uint8> bytes = files_.Bytes(path);
-            result.fileBytes = bytes.Size();
-            if (bytes.Size() == read.expectedBytes) {
-                for (usize at = 0; at < bytes.Size(); ++at) {
-                    read.destination[at] = bytes[at];
-                }
-
-                Stat(read.sidecarPath, read.sidecarPathBytes, result.sidecarError,
-                     result.sidecarFileBytes);
-                Stat(read.optionalSidecarPath, read.optionalSidecarPathBytes,
-                     result.optionalSidecarError, result.optionalSidecarFileBytes);
-            }
-        }
-
-        if (hold) {
-            if (!held.TryPushBack(Held{&read, result})) {
-                return Result<void>::Failure(ErrorCode::OutOfMemory);
-            }
-
-            return Result<void>::Success();
-        }
-
-        read.complete(read, result);
-        return Result<void>::Success();
-    }
-
-    void Release(CookedPackageRead&) noexcept override {
-        ++released;
-    }
-
-    // 쌓인 완료를 모두 내보낸다(로더는 다음 Pump·대기에서 거둔다).
-    void Complete() noexcept {
-        while (!held.IsEmpty()) {
-            Held entry = held[0];
-            (void)held.TryRemoveAt(0);
-            entry.read->complete(*entry.read, entry.result);
-        }
-    }
-
-    struct Held {
-        CookedPackageRead* read = nullptr;
-        CookedPackageReadResult result;
-    };
-
-    Array<Held> held;
-    bool hold = false;
-    uint32 begun = 0;
-    uint32 released = 0;
-
-private:
-    void Stat(const char* path, usize bytes, ErrorCode& error, uint64& size) const noexcept {
-        if (path == nullptr) {
-            return;
-        }
-
-        const StringView sidecar(path, bytes);
-        if (!files_.Has(sidecar)) {
-            error = ErrorCode::NotFound;
-            return;
-        }
-
-        size = files_.Bytes(sidecar).Size();
-    }
-
-    const asset_database_test::MemoryFileSystem& files_;
-};
-
-// 작업을 Run 안에서 바로 실행하는 worker다.
-class InlineLoaderWorker final : public AssetLoaderWorker {
-public:
-    Result<void> Run(Job job, void* context) noexcept override {
-        job(context);
-        return Result<void>::Success();
-    }
-};
-
-// 준비 callback 결과다(받은 lease는 쥔다).
-struct ManagerReady {
-    explicit ManagerReady(Allocator& allocator) noexcept : leases(allocator) {
-    }
-
-    uint32 calls = 0;
-    ErrorCode error = ErrorCode::None;
-    Array<AssetLease> leases;
-};
-
-AssetReadyCallback RecordManagerReady(Allocator& allocator, ManagerReady& ready) noexcept {
-    auto made = AssetReadyCallback::TryCreate(
-        allocator, [&ready](Result<AssetLease> lease, const AssetDiagnostic&) noexcept {
-            ++ready.calls;
-            ready.error = lease ? ErrorCode::None : lease.Error();
-            if (lease) {
-                (void)ready.leases.TryPushBack(Move(lease.Value()));
-            }
-        });
-    return made ? Move(made.Value()) : AssetReadyCallback();
-}
-
-AssetRequest ManagerRequestOf(uint64 id) noexcept {
-    AssetRequest request;
-    request.id = FixedId(id);
-    return request;
-}
 
 // OnEntriesChanged 안에서 AssetManager를 부른다(준비자 Pump 안 — 콜백 표지).
 class ManagerProbeListener final : public EditorAssetSourceListener {
@@ -335,7 +205,9 @@ struct ManagerSourceRig {
             }
         }
 
-        return static_cast<bool>(manager->Pump()) &&
+        // 놓은 티켓의 Cancelled callback이 여기서 와야 지역 ready가 사라진 뒤 불리지 않는다.
+        return static_cast<bool>(manager->Pump()) && ready.calls == 1 &&
+               ready.error == ErrorCode::Cancelled &&
                StateOf(id) == AssetEntryReplaceState::Draining;
     }
 
@@ -346,64 +218,6 @@ struct ManagerSourceRig {
     EditorAssetSourceClient* client = nullptr;
     UniquePtr<AssetManager> manager;
 };
-
-// 시험이 만드는 TestAsset 패키지다(참조는 hardList).
-struct ManagerLinked {
-    RootRef<Package> package;
-    ObjectHandle object;
-};
-
-bool MakeManagerLinked(SourceScene& scene, uint64 id, ManagerLinked& out) noexcept {
-    out.object = MakeAsset<TestAsset>(*scene.env.source, id, out.package);
-    return !out.object.IsNull();
-}
-
-bool PublishManagerLinked(SourceScene& scene, StringView relative,
-                          const ManagerLinked& asset) noexcept {
-    const Array<uint8> bytes =
-        Write(scene.env.allocator, *scene.env.source, asset.package.Handle(), EditorOptions());
-    if (bytes.IsEmpty()) {
-        return false;
-    }
-
-    scene.project.files.Remove(relative);
-    return static_cast<bool>(scene.project.files.AddFile(relative, bytes.View()));
-}
-
-// Old(Spot 경로)와 Pair(→ Old)를 쓰고, Replace가 Old를 지우고 New를 Spot 경로에 쓴다.
-struct ManagerSpot {
-    explicit ManagerSpot(SourceScene& owner) noexcept : scene(owner) {
-    }
-
-    bool Seed() noexcept {
-        ObjectRegistry& registry = *scene.env.source;
-        const bool linked =
-            MakeManagerLinked(scene, OldId, old) && MakeManagerLinked(scene, PairId, pair) &&
-            MakeManagerLinked(scene, NewId, fresh) &&
-            WithBorrow<TestAsset>(registry, pair.object, [&](TestAsset& held) noexcept {
-                return static_cast<bool>(registry.AddReference(registry.OwnerAccess(), pair.object,
-                                                               held.hardList, old.object));
-            });
-        return linked && PublishManagerLinked(scene, SpotPath, old) &&
-               PublishManagerLinked(scene, PairPath, pair) && scene.Reindex();
-    }
-
-    bool Replace() noexcept {
-        return PublishManagerLinked(scene, SpotPath, fresh) && scene.Reindex();
-    }
-
-    SourceScene& scene;
-    ManagerLinked old;
-    ManagerLinked pair;
-    ManagerLinked fresh;
-};
-
-// Base 디스크 판을 태그 하나로 바꾼다(cookKey가 바뀐다).
-bool ChangeManagerBase(SourceScene& scene, StringView version) noexcept {
-    const PackageTagInput tags[] = {{"Rocks.TestVersion", version}};
-    scene.project.files.Remove(BasePathText);
-    return scene.AddAsset<BaseGameAsset>(BasePathText, BaseId, tags) && scene.Reindex();
-}
 
 // RequestAsset: 티켓은 준비 중(Preparing)이고 원천 Tick → Pump가 폐포를 넘겨 로드한다.
 // LoadBlocking은 Tick 없이 CookAndDeliver로 로드하고 대기를 센다. 내린 뒤 같은 판을 다시 요청하면

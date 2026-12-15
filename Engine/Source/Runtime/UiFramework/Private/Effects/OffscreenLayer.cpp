@@ -79,6 +79,9 @@ OffscreenLayer::OffscreenLayer(Allocator& allocator) noexcept
     // 자식은 표면에 그려지고 표면 밖은 없다 — 자손 clip의 장벽이다(48.2.3절). 표면이 없어 창에
     // 바로 그리는 경로와 hit도 같은 경계를 따른다.
     SetClipBarrier(true);
+    // 내용의 지연 그리기는 표면이 아니라 창이 그린다(48.3절 — UE retainer). 합성을 그릴 때 받는
+    // 목록에 넣는다.
+    contentCache_.SetResolvesDeferred(false);
 }
 
 OffscreenLayer::~OffscreenLayer() noexcept {
@@ -415,6 +418,11 @@ Result<void> OffscreenLayer::OnPaint(PaintList& list, int32 layer) const noexcep
     paintDisabled_ = list.IsDisabledEffect();
     if (retained_.IsNull()) {
         return Result<void>::Success();
+    }
+
+    // 표면에 넣지 않은 내용의 지연 요소를 창 목록에 넣는다(48.3절 — 캡처를 재사용하는 프레임에도).
+    if (auto queued = QueueDeferredDescendants(list); !queued) {
+        return queued;
     }
 
     PaintBox box{GetGeometry(), effectTint_, layer};

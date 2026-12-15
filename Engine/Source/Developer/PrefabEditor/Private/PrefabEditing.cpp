@@ -1267,7 +1267,7 @@ Result<void> BuildSavePathAliases(Span<const PrefabPathAlias> aliases,
 }
 
 Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& set,
-                                        AssetDatabaseLock& lock, World& world,
+                                        const AssetDatabaseLock& lock, World& world,
                                         const PrefabSaveInput& input, AssetId asset,
                                         AssetDiagnostic* failure) noexcept {
     using Out = PrefabSaveResult;
@@ -1616,7 +1616,7 @@ WorldBodyReferenceRules PrefabReferenceRules(AssetId asset) noexcept {
 }
 
 Result<PrefabSaveResult> SavePrefab(Allocator& allocator, EditorPackageSet& set,
-                                    AssetDatabaseLock& lock, World& world,
+                                    const AssetDatabaseLock& lock, World& world,
                                     const PrefabSaveInput& input, AssetId asset,
                                     AssetDiagnostic* failure) noexcept {
     if (failure != nullptr) {

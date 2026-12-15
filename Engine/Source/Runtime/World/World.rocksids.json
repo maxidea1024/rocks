@@ -3300,6 +3300,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ProjectileMovementComponent::simulationUseScopedMovement_",
+      "id": "71607572bef94308a743856afc2cfc91",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ProjectileMovementComponent::sweepCollision_",
       "id": "d7cab4303d6f49e287dc35e447c7b0e2",
       "aliases": [],

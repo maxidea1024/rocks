@@ -20,6 +20,12 @@ bool UsesHeightAlphaPlane(TerrainHeightBlendMode blendMode) noexcept {
     return blendMode != TerrainHeightBlendMode::Additive;
 }
 
+// UE GetEnabledTargetTypeMask(LandscapeEditLayer.cpp:346–351): 보이고 높이 alpha가 0이 아닐 때만
+// 높이를 섞는다. NaN은 0이 아니라 섞는 쪽이고 검사에서 거부된다.
+bool IsHeightLayerEnabled(const TerrainHeightMergeLayer& layer) noexcept {
+    return layer.visible && layer.alpha != 0.0f;
+}
+
 float BlendRelativeHeight(float previous, float current, uint16 heightAlpha,
                           TerrainHeightBlendMode blendMode, float alpha) noexcept {
     using terrain_shader_math::ShaderLerp;
@@ -81,7 +87,7 @@ Result<void> TerrainMerge::MergeHeights(Span<const TerrainHeightMergeLayer> laye
                                         Span<uint16> output) noexcept {
     const usize count = output.Size();
     for (const TerrainHeightMergeLayer& layer : layers) {
-        if (!layer.visible) {
+        if (!IsHeightLayerEnabled(layer)) {
             continue;
         }
 
@@ -96,7 +102,7 @@ Result<void> TerrainMerge::MergeHeights(Span<const TerrainHeightMergeLayer> laye
     }
 
     for (const TerrainHeightMergeLayer& layer : layers) {
-        if (!layer.visible) {
+        if (!IsHeightLayerEnabled(layer)) {
             continue;
         }
 
