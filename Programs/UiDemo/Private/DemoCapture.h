@@ -30,12 +30,13 @@ Result<void> SyncCaptureCulture(Application& app, FontText& font) noexcept;
 // 배치된 그리기 cache → 묶음 → SVG atlas 업로드 → 거리장 생성 끝내고 업로드(명시 gate — 49.2절
 // UO1b4) → 그려 읽기 → atlas 프레임 넘김. frame은 표면 기록 프레임 번호, clear는 바탕색이다.
 // recordSurfaces가 거짓이면 보관 표면을 기록하지 않는다(표면이 없는 호스트 — OffscreenLayer가
-// 자식을 창 목록에 바로 그리는 경로, 49.4절 UO3b). 실패는 그 단계의 오류다(atlas 프레임은 그리기
-// 결과와 관계없이 넘긴다).
+// 자식을 창 목록에 바로 그리는 경로, 49.4절 UO3b). surfacePasses가 있으면 표면 기록이 쌓은 pass
+// 수를 쓴다(기록하지 않으면 0 — 표면 경로를 탔는지 보는 단언). 실패는 그 단계의 오류다(atlas
+// 프레임은 그리기 결과와 관계없이 넘긴다).
 Result<void> RecordAndCapture(Allocator& allocator, UiRenderer& renderer, UiTextureId target,
                               Application& app, const SharedPtr<Element>& root,
                               VectorImageAtlas& icons, FontText& font, uint32 width, uint32 height,
                               uint64 frame, LinearColor clear, Array<uint8>& rgba,
-                              bool recordSurfaces = true) noexcept;
+                              bool recordSurfaces = true, usize* surfacePasses = nullptr) noexcept;
 
 } // namespace rocks::ui
