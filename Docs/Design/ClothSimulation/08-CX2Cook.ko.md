@@ -268,41 +268,53 @@ UE 수학 옮김은 내부 헤더 `MeshTools/Private/Clothing/ClothMath.h`에 �
 `SkeletalMeshCookProcessor`(MeshAnimationAssets 6.7.2절)에 더한다.
 
 1. **쿠킹 천 값**(적중이어도 매번 — 원본 bulk가 아니라 객체 값이라 싸다).
-   - 천마다 원본 `ClothingData`를 깊은 복사한다(`CopyClothingData` — `ObjectRef`는 복사).
+   - 천마다 원본 `ClothingData`를 깊은 복사한다(내부 `MeshTools/Private/SkeletalMeshClothCook.h` — `ClothingData`는 `ObjectRef`를 담아 nothrow 이동이 아니므로 `UniquePtr`로 쥔다). `physicsAsset`은 쓰기에서 바꾸지 않으므로 복사하지 않는다. 비싼 칸(자기 충돌·tether·전환)은 비워 둔다(개정 11).
    - `lodMap`을 쿠킹 LOD로 옮긴다: 쿠킹 LOD k의 값 = 원본 `lodMap[원본 LOD 번호]`. 원본이 없어 뺀 LOD는 쿠킹 LOD가 아니므로 빠진다.
    - 8.3절 1–5를 계산한다.
    - 공유 설정은 맞추지 않는다. 로드 검증(7.4절 `ClothSharedConfig`)이 어긋난 값을 이미 막으므로 쿠킹은 늘 같은 값을 받는다. UE `PropagateSharedConfigs`(`ClothingAsset.cpp:1334·1564` — PostLoad·편집 때 조용히 퍼뜨림)에 대응하는 일은 편집 경로(CX9 — 한 천의 공유 설정을 바꾸면 모든 천에 퍼뜨림)가 한다(리뷰 반영 — 2.2절 정정).
    - 미사용 칸이면 Warning `ClothFeatureUnsupported`를 낸다(7.5절, 천마다 한 번).
+   - 경고 순서는 `ClothBoneMissing`(8.3절 3) 다음 `ClothFeatureUnsupported`다.
+   - 오류(detail = 천 번호): 켠 map 값 수 오류 `InvalidSetting`, 원본 `lodMap`이 원본 LOD보다 짧음·bone 영향 수·기준 본 번호 위반 `InvalidSource`(모두 `InvalidArgument`).
 2. **비싼 계산**(미적중·verify만): tether·자기 충돌 정점·LOD 전환 자료(8.4–8.7절). 적중이면 너겟 part 2에서 읽는다.
+   - 적중 판정이 part 2를 읽다 실패하면 앞 천의 비싼 칸이 바뀐 채 남는다. 다시 빌드는 다섯 칸을 모두 비우고 다시 채우며, 퇴화 여부도 거짓에서 다시 모은다(읽은 값은 버린다 — 개정 11).
+   - sim 메시 위반(계산 함수의 `InvalidArgument`)은 `InvalidSource`(detail = 천 번호)다.
 3. **섹션 바인딩.** 쿠킹 LOD k(원본 LOD s)의 `sourceLods[s].clothBindings`마다 다음을 한다.
    - `section` < 빌드 섹션 수이고 그 섹션 삼각형 수 > 0이어야 한다. 아니면 `InvalidSetting`(detail = 쿠킹 LOD — 7.7.2절).
-   - 렌더 매핑을 계산한다(8.7절).
+   - `dataIndex`·`clothLod`가 범위 밖이면 `InvalidSource`(detail = 쿠킹 LOD — 로드 검증 7.7.6절이 막으므로 방어다).
+   - 렌더 매핑을 계산한다(8.7절). 영향 다섯의 퇴화 원천 삼각형은 `InvalidSetting`, 그 밖의 매핑 위반은 `InvalidSource`다(detail = 천 번호).
    - 매핑과 함께 `SkinnedClothSection{sectionIndex = section, dataIndex, clothLod, influenceCount = useMultipleInfluences ? 5 : 1}`을 패킹에 넘긴다.
    - 생성·baked LOD도 같은 규칙이다(바인딩은 그 원본 LOD 항목).
 4. **패킹.** `PackSkinnedMeshLod`에 인자 `Span<const SkinnedClothSectionPack>`(섹션 값 + 매핑 `Span<const ClothRenderMapping>`)을 더한다. 매핑 stream은 morph 다음, index 앞이고 천 섹션 순서다(7.7.4절). byte는 `WriteClothRenderMapping`이고 16 byte 정렬이다.
    - 패킹은 다음을 확인한다(위반 `InvalidArgument`): 섹션 번호 오름차순, 매핑 수 = (`maxVertex` − `minVertex` + 1) × 영향 수.
    - 장치 없는 프로파일: `StripStreams`가 매핑 stream도 비운다(천 섹션 값은 남는다 — 7.7.4절).
-5. **검증.** 쿠킹 천 값으로 `ValidateClothingData`(천 단위 7.4절 규칙)와 `ValidateSkeletalMeshRenderData`·`ValidateSkinnedRenderLodBulk`를 부른다. 위반은 쿠킹 오류다. 쿠킹 계산 버그를 저장 전에 잡는다.
+5. **검증.** 쿠킹 천 값으로 `ValidateClothingData`(천 단위 7.4절 규칙, 메시 LOD 수 = 쿠킹 LOD 수)와 `ValidateSkeletalMeshRenderData`·`ValidateSkinnedRenderLodBulk`를 부른다. 위반은 쿠킹 오류다. 쿠킹 계산 버그를 저장 전에 잡는다.
+   - 렌더 검증은 천 목록을 포인터로 받는 오버로드(`Span<const ClothingData* const>`)를 쓴다. 쿠킹 천 값은 객체 밖에 있고, `lodMap`이 쿠킹 LOD 번호라 객체의 `clothing`(원본 LOD 번호)으로는 규칙 4를 볼 수 없다(개정 11).
+   - 다시 빌드의 위반은 진단 `None`(그 오류, detail = 위반 위치)이다. 적중 판정의 위반은 미적중이다.
 6. **쓰기와 되돌리기.** 객체의 천 칸 가운데 쿠킹 값이 바뀌는 것을 쿠킹 값과 바꿔(`Move` 교환) 패키지를 쓰고, 성공·실패 모두 되돌린다(renderData와 같은 규칙).
-   - 바뀌는 칸: `lodMap`·`usedBoneIndices`·`referenceBoneIndex`·`sharedConfig`, LOD마다 `simMesh`의 `weightMaps`·`boneData`·`selfCollisionVertices`·tether 둘·`fixedVertexCount`, 전환 자료 둘.
+   - 바뀌는 칸: `lodMap`·`usedBoneIndices`·`referenceBoneIndex`, LOD마다 `simMesh`의 `weightMaps`·`boneData`·`selfCollisionVertices`·tether 둘·`fixedVertexCount`, 전환 자료 둘. `sharedConfig`는 쿠킹이 바꾸지 않으므로 빠진다(1 — 개정 11).
+   - 맞바꾸기는 같은 인자로 두 번 하면 제자리다. 쓰기 Borrow에서 맞바꾸고, 되돌리기(`Restore`)에서 다시 맞바꾼다. 맞바꾸기 전에 실패하면 되돌리기도 맞바꾸지 않는다.
    - EditorOnly `ClothingLod::weightMaps`는 쿠킹 패키지에 저장되지 않는다.
 7. **경고 순서.** 메시 경고(쿠킹 LOD 순서) 다음에 천 경고를 천 번호 순서로 낸다. 천 하나 안에서는 1의 경고, 그다음 2–3의 경고 순서다. detail = 천 번호다. 새 `AssetDiagnosticCode`는 다음 셋이다: `ClothFeatureUnsupported`·`ClothBoneMissing`·`ClothMappingDegenerate`.
+   - 셋은 열거 끝에 더한다(값이 너겟 머리 경고에 저장되므로 가운데에 넣지 않는다). 모두 경고다.
+   - 천 경고는 너겟 머리에 넣지 않는다. 1의 경고는 매번 다시 계산하고, 퇴화 여부는 part 2에 있다.
 
 ### 8.10 너겟
 
 - **part.** 0 머리, 1 inverse-bind, 2 천 계산 값(천이 없으면 0 byte), 3.. LOD 덩어리. LOD 시작 part 번호가 2 → 3으로 바뀐다.
+- **정체성.** `SkeletalMeshNuggetProcessorId` 버전 3(part 2 — CX2b1 너겟은 LOD가 part 2라 part 수만으로 가려지지 않는다), `SkeletalMeshCookProcessorId` 버전 2(쿠킹 천 값·천 섹션 — 개정 11).
 - **머리.** `SkeletalMeshNuggetHeaderVersion` 2. LOD마다 morph 다음에 천 섹션(수, 섹션마다 `sectionIndex`·`dataIndex`·`clothLod`·`influenceCount`·매핑 stream)을 둔다.
 - **천 계산 값 byte**(`ClothCookedValuesCodec`, little endian). 버전 `ClothCookedValuesVersion` 1, 천 수, 그리고 천마다:
   - 천 LOD 수.
   - LOD마다: 자기 충돌 정점(수, int32), Euclidean·geodesic tether(각각 tether 수, (int32, int32, float), 묶음 수, uint32), 위·아래 전환 자료(각각 수, 64 byte 매핑).
   - 그 천의 매핑 퇴화 Warning 여부(uint8 — 렌더 매핑 포함, 적중이면 다시 계산하지 않으므로).
 - **지역 키**(6.7.2절 키에 더한다).
-  - `ClothCookVersion`(MeshTools/Clothing — 1)과 천 수.
+  - `ClothCookVersion`(내부 `SkeletalMeshClothCook.h` — 1)과 천 수.
   - 천마다: sim 위치·법선·index 비트, 켜진 원본 weight map(순서·대상·값 비트), LOD 세 값, `useGeodesicDistance`, `tetherStiffness` low·high 비트, 자기 충돌 켜짐·반경·cull 배수 비트.
-  - 원본 LOD마다 `clothBindings`(섹션·천·천 LOD).
+  - 쿠킹 LOD마다 그 원본 LOD의 `clothBindings`(섹션·천·천 LOD). 빠진 원본 LOD의 바인딩은 출력에 닿지 않아 키 밖이다(개정 11).
+  - 실수는 `NuggetKeyWriter::WriteF32`다(비트 — NaN은 하나로, −0과 +0은 다르다). 켠 map은 대상 None도 넣는다(밀어 넣기가 건너뛰므로 출력은 같고 키만 바뀐다).
   - 1에서 매번 계산하는 값의 입력(본 이름·bone 가중치·공유 설정)은 비싼 계산에 닿지 않아 키 밖이다.
   - 모든 배열은 길이를 앞에 넣는다(천 LOD 수·map 수·값 수·바인딩 수 — 비트를 이어 붙일 때 경계가 모호하지 않게).
-- **적중 판정.** part 수(3 + 장치면 LOD 수), 천 계산 값 읽기(천 수·LOD 수가 원본과 같음, 번호 범위는 5의 검증이 본다), 머리 읽기, 5의 검증이다.
+- **적중 판정.** part 수(3 + 장치면 LOD 수), 천 계산 값 읽기(천 수·LOD 수가 원본과 같음, 번호 범위는 5의 검증이 본다 — 천이 없으면 byte가 비어야 한다), 머리 읽기, 5의 검증이다.
 - **verify.** 천 계산 값 byte도 비교한다.
 
 ### 8.11 CX2b 시험

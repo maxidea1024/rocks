@@ -322,7 +322,15 @@ enum class AssetDiagnosticCode : uint16 {
     PrefabDependencyBudget,
     // 쿠킹 레벨 배치(16.37.3절 PF8b, 오류): 배치 기록 baseRevision이 쿠킹 prefab 원형 revision과
     // 다르다(UnsupportedVersion — 다시 쿠킹해야 한다).
-    PrefabCookedRevisionMismatch
+    PrefabCookedRevisionMismatch,
+    // 스킨 메시 천 쿠킹(Docs/Design/ClothSimulation 8.9절 — CX2b, 모두 경고, detail = 천 번호):
+    // Rocks가 시뮬레이션하지 않는 설정 칸이 켜져 있다(ClothFeatureUnsupported — 천마다 한 번), 천이
+    // 쓰는 본 이름이 메시에 없어 본 0을 썼다(ClothBoneMissing — UE RefreshBoneMapping), 영향 하나
+    // 매핑이 퇴화 원천 삼각형을 만나 0 칸을 남겼다(ClothMappingDegenerate — 그 정점은 sim 정점 0에
+    // 붙는다).
+    ClothFeatureUnsupported,
+    ClothBoneMissing,
+    ClothMappingDegenerate
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은
