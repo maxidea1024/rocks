@@ -75,6 +75,24 @@ Result<PrefabAddressLayer> FindPrefabAddressLayer(const EntityRemapAssets& asset
                                                   bool copied, const PrefabOverrideSet* set,
                                                   Span<const Guid> path) noexcept;
 
+// 묶음 prefab 층 노드 node의 사본 NodeGuid다(16.39.2절 G7 — 기록 nodes, 없으면 그대로). 오류: 기록
+// 오류(Error 로그).
+Result<Guid> MapGroupPrefabNode(AssetDuplicateGroup& group, AssetId prefab,
+                                const Guid& node) noexcept;
+
+// (path, node) 주소의 node를 그 층이 사본 안 묶음 prefab이면 사본 NodeGuid로 바꾼다(16.39.2절 G7
+// 주소 node). start는 path가 시작하는 층, set은 그 층 집합(추가 중첩 걸음 — null 가능)이다.
+// 바꿨으면 true다. 오류: 층 찾기·기록 오류.
+Result<bool> RemapGroupAddressNode(const EntityRemapAssets& assets, AssetDuplicateGroup& group,
+                                   AssetId start, const PrefabOverrideSet* set,
+                                   Span<const Guid> path, Guid& node) noexcept;
+
+// set(층 start에 놓인 사본 집합 — prefab 중첩 배치 집합·variant 자기 집합·레벨 배치 집합)의 원형
+// 노드 주소 node를 묶음 층 대응으로 바꾼다(16.39.2절 G7 — 추가 노드 행은 추가 노드 Guid라 그대로).
+// 바꾼 주소 수를 준다. 오류: 층 찾기·기록 오류.
+Result<usize> RemapGroupSetAddresses(const EntityRemapAssets& assets, AssetDuplicateGroup& group,
+                                     AssetId start, PrefabOverrideSet& set) noexcept;
+
 } // namespace prefab_editor_detail
 
 } // namespace rocks

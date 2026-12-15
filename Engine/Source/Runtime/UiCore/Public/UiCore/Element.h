@@ -655,7 +655,15 @@ public:
     // GetEffectiveClipping()이 Inherit가 아니면 참이다.
     bool ClipsToBounds() const noexcept;
 
-    // 앞에 그려진 자식부터 검사하며, 경계 클리핑이 켜진 조상 밖의 점은 제외한다. 맞은 요소까지의
+    // 이 요소와 자손 중 clipping이 ClipToBoundsWithoutIntersecting인 요소가 있으면 참이다. hit
+    // 판정이 이 값이 거짓인 하위 트리만 조상 clip 밖에서 건너뛴다(48.2.4절 culling). 자식 붙이기·
+    // 떼기·SetClipping 때 조상 사슬로 갱신된다.
+    //   if (!panel->HasClipWithoutIntersectingInSubtree()) { /* 패널 clip 밖은 맞지 않는다 */ }
+    bool HasClipWithoutIntersectingInSubtree() const noexcept;
+
+    // 앞에 그려진 자식부터 검사하며, 경계 클리핑이 켜진 조상 밖의 점은 제외한다. 단 교차 없이
+    // 자르는 요소(ClipToBoundsWithoutIntersecting)의 자손은 조상 clip 밖이어도 가장 가까운
+    // ClipToBoundsAlways 조상 안이면 그려진 자리에서 맞는다(48.2.4절). 맞은 요소까지의
     // 경로를 이 요소에서 내려가며 첫 비활성 요소 앞에서 자른다(UE GetBubblePath — 20.5절).
     // ignoreEnabled면 자르지 않는다(툴팁·영역 지도).
     Element* HitTest(Vec2 position, bool ignoreEnabled = false) noexcept;
@@ -734,6 +742,9 @@ private:
     friend class HitGrid;
     AttributeBinding* bindings_ = nullptr;
     usize subtreeBindings_ = 0;
+    // 이 요소와 자손 중 ClipToBoundsWithoutIntersecting인 요소 수다(subtreeBindings_와 같은
+    // 방식으로 조상 사슬에 더하고 뺀다 — 48.2.4절 culling).
+    usize subtreeWithoutIntersecting_ = 0;
     uint64 bindingPass_ = 0;
     // 마지막으로 ApplyStyles를 부른 스타일 revision이다.
     uint64 styleRevision_ = 0;

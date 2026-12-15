@@ -301,7 +301,7 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
         for (const LevelEntityLevel& row : value.Value()->entityLevels) {
             (void)rowEntities.TryPushBack(row.entity);
             // 다른 레벨 값의 대상 레벨이 묶음에 있으면 그 레벨 사본의 Entity로 바꿔야 한다 — 레벨
-            // 기록(16.39.2절 G9, PA1f3c) 전에는 받지 않는다.
+            // 기록(16.39.2절 G9, PA1f3c2) 전에는 받지 않는다.
             if (context.group != nullptr && !context.group->CopyOf(row.level.asset).IsNull()) {
                 Log::Error(LogLevelDuplicate,
                            "Level {Level} references actors of level {Target}, which is copied "
@@ -318,7 +318,8 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
     }
 
     // 배치 hook의 원형 조회 표(Prefab 14.9절): 원본 레벨이 연 Hard 의존 대표 객체(못 연 의존은 null
-    // 칸 — 표에 없다).
+    // 칸 — 표에 없다. 묶음 복제에서 그 대상이 묶음 prefab이면 배치 hook이 원형을 못 찾아 실패한다 —
+    // Prefab 16.39.2절 G9 PA1f3c1).
     // 원본 자신을 가리키는 Soft 값은 사본 id로 쓴다(평범한 복제 — 원소 하나인 표). 묶음 복제는
     // 묶음 표 전체다.
     const PackageAssetRemap selfRewrite[] = {{original, context.asset}};
@@ -327,20 +328,8 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
     remap.table = &context.table;
     remap.soft = context.group != nullptr ? context.group->Table()
                                           : Span<const PackageAssetRemap>(selfRewrite);
-    for (usize slot = 0; slot < references.Size(); ++slot) {
-        const ObjectHandle reference = references[slot];
+    for (const ObjectHandle reference : references) {
         if (reference.IsNull()) {
-            // 미해결 import를 null로 저장한 칸이다. 묶음이 있으면 그 대상이 묶음 prefab(배치
-            // 원형)인지 가를 수 없다 — hook은 import id를 보지 못한다(16.39.2절 G4, PA1f3c가
-            // 판정을 배치 원형 id로 옮기며 없앤다).
-            if (context.group != nullptr) {
-                Log::Error(LogLevelDuplicate,
-                           "Level {Level} has an empty hard dependency slot {Slot}; a group copy "
-                           "cannot tell whether it was a prefab copied in the same group",
-                           original.value, static_cast<uint64>(slot));
-                return Result<void>::Failure(ErrorCode::Unsupported);
-            }
-
             continue;
         }
 
@@ -363,46 +352,6 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
         if (!remap.assets.TryPushBack(DuplicateAsset{target, reference})) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
-
-        // 묶음 값 그래프 대표(prefab — 배치 원형)를 Hard로 가리키면 배치 Entity·주소·baseRevision을
-        // 그 기록으로 바꿔야 한다 — 레벨 배치 기록 잇기(16.39.2절 G9, PA1f3c) 전에는 받지
-        // 않는다(집합은 묶음이 있으면 거부하지 않는다 — G4).
-        if (context.group == nullptr || context.group->CopyOf(target).IsNull()) {
-            continue;
-        }
-
-        TypeId type{};
-        {
-            auto lease = registry.AcquireType(context.access, reference);
-            if (!lease) {
-                Log::Error(LogLevelDuplicate,
-                           "Level {Level} could not read the type of hard dependency {Target}: "
-                           "{Error}",
-                           original.value, target.value, ErrorCodeName(lease.Error()));
-                return Result<void>::Failure(lease.Error());
-            }
-
-            type = lease.Value().Id();
-        }
-
-        auto graph = context.table.IsValueGraphRepresentative(type);
-        if (!graph) {
-            Log::Error(LogLevelDuplicate,
-                       "Level {Level} could not tell whether hard dependency {Target} is a value "
-                       "graph asset: {Error}",
-                       original.value, target.value, ErrorCodeName(graph.Error()));
-            return Result<void>::Failure(graph.Error());
-        }
-
-        if (graph.Value()) {
-            Log::Error(
-                LogLevelDuplicate,
-                "Level {Level} holds asset {Target} as a hard dependency, which is copied in "
-                "the same group; group copies of levels that place copied prefabs are not "
-                "supported yet",
-                original.value, target.value);
-            return Result<void>::Failure(ErrorCode::Unsupported);
-        }
     }
 
     algo::Sort(remap.assets.View(), &DuplicateAssetLess);
@@ -412,6 +361,8 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
     assets.find = &FindDuplicateAsset;
     assets.softAsset = &RemapDuplicateSoftAsset;
     assets.user = &remap;
+    // 묶음 복제면 배치 hook이 묶음 prefab 사본의 기록을 따른다(Prefab 16.39.2절 G9 PA1f3c1).
+    assets.group = context.group;
 
     auto bytes = sink.ReadBulk(body);
     if (!bytes) {
