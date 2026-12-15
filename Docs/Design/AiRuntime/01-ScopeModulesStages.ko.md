@@ -189,6 +189,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 
 ### 1.7 개정 이력
 
+- 개정 55(2026-12-15): AI8c 설계 리뷰 반영(13장) — AI task 파괴 순서, 저장되지 않는 key filter는 준비가 넣음, 재귀 하위 트리의 service memory(차이 10), delegate가 묶음을 쥠, 수집 null·생성기 null·상속 필드·형식 기준, 질의 id uint32·0으로 돎, 조용한 제거 주의, 시험 보강.
 - 개정 54(2026-12-15): AI8c 상세 설계(13장) — AI8c1·AI8c2 나눔, `AiDynamicParam`, 매개변수 요청 준비·실행(key 종류대로 읽기), 묶음 질의 template, `CollectEnvQueryParams`, 질의 요청 id, RunEqs service·task·AI task, 결정 AID79–AID81, `AddBlackboardFilters` 뺌.
 - 개정 17(2026-12-12): AI4 설계 — AI4a·AI4b·AI4c 나눔, 값 또는 key, blackboard 기반 노드·관찰 decorator·중단 모드 허용, AI4a decorator 9종·task 4묶음(8장), 결정 AID36–AID38, 이름 대응.
 - 개정 18(2026-12-12): AI4a 구현 — 구현에서 정한 세부를 8.8절에 반영(설명 만들 때 만듦, SetKeyValue 선택자 형식, Wait 범위, 계약 위반 로그, 시험).
