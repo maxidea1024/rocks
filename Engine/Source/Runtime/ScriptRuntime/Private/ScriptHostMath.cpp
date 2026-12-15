@@ -173,10 +173,14 @@ Result<void> ScriptHost::ReadMathField(ObjectHandle object, const Binding& bindi
 
 Result<uint8> ScriptHost::FieldWriteKind(const PathTarget& target, Guid field) noexcept {
     // 필드 연산표로 쓰기 방식을 고른다(실제 타입 — 파생 객체의 상속 필드도 같은 FieldId). staged
-    // 객체(EI2f9 재생)는 그 트랜잭션이 타입을 안다.
-    auto lease = target.GetKind() == PathTarget::Kind::Staged
-                     ? target.Transaction()->AcquireType(target.Object())
-                     : registry_->AcquireType(access_, target.Object());
+    // 객체(EI2f9 재생)는 그 트랜잭션이, Registry 밖 객체(Raw — 기록 모드)는 그 lease가 타입을 안다.
+    auto lease =
+        target.GetKind() == PathTarget::Kind::Staged
+            ? target.Transaction()->AcquireType(target.Object())
+        : target.GetKind() == PathTarget::Kind::Raw
+            ? (target.Lease() != nullptr ? target.Lease()->Clone()
+                                         : Result<TypeLease>::Failure(ErrorCode::InvalidArgument))
+            : registry_->AcquireType(access_, target.Object());
     if (!lease) {
         return Result<uint8>::Failure(lease.Error());
     }
@@ -292,10 +296,10 @@ Result<void> ScriptHost::WriteAggregate(const PathTarget& target, const Binding&
 sparks::VmFaultKind ScriptHost::CommitAggregate(sparks::VmHostCall& call, const Binding& binding,
                                                 const PathTarget& target, bool setter,
                                                 const AggregateSource& source) noexcept {
-    // staged 객체(EI2f9 재생 — 공개 전, 통지·setter 없음)도 상자 하나에 쓴 뒤 붙인다: 붙이기가 값
-    // 트리의 struct 검증 hook을 부른다(멤버마다 제자리에 쓰면 struct 단위 불변식을 건너뛴다). 값
-    // 거부도 실패다(기본값은 계약 — f9-D5).
-    if (target.GetKind() == PathTarget::Kind::Staged) {
+    // 생성 쓰기 대상(staged·Raw — 공개 전·Registry 밖, 통지·setter 없음)도 상자 하나에 쓴 뒤
+    // 붙인다: 붙이기가 값 트리의 struct 검증 hook을 부른다(멤버마다 제자리에 쓰면 struct 단위
+    // 불변식을 건너뛴다). 값 거부도 실패다(기본값은 계약 — f9-D5).
+    if (IsConstructionTarget(target)) {
         const PathStep top{binding.member};
         const PropertyPath topPath{Span<const PathStep>(&top, 1)};
         DetachedValue box(registry_->ObjectAllocator());

@@ -48,6 +48,11 @@ enum class ClassDefaultsReason : uint8 {
     // 스크립트 필드(Docs/Design/ExternalFieldStorage.ko.md XF-D10 — fieldPath가 그 필드). 레코드
     // 없는 정상 타입이다(전부 저장).
     ExternalDefaults,
+    // 선언 subobject 기본값 hook이 기록 모드(Registry 밖 임시 인스턴스 — Transaction() null)에서
+    // 값을 쓰지 못한다(hook이 Unsupported — 예: Sparks 필드 인자를 가진 소유 component,
+    // Docs/Design/ ScriptRuntime/28-EI6-Plan.ko.md 32.57절 c5b3-D4). 선언 subobject 레코드 없는
+    // 정상 소유 클래스다(subobject는 전부 저장 — type은 소유 클래스).
+    SubobjectHookUnsupported,
 };
 
 // 레코드 진단이다. 복사할 수 있는 고정 크기 값이라 실패 기억과 함께 등록 레코드에 남는다.
@@ -164,19 +169,22 @@ constexpr const char* ClassDefaultsReasonName(ClassDefaultsReason reason) noexce
         return "EncodeFailed";
     case ClassDefaultsReason::ExternalDefaults:
         return "ExternalDefaults";
+    case ClassDefaultsReason::SubobjectHookUnsupported:
+        return "SubobjectHookUnsupported";
     }
 
     return "Unknown";
 }
 
 // 레코드 없는 타입의 이유인지다(RuntimeClassMetadata 'A5c 지문 연결' 레코드 유무 분류): 추상·불완전
-// 레이아웃·손 함수표는 정상적으로 레코드가 없다(차이 저장은 전부 저장, 지문 없음). 그 밖의 이유는
-// 레코드 실패(타입 계약 위반)다.
+// 레이아웃·손 함수표·객체 밖 필드 초기값 없음·기록 모드를 못 쓰는 subobject hook은 정상적으로
+// 레코드가 없다(차이 저장은 전부 저장, 지문 없음). 그 밖의 이유는 레코드 실패(타입 계약 위반)다.
 constexpr bool IsClassWithoutDefaults(ClassDefaultsReason reason) noexcept {
     return reason == ClassDefaultsReason::Abstract ||
            reason == ClassDefaultsReason::IncompleteLayout ||
            reason == ClassDefaultsReason::ManualFields ||
-           reason == ClassDefaultsReason::ExternalDefaults;
+           reason == ClassDefaultsReason::ExternalDefaults ||
+           reason == ClassDefaultsReason::SubobjectHookUnsupported;
 }
 
 // 등록 세대 동안 기억하는 실패인지다: 결정적 이유(같은 타입이면 늘 같은 실패)만 기억한다. 일시

@@ -19,6 +19,7 @@
 #include <Object/ExternalFieldOps.h>
 #include <Object/ObjectRefs.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/PathTarget.h>
 #include <Object/SoftObjectRef.h>
 #include <Object/SubobjectDefaultsContext.h>
 #include <Object/ConstructionContext.h>
@@ -3723,12 +3724,95 @@ struct ScriptClassOps {
         return Result<void>::Success();
     }
 
+    // 선언 component 기본값 레코드의 기록 모드다(Registry 밖 임시 인스턴스 — Prefab 10.6절, 28장
+    // 32.57절 c5b3-D4). 소유 객체 handle이 없어 그 클래스를 가진 첫 runtime 기록의 캡처 초안을
+    // 쓴다(공유 타입의 revision마다 같다 — 32.23절). 엔진 필드 인자는 Registry 밖 subobject 경로
+    // (PathTarget::Raw)로 재생한다. Sparks 필드 인자(VM instance가 없다)·참조 인자·캡처 없는
+    // component가 있으면 원인 Info 뒤 Unsupported다 — 그 클래스는 선언 component 기본값 레코드가
+    // 없다(전부 저장). VM Ref 자리는 instancing 모드만 쓴다.
+    static Result<void> RecordSubobjectDefaults(SubobjectDefaultsContext& context,
+                                                const ScriptClassRecord& record) noexcept {
+        if (record.runtime == nullptr || record.runtime->types_ == nullptr) {
+            NoRuntimeFor(record);
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
+        ScriptRuntime& runtime = *record.runtime;
+        auto& initial = const_cast<sparks::VmInitialValues&>(record.initial);
+        const Span<const SubobjectSchema> table = context.OwnerType().Schema().subobjects;
+        const auto unrecordable = [&](const ScriptOwnedComponent& owned,
+                                      const char* cause) noexcept {
+            Log::Info(LogScriptClass,
+                      "Sparks class '{Class}' has no declared component defaults record: owned "
+                      "component '{Field}' {Cause}",
+                      record.name.View(), owned.name, StringView(cause));
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        };
+        for (const ScriptOwnedComponent& owned : record.owned) {
+            const usize index = context.IndexOf(owned.id);
+            Object* subobject = context.Subobject(index);
+            if (index == SubobjectDefaultsContext::NoIndex || subobject == nullptr) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            if (owned.draft == sparks::NoBytecodeIndex) {
+                return unrecordable(owned, "has no captured construction");
+            }
+
+            auto lease = runtime.types_->Acquire(table[index].type);
+            if (!lease) {
+                return Result<void>::Failure(lease.Error());
+            }
+
+            for (usize write = 0; write < initial.componentWrites.Size(); ++write) {
+                if (initial.componentWrites[write].draft != owned.draft) {
+                    continue;
+                }
+
+                if (initial.componentWrites[write].local) {
+                    return unrecordable(owned, "sets a script field in its construction");
+                }
+
+                sparks::VmHostCall call;
+                if (!runtime.session_.DraftWriteCall(initial, static_cast<uint32>(write), call)) {
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                auto replayed = runtime.host_.ReplayFieldWrite(
+                    call, PathTarget::Raw(*subobject, lease.Value()));
+                if (!replayed && replayed.Error() == ErrorCode::Unsupported) {
+                    return unrecordable(owned, "sets an argument that a defaults record cannot "
+                                               "hold (an object reference or a computed property)");
+                }
+
+                if (!replayed) {
+                    Log::Error(LogScriptClass,
+                               "Sparks class '{Class}' could not record a construction argument "
+                               "of owned component '{Field}' ({Error})",
+                               record.name.View(), owned.name, ErrorCodeName(replayed.Error()));
+                    return replayed;
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
     // subobject 기본값 hook(f9-D5): 자기 소유 component마다 캡처한 생성 인자를 공개 전 subobject에
     // 재생하고, 소유 객체 VM instance의 그 필드 Ref 자리에 subobject handle을 둔다(VM 필드는
     // 약한 handle — 원본은 엔진 칸). 쓰기 거부는 원인 로그 뒤 그 오류로 생성 실패다.
     static Result<void> SubobjectDefaults(SubobjectDefaultsContext& context) noexcept {
         const ScriptClassRecord& declared = *static_cast<const ScriptClassRecord*>(
             context.DeclaringType().Ops().externalInstance.context);
+        ConstructionContext* transaction = context.Transaction();
+        if (transaction == nullptr) {
+            // 기록 모드는 클래스 기본값 읽기(원본 모드 load)와 같은 기록이다(그 클래스를 가진 첫
+            // runtime — 등록 문맥 기록은 캡처 초안을 갖지 않을 수 있다).
+            const ScriptClassRecord* defaults = ClassForRegistry(declared, nullptr, true);
+            return defaults == nullptr ? Result<void>::Failure(ErrorCode::WrongContext)
+                                       : RecordSubobjectDefaults(context, *defaults);
+        }
+
         const ScriptClassRecord* resolved = ClassForHandle(declared, context.Owner().Handle());
         if (resolved == nullptr) {
             NoRuntimeFor(declared);
@@ -3737,11 +3821,6 @@ struct ScriptClassOps {
 
         const ScriptClassRecord& record = *resolved;
         ScriptRuntime& runtime = *record.runtime;
-        ConstructionContext* transaction = context.Transaction();
-        if (transaction == nullptr) {
-            return Result<void>::Failure(ErrorCode::Unsupported); // 기록 모드(Prefab 10.6절)
-        }
-
         auto owner = runtime.host_.ToVm(context.Owner().Handle());
         if (!owner) {
             return Result<void>::Failure(owner.Error());
@@ -3796,7 +3875,8 @@ struct ScriptClassOps {
                         return Result<void>::Failure(ErrorCode::InvalidArgument);
                     }
 
-                    replayed = runtime.host_.ReplayFieldWrite(call, *transaction, subobject);
+                    replayed = runtime.host_.ReplayFieldWrite(
+                        call, PathTarget::Staged(*transaction, subobject));
                 }
 
                 if (!replayed) {

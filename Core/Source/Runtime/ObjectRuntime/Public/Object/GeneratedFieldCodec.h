@@ -487,7 +487,8 @@ inline Result<uint32> EncodeThroughFieldValue(const RuntimeFieldOps& self, Objec
                                               const ObjectAccessContext& access,
                                               ObjectHandle handle, ArchiveWriter& out,
                                               FieldEncodeContext& context) noexcept {
-    // 원본 모드는 read 함수표로 읽을 수 없다(클래스 기본값 레코드는 생성 코덱 표지가 먼저 막는다).
+    // 원본 모드는 read 함수표로 읽을 수 없다(클래스 기본값 레코드는 생성 코덱 표지가 먼저 막고,
+    // 런타임 참조 칸 필드는 자기 encode로 null을 쓴다).
     if (context.RawSource() != nullptr) {
         return Result<uint32>::Failure(ErrorCode::Unsupported);
     }

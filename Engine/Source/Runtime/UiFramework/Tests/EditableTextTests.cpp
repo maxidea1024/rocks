@@ -1490,7 +1490,10 @@ TEST(UiFramework_EditableTextDisabledHolderStopsTextInput) {
     editor.SetText(2, 0, composing);
     editor.UpdateCompositionRange(2, 2);
     REQUIRE(editor.IsComposing());
+    // 같은 메시지 펌프에서 다음 배치 전에 온 IME 기록도 비활성 뒤다 — 기록 처리가 정리를 앞당긴다.
     editor.SetEnabled(false);
+    REQUIRE(app.ProcessTextInput(0));
+    CHECK(service.Value()->deactivations == 1);
     REQUIRE(app.PrepareLayout(area, 1));
     CHECK(app.GetFocus(EditUser) == bench.editor);
     CHECK(!editor.IsComposing() && editor.GetText() == "ab");
