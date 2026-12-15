@@ -1378,3 +1378,16 @@
   - `ActorRegeneration_IdentityNameNotReplaced`(should 1): 선언 subobject 단독 재생성에서 옛 이름을 다른 객체가 쥐면 `AddComponentForRegeneration`이 AlreadyExists이고 Error 로그다. Default 출처는 Warning 뒤 새 이름이다.
   - `ActorRegeneration_DiscardedActorReleasesOnce`(c6a3-D1): Restore 뒤 새 Actor를 재생성 끝내기로 버리면 Error 로그가 없고 release가 새 handle로 한 번이다. 같은 묶음의 다른 Actor가 뒤에 만들어져도 순서가 맞다. 옛 자리를 놓으면 표가 빈다.
   - `ScriptWorld_RegenerationWorldAllocationFailures`(c6a3-D3·D4).
+
+### 32.78 EI6c6a4 — c6a3 리뷰 반영(개정 312)
+
+2026-12-15 1c6985f37(c6a3) 리뷰(must 없음, should 1, nit 1, 시험 보강 둘)를 반영한다:
+
+- **c6a4-D1 버리기 묶음의 할당(리뷰 should 1):** 재생성 끝내기는 자리 용량을 확보하기 전에 버리는 Actor의 자리를 "채우지 않음"으로 바꿨다. 그리고 용량은 묶음의 Actor 수만큼 확보했다. 그래서 표가 꽉 찬 상태에서 확보가 실패하면 자리는 되돌려졌는데 새 Actor는 끝나지 않고 목록에 남았다. 그러면 뒤 Spawn의 끼울 번호가 어긋났다.
+  - 이제 용량은 자리를 만들 Actor(Constructed가 아닌 것)만큼만, 무엇이든 바꾸기 전에 확보한다. 버리기만 하는 묶음은 할당하지 않는다.
+  - 자리 되돌리기는 끝내기 앞이 아니라 레코드 삭제(`UnfillRegenerationSlot`)가 맡는다. 끝내기가 실패하면 아무것도 바뀌지 않는다.
+- **c6a4-D2 자리가 새 Actor를 안다(리뷰 nit 2):** 자리에 채운 새 Actor handle(`fresh`)을 둔다. 레코드 삭제는 Entity가 아니라 그 handle로 자리를 찾아 되돌린다. 재생성 끝내기의 "놓지 않은 자리" 검사도 끝내는 Actor가 그 자리의 `fresh`이면 버리기로 본다. 그래서 같은 Entity의 다른 레코드가 지워져도 자리가 잘못 바뀌지 않는다.
+- **c6a4-D3 시험 보강:**
+  - `ScriptWorld_RegenerationWorldAllocationFailures`가 새 Rig의 실행 중 Counter 유무와 `regenerationLostParts`를 서로 맞춰 본다. Counter가 없으면 잃은 부분 1이다(버림으로 세면 실패한다).
+  - 같은 시험이 시도마다 World를 닫고 열린 자리 Error가 없는지 본다(`Reset`이 자리를 놓았다).
+  - `ActorRegeneration_DiscardAndLossKeepOrder`: 한 묶음에서 버리기(이어지는 할당이 모두 실패해도 버리기 끝내기는 할당하지 않는다)와 생성 끝 뒤 잃기가 섞여도 남은 순서가 맞다.

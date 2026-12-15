@@ -16,6 +16,8 @@ struct FrontCodeVariable {
     uint32 scope = 0;
     // const 지역이다(대입하면 CodeNotAssignable).
     bool readOnly = false;
+    // 펼친 for 루프 변수다(읽기 전용 — 대입하면 CodeLoopNotConstant, PU4d4d).
+    bool loop = false;
 };
 
 } // namespace rocks::plume_compiler_detail

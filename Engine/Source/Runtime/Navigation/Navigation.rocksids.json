@@ -618,6 +618,41 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::SplineNavModifierComponent::attachedSpline",
+      "id": "1d1b42b4e4f342c8b8435f3fc5d96b81",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SplineNavModifierComponent::strokeHeight",
+      "id": "db7aa0c2078843878448c014b7dbdb29",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SplineNavModifierComponent::strokeWidth",
+      "id": "38f785fe974543ffb28dac93b8ec249a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SplineNavModifierComponent::subdivisionLod",
+      "id": "ffc6d9cf21d541e0872d2d888344f532",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SplineNavModifierComponent::updateNavDataOnSplineChange",
+      "id": "0319a803203640d586f465b903dffec2",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "subobject",
       "name": "rocks::NavLinkProxy::linkComponent",
       "id": "a744521d057c44dcb4aa2f49aaf41f2d",
@@ -773,6 +808,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::NavSplineSubdivisionLod",
+      "id": "1f583b14243e45a9bc533b66cdfa446a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::NavigationInvokerComponent",
       "id": "2d77ecb35aec42bfbc3b2f4e5e9a853c",
       "aliases": [],
@@ -782,6 +824,13 @@
       "kind": "type",
       "name": "rocks::NavigationSettings",
       "id": "6aebe9606e2549839243bec15b9ef942",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SplineNavModifierComponent",
+      "id": "4ad16879ae46483188665a9517929c0f",
       "aliases": [],
       "retired": false
     }

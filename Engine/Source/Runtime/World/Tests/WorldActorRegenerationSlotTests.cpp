@@ -1065,6 +1065,68 @@ TEST(ActorRegeneration_LostFreshActorCountsAsMissing) {
     CHECK(logs.Errors() == 0);
 }
 
+// 버리기와 잃기가 섞인 묶음(32.78절 c6a4-D1·D3): [X0,A1,B2,C3,Y4]에서 A·B·C를 끝낸 뒤 A'은 만들어
+// 버리고(재생성 끝내기 — 이어지는 할당이 모두 실패해도 버리기 묶음은 할당하지 않는다), B'은 끝까지
+// 만든 뒤 잃고, C'을 만들면 [X,C,Y]다. 장부 release는 없고 Shutdown에 Error가 없다.
+TEST(ActorRegeneration_DiscardAndLossKeepOrder) {
+    SlotLogs logs;
+    REQUIRE(logs.started);
+    SlotWorld env(WorldKind::Editor);
+    REQUIRE(env.Ready());
+    World& world = *env.world;
+    ObjectHandle actors[5];
+    Guid ids[5];
+    for (usize index = 0; index < 5; ++index) {
+        auto spawned = world.SpawnActor<Actor>();
+        REQUIRE(spawned);
+        actors[index] = spawned.Value();
+        ids[index] = world.GetEntityId(spawned.Value());
+    }
+
+    const ObjectHandle olds[] = {actors[1], actors[2], actors[3]};
+    ActorRegenerationRecord records[3] = {ActorRegenerationRecord(env.allocator),
+                                          ActorRegenerationRecord(env.allocator),
+                                          ActorRegenerationRecord(env.allocator)};
+    for (usize index = 0; index < 3; ++index) {
+        REQUIRE(world.CaptureActorRegeneration(olds[index], records[index]));
+    }
+
+    REQUIRE(world.EndActorsForRegeneration(olds));
+    auto a = world.SpawnActorForRegeneration(records[0].type, records[0]);
+    REQUIRE(a);
+    const ObjectHandle discard[] = {a.Value()};
+    env.failing.FailFromAttempt(1);
+    const Result<void> discarded = world.EndActorsForRegeneration(discard);
+    env.failing.DisableFailure();
+    if (!discarded) {
+        // 끝내기 단계의 할당이 실패했으면 아무것도 바뀌지 않았다 — 다시 버린다.
+        CHECK(discarded.Error() == ErrorCode::OutOfMemory);
+        CHECK(world.FindActorByEntityId(ids[1]) == a.Value());
+        REQUIRE(world.EndActorsForRegeneration(discard));
+    }
+
+    CHECK(world.FindActorByEntityId(ids[1]).IsNull());
+    auto b = world.SpawnActorForRegeneration(records[1].type, records[1]);
+    REQUIRE(b);
+    REQUIRE(world.FinishSpawning(b.Value()));
+    REQUIRE(world.DestroyActor(b.Value()));
+    REQUIRE(env.Frame());
+    auto c = world.SpawnActorForRegeneration(records[2].type, records[2]);
+    REQUIRE(c);
+    REQUIRE(world.FinishSpawning(c.Value()));
+    for (const ObjectHandle old : olds) {
+        world.ReleaseRegenerationSlot(old);
+    }
+
+    Guid listed[MaxSlotActors];
+    REQUIRE(env.ListEntities(false, listed) == 3);
+    CHECK(listed[0] == ids[0]);
+    CHECK(listed[1] == ids[3]);
+    CHECK(listed[2] == ids[4]);
+    REQUIRE(world.Shutdown());
+    CHECK(logs.Errors() == 0);
+}
+
 // 이름이 정체인 출처(32.77절 c6a3-D5 — c6a2 리뷰 should 1): 선언 subobject의 옛 이름을 다른 객체가
 // 쥐면 새 이름으로 만들지 않고 AlreadyExists다(Error 로그). Default 출처는 Warning 뒤 새 이름이다.
 TEST(ActorRegeneration_IdentityNameNotReplaced) {

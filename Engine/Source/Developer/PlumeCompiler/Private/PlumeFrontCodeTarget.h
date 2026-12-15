@@ -22,6 +22,8 @@ struct FrontCodeTarget {
     bool map = false;
     // 별칭을 푼 맵 이름, 쓸 값의 핀 타입, 바꾸기 전 값(일부 성분·복합 대입이 읽는다)이다.
     Name mapName;
+    // 별칭 전 이름이다(if 합치기의 읽기 규칙 — 즉시 상수 후보, PU4d4d).
+    Name mapOriginal;
     PlumeTypeId mapType;
     FrontCodeValue mapCurrent;
     // 쓰기 규칙 메시지를 붙일 자리(경로 첫 낱말)다.

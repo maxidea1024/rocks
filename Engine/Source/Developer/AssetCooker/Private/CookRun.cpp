@@ -7,6 +7,7 @@
 #include <Core/Optional.h>
 #include <Core/Graph/StrongComponents.h>
 #include <ContentHashing/ContentHasher.h>
+#include <Platform/Atomics.h>
 
 namespace rocks {
 
@@ -61,6 +62,13 @@ public:
         check_.cookerVersion = request_.cookerVersion;
         Result<void> run = Order();
         for (usize at = 0; run && at < order_.Size(); ++at) {
+            // 패키지를 시작하기 전마다 취소 표지를 본다(처리기 한 번 안은 끊지 않는다 — 22.4.2절
+            // 5).
+            if (CancelRequested()) {
+                run = Result<void>::Failure(ErrorCode::Cancelled);
+                break;
+            }
+
             run = CookOne(order_[at]);
         }
 
@@ -83,6 +91,12 @@ public:
     }
 
 private:
+    // Acquire: 표지를 세운 스레드가 그 전에 쓴 것을 이 뒤에 본다(취소 요청 쪽 상태).
+    bool CancelRequested() const noexcept {
+        return request_.cancel != nullptr &&
+               request_.cancel->Load<platform::MemoryOrder::Acquire>();
+    }
+
     // 여기 오는 실패는 모두 할당 실패다.
     void Keep(const Result<void>& step) noexcept {
         if (!step) {
