@@ -30,28 +30,39 @@ public:
     Result<void> Finish(ObjectHandle fresh) noexcept override;
     void Discard(ObjectHandle fresh) noexcept override;
     void Reset() noexcept override;
+    Result<void> ListRuntimeParts(ObjectHandle root, Array<ObjectHandle>& parts) noexcept override;
+    ObjectHandle FreshRuntimePart(ObjectHandle oldPart) noexcept override;
+    void ReplaceHandles(Span<const ScriptRegenerationPair> pairs) noexcept override;
 
 private:
-    // 단독 재생성하는 component의 기록과 만든 새 component다(만들기 전엔 null).
+    // component 하나의 기록과 만든 새 component다(만들기 전엔 null). owner가 null이면 단독
+    // 재생성(32.54절 c5c-D1)이고, 아니면 재생성하는 옛 Actor owner의 실행 중 부분이다(32.62절
+    // c5c3-D3 — 그 Actor의 Spawn·Restore가 함께 다룬다).
     struct ComponentEntry {
         explicit ComponentEntry(Allocator& allocator) noexcept : record(allocator) {
         }
 
         ComponentRegenerationRecord record;
+        ObjectHandle owner;
         ObjectHandle fresh;
     };
 
     // 옛 Actor의 기록이다(없으면 null).
     ActorRegenerationRecord* FindActor(ObjectHandle old) noexcept;
 
-    // 옛 component의 기록이다(없으면 null).
+    // 단독 재생성하는 옛 component의 기록이다(없으면 null — 실행 중 부분은 찾지 않는다).
     ComponentEntry* FindComponent(ObjectHandle old) noexcept;
 
-    // 새 component의 기록이다(없으면 null — 새 Actor다).
+    // 단독 재생성한 새 component의 기록이다(없으면 null — 새 Actor다).
     ComponentEntry* FindFreshComponent(ObjectHandle fresh) noexcept;
 
-    // object 하나를 기록한다: Actor면 Actor 기록, 이 World 장부의 component면 component 기록이다.
+    // object 하나를 기록한다: Actor면 Actor 기록과 그 실행 중 component 기록, 이 World 장부의
+    // component면 component 기록이다.
     Result<void> CaptureOne(ObjectHandle object) noexcept;
+
+    // actor의 실행 중 component(소유 목록에서 선언 subobject·파괴 대기를 뺀 것, 목록 순서)를
+    // parts에 더한다. actor가 이 World의 Actor가 아니면 아무것도 더하지 않는다.
+    Result<void> ListRuntimeComponents(ObjectHandle actor, Array<ObjectHandle>& parts) noexcept;
 
     Allocator* allocator_;
     World* world_ = nullptr;

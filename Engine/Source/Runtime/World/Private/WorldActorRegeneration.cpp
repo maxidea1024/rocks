@@ -462,12 +462,44 @@ Result<void> World::CaptureActorRegeneration(ObjectHandle actor,
     return Result<void>::Success();
 }
 
-Result<void> World::CheckRegenerationEnd(Span<const ObjectHandle> actors,
-                                         Span<const ObjectHandle> components) noexcept {
+bool World::RegenerationPlaceAllowed() const noexcept {
     // 스크립트 프레임 끝 단계(그 단계의 hook 깊이 — 안의 hook은 더 깊다)는 Tick 안이어도 된다
     // (프레임의 파괴 정리 뒤 hook 밖 — hot reload 적용 자리, ScriptRuntime 28장 32.40절).
     const bool frameEnd = frameEndHookDepth_ != NoFrameEndStage && hookDepth_ == frameEndHookDepth_;
-    if (!frameEnd && (inTick_ || hookDepth_ != 0)) {
+    return frameEnd || (!inTick_ && hookDepth_ == 0);
+}
+
+Result<uint32> World::RemapRegeneratedHandles(ActorRegenerationRemap remap, void* user) noexcept {
+    if (remap == nullptr) {
+        return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!RegenerationPlaceAllowed()) {
+        return Result<uint32>::Failure(ErrorCode::Busy);
+    }
+
+    // 값만 바꾸고 hook을 부르지 않는다 — 목록을 돌며 바꿔도 장부가 바뀌지 않는다.
+    ObjectAccessScope scope(Access());
+    uint32 changed = 0;
+    for (const ActorRecord& record : actors_) {
+        auto actor = With<Actor>(record.handle, [&](Actor& value) noexcept {
+            return value.RemapRegenerationHandles(remap, user);
+        });
+        changed += actor ? actor.Value() : 0;
+        for (const ObjectHandle component : record.components) {
+            auto part = With<Component>(component, [&](Component& value) noexcept {
+                return value.RemapRegenerationHandles(remap, user);
+            });
+            changed += part ? part.Value() : 0;
+        }
+    }
+
+    return Result<uint32>::Success(changed);
+}
+
+Result<void> World::CheckRegenerationEnd(Span<const ObjectHandle> actors,
+                                         Span<const ObjectHandle> components) noexcept {
+    if (!RegenerationPlaceAllowed()) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 

@@ -347,8 +347,41 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
             return Result<void>::Failure(pointer.Error());
         }
 
-        if (!remap.assets.TryPushBack(DuplicateAsset{pointer.Value()->Id(), reference})) {
+        const AssetId target = pointer.Value()->Id();
+        if (!remap.assets.TryPushBack(DuplicateAsset{target, reference})) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        // 묶음 값 그래프 대표(prefab — 배치 원형)를 Hard로 가리키면 배치 Entity·주소·baseRevision을
+        // 그 기록으로 바꿔야 한다 — 레벨 배치 기록 잇기(16.39.2절 G9, PA1f3c) 전에는 받지
+        // 않는다(집합은 묶음이 있으면 거부하지 않는다 — G4).
+        if (context.group == nullptr || context.group->CopyOf(target).IsNull()) {
+            continue;
+        }
+
+        TypeId type{};
+        {
+            auto lease = registry.AcquireType(context.access, reference);
+            if (!lease) {
+                return Result<void>::Failure(lease.Error());
+            }
+
+            type = lease.Value().Id();
+        }
+
+        auto graph = context.table.IsValueGraphRepresentative(type);
+        if (!graph) {
+            return Result<void>::Failure(graph.Error());
+        }
+
+        if (graph.Value()) {
+            Log::Error(
+                LogLevelDuplicate,
+                "Level {Level} holds asset {Target} as a hard dependency, which is copied in "
+                "the same group; group copies of levels that place copied prefabs are not "
+                "supported yet",
+                original.value, target.value);
+            return Result<void>::Failure(ErrorCode::Unsupported);
         }
     }
 

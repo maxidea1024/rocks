@@ -90,6 +90,15 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Score", Help = "Use the reference value.")
     bool defineReferenceValue = false;
 
+    // 실행 사본의 값 종류(bool·수)를 정한다(UE SetWorkOnFloatValues — template 만들기가 거르기
+    // 설정을 복사한 뒤 부른다, Docs/Design/AiRuntime 12.6절). 기본은 에셋 값 그대로다. 모드로 값
+    // 종류가 바뀌는 시험(Pathfinding)이 재정의한다. 인자는 실행 사본의 값이다.
+    virtual void ResolveValueKind(EnvTestFilterType& runtimeFilterType,
+                                  EnvTestScoreEquation& runtimeScoringEquation) const noexcept {
+        (void)runtimeFilterType;
+        (void)runtimeScoringEquation;
+    }
+
 protected:
     // bool 시험 기본값이다(UE SetWorkOnFloatValues(false)): Match 거르기, Constant 점수.
     void SetWorkOnBoolValues() noexcept {
