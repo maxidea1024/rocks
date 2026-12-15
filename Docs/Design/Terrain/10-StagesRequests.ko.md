@@ -45,7 +45,7 @@ TN1은 여섯 묶음으로 나눠 묶음마다 커밋·리뷰한다. 모두 Worl
 
 #### TN2 세부 단계
 
-TN2는 열 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b는 TNR17(편집 동반 필드), TN2e는 TNR13(레벨 패키지 component별 bulk) 뒤다. TN2f(구조 스냅샷·복제 부가 byte — TNR15)는 Strata NP1·NP2로 할 수 있어 TN2d 앞에 한다(개정 32). TN2d는 TN2d1–TN2d5로 나누고 단계마다 착수 때 세부를 적는다. 나머지는 막힘이 없다. 편집 World에 모듈 subsystem이 생기는 것(TNR14)은 Strata WS1(624924c9f)로 끝났다. TN2 시험은 subsystem을 넣어 만든 World로 돈다.
+TN2는 열 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b는 TNR17(편집 동반 필드), TN2e는 TNR13(레벨 패키지 component별 bulk) 뒤다. TN2f(구조 스냅샷·복제 부가 byte — TNR15)는 Strata NP1·NP2로 할 수 있어 TN2d 앞에 한다(개정 32). TN2d는 TN2d1–TN2d5로 나누고 단계마다 착수 때 세부를 적는다(TN2d1 끝 — 개정 34). TNR17은 Strata EF1(09d7d4f55)로 끝났다(TN2b2b 착수 가능). 나머지는 막힘이 없다. 편집 World에 모듈 subsystem이 생기는 것(TNR14)은 Strata WS1(624924c9f)로 끝났다. TN2 시험은 subsystem을 넣어 만든 World로 돈다.
 
 | 묶음 | 모듈 | 내용 | 시험 |
 | --- | --- | --- | --- |
@@ -76,7 +76,7 @@ TN2는 열 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b는 TNR1
 | 물리 PA07(heightfield 형상) | TN3 | 계획 — TNR8 |
 | 레벨 패키지 component별 bulk(TNR13) | TN2e·TN12 | 접수(방식 (가) — `LevelAsset` 옆 표), 담당 세션이 SP-AS5 나머지 뒤 착수 |
 | 편집 World subsystem(TNR14) | TN6 | 끝(Strata WS1 624924c9f) |
-| 편집 동반 필드(TNR17) | TN2b2b | 접수(Strata 40장 단계 EF1 — NP2 뒤) |
+| 편집 동반 필드(TNR17) | TN2b2b | 끝 — Strata EF1(09d7d4f55, engine-runtime 병합 918730652): 형의 `CollectEditCompanions(EditCompanions& out) const`(`Object/EditChange.h`)가 `out.Add(fieldId)`로 알리고 Transaction이 같은 첫 기록 규칙으로 기록한다(Strata 40.9절, ChangeNotification CN-D31). origin으로만 거르고 kind로는 거르지 않는다 |
 | 구조 스냅샷·복제 부가 byte(TNR15) | TN2f | 지형 쪽에 필요한 것 끝 — Strata NP1(6b718f544): 형의 hook 짝 `WriteNativeEditData`·`ReadNativeEditData`(`<Object/NativeEditData.h>`, 에디터 데이터 빌드, 판 번호는 형 byte 안, 읽기 실패는 빈 상태와 `CorruptData`), 삭제 undo 스냅샷이 싣고 되읽음. NP2(95f9bf947): 용도 `NativeEditDataPurpose`(Undo·Tryout·Duplicate), Tryout World 복제가 본문에 실리는 노드의 byte를 싣고 편입 전에 읽음. 복제·복사·붙이기(NP3)는 Strata 복제 명령 단계가 같은 hook을 부른다(아직 그 명령이 없다) |
 | 텍스처 스트리밍 시스템 | 지형 mip 스트리밍(TNR3) | 설계만, 착수 전([텍스처 스트리밍](../TextureStreaming.ko.md) `:15`) — 그 전까지 mip 전체 상주 |
 | Polyte·RVT·render target·Sparks 스크립트 brush | TN15 | 각 문서 |

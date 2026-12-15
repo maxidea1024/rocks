@@ -2,6 +2,7 @@
 
 #include <AssetCooker/CookProcessor.h>
 #include <Core/Text/Json.h>
+#include <Core/Text/StringView.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <MaterialCook/MaterialCookCatalog.h>
@@ -34,24 +35,6 @@ constexpr StringView ReservedProperties[] = {"graph",
                                              "referencedTextures",
                                              "parameterCollections"};
 
-bool EqualsAsciiIgnoreCase(StringView left, StringView right) noexcept {
-    if (left.ByteCount() != right.ByteCount()) {
-        return false;
-    }
-
-    for (usize index = 0; index < left.ByteCount(); ++index) {
-        char a = left.Data()[index];
-        char b = right.Data()[index];
-        a = a >= 'A' && a <= 'Z' ? static_cast<char>(a - 'A' + 'a') : a;
-        b = b >= 'A' && b <= 'Z' ? static_cast<char>(b - 'A' + 'a') : b;
-        if (a != b) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
 // 경로의 첫 조각(`.`·`[` 앞)이 예약 칸인가.
 bool IsReserved(StringView path) noexcept {
     usize cut = 0;
@@ -61,7 +44,7 @@ bool IsReserved(StringView path) noexcept {
 
     const StringView head(path.Data(), cut);
     for (StringView reserved : ReservedProperties) {
-        if (EqualsAsciiIgnoreCase(head, reserved)) {
+        if (EqualsIgnoringAsciiCase(head, reserved)) {
             return true;
         }
     }

@@ -14,8 +14,10 @@ public sealed class ProductAssetHooks : EngineModuleRules
     // AssetRuntime: the type hook table in the public signature.
     protected override string[] PublicDependencies => ["Core", "AssetRuntime"];
 
-    // The modules that define the hooks. Terrain defines no hook yet: it is linked so that every host of the asset type module list
-    // (AssetTypeSession AssetTypeModules — the command-line tool and the editor shell) links the terrain asset types.
+    // The modules that define the hooks. Terrain and PlumeSchema define no hook yet: they are linked so that every host of the asset type
+    // module list (AssetTypeSession AssetTypeModules — the command-line tool, the editor shell and the Sandbox editor asset source) links
+    // the terrain asset types and the Plume graph record and asset types (Docs/Design/Plume/06-ScriptGraphAndCompile/
+    // 06.12.13-BasicModules.ko.md PU4f1a).
     protected override string[] PrivateDependencies =>
-        ["AnimationTools", "AudioAssets", "CurveAtlasTools", "LevelAssetsEditor", "Material", "MeshTools", "PrefabEditor", "SoundGraph", "Terrain", "TextureTools"];
+        ["AnimationTools", "AudioAssets", "CurveAtlasTools", "LevelAssetsEditor", "Material", "MeshTools", "PrefabEditor", "SoundGraph", "Terrain", "PlumeSchema", "TextureTools"];
 }

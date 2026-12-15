@@ -22,10 +22,14 @@ class ModuleLoader;
 // LevelAssets·Prefab은 레벨·프리팹 패키지 타입이다(Docs/Design/RocksStrata 22장 ST8a2 — 다른 모듈의
 // 의존 폐포에 없어, 빠지면 hook은 걸려도 레벨·프리팹 패키지 열기·복제가 모르는 타입으로 실패한다).
 // Terrain은 칠 layer 정의 에셋(TerrainLayerInfo — Docs/Design/Terrain 2.6절)이다. 빠지면 layer info
-// 패키지 열기·asset-new가 모르는 타입으로 실패한다.
+// 패키지 열기·asset-new가 모르는 타입으로 실패한다. PlumeSchema는 효과 그래프 노드 속성 record와 그
+// 의존 Plume의 효과 에셋(PlumeScript 등 — Docs/Design/Plume 6.12.13절)이다. 제품 임포터 묶음의
+// 스크립트 원본 임포터 등록이 출력 타입을 찾으므로 빠지면 asset-import가 임포터 등록 NotFound로,
+// Plume만 있으면 스크립트 원본 그래프 읽기가 등록 안 된 record로 실패한다(목록 호스트는
+// ProductAssetHooks를 거쳐 링크한다).
 inline constexpr StringView AssetTypeModules[] = {
-    "Animation",   "Mesh",       "Texture",     "AudioAssets", "SoundGraph",
-    "CurveAssets", "CurveAtlas", "LevelAssets", "Prefab",      "Terrain"};
+    "Animation",  "Mesh",        "Texture", "AudioAssets", "SoundGraph", "CurveAssets",
+    "CurveAtlas", "LevelAssets", "Prefab",  "Terrain",     "PlumeSchema"};
 
 // 에셋 타입 등록 세션이다(ModuleLoader 3.11절): 에셋 타입 모듈(AssetTypeModules — AssetRuntime은 그
 // 의존)을 시작하고 이 TypeRegistry의 타입 등록기를 붙인다. Name pool도 둔다. 소멸이 등록기를 떼고
