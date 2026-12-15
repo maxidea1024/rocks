@@ -7,6 +7,11 @@
 // 읽기 규칙 4).
 // - enum PlumeExecutionState: UE ENiagaraExecutionState 값(PlumeExecutionState.h).
 // - struct PlumeEmitterId{ID: int}: UE FNiagaraEmitterID.
+// 컴파일 상수(06-ScriptGraphAndCompile/06.12.11-Composition.ko.md)의 enum도 여기서 등록한다.
+// - enum PlumeSimTarget: Emitter.SimulationTarget(UE ENiagaraSimTarget — Cpu 0·Gpu 1).
+// - enum PlumeCompileUsage: Script.Usage(PlumeCompileUsage.h).
+// - enum PlumeScriptContext: Script.Context(PlumeScriptContext.h).
+// - enum PlumeFunctionDebugState: Function.DebugState(PlumeFunctionDebugState.h).
 //
 // 사용 예:
 //   if (auto registered = RegisterPlumeEngineTypes(); !registered) { /* OutOfMemory 등 */ }
@@ -15,8 +20,12 @@ namespace rocks {
 
 inline constexpr StringView PlumeExecutionStateTypeName = "PlumeExecutionState";
 inline constexpr StringView PlumeEmitterIdTypeName = "PlumeEmitterId";
+inline constexpr StringView PlumeSimTargetTypeName = "PlumeSimTarget";
+inline constexpr StringView PlumeCompileUsageTypeName = "PlumeCompileUsage";
+inline constexpr StringView PlumeScriptContextTypeName = "PlumeScriptContext";
+inline constexpr StringView PlumeFunctionDebugStateTypeName = "PlumeFunctionDebugState";
 
-// 두 타입을 타입 등록표에 등록한다. 몇 번 불러도 같은 번호다(같은 정의 재등록). 오류:
+// 위 타입을 타입 등록표에 등록한다. 몇 번 불러도 같은 번호다(같은 정의 재등록). 오류:
 // PlumeTypeRegistry::RegisterEnum·RegisterStruct 오류(OutOfMemory·CapacityExceeded, 같은 이름의
 // 다른 정의가 먼저 있으면 AlreadyExists).
 ROCKS_PLUME_API Result<void> RegisterPlumeEngineTypes() noexcept;
