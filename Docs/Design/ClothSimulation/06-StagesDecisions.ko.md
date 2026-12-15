@@ -53,6 +53,7 @@
 | CXD20 | 면적 강성 weight map 번호는 결합 역질량 제거 뒤 목록으로 | UE shipping도 첫 Update 재생성으로 같은 번호다. UE 생성자의 제거 전 번호(개발 빌드 `check` 멈춤)는 옮기지 않는다 |
 | CXD21 | 굽힘 요소 각도의 Atan2는 UE float 다항식(Core `math::Atan2(float)` 공용 함수) | UE `FMath::Atan2(float)`는 CRT가 아니라 float 연산만 쓰는 최소최대 다항식이고 Core `PlatformMath::Atan2`가 같은 식이라 비트가 같다. DeterministicMath(double)로 바꾸면 rest angle·buckled 판정이 마지막 비트에서 갈린다 |
 | CXD22 | frame `meshScale`·`maxDistanceScale`을 `Step`이 검사(유한, > 0·≥ 0) | UE는 검사 없이 tether·최대 거리·backstop·충돌 두께에 곱한다. NaN·음수 배율은 구속을 조용히 망가뜨리므로 계약 위반으로 크게 알린다. `maxDistanceScale` 0은 천을 skin에 붙이는 정상 값이라 허용한다. 모든 축이 음수인 컴포넌트 scale(`meshScale` < 0)도 UE와 달리 거부한다 |
+| CXD23 | 압력(CX3e)이 속도장 힘 식 전체와 자료를 옮기고 공기역학 값은 CX6a까지 0 | UE는 압력과 공기역학을 한 속도장(`FVelocityAndPressureField`)·한 식으로 계산한다. 식을 나눠 옮기면 CX6a에서 압력 결과의 bit가 바뀔 수 있으므로 식은 처음부터 그대로 두고, CX6a는 drag·lift·밀도·바람·난류 값만 채운다. 그 전에는 UE 기본(drag·lift·밀도 1.225 켜짐)과 결과가 다르다(단계 차이) |
 
 ### 6.3 UE와 다른 점
 
@@ -114,6 +115,7 @@
 - 개정 22(2026-12-16): 9장을 절 파일 폴더로 나눔(내용 같음), CX3d 세부(9.6절) — tether(geodesic·euclidean 선택, 입자 표 번호, 강성 반복 1, 배율 clamp 0.01–10 × meshScale, init 마지막 한 번), 최대 거리(map 필수, 반지름 = map × meshScale × maxDistanceScale, dead zone 1e-8), backstop(두 map 필수, legacy 중심 차이), anim drive(강성·감쇠 PBD, 상대 변위 감쇠), frame `meshScale`·`maxDistanceScale`(CXD22).
 - 개정 23(2026-12-16): 9.6 리뷰 반영 — tether 배율의 `meshScale`은 첫 `Step`과 `tetherScale`이 바뀐 `Step`에서만 반영(UE dirty 규칙, 천 단위 `tetherMeshScale`), `meshScale` 반올림 순서(float GetMax → double 곱 → float), 전 축 음수 scale 거부(CXD22), 최대 거리·backstop map 값을 자르지 않음, float sqrt·float 나눗셈, backstop 경계 엄격 <, 9.5.5·9.6.9 시험 보강(일반 도형 기울기 golden·중심 차분, 대안 판별, p = q signed zero, bucklingRatio 자르기, tether 판별 가능한 |d|² 시험, 보간 입력, 실행 중 변경, 활성 LOD, 실패 되돌림).
 - 개정 24(2026-12-16): CX3d 구현 리뷰 반영 — delta 0 `Step`은 tether 배율 `meshScale`의 첫 `Step`으로 세지 않음(UE delta 0 조기 반환), 시험 보강(배율 map 경로·delta 0·보간 입력 solver 시험·backstop meshScale·anim drive 감쇠 실행 중 변경).
+- 개정 25(2026-12-16): CX3e 세부(9.7절) — 압력은 그룹 속도장 힘(값 / 100 성분 나눗셈, 켜짐 = 압력 끝값 ≠ 0), 요소 = LOD 삼각형 전체(고정만의 삼각형 포함), map 값 = 세 clamp01 합 / 3, 힘 = UE CalculateForceLowLevel 식 전체(공기역학 값 0 — CXD23), substep 시작 x·v로 적분 전에 계산, 동적 입자 a = g + Σ invM × F(요소 번호 순).
 - 개정 17(2026-12-16): CX3a 구현 맞춤(9.2절) — 모듈 의존에 DeterministicMath(감쇠 ln·exp를 `Log2`·`Exp2`로), `ClothMath.h`를 Cloth 공개 헤더로 옮김, 조회 `ClothCount`·`ActiveLod`·`Masses`·`InverseMasses`·`LastIterationCount`·`LastSubstepCount`, 음수 `usedBoneIndices`도 `InvalidArgument`.
 - 개정 16(2026-12-16): 9장 리뷰 반영 — 같은 번호 삼각형 제거(9.2.2), `AddCloth`가 모든 LOD를 만들고 활성 LOD는 따로(질량·기준값은 만들 때 skin pose), 활성화 첫 진행 reset, 고정 수는 solver 통계(쿠킹 `fixedVertexCount`와 다름), 지역 감쇠는 강체 회전도 줄임(시험 golden), 천 중력 override 허용 조건, delta 0 전처리 건너뜀, 반올림 시험, 결정적 수학·`GetSafeNormal`. 3.4절 기준 길이·고정 문턱·굽힘 요소 조건, 극단 변형 reset은 UE skeletal에서 동작 없음(두지 않음), CVar `gravityMultiplier`·`maxVelocity`.
 - 개정 12(2026-12-15): CX2c 세부(8.12절) — 삼각형 격자(넓힌 AABB·칸 목록 번호 오름차순), 최근접의 멈춤 조건과 전수와 같은 까닭, 후보 상자 격자 모으기·정렬, 전수로 남는 곳, 시험.
