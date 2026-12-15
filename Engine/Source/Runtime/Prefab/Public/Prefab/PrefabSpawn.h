@@ -12,6 +12,7 @@
 #include <Prefab/PrefabAsset.h>
 #include <Prefab/PrefabInstance.h>
 #include <Prefab/PrefabOverrideIssue.h>
+#include <World/WorldTypes.h>
 
 // 프리팹 실행 중 생성(spawn)이다(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.4·12.5절 PF3c). 원형
 // 본문을 World registry에 해석하고(WorldBody — 생성 출처 PrefabNode, 복제 제외 필드는 생성자 값)
@@ -156,10 +157,16 @@ struct PrefabWorldDesc {
 // Actor 수명을 따른다). 추적 인스턴스도 같은 통지로 살아 있는 Actor 수를 내리고 0이면 항목을
 // 지운다. Game 스레드 전용이다.
 //
+// 스크립트 재생성(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.79절 c6b-D2): World 재생성 handle
+// listener를 더해 참조 교체 단계에서 추적 항목의 nodes·added·actors·attachParent를 새 객체로
+// 옮긴다. 옮겨지지 않았는데 끝난 객체(새 revision이 지운 선언 부분·다시 만들지 못한 Actor)는 null로
+// 두고 그 노드를 lostNodes(추가 노드는 unapplied)에, 그 노드를 가리키는 override를 unapplied에
+// 넣는다(인스턴스마다 PrefabOverrideOrphaned Warning 하나).
+//
 // 수명: World·캐시·AssetManager보다 먼저 없앤다(World Shutdown 뒤도 된다 — WorldSubsystem이 쥐면
 // Deinitialize에서 없앨 수 있다). spawn 중(그 hook 안 포함)에는 없애지 않는다(계약 위반 Fatal).
-// 없애면 장부를 풀고(남은 Actor는 칸이 0이 되어 통지가 없다) 남은 lease를 반납하고 추적 항목을
-// 모두 버린다.
+// 없애면 재생성 listener를 지우고 장부를 풀고(남은 Actor는 칸이 0이 되어 통지가 없다) 남은 lease를
+// 반납하고 추적 항목을 모두 버린다.
 class ROCKS_PREFAB_API PrefabWorld {
 public:
     // desc로 만든다. 오류: world·cache 없음 InvalidArgument, World 장부가 이미 묶임 AlreadyExists
@@ -353,6 +360,12 @@ private:
     };
 
     static void OnRelease(ObjectHandle actor, uint32 entry, uint32 instance, void* user) noexcept;
+    // World 재생성 handle listener다(owner는 이 PrefabWorld — 32.79절 c6b-D2).
+    static uint32 OnRegenerationRemap(void* owner, ActorRegenerationRemap remap,
+                                      void* user) noexcept;
+    // 추적 항목 하나의 handle을 옮기고 잃은 노드의 override를 고아로 남긴다(바꾼 handle 수).
+    uint32 RemapInstance(PrefabInstanceRecord& record, ActorRegenerationRemap remap,
+                         void* user) noexcept;
     // asset 항목의 자리 번호(장부 칸 = 번호 + 1)를 찾거나 만든다(lease가 있으면 새 항목에 사본).
     Result<uint32> Acquire(AssetId asset, const AssetLease* lease) noexcept;
     // 자리의 계수를 count만큼 내리고 0이면 지운다.
