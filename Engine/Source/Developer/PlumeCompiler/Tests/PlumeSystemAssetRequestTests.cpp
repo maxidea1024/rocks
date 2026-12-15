@@ -2,8 +2,8 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "PlumeCompilerTestLogs.h"
-#include "PlumeSystemTestEnv.h"
+#include <PlumeTestFixtures/PlumeCompilerTestLogs.h>
+#include <PlumeTestFixtures/PlumeSystemTestEnv.h>
 
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Tests/AssetTestSupport.h>
@@ -15,6 +15,7 @@
 #include <Plume/PlumeScript.generated.h>
 #include <Plume/PlumeSystem.generated.h>
 #include <PlumeCompiler/PlumeSystemAssetRequest.h>
+#include <TestSupport/Test.h>
 
 // PU4e2d 자산 → 요청 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md
 // PU4e2d, 시험 목록 06.12.12절): 시스템 그래프 출력 노드 찾기, 이미터 노출·고른 버전,

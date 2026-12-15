@@ -54,6 +54,11 @@ struct ClothSolverState {
     // 마지막 Update 자리의 delta(smoothing 뒤 — UE DeltaTime)와 관성 비율(UE VelocityScale)이다.
     float deltaTime = ClothInitialDeltaTime;
     double velocityScale = 1.0;
+    // 충돌 substep 보간의 float 누적 시간이다(UE FPBDEvolution::MTime과 solver Time — 11.3.1절).
+    // substep마다 evolutionTime에 substep delta를 더하고, 진행 Step 끝에 time = evolutionTime이다.
+    // 되돌리지 않는다.
+    float evolutionTime = 0.0f;
+    float time = 0.0f;
     // delta > 0 Step을 한 번이라도 마쳤는가다(UE PrevSimulationTime ≠ 0 — 아니면 문맥 reset).
     bool simulated = false;
     // 마지막으로 진행한 Step의 반복·substep 수다(진행하지 않았으면 0).

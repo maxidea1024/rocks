@@ -115,6 +115,10 @@ Result<uint32> ClothSolver::AddCloth(const ClothingData& data, const ClothSolver
         }
     }
 
+    if (auto particles = cloth_solver::InitClothCollisionParticles(cloth); !particles) {
+        return Result<uint32>::Failure(particles.Error());
+    }
+
     if (auto reserved = cloth.lods.TryReserve(data.lods.Size()); !reserved) {
         return Result<uint32>::Failure(reserved.Error());
     }
@@ -305,6 +309,11 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
         if (auto bones = ValidateClothBoneMatrices(*cloth.data, frame); !bones) {
             return bones;
         }
+
+        // 11.3.3절: 충돌 형상이 읽는 본 transform도 IsValid여야 한다.
+        if (!cloth_solver::ValidCollisionBones(cloth, frame)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
     }
 
     // 9.8.3절 Update 자리: delta > 0이거나 어느 천이든 LOD가 바뀐 Step이다(UE Update(0)도 모든 천을
@@ -371,6 +380,9 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
             continue;
         }
 
+        // 11.3.2절: 충돌 변환은 기준 공간을 잡은 뒤·skin 앞이다(UE collider Update). 없음 LOD 천은
+        // 건너뛴다(다시 켜는 Step은 늘 reset이라 덮는다).
+        cloth_solver::UpdateCollisionTransforms(cloth, frame, componentToSolver);
         const usize lodIndex = static_cast<usize>(cloth.activeLod);
         const ClothSolverLod& lod = cloth.lods[lodIndex];
         cloth_solver::SkinLod(*cloth.data, cloth.data->lods[lodIndex].simMesh, frame,
@@ -397,6 +409,7 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
             cloth.appliedLinearVelocity = Vec3d(0.0, 0.0, 0.0);
             cloth.appliedAngularVelocity = Vec3d(0.0, 0.0, 0.0);
             cloth_solver::ResetStartPose(state, lod);
+            cloth_solver::ResetCollisionStartPose(cloth);
         } else if (cloth.needsTeleport) {
             cloth.appliedLinearVelocity = Vec3d(0.0, 0.0, 0.0);
             cloth.appliedAngularVelocity = Vec3d(0.0, 0.0, 0.0);
@@ -436,17 +449,22 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
         for (uint32 substep = 0; substep < substepCount; ++substep) {
             float alpha = static_cast<float>(substep + 1) / static_cast<float>(substepCount);
             alpha = alpha < 0.0f ? 0.0f : (alpha < 1.0f ? alpha : 1.0f);
+            // 11.3.6절: 충돌 보간 비율은 float 누적 시간이다(UE MTime += Dt 뒤 (MTime − Time) / Δ).
+            state.evolutionTime += substepDelta;
+            const float collisionAlpha = (state.evolutionTime - state.time) / solverDelta;
             for (ClothSolverCloth& cloth : state.cloths) {
                 if (cloth.activeLod == ClothNoLod) {
                     continue;
                 }
 
+                cloth_solver::UpdateCollisionKinematics(cloth, collisionAlpha, substepDelta);
                 ClothSolverLod& lod = cloth.lods[static_cast<usize>(cloth.activeLod)];
                 cloth_solver::InterpolateAnimation(state, lod, alpha);
                 cloth_solver::AdvanceOneTimeStep(state, cloth, lod, substepDelta, iterationCount);
             }
         }
 
+        state.time = state.evolutionTime;
         state.lastIterationCount = iterationCount;
         state.lastSubstepCount = substepCount;
     }

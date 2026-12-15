@@ -1,10 +1,11 @@
 #include "../Private/PlumeLiveConstantValuesRead.h"
-#include "PlumeCompileCacheTestEnv.h"
-#include "PlumeCompilerTestLogs.h"
+#include <PlumeTestFixtures/PlumeCompileCacheTestEnv.h>
+#include <PlumeTestFixtures/PlumeCompilerTestLogs.h>
 
 #include <Base/InitializerList.h>
 #include <PlumeCompiler/PlumeMemoryCompileCache.h>
 #include <PlumeCompiler/PlumeScriptCompiler.h>
+#include <TestSupport/Test.h>
 
 // PU4e5 메시지 위치 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md
 // PU4e5 구현 결정, 시험 목록 06.12.12절): 시스템 틀·이미터 틀·두 단계 호출·입자 단계의

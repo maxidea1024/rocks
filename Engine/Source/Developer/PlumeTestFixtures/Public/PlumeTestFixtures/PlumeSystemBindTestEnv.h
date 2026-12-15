@@ -1,7 +1,7 @@
 #pragma once
 
-#include "PlumeScriptCallTestEnv.h"
-#include "PlumeSystemTestEnv.h"
+#include <PlumeTestFixtures/PlumeScriptCallTestEnv.h>
+#include <PlumeTestFixtures/PlumeSystemTestEnv.h>
 
 #include <Base/InitializerList.h>
 

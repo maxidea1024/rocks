@@ -1,5 +1,5 @@
 #include "../Private/PlumeOpLowering.h"
-#include "PlumeScriptOpTestEnv.h"
+#include <PlumeTestFixtures/PlumeScriptOpTestEnv.h>
 
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
@@ -7,6 +7,7 @@
 #include <PlumeSchema/PlumeOpTable.h>
 
 #include <stdio.h>
+#include <TestSupport/Test.h>
 
 // 연산 낮추기 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.5·6.12.6절): 낮추기
 // 표가 연산 표 100개를 덮음, 연산마다 VM 실행 값(7.12절 식 — 0 나누기·정수 감김·범위 밖

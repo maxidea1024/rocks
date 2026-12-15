@@ -1,7 +1,8 @@
-#include "PlumeScriptCallTestEnv.h"
+#include <PlumeTestFixtures/PlumeScriptCallTestEnv.h>
 
 #include <Base/InitializerList.h>
 #include <PlumeSchema/PlumeAssignmentNodeProperties.generated.h>
+#include <TestSupport/Test.h>
 
 // PU4c1 호출 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.7·6.12.8절): 모듈·함수·
 // 동적 입력 인라인, 모듈 별칭, override 쓰기, static 값 전파, 떨어진 값 기록, 호출 오류.

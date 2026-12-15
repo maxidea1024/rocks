@@ -10,16 +10,14 @@
 #include <PlumeCompiler/PlumeVmBackend.h>
 #include <PlumeVm/PlumeVmExecution.h>
 #include <PlumeVm/PlumeVmProgram.h>
-#include <TestSupport/Test.h>
 
 // PlumeCompiler 시험 공용 도움 함수다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.3절).
 // 준비 실패(할당·조립·로드)는 platform::Fatal로 알린다(시험 대상 단언은 TEST가 한다).
 namespace rocks::plume_compiler_test {
 
-inline Allocator& TestAllocator() noexcept {
-    static SystemAllocator allocator;
-    return allocator;
-}
+// 시험 공용 시스템 allocator다. 모듈 원본 하나에 둔다(헤더 inline 함수의 static은 공유
+// 라이브러리마다 따로 생긴다).
+ROCKS_PLUMETESTFIXTURES_API Allocator& TestAllocator() noexcept;
 
 inline void Need(bool condition, const char* message) noexcept {
     if (!condition) {

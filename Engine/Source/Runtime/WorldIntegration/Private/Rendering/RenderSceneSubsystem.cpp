@@ -903,11 +903,11 @@ void RenderSceneSubsystem::ResolveLights() noexcept {
                      static_cast<uint64>(skies));
     }
 
-    // UE와 같이 장면 구름은 하나다(첫 것).
+    // UE와 같이 장면 구름은 하나다(가장 최근 것).
     if (clouds > 1 && !multipleCloudReported_) {
         multipleCloudReported_ = true;
         Log::Warning(LogRenderScene,
-                     "World has {Count} volumetric clouds; the first added one is used",
+                     "World has {Count} volumetric clouds; the most recently added one is used",
                      static_cast<uint64>(clouds));
     }
 }
@@ -1630,12 +1630,14 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
     }
 
     if (cloudDirty_) {
-        // 첫 볼륨 구름이다(UE 장면에 하나 — Renderer 44.5a절 VC1). 없으면 끈다. 머티리얼이 아직
-        // 올라오지 않았으면 보내지 않고 다음 프레임에 다시 본다(광원 함수 머티리얼과 같다).
+        // 가장 최근에 들어온 볼륨 구름이다(UE VolumetricCloudStack.Last() — Renderer 44.5a절 VC1).
+        // 없으면 끈다. 머티리얼이 아직 올라오지 않았으면 머티리얼 없이(그리지 않음) 값을 먼저
+        // 보내고 다시 보낼 표지를 남긴다 — 앞 구름의 머티리얼 사용자를 이미 놓았을 수 있어 렌더러가
+        // 옛 id를 쥐고 있으면 안 된다(개정 419).
         Light* active = nullptr;
         for (Light& light : lights_) {
             if (light.live && light.role == static_cast<uint8>(RenderLightRole::VolumetricCloud) &&
-                (active == nullptr || light.order < active->order)) {
+                (active == nullptr || light.order > active->order)) {
                 active = &light;
             }
         }
@@ -1648,24 +1650,18 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
                 cloud = read.cloud;
                 const LightTextureState material =
                     ResolveLightMaterial(*active, read, cloud.material);
-                if (material == LightTextureState::Loading) {
-                    loading = true;
-                    ++out.pendingLoads;
-                } else {
-                    active->material.inFlight = material == LightTextureState::Ready
-                                                    ? active->material.material
-                                                    : AssetId{};
-                    active->material.hasInFlight = true;
-                }
+                loading = material == LightTextureState::Loading;
+                out.pendingLoads += loading ? 1u : 0u;
+                active->material.inFlight =
+                    material == LightTextureState::Ready ? active->material.material : AssetId{};
+                active->material.hasInFlight = true;
             }
         }
 
-        if (!loading) {
-            out.volumetricCloudChanged = true;
-            out.volumetricCloud = cloud;
-            cloudInFlight_ = true;
-            cloudDirty_ = false;
-        }
+        out.volumetricCloudChanged = true;
+        out.volumetricCloud = cloud;
+        cloudInFlight_ = true;
+        cloudDirty_ = loading;
     }
 
     return Result<void>::Success();

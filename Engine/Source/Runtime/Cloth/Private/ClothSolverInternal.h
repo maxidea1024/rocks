@@ -146,6 +146,45 @@ void SetReferenceVelocityScale(const ClothSolverState& state, ClothSolverCloth& 
 // maxRelativeVelocity는 frame 값(0 = 끔)이다.
 void ApplyPreSimulationTransforms(ClothSolverState& state, float maxRelativeVelocity) noexcept;
 
+// 11.3.1절: 천 형상 목록 길이로 충돌 입자 상태를 만든다(변환 항등, X 0, R 항등, V·W 0). 실패는
+// 할당 오류다.
+Result<void> InitClothCollisionParticles(ClothSolverCloth& cloth) noexcept;
+
+// 11.3.3절 검사: 형상이 읽는 frame boneTransforms 칸이 모두 IsValid인가다(범위 밖은 읽지 않는다).
+bool ValidCollisionBones(const ClothSolverCloth& cloth, const ClothSolverFrame& frame) noexcept;
+
+// 11.3.2절 1·2: 지난·이번 충돌 변환을 맞바꾸고 이번 변환을 (기준 × 본) × 컴포넌트 → solver로
+// 만든다(본이 범위 밖이면 기준 × 컴포넌트 → solver).
+void UpdateCollisionTransforms(ClothSolverCloth& cloth, const ClothSolverFrame& frame,
+                               const Transform3f& componentToSolver) noexcept;
+
+// 11.3.4절: 충돌 시작 pose다(지난 = 보간 앞 = 이번, X·R = 이번).
+void ResetCollisionStartPose(ClothSolverCloth& cloth) noexcept;
+
+// 11.3.5절: 지난 충돌 변환에 천 그룹 변환을 걸고 ΔL을 뺀 뒤 X·R을 그 값으로 둔다.
+void ApplyCollisionPreSimulationTransforms(ClothSolverCloth& cloth,
+                                           const Vec3& deltaLocation) noexcept;
+
+// 11.3.6절: substep 하나의 충돌 입자 보간이다. alpha = (evolutionTime − time) / solver delta,
+// deltaTime은 substep delta다.
+void UpdateCollisionKinematics(ClothSolverCloth& cloth, float alpha, float deltaTime) noexcept;
+
+// 11.4.2절: 형상 생성 인자에서 거리 식이 읽는 float 저장 값을 채운다.
+void StoreClothCollisionShape(ClothCollisionShape& shape) noexcept;
+
+// 11.4.3절: 형상 공간 점 point의 거리와 법선이다(UE PhiWithNormal).
+double ClothCollisionPhi(const ClothCollisionShape& shape, const Vec3d& point,
+                         Vec3d& normal) noexcept;
+
+// 11.4.4절: 천 하나의 활성 LOD 입자에 그 천의 충돌 형상을 차례로 건다(반복 한 번 몫). dt는
+// substep delta, thickness는 collisionThickness × meshScale, friction은 마찰 계수다.
+void ApplyClothCollisions(ClothSolverState& state, const ClothSolverCloth& cloth,
+                          const ClothSolverLod& lod, float dt, float thickness,
+                          float friction) noexcept;
+
+// 11.3.7절: UE FQuat4f::Slerp(Slerp_NotNormalized 뒤 GetNormalized)다.
+Quat ClothCollisionSlerp(const Quat& from, const Quat& to, float alpha) noexcept;
+
 // 9.2.5절 4: substep 보간 위치·법선이다.
 void InterpolateAnimation(ClothSolverState& state, const ClothSolverLod& lod, float alpha) noexcept;
 

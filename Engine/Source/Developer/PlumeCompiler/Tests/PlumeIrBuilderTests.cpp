@@ -1,8 +1,9 @@
-#include "PlumeCompilerTestEnv.h"
-#include "PlumeCompilerTestLogs.h"
+#include <PlumeTestFixtures/PlumeCompilerTestEnv.h>
+#include <PlumeTestFixtures/PlumeCompilerTestLogs.h>
 
 #include <Base/InitializerList.h>
 #include <PlumeCompiler/PlumeIrSignature.h>
+#include <TestSupport/Test.h>
 
 // IR 조립기·형 표 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.3절 조립기 줄).
 namespace rocks::plume_compiler_test {

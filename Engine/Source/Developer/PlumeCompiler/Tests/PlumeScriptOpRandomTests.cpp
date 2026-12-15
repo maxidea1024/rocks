@@ -1,8 +1,9 @@
-#include "PlumeScriptOpTestEnv.h"
+#include <PlumeTestFixtures/PlumeScriptOpTestEnv.h>
 
 #include <Base/InitializerList.h>
 
 #include <stdio.h>
+#include <TestSupport/Test.h>
 
 // 연산 낮추기 시험 둘째 묶음이다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.5·6.12.6절):
 // VM 난수(Rand 셋 범위), seed 난수(C++ 기준 구현 rand3·rand4 값·호출 번호·두 번 번역), 해시(기준

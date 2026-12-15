@@ -4,16 +4,23 @@
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetRuntime/PackageReader.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelCook.h>
+#include <LevelAssetsEditor/LevelEditing.h>
+#include <World/Actor.generated.h>
 #include <World/Level.generated.h>
 #include <World/World.h>
+#include <WorldTestFixtures/NativeEditDataFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/SkipFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
+#include <string.h>
 
 // LevelAsset 쿠킹 처리기 시험이다(Docs/Design/LevelPackage 4.1절 LP4): World Level(SaveActor 둘 —
 // 일반 에셋 Base를 가리키는 값, 색인에 없는 에셋을 가리키는 값, 다른 Level Entity 값)을 에디터
@@ -545,6 +552,175 @@ TEST(LevelCook_DerivedKeyReactsToDefaults) {
     world_fixture::TunableActor::SetTunedLevel(0);
     CHECK(tuned != original);
     CHECK(restored == original);
+}
+
+namespace {
+
+// componentData 시험 레벨이다.
+constexpr uint64 ComponentDataLevelId = 5205;
+constexpr uint8 CookPayloadBytes[] = {0x41, 0x42};
+// 시험 레벨의 componentData 행 수와 그 형 수다(payload Component 둘·hook Actor 하나).
+constexpr usize CookDataRows = 3;
+constexpr uint32 CookDataTypes = 2;
+
+// 메시지에 needle이 든 로그 수를 센다.
+class CookDataLogCounter final : public RuntimeLogSink {
+public:
+    explicit CookDataLogCounter(const char* text) noexcept : needle(text) {
+    }
+
+    Result<void> Write(const LogEvent& event) noexcept override {
+        const usize bytes = strlen(needle);
+        const StringView text = event.message;
+        for (usize start = 0; start + bytes <= text.ByteCount(); ++start) {
+            if (memcmp(text.Data() + start, needle, bytes) == 0) {
+                ++count;
+                break;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    const char* needle = nullptr;
+    uint32 count = 0;
+};
+
+// 시험 구간 동안 쿠커 없는 행 Info를 센다.
+struct CookDataLogs {
+    CookDataLogs() noexcept
+        : uncooked("has no cooker"), logs(logAllocator, Config()), installed(logs) {
+        started = logs.Start().IsOk() && logs.AddSink(uncooked).IsOk();
+    }
+
+    static LogSystemConfig Config() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Debug;
+        return config;
+    }
+
+    void Pump() noexcept {
+        (void)logs.Pump();
+    }
+
+    CookDataLogCounter uncooked;
+    SystemAllocator logAllocator;
+    LogSystem logs;
+    LogInstallScope installed;
+    bool started = false;
+};
+
+bool SetCookPayload(World& world, ObjectHandle component) noexcept {
+    auto set = world.With<world_fixture::NativePayloadComponent>(
+        component, [](world_fixture::NativePayloadComponent& value) noexcept {
+            return value.payload.TryAppend(
+                Span<const uint8>(CookPayloadBytes, sizeof(CookPayloadBytes)));
+        });
+    return set.IsOk();
+}
+
+} // namespace
+
+// 에디터 componentData 행(native 편집 데이터 —
+// Docs/Design/LevelPackage/07-ComponentData.ko.md 7.4절 TNR13a)은 쿠커가 없어 쿠킹 패키지에 실리지
+// 않는다: 행 형마다 Info 하나, 쿠킹 패키지 bulk는 본문 하나뿐이고 에디터 행은 그대로다.
+TEST(LevelCook_ComponentDataNotCooked) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterWorldTypes(env.modules));
+    REQUIRE(RegisterLevelAssetsTypes(env.modules));
+    REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(env.modules));
+    TempProject root("level-cook-component-data");
+    REQUIRE(root.made);
+    Project project(env.allocator, root.Root());
+    REQUIRE(project.ready && project.Rebuild());
+    AssetTypeHookTable hooks(env.allocator, env.types);
+    auto registration = RegisterLevelAssetHooks(hooks);
+    REQUIRE(registration);
+    EditorPackageSetConfig config = Config(env, project);
+    config.hooks = &hooks;
+    EditorPackageSet set(env.allocator, config);
+    REQUIRE(set.Initialize());
+    AssetDatabaseLock lock;
+    REQUIRE(lock.Acquire(project.layout, 0));
+    auto path = ParseLogicalPath(env.allocator, "/Game/Maps/CookedData");
+    REQUIRE(path);
+    REQUIRE(
+        NewLevelAsset(env.allocator, set, env.types, path.Value(), FixedId(ComponentDataLevelId)));
+    {
+        WorldDesc desc;
+        desc.name = "LevelCookComponentData";
+        desc.kind = WorldKind::Editor;
+        desc.context = {0x4c434b44ull, 1};
+        desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        auto made = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
+        REQUIRE(made);
+        World& world = *made.Value();
+        REQUIRE(world.Initialize());
+        auto opened = OpenLevel(env.allocator, set, world, FixedId(ComponentDataLevelId));
+        REQUIRE(opened);
+        SpawnParams params;
+        params.level = opened.Value().level;
+        auto holder = world.SpawnActorDeferred<SaveActor>(params);
+        REQUIRE(holder);
+        auto first = world.AddComponent<world_fixture::NativePayloadComponent>(holder.Value());
+        auto second = world.AddComponent<world_fixture::NativePayloadComponent>(holder.Value());
+        REQUIRE(first && second);
+        REQUIRE(SetCookPayload(world, first.Value()) && SetCookPayload(world, second.Value()));
+        REQUIRE(world.FinishSpawning(holder.Value()));
+        REQUIRE(world.SpawnActor<world_fixture::NativePayloadActor>(params));
+        REQUIRE(SaveLevel(env.allocator, set, lock, world, opened.Value().level,
+                          FixedId(ComponentDataLevelId)));
+    }
+
+    ObjectRegistry& registry = set.Registry();
+    const EditorPackageInfo* info = set.Find(FixedId(ComponentDataLevelId));
+    REQUIRE(info != nullptr);
+    const ObjectHandle package = info->package;
+    auto representative = registry.FindChild(set.Access(), package, StringView());
+    REQUIRE(representative);
+    const LevelAsset* asset = Pointer<LevelAsset>(registry, representative.Value());
+    REQUIRE(asset != nullptr && asset->componentData.Size() == CookDataRows);
+    auto entry = project.index.FindById(FixedId(ComponentDataLevelId));
+    REQUIRE(entry);
+
+    TargetProfile profile(env.allocator);
+    REQUIRE(profile.id.TryAssign("Windows"));
+    uint64 opens = 0;
+    EditorDependencyOpener opener(set, opens);
+    LevelCookProcessor processor(env.allocator);
+    CookOutput out(env.allocator);
+    CookContext context;
+    context.allocator = &env.allocator;
+    context.registry = &registry;
+    context.access = registry.OwnerAccess();
+    context.package = package;
+    context.entry = entry.Value();
+    context.index = &project.index;
+    context.hooks = &hooks;
+    context.profile = &profile;
+    context.cookerVersion = 1;
+    context.bulkSource = info->store;
+    context.sink = &out.sink;
+    context.sidecar = &out.sidecar;
+    context.failure = &out.failure;
+    context.dependencies = &opener;
+    context.warnings = &out.warnings;
+    CookDataLogs logs;
+    REQUIRE(logs.started);
+    REQUIRE(processor.Cook(context));
+    logs.Pump();
+    CHECK(logs.uncooked.count == CookDataTypes);
+
+    PackageReadOptions read;
+    auto contents = ReadPackage(env.allocator, out.sink.Bytes(), read);
+    REQUIRE(contents);
+    // 본문 하나다(행 bulk가 실렸다면 행마다 하나가 더 있다).
+    CHECK(contents.Value().bulkEntries.Size() == 1);
+    asset = Pointer<LevelAsset>(registry, representative.Value());
+    REQUIRE(asset != nullptr);
+    CHECK(asset->componentData.Size() == CookDataRows);
 }
 
 } // namespace level_cook_tests_file
