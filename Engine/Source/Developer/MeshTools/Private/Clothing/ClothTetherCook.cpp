@@ -482,6 +482,14 @@ Result<void> BuildClothTethers(Span<const Vec3> positions, Span<const uint32> in
         }
     }
 
+    // UE는 거리가 모두 FLT_MAX 이상(NaN·inf)이면 check로 멈춘다 — 입구에서 거부한다.
+    for (const Vec3& position : positions) {
+        if (!math::IsFinite(position.x) || !math::IsFinite(position.y) ||
+            !math::IsFinite(position.z)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
     if (!ClothNeedsTethers(config)) {
         return Result<void>::Success();
     }

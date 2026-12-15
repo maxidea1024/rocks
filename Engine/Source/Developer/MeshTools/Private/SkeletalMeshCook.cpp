@@ -200,7 +200,11 @@ Result<void> CopyLodShape(const SkinnedRenderLod& source, SkinnedRenderLod& out)
         return copied;
     }
 
-    return out.skinWeightProfiles.TryAppend(source.skinWeightProfiles.View());
+    if (auto copied = out.skinWeightProfiles.TryAppend(source.skinWeightProfiles.View()); !copied) {
+        return copied;
+    }
+
+    return out.clothSections.TryAppend(source.clothSections.View());
 }
 
 // 메시 객체 renderData와 같은 모양의 값(머리 쓰기용 — data는 크기만)을 만든다.
@@ -224,8 +228,8 @@ Result<void> ShapeOf(const CookedMesh& cooked, SkeletalMeshRenderData& out) noex
     return Result<void>::Success();
 }
 
-// 장치 없는 프로파일: stream·data를 비운다(섹션·정점 수·bounds·bone map·필요 본·이름은 남는다 —
-// 6.7.1절 7).
+// 장치 없는 프로파일: stream·data를 비운다(섹션·정점 수·bounds·bone map·필요 본·이름·천 섹션
+// 값은 남는다 — 6.7.1절 7, Docs/Design/ClothSimulation 7.7.4절).
 void StripStreams(SkinnedRenderLod& lod) noexcept {
     lod.data = BulkDataRef{};
     lod.positions = MeshRenderStream{};
@@ -245,6 +249,10 @@ void StripStreams(SkinnedRenderLod& lod) noexcept {
     for (SkinnedMorphTarget& target : lod.morphTargets) {
         target.deltaCount = 0;
         target.deltas = MeshRenderStream{};
+    }
+
+    for (SkinnedClothSection& cloth : lod.clothSections) {
+        cloth.mappings = MeshRenderStream{};
     }
 }
 
@@ -674,7 +682,8 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
             if (auto packed = PackSkinnedMeshLod(
                     built, inputs[index].build, packSections[index].View(),
                     inputs[index].materialMap.View(), static_cast<uint32>(slots.Size()), color,
-                    profileNames.View(), morphNames.View(), lod.bytes, lod.lod);
+                    profileNames.View(), morphNames.View(), Span<const SkinnedClothSectionPack>(),
+                    lod.bytes, lod.lod);
                 !packed) {
                 return CookFail(context, AssetDiagnosticCode::None, packed.Error(), index);
             }

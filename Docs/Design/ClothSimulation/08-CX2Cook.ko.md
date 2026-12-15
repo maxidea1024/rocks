@@ -41,6 +41,7 @@
 - `useGeodesicDistance`면 geodesic, 아니면 Euclidean 한쪽만 만든다.
 - map 고르기(UE `CalculateTethers` — `ClothPhysicalMeshData.cpp:238–274`): TetherEndsMask가 있으면 그것을, 없고 MaxDistance가 있으면 그것을 쓴다. UE는 TetherEndsMask를 MaxDistance 자리에 넣는 4인자 함수를 부른다 — 고정 판정도 그 map으로 한다.
 - 둘 다 없거나 고른 map의 값 수 ≠ 정점 수면 tether가 없다(`:64–68`).
+- 위치에 유한하지 않은 성분이 있으면 `InvalidArgument`다. UE는 거리가 모두 FLT_MAX 이상이면 `check`로 멈춘다(`:449`) — Rocks는 입구에서 거부한다(리뷰 반영).
 
 **입력 정리**(`:207–252`). 문턱 τ = 0.1(`KinematicDistanceThreshold` — `ClothTetherData.h`).
 
@@ -103,6 +104,8 @@ UE `ClothingMeshUtils::GenerateMeshToMeshVertData`(`CRC/Private/Utils/ClothingMe
 
 **원천 index가 비었거나 대상 위치가 비면** 빈 결과다(`:692–695`). 대상 삼각형이 없어도 계산은 진행된다(최대 변 길이가 모두 0).
 
+**입력 검증.** 대상 위치·법선·tangent와 원천 위치에 유한하지 않은 성분이 있으면 `InvalidArgument`다. UE는 최근접 삼각형을 못 찾으면 `check`로 멈춘다(`:296·784`) — Rocks는 입구에서 거부한다(리뷰 반영).
+
 **준비**
 
 - **평균 법선**(`ComputeAveragedNormals` — `:178–209`).
@@ -111,18 +114,20 @@ UE `ClothingMeshUtils::GenerateMeshToMeshVertData`(`CRC/Private/Utils/ClothingMe
 - **대상 tangent가 없으면** 법선의 `FindBestAxisVectors` 첫 축이다(`Core/Public/Math/Vector.h:2278–`).
   - |z|가 |x|와 |y| 둘보다 크면 (1, 0, 0), 아니면 (0, 0, 1)이다.
   - 거기서 법선 방향을 빼고 `GetSafeNormal`한다.
-- **대상 정점별 최대 변 길이**(`GetMaxEdgeLengths` — `:147–176`).
+- **대상 정점별 최대 변 길이**(`GetMaxEdgeLengths` — `:147–176`). UE BVH 후보 상자에만 쓰이므로 영향 하나를 전수로 찾는 Rocks는 계산하지 않는다(대상 삼각형은 범위 검증만 한다).
 
 **가장 가까운 삼각형**(`GetBestTriangleBaseIndex` — `:293–327`)
 
 - 모든 원천 삼각형을 번호 오름차순으로 본다.
 - `ClosestPointOnTriangleToPoint`(double — `Core/Private/Math/UnrealMath.cpp:2183`)까지 거리²가 엄격히 작을 때 바꾼다.
 - UE는 삼각형이 100개를 넘으면 BVH 후보(`FindCandidateTriangles` — `:93–145`, 처음 상자 반 크기는 그 정점의 최대 변 길이 — `:783`·FixZero `:637`)만 본다. 후보 상자를 가장 가까운 후보 거리만큼 늘리므로 전역 최근접은 늘 후보 안에 들어 결과는 전수와 같다. 같은 거리일 때의 순서만 다를 수 있다(CXD16).
+- 이 동률은 드물지 않다. UE sim 메시는 렌더 정점을 용접해 만들므로, 렌더 정점이 sim 정점 자리에 있으면 이웃 삼각형 4–6개가 거리 0으로 같다. 위치는 같게 복원되지만 고른 삼각형(번호·법선·tangent 칸)은 UE와 다를 수 있다. 그래서 UE 대조(8.8절)는 원천 삼각형이 100개를 넘으면 이 칸의 번호를 비교하지 않고 복원 결과를 비교한다(리뷰 반영).
+- 탐색은 지금 전수다(대상 정점 × 원천 삼각형). 큰 천에서 쿠킹이 느리므로 CX2c가 결과를 바꾸지 않는 가속(후보를 번호 오름차순으로 주는 공간 격자 — 전역 최근접과 같은 거리의 모든 삼각형을 담음)을 넣는다.
 
 **영향 하나**(`SingleSkinningDataForVertex` — `:440–486`)
 
 - 삼각형 (A, B, C), 평균 법선 (NA, NB, NC)를 쓴다.
-- |(B − A) × (C − A)|² < 1e-8(float)이면 퇴화다. 그 정점의 매핑은 모든 칸 0으로 남고 Warning `ClothMappingDegenerate`(detail = 천 번호, 한 번)를 낸다. UE도 0 칸을 남기고 알림만 띄운다(CXD15). 0 칸은 번호 (0, 0, 0)·무게중심 (0, 0, 0)이라 셰이더가 (0, 0, 1)로 읽어 정점이 sim 정점 0에 붙는다 — 로그 문구에 이 결과를 적는다(UE와 같은 한계).
+- |(B − A) × (C − A)|² < 1e-8(float)이면 퇴화다. 그 정점의 매핑은 모든 칸 0으로 남고 Warning `ClothMappingDegenerate`(detail = 천 번호, 한 번)를 낸다. UE도 0 칸을 남기고 알림만 띄운다(CXD15). 0 칸은 번호 (0, 0, 0)·무게중심 (0, 0, 0)이라 셰이더가 (0, 0, 1)로 읽어 정점이 sim 정점 0에 붙는다 — 로그 문구에 이 결과를 적는다(UE와 같은 한계). 단 sim 정점 0이 고정(MaxDistance ≤ 0.1)이면 세 번호가 모두 고정이라 비율 칸이 0xFFFF(skin만 — `:765·821`)이고, 정점은 sim이 아니라 skin 위치를 쓴다.
 - 위치·위치 + 법선·위치 + tangent를 `GetPointBaryAndDistWithNormals`(아래)로 바꾼다.
 - 번호 셋은 삼각형 정점, 넷째는 0, `weight` 1이다.
 

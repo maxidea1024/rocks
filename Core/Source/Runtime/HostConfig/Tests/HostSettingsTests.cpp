@@ -185,6 +185,38 @@ TEST(HostSettings_ProcessDefaultContext) {
     CHECK(WriteFromAnotherThread() == ErrorCode::NotFound);
 }
 
+// 둘째 호스트 문맥(processDefault = false — ConfigSystem 5.4절 개정 18, Strata STD218)은
+// Initialize·CompleteStartup 되고 프로세스 기본은 첫 문맥 그대로다: 묶음 없는 스레드의 Set은 첫
+// 문맥에 들고 둘째 문맥 값은 그대로다. processDefault가 참인 셋째는 AlreadyExists다.
+TEST(HostSettings_SecondContext) {
+    EngineTree tree;
+    REQUIRE(tree.ready);
+    SystemAllocator allocator;
+    HostSettings first(allocator);
+    HostSettingsOptions options;
+    options.modules = &test::ProcessModules();
+    options.engineDir = tree.EngineDir();
+    REQUIRE(first.Initialize(options));
+    REQUIRE(first.CompleteStartup());
+
+    HostSettings second(allocator);
+    HostSettingsOptions secondOptions = options;
+    secondOptions.processDefault = false;
+    REQUIRE(second.Initialize(secondOptions));
+    REQUIRE(second.CompleteStartup());
+    CHECK(&second.Context() != &first.Context());
+
+    CHECK(WriteFromAnotherThread() == ErrorCode::None);
+    // 둘째 문맥을 Sync하면 이 스레드가 그 문맥에 묶인다 — 묶음 없는 쓰기가 오지 않아 그대로다.
+    REQUIRE(second.Context().Sync());
+    CHECK(LogLevelVar.Get() == LogLevel::Info);
+    REQUIRE(first.Context().Sync());
+    CHECK(LogLevelVar.Get() == LogLevel::Debug);
+
+    HostSettings third(allocator);
+    CHECK(third.Initialize(options).Error() == ErrorCode::AlreadyExists);
+}
+
 // 등록되지 않은 섹션이 있는 엔진 층 파일은 거부되고(진단을 기록한다), 다른 단계는 영향이 없다.
 TEST(HostSettings_RejectedEngineFileReportsFailure) {
     EngineTree tree;

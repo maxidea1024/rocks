@@ -24,12 +24,10 @@ struct ScriptModuleTypeEdge {
 // modules 사이 타입 의존을 모은다. 의존은 기반 클래스(`baseName`의 `<경로>:` 접두), 값 필드·
 // struct 멤버의 대상(`targetId`·`valueTargetId`가 다른 모듈이 선언한 struct·enum), 소유 component
 // 대상(`BytecodeFieldSubobject` 필드의 `targetId`가 다른 모듈 클래스)이다. 객체 참조와
-// `Class<T>`는 의존이 아니다. matrix는 modules.Size()² 칸이고 [a * count + b]가 a → b 증거 번호
-// + 1(없으면 0)이다. 발급 대기(0) ID는 보지 않는다(그 타입은 등록되지 않는다). 실패: 할당 실패
-// OutOfMemory.
+// `Class<T>`는 의존이 아니다. edges는 모듈 쌍마다 하나다(쌍은 hash로 거른다 — 모듈·타입 수에
+// 비례). 발급 대기(0) ID는 보지 않는다(그 타입은 등록되지 않는다). 실패: 할당 실패 OutOfMemory.
 Result<void> CollectScriptModuleTypeEdges(Span<const sparks::BytecodeModule* const> modules,
-                                          Array<ScriptModuleTypeEdge>& edges,
-                                          Array<uint32>& matrix) noexcept;
+                                          Array<ScriptModuleTypeEdge>& edges) noexcept;
 
 // modules의 등록 순서(모듈 번호)다: 의존이 허락하는 한 목록 순서가 앞인 모듈이 먼저인 안정 위상
 // 정렬이다(같은 입력이면 늘 같은 순서 — 공유 사슬의 runtime이 같은 순서로 등록한다). 모듈 단위

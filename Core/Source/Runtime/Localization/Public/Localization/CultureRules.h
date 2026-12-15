@@ -1,0 +1,144 @@
+#pragma once
+
+#include <Core/Containers/Span.h>
+#include <Core/Result.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
+
+// 언어 규칙이다(Docs/Design/Localization 5.5절 "LZ4a 구현 규칙"): 기수·서수 복수 범주와 숫자 표기.
+// 표는 CLDR 49에서 생성했다(CldrRules.generated.h — 정책 cldr-tables). 모든 함수는 전역 상태를
+// 바꾸지 않아 어느 스레드에서 불러도 된다.
+namespace rocks {
+
+class CultureTag;
+
+// 복수 범주다(CLDR 순서 — 서식 문구 plural·selectordinal의 selector 이름은 PluralCategoryName).
+// 예: rules.Cardinal(TextNumber::Signed(2)) == PluralCategory::Few(ru),
+//     PluralCategoryName(PluralCategory::Few) == "few".
+enum class PluralCategory : uint8 {
+    Zero,
+    One,
+    Two,
+    Few,
+    Many,
+    Other
+};
+
+// selector 이름이다("zero" … "other").
+constexpr StringView PluralCategoryName(PluralCategory category) noexcept {
+    switch (category) {
+    case PluralCategory::Zero:
+        return "zero";
+    case PluralCategory::One:
+        return "one";
+    case PluralCategory::Two:
+        return "two";
+    case PluralCategory::Few:
+        return "few";
+    case PluralCategory::Many:
+        return "many";
+    case PluralCategory::Other:
+        break;
+    }
+
+    return "other";
+}
+
+// 실수의 표시 소수 자리 기본 최댓값과 받는 최댓값이다.
+inline constexpr uint8 DefaultTextNumberMaxFractionDigits = 3;
+inline constexpr uint8 MaxTextNumberFractionDigits = 15;
+
+// 서식에 쓰는 숫자다. 정수는 그대로, 실수는 표시할 소수 자리와 함께 보관한다(CLDR 피연산자
+// v·f를 정하려고 — 1.0을 minFractionDigits 1로 쓰면 "1.0"이고 en 기수 other다).
+// minFractionDigits ≤ maxFractionDigits ≤ MaxTextNumberFractionDigits를 어기면 쓰는 함수가
+// 계약 위반(Fatal)이다.
+//
+// 사용 예:
+//   const TextNumber count = TextNumber::Signed(21);
+//   const TextNumber ratio = TextNumber::Real(0.25);  // 소수 0–3자리
+struct TextNumber {
+    enum class Kind : uint8 {
+        SignedInteger,
+        UnsignedInteger,
+        Real
+    };
+
+    Kind kind = Kind::SignedInteger;
+    int64 signedValue = 0;
+    uint64 unsignedValue = 0;
+    double realValue = 0.0;
+    uint8 minFractionDigits = 0;
+    uint8 maxFractionDigits = DefaultTextNumberMaxFractionDigits;
+
+    static constexpr TextNumber Signed(int64 value) noexcept {
+        TextNumber number;
+        number.kind = Kind::SignedInteger;
+        number.signedValue = value;
+        return number;
+    }
+
+    static constexpr TextNumber Unsigned(uint64 value) noexcept {
+        TextNumber number;
+        number.kind = Kind::UnsignedInteger;
+        number.unsignedValue = value;
+        return number;
+    }
+
+    static constexpr TextNumber Real(double value) noexcept {
+        TextNumber number;
+        number.kind = Kind::Real;
+        number.realValue = value;
+        return number;
+    }
+};
+
+// 한 언어의 규칙이다: CLDR 생성 표의 숫자 profile·기수 묶음·서수 묶음을 가리키는 색인 셋이라
+// 할당하지 않고 복사가 싸며 여러 스레드에서 같이 써도 된다. 값은 Find·Root로만 만든다.
+//
+// 사용 예:
+//   auto rules = CultureRules::Find(CultureTag::Parse("ru").Value());
+//   rules.Value().Cardinal(TextNumber::Signed(21));       // One
+//   String out(allocator);
+//   rules.Value().FormatNumber(TextNumber::Real(1234.5), true, out);  // "1 234,5"
+class ROCKS_LOCALIZATION_API CultureRules {
+public:
+    // culture의 규칙이다. 숫자 profile은 부모 사슬(BuildCultureChain) 단계 순서로, 기수·서수
+    // 묶음은 확장형에서 subtag를 하나씩 떼고 마지막에 언어만으로 찾는다(ICU PluralRules와 같다 —
+    // pt-AO는 pt 규칙, hi-Latn은 hi 규칙). 없으면 root(other만 — CLDR과 같다)다.
+    // 예: Find(CultureTag::Parse("pt-AO").Value()).Value().Cardinal(TextNumber::Signed(0)) == One.
+    // 오류: 빈 태그·pseudo 태그 InvalidArgument(pseudo는 원문 언어 규칙을 쓴다), 숫자 profile이
+    // 사슬에 없음 NotFound(넣은 CLDR modern 범위 밖 언어 — 쓰는 쪽이 Root를 쓰고 알린다), 사슬
+    // 오류(표에 없는 언어 Unsupported, CapacityExceeded) 그대로.
+    static Result<CultureRules> Find(const CultureTag& culture) noexcept;
+
+    // CLDR root(und)다: latn 숫자, 소수점 ".", 묶음 ",", 음수 "-", 묶음 3·3, 최소 묶음 1, 기수·서수
+    // other만. 예: Root().FormatNumber(TextNumber::Real(-1234.5), true, out) → "-1,234.5".
+    static CultureRules Root() noexcept;
+
+    // 기수(plural)·서수(selectordinal) 범주다. FormatNumber와 같은 반올림 결과(보이는 값)로 고른다.
+    // NaN·무한대는 Other다. 예(en): Cardinal(Real(1.0))는 One("1"), 소수 1자리로 보이면
+    // Other("1.0"), Ordinal(Signed(22))는 Two.
+    PluralCategory Cardinal(const TextNumber& value) const noexcept;
+    PluralCategory Ordinal(const TextNumber& value) const noexcept;
+
+    // value를 이 언어 표기로 out에 덧붙인다. grouping이 거짓이면 묶음 기호가 없다(::group-off).
+    // 실패하지 않는다(out의 할당 실패는 Fatal — 4.8절).
+    void FormatNumber(const TextNumber& value, bool grouping, String& out) const noexcept;
+
+    // 그 묶음에 있는 범주다(Zero → Other 순, Other는 늘 있다). 정적 표를 가리킨다.
+    Span<const PluralCategory> CardinalCategories() const noexcept;
+    Span<const PluralCategory> OrdinalCategories() const noexcept;
+
+    bool operator==(const CultureRules&) const noexcept = default;
+
+private:
+    CultureRules(uint16 numbers, uint16 cardinal, uint16 ordinal) noexcept
+        : numbers_(numbers), cardinal_(cardinal), ordinal_(ordinal) {
+    }
+
+    uint16 numbers_;
+    uint16 cardinal_;
+    uint16 ordinal_;
+};
+
+} // namespace rocks

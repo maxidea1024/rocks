@@ -144,6 +144,9 @@ struct SourceScene {
         config.engineConfigDirectory = "Engine/Config";
         config.projectConfigDirectory = "Config";
         config.cookedBy = TestEngineVersion;
+        // 메모리 파일 시스템·셸과 같은 처리기 표라 Inline이다(22.4.2 1 — Thread 시험은
+        // ThreadScene).
+        config.prepareMode = EditorPrepareMode::Inline;
         return config;
     }
 

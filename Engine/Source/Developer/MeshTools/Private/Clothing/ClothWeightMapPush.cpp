@@ -1,11 +1,15 @@
 #include <MeshTools/Clothing/ClothWeightMapPush.h>
 
+#include <Base/TypeTraits.h>
+
 namespace rocks {
 
 namespace {
 
 // 대상 열거의 값 범위다(uint8 — None 0은 넣지 않는다).
 constexpr uint32 ClothWeightTargetValueCount = 256;
+static_assert(IsSameV<UnderlyingTypeT<ClothWeightTarget>, uint8>,
+              "ClothWeightTargetValueCount assumes a uint8 ClothWeightTarget");
 
 } // namespace
 

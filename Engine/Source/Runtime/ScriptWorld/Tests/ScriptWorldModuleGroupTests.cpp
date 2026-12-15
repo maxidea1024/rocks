@@ -511,7 +511,8 @@ TEST(ScriptWorld_ModuleGroupForeignField) {
 }
 
 // 묶음 뒤 모듈(A — 먼저 등록한 B 다음)의 등록이 실패하면 B의 등록도 되돌린다: 클래스 수·
-// TypeRegistry가 그대로이고 session 목록에도 넣지 않는다(링크한 모듈은 runtime에 남는다 — Warning).
+// TypeRegistry가 그대로이고 session 목록에도 넣지 않는다. 링크도 빠지므로(Warning) 고친 묶음을 같은
+// session(같은 runtime)에 다시 더할 수 있다(리뷰 S1).
 TEST(ScriptWorld_ModuleGroupRegistrationRollback) {
     Logs logs;
     Fixture fixture;
@@ -526,7 +527,16 @@ TEST(ScriptWorld_ModuleGroupRegistrationRollback) {
     CHECK(fixture.session.Runtime()->ClassCount() == 0);
     CHECK(!fixture.types.Acquire(BaseType));
     CHECK(!fixture.types.Acquire(HeroType));
+    CHECK(fixture.session.Runtime()->ModuleCount() == 0);
     CHECK(logs.Contains("could not be registered"));
+    CHECK(logs.Contains("the modules were removed from the runtime"));
+
+    const sparks::BytecodeModule* fixed[2] = {};
+    fixture.Group(fixture.mutual, fixed);
+    REQUIRE(fixture.Add(fixture.session, fixed, 2));
+    CHECK(fixture.session.ModuleCount() == 2);
+    CHECK(fixture.session.Runtime()->ModuleCount() == 2);
+    CHECK(fixture.HeroRuns());
 }
 
 // 의존 없는 두 모듈은 목록 순서 그대로 들어간다(안정 위상 정렬 — 같은 입력이면 같은 순서).
@@ -580,39 +590,18 @@ TEST(ScriptWorld_ModuleGroupTravelTail) {
     CHECK(fixture.session.Runtime()->ClassCount() == 2);
     REQUIRE(fixture.End(ScriptWorldEnd::Travel));
 
-    // 꼬리 묶음 성공은 새 session에서 본다(실패한 A·B 경로는 링크된 채 이 runtime에 남는다).
-    ScriptSession fresh(fixture.allocator);
+    // 실패한 묶음은 runtime에서도 빠졌으므로 고친 묶음을 같은 runtime의 꼬리로 더하면 다음 묶기가
+    // 등록한다(리뷰 S1).
     const sparks::BytecodeModule* group[2] = {};
     fixture.Group(fixture.mutual, group);
-    {
-        UniquePtr<World> first;
-        WorldDesc desc;
-        desc.name = "Fresh";
-        desc.context = {0x46524553ull, 1};
-        desc.timeStep = {Frame, 0.25, 8};
-        desc.subsystems = ScriptOnly;
-        desc.outerSubsystems = {&FindSession, &fresh};
-        auto made =
-            UniquePtr<World>::TryMake(fixture.allocator, fixture.allocator, fixture.types, desc);
-        REQUIRE(made);
-        first = Move(made.Value());
-        REQUIRE(first->Initialize());
-        REQUIRE(first->Shutdown());
-        REQUIRE(fresh.EndWorld(*first, ScriptWorldEnd::Travel));
-        REQUIRE(
-            fresh.AddModules(Span<const sparks::BytecodeModule* const>(group, 2), fixture.reason));
-        desc.context = {0x46524553ull, 2};
-        auto second =
-            UniquePtr<World>::TryMake(fixture.allocator, fixture.allocator, fixture.types, desc);
-        REQUIRE(second);
-        REQUIRE(second.Value()->Initialize());
-        CHECK(fresh.Runtime()->ClassCount() == 2);
-        CHECK(PathIs(fresh.Runtime()->ModuleAt(0), "B"));
-        REQUIRE(second.Value()->Shutdown());
-        REQUIRE(fresh.EndWorld(*second.Value()));
-    }
-
-    CHECK(fresh.Close().IsOk());
+    REQUIRE(fixture.Add(fixture.session, group, 2));
+    REQUIRE(fixture.Open(4));
+    ScriptRuntime* runtime = fixture.session.Runtime();
+    CHECK(runtime->ClassCount() == 4);
+    REQUIRE(runtime->ModuleCount() == 4);
+    CHECK(PathIs(runtime->ModuleAt(2), "B"));
+    CHECK(PathIs(runtime->ModuleAt(3), "A"));
+    CHECK(fixture.HeroRuns());
 }
 
 // reload가 더하는 순환 묶음은 같은 순서 계산으로 등록한다(B 먼저). 남는 모듈의 의존 방향이

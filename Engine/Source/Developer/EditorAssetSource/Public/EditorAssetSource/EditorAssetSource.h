@@ -131,8 +131,9 @@ struct EditorAssetSourceConfig {
     void* clockContext = nullptr;
     // 원천이 소유하는 메모리의 allocator다(null이면 모듈 기본 allocator — 시험의 실패 주입용).
     Allocator* allocator = nullptr;
-    // 준비 방식이다(AS5f3c 전까지 기본 Inline).
-    EditorPrepareMode prepareMode = EditorPrepareMode::Inline;
+    // 준비 방식이다(기본 Thread — 셸. Inline은 결정적 순서가 필요한 시험·스레드를 만들 수 없는
+    // 도구, 22.4.2 1).
+    EditorPrepareMode prepareMode = EditorPrepareMode::Thread;
     // Thread 방식의 스레드 시작 경계다(null이면 platform::Thread::Start).
     EditorPrepareLauncher launch = nullptr;
     void* launchContext = nullptr;
