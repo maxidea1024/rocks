@@ -2,6 +2,7 @@
 #include "../../AssetDatabase/Tests/AssetDatabaseTestSupport.h"
 #include "SkinnedMeshTestSupport.h"
 
+#include <Mesh/Tests/NoClothingTestData.h>
 #include <AssetNugget/NuggetCache.h>
 #include <AssetNugget/NuggetCacheSettings.h>
 #include <AssetNugget/NuggetScc.h>
@@ -41,13 +42,6 @@ using rocks::test::mesh_cook_nugget_test::NuggetScene;
 using graphics::VertexFormat;
 using rocks::asset_database_test::TempProject;
 using namespace rocks::skinned_mesh_test;
-
-// 천 없는 메시의 천 데이터다(렌더 검증 인자 — Docs/Design/ClothSimulation 7.7.4절).
-const StructRefArray<ClothingData>& NoClothing() noexcept {
-    static SystemAllocator allocator;
-    static const StructRefArray<ClothingData> empty(allocator);
-    return empty;
-}
 
 namespace {
 
@@ -325,7 +319,8 @@ const SkeletalMesh* CookAndLoad(CookScene& scene, const SkeletalMeshCookProcesso
             bytes = read.Value();
         }
 
-        if (!ValidateSkinnedRenderLodBulk(lod, static_cast<uint32>(index), NoClothing(), bytes)) {
+        if (!ValidateSkinnedRenderLodBulk(lod, static_cast<uint32>(index), mesh_test::NoClothing(),
+                                          bytes)) {
             return nullptr;
         }
     }

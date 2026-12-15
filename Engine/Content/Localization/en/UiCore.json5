@@ -4,6 +4,282 @@
   "culture": "en",
   "domain": "UiCore",
   "texts": {
+    "KeyChord.Alt": {
+      "source": "Alt"
+    },
+    "KeyChord.Appender": {
+      "source": "+",
+      "note": "Separator written after each held modifier key."
+    },
+    "KeyChord.Command": {
+      "source": "Cmd"
+    },
+    "KeyChord.Control": {
+      "source": "Ctrl"
+    },
+    "KeyChord.Format": {
+      "source": "{Modifiers}{Key}",
+      "note": "A shortcut: held modifier keys, then the key name."
+    },
+    "KeyChord.Gamepad.Back": {
+      "source": "Gamepad Special Left"
+    },
+    "KeyChord.Gamepad.DPadDown": {
+      "source": "Gamepad D-pad Down"
+    },
+    "KeyChord.Gamepad.DPadLeft": {
+      "source": "Gamepad D-pad Left"
+    },
+    "KeyChord.Gamepad.DPadRight": {
+      "source": "Gamepad D-pad Right"
+    },
+    "KeyChord.Gamepad.DPadUp": {
+      "source": "Gamepad D-pad Up"
+    },
+    "KeyChord.Gamepad.East": {
+      "source": "Gamepad Face Button Right"
+    },
+    "KeyChord.Gamepad.LeftShoulder": {
+      "source": "Gamepad Left Shoulder"
+    },
+    "KeyChord.Gamepad.LeftThumb": {
+      "source": "Gamepad Left Thumbstick Button"
+    },
+    "KeyChord.Gamepad.North": {
+      "source": "Gamepad Face Button Top"
+    },
+    "KeyChord.Gamepad.RightShoulder": {
+      "source": "Gamepad Right Shoulder"
+    },
+    "KeyChord.Gamepad.RightThumb": {
+      "source": "Gamepad Right Thumbstick Button"
+    },
+    "KeyChord.Gamepad.South": {
+      "source": "Gamepad Face Button Bottom"
+    },
+    "KeyChord.Gamepad.Start": {
+      "source": "Gamepad Special Right"
+    },
+    "KeyChord.Gamepad.West": {
+      "source": "Gamepad Face Button Left"
+    },
+    "KeyChord.Key.Apostrophe": {
+      "source": "Apostrophe"
+    },
+    "KeyChord.Key.Back": {
+      "source": "Android Back"
+    },
+    "KeyChord.Key.Backslash": {
+      "source": "Backslash"
+    },
+    "KeyChord.Key.Backspace": {
+      "source": "Backspace"
+    },
+    "KeyChord.Key.CapsLock": {
+      "source": "Caps Lock"
+    },
+    "KeyChord.Key.Comma": {
+      "source": "Comma"
+    },
+    "KeyChord.Key.Delete": {
+      "source": "Delete"
+    },
+    "KeyChord.Key.Down": {
+      "source": "Down"
+    },
+    "KeyChord.Key.End": {
+      "source": "End"
+    },
+    "KeyChord.Key.Enter": {
+      "source": "Enter"
+    },
+    "KeyChord.Key.Equals": {
+      "source": "Equals"
+    },
+    "KeyChord.Key.Escape": {
+      "source": "Escape"
+    },
+    "KeyChord.Key.F1": {
+      "source": "F1"
+    },
+    "KeyChord.Key.F10": {
+      "source": "F10"
+    },
+    "KeyChord.Key.F11": {
+      "source": "F11"
+    },
+    "KeyChord.Key.F12": {
+      "source": "F12"
+    },
+    "KeyChord.Key.F2": {
+      "source": "F2"
+    },
+    "KeyChord.Key.F3": {
+      "source": "F3"
+    },
+    "KeyChord.Key.F4": {
+      "source": "F4"
+    },
+    "KeyChord.Key.F5": {
+      "source": "F5"
+    },
+    "KeyChord.Key.F6": {
+      "source": "F6"
+    },
+    "KeyChord.Key.F7": {
+      "source": "F7"
+    },
+    "KeyChord.Key.F8": {
+      "source": "F8"
+    },
+    "KeyChord.Key.F9": {
+      "source": "F9"
+    },
+    "KeyChord.Key.Home": {
+      "source": "Home"
+    },
+    "KeyChord.Key.Insert": {
+      "source": "Insert"
+    },
+    "KeyChord.Key.Left": {
+      "source": "Left"
+    },
+    "KeyChord.Key.LeftAlt": {
+      "source": "Left Alt"
+    },
+    "KeyChord.Key.LeftBracket": {
+      "source": "Left Bracket"
+    },
+    "KeyChord.Key.LeftControl": {
+      "source": "Left Ctrl"
+    },
+    "KeyChord.Key.LeftShift": {
+      "source": "Left Shift"
+    },
+    "KeyChord.Key.LeftSuper": {
+      "source": "Left Cmd"
+    },
+    "KeyChord.Key.Minus": {
+      "source": "Hyphen"
+    },
+    "KeyChord.Key.Numpad0": {
+      "source": "Num 0"
+    },
+    "KeyChord.Key.Numpad1": {
+      "source": "Num 1"
+    },
+    "KeyChord.Key.Numpad2": {
+      "source": "Num 2"
+    },
+    "KeyChord.Key.Numpad3": {
+      "source": "Num 3"
+    },
+    "KeyChord.Key.Numpad4": {
+      "source": "Num 4"
+    },
+    "KeyChord.Key.Numpad5": {
+      "source": "Num 5"
+    },
+    "KeyChord.Key.Numpad6": {
+      "source": "Num 6"
+    },
+    "KeyChord.Key.Numpad7": {
+      "source": "Num 7"
+    },
+    "KeyChord.Key.Numpad8": {
+      "source": "Num 8"
+    },
+    "KeyChord.Key.Numpad9": {
+      "source": "Num 9"
+    },
+    "KeyChord.Key.NumpadAdd": {
+      "source": "Num +"
+    },
+    "KeyChord.Key.NumpadDecimal": {
+      "source": "Num ."
+    },
+    "KeyChord.Key.NumpadDivide": {
+      "source": "Num /"
+    },
+    "KeyChord.Key.NumpadEnter": {
+      "source": "Num Enter"
+    },
+    "KeyChord.Key.NumpadMultiply": {
+      "source": "Num *"
+    },
+    "KeyChord.Key.NumpadSubtract": {
+      "source": "Num -"
+    },
+    "KeyChord.Key.PageDown": {
+      "source": "Page Down"
+    },
+    "KeyChord.Key.PageUp": {
+      "source": "Page Up"
+    },
+    "KeyChord.Key.Pause": {
+      "source": "Pause"
+    },
+    "KeyChord.Key.Period": {
+      "source": "Period"
+    },
+    "KeyChord.Key.Right": {
+      "source": "Right"
+    },
+    "KeyChord.Key.RightAlt": {
+      "source": "Right Alt"
+    },
+    "KeyChord.Key.RightBracket": {
+      "source": "Right Bracket"
+    },
+    "KeyChord.Key.RightControl": {
+      "source": "Right Ctrl"
+    },
+    "KeyChord.Key.RightShift": {
+      "source": "Right Shift"
+    },
+    "KeyChord.Key.RightSuper": {
+      "source": "Right Cmd"
+    },
+    "KeyChord.Key.Semicolon": {
+      "source": "Semicolon"
+    },
+    "KeyChord.Key.Slash": {
+      "source": "Slash"
+    },
+    "KeyChord.Key.Space": {
+      "source": "Space Bar"
+    },
+    "KeyChord.Key.Tab": {
+      "source": "Tab"
+    },
+    "KeyChord.Key.Up": {
+      "source": "Up"
+    },
+    "KeyChord.Modifiers": {
+      "source": "{Mod1}{Appender1}{Mod2}{Appender2}{Mod3}{Appender3}{Mod4}{Appender4}",
+      "note": "Held modifier keys in order; empty slots are blank."
+    },
+    "KeyChord.Mouse.Left": {
+      "source": "Left Mouse Button"
+    },
+    "KeyChord.Mouse.Middle": {
+      "source": "Middle Mouse Button"
+    },
+    "KeyChord.Mouse.Right": {
+      "source": "Right Mouse Button"
+    },
+    "KeyChord.Mouse.X1": {
+      "source": "Thumb Mouse Button"
+    },
+    "KeyChord.Mouse.X2": {
+      "source": "Thumb Mouse Button 2"
+    },
+    "KeyChord.Option": {
+      "source": "Option"
+    },
+    "KeyChord.Shift": {
+      "source": "Shift"
+    },
     "UiCore.ToolBarWrapButton.ToolTip": {
       "source": "Click to expand toolbar"
     }

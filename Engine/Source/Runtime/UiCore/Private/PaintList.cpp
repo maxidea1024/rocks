@@ -98,6 +98,13 @@ PaintDistanceField DistanceFieldOutlineAtScale(const PaintDistanceField& fill, f
                                  outline);
 }
 
+// 거리장 글리프 상자의 배치 변환이다. skew가 있으면 기준선(펜 위치 y)을 축으로 shear한다(UE
+// ElementBatcher 3793–3801행 — x += skew × 기준선 위 높이, Docs/Design/UiToolkit 49.2절 UO1b3).
+// 거리장은 기울이지 않고 만들므로 정점이 기울인다.
+AffineTransform2D DistanceFieldGlyphPlacement(Vec2 position, float baseline, float skew) noexcept {
+    return {1, -skew, 0, 1, position.x + skew * (baseline - position.y), position.y};
+}
+
 constexpr LogCategory LogUiPaintList{"UiCore.PaintList"};
 
 // 거리장 계약 위반 누계다(프로세스 전체). 같은 글자를 프레임마다 다시 기록하므로 첫 위반만 Error로
@@ -289,16 +296,31 @@ Result<void> PaintList::TryAddBox(const PaintBox& box) noexcept {
 Result<void> PaintList::TryAddGlyphRun(const Geometry& geometry, Span<const PaintGlyph> glyphs,
                                        LinearColor color, int32 layer,
                                        bool useGlyphColor) noexcept {
+    // 중간 글리프에서 실패하면(resolver 계약 위반 등) 앞서 기록한 글리프도 되돌린다(run 전체가
+    // 기록되거나 하나도 기록되지 않는다).
+    const RecordMark mark = Mark();
     Geometry spaced;
-    return RecordGlyphRun(Spaced(geometry, spaced), glyphs, color, layer, useGlyphColor);
+    auto recorded = RecordGlyphRun(Spaced(geometry, spaced), glyphs, color, layer, useGlyphColor);
+    if (!recorded) {
+        Rewind(mark);
+    }
+
+    return recorded;
 }
 
 Result<void> PaintList::TryAddGlyphOutlineRun(const Geometry& geometry,
                                               Span<const PaintGlyph> glyphs,
                                               const PaintGlyphOutline& outline, LinearColor color,
                                               int32 layer, GlyphOutlineMissing missing) noexcept {
+    const RecordMark mark = Mark();
     Geometry spaced;
-    return RecordGlyphOutlineRun(Spaced(geometry, spaced), glyphs, outline, color, layer, missing);
+    auto recorded =
+        RecordGlyphOutlineRun(Spaced(geometry, spaced), glyphs, outline, color, layer, missing);
+    if (!recorded) {
+        Rewind(mark);
+    }
+
+    return recorded;
 }
 
 Result<void> PaintList::TryAddBrushRegion(const Geometry& geometry, const Brush& brush,
@@ -435,7 +457,8 @@ Result<void> PaintList::RecordGlyphRun(const Geometry& geometry, Span<const Pain
     for (const PaintGlyph& glyph : glyphs) {
         if (!glyph.position.IsFinite() || !glyph.size.IsFinite() || glyph.size.x < 0 ||
             glyph.size.y < 0 || !glyph.uv.IsValid() || !tint(glyph.tint).IsFinite() ||
-            !IsDrawableDistanceField(glyph.distanceField)) {
+            !IsDrawableDistanceField(glyph.distanceField) || !glyph.source.penOffset.IsFinite() ||
+            !math::IsFinite(glyph.source.skew)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -516,7 +539,13 @@ Result<void> PaintList::RecordGlyphRun(const Geometry& geometry, Span<const Pain
             position.y += (math::Round(window.y) - window.y) / render.m11;
         }
 
-        const AffineTransform2D offset{1, 0, 0, 1, position.x, position.y};
+        // 거리장 글리프는 기울임을 정점 shear로 넣는다. 비트맵은 skew로 래스터되어 왔으므로
+        // 그대로 놓는다(두 번 기울지 않게 — 49.2절 UO1b3).
+        const AffineTransform2D offset =
+            field.mode != PaintDistanceFieldMode::None
+                ? DistanceFieldGlyphPlacement(position, (glyph.position + glyph.source.penOffset).y,
+                                              glyph.source.skew)
+                : AffineTransform2D{1, 0, 0, 1, position.x, position.y};
         PaintBox box{geometry.MakeChild(size, offset, {}, {}), tint(glyph.tint), layer};
         box.resource = resource;
         box.uvStart = uv.min;
@@ -545,7 +574,7 @@ Result<void> PaintList::RecordGlyphOutlineRun(const Geometry& geometry,
     for (const PaintGlyph& glyph : glyphs) {
         if (!glyph.position.IsFinite() || !glyph.size.IsFinite() || glyph.size.x < 0 ||
             glyph.size.y < 0 || !glyph.source.penOffset.IsFinite() ||
-            !IsDrawableDistanceField(glyph.distanceField)) {
+            !math::IsFinite(glyph.source.skew) || !IsDrawableDistanceField(glyph.distanceField)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -607,7 +636,9 @@ Result<void> PaintList::RecordGlyphOutlineRun(const Geometry& geometry,
         if (glyph.distanceField.mode != PaintDistanceFieldMode::None &&
             glyph.source.resolver == nullptr) {
             // 외곽선은 따로 래스터하지 않고 같은 사각형에 낮춘 bias로 그린다(UE EmOutlineSize).
-            const AffineTransform2D offset{1, 0, 0, 1, glyph.position.x, glyph.position.y};
+            // 채움과 같은 shear다.
+            const AffineTransform2D offset = DistanceFieldGlyphPlacement(
+                glyph.position, (glyph.position + glyph.source.penOffset).y, glyph.source.skew);
             PaintBox box{geometry.MakeChild(glyph.size, offset, {}, {}), color, layer};
             box.resource = glyph.resource;
             box.uvStart = glyph.uv.min;
@@ -665,7 +696,8 @@ Result<void> PaintList::RecordGlyphOutlineRun(const Geometry& geometry,
             }
 
             const Vec2 position = pen + raster.offset / resolveScale;
-            const AffineTransform2D offset{1, 0, 0, 1, position.x, position.y};
+            const AffineTransform2D offset =
+                DistanceFieldGlyphPlacement(position, pen.y, glyph.source.skew);
             PaintBox box{geometry.MakeChild(raster.size / resolveScale, offset, {}, {}), color,
                          layer};
             box.resource = raster.resource;

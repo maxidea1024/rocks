@@ -126,9 +126,9 @@ Result<void> ReadSkinnedRenderData(const SkeletalMesh& mesh, const Package* pack
         !valid) {
         Log::Warning(LogSkinnedMeshLoad,
                      "Skinned mesh {Mesh} render data is corrupt: {Error} ({Issue}, LOD {Lod}, "
-                     "item {Item})",
+                     "attribute {Attribute}, item {Item})",
                      mesh.Id(), ErrorCodeName(valid.Error()), MeshIssueName(failure.issue),
-                     failure.index, failure.count);
+                     failure.index, failure.attribute, failure.count);
         return valid;
     }
 

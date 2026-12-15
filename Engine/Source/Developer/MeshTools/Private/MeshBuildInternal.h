@@ -281,6 +281,9 @@ struct WeldOptions {
     float uvThreshold = MeshUvsSameThreshold;
     // 용접 뒤 세 렌더 정점 번호가 서로 다르지 않은 삼각형도 뺀다(UE 스킨 빌드).
     bool dropCollapsedTriangles = false;
+    // 용접 후보를 같은 다각형 묶음 삼각형의 wedge로 한정한다(스킨 빌드 — 6.5절 18. 렌더 정점을
+    // 섹션 사이에 공유하지 않는다).
+    bool sameGroupOnly = false;
     // 위 항목이 모두 같을 때 더 비교한다(두 코너 번호 — a는 지금 코너, b는 후보 렌더 정점을 만든
     // 코너). null이면 비교하지 않는다.
     bool (*sameExtra)(const void* context, uint32 a, uint32 b) noexcept = nullptr;
@@ -325,6 +328,15 @@ Result<void> BuildSections(const MeshSource& source, Span<const StringView> slot
                            Span<const MeshBuildSectionInfo> sectionInfo,
                            const VertexBuffers& buffers, Allocator& scratch,
                            StaticMeshBuildResult& result) noexcept;
+
+// 6.5절 18: 렌더 정점 번호를 index 순서(섹션 순서, 섹션 안은 남은 삼각형이 처음 쓰는 순서)로 다시
+// 매기고 index가 쓰지 않는 정점을 버린다. 정점별 결과 값(위치·기저·부호·UV·색)과 buffers의
+// vertexCorners·wedgeVertices(버린 정점은 NoRenderVertex)가 새 번호를 따르고, 섹션 min·max를 새
+// 번호로 고친다. 용접 비교용 보조 배열(tangentY·colorKeys·uvs)은 따르지 않는다(빌드 뒤 쓰지
+// 않는다). sameGroupOnly로 만든 결과면 섹션마다 정점 구간이 이어지고 겹치지 않는다. 오류: 할당
+// 실패.
+Result<void> CompactSectionVertices(Allocator& scratch, VertexBuffers& buffers,
+                                    StaticMeshBuildResult& result) noexcept;
 
 // 5.2절 12단계: 렌더 정점 위치의 상자·구 bounds와 확장.
 MeshBuildBounds ComputeBounds(Span<const Vec3> positions, const Vec3d& positiveExtension,

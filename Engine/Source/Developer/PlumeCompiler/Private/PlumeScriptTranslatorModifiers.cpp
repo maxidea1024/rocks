@@ -95,6 +95,11 @@ bool PlumeScriptTranslator::NoteRead(Name name) noexcept {
 }
 
 bool PlumeScriptTranslator::NoteCommitted(Name name, PlumeTypeId type) noexcept {
+    // 다듬기가 버린 수식 속성은 커밋하지 않는다(06.12.11 PU4e2b).
+    if (Discarded(name)) {
+        return true;
+    }
+
     for (const PlumeScriptAttribute& attribute : written_) {
         if (attribute.name == name) {
             return true;
@@ -196,8 +201,9 @@ uint32 PlumeScriptTranslator::ReadModified(Name name, StringView text, FrontModi
     const bool previous = modifier == FrontModifier::Previous;
     const FrontAttribute* attribute = previous ? FindAttribute(source) : own;
     if (attribute == nullptr) {
-        if (collect_) {
-            // 처음 번역은 layout을 아직 모른다(두 번째 번역이 판정한다).
+        if (collect_ || Discarded(previous ? source : name)) {
+            // 처음 번역은 layout을 아직 모른다(두 번째 번역이 판정한다). 다듬기가 버린 열은 남길
+            // 출력에 닿지 않는다.
             return ZeroValue(PlumePinTypeRef{type, false}, node, pin);
         }
 

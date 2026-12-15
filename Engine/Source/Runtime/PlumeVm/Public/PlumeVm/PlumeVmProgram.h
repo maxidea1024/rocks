@@ -44,6 +44,12 @@ inline constexpr uint16 PlumeVmDiscardOperand = 0xFFFF;
 
 // 외부 함수 flag다(7.10절).
 inline constexpr uint8 PlumeVmExternalRequiresSerial = 0x01;
+// 효과가 없는(순수) 함수다(UE 서명에 bRequiresExecPin 없음). 실행은 보지 않고, 컴파일러 속성
+// 다듬기가 순수하지 않은 호출만 시작점으로 삼는다(06.12.11 PU4e2b).
+inline constexpr uint8 PlumeVmExternalPure = 0x02;
+// 알려진 외부 함수 flag 전부다(그 밖 bit는 CorruptData).
+inline constexpr uint8 PlumeVmExternalKnownFlags =
+    PlumeVmExternalRequiresSerial | PlumeVmExternalPure;
 
 // 거부 사유다(7.11절 규칙 순서).
 enum class PlumeVmLoadError : uint8 {

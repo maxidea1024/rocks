@@ -231,6 +231,10 @@ RichText::ResolvedStyle RichText::Resolve(const RichTextRunStyle& style) const n
         resolved.font.letterSpacing = *style.letterSpacing;
     }
 
+    if (style.skew) {
+        resolved.font.skew = *style.skew;
+    }
+
     resolved.color = style.color;
     resolved.highlight = style.highlight;
     resolved.underline = style.underline && *style.underline;

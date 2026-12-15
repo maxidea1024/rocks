@@ -127,7 +127,7 @@ u32 literal[literalCount]                        상수 bit
 dataSet[dataSetCount]  u16 × 6                   입력 float·int32·half, 출력 float·int32·half component 수
 external[externalCount]
     u16 portSlot, u16 nameBytes, u8 name[nameBytes](UTF-8),
-    u8 inputCount, u8 outputCount, u8 flags(bit0 직렬 실행 필요), u8 0
+    u8 inputCount, u8 outputCount, u8 flags(bit0 직렬 실행 필요, bit1 순수 — 실행은 보지 않음, 06.12.11 PU4e2b), u8 0
 statScope[statScopeCount]  u16 nameBytes, u8 name[nameBytes]
 u16 code[codeWordCount]
 ```

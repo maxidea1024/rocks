@@ -171,6 +171,13 @@ usize RowIndex(const CommandBindingTable& table, Guid command) noexcept {
     return IndexNone;
 }
 
+// text를 원문 문맥으로 푼 글자가 expected인지다(단축키 글자는 Format 이력이라 원문 패턴으로 보지
+// 않는다 — Docs/Design/Localization 8.5절 LZ3k3b).
+bool ChordTestSourceIs(const Text& text, StringView expected) noexcept {
+    auto shown = ResolveText(text, TextContextSnapshot::Source());
+    return shown && shown.Value().value.View() == expected;
+}
+
 } // namespace
 
 TEST(ToolElements_ChordEditBoxCapturesShowsHeldKeysAndClears) {
@@ -190,12 +197,12 @@ TEST(ToolElements_ChordEditBoxCapturesShowsHeldKeysAndClears) {
     REQUIRE(bench.Click(*chord.Value()));
     REQUIRE(chord.Value()->IsEditing());
     bench.Press(input::Key::LeftControl);
-    CHECK(chord.Value()->DefaultAccessibleText().SourcePattern() == "Ctrl+");
+    CHECK(ChordTestSourceIs(chord.Value()->DefaultAccessibleText(), "Ctrl+"));
     bench.Press(input::Key::K);
     bench.Release(input::Key::LeftControl);
     CHECK(!chord.Value()->IsEditing());
     CHECK((bench.Chords(FindCommand).primary == KeyChord{.key = input::Key::K, .control = true}));
-    CHECK(chord.Value()->DefaultAccessibleText().SourcePattern() == "Ctrl+K");
+    CHECK(ChordTestSourceIs(chord.Value()->DefaultAccessibleText(), "Ctrl+K"));
     REQUIRE(bench.Frame());
     CHECK(chord.Value()->ClearButton()->GetVisibility() == Visibility::Visible);
 
@@ -307,13 +314,38 @@ TEST(ToolElements_CommandBindingTableFiltersCollapsesAndResets) {
                                     {.key = input::Key::F9}));
     const CommandBindingTable::CommandRow* find = view.FindRow(FindCommand);
     REQUIRE(find && find->reset->Differs());
-    CHECK(find->primary->DefaultAccessibleText().SourcePattern() == "F9");
+    CHECK(ChordTestSourceIs(find->primary->DefaultAccessibleText(), "F9"));
     REQUIRE(bench.Frame());
     REQUIRE(bench.Click(*find->reset));
     CHECK(bench.Chords(FindCommand).primary == KeyChord{} && !find->reset->Differs());
     REQUIRE(bench.bindings.SetChord(*bench.set.Find(SaveCommand), CommandPrimarySlot, {}));
     view.ResetAll();
     CHECK(!bench.bindings.DiffersFromDefault(*bench.set.Find(SaveCommand)));
+    bench.app.Shutdown();
+}
+
+// keybind: 검색은 보이는 단축키 글자(KeyChordText)와 견준다 — 설정 파일 식별자(InputName)는 맞지
+// 않는다(Docs/Design/Localization 8.5절 LZ3k3b).
+TEST(ToolElements_CommandBindingTableSearchesShownChordText) {
+    SystemAllocator allocator;
+    auto shaper = MakeShaper(allocator);
+    auto table = SharedPtr<CommandBindingTable>::TryMake(allocator, allocator, shaper, Platform{});
+    REQUIRE(shaper && table);
+    ChordBench bench(allocator);
+    const CommandSet* sets[] = {&bench.set};
+    REQUIRE(bench.Make(allocator, table.Value()));
+    REQUIRE(table.Value()->Initialize(ChordTestFontSize, bench.bindings, sets));
+    REQUIRE(bench.Frame());
+    CommandBindingTable& view = *table.Value();
+    REQUIRE(bench.bindings.SetChord(*bench.set.Find(FindCommand), CommandPrimarySlot,
+                                    {.key = input::Key::NumpadEnter}));
+    REQUIRE(bench.Frame());
+
+    REQUIRE(view.SetSearchText("keybind:\"Num Enter\""));
+    REQUIRE(view.VisibleRows().Size() == 1);
+    CHECK(view.VisibleRows()[0].command == FindCommand);
+    REQUIRE(view.SetSearchText("keybind:NumpadEnter"));
+    CHECK(view.VisibleRows().Size() == 0);
     bench.app.Shutdown();
 }
 

@@ -13,6 +13,7 @@ RichTextRunStyle RichTextRunStyle::Overlaid(const RichTextRunStyle& inner) const
     overlay(result.italic, inner.italic);
     overlay(result.size, inner.size);
     overlay(result.letterSpacing, inner.letterSpacing);
+    overlay(result.skew, inner.skew);
     overlay(result.color, inner.color);
     overlay(result.underline, inner.underline);
     overlay(result.strikeThrough, inner.strikeThrough);

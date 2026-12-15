@@ -96,9 +96,9 @@ private:
     Result<void> Assign(KeyChord chord) noexcept;
     void ShowText(const Text& text, bool hint) noexcept;
     Result<SharedPtr<Element>> MakeConflictPanel() noexcept;
-    // 칸 글자를 다시 만든다(Refresh 본체 — 실패는 Refresh가 로그로 남긴다). keys는 chord·누르는
-    // 키 글자(힌트면 비거나 기본값 chord), shown은 보일 문구다(실패하면 비어 빈 칸으로 보인다).
-    Result<void> BuildText(String& keys, Text& shown, bool& hint) const noexcept;
+    // 칸 글자를 다시 만든다(Refresh 본체 — 실패는 Refresh가 로그로 남긴다). shown은 보일
+    // 문구(chord·누르는 수정키 글자 또는 힌트 — 실패하면 비어 빈 칸으로 보인다), hint는 힌트인지다.
+    Result<void> BuildText(Text& shown, bool& hint) const noexcept;
 
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
@@ -119,7 +119,8 @@ private:
     KeyChord held_{};
     Optional<KeyChord> pending_{};
     Optional<CommandChordMatch> clash_{};
-    String text_;
+    // 접근 글자다(힌트가 아닌 보이는 문구 — 비면 "Unbound").
+    Text text_;
 };
 
 } // namespace rocks::ui

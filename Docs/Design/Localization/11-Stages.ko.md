@@ -81,7 +81,7 @@ LZ3도 하위 단계로 나눈다(2026-12-12). LZ3a·LZ3b는 Localization(Core) 
 | LZ3k2a | 키 보기 데이터(7.8절 "키 보기 구현 규칙"): Localization `CollectTextKeyParts`·`TextKeyState`·`DescribeTextKeyPart`·`TextKeyStateName`·`TextKeyArea`(LocalizationTools에서 옮김), `CatalogEntry::unaccepted`와 해석의 `unacceptedTranslations`, `ReadCultureCatalog` 미리보기 읽기의 확정 전 표시 |
 | LZ3k2b | 키 보기 UI: `TextLabel::BoundText`, `Application::ShowToolTipAt`, `DescribeTextKeyLines`, `TextKeyViewer` 전처리기(마지막 포인터 위치·`Ctrl+Alt+K`·가장 안쪽 묶인 레이블·줄 만들기), 개발 빌드 UiDemo·Strata 연결과 화면 확인 |
 | LZ3k3a | pseudo로 갤러리 확인(8.5절 "갤러리 확인"): UiDemo `--snapshot --culture=pseudo` 스냅샷에서 대괄호 없는 글자를 찾아 분류·결정을 기록하고, 창 테두리 스냅샷 제목을 대화상자 제목 Text로 그림 |
-| LZ3k3b | 단축키 글자 현지화(8.5절 "LZ3k3b 구현 규칙" — UE `FInputChord::GetInputText`): UiCore `KeyChordText`·`KeyChordModifierText`·키·마우스·패드 표시 이름 표(`Loc`), UE 수정키 순서, `FormatKeyChord` 제거, 호출처(UiFramework `MenuBuilder`·`MenuRow`·`InputKeySelector`, ToolElements `ToolBarButton`·`CommandBindingTable`(검색 포함)·`ChordEditBox`(누른 수정키 글자 포함), LevelEditor self-test 둘) Text로, 문자열 비교 시험(ToolElements `MenuBarTests`, Editor `GraphCanvasArrangeTests`·`GraphCanvasEditTests`), 허용 목록 정리, en catalog 갱신(`text-sync`) |
+| LZ3k3b | 단축키 글자 현지화(8.5절 "LZ3k3b 구현 규칙" — UE `FInputChord::GetInputText`): UiCore `KeyChordText`·`KeyChordModifierText`·키·마우스·패드 표시 이름 표(`Loc`), UE 수정키 순서, `FormatKeyChord` 제거, 호출처(UiFramework `MenuBuilder`·`MenuRow`·`InputKeySelector`(캡션 콜백 `const Text&` — UiWidget `ControlCaption`·UiDemo `WidgetsPage`), ToolElements `ToolBarButton`·`CommandBindingTable`(검색 포함)·`ChordEditBox`(누른 수정키 글자 포함), LevelEditor self-test 둘) Text로, 문자열 비교 시험(ToolElements `MenuBarTests`, Editor `GraphCanvasArrangeTests`·`GraphCanvasEditTests`), 허용 목록 정리, en catalog 갱신(`text-sync`) |
 
 ### 11.2 순서와 선행
 

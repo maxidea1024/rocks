@@ -1071,7 +1071,7 @@ AccessibleRole TextLabel::GetAccessibleRole() const noexcept {
 Result<void> TextLabel::BindText(const Text& text, SharedPtr<TextShaper> shaper,
                                  const FontStyle& style) noexcept {
     if (!text.IsValid() || !shaper || !math::IsFinite(style.size) || style.size <= 0 ||
-        !style.outline.IsValid()) {
+        !math::IsFinite(style.skew) || !style.outline.IsValid()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

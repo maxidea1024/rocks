@@ -17,7 +17,7 @@
 | `name` | Name | 에셋 객체 이름 | 남음 |
 | `physicsAsset` | `ObjectRef<PhysicsAsset>`(Hard) | `PhysicsAsset` — "The physics asset to extract collisions from when building a simulation" | 남음 |
 | `config` | `ClothConfig` | `ClothConfigs`의 `UChaosClothConfig` | 남음 |
-| `sharedConfig` | `ClothSharedConfig` | `ClothConfigs`의 `UChaosClothSharedSimConfig` — 메시의 모든 천이 같은 값을 쓴다(`PropagateSharedConfigs` — 첫 천 값을 나머지에 퍼뜨림) | 남음. 2.7절 검증이 모든 천의 값이 같음을 본다(쿠킹이 첫 값으로 맞추고 Warning — UE 퍼뜨리기와 같은 결과) |
+| `sharedConfig` | `ClothSharedConfig` | `ClothConfigs`의 `UChaosClothSharedSimConfig` — 메시의 모든 천이 같은 값을 쓴다(`PropagateSharedConfigs` — 첫 천 값을 나머지에 퍼뜨림) | 남음. 2.7절 검증이 모든 천의 값이 같음을 본다. UE 퍼뜨리기(`PropagateSharedConfigs`)는 편집 경로(CX9)가 한다 — 쿠킹은 맞추지 않는다(개정 9 정정, 8.9절) |
 | `lods` | `Array<ClothingLod>` | `LodData` | 남음 |
 | `lodMap` | `Array<int32>` | `LodMap`(메시 LOD → 천 LOD, 없으면 −1) | 쿠킹 LOD 번호로 옮김(메시 `minLod` 자르기와 함께) |
 | `usedBoneNames` | `Array<Name>` | `UsedBoneNames` | 남음 |
@@ -47,7 +47,7 @@ UE `AssetGuid`는 두지 않는다(2.1절). UE 옛 칸(`*_DEPRECATED`·`ClothCon
 | `selfCollisionVertices` `Array<int32>` | `SelfCollisionVertexSet`·`SelfCollisionIndices` | 쿠킹 계산(자기 충돌 구 반경 × cull 배수 — UE `BuildSelfCollisionData`). 정렬 |
 | `euclideanTethers`·`geodesicTethers` `ClothTethers` | `EuclideanTethers`·`GeodesicTethers` | 쿠킹 계산(`CalculateTethers`) — 설정 `useGeodesicDistance`가 고른 쪽만 굽는다(다른 쪽 빈 값) |
 | `maxBoneWeights` int32 | `MaxBoneWeights` | 원천 렌더 섹션의 정점당 영향 상한(UE 섹션 `MaxBoneInfluences` — `ClothingAssetFactory.cpp:469`. 정점 영향 수의 최댓값이 아니다) |
-| `fixedVertexCount` int32 | `NumFixedVerts` | 최대 거리 map 값 ≤ 0.1(UE `IsBelowThreshold` 기본 문턱 — 이하)인 정점 수. UE는 `CalculateInverseMasses`에서만 세는데 Chaos가 부르지 않아 낡을 수 있다 — Rocks 쿠킹이 늘 다시 센다. tether 고정 판정 문턱은 0.1 **미만**(`ClothTetherData.h` `KinematicDistanceThreshold`)이라 서로 다르다(CX2가 각 문턱을 그대로 쓴다) |
+| `fixedVertexCount` int32 | `NumFixedVerts` | 최대 거리 map 값 < 1e-8(UE `CalculateInverseMasses`의 `SMALL_NUMBER` — 개정 8 정정, 8.2절)인 정점 수. UE는 그 함수에서만 세는데 Chaos가 부르지 않아 낡을 수 있다 — Rocks 쿠킹이 늘 다시 센다. 쓰는 곳은 통계뿐이다. tether 고정 판정은 0.1 **미만**, 자기 충돌·비율 칸 고정 판정은 0.1 **이하**다(8.4–8.6절이 각 문턱을 그대로 쓴다) |
 
 `ClothWeightTarget`(uint8 — UE `EWeightMapTargetCommon`(`CRC/Public/PointWeightMap.h`)과 `EChaosWeightMapTarget`(`CC/Private/ChaosCloth/ChaosWeightMapTarget.h:10–36`)의 값을 그대로 하나로): `None` 0, `MaxDistance` 1, `BackstopDistance` 2, `BackstopRadius` 3, `AnimDriveStiffness` 4, `AnimDriveDamping` 5, `TetherStiffness` 6(= UE `FirstUserTarget`), `TetherScale` 7, `Drag` 8, `Lift` 9, `EdgeStiffness` 10, `BendingStiffness` 11, `AreaStiffness` 12, `BucklingStiffness` 13, `Pressure` 14, `FlatnessRatio` 15, `OuterDrag` 16, `OuterLift` 17, `TetherEndsMask` 201(UE `LastUserTarget` 200 바로 다음 — `PointWeightMap.h:21–23`). 값을 UE와 같게 두는 이유는 가져오기(2.8절)가 번호를 그대로 옮기게 하려고다.
 
@@ -83,7 +83,7 @@ UE 기본값 그대로다. `ClothWeightedValue{low, high}`(UE `FChaosClothWeight
 - UE: 렌더 섹션 `FSkelMeshRenderSection`에 `ClothingData`(바인딩)·`CorrespondClothAssetIndex`·`ClothMappingDataLODs`(LOD bias별 `TArray<FMeshToMeshVertData>` — `E/Public/Rendering/SkeletalMeshLODRenderData.h:55–83`)가 있다. 렌더 정점 하나마다 매핑 하나: 시뮬레이션 삼각형 세 정점 번호와 플래그(0xFFFF면 천 없이 skin만), 위치·법선 끝점·tangent 끝점의 무게중심 좌표와 법선 방향 거리, 여러 삼각형 평균용 가중치(`E/Public/SkeletalMeshTypes.h:94–131`).
 - Rocks: 쿠킹 LOD `SkinnedRenderLod::clothSections`(섹션 번호·천 데이터 번호·천 LOD·영향 수·매핑 stream — 섹션 정점 수 × 영향 수, `useMultipleInfluences`면 정점마다 여러 개, UE `NumInfluences`)와 원본 LOD `SkeletalMeshSourceLod::clothBindings`다(7.7절 — 개정 3에서 섹션 struct 칸 대신 별도 배열로 정정). `ClothRenderMapping`은 UE와 같은 칸이다(`Vec4` 셋, `uint16` 넷, `weight` float).
 - LOD bias별 매핑(`ClothMappingDataLODs[1..]` — ray tracing LOD가 렌더 LOD와 다를 때)은 Rocks ray tracing 단계 전까지 0번만 굽는다(CXD9).
-- 매핑 계산은 쿠킹이 한다(UE는 편집기 바인딩 `BindToSkeletalMesh` 때 계산해 메시 모델에 둔다 — `ClothingMeshUtils::GenerateMeshToMeshVertData`). 같은 식(CX2 세부 — 가장 가까운 삼각형, `skinningKernelRadius` 안 여러 삼각형 가중, `smoothTransition` 가장자리 섞기)이다. 결정적 double 계산 후 float로 굽는다.
+- 매핑 계산은 쿠킹이 한다(UE는 편집기 바인딩 `BindToSkeletalMesh` 때 계산해 메시 모델에 둔다 — `ClothingMeshUtils::GenerateMeshToMeshVertData`). 같은 식(8.6절 — 가장 가까운 삼각형, `skinningKernelRadius` 안 여러 삼각형 가중, `smoothTransition` 가장자리 섞기)이고, 정밀도도 UE 자리 그대로다(float 자리는 float, double 자리는 double — 개정 8 정정).
 - 바인딩된 섹션의 렌더 정점은 쿠킹 렌더 데이터에 그대로 있다(UE처럼 skin 결과가 섞기 무게 0일 때 쓰인다 — 5.3절).
 
 ### 2.7 검증(`ValidateSkeletalMeshClothing` — 로드 때, 위반은 `CorruptPackage`)
@@ -107,6 +107,6 @@ UE 기본값 그대로다. `ClothWeightedValue{low, high}`(UE `FChaosClothWeight
 
 ### 2.9 쿠킹
 
-- SkeletalMesh 쿠킹 처리기(MeshAnimationAssets 6.7.2절)가 천을 함께 굽는다: weight map 밀어 넣기 → 본 번호 굽기 → 기준 본 → tether → 자기 충돌 정점 → 고정 정점 수 → LOD 전환 skin 자료 → 섹션 렌더 매핑. `lodMap`은 `minLod` 자르기 뒤 쿠킹 LOD 수로 맞춘다(앞을 잘라 옮기고 모자라면 −1). bone 영향 정규화(2.8절)를 쿠킹도 다시 한다(에디터에서 고친 값 대비). 계산 함수는 `MeshTools/Clothing/`(순수 함수 — 시험 대상)다.
+- SkeletalMesh 쿠킹 처리기(MeshAnimationAssets 6.7.2절)가 천을 함께 굽는다: weight map 밀어 넣기 → 본 번호 굽기 → 기준 본 → tether → 자기 충돌 정점 → 고정 정점 수 → LOD 전환 skin 자료 → 섹션 렌더 매핑. `lodMap`은 `minLod` 자르기 뒤 쿠킹 LOD 수로 맞춘다(앞을 잘라 옮기고 모자라면 −1). bone 영향 정규화(2.8절 — 가중치만 본다, 8.2절)를 쿠킹도 다시 한다(에디터에서 고친 값 대비). 계산 함수는 `MeshTools/Clothing/`(순수 함수 — 시험 대상)다. 세부는 8장이다.
 - 너겟 키에 천 원천 전체(시뮬레이션 메시 비트·켜진 weight map·설정 중 쿠킹 계산에 닿는 값 — `useGeodesicDistance`·자기 충돌 반경 둘·tether 켜짐 판정·LOD 세 값)와 `ClothCookVersion`을 더한다. 설정의 나머지 값은 너겟 밖(쿠킹 결과에 그대로 복사)이다.
 - 장치 없는 프로파일(서버): 천은 서버에서 돌지 않으므로(1.3절) 천 데이터·매핑을 뺀다 — 전용 서버 판정이 생길 때 그 프로파일에서 뺀다(CXD11). 그 전에는 굽는다.

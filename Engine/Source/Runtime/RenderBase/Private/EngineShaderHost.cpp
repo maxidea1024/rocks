@@ -16,6 +16,9 @@ namespace rocks::render {
 namespace {
 
 constexpr LogCategory LogEngineShaderHost{"RenderBase"};
+// 공급자가 형식마다 처음 만든 라이브러리의 revision이다(ShaderProvider::LibraryRevision 계약 —
+// "1부터", 감시 재컴파일은 첫 라이브러리 뒤부터).
+constexpr uint64 FirstProvidedShaderLibraryRevision = 1;
 
 } // namespace
 
@@ -405,12 +408,21 @@ Result<void> EngineRenderResources::Open(graphics::Device& device,
 
     host_ = &host;
     device_ = &device;
-    revision_ = revision;
-    attemptedRevision_ = revision;
-    pendingRevision_ = revision;
-    projectRevision_ = projectRevision;
-    projectAttemptedRevision_ = projectRevision;
-    projectPendingRevision_ = projectRevision;
+    // 열기 전에 0(아직 안 만듦)을 읽었으면 연 집합이 곧 처음 만든 revision이다. 그대로 두면 첫
+    // ApplyShaderUpdates가 같은 내용(0 job 빌드)을 다시 열어 교체한다(Renderer 23.10절 RS0b6).
+    // Project 집합은 열렸을 때만이다(첫 공급이 실패하면 첫 성공 revision을 다음 교체가 연다).
+    const uint64 openedRevision =
+        !opened && revision == 0 ? FirstProvidedShaderLibraryRevision : revision;
+    const uint64 openedProjectRevision =
+        !opened && projectRevision == 0 && projectSlot_.Current() != nullptr
+            ? FirstProvidedShaderLibraryRevision
+            : projectRevision;
+    revision_ = openedRevision;
+    attemptedRevision_ = openedRevision;
+    pendingRevision_ = openedRevision;
+    projectRevision_ = openedProjectRevision;
+    projectAttemptedRevision_ = openedProjectRevision;
+    projectPendingRevision_ = openedProjectRevision;
     ready_ = true;
     PublishProjectBundles();
     return Result<void>::Success();
