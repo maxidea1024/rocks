@@ -7,9 +7,12 @@
 // 순서, 4 byte/픽셀)이다.
 namespace rocks::ui {
 
-// 채널 차이가 이 값을 넘는 화소가 "다른 화소"다(UO3c에서 backend 래스터 차이를 재 정한다).
-inline constexpr uint8 PixelChannelTolerance = 0;
-// 다른 화소가 전체의 이 비율을 넘으면 실패다(0이면 다른 화소가 하나라도 있으면 실패).
+// 채널 차이가 이 값을 넘는 화소가 "다른 화소"다(clip 누수 셈의 바탕 비교도 같은 값). UO3c 측정
+// (Docs/Design/UiToolkit 49.4절): WARP(D3D11·D3D12)는 기준과 같고, Vulkan lavapipe는 혼합
+// 반올림으로 색 차이 최대 1, 글자(비트맵·거리장 표본 필터)는 최대 3이다. 알파 차이는 0이다.
+inline constexpr uint8 PixelChannelTolerance = 3;
+// 다른 화소가 전체의 이 비율을 넘으면 실패다(0이면 다른 화소가 하나라도 있으면 실패 — 화소마다
+// 허용치 안이어야 한다. 부분적인 큰 차이를 비율로 묻지 않는다).
 inline constexpr double PixelDifferentRatioLimit = 0.0;
 // RGBA8 화소 하나의 byte 수다.
 inline constexpr usize PixelRgbaBytes = 4;
@@ -39,5 +42,11 @@ bool WithinPixelLimits(const PixelDifference& difference, uint32 width, uint32 h
 Result<void> MakePixelDifferenceImage(Span<const uint8> actual, Span<const uint8> expected,
                                       uint32 width, uint32 height, uint8 tolerance,
                                       Array<uint8>& out) noexcept;
+
+// 표시 그림을 out(RGBA8)에 만든다: marks(화소마다 1 byte)가 0이 아닌 화소는 빨강, 나머지는 actual을
+// 1/4 밝기 회색으로(clip 누수 그림 — PixelMask::CountLeaks). actual이 marks 화소 수 × 4 byte가
+// 아니면 InvalidArgument, 할당 실패는 OutOfMemory다.
+Result<void> MakePixelMarkImage(Span<const uint8> actual, Span<const uint8> marks,
+                                Array<uint8>& out) noexcept;
 
 } // namespace rocks::ui

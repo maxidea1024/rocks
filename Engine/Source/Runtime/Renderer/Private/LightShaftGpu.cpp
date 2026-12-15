@@ -4,9 +4,11 @@
 #include <Core/Move.h>
 #include <Graphics/Device.h>
 #include <Platform/Atomics.h>
+#include <RenderBase/ComputeDispatch.h>
 #include <RenderBase/EngineShaderTypes.h>
 #include <RenderBase/FullscreenPass.h>
 #include <RenderBase/PipelineStatePresets.h>
+#include <Renderer/RenderView.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/RendererLog.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -22,11 +24,14 @@ TraceScopeName LightShaftDownsamplePassName("Renderer.LightShaftDownsample");
 TraceScopeName LightShaftBlurPassName("Renderer.LightShaftBlur");
 TraceScopeName LightShaftFinishPassName("Renderer.LightShaftFinishOcclusion");
 TraceScopeName LightShaftApplyPassName("Renderer.LightShaftBloom");
+TraceScopeName LightShaftTemporalPassName("Renderer.LightShaftTemporalAA");
 
 // 결과 형식이다(UE PF_FloatRGB — 형식 넷 렌더 타깃이 보장되는 RGBA16Float, 40.5g절 주의).
 constexpr graphics::PixelFormat LightShaftFormat = graphics::PixelFormat::RGBA16Float;
 // 1×1 흰색 texel(half 1.0 = 0x3C00 넷)이다.
 constexpr uint16 LightShaftHalfOne = 0x3C00;
+// TAA 셰이더 cut 표지 bit(PostTemporalAAConstants::history.w — Upscaler와 같은 값)다.
+constexpr uint32 LightShaftTemporalFlagCut = 1;
 
 // pass 람다가 값으로 잡는 기록이다.
 struct LightShaftRecord {
@@ -207,6 +212,91 @@ bool LightShaftInputsUsable(const LightShaftShaders& opened, const LightShaftInp
            (!bloom || !inputs.sceneColor.IsNull());
 }
 
+// 광선 축 TAA다(40.5h절 LS1c — UE AddTemporalAAPass ETAAPassConfig::LightShaft). 다운샘플 결과를
+// history와 섞은 새 텍스처(다음 프레임 history)를 돌려준다.
+Result<GraphTexture> AddLightShaftTemporal(RenderGraph& graph, const LightShaftInputs& inputs,
+                                           GraphTexture source) noexcept {
+    const TemporalUpscalerShaders& shaders = *inputs.temporal;
+    const IntVec2 extent = inputs.parameters.extent;
+    const bool history = !inputs.history.IsNull();
+    if (history && (inputs.historySize.x <= 0 || inputs.historySize.y <= 0)) {
+        return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    graphics::TextureDesc desc;
+    desc.width = static_cast<uint32>(extent.x);
+    desc.height = static_cast<uint32>(extent.y);
+    desc.format = LightShaftFormat;
+    desc.usage = graphics::TextureUsage::Storage;
+    auto output = graph.CreateTexture(desc, "LightShaftTemporalAA");
+    if (!output) {
+        return output;
+    }
+
+    graphics::TextureViewDesc writeDesc;
+    writeDesc.access = graphics::ViewAccess::ReadWrite;
+    auto write = graph.CreateTextureView(output.Value(), writeDesc);
+    if (!write) {
+        return Result<GraphTexture>::Failure(write.Error());
+    }
+
+    // history가 없으면 cut 표지로 현재 값만 쓴다(자리에는 다운샘플 결과를 묶는다 — 읽어도 섞이지
+    // 않는다).
+    const GraphTexture historyTexture = history ? inputs.history : source;
+    const IntVec2 historySize = history ? inputs.historySize : extent;
+    PostTemporalAAConstants constants{};
+    constants.clipToPrevClip = ToShaderMatrix(history ? inputs.clipToPrevClip : Mat4d::Identity());
+    constants.inputRect = {inputs.viewRectMin.x, inputs.viewRectMin.y, inputs.renderSize.x,
+                           inputs.renderSize.y};
+    constants.extents = {extent.x, extent.y, extent.x, extent.y};
+    constants.jitterExposure = {static_cast<float>(inputs.jitter.x),
+                                static_cast<float>(inputs.jitter.y), 0.0f, 1.0f};
+    constants.history = {static_cast<float>(historySize.x), static_cast<float>(historySize.y), 1.0f,
+                         static_cast<float>(history ? 0u : LightShaftTemporalFlagCut)};
+    const ComputeGroupCount groups =
+        GroupCountFor(desc.width, desc.height, PostTemporalAAGroupSide, PostTemporalAAGroupSide);
+    const GraphTextureView target = write.Value();
+    const GraphTexture depth = inputs.sceneDepth;
+    GraphPassAccesses accesses(graph);
+    accesses.Texture(source, graphics::ResourceAccess::SrvCompute)
+        .Texture(depth, graphics::ResourceAccess::SrvCompute);
+    if (history) {
+        accesses.Texture(historyTexture, graphics::ResourceAccess::SrvCompute);
+    }
+
+    accesses.TextureView(target, graphics::ResourceAccess::UavCompute);
+    auto pass = graph.AddPass(
+        LightShaftTemporalPassName, GraphPassKind::Compute, GraphPassFlags::None, accesses,
+        [shaders, source, depth, historyTexture, target, constants,
+         groups](GraphPassContext& context) noexcept {
+            graphics::CommandContext& commands = context.Commands();
+            commands.SetPipeline(shaders.pipeline);
+            commands.SetTexture(graphics::ShaderStage::Compute, shaders.sceneColorSlot,
+                                context.Texture(source));
+            commands.SetTexture(graphics::ShaderStage::Compute, shaders.depthSlot,
+                                context.Texture(depth));
+            commands.SetTexture(graphics::ShaderStage::Compute, shaders.historySlot,
+                                context.Texture(historyTexture));
+            commands.SetWritableTexture(0, context.View(target));
+            if (!commands.SetDrawConstants(graphics::DrawConstantBytes(constants))) {
+                Log::Error(LogRenderer, "Renderer light shaft temporal AA constants could not be "
+                                        "set; the pass is skipped");
+                return;
+            }
+
+            commands.Dispatch(groups.x, groups.y, groups.z);
+        });
+    if (!pass) {
+        return Result<GraphTexture>::Failure(pass.Error());
+    }
+
+    if (inputs.temporalResult != nullptr) {
+        *inputs.temporalResult = output.Value();
+    }
+
+    return output;
+}
+
 // 다운샘플 결과를 pass 수만큼 흐린다(UE AddRadialBlurPass).
 Result<GraphTexture> AddLightShaftBlur(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                                        const LightShaftShaders& opened,
@@ -351,7 +441,18 @@ Result<GraphTexture> AddLightShaftOcclusionPasses(RenderGraph& graph, PipelineCa
         return Result<GraphTexture>::Failure(added.Error());
     }
 
-    auto blurred = AddLightShaftBlur(graph, cache, shaders, opened, inputs, downsampled.Value());
+    // TAA는 다운샘플 뒤, 흐림 앞이다(UE AddLightShaftSetupPass).
+    GraphTexture setup = downsampled.Value();
+    if (inputs.temporal != nullptr) {
+        auto temporal = AddLightShaftTemporal(graph, inputs, setup);
+        if (!temporal) {
+            return temporal;
+        }
+
+        setup = temporal.Value();
+    }
+
+    auto blurred = AddLightShaftBlur(graph, cache, shaders, opened, inputs, setup);
     if (!blurred) {
         return blurred;
     }
@@ -400,7 +501,17 @@ Result<void> AddLightShaftBloomPasses(RenderGraph& graph, PipelineCache& cache, 
         return added;
     }
 
-    auto blurred = AddLightShaftBlur(graph, cache, shaders, opened, inputs, downsampled.Value());
+    GraphTexture setup = downsampled.Value();
+    if (inputs.temporal != nullptr) {
+        auto temporal = AddLightShaftTemporal(graph, inputs, setup);
+        if (!temporal) {
+            return Result<void>::Failure(temporal.Error());
+        }
+
+        setup = temporal.Value();
+    }
+
+    auto blurred = AddLightShaftBlur(graph, cache, shaders, opened, inputs, setup);
     if (!blurred) {
         return Result<void>::Failure(blurred.Error());
     }
