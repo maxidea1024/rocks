@@ -731,6 +731,9 @@
     },
     "Shell.Tryout.StartFailed": {
       "source": "Tryout could not start"
+    },
+    "Shell.Tryout.WaitingForSparks": {
+      "source": "Waiting for the Sparks compile before Play..."
     }
   }
 }

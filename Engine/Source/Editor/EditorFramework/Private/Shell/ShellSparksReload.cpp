@@ -124,6 +124,12 @@ void ShellSparksReload::Flush() noexcept {
         return;
     }
 
+    // 바뀐 모듈이 없는 적용(주석만 고친 저장·같은 목록)은 알림 없이 한 줄이다(32.101절 N4).
+    if (pendingReport_.modules == 0) {
+        Log::Info(LogSparksSave, "The Sparks program did not change; nothing was reloaded");
+        return;
+    }
+
     StringBuilder<SparksReloadSummaryBytes> summary(allocator_);
     summary.AppendFormat("{} modules, {} class revisions, {} objects replaced, {} regenerated, {} "
                          "lost",
