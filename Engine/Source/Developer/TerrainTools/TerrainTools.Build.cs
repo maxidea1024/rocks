@@ -1,0 +1,19 @@
+using Rocks.Build;
+using Rocks.Build.Rules;
+
+// Terrain tools (Docs/Design/Terrain, TND2): the editor and cook side of the terrain. Stage TN1b is the CPU edit layer merge of
+// heights (TerrainMerge::MergeHeights — the UE batched merge formulas with per layer 16 bit quantization), the vertex normals
+// (TerrainMerge::ComputeNormals — the six triangle average of the UE GenerateNormalsPS) and the 14 bit alpha codec of the alpha
+// blended layers (TerrainAlphaCodec). Later stages add the weight merge, the render data, TerrainEditData and the import formats.
+// Games carry only cooked data, so none of this is in the runtime Terrain module.
+public sealed class TerrainTools : EngineModuleRules
+{
+    protected override string Group => "Developer";
+
+    protected override string ModuleName => "TerrainTools";
+
+    protected override UnityMode Unity => UnityMode.On;
+
+    // Terrain: the height codec and the size rules the merge follows.
+    protected override string[] PublicDependencies => ["Core", "Terrain"];
+}

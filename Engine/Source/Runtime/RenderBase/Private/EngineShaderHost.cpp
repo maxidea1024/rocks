@@ -20,7 +20,8 @@ constexpr LogCategory LogEngineShaderHost{"RenderBase"};
 } // namespace
 
 EngineShaderHost::EngineShaderHost(Allocator& allocator) noexcept
-    : allocator_(allocator), registry_(allocator), storage_(allocator), directories_(allocator) {
+    : allocator_(allocator), registry_(allocator), storage_(allocator), directories_(allocator),
+      projectBundles_(allocator) {
 }
 
 EngineShaderHost::~EngineShaderHost() noexcept {
@@ -354,6 +355,39 @@ Result<void> EngineRenderResources::Open(graphics::Device& device,
         }
     }
 
+    // 공급자 경로의 Project 집합(머티리얼 묶음 — MaterialSystem 11.6절 MDS-3 세부 MRB10): 첫 요청은
+    // 빈 묶음 라이브러리다(MDS5). 실패는 Open 실패가 아니다 — Error 한 줄 뒤 집합 없이 열고 다음
+    // revision을 ApplyShaderUpdates가 연다(그동안 머티리얼은 영역 기본 머티리얼).
+    uint64 projectRevision = 0;
+    if (!opened) {
+        projectRevision = provider->LibraryRevision(format, shader::ShaderLibraryKind::Project);
+        ShaderSetDesc projectDesc = desc;
+        projectDesc.library = shader::ShaderLibraryKind::Project;
+        auto project = UniquePtr<ShaderSet>::TryMake(allocator_, projectDesc);
+        if (!project) {
+            Log::Error(LogEngineShaderHost,
+                       "Project shaders ({Format}) could not be opened: out of memory; materials "
+                       "draw with the engine default material until a later revision",
+                       format);
+        } else {
+            (void)project.Value()->OpenFromProvider(provider);
+            if (project.Value()->WaitUntilSettled() != ShaderSetState::Ready) {
+                const StringView problemDetail = project.Value()->ProblemDetail();
+                Log::Error(LogEngineShaderHost,
+                           "Project shaders ({Format}) could not be provided: {Problem} "
+                           "({Detail}); materials draw with the engine default material until a "
+                           "later revision",
+                           format, StringView(ShaderSetProblemName(project.Value()->Problem())),
+                           problemDetail);
+                project.Value()->Retire();
+            } else if (auto installed = projectSlot_.Install(Move(project.Value())); !installed) {
+                set.Retire();
+                return Fail(installed.Error(), format, "project shader set",
+                            "the project shader set slot is busy");
+            }
+        }
+    }
+
     if (auto built = builtins_.Create(device, set); !built) {
         (void)projectSlot_.Shutdown(nullptr);
 
@@ -374,7 +408,11 @@ Result<void> EngineRenderResources::Open(graphics::Device& device,
     revision_ = revision;
     attemptedRevision_ = revision;
     pendingRevision_ = revision;
+    projectRevision_ = projectRevision;
+    projectAttemptedRevision_ = projectRevision;
+    projectPendingRevision_ = projectRevision;
     ready_ = true;
+    PublishProjectBundles();
     return Result<void>::Success();
 }
 
@@ -438,8 +476,87 @@ bool EngineRenderResources::ApplyShaderUpdates(PipelineCache* cache) noexcept {
                    format, pendingRevision_, slot_.LastRejection());
     }
 
+    // 3. 공급자 Project 집합(MaterialSystem 11.6절 MDS-3 세부 MRB10)도 같은 규칙이다. 처음 연
+    // 공급이 실패해 현재가 없으면 Ready 후보가 그대로 현재가 된다. 교체하면 채택 묶음을 다시
+    // 게시한다.
+    const uint64 latestProject =
+        provider != nullptr ? provider->LibraryRevision(format, shader::ShaderLibraryKind::Project)
+                            : 0;
+    if (latestProject > projectAttemptedRevision_) {
+        projectAttemptedRevision_ = latestProject;
+        ShaderSetDesc desc;
+        desc.allocator = &allocator_;
+        desc.device = device_;
+        desc.registry = &host_->Registry();
+        desc.library = shader::ShaderLibraryKind::Project;
+        desc.formatId = format;
+        auto candidate = UniquePtr<ShaderSet>::TryMake(allocator_, desc);
+        if (!candidate) {
+            Log::Error(LogEngineShaderHost,
+                       "Project shaders ({Format}) revision {Revision} could not be opened: out of "
+                       "memory; the current project shader set stays",
+                       format, latestProject);
+        } else {
+            (void)candidate.Value()->OpenFromProvider(provider);
+            if (auto proposed = projectSlot_.Propose(Move(candidate.Value())); !proposed) {
+                Log::Error(LogEngineShaderHost,
+                           "Project shaders ({Format}) revision {Revision} were rejected; the "
+                           "current project shader set stays: {Reason}",
+                           format, latestProject, projectSlot_.LastRejection());
+            } else {
+                projectPendingRevision_ = latestProject;
+            }
+        }
+    }
+
+    const uint64 projectRejections = projectSlot_.Rejections();
+    if (projectSlot_.ApplyPending(cache)) {
+        projectRevision_ = projectPendingRevision_;
+        Log::Info(LogEngineShaderHost, "Project shaders ({Format}) swapped to revision {Revision}",
+                  format, projectRevision_);
+        PublishProjectBundles();
+    } else if (projectSlot_.Rejections() != projectRejections) {
+        Log::Error(LogEngineShaderHost,
+                   "Project shaders ({Format}) revision {Revision} failed their checks; the "
+                   "current project shader set stays: {Reason}",
+                   format, projectPendingRevision_, projectSlot_.LastRejection());
+    }
+
+    (void)projectSlot_.CollectRetired();
     (void)slot_.CollectRetired();
     return swapped;
+}
+
+void EngineRenderResources::PublishProjectBundles() noexcept {
+    if (host_ == nullptr) {
+        return;
+    }
+
+    // 채택 Project 집합의 묶음 id(항목 키 순이라 오름차순 — 엔진 묶음 0은 뺀다)다.
+    Array<uint64> bundles(allocator_);
+    bool listed = true;
+    if (ShaderSet* project = projectSlot_.Current()) {
+        const uint32 count = project->EntryCount();
+        for (uint32 index = 0; listed && index < count; ++index) {
+            const uint64 bundle = project->Entry(index)->key.bundleId;
+            if (bundle != 0 && (bundles.IsEmpty() || bundles[bundles.Size() - 1] != bundle)) {
+                listed = bundles.TryPushBack(bundle).IsOk();
+            }
+        }
+    }
+
+    const ProjectBundleSource source =
+        cooked_ ? ProjectBundleSource::Cooked : ProjectBundleSource::Provider;
+    auto published =
+        listed ? host_->ProjectBundles().Publish(source, StringView(format_), bundles.View())
+               : Result<void>::Failure(ErrorCode::OutOfMemory);
+    if (!published) {
+        host_->ProjectBundles().Clear();
+        Log::Error(LogEngineShaderHost,
+                   "Project shader bundles ({Format}) could not be published: {Error}; scene "
+                   "connections that wait for them keep waiting",
+                   StringView(format_), ErrorCodeName(published.Error()));
+    }
 }
 
 void EngineRenderResources::Retire(graphics::Device& device) noexcept {
@@ -451,8 +568,14 @@ void EngineRenderResources::Retire(graphics::Device& device) noexcept {
     // Project 집합도 같은 규칙이다(lease가 남으면 다음 Open·파괴자에 맡긴다).
     (void)projectSlot_.Shutdown(nullptr);
     ready_ = false;
+    // 채택 묶음 게시를 거둔다(장면 연결은 다음 Open까지 기다리거나 지금 규칙이다).
+    if (host_ != nullptr) {
+        host_->ProjectBundles().Clear();
+    }
+
     host_ = nullptr;
     device_ = nullptr;
+    projectRevision_ = 0;
     // 집합은 공급자가 만든 저장소를 붙잡으므로 lane 종료 단계 안에서 놓는다(엔진 묶음의 공급자
     // 모듈이 엔진 종료 끝에서 내려가기 전 — Docs/Design/RenderBase 9.12절 2항). lease가 남았으면
     // (Busy) 다음 Open이나 파괴자에 맡긴다. 파이프라인 캐시 lease는 주인이 먼저 비운다.

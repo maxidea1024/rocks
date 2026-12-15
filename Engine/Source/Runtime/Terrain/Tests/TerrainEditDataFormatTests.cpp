@@ -5,6 +5,7 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
+#include <Core/Encoding/ByteWriter.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
@@ -188,6 +189,85 @@ bool BuildFullEditData(int32 componentSizeQuads, TerrainComponentEditData& out) 
     return FillPlane16(out.neighborEdges.directions[1].heights, side, 41) &&
            FillPlane16(out.neighborEdges.directions[4].heights, side, 43) &&
            FillPlane16(out.neighborEdges.directions[7].heights, 1, 47);
+}
+
+// BuildFullEditData(7)의 판 1 byte 배치(스펙 2.3절)를 손으로 셈한 구간 시작이다.
+constexpr usize Plane16Size = 2 * SmallVertexCount;
+constexpr usize Plane8Size = SmallVertexCount;
+constexpr usize EdgeSize = 2 * (SmallComponentQuads + 1);
+constexpr usize BaseLayerOffset = FirstLayerOffset; // GUID (1, 2)
+constexpr usize BaseWeightCountOffset = BaseLayerOffset + GuidSize + 1 + Plane16Size;
+constexpr usize GrassOffset = BaseWeightCountOffset + 4;              // layerInfo (10, 1)
+constexpr usize RockOffset = GrassOffset + GuidSize + 1 + Plane8Size; // layerInfo (10, 2)
+constexpr usize TopLayerOffset = RockOffset + GuidSize + 1 + Plane8Size + Plane16Size;
+constexpr usize TopWeightCountOffset = TopLayerOffset + GuidSize + 1 + 2 * Plane16Size;
+constexpr usize SandOffset = TopWeightCountOffset + 4; // layerInfo (10, 3)
+constexpr usize MergedOffset = SandOffset + GuidSize + 1 + Plane8Size;
+constexpr usize MergedWeightCountOffset = MergedOffset + Plane16Size + 2 * Plane8Size;
+constexpr usize MergedFirstOffset = MergedWeightCountOffset + 4; // layerInfo (10, 1)
+constexpr usize MergedSecondOffset = MergedFirstOffset + GuidSize + Plane8Size;
+constexpr usize NeighborMaskOffset = MergedSecondOffset + GuidSize + Plane8Size;
+constexpr usize FullSize = NeighborMaskOffset + 1 + 2 * EdgeSize + 2;
+
+uint32 ReadU32At(const Array<uint8>& bytes, usize offset) noexcept {
+    return static_cast<uint32>(bytes[offset]) | (static_cast<uint32>(bytes[offset + 1]) << 8) |
+           (static_cast<uint32>(bytes[offset + 2]) << 16) |
+           (static_cast<uint32>(bytes[offset + 3]) << 24);
+}
+
+uint64 ReadU64At(const Array<uint8>& bytes, usize offset) noexcept {
+    return static_cast<uint64>(ReadU32At(bytes, offset)) |
+           (static_cast<uint64>(ReadU32At(bytes, offset + 4)) << 32);
+}
+
+bool GuidAt(const Array<uint8>& bytes, usize offset, uint64 high, uint64 low) noexcept {
+    return ReadU64At(bytes, offset) == high && ReadU64At(bytes, offset + 8) == low;
+}
+
+// offset부터 FillPlane16(count, seed)와 같은 little-endian 값이 있는지 본다.
+bool Plane16At(const Array<uint8>& bytes, usize offset, usize count, uint32 seed) noexcept {
+    for (usize index = 0; index < count; ++index) {
+        const uint16 expected = static_cast<uint16>((index * 2654435761u + seed) & 0xffffu);
+        const usize at = offset + index * 2;
+        if (bytes[at] != (expected & 0xffu) || bytes[at + 1] != (expected >> 8)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool Plane8At(const Array<uint8>& bytes, usize offset, usize count, uint32 seed) noexcept {
+    for (usize index = 0; index < count; ++index) {
+        if (bytes[offset + index] != static_cast<uint8>((index * 40503u + seed) & 0xffu)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 빈 편집 원천(layer·칠 layer·이웃 없음, 병합 평면 기본값)의 판 1 byte를 직접 만든다. CSQ와 정점
+// 수를 따로 받아 "길이는 맞지만 CSQ만 허용 밖"인 입력을 만들 수 있다.
+bool CraftEmptyEditData(int32 componentSizeQuads, usize vertexCount, Array<uint8>& out) noexcept {
+    constexpr uint8 Magic[] = {'T', 'N', 'E', 'D'};
+    ByteWriter writer(out);
+    writer.WriteBytes(Span<const uint8>(Magic));
+    writer.WriteU16LE(1);
+    writer.WriteU16LE(0);
+    writer.WriteU32LE(static_cast<uint32>(componentSizeQuads));
+    writer.WriteU32LE(0);
+    for (usize index = 0; index < vertexCount; ++index) {
+        writer.WriteU16LE(TerrainHeightCodec::DefaultHeight);
+    }
+
+    for (usize index = 0; index < 2 * vertexCount; ++index) {
+        writer.WriteU8(TerrainHeightCodec::DefaultNormal);
+    }
+
+    writer.WriteU32LE(0);
+    writer.WriteU8(0);
+    return static_cast<bool>(writer.Status());
 }
 
 bool WriteBytes(const TerrainComponentEditData& data, Array<uint8>& bytes) noexcept {
@@ -384,6 +464,54 @@ TEST(Terrain_EditDataFormatLayout) {
     CHECK(mask == ((1u << 1) | (1u << 4) | (1u << 7)));
 }
 
+// 모든 구간의 byte 배치를 손으로 셈한 offset에 고정한다. 왕복 시험은 reader·writer가 같이 틀려도
+// 지나므로 GUID high→low, 표지 뒤 평면, heights 뒤 heightAlpha, weights 뒤 alpha, normalX→normalY,
+// 이웃 방향 순서를 여기서 따로 본다.
+TEST(Terrain_EditDataFormatFullLayout) {
+    SystemAllocator allocator;
+    TerrainComponentEditData data;
+    REQUIRE(BuildFullEditData(SmallComponentQuads, data));
+    Array<uint8> bytes(allocator);
+    REQUIRE(WriteBytes(data, bytes));
+    REQUIRE(bytes.Size() == FullSize);
+
+    CHECK(ReadU32At(bytes, HeaderSize) == 2);
+    CHECK(GuidAt(bytes, BaseLayerOffset, 1, 2));
+    CHECK(bytes[BaseLayerOffset + GuidSize] == 0);
+    CHECK(Plane16At(bytes, BaseLayerOffset + GuidSize + 1, SmallVertexCount, 11));
+    CHECK(ReadU32At(bytes, BaseWeightCountOffset) == 2);
+    CHECK(GuidAt(bytes, GrassOffset, 10, 1));
+    CHECK(bytes[GrassOffset + GuidSize] == 0);
+    CHECK(Plane8At(bytes, GrassOffset + GuidSize + 1, SmallVertexCount, 3));
+    CHECK(GuidAt(bytes, RockOffset, 10, 2));
+    CHECK(bytes[RockOffset + GuidSize] == 1);
+    CHECK(Plane8At(bytes, RockOffset + GuidSize + 1, SmallVertexCount, 5));
+    CHECK(Plane16At(bytes, RockOffset + GuidSize + 1 + Plane8Size, SmallVertexCount, 7));
+
+    CHECK(GuidAt(bytes, TopLayerOffset, 3, 4));
+    CHECK(bytes[TopLayerOffset + GuidSize] == 1);
+    CHECK(Plane16At(bytes, TopLayerOffset + GuidSize + 1, SmallVertexCount, 13));
+    CHECK(Plane16At(bytes, TopLayerOffset + GuidSize + 1 + Plane16Size, SmallVertexCount, 17));
+    CHECK(ReadU32At(bytes, TopWeightCountOffset) == 1);
+    CHECK(GuidAt(bytes, SandOffset, 10, 3));
+    CHECK(bytes[SandOffset + GuidSize] == 0);
+    CHECK(Plane8At(bytes, SandOffset + GuidSize + 1, SmallVertexCount, 19));
+
+    CHECK(Plane16At(bytes, MergedOffset, SmallVertexCount, 23));
+    CHECK(Plane8At(bytes, MergedOffset + Plane16Size, SmallVertexCount, 29));
+    CHECK(Plane8At(bytes, MergedOffset + Plane16Size + Plane8Size, SmallVertexCount, 31));
+    CHECK(ReadU32At(bytes, MergedWeightCountOffset) == 2);
+    CHECK(GuidAt(bytes, MergedFirstOffset, 10, 1));
+    CHECK(Plane8At(bytes, MergedFirstOffset + GuidSize, SmallVertexCount, 38));
+    CHECK(GuidAt(bytes, MergedSecondOffset, 10, 2));
+    CHECK(Plane8At(bytes, MergedSecondOffset + GuidSize, SmallVertexCount, 39));
+
+    CHECK(bytes[NeighborMaskOffset] == ((1u << 1) | (1u << 4) | (1u << 7)));
+    CHECK(Plane16At(bytes, NeighborMaskOffset + 1, SmallComponentQuads + 1, 41));
+    CHECK(Plane16At(bytes, NeighborMaskOffset + 1 + EdgeSize, SmallComponentQuads + 1, 43));
+    CHECK(Plane16At(bytes, NeighborMaskOffset + 1 + 2 * EdgeSize, 1, 47));
+}
+
 TEST(Terrain_EditDataFormatWriteAppendsAndRejectsInvalid) {
     SystemAllocator allocator;
     TerrainComponentEditData data;
@@ -434,7 +562,10 @@ TEST(Terrain_EditDataFormatRejectsHeader) {
 
     const auto mutated = [&](usize offset, uint8 value) noexcept {
         Array<uint8> copy(allocator);
-        (void)copy.TryAppend(original.View());
+        if (!copy.TryAppend(original.View())) {
+            return ErrorCode::OutOfMemory;
+        }
+
         copy[offset] = value;
         return ReadError(copy);
     };
@@ -444,10 +575,74 @@ TEST(Terrain_EditDataFormatRejectsHeader) {
     CHECK(mutated(VersionOffset, 0) == ErrorCode::CorruptData);
     CHECK(mutated(VersionOffset, 2) == ErrorCode::Unsupported);
     CHECK(mutated(ReservedOffset, 1) == ErrorCode::CorruptData);
-    CHECK(mutated(ComponentQuadsOffset, 8) == ErrorCode::CorruptData);
     CHECK(mutated(ComponentQuadsOffset + 3, 0x80) == ErrorCode::CorruptData);
-    // 첫 layer의 표지 byte에 알 수 없는 bit.
+    // 첫 layer의 표지 byte, 칠 layer(grass)의 표지 byte에 알 수 없는 bit.
     CHECK(mutated(FirstLayerOffset + GuidSize, 0x02) == ErrorCode::CorruptData);
+    CHECK(mutated(GrassOffset + GuidSize, 0x02) == ErrorCode::CorruptData);
+}
+
+// 길이가 정점 수와 맞아도 허용 밖 CSQ(8 — 정점 81개)면 CorruptData다. 같은 방식으로 만든 CSQ 7은
+// 읽혀서 만든 byte 자체가 맞는다는 것을 보인다.
+TEST(Terrain_EditDataFormatRejectsComponentSize) {
+    SystemAllocator allocator;
+    Array<uint8> valid(allocator);
+    REQUIRE(CraftEmptyEditData(SmallComponentQuads, SmallVertexCount, valid));
+    CHECK(ReadError(valid) == ErrorCode::None);
+
+    constexpr int32 InvalidQuads = 8;
+    constexpr usize InvalidVertexCount = 81;
+    Array<uint8> invalid(allocator);
+    REQUIRE(CraftEmptyEditData(InvalidQuads, InvalidVertexCount, invalid));
+    CHECK(ReadError(invalid) == ErrorCode::CorruptData);
+}
+
+// layer 안·병합 결과 안 layerInfo의 null·겹침은 CorruptData, 다른 layer끼리 같은 layerInfo는 정상.
+TEST(Terrain_EditDataFormatLayerInfoRules) {
+    SystemAllocator allocator;
+    TerrainComponentEditData data;
+    REQUIRE(BuildFullEditData(SmallComponentQuads, data));
+    Array<uint8> original(allocator);
+    REQUIRE(WriteBytes(data, original));
+    REQUIRE(ReadError(original) == ErrorCode::None);
+
+    const auto copyGuid = [&](usize from, usize to) noexcept {
+        Array<uint8> copy(allocator);
+        if (!copy.TryAppend(original.View())) {
+            return ErrorCode::OutOfMemory;
+        }
+
+        for (usize index = 0; index < GuidSize; ++index) {
+            copy[to + index] = original[from + index];
+        }
+
+        return ReadError(copy);
+    };
+
+    // 같은 layer 안 겹침: rock을 grass와 같게.
+    CHECK(copyGuid(GrassOffset, RockOffset) == ErrorCode::CorruptData);
+    // 병합 결과 안 겹침.
+    CHECK(copyGuid(MergedFirstOffset, MergedSecondOffset) == ErrorCode::CorruptData);
+    // 다른 layer끼리는 같아도 된다: 위 layer의 sand를 아래 layer의 grass와 같게.
+    CHECK(copyGuid(GrassOffset, SandOffset) == ErrorCode::None);
+
+    // null layerInfo(칠 layer·병합 칠 layer).
+    for (const usize offset : {GrassOffset, MergedSecondOffset}) {
+        Array<uint8> copy(allocator);
+        REQUIRE(copy.TryAppend(original.View()));
+        for (usize index = 0; index < GuidSize; ++index) {
+            copy[offset + index] = 0;
+        }
+
+        CHECK(ReadError(copy) == ErrorCode::CorruptData);
+    }
+}
+
+// 기본 생성 객체(CSQ 0)에는 layer를 더할 수 없다.
+TEST(Terrain_EditDataAddLayerNeedsSize) {
+    TerrainComponentEditData empty;
+    auto added = empty.TryAddLayer(MakeGuid(1, 1));
+    CHECK(!added && added.Error() == ErrorCode::InvalidArgument);
+    CHECK(empty.layers.IsEmpty());
 }
 
 TEST(Terrain_EditDataFormatRejectsDuplicateAndNullIds) {

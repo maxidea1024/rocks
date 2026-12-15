@@ -532,14 +532,15 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
         return 1;
     }
 
-    registered = registry.Register({"text-export", "Export one culture for translators (PO).",
-                                    &RunTextExportCommand, nullptr});
+    registered =
+        registry.Register({"text-export", "Export one culture for translators (PO or CSV).",
+                           &RunTextExportCommand, nullptr});
     if (!registered) {
         return 1;
     }
 
     registered =
-        registry.Register({"text-import", "Import translations from a translator file (PO).",
+        registry.Register({"text-import", "Import translations from a translator file (PO or CSV).",
                            &RunTextImportCommand, nullptr});
     if (!registered) {
         return 1;

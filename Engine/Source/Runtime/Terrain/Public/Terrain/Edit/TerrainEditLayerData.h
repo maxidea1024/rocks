@@ -33,9 +33,11 @@ struct ROCKS_TERRAIN_API TerrainEditLayerData {
     TerrainEditLayerWeights* FindWeights(const AssetId& layerInfo) noexcept;
     const TerrainEditLayerWeights* FindWeights(const AssetId& layerInfo) const noexcept;
 
-    // layerInfo의 weight 평면을 정점 vertexCount개의 0으로 더한다(alpha 없음). 실패: null
-    // layerInfo·vertexCount 0은 InvalidArgument, 이미 있으면 AlreadyExists, 할당 실패는
-    // OutOfMemory.
+    // layerInfo의 weight 평면을 정점 vertexCount개의 0으로 더한다(alpha 없음). vertexCount는 이
+    // layer를 가진 component의 정점 수(TerrainComponentEditData::VertexCount())여야 한다 — 이
+    // 객체는 component 크기를 모르므로 다른 값은 여기서 잡지 못하고 component Validate가
+    // InvalidArgument로 거른다. 실패: null layerInfo·vertexCount 0은 InvalidArgument, 이미 있으면
+    // AlreadyExists, 할당 실패는 OutOfMemory. 포인터는 weights를 바꾸기 전까지 유효하다.
     Result<TerrainEditLayerWeights*> TryAddWeights(const AssetId& layerInfo,
                                                    usize vertexCount) noexcept;
 };

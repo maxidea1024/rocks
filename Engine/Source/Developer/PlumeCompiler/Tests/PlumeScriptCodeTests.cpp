@@ -148,21 +148,53 @@ constexpr uint32 LowerMatrixComponents = 16;
 constexpr uint32 LowerVec4Components = 4;
 // 행렬 마지막 행 첫 성분 자리다(m[3].x).
 constexpr uint32 LowerMatrixLastRow = 12;
-constexpr StringView LowerOpPins[] = {"A", "B"};
+constexpr StringView LowerOpPins[] = {"A", "B", "C"};
+constexpr usize LowerOpMaxArgs = 3;
+// 근사 비교 허용 오차다(삼각 함수 golden).
+constexpr float LowerTolerance = 1.0e-6f;
 
-// 그래프 연산 노드 하나와 같은 뜻의 코드다(입력 A·B는 User.In0·In1 uniform).
+// 그래프 연산 노드 하나와 같은 뜻의 코드다(입력 A·B·C는 User.In0·In1·In2 uniform).
 struct LowerOpCase {
     StringView op;
     StringView code;
-    OpTestArg args[2];
+    OpTestArg args[LowerOpMaxArgs];
     usize argCount;
     StringView result;
 };
 
+// actual이 expected와 허용 오차 안인가.
+bool LowerNear(float actual, float expected) noexcept {
+    const float difference = actual > expected ? actual - expected : expected - actual;
+    if (difference >= LowerTolerance) {
+        fprintf(stderr, "%.9g is not near %.9g\n", static_cast<double>(actual),
+                static_cast<double>(expected));
+        return false;
+    }
+
+    return true;
+}
+
+// 결과 타입의 성분 수다.
+usize LowerTypeComponents(StringView type) noexcept {
+    if (type == "vec2") {
+        return 2;
+    }
+
+    if (type == "vec3") {
+        return LowerVectorComponents;
+    }
+
+    if (type == "vec4") {
+        return LowerVec4Components;
+    }
+
+    return type == "matrix" ? LowerMatrixComponents : 1;
+}
+
 // 연산 노드 그래프와 코드 노드 그래프를 같은 uniform으로 실행해 결과 bit가 같은지 본다.
 bool LowerSameAsGraph(const LowerOpCase& entry) noexcept {
     const Span<const OpTestArg> args(entry.args, entry.argCount);
-    const usize count = entry.result == "vec3" ? LowerVectorComponents : 1;
+    const usize count = LowerTypeComponents(entry.result);
     const bool integer = entry.result == "int" || entry.result == "bool";
     uint32 graphBits[OpTestMaxComponents] = {};
     {
@@ -183,12 +215,21 @@ bool LowerSameAsGraph(const LowerOpCase& entry) noexcept {
 
     ScriptEnv env;
     ScriptDoc doc(env);
-    const Guid node = entry.argCount == 1
-                          ? LowerNodeAdd(env, doc, entry.code, {{"A", entry.args[0].type}},
-                                         {{"Out", entry.result}})
-                          : LowerNodeAdd(env, doc, entry.code,
-                                         {{"A", entry.args[0].type}, {"B", entry.args[1].type}},
-                                         {{"Out", entry.result}});
+    Guid node;
+    if (entry.argCount == 1) {
+        node = LowerNodeAdd(env, doc, entry.code, {{"A", entry.args[0].type}},
+                            {{"Out", entry.result}});
+    } else if (entry.argCount == 2) {
+        node = LowerNodeAdd(env, doc, entry.code,
+                            {{"A", entry.args[0].type}, {"B", entry.args[1].type}},
+                            {{"Out", entry.result}});
+    } else {
+        node = LowerNodeAdd(
+            env, doc, entry.code,
+            {{"A", entry.args[0].type}, {"B", entry.args[1].type}, {"C", entry.args[2].type}},
+            {{"Out", entry.result}});
+    }
+
     for (usize index = 0; index < entry.argCount; ++index) {
         const Guid input =
             doc.Input(OpTestInputNames[index], entry.args[index].type, PlumeInputUsage::Parameter);
@@ -953,6 +994,276 @@ TEST(PlumeCompiler_CodeFailedNodeIsQuiet) {
     doc.Connect(set, "Dest", output, "Source");
     const PlumeCompiledScript compiled = doc.Compile(output, PlumeScriptRole::ParticleUpdate);
     CHECK(OnlyMessage(compiled, PlumeCompileMessageCode::CodeUnknownName, "foo"));
+}
+
+TEST(PlumeCompiler_CodeBuiltinsMatchGraphOps) {
+    // 내장 함수 표에서 연산 표 줄이 있는 함수는 그래프 Op 노드와 같은 bit다.
+    const OpTestArg vector = OpTestFloats("vec3", {1.5f, -2.0f, 0.25f});
+    const OpTestArg other = OpTestFloats("vec3", {-0.5f, 3.0f, 2.0f});
+    const OpTestArg matrix =
+        OpTestFloats("matrix", {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16});
+    const OpTestArg row = OpTestFloats("vec4", {1.0f, -2.0f, 0.5f, 3.0f});
+    const LowerOpCase cases[] = {
+        {"Numeric::Abs", "Out = abs(A);", {OpTestFloat(-2.5f)}, 1, "float"},
+        {"Numeric::Abs", "Out = abs(A);", {OpTestInt(-7)}, 1, "int"},
+        {"Numeric::Abs", "Out = abs(A);", {vector}, 1, "vec3"},
+        {"Numeric::Ceil", "Out = ceil(A);", {OpTestFloat(-2.5f)}, 1, "float"},
+        {"Numeric::Floor", "Out = floor(A);", {OpTestFloat(-2.5f)}, 1, "float"},
+        {"Numeric::Frac", "Out = frac(A);", {OpTestFloat(-2.25f)}, 1, "float"},
+        {"Numeric::Round", "Out = round(A);", {OpTestFloat(2.5f)}, 1, "float"},
+        {"Numeric::Trunc", "Out = trunc(A);", {OpTestFloat(-2.75f)}, 1, "float"},
+        {"Numeric::Sqrt", "Out = sqrt(A);", {OpTestFloat(2.0f)}, 1, "float"},
+        {"Numeric::RSqrt", "Out = rsqrt(A);", {OpTestFloat(2.0f)}, 1, "float"},
+        {"Numeric::Exp", "Out = exp(A);", {OpTestFloat(1.25f)}, 1, "float"},
+        {"Numeric::Exp2", "Out = exp2(A);", {OpTestFloat(1.25f)}, 1, "float"},
+        {"Numeric::Log", "Out = log(A);", {OpTestFloat(3.0f)}, 1, "float"},
+        {"Numeric::Log2", "Out = log2(A);", {OpTestFloat(3.0f)}, 1, "float"},
+        {"Numeric::Rcp", "Out = rcp(A);", {OpTestFloat(3.0f)}, 1, "float"},
+        {"Numeric::Rcp", "Out = rcp(A);", {OpTestFloat(0.0f)}, 1, "float"},
+        {"Numeric::Sine(Radians)", "Out = sin(A);", {vector}, 1, "vec3"},
+        {"Numeric::Cosine(Radians)", "Out = cos(A);", {OpTestFloat(0.75f)}, 1, "float"},
+        {"Numeric::Tangent(Radians)", "Out = tan(A);", {OpTestFloat(0.75f)}, 1, "float"},
+        {"Numeric::ArcSine(Radians)", "Out = asin(A);", {OpTestFloat(0.5f)}, 1, "float"},
+        {"Numeric::ArcSine(Radians)", "Out = asin(A);", {OpTestFloat(1.5f)}, 1, "float"},
+        {"Numeric::ArcCosine(Radians)", "Out = acos(A);", {OpTestFloat(-0.25f)}, 1, "float"},
+        {"Numeric::ArcTangent(Radians)", "Out = atan(A);", {OpTestFloat(2.0f)}, 1, "float"},
+        {"Numeric::ArcTangent2(Radians)",
+         "Out = atan2(A, B);",
+         {OpTestFloat(1.0f), OpTestFloat(-1.0f)},
+         2,
+         "float"},
+        {"Numeric::Pow", "Out = pow(A, B);", {OpTestFloat(2.5f), OpTestFloat(1.5f)}, 2, "float"},
+        {"Numeric::FMod", "Out = fmod(A, B);", {OpTestFloat(-7.5f), OpTestFloat(2.0f)}, 2, "float"},
+        {"Numeric::Lerp",
+         "Out = lerp(A, B, C);",
+         {OpTestFloat(2.0f), OpTestFloat(6.0f), OpTestFloat(0.25f)},
+         3,
+         "float"},
+        {"Numeric::Lerp", "Out = lerp(A, B, C);", {vector, other, OpTestFloat(0.5f)}, 3, "vec3"},
+        {"Numeric::DegreesToRadians", "Out = radians(A);", {OpTestFloat(90.0f)}, 1, "float"},
+        {"Numeric::RadiansToDegrees", "Out = degrees(A);", {OpTestFloat(1.0f)}, 1, "float"},
+        {"Numeric::Min", "Out = min(A, B);", {OpTestFloat(2.0f), OpTestFloat(-1.0f)}, 2, "float"},
+        {"Numeric::Min", "Out = min(A, B);", {OpTestInt(4), OpTestInt(-3)}, 2, "int"},
+        {"Numeric::Max", "Out = max(A, B);", {vector, other}, 2, "vec3"},
+        {"Numeric::Max", "Out = max(A, B);", {OpTestInt(4), OpTestInt(-3)}, 2, "int"},
+        {"Numeric::Clamp",
+         "Out = clamp(A, B, C);",
+         {OpTestFloat(5.0f), OpTestFloat(0.0f), OpTestFloat(3.0f)},
+         3,
+         "float"},
+        {"Numeric::Clamp",
+         "Out = clamp(A, B, C);",
+         {OpTestInt(-5), OpTestInt(0), OpTestInt(3)},
+         3,
+         "int"},
+        {"Numeric::Madd",
+         "Out = mad(A, B, C);",
+         {OpTestFloat(1.5f), OpTestFloat(3.0f), OpTestFloat(0.25f)},
+         3,
+         "float"},
+        {"Numeric::Madd",
+         "Out = mad(A, B, C);",
+         {OpTestInt(2), OpTestInt(3), OpTestInt(4)},
+         3,
+         "int"},
+        {"Numeric::Sign", "Out = sign(A);", {OpTestInt(-9)}, 1, "int"},
+        // float sign은 그래프 float 판 뒤 int(결과는 -1·0·1이라 float 출력 bit가 같다).
+        {"Numeric::Sign", "Out = sign(A);", {OpTestFloat(-2.5f)}, 1, "float"},
+        {"Numeric::Sign", "Out = sign(A);", {OpTestFloat(0.0f)}, 1, "float"},
+        // saturate는 Clamp(x, 0, 1), distance는 DistancePos(같은 Sub·dot·sqrt 전개)다.
+        {"Numeric::Clamp",
+         "Out = saturate(A);",
+         {OpTestFloat(1.5f), OpTestFloat(0.0f), OpTestFloat(1.0f)},
+         3,
+         "float"},
+        {"Numeric::Clamp",
+         "Out = saturate(A);",
+         {OpTestFloat(-0.25f), OpTestFloat(0.0f), OpTestFloat(1.0f)},
+         3,
+         "float"},
+        {"Numeric::DistancePos",
+         "Out = distance(A, B);",
+         {OpTestFloats("position", {1.5f, -2.0f, 0.25f}),
+          OpTestFloats("position", {-0.5f, 3.0f, 2.0f})},
+         2,
+         "float"},
+        {"Numeric::Dot", "Out = dot(A, B);", {vector, other}, 2, "float"},
+        {"Numeric::Length", "Out = length(A);", {vector}, 1, "float"},
+        {"Numeric::Normalize", "Out = normalize(A);", {vector}, 1, "vec3"},
+        {"Vector3::Cross", "Out = cross(A, B);", {vector, other}, 2, "vec3"},
+        {"Matrix::Transpose", "Out = transpose(A);", {matrix}, 1, "matrix"},
+        {"Matrix::MatrixMultiply", "Out = mul(A, B);", {matrix, matrix}, 2, "matrix"},
+        {"Matrix::MatrixVectorMultiply", "Out = mul(B, A);", {matrix, row}, 2, "vec4"},
+    };
+    for (const LowerOpCase& entry : cases) {
+        CHECK(LowerSameAsGraph(entry));
+    }
+}
+
+TEST(PlumeCompiler_CodeBuiltinsGolden) {
+    // HLSL 뜻(대응 연산을 잘못 고르면 잡는다).
+    CHECK(LowerNear(LowerFloat("Out = sin(1.5707964);"), 1.0f));
+    CHECK(LowerNear(LowerFloat("Out = atan2(1, -1);"), 2.3561945f));
+    CHECK(LowerNear(LowerFloat("Out = degrees(radians(30));") / 30.0f, 1.0f));
+    CHECK(LowerFloat("Out = step(0.5, 0.3);") == 0.0f);
+    CHECK(LowerFloat("Out = step(0.3, 0.5);") == 1.0f);
+    CHECK(LowerFloat("Out = step(0.5, 0.5);") == 1.0f);
+    CHECK(LowerFloat("Out = sign(-2.5) / 2;") == 0.0f);
+    CHECK(LowerInt("Out = sign(-2.5);") == -1);
+    CHECK(LowerInt("Out = sign(0.0) + sign(3);") == 1);
+    CHECK(LowerInt("Out = sign(true);") == 1);
+    CHECK(LowerInt("Out = asint(1.0);") == 0x3F800000);
+    CHECK(LowerInt("Out = asint(7);") == 7);
+    CHECK(LowerFloat("Out = asfloat(0x40000000);") == 2.0f);
+    CHECK(LowerFloat("Out = asfloat(asint(-3.5));") == -3.5f);
+    CHECK(LowerFloat("Out = smoothstep(0, 2, 1);") == 0.5f);
+    CHECK(LowerFloat("Out = smoothstep(0, 1, 2);") == 1.0f);
+    CHECK(LowerFloat("Out = smoothstep(0, 4, 1);") == 0.15625f);
+    CHECK(LowerFloat("Out = saturate(1.5) + saturate(-2);") == 1.0f);
+    CHECK(LowerFloat("Out = distance(float2(0, 0), float2(3, 4));") == 5.0f);
+    CHECK(LowerInt("Out = dot(int3(1, 2, 3), int3(4, 5, 6));") == 32);
+    CHECK(LowerFloat("Out = dot(float2(1.5, 2), 2);") == 7.0f);
+    CHECK(LowerFloat("Out = dot(3, 0.5);") == 1.5f);
+    CHECK(LowerFloat("Out = length(float3(2, 3, 6));") == 7.0f);
+    CHECK(LowerFloat("Out = length(-4);") == 4.0f);
+    CHECK(LowerInt("Out = abs(-3) + min(2, 5) + max(true, false) + clamp(9, 0, 3);") == 9);
+    CHECK(LowerFloat("Out = min(2, 3.5) + mad(2, 3, 4);") == 12.0f);
+    CHECK(LowerFloat("Out = sqrt(16) + pow(2, 3) + fmod(7, 4);") == 15.0f);
+    CHECK(LowerVector("Out = cross(float3(1, 0, 0), float3(0, 1, 0));", {0.0f, 0.0f, 1.0f}));
+    CHECK(LowerVector("Out = cross(int3(0, 1, 0), float3(0, 0, 1));", {1.0f, 0.0f, 0.0f}));
+    CHECK(LowerVector("Out = reflect(float3(1, -1, 0), float3(0, 1, 0));", {1.0f, 1.0f, 0.0f}));
+    CHECK(LowerVector("Out = abs(float3(-1, 2, -3)) + floor(1.5);", {2.0f, 3.0f, 4.0f}));
+    CHECK(LowerVector("Out = lerp(float3(0, 2, 4), 8, 0.5);", {4.0f, 5.0f, 6.0f}));
+    CHECK(LowerVector("Out = clamp(float3(-1, 0.5, 9), 0, 1);", {0.0f, 0.5f, 1.0f}));
+    CHECK(LowerVector("Out = normalize(float3(0, 0, -2));", {0.0f, 0.0f, -1.0f}));
+    CHECK(LowerVector("float4x4 m = 2; Out = abs(-m)[1].xyz;", {2.0f, 2.0f, 2.0f}));
+    CHECK(LowerBool("Out = any(float3(0, 0, 1));"));
+    CHECK(!LowerBool("Out = all(float3(1, 0, 1));"));
+    CHECK(LowerBool("Out = all(int2(-1, 3));"));
+    CHECK(!LowerBool("Out = any(0);"));
+    CHECK(LowerBool("Out = isnan(asfloat(0x7FC00000));"));
+    CHECK(!LowerBool("Out = isnan(asfloat(0x7F800000));"));
+    CHECK(LowerBool("Out = isinf(asfloat(-8388608));"));
+    CHECK(!LowerBool("Out = isinf(1.0);"));
+    CHECK(LowerBool("Out = isfinite(1.0);"));
+    CHECK(!LowerBool("Out = isfinite(asfloat(0x7F800000));"));
+    CHECK(LowerVector("Out = isnan(float3(0, asfloat(0x7FC00000), 1));", {0.0f, 1.0f, 0.0f}));
+    CHECK(!LowerBool("Out = isnan(1);"));
+    // 스칼라 판·VM 안전값(length·normalize 0은 0).
+    CHECK(LowerFloat("Out = normalize(-4);") == -1.0f);
+    CHECK(LowerFloat("Out = distance(1, 4);") == 3.0f);
+    CHECK(LowerFloat("Out = length(float3(0, 0, 0));") == 0.0f);
+    CHECK(LowerVector("Out = normalize(float3(0, 0, 0));", {0.0f, 0.0f, 0.0f}));
+    CHECK(LowerFloat("Out = smoothstep(2, 2, 5);") == 0.0f);
+    CHECK(LowerBool("Out = any(bool3(false, true, false));"));
+    CHECK(LowerBool("Out = all(bool2(true, true));"));
+    CHECK(LowerBool("Out = any(asfloat(0x7FC00000));"));
+    CHECK(LowerInt("Out = asint(true);") == 1);
+    CHECK(LowerBits("Out = asfloat(true);", "float", 0) == 1u);
+    CHECK(LowerVector("Out = step(float3(0.2, 0.5, 0.8), 0.5);", {1.0f, 1.0f, 0.0f}));
+    // int 벡터 성분 함수(그래프에 int 벡터 타입이 없어 golden).
+    CHECK(LowerInt("Out = abs(int3(-1, 2, -3)).x;") == 1);
+    CHECK(LowerInt("Out = abs(int3(-1, 2, -3)).z;") == 3);
+    CHECK(LowerInt("Out = min(int3(1, 5, 3), int3(4, 2, 6)).y;") == 2);
+    CHECK(LowerInt("Out = max(int3(0, 0, 0), -1).z;") == 0);
+    // transpose는 성분 형을 지킨다(int·bool 행렬).
+    const StringView signs =
+        "float4x4 m = float4x4(-1, 2, 3, 4, 0, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16); ";
+    struct SignCase {
+        StringView body;
+        float expected[4];
+    };
+
+    const SignCase signCases[] = {
+        {"Out = transpose(sign(m))[0];", {-1.0f, 0.0f, 1.0f, 1.0f}},
+        {"Out = transpose(m > 0)[0];", {0.0f, 0.0f, 1.0f, 1.0f}},
+        {"Out = mul(sign(m), float4(1, 1, 1, 1));", {2.0f, 3.0f, 4.0f, 4.0f}},
+        // 성분 함수는 행렬도 받는다(그래프 Lerp는 행렬을 받지 않아 golden). m[0]과 transpose(m)[0]
+        // 사이.
+        {"Out = lerp(m, transpose(m), 0.5)[0];", {-1.0f, 1.0f, 6.0f, 8.5f}},
+    };
+    ScriptEnv env;
+    for (const SignCase& entry : signCases) {
+        String code(env.allocator);
+        Need(code.TryAppend(signs).IsOk() && code.TryAppend(entry.body).IsOk(), "text failed");
+        CHECK(LowerVector(
+            code.View(),
+            {entry.expected[0], entry.expected[1], entry.expected[2], entry.expected[3]}, "vec4"));
+    }
+
+    // mul: 행 벡터 mul(v, m), 열 벡터 mul(m, v), 행렬 곱, transpose(6.12.5절 규약).
+    const StringView matrix =
+        "float4x4 m = float4x4(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16); "
+        "float4 v = float4(1, 2, 3, 4); ";
+    struct MulCase {
+        StringView body;
+        float expected[4];
+    };
+
+    const MulCase cases[] = {
+        {"Out = mul(v, m);", {90.0f, 100.0f, 110.0f, 120.0f}},
+        {"Out = mul(m, v);", {30.0f, 70.0f, 110.0f, 150.0f}},
+        {"Out = transpose(m)[0];", {1.0f, 5.0f, 9.0f, 13.0f}},
+        {"Out = mul(m, m)[0];", {90.0f, 100.0f, 110.0f, 120.0f}},
+        {"Out = mul(int4(1, 2, 3, 4), m);", {90.0f, 100.0f, 110.0f, 120.0f}},
+    };
+    for (const MulCase& entry : cases) {
+        String code(env.allocator);
+        Need(code.TryAppend(matrix).IsOk() && code.TryAppend(entry.body).IsOk(), "text failed");
+        CHECK(LowerVector(
+            code.View(),
+            {entry.expected[0], entry.expected[1], entry.expected[2], entry.expected[3]}, "vec4"));
+    }
+}
+
+TEST(PlumeCompiler_CodeBuiltinErrors) {
+    using Code = PlumeCompileMessageCode;
+    // 표 밖 이름(대소문자 구별)·난수 줄(PU4d4b2 전)은 CodeUnknownFunction이다.
+    CHECK(LowerErrorIs("Out = Sin(1);", Code::CodeUnknownFunction, "Sin", 1, 7));
+    CHECK(LowerErrorIs("Out = noise(1);", Code::CodeUnknownFunction, "noise", 1, 7));
+    // 인자 수·모양·타입.
+    CHECK(LowerErrorIs("Out = min(1);", Code::CodeArgumentMismatch, "min", 1, 7));
+    CHECK(LowerErrorIs("Out = abs(1, 2);", Code::CodeArgumentMismatch, "abs", 1, 7));
+    CHECK(LowerErrorIs("Out = min(float3(1, 2, 3), float2(1, 2)).x;", Code::CodeArgumentMismatch,
+                       "min", 1, 7));
+    CHECK(LowerErrorIs("float4x4 m = 1; Out = length(m);", Code::CodeArgumentMismatch, "length", 1,
+                       23));
+    CHECK(
+        LowerErrorIs("float4x4 m = 1; Out = dot(m, m);", Code::CodeArgumentMismatch, "dot", 1, 23));
+    CHECK(LowerErrorIs("float4x4 m = 1; Out = any(m);", Code::CodeArgumentMismatch, "any", 1, 23));
+    CHECK(LowerErrorIs("Out = cross(float2(1, 2), float2(3, 4)).x;", Code::CodeArgumentMismatch,
+                       "cross", 1, 7));
+    CHECK(LowerErrorIs("Out = cross(float3(1, 2, 3), 1).x;", Code::CodeArgumentMismatch, "cross", 1,
+                       7));
+    CHECK(LowerErrorIs("float4x4 m = 1; float3 v = 0; Out = mul(v, m).x;",
+                       Code::CodeArgumentMismatch, "mul", 1, 37));
+    CHECK(LowerErrorIs("Out = mul(2, 3);", Code::CodeArgumentMismatch, "mul", 1, 7));
+    CHECK(LowerErrorIs("Out = transpose(1);", Code::CodeArgumentMismatch, "transpose", 1, 7));
+    CHECK(LowerErrorIs("Out = transpose(float4(1, 2, 3, 4)).x;", Code::CodeArgumentMismatch,
+                       "transpose", 1, 7));
+    CHECK(LowerErrorIs("Out = clamp(1, 2);", Code::CodeArgumentMismatch, "clamp", 1, 7));
+    CHECK(LowerErrorIs("float4x4 m = 1; Out = mul(m, float3(1, 2, 3)).x;",
+                       Code::CodeArgumentMismatch, "mul", 1, 23));
+    // 행렬은 성분 함수와 mul·transpose만 받는다.
+    struct MatrixCase {
+        StringView code;
+        StringView name;
+    };
+
+    const MatrixCase matrixCases[] = {
+        {"float4x4 m = 1; Out = normalize(m).x;", "normalize"},
+        {"float4x4 m = 1; Out = reflect(m, m).x;", "reflect"},
+        {"float4x4 m = 1; Out = distance(m, m);", "distance"},
+        {"float4x4 m = 1; Out = all(m);", "all"},
+        {"float4x4 m = 1; Out = isnan(m).x;", "isnan"},
+    };
+    for (const MatrixCase& entry : matrixCases) {
+        CHECK(LowerErrorIs(entry.code, Code::CodeArgumentMismatch, entry.name, 1, 23));
+    }
+    // 오류 값 인자는 새 메시지를 내지 않는다.
+    CHECK(LowerErrorIs("Out = abs(foo);", Code::CodeUnknownName, "foo", 1, 11));
+    // 호출은 상수 정수 식이 아니다.
+    CHECK(LowerErrorIs("float3 a = 0; Out = a[abs(-1)];", Code::CodeUnsupported, "[", 1, 22));
 }
 
 TEST(PlumeCompiler_CodeMessageTable) {

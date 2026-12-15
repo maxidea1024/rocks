@@ -16,8 +16,8 @@ namespace rocks {
 // componentSizeQuads + 1개이고, 지형 전체 정점은 한 변 component 수 × componentSizeQuads + 1개다.
 //
 // 사용 예:
-//   TerrainSizing sizing;                       // 새 지형 기본: 63 quad · subsection 1 · 8×8
-//   component if (auto valid = sizing.Validate(); !valid) {
+//   TerrainSizing sizing;                       // 기본: 63 quad·subsection 1·8×8 component
+//   if (auto valid = sizing.Validate(); !valid) {
 //       return valid;                           // InvalidArgument
 //   }
 //   const int32 vertsX = sizing.VertexCountX(); // 8 × 63 + 1 = 505
