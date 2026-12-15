@@ -70,7 +70,99 @@ Transform3d ClothInertiaInverse(const Transform3d& transform) noexcept {
                        Vec3d(1.0, 1.0, 1.0));
 }
 
+// UE FMath::Sign(double)이다(> 0이면 1, < 0이면 −1, 아니면 0).
+double ClothInertiaSign(double value) noexcept {
+    return value > 0.0 ? 1.0 : (value < 0.0 ? -1.0 : 0.0);
+}
+
+// 자르기 값이 켜져 있는가다(FLT_MAX가 아니고 ≥ 0 — `:1240, 1252`).
+bool ClothInertiaClampActive(float maximum) noexcept {
+    return maximum != NumericLimits<float>::Max() && maximum >= 0.0f;
+}
+
+// 성분 하나라도 FLT_MAX가 아닌가다(UE TVec3 != (FLT_MAX 셋) — `:1220, 1249`).
+bool ClothInertiaAnyLimited(const Vec3& maximum) noexcept {
+    const float none = NumericLimits<float>::Max();
+    return maximum.x != none || maximum.y != none || maximum.z != none;
+}
+
+// 10.3.2절 2: 성분 하나의 선가속도 자르기다. 한계 = double(float(maxA × dt)) × s다.
+double ClothInertiaAccelerationClamp(double velocity, double oldVelocity, float maximum,
+                                     float deltaTime, double scale) noexcept {
+    if (!ClothInertiaClampActive(maximum)) {
+        return velocity;
+    }
+
+    const double change = velocity - oldVelocity;
+    const double limit = static_cast<double>(maximum * deltaTime) * scale;
+    return math::Abs(change) > limit ? oldVelocity + ClothInertiaSign(change) * limit : velocity;
+}
+
+// 10.3.2절 3: 성분 하나의 선속도 자르기다. 한계 = double(maxV) × s다.
+double ClothInertiaVelocityClamp(double velocity, float maximum, double scale) noexcept {
+    if (!ClothInertiaClampActive(maximum)) {
+        return velocity;
+    }
+
+    const double limit = static_cast<double>(maximum) * scale;
+    return math::Abs(velocity) > limit ? ClothInertiaSign(velocity) * limit : velocity;
+}
+
+// UE FMath::Min(float)이다(a < b ? a : b).
+float ClothInertiaMin(float a, float b) noexcept {
+    return a < b ? a : b;
+}
+
+// 10.3.1절: 켜진 설정 값, 아니면 FLT_MAX다.
+float ClothInertiaEnabled(bool enabled, float value) noexcept {
+    return enabled ? value : NumericLimits<float>::Max();
+}
+
 } // namespace
+
+void SetReferenceClamps(const ClothConfig& config, const ClothSolverFrame& frame,
+                        ClothReferenceMotion& motion) noexcept {
+    const bool linearVelocity = config.enableLinearVelocityClamping;
+    const bool linearAcceleration = config.enableLinearAccelerationClamping;
+    motion.maxLinearVelocity =
+        Vec3(ClothInertiaEnabled(linearVelocity, config.maxLinearVelocity.x),
+             ClothInertiaEnabled(linearVelocity, config.maxLinearVelocity.y),
+             ClothInertiaEnabled(linearVelocity, config.maxLinearVelocity.z));
+    motion.maxLinearAcceleration =
+        Vec3(ClothInertiaEnabled(linearAcceleration, config.maxLinearAcceleration.x),
+             ClothInertiaEnabled(linearAcceleration, config.maxLinearAcceleration.y),
+             ClothInertiaEnabled(linearAcceleration, config.maxLinearAcceleration.z));
+    motion.maxAngularVelocity =
+        ClothInertiaEnabled(config.enableAngularVelocityClamping, config.maxAngularVelocity);
+    motion.maxAngularAcceleration = ClothInertiaEnabled(config.enableAngularAccelerationClamping,
+                                                        config.maxAngularAcceleration);
+    // 전역 상한(> 0)은 성분마다 작은 쪽이다(UE ComponentwiseMin·FMath::Min — `:1145–1149`).
+    const float globalLinearVelocity = frame.globalMaxLinearVelocity;
+    if (globalLinearVelocity > 0.0f) {
+        motion.maxLinearVelocity =
+            Vec3(ClothInertiaMin(motion.maxLinearVelocity.x, globalLinearVelocity),
+                 ClothInertiaMin(motion.maxLinearVelocity.y, globalLinearVelocity),
+                 ClothInertiaMin(motion.maxLinearVelocity.z, globalLinearVelocity));
+    }
+
+    const float globalLinearAcceleration = frame.globalMaxLinearAcceleration;
+    if (globalLinearAcceleration > 0.0f) {
+        motion.maxLinearAcceleration =
+            Vec3(ClothInertiaMin(motion.maxLinearAcceleration.x, globalLinearAcceleration),
+                 ClothInertiaMin(motion.maxLinearAcceleration.y, globalLinearAcceleration),
+                 ClothInertiaMin(motion.maxLinearAcceleration.z, globalLinearAcceleration));
+    }
+
+    if (frame.globalMaxAngularVelocity > 0.0f) {
+        motion.maxAngularVelocity =
+            ClothInertiaMin(motion.maxAngularVelocity, frame.globalMaxAngularVelocity);
+    }
+
+    if (frame.globalMaxAngularAcceleration > 0.0f) {
+        motion.maxAngularAcceleration =
+            ClothInertiaMin(motion.maxAngularAcceleration, frame.globalMaxAngularAcceleration);
+    }
+}
 
 void SetReferenceVelocityScale(const ClothSolverState& state, ClothSolverCloth& cloth,
                                const Transform3d& oldReference,
@@ -118,12 +210,43 @@ void SetReferenceVelocityScale(const ClothSolverState& state, ClothSolverCloth& 
         ClothInertiaRatio(solverVelocityScale, motion.angularScale, motion.maxVelocityScale);
     Vec3d appliedRotation = fullRotation * angularRatio;
 
-    // 7: 진행 시간이 있으면 적용 속도를 보관한다(자르기는 CX4b — `:1214–1308`).
+    // 7: 진행 시간이 있으면 적용 속도를 자르고 보관한다(10.3.2절 — `:1214–1308`).
     const float deltaTime = state.deltaTime;
     if (deltaTime > 0.0f) {
         const double dt = static_cast<double>(deltaTime);
-        const Vec3d linearVelocity = appliedTranslation / dt;
-        const Vec3d angularVelocity = appliedRotation / dt;
+        const double scale = state.solverScale;
+        Vec3d linearVelocity = appliedTranslation / dt;
+        Vec3d angularVelocity = appliedRotation / dt;
+        // 2: 선가속도 — 지난 보관 속도를 이 공간으로 돌린 값에서 출발한다.
+        const Vec3& maxAcceleration = motion.maxLinearAcceleration;
+        if (ClothInertiaAnyLimited(maxAcceleration)) {
+            const Vec3d& stored = cloth.appliedLinearVelocity;
+            Vec3d oldVelocity = oldInverse.RotateVector(stored);
+            if (motion.space == ClothSimulationSpace::WorldSpace) {
+                oldVelocity = stored;
+            } else if (motion.space == ClothSimulationSpace::ComponentSpace) {
+                oldVelocity = componentRotation.UnrotateVector(stored);
+            }
+
+            linearVelocity =
+                Vec3d(ClothInertiaAccelerationClamp(linearVelocity.x, oldVelocity.x,
+                                                    maxAcceleration.x, deltaTime, scale),
+                      ClothInertiaAccelerationClamp(linearVelocity.y, oldVelocity.y,
+                                                    maxAcceleration.y, deltaTime, scale),
+                      ClothInertiaAccelerationClamp(linearVelocity.z, oldVelocity.z,
+                                                    maxAcceleration.z, deltaTime, scale));
+        }
+
+        // 3: 선속도.
+        const Vec3& maxVelocity = motion.maxLinearVelocity;
+        if (ClothInertiaAnyLimited(maxVelocity)) {
+            linearVelocity =
+                Vec3d(ClothInertiaVelocityClamp(linearVelocity.x, maxVelocity.x, scale),
+                      ClothInertiaVelocityClamp(linearVelocity.y, maxVelocity.y, scale),
+                      ClothInertiaVelocityClamp(linearVelocity.z, maxVelocity.z, scale));
+        }
+
+        // 4: 보관(월드로 돌린다).
         if (motion.space == ClothSimulationSpace::WorldSpace) {
             cloth.appliedLinearVelocity = linearVelocity;
         } else if (motion.space == ClothSimulationSpace::ComponentSpace) {
@@ -133,6 +256,31 @@ void SetReferenceVelocityScale(const ClothSolverState& state, ClothSolverCloth& 
         }
 
         appliedTranslation = linearVelocity * dt;
+        // 6: 각가속도 — 지난 보관 각속도(지난 기준 공간 값)에서 차이 방향으로 t만큼만 간다.
+        const float maxAngularAcceleration = motion.maxAngularAcceleration;
+        if (ClothInertiaClampActive(maxAngularAcceleration)) {
+            const Vec3d oldAngularVelocity = cloth.appliedAngularVelocity;
+            const Vec3d change = angularVelocity - oldAngularVelocity;
+            const double lengthSquared = change.LengthSquared();
+            const float limit = maxAngularAcceleration * deltaTime;
+            if (lengthSquared > static_cast<double>(limit * limit)) {
+                const double factor =
+                    static_cast<double>(limit) * (1.0 / math::Sqrt(lengthSquared));
+                angularVelocity = oldAngularVelocity + change * factor;
+            }
+        }
+
+        // 7: 각속도.
+        const float maxAngularVelocity = motion.maxAngularVelocity;
+        if (ClothInertiaClampActive(maxAngularVelocity)) {
+            const double lengthSquared = angularVelocity.LengthSquared();
+            if (lengthSquared > static_cast<double>(maxAngularVelocity * maxAngularVelocity)) {
+                angularVelocity = angularVelocity * (static_cast<double>(maxAngularVelocity) *
+                                                     (1.0 / math::Sqrt(lengthSquared)));
+            }
+        }
+
+        // 8: 각속도는 공간 변환 없이 보관한다.
         cloth.appliedAngularVelocity = angularVelocity;
         appliedRotation = angularVelocity * dt;
     }
