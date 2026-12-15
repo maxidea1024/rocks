@@ -34,6 +34,13 @@ public:
     // 기록 목록들의 기록 공간(PaintList::SetRecordSpace)이다. 값이 바뀌면 기록을 모두 버린다(옛
     // 기록은 옛 공간 좌표다). 같은 값이면 아무것도 하지 않는다.
     void SetRecordSpace(const AffineTransform2D& space) noexcept;
+    // 기록 중 들어온 지연 그리기(Element::SetPaintDeferred)를 이 cache가 푸는지다(Docs/Design/
+    // UiToolkit 48.3절). 기본은 참이다 — 창 cache는 루트 기록 뒤 지연 요소를 내용 위 layer에 clip
+    // 없이 기록해 항목 끝에 두고, 재사용 프레임에도 그 항목을 그대로 쓴다. 자식 기록을 다른 목록에
+    // 붙이는 안쪽 cache(지역 cache·보관 표면 내용)는 거짓으로 두고, 주인이 붙인 뒤
+    // Element::QueueDeferredDescendants로 받는 목록에 넣는다. 값이 바뀌면 기록을 모두 버린다.
+    //   contentCache_.SetResolvesDeferred(false);   // 표면 안에서 풀지 않는다
+    void SetResolvesDeferred(bool resolves) noexcept;
     // inheritedForeground는 root가 부모에게서 물려받은 전경색이다(창 루트는 흰색). 기록 때와 다르면
     // 전체를 다시 만든다.
     // inheritedDisabled는 root의 조상이 비활성인지다(비활성 효과 — PaintList::IsDisabledEffect).
@@ -78,6 +85,9 @@ private:
         usize subtreeEnd;
         uint64 subtreeRevision;
         bool subtreeVolatile;
+        // 지연 요소를 풀어 기록한 뿌리 항목(본문과 전경)이다. 부모 본문이 없어 상속 상태를 조상
+        // 사슬로 다시 구한다(48.3절).
+        bool deferredRoot = false;
     };
 
     Result<void> Record(const Element& element, int32 layer, bool overlay, bool everyFrame,
@@ -88,6 +98,10 @@ private:
     Result<void> IndexVolatile(Array<Entry>& entries) noexcept;
     // volatile 여부만 바뀐 판: 기록한 항목의 everyFrame을 Element 상태로 다시 계산한다.
     Result<void> RemarkVolatile() noexcept;
+    // next_[body]에서 시작한 지연 뿌리 하위 트리의 본문과 전경 항목에 표시한다.
+    void MarkDeferredRoot(usize body) noexcept;
+    // 지연 뿌리 항목 요소가 받는 상속 상태다(루트 위 값에서 조상 사슬로 쌓는다).
+    Result<Element::InheritedPaint> DeferredInheritance(const Entry& entry) const noexcept;
     void Publish() noexcept;
 
     PaintList list_, scratch_;
@@ -105,6 +119,7 @@ private:
     bool rootDisabled_ = false;
     PaintCacheStats stats_{};
     bool verticesOnly_ = false;
+    bool resolvesDeferred_ = true;
 };
 
 } // namespace rocks::ui

@@ -189,6 +189,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 
 ### 1.7 개정 이력
 
+- 개정 57(2026-12-15): AI8c 리뷰 반영(13.15절) — service 완료는 id를 먼저 비움, 바깥 Aborted도 비움, 수집 원자성, 실행 중 할당은 manager 할당기(`GetAllocator`), 묶음 못 찾음 Error, 저장 중 component 끝남, 시험 더함.
 - 개정 56(2026-12-15): AI8c 구현 반영(13.14절) — AI8c1·AI8c2 한 커밋, 파일, 묶음 질의 캐시, 수집 경로 읽기·struct base 사슬, delegate 묶음 보유·메시지는 component 놓은 뒤, AI task Pawn 없음 경로, 시험 10개와 남은 시험.
 - 개정 55(2026-12-15): AI8c 설계 리뷰 반영(13장) — AI task 파괴 순서, 저장되지 않는 key filter는 준비가 넣음, 재귀 하위 트리의 service memory(차이 10), delegate가 묶음을 쥠, 수집 null·생성기 null·상속 필드·형식 기준, 질의 id uint32·0으로 돎, 조용한 제거 주의, 시험 보강.
 - 개정 54(2026-12-15): AI8c 상세 설계(13장) — AI8c1·AI8c2 나눔, `AiDynamicParam`, 매개변수 요청 준비·실행(key 종류대로 읽기), 묶음 질의 template, `CollectEnvQueryParams`, 질의 요청 id, RunEqs service·task·AI task, 결정 AID79–AID81, `AddBlackboardFilters` 뺌.

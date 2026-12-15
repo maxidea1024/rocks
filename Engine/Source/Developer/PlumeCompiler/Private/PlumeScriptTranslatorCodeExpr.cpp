@@ -101,15 +101,7 @@ FrontCodeValue PlumeScriptTranslator::CodeCombine(FrontCodeContext& context, uin
     case PlumeCodeNodeKind::Index:
         return CodeIndex(context, node, children[0], children[1]);
     case PlumeCodeNodeKind::Call:
-        for (const FrontCodeValue& argument : children) {
-            if (argument.IsError()) {
-                return FrontCodeValue{};
-            }
-        }
-
-        // 내장 함수 표는 PU4d4b다.
-        CodeReport(context, PlumeCompileMessageCode::CodeUnknownFunction, node);
-        return FrontCodeValue{};
+        return CodeCall(context, node, children);
     case PlumeCodeNodeKind::Construct:
         return CodeConstruct(context, node, children);
     case PlumeCodeNodeKind::Cast:
