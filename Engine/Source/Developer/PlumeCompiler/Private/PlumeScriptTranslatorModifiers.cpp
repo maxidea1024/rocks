@@ -139,12 +139,13 @@ bool PlumeScriptTranslator::ModifierSourceUnsupported(StringView text, StringVie
         return true;
     }
 
-    // 생성 단계 id 원본은 배정 전이라 읽을 수 없다(6.12.4절 — 보통 읽기와 같은 subject).
-    if (spawn_ &&
-        (sourceText == TranslatorParticleIdName || sourceText == TranslatorParticleUniqueIdName)) {
-        if (!ModifierReported(messages_.View(), PlumeCompileMessageCode::UnsupportedFeature,
+    // 영속 ID가 꺼진 Particles.ID 원본은 PersistentIdsRequired다(06.12.11 PU4e2 — 보통 읽기와 같은
+    // subject, 한 번).
+    if (!instance_ && sourceText == TranslatorParticleIdName &&
+        FindAttribute(particleIdName_) == nullptr) {
+        if (!ModifierReported(messages_.View(), PlumeCompileMessageCode::PersistentIdsRequired,
                               sourceText)) {
-            Report(PlumeCompileMessageCode::UnsupportedFeature, node, pin, sourceText);
+            Report(PlumeCompileMessageCode::PersistentIdsRequired, node, pin, sourceText);
         }
 
         return true;
