@@ -1,0 +1,177 @@
+#include <Core/Memory/SystemAllocator.h>
+#include <TestSupport/Test.h>
+#include <UiCore/PaintList.h>
+#include <UiFramework/Effects/OffscreenLayer.h>
+#include <UiFramework/Effects/ShadowBox.h>
+#include <UiFramework/Layout/DeferredBox.h>
+
+// DeferredBox와 표면 요소 안의 지연 그리기 시험이다(Docs/Design/UiToolkit 48.3절 UC2a).
+//   - DeferredBox는 지연 요소이고 내용을 자기 자리에 채운다. 내용은 창 끝에 clip 없이 그려진다.
+//   - OffscreenLayer는 표면 안에서 지연을 풀지 않는다 — 표면 기록에 없고, 합성을 그리는 창
+//     목록에 창 좌표로 들어간다(캡처를 재사용하는 프레임에도).
+//   - ShadowBox 마스크 캡처는 지연을 버린다. 창 그리기는 보통대로 창 끝에 그린다.
+// 트리: 창(200×200) → scroll(0..100, ClipToBounds) → 효과 요소(0..100) → 내용 → DeferredBox
+// (80..140) → 표지 상자.
+
+namespace rocks::ui {
+
+namespace deferred_box_tests_file {
+
+constexpr LinearColor White{1, 1, 1, 1};
+constexpr Vec2 WindowSize{200, 200};
+constexpr Vec2 EffectSize{100, 100};
+constexpr Vec2 MarkSize{60, 60};
+constexpr Vec2 MarkOrigin{80, 80};
+// 보관 표면 자리다(값은 그리기 합성 상자에만 쓰인다).
+constexpr SlotHandle RetainedSurface{7, 1};
+const BoxShadow MaskShadow{.blur = 8, .color = ColorRef::Specified({0, 0, 0, 0.5f})};
+
+Geometry At(Vec2 origin, Vec2 size) noexcept {
+    return Geometry::Root(size, {1, 0, 0, 1, origin.x, origin.y});
+}
+
+// 자기 geometry 상자 하나를 그리는 요소다.
+class DeferredMarkBox final : public Element {
+    ROCKS_UI_ELEMENT(DeferredMarkBox, Element)
+
+public:
+    explicit DeferredMarkBox(Allocator& allocator) noexcept : Element(allocator) {
+    }
+
+    Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override {
+        return list.TryAddBox({GetGeometry(), White, layer});
+    }
+};
+
+template <typename Effect>
+struct DeferredEffectBench {
+    bool Build() noexcept {
+        auto window = SharedPtr<Element>::TryMake(allocator, allocator);
+        auto clipper = SharedPtr<Element>::TryMake(allocator, allocator);
+        auto made = SharedPtr<Effect>::TryMake(allocator, allocator);
+        auto inner = SharedPtr<Element>::TryMake(allocator, allocator);
+        auto deferred = SharedPtr<DeferredBox>::TryMake(allocator, allocator);
+        auto box = SharedPtr<DeferredMarkBox>::TryMake(allocator, allocator);
+        if (!window || !clipper || !made || !inner || !deferred || !box) {
+            return false;
+        }
+
+        root = window.Value();
+        scroll = clipper.Value();
+        effect = made.Value();
+        content = inner.Value();
+        popup = deferred.Value();
+        mark = box.Value();
+        root->SetGeometry(Geometry::Root(WindowSize, {}));
+        scroll->SetGeometry(At({0, 0}, EffectSize));
+        scroll->SetClipping(ElementClipping::ClipToBounds);
+        popup->SetGeometry(At(MarkOrigin, MarkSize));
+        return root->TryAddChild(scroll) && scroll->TryAddChild(effect) &&
+               effect->TryAddChild(content) && content->TryAddChild(popup) &&
+               popup->TryAddChild(mark);
+    }
+
+    // 효과 요소와 DeferredBox를 배치한다(DeferredBox는 내용을 자기 자리에 채운다).
+    bool Arrange() noexcept {
+        return effect->Prepass(1) && effect->Arrange(At({0, 0}, EffectSize)) &&
+               popup->Arrange(At(MarkOrigin, MarkSize));
+    }
+
+    // 목록에서 표지 상자다(없으면 nullptr).
+    const PaintBox* MarkBox(const PaintList& list) const noexcept {
+        for (const PaintBox& box : list.Boxes()) {
+            if (box.geometry.size == MarkSize) {
+                return &box;
+            }
+        }
+
+        return nullptr;
+    }
+
+    SystemAllocator allocator;
+    SharedPtr<Element> root;
+    SharedPtr<Element> scroll;
+    SharedPtr<Effect> effect;
+    SharedPtr<Element> content;
+    SharedPtr<DeferredBox> popup;
+    SharedPtr<DeferredMarkBox> mark;
+};
+
+// DeferredBox는 지연 요소다. 내용은 자기 자리를 채우고, 창 끝에 scroll clip 없이 그려진다.
+TEST(UiFramework_DeferredBoxPaintsItsContentAboveTheWindow) {
+    DeferredEffectBench<Element> bench;
+    REQUIRE(bench.Build());
+    REQUIRE(bench.Arrange());
+    CHECK(bench.popup->IsPaintDeferred());
+    CHECK(bench.mark->GetGeometry().render.Apply({0, 0}) == MarkOrigin);
+    CHECK(bench.mark->GetGeometry().size == MarkSize);
+
+    PaintList list(bench.allocator);
+    REQUIRE(bench.root->Paint(list, 0));
+    const PaintBox* box = bench.MarkBox(list);
+    REQUIRE(box);
+    CHECK(box == &list.Boxes()[list.Boxes().Size() - 1]);
+    CHECK(!box->hasClip);
+}
+
+// 표면이 있는 OffscreenLayer는 내용의 지연을 표면에 넣지 않고 창 목록에 창 좌표로 넣는다.
+// 캡처를 재사용하는 프레임(다시 기록하지 않음)에도 매 그리기에 들어간다.
+TEST(UiFramework_OffscreenLayerHandsDeferredPaintToTheWindow) {
+    DeferredEffectBench<OffscreenLayer> bench;
+    REQUIRE(bench.Build());
+    REQUIRE(bench.Arrange());
+    bench.effect->SetRetainedTexture(RetainedSurface);
+
+    PaintList recorded(bench.allocator);
+    REQUIRE(bench.effect->RecordContent(recorded));
+    CHECK(!bench.MarkBox(recorded));
+    CHECK(recorded.DeferredPaints().IsEmpty());
+
+    for (int frame = 0; frame < 2; ++frame) {
+        PaintList list(bench.allocator);
+        REQUIRE(bench.root->Paint(list, 0));
+        const PaintBox* box = bench.MarkBox(list);
+        REQUIRE(box);
+        CHECK(!box->hasClip);
+        CHECK(box->geometry.render.Apply({0, 0}) == MarkOrigin);
+        CHECK(box == &list.Boxes()[list.Boxes().Size() - 1]);
+        CHECK(box->layer > list.Boxes()[0].layer);
+    }
+}
+
+// 표면이 없는 OffscreenLayer는 자식을 창에 바로 그리므로 지연도 보통대로 창 끝에 풀린다(장벽
+// clip을 입지 않는다).
+TEST(UiFramework_OffscreenLayerWithoutASurfaceDefersAsUsual) {
+    DeferredEffectBench<OffscreenLayer> bench;
+    REQUIRE(bench.Build());
+    REQUIRE(bench.Arrange());
+    PaintList list(bench.allocator);
+    REQUIRE(bench.root->Paint(list, 0));
+    const PaintBox* box = bench.MarkBox(list);
+    REQUIRE(box);
+    CHECK(!box->hasClip);
+}
+
+// ShadowBox 마스크 캡처는 지연을 버린다. 창 그리기는 자식을 직접 그리며 지연을 창 끝에 푼다.
+TEST(UiFramework_ShadowBoxMaskDropsDeferredPaint) {
+    DeferredEffectBench<ShadowBox> bench;
+    REQUIRE(bench.Build());
+    REQUIRE(bench.effect->SetShadow(MaskShadow));
+    REQUIRE(bench.effect->SetShape(ShadowShape::Content));
+    REQUIRE(bench.Arrange());
+
+    PaintList list(bench.allocator);
+    REQUIRE(bench.root->Paint(list, 0));
+    const PaintBox* box = bench.MarkBox(list);
+    REQUIRE(box);
+    CHECK(!box->hasClip);
+
+    PaintList recorded(bench.allocator);
+    REQUIRE(bench.effect->RecordContent(recorded));
+    CHECK(!bench.MarkBox(recorded));
+    CHECK(recorded.DeferredPaints().IsEmpty());
+}
+
+} // namespace deferred_box_tests_file
+
+} // namespace rocks::ui
