@@ -313,6 +313,20 @@ Vec4d EvaluateVolumetricFogColumnAtDepth(const RenderHeightFogDesc& fog,
             sliceEmissive = sliceEmissive + medium.emissive;
         }
 
+        // 볼륨 머티리얼 상자(40.5i절 VF5 — voxel화 PS와 같이 froxel 중심이 상자 안이면 더한다).
+        for (const VolumetricFogVolumeBox& box : inputs.volumeBoxes) {
+            const Vec3d offset = position - box.center;
+            if (math::Abs(offset.x) <= box.halfExtent.x &&
+                math::Abs(offset.y) <= box.halfExtent.y &&
+                math::Abs(offset.z) <= box.halfExtent.z) {
+                extinction += box.extinction;
+                scattering = scattering + box.albedo * box.extinction;
+                if (inputs.emissive) {
+                    sliceEmissive = sliceEmissive + box.emissive;
+                }
+            }
+        }
+
         // 산란광 = 광원 색 × 위상 + sky(40.5b절 VF2r — 위상 없음)다.
         const Vec3d lighting = inputs.lightColor * phase + inputs.skyLighting;
         const Vec3d source =

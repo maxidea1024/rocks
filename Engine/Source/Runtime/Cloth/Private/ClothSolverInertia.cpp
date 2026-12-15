@@ -108,9 +108,9 @@ double ClothInertiaVelocityClamp(double velocity, float maximum, double scale) n
     return math::Abs(velocity) > limit ? ClothInertiaSign(velocity) * limit : velocity;
 }
 
-// UE FMath::Min(double)이다(a <= b ? a : b).
+// UE FMath::Min(double)이다(일반 템플릿 a < b ? a : b — GenericPlatformMath.h:966–972).
 double ClothInertiaMinDouble(double a, double b) noexcept {
-    return a <= b ? a : b;
+    return a < b ? a : b;
 }
 
 Vec3 ClothInertiaNarrow(const Vec3d& value) noexcept {

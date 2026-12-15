@@ -220,8 +220,9 @@ struct RenderViewResult {
         : localFogVolumes(allocator), lightShaftBlooms(allocator), visibleRows(allocator),
           batches(allocator), velocityBatches(allocator), materialDepthBatches(allocator),
           baseBatches(allocator), translucentBatches(allocator), distortionBatches(allocator),
-          waterBatches(allocator), wireframeBatches(allocator), lights(allocator),
-          lightGrid(allocator), simpleElements(allocator) {
+          waterBatches(allocator), wireframeBatches(allocator),
+          volumetricFogVoxelizeBatches(allocator), lights(allocator), lightGrid(allocator),
+          simpleElements(allocator) {
     }
 
     RenderView view;
@@ -278,6 +279,8 @@ struct RenderViewResult {
     // 편집 Wireframe 묶음(42.5c절 RN6c — Wireframe view만, 간추리기 없음)이다. Wireframe view는
     // 다른 pass 묶음을 만들지 않는다.
     Array<InstanceBatch> wireframeBatches;
+    // 볼륨 머티리얼 voxel화 묶음(40.5i절 VF5 — 볼륨 안개를 그리는 view만)이다.
+    Array<InstanceBatch> volumetricFogVoxelizeBatches;
     // 반사 capture face view인가와 그 job 번호·face다(30.3절 RS7b2 — packet view 뒤에 붙는다.
     // 후처리· 이력·출력이 없고 장면 색을 capture cube로 옮긴다).
     bool reflectionCapture = false;

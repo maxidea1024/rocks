@@ -113,6 +113,16 @@ ROCKS_RENDERER_API double VolumetricFogExtinction(const RenderHeightFogDesc& fog
 // 하나(색 × volumetric 배율, 광원 쪽 단위 벡터 — 그림자 없음), sky 산란광, 발광 포함 여부.
 // skyLighting은 셰이더 sky 항 값이다(40.5b절 VF2r — skyLightColor × SH 확산(−g·V) × sky 배율,
 // 덮어쓰기면 안개 inscattering 색 ÷ 2√π × 배율). 위상 없이 열 전체에 같고, 없으면 0이다.
+// 볼륨 머티리얼 상자다(40.5i절 VF5 CPU 참조 — 상수 Volume 머티리얼의 축 정렬 world 상자, 상자 안
+// froxel 중심에 산란 = albedo × 소멸, 소멸, 발광을 더한다).
+struct VolumetricFogVolumeBox {
+    Vec3d center;
+    Vec3d halfExtent;
+    Vec3d albedo;
+    double extinction = 0.0;
+    Vec3d emissive;
+};
+
 struct VolumetricFogColumnInputs {
     Vec3d cameraLocation;
     Vec3d rayDirection;
@@ -124,6 +134,8 @@ struct VolumetricFogColumnInputs {
     // 지역 안개 볼륨 주입(40.5f절 LFV2 — 없으면 null)이다. intoVolumetricFog가 참이면 slice마다
     // froxel 매질(EvaluateLocalFogVolumeFroxelMedium — 볼륨 발광은 emissive를 따른다)을 더한다.
     const LocalFogVolumeView* localFogVolumes = nullptr;
+    // 볼륨 머티리얼 상자(40.5i절 VF5 — 없으면 빈 목록, 발광은 emissive를 따른다)다.
+    Span<const VolumetricFogVolumeBox> volumeBoxes;
 };
 
 // 한 열의 (내산란 rgb, 투과율)을 원평면까지 적분한다(UE FinalIntegrationCS — froxel 중심 표본, 노출

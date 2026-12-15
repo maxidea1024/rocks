@@ -66,6 +66,13 @@ void CaptureReferenceSpace(ClothSolverCloth& cloth, const ClothSolverFrame& fram
 // 9.2.4절 1의 4: LOD 구간을 지금 skin 값(animPositions·animNormals)의 시작 pose로 놓는다.
 void ResetStartPose(ClothSolverState& state, const ClothSolverLod& lod) noexcept;
 
+// 10.5절: 진행한 LOD previous의 입자(p·법선·v)와 지난 skin(old 위치·법선)을 전환 자료로 활성 LOD
+// current에 얹는다(x = p, v, oldAnimPositions·oldAnimNormals). 배열 맞바꾸기와 current skin 뒤에
+// 부른다. 조건(10.5.1절 — 둘 다 LOD, 한 단계 차이, 자료 길이 = current 정점 수)을 만족하지 않으면
+// 아무것도 바꾸지 않고 거짓이다.
+bool WrapClothLod(ClothSolverState& state, const ClothSolverCloth& cloth, int32 previous,
+                  int32 current) noexcept;
+
 // 9.2.4절 1의 6·7: LOD 구간의 질량·역질량과 고정 입자 수를 정한다. x는 시작 pose여야 한다.
 void SetLodMass(ClothSolverState& state, ClothSolverLod& lod, const ClothConfig& config,
                 const ClothSimMesh& mesh) noexcept;
