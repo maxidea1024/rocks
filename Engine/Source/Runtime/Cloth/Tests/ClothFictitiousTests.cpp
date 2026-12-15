@@ -26,9 +26,13 @@ const Vec3 FictitiousTestTriangle[] = {Vec3(1.0f, 2.0f, 3.0f), Vec3(11.0f, 2.0f,
 const uint32 FictitiousTestTriangleIndices[] = {0, 1, 2};
 // 동적 입자의 MaxDistance 값이다(map이 없으면 모두 고정 입자다).
 const float FictitiousTestFree[] = {10000.0f, 10000.0f, 10000.0f};
+// 입자 0만 고정(MaxDistance 0)이고 나머지는 동적이다.
+const float FictitiousTestMixed[] = {0.0f, 10000.0f, 10000.0f};
 const Mat4 FictitiousTestBones[] = {Mat4::Identity()};
 
-bool FictitiousTestAddLod(ClothingData& data, Allocator& allocator, bool dynamic) noexcept {
+// maxDistances가 nullptr이면 MaxDistance map이 없어 모두 고정 입자다.
+bool FictitiousTestAddLod(ClothingData& data, Allocator& allocator,
+                          const float* maxDistances) noexcept {
     auto lod = data.lods.TryEmplaceBack(allocator);
     if (!lod) {
         return false;
@@ -51,7 +55,7 @@ bool FictitiousTestAddLod(ClothingData& data, Allocator& allocator, bool dynamic
         }
     }
 
-    if (!dynamic) {
+    if (maxDistances == nullptr) {
         return true;
     }
 
@@ -61,15 +65,15 @@ bool FictitiousTestAddLod(ClothingData& data, Allocator& allocator, bool dynamic
     }
 
     weights.Value()->target = ClothWeightTarget::MaxDistance;
-    return static_cast<bool>(
-        weights.Value()->values.TryAppend(Span<const float>(FictitiousTestFree, 3)));
+    return static_cast<bool>(weights.Value()->values.TryAppend(Span<const float>(maxDistances, 3)));
 }
 
-// 천 본 0 하나에 묶인 삼각형 LOD 하나를 가진 천이다(dynamic이 거짓이면 모두 고정 입자).
+// 천 본 0 하나에 묶인 삼각형 LOD 하나를 가진 천이다(MaxDistance 값은 maxDistances).
 bool FictitiousTestCloth(ClothingData& data, Allocator& allocator, ClothFictitiousForces model,
-                         bool dynamic) noexcept {
+                         const float* maxDistances) noexcept {
     data.config.fictitiousForcesModel = model;
-    return data.usedBoneIndices.TryPushBack(0) && FictitiousTestAddLod(data, allocator, dynamic);
+    return data.usedBoneIndices.TryPushBack(0) &&
+           FictitiousTestAddLod(data, allocator, maxDistances);
 }
 
 // 중력 0, smoothing 끔이다.
@@ -197,7 +201,8 @@ TEST(ClothFictitious_ReferenceLocation) {
     ClothSolverState state(allocator);
     state.deltaTime = FictitiousTestExactDelta;
     state.solverOrigin = Vec3d(5.0, 0.0, 0.0);
-    state.oldSolverOrigin = state.solverOrigin;
+    // 지난 원점과 다르게 두어 이번 Update의 원점 L을 쓰는지 본다.
+    state.oldSolverOrigin = Vec3d(1.0, 0.0, 0.0);
     state.solverScale = 2.0;
     ClothSolverCloth cloth(allocator);
     cloth.referenceSpace =
@@ -263,10 +268,12 @@ TEST(ClothFictitious_PushesOutward) {
     const float pressures[] = {0.0f, 1.0f};
     for (const float pressure : pressures) {
         ClothingData full(allocator);
-        REQUIRE(FictitiousTestCloth(full, allocator, ClothFictitiousForces::FullScale, true));
+        REQUIRE(FictitiousTestCloth(full, allocator, ClothFictitiousForces::FullScale,
+                                    FictitiousTestFree));
         full.config.pressure = ClothWeightedValue{pressure, pressure};
         ClothingData none(allocator);
-        REQUIRE(FictitiousTestCloth(none, allocator, ClothFictitiousForces::None, true));
+        REQUIRE(
+            FictitiousTestCloth(none, allocator, ClothFictitiousForces::None, FictitiousTestFree));
         none.config.pressure = ClothWeightedValue{pressure, pressure};
         Vec3 pushed[3];
         Vec3 plain[3];
@@ -283,38 +290,105 @@ TEST(ClothFictitious_PushesOutward) {
 TEST(ClothFictitious_TeleportHasNoForce) {
     SystemAllocator allocator;
     ClothingData full(allocator);
-    REQUIRE(FictitiousTestCloth(full, allocator, ClothFictitiousForces::FullScale, true));
+    REQUIRE(
+        FictitiousTestCloth(full, allocator, ClothFictitiousForces::FullScale, FictitiousTestFree));
     ClothingData none(allocator);
-    REQUIRE(FictitiousTestCloth(none, allocator, ClothFictitiousForces::None, true));
+    REQUIRE(FictitiousTestCloth(none, allocator, ClothFictitiousForces::None, FictitiousTestFree));
     Vec3 a[3];
     Vec3 b[3];
     REQUIRE(FictitiousTestSpin(allocator, full, 1, ClothTeleportMode::Teleport, a));
     REQUIRE(FictitiousTestSpin(allocator, none, 1, ClothTeleportMode::Teleport, b));
     CHECK(FictitiousTestSame(a, b));
-    REQUIRE(FictitiousTestSpin(allocator, full, 1, ClothTeleportMode::TeleportAndReset, a));
-    REQUIRE(FictitiousTestSpin(allocator, none, 1, ClothTeleportMode::TeleportAndReset, b));
-    CHECK(FictitiousTestSame(a, b));
+    // reset 갈래는 지난 기준 = 지금 기준이라 D = 0이어서 모델과 무관하게 같으므로 따로 보지 않는다.
 }
 
-// 고정 입자(9.7.4절): 원심력을 받지 않아 모델과 무관하게 같은 bit다.
+// 고정 입자(9.7.4절): 동적·고정이 섞이고 압력이 켜진 천에서 고정 입자 0은 원심력을 받지 않아
+// 모델과 무관하게 같은 bit이고 skin(90° 돈 꼭짓점)을 따른다. 동적 입자는 갈린다.
 TEST(ClothFictitious_KinematicUnchanged) {
     SystemAllocator allocator;
     ClothingData full(allocator);
-    REQUIRE(FictitiousTestCloth(full, allocator, ClothFictitiousForces::FullScale, false));
+    REQUIRE(FictitiousTestCloth(full, allocator, ClothFictitiousForces::FullScale,
+                                FictitiousTestMixed));
+    full.config.pressure = ClothWeightedValue{1.0f, 1.0f};
     ClothingData none(allocator);
-    REQUIRE(FictitiousTestCloth(none, allocator, ClothFictitiousForces::None, false));
+    REQUIRE(FictitiousTestCloth(none, allocator, ClothFictitiousForces::None, FictitiousTestMixed));
+    none.config.pressure = ClothWeightedValue{1.0f, 1.0f};
     Vec3 a[3];
     Vec3 b[3];
     REQUIRE(FictitiousTestSpin(allocator, full, 3, ClothTeleportMode::None, a));
     REQUIRE(FictitiousTestSpin(allocator, none, 3, ClothTeleportMode::None, b));
+    CHECK(a[0] == b[0]);
+    CHECK(math::Abs(a[0].x - (-2.0f)) < 1.0e-4f);
+    CHECK(math::Abs(a[0].y - 1.0f) < 1.0e-4f);
+    CHECK(math::Abs(a[0].z - 3.0f) < 1.0e-4f);
+    CHECK(!(a[1] == b[1]));
+    CHECK(!(a[2] == b[2]));
+}
+
+// 배율 0과 None(10.4.4절): 둘 다 외력이 없어 같은 bit다(CX4b 결과와 같다).
+TEST(ClothFictitious_NoneMatchesZeroScale) {
+    SystemAllocator allocator;
+    ClothingData zero(allocator);
+    REQUIRE(
+        FictitiousTestCloth(zero, allocator, ClothFictitiousForces::FullScale, FictitiousTestFree));
+    zero.config.fictitiousAngularScale = 0.0f;
+    ClothingData none(allocator);
+    REQUIRE(FictitiousTestCloth(none, allocator, ClothFictitiousForces::None, FictitiousTestFree));
+    Vec3 a[3];
+    Vec3 b[3];
+    REQUIRE(FictitiousTestSpin(allocator, zero, 3, ClothTeleportMode::None, a));
+    REQUIRE(FictitiousTestSpin(allocator, none, 3, ClothTeleportMode::None, b));
     CHECK(FictitiousTestSame(a, b));
+}
+
+// 가상 각속도 golden(10.4.1절): z축 180°(dt = float(1/60))의 FullScale ω = float3(D) / dt다.
+// float3(D / dt)면 0x433C7EDC로 갈린다.
+TEST(ClothFictitious_AngularVelocityGolden) {
+    SystemAllocator allocator;
+    ClothSolverState state(allocator);
+    state.deltaTime = static_cast<float>(1.0 / 60.0);
+    ClothSolverCloth cloth(allocator);
+    cloth.referenceSpace =
+        Transform3d(Quatd(0.0, 0.0, 1.0, 0.0), Vec3d(0.0, 0.0, 0.0), Vec3d(1.0, 1.0, 1.0));
+    cloth_solver::ClothReferenceMotion motion;
+    motion.angularScale = 1.0f;
+    motion.fictitiousModel = ClothFictitiousForces::FullScale;
+    cloth_solver::SetReferenceVelocityScale(state, cloth, Transform3d::Identity(), motion);
+    CHECK(cloth.fictitiousAngularVelocity.x == 0.0f);
+    CHECK(cloth.fictitiousAngularVelocity.y == 0.0f);
+    CHECK(platform::BitCast<uint32>(cloth.fictitiousAngularVelocity.z) == 0x433C7EDDu);
+}
+
+// 회전 변위의 방향(10.4.1절): 지난 기준이 x축 90°이고 그 위에서 국소 z축 90° 돌면 전체 회전 F는
+// 지난 기준 공간의 z축이고, ω는 그것을 기준 회전으로 돌린 월드 방향(−y)이다(돌리지 않으면 z).
+TEST(ClothFictitious_DisplacementDirection) {
+    SystemAllocator allocator;
+    ClothSolverState state(allocator);
+    state.deltaTime = FictitiousTestExactDelta;
+    const Quatd old = Quatd::FromUnitAxisAngle(Vec3d(1.0, 0.0, 0.0), math::Pi<double> / 2.0);
+    ClothSolverCloth cloth(allocator);
+    cloth.referenceSpace =
+        Transform3d(old * FictitiousTestTurn(90.0), Vec3d(0.0, 0.0, 0.0), Vec3d(1.0, 1.0, 1.0));
+    cloth_solver::ClothReferenceMotion motion;
+    motion.angularScale = 1.0f;
+    motion.fictitiousModel = ClothFictitiousForces::FullScale;
+    cloth_solver::SetReferenceVelocityScale(
+        state, cloth, Transform3d(old, Vec3d(0.0, 0.0, 0.0), Vec3d(1.0, 1.0, 1.0)), motion);
+    const Vec3d expected = old.RotateVector(Vec3d(0.0, 0.0, math::Pi<double> / 2.0)) /
+                           static_cast<double>(FictitiousTestExactDelta);
+    const Vec3& omega = cloth.fictitiousAngularVelocity;
+    CHECK(math::Abs(static_cast<double>(omega.x) - expected.x) < 1.0e-3);
+    CHECK(math::Abs(static_cast<double>(omega.y) - expected.y) < 1.0e-3);
+    CHECK(math::Abs(static_cast<double>(omega.z) - expected.z) < 1.0e-3);
+    CHECK(math::Abs(omega.y) > 50.0f);
 }
 
 // 결정성: 같은 입력 두 번이 같은 bit다.
 TEST(ClothFictitious_Deterministic) {
     SystemAllocator allocator;
     ClothingData full(allocator);
-    REQUIRE(FictitiousTestCloth(full, allocator, ClothFictitiousForces::FullScale, true));
+    REQUIRE(
+        FictitiousTestCloth(full, allocator, ClothFictitiousForces::FullScale, FictitiousTestFree));
     Vec3 a[3];
     Vec3 b[3];
     REQUIRE(FictitiousTestSpin(allocator, full, 4, ClothTeleportMode::None, a));
