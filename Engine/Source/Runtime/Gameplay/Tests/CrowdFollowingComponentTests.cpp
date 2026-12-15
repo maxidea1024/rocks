@@ -99,8 +99,8 @@ constexpr int32 ShortCorridorSwitch = 2;
 constexpr int64 ShortCorridorFinalMargin = 2;
 // 통로 hook 시험의 바닥 반길이·경계 volume 배율이다(긴 경로 시험의 두 배 — 첫 넘김 뒤에도 조각이
 // 남는 통로 길이).
-constexpr double ShortCorridorFloorHalf = 2.0 * LongHalf;
-const Vec3d ShortCorridorVolumeScale(182.0, 4.0, 3.0);
+constexpr double PartSwitchFloorHalf = 2.0 * LongHalf;
+const Vec3d PartSwitchVolumeScale(182.0, 4.0, 3.0);
 // crowd 반경 상한(maxAgentRadius)을 넘는 반경이다(Navigation crowd 시험과 같은 값).
 constexpr float OversizedRadius = 150.0f;
 // 막힘 감지 시험 간격·표본 수다(3 프레임마다 표본).
@@ -1087,12 +1087,12 @@ TEST(CrowdFollowing_ShortCorridorSwitchesPart) {
     Fixture fixture;
     REQUIRE(fixture.Start());
     World& world = fixture.Current();
-    SpawnFloor(world, Vec3d(), Vec3d(ShortCorridorFloorHalf, LongHalfWidth, SlabHalfZ));
-    NavigationWorldSubsystem* const navigation = BuildNavmesh(world, ShortCorridorVolumeScale);
+    SpawnFloor(world, Vec3d(), Vec3d(PartSwitchFloorHalf, LongHalfWidth, SlabHalfZ));
+    NavigationWorldSubsystem* const navigation = BuildNavmesh(world, PartSwitchVolumeScale);
     REQUIRE(navigation != nullptr);
     fixture.Frames(SettleFrames);
-    const Vec3d start(-ShortCorridorFloorHalf + 300.0, LineY, 0.0);
-    const Vec3d goal(ShortCorridorFloorHalf - 300.0, LineY, 0.0);
+    const Vec3d start(-PartSwitchFloorHalf + 300.0, LineY, 0.0);
+    const Vec3d goal(PartSwitchFloorHalf - 300.0, LineY, 0.0);
     const Walker walker = SpawnWalker(world, start);
     REQUIRE(!walker.crowd.IsNull());
     Initialize(world, walker);
