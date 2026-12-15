@@ -19,17 +19,8 @@ constexpr double ClothLn2 = 0.69314718055994530942;
 constexpr double ClothLog2E = 1.44269504088896340736;
 constexpr usize ClothMatrixSize = 3;
 
-// UE FMath::Loge·Exp(float) 자리다. 결정적 double 계산을 float로 돌린다(UE CRT 값과는 마지막
-// 비트가 다를 수 있다 — 8.1절과 같은 규칙).
-float ClothLoge(float value) noexcept {
-    return static_cast<float>(deterministic::Log2(static_cast<double>(value)) * ClothLn2);
-}
-
-float ClothExp(float value) noexcept {
-    return static_cast<float>(deterministic::Exp2(static_cast<double>(value) * ClothLog2E));
-}
-
-// UE TVector operator/(Scale): 역수를 곱한다.
+// UE TVector operator/=(Scale): 역수를 곱한다(지역 감쇠 중심·속도 — Chaos TVector<float, 3>는
+// operator/=를 다시 정의하지 않는다). 벡터 / 스칼라(operator/)는 성분마다 나눈다.
 Vec3 ClothDivide(const Vec3& value, float divisor) noexcept {
     const float reciprocal = 1.0f / divisor;
     return Vec3(value.x * reciprocal, value.y * reciprocal, value.z * reciprocal);
@@ -122,6 +113,15 @@ void ComputeClothLocalDamping(const ClothSolverState& state, const ClothSolverLo
 
 } // namespace
 
+// UE CRT 값과는 마지막 비트가 다를 수 있다(8.1절과 같은 규칙).
+float Loge(float value) noexcept {
+    return static_cast<float>(deterministic::Log2(static_cast<double>(value)) * ClothLn2);
+}
+
+float Exp(float value) noexcept {
+    return static_cast<float>(deterministic::Exp2(static_cast<double>(value) * ClothLog2E));
+}
+
 Vec3 ClothGravity(const ClothConfig& config, const ClothSolverFrame& frame) noexcept {
     const Vec3 gravity = frame.clothGravityOverrideAllowed && config.useGravityOverride
                              ? config.gravity
@@ -154,8 +154,7 @@ uint32 IterationCount(const ClothSharedConfig& config, float delta,
 void PreSimulation(ClothSolverState& state, const ClothSolverLod& lod, float delta) noexcept {
     for (uint32 i = lod.offset; i < lod.offset + lod.count; ++i) {
         state.p[i] = state.x[i];
-        state.animVelocities[i] =
-            ClothDivide(state.animPositions[i] - state.oldAnimPositions[i], delta);
+        state.animVelocities[i] = (state.animPositions[i] - state.oldAnimPositions[i]) / delta;
     }
 }
 
@@ -170,8 +169,8 @@ void InterpolateAnimation(ClothSolverState& state, const ClothSolverLod& lod,
     }
 }
 
-void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth,
-                        const ClothSolverLod& lod, float dt) noexcept {
+void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth, ClothSolverLod& lod,
+                        float dt, uint32 iterationCount) noexcept {
     const ClothConfig& config = cloth.data->config;
     const uint32 begin = lod.offset;
     const uint32 end = lod.offset + lod.count;
@@ -192,8 +191,8 @@ void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth,
         dampingPowDt = 0.0f;
         dampingIntegrated = 0.0f;
     } else if (damping > ClothDampingZeroThreshold) {
-        const float logValueByFrequency = ClothLoge(1.0f - damping) * ClothSolverFrequency;
-        dampingPowDt = ClothExp(logValueByFrequency * dt);
+        const float logValueByFrequency = Loge(1.0f - damping) * ClothSolverFrequency;
+        dampingPowDt = Exp(logValueByFrequency * dt);
         dampingIntegrated = (dampingPowDt - 1.0f) / logValueByFrequency;
     }
 
@@ -215,10 +214,40 @@ void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth,
         }
     }
 
-    // 구속 init·반복·후처리(9.3절)는 CX3b부터 여기 낀다.
+    // 구속 init: 켜진 구속의 강성 표를 이번 dt·반복 수로 준비한다(9.4.4절).
+    ClothSpringConstraints& edgeSprings = lod.edgeSprings;
+    ClothSpringConstraints& bendingSprings = lod.bendingSprings;
+    ClothAreaConstraints& areas = lod.areas;
+    if (edgeSprings.enabled) {
+        PrepareStiffness(edgeSprings.stiffness, config.edgeStiffnessWeighted, dt, iterationCount);
+    }
+
+    if (bendingSprings.enabled) {
+        PrepareStiffness(bendingSprings.stiffness, config.bendingStiffnessWeighted, dt,
+                         iterationCount);
+    }
+
+    if (areas.enabled) {
+        PrepareStiffness(areas.stiffness, config.areaStiffnessWeighted, dt, iterationCount);
+    }
+
+    // 반복마다 구속 규칙이다(9.3절 순서). 충돌·충돌 뒤 규칙·후처리는 CX5·CX6b가 끼운다.
+    for (uint32 iteration = 0; iteration < iterationCount; ++iteration) {
+        if (edgeSprings.enabled) {
+            ApplySprings(state, edgeSprings);
+        }
+
+        if (bendingSprings.enabled) {
+            ApplySprings(state, bendingSprings);
+        }
+
+        if (areas.enabled) {
+            ApplyAreas(state, areas);
+        }
+    }
 
     for (uint32 i = begin; i < end; ++i) {
-        state.v[i] = ClothDivide(state.p[i] - state.x[i], dt);
+        state.v[i] = (state.p[i] - state.x[i]) / dt;
         state.x[i] = state.p[i];
     }
 }
