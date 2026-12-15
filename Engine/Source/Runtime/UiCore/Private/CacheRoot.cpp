@@ -507,6 +507,7 @@ Result<void> CacheRoot::Refresh(const Element& root, int32 layer) noexcept {
                     old.hasClip == updated.hasClip && old.emptyClip == updated.emptyClip &&
                     old.blurStrength == updated.blurStrength &&
                     old.blurKernel == updated.blurKernel &&
+                    old.distanceField == updated.distanceField &&
                     (!old.hasClip || old.clip == updated.clip);
                 old = updated;
                 changed = true;

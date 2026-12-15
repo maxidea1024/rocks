@@ -1,6 +1,7 @@
 #include <UiRender/DrawBatchRenderer.h>
 #include <RenderBase/EngineShaderTypes.h>
 #include <RenderBase/PipelineStatePresets.h>
+#include <UiRender/UiDistanceFieldConstants.h>
 #include <UiRender/UiRoundedBoxConstants.h>
 #include <UiRender/UiShaderTypes.h>
 #include <stddef.h>
@@ -18,6 +19,8 @@ enum class UiShader {
     Blur,
     RoundedBox,
     Line,
+    SdfText,
+    MsdfText,
     BlurResample,
     BlurUpsample,
     Glass,
@@ -101,7 +104,9 @@ Result<graphics::PipelineHandle> CreatePipeline(graphics::Device& device,
                              : shader == UiShader::Glass      ? UiGlassConstantBytes
                              : shader == UiShader::RoundedBox ? UiRoundedBoxConstantBytes
                              : shader == UiShader::Line       ? UiLineConstantBytes
-                                                              : UiDrawConstantBytes;
+                             : shader == UiShader::SdfText || shader == UiShader::MsdfText
+                                 ? UiDistanceFieldConstantBytes
+                                 : UiDrawConstantBytes;
     desc.colorFormats[0] = format;
     // 흐림 합성·사슬·유리·복사는 블렌드 없이 쓴다(합성은 원본과 직접 lerp — 18.9절 4·43.4절).
     if (shader != UiShader::Blur && shader != UiShader::Glass && !chain) {
@@ -126,6 +131,12 @@ Result<graphics::PipelineHandle> CreatePipeline(graphics::Device& device,
                                 desc);
     case UiShader::Line:
         return CreateUiPipeline(device, shaders, UiLineVertexType, UiLinePixelType, desc);
+    case UiShader::SdfText:
+        return CreateUiPipeline(device, shaders, UiDistanceFieldTextVertexType, UiSdfTextPixelType,
+                                desc);
+    case UiShader::MsdfText:
+        return CreateUiPipeline(device, shaders, UiDistanceFieldTextVertexType, UiMsdfTextPixelType,
+                                desc);
     case UiShader::BlurResample:
         return CreateUiPipeline(device, shaders, render::FullscreenTriangleVertexType,
                                 UiBlurResamplePixelType, desc);
@@ -195,6 +206,20 @@ DrawBatchRenderer::CreateLinePipeline(graphics::Device& device, render::ShaderSe
                                       graphics::PixelFormat format,
                                       const UiPipelineStencil& stencil) noexcept {
     return CreatePipeline(device, shaders, format, UiShader::Line, stencil);
+}
+
+Result<graphics::PipelineHandle>
+DrawBatchRenderer::CreateSdfTextPipeline(graphics::Device& device, render::ShaderSet& shaders,
+                                         graphics::PixelFormat format,
+                                         const UiPipelineStencil& stencil) noexcept {
+    return CreatePipeline(device, shaders, format, UiShader::SdfText, stencil);
+}
+
+Result<graphics::PipelineHandle>
+DrawBatchRenderer::CreateMsdfTextPipeline(graphics::Device& device, render::ShaderSet& shaders,
+                                          graphics::PixelFormat format,
+                                          const UiPipelineStencil& stencil) noexcept {
+    return CreatePipeline(device, shaders, format, UiShader::MsdfText, stencil);
 }
 
 Result<graphics::PipelineHandle>
