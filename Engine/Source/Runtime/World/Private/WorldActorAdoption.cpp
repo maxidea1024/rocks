@@ -615,6 +615,12 @@ void World::UnbindActorLedger() noexcept {
         record.ledgerInstance = 0;
     }
 
+    // 재생성 자리가 쥔 칸도 풀린 장부의 것이다(놓을 때 release하지 않는다 — 32.75절 c6a-D2).
+    for (RegenerationSlot& slot : regenerationSlots_) {
+        slot.ledgerEntry = 0;
+        slot.ledgerInstance = 0;
+    }
+
     ledgerRelease_ = nullptr;
     ledgerUser_ = nullptr;
 }

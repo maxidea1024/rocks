@@ -2,11 +2,11 @@
 
 #include <AssetTestFixtures/BundleAssets.generated.h>
 #include <AssetTestFixtures/BundleAssets.h>
+#include <Base/InitializerList.h>
 #include <EditorAssetSource/EditorAssetSourceClient.h>
 #include <Platform/Thread.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
-#include <initializer_list>
 
 // 에디터 원천 client 시험이다(Docs/Design/AssetSystem 22.4절 5 "AS5d2 세부" — AS5d2a): handle·기록
 // 표(새 기록·Pending 기록 붙기 — 다른 client 포함, Begin 순번이 이른 기록, 폐포의 Hard·bundle

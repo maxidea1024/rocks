@@ -1289,3 +1289,32 @@
   - `ScriptWorld_RegenerationAllocationFailures`: Grow·Shrink 전수. Grow에는 부분 값만 잃는 시도가 있어 그 경로를 밟는다.
   - `ScriptWorld_RegenerationEndingHookRewiresNoStaleEvent`: Tally Count 1, reload 직후 구독 1.
   - `ScriptWorld_RegenerationMovesEnginePartReferences`: `BoundCount` 1, 다음 Tick 뒤 1.
+
+### 32.75 EI6c6a 구현 상세 — World 재생성 자리(개정 309)
+
+2026-12-15 코드 확인으로 32.73절 c6-D1·D2를 구체화하고 하나를 더한다:
+
+- **c6a-D1 출처 보존(c6-D1 보강):** 지금 `SpawnActorForRegeneration`은 `SpawnActorDeferred`라 게임 World에서는 늘 Runtime 출처로 `spawnedActors_`에 넣는다. 그래서 게임 World의 배치 Actor(`actors_` — 레벨에서 읽은 Default·PrefabNode·InstanceAdded 출처)가 재생성되면 실행 중 생성 Actor로 바뀐다(저장·스트리밍 판정이 달라진다). 편집 World에서도 prefab 노드 Actor(PrefabNode)가 Default 출처가 된다. 새 Actor는 옛 Actor의 출처와 목록을 그대로 받는다(선언 subobject는 지금처럼 ClassSubobject). UE도 재인스턴스한 Actor는 옛 Actor의 레벨·플래그를 잇는다.
+- **c6a-D2 World가 쥐는 재생성 자리(c6-D1·D2 구체화):** 목록·자리·출처·장부 칸은 기록(Capture — 읽기만)이 아니라 World가 재생성 끝내기에서 Entity Guid별 "재생성 자리"로 쥔다. 기록 API와 End API는 바뀌지 않는다.
+  - **End:** `EndActorsForRegeneration`·`EndForRegeneration`의 Actor 끝내기는 하나도 끝내기 전에 Actor마다 자리를 만든다: Entity Guid, Level, 옛 handle, 목록(`spawnedList`), 끝내기 전 자리(`levelPosition` — 묶음의 어느 Actor도 아직 빠지지 않은 번호), 출처, 장부 칸 둘. 장부 칸은 Actor 레코드에서 자리로 옮긴다(레코드 삭제가 release를 부르지 않는다 — 같은 Actor가 이어진다). 자리 용량은 검사 뒤·끝내기 전에 확보한다(할당 실패면 아무것도 끝내지 않은 OutOfMemory).
+  - **Spawn:** `SpawnActorForRegeneration`은 record의 Entity Guid로 자리를 찾아 같은 목록·출처로 만든다. 편집 World `actors_`면 `원래 자리 − (같은 Level에서 아직 채우지 않은 앞 자리 수)`(길이를 넘으면 끝)에 끼운다. 그래서 어떤 순서로 만들어도, 잃은 Actor가 있어도 남은 Actor의 상대 순서가 원래와 같다. 게임 World와 `spawnedActors_`는 끝에 붙인다. 장부 칸은 새 레코드로 옮기고 자리를 채움으로 둔다. 자리가 없으면(재생성 끝내기로 끝내지 않은 Entity) InvalidArgument다(옛 Actor가 살아 있으면 지금처럼 AlreadyExists가 먼저다).
+  - **묶음 끝:** 새 `World::ReleaseRegenerationSlot(oldActor)`는 옛 Actor 하나의 자리를 지운다. 채우지 않은 자리(Spawn 실패·만들기 전 잃음)면 장부 칸을 옛 handle로 release한다. 처리기 `Reset`이 기록한 Actor마다 부른다(묶음마다 — 성공·거부 모두). Actor 단위인 것은 공유 reload 사슬처럼 여러 묶음이 한 World에서 겹쳐도 다른 묶음의 자리를 건드리지 않게 하려는 것이다. 만든 뒤 잃은 새 Actor(Discard·생성 끝 실패)는 새 레코드의 칸으로 보통 release가 돈다. 재생성 끝내기가 같은 Entity의 채우지 않은 자리를 보면 놓지 않은 자리라 계약 위반이다. Error 로그 뒤 그 자리를 같은 방법으로 정리하고 새로 만든다. `UnbindActorLedger`는 자리의 장부 칸도 0으로 한다.
+- **c6a-D3 앵커(c6-D3 그대로):** Actor 기록은 옛 root의 앵커·frame을, component 기록은 자기 앵커·frame을 담는다(`anchored`·`anchor`·`anchorFrame`). 되쓰기는 부착 복원 뒤(`AttachTo`가 앵커를 지운다) frame과 함께 둔다. 실패는 Warning이다. 기록 헤더가 frame 타입을 쓰도록 `ComponentAnchorFrame`을 자기 헤더(`World/ComponentAnchorFrame.h`)로 옮긴다(World.h가 포함 — 쓰는 쪽 변경 없음).
+- **c6a-D4 World allocator 할당 실패 전수:** `ActorRegeneration` 전수 시험을 더한다(32.74절 c5e6-D1에서 넘김). 편집 World에서 장부 칸이 있는 배치 Actor 셋의 가운데를 Capture → End → Spawn → Restore → Finish로 재생성한다. n번째 World 할당이 실패하면 각 단계는 그 오류이고, 실패 뒤 `ReleaseRegenerationSlot`으로 정리하면 장부 계수가 맞는다(release 한 번, 또는 새 Actor가 칸을 가짐). 상한 안에서 실패가 닿지 않는 시도에 이른다.
+- **c6a-D5 component 이름·출처(리뷰 nit 8 — 저장 byte):** 편집 World의 component 이름(`<타입>_<n>`)은 저장 값이고 prefab override 경로가 쓴다. 지금 실행 중 부분·단독 재생성 component는 새 Actor·같은 Actor의 이름 계수로 새 이름을 받는다(번호가 빈 자리면 이름이 바뀐다). 또 출처(InstanceAdded 등)를 잃는다. 기록이 옛 이름과 출처를 담고, `AddComponentForRegeneration`이 그 이름·출처로 만든다. 단독 재생성은 같은 Actor 아래라 옛 component가 이름을 쥐고 있다. 그래서 재생성 끝내기가 끝낸 component 부분 트리의 이름을 놓는다(`DiscardOwnedNames` — 회수 전에 새 객체가 이름을 쓴다). 이름이 이미 다른 객체에 있으면 지금처럼 새 이름이고 Warning이다. Actor 자체는 이름 없이 만든다(Entity Guid가 정체다).
+- **c6a-D6 실행 중 부분 다시 만들기 실패의 값(리뷰 should 1 — 32.74절 c5e6-D2와 같은 조용한 손실):** `CarryRegenerationParts`가 새 부분이 없으면 늘 버림(dropped)으로 셌다. 그런데 실행 중 부분(`runtime`)은 처리기가 늘 다시 만들므로 없으면 실패다. 선언 부분은 부모 부분을 실패로 잃었으면 실패다. 실패면 보관 필드 수를 `values.lost`에 더하고 원인 로그를 남기며, 새 보고 칸 `regenerationLostParts`로 센다. 의도한 버림(새 revision이 지운 `let`·바뀐 타입)만 `regenerationDroppedParts`다.
+- **c6a-D7 나눔:** c6a1 — 재생성 자리(목록·자리·출처·장부 칸, `ReleaseRegenerationSlot`)와 c6a-D6. c6a2 — 앵커(c6a-D3)와 component 이름·출처(c6a-D5). c6a3 — World allocator 전수(c6a-D4).
+- **c6b·c6c 보강(리뷰 nit 5–7):**
+  - c6b listener가 override를 `unapplied`에 더하다 할당이 실패하면, Error 로그 뒤 그 인스턴스를 "수집 금지"로 표시한다. 수집은 그 인스턴스에 실패를 돌려주고, 고아 override를 조용히 잃지 않는다. "끝난 객체"는 listener 안에서 remap이 옛 handle 그대로를 돌려주고 World 장부에 없는(`With` StaleHandle) 객체다.
+  - Actor 전체를 잃으면 장부 release가 그 Actor를 인스턴스에서 뺀다(`liveActors` 감소). 그 Actor의 노드를 가리키던 override도 같은 고아 보존 규칙을 따른다(`unapplied`·Warning).
+  - c6c 보고는 쌍과 함께 "짝 없이 끝난 객체"(잃은 Actor·버리거나 잃은 부분) 목록을 준다. EI6f가 선택·거래에서 그 객체를 뺀다.
+- **시험:**
+  - c6a1:
+    - 편집 World 한 Level 배치 Actor 다섯 중 이웃한 둘과 떨어진 둘을 역순으로 재생성해도 순서가 유지된다.
+    - 잃은 Actor가 있어도 남은 Actor의 순서가 유지된다.
+    - spawned 목록 Actor는 그 목록에 남는다.
+    - 게임 World 배치 Actor는 `actors_`·옛 출처를 유지하고, 편집 World PrefabNode·InstanceAdded·Default 출처도 유지한다.
+    - 장부 칸이 같고 release가 없다(계수 fixture). Spawn 실패면 `ReleaseRegenerationSlot`이 release를 한 번 한다.
+    - 자리 없는 Spawn은 InvalidArgument다. 놓지 않은 같은 Entity 자리는 다음 End가 Error 로그 뒤 정리한다. `UnbindActorLedger` 뒤에는 release가 없다.
+  - c6a2: 앵커·frame 유지, 실행 중 부분·단독 component의 이름·출처 유지.
+  - c6a3: c6a-D4 전수. 실행 중 부분이 있는 Actor도 넣어, 부분 다시 만들기 실패면 `regenerationLostParts`·`values.lost`가 는다(c6a-D6 — 실패를 일으킬 길이 World 할당 실패뿐이다).

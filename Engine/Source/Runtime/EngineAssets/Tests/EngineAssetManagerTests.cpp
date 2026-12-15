@@ -1,6 +1,7 @@
 #include "../../AssetRuntime/Tests/PrepareTestSupport.h"
 #include "EngineAssetsTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <EngineAssets/EngineAssetManager.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>

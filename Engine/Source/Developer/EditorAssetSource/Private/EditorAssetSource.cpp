@@ -28,9 +28,9 @@ namespace {
 inline constexpr usize EditorSourcePathInlineBytes = 512;
 
 bool EditorSourceConfigComplete(const EditorAssetSourceConfig& config) noexcept {
-    return config.types != nullptr && config.files != nullptr && config.layout != nullptr &&
-           config.index != nullptr && config.lock != nullptr && config.hooks != nullptr &&
-           config.processors != nullptr && config.nuggets != nullptr &&
+    return config.types != nullptr && config.names != nullptr && config.files != nullptr &&
+           config.layout != nullptr && config.index != nullptr && config.lock != nullptr &&
+           config.hooks != nullptr && config.processors != nullptr && config.nuggets != nullptr &&
            config.hostProfile != nullptr && config.settings != nullptr &&
            config.engineContent != nullptr && config.registryContext != ContextId{} &&
            (config.scheduler == nullptr || config.scratch != nullptr) &&
@@ -224,6 +224,7 @@ Result<void> InitializeEditorAssetSource(EditorAssetSource::Impl& impl) noexcept
     packageConfig.index = config.index;
     packageConfig.hooks = config.hooks;
     packageConfig.registryContext = config.registryContext;
+    packageConfig.registryOptions.names = config.names;
     auto packages = UniquePtr<EditorPackageSet>::TryMake(allocator, allocator, packageConfig);
     if (!packages) {
         return Result<void>::Failure(packages.Error());

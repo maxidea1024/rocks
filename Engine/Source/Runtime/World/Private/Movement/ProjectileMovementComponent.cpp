@@ -1,6 +1,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/VectorUtility.h>
+#include <World/ScopedMovementUpdate.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/Component.generated.h>
@@ -452,6 +453,9 @@ void ProjectileMovementComponent::OnTick(const TickContext& context) noexcept {
     int32 bounces = 0;
     int32 iterations = 0;
     HitResult hit;
+    // 시뮬레이션 반복 전체를 묶은 이동 갱신 범위로 감싼다(UE PMC:204 — 끄면 null 범위).
+    const ScopedMovementUpdate scopedSimulation(
+        GetWorld(), simulationUseScopedMovement_ ? UpdatedComponent() : ObjectHandle{});
     while (simulationEnabled_ && remaining >= MinTickTime &&
            iterations < maxSimulationIterations_ && !HasStoppedSimulation()) {
         ++iterations;

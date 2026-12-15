@@ -159,7 +159,7 @@ ContentHash ComputePrefabContentRevision(Span<const uint8> body, Span<const Pref
 **편집기 저장**(`PrefabEditor` 모듈, Developer — 의존 Prefab·AssetDatabase·WorldBodyEditor):
 
 ```cpp
-Result<PrefabSaveResult> SavePrefab(Allocator&, EditorPackageSet&, AssetDatabaseLock&, World& world,
+Result<PrefabSaveResult> SavePrefab(Allocator&, EditorPackageSet&, const AssetDatabaseLock&, World& world,
                                     Span<const ObjectHandle> roots, const PrefabNodeGuids&,
                                     AssetId asset, AssetDiagnostic* failure = nullptr) noexcept;
 ```

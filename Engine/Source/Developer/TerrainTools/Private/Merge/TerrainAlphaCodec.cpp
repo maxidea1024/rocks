@@ -17,8 +17,10 @@ constexpr uint32 AlphaCodecAlphaShift = 2;
 
 uint16 TerrainAlphaCodec::Pack(float alpha, uint8 flags) noexcept {
     ROCKS_ASSERT(!math::IsNaN(alpha));
+    // Release에서 NaN을 정수로 바꾸는 미정의 동작을 막는다(alpha 0으로 본다).
+    const float defined = math::IsNaN(alpha) ? 0.0f : alpha;
     // UE: PackedAlpha = (uint)clamp(InAlpha * 65535.0f, 0.0f, 65535.0f) — 정수 변환은 자름이다.
-    const float scaled = math::Clamp(alpha * AlphaCodecFullScale, 0.0f, AlphaCodecFullScale);
+    const float scaled = math::Clamp(defined * AlphaCodecFullScale, 0.0f, AlphaCodecFullScale);
     const uint32 packedAlpha = static_cast<uint32>(scaled);
     return static_cast<uint16>((packedAlpha & AlphaCodecAlphaMask) | (flags & FlagMask));
 }

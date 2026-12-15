@@ -125,11 +125,13 @@ void ReloadLogRegeneration(const ScriptReloadReport& report) noexcept {
               "not kept",
               report.regenerated, report.regenerationLost, values.moved, values.converted,
               values.lost, values.held);
-    if (report.regeneratedParts != 0 || report.regenerationDroppedParts != 0) {
+    if (report.regeneratedParts != 0 || report.regenerationDroppedParts != 0 ||
+        report.regenerationLostParts != 0) {
         Log::Info(LogScriptReload,
                   "Sparks reload carried {Parts} declared components to the regenerated objects "
-                  "({Dropped} dropped)",
-                  report.regeneratedParts, report.regenerationDroppedParts);
+                  "({Dropped} dropped, {LostParts} lost)",
+                  report.regeneratedParts, report.regenerationDroppedParts,
+                  report.regenerationLostParts);
     }
 
     if (report.regenerationFields != 0 || report.regenerationFieldsDropped != 0 ||
@@ -172,6 +174,7 @@ void ReloadAddReport(ScriptReloadReport& total, const ScriptReloadReport& part) 
     total.regenerationLost += part.regenerationLost;
     total.regeneratedParts += part.regeneratedParts;
     total.regenerationDroppedParts += part.regenerationDroppedParts;
+    total.regenerationLostParts += part.regenerationLostParts;
     total.regenerationFields += part.regenerationFields;
     total.regenerationFieldsDropped += part.regenerationFieldsDropped;
     total.regenerationFieldsLost += part.regenerationFieldsLost;

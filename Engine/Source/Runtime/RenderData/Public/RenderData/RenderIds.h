@@ -80,6 +80,18 @@ struct RenderDecalId {
     bool operator==(const RenderDecalId&) const noexcept = default;
 };
 
+// 장면 지역 안개 볼륨 id다(slot + generation — Docs/Design/Renderer 40.5e절 LFV1, 광원과 같은
+// 규칙).
+struct RenderLocalFogVolumeId {
+    SlotHandle slot;
+
+    bool IsNull() const noexcept {
+        return slot.IsNull();
+    }
+
+    bool operator==(const RenderLocalFogVolumeId&) const noexcept = default;
+};
+
 // 렌더 머티리얼 id다(렌더러의 머티리얼 표 — 장면들이 같이 쓴다, 23.4절).
 struct RenderMaterialId {
     SlotHandle slot;

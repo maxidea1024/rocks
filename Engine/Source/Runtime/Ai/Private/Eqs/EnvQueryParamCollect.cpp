@@ -325,6 +325,32 @@ Result<void> CollectEqsRequiredParams(ObjectRegistry& assets, const ObjectAccess
     return Result<void>::Success();
 }
 
+// 이름의 요구 매개변수다(없으면 null).
+const EqsRequiredParam* FindEqsRequiredParam(const Array<EqsRequiredParam>& found,
+                                             Name name) noexcept {
+    for (const EqsRequiredParam& candidate : found) {
+        if (candidate.name == name) {
+            return &candidate;
+        }
+    }
+
+    return nullptr;
+}
+
+// 요구 매개변수의 새 항목이다(기본값, 형식대로 filter).
+Result<AiDynamicParam> MakeEqsDynamicParam(Allocator& allocator,
+                                           const EqsRequiredParam& required) noexcept {
+    AiDynamicParam made(allocator);
+    made.paramName = required.name;
+    made.paramType = required.type;
+    made.value = required.defaultValue;
+    if (auto configured = made.ConfigureBlackboardKey(); !configured) {
+        return Result<AiDynamicParam>::Failure(configured.Error());
+    }
+
+    return Result<AiDynamicParam>::Success(Move(made));
+}
+
 } // namespace
 
 Result<void> CollectEnvQueryParams(ObjectRegistry& assets, const ObjectAccessContext& access,
@@ -342,37 +368,32 @@ Result<void> CollectEnvQueryParams(ObjectRegistry& assets, const ObjectAccessCon
         return collected;
     }
 
-    // 필요하지 않은 이름을 빼고 남은 것의 형식을 맞춘다(UE는 옛 형식을 둔다 — 13.12절 차이 3).
-    for (usize index = params.Size(); index > 0; --index) {
-        AiDynamicParam& param = params[index - 1];
-        const EqsRequiredParam* required = nullptr;
-        for (const EqsRequiredParam& candidate : found) {
-            if (candidate.name == param.paramName) {
-                required = &candidate;
-                break;
-            }
-        }
-
-        if (required == nullptr) {
-            if (auto removed = params.TryRemoveAt(index - 1); !removed) {
-                return removed;
-            }
-
+    // 할당이 드는 준비를 먼저 끝내고(실패하면 params는 그대로 — 13.5절) 할당 없이 적용한다.
+    // 형식이 바뀐 이름은 새 형식·기본값·빈 key로 바꾼다(UE는 옛 형식을 둔다 — 13.12절 차이 3).
+    Array<AiDynamicParam> replacements(allocator);
+    Array<usize> replacedAt(allocator);
+    for (usize index = 0; index < params.Size(); ++index) {
+        const EqsRequiredParam* required = FindEqsRequiredParam(found, params[index].paramName);
+        if (required == nullptr || required->type == params[index].paramType) {
             continue;
         }
 
-        if (param.paramType != required->type) {
-            param.paramType = required->type;
-            param.value = required->defaultValue;
-            param.blackboardKey.selectedKeyName = Name();
-            param.blackboardKey.InvalidateResolvedKey();
-            if (auto configured = param.ConfigureBlackboardKey(); !configured) {
-                return configured;
-            }
+        auto made = MakeEqsDynamicParam(allocator, *required);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        if (auto kept = replacements.TryPushBack(Move(made.Value())); !kept) {
+            return kept;
+        }
+
+        if (auto kept = replacedAt.TryPushBack(index); !kept) {
+            return kept;
         }
     }
 
-    // 없는 이름을 발견 순서로 더한다.
+    // 없는 이름은 발견 순서로 끝에 더한다.
+    Array<AiDynamicParam> added(allocator);
     for (const EqsRequiredParam& required : found) {
         bool present = false;
         for (const AiDynamicParam& param : params) {
@@ -383,17 +404,33 @@ Result<void> CollectEnvQueryParams(ObjectRegistry& assets, const ObjectAccessCon
             continue;
         }
 
-        AiDynamicParam added(allocator);
-        added.paramName = required.name;
-        added.paramType = required.type;
-        added.value = required.defaultValue;
-        if (auto configured = added.ConfigureBlackboardKey(); !configured) {
-            return configured;
+        auto made = MakeEqsDynamicParam(allocator, required);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
         }
 
-        if (auto pushed = params.TryPushBack(Move(added)); !pushed) {
-            return pushed;
+        if (auto kept = added.TryPushBack(Move(made.Value())); !kept) {
+            return kept;
         }
+    }
+
+    if (auto reserved = params.TryReserve(params.Size() + added.Size()); !reserved) {
+        return reserved;
+    }
+
+    // 적용(할당 없음): 바꾸기 → 필요 없는 이름 빼기(뒤에서부터) → 더하기.
+    for (usize index = 0; index < replacements.Size(); ++index) {
+        params[replacedAt[index]] = Move(replacements[index]);
+    }
+
+    for (usize index = params.Size(); index > 0; --index) {
+        if (FindEqsRequiredParam(found, params[index - 1].paramName) == nullptr) {
+            (void)params.TryRemoveAt(index - 1);
+        }
+    }
+
+    for (AiDynamicParam& param : added) {
+        (void)params.TryPushBack(Move(param));
     }
 
     return Result<void>::Success();

@@ -53,7 +53,7 @@ struct PrefabApplyInput {
     ObjectHandle scratchLevel;
     // 저장할 prefab 패키지를 여는 편집기 패키지 집합과 쥔 에셋 DB 잠금이다(SavePrefab).
     EditorPackageSet* set = nullptr;
-    AssetDatabaseLock* lock = nullptr;
+    const AssetDatabaseLock* lock = nullptr;
     // I의 명시 override 표지다(null 가능 — 올린 항목의 표지를 지운다).
     PrefabExplicitOverrides* explicitOverrides = nullptr;
     // 전파 선택이다(before면 전파 결과마다 undo 입력).

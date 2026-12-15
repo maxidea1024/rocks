@@ -6,6 +6,7 @@
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <RenderData/RenderLightDesc.h>
+#include <RenderData/RenderLocalFogVolumeDesc.h>
 #include <RenderData/RenderReflectionCaptureDesc.h>
 
 namespace rocks {
@@ -26,6 +27,8 @@ enum class RenderLightRole : uint8 {
     SkyAtmosphere,
     // Sphere·Box 반사 capture(Renderer 30.3절 RS7b — RenderReflectionCaptureDesc로 보낸다).
     ReflectionCapture,
+    // 지역 안개 볼륨(Renderer 40.5e절 LFV1 — RenderLocalFogVolumeDesc로 보낸다).
+    LocalFogVolume,
     // 보내지 않는다(rect — RS9, Plane 반사 capture — RS-T18).
     Unsupported,
     // 광원 컴포넌트가 아니거나 사라졌다.
@@ -40,6 +43,7 @@ struct RenderLightRead {
     render::RenderHeightFogDesc fog;
     render::RenderSkyAtmosphereDesc atmosphere;
     render::RenderReflectionCaptureDesc capture;
+    render::RenderLocalFogVolumeDesc localFogVolume;
     // Unsupported가 Plane 반사 capture인가다(거짓이면 rect — 알림 문구가 다르다).
     bool planeReflectionCapture = false;
     // 광원이 지정 texture를 쓰는가, 그 에셋과 요구 차원이다: Sky·ReflectionCapture의 지정 cube

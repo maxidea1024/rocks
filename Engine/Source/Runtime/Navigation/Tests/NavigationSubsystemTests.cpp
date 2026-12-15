@@ -33,6 +33,8 @@
 #include <Navigation/NavigationSettings.generated.h>
 #include <Navigation/NavigationSettings.h>
 #include <Navigation/NavCollectWarnings.h>
+#include <Navigation/NavigationInvokerComponent.generated.h>
+#include <Navigation/NavigationInvokerComponent.h>
 #include <Navigation/NavigationWorldSubsystem.h>
 #include <Physics/PhysicsSettings.generated.h>
 #include <Physics/PhysicsSettings.h>
@@ -3455,6 +3457,127 @@ TEST(NavDynamic_FailedBuildRequeuesKeptTiles) {
     REQUIRE(FinishPending(world, *navigation));
     CHECK(navigation->TileRebuildCount() - before == boundsTiles);
     CHECK(navigation->AgentNavMesh(0).BuildSerial() == serial);
+}
+
+// EngineRuntime 42.3절(CM16a1): invoker 컴포넌트는 켜면 주인 Actor를 등록하고 끄면 푼다. 켜진 채
+// 반경을 바꾸면 다시 등록하고(UE는 옛 값), 꺼진 채면 값만 바꾼다. 같은 Actor의 컴포넌트 둘은 Actor
+// 하나로 등록된다.
+TEST(NavigationSubsystem_InvokerComponentRegisters) {
+    WarningCounter counter("radius");
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(counter));
+    LogInstallScope installed(logs);
+
+    SubsystemFixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    auto actor = world.SpawnActor<NavSubsystemActor>();
+    REQUIRE(actor);
+    auto added = world.AddComponent<NavigationInvokerComponent>(actor.Value());
+    REQUIRE(added);
+    const ObjectHandle invoker = added.Value();
+    REQUIRE(navigation->InvokerCount() == 1);
+    const NavInvokerSettings* settings = navigation->FindNavigationInvoker(actor.Value());
+    REQUIRE(settings != nullptr);
+    CHECK(settings->generationRadius == NavInvokerDefaultGenerationRadius);
+    CHECK(settings->removalRadius == NavInvokerDefaultRemovalRadius);
+    CHECK(settings->supportedAgents == NavInvokerAllAgents);
+
+    // 켜진 채 반경을 바꾸면 다시 등록한다.
+    REQUIRE(world.With<NavigationInvokerComponent>(invoker,
+                                                   [](NavigationInvokerComponent& value) noexcept {
+                                                       value.SetGenerationRadii(2000.0f, 4000.0f);
+                                                   }));
+    settings = navigation->FindNavigationInvoker(actor.Value());
+    REQUIRE(settings != nullptr);
+    CHECK(settings->generationRadius == 2000.0);
+    CHECK(settings->removalRadius == 4000.0);
+
+    // 끄면 풀리고, 꺼진 채 바꾼 값은 다시 켤 때 쓴다.
+    REQUIRE(world.With<NavigationInvokerComponent>(
+        invoker,
+        [](NavigationInvokerComponent& value) noexcept { return value.SetEnabled(false); }));
+    CHECK(navigation->InvokerCount() == 0);
+    REQUIRE(world.With<NavigationInvokerComponent>(invoker,
+                                                   [](NavigationInvokerComponent& value) noexcept {
+                                                       value.SetGenerationRadii(1000.0f, 1500.0f);
+                                                   }));
+    CHECK(navigation->InvokerCount() == 0);
+    REQUIRE(world.With<NavigationInvokerComponent>(
+        invoker,
+        [](NavigationInvokerComponent& value) noexcept { return value.SetEnabled(true); }));
+    settings = navigation->FindNavigationInvoker(actor.Value());
+    REQUIRE(settings != nullptr);
+    CHECK(settings->generationRadius == 1000.0);
+    CHECK(settings->removalRadius == 1500.0);
+
+    // 잘못된 반경은 등록이 Warning 뒤 거부한다(옛 등록은 그대로).
+    (void)logs.Pump();
+    const uint32 before = counter.warnings;
+    REQUIRE(world.With<NavigationInvokerComponent>(invoker,
+                                                   [](NavigationInvokerComponent& value) noexcept {
+                                                       value.SetGenerationRadii(-1.0f, 10.0f);
+                                                   }));
+    (void)logs.Pump();
+    CHECK(counter.warnings == before + 1);
+    settings = navigation->FindNavigationInvoker(actor.Value());
+    REQUIRE(settings != nullptr);
+    CHECK(settings->generationRadius == 1000.0);
+
+    // 같은 Actor의 둘째 컴포넌트는 Actor 하나로 등록되고(나중 값), 하나를 끄면 풀린다(UE와 같다).
+    auto second = world.AddComponent<NavigationInvokerComponent>(actor.Value());
+    REQUIRE(second);
+    CHECK(navigation->InvokerCount() == 1);
+    settings = navigation->FindNavigationInvoker(actor.Value());
+    REQUIRE(settings != nullptr);
+    CHECK(settings->generationRadius == NavInvokerDefaultGenerationRadius);
+    REQUIRE(world.With<NavigationInvokerComponent>(
+        second.Value(),
+        [](NavigationInvokerComponent& value) noexcept { return value.SetEnabled(false); }));
+    CHECK(navigation->InvokerCount() == 0);
+}
+
+// 42.3절: navigation subsystem 없는 World에서는 컴포넌트마다 Warning 한 번 뒤 아무것도 하지 않는다.
+TEST(NavigationSubsystem_InvokerComponentWithoutNavigation) {
+    WarningCounter counter("has no navigation system to register with");
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(counter));
+    LogInstallScope installed(logs);
+
+    SubsystemFixture fixture;
+    REQUIRE(fixture.registered);
+    WorldDesc desc;
+    desc.name = "NoNavigation";
+    desc.context = {0x4e4f4e41ull, 1};
+    desc.timeStep = {1.0 / 60.0, 0.25, 8};
+    desc.objects.names = &fixture.settings.names;
+    auto created =
+        UniquePtr<World>::TryMake(fixture.allocator, fixture.allocator, fixture.types, desc);
+    REQUIRE(created);
+    World& world = *created.Value();
+    REQUIRE(world.Initialize());
+    auto actor = world.SpawnActor<NavSubsystemActor>();
+    REQUIRE(actor);
+    auto added = world.AddComponent<NavigationInvokerComponent>(actor.Value());
+    REQUIRE(added);
+    REQUIRE(world.With<NavigationInvokerComponent>(
+        added.Value(), [](NavigationInvokerComponent& value) noexcept {
+            value.SetGenerationRadii(2000.0f, 4000.0f);
+            return value.SetEnabled(false).IsOk() && value.SetEnabled(true).IsOk();
+        }));
+    (void)logs.Pump();
+    CHECK(counter.warnings == 1);
 }
 
 } // namespace rocks::test::navigation_subsystem_tests_file

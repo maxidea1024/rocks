@@ -187,4 +187,16 @@ UE 에셋에 남은 `bUseBBKey`(쓰지 않는 필드)와 item 형식 `AddBlackbo
 - **노드 delegate**: `World*`·component handle·실행 노드·그 instance의 묶음 `SharedPtr`를 담는다(48 byte 안 — 할당 없음). task는 결과를 저장한 뒤 component를 놓고 나서 메시지를 보낸다.
 - **AI task**: AiController의 GameplayTasksComponent는 Pawn에 붙는다(7장) — Pawn이 없으면 task는 활성화 전에 끝나 Activate의 Warning 갈래(`AiTaskRunEqs can't run: {Reason}`)는 질의가 없거나 질의가 시작되지 않은 경우에 온다.
 - **시험**(`Ai/Tests/EqsBehaviorTreeTests.cpp` 10개): 요청 id·다음 id, 매개변수 filter, task 저장·실패 지우기·질의 없음, Int key → Float 매개변수, key 허용·형식 Warning, service 저장·탐색 시작 tick Warning, 수집(형식 바뀜·필요 없는 이름·Random·생성기 없는 option·편집 값 보존·null 질의), AI task(결과·알림, 파괴 중단 알림 0번·Error 0번, InvalidArgument, Pawn 없음).
-- **남은 시험**(13.13절 중 — 리뷰 반영 때 더한다): 병렬 가지 두 질의 task(id 0), 재귀 하위 트리 service, StopTree(Forced)·`CleanupMemory`, manager 정리, querier Pawn 파괴(OwnerLost), 완료 메시지 대기 중 중단, decorator 다시 실행 순서, Actor item → Object key, service relevant 끝 중단, 다른 Controller가 Pawn을 가진 경우, 저장·다시 읽기 뒤 filter.
+- **남은 시험**(13.13절 중 — 13.15절에서 일부 더했다): 병렬 가지 두 질의 task(id 0), 재귀 하위 트리 service, StopTree(Forced)·`CleanupMemory`, manager 정리, querier Pawn 파괴(OwnerLost), 완료 메시지 대기 중 중단, decorator 다시 실행 순서, Actor item → Object key, service relevant 끝 중단, 다른 Controller가 Pawn을 가진 경우, 저장·다시 읽기 뒤 filter.
+
+### 13.15 AI8c 리뷰 반영(개정 57)
+
+- **service 완료 순서**: id가 같은 memory를 찾은 뒤 `requestId`를 먼저 비우고 저장한다. 저장은 blackboard 관찰자를 동기로 부르고 그 안에서 트리가 멈추면 memory가 정리·재초기화되므로 저장 뒤에는 memory를 건드리지 않는다(UE와 같은 순서였다 — 정리의 가짜 `memory was cleaned up with a running query` Error와 해제된 memory 쓰기를 없앤다).
+- **바깥 중단**: Aborted 완료도 id가 같은 memory를 찾아 비운다(자기 중단은 이미 비웠다). `RemoveAllQueriesByQuerier(…, true)`처럼 바깥에서 중단된 질의가 service를 영구히 멈추지 않는다.
+- **수집 원자성**: 할당이 드는 준비(형식이 바뀐 이름의 새 항목, 더할 항목, 용량 확보)를 먼저 끝내고 할당 없이 적용한다 — 오류면 `params`는 그대로다(13.5절).
+- **실행 중 할당**: 요청 매개변수는 `EnvQueryManager::GetAllocator()`(World 수명 — 새 공개 함수)에 만든다. 묶음 할당기는 여러 World가 함께 쓴다. manager가 없으면 Warning `Missing EQS manager!` 뒤 무효 id다.
+- **묶음 못 찾음**: memory를 담은 instance를 찾지 못하면(계약 위반) Error `Behavior tree ({Asset}) node ({Node}) can't find the instance of its memory; the query is not started` 뒤 질의하지 않는다(task는 Failed).
+- **저장 중 component 끝남**: task는 저장 뒤 component가 살아 있을 때만 메시지를 보낸다.
+- **주의**: 수집은 이름 경로로 읽으므로 파생 클래스가 기반과 같은 이름의 필드를 가리면 경로가 파생 필드를 가리킨다(리플렉션 실효 이름은 사슬 안에서 유일해야 해 생기지 않는다).
+- **시험 더함**: 저장 key를 관찰하는 decorator가 질의 끝에서 낮은 우선순위를 중단하고 실행(중첩 빌림), 질의 중 StopTree(Forced) — 질의 Aborted·정리 Error 0번, querier Pawn 파괴(OwnerLost) — key 지움·task Failed, 수집 Composite 자식·Int 기본값·Bool −1, AI task 중단 전 질의 실행 확인·질의 없음 Warning.
+- **남은 시험**: 병렬 가지 두 질의 task(id 0), 재귀 하위 트리 service, service relevant 끝 → 다시 relevant, manager 정리, 완료 메시지 대기 중 중단, Actor item → Object key, 다른 Controller가 Pawn을 가진 경우.
