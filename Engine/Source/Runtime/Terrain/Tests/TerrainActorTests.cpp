@@ -3,7 +3,6 @@
 // 상대 transform 맞춤과 Warning, 주인 렌더 값 → component(등록 때·편집 뒤·편집 취소 뒤·undo 뒤,
 // 주인과 region), 저장 왕복, 편집 원천 수명.
 #include <Base/Compiler.h>
-#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Transform.h>
@@ -557,7 +556,8 @@ TEST(Terrain_OwnerRenderSettingsReachComponents) {
     REQUIRE(world.FinishSpawning(terrain.Value()));
     auto second = world.AddComponent<TerrainComponent>(terrain.Value());
     REQUIRE(second);
-    for (const ObjectHandle component : {first.Value(), second.Value()}) {
+    const ObjectHandle bothComponents[] = {first.Value(), second.Value()};
+    for (const ObjectHandle component : bothComponents) {
         auto matches = TerrainActorComponentMatchesOwner(world, terrain.Value(), component);
         REQUIRE(matches);
         CHECK(matches.Value());
@@ -584,7 +584,7 @@ TEST(Terrain_OwnerRenderSettingsReachComponents) {
     auto edited = edit(off);
     REQUIRE(edited);
     CHECK(edited.Value().written == 1);
-    for (const ObjectHandle component : {first.Value(), second.Value()}) {
+    for (const ObjectHandle component : bothComponents) {
         CHECK(world.With<TerrainComponent>(
             component, [](TerrainComponent& value) noexcept { CHECK(!value.CastsShadow()); }));
     }
@@ -594,7 +594,7 @@ TEST(Terrain_OwnerRenderSettingsReachComponents) {
     stencil.kind = ValueKind::Int32;
     stencil.signedInteger = 9;
     REQUIRE(edit(stencil));
-    for (const ObjectHandle component : {first.Value(), second.Value()}) {
+    for (const ObjectHandle component : bothComponents) {
         auto matches = TerrainActorComponentMatchesOwner(world, terrain.Value(), component);
         REQUIRE(matches);
         CHECK(matches.Value());
@@ -606,7 +606,7 @@ TEST(Terrain_OwnerRenderSettingsReachComponents) {
     const UndoTarget undo[] = {
         {terrain.Value(), Span<const Guid>(fields, 1), Span<DetachedValue* const>(boxes, 1)}};
     REQUIRE(ApplyUndo(world.Objects(), world.Access(), Span<const UndoTarget>(undo, 1)));
-    for (const ObjectHandle component : {first.Value(), second.Value()}) {
+    for (const ObjectHandle component : bothComponents) {
         CHECK(world.With<TerrainComponent>(component, [](TerrainComponent& value) noexcept {
             CHECK(value.CastsShadow());
             CHECK(value.CustomDepthStencilValue() == 9);

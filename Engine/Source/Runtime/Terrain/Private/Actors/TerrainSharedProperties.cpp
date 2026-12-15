@@ -375,6 +375,47 @@ EditWrite TerrainSharedOverrideWrite(void* user, ObjectHandle object, uint32 obj
     return written.Value();
 }
 
+// 표지 없는 region의 떼기 쓰기다: 값 필드만 주인 값으로 쓴다(표지 필드는 이 편집의 항목이 아니라
+// 건드리지 않는다). 나눈 뒤 표지가 생겼으면 쓰지 않고 Busy와 Error 로그다(기록 밖 변경을 막는다).
+EditWrite TerrainSharedCopyWrite(void* user, ObjectHandle object, uint32 objectIndex) noexcept {
+    (void)objectIndex;
+    const auto& state = *static_cast<const TerrainSharedOverride*>(user);
+    World& world = *state.world;
+    auto written = world.With<Terrain>(state.terrain, [&](Terrain& owner) noexcept {
+        return world.With<TerrainRegion>(object, [&](TerrainRegion& region) noexcept {
+            EditWrite result;
+            if (TerrainSharedIsOverridden(region, state.name)) {
+                Log::Error(terrain::LogTerrain,
+                           "Terrain shared property '{Name}' was not reset on region (slot "
+                           "{Slot}): the region was marked as overriding it during the reset",
+                           TerrainSharedPropertyTable[state.index].name, object.slot);
+                result.error = ErrorCode::Busy;
+                return result;
+            }
+
+            const TerrainSharedPropertyOps& ops = TerrainSharedPropertyOpsTable[state.index];
+            if (!ops.same(region, owner)) {
+                if (auto assigned = ops.assign(region, owner, *state.allocator); !assigned) {
+                    result.error = assigned.Error();
+                    return result;
+                }
+
+                result.changed = true;
+            }
+
+            result.state = EditWriteState::Written;
+            return result;
+        });
+    });
+    if (!written) {
+        EditWrite failed;
+        failed.error = written.Error();
+        return failed;
+    }
+
+    return written.Value();
+}
+
 // 편집 결과를 더한다(firstError는 먼저 난 것).
 void TerrainSharedAddOutcome(EditOutcome& total, const EditOutcome& part) noexcept {
     total.written += part.written;
@@ -427,14 +468,38 @@ Span<const TerrainSharedProperty> TerrainSharedProperties() noexcept {
                                              TerrainSharedPropertyCount);
 }
 
+namespace {
+
+// 표 항목마다의 TerrainProxy 필드 id다(표 순서 — 필드가 없으면 0 id, 시험이 왕복으로 막는다).
+struct TerrainSharedFieldIds {
+    Guid ids[TerrainSharedPropertyCount]{};
+};
+
+TerrainSharedFieldIds TerrainSharedMakeFieldIds() noexcept {
+    TerrainSharedFieldIds made;
+    for (const FieldSchema& schema : GeneratedType<TerrainProxy>::Schema().fields) {
+        const TerrainSharedProperty* found =
+            FindTerrainSharedProperty(StringView(schema.name.Data(), schema.name.Size()));
+        if (found != nullptr) {
+            made.ids[found - TerrainSharedPropertyTable] = schema.id;
+        }
+    }
+
+    return made;
+}
+
+} // namespace
+
 const TerrainSharedProperty* FindTerrainSharedPropertyByField(Guid field) noexcept {
     if (field == Guid{}) {
         return nullptr;
     }
 
-    for (const FieldSchema& schema : GeneratedType<TerrainProxy>::Schema().fields) {
-        if (schema.id == field) {
-            return FindTerrainSharedProperty(StringView(schema.name.Data(), schema.name.Size()));
+    // 처음 부를 때 한 번 만든다(함수 안 static 초기화는 스레드 안전 — 생성 스키마는 정적 수명).
+    static const TerrainSharedFieldIds fieldIds = TerrainSharedMakeFieldIds();
+    for (usize index = 0; index < TerrainSharedPropertyCount; ++index) {
+        if (fieldIds.ids[index] == field) {
+            return &TerrainSharedPropertyTable[index];
         }
     }
 
@@ -669,13 +734,27 @@ Result<EditOutcome> SetTerrainSharedPropertyOverride(World& world, ObjectHandle 
         const EditRequest request{.objects = unmarkedRegions.View(),
                                   .items = Span<const EditItem>(items + 1, 1),
                                   .origin = EditOrigin::Propagation};
-        auto edited = EditObjects(registry, world.Access(), request, &TerrainSharedOverrideWrite,
+        auto edited = EditObjects(registry, world.Access(), request, &TerrainSharedCopyWrite,
                                   &state, &TerrainSharedOverrideDiffers);
-        if (!edited) {
+        // 앞 편집이 이미 쓰였으면 Failure로 돌려줄 수 없다(Failure는 아무것도 쓰지 않음이다) —
+        // 표지 없는 region 모두를 실패로 센다.
+        if (!edited && markedRegions.IsEmpty()) {
             return edited;
         }
 
-        TerrainSharedAddOutcome(outcome, edited.Value());
+        if (!edited) {
+            Log::Error(terrain::LogTerrain,
+                       "Terrain shared property '{Name}' was reset on {Written} marked region(s) "
+                       "but not on {Unmarked} unmarked region(s): {Error}",
+                       field, outcome.written, unmarkedRegions.Size(),
+                       ErrorCodeName(edited.Error()));
+            EditOutcome rejected;
+            rejected.failed = static_cast<uint32>(unmarkedRegions.Size());
+            rejected.firstError = edited.Error();
+            TerrainSharedAddOutcome(outcome, rejected);
+        } else {
+            TerrainSharedAddOutcome(outcome, edited.Value());
+        }
     }
 
     return Result<EditOutcome>::Success(outcome);
