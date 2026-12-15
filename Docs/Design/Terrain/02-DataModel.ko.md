@@ -58,6 +58,17 @@ UE는 편집 데이터도 GPU 텍스처 객체(`UTexture2D` 하위 객체)로 �
 | `merged` | 높이 `uint16[(CSQ + 1)²]`·법선 `uint8[2][(CSQ + 1)²]`·칠 layer마다 `uint8` 평면 | 병합 결과(5.3절). 열 때 다시 병합하지 않도록 함께 저장한다(UE도 최종 텍스처를 저장한다) |
 | `neighborEdges` | 8방향 이웃의 가장자리 한 줄 높이 | 이웃 region이 로드되지 않았을 때 법선 계산(9.3절) |
 
+weight alpha 평면은 height alpha와 같은 `uint16`(상위 14 bit alpha·하위 2 bit 표지 — UE `PackWeightAlpha`·`UnpackWeightAlpha`, `LandscapeCommon.ush:79–93`)이다. 정점 순서는 행 우선(y 바깥, x 안)이다.
+
+**byte 형식(판 1).** 모두 little-endian이고 V = (CSQ + 1)²다.
+
+1. 머리: 표지 `"TNED"`(4 byte), 판 `uint16` = 1, 예약 `uint16` = 0, CSQ `int32`(`TerrainSizing`이 허용하는 component 크기).
+2. edit layer 수 `uint32`, layer마다: `layerGuid`(`high`·`low` `uint64`), 표지 `uint8`(bit 0 = height alpha 있음), heights `uint16 × V`, (있으면) heightAlpha `uint16 × V`, 칠 layer 수 `uint32`, 칠 layer마다: `layerInfo`(`AssetId` — `uint64` 둘), 표지 `uint8`(bit 0 = alpha 있음), weights `uint8 × V`, (있으면) alpha `uint16 × V`.
+3. 병합 결과: heights `uint16 × V`, 법선 X 평면 `uint8 × V`, 법선 Y 평면 `uint8 × V`, 칠 layer 수 `uint32`, 칠 layer마다 `layerInfo`와 weights `uint8 × V`.
+4. 이웃 가장자리: 있음 표지 `uint8`(bit i = 방향 i), 있는 방향마다 높이. 방향 순서는 (−1, −1)·(0, −1)·(+1, −1)·(−1, 0)·(+1, 0)·(−1, +1)·(0, +1)·(+1, +1)이고, 변 방향은 경계 바깥 한 줄 `uint16 × (CSQ + 1)`(x 또는 y 증가 순), 모서리 방향은 `uint16` 하나다.
+
+읽기 오류: 표지 다름·잘림·남는 byte·같은 `layerGuid` 또는 같은 layer 안 같은 `layerInfo` 두 번·알 수 없는 표지 bit·허용 밖 CSQ는 `CorruptData`, 판이 이 코드보다 새로우면 `Unsupported`다. 0이 아닌 예약 값도 `CorruptData`다.
+
 `TerrainComponent`의 리플렉션 필드(런타임에도 있음):
 
 | 필드 | 형식 | 내용 |
@@ -123,7 +134,7 @@ component 단위 덮어쓰기(UE `ULandscapeComponent` — `LandscapeComponent.h
 
 UE `ULandscapeLayerInfoObject`와 같은 필드: `layerName`, `physicalMaterial`, `hardness`(0–1), `minimumCollisionRelevanceWeight`(0–1), spline 감쇠 변조(`texture`·`colorMask`·`tiling`·`bias`·`scale` — 6.4절), `layerUsageDebugColor`, `blendMethod`(`None`·`FinalWeightBlending`·`PremultipliedAlphaBlending`), `blendGroup`(Name). 새 layer info의 기본은 `TerrainSettings::defaultLayerInfoObject`가 있으면 그 사본이고, 없으면 `blendMethod` = `TerrainSettings::targetLayerDefaultBlendMethod`(None)다(UE `LandscapeSettings.h:128·165`). 구멍 layer는 엔진 콘텐츠 `/Engine/Terrain/HoleLayer`(이름 `Hole`)다(UE `VisibilityLayer` 대응).
 
-값 타입(필드 묶음·섞기 규칙 판단)은 TN1에, 에셋 타입·구멍 layer 엔진 콘텐츠는 TN2에 둔다. 병합(TN1)·우세 layer(TN3)·구멍 렌더(TN4)가 앞서 쓰기 때문이다. TN8은 TargetLayers 패널과 "Create Layer Info" 화면만 더한다(10.1절).
+섞기 값(리플렉션 enum `TerrainLayerBlendMethod`와 병합 입력 값 `TerrainPaintLayerBlend` — `layerInfo` 에셋 id·`blendMethod`·`blendGroup`·`hole`)은 TN1a에, 에셋 타입(나머지 필드 포함)·구멍 layer 엔진 콘텐츠는 TN2에 둔다. 병합(TN1)·우세 layer(TN3)·구멍 렌더(TN4)가 앞서 쓰기 때문이다. TN8은 TargetLayers 패널과 "Create Layer Info" 화면만 더한다(10.1절).
 
 ### 2.7 `TerrainInfo`와 `TerrainWorldSubsystem`
 

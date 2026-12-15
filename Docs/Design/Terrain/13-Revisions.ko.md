@@ -13,3 +13,4 @@
   - **결정 추가.** TND16(LOD 그룹), TND17(쿠킹 heightmap 저장은 무손실 압축·GPU 무압축, UE delta 전처리는 TN12 측정).
   - **참조 정리.** grass 참조 6장, 선택 영역 mask 8.1절, 대각선 규칙 4.4절, 가장자리 9.3절, 런타임 edge fixup 대응표 행 "들이지 않음", subsystem Tick에서 런타임 가장자리 보정 뺌, Mirror 문구 "Mirror Terrain", 5.5절 표에 `ChangeGridSize`·edit layer 조작 표, 2.3절 표에 `neighborEdges`.
   - **다른 문서.** 엔진 셰이더 개정 12(05장 지형 컴포넌트 이름), 카탈로그 개정 15 보강(8.3절 폐기 표 `TerrainCollisionComponent`), 10.4절에 레벨 패키지·텍스처 스트리밍·렌더러/WorldIntegration·머티리얼 19.5절 접두 규칙 개정 항목.
+- 개정 2(2026-12-15): TN1 착수 전 구현 세부(스펙 먼저). 10.1절에 TN1 세부 단계 TN1a–TN1f(모듈·형식 → 높이 병합 → weight 병합 → 렌더 데이터 → `TerrainEditData` → 질의·측정), 2.3절에 편집 원천 byte 형식 판 1과 읽기 오류 규칙·weight alpha 평면 형식, 2.6절에 TN1 섞기 값(`TerrainLayerBlendMethod`·`TerrainPaintLayerBlend`). `ChangeGridSize`는 TN12b로.
