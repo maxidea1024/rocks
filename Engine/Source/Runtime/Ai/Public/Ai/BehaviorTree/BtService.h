@@ -18,6 +18,13 @@ public:
         return this;
     }
 
+    // 탐색 시작 tick(callTickOnSearchStart)을 쓸 수 있는지다(UE bCanTickOnSearchStartBeExposed —
+    // 비동기 요청을 relevant 동안만 받는 service는 거짓). 거짓인데 필드가 참이면 template 만들기가
+    // Warning 뒤 끈다(Docs/Design/AiRuntime 13.7절).
+    virtual bool CanTickOnSearchStart() const noexcept {
+        return true;
+    }
+
     // tick 간격(초)이다(UE Interval).
     ROCKS_PROPERTY(Edit, Category = "Service") float interval = 0.5f;
     // 간격에 더하는 무작위 편차(초, ±)다(UE RandomDeviation).

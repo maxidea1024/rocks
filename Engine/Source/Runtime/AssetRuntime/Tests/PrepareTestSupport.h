@@ -3,7 +3,7 @@
 #include "LoaderTestSupport.h"
 
 #include <AssetRuntime/AssetPackagePreparer.h>
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // 손으로 돌리는 패키지 준비자다(Docs/Design/AssetSystem 22.4절 2 — AS5b). AssetManager 준비 시험
 // (ManagerPrepareTests)과 EngineAssets 원천 모드 시험(22.4.1 AS5e2)이 같이 쓴다.

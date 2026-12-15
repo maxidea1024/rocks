@@ -48,18 +48,22 @@ struct ROCKS_TERRAIN_API TerrainComponentEditData {
     // IsValidComponentSizeQuads)는 InvalidArgument, 할당 실패는 OutOfMemory.
     static Result<TerrainComponentEditData> TryCreate(int32 componentSizeQuads) noexcept;
 
-    // edit layer 데이터를 더한다: 높이는 모두 32768(변화 없음), height alpha·칠 layer 없음. 실패:
-    // null GUID는 InvalidArgument, 이미 있으면 AlreadyExists, 할당 실패는 OutOfMemory. 포인터는
-    // layers를 바꾸기 전까지 유효하다.
+    // edit layer 데이터를 더한다: 높이는 모두 32768(변화 없음), height alpha·칠 layer 없음. 칠
+    // layer는 돌려받은 layer의 TryAddWeights(layerInfo, VertexCount())로 더한다. 실패: null GUID나
+    // 허용 밖 componentSizeQuads(기본 생성 객체 포함)는 InvalidArgument, 이미 있으면 AlreadyExists,
+    // 할당 실패는 OutOfMemory. 포인터는 layers를 바꾸기 전까지 유효하다.
     Result<TerrainEditLayerData*> TryAddLayer(const Guid& layerGuid) noexcept;
 
-    // layerGuid의 edit layer 데이터를 찾는다. 없으면 nullptr다.
+    // layerGuid의 edit layer 데이터를 찾는다. 없으면 nullptr다. 포인터는 layers를 바꾸기 전까지
+    // 유효하다.
     TerrainEditLayerData* FindLayer(const Guid& layerGuid) noexcept;
     const TerrainEditLayerData* FindLayer(const Guid& layerGuid) const noexcept;
 
     // 구조 규칙을 검사한다: 허용 component 크기, 모든 평면 길이 V(선택 평면은 0 또는 V), null이
-    // 아니고 겹치지 않는 layerGuid, layer 안·병합 결과 안에서 null이 아니고 겹치지 않는 layerInfo,
-    // 이웃 방향마다 0 또는 변 CSQ + 1·모서리 1. 어기면 InvalidArgument다.
+    // 아니고 겹치지 않는 layerGuid, layer 안·병합 결과 안에서 null이 아니고 겹치지 않는 layerInfo
+    // (다른 layer끼리는 같아도 된다), 이웃 방향마다 0 또는 변 CSQ + 1·모서리 1. 어기면
+    // InvalidArgument, 겹침 검사용 정렬 사본의 할당 실패는 OutOfMemory다. 비용은 항목 수 n에
+    // 대해 n log n이다.
     Result<void> Validate() const noexcept;
 };
 

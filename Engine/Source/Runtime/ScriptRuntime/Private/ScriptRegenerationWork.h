@@ -31,6 +31,9 @@ struct ScriptRegenerationPart {
     uint64 vm = 0;
     sparks::VmSavedValues saved;
     ObjectHandle fresh;
+    // 새 부분을 만들지 못해 잃었다(CarryRegenerationParts — 자식 부분도 잃은 것으로 본다, 32.75절
+    // c6a-D6).
+    bool lost = false;
 };
 
 // 재생성할 객체 하나다: 옛 instance 열쇠(instances_ key — VM 참조 교체의 from), 옛 객체, 옛 클래스

@@ -343,6 +343,13 @@ public:
         return state_ != nullptr && state_->delegate.IsBound();
     }
 
+    // 호출될 구독 수다(native 구독과 리플렉션 바인딩 — 지웠거나 약한 대상이 사라진 것은 빼고, 아직
+    // 정리 전이어도 세지 않는다). 같은 구독이 두 번 붙지 않았는지 볼 때 쓴다(IsBound는 하나 이상만
+    // 말한다).
+    usize BoundCount() const noexcept {
+        return state_ == nullptr ? 0 : state_->delegate.Stats().bound;
+    }
+
     // 리플렉션 바인딩 레코드 수다(죽음 표시가 아직 정리되지 않은 것 포함 — 발행 중 지운 것은 가장
     // 바깥 발행이 끝날 때 빠진다).
     usize BindingCount() const noexcept {

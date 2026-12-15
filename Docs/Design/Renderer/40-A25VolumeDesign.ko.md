@@ -238,4 +238,65 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
 
 - **froxel 누수 주의(43.5f절 BW6 C4).** froxel 해상도(기본 16 px·128 slice)로 벽 너머의 빛이 새는 것은 UE와 같은 한계다. 깊이 제약(`render.volumetric_fog.grid_center_offset_from_depth`·`offset_threshold_to_accept_depth_offset`)은 첫 층만 당긴다.
 
+#### 40.5e LFV1 세부(개정 400)
+
+근거(UE 5.8): E/Classes/Components/LocalFogVolumeComponent.h:20–77(속성·기본값·범위), E/Private/LocalFogVolumeSceneProxy.cpp:13–40(우선순위 127 − p, 균일 scale = 최대 축 scale × 500), R/LocalFogVolumeRendering.cpp:13–168(CVar), :408–503(인스턴스 값·falloff max(·, 1) × 0.01·소멸 둘 다 0이면 뺌), :505–550(정렬 — 키 (우선순위, 중심 거리, 번호) 내림차순, 앞에서 넘친 것을 버림), :619–638(주 directional 광원 색·방향), S/LocalFogVolumes/LocalFogVolumeCommon.ush:168–435(해석 적분·내산란·합성), S/LocalFogVolumes/LocalFogVolumeTiledCulling.usf(tile 평면 컬링), S/HeightFogPixelShader.usf:179–181(fog pass 안 합성).
+
+- **컴포넌트(World — `LocalFogVolumeComponent`, CM11).**
+  - SceneComponent다. 속성·기본값·범위는 UE와 같다: `radialFogExtinction` 1(≥ 0), `heightFogExtinction` 1(≥ 0), `heightFogFalloff` 1000(≥ 1), `heightFogOffset` 0, `fogPhaseG` 0.2([0, 0.999]), `fogAlbedo` 흰색([0, 1]), `fogEmissive` 검정(휘도), `fogStartDistance` 0 cm(≥ 0), `fogSortPriority` 0([−127, 127]).
+  - setter는 UE `Set*`와 같고 범위 밖 값은 범위로 자른다(UE ClampMin·ClampMax — 편집기 meta와 같은 값).
+  - 기본 부피는 반경 500 cm 구다(`LocalFogVolumeBaseVolumeSize` 500 — UE `GetBaseVolumeSize`, 바꿀 수 없음). 비균일 scale은 최대 축 scale로 균일하게 본다(UE와 같다).
+  - 배치 actor `LocalFogVolume`(UE `ALocalFogVolume` — Info actor, 루트가 이 컴포넌트)을 둔다. 배치 목록의 "LocalFogVolume" 항목이 이 actor를 만든다.
+- **렌더 데이터(RenderData — `RenderLocalFogVolumeDesc.h`).**
+  - `RenderLocalFogVolumeDesc`: `location`(world cm), `rotation`(쿼터니언), `radius`(= 최대 축 scale × 500 cm — 읽기 쪽이 계산), 위 속성 그대로(`heightFogFalloff`는 UI 값 — 렌더러가 max(·, 1) × 0.01), `visible`이다.
+  - id는 `RenderLocalFogVolumeId`다. `SceneChangeList`에 decal 다음으로 `localFogVolumeRemoves`·`localFogVolumeAdds`·`localFogVolumeUpdates`(제거 → 추가 → 값 교체 순)를 둔다.
+  - 렌더러는 `RenderLocalFogVolumeTable`(장면마다)에 둔다. 모르는 id 교체·제거, 같은 id 두 번 추가, 반경 ≤ 0·NaN 값은 계약 위반이다(Error, 그 항목 무시 — decal 표와 같은 규칙).
+- **게임 lane 전달(WorldIntegration).** `RenderLightReader`가 `LocalFogVolumeComponent`를 역할 `LocalFogVolume`으로 읽는다(반사 capture와 같은 표·변경 감시). 숨김·컴포넌트 비활성은 `visible` 거짓이다. 변환·속성이 바뀌면 값 교체를 보낸다.
+- **view 목록(CPU — `Renderer/LocalFogVolume.h`).**
+  - `BuildLocalFogVolumeView`는 장면 표에서 보이는 항목 중 두 소멸이 모두 0인 것을 뺀다.
+  - 키는 (127 − 우선순위, 중심과 카메라 사이 거리, 번호)이고 내림차순으로 정렬한다. 그러면 낮은 우선순위가 먼저 오고, 같은 우선순위 안에서는 먼 것이 먼저 온다. 목록 순서가 뒤 → 앞 합성 순서다.
+  - 수가 `render.local_fog_volume.tile_max_instance_count`(32, [1, 256])를 넘으면 앞(먼·낮은 우선순위)에서 넘친 수만큼 버린다(UE `DiscardedOffset`).
+  - 인스턴스 값은 fp32 float4 일곱이다: (카메라 기준 중심, 반경), (역회전 행 x, 시작 거리), (행 y, 높이 offset), (행 z, g), (반경 소멸, 높이 소멸, 안전 falloff, 0), (albedo, 0), (발광, 0).
+  - UE는 반정밀도·11/11/10·8 bit로 묶는다. Rocks는 fp32 그대로 둔다(주의: UE보다 정확해서 값이 아주 조금 다를 수 있다).
+- **tile 컬링(CPU).**
+  - tile은 `render.local_fog_volume.tile_pixel_size`(128, [8, 512]) 화면 사각형이다. view 크기를 올림으로 나눈 수만큼 둔다.
+  - tile마다 view 절두체 네 평면을 tile 경계로 보간한 평면과 근평면, 모두 다섯 평면에 대해 구(중심, 반경)가 완전히 밖인지 본다(UE와 같은 판정).
+  - 남은 번호를 목록 순서대로 tile 목록(첫 칸 수, 그 뒤 번호 — tile마다 상한 + 1칸)에 쓴다.
+  - UE는 GPU CS로 하고 furthest HZB 가림 컬링을 더한다(`r.LocalFogVolume.UseHZB`). Rocks는 볼륨 최대 32개 × tile 수십·수백이라 CPU에서 하고, HZB 가림 컬링은 두지 않는다(결과 화면은 같고 비용만 다르다 — 주의). 목록은 프레임 buffer로 올린다. PS 읽기는 light grid 셀 목록과 같은 자원 종류다(형식 넷).
+- **평가(셰이더 `Fog/LocalFogVolumeCommon.rsh` — UE 식 그대로).**
+  - 인스턴스마다 카메라 광선을 단위 구 공간(posU = R⁻¹(p − c)/반경)으로 옮기고 구와 교차한다.
+  - 시작은 max(전역 시작 거리, 인스턴스 시작 거리)/반경으로 민다. 전역 시작 거리는 `render.local_fog_volume.global_start_distance`(1000 cm, 최소 10)다. 끝은 깊이 버퍼 거리로 자른다. 하늘 픽셀은 원평면 깊이다.
+  - 광학 깊이 둘을 구한다.
+    - 반경: σr·¾·(I(t1) − I(t0)), I(t) = −(c·t + b·t² + t³/3)다.
+    - 높이: σh/(f·dz)·(e^(−F0) − e^(−(F0+F1)))다. F0 = max(−80, (z0 − offset)·f), F1 = dz·L·f이고, |dz| < 1e-4면 부호를 지킨 1e-4다.
+  - 투과율 = exp(−(−ln(1 − (1 − e^(−τr))(1 − e^(−τh)))) · 반경 · 0.01)이고, coverage = 1 − 투과율이다.
+  - 내산란 = (directional 색 × HG(−g, dot(광선, 광원 방향)) + sky(`SkyLightingShDiffuse(광선 × −g)` × sky 색 × sky volumetric 배율, 배율 > 0일 때)) × albedo + 발광, 그리고 × coverage다.
+    - directional은 view의 주 directional 광원(forward 광원 데이터의 첫 directional — 대기 투과 반영 색)이다. 광원 volumetric 배율은 곱하지 않는다(UE와 같다). 그림자와 sky 가림은 없다.
+  - tile 목록 순서대로 L = L·T + Lᵢ, T = T·Tᵢ로 합성한다.
+- **적용(height fog pass).**
+  - fog pass PS가 해석 안개(F) 뒤, 볼륨 안개 결합 전에 F = (LFV.rgb + F.rgb·LFV.a, LFV.a·F.a)로 얹는다(UE `RenderDuringHeightFogPass` 경로).
+  - 볼륨 안개가 없으면 UE 기본 경로(fog 뒤에 별도 splat pass를 블렌드)와 결과가 같다. 둘 다 (S·Fa + Frgb)·La + Lrgb로 같은 식이다.
+  - 볼륨 안개가 있으면 순서가 다르다. Rocks는 LFV 위에 볼륨 안개를 결합하고, UE splat은 볼륨 안개 위에 LFV를 얹는다. LFV2가 LFV에서 볼륨 구간을 빼면 두 순서의 결과가 같아진다. LFV1에서는 볼륨 안개와 LFV가 겹치는 구간이 UE 기본 경로와 다를 수 있다(주의).
+  - view에 height fog가 없어도 LFV가 있으면 fog pass를 돈다(해석 안개 = (0, 1)).
+  - 투명 물체에는 적용하지 않는다(UE `r.LocalFogVolume.ApplyOnTranslucent` 기본 0 — 읽기 전용 project 설정, 후속).
+  - 볼륨 안개 voxel화와 볼륨 구간 제외(`ExcludeDistance`)는 LFV2다. LFV1은 볼륨 안개가 켜져 있어도 해석 평가만 한다(UE `RenderIntoVolumetricFog` 0과 같다).
+- **CVar.** `render.local_fog_volume`(1 — 0이면 목록이 비고 fog pass는 지금과 같다), `.global_start_distance`(1000), `.tile_pixel_size`(128), `.tile_max_instance_count`(32)다. `.render_into_volumetric_fog`(1)·`.max_density_into_volumetric_fog`(0.01)는 LFV2다. `.half_resolution`(mobile)·`.use_hzb`·`.tile_debug`는 두지 않는다(주의 — 시각화는 view mode 후속).
+- **CPU 참조(`EvaluateLocalFogVolume`).** 셰이더와 같은 식(fp64)으로 한 광선의 (휘도, 투과율)을 계산한다.
+- **시험.**
+  - 단위(World): 컴포넌트 기본값·setter 범위가 UE와 같다. 읽기(반경 = 최대 축 × 500, 회전, 숨김 → visible 거짓)를 확인한다.
+  - 단위(WorldIntegration): 추가·교체·제거 packet.
+  - 단위(Renderer):
+    - 표 계약 위반.
+    - 정렬(우선순위·거리·번호)·넘침 버림·소멸 0 뺌.
+    - 반경·높이 광학 깊이 = 수치 적분(Simpson 4096 구간, 상대 1e-6).
+    - 시작 거리·깊이 자르기·구 밖 광선 → (0, 1).
+    - tile 컬링: 구가 한 tile 안·경계 걸침·카메라 뒤·근평면 뒤.
+  - Sandbox 장면 LF(형식 넷 — height fog 없음, directional 하나, 회색 벽 배경):
+    - (1) 볼륨 A(반경 소멸만) 중심 픽셀 = CPU 참조(상대 2%).
+    - (2) 볼륨 밖 tile의 픽셀이 LFV 없는 run과 byte 같다.
+    - (3) A가 볼륨 B(높이 소멸·발광) 앞에 겹친 픽셀 = CPU 합성이다. 우선순위를 바꾼 run은 CPU가 예측한 다른 값이다.
+    - (4) 시작 거리가 볼륨 뒤 끝보다 먼 볼륨과 숨긴 볼륨은 효과가 없다.
+    - (5) height fog를 켠 run에서 LFV 위 합성 = CPU(해석 안개 식 + LFV)다.
+    - (6) `render.local_fog_volume` 0 run은 (2)처럼 LFV 없는 run과 같다.
+
 (그 뒤 단계는 구현 전에 덧붙인다.)

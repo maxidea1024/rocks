@@ -481,8 +481,14 @@ public:
     // 자식을 그린 뒤 자기 전경을 기록한다.
     virtual Result<void> OnPaintOverlay(PaintList&, int32) const noexcept;
 
-    // 부모를 먼저 기록하고 자식을 순서대로 기록한다. 실패 시 이미 기록된 명령은 유지한다.
+    // 창 그리기 진입이다. 부모를 먼저 기록하고 자식을 순서대로 기록한 뒤, 이 그리기 중 들어온 지연
+    // 요소(SetPaintDeferred·PaintList::QueueDeferredPaint)를 넣은 순서대로 그 위 layer에 clip
+    // 없이 그린다(Docs/Design/UiToolkit 48.3절 — UE SWindow::PaintWindow의 PaintDeferred). 진입
+    // 전에 목록에 있던 지연 항목은 풀지 않는다. 실패 시 이미 기록된 명령은 유지한다. 지연 요소가
+    // 이 요소의 하위 트리가 아니면 InvalidArgument다.
     Result<void> Paint(PaintList& list, int32 layer) const noexcept;
+    // 지연 표시(SetPaintDeferred)가 켜졌는지다.
+    bool IsPaintDeferred() const noexcept;
 
     // 활성 자식이나 배치가 바뀔 때만 렌더 호스트가 표면 소유자 목록을 다시 찾는다.
     uint64 PaintPlanRevision() const noexcept;
@@ -684,6 +690,20 @@ protected:
     //       SetClipBarrier(true);
     //   }
     void SetClipBarrier(bool barrier) noexcept;
+    // 이 요소의 하위 트리째 창 그리기 끝으로 미룬다(Docs/Design/UiToolkit 48.3절 — UE SPopup).
+    // 부모 clip·layer를 벗어나 창 맨 위에 그려야 하는 작은 장식(DeferredBox)이 생성 때 켠다.
+    // 그리기는 자리에서 PaintList::QueueDeferredPaint로 넣고, 창 그리기 진입(Paint)·창 CacheRoot가
+    // 내용 위에 clip 없이 그린다. 바꾸면 그리기 계획과 입력 경로를 무효화한다.
+    //   DeferredBox::DeferredBox(Allocator& allocator) noexcept : SizeBox(allocator) {
+    //       SetPaintDeferred(true);
+    //   }
+    void SetPaintDeferred(bool deferred) noexcept;
+    // 자식 기록을 안쪽 cache(지역 cache·보관 표면)로 대신 그리는 요소가, 그 기록 대신 이 하위
+    // 트리의 지연 요소를 받는 목록에 넣는다(48.3절). 숨거나 접히지 않은 hit 자식을 순서대로 걸어
+    // 지연 요소에서 멈춘다(그 안의 지연은 풀 때 들어간다). 지연 요소가 없는 가지는 건너뛴다.
+    // 메모리가 없으면 실패한다.
+    //   if (auto queued = QueueDeferredDescendants(list); !queued) { return queued; }
+    Result<void> QueueDeferredDescendants(PaintList& list) const noexcept;
     // 기존 자식 위치에 빈 배치 노드를 삽입한다. 슬롯 순서와 포커스, 입력 캡처는 그대로 이어진다.
     static Result<void> WrapAttachedChild(Element& child,
                                           const SharedPtr<Element>& wrapper) noexcept;
@@ -759,6 +779,8 @@ private:
     bool CountsWithoutIntersecting() const noexcept;
     // 자기 몫을 조상 사슬(자신 포함)에 더하거나 뺀다.
     void AdjustWithoutIntersectingCount(bool added) noexcept;
+    // 이 요소와 자손 중 지연 요소 수다(같은 방식으로 조상 사슬에 더하고 뺀다 — 48.3절).
+    usize subtreeDeferred_ = 0;
     uint64 bindingPass_ = 0;
     // 마지막으로 ApplyStyles를 부른 스타일 revision이다.
     uint64 styleRevision_ = 0;
@@ -781,6 +803,24 @@ private:
                                bool inheritedVolatile) const noexcept;
     // OnPaintOverlay와 그 위의 초점 외곽선이다(cache 기록도 이 경로를 탄다).
     Result<void> PaintOverlayPass(PaintList& list, int32 layer) const noexcept;
+    // 자식에게 물려주는 그리기 상태다(PaintSubtree가 요소마다 쌓는 값 — 48.3절 지연 풀기).
+    struct InheritedPaint {
+        float opacity = 1;
+        LinearColor foreground{1, 1, 1, 1};
+        bool disabled = false;
+        bool everyFrame = false;
+    };
+    // root 위에서 받은 base로 시작해 root부터 이 요소의 부모까지 쌓은, 이 요소가 받는 상태다. 이
+    // 요소가 root의 하위 트리가 아니면(root 자신 포함 안 됨) InvalidArgument다.
+    Result<InheritedPaint> InheritedPaintFrom(const Element& root, const InheritedPaint& base,
+                                              const ThemeColors& theme) const noexcept;
+    // 이 요소(창 그리기 진입)가 list의 지연 항목 [first, 끝)을 넣은 순서대로 그 위 layer에 그린다.
+    // 풀다가 들어온 항목도 이어 푼다. cache가 있으면 그 cache의 항목으로 기록한다(창 CacheRoot).
+    // base는 이 요소가 위에서 받은 상태다. highest는 그린 최고 layer로 갱신된다.
+    Result<void> PaintDeferredQueue(PaintList& list, usize first, int32& highest, CacheRoot* cache,
+                                    const InheritedPaint& base) const noexcept;
+    // 자기 몫의 지연 수를 조상 사슬(자신 포함)에 더하거나 뺀다.
+    void AdjustDeferredCount(bool added) noexcept;
 
     Array<SharedPtr<Element>> children_;
     Element* parent_ = nullptr;
@@ -818,6 +858,8 @@ private:
     bool clipOverflow_ = false;
     // SetClipBarrier 값이다.
     bool clipBarrier_ = false;
+    // SetPaintDeferred 값이다.
+    bool paintDeferred_ = false;
     // 초점 외곽선을 켠 사용자 수다.
     uint8 focusOutlines_ = 0;
 };

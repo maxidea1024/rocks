@@ -7,8 +7,9 @@ namespace rocks {
 
 namespace {
 
-// UE GetSafeNormal의 기본 허용 오차(길이 제곱 — UE_SMALL_NUMBER)다.
-constexpr double SafeNormalTolerance = 1.0e-8;
+// UE GetSafeNormal의 기본 허용 오차(길이 제곱 — UE_SMALL_NUMBER = 1.e-8f)다. float 상수를 double
+// 인자로 넘기므로 값은 1e-8의 float 근사(9.99999993922529e-9)다.
+constexpr double SafeNormalTolerance = static_cast<double>(1.0e-8f);
 constexpr double MaxNormalByte = 255.0;
 constexpr float HalfStep = 0.5f;
 
@@ -42,12 +43,14 @@ TerrainPackedNormal TerrainHeightCodec::PackNormal(const Vec3d& normal) noexcept
     return packed;
 }
 
-Vec3 TerrainHeightCodec::UnpackNormal(TerrainPackedNormal packed) noexcept {
+Vec3d TerrainHeightCodec::UnpackNormal(TerrainPackedNormal packed) noexcept {
+    // UE UnpackNormal: X·Y는 float 식으로 구해 double FVector에 담고, Z는 그 double 값으로
+    // 계산한다.
     constexpr float ByteMax = 255.0f;
-    const float x = 2.0f * static_cast<float>(packed.x) / ByteMax - 1.0f;
-    const float y = 2.0f * static_cast<float>(packed.y) / ByteMax - 1.0f;
-    const float z = math::Sqrt(math::Max(1.0f - (x * x + y * y), 0.0f));
-    return Vec3(x, y, z);
+    const double x = 2.0f * static_cast<float>(packed.x) / ByteMax - 1.0f;
+    const double y = 2.0f * static_cast<float>(packed.y) / ByteMax - 1.0f;
+    const double z = math::Sqrt(math::Max(1.0 - (x * x + y * y), 0.0));
+    return Vec3d(x, y, z);
 }
 
 } // namespace rocks

@@ -65,6 +65,11 @@ public:
     // 원본 찾기·타입 조회·hook의 오류. 실패한 기록은 담아 두지 않는다(다시 찾으면 다시 만든다).
     Result<const AssetDuplicateRecord*> Record(AssetId original, Guid kind) noexcept;
 
+    // original(묶음 원본)의 열린 대표 객체다(만들 때 받은 찾기 — 복제 hook이 묶음의 다른 원본
+    // 타입을 본다, 예: 레벨 사본이 묶음의 다른 레벨 기록을 찾는다). 오류: 표에 없는 원본
+    // InvalidArgument, 찾기 오류 그대로(열리지 않음 NotFound).
+    Result<ObjectHandle> Source(AssetId original) const noexcept;
+
     // original(묶음 원본) 패키지의 bulk ref byte다(기록 hook이 원본 본문을 읽는다). 돌려준 byte는
     // 그 원본이 열려 있는 동안 유효하다. 오류: 표에 없는 원본 InvalidArgument, 읽기 길 없음
     // NotFound, 읽기 오류 그대로.

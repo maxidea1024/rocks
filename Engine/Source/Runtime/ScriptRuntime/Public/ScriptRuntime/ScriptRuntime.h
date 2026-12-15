@@ -72,9 +72,11 @@ struct ScriptReloadReport {
     uint32 regenerationLost = 0;
     sparks::VmRestoreReport regenerationValues{};
     // 재생성 객체의 선언 subobject(32.47절 c5-D6): 새 객체의 같은 SubobjectGuid·타입 subobject와
-    // 짝 지은 수, 짝이 없어 버린 옛 subobject 수(클래스가 지웠거나 타입을 바꿨다).
+    // 짝 지은 수, 짝이 없어 버린 옛 subobject 수(클래스가 지웠거나 타입을 바꿨다), 새 부분을 만들지
+    // 못해 잃은 수(실행 중 부분 다시 만들기 실패·부모 부분을 잃음 — 32.75절 c6a-D6, 원인은 로그).
     uint32 regeneratedParts = 0;
     uint32 regenerationDroppedParts = 0;
+    uint32 regenerationLostParts = 0;
     // 재생성 객체와 짝 지은 부분의 엔진 필드(32.52절 c5b-D6·32.56절 c5b2-D3): 생성을 끝낸 새 객체에
     // 옮긴 수, 버린 수, 잃은 수(쓰기 실패와 되쓰기·생성 끝 실패로 잃은 새 객체에 썼던 필드).
     uint32 regenerationFields = 0;
@@ -285,6 +287,12 @@ public:
     usize PendingReplacements() const noexcept {
         return pendingReplacements_.Size();
     }
+
+    // reload 사이에 남은 재생성 표지 수다(28장 32.74절 c5e6-D1): R3 재생성 집합 표지가 선
+    // instance와 캡처·초안 대조가 미뤄진 클래스 기록. reload가 끝나면(성공·거부·할당 실패 모두)
+    // 0이어야 한다 — 남으면 다음 reload가 그 instance를 재생성 중으로 보거나 선언 component 기본값
+    // 요청을 Busy로 돌려준다.
+    usize RegenerationMarkers() const noexcept;
 
     // linked(AddModule 결과)가 선언한 Sparks enum(12절 EI2f8e2)·struct(EI2f8e3d — 멤버 의존 순,
     // 기본 이미지는 기본값 함수를 VM으로 불러 만든다)를 먼저, 그 뒤 클래스를 기반 먼저 런타임
@@ -727,10 +735,12 @@ private:
     Result<void> AbsorbRuntimeParts(detail::ScriptRegeneration& work,
                                     StringBuilderBase& reason) noexcept;
     // 새 뿌리 item.fresh의 선언 subobject를 옛 부분과 짝 짓고 Sparks 부분의 VM 값을 되쓴다(c5-D4).
-    // 짝은 pairs에 더하고(예약했다) 버린 부분은 dropped에 센다. 부분 하나의 실패는 그 값만 잃는다.
+    // 짝은 pairs에 더하고(예약했다) 버린 부분은 dropped에, 만들지 못한 부분은 lostParts에 센다.
+    // 부분 하나의 실패는 그 값만 잃는다(보관 필드 수를 values.lost에 더한다 — 32.74절 c5e6-D2).
     void CarryRegenerationParts(detail::ScriptRegenerationItem& item,
                                 Array<ScriptRegenerationPair>& pairs,
-                                sparks::VmRestoreReport& values, uint32& dropped) noexcept;
+                                sparks::VmRestoreReport& values, uint32& dropped,
+                                uint32& lostParts) noexcept;
     // ReloadModules의 본문이다. step이 있으면 공유 요청의 사슬 자리다(32.22절 b5-D3): 거부 로그와
     // 끝 정리(SettleReload)는 요청이 맡고, 바뀐 것이 없어도 다음 runtime을 부른다.
     Result<ScriptReloadReport> ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules,

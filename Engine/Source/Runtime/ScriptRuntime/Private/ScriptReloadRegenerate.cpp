@@ -49,6 +49,22 @@ void RegenerateAddValues(sparks::VmRestoreReport& total,
 
 } // namespace
 
+usize ScriptRuntime::RegenerationMarkers() const noexcept {
+    usize markers = 0;
+    instances_.ForEach([&](const uint64&, const InstanceState& state) noexcept {
+        if (state.regenerating) {
+            ++markers;
+        }
+    });
+    for (usize index = 0; index < classes_.Size(); ++index) {
+        if (classes_[index]->captureDeferred) {
+            ++markers;
+        }
+    }
+
+    return markers;
+}
+
 void ScriptRuntime::DropRegeneration(detail::ScriptRegeneration& work) noexcept {
     for (detail::ScriptRegenerationItem& item : work.items) {
         session_.ReleaseSavedValues(item.saved);
@@ -261,12 +277,15 @@ Result<void> ScriptRuntime::AbsorbRuntimeParts(detail::ScriptRegeneration& work,
 
 void ScriptRuntime::CarryRegenerationParts(detail::ScriptRegenerationItem& item,
                                            Array<ScriptRegenerationPair>& pairs,
-                                           sparks::VmRestoreReport& values,
-                                           uint32& dropped) noexcept {
+                                           sparks::VmRestoreReport& values, uint32& dropped,
+                                           uint32& lostParts) noexcept {
     ObjectRegistry& registry = host_.Registry();
     DeclaredSubobjectValue declared[MaxClassSubobjects];
-    const auto partLost = [&](const detail::ScriptRegenerationPart& part, const char* step,
-                              ErrorCode error) noexcept {
+    // 부분의 보관 값을 잃는다: 보관 필드 수를 잃은 값으로 센다(28장 32.74절 c5e6-D2 — 복원이 중간에
+    // 실패해 앞서 쓴 칸이 남아도 무엇을 썼는지 보장하지 않으므로 모두 잃은 수다).
+    const auto partLost = [&](const detail::ScriptRegenerationPart& part, uint32 savedFields,
+                              const char* step, ErrorCode error) noexcept {
+        values.lost += savedFields;
         Log::Error(LogScriptRegenerate,
                    "The script values of declared component #{Part} of a regenerated Sparks "
                    "object of class {Class} were lost: {Step} failed ({Error})",
@@ -277,6 +296,10 @@ void ScriptRuntime::CarryRegenerationParts(detail::ScriptRegenerationItem& item,
     };
     for (detail::ScriptRegenerationPart& part : item.parts) {
         part.fresh = ObjectHandle{};
+        part.lost = false;
+        const uint32 savedFields = static_cast<uint32>(part.saved.fields.Size());
+        const bool parentLost =
+            part.parent != detail::NoRegenerationParent && item.parts[part.parent].lost;
         const ObjectHandle owner = part.parent == detail::NoRegenerationParent
                                        ? item.fresh
                                        : item.parts[part.parent].fresh;
@@ -302,6 +325,24 @@ void ScriptRuntime::CarryRegenerationParts(detail::ScriptRegenerationItem& item,
         }
 
         if (part.fresh.IsNull()) {
+            // 실행 중 부분은 처리기가 늘 다시 만들므로 없으면 실패다. 부모 부분을 실패로 잃은
+            // 부분도 그렇다. 그 밖(새 revision이 지운 `let`·바뀐 타입)만 의도한 버림이다(c6a-D6).
+            if (part.runtime || parentLost) {
+                part.lost = true;
+                ++lostParts;
+                values.lost += part.script ? savedFields : 0;
+                Log::Error(LogScriptRegenerate,
+                           "Declared component #{Part} of a regenerated Sparks object of class "
+                           "{Class} was lost: {Reason}; its {Fields} script values were lost",
+                           part.old.slot,
+                           item.record != nullptr ? item.record->name.View() : StringView("?"),
+                           parentLost ? StringView("its parent part was lost")
+                                      : StringView("it could not be made again"),
+                           part.script ? savedFields : 0);
+                session_.ReleaseSavedValues(part.saved);
+                continue;
+            }
+
             session_.ReleaseSavedValues(part.saved);
             ++dropped;
             continue;
@@ -317,7 +358,7 @@ void ScriptRuntime::CarryRegenerationParts(detail::ScriptRegenerationItem& item,
         InstanceState* const state = encoded ? instances_.Find(encoded.Value()) : nullptr;
         if (instance == sparks::NoBytecodeIndex || state == nullptr) {
             session_.ReleaseSavedValues(part.saved);
-            partLost(part, "finding the new script instance",
+            partLost(part, savedFields, "finding the new script instance",
                      encoded ? ErrorCode::NotFound : encoded.Error());
             continue;
         }
@@ -326,7 +367,7 @@ void ScriptRuntime::CarryRegenerationParts(detail::ScriptRegenerationItem& item,
             auto ran = session_.RunInit(instance);
             if (!ran || ran.Value().outcome == sparks::VmOutcome::Faulted) {
                 session_.ReleaseSavedValues(part.saved);
-                partLost(part, "running the field initializers",
+                partLost(part, savedFields, "running the field initializers",
                          ran ? ErrorCode::None : ran.Error());
                 continue;
             }
@@ -337,7 +378,7 @@ void ScriptRuntime::CarryRegenerationParts(detail::ScriptRegenerationItem& item,
         auto written = session_.RestoreInstanceValues(instance, part.saved, restored);
         session_.ReleaseSavedValues(part.saved);
         if (!written) {
-            partLost(part, "restoring the script values", written.Error());
+            partLost(part, savedFields, "restoring the script values", written.Error());
             continue;
         }
 
@@ -434,6 +475,7 @@ void ScriptRuntime::FinishRegeneration(detail::ScriptRegeneration& work,
     uint32 lost = 0;
     uint32 carried = 0;
     uint32 dropped = 0;
+    uint32 lostParts = 0;
     sparks::VmRestoreReport values;
     usize partCount = 0;
     for (const detail::ScriptRegenerationItem& item : work.items) {
@@ -513,7 +555,7 @@ void ScriptRuntime::FinishRegeneration(detail::ScriptRegeneration& work,
 
         RegenerateAddValues(values, restored);
         static_cast<void>(pairs.TryPushBack(ScriptRegenerationPair{item.old, item.fresh})); // 예약
-        CarryRegenerationParts(item, pairs, values, dropped);
+        CarryRegenerationParts(item, pairs, values, dropped, lostParts);
     }
 
     // 엔진 상태(엔진 필드·owner·부착 등)를 되쓴다. 실패한 객체는 버리고 쌍에서 뺀다. 필드 수는 생성
@@ -659,6 +701,7 @@ void ScriptRuntime::FinishRegeneration(detail::ScriptRegeneration& work,
         report->regenerationValues = values;
         report->regeneratedParts = carried;
         report->regenerationDroppedParts = dropped;
+        report->regenerationLostParts = lostParts;
         report->regenerationFields = restoredFields.fields;
         report->regenerationFieldsDropped = restoredFields.droppedFields;
         report->regenerationFieldsLost = restoredFields.lostFields;
@@ -668,8 +711,8 @@ void ScriptRuntime::FinishRegeneration(detail::ScriptRegeneration& work,
     Log::Warning(LogScriptRegenerate,
                  "A refused Sparks reload had already ended the objects to regenerate; {Made} were "
                  "made again with the previous revision and {Lost} were lost ({Dropped} declared "
-                 "components dropped)",
-                 made, lost, dropped);
+                 "components dropped, {LostParts} lost)",
+                 made, lost, dropped, lostParts);
 }
 
 } // namespace rocks

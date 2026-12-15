@@ -206,8 +206,15 @@ Result<void> TerrainEditDataFormat::TryWrite(const TerrainComponentEditData& dat
         return valid;
     }
 
+    // 모든 수를 쓰기 전에 검사해 실패해도 output이 그대로 남게 한다.
     if (!EditDataCountFits(data.layers.Size()) || !EditDataCountFits(data.merged.weights.Size())) {
         return Result<void>::Failure(ErrorCode::Overflow);
+    }
+
+    for (const TerrainEditLayerData& layer : data.layers) {
+        if (!EditDataCountFits(layer.weights.Size())) {
+            return Result<void>::Failure(ErrorCode::Overflow);
+        }
     }
 
     ByteWriter writer(output);
@@ -217,10 +224,6 @@ Result<void> TerrainEditDataFormat::TryWrite(const TerrainComponentEditData& dat
     writer.WriteU32LE(static_cast<uint32>(data.componentSizeQuads));
     writer.WriteU32LE(static_cast<uint32>(data.layers.Size()));
     for (const TerrainEditLayerData& layer : data.layers) {
-        if (!EditDataCountFits(layer.weights.Size())) {
-            return Result<void>::Failure(ErrorCode::Overflow);
-        }
-
         WriteEditDataGuid(writer, layer.layerGuid);
         const bool hasHeightAlpha = !layer.heightAlpha.IsEmpty();
         writer.WriteU8(hasHeightAlpha ? EditPlaneHasAlpha : uint8{0});
@@ -314,9 +317,12 @@ Result<TerrainComponentEditData> TerrainEditDataFormat::TryRead(Span<const uint8
         return ReadResult::Failure(ErrorCode::CorruptData);
     }
 
-    // 길이는 위에서 맞췄으므로 남는 위반은 null·겹친 GUID·layerInfo다.
-    if (!data.Validate()) {
-        return ReadResult::Failure(ErrorCode::CorruptData);
+    // 길이는 위에서 맞췄으므로 남는 위반은 null·겹친 GUID·layerInfo다. 겹침 검사의 할당 실패는
+    // 데이터 손상이 아니므로 OutOfMemory 그대로 낸다.
+    if (auto valid = data.Validate(); !valid) {
+        return ReadResult::Failure(valid.Error() == ErrorCode::OutOfMemory
+                                       ? ErrorCode::OutOfMemory
+                                       : ErrorCode::CorruptData);
     }
 
     return ReadResult::Success(Move(data));
