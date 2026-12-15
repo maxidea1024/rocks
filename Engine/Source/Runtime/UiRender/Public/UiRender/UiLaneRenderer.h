@@ -106,6 +106,9 @@ public:
         uint64 clipZoneCommandsSkipped = 0;
         // 회전 clip이 있어 중간 텍스처에 그린 뒤 스왑 체인으로 옮긴 창 프레임 수다.
         uint64 windowStencilFrames = 0;
+        // 실행한 그래프가 연 장치 기록(제출) 수의 합이다(RenderGraph GraphStats::recordings — 장치
+        // timestamp 칸은 기록마다 하나다, Docs/Design/UiToolkit 50.2절 "timestamp 칸").
+        uint64 recordings = 0;
     };
 
     explicit UiLaneRenderer(Allocator& allocator) noexcept;
@@ -155,6 +158,20 @@ public:
 
     // packet의 대상마다 그래프 하나를 만들어 실행한다(기본 프레임 함수).
     void Render(render::RenderFrameContext& context, UiFramePacket& packet) noexcept;
+
+    // Render가 짓는 그래프에 넘길 GPU 계측 장부다(null이면 GPU 구간을 기록하지 않는다 — 기본).
+    // 장부가 있으면 그래프가 프레임마다 GpuTrace::BeginFrame·EndFrame과 pass마다 GPU 구간을
+    // 기록한다(RenderGraph MakeRenderGraphDesc). 장부의 통지 Consume은 장부를 가진 쪽이 한다.
+    // AddPasses로 남의 그래프에 UI를 더하는 경우는 그 그래프의 장부를 따른다(이 값은 쓰지 않는다).
+    //
+    // 사용 예(UiDemo --budget — lane 시작 전):
+    //   render::GpuTrace gpu(allocator, {.markers = false, .timestamps = true});
+    //   processor.Ui().SetGpuTrace(&gpu);
+    //   lane.Start(config);
+    //
+    // 스레드: lane 시작 전이나 렌더 lane 작업 안에서 부른다(Render가 렌더 lane에서 읽는다).
+    // 수명: 장부는 이 렌더러가 마지막 Render를 마칠 때까지(보통 lane 종료까지) 산다.
+    void SetGpuTrace(render::GpuTrace* trace) noexcept;
 
     // target의 표면·장면 pass와 대상 pass를 graph에 더한다. 창 대상은 스왑 체인 pass다(같은 스왑
     // 체인의 pass들은 백버퍼 하나를 함께 쓰고, 그래프가 마지막 pass 뒤에 한 번 present한다 —
@@ -387,6 +404,8 @@ private:
     bool materialContextSet_ = false;
     // AddPasses마다 올리는 그래프 세대다(배경 텍스처 cache가 같은 그래프의 칸을 지킨다).
     uint64 graphGeneration_ = 0;
+    // Render가 그래프에 넘기는 GPU 계측 장부다(SetGpuTrace — 없으면 null).
+    render::GpuTrace* gpuTrace_ = nullptr;
 };
 
 } // namespace rocks::ui

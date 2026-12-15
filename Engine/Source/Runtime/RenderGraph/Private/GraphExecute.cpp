@@ -13,6 +13,27 @@ namespace rocks::render::detail {
 
 using graphics::ResourceAccess;
 
+namespace {
+
+// 장치 제출(present하는 기록이면 present 포함)과 스왑 체인 획득의 CPU 구간이다. 그래프의 자기
+// 일(compile·업로드·전이·pass 기록·정리)과 장치·드라이버 대기를 trace에서 가른다(UI 예산 측정의
+// 실행 잔여 — Docs/Design/UiToolkit 50.2절 "렌더 lane").
+TraceScopeName GraphSubmitScopeName("GraphSubmit");
+TraceScopeName GraphAcquireScopeName("GraphAcquire");
+
+Result<graphics::GpuFencePoint> SubmitGraphRecording(graphics::Device& device) noexcept {
+    CpuScope scope(GraphSubmitScopeName);
+    return device.EndFrame();
+}
+
+Result<graphics::CommandContext*>
+AcquireGraphSwapChain(graphics::Device& device, const graphics::SwapChainPassDesc& desc) noexcept {
+    CpuScope scope(GraphAcquireScopeName);
+    return device.BeginFrame(desc);
+}
+
+} // namespace
+
 Result<void> AcquireTransientHeaps(GraphState& state) noexcept {
     for (TransientHeapPlan& plan : state.transientHeaps) {
         auto acquired = state.pool->AcquireTransientHeap(plan.kind, plan.capacity, state.frame);
@@ -222,7 +243,7 @@ Result<void> CloseRecording(GraphState& state) noexcept {
     state.commands = nullptr;
     state.recordingPass = GraphIndexNone;
     state.recordingQueue = graphics::QueueKind::Graphics;
-    auto submitted = state.device->EndFrame();
+    auto submitted = SubmitGraphRecording(*state.device);
     if (!submitted) {
         return Result<void>::Failure(RecordGraphError(state, submitted.Error(), false,
                                                       "graph recording submission failed ({})",
@@ -976,7 +997,7 @@ Result<void> ExecutePass(RenderGraph& graph, FrameArena& arena, GraphState& stat
             }
 
             presents = desc.present;
-            begun = state.device->BeginFrame(desc);
+            begun = AcquireGraphSwapChain(*state.device, desc);
         }
 
         if (!begun) {
@@ -1167,7 +1188,7 @@ Result<void> FinishGraph(FrameArena& arena, GraphState& state, bool success) noe
             graphics::SwapChainPassDesc desc;
             desc.swapChain = use.swapChain;
             desc.load = graphics::LoadAction::Load;
-            auto begun = state.device->BeginFrame(desc);
+            auto begun = AcquireGraphSwapChain(*state.device, desc);
             if (!begun) {
                 outcome = Result<void>::Failure(RecordGraphError(
                     state, begun.Error(), false, "graph present could not begin a recording ({})",

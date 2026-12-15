@@ -953,11 +953,15 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
         for (usize stage = 0; stage < FrameStageCount; ++stage) {
             pendingSample_.stages[stage] += host.stats_.LastFrame(static_cast<FrameStage>(stage));
         }
-
-        ++pendingSample_.drawnWindows;
     }
+
     if (!repaint) {
         return Result<bool>::Success(false);
+    }
+
+    // 다시 그리는 창만 센다(FrameSampleRow::drawnWindows — 바뀐 것이 없어 건너뛴 창은 빼고).
+    if (frameSamples_) {
+        ++pendingSample_.drawnWindows;
     }
 
     // 창 바탕은 테마 Background다(내용이 덮지 않는 틈에 보인다). 대상은 버퍼에 쌓고 제출은 Step 끝
@@ -1317,6 +1321,7 @@ Result<bool> UiWindowSet::Step() noexcept {
 
         pendingSample_ = {};
     }
+
     if (!drawn) {
         return Result<bool>::Failure(drawn.Error());
     }
