@@ -304,8 +304,8 @@ Result<void> BuildNames(NamePool& names, const MeshSource& source,
 
 // 적중 값을 받아들일 수 있으면 cooked에 채운다(6.7.2절 7 — 아니면 false). 오류는 할당 실패뿐이다.
 Result<bool> AcceptHit(const NuggetCacheGetResult& got, usize lodCount, usize boneCount,
-                       bool device, NamePool& names, Allocator& allocator,
-                       CookedMesh& cooked) noexcept {
+                       const StructRefArray<ClothingData>& clothing, bool device, NamePool& names,
+                       Allocator& allocator, CookedMesh& cooked) noexcept {
     const usize parts = PartFirstLod + (device ? lodCount : 0);
     if (got.values.Size() != parts || got.values[0].id != NuggetSccValueId(0, PartHeader) ||
         got.values[1].id != NuggetSccValueId(0, PartInverseBind) ||
@@ -338,14 +338,15 @@ Result<bool> AcceptHit(const NuggetCacheGetResult& got, usize lodCount, usize bo
         lod.data.bulkId = PendingBulkId;
     }
 
-    if (!ValidateSkeletalMeshRenderData(shape, boneCount)) {
+    if (!ValidateSkeletalMeshRenderData(shape, boneCount, clothing)) {
         return Result<bool>::Success(false);
     }
 
     for (usize index = 0; index < lodCount; ++index) {
         const Span<const uint8> bytes =
             device ? got.values[PartFirstLod + index].bytes.View() : Span<const uint8>{};
-        if (!ValidateSkinnedRenderLodBulk(shape.lods[index], static_cast<uint32>(index), bytes)) {
+        if (!ValidateSkinnedRenderLodBulk(shape.lods[index], static_cast<uint32>(index), clothing,
+                                          bytes)) {
             return Result<bool>::Success(false);
         }
     }
@@ -593,8 +594,8 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
             }
 
             if (got.status == NuggetStatus::Hit) {
-                auto accepted = AcceptHit(got, inputs.Size(), bones.bones.Size(), device, *names,
-                                          allocator, hitMesh);
+                auto accepted = AcceptHit(got, inputs.Size(), bones.bones.Size(), mesh.clothing,
+                                          device, *names, allocator, hitMesh);
                 if (!accepted) {
                     return CookFail(context, AssetDiagnosticCode::None, accepted.Error());
                 }

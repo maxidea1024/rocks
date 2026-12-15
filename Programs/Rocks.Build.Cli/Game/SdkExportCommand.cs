@@ -54,8 +54,26 @@ internal static class SdkExportCommand
     [
         "build", .. options.Where(pair => !SdkOnlyOptions.Contains(pair.Key)).SelectMany(pair => new[] { "--" + pair.Key, pair.Value }),
         "--target", editorTarget, "--configuration", configuration.ToString(),
-        .. options.TryGetValue("output", out string? output) ? new[] { "--output", output + "-" + editorTarget.ToLowerInvariant() } : []
+        .. options.TryGetValue("output", out string? output) ? new[] { "--output", ToolOutput(output, editorTarget) } : []
     ];
+
+    /// <summary>SDK가 <c>Tools/</c>에 싣는 네이티브 도구 타깃이다(Sparks 컴파일러 — Docs/Design/ScriptRuntime/33-EI6d.ko.md 32.89절 f3-D3).</summary>
+    internal const string SparksToolTarget = "SparksCli";
+
+    // SDK 도구는 저장 경로 시간을 위해 Development로 싣는다(Debug 컴파일러는 느리다 — 32.83절 d-D6).
+    internal const NativeConfiguration ToolConfiguration = NativeConfiguration.Development;
+
+    // 주 명령에 --output을 주었을 때 따로 빌드하는 타깃의 형제 출력이다(SeparateTargetOutput과 같은 규칙).
+    private static string ToolOutput(string output, string target) => output + "-" + target.ToLowerInvariant();
+
+    /// <summary>SDK 도구 타깃 하나의 Development 빌드 인자다(옵션 넘기기는 Editor 변형 빌드와 같다).</summary>
+    internal static string[] ToolBuildArguments(Dictionary<string, string> options, string target) => EditorBuildArguments(options, target, ToolConfiguration);
+
+    /// <summary>SDK 도구 타깃 빌드의 출력 폴더다(<c>--output</c>이면 형제 폴더, 아니면 그 타깃의 기본 출력).</summary>
+    internal static string ToolBuildOutput(Dictionary<string, string> options, string target) =>
+        options.TryGetValue("output", out string? output) ? Path.GetFullPath(ToolOutput(output, target))
+            : EnginePlanning.DefaultOutput(PathSpelling.OnDisk(Path.GetFullPath(options.GetValueOrDefault("root", Directory.GetCurrentDirectory()))),
+                GameProjectLayout.HostPlatformName, target, ToolConfiguration);
 
     // 시험 hook: ROCKS_SDK_EXPORT_TEST=1과 함께 이 변수가 구성 이름이면 그 구성을 조립에 더한 바로 뒤 실패한다(앞 구성이 합쳐진 뒤의 실패에서
     // stage가 남지 않고 대상이 생기지 않음을 실제 명령으로 시험한다). 하나만 있으면 경고하고 무시한다.
@@ -105,6 +123,15 @@ internal static class SdkExportCommand
         }
 
         using var assembly = new SdkAssembly(options["destination"]);
+        // Sparks 컴파일러를 구성 빌드 전에 한 번 Development로 빌드해 Tools/에 싣는다(구성과 무관한 한 벌 — 32.89절 f3-D3).
+        Console.WriteLine($"SDK tool {SparksToolTarget} ({ToolConfiguration}):");
+        int built = await BuildCommand.RunAsync(ToolBuildArguments(options, SparksToolTarget), cancellationToken);
+        if (built != 0)
+        {
+            return built;
+        }
+
+        assembly.AddTool(SparksToolTarget, Path.Combine(ToolBuildOutput(options, SparksToolTarget), "bin"));
         foreach (NativeConfiguration configuration in configurations)
         {
             Console.WriteLine($"SDK configuration {configuration}:");

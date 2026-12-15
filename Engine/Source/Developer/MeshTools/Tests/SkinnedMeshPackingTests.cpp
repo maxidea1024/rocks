@@ -16,6 +16,13 @@
 using namespace rocks;
 namespace skinned_mesh_packing_tests_file {
 
+// 천 없는 메시의 천 데이터다(렌더 검증 인자 — Docs/Design/ClothSimulation 7.7.4절).
+const StructRefArray<ClothingData>& NoClothing() noexcept {
+    static SystemAllocator allocator;
+    static const StructRefArray<ClothingData> empty(allocator);
+    return empty;
+}
+
 using graphics::VertexFormat;
 
 namespace {
@@ -116,8 +123,8 @@ bool Validates(Allocator& allocator, const SkinnedRenderLod& lod, Span<const uin
         return false;
     }
 
-    return ValidateSkeletalMeshRenderData(data, boneCount).IsOk() &&
-           ValidateSkinnedRenderLodBulk(data.lods[0], 0, bytes).IsOk();
+    return ValidateSkeletalMeshRenderData(data, boneCount, NoClothing()).IsOk() &&
+           ValidateSkinnedRenderLodBulk(data.lods[0], 0, NoClothing(), bytes).IsOk();
 }
 
 } // namespace

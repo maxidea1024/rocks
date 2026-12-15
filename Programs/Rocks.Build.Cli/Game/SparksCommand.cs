@@ -25,6 +25,11 @@ internal static class SparksCommand
         string output = Path.GetFullPath(GameProjectLayout.DefaultOutput(project, target, configuration));
         // 엔진 schema 변형은 Editor 타깃(<프로젝트>Editor — game이 이름을 강제한다)이면 Editor다.
         bool editor = string.Equals(target, GamePlanning.EditorTargetName(ReadDescriptor(project)), StringComparison.Ordinal);
+        // 같은 출력을 쓰는 다른 호출(game 빌드의 메타 게시, clean)과 겹치지 않게 출력 호출 잠금을 잡는다. 기다리지 않는다: 잡혀 있으면 이번 저장은
+        // 실패하고 다음 저장이 다시 돈다(32.88절).
+        SparksCompileRunner.RequireGameSchema(output);
+        await using FileStream held = OutputInvocationLock.TryAcquire(output) ??
+            throw new IOException($"{output}: another build or clean is using the game output; save again after it finishes.");
         return await SparksCompileRunner.RunAsync(new(project, output, sdk, SparksCompileRunner.SdkTool(sdk),
             SparksCompileRunner.SdkSchemaFolder(sdk, configuration, editor), EditorSave: true, SparksCompileRunner.IssuesIds(configuration)), cancellationToken);
     }

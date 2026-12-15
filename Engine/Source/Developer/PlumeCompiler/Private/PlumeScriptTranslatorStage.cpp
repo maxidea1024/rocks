@@ -8,7 +8,6 @@
 #include <Plume/PlumeCompileUsage.h>
 #include <Plume/PlumeEngineConstants.h>
 #include <Plume/PlumeEngineTypes.h>
-#include <Plume/PlumeFunctionDebugState.h>
 #include <Plume/PlumeScriptRole.h>
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeSchema/PlumeEmitterRefNodeProperties.generated.h>
@@ -270,7 +269,7 @@ bool PlumeScriptTranslator::ReadCompileConstant(uint32 at, Name original, PlumeP
         constant = static_cast<int32>(frame.context);
     } else if (EqualsIgnoringAsciiCase(text, StageDebugStateName)) {
         expected = EngineTypeNamed(PlumeFunctionDebugStateTypeName);
-        constant = static_cast<int32>(PlumeFunctionDebugState::NoDebug);
+        constant = PlumeFunctionDebugStateNoDebug;
     } else if (EqualsIgnoringAsciiCase(text, TranslatorSimulationPositionName)) {
         // 로컬 공간이면 0, 아니면 소유자 위치다(UE HandleBoundConstantVariableToDataSetRead).
         // Input 노드는 로컬 공간일 때만 상수다(소유자 위치 바꾸기는 맵 읽기뿐이다).

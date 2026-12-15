@@ -11,6 +11,13 @@
 using namespace rocks;
 namespace skeletal_mesh_collision_source_tests_file {
 
+// 천 없는 메시의 천 데이터다(렌더 검증 인자 — Docs/Design/ClothSimulation 7.7.4절).
+const StructRefArray<ClothingData>& NoClothing() noexcept {
+    static SystemAllocator allocator;
+    static const StructRefArray<ClothingData> empty(allocator);
+    return empty;
+}
+
 using mesh_test::SkinnedLodBytesShape;
 
 // UShort4 영향 번호를 쓰는 bone map 크기다(8비트 한도 256 넘음).
@@ -24,10 +31,11 @@ struct Lod {
                 data.lods.TryPushBack(Move(lod)).IsOk();
         data.box = Box<double>(Vec3d(-1.0, -1.0, -1.0), Vec3d(1.0, 1.0, 1.0));
         data.sphereRadius = 2.0;
-        built =
-            built &&
-            ValidateSkeletalMeshRenderData(data, shape.boneMapBase + shape.boneMapSize).IsOk() &&
-            ValidateSkinnedRenderLodBulk(data.lods[0], 0, bytes.View()).IsOk();
+        built = built &&
+                ValidateSkeletalMeshRenderData(data, shape.boneMapBase + shape.boneMapSize,
+                                               NoClothing())
+                    .IsOk() &&
+                ValidateSkinnedRenderLodBulk(data.lods[0], 0, NoClothing(), bytes.View()).IsOk();
     }
 
     SkinnedRenderLod& Get() noexcept {

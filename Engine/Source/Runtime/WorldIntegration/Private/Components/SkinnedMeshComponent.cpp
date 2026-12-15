@@ -121,7 +121,8 @@ Result<void> ReadSkinnedRenderData(const SkeletalMesh& mesh, const Package* pack
     // 로드 검증(MeshAnimationAssets 6.7.1절 7 — PostLoad가 없어 소비자가 부른다): LOD 수·bone map·
     // 필요 본·morph 표·inverse bind 참조. 손상이면 렌더 몫만 버린다(호출자 Warning).
     MeshDiagnostic failure;
-    if (auto valid = ValidateSkeletalMeshRenderData(render, mesh.bones.bones.Size(), &failure);
+    if (auto valid = ValidateSkeletalMeshRenderData(render, mesh.bones.bones.Size(), mesh.clothing,
+                                                    &failure);
         !valid) {
         Log::Warning(LogSkinnedMeshLoad,
                      "Skinned mesh {Mesh} render data is corrupt: {Error} ({Issue}, LOD {Lod}, "

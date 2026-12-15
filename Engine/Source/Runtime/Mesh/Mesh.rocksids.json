@@ -1396,6 +1396,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMeshClothBinding::clothLod",
+      "id": "78b96c7c394345c7890a8fae7e865790",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshClothBinding::dataIndex",
+      "id": "6da57e5595a6421a87f8da8a3b90c2a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshClothBinding::section",
+      "id": "02aaeeee70134f2cbf5ceb895afe9cb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMeshReductionSettings::baseLod",
       "id": "161b547fdd724227ab7a7a33a58e5824",
       "aliases": [],
@@ -1627,6 +1648,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::clothBindings",
+      "id": "66f2dd183c4d4fe1a3521ecfe9d153f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMeshSourceLod::hasBakedSource",
       "id": "7788e3e08b24444383c5ad718da56a49",
       "aliases": [],
@@ -1725,6 +1753,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkinnedClothSection::clothLod",
+      "id": "84eea3adbe924609adf13d2ece13040b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedClothSection::dataIndex",
+      "id": "9a8323172b6648eeafccab147f623a2d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedClothSection::influenceCount",
+      "id": "068e84a644ec4a30ba280b5276b4589c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedClothSection::mappings",
+      "id": "73f7bce5c3ef4071a73dda577eb75548",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedClothSection::sectionIndex",
+      "id": "84be32b70d404f8b90e5c02e1039160b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkinnedMeshBuildSettings::boneInfluenceLimit",
       "id": "bf5399a89531429fb51f4b8348807418",
       "aliases": [],
@@ -1804,6 +1867,13 @@
       "kind": "field",
       "name": "rocks::SkinnedRenderLod::boneWeights",
       "id": "703502ff596240699a79cd7d2ebe5d7a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedRenderLod::clothSections",
+      "id": "6be41bbb9ccc4342b0441f47396d3624",
       "aliases": [],
       "retired": false
     },
@@ -2600,6 +2670,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::SkeletalMeshClothBinding",
+      "id": "dc1ee025999a46ad8ea6a90390ed6ad6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::SkeletalMeshReductionMethod",
       "id": "9866b0c9cfa74810aacdfe8f1205125d",
       "aliases": [],
@@ -2651,6 +2728,13 @@
       "kind": "type",
       "name": "rocks::SkinnedAsset",
       "id": "d73dac8651544216b0302c7309941198",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkinnedClothSection",
+      "id": "4b5caee07d1f49dc91d0481429069b40",
       "aliases": [],
       "retired": false
     },

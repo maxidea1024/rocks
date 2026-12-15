@@ -999,9 +999,18 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         startup->Enter(splash::StartupStep::FirstFrame);
     }
 
-    if (const EngineAssetsSubsystem* assets = engine.GetSubsystem<EngineAssetsSubsystem>();
-        assets != nullptr && !sourceMode) {
-        cooked.Attach(allocator, *assets);
+    const EngineAssetsSubsystem* engineAssets = engine.GetSubsystem<EngineAssetsSubsystem>();
+    // 원천 모드를 골랐는데 EngineAssets가 원천을 쓰지 않으면(asset.editor_source를 끈 설정 등)
+    // 매니페스트 모드로 조용히 돌지 않고 끝낸다(39.3절 3).
+    if (sourceMode && (engineAssets == nullptr || !engineAssets->Stats().editorSource)) {
+        Log::Error(LogSandboxHost,
+                   "--editor-source was given but EngineAssets is not in editor source mode");
+        (void)engine.Shutdown();
+        return 1;
+    }
+
+    if (engineAssets != nullptr && !sourceMode) {
+        cooked.Attach(allocator, *engineAssets);
     }
 
     // 엔진 묶음·PostEngineInit 모듈이 셰이더 타입을 등록했다. 렌더 lane 시작 전 자리에서 등록부를
@@ -1470,7 +1479,7 @@ constexpr splash::StartupStep SandboxRenderStartupSteps[] = {
 
 // 시작 단계 보정 프로필의 엔진 폴더 기준 경로·대상 이름·경로 칸 크기다(8.2절).
 constexpr StringView SandboxStartupProfileRelative = "Saved/Startup/StartupProfile.json";
-constexpr StringView SandboxStartupProfileTarget = "Sandbox";
+constexpr StringView SandboxStartupProfileTarget = SandboxProgramName;
 constexpr usize SandboxStartupProfilePathBytes = 4096;
 
 // 띄운 시작 화면과 그 진행이다. 진행은 스플래시가 뜰 때만 있다.
@@ -1663,7 +1672,7 @@ int RunEngineHost(launch::ApplicationContext& context, const EngineHostOptions& 
             }
         }
     } hostScope{&host};
-    if (!host.Start(LogSystemConfig::ForEngineHost(), &settings.Context(), "Sandbox")) {
+    if (!host.Start(LogSystemConfig::ForEngineHost(), &settings.Context(), SandboxProgramName)) {
         Log::Error(LogSandboxHost, "The log system could not start");
         return 1;
     }
