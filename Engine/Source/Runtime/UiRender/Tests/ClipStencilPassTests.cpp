@@ -24,8 +24,8 @@ namespace {
 using StencilDevice = render::testing::RecordingDevice;
 
 constexpr graphics::PixelFormat ClipStencilFormat = graphics::PixelFormat::D24UnormS8Uint;
-// 창 묶음 하나의 stencil 변형 수다: 그리기 종류 아홉 x (Ignore, Equal), zone 쓰기 둘, 복사 둘.
-constexpr uint64 StencilVariantPipelines = 9 * 2 + 2 + 2;
+// 창 묶음 하나의 stencil 변형 수다: 그리기 종류 열하나 x (Ignore, Equal), zone 쓰기 둘, 복사 둘.
+constexpr uint64 StencilVariantPipelines = 11 * 2 + 2 + 2;
 constexpr float StencilCosine = 0.8660254f;
 constexpr float StencilSine = 0.5f;
 constexpr LinearColor StencilWhite{1, 1, 1, 1};

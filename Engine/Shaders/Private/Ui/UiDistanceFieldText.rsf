@@ -1,0 +1,70 @@
+// UI 거리장 글자 셰이더다(Docs/Design/UiToolkit 49.2절 UO1a — UE SlateElementPixelShader.usf
+// SampleFontSignedDistance·GetFontSignedDistanceOpacity·GetSdfTextElementColor 327–383행과 같은
+// 식). 정점은 UiImageVertex와 같은 모양(위치·색·UV)이고 색은 straight 알파다(SrcAlpha 블렌드).
+//
+// 그리기 상수: screen(화면 변환), params = (0.5 × pixelSpread, 0.5 × pixelSpread, bias, emSpread —
+// UE ShaderParams에서 텍스처 크기 역수를 뺀 값), params2 = (채널 선택, 0, 0, 0 — UE
+// ShaderParams2.x: 0이면 한 채널 거리장(R8 Alpha 페이지)의 r, 1이면 MTSDF의 실제 거리 채널 a).
+//
+// 엔트리: UiDistanceFieldTextVertex, UiSdfTextPixel(한 채널 거리), UiMsdfTextPixel(rgb 중앙값).
+
+struct UiDistanceFieldConstants {
+    float4 screen;
+    float4 params;
+    float4 params2;
+};
+
+ROCKS_ROOT_CONSTANTS(UiDistanceFieldConstants, Draw);
+
+struct UiDistanceFieldInput {
+    float2 position : ATTRIBUTE0;
+    float4 color : ATTRIBUTE1;
+    float2 uv : ATTRIBUTE2;
+};
+
+struct UiDistanceFieldOutput {
+    float4 position : SV_Position;
+    float2 uv : TEXCOORD0;
+    float4 color : TEXCOORD1;
+};
+
+Texture2D UiTexture;
+SamplerState UiTextureSampler;
+
+UiDistanceFieldOutput UiDistanceFieldTextVertex(UiDistanceFieldInput input) {
+    UiDistanceFieldOutput output;
+    output.position = float4(input.position * Draw.screen.xy + Draw.screen.zw, 0.0, 1.0);
+    output.color = input.color;
+    output.uv = input.uv;
+    return output;
+}
+
+// 화면 화소로 잰 spread다(확대할수록 가장자리가 날카롭다 — 최소 1). UE는 CPU가 params.xy에 텍스처
+// 크기의 역수를 곱해 넣지만, 렌더러는 글리프 페이지 크기를 모르므로 여기서 나눈다(같은 값).
+float UiDistanceFieldScreenSpread(float2 uv) {
+    uint width = 1;
+    uint height = 1;
+    UiTexture.GetDimensions(width, height);
+    const float2 spreadUv = Draw.params.xy / float2(max(width, 1u), max(height, 1u));
+    const float2 screenTextureSize = float2(1.0, 1.0) / fwidth(uv);
+    return max(dot(spreadUv, screenTextureSize), 1.0);
+}
+
+float4 UiDistanceFieldColor(UiDistanceFieldOutput input, float distance) {
+    const float screenDistance = (distance - Draw.params.z) * UiDistanceFieldScreenSpread(input.uv);
+    float4 color = input.color;
+    color.a *= saturate(screenDistance + 0.5);
+    return color;
+}
+
+float4 UiSdfTextPixel(UiDistanceFieldOutput input) : SV_Target0 {
+    const float4 sampled = UiTexture.Sample(UiTextureSampler, input.uv);
+    return UiDistanceFieldColor(input, lerp(sampled.r, sampled.a, Draw.params2.x));
+}
+
+float4 UiMsdfTextPixel(UiDistanceFieldOutput input) : SV_Target0 {
+    const float4 sampled = UiTexture.Sample(UiTextureSampler, input.uv);
+    const float median =
+        max(min(sampled.r, sampled.g), min(max(sampled.r, sampled.g), sampled.b));
+    return UiDistanceFieldColor(input, median);
+}
