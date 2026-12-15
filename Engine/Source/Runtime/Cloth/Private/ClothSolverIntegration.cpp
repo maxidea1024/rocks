@@ -185,11 +185,13 @@ void UpdateClothScales(ClothSolverCloth& cloth, const ClothSolverFrame& frame,
         cloth.tetherMeshScale = frame.meshScale;
     }
 
-    // UE ClearDirtyFlags는 진행한 Update 뒤에만 있다(Update(0)은 적용만 하고 dirty를 남긴다 —
-    // 9.8.3절).
+    // UE ClearDirtyFlags는 진행한 Update 뒤에만 있다. Update(0)은 적용만 하고 dirty를 남기므로,
+    // 값을 확정 값으로 되돌려도 다음 진행이 다시 적용하도록 확정을 푼다(9.8.3절).
     if (advancing) {
         cloth.tetherScaleConfirmed = true;
         cloth.confirmedTetherScale = tetherScale;
+    } else if (dirty) {
+        cloth.tetherScaleConfirmed = false;
     }
 }
 
