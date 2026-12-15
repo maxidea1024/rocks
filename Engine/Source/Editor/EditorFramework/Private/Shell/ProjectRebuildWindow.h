@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ProjectRebuildPrompt.h"
+#include "ProjectRebuildToolGate.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
@@ -66,7 +67,7 @@ public:
 
     // Sparks 저장 compile을 단다(없으면 null). 이 객체보다 오래 산다.
     void SetSparksSave(ShellSparksSave* save) noexcept {
-        sparksSave_ = save;
+        toolGate_.SetSave(save);
     }
 
     // 프레임 갱신이다: 아직 열지 않았으면 창을 열고(실패는 Error 한 줄 — 엔진 전용으로 계속),
@@ -125,17 +126,18 @@ private:
     Result<SharedPtr<ui::TextLabel>> AddLine(ui::VerticalStack& column, const Text& text,
                                              bool subdued, float gapBefore) noexcept;
     void StartRebuild() noexcept;
-    // 빌드 도구를 시작한다(저장 compile이 놓인 뒤). 시작하지 못하면 Prompt로 돌아가 놓는다.
+    // 빌드 도구를 시작한다(저장 compile 도구가 끝난 뒤). 시작하지 못하면 Prompt로 돌아간다.
     void LaunchTool() noexcept;
-    // 저장 compile 붙잡기를 놓는다(기다림도 끝낸다).
-    void ReleaseSparksSave() noexcept;
     void CancelRebuild() noexcept;
     void ContinueWithoutModules() noexcept;
     void Quit() noexcept;
     void HandleClosed(int32 result) noexcept;
     void Relaunch() noexcept;
     void RequestShellClose() noexcept;
+    // 단계를 바꾸고 창 단추를 맞춘다(ChangePhase).
     void SetPhase(ProjectRebuildPhase phase) noexcept;
+    // 단계를 바꾸는 유일한 자리다(저장 compile 붙잡기가 단계를 본다 — 32.98절 c-D8).
+    void ChangePhase(ProjectRebuildPhase phase) noexcept;
     void SetStatusLine(const Text& text) noexcept;
 
     Allocator& allocator_;
@@ -148,9 +150,8 @@ private:
     bool toolAvailable_ = false;
     PlatformProjectBuildProcess process_;
     ProjectRebuild rebuild_;
-    ShellSparksSave* sparksSave_ = nullptr;
-    // Rebuild를 눌렀고 저장 compile 도구가 끝나기를 기다린다(Building).
-    bool waitingForCompile_ = false;
+    // 저장 compile과 빌드 도구를 하나씩 쓰게 한다(b-D7).
+    ProjectRebuildToolGate toolGate_;
     ui::Element* anchor_ = nullptr;
     ui::UiWindow* primary_ = nullptr;
     ui::TextLabel* statusText_ = nullptr;
