@@ -11,6 +11,7 @@
 //   if (cachedVersion != PlumeCompilerVersion) { /* 다시 컴파일 */ }
 namespace rocks {
 
-inline constexpr uint32 PlumeCompilerVersion = 2;
+// 3: 갱신만 읽는 입자 속성을 합성이 모으고 입자 생성이 기본값을 쓴다(06.12.13절 PU4f1b).
+inline constexpr uint32 PlumeCompilerVersion = 3;
 
 } // namespace rocks

@@ -107,10 +107,12 @@ enum class PlumeCompileMessageCode : uint16 {
     SystemStateNotWritten,
     LiveConstantTypeMismatch,
     // 같은 이름 매개변수가 요청에 둘 이상(PU4e4 리뷰 반영 — 입력 순서가 결과를 바꾸지 않게).
-    DuplicateParameter
+    DuplicateParameter,
+    // 갱신만 읽는 속성의 연결된 기본값 입력(6.12.13절 PU4f1b — PUO13).
+    AttributeDefaultNotConstant
 };
 
-inline constexpr uint32 PlumeCompileMessageCodeCount = 74;
+inline constexpr uint32 PlumeCompileMessageCodeCount = 75;
 
 // code의 영어 문구 틀(Loc 원문 — ICU 서식이라 따옴표로 싼 '{Name}'은 ''{Name}''로 쓰여 있다)이다.
 // 표시용이 아니다(화면 문구는 FormatPlumeCompileMessage). 모르는 값이면 빈 문자열이다.
@@ -119,7 +121,8 @@ ROCKS_PLUMECOMPILER_API StringView PlumeCompileMessageText(PlumeCompileMessageCo
 // code의 수준이다: StaticSwitchOutOfRange와 위치 검사 code 아홉(PositionOperand부터
 // ComparePositions까지), CodeImplicitTruncation·InvalidWriteNamespace·DuplicateOutputNode, 결합
 // code 넷(ParameterNotProvided·EmitterStateNotWritten·SystemStateNotWritten·
-// LiveConstantTypeMismatch)은 Warning(결과는 성공할 수 있다), 나머지는 Error다.
+// LiveConstantTypeMismatch), AttributeDefaultNotConstant는 Warning(결과는 성공할 수 있다),
+// 나머지는 Error다.
 ROCKS_PLUMECOMPILER_API PlumeCompileSeverity
 PlumeCompileMessageSeverity(PlumeCompileMessageCode code) noexcept;
 

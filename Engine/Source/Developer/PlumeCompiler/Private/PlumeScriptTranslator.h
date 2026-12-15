@@ -88,6 +88,12 @@ public:
         return read_.View();
     }
 
+    // 미룬 갱신 읽기(요청 deferMissingAttributes — 6.12.13절 PU4f1b)다(같은 이름은 처음 것, 순서
+    // 없음).
+    Array<PlumeMissingAttribute>& Missing() noexcept {
+        return missing_;
+    }
+
     // 그래프가 다룬 맵 이름·타입·저장 기본값이다(6.12.9절 PU4d4c1 — 모은 표). 다음 번역에 넘긴다.
     const FrontGatheredTable& Gathered() const noexcept {
         return gathered_;
@@ -201,6 +207,17 @@ private:
     uint32 ReadAttribute(Name name, StringView text, PlumeTypeId type, uint32 defaultValue,
                          Guid node, Name pin) noexcept;
     uint32 AttributeInput(const FrontAttribute& attribute) noexcept;
+    // 갱신 단계가 attributes에 없고 쓰지 않은 속성을 읽는데 요청이 미루기를 바라면 참이다
+    // (6.12.13절 PU4f1b).
+    bool DefersMissing(StringView text) const noexcept;
+    // 미룬 갱신 읽기다: 처음 읽은 이름이면 타입·저장 기본값 byte를 missing_에 남긴다(타입이 다른
+    // 다음 읽기는 TypeMismatch). 값은 저장 기본값, 연결 기본값이면 AttributeDefaultNotConstant
+    // Warning과 읽기 규칙 5 기본값, 기본값 입력이 없으면 읽기 규칙 5 기본값이다.
+    uint32 ReadMissing(Name name, StringView text, PlumeTypeId type, uint32 defaultValue, Guid node,
+                       Name pin) noexcept;
+    // 입자 생성 커밋의 요청 missingDefaults 값이다(byte가 빈 원소·없는 이름이면 false).
+    bool MissingDefault(const FrontAttribute& attribute, StringView text, Guid node,
+                        uint32& value) noexcept;
     // 입자 생성 단계의 엔진 배정 값이다(06.12.11 PU4e2 — UE DefineMain): UniqueID =
     // TotalSpawnedParticles + ExecIndex, ID = AcquireId(데이터셋 0)의 index·tag. 처음 쓸 때 한 번
     // 만든다. 타입이 다르면 TypeMismatch다.
@@ -641,6 +658,9 @@ private:
     Array<uint32> uniformValues_;
     Array<PlumeScriptAttribute> written_;
     Array<Name> read_;
+    Array<PlumeMissingAttribute> missing_;
+    // 핀 저장 값으로 만든 값의 byte다(FrontValue::stored — 6.12.13절 PU4f1b).
+    Array<uint8> storedBytes_;
     Array<FrontAttribute> attributes_;
     // 번역 틀(0번은 단계 틀 — 6.12.7절).
     Array<FrontFrame> frames_;
