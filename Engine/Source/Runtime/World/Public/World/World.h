@@ -20,6 +20,7 @@
 #include <World/Level.h>
 #include <World/ActorNoise.h>
 #include <World/ActorRegeneration.h>
+#include <World/ComponentAnchorFrame.h>
 #include <World/ActorPlayObserver.h>
 #include <World/Physics/ExternalPhysicsNotice.h>
 #include <World/Subsystem.h>
@@ -210,21 +211,6 @@ struct SpawnParams {
         params.hasTransform = true;
         return params;
     }
-};
-
-// 앵커 frame이다(Docs/Design/Prefab/12-Pf6NestingVariant.ko.md 15.27절 PF6d2 — 중첩 prefab 경로
-// transform의 합성). 앵커를 가진 component의 월드 행렬 = 상대 × matrix × 앵커 × 부모 frame이다.
-// matrix는 행렬 곱이라 비균일 scale 아래 회전의 shear도 그대로 정확하고, components는 같은 사슬의
-// 성분별 합성(UE FTransform::Multiply — shear를 버린다)이라 WorldScale3D·WorldQuaternion 같은 성분
-// 값이 쓴다. 그래서 shear가 있는 frame 아래의 WorldScale3D·WorldQuaternion은 월드 행렬을 분해한
-// 값이 아니다 — 행렬을 쓰는 쪽(렌더)과 성분을 쓰는 쪽(물리·오디오 등)이 shear만큼 다를 수 있고,
-// 이는 부모 사슬의 성분별 합성과 같은 정책이다(UE와 같다). MakeComponentAnchorFrame으로 만든다(두
-// 값이 같은 사슬에서 온다). 기본값은 항등이다.
-struct ComponentAnchorFrame {
-    Mat4d matrix;
-    Transform components;
-    // 사슬이 비었거나 모두 항등이었다(World는 항목을 두지 않는다).
-    bool identity = true;
 };
 
 // chain(먼저 적용하는 것부터 — 중첩 prefab이면 가장 안쪽 경로 transform부터)의 앵커 frame이다.
@@ -769,6 +755,8 @@ public:
     // 장부 release를 부르지 않는다(SpawnActorForRegeneration이 새 Actor에 넘기고,
     // ReleaseRegenerationSlot이 넘기지 못한 칸을 놓는다). 같은 Entity의 놓지 않은 자리가 남아
     // 있으면(앞 묶음이 ReleaseRegenerationSlot을 부르지 않았다) Error 로그 뒤 그 자리를 놓는다.
+    // 다른 묶음의 열린 자리가 있어도(묶음이 겹쳐도) 끝내기 전 자리를 표의 기준 목록으로 바꿔 쥐므로
+    // 순서가 맞다(32.76절 c6a2-D3). 놓지 않은 자리는 World::Shutdown이 Error 로그 뒤 놓는다.
     // 오류: 그 밖의 Tick·hook 안이면 Busy, 목록에 이 World의 Actor가 아닌 것(StaleHandle)이나 파괴
     // 대기인 것(Destroyed)이 있으면 그 오류, 자리 할당 실패 OutOfMemory다 — 모두 아무것도 끝내지
     // 않는다(먼저 모두 검사한다).
@@ -789,8 +777,8 @@ public:
 
     // 재생성 끝내기로 끝낸 옛 Actor oldActor의 자리를 놓는다(c6a-D2 — 재생성 묶음 끝, 처리기가
     // 기록한 Actor마다). 새 Actor를 만들지 못했으면(Spawn 실패·만들기 전 잃음) 그 장부 칸을
-    // oldActor로 release한다. 놓은 자리도 같은 묶음의 다른 Actor 자리 계산에 남고, 모든 자리를
-    // 놓으면 표를 비운다. 자리가 없으면 아무것도 하지 않는다(끝내기 전에 실패한 묶음).
+    // oldActor로 release한다. 채우지 않고 놓은 자리도 다른 Actor 자리 계산에 남고(빠진 Actor),
+    // 모든 자리를 놓으면 표를 비운다. 자리가 없으면 아무것도 하지 않는다(끝내기 전에 실패한 묶음).
     void ReleaseRegenerationSlot(ObjectHandle oldActor) noexcept;
 
     // Constructed인 새 Actor actor에 record를 되쓴다. remap(user, old)은 같은 재생성 묶음의 옛 →
@@ -864,10 +852,11 @@ public:
                                                   void* owner) noexcept;
 
     // actor에 type의 새 Component를 record.position 자리(목록 끝을 넘으면 끝)에 만들고 hook
-    // 단계(등록·OnAwake·OnEnable)는 FinishComponentRegeneration으로 미룬다(Constructed). 이름·출처·
-    // 타입 규칙·클러스터는 AddComponent와 같고 오류도 같다. position은 지금 목록 안 번호다 — 같은
-    // Actor의 component 여럿을 끝낸 뒤 다시 만들면 기록한 자리 오름차순으로 만들어야 원래 순서다
-    // (다른 순서면 호출자가 아직 만들지 않은 앞 component 수만큼 줄여 넘긴다).
+    // 단계(등록·OnAwake·OnEnable)는 FinishComponentRegeneration으로 미룬다(Constructed). 이름과
+    // 출처는 기록의 옛 이름·출처다(32.75절 c6a-D5 — 이름이 다른 객체에 있으면 AddComponent처럼 새
+    // 이름이고 Warning). 타입 규칙·클러스터는 AddComponent와 같고 오류도 같다. position은 지금 목록
+    // 안 번호다 — 같은 Actor의 component 여럿을 끝낸 뒤 다시 만들면 기록한 자리 오름차순으로
+    // 만들어야 원래 순서다 (다른 순서면 호출자가 아직 만들지 않은 앞 component 수만큼 줄여 넘긴다).
     Result<ObjectHandle>
     AddComponentForRegeneration(ObjectHandle actor, TypeId type,
                                 const ComponentRegenerationRecord& record) noexcept;
@@ -2162,11 +2151,17 @@ private:
     // AddComponentAt의 목록 끝 자리다.
     static constexpr usize AppendComponentPosition = ~static_cast<usize>(0);
     // AddComponent 본체다: position은 소유 목록 안 자리(끝을 넘으면 끝), advance가 거짓이면 hook
-    // 단계를 미룬다(AddComponentForRegeneration — Constructed로 남는다).
-    Result<ObjectHandle> AddComponentAt(ObjectHandle actor, TypeId type, usize position,
-                                        bool advance) noexcept;
+    // 단계를 미룬다(AddComponentForRegeneration — Constructed로 남는다). regeneration이 있으면 그
+    // 기록의 이름·출처로 만든다(c6a-D5).
+    Result<ObjectHandle>
+    AddComponentAt(ObjectHandle actor, TypeId type, usize position, bool advance,
+                   const ComponentRegenerationRecord* regeneration = nullptr) noexcept;
     // 재생성 연산의 허용 자리다(Tick·hook 밖, 또는 스크립트 프레임 끝 단계).
     bool RegenerationPlaceAllowed() const noexcept;
+    // 재생성 되쓰기의 앵커 두기다(부착 뒤 — 실패는 Warning, 32.75절 c6a-D3).
+    void RestoreRegenerationAnchor(ObjectHandle actor, ObjectHandle component,
+                                   const Transform& anchor,
+                                   const ComponentAnchorFrame& frame) noexcept;
     // 재생성 끝내기의 허용 자리와 두 목록 검사다(아무것도 바꾸지 않는다 — Busy·StaleHandle·
     // Destroyed).
     Result<void> CheckRegenerationEnd(Span<const ObjectHandle> actors,
@@ -2176,6 +2171,12 @@ private:
     Result<void> PrepareRegenerationSlots(Span<const ObjectHandle> actors) noexcept;
     // entity의 아직 채우지 않고 놓지 않은 재생성 자리 번호다(없으면 NotFound 값).
     usize FindOpenRegenerationSlot(Guid entity) const noexcept;
+    // level의 지금 자리 position을 표의 기준 목록 자리로 바꾼다(표의 앞 count 자리 중 채우지 않은
+    // 자리가 빠진 Actor다 — 32.76절 c6a2-D3).
+    uint32 OriginalRegenerationPosition(ObjectHandle level, uint32 position,
+                                        usize count) const noexcept;
+    // 놓지 않은 자리를 모두 Error 로그 뒤 놓고 표를 비운다(Shutdown — c6a2-D4).
+    void ReleaseOpenRegenerationSlots() noexcept;
     // index 자리를 놓는다(채우지 않았으면 장부 release — ReleaseRegenerationSlot의 본체).
     void ReleaseRegenerationSlotAt(usize index) noexcept;
     // Spawn의 목록·출처·끼울 자리다(재생성 — 없으면 SpawnActorDeferred 기본: 실행 중이면 Runtime

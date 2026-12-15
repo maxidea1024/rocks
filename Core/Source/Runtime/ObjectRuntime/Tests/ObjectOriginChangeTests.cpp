@@ -196,6 +196,42 @@ TEST(ObjectOrigin_SetRejectsFixedOrigins) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// 재생성 출처(ScriptRuntime 28장 32.76절 c6a2-D6): SetRegenerationOrigin은 ClassSubobject도 받고
+// 그 뒤 일반 Create가 그 출처다. 다른 출처는 SetCreationOrigin과 같고, 모르는 값과 닫힌
+// 트랜잭션은 거부한다. SetCreationOrigin은 여전히 ClassSubobject를 거부한다.
+TEST(ObjectOrigin_RegenerationOriginAcceptsClassSubobject) {
+    SystemAllocator allocator;
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Start());
+        ConstructionContext transaction(fixture.registry, fixture.access);
+        CHECK(transaction.SetCreationOrigin(ObjectOrigin::ClassSubobject).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(transaction.CreationOrigin() == ObjectOrigin::Default);
+        CHECK(transaction.SetRegenerationOrigin(static_cast<ObjectOrigin>(0xFF)).Error() ==
+              ErrorCode::InvalidArgument);
+        REQUIRE(transaction.SetRegenerationOrigin(ObjectOrigin::ClassSubobject));
+        CHECK(transaction.CreationOrigin() == ObjectOrigin::ClassSubobject);
+        auto part = transaction.Create<Object>(OriginNodeType, ObjectHandle{}, "Part");
+        REQUIRE(part);
+        REQUIRE(transaction.SetRegenerationOrigin(ObjectOrigin::InstanceAdded));
+        auto added = transaction.Create<Object>(OriginNodeType, ObjectHandle{}, "Added");
+        REQUIRE(added);
+        const ObjectHandle handles[] = {part.Value(), added.Value()};
+        RootRef<Object> roots[2];
+        REQUIRE(transaction.Commit(Span<const ObjectHandle>(handles, 2),
+                                   Span<RootRef<Object>>(roots, 2)));
+        CHECK(fixture.OriginOf(part.Value()) == ObjectOrigin::ClassSubobject);
+        CHECK(fixture.OriginOf(added.Value()) == ObjectOrigin::InstanceAdded);
+        CHECK(!transaction.SetRegenerationOrigin(ObjectOrigin::ClassSubobject));
+        CHECK(!transaction.SetRegenerationOrigin(ObjectOrigin::Default));
+        roots[0].Reset();
+        roots[1].Reset();
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 TEST(ObjectOrigin_SetRejectsDeadHandles) {
     SystemAllocator allocator;
     {
