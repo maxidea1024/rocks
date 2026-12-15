@@ -22,6 +22,7 @@
 #include "Shell/ShellLevels.h"
 #include "Shell/ShellMenuBar.h"
 #include "Shell/ShellMenus.h"
+#include "Shell/ShellOuterSubsystems.h"
 #include "Shell/ShellPanelWindows.h"
 #include "Shell/ShellPreviewText.h"
 #include "Shell/ShellProgress.h"
@@ -348,10 +349,15 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 셸 레벨 재료다(24.5절 세부 9): 패널이 레벨 세션을 빌리고(패널 내용은 독 영역이 쥔다 — 독
     // 영역보다 오래 산다) 메뉴·창 제목·닫기 guard가 쓰므로 독 영역·등록부·창 집합보다 먼저 만들어
     // 나중에 부순다. 에셋 재료보다는 먼저 부서진다(세션 closer).
-    // 편집 World는 모듈 subsystem catalog와 셸 설정 문맥으로 연다(40장 STD219·STD221 — 엔진
-    // 묶음은 Main이 셸 앞에서 세웠다).
+    // 편집 World는 모듈 subsystem catalog와 셸 설정 문맥, 셸 바깥 subsystem 표의 창으로 연다(40장
+    // STD219·STD221·40.10절 — 엔진 묶음은 Main이 셸 앞에서 세웠다). 표는 레벨 재료보다 먼저 만들어
+    // 나중에 부순다(넣는 쪽 — Render 장면 연결·Sparks 편집 session — 은 첫 레벨 열기 전에 넣는다).
+    // 편집 World 끝 hook(40.10절 5)은 아직 받는 쪽이 없다 — Sparks EI6f3b가 편집 session 소유자를
+    // 표 뒤·레벨 재료 앞에 만들어 넘긴다.
+    ShellOuterSubsystems outerSubsystems(allocator);
     ShellLevels levels(allocator, assets, shaper.Value(),
-                       args.modules->Services().Find<WorldSubsystemCatalog>(), args.settings);
+                       args.modules->Services().Find<WorldSubsystemCatalog>(), args.settings,
+                       outerSubsystems.Lookup(), EditorWorldEndHook{});
     if (auto initialized = levels.Initialize(shellCommands.Generic(), shellCommands.MainFrame(),
                                              commands.Bindings());
         !initialized) {

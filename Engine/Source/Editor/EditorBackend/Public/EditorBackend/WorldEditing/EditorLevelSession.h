@@ -47,6 +47,25 @@ class EditorAssetSession;
 inline constexpr ContextId EditorLevelWorldContext{0x45444C4556454C00ull, 1};
 inline constexpr StringView EditorLevelWorldName = "EditorLevel";
 
+// 편집 World 끝 hook이다(Docs/Design/RocksStrata 40.10절 5 — Engine OnWorldDestroyed·UE
+// FWorldDelegates::OnPreWorldFinishDestroy 자리). 세션이 편집 World를 놓는 모든 길(닫기·다른 레벨
+// 열기 앞의 닫기·세션 소멸·열기 실패 정리)에서 World Shutdown이 성공한 뒤, 소멸 전에 World마다
+// 한 번 부른다. 바깥 subsystem(예: Sparks 편집 ScriptSession)이 그 World에 묶은 것을 여기서 푼다.
+// world는 정리를 마쳤지만(WorldState::Destroyed) 저장소는 살아 있다 — 포인터 비교와 묶음 해제에만
+// 쓴다. hook 안에서 이 세션의 Open·Close·ClosePackage를 부르면 Fatal이다(세션 상태가 바뀌는
+// 중이다 — Engine이 정리 hook 안의 DestroyWorld를 미루는 것과 같은 자리). context는 세션보다 오래
+// 산다.
+//
+// 사용 예:
+//   config.worldEnded = {[](void* context, World& world) noexcept {
+//                            static_cast<EditScripts*>(context)->EndWorld(world);
+//                        },
+//                        &editScripts};
+struct EditorWorldEndHook {
+    void (*ended)(void* context, World& world) noexcept = nullptr;
+    void* context = nullptr;
+};
+
 struct EditorLevelSessionConfig {
     // 필수 — 열린 에셋 세션(레벨 패키지 집합·쓰기 구간·색인)이다.
     EditorAssetSession* assets = nullptr;
@@ -68,6 +87,13 @@ struct EditorLevelSessionConfig {
     // 선택 — 편집 World의 설정 문맥이다(STD221 — 셸 설정, WorldDesc::settings). 없으면 설정
     // 기본값이다. 이 세션보다 오래 살고 같은 게임 스레드가 소유한다.
     config::ConfigContext* settings = nullptr;
+    // 선택 — 편집 World의 바깥 subsystem 조회 창이다(Docs/Design/RocksStrata 40.10절 — 셸 표
+    // ShellOuterSubsystems가 Render 장면 연결·Sparks 편집 session을 담는다). Open마다
+    // WorldDesc::outerSubsystems로 넘긴다. 비면 바깥 조회가 언제나 nullptr다. 창의 context와 그
+    // 뒤 subsystem은 이 세션보다 오래 산다.
+    OuterSubsystemLookup outerSubsystems{};
+    // 선택 — 편집 World 끝 hook이다(EditorWorldEndHook). 비면 부르지 않는다.
+    EditorWorldEndHook worldEnded{};
 };
 
 class ROCKS_EDITORBACKEND_API EditorLevelSession final : public AssetPackageCloser {
@@ -193,6 +219,12 @@ private:
     // 열린 레벨을 정리한다(문서 끌기 취소·문서 표 해제·문서·World, 그다음 집합에서 레벨 패키지
     // 닫기). 반환은 패키지 닫기 결과다(실패해도 나머지는 정리됐다 — 패키지만 열린 채 남는다).
     Result<void> Teardown() noexcept;
+    // 편집 World를 Shutdown하고 끝 hook을 부른 뒤 소멸한다(World가 없으면 아무것도 하지 않는다).
+    // Shutdown이 실패하면(외부 Borrow·RootRef·생성 허가·hook 안 호출, GC 오류) 원인과 함께
+    // Fatal이다 — 세션은 World를 미뤄 다시 놓을 표가 없다(Engine CreateWorld 실패 정리와 같다).
+    void ReleaseWorld() noexcept;
+    // 끝 hook 안에서 세션 상태를 바꾸는 호출(call)이면 Fatal이다(EditorWorldEndHook 계약).
+    void CheckNotInWorldEndHook(StringView call) const noexcept;
     // 닫았거나 저장한 패키지의 자동 저장 항목을 지운다(서비스가 없거나 멈췄으면 아무것도 않는다 —
     // 오류는 Warning).
     void ForgetAutosaved(AssetId id) noexcept;
@@ -216,6 +248,8 @@ private:
     uint64 generation_ = 0;
     // catalog 없음 Info를 이미 남겼는지다(세션마다 한 번).
     bool catalogMissingReported_ = false;
+    // 끝 hook을 부르는 중인지다(CheckNotInWorldEndHook).
+    bool inWorldEndHook_ = false;
 };
 
 } // namespace rocks::editor
