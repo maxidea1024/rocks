@@ -353,6 +353,7 @@ Result<void> RunEditorCook(EditorAssetSource::Impl& impl, uint32 recordIndex,
     impl.verified = Move(mergedVerified);
     record.entries = Move(results);
     record.state = EditorPrepareRecordState::Cooked;
+    record.cookSequence = impl.nextCookSequence++;
     return Result<void>::Success();
 }
 
@@ -370,6 +371,10 @@ void BreakEditorSource(EditorAssetSource::Impl& impl, ErrorCode error) noexcept 
         }
     }
 }
+
+} // namespace
+
+namespace detail {
 
 // 기록 하나를 쿠킹하고(1–5) 원천 집합이 연 패키지를 닫는다(6). 누계를 더한다.
 Result<void> CookEditorRecord(EditorAssetSource::Impl& impl, uint32 recordIndex) noexcept {
@@ -405,10 +410,6 @@ Result<void> CookEditorRecord(EditorAssetSource::Impl& impl, uint32 recordIndex)
               totals.lastNanoseconds / EditorCookNanosecondsPerMillisecond);
     return Result<void>::Success();
 }
-
-} // namespace
-
-namespace detail {
 
 Result<void> TickEditorSource(EditorAssetSource::Impl& impl) noexcept {
     if (impl.broken != ErrorCode::None) {

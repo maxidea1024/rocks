@@ -20,7 +20,7 @@ AI8(1.5절)이다. UE 5.8 원본은 아래와 같다(`AI/` = `Engine/Source/Runt
 | 단계 | 내용 | 기반 |
 |---|---|---|
 | AI8a | 핵심 — 형식(11.2절), data provider(11.3절), item 형식(11.4절), context(11.5절), 에셋·노드(11.6절), template(11.7절), 질의 실행(11.8절), `EnvQueryManager`(11.9절), 내비·물리 없는 생성기 7(11.10절)과 시험 2(11.11절), IsAtLocation 매개변수 반경(11.12절) | AI1·AI4 |
-| AI8b | 내비·물리 — trace 자료·투영·raycast 도우미, `ProjectedPoints` 투영, `PathingGrid`·`PerceivedActors` 생성기, Project·Trace·Overlap·Pathfinding·PathfindingBatch·Volume 시험, NavigationData context(11.13절 — 상세는 착수 전에 이 장에 더한다) | AI8a, NV, CR16 |
+| AI8b | 내비·물리 — trace 자료·투영·raycast 도우미, `ProjectedPoints` 투영, `PathingGrid`·`PerceivedActors` 생성기, Project·Trace·Overlap·Pathfinding·PathfindingBatch·Volume 시험, NavigationData context(상세 12장 — AI8b1 내비·AI8b2 물리) | AI8a, NV, CR16 |
 | AI8c | 실행 연결 — 매개변수 요청(`EnvQueryParametrizedRequest`), `BtServiceRunEqs`·`BtTaskRunEqsQuery`·`AiTaskRunEqs`(11.14절 — 상세는 착수 전에) | AI8a, AI3b |
 
 - **들이지 않는 것**:
@@ -178,7 +178,7 @@ UE `UEnvQueryManager : UAISubsystem`. Rocks는 따로 WorldSubsystem이다(AID52
 
 모두 `EnvQueryGenerator` 파생 리플렉션 클래스와 실행 생성기다. 값·기본값·식은 UE와 같다(설명 문구는 Strata 편집기 단계).
 
-- **`EnvQueryGeneratorProjectedPoints`**(abstract): item 형식 Point. 실행 기반의 `ProjectAndFilterNavPoints`(AI8a는 무동작)·`StoreNavPoints`. 투영 필드(`projectionData`·`navDataOverrideContext`)와 투영은 trace 자료(물리 채널 대응)와 함께 AI8b가 더한다. 그 전까지 이 파생은 UE trace None과 같이 동작한다.
+- **`EnvQueryGeneratorProjectedPoints`**(abstract): item 형식 Point. 실행 기반의 `ProjectAndFilterNavPoints`(AI8a는 무동작)·`StoreNavPoints`. 투영 필드(`projectionData`·`navDataOverrideContext`)와 투영은 trace 자료(물리 채널 대응)와 함께 AI8b가 더한다. 그 전까지 이 파생은 UE trace None과 같이 동작한다. AI8b부터는 navigation이 있는 World에서 기본(Navigation)으로 투영하고 못 한 점을 뺀다(12.5절).
 - **`CurrentLocation`**: `queryContext = Querier`. 위치를 Point로(UE 기본도 투영 None).
 - **`Composite`**: `Array<ObjectRef<EnvQueryGenerator>> generators`. 자식이 없거나 무효면 무효(UE). 자식 item 형식이 모두 같아야 하고 다르면 만들기 Error `Composite generator children produce different item types ({A}, {B})` 뒤 `InvalidArgument`(AID65 — UE는 조용히 0개). 자식을 차례로 돌린다.
 - **`SimpleGrid`**: `gridSize {500}`(UE 표시 이름 GridHalfSize), `spaceBetween {100}`, `generateAround = Querier`. 개수 = `trunc(2r/d) + 1`, 점 = context − (d·(ix − half), d·(iy − half), 0). 총수 > int32 최대면 Error `{Query}: attempting to generate {N} items. That's way more than expected or supported. Please review the query's config.`, 0 이하 값은 Error(UE 문구).
@@ -199,7 +199,7 @@ UE `UEnvQueryManager : UAISubsystem`. Rocks는 따로 WorldSubsystem이다(AID52
 
 ### 11.13 AI8b 개요
 
-`ProjectedPoints`의 `projectionData`(UE 기본 Navigation·`ExtentX = 0`)·`navDataOverrideContext`와 OnCircle `traceData`(기본 Navigation) 필드, `EnvTraceData`(trace 형식 None·Navigation·GeometryByChannel·GeometryByProfile·NavigationOverLedges, 모양 Line·Box·Sphere·Capsule, 위·아래 투영, extent, 투영 뒤 높이), `EnvOverlapData`, trace 도우미(`EnvQueryTraceHelpers` — nav 투영·nav raycast·물리 raycast·물리 투영·벽만 맞는 nav raycast), `ProjectedPoints`의 nav·물리 투영, `PathingGrid`(경로 거리 grid), `PerceivedActors`(perception 기억 Actor), 시험 Project·Trace·Overlap·Pathfinding·PathfindingBatch·Volume, `EnvQueryContextNavigationData`, `FindNavigationDataForQuery`. 상세는 AI8b 착수 전에 이 장에 더한다.
+`ProjectedPoints`의 `projectionData`(UE 기본 Navigation·`ExtentX = 0`)·`navDataOverrideContext`와 OnCircle `traceData`(기본 Navigation) 필드, `EnvTraceData`(trace 형식 None·Navigation·GeometryByChannel·GeometryByProfile·NavigationOverLedges, 모양 Line·Box·Sphere·Capsule, 위·아래 투영, extent, 투영 뒤 높이), `EnvOverlapData`, trace 도우미(`EnvQueryTraceHelpers` — nav 투영·nav raycast·물리 raycast·물리 투영·벽만 맞는 nav raycast), `ProjectedPoints`의 nav·물리 투영, `PathingGrid`(경로 거리 grid), `PerceivedActors`(perception 기억 Actor), 시험 Project·Trace·Overlap·Pathfinding·PathfindingBatch·Volume, `EnvQueryContextNavigationData`, `FindNavigationDataForQuery`. 상세는 [12장](12-EqsNavigationPhysics.ko.md)이다(개정 48).
 
 ### 11.14 AI8c 개요
 

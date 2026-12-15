@@ -412,17 +412,10 @@ Result<Guid> MapGroupPrefabNode(AssetDuplicateGroup& group, AssetId prefab,
 
     const Span<const EntityRemap> nodes =
         static_cast<const PrefabDuplicateRecord&>(*found.Value()).nodes.View();
-    usize low = 0;
-    usize high = nodes.Size();
-    while (low < high) {
-        const usize middle = low + (high - low) / 2;
-        if (GuidLess(nodes[middle].from, node)) {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-
+    const usize low =
+        algo::LowerBound(nodes, node, [](const EntityRemap& pair, const Guid& key) noexcept {
+            return GuidLess(pair.from, key);
+        });
     return Result<Guid>::Success(low < nodes.Size() && nodes[low].from == node ? nodes[low].to
                                                                                : node);
 }
@@ -538,12 +531,14 @@ Result<usize> RemapGroupCopyAddresses(const EntityRemapAssets& assets, AssetDupl
 
 // variant 자기 집합(copy)의 SoftEntityId 값을 기준 층 대응으로 바꾼다(16.39.2절 G7 — 기준을 뿌리
 // 일로, 원본 자기 집합 original을 배치 집합으로 한 걷기 쌍 중 바뀐 것. variant 층 접두는 비어 값이
-// 층 지역 값이다). 바뀐 대응 수를 준다. 오류: 걷기·쌍 합치기·값 바꾸기의 오류, 할당 실패.
+// 층 지역 값이다). 바뀐 대응 수를 준다. 걷기 임시 배치의 instanceGuid는 variant id 값이다(걷기
+// 로그의 배치 표시가 그 variant를 가리킨다). 오류: 걷기·쌍 합치기·값 바꾸기의 오류, 할당 실패.
 Result<usize> RemapGroupVariantValues(Allocator& allocator, const EntityRemapAssets& assets,
-                                      AssetDuplicateGroup& group, AssetId base,
+                                      AssetDuplicateGroup& group, AssetId variant, AssetId base,
                                       const PrefabOverrideSet& original,
                                       PrefabOverrideSet& copy) noexcept {
     PrefabPlacement root(allocator);
+    root.instanceGuid = variant.value;
     root.prefab.asset = base;
     if (!CopyPrefabOverrideSet(original, root.overrides)) {
         return Result<usize>::Failure(ErrorCode::OutOfMemory);
@@ -1014,21 +1009,21 @@ Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBu
 
     // 구성 걷기·주소 층 찾기의 prefab 찾기다(원본 assetReferences에서 닿는 열린 prefab과 복제하는
     // prefab 자신 — crossReferences·별칭 경로가 자신에서 시작한다, 16.39.2절 G7).
-    PrefabCopyLookup lookup(allocator);
+    PrefabCopyLookup prefabs(allocator);
     EntityRemapAssets assets;
     assets.registry = &registry;
     assets.access = &context.access;
     assets.find = &FindPrefabCopyAsset;
-    assets.user = &lookup;
+    assets.user = &prefabs;
     if (!copy.nested.IsEmpty() || group != nullptr) {
         if (auto collected = CollectPrefabCopyAssets(allocator, registry, context.access,
-                                                     references.View(), lookup);
+                                                     references.View(), prefabs);
             !collected) {
             return DuplicateFailed(original, "collecting the nested prefabs", collected.Error());
         }
 
-        if (auto self = lookup.objects.Insert(original.value, context.object); !self) {
-            return Result<void>::Failure(self.Error());
+        if (auto self = prefabs.objects.Insert(original.value, context.object); !self) {
+            return DuplicateFailed(original, "collecting the nested prefabs", self.Error());
         }
     }
 
@@ -1063,8 +1058,8 @@ Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBu
     usize grouped = 0;
     if (group != nullptr) {
         if (!base.IsNull()) {
-            auto values =
-                RemapGroupVariantValues(allocator, assets, *group, base, overrides, copy.overrides);
+            auto values = RemapGroupVariantValues(allocator, assets, *group, original, base,
+                                                  overrides, copy.overrides);
             if (!values) {
                 return DuplicateFailed(original, "remapping the variant override entities",
                                        values.Error());
