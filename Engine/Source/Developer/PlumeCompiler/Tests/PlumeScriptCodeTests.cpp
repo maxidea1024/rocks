@@ -148,8 +148,21 @@ constexpr uint32 LowerMatrixComponents = 16;
 constexpr uint32 LowerVec4Components = 4;
 // 행렬 마지막 행 첫 성분 자리다(m[3].x).
 constexpr uint32 LowerMatrixLastRow = 12;
-constexpr StringView LowerOpPins[] = {"A", "B", "C"};
-constexpr usize LowerOpMaxArgs = 3;
+constexpr StringView LowerOpPins[] = {"A", "B", "C", "D"};
+constexpr usize LowerOpMaxArgs = 4;
+// seed 난수 기준 구현 상수다(UE NiagaraEmitterInstanceShader.usf rand3).
+constexpr uint32 LowerRandMultiplier = 1664525u;
+constexpr uint32 LowerRandIncrement = 1013904223u;
+constexpr uint32 LowerRandRounds = 2;
+constexpr uint32 LowerRandSeedShift = 16;
+constexpr uint32 LowerRandMantissaShift = 8;
+constexpr uint32 LowerRandMantissaMask = 0x00FFFFFFu;
+constexpr float LowerRandScale = 1.0f / 16777216.0f;
+constexpr int32 LowerSeed1 = 7;
+constexpr int32 LowerSeed2 = -11;
+constexpr int32 LowerSeed3 = 13;
+// 시험에서 만든 코드 원문 버퍼 크기다.
+constexpr usize LowerCodeTextBytes = 96;
 // 근사 비교 허용 오차다(삼각 함수 golden).
 constexpr float LowerTolerance = 1.0e-6f;
 
@@ -191,8 +204,29 @@ usize LowerTypeComponents(StringView type) noexcept {
     return type == "matrix" ? LowerMatrixComponents : 1;
 }
 
+// UE rand3(int3(s1, s2, c | (s3 << 16))).x 기준 구현이다(정수 감김).
+float LowerRand3X(int32 counter, int32 seed1 = LowerSeed1, int32 seed2 = LowerSeed2,
+                  int32 seed3 = LowerSeed3) noexcept {
+    const auto lcg = [](int32 seed) {
+        return static_cast<uint32>(seed) * LowerRandMultiplier + LowerRandIncrement;
+    };
+
+    uint32 v[3] = {lcg(seed1), lcg(seed2),
+                   lcg(static_cast<int32>(static_cast<uint32>(counter) |
+                                          (static_cast<uint32>(seed3) << LowerRandSeedShift)))};
+    for (uint32 round = 0; round < LowerRandRounds; ++round) {
+        v[0] += v[1] * v[2];
+        v[1] += v[2] * v[0];
+        v[2] += v[0] * v[1];
+    }
+
+    return static_cast<float>((v[0] >> LowerRandMantissaShift) & LowerRandMantissaMask) *
+           LowerRandScale;
+}
+
 // 연산 노드 그래프와 코드 노드 그래프를 같은 uniform으로 실행해 결과 bit가 같은지 본다.
-bool LowerSameAsGraph(const LowerOpCase& entry) noexcept {
+// 더한 입력 핀 타입은 addedType이다(Hash 셋째 입력부터 int).
+bool LowerSameAsGraph(const LowerOpCase& entry, StringView addedType = "genericNumeric") noexcept {
     const Span<const OpTestArg> args(entry.args, entry.argCount);
     const usize count = LowerTypeComponents(entry.result);
     const bool integer = entry.result == "int" || entry.result == "bool";
@@ -200,7 +234,8 @@ bool LowerSameAsGraph(const LowerOpCase& entry) noexcept {
     {
         ScriptEnv env;
         ScriptDoc doc(env);
-        const PlumeCompiledScript compiled = OpTestCompile(env, doc, entry.op, args, entry.result);
+        const PlumeCompiledScript compiled =
+            OpTestCompile(env, doc, entry.op, args, entry.result, addedType);
         if (!compiled.succeeded) {
             LowerPrintMessages(entry.op, compiled);
             return false;
@@ -223,11 +258,18 @@ bool LowerSameAsGraph(const LowerOpCase& entry) noexcept {
         node = LowerNodeAdd(env, doc, entry.code,
                             {{"A", entry.args[0].type}, {"B", entry.args[1].type}},
                             {{"Out", entry.result}});
-    } else {
+    } else if (entry.argCount == 3) {
         node = LowerNodeAdd(
             env, doc, entry.code,
             {{"A", entry.args[0].type}, {"B", entry.args[1].type}, {"C", entry.args[2].type}},
             {{"Out", entry.result}});
+    } else {
+        node = LowerNodeAdd(env, doc, entry.code,
+                            {{"A", entry.args[0].type},
+                             {"B", entry.args[1].type},
+                             {"C", entry.args[2].type},
+                             {"D", entry.args[3].type}},
+                            {{"Out", entry.result}});
     }
 
     for (usize index = 0; index < entry.argCount; ++index) {
@@ -1218,7 +1260,7 @@ TEST(PlumeCompiler_CodeBuiltinsGolden) {
 
 TEST(PlumeCompiler_CodeBuiltinErrors) {
     using Code = PlumeCompileMessageCode;
-    // 표 밖 이름(대소문자 구별)·난수 줄(PU4d4b2 전)은 CodeUnknownFunction이다.
+    // 표 밖 이름(대소문자 구별)은 CodeUnknownFunction이다.
     CHECK(LowerErrorIs("Out = Sin(1);", Code::CodeUnknownFunction, "Sin", 1, 7));
     CHECK(LowerErrorIs("Out = noise(1);", Code::CodeUnknownFunction, "noise", 1, 7));
     // 인자 수·모양·타입.
@@ -1264,6 +1306,259 @@ TEST(PlumeCompiler_CodeBuiltinErrors) {
     CHECK(LowerErrorIs("Out = abs(foo);", Code::CodeUnknownName, "foo", 1, 11));
     // 호출은 상수 정수 식이 아니다.
     CHECK(LowerErrorIs("float3 a = 0; Out = a[abs(-1)];", Code::CodeUnsupported, "[", 1, 22));
+}
+
+TEST(PlumeCompiler_CodeRandomMatchesGraph) {
+    // seed 난수·해시는 같은 호출 번호 c의 그래프 SeededRand·Hash와 같은 bit다.
+    const OpTestArg s1 = OpTestInt(LowerSeed1);
+    const OpTestArg s2 = OpTestInt(LowerSeed2);
+    const OpTestArg s3 = OpTestInt(LowerSeed3);
+    const LowerOpCase cases[] = {
+        {"Numeric::SeededRand",
+         "Out = rand(A, B, C, D);",
+         {OpTestFloat(2.5f), s1, s2, s3},
+         4,
+         "float"},
+        {"Numeric::SeededRand",
+         "Out = rand(A, B, C, D);",
+         {OpTestFloats("vec3", {1.0f, 2.0f, 3.0f}), s1, s2, s3},
+         4,
+         "vec3"},
+        {"Numeric::SeededRand",
+         "Out = rand(A, B, C, D);",
+         {OpTestFloats("vec4", {1.0f, 2.0f, 3.0f, 4.0f}), s1, s2, s3},
+         4,
+         "vec4"},
+        {"Numeric::SeededRand", "Out = rand(A, B, C, D);", {OpTestInt(9), s1, s2, s3}, 4, "int"},
+        {"Numeric::SeededRand Float",
+         "Out = rand_float(A, B, C, D);",
+         {OpTestFloats("vec2", {4.0f, -4.0f}), s1, s2, s3},
+         4,
+         "vec2"},
+        {"Numeric::SeededRand Integer",
+         "Out = rand_int(A, B, C, D);",
+         {OpTestInt(9), s1, s2, s3},
+         4,
+         "int"},
+        {"Numeric::Hash Integer", "Out = hash(A, B);", {OpTestInt(12345), OpTestInt(-7)}, 2, "int"},
+        {"Numeric::Hash Integer",
+         "Out = hash(A, B, C);",
+         {OpTestInt(12345), OpTestInt(-7), OpTestInt(99)},
+         3,
+         "int"},
+        {"Numeric::Hash Float",
+         "Out = hash_float(A, B);",
+         {OpTestInt(12345), OpTestInt(-7)},
+         2,
+         "float"},
+        {"Numeric::Hash Float",
+         "Out = hash_float(A, B, C);",
+         {OpTestInt(12345), OpTestInt(-7), OpTestInt(99)},
+         3,
+         "float"},
+        {"Numeric::SeededRand Float",
+         "Out = rand_float(A, B, C, D);",
+         {OpTestFloats("vec4", {1.0f, -2.0f, 3.0f, 0.5f}), s1, s2, s3},
+         4,
+         "vec4"},
+        {"Numeric::SeededRand Integer",
+         "Out = rand_int(A, B, C, D);",
+         {OpTestInt(-9), s1, s2, s3},
+         4,
+         "int"},
+        {"Numeric::Hash Integer",
+         "Out = hash(A, B, C, D);",
+         {OpTestInt(12345), OpTestInt(-7), OpTestInt(99), OpTestInt(-100000)},
+         4,
+         "int"},
+        {"Numeric::Hash Float",
+         "Out = hash_float(A, B, C, D);",
+         {OpTestInt(12345), OpTestInt(-7), OpTestInt(99), OpTestInt(-100000)},
+         4,
+         "float"},
+        // float 첫 인자 판의 사슬은 그래프 더한 입력 접기와 같다.
+        {"Numeric::Hash Float",
+         "Out = hash_float(hash_float(A, B), C);",
+         {OpTestInt(12345), OpTestInt(-7), OpTestInt(99)},
+         3,
+         "float"},
+    };
+    for (const LowerOpCase& entry : cases) {
+        CHECK(LowerSameAsGraph(entry, "int"));
+    }
+}
+
+TEST(PlumeCompiler_CodeRandomGolden) {
+    // 호출 번호 c: 한 식 안의 차례, 인자가 먼저(안쪽 호출이 c = 1).
+    CHECK(LowerFloat("Out = rand(1.0, 7, -11, 13);") == LowerRand3X(1));
+    CHECK(LowerFloat("float a = rand(1.0, 7, -11, 13); Out = rand(1.0, 7, -11, 13);") ==
+          LowerRand3X(2));
+    CHECK(LowerFloat("Out = rand(rand(1.0, 7, -11, 13), 7, -11, 13);") ==
+          LowerRand3X(2) * LowerRand3X(1));
+    // 형제 인자·이항 피연산자는 왼쪽부터 센다.
+    CHECK(LowerFloat("Out = rand(1.0, 7, -11, 13) - rand(2.0, 7, -11, 13);") ==
+          LowerRand3X(1) - 2.0f * LowerRand3X(2));
+    {
+        const int32 first = static_cast<int32>(LowerRand3X(1) * 6.0f);
+        const int32 second = static_cast<int32>(LowerRand3X(2) * 8.0f);
+        char expected[LowerCodeTextBytes];
+        snprintf(expected, sizeof(expected), "Out = hash(%d, %d);", first, second);
+        CHECK(LowerInt("Out = hash(rand(5, 7, -11, 13), rand(7, 7, -11, 13));") ==
+              LowerInt(StringView(expected)));
+        // seed 자리 호출이 먼저 센다(c = 1), 바깥 호출은 그 값을 seed로 c = 2.
+        const int32 seed = static_cast<int32>(LowerRand3X(1) * 6.0f);
+        CHECK(LowerFloat("Out = rand(1.0, rand(5, 7, -11, 13), 2, 3);") ==
+              LowerRand3X(2, seed, 2, 3));
+    }
+
+    // seed 판 int3 x는 float3로 바뀐다(코드만의 길).
+    for (uint32 component = 0; component < LowerVectorComponents; ++component) {
+        CHECK(LowerBits("Out = rand(int3(1, 2, 3), 7, -11, 13);", "vec3", component) ==
+              LowerBits("Out = rand(float3(1, 2, 3), 7, -11, 13);", "vec3", component));
+    }
+
+    // bool은 rand_float에서 float, rand_int·seed·해시에서 int로 바뀐다(PUD76).
+    CHECK(LowerFloat("Out = rand_float(true, 7, -11, 13);") == LowerRand3X(1));
+    CHECK(LowerInt("Out = rand_int(true);") == 0);
+    CHECK(LowerFloat("Out = rand(1.0, true, 2, 3);") == LowerRand3X(1, 1, 2, 3));
+    CHECK(LowerInt("Out = hash(true, 2);") == LowerInt("Out = hash(1, 2);"));
+    CHECK(LowerBits("Out = hash_float(false, 2);", "float", 0) ==
+          LowerBits("Out = hash_float(0, 2);", "float", 0));
+
+    // int x: rand는 [0, x], rand_int는 [0, x).
+    CHECK(LowerInt("Out = rand(5, 7, -11, 13);") == static_cast<int32>(LowerRand3X(1) * 6.0f));
+    CHECK(LowerInt("Out = rand_int(5, 7, -11, 13);") == static_cast<int32>(LowerRand3X(1) * 5.0f));
+    // rand_float의 int x는 float으로 바뀐다.
+    CHECK(LowerFloat("Out = rand_float(3, 7, -11, 13);") == LowerRand3X(1) * 3.0f);
+
+    // seed 없는 판은 범위 성질이다(PUD77).
+    const float unit = LowerFloat("Out = rand(10.0);");
+    CHECK((unit >= 0.0f && unit < 10.0f));
+    const int32 below = LowerInt("Out = rand(5);");
+    CHECK((below >= 0 && below < 5));
+    const int32 integer = LowerInt("Out = rand_int(5);");
+    CHECK((integer >= 0 && integer < 5));
+    for (uint32 component = 0; component < LowerVectorComponents; ++component) {
+        const float value = LowerFloat("Out = rand_float(int3(4, 4, 4));", "vec3", component);
+        CHECK((value >= 0.0f && value < 4.0f));
+        const float plain = LowerFloat("Out = rand(int3(4, 4, 4));", "vec3", component);
+        CHECK((plain >= 0.0f && plain < 4.0f));
+    }
+
+    // 같은 원문 random 둘은 합치지 않는다(명령 자리마다 다른 수열 — PUD69).
+    CHECK(LowerFloat("Out = rand(1.0) - rand(1.0);") != 0.0f);
+
+    // hash_float의 float 첫 인자는 f2i(a × 2²⁴)다(1.5 × 2²⁴ = 25165824).
+    CHECK(LowerBits("Out = hash_float(1.5, 3);", "float", 0) ==
+          LowerBits("Out = hash_float(25165824, 3);", "float", 0));
+    // 인자 여덟까지 왼쪽부터 접는다.
+    CHECK(LowerInt("Out = hash(1, 2, 3, 4, 5, 6, 7, 8);") ==
+          LowerInt("Out = hash(hash(hash(hash(hash(hash(hash(1, 2), 3), 4), 5), 6), 7), 8);"));
+}
+
+TEST(PlumeCompiler_CodeRandomSharesGraphCounter) {
+    // 그래프 SeededRand가 먼저 낮춰져 c = 1, 코드 노드 호출은 c = 2다(한 수열 — PUD60).
+    ScriptEnv env;
+    ScriptDoc doc(env);
+    const Guid graphRand =
+        OpTestNode(env, doc, "Numeric::SeededRand", LowerOpMaxArgs, "genericNumeric");
+    const OpTestArg args[] = {OpTestFloat(1.0f), OpTestInt(LowerSeed1), OpTestInt(LowerSeed2),
+                              OpTestInt(LowerSeed3)};
+    Guid inputs[LowerOpMaxArgs];
+    for (usize index = 0; index < LowerOpMaxArgs; ++index) {
+        inputs[index] =
+            doc.Input(OpTestInputNames[index], args[index].type, PlumeInputUsage::Parameter);
+        doc.Connect(inputs[index], "Output", graphRand,
+                    OpTestPinName("Numeric::SeededRand", index));
+    }
+
+    const Guid node = LowerNodeAdd(env, doc, "Out = A - rand(1.0, B, C, D);",
+                                   {{"A", "float"}, {"B", "int"}, {"C", "int"}, {"D", "int"}},
+                                   {{"Out", "float"}});
+    doc.Connect(graphRand, "Result", node, "A");
+    for (usize index = 1; index < LowerOpMaxArgs; ++index) {
+        doc.Connect(inputs[index], "Output", node, LowerOpPins[index]);
+    }
+
+    const Guid output = OpTestWriteResult(doc, node, "Out", "float");
+    const PlumeCompiledScript compiled = doc.Compile(output, PlumeScriptRole::ParticleUpdate);
+    CHECK(compiled.succeeded);
+    CHECK(compiled.messages.IsEmpty());
+    OpTestRun run(compiled, Span<const OpTestArg>(args, LowerOpMaxArgs));
+    CHECK(run.Float() == LowerRand3X(1) - LowerRand3X(2));
+}
+
+TEST(PlumeCompiler_CodeRandomCounterOrder) {
+    // 코드 노드 출력을 그래프 SeededRand X에 이으면 코드 c = 1, 그래프 c = 2다. 같은 코드 노드
+    // 출력을 두 번 써도 노드는 한 번 낮추므로 c는 한 번 센다.
+    ScriptEnv env;
+    ScriptDoc doc(env);
+    const OpTestArg args[] = {OpTestFloat(1.0f), OpTestInt(LowerSeed1), OpTestInt(LowerSeed2),
+                              OpTestInt(LowerSeed3)};
+    Guid inputs[LowerOpMaxArgs];
+    for (usize index = 0; index < LowerOpMaxArgs; ++index) {
+        inputs[index] =
+            doc.Input(OpTestInputNames[index], args[index].type, PlumeInputUsage::Parameter);
+    }
+
+    const Guid code = LowerNodeAdd(env, doc, "Out = rand(A, B, C, D);",
+                                   {{"A", "float"}, {"B", "int"}, {"C", "int"}, {"D", "int"}},
+                                   {{"Out", "float"}});
+    for (usize index = 0; index < LowerOpMaxArgs; ++index) {
+        doc.Connect(inputs[index], "Output", code, LowerOpPins[index]);
+    }
+
+    const Guid graphRand =
+        OpTestNode(env, doc, "Numeric::SeededRand", LowerOpMaxArgs, "genericNumeric");
+    doc.Connect(code, "Out", graphRand, OpTestPinName("Numeric::SeededRand", 0));
+    for (usize index = 1; index < LowerOpMaxArgs; ++index) {
+        doc.Connect(inputs[index], "Output", graphRand,
+                    OpTestPinName("Numeric::SeededRand", index));
+    }
+
+    const Guid add = OpTestNode(env, doc, "Numeric::Add", 2, "genericNumeric");
+    doc.Connect(graphRand, "Result", add, OpTestPinName("Numeric::Add", 0));
+    doc.Connect(code, "Out", add, OpTestPinName("Numeric::Add", 1));
+    const Guid output = OpTestWriteResult(doc, add, "Result", "float");
+    const PlumeCompiledScript compiled = doc.Compile(output, PlumeScriptRole::ParticleUpdate);
+    CHECK(compiled.succeeded);
+    CHECK(compiled.messages.IsEmpty());
+    OpTestRun run(compiled, Span<const OpTestArg>(args, LowerOpMaxArgs));
+    const float codeValue = LowerRand3X(1);
+    CHECK(run.Float() == LowerRand3X(2) * codeValue + codeValue);
+}
+
+TEST(PlumeCompiler_CodeRandomErrors) {
+    using Code = PlumeCompileMessageCode;
+    // 이름은 있지만 인자 수가 맞는 줄이 없다.
+    CHECK(LowerErrorIs("Out = rand();", Code::CodeArgumentMismatch, "rand", 1, 7));
+    CHECK(LowerErrorIs("Out = rand(1.0, 2);", Code::CodeArgumentMismatch, "rand", 1, 7));
+    CHECK(LowerErrorIs("Out = hash(1);", Code::CodeArgumentMismatch, "hash", 1, 7));
+    CHECK(LowerErrorIs("Out = hash(1, 2, 3, 4, 5, 6, 7, 8, 9);", Code::CodeArgumentMismatch, "hash",
+                       1, 7));
+    // x·seed·해시 인자 타입.
+    CHECK(LowerErrorIs("Out = rand(true);", Code::CodeArgumentMismatch, "rand", 1, 7));
+    CHECK(LowerErrorIs("Out = rand(true, 1, 2, 3);", Code::CodeArgumentMismatch, "rand", 1, 7));
+    CHECK(LowerErrorIs("Out = rand_int(1.5, 1, 2, 3);", Code::CodeArgumentMismatch, "rand_int", 1,
+                       7));
+    CHECK(LowerErrorIs("float4x4 m = 1; Out = rand_float(m).x;", Code::CodeArgumentMismatch,
+                       "rand_float", 1, 23));
+    CHECK(LowerErrorIs("Out = hash_float(float2(1, 2), 3);", Code::CodeArgumentMismatch,
+                       "hash_float", 1, 7));
+    CHECK(LowerErrorIs("Out = rand_int(1.5);", Code::CodeArgumentMismatch, "rand_int", 1, 7));
+    CHECK(LowerErrorIs("Out = rand_int(int3(1, 2, 3)).x;", Code::CodeArgumentMismatch, "rand_int",
+                       1, 7));
+    CHECK(LowerErrorIs("Out = rand(1.0, 1.5, 2, 3);", Code::CodeArgumentMismatch, "rand", 1, 7));
+    CHECK(LowerErrorIs("Out = rand(1.0, 1, int2(2, 3), 3);", Code::CodeArgumentMismatch, "rand", 1,
+                       7));
+    CHECK(LowerErrorIs("float4x4 m = 1; Out = rand(m).x;", Code::CodeArgumentMismatch, "rand", 1,
+                       23));
+    CHECK(LowerErrorIs("Out = hash(1.5, 2);", Code::CodeArgumentMismatch, "hash", 1, 7));
+    CHECK(LowerErrorIs("Out = hash(int2(1, 2), 3);", Code::CodeArgumentMismatch, "hash", 1, 7));
+    CHECK(
+        LowerErrorIs("Out = hash_float(1, 2.5);", Code::CodeArgumentMismatch, "hash_float", 1, 7));
+    // 호출은 상수 정수 식이 아니다.
+    CHECK(LowerErrorIs("float3 a = 0; Out = a[hash(1, 2)];", Code::CodeUnsupported, "[", 1, 22));
 }
 
 TEST(PlumeCompiler_CodeMessageTable) {

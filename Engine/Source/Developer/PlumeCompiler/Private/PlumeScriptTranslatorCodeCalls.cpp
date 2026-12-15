@@ -3,7 +3,7 @@
 #include "PlumeOpLowering.h"
 
 // Plume 코드 내장 함수 호출이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
-// 06.12.9-OptimizeAndCode.ko.md PU4d4b1 — 내장 함수 표). 연산 표 줄은 그래프 Op 노드의
+// 06.12.9-OptimizeAndCode.ko.md PU4d4b1·PU4d4b2 — 내장 함수 표). 연산 표 줄은 그래프 Op 노드의
 // 낮추기(LowerOpForm)를 그대로 불러 같은 VM 값을 낸다.
 namespace rocks::plume_compiler_detail {
 
@@ -12,60 +12,70 @@ namespace {
 struct CodeFunctionEntry {
     StringView name;
     FrontCodeFunction kind;
-    uint8 arguments;
+    // 받는 인자 수 범위다(같은 이름 줄이 여럿이면 인자 수로 고른다 — rand 1개·4개).
+    uint8 minArguments;
+    uint8 maxArguments;
     // 연산 표 줄 이름이다(연산 표를 부르지 않는 함수는 빈 값).
     StringView op;
 };
 
 constexpr CodeFunctionEntry CodeFunctionTable[] = {
-    {"abs", FrontCodeFunction::Numeric, 1, "Numeric::Abs"},
-    {"ceil", FrontCodeFunction::Real, 1, "Numeric::Ceil"},
-    {"floor", FrontCodeFunction::Real, 1, "Numeric::Floor"},
-    {"frac", FrontCodeFunction::Real, 1, "Numeric::Frac"},
-    {"round", FrontCodeFunction::Real, 1, "Numeric::Round"},
-    {"trunc", FrontCodeFunction::Real, 1, "Numeric::Trunc"},
-    {"sqrt", FrontCodeFunction::Real, 1, "Numeric::Sqrt"},
-    {"rsqrt", FrontCodeFunction::Real, 1, "Numeric::RSqrt"},
-    {"exp", FrontCodeFunction::Real, 1, "Numeric::Exp"},
-    {"exp2", FrontCodeFunction::Real, 1, "Numeric::Exp2"},
-    {"log", FrontCodeFunction::Real, 1, "Numeric::Log"},
-    {"log2", FrontCodeFunction::Real, 1, "Numeric::Log2"},
-    {"rcp", FrontCodeFunction::Real, 1, "Numeric::Rcp"},
-    {"sin", FrontCodeFunction::Real, 1, "Numeric::Sine(Radians)"},
-    {"cos", FrontCodeFunction::Real, 1, "Numeric::Cosine(Radians)"},
-    {"tan", FrontCodeFunction::Real, 1, "Numeric::Tangent(Radians)"},
-    {"asin", FrontCodeFunction::Real, 1, "Numeric::ArcSine(Radians)"},
-    {"acos", FrontCodeFunction::Real, 1, "Numeric::ArcCosine(Radians)"},
-    {"atan", FrontCodeFunction::Real, 1, "Numeric::ArcTangent(Radians)"},
-    {"atan2", FrontCodeFunction::Real, 2, "Numeric::ArcTangent2(Radians)"},
-    {"pow", FrontCodeFunction::Real, 2, "Numeric::Pow"},
-    {"fmod", FrontCodeFunction::Real, 2, "Numeric::FMod"},
-    {"lerp", FrontCodeFunction::Real, 3, "Numeric::Lerp"},
-    {"radians", FrontCodeFunction::Real, 1, "Numeric::DegreesToRadians"},
-    {"degrees", FrontCodeFunction::Real, 1, "Numeric::RadiansToDegrees"},
-    {"min", FrontCodeFunction::Numeric, 2, "Numeric::Min"},
-    {"max", FrontCodeFunction::Numeric, 2, "Numeric::Max"},
-    {"clamp", FrontCodeFunction::Numeric, 3, "Numeric::Clamp"},
-    {"mad", FrontCodeFunction::Numeric, 3, "Numeric::Madd"},
-    {"dot", FrontCodeFunction::Dot, 2, StringView()},
-    {"length", FrontCodeFunction::Length, 1, "Numeric::Length"},
-    {"normalize", FrontCodeFunction::Normalize, 1, "Numeric::Normalize"},
-    {"distance", FrontCodeFunction::Distance, 2, "Numeric::Length"},
-    {"cross", FrontCodeFunction::Cross, 2, "Vector3::Cross"},
-    {"reflect", FrontCodeFunction::Reflect, 2, StringView()},
-    {"saturate", FrontCodeFunction::Saturate, 1, "Numeric::Clamp"},
-    {"smoothstep", FrontCodeFunction::Smoothstep, 3, StringView()},
-    {"step", FrontCodeFunction::Step, 2, StringView()},
-    {"sign", FrontCodeFunction::Sign, 1, "Numeric::Sign"},
-    {"asint", FrontCodeFunction::AsInt, 1, StringView()},
-    {"asfloat", FrontCodeFunction::AsFloat, 1, StringView()},
-    {"any", FrontCodeFunction::Any, 1, StringView()},
-    {"all", FrontCodeFunction::All, 1, StringView()},
-    {"isnan", FrontCodeFunction::IsNan, 1, StringView()},
-    {"isinf", FrontCodeFunction::IsInf, 1, StringView()},
-    {"isfinite", FrontCodeFunction::IsFinite, 1, StringView()},
-    {"mul", FrontCodeFunction::Mul, 2, StringView()},
-    {"transpose", FrontCodeFunction::Transpose, 1, StringView()},
+    {"abs", FrontCodeFunction::Numeric, 1, 1, "Numeric::Abs"},
+    {"ceil", FrontCodeFunction::Real, 1, 1, "Numeric::Ceil"},
+    {"floor", FrontCodeFunction::Real, 1, 1, "Numeric::Floor"},
+    {"frac", FrontCodeFunction::Real, 1, 1, "Numeric::Frac"},
+    {"round", FrontCodeFunction::Real, 1, 1, "Numeric::Round"},
+    {"trunc", FrontCodeFunction::Real, 1, 1, "Numeric::Trunc"},
+    {"sqrt", FrontCodeFunction::Real, 1, 1, "Numeric::Sqrt"},
+    {"rsqrt", FrontCodeFunction::Real, 1, 1, "Numeric::RSqrt"},
+    {"exp", FrontCodeFunction::Real, 1, 1, "Numeric::Exp"},
+    {"exp2", FrontCodeFunction::Real, 1, 1, "Numeric::Exp2"},
+    {"log", FrontCodeFunction::Real, 1, 1, "Numeric::Log"},
+    {"log2", FrontCodeFunction::Real, 1, 1, "Numeric::Log2"},
+    {"rcp", FrontCodeFunction::Real, 1, 1, "Numeric::Rcp"},
+    {"sin", FrontCodeFunction::Real, 1, 1, "Numeric::Sine(Radians)"},
+    {"cos", FrontCodeFunction::Real, 1, 1, "Numeric::Cosine(Radians)"},
+    {"tan", FrontCodeFunction::Real, 1, 1, "Numeric::Tangent(Radians)"},
+    {"asin", FrontCodeFunction::Real, 1, 1, "Numeric::ArcSine(Radians)"},
+    {"acos", FrontCodeFunction::Real, 1, 1, "Numeric::ArcCosine(Radians)"},
+    {"atan", FrontCodeFunction::Real, 1, 1, "Numeric::ArcTangent(Radians)"},
+    {"atan2", FrontCodeFunction::Real, 2, 2, "Numeric::ArcTangent2(Radians)"},
+    {"pow", FrontCodeFunction::Real, 2, 2, "Numeric::Pow"},
+    {"fmod", FrontCodeFunction::Real, 2, 2, "Numeric::FMod"},
+    {"lerp", FrontCodeFunction::Real, 3, 3, "Numeric::Lerp"},
+    {"radians", FrontCodeFunction::Real, 1, 1, "Numeric::DegreesToRadians"},
+    {"degrees", FrontCodeFunction::Real, 1, 1, "Numeric::RadiansToDegrees"},
+    {"min", FrontCodeFunction::Numeric, 2, 2, "Numeric::Min"},
+    {"max", FrontCodeFunction::Numeric, 2, 2, "Numeric::Max"},
+    {"clamp", FrontCodeFunction::Numeric, 3, 3, "Numeric::Clamp"},
+    {"mad", FrontCodeFunction::Numeric, 3, 3, "Numeric::Madd"},
+    {"dot", FrontCodeFunction::Dot, 2, 2, StringView()},
+    {"length", FrontCodeFunction::Length, 1, 1, "Numeric::Length"},
+    {"normalize", FrontCodeFunction::Normalize, 1, 1, "Numeric::Normalize"},
+    {"distance", FrontCodeFunction::Distance, 2, 2, "Numeric::Length"},
+    {"cross", FrontCodeFunction::Cross, 2, 2, "Vector3::Cross"},
+    {"reflect", FrontCodeFunction::Reflect, 2, 2, StringView()},
+    {"saturate", FrontCodeFunction::Saturate, 1, 1, "Numeric::Clamp"},
+    {"smoothstep", FrontCodeFunction::Smoothstep, 3, 3, StringView()},
+    {"step", FrontCodeFunction::Step, 2, 2, StringView()},
+    {"sign", FrontCodeFunction::Sign, 1, 1, "Numeric::Sign"},
+    {"asint", FrontCodeFunction::AsInt, 1, 1, StringView()},
+    {"asfloat", FrontCodeFunction::AsFloat, 1, 1, StringView()},
+    {"any", FrontCodeFunction::Any, 1, 1, StringView()},
+    {"all", FrontCodeFunction::All, 1, 1, StringView()},
+    {"isnan", FrontCodeFunction::IsNan, 1, 1, StringView()},
+    {"isinf", FrontCodeFunction::IsInf, 1, 1, StringView()},
+    {"isfinite", FrontCodeFunction::IsFinite, 1, 1, StringView()},
+    {"mul", FrontCodeFunction::Mul, 2, 2, StringView()},
+    {"transpose", FrontCodeFunction::Transpose, 1, 1, StringView()},
+    {"rand", FrontCodeFunction::Random, 1, 1, "Numeric::Rand"},
+    {"rand", FrontCodeFunction::SeededRandom, 4, 4, "Numeric::SeededRand"},
+    {"rand_float", FrontCodeFunction::RandomFloat, 1, 1, "Numeric::Rand Float"},
+    {"rand_float", FrontCodeFunction::SeededRandomFloat, 4, 4, "Numeric::SeededRand Float"},
+    {"rand_int", FrontCodeFunction::RandomInt, 1, 1, "Numeric::Rand Integer"},
+    {"rand_int", FrontCodeFunction::SeededRandomInt, 4, 4, "Numeric::SeededRand Integer"},
+    {"hash", FrontCodeFunction::Hash, 2, FrontCodeMaxArguments, "Numeric::Hash Integer"},
+    {"hash_float", FrontCodeFunction::HashFloat, 2, FrontCodeMaxArguments, "Numeric::Hash Float"},
 };
 
 // float 지수 bit mask·가수 bit mask다(isnan·isinf·isfinite).
@@ -76,19 +86,39 @@ constexpr float CodeSmoothThree = 3.0f;
 constexpr float CodeSmoothTwo = 2.0f;
 // reflect 전개 i − 2·dot(n, i)·n의 상수다.
 constexpr float CodeReflectTwo = 2.0f;
+// hash_float float 첫 인자를 int로 바꾸는 배율(2²⁴ — UE hash_float(float, int))이다.
+constexpr float CodeHashFloatRange = 16777216.0f;
+// seed 난수의 seed 인자 수다(x 뒤 s1·s2·s3).
+constexpr usize CodeSeedArguments = 3;
 // mul·transpose가 받는 벡터 길이·행렬 변이다.
 constexpr uint8 CodeMatrixSide = 4;
 // cross가 받는 벡터 길이다.
 constexpr uint8 CodeCrossLength = 3;
 
-const CodeFunctionEntry* CodeFindFunction(StringView name) noexcept {
+// 이름과 인자 수가 맞는 줄이다. 이름만 맞으면 named가 참이고 nullptr이다.
+const CodeFunctionEntry* CodeFindFunction(StringView name, usize arguments, bool& named) noexcept {
+    named = false;
     for (const CodeFunctionEntry& function : CodeFunctionTable) {
-        if (function.name == name) {
+        if (function.name != name) {
+            continue;
+        }
+
+        named = true;
+        if (arguments >= function.minArguments && arguments <= function.maxArguments) {
             return &function;
         }
     }
 
     return nullptr;
+}
+
+bool CodeIsIntScalar(FrontCodeType type) noexcept {
+    return type.base == PlumeIrType::Int && type.IsScalar();
+}
+
+// int로 받는 스칼라인가(bool은 b2i로 바뀐다 — PUD76 암시 변환).
+bool CodeIsIntegralScalar(FrontCodeType type) noexcept {
+    return type.IsScalar() && (type.base == PlumeIrType::Int || type.base == PlumeIrType::Bool);
 }
 
 bool CodeIsVectorOf(FrontCodeType type, uint8 length) noexcept {
@@ -166,9 +196,13 @@ FrontCodeValue PlumeScriptTranslator::CodeCall(FrontCodeContext& context, const 
         }
     }
 
-    const CodeFunctionEntry* function = CodeFindFunction(at.text);
+    bool named = false;
+    const CodeFunctionEntry* function = CodeFindFunction(at.text, arguments.Size(), named);
     if (function == nullptr) {
-        CodeReport(context, PlumeCompileMessageCode::CodeUnknownFunction, at);
+        CodeReport(context,
+                   named ? PlumeCompileMessageCode::CodeArgumentMismatch
+                         : PlumeCompileMessageCode::CodeUnknownFunction,
+                   at);
         return FrontCodeValue{};
     }
 
@@ -183,9 +217,9 @@ FrontCodeValue PlumeScriptTranslator::CodeCall(FrontCodeContext& context, const 
         anyMatrix = anyMatrix || argument.type.IsMatrix();
     }
 
-    // 인자 수, 모양(스칼라가 아닌 인자끼리 같다 — mul은 따로 본다), 행렬은 성분 함수와 mul·
-    // transpose만이다.
-    if (arguments.Size() != function->arguments || (!shape.IsValid() && !matrixFunction) ||
+    // 모양(스칼라가 아닌 인자끼리 같다 — mul은 따로 본다), 행렬은 성분 함수와 mul·transpose
+    // 만이다(인자 수는 줄을 고를 때 맞췄다).
+    if ((!shape.IsValid() && !matrixFunction) ||
         (anyMatrix && !CodeIsElementwise(kind) && !matrixFunction)) {
         CodeReport(context, PlumeCompileMessageCode::CodeArgumentMismatch, at);
         return FrontCodeValue{};
@@ -286,10 +320,117 @@ FrontCodeValue PlumeScriptTranslator::CodeCall(FrontCodeContext& context, const 
 
         return CodeTranspose(arguments[0]);
     }
+    case FrontCodeFunction::Random:
+    case FrontCodeFunction::RandomFloat:
+    case FrontCodeFunction::RandomInt:
+    case FrontCodeFunction::SeededRandom:
+    case FrontCodeFunction::SeededRandomFloat:
+    case FrontCodeFunction::SeededRandomInt:
+        return CodeCallRandom(context, at, kind, function->op, arguments, shape);
+    case FrontCodeFunction::Hash:
+    case FrontCodeFunction::HashFloat:
+        return CodeCallHash(context, at, kind, function->op, arguments);
     }
 
     CodeReport(context, PlumeCompileMessageCode::InternalError, at);
     return FrontCodeValue{};
+}
+
+FrontCodeValue PlumeScriptTranslator::CodeCallRandom(FrontCodeContext& context,
+                                                     const PlumeCodeNode& at,
+                                                     FrontCodeFunction kind, StringView opName,
+                                                     Span<const FrontCodeValue> arguments,
+                                                     FrontCodeType shape) noexcept {
+    const bool seeded = kind == FrontCodeFunction::SeededRandom ||
+                        kind == FrontCodeFunction::SeededRandomFloat ||
+                        kind == FrontCodeFunction::SeededRandomInt;
+    const bool intOnly =
+        kind == FrontCodeFunction::RandomInt || kind == FrontCodeFunction::SeededRandomInt;
+    const bool floatOnly =
+        kind == FrontCodeFunction::RandomFloat || kind == FrontCodeFunction::SeededRandomFloat;
+    const FrontCodeType x = arguments[0].type;
+    // x(행렬은 호출 앞에서 걸렀다): rand_int는 int 스칼라(bool은 int로), rand_float는 무엇이든
+    // float으로, rand는 bool이 아니다(int·float 판이 모호 — HLSL도 거부). rand의 int 스칼라는
+    // 정수 판이다. seed는 int 스칼라(bool은 int로 — 그래프 seed 핀은 int)다.
+    bool fits = true;
+    if (intOnly) {
+        fits = CodeIsIntegralScalar(x);
+    } else if (!floatOnly) {
+        fits = x.base != PlumeIrType::Bool;
+    }
+
+    for (usize seed = 1; seeded && seed <= CodeSeedArguments; ++seed) {
+        fits = fits && CodeIsIntegralScalar(arguments[seed].type);
+    }
+
+    if (!fits) {
+        CodeReport(context, PlumeCompileMessageCode::CodeArgumentMismatch, at);
+        return FrontCodeValue{};
+    }
+
+    const bool integer = intOnly || (!floatOnly && CodeIsIntScalar(x));
+    const PlumeIrType base = integer ? PlumeIrType::Int : PlumeIrType::Float;
+    if (!seeded) {
+        // seed 없는 판은 성분마다 random·randomi다(그래프 Rand 셋과 같은 낮추기).
+        return CodeCallEach(context, at, opName, arguments, shape, base, base);
+    }
+
+    // seed 판은 값 그대로 부른다 — 호출 번호 c는 낮추는 차례로 는다(PUD60, 인자가 먼저).
+    const FrontCodeType seedType{PlumeIrType::Int, 1, 1};
+    FrontCodeValue fitted[FrontCodeMaxArguments];
+    fitted[0] = CodeFit(arguments[0], FrontCodeType{base, shape.columns, 1}, base);
+    for (usize seed = 1; seed <= CodeSeedArguments; ++seed) {
+        fitted[seed] = CodeFit(arguments[seed], seedType, PlumeIrType::Int);
+    }
+
+    for (usize index = 0; index <= CodeSeedArguments; ++index) {
+        if (fitted[index].IsError()) {
+            return FrontCodeValue{};
+        }
+    }
+
+    return CodeCallWhole(context, at, opName,
+                         Span<const FrontCodeValue>(fitted, CodeSeedArguments + 1),
+                         FrontCodeType{base, shape.columns, 1});
+}
+
+FrontCodeValue PlumeScriptTranslator::CodeCallHash(FrontCodeContext& context,
+                                                   const PlumeCodeNode& at, FrontCodeFunction kind,
+                                                   StringView opName,
+                                                   Span<const FrontCodeValue> arguments) noexcept {
+    // 인자는 int 스칼라다(bool은 int로). hash_float의 첫 인자 float은 UE float 판이라
+    // f2i(a × 2²⁴)로 바꾼다(그래프 Hash Float가 셋째 입력부터 접는 식과 같다).
+    FrontCodeValue fitted[FrontCodeMaxArguments];
+    for (usize index = 0; index < arguments.Size(); ++index) {
+        const FrontCodeType type = arguments[index].type;
+        const bool floatFirst = kind == FrontCodeFunction::HashFloat && index == 0 &&
+                                type.base == PlumeIrType::Float && type.IsScalar();
+        if (!CodeIsIntegralScalar(type) && !floatFirst) {
+            CodeReport(context, PlumeCompileMessageCode::CodeArgumentMismatch, at);
+            return FrontCodeValue{};
+        }
+
+        fitted[index] = floatFirst
+                            ? arguments[index]
+                            : CodeFit(arguments[index], FrontCodeType{PlumeIrType::Int, 1, 1},
+                                      PlumeIrType::Int);
+        if (fitted[index].IsError()) {
+            return FrontCodeValue{};
+        }
+
+        if (floatFirst) {
+            const PlumeIrValue scale[] = {CodeComponent(arguments[index], 0),
+                                          builder_.ConstantFloat(CodeHashFloatRange)};
+            const PlumeIrValue scaled[] = {builder_.Compute(PlumeVmOp::Mul, scale)};
+            const PlumeIrValue integer[] = {builder_.Compute(PlumeVmOp::F2I, scaled)};
+            fitted[index] = CodeMake(FrontCodeType{PlumeIrType::Int, 1, 1}, integer);
+        }
+    }
+
+    const PlumeIrType result =
+        kind == FrontCodeFunction::HashFloat ? PlumeIrType::Float : PlumeIrType::Int;
+    return CodeCallWhole(context, at, opName, Span<const FrontCodeValue>(fitted, arguments.Size()),
+                         FrontCodeType{result, 1, 1});
 }
 
 FrontCodeValue PlumeScriptTranslator::CodeCallDot(FrontCodeFunction kind,
