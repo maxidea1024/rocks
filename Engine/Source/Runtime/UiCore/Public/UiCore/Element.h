@@ -656,9 +656,9 @@ public:
     // GetEffectiveClipping()이 Inherit가 아니면 참이다.
     bool ClipsToBounds() const noexcept;
 
-    // 이 요소와 자손 중 clipping이 ClipToBoundsWithoutIntersecting인 요소가 있으면 참이다. hit
-    // 판정이 이 값이 거짓인 하위 트리만 조상 clip 밖에서 건너뛴다(48.2.4절 culling). 자식 붙이기·
-    // 떼기·SetClipping 때 조상 사슬로 갱신된다.
+    // 이 요소와 자손 중 GetEffectiveClipping()이 ClipToBoundsWithoutIntersecting인 요소가 있으면
+    // 참이다. hit 판정이 이 값이 거짓인 하위 트리만 조상 clip 밖에서 건너뛴다(48.2.4절 culling).
+    // 자식 붙이기·떼기·SetClipping·SetClipBarrier 때 조상 사슬로 갱신된다.
     //   if (!panel->HasClipWithoutIntersectingInSubtree()) { /* 패널 clip 밖은 맞지 않는다 */ }
     bool HasClipWithoutIntersectingInSubtree() const noexcept;
 
@@ -678,8 +678,8 @@ protected:
     // 자손 clip의 장벽인지다(Docs/Design/UiToolkit 48.2.3절). 자식을 자기 표면에 그리는
     // 요소(OffscreenLayer)가 생성 때 켠다 — 표면 밖은 그려지지 않으므로 교차 없는 자손 clip도
     // 자기 경계를 넘지 못한다. 켜면 GetEffectiveClipping()이 SetClipping 값과 관계없이
-    // ClipToBoundsAlways라 그리기와 hit 두 경로가 함께 따른다. 바꾸면 그리기 계획과 입력 경로를
-    // 무효화한다.
+    // ClipToBoundsAlways라 그리기와 hit 두 경로가 함께 따른다. GetClipping()은
+    // 설정값을 그대로 돌려준다(20.12절 의도한 차이). 바꾸면 그리기 계획과 입력 경로를 무효화한다.
     //   OffscreenLayer::OffscreenLayer(Allocator& allocator) noexcept : SizeBox(allocator) {
     //       SetClipBarrier(true);
     //   }
@@ -752,9 +752,13 @@ private:
     friend class HitGrid;
     AttributeBinding* bindings_ = nullptr;
     usize subtreeBindings_ = 0;
-    // 이 요소와 자손 중 ClipToBoundsWithoutIntersecting인 요소 수다(subtreeBindings_와 같은
-    // 방식으로 조상 사슬에 더하고 뺀다 — 48.2.4절 culling).
+    // 이 요소와 자손 중 실제 clipping이 ClipToBoundsWithoutIntersecting인 요소 수다
+    // (subtreeBindings_와 같은 방식으로 조상 사슬에 더하고 뺀다 — 48.2.4절 culling).
     usize subtreeWithoutIntersecting_ = 0;
+    // 자기 실제 clipping이 ClipToBoundsWithoutIntersecting인지다(장벽이면 Always라 세지 않는다).
+    bool CountsWithoutIntersecting() const noexcept;
+    // 자기 몫을 조상 사슬(자신 포함)에 더하거나 뺀다.
+    void AdjustWithoutIntersectingCount(bool added) noexcept;
     uint64 bindingPass_ = 0;
     // 마지막으로 ApplyStyles를 부른 스타일 revision이다.
     uint64 styleRevision_ = 0;

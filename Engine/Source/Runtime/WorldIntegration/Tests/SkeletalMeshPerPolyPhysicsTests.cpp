@@ -190,6 +190,37 @@ TEST(SkeletalPerPoly_NoSelfOverlap) {
     CHECK(met);
 }
 
+// 11.2.2절: per-poly 컴포넌트의 대상 질의(line·sweep·overlap·MTD·거리·최근접점)는 모두 찾지 않는다
+// (UE GetBodyInstance null — 삼각형 body는 뼈 body 경로도 루트 body도 아니다). 장면 trace는 같은
+// 자리에서 이 body를 맞힌다.
+TEST(SkeletalPerPoly_ComponentTargetQueriesFindNothing) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = SpawnPerPoly(rig, true, rig.MakePhysics());
+    REQUIRE(!mesh.IsNull());
+    HitResult sceneHit;
+    REQUIRE(TracePerPoly(rig, QueryFilter::ByChannel(CollisionChannel::Visibility), sceneHit));
+    CHECK(sceneHit.component == mesh);
+
+    const Vec3d start(0.0, PerPolyProbe, PerPolyProbe);
+    const Vec3d end(PerPolyRayEnd, PerPolyProbe, PerPolyProbe);
+    const Vec3d onPlane(PerPolyX, PerPolyProbe, PerPolyProbe);
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        HitResult hit;
+        CHECK(!component.LineTraceComponent(hit, start, end));
+        CHECK(!component.SweepComponent(hit, start, end, Quatd(),
+                                        CollisionShape::Sphere(PerPolySphere)));
+        CHECK(!component.OverlapComponent(onPlane, Quatd(), CollisionShape::Sphere(PerPolySphere)));
+        MtdResult mtd;
+        CHECK(!component.ComputePenetration(mtd, CollisionShape::Sphere(PerPolySphere), onPlane,
+                                            Quatd()));
+        Vec3d closest;
+        CHECK(component.GetDistanceToCollision(start, closest) == -1.0);
+        CHECK(component.GetClosestPointOnCollision(start, closest) == -1.0);
+        CHECK(closest == start);
+    });
+}
+
 // 9.9.1절 PH9e2b2: per-poly 컴포넌트는 자동 weld·WeldTo 모두 하지 않고 Warning
 // PerPolyWeldUnsupported를 컴포넌트마다 한 번 남기며 자기 body로 남는다. 자식의 weld 찾기는
 // per-poly 컴포넌트에서 멈춘다(뼈 body가 없어 weld하지 않는다).

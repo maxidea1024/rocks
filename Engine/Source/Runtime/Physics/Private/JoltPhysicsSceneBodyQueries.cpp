@@ -331,19 +331,24 @@ bool IsFiniteTargetVector(const Vec3d& value) noexcept {
 
 } // namespace
 
-bool JoltPhysicsScene::ComputePenetration(PhysicsBodyHandle body, ObjectHandle part,
-                                          const CollisionShape& shape, const Vec3d& position,
-                                          const Quatd& rotation, MtdResult& out) const noexcept {
+Result<bool> JoltPhysicsScene::ComputePenetration(PhysicsBodyHandle body, ObjectHandle part,
+                                                  const CollisionShape& shape,
+                                                  const Vec3d& position, const Quatd& rotation,
+                                                  MtdResult& out) const noexcept {
     AssertNotStepping();
     const BodySlot* slot = FindSlot(body);
-    if (slot == nullptr || shape.kind == CollisionShapeKind::Line || !IsFiniteTargetVector(position)) {
-        return false;
+    if (slot == nullptr) {
+        return Result<bool>::Failure(ErrorCode::StaleHandle);
     }
 
     const usize partIndex = QueryPartIndex(*slot, part);
+    if (partIndex == IndexNone) {
+        return Result<bool>::Failure(ErrorCode::StaleHandle);
+    }
+
     auto unit = rotation.TryNormalize();
-    if (partIndex == IndexNone || !unit) {
-        return false;
+    if (shape.kind == CollisionShapeKind::Line || !IsFiniteTargetVector(position) || !unit) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
 
     // body의 형상·자세다(UE FBodyInstance::OverlapTest — 이 body 하나만 본다).
@@ -351,13 +356,13 @@ bool JoltPhysicsScene::ComputePenetration(PhysicsBodyHandle body, ObjectHandle p
     {
         JPH::BodyLockRead lock(system_.GetBodyLockInterface(), slot->body);
         if (!lock.Succeeded()) {
-            return false;
+            return Result<bool>::Failure(ErrorCode::StaleHandle);
         }
 
         target = lock.GetBody().GetTransformedShape();
     }
 
-    auto found = WithJoltQueryShape(shape, [&](const JPH::Shape& joltShape) noexcept {
+    return WithJoltQueryShape(shape, [&](const JPH::Shape& joltShape) noexcept {
         const JPH::RVec3 base = ToJoltPosition(position);
         const JPH::RMat44 transform =
             JPH::RMat44::sRotationTranslation(ToJoltRotation(unit.Value()), base);
@@ -386,7 +391,6 @@ bool JoltPhysicsScene::ComputePenetration(PhysicsBodyHandle body, ObjectHandle p
         out.distance = math::Max(FromJoltLength(collector.depth), 0.0);
         return Result<bool>::Success(true);
     });
-    return found && found.Value();
 }
 
 Result<bool> JoltPhysicsScene::TraceAgainstBody(PhysicsBodyHandle body, ObjectHandle part,
@@ -518,17 +522,22 @@ Result<bool> JoltPhysicsScene::TraceAgainstBody(PhysicsBodyHandle body, ObjectHa
     });
 }
 
-bool JoltPhysicsScene::DistanceToBody(PhysicsBodyHandle body, ObjectHandle part, const Vec3d& point,
-                                      BodyPointDistance& out) const noexcept {
+Result<bool> JoltPhysicsScene::DistanceToBody(PhysicsBodyHandle body, ObjectHandle part,
+                                              const Vec3d& point,
+                                              BodyPointDistance& out) const noexcept {
     AssertNotStepping();
     const BodySlot* slot = FindSlot(body);
-    if (slot == nullptr || !IsFiniteTargetVector(point)) {
-        return false;
+    if (slot == nullptr) {
+        return Result<bool>::Failure(ErrorCode::StaleHandle);
     }
 
     const usize partIndex = QueryPartIndex(*slot, part);
     if (partIndex == IndexNone) {
-        return false;
+        return Result<bool>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (!IsFiniteTargetVector(point)) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
 
     JPH::TransformedShape target;
@@ -536,7 +545,7 @@ bool JoltPhysicsScene::DistanceToBody(PhysicsBodyHandle body, ObjectHandle part,
     {
         JPH::BodyLockRead lock(system_.GetBodyLockInterface(), slot->body);
         if (!lock.Succeeded()) {
-            return false;
+            return Result<bool>::Failure(ErrorCode::StaleHandle);
         }
 
         target = lock.GetBody().GetTransformedShape();
@@ -551,11 +560,11 @@ bool JoltPhysicsScene::DistanceToBody(PhysicsBodyHandle body, ObjectHandle part,
     const TargetElementFilter filter(partNumber, TargetRole::Any);
     target.CollectTransformedShapes(bounds, collector, filter);
     if (!collector.found) {
-        return false;
+        return Result<bool>::Success(false);
     }
 
     out = collector.best;
-    return true;
+    return Result<bool>::Success(true);
 }
 
 } // namespace rocks::physics

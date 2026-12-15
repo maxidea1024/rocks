@@ -112,6 +112,35 @@ StringView PlumeCompileMessageText(PlumeCompileMessageCode code) noexcept {
                "declaration";
     case PlumeCompileMessageCode::CodeTooDeep:
         return "Plume code is nested too deeply at '{Name}'";
+    case PlumeCompileMessageCode::CodeUnknownName:
+        return "Unknown name '{Name}' in Plume code";
+    case PlumeCompileMessageCode::CodeUnknownFunction:
+        return "Unknown function '{Name}' in Plume code";
+    case PlumeCompileMessageCode::CodeArgumentMismatch:
+        return "Function '{Name}' does not accept these arguments";
+    case PlumeCompileMessageCode::CodeTypeMismatch:
+        return "Plume code type mismatch at '{Name}'";
+    case PlumeCompileMessageCode::CodeNotAssignable:
+        return "'{Name}' cannot be assigned";
+    case PlumeCompileMessageCode::CodeDuplicateName:
+        return "'{Name}' is already declared";
+    case PlumeCompileMessageCode::CodeLoopNotConstant:
+        return "Loop variable '{Name}' must have constant bounds";
+    case PlumeCompileMessageCode::CodeLoopLimit:
+        return "Loop unrolls {Name} iterations, more than the limit";
+    case PlumeCompileMessageCode::CodeUnknownParameterType:
+        return "Cannot determine the type of parameter '{Name}'";
+    case PlumeCompileMessageCode::CodeMapWriteWithoutOutput:
+        return "'{Name}' is written but the node has no parameter map output";
+    case PlumeCompileMessageCode::CodeGpuOnly:
+        return "Custom code node {Name} is GPU only and cannot run on the CPU";
+    case PlumeCompileMessageCode::CustomHlslDynamicInputMissingOutputs:
+        return "Custom hlsl dynamic input signature should have one and only one output.";
+    case PlumeCompileMessageCode::CustomHlslDynamicInputMissingInputs:
+        return "Custom hlsl dynamic input signature should have at least one input (a parameter "
+               "map).";
+    case PlumeCompileMessageCode::CodeImplicitTruncation:
+        return "Implicit truncation of vector type at '{Name}'";
     }
 
     return StringView();
@@ -129,6 +158,7 @@ PlumeCompileSeverity PlumeCompileMessageSeverity(PlumeCompileMessageCode code) n
     case PlumeCompileMessageCode::MinPositions:
     case PlumeCompileMessageCode::MaxPositions:
     case PlumeCompileMessageCode::ComparePositions:
+    case PlumeCompileMessageCode::CodeImplicitTruncation:
         return PlumeCompileSeverity::Warning;
     default:
         break;

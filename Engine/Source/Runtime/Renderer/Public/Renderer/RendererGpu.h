@@ -409,6 +409,9 @@ struct RendererGpuMaterialHooks {
     void* user = nullptr;
     material::MaterialTextureExtent (*textureExtent)(void* user,
                                                      RenderTextureRef texture) noexcept = nullptr;
+    // 머티리얼 묶음 공급 상태를 물을 공급자다(MaterialSystem 11.6절 MDS-3 세부 — 개발 실행의
+    // EngineShaderHost::Provider, null이면 모든 묶음이 Unknown). 렌더러보다 오래 산다.
+    const ShaderProvider* provider = nullptr;
 };
 
 // export한 HZB 피라미드 둘의 handle과 크기다(없으면 null handle).
@@ -446,6 +449,20 @@ public:
     // MaterialBundlePasses(Project 집합, StaticMesh), 텍스처 상태는 handles, 텍스처 크기는 hooks.
     // Close가 뗀다. handles는 Close까지 살아야 한다. 오류: Open 전이거나 Project 집합 없음
     // NotReady(문맥이 없으면 머티리얼은 Wait — 그리지 않는다).
+    // Project 집합을 바꾼다(MaterialSystem 11.6절 MDS-3 세부 MRD19 — 프레임 첫머리, 그래프
+    // 기록 전). 같은 집합(epoch)이면 아무 일도 하지 않는다. 옛 집합의 cache 항목을 RetireSet하고
+    // lease를 놓고, 머티리얼 GPU 자원을 모두 놓을 목록으로 옮기며, 판정 문맥이 걸려 있으면 새
+    // 집합으로 다시 건다(모든 머티리얼 다시 판정 — null이면 문맥을 뗀다). 오류: 새 집합 lease
+    // 실패 NotReady(Retired·Ready 아님 — 지금 집합 유지), 할당 실패 OutOfMemory.
+    Result<void> ReplaceProjectShaders(PipelineCache& cache, ShaderSet* projectShaders) noexcept;
+
+    // 공급자 묶음 상태 세대가 바뀌었으면 모든 머티리얼을 다시 판정한다(프레임 첫머리).
+    void RefreshBundleProvision() noexcept;
+
+    bool MaterialContextInstalled() const noexcept {
+        return contextInstalled_;
+    }
+
     Result<void> InstallMaterialContext(RenderHandleTable& handles,
                                         const RendererGpuMaterialHooks& hooks = {}) noexcept;
 
@@ -1343,6 +1360,9 @@ private:
     RendererGpuMaterialHooks hooks_;
     RendererMaterialContext context_;
     bool contextInstalled_ = false;
+    // Project 집합 epoch와 마지막으로 본 공급자 묶음 상태 세대다(MDS-3 세부).
+    uint64 projectEpoch_ = 0;
+    uint64 provisionGeneration_ = 0;
     const SharedConstantSlotTable* slots_ = nullptr;
     PassShaders depthShaders_;
     PassShaders velocityShaders_;

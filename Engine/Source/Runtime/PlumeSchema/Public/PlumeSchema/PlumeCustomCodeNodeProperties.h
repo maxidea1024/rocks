@@ -22,6 +22,9 @@ struct PlumeCustomCodeNodeProperties {
     ROCKS_PROPERTY() String code;
     // GPU 전용 원문이다(CPU 이미터에서 쓰면 컴파일 오류).
     ROCKS_PROPERTY() bool gpuOnly = false;
+    // 참이면 몸은 식 하나이고 그 값이 출력 핀 하나의 값이다(동적 입력 식 꼴 — UE
+    // InitAsCustomHlslDynamicInput, 6.12.9절 PU4d4). 첫 입력은 맵 핀이어야 한다.
+    ROCKS_PROPERTY() bool expression = false;
     ROCKS_PROPERTY() Array<PlumeGraphPin> inputs;
     ROCKS_PROPERTY() Array<PlumeGraphPin> outputs;
 };

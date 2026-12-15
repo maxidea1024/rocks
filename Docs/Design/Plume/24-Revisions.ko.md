@@ -323,3 +323,24 @@
 | 8 | 낮음 | 나무 글 쓰개가 긴 식에서 재귀, escape 시험 없음 | 명시 stack, 시험 `CodeLongExpressionText`(1000항) |
 | 9 | 낮음 | 줄 잇기 `\`가 오류 문자로만 처리돼 줄 주석 끝 `\`(다음 줄을 삼키는 전처리 뜻)를 조용히 다르게 읽음, 여러 줄 블록 주석 뒤 `#`가 줄 첫으로 보임 | `\` + 줄 끝·원문 끝은 `CodeUnsupported`(줄 주석 끝 포함), 블록 주석은 논리 줄을 잇게 함, 시험 `CodePreprocessorEdges` |
 | 10 | 낮음(시험) | `(uint)y`·`uint(y)`·`unsigned int`·겹친 정수 접미사·`a - 2147483648` 시험 없음 | 시험 더함 |
+
+## 24.16 PU4d4a 구현 리뷰
+
+같은 리뷰어가 Plume 코드 노드 틀(`PlumeScriptTranslatorCode*.cpp`, 메시지 위치, `expression` 속성)과 시험을 6.12.9절 PU4d4a·HLSL(DXC) 규칙·UE `HandleCustomHlslNode`와 대조했다. 이름 찾기 순서·블록 범위, 입력 핀 사본·출력 핀 0, 암시 변환·줄임 Warning, swizzle·생성자·캐스트, 정수 나머지·나눗셈, 결함 뒤 이어 낮추기는 맞았다.
+
+| # | 심각도 | 지적 | 조치 |
+|---|---|---|---|
+| 1 | 높음(시험) | half·halfVec·position·color·quat·matrix·enum·static 입력 핀 시험 없음 | `CodePinTypes`(half bit 저장 값, matrix 행 순서, 사용자 enum 입력·출력, static int·bool), 스펙에 matrix 핀 행 순서 |
+| 2 | 높음(시험) | 같은 계산의 그래프 Op 노드와 bit 비교가 없음 | `CodeMatchesGraphOps`(산술·벡터·정수 wrap·divi·shift·비교·논리·negate, 34경우) |
+| 3 | 중간 | 상수 정수 식 접기가 산술만이라 bit·shift·`~` index가 `CodeUnsupported` | 접기에 `& \| ^ << >>`·`~`, 스펙에 접기 목록 |
+| 4 | 중간 | 초기 식을 선언 앞 범위에서 읽어 HLSL과 다름(`float a = a + 1`은 새 `a`) | 변수를 먼저 넣고(0) 초기 식을 낮춤, 재선언 검사가 먼저, 시험 |
+| 5 | 중간 | 연산 결함 위치가 마디 첫 낱말이라 `a.w`·`a[3]`·`x += v`가 대상 이름 자리 | `PlumeCodeNode::symbolLine`·`symbolColumn`(이항·대입·증감 연산자, 멤버 이름, `[`, `?`), 연산 결함은 기호 자리, 값 식 변환은 첫 낱말, 시험 위치 고침 |
+| 6 | 낮음(문서) | DXC 정수 리터럴 64 bit 접기와의 차이 미기록 | 스펙에 차이와 VM 32 bit 우선 |
+| 7 | 중간(시험) | 실행(비상수) `INT_MIN / -1`·`INT_MIN % -1`·옮김 33 시험 없음 | `CodeRuntimeIntRules` |
+| 8 | 낮음 | 정수 도움 함수가 연산 낮추기와 코드 노드에 따로 있음 | `PlumeVmIntRules.h`로 모아 둘이 같이 씀 |
+| 9 | 낮음 | 핀 값 성분 수 어긋남이 `UnsupportedType`(번역기 결함인데 사용자 결함으로 보임) | `InternalError` |
+| 10 | 중간 | 식 꼴 서명이 두 결함을 다 내고, 맵 하나 출력도 `MissingOutputs`(UE는 출력 수만 보고 첫 결함에서 멈춤) | 출력 수 → 첫 입력 맵 차례로 첫 결함 하나, 몸을 낮추지 않음, 맵 하나 출력은 `CodeTypeMismatch`, 시험 |
+| 11 | 낮음 | float·bool index가 `CodeUnsupported` | index는 int 스칼라(아니면 `CodeTypeMismatch`), 실행 int만 `CodeUnsupported`, 스펙·시험 |
+| 12 | 낮음(문서) | "노드마다 한 번 파싱"이 두 번 번역과 맞지 않음 | "낮출 때마다 파싱" |
+| 13 | 낮음 | 메모리 부족 경로가 출력 없이 돌아가 뒤 노드가 근원 없음 | 출력을 오류 값으로(`FailOutputs`), 낮추는 도중 부족도 출력 전체 오류 |
+| 14 | 중간(시험) | 임시 `if`·`for`·맵 이름, 실패 노드 뒤 조용함, 키워드 핀 이름, 출력 핀 받지 않는 타입, `m._m00`, `~true`, bool 벡터 비교·bit, int/bool 삼항, 벡터 조건 스칼라 쪽, 메시지 문구·수준 표 시험 없음 | 시험 더함. 키워드·타입 낱말·이름 아닌 글 핀 이름은 `CodeSyntax`(subject 핀 이름 — 스펙에 적음) |

@@ -137,6 +137,8 @@ bool PlumeScriptTranslator::LowerNode(uint32 node) noexcept {
         return LowerOp(node);
     case PlumeNodeKind::Call:
         return LowerCall(node);
+    case PlumeNodeKind::CustomCode:
+        return LowerCustomCode(node);
     case PlumeNodeKind::Assignment:
         return LowerAssignment(node);
     default:

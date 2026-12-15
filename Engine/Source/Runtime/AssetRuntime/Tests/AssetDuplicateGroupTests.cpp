@@ -226,6 +226,28 @@ TEST(AssetDuplicateGroup_ReadSourceBulk) {
     CHECK(bulkCalls == 2);
 }
 
+// 원본 대표 객체(16.39.2절 G9 — PA1f3c2 리뷰): 표의 원본은 찾기 결과 그대로(닫힌 원본 NotFound),
+// 표 밖·사본 id는 찾기를 부르지 않고 InvalidArgument다.
+TEST(AssetDuplicateGroup_Source) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    GroupFixture fixture(env);
+    REQUIRE(fixture.Ready());
+    AssetTypeHookTable hooks(env.allocator, env.types);
+    const ObjectAccessContext access = fixture.registry.OwnerAccess();
+    AssetDuplicateGroup group(env.allocator, fixture.registry, access, hooks, fixture.table,
+                              &FindGroupTestSource, &fixture.sources, nullptr);
+    auto first = group.Source(FixedId(FirstOriginal));
+    REQUIRE(first);
+    CHECK(first.Value() == fixture.sources.objects[0]);
+    auto plain = group.Source(FixedId(PlainOriginal));
+    REQUIRE(plain);
+    CHECK(plain.Value() == fixture.sources.objects[2]);
+    CHECK(GroupErrorOf(group.Source(FixedId(ClosedOriginal))) == ErrorCode::NotFound);
+    CHECK(GroupErrorOf(group.Source(FixedId(OutsideAsset))) == ErrorCode::InvalidArgument);
+    CHECK(GroupErrorOf(group.Source(FixedId(FirstCopy))) == ErrorCode::InvalidArgument);
+}
+
 // 표와 CopyOf: 표의 원본은 사본 id, 표 밖·null id는 null이다. 표는 받은 그대로다.
 TEST(AssetDuplicateGroup_CopyOfAndTable) {
     AssetEnv env;

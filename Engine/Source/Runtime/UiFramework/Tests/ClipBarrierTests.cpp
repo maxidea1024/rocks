@@ -6,8 +6,9 @@
 #include <UiFramework/Effects/ShadowBox.h>
 
 // 표면에 그리는 요소의 clip 장벽 시험이다(Docs/Design/UiToolkit 48.2.3절 UC1b).
-//   - OffscreenLayer는 장벽이다: 표면 없이 창에 바로 그려도, 표면 캡처 기록도, hit 두 경로도 안의
-//     교차 없는 clip이 자기 경계를 넘지 못한다.
+//   - OffscreenLayer는 장벽이다: 표면 없이 창에 바로 그려도, 표면 캡처 기록도, 표면이 있을 때와
+//     없을 때의 hit 두 경로도 안의 교차 없는 clip이 자기 경계를 넘지 못한다. 교차 없음으로
+//     설정해도 교차 없는 요소로 세지 않는다.
 //   - ShadowBox는 장벽이 아니다: 창 그리기·hit에서 교차 없는 자손은 바깥 clip 밖으로 나간다.
 //     마스크 캡처 기록만 표면 전체 always clip 안이다.
 // 트리: 창(200×200) → scroll(0..100, ClipToBounds) → 효과 요소(0..100) → 내용 → W(80..140,
@@ -23,6 +24,8 @@ constexpr Vec2 EffectSize{100, 100};
 // blur 8 = σ 4, 마스크 여백 = ceil(3σ) = 12다.
 constexpr float MaskPad = 12;
 const BoxShadow MaskShadow{.blur = 8, .color = ColorRef::Specified({0, 0, 0, 0.5f})};
+// 보관 표면 자리다(값은 hit에 쓰이지 않는다).
+constexpr SlotHandle RetainedSurface{7, 1};
 
 Geometry At(Vec2 origin, Vec2 size) noexcept {
     return Geometry::Root(size, {1, 0, 0, 1, origin.x, origin.y});
@@ -129,6 +132,38 @@ TEST(UiFramework_OffscreenLayerIsAClipBarrierWithoutASurface) {
     CHECK(!box->outerBarrierOnly);
     CHECK(bench.HitBoth({120, 120}) == bench.root.Get());
     CHECK(bench.HitBoth({90, 90}) == bench.escaping.Get());
+}
+
+// 표면이 있어 자식을 보관 표면으로 대신 그리는 동안에도 hit는 같은 자리에서 자기 경계로 막힌다.
+TEST(UiFramework_OffscreenLayerSurfaceHitStopsAtItsBounds) {
+    BarrierBench<OffscreenLayer> bench;
+    REQUIRE(bench.Build());
+    REQUIRE(bench.Arrange());
+    bench.effect->SetRetainedTexture(RetainedSurface);
+    CHECK(bench.HitBoth({120, 120}) == bench.root.Get());
+    CHECK(bench.HitBoth({90, 90}) == bench.escaping.Get());
+}
+
+// 장벽 요소는 교차 없음으로 설정해도 실제 값이 always라 교차 없는 요소로 세지 않는다(culling을
+// 끄지 않는다). 설정값은 그대로 남고, 보통 요소는 센다.
+TEST(UiFramework_ClipBarrierIsNotCountedAsClipWithoutIntersecting) {
+    SystemAllocator allocator;
+    auto parent = SharedPtr<Element>::TryMake(allocator, allocator);
+    auto layer = SharedPtr<OffscreenLayer>::TryMake(allocator, allocator);
+    auto plain = SharedPtr<Element>::TryMake(allocator, allocator);
+    REQUIRE(parent && layer && plain);
+    REQUIRE(parent.Value()->TryAddChild(layer.Value()));
+    layer.Value()->SetClipping(ElementClipping::ClipToBoundsWithoutIntersecting);
+    CHECK(layer.Value()->GetClipping() == ElementClipping::ClipToBoundsWithoutIntersecting);
+    CHECK(!layer.Value()->HasClipWithoutIntersectingInSubtree());
+    CHECK(!parent.Value()->HasClipWithoutIntersectingInSubtree());
+
+    REQUIRE(layer.Value()->TryAddChild(plain.Value()));
+    plain.Value()->SetClipping(ElementClipping::ClipToBoundsWithoutIntersecting);
+    CHECK(parent.Value()->HasClipWithoutIntersectingInSubtree());
+    layer.Value()->SetClipping(ElementClipping::Inherit);
+    plain.Value()->SetClipping(ElementClipping::Inherit);
+    CHECK(!parent.Value()->HasClipWithoutIntersectingInSubtree());
 }
 
 // 표면 캡처 기록은 표면 전체 always clip 안이다(배율 1, 원점 그대로).

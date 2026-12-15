@@ -84,22 +84,6 @@ struct DevelopmentShaderProviderOptions {
     DevelopmentMaterialBundleTable* materialBundles = nullptr;
 };
 
-// (형식, 묶음 id) 머티리얼 셰이더 상태다(Docs/Design/MaterialSystem 11.6절 MDS7). 렌더가
-// ShaderProvider 계약으로 올릴 때(MaterialSystem 16절 MRB10) 이 enum을 그 계약으로 옮긴다.
-enum class DevelopmentMaterialBundleState : uint8 {
-    // 묶음 표의 지금 snapshot에 없다(공급자가 모르는 묶음 — 사용 대상 누락 등은 렌더러 규칙대로).
-    Unknown,
-    // snapshot에 있고 아직 라이브러리에 없다(컴파일 중이거나 차례를 기다린다).
-    Pending,
-    // 라이브러리에 들었다(렌더 쪽 집합 교체 전일 수 있다).
-    Ready,
-    // 지금 세대의 다시 만들기에서 빠졌다(job 실패·묶음 정규화 문제 — asset마다 Error 로그).
-    Failed
-};
-
-ROCKS_DEVELOPMENTSHADERPROVIDER_API const char*
-DevelopmentMaterialBundleStateName(DevelopmentMaterialBundleState state) noexcept;
-
 class ROCKS_DEVELOPMENTSHADERPROVIDER_API DevelopmentShaderProvider final
     : public render::ShaderProvider {
 public:
@@ -149,10 +133,15 @@ public:
     // 만든 라이브러리 수(형식 × 종류 — 시험·진단)다.
     usize BuiltLibraryCount() const noexcept;
 
-    // (형식, 묶음 id)의 머티리얼 셰이더 상태다(위 enum). 어느 스레드에서나 부르고 짧은 잠금만
-    // 잡는다(렌더 lane이 머티리얼마다 부른다).
-    DevelopmentMaterialBundleState MaterialBundleState(StringView formatId,
-                                                       uint64 bundleId) const noexcept;
+    // (형식, 묶음 id)의 머티리얼 셰이더 상태다(ShaderProvider 계약 — MaterialSystem 11.6절 MDS7):
+    // 그 형식의 받아들인 묶음이면 Ready, 지금 세대의 다시 만들기에서 빠졌으면 Failed, 표의 지금
+    // snapshot에 있으면 Pending, 아니면 Unknown이다. 어느 스레드에서나 부르고 짧은 잠금만 잡는다.
+    render::MaterialBundleProvision BundleProvision(StringView formatId,
+                                                    uint64 bundleId) const noexcept override;
+
+    // 다시 만들기 하나가 끝날 때마다(취소 포함) 오르는 세대다(ShaderProvider 계약 — 새 Project
+    // 형식 때문에 표 세대가 그대로인 다시 만들기도 오른다).
+    uint64 BundleProvisionGeneration() const noexcept override;
 
     // 다시 만들기 스레드가 마지막으로 끝낸 묶음 표 세대다(시험·진단 — 0 = 아직 없음).
     uint64 ProcessedMaterialGeneration() const noexcept;

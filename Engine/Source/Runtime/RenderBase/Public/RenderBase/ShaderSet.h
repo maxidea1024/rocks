@@ -128,6 +128,21 @@ struct ShaderReloadNotice {
     uint64 elapsedMilliseconds = 0;
 };
 
+// 공급자가 아는 머티리얼 묶음 셰이더 상태다(Docs/Design/MaterialSystem 11.6절 MDS7·MDS-3 세부).
+enum class MaterialBundleProvision : uint8 {
+    // 공급자가 모른다(쿠킹 공급자·snapshot에 없는 묶음 — 렌더러는 지금 규칙대로 그린다).
+    Unknown,
+    // 공급할 묶음이고 아직 라이브러리에 없다(컴파일 중이거나 차례를 기다린다).
+    Pending,
+    // 공급 라이브러리에 들었다(렌더 쪽 집합 교체 전일 수 있다).
+    Ready,
+    // 지금 다시 만들기에서 빠졌다(job 실패·묶음 정규화 문제 — 공급자가 진단을 남긴다).
+    Failed
+};
+
+ROCKS_RENDERBASE_API const char*
+MaterialBundleProvisionName(MaterialBundleProvision state) noexcept;
+
 // 필요 시 컴파일 형식의 라이브러리 공급자 interface다(SX14). Development 실행 파일이 Developer
 // ShaderCompiler(CompileShaderLibrary)로 구현해 넘긴다.
 class ShaderProvider {
@@ -157,6 +172,22 @@ public:
         (void)timeoutMilliseconds;
         (void)out;
         return false;
+    }
+
+    // (형식, 머티리얼 묶음 id)의 공급 상태다(MaterialSystem 11.6절 MDS7). 렌더러는 Project 집합에
+    // 없는 묶음만 묻는다. 어느 스레드에서나 부르고 짧은 잠금만 잡는다. 기본은 Unknown이다.
+    virtual MaterialBundleProvision BundleProvision(StringView formatId,
+                                                    uint64 bundleId) const noexcept {
+        (void)formatId;
+        (void)bundleId;
+        return MaterialBundleProvision::Unknown;
+    }
+
+    // 묶음 공급 상태가 바뀌었을 수 있을 때마다 오르는 세대다(다시 만들기 하나가 끝날 때 —
+    // 라이브러리 byte가 그대로인 실패도 오른다). 렌더러는 바뀌면 머티리얼을 다시 판정한다. 기본은
+    // 0이다.
+    virtual uint64 BundleProvisionGeneration() const noexcept {
+        return 0;
     }
 
 protected:
@@ -226,6 +257,10 @@ public:
     Result<uint32> FindMaterialEntry(uint64 bundleId, uint64 typeNameHash,
                                      shader::VertexInputTypeId vertexInputType,
                                      uint32 permutationId = 0) const noexcept;
+
+    // 묶음 id의 항목이 하나라도 있는가다(Ready일 때 — 아니면 거짓, MaterialSystem 11.6절 MDS-3
+    // 세부).
+    bool ContainsBundle(uint64 bundleId) const noexcept;
 
     uint32 EntryCount() const noexcept {
         return static_cast<uint32>(entries_.Size());
