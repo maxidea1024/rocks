@@ -35,6 +35,14 @@ constexpr rocks::int32 SceneLfHiddenX = 176;
 constexpr rocks::int32 SceneLfHiddenY = 80;
 constexpr rocks::int32 SceneLfLateX = 176;
 constexpr rocks::int32 SceneLfLateY = 176;
+// 볼륨 안개 원평면(cm)과 A 표본 픽셀(froxel 16 px 중심 바로 옆 — 이웃 열 몫이 작다)이다(40.5f절).
+constexpr float SceneLfVolumetricFogDistance = 9000.0f;
+constexpr rocks::int32 SceneLfVolumetricAX = 55;
+constexpr rocks::int32 SceneLfVolumetricRow = 135;
+// 볼륨 안개 대조 허용 오차(상대 — 장면 Y와 같다, RGBA16Float 볼륨)다.
+constexpr double SceneLfVolumetricRelativeTolerance = 0.05;
+// 주입·해석 두 경로 차이의 하한(CPU 예측 — 이보다 작으면 판정이 의미 없다)이다.
+constexpr double SceneLfVolumetricGapMinimum = 1.0e-3;
 // 대조 허용 오차(상대·절대 — RGBA16Float, GPU float 적분)다.
 constexpr double SceneLfRelativeTolerance = 0.02;
 constexpr double SceneLfAbsoluteTolerance = 2.0e-3;
@@ -82,13 +90,121 @@ rocks::Vec3d SceneLfExpected(const LocalFogVolumeSceneReadback& run, rocks::int3
     return local.luminance + analytic.color * local.transmittance;
 }
 
-bool SceneLfNear(const rocks::Vec3d& actual, const rocks::Vec3d& expected) noexcept {
+void SceneLfReport(const char* label, const rocks::Vec3d& actual,
+                   const rocks::Vec3d& expected) noexcept {
+    printf("    scene LF %s: (%.5f, %.5f, %.5f) expected (%.5f, %.5f, %.5f)\n", label, actual.x,
+           actual.y, actual.z, expected.x, expected.y, expected.z);
+}
+
+bool SceneLfNearWithin(const rocks::Vec3d& actual, const rocks::Vec3d& expected,
+                       double relative) noexcept {
     const double a[3] = {actual.x, actual.y, actual.z};
     const double e[3] = {expected.x, expected.y, expected.z};
     for (rocks::uint32 channel = 0; channel < 3; ++channel) {
         if (rocks::math::Abs(a[channel] - e[channel]) >
-            SceneLfAbsoluteTolerance + SceneLfRelativeTolerance * rocks::math::Abs(e[channel])) {
+            SceneLfAbsoluteTolerance + relative * rocks::math::Abs(e[channel])) {
             return false;
+        }
+    }
+
+    return true;
+}
+
+bool SceneLfNear(const rocks::Vec3d& actual, const rocks::Vec3d& expected) noexcept {
+    return SceneLfNearWithin(actual, expected, SceneLfRelativeTolerance);
+}
+
+// view 사각형 기준 픽셀 위치(실수 — 픽셀 중심은 x + 0.5)의 광선 방향이다.
+rocks::Vec3d SceneLfRayAt(const rocks::render::RenderView& view, double px, double py) noexcept {
+    const double ndcX = px / view.renderSize.x * 2.0 - 1.0;
+    const double ndcY = 1.0 - py / view.renderSize.y * 2.0;
+    const rocks::Vec4d nearPoint = view.clipToTranslatedWorld.TransformVector4(
+        rocks::Vec4d(ndcX, ndcY, SceneLfNearDeviceDepth, 1.0));
+    return rocks::Vec3d(nearPoint.x / nearPoint.w, nearPoint.y / nearPoint.w,
+                        nearPoint.z / nearPoint.w)
+        .TryNormalize()
+        .Value();
+}
+
+// view 전방(카메라가 +X를 본다)이다.
+const rocks::Vec3d SceneLfViewForward(1.0, 0.0, 0.0);
+
+// 볼륨 안개 run의 하늘 픽셀 참조다(40.5f절 LFV2 — 셰이더 HeightFogShade 순서): 해석 안개(볼륨
+// 원평면 / cos 앞을 뺀다) 위에 지역 안개(주입이면 같은 구간을 뺀다)를 얹고, 그 위에 볼륨 열을
+// 얹는다. 볼륨 열은 적용 셰이더의 xy 삼선형처럼 이웃 froxel 넷(중심 광선 열)을 섞는다.
+rocks::Vec3d SceneLfVolumetricExpected(const LocalFogVolumeSceneReadback& run, rocks::int32 x,
+                                       rocks::int32 y) noexcept {
+    const rocks::render::VolumetricFogView& volume = run.volumetricFog;
+    const rocks::Vec3d ray = SceneLfRay(run.view, x, y);
+    const double cosine = rocks::Dot(ray, SceneLfViewForward);
+    const double exclude = volume.farPlane / cosine;
+    rocks::render::HeightFogConstants constants = run.fogConstants;
+    constants.exponentialFogParameters.w = static_cast<float>(
+        rocks::math::Max(static_cast<double>(constants.exponentialFogParameters.w), exclude));
+    const double skyDistance = run.fogConstants.fogDistances.y;
+    const rocks::render::HeightFogSample analytic =
+        rocks::render::EvaluateHeightFog(constants, ray * skyDistance, rocks::Vec3d());
+    const rocks::render::LocalFogVolumeSample local = rocks::render::EvaluateLocalFogVolumes(
+        run.volumes.instances.View(), ray, rocks::render::LocalFogVolumeSkyDistance,
+        run.volumes.globalStartDistance, run.lighting,
+        run.volumes.intoVolumetricFog ? exclude : 0.0);
+    const rocks::Vec3d below = local.luminance + analytic.color * local.transmittance;
+    // 이웃 froxel 넷의 가중치다(셀 좌표 = 픽셀 중심 / 격자 px − 0.5).
+    const double cellSize = static_cast<double>(volume.pixelSize);
+    const double cellX = (x + 0.5) / cellSize - 0.5;
+    const double cellY = (y + 0.5) / cellSize - 0.5;
+    const double baseX = rocks::math::Floor(cellX);
+    const double baseY = rocks::math::Floor(cellY);
+    rocks::render::VolumetricFogColumnInputs inputs;
+    inputs.cameraLocation = run.view.cameraLocation;
+    inputs.lightColor = LocalFogVolumeSceneLight().color;
+    inputs.toLight = SceneLfToLight;
+    inputs.localFogVolumes = &run.volumes;
+    const rocks::render::RenderHeightFogDesc fog = LocalFogVolumeSceneFog(true);
+    rocks::Vec4d column(0.0, 0.0, 0.0, 0.0);
+    for (rocks::uint32 corner = 0; corner < 4; ++corner) {
+        const double cornerX = baseX + (corner & 1u);
+        const double cornerY = baseY + (corner >> 1u);
+        const double weight =
+            (1.0 - rocks::math::Abs(cellX - cornerX)) * (1.0 - rocks::math::Abs(cellY - cornerY));
+        const rocks::Vec3d cellRay =
+            SceneLfRayAt(run.view, (cornerX + 0.5) * cellSize, (cornerY + 0.5) * cellSize);
+        inputs.rayDirection = cellRay;
+        inputs.cosToForward = rocks::Dot(cellRay, SceneLfViewForward);
+        column = column + rocks::render::EvaluateVolumetricFogColumnAtDepth(fog, volume, inputs,
+                                                                            skyDistance * cosine) *
+                              weight;
+    }
+
+    return rocks::Vec3d(column.x + below.x * column.w, column.y + below.y * column.w,
+                        column.z + below.z * column.w);
+}
+
+// 볼륨 안개 run 픽셀 하나를 CPU와 대조하고 결과를 알린다.
+bool SceneLfVolumetricMatches(const LocalFogVolumeSceneReadback& run, const char* label,
+                              rocks::int32 x, rocks::int32 y) noexcept {
+    const rocks::Vec3d actual = SceneLfPixel(run, 0, x, y);
+    const rocks::Vec3d expected = SceneLfVolumetricExpected(run, x, y);
+    const bool near = SceneLfNearWithin(actual, expected, SceneLfVolumetricRelativeTolerance);
+    if (!near) {
+        SceneLfReport(label, actual, expected);
+    }
+
+    return near;
+}
+
+// tile (tx, ty)와 이웃 tile이 모두 볼륨이 없는가다(볼륨 안개 xy 삼선형이 이웃 froxel을 섞어도
+// 볼륨 매질이 닿지 않는다).
+bool SceneLfIsolatedEmptyTile(const rocks::render::LocalFogVolumeView& tiles, rocks::int32 tx,
+                              rocks::int32 ty) noexcept {
+    for (rocks::int32 dy = -1; dy <= 1; ++dy) {
+        for (rocks::int32 dx = -1; dx <= 1; ++dx) {
+            const rocks::int32 nx = rocks::math::Clamp(tx + dx, 0, tiles.tiles.x - 1);
+            const rocks::int32 ny = rocks::math::Clamp(ty + dy, 0, tiles.tiles.y - 1);
+            const rocks::usize tile = static_cast<rocks::usize>(ny) * tiles.tiles.x + nx;
+            if (tiles.tileData[tile * tiles.tileStride] != 0) {
+                return false;
+            }
         }
     }
 
@@ -97,12 +213,6 @@ bool SceneLfNear(const rocks::Vec3d& actual, const rocks::Vec3d& expected) noexc
 
 bool SceneLfZero(const rocks::Vec3d& value) noexcept {
     return value.x == 0.0 && value.y == 0.0 && value.z == 0.0;
-}
-
-void SceneLfReport(const char* label, const rocks::Vec3d& actual,
-                   const rocks::Vec3d& expected) noexcept {
-    printf("    scene LF %s: (%.5f, %.5f, %.5f) expected (%.5f, %.5f, %.5f)\n", label, actual.x,
-           actual.y, actual.z, expected.x, expected.y, expected.z);
 }
 
 // 픽셀 하나를 CPU와 대조하고 결과를 알린다.
@@ -125,6 +235,13 @@ bool SceneLfSameBytes(const rocks::Array<rocks::uint8>& left,
 }
 
 } // namespace
+
+bool LocalFogVolumeSceneVolumetric(LocalFogVolumeSceneMode mode) noexcept {
+    return mode == LocalFogVolumeSceneMode::VolumetricFog ||
+           mode == LocalFogVolumeSceneMode::IntoVolumetricFog ||
+           mode == LocalFogVolumeSceneMode::ZeroDensity ||
+           mode == LocalFogVolumeSceneMode::NotIntoVolumetricFog;
+}
 
 rocks::render::RenderLocalFogVolumeDesc
 LocalFogVolumeSceneVolume(rocks::uint32 index, LocalFogVolumeSceneMode mode) noexcept {
@@ -157,22 +274,28 @@ rocks::render::RenderLightDesc LocalFogVolumeSceneLight() noexcept {
     return light;
 }
 
-rocks::render::RenderHeightFogDesc LocalFogVolumeSceneFog() noexcept {
+rocks::render::RenderHeightFogDesc LocalFogVolumeSceneFog(bool volumetric) noexcept {
     rocks::render::RenderHeightFogDesc fog;
     fog.present = true;
     fog.density[0] = SceneLfFogDensity;
     fog.heightFalloff[0] = 0.0f;
     fog.inscatteringColor = SceneLfFogInscattering;
-    fog.volumetricFog = false;
+    fog.volumetricFog = volumetric;
+    fog.volumetricFogDistance = SceneLfVolumetricFogDistance;
     return fog;
 }
 
-void CheckLocalFogVolumeScene(const LocalFogVolumeSceneReadback (&runs)[4],
-                              LocalFogVolumeSceneCheck check) noexcept {
+void CheckLocalFogVolumeScene(
+    const LocalFogVolumeSceneReadback (&runs)[LocalFogVolumeSceneRunCount],
+    LocalFogVolumeSceneCheck check) noexcept {
     const LocalFogVolumeSceneReadback& base = runs[0];
     const LocalFogVolumeSceneReadback& off = runs[1];
     const LocalFogVolumeSceneReadback& swapped = runs[2];
     const LocalFogVolumeSceneReadback& fogged = runs[3];
+    const LocalFogVolumeSceneReadback& volumetric = runs[4];
+    const LocalFogVolumeSceneReadback& into = runs[5];
+    const LocalFogVolumeSceneReadback& zeroDensity = runs[6];
+    const LocalFogVolumeSceneReadback& notInto = runs[7];
     bool present = true;
     for (const LocalFogVolumeSceneReadback& run : runs) {
         present = present && run.present;
@@ -259,6 +382,65 @@ void CheckLocalFogVolumeScene(const LocalFogVolumeSceneReadback (&runs)[4],
            SceneLfPixel(base, 0, SceneLfOnlyAX, SceneLfRow).z, overlap.z, expectedOverlap.z,
            overlapSwapped.z, expectedSwapped.z, emptyTiles,
            SceneLfPixel(fogged, 0, SceneLfOnlyAX, SceneLfRow).x);
+
+    // 볼륨 안개 run(40.5f절 LFV2).
+    check(volumetric.volumetricFog.enabled && into.volumetricFog.enabled &&
+              zeroDensity.volumetricFog.enabled && notInto.volumetricFog.enabled,
+          "scene LF volumetric runs draw the volumetric fog");
+    check(volumetric.volumes.instances.IsEmpty() && into.volumes.intoVolumetricFog &&
+              zeroDensity.volumes.intoVolumetricFog && !notInto.volumes.intoVolumetricFog,
+          "scene LF puts the volumes into the volumetric fog only when the setting is on");
+    // (8) 주입 run: A 픽셀 = CPU 열, 볼륨에서 먼 tile은 (7)과 같다.
+    check(SceneLfVolumetricMatches(into, "in volumetric fog", SceneLfVolumetricAX,
+                                   SceneLfVolumetricRow),
+          "scene LF volume voxelized into the volumetric fog matches the CPU column");
+    const rocks::render::LocalFogVolumeView& intoTiles = into.volumes;
+    rocks::uint32 isolatedPixels = 0;
+    bool isolatedSame = true;
+    bool zeroDensitySame = true;
+    for (rocks::int32 y = 0; y < into.size.y; ++y) {
+        for (rocks::int32 x = 0; x < into.size.x; ++x) {
+            const rocks::Vec3d reference = SceneLfPixel(volumetric, 0, x, y);
+            zeroDensitySame =
+                zeroDensitySame && SceneLfNear(SceneLfPixel(zeroDensity, 0, x, y), reference);
+            const rocks::int32 tileSize = static_cast<rocks::int32>(intoTiles.tilePixelSize);
+            if (!SceneLfIsolatedEmptyTile(intoTiles, x / tileSize, y / tileSize)) {
+                continue;
+            }
+
+            ++isolatedPixels;
+            isolatedSame = isolatedSame && SceneLfNear(SceneLfPixel(into, 0, x, y), reference);
+        }
+    }
+
+    check(isolatedPixels > 0 && isolatedSame,
+          "scene LF volumetric fog away from the volumes is the same with or without them");
+    // (9) 최대 밀도 0: 볼륨 안개 구간 안 볼륨은 해석 평가에서도 빠져 (7)과 같다.
+    check(zeroDensitySame, "scene LF zero density volumes add nothing inside the volumetric fog");
+    // (10) 주입 끔: LFV1 경로(해석 LFV 위 볼륨 안개)다. 두 경로는 값이 가깝다(UE 설계 — 같은 매질을
+    // 다르게 적분). 그래서 (8)과의 차이가 CPU가 예측한 차이와 부호가 같고 크기가 그 반 안인지 본다.
+    const rocks::Vec3d intoA = SceneLfPixel(into, 0, SceneLfVolumetricAX, SceneLfVolumetricRow);
+    const rocks::Vec3d notIntoA =
+        SceneLfPixel(notInto, 0, SceneLfVolumetricAX, SceneLfVolumetricRow);
+    const rocks::Vec3d volumetricA =
+        SceneLfPixel(volumetric, 0, SceneLfVolumetricAX, SceneLfVolumetricRow);
+    const rocks::Vec3d intoExpected =
+        SceneLfVolumetricExpected(into, SceneLfVolumetricAX, SceneLfVolumetricRow);
+    const rocks::Vec3d notIntoExpected =
+        SceneLfVolumetricExpected(notInto, SceneLfVolumetricAX, SceneLfVolumetricRow);
+    const double predictedGap = notIntoExpected.x - intoExpected.x;
+    const double actualGap = notIntoA.x - intoA.x;
+    check(SceneLfVolumetricMatches(notInto, "analytic under volumetric fog", SceneLfVolumetricAX,
+                                   SceneLfVolumetricRow) &&
+              rocks::math::Abs(predictedGap) > SceneLfVolumetricGapMinimum &&
+              rocks::math::Abs(actualGap - predictedGap) < rocks::math::Abs(predictedGap) * 0.5,
+          "scene LF analytic path without voxelization matches the CPU and its gap to the "
+          "voxelized path");
+    check(!SceneLfNear(intoA, volumetricA),
+          "scene LF voxelized volume brightens the volumetric fog");
+    printf("    scene LF volumetric: A in fog %.4f (CPU %.4f), analytic %.4f (CPU %.4f), fog "
+           "only %.4f, isolated pixels %u\n",
+           intoA.x, intoExpected.x, notIntoA.x, notIntoExpected.x, volumetricA.x, isolatedPixels);
 }
 
 } // namespace sandbox

@@ -195,7 +195,8 @@ Result<void> TextLabel::PlanElision() noexcept {
     const bool markHidden = overflow_ != TextOverflow::End && visible < lines.Size();
     for (usize row = 0; row < visible; ++row) {
         const auto& line = lines[row];
-        const bool wide = line.width > width;
+        // 줄 끝에 걸친 공백은 보이는 글자가 아니므로 넘침에서 뺀다(49.3절 UO2a).
+        const bool wide = line.contentWidth > width;
         const bool hiddenAfter = markHidden && row + 1 == visible;
         if (!wide && !hiddenAfter) {
             auto added = visibleRuns_.TryPushBack({row, 0, line.visualCount, 0});

@@ -1,5 +1,6 @@
 #include "EditorAssetSourceDeliverSupport.h"
 #include "EditorAssetSourceManagerSupport.h"
+#include "EditorAssetSourceThreadSupport.h"
 
 #include <AssetTestFixtures/ValueAssets.h>
 #include <Base/InitializerList.h>
@@ -9,8 +10,9 @@
 #include <EngineAssets/EngineAssetManager.h>
 #include <TestSupport/Test.h>
 
-// 실제 원천 하나와 AssetManager 둘 시험이다(Docs/Design/AssetSystem 22.4.1 AS5e3): 원천 시험
-// 장면(메모리 파일 시스템) 위에 원천·서비스를 두고, 서비스가 준 준비자 둘로
+// 실제 원천 하나와 AssetManager 둘 시험이다(Docs/Design/AssetSystem 22.4.1 AS5e3 — 22.4.2 9 AS5f4가
+// 시나리오마다 Inline·Thread 두 방식으로 돈다): 원천 시험 장면(메모리 파일 시스템 — 원천은 잠금
+// 감싸개) 위에 원천·서비스를 두고, 서비스가 준 준비자 둘로
 // CreateEngineAssetManager가 만든 AssetManager 둘(각자 TypeRegistry·이름 pool·시험 IO)이 같은
 // 원천에서 로드한다. 쿠킹은 한 번, 상주 상태가 다른 두 client의 같은 기록(Held Warning·새 항목,
 // 상주 공용 Base에 기대는 새 에셋은 Busy 아님), 넘기기 전에 놓은 쪽, 한쪽에만 낡은 경로, 붙잡은
@@ -29,6 +31,24 @@ constexpr usize VillainClosure = 3;
 // listener가 남기는 호출·id 수의 상한이다.
 constexpr usize MaxListenerCalls = 16;
 constexpr usize MaxListenerIds = 8;
+
+// 원천 Tick 뒤 넘긴 일의 끝을 기다린다(Thread — 다음 Pump가 거둔다. Inline은 Tick 안에서 끝났다).
+// 그래서 AssetManager 시험 IO(메모리 파일 시스템 직접 읽기)는 준비 스레드 쓰기와 겹치지 않는다.
+bool SettleTick(EditorAssetSource& source) noexcept {
+    if (!source.Tick()) {
+        return false;
+    }
+
+    EditorAssetSourceTestAccess::WaitPrepared(source);
+    return true;
+}
+
+// 넘긴 기록을 쿠킹까지 끝낸다: SettleTick을 두 번 한다(Thread — 둘째 Tick이 거둬 기록이 Cooked가
+// 되고, 다른 Pending 기록을 넘기면 그 일의 끝도 기다린다. Inline은 첫 Tick이 쿠킹했다). 어느 쪽이든
+// 돌아오면 준비 스레드는 쉬고 있다.
+bool CookTick(EditorAssetSource& source) noexcept {
+    return SettleTick(source) && SettleTick(source);
+}
 
 // AssetManager 한 쪽이다: 자기 TypeRegistry·이름 pool(AssetEnv), 시험 IO·worker, 서비스가 준
 // 준비자.
@@ -52,10 +72,11 @@ struct DualSide {
         return Move(ticket.Value());
     }
 
-    // callback이 올 때까지 원천 Tick과 이 AssetManager Pump를 되풀이한다.
+    // callback이 올 때까지 원천 Tick(넘긴 일의 끝까지 — Thread)과 이 AssetManager Pump를
+    // 되풀이한다.
     bool Drive(EditorAssetSource& source, ManagerReady& ready) noexcept {
         for (uint32 round = 0; round < DriveRounds && ready.calls == 0; ++round) {
-            if (!source.Tick() || !manager->Pump()) {
+            if (!SettleTick(source) || !manager->Pump()) {
                 return false;
             }
         }
@@ -109,7 +130,7 @@ struct DualSide {
         ManagerReady ready(scene.env.allocator);
         {
             LoadTicket ticket = Request(id, ready);
-            if (!ticket.IsValid() || !source.Tick() || !manager->Pump() || io.held.IsEmpty() ||
+            if (!ticket.IsValid() || !SettleTick(source) || !manager->Pump() || io.held.IsEmpty() ||
                 ready.calls != 0) {
                 return false;
             }
@@ -205,8 +226,9 @@ public:
 // listener 제거 → 서비스 → 원천. 첫 쪽은 원천 장면의 AssetEnv(원천과 같은 TypeRegistry·이름 pool)를
 // 같이 쓰고 둘째 쪽은 따로다 — 원천 pool과 다른 pool로 로드하는 것은 둘째 쪽이 보인다.
 struct DualRig {
-    DualRig(SourceScene& owner, AssetEnv& secondEnv) noexcept
-        : scene(owner), first(owner, owner.env), second(owner, secondEnv) {
+    DualRig(ThreadScene& owner, AssetEnv& secondEnv, EditorPrepareMode prepareMode) noexcept
+        : scene(owner.scene), thread(owner), mode(prepareMode), first(owner.scene, owner.scene.env),
+          second(owner.scene, secondEnv) {
     }
 
     ~DualRig() {
@@ -220,7 +242,7 @@ struct DualRig {
 
     bool Open(EditorAssetSourceListener* withListener) noexcept {
         auto made = UniquePtr<EditorAssetSource>::TryMake(scene.env.allocator);
-        if (!made || !made.Value()->Initialize(scene.Config())) {
+        if (!made || !made.Value()->Initialize(thread.ConfigFor(mode))) {
             return false;
         }
 
@@ -308,6 +330,8 @@ struct DualRig {
     }
 
     SourceScene& scene;
+    ThreadScene& thread;
+    EditorPrepareMode mode;
     UniquePtr<EditorAssetSource> source;
     UniquePtr<EditorAssetSourceService> services;
     EditorAssetSourceListener* listener = nullptr;
@@ -371,15 +395,16 @@ TEST(EditorAssetSource_SourceNameField) {
 // 두 AssetManager가 같은 원천으로 각자 로드한다: 둘 다 요청한 뒤 Tick 한 번으로 쿠킹은 한 번이고
 // (`preparations`), 각 client가 폐포를 받아 각자 로드한다. Name 칸은 각 AssetManager의 이름
 // pool에서 같은 문자열이다.
-TEST(EditorAssetSource_DualManagersLoadOnce) {
+void DualManagersLoadOnce(EditorPrepareMode mode) noexcept {
     AssetEnv env;
     REQUIRE(env.Ready());
     AssetEnv otherEnv;
     REQUIRE(otherEnv.Ready());
-    SourceScene scene(env, "source-dual-load");
+    ThreadScene thread(env, "source-dual-load");
+    SourceScene& scene = thread.scene;
     REQUIRE(scene.ready);
     REQUIRE(AddNamedAsset(scene));
-    DualRig rig(scene, otherEnv);
+    DualRig rig(thread, otherEnv, mode);
     REQUIRE(rig.Open(nullptr));
     CHECK(&rig.first.env.names != &rig.second.env.names);
     ManagerReady firstReady(env.allocator);
@@ -419,19 +444,25 @@ TEST(EditorAssetSource_DualManagersLoadOnce) {
     CHECK(rig.Stats().preparations == 2);
 }
 
+TEST(EditorAssetSource_DualManagersLoadOnce) {
+    DualManagersLoadOnce(EditorPrepareMode::Inline);
+    DualManagersLoadOnce(EditorPrepareMode::Thread);
+}
+
 // 같은 기록을 상주 상태가 다른 두 client가 받는다: 첫 쪽은 Base를 쥐고(Held) 둘째 쪽은 내렸다.
 // Base가 디스크에서 바뀐 뒤 둘 다 Villain(처음 보는 에셋 — 상주 공용 Base에 기댄다)을 요청하면
 // 쿠킹은 한 번이고, 첫 쪽은 Held Warning과 옛 Base 항목으로 Villain을 로드하며(Busy 아님), 둘째
 // 쪽은 새 Base 항목으로 로드한다.
-TEST(EditorAssetSource_DualHeldAndFresh) {
+void DualHeldAndFresh(EditorPrepareMode mode) noexcept {
     AssetEnv env;
     REQUIRE(env.Ready());
     AssetEnv otherEnv;
     REQUIRE(otherEnv.Ready());
     SourceLogs logs;
-    SourceScene scene(env, "source-dual-held");
+    ThreadScene thread(env, "source-dual-held");
+    SourceScene& scene = thread.scene;
     REQUIRE(scene.ready);
-    DualRig rig(scene, otherEnv);
+    DualRig rig(thread, otherEnv, mode);
     REQUIRE(rig.Open(nullptr));
     REQUIRE(rig.second.LoadAndUnload(BaseId));
     auto held = rig.first.manager->LoadBlocking(ManagerRequestOf(BaseId), "EditorSource.Held");
@@ -465,24 +496,30 @@ TEST(EditorAssetSource_DualHeldAndFresh) {
     secondReady.leases.Clear();
 }
 
+TEST(EditorAssetSource_DualHeldAndFresh) {
+    DualHeldAndFresh(EditorPrepareMode::Inline);
+    DualHeldAndFresh(EditorPrepareMode::Thread);
+}
+
 // 넘기기 전에 한쪽이 놓는다: 둘 다 Leaf를 요청하고 쿠킹을 마친 뒤 첫 쪽 티켓을 놓으면, 첫 쪽 Pump는
 // 넘기지 않고(sink·항목 그대로, listener 호출 없음) 둘째 쪽만 넘겨 로드한다.
-TEST(EditorAssetSource_DualReleaseBeforeDelivery) {
+void DualReleaseBeforeDelivery(EditorPrepareMode mode) noexcept {
     AssetEnv env;
     REQUIRE(env.Ready());
     AssetEnv otherEnv;
     REQUIRE(otherEnv.Ready());
-    SourceScene scene(env, "source-dual-release");
+    ThreadScene thread(env, "source-dual-release");
+    SourceScene& scene = thread.scene;
     REQUIRE(scene.ready);
     DualListener listener;
-    DualRig rig(scene, otherEnv);
+    DualRig rig(thread, otherEnv, mode);
     REQUIRE(rig.Open(&listener));
     ManagerReady firstReady(env.allocator);
     ManagerReady secondReady(env.allocator);
     LoadTicket firstTicket = rig.first.Request(LeafId, firstReady);
     LoadTicket secondTicket = rig.second.Request(LeafId, secondReady);
     REQUIRE(firstTicket.IsValid() && secondTicket.IsValid());
-    REQUIRE(rig.source->Tick());
+    REQUIRE(CookTick(*rig.source));
     REQUIRE(rig.Stats().cookedRecords == 1);
     firstTicket = LoadTicket();
     REQUIRE(rig.first.manager->Pump());
@@ -501,19 +538,25 @@ TEST(EditorAssetSource_DualReleaseBeforeDelivery) {
     secondReady.leases.Clear();
 }
 
+TEST(EditorAssetSource_DualReleaseBeforeDelivery) {
+    DualReleaseBeforeDelivery(EditorPrepareMode::Inline);
+    DualReleaseBeforeDelivery(EditorPrepareMode::Thread);
+}
+
 // 한쪽에만 낡은 경로: 첫 쪽만 Pair(→ Old)를 로드했다가 내렸다. Old를 지우고 New를 Spot 경로에 쓰면
 // 둘째 쪽은 remove 없이 New를 받고, 첫 쪽은 New를 받을 때 그 client 표의 Old·Pair만 remove한다.
-TEST(EditorAssetSource_DualStalePathOneSide) {
+void DualStalePathOneSide(EditorPrepareMode mode) noexcept {
     AssetEnv env;
     REQUIRE(env.Ready());
     AssetEnv otherEnv;
     REQUIRE(otherEnv.Ready());
-    SourceScene scene(env, "source-dual-path");
+    ThreadScene thread(env, "source-dual-path");
+    SourceScene& scene = thread.scene;
     REQUIRE(scene.ready);
     ManagerSpot spot(scene);
     REQUIRE(spot.Seed());
     DualListener listener;
-    DualRig rig(scene, otherEnv);
+    DualRig rig(thread, otherEnv, mode);
     REQUIRE(rig.Open(&listener));
     REQUIRE(rig.first.LoadAndUnload(PairId));
     REQUIRE(rig.first.Unload(OldId));
@@ -540,18 +583,24 @@ TEST(EditorAssetSource_DualStalePathOneSide) {
     CHECK(listener.RemovedFor(rig.second.Client()) == 0);
 }
 
+TEST(EditorAssetSource_DualStalePathOneSide) {
+    DualStalePathOneSide(EditorPrepareMode::Inline);
+    DualStalePathOneSide(EditorPrepareMode::Thread);
+}
+
 // 버린 단위의 IO를 붙잡은 채 재요청: 첫 쪽 Base 칸이 Draining인 동안 Base가 바뀌고 첫 쪽이
 // Villain을 다시 요청하면 넘기기를 미룬다(Warning·실패 없음, 둘째 쪽은 새 Base를 받는다). 붙잡은
 // IO를 풀면 첫 쪽도 새 Base로 넘겨 로드한다.
-TEST(EditorAssetSource_DualDrainingGate) {
+void DualDrainingGate(EditorPrepareMode mode) noexcept {
     AssetEnv env;
     REQUIRE(env.Ready());
     AssetEnv otherEnv;
     REQUIRE(otherEnv.Ready());
     SourceLogs logs;
-    SourceScene scene(env, "source-dual-gate");
+    ThreadScene thread(env, "source-dual-gate");
+    SourceScene& scene = thread.scene;
     REQUIRE(scene.ready);
-    DualRig rig(scene, otherEnv);
+    DualRig rig(thread, otherEnv, mode);
     REQUIRE(rig.Open(nullptr));
     REQUIRE(rig.first.LoadAndUnload(BaseId));
     const ContentHash oldKey = rig.first.Entry(BaseId)->cookKey;
@@ -569,7 +618,7 @@ TEST(EditorAssetSource_DualDrainingGate) {
     ManagerReady ready(env.allocator);
     LoadTicket ticket = rig.first.Request(VillainId, ready);
     REQUIRE(ticket.IsValid());
-    REQUIRE(rig.source->Tick());
+    REQUIRE(CookTick(*rig.source));
     REQUIRE(rig.first.manager->Pump());
     CHECK(ready.calls == 0);
     CHECK(rig.first.StateOf(BaseId) == AssetEntryReplaceState::Draining);
@@ -588,18 +637,24 @@ TEST(EditorAssetSource_DualDrainingGate) {
     ready.leases.Clear();
 }
 
+TEST(EditorAssetSource_DualDrainingGate) {
+    DualDrainingGate(EditorPrepareMode::Inline);
+    DualDrainingGate(EditorPrepareMode::Thread);
+}
+
 // listener와 종료 순서: 두 client의 OnEntriesChanged는 각자 client로 오고 OnPrepared는 기록마다 한
 // 번이다. AssetManager 둘 → 준비자 둘 순서로 끝내면 각 준비자 파괴의 removed가 그 client 복사본
 // 전부이고, 그 뒤 listener 제거 → 서비스 → 원천이다.
-TEST(EditorAssetSource_DualListenerAndShutdown) {
+void DualListenerAndShutdown(EditorPrepareMode mode) noexcept {
     AssetEnv env;
     REQUIRE(env.Ready());
     AssetEnv otherEnv;
     REQUIRE(otherEnv.Ready());
-    SourceScene scene(env, "source-dual-listener");
+    ThreadScene thread(env, "source-dual-listener");
+    SourceScene& scene = thread.scene;
     REQUIRE(scene.ready);
     DualListener listener;
-    DualRig rig(scene, otherEnv);
+    DualRig rig(thread, otherEnv, mode);
     REQUIRE(rig.Open(&listener));
     ManagerReady firstReady(env.allocator);
     ManagerReady secondReady(env.allocator);
@@ -644,6 +699,11 @@ TEST(EditorAssetSource_DualListenerAndShutdown) {
     rig.CloseSource();
     CHECK(rig.source.Get() == nullptr);
     CHECK(listener.overflow == 0);
+}
+
+TEST(EditorAssetSource_DualListenerAndShutdown) {
+    DualListenerAndShutdown(EditorPrepareMode::Inline);
+    DualListenerAndShutdown(EditorPrepareMode::Thread);
 }
 
 } // namespace rocks::test::editor_asset_source_dual_manager_tests_file

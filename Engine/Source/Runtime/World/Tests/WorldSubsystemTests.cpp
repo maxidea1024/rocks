@@ -257,6 +257,37 @@ TEST(WorldSubsystem_DefaultCreationFollowsWorldKind) {
     }
 }
 
+// Docs/Design/RocksStrata 40.5절 1: 공용 판정 WorldSubsystemGameOnly는 Game·Tryout, Editor
+// Only는 Editor에서만 만든다(Preview·Inactive는 둘 다 거짓). 생략 이유는 NotWanted다.
+TEST(WorldSubsystem_GameOnlyAndEditorOnlyFollowWorldKind) {
+    const WorldSubsystemType types[] = {
+        MakeSubsystemType<WorldSubsystem, AlphaRecorder>("GameOnly", {}, {},
+                                                         &WorldSubsystemGameOnly),
+        MakeSubsystemType<WorldSubsystem, GammaRecorder>("EditorOnly", {}, {},
+                                                         &WorldSubsystemEditorOnly),
+    };
+    const WorldKind kinds[] = {WorldKind::Game, WorldKind::Editor, WorldKind::Tryout,
+                               WorldKind::Preview, WorldKind::Inactive};
+    const bool gameExpected[] = {true, false, true, false, false};
+    const bool editorExpected[] = {false, true, false, false, false};
+    for (uint32 at = 0; at < 5; ++at) {
+        Fixture fixture(types, kinds[at]);
+        REQUIRE(fixture.registered);
+        CHECK(WorldSubsystemGameOnly(fixture.world.Get()) == gameExpected[at]);
+        CHECK(WorldSubsystemEditorOnly(fixture.world.Get()) == editorExpected[at]);
+        REQUIRE(fixture.world->Initialize());
+        CHECK((fixture.world->GetSubsystem<AlphaRecorder>() != nullptr) == gameExpected[at]);
+        CHECK((fixture.world->GetSubsystem<GammaRecorder>() != nullptr) == editorExpected[at]);
+        const uint32 skipped = (gameExpected[at] ? 0u : 1u) + (editorExpected[at] ? 0u : 1u);
+        REQUIRE(fixture.world->SkippedSubsystems().Size() == skipped);
+        for (const SkippedSubsystem& item : fixture.world->SkippedSubsystems()) {
+            CHECK(item.reason == SubsystemSkipReason::NotWanted);
+        }
+
+        REQUIRE(fixture.world->Shutdown());
+    }
+}
+
 // 16.5절 hook 순서와 바깥 조회 창: Initialize → PostInitialize → OnWorldBeginPlay → (Actor OnStart)
 // → … → Actor 정리 → OnWorldEndPlay(역순) → PreDeinitialize(역순) → Deinitialize(역순). 조회 창은
 // OnWorldEndPlay까지 열려 있고 PreDeinitialize부터 닫힌다.

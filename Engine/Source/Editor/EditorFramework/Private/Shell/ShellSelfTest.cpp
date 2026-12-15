@@ -1896,10 +1896,38 @@ void CheckImportContentDialog(Allocator& allocator, ui::UiWindowSet& windows, ui
            "cancelling Import Content closes the dialog");
 }
 
+// 편집 World subsystem 검사다(40장 40.5절 6 — WS1): 셸 편집 World가 catalog의 Navigation·
+// Physics를 만들어(World 연결점이 섰다) 게임 전용 LevelLoader·ComponentAssetLoader·Prefab은
+// 생략하고, 설정 문맥이 셸 settings, 객체 Registry 이름 pool이 셸 에셋 pool이다. RenderScene·
+// AiSystem·BodyMaterialResolver는 그 모듈(WorldIntegration·Ai)이 호스트 폐포 밖이라 아직 보지
+// 않는다(40.2절 10 — RenderScene은 ST9b가 WorldIntegration을 적재할 때).
+void CheckEditorWorldSubsystems(World& world, const config::ConfigContext* settings,
+                                const NamePool& names, const auto& expect) noexcept {
+    expect(world.Kind() == WorldKind::Editor && world.GetNavigationSystem() != nullptr &&
+               world.GetPhysicsScene() != nullptr,
+           "the editor World has the Navigation and Physics subsystems");
+    const auto skipped = [&world](StringView name) noexcept {
+        for (const SkippedSubsystem& item : world.SkippedSubsystems()) {
+            if (StringView(item.name) == name && item.reason == SubsystemSkipReason::NotWanted) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    expect(skipped("LevelLoader") && skipped("ComponentAssetLoader") && skipped("Prefab"),
+           "the editor World skips the game-only subsystems");
+    expect(settings != nullptr && world.Settings() == settings,
+           "the editor World uses the shell settings context");
+    expect(world.Objects().Names() == &names, "the editor World uses the shell asset name pool");
+}
+
 // New Level 만들기 검사다(38장 38.4절 — SL2, self-test 프로젝트에서만 — 레벨을 만든다): 열린 레벨
 // 없이 대화상자를 열고 이름 상자(처음 초점, 비운 NewLevel)에서 Enter를 누르면 OK로 닫히고 그 경로에
-// 레벨을 만들어 연다. 확인 뒤 닫는다(끝 검사는 열린 레벨이 없음을 본다).
+// 레벨을 만들어 연다. 연 편집 World의 subsystem·설정을 본다(CheckEditorWorldSubsystems). 확인 뒤
+// 닫는다(끝 검사는 열린 레벨이 없음을 본다).
 void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ShellLevels& levels,
+                         const config::ConfigContext* settings, const NamePool& names,
                          const auto& expect) noexcept {
     const bool opened =
         !levels.Session().IsOpen() && levels.NewLevelDialog().IsOk() && DrawShellFrames(windows);
@@ -1918,6 +1946,12 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ShellLe
                levels.Session().IsOpen() && named && name.View().StartsWith("NewLevel"),
            "Enter in the New Level name box creates and opens the level");
     expect(windows.ActiveModalWindow() == nullptr, "the New Level dialog is closed after OK");
+    if (World* world = levels.Session().GetWorld(); world != nullptr) {
+        CheckEditorWorldSubsystems(*world, settings, names, expect);
+    } else {
+        expect(false, "the new self-test level has an editor World");
+    }
+
     if (levels.Session().IsOpen()) {
         expect(levels.Session().Close(true).IsOk(), "the new self-test level closes");
         // 창 제목은 프레임 갱신이 맞춘다(끝 검사가 제품 이름만인지 본다).
@@ -2524,7 +2558,7 @@ int32 RunShellSelfTest(
         // Tryout 검사는 레벨을 만들므로 self-test 프로젝트에서만 한다(35.13절 6).
         expect(RunTryoutSelfTest(allocator, windows, primary, assets, levels, tryout, settings),
                "the Tryout checks pass");
-        CheckNewLevelCreate(allocator, windows, levels, expect);
+        CheckNewLevelCreate(allocator, windows, levels, settings, assets.Names(), expect);
     } else {
         Log::Info(LogEditorFramework,
                   "The Open Project window checks are skipped on a user project");

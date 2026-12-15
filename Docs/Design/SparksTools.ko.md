@@ -141,7 +141,7 @@ Rocks.Build compile action(ScriptRuntime 33장 32.83절)이 쓰는 모드다. �
 - **`--program <파일>`(관리 출력 모드):** `build`만, 한 번.
   - 모듈 이름은 내용 주소 `<out>/<패키지>/<모듈 경로>.<h>.sparkc`(`h`는 파일 byte BLAKE3의 앞 32 hex)다.
   - 모듈을 모두 쓴 뒤 프로그램 목록(`{"format": 1, "modules": [...]}` — 적재 순서, `package`·`path`·`file`·`fileHash`·`contentHash`·`interfaceHash`, 순환 묶음 `cycle`)을 원자적으로 교체한다.
-  - `file`은 목록 파일 폴더 기준 상대 경로(`/` 구분 — 예: 목록 `<출력>/Sparks/Program.sparkprogram.json`, `--out` `<출력>/Sparks/Modules`이면 `Modules/<패키지>/<모듈 경로>.<h>.sparkc`)다(개정 24). 그래서 `--out`은 목록 폴더이거나 그 아래여야 한다. 두 경로는 작업 폴더 기준으로 절대 경로로 만든 뒤 비교한다(문자 단위 — 링크를 따라가지 않는다).
+  - `file`은 목록 파일 폴더 기준 상대 경로(`/` 구분 — 예: 목록 `<출력>/Sparks/Program.sparkprogram.json`, `--out` `<출력>/Sparks/Modules`이면 `Modules/<패키지>/<모듈 경로>.<h>.sparkc`)다(개정 24). 그래서 `--out`은 목록 폴더이거나 그 아래여야 한다. 두 경로는 작업 폴더 기준으로 절대 경로로 만든 뒤 구간 단위로 비교한다(링크를 따라가지 않는다). Windows는 ASCII 대소문자를 가리지 않는다(호출자마다 표기가 다를 수 있다 — `file` 앞 폴더는 `--out` 표기를 따른다). 경로로 쓸 수 없는 값(형식 거부)은 사용법 오류가 아니라 실패 1과 "the '--out' and '--program' paths could not be compared (<오류>)"다(EI6e2 리뷰 반영).
   - 새 목록과 바로 앞 목록 어디에도 없는 `.sparkc`를 파일 이름으로 비교해 지운다.
   - `<out>/.lock`을 CreateNew로 잡고 끝에 지운다(있으면 1).
   - 출력 줄: `wrote K of M modules` 다음에 `program changed`·`program unchanged`, 지운 것이 있으면 `removed N modules that are not in the program`.

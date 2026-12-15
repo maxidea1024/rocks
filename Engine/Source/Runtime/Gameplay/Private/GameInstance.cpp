@@ -365,17 +365,22 @@ OuterSubsystemLookup GameInstance::SubsystemLookup() const noexcept {
     // 오래 살므로 World Shutdown까지 유효하다).
     lookup.context = services_;
     lookup.find = [](const void* context, SubsystemKey key) noexcept -> void* {
-        // 계층 순서(16.3절): GameInstance Subsystem → EngineSubsystem. 각 계층의 Base 포인터를
-        // 돌려주고 타입 도우미(GetGameInstanceSubsystem·GetEngineSubsystem)가 되돌린다. 키는
-        // 타입마다 하나라 다른 계층과 겹치지 않는다.
+        // 계층 순서(16.3절·16.7절): GameInstance Subsystem → GameInstance 계약 키(액션 이름 사전) →
+        // Engine(EngineSubsystem과 그 계약 키). Subsystem은 각 계층의 Base 포인터를 돌려주고 타입
+        // 도우미(GetGameInstanceSubsystem·GetEngineSubsystem)가 되돌린다. 계약 키는 그 키 타입
+        // 포인터다(사전은 const로 읽는다). 키는 타입마다 하나라 다른 계층과 겹치지 않는다.
         const auto& services = *static_cast<const detail::GameInstanceServices*>(context);
         if (services.visible) {
             if (GameInstanceSubsystem* found = services.subsystems.Find(key)) {
                 return found;
             }
+
+            if (key == SubsystemKeyOf<input::ActionNameDictionary>()) {
+                return const_cast<input::ActionNameDictionary*>(&services.actionNames);
+            }
         }
 
-        return services.engine->FindSubsystem(key);
+        return services.engine->FindOuterObject(key);
     };
     return lookup;
 }

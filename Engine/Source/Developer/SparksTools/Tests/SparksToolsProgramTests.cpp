@@ -271,6 +271,35 @@ TEST(SparksTools_BuildProgramNeedsOutInsideListFolder) {
     }
 }
 
+// Windows에서는 대소문자·구분자만 다른 같은 폴더가 목록 폴더다(리뷰 nit — 호출자마다 표기가 다를 수
+// 있다). 목록의 file은 `--out` 표기를 따른다.
+TEST(SparksTools_BuildProgramFolderIgnoresCaseOnWindows) {
+    if (Path::HostStyle() != PathStyle::Windows) {
+        return;
+    }
+
+    SystemAllocator allocator;
+    {
+        TempFolder temp(allocator);
+        REQUIRE(ProgramWriteSources(temp));
+        const String source = temp.PathOf("Src");
+        const String out = temp.PathOf("Out");
+        String program = temp.PathOf("Program.sparkprogram.json");
+        program.ToLowerAscii();
+        REQUIRE(program.TryReplace("/", "\\", StringComparison::CaseSensitive));
+        const StringView arguments[] = {"build",     "--out",        out.View(),
+                                        "--program", program.View(), source.View()};
+        BufferOutput output(allocator);
+        CHECK(ProgramRun(allocator, arguments, output) == ExitSuccess);
+        CHECK(output.error.IsEmpty());
+        Array<uint8> bytes(allocator);
+        REQUIRE(ProgramReadBytes(program.View(), bytes));
+        const StringView list(reinterpret_cast<const char*>(bytes.Data()), bytes.Size());
+        // file 값만 `Out/Game/`으로 시작한다(package·path에는 `Out/`이 없다).
+        CHECK(list.Contains("\"Out/Game/", StringComparison::CaseSensitive));
+    }
+}
+
 TEST(SparksTools_BuildWritesProgramList) {
     SystemAllocator allocator;
     {

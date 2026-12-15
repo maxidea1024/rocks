@@ -435,7 +435,10 @@ TEST(ScriptWorld_ReloadRevisionInWorld) {
     Logs logs;
     Fixture fixture;
     REQUIRE(fixture.prepared);
+    // runtime이 없으면 옛 bytecode를 쥘 곳이 없다(34장 e3-D10).
+    CHECK(!fixture.session.HoldsReplacedBytecode());
     REQUIRE(fixture.Open());
+    CHECK(!fixture.session.HoldsReplacedBytecode());
     World& world = *fixture.world;
     auto walker = world.SpawnActor(WalkerType);
     REQUIRE(walker);
@@ -451,6 +454,14 @@ TEST(ScriptWorld_ReloadRevisionInWorld) {
     CHECK(fixture.session.LastReload().report.replacedObjects == 1);
     CHECK(fixture.session.LastReload().report.pendingReplacements == 0);
     CHECK(world.Stats().ticks.registered == ticks);
+    {
+        // 옛 revision 보유는 runtime 네 수의 합이다(e3-D10).
+        const ScriptRuntime& runtime = *fixture.session.Runtime();
+        const bool holds = runtime.RetiredModules() != 0 || runtime.RetiredClassRecords() != 0 ||
+                           runtime.RetiredValueRecords() != 0 || runtime.PendingReplacements() != 0;
+        CHECK(fixture.session.HoldsReplacedBytecode() == holds);
+    }
+
     REQUIRE(fixture.Tick());
     CHECK(fixture.StepsAre(walker.Value(), 12));
 

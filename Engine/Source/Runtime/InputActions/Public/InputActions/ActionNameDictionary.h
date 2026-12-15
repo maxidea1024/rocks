@@ -6,6 +6,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <Core/TypeKey.h>
 
 namespace rocks::input {
 
@@ -81,3 +82,8 @@ private:
 };
 
 } // namespace rocks::input
+
+// GameInstance 창이 이 키로 사전을 World 쪽에 내놓는다(Docs/Design/ScriptRuntime/34-EI6e.ko.md e-D3
+// — ScriptInput 창 사전 방식이 찾는다). 모듈 사이에 같은 키를 export한다(World/Subsystem.h
+// SubsystemKeyOf).
+ROCKS_DECLARE_NATIVE_TYPE_KEY(rocks::input::ActionNameDictionary, ROCKS_INPUTACTIONS_API)

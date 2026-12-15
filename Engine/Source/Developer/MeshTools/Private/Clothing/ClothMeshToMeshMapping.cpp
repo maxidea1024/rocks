@@ -6,6 +6,7 @@
 #include <DeterministicMath/DeterministicMath.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothRenderMapping.h>
 #include "ClothMath.h"
+#include "ClothTriangleGrid.h"
 #include "ClothUeAlgo.h"
 
 namespace rocks {
@@ -332,30 +333,6 @@ float ClothMappingDistanceToTriangle(const ClothMappingSource& source, const Vec
     return static_cast<float>(cloth_math::Size(cloth_math::Sub(onTriangle, position)));
 }
 
-// UE GetBestTriangleBaseIndex를 모든 삼각형 오름차순으로 본다(BVH 후보도 같은 최근접을 담는다 —
-// 같은 거리일 때만 다를 수 있다, CXD16). 거리²는 double을 float로 바꿔 엄격히 작을 때 바꾼다.
-usize ClothMappingClosestTriangle(const ClothMappingSource& source, const Vec3& position) noexcept {
-    const Vec3d point = cloth_math::ToDouble(position);
-    float minimumDistanceSq = NumericLimits<float>::Max();
-    usize closest = 0;
-    const usize triangleCount = source.indices.Size() / 3;
-    for (usize triangle = 0; triangle < triangleCount; ++triangle) {
-        const usize baseIndex = triangle * 3;
-        const Vec3d a = cloth_math::ToDouble(source.positions[source.indices[baseIndex]]);
-        const Vec3d b = cloth_math::ToDouble(source.positions[source.indices[baseIndex + 1]]);
-        const Vec3d c = cloth_math::ToDouble(source.positions[source.indices[baseIndex + 2]]);
-        const Vec3d onTriangle = cloth_math::ClosestPointOnTriangleToPoint(point, a, b, c);
-        const float distanceSq =
-            static_cast<float>(cloth_math::SizeSquared(cloth_math::Sub(onTriangle, point)));
-        if (distanceSq < minimumDistanceSq) {
-            minimumDistanceSq = distanceSq;
-            closest = baseIndex;
-        }
-    }
-
-    return closest;
-}
-
 // UE SingleSkinningDataForVertex: 퇴화 삼각형이면 out을 건드리지 않고 거짓.
 bool ClothMappingSingle(const ClothMappingVertex& vertex, const ClothMappingSource& source,
                         usize baseIndex, ClothRenderMapping& out) noexcept {
@@ -387,58 +364,10 @@ bool ClothMappingSingle(const ClothMappingVertex& vertex, const ClothMappingSour
     return true;
 }
 
-// Chaos TAABB::Intersects: 경계 포함(한 축이라도 넘을 때만 배제).
-bool ClothMappingBoxesOverlap(const Vec3d& minA, const Vec3d& maxA, const Vec3d& minB,
-                              const Vec3d& maxB) noexcept {
-    if (maxA.x < minB.x || minA.x > maxB.x) {
-        return false;
-    }
-
-    if (maxA.y < minB.y || minA.y > maxB.y) {
-        return false;
-    }
-
-    return !(maxA.z < minB.z || minA.z > maxB.z);
-}
-
-double ClothMappingMin(double a, double b) noexcept {
-    return a < b ? a : b;
-}
-
-double ClothMappingMax(double a, double b) noexcept {
-    return a > b ? a : b;
-}
-
-// 상자와 겹치는 원천 삼각형 번호를 오름차순으로 candidates에 쓴다(UE BVH.FindAllIntersections의
-// 원소 — 순서는 번호 오름차순, CXD16).
-Result<void> ClothMappingGatherOverlaps(const ClothMappingSource& source, const Vec3d& boxMin,
-                                        const Vec3d& boxMax, Array<int32>& candidates) noexcept {
-    candidates.Clear();
-    const usize triangleCount = source.indices.Size() / 3;
-    for (usize triangle = 0; triangle < triangleCount; ++triangle) {
-        const Vec3d a = cloth_math::ToDouble(source.positions[source.indices[triangle * 3]]);
-        const Vec3d b = cloth_math::ToDouble(source.positions[source.indices[triangle * 3 + 1]]);
-        const Vec3d c = cloth_math::ToDouble(source.positions[source.indices[triangle * 3 + 2]]);
-        const Vec3d triangleMin(ClothMappingMin(ClothMappingMin(a.x, b.x), c.x),
-                                ClothMappingMin(ClothMappingMin(a.y, b.y), c.y),
-                                ClothMappingMin(ClothMappingMin(a.z, b.z), c.z));
-        const Vec3d triangleMax(ClothMappingMax(ClothMappingMax(a.x, b.x), c.x),
-                                ClothMappingMax(ClothMappingMax(a.y, b.y), c.y),
-                                ClothMappingMax(ClothMappingMax(a.z, b.z), c.z));
-        if (ClothMappingBoxesOverlap(triangleMin, triangleMax, boxMin, boxMax)) {
-            if (auto pushed = candidates.TryPushBack(static_cast<int32>(triangle)); !pushed) {
-                return pushed;
-            }
-        }
-    }
-
-    return Result<void>::Success();
-}
-
 // UE FindCandidateTriangles(InTolerance = KINDA_SMALL_NUMBER): 삼각형이 100개를 넘을 때만 후보를
-// 만든다.
-Result<void> ClothMappingCandidates(const ClothMappingSource& source, const Vec3d& point,
-                                    Array<int32>& candidates) noexcept {
+// 만든다. 상자 겹침 원소는 격자가 번호 오름차순으로 준다(UE BVH 원소와 같은 집합 — CXD16·8.12절).
+Result<void> ClothMappingCandidates(const ClothMappingSource& source, ClothTriangleGrid& grid,
+                                    const Vec3d& point, Array<int32>& candidates) noexcept {
     candidates.Clear();
     if (source.indices.Size() / 3 <= ClothBvhTriangleThreshold) {
         return Result<void>::Success();
@@ -447,7 +376,7 @@ Result<void> ClothMappingCandidates(const ClothMappingSource& source, const Vec3
     const double tolerance = static_cast<double>(cloth_math::KindaSmallNumber);
     Vec3d boxMin(point.x - tolerance, point.y - tolerance, point.z - tolerance);
     Vec3d boxMax(point.x + tolerance, point.y + tolerance, point.z + tolerance);
-    if (auto gathered = ClothMappingGatherOverlaps(source, boxMin, boxMax, candidates); !gathered) {
+    if (auto gathered = grid.GatherOverlaps(boxMin, boxMax, candidates); !gathered) {
         return gathered;
     }
 
@@ -466,14 +395,15 @@ Result<void> ClothMappingCandidates(const ClothMappingSource& source, const Vec3
     const double grow = static_cast<double>(closest);
     boxMin = Vec3d(boxMin.x - grow, boxMin.y - grow, boxMin.z - grow);
     boxMax = Vec3d(boxMax.x + grow, boxMax.y + grow, boxMax.z + grow);
-    return ClothMappingGatherOverlaps(source, boxMin, boxMax, candidates);
+    return grid.GatherOverlaps(boxMin, boxMax, candidates);
 }
 
 // UE GetNBestTrianglesBaseIndices<5>: 칸 순서는 최대 heap 배치 그대로다.
 Result<void> ClothMappingNearestTriangles(
-    const ClothMappingSource& source, const Vec3d& point, Array<int32>& candidates,
+    const ClothMappingSource& source, ClothTriangleGrid& grid, const Vec3d& point,
+    Array<int32>& candidates,
     ClothMappingNearTriangle (&nearest)[ClothMappingMultipleInfluences]) noexcept {
-    if (auto gathered = ClothMappingCandidates(source, point, candidates); !gathered) {
+    if (auto gathered = ClothMappingCandidates(source, grid, point, candidates); !gathered) {
         return gathered;
     }
 
@@ -538,12 +468,12 @@ ClothRenderMapping ClothMappingDefaultEntry() noexcept {
 
 // UE MultipleSkinningDataForVertex: 퇴화 삼각형이면 InvalidArgument(CXD15).
 Result<void> ClothMappingMultiple(const ClothMappingVertex& vertex,
-                                  const ClothMappingSource& source, float kernelRadius,
-                                  Array<int32>& candidates,
+                                  const ClothMappingSource& source, ClothTriangleGrid& grid,
+                                  float kernelRadius, Array<int32>& candidates,
                                   Span<ClothRenderMapping> slots) noexcept {
     ClothMappingNearTriangle nearest[ClothMappingMultipleInfluences];
-    if (auto found = ClothMappingNearestTriangles(source, cloth_math::ToDouble(vertex.position),
-                                                  candidates, nearest);
+    if (auto found = ClothMappingNearestTriangles(
+            source, grid, cloth_math::ToDouble(vertex.position), candidates, nearest);
         !found) {
         return found;
     }
@@ -579,6 +509,7 @@ Result<void> ClothMappingMultiple(const ClothMappingVertex& vertex,
 // UE FixZeroWeightVertices: 가중 합이 1e-4 미만인 정점을 영향 하나로 되돌린다. 퇴화면 칸 0을 그대로
 // 두고 참을 돌려준다(Warning).
 bool ClothMappingFixZeroWeights(const ClothMappingInput& input, const ClothMappingSource& source,
+                                ClothTriangleGrid& grid,
                                 Span<ClothRenderMapping> mappings) noexcept {
     bool degenerate = false;
     const usize vertexCount = input.targetPositions.Size();
@@ -598,7 +529,7 @@ bool ClothMappingFixZeroWeights(const ClothMappingInput& input, const ClothMappi
 
         const ClothMappingVertex target = ClothMappingTargetVertex(input, vertex);
         ClothRenderMapping& firstData = mappings[first];
-        const usize closest = ClothMappingClosestTriangle(source, target.position);
+        const usize closest = grid.ClosestTriangle(cloth_math::ToDouble(target.position));
         const uint16 previousFlag = firstData.sourceIndices[3];
         if (!ClothMappingSingle(target, source, closest, firstData)) {
             degenerate = true;
@@ -711,13 +642,9 @@ bool ClothMappingIndicesValid(Span<const uint32> indices, usize vertexCount) noe
 
 } // namespace
 
-Result<ClothMappingOutcome>
-GenerateClothMeshToMeshMappings(const ClothMappingInput& input, Allocator& scratch,
-                                Array<ClothRenderMapping>& out) noexcept {
-    out.Clear();
-    ClothMappingOutcome outcome;
+Result<void> ValidateClothMappingInput(const ClothMappingInput& input) noexcept {
     if (input.sourceIndices.IsEmpty() || input.targetPositions.IsEmpty()) {
-        return Result<ClothMappingOutcome>::Success(outcome);
+        return Result<void>::Success();
     }
 
     const usize targetCount = input.targetPositions.Size();
@@ -731,8 +658,26 @@ GenerateClothMeshToMeshMappings(const ClothMappingInput& input, Allocator& scrat
         !ClothMappingIndicesValid(input.sourceIndices, input.sourcePositions.Size()) ||
         !ClothMappingFinite(input.targetPositions) || !ClothMappingFinite(input.targetNormals) ||
         !ClothMappingFinite(input.targetTangents) || !ClothMappingFinite(input.sourcePositions)) {
-        return Result<ClothMappingOutcome>::Failure(ErrorCode::InvalidArgument);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
+
+    return Result<void>::Success();
+}
+
+Result<ClothMappingOutcome>
+GenerateClothMeshToMeshMappings(const ClothMappingInput& input, Allocator& scratch,
+                                Array<ClothRenderMapping>& out) noexcept {
+    out.Clear();
+    ClothMappingOutcome outcome;
+    if (input.sourceIndices.IsEmpty() || input.targetPositions.IsEmpty()) {
+        return Result<ClothMappingOutcome>::Success(outcome);
+    }
+
+    if (auto valid = ValidateClothMappingInput(input); !valid) {
+        return Result<ClothMappingOutcome>::Failure(valid.Error());
+    }
+
+    const usize targetCount = input.targetPositions.Size();
 
     Array<Vec3> averagedNormals(scratch);
     if (auto averaged = ClothMappingAveragedNormals(input.sourcePositions, input.sourceIndices,
@@ -745,6 +690,11 @@ GenerateClothMeshToMeshMappings(const ClothMappingInput& input, Allocator& scrat
     source.positions = input.sourcePositions;
     source.indices = input.sourceIndices;
     source.normals = averagedNormals.View();
+    // 가까운 삼각형·후보 상자 탐색 격자다(전수와 같은 결과 — 8.12절).
+    ClothTriangleGrid grid(scratch);
+    if (auto built = grid.Build(input.sourcePositions, input.sourceIndices); !built) {
+        return Result<ClothMappingOutcome>::Failure(built.Error());
+    }
 
     if (input.multipleInfluences) {
         if (auto resized = out.TryResize(targetCount * ClothMappingMultipleInfluences); !resized) {
@@ -756,14 +706,14 @@ GenerateClothMeshToMeshMappings(const ClothMappingInput& input, Allocator& scrat
             const ClothMappingVertex target = ClothMappingTargetVertex(input, vertex);
             Span<ClothRenderMapping> slots = out.View().Slice(
                 vertex * ClothMappingMultipleInfluences, ClothMappingMultipleInfluences);
-            if (auto mapped =
-                    ClothMappingMultiple(target, source, input.kernelRadius, candidates, slots);
+            if (auto mapped = ClothMappingMultiple(target, source, grid, input.kernelRadius,
+                                                   candidates, slots);
                 !mapped) {
                 return Result<ClothMappingOutcome>::Failure(mapped.Error());
             }
         }
 
-        outcome.degenerate = ClothMappingFixZeroWeights(input, source, out.View());
+        outcome.degenerate = ClothMappingFixZeroWeights(input, source, grid, out.View());
     } else {
         if (auto resized = out.TryResize(targetCount); !resized) {
             return Result<ClothMappingOutcome>::Failure(resized.Error());
@@ -772,7 +722,7 @@ GenerateClothMeshToMeshMappings(const ClothMappingInput& input, Allocator& scrat
         for (usize vertex = 0; vertex < targetCount; ++vertex) {
             out[vertex] = ClothRenderMapping{};
             const ClothMappingVertex target = ClothMappingTargetVertex(input, vertex);
-            const usize closest = ClothMappingClosestTriangle(source, target.position);
+            const usize closest = grid.ClosestTriangle(cloth_math::ToDouble(target.position));
             if (!ClothMappingSingle(target, source, closest, out[vertex])) {
                 outcome.degenerate = true;
             }

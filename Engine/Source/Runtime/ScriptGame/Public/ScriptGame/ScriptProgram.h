@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
@@ -20,12 +21,19 @@ namespace rocks {
 // 준다. 모듈은 이 객체가 소유한다: session·runtime이 모듈을 쥐는 동안 살아 있어야 한다.
 //
 // 사용 예(게임 프로그램 적재 — 묶음 순으로 session에 더한다):
+//
 //   StringBuilder<256> reason(allocator);
-//   auto program = ScriptProgram::Load(platform::PhysicalFileSystem(), listPath, allocator,
-//   reason); if (!program) { /* reason: 영어 한 줄 */ } for (usize at = 0; at <
-//   program.Value()->GroupCount(); ++at) {
-//       (void)session.AddModules(program.Value()->Group(at), reason);
+//   auto program =
+//       ScriptProgram::Load(platform::PhysicalFileSystem(), listPath, reason);
+//   if (!program) {
+//       // reason: 영어 한 줄
 //   }
+//   const ScriptProgram& loaded = *program.Value();
+//   for (usize at = 0; at < loaded.GroupCount(); ++at) {
+//       (void)session.AddModules(loaded.Group(at), reason);
+//   }
+//
+// 저장소는 ScriptGame 모듈의 기본 allocator다(allocator 인자를 받지 않는다).
 //
 // 읽는 동안 목록과 모듈 파일은 바뀌면 안 된다: 읽은 모듈 byte의 BLAKE3가 목록의 `fileHash`와
 // 다르거나 모듈 파일이 없으면 섞인 읽기(Busy)다 — 다음 저장이 목록을 다시 맞추므로 다시 해 볼 수
@@ -37,15 +45,15 @@ public:
     //   - 목록 없음 NotFound, 읽기 실패는 그 원인(FileErrorCode).
     //   - 목록 16 MiB 초과·JSON 아님·형식 위반(항목 키·`fileHash` 소문자 hex 64자·`file` 상대
     //     경로·같은 `path` 둘·떨어진 `cycle`) CorruptData, `format`이 1이 아니면 Unsupported.
-    //   - 모듈 파일 없음·`fileHash`와 다른 byte(섞인 읽기) Busy, 64 MiB 초과·`.sparkc` 거부·
+    //   - 모듈 파일 없음(섞인 읽기이거나 덜 복사된 출력)·`fileHash`와 다른 byte(섞인 읽기) Busy, 64
+    //   MiB 초과·`.sparkc` 거부·
     //     목록 `path`와 다른 모듈 경로 CorruptData, 읽기 실패는 그 원인.
     //   - 할당 실패 OutOfMemory.
-    static Result<UniquePtr<ScriptProgram>> Load(platform::FileSystem& files,
-                                                 StringView programFile, Allocator& allocator,
-                                                 StringBuilderBase& reason) noexcept;
+    static Result<UniquePtr<ScriptProgram>>
+    Load(platform::FileSystem& files, StringView programFile, StringBuilderBase& reason) noexcept;
 
     // 빈 프로그램이다(모듈 없음 — Load가 채운다).
-    explicit ScriptProgram(Allocator& allocator) noexcept;
+    ScriptProgram() noexcept;
 
     ScriptProgram(const ScriptProgram&) = delete;
     ScriptProgram& operator=(const ScriptProgram&) = delete;
@@ -72,8 +80,24 @@ public:
 
     Span<const sparks::BytecodeModule* const> Group(usize index) const noexcept;
 
+    // previous(앞 세대)에 같은 경로의 모듈이 있고 runtime이 같은 revision으로 보면
+    // (ScriptModuleRevisionChanged가 거짓) 그 객체를 함께 쥐고 이 프로그램의 자리에 쓴다. runtime
+    // reload는 바뀌지 않은 모듈의 지금 객체를 계속 쓰므로, 새 세대가 그 객체를 살려 두어야 앞
+    // 세대를 놓을 수 있다(34장 32.92절 EI6e3b 리뷰 M1). 이 프로그램이 읽은 같은 내용의 객체는
+    // 놓인다. 실패: 할당 실패 OutOfMemory(이 프로그램은 그대로).
+    //
+    // 사용 예:
+    //   (void)next->ShareUnchangedModules(*current);   // RequestReload(next->Modules()) 전에
+    Result<void> ShareUnchangedModules(const ScriptProgram& previous) noexcept;
+
+    // 모든 모듈이다(목록 순 — reload 요청 `ScriptSession::RequestReload`에 그대로 넘긴다).
+    Span<const sparks::BytecodeModule* const> Modules() const noexcept {
+        return pointers_.View();
+    }
+
 private:
-    Array<UniquePtr<sparks::BytecodeModule>> modules_;
+    // 세대 사이에 함께 쥘 수 있다(ShareUnchangedModules).
+    Array<SharedPtr<sparks::BytecodeModule>> modules_;
     Array<const sparks::BytecodeModule*> pointers_; // modules_와 같은 순서(묶음 span)
     Array<String> files_;
     Array<usize> groupEnds_; // 묶음마다 끝 모듈 번호(다음 묶음의 시작)

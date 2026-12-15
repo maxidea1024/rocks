@@ -577,6 +577,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::DirectionalLightComponent::enableLightShaftOcclusion_",
+      "id": "c4229bcc4e084b73a1d65e9f902176e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::DirectionalLightComponent::farShadowCascadeCount_",
       "id": "f1e0f99b9ede407fa499efca7d803694",
       "aliases": [],
@@ -598,6 +605,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::DirectionalLightComponent::lightShaftOverrideDirection_",
+      "id": "978cf24629d84178b79740e6c65ba34e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::DirectionalLightComponent::lightSourceAngle_",
       "id": "50013006e7dc4c049b00387fb1fa0c99",
       "aliases": [],
@@ -607,6 +621,20 @@
       "kind": "field",
       "name": "rocks::DirectionalLightComponent::lightSourceSoftAngle_",
       "id": "c8801cfb5f2942fc8d87d0d7e6f44c75",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DirectionalLightComponent::occlusionDepthRange_",
+      "id": "1bf722d7cd6c4dbca1cd2e494bd6b541",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DirectionalLightComponent::occlusionMaskDarkness_",
+      "id": "3ebf992d5598407e894c4a02400481fd",
       "aliases": [],
       "retired": false
     },
@@ -1102,6 +1130,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LightComponent::bloomMaxBrightness_",
+      "id": "59d3dbc36aa44ddd9c7f8025e82e0d95",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightComponent::bloomScale_",
+      "id": "5492f69f8f58408194762a2dfa07d638",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightComponent::bloomThreshold_",
+      "id": "78753c1e4cca4a8a9525b64b1b5ec51a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightComponent::bloomTint_",
+      "id": "f223c95b614f42e09a0481f0cd82e040",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LightComponent::castTranslucentShadows_",
       "id": "cc9564a4001c4299ab1e7585358bcaad",
       "aliases": [],
@@ -1146,6 +1202,13 @@
       "kind": "field",
       "name": "rocks::LightComponent::disabledBrightness_",
       "id": "906fb35e21114ccfb8bc18ca7a7c018a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightComponent::enableLightShaftBloom_",
+      "id": "fb844f593c87421a985f0d7ec788ea30",
       "aliases": [],
       "retired": false
     },
