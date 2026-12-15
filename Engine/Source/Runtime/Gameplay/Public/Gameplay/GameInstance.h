@@ -247,7 +247,9 @@ public:
     // OpenWorld가 만드는 World에 넣는 바깥 Subsystem 조회 창이다: GameInstance Subsystem →
     // GameInstance 계약 키(`SubsystemKeyOf<input::ActionNameDictionary>()` — ActionNames(), 16.7절)
     // → Engine::FindOuterObject(EngineSubsystem과 그 계약 키) 순이다(16.3절 ERD10). GameInstance
-    // 계층은 GameInstance Subsystem 초기화 뒤부터 정리 전까지 보인다.
+    // 계층은 GameInstance Subsystem 초기화 뒤부터 정리 전까지 보인다. 사전은 창 형식(void*) 때문에
+    // const 없이 나가지만 받는 쪽은 `const input::ActionNameDictionary*`로 읽기만 한다(고치지
+    // 않는다).
     OuterSubsystemLookup SubsystemLookup() const noexcept;
 
 protected:

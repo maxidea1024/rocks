@@ -664,6 +664,14 @@ TEST(ScriptInput_WindowActionsFindTheDictionary) {
     REQUIRE(!reader.IsNull());
     REQUIRE(fixture.Ticks(2));
     CHECK(fixture.JumpIs(reader, JumpValue));
+
+    // session을 닫은 뒤 사전 없는 창의 묶기는 실패하고, 앞 runtime 때의 사전을 남기지 않는다.
+    fixture.Retire();
+    fixture.windowActions = false;
+    fixture.world = fixture.Make(2);
+    REQUIRE(fixture.world);
+    CHECK(!fixture.world->Initialize());
+    CHECK(fixture.bridge.Actions() == nullptr);
 }
 
 // 창에 사전이 없으면 첫 묶기(install)가 NotFound와 원인 문장으로 실패한다(조용히 사전 없는

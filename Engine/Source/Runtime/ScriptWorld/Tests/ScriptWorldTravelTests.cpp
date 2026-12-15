@@ -12,6 +12,7 @@
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/World.h>
+#include <World/WorldCreationPermit.h>
 #include <stdio.h>
 
 // travel 시험이다(Docs/Design/ScriptRuntime/16-EI3g.ko.md 20.1절 g1): `EndWorld(world, Travel)`은
@@ -327,6 +328,58 @@ TEST(ScriptWorld_TravelRefusedWhileDestroyIsDeferred) {
     REQUIRE(fixture.world);
     REQUIRE(fixture.world->Initialize());
     CHECK(fixture.session.BoundWorld() == fixture.world.Get());
+}
+
+// 바깥 생성 허가(LevelPackage 6.7절)로 Shutdown이 Busy인 World는 EndPlay 뒤 상태(Initialized)에
+// 머문다. 그 동안에도 새 World는 미룬 파괴 문장으로 거부되고, 허가를 놓고 끝낸 뒤에는 묶인다(EI6e3a
+// 리뷰 S1).
+TEST(ScriptWorld_TravelRefusedWhileExternalCreationHoldsTheWorld) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    fixture.world = fixture.Make(1);
+    REQUIRE(fixture.world);
+    REQUIRE(fixture.world->Initialize());
+    REQUIRE(fixture.world->BeginPlay());
+    {
+        auto permit = fixture.world->BeginExternalCreation();
+        REQUIRE(permit);
+        REQUIRE(fixture.world->EndPlay(EndPlayReason::LevelTransition));
+        CHECK(fixture.world->Shutdown().Error() == ErrorCode::Busy);
+        CHECK(fixture.world->State() == WorldState::Initialized);
+        CHECK(fixture.world->ShutdownRequested());
+
+        UniquePtr<World> next = fixture.Make(2);
+        REQUIRE(next);
+        CHECK(next->Initialize().Error() == ErrorCode::InvalidArgument);
+        CHECK(fixture.session.BoundWorld() == fixture.world.Get());
+        CHECK(next->Shutdown().IsOk());
+    }
+
+    CHECK(logs.Contains("whose destruction is deferred by an outside hold"));
+    REQUIRE(fixture.TravelOut());
+    fixture.world = fixture.Make(3);
+    REQUIRE(fixture.world);
+    REQUIRE(fixture.world->Initialize());
+    CHECK(fixture.session.BoundWorld() == fixture.world.Get());
+}
+
+// 끝나지 않은 World에 묶인 session은 두 번째 World를 일반 문장(EndWorld를 먼저)으로 거부한다.
+TEST(ScriptWorld_SecondLiveWorldIsRefused) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    fixture.world = fixture.Make(1);
+    REQUIRE(fixture.world);
+    REQUIRE(fixture.world->Initialize());
+    CHECK(!fixture.world->ShutdownRequested());
+    UniquePtr<World> next = fixture.Make(2);
+    REQUIRE(next);
+    CHECK(next->Initialize().Error() == ErrorCode::InvalidArgument);
+    CHECK(next->Shutdown().IsOk());
+    CHECK(logs.Contains("a session serves one World at a time; end the bound World with EndWorld "
+                        "first"));
+    CHECK(!logs.Contains("deferred by an outside hold"));
 }
 
 } // namespace script_world_travel_tests_file

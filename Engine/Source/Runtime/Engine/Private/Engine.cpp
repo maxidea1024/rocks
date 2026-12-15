@@ -882,6 +882,7 @@ Result<World*> Engine::CreateWorld(const WorldCreateDesc& desc) noexcept {
                        world->Name(), ErrorCodeName(finished.Error()));
         }
 
+        // Log::Fatal은 돌아오지 않는다 — 여기 오면 Shutdown이 끝났다.
         NotifyWorldDestroyed(*world);
         return Result<World*>::Failure(initialized.Error());
     }

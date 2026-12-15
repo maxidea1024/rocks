@@ -418,6 +418,8 @@ Result<void> ScriptInputBridge::Install(void* context, ScriptSession& session,
     // 창 사전 방식은 묶는 World의 바깥 창에서 사전을 찾는다(e-D3·e3-D8 — runtime을 새로 만드는
     // 묶기마다). 조용히 사전 없는 runtime을 만들지 않는다.
     if (bridge.windowActions_) {
+        // 앞 runtime 때 찾은 사전은 이 묶기의 창 것이 아닐 수 있다(실패해도 남기지 않는다).
+        bridge.actions_ = nullptr;
         const World* world = session.SettingsWorld();
         void* found = world != nullptr
                           ? world->FindOuterSubsystem(SubsystemKeyOf<input::ActionNameDictionary>())
