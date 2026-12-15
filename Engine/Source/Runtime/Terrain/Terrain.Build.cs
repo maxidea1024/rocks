@@ -8,7 +8,8 @@ using Rocks.Build.Rules;
 // (TerrainComponentGrid) and the World independent height query (TerrainHeightQuery — vertex height, the Chaos triangle
 // interpolation and normal, and the double sided ray cast with component and 4 x 4 quad block height bounds). Stage TN2a adds the
 // paint layer definition asset (TerrainLayerInfo), the project settings (TerrainSettings), the edit layer classes (TerrainEditLayer and
-// its standard, spline and procedural kinds) and the hole layer engine asset id. Generated headers
+// its standard, spline and procedural kinds) and the hole layer engine asset id. Stage TN2b1 adds the actors (TerrainProxy, Terrain,
+// TerrainRegion) and the component (TerrainComponent) with its registration rules. Generated headers
 // are <Terrain/*.generated.h>, module registration is rocks::RegisterTerrainTypes, and the identity spec is Terrain.rocksids.json.
 public sealed class Terrain : EngineModuleRules
 {
@@ -18,8 +19,9 @@ public sealed class Terrain : EngineModuleRules
 
     // Core: containers, results and the byte reader and writer of the edit data format. ObjectRuntime: reflection and the AssetId that
     // names a paint layer. AssetRuntime: the Asset base of TerrainLayerInfo. PhysicsAssets and Texture: the physical material and the
-    // spline falloff modulation texture a layer info references. CoreTypeBindings: reflection of the Name, Guid and LinearColor fields.
-    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "AssetRuntime", "PhysicsAssets", "Texture", "CoreTypeBindings"];
+    // spline falloff modulation texture a layer info references. CoreTypeBindings: reflection of the Name, Guid, LinearColor, IntVec2 and
+    // box fields. World: the Actor and PrimitiveComponent bases of the terrain actors and component.
+    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "AssetRuntime", "PhysicsAssets", "Texture", "CoreTypeBindings", "World"];
 
     // Config: the settings registration of the module object (TerrainSettings). ContentHashing: the engine content hash that picks the
     // usage debug color of a new layer info.

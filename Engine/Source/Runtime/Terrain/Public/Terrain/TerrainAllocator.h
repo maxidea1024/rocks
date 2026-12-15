@@ -9,4 +9,8 @@ namespace rocks {
 // 남은 블록이 있어도 먼저 사라지지 않는다. 스레드 안전하다.
 ROCKS_TERRAIN_API Allocator& TerrainAllocator() noexcept;
 
+// TerrainAllocator의 지금 할당 수·byte다(메모리 보고·누수 확인용). 스레드 안전하다.
+// 예: const uint64 live = TerrainAllocatorStats().liveAllocations;
+ROCKS_TERRAIN_API AllocationStats TerrainAllocatorStats() noexcept;
+
 } // namespace rocks
