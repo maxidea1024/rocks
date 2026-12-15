@@ -14,6 +14,7 @@
 #include <Core/Error.h>
 #include <Core/Math/Transform.h>
 #include <Core/Move.h>
+#include <Object/NativeEditData.h>
 #include <World/World.h>
 
 namespace rocks {

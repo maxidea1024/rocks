@@ -7,13 +7,15 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Meta/Annotations.h>
-#include <Object/NativeEditData.h>
 #include <Terrain/Components/TerrainWeightmapAllocation.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/TerrainSizing.h>
 #include <World/Primitives/PrimitiveComponent.h>
 
 namespace rocks {
+
+class NativeEditDataReader;
+class NativeEditDataWriter;
 
 // 지형 component 하나다(Docs/Design/Terrain 2.3절 표·2.2절 TN2b 세부 — UE ULandscapeComponent,
 // L/Classes/LandscapeComponent.h). TerrainProxy(주인 Terrain 또는 TerrainRegion)의 root 아래
@@ -124,14 +126,15 @@ public:
     // AppendNativeEditData·ApplyNativeEditData가 부른다.
     //
     // 쓰기: 편집 원천을 TerrainEditDataFormat byte 그대로 붙인다. 용도(Undo·Tryout·Duplicate)와
-    // 관계없이 같은 byte이고, 편집 원천이 없으면 아무것도 붙이지 않는다. 오류: TryWrite의 오류
-    // (Validate 실패 InvalidArgument, 할당 OutOfMemory)와 writer의 할당 실패.
+    // 관계없이 같은 byte이고, 편집 원천이 없으면 아무것도 붙이지 않는다. 오류(아무것도 붙이지
+    // 않는다): TryWrite의 오류(Validate 실패 InvalidArgument, uint32를 넘는 항목 수 Overflow,
+    // 할당 OutOfMemory)와 writer의 할당 실패.
     Result<void> WriteNativeEditData(NativeEditDataWriter& out) const noexcept;
 
     // 읽기: 0 byte면 편집 원천을 비우고 성공이다. 아니면 TryRead한 값을 SetEditData로 넣는다.
     // 오류(편집 원천을 비운다 — 형이 정한 빈 상태): TryRead의 오류(손상 CorruptData, 새 판
     // Unsupported, 할당 OutOfMemory)와 SetEditData의 오류(크기가 이 component와 다름
-    // InvalidArgument). 로그는 부르는 쪽이 남긴다. byte는 읽는 동안만 쓴다.
+    // InvalidArgument, 할당 OutOfMemory). 로그는 부르는 쪽이 남긴다. byte는 읽는 동안만 쓴다.
     Result<void> ReadNativeEditData(NativeEditDataReader& in) noexcept;
 #endif
 

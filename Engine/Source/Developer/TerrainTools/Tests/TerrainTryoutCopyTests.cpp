@@ -7,9 +7,12 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../../../Runtime/AssetRuntime/Tests/AssetTestSupport.h"
+#include "../../../Runtime/Terrain/Tests/TerrainWorldTestSupport.h"
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Guid.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/Transform.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
@@ -57,6 +60,8 @@ constexpr uint64 TryoutCopySalt = 2;
 constexpr double TryoutFixedStep = 1.0 / 60.0;
 constexpr double TryoutMaxStep = 0.25;
 constexpr uint32 TryoutMaxSubsteps = 8;
+// 보간 높이와 평면 식 값의 허용 차이(cm — double 반올림)다.
+constexpr double TryoutHeightTolerance = 1e-9;
 
 Guid TryoutGuid() noexcept {
     Guid value;
@@ -74,7 +79,7 @@ struct TryoutTerrainTypes {
             RegisterTerrainTypes(modules).IsOk();
     }
 
-    ~TryoutTerrainTypes() {
+    ~TryoutTerrainTypes() noexcept {
         CHECK(modules.Unregister().IsOk());
         CHECK(names.Shutdown().IsOk());
     }
@@ -165,7 +170,14 @@ bool TryoutBuildLevel(World& edit, ObjectHandle& level, Array<ObjectHandle>& com
                 value.componentSizeQuads = TryoutQuads;
                 value.subsectionSizeQuads = TryoutQuads;
                 value.numSubsections = 1;
-                return value.SetEditData(TryoutEditData(base));
+                if (auto data = value.SetEditData(TryoutEditData(base)); !data) {
+                    return data;
+                }
+
+                // 등록이 맞출 자리에 미리 둔다(맞춤 Warning 없이).
+                return value.SetRelativeTransform(
+                    Transform(Quatd::Identity(),
+                              TerrainComponent::ExpectedRelativeLocation(base, {}), Vec3d::One()));
             });
         if (!set || !components.TryPushBack(added.Value())) {
             return false;
@@ -213,6 +225,7 @@ bool TryoutSameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
 } // namespace
 
 TEST(TerrainTools_TryoutCopyCarriesEditData) {
+    TerrainTestLogs logs;
     TryoutTerrainTypes editTypes;
     REQUIRE(editTypes.registered);
     TryoutTerrainTypes tryoutTypes;
@@ -242,7 +255,7 @@ TEST(TerrainTools_TryoutCopyCarriesEditData) {
     CHECK(adopted.Value().nativeDataError == ErrorCode::None);
     CHECK(adopted.Value().nativeDataNodes == sizeof(TryoutBases) / sizeof(TryoutBases[0]));
 
-    // 편집 원천 byte가 칸마다 같다(편입 전에 읽어 색인이 그 값을 본다).
+    // 편집 원천 byte가 칸마다 같다(색인에 든 component가 복제한 편집 원천을 갖는다).
     Array<uint8> original(editTypes.allocator);
     Array<uint8> copied(tryoutTypes.allocator);
     for (const IntVec2 base : TryoutBases) {
@@ -252,7 +265,8 @@ TEST(TerrainTools_TryoutCopyCarriesEditData) {
         CHECK(TryoutSameBytes(original.View(), copied.View()));
     }
 
-    // Tryout World 높이 질의가 편집 World와 같다.
+    // Tryout World 높이 질의가 편집 World와 같고 평면 식의 값이다(병합 높이가 x·y에 선형이라
+    // 삼각형 보간도 같은 식이다).
     TerrainWorldSubsystem* editIndex = edit->GetSubsystem<TerrainWorldSubsystem>();
     TerrainWorldSubsystem* tryoutIndex = tryout->GetSubsystem<TerrainWorldSubsystem>();
     REQUIRE(editIndex != nullptr);
@@ -265,8 +279,13 @@ TEST(TerrainTools_TryoutCopyCarriesEditData) {
         REQUIRE(expected.HasValue());
         REQUIRE(actual.HasValue());
         CHECK(*actual == *expected);
+        const double analytic =
+            (sample[0] * TryoutSlopeX + sample[1] * TryoutSlopeY) * TerrainHeightCodec::HeightScale;
+        CHECK(math::Abs(*actual - analytic) <= TryoutHeightTolerance);
     }
 
+    CHECK(logs.Errors() == 0);
+    CHECK(logs.Warnings() == 0);
     REQUIRE(tryout->Shutdown());
     REQUIRE(edit->Shutdown());
 }
