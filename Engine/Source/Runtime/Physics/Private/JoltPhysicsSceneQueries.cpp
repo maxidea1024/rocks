@@ -1148,98 +1148,6 @@ Result<bool> JoltPhysicsScene::OverlapShape(const Vec3d& position, const Quatd& 
     });
 }
 
-namespace {
-
-// 가장 깊은 겹침 하나를 고른다(ComputePenetration — 7.1.13절). 같은 깊이면 먼저 온 것이다.
-class DeepestCollideCollector final : public JPH::CollideShapeCollector {
-public:
-    void AddHit(const JPH::CollideShapeResult& result) override {
-        if (!found || result.mPenetrationDepth > depth) {
-            found = true;
-            depth = result.mPenetrationDepth;
-            axis = result.mPenetrationAxis;
-        }
-    }
-
-    bool found = false;
-    float depth = 0.0f;
-    JPH::Vec3 axis = JPH::Vec3::sZero();
-};
-
-// 대상 body의 단순 역할 잎만 통과시킨다(MTD — UE OverlapTest의 bTraceComplex 거짓, 7.1.29절
-// PH6d2). 표지 없는 형상(compound·감싸기)은 통과다.
-class SimpleRoleShapeFilter final : public JPH::ShapeFilter {
-public:
-    bool ShouldCollide(const JPH::Shape* shape2, const JPH::SubShapeID&) const override {
-        ElementTag tag;
-        return !UnpackElementUserData(shape2->GetUserData(), tag) || tag.simpleQuery;
-    }
-
-    bool ShouldCollide(const JPH::Shape*, const JPH::SubShapeID&, const JPH::Shape* shape2,
-                       const JPH::SubShapeID& subShape2) const override {
-        return ShouldCollide(shape2, subShape2);
-    }
-};
-
-} // namespace
-
-bool JoltPhysicsScene::ComputePenetration(PhysicsBodyHandle body, const CollisionShape& shape,
-                                          const Vec3d& position, const Quatd& rotation,
-                                          MtdResult& out) const noexcept {
-    AssertNotStepping();
-    const BodySlot* slot = FindSlot(body);
-    if (slot == nullptr || shape.kind == CollisionShapeKind::Line || !math::IsFinite(position.x) ||
-        !math::IsFinite(position.y) || !math::IsFinite(position.z)) {
-        return false;
-    }
-
-    auto unit = rotation.TryNormalize();
-    if (!unit) {
-        return false;
-    }
-
-    // body의 형상·자세다(UE FBodyInstance::OverlapTest — 이 body 하나만 본다).
-    JPH::TransformedShape target;
-    {
-        JPH::BodyLockRead lock(system_.GetBodyLockInterface(), slot->body);
-        if (!lock.Succeeded()) {
-            return false;
-        }
-
-        target = lock.GetBody().GetTransformedShape();
-    }
-
-    auto found = WithJoltQueryShape(shape, [&](const JPH::Shape& joltShape) noexcept {
-        const JPH::RVec3 base = ToJoltPosition(position);
-        const JPH::RMat44 transform =
-            JPH::RMat44::sRotationTranslation(ToJoltRotation(unit.Value()), base);
-        // 닿기만 한 형상(깊이 0)도 겹침이다(분리 거리 0 — overlap 질의와 같다). 삼각형 뒷면도
-        // 본다(UE OverlapQuery — 7.1.29절 PH6d2).
-        JPH::CollideShapeSettings settings;
-        settings.mMaxSeparationDistance = 0.0f;
-        settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
-        // 원소 질의 켬은 보지 않고 단순 역할 잎만 쓴다(UE Overlap_Geom은 대상 body의 단순 표지
-        // 형상을 모두 쓴다 — PhysInterface_Chaos.cpp:1137-1146, 7.1.29절 PH6d2).
-        DeepestCollideCollector collector;
-        const SimpleRoleShapeFilter simpleOnly;
-        target.CollideShape(&joltShape, JPH::Vec3::sReplicate(1.0f),
-                            transform.PreTranslated(joltShape.GetCenterOfMass()), settings, base,
-                            collector, simpleOnly);
-        if (!collector.found) {
-            return Result<bool>::Success(false);
-        }
-
-        // Jolt 축은 body(shape 2)를 밀어낼 방향이라 질의 형상은 반대로 간다. 축이 0·비유한이면
-        // (중심이 겹침) sweep 시작 겹침 hit와 같이 +Z다(MakeShapeHit — UE MTD 없음의 막음 법선).
-        const float axisLength = collector.axis.Length();
-        const bool hasAxis = axisLength > 0.0f && math::IsFinite(axisLength);
-        out.direction = hasAxis ? FromJoltNormal(-collector.axis / axisLength) : Vec3d::Up();
-        out.distance = math::Max(FromJoltLength(collector.depth), 0.0);
-        return Result<bool>::Success(true);
-    });
-    return found && found.Value();
-}
-
 Result<bool> JoltPhysicsScene::OverlapBody(PhysicsBodyHandle body, ObjectHandle part,
                                            const Vec3d& position, const Quatd& rotation,
                                            const QueryFilter& filter, const QueryParams& params,
@@ -1255,19 +1163,9 @@ Result<bool> JoltPhysicsScene::OverlapBody(PhysicsBodyHandle body, ObjectHandle 
         return Result<bool>::Failure(unit.Error());
     }
 
-    // 부분(null = 루트 자신)을 찾는다.
-    usize partIndex = 0;
-    if (!part.IsNull()) {
-        partIndex = IndexNone;
-        for (usize index = 0; index < slot->parts.Size(); ++index) {
-            if (slot->parts[index].component == part) {
-                partIndex = index;
-            }
-        }
-
-        if (partIndex == IndexNone) {
-            return Result<bool>::Failure(ErrorCode::StaleHandle);
-        }
+    const usize partIndex = QueryPartIndex(*slot, part);
+    if (partIndex == IndexNone) {
+        return Result<bool>::Failure(ErrorCode::StaleHandle);
     }
 
     // UE ComponentOverlapMulti: 그 부분 컴포넌트만 뺀다. 그 부분의 원소만 쓴다(UE

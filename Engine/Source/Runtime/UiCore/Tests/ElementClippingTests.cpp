@@ -19,6 +19,8 @@
 //   - OnDemand는 1 넘는 넘침만 자르고, 판정은 로컬 배치 단위다. 배치를 다시 하면 그리기 clip과
 //     두 hit 경로가 함께 바뀐다.
 //   - CacheRoot 부분 재기록은 회전한 장벽 zone을 그대로 옮긴다.
+//   - 기록을 다른 목록에 붙일 때(48.2.3절) 교차 없는 clip 아래 기록은 받는 쪽 장벽만 입고, 표시가
+//     받는 쪽 값으로 이어진다. LocalPaintCache와 CacheRoot를 거쳐도 직접 그린 것과 같다.
 
 namespace rocks::ui {
 
@@ -121,6 +123,24 @@ public:
 
         return Result<void>::Success();
     }
+};
+
+// 자기 하위 트리를 지역 cache로 기록하는 요소다(Element::LocalPaintCache).
+class ClippingCacheProbe final : public Element {
+    ROCKS_UI_ELEMENT(ClippingCacheProbe, Element)
+
+public:
+    explicit ClippingCacheProbe(Allocator& allocator) noexcept
+        : Element(allocator), cache_(allocator) {
+    }
+
+protected:
+    CacheRoot* LocalPaintCache() const noexcept override {
+        return &cache_;
+    }
+
+private:
+    mutable CacheRoot cache_;
 };
 
 // 보호된 WrapAttachedChild를 시험에서 부르는 요소다.
@@ -578,6 +598,128 @@ TEST(UiCore_CacheRootRefreshKeepsTheBarrierZoneUnderClipWithoutIntersecting) {
     escaping.Value()->InvalidatePaint();
     CHECK(keepsBarrier());
     CHECK(!cache.LastUpdate().rebuilt);
+}
+
+// 기록 안 W(교차 없음) → K(always) → T는 "장벽만"이다. 다른 목록에 붙이면 받는 쪽 보통 clip은
+// 입지 않고 받는 쪽 장벽과만 교차한다. 표시는 받는 쪽 장벽의 값으로 바뀌고, 장벽이 없으면 그대로다.
+// "다 입힘" 기록은 받는 쪽 clip을 다 입고 받는 쪽 상태의 값을 받는다(48.2.3절).
+TEST(UiCore_AppendedRecordsUnderClipWithoutIntersectingTakeOnlyTheBarrier) {
+    SystemAllocator allocator;
+    PaintList::ClipOptions escape;
+    escape.intersect = false;
+    PaintList::ClipOptions barrier;
+    barrier.always = true;
+    const Geometry target = At({110, 110}, {30, 30});
+
+    PaintList recorded(allocator);
+    REQUIRE(recorded.PushClip(At({80, 80}, {60, 60}), escape));
+    REQUIRE(recorded.PushClip(At({90, 90}, {60, 60}), barrier));
+    REQUIRE(recorded.TryAddBox({target, White, 0}));
+    recorded.PopClip();
+    recorded.PopClip();
+    REQUIRE(recorded.PushClip(At({0, 0}, {120, 120})));
+    REQUIRE(recorded.TryAddBox({target, White, 0}));
+    recorded.PopClip();
+    REQUIRE(recorded.Boxes().Size() == 2);
+    CHECK(recorded.Boxes()[0].outerBarrierOnly);
+    CHECK(recorded.Boxes()[0].clip == Rect({90, 90}, {140, 140}));
+    CHECK(!recorded.Boxes()[1].outerBarrierOnly);
+
+    // 받는 쪽: 보통 clip만 있다 — "장벽만" 기록은 자르지 않고 표시를 지킨다.
+    PaintList plain(allocator);
+    REQUIRE(plain.PushClip(At({0, 0}, {100, 100})));
+    REQUIRE(plain.TryAppendRecorded(recorded.Boxes(), recorded.Pools()));
+    REQUIRE(plain.Boxes().Size() == 2);
+    CHECK(plain.Boxes()[0].clip == Rect({90, 90}, {140, 140}));
+    CHECK(plain.Boxes()[0].outerBarrierOnly);
+    CHECK(plain.Boxes()[1].clip == Rect({0, 0}, {100, 100}));
+    CHECK(!plain.Boxes()[1].outerBarrierOnly);
+
+    // 받는 쪽: always 아래 보통 clip — 장벽과만 교차하고 표시는 장벽의 값(다 입힘)이다.
+    PaintList walled(allocator);
+    REQUIRE(walled.PushClip(At({0, 0}, {130, 130}), barrier));
+    REQUIRE(walled.PushClip(At({0, 0}, {100, 100})));
+    REQUIRE(walled.TryAppendRecorded(recorded.Boxes(), recorded.Pools()));
+    CHECK(walled.Boxes()[0].clip == Rect({90, 90}, {130, 130}));
+    CHECK(!walled.Boxes()[0].outerBarrierOnly);
+
+    // 받는 쪽: 장벽 없는 교차 없는 clip 아래 — "다 입힘" 기록도 받는 쪽 값(장벽만)을 받는다.
+    PaintList escaping(allocator);
+    REQUIRE(escaping.PushClip(At({50, 50}, {150, 150}), escape));
+    REQUIRE(escaping.PushClip(At({0, 0}, {100, 100})));
+    REQUIRE(escaping.TryAppendRecorded(recorded.Boxes(), recorded.Pools()));
+    CHECK(escaping.Boxes()[0].clip == Rect({90, 90}, {140, 140}));
+    CHECK(escaping.Boxes()[0].outerBarrierOnly);
+    CHECK(escaping.Boxes()[1].clip == Rect({50, 50}, {100, 100}));
+    CHECK(escaping.Boxes()[1].outerBarrierOnly);
+
+    // 받는 쪽 장벽이 회전한 zone이면 "장벽만" 기록은 그 zone 목록을 물려받는다.
+    const Geometry rotated = Geometry::Root({200, 60}, {Cosine, Sine, -Sine, Cosine, 60, 40});
+    PaintList turned(allocator);
+    REQUIRE(turned.PushClip(rotated, barrier));
+    REQUIRE(turned.PushClip(At({0, 0}, {100, 100})));
+    REQUIRE(turned.TryAppendRecorded(recorded.Boxes(), recorded.Pools()));
+    const PaintBox& zoned = turned.Boxes()[0];
+    REQUIRE(zoned.clipZoneCount == 1);
+    CHECK(turned.ClipZones()[zoned.clipZoneFirst] == ZoneOf(rotated));
+    const Box2<float> rotatedBounds = ZoneOf(rotated).Bounds();
+    CHECK(zoned.clip == Rect(ComponentMax(Vec2{90, 90}, rotatedBounds.min),
+                             ComponentMin(Vec2{140, 140}, rotatedBounds.max)));
+}
+
+// LocalPaintCache로 기록한 W → K → T도 받는 쪽 스크롤 clip을 입지 않는다. 창 위 always 조상이
+// 있으면 그것과는 교차한다. 창 CacheRoot로 기록해도(그 안에서는 지역 cache 없이 직접 기록한다 —
+// 다시 쓰는 판, 부분 재기록 포함) 같다.
+TEST(UiCore_LocalPaintCacheKeepsClipWithoutIntersectingOutsideTheReceiverClip) {
+    SystemAllocator allocator;
+    for (const bool walled : {false, true}) {
+        auto root = MakeWindow(allocator);
+        REQUIRE(root);
+        Element* parent = root.Value().Get();
+        SharedPtr<Element> wall;
+        if (walled) {
+            auto made = AddTo<Element>(allocator, *parent, At({0, 0}, {130, 130}),
+                                       ElementClipping::ClipToBoundsAlways);
+            REQUIRE(made);
+            wall = made.Value();
+            parent = wall.Get();
+        }
+
+        auto scroll = AddTo<Element>(allocator, *parent, At({0, 0}, {100, 100}),
+                                     ElementClipping::ClipToBounds);
+        REQUIRE(scroll);
+        auto cached = AddTo<ClippingCacheProbe>(allocator, *scroll.Value(), At({0, 0}, {100, 100}));
+        REQUIRE(cached);
+        auto escaping = AddTo<Element>(allocator, *cached.Value(), At({80, 80}, {60, 60}),
+                                       ElementClipping::ClipToBoundsWithoutIntersecting);
+        REQUIRE(escaping);
+        auto keep = AddTo<Element>(allocator, *escaping.Value(), At({90, 90}, {60, 60}),
+                                   ElementClipping::ClipToBoundsAlways);
+        REQUIRE(keep);
+        auto probe = AddTo<ClipBoxProbe>(allocator, *keep.Value(), At({110, 110}, {30, 30}));
+        REQUIRE(probe);
+        const Box2<float> expected =
+            walled ? Rect({90, 90}, {130, 130}) : Rect({90, 90}, {140, 140});
+
+        PaintList list(allocator);
+        REQUIRE(root.Value()->Paint(list, 0));
+        const PaintBox* box = FirstBox(list);
+        REQUIRE(box && box->hasClip);
+        CHECK(box->clip == expected);
+        CHECK(box->outerBarrierOnly == !walled);
+        CHECK(HitBoth(allocator, root.Value(), {120, 120}) == probe.Value().Get());
+
+        CacheRoot cache(allocator);
+        const auto assembled = [&]() noexcept {
+            return cache.Update(*root.Value(), 0) && cache.List().Boxes().Size() == 1 &&
+                   cache.List().Boxes()[0].clip == expected;
+        };
+        CHECK(assembled());
+        CHECK(assembled());
+        probe.Value()->InvalidatePaint();
+        CHECK(assembled());
+        CHECK(!cache.LastUpdate().rebuilt);
+    }
 }
 
 } // namespace element_clipping_tests_file

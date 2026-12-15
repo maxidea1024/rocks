@@ -212,6 +212,9 @@ public:
                                    double& goalHalfHeight) const noexcept;
 
 protected:
+    // 재생성 뒤 반사 밖 native handle을 새 객체로 옮긴다(Docs/Design/EngineRuntime 41장).
+    uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
+
     // --- 사용자 hook ---
     virtual void OnPossessed(ObjectHandle) noexcept {
     }

@@ -53,3 +53,11 @@ Gameplay `Tests/RegenerationHandleTests.cpp`(World `RemapRegeneratedHandles`에 
 - BehaviorTree: 도는 중 blackboard 재생성 Warning 한 번, 서 있으면 Warning 없음. Blackboard `brain_`.
 - NavLinkCustomComponent `movingAgents_`.
 - LocalPlayer listener: GameInstance World 붙이기 뒤 `owner_`·`playerController_`가 옮고, 떼면 listener가 없다(`RemoveRegenerationHandleListener` NotFound).
+
+### 41.5 구현 반영(2026-12-15)
+
+- 재정의는 모듈마다 한 파일이다: Gameplay `Private/RegenerationHandles.cpp`(Controller·Pawn·GameState·PlayerState·GameDirector·PlayerController·CameraDirector·AiController·PathFollowingComponent·PawnMovementComponent·CharacterMovementComponent), Ai `Private/RegenerationHandles.cpp`(BehaviorTreeComponent·BlackboardComponent), Navigation `NavLinkCustomComponent.cpp`. 선언은 각 클래스의 protected 구역이다.
+- PathFollowing의 구독 코드는 `SubscribeActorHit(pawn)`로 떼어 `UpdateMovementComponent`와 재정의가 같이 쓴다.
+- CMC는 기반(MovementComponent `RetargetForRegeneration`)이 갱신 대상을 옮긴 뒤 touch 구독을 `SubscribeCapsuleTouch`로 다시 걸고, base 간선은 `RemoveBaseTickPrerequisites` → `AddBaseTickPrerequisites`(움직이는 base만)다.
+- GameInstance는 `OpenWorldNow`가 현재 World를 정할 때 `AttachRegenerationListener`, 열기 실패 되돌림·`CloseCurrentWorld`에서 `DetachRegenerationListener`(실패는 Warning — 붙이기 실패 뒤 떼기의 NotFound는 조용하다).
+- 시험: Gameplay `Tests/RegenerationHandleTests.cpp` 3개(Controller·Pawn·PathFollowing 구독, LocalPlayer listener, CMC touch 구독·base), Ai `Tests/AiRegenerationHandleTests.cpp` 1개(blackboard·brain, 서 있는 트리 Warning 없음). 도는 트리의 Warning·NavLinkCustomComponent `movingAgents_` 원소 교체는 코드 리뷰로 본다(값 교체 반복이다).

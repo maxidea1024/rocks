@@ -48,6 +48,11 @@ struct PaintBox {
     // [clipZoneFirst, clipZoneFirst + clipZoneCount)이고, 0개면 clip 상자(scissor)만 쓴다.
     uint32 clipZoneFirst = 0;
     uint32 clipZoneCount = 0;
+    // 바깥 범위다(Docs/Design/UiToolkit 48.2.3절). 이 기록을 다른 목록에 붙일 때(TryAppendRecorded)
+    // 참이면 받는 쪽 장벽(가장 가까운 always clip)만 입고, 거짓이면 받는 쪽 clip을 다 입는다.
+    // 기록할 때 그 목록의 현재 clip 상태 값을 가져간다(교차 없는 clip 아래면 참 — 직접 정하지
+    // 않는다).
+    bool outerBarrierOnly = false;
     SlotHandle resource{};
     Vec2 uvStart{};
     Vec2 uvEnd{1, 1};
@@ -290,7 +295,9 @@ public:
     Span<const GlassPaint> Glass() const noexcept;
     // 이 목록의 점·유리·zone 풀이다(TryAppendRecorded에 기록과 함께 넘긴다).
     PaintRecordPools Pools() const noexcept;
-    // 이미 잘린 목록을 현재 clip과 교차시켜 원래 그리기 순서대로 붙인다. 선·삼각형·유리 기록이
+    // 이미 잘린 목록을 현재 clip과 교차시켜 원래 그리기 순서대로 붙인다. 바깥 범위가 "장벽만"인
+    // 기록(PaintBox::outerBarrierOnly — 교차 없는 clip 아래)은 현재 clip 대신 현재 장벽과만
+    // 교차한다(48.2.3절). 선·삼각형·유리 기록이
     // 있으면 pools는 그 기록을 만든 목록의 풀이다(점·유리 값을 이 목록 풀로 옮기고 위치를 다시
     // 맞춘다 — 범위를 벗어나면 InvalidArgument). 유리 값의 opacity에는 지금 불투명도를 곱한다.
     // stencil clip 기록의 zone은 pools.clipZones에서 이 목록 풀로 옮긴다. 현재 clip이 zone 목록이면

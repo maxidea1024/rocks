@@ -2,7 +2,7 @@
 // PH9e2c — UE UpdateKinematicBonesToAnim의 per-poly 갈래): 애니메이션 평가 뒤 원천 정점을 지금
 // pose로 skinning해 형상을 바꾸고(trace hit가 뼈를 따라감), 컴포넌트 이동은 형상 그대로 body
 // transform만 옮긴다(teleport 값은 그대로 — ResetPhysics도 순간이동). SkipAllBones는 갱신하지
-// 않고, 렌더 상태 없는 World·Static 컴포넌트에서도 갱신하며, scale을 바꿔도 생성 scale을 쓴다(다시
+// 않고, 렌더 장면 없는 World·Static 컴포넌트에서도 갱신하며, scale을 바꿔도 생성 scale을 쓴다(다시
 // 만들면 새 scale). 뼈 회전·나눈 가중치를 따르고, 갱신 실패는 이전 형상을 두고 Warning
 // PerPolySkinningFailed를 연속 실패마다 한 번 낸다.
 #include "SkeletalMeshPerPolyTestSupport.h"
@@ -11,6 +11,7 @@
 #include <World/Physics/HitResult.h>
 #include <World/Physics/QueryFilter.h>
 #include <World/WorldLog.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 namespace rocks::test::skeletal_mesh_per_poly_skinning_tests_file {
 
@@ -160,14 +161,15 @@ void PoseAt(Ragdoll& rig, ObjectHandle mesh, float seconds) noexcept {
 } // namespace
 
 // 9.9.1절 PH9e2c: 처음 형상은 쉬는 자세이고, 애니메이션 평가 뒤 갱신이 형상을 지금 pose로 맞춘다.
-// 뼈가 움직이면 trace hit 자리가 따라가고 body transform은 그대로다. 렌더 상태가 없어도 한다.
+// 뼈가 움직이면 trace hit 자리가 따라가고 body transform은 그대로다. 렌더 장면이 없어도 한다
+// (RS12d2b부터 skinned 컴포넌트는 render 상태를 늘 갖고, 장면이 없으면 프리미티브만 넣지 않는다).
 TEST(SkeletalPerPoly_SkinningFollowsPose) {
     Ragdoll rig;
     REQUIRE(rig.ready);
     const ObjectHandle mesh = SpawnAnimatedPerPoly(rig, HalfClipSeconds);
     REQUIRE(!mesh.IsNull());
     rig.Inspect(mesh, [](SkeletalMeshComponent& component) noexcept {
-        CHECK(!component.HasSystemState(SystemStateKind::Render));
+        CHECK(component.GetWorld().GetSubsystem<RenderSceneSubsystem>() == nullptr);
         CHECK(!component.BodyHandle().IsNull());
     });
     const PhysicsBodyHandle body = OwnBody(rig, mesh);

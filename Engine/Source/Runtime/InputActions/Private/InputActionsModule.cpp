@@ -14,7 +14,7 @@
 #include <InputActions/InputValue.generated.h>
 #include <InputActions/PlayerMappingSettings.generated.h>
 
-// InputActions 모듈의 진입점이다(Docs/Design/ModuleLoader 3.2절). 시작할 일이 없다.
+// InputActions 모듈의 진입점이다(Docs/Design/ModuleLoader 3.2절).
 ROCKS_IMPLEMENT_MODULE(rocks::DefaultModuleImplementation, InputActions)
 
 namespace rocks::input {

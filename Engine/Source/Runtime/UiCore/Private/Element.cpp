@@ -1071,11 +1071,25 @@ bool Element::HasClipWithoutIntersectingInSubtree() const noexcept {
 }
 
 ElementClipping Element::GetEffectiveClipping() const noexcept {
+    if (clipBarrier_) {
+        return ElementClipping::ClipToBoundsAlways;
+    }
+
     if (clipping_ != ElementClipping::OnDemand) {
         return clipping_;
     }
 
     return clipOverflow_ ? ElementClipping::ClipToBounds : ElementClipping::Inherit;
+}
+
+void Element::SetClipBarrier(bool barrier) noexcept {
+    if (clipBarrier_ == barrier) {
+        return;
+    }
+
+    clipBarrier_ = barrier;
+    InvalidatePaintPlan();
+    NoteInputPathChanged();
 }
 
 void Element::SetClipToBounds(bool enabled) noexcept {
