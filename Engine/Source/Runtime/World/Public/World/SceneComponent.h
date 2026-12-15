@@ -317,11 +317,6 @@ public:
         return scopedMovements_.Size();
     }
 
-    // body에 마지막으로 전한 월드 위치·회전이다(11.3.3절 — skeletal body별 컴포넌트 질의가 body
-    // 자세를 이 기준 상대로 바꾼다). transform 통지(OnTransformUpdated 직전)와 body 생성 때 적은
-    // 값이라, 자기나 조상의 미루는 범위 안에서는 통지가 미뤄진 옛 자세다.
-    void BodyReferencePose(Vec3d& location, Quatd& rotation) const noexcept;
-
     // --- 가시성(23.3절) ---
 
     // visible을 바꾼다(UE SetVisibility). propagateToChildren이면 자손에도 같은 값을 쓴다.
@@ -551,10 +546,6 @@ protected:
     // 갱신해야 하면(바뀌었거나 범위 안에서 움직였으면) 참이다.
     bool PropagateScopedMovement(const ScopedMovementRecord& record) noexcept;
 
-    // 지금 월드 위치·회전을 body 기준 자세로 적는다(11.3.3절). body를 만든 곳이 부른다(통지 때는
-    // SceneComponent가 적는다).
-    void RecordBodyReferencePose() noexcept;
-
     // 지금 범위에 overlap 갱신이 미뤄졌음을 표시한다(UE ForceOverlapUpdate·SetHasMoved). 범위
     // 밖이면 무동작이다.
     void MarkScopedMovementMoved() noexcept;
@@ -696,9 +687,6 @@ private:
     ROCKS_NATIVE() Array<ScopedMovementRecord> scopedMovements_;
     // 마지막으로 연 범위 번호다(11.3.2절).
     ROCKS_NATIVE() uint64 scopedMovementSerial_ = 0;
-    // body에 마지막으로 전한 월드 위치·회전이다(BodyReferencePose — 11.3.3절).
-    ROCKS_NATIVE() Vec3d bodyReferenceLocation_ = Vec3d::Zero();
-    ROCKS_NATIVE() Quatd bodyReferenceRotation_ = Quatd::Identity();
 };
 
 } // namespace rocks

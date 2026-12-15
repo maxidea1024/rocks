@@ -10,6 +10,7 @@ namespace detail {
 struct TextNode;
 class TextResolver;
 class TextInterner;
+class TextKeyCollector;
 } // namespace detail
 
 class Text;
@@ -289,6 +290,7 @@ private:
     detail::TextNode* node_ = nullptr;
     friend class detail::TextResolver;
     friend class detail::TextInterner;
+    friend class detail::TextKeyCollector;
 };
 
 struct TextResolveDiagnostics {
@@ -298,6 +300,9 @@ struct TextResolveDiagnostics {
     uint64 missingArguments = 0;
     // 문법이 틀려 원문으로 대신한 번역 수다(들어오는 문 — 7.9절 — 을 거치지 않은 번역).
     uint64 invalidTranslations = 0;
+    // 고른 번역이 확정 전(CatalogEntry::unaccepted — 미리보기에만 보이는 번역, 7.8절)인 방문
+    // 수다. 문법이 틀려 원문으로 대신해도 센다(invalidTranslations와 함께).
+    uint64 unacceptedTranslations = 0;
 };
 
 // 해석 결과다. value는 문구 allocator의 String이다.

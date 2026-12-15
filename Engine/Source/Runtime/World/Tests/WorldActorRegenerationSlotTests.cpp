@@ -1,9 +1,12 @@
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
 #include <Object/ConstructionContext.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
@@ -15,9 +18,10 @@
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // 재생성 자리 시험이다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.75절 EI6c6a1·32.76절
-// EI6c6a2): 새 Actor가 옛 Actor의 목록·출처·Level 순서(편집 World)·외부 장부 칸·root 앵커를 잇고,
-// 만들지 못한 Actor의 장부 칸은 자리를 놓을 때 한 번 release한다. 묶음이 겹쳐도 순서가 맞고, 새
-// component는 옛 이름·출처·앵커를 잇는다.
+// EI6c6a2·32.77절 EI6c6a3): 새 Actor가 옛 Actor의 목록·출처·Level 순서(편집 World)·외부 장부
+// 칸·root 앵커를 잇고, 만들지 못한 Actor의 장부 칸은 자리를 놓을 때 한 번 release한다. 묶음이
+// 겹쳐도 순서가 맞고, 새 component는 옛 이름·출처·앵커를 잇는다. World 할당이 어디서 실패해도 장부
+// 칸이 한 곳에만 있고 자리가 남지 않는다.
 using namespace rocks;
 namespace world_actor_regeneration_slot_tests_file {
 
@@ -25,6 +29,47 @@ namespace {
 
 constexpr uint32 MaxSlotActors = 8;
 constexpr double SlotFrameSeconds = 1.0 / 60.0;
+// 할당 실패 전수의 시도 상한이다(상한 안에서 실패가 닿지 않는 시도에 이른다).
+constexpr uint64 MaxSlotAllocationAttempts = 4000;
+
+// Error 로그 수다(조용한 정리·거짓 계약 위반이 없는지 — Manual LogSystem에 붙인다).
+class SlotErrorCount final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.level >= LogLevel::Error) {
+            ++errors;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 errors = 0;
+};
+
+// 시험 동안 Manual LogSystem을 설치하고 Error 수를 센다(World보다 먼저 만든다).
+struct SlotLogs {
+    SlotLogs() noexcept : logs(allocator, Config()), installed(logs) {
+        started = logs.Start().IsOk() && logs.AddSink(sink).IsOk();
+    }
+
+    static LogSystemConfig Config() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Debug;
+        return config;
+    }
+
+    uint32 Errors() noexcept {
+        (void)logs.Pump();
+        return sink.errors;
+    }
+
+    SlotErrorCount sink;
+    SystemAllocator allocator;
+    LogSystem logs;
+    LogInstallScope installed;
+    bool started = false;
+};
 
 struct SlotLedgerLog {
     ObjectHandle actors[MaxSlotActors];
@@ -53,7 +98,7 @@ struct SlotWorld {
         desc.context = {0x534c4f54ull, 1u};
         desc.timeStep = {SlotFrameSeconds, 0.25, 8};
         desc.kind = kind;
-        auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
+        auto created = UniquePtr<World>::TryMake(allocator, failing, types, desc);
         if (created) {
             world = Move(created.Value());
         }
@@ -127,6 +172,8 @@ struct SlotWorld {
     }
 
     SystemAllocator allocator;
+    // World allocator다(할당 실패 전수가 켠다 — 꺼 두면 allocator 그대로).
+    test::NFailAllocator failing{allocator};
     TypeRegistry types;
     ModuleRegistration modules;
     bool registered = false;
@@ -232,6 +279,80 @@ ObjectHandle RegenerateSlotComponent(SlotWorld& env, ObjectHandle old) noexcept 
     }
 
     return added.Value();
+}
+
+// 할당 실패 시도 하나의 결과다: 실패한 단계(없으면 Done), 끝까지 만든 새 Actor, 실패가 닿았는지.
+enum class SlotStep : uint32 {
+    Capture,
+    End,
+    Spawn,
+    Restore,
+    Finish,
+    Done
+};
+
+struct SlotAttempt {
+    SlotStep step = SlotStep::Done;
+    ObjectHandle fresh;
+    bool reached = false;
+};
+
+// old를 World allocator의 attempt번째 할당 실패로 재생성한다(처리기 순서 — Capture → End → Spawn
+// → Restore → Finish). Restore 실패면 처리기 Discard처럼 새 Actor를 재생성 끝내기로 버리고, 끝에
+// 옛 Actor 자리를 놓고 한 프레임을 돈다. 실패한 단계의 오류는 OutOfMemory다.
+SlotAttempt RegenerateSlotWithFailure(SlotWorld& env, ObjectHandle old, uint64 attempt) noexcept {
+    World& world = *env.world;
+    SlotAttempt out;
+    ActorRegenerationRecord record(env.failing);
+    const ObjectHandle batch[] = {old};
+    env.failing.FailOnAttempt(attempt);
+    out.step = SlotStep::Capture;
+    Result<void> done = world.CaptureActorRegeneration(old, record);
+    if (done) {
+        out.step = SlotStep::End;
+        done = world.EndActorsForRegeneration(batch);
+    }
+
+    if (done) {
+        out.step = SlotStep::Spawn;
+        auto spawned = world.SpawnActorForRegeneration(record.type, record);
+        done = spawned ? Result<void>::Success() : Result<void>::Failure(spawned.Error());
+        if (spawned) {
+            out.fresh = spawned.Value();
+        }
+    }
+
+    if (done) {
+        out.step = SlotStep::Restore;
+        SlotRemapPairs pairs;
+        pairs.Add(old, out.fresh);
+        done = world.RestoreActorRegeneration(out.fresh, record, &SlotRemap, &pairs);
+        if (!done) {
+            const ObjectHandle discarded[] = {out.fresh};
+            CHECK(world.EndActorsForRegeneration(discarded));
+            out.fresh = ObjectHandle{};
+        }
+    }
+
+    if (done) {
+        out.step = SlotStep::Finish;
+        done = world.FinishSpawning(out.fresh);
+        if (!done) {
+            out.fresh = ObjectHandle{};
+        }
+    }
+
+    out.reached = env.failing.Attempts() < attempt;
+    env.failing.DisableFailure();
+    if (done) {
+        out.step = SlotStep::Done;
+    } else {
+        CHECK(done.Error() == ErrorCode::OutOfMemory);
+    }
+
+    world.ReleaseRegenerationSlot(old);
+    CHECK(env.Frame());
+    return out;
 }
 
 // 앵커 시험의 frame이다(안쪽 경로 transform이 비균일 scale — 행렬과 성분 값이 다르다).
@@ -701,6 +822,288 @@ TEST(ActorRegeneration_ActorKeepsRootAnchor) {
     CHECK(!keptFrame.Value().identity);
     CHECK(keptFrame.Value().matrix == frame.Value().matrix);
     REQUIRE(world.Shutdown());
+}
+
+// 할당 실패 전수(32.77절 c6a3-D2): 편집 World 배치 Actor 셋의 가운데를 재생성하며 n번째 World
+// 할당을 실패시킨다. 순서는 원래이거나(옛 Actor가 남음·새 Actor를 만듦) 가운데가 빠진 원래
+// 순서다. 다음 재생성 끝내기와 Shutdown에 Error 로그가 없다(자리가 남지 않는다).
+TEST(ActorRegeneration_EditWorldAllocationFailures) {
+    bool reached = false;
+    uint64 failed = 0;
+    for (uint64 attempt = 1; !reached && attempt < MaxSlotAllocationAttempts; ++attempt) {
+        SlotLogs logs;
+        REQUIRE(logs.started);
+        SlotWorld env(WorldKind::Editor);
+        REQUIRE(env.Ready());
+        World& world = *env.world;
+        ObjectHandle actors[3];
+        Guid ids[3];
+        for (usize index = 0; index < 3; ++index) {
+            auto spawned = world.SpawnActor<Actor>();
+            REQUIRE(spawned);
+            actors[index] = spawned.Value();
+            ids[index] = world.GetEntityId(spawned.Value());
+        }
+
+        const SlotAttempt run = RegenerateSlotWithFailure(env, actors[1], attempt);
+        reached = run.reached;
+        failed += run.step != SlotStep::Done ? 1 : 0;
+        const bool kept = run.step == SlotStep::Capture || run.step == SlotStep::End;
+        const ObjectHandle middle = world.FindActorByEntityId(ids[1]);
+        Guid listed[MaxSlotActors];
+        if (kept || !run.fresh.IsNull()) {
+            CHECK(middle == (kept ? actors[1] : run.fresh));
+            REQUIRE(env.ListEntities(false, listed) == 3);
+            for (usize index = 0; index < 3; ++index) {
+                CHECK(listed[index] == ids[index]);
+            }
+        } else {
+            CHECK(middle.IsNull());
+            REQUIRE(env.ListEntities(false, listed) == 2);
+            CHECK(listed[0] == ids[0]);
+            CHECK(listed[1] == ids[2]);
+        }
+
+        // 남은 자리가 없으면 다음 재생성 끝내기도 Shutdown도 Error 로그가 없다.
+        const ObjectHandle last[] = {actors[2]};
+        const usize only[] = {0};
+        ObjectHandle fresh[1];
+        REQUIRE(RegenerateSlotBatch(env, last, only, fresh));
+        REQUIRE(world.Shutdown());
+        CHECK(logs.Errors() == 0);
+    }
+
+    CHECK(reached);
+    CHECK(failed > 0);
+}
+
+// 할당 실패 전수(32.77절 c6a3-D2): 게임 World에서 장부 칸 묶음(5·9)으로 편입한 Actor 셋의 가운데를
+// 재생성한다. 장부 칸은 한 곳에만 있다: End 전 실패면 옛 Actor가, 새 Actor를 만들면 새 Actor가 쥐고
+// release가 없다. 그 밖은 release가 한 번이다(Spawn 실패는 옛 handle, 버림·생성 끝 실패는 새
+// handle). Shutdown 뒤 release는 Actor마다 한 번이다(셋).
+TEST(ActorRegeneration_LedgerAllocationFailures) {
+    bool reached = false;
+    uint64 released = 0;
+    for (uint64 attempt = 1; !reached && attempt < MaxSlotAllocationAttempts; ++attempt) {
+        SlotLogs logs;
+        REQUIRE(logs.started);
+        SlotWorld env(WorldKind::Game);
+        REQUIRE(env.Ready());
+        World& world = *env.world;
+        SlotLedgerLog log;
+        REQUIRE(world.BindActorLedger(&SlotLedgerRelease, &log));
+        RootRef<Object> held[3];
+        REQUIRE(env.Build(3, ObjectOrigin::Default, held));
+        const ObjectHandle adopted[] = {held[0].Handle(), held[1].Handle(), held[2].Handle()};
+        ActorAdoptGroup group;
+        group.actorCount = 3;
+        group.ledgerEntry = 5;
+        group.ledgerInstance = 9;
+        const Guid ids[] = {Guid{0xA110C, 1}, Guid{0xA110C, 2}, Guid{0xA110C, 3}};
+        ActorAdoptOptions options;
+        options.entityIds = ids;
+        options.groups = Span<const ActorAdoptGroup>(&group, 1);
+        REQUIRE(world.AdoptActors(held, options));
+        REQUIRE(world.BeginPlay());
+
+        const SlotAttempt run = RegenerateSlotWithFailure(env, adopted[1], attempt);
+        reached = run.reached;
+        const ObjectHandle middle = world.FindActorByEntityId(ids[1]);
+        const bool holds = !middle.IsNull() && world.GetActorLedgerEntry(middle) == 5 &&
+                           world.GetActorLedgerInstance(middle) == 9;
+        if (run.step == SlotStep::Capture || run.step == SlotStep::End) {
+            CHECK(middle == adopted[1]);
+        } else if (run.step == SlotStep::Done) {
+            CHECK(middle == run.fresh);
+        } else {
+            CHECK(middle.IsNull());
+        }
+
+        CHECK(log.count + (holds ? 1u : 0u) == 1);
+        if (log.count == 1) {
+            ++released;
+            CHECK(log.entries[0] == 5);
+            CHECK(log.instances[0] == 9);
+            CHECK(run.step != SlotStep::Spawn || log.actors[0] == adopted[1]);
+            CHECK(run.step == SlotStep::Spawn || log.actors[0] != adopted[1]);
+        }
+
+        const uint32 before = log.count;
+        REQUIRE(world.Shutdown());
+        CHECK(log.count == before + (holds ? 3u : 2u));
+        CHECK(logs.Errors() == 0);
+    }
+
+    CHECK(reached);
+    CHECK(released > 0);
+}
+
+// 버린 새 Actor(32.77절 c6a3-D1): Restore 뒤 새 Actor를 재생성 끝내기로 버리면 Error 로그 없이
+// 레코드 삭제가 새 handle로 release를 한 번 하고, 자리는 빠진 자리로 돌아간다 — 같은 묶음의 뒤
+// Actor가 원래 자리에 끼고, 옛 자리를 놓으면 표가 빈다(Shutdown에 Error가 없다).
+TEST(ActorRegeneration_DiscardedActorReleasesOnce) {
+    SlotLogs logs;
+    REQUIRE(logs.started);
+    SlotWorld env(WorldKind::Editor);
+    REQUIRE(env.Ready());
+    World& world = *env.world;
+    SlotLedgerLog log;
+    REQUIRE(world.BindActorLedger(&SlotLedgerRelease, &log));
+    RootRef<Object> held[1];
+    REQUIRE(env.Build(1, ObjectOrigin::Default, held));
+    const ObjectHandle tracked = held[0].Handle();
+    ActorAdoptGroup group;
+    group.actorCount = 1;
+    group.ledgerEntry = 3;
+    group.ledgerInstance = 4;
+    const Guid trackedId[] = {Guid{0xD15C, 1u}};
+    ActorAdoptOptions options;
+    options.entityIds = trackedId;
+    options.groups = Span<const ActorAdoptGroup>(&group, 1);
+    options.list = ActorAdoptList::Spawned;
+    REQUIRE(world.AdoptActors(Span<RootRef<Object>>(held, 1), options));
+    ObjectHandle placed[3];
+    Guid ids[3];
+    for (usize index = 0; index < 3; ++index) {
+        auto spawned = world.SpawnActor<Actor>();
+        REQUIRE(spawned);
+        placed[index] = spawned.Value();
+        ids[index] = world.GetEntityId(spawned.Value());
+    }
+
+    // 한 묶음: tracked(장부 칸)와 placed[0]·placed[1]. placed[0]을 만들었다 버리고 placed[1]을 뒤에
+    // 만든다.
+    const ObjectHandle olds[] = {tracked, placed[0], placed[1]};
+    ActorRegenerationRecord records[3] = {ActorRegenerationRecord(env.allocator),
+                                          ActorRegenerationRecord(env.allocator),
+                                          ActorRegenerationRecord(env.allocator)};
+    for (usize index = 0; index < 3; ++index) {
+        REQUIRE(world.CaptureActorRegeneration(olds[index], records[index]));
+    }
+
+    REQUIRE(world.EndActorsForRegeneration(olds));
+    auto trackedNew = world.SpawnActorForRegeneration(records[0].type, records[0]);
+    auto firstNew = world.SpawnActorForRegeneration(records[1].type, records[1]);
+    REQUIRE(trackedNew);
+    REQUIRE(firstNew);
+    CHECK(world.GetActorLedgerEntry(trackedNew.Value()) == 3);
+    const ObjectHandle discard[] = {trackedNew.Value(), firstNew.Value()};
+    REQUIRE(world.EndActorsForRegeneration(discard));
+    REQUIRE(log.count == 1);
+    CHECK(log.actors[0] == trackedNew.Value());
+    CHECK(log.entries[0] == 3);
+    CHECK(log.instances[0] == 4);
+    auto secondNew = world.SpawnActorForRegeneration(records[2].type, records[2]);
+    REQUIRE(secondNew);
+    REQUIRE(world.FinishSpawning(secondNew.Value()));
+    for (const ObjectHandle old : olds) {
+        world.ReleaseRegenerationSlot(old);
+    }
+
+    CHECK(log.count == 1);
+    Guid listed[MaxSlotActors];
+    REQUIRE(env.ListEntities(false, listed) == 2);
+    CHECK(listed[0] == ids[1]);
+    CHECK(listed[1] == ids[2]);
+    CHECK(env.ListEntities(true, listed) == 0);
+    REQUIRE(env.Frame());
+    REQUIRE(world.Shutdown());
+    CHECK(log.count == 1);
+    CHECK(logs.Errors() == 0);
+}
+
+// 채운 뒤 잃은 새 Actor(32.77절 c6a3-D1 일반화 — c6a2 리뷰 nit 2): [X0,A1,B2,Y3,Z4]에서 앞 묶음이
+// A1·Y3을 끝내고 A'을 채운 뒤 잃으면(레코드 삭제) 그 자리는 빠진 자리다. 다음 묶음이 B2를 끝내고
+// Y'·B' 순서로 만들어도 [X,B,Y,Z]다(채움으로 남으면 B의 기준 번호와 Y의 끼울 번호가 어긋난다).
+TEST(ActorRegeneration_LostFreshActorCountsAsMissing) {
+    SlotLogs logs;
+    REQUIRE(logs.started);
+    SlotWorld env(WorldKind::Editor);
+    REQUIRE(env.Ready());
+    World& world = *env.world;
+    ObjectHandle actors[5];
+    Guid ids[5];
+    for (usize index = 0; index < 5; ++index) {
+        auto spawned = world.SpawnActor<Actor>();
+        REQUIRE(spawned);
+        actors[index] = spawned.Value();
+        ids[index] = world.GetEntityId(spawned.Value());
+    }
+
+    ActorRegenerationRecord a(env.allocator);
+    ActorRegenerationRecord y(env.allocator);
+    const ObjectHandle firstBatch[] = {actors[1], actors[3]};
+    REQUIRE(world.CaptureActorRegeneration(actors[1], a));
+    REQUIRE(world.CaptureActorRegeneration(actors[3], y));
+    REQUIRE(world.EndActorsForRegeneration(firstBatch));
+    auto lost = world.SpawnActorForRegeneration(a.type, a);
+    REQUIRE(lost);
+    REQUIRE(world.FinishSpawning(lost.Value()));
+    REQUIRE(world.DestroyActor(lost.Value()));
+    REQUIRE(env.Frame());
+
+    ActorRegenerationRecord b(env.allocator);
+    const ObjectHandle secondBatch[] = {actors[2]};
+    REQUIRE(world.CaptureActorRegeneration(actors[2], b));
+    REQUIRE(world.EndActorsForRegeneration(secondBatch));
+    auto yNew = world.SpawnActorForRegeneration(y.type, y);
+    REQUIRE(yNew);
+    auto bNew = world.SpawnActorForRegeneration(b.type, b);
+    REQUIRE(bNew);
+    REQUIRE(world.FinishSpawning(yNew.Value()));
+    REQUIRE(world.FinishSpawning(bNew.Value()));
+    world.ReleaseRegenerationSlot(actors[1]);
+    world.ReleaseRegenerationSlot(actors[3]);
+    world.ReleaseRegenerationSlot(actors[2]);
+    Guid listed[MaxSlotActors];
+    REQUIRE(env.ListEntities(false, listed) == 4);
+    CHECK(listed[0] == ids[0]);
+    CHECK(listed[1] == ids[2]);
+    CHECK(listed[2] == ids[3]);
+    CHECK(listed[3] == ids[4]);
+    REQUIRE(world.Shutdown());
+    CHECK(logs.Errors() == 0);
+}
+
+// 이름이 정체인 출처(32.77절 c6a3-D5 — c6a2 리뷰 should 1): 선언 subobject의 옛 이름을 다른 객체가
+// 쥐면 새 이름으로 만들지 않고 AlreadyExists다(Error 로그). Default 출처는 Warning 뒤 새 이름이다.
+TEST(ActorRegeneration_IdentityNameNotReplaced) {
+    SlotLogs logs;
+    REQUIRE(logs.started);
+    SlotWorld env(WorldKind::Editor);
+    REQUIRE(env.Ready());
+    World& world = *env.world;
+    auto actor = world.SpawnActor<world_fixture::SubobjectActor>();
+    REQUIRE(actor);
+    ObjectHandle part;
+    ObjectHandle logic;
+    REQUIRE(world.With<world_fixture::SubobjectActor>(
+        actor.Value(), [&](world_fixture::SubobjectActor& value) noexcept {
+            part = value.Part();
+            logic = value.Logic();
+        }));
+    ComponentRegenerationRecord record(env.allocator);
+    REQUIRE(world.CaptureComponentRegeneration(part, record));
+    CHECK(record.origin == ObjectOrigin::ClassSubobject);
+    const ObjectHandle batch[] = {part};
+    REQUIRE(world.EndComponentsForRegeneration(batch));
+    // 옛 이름이 놓이지 않은 상황(이름 놓기 실패)을 다른 객체의 이름으로 만든다.
+    record.name.Clear();
+    REQUIRE(env.NameOf(logic, record.name));
+    CHECK(world.AddComponentForRegeneration(actor.Value(), record.type, record).Error() ==
+          ErrorCode::AlreadyExists);
+    CHECK(logs.Errors() == 1);
+
+    record.origin = ObjectOrigin::Default;
+    auto renamed = world.AddComponentForRegeneration(actor.Value(), record.type, record);
+    REQUIRE(renamed);
+    String name(env.allocator);
+    REQUIRE(env.NameOf(renamed.Value(), name));
+    CHECK(name.View() != record.name.View());
+    CHECK(env.OriginOf(renamed.Value()) == ObjectOrigin::Default);
+    REQUIRE(world.FinishComponentRegeneration(renamed.Value()));
+    REQUIRE(world.Shutdown());
+    CHECK(logs.Errors() == 1);
 }
 
 } // namespace world_actor_regeneration_slot_tests_file

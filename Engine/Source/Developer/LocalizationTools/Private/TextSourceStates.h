@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <Localization/TextKey.h>
 #include <TextCatalog/CatalogInspection.h>
 
 // 원문 하나의 번역 상태다(Docs/Design/Localization 7.7절 "LZ3i 구현 규칙" — text-status 분류,
@@ -29,10 +30,6 @@ StringView TextSourceStateName(TextSourceState state) noexcept;
 
 // 이름을 상태로 되돌린다(대소문자 구분). 모르는 이름이면 거짓이다.
 bool TryParseTextSourceState(StringView name, TextSourceState& out) noexcept;
-
-// 키의 영역(첫 segment — 첫 `.` 앞, 없으면 키 전체)이다. text-status의 영역 줄과 CSV `area` 열이
-// 쓴다.
-StringView TextKeyArea(StringView key) noexcept;
 
 // 원문마다(inspection.sources 순) 상태를 고르고(위에서부터 처음 맞는 것: rejected → new →
 // unaccepted → stale → reviewed → needs-review → translated), 번역문을 보일 항목(entries 색인 —

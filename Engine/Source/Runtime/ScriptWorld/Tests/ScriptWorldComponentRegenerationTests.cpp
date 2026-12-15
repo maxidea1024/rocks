@@ -19,6 +19,7 @@
 #include <World/Movement/ProjectileMovementComponent.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <World/WorldCreationPermit.h>
 
 #include <initializer_list>
 
@@ -210,6 +211,7 @@ constexpr StringView ManifestRebase =
 #undef ROCKS_REGEN_ENTRY
 
 constexpr TypeId RigType{0, 0xf01};
+constexpr TypeId CounterType{0, 0xf02};
 constexpr TypeId WatcherType{0, 0xf03};
 constexpr Guid GearId{0, 0xf11};
 constexpr Guid HitsId{0, 0xf12};
@@ -320,13 +322,18 @@ struct Fixture {
     }
 
     bool Open() noexcept {
+        return Open(allocator);
+    }
+
+    // worldAllocator로 World를 연다(World 할당 실패 전수는 failing — 28장 32.77절 c6a3-D3).
+    bool Open(Allocator& worldAllocator) noexcept {
         WorldDesc desc;
         desc.name = "ComponentRegeneration";
         desc.context = {0x52454743ull, 1};
         desc.timeStep = {Frame, 0.25, 8};
         desc.subsystems = ScriptOnly;
         desc.outerSubsystems = {&FindSession, session.Get()};
-        auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
+        auto created = UniquePtr<World>::TryMake(allocator, worldAllocator, types, desc);
         if (!created) {
             return FailWith("world", "create");
         }
@@ -402,7 +409,7 @@ struct Fixture {
     }
 
     SystemAllocator allocator;
-    // 할당 실패 전수가 session에 준다(꺼 두면 allocator 그대로 — session보다 오래 산다).
+    // 할당 실패 전수가 session이나 World에 준다(꺼 두면 allocator 그대로 — 둘보다 오래 산다).
     test::NFailAllocator failing{allocator};
     TypeRegistry types;
     ModuleRegistration modules;
@@ -446,6 +453,84 @@ bool Populate(Fixture& fixture, Scene& scene) noexcept {
     }
 
     return fixture.WriteInt(scene.gear, ValueId, 42) && fixture.WriteInt(scene.rig, HitsId, 4) &&
+           fixture.WriteRef(scene.watcher, TargetId, scene.gear) && fixture.Tick();
+}
+
+// 외부 장부 통지 기록이다(release 수와 마지막 칸).
+struct RegenerationLedgerLog {
+    uint32 count = 0;
+    uint32 entry = 0;
+    uint32 instance = 0;
+};
+
+void RecordRegenerationRelease(ObjectHandle, uint32 entry, uint32 instance, void* user) noexcept {
+    auto* log = static_cast<RegenerationLedgerLog*>(user);
+    ++log->count;
+    log->entry = entry;
+    log->instance = instance;
+}
+
+// 장부 칸 묶음(5·9)으로 편입한 Rig(선언 Gear 포함)과 Watcher를 세우고 값을 쓴다(Populate와 같은
+// 값). Rig에 실행 중 Counter(값 9)를 더한다.
+constexpr uint32 TrackedLedgerEntry = 5;
+constexpr uint32 TrackedLedgerInstance = 9;
+
+bool PopulateTracked(Fixture& fixture, Scene& scene) noexcept {
+    World& world = *fixture.world;
+    RootRef<Object> held[1];
+    {
+        auto permit = world.BeginExternalCreation();
+        if (!permit) {
+            return FailWith("adopt", "permit");
+        }
+
+        auto context = permit.Value().CreateContext(fixture.allocator);
+        if (!context) {
+            return FailWith("adopt", "context");
+        }
+
+        auto actor = context.Value()->Create<Actor>(RigType);
+        ObjectHandle parts[MaxClassSubobjects];
+        if (!actor || !context.Value()->CreateDeclaredSubobjects(
+                          actor.Value(), Span<ObjectHandle>(parts, MaxClassSubobjects))) {
+            return FailWith("adopt", "create");
+        }
+
+        const ObjectHandle roots[] = {actor.Value()};
+        if (!context.Value()->Commit(Span<const ObjectHandle>(roots, 1),
+                                     Span<RootRef<Object>>(held, 1))) {
+            return FailWith("adopt", "commit");
+        }
+    }
+
+    ActorAdoptGroup group;
+    group.actorCount = 1;
+    group.ledgerEntry = TrackedLedgerEntry;
+    group.ledgerInstance = TrackedLedgerInstance;
+    const Guid ids[] = {Guid{0x5C21, 1u}};
+    ActorAdoptOptions options;
+    options.entityIds = ids;
+    options.groups = Span<const ActorAdoptGroup>(&group, 1);
+    if (!world.AdoptActors(held, options)) {
+        return FailWith("adopt", "actors");
+    }
+
+    auto watcher = world.SpawnActor(WatcherType);
+    scene.entity = ids[0];
+    scene.rig = world.FindActorByEntityId(ids[0]);
+    scene.gear = fixture.Declared(scene.rig, GearId);
+    if (!watcher || scene.rig.IsNull() || scene.gear.IsNull()) {
+        return FailWith("adopt", "rig");
+    }
+
+    scene.watcher = watcher.Value();
+    auto counter = world.AddComponent(scene.rig, CounterType);
+    if (!counter) {
+        return FailWith("adopt", "counter");
+    }
+
+    return fixture.WriteInt(counter.Value(), ValueId, 9) &&
+           fixture.WriteInt(scene.gear, ValueId, 42) && fixture.WriteInt(scene.rig, HitsId, 4) &&
            fixture.WriteRef(scene.watcher, TargetId, scene.gear) && fixture.Tick();
 }
 
@@ -673,6 +758,61 @@ TEST(ScriptWorld_RegenerationAllocationFailures) {
         // Grow에는 부분 값만 잃는 시도가 있다(그 경로를 밟았다).
         CHECK(revision != Revision::Grow || partValuesLost > 0);
     }
+}
+
+// World 할당 실패 전수(28장 32.77절 c6a3-D3·D4): 장부 칸을 가진 Rig(실행 중 Counter 포함)의 Grow
+// reload에서 n번째 World 할당이 실패해도 결과는 성공이거나 OutOfMemory 거부이고 재생성 표지가 남지
+// 않으며 다음 Tick이 정상이다. 장부 칸은 한 곳에만 있다(release 수 + 살아 있는 Rig이 칸을 쥐면 1 =
+// 1 — End 뒤 거부·Spawn 실패·버림 모두 Reset이 자리를 놓는다). 실행 중 Counter를 다시 만들지 못한
+// 시도는 regenerationLostParts 1과 잃은 값으로 알린다 — 그런 시도가 있다.
+TEST(ScriptWorld_RegenerationWorldAllocationFailures) {
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    bool reached = false;
+    uint64 refused = 0;
+    uint64 lostParts = 0;
+    for (uint64 attempt = 1; !reached && attempt < MaxRegenerationAllocations; ++attempt) {
+        Logs logs;
+        REQUIRE(fixture.Restart(fixture.allocator));
+        REQUIRE(fixture.Open(fixture.failing));
+        RegenerationLedgerLog ledger;
+        REQUIRE(fixture.world->BindActorLedger(&RecordRegenerationRelease, &ledger));
+        Scene scene;
+        REQUIRE(PopulateTracked(fixture, scene));
+        REQUIRE(fixture.Request(Revision::Grow));
+        fixture.failing.FailOnAttempt(attempt);
+        (void)fixture.world->Tick(Frame);
+        reached = fixture.failing.Attempts() < attempt;
+        fixture.failing.DisableFailure();
+
+        const ScriptSessionReload& result = fixture.session->LastReload();
+        REQUIRE((result.error == ErrorCode::None || result.error == ErrorCode::OutOfMemory) ||
+                FailWith("reload", result.reason));
+        CHECK(fixture.session->Runtime()->RegenerationMarkers() == 0);
+        REQUIRE(fixture.Tick());
+        const ObjectHandle rig = fixture.world->FindActorByEntityId(scene.entity);
+        const bool holds = !rig.IsNull() &&
+                           fixture.world->GetActorLedgerEntry(rig) == TrackedLedgerEntry &&
+                           fixture.world->GetActorLedgerInstance(rig) == TrackedLedgerInstance;
+        CHECK(ledger.count + (holds ? 1u : 0u) == 1);
+        CHECK(ledger.count == 0 ||
+              (ledger.entry == TrackedLedgerEntry && ledger.instance == TrackedLedgerInstance));
+        if (result.error == ErrorCode::OutOfMemory) {
+            ++refused;
+            continue;
+        }
+
+        if (result.report.regenerationLostParts != 0) {
+            ++lostParts;
+            CHECK(result.report.regenerationLostParts == 1);
+            CHECK(result.report.regenerationValues.lost >= 1);
+            CHECK(logs.Contains("could not be made again"));
+        }
+    }
+
+    CHECK(reached);
+    CHECK(refused > 0);
+    CHECK(lostParts > 0);
 }
 
 // 소유 component를 지우면 Rig을 새로 만들고 옛 Gear는 짝이 없어 버린다.
