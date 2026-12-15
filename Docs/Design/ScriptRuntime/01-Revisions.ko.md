@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 300(2026-12-15): EI6c5e1 값 타입 revision과 종료 확인(28장 32.66절 — 엔진 쪽 장기 lease 경로 없음, 공유 거부 시험에 struct revision·종료 hook 쓰기).
 - 개정 299(2026-12-15): EI6c5d2 리뷰 반영(28장 32.65절 — setter 경로 예외, World 모듈 native handle 표, 장부 밖 객체 listener, protected 가상 함수, 처리기 공용 해시 표).
 - 개정 298(2026-12-15): EI6c5c4 리뷰 반영(28장 32.64절 — 편집 World 등록만 한 component 기록, 실행 중 root 자리, 함께 재생성된 자식 붙이기, 흡수 해시 표, 진행 실패 Warning).
 - 개정 297(2026-12-15): EI6c5d 상세(28장 32.63절 — Actor·Component RemapRegenerationHandles 가상 함수, World RemapRegeneratedHandles, 처리기 ReplaceHandles, 다른 모듈 재정의는 그 모듈 몫).

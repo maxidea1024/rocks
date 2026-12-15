@@ -1163,3 +1163,14 @@
 - **시험:** World — Component 재정의 경로(RegenScene handle이 바뀐 수에 든다), 생성 중(Constructed) Actor의 handle도 옮음, hook 안 `RemapRegeneratedHandles` Busy, MovementComponent·ProjectileMovementComponent가 가리키던 component 재생성(updated·homing이 새 component, 새 component의 physicsVolumeChanged 구독, Tick 뒤에도 유지), listener(더하기·중복·지우기·옮기기 수). ScriptWorld — instigator도 옮음. 해시 표 OOM의 Error 로그 경로는 실패 주입 allocator가 처리기 안쪽에 닿지 않아 시험하지 않는다.
 - **구현(2026-12-15):** `RegenerationHandleListener`(WorldTypes.h), World `AddRegenerationHandleListener`·`RemoveRegenerationHandleListener`·옮기는 중 Busy 표지, `RemapRegeneratedHandles`의 빌리기 실패 수 Warning과 listener 호출, `Actor`·`Component` 가상 함수 protected, 재정의: SceneComponent(`physicsVolume_`), MovementComponent(`SetUpdatedComponent` — 실패면 Warning 뒤 해제), NavMovementComponent(`pathFollowingAgent_`), ProjectileMovementComponent(`homingTarget_`), PhysicsConstraintComponent(`overrideComponents_`, 대상이 바뀌면 `InitComponentConstraint`), PhysicsHandleComponent(`ReleaseComponent` Warning), PrimitiveComponent(이동 무시 목록). 처리기 `BuildMoves`(쌍 목록 포인터·수로 다시 쓰기, Reset이 비운다)가 Restore·ReplaceHandles 공용 해시 표다.
 - **시험:** `ActorRegeneration_RemapsNativeHandles` 확장(RegenScene 재정의, 생성 중 Actor, listener 더하기·중복·NotFound·null·안쪽 Busy·지운 뒤 안 불림 — 바뀐 수 6), `ActorRegeneration_ChecksLeaveWorldUnchanged`에 hook 안 `RemapRegeneratedHandles` Busy, `ActorRegeneration_MovementFollowsRegeneratedComponent`(updated·homing이 새 component, 새 component 구독, Tick 뒤 유지 — 바뀐 수 2), ScriptWorld `CarriesRuntimeComponents`에 instigator.
+
+### 32.66 EI6c5e1 — 값 타입 revision과 종료(c4d-D6 확인, 개정 300)
+
+2026-12-15 코드 확인:
+
+- 종료 hook(재생성 끝내기의 Disable·Destroy)이 값 타입(Sparks enum·struct) 새 revision lease를 오래 쥐는 엔진 경로를 찾았다. ScriptRuntime는 엔진 `InstancedStruct`를 다루지 않는다(Sparks struct 값을 엔진 쪽 일반 칸에 넣는 host 경로가 없다). host의 struct lease(`ScriptHostContainer`의 배열 변환·이벤트 struct 인자)는 호출 동안만 쥐거나 엔진 struct만 받는다. Sparks 클래스 필드의 struct 값은 객체 자기 메모리(클래스 revision이 쥔 struct revision 배치)에 쓴다. 바뀐 struct를 쓰는 클래스는 같은 reload의 새 revision이라 종료 동결(c4c-D1)이 새 객체를 막는다. 그래서 종료 뒤 거부(공유 사슬 거부·VM 적용 실패)의 `UndoValueTypes`가 `RevertRevision` Busy로 Fatal이 되는 경로는 없다.
+
+결정:
+
+- **c5e1-D1:** 순서는 바꾸지 않는다. 엔진 쪽에 Sparks 값 타입 lease를 오래 쥐는 새 경로(예: Sparks struct를 `InstancedStruct` 칸에 쓰기)를 더할 때는 종료 동결과 같이 재생성 끝내기 동안 staged revision lease를 거부해야 한다. 그 경로의 스펙에 이 조건을 적는다. 지금 `RevertRevision` 실패 Fatal(원인 로그)은 계약 위반 표시로 둔다.
+- **시험:** `ScriptWorld_ShareRegeneration*`의 프로그램에 struct `Pace`(다음 revision이 필드를 더한다)와 Walker `Last: Pace`를 더하고, Disable이 `Last = Pace(...)`를 쓴다. 성공(두 World 재생성 — 값 타입 확정)과 거부(main이 Walker를 끝낸 뒤 side 거부 — 값 타입 되돌리기, 다시 만든 Walker의 `Last.Step`은 캡처 값 1)가 Fatal 없이 지나간다.
