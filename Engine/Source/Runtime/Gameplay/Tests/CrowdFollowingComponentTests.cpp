@@ -611,6 +611,22 @@ TEST(CrowdFollowing_NoCrowdWarnsOnce) {
     }));
     logs.Pump();
     CHECK(counter.warnings == 1);
+
+    // Preview World는 crowd가 없어도 조용하다(navigation이 없는 것이 정상이다).
+    Fixture preview(false);
+    preview.game.defaultMap.kind = WorldKind::Preview;
+    REQUIRE(preview.Start());
+    World& previewWorld = preview.Current();
+    REQUIRE(previewWorld.Kind() == WorldKind::Preview);
+    const Walker previewWalker = SpawnWalker(previewWorld, Vec3d());
+    REQUIRE(!previewWalker.crowd.IsNull());
+    Initialize(previewWorld, previewWalker);
+    CHECK(WithCrowd(previewWorld, previewWalker, [](CrowdFollowingComponent& value) noexcept {
+        CHECK(!value.IsCrowdRegistered());
+        CHECK(value.EffectiveSimulationState() == CrowdSimulationState::Disabled);
+    }));
+    logs.Pump();
+    CHECK(counter.warnings == 1);
 }
 
 // 42.5.4절: Idle에서 상태 전환은 등록·해제와 매개변수를 바꾸고, 이동 중이면 Busy다(차이 17).

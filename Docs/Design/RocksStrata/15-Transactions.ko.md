@@ -1,6 +1,6 @@
 ## 15. Transaction(ST4a 상세 설계)
 
-`EditorBackend`의 undo/redo 기반이다. 이 장은 ST4b(값 변경 Transaction)의 기준이고, 구조 변경(ST4c)·문서(ST4e)·노드 그래프(ST4f)가 붙을 자리를 정한다. 상태: 개정 5(2026-12-08 — 15.5절 dirty 임시 규칙을 [19장](19-EditDocuments.ko.md) 19.3절로 대신함). 개정 4(2026-12-08 — ST4c 해소 표기: 15.4절 대상 순서·15.6 (e), [17장](17-StructuralChanges.ko.md)). 개정 3(2026-12-04 — ST4b 구현과 구현 리뷰 반영, 15.12절). 개정 1 초안, 개정 2 교차 검증 반영(15.10절).
+`EditorBackend`의 undo/redo 기반이다. 이 장은 ST4b(값 변경 Transaction)의 기준이고, 구조 변경(ST4c)·문서(ST4e)·노드 그래프(ST4f)가 붙을 자리를 정한다. 상태: 개정 6(2026-12-16 — 편집 동반 필드 기록, 15.4절·15.6 (b) — [40장](40-PeerRequests.ko.md) 40.9절 EF1). 개정 5(2026-12-08 — 15.5절 dirty 임시 규칙을 [19장](19-EditDocuments.ko.md) 19.3절로 대신함). 개정 4(2026-12-08 — ST4c 해소 표기: 15.4절 대상 순서·15.6 (e), [17장](17-StructuralChanges.ko.md)). 개정 3(2026-12-04 — ST4b 구현과 구현 리뷰 반영, 15.12절). 개정 1 초안, 개정 2 교차 검증 반영(15.10절).
 
 UE 근거는 5.8.4(`release`, commit `f45729c0b6f0`)의 `Editor/UnrealEd/Classes/Editor/TransBuffer.h`(`UTransBuffer` — 66–135행 `BeginInternal`), `Editor/UnrealEd/Private/EditorTransaction.cpp`(`FTransaction::IsTransient` 515–527행, `SaveObject` 701–783행, `Apply` 814–957행, `UTransBuffer::End` 1299–1371행, `Reset` 1373–1409행, `Cancel` 1411–1463행, `CanUndo` 1465–1500행, `CanRedo` 1502행, `Undo` 1615행, `Redo` 1682행), `Editor/UnrealEd/Private/ScopedTransaction.cpp`(`FScopedTransaction`)다.
 
@@ -66,7 +66,7 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
 
 **기록을 만들 때.** `OnBeforeEdit`에서, 열린 Transaction이 있고 출처가 `Undo`가 아니고 적용 중이 아닐 때. 열린 Transaction 없이 일어난 편집은 기록하지 않고 진단 로그를 남긴다(UE도 `GUndo`가 없으면 기록하지 않는다. Rocks는 조용히 넘기지 않는다).
 
-**무엇을.** 편집 묶음의 객체마다 항목 경로의 최상위 필드(`EditItem::path.steps[0].fieldId`)를 `CaptureUndoValue`로 분리한다. 상자의 allocator는 `registry.ObjectAllocator()`다(CN-D28).
+**무엇을.** 편집 묶음의 객체마다 항목 경로의 최상위 필드(`EditItem::path.steps[0].fieldId`)를 `CaptureUndoValue`로 분리한다. 상자의 allocator는 `registry.ObjectAllocator()`다(CN-D28). 이어서 그 객체의 편집 동반 필드(`EditBatch::companions` — 형 hook이 알린, `AfterEdit`가 함께 쓰는 최상위 필드, CN-D31·40장 40.9절)를 같은 방식·같은 첫 기록 규칙으로 기록하고, 확정 판정의 "이번 편집이 쓴 칸"에도 넣는다(개정 6).
 
 **첫 기록만.** (객체, 최상위 필드)마다 첫 기록만 둔다. 같은 객체의 새 필드는 같은 대상의 필드 목록에 붙인다(UE `SaveObject`가 객체의 첫 `Modify`만 저장하는 것과 같다). drag는 Begin의 `OnBeforeEdit`에서 시작 값 하나만 남는다.
 
@@ -96,7 +96,7 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
 | CN-D28 | 이 장의 처리 |
 |---|---|
 | (a) (객체, 최상위 필드)마다 첫 기록, 새 필드는 같은 대상에 붙임 | 15.4절 "첫 기록만" |
-| (b) setter·`Apply`·hook·쓰기 콜백이 바꾼 다른 필드의 기록(UE `Modify`) | ST4b는 편집 항목의 최상위 필드만 기록한다. 부수 변경 기록 요청(`RecordModify(object, field)`)은 첫 사용처(asset-set의 원본 재구성·설정 정규화)와 함께 ST4e에서 더한다 |
+| (b) setter·`Apply`·hook·쓰기 콜백이 바꾼 다른 필드의 기록(UE `Modify`) | ST4b는 편집 항목의 최상위 필드만 기록한다. hook(`AfterEdit`)이 함께 쓰는 필드는 편집 동반 필드로 기록한다(개정 6 — CN-D31, 40장 EF1). setter·쓰기 콜백의 부수 변경 기록 요청(`RecordModify(object, field)`)은 첫 사용처(asset-set의 원본 재구성·설정 정규화)와 함께 더한다 |
 | (c) 강한 참조 필드는 상자로 기록할 수 없다 | 해소(ST4c3b): 최상위 참조 필드는 참조 기록, 받지 않는 모양만 15.4절 "기록 실패" |
 | (d) undo의 패키지 dirty 상태 | 해소 — 19장 19.3절(패키지 기록·dirty fence, ST4e1) |
 | (e) 삭제 취소로 다시 만든 객체의 handle 재매핑 | 해소(ST4c): 재매핑하지 않는다. 삭제 undo는 붙잡은 슬롯(`ObjectSlotHold`)에 같은 handle로 되살린다(17.3·17.4절 STD17). 값·참조 기록의 handle은 그대로 맞다 |
@@ -141,6 +141,7 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
 | 3 | ST4b 구현과 구현 리뷰(필수 1·권장 7·참고 6) 반영 — 15.12절 |
 | 4 | ST4c 해소 표기: 15.4절 대상 순서(Outer 깊이 안정 정렬 구현 — 17장 개정 19), 15.6 (e)(같은 handle로 되살려 재매핑 없음) |
 | 5 | 15.5절 dirty 임시 규칙·15.6 (d)·15.12절 `SetRewriteHandler`를 19장 19.3절로 대신함(ST4e1) |
+| 6 | 편집 동반 필드(`EditBatch::companions` — CN-D31, 40장 40.9절 EF1)를 항목 필드와 같은 첫 기록 규칙으로 기록·확정, 15.6 (b) hook 쪽 해소 |
 
 ### 15.11 UE와 다른 점(요약)
 
