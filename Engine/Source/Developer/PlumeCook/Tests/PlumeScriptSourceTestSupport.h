@@ -28,8 +28,7 @@
 // Plume 스크립트 원본 임포터 시험 지원이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
 // 06.12.14-Pu4fTests.ko.md PU4f1a): 실패를 주입할 수 있는 타입·이름 pool·Registry 환경, 출력·실패를
 // 모으는 가짜 임포트 문맥, 시험 모듈 그래프를 `rocks.graph-document` 텍스트로 쓰는 도움 함수.
-// 그래프 조립은 PlumeCompiler 시험 환경(ScriptEnv·ScriptDoc)을 쓴다(PU4f1c에서 PlumeTestFixtures로
-// 옮긴다).
+// 그래프 조립은 Plume 시험 fixture(PlumeTestFixtures — ScriptEnv·ScriptDoc)를 쓴다.
 namespace rocks::plume_cook_test {
 
 inline constexpr ContextId SourceRegistryContext{0x504c434f4f4b5352ull, 1};
@@ -108,14 +107,16 @@ struct SourceEnv {
     Array<RootRef<Asset>> roots;
 };
 
-// 가짜 임포트 문맥이다. 새 가져오기는 Output이 새 PlumeScript를(env.roots가 붙잡는다), 재가져오기는
-// existing을 준다. 단일 구성원이고 MemberAsset(0)이 asset이다.
+// 가짜 임포트 문맥이다. 새 가져오기는 Output이 새 PlumeScript를(roots가 붙잡는다), 재가져오기는
+// existing을 준다. 단일 구성원이고 MemberAsset(0)이 asset이다. path는 원본 경로 표기다(엔진 원본은
+// Engine 폴더 상대 경로).
 class SourceImportContext final : public AssetImportContext {
 public:
-    SourceImportContext(SourceEnv& env, StringView text, AssetId asset,
-                        ObjectHandle existing = {}) noexcept
-        : env_(&env), access_(env.objects.OwnerAccess()),
-          source_{DefaultImportSourceRole, "Test.rplumescript",
+    SourceImportContext(ObjectRegistry& objects, Array<RootRef<Asset>>& roots, StringView text,
+                        AssetId asset, ObjectHandle existing = {},
+                        StringView path = "Test.rplumescript") noexcept
+        : objects_(&objects), roots_(&roots), access_(objects.OwnerAccess()),
+          source_{DefaultImportSourceRole, path,
                   Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount())},
           asset_(asset), existing_(existing) {
     }
@@ -133,7 +134,7 @@ public:
     }
 
     ObjectRegistry& Registry() noexcept override {
-        return env_->objects;
+        return *objects_;
     }
 
     const ObjectAccessContext& Access() const noexcept override {
@@ -150,13 +151,13 @@ public:
             return Result<ObjectHandle>::Success(output);
         }
 
-        auto made = env_->objects.NewObject<Asset>(access_, type);
+        auto made = objects_->NewObject<Asset>(access_, type);
         if (!made) {
             return Result<ObjectHandle>::Failure(made.Error());
         }
 
         output = made.Value().Handle();
-        if (auto pushed = env_->roots.TryPushBack(Move(made.Value())); !pushed) {
+        if (auto pushed = roots_->TryPushBack(Move(made.Value())); !pushed) {
             return Result<ObjectHandle>::Failure(pushed.Error());
         }
 
@@ -212,7 +213,8 @@ public:
     uint64 failDetail = 0;
 
 private:
-    SourceEnv* env_;
+    ObjectRegistry* objects_;
+    Array<RootRef<Asset>>* roots_;
     ObjectAccessContext access_;
     AssetImportSource source_;
     AssetId asset_;
