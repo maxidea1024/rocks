@@ -61,7 +61,9 @@ struct ROCKS_TERRAINTOOLS_API TerrainRenderData {
     // channel c(c < texture.channelsInUse)의 mip 0은 주인 component(components[componentIndex])의
     // 칠 layer 평면(layers[layerIndex])을 규칙 1 배치로 놓은 것이고, 쓰지 않는 channel은 0이다.
     // 나머지 mip은 GenerateMips(Weightmap)다. components는 배치를 만든 입력 그대로다. mipChain은
-    // texels.MipChainByteSize() byte다.
+    // texels.MipChainByteSize() byte다. 사용 예는 TerrainWeightmapLayout.h에 있다(배치를 만든 뒤
+    // Textures()마다 부른다).
+    // 수명: texture·components·평면은 호출 동안만 빌려 보고, 결과는 mipChain에만 쓴다.
     // 실패: 무효 texels·channelsInUse가 0 – 4 밖·쓰는 channel의 주인 번호가 입력 밖·쓰지 않는
     // channel에 주인이 있음·평면 길이가 정점 수와 다름·mipChain 길이가 다름은
     // InvalidArgument(mipChain은 바뀌지 않는다).

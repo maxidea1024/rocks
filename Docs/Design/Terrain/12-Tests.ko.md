@@ -64,4 +64,5 @@ UE 코드를 실행하지 않는다. 대신 **UE 식을 그대로 옮긴 작은 
 ### 12.5 측정
 
 - `TerrainMerge` 예산(5.3절)은 시험이 아니라 측정 도구가 잰다: 붓 적용 한 번(반경 2048 cm, 영향 component 최대 4개, 합성 읽기·layer마다 양자화 포함) ≤ 4 ms, 505² 정점 × layer 4 × 칠 layer 8 전체 ≤ 200 ms(Development 빌드, 측정 기계 기록). 넘으면 구간별 숫자와 함께 GPU 병합을 그 단계에서 더하는 결정(5.3절)을 이 문서에 적는다.
+- weightmap 배치(2.4절 규칙 6) 시간: component 256² 묶음에서 (모두 layer 3개 / layer 1·3개 섞음 / 드문드문 놓인 component) 경우를 재어 이 문서에 적는다(TN1f `TerrainBench`).
 - 쿠킹 heightmap 크기(TND17 — TN12): 무압축·공용 codec·중복 행 제거와 delta 전처리 + 공용 codec의 byte 수를 2.8절 지형과 큰 가져오기 지형에서 재어 이 문서에 적는다.

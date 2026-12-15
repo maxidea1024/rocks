@@ -23,3 +23,4 @@
 - 개정 9(2026-12-15): TN1c 리뷰 반영. 5.3절 2·3에 높이 alpha [−1, 1]·weight alpha [0, 1](UE ClampMin·ClampMax)과 범위 밖·제자리 병합 거부, weight 입력 오류 목록, Passthrough 평면의 Premultiplied 묶음 합 규칙(UE renderer가 켜지 않은 칠 layer를 빼는 경우는 TN15). 11.2절에 쓸 삼각형이 없는 정점의 법선 차이 행.
 - 개정 10(2026-12-15): TN1d1 리뷰 반영. 11.2절 정수 읽기 행의 float 오차 크기를 바로잡고, 높이 mip이 UE float 경로와 다를 수 있는 곳을 평균이 정확히 .5인 texel로 좁힘. 12.1절 "법선·mip" 행에 높이 mip의 UE float 경로 대조, "렌더 배치" 행에 K의 배수인 열·행과 배치에서 텍스처 조립까지 잇는 시험.
 - 개정 11(2026-12-15): TN1d2 착수(스펙 먼저). 2.4절 규칙 5에 weightmap channel의 mip 0 배치와 mip 규칙, 규칙 6에 도구 출력 `TerrainWeightmapLayout`(칠 layer 번호 — `layerInfo` 변환은 TN2)·channel 주인·입력 오류. 10장 TN1d2 행, 12.1절 "렌더 배치" 행.
+- 개정 12(2026-12-15): TN1d2 리뷰 반영. 2.4절 규칙 6에 열린 텍스처 격자·고리 탐색(결과는 UE 선형 탐색과 같음), 12.5절에 weightmap 배치 시간 측정 항목.

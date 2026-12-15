@@ -6,6 +6,8 @@
 #include <TerrainTools/RenderData/TerrainWeightmapLayout.h>
 #include <TestSupport/Test.h>
 
+#include <stdio.h>
+
 namespace rocks::test::terrain_weightmap_tests_file {
 
 namespace {
@@ -95,7 +97,7 @@ bool BuildWeightmapBatch(const TerrainComponentTexels& texels, Span<const Weight
 
 // UE 가져오기 배치를 옮긴 참조(E = Source/Runtime/Landscape/Private/LandscapeEdit.cpp). 구현과
 // 달리 촘촘한 격자를 ComponentY·ComponentX 순서로 돌고(E:3394·3399) 다 찬 텍스처도 후보로 본다.
-constexpr int32 UeGridSide = 8;
+constexpr int32 UeGridSide = 24;
 constexpr int32 UeMaxComponents = UeGridSide * UeGridSide;
 constexpr int32 UeMaxLayers = 12;
 constexpr int32 UeMaxTextures = UeMaxComponents * UeMaxLayers;
@@ -219,11 +221,13 @@ void UeAllocateWeightmaps(Span<const TerrainWeightmapComponentLayers> inputs,
     }
 }
 
-// 구현 배치가 참조와 같은가(텍스처 표·component 몫 모두).
-bool LayoutMatchesUe(const TerrainWeightmapLayout& layout, const UeAllocationResult& ue,
-                     usize componentCount) noexcept {
+// 구현 배치가 참조와 같으면 nullptr, 다르면 처음 어긋난 것의 종류("texture"·"component")를
+// 돌려주고 그 번호를 mismatchIndex에 쓴다(텍스처 수가 다르면 "texture count"와 구현의 수).
+const char* LayoutUeMismatch(const TerrainWeightmapLayout& layout, const UeAllocationResult& ue,
+                             usize componentCount, int32& mismatchIndex) noexcept {
     if (layout.Textures().Size() != static_cast<usize>(ue.textureCount)) {
-        return false;
+        mismatchIndex = static_cast<int32>(layout.Textures().Size());
+        return "texture count";
     }
 
     for (int32 index = 0; index < ue.textureCount; ++index) {
@@ -232,7 +236,8 @@ bool LayoutMatchesUe(const TerrainWeightmapLayout& layout, const UeAllocationRes
         if (texture.creatorCoordinate.x != expected.x ||
             texture.creatorCoordinate.y != expected.y ||
             texture.channelsInUse != expected.channelsInUse) {
-            return false;
+            mismatchIndex = index;
+            return "texture";
         }
 
         for (int32 channel = 0; channel < ChannelCount; ++channel) {
@@ -241,7 +246,8 @@ bool LayoutMatchesUe(const TerrainWeightmapLayout& layout, const UeAllocationRes
             const int32 layer = used ? expected.owners[channel][1] : NoOwner;
             if (texture.channels[channel].componentIndex != component ||
                 texture.channels[channel].layerIndex != layer) {
-                return false;
+                mismatchIndex = index;
+                return "texture";
             }
         }
     }
@@ -251,7 +257,8 @@ bool LayoutMatchesUe(const TerrainWeightmapLayout& layout, const UeAllocationRes
         const UeComponentResult& expected = ue.components[index];
         if (component.layers.Size() != static_cast<usize>(expected.layerCount) ||
             component.textures.Size() != static_cast<usize>(expected.textureCount)) {
-            return false;
+            mismatchIndex = static_cast<int32>(index);
+            return "component";
         }
 
         for (int32 layer = 0; layer < expected.layerCount; ++layer) {
@@ -259,18 +266,20 @@ bool LayoutMatchesUe(const TerrainWeightmapLayout& layout, const UeAllocationRes
             if (slot.layerIndex != expected.layerIndex[layer] ||
                 slot.textureIndex != expected.textureIndex[layer] ||
                 slot.channel != expected.channel[layer]) {
-                return false;
+                mismatchIndex = static_cast<int32>(index);
+                return "component";
             }
         }
 
         for (int32 texture = 0; texture < expected.textureCount; ++texture) {
             if (component.textures[static_cast<usize>(texture)] != expected.textures[texture]) {
-                return false;
+                mismatchIndex = static_cast<int32>(index);
+                return "component";
             }
         }
     }
 
-    return true;
+    return nullptr;
 }
 
 // component 하나의 칠 layer 자리를 (layer 번호, 자기 텍스처 번호, channel)로 확인한다.
@@ -359,6 +368,46 @@ TEST(TerrainTools_WeightmapLayoutImportRules) {
         CHECK(HasSlot(layout.Value().Components()[3], 0, 0, 0, 3));
     }
 
+    // 두 텍스처가 모두 들어갈 때 먼저 만든 것보다 더 가까운 것: (3, 1)에서 (0, 0)은 거리 제곱
+    // 10, (4, 0)은 2다.
+    {
+        const WeightmapTestSpec specs[] = {
+            {IntVec2(0, 0), 3, 0x7u}, {IntVec2(4, 0), 3, 0x7u}, {IntVec2(3, 1), 1, 0x1u}};
+        WeightmapTestBatch batch(allocator);
+        auto layout = LayoutFromSpecs(texels, Span<const WeightmapTestSpec>(specs), batch);
+        REQUIRE(layout);
+        REQUIRE(layout.Value().Textures().Size() == 2);
+        CHECK(layout.Value().Textures()[0].channelsInUse == 3);
+        CHECK(layout.Value().Components()[2].textures[0] == 1);
+        CHECK(HasSlot(layout.Value().Components()[2], 0, 0, 0, 3));
+    }
+
+    // 맞는 텍스처가 격자 반대편 끝에만 있어도 찾는다(고리를 끝까지 넓힘).
+    {
+        const WeightmapTestSpec specs[] = {{IntVec2(0, 0), 1, 0x1u}, {IntVec2(255, 255), 3, 0x7u}};
+        WeightmapTestBatch batch(allocator);
+        auto layout = LayoutFromSpecs(texels, Span<const WeightmapTestSpec>(specs), batch);
+        REQUIRE(layout);
+        REQUIRE(layout.Value().Textures().Size() == 1);
+        CHECK(layout.Value().Components()[1].textures[0] == 0);
+        CHECK(HasSlot(layout.Value().Components()[1], 0, 0, 0, 1));
+        CHECK(HasSlot(layout.Value().Components()[1], 2, 2, 0, 3));
+    }
+
+    // 가까운 칸의 텍스처가 맞지 않으면 건너뛰고 더 먼 텍스처를 찾는다.
+    {
+        const WeightmapTestSpec specs[] = {
+            {IntVec2(0, 0), 2, 0x3u}, {IntVec2(130, 7), 3, 0x7u}, {IntVec2(255, 255), 2, 0x3u}};
+        WeightmapTestBatch batch(allocator);
+        auto layout = LayoutFromSpecs(texels, Span<const WeightmapTestSpec>(specs), batch);
+        REQUIRE(layout);
+        // (255, 255)의 2개는 (130, 7)의 텍스처(3 + 2 > 4)가 아니라 (0, 0)의 텍스처로 간다.
+        REQUIRE(layout.Value().Textures().Size() == 2);
+        CHECK(layout.Value().Components()[2].textures[0] == 0);
+        CHECK(HasSlot(layout.Value().Components()[2], 0, 0, 0, 2));
+        CHECK(HasSlot(layout.Value().Components()[2], 1, 1, 0, 3));
+    }
+
     // 전부 0인 layer는 빠지고(번호는 입력 번호 그대로) 모두 0이면 텍스처가 없다.
     {
         const WeightmapTestSpec specs[] = {{IntVec2(0, 0), 4, 0xAu}, {IntVec2(1, 0), 2, 0x0u}};
@@ -404,20 +453,25 @@ TEST(TerrainTools_WeightmapLayoutMatchesUeImport) {
     WeightmapTestRandom random;
     const TerrainComponentTexels texels = MakeWeightmapTexels(7, 1);
     constexpr int32 BatchCount = 200;
-    constexpr uint32 PresencePercent = 70;
+    constexpr uint32 MinPresencePercent = 2;
+    constexpr uint32 PresencePercentSpan = 95;
     constexpr uint32 Percent = 100;
+    constexpr uint32 SharedLayerCounts = 3;
     for (int32 batchIndex = 0; batchIndex < BatchCount; ++batchIndex) {
+        const uint32 presencePercent = MinPresencePercent + random.Next() % PresencePercentSpan;
         WeightmapTestSpec specs[UeMaxComponents];
         usize specCount = 0;
         for (int32 y = 0; y < UeGridSide; ++y) {
             for (int32 x = 0; x < UeGridSide; ++x) {
-                if (random.Next() % Percent >= PresencePercent) {
+                if (random.Next() % Percent >= presencePercent) {
                     continue;
                 }
 
                 WeightmapTestSpec& spec = specs[specCount++];
                 spec.coordinate = IntVec2(x, y);
-                spec.layerCount = static_cast<int32>(random.Next() % (UeMaxLayers + 1));
+                spec.layerCount = random.Next() % 2 == 0
+                                      ? static_cast<int32>(1 + random.Next() % SharedLayerCounts)
+                                      : static_cast<int32>(random.Next() % (UeMaxLayers + 1));
                 spec.nonzeroMask = random.Next() | random.Next(); // 대략 3/4이 0이 아님
             }
         }
@@ -435,11 +489,20 @@ TEST(TerrainTools_WeightmapLayoutMatchesUeImport) {
                                     batch));
         auto layout = TerrainWeightmapLayout::Create(texels, batch.Inputs());
         REQUIRE(layout);
+        // 참조 결과는 커서 정적이고, 텍스처 칸은 만들 때 다시 쓰므로 수와 component만 비운다.
         static UeAllocationResult ue;
-        ue = UeAllocationResult();
+        ue.textureCount = 0;
+        for (UeComponentResult& component : ue.components) {
+            component = UeComponentResult();
+        }
+
         UeAllocateWeightmaps(batch.Inputs(), ue);
-        if (!LayoutMatchesUe(layout.Value(), ue, specCount)) {
-            CHECK(batchIndex < 0);
+        int32 mismatchIndex = 0;
+        const char* mismatch = LayoutUeMismatch(layout.Value(), ue, specCount, mismatchIndex);
+        if (mismatch != nullptr) {
+            fprintf(stderr, "    layout differs from UE import: batch %d, %s %d\n", batchIndex,
+                    mismatch, mismatchIndex);
+            CHECK(mismatch == nullptr);
             return;
         }
     }
