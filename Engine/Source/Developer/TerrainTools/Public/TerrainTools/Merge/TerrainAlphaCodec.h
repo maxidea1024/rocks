@@ -22,6 +22,9 @@ struct ROCKS_TERRAINTOOLS_API TerrainAlphaCodec {
     static constexpr uint8 FlagMax = 1u << 1;
     static constexpr uint8 FlagAlphaBlend = FlagMin | FlagMax;
     static constexpr uint16 FlagMask = 0x3;
+    // alpha 1·더하기 = Pack(1, FlagAdditive)다. weight alpha 평면이 없을 때와 같은 값이다(UE
+    // PackWeightAlpha(1, NONE)).
+    static constexpr uint16 PackedOpaqueAdditive = 0xFFFC;
 
     // alpha(0–1)와 표지를 16 bit로 만든다(UE PackHeightAlpha: (uint)clamp(alpha × 65535, 0,
     // 65535)를 정수로 자른 뒤 하위 2 bit를 표지로 바꾼다). NaN은 계약 위반이며 Debug 빌드에서

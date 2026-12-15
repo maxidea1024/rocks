@@ -72,7 +72,7 @@ bool LocalFogVolumeInwardPlane(const Vec3d& a, const Vec3d& b, const Vec3d& c, c
 
 double LocalFogVolumePhase(double g, double cosTheta) noexcept {
     const double numerator = 1.0 - g * g;
-    const double denominator = 1.0 + g * g - 2.0 * g * cosTheta;
+    const double denominator = 1.0 + g * g + 2.0 * g * cosTheta;
     return numerator /
            (LocalFogVolumeFourPi * denominator * platform::PlatformMath::Sqrt(denominator));
 }
@@ -361,6 +361,39 @@ LocalFogVolumeSample EvaluateLocalFogVolume(const LocalFogVolumeInstance& instan
     sample.luminance = inScattering * coverage;
     sample.transmittance = transmittance;
     return sample;
+}
+
+Result<void> PackLocalFogVolumeData(const LocalFogVolumeView& view,
+                                    const LocalFogVolumeLighting& lighting, const Vec3d& skyColor,
+                                    Array<shader::ShaderFloat4>& out) noexcept {
+    out.Clear();
+    const usize count =
+        LocalFogVolumeHeaderFloat4Count + view.instances.Size() * LocalFogVolumeInstanceFloat4Count;
+    if (auto resized = out.TryResize(count); !resized) {
+        return resized;
+    }
+
+    const auto f = [](double value) noexcept { return static_cast<float>(value); };
+    out[0] = shader::ShaderFloat4{
+        static_cast<float>(view.tilePixelSize), static_cast<float>(view.tiles.x),
+        static_cast<float>(view.tileStride), static_cast<float>(view.instances.Size())};
+    out[1] = shader::ShaderFloat4{f(lighting.directionalColor.x), f(lighting.directionalColor.y),
+                                  f(lighting.directionalColor.z), view.globalStartDistance};
+    out[2] =
+        shader::ShaderFloat4{f(lighting.directionalDirection.x), f(lighting.directionalDirection.y),
+                             f(lighting.directionalDirection.z), 0.0f};
+    out[3] = shader::ShaderFloat4{f(skyColor.x), f(skyColor.y), f(skyColor.z), 0.0f};
+    for (usize index = 0; index < view.instances.Size(); ++index) {
+        Vec4 packed[LocalFogVolumeInstanceFloat4Count];
+        PackLocalFogVolumeInstance(view.instances[index], packed);
+        for (uint32 slot = 0; slot < LocalFogVolumeInstanceFloat4Count; ++slot) {
+            out[LocalFogVolumeHeaderFloat4Count + index * LocalFogVolumeInstanceFloat4Count +
+                slot] = shader::ShaderFloat4{packed[slot].x, packed[slot].y, packed[slot].z,
+                                             packed[slot].w};
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 LocalFogVolumeSample EvaluateLocalFogVolumes(Span<const LocalFogVolumeInstance> backToFront,

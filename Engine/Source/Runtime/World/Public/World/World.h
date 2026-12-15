@@ -860,7 +860,8 @@ public:
     // EndForRegeneration)가 끝냈으면 참이다. 장부 밖 handle listener가 "옮겨지지 않았는데 끝난
     // 객체"(새 revision이 지운 선언 부분·잃은 Actor)를 가린다 — remap(old)이 old 그대로면 묶음
     // 밖이거나 끝났다. 표는 RemapRegeneratedHandles가 listener를 다 부른 뒤와 Shutdown이 비운다.
-    // 회수된 handle도 표로 판정한다(Outer 사슬은 회수 전까지만 따라간다). 할당하지 않는다.
+    // 회수된 handle도 표로 판정한다(Outer 사슬은 회수 전까지만 따라간다 — GC Sweeping 중 cutoff된
+    // 객체에서 멈춘다). 할당하지 않는다.
     //
     // 사용 예(listener 안):
     //   const ObjectHandle fresh = remap(user, old);

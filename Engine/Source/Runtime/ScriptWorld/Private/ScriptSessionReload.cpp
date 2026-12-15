@@ -45,11 +45,13 @@ Result<void> ScriptSession::RequestReload(Span<const sparks::BytecodeModule* con
     return Result<void>::Success();
 }
 
-Result<void> ScriptSession::FinishReload(ErrorCode error,
-                                         const ScriptReloadReport& report) noexcept {
+Result<void> ScriptSession::FinishReload(ErrorCode error, const ScriptReloadReport& report,
+                                         bool ranRuntime) noexcept {
     lastReload_.error = error;
     lastReload_.report = report;
     lastReload_.reason = error == ErrorCode::None ? StringView() : reloadReason_.View();
+    lastReload_.regeneration =
+        ranRuntime && runtime_ ? runtime_->LastRegeneration() : ScriptRegenerationOutcome{};
     if (reloadObserver_ != nullptr) {
         reloadObserver_(reloadObserverContext_, lastReload_);
     }
@@ -71,11 +73,11 @@ Result<void> ScriptSession::ApplyPendingReload() noexcept {
         Log::Error(LogScriptSessionReload,
                    "Sparks reload rejected ({Error}): {Reason}; previous revision kept",
                    ErrorCodeName(error), reloadReason_.View());
-        return FinishReload(error, ScriptReloadReport{});
+        return FinishReload(error, ScriptReloadReport{}, false);
     };
     const auto outOfMemory = [&]() noexcept {
         reloadReason_.Append("the reload ran out of memory");
-        return FinishReload(ErrorCode::OutOfMemory, ScriptReloadReport{});
+        return FinishReload(ErrorCode::OutOfMemory, ScriptReloadReport{}, false);
     };
     // 요청은 프로그램의 모듈 전체다(28장 32.26절 b6-D1): 경로가 없거나 겹치면 거부다.
     for (usize asked = 0; asked < program.Size(); ++asked) {
@@ -192,7 +194,7 @@ Result<void> ScriptSession::ApplyPendingReload() noexcept {
                                                reloadReason_);
         if (!applied) {
             undeclare();
-            return FinishReload(applied.Error(), ScriptReloadReport{});
+            return FinishReload(applied.Error(), ScriptReloadReport{}, true);
         }
 
         report = applied.Value();
@@ -214,7 +216,7 @@ Result<void> ScriptSession::ApplyPendingReload() noexcept {
 
     modules_ = Move(next);
     registered_ = registered;
-    return FinishReload(ErrorCode::None, report);
+    return FinishReload(ErrorCode::None, report, runtime_.Get() != nullptr);
 }
 
 } // namespace rocks
