@@ -8,6 +8,7 @@
 #include <Core/Text/Name.h>
 #include <Plume/PlumeEmitterNameRules.h>
 #include <Plume/PlumeEngineConstants.h>
+#include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeTypeLayout.h>
 #include <Plume/PlumeTypeRegistry.h>
 
@@ -29,6 +30,8 @@ constexpr int32 CompiledReadNone = -1;
 // 이름 표 첫 마디다.
 constexpr StringView CompiledReadEnginePrefix = "Engine.";
 constexpr StringView CompiledReadUserPrefix = "User.";
+// 이미터 값 엔진 이름의 첫 마디다(활성 이미터 번호가 있어야 한다).
+constexpr StringView CompiledReadEmitterEnginePrefix = "Engine.Emitter.";
 
 // 구역 이름이다(로그 원인 칸).
 constexpr const char* CompiledReadSectionNames[PlumeCompiledSectionCount] = {
@@ -214,6 +217,16 @@ bool CompiledReadStateIndex(int32 index, const PlumeDataSetLayout& layout) noexc
     return index == CompiledReadNone || (index >= 0 && index < layout.VariableCount());
 }
 
+// 실행 상태 열(번호가 있으면)이 PlumeExecutionState 타입인가.
+bool CompiledReadStateType(int32 index, const PlumeDataSetLayout& layout) noexcept {
+    if (index == CompiledReadNone) {
+        return true;
+    }
+
+    auto state = PlumeTypeRegistry::Find(PlumeExecutionStateTypeName);
+    return state && layout.Variable(index).type == state.Value();
+}
+
 // 읽기 결과 전달이다(성공·형식 오류·할당 실패).
 Result<void> CompiledReadFinish(Result<bool> read, CompiledReadCursor& cursor) noexcept {
     if (!read) {
@@ -248,9 +261,14 @@ Result<bool> CompiledReadSystemLayout(CompiledReadCursor& cursor,
         return Result<bool>::Success(false);
     }
 
+    if (!CompiledReadStateIndex(data.systemExecutionState, data.instanceLayout)) {
+        return Result<bool>::Success(
+            cursor.Fail("the system execution state index is outside the system layout"));
+    }
+
     return Result<bool>::Success(
-        CompiledReadStateIndex(data.systemExecutionState, data.instanceLayout) ||
-        cursor.Fail("the system execution state index is outside the system layout"));
+        CompiledReadStateType(data.systemExecutionState, data.instanceLayout) ||
+        cursor.Fail("an execution state column is not an execution state"));
 }
 
 // 이미터 하나다(이름 검사·겹침은 앞 이미터들과).
@@ -287,6 +305,10 @@ Result<bool> CompiledReadEmitter(CompiledReadCursor& cursor, PlumeCompiledSystem
 
     emitter.enabled = (flags & CompiledReadEnabledFlag) != 0;
     emitter.persistentIds = (flags & CompiledReadPersistentIdsFlag) != 0;
+    if (!emitter.enabled && emitter.persistentIds) {
+        return Result<bool>::Success(cursor.Fail("a disabled emitter has the persistent id flag"));
+    }
+
     if (scripts != (emitter.enabled ? CompiledReadEmitterScripts : 0)) {
         return Result<bool>::Success(
             cursor.Fail("the emitter script count does not match its enabled flag"));
@@ -314,6 +336,15 @@ Result<bool> CompiledReadEmitter(CompiledReadCursor& cursor, PlumeCompiledSystem
     if (!CompiledReadStateIndex(emitter.executionState, data.instanceLayout)) {
         return Result<bool>::Success(
             cursor.Fail("an emitter execution state index is outside the system layout"));
+    }
+
+    if (!CompiledReadStateType(emitter.executionState, data.instanceLayout)) {
+        return Result<bool>::Success(
+            cursor.Fail("an execution state column is not an execution state"));
+    }
+
+    if (!emitter.enabled && (emitter.executionState != CompiledReadNone || spawnInfos != 0)) {
+        return Result<bool>::Success(cursor.Fail("a disabled emitter has execution data"));
     }
 
     for (uint32 index = 0; index < spawnInfos; ++index) {
@@ -389,6 +420,11 @@ Result<bool> CompiledReadLiveConstants(CompiledReadCursor& cursor,
     uint32 count = 0;
     if (!cursor.U32(count)) {
         return Result<bool>::Success(false);
+    }
+
+    // 정규 꼴: 즉시 상수가 없으면 구역이 없다.
+    if (count == 0) {
+        return Result<bool>::Success(cursor.Fail("an empty section is present"));
     }
 
     for (uint32 index = 0; index < count; ++index) {
@@ -534,6 +570,11 @@ Result<bool> CompiledReadUniforms(CompiledReadCursor& cursor, const PlumeCompile
                     cursor.Fail("a uniform source index is out of range (live constant)"));
             }
 
+            if (data.liveConstants[source].type != uniform.type) {
+                return Result<bool>::Success(
+                    cursor.Fail("a live constant type differs from its uniform"));
+            }
+
             break;
         case PlumeUniformSourceKind::Unbound:
             if (source != CompiledReadNone) {
@@ -582,7 +623,7 @@ Result<bool> CompiledReadNameTable(CompiledReadCursor& cursor, PlumeCompiledSyst
         }
 
         CompiledReadName entry;
-        if (name.StartsWith(CompiledReadEnginePrefix)) {
+        if (name.StartsWith(CompiledReadEnginePrefix, StringComparison::CaseSensitive)) {
             const PlumeEngineConstant* constant = FindPlumeEngineConstant(name);
             if (constant == nullptr) {
                 return Result<bool>::Success(
@@ -591,7 +632,7 @@ Result<bool> CompiledReadNameTable(CompiledReadCursor& cursor, PlumeCompiledSyst
 
             entry = CompiledReadName{PlumeUniformSourceKind::Engine,
                                      static_cast<int32>(constant - engine.Data())};
-        } else if (name.StartsWith(CompiledReadUserPrefix)) {
+        } else if (name.StartsWith(CompiledReadUserPrefix, StringComparison::CaseSensitive)) {
             String user(detail::PlumeAllocator());
             if (!user.TryAppend(name) || !data.userNames.TryPushBack(Move(user))) {
                 return Result<bool>::Failure(ErrorCode::OutOfMemory);
@@ -637,6 +678,16 @@ Result<bool> CompiledReadParameters(CompiledReadCursor& cursor, PlumeCompiledSys
         return names;
     }
 
+    Array<uint8> used(detail::PlumeAllocator());
+    if (!used.TryResize(table.Size())) {
+        return Result<bool>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (uint8& flag : used) {
+        flag = 0;
+    }
+
+    const Span<const PlumeEngineConstant> engine = PlumeEngineConstants();
     for (PlumeCompiledScriptData* script : scripts) {
         for (PlumeCompiledUniformData& uniform : script->uniforms) {
             PlumeUniformSource& source = uniform.source;
@@ -650,6 +701,7 @@ Result<bool> CompiledReadParameters(CompiledReadCursor& cursor, PlumeCompiledSys
                     cursor.Fail("a uniform source index is out of range (name table)"));
             }
 
+            used[source.index] = 1;
             const CompiledReadName& entry = table[source.index];
             if (entry.kind != source.kind) {
                 return Result<bool>::Success(
@@ -657,6 +709,39 @@ Result<bool> CompiledReadParameters(CompiledReadCursor& cursor, PlumeCompiledSys
             }
 
             source.index = entry.index;
+            if (source.kind != PlumeUniformSourceKind::Engine) {
+                continue;
+            }
+
+            // 엔진 값은 표 타입과 같아야 하고, 이미터 값은 활성 이미터 번호가 있어야 한다.
+            const PlumeEngineConstant& constant = engine[source.index];
+            auto type = PlumeEngineConstantType(constant);
+            if (!type) {
+                if (type.Error() == ErrorCode::OutOfMemory) {
+                    return Result<bool>::Failure(ErrorCode::OutOfMemory);
+                }
+
+                return Result<bool>::Success(
+                    cursor.Fail("an engine constant type is not registered"));
+            }
+
+            if (type.Value() != uniform.type) {
+                return Result<bool>::Success(
+                    cursor.Fail("an engine constant type differs from its uniform"));
+            }
+
+            if (constant.name.StartsWith(CompiledReadEmitterEnginePrefix,
+                                         StringComparison::CaseSensitive) &&
+                source.emitter == CompiledReadNone) {
+                return Result<bool>::Success(cursor.Fail("an emitter engine value has no emitter"));
+            }
+        }
+    }
+
+    // 정규 꼴: 이름 표 줄은 모두 어떤 uniform이 가리킨다.
+    for (const uint8 flag : used) {
+        if (flag == 0) {
+            return Result<bool>::Success(cursor.Fail("a name table entry is not used"));
         }
     }
 
@@ -686,6 +771,14 @@ Result<bool> CompiledReadStats(CompiledReadCursor& cursor,
         if (stats.bytecodeBytes != script->bytecode.Size()) {
             return Result<bool>::Success(
                 cursor.Fail("the stats bytecode size differs from the bytecode"));
+        }
+
+        // uniform slot은 바이트 코드 uniform 수 안이다(실행 쪽이 그 크기로 버퍼를 잡는다).
+        for (const PlumeCompiledUniformData& uniform : script->uniforms) {
+            if (static_cast<uint64>(uniform.firstSlot) + uniform.slotCount > stats.uniformCount) {
+                return Result<bool>::Success(
+                    cursor.Fail("uniform slots run past the stats uniform count"));
+            }
         }
     }
 
@@ -763,6 +856,11 @@ Result<void> ReadPlumeCompiledSystemData(Span<const uint8> bytes,
     PlumeCompiledSections sections;
     if (auto framed = ReadPlumeCompiledSystem(bytes, sections); !framed) {
         return framed;
+    }
+
+    // 엔진 타입(PlumeExecutionState 등)은 처음 쓸 때 등록하므로 새 프로세스에서도 찾게 한다.
+    if (auto registered = RegisterPlumeEngineTypes(); !registered) {
+        return registered;
     }
 
     PlumeCompiledSystemData data;
