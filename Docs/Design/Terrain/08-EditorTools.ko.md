@@ -61,7 +61,7 @@ UE 붓 집합(`LE/Private/LandscapeEdModeBrushes.cpp:1666–1689`): Circle(Smoot
 | Add | 비어 있는 격자 자리에 component 더하기(이웃 가장자리 높이를 이어 받음 — UE `FLandscapeToolStrokeAddComponent` :556) |
 | Delete | 고른 component 지우기 |
 | Move to Region | 고른 component를 다른 region(World Partition 셀)으로 옮기기(UE MoveToLevel — 9장) |
-| Resize | QuadsPerSection·SectionsPerComponent·ComponentCount 바꾸기, 변환 모드 Expand(기본)·Clip·Resample(`ELandscapeConvertMode` — `LE/Public/LandscapeEditorObject.h:118–130`) — 새 지형을 만들어 데이터를 옮긴다(UE `FLandscapeToolResizeLandscape` :2342) |
+| Resize | QuadsPerSection·SectionsPerComponent·ComponentCount 바꾸기, 변환 모드 Expand(기본)·Clip·Resample(`ELandscapeConvertMode` — `LE/Public/LandscapeEditorObject.h:118–130`) — 새 지형을 만들어 데이터를 옮긴다(UE `FLandscapeToolResizeLandscape` :2342). 새 지형에 edit layer를 같은 종류·속성으로 복제한다(UE `DuplicateLayerAndMoveBrushes` — 새 GUID, 데이터는 옮기는 쪽이 쓴다, 5.5절 TN2d2 세부) |
 | Splines | 8.6절 |
 | Import/Export | 8.8절 |
 
