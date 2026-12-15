@@ -116,6 +116,16 @@ UE 5.8(로컬 클론 release, commit f45729c0b6f097038e72b52d366a62baeca3275b)�
 - 배치 다시 매기기(G7)는 배치 hook API로 한다. `EntityRemapPlacementHook::apply`가 `const EntityRemapAssets*`를 받고, `EntityRemapAssets`에 묶음 조회 콜백(`record(user, AssetId prototype)` — 불투명 user, World는 AssetRuntime을 모른다)을 더한다.
 - 다른 레벨 Entity 값(같은 레벨 값이 아닌 SoftEntityId): 대상은 `entityLevels` 행의 `level`이 정한다. 행의 레벨이 묶음에 있으면 값 E를 그 레벨 기록의 대응으로 바꾸고(MapL(E) — 없으면 그대로), `entityLevels`를 바꾼 값으로 다시 만들어 정렬해 `ReplaceFields`로 쓴다(행 `level`은 writer가 쓴다). UE는 경로를 고치고 Actor 이름을 지키므로 참조가 사본 Actor로 이어진다 — 같은 결과다. 행이 묶음 밖이면 지금처럼 그대로다.
 - 본문 Soft 값은 G3 묶음 표다.
+- 구현 꼴(PA1f3c1 — 레벨 배치):
+  - 묶음 조회는 콜백 대신 불투명 포인터 `EntityRemapAssets::group`(`void*` — `AssetDuplicateGroup*`, null이면 평범한 복제)이다. 걷기·주소 층 찾기·기록 읽기가 모두 묶음을 받으므로 콜백 하나로 줄일 수 없고, 기록 형식도 World가 모른다. 레벨 복제 hook이 `context.group`을 넣는다.
+  - 배치 hook `derive`: 걷기(`AddPrefabPlacementEntities`)를 묶음과 함께 한다. 표지가 참이고 묶음에 있는 prefab 층(뿌리·가지)을 찾지 못하면(NotFound·null 찾기 결과) Warning(id 유지)이 아니라 Error 로그(배치 instanceGuid·prefab id)와 실패다(G2가 묶음 원본을 열어 두므로 불변식 위반이다 — 미해결 import를 버린 레벨도 여기서 막힌다). 그 밖의 못 찾음은 지금처럼 Warning이다.
+  - 배치 hook `apply`(묶음이 있을 때): 차례는 값 → 주소 → `baseRevision`이다(값은 옛 주소로 센 걷기 쌍을 쓴다).
+    - 값: 걷기를 다시 해 바뀐 지역 쌍(`v → v'`)을 `table`(레벨 꼴 대응)과 합친 표로 배치 자기 집합을 고친다. 합친 표에서 `from`이 겹치면 Error 로그와 InvalidArgument다(prefab 중첩 배치의 `RemapPrefabCopySets`와 같은 규칙 — 시험 없음).
+    - 주소: 집합 주소 node를 주소 층 찾기(출발 = 배치 prefab, 표지 참)로 바꾼다. prefab 복제 hook의 `RemapGroupSetAddresses`·`RemapGroupAddressNode`·`MapGroupPrefabNode`를 PrefabEditor 안 공용 부품(`PrefabPlacementEntities.h`)으로 옮겨 같이 쓴다.
+    - `baseRevision`: 배치 prefab P가 묶음에 있고 원본 값이 기록 P의 `sourceRevision`(원본 P의 지금 Editor 해석 키)과 같으면 기록 `resolvedRevision`이다. 다르면(이미 낡음) 그대로다.
+  - 기록 `PrefabDuplicateRecord::sourceRevision`(ContentHash)을 더한다. 복제 계산 부품이 묶음이 있을 때 G6 걷기의 뿌리 키(`keys.root`)로 채운다(모든 길 — 조기 반환 포함).
+  - 레벨 복제 hook의 묶음 거부 중 값 그래프 Hard 대상 거부와 `assetReferences` null 칸 거부를 없앤다(배치 원형 판정이 배치 hook으로 옮겨 간다). `entityLevels` 묶음 레벨 행 거부는 PA1f3c2까지 둔다.
+- 구현 꼴(PA1f3c2 — 레벨 기록·다른 레벨 값): 레벨 복제 계산을 쓰기 없는 부품으로 나눠 복제 hook과 기록 hook이 같이 쓴다. 기록 hook은 다른 레벨 값 대응 없이 센다(기록 `entities` = Actor·배치 파생 값 — 레벨 기록끼리 서로 찾지 않으므로 L1↔L2 순환이 없다). 자세한 꼴은 PA1f3c2 앞에 적는다.
 
 **G10 — 바뀌지 않는 것.**
 - 주소 경로(instanceGuid 사슬)·별칭 `from`·`pathAliases`는 그대로다(사본 원형도 주소 경로가 같다 — D2).
@@ -129,7 +139,11 @@ UE 5.8(로컬 클론 release, commit f45729c0b6f097038e72b52d366a62baeca3275b)�
   - **PA1f3b1**: 복제 계산 부품 나누기(`PreparePrefabCopy`), 묶음 원본 bulk 읽기(G1), G6 기록 hook의 `nodes`·`entities`. 집합 거부는 그대로다.
   - **PA1f3b2**: G7 층별 바꾸기(Entity·override 집합 값·override 주소·`crossReferences` node — 중첩 배치·variant 기준 사슬·추가 중첩 층)와 G8 임시 구성 revision. 집합 거부는 그대로다(기록 대응만 시험한다).
   - **PA1f3b3**: G6 `resolvedRevision`, G7 배치 `baseRevision`, 집합이 prefab 사본 → 묶음 prefab Hard 의존을 받는다(레벨 사본 → 묶음 prefab은 PA1f3c까지 거부). 묶음이 있으면 집합 거부를 없애고 레벨 복제 hook이 거부를 맡는다(G4). 걷기의 자식 키 출력(`PrefabChainKeys`)을 더한다.
-- **PA1f3c**: G9(레벨 기록·배치·다른 레벨 값). 남은 거부를 없앤다. 레벨 배치 hook은 묶음에 있는 배치 원형을 찾지 못하면 Warning(id 유지)이 아니라 Error 로그와 실패다(묶음 원본은 G2가 열어 둔다 — 못 찾으면 사본이 원본 원형 기준 Entity로 사본 원형을 가리키게 된다).
+- **PA1f3c**: G9(레벨 기록·배치·다른 레벨 값). 남은 거부를 없앤다. 셋으로 나눈다.
+  - **PA1f3c1**: 레벨 배치가 묶음 prefab 사본을 따른다(배치 hook 묶음 걷기·값·주소·`baseRevision`, 기록 `sourceRevision`). 레벨 복제 hook의 Hard 대상·null 칸 거부를 없앤다.
+  - **PA1f3c2**: 레벨 기록과 다른 레벨 값. `entityLevels` 행 거부를 없앤다.
+  - **PA1f3c3**: 세션 Advanced Copy 시험(레벨·prefab 묶음, undo·redo).
+  - 레벨 배치 hook은 묶음에 있는 배치 원형을 찾지 못하면 Warning(id 유지)이 아니라 Error 로그와 실패다(묶음 원본은 G2가 열어 둔다 — 못 찾으면 사본이 원본 원형 기준 Entity로 사본 원형을 가리키게 된다).
 
 #### 16.39.4 시험
 
@@ -160,7 +174,8 @@ UE 5.8(로컬 클론 release, commit f45729c0b6f097038e72b52d366a62baeca3275b)�
   - O'·V'를 평범하게 다시 복제할 수 있다(복제가 사본 본문·구성으로 revision을 다시 세어 저장 값과 대조한다 — 다시 저장과 같은 계산). 원본 배치 `baseRevision`이 이미 낡았으면 사본도 옛 값이다.
   - 기록 `resolvedRevision`이 사본을 연 뒤 원형 키(편집기 원형 캐시)와 같다. 바꿀 것이 없는 variant 기록의 키는 원본 키와 같다.
 - PrefabEditor `PrefabResolve_ChainKeys`(PA1f3b3): 기준과 중첩 둘(같은 prefab 두 번 포함)·추가 중첩을 가진 뿌리를 걸으면 `keys`의 뿌리 키가 원형 조회 키와 같고 자식 행이 키 참조 차례(기준 표지 포함)이며 각 키가 그 prefab의 원형 키다(기준·추가 중첩을 더한 뿌리도 행마다). `nested[i].overrides.added` 중첩이 끝 행이고 뿌리 키가 그 키까지 센 값이다. 걷기 도중 실패(없는 prefab을 추가 중첩)와 공급 없음은 키를 비운다.
-- PrefabEditor `PrefabAsset_GroupDuplicateLevelRefused`(PA1f3b3): 레벨이 prefab P를 놓고 둘을 한 묶음으로 복사하면 레벨은 `Unsupported`(Error 로그 한 번)이고 사본이 없다. P 사본은 쓴다. 레벨의 `assetReferences` 칸을 null로 바꾸면(미해결 import를 버린 저장과 같은 꼴) 같은 묶음 복사가 null 칸 Error 로그 한 번과 `Unsupported`다.
+- PrefabEditor `PrefabAsset_GroupDuplicateLevelRefused`(PA1f3b3 — PA1f3c1이 `PrefabAsset_GroupDuplicateLevelPlacement`로 바꾼다): 레벨이 prefab P를 놓고 둘을 한 묶음으로 복사하면 레벨은 `Unsupported`(Error 로그 한 번)이고 사본이 없다. P 사본은 쓴다. 레벨의 `assetReferences` 칸을 null로 바꾸면(미해결 import를 버린 저장과 같은 꼴) 같은 묶음 복사가 null 칸 Error 로그 한 번과 `Unsupported`다.
+- PrefabEditor `PrefabAsset_GroupDuplicateLevelPlacement`(PA1f3c1): 레벨 L이 P(SubobjectActor·SaveActor 두 root) 인스턴스 A와 keeper Actor를 둔다. keeper는 A의 펼친 SaveActor를, A의 SaveActor override는 keeper를, A의 SubobjectActor override는 A 자신의 SaveActor(배치 지역 값)를 SoftEntityId로 가리킨다. L·P를 한 묶음으로 복사해 L'를 열면 A'가 P'를 펼치고(배치 실패·원형 바뀜 Warning 없음 — `baseRevision`이 P' 키), 펼친 Entity가 `DerivePrefabEntityId(새 A, P' 노드 값)`이며 세 값이 모두 사본 쪽 객체를 가리킨다(override가 P' 인스턴스 객체에 적용된다). L만 복사하면 A'는 P를 펼친다(지금 동작). 레벨의 P 칸을 null로 바꾸고 묶음 복사하면 배치 hook이 Error 로그 한 번과 실패다(사본 없음).
 - LevelAssetsEditor·PrefabEditor `LevelDuplicate_Group*`(PA1f3c):
   - 레벨 L이 P를 놓고 본문 값이 P 인스턴스 안을 가리킨다. L·P를 함께 복사하면 L'를 열었을 때 배치가 P'를 펼치고(원형 바뀜 Warning 없음), 값·주소 override가 P' 인스턴스 객체에 적용된다. P만 빠지면 지금 동작이다.
   - L1이 L2의 Actor와 펼친 노드를 가리키고 둘을 함께 복사한다(서로 가리키는 순환 포함). L1' 값이 L2' 사본 Actor·펼친 노드를 가리키고 `entityLevels` 행이 L2'다. L2만 빠지면 지금 동작이다.
