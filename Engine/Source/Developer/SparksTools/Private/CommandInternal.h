@@ -48,7 +48,8 @@ struct CommandContext {
                    const CommandArguments& arguments, CommandOutput& output) noexcept
         : allocator(allocator), files(files), arguments(arguments), output(output),
           workspace(allocator), sources(allocator), diagnostics(allocator),
-          compilation(allocator, sources), modules(allocator), packages(allocator) {
+          compilation(allocator, sources), modules(allocator), packages(allocator),
+          moduleFolder(allocator) {
     }
 
     Allocator& allocator;
@@ -61,6 +62,9 @@ struct CommandContext {
     Compilation compilation;
     Array<uint32> modules;  // 작업 공간 파일마다 모듈 번호(모듈이 아니면 NoModule)
     Array<uint32> packages; // 작업 공간 패키지마다 compilation 패키지 번호
+    // `--out`의 목록 폴더 기준 상대 경로(`/` 구분, 같으면 빈 값 — `--program`일 때만, 7.5절 개정
+    // 24)
+    String moduleFolder;
 };
 
 // 발급한 manifest로 한 확인 컴파일이다(`build --issue-ids`가 다시 컴파일하지 않고 그 결과로 쓴다).
@@ -77,6 +81,17 @@ struct VerifiedCompile {
     Array<uint32> modules;
     Array<uint32> packages;
 };
+
+// `--out`(out)의 목록 파일(program) 폴더 기준 상대 경로를 folder에 쓴다(`/` 구분, 같은 폴더면 빈
+// 값 — 7.5절 개정 24). 두 경로는 작업 폴더 기준 절대 경로로 만든 뒤 문자 단위로 비교한다. 값
+// false는 out이 목록 폴더 밖이거나 비교할 수 없는 경로(다른 루트·드라이브 상대 등)다. 실패: 할당
+// 실패, 작업 폴더를 읽지 못함(그 원인).
+//   String folder(allocator);
+//   auto inside = ProgramModuleFolder(allocator, "Out/Sparks/Modules", "Out/Sparks/P.json",
+//   folder);
+//   // inside.Value() == true, folder == "Modules"
+Result<bool> ProgramModuleFolder(Allocator& allocator, StringView out, StringView program,
+                                 String& folder) noexcept;
 
 // 모듈 파일 번호(Workspace::Files 색인)를 진단 경로 byte 순으로 모은다. selectedOnly면 인자로 고른
 // 모듈(파일 인자 그 자신, 폴더 인자 아래)만. 실패: 할당 실패.

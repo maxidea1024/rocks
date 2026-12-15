@@ -76,25 +76,26 @@ struct GroupEdgeWork {
         return Note(dependent, found->module, dependentType, found->name);
     }
 
-    // 다른 모듈의 기반은 `<경로>:<클래스>`다(클래스 이름에는 ':'가 없다 — 마지막 ':'가 경계).
+    // 다른 모듈의 기반은 `<경로>:<클래스>`다. 모듈 경로에는 ':'가 없으므로 첫 ':'가 경계다(타입
+    // 인자가 붙어도 그 안의 `<경로>:`에서 자르지 않는다).
     Result<void> NoteBase(uint32 dependent, StringView base,
                           StringView dependentType) const noexcept {
-        usize colon = base.ByteCount();
-        while (colon > 0 && base.Data()[colon - 1] != ':') {
-            --colon;
+        usize colon = 0;
+        while (colon < base.ByteCount() && base.Data()[colon] != ':') {
+            ++colon;
         }
 
-        if (colon <= 1 || colon == base.ByteCount()) {
+        if (colon == 0 || colon + 1 >= base.ByteCount()) {
             return Result<void>::Success();
         }
 
-        const uint32* owner = paths->Find(StringView(base.Data(), colon - 1));
+        const uint32* owner = paths->Find(StringView(base.Data(), colon));
         if (owner == nullptr) {
             return Result<void>::Success();
         }
 
         return Note(dependent, *owner, dependentType,
-                    base.SliceBytes(colon, base.ByteCount() - colon));
+                    base.SliceBytes(colon + 1, base.ByteCount() - colon - 1));
     }
 
     Result<void> Collect(uint32 index, const sparks::BytecodeModule& module) const noexcept {

@@ -1,0 +1,19 @@
+using Rocks.Build;
+using Rocks.Build.Rules;
+
+// Sparks game program owner (Docs/Design/ScriptRuntime/34-EI6e.ko.md section 32.92): ScriptProgram reads the program list that
+// `sparks build --program` writes and its module files (hash check against mixed reads, load groups of cyclic modules). EI6e3 adds the
+// ScriptGameSubsystem engine subsystem that owns the script session. Engine layer module.
+public sealed class ScriptGame : EngineModuleRules
+{
+    protected override string ModuleName => "ScriptGame";
+
+    // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
+    protected override UnityMode Unity => UnityMode.On;
+
+    // SparksVm: the bytecode modules the program owns and hands out.
+    protected override string[] PublicDependencies => ["Core", "SparksVm"];
+
+    // ContentHashing: the BLAKE3 file hash of each module file (the list's fileHash).
+    protected override string[] PrivateDependencies => ["ContentHashing"];
+}
