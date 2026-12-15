@@ -14,13 +14,18 @@ struct FontStyle {
     // 글자 외곽선이다(UE FSlateFontInfo::OutlineSettings — Docs/Design/UiToolkit 45.2절).
     // 셰이핑에는 쓰지 않고, 글꼴 지정으로 셰이핑한 레이블에 함께 넣는다.
     FontOutline outline{};
+    // 가짜 기울임 양이다(UE FSlateFontInfo::SkewAmount — x += skew × 기준선 위 높이). 0이면
+    // 기울이지 않는다. 글자 쪽이 UE처럼 ±5로 자른다. 셰이핑한 글리프가 이 값으로 래스터되므로
+    // 바뀌면 다시 셰이핑한다(Docs/Design/UiToolkit 49.2절 UO1b3). 유한해야 한다.
+    float skew = 0.0f;
     bool operator==(const FontStyle&) const noexcept = default;
 
     // 셰이핑 결과가 같은 지정인지다(외곽선처럼 셰이핑 뒤 넣는 그리기 값은 빼고 본다 — UE
     // FSlateFontInfo::IsIdenticalToForCaching). 셰이핑에 쓰는 필드를 더하면 여기에도 더한다.
+    // skew는 셰이핑한 글리프가 들고 가므로 넣는다(UE FShapedGlyphFaceData::FontSkew).
     constexpr bool SameShaping(const FontStyle& other) const noexcept {
         return typeface == other.typeface && size == other.size &&
-               letterSpacing == other.letterSpacing;
+               letterSpacing == other.letterSpacing && skew == other.skew;
     }
 };
 

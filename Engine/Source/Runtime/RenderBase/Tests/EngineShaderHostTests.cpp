@@ -510,6 +510,10 @@ public:
                 return Result<void>::Success();
             }
 
+            if (buildsOnRequest && projectRevision == 0) {
+                projectRevision = 1;
+            }
+
             set.CompleteProvision(Result<void>::Success(), Move(project), StringView());
             return Result<void>::Success();
         }
@@ -520,6 +524,10 @@ public:
             set.CompleteProvision(Result<void>::Failure(ErrorCode::DependencyFailed),
                                   Array<uint8>(Allocator_()), "fake reload failed");
             return Result<void>::Success();
+        }
+
+        if (buildsOnRequest && revision == 0) {
+            revision = 1;
         }
 
         set.CompleteProvision(Result<void>::Success(), Move(bytes), StringView());
@@ -544,6 +552,8 @@ public:
     uint64 projectRevision = 1;
     uint64 projectBundle = 0;
     bool projectFail = false;
+    // 아직 만들지 않은 형식(revision 0)을 첫 요청에서 만들어 1로 올린다(개발 공급자와 같다).
+    bool buildsOnRequest = false;
 };
 
 // 감시 재컴파일의 교체 연결(9.8절 "SH4 연결"): revision이 오르면 프레임 경계에서 새 집합으로 바꾸고
@@ -702,6 +712,36 @@ TEST(RenderBase_EngineRenderResourcesProvideProjectShaders) {
         REQUIRE(resources.ProjectShaders() != nullptr);
         CHECK(resources.ProjectShaders()->ContainsBundle(ReloadingProvider::BundleId));
         CHECK(published.Contains(ReloadingProvider::BundleId));
+        resources.Retire(device);
+    }
+
+    host.DetachProvider(provider);
+    CHECK(device.WaitIdle());
+    CHECK(device.PendingRetireCount() == 0);
+}
+
+// 시작 직후 헛교체가 없다(Renderer 23.10절 RS0b6): 열기 전에 revision 0(아직 안 만듦)이고 첫
+// 요청이 revision 1을 만드는 공급자로 열면, 연 집합이 revision 1로 기록되어 첫 ApplyShaderUpdates가
+// 다시 열지도 교체하지도 않는다(엔진·Project 둘 다).
+TEST(RenderBase_EngineRenderResourcesFirstBuildIsNotSwapped) {
+    RecordingDevice device(Allocator_());
+    EngineShaderHost host(Allocator_());
+    REQUIRE(RegisterEngine(host.Registry()));
+    REQUIRE(host.Freeze());
+    ReloadingProvider provider;
+    provider.revision = 0;
+    provider.projectRevision = 0;
+    provider.buildsOnRequest = true;
+    REQUIRE(host.AttachProvider(provider));
+    {
+        EngineRenderResources resources(Allocator_());
+        PipelineCache cache(Allocator_(), device);
+        REQUIRE(resources.Open(device, host));
+        CHECK(provider.revision == 1 && provider.projectRevision == 1);
+        CHECK(resources.ShaderRevision() == 1 && resources.ProjectShaderRevision() == 1);
+        CHECK(!resources.ApplyShaderUpdates(&cache));
+        CHECK(resources.ShaderSwaps() == 0 && provider.requests == 1 &&
+              provider.projectRequests == 1);
         resources.Retire(device);
     }
 

@@ -300,6 +300,14 @@ bool ScreenRenderer::ApplyShaderSwap(render::RenderFrameContext& context) noexce
     // 감시 재컴파일의 셰이더 교체(ShaderSystem 16.3절 SSD76): 프레임 경계에서 새 집합으로 바꾸면
     // 옛 집합의 파이프라인은 캐시에서 회수되었으므로 요청(집합·항목)을 다시 만든다.
     const bool swapped = resources_.ApplyShaderUpdates(cache_.Get());
+    // 엔진 집합이 바뀌었으면 장면 renderer도 새 집합으로 옮긴다(Renderer 23.10절 RS0b6 — 실패는
+    // RendererGpu가 Error로 남기고 지금 집합을 유지한다).
+    if (swapped && scenes_.IsOpen()) {
+        if (render::ShaderSet* engine = resources_.Shaders()) {
+            (void)scenes_.SetEngineShaders(*cache_, *engine);
+        }
+    }
+
     // Project 집합 교체(MaterialSystem 11.6절 MDS-3 세부)도 따른다(같은 집합이면 아무 일도 하지
     // 않는다 — 실패는 RendererLaneScenes가 Error로 남기고 지금 집합으로 그린다).
     if (scenes_.IsOpen()) {

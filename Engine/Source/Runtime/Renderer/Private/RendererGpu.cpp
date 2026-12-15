@@ -457,6 +457,83 @@ Result<void> RendererGpu::OpenPass(ShaderSet& shaders, const SharedConstantSlotT
 
 Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
                                const SharedConstantSlotTable& slots) noexcept {
+    // Project 집합 lease를 먼저 잡는다(MaterialSystem 11.6절 MDS-3 세부 — 다른 처리기가 교체한
+    // 옛 집합이 Close·ReplaceProjectShaders 전에 파괴되지 않게).
+    if (projectShaders != nullptr && !projectShaders->TryAcquireLease()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (auto opened = OpenEngineShaders(shaders, slots); !opened) {
+        if (projectShaders != nullptr) {
+            projectShaders->ReleaseLease();
+        }
+
+        return opened;
+    }
+
+    project_ = projectShaders;
+    projectEpoch_ = projectShaders != nullptr ? projectShaders->Epoch() : 0;
+    if (project_ == nullptr) {
+        Log::Info(LogRenderer, "Renderer has no project shader set: the base pass and material "
+                               "depth passes are not drawn");
+    } else if (!desc_.depthPrepass && desc_.dbufferDecals) {
+        // DBuffer 허용이면 Forward+ view는 늘 prepass다(30.5절 개정 148 — 정적 결정이라 여기서
+        // 한 번 알린다).
+        Log::Info(LogRenderer,
+                  "Renderer depth prepass is off: the base pass writes depth in Deferred views; "
+                  "Forward+ views draw the prepass because DBuffer decals are on (render.dbuffer)");
+    } else if (!desc_.depthPrepass) {
+        Log::Info(LogRenderer, "Renderer depth prepass is off: the base pass writes depth");
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> RendererGpu::ReplaceEngineShaders(PipelineCache& cache, ShaderSet& shaders) noexcept {
+    if (shaders_ == nullptr || slots_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (&shaders == shaders_ && shaders.Epoch() == engineEpoch_) {
+        return Result<void>::Success();
+    }
+
+    // 머티리얼 GPU 자원(데칼·광원 함수 pass는 엔진 VS를 머티리얼마다 든다)은 놓을 목록으로 옮긴다.
+    if (!retiringMaterials_.TryEnsureCapacity(retiringMaterials_.Size() + materials_.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    // 옛 집합의 cache 항목을 회수한다(호스트 교체가 이미 했으면 빈 일 — 옛 집합은 아직 lease로
+    // 살아 있다).
+    if (shaders_ != &shaders) {
+        cache.RetireSet(*shaders_);
+    }
+
+    if (auto opened = OpenEngineShaders(shaders, *slots_); !opened) {
+        Log::Error(LogRenderer,
+                   "Renderer could not open the new engine shader set (epoch {Epoch}): {Error}; "
+                   "the current one stays",
+                   shaders.Epoch(), ErrorCodeName(opened.Error()));
+        return opened;
+    }
+
+    for (UniquePtr<MaterialGpu>& material : materials_) {
+        RetireMaterial(Move(material));
+    }
+
+    materials_.Clear();
+    Log::Info(LogRenderer, "Renderer engine shader set replaced (epoch {Epoch}, {Entries} entries)",
+              engineEpoch_, static_cast<uint64>(shaders_->EntryCount()));
+    // 판정 문맥을 다시 걸어 모든 머티리얼을 새 집합으로 다시 판정한다.
+    if (contextInstalled_) {
+        renderer_->SetMaterialContext(&context_);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
+                                            const SharedConstantSlotTable& slots) noexcept {
     // 깊이 픽셀 셰이더는 정점 입력 축이 없는 유틸리티 타입이고 velocity 픽셀은 메시 pass 타입이다.
     PassShaders depth;
     PassShaders velocity;
@@ -789,20 +866,18 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
         }
     }
 
-    // 집합 lease를 잡는다(MaterialSystem 11.6절 MDS-3 세부 — 다른 처리기가 교체한 옛 집합이 Close·
-    // ReplaceProjectShaders 전에 파괴되지 않게).
+    // 엔진 집합 lease를 잡는다(MaterialSystem 11.6절 MDS-3 세부 — 다른 처리기가 교체한 옛 집합이
+    // Close·ReplaceEngineShaders 전에 파괴되지 않게). 교체면 옛 집합 lease를 놓는다(23.10절 RS0b6).
     if (!shaders.TryAcquireLease()) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (projectShaders != nullptr && !projectShaders->TryAcquireLease()) {
-        shaders.ReleaseLease();
-        return Result<void>::Failure(ErrorCode::NotReady);
+    if (shaders_ != nullptr) {
+        shaders_->ReleaseLease();
     }
 
     shaders_ = &shaders;
-    project_ = projectShaders;
-    projectEpoch_ = projectShaders != nullptr ? projectShaders->Epoch() : 0;
+    engineEpoch_ = shaders.Epoch();
     msaaResolve_ = msaaResolve;
     msaaResolveOpen_ = msaaResolveOpen;
     msaaSamples_ = 1;
@@ -937,23 +1012,12 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     wireframeMissingReported_ = false;
     morphGatherFailureReported_ = false;
     shadowAtlasLimitReported_ = false;
+    // 늦게 만드는 파이프라인은 다음 프레임이 이 집합으로 다시 만든다(23.10절 RS0b6).
     pipelines_.Clear();
     hzb_ = HzbPipeline{};
     lightGrid_ = LightGridPipelines{};
     instanceCulling_ = InstanceCullingPipelines{};
-    if (project_ == nullptr) {
-        Log::Info(LogRenderer, "Renderer has no project shader set: the base pass and material "
-                               "depth passes are not drawn");
-    } else if (!desc_.depthPrepass && desc_.dbufferDecals) {
-        // DBuffer 허용이면 Forward+ view는 늘 prepass다(30.5절 개정 148 — 정적 결정이라 여기서
-        // 한 번 알린다).
-        Log::Info(LogRenderer,
-                  "Renderer depth prepass is off: the base pass writes depth in Deferred views; "
-                  "Forward+ views draw the prepass because DBuffer decals are on (render.dbuffer)");
-    } else if (!desc_.depthPrepass) {
-        Log::Info(LogRenderer, "Renderer depth prepass is off: the base pass writes depth");
-    }
-
+    post_ = PostChainShaders{};
     return Result<void>::Success();
 }
 
@@ -1749,6 +1813,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     shaders_ = nullptr;
     project_ = nullptr;
     projectEpoch_ = 0;
+    engineEpoch_ = 0;
 }
 
 void RendererGpu::RemoveScene(graphics::Device& device, RenderSceneId scene,

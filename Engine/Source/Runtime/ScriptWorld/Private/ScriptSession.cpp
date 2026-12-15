@@ -18,8 +18,9 @@ ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::ScriptSession)
 namespace rocks {
 
 ScriptSession::ScriptSession(Allocator& allocator, ScriptTypeShare* share) noexcept
-    : allocator_(&allocator), share_(share), modules_(allocator), pendingReload_(allocator),
-      reloadReason_(allocator), reloadPairs_(allocator), reloadEnded_(allocator) {
+    : allocator_(&allocator), share_(share), modules_(allocator), groupEnds_(allocator),
+      pendingReload_(allocator), reloadReason_(allocator), reloadPairs_(allocator),
+      reloadEnded_(allocator) {
 }
 
 ScriptSession::~ScriptSession() noexcept {
@@ -44,23 +45,34 @@ Result<void> ScriptSession::MirrorCVarFields(ObjectHandle service, TypeId type) 
     return cvars_ ? cvars_->MirrorService(service, type) : Result<void>::Success();
 }
 
-Result<void> ScriptSession::Register(const sparks::BytecodeModule& module,
-                                     StringBuilderBase& reason) noexcept {
+Result<void> ScriptSession::RegisterGroup(Span<const sparks::BytecodeModule* const> group,
+                                          StringBuilderBase& reason) noexcept {
     // `@cvar` 변수는 링크 전에 등록한다(21-EI5d 25.9절 d4-D3 — 링크하지 못하면 거울 항목을 뺀다,
     // Config 변수는 남는다).
-    if (auto declared = cvars_->RegisterModule(module, reason); !declared) {
-        return declared;
+    usize declared = 0;
+    const auto undeclare = [&]() noexcept {
+        for (usize at = 0; at < declared; ++at) {
+            cvars_->DropModule(*group[at]);
+        }
+    };
+    for (const sparks::BytecodeModule* module : group) {
+        if (auto registeredCVars = cvars_->RegisterModule(*module, reason); !registeredCVars) {
+            undeclare();
+            return registeredCVars;
+        }
+
+        ++declared;
     }
 
-    auto linked = runtime_->AddModule(module, reason);
-    if (!linked) {
-        cvars_->DropModule(module);
-        return Result<void>::Failure(linked.Error());
+    Array<const sparks::VmLinkedModule*> linked(*allocator_);
+    if (auto added = runtime_->AddModules(group, linked, reason); !added) {
+        undeclare();
+        return added;
     }
 
-    auto registered = runtime_->RegisterClasses(*linked.Value(), reason);
+    auto registered = runtime_->RegisterClasses(linked.View(), reason);
     if (!registered) {
-        cvars_->DropModule(module);
+        undeclare();
         // runtime은 링크를 되돌리지 않는다 — 모듈은 이 runtime이 끝날 때까지 남는다(session
         // 목록에는 넣지 않는다).
         Log::Warning(LogScriptWorld,
@@ -74,30 +86,82 @@ Result<void> ScriptSession::Register(const sparks::BytecodeModule& module,
 
 Result<void> ScriptSession::AddModule(const sparks::BytecodeModule& module,
                                       StringBuilderBase& reason) noexcept {
+    const sparks::BytecodeModule* const group[] = {&module};
+    return AddModules(group, reason);
+}
+
+Result<void> ScriptSession::AddModules(Span<const sparks::BytecodeModule* const> modules,
+                                       StringBuilderBase& reason) noexcept {
+    if (modules.IsEmpty()) {
+        reason.Append("no Sparks modules were given to add");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const sparks::BytecodeModule* module : modules) {
+        if (module == nullptr) {
+            reason.Append("a Sparks module in the group is null");
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
     if (runtime_ && runtime_->InEntry()) {
         reason.Append("modules cannot be added inside a script lifecycle entry");
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
     // 자리를 먼저 잡는다(등록한 뒤 목록에 넣지 못하는 일이 없게).
-    if (auto reserved = modules_.TryReserve(modules_.Size() + 1); !reserved) {
-        return reserved;
+    if (!modules_.TryReserve(modules_.Size() + modules.Size()) ||
+        !groupEnds_.TryReserve(groupEnds_.Size() + 1)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     // 묶인 runtime에만 바로 등록한다(g1-D5 — 묶이지 않았으면 다음 BindWorld가 등록한다).
     const bool now = runtime_ && world_ != nullptr && registered_ == modules_.Size();
     if (now) {
-        if (auto registered = Register(module, reason); !registered) {
+        if (auto registered = RegisterGroup(modules, reason); !registered) {
             return registered;
         }
     }
 
-    if (auto pushed = modules_.TryPushBack(&module); !pushed) {
-        return pushed; // 자리를 잡았으므로 오지 않는다
+    for (const sparks::BytecodeModule* module : modules) {
+        static_cast<void>(modules_.TryPushBack(module)); // 자리를 잡았다
     }
 
-    registered_ += now ? 1 : 0;
+    static_cast<void>(groupEnds_.TryPushBack(modules_.Size())); // 자리를 잡았다
+    registered_ += now ? modules.Size() : 0;
     return Result<void>::Success();
+}
+
+void ScriptSession::RemoveGroup(usize begin, usize end) noexcept {
+    const usize removed = end - begin;
+    for (usize at = 0; at < removed; ++at) {
+        static_cast<void>(modules_.TryRemoveAt(begin));
+    }
+
+    for (usize at = 0; at < groupEnds_.Size(); ++at) {
+        if (groupEnds_[at] == end) {
+            static_cast<void>(groupEnds_.TryRemoveAt(at));
+            break;
+        }
+    }
+
+    for (usize& groupEnd : groupEnds_) {
+        if (groupEnd > begin) {
+            groupEnd -= removed;
+        }
+    }
+}
+
+void ScriptSession::ResetGroupEnds() noexcept {
+    // 자리는 reload가 목록 크기 + 1만큼 잡았다.
+    groupEnds_.Clear();
+    for (usize at = 1; at <= registered_; ++at) {
+        static_cast<void>(groupEnds_.TryPushBack(at));
+    }
+
+    if (modules_.Size() > registered_) {
+        static_cast<void>(groupEnds_.TryPushBack(modules_.Size()));
+    }
 }
 
 Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) noexcept {
@@ -234,12 +298,11 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
         }
     }
 
-    for (const sparks::BytecodeModule* module : modules_) {
-        auto registered = Register(*module, reason);
-        if (registered) {
-            continue;
-        }
-
+    // 새 runtime은 목록 전체를 한 묶음으로 등록한다(32.92절 e-D8 — 하나라도 실패하면 묶기 전체가
+    // 실패하므로 경계가 필요 없다).
+    if (auto registered =
+            modules_.IsEmpty() ? Result<void>::Success() : RegisterGroup(modules_.View(), reason);
+        !registered) {
         // 아직 객체가 없으므로 해제는 성공해야 한다. 실패하면 runtime을 소멸할 수 없어 묶음으로
         // 남긴다(EndWorld가 다시 해제한다).
         if (auto unregistered = runtime_->UnregisterClasses(); !unregistered) {
@@ -340,20 +403,32 @@ Result<void> ScriptSession::Rebind(World& world, StringBuilderBase& reason) noex
         return bound; // 원인은 runtime 로그(다른 TypeRegistry 등)
     }
 
-    // travel 사이에 더한 모듈을 넣은 순서로 등록한다(g1-D5). 실패한 모듈은 목록에서 빼고 묶음을
-    // 다시 푼다(World 초기화 실패 — 앞서 등록한 모듈은 남는다).
+    // travel 사이에 더한 모듈을 넣은 순서로 묶음마다 등록한다(g1-D5·32.92절 e-D8). 실패한 묶음은
+    // 목록에서 빼고 멈춰 묶음을 다시 푼다(World 초기화 실패 — 앞서 등록한 묶음은 남고 뒤 묶음은
+    // 다음 묶기가 등록한다).
     while (registered_ < modules_.Size()) {
-        if (auto registered = Register(*modules_[registered_], reason); !registered) {
+        usize end = modules_.Size();
+        for (const usize groupEnd : groupEnds_) {
+            if (groupEnd > registered_) {
+                end = groupEnd;
+                break;
+            }
+        }
+
+        const Span<const sparks::BytecodeModule* const> group =
+            modules_.View().Slice(registered_, end - registered_);
+        if (auto registered = RegisterGroup(group, reason); !registered) {
             Log::Error(LogScriptWorld,
-                       "Script session dropped a module added while unbound; World {World} is not "
-                       "bound ({Error})",
-                       world.Name(), ErrorCodeName(registered.Error()));
-            static_cast<void>(modules_.TryRemoveAt(registered_));
+                       "Script session dropped a module group of {Count} added while unbound; "
+                       "World {World} is not bound ({Error})",
+                       static_cast<uint64>(end - registered_), world.Name(),
+                       ErrorCodeName(registered.Error()));
+            RemoveGroup(registered_, end);
             static_cast<void>(runtime_->ReleaseWorld());
             return registered;
         }
 
-        ++registered_;
+        registered_ = end;
     }
 
     SetWorldCallbacks(&world);
