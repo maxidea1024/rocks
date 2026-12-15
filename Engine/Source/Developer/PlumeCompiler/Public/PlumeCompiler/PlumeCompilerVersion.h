@@ -11,6 +11,6 @@
 //   if (cachedVersion != PlumeCompilerVersion) { /* 다시 컴파일 */ }
 namespace rocks {
 
-inline constexpr uint32 PlumeCompilerVersion = 1;
+inline constexpr uint32 PlumeCompilerVersion = 2;
 
 } // namespace rocks

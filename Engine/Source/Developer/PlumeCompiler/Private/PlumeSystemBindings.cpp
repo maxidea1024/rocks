@@ -29,17 +29,33 @@ constexpr int32 BindNoEmitter = -1;
 constexpr int32 BindUserMissing = -1;
 constexpr int32 BindUserMismatch = -2;
 
-// 결합할 스크립트 하나와 그 이미터 문맥이다(시스템 단계면 -1).
+// 결합할 스크립트 하나와 그 이미터 문맥이다(시스템 단계면 -1). role·emitterId·firstMessage는
+// 결합 메시지 자리다(06.12.11 PU4e5).
 struct BindScript {
     PlumeCompiledScript* script = nullptr;
     int32 emitter = BindNoEmitter;
+    PlumeScriptRole role = PlumeScriptRole::SystemSpawn;
+    Guid emitterId;
+    // 결합이 처음 낸 메시지 번호다(그 뒤에서 같은 code·subject를 찾는다).
+    usize firstMessage = 0;
 };
 
-bool BindAddMessage(PlumeCompiledSystem& result, PlumeCompileMessageCode code,
-                    StringView subject) noexcept {
+// 결합 메시지다. 자리는 그 메시지를 처음 낸 스크립트(결합 순서)이고, 같은 code·subject는 한 번
+// 남긴다(uniform 읽기는 스크립트 단위라 callPath는 빔). false는 할당 실패뿐이다.
+bool BindAddMessage(PlumeCompiledSystem& result, PlumeCompileMessageCode code, StringView subject,
+                    const BindScript& at) noexcept {
+    for (usize index = at.firstMessage; index < result.messages.Size(); ++index) {
+        if (result.messages[index].code == code &&
+            result.messages[index].subject.View() == subject) {
+            return true;
+        }
+    }
+
     PlumeCompileMessage message(detail::PlumeCompilerAllocator());
     message.severity = PlumeCompileMessageSeverity(code);
     message.code = code;
+    message.role = at.role;
+    message.emitter = at.emitterId;
     return message.subject.TryAppend(subject) && result.messages.TryPushBack(Move(message));
 }
 
@@ -117,7 +133,7 @@ bool BindCopyBytes(Span<const uint8> from, Array<uint8>& to) noexcept {
 // -1이다. 값은 같은 이름·타입 요청 값, 없으면 기본값이다(이름만 같으면 LiveConstantTypeMismatch,
 // 길이가 다르면 InvalidPinValue).
 Result<int32> BindLiveConstant(const PlumeSystemCompileRequest& request,
-                               const PlumeCompiledUniform& uniform,
+                               const PlumeCompiledUniform& uniform, const BindScript& at,
                                PlumeCompiledSystem& result) noexcept {
     const StringView name = uniform.name.View();
     for (usize index = 0; index < result.liveConstants.Size(); ++index) {
@@ -129,7 +145,7 @@ Result<int32> BindLiveConstant(const PlumeSystemCompileRequest& request,
             return Result<int32>::Success(static_cast<int32>(index));
         }
 
-        if (!BindAddMessage(result, PlumeCompileMessageCode::TypeMismatch, name)) {
+        if (!BindAddMessage(result, PlumeCompileMessageCode::TypeMismatch, name, at)) {
             return Result<int32>::Failure(ErrorCode::OutOfMemory);
         }
 
@@ -170,7 +186,7 @@ Result<int32> BindLiveConstant(const PlumeSystemCompileRequest& request,
         reported = true;
     }
 
-    if (reported && !BindAddMessage(result, problem, name)) {
+    if (reported && !BindAddMessage(result, problem, name, at)) {
         return Result<int32>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -186,7 +202,8 @@ Result<int32> BindLiveConstant(const PlumeSystemCompileRequest& request,
 
 // User 매개변수 근원이다(규칙 3). 이름이 없으면 -1, 타입이 다르면 TypeMismatch를 더하고 -2다.
 Result<int32> BindUser(const PlumeSystemCompileRequest& request,
-                       const PlumeCompiledUniform& uniform, PlumeCompiledSystem& result) noexcept {
+                       const PlumeCompiledUniform& uniform, const BindScript& at,
+                       PlumeCompiledSystem& result) noexcept {
     auto found = request.registry.Names().TryFind(uniform.name.View());
     if (!found) {
         return Result<int32>::Success(BindUserMissing);
@@ -202,7 +219,8 @@ Result<int32> BindUser(const PlumeSystemCompileRequest& request,
             return Result<int32>::Success(static_cast<int32>(index));
         }
 
-        if (!BindAddMessage(result, PlumeCompileMessageCode::TypeMismatch, uniform.name.View())) {
+        if (!BindAddMessage(result, PlumeCompileMessageCode::TypeMismatch, uniform.name.View(),
+                            at)) {
             return Result<int32>::Failure(ErrorCode::OutOfMemory);
         }
 
@@ -215,13 +233,14 @@ Result<int32> BindUser(const PlumeSystemCompileRequest& request,
 // uniform 하나의 근원이다. 근원이 없으면 Unbound이고, 오류 메시지를 이미 낸 것이 아니면
 // ParameterNotProvided Warning을 더한다.
 Result<PlumeUniformSource> BindUniform(const PlumeSystemCompileRequest& request,
-                                       const PlumeCompiledUniform& uniform, int32 context,
+                                       const PlumeCompiledUniform& uniform, const BindScript& at,
                                        PlumeCompiledSystem& result) noexcept {
     using Out = Result<PlumeUniformSource>;
+    const int32 context = at.emitter;
     const StringView text = uniform.name.View();
     // 즉시 상수 표지(기본값 byte)가 있으면 즉시 상수다(외부 상수는 기본값이 없다).
     if (!uniform.defaultValue.IsEmpty()) {
-        auto index = BindLiveConstant(request, uniform, result);
+        auto index = BindLiveConstant(request, uniform, at, result);
         if (!index) {
             return Out::Failure(index.Error());
         }
@@ -236,7 +255,7 @@ Result<PlumeUniformSource> BindUniform(const PlumeSystemCompileRequest& request,
     if (context != BindNoEmitter) {
         if (auto variable = result.instanceLayout.FindVariable(text); variable) {
             if (result.instanceLayout.Variable(variable.Value()).type != uniform.type) {
-                if (!BindAddMessage(result, PlumeCompileMessageCode::TypeMismatch, text)) {
+                if (!BindAddMessage(result, PlumeCompileMessageCode::TypeMismatch, text, at)) {
                     return Out::Failure(ErrorCode::OutOfMemory);
                 }
 
@@ -261,7 +280,7 @@ Result<PlumeUniformSource> BindUniform(const PlumeSystemCompileRequest& request,
 
     // 3. User 매개변수.
     if (text.StartsWith(BindUserPrefix)) {
-        auto user = BindUser(request, uniform, result);
+        auto user = BindUser(request, uniform, at, result);
         if (!user) {
             return Out::Failure(user.Error());
         }
@@ -277,7 +296,7 @@ Result<PlumeUniformSource> BindUniform(const PlumeSystemCompileRequest& request,
     }
 
     // 5. 근원 없음(UE는 매개변수 저장소 0으로 조용히 돈다 — PUD83).
-    if (!BindAddMessage(result, PlumeCompileMessageCode::ParameterNotProvided, text)) {
+    if (!BindAddMessage(result, PlumeCompileMessageCode::ParameterNotProvided, text, at)) {
         return Out::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -297,15 +316,18 @@ int32 BindStateColumn(const PlumeDataSetLayout& layout, StringView name,
 
 // 이미터 제어 결합이다(UE SystemExecutionStateAccessor·EmitterExecutionStateAccessors·
 // EmitterSpawnInfoAccessors).
+// 메시지 자리는 role SystemSpawn(시스템 스크립트가 쓰는 열)이고, 이미터 상태는 그 이미터다.
 Result<void> BindControls(const PlumeSystemCompileRequest& request,
                           PlumeCompiledSystem& result) noexcept {
     const PlumeDataSetLayout& layout = result.instanceLayout;
+    BindScript at;
+    at.firstMessage = result.messages.Size();
     const Result<PlumeTypeId> stateType = PlumeTypeRegistry::Find(PlumeExecutionStateTypeName);
     const Result<PlumeTypeId> spawnInfoType = PlumeTypeRegistry::Find(BindSpawnInfoTypeName);
     result.systemExecutionState = BindStateColumn(layout, BindSystemStateName, stateType);
     if (result.systemExecutionState < 0 &&
-        !BindAddMessage(result, PlumeCompileMessageCode::SystemStateNotWritten,
-                        BindSystemStateName)) {
+        !BindAddMessage(result, PlumeCompileMessageCode::SystemStateNotWritten, BindSystemStateName,
+                        at)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -322,9 +344,10 @@ Result<void> BindControls(const PlumeSystemCompileRequest& request,
         }
 
         slot.executionState = BindStateColumn(layout, state.View(), stateType);
+        at.emitterId = emitter.id;
         if (slot.executionState < 0 &&
-            !BindAddMessage(result, PlumeCompileMessageCode::EmitterStateNotWritten,
-                            emitter.name)) {
+            !BindAddMessage(result, PlumeCompileMessageCode::EmitterStateNotWritten, emitter.name,
+                            at)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
@@ -353,9 +376,12 @@ Result<void> BindControls(const PlumeSystemCompileRequest& request,
 
 Result<void> BindPlumeSystem(const PlumeSystemCompileRequest& request,
                              PlumeCompiledSystem& result) noexcept {
+    const usize firstMessage = result.messages.Size();
     Array<BindScript> scripts(detail::PlumeCompilerAllocator());
-    if (!scripts.TryPushBack(BindScript{&result.systemSpawn, BindNoEmitter}) ||
-        !scripts.TryPushBack(BindScript{&result.systemUpdate, BindNoEmitter})) {
+    if (!scripts.TryPushBack(BindScript{&result.systemSpawn, BindNoEmitter,
+                                        PlumeScriptRole::SystemSpawn, Guid(), firstMessage}) ||
+        !scripts.TryPushBack(BindScript{&result.systemUpdate, BindNoEmitter,
+                                        PlumeScriptRole::SystemUpdate, Guid(), firstMessage})) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -366,8 +392,12 @@ Result<void> BindPlumeSystem(const PlumeSystemCompileRequest& request,
         }
 
         const int32 emitter = static_cast<int32>(index);
-        if (!scripts.TryPushBack(BindScript{&slot.particleSpawn, emitter}) ||
-            !scripts.TryPushBack(BindScript{&slot.particleUpdate, emitter})) {
+        if (!scripts.TryPushBack(BindScript{&slot.particleSpawn, emitter,
+                                            PlumeScriptRole::ParticleSpawn, slot.id,
+                                            firstMessage}) ||
+            !scripts.TryPushBack(BindScript{&slot.particleUpdate, emitter,
+                                            PlumeScriptRole::ParticleUpdate, slot.id,
+                                            firstMessage})) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
     }
@@ -376,7 +406,7 @@ Result<void> BindPlumeSystem(const PlumeSystemCompileRequest& request,
         PlumeCompiledScript& script = *entry.script;
         script.uniformSources.Clear();
         for (const PlumeCompiledUniform& uniform : script.uniforms) {
-            auto source = BindUniform(request, uniform, entry.emitter, result);
+            auto source = BindUniform(request, uniform, entry, result);
             if (!source) {
                 return Result<void>::Failure(source.Error());
             }

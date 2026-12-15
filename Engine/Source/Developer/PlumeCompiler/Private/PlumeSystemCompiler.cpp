@@ -1,4 +1,5 @@
 #include "PlumeCompilerAllocator.h"
+#include "PlumeCompileMessageRules.h"
 #include <Plume/PlumeEmitterNameRules.h>
 #include "PlumeSystemBindings.h"
 
@@ -64,28 +65,28 @@ bool SystemCompileNoErrors(const PlumeCompiledSystem& result) noexcept {
     return true;
 }
 
+// 합성 메시지다(06.12.11 PU4e5 — role SystemSpawn, emitter는 이미터 검사만 그 이미터).
 bool SystemCompileAddMessage(PlumeCompiledSystem& result, PlumeCompileMessageCode code,
-                             StringView subject) noexcept {
+                             StringView subject, Guid emitter = Guid()) noexcept {
     PlumeCompileMessage message(detail::PlumeCompilerAllocator());
     message.severity = PlumeCompileMessageSeverity(code);
     message.code = code;
+    message.role = PlumeScriptRole::SystemSpawn;
+    message.emitter = emitter;
     return message.subject.TryAppend(subject) && result.messages.TryPushBack(Move(message));
 }
 
-// 단계 결과 메시지를 시스템 결과 끝에 복사한다. false는 할당 실패뿐이다.
-bool SystemCompileCopyMessages(const PlumeCompiledScript& compiled,
-                               PlumeCompiledSystem& result) noexcept {
+// 단계 결과 메시지를 시스템 결과 끝에 복사한다. 입자 단계는 emitter에 그 이미터 id를 넣는다
+// (단계 컴파일은 이미터를 모른다 — 06.12.11 PU4e5). false는 할당 실패뿐이다.
+bool SystemCompileCopyMessages(const PlumeCompiledScript& compiled, PlumeCompiledSystem& result,
+                               Guid emitter = Guid()) noexcept {
     for (const PlumeCompileMessage& source : compiled.messages) {
-        PlumeCompileMessage message(detail::PlumeCompilerAllocator());
-        message.severity = source.severity;
-        message.code = source.code;
-        message.node = source.node;
-        message.pin = source.pin;
-        message.line = source.line;
-        message.column = source.column;
-        if (!message.subject.TryAppend(source.subject.View()) ||
-            !result.messages.TryPushBack(Move(message))) {
+        if (!detail::PlumeAppendCompileMessage(source, result.messages)) {
             return false;
+        }
+
+        if (!(emitter == Guid())) {
+            result.messages.Last().emitter = emitter;
         }
     }
 
@@ -102,7 +103,7 @@ bool SystemCompileCheckEmitters(const PlumeSystemCompileRequest& request,
         if (!PlumeIsValidEmitterName(emitter.name)) {
             valid = false;
             if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::InvalidEmitterName,
-                                         emitter.name)) {
+                                         emitter.name, emitter.id)) {
                 return false;
             }
 
@@ -118,7 +119,7 @@ bool SystemCompileCheckEmitters(const PlumeSystemCompileRequest& request,
         if (duplicate) {
             valid = false;
             if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::DuplicateEmitter,
-                                         emitter.name)) {
+                                         emitter.name, emitter.id)) {
                 return false;
             }
         }
@@ -130,7 +131,7 @@ bool SystemCompileCheckEmitters(const PlumeSystemCompileRequest& request,
         if (emitter.document == nullptr) {
             valid = false;
             if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::OutputNodeMissing,
-                                         emitter.name)) {
+                                         emitter.name, emitter.id)) {
                 return false;
             }
         }
@@ -138,7 +139,7 @@ bool SystemCompileCheckEmitters(const PlumeSystemCompileRequest& request,
         if (emitter.simTarget != PlumeSimTarget::Cpu) {
             valid = false;
             if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::UnsupportedTarget,
-                                         emitter.name)) {
+                                         emitter.name, emitter.id)) {
                 return false;
             }
         }
@@ -146,7 +147,7 @@ bool SystemCompileCheckEmitters(const PlumeSystemCompileRequest& request,
         if (emitter.interpolatedSpawn == PlumeInterpolatedSpawnMode::Interpolation) {
             valid = false;
             if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::UnsupportedFeature,
-                                         SystemCompileInterpolatedSubject)) {
+                                         SystemCompileInterpolatedSubject, emitter.id)) {
                 return false;
             }
         }
@@ -841,8 +842,8 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
             }
         }
 
-        if (!SystemCompileCopyMessages(slot.particleSpawn, result) ||
-            !SystemCompileCopyMessages(slot.particleUpdate, result)) {
+        if (!SystemCompileCopyMessages(slot.particleSpawn, result, emitter.id) ||
+            !SystemCompileCopyMessages(slot.particleUpdate, result, emitter.id)) {
             return Out::Failure(ErrorCode::OutOfMemory);
         }
 

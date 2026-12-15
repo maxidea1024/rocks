@@ -23,13 +23,19 @@ constexpr uint32 BytesColumn = 9;
 constexpr uint64 BytesNodeHigh = 0x1122334455667788ull;
 constexpr uint64 BytesNodeLow = 0x99aabbccddeeff00ull;
 // 메시지 byte 자리(아래 BytesOneMessage — subject "Ab", pin "In"): 판·수·severity·code·subject
-// 길이·subject 첫 byte·subject 채움 byte.
+// 길이·subject 첫 byte·subject 채움 byte, 판 2 칸(node 16·pin 8·line·column 뒤 emitter 16 byte 다음
+// role·callPath 수).
 constexpr usize BytesVersionAt = 0;
 constexpr usize BytesSeverityAt = 8;
 constexpr usize BytesCodeAt = 12;
 constexpr usize BytesSubjectLengthAt = 16;
 constexpr usize BytesSubjectAt = 20;
 constexpr usize BytesSubjectPaddingAt = 22;
+constexpr usize BytesRoleAt = 72;
+constexpr usize BytesPathCountAt = 76;
+// 옛 판(1 — 위치 칸 없음)이다.
+constexpr uint8 BytesOldVersion = 1;
+constexpr uint8 BytesUnknownRole = 0x7F;
 constexpr uint8 BytesUnknownCode = 0xEE;
 constexpr uint8 BytesLongLength = 0xF0;
 constexpr uint8 BytesNotUtf8 = 0xFF;
@@ -88,7 +94,8 @@ PlumeCompileCacheEntry BytesEntry(usize formatBytes) noexcept {
     return entry;
 }
 
-// Error 메시지 하나(subject "Ab", pin "In", node·line·column)다.
+// Error 메시지 하나(subject "Ab", pin "In", node·line·column, emitter·role EmitterSpawn·callPath
+// 둘)다.
 Array<PlumeCompileMessage> BytesOneMessage(ScriptEnv& env) noexcept {
     Array<PlumeCompileMessage> messages(TestAllocator());
     PlumeCompileMessage message(TestAllocator());
@@ -99,6 +106,11 @@ Array<PlumeCompileMessage> BytesOneMessage(ScriptEnv& env) noexcept {
     message.pin = env.Intern("In");
     message.line = BytesLine;
     message.column = BytesColumn;
+    message.emitter = Guid{BytesNodeLow, BytesNodeHigh};
+    message.role = PlumeScriptRole::EmitterSpawn;
+    Need(message.callPath.TryPushBack(Guid{BytesNodeHigh, BytesLine}).IsOk() &&
+             message.callPath.TryPushBack(Guid{BytesNodeHigh, BytesColumn}).IsOk(),
+         "call path failed");
     Need(messages.TryPushBack(Move(message)).IsOk(), "message failed");
     return messages;
 }
@@ -114,7 +126,8 @@ bool BytesReadRejects(ScriptEnv& env, const Array<uint8>& bytes) noexcept {
 } // namespace
 
 TEST(PlumeCompiler_CompileMessageBytesRoundTrip) {
-    // 모든 칸(severity·code·subject·node·pin 이름 pool 글·line·column)이 왕복하고 빈 목록도 된다.
+    // 모든 칸(severity·code·subject·node·pin 이름 pool 글·line·column·emitter·role·callPath)이
+    // 왕복하고 빈 목록도 된다.
     ScriptEnv env;
     const Array<PlumeCompileMessage> messages = BytesOneMessage(env);
     Array<uint8> bytes(TestAllocator());
@@ -132,7 +145,8 @@ TEST(PlumeCompiler_CompileMessageBytesRoundTrip) {
 }
 
 TEST(PlumeCompiler_CompileMessageBytesCorrupt) {
-    // 판 다름·모르는 code·severity가 code 수준과 다름·길이가 byte 밖·채움 byte·UTF-8·남는 byte는
+    // 판 다름·모르는 code·role·severity가 code 수준과 다름·길이·callPath가 byte 밖·채움 byte·UTF-8·
+    // 남는 byte는
     // CorruptData와 Error 로그이고 out은 그대로다.
     PlumeCompilerTestLogs logs;
     LogInstallScope installed(logs.logs);
@@ -146,7 +160,9 @@ TEST(PlumeCompiler_CompileMessageBytesCorrupt) {
         StringView cause;
     };
     const Fault faults[] = {
-        {BytesVersionAt, 2, "Cause=the version is not the current one;"},
+        {BytesVersionAt, BytesOldVersion, "Cause=the version is not the current one;"},
+        {BytesRoleAt, BytesUnknownRole, "Cause=a script role is not known;"},
+        {BytesPathCountAt, BytesLongLength, "Cause=a call path runs past the bytes;"},
         {BytesCodeAt, BytesUnknownCode, "Cause=a message code is not known;"},
         {BytesSeverityAt, static_cast<uint8>(PlumeCompileSeverity::Warning),
          "Cause=a severity does not match its message code;"},

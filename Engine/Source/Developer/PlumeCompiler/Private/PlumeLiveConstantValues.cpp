@@ -1,11 +1,13 @@
 #include <PlumeCompiler/PlumeLiveConstantValues.h>
 
 #include "PlumeCompilerLog.h"
+#include <Base/InitializerList.h>
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Move.h>
 #include <Core/Text/Name.h>
 #include <Platform/Memory.h>
 #include <Plume/PlumeCompiledFormat.h>
+#include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeTypeLayout.h>
 #include <Plume/PlumeTypeRegistry.h>
@@ -160,6 +162,45 @@ bool LiveValuesAddMessage(Array<PlumeCompileMessage>& messages, PlumeCompileMess
     return message.subject.TryAppend(subject) && messages.TryPushBack(Move(message));
 }
 
+// script가 즉시 상수 element를 근원으로 읽는가.
+bool LiveValuesReads(const PlumeCompiledScriptData& script, uint32 element) noexcept {
+    for (const PlumeCompiledUniformData& uniform : script.uniforms) {
+        if (uniform.source.kind == PlumeUniformSourceKind::LiveConstant &&
+            uniform.source.index == static_cast<int32>(element)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 메시지 자리다: 즉시 상수 element를 근원으로 가진 첫 스크립트(ParameterLayouts 순서 — 시스템
+// 생성·갱신, 활성 이미터의 입자 생성·갱신)의 role과 이미터 id(06.12.11 PU4e5).
+void LiveValuesPlace(const PlumeCompiledSystemData& data, uint32 element,
+                     PlumeCompileMessage& message) noexcept {
+    for (const PlumeCompiledScriptData* script : {&data.systemSpawn, &data.systemUpdate}) {
+        if (LiveValuesReads(*script, element)) {
+            message.role = script->role;
+            return;
+        }
+    }
+
+    for (const PlumeCompiledEmitterData& emitter : data.emitters) {
+        if (!emitter.enabled) {
+            continue;
+        }
+
+        for (const PlumeCompiledScriptData* script :
+             {&emitter.particleSpawn, &emitter.particleUpdate}) {
+            if (LiveValuesReads(*script, element)) {
+                message.role = script->role;
+                message.emitter = emitter.id;
+                return;
+            }
+        }
+    }
+}
+
 } // namespace
 
 Result<void> ApplyPlumeLiveConstantValues(Span<uint8> format,
@@ -196,7 +237,10 @@ Result<void> ApplyPlumeLiveConstantValues(Span<uint8> format,
     // 원소마다 입힐 byte를 정하고 메시지를 모은다(쓰기는 모두 정한 뒤 — 실패하면 그대로).
     Array<Span<const uint8>> chosen(messages.GetAllocator());
     Array<PlumeCompileMessage> added(messages.GetAllocator());
+    // added[i]의 즉시 상수 원소 번호다.
+    Array<uint32> addedElements(messages.GetAllocator());
     for (const LiveValuesElement& element : elements) {
+        const usize addedBefore = added.Size();
         // UE OverrideModuleConstants.Find처럼 이름과 타입이 함께 같은 값을 찾는다(결합과 같다).
         const PlumeCompileConstant* matched = nullptr;
         bool otherType = false;
@@ -227,8 +271,25 @@ Result<void> ApplyPlumeLiveConstantValues(Span<uint8> format,
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
-        if (!chosen.TryPushBack(bytes)) {
+        if (!chosen.TryPushBack(bytes) ||
+            (added.Size() != addedBefore &&
+             !addedElements.TryPushBack(static_cast<uint32>(chosen.Size() - 1)))) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    // 메시지가 있을 때만 형식 전체를 읽어 자리를 정한다(읽기 실패는 쓰기 전 CorruptData — 읽기가
+    // 원인 Error 로그를 남긴다).
+    if (!added.IsEmpty()) {
+        PlumeCompiledSystemData data;
+        if (auto parsed =
+                ReadPlumeCompiledSystemData(Span<const uint8>(format.Data(), format.Size()), data);
+            !parsed) {
+            return parsed;
+        }
+
+        for (usize index = 0; index < added.Size(); ++index) {
+            LiveValuesPlace(data, addedElements[index], added[index]);
         }
     }
 
