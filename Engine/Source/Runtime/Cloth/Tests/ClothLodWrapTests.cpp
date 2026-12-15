@@ -9,6 +9,7 @@
 #include <Cloth/ClothMath.h>
 #include <Cloth/ClothSolver.h>
 #include "../Private/ClothSolverInternal.h"
+#include "../Private/ClothSolverTestAccess.h"
 
 // 천 solver CX4d 시험이다(Docs/Design/ClothSimulation 10.5.7절): 위·아래 얹기 golden(입자·지난
 // skin), 얹기 조건, solver 흐름(delta 0 전환, reset 갈래, 그룹 변환), 결정성.
@@ -167,6 +168,13 @@ bool WrapTestSameBits(const Vec3& a, const Vec3& b) noexcept {
     return platform::BitCast<uint32>(a.x) == platform::BitCast<uint32>(b.x) &&
            platform::BitCast<uint32>(a.y) == platform::BitCast<uint32>(b.y) &&
            platform::BitCast<uint32>(a.z) == platform::BitCast<uint32>(b.z);
+}
+
+// 축마다 차이가 tolerance 안인지다(같은 진행을 다른 기준 공간에서 한 두 결과 비교용).
+bool WrapTestNear(const Vec3& a, const Vec3& b, float tolerance) noexcept {
+    const Vec3 d = a - b;
+    return (d.x < 0.0f ? -d.x : d.x) <= tolerance && (d.y < 0.0f ? -d.y : d.y) <= tolerance &&
+           (d.z < 0.0f ? -d.z : d.z) <= tolerance;
 }
 
 // 직접 얹기 상태다: 원천 LOD source(3 정점)와 새 LOD target(2 정점)이다.
@@ -350,6 +358,82 @@ TEST(ClothLodWrap_ResetBranches) {
     reset.teleportMode = ClothTeleportMode::TeleportAndReset;
     REQUIRE(context.Step(reset));
     CHECK(WrapTestIsStartPose(context));
+}
+
+// 다음 진행(10.5.7절): delta > 0 Step에서 바꾸면 M의 지난 skin은 맞바꾸기 뒤 L의 지난 skin을 얹은
+// 값이고 animVelocities = (skin − 얹은 old) / dt다(얹기가 맞바꾸기 앞이면 old가 덮인다).
+TEST(ClothLodWrap_NextStepOldSkin) {
+    SystemAllocator allocator;
+    ClothingData data(allocator);
+    REQUIRE(WrapTestCloth(data, allocator, 2, true));
+    ClothSolver solver(allocator);
+    const ClothSolverFrame frame = WrapTestFrame();
+    Vec3 positions[3];
+    Vec3 normals[3];
+    REQUIRE(WrapTestFall(solver, data, frame, 0, positions, normals));
+    REQUIRE(solver.SetActiveLod(0, 1));
+    REQUIRE(solver.Step(frame));
+    const ClothSolverState& state = ClothSolverTestAccess::State(solver);
+    const uint32 from = state.cloths[0].lods[0].offset;
+    const uint32 to = state.cloths[0].lods[1].offset;
+    for (usize j = 0; j < 3; ++j) {
+        const usize source = from + WrapTestSource[j];
+        CHECK(state.oldAnimPositions[source] == WrapTestTriangle[WrapTestSource[j]]);
+        const Vec3 expected =
+            WrapTestExpected(state.oldAnimPositions[source], state.oldAnimNormals[source]);
+        CHECK(WrapTestSameBits(state.oldAnimPositions[to + j], expected));
+        const Vec3 velocity =
+            (state.animPositions[to + j] - state.oldAnimPositions[to + j]) / WrapTestDelta;
+        CHECK(WrapTestSameBits(state.animVelocities[to + j], velocity));
+        CHECK(!(state.animVelocities[to + j] == Vec3(0.0f, 0.0f, 0.0f)));
+    }
+}
+
+// teleport(reset 아님)와 LOD 전환이 같은 Step(10.5.7절): 얹은 뒤 teleport 갈래가 입자를 기준 공간과
+// 함께 모두 옮긴다(관성 비율이 남기는 몫 10이 아니라 40). teleport 표지는 진행 Step만 세우므로
+// (10.2.2절) delta > 0이고, 같은 진행을 옮기지 않은 대조 solver와 비교한다.
+TEST(ClothLodWrap_TeleportSwitch) {
+    constexpr float tolerance = 1.0e-3f;
+    SystemAllocator allocator;
+    ClothingData data(allocator);
+    REQUIRE(WrapTestCloth(data, allocator, 2, true));
+    const ClothSolverFrame frame = WrapTestFrame();
+    Vec3 positions[3];
+    Vec3 normals[3];
+    ClothSolver moved(allocator);
+    ClothSolver still(allocator);
+    REQUIRE(WrapTestFall(moved, data, frame, 0, positions, normals));
+    REQUIRE(WrapTestFall(still, data, frame, 0, positions, normals));
+    REQUIRE(moved.SetActiveLod(0, 1));
+    REQUIRE(still.SetActiveLod(0, 1));
+    ClothSolverFrame teleport = frame;
+    teleport.componentToWorld.translation = Vec3d(40.0, 0.0, 0.0);
+    teleport.teleportMode = ClothTeleportMode::Teleport;
+    REQUIRE(moved.Step(teleport));
+    REQUIRE(still.Step(frame));
+    for (usize j = 0; j < 3; ++j) {
+        CHECK(WrapTestNear(moved.Positions(0)[j], still.Positions(0)[j] + Vec3(40.0f, 0.0f, 0.0f),
+                           tolerance));
+    }
+}
+
+// 첫 활성화(10.5.7절): 없음 LOD를 진행한 뒤 M을 켜면 얹지 않고 reset이다(x = skin).
+TEST(ClothLodWrap_FirstActivation) {
+    SystemAllocator allocator;
+    ClothingData data(allocator);
+    REQUIRE(WrapTestCloth(data, allocator, 2, true));
+    ClothSolver solver(allocator);
+    const ClothSolverFrame frame = WrapTestFrame();
+    Vec3 positions[3];
+    Vec3 normals[3];
+    REQUIRE(WrapTestFall(solver, data, frame, 0, positions, normals));
+    REQUIRE(solver.SetActiveLod(0, ClothNoLod));
+    REQUIRE(solver.Step(frame));
+    REQUIRE(solver.SetActiveLod(0, 1));
+    ClothSolverFrame paused = frame;
+    paused.deltaTime = 0.0f;
+    REQUIRE(solver.Step(paused));
+    CHECK(WrapTestIsStartPose(solver));
 }
 
 // 결정성: 얹기를 낀 같은 진행 두 번이 같은 bit다.

@@ -440,14 +440,17 @@ TEST(ClothInertiaClamp_Golden) {
                    ClampTestPlace(Quatd(0.0, 0.0, 1.0, 0.0), Vec3d(0.0, 0.0, 0.0)), speed);
     CHECK(ClampTestBits(fresh.appliedAngularVelocity.z) == 0x4008CCCCC0000000ull);
 
-    // 성분이 여럿인 ω: 축 (0.6, 0, 0.28) 180°, maxAV = 3.1f다. maxAV × (1/√n)이고 maxAV / √n이면
-    // x·z가 1 ulp 갈린다(…2EA4·…B412). float 제곱 비교와 double 제곱 비교는 경계에서만 갈린다.
+    // 성분이 여럿인 ω: 단위 축 (0.6, 0, 0.8)(제곱합이 double로 정확히 1) 180°, maxAV = 4.3f다.
+    // maxAV × (1/√n)이고 maxAV / √n이면 x·z가 갈린다(…999B·…CCCE). float 제곱 비교와 double 제곱
+    // 비교는 경계에서만 갈린다.
     ClothSolverCloth spread(allocator);
+    cloth_solver::ClothReferenceMotion spreadSpeed = ClampTestFullMotion();
+    spreadSpeed.maxAngularVelocity = 4.3f;
     ClampTestApply(state, spread, ClampTestPlace(Quatd::Identity(), Vec3d(0.0, 0.0, 0.0)),
-                   ClampTestPlace(Quatd(0.6, 0.0, 0.28, 0.0), Vec3d(0.0, 0.0, 0.0)), speed);
-    CHECK(ClampTestBits(spread.appliedAngularVelocity.x) == 0x4006792CE33A2EA5ull);
+                   ClampTestPlace(Quatd(0.6, 0.0, 0.8, 0.0), Vec3d(0.0, 0.0, 0.0)), spreadSpeed);
+    CHECK(ClampTestBits(spread.appliedAngularVelocity.x) == 0x4004A3D71999999Aull);
     CHECK(spread.appliedAngularVelocity.y == 0.0);
-    CHECK(ClampTestBits(spread.appliedAngularVelocity.z) == 0x3FF4F9A15C9CB413ull);
+    CHECK(ClampTestBits(spread.appliedAngularVelocity.z) == 0x400B851ECCCCCCCCull);
 }
 
 // 검사(10.3.1절): 전역 상한이 음수·NaN·무한이면 InvalidArgument이고 상태가 그대로다.
