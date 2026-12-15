@@ -549,7 +549,7 @@ TEST(ClothConstraint_RestLengthsFromAddFrame) {
     frame.deltaTime = ConstraintTestDelta;
     frame.boneMatrices = Span<const Mat4>(bones, 1);
     frame.gravity = Vec3(0.0f, 0.0f, 0.0f);
-    frame.componentToSolver.scale = Vec3(2.0f, 2.0f, 2.0f);
+    frame.componentToWorld.scale = Vec3d(2.0, 2.0, 2.0);
 
     ClothSolver solver(allocator);
     REQUIRE(solver.AddCloth(data, frame));
@@ -561,7 +561,7 @@ TEST(ClothConstraint_RestLengthsFromAddFrame) {
         CHECK(scaled[i] == ConstraintTestSquare[i] * 2.0f);
     }
 
-    frame.componentToSolver.scale = Vec3(1.0f, 1.0f, 1.0f);
+    frame.componentToWorld.scale = Vec3d(1.0, 1.0, 1.0);
     REQUIRE(solver.SetActiveLod(0, 1));
     REQUIRE(solver.Step(frame));
     REQUIRE(solver.SetActiveLod(0, 0));
