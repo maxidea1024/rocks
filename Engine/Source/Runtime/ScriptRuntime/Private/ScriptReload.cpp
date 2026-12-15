@@ -1,5 +1,6 @@
 #include <ScriptRuntime/ScriptRuntime.h>
 
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Platform/Memory.h>
@@ -346,8 +347,8 @@ Result<ScriptReloadReport>
 ScriptRuntime::ReloadModules(Span<const sparks::BytecodeModule* const> modules,
                              sparks::VmReloadExecutions executions,
                              StringBuilderBase& reason) noexcept {
-    // 이 runtime에 닿은 reload는 앞 재생성 결과를 비운다(32.80절 c6c-D1).
-    ClearRegenerationOutcome();
+    // 이 runtime에 닿은 reload는 앞 재생성 결과·revision 목록을 비운다(32.80절 c6c-D1·f3-D6).
+    ClearReloadOutcome();
     return ReloadModulesIn(modules, executions, reason, nullptr);
 }
 
@@ -390,7 +391,7 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
 
     // 경로마다 지금 모듈을 찾는다(a-D1). 요청에 없는 지금 모듈은 지우고, 지금 없는 요청 모듈은
     // 더한다(b6-D1).
-    constexpr usize NoRequest = ~usize(0);
+    constexpr usize NoRequest = NumericLimits<usize>::Max();
     const usize count = modules_.Size();
     Array<usize> next(*allocator_); // 지금 모듈 번호마다 요청 번호(지울 모듈은 NoRequest)
     Array<uint8> bundle(*allocator_);
@@ -990,9 +991,9 @@ ScriptTypeShare::ReloadModules(Span<const sparks::BytecodeModule* const> program
     }
 
     static_cast<void>(chain.starts.TryPushBack(chain.modules.Size())); // 예약했다
-    // 사슬의 모든 runtime이 앞 재생성 결과를 비운다(32.80절 c6c-D1).
+    // 사슬의 모든 runtime이 앞 재생성 결과·revision 목록을 비운다(32.80절 c6c-D1·f3-D6).
     for (ScriptRuntime* const runtime : runtimes) {
-        runtime->ClearRegenerationOutcome();
+        runtime->ClearReloadOutcome();
     }
 
     ScriptReloadReport total;

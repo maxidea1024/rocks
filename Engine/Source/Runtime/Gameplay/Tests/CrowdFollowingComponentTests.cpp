@@ -95,6 +95,12 @@ constexpr int SettleFrames = 2;
 constexpr usize ShortCorridorProbe = 3;
 constexpr int32 ShortCorridorKeep = 3;
 constexpr int32 ShortCorridorSwitch = 2;
+// 마지막 조각 시작을 통로 끝에서 이만큼 앞에 둔다(마지막 조각 안 더 뒤 poly를 알릴 자리).
+constexpr int64 ShortCorridorFinalMargin = 2;
+// 통로 hook 시험의 바닥 반길이·경계 volume 배율이다(긴 경로 시험의 두 배 — 첫 넘김 뒤에도 조각이
+// 남는 통로 길이).
+constexpr double ShortCorridorFloorHalf = 2.0 * LongHalf;
+const Vec3d ShortCorridorVolumeScale(182.0, 4.0, 3.0);
 // crowd 반경 상한(maxAgentRadius)을 넘는 반경이다(Navigation crowd 시험과 같은 값).
 constexpr float OversizedRadius = 150.0f;
 // 막힘 감지 시험 간격·표본 수다(3 프레임마다 표본).
@@ -1075,49 +1081,79 @@ TEST(CrowdFollowing_SplitsLongPathIntoParts) {
 
 // 42.5.4절: crowd가 알리는 poly 바뀜(OnCrowdPolyChanged)은 통로에서 마지막 poly 번호를 옮기고, 남은
 // 통로가 둘 이하이고 마지막 조각이 아니면 다음 조각으로 넘긴다(UE ShouldSwitchPathPart). 마지막
-// 조각이면 넘기지 않는다. frame을 돌리지 않고 hook을 직접 불러 crowd 진행과 섞이지 않는다.
+// 조각이면 넘기지 않는다. 판정 논리만 본다 — frame을 돌리지 않고 hook을 직접 부르며 남은 통로 수도
+// 시험이 준다(실제 crowd는 넘김 뒤 새 조각 통로로 그 수를 다시 센다).
 TEST(CrowdFollowing_ShortCorridorSwitchesPart) {
     Fixture fixture;
     REQUIRE(fixture.Start());
     World& world = fixture.Current();
-    SpawnFloor(world, Vec3d(), Vec3d(LongHalf, LongHalfWidth, SlabHalfZ));
-    NavigationWorldSubsystem* const navigation = BuildNavmesh(world, LongVolumeScale);
+    SpawnFloor(world, Vec3d(), Vec3d(ShortCorridorFloorHalf, LongHalfWidth, SlabHalfZ));
+    NavigationWorldSubsystem* const navigation = BuildNavmesh(world, ShortCorridorVolumeScale);
     REQUIRE(navigation != nullptr);
     fixture.Frames(SettleFrames);
-    const Vec3d start(-LongHalf + 300.0, LineY, 0.0);
-    const Vec3d goal(LongHalf - 300.0, LineY, 0.0);
+    const Vec3d start(-ShortCorridorFloorHalf + 300.0, LineY, 0.0);
+    const Vec3d goal(ShortCorridorFloorHalf - 300.0, LineY, 0.0);
     const Walker walker = SpawnWalker(world, start);
     REQUIRE(!walker.crowd.IsNull());
     Initialize(world, walker);
     fixture.Frames(1);
     NavPath path = FindCrowdPath(world, *navigation, walker, start, goal);
     const usize corridor = path.corridor.Size();
-    REQUIRE(corridor > static_cast<usize>(CrowdFollowingComponent::CrowdPathPartSize) + 1u);
+    constexpr usize partSize = static_cast<usize>(CrowdFollowingComponent::CrowdPathPartSize);
+    // 첫 넘김(ShortCorridorProbe에서 시작) 뒤에도 마지막 조각이 아닌 길이다(반복 넘김을 본다).
+    REQUIRE(corridor > ShortCorridorProbe + partSize + 1u);
+    const int64 last = static_cast<int64>(corridor) - 1;
     Array<NavPolyRef> polys(fixture.allocator);
     REQUIRE(polys.TryAppend(path.corridor.View()));
     REQUIRE(Request(world, walker, goal, Move(path)).IsValid());
-    CHECK(WithCrowd(world, walker, [&](CrowdFollowingComponent& value) noexcept {
-        REQUIRE(!value.IsFinalPathPart());
-        REQUIRE(value.PathPartStartIndex() == 0);
-        // 남은 통로 셋 — 번호만 옮기고 조각은 그대로다.
-        value.OnCrowdPolyChanged(polys[ShortCorridorProbe], polys[0], ShortCorridorKeep);
-        CHECK(value.LastPathPolyIndex() == static_cast<int64>(ShortCorridorProbe));
-        CHECK(value.PathPartStartIndex() == 0);
-        // 남은 통로 둘 — 다음 조각으로 넘긴다.
-        value.OnCrowdPolyChanged(polys[ShortCorridorProbe], polys[0], ShortCorridorSwitch);
-        CHECK(value.PathPartStartIndex() > 0);
-        // 마지막 조각까지 넘긴 뒤에는 더 넘기지 않는다.
-        for (usize guard = 0; guard < corridor && !value.IsFinalPathPart(); ++guard) {
-            value.OnCrowdPolyChanged(polys[static_cast<usize>(value.LastPathPolyIndex())], polys[0],
-                                     ShortCorridorSwitch);
-        }
+    struct PartState {
+        bool final = false;
+        int64 start = 0;
+        int64 lastPoly = 0;
+        PathFollowingStatus status = PathFollowingStatus::Idle;
+    };
+    auto state = [&]() noexcept {
+        auto read = WithCrowd(world, walker, [](CrowdFollowingComponent& value) noexcept {
+            return PartState{value.IsFinalPathPart(), value.PathPartStartIndex(),
+                             value.LastPathPolyIndex(), value.Status()};
+        });
+        return read ? read.Value() : PartState{};
+    };
+    auto notify = [&](int64 index, int32 remaining) noexcept {
+        CHECK(WithCrowd(world, walker, [&](CrowdFollowingComponent& value) noexcept {
+            value.OnCrowdPolyChanged(polys[static_cast<usize>(index)], polys[0], remaining);
+        }));
+    };
+    REQUIRE(!state().final);
+    REQUIRE(state().start == 0);
 
-        REQUIRE(value.IsFinalPathPart());
-        const int64 finalStart = value.PathPartStartIndex();
-        value.OnCrowdPolyChanged(polys[static_cast<usize>(value.LastPathPolyIndex())], polys[0],
-                                 ShortCorridorSwitch);
-        CHECK(value.PathPartStartIndex() == finalStart);
-    }));
+    // 남은 통로 셋 — 번호만 옮기고 조각은 그대로다.
+    notify(static_cast<int64>(ShortCorridorProbe), ShortCorridorKeep);
+    CHECK(state().lastPoly == static_cast<int64>(ShortCorridorProbe));
+    CHECK(state().start == 0);
+    // 남은 통로 둘 — 다음 조각으로 넘긴다(새 조각은 그 poly에서 시작한다).
+    notify(static_cast<int64>(ShortCorridorProbe), ShortCorridorSwitch);
+    CHECK(state().start == static_cast<int64>(ShortCorridorProbe));
+    REQUIRE(!state().final);
+
+    // 조각마다 끝 근처 poly(마지막 조각 시작이 끝에서 둘 앞이 되게 자름)를 알리면 시작이 늘며
+    // 마지막 조각에 닿는다.
+    for (usize guard = 0; guard < corridor && !state().final; ++guard) {
+        const int64 before = state().start;
+        const int64 target =
+            math::Min(before + static_cast<int64>(partSize), last - ShortCorridorFinalMargin);
+        notify(target, ShortCorridorSwitch);
+        CHECK(state().start > before);
+    }
+
+    REQUIRE(state().final);
+    REQUIRE(state().status == PathFollowingStatus::Moving);
+    // 마지막 조각 안 더 뒤 poly — 관문이 없으면 그 poly에서 조각을 다시 걸어 시작이 바뀐다.
+    const int64 finalStart = state().start;
+    REQUIRE(finalStart < last - 1);
+    notify(last - 1, ShortCorridorSwitch);
+    CHECK(state().lastPoly == last - 1);
+    CHECK(state().start == finalStart);
 }
 
 // 42.5.5절·차이 18: crowd가 받지 않는 경로(다른 nav agent, 옛 navmesh 빌드)는 Warning 뒤

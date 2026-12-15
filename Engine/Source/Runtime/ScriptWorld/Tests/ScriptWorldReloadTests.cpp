@@ -451,6 +451,10 @@ TEST(ScriptWorld_ReloadRevisionInWorld) {
     CHECK(fixture.StepsAre(walker.Value(), 2));
     CHECK(fixture.session.LastReload().error == ErrorCode::None);
     CHECK(fixture.session.LastReload().report.typeRevisions == 1);
+    // revision을 바꾼 클래스 목록(35-EI6f.ko.md 32.102절 f3-D6)은 Walker 하나다.
+    REQUIRE(fixture.session.LastReload().revisedTypes.Size() == 1);
+    CHECK(fixture.session.LastReload().revisedTypes[0] == WalkerType);
+    CHECK(fixture.session.Runtime()->LastRevisedTypes().Size() == 1);
     CHECK(fixture.session.LastReload().report.replacedObjects == 1);
     CHECK(fixture.session.LastReload().report.pendingReplacements == 0);
     CHECK(world.Stats().ticks.registered == ticks);
@@ -549,6 +553,9 @@ TEST(ScriptWorld_ReloadRefusalKeepsRevision) {
     CHECK(fixture.observed.count == 1);
     CHECK(fixture.observed.error == ErrorCode::InvalidArgument);
     CHECK(fixture.ReasonHas("has instances (they need a respawn)"));
+    // 거부는 revision을 바꾸지 않았다(f3-D6).
+    CHECK(fixture.session.LastReload().revisedTypes.IsEmpty());
+    CHECK(fixture.session.Runtime()->LastRevisedTypes().IsEmpty());
     CHECK(!fixture.session.ReloadPending());
     CHECK(fixture.session.ModuleCount() == 1);
     REQUIRE(fixture.Tick());

@@ -1,5 +1,6 @@
 #include <Cloth/ClothSolver.h>
 
+#include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 
 #include "ClothSolverInternal.h"
@@ -47,13 +48,20 @@ bool ValidSolverSpace(const ClothSolverFrame& frame) noexcept {
 
 void CaptureReferenceSpace(ClothSolverCloth& cloth, const ClothSolverFrame& frame) noexcept {
     // UE GetReferenceBoneTransform: 본이 있으면 BoneTransforms[i] * ComponentToWorld, 없으면
-    // ComponentToWorld다. 그 뒤 scale을 1로 둔다(ChaosClothingSimulationCloth.cpp:1005–1006).
+    // ComponentToWorld다. 그 뒤 scale을 1로 둔다(ChaosClothingSimulationCloth.cpp:1005–1006). UE
+    // BoneTransforms는 double pose라, float 본 회전은 넓힌 뒤 double로 정규화해 그 정밀도에 맞춘다
+    // (9.8.3절 — 넓힌 |q|² 오차 1e-7이 관성 계산에 매 Step 가짜 회전을 만든다, 10.2.4절 4).
     const int32 bone = cloth.data->referenceBoneIndex;
     const Transform3d componentToWorld = frame.componentToWorld.ToTransform3d();
     Transform3d reference = componentToWorld;
     if (bone >= 0 && static_cast<usize>(bone) < frame.boneTransforms.Size()) {
-        reference = Transform3d::MultiplyDiscardShear(
-            frame.boneTransforms[static_cast<usize>(bone)].ToTransform3d(), componentToWorld);
+        Transform3d boneTransform = frame.boneTransforms[static_cast<usize>(bone)].ToTransform3d();
+        // 검사(ValidReferenceBone — IsValid)를 지난 회전이라 정규화가 실패하지 않는다.
+        const Result<Quatd> unit = boneTransform.rotation.TryNormalize();
+        ROCKS_ASSERT(unit);
+        boneTransform.rotation = unit.Value();
+
+        reference = Transform3d::MultiplyDiscardShear(boneTransform, componentToWorld);
     }
 
     reference.scale = Vec3d(1.0, 1.0, 1.0);
