@@ -405,6 +405,11 @@ void TerrainWorldSubsystem::DropProxy(TerrainInfo& info, ObjectHandle proxy) noe
 #endif
 }
 
+bool TerrainWorldSubsystem::PruneGone(const Guid& terrainGuid) noexcept {
+    TerrainInfo* info = FindMutableInfo(terrainGuid);
+    return info != nullptr && PurgeGone(*info);
+}
+
 bool TerrainWorldSubsystem::PurgeGone(TerrainInfo& info) noexcept {
     World& world = *world_;
     bool purged = false;

@@ -8,8 +8,8 @@
 #include <Core/Result.h>
 #include <Object/ObjectHandle.h>
 #include <Terrain/TerrainAllocator.h>
-#if ROCKS_WITH_EDITOR_DATA
 #include <Core/Optional.h>
+#if ROCKS_WITH_EDITOR_DATA
 #include <Core/Text/Name.h>
 #include <Terrain/Query/TerrainHeightQuery.h>
 #include <Terrain/World/TerrainInfoLayer.h>
@@ -90,6 +90,20 @@ public:
 
     // 칸 키의 component handle이다. 없으면 null이다. O(1).
     ObjectHandle FindComponent(IntVec2 key) const noexcept;
+
+    // 칸 표에 넣은 component의 칸 키다(FindComponent의 역표). 표에 없는 component(null 포함)는 빈
+    // 값이다. O(1).
+    //
+    // 사용 예:
+    //   if (const Optional<IntVec2> key = info->ComponentKey(component); key.HasValue()) {
+    //       const IntVec2 sectionBase{key->x * info->ComponentSizeQuads(), key->y *
+    //       info->ComponentSizeQuads()};
+    //   }
+    Optional<IntVec2> ComponentKey(ObjectHandle component) const noexcept;
+
+    // 칸 키의 component를 넣은 proxy(주인 Terrain 또는 TerrainRegion — weightmap 배치 묶음, 2.4절
+    // 규칙 6)다. 칸이 비었으면 null이다. O(1).
+    ObjectHandle ComponentProxy(IntVec2 key) const noexcept;
 
     usize ComponentCount() const noexcept {
         return components_.Count();
