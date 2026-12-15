@@ -2,6 +2,8 @@
 
 #include "SandboxSky.h"
 
+#include <Core/Containers/Array.h>
+#include <Object/AssetId.h>
 #include <World/World.h>
 
 namespace sandbox {
@@ -18,8 +20,15 @@ namespace sandbox {
 // 에셋은 Error 로그를 남기고 그 자리(전시물·이름표)를 비운다. AssetManager가 없으면(엔진 에셋
 // Subsystem 없음) Error 로그와 함께 NotFound다. 게임 스레드에서 populate 중에 부른다.
 //
-// 오류: AssetManager 없음 NotFound, focus가 맵 표에 없음 NotFound(Error 로그), 스폰의 오류.
-rocks::Result<void> PopulateMaterialShowcase(rocks::World& world, bool tour, SandboxSky sky,
-                                             const char* focus = nullptr) noexcept;
+// materials가 있으면 실제로 스폰한 머티리얼 에셋 id(null 아님, 중복 없음 — 찾지 못한 에셋은
+// 빠진다)를 더한다. 원천 모드 공급 판정의 입력이다(MaterialSystem 11.6절 MDS-4 —
+// MaterialShowcaseSupply).
+//
+// 오류: AssetManager 없음 NotFound, focus가 맵 표에 없음 NotFound(Error 로그), 스폰의 오류, 목록
+// 할당 실패 OutOfMemory.
+rocks::Result<void>
+PopulateMaterialShowcase(rocks::World& world, bool tour, SandboxSky sky,
+                         const char* focus = nullptr,
+                         rocks::Array<rocks::AssetId>* materials = nullptr) noexcept;
 
 } // namespace sandbox

@@ -19,6 +19,9 @@ struct CatalogEntry {
     TextId id;
     uint64 sourceRevision = 0;
     StringView translation;
+    // 확정 전 번역이면 참이다(미리보기에만 보이는 번역 — Docs/Design/Localization 7.8절). 해석은
+    // 이 번역을 그대로 쓰고 unacceptedTranslations를 센다(키 보기의 "unaccepted").
+    bool unaccepted = false;
 };
 
 // catalog 하나의 항목 수와 전체 byte(번역 + culture)의 하드 상한이다(Docs/Design/Localization
