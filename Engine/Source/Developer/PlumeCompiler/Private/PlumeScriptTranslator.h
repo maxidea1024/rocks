@@ -106,10 +106,16 @@ public:
     // first번째 메시지부터 Error가 있는가(Warning으로 버린 쓰기와 실패를 가른다).
     bool HasErrorsSince(usize first) const noexcept;
 
-    // 메시지를 남긴다(같은 code·node·pin·subject·위치는 한 번). Report는 위치 없음(0)이다.
+    // 메시지를 남긴다(같은 메시지 — PlumeSameCompileMessage — 는 한 번). Report는 위치 없음(0)이다.
     void Report(PlumeCompileMessageCode code, Guid node, Name pin, StringView subject) noexcept;
     void ReportAt(PlumeCompileMessageCode code, Guid node, Name pin, StringView subject,
                   uint32 line, uint32 column) noexcept;
+    // node Guid가 있는 메시지 틀이다: 지금 낮추는 노드의 틀 → 그 노드가 연 틀 → 조상 틀 순으로
+    // 찾고, 없으면 지금 틀이다(틀이 없으면 FrontNone). 같은 모듈을 두 곳에서 부르면 Guid가 겹쳐
+    // Guid만으로는 틀을 모른다(06.12.11 PU4e5).
+    uint32 MessageFrame(Guid node) const noexcept;
+    // message에 틀의 role·emitter·callPath를 채운다. false는 할당 실패뿐이다.
+    bool PlaceMessage(PlumeCompileMessage& message) noexcept;
 
     // 이름 글이다(빌린 view — lease가 살아 있는 동안). 찾지 못하면 빈 문자열이다.
     StringView NameText(Name name, NameLease& lease) const noexcept;
@@ -655,6 +661,9 @@ private:
     // 않는다).
     String codePinNames_;
     uint32 pendingNode_ = FrontNone;
+    // 메인 반복이 지금 낮추는 노드(전역 번호)다. 반복 밖이면 FrontNone이다(메시지 틀 찾기 —
+    // 06.12.11 PU4e5).
+    uint32 lowering_ = FrontNone;
     bool outOfMemory_ = false;
     // 인라인 노드 상태 상한을 넘었다(ScriptTooLarge는 한 번 — 6.12.7절).
     bool tooLarge_ = false;

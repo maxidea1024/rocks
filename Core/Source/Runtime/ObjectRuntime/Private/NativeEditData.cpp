@@ -25,6 +25,20 @@ Result<void> NativeEditDataWriter::Reserve(usize additional) noexcept {
     return out_.TryReserve(out_.Size() + additional);
 }
 
+Result<bool> HasNativeEditData(ObjectRegistry& registry, const ObjectAccessContext& access,
+                               ObjectHandle node) noexcept {
+    auto lease = registry.AcquireType(access, node);
+    if (!lease) {
+        return Result<bool>::Failure(lease.Error());
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    return Result<bool>::Success(lease.Value().Ops().editHooks.writeNativeEditData != nullptr);
+#else
+    return Result<bool>::Success(false);
+#endif
+}
+
 #if ROCKS_WITH_EDITOR_DATA
 
 namespace {
@@ -93,7 +107,8 @@ Result<void> NativeEditBlockCorrupt(StringView reason) noexcept {
 } // namespace
 
 Result<void> AppendNativeEditData(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                  Span<const ObjectHandle> nodes, Array<uint8>& out) noexcept {
+                                  Span<const ObjectHandle> nodes, Array<uint8>& out,
+                                  NativeEditDataPurpose purpose) noexcept {
     const usize start = out.Size();
     // 줄이기는 실패하지 않는다(저장소를 유지한다).
     auto fail = [&out, start](ErrorCode error) noexcept {
@@ -165,7 +180,7 @@ Result<void> AppendNativeEditData(ObjectRegistry& registry, const ObjectAccessCo
         const usize lengthAt = out.Size() - NativeEditFieldBytes;
         Result<void> written = Result<void>::Success();
         {
-            NativeEditDataWriter writer(out);
+            NativeEditDataWriter writer(out, purpose);
             ObjectAccessScope scope(access);
             written = hooks.writeNativeEditData(*target.Value(), writer);
         }
@@ -198,7 +213,8 @@ Result<void> AppendNativeEditData(ObjectRegistry& registry, const ObjectAccessCo
 }
 
 Result<void> ApplyNativeEditData(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                 Span<const ObjectHandle> nodes, Span<const uint8> block) noexcept {
+                                 Span<const ObjectHandle> nodes, Span<const uint8> block,
+                                 NativeEditDataPurpose purpose) noexcept {
     if (block.Size() == 0) {
         return Result<void>::Success();
     }
@@ -262,6 +278,16 @@ Result<void> ApplyNativeEditData(ObjectRegistry& registry, const ObjectAccessCon
             continue;
         }
 
+        // 복제 쪽이 찾지 못한 노드다(40.8절 2 — 찾는 쪽이 원인을 따로 알린다).
+        if (nodes[index].IsNull()) {
+            Log::Error(LogNativeEditData,
+                       "The native edit data record of {Type} names node {Index}, which was not "
+                       "found in the copy",
+                       recorded, index);
+            note(ErrorCode::NotFound);
+            continue;
+        }
+
         auto lease = registry.AcquireType(access, nodes[index]);
         if (!lease) {
             Log::Error(LogNativeEditData,
@@ -305,7 +331,7 @@ Result<void> ApplyNativeEditData(ObjectRegistry& registry, const ObjectAccessCon
 
         Result<void> read = Result<void>::Success();
         {
-            NativeEditDataReader reader(data);
+            NativeEditDataReader reader(data, purpose);
             ObjectAccessScope scope(access);
             read = hooks.readNativeEditData(*target.Value(), reader);
         }

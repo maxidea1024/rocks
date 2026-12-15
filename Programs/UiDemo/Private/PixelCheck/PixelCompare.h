@@ -1,0 +1,41 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+
+// 픽셀 비교 장면의 화소 대조다(Docs/Design/UiToolkit 49.4절 UO3a). 화소는 RGBA8(위에서 아래
+// 순서, 4 byte/픽셀)이다.
+namespace rocks::ui {
+
+// 채널 차이가 이 값을 넘는 화소가 "다른 화소"다(UO3c에서 backend 래스터 차이를 재 정한다).
+inline constexpr uint8 PixelChannelTolerance = 0;
+// 다른 화소가 전체의 이 비율을 넘으면 실패다(0이면 다른 화소가 하나라도 있으면 실패).
+inline constexpr double PixelDifferentRatioLimit = 0.0;
+// RGBA8 화소 하나의 byte 수다.
+inline constexpr usize PixelRgbaBytes = 4;
+
+struct PixelDifference {
+    // 다른 화소 수다.
+    uint64 differentPixels = 0;
+    // 모든 화소에서 가장 큰 채널 차이다(tolerance 이하 화소 포함).
+    uint8 maxChannelDifference = 0;
+    // 처음(행 우선) 다른 화소다(differentPixels가 0이면 뜻이 없다).
+    uint32 firstX = 0;
+    uint32 firstY = 0;
+};
+
+// actual과 expected(둘 다 width × height RGBA8)를 tolerance로 대조한다. 크기가 맞지 않으면
+// InvalidArgument다.
+Result<PixelDifference> ComparePixels(Span<const uint8> actual, Span<const uint8> expected,
+                                      uint32 width, uint32 height, uint8 tolerance) noexcept;
+
+// 다른 화소 수가 width × height × PixelDifferentRatioLimit 이하이면 true다.
+bool WithinPixelLimits(const PixelDifference& difference, uint32 width, uint32 height) noexcept;
+
+// 차이 그림을 out(RGBA8)에 만든다: 다른 화소는 빨강, 같은 화소는 actual을 1/4 밝기 회색으로.
+// 크기가 맞지 않으면 InvalidArgument, 할당 실패는 OutOfMemory다.
+Result<void> MakePixelDifferenceImage(Span<const uint8> actual, Span<const uint8> expected,
+                                      uint32 width, uint32 height, uint8 tolerance,
+                                      Array<uint8>& out) noexcept;
+
+} // namespace rocks::ui

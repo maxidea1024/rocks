@@ -1,4 +1,5 @@
 #include "PlumeScriptTranslator.h"
+#include "PlumeCompileMessageRules.h"
 #include "PlumeTranslatorNames.h"
 
 #include <Core/Text/StringBuilder.h>
@@ -500,10 +501,7 @@ void PlumeScriptTranslator::CodeMapPlaceMessages(const FrontCodeContext& context
         message.column = column;
         bool repeated = false;
         for (usize earlier = 0; earlier < index && !repeated; ++earlier) {
-            const PlumeCompileMessage& other = messages_[earlier];
-            repeated = other.code == message.code && other.node == message.node &&
-                       other.pin == message.pin && other.subject.View() == message.subject.View() &&
-                       other.line == line && other.column == column;
+            repeated = detail::PlumeSameCompileMessage(messages_[earlier], message);
         }
 
         if (!repeated || !messages_.TryRemoveAt(index).IsOk()) {

@@ -77,7 +77,8 @@ struct CompositeFontEntry {
     }
 
     String name;
-    UniquePtr<BackendFace> face;
+    // ResolvedCompositeFont가 소유한 face다(같은 FontFaceDesc의 entry는 한 face를 함께 쓴다).
+    BackendFace* face = nullptr;
     bool bold = false;
     bool italic = false;
     // 이 face를 연 FontFaceDesc의 거리장 설정이다.
@@ -147,8 +148,17 @@ private:
     int32 FindRange(const Array<CompositeFontRange>& ranges, uint32 codePoint) const noexcept;
     FontSelection SelectOnce(uint32 codePoint, StringView typefaceName, FontStyleRequest style,
                              FontFallback fallback) noexcept;
+    // desc와 같은 기술로 이미 연 face가 있으면 그것을, 없으면 새로 열어 돌려준다(UE는 FFontData
+    // 같음으로 face·글리프 cache를 묶는다 — SlateCore CompositeFont.cpp 309–335행). 새로 연 face의
+    // 거리장 설정을 표에 넣는다.
+    Result<BackendFace*> OpenSharedFace(TextBackend& backend, const FontFaceDesc& desc) noexcept;
+    Result<void> OpenTypeface(TextBackend& backend, Span<const CompositeTypefaceEntry> entries,
+                              float scalingFactor, CompositeFontTypeface& out) noexcept;
 
     Allocator& allocator_;
+    // 연 face와 그 기술이다(같은 순서). entry·선택은 이 face를 가리킨다.
+    Array<UniquePtr<BackendFace>> faces_;
+    Array<FontFaceDesc> faceDescs_;
     CompositeFontTypeface defaultTypeface_;
     CompositeFontTypeface fallbackTypeface_;
     Array<CompositeFontSubTypeface> subTypefaces_;
@@ -159,7 +169,7 @@ private:
         uint64 operator()(const BackendFace* face) const noexcept;
     };
 
-    UniquePtr<BackendFace> lastResort_;
+    BackendFace* lastResort_ = nullptr;
     // 이 글꼴이 연 모든 face(마지막 fallback 포함)의 거리장 설정이다. TryCreate가 한 번 채우고
     // 바꾸지 않는다(찾은 포인터가 객체 수명 동안 유효하다).
     HashMap<const BackendFace*, FontDistanceFieldSettings, FaceHash> faceDistanceFields_;

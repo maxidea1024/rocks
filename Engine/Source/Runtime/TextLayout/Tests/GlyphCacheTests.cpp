@@ -1,3 +1,4 @@
+#include <Core/Containers/ContainerDetail.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
@@ -572,6 +573,11 @@ struct AbandonScene {
 
 // 대기 목록 첫 용량(Array 첫 할당 — ContainerDetail.h GrowthCapacityWithin)이다.
 constexpr uint32 FirstJobCapacity = 4;
+// 대기 목록이 Array의 첫 할당 용량을 따른다는 가정을 고정한다(정책이 바뀌면 시험을 고친다).
+constexpr usize FirstJobCapacityProbeLimit = 1024;
+static_assert(rocks::detail::GrowthCapacityWithin(0, 1, FirstJobCapacityProbeLimit) ==
+                  FirstJobCapacity,
+              "The abandon test assumes the first Array allocation holds four jobs");
 // 장면 글리프 번호의 시작이다(거리장 키마다 다른 글리프).
 constexpr uint32 AbandonGlyphBase = 20;
 

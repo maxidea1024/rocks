@@ -14,11 +14,14 @@ namespace rocks {
 
 namespace {
 
+// 요청 단위 메시지다(위치는 단계 role과 이미터 — 06.12.11 PU4e5, callPath 빔).
 bool CompilerAddMessage(PlumeCompiledScript& result, PlumeCompileMessageCode code,
-                        StringView subject) noexcept {
+                        StringView subject, PlumeScriptRole role, Guid emitter = Guid()) noexcept {
     PlumeCompileMessage message(detail::PlumeCompilerAllocator());
     message.severity = PlumeCompileMessageSeverity(code);
     message.code = code;
+    message.role = role;
+    message.emitter = emitter;
     return message.subject.TryAppend(subject) && result.messages.TryPushBack(Move(message));
 }
 
@@ -43,7 +46,7 @@ bool CompilerCheckEmitters(const PlumeScriptCompileRequest& request, PlumeCompil
                        !PlumeIsValidEmitterName(request.emitterName))) {
         valid = false;
         if (!CompilerAddMessage(result, PlumeCompileMessageCode::InvalidEmitterName,
-                                request.emitterName)) {
+                                request.emitterName, request.role)) {
             return false;
         }
     }
@@ -53,7 +56,7 @@ bool CompilerCheckEmitters(const PlumeScriptCompileRequest& request, PlumeCompil
         if (!PlumeIsValidEmitterName(emitter.name)) {
             valid = false;
             if (!CompilerAddMessage(result, PlumeCompileMessageCode::InvalidEmitterName,
-                                    emitter.name)) {
+                                    emitter.name, request.role, emitter.id)) {
                 return false;
             }
 
@@ -68,8 +71,8 @@ bool CompilerCheckEmitters(const PlumeScriptCompileRequest& request, PlumeCompil
 
         if (duplicate) {
             valid = false;
-            if (!CompilerAddMessage(result, PlumeCompileMessageCode::DuplicateEmitter,
-                                    emitter.name)) {
+            if (!CompilerAddMessage(result, PlumeCompileMessageCode::DuplicateEmitter, emitter.name,
+                                    request.role, emitter.id)) {
                 return false;
             }
         }
@@ -153,12 +156,13 @@ bool CompilerStorageMatches(PlumeTypeId type, PlumeTypeId storage) noexcept {
 // 맞지 않는 저장 타입)은 메시지다.
 Result<bool> CompilerBuildLayout(const plume_compiler_detail::PlumeScriptTranslator& translator,
                                  Span<const PlumeScriptAttribute> attributes,
-                                 PlumeDataSetLayout& layout, PlumeCompiledScript& result) noexcept {
+                                 PlumeDataSetLayout& layout, PlumeScriptRole role,
+                                 PlumeCompiledScript& result) noexcept {
     for (const PlumeScriptAttribute& attribute : attributes) {
         NameLease lease;
         const StringView text = translator.NameText(attribute.name, lease);
         if (!CompilerStorageMatches(attribute.type, attribute.storageType)) {
-            if (!CompilerAddMessage(result, PlumeCompileMessageCode::UnsupportedType, text)) {
+            if (!CompilerAddMessage(result, PlumeCompileMessageCode::UnsupportedType, text, role)) {
                 return Result<bool>::Failure(ErrorCode::OutOfMemory);
             }
 
@@ -178,7 +182,7 @@ Result<bool> CompilerBuildLayout(const plume_compiler_detail::PlumeScriptTransla
         const PlumeCompileMessageCode code = added.Error() == ErrorCode::AlreadyExists
                                                  ? PlumeCompileMessageCode::TypeMismatch
                                                  : PlumeCompileMessageCode::UnsupportedType;
-        if (!CompilerAddMessage(result, code, text)) {
+        if (!CompilerAddMessage(result, code, text, role)) {
             return Result<bool>::Failure(ErrorCode::OutOfMemory);
         }
 
@@ -250,7 +254,8 @@ Result<PlumeCompiledScript> CompilePlumeScript(const PlumeScriptCompileRequest& 
     const bool instance = CompilerIsInstanceRole(request.role);
     if (request.role != PlumeScriptRole::ParticleSpawn &&
         request.role != PlumeScriptRole::ParticleUpdate && !instance) {
-        if (!CompilerAddMessage(result, PlumeCompileMessageCode::UnsupportedRole, StringView())) {
+        if (!CompilerAddMessage(result, PlumeCompileMessageCode::UnsupportedRole, StringView(),
+                                request.role)) {
             return Out::Failure(ErrorCode::OutOfMemory);
         }
 
@@ -268,7 +273,8 @@ Result<PlumeCompiledScript> CompilePlumeScript(const PlumeScriptCompileRequest& 
 
     // 시스템·이미터 단계는 늘 CPU로 컴파일한다(UE 시스템 스크립트 — 요청 target을 보지 않는다).
     if (!instance && request.target != PlumeSimTarget::Cpu) {
-        if (!CompilerAddMessage(result, PlumeCompileMessageCode::UnsupportedTarget, StringView())) {
+        if (!CompilerAddMessage(result, PlumeCompileMessageCode::UnsupportedTarget, StringView(),
+                                request.role)) {
             return Out::Failure(ErrorCode::OutOfMemory);
         }
 
@@ -292,7 +298,8 @@ Result<PlumeCompiledScript> CompilePlumeScript(const PlumeScriptCompileRequest& 
         }
 
         PlumeDataSetLayout collectLayout;
-        auto collectBuilt = CompilerBuildLayout(collect, attributes.View(), collectLayout, result);
+        auto collectBuilt =
+            CompilerBuildLayout(collect, attributes.View(), collectLayout, request.role, result);
         if (!collectBuilt) {
             return Out::Failure(collectBuilt.Error());
         }
@@ -327,7 +334,7 @@ Result<PlumeCompiledScript> CompilePlumeScript(const PlumeScriptCompileRequest& 
     }
 
     PlumeDataSetLayout layout;
-    auto built = CompilerBuildLayout(translator, attributes.View(), layout, result);
+    auto built = CompilerBuildLayout(translator, attributes.View(), layout, request.role, result);
     if (!built) {
         return Out::Failure(built.Error());
     }

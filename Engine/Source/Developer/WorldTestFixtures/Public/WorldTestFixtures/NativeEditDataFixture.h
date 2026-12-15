@@ -37,6 +37,8 @@ public:
     // 읽기는 등록 전이다).
     ROCKS_NATIVE() uint32 reads = 0;
     ROCKS_NATIVE() bool readWhileRegistered = false;
+    // 마지막 read hook이 받은 용도다(40.8절 1 — Tryout 복제는 Tryout).
+    ROCKS_NATIVE() NativeEditDataPurpose readPurpose = NativeEditDataPurpose::Undo;
 
 #if ROCKS_WITH_EDITOR_DATA
     Result<void> WriteNativeEditData(NativeEditDataWriter& out) const noexcept {
@@ -56,6 +58,7 @@ public:
         const Span<const uint8> bytes = in.Bytes();
         ++reads;
         readWhileRegistered = IsRegistered();
+        readPurpose = in.Purpose();
         payload.Clear();
         if (bytes.Size() == 0 || bytes[0] != NativePayloadVersion ||
             (bytes.Size() > 1 && bytes[1] == NativePayloadPoison)) {

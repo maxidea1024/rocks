@@ -1,5 +1,11 @@
 #include "DemoCapture.h"
 
+#include <Localization/TextContext.h>
+#include <UiCore/Rendering/SurfaceRecorder.h>
+#include <UiFramework/Application/Application.h>
+#include <UiRender/VectorImageAtlas.h>
+#include <UiWindowHost/Text/FontText.h>
+
 namespace rocks::ui {
 
 Result<void> CaptureTarget(UiRenderer& renderer, UiTextureId target, Array<uint8>& rgba) noexcept {
@@ -29,6 +35,61 @@ Result<void> DrawAndCapture(UiRenderer& renderer, UiDrawBuffer& buffer, UiTextur
     }
 
     return CaptureTarget(renderer, target, rgba);
+}
+
+Result<void> SyncCaptureCulture(Application& app, FontText& font) noexcept {
+    TextContextProvider* provider = DefaultTextContextProvider();
+    if (provider == nullptr) {
+        return Result<void>::Success();
+    }
+
+    const uint64 generation = font.ShapingGeneration();
+    if (auto set = font.SetCulture(provider->Acquire().Culture()); !set) {
+        return set;
+    }
+
+    if (font.ShapingGeneration() != generation) {
+        app.InvalidateTextShaping();
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> RecordAndCapture(Allocator& allocator, UiRenderer& renderer, UiTextureId target,
+                              Application& app, const SharedPtr<Element>& root,
+                              VectorImageAtlas& icons, FontText& font, uint32 width, uint32 height,
+                              uint64 frame, LinearColor clear, Array<uint8>& rgba) noexcept {
+    // 캡처마다 새 표면 기록기로 그린다(보관 표면을 매번 처음부터 채운다).
+    SurfaceRecorder surfaces(allocator, renderer);
+    surfaces.SetVectorImages(&icons);
+    UiDrawBuffer buffer(allocator);
+    auto prepared = surfaces.Record(root, frame, width, height, buffer);
+    if (!prepared) {
+        return Result<void>::Failure(prepared.Error());
+    }
+
+    auto cache = app.UpdateArrangedPaintCache();
+    if (!cache) {
+        return Result<void>::Failure(cache.Error());
+    }
+
+    DrawBatch batch(allocator);
+    if (auto updated = batch.Update(*cache.Value()); !updated) {
+        return Result<void>::Failure(updated.Error());
+    }
+
+    if (auto uploaded = icons.Upload(); !uploaded) {
+        return uploaded;
+    }
+
+    // 거리장 생성을 끝내고 올린다(명시 gate — Docs/Design/UiToolkit 49.2절 UO1b4).
+    if (auto uploaded = font.FinishPendingDistanceFields(); !uploaded) {
+        return uploaded;
+    }
+
+    auto read = DrawAndCapture(renderer, buffer, target, width, height, clear, batch, rgba);
+    (void)icons.AdvanceFrame();
+    return read;
 }
 
 } // namespace rocks::ui

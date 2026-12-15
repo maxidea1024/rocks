@@ -32,11 +32,6 @@ constexpr float ClothWeightMapRangeThreshold = 1.0e-4f;
 constexpr uint32 ClothColorWordBits = 64;
 constexpr uint64 ClothColorWordFull = NumericLimits<uint64>::Max();
 
-// UE FMath::Clamp(v, 0, 1)다(v < 0 ? 0 : (v < 1 ? v : 1) — NaN은 1).
-float ClothConstraintClamp01(float value) noexcept {
-    return value < 0.0f ? 0.0f : (value < 1.0f ? value : 1.0f);
-}
-
 bool ClothTupleLess(const Array<uint32>& tuples, uint32 valence, uint32 left,
                     uint32 right) noexcept {
     for (uint32 k = 0; k < valence; ++k) {
@@ -184,11 +179,7 @@ void ClothOrderOppositePoints(const ClothCrossEdgeEntry& first, const ClothCross
 float ClothFindBary(const ClothSolverState& state, uint32 i1, uint32 i2, uint32 i3) noexcept {
     const Vec3 p32 = state.x[i3] - state.x[i2];
     const float bary = Dot(p32, state.x[i3] - state.x[i1]) / p32.LengthSquared();
-    return ClothConstraintClamp01(bary);
-}
-
-float ClothAbs(float value) noexcept {
-    return value < 0.0f ? -value : value;
+    return ClothClamp(bary, 0.0f, 1.0f);
 }
 
 // UE FPBDStiffness::ApplyPBDValues의 SimulationValue다.
@@ -228,7 +219,7 @@ Result<void> ClothBuildStiffnessIndices(const ClothSolverLod& lod, const Array<f
     for (usize c = 0; c < count; ++c) {
         float weight = 0.0f;
         for (uint32 k = 0; k < valence; ++k) {
-            weight += ClothConstraintClamp01((*weightMap)[particles[c * valence + k] - lod.offset]);
+            weight += ClothClamp((*weightMap)[particles[c * valence + k] - lod.offset], 0.0f, 1.0f);
         }
 
         weight /= static_cast<float>(valence);
@@ -241,10 +232,6 @@ Result<void> ClothBuildStiffnessIndices(const ClothSolverLod& lod, const Array<f
 float ClothStiffnessAt(const ClothStiffness& stiffness, const Array<uint8>& indices,
                        usize constraint, bool usesMap) noexcept {
     return usesMap ? stiffness.table[indices[constraint]] : stiffness.table[0];
-}
-
-bool ClothWeightedEnabled(const ClothWeightedValue& value) noexcept {
-    return value.low > 0.0f || value.high > 0.0f;
 }
 
 // 가장자리·굽힘 spring 묶음 하나를 만든다. UE는 굽힘 spring을 두 번 색칠하지만 탐욕 색칠은 두
@@ -729,13 +716,14 @@ Result<void> BuildLodConstraints(const ClothSolverState& state, ClothSolverLod& 
         }
     }
 
-    return Result<void>::Success();
+    // 9.6절: tether·최대 거리·backstop·anim drive다.
+    return BuildLodAttachments(lod, config, mesh);
 }
 
 void PrepareStiffness(ClothStiffness& stiffness, const ClothWeightedValue& value, float dt,
                       uint32 iterationCount) noexcept {
-    const float low = ClothConstraintClamp01(value.low);
-    const float high = ClothConstraintClamp01(value.high);
+    const float low = ClothClamp(value.low, 0.0f, 1.0f);
+    const float high = ClothClamp(value.high, 0.0f, 1.0f);
     if (stiffness.prepared && stiffness.low == low && stiffness.high == high &&
         stiffness.preparedDt == dt && stiffness.preparedIterations == iterationCount) {
         return;
