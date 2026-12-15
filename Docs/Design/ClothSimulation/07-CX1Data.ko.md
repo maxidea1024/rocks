@@ -83,15 +83,90 @@
 - 미사용 칸 판정: 비트마다 하나씩 켜고 끄기, 기본값이면 0, 이름 함수.
 - `MeshIssueName`이 새 값마다 이름을 돌려줌.
 
-### 7.7 CX1b — 렌더 바인딩
+### 7.7 CX1b — 렌더 바인딩(세부 — 개정 5)
 
-- 쿠킹 LOD: `SkinnedRenderLod::clothSections` `Array<SkinnedClothSection>`. `SkinnedClothSection` = `sectionIndex` uint32(그 LOD `sections` 번호, 엄격 증가), `dataIndex` uint32(천 데이터 번호), `clothLod` uint32, `influenceCount` uint32(1 또는 `useMultipleInfluences`의 영향 수), `mappings` `MeshRenderStream`.
-- 매핑 stream: LOD 덩어리 안, 형식 `MeshRenderStreamNone`, 섹션 정점(`minVertex`…`maxVertex`)마다 `influenceCount`개 × `ClothRenderMappingBytes` 64(UE `FMeshToMeshVertData` 크기 — float 12개, uint16 4개, float 하나, 0 채움 4 byte. little endian). 배치 순서는 morph target 다음, index 앞이다.
-- 원본 LOD(에디터): `SkeletalMeshSourceLod::clothBindings` `Array<SkeletalMeshClothBinding>`(`section`·`dataIndex`·`clothLod`) — UE `FSkelMeshSection::ClothingData`. 쿠킹(CX2)이 이 값으로 `clothSections`를 만든다.
-- 검증: `ValidateSkeletalMeshRenderData`에 바인딩 구조(섹션 번호 범위·엄격 증가, 천 데이터·천 LOD 범위, 영향 수 ≥ 1, stream 크기), data가 빈 LOD면 매핑 stream도 빔. `ValidateSkinnedRenderLodBulk`에 매핑 값(`sourceIndices[3]`이 `ClothRenderMappingSkinOnly`가 아니면 앞 셋 < 그 천 LOD 정점 수, float 유한, 채움 byte 0). 새 issue `RenderClothSection`·`RenderClothMapping`. 천 데이터 범위를 보려면 렌더 검증이 천 데이터 수·LOD 정점 수를 받아야 하므로 `ValidateSkeletalMeshRenderData`에 `Span<const ClothingData>` 인자를 더한다.
-- 리뷰 반영(개정 4)으로 정한 규칙:
-  - 바인딩과 `lodMap` 일치: `clothSections[i].clothLod == clothing[dataIndex].lodMap[그 LOD]`(UE는 같다고 전제 — `ClothingAsset.cpp:723` `check`). 어긋나면 다른 천 LOD 입자에 매핑을 얹게 된다. 같은 LOD 안에서 `dataIndex` 유일(UE 메시 LOD 하나에 바인딩 하나 — `:602–606`). 원본 `clothBindings`에도 같은 두 규칙.
-  - 영향 수 ∈ {1, 5}(UE `NUM_INFLUENCES_PER_VERTEX` 5 고정 — `ClothingMeshUtils.cpp:23, 594`). LOD 전환 자료는 늘 영향 1이다(`ClothingAsset.cpp:928–929`).
-  - 천 섹션의 정점 구간은 연속(`minVertex`…`maxVertex`가 그 섹션 정점 전부)이고 다른 섹션과 겹치지 않는다 — 쿠킹 계약과 검증. 쿠킹은 천 바인딩 섹션을 합치거나 나누지 않는다. 빈 섹션(삼각형 0)은 바인딩할 수 없다.
-  - `clothBindings.section`의 번호 공간(원본 다각형 묶음 순서인지 빌드 뒤 섹션인지)과 재가져오기 때의 안정성은 CX1b 세부에서 스킨 빌드(MeshAnimationAssets 6.5절) 섹션 규칙을 보고 정한다.
-- 이 절의 세부(정확한 함수 모양·시험)는 CX1a가 끝난 뒤 구현 전에 덧붙인다.
+범위: 쿠킹 LOD의 천 섹션과 매핑 stream, 원본 LOD 바인딩, 둘의 검증, 매핑 byte 읽기·쓰기 함수다. 값 만들기(매핑 계산·섹션 고르기·너겟 머리 기록)는 CX2다.
+
+#### 7.7.1 타입·칸
+
+| 타입 | 파일(`Mesh/Public/Mesh/SkeletalMesh/`) | 칸 | UE |
+|---|---|---|---|
+| `SkinnedClothSection` | `SkinnedClothSection.h` | `sectionIndex` uint32(그 LOD `sections` 번호), `dataIndex` uint32(천 데이터 번호), `clothLod` uint32, `influenceCount` uint32, `mappings` `MeshRenderStream` | `FSkelMeshRenderSection::ClothingData`·`ClothMappingDataLODs[0]` |
+| `SkeletalMeshClothBinding` | `SkeletalMeshClothBinding.h` | `section` uint32, `dataIndex` uint32, `clothLod` uint32 | `FSkelMeshSourceSectionUserData::ClothingData`·`CorrespondClothAssetIndex` |
+
+- 상수(`SkinnedClothSection.h`): `ClothRenderMappingBytes` 64, `ClothRenderInfluencesSingle` 1, `ClothRenderInfluencesMultiple` 5(UE `NUM_INFLUENCES_PER_VERTEX` — `ClothingMeshUtils.cpp:23`).
+- 칸: `SkinnedRenderLod::clothSections` `Array<SkinnedClothSection>`(마지막 칸), `SkeletalMeshSourceLod::clothBindings` `Array<SkeletalMeshClothBinding>`(`lodMaterialMap` 뒤). 참조가 없어 `Array`다.
+- 리플렉션 ID: 타입 둘, 칸 열(두 struct 칸 여덟과 두 배열).
+
+#### 7.7.2 섹션 번호 공간
+
+- `sectionIndex`와 `section`은 그 LOD 빌드 섹션 번호다. Rocks 빌드는 다각형 묶음마다 섹션 하나를 만들고 나누지 않으므로(MeshAnimationAssets 5.4절 11) 원본 다각형 묶음 번호와 같다. `lodMaterialMap`·`sectionInfo`도 같은 번호를 쓴다.
+- UE도 원래 섹션 번호(`OriginalDataSectionIndex`)로 바인딩을 갖는다(`LODUtilities.cpp:3505`). UE는 섹션을 나눌 수 있어 렌더 섹션 번호와 다를 수 있지만 Rocks는 같다.
+- 재가져오기: UE는 바인딩을 풀고 다시 빌드한 뒤 같은 원래 섹션 번호로 다시 붙인다(`RestoreClothingFromBackup` — `:3539–3576`). 그 번호의 섹션이 없으면 조용히 빠진다. Rocks 가져오기(CX9)도 같은 번호로 유지하되, 새 원본에 그 섹션이 없으면 바인딩을 빼고 Warning `ClothBindingDropped`(섹션·천 이름)를 낸다.
+- 원본 섹션 범위(`section` < 빌드 섹션 수)는 원본만 보고는 알 수 없다(생성 LOD·baked 원본). 그래서 쿠킹(CX2)이 보고, 위반은 `InvalidSetting`이다.
+
+#### 7.7.3 매핑 byte
+
+- 배치(little endian, 64 byte): 위치 `Vec4` 16 → 법선 `Vec4` 16 → tangent `Vec4` 16 → `sourceIndices` uint16 넷 8 → `weight` float 4 → 0 채움 4.
+- 함수(`Mesh/SkeletalMesh/Clothing/ClothRenderMappingCodec.h`, `ROCKS_MESH_API`):
+  - `WriteClothRenderMapping(const ClothRenderMapping&, uint8* out)` — out은 `ClothRenderMappingBytes` byte, 채움도 쓴다.
+  - `ReadClothRenderMapping(const uint8* bytes) -> ClothRenderMapping`.
+- 섹션 정점 v(`minVertex` ≤ v ≤ `maxVertex`)의 매핑 k(< `influenceCount`)는 stream 안 ((v − `minVertex`) × `influenceCount` + k) × 64에 있다. UE는 섹션 정점마다 `NumInfluences`개를 잇는다(`ClothingMeshUtils.cpp:594`).
+
+#### 7.7.4 렌더 구조 검증 — `ValidateSkeletalMeshRenderData(renderData, boneCount, clothing, failure)`
+
+- 인자: `const StructRefArray<ClothingData>& clothing`이다. 개정 4에 적은 `Span`은 쓸 수 없다(`StructRefArray`는 원소를 블록마다 따로 둔다).
+- 호출자는 모두 `mesh.clothing`을 넘긴다: 쿠킹 적중 판정, `SkinnedMeshComponent` 렌더 읽기, per-poly 원천, `ValidateSkeletalMesh`.
+- 형식 hook: `mappings` 형식이 `MeshRenderStreamNone`.
+- 배치: morph target 다음, index 앞이다. 천 섹션 순서대로 놓인다.
+- data가 빈 LOD: 천 섹션(번호·값)은 남고 `mappings`는 빈 stream이다.
+- 천 섹션 규칙(LOD 안 마지막, bone map·필요 본 다음). 진단은 issue `RenderClothSection`, index = LOD, attribute = 천 섹션 위치, count = 0이다. 차례:
+  1. `sectionIndex` < 섹션 수이고, 앞 천 섹션의 값보다 크다.
+  2. 그 섹션의 `triangleCount` > 0이다.
+  3. `dataIndex` < 천 수이고, 같은 LOD의 앞 천 섹션들과 다르다.
+  4. 그 천의 `lodMap` 길이 > LOD 번호, `lodMap[LOD]` = `clothLod`, `clothLod` < 그 천의 LOD 수다.
+  5. `influenceCount` ∈ {1, 5}다.
+  6. 정점 구간이 삼각형 있는 다른 섹션의 구간과 겹치지 않는다.
+  7. data가 있으면 `mappings` byte = (`maxVertex` − `minVertex` + 1) × `influenceCount` × 64다.
+
+#### 7.7.5 bulk 검증 — `ValidateSkinnedRenderLodBulk(lod, lodIndex, clothing, data, failure)`
+
+index·영향·morph 다음에 천 섹션마다 본다. attribute = 천 섹션 위치다.
+
+- 그 섹션 index 값이 [`minVertex`, `maxVertex`] 안이다. 매핑을 (정점 − `minVertex`)로 읽으므로 밖이면 범위 밖 읽기가 된다. 위반은 `RenderClothSection`, count = index 위치다.
+- 매핑마다(count = 매핑 위치) 다음을 본다. 위반은 `RenderClothMapping`이다.
+  - `sourceIndices[3]`이 `ClothRenderMappingSkinOnly`가 아니면 앞 셋 < 그 천 LOD 정점 수다.
+  - float 13개가 유한하다.
+  - 채움 4 byte가 0이다.
+- 먼저 같은 `clothing`으로 `ValidateSkeletalMeshRenderData`를 통과한 lod여야 한다.
+
+#### 7.7.6 원본 바인딩 검증
+
+에디터 데이터 빌드의 `ValidateSkeletalMeshClothing`이 천 단위 규칙 뒤에 원본 LOD마다 본다. 진단은 issue `ClothSourceBinding`, index = 원본 LOD, attribute = `MeshNoAttribute`, count = 바인딩 위치다. 7.4절의 "index = 천 데이터 번호" 규칙과 다르다.
+
+- `section`이 엄격 증가한다.
+- `dataIndex` < 천 수이고, 같은 LOD 안에서 유일하다.
+- `lodMap` 길이 > LOD 번호이고 `lodMap[LOD]` = `clothLod`다.
+
+새 `MeshIssue` 셋을 끝에 더한다: `RenderClothSection`·`RenderClothMapping`·`ClothSourceBinding`.
+
+#### 7.7.7 시험
+
+- 기본값과 상수 64·1·5.
+- 매핑 byte 왕복: 쓰고 읽은 값이 같고, 채움이 0이다. 손으로 만든 64 byte와 위치별로 같다.
+- 렌더 구조 음성 — 7.7.4 규칙마다 하나씩, 그리고:
+  - 형식.
+  - 빈 LOD에 stream이 있음.
+  - 영향 수 2.
+  - 배치 순서(`mappings`를 index 뒤에 두면 `RenderStreamRange`).
+- 양성: 천 섹션 둘(영향 1·5), data 빈 LOD.
+- bulk 음성:
+  - 섹션 밖 index.
+  - `sourceIndices` 범위. `ClothRenderMappingSkinOnly` 칸은 건너뛰는 양성으로 본다.
+  - NaN·무한.
+  - 채움 byte.
+- 원본 바인딩: 음성 넷과 양성. 비에디터 빌드에는 칸이 없다.
+- 패키지 왕복:
+  - 쿠킹 LOD 천 섹션 값이 보존된다.
+  - 원본 바인딩은 에디터 패키지에만 있다.
+- 호출자 회귀: `SkinnedMeshComponent`·per-poly·쿠킹 시험이 바뀐 인자로 그대로 통과한다.

@@ -67,8 +67,8 @@ namespace Rocks.Build.Cli
 
             if (args.Length == 0)
             {
-                throw new ArgumentException("Expected build, test, sdk, game, bootstrap, clean, sdk-register, sdk-unregister, associate, new-project, " +
-                    "shell-register, shell-unregister, unity-profile, or projectfiles command.");
+                throw new ArgumentException("Expected build, test, sdk, game, sparks, bootstrap, clean, sdk-register, sdk-unregister, associate, " +
+                    "new-project, shell-register, shell-unregister, unity-profile, or projectfiles command.");
             }
 
             if (args[0] == UnityProfileCommand.Name)
@@ -90,6 +90,8 @@ namespace Rocks.Build.Cli
             var allowed = args[0] switch
             {
                 "game" => new HashSet<string>(["sdk", "project", "target", "configuration", "output", "compiler", "jobs", SingleFileCommand.Option, MetadataLayout.VerifySourcesOption, RequireVerifiedToolchainOption, .. BuildModeOptions], StringComparer.Ordinal),
+                // 게임 프로젝트의 Sparks 단계만 돈다(편집기 저장 경로 — Docs/Design/ScriptRuntime/33-EI6d.ko.md 32.86절).
+                SparksCommand.Name => SparksCommand.Options,
                 "sdk" => new HashSet<string>(["root", "target", "configuration", "configurations", "output", "compiler", "rules", "jobs", "destination", "register", SdkExportCommand.VariantsOption, SdkExportCommand.EditorTargetOption, MetadataLayout.VerifySourcesOption, RequireVerifiedToolchainOption, .. BuildModeOptions], StringComparer.Ordinal),
                 "build" or "test" => new HashSet<string>(["root", "target", "configuration", "output", "compiler", "rules", "jobs", "platform", SingleFileCommand.Option, "android-abi", "android-api", "android-ndk", "adb", .. IosOptions, MetadataLayout.VerifySourcesOption, PlanOnlyOption, RequireVerifiedToolchainOption, .. BuildModeOptions], StringComparer.Ordinal),
                 // 미리 빌드한 바이너리를 사용자 저장소에 받는다(build·test는 받지 않는다, Docs/Design/ShaderSystem 8절 2항).
@@ -117,7 +119,7 @@ namespace Rocks.Build.Cli
             }
 
             // game의 --sdk는 선택이다(없으면 .rocksproject의 SDK 연결로 고른다, Docs/Design/ProjectFiles.ko.md 10.1절).
-            foreach (var name in args[0] == "game" ? new[] { "project" } : args[0] == "sdk" ? new[] { "destination" } : Array.Empty<string>())
+            foreach (var name in args[0] is "game" or SparksCommand.Name ? new[] { "project" } : args[0] == "sdk" ? new[] { "destination" } : Array.Empty<string>())
             {
                 if (!options.TryGetValue(name, out var value) || string.IsNullOrWhiteSpace(value))
                 {
@@ -128,6 +130,11 @@ namespace Rocks.Build.Cli
             if (args[0] == "game")
             {
                 return await InstalledSdk.BuildGameAsync(options, cancellationToken);
+            }
+
+            if (args[0] == SparksCommand.Name)
+            {
+                return await SparksCommand.RunAsync(options, cancellationToken);
             }
 
             if (args[0] is SdkCommands.Register or SdkCommands.Unregister or SdkCommands.Associate)
