@@ -970,4 +970,84 @@ TEST(EqsBt_StaleFinishMessageIgnored) {
     CHECK(setup.Target() == point[0]);
 }
 
+// 13.7절: service의 relevant가 질의 중에 끝나면 질의를 중단하고 key는 그대로 두며, 다시 relevant가
+// 되면 새 질의를 내 key에 쓴다(중단으로 id가 풀려 있어야 다시 질의한다).
+TEST(EqsBt_ServiceRelevantAgain) {
+    Setup setup;
+    REQUIRE(setup.ready);
+    World& current = setup.world.Current();
+    const Vec3d point[] = {Vec3d(-70.0, 20.0, 0.0)};
+    ObjectHandle test;
+    const ObjectHandle query =
+        setup.MakeQuery(19, Span<const Vec3d>(point, 1), Span<const float>(SlowValue, 1), &test);
+    auto* testData = setup.scene.TestData(test);
+    REQUIRE(testData != nullptr);
+    testData->filterType = EnvTestFilterType::Minimum;
+    // Root(selector) [Branch(sequence, decorator Flag Set — Both, service)[Wait], Idle]
+    const ObjectHandle tree = setup.scene.Tree(19);
+    const ObjectHandle root = setup.scene.Node<BtSelector>(tree, "Root");
+    const ObjectHandle branch = setup.scene.Node<BtSequence>(tree, "Branch");
+    const ObjectHandle gate = setup.scene.Node<BtDecoratorBlackboard>(tree, "Gate");
+    auto* gateData = setup.scene.Get<BtDecoratorBlackboard>(gate);
+    REQUIRE(gateData != nullptr);
+    gateData->blackboardKey.selectedKeyName = setup.scene.N("Flag");
+    gateData->basicOperation = BasicKeyOperation::Set;
+    gateData->flowAbortMode = BtFlowAbortMode::Both;
+    const ObjectHandle service = setup.scene.Node<BtServiceRunEqs>(tree, "Service");
+    auto* serviceData = setup.scene.Get<BtServiceRunEqs>(service);
+    REQUIRE(serviceData != nullptr);
+    serviceData->blackboardKey.selectedKeyName = setup.scene.N("Target");
+    REQUIRE(asset_test::WithBorrow<BtServiceRunEqs>(
+        setup.scene.registry, service, [&](BtServiceRunEqs& value) noexcept {
+            return setup.scene.registry
+                .SetReference(setup.scene.access, service, value.eqsRequest.queryTemplate, query)
+                .IsOk();
+        }));
+    const ObjectHandle wait = setup.scene.Node<ai_fixture::TestTask>(tree, "Wait");
+    setup.scene.control.For("Wait").result = BtNodeResult::InProgress;
+    const ObjectHandle idle = setup.scene.Node<ai_fixture::TestTask>(tree, "Idle");
+    setup.scene.control.For("Idle").result = BtNodeResult::InProgress;
+    REQUIRE(setup.scene.SetRoot(tree, root));
+    REQUIRE(setup.scene.AddChild(root, branch));
+    REQUIRE(setup.scene.AddDecorator<BtCompositeNode>(branch, gate));
+    REQUIRE(setup.scene.AddService<BtCompositeNode>(branch, service));
+    REQUIRE(setup.scene.AddChild(branch, wait));
+    REQUIRE(setup.scene.AddChild(root, idle));
+    REQUIRE(setup.scene.SetBoard(tree, setup.MakeBoard(19)));
+    auto built = setup.scene.Build(tree);
+    REQUIRE(built);
+    const Name flag = setup.scene.N("Flag");
+
+    ResetClock(SliceClockStep);
+    REQUIRE(RunBehaviorTree(current, setup.ai, built.Value()));
+    REQUIRE(setup.OnBoard([&](BlackboardComponent& blackboard) noexcept {
+        (void)blackboard.SetValueAsBool(flag, true);
+    }));
+    REQUIRE(
+        setup.RunUntil([&]() noexcept { return setup.world.Manager().FindQuery(0) != nullptr; }));
+    REQUIRE(!setup.world.Manager().FindQuery(0)->IsFinished());
+
+    // relevant가 끝나면(가지 중단) 질의 0번이 중단되고 key는 그대로다. Idle은 처음(Flag 거짓)에
+    // 이미 한 번 돌았다.
+    const usize idleBefore = setup.scene.events.CountOf("Idle", ai_fixture::TestEventKind::Execute);
+    REQUIRE(setup.OnBoard([&](BlackboardComponent& blackboard) noexcept {
+        (void)blackboard.SetValueAsBool(flag, false);
+    }));
+    CHECK(setup.RunUntil([&]() noexcept {
+        return setup.scene.events.CountOf("Idle", ai_fixture::TestEventKind::Execute) > idleBefore;
+    }));
+    const EnvQueryInstance* const ceased = setup.world.Manager().FindQuery(0);
+    CHECK((ceased == nullptr || ceased->IsAborted()));
+    CHECK(setup.Target() == AiInvalidLocation);
+
+    // 다시 relevant가 되면 새 질의(1번)가 key에 쓴다.
+    REQUIRE(setup.OnBoard([&](BlackboardComponent& blackboard) noexcept {
+        (void)blackboard.SetValueAsBool(flag, true);
+    }));
+    CHECK(setup.RunUntil([&]() noexcept { return setup.Target() == point[0]; }));
+    CHECK(setup.scene.events.CountOf("Wait", ai_fixture::TestEventKind::Execute) == 2);
+    CHECK(setup.logs.Count(LogLevel::Error, RunningCleanup) == 0);
+    CHECK(setup.logs.Count(LogLevel::Error, NotWaiting) == 0);
+}
+
 } // namespace rocks::eqs_test::behavior_tree_file
