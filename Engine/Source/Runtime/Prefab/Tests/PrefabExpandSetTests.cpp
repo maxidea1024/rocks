@@ -60,10 +60,6 @@ Result<PrefabSpawnResult> SpawnInto(ExpandScene& scene,
     return SpawnPrefabArchetype(*scene.prefabs, archetype, params, nodes, nullptr, nullptr);
 }
 
-} // namespace prefab_expand_set_tests_file
-
-using namespace prefab_expand_set_tests_file;
-
 // E + S: 펼친 원형을 집합 없이 spawn한 값이 E를 S로 추적 spawn한 값과 같다(노드 순서·score). 결과는
 // E의 Asset·ResolvedRevision을 지니고 VariantBase()가 E 에셋이다. 이름 pool이 없거나 nested 원형
 // 없는 NestedInstance 추가 노드가 있거나 기준이 층 원형이면 오류다.
@@ -164,3 +160,5 @@ TEST(PrefabExpand_OverrideSetCookedOrphanFails) {
     CHECK(failure.code == AssetDiagnosticCode::PrefabOverrideOrphaned);
     CHECK(failure.asset == ExpandSetBase);
 }
+
+} // namespace prefab_expand_set_tests_file

@@ -1,5 +1,6 @@
 #include "PrefabExpandTestScene.h"
 
+#include <Base/Compiler.h>
 #include <Prefab/PrefabAsset.generated.h>
 #include <Prefab/PrefabCookFlatten.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>

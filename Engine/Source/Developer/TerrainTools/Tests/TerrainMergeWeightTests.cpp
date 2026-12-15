@@ -1,5 +1,6 @@
 // weight 병합 시험(Docs/Design/Terrain 12.1절 "병합 weight"·12.3절 UE 식 대조,
 // 5.3절 3, 10.1절 TN1c).
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -94,7 +95,7 @@ bool UeIsWeightBlended(const UeTargetLayerInfo& info) noexcept {
     return (info.flags & UeFlagWeightBlended) != 0 && (info.flags & UeFlagVisibilityLayer) == 0;
 }
 
-// :129–137 PerformPremultipliedAlphaBlending.
+// :131–138 PerformPremultipliedAlphaBlending.
 float UePremultiplied(float previous, float current, float sum, float editAlpha) noexcept {
     return previous * (1.0f - UeMin(sum, 1.0f)) + editAlpha * current / UeMax(sum, 1.0f);
 }
@@ -103,21 +104,21 @@ float UePremultiplied(float previous, float current, float sum, float editAlpha)
 uint16 UeMergeEditLayerPS(uint32 targetIndex, uint32 numTargets, uint32 blendMode, float editAlpha,
                           const UeTargetLayerInfo* infos, const UeWeightSample* current,
                           const uint16* previous) noexcept {
-    const float previousWeight = UeUnpackWeight(previous[targetIndex]);
+    const float previousWeight = UeUnpackWeight(previous[targetIndex]); // :146
     float finalWeight = previousWeight;
-    if (blendMode != UePassthrough) {
+    if (blendMode != UePassthrough) { // :148
         const float currentWeight = UeUnpackWeight(current[targetIndex].packedWeight);
         float currentAlpha = 1.0f;
         uint32 currentFlags = UeAlphaAdditive;
         UeUnpackWeightAlpha(current[targetIndex].packedAlpha, currentAlpha, currentFlags);
-        if (blendMode == UeSubtractive) {
+        if (blendMode == UeSubtractive) { // :158–162
             const float finalAlpha = editAlpha * currentAlpha;
             finalWeight -= currentWeight * finalAlpha;
-        } else if (UeIsPremultiplied(infos[targetIndex])) {
+        } else if (UeIsPremultiplied(infos[targetIndex])) { // :166
             finalWeight = 0.0f;
             float groupSum = 0.0f;
             bool needsNonAdditiveStep = false;
-            for (uint32 other = 0; other < numTargets; ++other) {
+            for (uint32 other = 0; other < numTargets; ++other) { // :177–223
                 if (!UeIsPremultiplied(infos[other]) ||
                     infos[other].blendGroupIndex != infos[targetIndex].blendGroupIndex) {
                     continue;
@@ -127,7 +128,7 @@ uint16 UeMergeEditLayerPS(uint32 targetIndex, uint32 numTargets, uint32 blendMod
                 float otherAlpha = 1.0f;
                 uint32 otherFlags = UeAlphaAdditive;
                 UeUnpackWeightAlpha(current[other].packedAlpha, otherAlpha, otherFlags);
-                float finalOther = 0.0f;
+                float finalOther = 0.0f; // :192–215
                 if (blendMode == UeAdditive) {
                     finalOther = otherWeight * otherAlpha;
                     groupSum += finalOther * editAlpha;
@@ -143,9 +144,9 @@ uint16 UeMergeEditLayerPS(uint32 targetIndex, uint32 numTargets, uint32 blendMod
                 }
             }
 
-            if (!needsNonAdditiveStep) {
+            if (!needsNonAdditiveStep) { // :226–229
                 finalWeight = UePremultiplied(previousWeight, finalWeight, groupSum, editAlpha);
-            } else {
+            } else { // :231–312
                 finalWeight = 0.0f;
                 float adjustedSum = 0.0f;
                 for (uint32 other = 0; other < numTargets; ++other) {
@@ -160,6 +161,7 @@ uint16 UeMergeEditLayerPS(uint32 targetIndex, uint32 numTargets, uint32 blendMod
                     UeUnpackWeightAlpha(current[other].packedAlpha, otherAlpha, otherFlags);
                     const float previousOther = UeUnpackWeight(previous[other]);
                     float finalOther = 0.0f;
+                    // :256–274(두 분기의 식이 같아 합쳤다), :278–289.
                     if (blendMode == UeAdditive || otherFlags == UeAlphaAdditive) {
                         finalOther = otherWeight * otherAlpha;
                         finalOther =
@@ -180,9 +182,9 @@ uint16 UeMergeEditLayerPS(uint32 targetIndex, uint32 numTargets, uint32 blendMod
                     }
                 }
 
-                finalWeight /= UeMax(adjustedSum, 1.0f);
+                finalWeight /= UeMax(adjustedSum, 1.0f); // :311
             }
-        } else {
+        } else { // :315–349
             const float finalAlpha = editAlpha * currentAlpha;
             if (blendMode == UeAdditive) {
                 finalWeight = previousWeight + currentWeight * finalAlpha;
@@ -242,6 +244,7 @@ uint8 UePackWeightmapChannel(uint16 packed) noexcept {
 void ReferenceMergeVertex(Span<const TerrainPaintLayerBlend> paintLayers,
                           Span<const TerrainWeightMergeLayer> editLayers, usize vertex,
                           uint8* outBytes) noexcept {
+    REQUIRE(paintLayers.Size() <= MaxReferenceLayers);
     const uint32 count = static_cast<uint32>(paintLayers.Size());
     UeTargetLayerInfo infos[MaxReferenceLayers];
     for (uint32 index = 0; index < count; ++index) {
@@ -555,6 +558,40 @@ TEST(TerrainTools_WeightPremultipliedGroups) {
     CHECK(out[0] == 127 && out[1] == 128);
 }
 
+// 묶음 안 특이 섞기(둘째 단계 — UE usf:231–312). 앞 값 A 0.6·B 0.4(표준 layer). 절차 layer가
+// 두 칠 layer를 AlphaBlend로 다루고 A는 표지 AlphaBlend·alpha 1·weight 1, B는 weight 0·표지
+// Additive다. S = 0이므로 A = lerp(0.6, 1, 1) = 1, B = 0.4 · (1 − 0) + 0 = 0.4, 합 1.4로 나눠
+// A = 0.714…(16 bit 46811 → byte 182), B = 0.285…(18724 → byte 73)이다.
+TEST(TerrainTools_WeightPremultipliedNonAdditiveStep) {
+    const TerrainPaintLayerBlend blends[2] = {
+        MakeBlend(TerrainLayerBlendMethod::PremultipliedAlphaBlending, GroundGroup),
+        MakeBlend(TerrainLayerBlendMethod::PremultipliedAlphaBlending, GroundGroup)};
+    const uint8 baseA[1] = {153};
+    const uint8 baseB[1] = {102};
+    TerrainWeightMergePlane basePlanes[2];
+    basePlanes[0].weights = Span<const uint8>(baseA);
+    basePlanes[1].weights = Span<const uint8>(baseB);
+    const uint8 topA[1] = {255};
+    const uint8 topB[1] = {0};
+    const uint16 topAlphaA[1] = {TerrainAlphaCodec::Pack(1.0f, TerrainAlphaCodec::FlagAlphaBlend)};
+    TerrainWeightMergePlane topPlanes[2];
+    topPlanes[0].weights = Span<const uint8>(topA);
+    topPlanes[0].alpha = Span<const uint16>(topAlphaA);
+    topPlanes[0].blendMode = TerrainWeightBlendMode::AlphaBlend;
+    topPlanes[1].weights = Span<const uint8>(topB);
+    topPlanes[1].blendMode = TerrainWeightBlendMode::AlphaBlend;
+    TerrainWeightMergeLayer layers[2];
+    layers[0].planes = Span<const TerrainWeightMergePlane>(basePlanes);
+    layers[1].planes = Span<const TerrainWeightMergePlane>(topPlanes);
+    uint8 out[2] = {};
+    REQUIRE(MergeSingleVertex(blends, layers, out));
+    CHECK(out[0] == 182 && out[1] == 73);
+    uint8 reference[2] = {};
+    ReferenceMergeVertex(Span<const TerrainPaintLayerBlend>(blends),
+                         Span<const TerrainWeightMergeLayer>(layers), 0, reference);
+    CHECK(reference[0] == 182 && reference[1] == 73);
+}
+
 // 구멍 layer는 edit layer alpha·Subtractive와 상관없이 Additive·alpha 1이고, weight alpha 0인
 // edit layer에서도 섞인다.
 TEST(TerrainTools_WeightHoleLayer) {
@@ -619,8 +656,9 @@ TEST(TerrainTools_WeightsMatchReference) {
     constexpr usize PaintCount = 6;
     constexpr usize LayerCount = 4;
     constexpr int32 Trials = 300;
-    constexpr uint64 Groups[] = {GroundGroup, DetailGroup};
-    const float alphas[] = {0.0f, 1.0f, 0.5f, 0.3f, -0.25f};
+    constexpr uint64 Groups[] = {NoGroup, GroundGroup, DetailGroup};
+    constexpr usize GroupCount = sizeof(Groups) / sizeof(Groups[0]);
+    const float alphas[] = {0.0f, 1.0f, 0.5f, 0.3f, 0.75f};
     SystemAllocator allocator;
     WeightTestRandom random;
     Array<uint8> weightPlanes(allocator);
@@ -633,7 +671,8 @@ TEST(TerrainTools_WeightsMatchReference) {
         TerrainPaintLayerBlend blends[PaintCount];
         for (usize paint = 0; paint < PaintCount; ++paint) {
             const auto method = static_cast<TerrainLayerBlendMethod>(random.Next() % 3);
-            blends[paint] = MakeBlend(method, Groups[random.Next() % 2], (random.Next() % 8) == 0);
+            blends[paint] =
+                MakeBlend(method, Groups[random.Next() % GroupCount], (random.Next() % 8) == 0);
         }
 
         TerrainWeightMergePlane planes[LayerCount][PaintCount];
@@ -706,6 +745,14 @@ TEST(TerrainTools_WeightsRejectInvalidArguments) {
     good[0].weights = Span<const uint8>(weights);
     expectRejected(good, 1.0f, 5);                                      // 출력 길이
     expectRejected(good, platform::PlatformMath::Infinity<float>(), 6); // alpha 무한
+    expectRejected(good, platform::PlatformMath::QuietNaN<float>(), 6); // alpha NaN
+    expectRejected(good, 1.5f, 6);                                      // alpha 1 초과
+    expectRejected(good, -0.25f, 6);                                    // alpha 음수
+
+    // 평면이 출력과 겹침(제자리 병합).
+    TerrainWeightMergePlane inPlace[2];
+    inPlace[0].weights = Span<const uint8>(out + 3, 3);
+    expectRejected(inPlace, 1.0f, 6);
 
     TerrainWeightMergePlane shortPlane[2];
     shortPlane[0].weights = Span<const uint8>(weights, 2);
@@ -732,11 +779,40 @@ TEST(TerrainTools_WeightsRejectInvalidArguments) {
                                                Span<uint8>(out));
     CHECK(!mismatch && mismatch.Error() == ErrorCode::InvalidArgument);
 
-    // 보이지 않는 layer는 평면을 보지 않는다.
+    // 알 수 없는 칠 layer 섞기 방식.
+    TerrainPaintLayerBlend badBlends[2] = {MakeBlend(TerrainLayerBlendMethod::None),
+                                           MakeBlend(TerrainLayerBlendMethod::None)};
+    badBlends[1].blendMethod = static_cast<TerrainLayerBlendMethod>(5);
+    TerrainWeightMergeLayer goodLayer;
+    goodLayer.planes = Span<const TerrainWeightMergePlane>(good);
+    auto badMethod = TerrainMerge::MergeWeights(Span<const TerrainPaintLayerBlend>(badBlends),
+                                                Span<const TerrainWeightMergeLayer>(&goodLayer, 1),
+                                                3, Span<uint8>(out));
+    CHECK(!badMethod && badMethod.Error() == ErrorCode::InvalidArgument);
+
+    // 칠 layer 수 × vertexCount가 넘친다.
+    auto overflow = TerrainMerge::MergeWeights(Span<const TerrainPaintLayerBlend>(blends),
+                                               Span<const TerrainWeightMergeLayer>(),
+                                               NumericLimits<usize>::Max(), Span<uint8>());
+    CHECK(!overflow && overflow.Error() == ErrorCode::InvalidArgument);
+    for (const uint8 value : out) {
+        CHECK(value == 9);
+    }
+
+    // 보이지 않는 layer는 평면도 alpha도 보지 않는다.
     oneOfTwo.visible = false;
+    oneOfTwo.alpha = platform::PlatformMath::QuietNaN<float>();
     CHECK(TerrainMerge::MergeWeights(Span<const TerrainPaintLayerBlend>(blends),
                                      Span<const TerrainWeightMergeLayer>(&oneOfTwo, 1), 3,
                                      Span<uint8>(out)));
+
+    // 정점이 없으면 할 일이 없다(빈 평면은 길이 0과 맞는다).
+    TerrainWeightMergePlane emptyPlanes[2];
+    TerrainWeightMergeLayer emptyLayer;
+    emptyLayer.planes = Span<const TerrainWeightMergePlane>(emptyPlanes);
+    CHECK(TerrainMerge::MergeWeights(Span<const TerrainPaintLayerBlend>(blends),
+                                     Span<const TerrainWeightMergeLayer>(&emptyLayer, 1), 0,
+                                     Span<uint8>()));
 }
 
 } // namespace rocks::test::terrain_merge_weight_tests_file

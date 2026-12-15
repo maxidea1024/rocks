@@ -188,6 +188,55 @@ bool ShouldIgnoreHit(const HitResult& hit, const Vec3d& moveDirection,
     return false;
 }
 
+// UE ShouldIgnoreHitResult의 base 무시(:3118-3131 — MOVECOMP_IgnoreBases): 이동 Actor와 hit Actor가
+// 어느 쪽으로든 base 관계면 참이다. 빌리지 못하는 Actor(옛 handle)는 관계 없음이다.
+bool IsMoveBaseRelated(World& world, ObjectHandle movingActor, ObjectHandle hitActor) noexcept {
+    if (movingActor.IsNull() || hitActor.IsNull()) {
+        return false;
+    }
+
+    auto forward = world.With<Actor>(
+        movingActor, [hitActor](Actor& actor) noexcept { return actor.IsBasedOnActor(hitActor); });
+    if (forward && forward.Value()) {
+        return true;
+    }
+
+    auto backward = world.With<Actor>(hitActor, [movingActor](Actor& actor) noexcept {
+        return actor.IsBasedOnActor(movingActor);
+    });
+    return backward && backward.Value();
+}
+
+// 이동 저장소를 되돌릴 때 남길 최대 원소 용량이다(PhysicsModule 11.4.3절 — 드문 큰 이동이 메모리를
+// 계속 쥐지 않게).
+constexpr usize MoveScratchRetainLimit = 64;
+
+// 컴포넌트 이동 저장소를 이동 하나 동안 빌린다(11.4.3절). 만들 때 컴포넌트 쪽을 옮겨 오고(컴포넌트
+// 쪽은 비어 안쪽 이동은 따로 할당한다), 끝날 때 비운 뒤 상한 안이고 컴포넌트 쪽보다 용량이 크면
+// 되돌린다.
+template <class T>
+class MoveScratchLease {
+public:
+    explicit MoveScratchLease(Array<T>& owner) noexcept : items(Move(owner)), owner_(owner) {
+    }
+
+    MoveScratchLease(const MoveScratchLease&) = delete;
+    MoveScratchLease& operator=(const MoveScratchLease&) = delete;
+
+    ~MoveScratchLease() {
+        items.Clear();
+        if (items.Capacity() <= MoveScratchRetainLimit && items.Capacity() > owner_.Capacity()) {
+            owner_ = Move(items);
+        }
+    }
+
+    // 이번 이동이 쓰는 저장소다.
+    Array<T> items;
+
+private:
+    Array<T>& owner_;
+};
+
 // include면 handle을 더하고(이미 있거나 null이면 그대로) 아니면 뺀다. 오류: 할당 실패.
 Result<void> SetHandleInList(Array<ObjectHandle>& list, ObjectHandle handle,
                              bool include) noexcept {
@@ -1187,7 +1236,8 @@ Result<bool> PrimitiveComponent::MoveComponent(const Vec3d& delta, const Quatd& 
     Vec3d newLocation = traceEnd;
     // sweep이 지나며 만난 겹침이다(UE MovementOverlaps — 7.1.11절). 할당 실패로 빠진 겹침은 끝 위치
     // 갱신이 다시 찾는다(지나치기만 한 겹침의 시작·끝은 잃는다).
-    Array<MovementOverlap> pendingOverlaps(moveIgnoreActors_.GetAllocator());
+    MoveScratchLease<MovementOverlap> overlapScratch(moveOverlaps_);
+    Array<MovementOverlap>& pendingOverlaps = overlapScratch.items;
     if (sweep) {
         newLocation = traceStart;
         auto resolved = TryResolveCollision();
@@ -1203,7 +1253,9 @@ Result<bool> PrimitiveComponent::MoveComponent(const Vec3d& delta, const Quatd& 
             // bReturnMaterialOnMove).
             params.traceComplex = traceComplexOnMove_;
             params.returnPhysicalMaterial = returnMaterialOnMove_;
-            Array<HitResult> hits(moveIgnoreActors_.GetAllocator());
+            // 이동 저장소를 빌린다(11.4.3절 — 이동마다 할당하지 않는다).
+            MoveScratchLease<HitResult> hitScratch(moveHits_);
+            Array<HitResult>& hits = hitScratch.items;
             auto traced = ComponentTraceAll(GetWorld(), Handle(), traceStart, traceEnd,
                                             initialRotation, params, hits);
             if (!traced) {
@@ -1218,13 +1270,16 @@ Result<bool> PrimitiveComponent::MoveComponent(const Vec3d& delta, const Quatd& 
             // 시작 겹침은 법선이 이동에 가장 맞서는 것, 없으면 첫 막음이다(:3380-3398). 막음이 아닌
             // hit는 대기 겹침이다(:3399-3420 — 막는 hit 뒤의 것은 보지 않는다).
             const Vec3d moveDirection = delta * (1.0 / deltaSize);
+            const ObjectHandle baseMover = options.ignoreBases ? GetOwner() : ObjectHandle{};
             usize blockingIndex = IndexNone;
             double blockingDot = NumericLimits<double>::Max();
             usize firstNonInitialOverlap = IndexNone;
             for (usize index = 0; index < hits.Size(); ++index) {
                 const HitResult& hit = hits[index];
                 if (hit.blockingHit) {
-                    if (ShouldIgnoreHit(hit, moveDirection, options)) {
+                    // base 무시를 먼저 본다(UE ShouldIgnoreHitResult 순서). 겹침은 거르지 않는다.
+                    if (IsMoveBaseRelated(GetWorld(), baseMover, hit.actor) ||
+                        ShouldIgnoreHit(hit, moveDirection, options)) {
                         continue;
                     }
 
@@ -1878,6 +1933,9 @@ void PrimitiveComponent::OnDestroy(EndPlayReason reason) noexcept {
     clearingForDestroy_ = true;
     ClearComponentOverlaps();
     clearingForDestroy_ = false;
+    // 이동 저장소를 놓는다(11.4.3절). 진행 중 이동이 끝에 되돌린 몫은 객체와 함께 풀린다.
+    moveHits_.Empty();
+    moveOverlaps_.Empty();
 }
 
 void PrimitiveComponent::DispatchBlockingHit(const HitResult& hit) noexcept {

@@ -259,6 +259,9 @@ private:
     void ResolveLights() noexcept;
     Result<void> BuildLightChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
     Result<void> BuildCaptureChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
+    // 지역 안개 볼륨 추가·교체·제거다(Renderer 40.5e절 LFV1 — capture와 같은 규칙, 텍스처 없음).
+    Result<void> BuildLocalFogVolumeChanges(FrameArena& arena,
+                                            render::SceneChangeList& out) noexcept;
     void ReportUnsupported(const RenderLightRead& read) noexcept;
     void PrepareLightTextures() noexcept;
     // 광원 texture 자리 하나를 푼다. Ready면 out·outMips(GPU mip 수)와 (outInfo가 있으면) 텍스처
@@ -306,6 +309,7 @@ private:
     usize lightRemovesInFlight_ = 0;
     // 반사 capture 제거다(Renderer 30.3절 RS7b — id는 광원 id 공간에서 받는다, 렌더러 표는 따로).
     Array<render::RenderReflectionCaptureId> captureRemoves_;
+    Array<render::RenderLocalFogVolumeId> localFogVolumeRemoves_;
     // 시각화 컴포넌트 목록(39.5e절 RS13d2)과 프레임 작업 목록이다.
     struct Visualizer {
         ObjectHandle component;
@@ -329,6 +333,7 @@ private:
     // 모든 시각화 항목을 놓는다(텍스처 사용 포함 — 연결을 뗄 때).
     void ReleaseVisualizers() noexcept;
     usize captureRemovesInFlight_ = 0;
+    usize localFogVolumeRemovesInFlight_ = 0;
     uint64 nextLightOrder_ = 0;
     // 장면 sky light를 다시 보내야 한다(sky 추가·제거·값 바뀜).
     bool skyDirty_ = false;

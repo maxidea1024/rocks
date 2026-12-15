@@ -1,5 +1,6 @@
 // 높이 edit layer CPU 병합(Docs/Design/Terrain 5.1절 3·5.3절 2 — UE MergeEditLayerPS,
 // LandscapeEditLayersHeightmaps.usf:99–158).
+#include "TerrainMergeSpans.h"
 #include "TerrainShaderMath.h"
 
 #include <Core/Assert.h>
@@ -22,6 +23,15 @@ bool UsesHeightAlphaPlane(TerrainHeightBlendMode blendMode) noexcept {
 
 // UE GetEnabledTargetTypeMask(LandscapeEditLayer.cpp:346–351): 보이고 높이 alpha가 0이 아닐 때만
 // 높이를 섞는다. NaN은 0이 아니라 섞는 쪽이고 검사에서 거부된다.
+// edit layer 높이 alpha 범위다(UE HeightmapAlpha ClampMin·ClampMax — LandscapeEditLayer.h).
+constexpr float MinHeightLayerAlpha = -1.0f;
+constexpr float MaxHeightLayerAlpha = 1.0f;
+
+// NaN도 거짓이다.
+bool IsHeightLayerAlphaInRange(float alpha) noexcept {
+    return alpha >= MinHeightLayerAlpha && alpha <= MaxHeightLayerAlpha;
+}
+
 bool IsHeightLayerEnabled(const TerrainHeightMergeLayer& layer) noexcept {
     return layer.visible && layer.alpha != 0.0f;
 }
@@ -91,8 +101,13 @@ Result<void> TerrainMerge::MergeHeights(Span<const TerrainHeightMergeLayer> laye
             continue;
         }
 
-        if (!math::IsFinite(layer.alpha) || layer.heights.Size() != count ||
+        if (!IsHeightLayerAlphaInRange(layer.alpha) || layer.heights.Size() != count ||
             (UsesHeightAlphaPlane(layer.blendMode) && layer.heightAlpha.Size() != count)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (terrain_merge_spans::PlanesOverlap(output, layer.heights) ||
+            terrain_merge_spans::PlanesOverlap(output, layer.heightAlpha)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }

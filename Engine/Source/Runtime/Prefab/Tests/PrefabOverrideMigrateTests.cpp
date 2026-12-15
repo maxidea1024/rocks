@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/NamePool.h>

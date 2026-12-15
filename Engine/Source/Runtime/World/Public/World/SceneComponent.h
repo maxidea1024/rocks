@@ -203,6 +203,12 @@ public:
         return children_.View();
     }
 
+    // other가 부모 사슬에 있는지다(UE USceneComponent::IsAttachedTo — 자기 자신·null은 거짓).
+    // 조상은 World에서 빌려 올라간다. 사슬 중간을 빌리지 못하면(장부 어긋남) Error 진단
+    // AttachChainBroken과 거짓이다.
+    // 예: if (hand.IsAttachedTo(body)) { ... }
+    bool IsAttachedTo(ObjectHandle other) const noexcept;
+
     // parent의 자식으로 붙인다(상대 Transform 유지). 이미 다른 부모가 있으면 먼저 뗀다. null·자기
     // 자신·순환·World 장부 밖 객체(이 객체나 parent)는 InvalidArgument, SceneComponent가 아니면
     // TypeMismatch, 다른 World·파괴된 대상은 StaleHandle, 자식 목록 할당 실패는 OutOfMemory이며

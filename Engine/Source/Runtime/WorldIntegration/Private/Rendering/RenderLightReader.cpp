@@ -6,6 +6,8 @@
 #include <World/Environment/HeightFogComponent.generated.h>
 #include <World/Environment/HeightFogComponent.h>
 #include <World/Environment/HeightFogSettings.generated.h>
+#include <World/Environment/LocalFogVolumeComponent.generated.h>
+#include <World/Environment/LocalFogVolumeComponent.h>
 #include <World/Environment/BoxReflectionCaptureComponent.generated.h>
 #include <World/Environment/BoxReflectionCaptureComponent.h>
 #include <World/Environment/PlaneReflectionCaptureComponent.generated.h>
@@ -208,6 +210,31 @@ void FillReflectionCapture(const ReflectionCaptureComponent& capture,
 RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
                                 const LightProfileBrightness& profile) noexcept {
     RenderLightRead read;
+    // 지역 안개 볼륨(Renderer 40.5e절 LFV1 — UE FLocalFogVolumeSceneProxy: 균일 scale = 최대 축 ×
+    // 500, 값은 속성 그대로).
+    if (TryRead<LocalFogVolumeComponent>(
+            world, component, [&](LocalFogVolumeComponent& fogVolume) noexcept {
+                read.role = RenderLightRole::LocalFogVolume;
+                render::RenderLocalFogVolumeDesc& desc = read.localFogVolume;
+                desc.location = fogVolume.WorldLocation();
+                desc.rotation = fogVolume.WorldQuaternion();
+                desc.radius = fogVolume.FogRadius();
+                desc.radialFogExtinction = fogVolume.RadialFogExtinction();
+                desc.heightFogExtinction = fogVolume.HeightFogExtinction();
+                desc.heightFogFalloff = fogVolume.HeightFogFalloff();
+                desc.heightFogOffset = fogVolume.HeightFogOffset();
+                desc.fogPhaseG = fogVolume.FogPhaseG();
+                const LinearColor& albedo = fogVolume.FogAlbedo();
+                const LinearColor& emissive = fogVolume.FogEmissive();
+                desc.fogAlbedo = Vec3(albedo.r, albedo.g, albedo.b);
+                desc.fogEmissive = Vec3(emissive.r, emissive.g, emissive.b);
+                desc.fogStartDistance = fogVolume.FogStartDistance();
+                desc.fogSortPriority = fogVolume.FogSortPriority();
+                desc.visible = fogVolume.IsVisible();
+            })) {
+        return read;
+    }
+
     // height fog(Renderer 28.2절 — UE FExponentialHeightFogSceneInfo 변환, SceneCore.cpp:399–407).
     if (TryRead<HeightFogComponent>(world, component, [&](HeightFogComponent& fog) noexcept {
             const HeightFogSettings& settings = fog.Settings();

@@ -31,4 +31,20 @@ Result<void> RemapPrefabOverrideSetEntities(Allocator& scratch, PrefabOverrideSe
                                             Span<const EntityRemap> table,
                                             bool clearEmpty = false) noexcept;
 
+// set의 SoftEntityId 값(RemapPrefabOverrideSetEntities가 고치는 곳과 같다 — 값 항목·key 항목
+// 값·추가 노드 record) 가운데 빈 Guid가 아닌 것을 out 끝에 더한다(순서·중복 자유). set은 바꾸지
+// 않는다 (payload를 scratch에 복사해 걷는다). 레벨 저장의 배치 Entity 값 hook이
+// 쓴다(Docs/Design/Prefab/ 31-GroupDuplicate.ko.md 16.39.2절 PA1f3c4).
+//
+// 사용 예:
+//   Array<Guid> values(allocator);
+//   if (auto ok = CollectPrefabOverrideSetEntities(allocator, placement.overrides, values); !ok) {
+//       return ok;
+//   }
+//
+// 오류: SoftEntityId 스키마에 entity 멤버 없음 NotFound(Error 로그), payload 손상 CorruptData, 할당
+// 실패. 실패하면 out에 일부가 더해졌을 수 있다.
+Result<void> CollectPrefabOverrideSetEntities(Allocator& scratch, const PrefabOverrideSet& set,
+                                              Array<Guid>& out) noexcept;
+
 } // namespace rocks::prefab_editor_detail

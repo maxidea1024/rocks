@@ -195,6 +195,16 @@ public:
     // NavLinkProxy::ResumePathFollowing의 찾기).
     ObjectHandle PathFollowingAgent() const noexcept override;
 
+    // 이 Pawn이 서 있는 이동 base 컴포넌트다(UE GetMovementBaseInterfaceData — 기본 null).
+    // Character는 캐릭터 이동의 MovementBase다.
+    virtual ObjectHandle MovementBaseComponent() const noexcept {
+        return {};
+    }
+
+    // 이동 base 컴포넌트의 소유 Actor가 other면 참, 아니면 Actor::IsBasedOnActor(부착)다(UE
+    // APawn::IsBasedOnActor — Pawn.cpp:1258, Docs/Design/PhysicsModule 11.4.1절).
+    bool IsBasedOnActor(ObjectHandle other) const noexcept override;
+
     // 경로 찾기에 쓰는 agent 위치다: Actor 위치 − (0, 0, EyeHeight())(UE GetNavAgentLocation —
     // Pawn.h:336). Character는 발 위치다.
     virtual Vec3d NavAgentLocation() const noexcept;

@@ -12,8 +12,8 @@ public abstract class TestsModule : ModuleRules
     /// <summary>
     /// Layer included by a test executable. A higher layer includes all tests of the lower layers, except Editor: the EditorTests runner
     /// (a CompileWithEditor program, Docs/Design/RocksStrata section 6.4) builds the Core layer tests (the runner's Main calls their
-    /// negative controls and process probes) and the Editor group module tests on the Foundation dependencies, not the Object or Engine
-    /// layer tests.
+    /// negative controls and process probes) and the Editor group module tests on the Foundation dependencies (plus EditorTestDependencies), not
+    /// the Object or Engine layer tests.
     /// </summary>
     protected enum TestLayer { Core, Foundation, Engine, Editor }
 
@@ -22,7 +22,7 @@ public abstract class TestsModule : ModuleRules
 
     // Modules EditorTests compiles against beside the tested Editor modules. The asset session group copy test (Docs/Design/Prefab/31-GroupDuplicate.ko.md
     // section 16.39 PA1f3c3) registers the product type hooks like the editor shell and saves a prefab and a level that places it.
-    private static readonly string[] EditorExtraDependencies = ["PrefabEditor", "ProductAssetHooks"];
+    private static readonly string[] EditorTestDependencies = ["PrefabEditor", "ProductAssetHooks"];
 
     // Tests of runtime modules outside the Object family.
     private static readonly string[] RuntimeTestModules = ["Base", "Core", "PlatformBase", "Launch", "Task", "Localization", "Serialization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "DeterministicMath", "TraceCapture", "ModuleLoader", "Progress", "Projects"];
@@ -464,7 +464,7 @@ public abstract class TestsModule : ModuleRules
         {
             TestLayer.Core => ["Launch", "Task", "Localization", "Serialization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "TraceCapture", "ModuleLoader", "Progress", "Projects", .. DeveloperTestModules],
             TestLayer.Foundation => ["Launch", "ObjectSerialization", "ReflectionText", "Config", "LogHost", "TraceControl", "HostConfig", "Localization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "TraceCapture", "ModuleLoader", "Progress", "Projects", .. DeveloperTestModules, .. ObjectDeveloperModules],
-            TestLayer.Editor => ["Launch", "ObjectSerialization", "ReflectionText", "Config", "LogHost", "TraceControl", "HostConfig", "Localization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "TraceCapture", "ModuleLoader", "Progress", "Projects", .. DeveloperTestModules, .. ObjectDeveloperModules, .. EditorTestModules, .. EditorExtraDependencies],
+            TestLayer.Editor => ["Launch", "ObjectSerialization", "ReflectionText", "Config", "LogHost", "TraceControl", "HostConfig", "Localization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "TraceCapture", "ModuleLoader", "Progress", "Projects", .. DeveloperTestModules, .. ObjectDeveloperModules, .. EditorTestModules, .. EditorTestDependencies],
             _ => ["Launch", "ObjectSerialization", "ReflectionText", "Config", "LogHost", "TraceControl", "HostConfig", "Localization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "TraceCapture", "ModuleLoader", "Progress", "Projects", .. DeveloperTestModules, .. ObjectDeveloperModules,
                 .. EngineTestDependencies, .. (PluginTests ? PluginTestModules.Select(PluginModuleName).ToArray() : Array.Empty<string>())]
         };

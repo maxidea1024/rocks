@@ -628,11 +628,6 @@ Result<void> FillIndex(World& world, NavRuntimeGeneration generation,
     return Result<void>::Success();
 }
 
-// invoker 반경이 받아들일 수 있는 값인지다(0 이상 유한, NavInvokerMaxRadius 이하 — 4.10절 NV4c).
-bool InvokerRadiusValid(double radius) noexcept {
-    return math::IsFinite(radius) && radius >= 0.0 && radius <= NavInvokerMaxRadius;
-}
-
 // invoker가 agent를 고르는지다(bit i가 설정 agent i).
 bool InvokerSupportsAgent(const NavInvokerSettings& settings, usize agent) noexcept {
     return agent < NavMaxSupportedAgents && ((settings.supportedAgents >> agent) & 1u) != 0;
@@ -742,8 +737,8 @@ NavigationWorldSubsystem::RegisterNavigationInvoker(ObjectHandle actor,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (!InvokerRadiusValid(settings.generationRadius) ||
-        !InvokerRadiusValid(settings.removalRadius)) {
+    if (!NavInvokerRadiusValid(settings.generationRadius) ||
+        !NavInvokerRadiusValid(settings.removalRadius)) {
         Log::Warning(navigation::LogNavigation,
                      "Navigation invoker rejected: a radius is not finite, negative or above {Max} "
                      "cm (generation {Generation} cm, removal {Removal} cm)",

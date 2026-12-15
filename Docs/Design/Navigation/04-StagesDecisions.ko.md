@@ -74,7 +74,7 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 14. filter의 모르는 area 이름은 질의 `Invalid`다(3.6절). UE는 그 항목을 건너뛴다.
 15. modifier 순서에서 같은 값은 수집 순서다(2.6절 — NV3: Actor 차례, Actor 안에서는 `NavModifierVolume` 먼저·컴포넌트 차례, 컴포넌트 안에서는 원소 배열 순서. NV4a부터 요소 handle 순서·원소 배열 순서). UE 정렬은 불안정하고 장애물 원소는 상자 → 캡슐 → convex → 구 순서로 만든다(`NavigationModifier.cpp:976–1033`).
 16. 장애물 구 원소 modifier는 원소 center를 쓴다. UE `CreateAreaModifiers`는 구 center를 빠뜨린다(`NavigationModifier.cpp:1024–1029`).
-17. `NavModifierVolume`에 `bMaskFillCollisionUnderneathForNavmesh`·`NavMeshResolution`이 없고 area 없음(UE `AreaClass` None — modifier를 내지 않는다)을 나타낼 수 없다(빈 이름은 Null). `UNavModifierComponent`·modifier `bIncludeAgentHeight`·`bExpandTopByCellHeight`(위 넓힘은 UE 기본 `bUseExtraTopCellWhenMarkingAreas` 참으로 늘 한다)와 filter의 `MaxSearchNodes`·`bInstantiateForQuerier`·meta filter·backtracking은 필요해지면 더한다.
+17. `NavModifierVolume`에 `bMaskFillCollisionUnderneathForNavmesh`·`NavMeshResolution`이 없고 area 없음(UE `AreaClass` None — modifier를 내지 않는다)을 나타낼 수 없다(빈 이름은 Null). modifier `bExpandTopByCellHeight`(위 넓힘은 UE 기본 `bUseExtraTopCellWhenMarkingAreas` 참으로 늘 한다)와 filter의 `MaxSearchNodes`·`bInstantiateForQuerier`·meta filter·backtracking은 필요해지면 더한다. `UNavModifierComponent`·`bIncludeAgentHeight`는 개정 87(2.7절)이다.
 18. 아래를 향한 원기둥 modifier(뒤집힌 캡슐·구 장애물, 거울 scale.z)는 원기둥이 실제로 있는 자리를 칠한다. UE는 원점을 밑면으로 두어 위쪽 공간을 칠한다.
 19. `GrowConvexHull`의 평행 판정은 교점 식의 분모 0이다. UE는 교점이 원점(0, 0)이면 평행으로 본다.
 20. 장애물 Convex 원소 modifier는 원소 center·rotation을 점에 적용한다(물리 body·삼각형 경로와 같다). UE `CreateAreaModifiers`는 `VertexData`에 컴포넌트 transform만 쓴다(`NavigationModifier.cpp:1003–1015`).
@@ -82,6 +82,9 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 22. World는 등록·해제·값 바뀜을 모든 Primitive에 알리고 navigation system이 관여를 본다(NV4a1 — 관여 → 아님 전이를 받는 쪽이 본다). UE는 `bCanEverAffectNavigation`이 거짓이거나 관여가 아니면 `OnComponentRegistered`를 부르지 않고 해제는 `bCanEverAffectNavigation`일 때만 보낸다(`PrimitiveComponent.cpp:670–688`·`738–752`). 등록·해제마다 가상 호출과 종류 판정(volume 상자 확인·profile 해석)이 더해진다(`Static`이면 판정 없이 돌아간다).
 23. invoker(NV4c): `INavigationInvokerInterface`·`Priority`(실험)·`InvokersMaximumDistanceFromSeed`·`InvokerTilePriorityBump*`가 없다. 반경 오류는 clamp 대신 거부다. 경계 tile 범위 밖 좌표는 활성 집합에 넣지 않고, 활성 집합에서 빠진 좌표의 짓는 중 결과는 버린다(UE는 빈 tile을 짓고, 지운 뒤 끝난 결과가 다시 붙는다 — TODO 6076). 활성 모드가 아니어도 invoker를 갱신해 그 위치를 대기 정렬 seed로 쓴다(UE는 활성 모드에서만 갱신하고 seed는 player pawn뿐이다). 활성 모드 전체 빌드·경계 바뀜 뒤에는 다음 Tick에 바로 갱신한다(UE 원점은 경계와 무관한 고정 값이라 활성 좌표가 그대로 맞다). World Partition 갈래(`bIsWorldPartitioned`)는 없다. agent는 32개까지다(UE `FNavAgentSelector`는 최상위 bit가 초기화 표지라 31개).
 24. Editor World는 `generateOnlyAroundInvokers`와 상관없이 전체를 짓는다. UE는 편집기에서도 활성 집합만 지어 invoker가 없으면 빈 navmesh다.
+25. nav 관여 component modifier는 root 변환과 주인 Actor의 Primitive 등록·해제·값 바뀜·표지 켜진 Moved를 따라 다시 모은다(ND58). UE는 root가 관여이면 root octree 항목에 붙어 root 갱신만 따르고, 아니면 root `TransformUpdated`만 따른다 — 다른 주인 Primitive의 모양 바뀜은 다음 bounds 계산까지 옛 모양이다. 표지 0인 root 아닌 Primitive의 상대 이동은 둘 다 따르지 않는다(같은 한계).
+26. `bAttachToOwnersRoot`·`ForceNavigationRelevancy`·`GetNavigationParent`가 없다 — 요소는 component마다 따로이고 색인 상자는 낸 modifier의 AABB다(UE는 component bounds를 따로 계산해 두고 회전한 failsafe 상자를 덮지 못할 수 있다).
+27. nav 관여 component 등록·갱신은 Tick 처음에 묶어 모은다(ND57 — 같은 프레임의 여러 바뀜이 한 번).
 
 ### 4.5 시험(NV1)
 
@@ -475,3 +478,5 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
 - 개정 84(2026-12-15): 3.7절 설계 리뷰 반영 — 열리기 전 node는 시도마다 위치를 다시 씀(UE), 거절 거리는 cost 칸, 시험 보강.
 - 개정 83(2026-12-15): AI 런타임 AI8b EQS 질의 보조(3.7절) — raycast 시작 표지, batch 투영, 여러 높이 투영, 경로 거리 검색(ND51–ND54).
 - 개정 82(2026-12-15): AI6a 구현 리뷰 반영(6.11.6절) — 등록·해제 칠하기 모음, 바꿀 것 없으면 질의 안 멈춤, 편입 끝 Warning, commit 일부 실패 칠하기, crowd hook 맡음 여부(차이 58), 레벨 인스턴스 한계(차이 59), 시험 보강.
+- 개정 87(2026-12-15): CM16a2 비Primitive nav 요소(2.7절) — `ComponentModifier` 종류·subsystem 접점 셋(ND56)·Tick 처음 묶기(ND57)·주인 Primitive 따라가기(ND58)·`includeAgentHeight`와 `UseAgentHeight`(ND59)·World `SceneComponent::transformUpdated`(ND60), 차이 17 갱신·25–27.
+- 개정 88(2026-12-15): 개정 87 설계 리뷰 반영 — 주인 따라가기 범위를 줄임(표지 0 상대 이동은 UE와 같은 한계), 통지 안 const 판정 `FollowsChangeOf`·모든 출구·대기 넣기만, 해제 관문, ND57 이유, 구독자 계약, Tick 처음 구독 맞추기, 표지 OR, spline 통지 이름 `NotifyNavigationDataChanged`, 시험 보강.

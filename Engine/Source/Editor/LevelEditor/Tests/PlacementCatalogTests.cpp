@@ -1,5 +1,6 @@
 #include "../Private/Placement/PlacementCatalog.h"
 
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -187,15 +188,15 @@ TEST(PlacementCatalog_TablesFollowUeOrder) {
     REQUIRE(catalog.Collect(PlacementCategory::Shapes, {}, items));
     CHECK(items.IsEmpty());
 
-    // 없는 넷(PostProcessVolume·VolumetricCloud·LocalFogVolume·PlanarReflection)은 빠지고 이름마다
-    // 한 번 Info다.
+    // 없는 셋(PostProcessVolume·VolumetricCloud·PlanarReflection)은 빠지고 이름마다 한 번 Info다.
     REQUIRE(catalog.Collect(PlacementCategory::VisualEffects, {}, items));
-    const StringView effects[] = {"SkyAtmosphere", "HeightFog", "SphereReflectionCapture",
+    const StringView effects[] = {"SkyAtmosphere",        "HeightFog",
+                                  "LocalFogVolume",       "SphereReflectionCapture",
                                   "BoxReflectionCapture", "DecalActor"};
     CHECK(SameNames(items, effects));
-    CHECK(logs.Count(LogLevel::Info, PlacementLeftOutTemplate) == 4);
+    CHECK(logs.Count(LogLevel::Info, PlacementLeftOutTemplate) == 3);
     REQUIRE(catalog.Collect(PlacementCategory::VisualEffects, {}, items));
-    CHECK(logs.Count(LogLevel::Info, PlacementLeftOutTemplate) == 4);
+    CHECK(logs.Count(LogLevel::Info, PlacementLeftOutTemplate) == 3);
 
     CHECK(PlacementCatalog::CategoryTable(PlacementCategory::Recent).IsEmpty());
     CHECK(PlacementCatalog::CategoryTable(PlacementCategory::Volumes).IsEmpty());
@@ -215,11 +216,11 @@ TEST(PlacementCatalog_SharedLeftOutNotesOnce) {
         REQUIRE(first.Collect(PlacementCategory::VisualEffects, {}, items));
     }
 
-    CHECK(leftOut.Size() == 4);
+    CHECK(leftOut.Size() == 3);
     PlacementCatalog second(fixture.allocator, fixture.types, leftOut);
     REQUIRE(second.Collect(PlacementCategory::VisualEffects, {}, items));
-    CHECK(leftOut.Size() == 4);
-    CHECK(logs.Count(LogLevel::Info, PlacementLeftOutTemplate) == 4);
+    CHECK(leftOut.Size() == 3);
+    CHECK(logs.Count(LogLevel::Info, PlacementLeftOutTemplate) == 3);
 }
 
 TEST(PlacementCatalog_VolumesAndAllFilterTypes) {

@@ -27,11 +27,11 @@ namespace {
 constexpr LogCategory LogPrefabSessionUnpack{"Prefab.Unpack"};
 
 // 풀린 노드가 원형 노드가 아님을 뜻하는 원형 노드 번호다(추가 노드·원형 밖 선언 subobject).
-constexpr uint32 SessionNoArchetypeNode = 0xFFFFFFFFu;
+constexpr uint32 SessionNoArchetypeNode = NumericLimits<uint32>::Max();
 // 객체가 어느 J에도 속하지 않음을 뜻하는 J 번호다.
-constexpr uint32 SessionNoPart = 0xFFFFFFFFu;
+constexpr uint32 SessionNoPart = NumericLimits<uint32>::Max();
 // 기존 별칭이 대상을 바꾸지 않음을 뜻하는 다시 걸기 번호다.
-constexpr uint32 SessionNoRetarget = 0xFFFFFFFFu;
+constexpr uint32 SessionNoRetarget = NumericLimits<uint32>::Max();
 // J 소유 Actor를 찾는 Outer 사슬 걷기 상한이다(Actor 아래 Component·선언 subobject 깊이보다 넉넉
 // 하다 — 고리 같은 계약 위반에서 멈춘다).
 constexpr uint32 SessionOuterWalkLimit = 256;

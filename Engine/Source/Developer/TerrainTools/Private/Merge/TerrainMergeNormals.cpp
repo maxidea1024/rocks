@@ -100,15 +100,13 @@ bool IsUsableNormalScale(const Vec3d& scale) noexcept {
            scaleX > 0.0f && scaleY > 0.0f;
 }
 
-// 둘레 한 줄(−1과 width)까지 원점을 더해도 int32 안인지 본다.
+// 격자 안 정점(0 – width − 1)에 원점을 더해도 int32 안인지 본다. 격자 밖 표본은 원점을 더하기
+// 전에 버리므로(ReadNormalSample) 둘레 한 줄은 보지 않는다.
 bool IsUsableNormalOrigin(const TerrainNormalGrid& grid) noexcept {
-    constexpr int64 Low = static_cast<int64>(NumericLimits<int32>::Min());
     constexpr int64 High = static_cast<int64>(NumericLimits<int32>::Max());
-    const int64 minX = static_cast<int64>(grid.originX) - 1;
-    const int64 minY = static_cast<int64>(grid.originY) - 1;
-    const int64 maxX = static_cast<int64>(grid.originX) + grid.width;
-    const int64 maxY = static_cast<int64>(grid.originY) + grid.height;
-    return minX >= Low && minY >= Low && maxX <= High && maxY <= High;
+    const int64 maxX = static_cast<int64>(grid.originX) + grid.width - 1;
+    const int64 maxY = static_cast<int64>(grid.originY) + grid.height - 1;
+    return maxX <= High && maxY <= High;
 }
 
 } // namespace

@@ -92,6 +92,37 @@ Result<void> RemapPrefabLeafGuid(Allocator& scratch, Array<uint8>& payload,
     return Result<void>::Success();
 }
 
+// 걷기가 만난 값을 모으고 그대로 돌려준다(CollectPrefabOverrideSetEntities — 값을 바꾸지 않는다).
+Result<Guid> RecordPrefabEntity(Guid value, void* user) noexcept {
+    auto& out = *static_cast<Array<Guid>*>(user);
+    if (value != Guid{}) {
+        if (auto pushed = out.TryPushBack(value); !pushed) {
+            return Result<Guid>::Failure(pushed.Error());
+        }
+    }
+
+    return Result<Guid>::Success(value);
+}
+
+// payload를 buffer에 복사해 그 안 SoftEntityId 값을 out에 모은다(원본 byte는 바꾸지 않는다).
+Result<void> RecordPrefabWireEntities(Array<uint8>& buffer, Allocator& scratch, uint32 wireType,
+                                      Span<const uint8> payload, TypeId softEntity,
+                                      const Guid& entityField, Array<Guid>& out) noexcept {
+    buffer.Clear();
+    if (auto copied = buffer.TryAppend(payload); !copied) {
+        return copied;
+    }
+
+    auto walked =
+        RewriteWireValueGuids(scratch, wireType, Span<uint8>(buffer.Data(), buffer.Size()),
+                              softEntity, entityField, &RecordPrefabEntity, &out);
+    if (!walked) {
+        return Result<void>::Failure(walked.Error());
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Guid PrefabSoftEntityFieldId() noexcept {
@@ -155,6 +186,80 @@ Result<void> RemapPrefabOverrideSetEntities(Allocator& scratch, PrefabOverrideSe
                                softEntity, entityField, &MapPrefabEntity, &map);
         if (!rewritten) {
             return Result<void>::Failure(rewritten.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> CollectPrefabOverrideSetEntities(Allocator& scratch, const PrefabOverrideSet& set,
+                                              Array<Guid>& out) noexcept {
+    const TypeId softEntity = GeneratedType<SoftEntityId>::Id();
+    const Guid entityField = PrefabSoftEntityFieldId();
+    if (entityField == Guid{}) {
+        Log::Error(LogPrefabEntityRemap,
+                   "SoftEntityId has no 'entity' member in its schema; prefab override entity "
+                   "values cannot be collected");
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    Array<uint8> buffer(scratch);
+    for (const PrefabValueOverride& value : set.values) {
+        const bool leaf = !value.path.IsEmpty() &&
+                          value.path[value.path.Size() - 1] == entityField &&
+                          value.wireType == static_cast<uint32>(WireType::Guid);
+        if (leaf) {
+            auto reader = ArchiveReader::Create(value.payload.View());
+            if (!reader) {
+                return Result<void>::Failure(reader.Error());
+            }
+
+            auto read = reader.Value().ReadGuid();
+            if (!read) {
+                return Result<void>::Failure(ErrorCode::CorruptData);
+            }
+
+            if (auto recorded = RecordPrefabEntity(read.Value(), &out); !recorded) {
+                return Result<void>::Failure(recorded.Error());
+            }
+
+            continue;
+        }
+
+        if (auto walked =
+                RecordPrefabWireEntities(buffer, scratch, value.wireType, value.payload.View(),
+                                         softEntity, entityField, out);
+            !walked) {
+            return walked;
+        }
+    }
+
+    for (const PrefabKeyOverride& key : set.keys) {
+        if (key.value.IsEmpty()) {
+            continue;
+        }
+
+        if (auto walked = RecordPrefabWireEntities(buffer, scratch, key.valueWireType,
+                                                   key.value.View(), softEntity, entityField, out);
+            !walked) {
+            return walked;
+        }
+    }
+
+    for (const PrefabAddedNode& added : set.added) {
+        if (added.record.IsEmpty()) {
+            continue;
+        }
+
+        buffer.Clear();
+        if (auto copied = buffer.TryAppend(added.record.View()); !copied) {
+            return copied;
+        }
+
+        auto walked = RewriteRecordGuids(scratch, Span<uint8>(buffer.Data(), buffer.Size()),
+                                         softEntity, entityField, &RecordPrefabEntity, &out);
+        if (!walked) {
+            return Result<void>::Failure(walked.Error());
         }
     }
 

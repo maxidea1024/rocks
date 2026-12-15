@@ -55,8 +55,8 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       instanceGenerations_(allocator), freeInstances_(allocator), removes_(allocator),
       lights_(allocator), freeLights_(allocator), lightIdGenerations_(allocator),
       freeLightIds_(allocator), lightRemoves_(allocator), captureRemoves_(allocator),
-      visualizers_(allocator), freeVisualizers_(allocator), visualizerLines_(allocator),
-      visualizerTriangles_(allocator), visualizerSprites_(allocator) {
+      localFogVolumeRemoves_(allocator), visualizers_(allocator), freeVisualizers_(allocator),
+      visualizerLines_(allocator), visualizerTriangles_(allocator), visualizerSprites_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
@@ -783,6 +783,12 @@ void RenderSceneSubsystem::RemoveLight(SlotHandle handle) noexcept {
             // 제거를 잃으면 렌더러에 capture가 남는다 — 계약을 지킬 수 없다.
             Log::Fatal(LogRenderScene, "Render scene could not queue a reflection capture removal");
         }
+    } else if (light->addSent &&
+               light->role == static_cast<uint8>(RenderLightRole::LocalFogVolume)) {
+        if (!localFogVolumeRemoves_.TryPushBack(render::RenderLocalFogVolumeId{light->id.slot})) {
+            // 제거를 잃으면 렌더러에 볼륨이 남는다 — 계약을 지킬 수 없다.
+            Log::Fatal(LogRenderScene, "Render scene could not queue a local fog volume removal");
+        }
     } else if (light->addSent && !lightRemoves_.TryPushBack(light->id)) {
         // 제거를 잃으면 렌더러에 광원이 남는다 — 계약을 지킬 수 없다.
         Log::Fatal(LogRenderScene, "Render scene could not queue a light removal");
@@ -1299,6 +1305,77 @@ Result<void> RenderSceneSubsystem::BuildCaptureChanges(FrameArena& arena,
     return Result<void>::Success();
 }
 
+Result<void>
+RenderSceneSubsystem::BuildLocalFogVolumeChanges(FrameArena& arena,
+                                                 render::SceneChangeList& out) noexcept {
+    constexpr uint8 FogVolumeRole = static_cast<uint8>(RenderLightRole::LocalFogVolume);
+    usize addCount = 0;
+    usize updateCount = 0;
+    for (const Light& light : lights_) {
+        if (!light.live || light.role != FogVolumeRole) {
+            continue;
+        }
+
+        addCount += light.addSent ? 0u : 1u;
+        updateCount += light.addSent && (light.valuesDirty || light.transformDirty) ? 1u : 0u;
+    }
+
+    auto adds = arena.TryNewArray<render::RenderLocalFogVolumeAdd>(addCount);
+    auto updates = arena.TryNewArray<render::RenderLocalFogVolumeUpdate>(updateCount);
+    auto removes =
+        CopyToArena<render::RenderLocalFogVolumeId>(arena, localFogVolumeRemoves_.View());
+    if (!adds || !updates || !removes) {
+        return Result<void>::Failure(!adds      ? adds.Error()
+                                     : !updates ? updates.Error()
+                                                : removes.Error());
+    }
+
+    usize add = 0;
+    usize update = 0;
+    for (Light& light : lights_) {
+        if (!light.live || light.role != FogVolumeRole) {
+            continue;
+        }
+
+        const bool needsAdd = !light.addSent;
+        const bool needsUpdate = light.addSent && (light.valuesDirty || light.transformDirty);
+        if (!needsAdd && !needsUpdate) {
+            continue;
+        }
+
+        const RenderLightRead read = ReadRenderLight(*world_, light.component);
+        if (read.role != RenderLightRole::LocalFogVolume) {
+            if (!light.readReported) {
+                light.readReported = true;
+                Log::Warning(LogRenderScene, "A local fog volume component could not be read; "
+                                             "the volume is not sent");
+            }
+
+            continue;
+        }
+
+        const render::RenderLocalFogVolumeId id{light.id.slot};
+        if (needsAdd) {
+            adds.Value()[add++] = render::RenderLocalFogVolumeAdd{id, read.localFogVolume};
+            light.addInFlight = true;
+        } else {
+            updates.Value()[update++] = render::RenderLocalFogVolumeUpdate{id, read.localFogVolume};
+            light.valuesInFlight = light.valuesDirty;
+            light.transformInFlight = light.transformDirty;
+        }
+
+        light.valuesDirty = false;
+        light.transformDirty = false;
+    }
+
+    localFogVolumeRemovesInFlight_ = localFogVolumeRemoves_.Size();
+    out.localFogVolumeAdds = Span<const render::RenderLocalFogVolumeAdd>(adds.Value().Data(), add);
+    out.localFogVolumeUpdates =
+        Span<const render::RenderLocalFogVolumeUpdate>(updates.Value().Data(), update);
+    out.localFogVolumeRemoves = removes.Value();
+    return Result<void>::Success();
+}
+
 Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
                                                      render::SceneChangeList& out) noexcept {
     ResolveLights();
@@ -1431,6 +1508,10 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
 
     if (auto captures = BuildCaptureChanges(arena, out); !captures) {
         return captures;
+    }
+
+    if (auto fogVolumes = BuildLocalFogVolumeChanges(arena, out); !fogVolumes) {
+        return fogVolumes;
     }
 
     lightRemovesInFlight_ = lightRemoves_.Size();
@@ -1583,10 +1664,18 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
         }
 
         captureRemoves_ = Move(keptCaptures);
+        Array<render::RenderLocalFogVolumeId> keptFogVolumes(allocator_);
+        for (usize index = localFogVolumeRemovesInFlight_; index < localFogVolumeRemoves_.Size();
+             ++index) {
+            (void)keptFogVolumes.TryPushBack(localFogVolumeRemoves_[index]);
+        }
+
+        localFogVolumeRemoves_ = Move(keptFogVolumes);
     }
 
     lightRemovesInFlight_ = 0;
     captureRemovesInFlight_ = 0;
+    localFogVolumeRemovesInFlight_ = 0;
     skyInFlight_ = false;
     fogInFlight_ = false;
     atmosphereInFlight_ = false;
@@ -1615,6 +1704,8 @@ void RenderSceneSubsystem::ClearLights() noexcept {
     lightRemovesInFlight_ = 0;
     captureRemoves_.Clear();
     captureRemovesInFlight_ = 0;
+    localFogVolumeRemoves_.Clear();
+    localFogVolumeRemovesInFlight_ = 0;
     skyDirty_ = false;
     skyInFlight_ = false;
     fogDirty_ = false;

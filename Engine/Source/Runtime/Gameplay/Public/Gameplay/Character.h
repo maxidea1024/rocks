@@ -45,6 +45,9 @@ public:
         return characterMovement.Handle();
     }
 
+    // 캐릭터 이동의 MovementBase다(UE ACharacter BasedMovement.MovementBase — Pawn 이동 base).
+    ObjectHandle MovementBaseComponent() const noexcept override;
+
     // capsule 크기·profile·step-up 금지를 정한다(UE ACharacter 생성자 — SpawnActor가 부른다).
     static Result<void> InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept;
 

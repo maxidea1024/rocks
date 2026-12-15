@@ -145,6 +145,12 @@ inline constexpr char DiagScopedBlockingHitDropped[] = "ScopedBlockingHitDropped
 // - ScopedRevertReparented: RevertMove가 범위 중 다른 부모로 다시 붙은 컴포넌트의 상대 transform을
 //   되돌렸다(새 부모 기준이라 시작 월드 자리가 아니다 — Warning, 11.3.6절, UE도 같은 한계).
 inline constexpr char DiagScopedRevertReparented[] = "ScopedRevertReparented";
+// - AttachChainBroken: 부착 부모 사슬의 조상을 World에서 빌리지 못했다(장부 어긋남 — Error,
+//   SceneComponent::IsAttachedTo, Docs/Design/PhysicsModule 11.4.1절).
+inline constexpr char DiagAttachChainBroken[] = "AttachChainBroken";
+// - ComponentOverlapUnsupported: ComponentOverlapComponent의 놓는 쪽이 여러 body(skeletal)라 잴 수
+//   없다(Warning — UE와 같다, 11.4.2절).
+inline constexpr char DiagComponentOverlapUnsupported[] = "ComponentOverlapUnsupported";
 inline constexpr char DiagAutoTickPrerequisiteCycleSkipped[] = "AutoTickPrerequisiteCycleSkipped";
 inline constexpr char DiagBeginPlayDispatchContractViolated[] = "BeginPlayDispatchContractViolated";
 

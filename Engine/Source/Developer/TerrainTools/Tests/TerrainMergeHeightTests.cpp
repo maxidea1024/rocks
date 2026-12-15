@@ -277,6 +277,32 @@ TEST(TerrainTools_MergeHeightsLayersAndErrors) {
     notANumber.alpha = platform::PlatformMath::QuietNaN<float>();
     expectRejected(notANumber);
 
+    // alpha는 UE HeightmapAlpha 범위 [−1, 1] 안이어야 한다.
+    TerrainHeightMergeLayer tooLarge;
+    tooLarge.heights = Span<const uint16>(base);
+    tooLarge.alpha = 1.5f;
+    expectRejected(tooLarge);
+    tooLarge.alpha = -1.5f;
+    expectRejected(tooLarge);
+
+    TerrainHeightMergeLayer bounds[1];
+    bounds[0].heights = Span<const uint16>(base);
+    bounds[0].alpha = -1.0f;
+    CHECK(TerrainMerge::MergeHeights(Span<const TerrainHeightMergeLayer>(bounds),
+                                     Span<uint16>(output)));
+    bounds[0].alpha = 1.0f;
+    CHECK(TerrainMerge::MergeHeights(Span<const TerrainHeightMergeLayer>(bounds),
+                                     Span<uint16>(output)));
+
+    // 평면이 출력과 겹침(제자리 병합).
+    uint16 inPlace[3] = {7, 8, 9};
+    TerrainHeightMergeLayer aliased[1];
+    aliased[0].heights = Span<const uint16>(inPlace);
+    auto aliasedMerge = TerrainMerge::MergeHeights(Span<const TerrainHeightMergeLayer>(aliased),
+                                                   Span<uint16>(inPlace));
+    CHECK(!aliasedMerge && aliasedMerge.Error() == ErrorCode::InvalidArgument);
+    CHECK(inPlace[0] == 7 && inPlace[1] == 8 && inPlace[2] == 9);
+
     // Additive는 heightAlpha 길이를 보지 않는다.
     TerrainHeightMergeLayer additiveShortAlpha[1];
     additiveShortAlpha[0].heights = Span<const uint16>(base);

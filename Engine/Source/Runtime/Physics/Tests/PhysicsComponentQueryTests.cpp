@@ -579,4 +579,104 @@ TEST(PhysicsComponentQuery_DistanceToBody) {
     }
 }
 
+// OverlapBodyWithBody(11.4.2절): 놓는 body 부분을 주어진 자리에 놓아(지금 자세 무시) 표적 부분의
+// 단순 역할 원소와 잰다. 놓는 쪽 삼각형 메시 원소는 건너뛰고, 받는 쪽 complex 전용 원소는 보지
+// 않는다. weld 부분은 양쪽 모두 자기 원소만이다. 오류: 옛 handle·없는 부분(StaleHandle), 비유한
+// 값·0 회전(InvalidArgument).
+TEST(PhysicsComponentQuery_OverlapBodyWithBody) {
+    constexpr double PlacedHalf = 2.0;
+    constexpr double PlacedFarX = 300.0;
+    constexpr double ProbeFarX = 500.0;
+    constexpr double TouchingX = BoxHalf + PlacedHalf - 1.0;
+    constexpr double ClearX = BoxHalf + PlacedHalf + 1.0;
+    // 삼각형(x = 100 평면, y·z 0..10)을 표적 상자 안(x = 5)으로 옮기는 자리다.
+    constexpr double MeshIntoTargetX = -95.0;
+    QueryScene scene;
+    REQUIRE(scene.scene);
+    BodyShapeElement targetElements[2] = {BodyShapeElement::Box(Vec3d(BoxHalf, BoxHalf, BoxHalf)),
+                                          BodyShapeElement::Box(Vec3d(BoxHalf, BoxHalf, BoxHalf))};
+    targetElements[1].center = Vec3d(0.0, 0.0, ComplexElementZ);
+    targetElements[1].simpleQuery = false;
+    const PhysicsBodyHandle target =
+        scene.Add(Span<const BodyShapeElement>(targetElements, 2), Handle(TargetComponentSlot),
+                  Handle(TargetActorSlot), Vec3d::Zero());
+    const BodyShapeElement small = BodyShapeElement::Box(Vec3d(PlacedHalf, PlacedHalf, PlacedHalf));
+    const PhysicsBodyHandle placed =
+        scene.Add(Span<const BodyShapeElement>(&small, 1), Handle(BlockerComponentSlot),
+                  Handle(BlockerActorSlot), Vec3d(PlacedFarX, 0.0, 0.0));
+    REQUIRE(!target.IsNull() && !placed.IsNull());
+    const Quatd identity = Quatd::Identity();
+    auto overlaps = [&](PhysicsBodyHandle from, ObjectHandle fromPart, const Vec3d& at,
+                        PhysicsBodyHandle onto, ObjectHandle ontoPart) noexcept {
+        return scene.scene->OverlapBodyWithBody(from, fromPart, at, identity, onto, ontoPart);
+    };
+
+    CHECK(Hit(overlaps(placed, {}, Vec3d(TouchingX, 0.0, 0.0), target, {})));
+    CHECK(Missed(overlaps(placed, {}, Vec3d(ClearX, 0.0, 0.0), target, {})));
+    // complex 전용 원소 자리는 겹치지 않는다(받는 쪽 단순 역할).
+    CHECK(Missed(overlaps(placed, {}, Vec3d(0.0, 0.0, ComplexElementZ), target, {})));
+    // 같은 body도 잰다.
+    CHECK(Hit(overlaps(placed, {}, Vec3d(PlacedFarX, 0.0, 0.0), placed, {})));
+
+    // weld: 자식(z = ChildOffset)을 루트에 붙인다. 먼 탐침과 부분별로 잰다.
+    const BodyShapeElement box = BodyShapeElement::Box(Vec3d(BoxHalf, BoxHalf, BoxHalf));
+    const PhysicsBodyHandle root =
+        scene.Add(Span<const BodyShapeElement>(&box, 1), Handle(TargetComponentSlot + 10),
+                  Handle(TargetActorSlot), Vec3d(0.0, -ProbeFarX, 0.0));
+    REQUIRE(!root.IsNull());
+    BodyWeldDesc weld;
+    weld.component = Handle(ChildComponentSlot);
+    weld.actor = Handle(TargetActorSlot);
+    weld.geometry = Span<const BodyShapeElement>(&box, 1);
+    weld.relative.translation = Vec3d(0.0, 0.0, ChildOffset);
+    REQUIRE(scene.scene->WeldBody(root, weld));
+    const ObjectHandle child = Handle(ChildComponentSlot);
+    const Vec3d probeAt(ProbeFarX, 0.0, 0.0);
+    const PhysicsBodyHandle probe =
+        scene.Add(Span<const BodyShapeElement>(&box, 1), Handle(BlockerComponentSlot + 10),
+                  Handle(BlockerActorSlot), probeAt);
+    REQUIRE(!probe.IsNull());
+    // 놓는 쪽: 부분 원소는 부분 컴포넌트 공간 그대로 놓인다.
+    CHECK(Hit(overlaps(root, child, probeAt, probe, {})));
+    CHECK(Hit(overlaps(root, {}, probeAt, probe, {})));
+    CHECK(Missed(overlaps(root, {}, probeAt - Vec3d(0.0, 0.0, ChildOffset), probe, {})));
+    CHECK(Missed(overlaps(root, child, probeAt + Vec3d(0.0, 0.0, ChildOffset), probe, {})));
+    // 받는 쪽: 자식 부분은 자식 자리만, 루트 부분은 루트 자리만이다.
+    const Vec3d rootAt(0.0, -ProbeFarX, 0.0);
+    const Vec3d childAt = rootAt + Vec3d(0.0, 0.0, ChildOffset);
+    CHECK(Hit(overlaps(probe, {}, childAt, root, child)));
+    CHECK(Missed(overlaps(probe, {}, rootAt, root, child)));
+    CHECK(Hit(overlaps(probe, {}, rootAt, root, {})));
+    CHECK(Missed(overlaps(probe, {}, childAt, root, {})));
+
+    if constexpr (RuntimeMeshShapes) {
+        // 놓는 쪽 삼각형 메시 원소는 놓지 않는다(UE IsConvex): 삼각형이 표적 안에 오는 자리라도
+        // 상자 원소만 잰다.
+        BodyShapeElement meshElements[2] = {BodyShapeElement::TriangleMesh(OneTriangle()), small};
+        REQUIRE(meshElements[0].triangles);
+        const PhysicsBodyHandle meshBody = scene.Add(
+            Span<const BodyShapeElement>(meshElements, 2), Handle(BlockerComponentSlot + 20),
+            Handle(BlockerActorSlot), Vec3d(PlacedFarX, PlacedFarX, 0.0));
+        REQUIRE(!meshBody.IsNull());
+        CHECK(Missed(overlaps(meshBody, {}, Vec3d(MeshIntoTargetX, 0.0, 0.0), target, {})));
+        CHECK(Hit(overlaps(meshBody, {}, Vec3d::Zero(), target, {})));
+    }
+
+    CHECK(overlaps(PhysicsBodyHandle{placed.index, placed.generation + 1}, {}, Vec3d::Zero(),
+                   target, {})
+              .Error() == ErrorCode::StaleHandle);
+    CHECK(overlaps(placed, {}, Vec3d::Zero(),
+                   PhysicsBodyHandle{target.index, target.generation + 1}, {})
+              .Error() == ErrorCode::StaleHandle);
+    CHECK(overlaps(placed, child, Vec3d::Zero(), target, {}).Error() == ErrorCode::StaleHandle);
+    CHECK(overlaps(placed, {}, Vec3d::Zero(), target, child).Error() == ErrorCode::StaleHandle);
+    const double infinity = platform::PlatformMath::Infinity<double>();
+    CHECK(overlaps(placed, {}, Vec3d(infinity, 0.0, 0.0), target, {}).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(
+        scene.scene
+            ->OverlapBodyWithBody(placed, {}, Vec3d::Zero(), Quatd(0.0, 0.0, 0.0, 0.0), target, {})
+            .Error() == ErrorCode::InvalidArgument);
+}
+
 } // namespace physics_component_query_tests_file
