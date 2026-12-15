@@ -75,14 +75,30 @@ constexpr int32 MultiLineSampleLines = 12;
 // 값 레이블 처음 글자다.
 constexpr StringView ValueIdle = "Value: (type in the box)";
 
-// 위젯이 정한 표시 문자열을 레이블에 shaping하는 콜백이다(InputKeySelector caption).
-// 레이블이 사라져도 매달리지 않게 약한 참조로 잡는다.
-Delegate<Result<void>(StringView)> Caption(GalleryContext& context,
-                                           const SharedPtr<TextLabel>& label) noexcept {
-    return Delegate<Result<void>(StringView)>::CreateLambda(
-        [text = &context.text, target = WeakPtr<TextLabel>(label)](StringView value) noexcept {
+// 위젯이 정한 문구를 레이블에 묶는 콜백이다(InputKeySelector caption — 창 언어를 따른다).
+// 레이블이 사라져도 매달리지 않게 약한 참조로 잡는다. 셰이퍼를 만들지 못하면 콜백이 그 오류를
+// 돌려준다(Construct가 실패를 알린다).
+Delegate<Result<void>(const Text&)> Caption(GalleryContext& context,
+                                            const SharedPtr<TextLabel>& label) noexcept {
+    auto made =
+        SharedPtr<FontTextShaper>::TryMake(context.allocator, context.allocator, context.text);
+    SharedPtr<TextShaper> shaper;
+    ErrorCode madeError = ErrorCode::None;
+    if (made) {
+        shaper = made.Value();
+    } else {
+        madeError = made.Error();
+    }
+
+    return Delegate<Result<void>(const Text&)>::CreateLambda(
+        [shaper = Move(shaper), madeError,
+         target = WeakPtr<TextLabel>(label)](const Text& value) noexcept -> Result<void> {
+            if (!shaper) {
+                return Result<void>::Failure(madeError);
+            }
+
             auto locked = target.Lock();
-            return locked ? text->SetText(*locked, value, NormalFont) : Result<void>::Success();
+            return locked ? locked->BindText(value, shaper, NormalFont) : Result<void>::Success();
         });
 }
 

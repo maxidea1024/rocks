@@ -124,7 +124,7 @@ MA5a 구현(`Mesh`의 `SkinnedMeshBuildSettings`, `MeshTools`의 스킨 빌드) 
     - 정점별 값(위치·기저·UV·색·영향·프로필 영향·morph 대상 정점·코너 대응)은 새 번호를 따른다. morph 항목은 새 번호 오름차순으로 다시 정렬한다.
     - 결과: 삼각형 있는 섹션마다 [`minVertex`, `maxVertex`]가 그 섹션 정점 전부이고 섹션끼리 겹치지 않는다. 시험은 두 묶음이 경계 정점을 공유하는 원본(같은 위치·법선·UV·영향)에서 정점이 둘로 나뉘고 구간이 이어지는지, 섹션 순서·처음 쓰는 순서, 붕괴 삼각형 정점 버림, morph·프로필이 따라가는지 본다.
     - 쿠킹 byte가 바뀌므로 `SkinnedMeshBuildVersion`을 2로 올린다(너겟 무효화). 뒤에 올 정점 재배치(meshoptimizer 어댑터 — 5.2절 11)는 스킨에서는 섹션 안에서만 한다.
-    - 구현(CX1c): 공용 렌더 정점 단계의 선택 인자 `WeldOptions::sameGroupOnly`와 섹션 빌드 뒤 `CompactSectionVertices`(정점별 결과 값·코너 대응·wedge 대응을 새 번호로, 섹션 min·max 다시 계산). bounds·영향·bone map·morph는 재번호 뒤에 만든다. 시험 `SkinnedMeshBuild_SectionContiguousVertices`, 붕괴 삼각형 시험은 정점 0·bone map 빈 목록으로 바뀜.
+    - 구현(CX1c): 공용 렌더 정점 단계의 선택 인자 `WeldOptions::sameGroupOnly`와 섹션 빌드 뒤 `CompactSectionVertices`(정점별 결과 값·코너 대응·wedge 대응을 새 번호로, 섹션 min·max 다시 계산). bounds·영향·bone map·morph는 재번호 뒤에 만든다. 시험 `SkinnedMeshBuild_SectionContiguousVertices`, 붕괴 삼각형 시험은 정점 0·bone map 빈 목록으로 바뀜. 리뷰 반영 시험: 법선·tangent·부호·색·MorphNormal 순열(`SectionContiguousAttributes`), 섹션 중간 붕괴로 번호가 당겨지는 경우(`SectionDropsCollapsedOnlyVertices`), 모든 삼각형이 붕괴한 정점 0 LOD는 패킹·로드 검증이 빈 LOD로 받는다(`SkinnedMeshPacking_EmptyLod`).
 
 ### 6.6 MA4b — 스켈레톤 임포트 서비스와 병합 저장
 

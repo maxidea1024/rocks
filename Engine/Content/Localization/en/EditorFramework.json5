@@ -235,6 +235,9 @@
     "Shell.AddMenu.ImportContentToolTip": {
       "source": "Import Content into a specified location"
     },
+    "Shell.AssetSource.StartFailed": {
+      "source": "The editor asset source could not start. Tryout runs without assets."
+    },
     "Shell.Autosave.Cancel": {
       "source": "Cancel"
     },

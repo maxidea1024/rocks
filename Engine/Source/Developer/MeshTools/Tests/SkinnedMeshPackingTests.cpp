@@ -153,6 +153,21 @@ TEST(SkinnedMeshPacking_DefaultLayout) {
     CHECK(Validates(allocator, lod, bytes.View(), 2));
 }
 
+// 정점 0개 LOD: 모든 삼각형이 붕괴하면 스킨 빌드는 정점·index 0, 삼각형 0 섹션 하나를 낸다(6.5절
+// 18). 패킹·로드 검증은 이것을 빈 LOD로 받는다.
+TEST(SkinnedMeshPacking_EmptyLod) {
+    SystemAllocator allocator;
+    SkinnedMeshBuildResult built(allocator);
+    Fill(built, 0, MeshCookedInfluencesLow, 0, false);
+    Array<uint8> bytes(allocator);
+    SkinnedRenderLod lod(allocator);
+    REQUIRE(Pack(built, bytes, lod));
+    CHECK(lod.vertexCount == 0 && lod.boneMap.IsEmpty());
+    REQUIRE(lod.sections.Size() == 1);
+    CHECK(lod.sections[0].triangleCount == 0);
+    CHECK(Validates(allocator, lod, bytes.View(), 2));
+}
+
 // 넓은 형식: 영향 8칸이면 원소 둘, 16비트 가중치는 UShort4Unorm, bone map 257개면 UShort4 번호이고
 // 256개면 UByte4다.
 TEST(SkinnedMeshPacking_WideFormats) {
