@@ -8,7 +8,7 @@ asset-import <path> (--cube=<cube 지정>|--array=<파일 목록>|--cube-array=<
 asset-import <path> --source.<역할>=<파일>… [--importer=<이름>] [설정…]
 asset-import … [--asset-id=<AssetId>] [--output-asset-id.<key>=<AssetId>…]   (7.1절 22 A2g — id 지정)
 asset-reimport <path> [--source=<파일> | --source.<역할>=<파일>…] [설정…]
-asset-new <Type> <path> [<속성>=<값>…]
+asset-new <Type> <path> [<속성>=<값>…] [--asset-id=<AssetId>]   (--asset-id는 7.1절 27 A2l — id 지정)
 asset-set <path> <속성>=<값> [<속성>=<값>…]
 asset-list [--type=<Type>] [--under=<path>] [--mount=Game|Engine]   (기본: 모든 마운트 — 4.7절 4)
 asset-info <path|AssetId> [--json] [--all | --import]

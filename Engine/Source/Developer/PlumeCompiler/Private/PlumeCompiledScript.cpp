@@ -8,6 +8,7 @@ PlumeCompiledScript::PlumeCompiledScript() noexcept
     : uniforms(detail::PlumeCompilerAllocator()), uniformSources(detail::PlumeCompilerAllocator()),
       attributesRead(detail::PlumeCompilerAllocator()),
       attributesWritten(detail::PlumeCompilerAllocator()),
+      attributesMissing(detail::PlumeCompilerAllocator()),
       messages(detail::PlumeCompilerAllocator()) {
 }
 

@@ -7,6 +7,7 @@
 #include <Plume/PlumeScriptRole.h>
 #include <Plume/PlumeSimTarget.h>
 #include <PlumeCompiler/PlumeCompileConstant.h>
+#include <PlumeCompiler/PlumeMissingAttribute.h>
 #include <PlumeCompiler/PlumeScriptAttribute.h>
 #include <PlumeCompiler/PlumeScriptResolver.h>
 #include <PlumeCompiler/PlumeStageEmitter.h>
@@ -22,7 +23,8 @@
 //   auto compiled = CompilePlumeScript(request);
 //
 // 수명:
-// 문서·등록표·attributes·discardedAttributes·staticValues·scripts·emitterName·emitters·rapidIterationValues는
+// 문서·등록표·attributes·discardedAttributes·staticValues·scripts·emitterName·emitters·rapidIterationValues·
+// missingDefaults는
 // CompilePlumeScript 호출 동안 살아 있고 바뀌지 않는다.
 namespace rocks {
 
@@ -50,6 +52,14 @@ struct PlumeScriptCompileRequest {
     // 생성 단계 읽기는 그대로다(쓴 값·기본값). 타입은 코드 노드 맵 이름의 타입 근원이다(코드가
     // 버린 속성을 읽어도 이름을 안다 — 다듬지 않은 컴파일과 같은 근원).
     Span<const PlumeScriptAttribute> discardedAttributes;
+    // 참이면 갱신 단계(ParticleUpdate)가 attributes에 없고 앞서 쓰지도 않은 Particles. 속성을
+    // 읽을 때 AttributeNotWritten 대신 결과 attributesMissing에 남기고 그 읽기는 기본값이다
+    // (6.12.13절 PU4f1b — 시스템 합성의 모으기 컴파일). 다른 단계는 쓰지 않는다.
+    bool deferMissingAttributes = false;
+    // 입자 생성 단계 커밋이 쓰지 않은 속성에 쓰는 기본값이다(떨어진 값 기록 다음, 읽기 규칙 5
+    // 앞 — byte가 빈 원소는 건너뛴다). 타입이 속성과 다르면 TypeMismatch, 크기가 다르면
+    // InvalidPinValue다. 다른 단계는 쓰지 않는다.
+    Span<const PlumeMissingAttribute> missingDefaults;
     Span<const PlumeStaticValue> staticValues;
     // Plume.Call이 부르는 스크립트 문서를 찾는다(6.12.7절). null이면 호출은 ScriptNotFound다.
     const PlumeScriptResolver* scripts = nullptr;

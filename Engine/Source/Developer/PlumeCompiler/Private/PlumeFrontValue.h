@@ -19,6 +19,11 @@ struct FrontValue {
     // static 값이면 컴파일 때 정해진 int32다(성분은 쓸 때 상수 하나로 만든다).
     bool isStatic = false;
     int32 staticValue = 0;
+    // 핀 저장 값으로 만든 값이면 그 byte다(storedBytes_ 자리 — 갱신만 읽는 속성의 기본값,
+    // 6.12.13절 PU4f1b). 연결 값·계산 값은 거짓이다.
+    bool stored = false;
+    uint32 storedOffset = 0;
+    uint32 storedSize = 0;
 
     bool IsError() const noexcept {
         return !type.IsValid();
