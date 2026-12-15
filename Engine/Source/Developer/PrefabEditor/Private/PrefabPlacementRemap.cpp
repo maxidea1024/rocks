@@ -621,6 +621,19 @@ Result<PrefabAddressLayer> FindPrefabAddressLayer(const EntityRemapAssets& asset
         }
     }
 
+    // 걸어 갈 경로다(접두 별칭을 만나면 그 부분을 [to]로 바꾼다 — 원 path는 그대로).
+    Array<Guid> working(allocator);
+    if (!working.TryAppend(path)) {
+        return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
+    auto notOpen = [](AssetId prefab) noexcept {
+        Log::Error(prefab_placement_remap::LogPrefabPlacementRemap,
+                   "Prefab {Prefab} is not open while finding an override address layer; the "
+                   "composition targets are open hard dependencies",
+                   prefab.value);
+        return Out::Failure(ErrorCode::NotFound);
+    };
     AssetId current = start;
     bool currentCopied = copied;
     for (usize step = 0;; ++step) {
@@ -654,7 +667,7 @@ Result<PrefabAddressLayer> FindPrefabAddressLayer(const EntityRemapAssets& asset
             }
 
             if (!visited.Value()) {
-                return Out::Success(PrefabAddressLayer{});
+                return notOpen(current);
             }
 
             if (terminal.IsNull()) {
@@ -663,34 +676,63 @@ Result<PrefabAddressLayer> FindPrefabAddressLayer(const EntityRemapAssets& asset
             }
         }
 
-        if (step == path.Size()) {
+        if (step == working.Size()) {
             return Out::Success(PrefabAddressLayer{terminal, currentCopied, true});
         }
 
-        // 걸음 g: 본문 있는 층의 중첩 배치, 없으면 이 층 후보 추가 중첩 인스턴스다.
-        const Guid stepGuid = path[step];
+        // 걸음 g: 본문 있는 층의 중첩 배치, 없으면 이 층 후보 추가 중첩 인스턴스, 그래도 없으면
+        // 사슬 끝의 접두 별칭으로 바꾼 걸음이다(별칭마다 경로가 줄어 끝난다).
         const bool childCopied =
             currentCopied && prefab_placement_remap::InDuplicateGroup(group, terminal);
         Array<prefab_placement_remap::AddedNestedStep> following(allocator);
         AssetId child{};
-        auto visited = prefab_placement_remap::VisitLayerPrefab(
-            assets, terminal, [&](const PrefabAsset& read) noexcept -> Result<void> {
-                for (const PrefabPlacement& nested : read.nested) {
-                    if (nested.instanceGuid == stepGuid) {
-                        child = nested.prefab.asset;
-                        return prefab_placement_remap::AppendAddedNestedSteps(
-                            nested.overrides, childCopied, following);
-                    }
-                }
-
-                return Result<void>::Success();
-            });
-        if (!visited) {
-            return Out::Failure(visited.Error());
-        }
-
         bool nextCopied = childCopied;
-        if (child.IsNull()) {
+        for (;;) {
+            const Guid stepGuid = working[step];
+            const Span<const Guid> rest(working.Data() + step, working.Size() - step);
+            usize aliasLength = 0;
+            Guid aliasTo{};
+            auto visited = prefab_placement_remap::VisitLayerPrefab(
+                assets, terminal, [&](const PrefabAsset& read) noexcept -> Result<void> {
+                    for (const PrefabPlacement& nested : read.nested) {
+                        if (nested.instanceGuid == stepGuid) {
+                            child = nested.prefab.asset;
+                            return prefab_placement_remap::AppendAddedNestedSteps(
+                                nested.overrides, childCopied, following);
+                        }
+                    }
+
+                    for (const PrefabPathAlias& alias : read.pathAliases) {
+                        const usize length = alias.from.Size();
+                        if (length < 2 || length > rest.Size() || length <= aliasLength) {
+                            continue;
+                        }
+
+                        bool same = true;
+                        for (usize at = 0; same && at < length; ++at) {
+                            same = alias.from[at] == rest[at];
+                        }
+
+                        if (same) {
+                            aliasLength = length;
+                            aliasTo = alias.to;
+                        }
+                    }
+
+                    return Result<void>::Success();
+                });
+            if (!visited) {
+                return Out::Failure(visited.Error());
+            }
+
+            if (!visited.Value()) {
+                return notOpen(terminal);
+            }
+
+            if (!child.IsNull()) {
+                break;
+            }
+
             for (const prefab_placement_remap::AddedNestedStep& candidate : candidates) {
                 if (candidate.node == stepGuid) {
                     child = candidate.prefab;
@@ -698,10 +740,23 @@ Result<PrefabAddressLayer> FindPrefabAddressLayer(const EntityRemapAssets& asset
                     break;
                 }
             }
-        }
 
-        if (child.IsNull()) {
-            return Out::Success(PrefabAddressLayer{});
+            if (!child.IsNull()) {
+                break;
+            }
+
+            if (aliasLength == 0) {
+                return Out::Success(PrefabAddressLayer{});
+            }
+
+            // [step, step + aliasLength)를 [to]로 바꾼다(짧아지므로 앞으로 당긴다).
+            working[step] = aliasTo;
+            const usize tail = step + aliasLength;
+            for (usize at = tail; at < working.Size(); ++at) {
+                working[step + 1 + (at - tail)] = working[at];
+            }
+
+            (void)working.TryResize(working.Size() - (aliasLength - 1));
         }
 
         candidates = Move(following);
