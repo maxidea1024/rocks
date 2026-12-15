@@ -673,9 +673,9 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
             if (!found) {
                 ++result.unresolvedEntityLevels;
                 Log::Warning(LogLevelEditing,
-                             "Level {Level} has a reference to entity {Entity} in another level "
-                             "that is not loaded and has no saved level; it resolves only when "
-                             "that level is loaded",
+                             "Level {Level} has a reference to entity {Entity} that is not in a "
+                             "loaded level and has no saved level; it resolves only when the "
+                             "level that holds it is loaded",
                              asset.value, entity);
                 continue;
             }
