@@ -278,6 +278,9 @@ public:
     }
 
 protected:
+    // 재생성 뒤 반사 밖 native handle을 새 객체로 옮긴다(Docs/Design/EngineRuntime 41장).
+    uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
+
     // 사용자 hook: 입력 해석(UE PlayerTick). pause 중에는 불리지 않는다.
     virtual void OnPlayerTick(const TickContext&) noexcept {
     }

@@ -779,20 +779,6 @@ void PrimitiveComponent::SetSimulatePhysics(bool simulate) noexcept {
     }
 }
 
-bool PrimitiveComponent::ComputePenetration(MtdResult& out, const CollisionShape& shape,
-                                            const Vec3d& position,
-                                            const Quatd& rotation) const noexcept {
-    // UE: 컴포넌트 body(GetBodyInstance — 9.5절 8의 루트 body 경로)가 없으면 거짓이다. per-poly
-    // skeletal은 루트 body가 없어 거짓이다(9.9.1절 PH9e2b2).
-    const PhysicsBodyHandle body = RootPhysicsBody();
-    if (body.IsNull() || !HasWorld()) {
-        return false;
-    }
-
-    const PhysicsScene* scene = GetWorld().GetPhysicsScene();
-    return scene != nullptr && scene->ComputePenetration(body, shape, position, rotation, out);
-}
-
 CollisionShape PrimitiveComponent::GetCollisionShape(double inflation) const noexcept {
     // UE: 형상 클래스가 덮어쓰는 큰 bounds 상자다.
     return CollisionShape::Box(Bounds().boxExtent).Inflate(inflation);

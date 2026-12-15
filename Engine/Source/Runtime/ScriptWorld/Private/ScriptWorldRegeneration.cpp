@@ -2,6 +2,7 @@
 #include "ScriptWorldLog.h"
 
 #include <Base/NumericLimits.h>
+#include <Core/Assert.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Error.h>
 #include <Object/ObjectOrigin.h>
@@ -451,6 +452,18 @@ Result<void> ScriptWorldRegeneration::BuildMoves(Span<const ScriptRegenerationPa
         movesCount_ == pairs.Size()) {
         const ObjectHandle* fresh = moves_.Find(probe->old);
         if (fresh != nullptr && *fresh == probe->fresh) {
+#if ROCKS_BUILD_DEBUG
+            // 계약(같은 pairs) 위반은 크게 드러낸다 — 디버그 빌드는 표를 만든 뒤 첫 재사용에서 한
+            // 번 쌍마다 확인한다(32.70절 c5e3-D3, 32.71절 c5e4-D2 — 표 하나에 O(n)).
+            if (!movesVerified_) {
+                for (const ScriptRegenerationPair& pair : pairs) {
+                    const ObjectHandle* moved = moves_.Find(pair.old);
+                    ROCKS_ASSERT(moved != nullptr && *moved == pair.fresh);
+                }
+
+                movesVerified_ = true;
+            }
+#endif
             return Result<void>::Success();
         }
     }
@@ -458,6 +471,7 @@ Result<void> ScriptWorldRegeneration::BuildMoves(Span<const ScriptRegenerationPa
     // 옮김 표: 묶음의 옛 객체 → 새 객체(Actor·component·선언·실행 중 부분), 그다음 짝 없는 옛
     // Actor root → 새 root(옛 root가 묶음의 쌍이면 그 쌍이 맞다).
     movesReady_ = false;
+    movesVerified_ = false;
     moves_.Clear();
     if (auto reserved = moves_.Reserve(pairs.Size() * 2); !reserved) {
         return Result<void>::Failure(reserved.Error());
@@ -497,6 +511,7 @@ void ScriptWorldRegeneration::Reset() noexcept {
     movesFrom_ = nullptr;
     movesCount_ = 0;
     movesReady_ = false;
+    movesVerified_ = false;
 }
 
 } // namespace rocks::detail

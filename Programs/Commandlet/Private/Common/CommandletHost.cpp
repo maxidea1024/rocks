@@ -16,6 +16,7 @@
 #include <LocalizationTools/TextAcceptCommandlet.h>
 #include <LocalizationTools/TextCheckCommandlet.h>
 #include <LocalizationTools/TextExportCommandlet.h>
+#include <LocalizationTools/TextImportCommandlet.h>
 #include <LocalizationTools/TextStatusCommandlet.h>
 #include <LocalizationTools/TextSyncCommandlet.h>
 #include <ModuleLoader/ModuleLoader.h>
@@ -533,6 +534,13 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
 
     registered = registry.Register({"text-export", "Export one culture for translators (PO).",
                                     &RunTextExportCommand, nullptr});
+    if (!registered) {
+        return 1;
+    }
+
+    registered =
+        registry.Register({"text-import", "Import translations from a translator file (PO).",
+                           &RunTextImportCommand, nullptr});
     if (!registered) {
         return 1;
     }

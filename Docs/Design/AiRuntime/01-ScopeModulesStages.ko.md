@@ -94,7 +94,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | AI5 | perception: 시스템, 감각 6종, 컴포넌트 둘, team, `LineOfSightTo`, AiController 연결. hearing이 World 소음 처리기를 건다(8.20절). AI5a(team·시야 검사·World 관찰자·AiController 연결·설정), AI5b(시스템·컴포넌트 둘·사건 감각 5종), AI5c(sight)로 나눈다(9장, AID49) | AI1, AI4c1(소음 보고), 물리 trace(CR16) |
 | AI6 | smart link(`NavLinkCustomComponent`), RVO 회피(`AvoidanceManager`) | NV6, CM13 |
 | AI7 | 스크립트 노드(Sparks — UE `BTTask_BlueprintBase`·`BTDecorator_BlueprintBase`·`BTService_BlueprintBase`)와 노드 인스턴스(UE `bCreateNodeInstance`). **함수 리플렉션 FR3을 기다린다**(AID63 — FR3·IF3은 Sparks 연동 EI10으로 배정됨: EI6 다음, EI7 앞 — SparksEngineIntegration 개정 15). 착수 전 결정: decorator 조건 재정의는 `Result<bool>`(FD13 반환 제약), 노드 instance(에셋 범위 노드와 World 범위 Sparks instance의 경계) | AI4, Sparks 엔진 연동(EI), 함수 리플렉션 FR3(스크립트 재정의) |
-| AI8 | EQS(질의 에셋·관리자·생성기·시험·문맥, `BtServiceRunEqs`·`BtTaskRunEqsQuery`). AI8a(핵심·내비 없는 노드), AI8b(내비·물리), AI8c(behavior tree·AI task 연결)로 나눈다(11장, AID72) | AI4 |
+| AI8 | EQS(질의 에셋·관리자·생성기·시험·문맥, `BtServiceRunEqs`·`BtTaskRunEqsQuery`). AI8a(핵심·내비 없는 노드), AI8b(내비·물리, 12장), AI8c(behavior tree·AI task 연결, 13장 — AI8c1·AI8c2)로 나눈다(11장, AID72) | AI4 |
 | AI9 | gameplay debugger·디버그 표시(`GameplayDebugDrawComponent`·`EqsDrawComponent`), behavior tree 실행 기록 | CR23(렌더 RS13) |
 
 - 단계마다 설계 세부 → 구현 → 리뷰어 1명 → 커밋·push다. 세부는 그 단계 장에 쓴다(AI1 = 2장).
@@ -183,9 +183,13 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | AID76 | AI8b를 AI8b1(내비)·AI8b2(물리·Volume·PerceivedActors)로 나눈다(12.1절) | 선행과 시험 장면이 다르다 |
 | AID77 | nav agent 풀기는 Ai Private `EqsNavAgentOf`(12.3절) | Pawn·Controller 두 경우, World interface는 쓰는 곳이 늘면 |
 | AID78 | 뜻이 분명한 UE 결함은 따르지 않고 차이로 적는다(12.9절) | 결함을 옮기면 같은 오작동이다 |
+| AID79 | behavior tree 노드의 질의 template은 묶음을 만들 때 함께 만들어 실행 노드가 쥔다(13.4절) | 묶음은 World 밖에서 만들고 실행 중 에셋 접근이 없다 |
+| AID80 | 질의 완료 delegate는 owner component handle과 실행 노드를 담는다(13.7절) | 공유 실행 노드는 component를 모른다. 주인 Pawn에서 찾으면 Controller가 바뀔 때 틀린다 |
+| AID81 | 질의 id를 AI 요청 id로 바꿀 때 1을 더한다(13.6절) | 질의 id 0이 와일드카드 요청 id와 겹친다 |
 
 ### 1.7 개정 이력
 
+- 개정 54(2026-12-15): AI8c 상세 설계(13장) — AI8c1·AI8c2 나눔, `AiDynamicParam`, 매개변수 요청 준비·실행(key 종류대로 읽기), 묶음 질의 template, `CollectEnvQueryParams`, 질의 요청 id, RunEqs service·task·AI task, 결정 AID79–AID81, `AddBlackboardFilters` 뺌.
 - 개정 17(2026-12-12): AI4 설계 — AI4a·AI4b·AI4c 나눔, 값 또는 key, blackboard 기반 노드·관찰 decorator·중단 모드 허용, AI4a decorator 9종·task 4묶음(8장), 결정 AID36–AID38, 이름 대응.
 - 개정 18(2026-12-12): AI4a 구현 — 구현에서 정한 세부를 8.8절에 반영(설명 만들 때 만듦, SetKeyValue 선택자 형식, Wait 범위, 계약 위반 로그, 시험).
 - 개정 19(2026-12-14): AI4b 설계 — AI4b1·AI4b2 나눔, behavior tree task owner(task id 표), AI 설정 `AiSettings`, GameplayTaskBase·MoveTo·MoveDirectlyToward, 공간 decorator 5·RotateToFace·service 둘(8.9–8.15절), 결정 AID39–AID42, 이름 대응.

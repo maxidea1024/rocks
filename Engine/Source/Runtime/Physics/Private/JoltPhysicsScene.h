@@ -142,9 +142,16 @@ public:
                          const BodyMaterial& material) noexcept override;
     void SetBodyTriangleMaterials(PhysicsBodyHandle body, ObjectHandle part,
                                   Span<const BodyMaterial> materials) noexcept override;
-    bool ComputePenetration(PhysicsBodyHandle body, const CollisionShape& shape,
+    // 대상 body 질의다(JoltPhysicsSceneBodyQueries.cpp — 11.2절 PH12a).
+    bool ComputePenetration(PhysicsBodyHandle body, ObjectHandle part, const CollisionShape& shape,
                             const Vec3d& position, const Quatd& rotation,
                             MtdResult& out) const noexcept override;
+    Result<bool> TraceAgainstBody(PhysicsBodyHandle body, ObjectHandle part, const Vec3d& start,
+                                  const Vec3d& end, const Quatd& rotation,
+                                  const CollisionShape& shape, const QueryParams& params,
+                                  HitResult& out) const noexcept override;
+    bool DistanceToBody(PhysicsBodyHandle body, ObjectHandle part, const Vec3d& point,
+                        BodyPointDistance& out) const noexcept override;
     Result<BodyKinematics> ReadKinematics(PhysicsBodyHandle body) const noexcept override;
     void ApplyBodyForce(PhysicsBodyHandle body, const BodyForce& force) noexcept override;
     void SetBodyLinearVelocity(PhysicsBodyHandle body, const Vec3d& velocity,
@@ -651,6 +658,10 @@ private:
 
     // 칸의 부분이다(번호가 범위 밖이면 루트 — 0).
     static const BodyPart& PartOf(const BodySlot& slot, uint32 part) noexcept;
+
+    // 질의 인자 part(null이면 루트 자신, 아니면 weld한 자식 컴포넌트)의 부분 번호다(7.1.22절·
+    // 11.2.2절). 그 컴포넌트가 부분에 없으면 IndexNone이다.
+    static usize QueryPartIndex(const BodySlot& slot, ObjectHandle part) noexcept;
 
     // 부분이 질의 무시 목록·제외에 걸리는지다(7.1.22절).
     bool IsExcludedPart(const BodyPart& part, const QueryParams& params,

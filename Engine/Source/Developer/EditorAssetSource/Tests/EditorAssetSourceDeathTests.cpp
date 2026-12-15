@@ -2,6 +2,7 @@
 
 #include <EditorAssetSource/EditorAssetSourceClient.h>
 #include <EditorAssetSource/EditorAssetSourceListener.h>
+#include <EditorAssetSource/EditorAssetSourceService.h>
 #include <Platform/Process.h>
 #include <Platform/Thread.h>
 #include <TestSupport/HostFailure.h>
@@ -15,7 +16,8 @@
 // 다른 원천의 client 파괴, client가 남은 원천 파괴, 다른 스레드의
 // Status·Release·DestroyClient·접근자, listener 계약(22.4.1 AS5e1 — 모르는 토큰·Initialize 전·다른
 // 스레드의 RemoveListener, listener가 남은 원천 파괴, listener 안 Release·DestroyClient·
-// RemoveListener). 자식 프로세스 probe가 Fatal로 끝나고 stderr에 그 문구가 있는지 본다.
+// RemoveListener), 서비스 계약(22.4.1 AS5e2 — Initialize 전 원천, 내주지 않은 준비자 놓기, 준비자가
+// 남은 서비스 파괴). 자식 프로세스 probe가 Fatal로 끝나고 stderr에 그 문구가 있는지 본다.
 namespace rocks::test {
 bool RegisterProcessProbe(const char* mode,
                           int (*function)(int, const char* const*) noexcept) noexcept;
@@ -34,7 +36,12 @@ constexpr const char* UnknownToken = "EditorAssetSource got an unknown listener 
 constexpr const char* BeforeInitialize = "EditorAssetSource used before Initialize";
 constexpr const char* ListenersRemain = "EditorAssetSource destroyed while 1 listeners remain";
 constexpr const char* FromListener = "EditorAssetSource called from a listener";
+constexpr const char* ForeignPreparer =
+    "AssetPackagePreparer was not created by this EditorAssetSourceService";
+constexpr const char* PreparersRemain =
+    "EditorAssetSourceService destroyed while 1 preparers remain";
 constexpr StringView ListenerPrefix = "listener-";
+constexpr StringView ServicePrefix = "service-";
 // 모르는 토큰을 만들 때 칸 번호에 더하는 값이다.
 constexpr uint32 TokenSlotOffset = 7;
 
@@ -177,10 +184,76 @@ int RunListenerScenario(SourceScene& scene, StringView scenario) noexcept {
     return 0;
 }
 
+// 서비스 시나리오다. 돌아오면 검출이 빠졌다는 뜻이다(service-remain은 6 — 서비스 파괴 때 Fatal).
+int RunServiceScenario(SourceScene& scene, StringView scenario) noexcept {
+    if (scenario == StringView("service-uninitialized")) {
+        EditorAssetSource idle;
+        EditorAssetSourceService service(idle);
+        return 0;
+    }
+
+    EditorAssetSource source;
+    if (!source.Initialize(scene.Config())) {
+        return 4;
+    }
+
+    EditorAssetSourceService service(source);
+    if (scenario == StringView("service-foreign")) {
+        // 원천에서 바로 만든 client는 이 서비스가 내준 것이 아니다.
+        auto client = source.CreateClient();
+        if (!client) {
+            return 4;
+        }
+
+        service.DestroyPreparer(*client.Value());
+    } else if (scenario == StringView("service-other")) {
+        EditorAssetSourceService other(source);
+        auto preparer = other.CreatePreparer();
+        if (!preparer) {
+            return 4;
+        }
+
+        service.DestroyPreparer(*preparer.Value());
+    } else if (scenario == StringView("service-twice")) {
+        auto preparer = service.CreatePreparer();
+        if (!preparer) {
+            return 4;
+        }
+
+        service.DestroyPreparer(*preparer.Value());
+        service.DestroyPreparer(*preparer.Value());
+    } else if (scenario == StringView("service-remain")) {
+        if (!service.CreatePreparer()) {
+            return 4;
+        }
+
+        return 6;
+    } else if (scenario == StringView("service-thread")) {
+        // 진단 접근자도 원천 스레드 규칙을 따른다.
+        platform::Thread thread;
+        if (thread.Start(
+                [](void* context) noexcept {
+                    (void)static_cast<EditorAssetSourceService*>(context)->LivePreparers();
+                },
+                &service) != platform::ThreadStatus::Success) {
+            return 4;
+        }
+
+        (void)thread.Join();
+    }
+
+    return 0;
+}
+
 // 시나리오를 원천 하나·client 둘로 돈다. 돌아오면 검출이 빠졌다는 뜻이다.
 int RunScenario(SourceScene& scene, StringView scenario) noexcept {
     if (scenario == StringView("thread-source")) {
         return DestroySourceOffThread(scene);
+    }
+
+    if (scenario.ByteCount() > ServicePrefix.ByteCount() &&
+        memcmp(scenario.Data(), ServicePrefix.Data(), ServicePrefix.ByteCount()) == 0) {
+        return RunServiceScenario(scene, scenario);
     }
 
     if (scenario.ByteCount() > ListenerPrefix.ByteCount() &&
@@ -274,7 +347,7 @@ int SourceFatalProbe(int argc, const char* const* argv) noexcept {
         return 3;
     }
 
-    // source-clients는 원천 파괴 때 Fatal이다(돌아오면 0 — 검출 빠짐).
+    // source-clients·listener-source·service-remain은 파괴 때 Fatal이다(돌아오면 0 — 검출 빠짐).
     const int result = RunScenario(scene, StringView(argv[ScenarioArgument]));
     return result == 6 ? 0 : result;
 }
@@ -375,6 +448,24 @@ TEST(EditorAssetSource_ListenerViolationIsFatal) {
           "listener-changed-release", "listener-changed-destroy", "listener-changed-remove"}) {
         CHECK(SourceProbeFails(scenario, FromListener));
     }
+}
+
+// 서비스 계약 위반은 Fatal이다(22.4.1 AS5e2): Initialize 전 원천으로 만들기, 내주지 않은 준비자
+// (원천에서 바로 만든 client·다른 서비스가 내준 것·이미 놓은 것) 놓기, 준비자가 남은 서비스 파괴,
+// 다른 스레드에서 LivePreparers.
+TEST(EditorAssetSource_ServiceViolationIsFatal) {
+    if (!rocks::test::ProcessSpawnExpected()) {
+        return;
+    }
+
+    REQUIRE(SourceProbeRegistered);
+    CHECK(SourceProbeFails("service-uninitialized", BeforeInitialize));
+    for (const char* scenario : {"service-foreign", "service-other", "service-twice"}) {
+        CHECK(SourceProbeFails(scenario, ForeignPreparer));
+    }
+
+    CHECK(SourceProbeFails("service-remain", PreparersRemain));
+    CHECK(SourceProbeFails("service-thread", OtherThread));
 }
 
 } // namespace rocks::test::editor_asset_source_death_tests_file
