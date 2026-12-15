@@ -41,7 +41,7 @@ uint64 CellKey(int32 x, int32 y) noexcept {
 
 HitGrid::HitGrid(Allocator& allocator) noexcept
     : entries_(allocator), cells_(allocator), links_(allocator), broad_(allocator),
-      candidates_(allocator), deferred_(allocator) {
+      candidates_(allocator), deferred_(allocator), deferredPopups_(allocator) {
 }
 
 void HitGrid::Reset() noexcept {
@@ -87,10 +87,21 @@ Result<void> HitGrid::Update(const SharedPtr<Element>& root) noexcept {
         return result;
     }
 
-    // 지연 요소를 그린 순서대로 내용 위에 기록한다(48.3절 — 그리기와 같은 단계별 대기열). 기록
-    // 중 만난 지연은 끝에 붙는다. 대기열이 자라므로 원소를 복사해 쓴다.
-    for (usize i = 0; i < next.deferred_.Size(); ++i) {
-        const SharedPtr<Element> deferred = next.deferred_[i];
+    // 지연 요소를 그린 순서대로 내용 위에 기록한다(48.3절 — 그리기와 같은 두 단계: 내용 항목을
+    // 먼저 다, 비면 다음 팝업 층 하나). 기록 중 만난 지연은 단계별 끝에 붙는다. 대기열이 자라므로
+    // 원소를 복사해 쓴다.
+    usize nextContent = 0;
+    usize nextPopup = 0;
+    while (true) {
+        SharedPtr<Element> deferred;
+        if (nextContent < next.deferred_.Size()) {
+            deferred = next.deferred_[nextContent++];
+        } else if (nextPopup < next.deferredPopups_.Size()) {
+            deferred = next.deferredPopups_[nextPopup++];
+        } else {
+            break;
+        }
+
         next.resolvingDeferred_ = deferred.Get();
         auto recorded = next.Record(deferred, ClipChain{}, ClipChain{});
         if (!recorded) {
@@ -99,6 +110,7 @@ Result<void> HitGrid::Update(const SharedPtr<Element>& root) noexcept {
     }
 
     next.deferred_.Clear();
+    next.deferredPopups_.Clear();
     next.resolvingDeferred_ = nullptr;
 
     next.root_ = WeakPtr<Element>(root);
@@ -120,8 +132,10 @@ Result<void> HitGrid::Record(const SharedPtr<Element>& element, const ClipChain&
     }
 
     // 지연 요소는 제자리에 두지 않고 루트 걸음 뒤에 기록한다(48.3절).
-    if (element->paintDeferred_ && element.Get() != resolvingDeferred_) {
-        return deferred_.TryPushBack(element);
+    if (element->IsPaintDeferred() && element.Get() != resolvingDeferred_) {
+        return element->GetPaintDeferral() == PaintDeferral::Popup
+                   ? deferredPopups_.TryPushBack(element)
+                   : deferred_.TryPushBack(element);
     }
 
     const auto& geometry = element->GetGeometry();

@@ -102,6 +102,9 @@ protected:
     Span<const SharedPtr<Element>> PaintChildren() const noexcept override;
     // 보관 텍스처로 그리는 동안에도 자식은 같은 자리에 보이므로 hit 대상이다(20.4절).
     Span<const SharedPtr<Element>> HitTestChildren() const noexcept override;
+    // 표면 합성으로 그리는 동안에도 자식은 표면에 그려졌으므로 그 지연 요소를 넘긴다(48.3절 —
+    // PaintChildren이 비어도 활성 자식).
+    Span<const SharedPtr<Element>> DeferredPaintChildren() const noexcept override;
 
 private:
     // 다시 캡처할지 가르는 값이다. 마지막 캡처와 다르면 위상과 상관없이 다시 캡처한다.
