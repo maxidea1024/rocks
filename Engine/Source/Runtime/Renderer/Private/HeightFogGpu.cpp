@@ -19,6 +19,17 @@ namespace rocks::render {
 namespace {
 
 TraceScopeName HeightFogPassName("Renderer.HeightFog");
+// 지역 안개 볼륨 buffer view의 이름 자리다(Renderer 40.5e절 LFV1 — 1표본·표본별 판이 같은 HLSL
+// 이름).
+constexpr uint32 HeightFogLocalFogVolumeDataSlot = 0;
+constexpr uint32 HeightFogLocalFogVolumeTilesSlot = 1;
+
+graphics::PipelineBindingNames HeightFogBindingNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.bufferViews[HeightFogLocalFogVolumeDataSlot] = "localFogVolumeData";
+    names.bufferViews[HeightFogLocalFogVolumeTilesSlot] = "localFogVolumeTiles";
+    return names;
+}
 
 // UE 안개 블렌드다(TStaticBlendState<CW_RGB, BO_Add, BF_One, BF_SourceAlpha>).
 constexpr graphics::ColorTargetBlend HeightFogBlend() noexcept {
@@ -62,9 +73,11 @@ Result<void> OpenHeightFog(Allocator& allocator, ShaderSet& shaders,
     HeightFogShaders opened;
     opened.vertexEntry = vertex.Value();
     const FullscreenPixelType single{HeightFogPixelType,
-                                     shader::ShaderParameterLayoutOf<HeightFogParameters>()};
+                                     shader::ShaderParameterLayoutOf<HeightFogParameters>(),
+                                     HeightFogBindingNames()};
     const FullscreenPixelType msaa{HeightFogMsaaPixelType,
-                                   shader::ShaderParameterLayoutOf<HeightFogMsaaParameters>()};
+                                   shader::ShaderParameterLayoutOf<HeightFogMsaaParameters>(),
+                                   HeightFogBindingNames()};
     if (auto pixels =
             OpenSampledFullscreenPixelShaders(allocator, shaders, slots, opened.vertexEntry, single,
                                               msaa, "height fog", opened.pixel);
@@ -86,6 +99,15 @@ Result<void> AddHeightFogPass(RenderGraph& graph, PipelineCache& cache, ShaderSe
     if (inputs.volumetricFogIntegrated.IsNull()) {
         Log::Error(LogRenderer, "Renderer height fog needs the volumetric fog volume (or the empty "
                                 "volume when it is off); the pass adds no fog");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (inputs.localFogVolumeData.IsNull() || inputs.localFogVolumeTiles.IsNull() ||
+        inputs.localFogVolumeSkyIrradiance.IsNull()) {
+        Log::Error(LogRenderer,
+                   "Renderer height fog needs the local fog volume data, tiles and sky "
+                   "irradiance (a header with no volumes when there are none); the "
+                   "pass adds no fog");
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -115,6 +137,7 @@ Result<void> AddHeightFogPass(RenderGraph& graph, PipelineCache& cache, ShaderSe
     pipeline.vertexEntry = opened.vertexEntry;
     pipeline.state.sampleCount = inputs.sampleCount;
     SetBlend(pipeline.state, HeightFogBlend());
+    pipeline.state.bindings = HeightFogBindingNames();
     // 파이프라인은 이 자리(소유 스레드)에서 얻는다(기록 함수는 worker에서 돌 수 있다 — RG3).
     auto handle = cache.FindOrCreate(pipeline);
     if (!handle) {
@@ -130,6 +153,9 @@ Result<void> AddHeightFogPass(RenderGraph& graph, PipelineCache& cache, ShaderSe
             single->sceneDepth.texture = inputs.depth;
             single->skyDistantLightLut.texture = inputs.distantSkyLightLut;
             single->volumetricFogIntegrated.texture = inputs.volumetricFogIntegrated;
+            single->localFogVolumeData.view = inputs.localFogVolumeData;
+            single->localFogVolumeTiles.view = inputs.localFogVolumeTiles;
+            single->localFogVolumeSkyIrradiance.texture = inputs.localFogVolumeSkyIrradiance;
         }
 
         parameters = single;
@@ -139,6 +165,9 @@ Result<void> AddHeightFogPass(RenderGraph& graph, PipelineCache& cache, ShaderSe
             msaa->sceneDepth.texture = inputs.depth;
             msaa->skyDistantLightLut.texture = inputs.distantSkyLightLut;
             msaa->volumetricFogIntegrated.texture = inputs.volumetricFogIntegrated;
+            msaa->localFogVolumeData.view = inputs.localFogVolumeData;
+            msaa->localFogVolumeTiles.view = inputs.localFogVolumeTiles;
+            msaa->localFogVolumeSkyIrradiance.texture = inputs.localFogVolumeSkyIrradiance;
         }
 
         parameters = msaa;
@@ -156,7 +185,10 @@ Result<void> AddHeightFogPass(RenderGraph& graph, PipelineCache& cache, ShaderSe
     accesses.ColorTarget(color)
         .Texture(inputs.depth, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.distantSkyLightLut, graphics::ResourceAccess::SrvGraphics)
-        .Texture(inputs.volumetricFogIntegrated, graphics::ResourceAccess::SrvGraphics);
+        .Texture(inputs.volumetricFogIntegrated, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.localFogVolumeSkyIrradiance, graphics::ResourceAccess::SrvGraphics)
+        .BufferView(inputs.localFogVolumeData, graphics::ResourceAccess::SrvGraphics)
+        .BufferView(inputs.localFogVolumeTiles, graphics::ResourceAccess::SrvGraphics);
 
     HeightFogRecord record{*inputs.bindings,
                            pixel->slotMap,

@@ -43,6 +43,12 @@ usize TerrainComponentTexels::VertexCount() const noexcept {
     return side * side;
 }
 
+int32 TerrainComponentTexels::TexelVertex(int32 texel) const noexcept {
+    ROCKS_ASSERT(texel >= 0 && texel < ComponentTexels());
+    const int32 subsectionTexels = SubsectionTexels();
+    return (texel / subsectionTexels) * subsectionSizeQuads_ + texel % subsectionTexels;
+}
+
 int32 TerrainComponentTexels::MipTexels(int32 mip) const noexcept {
     ROCKS_ASSERT(mip >= 0 && mip < mipCount_);
     return ComponentTexels() >> mip;

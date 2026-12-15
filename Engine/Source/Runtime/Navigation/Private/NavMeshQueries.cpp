@@ -403,58 +403,78 @@ NavPathResult FindPathIn(NavMesh::State* navState, navigation::NavQueryContext* 
         return out;
     }
 
-    // 4. 부분 경로의 끝은 마지막 다각형 위 끝점에 가장 가까운 점이다(다각형 하나뿐이면 그 경계 위 —
-    //    UE PImplRecastNavMesh.cpp:1347–1354).
-    float pathEnd[3];
-    dtVcopy(pathEnd, endPoint);
-    if (out.partial) {
-        const dtPolyRef last = context.corridor[static_cast<usize>(corridorCount - 1)];
-        status = corridorCount == 1
-                     ? context.query->closestPointOnPolyBoundary(last, endPoint, pathEnd)
-                     : context.query->closestPointOnPoly(last, endPoint, pathEnd, nullptr);
-        if (dtStatusFailed(status)) {
-            DetourQueryFailed("FindPath partial end", status);
+    // SkipStringPulling 갈래(3.2절 개정 91 — UE PImplRecastNavMesh.cpp:1613–1617): 점은 투영한
+    // 시작점과 끝점(끝 poly가 없으면 투영하지 않은 끝점) 둘이고 통로는 그대로다.
+    if (query.skipStringPulling) {
+        if (!out.path.points.TryReserve(2) ||
+            !out.path.corridor.TryAppend(Span<const NavPolyRef>(
+                context.corridor.Data(), static_cast<usize>(corridorCount)))) {
+            Log::Warning(navigation::LogNavigation, "Navmesh FindPath ran out of memory");
             out.result = NavQueryResult::Error;
             return out;
         }
-    }
 
-    int pointCount = 0;
-    status = context.query->findStraightPath(
-        startPoint, pathEnd, context.corridor.Data(), corridorCount, context.straightPoints.Data(),
-        context.straightFlags.Data(), context.straightRefs.Data(), &pointCount,
-        static_cast<int>(context.straightRefs.Size()));
-    if (dtStatusFailed(status) || pointCount == 0) {
-        DetourQueryFailed("FindPath string pulling", status);
-        out.result = NavQueryResult::Error;
-        return out;
-    }
-
-    out.truncated = out.truncated || dtStatusDetail(status, DT_BUFFER_TOO_SMALL);
-    if (!out.path.points.TryReserve(static_cast<usize>(pointCount)) ||
-        !out.path.corridor.TryAppend(
-            Span<const NavPolyRef>(context.corridor.Data(), static_cast<usize>(corridorCount)))) {
-        Log::Warning(navigation::LogNavigation, "Navmesh FindPath ran out of memory");
-        out.result = NavQueryResult::Error;
-        return out;
-    }
-
-    for (int i = 0; i < pointCount; ++i) {
-        const usize index = static_cast<usize>(i);
-        // off-mesh 점은 그 연결의 userId를 link id로 둔다(6.11절 ND50 — UE
-        // PImplRecastNavMesh.cpp:1684 CustomNavLinkId).
-        NavLinkId customLinkId;
-        if ((context.straightFlags[index] & DT_STRAIGHTPATH_OFFMESH_CONNECTION) != 0) {
-            if (const dtOffMeshConnection* connection =
-                    state.mesh->getOffMeshConnectionByRef(context.straightRefs[index])) {
-                customLinkId = NavLinkId{connection->userId};
+        (void)out.path.points.TryPushBack(
+            NavPathPoint{navigation::FromRecastPoint(startPoint, state.origin), startRef,
+                         NavPathPointStart, NavLinkId{}});
+        (void)out.path.points.TryPushBack(
+            NavPathPoint{navigation::FromRecastPoint(endPoint, state.origin), endRef,
+                         NavPathPointEnd, NavLinkId{}});
+    } else {
+        // 4. 부분 경로의 끝은 마지막 다각형 위 끝점에 가장 가까운 점이다(다각형 하나뿐이면 그
+        // 경계 위 — UE PImplRecastNavMesh.cpp:1347–1354).
+        float pathEnd[3];
+        dtVcopy(pathEnd, endPoint);
+        if (out.partial) {
+            const dtPolyRef last = context.corridor[static_cast<usize>(corridorCount - 1)];
+            status = corridorCount == 1
+                         ? context.query->closestPointOnPolyBoundary(last, endPoint, pathEnd)
+                         : context.query->closestPointOnPoly(last, endPoint, pathEnd, nullptr);
+            if (dtStatusFailed(status)) {
+                DetourQueryFailed("FindPath partial end", status);
+                out.result = NavQueryResult::Error;
+                return out;
             }
         }
 
-        (void)out.path.points.TryPushBack(NavPathPoint{
-            navigation::FromRecastPoint(&context.straightPoints[index * 3], state.origin),
-            context.straightRefs[index], PathPointFlags(context.straightFlags[index]),
-            customLinkId});
+        int pointCount = 0;
+        status = context.query->findStraightPath(startPoint, pathEnd, context.corridor.Data(),
+                                                 corridorCount, context.straightPoints.Data(),
+                                                 context.straightFlags.Data(),
+                                                 context.straightRefs.Data(), &pointCount,
+                                                 static_cast<int>(context.straightRefs.Size()));
+        if (dtStatusFailed(status) || pointCount == 0) {
+            DetourQueryFailed("FindPath string pulling", status);
+            out.result = NavQueryResult::Error;
+            return out;
+        }
+
+        out.truncated = out.truncated || dtStatusDetail(status, DT_BUFFER_TOO_SMALL);
+        if (!out.path.points.TryReserve(static_cast<usize>(pointCount)) ||
+            !out.path.corridor.TryAppend(Span<const NavPolyRef>(
+                context.corridor.Data(), static_cast<usize>(corridorCount)))) {
+            Log::Warning(navigation::LogNavigation, "Navmesh FindPath ran out of memory");
+            out.result = NavQueryResult::Error;
+            return out;
+        }
+
+        for (int i = 0; i < pointCount; ++i) {
+            const usize index = static_cast<usize>(i);
+            // off-mesh 점은 그 연결의 userId를 link id로 둔다(6.11절 ND50 — UE
+            // PImplRecastNavMesh.cpp:1684 CustomNavLinkId).
+            NavLinkId customLinkId;
+            if ((context.straightFlags[index] & DT_STRAIGHTPATH_OFFMESH_CONNECTION) != 0) {
+                if (const dtOffMeshConnection* connection =
+                        state.mesh->getOffMeshConnectionByRef(context.straightRefs[index])) {
+                    customLinkId = NavLinkId{connection->userId};
+                }
+            }
+
+            (void)out.path.points.TryPushBack(NavPathPoint{
+                navigation::FromRecastPoint(&context.straightPoints[index * 3], state.origin),
+                context.straightRefs[index], PathPointFlags(context.straightFlags[index]),
+                customLinkId});
+        }
     }
 
     // 경로 비용(3.2절): A* 누적 filter 비용(끝 node — 부분 경로는 가장 가까운 node). corridor가

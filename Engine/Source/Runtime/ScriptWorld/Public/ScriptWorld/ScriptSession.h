@@ -35,6 +35,11 @@ struct ScriptSessionReload {
     ScriptReloadReport report{};
     // 거부 원인(영어 한 줄 — session이 다음 적용까지 쥔다). 적용했으면 비었다.
     StringView reason;
+    // 이 session runtime의 R3 재생성 handle 결과다(32.80절 c6c-D3 — 쌍과 짝 없이 끝난 객체,
+    // 성공·종료 뒤 거부 모두). runtime에 닿기 전 거부와 runtime 없는 적용은 비었다. span은 다음
+    // ApplyPendingReload까지 유효하고 EndWorld·Close가 비운다. 공유 사슬의 다른 runtime 몫은 그
+    // runtime의 LastRegeneration에 있다.
+    ScriptRegenerationOutcome regeneration{};
 };
 
 // 내장 host 정의 엔진 함수 `World.SpawnActor(type: Class<Actor>, at: Transform): Result<Actor>`의
@@ -264,8 +269,10 @@ private:
     Result<void> Rebind(World& world, StringBuilderBase& reason) noexcept;
     // runtime의 World 콜백(진입 경계·파괴 대기·수명 묶음·Start·Tick 관찰자)을 world로 두거나 푼다.
     void SetWorldCallbacks(World* world) noexcept;
-    // 적용 결과를 기록하고 관찰자에 알린다(ScriptSessionReload.cpp).
-    Result<void> FinishReload(ErrorCode error, const ScriptReloadReport& report) noexcept;
+    // 적용 결과를 기록하고 관찰자에 알린다(ScriptSessionReload.cpp). ranRuntime이면 runtime의
+    // 재생성 결과를 담는다(c6c-D3).
+    Result<void> FinishReload(ErrorCode error, const ScriptReloadReport& report,
+                              bool ranRuntime) noexcept;
 
     Allocator* allocator_;
     ScriptTypeShare* share_ = nullptr;

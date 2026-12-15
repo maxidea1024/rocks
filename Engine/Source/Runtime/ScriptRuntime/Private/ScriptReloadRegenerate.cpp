@@ -87,6 +87,51 @@ void ScriptRuntime::DropRegeneration(detail::ScriptRegeneration& work) noexcept 
     }
 }
 
+void ScriptRuntime::ClearRegenerationOutcome() noexcept {
+    regenerationPairs_.Clear();
+    regenerationEnded_.Clear();
+    regenerationIncomplete_ = false;
+}
+
+void ScriptRuntime::RecordRegenerationOutcome(const detail::ScriptRegeneration& work) noexcept {
+    ClearRegenerationOutcome();
+    usize count = 0;
+    for (const detail::ScriptRegenerationItem& item : work.items) {
+        count += 1 + item.parts.Size();
+    }
+
+    if (!regenerationPairs_.TryReserve(count) || !regenerationEnded_.TryReserve(count)) {
+        ClearRegenerationOutcome();
+        regenerationIncomplete_ = true;
+        Log::Error(LogScriptRegenerate,
+                   "The old and new handles of {Count} regenerated Sparks objects could not be "
+                   "recorded (OutOfMemory); reload observers get an incomplete regeneration "
+                   "outcome",
+                   count);
+        return;
+    }
+
+    // 생성 끝 뒤라 fresh가 최종이다(잃은 뿌리는 lose가 뿌리·부분의 fresh를 비웠다).
+    for (const detail::ScriptRegenerationItem& item : work.items) {
+        const bool made = !item.fresh.IsNull();
+        if (made) {
+            static_cast<void>(regenerationPairs_.TryPushBack(
+                ScriptRegenerationPair{item.old, item.fresh})); // 예약
+        } else {
+            static_cast<void>(regenerationEnded_.TryPushBack(item.old)); // 예약
+        }
+
+        for (const detail::ScriptRegenerationPart& part : item.parts) {
+            if (made && !part.fresh.IsNull()) {
+                static_cast<void>(regenerationPairs_.TryPushBack(
+                    ScriptRegenerationPair{part.old, part.fresh})); // 예약
+            } else {
+                static_cast<void>(regenerationEnded_.TryPushBack(part.old)); // 예약
+            }
+        }
+    }
+}
+
 Result<ObjectHandle> ScriptRuntime::RegenerationRoot(ObjectHandle object) noexcept {
     ObjectRegistry& registry = host_.Registry();
     ObjectHandle at = object;
@@ -635,10 +680,9 @@ void ScriptRuntime::FinishRegeneration(detail::ScriptRegeneration& work,
     }
 #endif
 
-    // 반사 밖 native handle(Actor owner 등)은 처리기가 옮긴다(32.63절 c5d-D3).
-    if (!pairs.IsEmpty()) {
-        regenerationHandler_->ReplaceHandles(pairs.View());
-    }
+    // 반사 밖 native handle(Actor owner 등)은 처리기가 옮긴다(32.63절 c5d-D3). 쌍이 비어도(묶음을
+    // 모두 잃음) 부른다 — 장부 밖 listener가 끝난 객체를 가린다(32.80절 c6c-D5).
+    regenerationHandler_->ReplaceHandles(pairs.View());
 
     if (!pairs.IsEmpty()) {
         Result<void> remapped = Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -692,6 +736,7 @@ void ScriptRuntime::FinishRegeneration(detail::ScriptRegeneration& work,
         carried += parts;
     }
 
+    RecordRegenerationOutcome(work);
     regenerationHandler_->Reset();
     work.items.Clear();
     work.ended = false;

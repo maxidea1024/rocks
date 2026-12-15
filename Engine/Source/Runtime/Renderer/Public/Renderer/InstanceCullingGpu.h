@@ -99,4 +99,10 @@ AddIndirectArgsPass(RenderGraph& graph, const InstanceCullingPipelines& pipeline
 ROCKS_RENDERER_API Result<GraphBufferView>
 UploadUintBuffer(RenderGraph& graph, Span<const uint32> values, const char* name) noexcept;
 
+// float4 값을 올린 읽기 전용 RGBA32Float 그래프 버퍼의 view다(값이 하나 이상이어야 한다). 오류:
+// 그래프 생성 실패.
+ROCKS_RENDERER_API Result<GraphBufferView>
+UploadFloat4Buffer(RenderGraph& graph, Span<const shader::ShaderFloat4> values,
+                   const char* name) noexcept;
+
 } // namespace rocks::render
