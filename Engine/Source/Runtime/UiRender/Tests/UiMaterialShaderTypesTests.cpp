@@ -69,7 +69,8 @@ TEST(UiRender_MaterialPassFilter) {
     using Tier = shader::ShaderCapabilityTier;
     // UserInterface 영역은 컴파일하고, 엔진 기본 머티리얼은 영역과 상관없이 컴파일한다(결정 2).
     CHECK(Compiles({}, Tier::Mobile));
-    CHECK(Compiles({.domain = MaterialDomain::Surface, .engineDefaultMaterial = true}, Tier::Mobile));
+    CHECK(
+        Compiles({.domain = MaterialDomain::Surface, .engineDefaultMaterial = true}, Tier::Mobile));
     // 그 밖의 영역은 컴파일하지 않는다(UE MD_UI 필터).
     CHECK(!Compiles({.domain = MaterialDomain::Surface}, Tier::Sm6));
     CHECK(!Compiles({.domain = MaterialDomain::PostProcess}, Tier::Sm6));
