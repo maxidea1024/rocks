@@ -59,6 +59,8 @@ constexpr int32 OpsRandMantissaShift = 8;
 constexpr int32 OpsRandMantissaMask = 0x00FFFFFF;
 constexpr usize OpsRand3Width = 3;
 constexpr usize OpsRand4Width = PlumeOpRandLanes;
+// seed 호출마다 번호가 느는 양이다(UE RandomCounterDeterministic += 1).
+constexpr int32 OpsSeedCounterStep = 1;
 // 2⁻²⁴·2²⁴다(UE / 16777216.0·* 16777216.0 — 2의 거듭제곱이라 곱과 나눗셈이 같은 값).
 constexpr float OpsMantissaScale = 1.0f / 16777216.0f;
 constexpr float OpsMantissaRange = 16777216.0f;
@@ -933,8 +935,24 @@ uint32 PlumeScriptTranslator::OpCompare(const PlumeOpLowering& lowering, Span<co
     return OpResult(outputType, outTypes.View(), results);
 }
 
+FrontSeedCounter PlumeScriptTranslator::NextSeedCounter() noexcept {
+    if (seedCounter_.dynamic) {
+        const PlumeIrValue add[] = {seedCounter_.value, builder_.ConstantInt(OpsSeedCounterStep)};
+        seedCounter_.value = builder_.Compute(PlumeVmOp::AddI, add);
+    } else {
+        seedCounter_.constant += OpsSeedCounterStep;
+    }
+
+    return seedCounter_;
+}
+
+PlumeIrValue PlumeScriptTranslator::SeedCounterValue(const FrontSeedCounter& counter) noexcept {
+    return counter.dynamic ? counter.value : builder_.ConstantInt(counter.constant);
+}
+
 void PlumeScriptTranslator::OpRand(PlumeIrValue seed1, PlumeIrValue seed2, PlumeIrValue seed3,
-                                   int32 counter, usize width, PlumeIrValue (&out)[4]) noexcept {
+                                   const FrontSeedCounter& counter, usize width,
+                                   PlumeIrValue (&out)[4]) noexcept {
     const PlumeIrValue multiplier = builder_.ConstantInt(OpsRandMultiplier);
     const PlumeIrValue increment = builder_.ConstantInt(OpsRandIncrement);
     const auto lcg = [&](PlumeIrValue seed) {
@@ -955,7 +973,7 @@ void PlumeScriptTranslator::OpRand(PlumeIrValue seed1, PlumeIrValue seed2, Plume
     if (width <= OpsRand3Width) {
         // rand3: int3(s1, s2, s4 | (s3 << 16)) × 1664525 + 1013904223, s4는 호출 번호.
         const PlumeIrValue shift[] = {seed3, builder_.ConstantInt(OpsRandSeedShift)};
-        const PlumeIrValue merge[] = {builder_.ConstantInt(counter),
+        const PlumeIrValue merge[] = {SeedCounterValue(counter),
                                       builder_.Compute(PlumeVmOp::BitLShift, shift)};
         v[0] = lcg(seed1);
         v[1] = lcg(seed2);
@@ -968,8 +986,11 @@ void PlumeScriptTranslator::OpRand(PlumeIrValue seed1, PlumeIrValue seed2, Plume
     } else {
         // rand4: int4(s4, s1, s2, s3) × 1664525 + 1013904223(s4 항은 컴파일 때 감김 계산).
         lanes = OpsRand4Width;
-        v[0] =
-            builder_.ConstantInt(VmIntAdd(VmIntMul(counter, OpsRandMultiplier), OpsRandIncrement));
+        // 실행 값 번호(코드 if 뒤 — PU4d4d)는 같은 식을 IR로 계산한다.
+        v[0] = counter.dynamic
+                   ? lcg(counter.value)
+                   : builder_.ConstantInt(
+                         VmIntAdd(VmIntMul(counter.constant, OpsRandMultiplier), OpsRandIncrement));
         v[1] = lcg(seed1);
         v[2] = lcg(seed2);
         v[3] = lcg(seed3);
@@ -1056,8 +1077,7 @@ uint32 PlumeScriptTranslator::OpSeededRandom(const PlumeOpLowering& lowering,
     }
 
     // UE RandomCounterDeterministic: 호출마다 1부터 늘어난다(낮추기 순서 — PUD60).
-    ++seededCalls_;
-    const int32 counter = static_cast<int32>(seededCalls_);
+    const FrontSeedCounter counter = NextSeedCounter();
     PlumeIrValue random[OpsRand4Width] = {};
     OpRand(seeds[0], seeds[1], seeds[2], counter, integer ? 1 : width, random);
 

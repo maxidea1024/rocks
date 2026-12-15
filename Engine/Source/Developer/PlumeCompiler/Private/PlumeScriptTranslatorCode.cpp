@@ -109,6 +109,7 @@ bool PlumeScriptTranslator::LowerCustomCode(uint32 node) noexcept {
     context.node = graphNode.id;
     context.graphNode = node;
     codeVariables_.Clear();
+    codeMapWrites_.Clear();
     Array<int32> outputs(allocator_);
     uint32 mapValue = FrontNone;
     bool firstInputIsMap = false;
@@ -116,6 +117,7 @@ bool PlumeScriptTranslator::LowerCustomCode(uint32 node) noexcept {
     if (!CodeBindPins(node, context, outputs, mapValue, firstInputIsMap, outputCount)) {
         outOfMemory_ = true;
         codeVariables_.Clear();
+        codeMapWrites_.Clear();
         return FailOutputs(node);
     }
 
@@ -129,6 +131,7 @@ bool PlumeScriptTranslator::LowerCustomCode(uint32 node) noexcept {
             context.failed = true;
             CodeFinishOutputs(node, context, outputs.View(), mapValue);
             codeVariables_.Clear();
+            codeMapWrites_.Clear();
             return true;
         }
     }
@@ -166,6 +169,7 @@ bool PlumeScriptTranslator::LowerCustomCode(uint32 node) noexcept {
     context.failed = context.failed || outOfMemory_;
     CodeFinishOutputs(node, context, outputs.View(), mapValue);
     codeVariables_.Clear();
+    codeMapWrites_.Clear();
     return true;
 }
 
@@ -347,9 +351,10 @@ void PlumeScriptTranslator::CodeStatement(FrontCodeContext& context, uint32 stat
         CodeStep(context, statement);
         return;
     case PlumeCodeNodeKind::If:
+        CodeIf(context, statement);
+        return;
     case PlumeCodeNodeKind::For:
-        // 분기·루프 낮추기는 PU4d4d다.
-        CodeReport(context, PlumeCompileMessageCode::CodeUnsupported, node);
+        CodeFor(context, statement);
         return;
     default:
         CodeReport(context, PlumeCompileMessageCode::InternalError, node);
@@ -511,7 +516,11 @@ bool PlumeScriptTranslator::CodeTarget(FrontCodeContext& context, uint32 target,
 
     const FrontCodeVariable& variable = codeVariables_[static_cast<usize>(found)];
     if (variable.readOnly) {
-        CodeReport(context, PlumeCompileMessageCode::CodeNotAssignable, root);
+        // 펼친 루프 변수는 반복마다 상수다(PU4d4d).
+        CodeReport(context,
+                   variable.loop ? PlumeCompileMessageCode::CodeLoopNotConstant
+                                 : PlumeCompileMessageCode::CodeNotAssignable,
+                   root);
         return false;
     }
 
@@ -619,6 +628,15 @@ void PlumeScriptTranslator::CodeWriteTarget(FrontCodeContext& context,
 
         context.mapHead = head;
         context.mapWritten = true;
+        // if 합치기가 두 쪽에서 쓴 이름을 찾는다(PU4d4d).
+        FrontCodeMapName logged;
+        logged.name = target.mapName;
+        logged.original = target.mapOriginal;
+        logged.type = target.mapType;
+        if (!codeMapWrites_.TryPushBack(logged)) {
+            outOfMemory_ = true;
+        }
+
         return;
     }
 

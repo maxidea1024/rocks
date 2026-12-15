@@ -351,6 +351,7 @@ bool PlumeScriptTranslator::CodeMapTarget(FrontCodeContext& context, Span<const 
     out.map = true;
     out.mapName = name.name;
     out.mapType = name.type;
+    out.mapOriginal = name.original;
     out.type = codeType;
     out.line = at.line;
     out.column = at.column;
@@ -441,10 +442,28 @@ void PlumeScriptTranslator::CodeMapPlaceMessages(const FrontCodeContext& context
                                                  uint32 line, uint32 column) noexcept {
     // first 뒤 이 노드의 위치 없는 메시지는 호출자가 방금 부른 별칭·읽기·쓰기 규칙의 것뿐이다
     // (노드 핀 메시지는 코드 실행 전에 나고, 코드 메시지는 늘 위치가 있다).
-    for (usize index = first; index < messages_.Size(); ++index) {
-        if (messages_[index].node == context.node && messages_[index].line == 0) {
-            messages_[index].line = line;
-            messages_[index].column = column;
+    // 자리를 붙인 뒤 앞에 같은 메시지가 있으면 버린다(ReportAt과 같은 규칙 — for 반복이 같은
+    // 자리 메시지를 늘리지 않는다, PU4d4d).
+    usize index = first;
+    while (index < messages_.Size()) {
+        PlumeCompileMessage& message = messages_[index];
+        if (message.node != context.node || message.line != 0) {
+            ++index;
+            continue;
+        }
+
+        message.line = line;
+        message.column = column;
+        bool repeated = false;
+        for (usize earlier = 0; earlier < index && !repeated; ++earlier) {
+            const PlumeCompileMessage& other = messages_[earlier];
+            repeated = other.code == message.code && other.node == message.node &&
+                       other.pin == message.pin && other.subject.View() == message.subject.View() &&
+                       other.line == line && other.column == column;
+        }
+
+        if (!repeated || !messages_.TryRemoveAt(index).IsOk()) {
+            ++index;
         }
     }
 }
