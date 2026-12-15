@@ -99,6 +99,7 @@ bool VmSession::DraftWriteCall(VmInitialValues& values, uint32 write, VmHostCall
 }
 
 bool VmSession::LocalDraftWriteClass(const VmInitialValues& values, uint32 write,
+                                     const VmLinkedModule*& owner,
                                      uint32& classIndex) const noexcept {
     if (write >= values.componentWrites.Size()) {
         return false;
@@ -116,12 +117,14 @@ bool VmSession::LocalDraftWriteClass(const VmInitialValues& values, uint32 write
 
     // 다른 모듈 필드는 주인 링크가 그 뒤 다시 링크됐으면 적용하지 않는다(EI6e4 e4-D4).
     classIndex = module->localFields_[entry.ref].classIndex;
-    return classIndex != NoBytecodeIndex && module->FieldOwner(entry.ref) != nullptr;
+    owner = module->FieldOwner(entry.ref);
+    return classIndex != NoBytecodeIndex && owner != nullptr;
 }
 
 bool VmSession::LocalDraftWriteFits(const VmInitialValues& values, uint32 write) const noexcept {
+    const VmLinkedModule* owner = nullptr;
     uint32 classIndex = NoBytecodeIndex;
-    if (!LocalDraftWriteClass(values, write, classIndex)) {
+    if (!LocalDraftWriteClass(values, write, owner, classIndex)) {
         return false;
     }
 
@@ -133,9 +136,11 @@ bool VmSession::LocalDraftWriteFits(const VmInitialValues& values, uint32 write)
 
 Result<void> VmSession::ApplyLocalDraftWrite(const VmInitialValues& values, uint32 write,
                                              uint64 handle) noexcept {
+    const VmLinkedModule* owner = nullptr;
     uint32 classIndex = NoBytecodeIndex;
     // 유지 자원 필드는 획득·해제 짝이 있어 기본값으로 두지 않는다(SL 필드 초기값이 낼 수 없다).
-    if (!LocalDraftWriteClass(values, write, classIndex) || !LocalDraftWriteFits(values, write)) {
+    if (!LocalDraftWriteClass(values, write, owner, classIndex) ||
+        !LocalDraftWriteFits(values, write)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -150,8 +155,8 @@ Result<void> VmSession::ApplyLocalDraftWrite(const VmInitialValues& values, uint
     VmBuffer** buffers = nullptr;
     uint32 instance = NoBytecodeIndex;
     uint32 where = 0;
-    if (!FieldSlots(handle, *module.FieldOwner(entry.ref), classIndex, entry.bank, local.offset,
-                    entry.slots, slots, buffers, instance, where) ||
+    if (!FieldSlots(handle, *owner, classIndex, entry.bank, local.offset, entry.slots, slots,
+                    buffers, instance, where) ||
         instance == NoBytecodeIndex) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -521,7 +526,8 @@ Result<VmCallResult> VmSession::RunInit(uint32 instance) noexcept {
 }
 
 bool VmSession::FieldLocation(const VmLinkedModule& module, uint32 classIndex, uint32 field,
-                              VmFieldLocation& out) const noexcept {
+                              VmFieldLocation& out,
+                              Span<const VmReloadModule> pending) const noexcept {
     const BytecodeModule& bytecode = module.Module();
     if (classIndex >= bytecode.classes.Size()) {
         return false;
@@ -530,7 +536,7 @@ bool VmSession::FieldLocation(const VmLinkedModule& module, uint32 classIndex, u
     const BytecodeClass& entry = bytecode.classes[classIndex];
     uint32 start[BytecodeBankCount] = {};
     if (field < entry.firstField || field >= entry.firstField + entry.fieldCount ||
-        !RegionStart(module, classIndex, start)) {
+        !RegionStart(module, classIndex, start, pending)) {
         return false;
     }
 

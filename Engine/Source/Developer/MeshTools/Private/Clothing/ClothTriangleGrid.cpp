@@ -4,7 +4,7 @@
 #include <Core/Algorithms.h>
 #include <DeterministicMath/DeterministicMath.h>
 
-#include "ClothMath.h"
+#include <Cloth/ClothMath.h>
 
 namespace rocks {
 namespace {

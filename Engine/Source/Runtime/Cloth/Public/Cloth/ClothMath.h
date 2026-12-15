@@ -5,8 +5,9 @@
 #include <Core/Math/Vector4.h>
 #include <DeterministicMath/DeterministicMath.h>
 
-// UE Core 수학 함수를 같은 식·같은 정밀도로 옮긴 것이다(Docs/Design/ClothSimulation 8.6절). Core
-// 수학과 식이 다를 수 있는 함수(정규화 허용치·평면·최근접점·무게중심)는 여기 것만 쓴다. 원본:
+// UE Core 수학 함수를 같은 식·같은 정밀도로 옮긴 것이다(Docs/Design/ClothSimulation 8.6·9장 —
+// 쿠킹과 solver가 같이 쓴다). Core 수학과 식이 다를 수 있는 함수(정규화
+// 허용치·평면·최근접점·무게중심)는 여기 것만 쓴다. 원본:
 // Core/Public/Math/Vector.h(GetSafeNormal·Normalize·FindBestAxisVectors), Plane.h(TPlane(A, B, C)·
 // PlaneDot·PointPlaneProject), Core/Private/Math/UnrealMath.cpp(ClosestPointOnTriangleToPoint·
 // ClosestPointOnSegment·ComputeBarycentricTri), UnrealPlatformMathSSE.h(InvSqrt = 1 / sqrt).

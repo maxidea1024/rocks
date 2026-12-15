@@ -462,6 +462,11 @@ TEST(TextCatalog_RejectsInvalidArguments) {
     REQUIRE(!emptyRoot);
     CHECK(emptyRoot.Error() == ErrorCode::InvalidArgument);
 
+    // 의사 culture는 번역 파일이 없다(그 글은 실행 중 만든다).
+    auto pseudo = ReadCatalog(Span<const StringView>(roots), "en-XA", TextCatalogReadMode::Preview);
+    REQUIRE(!pseudo);
+    CHECK(pseudo.Error() == ErrorCode::InvalidArgument);
+
     // 원문 언어의 지역 변형(en-US)은 따로 번역할 수 있는 언어 폴더다.
     auto english =
         ReadCatalog(Span<const StringView>(roots), "en-US", TextCatalogReadMode::Preview);
@@ -734,6 +739,72 @@ TEST(TextCatalog_ItemCheckRejectsAndWarns) {
     CHECK(ShowText(result.catalog, "A.Warn", "Name: ").value.View() == "이름:");
     CHECK(ShowText(result.catalog, "A.Draft", "Draft").value.View() == "Draft");
     CHECK(ShowText(result.catalog, "Hud.Ok", "OK").value.View() == "OK");
+}
+
+// 규칙 13(LZ4d1): 그 언어 복수 범주가 빠진 번역은 오류라 넣지 않는다.
+TEST(TextCatalog_ItemCheckRejectsMissingPluralCategories) {
+    SystemAllocator allocator;
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    constexpr StringView Files = "{Count, plural, one {# file} other {# files}}";
+    StringBuilder<1024> entries(allocator);
+    AppendAcceptedEntry(entries, "A.Short", "{Count, plural, one {# файл} other {# файлов}}",
+                        Files);
+    AppendAcceptedEntry(entries, "A.Full",
+                        "{Count, plural, one {# файл} few {# файла} many {# файлов} other {# "
+                        "файла}}",
+                        Files);
+    REQUIRE(
+        WritePair(folder, "Engine", "ru", "Check",
+                  "    \"A.Short\": { source: \"{Count, plural, one {# file} other {# files}}\" "
+                  "},\n"
+                  "    \"A.Full\": { source: \"{Count, plural, one {# file} other {# files}}\" "
+                  "},\n",
+                  entries.View()));
+
+    const String engine = CatalogRootPath(folder, "Engine");
+    const StringView roots[] = {engine.View()};
+    auto read = ReadCatalog(Span<const StringView>(roots), "ru", TextCatalogReadMode::Preview);
+    REQUIRE(read);
+    const TextCatalogReadResult& result = read.Value();
+    CHECK(result.catalog.EntryCount() == 1);
+    CHECK(result.errorCount == 2);
+    CHECK(CountDiagnostics(result, TextCatalogSeverity::Error,
+                           "text 'A.Short' has no 'few' case in the plural of 'Count'") == 1);
+    CHECK(CountDiagnostics(result, TextCatalogSeverity::Error,
+                           "text 'A.Short' has no 'many' case") == 1);
+}
+
+// 규칙 14(LZ4d2b): 다른 문자 체계의 번역은 경고만 하고 넣는다.
+TEST(TextCatalog_ItemCheckWarnsScriptMismatch) {
+    SystemAllocator allocator;
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    StringBuilder<1024> entries(allocator);
+    AppendAcceptedEntry(entries, "A.Open", "파일 열기", "Open file");
+    // 검수 끝 항목은 경고하지 않는다(다른 문자 체계의 이름을 일부러 둔 글).
+    entries
+        .Append("    \"A.Name\": { text: \"김철수\", translatedFrom: \"Kim\", state: \"reviewed\", "
+                "accepted: \"")
+        .Append(TextAcceptanceHash("김철수").View())
+        .Append("\" },\n");
+    REQUIRE(WritePair(folder, "Engine", "ja", "Check",
+                      "    \"A.Open\": { source: \"Open file\" },\n"
+                      "    \"A.Name\": { source: \"Kim\" },\n",
+                      entries.View()));
+
+    const String engine = CatalogRootPath(folder, "Engine");
+    const StringView roots[] = {engine.View()};
+    auto read = ReadCatalog(Span<const StringView>(roots), "ja", TextCatalogReadMode::Preview);
+    REQUIRE(read);
+    const TextCatalogReadResult& result = read.Value();
+    CHECK(result.catalog.EntryCount() == 2);
+    CHECK(result.errorCount == 0);
+    CHECK(result.diagnostics.Size() == 1);
+    CHECK(CountDiagnostics(result, TextCatalogSeverity::Warning,
+                           "text 'A.Open' has 4 letters in other scripts (most in Hang)") == 1);
+    CHECK(CountDiagnostics(result, TextCatalogSeverity::Warning, "A.Name") == 0);
+    CHECK(ShowText(result.catalog, "A.Open", "Open file").value.View() == "파일 열기");
 }
 
 TEST(TextCatalog_RejectsSourcePatternErrors) {

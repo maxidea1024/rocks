@@ -25,5 +25,6 @@ public sealed class MeshTools : EngineModuleRules
     // PhysicsAssets: the physics asset cook processor (Docs/Design/PhysicsModule section 9.9.3, PH9e4 — cooked convex hulls).
     protected override string[] PublicDependencies => ["MeshSource", "Mesh", "Animation", "AnimationTools", "AssetRuntime", "AssetCooker", "AssetNugget", "Physics", "PhysicsAssets"];
 
-    protected override string[] PrivateDependencies => ["DeterministicMath", "MikkTSpace", "MaterialSchema", "Config"];
+    // Cloth: the UE math formulas shared with the cloth solver (Cloth/ClothMath.h — Docs/Design/ClothSimulation section 9).
+    protected override string[] PrivateDependencies => ["DeterministicMath", "MikkTSpace", "MaterialSchema", "Config", "Cloth"];
 }

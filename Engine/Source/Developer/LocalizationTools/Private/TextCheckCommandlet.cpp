@@ -175,22 +175,36 @@ public:
     }
 
 private:
-    // 검사할 언어 목록을 만든다(--cultures가 없을 때). 이름이 정규화한 태그가 아닌 폴더는 동기화
-    // 비교가 이미 경고했으면 그대로 두고, 비교를 건너뛰었으면(lexer 오류) 여기서 경고한다.
+    // 검사할 언어 목록을 만든다(--cultures가 없을 때). 이름이 정규화한 태그가 아닌 폴더와 의사
+    // culture 폴더는 동기화 비교가 이미 경고했으면 그대로 두고, 비교를 건너뛰었으면(lexer 오류)
+    // 여기서 경고한다.
     Result<void> ListCultures() noexcept {
         Array<String> skipped(tool_.TextMemory());
-        if (auto listed = tool_.ListCultures(cultures_, skipped); !listed) {
+        Array<String> pseudoFolders(tool_.TextMemory());
+        if (auto listed = tool_.ListCultures(cultures_, skipped, pseudoFolders); !listed) {
             return listed;
         }
 
-        if (!compared_) {
-            for (const String& folder : skipped) {
-                if (auto reported = Report(false, folder.View(), 0, 0,
-                                           "the folder name is not a normalized culture tag; it "
-                                           "is not checked (and not read at run time)");
-                    !reported) {
-                    return reported;
-                }
+        if (compared_) {
+            return Result<void>::Success();
+        }
+
+        for (const String& folder : skipped) {
+            if (auto reported = Report(false, folder.View(), 0, 0,
+                                       "the folder name is not a normalized culture tag; it is "
+                                       "not checked (and not read at run time)");
+                !reported) {
+                return reported;
+            }
+        }
+
+        for (const String& folder : pseudoFolders) {
+            if (auto reported = Report(false, folder.View(), 0, 0,
+                                       "the folder is a pseudo culture; pseudo text is generated "
+                                       "from the source text, so it is not checked (and not read "
+                                       "at run time)");
+                !reported) {
+                return reported;
             }
         }
 
@@ -329,8 +343,9 @@ private:
                 return tool_.Usage("--cultures has an invalid culture tag");
             }
 
-            if (tag.Value().View() == SourceCultureFolder) {
-                return tool_.Usage("--cultures must not name the source language en");
+            if (auto checked = tool_.CheckTranslationCulture("--cultures", tag.Value());
+                !checked || checked.Value() != TextToolExitSuccess) {
+                return checked;
             }
 
             for (const CultureTag& existing : cultures_) {

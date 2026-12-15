@@ -36,12 +36,15 @@
     "DerivedCoreProperties.txt": "09c928886a178fcafd93c29e4bd59073a058e5a100b716d425cb563ab50f68c9",
     "DerivedNormalizationProps.txt": "98ac7f67d985fe781e317f6182e885e94cabb0c314769e6dd73e48b226931ccd",
     "NormalizationTest.txt": "25a50d816764b04abfb4a646d3eb2b2a803284c3873d9a06757b94fe4513dde3",
+    "PropertyValueAliases.txt": "06c4c8eaf7b0bf34abe73b113da1215bd784ac254d4c223600b90267caa4bbbd",
+    "Scripts.txt": "0071fd81b6aeae25f6e8bce8efec3066a6476a91b49bdb2f52dc76e817862a6a",
     "UnicodeData.txt": "0736451de439ae7baf1425136617da495e09ee5afbe6e394374db7009ea08950",
     "license.txt": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
   },
   "pragmaDirectives": [],
   "notes": [
-    "Only the files used to generate and test the Unicode normalization, simple case folding, General_Category and Default_Ignorable tables were extracted byte for byte from UCD.zip (unused UCD files are not kept). Design: Docs/Design/CoreDataFoundations.ko.md section 1.",
+    "Only the files used to generate and test the Unicode normalization, simple case folding, General_Category, Default_Ignorable and Script tables were extracted byte for byte from UCD.zip (unused UCD files are not kept). Design: Docs/Design/CoreDataFoundations.ko.md section 1.",
+    "Scripts.txt and PropertyValueAliases.txt were added on 2026-12-16 (Localization LZ4d2a) from the same UCD.zip: the archive matched source.sha256 and its UnicodeData.txt matched the listed hash.",
     "license.txt was downloaded from outside the UCD directory (https://www.unicode.org/license.txt) (licenseSource).",
     "The generated table (Core/Source/Runtime/Core/Private/Text/UnicodeTables.generated.h) goes into Core, so embeddedIn = Core; an SDK that contains Core distributes this license."
   ]

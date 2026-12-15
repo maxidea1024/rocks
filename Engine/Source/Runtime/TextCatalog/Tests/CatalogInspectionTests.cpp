@@ -328,6 +328,9 @@ TEST(CatalogInspection_ArgumentsAndFailures) {
     CHECK(InspectCultureFiles(platform::PhysicalFileSystem(), Span<const StringView>(roots),
                               CultureTag::Parse("en").Value())
               .Error() == ErrorCode::InvalidArgument);
+    CHECK(InspectCultureFiles(platform::PhysicalFileSystem(), Span<const StringView>(roots),
+                              CultureTag::Parse("en-XA").Value())
+              .Error() == ErrorCode::InvalidArgument);
     const StringView emptyRoots[] = {engine.View(), StringView()};
     CHECK(
         InspectCultureFiles(platform::PhysicalFileSystem(), Span<const StringView>(emptyRoots), ko)
@@ -358,9 +361,10 @@ TEST(CatalogInspection_ArgumentsAndFailures) {
 // 발견 종류마다 이름이 있고 이름에서 되돌아오며, 수준은 종류마다 정해져 있다.
 TEST(CatalogInspection_IssueNames) {
     const TranslatedTextIssue warnings[] = {
-        TranslatedTextIssue::MissingArgument, TranslatedTextIssue::JosaOutsideKorean,
-        TranslatedTextIssue::Whitespace, TranslatedTextIssue::UntranslatedCopy};
-    for (usize value = 0; value <= usize(TranslatedTextIssue::TooLong); ++value) {
+        TranslatedTextIssue::MissingArgument,      TranslatedTextIssue::JosaOutsideKorean,
+        TranslatedTextIssue::Whitespace,           TranslatedTextIssue::UntranslatedCopy,
+        TranslatedTextIssue::UnusedPluralCategory, TranslatedTextIssue::ScriptMismatch};
+    for (usize value = 0; value < TranslatedTextIssueCount; ++value) {
         const TranslatedTextIssue issue = TranslatedTextIssue(value);
         const StringView name = TranslatedTextIssueName(issue);
         CHECK(!name.IsEmpty());

@@ -502,4 +502,234 @@ TEST(TranslatedText_SourceDeclarationsMustMatchSourceUse) {
     CHECK(checker.Check(plain, "{Kind}개", ko, false));
 }
 
+// 규칙 13(LZ4d1): 번역문 plural·selectordinal이 그 언어의 CLDR 범주를 모두 가진다.
+void CheckIn(TranslatedTextChecker& checker, StringView culture, StringView source,
+             StringView text) noexcept {
+    const TranslatedTextSource original{source, {}, 0};
+    if (!checker.Check(original, text, MakeCulture(culture), false)) {
+        platform::Fatal("The test check failed");
+    }
+}
+
+TEST(TranslatedText_PluralCategoriesFollowTheCulture) {
+    TranslatedTextChecker checker;
+    constexpr StringView Files = "{Count, plural, one {# file} other {# files}}";
+
+    // ru는 one·few·many·other다. 빠진 범주마다 거부한다.
+    CheckIn(checker, "ru", Files, "{Count, plural, one {# файл} other {# файлов}}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::MissingPluralCategory) == 2);
+    CHECK(checker.ErrorCount() == 2);
+    CHECK(MessageHas(checker, TranslatedTextIssue::MissingPluralCategory,
+                     "has no 'few' case in the plural of 'Count' (at byte 0), which ru needs"));
+    CHECK(!MessageHas(checker, TranslatedTextIssue::MissingPluralCategory, "=N"));
+    CHECK(TranslatedTextIssueSeverity(TranslatedTextIssue::MissingPluralCategory) ==
+          TextCatalogSeverity::Error);
+
+    // =1은 one을 대신하지 않는다(21도 one이다). =N case가 있으면 그 말을 덧붙인다.
+    CheckIn(checker, "ru", Files, "{Count, plural, =1 {один файл} other {# файла}}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::MissingPluralCategory) == 3);
+    CHECK(MessageHas(checker, TranslatedTextIssue::MissingPluralCategory,
+                     "which ru needs (an =N case does not replace a category)"));
+
+    CheckIn(checker, "ru", Files,
+            "{Count, plural, =1 {один файл} one {# файл} few {# файла} many {# файлов} "
+            "other {# файла}}");
+    CHECK(checker.Findings().IsEmpty());
+
+    // ko는 other만이다. 그 언어가 고르지 않는 범주는 경고다.
+    CheckIn(checker, "ko", Files, "{Count, plural, other {#개}}");
+    CHECK(checker.Findings().IsEmpty());
+    CheckIn(checker, "ko", Files, "{Count, plural, one {#개} other {#개}}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::UnusedPluralCategory) == 1);
+    CHECK(checker.ErrorCount() == 0);
+    CHECK(MessageHas(checker, TranslatedTextIssue::UnusedPluralCategory,
+                     "has a 'one' case in the plural of 'Count' (at byte 0), which ko never "
+                     "chooses"));
+
+    // fr는 one·many·other다(many는 백만 단위의 큰 수).
+    CheckIn(checker, "fr", Files, "{Count, plural, one {# fichier} other {# fichiers}}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::MissingPluralCategory) == 1);
+    CHECK(MessageHas(checker, TranslatedTextIssue::MissingPluralCategory, "has no 'many' case"));
+}
+
+TEST(TranslatedText_PluralCategoryCheckPlacement) {
+    TranslatedTextChecker checker;
+    constexpr StringView Files = "{Count, plural, one {# file} other {# files}}";
+
+    // 문법 오류면 범주를 보지 않는다(PatternSyntax 하나뿐).
+    CheckIn(checker, "ru", Files, "{Count, plural, other {# файла}");
+    REQUIRE(checker.Findings().Size() == 1);
+    CHECK(checker.Findings()[0].issue == TranslatedTextIssue::PatternSyntax);
+
+    // 길이 초과 뒤에 범주를 본다(규칙 순서).
+    const TranslatedTextSource limited{Files, {}, 3};
+    REQUIRE(checker.Check(limited, "{Count, plural, other {# файла}}", MakeCulture("ru"), false));
+    REQUIRE(checker.Findings().Size() == 4);
+    CHECK(checker.Findings()[0].issue == TranslatedTextIssue::TooLong);
+    CHECK(checker.Findings()[1].issue == TranslatedTextIssue::MissingPluralCategory);
+
+    // 같은 인자의 두 plural은 byte 위치로 구별한다.
+    CheckIn(checker, "ru", "{Count, plural, other {a}} {Count, plural, other {b}}",
+            "{Count, plural, one {a} few {a} many {a} other {a}} {Count, plural, one {b} few {b} "
+            "other {b}}");
+    REQUIRE(checker.Findings().Size() == 1);
+    CHECK(MessageHas(checker, TranslatedTextIssue::MissingPluralCategory,
+                     "has no 'many' case in the plural of 'Count' (at byte 52)"));
+
+    // 의사 culture는 번역문 culture가 아니다: InvalidArgument, 찾은 것은 비운다(plural이 없어도 —
+    // TranslatedText_ScriptMismatchCountsOnlyLiteralText).
+    const TranslatedTextSource original{Files, {}, 0};
+    auto pseudo =
+        checker.Check(original, "{Count, plural, other {x}}", MakeCulture("en-XA"), false);
+    REQUIRE(!pseudo);
+    CHECK(pseudo.Error() == ErrorCode::InvalidArgument);
+    CHECK(checker.Findings().IsEmpty());
+}
+
+TEST(TranslatedText_OrdinalNestedAndFallbackCategories) {
+    TranslatedTextChecker checker;
+
+    // selectordinal은 서수 범주다(en은 one·two·few·other, ko는 other만).
+    constexpr StringView Place =
+        "{Place, selectordinal, one {#st} two {#nd} few {#rd} other {#th}}";
+    CheckIn(checker, "en-GB", Place, "{Place, selectordinal, other {#th}}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::MissingPluralCategory) == 3);
+    CHECK(MessageHas(checker, TranslatedTextIssue::MissingPluralCategory,
+                     "in the selectordinal of 'Place' (at byte 0), which en-GB needs"));
+    CheckIn(checker, "ko", Place, "{Place, selectordinal, one {#st} other {#번째}}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::UnusedPluralCategory) == 1);
+    CHECK(checker.ErrorCount() == 0);
+
+    // 중첩 plural도 각각 본다(안쪽 B에 one·few·many 빠짐).
+    CheckIn(checker, "ru", "{A, plural, other {{B, plural, other {x}}}}",
+            "{A, plural, one {a} few {a} many {a} other {{B, plural, other {b}}}}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::MissingPluralCategory) == 3);
+    CHECK(MessageHas(checker, TranslatedTextIssue::MissingPluralCategory, "plural of 'B'"));
+
+    // CLDR 숫자 데이터가 없는 mt도 그 언어 복수 규칙을 요구한다(one·two·few·many).
+    CheckIn(checker, "mt", "{Count, plural, other {# files}}", "{Count, plural, other {#}}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::MissingPluralCategory) == 4);
+
+    // 모르는 언어는 root(other만)다.
+    CheckIn(checker, "xx", "{Count, plural, other {# files}}",
+            "{Count, plural, one {#} other {#}}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::MissingPluralCategory) == 0);
+    CHECK(CountIssues(checker, TranslatedTextIssue::UnusedPluralCategory) == 1);
+
+    // select는 범주를 보지 않는다.
+    CheckIn(checker, "ru", "{Kind, select, file {f} other {o}}",
+            "{Kind, select, file {ф} other {о}}");
+    CHECK(checker.Findings().IsEmpty());
+}
+
+// 규칙 14(LZ4d2b): 번역문 문자가 그 언어의 문자 체계와 다르면 경고한다.
+usize ScriptWarnings(TranslatedTextChecker& checker, StringView culture, StringView source,
+                     StringView text) noexcept {
+    CheckIn(checker, culture, source, text);
+    return CountIssues(checker, TranslatedTextIssue::ScriptMismatch);
+}
+
+TEST(TranslatedText_ScriptMismatch) {
+    TranslatedTextChecker checker;
+    constexpr StringView Open = "Open file";
+
+    // ja 파일에 한국어: 다름 Hang 4, 맞음 0.
+    CHECK(ScriptWarnings(checker, "ja", Open, "파일 열기") == 1);
+    CHECK(
+        MessageHas(checker, TranslatedTextIssue::ScriptMismatch,
+                   "has 4 letters in other scripts (most in Hang) and 0 in Jpan, the script of ja "
+                   "(text for another language? set 'state: reviewed' if that is intended)"));
+    CHECK(checker.ErrorCount() == 0);
+    CHECK(TranslatedTextIssueSeverity(TranslatedTextIssue::ScriptMismatch) ==
+          TextCatalogSeverity::Warning);
+    TranslatedTextIssue parsed = TranslatedTextIssue::InvalidUtf8;
+    CHECK(TryParseTranslatedTextIssue("script-mismatch", parsed) &&
+          parsed == TranslatedTextIssue::ScriptMismatch);
+
+    // 기대에 Latn이 없으면 라틴 글자는 세지 않는다(상표·기술 용어).
+    CHECK(ScriptWarnings(checker, "ko", "Use DirectX 12", "DirectX 12 사용") == 0);
+    CHECK(ScriptWarnings(checker, "ja", "Unreal Engine", "Unreal Engine") == 0);
+    // 다름이 둘보다 적으면 내지 않는다.
+    CHECK(ScriptWarnings(checker, "ko", "Alpha channel", "α 채널") == 0);
+    CHECK(ScriptWarnings(checker, "ko", "ab", "αβ") == 1);
+    CHECK(MessageHas(checker, TranslatedTextIssue::ScriptMismatch, "(most in Grek) and 0 in Kore"));
+    // 다름이 맞음 이상이면 낸다(다른 문자 체계의 이름은 검수 끝으로 둔다).
+    CHECK(ScriptWarnings(checker, "ja", "Mr. Kim", "김철수さん") == 1);
+    CHECK(ScriptWarnings(checker, "ja", "Kim", "あい김철") == 1);
+    CHECK(ScriptWarnings(checker, "ja", "Kim", "あいう김철") == 0);
+
+    // 묶음: Jpan·Kore는 한자를, Hant·Hanb는 주음 부호를 받는다. Hrkt는 가나만이다.
+    CHECK(ScriptWarnings(checker, "zh-Hanb", "Bopomofo", "ㄅㄆㄇ注音") == 0);
+    CHECK(ScriptWarnings(checker, "ja-Hrkt", "Save", "保存") == 1);
+    CHECK(ScriptWarnings(checker, "ja-Hrkt", "Save", "ほぞん") == 0);
+    CHECK(ScriptWarnings(checker, "ja", "Save", "保存") == 0);
+    CHECK(ScriptWarnings(checker, "ko", "Save", "保存하기") == 0);
+    CHECK(ScriptWarnings(checker, "zh-TW", "Bopomofo", "ㄅㄆㄇ注音") == 0);
+    CHECK(ScriptWarnings(checker, "zh", "Bopomofo", "ㄅㄆㄇ") == 1);
+
+    // Latn 언어에 키릴 문자: 라틴은 맞음이다.
+    CHECK(ScriptWarnings(checker, "fr", Open, "Открыть файл") == 1);
+    CHECK(MessageHas(checker, TranslatedTextIssue::ScriptMismatch,
+                     "has 11 letters in other scripts (most in Cyrl) and 0 in Latn, the script of "
+                     "fr"));
+    CHECK(ScriptWarnings(checker, "fr", Open, "Ouvrir le файл") == 0);
+
+    // sr은 Cyrl이다(라틴 글은 가리지 못한다). sr-Latn은 적힌 Latn이다.
+    CHECK(ScriptWarnings(checker, "sr", Open, "Otvori datoteku") == 0);
+    CHECK(ScriptWarnings(checker, "sr-Latn", Open, "Отвори датотеку") == 1);
+
+    // 수가 같은 다른 문자 체계는 code byte 순 앞을 댄다.
+    CHECK(ScriptWarnings(checker, "ja", "ab", "αβаб") == 1);
+    CHECK(MessageHas(checker, TranslatedTextIssue::ScriptMismatch,
+                     "4 letters in other scripts (most in Cyrl)"));
+}
+
+TEST(TranslatedText_ScriptMismatchCountsOnlyLiteralText) {
+    TranslatedTextChecker checker;
+
+    // 인자 이름·selector는 세지 않고(맞음 0), case 본문은 센다.
+    CHECK(ScriptWarnings(checker, "fr", "{Count, plural, one {# file} other {# files}}",
+                         "{Count, plural, one {# Файл} many {# Файлов} other {# Файлы}}") == 1);
+    CHECK(ScriptWarnings(checker, "ja", "{Count, plural, other {# files}}",
+                         "{Count, plural, other {#개}}") == 0);
+    CHECK(ScriptWarnings(checker, "ja", "{Count, plural, other {# files}}",
+                         "{Count, plural, other {#개 파일}}") == 1);
+    // 태그 이름도 세지 않는다(strong 6글자가 맞음이었다면 내지 않았다).
+    CHECK(ScriptWarnings(checker, "fr", "<strong>File</>", "<strong>Фай</>") == 1);
+
+    // 검수 끝 항목은 내지 않는다.
+    const TranslatedTextSource open{"Open file", {}, 0};
+    REQUIRE(checker.Check(open, "파일 열기", MakeCulture("ja"), true));
+    CHECK(checker.Findings().IsEmpty());
+
+    // 문법 오류 번역문은 하지 않는다.
+    CheckIn(checker, "ja", "{Count, plural, other {# files}}", "{Count, plural, other {파일 열기}");
+    REQUIRE(checker.Findings().Size() == 1);
+    CHECK(checker.Findings()[0].issue == TranslatedTextIssue::PatternSyntax);
+
+    // likely subtags 표에 없는 언어, Script 값이 아닌 변형 code, 세지 않는 Zyyy는 기대를 모른다.
+    CHECK(ScriptWarnings(checker, "xx", "Open file", "파일 열기") == 0);
+    CHECK(ScriptWarnings(checker, "de-Latf", "Open file", "Открыть файл") == 0);
+    CHECK(ScriptWarnings(checker, "en-Zyyy", "Open file", "Открыть файл") == 0);
+
+    // 확장형이 길이 한도를 넘으면 그 오류다(64 byte 태그).
+    auto longTag = checker.Check(open, "Datei",
+                                 MakeCulture("de-0123456-aaaaaaaa-bbbbbbbb-"
+                                             "cccccccc-dddddddd-eeeeeeee-ffffffff"),
+                                 false);
+    REQUIRE(!longTag);
+    CHECK(longTag.Error() == ErrorCode::CapacityExceeded);
+
+    // 빈 culture와 pseudo culture는 번역 언어가 아니다(plural이 없어도).
+    auto empty = checker.Check(open, "파일 열기", CultureTag(), false);
+    REQUIRE(!empty);
+    CHECK(empty.Error() == ErrorCode::InvalidArgument);
+    // 앞 Check의 발견이 남아 있어도 실패하면 비운다.
+    CHECK(ScriptWarnings(checker, "ja", "Open file", "파일 열기") == 1);
+    auto pseudo = checker.Check(open, "Open file", MakeCulture("en-XA"), false);
+    REQUIRE(!pseudo);
+    CHECK(pseudo.Error() == ErrorCode::InvalidArgument);
+    CHECK(checker.Findings().IsEmpty());
+}
+
 } // namespace translated_text_check_tests_file

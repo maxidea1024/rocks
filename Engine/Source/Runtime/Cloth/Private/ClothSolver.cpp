@@ -1,0 +1,379 @@
+#include <Cloth/ClothSolver.h>
+
+#include <Base/NumericLimits.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
+
+#include "ClothSolverInternal.h"
+
+namespace rocks {
+
+namespace {
+
+// usedBoneIndices가 모두 frame.boneMatrices 안을 가리키는지 본다(9.2.8절 — 길이 ≤ 최대 번호는
+// InvalidArgument).
+Result<void> ValidateClothBoneMatrices(const ClothingData& data,
+                                       const ClothSolverFrame& frame) noexcept {
+    for (const int32 bone : data.usedBoneIndices) {
+        if (bone < 0 || static_cast<usize>(bone) >= frame.boneMatrices.Size()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// AddCloth 실패 때 입자 배열을 더하기 전 길이로 되돌린다(줄이기는 실패하지 않는다).
+template <usize VectorCount, usize ScalarCount>
+void ShrinkClothArrays(Array<Vec3>* const (&vectors)[VectorCount],
+                       Array<float>* const (&scalars)[ScalarCount], usize base) noexcept {
+    for (Array<Vec3>* values : vectors) {
+        (void)values->TryResize(base);
+    }
+
+    for (Array<float>* values : scalars) {
+        (void)values->TryResize(base);
+    }
+}
+
+void SwapClothArrays(Array<Vec3>& a, Array<Vec3>& b) noexcept {
+    Array<Vec3> held = Move(a);
+    a = Move(b);
+    b = Move(held);
+}
+
+} // namespace
+
+ClothSolver::ClothSolver(Allocator& allocator) noexcept : allocator_(&allocator) {
+}
+
+ClothSolver::~ClothSolver() noexcept = default;
+
+Result<uint32> ClothSolver::AddCloth(const ClothingData& data,
+                                     const ClothSolverFrame& frame) noexcept {
+    if (data.lods.Size() == 0) {
+        return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto bones = ValidateClothBoneMatrices(data, frame); !bones) {
+        return Result<uint32>::Failure(bones.Error());
+    }
+
+    if (!state_) {
+        auto created = UniquePtr<ClothSolverState>::TryMake(*allocator_, *allocator_);
+        if (!created) {
+            return Result<uint32>::Failure(created.Error());
+        }
+
+        state_ = Move(created.Value());
+    }
+
+    ClothSolverState& state = *state_;
+    if (state.cloths.Size() >= NumericLimits<uint32>::Max()) {
+        return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 천 LOD마다 구간 길이와 sim 삼각형 목록을 먼저 만든다(실패하면 solver는 그대로다).
+    ClothSolverCloth cloth(*allocator_);
+    cloth.data = &data;
+    if (auto reserved = cloth.lods.TryReserve(data.lods.Size()); !reserved) {
+        return Result<uint32>::Failure(reserved.Error());
+    }
+
+    const usize base = state.x.Size();
+    usize total = base;
+    for (const ClothingLod& source : data.lods) {
+        auto emplaced = cloth.lods.TryEmplaceBack(*allocator_);
+        if (!emplaced) {
+            return Result<uint32>::Failure(emplaced.Error());
+        }
+
+        ClothSolverLod& lod = *emplaced.Value();
+        const usize count = source.simMesh.positions.Size();
+        if (count > NumericLimits<uint32>::Max() - total) {
+            return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        lod.count = static_cast<uint32>(count);
+        total += count;
+        if (auto built = cloth_solver::BuildSimTriangles(source.simMesh, lod.triangles); !built) {
+            return Result<uint32>::Failure(built.Error());
+        }
+    }
+
+    Array<Vec3>* const vectorArrays[] = {&state.x,
+                                         &state.v,
+                                         &state.p,
+                                         &state.animPositions,
+                                         &state.oldAnimPositions,
+                                         &state.interpolatedAnimPositions,
+                                         &state.animNormals,
+                                         &state.oldAnimNormals,
+                                         &state.interpolatedAnimNormals,
+                                         &state.animVelocities,
+                                         &state.normals};
+    Array<float>* const scalarArrays[] = {&state.m, &state.invM};
+    for (Array<Vec3>* values : vectorArrays) {
+        if (auto reserved = values->TryReserve(total); !reserved) {
+            return Result<uint32>::Failure(reserved.Error());
+        }
+    }
+
+    for (Array<float>* values : scalarArrays) {
+        if (auto reserved = values->TryReserve(total); !reserved) {
+            return Result<uint32>::Failure(reserved.Error());
+        }
+    }
+
+    if (auto reserved = state.cloths.TryReserve(state.cloths.Size() + 1); !reserved) {
+        return Result<uint32>::Failure(reserved.Error());
+    }
+
+    // 용량을 확보했으므로 아래 크기 늘리기·추가는 할당하지 않는다. 그래도 실패하면 줄여 되돌린다
+    // (줄이기는 실패하지 않는다).
+    Result<void> grown = Result<void>::Success();
+    for (Array<Vec3>* values : vectorArrays) {
+        if (grown) {
+            grown = values->TryResize(total);
+        }
+    }
+
+    for (Array<float>* values : scalarArrays) {
+        if (grown) {
+            grown = values->TryResize(total);
+        }
+    }
+
+    if (!grown) {
+        ShrinkClothArrays(vectorArrays, scalarArrays, base);
+        return Result<uint32>::Failure(grown.Error());
+    }
+
+    // 입자는 LOD 역순으로 더한다(UE FClothingSimulationCloth::Add — 9.2.4절 1).
+    usize offset = base;
+    for (usize index = cloth.lods.Size(); index > 0; --index) {
+        ClothSolverLod& lod = cloth.lods[index - 1];
+        const ClothSimMesh& mesh = data.lods[index - 1].simMesh;
+        lod.offset = static_cast<uint32>(offset);
+        offset += lod.count;
+        if (lod.count == 0) {
+            continue;
+        }
+
+        cloth_solver::SkinLod(data, mesh, frame,
+                              Span<Vec3>(state.animPositions.Data() + lod.offset, lod.count),
+                              Span<Vec3>(state.animNormals.Data() + lod.offset, lod.count));
+        cloth_solver::ResetStartPose(state, lod);
+        cloth_solver::ComputeLodNormals(state, lod);
+        cloth_solver::SetLodMass(state, lod, data.config, mesh);
+    }
+
+    // 구속은 모든 입자가 시작 pose·질량을 가진 뒤 LOD 순서로 만든다(9.4.3절). 실패하면 입자 배열을
+    // 되돌린다(구속은 버릴 cloth 안에 있다).
+    for (usize index = 0; index < cloth.lods.Size(); ++index) {
+        ClothSolverLod& lod = cloth.lods[index];
+        if (lod.count == 0) {
+            continue;
+        }
+
+        if (auto built = cloth_solver::BuildLodConstraints(state, lod, data.config,
+                                                           data.lods[index].simMesh, *allocator_);
+            !built) {
+            ShrinkClothArrays(vectorArrays, scalarArrays, base);
+            return Result<uint32>::Failure(built.Error());
+        }
+    }
+
+    const uint32 clothIndex = static_cast<uint32>(state.cloths.Size());
+    if (auto pushed = state.cloths.TryPushBack(Move(cloth)); !pushed) {
+        ShrinkClothArrays(vectorArrays, scalarArrays, base);
+        return Result<uint32>::Failure(pushed.Error());
+    }
+
+    return Result<uint32>::Success(clothIndex);
+}
+
+Result<void> ClothSolver::SetActiveLod(uint32 cloth, int32 lod) noexcept {
+    if (!state_ || cloth >= state_->cloths.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ClothSolverCloth& target = state_->cloths[cloth];
+    if (lod != ClothNoLod && (lod < 0 || static_cast<usize>(lod) >= target.lods.Size())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    target.activeLod = lod;
+    return Result<void>::Success();
+}
+
+Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
+    const float delta = frame.deltaTime;
+    if (!math::IsFinite(delta) || delta < 0.0f) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!state_) {
+        return Result<void>::Success();
+    }
+
+    ClothSolverState& state = *state_;
+    // 활성 천만 skin하므로 활성 천의 본만 본다(9.2.8절).
+    for (const ClothSolverCloth& cloth : state.cloths) {
+        if (cloth.activeLod == ClothNoLod) {
+            continue;
+        }
+
+        if (auto bones = ValidateClothBoneMatrices(*cloth.data, frame); !bones) {
+            return bones;
+        }
+    }
+
+    // 지난 skin 값을 보관한다(UE는 solver 배열 전체를 맞바꾼다 — 9.2.5절 1).
+    SwapClothArrays(state.oldAnimPositions, state.animPositions);
+    SwapClothArrays(state.oldAnimNormals, state.animNormals);
+
+    for (ClothSolverCloth& cloth : state.cloths) {
+        if (cloth.activeLod == ClothNoLod) {
+            cloth.steppedLod = ClothNoLod;
+            continue;
+        }
+
+        const usize lodIndex = static_cast<usize>(cloth.activeLod);
+        const ClothSolverLod& lod = cloth.lods[lodIndex];
+        cloth_solver::SkinLod(*cloth.data, cloth.data->lods[lodIndex].simMesh, frame,
+                              Span<Vec3>(state.animPositions.Data() + lod.offset, lod.count),
+                              Span<Vec3>(state.animNormals.Data() + lod.offset, lod.count));
+        // LOD가 바뀌면(없음 → L 포함) 이번 skin으로 reset한다. reset이 oldAnim도 이번 skin으로
+        // 놓는다. L → M 전환 자료로 얹기(WrapDeformLOD)는 CX4다.
+        if (cloth.activeLod != cloth.steppedLod) {
+            cloth_solver::ResetStartPose(state, lod);
+        }
+
+        cloth.steppedLod = cloth.activeLod;
+        cloth.gravity = cloth_solver::ClothGravity(cloth.data->config, frame);
+    }
+
+    state.lastIterationCount = 0;
+    state.lastSubstepCount = 0;
+    if (delta > 0.0f && state.cloths.Size() != 0) {
+        for (const ClothSolverCloth& cloth : state.cloths) {
+            if (cloth.activeLod != ClothNoLod) {
+                cloth_solver::PreSimulation(state, cloth.lods[static_cast<usize>(cloth.activeLod)],
+                                            delta);
+            }
+        }
+
+        // 반복·substep 수는 천 0의 공유 설정이다(모든 천에서 같다 — 7.4절).
+        const ClothSharedConfig& shared = state.cloths[0].data->sharedConfig;
+        const uint32 substepCount = cloth_solver::SubstepCount(shared);
+        const uint32 iterationCount =
+            cloth_solver::IterationCount(shared, delta, frame.timeDependentIterations);
+        const float substepDelta = delta / static_cast<float>(substepCount);
+        for (uint32 substep = 0; substep < substepCount; ++substep) {
+            float alpha = static_cast<float>(substep + 1) / static_cast<float>(substepCount);
+            alpha = alpha < 0.0f ? 0.0f : (alpha < 1.0f ? alpha : 1.0f);
+            for (ClothSolverCloth& cloth : state.cloths) {
+                if (cloth.activeLod == ClothNoLod) {
+                    continue;
+                }
+
+                ClothSolverLod& lod = cloth.lods[static_cast<usize>(cloth.activeLod)];
+                cloth_solver::InterpolateAnimation(state, lod, alpha);
+                cloth_solver::AdvanceOneTimeStep(state, cloth, lod, substepDelta, iterationCount);
+            }
+        }
+
+        state.lastIterationCount = iterationCount;
+        state.lastSubstepCount = substepCount;
+    }
+
+    for (const ClothSolverCloth& cloth : state.cloths) {
+        if (cloth.activeLod != ClothNoLod) {
+            cloth_solver::ComputeLodNormals(state, cloth.lods[static_cast<usize>(cloth.activeLod)]);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+uint32 ClothSolver::ClothCount() const noexcept {
+    return state_ ? static_cast<uint32>(state_->cloths.Size()) : 0;
+}
+
+int32 ClothSolver::ActiveLod(uint32 cloth) const noexcept {
+    if (!state_ || cloth >= state_->cloths.Size()) {
+        return ClothNoLod;
+    }
+
+    return state_->cloths[cloth].activeLod;
+}
+
+Span<const Vec3> ClothSolver::Positions(uint32 cloth) const noexcept {
+    const int32 lodIndex = ActiveLod(cloth);
+    if (lodIndex == ClothNoLod) {
+        return {};
+    }
+
+    const ClothSolverLod& lod = state_->cloths[cloth].lods[static_cast<usize>(lodIndex)];
+    return Span<const Vec3>(state_->x.Data() + lod.offset, lod.count);
+}
+
+Span<const Vec3> ClothSolver::Normals(uint32 cloth) const noexcept {
+    const int32 lodIndex = ActiveLod(cloth);
+    if (lodIndex == ClothNoLod) {
+        return {};
+    }
+
+    const ClothSolverLod& lod = state_->cloths[cloth].lods[static_cast<usize>(lodIndex)];
+    return Span<const Vec3>(state_->normals.Data() + lod.offset, lod.count);
+}
+
+Span<const float> ClothSolver::Masses(uint32 cloth) const noexcept {
+    const int32 lodIndex = ActiveLod(cloth);
+    if (lodIndex == ClothNoLod) {
+        return {};
+    }
+
+    const ClothSolverLod& lod = state_->cloths[cloth].lods[static_cast<usize>(lodIndex)];
+    return Span<const float>(state_->m.Data() + lod.offset, lod.count);
+}
+
+Span<const float> ClothSolver::InverseMasses(uint32 cloth) const noexcept {
+    const int32 lodIndex = ActiveLod(cloth);
+    if (lodIndex == ClothNoLod) {
+        return {};
+    }
+
+    const ClothSolverLod& lod = state_->cloths[cloth].lods[static_cast<usize>(lodIndex)];
+    return Span<const float>(state_->invM.Data() + lod.offset, lod.count);
+}
+
+uint32 ClothSolver::KinematicParticleCount(uint32 cloth) const noexcept {
+    const int32 lodIndex = ActiveLod(cloth);
+    if (lodIndex == ClothNoLod) {
+        return 0;
+    }
+
+    return state_->cloths[cloth].lods[static_cast<usize>(lodIndex)].kinematicCount;
+}
+
+uint32 ClothSolver::DynamicParticleCount(uint32 cloth) const noexcept {
+    const int32 lodIndex = ActiveLod(cloth);
+    if (lodIndex == ClothNoLod) {
+        return 0;
+    }
+
+    const ClothSolverLod& lod = state_->cloths[cloth].lods[static_cast<usize>(lodIndex)];
+    return lod.count - lod.kinematicCount;
+}
+
+uint32 ClothSolver::LastIterationCount() const noexcept {
+    return state_ ? state_->lastIterationCount : 0;
+}
+
+uint32 ClothSolver::LastSubstepCount() const noexcept {
+    return state_ ? state_->lastSubstepCount : 0;
+}
+
+} // namespace rocks

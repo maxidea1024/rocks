@@ -28,8 +28,8 @@ struct ChildOrder {
 // 버리고 hold를 놓는다.
 struct SubtreeEntry {
     explicit SubtreeEntry(Allocator& allocator) noexcept
-        : nodes(allocator), snapshot(allocator), imports(allocator), strongImports(allocator),
-          pins(allocator), orders(allocator), orderedChildren(allocator) {
+        : nodes(allocator), snapshot(allocator), nativeData(allocator), imports(allocator),
+          strongImports(allocator), pins(allocator), orders(allocator), orderedChildren(allocator) {
     }
 
     ObjectHandle root{};
@@ -40,6 +40,9 @@ struct SubtreeEntry {
     // CollectSubtree(root) 목록이다(스냅샷 노드·hold 순서).
     Array<ObjectHandle> nodes;
     Array<uint8> snapshot;
+    // 리플렉션 밖 데이터의 부가 byte 블록이다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.6절
+    // NP1 — 형 hook 짝, nodes 순서. hook 있는 노드가 없으면 비었다).
+    Array<uint8> nativeData;
     Array<ObjectHandle> imports;
     // imports 중 강한 것이다(덮던 단계를 버린 뒤 다시 고정 — RefreshPins).
     Array<ObjectHandle> strongImports;
@@ -137,7 +140,7 @@ private:
     // entry의 노드 목록·Level·위치를 지금 상태에서 구한다. 루트가 기록 밖에서 없어졌으면 lost로
     // 표시하고(Warning) 성공이다.
     Result<void> Describe(SubtreeEntry& entry) noexcept;
-    // entry를 17.5절 설정으로 찍는다.
+    // entry를 17.5절 설정으로 찍는다(리플렉션 graph 뒤 부가 byte 블록 — 40.6절 3).
     Result<void> Snapshot(SubtreeEntry& entry) noexcept;
     // entry 노드의 자식 순서를 남긴다(스냅샷과 같은 때). 오류: 할당 실패.
     Result<void> CaptureOrders(SubtreeEntry& entry) noexcept;

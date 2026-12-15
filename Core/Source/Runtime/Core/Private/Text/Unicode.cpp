@@ -33,6 +33,17 @@ uint32 PropertyRecord(char32_t point) noexcept {
     return tables::PropertyRecords[tables::PropertyBlocks[block * 256u + (point & 0xFFu)]];
 }
 
+// 레코드의 Script 색인은 생성 표의 ScriptShift·ScriptMask 자리다. code 표는 4 byte씩 이었고 끝에
+// 문자열 NUL 하나가 있다.
+static_assert(tables::ScriptCodeCount <= tables::ScriptMask + 1);
+static_assert(sizeof(tables::ScriptCodes) ==
+              tables::ScriptCodeCount * tables::ScriptCodeLength + 1);
+
+StringView UnicodeScriptAt(usize index) noexcept {
+    return StringView(tables::ScriptCodes + index * tables::ScriptCodeLength,
+                      tables::ScriptCodeLength);
+}
+
 uint32 CombiningClassOf(char32_t point) noexcept {
     return PropertyRecord(point) & 0xFFu;
 }
@@ -362,6 +373,40 @@ uint8 GetCanonicalCombiningClass(char32_t codePoint) noexcept {
 
 bool IsDefaultIgnorable(char32_t codePoint) noexcept {
     return ((PropertyRecord(codePoint) >> 16) & 1u) != 0;
+}
+
+StringView GetScript(char32_t codePoint) noexcept {
+    const usize index = (PropertyRecord(codePoint) >> tables::ScriptShift) & tables::ScriptMask;
+    return UnicodeScriptAt(index);
+}
+
+bool IsScriptCode(StringView code) noexcept {
+    if (code.ByteCount() != tables::ScriptCodeLength) {
+        return false;
+    }
+
+    // 색인 0(Zzzz) 뒤는 byte 순이다.
+    if (code == UnicodeScriptAt(0)) {
+        return true;
+    }
+
+    usize low = 1;
+    usize high = tables::ScriptCodeCount;
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        const int compared = StringView::CompareBytes(UnicodeScriptAt(middle), code);
+        if (compared == 0) {
+            return true;
+        }
+
+        if (compared < 0) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return false;
 }
 
 char32_t SimpleCaseFold(char32_t codePoint) noexcept {
