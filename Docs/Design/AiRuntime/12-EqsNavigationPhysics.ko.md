@@ -165,6 +165,7 @@ UE는 brush 충돌(physics)로 재고 Rocks는 형상 거리다(EngineRuntime 28
 | 8 | 여러 높이 투영이 off-mesh link 다각형에도 점을 낸다 | 지면 다각형만 | UE도 2차원 확인(ensure)에 걸리는 점이다(Navigation ND53) |
 | 9 | Project 시험이 투영 항목을 iterator와 같이 0부터 센다(시간 조각 둘째 단계부터 어긋남) | item 번호로 찾는다 | UE 결함 |
 | 10 | 물리 도우미가 profile 찾기 실패를 보지 않는다(초기화 안 된 채널) | Error 뒤 hit 없음 | 정의되지 않은 동작, 조용한 실패 금지 |
+| 11 | Volume 시험 비용은 생성자 Medium, 편집 hook에서만 context 유무로 바뀐다(편집 안 한 에셋은 Medium) | 만들 때 context가 없으면 High | 편집 hook에 기대지 않는 같은 뜻 |
 
 차이 2·5·9·10은 UE 결함을 따르지 않는 선택이다(AID78 — 결함이 분명하고 UE 주석·뜻이 수정 쪽이다).
 
@@ -217,4 +218,11 @@ AI8b2(Ai `Tests/EqsPhysicsTests.cpp`, 물리 바닥·벽 장면):
 - **만들기 검사**: `EnvQueryBuildContext::CheckDerivedClass(type, base, field)`를 더했다(Volume 형식). PerceivedActors `allowedActorClass`는 `CheckActorClass`다.
 - **World `Volume`**: `VolumeBounds()`·`EncompassesPoint(point, sphereRadius, outDistance)`(`World/Private/Volume.cpp` — 뿌리 `ShapeComponent`, 형상 없음 Warning은 Actor마다 한 번).
 - **시험**(`Ai/Tests/EqsPhysicsTests.cpp` 6개): 물리 장면은 `PhysicsWorldSubsystem`과 Static·Visibility/WorldStatic Block 상자, 질의 전 3 frame. Eqs_GeometryProjection(투영·offset·Discard·모르는 profile Error·Project Keep), Eqs_OnCircleGeometryTrace(Line·Sphere), Eqs_TraceTest(모양 넷 × 방향 둘, 높이 offset, 모르는 profile), Eqs_OverlapTest(모양 셋, shapeOffset), Eqs_VolumeTest(45도 PhysicsVolume — bounds만·형상, Volume 없음 세 조합), Eqs_PerceivedActors(hearing 소음 Pawn 둘 — 전체·반경·감각 이름·모르는 감각·Pawn querier·클래스·listener 아님).
-- 미룬 시험: PathingGrid context 둘·Project 시간 조각은 정한 시계 시간 조각 장면과 함께 AI8c 전에 더한다(이 단계의 남은 일).
+- 미룬 시험: PathingGrid context 둘·Project 시간 조각은 정한 시계 시간 조각 장면과 함께 AI8c 전에 더한다(12.14절에서 더했다).
+
+### 12.14 AI8b2 리뷰 반영(개정 53)
+
+- **World `Volume`**: `VolumeBounds()`도 형상이 없으면 Actor마다 한 번 Warning이다(같은 표지 — bounds만 보는 Volume 시험이 조용히 Volume을 빼지 않게). `EncompassesPoint`는 거리 오류면 `outDistance`에 −1을 쓴다(UE).
+- **시험 보강**: `Eqs_OnCircleOverLedges`(navmesh 장면 + 물리 벽 — nav 통과 점 먼저, 물리로 열린 후보는 끝점·막힌 자리 높이, 벽 앞 후보), `Eqs_OnCircleIgnoresContextActors`(충돌 상자 querier — 무시 끄면 Sphere trace가 시작에서 막힘), `Eqs_TraceShapesUseExtents`(벽 옆을 지나는 trace로 Sphere x·Capsule x·Box y가 결과를 바꿈), `Eqs_OverlapAnyAndQuerier`(겹침 응답 상자 Any/Blocking, querier 상자 skipOverlapQuerier), `Eqs_VolumeFromContext`(context Actor 원천), PerceivedActors 클래스 양성(Pawn)·더한 차례 handle 순, Geometry 투영 개수·높이(Box는 extentX를 10으로 — ProjectedPoints 기본 0이면 Rocks WorldCollision은 거의 0 형상을 선 trace로 다룬다), 닿지 않는 item의 시험 값(강제 Failed의 `EnvQuerySkippedItemValue`), `Eqs_PathingGridTwoContexts`(context 둘 교집합), `Eqs_ProjectTestTimeSliced`(단계 시간 1.5초·시계 1초 — 둘째 단계 item이 자기 결과).
+- **시험 환경**: navmesh 시험 장면은 `PhysicsWorldSubsystem`도 둔다. 시험 World의 collision profile 표가 비어 NavMeshBoundsVolume의 NoCollision profile이 풀리지 않으므로 시험이 bounds 상자 충돌을 직접 끈다(실제 프로젝트는 profile 표로 끈다).
+- 아는 profile의 GeometryByProfile 성공 경로는 시험 World profile 표가 비어 시험하지 않는다(모르는 profile Error만).
