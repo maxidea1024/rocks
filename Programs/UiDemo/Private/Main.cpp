@@ -16,6 +16,7 @@
 #include "GameHud.h"
 #include "BoxShadowSelfTest.h"
 #include "LineSelfTest.h"
+#include "PixelCheck/PixelCheck.h"
 #include "ToolFontSelfTest.h"
 #include "AssetBrushSelfTest.h"
 #include "UiMaterialSelfTest.h"
@@ -138,6 +139,14 @@ constexpr StringView SnapshotHeightArgument = "--snapshot-height=";
 constexpr StringView InlineLaneArgument = "--lane=inline";
 // 창마다 단계별 프레임 시간을 로그로 남긴다(Docs/Design/UiToolkit 19.5절 — 진단용).
 constexpr StringView FrameStatsArgument = "--frame-stats";
+// 픽셀 비교 장면을 그려 기준 PNG와 대조한다(Docs/Design/UiToolkit 49.4절 UO3a). 오프스크린
+// 소프트웨어 장치(WARP·lavapipe)로 돈다.
+constexpr StringView PixelCheckArgument = "--pixel-check";
+// --pixel-check가 비교 대신 기준 PNG를 쓴다(D3D11 WARP·Thread lane에서 쓰고 눈으로 확인한다).
+constexpr StringView WriteReferenceArgument = "--write-reference";
+// 픽셀 비교 로그·출력 이름의 lane 이름이다.
+constexpr StringView ThreadLaneName = "Thread";
+constexpr StringView InlineLaneName = "Inline";
 constexpr uint32 MaxSnapshotHeight = 8192;
 // 탭 캡처 밀도다(compact·default·comfortable — Docs/Design/UiToolkit 42.7절 UWS5).
 constexpr StringView DensityArgument = "--density=";
@@ -300,6 +309,8 @@ int Run(launch::ApplicationContext& context) noexcept {
     bool surfaceTest = false;
     bool inlineLane = false;
     bool frameStats = false;
+    bool pixelCheck = false;
+    bool writeReference = false;
     bool webImagesPriorityTest = false;
     StringView startTab;
     StringView galleryContent;
@@ -397,6 +408,14 @@ int Run(launch::ApplicationContext& context) noexcept {
             frameStats = true;
         }
 
+        if (argument == PixelCheckArgument) {
+            pixelCheck = true;
+        }
+
+        if (argument == WriteReferenceArgument) {
+            writeReference = true;
+        }
+
         if (argument.StartsWith(SnapshotHeightArgument)) {
             auto height = TryParseUInt32(
                 argument.SliceBytes(SnapshotHeightArgument.ByteCount(),
@@ -412,8 +431,14 @@ int Run(launch::ApplicationContext& context) noexcept {
 
     // 공급자를 걸지 않은 창이 쓰는 프로세스 기본 해석 문맥 공급자다(Docs/Design/Localization 8.3절
     // "호스트 연결"·9.2b절). 범위는 서비스보다 먼저 닫힌다.
-    const bool unattended = selfTest || snapshot || surfaceTest || webImagesPriorityTest ||
-                            !webImageTestUrl.IsEmpty() || !webImagesGalleryTestUrl.IsEmpty();
+    if (writeReference && !pixelCheck) {
+        Log::Error(LogUiDemo, "--write-reference needs --pixel-check");
+        return StartArgumentExitCode;
+    }
+
+    const bool unattended = selfTest || snapshot || surfaceTest || pixelCheck ||
+                            webImagesPriorityTest || !webImageTestUrl.IsEmpty() ||
+                            !webImagesGalleryTestUrl.IsEmpty();
     auto textService = StartDemoTextService(context.Arguments(), unattended);
     if (!textService) {
         return TextServiceExitCode;
@@ -447,8 +472,8 @@ int Run(launch::ApplicationContext& context) noexcept {
         }
     };
 
-    const bool offscreen = snapshot || selfTest || surfaceTest || !webImageTestUrl.IsEmpty() ||
-                           !webImagesGalleryTestUrl.IsEmpty();
+    const bool offscreen = snapshot || selfTest || surfaceTest || pixelCheck ||
+                           !webImageTestUrl.IsEmpty() || !webImagesGalleryTestUrl.IsEmpty();
     if (!offscreen) {
         (void)platform::EnableHighDpiAwareness();
     }
@@ -642,6 +667,16 @@ int Run(launch::ApplicationContext& context) noexcept {
     if (auto registered = RegisterDemoIcons(icons); !registered) {
         Log::Error(LogUiDemo, "UI icons could not be registered ({Error})", registered.Error());
         return 11;
+    }
+
+    // 픽셀 비교(UV6 — Docs/Design/UiToolkit 49.4절 UO3a)는 글꼴·아이콘만 쓰고 갤러리를 만들지
+    // 않는다.
+    if (pixelCheck) {
+        const PixelCheckOptions options{
+            .writeReference = writeReference,
+            .backend = StringView(graphics::BackendName(created.Value()->Info().backend)),
+            .lane = inlineLane ? InlineLaneName : ThreadLaneName};
+        return RunPixelCheck(allocator, renderer, icons, font, options);
     }
 
     if (selfTest) {

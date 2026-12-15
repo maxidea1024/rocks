@@ -24,6 +24,10 @@ public:
     explicit Terrain(Allocator& allocator) noexcept;
     ~Terrain() noexcept override;
 
+    Terrain* AsTerrain() noexcept override {
+        return this;
+    }
+
 #if ROCKS_WITH_EDITOR_DATA
     // edit layer 하위 객체 목록이다(UE LandscapeEditLayers — 아래가 0번, 에디터 전용, 5.2절).
     // 조작은 TerrainTools TerrainEditLayerOps(TN2d)가 EditObjects로 한다.

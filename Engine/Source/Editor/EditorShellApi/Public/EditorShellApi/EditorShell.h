@@ -51,6 +51,15 @@ struct ShellProjectRebuild {
     StringView configuration{};
 };
 
+// 셸이 Tryout 설정 문맥 부트에 넣는 Session 층 대입 하나다(Docs/Design/ScriptRuntime/
+// 35-EI6f.ko.md 32.93절 f-D1 — 봉인 전에 들어가야 부팅 값도 보인다). target은 콘솔 설정 이름 또는
+// `<Branch>.<Section>.<필드 경로>`이고 value는 명령행 값 표기다(ConfigContext::AddAssignment). 예:
+// `{"script.program_file", "C:/Games/Cave/out/windows-caveeditor-debug/Sparks/..."}`.
+struct ShellSettingAssignment {
+    StringView target{};
+    StringView value{};
+};
+
 // 시작 레벨 명령줄 옵션 머리다(`--level=<논리 경로>` — 38장 STD204). 호스트가 값을
 // EditorShellArgs::startupLevel에 넣고, 다른 프로젝트로 다시 띄울 때는 뺀다(다른 프로젝트의
 // 경로다).
@@ -100,6 +109,10 @@ struct EditorShellArgs {
     // 연 프로젝트 이름(기술자 파일 이름 — 비면 엔진 전용)이다. 최근 목록과 "지금 프로젝트" 표지가
     // `<projectDirectory>/<projectName>.rocksproject`를 쓴다(30.4절 8 ST7c).
     StringView projectName{};
+    // 이 Strata의 빌드 구성 이름(Debug·Development·Release)이다. 셸이 프로젝트 Editor 타깃 출력의
+    // Sparks 프로그램 목록을 찾는 데 쓴다(ScriptRuntime 35장 32.93절 f-D1). 비면 Tryout은 Sparks
+    // 스크립트 없이 돈다.
+    StringView buildConfiguration{};
     // 다시 띄울 이 실행 파일의 절대 경로와 원래 인자(argv[1..] — Launch ProcessCommandLine)다. 다시
     // 빌드 뒤 다시 띄우기와 다른 프로젝트로 다시 띄우기가 쓰고, 경로로 SDK 빌드 도구도
     // 찾는다(30.4절 7·8). 비면 다시 띄우기가 꺼진다. 문자열·목록은 RunShell이 끝날 때까지 산다.
@@ -114,8 +127,12 @@ struct EditorShellArgs {
     // 부른다). 셸 부트와 같은 입력(엔진·프로젝트·플랫폼·사용자 층, 명령줄 `--set`)에
     // processDefault 거짓·hot reload 없음으로 settings를 세운다. 실패는 그 함수가 Error로 남기고
     // 거짓이다(셸은 Tryout을 시작하지 않고 알림을 띄운다). null이면(시험 호스트) Tryout은 자기 설정
-    // 문맥 없이 돈다. state는 bootTryoutState이고 RunShell이 끝날 때까지 산다.
-    bool (*bootTryoutSettings)(HostSettings& settings, void* state) noexcept = nullptr;
+    // 문맥 없이 돈다. state는 bootTryoutState이고 RunShell이 끝날 때까지 산다. assignments는 셸이
+    // 주는 Session 층 대입이다(ShellSettingAssignment — 명령줄 `--set` 앞에, 봉인 전에 넣는다;
+    // 부르는 동안만 산다). 넣지 못하면 Error 뒤 거짓이다.
+    bool (*bootTryoutSettings)(HostSettings& settings,
+                               Span<const ShellSettingAssignment> assignments,
+                               void* state) noexcept = nullptr;
     void* bootTryoutState = nullptr;
     // 호스트가 세운 번역 서비스다(Docs/Design/Localization 8.3절 — StartHostTextService). 호스트가
     // 소유하고 RunShell이 끝날 때까지 산다. 셸은 번역 파일 거부를 알림으로 보인다(LZ3f2). 없으면

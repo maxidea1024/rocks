@@ -125,6 +125,33 @@ struct TerrainSharedCopy {
     Name names[TerrainSharedPropertyCount]{};
 };
 
+// 표 순서의 덮어쓰기 표지 이름 토큰을 registry 이름 pool에서 찾는다. pool에 없는 이름(NotFound)은
+// 어느 region도 표시하지 않은 것이라 None으로 둔다. 그 밖의 실패는 표지를 읽을 수 없다는 뜻이라
+// Error 로그와 함께 돌려준다(표지를 무시하면 덮어쓴 값을 덮는다).
+Result<void> TerrainSharedLookupNames(ObjectRegistry& registry,
+                                      Name (&names)[TerrainSharedPropertyCount]) noexcept {
+    const NamePool* pool = registry.Names();
+    if (pool == nullptr) {
+        return Result<void>::Success();
+    }
+
+    for (usize index = 0; index < TerrainSharedPropertyCount; ++index) {
+        const StringView name = TerrainSharedPropertyTable[index].name;
+        auto found = pool->TryFind(name);
+        if (found) {
+            names[index] = found.Value();
+        } else if (found.Error() != ErrorCode::NotFound) {
+            Log::Error(terrain::LogTerrain,
+                       "Terrain shared properties were not copied: the override name '{Name}' "
+                       "could not be looked up: {Error}",
+                       name, ErrorCodeName(found.Error()));
+            return Result<void>::Failure(found.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 bool TerrainSharedIsOverridden(const TerrainRegion& region, Name name) noexcept {
     if (name == Name{}) {
         return false;
@@ -301,7 +328,10 @@ Result<EditOutcome> CopyTerrainSharedProperties(World& world, ObjectHandle terra
         return Result<EditOutcome>::Failure(reserved.Error());
     }
 
-    const NamePool* pool = registry.Names();
+    if (auto looked = TerrainSharedLookupNames(registry, copy.names); !looked) {
+        return Result<EditOutcome>::Failure(looked.Error());
+    }
+
     for (usize index = 0; index < TerrainSharedPropertyCount; ++index) {
         const StringView name = TerrainSharedPropertyTable[index].name;
         if (auto parsed = ParsePropertyPath(lease.Value(), name, paths[index]); !parsed) {
@@ -309,21 +339,6 @@ Result<EditOutcome> CopyTerrainSharedProperties(World& world, ObjectHandle terra
                        "Terrain shared property '{Name}' is not a field of the terrain region type",
                        name);
             return Result<EditOutcome>::Failure(parsed.Error());
-        }
-
-        // pool에 없는 이름(NotFound)은 어느 region도 표시하지 않은 것이다. 그 밖의 실패는 덮어쓰기
-        // 표지를 읽을 수 없다는 뜻이라 복사하지 않는다(표지를 무시하면 덮어쓴 값을 덮는다).
-        if (pool != nullptr) {
-            auto found = pool->TryFind(name);
-            if (found) {
-                copy.names[index] = found.Value();
-            } else if (found.Error() != ErrorCode::NotFound) {
-                Log::Error(terrain::LogTerrain,
-                           "Terrain shared properties were not copied: the override name '{Name}' "
-                           "could not be looked up: {Error}",
-                           name, ErrorCodeName(found.Error()));
-                return Result<EditOutcome>::Failure(found.Error());
-            }
         }
 
         if (auto added =
@@ -341,6 +356,59 @@ Result<EditOutcome> CopyTerrainSharedProperties(World& world, ObjectHandle terra
 #endif
 
 #if ROCKS_WITH_EDITOR_DATA
+namespace {
+
+// region transform 맞춤의 본체다(주인·region 값을 읽은 뒤 — 두 공개 함수가 같이 쓴다).
+Result<bool> TerrainSharedAlignPlacements(World& world, ObjectHandle terrain,
+                                          const TerrainSharedPlacement& owner, ObjectHandle region,
+                                          const TerrainSharedPlacement& proxy) noexcept {
+    auto ownerTransform = TerrainSharedRootTransform(world, owner.root);
+    auto regionTransform = TerrainSharedRootTransform(world, proxy.root);
+    if (!ownerTransform || !regionTransform) {
+        const ErrorCode error = !ownerTransform ? ownerTransform.Error() : regionTransform.Error();
+        if (error == ErrorCode::InvalidArgument) {
+            Log::Error(terrain::LogTerrain,
+                       "Terrain region '{Region}' (slot {RegionSlot}) cannot be aligned with "
+                       "terrain '{Terrain}' (slot {TerrainSlot}): a terrain actor root must not be "
+                       "attached to another component",
+                       TerrainSharedObjectName(world, region).View(), region.slot,
+                       TerrainSharedObjectName(world, terrain).View(), terrain.slot);
+        }
+
+        return Result<bool>::Failure(error);
+    }
+
+    const Transform& actorToWorld = ownerTransform.Value();
+    const IntVec2 offset{proxy.sectionBase.x - owner.sectionBase.x,
+                         proxy.sectionBase.y - owner.sectionBase.y};
+    const Vec3d local(static_cast<double>(offset.x), static_cast<double>(offset.y), 0.0);
+    const Transform expected(actorToWorld.rotation, actorToWorld.TransformPoint(local),
+                             actorToWorld.scale);
+    const Transform current = regionTransform.Value();
+    if (TerrainSharedSameTransform(current, expected)) {
+        return Result<bool>::Success(false);
+    }
+
+    auto moved = world.With<SceneComponent>(proxy.root, [&](SceneComponent& scene) noexcept {
+        return scene.SetRelativeTransform(expected);
+    });
+    if (!moved) {
+        return Result<bool>::Failure(moved.Error());
+    }
+
+    Log::Info(terrain::LogTerrain,
+              "Terrain region '{Region}' (slot {RegionSlot}) of terrain '{Terrain}' (slot "
+              "{TerrainSlot}) realigned to its section base: location ({OldX}, {OldY}, {OldZ}) -> "
+              "({NewX}, {NewY}, {NewZ})",
+              TerrainSharedObjectName(world, region).View(), region.slot,
+              TerrainSharedObjectName(world, terrain).View(), terrain.slot, current.translation.x,
+              current.translation.y, current.translation.z, expected.translation.x,
+              expected.translation.y, expected.translation.z);
+    return Result<bool>::Success(true);
+}
+
+} // namespace
+
 Result<bool> AlignTerrainRegionTransform(World& world, ObjectHandle terrain,
                                          ObjectHandle region) noexcept {
     auto owner = world.With<Terrain>(terrain, [](Terrain& value) noexcept {
@@ -357,50 +425,60 @@ Result<bool> AlignTerrainRegionTransform(World& world, ObjectHandle terrain,
         return Result<bool>::Failure(proxy.Error());
     }
 
-    auto ownerTransform = TerrainSharedRootTransform(world, owner.Value().root);
-    auto regionTransform = TerrainSharedRootTransform(world, proxy.Value().root);
-    if (!ownerTransform || !regionTransform) {
-        const ErrorCode error = !ownerTransform ? ownerTransform.Error() : regionTransform.Error();
-        if (error == ErrorCode::InvalidArgument) {
-            Log::Error(terrain::LogTerrain,
-                       "Terrain region '{Region}' (slot {RegionSlot}) cannot be aligned with "
-                       "terrain '{Terrain}' (slot {TerrainSlot}): a terrain actor root must not be "
-                       "attached to another component",
-                       TerrainSharedObjectName(world, region).View(), region.slot,
-                       TerrainSharedObjectName(world, terrain).View(), terrain.slot);
+    return TerrainSharedAlignPlacements(world, terrain, owner.Value(), region, proxy.Value());
+}
+
+Result<TerrainRegionSync> SyncTerrainRegionWithOwner(World& world, const Terrain& owner,
+                                                     TerrainRegion& region) noexcept {
+    ObjectRegistry& registry = world.Objects();
+    TerrainSharedCopy copy;
+    if (auto looked = TerrainSharedLookupNames(registry, copy.names); !looked) {
+        return Result<TerrainRegionSync>::Failure(looked.Error());
+    }
+
+    TerrainRegionSync sync;
+    Result<void> written = Result<void>::Success();
+    for (usize index = 0; index < TerrainSharedPropertyCount; ++index) {
+        const TerrainSharedPropertyOps& ops = TerrainSharedPropertyOpsTable[index];
+        if (!TerrainSharedCopies(copy, region, index) || ops.same(region, owner)) {
+            continue;
         }
 
-        return Result<bool>::Failure(error);
+        if (auto assigned = ops.assign(region, owner, registry.ObjectAllocator()); !assigned) {
+            written = Move(assigned);
+            break;
+        }
+
+        ++sync.copiedFields;
     }
 
-    const Transform& actorToWorld = ownerTransform.Value();
-    const IntVec2 offset{proxy.Value().sectionBase.x - owner.Value().sectionBase.x,
-                         proxy.Value().sectionBase.y - owner.Value().sectionBase.y};
-    const Vec3d local(static_cast<double>(offset.x), static_cast<double>(offset.y), 0.0);
-    const Transform expected(actorToWorld.rotation, actorToWorld.TransformPoint(local),
-                             actorToWorld.scale);
-    const Transform current = regionTransform.Value();
-    if (TerrainSharedSameTransform(current, expected)) {
-        return Result<bool>::Success(false);
+    // 쓴 값이 있으면 component 렌더 값을 다시 넣는다(편집 뒤 AfterEdit와 같은 일 — 직접 쓰기라
+    // hook이 불리지 않는다).
+    if (sync.copiedFields != 0) {
+        if (auto pushed = region.PushSharedRenderSettings(); !pushed) {
+            Log::Error(terrain::LogTerrain,
+                       "Terrain render settings could not be applied to the components of region "
+                       "'{Region}' (slot {RegionSlot}) after it was synchronized with its terrain: "
+                       "{Error}",
+                       TerrainSharedObjectName(world, region.Handle()).View(), region.Handle().slot,
+                       ErrorCodeName(pushed.Error()));
+        }
     }
 
-    auto moved =
-        world.With<SceneComponent>(proxy.Value().root, [&](SceneComponent& scene) noexcept {
-            return scene.SetRelativeTransform(expected);
-        });
+    if (!written) {
+        return Result<TerrainRegionSync>::Failure(written.Error());
+    }
+
+    const TerrainSharedPlacement ownerPlacement{owner.sectionBase, owner.SceneRootHandle()};
+    const TerrainSharedPlacement regionPlacement{region.sectionBase, region.SceneRootHandle()};
+    auto moved = TerrainSharedAlignPlacements(world, owner.Handle(), ownerPlacement,
+                                              region.Handle(), regionPlacement);
     if (!moved) {
-        return Result<bool>::Failure(moved.Error());
+        return Result<TerrainRegionSync>::Failure(moved.Error());
     }
 
-    Log::Info(terrain::LogTerrain,
-              "Terrain region '{Region}' (slot {RegionSlot}) of terrain '{Terrain}' (slot "
-              "{TerrainSlot}) realigned to its section base: location ({OldX}, {OldY}, {OldZ}) -> "
-              "({NewX}, {NewY}, {NewZ})",
-              TerrainSharedObjectName(world, region).View(), region.slot,
-              TerrainSharedObjectName(world, terrain).View(), terrain.slot, current.translation.x,
-              current.translation.y, current.translation.z, expected.translation.x,
-              expected.translation.y, expected.translation.z);
-    return Result<bool>::Success(true);
+    sync.moved = moved.Value();
+    return Result<TerrainRegionSync>::Success(sync);
 }
 #endif
 

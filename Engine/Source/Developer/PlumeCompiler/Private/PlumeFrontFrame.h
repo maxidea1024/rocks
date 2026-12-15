@@ -6,6 +6,7 @@
 #include <Core/Text/StringView.h>
 #include <NodeGraph/GraphDocument.h>
 #include <Plume/PlumeScriptContext.h>
+#include <Plume/PlumeScriptRole.h>
 
 // 단계 스크립트 번역기(PlumeScriptTranslator) 내부 자료다. 모듈 밖에 보이지 않는다.
 namespace rocks::plume_compiler_detail {
@@ -36,6 +37,9 @@ struct FrontFrame {
     // 틀 문맥이다(UE GetCurrentUsageContext — Script.Context·UsageSelect·쓰기 이름공간 규칙). 호출
     // 틀은 부른 틀 것이다.
     PlumeScriptContext context = PlumeScriptContext::Particle;
+    // 틀 역할이다(메시지 위치 — 06.12.11 PU4e5). 단계 틀은 요청 role, 이미터 틀은 EmitterRef 역할
+    // (EmitterSpawn·EmitterUpdate), 호출 틀은 부른 틀 것이다.
+    PlumeScriptRole role = PlumeScriptRole::Function;
     // 이미터 틀을 연 Plume.EmitterRef 노드(전역 노드 번호)다. 이미터 틀이 아니면 FrontNone이다.
     // 이미터 틀은 호출 틀이 아니다(caller는 FrontNone — 맵 뿌리·출력만 EmitterRef로 잇는다).
     uint32 emitterRef = FrontNone;

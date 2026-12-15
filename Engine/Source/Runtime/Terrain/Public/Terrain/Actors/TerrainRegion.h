@@ -28,6 +28,10 @@ public:
     explicit TerrainRegion(Allocator& allocator) noexcept;
     ~TerrainRegion() noexcept override;
 
+    TerrainRegion* AsRegion() noexcept override {
+        return this;
+    }
+
     // 주인 Terrain이다(UE LandscapeActorRef).
     ROCKS_PROPERTY(Edit, Category = "Terrain", DisplayName = "Terrain Actor",
                    Help = "The terrain this region belongs to.")

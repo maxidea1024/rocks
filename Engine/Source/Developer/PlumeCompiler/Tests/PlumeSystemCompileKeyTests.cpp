@@ -391,4 +391,28 @@ TEST(PlumeCompiler_CompileKeyBytesHoldTypesAndTables) {
     CHECK(KeyBytesHold(bytes, PlumeExecutionStateTypeName));
 }
 
+TEST(PlumeCompiler_CompileKeyNameFailures) {
+    // 요청 이름이 등록표 pool의 이름이 아니거나(다른 pool의 Name) 모르는 타입이면 빈 글로 쓰지 않고
+    // InvalidArgument다(빈 글이면 다른 입력이 같은 키가 된다).
+    ScriptEnv env;
+    ScriptEnv other;
+    SystemEmitterDoc emitterA(env);
+    KeyChains(emitterA);
+    SystemDoc system(env);
+    PlumeSystemCompileEmitter emitters[] = {emitterA.Entry(0, SystemEmitterA)};
+    system.trim = true;
+    const Name foreign[] = {other.Intern("Particles.Foreign")};
+    emitters[0].attributesToPreserve = foreign;
+    auto key = ComputePlumeSystemCompileKey(system.Request(env, emitters));
+    REQUIRE(!key);
+    CHECK(key.Error() == ErrorCode::InvalidArgument);
+    emitters[0].attributesToPreserve = Span<const Name>();
+
+    const PlumeUserParameterDecl users[] = {{env.Intern("User.Unknown"), PlumeTypeId()}};
+    system.userParameters = users;
+    key = ComputePlumeSystemCompileKey(system.Request(env, emitters));
+    REQUIRE(!key);
+    CHECK(key.Error() == ErrorCode::InvalidArgument);
+}
+
 } // namespace rocks::plume_compiler_test

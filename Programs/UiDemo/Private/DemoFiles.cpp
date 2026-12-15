@@ -91,4 +91,24 @@ Result<usize> RegisterDemoIcons(VectorImageAtlas& atlas) noexcept {
     return Result<usize>::Success(engineImages.Value() + registered.Value());
 }
 
+Result<void> RepositoryPath(StringView relative, String& out) noexcept {
+    char path[PathBytes] = {};
+    auto found = FindEngineDirectory(Span<char>(path, sizeof(path)));
+    if (!found) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    const Optional<usize> root = ParentLength(path, found.Value());
+    if (!root) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    const Optional<usize> joined = JoinPath(path, *root, relative);
+    if (!joined) {
+        return Result<void>::Failure(ErrorCode::Overflow);
+    }
+
+    return out.TryAssign(StringView(path, *joined));
+}
+
 } // namespace rocks::ui

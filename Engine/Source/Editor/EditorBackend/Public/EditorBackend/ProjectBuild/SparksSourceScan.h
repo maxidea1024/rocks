@@ -1,0 +1,50 @@
+#pragma once
+
+#include <Core/Result.h>
+#include <Core/Text/StringView.h>
+
+namespace rocks::platform {
+
+class FileSystem;
+
+} // namespace rocks::platform
+
+namespace rocks::editor {
+
+// Sparks 패키지 기술자 파일 이름과 원천 확장자다(ScriptRuntime 33장 d-D1).
+inline constexpr StringView SparksPackageFileName = "SparksPackage.json5";
+inline constexpr StringView SparksSourceExtension = ".spark";
+// 훑는 경로의 byte 상한(NUL 포함)이다.
+inline constexpr usize SparksSourceScanPathBytes = 4096;
+
+// 프로젝트 Sparks 원천 훑기 결과다(Docs/Design/ScriptRuntime/35-EI6f.ko.md 32.93절 f-D1 — 목록
+// 없음·오래됨 판정).
+struct SparksSourceScan {
+    // `SparksPackage.json5` 파일 수다(0이면 Sparks 패키지 없는 프로젝트).
+    uint32 packages = 0;
+    // `.spark` 파일 수다.
+    uint32 sources = 0;
+    // 위 두 종류 파일의 가장 늦은 수정 시각이다(platform FileInfo::modifiedTicks 단위 — 없으면 0).
+    int64 newestModifiedTicks = 0;
+};
+
+// 프로젝트 기준 상대 경로(구분자 '/'·'\\')가 Sparks 원천 훑기·감시에서 빠지는지다(Rocks.Build
+// GameProjectLayout.IsExcluded와 같은 규칙): 어느 깊이든 점으로 시작하는 폴더 이름(한 글자 "."
+// 제외) 아래, 최상위 `out`·`Saved`·`Intermediate`(ASCII 대소문자 무시) 아래와 그 폴더 자신이다.
+// directory는 relative의 마지막 성분이 폴더인지다(파일 이름의 점은 보지 않는다).
+ROCKS_EDITORBACKEND_API bool IsSparksExcludedPath(StringView relative, bool directory) noexcept;
+
+// projectDirectory 아래를 훑어 out을 채운다. 빠지는 경로(IsSparksExcludedPath)와 링크(symlink·
+// junction — 도구도 따라가지 않는다)로는 내려가지 않는다. 할당하지 않는다(경로 칸 하나).
+// 오류: 빈 경로 InvalidArgument, 경로가 SparksSourceScanPathBytes를 넘으면 CapacityExceeded,
+// 폴더 열거 실패는 그 FileStatus의 오류(projectDirectory가 없으면 NotFound). 실패하면 out은 0이다.
+//
+// 사용 예(Tryout 시작):
+//   SparksSourceScan scan;
+//   if (auto scanned = ScanSparksSources(platform::PhysicalFileSystem(), project, scan); !scanned)
+//   { ... }
+ROCKS_EDITORBACKEND_API Result<void> ScanSparksSources(platform::FileSystem& files,
+                                                       StringView projectDirectory,
+                                                       SparksSourceScan& out) noexcept;
+
+} // namespace rocks::editor

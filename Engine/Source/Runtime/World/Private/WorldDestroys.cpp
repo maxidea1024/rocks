@@ -197,6 +197,16 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
         (void)called;
     }
 
+    // Component 등록 해제 hook(17.8절 — UE UnregisterAllComponents의 Super 전 부분). 등록 hook을
+    // 받은 Actor만.
+    record = FindActorRecord(actor);
+    if (record != nullptr && record->componentsRegistered) {
+        record->componentsRegistered = false;
+        auto unregisteringHook = With<Actor>(
+            actor, [](Actor& value) noexcept { value.OnFrameworkComponentsUnregistering(); });
+        (void)unregisteringHook;
+    }
+
     // 3) Component 등록 해제·회수 요청(역순). 파괴 대기 Actor에는 Component를 추가할 수 없으므로
     // 목록은
     //    더 늘지 않는다. 간선은 끝에 한 번에 비운다.

@@ -1,0 +1,212 @@
+#include <Core/FileError.h>
+#include <EditorBackend/ProjectBuild/SparksSourceScan.h>
+#include <Platform/File.h>
+
+namespace rocks::editor {
+namespace {
+
+// 최상위에서 빼는 폴더 이름이다(Rocks.Build GameProjectLayout.ExcludedTopDirectories).
+constexpr StringView ExcludedTopDirectories[] = {"out", "Saved", "Intermediate"};
+constexpr usize ExcludedTopDirectoryCount =
+    sizeof(ExcludedTopDirectories) / sizeof(ExcludedTopDirectories[0]);
+
+bool IsSeparator(char value) noexcept {
+    return value == '/' || value == '\\';
+}
+
+bool IsDotFolder(StringView name) noexcept {
+    return name.ByteCount() > 1 && name.Data()[0] == '.';
+}
+
+bool IsExcludedTop(StringView name) noexcept {
+    for (usize at = 0; at < ExcludedTopDirectoryCount; ++at) {
+        if (EqualsIgnoringAsciiCase(name, ExcludedTopDirectories[at])) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 훑기 상태다(경로 칸 하나를 깊이마다 늘였다 줄인다).
+struct ScanState {
+    platform::FileSystem* files = nullptr;
+    char path[SparksSourceScanPathBytes]{};
+    usize pathBytes = 0;
+    // 지금 폴더의 깊이다(프로젝트 폴더 = 0).
+    uint32 depth = 0;
+    SparksSourceScan* out = nullptr;
+    // 내려간 폴더에서 난 오류다(Descend가 열거를 멈출 때 둔다).
+    ErrorCode error = ErrorCode::None;
+};
+
+Result<void> ScanFolder(ScanState& state) noexcept;
+
+struct FolderVisit {
+    ScanState* state = nullptr;
+    // 이 폴더에서 본 하위 폴더 수다(두 번째 열거에서 차례로 내려간다).
+    uint32 folders = 0;
+};
+
+void NoteFile(ScanState& state, StringView name, const platform::FileInfo& info) noexcept {
+    const bool package = EqualsIgnoringAsciiCase(name, SparksPackageFileName);
+    const bool source = name.EndsWith(SparksSourceExtension);
+    if (!package && !source) {
+        return;
+    }
+
+    if (package) {
+        ++state.out->packages;
+    } else {
+        ++state.out->sources;
+    }
+
+    if (info.modifiedTicks > state.out->newestModifiedTicks) {
+        state.out->newestModifiedTicks = info.modifiedTicks;
+    }
+}
+
+// 폴더 하나의 항목을 본다: 파일은 센다. 하위 폴더는 Descend가 따로 내려간다.
+bool VisitFiles(const platform::DirectoryEntry& entry, void* context) noexcept {
+    auto& visit = *static_cast<FolderVisit*>(context);
+    const StringView name(entry.name, entry.nameBytes);
+    if (entry.info.isLink) {
+        return true;
+    }
+
+    if (entry.info.type == platform::FileType::Directory) {
+        ++visit.folders;
+        return true;
+    }
+
+    if (entry.info.type == platform::FileType::File) {
+        NoteFile(*visit.state, name, entry.info);
+    }
+
+    return true;
+}
+
+// 하위 폴더 하나에 내려간다(빠지는 폴더·링크는 건너뛴다).
+bool Descend(const platform::DirectoryEntry& entry, void* context) noexcept {
+    auto& state = *static_cast<ScanState*>(context);
+    const StringView name(entry.name, entry.nameBytes);
+    if (entry.info.isLink || entry.info.type != platform::FileType::Directory ||
+        IsDotFolder(name) || (state.depth == 0 && IsExcludedTop(name))) {
+        return true;
+    }
+
+    const usize saved = state.pathBytes;
+    if (saved + 1 + name.ByteCount() + 1 > sizeof(state.path)) {
+        state.error = ErrorCode::CapacityExceeded;
+        return false;
+    }
+
+    state.path[state.pathBytes++] = '/';
+    for (usize at = 0; at < name.ByteCount(); ++at) {
+        state.path[state.pathBytes++] = name.Data()[at];
+    }
+
+    state.path[state.pathBytes] = '\0';
+    ++state.depth;
+    auto scanned = ScanFolder(state);
+    --state.depth;
+    state.pathBytes = saved;
+    state.path[state.pathBytes] = '\0';
+    if (!scanned) {
+        state.error = scanned.Error();
+        return false;
+    }
+
+    return true;
+}
+
+Result<void> ScanFolder(ScanState& state) noexcept {
+    FolderVisit visit{.state = &state};
+    if (const platform::FileStatus listed =
+            state.files->EnumerateDirectory(state.path, state.pathBytes, &VisitFiles, &visit);
+        !listed) {
+        return Result<void>::Failure(FileErrorCode(listed));
+    }
+
+    if (visit.folders == 0) {
+        return Result<void>::Success();
+    }
+
+    // 하위 폴더는 둘째 열거에서 내려간다. 열거 중 재귀는 OS 핸들을 깊이만큼 쥐지만 경로 칸 하나로
+    // 끝난다(할당 없음).
+    if (const platform::FileStatus listed =
+            state.files->EnumerateDirectory(state.path, state.pathBytes, &Descend, &state);
+        !listed) {
+        return Result<void>::Failure(FileErrorCode(listed));
+    }
+
+    if (state.error != ErrorCode::None) {
+        return Result<void>::Failure(state.error);
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
+bool IsSparksExcludedPath(StringView relative, bool directory) noexcept {
+    usize start = 0;
+    uint32 segment = 0;
+    while (start < relative.ByteCount()) {
+        usize end = start;
+        while (end < relative.ByteCount() && !IsSeparator(relative.Data()[end])) {
+            ++end;
+        }
+
+        const StringView name(relative.Data() + start, end - start);
+        const bool last = end >= relative.ByteCount();
+        const bool folder = !last || directory;
+        if (!name.IsEmpty() && folder) {
+            if (IsDotFolder(name) || (segment == 0 && IsExcludedTop(name))) {
+                return true;
+            }
+        }
+
+        if (!name.IsEmpty()) {
+            ++segment;
+        }
+
+        start = end + 1;
+    }
+
+    return false;
+}
+
+Result<void> ScanSparksSources(platform::FileSystem& files, StringView projectDirectory,
+                               SparksSourceScan& out) noexcept {
+    out = SparksSourceScan{};
+    if (projectDirectory.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ScanState state;
+    usize bytes = projectDirectory.ByteCount();
+    while (bytes > 1 && IsSeparator(projectDirectory.Data()[bytes - 1])) {
+        --bytes;
+    }
+
+    if (bytes + 1 > sizeof(state.path)) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    for (usize at = 0; at < bytes; ++at) {
+        state.path[at] = projectDirectory.Data()[at];
+    }
+
+    state.pathBytes = bytes;
+    state.files = &files;
+    state.out = &out;
+    if (auto scanned = ScanFolder(state); !scanned) {
+        out = SparksSourceScan{};
+        return scanned;
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace rocks::editor

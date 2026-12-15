@@ -747,6 +747,7 @@ uint32 PlumeScriptTranslator::OpenEmitterFrame(uint32 node, uint32 slot,
     frames_[frame].emitter = emitter.name;
     frames_[frame].emitterSlot = static_cast<int32>(slot);
     frames_[frame].context = PlumeScriptContext::Emitter;
+    frames_[frame].role = emitterRole;
     frames_[frame].emitterRef = node;
     frames_[frame].mapRoot = root;
     frames_[frame].calledStart = static_cast<uint32>(calledNames_.Size());

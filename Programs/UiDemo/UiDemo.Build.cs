@@ -37,7 +37,7 @@ public sealed class UiDemoProgram : ModuleRules
                 .. (shaderProvider ? ["DevelopmentShaderProvider"] : Array.Empty<string>()),
                 .. (openGl ? ["OpenGLGraphics"] : Array.Empty<string>())],
             PrivateDefines = [$"UIDEMO_COOKED_SHADERS={(shaderProvider ? 0 : 1)}", $"UIDEMO_OPENGL={(openGl ? 1 : 0)}"],
-            PrivateDependencies = ["EngineAssets", "Engine", "Material", "AssetRuntime", "RendererShaders", "AssetDatabase", "UiScreens", "UiWorld", "TextLayoutBackend", "HostConfig", "Config", "UiRemoteImage"]
+            PrivateDependencies = ["EngineAssets", "Engine", "Material", "AssetRuntime", "RendererShaders", "AssetDatabase", "UiScreens", "UiWorld", "TextLayoutBackend", "HostConfig", "Config", "UiRemoteImage", "RasterCodec"]
         };
     }
 }

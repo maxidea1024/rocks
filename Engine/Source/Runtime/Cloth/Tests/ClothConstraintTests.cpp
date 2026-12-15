@@ -16,7 +16,8 @@ namespace cloth_constraint_tests_file {
 namespace {
 
 constexpr float ConstraintTestDelta = 1.0f / 60.0f;
-constexpr float ConstraintTestFree = 1.0f;
+// 동적 입자의 MaxDistance 값이다(최대 거리 구속이 닿지 않게 크다).
+constexpr float ConstraintTestFree = 1000.0f;
 constexpr double ConstraintTestFitBase = 1000.0;
 
 // 한 변 10 cm 정사각형 두 삼각형이다.
@@ -708,12 +709,27 @@ TEST(ClothConstraint_AddClothRollback) {
     REQUIRE(ConstraintTestAddLod(elements, allocator, Span<const Vec3>(lifted, 4),
                                  Span<const uint32>(ConstraintTestSquareIndices, 6),
                                  Span<const uint8>(kinematic, 4)));
+    // CX3d 입자 표 번호 배열(tether 강성·배율, anim drive 강성·감쇠)까지 할당하는 천이다.
+    ClothingData attached(allocator);
+    REQUIRE(ConstraintTestPrepare(attached));
+    REQUIRE(ConstraintTestAddLod(attached, allocator, Span<const Vec3>(lifted, 4),
+                                 Span<const uint32>(ConstraintTestSquareIndices, 6),
+                                 Span<const uint8>(kinematic, 4)));
+    const float attachWeights[] = {0.0f, 0.25f, 0.5f, 1.0f};
+    const ClothWeightTarget attachTargets[] = {
+        ClothWeightTarget::TetherStiffness, ClothWeightTarget::TetherScale,
+        ClothWeightTarget::AnimDriveStiffness, ClothWeightTarget::AnimDriveDamping};
+    for (ClothWeightTarget target : attachTargets) {
+        REQUIRE(ConstraintTestAddMap(attached.lods[0].simMesh, allocator, target,
+                                     Span<const float>(attachWeights, 4)));
+    }
+
     const Mat4 bones[] = {Mat4::Identity()};
     ClothSolverFrame frame;
     frame.deltaTime = ConstraintTestDelta;
     frame.boneMatrices = Span<const Mat4>(bones, 1);
 
-    const ClothingData* const sources[] = {&data, &elements};
+    const ClothingData* const sources[] = {&data, &elements, &attached};
     for (const ClothingData* added : sources) {
         ClothSolver solver(failing);
         failing.DisableFailure();

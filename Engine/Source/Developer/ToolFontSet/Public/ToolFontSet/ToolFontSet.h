@@ -58,8 +58,15 @@ public:
     static constexpr usize DefaultTypefaceCount = 12;
     // 보조 typeface 수(명시 대체·아랍·한글)다.
     static constexpr usize SubTypefaceCount = 3;
-    // 모든 typeface의 face 수(기본 12, 대체 1, 보조 1 + 1 + 10)다.
-    static constexpr usize FaceEntryCount = 25;
+    // typeface마다의 face 수다(구성 표의 크기와 같은지 ToolFontSet.cpp가 확인한다).
+    static constexpr usize FallbackFaceCount = 1;
+    static constexpr usize ExplicitFallbackFaceCount = 1;
+    static constexpr usize ArabicFaceCount = 1;
+    static constexpr usize HangulFaceCount = 10;
+    // 모든 typeface의 face 수다.
+    static constexpr usize FaceEntryCount = DefaultTypefaceCount + FallbackFaceCount +
+                                            ExplicitFallbackFaceCount + ArabicFaceCount +
+                                            HangulFaceCount;
 
     // 읽을 파일 구성이다(정적 표 — 프로세스 수명). Load 전에도 부를 수 있다.
     static const ToolFontLayout& Layout() noexcept;

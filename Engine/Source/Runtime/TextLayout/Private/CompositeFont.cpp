@@ -38,9 +38,69 @@ bool MatchesCulture(const Array<String>& cultures, StringView culture) noexcept 
     return false;
 }
 
-Result<void> OpenTypeface(Allocator& allocator, TextBackend& backend,
-                          Span<const CompositeTypefaceEntry> entries, float scalingFactor,
-                          CompositeFontTypeface& out) noexcept {
+} // namespace
+
+ResolvedCompositeFont::ResolvedCompositeFont(Allocator& allocator) noexcept
+    : allocator_(allocator), faces_(allocator), faceDescs_(allocator), defaultTypeface_(allocator),
+      fallbackTypeface_(allocator), subTypefaces_(allocator), priorityRanges_(allocator),
+      generalRanges_(allocator), faceDistanceFields_(allocator), culture_(allocator) {
+}
+
+uint64 ResolvedCompositeFont::FaceHash::operator()(const BackendFace* face) const noexcept {
+    return MixHash(static_cast<uint64>(reinterpret_cast<uptr>(face)));
+}
+
+Result<BackendFace*> ResolvedCompositeFont::OpenSharedFace(TextBackend& backend,
+                                                           const FontFaceDesc& desc) noexcept {
+    using Opened = Result<BackendFace*>;
+    if (!IsValidFontDistanceFieldSettings(desc.distanceField)) {
+        return Opened::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize index = 0; index < faceDescs_.Size(); ++index) {
+        if (faceDescs_[index] == desc) {
+            return Opened::Success(faces_[index].Get());
+        }
+    }
+
+    if (auto reserved = faces_.TryReserve(faces_.Size() + 1); !reserved) {
+        return Opened::Failure(reserved.Error());
+    }
+
+    if (auto reserved = faceDescs_.TryReserve(faceDescs_.Size() + 1); !reserved) {
+        return Opened::Failure(reserved.Error());
+    }
+
+    auto face = backend.OpenFace(desc);
+    if (!face) {
+        return Opened::Failure(face.Error());
+    }
+
+    BackendFace* opened = face.Value().Get();
+    // face → 거리장 설정 표다(글자 경로가 글리프마다 찾는다 — Docs/Design/UiToolkit 49.2절 UO1b1).
+    // 같은 기술은 같은 face라 face마다 한 번만 넣는다.
+    if (auto indexed = faceDistanceFields_.Insert(static_cast<const BackendFace*>(opened),
+                                                  FontDistanceFieldSettings(desc.distanceField));
+        !indexed) {
+        return Opened::Failure(indexed.Error());
+    }
+
+    // 둘 다 예약해 두었으므로 여기서는 실패하지 않는다.
+    if (auto kept = faces_.TryPushBack(Move(face.Value())); !kept) {
+        return Opened::Failure(kept.Error());
+    }
+
+    if (auto kept = faceDescs_.TryPushBack(desc); !kept) {
+        return Opened::Failure(kept.Error());
+    }
+
+    return Opened::Success(opened);
+}
+
+Result<void> ResolvedCompositeFont::OpenTypeface(TextBackend& backend,
+                                                 Span<const CompositeTypefaceEntry> entries,
+                                                 float scalingFactor,
+                                                 CompositeFontTypeface& out) noexcept {
     if (!(scalingFactor > 0.0f)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -51,7 +111,7 @@ Result<void> OpenTypeface(Allocator& allocator, TextBackend& backend,
     }
 
     for (usize index = 0; index < entries.Size(); ++index) {
-        auto entry = out.entries.TryEmplaceBack(allocator);
+        auto entry = out.entries.TryEmplaceBack(allocator_);
         if (!entry) {
             return Result<void>::Failure(entry.Error());
         }
@@ -60,39 +120,23 @@ Result<void> OpenTypeface(Allocator& allocator, TextBackend& backend,
             return named;
         }
 
-        if (!IsValidFontDistanceFieldSettings(entries[index].face.distanceField)) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        entry.Value()->distanceField = entries[index].face.distanceField;
-        auto face = backend.OpenFace(entries[index].face);
+        auto face = OpenSharedFace(backend, entries[index].face);
         if (!face) {
             return Result<void>::Failure(face.Error());
         }
 
-        FontFaceInfo info(allocator);
+        FontFaceInfo info(allocator_);
         if (auto described = face.Value()->Info(info); !described) {
             return described;
         }
 
+        entry.Value()->distanceField = entries[index].face.distanceField;
         entry.Value()->bold = info.bold;
         entry.Value()->italic = info.italic;
-        entry.Value()->face = Move(face.Value());
+        entry.Value()->face = face.Value();
     }
 
     return Result<void>::Success();
-}
-
-} // namespace
-
-ResolvedCompositeFont::ResolvedCompositeFont(Allocator& allocator) noexcept
-    : allocator_(allocator), defaultTypeface_(allocator), fallbackTypeface_(allocator),
-      subTypefaces_(allocator), priorityRanges_(allocator), generalRanges_(allocator),
-      faceDistanceFields_(allocator), culture_(allocator) {
-}
-
-uint64 ResolvedCompositeFont::FaceHash::operator()(const BackendFace* face) const noexcept {
-    return MixHash(static_cast<uint64>(reinterpret_cast<uptr>(face)));
 }
 
 Result<UniquePtr<ResolvedCompositeFont>>
@@ -109,14 +153,13 @@ ResolvedCompositeFont::TryCreate(Allocator& allocator, TextBackend& backend,
     }
 
     ResolvedCompositeFont& font = *made.Value();
-    if (auto opened =
-            OpenTypeface(allocator, backend, spec.defaultTypeface, 1.0f, font.defaultTypeface_);
+    if (auto opened = font.OpenTypeface(backend, spec.defaultTypeface, 1.0f, font.defaultTypeface_);
         !opened) {
         return Created::Failure(opened.Error());
     }
 
-    if (auto opened = OpenTypeface(allocator, backend, spec.fallbackTypeface,
-                                   spec.fallbackScalingFactor, font.fallbackTypeface_);
+    if (auto opened = font.OpenTypeface(backend, spec.fallbackTypeface, spec.fallbackScalingFactor,
+                                        font.fallbackTypeface_);
         !opened) {
         return Created::Failure(opened.Error());
     }
@@ -136,8 +179,8 @@ ResolvedCompositeFont::TryCreate(Allocator& allocator, TextBackend& backend,
             return Created::Failure(ErrorCode::InvalidArgument);
         }
 
-        if (auto opened = OpenTypeface(allocator, backend, source.typeface, source.scalingFactor,
-                                       sub.Value()->typeface);
+        if (auto opened = font.OpenTypeface(backend, source.typeface, source.scalingFactor,
+                                            sub.Value()->typeface);
             !opened) {
             return Created::Failure(opened.Error());
         }
@@ -166,50 +209,12 @@ ResolvedCompositeFont::TryCreate(Allocator& allocator, TextBackend& backend,
     }
 
     if (spec.lastResort.data.Get() != nullptr) {
-        if (!IsValidFontDistanceFieldSettings(spec.lastResort.distanceField)) {
-            return Created::Failure(ErrorCode::InvalidArgument);
-        }
-
-        auto face = backend.OpenFace(spec.lastResort);
+        auto face = font.OpenSharedFace(backend, spec.lastResort);
         if (!face) {
             return Created::Failure(face.Error());
         }
 
-        font.lastResort_ = Move(face.Value());
-        if (auto indexed = font.faceDistanceFields_.Insert(
-                static_cast<const BackendFace*>(font.lastResort_.Get()),
-                FontDistanceFieldSettings(spec.lastResort.distanceField));
-            !indexed) {
-            return Created::Failure(indexed.Error());
-        }
-    }
-
-    // face → 거리장 설정 표다(글자 경로가 글리프마다 찾는다 — Docs/Design/UiToolkit 49.2절 UO1b1).
-    // face는 entry마다 따로 연 것이라 겹치지 않는다.
-    const auto index = [&font](const CompositeFontTypeface& typeface) noexcept -> Result<void> {
-        for (const CompositeFontEntry& entry : typeface.entries) {
-            auto inserted =
-                font.faceDistanceFields_.Insert(static_cast<const BackendFace*>(entry.face.Get()),
-                                                FontDistanceFieldSettings(entry.distanceField));
-            if (!inserted) {
-                return Result<void>::Failure(inserted.Error());
-            }
-        }
-
-        return Result<void>::Success();
-    };
-    if (auto indexed = index(font.defaultTypeface_); !indexed) {
-        return Created::Failure(indexed.Error());
-    }
-
-    if (auto indexed = index(font.fallbackTypeface_); !indexed) {
-        return Created::Failure(indexed.Error());
-    }
-
-    for (const CompositeFontSubTypeface& sub : font.subTypefaces_) {
-        if (auto indexed = index(sub.typeface); !indexed) {
-            return Created::Failure(indexed.Error());
-        }
+        font.lastResort_ = face.Value();
     }
 
     // culture 없이 시작한다(일반 구간 표만 — culture 지정 보조 typeface는 무시).
@@ -317,8 +322,8 @@ FontSelection ResolvedCompositeFont::SelectOnce(uint32 codePoint, StringView typ
     }
 
     CompositeFontEntry& entry = PickEntry(*chosen, typefaceName, style);
-    FontSelection selection{entry.face.Get(), chosen->scalingFactor,
-                            entry.face->GlyphIndex(codePoint), codePoint};
+    FontSelection selection{entry.face, chosen->scalingFactor, entry.face->GlyphIndex(codePoint),
+                            codePoint};
     if (selection.glyphIndex != 0) {
         return selection;
     }
@@ -327,7 +332,7 @@ FontSelection ResolvedCompositeFont::SelectOnce(uint32 codePoint, StringView typ
         CompositeFontEntry& base = PickEntry(defaultTypeface_, typefaceName, style);
         const uint32 glyph = base.face->GlyphIndex(codePoint);
         if (glyph != 0) {
-            return {base.face.Get(), defaultTypeface_.scalingFactor, glyph, codePoint};
+            return {base.face, defaultTypeface_.scalingFactor, glyph, codePoint};
         }
     }
 
@@ -335,17 +340,17 @@ FontSelection ResolvedCompositeFont::SelectOnce(uint32 codePoint, StringView typ
     // 마지막 fallback을 본다(UE SlateFontRenderer.cpp 390–403행 — Docs/Design/Font 6.3절 5항).
     if (fallbackTypeface_.entries.Size() != 0) {
         CompositeFontEntry& last = PickEntry(fallbackTypeface_, typefaceName, style);
-        selection = {last.face.Get(), fallbackTypeface_.scalingFactor,
-                     last.face->GlyphIndex(codePoint), codePoint};
+        selection = {last.face, fallbackTypeface_.scalingFactor, last.face->GlyphIndex(codePoint),
+                     codePoint};
         if (selection.glyphIndex != 0) {
             return selection;
         }
     }
 
-    if (fallback != FontFallback::None && lastResort_.Get() != nullptr) {
+    if (fallback != FontFallback::None && lastResort_ != nullptr) {
         const uint32 glyph = lastResort_->GlyphIndex(codePoint);
         if (glyph != 0) {
-            return {lastResort_.Get(), 1.0f, glyph, codePoint};
+            return {lastResort_, 1.0f, glyph, codePoint};
         }
     }
 
