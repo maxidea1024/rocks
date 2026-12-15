@@ -1,7 +1,10 @@
 // EQS 질의 보조 시험이다(Docs/Design/Navigation 3.7절 ND51–ND54): raycast 시작 표지, batch 투영,
 // 여러 높이 투영, 경로 거리 검색.
+#include "../Private/NavCoordinates.h"
+#include "../Private/NavMeshState.h"
 #include "NavTestGeometry.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Navigation/NavMeshGenerationSettings.h>
@@ -17,15 +20,16 @@ using nav_test_geometry::BuildDefault;
 
 namespace {
 
-constexpr double Half = 1000.0;          // cm(바닥 반 크기)
-constexpr double BoxHalf = 200.0;        // cm(가운데 상자 반 크기)
-constexpr double BoxHeight = 200.0;      // cm
-constexpr double UpperFloorZ = 200.0;    // cm(겹친 위 바닥 높이)
-constexpr double IslandGap = 400.0;      // cm(섬 사이 틈)
-constexpr double HeightTolerance = 20.0; // cm(cell 높이 근사)
-constexpr double SearchDistance = 500.0; // cm
-constexpr double WideDistance = 5000.0;  // cm
-constexpr double SearchStep = 50.0;      // cm(거리 훑기 간격)
+constexpr double Half = 1000.0;           // cm(바닥 반 크기)
+constexpr double BoxHalf = 200.0;         // cm(가운데 상자 반 크기)
+constexpr double BoxHeight = 200.0;       // cm
+constexpr double UpperFloorZ = 200.0;     // cm(겹친 위 바닥 높이)
+constexpr double IslandGap = 400.0;       // cm(섬 사이 틈)
+constexpr double HeightTolerance = 20.0;  // cm(cell 높이 근사)
+constexpr double SearchDistance = 500.0;  // cm
+constexpr double WideDistance = 5000.0;   // cm
+constexpr double SearchStep = 50.0;       // cm(거리 훑기 간격)
+constexpr double AttemptTolerance = 0.05; // cm(Detour float 계산과 double 재계산 차이)
 constexpr uint32 TinyNodePool = 4;
 constexpr uint16 AllPolyFlags = 0xffff;
 
@@ -51,6 +55,72 @@ NavMesh TwoIslands() noexcept {
     (void)AddFloor(geometry, -2000.0, -500.0, -IslandGap * 0.5, 500.0, 0.0);
     (void)AddFloor(geometry, IslandGap * 0.5, -500.0, 2000.0, 500.0, 0.0);
     return BuildDefault(geometry, Bounds(-2000, -500, -100, 2000, 500, 300));
+}
+
+// 점과 선분의 수평(x·y) 거리 제곱이다(Detour dtDistancePtSegSqr2D와 같은 식).
+double SegmentDistanceSquared2D(const Vec3d& point, const Vec3d& a, const Vec3d& b) noexcept {
+    const double dx = b.x - a.x;
+    const double dy = b.y - a.y;
+    const double length = dx * dx + dy * dy;
+    double t = length > 0.0 ? ((point.x - a.x) * dx + (point.y - a.y) * dy) / length : 0.0;
+    t = math::Clamp(t, 0.0, 1.0);
+    const double ex = a.x + t * dx - point.x;
+    const double ey = a.y + t * dy - point.y;
+    return ex * ex + ey * ey;
+}
+
+// 펼치지 않은 node가 3.7.2절 규칙을 지키는지 Detour 이웃으로 다시 계산한다: 원에 닿는 portal로
+// 이어진 펼친 이웃 p마다 후보 = p 거리 + |p 위치 − portal 가운데|, node 거리 = 가장 작은 후보, 위치
+// = 그 후보의 portal 가운데.
+bool MatchesSmallestAttempt(NavMesh& navMesh, const Vec3d& origin, double distance,
+                            const NavPathingDistanceResult& reach,
+                            const NavPathingDistanceNode& node) noexcept {
+    const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
+    double best = NumericLimits<double>::Max();
+    Vec3d bestPosition;
+    for (const NavPathingDistanceNode& parent : reach.Nodes()) {
+        if (!parent.expanded) {
+            continue;
+        }
+
+        const dtMeshTile* tile = nullptr;
+        const dtPoly* poly = nullptr;
+        if (dtStatusFailed(state->mesh->getTileAndPolyByRef(parent.poly, &tile, &poly))) {
+            continue;
+        }
+
+        for (unsigned int link = poly->firstLink; link != DT_NULL_LINK;
+             link = tile->links[link].next) {
+            if (tile->links[link].ref != node.poly) {
+                continue;
+            }
+
+            float left[3];
+            float right[3];
+            unsigned char fromType = 0;
+            unsigned char toType = 0;
+            if (dtStatusFailed(state->context.query->getPortalPoints(parent.poly, node.poly, left,
+                                                                     right, fromType, toType))) {
+                continue;
+            }
+
+            const Vec3d a = navigation::FromRecastPoint(left, state->origin);
+            const Vec3d b = navigation::FromRecastPoint(right, state->origin);
+            if (SegmentDistanceSquared2D(origin, a, b) > distance * distance) {
+                continue;
+            }
+
+            const Vec3d portal = (a + b) * 0.5;
+            const double candidate = parent.distance + Distance(parent.position, portal);
+            if (candidate < best) {
+                best = candidate;
+                bestPosition = portal;
+            }
+        }
+    }
+
+    return math::Abs(best - node.distance) < AttemptTolerance &&
+           Distance(bestPosition, node.position) < AttemptTolerance;
 }
 
 NavQueryFilter ExcludeAll(Allocator& allocator) noexcept {
@@ -193,6 +263,7 @@ TEST(Navigation_SearchPathingDistance) {
             } else {
                 ++unexpanded;
                 CHECK(node.distance >= distance);
+                CHECK(MatchesSmallestAttempt(navMesh, origin, distance, reach, node));
             }
         }
     }

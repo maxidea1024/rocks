@@ -50,6 +50,10 @@ struct EntityRemapAssets {
     // 보지 못한다 — Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G5).
     AssetId (*softAsset)(void* user, AssetId asset) noexcept = nullptr;
     void* user = nullptr;
+    // 묶음 복제 문맥이다(불투명 — AssetRuntime AssetDuplicateGroup*, World는 그 형식을 모른다).
+    // null이면 평범한 복제다. 배치 hook이 묶음 prefab 사본의 기록으로 배치 펼친 값·집합 값·주소·
+    // baseRevision을 바꾼다(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G9 PA1f3c1).
+    void* group = nullptr;
 };
 
 // 배치 기록 원소 타입 하나의 다시 매기기 hook이다(14.9절 — 함수 포인터만 두므로 상수로 둔다).

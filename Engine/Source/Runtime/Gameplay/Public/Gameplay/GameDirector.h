@@ -163,6 +163,9 @@ public:
     }
 
 protected:
+    // 재생성 뒤 반사 밖 native handle을 새 객체로 옮긴다(Docs/Design/EngineRuntime 41장).
+    uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
+
     // GameState를 Spawn하고 InitGameState(Director 타입 기록)한다(UE PreInitializeComponents).
     Result<void> OnFrameworkPreAwake() noexcept final;
     // GameplayWorldSubsystem에 등록한다.

@@ -718,15 +718,32 @@ uint32 MovementComponent::RemapRegenerationHandles(ActorRegenerationRemap remap,
         return changed;
     }
 
-    if (auto set = SetUpdatedComponent(updated); !set) {
-        Log::Warning(LogWorld,
-                     "Movement component #{Movement} could not follow its regenerated updated "
-                     "component #{Updated}; it stops moving ({Error})",
-                     Handle().slot, updated.slot, ErrorCodeName(set.Error()));
-        (void)SetUpdatedComponent({});
-    }
-
+    RetargetForRegeneration(updated);
     return changed + 1;
+}
+
+void MovementComponent::RetargetForRegeneration(ObjectHandle fresh) noexcept {
+    // 옛 대상의 구독·간선은 옛 객체와 함께 끝났다(푸는 쪽은 끝난 객체에 아무것도 하지 않는다).
+    UnsubscribePhysicsVolume();
+    (void)GetWorld().RemoveTickPrerequisite({updatedComponent_}, {Handle()},
+                                            TickEdgeSource::Framework);
+    updatedComponent_ = fresh;
+    // 대상이 OnTick을 켜지 않았으면 InvalidArgument다 — 간선이 필요 없다(SetUpdatedComponent와
+    // 같다).
+    (void)GetWorld().AddTickPrerequisite({fresh}, {Handle()}, TickEdgeSource::Framework);
+    SubscribePhysicsVolume();
+#if !ROCKS_WITH_EDITOR_DATA
+    // 편집 데이터 없는 빌드는 엔진 필드를 옮기지 않으므로 대상의 볼륨 추적을 이 component의
+    // 설정(SetUpdatedComponent가 정한 값)으로 다시 둔다. 편집 데이터 빌드는 옮긴 대상 값(게임이
+    // 바꿨으면 그 값)을 둔다 — 볼륨은 새 대상의 시작 overlap 갱신이 고른다(ScriptRuntime 28장
+    // 32.70절 c5e3-D2).
+    if (autoRegisterPhysicsVolumeUpdates_) {
+        const bool track = componentShouldUpdatePhysicsVolume_;
+        (void)GetWorld().With<SceneComponent>(fresh, [track](SceneComponent& scene) noexcept {
+            scene.SetShouldUpdatePhysicsVolume(track);
+        });
+    }
+#endif
 }
 
 } // namespace rocks

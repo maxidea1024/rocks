@@ -5,6 +5,7 @@
 #include <Gameplay/LocalPlayer.h>
 #include <InputActions/ActionNameDictionary.h>
 #include <Object/ObjectRefArray.h>
+#include <World/WorldTypes.h>
 
 namespace rocks {
 
@@ -289,6 +290,12 @@ private:
     // 21.3절: LocalPlayer마다 Spawn된 Pawn → PlayerController를 파괴 대기에 넣는다(EndPlay가 그
     // 순서로 정리한다 — Logout 포함). 배치 Pawn은 남는다.
     void CleanupPlayers(World& world) noexcept;
+    // 재생성 뒤 LocalPlayer의 owner_·playerController_를 옮기는 World listener다(Docs/Design/
+    // EngineRuntime 41장 ERD139 — owner는 이 GameInstance).
+    static uint32 RemapLocalPlayers(void* owner, ActorRegenerationRemap remap, void* user) noexcept;
+    // 현재 World에 listener를 붙이거나 뗀다(실패는 Warning).
+    void AttachRegenerationListener(World& world) noexcept;
+    void DetachRegenerationListener(World& world) noexcept;
     // LocalPlayer 하나를 World에 Login시킨다(Director가 없으면 아무것도 하지 않는다).
     Result<void> LoginPlayer(World& world, ObjectHandle player) noexcept;
     // LocalPlayer를 모두 역순으로 지운다(종료·시작 실패 되돌림).

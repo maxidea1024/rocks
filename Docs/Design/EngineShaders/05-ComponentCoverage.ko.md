@@ -52,7 +52,7 @@
 | `PostProcessComponent`의 DOF·움직임 흐림·지역 노출·lens flare·FFT bloom 설정, `CinematicCameraComponent` 초점·조리개 DOF(CM15) | cinematic DOF·움직임 흐림·지역 노출·렌즈 효과 | A24 | EIP 26.4절 M5/M6 순서. CM15 선행에 "RN RS6(DOF 연결점)"이 있으므로 A24 DOF는 CM15와 함께 |
 | `InstancedSkinnedMeshComponent`(CM11)·`HlodInstancedSkinnedMeshComponent`(CM19) | 애니메이션 bank GPU 평가(A22의 후속 부분) | A22 후속 부분 | CM11 착수 때 A22에 더한다 |
 | `VirtualTextureVolumeComponent`(CM10) | 런타임 가상 텍스처 전체 | A33 | 가상 텍스처 렌더 기능 문서(없음)와 함께 |
-| `LandscapeComponent`·`LandscapeSplinesComponent`·`ControlPointMeshComponent`·`LandscapeMeshProxyComponent`(CM18·CM19), 풀 자동 배치 무게 | 지형 정점 입력·컬링·편집 layer, 풀 무게 | A34 | 지형 문서(CR35)와 함께. `ControlPointMeshComponent`는 정적 메시 경로라 지형 없이도 그려지지만 묶음이 CM18이다 |
+| `TerrainComponent`·`TerrainSplinesComponent`·`ControlPointMeshComponent`·`TerrainMeshProxyComponent`(CM18·CM19), 풀 자동 배치 무게 | 지형 정점 입력·컬링·편집 layer, 풀 무게 | A34 | [지형 문서](../Terrain/README.ko.md)(CR35) 3장과 함께. `ControlPointMeshComponent`는 정적 메시 경로라 지형 없이도 그려지지만 묶음이 CM18이다 |
 | `EffectComponent`(CM21, Niagara 구조) | 입자 sprite·ribbon·mesh 정점 입력, GPU 시뮬레이션, 입자 정렬(정렬 자체는 A21 기본에 있다) | 플러그인(Niagara, 1.5절) | 사용자 결정으로 후속. VFX 스펙이 A21 정렬·A05 정점 입력 인터페이스·A07 메시 pass를 재사용하게 한다 |
 | `MediaComponent`(CM17) | 미디어 YUV → RGB 변환, Android 외부 텍스처 | A35, A18 후속 부분 | 미디어 문서(CR33)와 함께. 변환 행렬은 A03에 더한다 |
 | `GeometryCacheComponent`(CM28) | geometry cache 정점 입력(프레임 보간) | A34 | CR50과 함께 |

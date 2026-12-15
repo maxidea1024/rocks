@@ -15,6 +15,7 @@ extern BootCVar<int32> LoaderWorkersVar;
 extern BootCVar<int32> IoWorkersVar;
 extern BootCVar<int64> MaxPackagesInFlightVar;
 extern BootCVar<int64> MaxTempBytesVar;
+extern BootCVar<bool> EditorSourceVar;
 extern CVar<double> PumpMillisecondsVar;
 extern CVar<int64> PumpMaxUnitsVar;
 extern CVar<int64> PumpMaxPostLoadsVar;

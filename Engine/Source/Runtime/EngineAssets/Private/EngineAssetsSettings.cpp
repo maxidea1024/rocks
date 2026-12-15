@@ -64,6 +64,11 @@ constinit BootCVar<int64> MaxTempBytesVar =
               "Fixed after startup.")
         .Range(1, NumericLimits<int64>::Max());
 
+constinit BootCVar<bool> EditorSourceVar =
+    cvar::Boot("asset.editor_source", true)
+        .Help("Read assets from the editor package source when the host provides one (the editor "
+              "shell). False reads the cooked manifest instead. Fixed after startup.");
+
 constinit CVar<double> PumpMillisecondsVar =
     cvar::Var("asset.pump.time_ms", DefaultPumpMilliseconds)
         .Help("Time budget of one asset pump for publishing and PostLoad (milliseconds; one unit "
@@ -145,10 +150,10 @@ Result<void> RegisterEngineAssetsSettings(config::ConfigContext& context) noexce
         return region;
     }
 
-    return context.Register(CookedRootVar, RuntimeProfileVar, LoaderWorkersVar, IoWorkersVar,
-                            MaxPackagesInFlightVar, MaxTempBytesVar, PumpMillisecondsVar,
-                            PumpMaxUnitsVar, PumpMaxPostLoadsVar, PumpMaxDiscardsVar,
-                            GcMillisecondsVar, GcMaxObjectsVar, GcRetrySecondsVar);
+    return context.Register(
+        CookedRootVar, RuntimeProfileVar, LoaderWorkersVar, IoWorkersVar, MaxPackagesInFlightVar,
+        MaxTempBytesVar, EditorSourceVar, PumpMillisecondsVar, PumpMaxUnitsVar, PumpMaxPostLoadsVar,
+        PumpMaxDiscardsVar, GcMillisecondsVar, GcMaxObjectsVar, GcRetrySecondsVar);
 }
 
 StringView ExecutableDirectoryOf(StringView executablePath) noexcept {

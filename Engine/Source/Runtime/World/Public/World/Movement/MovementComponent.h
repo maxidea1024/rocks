@@ -409,6 +409,10 @@ private:
     // 갱신 대상의 physicsVolumeChanged를 구독한다·푼다(UE AddUniqueDynamic·RemoveDynamic).
     void SubscribePhysicsVolume() noexcept;
     void UnsubscribePhysicsVolume() noexcept;
+    // 재생성된 갱신 대상으로 옮긴다: 구독·Tick 간선만 새 대상에 다시 걸고 Tick 켜짐·평면
+    // 붙이기·볼륨 추적 설정은 건드리지 않는다(UE FArchiveReplaceObjectRef가 포인터만 바꾸는 것과
+    // 같은 게임 상태 — ScriptRuntime 28장 32.67절 c5d3-D2).
+    void RetargetForRegeneration(ObjectHandle fresh) noexcept;
 };
 
 } // namespace rocks

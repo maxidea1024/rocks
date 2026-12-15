@@ -54,7 +54,8 @@ public:
 
     // 새 객체 fresh에 old의 기록을 되쓴다. pairs는 지금까지 만든 묶음의 (옛, 새) 쌍 전부다(부모·
     // owner가 같이 재생성됐으면 새 객체를 가리킨다 — 짝 지은 선언 subobject 포함). 엔진 필드를
-    // 옮기면 report에 더한다. 실패하면 호출자가 fresh를 Discard한다.
+    // 옮기면 report에 더한다. 실패하면 호출자가 fresh를 Discard한다. 한 묶음의 Restore들은 같은
+    // pairs(같은 버퍼·내용)를 받는다 — 처리기는 그 사이 옮김 표를 다시 쓴다(28장 32.69절 c5d4-D1).
     virtual Result<void> Restore(ObjectHandle old, ObjectHandle fresh,
                                  Span<const ScriptRegenerationPair> pairs,
                                  ScriptRegenerationRestoreReport& report) noexcept = 0;

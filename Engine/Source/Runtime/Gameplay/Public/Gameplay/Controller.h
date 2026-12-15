@@ -172,6 +172,9 @@ public:
                                bool alternateChecks = false) const noexcept;
 
 protected:
+    // 재생성 뒤 반사 밖 native handle을 새 객체로 옮긴다(Docs/Design/EngineRuntime 41장).
+    uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
+
     // LineOfSightTo의 공통 앞부분이다: 시점을 정하고 첫 trace를 한다. 첫 trace가 막히지 않았으면
     // Visible, 머리·옆 trace를 더 볼 수 있으면 Continue(otherLocation·radius·halfHeight·pawn 여부를
     // 채운다), 아니면 Hidden이다. other와 조종 Pawn은 맞지 않는다.

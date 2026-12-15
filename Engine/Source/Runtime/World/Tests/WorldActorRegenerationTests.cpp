@@ -7,6 +7,8 @@
 #include <World/Level.generated.h>
 #include <World/Movement/ProjectileMovementComponent.generated.h>
 #include <World/Movement/ProjectileMovementComponent.h>
+#include <World/Primitives/BoxComponent.generated.h>
+#include <World/Primitives/BoxComponent.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
@@ -1032,12 +1034,15 @@ struct HandleListener {
     ObjectHandle target;
     uint32 calls = 0;
     ErrorCode nested = ErrorCode::None;
+    ErrorCode nestedRemap = ErrorCode::None;
 
     static uint32 Move(void* owner, ActorRegenerationRemap remap, void* user) noexcept {
         HandleListener& self = *static_cast<HandleListener*>(owner);
         ++self.calls;
         auto added = self.world->AddRegenerationHandleListener(&HandleListener::Move, owner);
         self.nested = added ? ErrorCode::None : added.Error();
+        auto again = self.world->RemapRegeneratedHandles(&RegenIdentityRemap, nullptr);
+        self.nestedRemap = again ? ErrorCode::None : again.Error();
         return RemapRegenerationHandle(self.target, remap, user);
     }
 };
@@ -1090,6 +1095,7 @@ TEST(ActorRegeneration_RemapsNativeHandles) {
     CHECK(outside.target == move.to);
     CHECK(outside.calls == 1);
     CHECK(outside.nested == ErrorCode::Busy);
+    CHECK(outside.nestedRemap == ErrorCode::Busy);
     auto mated = world.With<RegenScene>(
         part, [&](RegenScene& scene) noexcept { return scene.mate == move.to; });
     CHECK(mated && mated.Value());
@@ -1138,8 +1144,17 @@ TEST(ActorRegeneration_MovementFollowsRegeneratedComponent) {
     REQUIRE(world.With<ProjectileMovementComponent>(
         projectile.Value(), [body](ProjectileMovementComponent& movement) noexcept {
             movement.SetHomingTargetComponent(body);
-            return movement.SetUpdatedComponent(body);
+            movement.SetComponentShouldUpdatePhysicsVolume(true);
+            if (auto set = movement.SetUpdatedComponent(body); !set) {
+                return set;
+            }
+
+            // 게임이 멈춰 둔 이동이다 — 재생성이 다시 켜지 않는다(c5d3-D2).
+            return movement.SetTickEnabled(false);
         }));
+    // 게임이 대상의 볼륨 추적을 껐다(이동 설정은 켜짐 — c5e3-D2).
+    REQUIRE(world.With<SceneComponent>(
+        body, [](SceneComponent& scene) noexcept { scene.SetShouldUpdatePhysicsVolume(false); }));
 
     ComponentRegenerationRecord record(fixture.allocator);
     REQUIRE(world.CaptureComponentRegeneration(body, record));
@@ -1158,13 +1173,23 @@ TEST(ActorRegeneration_MovementFollowsRegeneratedComponent) {
     auto follows = world.With<ProjectileMovementComponent>(
         projectile.Value(), [&](ProjectileMovementComponent& movement) noexcept {
             return movement.UpdatedComponent() == fresh.Value() &&
-                   movement.HomingTargetComponent() == fresh.Value();
+                   movement.HomingTargetComponent() == fresh.Value() && !movement.IsTickEnabled();
         });
     CHECK(follows && follows.Value());
     auto subscribed = world.With<SceneComponent>(fresh.Value(), [](SceneComponent& scene) noexcept {
         return scene.physicsVolumeChanged.IsBound();
     });
     CHECK(subscribed && subscribed.Value());
+    // 편집 데이터 빌드는 게임이 끈 값을 두고, 없는 빌드는 이동 설정을 다시 둔다(c5e3-D2).
+    auto tracking = world.With<SceneComponent>(fresh.Value(), [](SceneComponent& scene) noexcept {
+        return scene.ShouldUpdatePhysicsVolume();
+    });
+    REQUIRE(tracking);
+#if ROCKS_WITH_EDITOR_DATA
+    CHECK(!tracking.Value());
+#else
+    CHECK(tracking.Value());
+#endif
 
     REQUIRE(world.Tick(FrameSeconds));
     auto kept = world.With<ProjectileMovementComponent>(
@@ -1172,6 +1197,181 @@ TEST(ActorRegeneration_MovementFollowsRegeneratedComponent) {
             return movement.UpdatedComponent() == fresh.Value();
         });
     CHECK(kept && kept.Value());
+    REQUIRE(world.Shutdown());
+}
+
+// 함께 재생성하다 잃은 자식(쌍에 없는 끝난 옛 객체)은 부모 되쓰기를 실패시키지 않는다 — Actor
+// 기록의 자식과 component 기록의 자식 모두(ScriptRuntime 28장 32.67절 c5d3-D1).
+TEST(ActorRegeneration_LostChildKeepsParent) {
+    RegenFixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+
+    auto parent = world.SpawnActor<RegenActor>();
+    auto rider = world.SpawnActor<RegenActor>();
+    auto host = world.SpawnActor<RegenActor>();
+    auto badge = world.SpawnActor<RegenActor>();
+    REQUIRE(parent && rider && host && badge);
+    const ObjectHandle parentRoot = fixture.AddScene(parent.Value(), true);
+    const ObjectHandle riderRoot = fixture.AddScene(rider.Value(), true);
+    const ObjectHandle hostRoot = fixture.AddScene(host.Value(), true);
+    const ObjectHandle arm = fixture.AddScene(host.Value(), false);
+    const ObjectHandle badgeRoot = fixture.AddScene(badge.Value(), true);
+    REQUIRE(!parentRoot.IsNull() && !riderRoot.IsNull() && !hostRoot.IsNull() && !arm.IsNull() &&
+            !badgeRoot.IsNull());
+    REQUIRE(fixture.Attach(riderRoot, parentRoot, {}, Vec3d(1.0, 0.0, 0.0)));
+    REQUIRE(fixture.Attach(arm, hostRoot, {}, Vec3d(0.0, 1.0, 0.0)));
+    REQUIRE(fixture.Attach(badgeRoot, arm, {}, Vec3d(0.0, 0.0, 1.0)));
+
+    ActorRegenerationRecord parentRecord(fixture.allocator);
+    ComponentRegenerationRecord armRecord(fixture.allocator);
+    REQUIRE(world.CaptureActorRegeneration(parent.Value(), parentRecord));
+    REQUIRE(world.CaptureComponentRegeneration(arm, armRecord));
+    REQUIRE(parentRecord.children.Size() == 1);
+    REQUIRE(armRecord.children.Size() == 1);
+
+    // rider와 badge도 함께 끝났지만 다시 만들지 못했다(쌍에 없다).
+    const ObjectHandle actors[] = {parent.Value(), rider.Value(), badge.Value()};
+    const ObjectHandle components[] = {arm};
+    REQUIRE(world.EndForRegeneration(Span<const ObjectHandle>(actors, 3),
+                                     Span<const ObjectHandle>(components, 1)));
+
+    auto freshParent = world.SpawnActorForRegeneration(parentRecord.type, parentRecord);
+    REQUIRE(freshParent);
+    const ObjectHandle freshParentRoot = fixture.AddScene(freshParent.Value(), true);
+    auto freshArm = world.AddComponentForRegeneration(host.Value(), armRecord.type, armRecord);
+    REQUIRE(!freshParentRoot.IsNull() && freshArm);
+    RegenRemap remap;
+    remap.Add(parent.Value(), freshParent.Value());
+    remap.Add(parentRoot, freshParentRoot);
+    remap.Add(arm, freshArm.Value());
+    CHECK(
+        world.RestoreActorRegeneration(freshParent.Value(), parentRecord, &RegenRemap::Map, &remap)
+            .IsOk());
+    CHECK(world.RestoreComponentRegeneration(freshArm.Value(), armRecord, &RegenRemap::Map, &remap)
+              .IsOk());
+    REQUIRE(world.FinishSpawning(freshParent.Value()));
+    REQUIRE(world.FinishComponentRegeneration(freshArm.Value()));
+    CHECK(fixture.ParentOf(freshArm.Value()) == hostRoot);
+    CHECK(fixture.ChildAt(freshParentRoot, 0).IsNull());
+    REQUIRE(world.Shutdown());
+}
+
+// 살아 있는 자식(쌍 밖 — 끝나지 않았다)을 다시 붙이지 못하면 부모 되쓰기가 실패한다(c5d3-D1의
+// 건너뛰기는 끝난 자식만 — ScriptRuntime 28장 32.69절 c5d4 시험).
+TEST(ActorRegeneration_LiveChildAttachFailureFails) {
+    RegenFixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+
+    auto parent = world.SpawnActor<RegenActor>();
+    auto rider = world.SpawnActor<RegenActor>();
+    REQUIRE(parent && rider);
+    const ObjectHandle parentRoot = fixture.AddScene(parent.Value(), true);
+    const ObjectHandle riderRoot = fixture.AddScene(rider.Value(), true);
+    REQUIRE(!parentRoot.IsNull() && !riderRoot.IsNull());
+    REQUIRE(fixture.Attach(riderRoot, parentRoot, {}, Vec3d(1.0, 0.0, 0.0)));
+
+    ActorRegenerationRecord record(fixture.allocator);
+    REQUIRE(world.CaptureActorRegeneration(parent.Value(), record));
+    REQUIRE(record.children.Size() == 1);
+    // 붙이기가 거부할 상대 transform(길이 0 회전)이다 — 자식은 살아 있다.
+    record.children[0].relative.rotation = Quatd(0.0, 0.0, 0.0, 0.0);
+    const ObjectHandle ended[] = {parent.Value()};
+    REQUIRE(world.EndForRegeneration(Span<const ObjectHandle>(ended, 1), {}));
+
+    auto fresh = world.SpawnActorForRegeneration(record.type, record);
+    REQUIRE(fresh);
+    const ObjectHandle freshRoot = fixture.AddScene(fresh.Value(), true);
+    REQUIRE(!freshRoot.IsNull());
+    RegenRemap remap;
+    remap.Add(parent.Value(), fresh.Value());
+    remap.Add(parentRoot, freshRoot);
+    auto restored = world.RestoreActorRegeneration(fresh.Value(), record, &RegenRemap::Map, &remap);
+    REQUIRE(!restored);
+    CHECK(restored.Error() == ErrorCode::InvalidArgument);
+    const ObjectHandle discard[] = {fresh.Value()};
+    REQUIRE(world.EndActorsForRegeneration(Span<const ObjectHandle>(discard, 1)));
+    REQUIRE(world.Shutdown());
+}
+
+// 옛 실행 중 root가 옮겨 간 새 객체가 SceneComponent가 아니면(새 revision에서 바뀌었다) 클래스
+// root가 옛 root 자리에 놓인다(ScriptRuntime 28장 32.67절 c5d3-D4).
+TEST(ActorRegeneration_NonSceneRuntimeRootPlacesClassRoot) {
+    RegenFixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+
+    auto old = world.SpawnActor<RegenActor>();
+    REQUIRE(old);
+    const ObjectHandle classRoot = fixture.AddScene(old.Value(), true);
+    const ObjectHandle runtimeRoot = fixture.AddScene(old.Value(), true);
+    REQUIRE(!classRoot.IsNull() && !runtimeRoot.IsNull());
+    REQUIRE(fixture.RootOf(old.Value()) == runtimeRoot);
+    REQUIRE(fixture.Place(runtimeRoot, Vec3d(0.0, 0.0, 40.0)));
+    REQUIRE(fixture.Attach(classRoot, runtimeRoot, {}, Vec3d(5.0, 0.0, 0.0)));
+
+    ActorRegenerationRecord record(fixture.allocator);
+    REQUIRE(world.CaptureActorRegeneration(old.Value(), record));
+    REQUIRE(record.root == runtimeRoot);
+    const ObjectHandle ended[] = {old.Value()};
+    REQUIRE(world.EndForRegeneration(Span<const ObjectHandle>(ended, 1), {}));
+
+    auto fresh = world.SpawnActorForRegeneration(record.type, record);
+    REQUIRE(fresh);
+    const ObjectHandle freshClassRoot = fixture.AddScene(fresh.Value(), true);
+    auto moved = world.AddComponent<ProjectileMovementComponent>(fresh.Value());
+    REQUIRE(!freshClassRoot.IsNull() && moved);
+
+    RegenRemap remap;
+    remap.Add(old.Value(), fresh.Value());
+    remap.Add(classRoot, freshClassRoot);
+    remap.Add(runtimeRoot, moved.Value());
+    REQUIRE(world.RestoreActorRegeneration(fresh.Value(), record, &RegenRemap::Map, &remap));
+    REQUIRE(world.FinishSpawning(fresh.Value()));
+    CHECK(fixture.RootOf(fresh.Value()) == freshClassRoot);
+    CHECK(fixture.ParentOf(freshClassRoot).IsNull());
+    CHECK(Near(fixture.WorldOf(freshClassRoot), Vec3d(0.0, 0.0, 40.0)));
+    REQUIRE(world.Shutdown());
+}
+
+// PrimitiveComponent 이동 무시 목록의 Actor·component가 짝의 새 객체로 간다(32.65절 c5d2-D2 표).
+TEST(ActorRegeneration_RemapsMoveIgnoreLists) {
+    RegenFixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+
+    auto mover = world.SpawnActor<RegenActor>();
+    auto old = world.SpawnActor<RegenActor>();
+    auto fresh = world.SpawnActor<RegenActor>();
+    REQUIRE(mover && old && fresh);
+    const ObjectHandle oldPart = fixture.AddScene(old.Value(), true);
+    const ObjectHandle freshPart = fixture.AddScene(fresh.Value(), true);
+    auto box = world.AddComponent<BoxComponent>(mover.Value());
+    REQUIRE(!oldPart.IsNull() && !freshPart.IsNull() && box);
+    const ObjectHandle oldActor = old.Value();
+    REQUIRE(world.With<BoxComponent>(box.Value(), [&](BoxComponent& value) noexcept {
+        return value.IgnoreActorWhenMoving(oldActor, true).IsOk() &&
+               value.IgnoreComponentWhenMoving(oldPart, true).IsOk();
+    }));
+
+    RegenRemap remap;
+    remap.Add(oldActor, fresh.Value());
+    remap.Add(oldPart, freshPart);
+    auto changed = world.RemapRegeneratedHandles(&RegenRemap::Map, &remap);
+    REQUIRE(changed);
+    CHECK(changed.Value() == 2);
+    auto moved = world.With<BoxComponent>(box.Value(), [&](BoxComponent& value) noexcept {
+        return value.MoveIgnoreActors().Size() == 1 &&
+               value.MoveIgnoreActors()[0] == fresh.Value() &&
+               value.MoveIgnoreComponents().Size() == 1 &&
+               value.MoveIgnoreComponents()[0] == freshPart;
+    });
+    CHECK(moved && moved.Value());
     REQUIRE(world.Shutdown());
 }
 

@@ -110,4 +110,78 @@ inline String RootArgument(const CommandScratch& scratch,
     return argument;
 }
 
+// 언어 파일 하나의 몇 번째 읽기 열기 직전에 그 파일을 바꾸는 실제 파일 시스템 wrapper다(검사와
+// 다시 읽기 사이에 번역자가 고친 것과 같다).
+class EditingFileSystem final : public platform::FileSystem {
+public:
+    EditingFileSystem(const CommandScratch& scratch, StringView relative, StringView bytes,
+                      usize editAtOpen) noexcept
+        : scratch_(scratch), relative_(relative), bytes_(bytes), editAtOpen_(editAtOpen) {
+    }
+
+    platform::FileStatus Open(const char* path, usize pathBytes, platform::FileOpenMode mode,
+                              platform::FileHandle*& out) noexcept override {
+        if (mode == platform::FileOpenMode::ReadExisting &&
+            StringView(path, pathBytes).EndsWith(relative_, StringComparison::CaseSensitive)) {
+            ++opens_;
+            if (opens_ == editAtOpen_) {
+                scratch_.Write(relative_, bytes_);
+            }
+        }
+
+        return inner_.Open(path, pathBytes, mode, out);
+    }
+
+    platform::FileStatus FileExists(const char* path, usize pathBytes,
+                                    bool& exists) noexcept override {
+        return inner_.FileExists(path, pathBytes, exists);
+    }
+
+    platform::FileStatus Delete(const char* path, usize pathBytes) noexcept override {
+        return inner_.Delete(path, pathBytes);
+    }
+
+    platform::FileStatus Stat(const char* path, usize pathBytes,
+                              platform::FileInfo& info) noexcept override {
+        return inner_.Stat(path, pathBytes, info);
+    }
+
+    platform::FileStatus DirectoryExists(const char* path, usize pathBytes,
+                                         bool& exists) noexcept override {
+        return inner_.DirectoryExists(path, pathBytes, exists);
+    }
+
+    platform::FileStatus EnumerateDirectory(const char* path, usize pathBytes,
+                                            platform::DirectoryVisitor visitor,
+                                            void* context) noexcept override {
+        return inner_.EnumerateDirectory(path, pathBytes, visitor, context);
+    }
+
+    platform::FileStatus Move(const char* from, usize fromBytes, const char* to, usize toBytes,
+                              bool replaceExisting) noexcept override {
+        return inner_.Move(from, fromBytes, to, toBytes, replaceExisting);
+    }
+
+    platform::FileStatus Replace(const char* from, usize fromBytes, const char* to,
+                                 usize toBytes) noexcept override {
+        return inner_.Replace(from, fromBytes, to, toBytes);
+    }
+
+    platform::FileStatus SyncDirectory(const char* path, usize pathBytes) noexcept override {
+        return inner_.SyncDirectory(path, pathBytes);
+    }
+
+    usize Opens() const noexcept {
+        return opens_;
+    }
+
+private:
+    platform::FileSystem& inner_ = platform::PhysicalFileSystem();
+    const CommandScratch& scratch_;
+    StringView relative_;
+    StringView bytes_;
+    usize editAtOpen_ = 0;
+    usize opens_ = 0;
+};
+
 } // namespace rocks::texttooltest

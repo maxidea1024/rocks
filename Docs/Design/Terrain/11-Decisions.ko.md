@@ -1,0 +1,49 @@
+# 지형 — 11. 결정·UE와 다른 점
+
+[목차](README.ko.md)
+
+## 11. 결정·UE와 다른 점
+
+### 11.1 결정
+
+모두 권장안으로 확정했다(사용자 지시가 없으면 권장안 — 바꾸려면 이 표와 해당 장을 함께 고친다).
+
+| 번호 | 결정 | 대안(버린 까닭) | 상태 |
+| --- | --- | --- | --- |
+| TND1 | **이름은 Terrain이다.** 모듈·타입·노드·CVar·문서 모두 `Terrain`, UE `Landscape`는 대응표(1.4절)와 근거에만 | Landscape 그대로(사용자가 금지) | 확정(사용자 결정) |
+| TND2 | **모듈 넷**: `Terrain`(Runtime — 데이터·질의·런타임 동작), `TerrainTools`(Developer — 병합·편집 데이터·도구 계산·가져오기·쿠킹), `TerrainMaterial`(Developer — 머티리얼 노드), `TerrainEditor`(Editor — 모드·화면·undo 단계). 병합은 편집·쿠킹 코드라 `TerrainTools`에 둔다(게임에는 쿠킹 결과만 있다). 렌더 처리기·셰이더는 렌더 모듈 | 런타임 하나에 모두(UE처럼 — 도구·쿠킹 코드가 게임에 들어간다), 병합만 런타임에(Engine/Source/Runtime엔 핵심만 규칙 위반) | 확정(권장안, 개정 1 보강) |
+| TND3 | **Actor 셋은 UE와 같다**: 추상 `TerrainProxy`, 주인 `Terrain`, 묶음 `TerrainRegion` | Actor 하나(큰 지형의 저장·스트리밍 단위가 없다) | 확정(권장안) |
+| TND4 | **크기 규칙은 UE와 같다**(subsection quad·수·component 수) | 자유 크기(UE 데이터 교환·LOD 수가 어긋난다) | 확정(권장안) |
+| TND5 | **region transform은 주인에서 계산한 값**(sectionBase 이동 × 주인)이고, 어긋나면 고친다 | region이 자기 transform을 가짐(어긋남이 생긴다) | 확정(권장안) |
+| TND6 | **편집 원천은 정점 배열**이고 리플렉션 밖 메모리 객체(`TerrainComponentEditData`)로 편집하며 component별 bulk(TNR13)로 저장한다. GPU 텍스처 배치는 만들어 쓴다 | UE처럼 텍스처 객체(편집 원천이 렌더 배치·공유 텍스처 규칙에 묶인다), 리플렉션 필드 배열(중첩 배열·큰 필드 상자 — 리플렉션 RMC2304·undo 비용) | 확정(권장안, 개정 1 보강) |
+| TND7 | **`Terrain` 모듈은 렌더 모듈을 모른다**: World interface `RenderTerrainScene`에 `RenderData`의 기술 값만 낸다. 텍스처 올리기·packet은 `WorldIntegration` 구현 몫 | 지형 모듈이 렌더 proxy를 가짐(렌더러 규칙 위반 — 가상 proxy 없음), 지형 모듈이 `RenderBase`로 직접 올림(게임 쪽 장면 송신 경로가 둘이 된다) | 확정(권장안, 개정 1 보강) |
+| TND8 | **LOD는 렌더 lane에서 view·component마다 UE 식 그대로**(강제 우선순위 포함) | Game 스레드 계산(view가 늦게 정해진다) | 확정(권장안) |
+| TND9 | **병합은 CPU로 시작**하고 예산(붓 적용 한 번 4 ms·전체 200 ms)을 넘으면 GPU 경로를 더한다. 적용마다 병합한다(UE와 같다) | 처음부터 GPU(UE 5.7+) — 시험·결정성·에디터 없는 도구가 어렵다 | 확정(권장안, 측정 gate) |
+| TND10 | **undo는 사각형 차이 기록**: `TerrainEditor`의 `TerrainRectChangeStep`(기존 `StructuralStep` 구현)과 `TerrainEditData`의 변경 sink | 필드 값 상자(편집 원천이 리플렉션 밖이라 되돌릴 수 없고 큰 배열 전체 복사), 새 Transaction 단계 종류 요청(이미 `StructuralStep`이 있다) | 확정(권장안, 개정 1 보강) |
+| TND11 | **칸 구멍은 Jolt patch**(재질 번호 255) | 표본 구멍(UE와 구멍 모양이 다르다), 구멍 칸 별도 형상(비싸다) | 확정(권장안) |
+| TND12 | **편집 획 중 충돌은 최신 높이 형상 하나만** 갱신, 쿠킹 형상은 획 뒤 | 획마다 전체 재생성(느리다) | 확정(권장안) |
+| TND13 | **grass map은 GPU로 만든다**(UE와 같다 — TNR10) | CPU 머티리얼 평가(머티리얼 그래프 CPU 실행기가 없다) | 확정(권장안) |
+| TND14 | **붓 trace는 편집 높이와 직접 교차**(`TerrainInfo::RayCast`) | UE처럼 편집 전용 충돌 형상(편집 중 충돌 갱신을 기다린다·물리 의존) | 확정(권장안) |
+| TND15 | **가장자리는 쿠킹이 맞추고 런타임 보정을 두지 않는다**(9.3절 — 같은 지형과 같은 LOD 그룹의 이웃) | UE 런타임 edge fixup(GPU 텍스처 고치기 — 복잡, 쿠커가 이웃을 읽고 저장이 무손실이면 필요 없다) | 확정(권장안, 개정 1 보강) |
+| TND16 | **LOD 그룹(`lodGroupKey`)을 들인다**: 같은 키의 지형이 한 LOD 격자를 쓰고 쿠킹 가장자리 맞춤도 그룹 이웃까지 한다. 그룹 이웃은 component 크기·XY scale·회전이 같고 격자가 맞물려야 한다 | 들이지 않음(지형 사이 이음매를 풀 수 없다) | 확정(권장안, 개정 1) |
+| TND17 | **쿠킹 heightmap 저장은 무손실 압축, GPU 텍스처는 무압축**: 레벨 패키지 bulk의 공용 codec으로 저장하고, UE의 중복 행 제거·delta 전처리는 TN12 측정으로 정한다 | 압축 없음(UE보다 쿠킹 크기가 크다), UE delta 형식을 바로 복제(효과를 재기 전 — 공용 codec만으로 충분할 수 있다) | 확정(권장안, 개정 1, 측정 gate) |
+
+### 11.2 UE와 다른 점
+
+| UE | Rocks | 까닭 |
+| --- | --- | --- |
+| 편집 데이터가 텍스처 객체(`UTexture2D` 하위 객체), heightmap 텍스처 공유(최대 512) | 정점 배열 원천 + 쿠킹 때 텍스처 배치(TND6) | 원천과 렌더 배치를 나눈다 |
+| 렌더 proxy(`FLandscapeComponentSceneProxy`) | 인스턴스 종류 `Terrain`과 World interface(TND7) | Rocks 렌더러 규칙 |
+| GPU edit layer 병합만(5.7+) | CPU 먼저(TND9) — 식·layer마다 양자화는 같다 | 시험·결정성 |
+| `FChange` 사용자 undo | `StructuralStep` 구현(TND10) | Transaction 구조가 다르다 |
+| 편집 전용 충돌 형상으로 붓 trace | 편집 높이 직접 교차(TND14) | 같은 프레임 값 |
+| 충돌 구멍 = Chaos 재질 255 | Jolt patch로 같은 뜻(TND11) | 물리 엔진 차이 |
+| 런타임 edge fixup·스트리밍 mip 가장자리 patch | 쿠킹 때 맞춤(TND15) | 쿠커가 이웃을 읽는다 |
+| 쿠킹 heightmap delta 저장 형식 | 공용 무손실 codec(TND17) | 측정 뒤 전처리 판단 |
+| Blueprint brush·Blueprint 사용자 도구 | Sparks 스크립트 brush·사용자 도구(TN15) | Blueprint 없음 |
+| 하위 레벨 proxy(MoveToLevel) | 만들지 않음 — region은 World Partition으로(9.2절) | Rocks 레벨 스트리밍은 CR22와 함께 |
+| `landscape.*`·`grass.*`·`r.Landscape*`·`Landscape.*` CVar | `terrain.*`·`terrain.grass.*` snake_case(같은 기본값 — 3.8절·6.6절) | Rocks CVar 이름 규칙 |
+| 편집기 설정 `LandscapeEditorControlType` | `TerrainEditorControlType`(같은 값) | 이름 규칙 |
+| 옛 비 edit layer 지형·XYOffset·Retopologize·MeshCollision | 없음 | UE 5.7 폐기 |
+
+머티리얼 사용 표지("지형" = UE `bIsUsedWithLandscape`)는 UE와 같은 뜻이므로 이 표에 없다.

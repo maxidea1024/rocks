@@ -2,6 +2,7 @@
 #include "ScriptWorldLog.h"
 
 #include <Base/NumericLimits.h>
+#include <Core/Assert.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Error.h>
 #include <Object/ObjectOrigin.h>
@@ -271,7 +272,7 @@ void ScriptWorldRegeneration::ReplaceHandles(Span<const ScriptRegenerationPair> 
         return;
     }
 
-    auto built = BuildMoves(pairs);
+    auto built = BuildMoves(pairs, nullptr);
     auto remapped = built ? world_->RemapRegeneratedHandles(&WorldRegenerationRemap, &moves_)
                           : Result<uint32>::Failure(built.Error());
     if (!remapped) {
@@ -362,7 +363,8 @@ Result<void> ScriptWorldRegeneration::Restore(ObjectHandle old, ObjectHandle fre
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    if (auto built = BuildMoves(pairs); !built) {
+    const ScriptRegenerationPair probe{old, fresh};
+    if (auto built = BuildMoves(pairs, &probe); !built) {
         return Result<void>::Failure(built.Error());
     }
 
@@ -441,10 +443,25 @@ void ScriptWorldRegeneration::Discard(ObjectHandle fresh) noexcept {
     }
 }
 
-Result<void>
-ScriptWorldRegeneration::BuildMoves(Span<const ScriptRegenerationPair> pairs) noexcept {
-    if (movesReady_ && movesFrom_ == pairs.Data() && movesCount_ == pairs.Size()) {
-        return Result<void>::Success();
+Result<void> ScriptWorldRegeneration::BuildMoves(Span<const ScriptRegenerationPair> pairs,
+                                                 const ScriptRegenerationPair* probe) noexcept {
+    // 한 묶음의 Restore들은 같은 쌍 목록을 받는다(처리기 계약) — 버퍼·수와 되쓰는 객체의 쌍만
+    // 확인한다(Restore마다 O(1)). ReplaceHandles는 runtime이 잃은 item을 빼고 다시 채운 목록이라 늘
+    // 다시 만든다(28장 32.69절 c5d4-D1 — c5d3-D3의 Restore마다 전체 확인을 대신한다).
+    if (probe != nullptr && movesReady_ && movesFrom_ == pairs.Data() &&
+        movesCount_ == pairs.Size()) {
+        const ObjectHandle* fresh = moves_.Find(probe->old);
+        if (fresh != nullptr && *fresh == probe->fresh) {
+#if ROCKS_BUILD_DEBUG
+            // 계약(같은 pairs) 위반은 크게 드러낸다 — 디버그 빌드는 쌍마다 확인한다(32.70절
+            // c5e3-D3).
+            for (const ScriptRegenerationPair& pair : pairs) {
+                const ObjectHandle* moved = moves_.Find(pair.old);
+                ROCKS_ASSERT(moved != nullptr && *moved == pair.fresh);
+            }
+#endif
+            return Result<void>::Success();
+        }
     }
 
     // 옮김 표: 묶음의 옛 객체 → 새 객체(Actor·component·선언·실행 중 부분), 그다음 짝 없는 옛

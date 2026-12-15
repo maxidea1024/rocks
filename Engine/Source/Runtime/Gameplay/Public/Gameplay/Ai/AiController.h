@@ -346,6 +346,9 @@ public:
     bool skipExtraLosChecks = true;
 
 protected:
+    // 재생성 뒤 반사 밖 native handle을 새 객체로 옮긴다(Docs/Design/EngineRuntime 41장).
+    uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
+
     // 사용자 hook: OnTick에서 control rotation 갱신 앞에 부른다(UE Tick의 Super 몫).
     virtual void OnControllerTick(const TickContext& context) noexcept {
         (void)context;

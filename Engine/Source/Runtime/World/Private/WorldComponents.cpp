@@ -403,8 +403,8 @@ bool World::AdvanceComponents(ObjectHandle actor) noexcept {
         if (!advanced) {
             LogContextScope context("World", Name());
             Log::Warning(LogWorld,
-                         "Component #{Component} of Actor #{Actor} could not finish spawning and "
-                         "was removed ({Error})",
+                         "Component #{Component} of Actor #{Actor} did not finish spawning "
+                         "({Error})",
                          slot.component.slot, actor.slot, ErrorCodeName(advanced.Error()));
         }
     }
