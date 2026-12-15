@@ -358,6 +358,8 @@ TEST(PlumeCompiler_ScriptIrGolden) {
     // 작은 갱신 단계의 IR 글 전체다(입력 → 덧셈 → 출력, 남김 mask 상수 참).
     ScriptEnv env;
     ScriptDoc doc(env);
+    // 번역 golden은 최적화하지 않는다(6.12.10절 PU4d1).
+    doc.optimize = false;
     const Guid map = CompileMapInput(doc);
     const Guid get = doc.MapGet({{"Particles.Age", "float"}, {"Engine.DeltaTime", "float"}});
     const Guid add = doc.Op("Numeric::Add");
@@ -384,6 +386,61 @@ TEST(PlumeCompiler_ScriptIrGolden) {
                                     "acquireindex 0 %3\n"
                                     "output 0 float 0 %2\n";
     CHECK(text.View() == Expected);
+}
+
+TEST(PlumeCompiler_ScriptOptimizeFolds) {
+    // 구운 즉시 상수 둘의 곱은 접히고(6.12.9절 PU4d1) optimize 거짓은 곱을 남긴다. 실행 값은
+    // 같다(ScriptDoc::Compile이 거짓으로도 컴파일해 맞춰 본다).
+    const Array<uint8> two = FloatBytes({2.0f});
+    const Array<uint8> three = FloatBytes({3.0f});
+    const auto build = [&two, &three](ScriptEnv& env, ScriptDoc& doc) {
+        doc.rapidIteration = false;
+        const Guid map = CompileMapInput(doc);
+        const Guid get = doc.MapGet({{"Particles.Age", "float"}});
+        const Guid scale =
+            doc.Input("Scale", "float", PlumeInputUsage::RapidIterationParameter, false, &two);
+        const Guid factor =
+            doc.Input("Factor", "float", PlumeInputUsage::RapidIterationParameter, false, &three);
+        const Guid product = doc.Op("Numeric::Mul");
+        doc.Connect(scale, "Output", product, "A");
+        doc.Connect(factor, "Output", product, "B");
+        const Guid add = doc.Op("Numeric::Add");
+        const Guid set = doc.MapSet({{"Particles.Age", "float"}});
+        const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
+        doc.Connect(map, "Output", get, "Source");
+        doc.Connect(map, "Output", set, "Source");
+        doc.Connect(get, "Particles.Age", add, "A");
+        doc.Connect(product, "Result", add, "B");
+        doc.Connect(add, "Result", set, "Particles.Age");
+        doc.Connect(set, "Dest", output, "Source");
+        const PlumeScriptAttribute attributes[] = {
+            {env.Intern("Particles.Age"), PlumeTypes::Float}};
+        return doc.Compile(output, PlumeScriptRole::ParticleUpdate, attributes);
+    };
+
+    ScriptEnv env;
+    ScriptDoc optimizedDoc(env);
+    const PlumeCompiledScript optimized = build(env, optimizedDoc);
+    REQUIRE(optimized.succeeded);
+    CHECK(optimized.optimizeStats.foldedValues == 1);
+    CHECK(optimized.optimizeStats.foldRuns == 1);
+    StringBuilder<> text(TestAllocator());
+    IrText(optimized, text);
+    constexpr StringView Expected = "dataset 0 in f1 i0 h0 out f1 i0 h0\n"
+                                    "%0 = float input 0 float 0\n"
+                                    "%1 = float const 6\n"
+                                    "%2 = float add %0 %1\n"
+                                    "%3 = bool const true\n"
+                                    "acquireindex 0 %3\n"
+                                    "output 0 float 0 %2\n";
+    CHECK(text.View() == Expected);
+
+    ScriptDoc plainDoc(env);
+    plainDoc.optimize = false;
+    const PlumeCompiledScript plain = build(env, plainDoc);
+    REQUIRE(plain.succeeded);
+    CHECK(plain.optimizeStats.foldedValues == 0);
+    CHECK(plain.ir.Instructions().Size() > optimized.ir.Instructions().Size());
 }
 
 } // namespace rocks::plume_compiler_test

@@ -18,6 +18,10 @@
 // 검사한다. 어긋나면(앞단 결함) 처음 오류를 기억하고 그 뒤 모든 명령 함수는 무효 값을 돌려주며,
 // Finish가 그 오류를 돌려준다. 그래서 앞단은 호출마다 검사하지 않아도 된다.
 //
+// 같은 값 명령은 한 값이다(공통식 — 6.12.9절 PU4d1, PUD69): 같은 (형, bit) Constant, 같은 번호
+// Uniform, 같은 (연산, 피연산자) Compute, ExecIndex, 같은 Input·Project는 처음 값을 돌려준다.
+// random·randomi Compute는 명령 자리마다 다른 수열이라 합치지 않는다.
+//
 // 사용 예(입력 x에 1.5를 더해 출력):
 //   PlumeIrBuilder ir;
 //   const uint16 particles = ir.AddDataSet({{1, 0, 0}, {1, 0, 0}});
@@ -150,6 +154,11 @@ private:
                              bool noAdvance, PlumeIrType type) noexcept;
     PlumeIrValue Append(const PlumeIrInstruction& instruction,
                         Span<const PlumeIrValue> operands) noexcept;
+    // 같은 명령이 있으면 그 값, 없으면 쌓고 공통식 색인에 넣는다.
+    PlumeIrValue AppendShared(const PlumeIrInstruction& instruction,
+                              Span<const PlumeIrValue> operands) noexcept;
+    bool SameInstruction(uint32 index, const PlumeIrInstruction& instruction,
+                         Span<const PlumeIrValue> operands) const noexcept;
     bool CheckComponent(uint16 dataSet, PlumeVmComponentKind kind, uint16 component,
                         bool output) noexcept;
     Result<void> AppendName(StringView name, uint32& offset) noexcept;
@@ -159,6 +168,10 @@ private:
     HashMap<uint64, uint32> inputs_;
     HashMap<uint64, uint32> outputs_;
     HashMap<uint64, uint32> projections_;
+    // 공통식 색인: 명령 hash → 그 hash의 마지막 명령 번호, 명령마다 같은 hash의 앞 명령 번호 + 1
+    // (0 = 끝 — hash가 같아도 명령을 끝까지 비교한다).
+    HashMap<uint64, uint32> shared_;
+    Array<uint32> sameHash_;
     Array<DataSetState> dataSetStates_;
     uint32 statDepth_ = 0;
     uint32 maxStatDepth_ = 0;

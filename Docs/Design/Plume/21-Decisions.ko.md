@@ -82,3 +82,4 @@
 | PUD76 | Plume 코드 암시 변환은 HLSL 규칙이고 벡터 줄임은 Warning이며, int·float → bool은 0이 아니면 참(`cmpneq`)이다 | UE | 6.12.9절 — UE Custom HLSL은 HLSL 컴파일러 규칙(X3206 경고). 그래프 핀 변환은 UE처럼 `a > 0`(VM `i2b`·`f2b`)이라 둘이 다르다 | 줄임 오류 |
 | PUD77 | 난수 값은 컴파일 결과(명령 자리)에 묶인다. 최적화 전후 bit 비교는 난수 없는 스크립트만 한다 | 차이 | 6.12.9절 — VM `random` site는 code word 자리라 합치기·접기가 앞 명령을 바꾸면 값이 바뀐다. `optimize`는 컴파일 키에 들어가고 같은 컴파일 결과의 결정성은 그대로다 | site를 IR 순번으로(7장 개정) |
 | PUD78 | `Initial`·`Previous` 수식어는 `Particles.` 이름의 둘째 마디에만 둔다 | 차이 | 6.12.9절 — UE `IsInitialValue`·`IsPreviousValue`는 모든 이름공간의 가운데 아무 마디나 본다. 엔진이 채우는 값은 데이터셋 속성뿐이고 UE 편집기 수식어 자리도 둘째 마디다 | UE 그대로 |
+| PUD79 | 접은 값이 VM 리터럴 한도(`PlumeVmBuilderMaxLiterals`)를 넘게 하면 명령 순서로 뒤쪽 경계 값을 접지 않고 그 사슬과 함께 계산으로 남긴다(`unfoldedValues`) | 개선 | 6.12.9절 — 접기 전에는 register이던 경계 값이 모두 서로 다른 리터럴이 되어, 최적화가 `optimize` 거짓으로는 컴파일되는 스크립트를 `ScriptTooLarge`로 만들 수 있다. 원 `Constant` bit를 먼저 세어 결과가 늘 한도 안이다. UE는 HLSL 컴파일러 몫이라 해당 없음 | 한도를 넘으면 최적화 실패(`ScriptTooLarge`) |

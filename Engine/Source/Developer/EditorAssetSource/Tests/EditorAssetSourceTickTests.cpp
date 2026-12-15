@@ -14,9 +14,7 @@
 // 누계, 세션 안·세션 사이 재사용, handle 실패(지움·같은 id 둘·EditorOnly로 바뀜)와 기록 실패(대상
 // 오류 진단·색인 낡음), Status 우선(handle 쪽), 기록 병합(경로 재사용의 옛 항목과 참조자 제외,
 // verified 동반 축소), 기록 쓰기 실패, 거부, 할당 실패와 고장 상태.
-using namespace rocks;
-
-namespace editor_asset_source_tick_tests_file {
+namespace rocks::test::editor_asset_source_tick_tests_file {
 
 using namespace rocks::editor_source_test;
 
@@ -175,10 +173,6 @@ struct TickRig {
     UniquePtr<EditorAssetSource> source;
     EditorAssetSourceClient* client = nullptr;
 };
-
-} // namespace editor_asset_source_tick_tests_file
-
-using namespace editor_asset_source_tick_tests_file;
 
 // 쿠킹 한 번: Pending 기록이 없으면 무동작이다. 기록 하나를 쿠킹하면 결과는 Cooked(handle은
 // 넘기기 전이라 Pending), 원천 루트에 패키지가 있고 기록·기록 파일은 폐포 항목이다. Describe 누계와
@@ -869,3 +863,5 @@ TEST(EditorAssetSource_TickBrokenSource) {
     CHECK(Waiting(*rig.client, villain.Value()));
     rig.client->Release(villain.Value());
 }
+
+} // namespace rocks::test::editor_asset_source_tick_tests_file

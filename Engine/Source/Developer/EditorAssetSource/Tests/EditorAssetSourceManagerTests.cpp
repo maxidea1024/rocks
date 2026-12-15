@@ -10,9 +10,7 @@
 // → 로드, LoadBlocking의 CookAndDeliver, 같은 판의 다시 요청, Held Base의 Warning(옛 판 유지),
 // 경로 재사용의 remove(Held holder는 Busy), 붙잡은 IO로 Draining이 된 칸(결과 항목 쪽·R 쪽)을
 // LoadBlocking이 로더 Pump로 풀어 넘기기, 고장 상태(쿠킹을 마친 티켓은 로드·새 요청은 Begin 실패).
-using namespace rocks;
-
-namespace editor_asset_source_manager_tests_file {
+namespace rocks::test::editor_asset_source_manager_tests_file {
 
 using namespace rocks::editor_source_test;
 
@@ -359,10 +357,6 @@ bool ChangeManagerBase(SourceScene& scene, StringView version) noexcept {
     return scene.AddAsset<BaseGameAsset>(BasePathText, BaseId, tags) && scene.Reindex();
 }
 
-} // namespace editor_asset_source_manager_tests_file
-
-using namespace editor_asset_source_manager_tests_file;
-
 // RequestAsset: 티켓은 준비 중(Preparing)이고 원천 Tick → Pump가 폐포를 넘겨 로드한다.
 // LoadBlocking은 Tick 없이 CookAndDeliver로 로드하고 대기를 센다. 내린 뒤 같은 판을 다시 요청하면
 // 같은 항목이라 새 넘기기 없이 로드한다.
@@ -580,3 +574,5 @@ TEST(EditorAssetSource_ManagerBrokenSource) {
         leaf.leases.Clear();
     }
 }
+
+} // namespace rocks::test::editor_asset_source_manager_tests_file
