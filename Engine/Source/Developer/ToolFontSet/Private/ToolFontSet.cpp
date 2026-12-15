@@ -105,10 +105,15 @@ static_assert(sizeof(DefaultFaces) / sizeof(DefaultFaces[0]) == ToolFontSet::Def
               "DefaultTypefaceCount must match the default faces");
 static_assert(sizeof(SubTypefaces) / sizeof(SubTypefaces[0]) == ToolFontSet::SubTypefaceCount,
               "SubTypefaceCount must match the sub typefaces");
-static_assert(ToolFontSet::DefaultTypefaceCount + 1 + 1 + 1 +
-                      sizeof(HangulFaces) / sizeof(HangulFaces[0]) ==
-                  ToolFontSet::FaceEntryCount,
-              "FaceEntryCount must count every face of the layout");
+static_assert(sizeof(FallbackFaces) / sizeof(FallbackFaces[0]) == ToolFontSet::FallbackFaceCount,
+              "FallbackFaceCount must match the fallback faces");
+static_assert(sizeof(ExplicitFallbackFaces) / sizeof(ExplicitFallbackFaces[0]) ==
+                  ToolFontSet::ExplicitFallbackFaceCount,
+              "ExplicitFallbackFaceCount must match the explicit fallback faces");
+static_assert(sizeof(ArabicFaces) / sizeof(ArabicFaces[0]) == ToolFontSet::ArabicFaceCount,
+              "ArabicFaceCount must match the Arabic faces");
+static_assert(sizeof(HangulFaces) / sizeof(HangulFaces[0]) == ToolFontSet::HangulFaceCount,
+              "HangulFaceCount must match the Hangul faces");
 
 constexpr ToolFontLayout FontLayout{.defaultTypeface = DefaultFaces,
                                     .fallbackTypeface = FallbackFaces,

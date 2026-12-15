@@ -354,4 +354,54 @@ TEST(TextLayout_CompositeDistanceFieldSettingsPerFace) {
     CHECK(!badLastResort && badLastResort.Error() == ErrorCode::InvalidArgument);
 }
 
+// 같은 FontFaceDesc의 entry는 typeface가 달라도 한 face를 함께 쓴다(UE는 FFontData 같음으로
+// face·글리프 cache를 묶는다 — SlateCore CompositeFont.cpp 309–335행). hinting이나 거리장 설정이
+// 다르면 다른 face다(Docs/Design/UiToolkit 49.4절 UO2c 리뷰 반영).
+TEST(TextLayout_CompositeEqualDescsShareOneFace) {
+    constexpr uint32 LetterSmallA = 0x61;
+    constexpr text::CodePointRange UpperLatin{0x41, 0x5A};
+
+    Fixture fixture;
+    CHECK(fixture.Create());
+    if (fixture.backend.Get() == nullptr) {
+        return;
+    }
+
+    text::FontDistanceFieldSettings field;
+    field.enabled = true;
+    const text::CompositeTypefaceEntry base[] = {
+        {.name = "Regular", .face = {.data = fixture.roboto}},
+        {.name = "Bold", .face = {.data = fixture.roboto}},
+        {.name = "Light", .face = {.data = fixture.roboto, .hinting = text::FontHinting::Auto}},
+        {.name = "Field", .face = {.data = fixture.roboto, .distanceField = field}}};
+    const text::CompositeTypefaceEntry upper[] = {
+        {.name = "Regular", .face = {.data = fixture.roboto}}};
+    const text::CodePointRange upperRanges[] = {UpperLatin};
+    const text::CompositeSubTypeface subs[] = {{.typeface = upper, .ranges = upperRanges}};
+    auto font = fixture.Resolve({.defaultTypeface = base, .subTypefaces = subs});
+    CHECK(font.Get() != nullptr);
+    if (font.Get() == nullptr) {
+        return;
+    }
+
+    const text::BackendFace* regular =
+        font->Select(LetterSmallA, "Regular", {}, text::FontFallback::None).face;
+    const text::BackendFace* bold =
+        font->Select(LetterSmallA, "Bold", {}, text::FontFallback::None).face;
+    const text::BackendFace* light =
+        font->Select(LetterSmallA, "Light", {}, text::FontFallback::None).face;
+    const text::BackendFace* withField =
+        font->Select(LetterSmallA, "Field", {}, text::FontFallback::None).face;
+    // 대문자는 보조 typeface가 고른다 — 같은 기술이라 기본 typeface의 face와 같다.
+    const text::BackendFace* fromSub =
+        font->Select(LetterA, "Regular", {}, text::FontFallback::None).face;
+    CHECK(regular != nullptr && regular == bold && regular == fromSub);
+    CHECK(light != nullptr && light != regular);
+    CHECK(withField != nullptr && withField != regular && withField != light);
+    const text::FontDistanceFieldSettings* fieldFound = font->DistanceFieldSettings(withField);
+    CHECK(fieldFound != nullptr && *fieldFound == field);
+    const text::FontDistanceFieldSettings* regularField = font->DistanceFieldSettings(regular);
+    CHECK(regularField != nullptr && !regularField->enabled);
+}
+
 } // namespace composite_font_tests_file
