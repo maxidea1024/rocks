@@ -190,6 +190,7 @@ Result<void> EncodeWorldBody(Allocator& allocator, ObjectRegistry& objects, Type
     out.bytes.Clear();
     out.softUses.Clear();
     out.externals.Clear();
+    out.nodes.Clear();
     const bool cooked = options.configuration == ClassDefaultsConfiguration::Cooked;
     EncodeHooks hooks(allocator, options.rewrite, options.hooks);
     ObjectGraphSaveOptions graph;
@@ -215,6 +216,10 @@ Result<void> EncodeWorldBody(Allocator& allocator, ObjectRegistry& objects, Type
     out.bytes = saved.Value().TakeBytes();
     // 외부 참조 대상과 그 선언 타입이다(죽은 weak 대상은 빈 TypeId — 타입 없는 import).
     if (auto copied = out.externals.TryAppend(saved.Value().Externals()); !copied) {
+        return copied;
+    }
+
+    if (auto copied = out.nodes.TryAppend(saved.Value().Nodes()); !copied) {
         return copied;
     }
 

@@ -5,6 +5,7 @@
 #include <Core/Text/StringView.h>
 #include <Object/SoftObjectRef.h>
 #include <LevelAssets/LevelBody.h>
+#include <World/EntityRef.h>
 #include <World/LevelStrip.h>
 
 // 편집 구성 레벨 본문을 Cooked 구성으로 다시 쓴다(Docs/Design/LevelPackage 4.1절 쿠킹, Docs/Design/
@@ -40,23 +41,53 @@ struct LevelRecodePlacements {
     Array<Guid>* entityValues = nullptr;
 };
 
+// 다시 쓴 본문에 노드가 실리는지 본다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.8절 4 —
+// Tryout native 편집 데이터 노드 고르기). nodes는 편집 구성 본문 객체의 이름 경로(같은 레벨 값
+// entityGuid와 Actor 아래 이름 — World::MakeEntityRef)이고, carried에 nodes와 같은 순서로 Cooked
+// 본문에 실리면 1, Strip·쿠킹 발견이 뺐으면(EditorOnly 클래스 아래·EditorOnly 필드로만 닿음) 0을
+// 둔다. 편집 구성 본문을 해석한 임시 Registry에서 경로가 풀리지 않으면 다시 쓰기가
+// InvalidArgument로 실패한다(Error 로그 — 노드 이름이 본문과 어긋났다).
+struct LevelRecodeNodeCheck {
+    Span<const EntityRef> nodes{};
+    Array<uint8>* carried = nullptr;
+};
+
+// level(Registry의 Level)의 본문 Actor 하나와 그 같은 레벨 entityGuid다(FindLevelEntityNode의 표 —
+// BuildLevelEntityTable이 entity 순으로 정렬한다).
+struct LevelEntityActor {
+    Guid entity;
+    ObjectHandle actor;
+};
+
+// level의 본문 Actor(Level::Actors — null 제외) 표를 entityGuid 순으로 out에 만든다(Registry만 본다
+// — World 장부 전·임시 Registry에서도 된다). 오류: 객체 접근 오류, 할당 실패.
+Result<void> BuildLevelEntityTable(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                   ObjectHandle level, Array<LevelEntityActor>& out) noexcept;
+
+// table에서 ref.entity의 Actor를 찾고 ref.subPath를 이름마다 FindChild로 내려간다(World::Resolve와
+// 같은 경로 규칙 — 장부 없이). 없으면 null handle이다.
+ObjectHandle FindLevelEntityNode(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                 Span<const LevelEntityActor> table, const EntityRef& ref) noexcept;
+
 // editorBytes(편집 구성 graph v2 본문, tables는 그 타입 표)를 registry의 타입·이름 pool로 정책 없는
 // 임시 Registry에 해석하고 EditorOnly 클래스 객체를 뺀 뒤(StripEditorOnlyLevelObjects) Cooked
 // 구성으로 다시 인코딩해 out에 둔다. 임시 Registry는 이 호출 안에서 context로 만들고
 // 닫는다(용도마다 다른 값 — 쿠커와 Tryout의 문맥을 나눈다). use는 로그에 쓰는 용도
 // 이름이다("cooking", "tryout"). placements를 주면 Strip 뒤 배치 기록을 꺼내 placements->cook으로
 // 고치고 다시 넣은 뒤 인코딩하고, 고친 원소의 payload 안 Soft 값·Entity 값을 모은다(쿠킹 —
-// 16.37.3절 B2, 16.39.2절 PA1f3c4).
+// 16.37.3절 B2, 16.39.2절 PA1f3c4). nodeCheck를 주면 인코딩 뒤 그 노드가 Cooked 본문에 실리는지
+// carried에 둔다(LevelRecodeNodeCheck).
 // 소유 스레드(registry 소유) 전용이다.
 //
 // 오류: 본문 해석·검증 오류(report.code에 진단 — CorruptPackage 등, 모르는 타입 NotFound),
 // 쿠킹 검증 위반 InvalidArgument(위반마다 Error 로그, report.violations), Strip·인코딩 오류,
-// 배치 기록 꺼내기·고치기(cook)·Soft 값·Entity 값 모으기 오류(Error 로그), 임시 Registry 닫기
-// 오류, 할당 실패.
+// 배치 기록 꺼내기·고치기(cook)·Soft 값·Entity 값 모으기 오류(Error 로그), nodeCheck 노드가 본문에
+// 없음 InvalidArgument(Error 로그), 임시 Registry 닫기 오류, 할당 실패.
 Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registry, AssetId asset,
                                    Span<const uint8> editorBytes, const WorldBodyTables& tables,
                                    ContextId context, StringView use, LevelBodyEncodeResult& out,
                                    LevelRecodeReport& report,
-                                   const LevelRecodePlacements* placements = nullptr) noexcept;
+                                   const LevelRecodePlacements* placements = nullptr,
+                                   const LevelRecodeNodeCheck* nodeCheck = nullptr) noexcept;
 
 } // namespace rocks::level_detail

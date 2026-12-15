@@ -1,12 +1,9 @@
 #include <Base/Compiler.h>
-#include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/LevelDiagnostics.h>
 #include <LevelAssetsEditor/TryoutLevelCopy.h>
 #include <Object/NativeEditData.h>
-#include <World/Actor.generated.h>
-#include <World/Level.generated.h>
 #include <World/LevelExpandedReference.h>
 #include <World/LevelSaveChecks.h>
 #include <World/LevelStrip.h>
@@ -25,129 +22,151 @@ constexpr LogCategory LogTryoutLevelCopy{"LevelAssets"};
 constexpr StringView TryoutLevelCopyUse = "tryout";
 // 편집 본문을 해석하는 Tryout 임시 Registry의 문맥 값이다("LEVLTRYO").
 constexpr ContextId TryoutLevelRegistryContext{0x4c45564c5452594full, 1};
+// 편집 쪽 native 노드 확인 다시 쓰기의 임시 Registry 문맥 값이다("LEVLTRYN" — 40.8절 4).
+constexpr ContextId TryoutNativeCheckContext{0x4c45564c5452594eull, 1};
 // Tryout 복제가 쓰지 않는 필드다(ReflectionExtensions 9.1절 — Tryout 복제 = DuplicateTransient,
 // NonTryoutDuplicateTransient는 남긴다. UE PPF_DuplicateForPIE).
 constexpr uint32 TryoutSkippedFieldFlags = static_cast<uint32>(FieldFlags::DuplicateTransient);
 
 #if ROCKS_WITH_EDITOR_DATA
 
-// level의 Actor handle을 복사한다(borrow 밖에서 노드를 고른다).
-Result<void> CopyLevelActors(ObjectRegistry& registry, const ObjectAccessContext& access,
-                             ObjectHandle level, Array<ObjectHandle>& out) noexcept {
-    auto borrowed = registry.Resolve<Level>(access, level);
-    if (!borrowed) {
-        return Result<void>::Failure(borrowed.Error());
+// candidate가 native 노드 후보인지다: write hook이 있고 EditorOnly 클래스 아래가 아니다(40.8절 4).
+// 판정 오류는 노드와 함께 Error 로그다.
+Result<bool> IsTryoutNativeNode(World& edit, ObjectHandle candidate, AssetId level) noexcept {
+    auto native = HasNativeEditData(edit.Objects(), edit.Access(), candidate);
+    if (native && native.Value()) {
+        auto stripped = IsUnderEditorOnlyClass(edit.Objects(), edit.Access(), candidate);
+        native = stripped ? Result<bool>::Success(!stripped.Value())
+                          : Result<bool>::Failure(stripped.Error());
     }
 
-    auto owner = borrowed.Value().Get();
-    if (!owner) {
-        return Result<void>::Failure(owner.Error());
+    if (!native) {
+        Log::Error(LogTryoutLevelCopy,
+                   "Level {Level} object #{Slot} could not be checked for native edit data: "
+                   "{Error}",
+                   level.value, candidate.slot, ErrorCodeName(native.Error()));
     }
 
-    return out.TryAppend(owner.Value()->Actors());
+    return native;
 }
 
-// candidate가 native 노드인지다: write hook이 있고 쿠킹이 빼지 않는다(40.8절 4).
-Result<bool> IsTryoutNativeNode(World& edit, ObjectHandle candidate) noexcept {
-    auto hooked = HasNativeEditData(edit.Objects(), edit.Access(), candidate);
-    if (!hooked || !hooked.Value()) {
-        return hooked;
+// node의 이름 경로를 만들고 편집 World에서 같은 노드로 돌아오는지 본다(40.8절 4 — 지금 이름
+// 규칙으로는 늘 돌아온다. 규칙이 바뀌어도 다른 객체에 조용히 읽히지 않게 하는 검사다).
+Result<EntityRef> NameTryoutNativeNode(Allocator& allocator, World& edit, ObjectHandle node,
+                                       ObjectHandle level, AssetId asset) noexcept {
+    auto ref = edit.MakeEntityRef(allocator, node, level);
+    if (!ref) {
+        Log::Error(LogTryoutLevelCopy,
+                   "Level {Level} object #{Slot} with native edit data cannot be named for "
+                   "tryout: {Error}",
+                   asset.value, node.slot, ErrorCodeName(ref.Error()));
+        return ref;
     }
 
-    auto stripped = IsUnderEditorOnlyClass(edit.Objects(), edit.Access(), candidate);
-    if (!stripped) {
-        return stripped;
+    const ObjectHandle back = edit.Resolve(ref.Value(), level);
+    if (back != node) {
+        Log::Error(LogTryoutLevelCopy,
+                   "Level {Level} object #{Slot} with native edit data cannot be named for "
+                   "tryout: its path '{Path}' leads to object #{Other}, not back to it",
+                   asset.value, node.slot, ref.Value().subPath.View(), back.slot);
+        return Result<EntityRef>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return Result<bool>::Success(!stripped.Value());
+    return ref;
 }
 
-// level의 본문 Actor와 그 Inner에서 native 노드를 Actor 순서·깊이 우선으로 모으고 EntityRef와
-// 블록을 out에 채운다(40.8절 4 — 배치로 펼친 Actor는 본문에 없어 빼다).
+// Tryout에 실리는 본문 노드 중 native 노드를 본문 노드 순서로 고르고 EntityRef와 블록을 out에
+// 채운다(40.8절 4). 후보는 편집 구성 본문(encoded)의 노드다 — 후보가 없으면 더 하지 않는다. 있으면
+// 그 본문을 Tryout과 같은 다시 쓰기(Strip·쿠킹 구성)로 돌려 실리는 후보만 남긴다.
 Result<void> EncodeTryoutNativeData(Allocator& allocator, World& edit, ObjectHandle level,
+                                    const LevelBodyEncodeResult& encoded,
                                     TryoutLevelBody& out) noexcept {
-    Array<ObjectHandle> actors(allocator);
-    if (auto copied = CopyLevelActors(edit.Objects(), edit.Access(), level, actors); !copied) {
-        return copied;
+    Array<ObjectHandle> candidates(allocator);
+    for (const ObjectHandle candidate : encoded.nodes) {
+        auto native = IsTryoutNativeNode(edit, candidate, out.level);
+        if (!native) {
+            return Result<void>::Failure(native.Error());
+        }
+
+        if (!native.Value()) {
+            continue;
+        }
+
+        if (auto pushed = candidates.TryPushBack(candidate); !pushed) {
+            return pushed;
+        }
+    }
+
+    if (candidates.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    Array<EntityRef> refs(out.nativeNodes.GetAllocator());
+    if (auto reserved = refs.TryReserve(candidates.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const ObjectHandle candidate : candidates) {
+        auto ref = NameTryoutNativeNode(refs.GetAllocator(), edit, candidate, level, out.level);
+        if (!ref) {
+            return Result<void>::Failure(ref.Error());
+        }
+
+        (void)refs.TryPushBack(Move(ref.Value()));
+    }
+
+    Array<uint8> carried(allocator);
+    const level_detail::LevelRecodeNodeCheck check{refs.View(), &carried};
+    LevelBodyEncodeResult cooked(allocator);
+    level_detail::LevelRecodeReport report;
+    if (auto recoded = level_detail::RecodeLevelBodyCooked(
+            allocator, edit.Objects(), out.level, encoded.bytes.View(),
+            WorldBodyTables{encoded.description.types.View(),
+                            encoded.description.subobjects.View()},
+            TryoutNativeCheckContext, TryoutLevelCopyUse, cooked, report, nullptr, &check);
+        !recoded) {
+        Log::Error(LogTryoutLevelCopy,
+                   "Level {Level} native edit data nodes could not be checked against the tryout "
+                   "body: {Error}",
+                   out.level.value, ErrorCodeName(recoded.Error()));
+        return recoded;
     }
 
     Array<ObjectHandle> nodes(allocator);
-    Array<ObjectHandle> inners(allocator);
-    for (const ObjectHandle actor : actors) {
-        if (actor.IsNull()) {
+    if (auto reserved = nodes.TryReserve(candidates.Size()); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = out.nativeNodes.TryReserve(candidates.Size()); !reserved) {
+        return reserved;
+    }
+
+    usize dropped = 0;
+    for (usize index = 0; index < candidates.Size(); ++index) {
+        if (carried[index] == 0) {
+            ++dropped;
             continue;
         }
 
-        // EditorOnly Actor는 쿠킹이 Actor째 뺀다.
-        auto strippedActor = IsUnderEditorOnlyClass(edit.Objects(), edit.Access(), actor);
-        if (!strippedActor) {
-            return Result<void>::Failure(strippedActor.Error());
-        }
+        (void)nodes.TryPushBack(candidates[index]);
+        (void)out.nativeNodes.TryPushBack(Move(refs[index]));
+    }
 
-        if (strippedActor.Value()) {
-            continue;
-        }
-
-        inners.Clear();
-        if (auto pushed = inners.TryPushBack(actor); !pushed) {
-            return pushed;
-        }
-
-        if (auto collected =
-                edit.Objects().CollectInners(edit.Access(), actor, InnerOrder::DepthFirst, inners);
-            !collected) {
-            return collected;
-        }
-
-        for (const ObjectHandle candidate : inners) {
-            auto native = IsTryoutNativeNode(edit, candidate);
-            if (!native) {
-                return Result<void>::Failure(native.Error());
-            }
-
-            if (!native.Value()) {
-                continue;
-            }
-
-            if (auto pushed = nodes.TryPushBack(candidate); !pushed) {
-                return pushed;
-            }
-        }
+    if (dropped != 0) {
+        // 쿠킹 발견이 따라가지 않는 객체(EditorOnly 필드로만 닿음)는 Tryout World에 없다 — 실을
+        // 곳이 없다.
+        Log::Info(LogTryoutLevelCopy,
+                  "Level {Level}: {Count} object(s) with native edit data are not in the tryout "
+                  "body (only editor-only fields reach them); their data stays in the editor",
+                  out.level.value, dropped);
     }
 
     if (nodes.IsEmpty()) {
         return Result<void>::Success();
     }
 
-    if (auto reserved = out.nativeNodes.TryReserve(nodes.Size()); !reserved) {
-        return reserved;
-    }
-
-    for (const ObjectHandle node : nodes) {
-        auto ref = edit.MakeEntityRef(out.nativeNodes.GetAllocator(), node, level);
-        if (!ref) {
-            Log::Error(LogTryoutLevelCopy,
-                       "Level {Level} object #{Slot} with native edit data cannot be named for "
-                       "tryout: {Error}",
-                       out.level.value, node.slot, ErrorCodeName(ref.Error()));
-            return Result<void>::Failure(ref.Error());
-        }
-
-        (void)out.nativeNodes.TryPushBack(Move(ref.Value()));
-    }
-
     return AppendNativeEditData(edit.Objects(), edit.Access(), nodes.View(), out.nativeData,
                                 NativeEditDataPurpose::Tryout);
-}
-
-// 본문 Actor 하나의 같은 레벨 entityGuid다(정렬 표 — 노드 찾기).
-struct TryoutEntityActor {
-    Guid entity;
-    ObjectHandle actor;
-};
-
-bool TryoutEntityActorLess(const TryoutEntityActor& left, const TryoutEntityActor& right) noexcept {
-    return GuidLess(left.entity, right.entity);
 }
 
 // Tryout 편입 전 native 편집 데이터 읽기 문맥이다(LevelBodyLoaded user — 40.8절 6).
@@ -158,73 +177,16 @@ struct TryoutNativeRead {
     ErrorCode error = ErrorCode::None;
 };
 
-// actor 아래로 path를 이름마다 내려간다(World 장부 전이라 Registry FindChild — World::Resolve와
-// 같은 규칙). 없으면 null이다.
-ObjectHandle DescendTryoutPath(World& tryout, ObjectHandle actor, StringView path) noexcept {
-    ObjectHandle current = actor;
-    usize start = 0;
-    const char separator = World::EntityRefPathSeparator.Data()[0];
-    while (start < path.ByteCount()) {
-        usize end = start;
-        while (end < path.ByteCount() && path.Data()[end] != separator) {
-            ++end;
-        }
-
-        auto child = tryout.Objects().FindChild(tryout.Access(), current,
-                                                path.SliceBytes(start, end - start));
-        if (!child || child.Value().IsNull()) {
-            return ObjectHandle{};
-        }
-
-        current = child.Value();
-        start = end + 1;
-    }
-
-    return current;
-}
-
-// level의 본문 Actor 표를 만든다(entityGuid 순).
-Result<void> BuildTryoutEntityTable(World& tryout, ObjectHandle level,
-                                    Array<TryoutEntityActor>& out) noexcept {
-    Array<ObjectHandle> actors(out.GetAllocator());
-    if (auto copied = CopyLevelActors(tryout.Objects(), tryout.Access(), level, actors); !copied) {
-        return copied;
-    }
-
-    if (auto reserved = out.TryReserve(actors.Size()); !reserved) {
-        return reserved;
-    }
-
-    for (const ObjectHandle actor : actors) {
-        if (actor.IsNull()) {
-            continue;
-        }
-
-        auto borrowed = tryout.Objects().Resolve<Actor>(tryout.Access(), actor);
-        if (!borrowed) {
-            return Result<void>::Failure(borrowed.Error());
-        }
-
-        auto value = borrowed.Value().Get();
-        if (!value) {
-            return Result<void>::Failure(value.Error());
-        }
-
-        (void)out.TryPushBack(TryoutEntityActor{value.Value()->GetEntityGuid(), actor});
-    }
-
-    algo::Sort(out.View(), &TryoutEntityActorLess);
-    return Result<void>::Success();
-}
-
-// 편입 전 콜백이다: 노드를 찾아 native 편집 데이터를 읽는다(40.8절 6).
+// 편입 전 콜백이다: 노드를 찾아 native 편집 데이터를 읽는다(40.8절 6 — World 장부 전이라 Registry만
+// 본다, 다시 쓰기의 노드 확인과 같은 찾기).
 void ReadTryoutNativeData(void* user, ObjectHandle level) noexcept {
     TryoutNativeRead& read = *static_cast<TryoutNativeRead*>(user);
     const TryoutLevelBody& body = read.body;
     ObjectAccessScope scope(read.tryout.Access());
-    Array<TryoutEntityActor> table(read.allocator);
+    Array<level_detail::LevelEntityActor> table(read.allocator);
     Array<ObjectHandle> nodes(read.allocator);
-    Result<void> built = BuildTryoutEntityTable(read.tryout, level, table);
+    Result<void> built = level_detail::BuildLevelEntityTable(read.tryout.Objects(),
+                                                             read.tryout.Access(), level, table);
     if (built) {
         built = nodes.TryReserve(body.nativeNodes.Size());
     }
@@ -239,13 +201,8 @@ void ReadTryoutNativeData(void* user, ObjectHandle level) noexcept {
 
     for (usize index = 0; index < body.nativeNodes.Size(); ++index) {
         const EntityRef& ref = body.nativeNodes[index];
-        const usize at = algo::LowerBound(table.View(), TryoutEntityActor{ref.entity, {}},
-                                          &TryoutEntityActorLess);
-        ObjectHandle node{};
-        if (at < table.Size() && table[at].entity == ref.entity) {
-            node = DescendTryoutPath(read.tryout, table[at].actor, ref.subPath.View());
-        }
-
+        const ObjectHandle node = level_detail::FindLevelEntityNode(
+            read.tryout.Objects(), read.tryout.Access(), table.View(), ref);
         if (node.IsNull()) {
             Log::Error(LogTryoutLevelCopy,
                        "Native edit data node {Index} (entity {High}:{Low}, path '{Path}') is "
@@ -342,7 +299,7 @@ Result<void> EncodeLevelForTryout(Allocator& allocator, World& edit, ObjectHandl
 
 #if ROCKS_WITH_EDITOR_DATA
     // 리플렉션 밖 native 편집 데이터(40.8절 4). 실패하면 본문을 비운다(Tryout 시작 실패).
-    if (auto native = EncodeTryoutNativeData(allocator, edit, level, out); !native) {
+    if (auto native = EncodeTryoutNativeData(allocator, edit, level, encoded, out); !native) {
         Log::Error(LogTryoutLevelCopy,
                    "Level {Level} native edit data could not be copied for tryout: {Error}",
                    out.level.value, ErrorCodeName(native.Error()));
