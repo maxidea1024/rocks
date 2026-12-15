@@ -1,6 +1,6 @@
 # Rocks 지형(Terrain) 상세 설계
 
-기준일: 2026-12-16, 개정 35(TN2d1 리뷰 반영 — 개정 이력은 13장).
+기준일: 2026-12-16, 개정 36(TN2b2b 토글·잠금 — 개정 이력은 13장).
 
 이 문서 묶음은 [컴포넌트 도입](../ComponentCatalog/08-OutsideFolder.ko.md) 8.5절 선행 CR35(지형·식생) 가운데 **지형** 쪽의 상세 설계다. UE 5.8.4 Landscape(런타임 `Landscape`·에디터 `LandscapeEditor` 모듈)와 같은 기능을 런타임과 Strata 에디터 모두에 들인다. Rocks 이름은 **Terrain**이고 UE `Landscape`는 대응표(1.4절)와 근거에만 쓴다. 식생(Foliage 모드)은 이 문서 밖이다(6.7절).
 
