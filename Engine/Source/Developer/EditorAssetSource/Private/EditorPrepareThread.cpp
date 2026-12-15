@@ -142,11 +142,28 @@ void WaitEditorJob(EditorAssetSource::Impl& impl) noexcept {
         return;
     }
 
+    // 끝나지 않은 일을 기다린다: 표지를 세워 알리고 기다림 통계에 센다(22.4.2 9 AS5f4). 시계(설정 —
+    // 바깥 코드)는 gate 밖에서 부른다. 기다리는 동안 준비 스레드만 표지를 바꾸므로 시각은 앞뒤로
+    // 잰다.
     EditorPrepareWorker& worker = impl.worker;
-    platform::LockGuard lock(worker.gate);
-    while (!worker.done) {
-        ROCKS_ASSERT(worker.changed.Wait(worker.gate) != platform::WaitResult::Failed);
+    const uint64 waiting = EditorSourceNow(impl);
+    {
+        platform::LockGuard lock(worker.gate);
+        if (worker.done) {
+            return;
+        }
+
+        worker.gameWaiting = true;
+        worker.changed.NotifyAll();
+        while (!worker.done) {
+            ROCKS_ASSERT(worker.changed.Wait(worker.gate) != platform::WaitResult::Failed);
+        }
+
+        worker.gameWaiting = false;
     }
+
+    ++impl.totals.preparationWaits;
+    impl.totals.preparationWaitNanoseconds += EditorSourceNow(impl) - waiting;
 }
 
 } // namespace detail
