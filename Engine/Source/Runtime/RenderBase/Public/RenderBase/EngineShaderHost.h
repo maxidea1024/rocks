@@ -11,6 +11,7 @@
 #include <Graphics/Device.h>
 #include <Platform/Sync.h>
 #include <RenderBase/BuiltinResources.h>
+#include <RenderBase/ProjectBundlePublication.h>
 #include <RenderBase/ShaderSet.h>
 #include <RenderBase/ShaderSetSlot.h>
 #include <RenderBase/SharedConstantSlotTable.h>
@@ -187,6 +188,14 @@ public:
     void ReportPreparationAdded(uint64 jobs) const noexcept;
     void ReportPreparationFinished(uint64 jobs) const noexcept;
 
+    // 렌더 lane이 채택한 Project 셰이더 묶음 게시다(MaterialSystem 11.6절 MDS-3 세부 —
+    // EngineRenderResources가 쓰고 장면 연결이 읽는다). 게시 객체는 자기 잠금으로 스레드 안전이라
+    // const 호스트에서도 고친다. 호스트 하나에 게시 하나다(렌더 장치 하나 — 장치를 둘 연 실행은
+    // 마지막 게시가 이긴다).
+    ProjectBundlePublication& ProjectBundles() const noexcept {
+        return projectBundles_;
+    }
+
 private:
     struct DirectoryStorage {
         explicit DirectoryStorage(Allocator& allocator) noexcept
@@ -203,6 +212,7 @@ private:
     // 문자열 저장소는 항목마다 따로 할당해 표가 커져도 directories_의 view가 그대로다.
     Array<UniquePtr<DirectoryStorage>> storage_;
     Array<ShaderSourceDirectory> directories_;
+    mutable ProjectBundlePublication projectBundles_;
     mutable platform::Mutex gate_;
     ShaderProvider* provider_ = nullptr;
     CookedShaderLibrarySource* cooked_ = nullptr;
@@ -237,11 +247,13 @@ public:
     // (InvalidArgument)·읽기 오류, 팩 생성 오류(빠진 fallback 셰이더 NotFound). 실패는 Error 로그를
     // 남기고 Problem에 영어 설명을 둔다. 실패하면 만든 것을 Retire한다.
     //
+    // 공급자 경로는 엔진 집합 다음에 Project 집합도 공급자로 연다(MaterialSystem 11.6절 MDS-3 세부
+    // MRB10 — 실패는 Error 뒤 집합 없음, Open 실패가 아니다). 성공하면 채택 묶음을 호스트
+    // ProjectBundles에 게시한다.
     // 쿠킹 원천으로 열었으면 같은 형식의 Project 라이브러리(머티리얼 셰이더 묶음 — Docs/Design/
     // Renderer 23.3절 RS0b1, RenderBase RR9)도 연다: 원천에 없으면(NotFound) Project 집합
     // 없음(Warning 한 줄 — 머티리얼은 모두 대체로 간다), 손상·읽기 오류·집합 검사 실패는 위와 같은
-    // 실패다(엔진 라이브러리 손상과 같은 규칙 — 손상 쿠킹으로 실행하지 않는다). 공급자 경로는
-    // Project 집합이 없다(공급자는 엔진 셰이더만 — 런타임 머티리얼 컴파일 없음).
+    // 실패다(엔진 라이브러리 손상과 같은 규칙 — 손상 쿠킹으로 실행하지 않는다).
     Result<void> Open(graphics::Device& device, const EngineShaderHost& host) noexcept;
 
     // 팩 → 집합 순으로 Retire한다(5.5절 종료 4단계). lease가 남지 않았으면 집합 객체도
@@ -253,6 +265,8 @@ public:
     // 연결", ShaderSystem 16.3절 SSD76). 주인(렌더 lane 처리기)이 프레임 작업 맨 앞에서 부른다:
     // 공급자로 연 집합이고 공급자 revision이 지금 집합보다 크면 같은 형식의 새 집합을 열어
     // ShaderSetSlot에 Propose하고(검사 실패면 거부 — Error 로그, 그 revision은 다시 열지 않는다),
+    // Project 집합도 같은 규칙으로 바꾸고 채택 묶음을 다시 게시한다(교체는 ProjectShaders()의 집합
+    // epoch로 드러난다 — 다른 cache를 쓰는 장면 렌더러가 그것을 보고 자기 cache 항목을 회수한다).
     // ApplyPending이 교체하면 옛 집합의 cache 항목을 회수하고 내장 자원 팩의 셰이더 항목을 새
     // 집합에서 다시 찾는다. 교체했으면 true다 — 주인은 집합 포인터·항목 번호를 든 파이프라인 요청을
     // 다시 만든다. 쿠킹 라이브러리로 열었거나 준비 전이면 아무 일도 하지 않는다. lease가 풀린 옛
@@ -282,8 +296,14 @@ public:
         return slot_.Rejections();
     }
 
-    // Project 셰이더 집합(머티리얼 묶음 — FindMaterialEntry)이다(Ready이고 쿠킹 Project
-    // 라이브러리가 있을 때). 없으면 null이다. Retire까지 바뀌지 않는다. 파이프라인 캐시 lease는
+    // 지금 Project 집합의 공급자 revision이다(쿠킹·집합 없음이면 0).
+    uint64 ProjectShaderRevision() const noexcept {
+        return projectRevision_;
+    }
+
+    // Project 셰이더 집합(머티리얼 묶음 — FindMaterialEntry)이다(Ready이고 Project 집합이 있을 때).
+    // 없으면 null이다. 공급자 경로는 ApplyShaderUpdates가 바꿀 수 있다(다음 호출까지 유효 — 집합
+    // epoch로 교체를 안다). 파이프라인 캐시 lease는
     // 엔진 집합과 같은 규칙이다(lease가 모두 풀린 뒤 파괴 — Retire 뒤 lease가 남으면 다음
     // Open·파괴자가 회수 대기 목록에서 놓는다).
     ShaderSet* ProjectShaders() noexcept {
@@ -296,6 +316,11 @@ public:
 
     const BuiltinResources& Builtins() const noexcept {
         return builtins_;
+    }
+
+    // Open이 쓴 호스트의 공급자다(Retire 뒤·없으면 null — 머티리얼 묶음 공급 상태, MDS-3 세부).
+    ShaderProvider* Provider() const noexcept {
+        return host_ != nullptr ? host_->Provider() : nullptr;
     }
 
     // 집합을 쿠킹 원천으로 열었는가(아니면 공급자).
@@ -316,12 +341,14 @@ public:
 private:
     Result<void> Fail(ErrorCode error, StringView format, const char* stage,
                       StringView detail) noexcept;
+    // 채택 Project 집합의 묶음 id를 호스트 게시에 올린다(실패는 Error 뒤 게시 None).
+    void PublishProjectBundles() noexcept;
 
     Allocator& allocator_;
     // 집합 교체 자리다(9.8절 — 첫 집합은 Install, 교체는 Propose·ApplyPending).
     ShaderSetSlot slot_;
-    // Project 셰이더 집합 자리다(교체 없음 — 쿠킹 라이브러리만, Install·Shutdown·CollectRetired로
-    // lease가 풀린 뒤에만 파괴한다).
+    // Project 셰이더 집합 자리다(쿠킹은 교체 없음, 공급자 경로는 엔진과 같은 Propose·ApplyPending
+    // 교체 — lease가 풀린 뒤에만 파괴한다).
     ShaderSetSlot projectSlot_;
     BuiltinResources builtins_;
     // Open이 쓴 호스트(공급자 조회)와 revision: 지금 집합, 마지막으로 열어 본 revision.
@@ -330,6 +357,10 @@ private:
     uint64 revision_ = 0;
     uint64 attemptedRevision_ = 0;
     uint64 pendingRevision_ = 0;
+    // Project 집합의 같은 값이다(공급자 경로).
+    uint64 projectRevision_ = 0;
+    uint64 projectAttemptedRevision_ = 0;
+    uint64 projectPendingRevision_ = 0;
     char problem_[512] = {};
     // 집합 desc가 가리키는 형식 id 저장소다(집합보다 오래 산다).
     char format_[shader::MaxShaderFormatIdBytes] = {};
