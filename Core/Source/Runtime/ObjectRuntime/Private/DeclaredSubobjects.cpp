@@ -104,7 +104,8 @@ StringView SubobjectName(const TypeSchema& schema, Guid id) noexcept {
 Result<void> ApplySubobjectDefaults(TypeRegistry& types, const TypeLease& ownerType, Object& owner,
                                     Span<Object* const> subobjects,
                                     ConstructionContext* transaction,
-                                    Span<const ObjectHandle> handles) noexcept {
+                                    Span<const ObjectHandle> handles,
+                                    Span<const TypeLease> subobjectTypes) noexcept {
     TypeLease chain[MaxSubobjectOwnerDepth];
     usize depth = 0;
     TypeId current = ownerType.Schema().id;
@@ -122,7 +123,8 @@ Result<void> ApplySubobjectDefaults(TypeRegistry& types, const TypeLease& ownerT
         chain[depth++] = Move(acquired.Value());
     }
 
-    SubobjectDefaultsContext context(owner, ownerType, subobjects, transaction, handles);
+    SubobjectDefaultsContext context(owner, ownerType, subobjects, transaction, handles,
+                                     subobjectTypes);
     for (usize index = depth; index > 0; --index) {
         if (auto hook = chain[index - 1].Ops().initSubobjectDefaults) {
             context.SetDeclaringType(chain[index - 1]);
@@ -138,9 +140,10 @@ Result<void> ApplySubobjectDefaults(TypeRegistry& types, const TypeLease& ownerT
 SubobjectDefaultsContext::SubobjectDefaultsContext(Object& owner, const TypeLease& ownerType,
                                                    Span<Object* const> subobjects,
                                                    ConstructionContext* transaction,
-                                                   Span<const ObjectHandle> handles) noexcept
+                                                   Span<const ObjectHandle> handles,
+                                                   Span<const TypeLease> subobjectTypes) noexcept
     : owner_(owner), ownerType_(ownerType), declaring_(&ownerType), subobjects_(subobjects),
-      transaction_(transaction), handles_(handles) {
+      transaction_(transaction), handles_(handles), subobjectTypes_(subobjectTypes) {
 }
 
 usize SubobjectDefaultsContext::IndexOf(Guid id) const noexcept {
@@ -160,6 +163,11 @@ Object* SubobjectDefaultsContext::Subobject(usize index) const noexcept {
 
 ObjectHandle SubobjectDefaultsContext::SubobjectHandle(usize index) const noexcept {
     return transaction_ != nullptr && index < handles_.Size() ? handles_[index] : ObjectHandle{};
+}
+
+const TypeLease* SubobjectDefaultsContext::SubobjectType(usize index) const noexcept {
+    return transaction_ == nullptr && index < subobjectTypes_.Size() ? &subobjectTypes_[index]
+                                                                     : nullptr;
 }
 
 Object* SubobjectDefaultsContext::Find(const void* field) const noexcept {
