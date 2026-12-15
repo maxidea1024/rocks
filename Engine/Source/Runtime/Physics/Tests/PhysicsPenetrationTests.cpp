@@ -450,16 +450,19 @@ TEST(PhysicsPenetration_SceneRejectsInvalidQueries) {
     const Vec3d inside(OverlapX, 0.0, 0.0);
     MtdResult out;
     out.distance = -1.0;
-    REQUIRE(physics.ComputePenetration(body, probe, inside, Quatd(), out));
+    REQUIRE(physics.ComputePenetration(body, ObjectHandle{}, probe, inside, Quatd(), out));
     out.distance = -1.0;
-    CHECK(!physics.ComputePenetration(PhysicsBodyHandle{body.index, body.generation + 1}, probe,
-                                      inside, Quatd(), out));
-    CHECK(!physics.ComputePenetration(body, probe, inside, Quatd(0.0, 0.0, 0.0, 0.0), out));
+    CHECK(!physics.ComputePenetration(PhysicsBodyHandle{body.index, body.generation + 1},
+                                      ObjectHandle{}, probe, inside, Quatd(), out));
+    CHECK(!physics.ComputePenetration(body, ObjectHandle{}, probe, inside,
+                                      Quatd(0.0, 0.0, 0.0, 0.0), out));
     const double infinity = platform::PlatformMath::Infinity<double>();
-    CHECK(!physics.ComputePenetration(body, probe, Vec3d(infinity, 0.0, 0.0), Quatd(), out));
+    CHECK(!physics.ComputePenetration(body, ObjectHandle{}, probe, Vec3d(infinity, 0.0, 0.0),
+                                      Quatd(), out));
     CHECK(out.distance == -1.0);
-    CHECK(physics.ComputePenetration(body, CollisionShape::Cylinder(ProbeRadius, ProbeRadius),
-                                     inside, Quatd(), out));
+    CHECK(physics.ComputePenetration(body, ObjectHandle{},
+                                     CollisionShape::Cylinder(ProbeRadius, ProbeRadius), inside,
+                                     Quatd(), out));
     CHECK(out.distance > 0.0);
 }
 

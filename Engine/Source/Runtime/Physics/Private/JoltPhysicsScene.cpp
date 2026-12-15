@@ -1350,6 +1350,20 @@ const JoltPhysicsScene::BodyPart& JoltPhysicsScene::PartOf(const BodySlot& slot,
     return part < slot.parts.Size() ? slot.parts[part] : slot.parts[0];
 }
 
+usize JoltPhysicsScene::QueryPartIndex(const BodySlot& slot, ObjectHandle part) noexcept {
+    if (part.IsNull()) {
+        return 0;
+    }
+
+    for (usize index = 0; index < slot.parts.Size(); ++index) {
+        if (slot.parts[index].component == part) {
+            return index;
+        }
+    }
+
+    return IndexNone;
+}
+
 void JoltPhysicsScene::SetBodyNotifyContacts(PhysicsBodyHandle body, bool notify) noexcept {
     AssertNotStepping();
     if (FindSlot(body) == nullptr) {

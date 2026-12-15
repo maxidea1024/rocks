@@ -174,8 +174,19 @@ TEST(Physics_WorldSetPhysicsSceneRules) {
                                       Span<const BodyMaterial>) noexcept override {
         }
 
-        bool ComputePenetration(PhysicsBodyHandle, const CollisionShape&, const Vec3d&,
-                                const Quatd&, MtdResult&) const noexcept override {
+        bool ComputePenetration(PhysicsBodyHandle, ObjectHandle, const CollisionShape&,
+                                const Vec3d&, const Quatd&, MtdResult&) const noexcept override {
+            return false;
+        }
+
+        Result<bool> TraceAgainstBody(PhysicsBodyHandle, ObjectHandle, const Vec3d&, const Vec3d&,
+                                      const Quatd&, const CollisionShape&, const QueryParams&,
+                                      HitResult&) const noexcept override {
+            return Result<bool>::Failure(ErrorCode::StaleHandle);
+        }
+
+        bool DistanceToBody(PhysicsBodyHandle, ObjectHandle, const Vec3d&,
+                            BodyPointDistance&) const noexcept override {
             return false;
         }
 

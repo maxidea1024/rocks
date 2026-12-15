@@ -22,7 +22,7 @@
 8. **반영.** transform 적용(부착 전파·body 이동 — 3.3절) → `UpdateOverlaps(대기 목록)`(5.3절) → 막는 hit가 있으면 hit 발행(5.4절, `DispatchBlockingHit` — `:3588–3603`).
 
 - `MoveOptions`(UE `EMoveComponentFlags` — bool 칸의 값 struct, 7.1.10절): `skipPhysicsMove`(3.4절 결과 반영), `neverIgnoreBlockingOverlaps`, `disableBlockingOverlapDispatch`(시작 겹침 hit 발행 안 함 — `:3539`), `teleport`. UE의 다른 표지는 쓰는 곳이 생길 때 더한다.
-- 묶은 이동(UE `FScopedMovementUpdate` — 여러 이동의 overlap 갱신을 끝에 한 번)은 캐릭터 이동(CM13) 때 더한다.
+- 묶은 이동(UE `FScopedMovementUpdate` — 여러 이동의 overlap 갱신을 끝에 한 번)은 PH12b다([11.3절](11-CharacterMovementHooks.ko.md)). base 무시(`MOVECOMP_IgnoreBases`)는 PH12c다(11.4절).
 
 ## 5.2 침투 해소
 
