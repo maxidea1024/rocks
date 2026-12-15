@@ -169,6 +169,10 @@ public:
     // 실행 시간 설명이다(UE GetExecutionTimeDescription — 단계별 세부는 AI9). 오류: 할당 실패.
     Result<void> AppendExecutionTimeDescription(String& out) const noexcept;
 
+    // item·임시 자료 저장 실패를 알리고 질의를 Failed로 끝낸다(Error 한 번). 생성기·시험이 임시
+    // 배열 할당에 실패했을 때 부른다(조용히 일부 점만 쓰지 않는다).
+    void FailStorage(ErrorCode error) noexcept;
+
     // 지금 시각(시간 원천)이다.
     double Now() const noexcept {
         return timeSource_();
@@ -200,7 +204,6 @@ private:
 
     const EnvQueryRuntimeTest& OptionTest(int32 testIndex) const noexcept;
     uint8* AddItemSlot(const EnvQueryItemType& type) noexcept;
-    void FailStorage(ErrorCode error) noexcept;
     float& TestResult(usize index, usize test) noexcept;
 
     void FinalizeGeneration() noexcept;
@@ -221,6 +224,8 @@ private:
     Array<NamedParam> namedParams_;
     Array<Name> warnedMissingParams_;
     Array<CachedContext> contextCache_;
+    // 지금 값을 내는 중인 context 형식이다(자기 준비 재귀를 막는다).
+    Array<Guid> preparingContexts_;
     // item × 시험 수의 시험 값이다(UE ItemDetails.TestResults — item 번호와 같은 순서).
     Array<float> testResults_;
     int32 currentTest_ = -1;

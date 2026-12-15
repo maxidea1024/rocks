@@ -61,7 +61,7 @@ EnvQueryInstance::EnvQueryInstance(Allocator& allocator, SharedPtr<const EnvQuer
     : EnvQueryResult(allocator), template_(Move(query)), world_(&world), manager_(manager),
       timeSource_(timeSource != nullptr ? timeSource : &EnvQueryMonotonicSeconds), mode_(mode),
       namedParams_(allocator), warnedMissingParams_(allocator), contextCache_(allocator),
-      testResults_(allocator) {
+      preparingContexts_(allocator), testResults_(allocator) {
     startTime_ = timeSource_();
 }
 
@@ -479,10 +479,24 @@ const EnvQueryContextData* EnvQueryInstance::CachedContextData(const Guid& conte
         return nullptr;
     }
 
+    // 값을 내는 동안 같은 형식을 다시 준비하면 끝없이 돈다(사용자 context 실수 — UE도 같다).
+    if (preparingContexts_.Contains(context)) {
+        AppendEqsContextName(*world_, context, name);
+        Log::Error(LogEqs, "Query [{Query}] context {Context} prepares itself", QueryName(),
+                   name.View());
+        return nullptr;
+    }
+
+    if (auto marked = preparingContexts_.TryPushBack(context); !marked) {
+        FailStorage(marked.Error());
+        return nullptr;
+    }
+
     // 지역 자료에 먼저 계산한 뒤 넣는다(UE 순서 — context가 안에서 다른 context를 준비해 캐시가
     // 다시 할당돼도 쓰는 자리가 옮겨지지 않는다).
     EnvQueryContextData provided(rawData.GetAllocator());
     local.Value()->ProvideContext(*this, provided);
+    (void)preparingContexts_.TryPopBack();
     auto added = contextCache_.TryEmplaceBack(rawData.GetAllocator());
     if (!added) {
         FailStorage(added.Error());
