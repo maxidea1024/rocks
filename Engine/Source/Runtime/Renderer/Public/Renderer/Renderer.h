@@ -251,6 +251,8 @@ struct RenderViewResult {
     Array<LightShaftParameters> lightShaftBlooms;
     uint32 lightShaftBlurPasses = LightShaftDefaultBlurPasses;
     float lightShaftFirstPassDistance = LightShaftDefaultFirstPassDistance;
+    // 광선 축 TAA(40.5h절 LS1c — 설정 켬 ∧ view AA가 TAA)다.
+    bool lightShaftTemporal = false;
     // 장면에 sky atmosphere가 있는가와 그 view 값·상수(28.5절 RS5d2 — 없으면 0)다.
     bool skyAtmosphere = false;
     // 하늘 pass를 그리는가(대기 renderInMainPass — 거짓이면 LUT만 만든다)다.

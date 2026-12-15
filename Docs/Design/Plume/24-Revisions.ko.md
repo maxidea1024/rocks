@@ -22,6 +22,7 @@
 | 17 | 2026-12-16 | PU4e4 구현 리뷰 반영(24.26절 — 같은 이름 입력 `DuplicateParameter`, 이름 글 실패 `InvalidArgument`, 적중 원소 형식 전체 읽기, 키 머리에 메시지 판, 입히기 이름 겹침 검사, 새 결과 손상은 Error, pin 글은 검사 뒤), PU4e5 구현 결정(06.12.11절 — 메시지 위치·메시지 byte 판 2·`Text`) |
 | 18 | 2026-12-16 | PU4e5a 메시지 위치 구현(`emitter`·`role`·`callPath`, 결합 메시지는 같은 code·subject 한 번, 메시지 byte 판 2·`PlumeCompilerVersion` 2), 시험 목록 맞춤 |
 | 19 | 2026-12-16 | PU4e5b 메시지 문구 구현(code마다 `Loc("Plume.Compile.<code>")`, `FormatPlumeCompileMessage`, Localization 공개 의존, text-sync) — PU4e5 끝 |
+| 20 | 2026-12-16 | PU4e5 구현 리뷰 반영(24.27절 — 결합 메시지는 자리마다(`ParameterNotProvided`만 subject당 하나), 이미터 이름 메시지의 emitter, 틀 못 찾음 Warning, 즉시 상수 근원 없음 `CorruptData`, 캐시 적중 형식 한 번 읽기, 같은 이름 검사 이름 글 실패 오류, 스펙 낡은 문장) |
 
 ## 리뷰 기록
 
@@ -51,3 +52,4 @@
 - [24.24 PU4e2 구현 리뷰](24-Revisions/24.24-Pu4e2Review.ko.md)
 - [24.25 PU4e3 구현 리뷰](24-Revisions/24.25-Pu4e3Review.ko.md)
 - [24.26 PU4e4 구현 리뷰](24-Revisions/24.26-Pu4e4Review.ko.md)
+- [24.27 PU4e5 구현 리뷰](24-Revisions/24.27-Pu4e5Review.ko.md)

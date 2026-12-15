@@ -2,6 +2,7 @@
 
 #include "../DemoCapture.h"
 #include "../DemoFiles.h"
+#include "../DistanceFieldFont.h"
 #include "PixelCompare.h"
 #include "PixelMask.h"
 #include "PixelScenes.h"
@@ -9,6 +10,7 @@
 #include <Core/AtomicFileWrite.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileRead.h>
+#include <Core/Math/Color.h>
 #include <Core/ScopeExit.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/File.h>
@@ -32,11 +34,11 @@ constexpr uint64 PixelReferenceMaxBytes = 16ull * 1024 * 1024;
 // 렌더 타깃 배치 배율이다(캡처는 배율 1 — 19.2절).
 constexpr float PixelCheckLayoutScale = 1;
 
-// 장면을 그려 RGBA8을 읽는다.
+// 장면을 font(장면 글꼴)로 그려 RGBA8을 읽는다.
 Result<void> RenderPixelScene(Allocator& allocator, UiRenderer& renderer, VectorImageAtlas& icons,
                               FontText& font, const PixelScene& scene,
                               Array<uint8>& rgba) noexcept {
-    auto root = scene.build(allocator);
+    auto root = scene.build(allocator, font);
     if (!root) {
         return Result<void>::Failure(root.Error());
     }
@@ -70,11 +72,21 @@ Result<void> RenderPixelScene(Allocator& allocator, UiRenderer& renderer, Vector
         return arranged;
     }
 
-    if (auto captured = RecordAndCapture(allocator, renderer, target.Value(), app, root.Value(),
-                                         icons, font, scene.width, scene.height, 0, PixelCheckClear,
-                                         rgba, scene.recordSurfaces);
+    usize surfacePasses = 0;
+    if (auto captured =
+            RecordAndCapture(allocator, renderer, target.Value(), app, root.Value(), icons, font,
+                             scene.width, scene.height, 0, PixelCheckClear, rgba,
+                             scene.surfaces != PixelSceneSurfaces::Skip, &surfacePasses);
         !captured) {
         return captured;
+    }
+
+    // 표면 경로 장면이 표면을 만들지 않으면 표면 없는 경로와 그림이 같아 조용히 통과하므로 막는다.
+    if (scene.surfaces == PixelSceneSurfaces::Require && surfacePasses == 0) {
+        Log::Error(LogPixelCheck,
+                   "{Scene} recorded no retained surface pass; the surface path was not taken",
+                   scene.name);
+        return Result<void>::Failure(ErrorCode::NotFound);
     }
 
     const usize expected = static_cast<usize>(scene.width) * scene.height * PixelRgbaBytes;
@@ -169,8 +181,9 @@ void WritePixelFailureImages(Allocator& allocator, const PixelScene& scene,
     }
 }
 
-// 허용 영역 마스크가 있는 장면의 clip 누수를 센다(UO3b). 누수가 없으면 true다. 바탕은 왼쪽 위
-// 화소이고, 장면은 그 화소를 마스크 띠 밖에 둔다(아니면 장면 정의 오류로 실패).
+// 허용 영역 마스크가 있는 장면의 clip 누수를 센다(UO3b). 누수가 없으면 true다. 바탕은 캡처
+// 바탕색(PixelCheckClear)을 sRGB 8비트로 바꾼 값이다(읽은 화소가 아니라 — 바탕이 오염돼도 잡는다).
+// 누수가 있으면 실제 그림과 누수 화소를 빨강으로 칠한 그림(`-leaks.png`)을 쓴다.
 bool CheckPixelLeaks(Allocator& allocator, const PixelScene& scene,
                      const PixelCheckOptions& options, Span<const uint8> actual) noexcept {
     if (scene.mask == nullptr) {
@@ -189,16 +202,11 @@ bool CheckPixelLeaks(Allocator& allocator, const PixelScene& scene,
         return false;
     }
 
-    if (mask.IsNearMask(0, 0, ClipMaskAntialiasBand)) {
-        Log::Error(LogPixelCheck,
-                   "The allowed mask of {Scene} covers the top-left background pixel; move the "
-                   "scene away from the corner",
-                   scene.name);
-        return false;
-    }
-
-    const Span<const uint8> background(actual.Data(), PixelRgbaBytes);
-    auto leaks = mask.CountLeaks(actual, background, ClipMaskAntialiasBand, PixelChannelTolerance);
+    const Color clear = PixelCheckClear.ToSRGB();
+    const uint8 background[PixelRgbaBytes] = {clear.r, clear.g, clear.b, clear.a};
+    Array<uint8> marks(allocator);
+    auto leaks =
+        mask.CountLeaks(actual, background, ClipMaskAntialiasBand, PixelChannelTolerance, &marks);
     if (!leaks) {
         Log::Error(LogPixelCheck, "The clip leaks of {Scene} could not be counted ({Error})",
                    scene.name, ErrorCodeName(leaks.Error()));
@@ -215,6 +223,17 @@ bool CheckPixelLeaks(Allocator& allocator, const PixelScene& scene,
                scene.name, options.backend, options.adapter, options.lane, leaks.Value().count,
                leaks.Value().firstX, leaks.Value().firstY);
     WritePixelFailureImages(allocator, scene, options, actual, nullptr);
+    Array<uint8> marked(allocator);
+    auto written = MakePixelMarkImage(actual, marks.View(), marked);
+    if (written) {
+        written = WritePixelOutput(allocator, scene, options, "leaks", marked.View());
+    }
+
+    if (!written) {
+        Log::Error(LogPixelCheck, "The leak image of {Scene} could not be written ({Error})",
+                   scene.name, ErrorCodeName(written.Error()));
+    }
+
     return false;
 }
 
@@ -297,13 +316,23 @@ bool IsPixelReferenceDevice(const PixelCheckOptions& options) noexcept {
 } // namespace
 
 int RunPixelCheck(Allocator& allocator, UiRenderer& renderer, VectorImageAtlas& icons,
-                  FontText& font, const PixelCheckOptions& options) noexcept {
+                  FontText& font, const text::CompositeFontSpec& toolFonts,
+                  const PixelCheckOptions& options) noexcept {
     if (options.writeReference && !IsPixelReferenceDevice(options)) {
         Log::Error(LogPixelCheck,
                    "--write-reference needs the D3D11 software device (WARP) and the Thread lane; "
                    "this run uses {Backend} {Adapter} (software {Software}) on the {Lane} lane",
                    options.backend, options.adapter,
                    options.software ? StringView("yes") : StringView("no"), options.lane);
+        return PixelCheckFailedExitCode;
+    }
+
+    // 거리장 글자 장면의 글꼴이다(UO3c). 장면 트리는 장면마다 이 글꼴보다 먼저 놓인다.
+    FontText distanceFieldFont(allocator, renderer);
+    if (auto ready = InitializeDistanceFieldFont(allocator, distanceFieldFont, toolFonts); !ready) {
+        Log::Error(LogPixelCheck,
+                   "The distance field scene font could not be initialized ({Error})",
+                   ErrorCodeName(ready.Error()));
         return PixelCheckFailedExitCode;
     }
 
@@ -318,7 +347,9 @@ int RunPixelCheck(Allocator& allocator, UiRenderer& renderer, VectorImageAtlas& 
     Array<uint8> rgba(allocator);
     StringBuilder<> name(allocator);
     for (const PixelScene& scene : PixelScenes()) {
-        if (auto rendered = RenderPixelScene(allocator, renderer, icons, font, scene, rgba);
+        FontText& sceneFont =
+            scene.font == PixelSceneFont::DistanceField ? distanceFieldFont : font;
+        if (auto rendered = RenderPixelScene(allocator, renderer, icons, sceneFont, scene, rgba);
             !rendered) {
             Log::Error(LogPixelCheck,
                        "{Scene} ({Backend} {Adapter}, {Lane}) could not be drawn ({Error})",
