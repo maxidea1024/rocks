@@ -134,6 +134,8 @@ private:
     // OS 끌기 처리기 콜백 안이다(그 동안의 Remove는 removePending_으로 미룬다).
     bool osFileDragDispatching_ = false;
     bool removePending_ = false;
+    // 이 창이 마지막으로 그렸을 때의 거리장 반영 횟수다(UiWindowSet::fontCommitSerial_).
+    uint64 fontSerialPainted_ = 0;
     // 창 서비스다(33.3절 — 만들지 못한 서비스는 비어 있고 그 기능이 꺼진다).
     SharedPtr<WindowTextInput> textInput_;
     SharedPtr<WindowCursor> cursor_;

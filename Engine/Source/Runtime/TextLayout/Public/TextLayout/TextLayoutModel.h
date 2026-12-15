@@ -7,7 +7,12 @@
 namespace rocks::text {
 
 // 셰이퍼가 논리 순서로 넘긴 클러스터다. byteEnd는 UTF-8 원문 안의 끝 위치(미포함)다.
-// 강제 줄바꿈은 CRLF도 한 항목으로 넘긴다. 공백의 레벨 초기화 여부는 경계 분석기가 제공한다.
+// 강제 줄바꿈은 CRLF도 한 항목으로 넘긴다.
+//
+// whitespace는 클러스터가 공백 글자뿐인지다(셰이퍼가 text::IsWhitespaceCluster로 정한다 — UE
+// FText::IsWhitespace). 줄 끝에 이어진 공백은 줄 폭 맞춤 판정에서 빠져 폭 밖으로 걸치고(UE
+// FBreakCandidate::TrimmedWidth — TextLayout.cpp 623행), BiDi 수준을 문단 수준으로 되돌린다(UAX #9
+// L1).
 //
 // hasMetrics면 ascent·descent가 이 클러스터의 기준선 위·아래 높이(px)다(여러 글꼴 문단·인라인
 // 객체 — Docs/Design/UiToolkit 27.5절, UE run GetMaxHeight·GetBaseLine). 줄 높이는 그 줄의 최대
@@ -19,7 +24,7 @@ struct TextCluster {
     uint8 bidiLevel = 0;
     bool breakAfter = false;
     bool hardBreak = false;
-    bool resetAtLineEnd = false;
+    bool whitespace = false;
     bool hasMetrics = false;
     float ascent = 0;
     float descent = 0;
@@ -49,6 +54,10 @@ struct ROCKS_TEXTLAYOUT_API ParagraphMetrics {
 };
 
 // baseline은 줄 위에서 기준선까지다(줄 높이 배율의 남는 공간은 기준선 아래에 붙는다).
+//
+// width는 줄의 폭이다. 줄바꿈 폭이 있으면 줄 끝 공백을 뺀 내용 폭 + 첫 줄 끝 공백 폭이다(UE
+// WrappedLineWidth — TextLayout.cpp 753–757행, 커서가 공백 뒤에 설 자리). contentWidth는 줄 끝
+// 공백을 뺀 내용 폭이다(넘침 판정 — 걸친 공백은 보이는 글자가 아니다).
 struct TextLine {
     usize byteBegin;
     usize byteEnd;
@@ -59,6 +68,7 @@ struct TextLine {
     float y = 0;
     float height = 0;
     float baseline = 0;
+    float contentWidth = 0;
 };
 
 struct VisualCluster {
