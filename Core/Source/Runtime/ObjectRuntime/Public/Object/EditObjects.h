@@ -155,7 +155,8 @@ using EditWriteFunction = EditWrite (*)(void* user, ObjectHandle object,
 using EditDiffersFunction = bool (*)(void* user, ObjectHandle object, uint32 objectIndex) noexcept;
 
 // 다중 선택 편집 하나를 한다(Docs/Design/ChangeNotification.ko.md CN-D19 순서): (0) differs가
-// 거짓인 객체를 뺀다(남은 객체가 없으면 아무것도 하지 않고 Success); (1) 객체·항목마다 CanEdit —
+// 거짓인 객체를 뺀다(남은 객체가 없으면 아무것도 하지 않고 Success); (1) 객체·항목마다 CanEdit(요청
+// origin으로 묻는다 — EditQuery::origin) —
 // 하나라도 거짓이면 Unsupported(아무것도 하지 않음); (1b) 객체·항목마다 동반 필드 hook
 // CollectEditCompanions(CN-D31) — 형의 최상위 필드가 아니면 InvalidArgument, hook 오류는 그 오류(둘
 // 다 원인 Error 로그, 아무것도 하지 않음); (2) 관찰자 OnBeforeEdit → 객체·항목마다 BeforeEdit —
@@ -178,16 +179,17 @@ EditObjects(ObjectRegistry& registry, const ObjectAccessContext& access, const E
 
 // EditObjects의 (1)단계(타입 hook canEdit — UE CanEditChange)만 한다(Docs/Design/RocksStrata/
 // 18-SelectionAndCommands/ 18.7절 — 명령 계층의 쓰기 전 검증). 아무것도 쓰지 않고 관찰자에게
-// 알리지 않는다. 처음 거부한 대상의 objects 색인을 내고, 모두 받으면 NoTargetIndex다. 오류: 빈
+// 알리지 않는다. 처음 거부한 대상의 objects 색인을 내고, 모두 받으면 NoTargetIndex다. origin은
+// 질문 출처다(EditQuery::origin — Inspector 행 잠금은 User, 명령 검증은 그 명령의 출처). 오류: 빈
 // objects·path InvalidArgument, 타입 조회·Resolve 오류(StaleHandle·WrongThread 등).
 //
 // 사용 예:
 //   auto refused = CanEditTargets(registry, access, selected, path.View());
 //   if (refused && refused.Value() != NoTargetIndex) { /* NotEditable — selected[refused] */ }
-ROCKS_OBJECTRUNTIME_API Result<uint32> CanEditTargets(ObjectRegistry& registry,
-                                                      const ObjectAccessContext& access,
-                                                      Span<const ObjectHandle> objects,
-                                                      PropertyPath path) noexcept;
+ROCKS_OBJECTRUNTIME_API Result<uint32>
+CanEditTargets(ObjectRegistry& registry, const ObjectAccessContext& access,
+               Span<const ObjectHandle> objects, PropertyPath path,
+               EditOrigin origin = EditOrigin::User) noexcept;
 
 // 항목 하나(path)를 value로 쓰는 편집이다(PathWrite — setter 경유, CN-D14). 지금 값이 value와 같은
 // 객체는 뺀다(EditValueDiffers — getter 필드는 getter 값과 메모리 값 둘 다). 오류·결과는

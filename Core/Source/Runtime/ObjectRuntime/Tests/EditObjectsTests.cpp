@@ -1671,6 +1671,87 @@ TEST(ApplyUndo_ReentrancyAndCaptureDuringEdit) {
     CHECK(fixture.Get(a.Handle())->level == 77);
 }
 
+// log에서 마지막 CanEdit 질문의 출처다(질문이 없으면 Undo — CanEdit은 Undo로 묻지 않는다).
+EditOrigin LastCanEditOrigin(const EditHookLog& log) noexcept {
+    EditOrigin origin = EditOrigin::Undo;
+    for (usize index = 0; index < log.count; ++index) {
+        if (log.calls[index].hook == EditHookName::CanEdit) {
+            origin = log.calls[index].origin;
+        }
+    }
+
+    return origin;
+}
+
+// EQ1(Docs/Design/RocksStrata 40.11절, CN-D17 개정 22): CanEdit 질문은 편집 출처를 싣는다 — 편집
+// 진입점(EditObjects·EditField·InteractiveEdit::Begin)은 요청 출처, CanEditTargets는 기본 User·인자
+// 출처. 출처로 잠그는 형(지형 region처럼)은 사용자·도구 편집을 거부하고 전파는 받는다.
+TEST(EditObjects_CanEditQuestionCarriesOrigin) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    auto a = fixture.Make<EditTarget>(1);
+    fixture.Get(a.Handle())->lockSourcedEdits = true;
+    const ObjectHandle objects[] = {a.Handle()};
+    const EditItem items[] = {{fixture.levelPath.View(), EditChangeKind::Committed}};
+
+    LevelWrite write{fixture, 4};
+    CHECK(ErrorOf(EditObjects(fixture.registry, fixture.access, {objects, items, EditOrigin::User},
+                              &WriteLevel, &write)) == ErrorCode::Unsupported);
+    CHECK(fixture.log.Count(EditHookName::CanEdit) == 1);
+    CHECK(LastCanEditOrigin(fixture.log) == EditOrigin::User);
+    CHECK(ErrorOf(EditObjects(fixture.registry, fixture.access, {objects, items, EditOrigin::Tool},
+                              &WriteLevel, &write)) == ErrorCode::Unsupported);
+    CHECK(fixture.log.Count(EditHookName::CanEdit) == 2);
+    CHECK(LastCanEditOrigin(fixture.log) == EditOrigin::Tool);
+    CHECK(write.calls == 0 && fixture.Get(a.Handle())->level == 1);
+    auto propagated = EditObjects(fixture.registry, fixture.access,
+                                  {objects, items, EditOrigin::Propagation}, &WriteLevel, &write);
+    REQUIRE(propagated);
+    CHECK(propagated.Value().written == 1 && fixture.Get(a.Handle())->level == 4);
+    CHECK(LastCanEditOrigin(fixture.log) == EditOrigin::Propagation);
+
+    fixture.log.Clear();
+    const FieldValue nine = fixture.Int(9);
+    CHECK(ErrorOf(EditField(fixture.registry, fixture.access, objects, fixture.levelPath.View(),
+                            nine, EditChangeKind::Committed, EditOrigin::User)) ==
+          ErrorCode::Unsupported);
+    CHECK(fixture.log.Count(EditHookName::CanEdit) == 1);
+    CHECK(LastCanEditOrigin(fixture.log) == EditOrigin::User);
+    auto fielded = EditField(fixture.registry, fixture.access, objects, fixture.levelPath.View(),
+                             nine, EditChangeKind::Committed, EditOrigin::Propagation);
+    REQUIRE(fielded);
+    CHECK(fixture.Get(a.Handle())->level == 9);
+    CHECK(LastCanEditOrigin(fixture.log) == EditOrigin::Propagation);
+
+    fixture.log.Clear();
+    CHECK(ErrorOf(InteractiveEdit::Begin(fixture.registry, fixture.access,
+                                         {objects, items, EditOrigin::User})) ==
+          ErrorCode::Unsupported);
+    CHECK(fixture.log.Count(EditHookName::CanEdit) == 1);
+    CHECK(LastCanEditOrigin(fixture.log) == EditOrigin::User);
+    auto begun = InteractiveEdit::Begin(fixture.registry, fixture.access,
+                                        {objects, items, EditOrigin::Propagation});
+    REQUIRE(begun);
+    CHECK(LastCanEditOrigin(fixture.log) == EditOrigin::Propagation);
+    write.value = 11;
+    REQUIRE(begun.Value().Commit(&WriteLevel, &write));
+    CHECK(fixture.Get(a.Handle())->level == 11);
+
+    fixture.log.Clear();
+    auto refused =
+        CanEditTargets(fixture.registry, fixture.access, objects, fixture.levelPath.View());
+    REQUIRE(refused);
+    CHECK(refused.Value() == 0 && fixture.log.Count(EditHookName::CanEdit) == 1);
+    CHECK(LastCanEditOrigin(fixture.log) == EditOrigin::User);
+    refused = CanEditTargets(fixture.registry, fixture.access, objects, fixture.levelPath.View(),
+                             EditOrigin::Propagation);
+    REQUIRE(refused);
+    CHECK(refused.Value() == NoTargetIndex &&
+          LastCanEditOrigin(fixture.log) == EditOrigin::Propagation);
+    CHECK(!fixture.log.overflow);
+}
+
 } // namespace edit_objects_tests_file
 
 #endif
