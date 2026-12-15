@@ -120,7 +120,8 @@ public:
 };
 
 struct RegenFixture {
-    RegenFixture() noexcept : types(allocator), modules(types, allocator) {
+    explicit RegenFixture(WorldKind kind = WorldKind::Game) noexcept
+        : types(allocator), modules(types, allocator) {
         regenHooks.Clear();
         // Actor 기반 타입을 먼저 등록한다.
         const bool worldTypes = RegisterWorldTypes(modules).IsOk() &&
@@ -142,7 +143,7 @@ struct RegenFixture {
         desc.name = "ActorRegeneration";
         desc.context = {0x52474e52ull, 1u};
         desc.timeStep = {FrameSeconds, 0.25, 8};
-        desc.kind = WorldKind::Game;
+        desc.kind = kind;
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (created) {
             world = Move(created.Value());
@@ -880,6 +881,113 @@ TEST(ActorRegeneration_ComponentChecksLeaveWorldUnchanged) {
     CHECK(fixture.ComponentStateOf(late.Value()) == ComponentState::Constructed);
     REQUIRE(world.FinishSpawning(deferred.Value()));
     CHECK(fixture.ComponentStateOf(late.Value()) == ComponentState::Initialized);
+    REQUIRE(world.Shutdown());
+}
+
+// 편집 World의 component는 등록까지만 해 Constructed로 남는다 — 등록만 한 Actor의 등록된
+// component는 기록·끝내기·다시 만들기·생성 끝(등록만)이 된다(ScriptRuntime 28장 32.64절 c5c4-D1).
+TEST(ActorRegeneration_EditWorldComponentRoundTrip) {
+    RegenFixture fixture(WorldKind::Editor);
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+
+    auto host = world.SpawnActor<RegenActor>();
+    REQUIRE(host);
+    const ObjectHandle hostRoot = fixture.AddScene(host.Value(), true);
+    const ObjectHandle arm = fixture.AddScene(host.Value(), false);
+    REQUIRE(!hostRoot.IsNull() && !arm.IsNull());
+    REQUIRE(fixture.Attach(arm, hostRoot, "Grip", Vec3d(0.0, 10.0, 0.0)));
+    CHECK(fixture.ComponentStateOf(arm) == ComponentState::Constructed);
+
+    ComponentRegenerationRecord record(fixture.allocator);
+    REQUIRE(world.CaptureComponentRegeneration(arm, record));
+    CHECK(record.position == 1);
+    CHECK(record.parent == hostRoot);
+
+    const ObjectHandle ended[] = {arm};
+    REQUIRE(world.EndComponentsForRegeneration(Span<const ObjectHandle>(ended, 1)));
+    CHECK(!world.GetComponentState(arm));
+
+    auto fresh = world.AddComponentForRegeneration(host.Value(), record.type, record);
+    REQUIRE(fresh);
+    auto unregistered = world.With<Component>(
+        fresh.Value(), [](Component& value) noexcept { return !value.IsRegistered(); });
+    CHECK(unregistered && unregistered.Value());
+    RegenRemap remap;
+    remap.Add(arm, fresh.Value());
+    REQUIRE(world.RestoreComponentRegeneration(fresh.Value(), record, &RegenRemap::Map, &remap));
+    REQUIRE(world.FinishComponentRegeneration(fresh.Value()));
+    auto registered = world.With<Component>(
+        fresh.Value(), [](Component& value) noexcept { return value.IsRegistered(); });
+    CHECK(registered && registered.Value());
+    CHECK(fixture.ComponentStateOf(fresh.Value()) == ComponentState::Constructed);
+    CHECK(fixture.ParentOf(fresh.Value()) == hostRoot);
+    CHECK(fixture.SocketIs(fresh.Value(), "Grip"));
+    CHECK(Near(fixture.RelativeOf(fresh.Value()), Vec3d(0.0, 10.0, 0.0)));
+
+    // 아직 생성 중인 component(미등록)는 여전히 기록하지 않는다.
+    auto early = world.AddComponentForRegeneration(host.Value(), record.type, record);
+    REQUIRE(early);
+    CHECK(world.CaptureComponentRegeneration(early.Value(), record).Error() ==
+          ErrorCode::InvalidArgument);
+    REQUIRE(world.Shutdown());
+}
+
+// 옛 root가 실행 중 component(SetRootComponent)이고 클래스 root가 그 아래 붙어 있던 Actor: 새
+// 클래스 root를 옛 root 자리에 두지 않고, 새 실행 중 root가 root·옛 자리, 새 클래스 root는 그
+// 아래 옛 상대 값이다(ScriptRuntime 28장 32.64절 c5c4-D2·D3).
+TEST(ActorRegeneration_RuntimeRootKeepsClassRootBelow) {
+    RegenFixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+
+    auto old = world.SpawnActor<RegenActor>();
+    REQUIRE(old);
+    const ObjectHandle classRoot = fixture.AddScene(old.Value(), true);
+    const ObjectHandle runtimeRoot = fixture.AddScene(old.Value(), true);
+    REQUIRE(!classRoot.IsNull() && !runtimeRoot.IsNull());
+    REQUIRE(fixture.RootOf(old.Value()) == runtimeRoot);
+    REQUIRE(fixture.Place(runtimeRoot, Vec3d(0.0, 0.0, 40.0)));
+    REQUIRE(fixture.Attach(classRoot, runtimeRoot, {}, Vec3d(5.0, 0.0, 0.0)));
+
+    ActorRegenerationRecord record(fixture.allocator);
+    REQUIRE(world.CaptureActorRegeneration(old.Value(), record));
+    CHECK(record.root == runtimeRoot);
+    ComponentRegenerationRecord part(fixture.allocator);
+    REQUIRE(world.CaptureComponentRegeneration(runtimeRoot, part));
+    CHECK(part.root);
+    REQUIRE(part.children.Size() == 1);
+    CHECK(part.children[0].child == classRoot);
+
+    const ObjectHandle ended[] = {old.Value()};
+    REQUIRE(world.EndForRegeneration(Span<const ObjectHandle>(ended, 1), {}));
+
+    // 새 Actor: 클래스 root는 시험이 더하고(c5의 선언 subobject 대신) 실행 중 root를 끝에 만든다.
+    auto fresh = world.SpawnActorForRegeneration(record.type, record);
+    REQUIRE(fresh);
+    const ObjectHandle freshClassRoot = fixture.AddScene(fresh.Value(), true);
+    REQUIRE(!freshClassRoot.IsNull());
+    auto freshRuntimeRoot = world.AddComponentForRegeneration(fresh.Value(), part.type, part);
+    REQUIRE(freshRuntimeRoot);
+
+    RegenRemap remap;
+    remap.Add(old.Value(), fresh.Value());
+    remap.Add(classRoot, freshClassRoot);
+    remap.Add(runtimeRoot, freshRuntimeRoot.Value());
+    REQUIRE(world.RestoreActorRegeneration(fresh.Value(), record, &RegenRemap::Map, &remap));
+    // 클래스 root는 옛 root 자리(부모 없음·(0,0,40))에 놓이지 않았다.
+    CHECK(Near(fixture.RelativeOf(freshClassRoot), Vec3d(0.0, 0.0, 0.0)));
+    REQUIRE(world.RestoreComponentRegeneration(freshRuntimeRoot.Value(), part, &RegenRemap::Map,
+                                               &remap));
+    REQUIRE(world.FinishSpawning(fresh.Value()));
+
+    CHECK(fixture.RootOf(fresh.Value()) == freshRuntimeRoot.Value());
+    CHECK(fixture.ParentOf(freshRuntimeRoot.Value()).IsNull());
+    CHECK(fixture.ParentOf(freshClassRoot) == freshRuntimeRoot.Value());
+    CHECK(Near(fixture.WorldOf(freshRuntimeRoot.Value()), Vec3d(0.0, 0.0, 40.0)));
+    CHECK(Near(fixture.WorldOf(freshClassRoot), Vec3d(5.0, 0.0, 40.0)));
     REQUIRE(world.Shutdown());
 }
 

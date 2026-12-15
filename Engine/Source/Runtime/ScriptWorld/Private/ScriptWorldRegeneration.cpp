@@ -167,6 +167,7 @@ Result<void> ScriptWorldRegeneration::Capture(Span<const ObjectHandle> objects) 
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
+    // 뿌리 수만큼 예약한다 — Actor의 실행 중 부분 기록은 그 뒤에 늘어난다(TryPushBack).
     if (!actors_.TryReserve(objects.Size()) || !components_.TryReserve(objects.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
@@ -364,7 +365,11 @@ Result<void> ScriptWorldRegeneration::ListRuntimeComponents(ObjectHandle actor,
         }
 
         auto state = world_->GetComponentState(component);
-        if (!state || state.Value() == ComponentState::PendingDestroy) {
+        if (!state) {
+            return Result<void>::Failure(state.Error());
+        }
+
+        if (state.Value() == ComponentState::PendingDestroy) {
             continue;
         }
 
