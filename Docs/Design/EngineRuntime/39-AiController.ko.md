@@ -179,6 +179,8 @@ UE 기준은 5.8이다. 경로 약어: `AIC` = `Engine/Source/Runtime/AIModule/P
 
 **AiController 이동 전달**(UE `AIC:797–977`): `PauseMove(id = Current)`·`ResumeMove(id = Current)`(id가 지금 요청과 같으면 경로 추종에 넘기고 참), `HasPartialPath()`, `ImmediateMoveDestination()`(지금 목적지 — 이동 중이 아니면 비었다, UE는 0 벡터), `SetMoveBlockDetection(enable)`.
 
+**파생 이음새(CM16b1).** crowd 따라가기를 위해 UE virtual 자리를 연다 — [42.5.2절](42-AiNavComponents.ko.md).
+
 ### 39.5 이동 요청과 경로 관찰(CR39d)
 
 **`AiMoveRequest`**(UE `FAIMoveRequest` — `AIT:167–232`): 목표는 `goalActor`(`ObjectHandle` — 세대 handle이라 파괴되면 죽은 것으로 본다) 또는 `goalLocation`(`Optional<Vec3d>`) 하나다(만든 쪽이 정한다 — 둘 다 없으면 무효). 표지 기본: `usePathfinding` 참, `allowPartialPath` 참, `requireNavigableEndLocation` 참, `projectGoalLocation` 참, `applyCostLimitFromHeuristic` 거짓(`costLimitFactor` 무한·`minimumCostLimit` 0), `startFromPreviousPath` 거짓, `reachTestIncludesAgentRadius`·`reachTestIncludesGoalRadius` 참, `canStrafe` 거짓, `acceptanceRadius` −1, `filter`(`const NavQueryFilter*` — 빌린 포인터, 받는 함수가 끝날 때까지만 살아 있으면 되고 경로 추종은 사본을 둔다. null이면 navmesh 기본 — Controller `defaultNavigationFilter`는 `MoveToActor`·`MoveToLocation`이 filter 인자가 없을 때 채운다, UE `SetNavigationFilter(*FilterClass ? FilterClass : DefaultNavigationFilterClass)`와 같다).

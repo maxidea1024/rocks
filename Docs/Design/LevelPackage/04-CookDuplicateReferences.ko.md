@@ -29,7 +29,7 @@
   - **hook 표 하나**: 분류는 쿠킹 문맥 `CookContext::hooks`(실행기가 에디터 패키지 집합의 hook 표로 채움 — 저장·쓰기 검사와 같은 표)를 쓴다. 없으면 `InvalidArgument`다.
   - **되돌리기 실패**: 에디터 객체 되돌리기가 실패하면(관찰자 Registry의 참조 API 할당 실패) 오류 로그를 내고 그 오류를 쓰기 오류보다 앞세워 돌려준다(조용히 넘기지 않는다).
   - **타입 등록소**: 처리기는 할당자만 받고, 등록(`RegisterLevelCookProcessor`)이 처리기 표의 `TypeRegistry`를 건다(제품 commandlet 묶음이 등록 전에는 등록소를 모른다).
-  - **제품 등록**: 제품 commandlet(`ProductAssetSetup`)이 `LevelAsset` hook과 쿠킹 처리기를 등록한다.
+  - **제품 등록**: 제품 hook 묶음(`ProductAssetHooks`)이 `LevelAsset` hook을, 제품 쿠킹 처리기 묶음(`ProductCookProcessors`)이 쿠킹 처리기를 등록한다.
   - LP4e(2026-12-04): sidecar 본문 Zstd(02 2.6절 본문 codec — 측정으로 확정).
   - LP4f(2026-12-04 — LP2w 뒤): 해석과 인코딩 사이에 `StripEditorOnlyLevelObjects`(EditorOnly 클래스 Actor·Component를 소유 배열에서 순서를 지키며 뺀다 — 실패는 쿠킹 오류). 쿠킹 저장 검증(3단계 — LP3w 나머지 뒤 2026-12-04): `RecodeBody`가 Commit 뒤·Strip 전에 `ValidateLevelForSave(Cook)`를 돌려 위반이면 위반마다 Error 로그, 쿠킹 진단 = 첫 위반의 같은 이름 `AssetDiagnosticCode`, detail = 위반 수, `InvalidArgument`다. Strip도 같은 검증을 다시 돌려 거부한다(6.2절 — 다른 호출자 보호). 시험 `LevelCook_RejectsCookCheckViolations`(저장 검증을 거치지 않은 본문의 EditorOnly 강한 참조).
 

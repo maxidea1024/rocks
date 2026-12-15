@@ -48,10 +48,10 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       gpuSceneCapacity_(desc.gpuSceneCapacity), maxInstanceIndices_(desc.maxInstanceIndices),
       maxSimpleElementVertices_(desc.maxSimpleElementVertices), lightGrid_(desc.lightGrid),
       maxLightGridEntries_(desc.maxLightGridEntries), volumetricFog_(desc.volumetricFog),
-      views_(allocator), history_(allocator), shadowSettings_(desc.shadows),
-      occlusion_(desc.occlusion), shadowAtlasMaxSize_(desc.shadows.atlasMaxSize),
-      shadows_(allocator), capturePlan_(allocator), reflectionCaptures_(allocator),
-      rectLightAtlasSources_(allocator), rectLightAtlas_(allocator),
+      localFogVolume_(desc.localFogVolume), views_(allocator), history_(allocator),
+      shadowSettings_(desc.shadows), occlusion_(desc.occlusion),
+      shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), shadows_(allocator), capturePlan_(allocator),
+      reflectionCaptures_(allocator), rectLightAtlasSources_(allocator), rectLightAtlas_(allocator),
       rectLightAtlasSlotOfRow_(allocator), lightProfileAtlas_(allocator),
       lightProfileSliceOfRow_(allocator), lightFunctionSlots_(allocator),
       lightFunctionSlotOfRow_(allocator), lightFunctionCandidates_(allocator),
@@ -1075,6 +1075,30 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     ApplyVolumetricFogConstants(fog, volumetricFog_, result.volumetricFog,
                                 scene.Lights().SkyLight().volumetricScatteringIntensity,
                                 result.fogConstants);
+
+    // 지역 안개 볼륨(40.5e절 LFV1 — UE InitLocalFogVolumesForViews, Fog show flag와 같은 조건).
+    // 보이는 볼륨이 있으면 height fog가 없어도 안개 pass를 돈다(해석 안개 = (0, 1)).
+    LocalFogVolumeSettings fogVolumeSettings = localFogVolume_;
+    fogVolumeSettings.enabled = fogVolumeSettings.enabled && result.view.lighting;
+    if (auto built = BuildLocalFogVolumeView(scene.LocalFogVolumes(), fogVolumeSettings,
+                                             result.view, result.localFogVolumes);
+        !built) {
+        return built;
+    }
+
+    result.fog = result.fog || !result.localFogVolumes.instances.IsEmpty();
+    result.localFogVolumeLighting = LocalFogVolumeLighting{};
+    if (const RenderLightDesc* sun = HeightFogSunOf(scene.Lights())) {
+        result.localFogVolumeLighting.directionalColor = sun->color;
+        result.localFogVolumeLighting.directionalDirection = sun->direction;
+    }
+
+    const RenderSkyLightDesc& skyDesc = scene.Lights().SkyLight();
+    result.localFogVolumeSkyColor =
+        skyLight_.present && skyDesc.volumetricScatteringIntensity > 0.0f
+            ? skyDesc.color * (static_cast<double>(skyLight_.colorScale) *
+                               static_cast<double>(skyDesc.volumetricScatteringIntensity))
+            : Vec3d();
 
     // sky atmosphere view 값·상수(28.5절 RS5d2 — 대기 광원은 장면 광원 표가 고른다)다.
     const RenderSkyAtmosphereDesc& atmosphere = scene.Lights().SkyAtmosphere();

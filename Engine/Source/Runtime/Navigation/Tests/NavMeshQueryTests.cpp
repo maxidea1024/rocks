@@ -445,4 +445,55 @@ TEST(Navigation_RandomNavigablePointErrors) {
     }
 }
 
+// 3.2절 개정 91: string pulling을 건너뛰면 점은 투영한 시작·끝 둘이고 통로·비용은 그대로다.
+TEST(Navigation_SkipStringPullingKeepsCorridor) {
+    NavMesh navMesh = FloorWithBox();
+    REQUIRE(navMesh.IsValid());
+    NavPathQuery query = PathQuery({-800, 10, 0}, {800, 10, 0});
+    NavPathResult pulled = navMesh.FindPath(query);
+    REQUIRE(Succeeded(pulled));
+    REQUIRE(pulled.path.points.Size() >= 3u);
+
+    query.skipStringPulling = true;
+    NavPathResult skipped = navMesh.FindPath(query);
+    REQUIRE(Succeeded(skipped));
+    CHECK(!skipped.partial);
+    REQUIRE(skipped.path.points.Size() == 2u);
+    REQUIRE(skipped.path.corridor.Size() == pulled.path.corridor.Size());
+    for (usize index = 0; index < pulled.path.corridor.Size(); ++index) {
+        CHECK(skipped.path.corridor[index] == pulled.path.corridor[index]);
+    }
+
+    CHECK(skipped.path.cost == pulled.path.cost);
+    const NavPathPoint& first = skipped.path.points[0];
+    const NavPathPoint& last = skipped.path.points[1];
+    CHECK(first.flags == NavPathPointStart && last.flags == NavPathPointEnd);
+    CHECK(first.polyRef == pulled.path.corridor[0]);
+    CHECK(last.polyRef == pulled.path.corridor[pulled.path.corridor.Size() - 1]);
+    CHECK(math::Abs(first.location.x + 800.0) < ProjectionTolerance);
+    CHECK(math::Abs(last.location.x - 800.0) < ProjectionTolerance);
+    CHECK(!first.customLinkId.IsValid() && !last.customLinkId.IsValid());
+}
+
+// 3.2절 개정 91: 부분 경로도 끝점은 투영한 끝점(끝 poly — 통로 밖)이고 부분 표지는 남는다(UE
+// EndLoc·EndPolyID).
+TEST(Navigation_SkipStringPullingPartialEnd) {
+    NavMesh navMesh = TwoIslands();
+    REQUIRE(navMesh.IsValid());
+    NavPathQuery query = PathQuery({-1500, 0, 0}, {1500, 0, 0});
+    query.skipStringPulling = true;
+    NavPathResult partial = navMesh.FindPath(query);
+    REQUIRE(Succeeded(partial));
+    CHECK(partial.partial && partial.path.partial);
+    REQUIRE(partial.path.points.Size() == 2u);
+    const NavPathPoint& last = partial.path.points[1];
+    CHECK(last.location.x > IslandGap * 0.5);
+    bool inCorridor = false;
+    for (const NavPolyRef poly : partial.path.corridor) {
+        inCorridor = inCorridor || poly == last.polyRef;
+    }
+
+    CHECK(!inCorridor);
+}
+
 } // namespace rocks::test::nav_mesh_query_tests_file

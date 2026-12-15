@@ -165,16 +165,12 @@ Result<void> TerrainRenderData::BuildHeightmapMips(const TerrainComponentTexels&
 
     // 규칙 1: texel k · S + i ← 정점 k · subsectionSizeQuads + i.
     const int32 side = texels.ComponentTexels();
-    const int32 subsectionTexels = texels.SubsectionTexels();
-    const int32 subsectionQuads = texels.SubsectionSizeQuads();
     const usize verticesPerSide = static_cast<usize>(texels.VerticesPerSide());
     for (int32 y = 0; y < side; ++y) {
-        const usize vertexY =
-            static_cast<usize>((y / subsectionTexels) * subsectionQuads + y % subsectionTexels);
+        const usize vertexY = static_cast<usize>(texels.TexelVertex(y));
         for (int32 x = 0; x < side; ++x) {
-            const usize vertexX =
-                static_cast<usize>((x / subsectionTexels) * subsectionQuads + x % subsectionTexels);
-            const usize vertex = vertexY * verticesPerSide + vertexX;
+            const usize vertex =
+                vertexY * verticesPerSide + static_cast<usize>(texels.TexelVertex(x));
             uint8* out = mipChain.Data() + MipTexelByte(x, y, side);
             out[NormalXByte] = normalX[vertex];
             out[HeightLowByte] = static_cast<uint8>(heights[vertex] & MipLowByteMask);

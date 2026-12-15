@@ -1553,6 +1553,15 @@ PrefabWorld::~PrefabWorld() {
     }
 
     if (bound_) {
+        if (auto removed =
+                world_->RemoveRegenerationHandleListener(&PrefabWorld::OnRegenerationRemap, this);
+            !removed) {
+            Log::Error(LogPrefabSpawn,
+                       "Prefab world could not remove its regeneration handle listener ({Error}); "
+                       "a later script regeneration would call a destroyed prefab world",
+                       ErrorCodeName(removed.Error()));
+        }
+
         world_->UnbindActorLedger();
     }
 
@@ -1578,6 +1587,14 @@ Result<UniquePtr<PrefabWorld>> PrefabWorld::Create(Allocator& allocator,
     if (auto bound = desc.world->BindActorLedger(&PrefabWorld::OnRelease, made.Value().Get());
         !bound) {
         return Out::Failure(bound.Error());
+    }
+
+    // 재생성이 추적 항목의 handle을 옮긴다(ScriptRuntime 28장 32.79절 c6b-D2).
+    if (auto listening = desc.world->AddRegenerationHandleListener(
+            &PrefabWorld::OnRegenerationRemap, made.Value().Get());
+        !listening) {
+        desc.world->UnbindActorLedger();
+        return Out::Failure(listening.Error());
     }
 
     made.Value()->bound_ = true;

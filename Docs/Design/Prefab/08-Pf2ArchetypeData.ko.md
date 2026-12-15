@@ -172,7 +172,7 @@ Result<PrefabSaveResult> SavePrefab(Allocator&, EditorPackageSet&, const AssetDa
   - Level 소속 검사는 이 World의 Actor인 root끼리만 본다(`World::GetActorLevel`이 실패하는 root — null·다른 Registry·Component·죽은 handle — 는 건너뛰고 인코딩 입력 검사가 그 코드로 거부한다). 단 `GetActorLevel`이 실패했는데 World Registry의 Actor 타입이면(바깥 생성 허가로 만들고 장부 등록 전) 이 World의 Actor가 아니므로 `InvalidArgument`·`PrefabUnsaveableNode`와 Error 로그다.
   - `PrefabSaveResult`는 `objects`·`roots`·`missingReferences`·`selfReference`다. 분류 규칙은 `PrefabReferenceRules(asset)`(공개)이다.
   - Required Soft 대상 없음은 `ClassifyWorldBodyReferences`대로 `NotFound`·`MissingDependency`다.
-  - 쿠킹 거부 처리기는 `PrefabEditor` `PrefabCookProcessor`(`PrefabCookProcessorId`)·`RegisterPrefabCookProcessor`다. 제품 명령 실행 파일(`ProductAssetSetup`)이 Prefab hook과 이 처리기를 등록한다 — 등록하지 않으면 기본 처리기가 편집 본문을 그대로 쿠킹한다(조용한 대체).
+  - 쿠킹 거부 처리기는 `PrefabEditor` `PrefabCookProcessor`(`PrefabCookProcessorId`)·`RegisterPrefabCookProcessor`다. 제품 hook 묶음(`ProductAssetHooks`)이 Prefab hook을, 제품 쿠킹 처리기 묶음(`ProductCookProcessors`)이 이 처리기를 등록한다 — 등록하지 않으면 기본 처리기가 편집 본문을 그대로 쿠킹한다(조용한 대체).
   - 2차 리뷰 반영:
     - 정규화 절차는 `ComputePrefabNormalizedRevision`(`Prefab/PrefabBody.h`) 하나다. `SavePrefab`은 자기 참조가 있을 때 이것을 부르고(기대 nodeInfo = 처음 인코딩의 nodeInfo), 복제가 같은 함수로 불변식을 확인한다. 공용 `SameTables` 대리 검사는 지웠다.
     - `contentRevision`은 저장 byte의 해시가 아니다. 본문 무결성 확인에 쓰려면 정규화해야 한다. 원본과 사본이 다른 본문으로 같은 `contentRevision`을 가지므로, `contentRevision`으로 파생 데이터를 묶는 쪽(PF8 cookKey, 공유 캐시)은 AssetId도 함께 넣는다. PF2d 캐시 키는 (AssetId, `resolvedRevision`)이라 이미 그렇다.

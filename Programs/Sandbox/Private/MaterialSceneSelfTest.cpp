@@ -19,6 +19,7 @@
 #include "MaterialSceneViewportTarget.h"
 #include "SceneLaneSelfTest.h"
 #include "MaterialSceneVolumetricFog.h"
+#include "MaterialSceneLocalFogVolume.h"
 #include "MaterialSceneSupplyDBuffer.h"
 #include "MaterialSceneSupplyGBuffer.h"
 #include "MaterialSceneSubsurfaceTiles.h"
@@ -5743,6 +5744,160 @@ void RunVolumetricFogScene(graphics::Device& device, Allocator& allocator,
         if (!ok) {
             break;
         }
+    }
+
+    close();
+}
+
+// 장면 LF(지역 안개 볼륨 — 40.5e절 LFV1)다: 물체 없이 볼륨 넷과 directional 하나를
+// Forward+·Deferred view로 그리고 두 장면 색을 읽는다. mode가 Off면 설정을 끄고, PrioritySwap이면 A
+// 우선순위를 낮추고, HeightFog면 균일 height fog를 더한다.
+constexpr render::RenderSceneId LocalFogVolumeSceneId{23, 1, 0};
+
+void RunLocalFogVolumeScene(graphics::Device& device, Allocator& allocator,
+                            render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                            render::ShaderSet& projectShaders,
+                            const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                            LocalFogVolumeSceneMode mode, Array<render::RenderHandle>& removals,
+                            LocalFogVolumeSceneReadback& out) noexcept {
+    out.size = IntVec2(SceneSize, SceneSize);
+    out.mode = mode;
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.localFogVolume.enabled = mode != LocalFogVolumeSceneMode::Off;
+    desc.localFogVolume.tilePixelSize = LocalFogVolumeSceneTilePixelSize;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene LF renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    render::RenderLocalFogVolumeAdd volumes[LocalFogVolumeSceneVolumeCount];
+    for (uint32 index = 0; index < LocalFogVolumeSceneVolumeCount; ++index) {
+        volumes[index].id = render::RenderLocalFogVolumeId{SlotHandle{index, 1}};
+        volumes[index].desc = LocalFogVolumeSceneVolume(index, mode);
+    }
+
+    const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
+                                       LocalFogVolumeSceneLight()};
+    render::ViewDesc views[LocalFogVolumeSceneViewCount];
+    views[0].id = render::ViewId{SlotHandle{0, 1}};
+    views[0].cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    views[0].renderSize = out.size;
+    views[0].bufferSize = out.size;
+    views[0].post.antiAliasing = render::AntiAliasingMethod::None;
+    views[0].post.ambientOcclusionIntensity = 0.0f;
+    views[1] = views[0];
+    views[1].id = render::ViewId{SlotHandle{1, 1}};
+    views[1].renderPath = render::RenderPath::Deferred;
+    render::RendererFramePacket packet;
+    packet.scene = LocalFogVolumeSceneId;
+    packet.views = Span<const render::ViewDesc>(views, LocalFogVolumeSceneViewCount);
+    packet.changes.materialAdds =
+        Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+    packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+    packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+    packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+    packet.changes.localFogVolumeAdds =
+        Span<const render::RenderLocalFogVolumeAdd>(volumes, LocalFogVolumeSceneVolumeCount);
+    if (mode == LocalFogVolumeSceneMode::HeightFog) {
+        packet.changes.fogChanged = true;
+        packet.changes.fog = LocalFogVolumeSceneFog();
+    }
+
+    render::RenderGraphDesc graphDesc;
+    graphDesc.device = &device;
+    graphDesc.handles = &handles;
+    graphDesc.pool = &pool;
+    graphDesc.arena = &arena;
+    graphDesc.frame = FirstFrame;
+    Array<render::RenderHandle> frameRetired(allocator);
+    render::RenderHandle exported[LocalFogVolumeSceneViewCount] = {};
+    bool ok = true;
+    {
+        render::RenderGraph graph(graphDesc);
+        Array<render::RendererSceneOutput> outputs(allocator);
+        ok = renderer.ApplyFrame(packet, FirstFrame).IsOk() &&
+             gpu.UploadScene(device, handles, LocalFogVolumeSceneId).IsOk() &&
+             gpu.AddScenePasses(device, handles, graph, cache, LocalFogVolumeSceneId, outputs,
+                                frameRetired)
+                 .IsOk() &&
+             outputs.Size() == LocalFogVolumeSceneViewCount;
+        Check(ok, "scene LF applies, uploads and adds the scene passes of two views");
+        if (ok) {
+            const render::RenderViewResult& result = renderer.Views()[0];
+            out.view = result.view;
+            out.fogConstants = result.fogConstants;
+            out.lighting = result.localFogVolumeLighting;
+            out.volumes.tiles = result.localFogVolumes.tiles;
+            out.volumes.tilePixelSize = result.localFogVolumes.tilePixelSize;
+            out.volumes.tileStride = result.localFogVolumes.tileStride;
+            out.volumes.globalStartDistance = result.localFogVolumes.globalStartDistance;
+            ok = out.volumes.instances.TryAppend(result.localFogVolumes.instances.View()).IsOk() &&
+                 out.volumes.tileData.TryAppend(result.localFogVolumes.tileData.View()).IsOk();
+            for (uint32 index = 0; ok && index < LocalFogVolumeSceneViewCount; ++index) {
+                const render::GraphTexture texture = outputs[index].sceneColor;
+                auto handle =
+                    texture.IsNull()
+                        ? Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument)
+                        : graph.ExportTexture(texture);
+                ok = handle.IsOk();
+                exported[index] = handle ? handle.Value() : render::RenderHandle{};
+            }
+
+            Check(ok, "scene LF outputs export");
+        }
+
+        auto executed = ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+        Check(executed.IsOk(), "the scene LF graph executes");
+        if (!executed && ok) {
+            printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                   graph.LastError().Data());
+        }
+
+        ok = executed.IsOk();
+    }
+
+    Check(device.WaitIdle().IsOk(), "the device finishes the scene LF frame");
+    if (ok) {
+        const usize bytes = static_cast<usize>(out.size.x) * out.size.y * 8;
+        out.present = ReadExported(device, handles, exported[0], bytes, out.colors[0]) &&
+                      ReadExported(device, handles, exported[1], bytes, out.colors[1]);
+        Check(out.present, "scene LF outputs read back");
+    }
+
+    for (const render::RenderHandle handle : exported) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    for (const render::RenderHandle handle : frameRetired) {
+        RetireHandle(device, handles, handle, removals);
     }
 
     close();
@@ -15345,6 +15500,25 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckVolumetricFogLightFunction(fogRuns[0], fogRuns[4], &Check);
                 // 적분 결과 필터(43.5g절 BW6a).
                 CheckVolumetricFogFiltering(fogRuns[0], fogRuns[5], fogRuns[6], &Check);
+            }
+
+            // 장면 LF(지역 안개 볼륨 — 40.5e절 LFV1): 볼륨 하나·겹침·우선순위·빈 tile·height fog
+            // 위.
+            if (testContent) {
+                LocalFogVolumeSceneReadback fogVolumeRuns[] = {
+                    LocalFogVolumeSceneReadback(allocator), LocalFogVolumeSceneReadback(allocator),
+                    LocalFogVolumeSceneReadback(allocator), LocalFogVolumeSceneReadback(allocator)};
+                const LocalFogVolumeSceneMode fogVolumeModes[] = {
+                    LocalFogVolumeSceneMode::Base, LocalFogVolumeSceneMode::Off,
+                    LocalFogVolumeSceneMode::PrioritySwap, LocalFogVolumeSceneMode::HeightFog};
+                for (uint32 index = 0; index < 4; ++index) {
+                    RunLocalFogVolumeScene(device, allocator, handles, *resources.Shaders(),
+                                           *resources.ProjectShaders(),
+                                           cooked.Host().SharedConstantSlots(), content,
+                                           fogVolumeModes[index], removals, fogVolumeRuns[index]);
+                }
+
+                CheckLocalFogVolumeScene(fogVolumeRuns, &Check);
             }
 
             // 장면 Z(view 출력 대상 — 41.6a절 RS14a): 전체·분할·지우기.

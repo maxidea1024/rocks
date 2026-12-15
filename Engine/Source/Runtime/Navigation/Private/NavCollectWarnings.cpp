@@ -6,7 +6,8 @@
 namespace rocks {
 
 NavCollectWarnings::NavCollectWarnings() noexcept
-    : warnedGeometry_(NavigationAllocator()), warnedModifier_(NavigationAllocator()) {
+    : warnedGeometry_(NavigationAllocator()), warnedModifier_(NavigationAllocator()),
+      warnedOwnerElement_(NavigationAllocator()), warnedSource_(NavigationAllocator()) {
 }
 
 bool NavCollectWarnings::MarkWarned(ObjectHandle target, NavCollectWarningKind kind) noexcept {
@@ -21,14 +22,38 @@ bool NavCollectWarnings::HasWarned(ObjectHandle target, NavCollectWarningKind ki
 void NavCollectWarnings::Clear() noexcept {
     warnedGeometry_.Clear();
     warnedModifier_.Clear();
+    warnedOwnerElement_.Clear();
+    warnedSource_.Clear();
 }
 
 HashSet<ObjectHandle>& NavCollectWarnings::SetOf(NavCollectWarningKind kind) noexcept {
-    return kind == NavCollectWarningKind::Geometry ? warnedGeometry_ : warnedModifier_;
+    switch (kind) {
+    case NavCollectWarningKind::Geometry:
+        return warnedGeometry_;
+    case NavCollectWarningKind::Modifier:
+        return warnedModifier_;
+    case NavCollectWarningKind::OwnerElement:
+        return warnedOwnerElement_;
+    case NavCollectWarningKind::Source:
+        return warnedSource_;
+    }
+
+    return warnedModifier_;
 }
 
 const HashSet<ObjectHandle>& NavCollectWarnings::SetOf(NavCollectWarningKind kind) const noexcept {
-    return kind == NavCollectWarningKind::Geometry ? warnedGeometry_ : warnedModifier_;
+    switch (kind) {
+    case NavCollectWarningKind::Geometry:
+        return warnedGeometry_;
+    case NavCollectWarningKind::Modifier:
+        return warnedModifier_;
+    case NavCollectWarningKind::OwnerElement:
+        return warnedOwnerElement_;
+    case NavCollectWarningKind::Source:
+        return warnedSource_;
+    }
+
+    return warnedModifier_;
 }
 
 } // namespace rocks

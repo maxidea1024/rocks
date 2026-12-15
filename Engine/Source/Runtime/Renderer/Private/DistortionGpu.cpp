@@ -77,7 +77,7 @@ Result<void> OpenDistortion(Allocator& allocator, ShaderSet& shaders,
     if (auto compositeOpened = OpenFullscreenPixelShader(
             allocator, shaders, slots, opened.vertexEntry, composite.Value(),
             shader::ShaderParameterLayoutOf<DistortionApplyCompositeParameters>(),
-            "distortion composite", opened.composite);
+            graphics::PipelineBindingNames{}, "distortion composite", opened.composite);
         !compositeOpened) {
         return compositeOpened;
     }

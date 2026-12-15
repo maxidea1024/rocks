@@ -119,14 +119,15 @@ private:
     Array<const AssetIndexEntry*> queue_;
 };
 
-// 붙을 Pending 기록이다(폐포에 asset이 든 것 중 Begin 순번이 가장 이른 것 — 없으면 null).
+// 붙을 Pending 기록이다(폐포에 asset이 든 것 중 Begin 순번이 가장 이른 것 — 없으면 null). 일에
+// 있는 기록(cooking·abandoned)에는 붙지 않는다(새 판은 새 기록이 쿠킹한다 — 22.4.2 5).
 EditorPrepareRecord* FindPrepareRecordFor(EditorAssetSource::Impl& impl, AssetId asset,
                                           uint32& index) noexcept {
     EditorPrepareRecord* best = nullptr;
     for (usize at = 0; at < impl.records.Size(); ++at) {
         EditorPrepareRecord& record = impl.records[at];
-        if (!record.live || record.state != EditorPrepareRecordState::Pending ||
-            !PrepareClosureHas(record, asset)) {
+        if (!record.live || record.state != EditorPrepareRecordState::Pending || record.cooking ||
+            record.abandoned || !PrepareClosureHas(record, asset)) {
             continue;
         }
 
@@ -332,6 +333,12 @@ void ReleaseEditorPrepare(EditorAssetSource::Impl& impl, const EditorAssetSource
         return;
     }
 
+    // 일에 있으면 취소를 요청하고 칸은 거둘 때 놓는다(Release는 기다리지 않는다 — 22.4.2 5).
+    if (record.cooking) {
+        AbandonEditorRecord(impl, record);
+        return;
+    }
+
     // 붙은 handle이 모두 놓였다 — 기록을 버린다(쿠킹 전이면 쿠킹하지 않는다).
     record = EditorPrepareRecord(impl.allocator);
     (void)impl.freeRecords.TryPushBack(recordIndex);
@@ -354,6 +361,7 @@ void DescribeEditorPrepareTables(const EditorAssetSource::Impl& impl,
     out = impl.totals;
     out.clients = impl.clients.Size();
     out.listeners = impl.listenerOrder.Size();
+    out.preparing = impl.job.active;
     out.handles = 0;
     out.pendingRecords = 0;
     out.cookedRecords = 0;
@@ -365,7 +373,8 @@ void DescribeEditorPrepareTables(const EditorAssetSource::Impl& impl,
     }
 
     for (const EditorPrepareRecord& record : impl.records) {
-        if (!record.live) {
+        // 놓인 일의 기록은 handle이 없다(거둘 때 칸을 놓는다).
+        if (!record.live || record.abandoned) {
             continue;
         }
 

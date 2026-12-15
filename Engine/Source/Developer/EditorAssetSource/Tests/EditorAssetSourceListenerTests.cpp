@@ -74,6 +74,8 @@ struct ReentryProbe {
     uint32 runs = 0;
     // 상태 변경은 WrongContext, 읽기는 성공해야 한다 — 어긋난 수다.
     uint32 mismatches = 0;
+    // Describe가 preparing을 답한 수다(OnPrepared 안 — 그 기록은 아직 Pending, 22.4.2 9).
+    uint32 preparingRuns = 0;
 
     void Expect(bool good) noexcept {
         mismatches += good ? 0 : 1;
@@ -93,6 +95,11 @@ struct ReentryProbe {
                ErrorCode::WrongContext);
         EditorAssetSourceStats stats;
         Expect(static_cast<bool>(source->Describe(stats)));
+        if (stats.preparing) {
+            ++preparingRuns;
+            Expect(stats.pendingRecords == 1 && stats.cookedRecords == 0);
+        }
+
         Expect(client->Status(handle).state != AssetPrepareState::Failed);
         auto found = client->FindByPath(BaseLogical);
         Expect(found && found.Value() == FixedId(BaseId));
@@ -606,6 +613,8 @@ TEST(EditorAssetSource_ListenerPreparedTime) {
 // 재진입: listener 안에서 상태 변경 Result 함수(Tick·CreateClient·AddListener·Begin·Pump)는
 // WrongContext이고(우선순위·work 검사보다 먼저), 읽기 함수(Describe·Status·FindByPath·AssetType·
 // PrimaryInfo·접근자·DeliveredEntries)는 된다. OnPrepared·OnEntriesChanged 둘 다 같다.
+// OnPrepared 안 Describe는 preparing이고 그 기록을 Pending으로 센다(넘기기 안 OnEntriesChanged는
+// 일 밖이다 — 22.4.2 9).
 TEST(EditorAssetSource_ListenerReentry) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -637,6 +646,8 @@ TEST(EditorAssetSource_ListenerReentry) {
     probe.handle = leaf.Value();
     REQUIRE(rig.source->Tick());
     CHECK(probe.runs == 3 && probe.mismatches == 0);
+    // Run 셋 중 OnPrepared가 둘(villain·leaf 준비 — 일 안)이고 Deliver의 OnEntriesChanged가 하나다.
+    CHECK(probe.preparingRuns == 2);
     rig.client->Release(leaf.Value());
     listener.probe = nullptr;
 
