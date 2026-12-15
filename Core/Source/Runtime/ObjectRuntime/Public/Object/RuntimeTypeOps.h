@@ -38,6 +38,8 @@ struct RuntimeStructFieldOps;
 struct EditChange;
 struct EditQuery;
 struct UndoEvent;
+class NativeEditDataWriter;
+class NativeEditDataReader;
 
 namespace detail {
 // 경로 접근 cursor다(선언·인터페이스는 공개 detail 헤더 Object/PathCursor.h, 구현은
@@ -1319,6 +1321,12 @@ struct RuntimeTypeOps {
         void (*afterEdit)(Object&, const EditChange&) noexcept = nullptr;
         void (*afterUndo)(Object&, const UndoEvent&) noexcept = nullptr;
         bool (*canEdit)(const Object&, const EditQuery&) noexcept = nullptr;
+        // native 편집 데이터 짝이다(CN-D30 — 리플렉션 밖 데이터를 구조 스냅샷·복제에 싣는다, 둘 다
+        // 있거나 둘 다 없다 — 등록이 짝 하나를 InvalidArgument로 거부하고, 둘 다 없으면 기반 짝을
+        // 함께 물려받는다).
+        Result<void> (*writeNativeEditData)(const Object&,
+                                            NativeEditDataWriter&) noexcept = nullptr;
+        Result<void> (*readNativeEditData)(Object&, NativeEditDataReader&) noexcept = nullptr;
     };
 
     EditHookOps editHooks{};

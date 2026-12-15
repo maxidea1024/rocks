@@ -65,7 +65,7 @@
 UE 근거: `FTransaction::FObjectRecord`는 객체를 `Serialize`로 통째로 기록하므로 `ULandscapeComponent`의 편집 원천(리플렉션 밖 데이터 포함 — `Serialize`가 직접 쓴다)이 삭제 undo·복제에 함께 실린다. Rocks 스냅샷은 리플렉션 graph(`SaveObjectGraphSet`)라 리플렉션 밖 데이터를 형이 직접 써야 한다(STD220).
 
 1. **타입 hook(ChangeNotification CN-D30 — 편집 hook 묶음).** 클래스가 `Result<void> WriteNativeEditData(NativeEditDataWriter&) const noexcept`와 `Result<void> ReadNativeEditData(NativeEditDataReader&) noexcept`를 둘 다 선언하면 생성 코드가 감지해 `RuntimeTypeOps::editHooks`의 새 칸 `writeNativeEditData`·`readNativeEditData`에 싣는다(에디터 데이터 빌드만 — CN-D26, 감지·모양 검사는 CN-D17·CN-D27과 같은 방식, 어긋난 모양은 RMC2906). 매개변수 형식 `NativeEditDataWriter`·`NativeEditDataReader`(ObjectRuntime `Object/NativeEditData.h` — 늘 컴파일)가 편집 전용이라 이름이 같은 다른 함수는 hook이 아니다.
-   - **짝:** 둘 중 하나만 선언하면 생성 코드가 RMC2906 문구로 거부한다. 등록은 클래스 자신의 짝을 보고 하나만 있으면 InvalidArgument(손 함수표 — Error 로그)다. 둘 다 없으면 기반의 짝을 함께 물려받는다(한쪽만 물려받지 않는다 — 기반 형식과 파생 형식이 섞이지 않게).
+   - **짝:** 둘 중 하나만 선언하면 생성 코드가 RMC2906 문구로 거부한다. 등록은 클래스 자신의 짝을 보고 하나만 있으면 InvalidArgument다(손 함수표 — 등록 오류는 부르는 쪽이 알린다). 둘 다 없으면 기반의 짝을 함께 물려받는다(한쪽만 물려받지 않는다 — 기반 형식과 파생 형식이 섞이지 않게).
    - **writer:** `Write(Span<const uint8>)`·`Reserve(usize)`·`Size()`. 끝에 붙이기만 한다. 형식과 판 번호는 형이 정해 자기 byte 안에 둔다(지형 2.3절 판 1).
    - **reader:** `Bytes()`(그 형이 쓴 byte 전체). 읽기 실패는 형이 고른 오류(손상이면 `CorruptData`)이고, 실패한 객체의 native 상태는 형이 정한 빈 상태로 둔다 — 부르는 쪽이 Error 로그를 남기고 실패를 돌려주므로 조용한 빈 데이터가 아니다.
    - hook은 객체 소유 스레드·접근 문맥에서 부른다(`ObjectAccessScope`). hook 안에서 Registry 구조(만들기·파괴)를 바꾸지 않는다.
@@ -75,9 +75,9 @@ UE 근거: `FTransaction::FObjectRecord`는 객체를 `Serialize`로 통째로 �
    - **형식 판 1(little-endian, 메모리·같은 프로세스 전용 — 파일로 쓰지 않는다):** `uint32 판(1)`, `uint32 레코드 수`, 레코드마다 `uint32 노드 색인`, `uint32 형 이름 길이` + 형 이름(UTF-8 — `TypeSchema::name`), `uint32 데이터 길이` + 데이터. 형 이름은 되살린 객체가 같은 형인지 대조한다.
 3. **구조 스냅샷(EditorBackend `SubtreeRecord`, 17장 17.5절).** `Snapshot`이 리플렉션 graph 뒤에 `AppendNativeEditData(entry.nodes)`로 항목의 `nativeData`를 채운다(실패는 스냅샷 실패 — 삭제는 아무것도 지우지 않고 끊기를 되돌린다, 17.3절). `RestoreAll`은 항목을 되살리고 자식 순서를 맞춘 뒤 `ApplyNativeEditData(entry.nodes, nativeData)`다. 실패하면 Error("Native edit data of {Kind} #{Slot} could not be restored") 뒤 그 오류를 첫 오류로 두지만 항목은 되살아난 채다(객체는 있고 native 상태만 형이 정한 빈 상태 — 적용 실패는 TransactionHistory가 알린다). `SnapshotBytes`에 `nativeData` 크기를 더한다. 생성 기록(Spawn)의 undo 쪽 스냅샷도 같은 길이다.
 4. **시험.**
-   - ObjectRuntime(FoundationTests — fixture `ReflectionTestFixtures/EditFixture.h`에 hook 있는 형): 왕복(hook 있는 형·없는 형 섞인 노드 — 레코드는 hook 있는 것만), 빈 블록, 손상(판·잘림·남는 byte·색인 범위·형 이름 다름·read hook 없음 → `CorruptData`), hook 쓰기 실패(`out` 크기 그대로)·읽기 실패(나머지 레코드는 읽음·첫 오류), 상속(파생이 기반 짝을 물려받음), 손 함수표 짝 하나 InvalidArgument.
+   - ObjectRuntime(FoundationTests — fixture `ReflectionTestFixtures/NativeEditFixture.h`의 hook 있는 형): 왕복(hook 있는 형·없는 형 섞인 노드 — 레코드는 hook 있는 것만), 빈 블록, 손상(판·잘림·남는 byte·색인 범위·형 이름 다름·read hook 없음 → `CorruptData`), hook 쓰기 실패(`out` 크기 그대로)·읽기 실패(나머지 레코드는 읽음·첫 오류), 상속(파생 함수표 짝이 비면 기반 짝을 물려받음 — 생성 코드는 모든 `GeneratedType`이 friend라 파생도 기반 private 짝을 찾아 채우므로 손 함수표로 본다), 손 함수표 짝 하나 InvalidArgument.
    - meta(ToolTests `Meta.EditHooks`): 두 hook 감지·두 빌드 조합 컴파일, 모양 어긋남·짝 하나 RMC2906 거부.
-   - EditorBackend(EditorTests — fixture `WorldTestFixtures`의 native 데이터 component): Actor 삭제 → undo → redo → undo, Component 삭제 → undo에서 native byte 그대로, 읽기 실패 형은 undo가 실패를 돌려주고 Error 로그.
+   - EditorBackend(EditorTests — fixture `WorldTestFixtures`의 native 데이터 component): Actor 삭제 → undo → redo → undo, Component 삭제 → undo에서 native byte 그대로, 읽기 실패 형은 undo 결과(`TransactionOutcome`)가 구조 실패 1·`structuralError` `CorruptData`이고 Error 로그(항목·블록), 객체는 되살아나고 native 상태만 빈 상태.
 
 ### 40.7 개정 이력
 
