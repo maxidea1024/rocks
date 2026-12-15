@@ -502,4 +502,123 @@ TEST(TranslatedText_SourceDeclarationsMustMatchSourceUse) {
     CHECK(checker.Check(plain, "{Kind}개", ko, false));
 }
 
+// 규칙 13(LZ4d1): 번역문 plural·selectordinal이 그 언어의 CLDR 범주를 모두 가진다.
+void CheckIn(TranslatedTextChecker& checker, StringView culture, StringView source,
+             StringView text) noexcept {
+    const TranslatedTextSource original{source, {}, 0};
+    if (!checker.Check(original, text, MakeCulture(culture), false)) {
+        platform::Fatal("The test check failed");
+    }
+}
+
+TEST(TranslatedText_PluralCategoriesFollowTheCulture) {
+    TranslatedTextChecker checker;
+    constexpr StringView Files = "{Count, plural, one {# file} other {# files}}";
+
+    // ru는 one·few·many·other다. 빠진 범주마다 거부한다.
+    CheckIn(checker, "ru", Files, "{Count, plural, one {# файл} other {# файлов}}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::MissingPluralCategory) == 2);
+    CHECK(checker.ErrorCount() == 2);
+    CHECK(MessageHas(checker, TranslatedTextIssue::MissingPluralCategory,
+                     "has no 'few' case in the plural of 'Count' (at byte 0), which ru needs"));
+    CHECK(!MessageHas(checker, TranslatedTextIssue::MissingPluralCategory, "=N"));
+    CHECK(TranslatedTextIssueSeverity(TranslatedTextIssue::MissingPluralCategory) ==
+          TextCatalogSeverity::Error);
+
+    // =1은 one을 대신하지 않는다(21도 one이다). =N case가 있으면 그 말을 덧붙인다.
+    CheckIn(checker, "ru", Files, "{Count, plural, =1 {один файл} other {# файла}}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::MissingPluralCategory) == 3);
+    CHECK(MessageHas(checker, TranslatedTextIssue::MissingPluralCategory,
+                     "which ru needs (an =N case does not replace a category)"));
+
+    CheckIn(checker, "ru", Files,
+            "{Count, plural, =1 {один файл} one {# файл} few {# файла} many {# файлов} "
+            "other {# файла}}");
+    CHECK(checker.Findings().IsEmpty());
+
+    // ko는 other만이다. 그 언어가 고르지 않는 범주는 경고다.
+    CheckIn(checker, "ko", Files, "{Count, plural, other {#개}}");
+    CHECK(checker.Findings().IsEmpty());
+    CheckIn(checker, "ko", Files, "{Count, plural, one {#개} other {#개}}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::UnusedPluralCategory) == 1);
+    CHECK(checker.ErrorCount() == 0);
+    CHECK(MessageHas(checker, TranslatedTextIssue::UnusedPluralCategory,
+                     "has a 'one' case in the plural of 'Count' (at byte 0), which ko never "
+                     "chooses"));
+
+    // fr는 one·many·other다(many는 백만 단위의 큰 수).
+    CheckIn(checker, "fr", Files, "{Count, plural, one {# fichier} other {# fichiers}}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::MissingPluralCategory) == 1);
+    CHECK(MessageHas(checker, TranslatedTextIssue::MissingPluralCategory, "has no 'many' case"));
+}
+
+TEST(TranslatedText_PluralCategoryCheckPlacement) {
+    TranslatedTextChecker checker;
+    constexpr StringView Files = "{Count, plural, one {# file} other {# files}}";
+
+    // 문법 오류면 범주를 보지 않는다(PatternSyntax 하나뿐).
+    CheckIn(checker, "ru", Files, "{Count, plural, other {# файла}");
+    REQUIRE(checker.Findings().Size() == 1);
+    CHECK(checker.Findings()[0].issue == TranslatedTextIssue::PatternSyntax);
+
+    // 길이 초과 뒤에 범주를 본다(규칙 순서).
+    const TranslatedTextSource limited{Files, {}, 3};
+    REQUIRE(checker.Check(limited, "{Count, plural, other {# файла}}", MakeCulture("ru"), false));
+    REQUIRE(checker.Findings().Size() == 4);
+    CHECK(checker.Findings()[0].issue == TranslatedTextIssue::TooLong);
+    CHECK(checker.Findings()[1].issue == TranslatedTextIssue::MissingPluralCategory);
+
+    // 같은 인자의 두 plural은 byte 위치로 구별한다.
+    CheckIn(checker, "ru", "{Count, plural, other {a}} {Count, plural, other {b}}",
+            "{Count, plural, one {a} few {a} many {a} other {a}} {Count, plural, one {b} few {b} "
+            "other {b}}");
+    REQUIRE(checker.Findings().Size() == 1);
+    CHECK(MessageHas(checker, TranslatedTextIssue::MissingPluralCategory,
+                     "has no 'many' case in the plural of 'Count' (at byte 52)"));
+
+    // 의사 culture는 번역문 culture가 아니다: plural이 있으면 InvalidArgument, 찾은 것은 비운다.
+    const TranslatedTextSource original{Files, {}, 0};
+    auto pseudo =
+        checker.Check(original, "{Count, plural, other {x}}", MakeCulture("en-XA"), false);
+    REQUIRE(!pseudo);
+    CHECK(pseudo.Error() == ErrorCode::InvalidArgument);
+    CHECK(checker.Findings().IsEmpty());
+}
+
+TEST(TranslatedText_OrdinalNestedAndFallbackCategories) {
+    TranslatedTextChecker checker;
+
+    // selectordinal은 서수 범주다(en은 one·two·few·other, ko는 other만).
+    constexpr StringView Place =
+        "{Place, selectordinal, one {#st} two {#nd} few {#rd} other {#th}}";
+    CheckIn(checker, "en-GB", Place, "{Place, selectordinal, other {#th}}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::MissingPluralCategory) == 3);
+    CHECK(MessageHas(checker, TranslatedTextIssue::MissingPluralCategory,
+                     "in the selectordinal of 'Place' (at byte 0), which en-GB needs"));
+    CheckIn(checker, "ko", Place, "{Place, selectordinal, one {#st} other {#번째}}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::UnusedPluralCategory) == 1);
+    CHECK(checker.ErrorCount() == 0);
+
+    // 중첩 plural도 각각 본다(안쪽 B에 one·few·many 빠짐).
+    CheckIn(checker, "ru", "{A, plural, other {{B, plural, other {x}}}}",
+            "{A, plural, one {a} few {a} many {a} other {{B, plural, other {b}}}}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::MissingPluralCategory) == 3);
+    CHECK(MessageHas(checker, TranslatedTextIssue::MissingPluralCategory, "plural of 'B'"));
+
+    // CLDR 숫자 데이터가 없는 mt도 그 언어 복수 규칙을 요구한다(one·two·few·many).
+    CheckIn(checker, "mt", "{Count, plural, other {# files}}", "{Count, plural, other {#}}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::MissingPluralCategory) == 4);
+
+    // 모르는 언어는 root(other만)다.
+    CheckIn(checker, "xx", "{Count, plural, other {# files}}",
+            "{Count, plural, one {#} other {#}}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::MissingPluralCategory) == 0);
+    CHECK(CountIssues(checker, TranslatedTextIssue::UnusedPluralCategory) == 1);
+
+    // select는 범주를 보지 않는다.
+    CheckIn(checker, "ru", "{Kind, select, file {f} other {o}}",
+            "{Kind, select, file {ф} other {о}}");
+    CHECK(checker.Findings().IsEmpty());
+}
+
 } // namespace translated_text_check_tests_file

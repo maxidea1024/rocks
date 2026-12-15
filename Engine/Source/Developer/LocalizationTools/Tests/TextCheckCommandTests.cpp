@@ -205,6 +205,8 @@ TEST(TextCheckCommand_ScanErrorsSkipTheComparison) {
     Sync(root);
     scratch.Write("Core/Source/Runtime/Alpha/Private/Alpha.cpp", "auto b = Loc(name, \"x\");\n");
     scratch.MakeFolder("Engine/Content/Localization/ko_KR");
+    // 의사 culture 폴더도 경고하고 건너뛴다(LZ4d1).
+    scratch.MakeFolder("Engine/Content/Localization/en-XA");
     const StringView args[] = {root.View()};
     CapturedOutput captured;
     CHECK(RunCheck(Span<const StringView>(args), captured) == TextCheckCommandFailed);
@@ -215,7 +217,9 @@ TEST(TextCheckCommand_ScanErrorsSkipTheComparison) {
         "text errors above\n"
         "Engine/Content/Localization/ko_KR: warning: the folder name is not a normalized culture "
         "tag; it is not checked (and not read at run time)\n"
-        "text-check: 1 errors, 1 warnings\n";
+        "Engine/Content/Localization/en-XA: warning: the folder is a pseudo culture; pseudo text "
+        "is generated from the source text, so it is not checked (and not read at run time)\n"
+        "text-check: 1 errors, 2 warnings\n";
     CHECK(captured.err.View() == skipped);
     if (captured.err.View() != skipped) {
         Show(captured);
@@ -228,9 +232,12 @@ TEST(TextCheckCommand_ScanErrorsSkipTheComparison) {
     CapturedOutput compared;
     CHECK(RunCheck(Span<const StringView>(args), compared) == TextCheckCommandSuccess);
     CHECK(compared.err.View() ==
+          "Engine/Content/Localization/en-XA: warning: the folder is a pseudo culture; pseudo text "
+          "is generated from the source text, so it is not synchronized (and not read at run "
+          "time)\n"
           "Engine/Content/Localization/ko_KR: warning: the folder name is not a normalized culture "
           "tag; it is not synchronized (and not read at run time)\n"
-          "text-check: 0 errors, 1 warnings\n");
+          "text-check: 0 errors, 2 warnings\n");
 }
 
 // 언어 파일 진단과 셈: 두 파일의 같은 키(키마다 rejected 하나), 원문에 없는 키, 낡지 않은 확정 전
@@ -408,6 +415,7 @@ TEST(TextCheckCommand_UsageErrors) {
     const String noEngine = RootArgument(scratch, "--root=", "Core");
     const StringView unknown[] = {root.View(), "--assets"};
     const StringView source[] = {root.View(), "--cultures=EN"};
+    const StringView pseudo[] = {root.View(), "--cultures=ko,en-XA"};
     const StringView twiceTag[] = {root.View(), "--cultures=ko,KO"};
     const StringView emptyTag[] = {root.View(), "--cultures=ko,"};
     const StringView badTag[] = {root.View(), "--cultures=k!"};
@@ -421,7 +429,8 @@ TEST(TextCheckCommand_UsageErrors) {
         Span<const StringView>(twiceTag),      Span<const StringView>(emptyTag),
         Span<const StringView>(badTag),        Span<const StringView>(emptyValue),
         Span<const StringView>(culturesTwice), Span<const StringView>(invariantsTwice),
-        Span<const StringView>(rootTwice),     Span<const StringView>(missingEngine)};
+        Span<const StringView>(rootTwice),     Span<const StringView>(missingEngine),
+        Span<const StringView>(pseudo)};
     for (const Span<const StringView> args : cases) {
         CapturedOutput captured;
         CHECK(RunCheck(args, captured) == TextCheckCommandUsage);

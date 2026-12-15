@@ -107,8 +107,8 @@ public:
     // pt-AO는 pt 규칙, hi-Latn은 hi 규칙). 없으면 root(other만 — CLDR과 같다)다.
     // 예: Find(CultureTag::Parse("pt-AO").Value()).Value().Cardinal(TextNumber::Signed(0)) == One.
     // 오류: 빈 태그·pseudo 태그 InvalidArgument(pseudo는 원문 언어 규칙을 쓴다), 숫자 profile이
-    // 사슬에 없음 NotFound(넣은 CLDR modern 범위 밖 언어 — 쓰는 쪽이 FindWithRootNumbers를 쓰고 알린다), 사슬
-    // 오류(표에 없는 언어 Unsupported, CapacityExceeded) 그대로.
+    // 사슬에 없음 NotFound(넣은 CLDR modern 범위 밖 언어 — 쓰는 쪽이 FindWithRootNumbers를 쓰고
+    // 알린다), 사슬 오류(표에 없는 언어 Unsupported, CapacityExceeded) 그대로.
     static Result<CultureRules> Find(const CultureTag& culture) noexcept;
 
     // 숫자는 root 표기이고 기수·서수는 Find와 같은 찾기(subtag 떼기, 없으면 root)로 찾은 culture
@@ -118,6 +118,15 @@ public:
     //     == PluralCategory::Two, FormatNumber(Signed(1234))는 "1,234".
     // 오류: 빈 태그·pseudo 태그 InvalidArgument, likely subtags 표에 없는 언어 Unsupported.
     static Result<CultureRules> FindWithRootNumbers(const CultureTag& culture) noexcept;
+
+    // 화면 문구가 쓰는 culture 규칙이다(5.6절 "LZ4b 구현 규칙" — 해석 문맥과 번역문 복수 범주
+    // 검사(7.9절 규칙 13)가 같은 길로 고르게 한 곳에 둔다): Find, NotFound면 FindWithRootNumbers,
+    // likely subtags 표에 없는 언어(Unsupported)면 Root. rootNumbers는 숫자가 root 표기인지(뒤의
+    // 둘)를 돌려준다. 예: FindForText(mt, rootNumbers)는 mt 복수 규칙·root 숫자이고 rootNumbers가
+    // 참, FindForText(xx, rootNumbers)는 Root. 오류: 빈 태그·pseudo 태그 InvalidArgument(pseudo는
+    // 원문 언어 규칙을 쓴다), 그 밖의 Find 오류(CapacityExceeded) 그대로. 실패하면 rootNumbers는
+    // 그대로다.
+    static Result<CultureRules> FindForText(const CultureTag& culture, bool& rootNumbers) noexcept;
 
     // CLDR root(und)다: latn 숫자, 소수점 ".", 묶음 ",", 음수 "-", 묶음 3·3, 최소 묶음 1, 기수·서수
     // other만. 예: Root().FormatNumber(TextNumber::Real(-1234.5), true, out) → "-1,234.5".

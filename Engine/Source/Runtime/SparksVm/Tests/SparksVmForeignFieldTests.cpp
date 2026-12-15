@@ -7,7 +7,8 @@
 // 다른 모듈 Sparks 클래스 필드 시험이다(Docs/Design/ScriptRuntime/34-EI6e.ko.md 32.92절 EI6e4,
 // SparksVm 6.5절): LinkModule은 `<경로>:Class.Field`를 host에 보내지 않고 남기고(host 없어도
 // 된다), LinkImports가 주인 모듈 선언 클래스 필드로 묶는다(거부 사유·서술자·명령 대조). 실행은
-// 주인 링크의 instance 저장소를 쓰고, 주인을 다시 링크하면 ContractViolation이다. 컴파일러가 낸
+// 주인 링크의 instance 저장소를 쓰고, 주인을 다시 링크하면 ContractViolation이다(유지 자원 새
+// 값은 멈춘다). 주인 모듈 빼기는 import로 거부된다. 컴파일러가 낸
 // 모듈의 실행(상속·순환·Changed 양방향·유지 자원)은 `.run` golden(Run/ForeignFields)이 덮는다.
 using namespace rocks;
 using namespace rocks::sparks;
@@ -285,6 +286,14 @@ TEST(SparksVmForeignField_RunsOnOwnerStorage) {
         CHECK(stale.Value().outcome == VmOutcome::Faulted);
         CHECK(stale.Value().fault.kind == VmFaultKind::ContractViolation);
         CHECK(session.InstanceStorage(created.Value()).scalars[0] == 7);
+        // 무효 주인의 유지 자원 필드 쓰기는 새 자원(우변)을 멈춘다(누수 없음).
+        constexpr uint64 Orphan = 0x300;
+        const uint64 orphan[] = {BoxHandle, Orphan};
+        auto dropped = session.CallFunction(use.linked, 1, {}, Span<const uint64>(orphan, 2), {});
+        REQUIRE(dropped);
+        CHECK(dropped.Value().fault.kind == VmFaultKind::ContractViolation);
+        CHECK(host.releases == 2);
+        CHECK(host.released == Orphan);
 
         REQUIRE(Resolve(use.linked, owner.linked, reason));
         auto again = session.CallFunction(use.linked, 0, Span<const uint64>(nine, 1),
@@ -292,8 +301,17 @@ TEST(SparksVmForeignField_RunsOnOwnerStorage) {
         REQUIRE(again);
         CHECK(again.Value().outcome == VmOutcome::Returned);
         CHECK(session.InstanceStorage(created.Value()).scalars[0] == 9);
-        session.DetachAll();
+
+        // instance를 떼면 유지 필드가 풀린다. 그 뒤 필드 import도 import다: 주인 모듈을 빼면
+        // 거부한다(SparksReload LC7d — instance가 남으면 respawn 이유가 먼저다).
+        REQUIRE(session.Detach(created.Value()));
         CHECK(host.released == SecondHeld);
+        StringBuilder<256> why(allocator);
+        const VmLinkedModule* removing[] = {&owner.linked};
+        auto removal =
+            session.CheckModuleRemoval(Span<const VmLinkedModule* const>(removing, 1), {}, why);
+        CHECK(!removal && removal.Error() == ErrorCode::InvalidArgument);
+        CHECK(why.View() == "module Game/Use imports removed module Game/Lib");
     }
 }
 

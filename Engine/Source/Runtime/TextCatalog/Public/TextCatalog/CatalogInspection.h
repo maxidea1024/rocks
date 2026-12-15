@@ -136,11 +136,11 @@ struct TextCatalogInspection {
 // 항목 검사는 Current와 Unaccepted 항목을 지금 원문으로 한다(미리보기가 보이는 것, text-accept가
 // 확정할 것). Stale 항목은 검사하지 않는다(원문이 보인다). 오류 발견이 있어도 상태는 그대로다.
 //
-// 오류: culture가 비었거나 원문 언어 폴더(SourceCultureFolder)이거나 빈 루트가 있으면
-// InvalidArgument, 같은 키가 원문 파일 둘에서 다른 원문·args·maxChars면 AlreadyExists(두 자리를
-// Error 로그에 남긴다), 폴더 열거·파일 읽기 IO 오류(폴더·파일 없음은 오류가 아니다), 할당 실패(기본
-// 문구 allocator면 Fatal). 항목 수 한도(MaxCatalogEntries)는 catalog를 만들지 않으므로 보지
-// 않는다. 데이터는 문구 allocator에 둔다. 다른 스레드의 읽기와 동시에 불러도 된다.
+// 오류: culture가 비었거나 원문 언어 폴더(SourceCultureFolder)이거나 pseudo 언어이거나 빈 루트가
+// 있으면 InvalidArgument, 같은 키가 원문 파일 둘에서 다른 원문·args·maxChars면 AlreadyExists(두
+// 자리를 Error 로그에 남긴다), 폴더 열거·파일 읽기 IO 오류(폴더·파일 없음은 오류가 아니다), 할당
+// 실패(기본 문구 allocator면 Fatal). 항목 수 한도(MaxCatalogEntries)는 catalog를 만들지 않으므로
+// 보지 않는다. 데이터는 문구 allocator에 둔다. 다른 스레드의 읽기와 동시에 불러도 된다.
 //
 // 사용 예:
 //   auto ko = CultureTag::Parse("ko");

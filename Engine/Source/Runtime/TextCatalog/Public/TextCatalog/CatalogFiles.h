@@ -175,7 +175,8 @@ struct TextCatalogReadResult {
 // 그 파일의 항목은 없다(원문이 보인다). 쿠킹·도구는 memory 없이 부른다.
 //
 // 오류:
-// - culture가 비었거나 원문 언어 폴더(SourceCultureFolder)면, 빈 루트가 있으면 InvalidArgument.
+// - culture가 비었거나 원문 언어 폴더(SourceCultureFolder)이거나 pseudo 언어(`en-XA`·`pseudo` —
+//   번역 파일이 없다)면, 빈 루트가 있으면 InvalidArgument.
 // - 같은 키가 원문 파일 둘에서 다른 원문이면 AlreadyExists(두 파일을 Error 로그에 남긴다).
 // - 폴더 열거·파일 읽기 IO 오류(파일·폴더 없음은 오류가 아니다)는 그 오류다.
 // - 항목 수가 MaxCatalogEntries를 넘거나 번역 byte 합이 MaxCatalogBytes를 넘으면

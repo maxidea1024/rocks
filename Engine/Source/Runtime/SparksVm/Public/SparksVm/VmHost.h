@@ -370,8 +370,9 @@ private:
     };
 
     // ref(classIndex가 있는 LocalField)의 클래스를 가진 링크다: 같은 모듈 필드면 이 객체, 다른
-    // 모듈 필드면 LinkImports가 푼 대상이다. 대상이 그 뒤 다시 링크됐거나(세대가 다르다) import를
-    // 풀지 않았으면 null이다(그 명령은 ContractViolation — 함수 import의 CALL과 같다).
+    // 모듈 필드면 LinkImports가 푼 대상이다. 대상이 그 뒤 다시 링크됐거나(세대가 다르다), 이
+    // 모듈이나 대상의 import를 풀지 않았거나, host가 다르면 null이다(그 명령은 ContractViolation —
+    // 함수 import의 CALL과 같다).
     const VmLinkedModule* FieldOwner(uint32 ref) const noexcept;
 
     // 다른 모듈 Sparks 필드 참조 ref(member는 `Class.Field`)를 target의 선언 클래스 필드로 묶는다
