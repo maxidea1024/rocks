@@ -1,0 +1,14 @@
+#include <PlumeCompiler/PlumeCompiledScript.h>
+
+#include "PlumeCompilerAllocator.h"
+
+namespace rocks {
+
+PlumeCompiledScript::PlumeCompiledScript() noexcept
+    : uniforms(detail::PlumeCompilerAllocator()), uniformSources(detail::PlumeCompilerAllocator()),
+      attributesRead(detail::PlumeCompilerAllocator()),
+      attributesWritten(detail::PlumeCompilerAllocator()),
+      messages(detail::PlumeCompilerAllocator()) {
+}
+
+} // namespace rocks

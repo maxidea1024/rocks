@@ -334,10 +334,11 @@ Result<void> SystemCompileSort(NamePool& names, Array<PlumeScriptAttribute>& att
     return Result<void>::Success();
 }
 
-// 결과 layout을 attributes 순서로 만든다. 더할 수 없는 속성(타입·겹침)은 최종 컴파일이 이미
-// 알렸으므로 건너뛴다. 오류는 할당 실패뿐이다.
+// 결과 layout을 attributes 순서로 만든다. 더할 수 없는 속성(타입·겹침)은 단계 컴파일에 Error가
+// 있으면 그 컴파일이 이미 알렸으므로 건너뛰고, Error가 없으면 컴파일러 결함이라 InternalError(속성
+// 이름)를 더한다. 오류는 할당 실패뿐이다.
 Result<void> SystemCompileLayout(NamePool& names, Span<const PlumeScriptAttribute> attributes,
-                                 PlumeDataSetLayout& layout) noexcept {
+                                 PlumeDataSetLayout& layout, PlumeCompiledSystem& result) noexcept {
     for (const PlumeScriptAttribute& attribute : attributes) {
         auto lease = names.Acquire(attribute.name);
         if (!lease) {
@@ -348,6 +349,12 @@ Result<void> SystemCompileLayout(NamePool& names, Span<const PlumeScriptAttribut
                                                                   ? attribute.storageType
                                                                   : attribute.type);
         if (!added && added.Error() == ErrorCode::OutOfMemory) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        if (!added && SystemCompileNoErrors(result) &&
+            !SystemCompileAddMessage(result, PlumeCompileMessageCode::InternalError,
+                                     lease.Value().View())) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
     }
@@ -581,16 +588,6 @@ Result<void> SystemCompileGather(NamePool& names, MakeRequest makeRequest,
 
 } // namespace
 
-PlumeCompiledEmitter::PlumeCompiledEmitter() noexcept
-    : name(detail::PlumeCompilerAllocator()), trimmedAttributes(detail::PlumeCompilerAllocator()),
-      spawnInfos(detail::PlumeCompilerAllocator()) {
-}
-
-PlumeCompiledSystem::PlumeCompiledSystem() noexcept
-    : messages(detail::PlumeCompilerAllocator()), emitters(detail::PlumeCompilerAllocator()),
-      liveConstants(detail::PlumeCompilerAllocator()) {
-}
-
 Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& request) noexcept {
     using Out = Result<PlumeCompiledSystem>;
     Allocator& allocator = detail::PlumeCompilerAllocator();
@@ -665,7 +662,8 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
         (spawn ? result.systemSpawn : result.systemUpdate) = Move(compiled.Value());
     }
 
-    if (auto built = SystemCompileLayout(names, instance.View(), result.instanceLayout); !built) {
+    if (auto built = SystemCompileLayout(names, instance.View(), result.instanceLayout, result);
+        !built) {
         return Out::Failure(built.Error());
     }
 
@@ -779,7 +777,7 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
 
         slot.particleLayout.SetRequiresPersistentIds(emitter.persistentIds);
         slot.particleLayout.SetSimTarget(emitter.simTarget);
-        if (auto built = SystemCompileLayout(names, particles.View(), slot.particleLayout);
+        if (auto built = SystemCompileLayout(names, particles.View(), slot.particleLayout, result);
             !built) {
             return Out::Failure(built.Error());
         }

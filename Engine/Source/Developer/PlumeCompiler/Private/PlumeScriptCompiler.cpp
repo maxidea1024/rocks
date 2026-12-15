@@ -242,13 +242,6 @@ bool CompilerLearned(const plume_compiler_detail::PlumeScriptTranslator& collect
 
 } // namespace
 
-PlumeCompiledScript::PlumeCompiledScript() noexcept
-    : uniforms(detail::PlumeCompilerAllocator()), uniformSources(detail::PlumeCompilerAllocator()),
-      attributesRead(detail::PlumeCompilerAllocator()),
-      attributesWritten(detail::PlumeCompilerAllocator()),
-      messages(detail::PlumeCompilerAllocator()) {
-}
-
 Result<PlumeCompiledScript> CompilePlumeScript(const PlumeScriptCompileRequest& request) noexcept {
     using Out = Result<PlumeCompiledScript>;
     Allocator& allocator = detail::PlumeCompilerAllocator();

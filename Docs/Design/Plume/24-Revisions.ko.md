@@ -16,6 +16,7 @@
 | 11 | 2026-12-15 | PU4d 세부 6.12.9·6.12.10절(6.12 세부 절은 장 폴더 파일로 나눔): PU4d1 IR 최적화(조립기 공통식, VM 한 행 실행 상수 접기, 상수 조건 select, 요청 `optimize`), PU4d2 `Particles.Initial.`·`Particles.Previous.`(이름·읽기·커밋), PU4d3 Plume 코드 구문(`PlumeCodeParse.h`), PU4d4 Plume 코드 의미·낮추기(맵 접근·HLSL 변환·내장 함수 표·`if`·`for` 펼침·식 꼴), 메시지 위치 칸·code 59개, 속성 다듬기는 PU4e로, 합친 연산은 성능 측정 단계로. 설계 리뷰 반영(24.12절 — 삼각 함수 라디안 판, HLSL bool 변환, 정수 `%`, 난수 자리, 별칭 바퀴, 식 꼴 `expression` 표지, 맵 타입 근원·swizzle 가르기, 난수·해시 내장). PUD68–PUD78 |
 | 12 | 2026-12-15 | PU4e 합성·결과 형식·캐시·메시지 설계 6.12.11·6.12.12절(PU4e1 시스템·이미터 단계 번역, PU4e2 시스템 합성, PU4e3 형식 구역 내용, PU4e4 키·캐시, PU4e5 메시지 위치·`Text`). PUD81–PUD85, 4.11.3절 필드 `PlumeSystem.graph`·`graphLayout`·`PlumeScript.liveConstants`, 6.9절 고침은 스택 검사로 |
 | 13 | 2026-12-15 | PU4e 설계 리뷰 반영(24.22절): 즉시 상수 값 덮어쓰기(캐시 뒤), 컴파일 상수 값표, 이미터 경계 가리기, 쓰기 이름공간 Warning, UE 별칭 차례, 영속 ID 꺼짐 읽기 오류, 형식 읽기 검사 보강·엔진 근원 이름, 키에 타입 정의·환경 표, 이미터 제어 결합·User 타입 검사. PUD86–PUD93 |
+| 14 | 2026-12-16 | PU4e2d 자산 → 요청 결정(06.12.11절), PU4e3 구현 결정(런타임 타입을 Plume으로, `PlumeCompiledSystemData`, 이름 표·읽기 검사 더함, `ParticleLayouts` 이미터 수), PU4e2 구현 리뷰 반영(24.24절 — 쿠킹 선택 실효 값을 UE와 같게, 스펙 문장 맞춤, 출력 노드 property 손상 `CorruptData`). 24장 리뷰 기록을 절 파일로 나눔 |
 
 ## 리뷰 기록
 
@@ -42,3 +43,4 @@
 - [24.21 PU4d4d 구현 리뷰](24-Revisions/24.21-Pu4d4dReview.ko.md)
 - [24.22 PU4e 설계 리뷰](24-Revisions/24.22-Pu4eDesignReview.ko.md)
 - [24.23 PU4e1 구현 리뷰](24-Revisions/24.23-Pu4e1Review.ko.md)
+- [24.24 PU4e2 구현 리뷰](24-Revisions/24.24-Pu4e2Review.ko.md)
