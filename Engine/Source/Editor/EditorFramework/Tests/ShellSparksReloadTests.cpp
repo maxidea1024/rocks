@@ -148,6 +148,13 @@ TEST(ShellSparksReload_ObserverQueuesLastResult) {
     CHECK(!reload.HasPendingResult());
     reload.Flush();
     CHECK(notices.count == 3);
+
+    // 바뀐 모듈이 없는 적용은 알리지 않는다(32.101절 N4).
+    ScriptSessionReload unchanged;
+    ShellSparksReload::ObserveReload(&reload, unchanged);
+    reload.Flush();
+    CHECK(!reload.HasPendingResult());
+    CHECK(notices.count == 3);
 }
 
 // 실제 Tryout 세션(c-D2·c-D3): 스크립트 없이 시작한 세션은 재시작 알림이다. 모듈 없는 목록은

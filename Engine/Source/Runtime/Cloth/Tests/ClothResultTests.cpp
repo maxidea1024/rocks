@@ -71,6 +71,8 @@ bool ResultTestCloth(ClothingData& data, Allocator& allocator, uint32 lodCount) 
 
 ClothSolverFrame ResultTestFrame(Span<const Mat4> bones, float delta) noexcept {
     ClothSolverFrame frame;
+    // 이 시험 값은 smoothing 없는 delta 기준이다(10.2.2절).
+    frame.timeStepSmoothing = false;
     frame.deltaTime = delta;
     frame.boneMatrices = bones;
     frame.gravity = Vec3(0.0f, 0.0f, 0.0f);
@@ -169,8 +171,8 @@ TEST(ClothResult_SolverSpace) {
 
 // 검사(9.8.2절): 잘못된 solver 공간·컴포넌트 transform·기준 본은 InvalidArgument이고 천을 더하지
 // 않는다. 배율 문턱은 (double)1e-8f라 double 1e-8은 받는다. 천이 있으면 다른 원점·배율의 AddCloth는
-// InvalidArgument, delta > 0 Step의 다른 원점은 Unsupported·다른 배율은 InvalidArgument(위치
-// 그대로), delta 0 Step은 frame 원점·배율을 읽지 않는다.
+// InvalidArgument, delta > 0 Step의 다른 배율은 InvalidArgument(위치 그대로), delta 0 Step은 frame
+// 원점·배율을 읽지 않는다. 원점 이동은 10.2절 시험(ClothInertiaTests)이 본다.
 TEST(ClothResult_Validation) {
     SystemAllocator allocator;
     ClothingData data(allocator);
@@ -237,9 +239,6 @@ TEST(ClothResult_Validation) {
     CHECK(!solver.AddCloth(data, rescaled));
     CHECK(solver.ClothCount() == 1);
 
-    const auto unsupported = solver.Step(moved);
-    REQUIRE(!unsupported);
-    CHECK(unsupported.Error() == ErrorCode::Unsupported);
     const auto constantScale = solver.Step(rescaled);
     REQUIRE(!constantScale);
     CHECK(constantScale.Error() == ErrorCode::InvalidArgument);
@@ -319,11 +318,13 @@ TEST(ClothResult_ReferenceSpace) {
     REQUIRE(solver.GetResult(0, input, result).Value());
     CHECK(ResultTestShifted(result, Vec3(0.0f, 0.0f, 50.0f)));
 
-    // 둘째 천의 LOD만 바뀐 delta 0 Step은 모든 천의 Update 자리다.
+    // 둘째 천의 LOD만 바뀐 delta 0 Step은 모든 천의 Update 자리다. 첫 천은 기준 본 이동 30 중 관성
+    // 비율 0.75 몫(22.5)을 월드에 남기고 나머지 7.5만 따라간다(10.2.4절 — 결과 = 시작 pose − 72.5).
+    // LOD가 바뀐 둘째 천은 reset이라 새 기준 본을 그대로 따른다.
     REQUIRE(solver.SetActiveLod(1, 1));
     REQUIRE(solver.Step(paused));
     REQUIRE(solver.GetResult(0, input, result).Value());
-    CHECK(ResultTestShifted(result, Vec3(0.0f, 0.0f, 80.0f)));
+    CHECK(ResultTestShifted(result, Vec3(0.0f, 0.0f, 72.5f)));
     REQUIRE(solver.GetResult(1, input, result).Value());
     CHECK(ResultTestShifted(result, Vec3(0.0f, 0.0f, 80.0f)));
 }
@@ -337,6 +338,8 @@ TEST(ClothResult_TetherDirtyConfirm) {
     ClothSolverCloth cloth(allocator);
     cloth.data = &data;
     ClothSolverFrame frame;
+    // 이 시험 값은 smoothing 없는 delta 기준이다(10.2.2절).
+    frame.timeStepSmoothing = false;
     // 첫 Update 자리가 delta 0(LOD 바뀜)이면 적용만 하고 확정하지 않는다.
     frame.meshScale = 2.0f;
     cloth_solver::UpdateClothScales(cloth, frame, false);

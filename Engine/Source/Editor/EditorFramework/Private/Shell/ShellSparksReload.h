@@ -63,7 +63,8 @@ public:
     // 아니면 할 일이 없다).
     void OnCompileFinished(ProjectRebuildState result, TryoutSession* session) noexcept;
 
-    // 칸에 든 적용 결과를 알린다(셸 Tick — c-D3).
+    // 칸에 든 적용 결과를 알린다(셸 Tick — c-D3). 바뀐 모듈이 없는 적용은 알림 없이 Info 한
+    // 줄이다(32.101절 N4).
     void Flush() noexcept;
 
     // 적용 결과 관찰자다(ScriptSession::SetReloadObserver — context는 이 객체). 결과를 한 칸에만

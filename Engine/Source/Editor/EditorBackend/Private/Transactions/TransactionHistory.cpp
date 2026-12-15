@@ -2346,6 +2346,26 @@ Result<void> TransactionHistory::PopUndoBarrier() noexcept {
     return Result<void>::Success();
 }
 
+namespace {
+
+// objectIndex 객체의 동반 필드 범위다(CN-D31 — companions는 objectIndex 순이다). 객체를
+// 오름차순으로 돌며 cursor를 넘겨 쓴다(다중 선택 편집이 객체 × 동반 필드 전체를 훑지 않게).
+Span<const EditCompanion> TransactionCompanionsOf(Span<const EditCompanion> companions,
+                                                  usize& cursor, usize objectIndex) noexcept {
+    while (cursor < companions.Size() && companions[cursor].objectIndex < objectIndex) {
+        ++cursor;
+    }
+
+    const usize start = cursor;
+    while (cursor < companions.Size() && companions[cursor].objectIndex == objectIndex) {
+        ++cursor;
+    }
+
+    return Span<const EditCompanion>(companions.Data() + start, cursor - start);
+}
+
+} // namespace
+
 void TransactionHistory::RecordBefore(const EditBatch& batch) noexcept {
     // 열린 편집은 기록 여부와 관계없이 센다(구조 진입 Busy — 17.11절 ST4c3b).
     TrackEdit(batch.serial, batch.kind == EditChangeKind::Interactive);
@@ -2369,9 +2389,17 @@ void TransactionHistory::RecordBefore(const EditBatch& batch) noexcept {
         return;
     }
 
-    for (const ObjectHandle object : batch.objects) {
-        for (const EditItem& item : batch.items) {
-            const Guid field = item.path.steps[0].fieldId;
+    // 객체마다 항목 최상위 필드 다음에 그 객체의 편집 동반 필드(CN-D31 — 형 hook이 알린,
+    // AfterEdit가 함께 쓰는 필드)를 같은 규칙으로 기록한다(15.4절 개정 6).
+    const usize itemCount = batch.items.Size();
+    usize cursor = 0;
+    for (usize objectIndex = 0; objectIndex < batch.objects.Size(); ++objectIndex) {
+        const ObjectHandle object = batch.objects[objectIndex];
+        const Span<const EditCompanion> companions =
+            TransactionCompanionsOf(batch.companions, cursor, objectIndex);
+        for (usize slot = 0; slot < itemCount + companions.Size(); ++slot) {
+            const Guid field = slot < itemCount ? batch.items[slot].path.steps[0].fieldId
+                                                : companions[slot - itemCount].field;
             // 첫 기록 찾기는 열린 값 단계만 본다 — 구조 단계 앞(봉인된 단계)의 같은 (객체, 필드)도
             // 새 단계에서 다시 기록한다(17.6절 반례).
             TransactionStep* step = OpenValueStep(*transaction);
@@ -2471,7 +2499,10 @@ void TransactionHistory::ResolveAfter(const EditBatch& batch) noexcept {
     const bool interactive = batch.kind == EditChangeKind::Interactive;
     const usize count =
         batch.objects.Size() < batch.results.Size() ? batch.objects.Size() : batch.results.Size();
+    usize cursor = 0;
     for (usize index = 0; index < count; ++index) {
+        const Span<const EditCompanion> companions =
+            TransactionCompanionsOf(batch.companions, cursor, index);
         TransactionTarget* target = FindTarget(*step, batch.objects[index]);
         if (target == nullptr) {
             continue;
@@ -2488,6 +2519,11 @@ void TransactionHistory::ResolveAfter(const EditBatch& batch) noexcept {
             bool touched = field.serial == batch.serial;
             for (usize item = 0; !touched && item < batch.items.Size(); ++item) {
                 touched = batch.items[item].path.steps[0].fieldId == field.field;
+            }
+
+            // 그 객체의 동반 필드도 이번 편집이 쓴 칸이다(CN-D31).
+            for (usize companion = 0; !touched && companion < companions.Size(); ++companion) {
+                touched = companions[companion].field == field.field;
             }
 
             if (!touched) {
