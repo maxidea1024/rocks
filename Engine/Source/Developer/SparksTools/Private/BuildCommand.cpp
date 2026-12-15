@@ -1,24 +1,300 @@
+#include <ContentHashing/ContentHasher.h>
+#include <Core/Algorithms.h>
+#include <Core/Move.h>
+#include <Core/Text/Json.h>
 #include <Core/Text/Path.h>
 #include <SparksVm/BytecodeFile.h>
 #include "CommandInternal.h"
+#include "ProgramList.h"
 #include "ToolFiles.h"
 
-// `sparks build`다(Docs/Design/SparksTools.ko.md T7·7.1절): 진단 없는 컴파일의 모듈마다 `.sparkc`를
-// 출력 폴더에 원자적으로 쓴다(내용이 같으면 쓰지 않는다).
+// `sparks build`다(Docs/Design/SparksTools.ko.md T7·7.1절·7.5절): 진단 없는 컴파일의 모듈마다
+// `.sparkc`를 출력 폴더에 원자적으로 쓴다(내용이 같으면 쓰지 않는다). 발급 대기 ID가 있으면
+// 거부하거나(`--issue-ids`면) 먼저 발급한다. `--program`(관리 출력 모드)이면 모듈 이름을 내용
+// 주소로 하고, 끝에 프로그램 목록을 쓰고, 두 세대 목록 밖 `.sparkc`를 지운다
+// (Docs/Design/ScriptRuntime/33-EI6d.ko.md 32.83절 d-D3·d-D4·d-D5).
 namespace rocks::sparks::tools::detail {
 
 namespace {
 
 constexpr StringView BytecodeExtension = ".sparkc";
+constexpr StringView OutputLockName = ".lock";
 
-} // namespace
+// 관리 출력 모듈 이름에 넣는 파일 hash hex 글자 수(128 bit)다.
+constexpr usize ModuleNameHashDigits = 32;
 
-int32 RunBuild(CommandContext& context, StringBuilderBase& text) noexcept {
-    AppendSummary(text, context);
-    if (context.diagnostics.Count() != 0) {
-        return ExitFailure; // 진단이 있으면 아무것도 쓰지 않는다
+// 출력 폴더 아래 `.sparkc`를 모으는 열거 상태다(목록 밖 파일 지우기).
+struct StaleScan {
+    Allocator* allocator = nullptr;
+    platform::FileSystem* files = nullptr;
+    Span<const String> kept; // 남길 파일 이름(마지막 구간)
+    Array<String>* stale = nullptr;
+    StringView folder; // 지금 폴더의 파일 시스템 경로
+    ErrorCode error = ErrorCode::None;
+};
+
+// path(`/` 구분)의 마지막 구간이다.
+StringView LastSegment(StringView path) noexcept {
+    usize start = path.ByteCount();
+    while (start > 0 && path.Data()[start - 1] != '/' && path.Data()[start - 1] != '\\') {
+        --start;
     }
 
+    return StringView(path.Data() + start, path.ByteCount() - start);
+}
+
+bool KeptName(Span<const String> kept, StringView name) noexcept {
+    for (const String& item : kept) {
+        if (item.View() == name) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool CollectStale(const platform::DirectoryEntry& entry, void* raw) noexcept;
+
+// folder 아래를 훑는다. 값 false는 할당 실패(scan.error)다. 열 수 없는 폴더는 건너뛴다(목록이
+// 커밋 지점이라 남은 파일은 읽히지 않는다).
+bool ScanStale(StaleScan& scan, StringView folder) noexcept {
+    StaleScan child = scan;
+    child.folder = folder;
+    (void)scan.files->EnumerateDirectory(folder.Data(), folder.ByteCount(), CollectStale, &child);
+    scan.error = child.error;
+    return scan.error == ErrorCode::None;
+}
+
+bool CollectStale(const platform::DirectoryEntry& entry, void* raw) noexcept {
+    auto& scan = *static_cast<StaleScan*>(raw);
+    const StringView name(entry.name, entry.nameBytes);
+    if (entry.info.isLink) {
+        return true; // 링크는 따라가지 않는다
+    }
+
+    const bool directory = entry.info.type == platform::FileType::Directory;
+    if (!directory && (entry.info.type != platform::FileType::File ||
+                       !name.EndsWith(BytecodeExtension, StringComparison::CaseSensitive) ||
+                       KeptName(scan.kept, name))) {
+        return true;
+    }
+
+    auto path = Path::Combine(*scan.allocator, scan.folder, name);
+    if (!path) {
+        scan.error = path.Error();
+        return false;
+    }
+
+    if (directory) {
+        return ScanStale(scan, path.Value().View());
+    }
+
+    if (!scan.stale->TryPushBack(Move(path.Value()))) {
+        scan.error = ErrorCode::OutOfMemory;
+        return false;
+    }
+
+    return true;
+}
+
+// 바로 앞 프로그램 목록의 모듈 파일 이름을 names에 더한다. 목록이 없으면 아무것도 더하지 않는다.
+// 읽지 못하거나 형식이 다르면 표준 오류에 한 줄로 알리고 더하지 않는다(그 세대 파일은 지워질 수
+// 있다). 실패: 할당·출력 실패.
+Result<void> ReadPreviousNames(CommandContext& context, Array<String>& names) noexcept {
+    const StringView target = context.arguments.program;
+    platform::File file;
+    const platform::FileStatus opened = file.Open(context.files, target.Data(), target.ByteCount(),
+                                                  platform::FileOpenMode::ReadExisting);
+    if (!opened) {
+        if (opened.code == platform::FileCode::NotFound) {
+            return Result<void>::Success();
+        }
+
+        return ReportProblem(context, target, "cannot read the previous program", ExitSuccess) ==
+                       ExitError
+                   ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                   : Result<void>::Success();
+    }
+
+    uint64 size = 0;
+    Array<char> text(context.allocator);
+    bool read = static_cast<bool>(file.Size(size));
+    if (read && !text.TryResize(static_cast<usize>(size))) {
+        (void)file.Close();
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    read = read && (size == 0 || file.ReadExact(text.Data(), text.Size()).status);
+    read = static_cast<bool>(file.Close()) && read;
+    JsonDocument document(context.allocator);
+    const JsonError parsed =
+        read ? document.Parse(StringView(text.Data(), text.Size())) : JsonError{};
+    if (parsed.code == JsonErrorCode::OutOfMemory) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    const JsonValue modules =
+        read && parsed.Succeeded() ? document.Root().Find("modules") : JsonValue();
+    if (!modules.IsArray()) {
+        return ReportProblem(context, target, "cannot read the previous program", ExitSuccess) ==
+                       ExitError
+                   ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                   : Result<void>::Success();
+    }
+
+    for (usize at = 0; at < modules.Size(); ++at) {
+        const JsonValue item = modules.At(at).Find("file");
+        if (!item.IsString()) {
+            continue;
+        }
+
+        String name(context.allocator);
+        if (!name.TryAssign(LastSegment(item.GetString())) || !names.TryPushBack(Move(name))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 새 목록과 바로 앞 목록 어디에도 없는 `.sparkc`를 지운다(파일 이름 비교). 지우지 못한 파일은
+// 표준 오류에 한 줄로 알리고 계속한다. 값은 지운 수, 실패는 할당·출력 실패다.
+Result<uint32> RemoveStale(CommandContext& context, Span<const ProgramModule> modules,
+                           Array<String>& kept) noexcept {
+    for (const ProgramModule& module : modules) {
+        String name(context.allocator);
+        if (!name.TryAssign(LastSegment(module.file.View())) || !kept.TryPushBack(Move(name))) {
+            return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    Array<String> stale(context.allocator);
+    StaleScan scan;
+    scan.allocator = &context.allocator;
+    scan.files = &context.files;
+    scan.kept = kept.View();
+    scan.stale = &stale;
+    if (!ScanStale(scan, context.arguments.out)) {
+        return Result<uint32>::Failure(scan.error);
+    }
+
+    algo::Sort(stale.View(), [](const String& left, const String& right) noexcept {
+        return StringView::CompareBytes(left.View(), right.View()) < 0;
+    });
+    uint32 removed = 0;
+    for (const String& path : stale) {
+        if (context.files.Delete(path.Data(), path.ByteCount())) {
+            ++removed;
+        } else if (ReportProblem(context, path.View(),
+                                 "cannot remove the module that is not in the program",
+                                 ExitSuccess) == ExitError) {
+            return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<uint32>::Success(removed);
+}
+
+// 프로그램 목록을 쓴다(내용이 같으면 쓰지 않는다). 값은 종료 코드, changed는 쓴 여부다.
+int32 WriteProgram(CommandContext& context, const Compilation& compilation,
+                   Span<const ProgramModule> modules, bool& changed) noexcept {
+    changed = false;
+    Array<uint32> order(context.allocator);
+    Array<uint32> cycles(context.allocator);
+    if (!OrderProgram(context.allocator, compilation, modules, order, cycles)) {
+        return ExitError;
+    }
+
+    StringBuilder<OutputInlineBytes> list(context.allocator);
+    if (auto appended = AppendProgramList(list, compilation, modules, order.View(), cycles.View());
+        !appended) {
+        return ExitError; // 이름은 컴파일러가 검사한 UTF-8이라 할당 실패만 남는다
+    }
+
+    const StringView target = context.arguments.program;
+    auto folder = Path::Parent(target);
+    if (!folder) {
+        return folder.Error() == ErrorCode::OutOfMemory
+                   ? ExitError
+                   : ReportProblem(context, target, "cannot use the program file", ExitError);
+    }
+
+    if (!folder.Value().IsEmpty() &&
+        !platform::MakeDirectoryTree(context.files, folder.Value().Data(),
+                                     folder.Value().ByteCount())) {
+        return ReportProblem(context, folder.Value(), "cannot create the folder", ExitError);
+    }
+
+    auto compared = CompareFile(context.allocator, context.files, target, BytesOf(list.View()));
+    if (!compared) {
+        return ExitError;
+    }
+
+    if (!compared.Value().status) {
+        return ReportProblem(context, target, "cannot read the file", ExitError);
+    }
+
+    if (compared.Value().same) {
+        return ExitSuccess;
+    }
+
+    auto replaced = ReplaceFile(context.allocator, context.files, target, BytesOf(list.View()));
+    if (!replaced) {
+        return ExitError;
+    }
+
+    if (!replaced.Value()) {
+        return ReportProblem(context, target,
+                             replaced.Value().code == platform::FileCode::NotDurable
+                                 ? NotDurableMessage
+                                 : StringView("cannot write the file"),
+                             ExitError);
+    }
+
+    changed = true;
+    return ExitSuccess;
+}
+
+// 모듈 하나의 `--out` 기준 상대 경로를 relative에 쓴다: `<패키지 이름>/<모듈 경로>.sparkc`, 관리
+// 출력이면 `<패키지 이름>/<모듈 경로>.<파일 hash 앞 32 hex>.sparkc`.
+Result<void> ModuleRelative(const Compilation& compilation, const WorkspaceFile& file,
+                            uint32 package, const ContentHash* hash, String& relative) noexcept {
+    const StringView modulePath = file.modulePath.View();
+    if (auto appended = relative.TryAppend(compilation.Manifest(package).Name()); !appended) {
+        return appended;
+    }
+
+    if (auto appended = relative.TryAppend("/"); !appended) {
+        return appended;
+    }
+
+    if (auto appended = relative.TryAppend(
+            StringView(modulePath.Data(), modulePath.ByteCount() - SourceExtension.ByteCount()));
+        !appended) {
+        return appended;
+    }
+
+    if (hash != nullptr) {
+        char hex[ContentHash::HexBytes + 1];
+        hash->ToHex(hex);
+        if (auto appended = relative.TryAppend("."); !appended) {
+            return appended;
+        }
+
+        if (auto appended = relative.TryAppend(StringView(hex, ModuleNameHashDigits)); !appended) {
+            return appended;
+        }
+    }
+
+    return relative.TryAppend(BytecodeExtension);
+}
+
+// 진단·발급 대기 없는 컴파일(compilation — 작업 공간 파일마다 modules, 작업 공간 패키지마다
+// packages)의 모듈을 쓰고, `--program`이면 목록을 쓰고 두 세대 목록 밖 모듈을 지운다.
+int32 WriteModules(CommandContext& context, const Compilation& compilation,
+                   Span<const uint32> modules, Span<const uint32> packages,
+                   StringBuilderBase& text) noexcept {
+    const bool managed = context.arguments.hasProgram;
     Array<usize> order(context.allocator);
     if (!ModuleOrder(context.workspace, false, order)) {
         return ExitError;
@@ -26,10 +302,11 @@ int32 RunBuild(CommandContext& context, StringBuilderBase& text) noexcept {
 
     const Span<const WorkspaceFile> files = context.workspace.Files();
     Array<uint8> bytes(context.allocator);
+    Array<ProgramModule> program(context.allocator);
     uint32 written = 0;
     for (const usize at : order) {
         const WorkspaceFile& file = files[at];
-        const BytecodeModule* module = context.compilation.ModuleBytecode(context.modules[at]);
+        const BytecodeModule* module = compilation.ModuleBytecode(modules[at]);
         if (module == nullptr) {
             return ExitError; // 진단 없는 컴파일의 모듈은 모두 bytecode가 있다
         }
@@ -42,19 +319,16 @@ int32 RunBuild(CommandContext& context, StringBuilderBase& text) noexcept {
                                        "the module is too large for a .sparkc file", ExitError);
         }
 
-        // `<출력>/<패키지 이름>/<모듈 경로의 .spark를 .sparkc로>`.
-        const StringView modulePath = file.modulePath.View();
-        String relative(context.allocator);
-        if (!relative.TryAppend(
-                context.compilation.Manifest(context.packages[file.package]).Name()) ||
-            !relative.TryAppend("/") ||
-            !relative.TryAppend(StringView(modulePath.Data(),
-                                           modulePath.ByteCount() - SourceExtension.ByteCount())) ||
-            !relative.TryAppend(BytecodeExtension)) {
+        ProgramModule entry(context.allocator);
+        entry.module = modules[at];
+        entry.bytecode = module;
+        entry.fileHash = ContentHasher::Hash(bytes.View());
+        if (!ModuleRelative(compilation, file, packages[file.package],
+                            managed ? &entry.fileHash : nullptr, entry.file)) {
             return ExitError;
         }
 
-        auto target = Path::Combine(context.allocator, context.arguments.out, relative.View());
+        auto target = Path::Combine(context.allocator, context.arguments.out, entry.file.View());
         if (!target) {
             return target.Error() == ErrorCode::OutOfMemory
                        ? ExitError
@@ -86,6 +360,10 @@ int32 RunBuild(CommandContext& context, StringBuilderBase& text) noexcept {
             return ReportProblem(context, targetPath, "cannot read the file", ExitError);
         }
 
+        if (managed && !program.TryPushBack(Move(entry))) {
+            return ExitError;
+        }
+
         if (compared.Value().same) {
             continue;
         }
@@ -107,7 +385,118 @@ int32 RunBuild(CommandContext& context, StringBuilderBase& text) noexcept {
     }
 
     text.AppendFormat("wrote {} of {} modules\n", written, order.Size());
+    if (!managed) {
+        return ExitSuccess;
+    }
+
+    // 목록이 커밋 지점이다: 모듈을 모두 쓴 뒤에 쓰고, 그 뒤에 두 세대 목록 밖 모듈을 지운다. 바로
+    // 앞 목록은 교체 전에 읽는다.
+    Array<String> kept(context.allocator);
+    if (!ReadPreviousNames(context, kept)) {
+        return ExitError;
+    }
+
+    bool changed = false;
+    if (const int32 code = WriteProgram(context, compilation, program.View(), changed);
+        code != ExitSuccess) {
+        return code;
+    }
+
+    auto removed = RemoveStale(context, program.View(), kept);
+    if (!removed) {
+        return ExitError;
+    }
+
+    text.AppendFormat("program {}\n", changed ? StringView("changed") : StringView("unchanged"));
+    if (removed.Value() != 0) {
+        text.AppendFormat("removed {} modules that are not in the program\n", removed.Value());
+    }
+
     return ExitSuccess;
+}
+
+// 관리 출력 잠금(`<out>/.lock`)을 잡고 body를 돌린 뒤 놓는다(실패 경로 포함).
+template <typename Body>
+int32 WithOutputLock(CommandContext& context, Body&& body) noexcept {
+    if (!context.arguments.hasProgram) {
+        return body();
+    }
+
+    const StringView out = context.arguments.out;
+    if (!platform::MakeDirectoryTree(context.files, out.Data(), out.ByteCount())) {
+        return ReportProblem(context, out, "cannot create the folder", ExitError);
+    }
+
+    auto lockPath = Path::Combine(context.allocator, out, OutputLockName);
+    if (!lockPath) {
+        return lockPath.Error() == ErrorCode::OutOfMemory
+                   ? ExitError
+                   : ReportProblem(context, out, "cannot use the output folder", ExitError);
+    }
+
+    const StringView lockView = lockPath.Value().View();
+    platform::File lock;
+    const platform::FileStatus locked = lock.Open(
+        context.files, lockView.Data(), lockView.ByteCount(), platform::FileOpenMode::CreateNew);
+    if (!locked) {
+        if (locked.code == platform::FileCode::AlreadyExists) {
+            return ReportProblem(context, lockView,
+                                 "another Sparks compile is using the folder (delete the lock "
+                                 "file if no compile is running)",
+                                 ExitFailure);
+        }
+
+        return ReportProblem(context, lockView, "cannot create the lock file", ExitError);
+    }
+
+    int32 code = body();
+    const bool closed = static_cast<bool>(lock.Close());
+    const bool deleted =
+        static_cast<bool>(context.files.Delete(lockView.Data(), lockView.ByteCount()));
+    if ((!closed || !deleted) && code == ExitSuccess) {
+        code = ReportProblem(context, lockView, "cannot delete the lock file", ExitError);
+    }
+
+    return code;
+}
+
+} // namespace
+
+int32 RunBuild(CommandContext& context, StringBuilderBase& text) noexcept {
+    AppendSummary(text, context);
+    if (context.diagnostics.Count() != 0) {
+        return ExitFailure; // 진단이 있으면 아무것도 쓰지 않는다
+    }
+
+    const uint32 pending = context.compilation.PendingIdCount();
+    if (pending == 0) {
+        return WithOutputLock(context, [&]() noexcept {
+            return WriteModules(context, context.compilation, context.modules.View(),
+                                context.packages.View(), text);
+        });
+    }
+
+    // 발급 대기가 있으면 ID 0 선언을 쓰지 않는다(32.83절 d-D4).
+    if (!context.arguments.issueIds) {
+        StringBuilder<OutputInlineBytes> message(context.allocator);
+        message.AppendFormat("{} stable IDs are pending; run 'sparks build --issue-ids' or "
+                             "'sparks ids' to issue them",
+                             pending);
+        return message.HasFailed()
+                   ? ExitError
+                   : ReportProblem(context, StringView(), message.View(), ExitFailure);
+    }
+
+    // 발급하고, 발급한 manifest로 한 확인 컴파일의 결과로 쓴다(다시 컴파일하지 않는다).
+    VerifiedCompile verified(context.allocator);
+    if (const int32 code = IssueIds(context, text, &verified); code != ExitSuccess) {
+        return code;
+    }
+
+    return WithOutputLock(context, [&]() noexcept {
+        return WriteModules(context, verified.compilation, verified.modules.View(),
+                            verified.packages.View(), text);
+    });
 }
 
 } // namespace rocks::sparks::tools::detail

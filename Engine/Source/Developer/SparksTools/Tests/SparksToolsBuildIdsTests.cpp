@@ -640,8 +640,10 @@ TEST(SparksTools_BuildIdsAllocationFailure) {
     const String schema = temp.PathOf("Schema");
     const String folder = temp.PathOf("Pkg");
     const String out = temp.PathOf("Out");
-    const StringView build[] = {"build", "--schema", schema.View(),
-                                "--out", out.View(), folder.View()};
+    const String program = temp.PathOf("Out/Program.sparkprogram.json");
+    const StringView build[] = {"build",        "--schema",    schema.View(),
+                                "--out",        out.View(),    "--program",
+                                program.View(), "--issue-ids", folder.View()};
     const StringView ids[] = {"ids", "--schema", schema.View(), folder.View()};
     const Span<const StringView> commands[] = {build, ids};
     for (const Span<const StringView> arguments : commands) {
