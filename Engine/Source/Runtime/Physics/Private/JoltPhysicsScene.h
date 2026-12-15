@@ -152,6 +152,10 @@ public:
                                   HitResult& out) const noexcept override;
     Result<bool> DistanceToBody(PhysicsBodyHandle body, ObjectHandle part, const Vec3d& point,
                                 BodyPointDistance& out) const noexcept override;
+    Result<bool> OverlapBodyWithBody(PhysicsBodyHandle placed, ObjectHandle placedPart,
+                                     const Vec3d& location, const Quatd& rotation,
+                                     PhysicsBodyHandle target,
+                                     ObjectHandle targetPart) const noexcept override;
     Result<BodyKinematics> ReadKinematics(PhysicsBodyHandle body) const noexcept override;
     void ApplyBodyForce(PhysicsBodyHandle body, const BodyForce& force) noexcept override;
     void SetBodyLinearVelocity(PhysicsBodyHandle body, const Vec3d& velocity,

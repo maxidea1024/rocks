@@ -6,13 +6,16 @@
 #include "TextSourceStates.h"
 #include "TextToolCommand.h"
 #include "TextWaivers.h"
+#include "TextXliffFormat.h"
 
 #include <Core/Algorithms.h>
 #include <Core/FileRead.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
+#include <Core/Text/Xml.h>
 #include <Localization/CodeTextId.h>
+#include <Platform/Fatal.h>
 #include <TextCatalog/CatalogFiles.h>
 #include <TextCatalog/CatalogInspection.h>
 
@@ -77,6 +80,27 @@ constexpr StringView ExportPoSpaceText = " ";
 constexpr StringView ExportPoUsedComment = "used: ";
 constexpr StringView ExportPoWhitespace = " \t\n\v\f\r";
 
+// XLIFF 쓰기다(7.7절 "XLIFF 쓰기" — 들여쓰기는 깊이마다 공백 둘).
+constexpr StringView ExportXliffDeclaration = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
+constexpr StringView ExportXliffIndent = "  ";
+constexpr StringView ExportXliffOpen = "<";
+constexpr StringView ExportXliffCloseOpen = "</";
+constexpr StringView ExportXliffTagEnd = ">";
+constexpr StringView ExportXliffEmptyEnd = "/>";
+constexpr StringView ExportXliffAttributeStart = "=\"";
+constexpr StringView ExportXliffAttributeEnd = "\"";
+constexpr StringView ExportXliffSpace = " ";
+constexpr StringView ExportXliffPrefixEnd = ":";
+constexpr StringView ExportXliffLineEnd = "\n";
+constexpr StringView ExportXliffNamespaceAttribute = "xmlns";
+constexpr StringView ExportXliffXmlPrefix = "xml";
+// 요소 깊이다(xliff → file → header·body → tool·trans-unit → trans-unit의 자식).
+constexpr usize ExportXliffRootDepth = 0;
+constexpr usize ExportXliffFileDepth = 1;
+constexpr usize ExportXliffSectionDepth = 2;
+constexpr usize ExportXliffUnitDepth = 3;
+constexpr usize ExportXliffChildDepth = 4;
+
 // 쓰인 자리를 적는 최대 수다.
 constexpr usize ExportMaxReferences = 5;
 
@@ -124,6 +148,160 @@ bool ExportHasWhitespace(StringView path) noexcept {
 
     return false;
 }
+
+// 번역문이 있는 항목의 `<target state>`다(PO `#, fuzzy`와 같은 조건이면 needs-review-translation).
+// 번역문이 있는데 상태가 new면 계약 위반(Fatal)이다.
+StringView ExportXliffTargetState(TextSourceState state) noexcept {
+    if (state == TextSourceState::Translated) {
+        return TextXliffTranslatedState;
+    }
+
+    if (state == TextSourceState::Reviewed) {
+        return TextXliffFinalState;
+    }
+
+    if (ExportIsFuzzy(state)) {
+        return TextXliffNeedsReviewState;
+    }
+
+    platform::Fatal("A text-export text has a translation and the state new");
+}
+
+// 내보내는 형식이다.
+enum class ExportFormat : uint8 {
+    Po,
+    Xliff,
+    Csv
+};
+
+// XLIFF 조립이다. 글자와 속성 값은 Core XML 이스케이프로 쓰고, XML이 담을 수 없는 글자를 만나면
+// 그 값을 빼고 표시한다(Unholdable — 부른 쪽이 오류 줄을 내고 아무것도 쓰지 않는다). 할당 실패는
+// out의 상태에 남는다.
+class ExportXliffWriter {
+public:
+    explicit ExportXliffWriter(StringBuilderBase& out) noexcept : out_(out) {
+    }
+
+    // depth만큼 들여쓴 시작 태그 머리(`<name`)다.
+    void Begin(usize depth, StringView name) noexcept {
+        Indent(depth);
+        Open(name);
+    }
+
+    // 들여쓰지 않은 시작 태그 머리다(한 줄에 이어 쓰는 요소).
+    void Open(StringView name) noexcept {
+        out_.Append(ExportXliffOpen).Append(name);
+    }
+
+    // 속성 하나(` prefix:name="value"` — prefix가 비면 접두 없음)다.
+    void Attribute(StringView prefix, StringView name, StringView value) noexcept {
+        out_.Append(ExportXliffSpace);
+        if (!prefix.IsEmpty()) {
+            out_.Append(prefix).Append(ExportXliffPrefixEnd);
+        }
+
+        out_.Append(name).Append(ExportXliffAttributeStart);
+        Hold(AppendXmlAttribute(out_, value));
+        out_.Append(ExportXliffAttributeEnd);
+    }
+
+    // 값이 수인 접두 없는 속성이다.
+    void NumberAttribute(StringView name, uint64 value) noexcept {
+        out_.Append(ExportXliffSpace)
+            .Append(name)
+            .Append(ExportXliffAttributeStart)
+            .AppendFormat("{}", value)
+            .Append(ExportXliffAttributeEnd);
+    }
+
+    // 시작 태그 끝(`>`)이다. lineEnd면 줄을 바꾼다(자식이 다음 줄부터).
+    void EndBegin(bool lineEnd) noexcept {
+        out_.Append(ExportXliffTagEnd);
+        if (lineEnd) {
+            out_.Append(ExportXliffLineEnd);
+        }
+    }
+
+    // 빈 요소 끝(`/>`과 줄 끝)이다.
+    void EndEmpty() noexcept {
+        out_.Append(ExportXliffEmptyEnd).Append(ExportXliffLineEnd);
+    }
+
+    // 요소 글자다(Core XML 이스케이프).
+    void Text(StringView value) noexcept {
+        Hold(AppendXmlText(out_, value));
+    }
+
+    // 요소 글자인 수다(십진).
+    void Number(uint64 value) noexcept {
+        out_.AppendFormat("{}", value);
+    }
+
+    // 들여쓰지 않은 끝 태그(`</name>`)다.
+    void Close(StringView name) noexcept {
+        out_.Append(ExportXliffCloseOpen).Append(name).Append(ExportXliffTagEnd);
+    }
+
+    // depth만큼 들여쓴 끝 태그와 줄 끝이다.
+    void End(usize depth, StringView name) noexcept {
+        Indent(depth);
+        Close(name);
+        LineEnd();
+    }
+
+    // 한 줄 글자 요소(`<name [attribute="value"]>text</name>`)다. attribute가 비면 속성이 없다.
+    void TextElement(usize depth, StringView name, StringView attribute, StringView value,
+                     StringView text) noexcept {
+        Begin(depth, name);
+        if (!attribute.IsEmpty()) {
+            Attribute(StringView(), attribute, value);
+        }
+
+        EndBegin(false);
+        Text(text);
+        Close(name);
+        LineEnd();
+    }
+
+    // 줄 끝(LF)이다.
+    void LineEnd() noexcept {
+        out_.Append(ExportXliffLineEnd);
+    }
+
+    // 마지막 ClearUnholdable 뒤로 XML이 담을 수 없는 글자를 만났다.
+    bool Unholdable() const noexcept {
+        return unholdable_;
+    }
+
+    // 다음 항목을 보기 전에 표시를 지운다.
+    void ClearUnholdable() noexcept {
+        unholdable_ = false;
+    }
+
+private:
+    void Indent(usize depth) noexcept {
+        for (usize level = 0; level < depth; ++level) {
+            out_.Append(ExportXliffIndent);
+        }
+    }
+
+    // Core XML 이스케이프의 실패는 InvalidArgument(담을 수 없는 글자)뿐이다. 다른 오류는 계약
+    // 위반(Fatal)이다(담을 수 없는 글자로 잘못 알리지 않게).
+    void Hold(const Result<void>& appended) noexcept {
+        if (appended) {
+            return;
+        }
+
+        if (appended.Error() != ErrorCode::InvalidArgument) {
+            platform::Fatal("Core XML escaping failed with an error other than InvalidArgument");
+        }
+
+        unholdable_ = true;
+    }
+
+    StringBuilderBase& out_;
+    bool unholdable_ = false;
+};
 
 // 명령 한 번의 실행이다.
 class TextExportCommandRun {
@@ -247,15 +425,15 @@ private:
                 return tool_.Failed(assigned.Error());
             }
         } else if (option == ExportFormatOption) {
-            if (value == ExportFormatXliff) {
-                return tool_.Usage("--format xliff is not supported yet");
-            }
-
-            if (value != ExportFormatPo && value != ExportFormatCsv) {
+            if (value == ExportFormatPo) {
+                format_ = ExportFormat::Po;
+            } else if (value == ExportFormatXliff) {
+                format_ = ExportFormat::Xliff;
+            } else if (value == ExportFormatCsv) {
+                format_ = ExportFormat::Csv;
+            } else {
                 return tool_.Usage("--format must be po, xliff or csv");
             }
-
-            csv_ = value == ExportFormatCsv;
         } else if (option == ExportOnlyOption) {
             return ReadOnly(value);
         } else if (auto assigned = date_.TryAssign(value); !assigned) {
@@ -464,18 +642,29 @@ private:
             }
         }
 
-        auto recorded = WriteRecord();
+        // 기록과 내보낼 파일을 모두 만든 뒤에 쓴다(만들다 멈추면 아무것도 쓰지 않는다).
+        StringBuilder<ExportFileBytes> record(tool_.TextMemory());
+        if (auto prepared = PrepareRecord(record); !prepared) {
+            return Result<int32>::Failure(prepared.Error());
+        }
+
+        StringBuilder<ExportFileBytes> file(tool_.TextMemory());
+        auto built = BuildFile(file);
+        if (!built) {
+            return Result<int32>::Failure(built.Error());
+        }
+
+        if (!built.Value()) {
+            return Result<int32>::Success(TextExportCommandFailed);
+        }
+
+        auto recorded = StoreRecord(record.View());
         if (!recorded) {
             return Result<int32>::Failure(recorded.Error());
         }
 
         if (!recorded.Value()) {
             return Result<int32>::Success(TextExportCommandFailed);
-        }
-
-        StringBuilder<ExportFileBytes> file(tool_.TextMemory());
-        if (auto built = csv_ ? BuildCsv(file) : BuildPo(file); !built) {
-            return Result<int32>::Failure(built.Error());
         }
 
         if (auto written = tool_.WriteFile(out_.View(), file.View(), false); !written) {
@@ -639,13 +828,12 @@ private:
         return writer.Finish();
     }
 
-    // id(id를 뺀 기록 내용 — format·culture·date·texts — 의 해시)를 정하고 기록 루트의 Exports
-    // 폴더에 쓴다. 같은 이름의 기록이 다른 내용이면(해시 충돌) 오류 줄을 내고 거짓이다(덮어쓰지
-    // 않는다).
-    Result<bool> WriteRecord() noexcept {
+    // id(id를 뺀 기록 내용 — format·culture·date·texts — 의 해시)를 정하고 기록 내용을 record에
+    // 만든다(쓰지 않는다 — StoreRecord).
+    Result<void> PrepareRecord(StringBuilderBase& record) noexcept {
         StringBuilder<ExportFileBytes> body(tool_.TextMemory());
         if (auto built = BuildRecord(body, false); !built) {
-            return Result<bool>::Failure(built.Error());
+            return built;
         }
 
         id_.Clear();
@@ -653,25 +841,26 @@ private:
             const StringView digit = date_.View().SliceBytes(index, 1);
             if (digit.Data()[0] != ExportDateSeparator) {
                 if (auto appended = id_.TryAppend(digit); !appended) {
-                    return Result<bool>::Failure(appended.Error());
+                    return appended;
                 }
             }
         }
 
         const char separator[] = {TextExportIdSeparator};
         if (auto appended = id_.TryAppend(StringView(separator, 1)); !appended) {
-            return Result<bool>::Failure(appended.Error());
+            return appended;
         }
 
         if (auto appended = id_.TryAppend(TextAcceptanceHash(body.View()).View()); !appended) {
-            return Result<bool>::Failure(appended.Error());
+            return appended;
         }
 
-        StringBuilder<ExportFileBytes> record(tool_.TextMemory());
-        if (auto built = BuildRecord(record, true); !built) {
-            return Result<bool>::Failure(built.Error());
-        }
+        return BuildRecord(record, true);
+    }
 
+    // PrepareRecord가 만든 기록을 기록 루트의 Exports 폴더에 쓴다. 같은 이름의 기록이 다른
+    // 내용이면(해시 충돌) 오류 줄을 내고 거짓이다(덮어쓰지 않는다).
+    Result<bool> StoreRecord(StringView record) noexcept {
         StringBuilder<ExportLineBytes> path(tool_.TextMemory());
         path.Append(tool_.Roots()[recordRoot_].localizationFolder.View())
             .Append(ExportPathSeparatorText)
@@ -694,7 +883,7 @@ private:
         }
 
         const StringView previous(reinterpret_cast<const char*>(existing.Data()), existing.Size());
-        if (existed && previous != record.View()) {
+        if (existed && previous != record) {
             auto printed = tool_.Print(CommandletStream::Error,
                                        "text-export: error: the export record {} already exists "
                                        "with other content (id collision); nothing was "
@@ -707,8 +896,21 @@ private:
             return Result<bool>::Success(false);
         }
 
-        if (auto written = tool_.WriteFile(path.View(), record.View(), true); !written) {
+        if (auto written = tool_.WriteFile(path.View(), record, true); !written) {
             return Result<bool>::Failure(written.Error());
+        }
+
+        return Result<bool>::Success(true);
+    }
+
+    // --format의 파일을 만든다. 만들 수 없으면(XLIFF가 담을 수 없는 글자) 오류 줄을 내고 거짓이다.
+    Result<bool> BuildFile(StringBuilderBase& file) noexcept {
+        if (format_ == ExportFormat::Xliff) {
+            return BuildXliff(file);
+        }
+
+        if (auto built = format_ == ExportFormat::Csv ? BuildCsv(file) : BuildPo(file); !built) {
+            return Result<bool>::Failure(built.Error());
         }
 
         return Result<bool>::Success(true);
@@ -968,14 +1170,208 @@ private:
         return Result<void>::Success();
     }
 
+    // XLIFF 1.2 파일이다(7.7절 "XLIFF 쓰기"). 항목에 XML이 담을 수 없는 글자가 있으면 오류 줄을
+    // 내고 거짓이다.
+    Result<bool> BuildXliff(StringBuilderBase& xliff) noexcept {
+        ExportXliffWriter writer(xliff);
+        xliff.Append(ExportXliffDeclaration);
+        writer.Begin(ExportXliffRootDepth, TextXliffRootElement);
+        writer.Attribute(StringView(), TextXliffVersionAttribute, TextXliffVersion);
+        writer.Attribute(StringView(), ExportXliffNamespaceAttribute, TextXliffNamespace);
+        writer.Attribute(ExportXliffNamespaceAttribute, TextXliffRocksPrefix,
+                         TextXliffRocksNamespace);
+        writer.EndBegin(true);
+        writer.Begin(ExportXliffFileDepth, TextXliffFileElement);
+        writer.Attribute(StringView(), TextXliffOriginalAttribute, TextXliffOriginal);
+        writer.Attribute(StringView(), TextXliffDatatypeAttribute, TextXliffDatatype);
+        writer.Attribute(StringView(), TextXliffSourceLanguageAttribute, SourceCultureFolder);
+        writer.Attribute(StringView(), TextXliffTargetLanguageAttribute, culture_.View());
+        writer.Attribute(TextXliffRocksPrefix, TextXliffExportIdAttribute, id_.View());
+        writer.EndBegin(true);
+        writer.Begin(ExportXliffSectionDepth, TextXliffHeaderElement);
+        writer.EndBegin(true);
+        writer.Begin(ExportXliffUnitDepth, TextXliffToolElement);
+        writer.Attribute(StringView(), TextXliffToolIdAttribute, TextXliffToolId);
+        writer.Attribute(StringView(), TextXliffToolNameAttribute, TextXliffToolName);
+        writer.EndEmpty();
+        writer.End(ExportXliffSectionDepth, TextXliffHeaderElement);
+        if (writer.Unholdable()) {
+            platform::Fatal("A text-export language tag or export id is not XML text");
+        }
+
+        writer.Begin(ExportXliffSectionDepth, TextXliffBodyElement);
+        writer.EndBegin(true);
+        // 담을 수 없는 항목은 모두 오류 줄로 낸다(한 번에 고치게).
+        usize unholdable = 0;
+        for (const usize index : exported_) {
+            if (auto written = WriteXliffUnit(writer, index); !written) {
+                return Result<bool>::Failure(written.Error());
+            }
+
+            if (auto built = xliff.Status(); !built) {
+                return Result<bool>::Failure(built.Error());
+            }
+
+            if (!writer.Unholdable()) {
+                continue;
+            }
+
+            writer.ClearUnholdable();
+            ++unholdable;
+            auto printed = tool_.Print(CommandletStream::Error,
+                                       "text-export: error: text '{}' has a character that XML "
+                                       "cannot hold; use --format=po\n",
+                                       inspection_.sources[index].key);
+            if (!printed) {
+                return Result<bool>::Failure(printed.Error());
+            }
+        }
+
+        if (unholdable != 0) {
+            return Result<bool>::Success(false);
+        }
+
+        writer.End(ExportXliffSectionDepth, TextXliffBodyElement);
+        writer.End(ExportXliffFileDepth, TextXliffFileElement);
+        writer.End(ExportXliffRootDepth, TextXliffRootElement);
+        if (auto built = xliff.Status(); !built) {
+            return Result<bool>::Failure(built.Error());
+        }
+
+        return Result<bool>::Success(true);
+    }
+
+    // `<trans-unit>` 하나다(7.7절 "XLIFF 쓰기"의 차례 — 원문·번역문·메모·인자·발견·쓰인 자리·
+    // 이전 원문).
+    Result<void> WriteXliffUnit(ExportXliffWriter& writer, usize index) noexcept {
+        const TextSourceInspection& source = inspection_.sources[index];
+        const TextSourceState state = states_[index];
+        const usize entryIndex = textEntries_[index];
+        const TextEntryInspection* entry =
+            entryIndex == IndexNone ? nullptr : &inspection_.entries[entryIndex];
+        StringBuilder<ExportLineBytes> base(tool_.TextMemory());
+        AppendBase(base, source, entry);
+        StringBuilder<ExportLineBytes> arguments(tool_.TextMemory());
+        for (usize argument = 0; argument < source.argumentCount; ++argument) {
+            const TextArgumentInspection& declared =
+                inspection_.arguments[source.firstArgument + argument];
+            if (argument != 0) {
+                arguments.Append(ExportXliffLineEnd);
+            }
+
+            arguments.Append(declared.name)
+                .Append(ExportPoLabelEnd)
+                .Append(declared.kind == TextArgumentKind::Number ? ExportPoNumber : ExportPoText);
+        }
+
+        const StringBuilderBase* parts[] = {&base, &arguments};
+        for (const StringBuilderBase* part : parts) {
+            if (auto built = part->Status(); !built) {
+                return built;
+            }
+        }
+
+        writer.Begin(ExportXliffUnitDepth, TextXliffUnitElement);
+        writer.Attribute(StringView(), TextXliffIdAttribute, source.key);
+        writer.Attribute(StringView(), TextXliffResnameAttribute, source.key);
+        writer.Attribute(ExportXliffXmlPrefix, TextXliffSpaceAttribute, TextXliffSpacePreserve);
+        if (source.maxChars != 0) {
+            writer.NumberAttribute(TextXliffMaxWidthAttribute, source.maxChars);
+            writer.Attribute(StringView(), TextXliffSizeUnitAttribute, TextXliffSizeUnitChar);
+        }
+
+        writer.Attribute(TextXliffRocksPrefix, TextXliffRocksStateAttribute,
+                         TextSourceStateName(state));
+        writer.Attribute(TextXliffRocksPrefix, TextXliffRocksBaseAttribute, base.View());
+        writer.EndBegin(true);
+        writer.TextElement(ExportXliffChildDepth, TextXliffSourceElement, StringView(),
+                           StringView(), source.source);
+        if (entry != nullptr) {
+            writer.TextElement(ExportXliffChildDepth, TextXliffTargetElement,
+                               TextXliffStateAttribute, ExportXliffTargetState(state), entry->text);
+        }
+
+        if (!source.note.IsEmpty()) {
+            writer.TextElement(ExportXliffChildDepth, TextXliffNoteElement, TextXliffFromAttribute,
+                               TextXliffDeveloperNote, source.note);
+        }
+
+        if (source.argumentCount != 0) {
+            writer.TextElement(ExportXliffChildDepth, TextXliffNoteElement, TextXliffFromAttribute,
+                               TextXliffArgumentsNote, arguments.View());
+        }
+
+        if (entry != nullptr) {
+            for (usize at = entry->firstFinding; at < entry->firstFinding + entry->findingCount;
+                 ++at) {
+                const TextFindingInspection& finding = inspection_.findings[at];
+                StringBuilder<ExportLineBytes> line(tool_.TextMemory());
+                line.Append(finding.severity == TextCatalogSeverity::Error ? ExportPoError
+                                                                           : ExportPoWarning)
+                    .Append(ExportPoLabelEnd)
+                    .Append(finding.message.View());
+                if (auto built = line.Status(); !built) {
+                    return built;
+                }
+
+                writer.TextElement(ExportXliffChildDepth, TextXliffNoteElement,
+                                   TextXliffFromAttribute, TextXliffCheckNote, line.View());
+            }
+        }
+
+        usize first = 0;
+        usize end = 0;
+        FindReferences(source.key, first, end);
+        for (usize at = first; at < end; ++at) {
+            writer.Begin(ExportXliffChildDepth, TextXliffContextGroupElement);
+            writer.Attribute(StringView(), TextXliffPurposeAttribute, TextXliffLocationPurpose);
+            writer.EndBegin(false);
+            writer.Open(TextXliffContextElement);
+            writer.Attribute(StringView(), TextXliffContextTypeAttribute,
+                             TextXliffSourceFileContext);
+            writer.EndBegin(false);
+            writer.Text(references_[at].path);
+            writer.Close(TextXliffContextElement);
+            writer.Open(TextXliffContextElement);
+            writer.Attribute(StringView(), TextXliffContextTypeAttribute,
+                             TextXliffLineNumberContext);
+            writer.EndBegin(false);
+            writer.Number(references_[at].line);
+            writer.Close(TextXliffContextElement);
+            writer.Close(TextXliffContextGroupElement);
+            writer.LineEnd();
+        }
+
+        if (entry != nullptr && !entry->translatedFrom.IsEmpty() &&
+            entry->translatedFrom != source.source) {
+            writer.Begin(ExportXliffChildDepth, TextXliffAltTransElement);
+            writer.Attribute(StringView(), TextXliffAltTransTypeAttribute,
+                             TextXliffPreviousVersion);
+            writer.EndBegin(false);
+            const StringView pair[][2] = {{TextXliffSourceElement, entry->translatedFrom},
+                                          {TextXliffTargetElement, entry->text}};
+            for (const auto& part : pair) {
+                writer.Open(part[0]);
+                writer.EndBegin(false);
+                writer.Text(part[1]);
+                writer.Close(part[0]);
+            }
+
+            writer.Close(TextXliffAltTransElement);
+            writer.LineEnd();
+        }
+
+        writer.End(ExportXliffUnitDepth, TextXliffUnitElement);
+        return Result<void>::Success();
+    }
+
     TextToolCommand tool_;
     CultureTag culture_;
     // 기록을 쓸 루트(tool_.Roots() 색인 — FindTargets)다.
     usize recordRoot_ = IndexNone;
     String out_;
     bool outGiven_ = false;
-    // --format=csv다(아니면 PO).
-    bool csv_ = false;
+    ExportFormat format_ = ExportFormat::Po;
     String date_;
     String id_;
     // 내보낼 상태다(TextSourceState 값 차례).

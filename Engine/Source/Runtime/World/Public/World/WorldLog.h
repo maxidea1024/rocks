@@ -142,9 +142,21 @@ inline constexpr char DiagScopedMovementContract[] = "ScopedMovementContract";
 // - ScopedBlockingHitDropped: 묶은 이동 갱신 범위의 미룬 막는 hit를 목록에 넣지 못해 잃었다
 //   (Warning — 11.3.3절).
 inline constexpr char DiagScopedBlockingHitDropped[] = "ScopedBlockingHitDropped";
+// - ScopedOverlapDropped: 묶은 이동 갱신 범위의 미룬 겹침 후보를 목록에 넣지 못했다. 범위 끝의
+//   전체 갱신이 끝 자리 겹침은 찾지만 지나치기만 한 겹침의 시작·끝은 잃는다(Warning — 11.3.3절).
+inline constexpr char DiagScopedOverlapDropped[] = "ScopedOverlapDropped";
 // - ScopedRevertReparented: RevertMove가 범위 중 다른 부모로 다시 붙은 컴포넌트의 상대 transform을
 //   되돌렸다(새 부모 기준이라 시작 월드 자리가 아니다 — Warning, 11.3.6절, UE도 같은 한계).
 inline constexpr char DiagScopedRevertReparented[] = "ScopedRevertReparented";
+// - AttachChainBroken: 부착 부모 사슬의 조상을 World에서 빌리지 못했다(장부 어긋남 — Error,
+//   SceneComponent::IsAttachedTo, Docs/Design/PhysicsModule 11.4.1절).
+inline constexpr char DiagAttachChainBroken[] = "AttachChainBroken";
+// - ComponentOverlapUnsupported: ComponentOverlapComponent의 놓는 쪽이 여러 body(skeletal)라 잴 수
+//   없다(Warning — UE와 같다, 11.4.2절).
+inline constexpr char DiagComponentOverlapUnsupported[] = "ComponentOverlapUnsupported";
+// - ComponentQueryTargetMissing: 컴포넌트 대상 질의(LineTraceComponent·ComponentOverlapComponent
+//   등)의 (body, 부분)이 물리 장면에 없다(엔진 장부 어긋남 — Error, PhysicsModule 11.2.1절).
+inline constexpr char DiagComponentQueryTargetMissing[] = "ComponentQueryTargetMissing";
 inline constexpr char DiagAutoTickPrerequisiteCycleSkipped[] = "AutoTickPrerequisiteCycleSkipped";
 inline constexpr char DiagBeginPlayDispatchContractViolated[] = "BeginPlayDispatchContractViolated";
 

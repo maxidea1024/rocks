@@ -1,4 +1,5 @@
 #include "PlumeScriptTranslator.h"
+#include "PlumeTranslatorNames.h"
 
 #include <Core/Math/Float16.h>
 #include <Meta/GeneratedType.h>
@@ -24,7 +25,6 @@ namespace rocks::plume_compiler_detail {
 
 namespace {
 
-constexpr StringView TranslatorDataInstanceAlive = "DataInstance.Alive";
 // 데이터셋 성분 상한을 넘었을 때 ScriptTooLarge의 대상이다.
 constexpr StringView TranslatorComponentLimitSubject = "particle data set components";
 
@@ -41,13 +41,13 @@ Name TranslatorFindName(NamePool& names, StringView text) noexcept {
 
 PlumeScriptTranslator::PlumeScriptTranslator(const PlumeScriptCompileRequest& request,
                                              Allocator& allocator, bool collect) noexcept
-    : request_(request), allocator_(allocator), collect_(collect),
-      spawn_(request.role == PlumeScriptRole::ParticleSpawn), messages_(allocator),
-      uniforms_(allocator), uniformValues_(allocator), written_(allocator), read_(allocator),
-      attributes_(allocator), frames_(allocator), nodes_(allocator), outputs_(allocator),
-      values_(allocator), components_(allocator), entries_(allocator), implicit_(allocator),
-      stack_(allocator), codeVariables_(allocator), codeWork_(allocator), codeValues_(allocator),
-      codePinNames_(allocator) {
+    : request_(request), allocator_(allocator), collect_(collect), gathered_(allocator),
+      codeUnknownNames_(allocator), spawn_(request.role == PlumeScriptRole::ParticleSpawn),
+      messages_(allocator), uniforms_(allocator), uniformValues_(allocator), written_(allocator),
+      read_(allocator), attributes_(allocator), frames_(allocator), nodes_(allocator),
+      outputs_(allocator), values_(allocator), components_(allocator), entries_(allocator),
+      implicit_(allocator), stack_(allocator), codeVariables_(allocator), codeWork_(allocator),
+      codeValues_(allocator), codePinNames_(allocator) {
     NamePool& names = request.registry.Names();
     sourcePin_ = TranslatorFindName(names, PlumeSourcePinName);
     destPin_ = TranslatorFindName(names, PlumeDestPinName);

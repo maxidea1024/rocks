@@ -39,11 +39,11 @@ Result<void> CookRecodedPlacements(Allocator& allocator, ObjectRegistry& registr
     return cooked == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(cooked);
 }
 
-// level(임시 Registry의 Strip한 Level)의 배치 원소 payload 안 Soft 값을 out 끝에 모은다.
-Result<void> CollectRecodedPlacementSoftValues(Allocator& allocator, ObjectRegistry& registry,
-                                               const ObjectAccessContext& access,
-                                               ObjectHandle level, const AssetTypeHookTable* hooks,
-                                               Array<SoftObjectRef<>>& out) noexcept {
+// level(임시 Registry의 Strip한 Level)의 배치 원소 payload 안 Soft 값·Entity 값을 placements가
+// 준 배열 끝에 모은다(null 배열은 건너뛴다).
+Result<void> CollectRecodedPlacementValues(Allocator& allocator, ObjectRegistry& registry,
+                                           const ObjectAccessContext& access, ObjectHandle level,
+                                           const LevelRecodePlacements& placements) noexcept {
     auto borrowed = registry.Resolve<Level>(access, level);
     if (!borrowed) {
         return Result<void>::Failure(borrowed.Error());
@@ -54,7 +54,35 @@ Result<void> CollectRecodedPlacementSoftValues(Allocator& allocator, ObjectRegis
         return Result<void>::Failure(owner.Error());
     }
 
-    return CollectLevelPlacementSoftValues(allocator, hooks, owner.Value()->Placements(), out);
+    const Span<const InstancedStruct<>> held = owner.Value()->Placements();
+    if (placements.softValues != nullptr) {
+        if (auto collected = CollectLevelPlacementSoftValues(allocator, placements.hooks, held,
+                                                             *placements.softValues);
+            !collected) {
+            return collected;
+        }
+    }
+
+    if (placements.entityValues != nullptr) {
+        Array<LevelPlacementEntityValue> values(allocator);
+        if (auto collected =
+                CollectLevelPlacementEntityValues(allocator, placements.hooks, held, values);
+            !collected) {
+            return collected;
+        }
+
+        if (auto reserved = placements.entityValues->TryReserve(placements.entityValues->Size() +
+                                                                values.Size());
+            !reserved) {
+            return reserved;
+        }
+
+        for (const LevelPlacementEntityValue& value : values) {
+            (void)placements.entityValues->TryPushBack(value.value);
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace
@@ -137,13 +165,13 @@ Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registr
                                                        access, level, LevelSaveConfig::Cooked, out);
                         !encoded) {
                         error = encoded.Error();
-                    } else if (placements != nullptr && placements->softValues != nullptr) {
-                        if (auto collected = CollectRecodedPlacementSoftValues(
-                                allocator, temporary, access, level, placements->softHooks,
-                                *placements->softValues);
+                    } else if (placements != nullptr && (placements->softValues != nullptr ||
+                                                         placements->entityValues != nullptr)) {
+                        if (auto collected = CollectRecodedPlacementValues(
+                                allocator, temporary, access, level, *placements);
                             !collected) {
                             Log::Error(LogLevelRecode,
-                                       "Level {Level} placement soft references could not be "
+                                       "Level {Level} placement references could not be "
                                        "collected for {Use}: {Error}",
                                        asset.value, use, ErrorCodeName(collected.Error()));
                             error = collected.Error();

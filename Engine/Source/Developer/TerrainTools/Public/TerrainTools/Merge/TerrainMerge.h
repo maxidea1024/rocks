@@ -28,15 +28,16 @@ struct ROCKS_TERRAINTOOLS_API TerrainMerge {
     // previous는 앞 layer들의 병합 값, current는 이 layer 값, heightAlpha는 이 layer
     // alpha·표지(Additive면 읽지 않는다), alpha는 edit layer 높이 alpha다. 결과는 32768을 더해 [0,
     // 65535]로 자르고 반올림한 16 bit 값이다(layer마다 양자화 — UE PackHeight). alpha는 유한해야
-    // 한다(Debug assert).
+    // 한다(어기면 assert로 멈춘다 — 모든 빌드).
     static uint16 BlendHeight(uint16 previous, uint16 current, uint16 heightAlpha,
                               TerrainHeightBlendMode blendMode, float alpha) noexcept;
 
     // 보이고 alpha가 0이 아닌 layer를 아래부터 차례로 섞어 output에 쓴다(5.3절 2). 첫 layer 앞의
     // 값은 32768이다(섞을 layer가 없으면 output이 모두 32768). output은 어느 입력 평면과도 겹치면
     // 안 된다(먼저 32768로 채운다 — 제자리 병합 금지).
-    // 실패: 평면 길이가 output과 다름·alpha 섞기 방식인데 heightAlpha 길이가 다름·
-    // 유한하지 않은 alpha는 InvalidArgument(output은 바뀌지 않는다).
+    // 실패: 섞는 layer의 평면 길이가 output과 다름·alpha 섞기 방식인데 heightAlpha 길이가 다름·
+    // alpha가 [−1, 1] 밖(NaN 포함 — UE HeightmapAlpha 범위)·평면이 output과 겹침은
+    // InvalidArgument(output은 바뀌지 않는다). 건너뛰는 layer는 보지 않는다.
     static Result<void> MergeHeights(Span<const TerrainHeightMergeLayer> layers,
                                      Span<uint16> output) noexcept;
 
@@ -57,9 +58,11 @@ struct ROCKS_TERRAINTOOLS_API TerrainMerge {
     //                                            Span<const TerrainWeightMergeLayer>(&layer, 1),
     //                                            vertexCount, output.View());
     //
-    // 실패: 보이는 layer의 planes 수가 다름·평면 길이가 0도 vertexCount도 아님·weights 없이 alpha만
-    // 있음·알 수 없는 섞기 방식·유한하지 않은 alpha·output 길이가 칠 layer 수 × vertexCount가
-    // 아님은 InvalidArgument, 작업 공간 할당 실패는 OutOfMemory다. 실패하면 output은 바뀌지 않는다.
+    // 실패: 알 수 없는 칠 layer 섞기 방식(blendMethod)·output 길이가 칠 layer 수 × vertexCount가
+    // 아님(곱이 넘침 포함)은 InvalidArgument다. 보이는 edit layer만 더 본다: planes 수가 다름·
+    // 평면 길이가 0도 vertexCount도 아님·weights 없이 alpha만 있음·알 수 없는 평면 섞기 방식·
+    // alpha가 [0, 1] 밖(NaN 포함 — UE WeightmapAlpha 범위)·평면이 output과 겹침(제자리 병합)도
+    // InvalidArgument다. 작업 공간 할당 실패는 OutOfMemory다. 실패하면 output은 바뀌지 않는다.
     // 작업 공간은 Terrain 모듈 할당기(TerrainAllocator)에서 칠 layer 수의 두 배만큼 잡는다.
     static Result<void> MergeWeights(Span<const TerrainPaintLayerBlend> paintLayers,
                                      Span<const TerrainWeightMergeLayer> editLayers,
@@ -72,14 +75,15 @@ struct ROCKS_TERRAINTOOLS_API TerrainMerge {
     // 계산은 32 bit float다. 쓸 삼각형이 하나도 없으면 (0, 0, 1)이다(한 변이 정점 하나인 격자,
     // 둘레 표본이 모두 없는 정점).
     // 전제(검사하지 않는다 — ComputeNormals가 검사한다): 격자 평면 길이가 width × height,
-    // scale을 float로 바꾼 값이 유한하고 X·Y가 0보다 큼, x·y가 격자 안, 그 정점의 표본이 있음.
+    // scale을 float로 바꾼 값이 유한하고 X·Y가 0보다 큼, x·y가 격자 안, 그 정점의 표본이 있음,
+    // originX + width − 1·originY + height − 1이 int32 안.
     static Vec3 ComputeNormal(const TerrainNormalGrid& grid, int32 x, int32 y) noexcept;
 
     // 격자 안 사각형 [x0, x0 + width) × [y0, y0 + height)의 정점 법선을 X·Y byte로 쓴다(5.3절 4 —
     // (n + 1) / 2를 floor(v · 255 + 0.5)로, render target unorm 쓰기). 출력은 사각형 크기의 행 우선
     // 평면이다. 표본이 없는 정점은 기본 법선 byte 127·127을 쓴다. 실패: 격자 평면 길이가 width ×
     // height와 다름·사각형이 격자 밖·출력 길이가 다름·scale을 float로 바꾼 값이 유한하지 않거나
-    // X·Y가 0 이하·원점에 격자 크기를 더하면 int32를 넘음은 InvalidArgument.
+    // X·Y가 0 이하·원점에 (격자 크기 − 1)을 더하면 int32를 넘음은 InvalidArgument.
     static Result<void> ComputeNormals(const TerrainNormalGrid& grid, int32 x0, int32 y0,
                                        int32 width, int32 height, Span<uint8> normalX,
                                        Span<uint8> normalY) noexcept;

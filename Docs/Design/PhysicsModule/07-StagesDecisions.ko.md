@@ -93,6 +93,8 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 113(2026-12-15): PH12b·PH12c 구현 리뷰 반영(11.3절 — 범위 번호, 기록한 body 기준 자세, 끝 처리 전 미룬 목록 꺼냄, `ScopedOverlapDropped`, 시험 12·13. 11.4절 — 놓는 쪽 UE 차이, `IsConvexGeometryKind`, `UsesBoneBodies`, `ComponentQueryTargetMissing`, 저장소 상한 16).
+- 개정 112(2026-12-15): PH12c 구현(11.4절 — base 무시 이동, `IsAttachedTo`·`IsBasedOnActor`, `MovementBaseComponent`, 캐릭터 흉내 제거, `ComponentOverlapComponent`·`OverlapBodyWithBody`, 이동 저장소 빌려 쓰기, 시험 위치).
 - 개정 111(2026-12-15): PH12c 설계(11.4절 — `MoveOptions::ignoreBases`와 Actor·SceneComponent `IsAttachedTo`·`IsBasedOnActor`, Pawn `MovementBaseComponent`, 캐릭터 base 따라가기 흉내 제거, `ComponentOverlapComponent`·장면 `OverlapBodyWithBody`, 이동 hit·겹침 저장소 빌려 쓰기, 시험).
 - 개정 110(2026-12-15): PH12b 구현(11.3절 — `ScopedMovementUpdate`·`MovementOverlap`·`ScopedMovementRecord`, SceneComponent 범위 기록·Primitive 미룬 겹침·hit, 캐릭터 `PerformMovement`·`StepUp` 범위, 발사체 `simulationUseScopedMovement`, 범위 기록은 파괴 때만 비움(따로 등록을 푸는 공개 경로가 없다), 빌리기는 겹쳐도 되어 hook 안에서도 범위를 연다, body 기준 자세는 자기 범위만 봄, 시험 위치).
 - 개정 109(2026-12-15): PH12b 설계 리뷰 반영(11.3절 — `OnMoveCompleted`는 미루지 않음(UE skeletal `MoveComponentImpl`), 범위 기록을 컴포넌트가 깊이별로 갖고 스택 객체는 handle·깊이만(끝난 범위 참조 없음), 등록 해제·파괴 때 비움, 끝 처리는 기록을 먼저 꺼내고 `MoveTeleportScope`로 teleport 전달, 응답 재확인에 null·NoCollision·Actor 없음, `RevertMove` 순서·가장 안쪽만·다른 부모 Warning, skeletal body별 질의 기준은 범위 시작 월드 transform, 비 SceneComponent handle은 Error, 시험 보강).

@@ -107,3 +107,52 @@
 - LowHeight를 바꾸는 modifier는 칠하지 않는다(UE는 low pass modifier를 `bMarkLowHeightAreas` 거짓이면 건너뛴다 — `:4672`, 낮은 높이 area 표시가 없다 — 차이 6). 수집이 Warning 뒤 빼고, 빌드 입력에 있으면 조용히 건너뛴다(효과가 없다).
 - tile 고르기: 넓힌 모양 경계가 tile(가장자리 포함)과 겹치는 modifier만 그 tile에 칠한다(tile마다 modifier 경계를 차례로 훑는다 — 분배 표 없음. tile × modifier 비교라 큰 월드·많은 장애물은 NV4 tile 다시 짓기 때 공간 분배를 다시 본다).
 - 검사(빌드 `InvalidArgument` + Warning — 직접 넣은 잘못된 입력): area·replaceArea 번호가 area 표 밖, `replaceArea`가 Null(침식·경사·경계 거르기로 걸을 수 없게 된 span이 섞여 있어 다시 걷게 된다 — UE layer는 그 자리를 따로 두지 않는다), 비유한 좌표, 음수 크기, 점 3개 미만 Convex.
+
+### 2.7 비Primitive nav 요소(개정 87 — CM16a2)
+
+[엔진 런타임](../EngineRuntime/42-AiNavComponents.ko.md) 42.4절 nav 관여 컴포넌트(`NavRelevantComponent`·`NavModifierComponent`·`SplineNavModifierComponent`)의 Navigation 몫이다. UE 대응: `INavRelevantInterface`·`FNavigationSystem::OnComponentRegistered`·`OnComponentUnregistered`·`UpdateComponentData`, `FAreaNavModifier::bIncludeAgentHeight`, `ENavigationDirtyFlag::UseAgentHeight`(`NS/Private/NavMesh/RecastNavMeshGenerator.cpp:4885`·`6603–6608`·`6787`).
+
+#### 2.7.1 요소 종류와 접점
+
+- 종류 `NavElementKind::ComponentModifier`: `NavRelevantComponent`가 낸 area modifier다. 장애물과 같은 무리다 — dirty 표지 `DynamicModifier`, `DynamicModifiersOnly`도 받는다(`AcceptsKind`). 색인 bounds는 낸 modifier 상자 꼭짓점의 월드 AABB이고 `localBounds`가 없다(옮기지 않고 늘 다시 모은다). 낸 modifier가 없거나 `navigationRelevant`가 거짓이면 색인에 넣지 않는다(None — 이전 항목이 있으면 그 상자를 dirty로 쌓고 뺀다).
+- World `NavigationSystem` virtual은 바꾸지 않는다(ND56). component가 subsystem 공개 접점을 부른다:
+  - `RegisterNavRelevant(NavRelevantComponent&)` — component `OnRegister`. 주인 표(주인 Actor → 등록 수)를 올리고 갱신 대기에 넣는다.
+  - `UpdateNavRelevant(NavRelevantComponent&)` — 값·위치 바뀜. 갱신 대기에 넣는다(handle 집합 — 한 프레임의 여러 바뀜은 하나로 합친다).
+  - `UnregisterNavRelevant(NavRelevantComponent&)` — component `OnUnregister`. 장부 일(대기에서 빼기·주인 표 내리기)은 언제나 바로 한다. 색인이 켜져 있으면 색인에서 빼고, 받는 갱신 방식이고 `EndingPlay`가 아닐 때만 이전 상자(색인 값)를 dirty로 쌓는다(Primitive 통지와 같은 관문 — 게임 끝 Actor 정리가 tile을 다시 짓지 않는다).
+  - 대기는 subsystem Tick 처음(link 투영과 같은 자리 — dirty 영역을 tile로 바꾸기 전)에 handle 순으로 처리한다: 아직 등록된 component마다 변환 구독을 지금 `TransformSource()`에 맞추고(root가 바뀌었으면 옛 구독을 푼다) Primitive 통지와 같은 규칙(이전 상자 dirty → 다시 모음 → 색인 → 새 상자 dirty)이다(ND57). 같은 프레임에 등록 → 해제면 대기에서 빠져 수집·dirty가 없다. navmesh 전체 빌드(`FillIndex`) 뒤에도 주인 표의 모든 component 구독을 맞춘다(개정 89 — component 등록 뒤 root를 정한 Actor는 갱신 대기가 없는 `Static`·색인 전 상태에서도 구독을 얻는다).
+  - `Static`은 대기를 쌓지 않는다(첫 빌드의 World 훑기가 덮는다). 빌드 뒤 바뀜은 Primitive와 같은 Info 한 번이다. 색인을 채우기 전 대기는 버린다(채우기가 훑어 덮는다). 주인 표는 갱신 방식과 상관없이 쥔다.
+- 주인 Primitive 따라가기(ND58): `OnNavigationElementChanged`가 세 관문(`EndingPlay` 아님·`Static` 아님·색인 채움)을 지나면 그 주인 Actor가 주인 표에 있을 때 주인의 `NavRelevantComponent` handle을 모아 두고, 함수의 모든 출구(link·사라진 link·고정 형상 갈래 포함 — scope guard)에서 handle마다 `FollowsChangeOf(primitive)`(const virtual — 기본 참)가 참이면 갱신 대기에 넣는다. 통지 안에서는 대기에 넣기만 하고 다시 모으기·구독 맞추기는 Tick 처음이다(재진입 없음). Primitive 자신이 navigation 입력이 아니어도(종류 None — 충돌 켬·관여 아님, spline) 따른다.
+  - 따르는 것: root 변환 사건(2.7.3절), 주인 Primitive의 `Registered`·`Unregistered`·`DataChanged`(World가 등록된 모든 Primitive에 보낸다), 추적 표지가 켜진 주인 Primitive의 `Moved`. 표지가 0인 root 아닌 Primitive의 상대 이동(예: `DynamicModifiersOnly`의 형상 Primitive — 종류 None이라 표지 0)은 따르지 않는다 — UE도 root `TransformUpdated`·root octree 항목만 따르는 같은 한계다(차이 25). 그런 이동 뒤에는 `RefreshNavigationModifiers`를 부른다.
+  - `FollowsChangeOf` 계약: 상태를 바꾸지 않는 판정만 한다(spline modifier는 `updateNavDataOnSplineChange` 거짓이고 원천이 spline이면 거짓).
+- 수집: `CollectNavElements`는 handle이 `NavRelevantComponent`이고 등록·`navigationRelevant`면 `AppendNavigationModifiers(context, out)`(virtual)를 부른다. `OutOfMemory`가 아닌 오류면 out을 부르기 전 크기로 되돌리고 그 component를 뺀다(수집 Warning 형식 그대로 대상마다 한 번 — area 이름이 표에 없으면 그 이유, 그 밖은 `the nav relevant component's modifiers were rejected`). `OutOfMemory`는 그대로 돌려준다(개정 89).
+  - component 안 실패 격리(개정 89 — `NavModifierComponent`): 주인 Primitive 하나·원소 하나의 실패(형상 만들기·상자 검사)는 그것만 건너뛰고 나머지 modifier를 낸다. Warning `Nav modifier component #{Slot} skipped a collision element of owner component #{Skipped}: {Error}; ...`은 component마다 다음 전체 빌드까지 한 번이다(수집 Warning 표의 Geometry 칸 — component는 형상을 내지 않는다). `OutOfMemory`·`Overflow`만 수집 전체를 실패시킨다. UE는 원소 하나의 실패라는 개념이 없다(body 원소를 그대로 상자로 바꾼다). 첫 빌드 World 훑기(`CollectNavComponentHandles` — Actor의 모든 component)와 `FillIndex`·tile 다시 짓기 수집은 같은 갈래를 탄다.
+  - 문맥 `NavModifierCollectContext`(공개 `Navigation/NavModifierCollectContext.h`): `World& world`, `const NavAreaTable& areas`, `const PhysicsSettings& physics`(쿠킹 convex 표면 정점용), `NavCollectWarnings* warnings`(대상마다 한 번 Warning 표 — 없으면 매번 Warning, 개정 89). 부른 동안만 빌린다.
+  - area 규칙은 `NavModifierVolume`과 공용 함수 `ResolveNavModifierAreas(areas, area, areaToReplace)`(공개 — `Navigation/NavModifierAreas.h`)로 옮긴다: 빈 area는 Null, 빈 바꾸기는 없음, 모르는 이름 `NotFound`, 바꾸기가 Null·LowHeight면 `InvalidArgument`, area Default이고 바꾸기 없음이면 낼 것 없음(성공 — `NavModifierAreas::emits` 거짓).
+- 결정성: component modifier 차례는 component가 낸 차례다(42.4절 — 주인 component 차례, 원소 배열 차례). 요소 사이는 handle 순이다(4.10절 NV4a2와 같다).
+
+#### 2.7.2 agent 높이 포함 modifier
+
+- `NavAreaModifier::includeAgentHeight`(bool, 기본 거짓 — UE `bIncludeAgentHeight`): 칠하기 아래 넓힘이 cellHeight + agent 높이다(UE `MarkDynamicArea` `OffsetZMin`). tile마다 modifier 고르기의 넓힌 모양 경계도 같다(2.6절). 지금 원천은 `NavModifierComponent`뿐이다(volume·장애물은 거짓 — UE와 같다).
+- dirty 표지 `NavDirtyUseAgentHeight`(1 << 3 — UE `ENavigationDirtyFlag::UseAgentHeight`): 요소가 낸 modifier 가운데 하나라도 `includeAgentHeight`면 그 요소의 dirty 영역에 더한다(`NavIndexedElement::usesAgentHeight`). tile 고르기는 영역을 빌드 경계와 자른 뒤 아래로 그 navmesh의 agent 높이만큼 넓힌다(UE `GrowDirtyBounds` — 자르기 뒤, `CutDownArea`, agent마다 자기 높이). 영역을 합치거나 늘리는 경로는 표지를 OR한다(합친 영역이 표지를 잃지 않는다). Rocks는 높이 범위 검사 전에 넓힌다 — 빌드 높이 범위 바로 위 agent 높이 안 영역은 UE(경계로 자른 뒤 넓힘 — 범위 밖이면 버림)와 달리 tile을 다시 짓는다(결과는 같고 다시 짓기만 더할 수 있다 — 차이 28, 개정 89).
+- 이 bool은 수집 입력이라 쿠킹 지문·tile byte 형식은 그대로다.
+
+#### 2.7.3 World 변경 — 변환 사건
+
+- `SceneComponent::transformUpdated`(`Event<WeakObjectRef<SceneComponent>>` — UE `USceneComponent::TransformUpdated`, ND60): `PropagateTransformUpdated`가 `OnTransformUpdated` 뒤 구독이 있으면 자기 handle로 Broadcast한다(부모 바뀜으로 전해진 자손도 각자 — UE와 같다). 미루는 이동 범위 안이면 범위 끝 통지 때 낸다(11.3.3절 규칙 그대로). 구독이 없으면 bool 읽기 하나다.
+- 쓰는 곳: `NavModifierComponent`는 주인 root, `SplineNavModifierComponent`는 spline을 구독한다(42.4절). root가 nav 입력이 아니어도(일반 SceneComponent root — Moved 통지가 없다) 따라간다.
+- 구독자 계약: Broadcast는 변환 전파 도중이다(UE와 같다). 구독자는 대기에 넣기(`UpdateNavRelevant`)만 하고 이동·파괴·구독 바꾸기를 하지 않는다. Broadcast 중 구독 추가·제거는 Object `Event` 규칙(그 Broadcast는 시작 때 묶인 것만 부르고 제거된 것은 부르지 않는다)을 따른다. nav 관여 component는 `FollowsChangeOf(source)`(2.7.1절)가 참이면 대기에 넣는다.
+- spline 값 바뀜(CM16a2b): World `SplineComponent`는 `UpdateSpline`과 편집 뒤 처리(점·접선·닫힘 바뀜) 끝에 `NotifyNavigationDataChanged()`(PrimitiveComponent 공개 — `DataChanged` 통지)를 부른다 — 주인 따라가기가 spline modifier를 다시 모은다.
+
+#### 2.7.4 결정
+
+| ID | 항목 | 결정 | 근거 |
+|---|---|---|---|
+| ND56 | 비Primitive 요소 경로 | Navigation 안 subsystem 접점 셋과 `ComponentModifier` 종류. World virtual은 그대로 | `NavRelevantComponent`가 Navigation 모듈에 있다. World는 그 형식을 모른다 |
+| ND57 | 갱신 묶기 | 등록·갱신은 Tick 처음 handle 순으로 한 번 모으고 해제는 바로(관문은 Primitive 통지와 같다) | 이동마다 body 원소를 다시 모으지 않는다(UE는 바뀜마다 octree 갱신). 해제를 바로 하면 해제 뒤 대기에 남은 handle·같은 프레임 같은 handle 다시 등록을 다루지 않는다(이전 상자는 색인에 있다) |
+| ND58 | 주인 Primitive 따라가기 | 주인 Actor의 Primitive 통지(등록·해제·값 바뀜·표지 켜진 Moved)마다 그 Actor의 nav 관여 component를 대기에 넣는다. 통지 안에서는 const 판정과 대기 넣기만 | modifier 모양이 주인 body에서 온다. UE는 root가 관여일 때만 root octree 항목에 붙어 따라간다(차이 25). 재진입을 막는다 |
+| ND59 | agent 높이 포함 | modifier bool과 dirty 표지 `UseAgentHeight`, UE 넓힘 식 그대로 | 차이 17의 "필요해지면" — `NavModifierComponent` 기본이 참이다 |
+| ND60 | 변환 사건 | `SceneComponent::transformUpdated` Event | 다른 객체가 구독할 이동 사건이 없었다(가상 `OnTransformUpdated`뿐). UE `TransformUpdated` delegate와 같은 자리 |
+
+#### 2.7.5 시험
+
+`Navigation/Tests/NavModifierComponentTests.cpp`(42.8절 — navmesh 장면 fixture), World `SceneComponent` 시험(사건 — 루트·자손 전파·미루는 범위 끝 한 번·구독 없음), `NavAreaMarking` 시험(`includeAgentHeight` 아래 넓힘 — 바닥 위 agent 높이 안 modifier가 칠함, 거짓이면 칠하지 않음, 높이가 다른 agent 둘은 각자 높이), dirty 영역 시험(`UseAgentHeight` 아래 넓힘은 자르기 뒤, 합친 영역 표지 OR). 사건 시험: Broadcast 중 구독 풀기, 미루는 범위 안 여러 이동 → 한 번.

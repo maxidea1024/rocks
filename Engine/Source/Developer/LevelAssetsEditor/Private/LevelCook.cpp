@@ -393,16 +393,19 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     }
 
     // 에디터 본문 해석 → EditorOnly 클래스 객체 빼기(RecodeBody 안 — World Strip) → 배치 쿠커 →
-    // Cooked 인코딩 → 고친 배치 원소 payload 안 Soft 값 모으기(16.37.3절 B2).
+    // Cooked 인코딩 → 고친 배치 원소 payload 안 Soft 값·Entity 값 모으기(16.37.3절 B2, Entity 값은
+    // 남길 entityLevels 행 — 31-GroupDuplicate.ko.md 16.39.2절 PA1f3c4).
     LevelBodyEncodeResult cooked(allocator);
+    Array<Guid> placementEntities(allocator);
     {
         Array<SoftObjectRef<>> placementSoft(allocator);
         LevelPlacementCookRun run{&context, placementCookers_.View()};
         level_detail::LevelRecodePlacements placements;
         placements.cook = &CookLevelPlacements;
         placements.user = &run;
-        placements.softHooks = context.hooks;
+        placements.hooks = context.hooks;
         placements.softValues = &placementSoft;
+        placements.entityValues = &placementEntities;
         level_detail::LevelRecodeReport report;
         auto recoded = level_detail::RecodeLevelBodyCooked(
             allocator, registry, context.entry->id, editorBytes.Value(),
@@ -513,9 +516,12 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         }
     }
 
-    // 다른 Level 행은 Cooked 본문에 남은 값만 둔다.
+    // 다른 Level 행은 Cooked 본문이나 쿠킹한 배치 payload에 남은 값만 둔다(저장이 다른 Level 값에만
+    // 행을 만들었으므로 같은 Level 판정은 다시 하지 않는다).
+    algo::Sort(placementEntities.View(), &level_entity_order::Less);
     for (LevelEntityLevel& row : editorEntities) {
-        if (level_entity_order::Contains(cooked.crossLevelEntities.View(), row.entity)) {
+        if (level_entity_order::Contains(cooked.crossLevelEntities.View(), row.entity) ||
+            level_entity_order::Contains(placementEntities.View(), row.entity)) {
             if (auto pushed = values.entities.TryPushBack(Move(row)); !pushed) {
                 return LevelCookFail(context, AssetDiagnosticCode::None, pushed.Error());
             }

@@ -339,6 +339,36 @@ void SceneComponent::UpdateOverlaps() noexcept {
     }
 }
 
+bool SceneComponent::IsAttachedTo(ObjectHandle other) const noexcept {
+    // UE USceneComponent::IsAttachedTo(SceneComponent.cpp:2794): 부모 사슬을 올라가며 같은지 본다.
+    // 부착은 순환을 막으므로(AttachTo InvalidArgument) 사슬은 끝난다.
+    if (other.IsNull() || !HasWorld()) {
+        return false;
+    }
+
+    World& world = GetWorld();
+    ObjectHandle ancestor = parent_;
+    while (!ancestor.IsNull()) {
+        if (ancestor == other) {
+            return true;
+        }
+
+        auto next = world.With<SceneComponent>(
+            ancestor, [](SceneComponent& scene) noexcept { return scene.Parent(); });
+        if (!next) {
+            Log::Error(LogWorld,
+                       "Scene component #{Slot} could not walk its attach chain at ancestor "
+                       "#{Ancestor} ({Error}; {Code})",
+                       Handle().slot, ancestor.slot, next.Error(), DiagAttachChainBroken);
+            return false;
+        }
+
+        ancestor = next.Value();
+    }
+
+    return false;
+}
+
 void SceneComponent::UpdateChildOverlaps(World& world) noexcept {
     if (children_.Size() == 0) {
         return;
@@ -375,7 +405,17 @@ void SceneComponent::PropagateTransformUpdated() noexcept {
 
     // Render 상태는 다시 만들지 않는다 — 변환은 OnTransformUpdated가 보낸다(UE
     // UpdateComponentToWorld → MarkRenderTransformDirty, Docs/Design/Renderer 23.7절 RS0b4b).
+    // body가 받을 자세를 기준으로 먼저 적는다(파생 재정의가 base를 부르지 않아도 — PhysicsModule
+    // 11.3.3절).
+    RecordBodyReferencePose();
     OnTransformUpdated();
+    // 구독이 있으면 바뀐 자기를 알린다(UE TransformUpdated.Broadcast — 자손도 각자).
+    if (transformUpdated.IsBound() && HasWorld()) {
+        World& world = GetWorld();
+        transformUpdated.Broadcast({world.Objects(), world.Access(), Handle()},
+                                   WeakObjectRef<SceneComponent>(Handle()));
+    }
+
     if (children_.Size() == 0 || !HasWorld()) {
         return;
     }

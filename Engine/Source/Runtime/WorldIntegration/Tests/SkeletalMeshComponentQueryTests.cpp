@@ -8,12 +8,15 @@
 #include "RagdollTestSupport.h"
 
 #include <Collision/CollisionShape.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <World/Physics/HitResult.h>
 #include <World/Physics/OverlapResult.h>
 #include <World/Physics/QueryParams.h>
 #include <World/Physics/WorldCollision.h>
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/BoxComponent.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/Primitives/ShapeComponent.generated.h>
 #include <World/ScopedMovementUpdate.h>
 
@@ -112,6 +115,22 @@ Result<bool> TraceRagdoll(Ragdoll& rig, ObjectHandle mesh, const Vec3d& delta,
                           Array<HitResult>& hits) noexcept {
     return ComponentTraceAll(*rig.fixture.world, mesh, Vec3d::Zero(), delta, Quatd(), {}, hits);
 }
+
+// ComponentOverlapComponent의 여러 body 놓기 Warning(ComponentOverlapUnsupported) 수다.
+class ComponentOverlapWarnings final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.level == LogLevel::Warning &&
+            StringView(event.message)
+                .Contains("(ComponentOverlapUnsupported)", StringComparison::CaseSensitive)) {
+            ++count;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 count = 0;
+};
 
 } // namespace
 
@@ -526,6 +545,111 @@ TEST(SkeletalQuery_ScopedMovementSweepsFromBodyPose) {
     CHECK(rig.Read(hand).location.y < ContactDistance(FarObstacle));
     CHECK(rig.Read(hand).location.y > ContactDistance(FarObstacle) - BodyRadius);
     CHECK(Near(rig.Read(hand).location.x, HandX));
+}
+
+// PhysicsModule 11.3.8절 9: body 기준 자세는 통지·body 생성 때 기록한 값이라, 범위가 부착 부모에만
+// 열려 부모가 움직여도(자기 통지가 미뤄져 body가 옛 자세), 자기 범위 안에서 body를 다시 만들어도(새
+// body는 지금 자세) body별 sweep이 범위 밖 sweep과 같은 자리에서 막힌다.
+TEST(SkeletalQuery_ScopedBodyReferenceRecorded) {
+    constexpr double Lead = 10.0;
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    World& world = *rig.fixture.world;
+    const ObjectHandle obstacle = SpawnObstacle(rig, Vec3d(HandX, FarObstacle, 0.0));
+    REQUIRE(!obstacle.IsNull());
+
+    // 부착 부모에만 범위를 연다.
+    const ObjectHandle mesh = SpawnQueryRagdoll(rig);
+    REQUIRE(!mesh.IsNull());
+    auto holder = world.SpawnActor<EmptyActor>(SpawnParams{});
+    REQUIRE(holder);
+    auto parent = world.AddComponent<SceneComponent>(holder.Value());
+    REQUIRE(parent);
+    const ObjectHandle parentHandle = parent.Value();
+    REQUIRE(world.With<SceneComponent>(mesh, [parentHandle](SceneComponent& scene) noexcept {
+        return scene.AttachTo(parentHandle, AttachmentRules::KeepWorldTransform());
+    }));
+    {
+        const ScopedMovementUpdate scope(world, parentHandle);
+        REQUIRE(scope.IsDeferringUpdates());
+        REQUIRE(world.With<SceneComponent>(parentHandle, [](SceneComponent& scene) noexcept {
+            return scene.SetRelativeLocation(Vec3d(0.0, Lead, 0.0));
+        }));
+        rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+            CHECK(!component.IsDeferringMovementUpdates());
+            HitResult hit;
+            auto moved = component.MoveComponent(Vec3d(0.0, SweepDistance, 0.0), Quatd(), true,
+                                                 &hit, MoveOptions{});
+            CHECK(moved && moved.Value());
+            CHECK(hit.blockingHit);
+            CHECK(hit.component == obstacle);
+            CHECK(component.WorldLocation().y < ContactDistance(FarObstacle));
+            CHECK(component.WorldLocation().y > ContactDistance(FarObstacle) - BodyRadius);
+        });
+    }
+
+    // 자기 범위 안에서 body를 다시 만든다(앞 메시와 떨어진 높이에서).
+    const ObjectHandle rebuilt = SpawnQueryRagdoll(rig);
+    const ObjectHandle raised = SpawnObstacle(rig, Vec3d(HandX, FarObstacle, QueryHeight));
+    REQUIRE(!rebuilt.IsNull() && !raised.IsNull());
+    REQUIRE(world.With<SceneComponent>(rebuilt, [](SceneComponent& scene) noexcept {
+        return scene.SetWorldLocationAndRotation(Vec3d(0.0, 0.0, QueryHeight), Quatd());
+    }));
+    {
+        const ScopedMovementUpdate scope(world, rebuilt);
+        REQUIRE(scope.IsDeferringUpdates());
+        rig.Inspect(rebuilt, [&](SkeletalMeshComponent& component) noexcept {
+            auto led = component.MoveComponent(Vec3d(0.0, Lead, 0.0), component.WorldQuaternion(),
+                                               false, nullptr, MoveOptions{});
+            CHECK(led && led.Value());
+            CHECK(component.RecreateSystemStateNow(SystemStateKind::Physics));
+            HitResult hit;
+            auto moved = component.MoveComponent(Vec3d(0.0, SweepDistance, 0.0), Quatd(), true,
+                                                 &hit, MoveOptions{});
+            CHECK(moved && moved.Value());
+            CHECK(hit.blockingHit);
+            CHECK(hit.component == raised);
+            CHECK(component.WorldLocation().y < ContactDistance(FarObstacle));
+            CHECK(component.WorldLocation().y > ContactDistance(FarObstacle) - BodyRadius);
+        });
+    }
+}
+
+// PhysicsModule 11.4.4절 3: 받는 쪽 skeletal은 뼈 body마다 재고 하나라도 겹치면 참이다(UE SMP
+// OverlapTestForBodies). 놓는 쪽 skeletal(여러 body)은 Warning ComponentOverlapUnsupported와
+// 거짓이다 (UE ComponentOverlapComponentImpl).
+TEST(SkeletalQuery_ComponentOverlapComponentPerBody) {
+    // 상자(반폭 5)가 hand 구(x 18..22)와 1 cm 겹치는 중심 x와, 1 cm 떨어지는 중심 x다.
+    constexpr double OverlapHandX = HandX + BodyRadius + ObstacleHalf - 1.0;
+    constexpr double ClearHandX = HandX + BodyRadius + ObstacleHalf + 1.0;
+    ComponentOverlapWarnings warnings;
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(warnings));
+    LogInstallScope installed(logs);
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = SpawnQueryRagdoll(rig);
+    const ObjectHandle obstacle = SpawnObstacle(rig, Vec3d(0.0, FarPoseY, 0.0));
+    REQUIRE(!mesh.IsNull() && !obstacle.IsNull());
+
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        CHECK(
+            component.ComponentOverlapComponent(obstacle, Vec3d(OverlapHandX, 0.0, 0.0), Quatd()));
+        CHECK(!component.ComponentOverlapComponent(obstacle, Vec3d(ClearHandX, 0.0, 0.0), Quatd()));
+    });
+    (void)logs.Pump();
+    const uint32 before = warnings.count;
+    auto placedSkeletal = rig.fixture.world->With<PrimitiveComponent>(
+        obstacle, [&](PrimitiveComponent& box) noexcept {
+            return box.ComponentOverlapComponent(mesh, Vec3d(0.0, FarPoseY, 0.0), Quatd());
+        });
+    CHECK(placedSkeletal && !placedSkeletal.Value());
+    (void)logs.Pump();
+    CHECK(warnings.count == before + 1u);
 }
 
 } // namespace rocks::test::skeletal_mesh_component_query_tests_file

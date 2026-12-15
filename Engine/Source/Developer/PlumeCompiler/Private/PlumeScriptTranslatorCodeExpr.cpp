@@ -44,6 +44,16 @@ FrontCodeValue PlumeScriptTranslator::CodeEvaluate(FrontCodeContext& context,
         FrontCodeWork& work = codeWork_.Last();
         const uint32 index = work.node;
         const PlumeCodeNode& node = CodeNode(context, index);
+        if (!work.expanded && CodeIsMapPath(context, index)) {
+            // 맵 경로는 사슬 전체가 값 하나다(뿌리 이름을 따로 계산하지 않는다 — PU4d4c1).
+            static_cast<void>(codeWork_.TryPopBack());
+            if (!codeValues_.TryPushBack(CodeMapRead(context, index))) {
+                outOfMemory_ = true;
+            }
+
+            continue;
+        }
+
         if (!work.expanded && !CodeIsLeaf(node.kind)) {
             // 자식을 왼쪽부터 계산하도록 거꾸로 쌓는다(값 stack에는 왼쪽부터 쌓인다).
             work.expanded = true;
@@ -120,7 +130,7 @@ FrontCodeValue PlumeScriptTranslator::CodeCombine(FrontCodeContext& context, uin
 
 FrontCodeValue PlumeScriptTranslator::CodeName(FrontCodeContext& context,
                                                const PlumeCodeNode& node) noexcept {
-    // 맵 이름 읽기는 PU4d4c다.
+    // 점 없는 이름은 지역·값 핀이다(맵 이름은 점 경로 — CodeMapRead).
     const int32 found = CodeFindVariable(node.text);
     if (found < 0) {
         CodeReport(context, PlumeCompileMessageCode::CodeUnknownName, node);
