@@ -15,6 +15,8 @@
 
 blackboard key에 든 질의 에셋을 돌리는 UE `bUseBBKeyForQueryTemplate`는 들이지 않는다(11.16절 차이 9). Rocks blackboard Object 값은 World 객체 handle이고 World는 에셋 Registry를 모른다. 쓰는 곳이 생기면 World 에셋 접근과 함께 더한다.
 
+UE Blueprint 질의 경로(`UEnvQueryManager::RunEQSQuery`·`UEnvQueryInstanceBlueprintWrapper`)는 이 단계 밖이다 — Sparks 연결 단계가 다룬다.
+
 ### 13.2 `AiDynamicParam`(AI8c1)
 
 ROCKS_STRUCT 값 struct(`Ai/Eqs/AiDynamicParam.h` — UE `FAIDynamicParam`). 선택자가 할당기를 받아 `AiDynamicParam(Allocator&)`다.
@@ -28,6 +30,8 @@ ROCKS_STRUCT 값 struct(`Ai/Eqs/AiDynamicParam.h` — UE `FAIDynamicParam`). 선
 | `blackboardKey`(`BlackboardKeySelector`) | 비어 있음, `noneIsAllowedValue = true` | `BBKey`(`AllowNoneAsValue(true)`) |
 
 - **`ConfigureBlackboardKey() → Result<void>`**(UE `ConfigureBBKey`): filter를 비우고 형식대로 넣는다 — Float·Int는 Float·Int filter 둘, Bool은 Bool filter다. `noneIsAllowedValue`는 참이다. 오류: 할당 실패.
+- **filter는 저장되지 않는다**: `BlackboardKeySelector`의 허용 종류는 실행 값(`ROCKS_NATIVE`)이고 배열 원소는 역직렬화로 만들어져 비어 있다(UE `AllowedTypes`는 저장된다). 그래서 쓰는 쪽이 매번 넣는다 — 준비(13.3절)는 매개변수 사본에 `ConfigureBlackboardKey`를 부른 뒤 key를 풀고, 편집기는 매개변수를 보여 줄 때 부른다(Strata 단계).
+- 편집기가 `allowBlackboardKey`를 끄면 key 이름도 비운다(UE `InvalidateResolvedKey` — Strata 단계). 남은 key 이름은 준비가 Warning한다(13.3절).
 
 ### 13.3 매개변수 요청(AI8c1)
 
@@ -44,7 +48,7 @@ ROCKS_STRUCT 값 struct(`Ai/Eqs/AiDynamicParam.h` — UE `FAIDynamicParam`). 선
 - **만들기** `PrepareEnvQueryRequest(BtBuildContext&, const EnvQueryParametrizedRequest&) → Result<EnvQueryPreparedRequest>`(UE `InitForOwnerAndBlackboard`):
   - `queryTemplate`가 null이면 Warning `{Node} has no EQS query; it fails at run time` 뒤 template 없는 요청이다(UE는 실행 때 `INDEX_NONE` — 원인을 만들 때 남긴다).
   - template은 `BtBuildContext::AcquireEnvQueryTemplate`(13.4절)이다. 만들기 오류는 그 오류다(앞에 원인 로그 — 고장 난 질의 에셋은 트리 만들기 실패).
-  - 매개변수마다 `allowBlackboardKey`이고 key 이름이 있으면 `BtBuildContext::ResolveKeySelector`로 푼다(트리에 blackboard가 없으면 그 Warning 뒤 key 없음 — 값을 쓴다). `allowBlackboardKey`가 거짓인데 key 이름이 있으면 Warning `{Node}: dynamic param {Param} doesn't allow a blackboard key but has one; using its value` 뒤 값을 쓴다(UE `ensureMsgf`). 풀린 key 종류가 형식의 filter 밖이면(Float·Int 매개변수에 Float·Int 아닌 key, Bool에 Bool 아닌 key) Warning `{Node}: dynamic param {Param} can't read {Kind} key {Key}; using its value` 뒤 값을 쓴다.
+  - 매개변수마다 선택자 사본에 `ConfigureBlackboardKey`를 부르고(13.2절 — 저장되지 않은 filter), `allowBlackboardKey`이고 key 이름이 있으면 `BtBuildContext::ResolveKeySelector`로 푼다(트리에 blackboard가 없으면 그 Warning 뒤 key 없음 — 값을 쓴다). `allowBlackboardKey`가 거짓인데 key 이름이 있으면 Warning `{Node}: dynamic param {Param} doesn't allow a blackboard key but has one; using its value` 뒤 값을 쓴다(UE `ensureMsgf`). 풀린 key 종류가 형식의 filter 밖이면(Float·Int 매개변수에 Float·Int 아닌 key, Bool에 Bool 아닌 key) Warning `{Node}: dynamic param {Param} can't read {Kind} key {Key}; using its value` 뒤 값을 쓴다.
   - 오류: 할당 실패, template 만들기 오류.
 - **실행** `Execute(World&, ObjectHandle querier, const BlackboardComponent*, EnvQueryFinishedDelegate) const → int32`(UE `Execute`): template이 없으면 `EnvQueryInvalidId`다(만들 때 Warning을 남겼다). `EnvQueryRequest`를 만들고 매개변수마다 값을 넣은 뒤 `EnvQueryRequest::Execute(world, runMode, finished)`다(UE `SetDynamicParam`).
   - key가 있으면 blackboard 값을 읽는다. key 종류대로 읽어 매개변수 형식으로 바꾼다 — Float 매개변수는 Float key 그대로·Int key는 float로, Int 매개변수는 Int key 그대로·Float key는 0쪽 버림(AID68), Bool은 Bool key다. UE는 매개변수 형식의 key로만 읽어 Int key를 받은 Float 매개변수가 0이다(차이 1).
@@ -63,9 +67,11 @@ behavior tree template 묶음은 World 밖에서 만든다(3.6절). 노드가 �
 
 `CollectEnvQueryParams(ObjectRegistry& assets, const ObjectAccessContext& access, ObjectHandle query, Array<AiDynamicParam>& params) → Result<void>`(`Ai/Eqs/EnvQueryParamCollect.h` — UE `UEnvQuery::CollectQueryParams`). 편집기가 노드의 `queryTemplate`을 바꿀 때 `queryConfig`를 맞춘다(Strata 단계가 부른다). 에셋 범위에서 부른다.
 
-- option마다 생성기와 시험(null은 건너뛴다)의 리플렉션 필드를 돈다(UE `FEQSParamsExporter::AddNamedValuesFromObject`).
+- `query`가 null이면 `params`를 비운다(UE `QueryConfig.Reset()`).
+- option마다 생성기와 시험(null 시험은 건너뛴다)의 리플렉션 필드를 돈다(UE `FEQSParamsExporter::AddNamedValuesFromObject`). 생성기가 null인 option은 시험까지 통째로 건너뛴다(UE `continue`). 필드는 기반 클래스 필드를 포함한다(UE `PropertyLink` — `EnvQueryTest`의 `floatValueMin` 등). 노드의 최상위 필드만 보고 struct 안 struct는 들어가지 않는다(UE와 같다).
   - 형식이 `AiDataProviderIntValue`·`AiDataProviderFloatValue`·`AiDataProviderBoolValue`인 struct 필드: `binding` 형식이 `AiDataProviderQueryParams`이거나 그 파생(Random 포함 — UE `Cast`)이고 `paramName`이 None이 아니면 그 이름이 필요하다.
   - 원소가 `EnvQueryNode` 파생인 `ObjectRefArray` 필드(Composite 생성기의 자식)는 그 원소마다 같은 일을 한다(재귀).
+- 같은 이름을 노드 둘이 다른 형식으로 요구하면 처음 요구한 형식이 기준이다(뒤 것은 이름만 필요로 센다 — UE `HasNamedValue`).
 - 필요한 이름이 `params`에 없으면 끝에 더한다 — 형식은 값 struct 종류, 값은 `defaultValue`(Int는 float 값 그대로, Bool은 참 1·거짓 −1 — UE), 그 뒤 `ConfigureBlackboardKey`. UE는 Int 기본값의 bit를 float로 읽는다(차이 2).
 - 이미 있는 이름은 값·key를 그대로 둔다(편집한 값 보존 — UE). 형식이 바뀌었으면 형식을 고치고 값을 새 기본값으로, key를 비운 뒤 `ConfigureBlackboardKey`다(UE는 옛 형식을 둔다 — 차이 3).
 - 필요하지 않은 이름은 뺀다(UE). 순서는 남은 것의 원래 순서 뒤에 새 이름의 발견 순서다.
@@ -73,7 +79,9 @@ behavior tree template 묶음은 World 밖에서 만든다(3.6절). 노드가 �
 
 ### 13.6 질의 요청 id(AI8c1)
 
-behavior tree task는 질의 끝을 AI 메시지 `QueryFinished`로 기다린다(4.10절). UE는 질의 id를 그대로 `FAIRequestID`로 쓰는데 첫 질의 id 0이 와일드카드(`AnyRequestID`)와 겹쳐, 병렬 가지의 두 질의 task가 서로의 끝을 받는다. Rocks는 `EqsQueryRequestId(int32 queryId) → AiRequestId`(`AiRequestId::FromValue(queryId + 1)`, 무효 id는 `AiRequestId::Invalid()` — `Ai/Eqs/EnvQueryTypes.h`)로 바꿔 보내고 기다린다(차이 4).
+behavior tree task는 질의 끝을 AI 메시지 `QueryFinished`로 기다린다(4.10절). UE는 질의 id를 그대로 `FAIRequestID`로 쓰는데 첫 질의 id 0이 와일드카드(`AnyRequestID`)와 겹쳐, 병렬 가지의 두 질의 task가 서로의 끝을 받는다. Rocks는 `EqsQueryRequestId(int32 queryId) → AiRequestId`(`AiRequestId::FromValue(static_cast<uint32>(queryId) + 1)` — uint32로 더해 넘치지 않는다, 음수 id는 `AiRequestId::Invalid()` — `Ai/Eqs/EnvQueryTypes.h`)로 바꿔 보내고 기다린다(차이 4).
+
+manager 질의 id는 0부터 `NumericLimits<int32>::Max()`까지 주고 그 다음은 0으로 돌아간다(AI8a `nextQueryId_++`의 int32 넘침을 이 단계에서 고친다 — 돌아간 id가 아직 도는 질의와 겹칠 수는 없다고 본다: 2³¹개 질의 동안 끝나지 않는 질의는 없다).
 
 ### 13.7 `BtServiceRunEqs`(AI8c2)
 
@@ -88,13 +96,13 @@ behavior tree task는 질의 끝을 AI 메시지 `QueryFinished`로 기다린다
 - `AiSettings::clearBlackboardEntryOnBtEqsFail`는 편집기가 새 노드를 만들 때 이 필드의 처음 값으로 넣는다(Strata 단계 — UE는 CDO 생성자가 설정을 읽는다). 실행은 필드 값만 본다.
 - **탐색 시작 tick 금지**: 요청이 비동기라 노드가 relevant여야 결과를 받는다(UE `bCanTickOnSearchStartBeExposed = false`). `BtService`에 가상 `CanTickOnSearchStart() → bool`(기본 참)을 두고 이 노드는 거짓이다. template 만들기가 `callTickOnSearchStart`가 참인데 거짓인 노드를 만나면 Warning `{Node} can't tick on search start; ignoring it` 뒤 끈다.
 
-실행 노드 `BtRuntimeRunEqsService`(Private): instance memory `{int32 requestId = EnvQueryInvalidId}`, `OnCeaseRelevant` 알림을 쓴다(UE `bNotifyBecomeRelevant = false`·`bNotifyCeaseRelevant = true`).
+실행 노드 `BtRuntimeRunEqsService`(Private): instance memory `{int32 requestId = EnvQueryInvalidId}`, `OnCeaseRelevant` 알림을 쓴다(UE `bNotifyBecomeRelevant = false`·`bNotifyCeaseRelevant = true`). tick 간격 memory는 기반 service의 special memory(`BtTickIntervalMemory`)에 따로 있다(UE `FBTEQSServiceMemory`는 `FBTAuxiliaryMemory`를 상속한다).
 - **querier**(UE): owner component의 owner가 Controller면 그 Pawn, 아니면 owner다. 없으면(Pawn 없음) 질의하지 않는다.
 - **`TickNode`**: querier가 있고 `requestId`가 무효면(앞 질의가 끝났으면) `Execute(world, querier, blackboard, 완료)`의 id를 둔다. 그 뒤 기반 `TickNode`(다음 간격)다.
-- **완료**(UE `OnQueryFinished`): delegate는 (owner component handle, 실행 노드)를 담는다. UE는 결과 주인 Pawn의 Controller에서 component를 찾는다(Pawn을 다른 Controller가 가지면 엉뚱한 트리다 — 차이 5).
+- **완료**(UE `OnQueryFinished`): delegate는 `World*`, owner component handle, 실행 노드, 그 노드를 든 묶음의 `SharedPtr<const BehaviorTreeTemplateSet>`(질의를 시작한 instance의 `BtInstanceId::templates` — 실행 노드 포인터가 delegate보다 먼저 사라지지 않는다)을 담는다. UE는 결과 주인 Pawn의 Controller에서 component를 찾는다(Pawn을 다른 Controller가 가지면 엉뚱한 트리다 — 차이 5).
   - Aborted면 아무것도 하지 않는다(UE).
   - component가 죽었으면 할 일 없음이다(component와 함께 트리가 끝났다).
-  - 노드를 담은 instance memory가 없거나 `requestId`가 결과 id와 다르면 Error `{Node} got a finished query #{Query} while it isn't waiting for it` 뒤 끝이다(UE `ensureMsgf`).
+  - memory는 노드를 담은 instance들(같은 트리를 재귀로 돌리면 둘 이상) 가운데 `requestId`가 결과 id와 같은 것이다. UE는 template이 같은 첫 instance만 봐 둘째 instance의 id가 풀리지 않는다(차이 10). 없으면 Error `{Node} got a finished query #{Query} while it isn't waiting for it` 뒤 끝이다(UE `ensureMsgf`).
   - 성공이고 item이 하나 이상이면 결과 item 형식의 `StoreInBlackboard(world, blackboard, key, 0번 item raw)`다. 거짓이면 Warning `Failed to store query result! item:{Item} key:{KeyKind}`(UE)다. 실패면 `updateBlackboardOnFail`일 때 key를 지운다(`ClearValue`). blackboard가 없으면 Warning `{Node}: no blackboard to store query result`다(UE `check`).
   - 끝에 `requestId`를 무효로 한다.
 - **`OnCeaseRelevant`**: `requestId`가 유효하면 World `EnvQueryManager::AbortQuery`(완료가 Aborted로 바로 불리고 무시된다) 뒤 무효로 한다. manager가 없으면 무효로만 한다. 그 뒤 기반.
@@ -122,9 +130,14 @@ UE 에셋에 남은 `bUseBBKey`(쓰지 않는 필드)와 item 형식 `AddBlackbo
 - `SetQueryTemplate(SharedPtr<const EnvQueryTemplate>)`, `SetNotificationDelegate(EnvQueryFinishedDelegate)`(UE), `QueryResult() → const SharedPtr<EnvQueryResult>&`(UE `QueryResult` 필드 — 끝나기 전 null).
 - **`Activate`**: template·controller의 Pawn이 있으면 기반 뒤 run mode SingleResult로 질의를 시작한다(querier는 Pawn, blackboard는 controller의 것 — 없어도 된다). 없거나 질의 id가 무효면 Warning `AiTaskRunEqs can't run: {Reason}` 뒤 `EndTask`다. UE는 blackboard까지 요구하고 조건이 맞지 않으면 아무것도 하지 않아 task가 끝나지 않는다(차이 6).
 - **완료**(UE `OnEQSRequestFinished`): delegate는 task의 약한 참조를 담는다. task가 끝나지 않았으면 결과를 두고 알림 delegate를 부른 뒤 `EndTask`다.
-- **`OnDestroy`**: 질의가 끝나지 않았으면 `AbortQuery`다(UE는 질의를 끝까지 돌린다 — 차이 7). 완료는 끝난 task라 무시된다.
+- **`OnDestroy`**: 질의가 끝나지 않았으면 중단한다(UE는 질의를 끝까지 돌린다 — 차이 7). `AbortQuery`는 완료를 동기로 부르므로 순서가 정해져 있다 — 질의 id와 World를 지역 사본으로 두고 멤버 id를 무효로 한 뒤 기반 `OnDestroy`(task가 Finished가 된다)를 부르고, 그 뒤 지역 사본으로 `AbortQuery`다(기반 뒤에는 `this`를 쓰지 않는다 — 마지막 강한 참조가 놓였을 수 있다). 완료는 약한 참조가 죽었거나 끝난 task를 보고 무시한다(알림 0번).
 
-### 13.10 결정
+### 13.10 주의
+
+- 질의를 delegate 없이 지우면(`RemoveAllQueriesByQuerier(querier, false)`·`SilentlyRemoveAllQueriesByQuerier`) 기다리던 service의 `requestId`는 유효로 남아 다시 질의하지 않고 task는 끝나지 않는다. 엔진은 이 둘을 behavior tree querier에 부르지 않는다(UE도 부르는 곳이 없다). 게임이 부르면 그 트리를 다시 시작해야 한다.
+- manager 정리(`Deinitialize`)는 남은 질의를 Failed로 delegate를 부른다(11.9절) — component가 살아 있으면 service·task는 실패로 처리하고(task는 메시지로 Failed), 죽었으면 할 일 없음이다.
+
+### 13.11 결정
 
 | 번호 | 결정 | 이유 |
 |---|---|---|
@@ -132,7 +145,7 @@ UE 에셋에 남은 `bUseBBKey`(쓰지 않는 필드)와 item 형식 `AddBlackbo
 | AID80 | 질의 완료 delegate는 owner component handle과 실행 노드를 담는다(AI task는 약한 참조) | Rocks 실행 노드는 공유 불변이라 `this` delegate로 component를 알 수 없다. 주인 Pawn에서 거꾸로 찾는 UE 방식은 Controller가 바뀌면 틀린다 |
 | AID81 | 질의 id를 AI 요청 id로 바꿀 때 1을 더한다 | 질의 id 0이 와일드카드 요청 id와 겹친다(13.6절) |
 
-### 13.11 UE와 다른 점
+### 13.12 UE와 다른 점
 
 | 번호 | UE | Rocks | 이유 |
 |---|---|---|---|
@@ -145,8 +158,9 @@ UE 에셋에 남은 `bUseBBKey`(쓰지 않는 필드)와 item 형식 `AddBlackbo
 | 7 | 파괴된 AI task의 질의를 끝까지 돌림 | 중단 | 쓸 곳 없는 일을 하지 않는다 |
 | 8 | 매개변수 설정 오류는 `check`·`ensure`, 질의 없음은 실행 때 조용히 실패 | 만들 때·실행 때 Warning 뒤 값 | 원인을 남긴다 |
 | 9 | blackboard key의 질의 에셋(`bUseBBKeyForQueryTemplate`) | 들이지 않음 | 13.1절 |
+| 10 | service 완료는 template이 같은 첫 instance의 memory를 봄 | 노드를 담은 instance 가운데 id가 같은 memory | 재귀 하위 트리에서 둘째 instance가 멈춘다(AID78) |
 
-### 13.12 시험
+### 13.13 시험
 
 `Ai/Tests/EqsRequestTests.cpp`(AI8c1)·`Ai/Tests/EqsBehaviorTreeTests.cpp`(AI8c2). 질의는 AI8a 시험 질의(내비 없는 생성기)로 돌리고 manager `Tick`을 직접 부른다(시간 조각 끔 — 결정적).
 
@@ -154,10 +168,12 @@ UE 에셋에 남은 `bUseBBKey`(쓰지 않는 필드)와 item 형식 `AddBlackbo
   - `ConfigureBlackboardKey` 형식마다 filter.
   - 준비·실행: 정적 값, Float·Int·Bool key 읽기, Int key의 Float 매개변수·Float key의 Int 매개변수 변환, key 허용 거짓인데 key 있음 Warning, 형식 밖 key Warning, blackboard null Warning, 질의 없음 Warning 뒤 무효 id.
   - 묶음 template: 같은 질의를 쓰는 노드 둘이 template 하나, 고장 난 질의 에셋은 트리 만들기 실패(원인 로그).
-  - `CollectEnvQueryParams`: 생성기 QueryParams·시험 Random binding·Composite 자식·같은 이름은 처음 것·Int 기본값·Bool ±1·편집한 값 보존·형식 바뀜·필요 없는 이름 빼기·순서.
-  - `EqsQueryRequestId`: 0 → 1, 무효 → Invalid.
+  - `CollectEnvQueryParams`: 생성기 QueryParams·시험 Random binding·Composite 자식·같은 이름은 처음 것(형식 포함)·Int 기본값·Bool ±1·편집한 값 보존·형식 바뀜·필요 없는 이름 빼기·순서, null 질의는 비움, 생성기 null option의 시험은 건너뜀, 시험 기반 클래스 필드.
+  - 저장·다시 읽기 뒤 filter가 빈 매개변수도 준비가 형식대로 filter를 넣어 key를 푼다.
+  - manager 질의 id가 최댓값 뒤 0으로 돈다.
+  - `EqsQueryRequestId`: 0 → 1, 최댓값 → 2³¹, 무효 → Invalid.
   - item 형식 `StoreInBlackboard`: Point → Vector key, Actor → Object key·Vector key, 맞지 않는 key 거짓.
 - AI8c2:
-  - service: 주기 질의가 Actor·Vector를 key에 저장, 끝나기 전 새 질의 없음, 실패 때 `updateBlackboardOnFail` 참이면 지움·거짓이면 둠, 저장 실패 Warning, relevant가 끝나면 질의 중단(key 그대로), 탐색 시작 tick Warning 뒤 끔, querier는 Pawn.
-  - task: 성공 저장 뒤 Succeeded, 실패 Failed(key 지움), 질의 없음 Failed, 중단 Aborted와 질의 중단, 병렬 가지 두 질의 task가 각자 끝을 받음(첫 질의 id 0), 다른 Controller가 Pawn을 가져도 시작한 트리에 결과.
-  - AI task: 결과·알림 뒤 끝남, Pawn 없음 Warning 뒤 끝남, blackboard 없이 실행, 파괴하면 질의 중단.
+  - service: 주기 질의가 Actor·Vector를 key에 저장, 끝나기 전 새 질의 없음, 실패 때 `updateBlackboardOnFail` 참이면 지움·거짓이면 둠, 저장 실패 Warning, relevant가 끝나면 질의 중단(key 그대로 — Aborted 완료는 무시되고 id는 `OnCeaseRelevant`가 푼다), 탐색 시작 tick Warning 뒤 끔, querier는 Pawn, 질의 중 querier Pawn 파괴(OwnerLost — 실패로 id를 풀고 다음 tick에 다시 질의), StopTree(Forced)에서 service·task 질의 중단과 `CleanupMemory` Error 0번, manager 정리 때 기다리던 질의(component 살아 있음·죽음), 같은 트리를 재귀로 돌린 두 instance가 각자 결과를 받음.
+  - task: 성공 저장 뒤 Succeeded, 실패 Failed(key 지움), 질의 없음 Failed, 중단 Aborted와 질의 중단, 병렬 가지 두 질의 task가 각자 끝을 받음(첫 질의 id 0), 다른 Controller가 Pawn을 가져도 시작한 트리에 결과, 완료 메시지가 대기열에 있는 동안 중단, 저장한 key를 관찰하는 decorator의 다시 실행 요청과 메시지 처리 순서.
+  - AI task: 결과·알림 뒤 끝남, Pawn 없음 Warning 뒤 끝남, blackboard 없이 실행, 파괴하면 질의 중단(알림 0번·Error 0번), `RunEqs` InvalidArgument(query null, AiController 아님).
