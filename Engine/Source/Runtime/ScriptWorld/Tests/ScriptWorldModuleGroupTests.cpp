@@ -34,8 +34,7 @@ constexpr StringView SchemaText =
 
 // A는 B의 클래스를 기반으로, B의 enum을 struct 멤버로 쓴다(타입 의존 A → B). B는 A의 함수만
 // 부른다(함수 import는 서로 — 순환 묶음). Hero의 Level은 Bump(1) = 11(B의 Awake), Trace는
-// Twice(11) + P.Count = 23(A의 Enable)이다. 다른 모듈 Sparks 필드 접근은 아직 없으므로 A는 Level을
-// 읽지 않는다.
+// Twice(11) + P.Count = 23(A의 Enable)이다.
 constexpr StringView ProgramA = R"(import B;
 
 struct Pair {
@@ -77,8 +76,8 @@ fn Twice(value: int): int {
 }
 )";
 
-// A가 B 클래스의 필드(Level)를 읽는다: 다른 모듈 Sparks 클래스 필드는 아직 묶을 수 없어 링크가
-// 원인 문장과 함께 거부한다(엔진 필드 ID 누락과 구별).
+// A가 상속한 B 클래스의 필드(Level)를 읽는다(다른 모듈 Sparks 필드 — 34장 32.92절 EI6e4): 순환
+// 묶음을 한 번에 링크한 뒤 LinkImports가 푼다. Trace는 Twice(Level 11) + 1 = 23이다.
 constexpr StringView ProgramAReads = R"(import B;
 
 struct Pair {
@@ -492,22 +491,31 @@ TEST(ScriptWorld_ModuleGroupTypeCycle) {
     CHECK(logs.Warnings() == 0);
 }
 
-// 다른 모듈 Sparks 클래스 필드 읽기는 아직 묶을 수 없다: 링크가 원인 문장으로 거부하고 아무것도
-// 더하지 않는다(34장 32.92절 EI6e1 발견 — VM 링크는 host 거부를 자기 오류 하나로 돌려준다).
+// 다른 모듈 Sparks 클래스 필드(A의 Hero가 상속한 B의 Level)를 읽는다: 순환 묶음은 목록 순서와
+// 상관없이 묶음 전체를 링크한 뒤 LinkImports가 B 클래스 필드로 풀고(host 묶기 없음 — 34장 32.92절
+// EI6e4 e4-D1), Hero의 Enable이 그 값을 쓴다.
 TEST(ScriptWorld_ModuleGroupForeignField) {
     Logs logs;
-    Fixture fixture;
-    REQUIRE(fixture.prepared);
-    REQUIRE(fixture.Open(1));
-    const sparks::BytecodeModule* group[2] = {};
-    fixture.Group(fixture.reads, group);
-    CHECK(!fixture.session.AddModules(Span<const sparks::BytecodeModule* const>(group, 2),
-                                      fixture.reason));
-    CHECK(fixture.reason.View().Contains("'B:Base.Level'"));
-    CHECK(fixture.reason.View().Contains(
-        "fields of a Sparks class in another module cannot be used yet"));
-    CHECK(fixture.session.ModuleCount() == 0);
-    CHECK(fixture.session.Runtime()->ModuleCount() == 0);
+    constexpr uint32 Orders = 2; // 목록 A, B와 B, A
+    for (uint32 order = 0; order < Orders; ++order) {
+        const bool reversed = order == 1;
+        Fixture fixture;
+        REQUIRE(fixture.prepared);
+        REQUIRE(fixture.Open(1));
+        const sparks::BytecodeModule* group[2] = {};
+        fixture.Group(fixture.reads, group);
+        if (reversed) {
+            const sparks::BytecodeModule* first = group[0];
+            group[0] = group[1];
+            group[1] = first;
+        }
+
+        REQUIRE(fixture.Add(fixture.session, group, 2));
+        CHECK(fixture.session.ModuleCount() == 2);
+        CHECK(fixture.HeroRuns());
+    }
+
+    CHECK(logs.Warnings() == 0);
 }
 
 // 묶음 뒤 모듈(A — 먼저 등록한 B 다음)의 등록이 실패하면 B의 등록도 되돌린다: 클래스 수·

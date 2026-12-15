@@ -47,8 +47,9 @@ struct PlumeScriptCompileRequest {
     Span<const PlumeScriptAttribute> attributes;
     // 다듬기가 버린 입자 속성이다(06.12.11 PU4e2b — attributes에 없다). 갱신 단계 읽기(데이터셋
     // 입력·Previous 원본·Initial 열)는 타입 0 값이고, 쓰기·수식 커밋은 쓴 속성에 넣지 않는다.
-    // 생성 단계 읽기는 그대로다(쓴 값·기본값).
-    Span<const Name> discardedAttributes;
+    // 생성 단계 읽기는 그대로다(쓴 값·기본값). 타입은 코드 노드 맵 이름의 타입 근원이다(코드가
+    // 버린 속성을 읽어도 이름을 안다 — 다듬지 않은 컴파일과 같은 근원).
+    Span<const PlumeScriptAttribute> discardedAttributes;
     Span<const PlumeStaticValue> staticValues;
     // Plume.Call이 부르는 스크립트 문서를 찾는다(6.12.7절). null이면 호출은 ScriptNotFound다.
     const PlumeScriptResolver* scripts = nullptr;
