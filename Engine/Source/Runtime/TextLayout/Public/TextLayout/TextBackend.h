@@ -34,7 +34,9 @@ struct FontFaceDesc {
     // backend는 보지 않는다.
     FontDistanceFieldSettings distanceField = {};
 
-    // 모든 값이 같으면(data는 같은 FontFaceData) 같은 face다 — 조합 글꼴이 face를 함께 쓴다.
+    // 모든 값이 같으면 같은 face다 — 조합 글꼴이 face를 함께 쓴다. data는 포인터로 비교하므로 같은
+    // 파일을 따로 읽은 FontFaceData 둘은 공유되지 않는다: 공유하려면 같은 data 객체를 넘긴다(UE
+    // FFontData ==는 파일 이름으로 비교한다 — 글꼴 에셋(FT3)이 파일마다 data 하나를 둔다).
     friend bool operator==(const FontFaceDesc&, const FontFaceDesc&) noexcept = default;
 };
 

@@ -17,8 +17,10 @@ inline constexpr usize PixelRgbaBytes = 4;
 struct PixelDifference {
     // 다른 화소 수다.
     uint64 differentPixels = 0;
-    // 모든 화소에서 가장 큰 채널 차이다(tolerance 이하 화소 포함).
-    uint8 maxChannelDifference = 0;
+    // 모든 화소에서 가장 큰 색(RGB) 채널 차이와 알파 차이다(tolerance 이하 화소 포함 — 반투명
+    // 겹침의 혼합 차이를 색과 알파로 나눠 본다, 49.4절 UO3c 측정).
+    uint8 maxColorDifference = 0;
+    uint8 maxAlphaDifference = 0;
     // 처음(행 우선) 다른 화소다(differentPixels가 0이면 뜻이 없다).
     uint32 firstX = 0;
     uint32 firstY = 0;
