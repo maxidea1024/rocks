@@ -6,6 +6,7 @@
 #include <Gameplay/Ai/PathFollowingComponent.generated.h>
 #include <Gameplay/GameplayTypes.h>
 #include <Object/Interface.h>
+#include <Platform/Fatal.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/ComponentValueChecks.h>
@@ -136,10 +137,9 @@ CrowdFollowingComponent::CrowdFollowingComponent(Allocator& allocator) noexcept
 CrowdFollowingComponent::~CrowdFollowingComponent() noexcept {
     // 등록은 OnUnregister·Cleanup이 풀었어야 한다(소멸자는 World를 부르지 않는다 — Component 계약).
     if (IsCrowdRegistered()) {
-        Log::Error(LogGameplay,
-                   "CrowdFollowingComponent destroyed while crowd agent {Id} is still registered; "
-                   "the crowd keeps a dangling agent",
-                   crowdAgentId_);
+        // 다음 crowd Tick이 풀린 주소의 hook을 부르게 된다(계약 위반).
+        platform::Fatal("CrowdFollowingComponent destroyed while its crowd agent is still "
+                        "registered; OnUnregister or Cleanup must unregister it first");
     }
 }
 
@@ -735,14 +735,10 @@ void CrowdFollowingComponent::OnCrowdRejected() noexcept {
     // crowd가 받지 못했다(원인 Warning은 crowd가 남겼다) — 실효 Disabled. 진행 중 이동은 끝낸다:
     // crowd 질의 경로는 string pulling을 생략해 점이 시작·끝 둘뿐이라 부모 경로 추종으로 넘기면
     // 통로를 무시하고 직선으로 걷는다(42.20절 H-1 — UE에는 거부가 없다).
+    // 끝내기(게임 hook)는 crowd Tick 밖 — 다음 경로 추종 Tick에서 한다(42.20절 L-b).
     crowdRejected_ = true;
     if (Status() != PathFollowingStatus::Idle && !IsCrowdHookIgnored()) {
-        Log::Warning(LogGameplay,
-                     "CrowdFollowingComponent #{Slot} was rejected by the navigation crowd; the "
-                     "move is aborted",
-                     Handle().slot);
-        OnPathFinished(PathFollowingResult::FromCode(PathFollowingResultCode::Aborted,
-                                                     PathFollowingResultFlags::InvalidPath));
+        rejectedMovePending_ = true;
     }
 }
 
@@ -868,6 +864,7 @@ void CrowdFollowingComponent::OnPathUpdated() noexcept {
 void CrowdFollowingComponent::Reset() noexcept {
     // UE Reset(CFC:566).
     PathFollowingComponent::Reset();
+    rejectedMovePending_ = false;
     pathStartIndex_ = 0;
     lastPathPolyIndex_ = 0;
     finalPathPart_ = false;
@@ -1053,6 +1050,17 @@ void CrowdFollowingComponent::SetMoveSegment(int64 start) noexcept {
 
 void CrowdFollowingComponent::UpdatePathSegment() noexcept {
     // UE UpdatePathSegment(CFC:923). 다시 찾기 대기 중이면 옛 조각을 계속 따른다.
+    if (rejectedMovePending_) {
+        rejectedMovePending_ = false;
+        Log::Warning(LogGameplay,
+                     "CrowdFollowingComponent #{Slot} was rejected by the navigation crowd; the "
+                     "move is aborted",
+                     Handle().slot);
+        OnPathFinished(PathFollowingResult::FromCode(PathFollowingResultCode::Aborted,
+                                                     PathFollowingResultFlags::InvalidPath));
+        return;
+    }
+
     if (!IsCrowdSimulationEnabled()) {
         PathFollowingComponent::UpdatePathSegment();
         return;

@@ -23,6 +23,12 @@ constexpr StringView OutputLockName = ".lock";
 // 관리 출력 모듈 이름에 넣는 파일 hash hex 글자 수(128 bit)다.
 constexpr usize ModuleNameHashDigits = 32;
 
+// 바로 앞 프로그램 목록으로 읽는 파일 크기 상한(16 MiB)이다. 넘으면 읽지 못한 목록으로 본다(깨진 큰
+// 파일이 할당 실패로 매번 커밋을 막지 않게).
+constexpr uint64 MaxPreviousProgramBytes = 16ull * 1024 * 1024;
+
+constexpr StringView PreviousProgramProblem = "cannot read the previous program";
+
 // 출력 폴더 아래 `.sparkc`를 모으는 열거 상태다(목록 밖 파일 지우기).
 struct StaleScan {
     Allocator* allocator = nullptr;
@@ -98,30 +104,26 @@ bool CollectStale(const platform::DirectoryEntry& entry, void* raw) noexcept {
 }
 
 // 바로 앞 프로그램 목록의 모듈 파일 이름을 names에 더한다. 목록이 없으면 아무것도 더하지 않는다.
-// 읽지 못하거나 형식이 다르면 표준 오류에 한 줄로 알리고 더하지 않는다(그 세대 파일은 지워질 수
-// 있다). 실패: 할당·출력 실패.
-Result<void> ReadPreviousNames(CommandContext& context, Array<String>& names) noexcept {
+// 읽지 못하거나(크기 상한 초과 포함) 형식이 다르면(`format`이 1이 아니거나 `modules` 배열이 없음)
+// 표준 오류에 한 줄로 알리고 더하지 않는다(그 세대 파일은 지워질 수 있다). 값은 종료 코드다(할당·
+// 출력 실패면 ExitError).
+int32 ReadPreviousNames(CommandContext& context, Array<String>& names) noexcept {
     const StringView target = context.arguments.program;
     platform::File file;
     const platform::FileStatus opened = file.Open(context.files, target.Data(), target.ByteCount(),
                                                   platform::FileOpenMode::ReadExisting);
     if (!opened) {
-        if (opened.code == platform::FileCode::NotFound) {
-            return Result<void>::Success();
-        }
-
-        return ReportProblem(context, target, "cannot read the previous program", ExitSuccess) ==
-                       ExitError
-                   ? Result<void>::Failure(ErrorCode::OutOfMemory)
-                   : Result<void>::Success();
+        return opened.code == platform::FileCode::NotFound
+                   ? ExitSuccess
+                   : ReportProblem(context, target, PreviousProgramProblem, ExitSuccess);
     }
 
     uint64 size = 0;
     Array<char> text(context.allocator);
-    bool read = static_cast<bool>(file.Size(size));
+    bool read = static_cast<bool>(file.Size(size)) && size <= MaxPreviousProgramBytes;
     if (read && !text.TryResize(static_cast<usize>(size))) {
         (void)file.Close();
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+        return ExitError;
     }
 
     read = read && (size == 0 || file.ReadExact(text.Data(), text.Size()).status);
@@ -130,16 +132,21 @@ Result<void> ReadPreviousNames(CommandContext& context, Array<String>& names) no
     const JsonError parsed =
         read ? document.Parse(StringView(text.Data(), text.Size())) : JsonError{};
     if (parsed.code == JsonErrorCode::OutOfMemory) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+        return ExitError;
     }
 
-    const JsonValue modules =
-        read && parsed.Succeeded() ? document.Root().Find("modules") : JsonValue();
-    if (!modules.IsArray()) {
-        return ReportProblem(context, target, "cannot read the previous program", ExitSuccess) ==
-                       ExitError
-                   ? Result<void>::Failure(ErrorCode::OutOfMemory)
-                   : Result<void>::Success();
+    bool known = read && parsed.Succeeded() && document.Root().IsObject();
+    JsonValue modules;
+    if (known) {
+        const JsonValue format = document.Root().Find("format");
+        auto value = format.IsNumber() ? format.TryGetInt64()
+                                       : Result<int64>::Failure(ErrorCode::InvalidArgument);
+        modules = document.Root().Find("modules");
+        known = value && value.Value() == ProgramListFormat && modules.IsArray();
+    }
+
+    if (!known) {
+        return ReportProblem(context, target, PreviousProgramProblem, ExitSuccess);
     }
 
     for (usize at = 0; at < modules.Size(); ++at) {
@@ -150,21 +157,48 @@ Result<void> ReadPreviousNames(CommandContext& context, Array<String>& names) no
 
         String name(context.allocator);
         if (!name.TryAssign(LastSegment(item.GetString())) || !names.TryPushBack(Move(name))) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
+            return ExitError;
         }
     }
 
-    return Result<void>::Success();
+    return ExitSuccess;
 }
 
-// 새 목록과 바로 앞 목록 어디에도 없는 `.sparkc`를 지운다(파일 이름 비교). 지우지 못한 파일은
-// 표준 오류에 한 줄로 알리고 계속한다. 값은 지운 수, 실패는 할당·출력 실패다.
-Result<uint32> RemoveStale(CommandContext& context, Span<const ProgramModule> modules,
-                           Array<String>& kept) noexcept {
+// 지운 모듈 파일(path)의 폴더부터 `--out` 바로 아래까지 비게 된 폴더를 지운다. 비어 있지 않거나
+// 이미 없으면 멈춘다. 그 밖 실패는 표준 오류에 한 줄로 알리고 멈춘다. 값은 종료 코드다(할당·출력
+// 실패면 ExitError).
+int32 RemoveEmptyFolders(CommandContext& context, StringView path) noexcept {
+    const usize outBytes = context.arguments.out.ByteCount();
+    auto folder = Path::Parent(path);
+    while (folder && folder.Value().ByteCount() > outBytes) {
+        const StringView view = folder.Value();
+        const platform::FileStatus deleted =
+            context.files.DeleteDirectory(view.Data(), view.ByteCount());
+        if (!deleted) {
+            if (deleted.code == platform::FileCode::DirectoryNotEmpty ||
+                deleted.code == platform::FileCode::NotFound) {
+                return ExitSuccess;
+            }
+
+            return ReportProblem(context, view, "cannot remove the empty folder", ExitSuccess);
+        }
+
+        folder = Path::Parent(view);
+    }
+
+    return ExitSuccess;
+}
+
+// 새 목록과 바로 앞 목록 어디에도 없는 `.sparkc`를 지우고(파일 이름 비교) 비게 된 폴더도 지운다.
+// 지우지 못한 파일·폴더는 표준 오류에 한 줄로 알리고 계속한다. removed는 지운 모듈 수, 값은 종료
+// 코드다(할당·출력 실패면 ExitError).
+int32 RemoveStale(CommandContext& context, Span<const ProgramModule> modules, Array<String>& kept,
+                  uint32& removed) noexcept {
+    removed = 0;
     for (const ProgramModule& module : modules) {
         String name(context.allocator);
         if (!name.TryAssign(LastSegment(module.file.View())) || !kept.TryPushBack(Move(name))) {
-            return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+            return ExitError;
         }
     }
 
@@ -175,24 +209,30 @@ Result<uint32> RemoveStale(CommandContext& context, Span<const ProgramModule> mo
     scan.kept = kept.View();
     scan.stale = &stale;
     if (!ScanStale(scan, context.arguments.out)) {
-        return Result<uint32>::Failure(scan.error);
+        return ExitError; // scan.error는 할당 실패뿐이다
     }
 
     algo::Sort(stale.View(), [](const String& left, const String& right) noexcept {
         return StringView::CompareBytes(left.View(), right.View()) < 0;
     });
-    uint32 removed = 0;
     for (const String& path : stale) {
         if (context.files.Delete(path.Data(), path.ByteCount())) {
             ++removed;
         } else if (ReportProblem(context, path.View(),
                                  "cannot remove the module that is not in the program",
                                  ExitSuccess) == ExitError) {
-            return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+            return ExitError;
         }
     }
 
-    return Result<uint32>::Success(removed);
+    // 폴더는 파일을 모두 지운 뒤에 본다(같은 폴더의 다른 낡은 파일이 아직 남아 있지 않게).
+    for (const String& path : stale) {
+        if (RemoveEmptyFolders(context, path.View()) == ExitError) {
+            return ExitError;
+        }
+    }
+
+    return ExitSuccess;
 }
 
 // 프로그램 목록을 쓴다(내용이 같으면 쓰지 않는다). 값은 종료 코드, changed는 쓴 여부다.
@@ -392,7 +432,7 @@ int32 WriteModules(CommandContext& context, const Compilation& compilation,
     // 목록이 커밋 지점이다: 모듈을 모두 쓴 뒤에 쓰고, 그 뒤에 두 세대 목록 밖 모듈을 지운다. 바로
     // 앞 목록은 교체 전에 읽는다.
     Array<String> kept(context.allocator);
-    if (!ReadPreviousNames(context, kept)) {
+    if (ReadPreviousNames(context, kept) == ExitError) {
         return ExitError;
     }
 
@@ -402,14 +442,14 @@ int32 WriteModules(CommandContext& context, const Compilation& compilation,
         return code;
     }
 
-    auto removed = RemoveStale(context, program.View(), kept);
-    if (!removed) {
+    uint32 removed = 0;
+    if (RemoveStale(context, program.View(), kept, removed) == ExitError) {
         return ExitError;
     }
 
     text.AppendFormat("program {}\n", changed ? StringView("changed") : StringView("unchanged"));
-    if (removed.Value() != 0) {
-        text.AppendFormat("removed {} modules that are not in the program\n", removed.Value());
+    if (removed != 0) {
+        text.AppendFormat("removed {} modules that are not in the program\n", removed);
     }
 
     return ExitSuccess;
@@ -453,8 +493,11 @@ int32 WithOutputLock(CommandContext& context, Body&& body) noexcept {
     const bool closed = static_cast<bool>(lock.Close());
     const bool deleted =
         static_cast<bool>(context.files.Delete(lockView.Data(), lockView.ByteCount()));
-    if ((!closed || !deleted) && code == ExitSuccess) {
-        code = ReportProblem(context, lockView, "cannot delete the lock file", ExitError);
+    // body가 실패했어도 알린다: 남은 잠금이 다음 실행을 막을 때 그 까닭이 보이게 한다.
+    if (!closed || !deleted) {
+        const int32 reported =
+            ReportProblem(context, lockView, "cannot delete the lock file", ExitError);
+        code = code == ExitSuccess ? reported : code;
     }
 
     return code;
