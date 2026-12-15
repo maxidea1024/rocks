@@ -1,0 +1,23 @@
+# Rocks 천 시뮬레이션(Cloth) 상세 설계
+
+기준일: 2026-12-15, 개정 2(리뷰 반영 — 공간 세 가지, hitch 처리, UE 미사용 칸, 충돌 다시 모으기. 개정 이력은 6.7절).
+
+이 문서 묶음은 skeletal mesh에 붙는 천 시뮬레이션의 상세 설계다. UE 5.8.4의 skeletal mesh clothing(런타임 `ClothingSystemRuntimeInterface`·`ClothingSystemRuntimeCommon` 모듈과 기본 켜짐 플러그인 `ChaosCloth`)과 같은 기능을 들인다. 사용자 결정(2026-12-15 "cloth 스펙 써"): 스펙은 지금 쓰고, 구현 시작은 계획 순서(전체 구현 계획 15.1·33.2절 — M8/M9, 고급 cloth P3)를 따른다(6.1절).
+
+근거 문서:
+
+- [전체 구현 계획](../EngineImplementationPlan.ko.md) 15.1절("M8/M9의 motion matching·cloth/groom profile"), 16.2절("파괴·vehicle·cloth/soft body·rope·buoyancy·physics field는 기본 이동과 joint 안정화 이후 개별 모듈로 추가"), 33.2절 표("고급 cloth/groom P3").
+- [컴포넌트 도입](../ComponentCatalog/09-Plugins.ko.md) 9장 표 "천·털·연성체·파괴" 행(문서 "cloth·groom 프로필" — 이 문서가 그 cloth 쪽이다).
+- [엔진 런타임](../EngineRuntime/README.ko.md) 8장(Tick 단계 — "cloth 스펙이 같은 자리로 정한다"), 38장(SkinnedMeshComponents — cloth 필드 행 "cloth 체계가 없다. 들일 때 함께").
+- [물리 모듈](../PhysicsModule/README.ko.md) 9.9절 표 9번(cloth 충돌 원천), 9.5절(physics asset·래그돌), 4장(장면 질의).
+- [메시·애니메이션 에셋](../MeshAnimationAssets/README.ko.md) 6.7절(SkeletalMesh 타입·쿠킹), [렌더러](../Renderer/README.ko.md) 38장(RS12 skinned 메시).
+- UE 5.8.4 원본(로컬 클론 `C:\github\UnrealEngine`, commit `f45729c0b6f0`). 경로 약어는 1.5절.
+
+| 장 | 내용 |
+| --- | --- |
+| [1. 범위·목표·이름](01-ScopeNames.ko.md) | 완료 흐름, 들이는 것·미루는 것, UE ↔ Rocks 이름 대응, 용어, 경로 약어 |
+| [2. 데이터](02-Data.ko.md) | SkeletalMesh의 천 데이터, 시뮬레이션 메시·weight map·설정(UE 기본값), 섹션 바인딩과 렌더 매핑, 쿠킹·검증, 원천(작성·가져오기) |
+| [3. solver](03-Solver.ko.md) | solver 선택(자체 PBD — Jolt SoftBody 비교), 한 프레임 순서, 구속, 시간 의존 반복, 지역 공간·관성, teleport, LOD 전환, 충돌, 공기역학, 자기 충돌 |
+| [4. 컴포넌트·tick](04-Component.ko.md) | SkeletalMeshComponent 칸·API, tick 자리·작업·합류, 결과 되돌림, bounds, CVar, interactor, 충돌 원천 API, 서버 |
+| [5. 렌더 연결](05-Render.ko.md) | 렌더 정점 입력 `SkinnedMeshCloth`, 시뮬레이션 위치 공급, 섞기 무게, 이전 위치, 렌더 세션 요청 |
+| [6. 단계·결정·요청·시험](06-StagesDecisions.ko.md) | 단계 CX0–CX10, 결정 CXD1–CXD12, 요청 CXR1–CXR8, 시험, 다른 문서 개정, 개정 기록 |

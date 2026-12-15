@@ -502,8 +502,10 @@ Result<void> EditorAssetSourceClient::Pump(AssetEntrySink& sink, AssetPrepareWor
                     continue;
                 }
 
+                // Inline에서는 일 도중에 여기 올 수 없다. Thread(AS5f3b)는 고르기 전에 일을
+                // 기다려 거둔다(22.4.2 5) — 그래서 cooking 건너뛰기는 안전망일 뿐이다.
                 const EditorPrepareRecord& record = impl.records[slot.record];
-                if (record.state != EditorPrepareRecordState::Pending) {
+                if (record.state != EditorPrepareRecordState::Pending || record.cooking) {
                     continue;
                 }
 

@@ -425,8 +425,9 @@ private:
                         FrontCodeMapName& out) noexcept;
     // 모으기 번역에서 코드가 타입을 모른 이름을 남긴다.
     void CodeMapNoteUnknown(Name name) noexcept;
-    // 푼 이름을 읽기 규칙으로 읽은 값이다(모은 표 기본값).
+    // 푼 이름을 읽기 규칙으로 읽은 값이다(모은 표 기본값, 떨어진 값은 기록하지 않음 — PUD80).
     uint32 CodeMapReadValue(FrontCodeContext& context, const FrontCodeMapName& name) noexcept;
+    uint32 CodeMapReadRule(FrontCodeContext& context, const FrontCodeMapName& name) noexcept;
     // 맵 이름 쓰기 대상이다(PlumeScriptTranslatorCodeMap.cpp — 6.12.9절 PU4d4c2). chain은 뿌리
     // root 위 고리(바깥부터)이고 안쪽 고리는 Member다.
     bool CodeMapTarget(FrontCodeContext& context, Span<const uint32> chain,
@@ -575,6 +576,9 @@ private:
     uint32 codeLoopScale_ = 1;
     // if 합치기의 쓰지 않은 쪽 읽기 중이다(갱신 단계의 쓰지 않은 속성은 0 — PU4d4d).
     bool codeMergeRead_ = false;
+    // 코드 노드 맵 읽기 중이다(떨어진 값을 기록하지 않는다 — UE 코드는 Context 값을 읽을 뿐 사슬
+    // 기본값을 정하지 않는다, PUD80).
+    bool codeRead_ = false;
     // 낮춘 Translator.CallID 읽기 수다(UE GetUniqueCallerID — 번역마다 0부터, PUD63).
     uint32 callIds_ = 0;
     // 고정 핀 이름(등록표 pool에서 찾는다 — 없으면 None).

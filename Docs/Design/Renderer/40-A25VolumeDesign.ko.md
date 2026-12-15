@@ -94,6 +94,7 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
 | VF2 | MaterialSetup(height fog 매질)·LightScattering(directional + CSM 그림자, 그림자 없는 local 광원 — light grid, sky light SH)·FinalIntegration, height fog pass 결합·투명 적용, 장면 시험(형식 넷) | VF1 |
 | VF3 | 시간 재투영·jitter·history miss supersample·conservative depth | VF2 |
 | VF4 | 광원 함수(directional — 광원 함수 atlas, local) | VF3 |
+| VF2r | sky 항·덮어쓰기 색 UE 정정(skyLightColor 곱, sky 배율 조건, 덮어쓰기 sky SH 계수·대기 ambient, 덮어쓰기 directional 휘도·대상), CPU 참조 sky 입력, 장면 Y sky run 둘 | VF4·LFV1 |
 | LFV1 | `LocalFogVolumeComponent`(CM11)·렌더 데이터·해석 평가(height fog pass 안 합성)·tile 컬링 | VF2 |
 | LFV2 | 볼륨 안개 안 voxel화 | LFV1·VF3 |
 | LS1 | 광선 축 가림(안개 내산란 곱)·bloom(가산) | VF2 |
@@ -165,8 +166,8 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
     - 위상은 HG(g, dot(L, −V))다(V = 카메라 → froxel).
     - directional·local 광원은 light grid 셀(`ForwardLightGridCell` — froxel 화면 위치·깊이)의 광원이다. 각 광원은 색 × 감쇠(역제곱 거리 bias = max(froxel 반경 × 배율, 1)²) × 원뿔 × volumetric 배율이다.
     - `ForwardLightFlagVolumetricShadow`면 그림자 atlas(`ForwardLightShadow`, NoL 1)를 곱한다.
-    - sky는 `SkyLightingShDiffuse(−g·V)` × sky volumetric 배율이다(sky 가림 없음 — DFAO 없음, 주의).
-    - `overrideLightColorsWithFogInscatteringColors`면 directional은 방향성 inscattering 색 × 휘도, sky는 inscattering 색이다.
+    - sky는 sky volumetric 배율 > 0일 때 `skyLightColor` × `SkyLightingShDiffuse(−g·V)` × 배율이다(sky 가림 없음 — DFAO 없음, 주의). 개정 402(VF2r)에서 `skyLightColor` 곱을 바로잡았다.
+    - `overrideLightColorsWithFogInscatteringColors`면 주 directional은 방향성 inscattering 색 × Luminance(광원 색)이고, sky는 (1/(2√π)) × 안개 inscattering 색(대기 ambient 포함)이다. 자세한 조건은 VF2r(개정 402)이다.
     - 출력 = (preExposure × (산란광 × VBufferA.rgb + VBufferB.rgb), 소멸)이다.
   - `VolumetricFogFinalIntegrationCS`(8×8×1)는 Z 순서로 T = exp(−σt·Δs), L += fade·(S − S·T)/max(σt, 1e-5)·T누적, T누적 *= lerp(1, T, fade)를 누적한다. fade = saturate(누적 깊이 × 근접 fade 역수)다. 출력은 (내산란, 투과율)이다.
   - 자원은 모두 3D RGBA16F(A·B·LightScattering·Integrated)다. 그래프 일시 자원이고, VF3에서 history를 extract한다.
@@ -195,6 +196,18 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
     - 상자는 x 600–2400, |y| ≤ 100, z 300–500이다. 광원은 바로 위 directional(색 5, CSM 5000 cm)이다. 투명 판(M_Translucent, opacity 0.35)은 view 깊이 1200 cm다.
     - (4)는 "다르다" 대신 참조식으로 대조한다: 판 픽셀 = opacity × (C·F.a + F.rgb) + (1 − opacity) × 뒤 하늘. 켠 run의 F는 판 깊이 볼륨 열 위에 해석 안개를 얹은 값이다.
     - 형식 넷 PASS, 두 경로 같은 값(격자 16×16×64): 그림자 밖 하늘 0.1179(CPU 0.1178), 그림자 비 0.610, 끈 run 하늘 0.0200(CPU 0.0200), 판 파랑 켬 0.1212(CPU 0.1212)·끔 0.0585(CPU 0.0586).
+
+- **VF2r 정정(개정 402).** LFV1 구현 중 UE 5.8 `VolumetricFog.usf` LightScatteringCS(:930–1040)와 다시 맞춰 보니 sky 항과 덮어쓰기 색이 다섯 군데 달랐다. 모두 UE대로 고친다.
+  - **sky 배율 조건.** 셰이더에 넘기는 sky volumetric 배율(`volumetricFogControls.w`)은 sky light가 있을 때만 desc 값이고, 없으면 0이다(UE SceneRendering.cpp:2110–2118 `SkyLightVolumetricScatteringIntensity`). 지금은 sky light가 없어도 desc 기본값 1을 넘긴다.
+  - **sky 적용 조건.** sky 항은 배율 > 0일 때 더한다(UE :997·:1017). 일반 경로는 sky capture가 있을 때만 값이 있다(`SkyLightingPresent()` — UE `SampleSkyLightDiffuseEnvMap`). 덮어쓰기 경로는 capture가 없어도 더한다. 지금은 두 경로 모두 capture 여부로만 가른다.
+  - **일반 sky 색.** sky = `skyLightColor.rgb` × `SkyLightingShDiffuse(−g·V)`다(UE :1035 `View.SkyLightColor.rgb × GetSkySHDiffuseSimple`). 지금은 `skyLightColor`를 곱하지 않는다(real-time capture의 2⁴ 보정·색·세기가 빠진다).
+  - **덮어쓰기 sky.** sky = (1/(2√π)) × 안개 inscattering 색이다(UE :1021–1030 — 상수 SH (s·c, 0, 0, 0)와 HG zonal (1, g·V)의 내적 = c/(2√π)). 안개 inscattering 색은 UE `ComputeInscatteringColor`처럼 안개 색 + 대기 하늘 ambient × 먼 하늘빛 LUT다(inscattering cubemap은 Rocks 높이 안개에 없다). 해석 안개와 같은 식이라 `Fog/HeightFogInscattering.rsh`의 `HeightFogInscatteringColor()` 하나로 모으고 `HeightFog.rsh`도 그 함수를 쓴다. LightScattering 자원에 `skyDistantLightLut`(height fog pass와 같은 LUT)를 더한다. 지금은 계수 없이 안개 색만 쓴다.
+  - **덮어쓰기 directional.** 주 directional(광원 데이터의 첫 directional — UE `ForwardLightStruct.DirectionalLight`) 하나만, 안개 방향성 inscattering이 쓰일 때(`inscatteringLightDirection.w` ≥ 0 — UE `bUseDirectionalInscattering`, 해가 있음)만 바꾼다. 색 = `directionalInscatteringColor.xyz`(안개 방향성 색 × 해 휘도) × Luminance(광원 색)이다(UE :982–986 — volumetric 배율은 뒤에서 곱한다). 지금은 모든 directional을 휘도 없이 바꾼다.
+  - **CPU 참조.** `VolumetricFogColumnInputs`에 `skyLighting`(Vec3d — 위 sky 항 값, 위상 없이 열 전체에 같다)을 더한다. froxel 산란광 = 광원 색 × 위상 + `skyLighting`이다. 단위 시험: 균일 밀도에서 sky만 있는 열이 해석 해(skyLighting × albedo·(1 − e^(−σt·d)))와 같다.
+  - **장면 Y run 둘(형식 넷).**
+    - (7) sky run: 켬 run에 sky light(CapturedScene, real-time 아님, 색 (0.8, 1.0, 1.2), volumetric 배율 1.5)를 더한다. 첫 프레임 capture 뒤 `LatestSkyLight` 조도 SH를 읽는다. 그림자 밖 하늘 픽셀 = CPU 열(skyLighting = 색 × `colorScale` × `SkyShDiffuse(SH, −g·광선)` × 1.5) + 해석 안개다(상대 5%). 시간 재투영은 끈다(capture 전 프레임의 history가 섞이지 않게).
+    - (8) 덮어쓰기 run: (7)에 `overrideLightColorsWithFogInscatteringColors`와 안개 방향성 inscattering 색 (0.5, 0.4, 0.3)을 더한다. CPU는 광원 색 = 방향성 색 × 해 휘도 × Luminance(광원 색), skyLighting = (1/(2√π)) × 안개 색 × 1.5(장면 Y는 대기가 없어 ambient 0)이다.
+  - 셰이더에 남은 빈 주석 한 줄(`SkyLighting.rsh`의 옛 `SkyLightingShDiffuse` 머리)도 이 단계에서 지운다.
 
 #### 40.5c VF3 세부(개정 358)
 
@@ -238,7 +251,7 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
 
 - **froxel 누수 주의(43.5f절 BW6 C4).** froxel 해상도(기본 16 px·128 slice)로 벽 너머의 빛이 새는 것은 UE와 같은 한계다. 깊이 제약(`render.volumetric_fog.grid_center_offset_from_depth`·`offset_threshold_to_accept_depth_offset`)은 첫 층만 당긴다.
 
-#### 40.5e LFV1 세부(개정 400)
+#### 40.5e LFV1 세부(개정 400, 구현 기록 개정 401)
 
 근거(UE 5.8): E/Classes/Components/LocalFogVolumeComponent.h:20–77(속성·기본값·범위), E/Private/LocalFogVolumeSceneProxy.cpp:13–40(우선순위 127 − p, 균일 scale = 최대 축 scale × 500), R/LocalFogVolumeRendering.cpp:13–168(CVar), :408–503(인스턴스 값·falloff max(·, 1) × 0.01·소멸 둘 다 0이면 뺌), :505–550(정렬 — 키 (우선순위, 중심 거리, 번호) 내림차순, 앞에서 넘친 것을 버림), :619–638(주 directional 광원 색·방향), S/LocalFogVolumes/LocalFogVolumeCommon.ush:168–435(해석 적분·내산란·합성), S/LocalFogVolumes/LocalFogVolumeTiledCulling.usf(tile 평면 컬링), S/HeightFogPixelShader.usf:179–181(fog pass 안 합성).
 
@@ -298,5 +311,19 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
     - (4) 시작 거리가 볼륨 뒤 끝보다 먼 볼륨과 숨긴 볼륨은 효과가 없다.
     - (5) height fog를 켠 run에서 LFV 위 합성 = CPU(해석 안개 식 + LFV)다.
     - (6) `render.local_fog_volume` 0 run은 (2)처럼 LFV 없는 run과 같다.
+- **LFV1 구현 기록(개정 401).** LFV1a(cacef6cfe — 컴포넌트·actor·렌더 데이터·장면 표·view 목록·CPU tile 컬링·CPU 참조·CVar·게임 lane 전달)와 LFV1b(b8883b9a7 — 셰이더·fog pass 합성·장면 LF)로 나눠 넣었다.
+  - **스펙 정정 — 장면 LF (1).** 볼륨 A는 "반경 소멸만"이 아니라 높이 소멸 기본값 1을 그대로 둔다. 반경·높이 coverage를 곱하므로(투과율 식의 (1 − e^(−τr))(1 − e^(−τh))) 한쪽 소멸이 0이면 볼륨이 보이지 않는다. UE도 같은 식이다.
+  - **HG 위상 부호.** CPU 참조의 HG 분모를 UE 식 1 + g² + 2g·cosθ(HG(−g, ·)를 펼친 꼴)로 고쳤다. 셰이더와 볼륨 안개(VF2)는 공용 `Common/HenyeyGreenstein.rsh`의 `HenyeyGreensteinPhase`를 쓴다.
+  - **sky SH 분리.** `SkyLightingShDiffuse`를 `Lighting/SkyLightingSh.rsh`로 옮겼다. fog pass는 sky cube·GF 없이 조도 SH 텍스처만 묶는다(`localFogVolumeSkyIrradiance`). `SkyLighting.rsh`는 이 파일을 include한다.
+  - **프레임 데이터.** 인스턴스 값과 머리는 float4 buffer 하나다. 머리 네 칸은 (tile 픽셀 크기, 가로 tile 수, tile 칸 수, 인스턴스 수), (directional 색, 전역 시작 거리), (광원 쪽 방향, 0), (sky 색, 0)이다. tile 목록은 R32Uint buffer다. 둘 다 프레임마다 `UploadFloat4Buffer`·`UploadUintBuffer`로 그래프 buffer에 올린다. 볼륨이 없으면 머리만 올리고 셰이더는 인스턴스 수 0으로 건너뛴다.
+  - **sky 색은 CPU에서 곱한다.** sky 색 = sky light 색 × sky 색 배율 × sky volumetric 배율이다(sky light가 없거나 배율이 0이면 0). UE는 셰이더에서 `View.SkyLightColor`와 배율을 곱한다. 값은 같다.
+  - **buffer view 이름표.** fog pass PS가 buffer view를 처음 읽게 되어 전체 화면 PS 도우미(`FullscreenPixelType`·`OpenFullscreenPixelShader`)에 buffer view 이름표 인자를 더했다. height fog는 자원 지도와 파이프라인 `state.bindings`에 같은 표(`localFogVolumeData`·`localFogVolumeTiles`)를 쓴다. 이름표가 비어 있으면 자원 지도 만들기가 실패한다(조용히 넘어가지 않는다).
+  - **조명 없는 보기 모드.** view에 조명이 없으면(`view.lighting` 거짓 — Unlit·Wireframe 등) LFV 목록을 비운다(UE Fog show flag와 같은 조건).
+  - **UE와 다른 점(주의).** tile 컬링은 CPU이고 HZB 가림 컬링이 없다(결과 같음, 비용만 다름). 인스턴스 값은 fp32다(UE 반정밀도·묶음 — 값이 아주 조금 다를 수 있다). `heightFogOffset`은 UE처럼 범위가 없어 음수도 받는다.
+  - **시험 장면 LF(Sandbox `MaterialSceneLocalFogVolume`).**
+    - tile 크기는 32 px로 둔다(작은 self-test 창에서 볼륨 밖 tile을 여럿 만들려고). 볼륨 넷: A (4100, −1800, 0) 반경 1000, B (6100, −400, 0) 반경 1500·높이 소멸 2·falloff 500·발광·albedo, C 숨김, D 시작 거리 10000 cm(볼륨 뒤 끝보다 멀다).
+    - run 넷: 기본, `render.local_fog_volume` 0, 우선순위 바꿈, height fog 켬.
+    - 형식 넷 PASS(D3D12·D3D11·GL ES·Vulkan software), 같은 값: 볼륨 A 0.2139, A·B 겹침 파랑 0.2200(CPU 0.2200), 우선순위 바꿈 0.2927(CPU 0.2929), 볼륨 밖 tile 37개(LFV 없는 run과 byte 같음), height fog 켬 0.2139.
+  - **D3D11 첫 컴파일 시간(주의).** 쿠킹 캐시를 비운 뒤 D3D11 self-test는 런타임 셰이더 컴파일(FXC)이 25분 제한을 두 번 넘겼다. 원인은 교착이 아니다. `DeferredLightingPixel` 같은 큰 job이 worker 하나에 몰려 차례로 돌았다(단독 FXC /O3 44초, 나머지 worker 9개는 대기). 캐시가 찬 뒤 실행은 255초에 PASS했다. 작업 분배는 셰이더 컴파일 시간 단축 과제로 넘긴다.
 
 (그 뒤 단계는 구현 전에 덧붙인다.)

@@ -535,11 +535,29 @@ Result<PrefabInstanceId> RemoveNestedLayer(const PrefabNestedEditTarget& target,
         next = Move(made.Value());
     }
 
-    // 노드 대응: A' 노드 k마다 지금 원형의 같은 주소 노드 handle.
+    // 노드 대응: A' 노드 k마다 지금 원형의 같은 주소 노드 handle. 스크립트 재생성이 잃은 노드
+    // (record.lostNodes — 지금 원형 번호)는 A' 번호로 옮긴다(Docs/Design/ScriptRuntime/
+    // 28-EI6-Plan.ko.md 32.80절 c6c-D5 — 수집 입력은 A' 번호다, 오름차순).
     Array<ObjectHandle> nodes(allocator);
-    if (!nodes.TryResize(next->NodeCount())) {
+    Array<uint32> lostNodes(allocator);
+    if (!nodes.TryResize(next->NodeCount()) || !lostNodes.TryReserve(record.lostNodes.Size())) {
         return PrefabEditFail(failure, ErrorCode::OutOfMemory, asset);
     }
+
+    const auto wasLost = [&record](uint32 node) noexcept {
+        usize low = 0;
+        usize high = record.lostNodes.Size();
+        while (low < high) {
+            const usize middle = low + (high - low) / 2;
+            if (record.lostNodes[middle] < node) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+
+        return low < record.lostNodes.Size() && record.lostNodes[low] == node;
+    };
 
     const Span<const PrefabNodeInfo> nextInfo = next->NodeInfo();
     for (uint32 index = 0; index < next->NodeCount(); ++index) {
@@ -554,6 +572,9 @@ Result<PrefabInstanceId> RemoveNestedLayer(const PrefabNestedEditTarget& target,
         }
 
         nodes[index] = record.nodes[found.Value()];
+        if (wasLost(found.Value()) && !lostNodes.TryPushBack(index)) {
+            return PrefabEditFail(failure, ErrorCode::OutOfMemory, asset);
+        }
     }
 
     // 추적 항목의 추가 노드 대응은 spawn 집합의 added와 평행하다(계약 — 다르면 파괴 전 거부).
@@ -747,6 +768,8 @@ Result<PrefabInstanceId> RemoveNestedLayer(const PrefabNestedEditTarget& target,
     const Guid removedLayers[] = {node};
     collect.carried.set = &record.overrides;
     collect.carried.entries = record.unapplied.View();
+    collect.carried.incomplete = record.unappliedIncomplete;
+    collect.lostNodes = lostNodes.View();
     collect.carried.removedLayers = removedLayers;
 
     Array<PrefabOverrideIssue> nextIssues(allocator);

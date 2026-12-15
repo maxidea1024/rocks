@@ -8,6 +8,8 @@
 #include <TerrainTools/RenderData/TerrainComponentTexels.h>
 #include <TerrainTools/RenderData/TerrainHeightmapPlacement.h>
 #include <TerrainTools/RenderData/TerrainMipKind.h>
+#include <TerrainTools/RenderData/TerrainWeightmapComponentLayers.h>
+#include <TerrainTools/RenderData/TerrainWeightmapTexture.h>
 
 namespace rocks {
 
@@ -39,7 +41,7 @@ struct ROCKS_TERRAINTOOLS_API TerrainRenderData {
     static constexpr usize NormalYByte = 3;
 
     // weightmap texel 하나의 channel 수(R·G·B·A)다.
-    static constexpr int32 WeightChannelCount = 4;
+    static constexpr int32 WeightChannelCount = TerrainWeightmapTexture::ChannelCount;
 
     // weightmap channel 0 – 3(R·G·B·A)의 byte 자리다(UE ChannelOffsets —
     // LandscapeEditInterface.cpp:31). channel이 0 – 3 밖이면 assert로 멈춘다(모든 빌드).
@@ -53,6 +55,21 @@ struct ROCKS_TERRAINTOOLS_API TerrainRenderData {
     static Result<void> BuildHeightmapMips(const TerrainComponentTexels& texels,
                                            Span<const uint16> heights, Span<const uint8> normalX,
                                            Span<const uint8> normalY,
+                                           Span<uint8> mipChain) noexcept;
+
+    // weightmap 텍스처 한 장(TerrainWeightmapLayout::Textures의 값)의 mip 사슬을 만든다(규칙 5).
+    // channel c(c < texture.channelsInUse)의 mip 0은 주인 component(components[componentIndex])의
+    // 칠 layer 평면(layers[layerIndex])을 규칙 1 배치로 놓은 것이고, 쓰지 않는 channel은 0이다.
+    // 나머지 mip은 GenerateMips(Weightmap)다. components는 배치를 만든 입력 그대로다. mipChain은
+    // texels.MipChainByteSize() byte다. 사용 예는 TerrainWeightmapLayout.h에 있다(배치를 만든 뒤
+    // Textures()마다 부른다).
+    // 수명: texture·components·평면은 호출 동안만 빌려 보고, 결과는 mipChain에만 쓴다.
+    // 실패: 무효 texels·channelsInUse가 0 – 4 밖·쓰는 channel의 주인 번호가 입력 밖·쓰지 않는
+    // channel에 주인이 있음·평면 길이가 정점 수와 다름·mipChain 길이가 다름은
+    // InvalidArgument(mipChain은 바뀌지 않는다).
+    static Result<void> BuildWeightmapMips(const TerrainComponentTexels& texels,
+                                           const TerrainWeightmapTexture& texture,
+                                           Span<const TerrainWeightmapComponentLayers> components,
                                            Span<uint8> mipChain) noexcept;
 
     // mip 0이 채워진 사슬에서 mip 1 – M − 1을 만든다(UE GenerateMipsPS — subsection 안 2×2 표본,

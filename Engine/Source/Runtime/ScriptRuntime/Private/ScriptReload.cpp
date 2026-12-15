@@ -343,6 +343,8 @@ Result<ScriptReloadReport>
 ScriptRuntime::ReloadModules(Span<const sparks::BytecodeModule* const> modules,
                              sparks::VmReloadExecutions executions,
                              StringBuilderBase& reason) noexcept {
+    // 이 runtime에 닿은 reload는 앞 재생성 결과를 비운다(32.80절 c6c-D1).
+    ClearRegenerationOutcome();
     return ReloadModulesIn(modules, executions, reason, nullptr);
 }
 
@@ -945,6 +947,11 @@ ScriptTypeShare::ReloadModules(Span<const sparks::BytecodeModule* const> program
     }
 
     static_cast<void>(chain.starts.TryPushBack(chain.modules.Size())); // 예약했다
+    // 사슬의 모든 runtime이 앞 재생성 결과를 비운다(32.80절 c6c-D1).
+    for (ScriptRuntime* const runtime : runtimes) {
+        runtime->ClearRegenerationOutcome();
+    }
+
     ScriptReloadReport total;
     if (runtimes.IsEmpty()) {
         return Out::Success(total);

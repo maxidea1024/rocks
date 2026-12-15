@@ -9,9 +9,11 @@
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetRuntime/AssetPackagePreparer.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Text/String.h>
 #include <EditorAssetSource/EditorAssetSource.h>
 #include <EditorAssetSource/EditorAssetSourceClient.h>
 #include <EditorAssetSource/EditorAssetSourceListener.h>
+#include <Platform/Atomics.h>
 
 // 원천 상태와 준비 표다(Docs/Design/AssetSystem 22.4절 5 "AS5d2 세부").
 namespace rocks {
@@ -48,6 +50,45 @@ struct EditorPrepareRecord {
     ErrorCode error = ErrorCode::None;
     AssetDiagnostic diagnostic{};
     usize handles = 0;
+    // 일 칸에 넘겼다(거둘 때 내린다 — Begin·고르기가 건너뛴다, 22.4.2 9).
+    bool cooking = false;
+    // 일에 있는 동안 마지막 handle이 놓였다(거둘 때 결과를 버리고 칸을 놓는다 — Describe가 세지
+    // 않는다).
+    bool abandoned = false;
+};
+
+// 준비 일 하나다(Docs/Design/AssetSystem 22.4.2 9 — AS5f3a). Game이 채워 넘기고(넘기기), 준비 쪽이
+// 쿠킹 2–5·OnPrepared·CloseOpened를 해 결과 칸만 쓰고(일), Game이 기록에 옮긴다(거두기). 원천에
+// 하나다(한 번에 일 하나).
+struct EditorPrepareJob {
+    explicit EditorPrepareJob(Allocator& allocator) noexcept
+        : rootPaths(allocator), listeners(allocator), entries(allocator), prepared(allocator) {
+    }
+
+    // 넘겼고 아직 거두지 않았다(Game 상태).
+    bool active = false;
+    // 넘기는 값: 기록 번호·뿌리, 쿠킹 1단계가 모은 뿌리 경로 복사, listener 목록 복사(용량은
+    // AddListener가 잡는다), 취소 표지, 시작 시각(설정 시계).
+    uint32 record = 0;
+    AssetId root{};
+    Array<String> rootPaths;
+    Array<EditorAssetSourceListener*> listeners;
+    platform::Atomic<bool> cancel{false};
+    uint64 started = 0;
+    // 돌려받는 값: 기록 결과(Cooked·Failed와 그 error·diagnostic, 결과 항목 — id 오름차순), 수,
+    // 끝난 시각·listener 시간, 닫기 오류(None이면 없음).
+    EditorPrepareRecordState state = EditorPrepareRecordState::Pending;
+    ErrorCode error = ErrorCode::None;
+    AssetDiagnostic diagnostic{};
+    Array<CookedManifestEntry> entries;
+    usize targets = 0;
+    uint64 cooked = 0;
+    uint64 reused = 0;
+    uint64 finished = 0;
+    uint64 listenerNanoseconds = 0;
+    ErrorCode closeError = ErrorCode::None;
+    // OnPrepared packages 포인터 배열이다(결과가 Cooked가 되기 전에 용량을 잡는다 — 22.4.1).
+    Array<const CookedManifestEntry*> prepared;
 };
 
 // handle 표 칸이다(원천에 하나 — 기록이 여러 client의 handle을 가진다).
@@ -79,7 +120,7 @@ struct EditorAssetSource::Impl {
     explicit Impl(Allocator& owner) noexcept
         : allocator(owner), profile(owner), settings(owner), header(owner), record(owner),
           root(owner), verified(owner), classDefaults(owner), judge(owner), handles(owner),
-          freeHandles(owner), records(owner), freeRecords(owner), listeners(owner),
+          freeHandles(owner), records(owner), freeRecords(owner), job(owner), listeners(owner),
           listenerOrder(owner), clients(owner) {
     }
 
@@ -107,6 +148,8 @@ struct EditorAssetSource::Impl {
     uint64 nextCookSequence = 0;
     // 원천 고장 상태의 오류다(None이면 정상 — AS5d2b).
     ErrorCode broken = ErrorCode::None;
+    // 준비 일 칸이다(AS5f3a).
+    EditorPrepareJob job;
     // 누계와 마지막 준비다(Describe).
     EditorAssetSourceStats totals;
     // listener 칸과 부르는 순서(더한 순서의 칸 번호)다(AS5e1).
@@ -137,8 +180,9 @@ inline bool HasEditorListeners(const EditorAssetSource::Impl& impl) noexcept {
     return !impl.listenerOrder.IsEmpty();
 }
 
-// listener들에 OnPrepared를 더한 순서로 부른다(호출 중 표지를 세운다).
+// 일의 listener 목록 복사본(더한 순서)에 OnPrepared를 부른다(호출 중 표지를 세운다).
 void NotifyEditorPrepared(EditorAssetSource::Impl& impl,
+                          Span<EditorAssetSourceListener* const> listeners,
                           const CookArtifactRequest& request) noexcept;
 
 // listener들에 OnEntriesChanged를 더한 순서로 부른다(호출 중 표지를 세운다).
@@ -171,13 +215,18 @@ void DescribeEditorPrepareTables(const EditorAssetSource::Impl& impl,
 CookPublishConfig EditorPublishConfigOf(const EditorAssetSource::Impl& impl) noexcept;
 
 // Tick 본문이다(22.4절 5 "AS5d2b 쿠킹 세부"): 고장 상태면 그 오류, Pending 기록이 없으면 무동작,
-// 아니면 우선순위 → Begin 순번으로 고른 기록 하나를 쿠킹한다. 기록 하나의 실패는 그 기록의
-// Failed이고, 오류는 원천 단위 오류(패키지 닫기 실패 — 고장 상태)뿐이다.
+// 아니면 우선순위 → Begin 순번으로 고른 기록 하나를 쿠킹한다(일에 있는 기록은 고르지 않는다).
+// 기록 하나의 실패는 그 기록의 Failed이고, 오류는 원천 단위 오류(패키지 닫기 실패 — 고장
+// 상태)뿐이다.
 Result<void> TickEditorSource(EditorAssetSource::Impl& impl) noexcept;
 
-// 기록 하나를 쿠킹한다(쿠킹 한 번 1–7 — Tick과 client CookAndDeliver가 같이 쓴다). 기록은
-// Cooked나 Failed가 된다. 오류는 원천 단위 오류(패키지 닫기 실패 — 고장 상태)뿐이다.
+// 기록 하나를 쿠킹한다(넘기기 → 일 → 거두기를 잇는다 — Tick과 client CookAndDeliver가 같이 쓴다).
+// 기록은 Cooked나 Failed가 된다. 오류는 원천 단위 오류(패키지 닫기 실패 — 고장 상태)뿐이다.
 Result<void> CookEditorRecord(EditorAssetSource::Impl& impl, uint32 record) noexcept;
+
+// 일에 있는 기록을 놓는다(마지막 handle을 놓음 — abandoned를 세우고 취소를 요청한다. 칸은 거둘 때
+// 놓는다).
+void AbandonEditorRecord(EditorAssetSource::Impl& impl, EditorPrepareRecord& record) noexcept;
 
 // client가 넘기기를 기다리는 handle인지다(살아 있음·그 client·그 기록·Ready 아님·실패 없음).
 inline bool EditorHandleWaiting(const EditorPrepareHandleSlot& slot,

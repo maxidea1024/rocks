@@ -214,10 +214,11 @@ struct ShadowFrame {
 // view 하나의 프레임 결과다(packet view 순서).
 struct RenderViewResult {
     explicit RenderViewResult(Allocator& allocator) noexcept
-        : visibleRows(allocator), batches(allocator), velocityBatches(allocator),
-          materialDepthBatches(allocator), baseBatches(allocator), translucentBatches(allocator),
-          distortionBatches(allocator), waterBatches(allocator), wireframeBatches(allocator),
-          lights(allocator), lightGrid(allocator), simpleElements(allocator) {
+        : localFogVolumes(allocator), visibleRows(allocator), batches(allocator),
+          velocityBatches(allocator), materialDepthBatches(allocator), baseBatches(allocator),
+          translucentBatches(allocator), distortionBatches(allocator), waterBatches(allocator),
+          wireframeBatches(allocator), lights(allocator), lightGrid(allocator),
+          simpleElements(allocator) {
     }
 
     RenderView view;
@@ -235,6 +236,11 @@ struct RenderViewResult {
     HeightFogConstants fogConstants = NoHeightFogConstants();
     // 볼륨 안개(40.5b절 VF2 — 켜졌으면 격자, 상수는 fogConstants의 volumetricFog* 칸)다.
     VolumetricFogView volumetricFog;
+    // 지역 안개 볼륨(40.5e절 LFV1 — 보이는 볼륨이 있으면 fog도 참이다), 그 조명(주 directional —
+    // sky 칸은 0)과 sky 색 × volumetric 배율(셰이더가 SH를 곱한다)이다.
+    LocalFogVolumeView localFogVolumes;
+    LocalFogVolumeLighting localFogVolumeLighting;
+    Vec3d localFogVolumeSkyColor;
     // 장면에 sky atmosphere가 있는가와 그 view 값·상수(28.5절 RS5d2 — 없으면 0)다.
     bool skyAtmosphere = false;
     // 하늘 pass를 그리는가(대기 renderInMainPass — 거짓이면 LUT만 만든다)다.
@@ -627,6 +633,7 @@ private:
     LightGridSettings lightGrid_;
     uint32 maxLightGridEntries_;
     VolumetricFogSettings volumetricFog_;
+    LocalFogVolumeSettings localFogVolume_;
     // light grid pixel size를 장치 상한에 맞춰 올렸음을 알렸는가(Warning 한 번 — 24.4절).
     bool lightGridRaiseLogged_ = false;
     // local 광원을 상한으로 잘랐음을 알렸는가(Warning 한 번 — 24.4절)다.

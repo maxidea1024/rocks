@@ -216,7 +216,7 @@ UE `SetLeaderPoseComponent(leader, forceUpdate, followerShouldTickPose)`·`Leade
 |---|---|
 | `SkeletalMeshAsset` | `skinnedAsset`의 편집 표시용 거울(transient) |
 | `AnimClass`·`AnimScriptInstance`·`SubInstances`·`LinkedInstances`·`OverridePostProcessAnimBP`·`PostProcessAnimInstance`·`bDisablePostProcessBlueprint`·`PostProcessAnimBPLODThreshold`·`AnimBlueprintGeneratedClass` | anim instance·애니메이션 그래프 체계가 없다(그 단계에서) |
-| cloth(`bAllowClothActors`·`bDisableClothSimulation`·`bCollideWithEnvironment`·`bForceCollisionUpdate`·`ClothVelocityScale`·`bResetAfterTeleport`·`ClothBlendWeight`·`bWaitForParallelClothTask`·`ClothMaxDistanceScale`·`ClothGeometryScale`·`TeleportDistanceThreshold`·`TeleportRotationThreshold`·`ClothTeleportMode`·`ClothingSimulationInstances`·`ClothingSimulationFactory`) | cloth 체계가 없다. 들일 때 함께 |
+| cloth(`bAllowClothActors`·`bDisableClothSimulation`·`bCollideWithEnvironment`·`bForceCollisionUpdate`·`ClothVelocityScale`·`bResetAfterTeleport`·`ClothBlendWeight`·`bWaitForParallelClothTask`·`ClothMaxDistanceScale`·`ClothGeometryScale`·`TeleportDistanceThreshold`·`TeleportRotationThreshold`·`ClothTeleportMode`·`ClothingSimulationInstances`·`ClothingSimulationFactory`) | [천 시뮬레이션](../ClothSimulation/04-Component.ko.md) 4.1절(설계 — 구현은 CX7) |
 | `bOverrideDefaultAnimatingRig`·`DefaultAnimatingRigOverride` | Control Rig 플러그인 체계 |
 | `LineCheckBoundsScale`·`bEnableLineCheckWithBounds` | UE 옛 선 검사(LineCheck) 경로 — Rocks 충돌 질의는 body 기준 |
 | `bUpdateAnimationInEditor`·`bUpdateClothInEditor`·`bShowPrePhysBones` | 편집기 미리보기·디버그 표시(Strata) |

@@ -1391,3 +1391,71 @@
   - `ScriptWorld_RegenerationWorldAllocationFailures`가 새 Rig의 실행 중 Counter 유무와 `regenerationLostParts`를 서로 맞춰 본다. Counter가 없으면 잃은 부분 1이다(버림으로 세면 실패한다).
   - 같은 시험이 시도마다 World를 닫고 열린 자리 Error가 없는지 본다(`Reset`이 자리를 놓았다).
   - `ActorRegeneration_DiscardAndLossKeepOrder`: 한 묶음에서 버리기(이어지는 할당이 모두 실패해도 버리기 끝내기는 할당하지 않는다)와 생성 끝 뒤 잃기가 섞여도 남은 순서가 맞다.
+
+### 32.79 EI6c6b 상세 — Prefab 장부 handle·고아 보존(개정 313)
+
+2026-12-15 코드 확인으로 32.73절 c6-D4와 32.75절 c6b 보강을 구체화한다.
+
+- **c6b-D1 끝난 객체 판정(World):** 32.75절은 "remap이 옛 handle을 그대로 돌려주고 World 장부에 없는 객체"를 끝난 객체로 정했다. 그런데 Prefab 노드에는 component가 아닌 Inner 객체(추가 Object 노드·선언 subobject의 Inner)도 있다. 이 객체는 World 장부에 처음부터 없으므로 장부 조회로는 "끝남"과 "장부 밖"을 가르지 못한다. 그래서 World가 이번 재생성 묶음이 끝낸 객체를 직접 기억한다.
+  - 재생성 끝내기(`EndActorsForRegeneration`·`EndComponentsForRegeneration`·`EndForRegeneration`)는 끝내는 Actor와 component를 표(`regenerationEnded_`)에 넣는다. 표 용량은 검사 뒤·끝내기 전에 확보한다(할당 실패면 아무것도 끝내지 않은 OutOfMemory — c6a4-D1과 같은 규칙). 버리는 새 객체(Constructed Actor·component)는 넣지 않는다. 그 handle을 가리키는 장부 밖 handle은 참조 교체 전에는 없고(참조 교체 뒤 버림은 c6b-D6 한계), 버리기만 하는 묶음은 할당하지 않는다(c6a4-D1).
+  - 새 `World::IsEndedForRegeneration(object)`는 object나 그 Outer 사슬의 객체가 표에 있으면 참이다(Inner 객체는 소유 component·Actor와 같이 끝났다). Registry에서 이미 회수된 handle도 표로 판정한다(Outer 사슬은 살아 있는 동안만 따라간다).
+  - 표는 `RemapRegeneratedHandles`가 listener를 다 부른 뒤 비운다(그 묶음의 참조 교체가 유일한 소비자다). Shutdown도 비운다. 참조 교체 전에 묶음이 거부되면(End 뒤 거부) 표가 다음 묶음까지 남는다. 다음 묶음의 참조 교체가 그 객체를 끝난 것으로 보는 것은 맞다(실제로 끝났다).
+- **c6b-D2 PrefabWorld listener(c6-D4 구현):** `PrefabWorld::Create`는 장부를 묶은 뒤 재생성 handle listener를 더한다(실패면 장부를 풀고 실패). 소멸자가 지운다. listener는 추적 인스턴스마다 `nodes`·`added[].handle`·`actors`·`attachParent`를 돈다.
+  - `fresh = remap(user, h)`가 h와 다르면 바꾸고 센다.
+  - 같고 `IsEndedForRegeneration(h)`이면 null로 둔다(만들지 않은 노드와 같다 — `FindPrefabNode` NotFound). `actors`에서는 항목을 지운다(장부 release가 이미 `liveActors`를 줄였다 — 32.75절).
+  - `attachParent`가 끝났으면 null로 두고 Warning이다(인스턴스 원점이 Level 기준이 된다).
+- **c6b-D3 고아 보존(c6-D4):** 끝나서 null이 된 노드를 가리키는 override는 수집이 "삭제한 노드"로 오해하면 안 된다. 노드를 잃은 것은 reload이지 사용자가 지운 것이 아니다.
+  - 원형 노드 index를 인스턴스 항목의 새 목록 `lostNodes`(오름차순·중복 없음)에 넣는다. 추가 노드 j를 잃으면 `unapplied`에 (Added, j)를 넣는다.
+  - 그 노드를 주소로 가진 `values`·`keys` 항목을 `unapplied`에 넣는다(정렬·중복 없음 유지). 집합 주소 a를 노드로 바꾸는 규칙: a ≤ `archetypeNodes`면 `archetype->FindNode(addresses[a-1].instancePath, addresses[a-1].node)`의 원형 index, 아니면 추가 노드 a − `archetypeNodes` − 1이다. 원형에 없는 주소는 이미 고아다(spawn이 `unapplied`에 넣었다).
+  - 인스턴스마다 `PrefabOverrideOrphaned` Warning 하나(잃은 노드 수·더한 항목 수)를 낸다.
+  - 할당 실패면 Error 로그 뒤 인스턴스에 `unappliedIncomplete`를 표시한다. 그 인스턴스의 수집은 Error 로그 뒤 실패한다(고아 override를 조용히 잃지 않는다 — 32.75절 c6b 보강). 표시는 그 인스턴스를 다시 spawn(원형 다시 해석·배치 동기화)할 때 사라진다.
+- **c6b-D4 수집(PrefabEditor):** 수집 입력에 `lostNodes`와 `incomplete`를 더한다. 세 호출자(적용 계획·중첩 편집·배치 동기화)가 인스턴스 항목의 값을 넘긴다.
+  - `incomplete`면 Error 로그 뒤 실패(InvalidArgument)다.
+  - 잃은 원형 노드는 삭제로 적지 않는다(`removed`에 넣지 않는다). 선언 subobject의 "삭제 불가" 오류도 내지 않는다.
+  - 뿌리 검사는 잃은 최상위 root를 있는 것으로 센다.
+  - 옮긴 항목(`unapplied`)의 노드가 잃은 노드면 버리지 않고 옛 주소 그대로 옮긴다(Warning 없음).
+- **c6b-D5 c6a4 리뷰 반영(afcdbda8d — must 없음, should 1, nit 1):**
+  - should 1 — "놓지 않은 자리" 검사의 버리기 예외(`fresh`가 끝내는 Actor)는 Constructed Actor에만 쓴다. 생성을 끝낸 새 Actor를 자리가 열린 채 다시 끝내면(겹친 묶음·샌 자리) 전처럼 계약 위반이다(Error 뒤 놓는다). 예외를 모든 Actor에 쓰면 같은 Entity에 열린 자리가 둘이 되어 다시 만든 Actor가 칸 없는 앞 자리를 받고 장부 칸이 뒤 자리에 남았다(살아 있는 Actor가 장부에서 빠진다).
+  - nit 2 — `ActorRegeneration_DiscardAndLossKeepOrder`는 버리기 끝내기가 할당 실패 속에서도 성공함을 단언한다(되돌아가는 길을 지운다).
+  - 빠진 시험 — `ActorRegeneration_RegenerateFreshWhileSlotOpen`: 앞 묶음 자리가 열린 채 생성을 끝낸 A'을 다시 재생성하면 Error 하나, 다시 만든 A''이 칸을 쥐고 release가 없다.
+- **c6b-D6 한계:** 참조 교체 뒤 버린 새 Actor(생성 끝 실패)의 노드는 listener가 이미 새 handle로 바꾼 뒤라 다음 수집에서 삭제로 보인다. 생성 끝 실패는 할당 실패뿐이고 Error 로그가 남는다. 원형을 다시 해석하면(PF7 전파) 노드가 다시 생긴다.
+- **시험:**
+  - `PrefabRegeneration_ListenerMovesNodes`: 추적 인스턴스(선언 subobject Part·Logic을 가진 SubobjectActor, Part.setting·Logic.level 값 override)를 수동 재생성(Capture → End → Spawn → Restore → Remap → Finish)한다. Part를 짝에서 빼면 `FindPrefabNode`는 Actor·Logic이 새 객체, Part는 NotFound다. `liveActors`·장부 칸이 그대로다. `lostNodes`가 Part index, `unapplied`가 Part.setting 항목, Warning 하나다.
+  - `PrefabRegeneration_LostActorKeepsOverrides`: 두 Actor 인스턴스에서 하나를 다시 만들지 않고 자리를 놓으면 `actors`에서 빠지고 `liveActors` 1, 그 Actor 노드들이 `lostNodes`이고 그 override가 `unapplied`에 있다(Actor를 모두 잃으면 항목이 사라진다 — 지운 인스턴스와 같다).
+  - `PrefabRegeneration_ListenerRemovedWithWorld`: PrefabWorld를 지운 뒤 재생성해도 listener가 불리지 않는다(같은 listener를 다시 더할 수 있다).
+  - `PrefabRegeneration_AllocationFailureMarksIncomplete`: 참조 교체 중 PrefabWorld 할당이 실패하면 handle은 옮기고 `unappliedIncomplete`·Error 로그 하나다.
+  - `PrefabRegeneration_CollectKeepsLostNode`(PrefabEditor): 재생성이 잃은 Actor 노드는 저장 집합의 `removed`에 없고 그 값이 옛 주소째 옮겨져 다시 spawn하면 적용된다. `PrefabRegeneration_CollectRefusesIncomplete`: `incomplete`·정렬되지 않은 `lostNodes`면 InvalidArgument다.
+
+### 32.80 EI6c6c 상세 — 재생성 쌍 보고(개정 314)
+
+2026-12-15 코드 확인(32.73절 c6-D5·32.75절 c6b·c6c 보강). 지금 R3 재생성 결과는 수(`regenerated`·`regenerationLost`·부분 수)만 보고한다. 옛 객체와 새 객체의 쌍은 `FinishRegeneration` 안의 지역 배열이라 reload가 끝나면 사라진다. 편집기(EI6f)는 선택 집합·거래 기록의 handle을 옮겨야 하므로 쌍과 짝 없이 끝난 객체가 필요하다. UE는 재인스턴스 뒤 `FReplaceInstancesOfClassParameters`의 옛→새 표로 편집기 선택을 바꾸고 거래 버퍼의 참조를 옮긴다.
+
+결정:
+
+- **c6c-D1 runtime이 쥐는 결과:** `ScriptRegeneration.h`에 `ScriptRegenerationOutcome`을 더한다.
+  - `pairs`: 생성을 끝낸 새 객체의 (옛, 새) 쌍이다. 뿌리(Actor·단독 component)와 짝 지은 부분(선언 subobject·실행 중 component)을 담는다. 순서는 묶음 item 순이고, 각 뿌리 뒤에 그 부분이 목록 순으로 온다.
+  - `ended`: 재생성으로 끝났는데 짝이 없는 옛 객체다. 잃은 뿌리와 그 부분 전부, 만든 뿌리에서 버리거나 잃은 부분이다. 순서는 pairs와 같은 규칙이다.
+  - `incomplete`: 목록을 다 담지 못했다(할당 실패). 수 보고는 그대로 맞다.
+  - `ScriptRuntime::LastRegeneration()`이 돌려준다. span은 runtime이 쥔 배열을 가리키고 이 runtime에 닿는 다음 reload(단독·공유), `ReleaseWorld`, runtime 소멸까지 유효하다.
+  - 성공한 reload와 종료 뒤 거부(옛 revision으로 다시 만든 객체 — c4b-D6) 모두 채운다. 다시 만든 객체도 새 handle이라 편집기는 옮겨야 한다.
+  - reload가 이 runtime에 닿으면 처음에 비운다. 공유 요청(`ScriptTypeShare::ReloadModules`)은 사슬 앞에서 모든 runtime을 비운다. 그래서 재생성이 없었던 reload는 빈 결과다.
+- **c6c-D2 채우기:** `FinishRegeneration`이 생성 끝 단계 뒤(`Finish` 실패가 새 객체를 지운 뒤), 처리기 `Reset` 전에 채운다. 각 item의 `fresh`·부분의 `fresh`가 그때 최종 값이다. 두 배열을 item 수 + 부분 수만큼 미리 확보한다. 확보에 실패하면 두 배열을 비우고 `incomplete`를 세우고 Error 로그를 남긴다. 조용히 줄인 목록을 주지 않는다.
+- **c6c-D3 session 보고:** `ScriptSessionReload`에 `regeneration`(`ScriptRegenerationOutcome`)을 더한다.
+  - runtime reload를 부른 적용(성공·거부)이면 그 runtime의 `LastRegeneration()`을 담는다. runtime에 닿기 전 거부(경로 없음·`@cvar` 등록 실패·할당 실패)와 runtime이 없는 적용은 빈 결과다.
+  - 관찰자가 받는 값과 `LastReload()`가 같다. span은 다음 `ApplyPendingReload`까지 유효하다. `EndWorld`(두 방식 모두)와 `Close`는 비운다. 옛 World의 handle이고 Travel에서도 다음 World와 무관하기 때문이다.
+  - 공유 사슬의 다른 runtime 몫은 그 runtime의 `LastRegeneration()`에 있다. session은 자기 runtime 몫만 담는다. 보고의 수(`report`)는 지금처럼 사슬 합이 아니라 session의 runtime reload 결과다.
+- **c6c-D4 종류 구분 없음:** 쌍에 Actor·component·부분 종류를 담지 않는다. 관찰자가 World로 알 수 있다. EI6f 선택·거래는 handle 교체만 한다.
+- **c6c-D5 c6b 리뷰 반영(a0937b64b — must 1·should 1·nit 3):**
+  - must 1 — 짝 없는 묶음의 listener: 지금 runtime은 쌍이 있을 때만 `ReplaceHandles`를 부르고, 처리기도 쌍이 비면 `RemapRegeneratedHandles`를 건너뛴다. 그래서 묶음의 item을 모두 잃으면 Prefab listener가 불리지 않는다. 추적 인스턴스에 다른 Actor가 남아 있으면 끝난 handle이 `nodes`에 남고 `lostNodes`·`unapplied`가 비어, 다음 수집이 그 노드를 사용자 삭제(`removed`)로 적는다. 이제 runtime은 객체를 끝낸 묶음(`FinishRegeneration`)이면 쌍이 비어도 `ReplaceHandles`를 부른다. 처리기는 쌍이 비어도 `RemapRegeneratedHandles`를 부른다(항등 remap — listener가 `IsEndedForRegeneration`으로 가린다). 옮김 표(`BuildMoves`) 할당이 실패해도 Error 로그 뒤 빈 표(항등)로 부른다. 그 경우 장부 handle은 옮기지 못하지만, listener가 끝난 객체를 잃은 노드로 남긴다. 그리고 재생성 끝낸 객체 표가 늘 비워진다.
+  - should 2 — 펼치기 계열(층별 펼치기·중첩 층 빼기 — PrefabUnpackLayers)이 새 항목에 `lostNodes`를 옮기지 않고 `unappliedIncomplete`를 거부하지 않는다: c6c2에서 한다(아래 c6c-D6).
+  - 리뷰 중 찾은 c6b 결함 — 중첩 층 빼기(PrefabNestedEdit)는 다음 원형 A'의 노드 번호로 수집한다. 그런데 `record.lostNodes`는 지금 원형 번호다. 그것을 그대로 넘겨 범위 검사에 걸리거나 엉뚱한 노드를 잃은 것으로 봤다. 노드 대응을 만들 때 A' 번호로 옮긴다(오름차순). 시험은 c6c2의 층 시험과 함께 한다(같은 중첩 fixture).
+  - 원형 바꿔 끼우기(`RebindInstanceArchetype` — 제자리 갱신)는 노드 모양이 같은 원형만 받으므로 `lostNodes` 번호가 그대로 맞다. 다시 spawn하는 경로(Respawn·Rebase·MakeVariant·Apply)는 수집(`CapturePrefabPlacement`)을 거쳐 이미 `lostNodes`를 쓴다.
+  - nit 4 — `IsEndedForRegeneration` 주석: Outer 사슬은 회수 전까지(GC Sweeping 중 cutoff 포함)만 따라간다.
+  - nit 3(잃은 노드 기록 할당 실패면 Warning의 수가 적다 — `unappliedIncomplete`가 수집을 막으므로 결과는 맞다)·nit 5(c6b-D6 한계)는 그대로 둔다.
+- **c6c-D6 나눔:** c6c1 — c6c-D1–D5(보고·must 1·nit 4). c6c2 — 펼치기 계열의 잃은 노드·`incomplete`(c6b 리뷰 should 2). 층별 펼치기·중첩 층 빼기가 만드는 새 항목은 옛 항목 노드 번호를 새 번호로 바꿔 `lostNodes`를 옮긴다. 잃은 추가 노드의 `unapplied`(Added) 항목도 같은 방법으로 옮긴다. `unappliedIncomplete`인 인스턴스는 거부한다(Error 로그·InvalidArgument). 완전 펼치기(PrefabUnpack)는 override를 버리는 조작이라 받는다. 다만 `incomplete`면 거부한다. 세부는 c6c2 코드 확인 때 정한다.
+- **시험:**
+  - `ScriptWorld_RegenerationReportsPairs`: Grow reload의 관찰자가 (옛 Rig→새 Rig), (옛 Gear→새 Gear) 둘을 이 순서로 받고 `ended`는 비었다. `LastReload()`와 runtime `LastRegeneration()`이 같은 내용이다. 같은 프로그램을 다시 요청하면(할 일 없음) 빈 결과다.
+  - `ScriptWorld_RegenerationReportsEndedPart`: Shrink reload는 (옛 Rig→새 Rig) 하나와 `ended` {옛 Gear}다.
+  - `ScriptWorld_RegenerationIsolatesAwakeFault` 보강: Awake fault로 잃은 Walker는 `ended`에 있고 `pairs`에 없다. 살아남은 Walker는 (옛→새) 쌍이다.
+  - `ScriptWorld_RegenerationRemapsWhenAllLost`(c6c-D5 must 1): Walker 하나만 있는 묶음에서 그 Walker를 Awake fault로 잃으면 World handle listener가 한 번 불리고, 그 안에서 옛 Walker가 `IsEndedForRegeneration`이다. 결과는 `pairs` 비었음·`ended` {옛 Walker}다. Awake fault는 옮긴 뒤의 생성 끝 실패라 remap은 버려질 새 Walker를 준다(c6b-D6 한계). 짝 0개 경로는 아래 할당 실패 전수가 센다.
+  - `ScriptWorld_RegenerationAllocationFailures` 보강: 성공·거부 시도마다 결과가 `incomplete`이거나, 재생성했으면 (옛 Rig→지금 Rig) 쌍이 있고, 잃었으면 옛 Rig이 `ended`에 있다. 종료 뒤 거부(지금 Rig이 옛 Rig과 다름)도 그 쌍이 있다. `incomplete` 시도가 있고 그때 Error 로그다. World handle listener는 객체를 끝낸 시도(성공·종료 뒤 거부)마다 한 번, 끝내기 전 거부면 0번 불린다(옮김 표 할당 실패 포함 — must 1). 짝 0개로 끝난 시도(표 확보 실패로 모두 잃음)가 있다.
