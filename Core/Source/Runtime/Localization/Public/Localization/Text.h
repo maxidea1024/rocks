@@ -166,6 +166,21 @@ public:
     static Result<Text> Localized(TextId id, uint64 sourceRevision, StringView fallback,
                                   TextCreateLimits limits = {}) noexcept;
 
+    // 리플렉션 메타데이터 문구(DisplayName·Help·Category — Docs/Design/Localization 6.2절)다.
+    // 번역 대상이지만 서식이 아니다: 원문·번역을 글자 그대로 보인다(`{`가 든 도움말도 깨지지
+    // 않는다). id는 MetadataTextId·CategoryTextId(Localization/MetadataTextId.h)로 만들고,
+    // sourceRevision은 CodeTextSourceRevision(source)다(원문이 바뀌면 번역이 낡음이 된다). 저장하지
+    // 않고(TryGetPersistentForm은 Unsupported — 키 보기는 ReadTextKeyPart로 id를 읽는다), Format의
+    // pattern으로 쓰면 Fatal이다(Text 인자로는 된다). 보통 노드(참조 계수)다. 에디터 표시
+    // 조회(ObjectRuntime Object/EditorDisplayText.h)가 만든다. 오류: id가 0이거나 source가 비면
+    // InvalidArgument, MaxTextSourceBytes를 넘으면 CapacityExceeded, 잘못된 UTF-8은 그 검사 오류,
+    // 할당 실패(시험 override)는 그 오류다.
+    //
+    // 사용 예:
+    //   auto help = Text::Metadata(MetadataTextId(owner, field.id, MetadataTextKind::FieldHelp),
+    //                              "Health when spawned.");
+    static Result<Text> Metadata(TextId id, StringView source) noexcept;
+
     // 저장된 코드 문구 참조(영속 형태 CodeLiteral — Docs/Design/Localization 4.9절)로 Text를
     // 만든다. 지금 원문은 키로 찾는다: 이 프로세스가 이미 바꾼 Loc(같은 intern 노드 — 할당 없음),
     // 코드 문구 등록부(Localization/CodeTextRegistry.h), 둘 다 없으면 storedSource(저장 당시
@@ -239,9 +254,9 @@ public:
 
     // 저장할 수 있는 형태와 내용을 out에 둔다(리플렉션 B9l). 비어 있음(기본 생성·Reset)은 Empty,
     // Invariant·Localized는 그 형태와 원문·id·sourceRevision이다. 코드 문구(Loc과 CodeLiteral로
-    // 읽은 값)는 CodeLiteral과 키·지금 원문·파생 id·revision이다. Format·숫자 이력은
-    // Unsupported이고 out은 그대로다. 할당하지 않는다. out.source는 이 Text의 노드를 빌린다(이
-    // Text를 바꾸거나 해제하기 전까지 유효).
+    // 읽은 값)는 CodeLiteral과 키·지금 원문·파생 id·revision이다. Format·숫자 이력과 메타데이터
+    // 문구(Metadata — 저장하지 않는다)는 Unsupported이고 out은 그대로다. 할당하지 않는다.
+    // out.source는 이 Text의 노드를 빌린다(이 Text를 바꾸거나 해제하기 전까지 유효).
     //
     // 사용 예:
     //   TextPersistentView view;
@@ -271,7 +286,8 @@ public:
     // FText::IdenticalTo의 깊은 비교와 같은 자리). 같은 노드를 공유하면 바로 같다. 아니면
     // 형태·원문 byte·ID·source revision을 비교하고, Format은 패턴과 인자(이름 byte·값)를 순서대로
     // 재귀 비교한다. 둘 다 비어 있으면 같고 하나만 비어 있으면 다르다. 같은 원문을 가진 Invariant와
-    // Localized는 다르다(저장 형태가 다르다). limits.maxDepth(root = 1)나 limits.maxWork(노드 방문
+    // Localized는 다르다(저장 형태가 다르다). 패턴 표지도 비교한다(같은 id·원문의 메타데이터와 에셋
+    // Localized는 다르다). limits.maxDepth(root = 1)나 limits.maxWork(노드 방문
     // + 비교 byte)를 넘으면, 그리고 maxDepth가 64를 넘으면 다르다로 본다(보수적 — 같은데 다르다고
     // 하면 한 번 더 알릴 뿐이다). 할당하지 않는다.
     //

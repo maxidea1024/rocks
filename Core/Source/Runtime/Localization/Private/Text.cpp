@@ -268,6 +268,26 @@ Result<Text> Text::Localized(TextId id, uint64 sourceRevision, StringView fallba
     return Result<Text>::Success(Text(created.Value()));
 }
 
+Result<Text> Text::Metadata(TextId id, StringView source) noexcept {
+    if (id == TextId{} || source.IsEmpty()) {
+        return Result<Text>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto valid = CheckSource(source, {}); !valid) {
+        return Result<Text>::Failure(valid.Error());
+    }
+
+    auto created = NewSourceNode(detail::TextKind::Localized, source);
+    if (!created) {
+        return Result<Text>::Failure(created.Error());
+    }
+
+    // 패턴 표지가 꺼진 Localized가 메타데이터 문구다(게시 전 단독 소유 노드의 초기화).
+    created.Value()->id = id;
+    created.Value()->sourceRevision = CodeTextSourceRevision(source);
+    return Result<Text>::Success(Text(created.Value()));
+}
+
 Result<Text> Text::CodeLiteral(StringView key, StringView storedSource,
                                TextCreateLimits limits) noexcept {
     if (!IsValidTextKey(key)) {
@@ -479,6 +499,12 @@ Result<void> Text::TryGetPersistentForm(TextPersistentView& out) const noexcept 
         out = TextPersistentView{TextPersistentForm::Invariant, node_->source.View(), TextId{}, 0};
         return Result<void>::Success();
     case detail::TextKind::Localized:
+        // 메타데이터 문구(패턴 표지 없음 — 6.2절)는 저장하지 않는다. Localized로 읽으면 패턴
+        // 문구가 되어 다른 값이다.
+        if (!node_->patternSyntax) {
+            break;
+        }
+
         out = TextPersistentView{node_->codeLiteral ? TextPersistentForm::CodeLiteral
                                                     : TextPersistentForm::Localized,
                                  node_->source.View(), node_->id, node_->sourceRevision,
@@ -549,7 +575,8 @@ bool SameNode(const detail::TextNode& left, const detail::TextNode& right, uint3
         return false;
     }
 
-    if (left.kind != right.kind || left.codeLiteral != right.codeLiteral || left.id != right.id ||
+    if (left.kind != right.kind || left.codeLiteral != right.codeLiteral ||
+        left.patternSyntax != right.patternSyntax || left.id != right.id ||
         left.sourceRevision != right.sourceRevision ||
         left.arguments.Size() != right.arguments.Size() ||
         (left.pattern == nullptr) != (right.pattern == nullptr)) {
