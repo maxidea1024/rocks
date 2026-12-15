@@ -206,85 +206,12 @@ private:
     }
 };
 
-// 원본 assetReferences에서 닿는 열린 PrefabAsset 표다(16.34.2절 D3 — 구성 걷기의 prefab 찾기).
-struct PrefabCopyLookup {
-    explicit PrefabCopyLookup(Allocator& allocator) noexcept : objects(allocator) {
-    }
-
-    HashMap<Guid, ObjectHandle> objects;
-};
-
-Result<ObjectHandle> FindPrefabCopyAsset(void* user, AssetId asset) noexcept {
-    const auto* lookup = static_cast<const PrefabCopyLookup*>(user);
-    const ObjectHandle* found = lookup->objects.Find(asset.value);
-    if (found == nullptr) {
-        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
-    }
-
-    return Result<ObjectHandle>::Success(*found);
-}
-
-// start(원본 assetReferences)에서 PrefabAsset의 assetReferences를 따라 닿는 열린 PrefabAsset을
-// 모은다(구성 대상은 Hard 의존이라 assetReferences에 있다). 못 연 의존(null 칸)과 대표가
-// PrefabAsset이 아닌 import는 건너뛴다. 오류: 객체 접근 오류, 할당 실패.
-Result<void> CollectPrefabCopyAssets(Allocator& allocator, ObjectRegistry& registry,
-                                     const ObjectAccessContext& access,
-                                     Span<const ObjectHandle> start,
-                                     PrefabCopyLookup& lookup) noexcept {
-    Array<ObjectHandle> pending(allocator);
-    if (!pending.TryAppend(start)) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    while (!pending.IsEmpty()) {
-        auto popped = pending.TryPopBack();
-        if (!popped) {
-            return Result<void>::Failure(popped.Error());
-        }
-
-        const ObjectHandle handle = popped.Value();
-        if (handle.IsNull()) {
-            continue;
-        }
-
-        auto asset = registry.Resolve<PrefabAsset>(access, handle);
-        if (!asset) {
-            if (asset.Error() == ErrorCode::TypeMismatch) {
-                continue;
-            }
-
-            return Result<void>::Failure(asset.Error());
-        }
-
-        auto pointer = asset.Value().Get();
-        if (!pointer) {
-            return Result<void>::Failure(pointer.Error());
-        }
-
-        const PrefabAsset& prefab = *pointer.Value();
-        auto inserted = lookup.objects.Insert(prefab.Id().value, handle);
-        if (!inserted) {
-            return Result<void>::Failure(inserted.Error());
-        }
-
-        if (inserted.Value() == InsertOutcome::AlreadyPresent) {
-            continue;
-        }
-
-        if (!pending.TryAppend(prefab.assetReferences.View())) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-    }
-
-    return Result<void>::Success();
-}
-
 // 복제 hook prefab 찾기 위의 해석 공급이다(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G6
 // — 사본 키를 셀 자식 키 걷기). Package는 대표 객체의 바깥 끝이다.
 struct PrefabCopySources {
     ObjectRegistry* registry = nullptr;
     const ObjectAccessContext* access = nullptr;
-    const PrefabCopyLookup* prefabs = nullptr;
+    const prefab_editor_detail::PrefabCopyLookup* prefabs = nullptr;
 };
 
 Result<void> WithPrefabCopy(AssetId asset, PrefabResolveSources::Visit visit, void* context,
@@ -1065,15 +992,15 @@ Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBu
 
     // 구성 걷기·주소 층 찾기의 prefab 찾기다(원본 assetReferences에서 닿는 열린 prefab과 복제하는
     // prefab 자신 — crossReferences·별칭 경로가 자신에서 시작한다, 16.39.2절 G7).
-    PrefabCopyLookup prefabs(allocator);
+    prefab_editor_detail::PrefabCopyLookup prefabs(allocator);
     EntityRemapAssets assets;
     assets.registry = &registry;
     assets.access = &context.access;
-    assets.find = &FindPrefabCopyAsset;
+    assets.find = &prefab_editor_detail::FindPrefabCopyAsset;
     assets.user = &prefabs;
     if (!copy.nested.IsEmpty() || group != nullptr) {
-        if (auto collected = CollectPrefabCopyAssets(allocator, registry, context.access,
-                                                     references.View(), prefabs);
+        if (auto collected = prefab_editor_detail::CollectPrefabCopyAssets(
+                allocator, registry, context.access, references.View(), prefabs);
             !collected) {
             return DuplicateFailed(original, "collecting the nested prefabs", collected.Error());
         }

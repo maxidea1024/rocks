@@ -22,8 +22,8 @@
 // 사용 예(올리는 쪽 — 머티리얼 원천 구독자):
 //   auto made = SharedPtr<DevelopmentMaterialBundleSnapshot>::TryMake(allocator, allocator);
 //   if (!made) { return made.Error(); }
-//   for (const shader::MaterialShaderBundle& bundle : collected) {
-//       if (auto added = made.Value()->Add(bundle); !added) { return added; }
+//   for (const SharedPtr<const DevelopmentMaterialBundle>& bundle : held) {   // 공유 사본
+//       if (auto added = made.Value()->AddShared(bundle); !added) { return added; }
 //   }
 //   (void)shader::DevelopmentMaterialBundles().Publish(Move(made.Value()));
 //   ... 모듈 종료 ...
@@ -63,7 +63,13 @@ struct DevelopmentMaterialBundle {
     MaterialShaderBundle View() const noexcept;
 };
 
-// 올린 뒤 바꾸지 않는 묶음 목록이다.
+// bundle의 공유 사본을 allocator에 만든다(여러 snapshot이 같은 사본을 가리킨다 — 다시 올리기는
+// 포인터 복사다, MaterialSystem 11.6절 "MDS-2 구현 세부"). 오류: 형식 id가 비었거나 원문이 빔
+// InvalidArgument, 할당 실패 OutOfMemory.
+ROCKS_SHADERCOMPILER_API Result<SharedPtr<const DevelopmentMaterialBundle>>
+MakeDevelopmentMaterialBundle(Allocator& allocator, const MaterialShaderBundle& bundle) noexcept;
+
+// 올린 뒤 바꾸지 않는 묶음 목록이다(공유 사본의 포인터 목록).
 class ROCKS_SHADERCOMPILER_API DevelopmentMaterialBundleSnapshot final {
 public:
     explicit DevelopmentMaterialBundleSnapshot(Allocator& allocator) noexcept
@@ -73,9 +79,12 @@ public:
     DevelopmentMaterialBundleSnapshot(const DevelopmentMaterialBundleSnapshot&) = delete;
     DevelopmentMaterialBundleSnapshot& operator=(const DevelopmentMaterialBundleSnapshot&) = delete;
 
-    // 묶음 하나를 복사해 끝에 더한다(올리기 전에만). 오류: 형식 id가 비었거나 원문이 빔
-    // InvalidArgument, 할당 실패 OutOfMemory.
+    // 묶음 하나의 공유 사본을 만들어 끝에 더한다(올리기 전에만 — 사본은 snapshot allocator).
+    // 오류: 형식 id가 비었거나 원문이 빔 InvalidArgument, 할당 실패 OutOfMemory.
     Result<void> Add(const MaterialShaderBundle& bundle) noexcept;
+
+    // 공유 사본을 끝에 더한다(올리기 전에만). 오류: null InvalidArgument, 할당 실패 OutOfMemory.
+    Result<void> AddShared(SharedPtr<const DevelopmentMaterialBundle> bundle) noexcept;
 
     // formatId의 묶음을 빌린 값으로 out 끝에 더한다(out은 먼저 비운다 — 이 snapshot이 사는 동안
     // 유효하다). 오류: 할당 실패.
@@ -84,12 +93,13 @@ public:
     // 묶음 id(MaterialShaderBundleId)가 formatId 묶음 가운데 있는가.
     bool Contains(StringView formatId, uint64 bundleId) const noexcept;
 
-    Span<const DevelopmentMaterialBundle> Bundles() const noexcept {
+    // 묶음 포인터 목록이다(모두 null이 아니다).
+    Span<const SharedPtr<const DevelopmentMaterialBundle>> Bundles() const noexcept {
         return bundles_.View();
     }
 
 private:
-    Array<DevelopmentMaterialBundle> bundles_;
+    Array<SharedPtr<const DevelopmentMaterialBundle>> bundles_;
 };
 
 // 표의 지금 값이다(snapshot은 처음엔 null, 세대는 Publish마다 1씩 오른다 — 처음 0).

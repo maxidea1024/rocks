@@ -4,6 +4,9 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 134(초안) | 2026-12-15 | 11.6절 MDS-2 재리뷰 반영: 준비 때 최신 판이 바뀌어도 후보를 지우지 않음(보유 1→0 순간에만), 후보 없이 넘겨진 항목은 다시 읽을 목록(다음 준비가 항목마다 읽음), 요청 단위 오류는 항목마다 다시 읽지 않음, 할당 실패 중간 반환도 밀림 표시, 한계 절에 남는 판 |
+| 133(초안) | 2026-12-15 | 11.6절 MDS-2 구현 리뷰 반영: 보유 수를 후보와 따로(후보 없이 넘겨진 항목도 셈, 뒤에 생긴 후보는 그때 올림), 후보는 대체된 판만 지움(최신 판 표), Collect 전체 실패면 항목마다 다시 읽기, 닫기 실패는 로그만, 올리기 재시도는 Collect 뒤, 후보 없는 머티리얼 added는 Error, 파괴 때 밀린 올리기, 시험 회귀 둘·실패 경로 |
+| 132(초안) | 2026-12-15 | 11.6절 MDS-2 구현 세부: `EditorSourceMaterialBundles`(MaterialCook, 셸이 첫 client 전에 붙임 — 모듈 수명 객체 구독을 바꿈)·desc·후보 표 (AssetId, cookKey)·보유 수·넘기지 않은 후보 유지·모듈 소유 allocator, snapshot을 공유 묶음 객체 목록(`MakeDevelopmentMaterialBundle`·`AddShared`), 시험 |
 | 131(초안) | 2026-12-15 | 11.6절 MDS-3 세부(렌더): 계약 `MaterialBundleProvision`·`ShaderProvider::BundleProvision`·`BundleProvisionGeneration`, `ShaderSet::ContainsBundle`, 공급자 경로 `Project` 열기·교체, 채택 묶음 게시 `EngineShaderHost::ProjectBundles`, RendererGpu lease·`ReplaceProjectShaders`, 묶음 상태 판정(Compiling·CompileFailed), 장면 연결 원천 조건·Fatal, 나눔 MDS-3a–c |
 | 130(초안) | 2026-12-15 | 11.6절 MDS-1 구현 기록(b330d626f), MDS-2 세부 — AssetSystem 22장 EPS11 listener(`OnPrepared`는 (AssetId, cookKey) 처음 보는 머티리얼만 Collect, `OnEntriesChanged`가 보유 기준 snapshot을 공유 묶음 객체 목록으로 바로 올림) |
 | 129(초안) | 2026-12-15 | 11.6절 MDS-1 세부: `DevelopmentMaterialBundles` 표 API, reloader `Rebuild`·빼기 규칙·`ReadyBundles`, 공급자 다시 만들기 스레드·`MaterialBundleState`, MDS3을 binding 함수 `CollectMaterialShaderBundles`로(셰이더 시스템 Collect 서명·원천 표는 그대로), 시험 |

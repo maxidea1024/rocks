@@ -55,7 +55,8 @@ struct Publisher {
 } // namespace
 
 // 표는 처음 null·0이고, Publish가 세대를 올리고, null은 거부하고, 다른 스레드의 Publish를
-// WaitForChange가 받고, Reset은 snapshot만 놓는다. snapshot은 형식별로 묶음을 보여 준다.
+// WaitForChange가 받고, Reset은 snapshot만 놓는다. snapshot은 형식별로 묶음을 보여 주고, 공유
+// 사본은 두 snapshot이 같은 객체를 가리킨다(null·빈 형식 거부).
 TEST(DevelopmentMaterialBundles_TablePublishesAndWakes) {
     rocks::Allocator& allocator = TestAllocator();
     rocks::shader::DevelopmentMaterialBundleTable table;
@@ -87,9 +88,27 @@ TEST(DevelopmentMaterialBundles_TablePublishesAndWakes) {
     REQUIRE(snapshot.Views("D3D12_SM6", views));
     REQUIRE(views.Size() == 1);
     CHECK(views[0].shaderSetId == d3d12);
-    CHECK(views[0].materialSource == snapshot.Bundles()[0].source.View());
+    CHECK(views[0].materialSource == snapshot.Bundles()[0]->source.View());
     REQUIRE(snapshot.Views("METAL_SM5", views));
     CHECK(views.IsEmpty());
+
+    CHECK(rocks::shader::MakeDevelopmentMaterialBundle(allocator, Bundle("", d3d12)).Error() ==
+          rocks::ErrorCode::InvalidArgument);
+    CHECK(snapshot.AddShared(nullptr).Error() == rocks::ErrorCode::InvalidArgument);
+    auto shared = rocks::shader::MakeDevelopmentMaterialBundle(allocator, Bundle("D3D12_SM6", d3d12));
+    REQUIRE(shared);
+    auto other =
+        rocks::SharedPtr<rocks::shader::DevelopmentMaterialBundleSnapshot>::TryMake(allocator,
+                                                                                    allocator);
+    REQUIRE(other);
+    REQUIRE(other.Value()->AddShared(shared.Value()));
+    auto third =
+        rocks::SharedPtr<rocks::shader::DevelopmentMaterialBundleSnapshot>::TryMake(allocator,
+                                                                                    allocator);
+    REQUIRE(third);
+    REQUIRE(third.Value()->AddShared(shared.Value()));
+    CHECK(other.Value()->Bundles()[0].Get() == third.Value()->Bundles()[0].Get());
+    CHECK(third.Value()->Contains("D3D12_SM6", rocks::shader::MaterialShaderBundleId(d3d12)));
 
     auto published = table.Publish(made.Value());
     REQUIRE(published);
