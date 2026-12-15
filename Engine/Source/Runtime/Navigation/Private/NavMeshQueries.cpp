@@ -421,9 +421,8 @@ NavPathResult FindPathIn(NavMesh::State* navState, navigation::NavQueryContext* 
             NavPathPoint{navigation::FromRecastPoint(endPoint, state.origin), endRef,
                          NavPathPointEnd, NavLinkId{}});
     } else {
-        // 4. 부분 경로의 끝은 마지막 다각형 위 끝점에 가장 가까운 점이다(다각형 하나뿐이면 그 경계
-        // 위 —
-        //    UE PImplRecastNavMesh.cpp:1347–1354).
+        // 4. 부분 경로의 끝은 마지막 다각형 위 끝점에 가장 가까운 점이다(다각형 하나뿐이면 그
+        // 경계 위 — UE PImplRecastNavMesh.cpp:1347–1354).
         float pathEnd[3];
         dtVcopy(pathEnd, endPoint);
         if (out.partial) {

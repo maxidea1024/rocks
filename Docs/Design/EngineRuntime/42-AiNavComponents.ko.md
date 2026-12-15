@@ -132,7 +132,7 @@ UE virtual과 같은 자리를 virtual로 연다. 부모 동작은 바꾸지 않
 - 파생용 protected 접근: 지금 목적지 쓰기(`SetCurrentTargetLocation`)·구간 방향 읽기·쓰기(`SetCurrentDirection`), 목표 Actor 위치(`GoalObservedLocation` — Pawn이면 nav agent 위치, 없으면 비었다), 원래 목표 위치, 목표 충돌 표지, `UpdateBlockDetection()`(새 표본이면 참), `HasReachedInternal`·`FinalAcceptanceRadius(goal)`·`ReachTestIncludesAgentRadius`, `UpdateMoveFocus`, 이동 연결 읽기(`AgentFeetLocation`·`AgentCylinder`, 그 밖의 이동 값과 `RequestDirectMove`·`RequestPathMove`는 공개 `NavMovement()` handle을 `World::With<NavMovementComponent>`로 빌린다 — 헤더에 World 정의를 끌어오지 않는다).
 - `OnNavigationInitDone`·`GetCurrentPathElement`는 두지 않는다(차이 14).
 - 지금 경로 filter 읽기 `PathFilter() → const NavQueryFilter*`(protected — 다시 찾기 질의의 filter, 기본 filter면 null). crowd에 경로를 넘길 때 함께 넘긴다(42.5.5절).
-- `SetNavMovement(movement)`: 그 이동의 경로 추종이 이미 다른 살아 있는 경로 추종 컴포넌트면 Warning `PathFollowingComponent #{Slot} takes over nav movement #{Movement} from path following #{Previous}`을 남기고 바꾼다(UE는 조용히 나중 것이 이긴다 — 차이 21). 옛 쪽은 자기 연결을 끊는다(연결 표지 거짓 — 정지·착지·link 통지를 더 받지 않는다).
+- `SetNavMovement(movement)`: 그 이동의 경로 추종이 이미 다른 살아 있는 경로 추종 컴포넌트면 Warning `PathFollowingComponent #{Slot} takes over nav movement #{Movement} from path following #{Previous}`을 남기고 바꾼다(UE는 조용히 나중 것이 이긴다 — 차이 21). 옛 쪽은 자기 연결을 끊는다(연결 표지 거짓 — 정지·착지·link 통지를 더 받지 않는다). 옛 쪽이 진행 중이었으면 다음 Tick에 `Aborted`·`InvalidPath`로 끝나고, 옛 쪽이 다시 요청하면(`RequestMove`의 `UpdateMovementComponent(false)`) 이동을 다시 찾아 되가져간다 — 그때마다 Warning이다. 옛 agent가 경로 추종 컴포넌트가 아니면(`PathFollowingAgentComponent` 파생) 끊을 연결이 없어 Warning만 남긴다.
 - World `IRvoAvoidance`에 `SetAvoidanceGroupMask`·`SetGroupsToAvoidMask`·`SetGroupsToIgnoreMask`(UE `IRVOAvoidanceInterface`)를 더한다 — `CharacterMovementComponent`는 이미 있는 setter로 구현한다.
 
 #### 42.5.3 데이터(CM16b2)
@@ -221,7 +221,7 @@ crowd 계산은 엔진 단계 `CrowdUpdate`(ERD121 — PrePhysics 시작)에서 
 | 18 | 조각 목적지 질의(`GetPolyCenter`·`GetClosestPointOnPoly`) 실패를 보지 않음 | `Aborted`·`InvalidPath` | 원점으로 걷지 않는다 |
 | 19 | `bEnablePathOffset`(`DT_CROWD_OFFSET_PATH`) | 없음 | Navigation crowd 갱신 표지에 없다(7장) |
 | 20 | crowd 설정은 UPROPERTY가 아니라 setter로만 바꿈 | 편집 필드(Category `Crowd`). 직접 고친 값은 다음 등록·`UpdateCrowdAgentParams()`(공개 — UE와 같은 이름)에 반영 | 레벨·Blueprint 대응 편집에서 설정한다 |
-| 21 | 같은 이동에 경로 추종을 다시 걸면 조용히 나중 것이 이김 | Warning, 옛 쪽 연결을 끊음 | 두 경로 추종이 정지·착지·link 통지를 나눠 갖는 것을 알린다 |
+| 21 | 같은 이동에 경로 추종을 다시 걸면 조용히 나중 것이 이김 | Warning, 옛 쪽 연결을 끊음(옛 쪽이 다시 요청하면 되가져가고 다시 Warning) | 두 경로 추종이 정지·착지·link 통지를 나눠 갖는 것을 알린다 |
 | 22 | `Cleanup`이 `SimulationState`를 Disabled로 바꿈(다시 빙의해도 꺼짐) | 원하는 상태(필드)와 실행 상태를 나눔 | UE 결함 |
 | 13 | `bUpdateNavDataOnSplineChange` 거짓이어도 spline이 새로 유효해지면 다시 모음(편집기 Tick) | 플래그 거짓 중 나중에 등록된 spline은 `UpdateNavigationWithComponentData`까지 따르지 않음(플래그 참이면 따름) | 통지 판정 `FollowsChangeOf`는 원천만 보고 등록·값 바뀜을 가르지 않는다 |
 
@@ -304,3 +304,11 @@ CM16a2b: Core `CubicBezierTessellate`(직선 → 끝점 하나, 곡선 → 문�
 - World `IRvoAvoidance`: `SetAvoidanceGroupMask`·`SetGroupsToAvoidMask`·`SetGroupsToIgnoreMask(uint32)` — `CharacterMovementComponent`·시험 `AvoidanceAgentFixture`가 구현한다.
 - World `NavPathQuery::skipStringPulling`, Navigation `NavMeshQueries.cpp` FindPath 4단계 갈래(점 둘·통로 그대로 — Navigation 3.2절).
 - 시험: Navigation `Navigation_SkipStringPullingKeepsCorridor`·`Navigation_SkipStringPullingPartialEnd`, Gameplay `CharacterMovement_RvoInterfaceGroupSetters`·`PathFollowing_SecondFollowerTakesOverMovement`, 기존 PathFollowing 시험 전부(부모 동작 그대로).
+
+### 42.18 CM16b1 구현 리뷰 반영
+
+- M-1: `FinalAcceptanceRadius(const Vec3d* pathEnd = nullptr)` — 부분 경로의 경로 끝을 대신할 점(UE `PathEndOverride`). crowd 마지막 조각은 조각 목적지(`ClosestPointOnPoly`로 당긴 점)를 넘긴다(42.5.5절 — string pulling 생략 경로의 마지막 점은 요청 끝점이라 반경이 줄지 않았다).
+- L-1: 넘겨받기 뒤 옛 쪽의 진행 중 이동은 `InvalidPath`로 끝나고 옛 쪽이 다시 요청하면 되가져간다(그때마다 Warning — 42.5.2절, 차이 21). 시험이 둘을 본다.
+- L-2: Warning은 옛 쪽 연결을 실제로 끊었을 때와 옛 agent가 경로 추종 컴포넌트가 아닐 때만이다(이미 다른 이동으로 옮긴 쪽은 조용).
+- L-3: 이동 값 읽기는 공개 `NavMovement()` handle을 빌린다(42.5.2절 — 따로 도우미를 두지 않는다).
+- L-4: `NavMeshQueries.cpp` 4단계 주석을 다시 접었다. 시험 `NavOffMeshLink_SkipStringPullingKeepsLinkPoly`(link 다각형이 통로에 남고 점은 둘·link 표지 없음).

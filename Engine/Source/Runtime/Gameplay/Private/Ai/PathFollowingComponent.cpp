@@ -277,17 +277,23 @@ void PathFollowingComponent::SetNavMovement(ObjectHandle movement) noexcept {
     if (bound && !previous.IsNull() && previous != self && !world.IsPendingDestroy(previous)) {
         auto taken = world.With<PathFollowingComponent>(
             previous, [movement](PathFollowingComponent& other) noexcept {
-                if (other.navMovement_ == movement) {
-                    other.navMovement_ = {};
+                if (other.navMovement_ != movement) {
+                    return false;
                 }
+
+                other.navMovement_ = {};
+                return true;
             });
-        if (taken) {
+        // 경로 추종 컴포넌트가 아닌 agent(PathFollowingAgentComponent 파생)는 끊을 연결이 없어
+        // 알리기만 한다. 이미 다른 이동으로 옮긴 경로 추종은 넘겨받기가 아니다.
+        if (!taken || taken.Value()) {
             Log::Warning(LogGameplay,
                          "PathFollowingComponent #{Slot} takes over nav movement #{Movement} from "
                          "path following #{Previous}",
                          self.slot, movement.slot, previous.slot);
         }
     }
+
     if (bound) {
         navMovement_ = movement;
     }
@@ -1268,11 +1274,12 @@ bool PathFollowingComponent::HasReachedCurrentTarget(const Vec3d& location) cons
                               CurrentTargetAgentRadiusPct);
 }
 
-double PathFollowingComponent::FinalAcceptanceRadius() const noexcept {
-    // UE GetFinalAcceptanceRadius(PFC:1376).
+double PathFollowingComponent::FinalAcceptanceRadius(const Vec3d* pathEnd) const noexcept {
+    // UE GetFinalAcceptanceRadius(PFC:1376 — PathEndOverride).
     if (hasPath_ && path_.partial && !path_.points.IsEmpty() && originalGoalLocation_.HasValue()) {
-        const double endToGoal =
-            Distance(path_.points[path_.points.Size() - 1].location, originalGoalLocation_.Value());
+        const Vec3d& end =
+            pathEnd != nullptr ? *pathEnd : path_.points[path_.points.Size() - 1].location;
+        const double endToGoal = Distance(end, originalGoalLocation_.Value());
         return math::Max(acceptanceRadius_ - endToGoal, defaultAcceptanceRadius_);
     }
 
