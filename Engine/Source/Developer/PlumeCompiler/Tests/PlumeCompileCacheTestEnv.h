@@ -97,8 +97,16 @@ inline bool CacheSameMessages(const Array<PlumeCompileMessage>& left,
         const PlumeCompileMessage& a = left[index];
         const PlumeCompileMessage& b = right[index];
         if (a.severity != b.severity || a.code != b.code || a.subject.View() != b.subject.View() ||
-            !(a.node == b.node) || a.pin != b.pin || a.line != b.line || a.column != b.column) {
+            !(a.node == b.node) || a.pin != b.pin || a.line != b.line || a.column != b.column ||
+            !(a.emitter == b.emitter) || a.role != b.role ||
+            a.callPath.Size() != b.callPath.Size()) {
             return false;
+        }
+
+        for (usize step = 0; step < a.callPath.Size(); ++step) {
+            if (!(a.callPath[step] == b.callPath[step])) {
+                return false;
+            }
         }
     }
 

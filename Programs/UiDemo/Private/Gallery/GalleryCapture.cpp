@@ -7,9 +7,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/ScopeExit.h>
 #include <Core/Text/StringBuilder.h>
-#include <Localization/TextContext.h>
 #include <UiCore/ManualClock.h>
-#include <UiCore/Rendering/SurfaceRecorder.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Text/TextKeyViewer.h>
@@ -35,17 +33,9 @@ Result<void> Render(Allocator& allocator, UiRenderer& renderer, UiTextureId targ
                     Application& app, const SharedPtr<Element>& root, VectorImageAtlas& icons,
                     FontText& font, uint32 width, uint32 height, uint64 frame,
                     GalleryMaterials* materials, Array<uint8>& rgba) noexcept {
-    // 창 묶음 없이 그리므로 글꼴 언어를 여기서 기본 공급자의 언어로 맞춘다(Docs/Design/
-    // Localization 9.3절 LZ3f1 — UiWindowSet::SyncFontCulture와 같은 규칙).
-    if (TextContextProvider* provider = DefaultTextContextProvider()) {
-        const uint64 generation = font.ShapingGeneration();
-        if (auto set = font.SetCulture(provider->Acquire().Culture()); !set) {
-            return set;
-        }
-
-        if (font.ShapingGeneration() != generation) {
-            app.InvalidateTextShaping();
-        }
+    // 창 묶음 없이 그리므로 글꼴 언어를 여기서 기본 공급자의 언어로 맞춘다.
+    if (auto synced = SyncCaptureCulture(app, font); !synced) {
+        return synced;
     }
 
     const Vec2 size(static_cast<float>(width), static_cast<float>(height));
@@ -65,38 +55,8 @@ Result<void> Render(Allocator& allocator, UiRenderer& renderer, UiTextureId targ
         }
     }
 
-    // 탭마다 새 표면 기록기로 그린다(이전 경로처럼 보관 표면을 매번 처음부터 채운다).
-    SurfaceRecorder surfaces(allocator, renderer);
-    surfaces.SetVectorImages(&icons);
-    UiDrawBuffer buffer(allocator);
-    auto prepared = surfaces.Record(root, frame, width, height, buffer);
-    if (!prepared) {
-        return Result<void>::Failure(prepared.Error());
-    }
-
-    auto cache = app.UpdateArrangedPaintCache();
-    if (!cache) {
-        return Result<void>::Failure(cache.Error());
-    }
-
-    DrawBatch batch(allocator);
-    if (auto updated = batch.Update(*cache.Value()); !updated) {
-        return Result<void>::Failure(updated.Error());
-    }
-
-    if (auto uploaded = icons.Upload(); !uploaded) {
-        return uploaded;
-    }
-
-    // 거리장 생성을 끝내고 올린다(명시 gate — Docs/Design/UiToolkit 49.2절 UO1b4).
-    if (auto uploaded = font.FinishPendingDistanceFields(); !uploaded) {
-        return uploaded;
-    }
-
-    auto read =
-        DrawAndCapture(renderer, buffer, target, width, height, GalleryCaptureClear, batch, rgba);
-    (void)icons.AdvanceFrame();
-    return read;
+    return RecordAndCapture(allocator, renderer, target, app, root, icons, font, width, height,
+                            frame, GalleryCaptureClear, rgba);
 }
 
 // RGBA를 PPM(P6, RGB 행을 위에서 아래로)으로 쓴다.

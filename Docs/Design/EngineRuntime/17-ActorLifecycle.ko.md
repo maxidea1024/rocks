@@ -86,9 +86,12 @@ UE는 `PreInitializeComponents`·`PostInitializeComponents`·`Destroyed` 같은 
 | `Result<void> OnFrameworkPreAwake()` | Component `OnRegister` 뒤, Actor `OnAwake` 전 | `PreInitializeComponents` | GameDirector의 GameState spawn |
 | `Result<void> OnFrameworkPostAwake()` | 모든 Component `OnAwake` 뒤, `OnEnable` 전 | `PostInitializeComponents` | GameState·PlayerState 등록, Controller의 PlayerState·CameraDirector 생성, Pawn 자동 Possess |
 | `void OnFrameworkEndPlay(EndPlayReason)` | `OnDisable` 전 | `Destroyed`·`EndPlay`의 엔진 부분 | Logout·UnPossess·등록 해제 |
+| `void OnFrameworkComponentsRegistered()` | 그 Actor의 Component `OnRegister`를 모두 부른 뒤, `OnFrameworkPreAwake` 전. 편집 World도 부르며 거기서는 Spawn Transform 뒤다 | `PostRegisterAllComponents` | 지형 `TerrainProxy`의 `TerrainInfo` 등록([지형](../Terrain/02-DataModel.ko.md) 2.7절 TN2c1) |
+| `void OnFrameworkComponentsUnregistering()` | 정리에서 Component 등록 해제 전(`OnDestroy` 뒤) — 앞 hook을 받은 Actor만(편집 World도) | `UnregisterAllComponents`의 `Super` 전 부분 | 지형 `TerrainInfo` 등록 해제 |
 
 - 실패는 `OnAwake` 실패와 같이 처리한다(Spawn 실패, OnAwake가 성공한 범위만 `OnDestroy`). `OnFrameworkEndPlay`는 `OnFrameworkPreAwake`가 성공한 Actor면 OnAwake가 실패해도 받는다(PreAwake에서 만든 것을 되돌릴 자리).
-- Gameplay 모듈의 프레임워크 클래스만 재정의하고 `final`로 닫는다. 게임 코드는 사용자 hook만 쓴다. Sparks 노출 대상이 아니다.
+- **Component 등록 hook 짝**(2026-12-16, 지형 TN2c1 요청). 위 셋은 게임 hook이라 편집 World(LevelPackage 6.6절 LP-W9 — 등록과 시스템 상태까지만)에서는 부르지 않는다. UE는 편집 World에서도 `PostRegisterAllComponents`·`UnregisterAllComponents`가 불려 지형 같은 엔진 Actor가 World 색인에 들고 난다. 그 자리가 이 짝이다. 부르는 곳은 깨우기(`AwakenActor` — `FinishSpawning`·레벨 편입·삭제 복원이 모두 지난다)의 Component 등록 고리 뒤 한 곳과, 정리(`DestroyActorNow`)의 Component 등록 해제 고리 앞 한 곳이다. 반환이 없다(UE와 같다 — 실패는 hook이 로그로 남기고 Actor는 그대로다). Spawn Transform과의 순서: UE `PostSpawnInitialize`는 root를 옮긴 뒤 등록하므로 hook이 옮긴 위치를 본다. 편집 World는 같다(Spawn Transform → 등록 hook — 지형 region 맞추기가 옮긴 뒤 위치를 기준으로 한다, TN2c1 리뷰). 게임 World는 Spawn Transform을 Actor `OnAwake` 뒤에 쓰므로(17.3절 — `OnAwake`에서 만든 root도 받도록) PreAwake 전인 이 hook은 옮기기 전 root를 본다. 게임 World에서 이 hook으로 위치를 읽는 쓰는 쪽은 없다(지형 게임 World는 색인만 한다). 등록 고리 안에서 Actor 파괴가 요청됐으면 부르지 않는다. hook 안 파괴 요청은 `OnRegister` 안 파괴와 같다(깨지 않고 정리되며 해제 hook은 받는다). 해제 hook은 등록 hook을 받은 Actor만 받는다(레코드 표지). 나중에 더한 Component(`AddComponent`)와 따로 파괴한 Component에는 부르지 않는다 — 그 Component의 `OnRegister`·`OnUnregister`가 맡는다(UE와 같다).
+- Gameplay 모듈의 프레임워크 클래스와 엔진 Actor 클래스(광원 Actor·지형 `TerrainProxy` 등)만 재정의하고 `final`로 닫는다. 게임 코드는 사용자 hook만 쓴다. Sparks 노출 대상이 아니다.
 - 스크립트 재정의([함수 리플렉션](../FunctionReflection.ko.md) FR3·FD13)는 사용자 hook(`OnAwake`·`OnStart`·`OnTick`·`OnEnd` 등)만 대상으로 한다. `ScriptExtensible` 클래스의 `virtual` 함수여야 하고, 프레임워크 hook과 `final`로 닫은 hook은 제외한다. FR3이 들어올 때 hook 선언에 `ScriptOverridable`을 붙인다.
 - 이 hook은 World 모듈(S9)이 부르고, 쓰는 쪽은 S11·S12다.
 

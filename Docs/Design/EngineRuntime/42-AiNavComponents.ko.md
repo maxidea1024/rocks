@@ -347,4 +347,5 @@ CM16a2b: Core `CubicBezierTessellate`(직선 → 끝점 하나, 곡선 → 문�
 - 더한 시험 다섯(Navigation `NavModifierComponentTests.cpp`): Editor World 등록(첫 `Rebuild` 훑기에 듦)·주인 이동 따라감·증분 = 전체, 주인 scale 음수(−1, −1, 1)도 칠한 자리가 같음, `EndPlay` 뒤 nav 관여 대기·tile 대기 0(게임을 끝내는 중 통지는 버림 — 해제가 정리 중에 오는지는 보지 않는다), spline(주인 root) 파괴 → 다시 모아 관이 지워지고 못 찾음 Warning은 컴포넌트마다 한 번(다시 모아도 그대로), spline scale 음수도 관을 칠함.
 - 시험에서 본 것: 시험 도우미의 전체 빌드 비교(`CollectNavGeometry` — 수집 Warning 표 없음)는 못 찾은 spline마다 Warning을 또 낸다(42.14절 — 표가 null이면 매번). Warning 수는 그 비교 전에 센다.
 - 더한 시험 넷: 색인 채우기 전(BeginPlay 전) 등록 — 첫 빌드에 들고 대기 0·다음 Tick 다시 모으지 않음, 키가 다른 agent 둘 — 바닥 위 140–160 cm 상자는 키 200 agent navmesh만 칠함(agent마다 자기 키로 넓힌다), 미루는 이동 범위(`ScopedMovementUpdate`) — 범위 안 두 번 이동은 끝날 때 한 번 따르고 되돌린 범위는 따르지 않음, spline modifier Editor World — 첫 `Rebuild`에 들고 점 바꿈을 따름(시험 NavModifierComponent 19·SplineNavModifier 15).
-- 남은 미룬 시험(42.12·42.14절): link 주인 Primitive 통지에서 따라감, 수집 OutOfMemory 재시도, convex 원소 위치, `EndingPlay` 중 해제(정리 중 파괴하는 Actor).
+- 더한 시험(convex 원소 위치): 시험용 Primitive가 원소 하나를 convex로 낸다 — 점 x 0–20·y ±5·z ±3(AABB 중심 (10, 0, 0)), 원소 center (40, 0, 0)·yaw 90°. 칠한 상자는 center + rotation · AABB 중심 = (40, 10, 0)이고 축 정렬 AABB 반크기 (5, 10, 3)이다 — center나 AABB 중심 어느 쪽을 빼먹어도(UE는 원소 위치를 빼먹는다 — 차이 7) 실패한다.
+- 남은 미룬 시험(42.12·42.14절): link 주인 Primitive 통지에서 따라감, 수집 OutOfMemory 재시도, `EndingPlay` 중 해제(정리 중 파괴하는 Actor).

@@ -1,4 +1,5 @@
 #include "PlumeScriptTranslator.h"
+#include "PlumeCompileMessageRules.h"
 #include "PlumeTranslatorNames.h"
 
 #include <Core/Math/Float16.h>
@@ -178,6 +179,7 @@ PlumeScriptTranslator::Translate(const PlumeDataSetLayout& layout,
     while (!stack_.IsEmpty() && !outOfMemory_) {
         const uint32 node = stack_.Last();
         pendingNode_ = FrontNone;
+        lowering_ = node;
         if (LowerNode(node) || pendingNode_ == FrontNone) {
             nodes_[node].state = FrontNodeState::Done;
             static_cast<void>(stack_.TryPopBack());
@@ -190,6 +192,7 @@ PlumeScriptTranslator::Translate(const PlumeDataSetLayout& layout,
         }
     }
 
+    lowering_ = FrontNone;
     if (!outOfMemory_) {
         ReportMissingEmitterRefs();
     }
@@ -218,13 +221,6 @@ void PlumeScriptTranslator::Report(PlumeCompileMessageCode code, Guid node, Name
 
 void PlumeScriptTranslator::ReportAt(PlumeCompileMessageCode code, Guid node, Name pin,
                                      StringView subject, uint32 line, uint32 column) noexcept {
-    for (const PlumeCompileMessage& message : messages_) {
-        if (message.code == code && message.node == node && message.pin == pin &&
-            message.subject.View() == subject && message.line == line && message.column == column) {
-            return;
-        }
-    }
-
     PlumeCompileMessage message(allocator_);
     message.severity = PlumeCompileMessageSeverity(code);
     message.code = code;
@@ -232,9 +228,84 @@ void PlumeScriptTranslator::ReportAt(PlumeCompileMessageCode code, Guid node, Na
     message.pin = pin;
     message.line = line;
     message.column = column;
-    if (!message.subject.TryAppend(subject) || !messages_.TryPushBack(Move(message))) {
+    if (!message.subject.TryAppend(subject) || !PlaceMessage(message)) {
+        outOfMemory_ = true;
+        return;
+    }
+
+    for (const PlumeCompileMessage& earlier : messages_) {
+        if (detail::PlumeSameCompileMessage(earlier, message)) {
+            return;
+        }
+    }
+
+    if (!messages_.TryPushBack(Move(message))) {
         outOfMemory_ = true;
     }
+}
+
+uint32 PlumeScriptTranslator::MessageFrame(Guid node) const noexcept {
+    if (frames_.IsEmpty()) {
+        return FrontNone;
+    }
+
+    const uint32 current = lowering_ != FrontNone ? nodes_[lowering_].frame : 0;
+    if (node == Guid() || NodeIndex(current, node) >= 0) {
+        return current;
+    }
+
+    // 지금 노드가 연 틀(호출·이미터 틀 — 피호출 출력 노드 결함 등)이다.
+    if (lowering_ != FrontNone) {
+        for (uint32 frame = current + 1; frame < frames_.Size(); ++frame) {
+            const FrontFrame& state = frames_[frame];
+            if ((state.caller == lowering_ || state.emitterRef == lowering_) &&
+                NodeIndex(frame, node) >= 0) {
+                return frame;
+            }
+        }
+    }
+
+    // 조상 틀이다(호출 노드 자신의 결함 등).
+    for (uint32 frame = frames_[current].parent; frame != FrontNone;
+         frame = frames_[frame].parent) {
+        if (NodeIndex(frame, node) >= 0) {
+            return frame;
+        }
+    }
+
+    return current;
+}
+
+bool PlumeScriptTranslator::PlaceMessage(PlumeCompileMessage& message) noexcept {
+    const uint32 frame = MessageFrame(message.node);
+    if (frame == FrontNone) {
+        message.role = request_.role;
+        return true;
+    }
+
+    const FrontFrame& state = frames_[frame];
+    message.role = state.role;
+    if (state.emitterSlot >= 0) {
+        message.emitter = request_.emitters[static_cast<usize>(state.emitterSlot)].id;
+    }
+
+    // 틀을 연 노드를 안쪽부터 모은 뒤 뒤집는다(바깥부터).
+    for (uint32 open = frame; open != FrontNone; open = frames_[open].parent) {
+        const FrontFrame& opened = frames_[open];
+        const uint32 opener = opened.caller != FrontNone ? opened.caller : opened.emitterRef;
+        if (opener != FrontNone && !message.callPath.TryPushBack(GraphNodeOf(opener).id)) {
+            return false;
+        }
+    }
+
+    const usize count = message.callPath.Size();
+    for (usize index = 0; index < count / 2; ++index) {
+        const Guid outer = message.callPath[count - 1 - index];
+        message.callPath[count - 1 - index] = message.callPath[index];
+        message.callPath[index] = outer;
+    }
+
+    return true;
 }
 
 void PlumeScriptTranslator::ReportName(PlumeCompileMessageCode code, Guid node, Name pin,
@@ -291,11 +362,13 @@ uint32 PlumeScriptTranslator::OpenFrame(const nodegraph::GraphDocument& document
     frame.caller = caller;
     frame.depth = parent == FrontNone ? 0 : frames_[parent].depth + 1;
     frame.alias = alias;
-    // 호출 틀은 부른 틀의 이미터·문맥이다(이미터 틀은 OpenEmitterFrame이 다시 정한다).
+    frame.role = request_.role;
+    // 호출 틀은 부른 틀의 이미터·문맥·역할이다(이미터 틀은 OpenEmitterFrame이 다시 정한다).
     if (parent != FrontNone) {
         frame.emitter = frames_[parent].emitter;
         frame.emitterSlot = frames_[parent].emitterSlot;
         frame.context = frames_[parent].context;
+        frame.role = frames_[parent].role;
     }
     const auto index = static_cast<uint32>(frames_.Size());
     // 틀마다 정확 크기로 예약하면 인라인이 제곱 비용이라 기하 성장으로 늘린다.

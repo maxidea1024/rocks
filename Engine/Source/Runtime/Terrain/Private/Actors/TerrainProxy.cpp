@@ -3,6 +3,7 @@
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/TerrainAllocator.h>
+#include <Terrain/World/TerrainWorldSubsystem.h>
 
 #include "../TerrainLog.h"
 
@@ -106,6 +107,26 @@ Result<void> TerrainProxy::PushSharedRenderSettings() noexcept {
     return first;
 }
 
+void TerrainProxy::OnFrameworkComponentsRegistered() noexcept {
+    if (!HasWorld()) {
+        return;
+    }
+
+    if (auto* subsystem = GetWorld().GetSubsystem<TerrainWorldSubsystem>()) {
+        subsystem->RegisterProxy(*this);
+    }
+}
+
+void TerrainProxy::OnFrameworkComponentsUnregistering() noexcept {
+    if (!HasWorld()) {
+        return;
+    }
+
+    if (auto* subsystem = GetWorld().GetSubsystem<TerrainWorldSubsystem>()) {
+        subsystem->UnregisterProxy(*this);
+    }
+}
+
 #if ROCKS_WITH_EDITOR_DATA
 void TerrainProxy::AfterEdit(const EditChange& change) noexcept {
     // 객체마다 한 번만 넣는다: 쓰기(모든 항목)가 AfterEdit보다 먼저라 첫 항목에서 값이 모두 들어와
@@ -114,6 +135,11 @@ void TerrainProxy::AfterEdit(const EditChange& change) noexcept {
     // 넣기는 같은 값이면 아무것도 바꾸지 않는다.
     if (change.pathIndex != 0 || !HasWorld()) {
         return;
+    }
+
+    // 주인의 LOD 그룹 키·칠 layer 사용 표가 바뀌었으면 지형 색인을 고친다(2.7절 TN2c1·TN2c2a).
+    if (auto* subsystem = GetWorld().GetSubsystem<TerrainWorldSubsystem>()) {
+        subsystem->RefreshOwnerSettings(*this);
     }
 
     if (auto pushed = PushSharedRenderSettings(); !pushed) {
@@ -128,6 +154,10 @@ void TerrainProxy::AfterUndo(const UndoEvent& event) noexcept {
     (void)event;
     if (!HasWorld()) {
         return;
+    }
+
+    if (auto* subsystem = GetWorld().GetSubsystem<TerrainWorldSubsystem>()) {
+        subsystem->RefreshOwnerSettings(*this);
     }
 
     if (auto pushed = PushSharedRenderSettings(); !pushed) {

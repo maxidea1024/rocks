@@ -512,6 +512,20 @@ protected:
     virtual void OnFrameworkEndPlay(EndPlayReason) noexcept {
     }
 
+    // 이 Actor의 Component OnRegister를 모두 부른 뒤, OnFrameworkPreAwake 전(UE
+    // PostRegisterAllComponents — 17.8절). 위 셋과 달리 편집 World에서도 부른다(엔진 Actor가 World
+    // 색인에 드는 자리 — 지형 TerrainProxy). 반환이 없다: 실패는 hook이 로그로 남기고 Actor는
+    // 그대로다. 나중에 AddComponent로 더한 Component에는 부르지 않는다(그 Component의 OnRegister가
+    // 맡는다). hook 안 파괴 요청은 OnRegister 안 파괴와 같다(깨지 않고 정리된다).
+    virtual void OnFrameworkComponentsRegistered() noexcept {
+    }
+
+    // 정리에서 Component 등록 해제 전(OnDestroy 뒤 — UE UnregisterAllComponents의 Super 전 부분).
+    // OnFrameworkComponentsRegistered를 받은 Actor만 받는다(편집 World도). 따로 파괴한
+    // Component에는 부르지 않는다(그 Component의 OnUnregister가 맡는다).
+    virtual void OnFrameworkComponentsUnregistering() noexcept {
+    }
+
 private:
     // 미룬 편집 효과(Docs/Design/WorldEditing.ko.md 3.1절 3항 — Component::DeferEditEffect와 같은
     // 규칙)다.
