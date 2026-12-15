@@ -52,6 +52,9 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/AssetRuntime/Private/PackageInternal.h",
         "Engine/Source/Runtime/AudioMiniaudio/Private/MiniaudioSupport.h",
         "Engine/Source/Runtime/EngineAssets/Private/EngineAssetsInternal.h",
+        "Engine/Source/Runtime/Prefab/Private/PrefabArchetypeFinish.h",
+        "Engine/Source/Runtime/Prefab/Private/PrefabBodyNodes.h",
+        "Engine/Source/Runtime/Prefab/Private/PrefabOverrideApply.h",
         "Engine/Source/Runtime/EngineAudio/Private/AudioChunkCache.h",
         // 시험이 OS 파일 끌기 단계 규칙(Enter·Over·Leave·Drop)을 OLE 없이 직접 돌린다(UiToolkit 36장).
         "Engine/Source/Runtime/PlatformWindow/Private/Common/OsFileDragSession.h",

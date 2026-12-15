@@ -716,13 +716,16 @@ protected:
     // (OffscreenLayer)는 활성 자식을 돌려준다. 돌려주는 목록이 바뀌면 plan revision을 올려야 한다.
     virtual Span<const SharedPtr<Element>> HitTestChildren() const noexcept;
     // 보이기·clip만 보는 hit 판정이다(HitTest가 자르기 전에 쓴다). 이 요소 위 조상의 clip은 보지
-    // 않는다.
+    // 않는다. 지연 요소(SetPaintDeferred)는 그린 자리·순서대로 먼저 시험한다(48.3절 — 그리기와
+    // 같은 단계별 대기열, 뒤에서부터).
     Element* HitTestVisible(Vec2 position) noexcept;
     // hit 판정이 내려보내는 clip 상태다(48.2.4절 — HitGrid::Record와 같은 규칙). 점이 들어온
     // clip 안인지, 장벽(가장 가까운 ClipToBoundsAlways 조상의 clip) 안인지다.
+    // deferredRoot는 지금 시험하는 지연 요소다(그 요소만 제자리 건너뛰기에서 빠진다).
     struct HitClip {
         bool insideClip = true;
         bool insideBarrier = true;
+        const Element* deferredRoot = nullptr;
     };
     Element* HitTestWithin(Vec2 position, const HitClip& clip) noexcept;
     void InvalidatePaintPlan() noexcept;
@@ -821,6 +824,9 @@ private:
                                     const InheritedPaint& base) const noexcept;
     // 자기 몫의 지연 수를 조상 사슬(자신 포함)에 더하거나 뺀다.
     void AdjustDeferredCount(bool added) noexcept;
+    // hit 자식을 순서대로 걸어 지연 요소를 queue 끝에 넣는다(지연 요소에서 멈춘다). 숨거나 접히거나
+    // HitTestInvisible인 요소 아래는 맞지 않으므로 내려가지 않는다(48.3절).
+    Result<void> CollectDeferredHits(Array<Element*>& queue) const noexcept;
 
     Array<SharedPtr<Element>> children_;
     Element* parent_ = nullptr;

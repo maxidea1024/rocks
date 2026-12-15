@@ -21,10 +21,10 @@ constexpr LogCategory LogPrefabResolve{"Prefab"};
 constexpr uint32 MaxResolveAttempts = 2;
 
 // 의존 목록이 자기 하나뿐이라는 표지다(잎 prefab — 목록을 따로 만들지 않는다).
-constexpr usize SelfOnly = ~usize{0};
+constexpr usize SelfOnly = MaxSize;
 
 // 노드 수 추정을 uint32로 담을 때의 상한이다(넘으면 어차피 노드 한도 초과다).
-constexpr uint64 NodeEstimateCap = uint64{0xFFFFFFFFu};
+constexpr uint64 NodeEstimateCap = uint64{NumericLimits<uint32>::Max()};
 
 // 자식 간선의 종류다(깊이·사슬 위치가 다르다 — 15.13절).
 enum class EdgeKind : uint8 {

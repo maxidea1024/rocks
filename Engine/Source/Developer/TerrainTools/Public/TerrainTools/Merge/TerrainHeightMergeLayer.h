@@ -12,8 +12,8 @@ namespace rocks {
 // - heights: layer 높이(16 bit, 32768 = 상대 0).
 // - heightAlpha: LegacyAlphaBlend·AlphaBlend에 필요한 alpha·표지 평면(TerrainAlphaCodec).
 //   Additive면 비워 둔다(있어도 길이도 보지 않고 읽지도 않는다).
-// - alpha: edit layer 높이 alpha(UE ULandscapeEditLayerBase heightmap alpha, −1–1). 0(−0 포함)이면
-//   이 layer를 건너뛴다(UE GetEnabledTargetTypeMask — 평면도 보지 않는다).
+// - alpha: edit layer 높이 alpha(UE heightmap alpha, −1–1 — 밖이면 병합이 거부한다).
+//   0(−0 포함)이면 이 layer를 건너뛴다(UE GetEnabledTargetTypeMask — 평면도 보지 않는다).
 // - visible: 거짓이면 이 layer를 건너뛴다(UE와 같다 — 평면도 보지 않는다).
 struct TerrainHeightMergeLayer {
     Span<const uint16> heights;

@@ -500,6 +500,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::NavigationInvokerComponent::supportedAgents",
+      "id": "e43082a1d27d4f4d8c90e9c6412b8ef3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavigationInvokerComponent::tileGenerationRadius",
+      "id": "2fe4b040f5e54c4d84bb7f837de58d83",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavigationInvokerComponent::tileRemovalRadius",
+      "id": "60ef994abd1a46109085557813d83dbb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::NavigationSettings::activeTilesUpdateInterval",
       "id": "5a8055811cad417dad7f2e4d0e93c637",
       "aliases": [],
@@ -698,6 +719,13 @@
       "kind": "type",
       "name": "rocks::NavRuntimeGeneration",
       "id": "ff6428c3b78b4d828f0d838878744c25",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavigationInvokerComponent",
+      "id": "2d77ecb35aec42bfbc3b2f4e5e9a853c",
       "aliases": [],
       "retired": false
     },

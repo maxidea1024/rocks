@@ -33,8 +33,10 @@ bool HasSceneChanges(const SceneChangeList& changes) noexcept {
            !changes.reflectionCaptureAdds.IsEmpty() ||
            !changes.reflectionCaptureUpdates.IsEmpty() || !changes.decalRemoves.IsEmpty() ||
            !changes.decalAdds.IsEmpty() || !changes.decalUpdates.IsEmpty() ||
-           !changes.skinPoses.IsEmpty() || changes.skyLightChanged || changes.fogChanged ||
-           changes.skyAtmosphereChanged || !changes.engineDefaultMaterial.IsNull();
+           !changes.localFogVolumeRemoves.IsEmpty() || !changes.localFogVolumeAdds.IsEmpty() ||
+           !changes.localFogVolumeUpdates.IsEmpty() || !changes.skinPoses.IsEmpty() ||
+           changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
+           !changes.engineDefaultMaterial.IsNull();
 }
 
 } // namespace
@@ -177,6 +179,8 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     scene.ReflectionCaptures().Apply(packet.changes);
     // decal(30.5절 RS7d — 제거 → 추가 → 값 교체)이다.
     scene.Decals().Apply(packet.changes);
+    // 지역 안개 볼륨(40.5e절 LFV1 — 제거 → 추가 → 값 교체)이다.
+    scene.LocalFogVolumes().Apply(packet.changes);
     RemoveMeshes(packet.changes);
     RemoveMaterials(packet.changes);
     RemoveSubsurfaceProfiles(packet.changes);

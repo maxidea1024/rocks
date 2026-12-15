@@ -1,5 +1,6 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
+#include <UiCore/HitGrid.h>
 #include <UiCore/PaintList.h>
 #include <UiFramework/Effects/OffscreenLayer.h>
 #include <UiFramework/Effects/ShadowBox.h>
@@ -10,6 +11,7 @@
 //   - OffscreenLayer는 표면 안에서 지연을 풀지 않는다 — 표면 기록에 없고, 합성을 그리는 창
 //     목록에 창 좌표로 들어간다(캡처를 재사용하는 프레임에도).
 //   - ShadowBox 마스크 캡처는 지연을 버린다. 창 그리기는 보통대로 창 끝에 그린다.
+//   - hit는 두 경로 모두 그려진 자리에서 맞는다(OffscreenLayer 장벽 밖도).
 // 트리: 창(200×200) → scroll(0..100, ClipToBounds) → 효과 요소(0..100) → 내용 → DeferredBox
 // (80..140) → 표지 상자.
 
@@ -75,6 +77,17 @@ struct DeferredEffectBench {
     bool Arrange() noexcept {
         return effect->Prepass(1) && effect->Arrange(At({0, 0}, EffectSize)) &&
                popup->Arrange(At(MarkOrigin, MarkSize));
+    }
+
+    // 두 hit 경로가 같은 요소를 맞히면 그 요소, 다르면 nullptr이다.
+    const Element* HitBoth(Vec2 point) noexcept {
+        HitGrid grid(allocator);
+        if (!grid.Update(root)) {
+            return nullptr;
+        }
+
+        const Element* direct = root->HitTest(point);
+        return direct == grid.Find(point, *root).Get() ? direct : nullptr;
     }
 
     // 목록에서 표지 상자다(없으면 nullptr).
@@ -150,6 +163,23 @@ TEST(UiFramework_OffscreenLayerWithoutASurfaceDefersAsUsual) {
     const PaintBox* box = bench.MarkBox(list);
     REQUIRE(box);
     CHECK(!box->hasClip);
+}
+
+// OffscreenLayer 안 DeferredBox 내용은 표면이 있든 없든 그려진 자리(장벽·scroll clip 밖 포함)에서
+// 두 hit 경로 모두 맞는다(48.3절 UC2b).
+TEST(UiFramework_DeferredBoxHitsWherePaintedInsideAnOffscreenLayer) {
+    for (int surface = 0; surface < 2; ++surface) {
+        DeferredEffectBench<OffscreenLayer> bench;
+        REQUIRE(bench.Build());
+        REQUIRE(bench.Arrange());
+        if (surface != 0) {
+            bench.effect->SetRetainedTexture(RetainedSurface);
+        }
+
+        CHECK(bench.HitBoth({120, 120}) == bench.mark.Get());
+        CHECK(bench.HitBoth({90, 90}) == bench.mark.Get());
+        CHECK(bench.HitBoth({150, 150}) == bench.root.Get());
+    }
 }
 
 // ShadowBox 마스크 캡처는 지연을 버린다. 창 그리기는 자식을 직접 그리며 지연을 창 끝에 푼다.
