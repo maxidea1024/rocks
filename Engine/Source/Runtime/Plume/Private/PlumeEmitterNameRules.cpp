@@ -1,10 +1,8 @@
-#include "PlumeEmitterNameRules.h"
+#include <Plume/PlumeEmitterNameRules.h>
 
-#include "PlumeTranslatorNames.h"
+namespace rocks {
 
-namespace rocks::plume_compiler_detail {
-
-bool PlumeValidEmitterName(StringView name) noexcept {
+bool PlumeIsValidEmitterName(StringView name) noexcept {
     if (name.IsEmpty()) {
         return false;
     }
@@ -18,7 +16,7 @@ bool PlumeValidEmitterName(StringView name) noexcept {
         }
     }
 
-    for (const StringView reserved : TranslatorReservedNamespaces) {
+    for (const StringView reserved : PlumeReservedNamespaces) {
         if (EqualsIgnoringAsciiCase(name, reserved)) {
             return false;
         }
@@ -27,4 +25,4 @@ bool PlumeValidEmitterName(StringView name) noexcept {
     return true;
 }
 
-} // namespace rocks::plume_compiler_detail
+} // namespace rocks

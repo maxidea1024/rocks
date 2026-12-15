@@ -381,6 +381,83 @@ TEST(CVar_TwoContextsOnOneThreadFollowTheLatestSync) {
     CHECK(SnapCount.Get() == 5);
 }
 
+// 문맥 lane 묶음(CVar 10.1절 개정 22): 범위 안에서 묶은 문맥의 RegisterDynamic·Sync가 같은 범위에서
+// 바로 보이고, 다른 문맥의 Sync는 묶음을 바꾸지 않는다. 풀면 앞 게임 lane 문맥의 최신 snapshot(범위
+// 안에서 한 Sync 포함)으로 돌아간다. 묶인 Set은 lane 문맥으로 간다.
+TEST(CVar_ContextLaneBindingFollowsItsContext) {
+    ConfigFixture shell;
+    ConfigFixture tryout;
+    REQUIRE(shell.Context().Register(SnapCount));
+    REQUIRE(tryout.Context().Register(SnapCount));
+    REQUIRE(shell.Context().AddAssignment(ConfigLayer::Console, "shell", "render.snap.count", "5"));
+    REQUIRE(shell.Context().Sync());
+    CHECK(SnapCount.Get() == 5);
+    {
+        const cvar::ContextLaneBinding lane{tryout.Context()};
+        CHECK(SnapCount.Get() == 4);
+        DynamicVarDefinition dynamic;
+        dynamic.name = "game.lane.dynamic";
+        dynamic.help = "lane test";
+        dynamic.type = ConsoleValueType::Int32;
+        dynamic.defaultValue = "9";
+        auto registered = tryout.Context().RegisterDynamic(dynamic);
+        REQUIRE(registered);
+        const ConfigSnapshot* bound = config::detail::CurrentBinding().snapshot;
+        REQUIRE(bound != nullptr);
+        CHECK(cvar::ReadDynamic<int32>(*bound, registered.Value(), 0) == 9);
+
+        REQUIRE(SnapCount.Set(6));
+        REQUIRE(tryout.Context().Sync());
+        CHECK(SnapCount.Get() == 6);
+
+        REQUIRE(
+            shell.Context().AddAssignment(ConfigLayer::Console, "shell", "render.snap.count", "7"));
+        REQUIRE(shell.Context().Sync());
+        CHECK(SnapCount.Get() == 6);
+    }
+
+    CHECK(SnapCount.Get() == 7);
+}
+
+// 중첩: lane 안 snapshot 묶음은 lane 게시를 따라가지 않고, 풀면 lane 문맥의 최신 snapshot에 lane
+// 깊이로 돌아간다. lane 안 lane은 안쪽 문맥만 따라가고 풀면 바깥 lane의 최신 snapshot으로 돌아간다.
+TEST(CVar_ContextLaneBindingNests) {
+    ConfigFixture shell;
+    ConfigFixture tryout;
+    REQUIRE(shell.Context().Register(SnapCount));
+    REQUIRE(tryout.Context().Register(SnapCount));
+    REQUIRE(shell.Context().Sync());
+    {
+        const cvar::ContextLaneBinding lane{tryout.Context()};
+        const uint32 laneDepth = config::detail::CurrentBinding().depth;
+        {
+            const cvar::SnapshotBinding pinned{tryout.Context().Acquire()};
+            REQUIRE(SnapCount.Set(3));
+            REQUIRE(tryout.Context().Sync());
+            CHECK(SnapCount.Get() == 4);
+        }
+
+        CHECK(SnapCount.Get() == 3);
+        CHECK(config::detail::CurrentBinding().depth == laneDepth);
+        {
+            const cvar::ContextLaneBinding inner{shell.Context()};
+            REQUIRE(SnapCount.Set(8));
+            REQUIRE(shell.Context().Sync());
+            CHECK(SnapCount.Get() == 8);
+            REQUIRE(tryout.Context().AddAssignment(ConfigLayer::Console, "tryout",
+                                                   "render.snap.count", "2"));
+            REQUIRE(tryout.Context().Sync());
+            CHECK(SnapCount.Get() == 8);
+        }
+
+        CHECK(SnapCount.Get() == 2);
+        CHECK(config::detail::CurrentBinding().depth == laneDepth);
+    }
+
+    CHECK(SnapCount.Get() == 8);
+    CHECK(config::detail::CurrentBinding().depth == 0);
+}
+
 // 범위 임시 변경의 지우기는 소멸 때 묶인 문맥과 무관하게 값을 쓴 문맥에 간다. 그 문맥이 먼저
 // 없어졌으면 소멸은 할 일이 없다.
 TEST(CVar_ScopedOverrideRemovesFromItsOwnContext) {

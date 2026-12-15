@@ -200,3 +200,9 @@ UE 에셋에 남은 `bUseBBKey`(쓰지 않는 필드)와 item 형식 `AddBlackbo
 - **주의**: 수집은 이름 경로로 읽으므로 파생 클래스가 기반과 같은 이름의 필드를 가리면 경로가 파생 필드를 가리킨다(리플렉션 실효 이름은 사슬 안에서 유일해야 해 생기지 않는다).
 - **시험 더함**: 저장 key를 관찰하는 decorator가 질의 끝에서 낮은 우선순위를 중단하고 실행(중첩 빌림), 질의 중 StopTree(Forced) — 질의 Aborted·정리 Error 0번, querier Pawn 파괴(OwnerLost) — key 지움·task Failed, 수집 Composite 자식·Int 기본값·Bool −1, AI task 중단 전 질의 실행 확인·질의 없음 Warning.
 - **남은 시험**: 병렬 가지 두 질의 task(id 0), 재귀 하위 트리 service, service relevant 끝 → 다시 relevant, manager 정리, 완료 메시지 대기 중 중단, Actor item → Object key, 다른 Controller가 Pawn을 가진 경우.
+
+### 13.16 AI8c 남은 시험 보강(개정 58)
+
+- **시험 더함**(`Ai/Tests/EqsBehaviorTreeTests.cpp`): SimpleParallel(배경 기다림)의 main·배경 가지가 각자 질의 task를 돌려 각자 key에 결과(첫 질의 id 0 — 요청 id 1), Actor item 결과를 Object key에 그 Actor로 저장(ActorsOfClass 생성기), 질의 중 AI 컨트롤러 파괴 — 질의 중단·완료가 죽은 component에 닿지 않음(정리·대기 아님 Error 0번).
+- 시험에서 본 것: 두 단계 질의를 만드는 시험 값(`SlowValue` 1.0)은 Filter 기본 범위(`Range` 0–0)를 벗어나 질의가 끝나면 실패한다 — 그 값을 쓰는 시험은 모두 끝나기 전에 중단하는 장면이라 성공 저장을 보지 않는다. 또 main task가 배경 가지를 시작하는 미룬 탐색보다 먼저 끝나면 배경 가지는 돌지 않는다(main 활성 표시가 내려가 부모로 돌아간다 — UE `NotifyChildExecution`과 같다). 병렬 시험은 시간 조각에서 main 질의를 두 단계(생성·통과하는 `Minimum` Filter)로, 배경 질의를 한 단계로 두고 배경을 기다리는 finishMode를 쓴다.
+- **남은 시험**: 재귀 하위 트리 service, service relevant 끝 → 다시 relevant, 완료 메시지 대기 중 중단, 다른 Controller가 Pawn을 가진 경우, manager 정리 때 component가 살아 있는 대기 질의(World 끝).

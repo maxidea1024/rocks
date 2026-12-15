@@ -38,6 +38,9 @@ public:
     static constexpr float DefaultShadowCascadeBiasDistribution = 1.0f;
     // 대기 태양 번호 상한(UE AtmosphereSunLightIndex ClampMax 1 — 태양 둘)이다.
     static constexpr int32 MaxAtmosphereSunLightIndex = 1;
+    // 광선 축 가림 기본값이다(UE DirectionalLightComponent.cpp:1033–1034, Renderer 40.5g절 LS1).
+    static constexpr float DefaultOcclusionMaskDarkness = 0.05f;
+    static constexpr float DefaultOcclusionDepthRange = 100000.0f;
 
     explicit DirectionalLightComponent(Allocator& allocator) noexcept : LightComponent(allocator) {
         intensity_ = DefaultDirectionalIntensity;
@@ -156,6 +159,41 @@ public:
     // 오류: 비유한 성분, Mobility.
     Result<void> SetAtmosphereSunDiskColorScale(const LinearColor& scale) noexcept;
 
+    // 광선 축 가림이다(UE bEnableLightShaftOcclusion — 기본 끔). 켜면 화면 공간에서 흐린 가림으로
+    // 안개 내산란을 어둡게 한다(Renderer 40.5g절 LS1).
+    //   (void)sun.SetEnableLightShaftOcclusion(true);
+    bool IsLightShaftOcclusionEnabled() const noexcept {
+        return enableLightShaftOcclusion_;
+    }
+
+    // 오류: Mobility.
+    Result<void> SetEnableLightShaftOcclusion(bool enable) noexcept;
+
+    // 가림이 0일 때의 밝기다(UE OcclusionMaskDarkness — 1이면 어두워지지 않는다, 기본 0.05).
+    float OcclusionMaskDarkness() const noexcept {
+        return occlusionMaskDarkness_;
+    }
+
+    // 오류: [0, 1] 밖·비유한, Mobility.
+    Result<void> SetOcclusionMaskDarkness(float darkness) noexcept;
+
+    // 이보다 카메라에 가까운 것이 광선 축을 가린다(cm — UE OcclusionDepthRange, 기본 100000).
+    float OcclusionDepthRange() const noexcept {
+        return occlusionDepthRange_;
+    }
+
+    // 오류: 0 이하·비유한(셰이더가 역수를 쓴다 — UE는 편집 하한 0만 둔다), Mobility.
+    Result<void> SetOcclusionDepthRange(float range) noexcept;
+
+    // 광선 축이 오는 방향을 바꾼다(빛이 나가는 쪽 — UE LightShaftOverrideDirection, 0 벡터면 광원
+    // 방향을 쓴다).
+    const Vec3d& LightShaftOverrideDirection() const noexcept {
+        return lightShaftOverrideDirection_;
+    }
+
+    // 오류: 비유한 성분, Mobility.
+    Result<void> SetLightShaftOverrideDirection(const Vec3d& direction) noexcept;
+
 protected:
     bool LimitsShadowBias() const noexcept override {
         return true;
@@ -240,6 +278,24 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "atmosphereSunDiskColorScale", Edit, Advanced,
                    Category = "Atmosphere And Cloud", Help = "Color scale of the sun disk.")
     LinearColor atmosphereSunDiskColorScale_ = LinearColor::White();
+    ROCKS_PROPERTY(ReadOnly, Name = "enableLightShaftOcclusion", Edit, Category = "Light Shafts",
+                   DisplayName = "Light Shaft Occlusion",
+                   Help = "Occlude fog inscattering with screen space blurred occlusion from "
+                          "this light.")
+    bool enableLightShaftOcclusion_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "occlusionMaskDarkness", Edit, Category = "Light Shafts",
+                   Min = 0, Max = 1,
+                   Help = "How dark the occlusion masking is. One means no darkening.")
+    float occlusionMaskDarkness_ = DefaultOcclusionMaskDarkness;
+    ROCKS_PROPERTY(ReadOnly, Name = "occlusionDepthRange", Edit, Category = "Light Shafts", Min = 0,
+                   SliderMax = 500000, Units = "Centimeters",
+                   Help = "Everything closer to the camera than this occludes light shafts.")
+    float occlusionDepthRange_ = DefaultOcclusionDepthRange;
+    ROCKS_PROPERTY(ReadOnly, Name = "lightShaftOverrideDirection", Edit, Advanced,
+                   Category = "Light Shafts",
+                   Help = "Makes light shafts come from another direction. Zero uses the light "
+                          "direction.")
+    Vec3d lightShaftOverrideDirection_;
 };
 
 } // namespace rocks

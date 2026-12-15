@@ -46,7 +46,7 @@
 
 ### 7.4 검증 `ValidateSkeletalMeshClothing(const SkeletalMesh&, MeshDiagnostic*)`
 
-`ValidateSkeletalMesh`가 본 계층 검사 뒤, 렌더 데이터 검사 앞에서 부른다. 위반은 모두 `CorruptPackage`·`CorruptData`다. 진단 `index` = 천 데이터 번호, `attribute` = 천 LOD 번호(데이터 단위 규칙은 `MeshNoAttribute`), `count` = 위치(정점·index·map·tether·묶음 번호 — 규칙마다 아래). 처음 걸린 하나만 낸다. 검사 순서는 천마다 표 순서다(이름·공유 설정은 메시 단위 `ValidateSkeletalMeshClothing`, 나머지는 천 단위 `ValidateClothingData` — LOD마다 자기 구조 규칙 → 모든 LOD 구조 뒤에 이웃 LOD를 보는 `ClothTransition` → 비유한값 — 깨진 이웃 때문에 멀쩡한 LOD가 걸리지 않게).
+`ValidateSkeletalMesh`가 본 계층 검사 뒤, 렌더 데이터 검사 앞에서 부른다. 위반은 모두 `CorruptPackage`·`CorruptData`다. 진단 `index` = 천 데이터 번호, `attribute` = 천 LOD 번호(데이터 단위 규칙은 `MeshNoAttribute`), `count` = 위치(정점·index·map·tether·묶음 번호 — 규칙마다 아래). 처음 걸린 하나만 낸다. 검사 순서는 표 순서다. 이름·공유 설정은 메시 단위 `ValidateClothingSet`이 모든 천에 먼저 본다(개정 13 — 쿠킹의 원본 검사·저장 전 검증도 부른다). 그다음 천마다 천 단위 `ValidateClothingData`다( — LOD마다 자기 구조 규칙 → 모든 LOD 구조 뒤에 이웃 LOD를 보는 `ClothTransition` → 비유한값 — 깨진 이웃 때문에 멀쩡한 LOD가 걸리지 않게).
 
 | `MeshIssue` | 규칙 | count |
 |---|---|---|
@@ -144,7 +144,7 @@ index·영향·morph 다음에 천 섹션마다 본다. attribute = 천 섹션 �
 
 #### 7.7.6 원본 바인딩 검증
 
-에디터 데이터 빌드의 `ValidateSkeletalMeshClothing`이 천 단위 규칙 뒤에 원본 LOD마다 본다. 진단은 issue `ClothSourceBinding`, index = 원본 LOD, attribute = `MeshNoAttribute`, count = 바인딩 위치다. 7.4절의 "index = 천 데이터 번호" 규칙과 다르다.
+에디터 데이터 빌드의 `ValidateSkeletalMeshClothing`이 천 단위 규칙 뒤에 원본 LOD마다 본다(`ValidateSkeletalMeshClothBindings` — 쿠킹의 원본 검사도 부른다, 8.9절 1). 진단은 issue `ClothSourceBinding`, index = 원본 LOD, attribute = `MeshNoAttribute`, count = 바인딩 위치다. 7.4절의 "index = 천 데이터 번호" 규칙과 다르다.
 
 - `section`이 엄격 증가한다.
 - `dataIndex` < 천 수이고, 같은 LOD 안에서 유일하다.

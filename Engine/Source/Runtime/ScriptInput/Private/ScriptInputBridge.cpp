@@ -387,6 +387,11 @@ ScriptInputBridge::ScriptInputBridge(const input::ActionNameDictionary* actions,
       holds_(detail::ScriptInputAllocator()) {
 }
 
+ScriptInputBridge::ScriptInputBridge(WindowActionsTag, ScriptAssetBridge* assets) noexcept
+    : assets_(assets), windowActions_(true), bindings_(detail::ScriptInputAllocator()),
+      holds_(detail::ScriptInputAllocator()) {
+}
+
 ScriptSessionExtension ScriptInputBridge::Extension() noexcept {
     return ScriptSessionExtension{ExtensionName, this, &ScriptInputBridge::Install};
 }
@@ -408,6 +413,24 @@ Result<void> ScriptInputBridge::Install(void* context, ScriptSession& session,
         reason.Append("the script input bridge needs the script asset bridge installed first in "
                       "the same session");
         return Result<void>::Failure(ErrorCode::DependencyFailed);
+    }
+
+    // 창 사전 방식은 묶는 World의 바깥 창에서 사전을 찾는다(e-D3·e3-D8 — runtime을 새로 만드는
+    // 묶기마다). 조용히 사전 없는 runtime을 만들지 않는다.
+    if (bridge.windowActions_) {
+        // 앞 runtime 때 찾은 사전은 이 묶기의 창 것이 아닐 수 있다(실패해도 남기지 않는다).
+        bridge.actions_ = nullptr;
+        const World* world = session.SettingsWorld();
+        void* found = world != nullptr
+                          ? world->FindOuterSubsystem(SubsystemKeyOf<input::ActionNameDictionary>())
+                          : nullptr;
+        if (found == nullptr) {
+            reason.Append("the World's outer window has no input action dictionary; open Game "
+                          "Worlds through a GameInstance");
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        bridge.actions_ = static_cast<const input::ActionNameDictionary*>(found);
     }
 
     const ScriptLiteralProvider literal{ActionLiteralKind, &bridge, &BindActionLiteral,

@@ -330,7 +330,9 @@ public:
     // 레이블 글리프를 래스터하는 글꼴이다(nullptr이면 없음). 창 배율로 다시 래스터한 글리프를
     // 그리기 전에 올린다(FontText::Upload — 19.2절 DPI). font는 이 객체보다 오래 살아야 한다.
     // 글꼴 언어는 이 묶음의 공급자(없으면 기본 공급자) 문맥 언어를 따른다(Docs/Design/Localization
-    // 9.3절 LZ3f1 — 걸 때와 창마다 그리기 앞에서 FontText::SetCulture).
+    // 9.3절 LZ3f1 — 걸 때와 창마다 그리기 앞에서 FontText::SetCulture). 거리장 글리프 생성은
+    // Step 맨 앞에서 FontText::PumpDistanceFields로 진행하고, 반영한 글리프가 있으면 그 Step에서
+    // 모든 창을 다시 그린다(Docs/Design/UiToolkit 49.2절 UO1b4).
     void SetFontText(FontText* font) noexcept;
 
     // 글꼴 래스터 정책(거리장 켜기·모드·해상도 — 49.2절 UO1b1)을 읽는 공급자다. 창마다 그리기
@@ -374,6 +376,9 @@ private:
     // 글꼴 래스터 정책을 정책 공급자 값으로 맞추고, 바뀌었으면 모든 창의 셰이핑을 무효로 한다
     // (49.2절 UO1b1). 글꼴이나 공급자가 없으면 아무것도 하지 않는다.
     void SyncFontRasterPolicy() noexcept;
+    // 거리장 글리프 생성을 진행하고 반영한 글리프가 있으면 이번 Step의 모든 창을 다시 그리게 한다
+    // (49.2절 UO1b4). 실패는 오류 종류가 바뀔 때 Error로 남긴다(글리프는 자리표시로 남는다).
+    void PumpFontDistanceFields() noexcept;
     // 모든 창의 텍스트 셰이핑을 무효로 한다(다음 측정에서 다시 셰이핑 — UE InvalidateAllWidgets).
     void InvalidateAllTextShaping() noexcept;
     // buffer에 쌓인 대상을 한 번에 제출하고 비운다(atlas 업로드는 그 앞, 프레임 진행은 그 뒤).
@@ -470,6 +475,13 @@ private:
     bool osFileDragEnabled_ = false;
     // 앞 Step의 백그라운드 갱신에 남은 작업이 있었다(Run의 대기 상한).
     bool backgroundPending_ = false;
+    // 거리장 글리프를 칸에 반영한 횟수다(PumpFontDistanceFields). 창마다 마지막으로 그린 값과
+    // 다르면 그 창을 다시 그린다(모달 프레임이 맨 위 창만 그려도 나머지 창이 다음 Step에 그린다).
+    uint64 fontCommitSerial_ = 0;
+    // Step의 창 차례가 본 반영 횟수다(Step 끝에 반영했으면 Run이 기다리지 않고 다음 Step을 돈다).
+    uint64 fontStepSerial_ = 0;
+    // 마지막 거리장 생성 진행 오류다(같은 오류를 Step마다 남기지 않는다).
+    ErrorCode fontPumpError_ = ErrorCode::None;
     StringView appStyle_ = EditorStyleName;
     SlotArray<UniquePtr<UiWindow>> windows_;
     Array<UiWindowSetListener*> listeners_;

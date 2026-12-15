@@ -8,7 +8,9 @@
 #include <Core/Move.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/Path.h>
+#include <ScriptRuntime/ScriptRuntime.h>
 #include <SparksVm/BytecodeFile.h>
+#include "ScriptGameAllocator.h"
 
 // 프로그램 목록 읽기다(Docs/Design/ScriptRuntime/34-EI6e.ko.md 32.92절 e-D4·e2-D3).
 namespace rocks {
@@ -268,8 +270,38 @@ Result<void> ProgramGroups(Span<const ProgramEntry> entries, StringView list, Al
 
 } // namespace
 
-ScriptProgram::ScriptProgram(Allocator& allocator) noexcept
-    : modules_(allocator), pointers_(allocator), files_(allocator), groupEnds_(allocator) {
+ScriptProgram::ScriptProgram() noexcept
+    : modules_(detail::ScriptGameAllocator()), pointers_(detail::ScriptGameAllocator()),
+      files_(detail::ScriptGameAllocator()), groupEnds_(detail::ScriptGameAllocator()) {
+}
+
+Result<void> ScriptProgram::ShareUnchangedModules(const ScriptProgram& previous) noexcept {
+    // 앞 세대의 경로 → 번호 표(모듈 경로는 목록 안에서 하나다 — Load가 같은 path를 거부한다).
+    HashMap<StringView, usize> earlier(detail::ScriptGameAllocator());
+    if (auto reserved = earlier.Reserve(previous.modules_.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (usize at = 0; at < previous.modules_.Size(); ++at) {
+        const sparks::BytecodeModule& module = *previous.modules_[at];
+        if (module.path != sparks::NoBytecodeIndex) {
+            static_cast<void>(earlier.Insert(module.String(module.path), at)); // 예약했다
+        }
+    }
+
+    for (usize at = 0; at < modules_.Size(); ++at) {
+        const sparks::BytecodeModule& mine = *modules_[at];
+        const usize* found =
+            mine.path == sparks::NoBytecodeIndex ? nullptr : earlier.Find(mine.String(mine.path));
+        if (found == nullptr || ScriptModuleRevisionChanged(*previous.modules_[*found], mine)) {
+            continue;
+        }
+
+        modules_[at] = previous.modules_[*found];
+        pointers_[at] = modules_[at].Get();
+    }
+
+    return Result<void>::Success();
 }
 
 Span<const sparks::BytecodeModule* const> ScriptProgram::Group(usize index) const noexcept {
@@ -279,8 +311,9 @@ Span<const sparks::BytecodeModule* const> ScriptProgram::Group(usize index) cons
 }
 
 Result<UniquePtr<ScriptProgram>> ScriptProgram::Load(platform::FileSystem& files,
-                                                     StringView programFile, Allocator& allocator,
+                                                     StringView programFile,
                                                      StringBuilderBase& reason) noexcept {
+    Allocator& allocator = detail::ScriptGameAllocator();
     // 목록.
     Array<uint8> bytes(allocator);
     const platform::FileStatus listed =
@@ -316,7 +349,7 @@ Result<UniquePtr<ScriptProgram>> ScriptProgram::Load(platform::FileSystem& files
         return ProgramFailure(read.Error());
     }
 
-    auto made = UniquePtr<ScriptProgram>::TryMake(allocator, allocator);
+    auto made = UniquePtr<ScriptProgram>::TryMake(allocator);
     if (!made) {
         return ProgramFailure(made.Error());
     }
@@ -363,7 +396,10 @@ Result<UniquePtr<ScriptProgram>> ScriptProgram::Load(platform::FileSystem& files
             ProgramReadFile(files, path, MaxProgramModuleBytes, bytes);
         if (!read) {
             if (read.code == platform::FileCode::NotFound) {
-                reason.AppendFormat("{}{} is missing", ProgramChanged, path);
+                // 읽는 중 바뀐 프로그램이거나 덜 복사된 출력이다(리뷰 nit — 둘을 가리지 않는다).
+                reason.AppendFormat("the Sparks module file is missing: {} (the program changed "
+                                    "while it was read, or the output is incomplete)",
+                                    path);
                 return ProgramFailure(ErrorCode::Busy);
             }
 
@@ -384,7 +420,7 @@ Result<UniquePtr<ScriptProgram>> ScriptProgram::Load(platform::FileSystem& files
             return ProgramFailure(ErrorCode::Busy);
         }
 
-        auto module = UniquePtr<sparks::BytecodeModule>::TryMake(allocator, allocator);
+        auto module = SharedPtr<sparks::BytecodeModule>::TryMake(allocator, allocator);
         if (!module) {
             return ProgramFailure(module.Error());
         }

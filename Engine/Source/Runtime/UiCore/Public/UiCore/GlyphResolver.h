@@ -24,8 +24,10 @@ struct PaintGlyphSource {
     // 반대). 줄 배치가 position을 옮겨도 펜 위치가 같이 옮겨진다.
     Vec2 penOffset{};
     // 래스터 기울임이다(FontStyle::skew를 자른 값 — Docs/Design/UiToolkit 49.2절 UO1b3). 비트맵
-    // 글리프는 이 값으로 래스터되어 오고, 거리장 글리프는 PaintList가 상자를 펜 위치 기준선으로
-    // shear한다. 유한하지 않으면 기록이 InvalidArgument로 거절한다.
+    // 글리프는 이 값으로 래스터되어 오고, 거리장 글리프는 PaintList가 상자를 펜 위치 기준선
+    // (position + penOffset의 y)으로 shear한다. 그래서 skew ≠ 0인 거리장 글리프를 만드는 쪽은
+    // penOffset에 펜 위치를 넣어야 한다(비워 두면 글리프 위 끝이 기준선이 되어 아래만 기운다).
+    // 유한하지 않으면 기록이 InvalidArgument로 거절한다.
     float skew = 0.0f;
 };
 

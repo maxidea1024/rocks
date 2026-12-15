@@ -272,6 +272,14 @@ struct Fixture {
         prepared = Prepare();
     }
 
+    // 창 사전 방식 bridge다(34장 e3-D8). dictionaryInWindow가 거짓이면 World 창에 사전이 없다.
+    Fixture(ScriptInputBridge::WindowActionsTag, bool dictionaryInWindow) noexcept
+        : types(allocator), modules(types, allocator), schema(allocator), compiled(allocator),
+          actions(allocator), bridge(ScriptInputBridge::WindowActions), session(allocator),
+          reason(allocator), windowed(true), windowActions(dictionaryInWindow) {
+        prepared = Prepare();
+    }
+
     ~Fixture() {
         Retire();
         CHECK(session.Close().IsOk());
@@ -311,7 +319,8 @@ struct Fixture {
         desc.timeStep = {Frame, 0.25, 8};
         desc.subsystems = ScriptOnly;
         desc.kind = WorldKind::Game;
-        desc.outerSubsystems = {&FindSession, &session};
+        desc.outerSubsystems = windowed ? OuterSubsystemLookup{&FindWindow, this}
+                                        : OuterSubsystemLookup{&FindSession, &session};
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         return created ? Move(created.Value()) : UniquePtr<World>();
     }
@@ -510,6 +519,24 @@ struct Fixture {
     StringBuilder<256> reason;
     UniquePtr<World> world;
     bool prepared = false;
+    // 창 사전 방식이면 World 창이 session과(windowActions면) 사전을 내놓는다.
+    bool windowed = false;
+    bool windowActions = false;
+
+private:
+    // 창 사전 방식의 바깥 창이다(GameInstance 창처럼 사전 키에 사전을 돌려준다).
+    static void* FindWindow(const void* context, SubsystemKey key) noexcept {
+        auto& self = *static_cast<Fixture*>(const_cast<void*>(context));
+        if (key == SubsystemKeyOf<ScriptSession>()) {
+            return &self.session;
+        }
+
+        if (self.windowActions && key == SubsystemKeyOf<input::ActionNameDictionary>()) {
+            return &self.actions;
+        }
+
+        return nullptr;
+    }
 };
 
 // runtime host에 리터럴·언어 함수 묶기를 직접 청한다(링크 거부 사유 확인).
@@ -620,6 +647,46 @@ TEST(ScriptInput_NoDictionaryRefusesLink) {
     CHECK(!fixture.world->Initialize());
     CHECK(fixture.session.BoundWorld() == nullptr);
     CHECK(logs.Contains("no action name dictionary is given to the script input bridge"));
+}
+
+// 창 사전 방식은 묶는 World의 창에서 사전을 찾아 리터럴을 묶는다(34장 e-D3·e3-D8).
+TEST(ScriptInput_WindowActionsFindTheDictionary) {
+    Logs logs;
+    Fixture fixture(ScriptInputBridge::WindowActions, true);
+    REQUIRE(fixture.prepared);
+    CHECK(fixture.bridge.Actions() == nullptr);
+    REQUIRE(fixture.Start());
+    CHECK(fixture.bridge.Actions() == &fixture.actions);
+    const ObjectHandle player = fixture.SpawnPlayer();
+    REQUIRE(!player.IsNull());
+    REQUIRE(fixture.Inject(player));
+    const ObjectHandle reader = fixture.AddReader(player);
+    REQUIRE(!reader.IsNull());
+    REQUIRE(fixture.Ticks(2));
+    CHECK(fixture.JumpIs(reader, JumpValue));
+
+    // session을 닫은 뒤 사전 없는 창의 묶기는 실패하고, 앞 runtime 때의 사전을 남기지 않는다.
+    fixture.Retire();
+    fixture.windowActions = false;
+    fixture.world = fixture.Make(2);
+    REQUIRE(fixture.world);
+    CHECK(!fixture.world->Initialize());
+    CHECK(fixture.bridge.Actions() == nullptr);
+}
+
+// 창에 사전이 없으면 첫 묶기(install)가 NotFound와 원인 문장으로 실패한다(조용히 사전 없는
+// runtime을 만들지 않는다).
+TEST(ScriptInput_WindowActionsNeedADictionary) {
+    Logs logs;
+    Fixture fixture(ScriptInputBridge::WindowActions, false);
+    REQUIRE(fixture.prepared);
+    fixture.world = fixture.Make(1);
+    REQUIRE(fixture.world);
+    CHECK(!fixture.world->Initialize());
+    CHECK(fixture.session.BoundWorld() == nullptr);
+    CHECK(fixture.bridge.Actions() == nullptr);
+    CHECK(logs.Contains("the World's outer window has no input action dictionary; open Game "
+                        "Worlds through a GameInstance"));
 }
 
 // Value: PlayerController 자신의 Sparks component와 조종 Pawn의 Sparks component는 그 플레이어의

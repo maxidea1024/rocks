@@ -527,6 +527,9 @@ Result<bool> UiWindowSet::PumpModalFrame() noexcept {
     }
 
     const SlotHandle topWindow = top->window;
+    // 바깥 Step이 돌지 않는 동안에도 거리장 생성을 이어 간다(49.2절 UO1b4 — 반영했으면 맨 위 창을
+    // 다시 그리고, 나머지 창은 반영 횟수로 다음 Step에 그린다).
+    PumpFontDistanceFields();
     platform::PumpMessages();
     // Step의 공용 버퍼는 바깥 Step이 쓰는 중일 수 있어 지역 버퍼로 그린다.
     UiDrawBuffer buffer(allocator_);

@@ -148,6 +148,19 @@ struct RenderLightDesc {
     // 원반 색 배율(UE AtmosphereSunDiskColorScale)이다(Renderer 28.5절 RS5d).
     int32 atmosphereSunLightIndex = RenderNoAtmosphereSunLight;
     Vec3d atmosphereSunDiskColorScale{1.0, 1.0, 1.0};
+    // 광선 축(Renderer 40.5g절 LS1 — directional만 쓴다): 가림 켬·가림 0일 때 밝기·가림 깊이
+    // 범위(cm, > 0), 광선 축 덮어쓰기 광원 쪽 단위 벡터(UE LightShaftOverrideDirection을 뒤집은
+    // 것 — 0 벡터면 덮어쓰기 없음, 렌더러가 direction을 쓴다), bloom 켬·배율·문턱·최대 밝기·
+    // tint(선형)다(UE 기본값).
+    bool lightShaftOcclusion = false;
+    float occlusionMaskDarkness = 0.05f;
+    float occlusionDepthRange = 100000.0f;
+    Vec3d lightShaftOverrideToLight;
+    bool lightShaftBloom = false;
+    float bloomScale = 0.2f;
+    float bloomThreshold = 0.0f;
+    float bloomMaxBrightness = 100.0f;
+    Vec3d bloomTint{1.0, 1.0, 1.0};
 };
 
 struct RenderLightAdd {

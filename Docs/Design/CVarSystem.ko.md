@@ -288,7 +288,7 @@ cvar::Index Index() const noexcept;
 - 다른 snapshot을 읽어야 하면 `cvar::SnapshotBinding`으로 묶은 뒤 `Get()`을 부른다(overload를 늘리지 않는다).
 - `Get(scope)`(CVR3)은 묶인 snapshot의 범위 표에서 범위 사슬(자식 → 부모)을 따라 처음 만난 범위 값을 돌려주고, 없으면 `Get()`(Global 유효값)이다. Global 범위(`CVarScopeId{}`)면 `Get()`과 같다. 그 snapshot에 없는 범위(아직 게시되지 않았거나 파괴된 범위, 다른 문맥의 범위)도 Global 값이다(assert 없음 — 렌더 lane이 이전 프레임을 처리하는 것은 정상이다). 어느 스레드에서나 부른다(묶음 규칙은 `Get()`과 같다). `BootCVar`에는 없다.
 - 읽기 경로: thread_local 묶음(Config `.cpp`의 접근 함수 호출 하나 — 공개 헤더에 thread_local을 두지 않는다, [빌드 타깃](BuildTargets/03-Design/03.08-LinkType.ko.md) 3.8절 BS8c) → snapshot의 조각 표 → 조각 → 칸(의존 load 4개). 번호는 핸들에 있으므로 이름 탐색이 없다. 잠금·할당·문자열 연산이 없다. 분기는 "묶음 없음(Fatal)", "번호 없음 또는 이 snapshot에 칸 없음(5절)" 둘이고 모두 거의 늘 같은 쪽으로 간다.
-- **스레드 묶음.** 게임 lane은 Sync가 새 snapshot을 게시할 때 스스로 다시 묶는다. 렌더 lane은 프레임 packet을 처리하기 시작할 때 packet의 snapshot을 묶는다(RenderBase 5.3·12절). worker 작업은 Task 시스템의 범용 작업 문맥 슬롯(Task는 Config에 의존하지 않는다 — 슬롯은 참조 계수 있는 불투명 객체 하나)으로, 만든 lane의 snapshot **참조를 하나 쥐고** 넘겨받는다. 작업이 프레임보다 오래 살아도 snapshot이 먼저 사라지지 않는다(작업 생성마다 원자 증감 한 쌍 — 작업은 그 정도로 굵다). 그 밖의 스레드는 `cvar::SnapshotBinding bind{config.Acquire()};`로 직접 묶는다. 묶음 없이 `Get()`을 부르면 Fatal이다(조용히 최신 값을 읽지 않는다 — 프레임 일관성이 깨지기 때문이다).
+- **스레드 묶음.** 게임 lane은 Sync가 새 snapshot을 게시할 때 스스로 다시 묶는다. 렌더 lane은 프레임 packet을 처리하기 시작할 때 packet의 snapshot을 묶는다(RenderBase 5.3·12절). worker 작업은 Task 시스템의 범용 작업 문맥 슬롯(Task는 Config에 의존하지 않는다 — 슬롯은 참조 계수 있는 불투명 객체 하나)으로, 만든 lane의 snapshot **참조를 하나 쥐고** 넘겨받는다. 작업이 프레임보다 오래 살아도 snapshot이 먼저 사라지지 않는다(작업 생성마다 원자 증감 한 쌍 — 작업은 그 정도로 굵다). 그 밖의 스레드는 `cvar::SnapshotBinding bind{config.Acquire()};`로 직접 묶는다. 소유 스레드가 한 범위 동안 다른 문맥의 게임 lane으로 돌아야 하면 `cvar::ContextLaneBinding lane{context};`를 쓴다(그 문맥의 게시를 따라간다 — 10.1절). 묶음 없이 `Get()`을 부르면 Fatal이다(조용히 최신 값을 읽지 않는다 — 프레임 일관성이 깨지기 때문이다).
 - 번호는 프로세스 전체이므로 다른 문맥에만 등록된 핸들은 게임 lane에서도 Fatal이 아니라 기본값이다(이 문맥 snapshot에 칸이 없다). Fatal은 어느 문맥에도 등록된 적 없는 핸들(번호 없음)이다.
 - 한 프레임 동안 같은 스레드는 같은 snapshot을 본다. 그래서 같은 Sync에서 바뀐 변수 둘을 일부만 새 값으로 읽는 일이 없다.
 - **`String` 값의 수명.** `Get()`이 돌려준 `StringView`는 묶인 snapshot이 바뀔 때까지만 유효하다. 게임 lane은 다음 Sync(또는 `Register`)까지, 렌더 lane은 그 프레임 packet 동안이다. 더 오래 쓰려면 복사한다.
@@ -402,7 +402,8 @@ Config 5.3·5.4의 sync 지점(엔진 `RunFrame` 2단계 뒤, 3단계 전)에서
 - 콘솔 입력(`Execute`)을 다른 스레드에서 받으면 이름 해석은 그 스레드가 `Acquire()`한 snapshot의 이름 색인(불변)으로 하고 쓰기는 큐에 넣는다. 게임 lane의 이름 표를 직접 읽지 않는다.
 - 문맥 파괴 전에는 모든 묶음이 놓여 있어야 한다. 문맥은 살아 있는 묶음 수를 원자 계수로 세고, 파괴 때 0이 아니면 Fatal이다(종료 순서 버그를 조용히 넘기지 않는다). 문맥은 소유 스레드에서만 파괴한다(다른 스레드면 Fatal — 그 스레드의 자동 묶음을 풀어야 한다).
 - 한 스레드가 여러 문맥의 게임 lane이면 가장 최근에 게시(Initialize·Register·Sync — 바뀐 것이 없는 Sync 포함)한 문맥이 묶인다. 그 스레드에 명시 `SnapshotBinding`이 살아 있으면 자동으로 다시 묶지 않는다. 다른 문맥을 읽으려면 `SnapshotBinding`을 쓴다. 문맥을 파괴할 때 그 스레드 묶음이 자기면 푼다.
-- `SnapshotBinding`은 LIFO로 푼다. 묶음은 중첩 깊이를 기록해 같은 snapshot을 두 번 묶고 바깥 것부터 풀어도 Fatal로 잡는다.
+- **문맥 lane 묶음(`cvar::ContextLaneBinding`, 개정 22).** 한 스레드가 두 문맥의 소유 스레드이고 한 범위 동안 둘째 문맥의 게임 lane처럼 돌아야 할 때 쓴다(에디터 셸 스레드가 Tryout Engine을 돌리는 경우 — RocksStrata 39장 STD218). 만들 때 그 문맥의 최신 snapshot에 명시로 묶고(중첩 깊이 +1, 묶음 수 +1) 그 문맥을 lane으로 기록한다. 그 범위에서 그 문맥이 게시하면(Initialize·Register·`RegisterDynamic`·Sync) 가장 안쪽 묶음이 그 lane일 때 깊이와 무관하게 새 snapshot으로 다시 묶는다(게임 lane과 같이 — 같은 호출 안에서 등록한 변수가 바로 보인다). 다른 문맥의 게시는 묶음을 바꾸지 않는다. 범위가 끝나면 LIFO로 앞 묶음을 되돌리고, 앞 묶음이 lane이면(게임 lane 자동 묶음이든 바깥 `ContextLaneBinding`이든) 그 문맥의 최신 snapshot에 앞 깊이로 묶는다. 전제: 그 문맥의 소유 스레드에서 만들고 없앤다(아니면 Fatal — 게시는 소유 스레드에서만 일어나므로 다른 스레드의 묶음은 따라갈 수 없다). 묶음 없는 변수 읽기 규칙은 게임 lane과 같다(등록되지 않은 핸들 읽기는 Fatal).
+- `SnapshotBinding`·`ContextLaneBinding`은 LIFO로 푼다. 묶음은 중첩 깊이를 기록해 같은 snapshot을 두 번 묶고 바깥 것부터 풀어도 Fatal로 잡는다.
 - 문맥 allocator는 다른 스레드가 snapshot을 쥐기만 해도(마지막 참조를 놓는 스레드가 해제한다) 여러 스레드의 동시 호출을 받아야 하고, 마지막 snapshot 참조와 쓰기 통로보다 오래 살아야 한다.
 - 콜백(`OnSynced`·명령 함수)은 게임 lane에서 문맥 잠금 없이 부른다. 콜백 안의 `Set`은 큐로 가고 다음 Sync에 적용된다. 콜백 안에서 `Sync`를 부르면 `Busy`다(Config와 같다). 그래서 재진입 교착이 없다.
 - 시험·도구에서 문맥이 여럿이어도 핸들 번호만 프로세스 공유이고 값은 문맥마다 따로다. 서로 다른 문맥을 다른 스레드에서 동시에 써도 공유하는 가변 상태는 번호 카운터(원자 값)뿐이다.
@@ -660,7 +661,7 @@ public:
 - ScopedOverride: 중첩 후 어떤 순서로 풀어도 원래 값.
 - Dump 왕복: `DumpOverrides` 출력을 빈 문맥에 다시 읽으면 유효값이 같다.
 - 스트레스: 게임 스레드가 프레임마다 변수 두 개를 짝으로 바꾸고(`a = n`, `b = -n`) Sync, 렌더 스레드가 프레임 gate마다 묶음을 바꿔 계속 읽는다. 짝 어긋남 0건을 단언한다. 순서는 명시 gate로 만들고 sleep·경쟁 운에 기대지 않는다. macOS CI에서 TSan 경고 0건(VD13).
-- 스레드: 다른 스레드의 `Set`과 게임 lane의 `Register`·`DestroyScope`·Sync를 gate로 엇갈려 돌린다. 등록 직후 같은 프레임 `Get()`, 이전 snapshot에서 새 변수 `Get()`(기본값), 파괴된 범위 id로 읽기, 프레임보다 오래 사는 작업의 묶음 수명(Asan 없이도 참조 계수 단언), 묶음이 남은 채 문맥 파괴 Fatal(사망 시험).
+- 스레드: 다른 스레드의 `Set`과 게임 lane의 `Register`·`DestroyScope`·Sync를 gate로 엇갈려 돌린다. 등록 직후 같은 프레임 `Get()`, 이전 snapshot에서 새 변수 `Get()`(기본값), 파괴된 범위 id로 읽기, 프레임보다 오래 사는 작업의 묶음 수명(Asan 없이도 참조 계수 단언), 묶음이 남은 채 문맥 파괴 Fatal(사망 시험). 문맥 lane 묶음(개정 22): 묶음 안에서 그 문맥의 `RegisterDynamic`·Sync 뒤 같은 범위에서 새 값이 보이고 다른 문맥의 Sync는 묶음을 바꾸지 않으며, 풀면 앞 게임 lane의 최신 snapshot(그 사이 Sync 포함)으로 돌아가고, 중첩(lane 안 `SnapshotBinding`·lane 안 lane)이 LIFO로 앞 깊이를 되돌리고, 다른 스레드에서 만들면 Fatal(사망 시험).
 - 지역 핸들: 함수 안 핸들을 `Register`하면 `InvalidArgument`.
 - 출시 규칙: Debug에서 `releaseRules`를 켜면 `Cheat()` 변수가 콘솔·dump에 없고 쓰기가 거부되며 `Get()`이 기본값이다. 출시 규칙에서는 콘솔 입력(`ExecuteConsoleLine`·`ConsoleInputPort::Execute`)과 hot reload(`ConfigFileReloader::Start`)가 `Unsupported`다.
 - **시험 fixture의 규칙 명시**(개정 18): `ConfigContextOptions::releaseRules`의 기본은 빌드 구성을 따른다(Release 구성이면 true). 개발 규칙 동작(콘솔 입력·hot reload·`DevelopmentOnly` 층 쓰기)을 보는 시험은 fixture를 `releaseRules = false`로 명시해 만든다(시험 도우미 `DevelopmentRules(options)`). 그래서 같은 시험이 모든 구성에서 개발 규칙 로직을 시험한다. 출시 규칙 시험이 `releaseRules = true`를 명시하는 것과 대칭이고, 제품 기본값은 바꾸지 않는다.
@@ -837,6 +838,7 @@ public:
 
 ## 23. 개정 이력
 
+- 개정 22(2026-12-15): 7.1·10.1절 문맥 lane 묶음 `cvar::ContextLaneBinding`(명시 묶음이지만 그 문맥의 게시를 따라감, LIFO로 앞 lane의 최신 snapshot에 앞 깊이로 되돌림, 소유 스레드 전제 — RocksStrata 39장 ES4b 리뷰: 명시 `SnapshotBinding` 아래 Tryout Engine에서 동적 등록 변수가 같은 호출 안에서 보이지 않던 문제). `SnapshotBinding`도 앞 묶음이 lane이면 앞 깊이로 되돌린다.
 - 개정 21(2026-12-11): 14.5절 `cvar::ScopeValuesDiffer`는 값 없는 범위 노드를 건너뛴다(빈 범위의 생성·파괴는 바뀜이 아니다 — ScriptRuntime 21장 EI5d3b).
 - 개정 20(2026-12-11): 14.5절 `cvar::ScopeValuesDiffer`(범위 사슬 노드 비교 — ScriptRuntime 21장 EI5d3 d3-D3).
 - 개정 19(2026-12-11): 14.5절 Sparks 읽기 API — `ConfigContext::FindVariable`·`cvar::ReadDynamicScoped`(ScriptRuntime 21장 EI5d d-D1).

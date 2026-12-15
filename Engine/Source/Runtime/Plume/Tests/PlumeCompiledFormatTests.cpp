@@ -131,8 +131,9 @@ TEST(Plume_CompiledFormatRejectsCorruptReads) {
     CHECK(mutate([](Array<uint8>& bytes) noexcept { (void)bytes.TryResize(HeaderBytes - 1); }) ==
           ErrorCode::CorruptData);
     CHECK(mutate([](Array<uint8>& bytes) noexcept { bytes[0] = 'X'; }) == ErrorCode::CorruptData);
-    CHECK(mutate([](Array<uint8>& bytes) noexcept { PutU32(bytes, VersionOffset, 2); }) ==
-          ErrorCode::Unsupported);
+    CHECK(mutate([](Array<uint8>& bytes) noexcept {
+              PutU32(bytes, VersionOffset, PlumeCompiledFormatVersion + 1);
+          }) == ErrorCode::Unsupported);
     CHECK(mutate([](Array<uint8>& bytes) noexcept {
               PutU32(bytes, CountOffset, PlumeCompiledSectionCount + 1);
           }) == ErrorCode::CorruptData);

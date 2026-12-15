@@ -27,8 +27,7 @@ inline constexpr uint32 SkeletalMeshNuggetHeaderVersion = 2;
 //   if (auto written = WriteSkeletalMeshNuggetHeader(shape, warnings, names, head); !written) {...}
 //
 // 오류: LOD 수가 SkeletalMeshMaxLods를 넘거나 목록 수(천 섹션 포함)가 머리 상한을 넘음
-// InvalidArgument, 이름
-// pool의 오류, 할당 실패. 실패하면 out은 비어 있다.
+// InvalidArgument, 이름 pool의 오류, 할당 실패. 실패하면 out은 비어 있다.
 ROCKS_MESHTOOLS_API Result<void>
 WriteSkeletalMeshNuggetHeader(const SkeletalMeshRenderData& renderData,
                               Span<const MeshCookWarning> warnings, NamePool& names,

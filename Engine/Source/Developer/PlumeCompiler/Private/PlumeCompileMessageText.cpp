@@ -159,7 +159,8 @@ StringView PlumeCompileMessageText(PlumeCompileMessageCode code) noexcept {
         return "Unable to determine constant value {Name} for static switch";
     case PlumeCompileMessageCode::PersistentIdsRequired:
         return "Before the Particles.ID parameter can be used, the 'Requires persistent IDs' "
-               "option must be enabled on the emitter";
+               "option has to be activated in the emitter properties. Note that this comes with "
+               "additional memory and CPU costs.";
     case PlumeCompileMessageCode::ParameterNotProvided:
         return "Parameter {Name} is read but nothing provides its value; it will be zero";
     case PlumeCompileMessageCode::EmitterStateNotWritten:

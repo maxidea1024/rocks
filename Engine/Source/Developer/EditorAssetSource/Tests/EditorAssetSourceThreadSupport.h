@@ -33,6 +33,28 @@ public:
             ROCKS_ASSERT(worker.changed.Wait(worker.gate) != platform::WaitResult::Failed);
         }
     }
+
+    // Game이 끝나지 않은 일을 기다리기 시작하기를 기다린다(helper 스레드에서 부른다 — 표지
+    // gameWaiting, 시간 없음). 그 뒤 처리기 gate를 풀면 Game은 기다리는 분기를 지난다(22.4.2 9
+    // AS5f4). 표지를 봤으면 참이다. Game이 기다리지 않고 돌아왔으면 StopGameWaiting이 stop을 세워
+    // 거짓으로 돌아오게 한다(검출이 빠져도 helper가 멈추지 않는다).
+    static bool WaitGameWaiting(EditorAssetSource& source, const bool& stop) noexcept {
+        EditorPrepareWorker& worker = source.impl_->worker;
+        platform::LockGuard lock(worker.gate);
+        while (!worker.gameWaiting && !stop) {
+            ROCKS_ASSERT(worker.changed.Wait(worker.gate) != platform::WaitResult::Failed);
+        }
+
+        return worker.gameWaiting;
+    }
+
+    // WaitGameWaiting을 끝낸다(Game 스레드에서 — stop을 gate 안에서 세우고 알린다).
+    static void StopGameWaiting(EditorAssetSource& source, bool& stop) noexcept {
+        EditorPrepareWorker& worker = source.impl_->worker;
+        platform::LockGuard lock(worker.gate);
+        stop = true;
+        worker.changed.NotifyAll();
+    }
 };
 
 } // namespace rocks
@@ -182,20 +204,28 @@ private:
     bool persistent_ = false;
 };
 
-// Thread 방식 원천 장면이다: 원천 장면에 잠금 파일 시스템과 원천만 쓰는 gate 처리기 표를 더한다.
-// 셸 쪽 색인 갱신(Reindex)도 잠금 파일 시스템으로 한다.
+// Thread 방식 원천 장면이다: 원천 장면에 잠금 파일 시스템과 원천만 쓰는 gate 처리기 표·nugget
+// 캐시를 더한다. nugget 캐시는 backend IO를 캐시 잠금 밖에서 하므로 backend도 잠금 파일 시스템이다
+// (22.4.2 2 nuggets). 셸 쪽 색인 갱신(Reindex)도 잠금 파일 시스템으로 한다.
 struct ThreadScene {
     ThreadScene(AssetEnv& sceneEnv, const char* tag) noexcept
         : scene(sceneEnv, tag), files(sceneEnv.allocator, scene.project.files),
-          processors(sceneEnv.allocator, sceneEnv.types, processor) {
+          processors(sceneEnv.allocator, sceneEnv.types, processor),
+          nuggets(sceneEnv.allocator, files, scene.clock) {
     }
 
-    // Thread 방식 설정이다(files·processors는 원천 전용 — 22.4.2 2).
+    // Thread 방식 설정이다(files·processors·nuggets는 원천 전용 — 22.4.2 2).
     EditorAssetSourceConfig Config() noexcept {
+        return ConfigFor(EditorPrepareMode::Thread);
+    }
+
+    // 같은 원천 전용 자원으로 방식만 고른 설정이다(두 방식을 같은 장면으로 견주는 시험).
+    EditorAssetSourceConfig ConfigFor(EditorPrepareMode mode) noexcept {
         EditorAssetSourceConfig config = scene.Config();
         config.files = &files;
         config.processors = &processors;
-        config.prepareMode = EditorPrepareMode::Thread;
+        config.nuggets = &nuggets;
+        config.prepareMode = mode;
         return config;
     }
 
@@ -208,6 +238,7 @@ struct ThreadScene {
     asset_database_test::LockedFileSystem files;
     GatedProcessor processor;
     CookProcessorTable processors;
+    NuggetCache nuggets;
 };
 
 // 일 하나를 거두기까지 돈다: 넘긴 일의 완료를 기다리고 Tick으로 거둔다.
