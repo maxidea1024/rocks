@@ -78,10 +78,10 @@ internal static class MetaProbeIdentity
     private static readonly string[] InterfaceTypes = ["probe::IUse", "probe::IReuse", "probe::IMark", "probe::Impl", "probe::Holder2", "probe::Impl2", "probe::ITag", "probe::Partial", "probe::IEd", "probe::IScore", "probe::IScore2", "probe::IPong", "probe::IRank", "probe::INative", "probe::Concealed", "probe::Shown"];
 
     private static readonly string[] SubobjectTypes = ["probe::Part", "probe::ScenePart", "probe::Owner", "probe::Sub", "probe::EdPart", "probe::AbsPart", "probe::OtherPart", "probe::ListBase", "probe::ListHolder",
-        "probe::Swap", "probe::Swap2", "probe::FancyPart", "probe::FancierPart", "probe::PlainPlus", "probe::OtherScene", "probe::AbsScene", "probe::EdScene"];
+        "probe::Swap", "probe::Swap2", "probe::FancyPart", "probe::FancierPart", "probe::PlainPlus", "probe::OtherScene", "probe::AbsScene", "probe::EdScene", "probe::Blob", "probe::Tint"];
 
     private static readonly string[] SubobjectFields = ["probe::Part::count", "probe::ScenePart::parent", "probe::Owner::parts", "probe::Owner::root",
-        "probe::Owner::legacy", "probe::Owner::edRoot", "probe::OtherPart::link", "probe::ListBase::items", "probe::FancyPart::shine"];
+        "probe::Owner::legacy", "probe::Owner::edRoot", "probe::OtherPart::link", "probe::ListBase::items", "probe::FancyPart::shine", "probe::Blob::value"];
 
     private static readonly string[] SubobjectNames = ["probe::Owner::arm", "probe::Owner::body", "probe::Owner::plain", "probe::Sub::hand_",
         "probe::Sub::hand", "probe::Owner::other"];
