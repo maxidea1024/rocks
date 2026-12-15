@@ -218,9 +218,9 @@ Vec4 ClothMappingBaryAndDistWithNormals(const Vec3& a, const Vec3& b, const Vec3
         cloth_math::ToDouble(c)));
     const float distanceToTriangle = cloth_math::Distance(point, closest);
 
-    // UE는 해가 있어도 거리² 비교가 한 번도 참이 아니면 값을 쓰지 않는다 — 0으로 두면 재투영이
-    // 멀어져 아래 대체 식으로 간다.
-    Vec4 baryAndDist(0.0f, 0.0f, 0.0f, 0.0f);
+    // UE는 해가 있어도 거리² 비교가 한 번도 참이 아니면(NaN·inf 거리) 값을 쓰지 않는다 — 기본 생성
+    // FVector4f (0, 0, 0, 1)이 남는다(Vector4.h).
+    Vec4 baryAndDist(0.0f, 0.0f, 0.0f, 1.0f);
     float minDistanceSq = NumericLimits<float>::Max();
     bool solutionFound = false;
     for (int32 index = 0; index < paramCount; ++index) {
@@ -290,11 +290,11 @@ float ClothMappingKernel(float distance, float maxDistance) noexcept {
         return 0.0f;
     }
 
-    // UE FMath::Max(0, FMath::Min(1, ratio)) — Min(A, B) = A <= B ? A : B, Max(A, B) = A >= B ? A :
-    // B.
+    // UE FMath::Max(0, FMath::Min(1, ratio)) — Min(A, B) = A < B ? A : B, Max(A, B) = B < A ? A : B
+    // (GenericPlatformMath.h).
     const float ratio = distance / maxDistance;
-    const float upper = 1.0f <= ratio ? 1.0f : ratio;
-    const float clamped = 0.0f >= upper ? 0.0f : upper;
+    const float upper = 1.0f < ratio ? 1.0f : ratio;
+    const float clamped = upper < 0.0f ? 0.0f : upper;
     const float oneMinusR2 = 1.0f - clamped * clamped;
     return oneMinusR2 * oneMinusR2 * oneMinusR2;
 }
@@ -684,6 +684,17 @@ Result<void> ClothMappingAveragedNormals(Span<const Vec3> positions, Span<const 
     return Result<void>::Success();
 }
 
+// 성분이 모두 유한한지다(UE는 최근접 삼각형을 못 찾으면 check로 멈춘다 — 입구에서 거부한다).
+bool ClothMappingFinite(Span<const Vec3> values) noexcept {
+    for (const Vec3& value : values) {
+        if (!math::IsFinite(value.x) || !math::IsFinite(value.y) || !math::IsFinite(value.z)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 bool ClothMappingIndicesValid(Span<const uint32> indices, usize vertexCount) noexcept {
     if (indices.Size() % 3 != 0) {
         return false;
@@ -717,7 +728,9 @@ GenerateClothMeshToMeshMappings(const ClothMappingInput& input, Allocator& scrat
     if (input.targetNormals.Size() != targetCount || !tangentsValid || !maxDistancesValid ||
         input.sourcePositions.Size() > ClothMappingMaxSourceVertices ||
         !ClothMappingIndicesValid(input.targetIndices, targetCount) ||
-        !ClothMappingIndicesValid(input.sourceIndices, input.sourcePositions.Size())) {
+        !ClothMappingIndicesValid(input.sourceIndices, input.sourcePositions.Size()) ||
+        !ClothMappingFinite(input.targetPositions) || !ClothMappingFinite(input.targetNormals) ||
+        !ClothMappingFinite(input.targetTangents) || !ClothMappingFinite(input.sourcePositions)) {
         return Result<ClothMappingOutcome>::Failure(ErrorCode::InvalidArgument);
     }
 

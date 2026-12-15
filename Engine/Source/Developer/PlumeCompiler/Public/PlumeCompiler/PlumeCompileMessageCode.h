@@ -100,17 +100,23 @@ enum class PlumeCompileMessageCode : uint16 {
     EmitterRefMissing,
     DuplicateOutputNode,
     StaticSwitchConstantUnresolved,
-    PersistentIdsRequired
+    PersistentIdsRequired,
+    // 시스템 합성 결합(06.12.11 PU4e2c).
+    ParameterNotProvided,
+    EmitterStateNotWritten,
+    SystemStateNotWritten,
+    LiveConstantTypeMismatch
 };
 
-inline constexpr uint32 PlumeCompileMessageCodeCount = 69;
+inline constexpr uint32 PlumeCompileMessageCodeCount = 73;
 
 // code의 영어 문구 틀이다. 모르는 값이면 빈 문자열이다.
 ROCKS_PLUMECOMPILER_API StringView PlumeCompileMessageText(PlumeCompileMessageCode code) noexcept;
 
 // code의 수준이다: StaticSwitchOutOfRange와 위치 검사 code 아홉(PositionOperand부터
-// ComparePositions까지)과 CodeImplicitTruncation은 Warning(결과는 성공할 수 있다), 나머지는
-// Error다.
+// ComparePositions까지), CodeImplicitTruncation·InvalidWriteNamespace·DuplicateOutputNode, 결합
+// code 넷(ParameterNotProvided·EmitterStateNotWritten·SystemStateNotWritten·
+// LiveConstantTypeMismatch)은 Warning(결과는 성공할 수 있다), 나머지는 Error다.
 ROCKS_PLUMECOMPILER_API PlumeCompileSeverity
 PlumeCompileMessageSeverity(PlumeCompileMessageCode code) noexcept;
 

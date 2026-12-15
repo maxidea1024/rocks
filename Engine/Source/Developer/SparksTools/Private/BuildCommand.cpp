@@ -235,6 +235,37 @@ int32 RemoveStale(CommandContext& context, Span<const ProgramModule> modules, Ar
     return ExitSuccess;
 }
 
+// path를 작업 폴더 기준 절대 경로로 만든다(절대 경로는 정규화만 한다).
+Result<String> BuildAbsolutePath(Allocator& allocator, StringView path) noexcept {
+    auto root = Path::Root(path);
+    if (!root) {
+        return Result<String>::Failure(root.Error());
+    }
+
+    if (root.Value() != PathRoot::Relative) {
+        return Path::Normalize(allocator, path);
+    }
+
+    usize bytes = 0;
+    const platform::FileStatus sized =
+        platform::GetStandardDirectory(platform::StandardDirectory::Working, nullptr, 0, bytes);
+    if (sized.code != platform::FileCode::Overflow) {
+        return Result<String>::Failure(sized ? ErrorCode::InvalidArgument : ErrorCode::NotFound);
+    }
+
+    Array<char> working(allocator);
+    if (!working.TryResize(bytes + 1)) {
+        return Result<String>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (!platform::GetStandardDirectory(platform::StandardDirectory::Working, working.Data(),
+                                        working.Size(), bytes)) {
+        return Result<String>::Failure(ErrorCode::NotFound);
+    }
+
+    return Path::MakeAbsolute(allocator, StringView(working.Data(), bytes), path);
+}
+
 // 프로그램 목록을 쓴다(내용이 같으면 쓰지 않는다). 값은 종료 코드, changed는 쓴 여부다.
 int32 WriteProgram(CommandContext& context, const Compilation& compilation,
                    Span<const ProgramModule> modules, bool& changed) noexcept {
@@ -246,7 +277,8 @@ int32 WriteProgram(CommandContext& context, const Compilation& compilation,
     }
 
     StringBuilder<OutputInlineBytes> list(context.allocator);
-    if (auto appended = AppendProgramList(list, compilation, modules, order.View(), cycles.View());
+    if (auto appended = AppendProgramList(list, compilation, modules, order.View(), cycles.View(),
+                                          context.moduleFolder.View());
         !appended) {
         return ExitError; // 이름은 컴파일러가 검사한 UTF-8이라 할당 실패만 남는다
     }
@@ -504,6 +536,52 @@ int32 WithOutputLock(CommandContext& context, Body&& body) noexcept {
 }
 
 } // namespace
+
+Result<bool> ProgramModuleFolder(Allocator& allocator, StringView out, StringView program,
+                                 String& folder) noexcept {
+    folder.Clear();
+    auto outside = [] { return Result<bool>::Success(false); };
+    auto absoluteOut = BuildAbsolutePath(allocator, out);
+    auto absoluteProgram = BuildAbsolutePath(allocator, program);
+    if (!absoluteOut || !absoluteProgram) {
+        const ErrorCode error = !absoluteOut ? absoluteOut.Error() : absoluteProgram.Error();
+        return error == ErrorCode::OutOfMemory || error == ErrorCode::NotFound
+                   ? Result<bool>::Failure(error)
+                   : outside();
+    }
+
+    auto parent = Path::Parent(absoluteProgram.Value().View());
+    if (!parent) {
+        return parent.Error() == ErrorCode::OutOfMemory ? Result<bool>::Failure(parent.Error())
+                                                        : outside();
+    }
+
+    auto relative = Path::MakeRelative(allocator, parent.Value(), absoluteOut.Value().View());
+    if (!relative) {
+        return relative.Error() == ErrorCode::OutOfMemory ? Result<bool>::Failure(relative.Error())
+                                                          : outside();
+    }
+
+    const StringView text = relative.Value().View();
+    if (text == ".") {
+        return Result<bool>::Success(true);
+    }
+
+    // 첫 구간이 `..`이면 목록 폴더 밖이다.
+    if (text == ".." || text.StartsWith("../") || text.StartsWith("..\\")) {
+        return outside();
+    }
+
+    if (auto assigned = folder.TryAssign(text); !assigned) {
+        return Result<bool>::Failure(assigned.Error());
+    }
+
+    if (auto replaced = folder.TryReplace("\\", "/", StringComparison::CaseSensitive); !replaced) {
+        return Result<bool>::Failure(replaced.Error());
+    }
+
+    return Result<bool>::Success(true);
+}
 
 int32 RunBuild(CommandContext& context, StringBuilderBase& text) noexcept {
     AppendSummary(text, context);

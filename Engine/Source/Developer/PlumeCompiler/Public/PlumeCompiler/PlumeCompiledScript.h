@@ -8,12 +8,15 @@
 #include <PlumeCompiler/PlumeCompiledVmScript.h>
 #include <PlumeCompiler/PlumeIrOptimizeStats.h>
 #include <PlumeCompiler/PlumeIrScript.h>
+#include <PlumeCompiler/PlumeUniformSource.h>
 
 // 단계 스크립트 컴파일 결과다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.4절).
 // - succeeded: Error 메시지가 없으면 참이다. 거짓이면 ir·vm은 비어 있다.
 // - particleLayout: 데이터셋 0(입자) layout이다. 요청 attributes 순서 뒤에 이 스크립트가 새로 쓴
 //   속성을 이름 순으로 붙인다. 입력·출력이 같은 layout이다.
 // - uniforms: 호출자 상수 표(처음 읽은 순서).
+// - uniformSources: uniforms 순서의 값 근원이다. 시스템 합성(CompilePlumeSystem)만 채우고
+//   CompilePlumeScript 혼자면 비어 있다(06.12.11 PU4e2 uniform 근원 결합).
 // - optimizeStats: 요청 optimize가 참이고 성공했을 때의 IR 최적화 통계(6.12.9절 PU4d1).
 // - attributesRead·attributesWritten: 읽은(맵 쓰기에서 찾지 못한)·쓴 입자 속성 이름(이름 순).
 //
@@ -39,6 +42,7 @@ struct ROCKS_PLUMECOMPILER_API PlumeCompiledScript {
     PlumeIrOptimizeStats optimizeStats;
     PlumeDataSetLayout particleLayout;
     Array<PlumeCompiledUniform> uniforms;
+    Array<PlumeUniformSource> uniformSources;
     Array<Name> attributesRead;
     Array<Name> attributesWritten;
     Array<PlumeCompileMessage> messages;

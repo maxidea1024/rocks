@@ -160,6 +160,15 @@ StringView PlumeCompileMessageText(PlumeCompileMessageCode code) noexcept {
     case PlumeCompileMessageCode::PersistentIdsRequired:
         return "Before the Particles.ID parameter can be used, the 'Requires persistent IDs' "
                "option must be enabled on the emitter";
+    case PlumeCompileMessageCode::ParameterNotProvided:
+        return "Parameter {Name} is read but nothing provides its value; it will be zero";
+    case PlumeCompileMessageCode::EmitterStateNotWritten:
+        return "Emitter {Name} has no execution state written by the system; it will not run";
+    case PlumeCompileMessageCode::SystemStateNotWritten:
+        return "The system has no execution state written by its scripts; it will not run";
+    case PlumeCompileMessageCode::LiveConstantTypeMismatch:
+        return "Value for {Name} has a different type than the compiled parameter; the default "
+               "value is used";
     }
 
     return StringView();
@@ -180,6 +189,10 @@ PlumeCompileSeverity PlumeCompileMessageSeverity(PlumeCompileMessageCode code) n
     case PlumeCompileMessageCode::CodeImplicitTruncation:
     case PlumeCompileMessageCode::InvalidWriteNamespace:
     case PlumeCompileMessageCode::DuplicateOutputNode:
+    case PlumeCompileMessageCode::ParameterNotProvided:
+    case PlumeCompileMessageCode::EmitterStateNotWritten:
+    case PlumeCompileMessageCode::SystemStateNotWritten:
+    case PlumeCompileMessageCode::LiveConstantTypeMismatch:
         return PlumeCompileSeverity::Warning;
     default:
         break;

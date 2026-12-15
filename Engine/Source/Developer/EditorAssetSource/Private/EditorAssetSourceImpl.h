@@ -65,7 +65,8 @@ struct EditorPrepareRecord {
 // 하나다(한 번에 일 하나).
 struct EditorPrepareJob {
     explicit EditorPrepareJob(Allocator& allocator) noexcept
-        : rootPaths(allocator), listeners(allocator), entries(allocator), prepared(allocator) {
+        : rootPaths(allocator), listeners(allocator), entries(allocator), prepared(allocator),
+          targetIds(allocator) {
     }
 
     // 넘겼고 아직 거두지 않았다(Game 상태).
@@ -95,6 +96,8 @@ struct EditorPrepareJob {
     ErrorCode closeError = ErrorCode::None;
     // OnPrepared packages 포인터 배열이다(결과가 Cooked가 되기 전에 용량을 잡는다 — 22.4.1).
     Array<const CookedManifestEntry*> prepared;
+    // 대상 id 목록이다(Thread만 — 거두기가 스냅숏 해시를 셸 색인에 돌려준다, 22.4.2 9 AS5f3c).
+    Array<AssetId> targetIds;
 };
 
 // handle 표 칸이다(원천에 하나 — 기록이 여러 client의 handle을 가진다).

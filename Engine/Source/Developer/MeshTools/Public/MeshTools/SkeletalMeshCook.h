@@ -30,9 +30,10 @@ inline constexpr NuggetProcessorId SkeletalMeshCookProcessorId{
     Guid{0x524f434b534b4d56ull, 0x0000000000000001ull}};
 
 // 너겟 키 머리의 정체성이다(너겟 값 — 머리·inverse-bind·LOD byte — 의 뜻이 바뀌면 버전을 올린다).
+// 2: 머리 버전 2·LOD 덩어리의 천 매핑 stream(Docs/Design/ClothSimulation 8.10절).
 inline constexpr NuggetProcessorId SkeletalMeshNuggetProcessorId{
     Guid{0x524f434b534b4d43ull, 0x0000000000000001ull},
-    Guid{0x524f434b534b4d4eull, 0x0000000000000001ull}};
+    Guid{0x524f434b534b4d4eull, 0x0000000000000002ull}};
 
 // 스킨 메시 쿠킹 처리기다(TypeIdOf<SkeletalMesh>()에 등록). 한 스레드에서 쓴다(쿠킹 실행기와 같다).
 // Cook 오류: SkeletalMesh가 아님 TypeMismatch, 원본 LOD 수가 SkeletalMeshMaxLods를 넘음

@@ -243,7 +243,8 @@ bool CompilerLearned(const plume_compiler_detail::PlumeScriptTranslator& collect
 } // namespace
 
 PlumeCompiledScript::PlumeCompiledScript() noexcept
-    : uniforms(detail::PlumeCompilerAllocator()), attributesRead(detail::PlumeCompilerAllocator()),
+    : uniforms(detail::PlumeCompilerAllocator()), uniformSources(detail::PlumeCompilerAllocator()),
+      attributesRead(detail::PlumeCompilerAllocator()),
       attributesWritten(detail::PlumeCompilerAllocator()),
       messages(detail::PlumeCompilerAllocator()) {
 }

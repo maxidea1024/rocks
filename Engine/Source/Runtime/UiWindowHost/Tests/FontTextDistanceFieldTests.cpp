@@ -130,6 +130,7 @@ TEST(UiWindowHost_FontTextPlacesDistanceFieldGlyphs) {
     CHECK(Near(TexelFraction(glyph.uv.min.x, atlas), HalfTexel));
     CHECK(Near(TexelFraction(glyph.uv.min.y, atlas), HalfTexel));
     CHECK(Near(TexelFraction(glyph.uv.max.x, atlas), HalfTexel));
+    CHECK(Near(TexelFraction(glyph.uv.max.y, atlas), HalfTexel));
     CHECK(Near(glyph.size.x, (glyph.uv.max.x - glyph.uv.min.x) * atlas * targetPpem / fieldPpem));
     CHECK(Near(glyph.size.y, (glyph.uv.max.y - glyph.uv.min.y) * atlas * targetPpem / fieldPpem));
 
@@ -225,6 +226,51 @@ TEST(UiWindowHost_FontTextCarriesTheSkew) {
     CHECK(
         fixture.font.ShapeRuns(label, "H", badRuns, {.defaultFont = {.size = LabelSize}}).Error() ==
         ErrorCode::InvalidArgument);
+}
+
+// 셰이핑한 거리장 글리프는 자리표시이고 생성 작업이 남는다(49.2절 UO1b4). Pump가 Task를 띄우고,
+// Task가 끝난 뒤 Pump가 반영해 참을 낸다. Finish gate는 남은 작업을 모두 끝낸다. Initialize 전과
+// 비트맵 정책에는 작업이 없다.
+TEST(UiWindowHost_FontTextGeneratesDistanceFieldsInATask) {
+    Fixture idle;
+    auto before = idle.font.PumpDistanceFields();
+    REQUIRE(before);
+    CHECK(!before.Value());
+    CHECK(idle.font.PendingDistanceFieldCount() == 0);
+    REQUIRE(idle.font.FinishPendingDistanceFields());
+
+    Fixture fixture;
+    REQUIRE(fixture.Initialize(true));
+    fixture.font.SetRasterPolicy(Policy(text::FontRasterMode::Msdf));
+    auto shaped = fixture.ShapeH({.size = LabelSize});
+    REQUIRE(shaped);
+    CHECK(fixture.font.PendingDistanceFieldCount() > 0);
+
+    auto started = fixture.font.PumpDistanceFields();
+    REQUIRE(started);
+    CHECK(!started.Value());
+    REQUIRE(fixture.font.WaitDistanceFieldTask());
+    auto replaced = fixture.font.PumpDistanceFields();
+    REQUIRE(replaced);
+    CHECK(replaced.Value());
+    CHECK(fixture.font.PendingDistanceFieldCount() == 0);
+    auto quiet = fixture.font.PumpDistanceFields();
+    REQUIRE(quiet);
+    CHECK(!quiet.Value());
+
+    // 다른 spread 범주(넓은 외곽선)의 거리장은 새 작업이고, Finish가 기다림 없이 끝낸다.
+    auto wide =
+        fixture.font.Resolve(shaped.Value().source, ResolveScale, {WideOutline, false, false});
+    REQUIRE(wide);
+    CHECK(fixture.font.PendingDistanceFieldCount() > 0);
+    REQUIRE(fixture.font.FinishPendingDistanceFields());
+    CHECK(fixture.font.PendingDistanceFieldCount() == 0);
+
+    Fixture bitmap;
+    REQUIRE(bitmap.Initialize(true));
+    bitmap.font.SetRasterPolicy(Policy(text::FontRasterMode::Bitmap));
+    REQUIRE(bitmap.ShapeH({.size = LabelSize}));
+    CHECK(bitmap.font.PendingDistanceFieldCount() == 0);
 }
 
 } // namespace font_text_distance_field_file
