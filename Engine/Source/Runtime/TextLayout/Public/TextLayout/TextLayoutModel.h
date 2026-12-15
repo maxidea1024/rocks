@@ -55,9 +55,11 @@ struct ROCKS_TEXTLAYOUT_API ParagraphMetrics {
 
 // baseline은 줄 위에서 기준선까지다(줄 높이 배율의 남는 공간은 기준선 아래에 붙는다).
 //
-// width는 줄의 폭이다. 줄바꿈 폭이 있으면 줄 끝 공백을 뺀 내용 폭 + 첫 줄 끝 공백 폭이다(UE
-// WrappedLineWidth — TextLayout.cpp 753–757행, 커서가 공백 뒤에 설 자리). contentWidth는 줄 끝
-// 공백을 뺀 내용 폭이다(넘침 판정 — 걸친 공백은 보이는 글자가 아니다).
+// width는 줄 끝 공백까지 모두 든 그리기 폭이다(UE FLineView::Size.X). justifyWidth는 정렬·넘침
+// 판정이 쓰는 폭이다: 줄바꿈 폭에서 나뉜 줄(soft line)은 줄 끝 공백을 뺀 폭, 강제 줄바꿈 앞 줄과
+// 마지막 줄은 width다(UE FLineView::JustificationWidth — TextLayout.cpp 770–773행, 명시한 끝 공백은
+// 보이는 글자다). hangingCount는 soft line 끝에 걸친 공백 클러스터 수다(문단 방향의 시각 끝에
+// 놓인다 — UAX #9 L1: LTR 문단이면 오른쪽, RTL 문단이면 왼쪽).
 struct TextLine {
     usize byteBegin;
     usize byteEnd;
@@ -68,7 +70,8 @@ struct TextLine {
     float y = 0;
     float height = 0;
     float baseline = 0;
-    float contentWidth = 0;
+    float justifyWidth = 0;
+    usize hangingCount = 0;
 };
 
 struct VisualCluster {
@@ -93,7 +96,13 @@ public:
                         TextWrapPolicy policy = TextWrapPolicy::WordOrCluster,
                         const ParagraphMetrics& metrics = {}, float baseline = 0) noexcept;
 
+    // 원하는 크기다. 폭은 가장 긴 줄의 그리기 폭이고, 줄바꿈 폭이 있는데 그보다 넓으면 줄마다 "끝
+    // 공백을 뺀 폭 + 첫 끝 공백"의 최대다(UE GetWrappedSize — SlateEditableTextLayout.cpp
+    // 3760–3766행). 여백을 더한다.
     Vec2 DesiredSize() const noexcept;
+    // 가장 긴 줄의 그리기 폭(줄 끝 공백 모두) + 좌우 여백이다(UE GetSize().X = DrawWidth — 편집기
+    // 스크롤 내용 폭).
+    float DrawWidth() const noexcept;
     Span<const TextLine> Lines() const noexcept;
     Span<const VisualCluster> VisualClusters() const noexcept;
 
@@ -109,6 +118,7 @@ private:
     Array<TextLine> lines_;
     Array<VisualCluster> visual_;
     Vec2 size_{};
+    float drawWidth_ = 0;
     bool rightToLeft_ = false;
 };
 

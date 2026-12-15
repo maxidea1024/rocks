@@ -987,8 +987,12 @@ TEST(UiWindowHost_ModalFramePumpsDistanceFields) {
     auto quiet = windows.PumpModalFrame();
     REQUIRE(quiet);
     CHECK(!quiet.Value());
+    // owner 창은 반영 뒤 아직 그리지 않아 Run이 기다리지 않는다. 모달이 닫힌 뒤 Step이 owner를
+    // 그리면 다시 기다린다.
+    CHECK(windows.IdleWaitMilliseconds() == 0);
     REQUIRE(windows.CloseModalWindow(opened.Value()));
     REQUIRE(windows.Step());
+    CHECK(windows.IdleWaitMilliseconds() > 0);
     REQUIRE(font.WaitDistanceFieldTask());
 }
 
