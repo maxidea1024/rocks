@@ -86,12 +86,14 @@ Rocks에는 끝 단계(end tick group)·병렬 tick이 없다. 같은 순서를 
 | `physics.cloth.maxDeltaTimeTeleportMultiplier` | `p.Cloth.MaxDeltaTimeTeleportMultiplier`(`CRC/Private/ClothingSimulation.cpp:17–21`) | 1.5 |
 | `physics.cloth.maxVelocityScale` | `p.Cloth.MaxVelocityScale`(같은 파일 `:23–28` — 0이면 관성 없음) | 1 |
 | `physics.cloth.disableTimeDependentIterations` | `p.ChaosCloth.Solver.DisableTimeDependentNumIterations`(`ChaosClothingSimulationSolver.cpp:65, 83`) | 0 |
+| `physics.cloth.gravityMultiplier` | `p.ChaosCloth.GravityMultiplier`(`ChaosClothingSimulationCloth.cpp:59–62` — 천 중력에 곱함, 9.2.6절) | 1 |
+| `physics.cloth.maxVelocity` | `p.ChaosCloth.Solver.MaxVelocity`(`ChaosClothingSimulationSolver.cpp:67, 85` — skin 대비 상대 속도 상한, 0 = 끔, CX4) | 0 |
 
 UE `p.ClothPhysics.UseEndTickWait`(끝 tick 대신 end-of-frame 기다림 끄기 스위치)·`TickWithMontages`(옛 동작)는 들이지 않는다 — Rocks 합류 자리는 하나다(4.2절). `p.ChaosCloth.UseLegacyEvolution`(legacy 경로만 — CXD13)·`p.ChaosCloth.Solver.UseVelocityScale`(늘 곱함 — 3.5절)도 들이지 않는다. 품질 묶음(CVarGroup) 연결은 CVar 체계 규칙대로.
 
 ### 4.6 interactor(UE `UClothingSimulationInteractor`·`UChaosClothingSimulationInteractor`·`UChaosClothingInteractor`)
 
-- 컴포넌트 단위 `ClothInteractor`: `PhysicsAssetUpdated`, `ClothConfigUpdated`, `SetAnimDriveSpringStiffness`, `EnableGravityOverride(vector)`·`DisableGravityOverride`, `SetNumIterations`·`SetMaxNumIterations`·`SetNumSubsteps`, 통계 읽기(천 수·고정·동적 입자 수·반복·substep·시뮬레이션 시간 ms).
+- 컴포넌트 단위 `ClothInteractor`: `PhysicsAssetUpdated`, `ClothConfigUpdated`, `SetAnimDriveSpringStiffness`, `EnableGravityOverride(vector)`·`DisableGravityOverride`, `SetNumIterations`·`SetMaxNumIterations`·`SetNumSubsteps`, 통계 읽기(천 수·고정·동적 입자 수·반복·substep·시뮬레이션 시간 ms). 고정·동적 입자 수는 solver의 활성 LOD 역질량에서 센다(9.2.1절 — 쿠킹 `fixedVertexCount`와 문턱이 다르다).
 - 천 단위(`GetClothingInteractor(name)`): `SetMaterialLinear`·`SetMaterial`·`SetMaterialBuckling`·`SetLongRangeAttachmentLinear`·`SetLongRangeAttachment`·`SetCollision`·`SetBackstop`·`SetDamping`·`SetAerodynamics`·`SetWind`·`SetPressure`·`SetGravity`·`SetAnimDriveLinear`·`SetAnimDrive`·`SetVelocityScale`·`SetVelocityClamps`·`ResetAndTeleport`(UE `ChaosClothingSimulationInteractor.h` 함수 목록, 기본 인자 UE 그대로).
 - 값은 게임 스레드에서 쌓고 문맥 채우기 때 넘긴다(UE `SyncClothingInteractor`). 작업 중인 solver를 직접 만지지 않는다.
 - 이름 없는 찾기(`NAME_None`)는 첫 천이고, 천이 둘 이상인데 이름이 없으면 Warning(UE와 같은 문구 뜻).
