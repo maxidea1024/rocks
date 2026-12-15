@@ -2,7 +2,7 @@
 #include <Base/Compiler.h>
 #include <Base/Guid.h>
 #include <Core/Math/MathUtility.h>
-#include <Terrain/EditLayers/TerrainEditLayer.h>
+#include <Terrain/EditLayers/TerrainEditLayer.generated.h>
 
 namespace rocks {
 
@@ -14,6 +14,29 @@ constexpr float TerrainAlphaMinimum = 0.0f;
 constexpr float TerrainAlphaMaximum = 1.0f;
 
 #if ROCKS_WITH_EDITOR_DATA
+// 잠금 hook이 따로 보는 필드 id다(처음 부를 때 생성 스키마에서 한 번 만든다).
+struct TerrainEditLayerLockFields {
+    Guid locked{};
+    Guid heightAlpha{};
+    Guid weightAlpha{};
+};
+
+TerrainEditLayerLockFields TerrainEditLayerMakeLockFields() noexcept {
+    TerrainEditLayerLockFields fields;
+    for (const FieldSchema& schema : GeneratedType<TerrainEditLayer>::Schema().fields) {
+        const StringView name(schema.name.Data(), schema.name.Size());
+        if (name == StringView("locked")) {
+            fields.locked = schema.id;
+        } else if (name == StringView("heightAlpha")) {
+            fields.heightAlpha = schema.id;
+        } else if (name == StringView("weightAlpha")) {
+            fields.weightAlpha = schema.id;
+        }
+    }
+
+    return fields;
+}
+
 // UE GetAlphaForTargetTypeRef의 기본값(LandscapeEditLayer.cpp:48–66)과 spline 재정의 값이다.
 constexpr float TerrainUnsupportedAlpha = 1.0f;
 
@@ -57,6 +80,32 @@ float TerrainEditLayer::AlphaForTargetType(TerrainToolTargetType type) const noe
     }
 
     return TerrainUnsupportedAlpha;
+}
+
+bool TerrainEditLayer::CanEdit(const EditQuery& query) const noexcept {
+    if (query.origin != EditOrigin::User && query.origin != EditOrigin::Tool) {
+        return true;
+    }
+
+    static const TerrainEditLayerLockFields fields = TerrainEditLayerMakeLockFields();
+    // 잠금 표지는 늘 바꿀 수 있다(UE bLocked).
+    if (query.memberField == fields.locked) {
+        return true;
+    }
+
+    if (locked) {
+        return false;
+    }
+
+    if (query.memberField == fields.heightAlpha) {
+        return SupportsAlphaForTargetType(TerrainToolTargetType::Heightmap);
+    }
+
+    if (query.memberField == fields.weightAlpha) {
+        return SupportsAlphaForTargetType(TerrainToolTargetType::Weightmap);
+    }
+
+    return true;
 }
 
 Result<void> TerrainEditLayer::Validate() const noexcept {

@@ -5,6 +5,7 @@
 #include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/Memory.h>
+#include <Terrain/EditLayers/TerrainEditLayer.generated.h>
 #include <Terrain/EditLayers/TerrainProceduralLayer.h>
 #include <Terrain/EditLayers/TerrainSplineLayer.h>
 #include <Terrain/EditLayers/TerrainStandardLayer.h>
@@ -226,6 +227,71 @@ TEST(Terrain_EditLayerValidateBounds) {
     CHECK(rejected());
     CHECK(layer.subtractiveLayers.TryPopBack());
     CHECK(layer.Validate());
+}
+#endif
+
+#if ROCKS_WITH_EDITOR_DATA
+namespace {
+
+// TerrainEditLayer 필드 id다(없으면 0 id — 시험이 null이 아님을 먼저 본다).
+Guid EditLayerFieldId(StringView name) noexcept {
+    for (const FieldSchema& schema : GeneratedType<TerrainEditLayer>::Schema().fields) {
+        if (StringView(schema.name.Data(), schema.name.Size()) == name) {
+            return schema.id;
+        }
+    }
+
+    return Guid{};
+}
+
+bool EditLayerCanEdit(const TerrainEditLayer& layer, Guid field, EditOrigin origin) noexcept {
+    return layer.CanEdit(EditQuery{field, PropertyPath{}, origin});
+}
+
+constexpr EditOrigin EditLayerSourcedOrigins[] = {EditOrigin::User, EditOrigin::Tool};
+constexpr EditOrigin EditLayerPassingOrigins[] = {EditOrigin::Propagation, EditOrigin::Undo};
+
+} // namespace
+
+// 잠금 hook(UE ULandscapeEditLayerBase::CanEditChange): locked는 늘 열림, 잠긴 layer의 다른 필드는
+// User·Tool에 닫힘, alpha는 그 대상 종류를 지원할 때만(spline은 닫힘). 복사·undo 출처는 늘 열림.
+TEST(Terrain_EditLayerCanEditMatchesUe) {
+    SystemAllocator allocator;
+    const Guid lockedField = EditLayerFieldId("locked");
+    const Guid visibleField = EditLayerFieldId("visible");
+    const Guid heightAlphaField = EditLayerFieldId("heightAlpha");
+    const Guid weightAlphaField = EditLayerFieldId("weightAlpha");
+    REQUIRE(lockedField != Guid{} && visibleField != Guid{});
+    REQUIRE(heightAlphaField != Guid{} && weightAlphaField != Guid{});
+    const Guid everyField[] = {lockedField, visibleField, heightAlphaField, weightAlphaField};
+
+    TerrainStandardLayer standard(allocator);
+    for (const EditOrigin origin : EditLayerSourcedOrigins) {
+        for (const Guid field : everyField) {
+            CHECK(EditLayerCanEdit(standard, field, origin));
+        }
+    }
+
+    standard.locked = true;
+    for (const EditOrigin origin : EditLayerSourcedOrigins) {
+        CHECK(EditLayerCanEdit(standard, lockedField, origin));
+        CHECK(!EditLayerCanEdit(standard, visibleField, origin));
+        CHECK(!EditLayerCanEdit(standard, heightAlphaField, origin));
+        CHECK(!EditLayerCanEdit(standard, weightAlphaField, origin));
+    }
+
+    for (const EditOrigin origin : EditLayerPassingOrigins) {
+        for (const Guid field : everyField) {
+            CHECK(EditLayerCanEdit(standard, field, origin));
+        }
+    }
+
+    TerrainSplineLayer spline(allocator);
+    for (const EditOrigin origin : EditLayerSourcedOrigins) {
+        CHECK(EditLayerCanEdit(spline, visibleField, origin));
+        CHECK(!EditLayerCanEdit(spline, heightAlphaField, origin));
+        CHECK(!EditLayerCanEdit(spline, weightAlphaField, origin));
+    }
 }
 #endif
 

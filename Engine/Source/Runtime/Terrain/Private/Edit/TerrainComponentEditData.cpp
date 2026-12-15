@@ -190,6 +190,57 @@ TerrainComponentEditData::FindLayer(const Guid& layerGuid) const noexcept {
     return nullptr;
 }
 
+Result<usize> TerrainComponentEditData::FindLayerIndex(const Guid& layerGuid) const noexcept {
+    for (usize index = 0; index < layers.Size(); ++index) {
+        if (layers[index].layerGuid == layerGuid) {
+            return Result<usize>::Success(index);
+        }
+    }
+
+    return Result<usize>::Failure(ErrorCode::NotFound);
+}
+
+Result<TerrainEditLayerData>
+TerrainComponentEditData::TryRemoveLayer(const Guid& layerGuid) noexcept {
+    auto index = FindLayerIndex(layerGuid);
+    if (!index) {
+        return Result<TerrainEditLayerData>::Failure(index.Error());
+    }
+
+    TerrainEditLayerData removed = Move(layers[index.Value()]);
+    if (auto erased = layers.TryRemoveAt(index.Value()); !erased) {
+        layers[index.Value()] = Move(removed);
+        return Result<TerrainEditLayerData>::Failure(erased.Error());
+    }
+
+    return Result<TerrainEditLayerData>::Success(Move(removed));
+}
+
+Result<TerrainEditLayerData*>
+TerrainComponentEditData::TryInsertLayer(usize position, TerrainEditLayerData&& layer) noexcept {
+    const usize vertexCount = VertexCount();
+    if (position > layers.Size() || layer.layerGuid == Guid{} ||
+        !TerrainSizing::IsValidComponentSizeQuads(componentSizeQuads) ||
+        !IsComponentPlaneSize(layer.heights.Size(), vertexCount, false) ||
+        !IsComponentPlaneSize(layer.heightAlpha.Size(), vertexCount, true)) {
+        return Result<TerrainEditLayerData*>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto weights = ValidateLayerWeights(layer, vertexCount); !weights) {
+        return Result<TerrainEditLayerData*>::Failure(weights.Error());
+    }
+
+    if (FindLayer(layer.layerGuid) != nullptr) {
+        return Result<TerrainEditLayerData*>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    if (auto inserted = layers.TryInsert(Move(layer), position); !inserted) {
+        return Result<TerrainEditLayerData*>::Failure(inserted.Error());
+    }
+
+    return Result<TerrainEditLayerData*>::Success(&layers[position]);
+}
+
 Result<void> TerrainComponentEditData::Validate() const noexcept {
     if (!TerrainSizing::IsValidComponentSizeQuads(componentSizeQuads)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);

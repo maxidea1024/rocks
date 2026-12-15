@@ -13,6 +13,9 @@
 #include <Terrain/EditLayers/TerrainHeightBlendMode.h>
 #include <Terrain/EditLayers/TerrainToolTargetType.h>
 #include <Terrain/Layers/TerrainLayerInfo.h>
+#if ROCKS_WITH_EDITOR_DATA
+#include <Object/EditChange.h>
+#endif
 
 namespace rocks {
 
@@ -127,6 +130,15 @@ public:
     // 전의 layer도 값 검사를 받는다). 객체를 바꾸지 않는다. 오류: 어기면 InvalidArgument.
     // 예: if (auto valid = layer.Validate(); !valid) { /* Inspector에 범위 밖 표시 */ }
     Result<void> Validate() const noexcept;
+
+    // 편집 가능 판정 hook이다(Docs/Design/Terrain 5.5절 TN2d2 — UE
+    // ULandscapeEditLayerBase::CanEditChange, LandscapeEditLayer.cpp:295).
+    // 출처가 User·Tool인 편집만 본다(복사·undo는 참 — region 잠금과 같은 Rocks 규칙): locked는 늘
+    // 참, 잠긴 layer의 다른 필드는 거짓, heightAlpha·weightAlpha는 그 대상 종류의 alpha를
+    // 지원할 때만 참이다. 편집 진입점(EditObjects·EditField·InteractiveEdit)과 CanEditTargets가
+    // 부른다. 예:
+    //   bool editable = layer.CanEdit(EditQuery{visibleField, path, EditOrigin::User});
+    bool CanEdit(const EditQuery& query) const noexcept;
 #endif
 };
 

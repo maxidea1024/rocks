@@ -18,6 +18,11 @@ public:
         (void)change;
         return Result<void>::Success();
     }
+
+    Result<void> RecordLayerEntry(const TerrainLayerEntryRecord& entry) noexcept override {
+        (void)entry;
+        return Result<void>::Success();
+    }
 };
 
 } // namespace rocks
