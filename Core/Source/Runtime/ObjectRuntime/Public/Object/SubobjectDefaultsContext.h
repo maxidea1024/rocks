@@ -77,13 +77,46 @@ public:
         }
 
         Owner& owner = static_cast<Owner&>(owner_);
-        Object* subobject = Find(&(owner.*field));
-        if (subobject == nullptr) {
+        const usize index = FindIndex(&(owner.*field));
+        if (index == NoIndex || subobjects_[index] == nullptr) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        // 표의 생성 타입은 필드의 T 그 자체다(MetaCompiler RMC3002 — Docs/Design/Prefab 10.2절).
-        return fn(static_cast<T&>(*subobject));
+        // 표의 생성 타입은 필드의 T 또는 그 파생이다(상속 항목의 SubobjectClass 교체 — MetaCompiler
+        // RMC3002·등록 검사, Docs/Design/Prefab 10.2·16.40절).
+        return fn(static_cast<T&>(*subobjects_[index]));
+    }
+
+    // With와 같되 subobject를 필드 T의 파생 U로 넘긴다(상속 subobject를 SubobjectClass로 바꾼
+    // 클래스가 교체 형의 필드에 기본값을 준다 — UE SetDefaultSubobjectClass 뒤 생성자 설정 대응,
+    // Docs/Design/Prefab 16.40절).
+    //
+    // 오류: 소유 객체가 Owner가 아님, field가 선언 subobject 필드가 아님, 실제 생성 형(펼친 표 항목
+    // 형)이 U의 파생이 아님(예: 교체하지 않은 클래스) — InvalidArgument(fn을 부르지 않는다).
+    //
+    // 사용 예:
+    //   return context.With<CrowdFollowingComponent>(
+    //       &CrowdAiController::pathFollowing, [](CrowdFollowingComponent& crowd) noexcept {
+    //           crowd.SetCrowdSeparation(true, false);
+    //           return Result<void>::Success();
+    //       });
+    template <class U, class Owner, class T, class F>
+    Result<void> With(ObjectRef<T> Owner::* field, F&& fn) noexcept {
+        static_assert(IsBaseOfV<Object, Owner> && IsBaseOfV<Object, T> && IsBaseOfV<T, U>,
+                      "SubobjectDefaultsContext::With<U> takes an ObjectRef<T> member and a U "
+                      "derived from T");
+        if (!ownerType_.IsNativeA(NativeTypeKey<Owner>())) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        Owner& owner = static_cast<Owner&>(owner_);
+        const usize index = FindIndex(&(owner.*field));
+        if (index == NoIndex || subobjects_[index] == nullptr ||
+            !ownerType_.SubobjectIsNativeA(index, NativeTypeKey<U>())) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        return fn(static_cast<U&>(*subobjects_[index]));
     }
 
     // IndexOf가 찾지 못했다는 표지다.
@@ -129,8 +162,8 @@ public:
     }
 
 private:
-    // field(소유 필드 주소)에 맞는 표 항목의 subobject다. 없으면 nullptr.
-    Object* Find(const void* field) const noexcept;
+    // field(소유 필드 주소)에 맞는 펼친 표 항목 번호다(subobject 객체가 있는 범위). 없으면 NoIndex.
+    usize FindIndex(const void* field) const noexcept;
 
     Object& owner_;
     const TypeLease& ownerType_;

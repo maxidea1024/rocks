@@ -170,15 +170,15 @@ const TypeLease* SubobjectDefaultsContext::SubobjectType(usize index) const noex
                                                                      : nullptr;
 }
 
-Object* SubobjectDefaultsContext::Find(const void* field) const noexcept {
+usize SubobjectDefaultsContext::FindIndex(const void* field) const noexcept {
     const Span<const RuntimeSubobjectOps> entries = ownerType_.Ops().subobjects;
     for (usize index = 0; index < entries.Size() && index < subobjects_.Size(); ++index) {
         if (SubobjectFieldAddress(ownerType_, entries[index], owner_) == field) {
-            return subobjects_[index];
+            return index;
         }
     }
 
-    return nullptr;
+    return NoIndex;
 }
 
 Result<usize> ConstructionContext::CreateDeclaredSubobjects(ObjectHandle owner,

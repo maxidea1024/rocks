@@ -912,4 +912,28 @@ bool TypeLease::IsNativeA(const void* nativeType) const noexcept {
     return false;
 }
 
+bool TypeLease::SubobjectIsNativeA(usize index, const void* nativeType) const noexcept {
+    if (!record_) {
+        platform::Fatal("TypeLease::SubobjectIsNativeA called on empty lease");
+    }
+
+    const auto* owner = static_cast<const TypeRegistry::Record*>(record_);
+    if (index >= owner->schema.subobjects.Size() || owner->subobjectTypes == nullptr) {
+        return false;
+    }
+
+    if (nativeType == nullptr) {
+        return true;
+    }
+
+    for (const TypeRegistry::Record* record = owner->subobjectTypes[index]; record;
+         record = record->base) {
+        if (record->ops.nativeType == nativeType) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace rocks

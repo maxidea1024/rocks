@@ -1522,11 +1522,13 @@ internal static partial class SchemaValidator
                     "Use the supported Clang/toolchain or header front end; every SubobjectClass entry must be resolved before validation.").At(model.Site);
             }
 
-            // 리플렉션되지 않은 교체 형은 두 앞단이 같은 코드(RMC3002 — Clang 별칭 probe 실패와 같다)를 내도록 Resolve(RMC2003) 전에 거부한다.
+            // 리플렉션되지 않은 교체 형과 리플렉션 struct·enum은 두 앞단이 같은 코드(RMC3002 — Clang 별칭 probe 실패와 같다)를 내도록
+            // Resolve(RMC2003) 전에 거부한다.
             foreach (string name in model.SubobjectClassResolved)
             {
                 string bare = name.StartsWith("::", StringComparison.Ordinal) ? name[2..] : name;
-                if (!classes.ContainsKey(bare) && !imported.ContainsKey(bare))
+                ClassModel? found = classes.TryGetValue(bare, out ClassModel? own) ? own : imported.GetValueOrDefault(bare);
+                if (found is null || found.IsStruct || found.IsEnum)
                 {
                     throw new MetadataException($"{model.Name}: SubobjectClass type '{name}' is not a reflected class in this module or its imported dependencies",
                         "RMC3002", "Name a reflected component class with its fully qualified spelling, e.g. SubobjectClass(body = \"::ns::DerivedComponent\").")

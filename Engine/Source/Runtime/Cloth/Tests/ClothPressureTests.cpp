@@ -332,7 +332,8 @@ TEST(ClothPressure_MapValues) {
     const Vec3 atThreshold = PressureTestFlatForce(allocator, ClothWeightedValue{0.0f, 0.01f},
                                                    Span<const float>(flatOnes, 3), enabled);
     CHECK(enabled);
-    CHECK(atThreshold.z == 0.0f);
+    // 공기 항 +0에 압력 항 (0, 0, −0)을 더해 z는 +0이다(UE 식과 같은 합).
+    CHECK(PressureTestSameVec(atThreshold, Vec3(0.0f, 0.0f, 0.0f)));
     const float overHigh = 0.0100001f;
     const Vec3 overThreshold = PressureTestFlatForce(allocator, ClothWeightedValue{0.0f, overHigh},
                                                      Span<const float>(flatOnes, 3), enabled);
@@ -380,6 +381,21 @@ TEST(ClothPressure_ForceGolden) {
         // numpy float32 (-0x1.8d9e34p+2, -0x1.deee96p+1, -0x1.320be6p+4)다.
         CHECK(PressureTestSameVec(direct.lod.pressure.forces[0],
                                   PressureTestBits(0xc0c6cf1au, 0xc06f774bu, 0xc19905f3u)));
+    }
+
+    // 정규화는 N / 넓이 성분 나눗셈이다. C = (-5, 3, 2.75)면 역수 곱(…94·…1b·…6f)과 갈린다.
+    {
+        const Vec3 divided[] = {skew[0], skew[1], Vec3(-5.0f, 3.0f, 2.75f)};
+        PressureTestDirect direct(allocator);
+        REQUIRE(direct.Init(Span<const Vec3>(divided, 3), Span<const Vec3>(still, 3),
+                            Span<const float>(inverseMasses, 3),
+                            Span<const uint32>(PressureTestFlatIndices, 3), 0));
+        ClothSimMesh mesh(allocator);
+        REQUIRE(cloth_solver::BuildLodPressure(direct.lod, mesh));
+        REQUIRE(cloth_solver::UpdatePressureAccelerations(
+            direct.state, direct.lod, ClothWeightedValue{37.3f, 37.3f}, Vec3(0.0f, 0.0f, 0.0f)));
+        CHECK(PressureTestSameVec(direct.lod.pressure.forces[0],
+                                  PressureTestBits(0xc0668395u, 0xc0a77a1cu, 0xc1821570u)));
     }
 
     // SafeNormalize 경계: 평면 삼각형 (0,0,0)·(1,0,0)·(0,b,0)의 |N|² = b²다. b = 0.01f면 b² =
