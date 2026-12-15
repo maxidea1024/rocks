@@ -96,13 +96,16 @@ struct TextFindingInspection {
 // 안다). findingErrors는 Error 발견 수다.
 struct TextCatalogInspection {
     TextCatalogInspection() noexcept
-        : files(TextAllocator()), sources(TextAllocator()), arguments(TextAllocator()),
-          rejectedSources(TextAllocator()), entries(TextAllocator()), findings(TextAllocator()),
-          diagnostics(TextAllocator()), storage(TextAllocator()) {
+        : files(TextAllocator()), rejectedFiles(TextAllocator()), sources(TextAllocator()),
+          arguments(TextAllocator()), rejectedSources(TextAllocator()), entries(TextAllocator()),
+          findings(TextAllocator()), diagnostics(TextAllocator()), storage(TextAllocator()) {
     }
 
     // 읽은 파일 경로다(원문 언어 파일 → 언어 파일, 읽은 순 — 거부한 파일 포함).
     Array<String> files;
+    // 통째로 거부한 파일(크기·문법·머리)의 files 색인이다(읽은 순). 그 파일의 항목은 entries·
+    // sources에 없다. 진단 수 한도(omittedDiagnostics)와 상관없이 모두 담는다.
+    Array<usize> rejectedFiles;
     // 합친 원문 항목이다(키 byte 순, 키마다 하나 — 필드 검사에서 거부한 원문 항목은 없다).
     Array<TextSourceInspection> sources;
     // 원문 항목의 args 선언이다(원문 순, 원문 안은 적힌 순 — TextSourceInspection이 구간을 가진다).

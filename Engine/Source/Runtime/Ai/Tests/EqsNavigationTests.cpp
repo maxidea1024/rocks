@@ -21,9 +21,12 @@
 #include <Ai/Eqs/Generators/EnvQueryGeneratorSimpleGrid.h>
 #include <AiTestFixtures/TestEqsContext.generated.h>
 #include <AiTestFixtures/TestEqsContext.h>
+#include <AiTestFixtures/TestEqsUnregisteredContext.generated.h>
+#include <AiTestFixtures/TestEqsUnregisteredContext.h>
 #include <Navigation/NavMeshBoundsVolume.generated.h>
 #include <Navigation/NavMeshBoundsVolume.h>
 #include <Navigation/NavigationWorldSubsystem.h>
+#include <Physics/PhysicsWorldSubsystem.h>
 #include <TestSupport/Test.h>
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/BoxComponent.h>
@@ -120,7 +123,8 @@ bool AddSlab(World& world, double x, double y, double halfX, double halfY, doubl
 struct Scene {
     explicit Scene(bool buildNavMesh = true,
                    WorldSubsystemType navigation = NavigationWorldSubsystem::Type()) noexcept
-        : navigationType(navigation), world(Span<const WorldSubsystemType>(&navigationType, 1)) {
+        : extras{navigation, PhysicsWorldSubsystem::Type()},
+          world(Span<const WorldSubsystemType>(extras, 2)) {
         ResetClock(0.0);
         ready = contexts.registered && world.Start().IsOk() && (!buildNavMesh || Build());
         if (ready) {
@@ -139,11 +143,23 @@ struct Scene {
         const double islandHalf = (IslandMaxX - IslandMinX) * 0.5;
         auto volume = current.SpawnActor<NavMeshBoundsVolume>(
             SpawnParams::At(Transform(Quatd::Identity(), VolumeCenter, VolumeScale)));
-        return AddSlab(current, 0.0, 0.0, FloorHalf, FloorHalf) &&
+        if (!volume) {
+            return false;
+        }
+
+        // 시험 World의 profile 표가 비어 NoCollision profile이 풀리지 않으므로 bounds 상자 충돌을
+        // 직접 끈다(물리 trace가 bounds 상자에 막히지 않게).
+        auto root = current.With<Actor>(
+            volume.Value(), [](Actor& actor) noexcept { return actor.RootComponent(); });
+        auto quiet = current.With<BoxComponent>(
+            root ? root.Value() : ObjectHandle(), [](BoxComponent& box) noexcept {
+                return box.SetCollisionEnabled(CollisionEnabled::NoCollision);
+            });
+        return quiet && AddSlab(current, 0.0, 0.0, FloorHalf, FloorHalf) &&
                AddSlab(current, islandCenter, 0.0, islandHalf, IslandHalfY) &&
                AddSlab(current, 0.0, ObstacleY, ObstacleHalf, ObstacleHalf, ObstacleHalfZ,
                        2.0 * ObstacleHalfZ) &&
-               volume && navigation->Rebuild().IsOk();
+               navigation->Rebuild().IsOk();
     }
 
     template <class T, class Setup>
@@ -173,6 +189,24 @@ struct Scene {
                      : SharedPtr<EnvQueryResult>();
     }
 
+    // 만든 차례(dataOffset)의 item 위치다.
+    Array<Vec3d> Generated(const EnvQueryResult& result) noexcept {
+        Array<usize> order(world.allocator);
+        for (usize index = 0; index < result.items.Size(); ++index) {
+            (void)order.TryPushBack(index);
+        }
+
+        order.Sort([&](usize a, usize b) noexcept {
+            return result.items[a].dataOffset < result.items[b].dataOffset;
+        });
+        Array<Vec3d> out(world.allocator);
+        for (const usize index : order) {
+            (void)out.TryPushBack(result.ItemAsLocation(world.Current(), index));
+        }
+
+        return out;
+    }
+
     Array<Vec3d> Locations(const EnvQueryResult& result) noexcept {
         Array<Vec3d> out(world.allocator);
         for (usize index = 0; index < result.items.Size(); ++index) {
@@ -186,7 +220,7 @@ struct Scene {
     LogInstallScope installed{logs.logs};
     NavigationContextRegistration contexts;
     EqsScene scene;
-    WorldSubsystemType navigationType;
+    WorldSubsystemType extras[2];
     EqsWorld world;
     ObjectHandle owner;
     ObjectHandle option;
@@ -316,6 +350,31 @@ public:
 private:
     Allocator& allocator_;
 };
+
+// 물리로 막는 정적 상자다(Visibility·WorldStatic Block).
+bool AddWall(World& world, const Vec3d& center, const Vec3d& half) noexcept {
+    auto wall = world.SpawnActorDeferred<Actor>();
+    if (!wall) {
+        return false;
+    }
+
+    auto box = world.AddComponent<BoxComponent>(wall.Value());
+    if (!box) {
+        return false;
+    }
+
+    auto placed = world.With<BoxComponent>(box.Value(), [&](BoxComponent& value) noexcept {
+        value.SetMobility(ComponentMobility::Static);
+        (void)value.SetCollisionResponseToChannel(CollisionChannel::Visibility,
+                                                  CollisionResponse::Block);
+        return value.SetBoxExtent(half).IsOk() && value.SetRelativeLocation(center).IsOk();
+    });
+    auto rooted = world.With<Actor>(wall.Value(), [&](Actor& actor) noexcept {
+        return actor.SetRootComponent(box.Value()).IsOk();
+    });
+    return placed && placed.Value() && rooted && rooted.Value() &&
+           world.FinishSpawning(wall.Value());
+}
 
 bool Has(const Array<Vec3d>& points, double x, double y) noexcept {
     for (const Vec3d& point : points) {
@@ -689,15 +748,130 @@ TEST(Eqs_PathfindingValuesMatchNavigation) {
             for (usize index = 0; index < result->items.Size(); ++index) {
                 const Vec3d item = result->ItemAsLocation(s.world.Current(), index);
                 const double want = expected(item, mode, batch != 0);
+                const double got = static_cast<double>(instance.ItemTestResult(index, 0));
                 if (want >= static_cast<double>(EnvQueryBigNumber)) {
+                    // 닿지 않는 item은 강제 Failed의 건너뛴 값이다(skipUnreachable).
+                    CHECK(got == static_cast<double>(EnvQuerySkippedItemValue));
                     continue;
                 }
 
-                const double got = static_cast<double>(instance.ItemTestResult(index, 0));
                 CHECK(math::Abs(got - want) <= math::Max(1.0e-3, want * 1.0e-5));
             }
         }
     }
+}
+
+// 두 점 context다: 바닥 A (−500, −500)과 섬 B (1900, 0).
+class TwoIslandsContextRuntime final : public EnvQueryRuntimeContext {
+public:
+    void ProvideContext(EnvQueryInstance& query, EnvQueryContextData& out) const noexcept override {
+        (void)query;
+        const Vec3d centers[] = {Vec3d(-500.0, -500.0, 0.0), Vec3d(1900.0, 0.0, 0.0)};
+        (void)EnvQueryItemTypePoint::SetContextHelper(out, Span<const Vec3d>(centers, 2));
+    }
+};
+
+Result<UniquePtr<EnvQueryRuntimeContext>> MakeTwoIslandsContext(Allocator& allocator) noexcept {
+    auto made = UniquePtr<TwoIslandsContextRuntime>::TryMake(allocator);
+    if (!made) {
+        return Result<UniquePtr<EnvQueryRuntimeContext>>::Failure(made.Error());
+    }
+
+    return Result<UniquePtr<EnvQueryRuntimeContext>>::Success(
+        UniquePtr<EnvQueryRuntimeContext>(Move(made.Value())));
+}
+
+TEST(Eqs_PathingGridTwoContexts) {
+    Scene s;
+    REQUIRE(s.ready);
+    const TypeId islands = GeneratedType<ai_fixture::TestEqsUnregisteredContext>::Id();
+    REQUIRE(RegisterEnvQueryContext(islands, &MakeTwoIslandsContext));
+
+    // 한 context(querier (−500, −500))면 그 둘레 점이 남는다.
+    auto single = s.Run(s.Query<EnvQueryGeneratorPathingGrid>(90, [](auto& data) {
+        data.gridSize.defaultValue = 200.0f;
+        data.spaceBetween.defaultValue = 200.0f;
+    }));
+    // 두 context면 context마다 닿지 않는 점을 빼므로(교집합 — UE) 두 섬 어느 점도 남지 않는다.
+    auto both = s.Run(s.Query<EnvQueryGeneratorPathingGrid>(91, [&](auto& data) {
+        data.gridSize.defaultValue = 200.0f;
+        data.spaceBetween.defaultValue = 200.0f;
+        data.generateAround = islands;
+    }));
+    (void)UnregisterEnvQueryContext(islands);
+    REQUIRE(single);
+    REQUIRE(both);
+    CHECK(single->items.Size() > 0u);
+    CHECK(both->items.Size() == 0u);
+}
+
+TEST(Eqs_ProjectTestTimeSliced) {
+    Scene s;
+    REQUIRE(s.ready);
+    // item 0은 바닥 위(투영됨), item 1은 바닥 밖이다. 단계마다 item 하나만 보도록 시계를 맞춘다:
+    // 한 번 읽을 때 1초, 단계 시간 1.5초.
+    const Vec3d points[] = {Vec3d(200.0, -200.0, 50.0), Vec3d(5000.0, 0.0, 0.0)};
+    const ObjectHandle query = s.PointsQuery(92, Span<const Vec3d>(points, 2));
+    REQUIRE(AddTestNode<EnvQueryTestProject>(s.scene, query, s.option) != nullptr);
+    auto built = s.scene.BuildQuery(query);
+    REQUIRE(built);
+    EnvQueryManager& manager = s.world.Manager();
+    EnvQueryManagerConfig config = manager.Config();
+    config.maxAllowedTestingTime = 1.5;
+    manager.Configure(config);
+    SharedPtr<EnvQueryResult> finished;
+    EnvQueryRequest request(s.world.allocator, built.Value(), s.owner);
+    ResetClock(1.0);
+    (void)manager.RunQuery(
+        request, EnvQueryRunMode::AllMatching,
+        EnvQueryFinishedDelegate::CreateLambda(
+            [&finished](const SharedPtr<EnvQueryResult>& result) noexcept { finished = result; }));
+    for (int32 tick = 0; tick < 16 && !finished; ++tick) {
+        manager.Tick();
+    }
+
+    ResetClock(0.0);
+    // 둘째 단계의 item 1은 자기 투영 결과(실패)로 빠진다(UE는 항목 0의 결과를 써 남긴다).
+    REQUIRE(finished);
+    REQUIRE(finished->items.Size() == 1u);
+    const Vec3d kept = finished->ItemAsLocation(s.world.Current(), 0);
+    CHECK(math::Abs(kept.x - 200.0) < 1.0 && math::Abs(kept.z) < HeightSlack);
+}
+
+TEST(Eqs_OnCircleOverLedges) {
+    Scene s;
+    REQUIRE(s.ready);
+    World& world = s.world.Current();
+    // 바닥 A 북쪽 끝(y 990–1000)에 물리 벽을 둔다(navmesh는 벽 앞에서 끝난다).
+    REQUIRE(AddWall(world, Vec3d(600.0, 995.0, 100.0), Vec3d(300.0, 5.0, 100.0)));
+    NavigationWorldSubsystem* navigation = world.GetSubsystem<NavigationWorldSubsystem>();
+    REQUIRE(navigation != nullptr);
+    REQUIRE(navigation->Rebuild());
+    for (int frame = 0; frame < 3; ++frame) {
+        CHECK(s.world.engine->RunFrame());
+    }
+
+    // 중심 (600, 0, 50), 반지름 1000 네 점: (−400, 0)은 nav로 통과, (1600, 0)·(600, −1000)은 바닥
+    // 끝에서 막혔지만 물리로 열려 끝점(높이는 막힌 자리 높이), (600, 1000)은 벽 앞에 선다.
+    s.owner = s.world.ActorAt(Vec3d(600.0, 0.0, 50.0));
+    auto ledges = s.Run(s.Query<EnvQueryGeneratorOnCircle>(100, [](auto& data) {
+        data.circleRadius.defaultValue = 1000.0f;
+        data.pointOnCircleSpacingMethod = EnvQueryPointSpacingMethod::ByNumberOfPoints;
+        data.numberOfPoints.defaultValue = 4;
+        data.traceData.traceMode = EnvQueryTrace::NavigationOverLedges;
+        data.projectionData.traceMode = EnvQueryTrace::None;
+    }));
+    REQUIRE(ledges);
+    Array<Vec3d> points = s.Generated(*ledges);
+    REQUIRE(points.Size() == 4u);
+    // 원 차례는 (−400, 0)·(600, −1000)·(1600, 0)·(600, 1000)이다. nav 통과 점이 먼저, 그다음 후보
+    // 차례다(UE).
+    CHECK(math::Abs(points[0].x + 400.0) < 1.0 && math::Abs(points[0].y) < 1.0);
+    CHECK(math::Abs(points[1].x - 600.0) < 1.0 && math::Abs(points[1].y + 1000.0) < 1.0);
+    CHECK(math::Abs(points[2].x - 1600.0) < 1.0 && math::Abs(points[2].y) < 1.0);
+    CHECK(math::Abs(points[3].x - 600.0) < 1.0 && math::Abs(points[3].y - 990.0) < 1.0);
+    // 물리로 열린 점의 높이는 nav가 막힌 자리 높이(중심 높이 50)다.
+    CHECK(math::Abs(points[2].z - 50.0) < 1.0);
 }
 
 } // namespace rocks::eqs_test::navigation_file

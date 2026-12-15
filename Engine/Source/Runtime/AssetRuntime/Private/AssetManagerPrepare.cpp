@@ -1,5 +1,7 @@
 #include "AssetManagerInternal.h"
 
+#include <AssetRuntime/AssetPrepareService.h>
+
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 
@@ -222,3 +224,6 @@ AssetId AssetManager::Impl::FindEntryByPathKey(StringView path) const noexcept {
 }
 
 } // namespace rocks
+
+// 준비자 서비스 키다(AS 22.4.1 AS5e2 — 셸이 올리고 EngineAssets가 찾는다).
+ROCKS_DEFINE_HOST_SERVICE(rocks::AssetPrepareService)

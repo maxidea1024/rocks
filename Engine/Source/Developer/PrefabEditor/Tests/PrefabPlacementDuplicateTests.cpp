@@ -613,7 +613,8 @@ TEST(PrefabPlacement_GroupDuplicateFollowsPrefabCopy) {
         REQUIRE(logged.started);
         auto refused =
             CopyPlacedInGroup(scene, group, table, LevelId, EmptySlotCopyId, EmptySlotCopyPath);
-        CHECK(!refused);
+        REQUIRE(!refused);
+        CHECK(refused.Error() == ErrorCode::NotFound);
         CHECK(logged.Count() == 1);
     }
 

@@ -15,6 +15,11 @@
 // 게임이 소유하는 AssetManager 하나를 만들고, 매 프레임 World Tick 전에 Pump하며, 프레임 끝에 에셋
 // 객체 Registry GC를 한 조각 진행하고, 엔진 종료 순서 안에서 끝낸다. 설정은 `asset.*` CVar다.
 //
+// 원천 모드(22.4.1 AS5e2): 호스트가 모듈 로더 서비스로 AssetPrepareService(에디터 원천)를 올렸고
+// `asset.editor_source`가 참이면 쿠킹 매니페스트를 읽지 않고 그 서비스의 매니페스트 머리·쿠킹
+// 루트·준비자로 AssetManager를 만든다(요청한 에디터 패키지를 그때 쿠킹해 읽는다). 서비스는 이
+// Engine을 끝내고 파괴한 뒤 내린다(실패한 Initialize·Deinitialize 없는 파괴도 준비자를 놓는다).
+//
 // 사용 예(게임 실행 파일):
 //   const EngineSubsystemType subsystems[] = {EngineAssetsSubsystemType()};
 //   EngineConfig config;
@@ -34,6 +39,9 @@ namespace rocks {
 namespace config {
 class ConfigContext;
 } // namespace config
+
+class AssetPrepareService;
+class StringBuilderBase;
 
 // `asset.*` CVar를 등록한다(모듈 RegisterSettings가 부르고, 호스트 없이 설정 문맥을 만드는 시험도
 // 부른다). 오류는 ConfigContext::Register와 같다.
@@ -76,6 +84,8 @@ struct EngineAssetsStats {
     // 서명 봉투로 시작했는지와 그 contentVersion이다(ContentSigning.ko.md 7절 4 — 초기화 뒤).
     bool contentSigned = false;
     uint64 contentVersion = 0;
+    // 에디터 원천 모드로 시작했는지다(22.4.1 AS5e2 — 초기화 뒤).
+    bool editorSource = false;
 };
 
 class ROCKS_ENGINEASSETS_API EngineAssetsSubsystem final : public EngineSubsystem {
@@ -118,10 +128,12 @@ public:
     // 11.8절 4의 순서로 만든다. 실패하면 만든 것을 역순으로 되돌리고 그 오류를 돌려준다(기록 한
     // 번). 매니페스트는 쿠킹 루트에 서명 봉투(CookedManifest.rsig)가 있으면 그것만 읽어 검증한다.
     // 없으면 Release 구성은 NotFound로 실패하고, 그 밖의 구성은 Warning 한 번 뒤
-    // CookedManifest.rman을 읽는다(ContentSigning.ko.md 7절 4). 오류: 엔진 설정 문맥 없음
-    // InvalidArgument, 봉투가 있는데 신뢰 정보 없음 InvalidArgument, 봉투 검증(ContentNotTrusted /
-    // AuthenticationFailed 등), 쿠킹 루트 결정·매니페스트 읽기(없으면 NotFound)·검증(CorruptPackage
-    // 진단)·IO context 시작·scheduler 시작·AssetManager 초기화(프로파일 다름 IncompatibleCook 등)의
+    // CookedManifest.rman을 읽는다(ContentSigning.ko.md 7절 4). 원천 모드는 매니페스트를 읽지 않고
+    // 서비스의 것을 빌리며 `asset.cooked_root`·`asset.runtime_profile`은 무시한다(설정돼 있으면
+    // Info 로그). 오류: 엔진 설정 문맥 없음 InvalidArgument, 봉투가 있는데 신뢰 정보 없음
+    // InvalidArgument, 봉투 검증(ContentNotTrusted / AuthenticationFailed 등), 쿠킹 루트 결정·
+    // 매니페스트 읽기(없으면 NotFound)·검증(CorruptPackage 진단)·IO context 시작·scheduler 시작·
+    // 준비자 만들기(서비스 CreatePreparer)·AssetManager 초기화(프로파일 다름 IncompatibleCook 등)의
     // 오류, 할당 실패.
     Result<void> Initialize(Engine& engine) noexcept override;
     // World Tick 전 Pump(11.8절 5).
@@ -147,10 +159,11 @@ public:
         return profile_.View();
     }
 
-    // 읽은(서명 확인을 마친) 쿠킹 매니페스트다. 초기화 뒤 Deinitialize까지 유효하다. 셰이더 쪽이
-    // backend 표·artifact 표(FindArtifact)를 여기서 읽는다(Docs/Design/AssetSystem 10.3절 8항).
+    // 읽은(서명 확인을 마친) 쿠킹 매니페스트다(원천 모드는 서비스의 매니페스트 머리 — 항목 없음).
+    // 초기화 뒤 Deinitialize까지 유효하다. 셰이더 쪽이 backend 표·artifact 표(FindArtifact)를
+    // 여기서 읽는다(Docs/Design/AssetSystem 10.3절 8항).
     const CookedManifest& Manifest() const noexcept {
-        return *manifest_;
+        return *manifestView_;
     }
 
     EngineAssetsStats Stats() const noexcept {
@@ -158,6 +171,13 @@ public:
     }
 
 private:
+    // Initialize의 두 갈래다: 쓸 매니페스트·쿠킹 루트·프로파일을 정한다(원천 모드는 서비스에서
+    // 빌리고, 매니페스트 모드는 설정으로 루트를 정해 봉투·rman을 읽는다). 실패하면 걸린 단계 이름을
+    // stage에 쓰고 오류를 돌려준다(Initialize가 기록하고 Teardown한다).
+    Result<void> InitializeEditorSource(AssetPrepareService& service,
+                                        StringBuilderBase& stage) noexcept;
+    Result<void> InitializeCookedManifest(AssetDiagnostic& diagnostic,
+                                          StringBuilderBase& stage) noexcept;
     // 만든 것을 역순으로 끝낸다(Deinitialize·초기화 실패·소멸).
     void Teardown() noexcept;
     void StepGarbageCollection() noexcept;
@@ -166,6 +186,13 @@ private:
     Allocator* allocator_ = nullptr;
     String cookedRoot_;
     String profile_;
+    // 원천 모드의 서비스와 그것이 준 준비자다(빌림 — Teardown이 AssetManager 뒤에 준비자를 놓는다).
+    // 서비스는 이 Subsystem의 Teardown(Deinitialize·초기화 실패·소멸) 뒤까지 살아야 한다 — 호스트가
+    // Engine을 끝내고 파괴한 뒤 서비스를 내린다.
+    AssetPrepareService* service_ = nullptr;
+    AssetPackagePreparer* preparer_ = nullptr;
+    // 쓰는 매니페스트다(매니페스트 모드는 manifest_, 원천 모드는 서비스 Manifest()).
+    const CookedManifest* manifestView_ = nullptr;
     // 생성 순서대로 선언한다(역순 소멸 — 11.8절 4).
     UniquePtr<CookedManifest> manifest_;
     platform::AsyncIoContext io_;

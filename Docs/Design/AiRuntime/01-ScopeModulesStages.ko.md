@@ -207,6 +207,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 - 개정 39(2026-12-15): AI6a 리뷰 반영 — 저장 id 결정적(객체 이름 hash), 알림 대상 차이 7, crowd hook bool·레벨 인스턴스 한계 차이 8, RequestMove 재진입 확인.
 - 개정 40(2026-12-15): AI6b 구현 반영(10.13절) — 관리자는 World 모듈 catalog Subsystem, CVar 영역 `ai`·World 범위, 넣은 차례 배열, 정리는 Subsystem Tick, `NavAvoidanceMask` Flags enum, 회피 속성은 CharacterMovementSettings.
 - 개정 41(2026-12-15): AI6b 리뷰 반영(10.14절) — 등록 표지·관리자 없음 Warning, 다시 등록 때 옛 자료 지움, Tick 꺼진 캐릭터 id 주의, 잘린 속도 golden.
+- 개정 53(2026-12-15): AI8b2 리뷰 반영(12.14절) — Volume bounds 경고·거리 −1, OverLedges·context Actor 무시·모양 크기·Overlap Any·Volume context·PathingGrid context 둘·Project 시간 조각 시험, 차이 11.
 - 개정 52(2026-12-15): AI8b2 구현 반영(12.13절) — 물리 도우미, Trace·Overlap·Volume 시험, PerceivedActors, World Volume 판정, 시험.
 - 개정 51(2026-12-15): AI8b1 리뷰 반영(12.12절) — navmesh 없는 World 건너뜀, 실패 원인 로그, 펼치지 않은 node 위치, 시험 보강.
 - 개정 50(2026-12-15): AI8b1 구현 반영(12.11절) — 파일 배치, 투영 복사, 값 종류 hook, item 대응, 거리 0, 시험.
