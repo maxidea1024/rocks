@@ -72,19 +72,26 @@ Result<void> RenderPixelScene(Allocator& allocator, UiRenderer& renderer, Vector
         return arranged;
     }
 
-    usize surfacePasses = 0;
-    if (auto captured =
-            RecordAndCapture(allocator, renderer, target.Value(), app, root.Value(), icons, font,
-                             scene.width, scene.height, 0, PixelCheckClear, rgba,
-                             scene.surfaces != PixelSceneSurfaces::Skip, &surfacePasses);
+    CaptureCounts counts;
+    if (auto captured = RecordAndCapture(allocator, renderer, target.Value(), app, root.Value(),
+                                         icons, font, scene.width, scene.height, 0, PixelCheckClear,
+                                         rgba, scene.surfaces != PixelSceneSurfaces::Skip, &counts);
         !captured) {
         return captured;
     }
 
     // 표면 경로 장면이 표면을 만들지 않으면 표면 없는 경로와 그림이 같아 조용히 통과하므로 막는다.
-    if (scene.surfaces == PixelSceneSurfaces::Require && surfacePasses == 0) {
+    if (scene.surfaces == PixelSceneSurfaces::Require && counts.surfacePasses == 0) {
         Log::Error(LogPixelCheck,
                    "{Scene} recorded no retained surface pass; the surface path was not taken",
+                   scene.name);
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 거리장 장면이 거리장으로 그리지 않으면(글리프가 모두 비트맵으로 대체되면) 막는다.
+    if (scene.font == PixelSceneFont::DistanceField && counts.distanceFieldCommands == 0) {
+        Log::Error(LogPixelCheck,
+                   "{Scene} drew no distance field glyph; the distance field path was not taken",
                    scene.name);
         return Result<void>::Failure(ErrorCode::NotFound);
     }
@@ -155,10 +162,10 @@ Result<void> WritePixelOutput(Allocator& allocator, const PixelScene& scene,
 }
 
 // 실패한 장면의 실제·차이 그림을 쓴다(쓰기 실패는 원인과 함께 Error로 남기고 판정은 바꾸지
-// 않는다). reference가 없으면 실제 그림만 쓴다.
+// 않는다). reference가 없으면 실제 그림만 쓴다. tolerance는 차이 그림의 다른 화소 기준이다.
 void WritePixelFailureImages(Allocator& allocator, const PixelScene& scene,
                              const PixelCheckOptions& options, Span<const uint8> actual,
-                             const raster::RasterImage* reference) noexcept {
+                             const raster::RasterImage* reference, uint8 tolerance) noexcept {
     if (auto written = WritePixelOutput(allocator, scene, options, "actual", actual); !written) {
         Log::Error(LogPixelCheck, "The actual image of {Scene} could not be written ({Error})",
                    scene.name, ErrorCodeName(written.Error()));
@@ -170,7 +177,7 @@ void WritePixelFailureImages(Allocator& allocator, const PixelScene& scene,
 
     Array<uint8> difference(allocator);
     auto made = MakePixelDifferenceImage(actual, reference->pixels.View(), scene.width,
-                                         scene.height, PixelChannelTolerance, difference);
+                                         scene.height, tolerance, difference);
     if (made) {
         made = WritePixelOutput(allocator, scene, options, "diff", difference.View());
     }
@@ -206,7 +213,7 @@ bool CheckPixelLeaks(Allocator& allocator, const PixelScene& scene,
     const uint8 background[PixelRgbaBytes] = {clear.r, clear.g, clear.b, clear.a};
     Array<uint8> marks(allocator);
     auto leaks =
-        mask.CountLeaks(actual, background, ClipMaskAntialiasBand, PixelChannelTolerance, &marks);
+        mask.CountLeaks(actual, background, ClipMaskAntialiasBand, PixelLeakTolerance, &marks);
     if (!leaks) {
         Log::Error(LogPixelCheck, "The clip leaks of {Scene} could not be counted ({Error})",
                    scene.name, ErrorCodeName(leaks.Error()));
@@ -222,7 +229,7 @@ bool CheckPixelLeaks(Allocator& allocator, const PixelScene& scene,
                "(first at {X},{Y})",
                scene.name, options.backend, options.adapter, options.lane, leaks.Value().count,
                leaks.Value().firstX, leaks.Value().firstY);
-    WritePixelFailureImages(allocator, scene, options, actual, nullptr);
+    WritePixelFailureImages(allocator, scene, options, actual, nullptr, PixelLeakTolerance);
     Array<uint8> marked(allocator);
     auto written = MakePixelMarkImage(actual, marks.View(), marked);
     if (written) {
@@ -237,9 +244,10 @@ bool CheckPixelLeaks(Allocator& allocator, const PixelScene& scene,
     return false;
 }
 
-// 장면 하나를 기준과 대조한다. 통과하면 true다.
+// 장면 하나를 tolerance(장치의 대조 허용치)로 기준과 대조한다. 통과하면 true다.
 bool CheckPixelScene(Allocator& allocator, const PixelScene& scene, StringView referenceDirectory,
-                     const PixelCheckOptions& options, Span<const uint8> actual) noexcept {
+                     const PixelCheckOptions& options, uint8 tolerance,
+                     Span<const uint8> actual) noexcept {
     StringBuilder<> path(allocator);
     if (auto formatted = path.TryAppendFormat("{}/{}.png", referenceDirectory, scene.name);
         !formatted) {
@@ -253,7 +261,7 @@ bool CheckPixelScene(Allocator& allocator, const PixelScene& scene, StringView r
     if (auto read = ReadPixelReference(allocator, path.View(), reference, existed); !read) {
         Log::Error(LogPixelCheck, "The reference image {Path} could not be read ({Error})",
                    path.View(), ErrorCodeName(read.Error()));
-        WritePixelFailureImages(allocator, scene, options, actual, nullptr);
+        WritePixelFailureImages(allocator, scene, options, actual, nullptr, tolerance);
         return false;
     }
 
@@ -262,7 +270,7 @@ bool CheckPixelScene(Allocator& allocator, const PixelScene& scene, StringView r
                    "The reference image {Path} is missing; write it with --pixel-check "
                    "--write-reference on D3D11 WARP and check it by eye",
                    path.View());
-        WritePixelFailureImages(allocator, scene, options, actual, nullptr);
+        WritePixelFailureImages(allocator, scene, options, actual, nullptr, tolerance);
         return false;
     }
 
@@ -272,12 +280,12 @@ bool CheckPixelScene(Allocator& allocator, const PixelScene& scene, StringView r
                    "is {ReferenceWidth}x{ReferenceHeight}",
                    scene.name, options.backend, options.adapter, options.lane, scene.width,
                    scene.height, reference.width, reference.height);
-        WritePixelFailureImages(allocator, scene, options, actual, nullptr);
+        WritePixelFailureImages(allocator, scene, options, actual, nullptr, tolerance);
         return false;
     }
 
-    auto compared = ComparePixels(actual, reference.pixels.View(), scene.width, scene.height,
-                                  PixelChannelTolerance);
+    auto compared =
+        ComparePixels(actual, reference.pixels.View(), scene.width, scene.height, tolerance);
     if (!compared) {
         Log::Error(LogPixelCheck, "{Scene} could not be compared ({Error})", scene.name,
                    ErrorCodeName(compared.Error()));
@@ -287,24 +295,53 @@ bool CheckPixelScene(Allocator& allocator, const PixelScene& scene, StringView r
     const PixelDifference& difference = compared.Value();
     if (WithinPixelLimits(difference, scene.width, scene.height)) {
         Log::Info(LogPixelCheck,
-                  "{Scene} ({Backend} {Adapter}, {Lane}) matches ({Count} different pixels, max "
-                  "color difference {Color}, max alpha difference {Alpha})",
+                  "{Scene} ({Backend} {Adapter}, {Lane}) matches within tolerance {Tolerance} "
+                  "({Count} different pixels, max color difference {Color}, max alpha difference "
+                  "{Alpha})",
                   scene.name, options.backend, options.adapter, options.lane,
-                  difference.differentPixels, static_cast<uint32>(difference.maxColorDifference),
+                  static_cast<uint32>(tolerance), difference.differentPixels,
+                  static_cast<uint32>(difference.maxColorDifference),
                   static_cast<uint32>(difference.maxAlphaDifference));
         return true;
     }
 
-    Log::Error(LogPixelCheck,
-               "{Scene} ({Backend} {Adapter}, {Lane}) differs from its reference: {Count} pixels "
-               "differ (max color difference {Color}, max alpha difference {Alpha}, first at "
-               "{X},{Y})",
-               scene.name, options.backend, options.adapter, options.lane,
-               difference.differentPixels, static_cast<uint32>(difference.maxColorDifference),
-               static_cast<uint32>(difference.maxAlphaDifference), difference.firstX,
-               difference.firstY);
-    WritePixelFailureImages(allocator, scene, options, actual, &reference);
+    Log::Error(
+        LogPixelCheck,
+        "{Scene} ({Backend} {Adapter}, {Lane}) differs from its reference beyond "
+        "tolerance {Tolerance}: {Count} pixels differ (max color difference {Color}, max "
+        "alpha difference {Alpha}, first at {X},{Y})",
+        scene.name, options.backend, options.adapter, options.lane, static_cast<uint32>(tolerance),
+        difference.differentPixels, static_cast<uint32>(difference.maxColorDifference),
+        static_cast<uint32>(difference.maxAlphaDifference), difference.firstX, difference.firstY);
+    WritePixelFailureImages(allocator, scene, options, actual, &reference, tolerance);
     return false;
+}
+
+// 장치의 대조 허용치다: 소프트웨어 D3D11·D3D12(WARP — 기준과 같은 래스터)는 0, 다른 장치는
+// PixelOtherDeviceTolerance다(lane과 무관).
+uint8 PixelToleranceFor(const PixelCheckOptions& options) noexcept {
+    const bool warp = options.software && (options.backend == PixelReferenceBackend ||
+                                           options.backend == PixelReferenceSiblingBackend);
+    return warp ? PixelReferenceDeviceTolerance : PixelOtherDeviceTolerance;
+}
+
+// 거리장 장면을 장면마다 새 견본 글꼴로 그린다(앞 장면이 만든 글리프 cache·spread 이력에 기대지
+// 않게 — 장면 결과가 표 순서와 무관하다). 글꼴은 장면 트리보다 오래 산다(트리는 RenderPixelScene
+// 안에서 놓인다).
+Result<void> RenderDistanceFieldScene(Allocator& allocator, UiRenderer& renderer,
+                                      VectorImageAtlas& icons,
+                                      const text::CompositeFontSpec& toolFonts,
+                                      const PixelScene& scene, Array<uint8>& rgba) noexcept {
+    FontText font(allocator, renderer);
+    if (auto ready = InitializeDistanceFieldFont(allocator, font, toolFonts); !ready) {
+        Log::Error(LogPixelCheck,
+                   "The distance field font of {Scene} could not be initialized "
+                   "({Error})",
+                   scene.name, ErrorCodeName(ready.Error()));
+        return ready;
+    }
+
+    return RenderPixelScene(allocator, renderer, icons, font, scene, rgba);
 }
 
 // 기준을 쓸 수 있는 장치(D3D11 소프트웨어 장치·lane Thread)인지다.
@@ -327,15 +364,6 @@ int RunPixelCheck(Allocator& allocator, UiRenderer& renderer, VectorImageAtlas& 
         return PixelCheckFailedExitCode;
     }
 
-    // 거리장 글자 장면의 글꼴이다(UO3c). 장면 트리는 장면마다 이 글꼴보다 먼저 놓인다.
-    FontText distanceFieldFont(allocator, renderer);
-    if (auto ready = InitializeDistanceFieldFont(allocator, distanceFieldFont, toolFonts); !ready) {
-        Log::Error(LogPixelCheck,
-                   "The distance field scene font could not be initialized ({Error})",
-                   ErrorCodeName(ready.Error()));
-        return PixelCheckFailedExitCode;
-    }
-
     String referenceDirectory(allocator);
     if (auto found = RepositoryPath(PixelReferenceDirectory, referenceDirectory); !found) {
         Log::Error(LogPixelCheck, "The pixel reference directory could not be found ({Error})",
@@ -343,14 +371,16 @@ int RunPixelCheck(Allocator& allocator, UiRenderer& renderer, VectorImageAtlas& 
         return PixelCheckFailedExitCode;
     }
 
+    const uint8 tolerance = PixelToleranceFor(options);
     bool passed = true;
     Array<uint8> rgba(allocator);
     StringBuilder<> name(allocator);
     for (const PixelScene& scene : PixelScenes()) {
-        FontText& sceneFont =
-            scene.font == PixelSceneFont::DistanceField ? distanceFieldFont : font;
-        if (auto rendered = RenderPixelScene(allocator, renderer, icons, sceneFont, scene, rgba);
-            !rendered) {
+        const Result<void> rendered =
+            scene.font == PixelSceneFont::DistanceField
+                ? RenderDistanceFieldScene(allocator, renderer, icons, toolFonts, scene, rgba)
+                : RenderPixelScene(allocator, renderer, icons, font, scene, rgba);
+        if (!rendered) {
             Log::Error(LogPixelCheck,
                        "{Scene} ({Backend} {Adapter}, {Lane}) could not be drawn ({Error})",
                        scene.name, options.backend, options.adapter, options.lane,
@@ -367,7 +397,7 @@ int RunPixelCheck(Allocator& allocator, UiRenderer& renderer, VectorImageAtlas& 
 
         if (!options.writeReference) {
             passed = CheckPixelScene(allocator, scene, referenceDirectory.View(), options,
-                                     rgba.View()) &&
+                                     tolerance, rgba.View()) &&
                      passed;
             continue;
         }

@@ -96,7 +96,7 @@ internal sealed partial class HeaderFrontEnd
         var knownTemplates = new HashSet<string>(StringComparer.Ordinal);
         void AddBinds(string binds)
         {
-            string spelling = Normalize(binds);
+            string spelling = NormalizeSpelling(binds);
             int open = spelling.IndexOf('<', StringComparison.Ordinal);
             if (open > 0)
             {
@@ -316,7 +316,7 @@ internal sealed partial class HeaderFrontEnd
         return id;
     }
 
-    // 완전 한정 철자(Binds·Within)의 정규형: 앞 '::'와 토큰 사이 공백 규칙을 clang 출력처럼 맞춘다.
-    private static string Normalize(string spelling) => spelling.Trim().TrimStart(':').Replace(" ", "", StringComparison.Ordinal)
+    // 완전 한정 철자(Binds·Within·SubobjectClass)의 정규형: 앞 '::'와 토큰 사이 공백 규칙을 clang 출력처럼 맞춘다.
+    internal static string NormalizeSpelling(string spelling) => spelling.Trim().TrimStart(':').Replace(" ", "", StringComparison.Ordinal)
         .Replace(",", ", ", StringComparison.Ordinal);
 }

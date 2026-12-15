@@ -639,32 +639,49 @@ Result<RecordReader> CurrentRecord(Allocator& allocator, LoadNode& node, Budget&
     return OpenRecord(allocator, node.migrated.View(), RecordType(node), target, budget);
 }
 
+// BindStoredSubobjectType의 결과다.
+enum class StoredSubobjectType : uint8 {
+    // 저장 형이 표 형과 같다(또는 객체 노드·header를 읽지 못함 — OpenStoredRecord가 알린다).
+    Same,
+    // 저장 형 lease를 recordLease에 두었다(Record를 그 형으로 열고 필드를 ID로 표 형에 읽는다).
+    Changed,
+    // 저장 형이 미등록이고 모르는 노드 타입 건너뛰기 로드다 — Record를 적용하지 않는다.
+    Unregistered
+};
+
 // 선언 subobject 노드의 Record header 형(저장 형)이 표 형과 다르면 저장 형 lease를 recordLease에
 // 둔다(Docs/Design/Prefab 16.40.5절 — 그 사이 소유 클래스의 SubobjectClass 교체가 바뀌었다).
-// 저장 형이 미등록이면 NotFound, 소유 필드 선언 형 T의 파생이 아니면 CorruptData다(그 필드에
-// 저장될 수 없던 형). header 자체의 손상은 여기서 거르지 않고 OpenStoredRecord가 알린다. 객체
-// 노드는 무동작이다(header 형이 노드 형과 같아야 한다).
-Result<bool> BindStoredSubobjectType(TypeRegistry& types, LoadNode& node) noexcept {
+// 저장 형이 소유 필드 선언 형의 파생인지는 보지 않는다(필드는 ID로 읽는다 — 개정 174). 저장 형이
+// 미등록이면 NotFound(skipUnknownNodeTypes면 Unregistered), 클래스가 아니면 CorruptData다(객체
+// Record header가 클래스 아닌 형을 담을 수 없다). header 자체의 손상은 여기서 거르지 않고
+// OpenStoredRecord가 알린다. 객체 노드는 무동작이다(header 형이 노드 형과 같아야 한다).
+Result<StoredSubobjectType>
+BindStoredSubobjectType(TypeRegistry& types, LoadNode& node,
+                        const ObjectGraphLoadOptions& options) noexcept {
+    using Out = Result<StoredSubobjectType>;
     if (node.kind != NodeKindDeclaredSubobject) {
-        return Result<bool>::Success(false);
+        return Out::Success(StoredSubobjectType::Same);
     }
 
     auto header = ReadRecordHeader(node.source);
     if (!header || header.Value().schema == node.type) {
-        return Result<bool>::Success(false);
+        return Out::Success(StoredSubobjectType::Same);
     }
 
     auto stored = types.Acquire(header.Value().schema);
     if (!stored) {
-        return Result<bool>::Failure(stored.Error());
+        if (stored.Error() == ErrorCode::NotFound && options.skipUnknownNodeTypes) {
+            node.storedType = header.Value().schema;
+            return Out::Success(StoredSubobjectType::Unregistered);
+        }
+
+        return Out::Failure(stored.Error() == ErrorCode::TypeMismatch ? ErrorCode::CorruptData
+                                                                      : stored.Error());
     }
 
-    if (!stored.Value().IsA(node.fieldType)) {
-        return Result<bool>::Failure(ErrorCode::CorruptData);
-    }
-
+    node.storedType = header.Value().schema;
     node.recordLease = Move(stored.Value());
-    return Result<bool>::Success(true);
+    return Out::Success(StoredSubobjectType::Changed);
 }
 
 // 1단계: 선언 subobject 노드(graph 형식 3 — Docs/Design/Prefab 10.4절)의 타입·이름을 소유 노드
@@ -698,7 +715,6 @@ Result<void> ResolveDeclaredSubobjectNode(Array<LoadNode>& nodes, usize index) n
             if (field.id == node.subobjectId) {
                 const Span<const char> name = EffectiveToolName(field);
                 node.name = StringView(name.Data(), name.Size());
-                node.fieldType = field.value.type;
             }
         }
 
@@ -746,15 +762,21 @@ Result<void> DecodeNode(Allocator& allocator, TypeRegistry& types, LoadNode& nod
         return identified;
     }
 
-    auto changed = BindStoredSubobjectType(types, node);
-    if (!changed) {
-        return Result<void>::Failure(changed.Error());
+    auto storedType = BindStoredSubobjectType(types, node, options);
+    if (!storedType) {
+        return Result<void>::Failure(storedType.Error());
     }
 
     context.BeginNode(node, nullptr, index);
-    if (changed.Value()) {
-        if (auto reported = context.Report(FieldDiagnosticKind::SubobjectTypeChanged, 0,
-                                           node.recordLease.Schema().id);
+    if (storedType.Value() == StoredSubobjectType::Unregistered) {
+        // 저장 형 스키마가 없어 버전을 판정할 수 없다 — Record를 적용하지 않고 표 형의 subobject
+        // 기본값으로 둔다(Docs/Design/Prefab 16.40.5절 개정 174).
+        return context.Report(FieldDiagnosticKind::SubobjectRecordSkipped, 0, node.storedType);
+    }
+
+    if (storedType.Value() == StoredSubobjectType::Changed) {
+        if (auto reported =
+                context.Report(FieldDiagnosticKind::SubobjectTypeChanged, 0, node.storedType);
             !reported) {
             return reported;
         }
@@ -836,8 +858,11 @@ Result<void> DecodeNode(Allocator& allocator, TypeRegistry& types, LoadNode& nod
         if (schemaIndex == schema.fields.Size()) {
             // 에디터 데이터 없는 빌드에서 컴파일에서 빠진 EditorOnly 필드는 모르는 필드가 아니다:
             // 진단 없이 건너뛴다(모르는 필드 정책이 Reject여도 — Docs/Design/BuildTargets 3.4절
-            // BS2c).
-            if (IsEditorOnlyFieldId(schema, field.Value().id)) {
+            // BS2c). 저장 형이 다르면 그 형에만 있던 EditorOnly 필드도 그렇다(Docs/Design/Prefab
+            // 16.40.5절 개정 174).
+            if (IsEditorOnlyFieldId(schema, field.Value().id) ||
+                (node.recordLease.IsValid() &&
+                 IsEditorOnlyFieldId(node.recordLease.Schema(), field.Value().id))) {
                 continue;
             }
 

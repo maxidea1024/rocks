@@ -6,6 +6,7 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Terrain/Query/TerrainHeightQueryComponent.h>
+#include <Terrain/Query/TerrainQueryLocation.h>
 #include <Terrain/Query/TerrainRayHit.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainComponentGrid.h>
@@ -52,6 +53,10 @@ public:
     // 범위 밖이면 계약 위반(assert)이다.
     void RefreshBounds(int32 componentIndex) noexcept;
 
+    // 점 (x, y)를 가진 component와 그 안 칸·분수다(위 component 찾기 규칙 — 질의 함수들과 같다).
+    // 지형 밖이면 비움. x·y가 유한하지 않으면 계약 위반(assert)이다.
+    Optional<TerrainQueryLocation> Locate(double x, double y) const noexcept;
+
     // 정수 정점의 로컬 높이(cm)다. 그 정점을 가진 component가 없으면 비움.
     Optional<float> SampleHeight(int32 vertexX, int32 vertexY) const noexcept;
 
@@ -77,16 +82,6 @@ private:
 
     TerrainHeightQuery() noexcept = default;
 
-    // 점이 든 component와 그 안 칸·분수다.
-    struct Location {
-        int32 component = -1;
-        int32 quadX = 0;
-        int32 quadY = 0;
-        double fractionX = 0.0;
-        double fractionY = 0.0;
-    };
-
-    bool Locate(double x, double y, Location& location) const noexcept;
     // component 칸 (quadX, quadY)의 네 점 P0 = (x, y)·P1 = (x + 1, y)·P2 = (x, y + 1)·
     // P3 = (x + 1, y + 1)을 scale을 적용해 만든다(x·y는 지형 정점 좌표).
     void CellPoints(int32 component, int32 quadX, int32 quadY, const Vec3d& scale,

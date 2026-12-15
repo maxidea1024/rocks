@@ -636,6 +636,11 @@ private:
         }
 
         for (usize index = 0; index < states_.Size(); ++index) {
+            // 메타데이터 원문은 LZ5a2c2(번역자 형태의 context)부터 내보낸다.
+            if (inspection_.sources[index].metadata) {
+                continue;
+            }
+
             if (wanted_[static_cast<usize>(states_[index])]) {
                 if (auto pushed = exported_.TryPushBack(index); !pushed) {
                     return Result<int32>::Failure(pushed.Error());

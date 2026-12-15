@@ -327,10 +327,12 @@ struct MoveAgent {
     ObjectHandle tasks;
 };
 
-// feet에 선 Pawn을 AiController가 Possess한 한 벌이다(brain은 RunBehaviorTree가 만든다).
-inline MoveAgent SpawnMoveAgent(World& world, const Vec3d& feet) noexcept {
+// feet에 선 Pawn을 ControllerType(AiController 또는 그 파생)이 Possess한 한 벌이다(brain은
+// RunBehaviorTree가 만든다).
+template <class ControllerType = AiController>
+MoveAgent SpawnMoveAgent(World& world, const Vec3d& feet) noexcept {
     MoveAgent agent;
-    auto ai = world.SpawnActor<AiController>();
+    auto ai = world.SpawnActor<ControllerType>();
     const Vec3d at = feet + Vec3d(0.0, 0.0, static_cast<double>(MoveAgentHalfHeight));
     auto pawn = world.SpawnActor<MoveNodeTestPawn>(
         SpawnParams::At(Transform(Quatd::Identity(), at, Vec3d::One())));

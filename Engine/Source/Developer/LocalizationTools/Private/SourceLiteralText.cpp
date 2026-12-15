@@ -128,6 +128,26 @@ Result<void> CollectSourceLiterals(StringView source, RichTextMarkup& markup,
     return Result<void>::Success();
 }
 
+Result<void> CollectPlainLiterals(StringView text, RichTextMarkup& markup,
+                                  Array<char32_t>& out) noexcept {
+    out.Clear();
+    if (!text.ValidateUtf8()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto parsed = markup.Parse(text); !parsed) {
+        return parsed;
+    }
+
+    for (const char32_t point : markup.Plain().TryCodePoints().Value()) {
+        if (auto pushed = out.TryPushBack(point); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 bool HasLetterOrDigit(Span<const char32_t> literals) noexcept {
     for (const char32_t point : literals) {
         if (LiteralIsLetterOrDigit(point)) {
