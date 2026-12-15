@@ -1,4 +1,5 @@
 #include <Core/Algorithms.h>
+#include <Core/Move.h>
 #include <SparksCompiler/SyntaxTree.h>
 #include <SparksTestHost/TestRunner.h>
 #include "CommandInternal.h"
@@ -371,8 +372,25 @@ int32 RunCommand(Allocator& allocator, platform::FileSystem& files,
         return outOfMemory ? ExitError : UsageError(output, allocator, message);
     }
 
+    // 관리 출력 모듈 폴더는 목록 폴더 안이다(7.5절 개정 24 — 목록의 file이 목록 폴더 기준이다).
+    String moduleFolder(allocator);
+    if (parsed.hasProgram) {
+        auto inside =
+            detail::ProgramModuleFolder(allocator, parsed.out, parsed.program, moduleFolder);
+        if (!inside) {
+            return ExitError;
+        }
+
+        if (!inside.Value()) {
+            return UsageError(output, allocator,
+                              "'--out' must be the folder of the --program file or a folder "
+                              "below it");
+        }
+    }
+
     // 작업 공간(T3).
     CommandContext context(allocator, files, parsed, output);
+    context.moduleFolder = Move(moduleFolder);
     if (const int32 code = detail::LoadContext(context); code != ExitSuccess) {
         return code;
     }
