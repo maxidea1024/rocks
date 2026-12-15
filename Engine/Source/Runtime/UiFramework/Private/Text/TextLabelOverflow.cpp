@@ -86,9 +86,11 @@ TextOverflow TextLabel::GetOverflow() const noexcept {
 }
 
 bool TextLabel::IsTruncated() const noexcept {
-    const Vec2 desired = layout_.DesiredSize();
+    // 가로는 보이는 폭으로 본다 — soft line 끝에 걸친 공백만 넘친 줄은 숨은 글자가 없다(말줄임
+    // 판정 PlanElision의 줄별 justifyWidth와 같은 기준, UI 툴킷 49.3절).
     const Vec2 size = GetGeometry().size;
-    return desired.x > size.x + OverflowTolerance || desired.y > size.y + OverflowTolerance;
+    return layout_.VisibleWidth() > size.x + OverflowTolerance ||
+           layout_.DesiredSize().y > size.y + OverflowTolerance;
 }
 
 bool TextLabel::IsElided() const noexcept {
