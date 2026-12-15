@@ -258,7 +258,9 @@ public:
     void OnCrowdMovingGoalUpdated(const Vec3d& goal) noexcept;
     // crowd가 다시 만들어져 이동 요청이 없다 — 이동 중이면 지금 조각을 다시 건다.
     void OnCrowdReset() noexcept;
-    // crowd가 받지 못했다 — 실효 Disabled(다음 crowd 다시 만들기의 OnCrowdReset까지).
+    // crowd가 받지 못했다 — 실효 Disabled(다음 crowd 다시 만들기의 OnCrowdReset까지). 진행 중
+    // 이동은 다음 경로 추종 Tick에 Aborted·InvalidPath로 끝난다(Warning — crowd Tick 안에서 게임
+    // hook을 부르지 않는다).
     void OnCrowdRejected() noexcept;
 
     // --- 경로 추종 재정의(42.5.5절 — 실효 Enabled가 아니면 부모 그대로) ---
@@ -295,6 +297,8 @@ private:
     // 비유한·음수면 InvalidArgument(값 그대로)다.
     void ApplyCrowdSetting(bool& field, bool value, bool updateAgent) noexcept;
     Result<void> ApplyCrowdSetting(float& field, float value, bool updateAgent) noexcept;
+    // 파괴 요청 뒤라 crowd hook을 무시하는지다.
+    bool IsCrowdHookIgnored() const noexcept;
     // crowd에 등록한다(실패·거부는 실효 Disabled와 Warning).
     void RegisterCrowdAgent() noexcept;
     // crowd 등록을 푼다(없으면 아무것도).
@@ -305,6 +309,9 @@ private:
     void WarnCrowdUnavailable() noexcept;
     // 다음 조각으로 넘어간다(UE SwitchToNextPathPart).
     void SwitchToNextPathPart() noexcept;
+    // crowd 넘기기 실패가 잠깐의 대기인지다(crowd 다시 만들기 중 — OnCrowdReset이 다시 건다, 옛
+    // navmesh 빌드 경로를 관찰 중 — 다시 찾은 경로가 다시 건다).
+    bool IsCrowdHandOffDeferred(const NavCrowd& crowd) const noexcept;
     // 조각 목적지 질의·crowd 넘기기가 실패했다 — 다시 찾기 대기면 그대로, 아니면 InvalidPath.
     void FailCrowdSegment() noexcept;
     // 구간·crowd 이동 방향을 다시 잰다(UE UpdateCachedDirections).
@@ -323,6 +330,9 @@ private:
     // Initialize ~ Cleanup(SetCrowdSimulationState가 등록을 바꿀지 정한다).
     ROCKS_NATIVE() bool crowdInitialized_ = false;
     ROCKS_NATIVE() bool crowdUnavailableWarned_ = false;
+    ROCKS_NATIVE() bool uninitializedMoveWarned_ = false;
+    // 진행 중 이동이 거부됐다 — 다음 경로 추종 Tick이 끝낸다.
+    ROCKS_NATIVE() bool rejectedMovePending_ = false;
     ROCKS_NATIVE() bool suspendCrowdSteering_ = false;
     ROCKS_NATIVE() bool finalPathPart_ = false;
     ROCKS_NATIVE() bool canCheckMovingTooFar_ = true;

@@ -1,5 +1,7 @@
 #include <Mesh/SkeletalMesh/SkeletalMeshValidation.h>
 
+#include <Mesh/SkeletalMesh/Clothing/SkeletalMeshClothingValidation.h>
+
 #include "../Common/MeshRenderLodChecks.h"
 
 // 스킨 메시 로드 검증과 확장 bounds다(Docs/Design/MeshAnimationAssets 6.7.1절 7). 공통 LOD 검사는
@@ -327,6 +329,10 @@ Result<void> ValidateSkeletalMesh(const SkeletalMesh& mesh, Allocator& scratch,
 
         const uint32 bone = bones.index == SkeletonNoIndex ? MeshNoIndex : bones.index;
         return mesh_render_checks::Corrupt(failure, MeshIssue::InvalidBoneHierarchy, bone);
+    }
+
+    if (auto clothing = ValidateSkeletalMeshClothing(mesh, failure); !clothing) {
+        return clothing;
     }
 
     // 쿠킹 LOD가 있으면 inverse-bind는 본마다 행렬 하나, 없으면(에디터 패키지) 빈다.

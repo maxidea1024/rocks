@@ -6,6 +6,7 @@
 #include <Gameplay/Ai/PathFollowingComponent.generated.h>
 #include <Gameplay/GameplayTypes.h>
 #include <Object/Interface.h>
+#include <Platform/Fatal.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/ComponentValueChecks.h>
@@ -134,8 +135,12 @@ CrowdFollowingComponent::CrowdFollowingComponent(Allocator& allocator) noexcept
 }
 
 CrowdFollowingComponent::~CrowdFollowingComponent() noexcept {
-    // crowd가 이 객체 주소를 쥐지 않게 한다(보통은 OnUnregister가 먼저 풀었다).
-    UnregisterCrowdAgent();
+    // 등록은 OnUnregister·Cleanup이 풀었어야 한다(소멸자는 World를 부르지 않는다 — Component 계약).
+    if (IsCrowdRegistered()) {
+        // 다음 crowd Tick이 풀린 주소의 hook을 부르게 된다(계약 위반).
+        platform::Fatal("CrowdFollowingComponent destroyed while its crowd agent is still "
+                        "registered; OnUnregister or Cleanup must unregister it first");
+    }
 }
 
 void CrowdFollowingComponent::OnUnregister() noexcept {
@@ -224,6 +229,11 @@ void CrowdFollowingComponent::WarnCrowdUnavailable() noexcept {
                  "CrowdFollowingComponent #{Slot} found no navigation crowd; crowd simulation is "
                  "disabled",
                  Handle().slot);
+}
+
+bool CrowdFollowingComponent::IsCrowdHookIgnored() const noexcept {
+    // 파괴 요청 뒤(정리 단계 OnUnregister 전) crowd hook은 이동을 몰지 않는다.
+    return !HasWorld() || GetWorld().IsPendingDestroy(Handle());
 }
 
 CrowdSimulationState CrowdFollowingComponent::EffectiveSimulationState() const noexcept {
@@ -633,7 +643,7 @@ void CrowdFollowingComponent::ApplyCrowdVelocity(const Vec3d& velocity, const Ve
     // UE ApplyCrowdAgentVelocity(CFC:387).
     canCheckMovingTooFar_ = !traversingLink && nearEndOfPath;
     if (!IsCrowdSimulationEnabled() || Status() != PathFollowingStatus::Moving ||
-        NavMovement().IsNull() || !HasWorld()) {
+        NavMovement().IsNull() || IsCrowdHookIgnored()) {
         return;
     }
 
@@ -670,7 +680,8 @@ void CrowdFollowingComponent::OnCrowdPolyChanged(NavPolyRef newPoly, NavPolyRef 
                                                  int32 corridorCount) noexcept {
     // UE OnNavNodeChanged(CFC:1076).
     (void)previousPoly;
-    if (!IsCrowdSimulationEnabled() || Status() == PathFollowingStatus::Idle) {
+    if (!IsCrowdSimulationEnabled() || Status() == PathFollowingStatus::Idle ||
+        IsCrowdHookIgnored()) {
         return;
     }
 
@@ -694,7 +705,8 @@ void CrowdFollowingComponent::OnCrowdPolyChanged(NavPolyRef newPoly, NavPolyRef 
 bool CrowdFollowingComponent::OnCrowdCustomLinkStarted(ObjectHandle link,
                                                        const Vec3d& end) noexcept {
     // UE CrowdManager UpdateAgentPaths의 StartUsingCustomLink(AiRuntime 10장).
-    if (!IsCrowdSimulationEnabled() || Status() == PathFollowingStatus::Idle) {
+    if (!IsCrowdSimulationEnabled() || Status() == PathFollowingStatus::Idle ||
+        IsCrowdHookIgnored()) {
         return false;
     }
 
@@ -705,7 +717,8 @@ bool CrowdFollowingComponent::OnCrowdCustomLinkStarted(ObjectHandle link,
 void CrowdFollowingComponent::OnCrowdReset() noexcept {
     // crowd가 다시 만들어져 이 agent를 넣었다(ND39) — 이동 중이면 지금 조각을 다시 건다.
     crowdRejected_ = false;
-    if (!IsCrowdSimulationEnabled() || Status() == PathFollowingStatus::Idle || !HasValidPath()) {
+    if (!IsCrowdSimulationEnabled() || Status() == PathFollowingStatus::Idle || !HasValidPath() ||
+        IsCrowdHookIgnored()) {
         return;
     }
 
@@ -719,12 +732,13 @@ void CrowdFollowingComponent::OnCrowdReset() noexcept {
 }
 
 void CrowdFollowingComponent::OnCrowdRejected() noexcept {
-    // crowd가 받지 못했다(Warning은 crowd가 남겼다) — 실효 Disabled. 진행 중 이동은 부모 경로
-    // 추종으로 지금 경로를 다시 건다(crowd 조각 상태는 부모가 쓰지 않는다).
+    // crowd가 받지 못했다(원인 Warning은 crowd가 남겼다) — 실효 Disabled. 진행 중 이동은 끝낸다:
+    // crowd 질의 경로는 string pulling을 생략해 점이 시작·끝 둘뿐이라 부모 경로 추종으로 넘기면
+    // 통로를 무시하고 직선으로 걷는다(42.20절 H-1 — UE에는 거부가 없다).
+    // 끝내기(게임 hook)는 crowd Tick 밖 — 다음 경로 추종 Tick에서 한다(42.20절 L-b).
     crowdRejected_ = true;
-    if (Status() != PathFollowingStatus::Idle && HasValidPath()) {
-        PathFollowingComponent::SetMoveSegment(
-            PathFollowingComponent::DetermineStartingPathPoint(Path()));
+    if (Status() != PathFollowingStatus::Idle && !IsCrowdHookIgnored()) {
+        rejectedMovePending_ = true;
     }
 }
 
@@ -831,7 +845,17 @@ void CrowdFollowingComponent::OnPathFinished(const PathFollowingResult& result) 
 }
 
 void CrowdFollowingComponent::OnPathUpdated() noexcept {
-    // UE OnPathUpdated(CFC:644).
+    // UE OnPathUpdated(CFC:644). Initialize 없이 받은 이동은 crowd 밖이다 — 재생성된 컴포넌트를
+    // 소유 코드가 다시 Initialize하지 않은 경우 등(41.2절), 컴포넌트마다 한 번 알린다.
+    if (!crowdInitialized_ && simulationState_ != CrowdSimulationState::Disabled &&
+        !uninitializedMoveWarned_) {
+        uninitializedMoveWarned_ = true;
+        Log::Warning(LogGameplay,
+                     "CrowdFollowingComponent #{Slot} moves before Initialize; crowd simulation "
+                     "is off until Initialize",
+                     Handle().slot);
+    }
+
     PathFollowingComponent::OnPathUpdated();
     pathStartIndex_ = 0;
     lastPathPolyIndex_ = 0;
@@ -840,6 +864,7 @@ void CrowdFollowingComponent::OnPathUpdated() noexcept {
 void CrowdFollowingComponent::Reset() noexcept {
     // UE Reset(CFC:566).
     PathFollowingComponent::Reset();
+    rejectedMovePending_ = false;
     pathStartIndex_ = 0;
     lastPathPolyIndex_ = 0;
     finalPathPart_ = false;
@@ -862,6 +887,18 @@ int64 CrowdFollowingComponent::DetermineStartingPathPoint(
 void CrowdFollowingComponent::SwitchToNextPathPart() noexcept {
     // UE SwitchToNextPathPart(CFC:1109).
     SetMoveSegment(DetermineStartingPathPoint(nullptr));
+}
+
+bool CrowdFollowingComponent::IsCrowdHandOffDeferred(const NavCrowd& crowd) const noexcept {
+    // crowd를 다시 만드는 중이면 OnCrowdReset이 조각을 다시 건다. 옛 navmesh 빌드의 경로이고 관찰
+    // 중이면 다시 찾은 경로가 조각을 다시 건다(42.20절).
+    if (crowd.IsRebuildPending()) {
+        return true;
+    }
+
+    const NavPath* const path = Path();
+    return path != nullptr && path->navMeshBuildSerial != crowd.BuildSerial() &&
+           PathWatchId() != InvalidNavPathWatchId;
 }
 
 void CrowdFollowingComponent::FailCrowdSegment() noexcept {
@@ -902,6 +939,10 @@ void CrowdFollowingComponent::SetMoveSegment(int64 start) noexcept {
         crowdMoveDirection_ = component_checks::SafeNormal(target - CrowdLocation());
         SetCurrentDirection(crowdMoveDirection_);
         if (crowd == nullptr || !crowd->SetAgentMoveDirection(crowdAgentId_, crowdMoveDirection_)) {
+            if (crowd != nullptr && crowd->IsRebuildPending()) {
+                return;
+            }
+
             Log::Warning(LogGameplay,
                          "CrowdFollowingComponent #{Slot} direct move was not accepted by the "
                          "navigation crowd",
@@ -995,6 +1036,10 @@ void CrowdFollowingComponent::SetMoveSegment(int64 start) noexcept {
     // 경로를 찾은 filter를 함께 넘긴다(42.16절 M-1 — 없으면 crowd가 기본 filter로 다시 계획한다).
     if (!crowd->SetAgentMovePath(crowdAgentId_, *path, static_cast<int32>(partStart),
                                  static_cast<int32>(partEnd), target, PathFilter())) {
+        if (IsCrowdHandOffDeferred(*crowd)) {
+            return;
+        }
+
         Log::Warning(LogGameplay,
                      "CrowdFollowingComponent #{Slot} path part {Start}-{End} was not accepted by "
                      "the navigation crowd (another navmesh build or a rejected agent)",
@@ -1005,6 +1050,17 @@ void CrowdFollowingComponent::SetMoveSegment(int64 start) noexcept {
 
 void CrowdFollowingComponent::UpdatePathSegment() noexcept {
     // UE UpdatePathSegment(CFC:923). 다시 찾기 대기 중이면 옛 조각을 계속 따른다.
+    if (rejectedMovePending_) {
+        rejectedMovePending_ = false;
+        Log::Warning(LogGameplay,
+                     "CrowdFollowingComponent #{Slot} was rejected by the navigation crowd; the "
+                     "move is aborted",
+                     Handle().slot);
+        OnPathFinished(PathFollowingResult::FromCode(PathFollowingResultCode::Aborted,
+                                                     PathFollowingResultFlags::InvalidPath));
+        return;
+    }
+
     if (!IsCrowdSimulationEnabled()) {
         PathFollowingComponent::UpdatePathSegment();
         return;
