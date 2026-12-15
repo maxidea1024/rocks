@@ -702,6 +702,12 @@
     "Shell.ToolBar.SettingsToolTip": {
       "source": "Project and Editor settings"
     },
+    "Shell.Tryout.SparksMissing": {
+      "source": "Tryout runs without Sparks scripts"
+    },
+    "Shell.Tryout.SparksStale": {
+      "source": "The Sparks program is older than its sources"
+    },
     "Shell.Tryout.StartFailed": {
       "source": "Tryout could not start"
     }

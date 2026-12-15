@@ -14,13 +14,16 @@
 #include <Core/Text/String.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <Engine/PendingWorkRegistry.h>
+#include <EditorBackend/ProjectBuild/SparksTryoutPlan.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <LevelAssetsEditor/TryoutLevelCopy.h>
 #include <Localization/Loc.h>
 #include <Localization/TextContext.h>
 #include <ModuleLoader/ModuleLoader.h>
+#include <Platform/File.h>
 #include <PlatformWindow/Window.h>
+#include <ScriptGame/ScriptGameSubsystem.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Notifications/NotificationItem.h>
 
@@ -33,16 +36,27 @@ constexpr TextLiteral TryoutStartFailedText =
     Loc("Shell.Tryout.StartFailed", "Tryout could not start");
 // 시작 실패 알림이 남는 시간(초)이다(사용자 파일 실패 알림과 같다).
 constexpr float TryoutStartFailedExpire = 6.0f;
+// Sparks 프로그램 없이·오래된 프로그램으로 시작할 때의 알림 글이다(ScriptRuntime 35장 32.93절
+// f-D1).
+constexpr TextLiteral TryoutSparksMissingText =
+    Loc("Shell.Tryout.SparksMissing", "Tryout runs without Sparks scripts");
+constexpr TextLiteral TryoutSparksStaleText =
+    Loc("Shell.Tryout.SparksStale", "The Sparks program is older than its sources");
+// Tryout 설정 문맥에 넣는 Sparks 프로그램 목록 설정 이름이다(ScriptGame e-D5).
+constexpr StringView TryoutProgramFileSetting = "script.program_file";
+// Sparks 프로그램 목록 경로 칸이다.
+constexpr usize TryoutProgramFileBytes = 1024;
 
 } // namespace
 
 ShellTryout::ShellTryout(Allocator& allocator, ModuleLoader& modules, ShellLevels& levels,
                          EditorNotifications& notifications, const config::ConfigContext* settings,
                          const ProjectLayout& layout, const ShellAssetSource* assetSource,
-                         ShellTryoutSettingsBoot settingsBoot, TextService* preview) noexcept
+                         ShellTryoutSettingsBoot settingsBoot, ShellTryoutScripts scripts,
+                         TextService* preview) noexcept
     : allocator_(allocator), modules_(modules), levels_(levels), notifications_(notifications),
       preview_(preview), settings_(settings), layout_(layout), assetSource_(assetSource),
-      tryoutSettings_(allocator, settings, settingsBoot) {
+      tryoutSettings_(allocator, settings, settingsBoot), scripts_(scripts) {
     // 레벨 재료의 New Level·Open Level 켜짐이 Tryout 상태를 본다(38장 세부 4).
     levels_.SetTryout(this);
 }
@@ -423,14 +437,28 @@ void ShellTryout::StartSession() noexcept {
     }
 
     start_ = Move(start.Value());
+    // Sparks 프로그램이다(ScriptRuntime 35장 32.93절 f-D1): 목록 경로는 부팅 값이라 Tryout 설정
+    // 문맥의 봉인 전에 Session 대입으로 넣는다(설계 리뷰 M1).
+    StringBuilder<TryoutProgramFileBytes> programFile(allocator_);
+    bool scripts = PlanSparks(programFile);
+    const ShellSettingAssignment programAssignment{TryoutProgramFileSetting, programFile.View()};
     // Tryout 설정 문맥을 세운다(STD218 — 원인 Error는 boot 함수가 남겼다).
-    if (!tryoutSettings_.Boot()) {
+    if (!tryoutSettings_.Boot(scripts ? Span<const ShellSettingAssignment>(&programAssignment, 1)
+                                      : Span<const ShellSettingAssignment>())) {
         start_.Reset();
         NotifyStartFailed(ErrorCode::DependencyFailed);
         return;
     }
 
     config::ConfigContext* tryoutContext = TryoutSettings();
+    // ScriptGameSubsystem은 엔진 설정 문맥이 필수다(e-D5 — 사람 실행 호스트는 늘 문맥을 준다).
+    if (scripts && tryoutContext == nullptr) {
+        Log::Warning(LogEditorFramework,
+                     "Tryout runs without Sparks scripts: Tryout has no settings context");
+        NotifySparks(TryoutSparksMissingText, "Tryout has no settings context");
+        scripts = false;
+    }
+
     const config::ConfigContext* startSettings =
         tryoutContext != nullptr ? tryoutContext : settings_;
     const StringView projectDirectory =
@@ -473,10 +501,18 @@ void ShellTryout::StartSession() noexcept {
     // 설정 문맥이 있고 에디터 에셋 원천이 돌면 EngineAssets가 원천으로 에셋을 읽는다(39.3절 4 —
     // EngineAssets는 설정 문맥이 필수, 원천이 없으면 쿠킹 루트가 없는 개발 트리에서 시작이
     // 실패한다).
+    usize engineSubsystemCount = 0;
     if (tryoutContext != nullptr && assetSource_ != nullptr && assetSource_->IsRunning()) {
-        engineAssetsSubsystem_ = EngineAssetsSubsystemType();
-        args.subsystems = Span<const EngineSubsystemType>(&engineAssetsSubsystem_, 1);
+        engineSubsystems_[engineSubsystemCount++] = EngineAssetsSubsystemType();
     }
+
+    // Sparks 프로그램을 돌리는 Engine Subsystem이다(e-D1). World 서비스는 ScriptWorld 모듈이 World
+    // catalog로 준다(게임 시작 설명의 모듈 Subsystem — f-D1).
+    if (scripts) {
+        engineSubsystems_[engineSubsystemCount++] = ScriptGameSubsystem::Type();
+    }
+
+    args.subsystems = Span<const EngineSubsystemType>(engineSubsystems_, engineSubsystemCount);
 
     args.game = start_->Game();
     args.fixedFrameDeltaSeconds = fixedFrameDeltaSeconds_;
@@ -504,6 +540,61 @@ void ShellTryout::ReleaseSession() noexcept {
     session_.Reset();
     start_.Reset();
     tryoutSettings_.Release();
+}
+
+bool ShellTryout::PlanSparks(StringBuilderBase& programFile) noexcept {
+    programFile.Clear();
+    if (scripts_.projectDirectory.IsEmpty() || scripts_.projectName.IsEmpty() ||
+        scripts_.configuration.IsEmpty()) {
+        return false;
+    }
+
+    auto plan = PlanSparksTryout(platform::PhysicalFileSystem(), scripts_.projectDirectory,
+                                 scripts_.projectName, scripts_.configuration, programFile);
+    if (!plan) {
+        Log::Warning(LogEditorFramework,
+                     "Tryout runs without Sparks scripts: the project sources or the program path "
+                     "could not be read ({Error})",
+                     ErrorCodeName(plan.Error()));
+        NotifySparks(TryoutSparksMissingText, ErrorCodeName(plan.Error()));
+        return false;
+    }
+
+    switch (plan.Value()) {
+    case SparksTryoutState::NoPackages:
+        Log::Info(LogEditorFramework,
+                  "Tryout runs without Sparks scripts: the project has no Sparks packages");
+        return false;
+    case SparksTryoutState::NoProgram:
+        Log::Warning(LogEditorFramework,
+                     "Tryout runs without Sparks scripts: no program at {Path}; build the project "
+                     "or save a script",
+                     programFile.View());
+        NotifySparks(TryoutSparksMissingText, programFile.View());
+        programFile.Clear();
+        return false;
+    case SparksTryoutState::Stale:
+        Log::Warning(LogEditorFramework,
+                     "The Sparks program is older than its sources; save a script to compile it "
+                     "({Path})",
+                     programFile.View());
+        NotifySparks(TryoutSparksStaleText, programFile.View());
+        return true;
+    case SparksTryoutState::Ready:
+        return true;
+    }
+
+    return false;
+}
+
+void ShellTryout::NotifySparks(const TextLiteral& text, StringView detail) noexcept {
+    ui::NotificationInfo info(allocator_);
+    info.text = Text(text);
+    info.subText = Text::FromValue(detail);
+    info.expireDuration = TryoutStartFailedExpire;
+    (void)notifications_.AddShowLogLink(info);
+    // 띄우지 못하면 Add가 원인 Warning을 남긴다.
+    (void)notifications_.Add(Move(info));
 }
 
 void ShellTryout::NotifyStartFailed(ErrorCode error) noexcept {
