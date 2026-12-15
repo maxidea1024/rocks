@@ -350,3 +350,26 @@ CM16a2b: Core `CubicBezierTessellate`(직선 → 끝점 하나, 곡선 → 문�
 - 더한 시험(convex 원소 위치): 시험용 Primitive가 원소 하나를 convex로 낸다 — 점 x 0–20·y ±5·z ±3(AABB 중심 (10, 0, 0)), 원소 center (40, 0, 0)·yaw 90°. 칠한 상자는 center + rotation · AABB 중심 = (40, 10, 0)이고 축 정렬 AABB 반크기 (5, 10, 3)이다 — center나 AABB 중심 어느 쪽을 빼먹어도(UE는 원소 위치를 빼먹는다 — 차이 7) 실패한다.
 - 더한 시험(`EndingPlay` 중 해제): 정리 hook에서 살아 있는 modifier를 새로 고치고 그 주인을 파괴하는 시험 Actor로 게임을 끝낸다 — 파괴 성공, Dynamic은 nav 관여 대기·tile 대기 0. 끝난 뒤 상태는 `OnWorldEndPlay`가 Actor 정리 뒤 dirty 영역·대기를 비워 관문이 없어도 같으므로, 끝내는 동안 나온 로그로 두 관문을 가린다: Dynamic은 과대 dirty 영역 Warning(설정 `dirtyAreaWarningSizeThreshold` 1 — `PushElementDirty`가 영역을 쌓기 전에 낸다) 0번, Static은 "빌드 뒤 바뀜" Info(`AcceptsRelevantChange`) 0번. 해제·바뀜의 `EndingPlay` 관문을 빼면 두 갈래가 모두 실패함을 확인했다.
 - 남은 미룬 시험(42.12·42.14절): link 주인 Primitive 통지에서 따라감, 수집 OutOfMemory 재시도.
+
+### 42.23 CM16b3 crowd AI 컨트롤러
+
+Prefab 16.40절(PF1f — 상속 subobject 형 교체, `SubobjectClass` 지정자)이 끝나 ERD145의 대기가 풀렸다.
+
+- **형**: `Gameplay/Ai/CrowdAiController.h` `CrowdAiController : AiController`(UE `ADetourCrowdAIController` —
+  생성자의 `SetDefaultSubobjectClass<UCrowdFollowingComponent>(TEXT("PathFollowingComponent"))`가 전부다).
+  선언은 `ROCKS_CLASS(WorldOnly, SubobjectClass(pathFollowing = "::rocks::CrowdFollowingComponent"))`이고
+  `CrowdFollowingComponent.h`를 클래스보다 먼저 include한다(16.40절 철자 규칙). 파생을 막지 않는다(UE도 Blueprint
+  파생을 받는다). 형 id는 `ids add --type rocks::CrowdAiController`.
+- **동작**: 새 코드는 없다. `AiController`는 빙의 때 자기 `pathFollowing`에 `Initialize`, 빙의 해제 때 `Cleanup`을
+  부르고(둘 다 virtual) 이동(`MoveTo`·`MoveToLocation`·`MoveToActor`, BT `MoveTo`, `AiTaskMoveTo`)과
+  `IsFollowingAPath`를 그 필드로 한다. 생성 형이 `CrowdFollowingComponent`이므로 빙의하면 crowd에 등록하고 이동은
+  crowd 조향으로, 빙의 해제는 crowd에서 뺀다. 다시 빙의하면 다시 등록한다(42.19절 미룬 시험 "다시 빙의 → 다시
+  등록"). Pawn 이동 하나를 경로 추종 하나가 가지므로 b1의 `SetNavMovement` 넘겨받기 Warning은 나지 않는다.
+- **42.5절 b2 쓰임 정리**: AI 이동을 crowd로 보내려면 `CrowdAiController`(또는 그 파생)를 쓴다. Pawn 소유
+  `CrowdFollowingComponent`(b2)는 AI가 아닌 이동·시험·도구용으로 남는다.
+- **시험**(`Gameplay/Tests/CrowdFollowingComponentTests.cpp` — 같은 navmesh 장면):
+  - 생성한 컨트롤러의 `pathFollowing` 실제 형이 `CrowdFollowingComponent`다.
+  - 빙의 → crowd agent 하나 늚, `MoveToLocation`이 crowd로 목표에 닿는다(crowd 시뮬레이션 상태 `Enabled`·
+    넘겨받기 Warning 0번).
+  - 빙의 해제 → agent 줄어듦, 다시 빙의 → 다시 늚.
+- ERD145는 풀렸다(대기 끝).
