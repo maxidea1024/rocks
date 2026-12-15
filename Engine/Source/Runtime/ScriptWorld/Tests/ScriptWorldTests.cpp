@@ -1070,11 +1070,13 @@ TEST(ScriptWorld_InitializeFailureRebinds) {
     CHECK(fixture.session.Runtime()->ClassCount() == ProgramClassCount);
 }
 
-// 편집 World에는 서비스가 없다(session을 묶지 않는다).
-TEST(ScriptWorld_EditorWorldHasNoService) {
+// 미리보기 World에는 바깥 session이 있어도 서비스가 없다(35-EI6f.ko.md 32.102절 f3-D3 — 묶는
+// World는 Game·Tryout과 레벨 편집 World뿐이다). 레벨 편집 World는 편집 모드로
+// 묶는다(ScriptWorldEditorTests).
+TEST(ScriptWorld_PreviewWorldHasNoService) {
     Fixture fixture;
     REQUIRE(fixture.prepared);
-    fixture.world = fixture.Make(1, ScriptOnly, WorldKind::Editor);
+    fixture.world = fixture.Make(1, ScriptOnly, WorldKind::Preview);
     REQUIRE(fixture.world);
     REQUIRE(fixture.world->Initialize());
     CHECK(fixture.world->GetSubsystem<ScriptWorldSubsystem>() == nullptr);

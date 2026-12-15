@@ -607,6 +607,21 @@ public:
         revisionObserverUser_ = user;
     }
 
+    // 편집 모드다(Docs/Design/ScriptRuntime/35-EI6f.ko.md 32.104절 f3-D10 — 레벨 편집 World에
+    // 묶인 runtime). 켜져 있으면 외부 수명 진입은 새 객체의 생성 초기화(필드 초기화자·`$init`)만
+    // 돌리고 수명 hook(Awake·Enable·Start·Tick 계열·Disable·Destroy)은 부르지 않는다(UE 편집
+    // World의 Actor도 BeginPlay·Tick이 없다). Destroy는 hook 없이 instance를 뗀다. 묶는 쪽
+    // (ScriptSession)이 runtime을 만들 때와 다시 묶을 때 World 종류로 정한다(32.106절). 클래스의
+    // hook 표지(Tick 계열 포함)는 바꾸지 않는다 — 형은 다시 묶기(travel)를 넘어 남으므로 모드마다
+    // 줄일 수 없고, 편집 World의 진입은 Done만 돌려준다.
+    void SetEditMode(bool editing) noexcept {
+        editMode_ = editing;
+    }
+
+    bool EditMode() const noexcept {
+        return editMode_;
+    }
+
     // R3 reload의 재생성 처리기다(30장 32.40절 c4-D4·32.42절 c4b-D4 — ScriptRegeneration.h).
     // 기반 클래스나 엔진 객체 배치가 바뀐 클래스에 객체가 있을 때, 처리기가 있고 편집 데이터
     // 빌드이고 공유 요청(ScriptTypeShare::ReloadModules)이 아니면 reload가 그 객체들을 새로 만든다.
@@ -1004,6 +1019,8 @@ private:
     uint32 lifecycleDepth_ = 0;
     // 열린 spawn 범위 수와 생성 수(조각 — 조각 끝에 0, 단계 — 단계를 열 때 0)다(29.18절 b-D6).
     uint32 spawnScopes_ = 0;
+    // 편집 모드다(SetEditMode — f3-D10).
+    bool editMode_ = false;
     uint32 fragmentSpawns_ = 0;
     uint32 stageSpawns_ = 0;
     struct StageKey {

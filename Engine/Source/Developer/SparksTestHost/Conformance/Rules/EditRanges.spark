@@ -1,0 +1,52 @@
+const Low: float = -0.5;
+const Top: int = 200;
+
+struct Tint {
+    @edit(Min: 0, Max: 255) var Level: uint8 = 0;
+    @edit(Max: 1.0) var Alpha: float32 = 1.0;
+}
+
+class Ranged : ScriptableComponent {
+    @edit(Min: -128, Max: 127) var Small: int8 = 0;
+    @edit(Min: 0, Max: Top) var Count: uint8 = 0;
+    @edit(Min: -9223372036854775808, Max: 9223372036854775807) var Wide: int = 0;
+    @edit(Max: 18446744073709551615) var Huge: uint64 = 0;
+    @edit(Min: Low, Max: 2) var Speed: float = 1.0;
+    @edit(Min: -1.5e38, Max: 3.4e38) var Narrow: float32 = 0.0;
+    @edit(Min: 5) var Floor: int32 = 5;
+    @edit var Plain: int = 0;
+    @edit var Paint: Tint;
+}
+
+class Errors : ScriptableComponent {
+    @edit(Min: 0.5) var Whole: int = 0;
+    @edit(Min: Low) var WholeConst: int = 0;
+    @edit(Min: -1) var Unsigned: uint16 = 0;
+    @edit(Max: 128) var Byte: int8 = 0;
+    @edit(Min: -129) var Below: int8 = 0;
+    @edit(Max: 256) var Octet: uint8 = 0;
+    @edit(Max: 9223372036854775808) var Over: int = 0;
+    @edit(Max: 3.5e38) var Single: float32 = 0.0;
+    @edit(Min: 10, Max: 1) var Backward: int = 0;
+    @edit(Min: 1.5, Max: -1.5) var BackwardFloat: float = 0.0;
+    @edit(Min: 1, Max: Top) var Tiny: int8 = 0;
+}
+
+class MoreRanged : ScriptableComponent {
+    @edit(Min: -0, Max: 3) var Zero: uint8 = 0;
+    @edit(Min: -1, Max: 0.5) var Mixed: float = 0.0;
+    @edit(Min: -3.4028235e38, Max: 3.4028235e38) var Edge: float32 = 0.0;
+}
+
+class MoreErrors : ScriptableComponent {
+    @edit(Min: 10, Max: 1) var BackwardUnsigned: uint8 = 0;
+    @edit(Min: 3, Max: 2.5) var MixedBackward: float = 0.0;
+    @edit(Max: 3.4028236e38) var PastEdge: float32 = 0.0;
+}
+
+struct BadTint {
+    @edit(Min: -1) var Level: uint8 = 0;
+    @edit(Max: 300) var Shade: uint8 = 0;
+    @edit(Min: 0.5) var Count: int = 0;
+    @edit(Min: 2, Max: 1.5) var Alpha: float32 = 1.0;
+}

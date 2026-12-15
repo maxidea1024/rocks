@@ -6,6 +6,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
 
+#include "ClothCollisionShape.h"
 #include "ClothSolverLod.h"
 
 // solver 안 천 하나다(Docs/Design/ClothSimulation 9.2.1절 — UE FClothingSimulationCloth). 천
@@ -13,13 +14,16 @@
 namespace rocks {
 
 struct ClothSolverCloth {
-    explicit ClothSolverCloth(Allocator& allocator) noexcept : lods(allocator) {
+    explicit ClothSolverCloth(Allocator& allocator) noexcept
+        : lods(allocator), collisionShapes(allocator) {
     }
 
     // 천 데이터다(solver보다 오래 산다 — sim 메시·map을 복사하지 않는다).
     const ClothingData* data = nullptr;
     // 천 LOD 순서의 LOD들이다.
     Array<ClothSolverLod> lods;
+    // 천을 더할 때 만든 충돌 형상 목록이다(11.2.3절 — 모든 천 LOD에 같다).
+    Array<ClothCollisionShape> collisionShapes;
     // SetActiveLod가 정한 LOD와 지난 Step이 진행한 LOD다. 둘이 다르면 다음 Step이 reset한다.
     int32 activeLod = ClothNoLod;
     int32 steppedLod = ClothNoLod;
@@ -48,6 +52,11 @@ struct ClothSolverCloth {
     // 이번 Update 자리의 그룹 변환이다(float로 좁힌 값 — UE PreSimulationTransforms, 10.2.4절 10).
     Quat groupRotation = Quat::Identity();
     Vec3 groupTranslation{0.0f, 0.0f, 0.0f};
+    // 이번 Update 자리의 가상 각속도와 회전 중심(solver 공간)이다(float — UE
+    // FictitiousAngularVelocities·ReferenceSpaceLocations, 10.4.1절). 그 Step의 모든 substep이
+    // 쓴다.
+    Vec3 fictitiousAngularVelocity{0.0f, 0.0f, 0.0f};
+    Vec3 referenceLocation{0.0f, 0.0f, 0.0f};
 };
 
 } // namespace rocks

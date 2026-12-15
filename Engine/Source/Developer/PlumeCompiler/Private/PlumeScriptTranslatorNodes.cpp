@@ -403,7 +403,12 @@ bool PlumeScriptTranslator::LowerMapGet(uint32 node) noexcept {
                     : ReadRapidParameter(node, name, type.type, values_[map].map,
                                          storedValid ? stored : Span<const uint8>(), id, pin.key);
         } else {
+            // 갱신만 읽는 속성의 생성 기본값은 이 출력의 기본값 핀부터 찾는다(6.12.13절 PU4f1b).
+            readDefaultNode_ = defaultPin.IsNone() ? FrontNone : node;
+            readDefaultPin_ = defaultPin;
             value = ReadParameter(name, type.type, values_[map].map, defaultValue, id, pin.key);
+            readDefaultNode_ = FrontNone;
+            readDefaultPin_ = Name();
         }
 
         AddOutput(node, pin.key, value);

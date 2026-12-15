@@ -22,10 +22,11 @@ struct CommandProbeSettings {
 };
 
 // 편집 명령 검증 fixture다(18.6절 6단계): 노출(Edit·DisplayOnly·없음), setter 없는 ReadOnly, 편집
-// 위치, EnableIf, 범위, struct 멤버 노출, 타입 hook canEdit(locked면 모든 편집 거부). ST4e2b2 경로
-// 모양(배열 원소 values, 단일 값 Optional maybe, InstancedStruct payload)과 부분 실패(label —
-// 시험이 대상 하나의 String만 실패 allocator로 바꾼다). 파생 다중 대상 시험을 위해 final이 아니다
-// (CommandProbeExtraComponent).
+// 위치, EnableIf, 범위, struct 멤버 노출, 타입 hook canEdit(locked면 모든 편집 거부,
+// lockToolEdits면 도구 출처 편집만 거부 — EditQuery::origin, Docs/Design/RocksStrata 40.11절).
+// ST4e2b2 경로 모양(배열 원소 values, 단일 값 Optional maybe, InstancedStruct payload)과 부분
+// 실패(label — 시험이 대상 하나의 String만 실패 allocator로 바꾼다). 파생 다중 대상 시험을 위해
+// final이 아니다(CommandProbeExtraComponent).
 ROCKS_CLASS()
 class CommandProbeComponent : public Component {
     ROCKS_GENERATED_BODY()
@@ -37,7 +38,10 @@ public:
 
     // 타입 hook canEdit이다(UE CanEditChange).
     bool CanEdit(const EditQuery& query) const noexcept {
-        (void)query;
+        if (lockToolEdits && query.origin == EditOrigin::Tool) {
+            return false;
+        }
+
         return !locked;
     }
 
@@ -57,6 +61,7 @@ public:
     ROCKS_PROPERTY(Edit) InstancedStruct<> payload;
 
     ROCKS_NATIVE() bool locked = false;
+    ROCKS_NATIVE() bool lockToolEdits = false;
 };
 
 } // namespace rocks::world_fixture

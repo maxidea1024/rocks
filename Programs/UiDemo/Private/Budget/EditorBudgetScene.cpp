@@ -271,7 +271,9 @@ Result<void> EditorBudgetScene::WriteLogLine(uint64 index) noexcept {
 }
 
 BudgetTargets EditorBudgetScene::Targets() const noexcept {
-    return {.gameUi = EditorBudgetGameUiTarget, .laneUi = EditorBudgetLaneUiTarget};
+    return {.gameUi = EditorBudgetGameUiTarget,
+            .laneUi = EditorBudgetLaneUiTarget,
+            .gpu = EditorBudgetGpuTarget};
 }
 
 Result<void> EditorBudgetScene::Update(uint64 frame) noexcept {

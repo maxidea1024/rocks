@@ -28,6 +28,9 @@
 | 23 | 2026-12-16 | PU4f1a 구현에 맞춘 정정(6.12.13·6.12.14절): 종류 검사(모르는 노드 종류는 가져오기가 막음 — 공통 불변식은 미해석 노드를 허용), Plume.Output은 끄기가 없어 꺼진 출력 노드는 GI13, 등록 시험은 `RegisterPlumeScriptSourceImporter`(제품 묶음은 PU4f1c 실제 가져오기가 확인) |
 | 24 | 2026-12-16 | PU4f1a 구현 리뷰 반영(24.29절): 에셋 타입 세션 목록에 `PlumeSchema`(의존 폐포에 `Plume`, ProductAssetHooks가 링크 — 빠지면 모든 asset-import 실패, `Plume`만이면 원본 그래프 record 미등록), `version` 칸 전체 대입 막음, 버전 교체 차례(그래프 먼저 검사·새 버전 `Version_<id>`·옛 버전은 성공 뒤에 지움·Outer 확인), 안쪽 Text(`moduleDependencies[i].description`) Localized, 빈 문자열은 빈 Text, 원본 밖 실패 로그, 시험 보강 |
 | 25 | 2026-12-16 | PU4f1b 구현 결정(6.12.13절): `PlumeMissingAttribute`(이름·타입·저장 값 byte — 비면 읽기 규칙 5), 갱신 읽기의 일반 속성 읽기 길만(수식 읽기는 밖), 저장 값 표지로 연결 값과 가름, 최종 컴파일은 미루지 않음, Warning은 합성이 모으기 결과에서 옮김, 커밋 원소 타입·크기 오류 |
+| 26 | 2026-12-16 | PU4f1b 구현 리뷰 반영(24.30절): 갱신만 읽는 속성 기본값을 UE `HandleReadUnknownMissingDefault` 순회로(연결된 MapGet 이름 `bindings` — 외부 상수에서 멈추고 지역은 기본값 핀으로 재귀, 그 밖엔 핀 자신의 저장 값), `AttributeDefaultNotConstant` 없앰(PUO13 닫음), 갱신이 먼저 읽고 나중에 쓰는 속성도 기본값을 남김, 저장 값은 핀 타입이 읽기 타입과 같을 때만. PU4f1a 리뷰 낮음 넷: `role` 칸은 임포터가 읽고 `properties` 대입은 모든 검사 뒤 게시, 확정 뒤 옛 버전 지우기 실패는 경고와 성공, 버전 객체 이름 겹침은 `_N`, 의존 설명 Text 키는 의존 이름 |
+| 28 | 2026-12-16 | PU4f1b 2차 반영 재리뷰(24.30절 셋째 표): 의존 설명 키의 이름 조각에서 `\`·`#`·`]` 이스케이프(이름 `A#2`와 둘째 `A`가 같은 키), 확정 실패 주석을 스펙 표기에 맞춤, 닿지 않는 오류 길 두 곳은 주입 시험 없음으로 적음(6.12.13·6.12.14절) |
+| 27 | 2026-12-16 | PU4f1b 리뷰 반영 리뷰(24.30절 둘째 표): binding은 생성의 첫 읽기 기본값·외부 상수로만 풂(UE `UniqueVarToChunk`), 근원 기본값 속성은 Binding 모드처럼 핀을 보지 않음, 순회 깊이 한도 대신 노드 수 초과는 `GraphCycle`, 확정 실패는 새 버전을 지우고 남는 상태를 적음, 의존 이름 겹침·빈 이름 허용(`#n` 키), 역할 칸은 이름만 |
 
 ## 리뷰 기록
 
@@ -60,3 +63,4 @@
 - [24.27 PU4e5 구현 리뷰](24-Revisions/24.27-Pu4e5Review.ko.md)
 - [24.28 PU4f 설계 리뷰](24-Revisions/24.28-Pu4fDesignReview.ko.md)
 - [24.29 PU4f1a 구현 리뷰](24-Revisions/24.29-Pu4f1aReview.ko.md)
+- [24.30 PU4f1b 구현 리뷰·PU4f1a 후속](24-Revisions/24.30-Pu4f1bReview.ko.md)

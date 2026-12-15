@@ -17,6 +17,11 @@ constexpr usize StrataSettingsEngineDirectoryBytes = 4096;
 constexpr StringView StrataSavedFolderName = "Saved";
 // 셸이 준 Session 층 대입의 출처 태그다(config 출처 스택 — 명령줄 `--set`과 가른다).
 constexpr StringView StrataShellAssignmentTag = "strata.shell";
+// 셸 이름 pool 한도다(Docs/Design/RocksStrata 40.12절 SN1a — 설정·에셋 객체·편집 World·모든 Tryout
+// 실행이 이 pool 하나에 쌓이고 entry는 셸이 끝날 때까지 회수하지 않는다). 엔진 기본(65,536 entry·
+// 16 MiB)의 16배·4배다.
+constexpr uint64 StrataNamePoolEntries = 1048576;
+constexpr usize StrataNamePoolStorageBytes = 64 * 1024 * 1024;
 
 } // namespace
 
@@ -69,6 +74,11 @@ bool BootStrataSettings(HostSettings& settings, const StrataSettingsInput& input
     options.savedDir = saved.Value().View();
     options.modules = input.modules;
     options.processDefault = input.processDefault;
+    // 셸 설정이 셸 pool을 연다. Tryout 설정은 그 pool을 빌리므로 한도를 주지 않는다(SN1a).
+    if (input.processDefault) {
+        options.names.maxEntries = StrataNamePoolEntries;
+        options.names.maxStorageBytes = StrataNamePoolStorageBytes;
+    }
     // 단계마다 실패는 HostSettings가 진단과 함께 기록한다(여기서 다시 남기지 않는다).
     if (!settings.Initialize(options) || !settings.LoadFiles()) {
         return false;

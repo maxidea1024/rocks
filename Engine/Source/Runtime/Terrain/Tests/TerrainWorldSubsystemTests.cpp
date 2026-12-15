@@ -772,19 +772,20 @@ TEST(Terrain_InfoListsTheOwnerPaintLayers) {
     FieldValue key(fixture.allocator);
     key.kind = ValueKind::UInt32;
     key.unsignedInteger = TerrainIndexLodGroup;
-    auto editLod = [&](ObjectHandle target) noexcept {
+    auto editLod = [&](ObjectHandle target, EditOrigin origin) noexcept {
         const ObjectHandle targets[] = {target};
         return EditField(world.Objects(), world.Access(), targets, lodPath.View(), key,
-                         EditChangeKind::Committed, EditOrigin::User);
+                         EditChangeKind::Committed, origin);
     };
 
-    // Rock을 hook 없이 뺀다. region 편집은 표를 다시 만들지 않고, 주인 편집은 다시 만든다.
+    // Rock을 hook 없이 뺀다. region 편집은 표를 다시 만들지 않고, 주인 편집은 다시 만든다. region의
+    // lodGroupKey는 상속 필드라 주인 → region 복사(Propagation)로만 바뀐다(TN2b2b2 잠금).
     REQUIRE(world.With<TerrainProxy>(owner.Value(), [&](TerrainProxy& proxy) noexcept {
         CHECK(proxy.targetLayers.Erase(rock));
     }));
-    REQUIRE(editLod(region.Value()));
+    REQUIRE(editLod(region.Value(), EditOrigin::Propagation));
     CHECK(info->LayerCount() == 3u);
-    REQUIRE(editLod(owner.Value()));
+    REQUIRE(editLod(owner.Value(), EditOrigin::User));
     CHECK(info->LayerCount() == 2u);
     CHECK(info->FindLayer(rock) == nullptr);
 
@@ -806,7 +807,7 @@ TEST(Terrain_InfoListsTheOwnerPaintLayers) {
         }
     }));
     key.unsignedInteger = TerrainIndexOtherLodGroup;
-    REQUIRE(editLod(owner.Value()));
+    REQUIRE(editLod(owner.Value(), EditOrigin::User));
     CHECK(info->LayerAt(1).layerName == hole && info->LayerAt(1).layerInfo == grassInfo);
 
     REQUIRE(world.DestroyActor(owner.Value()));

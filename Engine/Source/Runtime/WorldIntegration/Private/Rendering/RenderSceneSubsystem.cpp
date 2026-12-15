@@ -806,6 +806,10 @@ void RenderSceneSubsystem::RemoveLight(SlotHandle handle) noexcept {
         atmosphereDirty_ = true;
     }
 
+    if (light->role == static_cast<uint8>(RenderLightRole::VolumetricCloud)) {
+        cloudDirty_ = true;
+    }
+
     // 지정 cube 사용자를 놓는다(보낸 capture cube는 제거를 실은 packet 뒤 연결이 놓는다).
     ReleaseLightTextures(*light);
 
@@ -835,6 +839,10 @@ void RenderSceneSubsystem::MarkLightValuesDirty(SlotHandle handle) noexcept {
         if (light->role == static_cast<uint8>(RenderLightRole::SkyAtmosphere)) {
             atmosphereDirty_ = true;
         }
+
+        if (light->role == static_cast<uint8>(RenderLightRole::VolumetricCloud)) {
+            cloudDirty_ = true;
+        }
     }
 }
 
@@ -862,6 +870,7 @@ Result<render::RenderLightId> RenderSceneSubsystem::AllocateLightId() noexcept {
 
 void RenderSceneSubsystem::ResolveLights() noexcept {
     uint32 skies = 0;
+    uint32 clouds = 0;
     for (Light& light : lights_) {
         if (!light.live) {
             continue;
@@ -876,12 +885,15 @@ void RenderSceneSubsystem::ResolveLights() noexcept {
                 fogDirty_ = true;
             } else if (read.role == RenderLightRole::SkyAtmosphere) {
                 atmosphereDirty_ = true;
+            } else if (read.role == RenderLightRole::VolumetricCloud) {
+                cloudDirty_ = true;
             } else if (read.role == RenderLightRole::Unsupported) {
                 ReportUnsupported(read);
             }
         }
 
         skies += light.role == static_cast<uint8>(RenderLightRole::Sky) ? 1u : 0u;
+        clouds += light.role == static_cast<uint8>(RenderLightRole::VolumetricCloud) ? 1u : 0u;
     }
 
     if (skies > 1 && !multipleSkyReported_) {
@@ -889,6 +901,14 @@ void RenderSceneSubsystem::ResolveLights() noexcept {
         Log::Warning(LogRenderScene,
                      "World has {Count} sky lights; the most recently added one is used",
                      static_cast<uint64>(skies));
+    }
+
+    // UE와 같이 장면 구름은 하나다(첫 것).
+    if (clouds > 1 && !multipleCloudReported_) {
+        multipleCloudReported_ = true;
+        Log::Warning(LogRenderScene,
+                     "World has {Count} volumetric clouds; the first added one is used",
+                     static_cast<uint64>(clouds));
     }
 }
 
@@ -940,7 +960,9 @@ void RenderSceneSubsystem::PrepareLightTextures() noexcept {
         // rect light의 source texture(32.14.5절 RS9e2c)와 local 광원의 IES profile(32.14.6절
         // RS9e3)도 같은 길로 잡는다.
         const bool local = light.role == static_cast<uint8>(RenderLightRole::Light);
-        if (!light.live || (!sky && !capture && !local) ||
+        // 볼륨 구름은 머티리얼만 잡는다(44.5a절 VC1).
+        const bool cloud = light.role == static_cast<uint8>(RenderLightRole::VolumetricCloud);
+        if (!light.live || (!sky && !capture && !local && !cloud) ||
             (light.texturePrepared && !light.valuesDirty)) {
             continue;
         }
@@ -954,7 +976,7 @@ void RenderSceneSubsystem::PrepareLightTextures() noexcept {
         }
 
         light.texturePrepared = true;
-        if (sky) {
+        if (sky || cloud) {
             light.valuesDirty = false;
         }
 
@@ -991,9 +1013,9 @@ void RenderSceneSubsystem::PrepareLightTextures() noexcept {
             use.used = true;
         }
 
-        // 광원 함수 머티리얼(32.14.7절 RS9e4)도 같은 규칙으로 잡는다.
-        LightMaterialUse& function = light.lightFunction;
-        const AssetId wantedMaterial = local ? read.lightFunctionMaterial : AssetId{};
+        // 광원 함수 머티리얼(32.14.7절 RS9e4)과 구름 머티리얼(44.5a절 VC1)도 같은 규칙으로 잡는다.
+        LightMaterialUse& function = light.material;
+        const AssetId wantedMaterial = local || cloud ? read.material : AssetId{};
         if (wantedMaterial == function.material) {
             continue;
         }
@@ -1014,9 +1036,10 @@ void RenderSceneSubsystem::PrepareLightTextures() noexcept {
         if (!used) {
             function.reported = true;
             Log::Warning(LogRenderScene,
-                         "Light function material {Asset} could not be requested ({Error}); the "
-                         "light is sent without its light function",
-                         wantedMaterial, ErrorCodeName(used.Error()));
+                         "{Kind} material {Asset} could not be requested ({Error}); it is sent "
+                         "without that material",
+                         cloud ? "Volumetric cloud" : "Light function", wantedMaterial,
+                         ErrorCodeName(used.Error()));
             continue;
         }
 
@@ -1026,16 +1049,16 @@ void RenderSceneSubsystem::PrepareLightTextures() noexcept {
 }
 
 RenderSceneSubsystem::LightTextureState
-RenderSceneSubsystem::ResolveLightFunction(Light& light, const RenderLightRead& read,
+RenderSceneSubsystem::ResolveLightMaterial(Light& light, const RenderLightRead& read,
                                            render::RenderMaterialId& out) noexcept {
     out = render::RenderMaterialId{};
-    if (read.lightFunctionMaterial.IsNull()) {
+    if (read.material.IsNull()) {
         return LightTextureState::NotUsed;
     }
 
-    LightMaterialUse& use = light.lightFunction;
+    LightMaterialUse& use = light.material;
     // Prepare가 이번 프레임 값을 잡았다(아니면 다음 프레임에 본다).
-    if (read.lightFunctionMaterial != use.material) {
+    if (read.material != use.material) {
         return LightTextureState::Loading;
     }
 
@@ -1049,8 +1072,10 @@ RenderSceneSubsystem::ResolveLightFunction(Light& light, const RenderLightRead& 
         if (!use.reported) {
             use.reported = true;
             Log::Warning(LogRenderScene,
-                         "Light function material {Asset} could not be used ({Error}); the light "
-                         "is drawn without its light function",
+                         "{Kind} material {Asset} could not be used ({Error}); it is drawn "
+                         "without that material",
+                         read.role == RenderLightRole::VolumetricCloud ? "Volumetric cloud"
+                                                                       : "Light function",
                          use.material, ErrorCodeName(info.error));
         }
 
@@ -1164,7 +1189,7 @@ void RenderSceneSubsystem::ReleaseLightTextures(Light& light) noexcept {
         use = LightTextureUse{};
     }
 
-    LightMaterialUse& function = light.lightFunction;
+    LightMaterialUse& function = light.material;
     if (function.used) {
         connection_->UnuseMaterial(function.material);
     }
@@ -1445,7 +1470,7 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
                                     desc.iesTextureMips, &profileInfo);
             // 광원 함수 머티리얼(32.14.7절 RS9e4)도 적재 중이면 미룬다.
             const LightTextureState function =
-                ResolveLightFunction(light, read, desc.lightFunctionMaterial);
+                ResolveLightMaterial(light, read, desc.lightFunctionMaterial);
             if (texture == LightTextureState::Loading || profile == LightTextureState::Loading ||
                 function == LightTextureState::Loading) {
                 ++pendingTextures_;
@@ -1474,9 +1499,9 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
                 use.hasInFlight = true;
             }
 
-            light.lightFunction.inFlight =
-                function == LightTextureState::Ready ? light.lightFunction.material : AssetId{};
-            light.lightFunction.hasInFlight = true;
+            light.material.inFlight =
+                function == LightTextureState::Ready ? light.material.material : AssetId{};
+            light.material.hasInFlight = true;
         }
 
         // dirty 표지는 실을 때 지우고 거부되면 되돌린다(BuildFrame~Commit 사이의 변경을 잃지
@@ -1604,6 +1629,45 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
         atmosphereDirty_ = false;
     }
 
+    if (cloudDirty_) {
+        // 첫 볼륨 구름이다(UE 장면에 하나 — Renderer 44.5a절 VC1). 없으면 끈다. 머티리얼이 아직
+        // 올라오지 않았으면 보내지 않고 다음 프레임에 다시 본다(광원 함수 머티리얼과 같다).
+        Light* active = nullptr;
+        for (Light& light : lights_) {
+            if (light.live && light.role == static_cast<uint8>(RenderLightRole::VolumetricCloud) &&
+                (active == nullptr || light.order < active->order)) {
+                active = &light;
+            }
+        }
+
+        render::RenderVolumetricCloudDesc cloud;
+        bool loading = false;
+        if (active != nullptr) {
+            const RenderLightRead read = ReadRenderLight(*world_, active->component);
+            if (read.role == RenderLightRole::VolumetricCloud) {
+                cloud = read.cloud;
+                const LightTextureState material =
+                    ResolveLightMaterial(*active, read, cloud.material);
+                if (material == LightTextureState::Loading) {
+                    loading = true;
+                    ++out.pendingLoads;
+                } else {
+                    active->material.inFlight = material == LightTextureState::Ready
+                                                    ? active->material.material
+                                                    : AssetId{};
+                    active->material.hasInFlight = true;
+                }
+            }
+        }
+
+        if (!loading) {
+            out.volumetricCloudChanged = true;
+            out.volumetricCloud = cloud;
+            cloudInFlight_ = true;
+            cloudDirty_ = false;
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -1623,11 +1687,11 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
             use.hasInFlight = false;
         }
 
-        if (accepted && light.live && light.lightFunction.hasInFlight) {
-            ReplaceSentMaterial(light.lightFunction.sent, light.lightFunction.inFlight);
+        if (accepted && light.live && light.material.hasInFlight) {
+            ReplaceSentMaterial(light.material.sent, light.material.inFlight);
         }
 
-        light.lightFunction.hasInFlight = false;
+        light.material.hasInFlight = false;
 
         // 거부되면 실은 변경을 되돌린다(추가는 addSent가 거짓이라 다음 packet에 전체 desc로 다시).
         if (!accepted) {
@@ -1655,6 +1719,7 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
         skyDirty_ = skyDirty_ || skyInFlight_;
         fogDirty_ = fogDirty_ || fogInFlight_;
         atmosphereDirty_ = atmosphereDirty_ || atmosphereInFlight_;
+        cloudDirty_ = cloudDirty_ || cloudInFlight_;
     }
 
     if (accepted) {
@@ -1679,6 +1744,7 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
     skyInFlight_ = false;
     fogInFlight_ = false;
     atmosphereInFlight_ = false;
+    cloudInFlight_ = false;
 }
 
 void RenderSceneSubsystem::ClearLights() noexcept {
@@ -1712,6 +1778,8 @@ void RenderSceneSubsystem::ClearLights() noexcept {
     fogInFlight_ = false;
     atmosphereDirty_ = false;
     atmosphereInFlight_ = false;
+    cloudDirty_ = false;
+    cloudInFlight_ = false;
 }
 
 uint32 RenderSceneSubsystem::PendingPrimitives() const noexcept {

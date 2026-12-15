@@ -300,6 +300,14 @@ void RenderLightTable::Apply(const SceneChangeList& changes) noexcept {
         }
     }
 
+    if (changes.volumetricCloudChanged) {
+        if (const char* reason = ValidateVolumetricCloud(changes.volumetricCloud)) {
+            Violation("volumetric cloud", RenderLightId{}, reason);
+        } else {
+            cloud_ = changes.volumetricCloud;
+        }
+    }
+
     if (changes.skyLightChanged) {
         const RenderSkyLightDesc& sky = changes.skyLight;
         if (!IsFinite(sky.color) || !IsFinite(sky.lowerHemisphereColor) ||
@@ -317,6 +325,61 @@ void RenderLightTable::Apply(const SceneChangeList& changes) noexcept {
     }
 
     RefreshAtmosphereLights();
+}
+
+const char*
+RenderLightTable::ValidateVolumetricCloud(const RenderVolumetricCloudDesc& cloud) noexcept {
+    if (!cloud.present) {
+        return nullptr;
+    }
+
+    const float distances[] = {cloud.layerBottomAltitudeKm,
+                               cloud.tracingStartDistanceFromCameraKm,
+                               cloud.aerialPerspectiveRayleighScatteringStartDistanceKm,
+                               cloud.aerialPerspectiveRayleighScatteringFadeDistanceKm,
+                               cloud.aerialPerspectiveMieScatteringStartDistanceKm,
+                               cloud.aerialPerspectiveMieScatteringFadeDistanceKm};
+    for (usize index = 0; index < sizeof(distances) / sizeof(distances[0]); ++index) {
+        if (!math::IsFinite(distances[index]) || (index > 0 && distances[index] < 0.0f)) {
+            return "volumetric cloud altitude or distances are not finite or negative";
+        }
+    }
+
+    const float positives[] = {cloud.layerHeightKm,
+                               cloud.tracingStartMaxDistanceKm,
+                               cloud.tracingMaxDistanceKm,
+                               cloud.planetRadiusKm,
+                               cloud.viewSampleCountScale,
+                               cloud.reflectionViewSampleCountScale,
+                               cloud.shadowViewSampleCountScale,
+                               cloud.shadowReflectionViewSampleCountScale,
+                               cloud.shadowTracingDistanceKm};
+    for (const float value : positives) {
+        if (!math::IsFinite(value) || !(value > 0.0f)) {
+            return "volumetric cloud height, distances, planet radius or sample count scales "
+                   "are not finite and positive";
+        }
+    }
+
+    if (!(cloud.skyLightCloudBottomOcclusion >= 0.0f &&
+          cloud.skyLightCloudBottomOcclusion <= 1.0f) ||
+        !(cloud.stopTracingTransmittanceThreshold >= 0.0f &&
+          cloud.stopTracingTransmittanceThreshold <= 1.0f)) {
+        return "volumetric cloud occlusion or transmittance threshold is outside [0, 1]";
+    }
+
+    if (!IsFinite(cloud.groundAlbedo) || !IsNonNegative(cloud.groundAlbedo)) {
+        return "volumetric cloud ground albedo is not finite or negative";
+    }
+
+    if (cloud.tracingMaxDistanceMode !=
+            RenderVolumetricCloudTracingMaxDistanceMode::DistanceFromCloudLayerEntryPoint &&
+        cloud.tracingMaxDistanceMode !=
+            RenderVolumetricCloudTracingMaxDistanceMode::DistanceFromPointOfView) {
+        return "volumetric cloud tracing max distance mode is unknown";
+    }
+
+    return nullptr;
 }
 
 const RenderLightDesc* RenderLightTable::AtmosphereLight(uint32 index) const noexcept {

@@ -48,7 +48,9 @@ Result<SharedPtr<Element>> BudgetRowSource::CreateRow(Allocator& allocator) noex
 
 Result<void> BudgetRowSource::BindRow(Element& row, TableItem item) noexcept {
     StringBuilder<> text(allocator_);
-    if (auto written = text.TryAppendFormat("Item {}", item.key); !written) {
+    // 고정 폭(0을 채운 8자리 — 100만 item의 가장 큰 key 16,000,000)이다. 글 길이가 index를 따라
+    // 바뀌면 다시 쓴 줄의 glyph 배열이 커지며 할당이 잡혀 크기 비교가 거짓으로 실패한다(50.2절).
+    if (auto written = text.TryAppendFormat("Item {:08}", item.key); !written) {
         return written;
     }
 

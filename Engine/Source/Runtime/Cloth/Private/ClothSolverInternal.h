@@ -9,6 +9,7 @@
 #include <Mesh/SkeletalMesh/Clothing/ClothWeightTarget.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
 
+#include <Cloth/ClothCollisionData.h>
 #include <Cloth/ClothSolverFrame.h>
 
 #include "ClothSolverCloth.h"
@@ -66,6 +67,13 @@ void CaptureReferenceSpace(ClothSolverCloth& cloth, const ClothSolverFrame& fram
 // 9.2.4절 1의 4: LOD 구간을 지금 skin 값(animPositions·animNormals)의 시작 pose로 놓는다.
 void ResetStartPose(ClothSolverState& state, const ClothSolverLod& lod) noexcept;
 
+// 10.5절: 진행한 LOD previous의 입자(p·법선·v)와 지난 skin(old 위치·법선)을 전환 자료로 활성 LOD
+// current에 얹는다(x = p, v, oldAnimPositions·oldAnimNormals). 배열 맞바꾸기와 current skin 뒤에
+// 부른다. 조건(10.5.1절 — 둘 다 LOD, 한 단계 차이, 자료 길이 = current 정점 수)을 만족하지 않으면
+// 아무것도 바꾸지 않고 거짓이다.
+bool WrapClothLod(ClothSolverState& state, const ClothSolverCloth& cloth, int32 previous,
+                  int32 current) noexcept;
+
 // 9.2.4절 1의 6·7: LOD 구간의 질량·역질량과 고정 입자 수를 정한다. x는 시작 pose여야 한다.
 void SetLodMass(ClothSolverState& state, ClothSolverLod& lod, const ClothConfig& config,
                 const ClothSimMesh& mesh) noexcept;
@@ -94,7 +102,31 @@ struct ClothReferenceMotion {
                                NumericLimits<float>::Max()};
     float maxAngularVelocity = NumericLimits<float>::Max();
     float maxAngularAcceleration = NumericLimits<float>::Max();
+    // 가상 힘 모델과 각 배율이다(10.4.1절 — reset·teleport 갈래는 None).
+    ClothFictitiousForces fictitiousModel = ClothFictitiousForces::None;
+    float fictitiousAngularScale = 1.0f;
 };
+
+// 10.4.2절: 원심력 입력이다. angularVelocity는 천의 가상 각속도를 double로 넓힌 값, center는 회전
+// 중심(solver 공간)이다. enabled가 거짓이면 외력은 0이다.
+struct ClothFictitiousForce {
+    bool enabled = false;
+    Vec3d angularVelocity{0.0, 0.0, 0.0};
+    Vec3 center{0.0f, 0.0f, 0.0f};
+};
+
+// UE UE_KINDA_SMALL_NUMBER(IsNearlyZero 기본 허용 오차)다.
+inline constexpr float ClothFictitiousTolerance = 1.0e-4f;
+
+// 10.4.2절: 천의 원심력 입력을 만든다. 켜짐은 가상 각속도의 어느 성분이든 |ω| > (double)1e-4f다
+// (UE !IsNearlyZero — NaN이면 켜짐).
+ClothFictitiousForce MakeClothFictitiousForce(const ClothSolverCloth& cloth) noexcept;
+
+// 9.7.4절·10.4.2절: 입자 particle의 압력 전 가속도 = gravity + float3(원심력) × invM이다. 원심력은
+// 0 − (ω × (ω × X)) × m(double, X = double(x − center) — 빼기는 float)이고 꺼져 있으면 0이라 +0을
+// 더한다.
+Vec3 ClothBaseAcceleration(const ClothSolverState& state, uint32 particle, const Vec3& gravity,
+                           const ClothFictitiousForce& fictitious) noexcept;
 
 // 10.3.1절: 천 설정의 자르기 값에 frame 전역 상한을 건다(reset·teleport가 아닌 갈래만).
 void SetReferenceClamps(const ClothConfig& config, const ClothSolverFrame& frame,
@@ -229,10 +261,17 @@ void ApplyAnimDrive(ClothSolverState& state, const ClothSolverLod& lod, float dt
 Result<void> BuildLodPressure(ClothSolverLod& lod, const ClothSimMesh& mesh) noexcept;
 
 // 9.7.1절·9.7.3절·9.7.4절: 압력이 켜져 있으면 substep 시작 x·v로 요소 힘을 계산하고 LOD 입자마다
-// 가속도(baseAcceleration + 요소 번호 순 invM × 힘)를 lod.pressure.accelerations에 쓴 뒤 참을
-// 돌려준다. baseAcceleration은 중력 + 외력 자리다. 꺼져 있으면 아무것도 쓰지 않고 거짓이다.
+// 가속도(ClothBaseAcceleration(gravity, fictitious) + 요소 번호 순 invM × 힘)를
+// lod.pressure.accelerations에 쓴 뒤 참을 돌려준다. 꺼져 있으면 아무것도 쓰지 않고 거짓이다.
 bool UpdatePressureAccelerations(const ClothSolverState& state, ClothSolverLod& lod,
-                                 const ClothWeightedValue& pressure,
-                                 const Vec3& baseAcceleration) noexcept;
+                                 const ClothWeightedValue& pressure, const Vec3& gravity,
+                                 const ClothFictitiousForce& fictitious = {}) noexcept;
+
+// 11.2.3절: 충돌 원천으로 천 형상 목록을 만든다(UE FLODData::Add). scale3D는 AddCloth frame
+// componentToWorld의 scale, solverScale은 solver 공간 배율이다. 비균등 scale이면 Warning 한 번.
+// 연결 번호가 범위 밖이거나 같은 구이거나 두 구의 body가 다르면 InvalidArgument다.
+Result<void> BuildClothCollisionShapes(const ClothCollisionData& collision, const Vec3d& scale3D,
+                                       double solverScale,
+                                       Array<ClothCollisionShape>& out) noexcept;
 
 } // namespace rocks::cloth_solver

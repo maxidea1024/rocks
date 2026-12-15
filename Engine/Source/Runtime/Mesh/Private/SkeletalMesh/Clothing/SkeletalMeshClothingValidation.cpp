@@ -276,11 +276,9 @@ Result<void> ValidateClothTransition(const Array<ClothRenderMapping>& mappings, 
     constexpr usize FlagSlot = ClothRenderMappingIndexSlots - 1;
     const usize neighborVertices = neighbor->simMesh.positions.Size();
     for (usize position = 0; position < mappings.Size(); ++position) {
+        // 얹기(천 solver LOD 전환)는 flag와 관계없이 원천 번호 셋을 읽으므로 모든 항목을 본다
+        // (ClothSimulation 10.5.5절).
         const ClothRenderMapping& mapping = mappings[position];
-        if (mapping.sourceIndices[FlagSlot] == ClothRenderMappingSkinOnly) {
-            continue;
-        }
-
         for (usize corner = 0; corner < FlagSlot; ++corner) {
             if (mapping.sourceIndices[corner] >= neighborVertices) {
                 return ClothCorrupt(failure, MeshIssue::ClothTransition, dataIndex, lod, position);

@@ -904,6 +904,10 @@ struct alignas(16) VolumetricFogParameters {
     // 지역 안개 볼륨(40.5f절 LFV2 — 안개 pass와 같은 buffer, MaterialSetup만 읽는다)이다.
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> localFogVolumeData;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> localFogVolumeTiles;
+    // 볼륨 머티리얼 voxel화 atlas 둘(40.5i절 VF5 — MaterialSetup이 Load로 더한다, 없으면 1×1
+    // 검정)이다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> voxelScattering;
+    GraphTextureParameter<shader::ShaderTexture2D<>> voxelEmissive;
     ForwardLightResources forwardLight;
 };
 

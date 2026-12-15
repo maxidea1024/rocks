@@ -5,11 +5,11 @@
 // 에셋 타입 등록 세션 구현이다(Docs/Design/RocksStrata 22장 STD42 — AssetCommandlets에서 옮김).
 namespace rocks {
 
-AssetTypeSession::AssetTypeSession(Allocator& allocator, ModuleLoader& modules,
-                                   StringView module) noexcept
+AssetTypeSession::AssetTypeSession(Allocator& allocator, ModuleLoader& modules, StringView module,
+                                   NamePool* sharedNames) noexcept
     : modules_(&modules), module_(module.IsEmpty() ? AssetTypeModules[0] : module),
       defaultModules_(module.IsEmpty()), types_(allocator), registrations_(types_, allocator),
-      names_(allocator) {
+      names_(allocator), sharedNames_(sharedNames) {
 }
 
 AssetTypeSession::~AssetTypeSession() noexcept {
@@ -42,6 +42,12 @@ Result<void> AssetTypeSession::Start() noexcept {
     }
 
     attached_ = true;
+    // 바깥 pool은 소유자가 열었다(SN1a — 닫힌 pool은 계약 위반이다).
+    if (sharedNames_ != nullptr) {
+        return sharedNames_->Stats().accepting ? Result<void>::Success()
+                                               : Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (auto ready = names_.Initialize(); !ready) {
         return ready;
     }

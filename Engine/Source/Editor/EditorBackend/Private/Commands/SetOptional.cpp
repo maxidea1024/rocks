@@ -77,7 +77,8 @@ CommandResult EditCommands::SetOptional(const CommandHeader& header,
         return result;
     }
 
-    if (!CheckField(*document, registry, access, allocator_, targets, path, result)) {
+    if (!CheckField(*document, registry, access, allocator_, targets, path,
+                    ToEditOrigin(header.origin), result)) {
         return result;
     }
 
