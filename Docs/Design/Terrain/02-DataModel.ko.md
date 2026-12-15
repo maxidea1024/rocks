@@ -76,7 +76,7 @@ weight alpha 평면은 height alpha와 같은 `uint16`(상위 14 bit alpha·하�
 | `sectionBase` | `IntVec2` | UE `SectionBaseX/Y` |
 | `componentSizeQuads`·`subsectionSizeQuads`·`numSubsections` | `int32` | 주인과 같아야 한다(검사) |
 | `weightmapLayerAllocations` | `Array<TerrainWeightmapAllocation>`(`layerInfo` soft 참조·`textureIndex`·`channel`) | 렌더 데이터 배치(UE와 같은 뜻) |
-| `cachedLocalBox` | `Box<double>` | 높이 범위 + `negative/positiveZBoundsExtension` |
+| `cachedLocalBox` | `Box<double>` | UE `CachedLocalBox`와 같은 높이 범위(2.4절 렌더 데이터 규칙 7). Z 확장은 넣지 않는다 |
 | `mipToMipMaxDeltas` | `Array<double>` | LOD 오차(UE `MipToMipMaxDeltas` — `LandscapeComponent.h:512`, 그림자 무효화·LOD 진단) |
 | 렌더·충돌 설정 | 2.5절 | |
 
@@ -92,6 +92,17 @@ weight alpha 평면은 height alpha와 같은 `uint16`(상위 14 bit alpha·하�
 - **저장 자리.** 레벨 패키지(region이 있으면 region이 든 패키지)의 쿠킹 bulk(sidecar — TNR13)다. 텍스처 에셋으로 따로 두지 않는다(UE도 proxy 하위 객체다). 렌더러에는 "삽입 텍스처"로 올린다. 텍스처 스트리밍이 생기기 전에는 mip 전체가 상주한다(9.5절 — TNR3).
 - **충돌 데이터.** 4장(쿠킹한 heightfield).
 - **grass map.** 6.6절.
+
+**렌더 데이터 생성 규칙(TN1d).** S = `subsectionSizeQuads` + 1(2의 거듭제곱), N = `numSubsections`, T = N · S(component 텍스처 영역 한 변 texel 수), M = log2(S) + 1이다.
+
+1. **component texel 배치.** texel 좌표 k · S + i(k = subsection 번호, 0 ≤ i < S)는 정점 k · `subsectionSizeQuads` + i다. subsection 경계 정점은 두 texel에 같은 값으로 들어간다(UE `VertexXYToTexelXY` — `L/Public/LandscapeDataAccess.h:177–208`). heightmap texel의 byte 순서는 B·G·R·A = 법선 X·높이 하위 8 bit·높이 상위 8 bit·법선 Y다(UE `FColor` 메모리 순서 — 2.1절 7). 법선 byte는 병합 결과(5.3절 4)를 그대로 쓴다.
+2. **mip 수.** heightmap·weightmap 모두 M개다. mip m의 subsection 한 변 texel 수는 S >> m이고, 마지막 mip은 subsection마다 1 texel이다. UE 병합 경로가 만드는 mip 수와 같다(`NumMips = CeilLogTwo(SubsectionSizeQuads) + 1` — `L/Private/LandscapeEditLayers.cpp:4652`·`:6086`).
+3. **mip 값.** mip m texel은 mip m − 1의 같은 subsection 2×2 texel 중 5.1절 6 규칙으로 고른 표본 n개(1·2·4)의 평균이다. subsection 안 좌표가 0이면 그 축의 +0 표본만, (S >> m) − 1이면 +1 표본만 쓰고, 마지막 mip은 넷 모두 쓴다(`SH/Landscape/LandscapeEditLayersHeightmaps.usf:244–311`, `…Weightmaps.usf:426–488`). 표본이 늘 같은 subsection 안에 있으므로 값은 component마다 따로 구해도, 텍스처 공유와 상관없이 같다. 높이는 정수로 읽어 RoundHalfToEven(Σh / n)이다(11.2절 정수 읽기). 법선 B·A와 weight channel 넷은 UE 식 그대로 float로 Σ(b / 255)를 표본 순서 (+0, +0)·(+1, +0)·(+0, +1)·(+1, +1)로 더해 n으로 나누고 unorm 8 bit(floor(clamp(v, 0, 1) · 255 + 0.5))로 쓴다.
+4. **heightmap 텍스처 공유.** 한 묶음(region, region이 없으면 지형 전체)의 component를 묶음 원점(region 원점 component 좌표, region이 없으면 component 좌표 최소값)에서 센 격자 좌표 (cx, cy)에 놓는다. 한 변 component 수 K = min(512 / T, 32)이다(32 = 2^(7 − 2), UE 최소 상주 mip 수 7 — `Config/BaseEngine.ini` `MinTextureResidentMipCount`, `L/Private/LandscapeEdit.cpp:3203–3206`). component (cx, cy)는 텍스처 (cx / K, cy / K)의 texel ((cx mod K) · T, (cy mod K) · T)에 놓인다. 묶음 격자 W × H(좌표 최대값 + 1)에서 텍스처 열 수는 ceil(W / K)이고, 텍스처 한 변 크기는 그 열이 담는 component 수(마지막 열은 남은 수) · T를 2의 거듭제곱으로 올린 값이다(`:3207–3236`). 행도 같다. `heightmapScaleBias` = (1 / U, 1 / V, 오프셋 X / U, 오프셋 Y / V)(float — `:3412`)이고, 텍스처 mip m에서 component 영역은 오프셋 >> m에서 한 변 T >> m이다. component가 없는 자리 texel은 0이다(UE도 0으로 채운다 — `:3248`).
+5. **weightmap 텍스처.** 한 변 T, mip M개, channel 0–3 = R·G·B·A다. byte 순서가 B·G·R·A이므로 channel 0–3의 byte 위치는 2·1·0·3이다(UE `ChannelOffsets` — `L/Private/LandscapeEditInterface.cpp:31`). 쓰지 않는 channel은 0이다.
+6. **weightmap channel 배치.** UE 가져오기 규칙(`L/Private/LandscapeEdit.cpp:3428–3530`)을 묶음 전체에 한 번에 적용한다. component를 행 우선(cy 바깥, cx 안)으로 돌고, component마다 병합 결과의 칠 layer 중 weight가 하나라도 0이 아닌 것(구멍 layer 포함)을 병합 결과 순서대로 놓는다(전부 0인 layer는 빠진다 — UE `IsLayerAllZero`, `:3317–3323`). 남은 layer 수 r이 4보다 작으면, 이미 만든 텍스처 중 (쓴 channel 수 + r ≤ 4)인 것 가운데 그 텍스처를 만든 component와의 격자 거리 제곱이 가장 작은 것(같으면 먼저 만든 것)에 r개를 다음 channel부터 이어 넣는다. 그런 텍스처가 없거나 r ≥ 4이면 새 텍스처를 만들고(만든 component = 지금 component) min(r, 4)개를 channel 0부터 넣는다. component의 `weightmapLayerAllocations`는 (`layerInfo`, component 자기 텍스처 목록 번호, channel)이고, 자기 텍스처 목록은 처음 쓴 순서다. 편집 중 칠 layer 집합이 바뀌면 묶음 배치를 다시 계산한다(11.2절).
+7. **bounds.** `cachedLocalBox`는 UE `UpdateCachedBounds`(`L/Private/LandscapeEdit.cpp:331–464`)와 같다. X·Y는 0–`componentSizeQuads`(component 로컬 quad 단위), Z는 mip 0 모든 정점 로컬 높이((h − 32768) / 128)의 최소·최대다. 둘이 같으면 Z만 ±1 넓힌다(`:453–457`). Z 확장(`negative/positiveZBoundsExtension`)은 넣지 않는다 — world bounds 계산이 component 값, proxy 값 순서로 더한다(UE `CalcBounds` — `L/Private/Landscape.cpp:2308–2320`, TN3).
+8. **`mipToMipMaxDeltas`.** UE 식 그대로다(`L/Private/LandscapeEdit.cpp:172–328`·`:360–445`, 자리 번호 `L/Private/LandscapeUtilsPrivate.cpp:33–63`). 관련 mip 수 R = M − 1(UE `GetNumRelevantMips` — `L/Private/Landscape.cpp:2123–2132`, N = 2여도 같은 값)이다. mip m < R마다 component 텍스처 영역(한 변 T >> m)의 2×2 texel 묶음 q의 로컬 높이 최소·최대·평균(double)을 구한다(UE는 정점 좌표로 읽지만 경계 texel 두 개가 같은 값이라 같다 — `:411–421`). 결과는 R(R − 1) / 2개다. 원천 mip s(0 ≤ s < R − 1)와 대상 번호 k(s < k < R)의 값은 자리 Σ_{x<s}(R − 1 − x) + (k − s − 1)에 두고, mip s의 모든 q에 대한 max(|q.최소 − D.평균|, |q.최대 − D.평균|)의 최대값이다. D는 k = s + 1이면 q 자신, k ≥ s + 2이면 mip k의 묶음 (qx >> (k − s), qy >> (k − s))다(mip s + 1 묶음을 건너뛰는 것까지 UE와 같다 — `:296–310`). 값이 모두 1/512의 정수배라 double 계산이 정확하다.
 
 ### 2.5 공유 속성
 
