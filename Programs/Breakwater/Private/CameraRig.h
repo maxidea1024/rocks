@@ -70,6 +70,14 @@ public:
         view_ = {-9300, -4050, 2040, 13, 24, 83};
     }
 
+    // Shift로 횡이동할 때와 같은 속도로 첨탑 위를 훑고, 마지막 위치에서 자유 시점으로 돌아온다.
+    void CloudFlyby() noexcept {
+        Clouds();
+        Fly(0, 16, 0, -3225, 600);
+        flybyRemaining_ = 3.0;
+        playing_ = true;
+    }
+
     void Paving() noexcept {
         Citadel(18, false);
         view_ = {-3595, -3570, 475, -22, 97, 79};
@@ -154,6 +162,7 @@ public:
 private:
     Shot view_ = CameraAt(0);
     double seconds_ = 0;
+    double flybyRemaining_ = 0;
     bool playing_ = true;
     bool loop_ = false;
     bool tracking_ = false;

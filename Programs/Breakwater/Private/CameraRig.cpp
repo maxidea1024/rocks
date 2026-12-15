@@ -55,6 +55,7 @@ Shot FlightAt(double time) noexcept {
 
 void CameraRig::Citadel(double seconds, bool play) noexcept {
     tracking_ = false;
+    flybyRemaining_ = 0;
     seconds_ = fmod(fmax(0.0, seconds), Period);
     view_ = FlightAt(seconds_);
     playing_ = play;
@@ -64,6 +65,18 @@ void CameraRig::Citadel(double seconds, bool play) noexcept {
 
 void CameraRig::Advance(double deltaSeconds) noexcept {
     if (!playing_ || !(deltaSeconds > 0)) {
+        return;
+    }
+
+    if (flybyRemaining_ > 0) {
+        const double step = fmin(deltaSeconds, flybyRemaining_);
+        constexpr double Speed = 2150.0;
+        constexpr double RadiansPerDegree = 0.017453292519943295;
+        const double yaw = view_.yaw * RadiansPerDegree;
+        view_.forward -= Speed * step * sin(yaw);
+        view_.right += Speed * step * cos(yaw);
+        flybyRemaining_ -= step;
+        playing_ = flybyRemaining_ > 0;
         return;
     }
 

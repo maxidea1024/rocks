@@ -39,8 +39,9 @@ bool RunStation(Allocator& allocator, ModuleLoader& modules, HostSettings& setti
                 breakwater::Scene scene) noexcept {
     platform::WindowDesc desc;
     desc.title = capture ? "Rocks | Capture (fixed camera)" : "Rocks | Breakwater 07";
-    desc.width = capture ? breakwater::Capture::Width : 1920;
-    desc.height = capture ? breakwater::Capture::Height : 1080;
+    const bool citadel = scene == breakwater::Scene::Citadel;
+    desc.width = capture ? breakwater::Capture::Width : citadel ? 1280 : 1920;
+    desc.height = capture ? breakwater::Capture::Height : citadel ? 720 : 1080;
     desc.frame = platform::WindowFrame::System;
     desc.resizable = !capture;
     desc.centerInWorkArea = !capture;

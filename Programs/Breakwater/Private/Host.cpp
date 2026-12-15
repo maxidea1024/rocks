@@ -201,6 +201,8 @@ void Host::Control(double seconds) noexcept {
             camera_.Paving();
         } else if (input_.WasPressed(Key::C)) {
             camera_.Clouds();
+        } else if (input_.WasPressed(Key::Y)) {
+            camera_.CloudFlyby();
         } else if (input_.WasPressed(Key::H)) {
             cloudShadows_ = !cloudShadows_;
             Log::Info(LogHostLoop, "Cloud shadows {State}", cloudShadows_ ? "on" : "off");
@@ -482,9 +484,9 @@ bool Host::Submit() noexcept {
             }
 
             if (scene_ == Scene::Citadel) {
-                Log::Info(LogHostLoop,
-                          "Citadel. R restart, Space flight, 0-9 views, B bridge, M "
-                          "market, K paving, C clouds, H cloud shadows, J dragon, G GI, V fog");
+                Log::Info(LogHostLoop, "Citadel. R restart, Space flight, 0-9 views, B bridge, M "
+                                       "market, K paving, C clouds, Y cloud flyby, H cloud "
+                                       "shadows, J dragon, G GI, V fog");
             } else if (scene_ == Scene::Showroom) {
                 Log::Info(LogHostLoop,
                           "GI room. R reset, G GI, F exposure, V volumetric fog, Esc exit");
