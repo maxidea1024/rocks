@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 # 원천 모드 머티리얼 공급 끝 시험(Docs/Design/MaterialSystem 11.6절 MDS-4 세부 확인 절차)이다.
 #
-# TestContent의 작업 복사본(out/MaterialSourceCheck/TestContent — 빈 쿠킹 루트)을 만들고, Sandbox
-# 원천 모드로 M_CarPaint 전시물을 공급이 가라앉은 뒤 찍는다(실행 A). 복사본의 M_CarPaint 바탕색
+# TestContent의 작업 복사본(out/MaterialSourceCheck/TestContent — 빈 쿠킹 루트)을 만들고,
+# SandboxSource 원천 모드(RocksStrata STD217)로 M_CarPaint 전시물을 공급이 가라앉은 뒤 찍는다(실행 A). 복사본의 M_CarPaint 바탕색
 # 상수 둘(바탕·flake)의 R·G를 바꿔 asset-reimport로 다시 저장하고(빨강 → 초록), 다시 시작해 찍는다
 # (실행 B). 원본 TestContent는 바꾸지 않는다. 캡처는 사람이 아니라 머티리얼 세션이 직접 본다 —
 # 이 스크립트는 실행·로그 요약·캡처 경로만 낸다.
 #
 # 사용: python Programs/Sandbox/TestContent/Sources/Showcase/check_source_mode.py
-#       [--sandbox <Sandbox.exe>] [--commandlet <RocksCommandlet.exe>] [--frames <상한>]
-# 필요: Python 3.10+, Sandbox·RocksCommandlet 비출시 빌드.
+#       [--sandbox <SandboxSource.exe>] [--commandlet <RocksCommandlet.exe>] [--frames <상한>]
+# 필요: Python 3.10+, SandboxSource·RocksCommandlet 비출시 빌드.
 # 종료: 두 실행과 다시 저장이 모두 0이면 0, 아니면 1.
 
 import argparse
@@ -37,7 +37,7 @@ CAR_PAINT_CONSTANTS = 2
 # 가라앉은 뒤 찍을 프레임 수다 — 쿠킹 쇼케이스 시험(CheckMaterialShowcase)이 300 프레임 실행의
 # 299번째 프레임에 찍는 것과 같다(노출이 같은 수만큼 적응한다).
 CAPTURE_AFTER_SUPPLY = 299
-# 프레임 상한(가라앉지 않으면 Sandbox가 Error와 종료 1)이다. 창 프레임 간격(약 16 ms)으로 10분쯤이다.
+# 프레임 상한(가라앉지 않으면 SandboxSource가 Error와 종료 1)이다. 창 프레임 간격(약 16 ms)으로 10분쯤이다.
 DEFAULT_FRAME_LIMIT = 36000
 
 # 로그 요약에 남기는 줄이다.
@@ -131,7 +131,7 @@ def main():
     parser = argparse.ArgumentParser(
         description="Source-mode material supply check (MaterialSystem 11.6 MDS-4)")
     parser.add_argument("--sandbox", default=os.path.join(
-        REPO, "out", "dotnet-windows-sandbox-debug", "bin", "Sandbox.exe"))
+        REPO, "out", "dotnet-windows-sandboxsource-debug", "bin", "SandboxSource.exe"))
     parser.add_argument("--commandlet", default=os.path.join(
         REPO, "out", "dotnet-windows-commandlet-debug", "bin", "RocksCommandlet.exe"))
     parser.add_argument("--frames", type=int, default=DEFAULT_FRAME_LIMIT)

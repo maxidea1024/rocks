@@ -10,6 +10,7 @@
 #include <EditorAssetSource/EditorAssetSourceListener.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/File.h>
+#include <Platform/Thread.h>
 #include <TargetProfiles/TargetProfile.h>
 
 // 에디터 패키지 원천이다(Docs/Design/AssetSystem 22장 SP-AS5, 22.4절 5). 셸이 하나 만들어
@@ -48,6 +49,9 @@
 // WrongThread, 그 밖(DestroyClient·접근자)은 platform::Fatal이다(Game 스레드). listener 호출
 // 중에는 상태 변경 Result 함수(Tick·CreateClient·AddListener)가 WrongContext, DestroyClient·
 // RemoveListener가 platform::Fatal이다(22.4.1 재진입 — 읽기 함수는 된다).
+// 준비 방식(22.4.2): Thread면 원천이 준비 스레드 하나(`EditorPrepare`)를 두고 쿠킹을 그 스레드에
+// 넘긴다(Tick은 쿠킹을 기다리지 않는다). Inline이면 Tick이 그 자리에서 쿠킹한다. 넘기기 결과는
+// 같다.
 // 수명: 설정이 가리키는 것은 모두 원천보다 오래 산다. client나 listener가 남았는데 원천을 파괴하면
 // platform::Fatal이다.
 namespace rocks {
@@ -63,7 +67,25 @@ class ProjectLayout;
 class TypeRegistry;
 class WorkerScheduler;
 
-// 원천 설정이다(모두 빌림 — lock을 뺀 칸은 원천보다 오래 산다).
+// 원천 쿠킹을 어디서 하는지다(22.4.2 1).
+enum class EditorPrepareMode : uint8 {
+    // 준비 스레드 하나가 쿠킹한다(셸). Tick은 일을 넘기고 돌아오며, 완료는 다음 Tick·Pump가
+    // 거둔다. Pump(CookAndDeliver)는 완료를 기다린다.
+    Thread,
+    // Tick이 그 자리에서 쿠킹한다(결정적 순서가 필요한 시험·스레드를 만들 수 없는 도구).
+    Inline
+};
+
+// 준비 스레드 시작 경계다(DedicatedLaneLauncher와 같은 꼴 — 시험이 시작 실패를 주입한다).
+// thread.Start(entry, argument, options)와 같은 일을 하고 그 상태를 돌려준다.
+using EditorPrepareLauncher = platform::ThreadStatus (*)(
+    void* context, platform::Thread& thread, platform::Thread::Entry entry, void* argument,
+    const platform::ThreadOptions& options) noexcept;
+
+// 원천 설정이다(모두 빌림 — lock을 뺀 칸은 원천보다 오래 산다). Thread 방식이면 allocator·
+// files·로그 sink·clock은 두 스레드의 동시 호출을 받아야 하고(SystemAllocator·
+// PhysicalFileSystem은 받는다), hooks·processors(와 처리기 인스턴스)·scheduler·scratch는 원천만
+// 쓰는 것이어야 한다(셸 집합·셸 쿠킹과 같이 쓰지 않는다 — 22.4.2 2).
 struct EditorAssetSourceConfig {
     TypeRegistry* types = nullptr;
     // 원천 패키지 집합의 Name 칸 pool이다(필수 — 셸의 이름 pool. 원천 집합의 Name은 쿠킹 때
@@ -109,6 +131,11 @@ struct EditorAssetSourceConfig {
     void* clockContext = nullptr;
     // 원천이 소유하는 메모리의 allocator다(null이면 모듈 기본 allocator — 시험의 실패 주입용).
     Allocator* allocator = nullptr;
+    // 준비 방식이다(AS5f3c 전까지 기본 Inline).
+    EditorPrepareMode prepareMode = EditorPrepareMode::Inline;
+    // Thread 방식의 스레드 시작 경계다(null이면 platform::Thread::Start).
+    EditorPrepareLauncher launch = nullptr;
+    void* launchContext = nullptr;
 };
 
 // 원천 상태다(Describe — 도구·시험).
@@ -145,6 +172,9 @@ struct EditorAssetSourceStats {
     bool preparing = false;
     // 누계: 일 도중 마지막 handle이 놓여 결과를 버린 준비 수다(preparations에도 센다).
     uint64 cancelledPreparations = 0;
+    // 누계: 색인 스냅숏 복사 수(Initialize 포함 — Thread만)와 마지막 복사에 걸린 ns(설정 시계)다.
+    uint64 snapshotCopies = 0;
+    uint64 lastSnapshotNanoseconds = 0;
 };
 
 // 기록 파일 이름이다(원천 루트 바로 아래).
@@ -153,17 +183,19 @@ inline constexpr StringView EditorCookRecordFileName = "EditorCookedManifest.rma
 class ROCKS_EDITORASSETSOURCE_API EditorAssetSource final {
 public:
     EditorAssetSource() noexcept;
-    // 쿠킹 루트 잠금을 풀고 원천 패키지 집합을 파괴한다. Initialize한 원천을 다른 스레드에서
-    // 파괴하거나 client가 남았거나("EditorAssetSource destroyed while {Count} clients remain")
-    // listener가 남았으면("EditorAssetSource destroyed while {Count} listeners remain")
+    // 쿠킹 루트 잠금을 풀고 원천 패키지 집합을 파괴한다. Thread 방식이면 진행 중 일에 취소를
+    // 요청하고 준비 스레드를 join한다(남은 결과는 거두지 않고 버린다). Initialize한 원천을 다른
+    // 스레드에서 파괴하거나 client가 남았거나("EditorAssetSource destroyed while {Count} clients
+    // remain") listener가 남았으면("EditorAssetSource destroyed while {Count} listeners remain")
     // platform::Fatal이다.
     ~EditorAssetSource();
     EditorAssetSource(const EditorAssetSource&) = delete;
     EditorAssetSource& operator=(const EditorAssetSource&) = delete;
 
     // 원천을 연다(22.4절 5 "AS5d 세부" Initialize 순서): 인자 검사 → 원천 프로필·설정 → 원천 루트
-    // 잠금(대기 0) → 원천 패키지 집합 → 클래스 기본값 표·매니페스트 머리 → 기록 읽기·거르기 →
-    // 루트 정리(기록이 가리키지 않는 패키지 파일을 지운다).
+    // 잠금(대기 0) → PrimaryAsset 판정기·클래스 기본값 표 → (Thread: 색인 스냅숏·준비 스레드
+    // 시작) → 원천 패키지 집합·매니페스트 머리(Thread면 준비 스레드가 만들고 Initialize가 기다린다)
+    // → 기록 읽기·거르기 → 루트 정리(기록이 가리키지 않는 패키지 파일을 지운다).
     // - 기록이 깨졌으면 Warning, 머리가 다르면 Info 로그 뒤 빈 기록으로 시작한다.
     // - 색인에 없는 id·같은 id 파일이 둘인 id·색인과 경로 키가 다른 기록 항목과 그것을
     // Hard·bundle로
@@ -172,7 +204,8 @@ public:
     // 오류: 설정 null·빈 칸·registryContext 빈 값·scheduler만 있음·DB 잠금이 이 프로젝트 것이 아님,
     // 원천 프로필 오류(MakeEditorSourceProfile), 성공한 뒤 다시 부름은 InvalidArgument. 다른
     // 프로세스가 원천 루트를 쥐면 Busy(Error 로그). 기록 읽기·루트 정리 IO 오류, 해시·타입 오류,
-    // 할당 실패는 그 오류다.
+    // 할당 실패는 그 오류다. 준비 스레드 시작 실패는 launcher의 InvalidArgument면 InvalidArgument,
+    // 그 밖(OS 거부·Success인데 join할 수 없는 스레드)은 OutOfMemory다(Inline으로 바꾸지 않는다).
     Result<void> Initialize(const EditorAssetSourceConfig& config) noexcept;
 
     bool IsInitialized() const noexcept;
@@ -186,7 +219,10 @@ public:
     Result<EditorAssetSourceListenerToken>
     AddListener(EditorAssetSourceListener& listener) noexcept;
 
-    // listener를 뗀다. 남은 client가 있으면 그 client들의 파괴 removed는 받지 않는다. 계약 위반은
+    // listener를 뗀다. 남은 client가 있으면 그 client들의 파괴 removed는 받지 않는다. Thread
+    // 방식에서 떼는 listener가 진행 중인 준비 일의 호출 목록에 있으면 그 일의 끝을 기다려 거둔 뒤
+    // 뗀다(22.4.2 5 — 떼고 나면 부르지 않는다). 그 거두기가 닫기 오류를 만나면 원천은 고장 상태이고
+    // 그 오류는 다음 Tick·Pump가 돌려준다. 계약 위반은
     // platform::Fatal이다: Initialize 전, 다른 스레드, listener 안, 모르는 토큰(빈 값·범위 밖·지난
     // 세대).
     void RemoveListener(EditorAssetSourceListenerToken token) noexcept;
@@ -211,6 +247,10 @@ public:
     // - 기록 파일 쓰기 실패는 Warning 로그이고 준비는 계속된다.
     // - 기록이 Cooked가 되면 listener OnPrepared를 부른다(닫기 전 — 걸린 시간은 쿠킹 시간과 따로
     //   lastListenerNanoseconds에 센다).
+    // - Thread 방식: 끝난 일이 있으면 먼저 거두고, 일이 아직 있으면 새 일을 넘기지 않고 돌아온다.
+    //   고른 기록은 준비 스레드에 넘기고 기다리지 않는다(그동안 그 기록은 Pending — 완료는 다음
+    //   Tick·Pump가 거둔다). 셸 색인이 바뀌었으면 넘기기 전에 원천 스냅숏을 복사한다(실패하면 그
+    //   기록은 OutOfMemory로 Failed). OnPrepared는 준비 스레드에서 온다.
     // 오류: Initialize 전 InvalidArgument, 다른 스레드 WrongThread, listener 안 WrongContext, 쿠킹
     // 뒤 열린 패키지 닫기 실패(그 오류 — 원천은 고장 상태가 되어 이후 Tick·Begin이 같은 오류로
     // 실패하고 남은 Pending 기록은 Failed다. 복구는 원천 재생성이다).
@@ -227,7 +267,9 @@ public:
     const CookedManifest& Header() const noexcept;
     // 원천 쿠킹 루트(`<Saved>/EditorCooked/<호스트 id>`)다.
     StringView CookedRoot() const noexcept;
-    // 지금 기록이다(재사용 후보 — 진단·시험용, 항목만 뜻이 있다. 머리는 Header).
+    // 지금 기록이다(재사용 후보 — 진단·시험용, 항목만 뜻이 있다. 머리는 Header). Thread 방식에서
+    // 일이 있는 동안 부르면 platform::Fatal이다("EditorAssetSource record read while preparing" —
+    // 준비 스레드가 쓴다). 돌려받은 참조는 다음 Tick·Pump(일을 넘길 수 있는 호출) 전까지만 쓴다.
     const CookedManifest& Record() const noexcept;
 
     // 구현 상태다(모듈 안 helper가 쓴다 — 바깥에서는 정의를 볼 수 없다).
@@ -236,6 +278,8 @@ public:
 private:
     // 서비스는 내준 준비자 목록에 원천 allocator를 쓴다.
     friend class EditorAssetSourceService;
+    // 시험 전용(Tests/ — 준비 스레드 완료 대기, 22.4.2 9 AS5f3b)이다.
+    friend class EditorAssetSourceTestAccess;
 
     UniquePtr<Impl> impl_;
 };

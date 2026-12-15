@@ -66,6 +66,7 @@
 #include <SplashScreen/SplashScreen.h>
 #include <SplashScreen/StartupProgress.h>
 #if SANDBOX_EDITOR_SOURCE
+#include "MaterialShowcaseSupply.h"
 #include "SandboxEditorSource.h"
 
 #include <GraphicsTypes/GraphicsBackend.h>
@@ -294,6 +295,9 @@ public:
         // 에디터 에셋 원천 호스트(선택 — `--editor-source`, Docs/Design/RocksStrata 39.3절 3)다.
         // PumpEvents 끝에서 Tick한다. 원천 모드가 아니면 null이다. hook보다 오래 산다.
         SandboxEditorSource* editorSource = nullptr;
+        // 공급 판정 캡처의 K다(`--capture-after-supply` — MaterialSystem 11.6절 MDS-4). 0이면
+        // 쓰지 않는다. 쓰면 captureAtFrame은 0으로 시작하고 가라앉은 프레임에 정해진다.
+        uint64 captureAfterSupply = 0;
 #endif
     };
 
@@ -323,6 +327,36 @@ public:
         textures_ = textures;
     }
 
+#if SANDBOX_EDITOR_SOURCE
+    // 쇼케이스 공급 판정을 붙인다(MDS-4). 장면 연결이 열린 뒤 부르고, 그 뒤 EndFrame마다 화면
+    // SubmitFrame 앞에서 판정한다. supply·connection은 hook보다 오래 산다.
+    void AttachShowcaseSupply(MaterialShowcaseSupply* supply,
+                              const RenderSceneConnection* connection) noexcept {
+        supply_ = supply;
+        supplyConnection_ = connection;
+    }
+
+    // 공급 판정 캡처가 계획한 프레임(S + K + 1)에 종료를 요청했는가다. 거짓이면 상한·창 닫기·종료
+    // 요청으로 그 전에 끝났다.
+    bool SupplyExitRequested() const noexcept {
+        return supplyExitRequested_;
+    }
+
+    // 공급이 가라앉은 프레임(S)과 그때 정한 capture 프레임(S + K)이다. 가라앉지 않았으면 0이다.
+    uint64 SupplySettledFrame() const noexcept {
+        return supply_ != nullptr ? supply_->SettledFrame() : 0;
+    }
+
+    uint64 SupplyCaptureFrame() const noexcept {
+        return supplyExitFrame_ != 0 ? supplyExitFrame_ - 1 : 0;
+    }
+
+    // 지금까지 돈 프레임 수(PumpEvents 횟수)다.
+    uint64 PumpedFrames() const noexcept {
+        return pumped_;
+    }
+
+#endif
     // Shaders 단계를 hook 밖에서 닫았다(렌더 경로가 열리지 않음 — 첫 프레임을 기다리지 않는다).
     void ForgetShaderStep() noexcept {
         options_.shaderStep = nullptr;
@@ -428,12 +462,17 @@ public:
     // deadline을 두고 deadline 전이면 남은 만큼 잔다(늦게 깬 만큼 다음 프레임이 덜 자서
     // 평균이 맞는다). 한 간격 넘게 밀리면 deadline을 지금으로 다시 잡는다(밀린 프레임을 몰아 돌리지
     // 않는다). 헤드리스는 기다리지 않는다.
-    void EndFrame(Engine&) noexcept override {
+    void EndFrame(Engine& engine) noexcept override {
         if (options_.gamepads != nullptr && options_.client != nullptr) {
             activeMotorPads_ =
                 WriteLocalPlayerMotors(*options_.client, *options_.gamepads, activeMotorPads_);
         }
 
+#if SANDBOX_EDITOR_SOURCE
+        UpdateShowcaseSupply(engine);
+#else
+        static_cast<void>(engine);
+#endif
         if (screen_ != nullptr) {
             if (textures_ != nullptr) {
                 textures_->Update();
@@ -537,6 +576,31 @@ public:
     }
 
 private:
+#if SANDBOX_EDITOR_SOURCE
+    // 공급을 판정한다(MDS-4). 처음 가라앉은 프레임 S에서 capture 프레임을 S + K, 종료 프레임을
+    // S + K + 1로 정하고, 종료 프레임에 Engine 종료를 요청한다(capture pixel은 S + K 프레임의
+    // FinishFrame에서 읽히고 PNG는 Shutdown 뒤에 쓴다).
+    void UpdateShowcaseSupply(Engine& engine) noexcept {
+        if (supply_ == nullptr || supplyConnection_ == nullptr) {
+            return;
+        }
+
+        const bool sourceBusy =
+            options_.editorSource != nullptr && options_.editorSource->HasPendingWork();
+        const bool wasSettled = supply_->IsSettled();
+        (void)supply_->Update(*supplyConnection_, shaders::Host(), sourceBusy, pumped_);
+        if (!wasSettled && supply_->IsSettled()) {
+            options_.captureAtFrame = pumped_ + options_.captureAfterSupply;
+            supplyExitFrame_ = options_.captureAtFrame + 1;
+        }
+
+        if (supplyExitFrame_ != 0 && pumped_ == supplyExitFrame_) {
+            supplyExitRequested_ = true;
+            engine.RequestExit();
+        }
+    }
+
+#endif
     static void PumpWindow(void* raw) noexcept {
         auto* self = static_cast<HostLoopBridge*>(raw);
         if (self->options_.window != nullptr) {
@@ -561,6 +625,14 @@ private:
     uint32 activeMotorPads_ = 0;
     // 창 모드 다음 프레임 끝 목표 시각(MonotonicNanoseconds)이다. 0이면 아직 없다.
     uint64 deadline_ = 0;
+#if SANDBOX_EDITOR_SOURCE
+    // 쇼케이스 공급 판정(MDS-4)과 그 장면 연결이다. 붙이지 않았으면 null이다.
+    MaterialShowcaseSupply* supply_ = nullptr;
+    const RenderSceneConnection* supplyConnection_ = nullptr;
+    // 공급 판정 캡처의 종료 프레임(S + K + 1)이다. 0이면 아직 가라앉지 않았다.
+    uint64 supplyExitFrame_ = 0;
+    bool supplyExitRequested_ = false;
+#endif
 };
 
 // 창 모드의 창을 만든다. 스플래시가 떠 있으면 숨긴 채 만든다(첫 프레임 뒤 보인다 — HostLoopBridge).
@@ -935,6 +1007,17 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 
     SandboxGame game(AssetId{options.previewMesh}, options.previewPlacement, options.showcase,
                      options.showcaseTour, options.sky, options.showcaseFocus);
+#if SANDBOX_EDITOR_SOURCE
+    // 공급 판정 캡처(MDS-4)면 쇼케이스가 스폰한 머티리얼 목록을 받는다(월드는 엔진 Initialize
+    // 안에서 채워진다). 판정 객체는 bridge보다 오래 산다.
+    const bool supplyCapture = options.captureAfterSupply != 0;
+    Array<AssetId> showcaseMaterials(allocator);
+    MaterialShowcaseSupply showcaseSupply(allocator);
+    if (supplyCapture) {
+        game.showcaseMaterials = &showcaseMaterials;
+    }
+
+#endif
     GameInstanceClient client(allocator, game.config);
     HostLoopBridge::Options hookOptions;
     hookOptions.requestTerminationAtFrame = options.requestTerminationAtFrame;
@@ -956,6 +1039,14 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
             options.captureFrame != 0 ? options.captureFrame
                                       : (options.frames > 1 ? options.frames - 1 : options.frames);
     }
+
+#if SANDBOX_EDITOR_SOURCE
+    // 공급 판정 캡처는 가라앉은 프레임에 capture 프레임을 정한다.
+    if (supplyCapture) {
+        hookOptions.captureAtFrame = 0;
+        hookOptions.captureAfterSupply = options.captureAfterSupply;
+    }
+#endif
 
 #if SANDBOX_EDITOR_SOURCE
     // 프로젝트 세션·원천 호스트다(39.3절 3). bridge보다 먼저 선언해 Engine·bridge 뒤, 장치·창보다
@@ -1132,6 +1223,36 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         }
     }
 
+#if SANDBOX_EDITOR_SOURCE
+    // 공급 판정 캡처는 장면 연결과 스폰한 머티리얼이 있어야 판정한다(없으면 조용히 통과하지
+    // 않고 실패 — 11.6절 MDS-4).
+    if (supplyCapture) {
+        const char* failure = nullptr;
+        if (!sceneConnection) {
+            failure = "--capture-after-supply needs the window render path and its render scene "
+                      "connection";
+        } else if (showcaseMaterials.IsEmpty()) {
+            failure = "The material showcase spawned no materials to judge";
+        }
+
+        if (failure != nullptr) {
+            Log::Error(LogSandboxHost, "{Failure}", StringView(failure));
+            (void)engine.Shutdown();
+            return 1;
+        }
+
+        if (auto set = showcaseSupply.SetMaterials(showcaseMaterials.View()); !set) {
+            Log::Error(LogSandboxHost,
+                       "The material showcase supply list could not be made: {Error}",
+                       ErrorCodeName(set.Error()));
+            (void)engine.Shutdown();
+            return 1;
+        }
+
+        bridge.AttachShowcaseSupply(&showcaseSupply, sceneConnection.Get());
+    }
+
+#endif
     // 렌더 경로가 열리지 않았으면 첫 프레임을 기다리지 않고 Shaders 단계를 닫는다.
     if (shaderStepDeclared && !screenHost) {
         shaderStep.End();
@@ -1165,6 +1286,33 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     if (capturing && !WriteScreenCapture(allocator, screenHost.Get(), options.capturePath)) {
         exitCode = 1;
     }
+
+#if SANDBOX_EDITOR_SOURCE
+    // 공급 판정 캡처의 결과다(11.6절 MDS-4 — 화면은 남기고 실패를 크게 알린다).
+    if (supplyCapture) {
+        const ShowcaseSupplyCounts counts = showcaseSupply.Counts();
+        if (!bridge.SupplyExitRequested() && showcaseSupply.IsSettled()) {
+            Log::Error(LogSandboxHost,
+                       "Material showcase supply settled at frame {Settled} but the run ended "
+                       "at frame {Frames} before the capture frame {Capture}",
+                       bridge.SupplySettledFrame(), bridge.PumpedFrames(),
+                       bridge.SupplyCaptureFrame());
+            exitCode = 1;
+        } else if (!bridge.SupplyExitRequested()) {
+            Log::Error(LogSandboxHost,
+                       "Material showcase supply did not settle within {Frames} frames "
+                       "({Compiling} compiling, {Loading} loading)",
+                       bridge.PumpedFrames(), counts.compiling, counts.loading);
+            exitCode = 1;
+        } else if (counts.failed != 0) {
+            Log::Error(LogSandboxHost,
+                       "Material showcase supply settled with {Failed} failed material(s)",
+                       counts.failed);
+            exitCode = 1;
+        }
+    }
+
+#endif
 
     return exitCode;
 }

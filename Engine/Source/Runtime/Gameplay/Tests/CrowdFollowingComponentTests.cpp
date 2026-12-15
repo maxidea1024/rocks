@@ -4,6 +4,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
+#include <Core/Text/NamePool.h>
 #include <Gameplay/Ai/AiController.generated.h>
 #include <Gameplay/Ai/AiController.h>
 #include <Gameplay/Ai/CrowdFollowingComponent.generated.h>
@@ -21,6 +22,9 @@
 #include <Gameplay/Pawn.h>
 #include <Navigation/NavMeshBoundsVolume.generated.h>
 #include <Navigation/NavMeshBoundsVolume.h>
+#include <Navigation/NavAreaTable.h>
+#include <Navigation/NavModifierVolume.generated.h>
+#include <Navigation/NavModifierVolume.h>
 #include <Navigation/NavigationWorldSubsystem.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
@@ -31,6 +35,8 @@
 #include <World/Movement/PathFollowingAgentComponent.generated.h>
 #include <World/Navigation/NavCrowd.h>
 #include <World/Navigation/NavCrowdFollowerDefaults.h>
+#include <World/Navigation/NavFilterArea.h>
+#include <World/Navigation/NavQueryFilter.h>
 #include <World/Navigation/NavPathQuery.h>
 #include <World/Navigation/NavPathResult.h>
 #include <World/Primitives/BoxComponent.generated.h>
@@ -88,6 +94,14 @@ constexpr float OversizedRadius = 150.0f;
 constexpr double FastBlockInterval = 0.05;
 constexpr uint32 BlockSamples = 10;
 constexpr int BlockedFrames = 120;
+// 제외 area volume(가운데 — 반 크기 x 150, y 400)과 그 둘레 여유(agent 반경 근처는 Detour 통로
+// 다듬기 오차라 반경 절반만 본다)다.
+const Vec3d ExcludedVolumeScale(1.5, 4.0, 2.0);
+constexpr double ExcludedHalfX = 150.0;
+constexpr double ExcludedHalfY = 400.0;
+constexpr double ExcludedMargin = 17.0;
+// 움직이는 목표 Actor를 옮기는 거리다.
+constexpr double GoalShift = 100.0;
 constexpr int PauseFrames = 20;
 
 bool Near(double value, double expected, double tolerance = Tolerance) noexcept {
@@ -173,6 +187,12 @@ public:
         FloatingPawnMovement::RequestPathMove(moveInput);
     }
 
+    // 참이면 떨어지는 캐릭터처럼 보인다(UE IsFalling).
+    bool IsFalling() const noexcept override {
+        return falling;
+    }
+
+    bool falling = false;
     int32 directMoves = 0;
     int32 pathMoves = 0;
     Vec3d lastVelocity;
@@ -1242,6 +1262,209 @@ TEST(CrowdFollowing_MoveBeforeInitializeWarnsOnce) {
         Request(world, walker, start, MakeDirectPath(fixture.allocator, {goal, start})).IsValid());
     logs.Pump();
     CHECK(counter.warnings == 1);
+}
+
+// 42.5.4절: 떨어지는 중에는 crowd 속도를 넣지 않고(UE), affectFallingVelocity면 넣는다. 떨어지는 중
+// move focus는 이동 대상 전방이다.
+TEST(CrowdFollowing_FallingVelocity) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    NavigationWorldSubsystem* const navigation = BuildFloorNavmesh(world);
+    REQUIRE(navigation != nullptr);
+    fixture.Frames(SettleFrames);
+    const Vec3d start(-300.0, LineY, 0.0);
+    const Vec3d goal(300.0, LineY, 0.0);
+    const Walker walker = SpawnWalker(world, start);
+    REQUIRE(!walker.crowd.IsNull());
+    Initialize(world, walker);
+    fixture.Frames(1);
+    NavPath path = FindCrowdPath(world, *navigation, walker, start, goal);
+    REQUIRE(Request(world, walker, goal, Move(path)).IsValid());
+    CHECK(world.With<CrowdRecordingMovement>(
+        walker.movement, [](CrowdRecordingMovement& value) noexcept { value.falling = true; }));
+    const int32 before = MovementOf(world, walker).directMoves;
+    const Vec3d velocity(InputVelocity, 0.0, 0.0);
+    CHECK(WithCrowd(world, walker, [&](CrowdFollowingComponent& value) noexcept {
+        value.ApplyCrowdVelocity(velocity, goal, false, false);
+    }));
+    CHECK(MovementOf(world, walker).directMoves == before);
+    auto location =
+        world.With<Actor>(walker.pawn, [](Actor& actor) noexcept { return actor.ActorLocation(); });
+    REQUIRE(location);
+    CHECK(WithCrowd(world, walker, [&](CrowdFollowingComponent& value) noexcept {
+        const Optional<Vec3d> focus = value.MoveFocus(false);
+        REQUIRE(focus.HasValue());
+        // 회전 없는 Pawn의 전방은 +x다.
+        CHECK((focus.Value() -
+               (location.Value() + Vec3d(PathFollowingComponent::MoveFocusDistance, 0.0, 0.0)))
+                  .IsNearlyZero(1.0e-6));
+        value.SetCrowdAffectFallingVelocity(true);
+        value.ApplyCrowdVelocity(velocity, goal, false, false);
+    }));
+    CHECK(MovementOf(world, walker).directMoves == before + 1);
+}
+
+// 42.5.4절(UE ShouldTrackMovingGoal): navmesh 경로 마지막 조각의 목표 Actor 위치를 crowd에 알리고,
+// 목표가 움직이면 그 위치도 옮는다. 알린 위치는 지금 목적지가 된다.
+TEST(CrowdFollowing_TracksMovingGoalActor) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    NavigationWorldSubsystem* const navigation = BuildFloorNavmesh(world);
+    REQUIRE(navigation != nullptr);
+    fixture.Frames(SettleFrames);
+    const Vec3d start(-300.0, LineY, 0.0);
+    const Vec3d goalFeet(300.0, LineY, 0.0);
+    const Walker walker = SpawnWalker(world, start);
+    const Walker target = SpawnWalker(world, goalFeet, false);
+    REQUIRE(!walker.crowd.IsNull() && !target.pawn.IsNull());
+    Initialize(world, walker);
+    fixture.Frames(1);
+    NavPath path = FindCrowdPath(world, *navigation, walker, start, goalFeet);
+    auto id = WithCrowd(world, walker, [&](CrowdFollowingComponent& value) noexcept {
+        return value.RequestMove(AiMoveRequest::ToActor(target.pawn), Move(path));
+    });
+    REQUIRE(id && id.Value().IsValid());
+    Vec3d first;
+    CHECK(WithCrowd(world, walker, [&](CrowdFollowingComponent& value) noexcept {
+        CHECK(value.IsFinalPathPart());
+        CHECK(value.CrowdTrackMovingGoal(first));
+    }));
+    auto root =
+        world.With<Actor>(target.pawn, [](Actor& value) noexcept { return value.RootComponent(); });
+    REQUIRE(root);
+    CHECK(world.With<SceneComponent>(root.Value(), [](SceneComponent& scene) noexcept {
+        return scene
+            .SetWorldLocationAndRotation(scene.WorldLocation() + Vec3d(0.0, GoalShift, 0.0),
+                                         Quatd::Identity())
+            .IsOk();
+    }));
+    CHECK(WithCrowd(world, walker, [&](CrowdFollowingComponent& value) noexcept {
+        Vec3d moved;
+        CHECK(value.CrowdTrackMovingGoal(moved));
+        CHECK((moved - first - Vec3d(0.0, GoalShift, 0.0)).IsNearlyZero(1.0e-6));
+        value.OnCrowdMovingGoalUpdated(moved);
+        REQUIRE(value.CurrentTargetLocation().HasValue());
+        CHECK((value.CurrentTargetLocation().Value() - moved).IsNearlyZero(1.0e-9));
+    }));
+    // 직선 경로(직접 속도)는 crowd 목표 따라가기를 쓰지 않는다.
+    REQUIRE(WithCrowd(world, walker, [&](CrowdFollowingComponent& value) noexcept {
+                return value
+                    .RequestMove(AiMoveRequest::ToActor(target.pawn),
+                                 MakeDirectPath(fixture.allocator, {start, goalFeet}))
+                    .IsValid();
+            }).Value());
+    CHECK(WithCrowd(world, walker, [](CrowdFollowingComponent& value) noexcept {
+        Vec3d ignored;
+        CHECK(!value.CrowdTrackMovingGoal(ignored));
+    }));
+}
+
+// 42.20절: 멈춘 동안 navmesh를 다시 지어도(crowd 다시 만들기·다시 찾기) 멈춘 채 남고, 재개하면 새
+// 경로로 끝에 닿는다.
+TEST(CrowdFollowing_PausedMoveSurvivesRebuild) {
+    FinishRecord record;
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    NavigationWorldSubsystem* const navigation = BuildFloorNavmesh(world);
+    REQUIRE(navigation != nullptr);
+    fixture.Frames(SettleFrames);
+    const Vec3d start(-600.0, LineY, 0.0);
+    const Vec3d goal(600.0, LineY, 0.0);
+    const Walker walker = SpawnWalker(world, start);
+    REQUIRE(!walker.crowd.IsNull());
+    Initialize(world, walker);
+    Record(world, walker, record);
+    fixture.Frames(1);
+    NavPathQuery query;
+    query.start = start;
+    query.end = goal;
+    CHECK(WithCrowd(world, walker, [&](CrowdFollowingComponent& value) noexcept {
+        value.OnPathfindingQuery(query);
+    }));
+    NavPathResult found = navigation->FindPath(query);
+    REQUIRE(found.result == NavQueryResult::Success);
+    REQUIRE(Request(world, walker, goal, Move(found.path), &query).IsValid());
+    fixture.Frames(PauseFrames);
+    CHECK(WithCrowd(world, walker,
+                    [](CrowdFollowingComponent& value) noexcept { value.PauseMove(); }));
+    fixture.Frames(SettleFrames);
+    const Vec3d paused = FeetOf(world, walker);
+    REQUIRE(navigation->Rebuild());
+    fixture.Frames(PauseFrames);
+    CHECK(record.count == 0);
+    CHECK(StatusOf(world, walker) == PathFollowingStatus::Paused);
+    CHECK(Distance2D(FeetOf(world, walker), paused) < 1.0);
+    CHECK(WithCrowd(world, walker,
+                    [](CrowdFollowingComponent& value) noexcept { value.ResumeMove(); }));
+    RunUntilIdle(fixture, world, walker);
+    REQUIRE(record.count == 1);
+    CHECK(record.last.code == PathFollowingResultCode::Success);
+    CHECK(Distance2D(FeetOf(world, walker), goal) < ArriveTolerance);
+}
+
+// 42.16절 M-1: 가운데 Obstacle volume을 빼는 filter로 찾은 경로를 filter와 함께 넘기면 crowd가 그
+// 영역을 지나지 않고 끝에 닿는다. 이 장면은 crowd 통로 다듬기가 질러가지 않아 filter를 넘기지
+// 않아도 통과한다 — filter 전달 자체는 Navigation crowd filter 칸 시험이 본다(42.21절).
+TEST(CrowdFollowing_FilteredPathAvoidsExcludedArea) {
+    FinishRecord record;
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    SpawnFloor(world, Vec3d(), Vec3d(FloorHalf, FloorHalf, SlabHalfZ));
+    NamePool* const names = world.Objects().Names();
+    REQUIRE(names != nullptr);
+    auto obstacle = names->TryIntern(NavAreaObstacleName);
+    REQUIRE(obstacle);
+    auto volume = world.SpawnActor<NavModifierVolume>(
+        SpawnParams::At(Transform(Quatd::Identity(), Vec3d::Zero(), ExcludedVolumeScale)));
+    REQUIRE(volume);
+    CHECK(world.With<NavModifierVolume>(volume.Value(), [&](NavModifierVolume& value) noexcept {
+        value.SetArea(obstacle.Value());
+    }));
+    NavigationWorldSubsystem* const navigation = BuildNavmesh(world, VolumeScale);
+    REQUIRE(navigation != nullptr);
+    fixture.Frames(SettleFrames);
+    const Vec3d start(-600.0, LineY, 0.0);
+    const Vec3d goal(600.0, LineY, 0.0);
+    const Walker walker = SpawnWalker(world, start);
+    REQUIRE(!walker.crowd.IsNull());
+    Initialize(world, walker);
+    Record(world, walker, record);
+    fixture.Frames(1);
+    NavQueryFilter filter(fixture.allocator);
+    NavFilterArea excluded;
+    excluded.area = obstacle.Value();
+    excluded.excluded = true;
+    REQUIRE(filter.areas.TryPushBack(excluded));
+    NavPathQuery query;
+    query.start = start;
+    query.end = goal;
+    query.filter = &filter;
+    CHECK(WithCrowd(world, walker, [&](CrowdFollowingComponent& value) noexcept {
+        value.OnPathfindingQuery(query);
+    }));
+    NavPathResult found = navigation->FindPath(query);
+    REQUIRE(found.result == NavQueryResult::Success);
+    AiMoveRequest request = AiMoveRequest::ToLocation(goal);
+    request.filter = &filter;
+    REQUIRE(WithCrowd(world, walker, [&](CrowdFollowingComponent& value) noexcept {
+                return value.RequestMove(request, Move(found.path)).IsValid();
+            }).Value());
+    bool entered = false;
+    for (int frame = 0; frame < MaxMoveFrames && record.count == 0; ++frame) {
+        fixture.Frames(1);
+        const Vec3d feet = FeetOf(world, walker);
+        entered = entered || (math::Abs(feet.x) < ExcludedHalfX - ExcludedMargin &&
+                              math::Abs(feet.y) < ExcludedHalfY - ExcludedMargin);
+    }
+
+    REQUIRE(record.count == 1);
+    CHECK(record.last.code == PathFollowingResultCode::Success);
+    CHECK(!entered);
+    CHECK(Distance2D(FeetOf(world, walker), goal) < ArriveTolerance);
 }
 
 } // namespace gameplay_crowd_following_tests_file

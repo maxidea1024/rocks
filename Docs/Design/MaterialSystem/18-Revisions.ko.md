@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 140(초안) | 2026-12-15 | 11.6절 MDS-4 세부를 ES3 구현(RocksStrata 개정 8–10)에 맞췄다: 원천 모드는 Program 타깃 `SandboxSource`에만 있어 실행 A·B와 확인 스크립트가 `SandboxSource`를 쓰고, 판정·옵션 연결은 `#if SANDBOX_EDITOR_SOURCE` 안이다. 판정할 수 없는 실행은 크게 실패한다 — 장면 연결이 없으면, 스폰한 머티리얼이 없으면 Error·종료 1, Failed가 있으면 요약 Error. 리뷰 반영: `--window`·`--frames`도 필수(사용 오류), 가라앉은 뒤 캡처 전에 끝난 실행은 따로 Error |
 | 139(초안) | 2026-12-15 | 11.6절 MDS-4 확인 절차 스크립트를 `check_source_mode.py`(Python 하나 — 상수를 JSON으로 고침)로, 스크립트는 실행·로그 요약·캡처 경로만 내고 표본 색은 캡처를 직접 보고 잼 |
 | 138(초안) | 2026-12-15 | 11.6절 MDS-4 설계 리뷰 반영: 판정 입력은 실제 스폰한 머티리얼 목록(`PopulateMaterialShowcase` 출력 인자), `FindMaterial` 거짓은 Loading, 게시 세대 앞뒤 확인, 구독자 output과 공급자 표가 같다는 전제, 가라앉음은 묶음 공급만 보장(그림은 캡처로), 종료는 S + K + 1, K = 299, 원천 모드는 TestContent 쿠킹 필수 검사를 건너뜀(ES3), 그래프 바꾸기는 `asset-reimport --source`·상수 둘·B 표본 문턱 |
 | 137(초안) | 2026-12-15 | 11.6절 MDS-4 세부(RocksStrata 39장 ES3 반영): 쇼케이스 공급 판정 `MaterialShowcaseSupply`(장면 연결·렌더러와 같은 규칙 — Supplied·Compiling·Loading·Failed, 공급자 Unknown은 Failed), 가라앉음(원천 대기 일 없음 포함) 뒤 정한 프레임에 찍는 `--capture-after-supply`(`--frames`는 상한), 작업 복사본·asset-import·재시작 확인 절차, 같은 프로세스 다시 요청은 Strata 셸·머티리얼 에디터 몫, 나눔 MDS-4a·4b |

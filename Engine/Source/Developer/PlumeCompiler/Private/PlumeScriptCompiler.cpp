@@ -1,4 +1,5 @@
 #include "PlumeCompilerAllocator.h"
+#include "PlumeEmitterNameRules.h"
 #include "PlumeScriptTranslator.h"
 #include "PlumeTranslatorNames.h"
 
@@ -21,31 +22,6 @@ bool CompilerAddMessage(PlumeCompiledScript& result, PlumeCompileMessageCode cod
     return message.subject.TryAppend(subject) && result.messages.TryPushBack(Move(message));
 }
 
-// 이미터 이름이 식별자 꼴(첫 글자 ASCII 영문자·_, 나머지 영문자·숫자·_)이고 예약 이름공간 첫
-// 마디가 아닌가(06.12.11 PU4e1 — PUD89).
-bool CompilerValidEmitterName(StringView name) noexcept {
-    if (name.IsEmpty()) {
-        return false;
-    }
-
-    for (usize index = 0; index < name.ByteCount(); ++index) {
-        const char c = name.Data()[index];
-        const bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
-        const bool digit = c >= '0' && c <= '9';
-        if (!letter && (index == 0 || !digit)) {
-            return false;
-        }
-    }
-
-    for (const StringView reserved : plume_compiler_detail::TranslatorReservedNamespaces) {
-        if (EqualsIgnoringAsciiCase(name, reserved)) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
 bool CompilerIsInstanceRole(PlumeScriptRole role) noexcept {
     return role == PlumeScriptRole::SystemSpawn || role == PlumeScriptRole::SystemUpdate ||
            role == PlumeScriptRole::EmitterSpawn || role == PlumeScriptRole::EmitterUpdate;
@@ -64,7 +40,7 @@ bool CompilerCheckEmitters(const PlumeScriptCompileRequest& request, PlumeCompil
     // 바꿈을 막는다).
     const bool unexpected = systemStage && !request.emitterName.IsEmpty();
     if (unexpected || ((standalone || !request.emitterName.IsEmpty()) &&
-                       !CompilerValidEmitterName(request.emitterName))) {
+                       !plume_compiler_detail::PlumeValidEmitterName(request.emitterName))) {
         valid = false;
         if (!CompilerAddMessage(result, PlumeCompileMessageCode::InvalidEmitterName,
                                 request.emitterName)) {
@@ -74,7 +50,7 @@ bool CompilerCheckEmitters(const PlumeScriptCompileRequest& request, PlumeCompil
 
     for (usize index = 0; index < request.emitters.Size(); ++index) {
         const PlumeStageEmitter& emitter = request.emitters[index];
-        if (!CompilerValidEmitterName(emitter.name)) {
+        if (!plume_compiler_detail::PlumeValidEmitterName(emitter.name)) {
             valid = false;
             if (!CompilerAddMessage(result, PlumeCompileMessageCode::InvalidEmitterName,
                                     emitter.name)) {

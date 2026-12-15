@@ -1,3 +1,4 @@
+#include <Mesh/Tests/NoClothingTestData.h>
 #include <Base/NumericLimits.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshCollisionSource.h>
@@ -10,13 +11,6 @@
 // 형식 합으로 나눈 가중치(8·16비트), 가중치 0 칸은 뼈 0, 오류(빈 data·슬롯 번호 범위).
 using namespace rocks;
 namespace skeletal_mesh_collision_source_tests_file {
-
-// 천 없는 메시의 천 데이터다(렌더 검증 인자 — Docs/Design/ClothSimulation 7.7.4절).
-const StructRefArray<ClothingData>& NoClothing() noexcept {
-    static SystemAllocator allocator;
-    static const StructRefArray<ClothingData> empty(allocator);
-    return empty;
-}
 
 using mesh_test::SkinnedLodBytesShape;
 
@@ -33,9 +27,10 @@ struct Lod {
         data.sphereRadius = 2.0;
         built = built &&
                 ValidateSkeletalMeshRenderData(data, shape.boneMapBase + shape.boneMapSize,
-                                               NoClothing())
+                                               mesh_test::NoClothing())
                     .IsOk() &&
-                ValidateSkinnedRenderLodBulk(data.lods[0], 0, NoClothing(), bytes.View()).IsOk();
+                ValidateSkinnedRenderLodBulk(data.lods[0], 0, mesh_test::NoClothing(), bytes.View())
+                    .IsOk();
     }
 
     SkinnedRenderLod& Get() noexcept {

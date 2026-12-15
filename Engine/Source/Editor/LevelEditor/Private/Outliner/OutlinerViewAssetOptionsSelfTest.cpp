@@ -227,12 +227,11 @@ bool OutlinerView::CheckAssetOptions(ObjectHandle child,
         return contextMenu_->OpenAt(Vec2{}, 0, ui::FocusCause::Pointer).IsOk() &&
                CollectAssetOptionsSelfTestItems(contextMenu_->MenuContent(), items);
     };
-    // 행의 단축키 칸이 명령의 지금 바인딩 글인지다.
+    // 행의 단축키 칸이 명령의 지금 바인딩 Text인지다(Docs/Design/Localization 8.5절 LZ3k3b).
     const auto shortcutIs = [this](const ui::MenuRow* row, Guid id) noexcept {
-        String expected(allocator_);
-        return row != nullptr &&
-               ui::FormatKeyChord(CommandShortcut(*levelCommands_, id), expected) &&
-               !expected.IsEmpty() && row->KeybindingText() == expected.View();
+        auto expected = ui::KeyChordText(CommandShortcut(*levelCommands_, id));
+        return row != nullptr && expected && !expected.Value().IsEmpty() &&
+               row->KeybindingText().IsIdentical(expected.Value());
     };
 
     // 참조가 없는 Actor에는 묶음이 없다.
