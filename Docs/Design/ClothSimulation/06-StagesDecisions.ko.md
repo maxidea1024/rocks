@@ -14,7 +14,8 @@
 | CX1a | 데이터 타입(2.2–2.5절)·리플렉션·검증(2.7절), SkeletalMesh `clothing`, UE 미사용 칸 판정(7장) | — |
 | CX1b | 렌더 바인딩(2.6절): `SkinnedRenderLod::clothSections`·매핑 stream·원본 LOD 바인딩·검증(7.7절) | CX1a |
 | CX1c | 스킨 빌드 섹션별 연속 정점(MeshAnimationAssets 6.5절 18 — 묶음 안에서만 용접, 섹션 순서·처음 쓰는 순서 번호, `SkinnedMeshBuildVersion` 2) — 천 매핑 전제(7.7.3절) | CX1b |
-| CX2 | 쿠킹 계산(`MeshTools/Clothing/` — 기준 본, tether 두 방식, 자기 충돌 정점, 고정 정점 수, LOD 전환 skin 자료, 렌더 매핑), 처리기·너겟·verify | CX1a–CX1c |
+| CX2a | 쿠킹 계산 함수(`MeshTools/Clothing/` — weight map·bone·본 번호·기준 본·고정 정점 수, tether 두 방식, 자기 충돌 정점, 메시 대 메시 매핑 — 8.2–8.8절) | CX1a–CX1c |
+| CX2b | 처리기 통합(쿠킹 천 값·섹션 바인딩 패킹·쓰기와 되돌리기·너겟 part·키·verify·경고 — 8.9–8.11절) | CX2a |
 | CX3 | `Cloth` 모듈 solver 핵심: 입자·질량 방식·적분·중력·감쇠, 가장자리·굽힘(spring·요소)·면적·tether·최대 거리·backstop·anim drive·압력, PBD 강성 식(legacy `FPBDEvolution` 경로), 시간 의존 반복(자른 delta·substep마다 같은 수)·substep, 출력 공간 결과·법선 뒤집기(mirrored 포함) | CX2 |
 | CX4 | solver 공간·관성 비율·가상 힘·속도 자르기, teleport 네 모드, 극단 변형 reset, LOD 전환 | CX3 |
 | CX5 | 충돌: 천 데이터 physics asset 원소 다섯 종류·충돌 원천·환경(WorldStatic, 32개·padding·thickness, game World만, 정렬), 외부 충돌 공간 변환, 두께·마찰·CCD, substep 보간 | CX4 |
@@ -43,6 +44,10 @@
 | CXD12 | 천 상태는 저장하지 않음 | UE와 같다 |
 | CXD13 | 옮길 원본은 legacy `FPBDEvolution` 경로 | UE skeletal 경로 기본(`p.ChaosCloth.UseLegacyEvolution` 참). 새 `Softs::FEvolution` 경로는 기본이 아니다. 기본이 바뀌면 다시 본다 |
 | CXD14 | 물리 섞기 때 천 시작: PrePhysics·PostPhysics 시작 항목 둘, 그 프레임에 판정 | 선행 늦춤(엔진 런타임 15장)은 다음 프레임부터라 섞기 첫 프레임이 어긋난다. 버린 대안: 늦춤 + 한 프레임 차이 문서화 — 결과가 UE와 달라진다 |
+| CXD15 | 매핑의 퇴화 sim 삼각형: 영향 하나는 0 칸·Warning, 영향 다섯은 쿠킹 오류 | 영향 하나는 UE와 같다(0 칸·알림). 영향 다섯에서 UE는 매핑 전체를 비우는데 Rocks 형식은 빈 매핑을 담을 수 없다(검증이 길이를 본다). 버린 대안: 빈 매핑 허용 — 렌더가 천 섹션을 조용히 skin으로 그린다 |
+| CXD16 | 가까운 삼각형 후보는 전수(번호 오름차순), UE BVH 후보와 원소만 같게 | BVH 후보는 가장 가까운 삼각형을 늘 포함해 결과가 같다. 다른 점은 같은 거리 순서와 영향 다섯의 칸 순서(가중 합은 같다)다. 버린 대안: Chaos BVH 옮기기 — 반환 순서까지 맞추려면 트리 구조 전체가 필요하다 |
+| CXD17 | 비싼 천 계산은 너겟 part, 싼 계산은 매번 | tether·자기 충돌·전환·매핑은 원본 메시 크기의 제곱에 가깝다. weight map·bone·본 번호·기준 본·고정 수·`lodMap`·공유 설정은 객체 값이라 적중에서도 원본 bulk 없이 계산된다 |
+| CXD18 | geodesic tether는 UE 우선순위 큐 동작(줄어든 거리를 다시 맞추지 않음)까지 옮김 | 정확한 Dijkstra와 길이가 다를 수 있지만 UE 쿠킹 결과와 같아야 한다(UE에서 가져온 천 대조). UE가 고치면 따라간다 |
 
 ### 6.3 UE와 다른 점
 
@@ -58,7 +63,7 @@
 ### 6.4 시험
 
 - **데이터(CX1).** 검증 규칙마다 양성·음성(2.7절 항목 전부), 리플렉션 왕복, 기본값이 UE 표(2.4·2.5·4.1절)와 같음.
-- **쿠킹(CX2).** tether 두 방식(손으로 푼 작은 격자 — 고정 행 하나), 자기 충돌 부분 집합(반경 경계), 렌더 매핑(평면 격자 위 정점의 무게중심·거리 손 계산, 여러 영향 가중, 0xFFFF 칸), LOD 전환 자료, 너겟 적중·verify, 원천 비트 하나 바꾸면 키가 바뀜. UE에서 가져온 천(CX9 뒤)은 UE 쿠킹 결과와 대조.
+- **쿠킹(CX2).** 8.8절(계산 함수)·8.11절(처리기). UE에서 가져온 천(CX9 뒤)은 UE 쿠킹 결과와 대조.
 - **solver(CX3–CX6).** 해석해가 있는 장면: 고정 두 점 사이 늘어진 줄(현수선 근사 — 허용 오차), 진자(작은 각 주기), 자유 낙하(중력·감쇠 식), 최대 거리 0 = skin 그대로, backstop 구 밖, tether가 거리 상한을 지킴, 지역 공간 관성 비율 0이면 컴포넌트와 같이 이동·1이면 월드에 남음, teleport 네 모드, hitch(delta 0.06 → `Teleport`·관성 0, delta 0.04 → delta 1/30로 자름·관성 비율 (1/30)/0.04), 반복 수 식(delta 1/30 → 2회, substep 넷이어도 substep마다 같은 수), 출력 공간 결과(기준 본 회전·컴포넌트 scale 2에서 렌더 상대 행렬 대조), mirrored 컴포넌트 법선, LOD 전환, 충돌 원소 다섯 종류 관통 없음, 환경 32개 경계, 자기 충돌 두 장 겹침 없음. Chaos 식 대조: 같은 입력을 Chaos 원본 식으로 손 계산한 golden 값을 고정한다(옮겨 적은 실수 잡기 — 렌더 RS9a1 방식).
 - **결정성.** worker 수 1·여럿, 같은 실행 두 번 — 비트 같음. 환경 overlap 결과 순서를 섞어 넣어도 같은 결과(정렬 — 3.11절).
 - **컴포넌트(CX7).** tick 순서(PrePhysics 시작 → 합류 PostPhysics·PreRender), 기다림 칸 켜고 끄기, `GetCurrentClothingData` Warning 경로, 일시 정지·재개, 충돌 원천 선행, 원천만 움직일 때 충돌 형상이 따라감(pose 확정 알림), 더 늦은 단계 원천의 늦춤, 원천 사라짐, 물리 섞기 첫 프레임에 PostPhysics 시작(CXD14), game World가 아니면 환경 충돌 없음, 4.5절 CVar 전부, 메시 교체·해제 중 작업 기다림, 보이지 않는 프레임 reset, bounds, interactor 값 전달, leader pose.
@@ -93,4 +98,5 @@
 - 개정 4(2026-12-15): CX1 세부 리뷰 반영 — `TetherEndsMask` 201(202는 틀림), 가져오기 정규화(bone 빈 칸·`lodMap` 길이·정점 상한 65536), 쿠킹 weight map 규칙(빈 map 안 넣음·같은 대상 뒤 것), `lodMap` 천 LOD 중복 금지, tether 같은 입자·음수 거리, `clothing`은 `StructRefArray`, `maxBoneWeights`·`fixedVertexCount`의 UE 뜻과 두 고정 문턱, `sourceIndices[3]` 비율 뜻, CX1b 규칙(바인딩 ↔ `lodMap` 일치·LOD 안 천 유일·영향 {1, 5}·연속 정점 구간), 검사 순서(이름·공유 설정 먼저).
 - 개정 5(2026-12-15): CX1b 세부(7.7절) — `SkinnedClothSection`·`SkeletalMeshClothBinding`과 상수, 섹션 번호 공간(빌드 섹션 = 다각형 묶음 번호, UE `OriginalDataSectionIndex`와 같음, 재가져오기는 같은 번호·없으면 Warning), 매핑 64 byte 배치와 읽기·쓰기 함수, 렌더 검증 인자는 `StructRefArray`(개정 4의 `Span` 정정), 규칙 순서와 진단, 원본 바인딩 검증 `ClothSourceBinding`, 시험. CX1a 리뷰 반영: LOD 전환 검사는 모든 LOD 구조 뒤(7.4절), 쿠킹 LOD 수가 상한을 넘으면 렌더 검증에 맡김, CX9에 `ClothConfig` 편집 메타데이터.
 - 개정 6(2026-12-15): CX1b 세부 리뷰 반영 — 섹션 정점 연속·전용 전제(7.7.3절)와 새 단계 CX1c(스킨 빌드를 UE처럼 섹션별 용접·연속 배치 — Rocks 빌드는 묶음을 가리지 않고 용접해 규칙 6이 실제 콘텐츠에서 깨짐), UE 인용 정정(`LODUtilities.cpp` 경로·`UnbindClothingAndBackup`, 다시 붙이기 실패도 `ClothBindingDropped`), 규칙 4에 천 LOD 위치 수 = 법선 수, bulk 호출자 목록.
+- 개정 8(2026-12-15): CX2 세부(8장) — UE 원본 식(weight map 밀어 넣기·bone 수·본 번호·기준 본·tether 섬·Euclidean·geodesic 큐·묶음·자기 충돌·평균 법선·가까운 삼각형·영향 다섯 heap·Kernel·0 가중 고치기·비율 칸·법선 따라 무게중심), 처리기 흐름·너겟 part 2·머리 버전 2·키·경고 넷, 시험. CX2를 CX2a·CX2b로 나눔. 2장 정정: `fixedVertexCount` 문턱은 1e-8 미만(0.1 이하는 틀림), bone 정규화는 가중치만 봄, 매핑 정밀도는 UE 자리 그대로, 없는 map의 계산 뜻. 결정 CXD15–CXD18.
 - 개정 7(2026-12-15): CX1b 구현 리뷰 반영 — 렌더 검증 실패 Warning에 천 섹션 위치(attribute), 매핑 읽기 함수 사용 예, 시험 셋(빈 섹션은 겹침에서 뺌·천 섹션끼리 겹침·천 없는 메시의 바인딩). CX1c 구현 끝(MeshTools `WeldOptions::sameGroupOnly`·`CompactSectionVertices`, `SkinnedMeshBuildVersion` 2).
