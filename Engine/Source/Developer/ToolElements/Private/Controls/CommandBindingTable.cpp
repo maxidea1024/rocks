@@ -511,12 +511,18 @@ Result<void> CommandBindingTable::StoreQuery(StringView text) noexcept {
 
 bool CommandBindingTable::Matches(const CommandRef& command,
                                   const CommandInfo& info) const noexcept {
+    // 단축키 칸은 보이는 글자로 찾는다(표의 문맥으로 푼 KeyChordText — 내부 이름이 아니다,
+    // Docs/Design/Localization 8.5절 LZ3k3b).
     const CommandChords chords = bindings_->Chords(info);
     String primary(allocator_);
     String secondary(allocator_);
-    auto formatted = FormatKeyChord(chords.primary, primary);
+    auto primaryText = KeyChordText(chords.primary);
+    auto secondaryText = KeyChordText(chords.secondary);
+    Result<void> formatted = primaryText ? ResolveTableText(*this, primaryText.Value(), primary)
+                                         : Result<void>::Failure(primaryText.Error());
     if (formatted) {
-        formatted = FormatKeyChord(chords.secondary, secondary);
+        formatted = secondaryText ? ResolveTableText(*this, secondaryText.Value(), secondary)
+                                  : Result<void>::Failure(secondaryText.Error());
     }
 
     if (!formatted) {
@@ -769,19 +775,19 @@ Result<void> CommandBindingTable::AddCommandRow(const CommandSet& set, const Com
     }
 
     // 이름 툴팁: UE 형식 그대로 — 설명 + 기본 주·보조 단축키 두 줄(없어도 빈 따옴표, UE 408–428행).
-    // 설명은 Text라 툴팁이 그 창의 언어로 풀린다.
-    String primaryKeys(allocator_);
-    String secondaryKeys(allocator_);
-    auto built = FormatKeyChord(info.defaults.primary, primaryKeys);
-    if (built) {
-        built = FormatKeyChord(info.defaults.secondary, secondaryKeys);
+    // 설명·단축키 모두 Text라 툴팁이 그 창의 언어로 풀린다.
+    auto primaryKeys = KeyChordText(info.defaults.primary);
+    auto secondaryKeys = KeyChordText(info.defaults.secondary);
+    Result<void> built =
+        primaryKeys ? Result<void>::Success() : Result<void>::Failure(primaryKeys.Error());
+    if (built && !secondaryKeys) {
+        built = Result<void>::Failure(secondaryKeys.Error());
     }
 
     if (built) {
-        const Text tip =
-            NameToolTipText.Format({{"Description", BlankIfEmpty(info.description)},
-                                    {"Primary", Text::FromValue(primaryKeys.View())},
-                                    {"Secondary", Text::FromValue(secondaryKeys.View())}});
+        const Text tip = NameToolTipText.Format({{"Description", BlankIfEmpty(info.description)},
+                                                 {"Primary", primaryKeys.Value()},
+                                                 {"Secondary", secondaryKeys.Value()}});
         built = SetTextToolTip(*name.Value(), allocator_, shaper_, tip);
     }
 

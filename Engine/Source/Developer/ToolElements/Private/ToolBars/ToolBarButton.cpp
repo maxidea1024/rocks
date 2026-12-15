@@ -132,21 +132,20 @@ Result<Text> ToolBarButton::BuildToolTipText() const noexcept {
         return Result<Text>::Success(BlankIfEmpty(block_->toolTip));
     }
 
-    // UE "{ToolTipDescription} ({Keybinding})"(MultiBox.cpp 109–117행). 단축키 글자는 키 이름이라
-    // 번역하지 않는다.
-    String keys(allocator_);
-    if (auto formatted = FormatKeyChord(chord, keys); !formatted) {
-        return Result<Text>::Failure(formatted.Error());
+    // UE "{ToolTipDescription} ({Keybinding})"(MultiBox.cpp 109–117행). 단축키 글자도 수정키·키
+    // 이름 Text라 툴팁 창의 언어로 풀린다(Docs/Design/Localization 8.5절 LZ3k3b).
+    auto shortcut = KeyChordText(chord);
+    if (!shortcut) {
+        return Result<Text>::Failure(shortcut.Error());
     }
 
-    const Text shortcut = Text::FromValue(keys.View());
     const Text description = BlankIfEmpty(block_->toolTip);
-    if (!shortcut.IsValid() || !description.IsValid()) {
+    if (!shortcut.Value().IsValid() || !description.IsValid()) {
         return Result<Text>::Failure(ErrorCode::OutOfMemory);
     }
 
     Text formatted =
-        ToolTipWithShortcut.Format({{"Description", description}, {"Shortcut", shortcut}});
+        ToolTipWithShortcut.Format({{"Description", description}, {"Shortcut", shortcut.Value()}});
     if (!formatted.IsValid()) {
         return Result<Text>::Failure(ErrorCode::OutOfMemory);
     }

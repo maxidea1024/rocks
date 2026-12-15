@@ -480,23 +480,12 @@ struct EditBench {
         return nullptr;
     }
 
-    // label 항목의 단축키 글이 chord의 표시 글과 같은지다.
+    // label 항목의 단축키 칸이 chord의 단축키 Text인지다(Docs/Design/Localization 8.5절 LZ3k3b).
     bool RowShortcutIs(StringView label, ui::KeyChord chord) noexcept {
         ui::MenuRow* row = Row(label);
-        String expected(bench.env.allocator);
-        if (row == nullptr || !ui::FormatKeyChord(chord, expected)) {
-            return false;
-        }
-
-        for (usize index = 0; index < row->ChildCount(); ++index) {
-            ui::Element* child = row->ChildAt(index);
-            if (child != nullptr && child->IsA<ui::TextLabel>() &&
-                ui::StaticElementCast<ui::TextLabel>(*child).GetText() == expected.View()) {
-                return true;
-            }
-        }
-
-        return false;
+        auto expected = ui::KeyChordText(chord);
+        return row != nullptr && expected && !expected.Value().IsEmpty() &&
+               row->KeybindingText().IsIdentical(expected.Value());
     }
 
     CanvasBench bench;
