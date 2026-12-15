@@ -115,7 +115,7 @@
 | `stats` | 연산 수·register 수·메모리 추정(편집기 통계 탭이 같은 값을 보인다) |
 | `formatVersion` | 형식 버전. 바뀌면 TestContent 재쿠킹(메모리 "Sandbox TestContent recook") |
 
-바이트 형식은 little-endian 정규 바이트이고, 쿠킹 키는 그래프 의미 해시 + 컴파일러 버전 + 플랫폼 + 품질 판정 입력이다(6.8절). 콘텐츠 해시는 `ContentHash`(BLAKE3-256)를 쓴다.
+구역 내용은 6.12.11절 PU4e3이다. 바이트 형식은 little-endian 정규 바이트이고, 쿠킹 키는 그래프 의미 해시 + 컴파일러 버전 + 플랫폼 + 품질 판정 입력이다(6.8절). 콘텐츠 해시는 `ContentHash`(BLAKE3-256)를 쓴다.
 
 ## 4.7 `PlumeParameterCollection`
 
@@ -183,11 +183,11 @@ PU3은 둘로 나눈다. PU3a는 이 장의 자산 클래스와 저장 형식이
 
 | 클래스 | 필드(이 단계) |
 |---|---|
-| `PlumeSystem` | `emitters: StructRefArray<PlumeEmitterSlot>`, `systemSpawn`·`systemUpdate: ObjectRef<PlumeScript>`, `userParameters` + `userParameterObjects`, `scaleProfile: ObjectRef<PlumeScaleProfile>`, `fixedBounds: Optional<Box<double>>`, `initialStreamingBounds: Optional<Box<double>>`, `warmup`, `determinism`·`randomSeed`, `fixedTick: Optional<float>`(값을 켤 때 기본 0.01667), `supportLargeWorld = true`, `lwcTileUpdateMode: Optional`, `renderOverrides`, `requireCurrentFrameData = true`, `maxPoolSize = 32`, `compiled: BulkDataRef`(4.11.4절). 편집: `cookOptions`(쿠킹 입력 — 실행은 다듬은 결과만 읽는다), `inlineScripts: ObjectRefArray<PlumeScript>`, `libraryVisibility`(UE 기본 `Unexposed`) |
+| `PlumeSystem` | `emitters: StructRefArray<PlumeEmitterSlot>`, `systemSpawn`·`systemUpdate: ObjectRef<PlumeScript>`, `userParameters` + `userParameterObjects`, `scaleProfile: ObjectRef<PlumeScaleProfile>`, `fixedBounds: Optional<Box<double>>`, `initialStreamingBounds: Optional<Box<double>>`, `warmup`, `determinism`·`randomSeed`, `fixedTick: Optional<float>`(값을 켤 때 기본 0.01667), `supportLargeWorld = true`, `lwcTileUpdateMode: Optional`, `renderOverrides`, `requireCurrentFrameData = true`, `maxPoolSize = 32`, `compiled: BulkDataRef`(4.11.4절). 편집: `graph`·`graphLayout`(시스템 그래프 — 시스템 생성·갱신 출력 노드와 `Plume.EmitterRef`, PU4e2에서 더함, PUD81), `cookOptions`(쿠킹 입력 — 실행은 다듬은 결과만 읽는다), `inlineScripts: ObjectRefArray<PlumeScript>`, `libraryVisibility`(UE 기본 `Unexposed`) |
 | `PlumeEmitterSlot`(struct) | `id: Guid`, `name: Name`, `enabled = true`, `mode`, `emitter: ObjectRef<PlumeEmitter>`(시스템 안 복사본 — 시스템 패키지의 하위 객체), `emitterVersion: Guid`, 편집 `isolated` |
 | `PlumeEmitter` | `versions: ObjectRefArray<PlumeEmitterVersion>`, `exposedVersion: Guid`, `versioningEnabled = false`(UE `bVersioningEnabled`), 편집 `libraryVisibility`·`category`·`description`·`keywords` |
 | `PlumeEmitterVersion` | 4.4절 표에서 4.11.1절에 미룬 것을 뺀 전부: `version`·`deprecated`·`deprecationNote`·`simTarget`·`localSpace`·`determinism`·`randomSeed`·`interpolatedSpawn`·`boundsMode`·`fixedBounds: Optional<Box<double>>`·`persistentIds`·`allocation`·`preAllocationCount`·`maxGpuSpawnPerFrame`·스크립트 넷(`ObjectRef<PlumeScript>`)·`renderers: ObjectRefArray<PlumeRendererProperties>`·`emitterDependencies: Array<Guid>`. 편집: `changeNote`·`upgradeHook: Name`·`attributesToPreserve: Array<Name>`·`parent: SoftObjectRef<PlumeEmitter>`·`parentVersion: Guid`·`parentAtLastMerge: ObjectRef<PlumeEmitter>`·`graph`·`graphLayout`(NodeGraph 문서)·`inlineScripts`·`summaryView` |
-| `PlumeScript` | `role`. 편집: `versions: ObjectRefArray<PlumeScriptVersion>`, `exposedVersion: Guid`, `versioningEnabled = false`(UE 스크립트 버전 데이터는 전부 편집 전용 — 실행은 시스템 컴파일 결과만 읽는다) |
+| `PlumeScript` | `role`. 편집: `liveConstants: Array<PlumeStoredParameter>`(단계 스크립트의 즉시 상수·static 값 — UE `RapidIterationParameters`, PU4e2에서 더함), `versions: ObjectRefArray<PlumeScriptVersion>`, `exposedVersion: Guid`, `versioningEnabled = false`(UE 스크립트 버전 데이터는 전부 편집 전용 — 실행은 시스템 컴파일 결과만 읽는다) |
 | `PlumeScriptVersion` | 모두 편집: `version`·`changeNote`·`deprecated`·`deprecationRecommendation: SoftObjectRef<PlumeScript>`·`category`·`description`·`keywords`·`libraryVisibility`·`moduleUsageMask: uint32`(모듈이 들어갈 수 있는 단계 — 역할 bit, 기본 입자 생성·보간 생성·갱신·이벤트·시뮬레이션 단계, UE 기본과 같다)·`moduleDependencies: Array<PlumeModuleDependency>`·`providedDependencies: Array<Name>`·`conversionUtility: Name`·`inputRenames: Array<PlumeInputRename>`(16.9절 이름 대응표)·`inlineFormat: Array<String>`·`numericOutputTypeSelection`(기본 `Largest`)·`graph`·`graphLayout` |
 | `PlumeRendererProperties` | 추상. `enabled = true`, `platforms`는 PU12, 렌더러 공통 필드(정렬 순서 힌트 `sortOrderHint: int32`, `motionVectorSetting`)는 PU6에서 구체 클래스와 함께 |
 | `PlumeParameterCollection` | `collectionNamespace: Name`, `parameters` + `parameterObjects`, `sourceMaterialCollection: SoftObjectRef<Asset>`(머티리얼 컬렉션 타입은 연결하는 PU11에서 좁힌다), `defaultInstance: ObjectRef<PlumeParameterCollectionInstance>` |
@@ -206,7 +206,7 @@ PU3은 둘로 나눈다. PU3a는 이 장의 자산 클래스와 저장 형식이
 ### 4.11.4 컴파일 결과 형식 틀
 
 `PlumeSystem.compiled` bulk는 `PlumeCompiledFormat`이 읽고 쓴다. 이 단계는 틀만 정하고 각 구역 내용은 PU4(CPU)·PU9(GPU)가 채운다.
-- 머리: magic `PLMC`(4 byte), `formatVersion: uint32`(지금 1, 바뀌면 TestContent 재쿠킹), 구역 수 `uint32`, 그다음 구역 표(구역마다 `kind: uint32`·`offset: uint64`·`size: uint64`), 그다음 구역 본문(각 8 byte 정렬). 모두 little-endian.
+- 머리: magic `PLMC`(4 byte), `formatVersion: uint32`(PU3a 1, 구역 내용을 정한 PU4e3부터 2 — 바뀌면 TestContent 재쿠킹), 구역 수 `uint32`, 그다음 구역 표(구역마다 `kind: uint32`·`offset: uint64`·`size: uint64`), 그다음 구역 본문(각 8 byte 정렬). 모두 little-endian.
 - 구역 종류(4.6절 표와 같은 순서): `SystemScripts = 1`·`EmitterScripts`·`ParticleLayouts`·`SystemLayout`·`ParameterLayouts`·`PortBindings`·`LiveConstants`·`RendererBindings`·`Stats`.
 - 머리 마지막 `uint32`는 예약 칸이고 0이다.
 - 읽기 검사: 머리 크기 부족·magic 다름·예약 칸이 0 아님·구역 표가 파일 밖·구역이 파일 밖이거나 겹침·크기 0 구역(빈 구역은 표에 넣지 않는다)·같은 종류 둘 → `CorruptData`, 버전 다름 → `Unsupported`(SoundGraph 프로그램 형식과 같은 관례), 모르는 종류 → `CorruptData`. 오류는 원인 칸을 담은 Error 로그(쿠킹 결과를 읽지 못하면 시스템은 활성되지 않는다 — 조용한 대체 없음).

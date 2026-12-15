@@ -154,23 +154,24 @@ constexpr usize DemoEngineDirectoryBytes = 4096;
 
 // 스냅샷용 직접 그린 창 테두리다(제목 막대 + content — 모달 창처럼 최소화·최대화 단추 없음). 실제
 // 창의 UiWindowSet::AttachChrome과 같은 부품·스타일이다(Docs/Design/UiToolkit 19.6절 — 아이콘 칸
-// 확인).
-Result<SharedPtr<Element>> MakeSnapshotChrome(Allocator& allocator, FontText& font,
+// 확인). 제목은 실제 창처럼 shaper로 묶은 레이블이다(언어를 따른다 — Localization 8.5절 LZ3k3a).
+Result<SharedPtr<Element>> MakeSnapshotChrome(Allocator& allocator,
+                                              const SharedPtr<TextShaper>& shaper,
                                               const SharedPtr<Element>& content,
-                                              StringView title) noexcept {
+                                              const Text& title) noexcept {
     auto bar = SharedPtr<WindowTitleBar>::TryMake(allocator, allocator);
     auto chrome = SharedPtr<WindowChrome>::TryMake(allocator, allocator);
-    auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
-    if (!bar || !chrome || !label) {
+    auto label = MakeStyledLabel(allocator, shaper, title, DefaultWindowStyle().title.font);
+    if (!bar || !chrome) {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
     }
 
-    auto built = font.SetText(*label.Value(), title, DefaultWindowStyle().title.font);
-    if (built) {
-        built = bar.Value()->Construct(
-            {.title = label.Value(), .canMinimize = false, .canMaximize = false});
+    if (!label) {
+        return Result<SharedPtr<Element>>::Failure(label.Error());
     }
 
+    Result<void> built = bar.Value()->Construct(
+        {.title = label.Value(), .canMinimize = false, .canMaximize = false});
     if (built) {
         built = chrome.Value()->Construct({.titleBar = bar.Value(), .content = content});
     }
@@ -794,6 +795,23 @@ int Run(launch::ApplicationContext& context) noexcept {
             return 7;
         }
 
+        // 키 보기 장면(Docs/Design/Localization 7.8절 — Widgets 탭 레이블 위 Ctrl+Alt+K 툴팁)을
+        // 찍는다(Gallery-TextKeyViewer.ppm).
+        if constexpr (!IsReleaseBuild) {
+            auto keyShaper = gallery.MakeTextShaper();
+            auto captured = keyShaper
+                                ? gallery::CaptureTextKeyViewer(
+                                      allocator, renderer, area.Value(), icons, font,
+                                      Span<const StringView>(gallery::GalleryWindow::TopLevelTabs),
+                                      keyShaper.Value(), GalleryWidth, snapshotHeight)
+                                : Result<void>::Failure(keyShaper.Error());
+            if (!captured) {
+                Log::Error(LogUiDemo, "The text key viewer snapshot failed: {Error}",
+                           ErrorCodeName(captured.Error()));
+                return 7;
+            }
+        }
+
         // 대화상자(41.3절 a3b — 모달 창 내용, 내용에 맞춘 크기)를
         // 찍는다(Gallery-Dialog-<이름>.ppm).
         if (gallery::DialogsSample* dialogs = gallery.EditorParts().dialogs.Get()) {
@@ -816,12 +834,29 @@ int Run(launch::ApplicationContext& context) noexcept {
             // 직접 그린 창 테두리(제목 막대 — 앱 아이콘·제목·닫기)도 찍는다
             // (Gallery-Window-Message.ppm — 19.6절 아이콘 칸 여백 확인).
             auto dialog = dialogs->MakeSnapshotDialog(gallery::DialogsSnapshots[0]);
-            auto chrome = dialog ? MakeSnapshotChrome(allocator, font, dialog.Value(), "Message")
-                                 : Result<SharedPtr<Element>>::Failure(dialog.Error());
-            auto captured = chrome
-                                ? gallery::CaptureElement(allocator, renderer, chrome.Value(),
-                                                          icons, font, "Gallery-Window-Message.ppm")
-                                : Result<void>::Failure(chrome.Error());
+            if (!dialog) {
+                Log::Error(LogUiDemo, "The window chrome snapshot dialog failed: {Error}",
+                           ErrorCodeName(dialog.Error()));
+                return 7;
+            }
+
+            auto titleShaper = gallery.MakeTextShaper();
+            if (!titleShaper) {
+                Log::Error(LogUiDemo, "The window chrome snapshot text shaper failed: {Error}",
+                           ErrorCodeName(titleShaper.Error()));
+                return 7;
+            }
+
+            auto chrome = MakeSnapshotChrome(allocator, titleShaper.Value(), dialog.Value(),
+                                             gallery::DialogsMessageTitle);
+            if (!chrome) {
+                Log::Error(LogUiDemo, "The window chrome snapshot could not be built: {Error}",
+                           ErrorCodeName(chrome.Error()));
+                return 7;
+            }
+
+            auto captured = gallery::CaptureElement(allocator, renderer, chrome.Value(), icons,
+                                                    font, "Gallery-Window-Message.ppm");
             if (!captured) {
                 Log::Error(LogUiDemo, "The window chrome snapshot failed: {Error}",
                            ErrorCodeName(captured.Error()));
@@ -937,6 +972,15 @@ int Run(launch::ApplicationContext& context) noexcept {
                 }));
         windows.SetFrameStats(frameStats);
         windows.SetFontText(&font);
+        // 개발 빌드는 모든 창에 키 보기(Ctrl+Alt+K — Docs/Design/Localization 7.8절)를 건다.
+        if constexpr (!IsReleaseBuild) {
+            if (auto attached = windows.SetTextKeyViewer(shaper); !attached) {
+                Log::Error(LogUiDemo, "The text key viewer could not be attached: {Error}",
+                           ErrorCodeName(attached.Error()));
+                return 1;
+            }
+        }
+
         windows.SetWindowImages(windowIcons.Images(), eyeDropperCursor.Images(),
                                 EyeDropperCursorHotspot);
         // 에셋 brush 해석기를 모든 창에 단다(Docs/Design/UiToolkit 41.16절 10항 — 쿠킹이 없으면

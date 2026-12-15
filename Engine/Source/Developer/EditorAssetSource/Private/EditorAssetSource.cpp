@@ -386,6 +386,8 @@ Result<void> EditorAssetSource::Initialize(const EditorAssetSourceConfig& config
 
     Impl& impl = *made.Value();
     impl.config = config;
+    // 잠금은 Initialize 동안만 빌린다(호스트가 Initialize 뒤 바로 놓는다 — 저장하지 않는다).
+    impl.config.lock = nullptr;
     impl.config.allocator = &allocator;
     impl.ownerThread = platform::CurrentThreadId();
     // 실패하면 made가 파괴되며 잡은 것(패키지 집합·루트 잠금)을 놓는다.

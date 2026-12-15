@@ -294,14 +294,14 @@ Result<usize> TerrainEditData::ReconcileSharedVertices(StringView terrainName) n
     auto sourceOf = [&sources](ReconcileNeighbor neighbor) noexcept -> ReconcileSource& {
         return sources[static_cast<usize>(neighbor)];
     };
-    for (const int32 componentIndex : sorted_) {
+    for (const int32 componentIndex : grid_.RowMajorOrder()) {
         const TerrainEditComponent& component = components_[static_cast<usize>(componentIndex)];
         const int64 cellX = component.sectionBase.x / size;
         const int64 cellY = component.sectionBase.y / size;
-        const int32 left = FindComponentAt(cellX - 1, cellY);
-        const int32 top = FindComponentAt(cellX, cellY - 1);
-        const int32 topLeft = FindComponentAt(cellX - 1, cellY - 1);
-        const int32 topRight = FindComponentAt(cellX + 1, cellY - 1);
+        const int32 left = grid_.Find(cellX - 1, cellY);
+        const int32 top = grid_.Find(cellX, cellY - 1);
+        const int32 topLeft = grid_.Find(cellX - 1, cellY - 1);
+        const int32 topRight = grid_.Find(cellX + 1, cellY - 1);
         for (ReconcileSource& source : sources) {
             source.component = -1;
             source.pairs.Clear();

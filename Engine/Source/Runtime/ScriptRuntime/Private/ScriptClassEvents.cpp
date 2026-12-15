@@ -173,7 +173,7 @@ struct ScriptEventOps {
         }
     }
 
-    // ---- R2 reload 블록 이전(28장 32.11절 b3-D4) ----
+    // ---- R2 reload 블록 이전(29장 32.11절 b3-D4) ----
 
     static Result<ScriptEventBlock*> MakeFor(ScriptRuntime& runtime,
                                              const ScriptClassRecord& record) noexcept {
@@ -463,7 +463,7 @@ struct ScriptEventOps {
             return nullptr;
         }
 
-        // 번호 칸이 다른 이벤트면 FieldId로 찾는다(28장 32.11절 b3-D2 — 교체 대기 객체의 옛
+        // 번호 칸이 다른 이벤트면 FieldId로 찾는다(29장 32.11절 b3-D2 — 교체 대기 객체의 옛
         // revision 함수표).
         const ScriptEventRecord* found = nullptr;
         if (context.index < record->events.Size() &&

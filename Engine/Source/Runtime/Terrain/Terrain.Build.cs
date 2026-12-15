@@ -4,8 +4,10 @@ using Rocks.Build.Rules;
 // Terrain module (Docs/Design/Terrain, CR35): the runtime side of the Rocks counterpart of the UE Landscape. Stage TN1a is the World
 // independent core: the size rules (TerrainSizing), the 16 bit height codec (TerrainHeightCodec), the paint layer blend values that
 // the edit layer merge reads (TerrainLayerBlendMethod, TerrainPaintLayerBlend) and, in editor data builds only, the edit source of a
-// component (TerrainComponentEditData) with its byte format (TerrainEditDataFormat). Generated headers are <Terrain/*.generated.h>,
-// module registration is rocks::RegisterTerrainTypes, and the identity spec is Terrain.rocksids.json.
+// component (TerrainComponentEditData) with its byte format (TerrainEditDataFormat). Stage TN1f adds the component grid lookup
+// (TerrainComponentGrid) and the World independent height query (TerrainHeightQuery — vertex height, the Chaos triangle
+// interpolation and normal, and the double sided ray cast with component and 4 x 4 quad block height bounds). Generated headers
+// are <Terrain/*.generated.h>, module registration is rocks::RegisterTerrainTypes, and the identity spec is Terrain.rocksids.json.
 public sealed class Terrain : EngineModuleRules
 {
     protected override string ModuleName => "Terrain";

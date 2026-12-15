@@ -312,7 +312,7 @@ public:
     bool ShouldSkipUpdate() const noexcept;
 
 protected:
-    // 재생성 뒤 native handle 옮기기(ScriptRuntime 28장 32.65절 c5d2-D2 표).
+    // 재생성 뒤 native handle 옮기기(ScriptRuntime 31장 32.65절 c5d2-D2 표).
     uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
 
     Result<void> OnRegister() noexcept override;
@@ -411,7 +411,7 @@ private:
     void UnsubscribePhysicsVolume() noexcept;
     // 재생성된 갱신 대상으로 옮긴다: 구독·Tick 간선만 새 대상에 다시 걸고 Tick 켜짐·평면
     // 붙이기·볼륨 추적 설정은 건드리지 않는다(UE FArchiveReplaceObjectRef가 포인터만 바꾸는 것과
-    // 같은 게임 상태 — ScriptRuntime 28장 32.67절 c5d3-D2).
+    // 같은 게임 상태 — ScriptRuntime 31장 32.67절 c5d3-D2).
     void RetargetForRegeneration(ObjectHandle fresh) noexcept;
 };
 

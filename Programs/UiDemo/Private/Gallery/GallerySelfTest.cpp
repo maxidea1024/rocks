@@ -1,6 +1,7 @@
 #include "GallerySelfTest.h"
 
 #include "GallerySelfTestDensity.h"
+#include "GalleryCapture.h"
 #include "GalleryMaterials.h"
 
 #include "DragDrop/GalleryDragOperation.h"
@@ -50,6 +51,7 @@
 #include <UiCore/OsFileDragOperation.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/CheckBox.h>
@@ -74,6 +76,7 @@
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Scrolling/ScrollBar.h>
 #include <UiFramework/Scrolling/ScrollView.h>
+#include <UiFramework/Text/TextKeyViewer.h>
 
 namespace rocks::ui::gallery {
 
@@ -197,7 +200,9 @@ enum Failure : int {
     AssetBrushRowsFailed = 294,
     WebImagesStateFailed = 295,
     DensityFailed = 296,
-    TextOutlineFailed = 297
+    TextOutlineFailed = 297,
+    // 키 보기(Docs/Design/Localization 7.8절 — Ctrl+Alt+K 툴팁)다.
+    TextKeyViewerFailed = 298
 };
 
 // 끌기 문턱(5)을 넘는 이동과 넘지 않는 이동이다(self-test 236–241).
@@ -304,6 +309,26 @@ T* FindActive(Element& root) noexcept {
 
     for (const auto& child : root.ActiveChildren()) {
         if (auto* found = FindActive<T>(*child)) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
+// root 아래에서 글자가 prefix로 시작하는 보이는 레이블이다(키 보기 툴팁 줄).
+const TextLabel* FindLabelStartingWith(Element& root, StringView prefix) noexcept {
+    if (root.GetVisibility() == Visibility::Collapsed ||
+        root.GetVisibility() == Visibility::Hidden) {
+        return nullptr;
+    }
+
+    if (auto* label = ElementCast<TextLabel>(&root); label && label->GetText().StartsWith(prefix)) {
+        return label;
+    }
+
+    for (const auto& child : root.ActiveChildren()) {
+        if (const TextLabel* found = FindLabelStartingWith(*child, prefix)) {
             return found;
         }
     }
@@ -2876,6 +2901,63 @@ bool VerifySpectrumEdgeDrag(Allocator& allocator) noexcept {
     return true;
 }
 
+// 키 보기(Docs/Design/Localization 7.8절): 보이는 코드 문구 레이블 위에서 Ctrl+Alt+K가 그 키 줄의
+// 툴팁을 열고 소비하며, 포인터를 옮기면 닫힌다. 표본은 최상위 탭을 차례로 열어 처음 보이는
+// 코드 문구 레이블이다.
+bool VerifyTextKeyViewer(Allocator& allocator, Application& app, DockManager& area,
+                         GalleryWindow& gallery) noexcept {
+    auto shaper = gallery.MakeTextShaper();
+    if (!shaper) {
+        return false;
+    }
+
+    auto viewer = TextKeyViewer::Attach(app, allocator, shaper.Value());
+    auto sample =
+        ShowKeyViewSample(app, area, Span<const StringView>(GalleryWindow::TopLevelTabs), Viewport);
+    const Optional<Vec2> at = sample ? Center(sample.Value()) : Optional<Vec2>();
+    if (!viewer || !at) {
+        Log::Error(LogGallerySelfTest, "No code text label is visible for the key viewer ({Error})",
+                   ErrorCodeName(!sample ? sample.Error() : ErrorCode::NotFound));
+        return false;
+    }
+
+    // 기대 줄은 같은 함수(DescribeTextKeyLines)로 레이블 호스트 문맥에서 짓는다.
+    const UiHostServices* host = sample.Value()->FindUiHostServices();
+    String lines(allocator);
+    if (!host || !DescribeTextKeyLines(sample.Value()->BoundText(), host->TextContext(), lines)) {
+        Log::Error(LogGallerySelfTest, "The key viewer sample lines could not be built");
+        return false;
+    }
+
+    if (!PressTextKeyViewer(app, *at) || !app.IsToolTipOpen(0) ||
+        !app.UpdatePaintCache(Geometry::Root(Viewport, {}), 1)) {
+        Log::Error(LogGallerySelfTest, "Ctrl+Alt+K did not open the key tool tip for {Lines}",
+                   lines.View());
+        return false;
+    }
+
+    // 갤러리 루트(DockManager)는 창 Overlay 아래에 있어 툴팁 층이 그 Overlay에 붙는다 — 맨 위
+    // 조상에서 찾는다.
+    Element* top = app.GetRoot().Get();
+    while (top->Parent()) {
+        top = top->Parent();
+    }
+
+    const TextLabel* shown = FindLabelStartingWith(*top, lines.View());
+    if (!shown) {
+        Log::Error(LogGallerySelfTest, "The key tool tip does not show {Lines}", lines.View());
+        return false;
+    }
+
+    if (!app.RoutePointer({PointerEventType::Move, *at + Vec2{DragStep, DragStep}}) ||
+        app.IsToolTipOpen(0)) {
+        Log::Error(LogGallerySelfTest, "The key tool tip did not close on a pointer move");
+        return false;
+    }
+
+    return true;
+}
+
 bool VerifyProjectSettings(Allocator& allocator, GalleryWindow& gallery) noexcept {
     ProjectSettingsView* settingsView = nullptr;
     // 편집한 프로젝트 이름(원본 값)이다 — 창을 닫았다 열어도 남는지 본다.
@@ -3725,6 +3807,10 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery, const SharedPtr<
     app.SetRoot(area);
     if (!area->OpenTab(GalleryWindow::ColorsTab) || !app.UpdatePaintCache(viewport, 1)) {
         return TabHeaderMissing;
+    }
+
+    if (!VerifyTextKeyViewer(allocator, app, *area, gallery)) {
+        return TextKeyViewerFailed;
     }
 
     return 0;

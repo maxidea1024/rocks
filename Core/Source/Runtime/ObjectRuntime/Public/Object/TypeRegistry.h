@@ -99,7 +99,7 @@ public:
                                                    RuntimeTypeOps ops) noexcept;
 
     // 같은 TypeId struct·enum의 새 revision을 등록한다(TR-D2 개정 5 — Sparks enum·struct 선언
-    // 변경, ScriptRuntime 28장 32.13절). 검사는 RegisterStruct·RegisterEnum과 같고, ID·도구 이름·
+    // 변경, ScriptRuntime 29장 32.13절). 검사는 RegisterStruct·RegisterEnum과 같고, ID·도구 이름·
     // native 키 충돌은 옛 revision 자신을 빼고 본다(native 키는 바뀌어도 된다 — 세 색인을 잠금 한
     // 번 안에서 바꾼다). 옛 revision을 필드 대상·base로 쓰는 현재 레코드는 옛 레코드를 계속
     // 붙잡으므로 (TR-D7) host가 같은 묶음에서 그들도 다시 등록한다(Stats().boundToRetired가 0이 될
@@ -120,7 +120,7 @@ public:
                                                    RuntimeEnumOps ops) noexcept;
 
     // 가장 최근 revision 등록을 정확히 되돌린다(TR-D2 개정 6 — 핫 리로드 묶음 등록이 중간에
-    // 거부될 때, ScriptRuntime 28장 32.15절 b4b-D1). current는 그 ID의 현재 token, previous는 같은
+    // 거부될 때, ScriptRuntime 29장 32.15절 b4b-D1). current는 그 ID의 현재 token, previous는 같은
     // ID의 retired revision lease다(호출자가 쥐어 회수되지 않았다). 현재 레코드를 색인(ID·도구
     // 이름·native 키)에서 떼어 해제하고 previous 레코드를 다시 현재로 둔다(revision 번호 그대로).
     // 돌려주는 값은 previous 레코드의 token이다 — 옛 token이 다시 유효하다. 클래스·struct·enum을
@@ -148,7 +148,7 @@ public:
     Result<usize> CollectRetired() noexcept;
 
     // id 타입의 revision 레코드가 아직 있는지다(현재이거나, retired이고 CollectRetired가 아직
-    // 해제하지 않았다 — ScriptRuntime 28장 32.7절 b-D6: 옛 revision의 함수표 context를 쥔 host가
+    // 해제하지 않았다 — ScriptRuntime 29장 32.7절 b-D6: 옛 revision의 함수표 context를 쥔 host가
     // 언제 놓을지 본다). 잠금 안에서 보지만 다른 스레드의 회수는 소유 스레드만 하므로 소유 스레드의
     // 답은 다음 CollectRetired까지 유효하다.
     //   if (!types.HasRevision(id, oldRevision)) { /* 옛 context를 놓는다 */ }

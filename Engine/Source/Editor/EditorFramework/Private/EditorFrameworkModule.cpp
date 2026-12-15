@@ -607,6 +607,15 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                             MakeLabelFactory(allocator, labelShaper));
     windows.SetFrameStats(args.frameStats);
     windows.SetFontText(&font);
+    // 개발 빌드는 모든 창에 키 보기(Ctrl+Alt+K — Docs/Design/Localization 7.8절)를 건다.
+    if constexpr (!IsReleaseBuild) {
+        if (auto attached = windows.SetTextKeyViewer(labelShaper); !attached) {
+            Log::Error(LogEditorFramework, "The text key viewer could not be attached ({Error})",
+                       ErrorCodeName(attached.Error()));
+            return ExitCode(ShellExit::WindowFailed);
+        }
+    }
+
     // 셸 창은 에디터 UI 서비스를 직접 가리킨다(Localization 8.4절 LZ3f3 — Tryout 프레임 동안 기본
     // 공급자가 게임 미리보기로 바뀌어도, 그 안에서 중첩 셸 프레임이 그려도 에디터 UI 언어다).
     // 없으면(시험 호스트) 기본 공급자다.

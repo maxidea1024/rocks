@@ -1092,7 +1092,7 @@ struct RunInjection {
     uint32 await = 0;
     bool cancel = false;
     uint32 reload = 0; // Gate G5: n번째 ApplyReload를 되돌린다(SparksReload 6절)
-    // reload의 되돌리기를 G5 주입 대신 진행 문 거부로 낸다(ScriptRuntime 28장 32.22절 b5-D2).
+    // reload의 되돌리기를 G5 주입 대신 진행 문 거부로 낸다(ScriptRuntime 29장 32.22절 b5-D2).
     bool gate = false;
 };
 
@@ -1802,7 +1802,7 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
             }
         }
     } guard{execution, buffers};
-    // `save #n`가 담은 값(R3 재생성 — ScriptRuntime 28장 32.40절 c4-D2)은 `restore`가 쓰고 놓는다.
+    // `save #n`가 담은 값(R3 재생성 — ScriptRuntime 30장 32.40절 c4-D2)은 `restore`가 쓰고 놓는다.
     // 어느 출구에서도 놓는다(누수 검사 전에).
     VmSavedValues saved(allocator);
     struct SavedGuard {
@@ -1947,7 +1947,7 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                     host.FormatHandle(actual, seen[index]);
                 }
             } else if (verb == "remap") {
-                // `remap #a=#b [#c=#d ...]`(ScriptRuntime 28장 32.34절 EI6c2b — session 객체 교체):
+                // `remap #a=#b [#c=#d ...]`(ScriptRuntime 30장 32.34절 EI6c2b — session 객체 교체):
                 // `ok (values N, connections N, waits N, items N)` 또는 `error <코드>`다. 없는
                 // 번호의 객체는 만든다(`#0`은 null).
                 actual.Append(directive).Append(RunArrow);

@@ -82,10 +82,10 @@ using EditorPrepareLauncher = platform::ThreadStatus (*)(
     void* context, platform::Thread& thread, platform::Thread::Entry entry, void* argument,
     const platform::ThreadOptions& options) noexcept;
 
-// 원천 설정이다(모두 빌림 — 원천보다 오래 산다). Thread 방식이면 allocator·files·로그 sink·
-// clock은 두 스레드의 동시 호출을 받아야 하고(SystemAllocator·PhysicalFileSystem은 받는다),
-// hooks·processors(와 처리기 인스턴스)·scheduler·scratch는 원천만 쓰는 것이어야 한다(셸 집합·셸
-// 쿠킹과 같이 쓰지 않는다 — 22.4.2 2).
+// 원천 설정이다(모두 빌림 — lock을 뺀 칸은 원천보다 오래 산다). Thread 방식이면 allocator·
+// files·로그 sink·clock은 두 스레드의 동시 호출을 받아야 하고(SystemAllocator·
+// PhysicalFileSystem은 받는다), hooks·processors(와 처리기 인스턴스)·scheduler·scratch는 원천만
+// 쓰는 것이어야 한다(셸 집합·셸 쿠킹과 같이 쓰지 않는다 — 22.4.2 2).
 struct EditorAssetSourceConfig {
     TypeRegistry* types = nullptr;
     // 원천 패키지 집합의 Name 칸 pool이다(필수 — 셸의 이름 pool. 원천 집합의 Name은 쿠킹 때
@@ -95,7 +95,8 @@ struct EditorAssetSourceConfig {
     const ProjectLayout* layout = nullptr;
     // 셸 색인이다(원천은 읽기만 한다 — 갱신은 셸이 한다).
     AssetIndex* index = nullptr;
-    // 셸이 쥔 에셋 DB 잠금이다(IsHeldFor(layout)이 아니면 InvalidArgument).
+    // Initialize 동안 쥔 에셋 DB 잠금이다(IsHeldFor(layout)이 아니면 InvalidArgument). Initialize
+    // 동안만 빌리고 저장하지 않는다(호스트는 Initialize 뒤 바로 놓는다 — RocksStrata 39장 개정 4).
     const AssetDatabaseLock* lock = nullptr;
     // 원천 패키지 집합의 타입 hook 표다(원천은 저장하지 않지만 집합 규칙상 필수).
     const AssetTypeHookTable* hooks = nullptr;

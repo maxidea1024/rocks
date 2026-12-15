@@ -174,6 +174,15 @@ void Application::CloseToolTip(uint32 user) noexcept {
     ReleaseIdleRootHost();
 }
 
+Element* Application::GetContentRoot() const noexcept {
+    // 감싼 호스트의 첫 자식이 원래 루트다(WrapRootForPopup이 팝업 층보다 먼저 붙인다).
+    if (auto host = toolTipHost_.Lock(); host && host == root_ && host->ChildCount() > 0) {
+        return host->ChildAt(0);
+    }
+
+    return root_.Get();
+}
+
 void Application::ReleaseIdleRootHost() noexcept {
     // 툴팁·끌기 장식이 모두 떨어져 원래 루트만 남았으면 감싸기를 푼다.
     if (auto host = toolTipHost_.Lock(); host && host == root_ && host->ChildCount() == 1) {
@@ -203,6 +212,17 @@ void Application::ObserveToolTip(const PointerEvent& event, Element* hit,
     if (i < toolTips_.Size() && hit && toolTips_[i].layer && hit->IsWithin(*toolTips_[i].layer)) {
         toolTips_[i].leaveDue = 0;
         return;
+    }
+
+    // 자리에 연 툴팁(ShowToolTipAt)은 그 자리를 떠날 때 닫는다. 같은 자리의 합성 이동(배치가 바뀐
+    // 뒤 hover 다시 구함)으로는 닫지 않는다.
+    if (i < toolTips_.Size() && toolTips_[i].placed) {
+        if (event.position == toolTips_[i].point) {
+            return;
+        }
+
+        CloseToolTip(user);
+        i = FindToolTip(user);
     }
 
     Element* owner = hit;
@@ -250,6 +270,7 @@ void Application::ObserveToolTip(const PointerEvent& event, Element* hit,
                                          0,
                                          0,
                                          owner->ToolTipRevision(),
+                                         false,
                                          false,
                                          false});
         }
@@ -299,7 +320,8 @@ bool Application::ShowFocusToolTip(uint32 user) noexcept {
                                         0,
                                         owner->ToolTipRevision(),
                                         false,
-                                        true});
+                                        true,
+                                        false});
     return static_cast<bool>(added);
 }
 
@@ -338,7 +360,66 @@ void Application::ObserveFocusToolTip(uint32 user, const SharedPtr<Element>& tar
                                  0,
                                  owner->ToolTipRevision(),
                                  false,
-                                 true});
+                                 true,
+                                 false});
+}
+
+Result<void> Application::ShowToolTipAt(uint32 user, const SharedPtr<Element>& content,
+                                        Vec2 position) noexcept {
+    if (!content || content->Parent() || !math::IsFinite(position.x) ||
+        !math::IsFinite(position.y)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    EnsureFrame();
+    CloseToolTip(user);
+    // 닫기가 임시 루트를 풀었을 수 있으므로 닫은 뒤의 루트에 붙인다.
+    if (!root_) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    const SharedPtr<Element> anchor = root_;
+    auto layer =
+        SharedPtr<ToolTipLayer>::TryMake(allocator_, allocator_, position, anchor, false, false);
+    if (!layer) {
+        return Result<void>::Failure(layer.Error());
+    }
+
+    auto added = layer.Value()->TryAddChild(content);
+    if (!added) {
+        return added;
+    }
+
+    const double now = ToolTipTime();
+    auto pushed = toolTips_.TryPushBack({user,
+                                         WeakPtr<Element>(anchor),
+                                         {},
+                                         position,
+                                         now,
+                                         now,
+                                         0,
+                                         anchor->ToolTipRevision(),
+                                         true,
+                                         false,
+                                         true});
+    if (!pushed) {
+        (void)layer.Value()->RemoveChild(*content);
+        return pushed;
+    }
+
+    // 툴팁은 메뉴로 세지 않는다(44.6절).
+    auto attached = AttachToolTip({.layer = layer.Value(),
+                                   .anchor = anchor,
+                                   .close = [](Element&) noexcept {},
+                                   .countsAsMenu = false});
+    if (!attached) {
+        (void)layer.Value()->RemoveChild(*content);
+        CloseToolTip(user);
+        return attached;
+    }
+
+    toolTips_[FindToolTip(user)].layer = Move(layer.Value());
+    return Result<void>::Success();
 }
 
 Result<void> Application::AttachToolTip(const PopupRequest& popup) noexcept {
@@ -408,8 +489,10 @@ void Application::AdvanceToolTips() noexcept {
     for (usize i = 0; i < toolTips_.Size();) {
         const uint32 user = toolTips_[i].user;
         auto owner = toolTips_[i].owner.Lock();
-        if (!root_ || !owner || !owner->IsInputPathActive(*root_, true, false) ||
-            !owner->HasToolTip() || owner->ToolTipRevision() != toolTips_[i].revision ||
+        const bool ownerChanged =
+            !toolTips_[i].placed &&
+            (!owner || !owner->HasToolTip() || owner->ToolTipRevision() != toolTips_[i].revision);
+        if (!root_ || !owner || !owner->IsInputPathActive(*root_, true, false) || ownerChanged ||
             (toolTips_[i].leaveDue != 0 && now >= toolTips_[i].leaveDue)) {
             CloseToolTip(user);
             continue;

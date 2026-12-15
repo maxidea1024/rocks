@@ -642,7 +642,8 @@ TEST(MeshComponent_ReflectionAndSaveRoundTrip) {
         bool abstract;
     };
 
-    // 필드 수는 상속분을 포함한다(Primitive 71, Actor 9 — 영속 Entity ID·태그 ER 31.4절·물리 이벤트
+    // 필드 수는 상속분을 포함한다(Primitive 72 — SceneComponent transformUpdated 사건 CM16a2a 포함,
+    // Actor 9 — 영속 Entity ID·태그 ER 31.4절·물리 이벤트
     // PH4e·PH5d·returnMaterialOnMove·traceComplexOnMove PH7b3·내비 관여 Navigation NV2a·
     // alwaysCreatePhysicsState PhysicsModule 9.9.10절·접촉 쌍 시작·끝 PH10 포함).
     // MeshComponent가 4,
@@ -651,8 +652,8 @@ TEST(MeshComponent_ReflectionAndSaveRoundTrip) {
     // 06-World.ko.md 6.1절 LP-W2).
     constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
-        {ObjectTypeIdOf<MeshComponent>(), ObjectTypeIdOf<PrimitiveComponent>(), 75, true},
-        {ObjectTypeIdOf<StaticMeshComponent>(), ObjectTypeIdOf<MeshComponent>(), 102, false},
+        {ObjectTypeIdOf<MeshComponent>(), ObjectTypeIdOf<PrimitiveComponent>(), 76, true},
+        {ObjectTypeIdOf<StaticMeshComponent>(), ObjectTypeIdOf<MeshComponent>(), 103, false},
         {ObjectTypeIdOf<StaticMeshActor>(), ObjectTypeIdOf<Actor>(), 10 + ActorEditorFields, false},
     };
     for (const Expected& entry : expected) {

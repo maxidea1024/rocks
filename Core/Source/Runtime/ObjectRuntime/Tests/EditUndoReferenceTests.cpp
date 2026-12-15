@@ -611,7 +611,7 @@ TEST(UndoReferences_UnchangedAndPrepareFailures) {
             }) == ErrorCode::None);
 }
 
-// 분리한 값을 다른 객체에 쓴다(28장 32.52절 c5b-D4 — 재생성의 엔진 필드 옮김): holder의 count 값
+// 분리한 값을 다른 객체에 쓴다(31장 32.52절 c5b-D4 — 재생성의 엔진 필드 옮김): holder의 count 값
 // 상자와 참조 기록 셋(next·group·named)을 같은 타입의 새 holder에 쓰면 새 holder가 그 값이 되고
 // 원래 holder는 그대로다. undo가 아니라 관찰자 OnUndoApplied가 없다. 상자는 쓰기 전 새 holder 값을
 // 담는다.

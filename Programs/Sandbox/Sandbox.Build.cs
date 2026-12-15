@@ -26,9 +26,22 @@ using Rocks.Build.Rules;
 // chain is a UI window surface (Docs/Design/RenderBase section 18.5 item 9); UiRender's module lifetime object registers the UI shader types.
 // RendererShaders registers the renderer mesh pass shader types and the StaticMesh vertex input type (Docs/Design/Renderer section 21.2); the
 // Sandbox shader provider and its cooked engine library see the engine mesh pass types.
+// --editor-source=<project> opens the project asset session and the editor asset source host before the engine, so that EngineAssets reads
+// packages that the source cooks on demand instead of a cook on disk (Docs/Design/RocksStrata/39-EditorAssetSourceHost.ko.md section 39.3 item 3).
+// The source loads the cook modules, which read EditorOnly data, so only the SandboxSource module (the same sources, built by the Program target
+// SandboxSource with editor data — STD217) has it; the Game target Sandbox has no editor data and rejects the option.
 public sealed class SandboxProgram : ModuleRules
 {
     public override NativeModuleInput Configure(BuildContext context)
+    {
+        return Create(context, sourceTarget: false);
+    }
+
+    /// <summary>
+    /// Builds the Sandbox executable module rule: <c>Sandbox</c> for the Game target when sourceTarget is false, otherwise <c>SandboxSource</c>
+    /// for the editor data Program target (the same sources with <c>--editor-source</c>, Docs/Design/RocksStrata/39-EditorAssetSourceHost.ko.md STD217).
+    /// </summary>
+    public static NativeModuleInput Create(BuildContext context, bool sourceTarget)
     {
         bool release = context.Configuration == NativeConfiguration.Release;
         // iOS cannot start the shader compile worker (no child processes), so the app opens host-cooked engine shaders only
@@ -40,33 +53,43 @@ public sealed class SandboxProgram : ModuleRules
         // --export-sparks-dictionary writes the Sparks literal dictionary with SparksDictionaryExport (Developer) outside Release only
         // (Docs/Design/ScriptRuntime/24-EI5h.ko.md section 28.6 h2-D4).
         bool sparksDictionaryExport = !release;
+        // --editor-source=<project> reads assets from the editor asset source (EditorAssetSourceHost, Developer). Only the SandboxSource
+        // module on the desktop platforms outside Release has it; the source cooks with the shader provider (Docs/Design/RocksStrata/
+        // 39-EditorAssetSourceHost.ko.md section 39.3 item 3 — ES3).
+        bool editorSource = sourceTarget && shaderProvider &&
+            (context.Platform == NativePlatform.Windows || context.Platform == NativePlatform.MacOS);
         return new()
         {
-            Name = "Sandbox",
+            Name = sourceTarget ? "SandboxSource" : "Sandbox",
             ModuleDirectory = "Programs/Sandbox",
             Kind = NativeModuleKind.Executable,
             // Android builds Sandbox as an APK program (lib Sandbox .so loaded by NativeActivity — Docs/Design/AndroidPlatform.ko.md).
-            AndroidPackage = context.Platform == NativePlatform.Android
+            AndroidPackage = !sourceTarget && context.Platform == NativePlatform.Android
                 ? new AndroidPackage("com.rocks.sandbox", context.PathInRoot("Programs/Sandbox/AndroidAssets"), Microphone: true)
                 : null,
             // iOS builds Sandbox as an app bundle (Sandbox.app — Docs/Design/IosPlatform.ko.md section 9).
             // --microphone asks for the microphone, so both packages opt in (Docs/Design/AudioSystem section 3.57.45.7).
-            IosPackage = context.Platform == NativePlatform.IOS
+            IosPackage = !sourceTarget && context.Platform == NativePlatform.IOS
                 ? new IosPackage("com.rocks.sandbox", EngineContent: true,
                     MicrophoneUsageDescription: "Sandbox plays the microphone back through the output device to check audio capture.")
                 : null,
-            Sources = context.Sources("Programs/Sandbox/Private"),
+            // EditorSource holds the source mode implementation (SandboxEditorSource), which includes the EditorAssetSourceHost headers; only the
+            // module that depends on it compiles the folder.
+            Sources = editorSource ? context.Sources("Programs/Sandbox/Private", "Programs/Sandbox/EditorSource")
+                                   : context.Sources("Programs/Sandbox/Private"),
             // The engine shader probe ids are shared by the probe shaders and the self-test (Docs/Design/EngineShaders section 7.6).
             PrivateIncludeDirectories = [context.PathInRoot("Programs/Sandbox/Private"), context.PathInRoot("Programs/Sandbox/EngineShaderTests/Shared")],
             PrivateDefines = [$"SANDBOX_OPENGL={(openGl ? 1 : 0)}",
                 $"SANDBOX_TRACE_ANALYSIS={(traceAnalysis ? 1 : 0)}",
-                $"SANDBOX_SPARKS_DICTIONARY_EXPORT={(sparksDictionaryExport ? 1 : 0)}"],
+                $"SANDBOX_SPARKS_DICTIONARY_EXPORT={(sparksDictionaryExport ? 1 : 0)}",
+                $"SANDBOX_EDITOR_SOURCE={(editorSource ? 1 : 0)}"],
             PublicDependencies = ["Launch", "Localization", "TextCatalog", "Engine", "EngineAssets", "Texture", "WorldIntegration", "Collision", "Physics", "Navigation", "Gameplay", "HostConfig", "PlatformWindow", "SplashScreen", "RenderBase", "RenderGraph", "ShaderCore", "UiCore", "UiFramework", "UiRender", "RendererShaders", "Renderer", "D3D12Graphics",
                 "D3D11Graphics", "VulkanGraphics", "MetalGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "RasterCodec",
                 .. (openGl ? ["OpenGLGraphics"] : Array.Empty<string>()),
                 .. (shaderProvider ? ["DevelopmentShaderProvider"] : Array.Empty<string>()),
                 .. (traceAnalysis ? ["TraceAnalysis"] : Array.Empty<string>()),
-                .. (sparksDictionaryExport ? ["SparksDictionaryExport"] : Array.Empty<string>())]
+                .. (sparksDictionaryExport ? ["SparksDictionaryExport"] : Array.Empty<string>()),
+                .. (editorSource ? ["EditorAssetSourceHost"] : Array.Empty<string>())]
         };
     }
 }

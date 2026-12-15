@@ -191,7 +191,7 @@ struct VmReloadReport {
     uint32 moved = 0;     // 옛 값을 옮긴 필드
     uint32 defaulted = 0; // 새 기본값을 둔 필드(새 필드·쓰지 않은 필드 — R2)
     uint32 lost = 0;      // 형식이 바뀌어 새 기본값을 둔 필드(R2 — 일부만 변환한 필드 포함)
-    // Sparks enum·struct 배치가 바뀐 쓴 필드를 손실 없이 변환한 수(ScriptRuntime 28장 32.18절
+    // Sparks enum·struct 배치가 바뀐 쓴 필드를 손실 없이 변환한 수(ScriptRuntime 29장 32.18절
     // EI6b4c — case 이름·멤버 FieldId 대응).
     uint32 converted = 0;
     uint32 removed = 0;   // 삭제된 필드(R2)
@@ -400,7 +400,7 @@ public:
 
     // host가 instance 저장소의 bank at부터 slots를 썼다(엔진 경로 쓰기 — 편집·override·저장
     // 복원)는 표시다: reload가 그 값을 새 기본값으로 덮지 않도록 쓰기 bit를 켠다(SparksReload K5 —
-    // ScriptRuntime 28장 32.8절). `$init` 안(초기화 중)이나 없는 instance·bank는 무시한다.
+    // ScriptRuntime 29장 32.8절). `$init` 안(초기화 중)이나 없는 instance·bank는 무시한다.
     //   session.MarkHostWrite(instance, static_cast<uint32>(BytecodeBank::Scalar), at, 1);
     void MarkHostWrite(uint32 instance, uint32 bank, uint32 at, uint32 slots) noexcept {
         MarkWritten(instance, bank, at, slots);
@@ -891,7 +891,7 @@ public:
     // 요청에서 뺄 session 모듈이다(모듈 목록 변경 — CheckModuleRemoval로 검사했고 적용 뒤
     // RemoveModules로 뺀다): 그 모듈의 옛 revision import는 판정 실패가 아니다(빠진 뒤 이전
     // revision 기록이 옛 revision을 쥔다). leaving은 host가 적용 전에 뗄 instance다(R3 재생성 —
-    // ScriptRuntime 28장 32.40절 c4-D3): 삭제·기반 변경 판정이 그들을 보지 않는다. 적용 때 아직
+    // ScriptRuntime 30장 32.40절 c4-D3): 삭제·기반 변경 판정이 그들을 보지 않는다. 적용 때 아직
     // 붙어 있으면 ApplyReload가 InvalidArgument다(session 그대로). 붙지 않은 번호는
     // InvalidArgument다.
     Result<void> PlanReload(Span<const VmReloadModule> modules, VmReloadExecutions executions,
@@ -916,7 +916,7 @@ public:
     // 된다. 부를 때 더는 필요 없는 이전 revision 기록을 정리한다(놓기 전에 반드시 묻는다).
     bool References(const VmLinkedModule& linked) noexcept;
 
-    // ---- 모듈 목록 변경(Docs/Design/SparksReload.ko.md 6절 LC7d — ScriptRuntime 28장 32.26절)
+    // ---- 모듈 목록 변경(Docs/Design/SparksReload.ko.md 6절 LC7d — ScriptRuntime 29장 32.26절)
     // ----
 
     // 모듈 제거 검사다(session을 바꾸지 않는다). removing은 뺄 session 모듈, bundle은 같은 요청의

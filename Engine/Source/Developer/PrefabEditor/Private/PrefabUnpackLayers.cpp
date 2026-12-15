@@ -27,6 +27,35 @@ constexpr LogCategory LogPrefabUnpackLayers{"Prefab.Unpack"};
 // 노드를 찾지 못한 표지다.
 constexpr uint32 UnpackLayerNoNode = NumericLimits<uint32>::Max();
 
+// 오름차순 목록 sorted에 value가 있는지다(잃은 노드 — Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md
+// 32.81절 c6c2-D1).
+bool UnpackLayerSortedHas(Span<const uint32> sorted, uint32 value) noexcept {
+    usize low = 0;
+    usize high = sorted.Size();
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        if (sorted[middle] < value) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return low < sorted.Size() && sorted[low] == value;
+}
+
+// entries(추적 항목 unapplied)에 (kind, entry)가 있는지다(c6c2-D2).
+bool UnpackLayerHasEntry(Span<const PrefabOverrideEntryRef> entries, PrefabOverrideEntryKind kind,
+                         usize entry) noexcept {
+    for (const PrefabOverrideEntryRef& ref : entries) {
+        if (ref.kind == kind && ref.entry == entry) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 template <class T>
 Result<T> UnpackLayerFail(AssetDiagnostic* failure, ErrorCode error, AssetId asset,
                           AssetDiagnosticCode code = AssetDiagnosticCode::None) noexcept {
@@ -1454,12 +1483,25 @@ Result<void> UnpackLayerBuilder::BuildPart(Layer& layer) noexcept {
 
         claimed[at] = 1;
         record.nodes[node] = at < record_.nodes.Size() ? record_.nodes[at] : ObjectHandle{};
+        // 스크립트 재생성이 잃은 노드는 J 번호로 옮긴다(Docs/Design/ScriptRuntime/
+        // 28-EI6-Plan.ko.md 32.81절 c6c2-D1 — node 오름차순이라 정렬이 지켜진다).
+        if (UnpackLayerSortedHas(record_.lostNodes.View(), at) &&
+            !record.lostNodes.TryPushBack(node)) {
+            return Fail(ErrorCode::OutOfMemory);
+        }
     }
 
     // --- 추가 노드(merged added 순): I 추가 → O 추가 A ([L], G) → variant 추가 A ([], G) ---
     const PrefabOverrideSet& own = record_.overrides;
-    if (!record.added.TryReserve(merged.added.Size())) {
+    // J 추가 노드마다 스크립트 재생성이 잃었는지(1)다(c6c2-D2).
+    Array<uint8> addedLost(allocator_);
+    if (!record.added.TryReserve(merged.added.Size()) ||
+        !addedLost.TryResize(merged.added.Size())) {
         return Fail(ErrorCode::OutOfMemory);
+    }
+
+    for (usize index = 0; index < addedLost.Size(); ++index) {
+        addedLost[index] = 0;
     }
 
     for (usize index = 0; index < merged.added.Size(); ++index) {
@@ -1471,6 +1513,12 @@ Result<void> UnpackLayerBuilder::BuildPart(Layer& layer) noexcept {
                 if (own.addresses[own.archetypeNodes + mine].node == spawned.node) {
                     spawned.handle =
                         mine < record_.added.Size() ? record_.added[mine].handle : ObjectHandle{};
+                    // 재생성이 잃은 추가 노드는 옛 항목 unapplied에 (Added, mine)으로 남았다.
+                    const bool lostAdded =
+                        spawned.handle.IsNull() &&
+                        UnpackLayerHasEntry(record_.unapplied.View(),
+                                            PrefabOverrideEntryKind::Added, mine);
+                    addedLost[index] = lostAdded ? 1 : 0;
                     matched = true;
                 }
             }
@@ -1493,6 +1541,7 @@ Result<void> UnpackLayerBuilder::BuildPart(Layer& layer) noexcept {
                 claimed[at] = 1;
                 adopted[at] = 1;
                 spawned.handle = at < record_.nodes.Size() ? record_.nodes[at] : ObjectHandle{};
+                addedLost[index] = UnpackLayerSortedHas(record_.lostNodes.View(), at) ? 1 : 0;
                 matched = true;
             }
 
@@ -1518,6 +1567,9 @@ Result<void> UnpackLayerBuilder::BuildPart(Layer& layer) noexcept {
             continue;
         }
 
+        // 여기 오는 선언 subobject는 merged에 DeclaredSubobject 추가 항목이 없다(있으면 추가 항목
+        // 루프가 짝짓고 잃은 표시를 세운다). 그래서 재생성이 이 노드를 잃었어도 그 주소의 값·키가
+        // 없고 J 원형 노드도 아니라 J로 옮길 잃은 표시가 없다(32장 32.82절 nit 1).
         const uint32 outer = instanceTable[node].outer;
         const bool subobject = archetype_.NodeInfo()[node].kind == PrefabNodeKind::ClassSubobject;
         if (!subobject || outer == 0 || outer > node || adopted[outer - 1] == 0) {
@@ -1674,9 +1726,18 @@ Result<void> UnpackLayerBuilder::BuildPart(Layer& layer) noexcept {
         return record.unapplied.TryPushBack(
             PrefabOverrideEntryRef{kind, static_cast<uint32>(entry)});
     };
+    // 주소가 재생성이 잃은 J 노드인지다(c6c2-D3 — 그 값·키는 다시 spawn할 때 적용한다).
+    auto lostAt = [&](uint32 address) noexcept {
+        if (address <= merged.archetypeNodes) {
+            const uint32 node = cellNode[address - 1];
+            return node != UnpackLayerNoNode && UnpackLayerSortedHas(record.lostNodes.View(), node);
+        }
+
+        return addedLost[address - merged.archetypeNodes - 1] != 0;
+    };
     for (usize index = 0; index < merged.values.Size(); ++index) {
         const uint32 address = merged.values[index].address;
-        if (cellOk[address - 1] == 0 || !current(address)) {
+        if (cellOk[address - 1] == 0 || !current(address) || lostAt(address)) {
             if (auto pushed = note(PrefabOverrideEntryKind::Value, index); !pushed) {
                 return Fail(pushed.Error());
             }
@@ -1685,7 +1746,7 @@ Result<void> UnpackLayerBuilder::BuildPart(Layer& layer) noexcept {
 
     for (usize index = 0; index < merged.keys.Size(); ++index) {
         const uint32 address = merged.keys[index].address;
-        if (cellOk[address - 1] == 0 || !current(address)) {
+        if (cellOk[address - 1] == 0 || !current(address) || lostAt(address)) {
             if (auto pushed = note(PrefabOverrideEntryKind::Key, index); !pushed) {
                 return Fail(pushed.Error());
             }
@@ -1693,7 +1754,7 @@ Result<void> UnpackLayerBuilder::BuildPart(Layer& layer) noexcept {
     }
 
     for (usize index = 0; index < merged.added.Size(); ++index) {
-        if (addedOk[index] == 0) {
+        if (addedOk[index] == 0 || addedLost[index] != 0) {
             if (auto pushed = note(PrefabOverrideEntryKind::Added, index); !pushed) {
                 return Fail(pushed.Error());
             }
@@ -1717,6 +1778,8 @@ Result<void> UnpackLayerBuilder::BuildPart(Layer& layer) noexcept {
     record.level = record_.level;
     record.transform = layer.transform;
     record.attachParent = record_.attachParent;
+    // 잃은 노드 목록이 모자랄 수 있으면 J의 수집도 거부한다(c6c2-D4).
+    record.unappliedIncomplete = record_.unappliedIncomplete;
     record.liveActors = static_cast<uint32>(record.actors.Size());
     if (!record.entityFrame.TryAppend(layer.frame.View()) ||
         !out_.remaining.TryAppend(record.actors.View())) {

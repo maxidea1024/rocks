@@ -157,7 +157,8 @@ Result<void> StaticSwitchNodePins(const nodegraph::DynamicPinsInput& input,
     auto caseCount = reader.Value().ReadInteger("caseCount", MinIntegerCases);
     auto enumName = reader.Value().ReadText("enumType");
     auto exposeAsPin = reader.Value().ReadBool("exposeAsPin", false);
-    if (!switchType || !caseCount || !enumName || !exposeAsPin) {
+    auto switchConstant = reader.Value().ReadText("switchConstant");
+    if (!switchType || !caseCount || !enumName || !exposeAsPin || !switchConstant) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -196,7 +197,8 @@ Result<void> StaticSwitchNodePins(const nodegraph::DynamicPinsInput& input,
         return inputs;
     }
 
-    if (exposeAsPin.Value()) {
+    // 컴파일러가 정하는 switch는 선택자 핀이 없다(UE IsSetByPin).
+    if (exposeAsPin.Value() && switchConstant.Value().IsEmpty()) {
         if (auto added = AddPin(input, out, nodegraph::PinDirection::Input, SelectorPinName,
                                 PlumePinType(selector, true), SelectorPinName);
             !added) {

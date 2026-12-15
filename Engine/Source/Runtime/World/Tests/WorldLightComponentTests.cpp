@@ -974,22 +974,23 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
         bool abstract;
     };
 
-    // 필드 수는 상속분을 포함한다(SceneComponent 14 — 물리 볼륨 35.14절 포함, Actor 9 — 영속 Entity
-    // ID·태그 ER 31.4절·hit·overlap 이벤트 PH4e 포함). 광원 클래스가 더하는 수는 LightComponentBase
-    // 11·LightComponent 19(IES 셋 — Renderer 32.14.6절, contact shadow 세기 둘 — RS10e1)·LocalLight
-    // 3·Point 5·Spot 2·Rect 7(source texture 셋 — 32.14.5절)·Directional 16·Sky 8, 광원 Actor
-    // 1(선언 root — Prefab 10.7절)이다. 에디터 데이터 빌드는 Actor에 편집 전용 label 필드가 하나 더
-    // 있다(Docs/Design/LevelPackage/ 06-World.ko.md 6.1절 LP-W2).
+    // 필드 수는 상속분을 포함한다(SceneComponent 15 — 물리 볼륨 35.14절·transformUpdated 사건
+    // CM16a2a 포함, Actor 9 — 영속 Entity ID·태그 ER 31.4절·hit·overlap 이벤트 PH4e 포함). 광원
+    // 클래스가 더하는 수는 LightComponentBase 11·LightComponent 19(IES 셋 — Renderer 32.14.6절,
+    // contact shadow 세기 둘 — RS10e1)·LocalLight 3·Point 5·Spot 2·Rect 7(source texture 셋
+    // — 32.14.5절)·Directional 16·Sky 8, 광원 Actor 1(선언 root — Prefab 10.7절)이다. 에디터 데이터
+    // 빌드는 Actor에 편집 전용 label 필드가 하나 더 있다(Docs/Design/LevelPackage/
+    // 06-World.ko.md 6.1절 LP-W2).
     constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
-        {ObjectTypeIdOf<LightComponentBase>(), ObjectTypeIdOf<SceneComponent>(), 25, true},
-        {ObjectTypeIdOf<LightComponent>(), ObjectTypeIdOf<LightComponentBase>(), 48, true},
-        {ObjectTypeIdOf<LocalLightComponent>(), ObjectTypeIdOf<LightComponent>(), 51, true},
-        {ObjectTypeIdOf<PointLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(), 56, false},
-        {ObjectTypeIdOf<SpotLightComponent>(), ObjectTypeIdOf<PointLightComponent>(), 58, false},
-        {ObjectTypeIdOf<RectLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(), 59, false},
-        {ObjectTypeIdOf<DirectionalLightComponent>(), ObjectTypeIdOf<LightComponent>(), 64, false},
-        {ObjectTypeIdOf<SkyLightComponent>(), ObjectTypeIdOf<LightComponentBase>(), 34, false},
+        {ObjectTypeIdOf<LightComponentBase>(), ObjectTypeIdOf<SceneComponent>(), 26, true},
+        {ObjectTypeIdOf<LightComponent>(), ObjectTypeIdOf<LightComponentBase>(), 49, true},
+        {ObjectTypeIdOf<LocalLightComponent>(), ObjectTypeIdOf<LightComponent>(), 52, true},
+        {ObjectTypeIdOf<PointLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(), 57, false},
+        {ObjectTypeIdOf<SpotLightComponent>(), ObjectTypeIdOf<PointLightComponent>(), 59, false},
+        {ObjectTypeIdOf<RectLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(), 60, false},
+        {ObjectTypeIdOf<DirectionalLightComponent>(), ObjectTypeIdOf<LightComponent>(), 65, false},
+        {ObjectTypeIdOf<SkyLightComponent>(), ObjectTypeIdOf<LightComponentBase>(), 35, false},
         {ObjectTypeIdOf<Light>(), ObjectTypeIdOf<Actor>(), 9 + ActorEditorFields, true},
         {ObjectTypeIdOf<PointLight>(), ObjectTypeIdOf<Light>(), 10 + ActorEditorFields, false},
         {ObjectTypeIdOf<SkyLight>(), ObjectTypeIdOf<Light>(), 10 + ActorEditorFields, false},

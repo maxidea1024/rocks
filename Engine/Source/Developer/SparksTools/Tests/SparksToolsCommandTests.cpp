@@ -178,6 +178,12 @@ TEST(SparksTools_UsageErrors) {
     const StringView manyFrames[] = {"test", "--max-frames", "1000001", "x"};
     const StringView longFrames[] = {"test", "--max-frames", "99999999999", "x"};
     const StringView noFrames[] = {"test", "x", "--max-frames"};
+    const StringView checkProgram[] = {"check", "--program", "p", "x"};
+    const StringView twoPrograms[] = {"build", "--out",     "o", "--program",
+                                      "p",     "--program", "q", "x"};
+    const StringView programValue[] = {"build", "--out", "o", "x", "--program"};
+    const StringView checkIssue[] = {"check", "--issue-ids", "x"};
+    const StringView twoIssues[] = {"build", "--out", "o", "--issue-ids", "--issue-ids", "x"};
     const Case cases[] = {
         {{}, "sparks: no command given\n"},
         {none, "sparks: no path given\n"},
@@ -200,6 +206,11 @@ TEST(SparksTools_UsageErrors) {
         {manyFrames, "sparks: '--max-frames' needs a number from 1 to 1000000\n"},
         {longFrames, "sparks: '--max-frames' needs a number from 1 to 1000000\n"},
         {noFrames, "sparks: '--max-frames' needs a number from 1 to 1000000\n"},
+        {checkProgram, "sparks: '--program' is only for 'build'\n"},
+        {twoPrograms, "sparks: 'build' takes one --program\n"},
+        {programValue, "sparks: '--program' needs a file\n"},
+        {checkIssue, "sparks: '--issue-ids' is only for 'build'\n"},
+        {twoIssues, "sparks: '--issue-ids' is given twice\n"},
     };
     for (const Case& entry : cases) {
         BufferOutput output(allocator);

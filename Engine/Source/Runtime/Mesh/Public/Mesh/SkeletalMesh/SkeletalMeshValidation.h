@@ -48,7 +48,8 @@ ValidateSkinnedRenderLodBulk(const SkinnedRenderLod& lod, uint32 lodIndex, Span<
                              MeshDiagnostic* failure = nullptr) noexcept;
 
 // mesh의 본 계층(ValidateBoneHierarchy — 위반은 issue InvalidBoneHierarchy, index = 본, code
-// CorruptPackage), inverse-bind bulk(쿠킹 LOD가 있으면 bulk가 있고 본 수 ×
+// CorruptPackage), 천 데이터(ValidateSkeletalMeshClothing — Cloth* issue, Docs/Design/
+// ClothSimulation 7.4절), inverse-bind bulk(쿠킹 LOD가 있으면 bulk가 있고 본 수 ×
 // SkinnedInverseBindMatrixBytes byte, 없으면(에디터 패키지) 빈 ref — 아니면 RenderInverseBind),
 // renderData를 차례로 본다. bulk byte는 읽지 않는다. scratch는 본 이름 정렬 표의 할당기다.
 //

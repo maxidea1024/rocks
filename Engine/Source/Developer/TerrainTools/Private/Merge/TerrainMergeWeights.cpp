@@ -23,7 +23,10 @@ constexpr float HoleEditLayerAlpha = 1.0f;
 // edit layer weight alpha 범위다(UE WeightmapAlpha ClampMin·ClampMax — LandscapeEditLayer.h).
 constexpr float MinWeightLayerAlpha = 0.0f;
 constexpr float MaxWeightLayerAlpha = 1.0f;
-// 작업 공간은 정점 하나의 앞 값과 새 값, 두 벌이다.
+// 정점을 이 수만큼 덩이로 묶어 칠 layer 평면마다 돈다(덩이 작업 공간이 L1 cache에 들고, 흔한
+// 경우의 안쪽 고리가 벡터화된다 — Terrain 12.5절 측정).
+constexpr usize WeightChunkVertices = 256;
+// 작업 공간은 덩이의 앞 값과 새 값, 두 벌이다.
 constexpr usize WeightScratchPlaneCount = 2;
 
 // edit layer 하나가 칠 layer 하나에 준 정점 값이다(UE CurrentLayerWeightSample을 푼 값).
@@ -33,14 +36,20 @@ struct WeightCurrentSample {
     uint8 flags = TerrainAlphaCodec::FlagAdditive;
 };
 
-// 한 정점에서 edit layer 하나를 섞을 때의 입력이다.
+// 한 정점에서 edit layer 하나를 섞을 때의 입력이다. previous는 덩이 작업 공간이고 칠 layer t의
+// 앞 값은 previous[t · WeightChunkVertices + local]이다.
 struct WeightEditStep {
     Span<const TerrainPaintLayerBlend> paintLayers;
     Span<const TerrainWeightMergePlane> planes;
     Span<const uint16> previous;
     usize vertex = 0;
+    usize local = 0;
     float editAlpha = 1.0f;
 };
+
+uint16 PreviousWeight(const WeightEditStep& step, usize target) noexcept {
+    return step.previous[target * WeightChunkVertices + step.local];
+}
 
 // 16 bit 병합 값을 float로 읽는다(정수 그대로 — 5.3절 3, 11.2절).
 float ReadMergedWeight(uint16 value) noexcept {
@@ -123,7 +132,7 @@ float MergePremultipliedWeight(const WeightEditStep& step, usize target,
         }
     }
 
-    const float previous = ReadMergedWeight(step.previous[target]);
+    const float previous = ReadMergedWeight(PreviousWeight(step, target));
     if (!needsNonAdditiveStep) {
         return PremultipliedWeightBlend(previous, targetWeight, groupSum, step.editAlpha);
     }
@@ -138,7 +147,7 @@ float MergePremultipliedWeight(const WeightEditStep& step, usize target,
         }
 
         const WeightCurrentSample sample = ReadCurrentWeight(step.planes[other], step.vertex);
-        const float otherPrevious = ReadMergedWeight(step.previous[other]);
+        const float otherPrevious = ReadMergedWeight(PreviousWeight(step, other));
         float otherWeight = 0.0f;
         if (blendMode == TerrainWeightBlendMode::Additive ||
             sample.flags == TerrainAlphaCodec::FlagAdditive) {
@@ -164,7 +173,7 @@ uint16 MergeWeightTexel(const WeightEditStep& step, usize target) noexcept {
     const TerrainWeightMergePlane& plane = step.planes[target];
     const TerrainWeightBlendMode blendMode =
         paintLayer.hole ? TerrainWeightBlendMode::Additive : plane.blendMode;
-    const float previous = ReadMergedWeight(step.previous[target]);
+    const float previous = ReadMergedWeight(PreviousWeight(step, target));
     if (blendMode == TerrainWeightBlendMode::Passthrough) {
         return PackMergedWeight(previous);
     }
@@ -189,29 +198,111 @@ uint16 MergeWeightTexel(const WeightEditStep& step, usize target) noexcept {
     return PackMergedWeight(result);
 }
 
-// 모든 edit layer 뒤 FinalWeightBlending 정규화(UE PerformFinalWeightBlendingPS — usf:355–394).
-void FinalizeBlendedWeights(Span<const TerrainPaintLayerBlend> paintLayers,
-                            Span<uint16> weights) noexcept {
-    float blendedSum = 0.0f;
-    for (usize index = 0; index < paintLayers.Size(); ++index) {
-        if (paintLayers[index].IsFinalWeightBlended()) {
-            blendedSum += ReadMergedWeight(weights[index]);
-        }
-    }
-
-    for (usize index = 0; index < paintLayers.Size(); ++index) {
-        float weight = ReadMergedWeight(weights[index]);
-        if (paintLayers[index].IsFinalWeightBlended() && blendedSum > 0.0f) {
-            weight = math::Clamp(weight / blendedSum, 0.0f, 1.0f);
+// alpha 평면이 없고 묶음 섞기도 아닌 칠 layer 하나를 덩이 전체에 섞는다(MergeWeightTexel의 더하기·
+// 빼기 갈래와 같은 식 — alpha 1·표지 더하기라 finalAlpha = editAlpha · 1 = editAlpha). weights가
+// null이면 평면이 없는 것(weight 0)이다. 안쪽 고리는 정점마다 같은 식이라 벡터화된다.
+template <bool Subtract>
+void MergeOpaqueWeightChunk(const uint16* previous, const uint8* weights, float editAlpha,
+                            usize count, uint16* next) noexcept {
+    for (usize local = 0; local < count; ++local) {
+        float weight = 0.0f;
+        if (weights != nullptr) {
+            const uint32 expanded = static_cast<uint32>(weights[local]) * WeightByteExpand;
+            weight = static_cast<float>(expanded) / WeightFullScale;
         }
 
-        weights[index] = PackMergedWeight(weight);
+        const float before = ReadMergedWeight(previous[local]);
+        const float result = Subtract ? before - weight * editAlpha : before + weight * editAlpha;
+        next[local] = PackMergedWeight(result);
     }
 }
 
 // UE PackWeightmapPS: UnpackWeight 값을 RGBA8 unorm으로 쓴다(floor(clamp(f) · 255 + 0.5)).
 uint8 WeightToByte(uint16 value) noexcept {
     return terrain_shader_math::UnormToByte(ReadMergedWeight(value));
+}
+
+// 모든 edit layer 뒤 FinalWeightBlending 정규화(UE PerformFinalWeightBlendingPS — usf:355–394)와 8
+// bit 쓰기를 덩이 하나에 한다. 정점마다 합은 칠 layer 번호 순서로 더한다. 덩이 작업 공간은
+// previous[t · WeightChunkVertices + local]이고 결과는 output[t · vertexCount + first + local]이다.
+void FinalizeWeightChunk(Span<const TerrainPaintLayerBlend> paintLayers, const uint16* previous,
+                         usize first, usize count, usize vertexCount, Span<uint8> output) noexcept {
+    float blendedSums[WeightChunkVertices];
+    for (usize local = 0; local < count; ++local) {
+        blendedSums[local] = 0.0f;
+    }
+
+    for (usize target = 0; target < paintLayers.Size(); ++target) {
+        if (!paintLayers[target].IsFinalWeightBlended()) {
+            continue;
+        }
+
+        const uint16* plane = previous + target * WeightChunkVertices;
+        for (usize local = 0; local < count; ++local) {
+            blendedSums[local] += ReadMergedWeight(plane[local]);
+        }
+    }
+
+    for (usize target = 0; target < paintLayers.Size(); ++target) {
+        const bool blended = paintLayers[target].IsFinalWeightBlended();
+        const uint16* plane = previous + target * WeightChunkVertices;
+        uint8* bytes = output.Data() + target * vertexCount + first;
+        for (usize local = 0; local < count; ++local) {
+            float weight = ReadMergedWeight(plane[local]);
+            if (blended && blendedSums[local] > 0.0f) {
+                weight = math::Clamp(weight / blendedSums[local], 0.0f, 1.0f);
+            }
+
+            bytes[local] = WeightToByte(PackMergedWeight(weight));
+        }
+    }
+}
+
+// edit layer 하나를 덩이에 섞는다: previous(앞 값)에서 next(새 값)를 칠 layer 평면마다 채운다.
+void MergeEditLayerChunk(Span<const TerrainPaintLayerBlend> paintLayers,
+                         const TerrainWeightMergeLayer& layer, Span<const uint16> previous,
+                         usize first, usize count, Span<uint16> next) noexcept {
+    const bool weightsEnabled = layer.alpha > 0.0f;
+    for (usize target = 0; target < paintLayers.Size(); ++target) {
+        const TerrainPaintLayerBlend& paintLayer = paintLayers[target];
+        const uint16* targetPrevious = previous.Data() + target * WeightChunkVertices;
+        uint16* targetNext = next.Data() + target * WeightChunkVertices;
+        if (!paintLayer.hole && !weightsEnabled) {
+            for (usize local = 0; local < count; ++local) {
+                targetNext[local] = targetPrevious[local];
+            }
+
+            continue;
+        }
+
+        const float editAlpha = paintLayer.hole ? HoleEditLayerAlpha : layer.alpha;
+        const TerrainWeightMergePlane& plane = layer.planes[target];
+        const TerrainWeightBlendMode blendMode =
+            paintLayer.hole ? TerrainWeightBlendMode::Additive : plane.blendMode;
+        if (blendMode != TerrainWeightBlendMode::Passthrough && plane.alpha.IsEmpty() &&
+            !paintLayer.IsPremultipliedAlphaBlended()) {
+            const uint8* weights = plane.weights.IsEmpty() ? nullptr : plane.weights.Data() + first;
+            if (blendMode == TerrainWeightBlendMode::Subtractive) {
+                MergeOpaqueWeightChunk<true>(targetPrevious, weights, editAlpha, count, targetNext);
+            } else {
+                MergeOpaqueWeightChunk<false>(targetPrevious, weights, editAlpha, count,
+                                              targetNext);
+            }
+
+            continue;
+        }
+
+        WeightEditStep step;
+        step.paintLayers = paintLayers;
+        step.planes = layer.planes;
+        step.previous = previous;
+        step.editAlpha = editAlpha;
+        for (usize local = 0; local < count; ++local) {
+            step.vertex = first + local;
+            step.local = local;
+            targetNext[local] = MergeWeightTexel(step, target);
+        }
+    }
 }
 
 bool IsWeightPlaneSize(usize size, usize vertexCount) noexcept {
@@ -280,15 +371,22 @@ Result<void> TerrainMerge::MergeWeights(Span<const TerrainPaintLayerBlend> paint
         }
     }
 
-    // 정점 하나의 앞 값·새 값(칠 layer마다 16 bit)이다.
+    // 덩이의 앞 값·새 값(칠 layer마다 정점 WeightChunkVertices개, 16 bit)이다.
+    constexpr usize ScratchPerPaintLayer = WeightChunkVertices * WeightScratchPlaneCount;
+    if (paintLayerCount > NumericLimits<usize>::Max() / ScratchPerPaintLayer) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
     Array<uint16> scratch(TerrainAllocator());
-    if (auto resized = scratch.TryResize(paintLayerCount * WeightScratchPlaneCount); !resized) {
+    if (auto resized = scratch.TryResize(paintLayerCount * ScratchPerPaintLayer); !resized) {
         return resized;
     }
 
-    Span<uint16> previous(scratch.Data(), paintLayerCount);
-    Span<uint16> next(scratch.Data() + paintLayerCount, paintLayerCount);
-    for (usize vertex = 0; vertex < vertexCount; ++vertex) {
+    const usize planeValues = paintLayerCount * WeightChunkVertices;
+    Span<uint16> previous = scratch.View().Slice(0, planeValues);
+    Span<uint16> next = scratch.View().Slice(planeValues, planeValues);
+    for (usize first = 0; first < vertexCount; first += WeightChunkVertices) {
+        const usize count = math::Min(WeightChunkVertices, vertexCount - first);
         for (uint16& value : previous) {
             value = 0;
         }
@@ -298,32 +396,13 @@ Result<void> TerrainMerge::MergeWeights(Span<const TerrainPaintLayerBlend> paint
                 continue;
             }
 
-            const bool weightsEnabled = layer.alpha > 0.0f;
-            for (usize target = 0; target < paintLayerCount; ++target) {
-                const bool hole = paintLayers[target].hole;
-                if (!hole && !weightsEnabled) {
-                    next[target] = previous[target];
-                    continue;
-                }
-
-                WeightEditStep step;
-                step.paintLayers = paintLayers;
-                step.planes = layer.planes;
-                step.previous = previous;
-                step.vertex = vertex;
-                step.editAlpha = hole ? HoleEditLayerAlpha : layer.alpha;
-                next[target] = MergeWeightTexel(step, target);
-            }
-
-            for (usize target = 0; target < paintLayerCount; ++target) {
-                previous[target] = next[target];
-            }
+            MergeEditLayerChunk(paintLayers, layer, previous, first, count, next);
+            const Span<uint16> merged = next;
+            next = previous;
+            previous = merged;
         }
 
-        FinalizeBlendedWeights(paintLayers, previous);
-        for (usize target = 0; target < paintLayerCount; ++target) {
-            output[target * vertexCount + vertex] = WeightToByte(previous[target]);
-        }
+        FinalizeWeightChunk(paintLayers, previous.Data(), first, count, vertexCount, output);
     }
 
     return Result<void>::Success();
