@@ -221,3 +221,87 @@ legacy 경로에서 생기는 구속만 적는다. XPBD·비등방 갈래는 생
 - 장거리 부착은 반복 규칙에 없다. substep마다 init에서 한 번만 적용한다(원본 주석 "Run the LRA constraint only once per timestep").
 - 압력은 구속이 아니라 적분의 속도장 힘이다(CX3e).
 - 극단 변형 reset(`FPBDExtremeDeformationConstraints`)은 skeletal 경로에서 생기지 않는다. `IsEnabled`가 요구하는 속성을 legacy 설정 변환이 넣지 않기 때문이다(3.3절 6).
+
+### 9.4 CX3b — 강성·가장자리 spring·굽힘 spring·면적
+
+원본은 legacy 갈래(`PBDEvolution`)의 `FPBDEdgeSpringConstraints`·`FPBDBendingSpringConstraints`·`FPBDAreaSpringConstraints`다(`CC/Private/ChaosCloth/ChaosClothConstraints.cpp:559–660, 705–843, 881–953`). 식은 `C/Public/Chaos/PBDStiffness.h`·`PBDWeightMap.h`·`PBDSpringConstraintsBase.h`·`PBDAxialSpringConstraintsBase.h`, `C/Private/Chaos/PBDSpringConstraints.cpp`·`PBDAxialSpringConstraints.cpp`·`GraphColoring.cpp:284–339`·`TriangleMesh.cpp:332–395`다.
+
+#### 9.4.1 켜짐과 weight map
+
+| 구속 | 켜짐(legacy 설정 변환 — `ChaosClothingSimulationConfig.cpp:68–105`) | 강성 값 | weight map 대상 |
+| --- | --- | --- | --- |
+| 가장자리 spring | `edgeStiffnessWeighted`의 low > 0 또는 high > 0 | `edgeStiffnessWeighted` | `EdgeStiffness` |
+| 굽힘 spring | `useBendingElements` 거짓 ∧ `bendingStiffnessWeighted`의 low > 0 또는 high > 0 | `bendingStiffnessWeighted` | `BendingStiffness` |
+| 면적 | `areaStiffnessWeighted`의 low > 0 또는 high > 0 | `areaStiffnessWeighted` | `AreaStiffness` |
+
+- `useBendingElements`가 참이면 굽힘 spring은 없다. 굽힘은 굽힘 요소(CX3c)가 맡는다.
+- 켜짐과 weight map은 `AddCloth` 때 정한다. 강성 low·high는 `Step`마다 천 설정에서 읽는다(UE 속성은 animatable이라 매 프레임 `SetProperties`가 반영한다). low·high를 0으로 바꿔도 구속은 남고 강성 0이다.
+- weight map은 그 LOD sim 메시에서 대상이 같은 첫 map이다. 길이가 LOD 입자 수와 다르면 없음으로 본다(UE `FPBDWeightMap`의 `Multipliers.Num() == ParticleCount`).
+
+#### 9.4.2 PBD 강성(UE `FPBDStiffness`)
+
+- 강성 값 (low, high)는 [0, 1]로 자른다(`SetWeightedValue` — `MaxStiffness` 1).
+- 표 크기는 weight map이 있고 구속이 하나 이상이면 16, 아니면 1이다.
+- 구속마다 표 번호 = (uint8)(평균 × 15)다(버림). 평균은 구속 꼭짓점들의 map 값(각각 [0, 1]로 자름)을 꼭짓점 순서대로 더해 꼭짓점 수로 나눈 float다. 번호는 구속 목록이 정해진 뒤(9.4.3 정리·색칠 뒤)의 순서를 따른다. UE는 정리 직후에 번호를 만들고 색칠 순서로 옮긴다. 결과는 같다.
+- 표 값(substep마다 `ApplyPBDValues(dt, 반복 수)` — dt·반복 수가 바뀌었을 때만 다시 계산): i번 칸 = f(low + (i × w) × (high − low)), w = 1 / (표 크기 − 1)(표 크기 1이면 1)다. f는 다음과 같다.
+  - x ≤ 1e-8이면 0, x ≥ (float)(1 − 1e-8)(= 1)이면 1이다.
+  - fit = (exp(ln(1000) × x) − 1) / (1000 − 1)이다(`CalcExponentialParameterFit`). ln(1000)은 한 번 계산한 float다.
+  - f = 1 − exp(ln(1 − fit) × e), e = dt × 120 / 반복 수다(`ParameterFrequency` 120 — 60 Hz·반복 2 기준).
+  - ln·exp는 9.2.6의 DeterministicMath 규칙이다.
+- weight map을 쓰는가(`HasWeightMap`) = 표 크기 > 1 ∧ |low − high| > 1e-4(자른 값)다. 쓰면 구속 값 = 표[번호], 아니면 표[0]이다.
+
+#### 9.4.3 구속 목록·기준값
+
+모든 번호는 solver 입자 번호다. 모든 목록은 `AddCloth`에서 LOD 순서로 만든다(9.2.4 2). 그때 입자는 시작 pose(x)와 질량(invM)을 이미 가진다. 기준 길이는 이 x로 잰다.
+
+- **가장자리 spring.** sim 삼각형 목록 순서로 삼각형마다 (0, 1)·(0, 2)·(1, 2) 꼭짓점 쌍을 본다(`TrimConstraints` — Valence 3). 두 입자가 모두 고정이면 버린다. 아니면 작은 번호를 앞에 둔 쌍을 집합에 넣는다. 결과는 처음 넣은 순서의 서로 다른 쌍이다(`TSet::Array`는 지우지 않은 집합에서 넣은 순서다).
+- **굽힘 spring(건너 가장자리 — `GetUniqueAdjacentPoints`).**
+  1. 삼각형 (a, b, c)마다 가장자리 표에 세 항목을 넣는다: 가장자리 정렬(a, b)에 (c, a > b), 정렬(b, c)에 (a, b > c), 정렬(c, a)에 (b, c > a). 가장자리 표는 처음 나온 순서이고, 항목 목록은 같은 (점, 뒤집힘)을 한 번만 넣는다(`AddUnique`).
+  2. 가장자리마다 항목 쌍 (i < j)마다 요소 (e0, e1, p, q)를 만든다. 뒤집히지 않은 쪽을 p로 둔다. 둘이 같으면 작은 번호를 p로 둔다.
+  3. 요소마다 (p, q)를 spring 후보로 두고 가장자리 spring과 같은 정리(Valence 2 — 둘 다 고정이면 버림, 정렬 쌍, 첫 순서 집합)를 한다.
+- **면적(축 spring).**
+  1. sim 삼각형마다 세 입자가 모두 고정이면 버린다. 아니면 오름차순 정렬 세 번호를 집합에 넣는다(첫 순서).
+  2. 세 번호 (i1, i2, i3)마다 bary를 셋 구한다: B(a, b, c) = clamp(Dot(x_c − x_b, x_c − x_a) / |x_c − x_b|², 0, 1)이다. clamp는 UE `FMath::Clamp` 식(v < 0 ? 0 : (v < 1 ? v : 1))이라 NaN은 1이다. B1 = B(i1, i2, i3), B2 = B(i2, i3, i1), B3 = B(i3, i1, i2)다.
+  3. 0.5에 가장 가까운 것을 고른다: |B3 − 0.5| < |B2 − 0.5| ∧ |B3 − 0.5| < |B1 − 0.5|면 (i3, i1, i2)·B3, 아니고 |B2 − 0.5| < |B1 − 0.5| ∧ |B2 − 0.5| < |B3 − 0.5|면 (i2, i3, i1)·B2, 아니면 그대로·B1이다.
+  4. 결합 역질량 = invM(i3) × (1 − b) + invM(i2) × b + invM(i1)이 1e-8 미만이면 이 구속을 `RemoveAtSwap`으로 지우고 같은 자리를 다시 본다.
+  5. 기준 길이 = |x_i1 − ((x_i2 − x_i3) × b + x_i3)|다.
+- **색칠(UE `ComputeGraphColoringParticlesOrRange` — 결과 적용 순서를 정한다).** 구속을 목록 순서로 보며, 동적 꼭짓점들이 이미 쓴 색이 아닌 가장 작은 색(0부터)을 준다. 그 색은 **모든** 꼭짓점(고정 포함)의 사용 색에 더한다. 그다음 구속을 색 오름차순, 같은 색 안에서는 원래 순서로 다시 늘어놓는다(기준 길이·bary도 같이).
+  - 가장자리 spring·면적은 한 번 색칠한다.
+  - 굽힘 spring은 **두 번** 색칠한다. UE는 기반 생성자(`bInitColor` 기본 참)와 `FPBDBendingSpringConstraints` 생성자 본문에서 `InitColor`를 두 번 부른다. 두 번째는 첫 결과 순서로 다시 색칠한다.
+  - UE shipping·test 빌드는 구속이 100개 이하이면 색칠하지 않는다(개발 빌드는 늘 색칠). Rocks는 늘 색칠한다(CXD19).
+  - 같은 색 안의 구속은 동적 입자를 공유하지 않는다. 그래서 한 스레드로 차례로 적용해도 UE 병렬 적용과 같은 결과다.
+
+#### 9.4.4 적용
+
+한 시간 스텝(9.2.6)의 3·4에 낀다. 순서는 9.3절이다.
+
+- init(substep마다): 가장자리 → 굽힘 spring → 면적 순으로 강성 표를 준비한다(9.4.2 — dt는 substep dt, 반복 수는 9.2.5 최종 값).
+- 반복마다: 가장자리 → 굽힘 spring → 면적 순으로 각 구속 목록을 색칠 순서대로 적용한다.
+- **spring 하나**(가장자리·굽힘 — `GetDelta`·`ApplyHelper`), 꼭짓점 (i1, i2), 강성 k, 기준 길이 L:
+  - invM(i1) = invM(i2) = 0이면 건너뛴다.
+  - d = p_i1 − p_i2다. |d|² < 1e-4면 방향 = (1, 0, 0), 거리 = 0이다(Chaos `SafeNormalize` — 짧은 spring도 x축으로 민다). 아니면 거리 = sqrt(|d|²), 방향 = d × (1 / 거리)다.
+  - Δ = ((거리 − L) × 방향 × k) × (1 / (invM(i2) + invM(i1)))다. 곱 순서는 원본 `ExpStiffnessValue * Delta / CombinedMass`다.
+  - invM(i1) > 0이면 p_i1 −= invM(i1) × Δ, invM(i2) > 0이면 p_i2 += invM(i2) × Δ다.
+- **면적 하나**(`FPBDAxialSpringConstraints::ApplyHelper`), (i1, i2, i3)·b·L·k:
+  - pInvM = invM(i3) × (1 − b) + invM(i2) × b다. invM(i1) = 0 ∧ pInvM = 0이면 건너뛴다.
+  - d = p_i1 − ((p_i2 − p_i3) × b + p_i3), 거리 = |d|다. 거리 ≤ 1e-8이면 건너뛴다.
+  - Δ = ((거리 − L) × (d × (1 / 거리)) × k) × (1 / (pInvM + invM(i1)))다.
+  - m = 2 / (max(b, 1 − b) + 1)이다.
+  - invM(i1) > 0이면 p_i1 −= (m × invM(i1)) × Δ, invM(i2) > 0이면 p_i2 += ((m × invM(i2)) × b) × Δ, invM(i3) > 0이면 p_i3 += ((m × invM(i3)) × (1 − b)) × Δ다.
+- 벡터를 스칼라로 나누는 곳은 모두 역수를 곱한다(UE `TVector::operator/`).
+
+#### 9.4.5 UE와 다른 점
+
+- 색칠: UE shipping에서 구속 100개 이하면 원래 순서로 적용한다. Rocks는 늘 색칠 순서다(개발 빌드와 같다 — CXD19).
+- 면적 강성 번호: UE는 4의 제거 전에 번호를 만들고 제거 뒤 순서를 고치지 않는다(weight map이 있고 제거가 일어나면 개발 빌드 `check` 실패, shipping은 번호가 어긋난다). Rocks는 제거 뒤 목록으로 번호를 만든다(CXD20).
+
+#### 9.4.6 시험
+
+- **강성 식.** f(0) = 0, f(1) = 1, f(0.5)를 double 계산과 비교(오차 1e-6), e가 dt·반복 수에 따라 바뀜, low > high, 1을 넘는 값 자르기, 표 번호 버림(평균 0.5 → 7), |low − high| ≤ 1e-4면 map을 쓰지 않음, map 길이가 다르면 표 크기 1.
+- **가장자리 목록.** 정사각형 두 삼각형의 쌍 순서 (0, 1)·(0, 2)·(1, 2)·(2, 3)·(1, 3)과 색칠 뒤 순서(golden), 두 끝이 고정인 쌍 버림.
+- **건너 가장자리.** 정사각형의 굽힘 spring (0, 3), 가장자리 셋 이상 공유(비다양체)의 모든 쌍, 두 번 색칠 순서가 한 번 색칠과 다른 메시(golden).
+- **면적.** bary 선택 세 갈래(직각·둔각·이등변), |x_c − x_b| = 0의 NaN → 1, 결합 역질량 < 1e-8 제거와 `RemoveAtSwap` 순서.
+- **적용 golden.** 늘어난 spring 하나(k = 1, 같은 질량)는 한 번에 기준 길이가 된다. 한쪽 고정이면 다른 쪽만 움직인다. 길이 0 spring은 x축으로 민다. 면적 하나의 세 입자 이동량.
+- **기준 길이.** `componentToSolver` scale 2로 더하면 기준 길이 2배다. LOD 전환 뒤에도 기준 길이는 그대로다(9.2.4 2).
+- **켜짐.** 강성 0·0이면 구속 없음, `useBendingElements` 참이면 굽힘 spring 없음, 실행 중 low·high를 바꾸면 다음 Step의 표가 바뀜.
+- **진행.** 고정 윗변 정사각형 격자가 중력 아래 매달려 가장자리 길이가 기준 길이 근처에 머문다(강성 1, 반복 10). 결정성(두 solver 비트 같음).

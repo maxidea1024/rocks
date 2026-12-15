@@ -49,6 +49,8 @@
 | CXD16 | 가까운 삼각형 후보는 UE BVH 후보와 원소만 같게(번호 오름차순) | 영향 하나는 후보가 전역 최근접을 늘 포함해 전수와 같다. 영향 다섯은 UE 후보 규칙(경계 포함 double AABB, 1e-4 + d 상자)을 그대로 재현한다 — 전수와 다를 수 있다. 다른 점은 같은 거리 순서, 영향 다섯의 칸 순서와 다섯째 자리 동률이다. 버린 대안: Chaos BVH 옮기기 — 반환 순서까지 맞추려면 트리 구조 전체가 필요하다 |
 | CXD17 | 비싼 천 계산은 너겟 part, 싼 계산은 매번 | tether·자기 충돌·전환·매핑은 원본 메시 크기의 제곱에 가깝다. weight map·bone·본 번호·기준 본·고정 수·`lodMap`·공유 설정은 객체 값이라 적중에서도 원본 bulk 없이 계산된다 |
 | CXD18 | geodesic tether는 UE 우선순위 큐 동작(줄어든 거리를 다시 맞추지 않음)까지 옮김 | 정확한 Dijkstra와 길이가 다를 수 있지만 UE 쿠킹 결과와 같아야 한다(UE에서 가져온 천 대조). UE가 고치면 따라간다 |
+| CXD19 | spring·면적 구속은 늘 색칠 순서로 적용 | UE 개발 빌드와 같고 구속 수와 무관하게 한 순서다. UE shipping·test는 100개 이하면 원래 순서라 작은 천에서 마지막 비트가 다를 수 있다 |
+| CXD20 | 면적 강성 weight map 번호는 결합 역질량 제거 뒤 목록으로 | UE는 제거 전 번호를 그대로 둬 어긋난다(개발 빌드 `check` 실패). 버그를 옮기지 않는다 |
 
 ### 6.3 UE와 다른 점
 
@@ -102,6 +104,7 @@
 - 개정 13(2026-12-15): CX2b2 리뷰 반영(8.9절) — 쿠킹의 원본 천 검사(이름·공유 설정 `ValidateClothingSet`, 7.7.6 바인딩 `ValidateSkeletalMeshClothBindings` — 로드 검증은 쿠킹 경로에서 불리지 않음), 저장 전 검증에 이름·공유 설정, 매핑 입력 검사(`ValidateClothMappingInput`)로 영향 다섯 퇴화만 `InvalidSetting`, 맞바꾸기 크기 검사, 되돌리기 실패 Error 로그, 검증 detail = 진단 index. 7.4절 검사 순서(메시 단위 먼저). CX2c 리뷰 반영(8.12절) — 늘 보는 삼각형을 두 외적 상위집합으로, 칸 항목 예산(삼각형 × 64)을 넘으면 칸을 굵게, 멈춤 하한에 격자 상자 밖 거리, 평면 축 규칙(가장 긴 축의 1e-3), 2ε·먼 점 여유 설명, 시험 보강.
 - 개정 14(2026-12-16): 개정 13 리뷰 반영 — 쿠킹 값 준비 끝에 천 단위 검사(8.9절 1 — 원본 위반을 `InvalidSource`로, 저장 전 검증은 쿠킹 버그 확인), 격자 시험이 고리 동률·굵게 다시 나누기 경로를 실제로 타는지 확인(8.12절).
 - 개정 15(2026-12-16): 9장 CX3 세부를 새로 씀 — 단계 CX3a–CX3f, CX3a 뼈대·입자·skin·질량·적분·반복·substep·법선(9.2절), 구속 등록 순서(9.3절). 개정 14 리뷰 반영 — 쿠킹 원본 검사에 원본 `lodMap` 전체(`ValidateClothLodMap` 공개, 8.9절 1).
+- 개정 18(2026-12-16): CX3b 세부(9.4절) — 켜짐 조건(굽힘 요소면 굽힘 spring 없음)·weight map 대상, PBD 강성 표(16칸·버림 번호·f 식·e = dt×120/반복), 가장자리·건너 가장자리·면적 목록(첫 순서 집합·bary 선택·결합 역질량 제거), 색칠(굽힘 spring은 두 번), 적용 식, 결정 CXD19·CXD20.
 - 개정 17(2026-12-16): CX3a 구현 맞춤(9.2절) — 모듈 의존에 DeterministicMath(감쇠 ln·exp를 `Log2`·`Exp2`로), `ClothMath.h`를 Cloth 공개 헤더로 옮김, 조회 `ClothCount`·`ActiveLod`·`Masses`·`InverseMasses`·`LastIterationCount`·`LastSubstepCount`, 음수 `usedBoneIndices`도 `InvalidArgument`.
 - 개정 16(2026-12-16): 9장 리뷰 반영 — 같은 번호 삼각형 제거(9.2.2), `AddCloth`가 모든 LOD를 만들고 활성 LOD는 따로(질량·기준값은 만들 때 skin pose), 활성화 첫 진행 reset, 고정 수는 solver 통계(쿠킹 `fixedVertexCount`와 다름), 지역 감쇠는 강체 회전도 줄임(시험 golden), 천 중력 override 허용 조건, delta 0 전처리 건너뜀, 반올림 시험, 결정적 수학·`GetSafeNormal`. 3.4절 기준 길이·고정 문턱·굽힘 요소 조건, 극단 변형 reset은 UE skeletal에서 동작 없음(두지 않음), CVar `gravityMultiplier`·`maxVelocity`.
 - 개정 12(2026-12-15): CX2c 세부(8.12절) — 삼각형 격자(넓힌 AABB·칸 목록 번호 오름차순), 최근접의 멈춤 조건과 전수와 같은 까닭, 후보 상자 격자 모으기·정렬, 전수로 남는 곳, 시험.
