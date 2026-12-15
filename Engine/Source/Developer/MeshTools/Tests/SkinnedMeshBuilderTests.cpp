@@ -254,7 +254,8 @@ TEST(SkinnedMeshBuild_WeldComparesSkinData) {
 }
 
 // 6.5절 6: 용접은 thresholdPosition·thresholdUV·thresholdTangentNormal을 쓰고, removeDegenerates를
-// 꺼도 용접으로 번호가 겹친 삼각형은 index에서 빠진다(정적 빌드는 남긴다).
+// 꺼도 용접으로 번호가 겹친 삼각형은 index에서 빠진다(정적 빌드는 남긴다). 그 삼각형만 쓰던 렌더
+// 정점도 버린다(6.5절 18).
 TEST(SkinnedMeshBuild_ThresholdsAndCollapsedTriangles) {
     SkinFixture fixture;
     REQUIRE(fixture.ready);
@@ -336,7 +337,7 @@ TEST(SkinnedMeshBuild_ThresholdsAndCollapsedTriangles) {
         input.settings.removeDegenerates = false;
         SkinnedMeshBuildResult built(fixture.allocator);
         REQUIRE(BuildSkinnedMeshLod(input, built));
-        CHECK(built.mesh.VertexCount() == 2 && built.mesh.indices.IsEmpty());
+        CHECK(built.mesh.VertexCount() == 0 && built.mesh.indices.IsEmpty());
     }
 
     MeshSource mesh(fixture.allocator);
@@ -347,10 +348,10 @@ TEST(SkinnedMeshBuild_ThresholdsAndCollapsedTriangles) {
     input.settings.removeDegenerates = false;
     SkinnedMeshBuildResult built(fixture.allocator);
     REQUIRE(BuildSkinnedMeshLod(input, built));
-    CHECK(built.mesh.VertexCount() == 2 && built.mesh.indices.IsEmpty());
+    CHECK(built.mesh.VertexCount() == 0 && built.mesh.indices.IsEmpty());
     CHECK(built.mesh.sections.Size() == 1 && built.mesh.sections[0].triangleCount == 0);
-    // 렌더 정점은 남으므로 bone map은 그 정점의 본을 담는다.
-    CHECK(built.boneMap.Size() == 1 && built.boneMap[0] == 1);
+    // 붕괴 삼각형만 쓰던 정점은 버리므로 bone map도 비고 bounds는 빈 상자다.
+    CHECK(built.boneMap.IsEmpty() && built.mesh.bounds.sphereRadius == 0.0);
     input.settings.removeDegenerates = true;
     REQUIRE(BuildSkinnedMeshLod(input, built));
     CHECK(built.mesh.VertexCount() == 0 && built.mesh.indices.IsEmpty() &&
@@ -360,6 +361,92 @@ TEST(SkinnedMeshBuild_ThresholdsAndCollapsedTriangles) {
     StaticMeshBuildResult staticBuilt(fixture.allocator);
     REQUIRE(BuildStaticMeshLod(staticInput, staticBuilt));
     CHECK(staticBuilt.VertexCount() == 3 && staticBuilt.indices.Size() == 3);
+}
+
+// 6.5절 18 시험 메시: 정사각형 0–3(묶음 0)과 그 오른쪽 칸 1·4·5·2(묶음 1)가 경계 정점 1·2를
+// 공유한다(코너 공유, 같은 평면·평면 UV — 정적 빌드는 경계 정점을 합친다). 삼각형은 묶음 1, 0,
+// 1, 0 순서로 섞어 둔다.
+const Vec3 SectionPositions[] = {Vec3(0, 0, 0),   Vec3(100, 0, 0), Vec3(100, 100, 0),
+                                 Vec3(0, 100, 0), Vec3(200, 0, 0), Vec3(200, 100, 0)};
+const uint32 SectionRightLower[] = {1, 4, 5};
+const uint32 SectionLeftLower[] = {0, 1, 2};
+const uint32 SectionRightUpper[] = {1, 5, 2};
+const uint32 SectionLeftUpper[] = {0, 2, 3};
+constexpr uint32 SectionSourceVertices = 6;
+// 새 번호 순서의 원본 정점이다: 섹션 0은 삼각형 (0,1,2)·(0,2,3)이 처음 쓰는 순서, 섹션 1은
+// (1,4,5)·(1,5,2) 순서.
+constexpr uint32 SectionExpectedSources[] = {0, 1, 2, 3, 1, 4, 5, 2};
+constexpr uint32 SectionExpectedIndices[] = {0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7};
+
+// 6.5절 18: 용접은 같은 묶음 안에서만 하고, 렌더 정점은 섹션 순서·섹션 안 처음 쓰는 순서로
+// 번호가 매겨진다. 정점별 값(위치·UV·영향·프로필·morph)이 새 번호를 따른다.
+TEST(SkinnedMeshBuild_SectionContiguousVertices) {
+    SkinFixture fixture;
+    REQUIRE(fixture.ready);
+    BoneHierarchy bones(fixture.allocator);
+    REQUIRE(ChainBones(fixture.names, SectionSourceVertices, bones));
+    MeshSource mesh(fixture.allocator);
+    const PolygonSpec polygons[] = {{SectionRightLower, 1},
+                                    {SectionLeftLower, 0},
+                                    {SectionRightUpper, 1},
+                                    {SectionLeftUpper, 0}};
+    REQUIRE(BuildPolygonMesh(mesh, SectionPositions, polygons, 2, true));
+    REQUIRE(PlanarUvs(mesh, 100.0f) != MeshNoAttribute);
+    // 원본 정점 v는 기본 가중치로 본 v, 프로필로 본 5 − v에 붙는다.
+    const uint32 weights = AddWeights(mesh, MeshAttributeName::SkinWeights);
+    const uint32 profile = AddWeights(mesh, "SkinWeights-Cloth");
+    const uint32 morph = AddSparse(mesh, MeshElement::Vertex, "Morph-Lift");
+    REQUIRE(weights != MeshNoAttribute && profile != MeshNoAttribute && morph != MeshNoAttribute);
+    for (uint32 vertex = 0; vertex < SectionSourceVertices; ++vertex) {
+        const BoneInfluence base{static_cast<uint16>(vertex), BoneWeightTotal};
+        const BoneInfluence alternate{static_cast<uint16>(SectionSourceVertices - 1 - vertex),
+                                      BoneWeightTotal};
+        REQUIRE(SetWeights(mesh, weights, vertex, Span<const BoneInfluence>(&base, 1)) &&
+                SetWeights(mesh, profile, vertex, Span<const BoneInfluence>(&alternate, 1)));
+    }
+
+    REQUIRE(mesh.SetSparseValue(morph, 1, Vec3(0, 0, 2)) &&
+            mesh.SetSparseValue(morph, 5, Vec3(0, 0, 1)));
+    SkinnedMeshBuildResult built(fixture.allocator);
+    REQUIRE(BuildSkinnedMeshLod(SkinInputFor(mesh, bones), built));
+    const StaticMeshBuildResult& render = built.mesh;
+    constexpr uint32 Expected = sizeof(SectionExpectedSources) / sizeof(uint32);
+    REQUIRE(render.VertexCount() == Expected && render.texCoordChannels == 1);
+    REQUIRE(render.indices.Size() == sizeof(SectionExpectedIndices) / sizeof(uint32));
+    for (usize at = 0; at < render.indices.Size(); ++at) {
+        CHECK(render.indices[at] == SectionExpectedIndices[at]);
+    }
+
+    REQUIRE(render.sections.Size() == 2);
+    CHECK(render.sections[0].firstIndex == 0 && render.sections[0].minVertex == 0 &&
+          render.sections[0].maxVertex == 3);
+    CHECK(render.sections[1].firstIndex == 6 && render.sections[1].minVertex == 4 &&
+          render.sections[1].maxVertex == 7);
+    // bone map은 본 0–5 전부라 map 위치 = 본 번호다.
+    REQUIRE(built.boneMap.Size() == SectionSourceVertices && built.profiles.Size() == 1);
+    for (uint32 vertex = 0; vertex < Expected; ++vertex) {
+        const uint32 source = SectionExpectedSources[vertex];
+        CHECK(render.positions[vertex] == SectionPositions[source]);
+        const Vec2 uv = render.texCoords[vertex];
+        CHECK(uv.x == SectionPositions[source].x / 100.0f &&
+              uv.y == SectionPositions[source].y / 100.0f);
+        CHECK(VertexInfluences(built, built.influences, vertex)[0].boneIndex == source);
+        CHECK(VertexInfluences(built, built.profiles[0].influences, vertex)[0].boneIndex ==
+              SectionSourceVertices - 1 - source);
+    }
+
+    // morph 항목은 새 번호 오름차순이다: 원본 1의 두 렌더 정점(1·4), 원본 5(6).
+    REQUIRE(built.morphTargets.Size() == 1);
+    const Array<MorphTargetDelta>& deltas = built.morphTargets[0].deltas;
+    REQUIRE(deltas.Size() == 3);
+    CHECK(deltas[0].vertex == 1 && deltas[0].positionDelta == Vec3(0, 0, 2));
+    CHECK(deltas[1].vertex == 4 && deltas[1].positionDelta == Vec3(0, 0, 2));
+    CHECK(deltas[2].vertex == 6 && deltas[2].positionDelta == Vec3(0, 0, 1));
+
+    // 정적 빌드는 그대로 묶음을 넘어 합친다(원본 정점 6개).
+    StaticMeshBuildResult plain(fixture.allocator);
+    REQUIRE(BuildStaticMeshLod(InputFor(mesh), plain));
+    CHECK(plain.VertexCount() == SectionSourceVertices);
 }
 
 // 6.5절 11·12: 필요 본은 메시 본 전체, inverse-bind는 component 공간 기준 pose(local × 부모)의

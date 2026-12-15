@@ -1,3 +1,4 @@
+#include <Mesh/Tests/NoClothingTestData.h>
 #include <Base/Endian.h>
 #include <Core/Math/Float16.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -116,8 +117,8 @@ bool Validates(Allocator& allocator, const SkinnedRenderLod& lod, Span<const uin
         return false;
     }
 
-    return ValidateSkeletalMeshRenderData(data, boneCount).IsOk() &&
-           ValidateSkinnedRenderLodBulk(data.lods[0], 0, bytes).IsOk();
+    return ValidateSkeletalMeshRenderData(data, boneCount, mesh_test::NoClothing()).IsOk() &&
+           ValidateSkinnedRenderLodBulk(data.lods[0], 0, mesh_test::NoClothing(), bytes).IsOk();
 }
 
 } // namespace

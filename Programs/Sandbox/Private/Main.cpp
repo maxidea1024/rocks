@@ -73,8 +73,9 @@
 //                                  쓰고 끝낸다(Docs/Design/ScriptRuntime/24-EI5h.ko.md 28.6절
 //                                  h2-D4 — 종료 코드 0, 실패 1, Release는 실패)
 //                                  --editor-source=<project>는 그 프로젝트의 에디터 에셋 원천에서
-//                                  에셋을 읽는다(Docs/Design/RocksStrata/
-//                                  39-EditorAssetSourceHost.ko.md 39.3절 3 — 쿠킹 루트·TestContent
+//                                  에셋을 읽는다(
+//                                  Docs/Design/RocksStrata/39-EditorAssetSourceHost.ko.md
+//                                  39.3절 3 — 쿠킹 루트·TestContent
 //                                  쿠킹을 찾지 않는다, --graphics=auto면 플랫폼 기본 장치, 시작
 //                                  실패는 종료 1, SandboxSource 타깃 비출시 빌드만 — 그 밖은 종료
 //                                  2)
@@ -403,8 +404,12 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         options.frames = 0;
     }
 
-    // 원천 모드는 엔진 실행에서만 쓴다.
-    if (options.editorSourceProject != nullptr && !engine) {
+    // 원천 모드는 엔진 실행에서만 쓴다. 엔진을 돌리지 않는 실행과 첫 프레임 전에 끝나는 사전
+    // 내보내기와는 같이 줄 수 없다(39.3절 3 — 원천 옵션을 조용히 버리거나 헛되이 시작하지 않는다).
+    if (options.editorSourceProject != nullptr &&
+        (!engine || splashSelfTest || showcaseSelfTest || audioTone || microphone ||
+         engineShaders || cookedShaders || textures || shaderReload || rendererPasses ||
+         options.exportSparksDictionaryPath != nullptr)) {
         return Usage();
     }
 
@@ -533,7 +538,7 @@ constexpr StringView AndroidDefaultArguments[] = {"--engine", "--window"};
 
 const rocks::launch::ApplicationDescription& Describe() noexcept {
     static constexpr rocks::launch::ApplicationDescription Description{
-        .name = "Sandbox",
+        .name = sandbox::SandboxProgramName,
         .kind = rocks::launch::ApplicationKind::EngineHost,
         .settings = {.toolLogging = rocks::launch::ToolLogging::Stderr},
         .configure = &Configure,

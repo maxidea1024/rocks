@@ -9,6 +9,35 @@ public static class OutputInvocationLock
 {
     public static readonly TimeSpan DefaultMaximumWait = TimeSpan.FromMinutes(30);
 
+    /// <summary>
+    /// 기다리지 않고 한 번만 잡아 본다. 다른 호출이 쥐고 있으면 null이다. 출력 폴더는 있어야 한다(만들지 않는다 — 없으면
+    /// DirectoryNotFoundException). 편집기 저장 경로(<c>sparks</c> 명령)처럼 겹치면 다음 시도가 다시 도는 호출이 쓴다.
+    /// </summary>
+    public static FileStream? TryAcquire(string output)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(output);
+        string directory = Path.GetFullPath(output);
+        if (!Directory.Exists(directory))
+        {
+            throw new DirectoryNotFoundException(directory);
+        }
+
+        string path = Path.Combine(directory, ".rocks-invocation.lock");
+        if (Directory.Exists(path))
+        {
+            throw new IOException("Output invocation lock path is a directory: " + path);
+        }
+
+        try
+        {
+            return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }
+        catch (IOException) when (!Directory.Exists(path))
+        {
+            return null;
+        }
+    }
+
     // I/O 실패 재시도는 최대 대기 시간을 넘기지 않는다. OS 파일 열기 자체가 중단 없이
     // 오래 걸리는 경우는 제한할 수 없다. 취소와 시간 초과는 별도 예외로 구분한다.
     public static async Task<FileStream> AcquireAsync(string output, CancellationToken cancellationToken = default,

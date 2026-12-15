@@ -3,9 +3,11 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Math/Vector4.h>
 #include <Core/Memory/Allocator.h>
 #include <RenderData/RenderLightDesc.h>
 #include <Renderer/RenderView.h>
+#include <Renderer/SkyLight.h>
 #include <Renderer/VolumetricFog.h>
 
 // 장면 Y(볼륨 안개 — Docs/Design/Renderer 40.5b절 VF2)다. 카메라(x 100)가 +X를 보고, 균일 안개
@@ -24,6 +26,11 @@ inline const rocks::Vec3d VolumetricFogScenePlateCenter(1300.0, -400.0, -200.0);
 rocks::render::RenderHeightFogDesc VolumetricFogSceneFog(bool volumetric) noexcept;
 // 그림자 directional이다(광원 쪽 (0, 0, 1), 색 5, 볼륨 그림자 켬).
 rocks::render::RenderLightDesc VolumetricFogSceneLight() noexcept;
+// sky run의 sky light다(40.5b절 VF2r — CapturedScene, real-time 아님, 색 (0.8, 1.0, 1.2),
+// volumetric 배율 1.5, 아래 반구 회색 0.5). capture 위치는 원점이고 호출자가 카메라 위치로 바꾼다.
+rocks::render::RenderSkyLightDesc VolumetricFogSceneSkyLight() noexcept;
+// 덮어쓰기 run의 안개 방향성 inscattering 색이다(40.5b절 VF2r).
+inline const rocks::Vec3d VolumetricFogSceneDirectionalInscattering(0.5, 0.4, 0.3);
 
 // view 수(Forward+·Deferred)다.
 inline constexpr rocks::uint32 VolumetricFogSceneViewCount = 2;
@@ -38,7 +45,11 @@ enum class VolumetricFogSceneMode : rocks::uint8 {
     LightFunction,
     // 적분 결과 필터 품질 1·2(43.5g절 BW6a — 켬과 같은 2 프레임)다.
     Bicubic,
-    Tricubic
+    Tricubic,
+    // sky light(40.5b절 VF2r — 켬과 같은 2 프레임, 시간 재투영 끔)와 그 위에 안개 색 덮어쓰기
+    // (overrideLightColorsWithFogInscatteringColors·방향성 inscattering 색)를 켠 run이다.
+    Sky,
+    SkyOverride
 };
 // run 프레임 수 상한(cut run)이다.
 inline constexpr rocks::uint32 VolumetricFogSceneMaxFrames = 4;
@@ -69,6 +80,13 @@ struct VolumetricFogSceneReadback {
     double plateOpacity = 0.0;
     // directional 광원 함수 값(CPU 참조의 광원 색 배율 — 광원 함수 run만 1이 아니다)이다.
     double lightFunctionScale = 1.0;
+    // sky run(40.5b절 VF2r)이다: 마지막 조도 SH(LatestSkyLight 읽기)를 읽었는가, 덮어쓰기 run인가,
+    // 조도 SH, 셰이딩 sky 색(desc 색 × colorScale), sky volumetric 배율.
+    bool sky = false;
+    bool overrideColors = false;
+    rocks::Vec4d skyIrradiance[rocks::render::SkyIrradianceElementCount];
+    rocks::Vec3d skyColor;
+    double skyIntensity = 0.0;
 };
 
 using VolumetricFogSceneCheck = void (*)(bool, const char*) noexcept;
@@ -106,5 +124,14 @@ void CheckVolumetricFogTemporal(const VolumetricFogSceneReadback& on,
 void CheckVolumetricFogLightFunction(const VolumetricFogSceneReadback& on,
                                      const VolumetricFogSceneReadback& lightFunction,
                                      VolumetricFogSceneCheck check) noexcept;
+
+// sky 항과 덮어쓰기 색(40.5b절 VF2r)을 대조한다: sky run의 그림자 밖 하늘 = CPU 열(skyLighting =
+// sky 색 × SkyShDiffuse(읽은 SH, −g·광선) × 배율) + 해석 안개(5%)이고 켬 run보다 밝다. 덮어쓰기
+// run은 주 directional = 방향성 inscattering 색 × Luminance(광원 색), sky = 안개 색 ÷ 2√π × 배율인
+// CPU 열과 같다(장면 Y는 대기가 없어 하늘 ambient 0 — 단언한다).
+void CheckVolumetricFogSky(const VolumetricFogSceneReadback& on,
+                           const VolumetricFogSceneReadback& sky,
+                           const VolumetricFogSceneReadback& skyOverride,
+                           VolumetricFogSceneCheck check) noexcept;
 
 } // namespace sandbox

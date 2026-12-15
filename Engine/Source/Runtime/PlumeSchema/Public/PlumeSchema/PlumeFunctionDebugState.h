@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Meta/Annotations.h>
+#include <Plume/PlumeEngineTypes.h>
 
 namespace rocks {
 
@@ -14,5 +15,10 @@ enum class PlumeFunctionDebugState : uint8 {
     // 기본 디버그 그리기.
     Basic = 1,
 };
+
+// 컴파일 상수 Function.DebugState 값(Plume 엔진 상수 표)과 같아야 한다.
+static_assert(static_cast<int32>(PlumeFunctionDebugState::NoDebug) ==
+              PlumeFunctionDebugStateNoDebug);
+static_assert(static_cast<int32>(PlumeFunctionDebugState::Basic) == PlumeFunctionDebugStateBasic);
 
 } // namespace rocks

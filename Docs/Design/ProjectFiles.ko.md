@@ -1,6 +1,6 @@
 # Visual Studio 프로젝트 파일 생성 설계
 
-기준일: 2026-11-22, 개정 22. Rocks 저장소와 게임 프로젝트에서 Visual Studio 솔루션·프로젝트 파일을 만드는 방법을 정한다(UE 5.8 GenerateProjectFiles 대응).
+기준일: 2026-12-15, 개정 23. Rocks 저장소와 게임 프로젝트에서 Visual Studio 솔루션·프로젝트 파일을 만드는 방법을 정한다(UE 5.8 GenerateProjectFiles 대응).
 - **엔진 모드**: 저장소 루트에서 `projectfiles --root`로 엔진·Programs·C# 도구 솔루션을 만든다. 엔진에는 `.rocksproject`가 없다.
 - **IntelliSense**: 부작용 없는 IDE 계획 모드로 빌드 계획의 논리 compile 명령(`compile_commands.json`과 같은 원천)을 만들고, 파일별 설정으로 옮긴다.
 - **NMake 빌드**: 프로젝트의 빌드·다시 빌드·정리는 Rocks.Build를 부른다. Visual Studio가 직접 컴파일하지 않는다.
@@ -451,6 +451,7 @@ UE 설치 빌드도 여러 구성의 엔진 바이너리를 함께 싣는다. �
 `GameInputSnapshot.Capture`(`GameInputSnapshot.cs:11-78`)의 열거에서 다음을 뺀다. 지금은 `.git` 디렉터리만 뺀다(`GameInputSnapshot.cs:51-54`). 게임 규칙 파일 탐색(`InstalledSdk.cs:370-372` 앞에서 규칙 어셈블리를 만들 때 프로젝트 아래 `*.Build.cs`·`*.Target.cs`를 모으는 단계)도 **같은 필터 함수**(`GameProjectLayout.IsExcluded`)를 쓴다. 그래야 `out/` 아래 사본이나 `.vs` 안 파일이 규칙으로 컴파일되지 않는다.
 - 깊이와 무관하게 이름이 `.`으로 시작하는 디렉터리(`.git`·`.vs`·`.vscode`·`.idea` 등). 엔진 include inventory가 이미 같은 규칙이다(`Programs/Rocks.Build/README.ko.md` 입력과 증분 계약).
 - 프로젝트 루트 바로 아래의 `out/`(모든 구성·타깃 출력과 `out/ProjectFiles`)과 `Saved/`(실행 중 크래시 수집이 쓴다, `Templates/Game/Foundation/README.ko.md`).
+- 프로젝트 루트 바로 아래의 `Intermediate/`(개정 23 — UE와 같다). 편집기가 실행 중에 쓴다: Sparks 사전(RocksStrata STD171), 에셋 DB 잠금·색인 캐시.
 - 프로젝트 루트 바로 아래의 `*.slnx` 파일(생성 솔루션).
 
 이유: Visual Studio는 `.vs/<솔루션>/…/Browse.VC.db` 등을 쓰기 권한으로 열어 둔다. `File.OpenRead`(`GameInputSnapshot.cs:72`)는 읽기 공유만 허용하므로, 다른 핸들이 쓰기 권한을 가진 파일에서 공유 위반 예외가 난다. 열리더라도 IntelliSense가 빌드 중에 DB를 고치면 시작·끝 snapshot이 달라 빌드가 실패한다(`InstalledSdk.cs:457-458`). 다른 구성의 출력 `out/<다른 구성>`도 지금은 snapshot에 들어가므로, 같은 프로젝트의 두 구성을 동시에 빌드하면 서로를 실패시킨다.
@@ -458,7 +459,7 @@ UE 설치 빌드도 여러 구성의 엔진 바이너리를 함께 싣는다. �
 한계: 규칙이 점 디렉터리·`Saved/` 안 파일을 읽으면 그 변경을 잡지 못한다. 규칙의 동적 입력은 명시해야 한다는 기존 계약(`Build/README.md` 엔진 버전 절 끝 문단)으로 다룬다. 명시 입력(`explicitInputs`)은 제외 규칙과 무관하게 그대로 보고, 명시 입력이 디렉터리면 **그 아래 전체**에 제외 규칙을 적용하지 않는다(개정 10 — 명시한 `Saved/`의 파일이 빠지지 않는다).
 
 세부(개정 10):
-- `out`·`Saved`·`.slnx` 비교는 호스트와 무관하게 대소문자를 가리지 않는다. macOS APFS 기본 볼륨도 대소문자를 가리지 않아 `saved/`·`OUT/`이 같은 디렉터리다. 점 디렉터리 판정은 첫 글자만 보므로 대소문자와 무관하다.
+- `out`·`Saved`·`Intermediate`·`.slnx` 비교는 호스트와 무관하게 대소문자를 가리지 않는다. macOS APFS 기본 볼륨도 대소문자를 가리지 않아 `saved/`·`OUT/`이 같은 디렉터리다. 점 디렉터리 판정은 첫 글자만 보므로 대소문자와 무관하다.
 - 규칙 탐색 `RuleFiles(project, output, sdk)`는 링크를 만나면 따라가지 않고 오류다(입력 snapshot과 같은 규칙). 프로젝트 안에 둔 SDK와 출력 아래로는 내려가지 않는다.
 - **링크의 뜻(개정 12).** 링크는 `FileInfo`·`DirectoryInfo.LinkTarget`이 있는 항목(symlink·junction)이다. 다른 reparse point — OneDrive Files On-Demand 자리 표시자(Windows 11 기본 문서·바탕 화면), 데이터 중복 제거 파일 — 는 그 자리의 보통 파일이라 받는다. 입력 snapshot, 규칙 탐색, SDK 패키징·inventory가 같은 판정(`FileLinks.IsLink`)을 쓴다.
 
@@ -601,7 +602,7 @@ UE는 HKLM에 ProgID를 쓰고 UnrealVersionSelector가 메뉴를 받는다(`Des
 | PJD16 | CLI `clean`: `.native-build.lock`이 있는 Rocks 출력 하나를 잠금 아래에서 비운다. Rebuild = clean + build | 확정(개정 2: 표지 조건) |
 | PJD17 | 재생성은 수동. 상태 지문을 두고 `build`·`game`이 생성기와 같은 필터로 낡음을 `warning RPF0001`로 알린다(`--pch off`·Android 빌드는 비교 안 함). 자동 재생성 없음 | 확정(개정 2: 필터) |
 | PJD18 | 게임 출력 기본 `<project>/out/<platform>-<target>-<configuration>` | 확정 |
-| PJD19 | 게임 snapshot과 게임 규칙 탐색은 같은 필터로 점 디렉터리(모든 깊이)와 최상위 `out/`·`Saved/`·`*.slnx`를 뺀다 | 확정(개정 2: 규칙 탐색 포함) |
+| PJD19 | 게임 snapshot과 게임 규칙 탐색은 같은 필터로 점 디렉터리(모든 깊이)와 최상위 `out/`·`Saved/`·`Intermediate/`·`*.slnx`를 뺀다 | 확정(개정 2: 규칙 탐색 포함, 개정 23: `Intermediate/`) |
 | PJD20 | `.rocksproject` 선택 필드 `engineAssociation`(경로 또는 등록 ID). 없으면 `Verify` 호환 후보 중 `engineVersion`이 같은 최고 패치, 동률은 오류 | 확정(개정 2: 호환 후보) |
 | PJD21 | SDK 등록부: Windows `HKCU\Software\Rocks\Sdks`, 그 밖 `~/.config/Rocks/Sdks.json`. 등록은 명시적으로만(`sdk` 기본 `--register off`, `sdk-register`), `sdk-unregister`·`associate` 명령 | 확정(개정 2: 기본 off) |
 | PJD22 | 다중 구성 SDK(기본 Debug·Development·Release), 구성별 부분은 `Configurations/<구성>/`, manifest 14 | 확정 |
@@ -788,3 +789,4 @@ Visual Studio 없이 결정적으로 검사한다. 시험은 `Rocks.Build.Tests`
 | 20 | 2026-11-22 | PJ8 구현(12절 구현 단락): `shell-register`·`shell-unregister`, 선택기 SDK(유효한 등록 SDK 중 최고 엔진 버전), HKCU Classes·ProjectSelector 값, `cmd.exe` 메뉴 명령(지워진 선택기 안내, 실패 시 멈춤), `SHChangeNotify`, 임시 하위 키 시험 |
 | 21 | 2026-11-22 | 최종 리뷰 반영. (1) 탐색기 메뉴는 `SystemFileAssociations` 동사, `.rocksproject` 기본값은 비었을 때만, `OpenWithProgids` 추가, 해제는 우리 값만(PJD44, UE와 다른 점). (2) `RPF0001`은 늘 `warning`이고 `Directory.Build.rsp`에 `-warnNotAsError:RPF0001`. (3) 메뉴는 cmd 없이 `pwsh -File <shim> -Project "%1"`, shim이 SDK의 `GenerateProjectFiles.ps1`을 IDE 잠금 안에서 부르고 SDK·dotnet 없음을 안내. (4) 손상된 manifest는 그 SDK만 버린다. (5) "UE도 SHChangeNotify" 문구 정정. (6) 게임 Ctrl+F7도 컴파일하는 타깃 안내, 안내 단계 catch를 넓힘. (7) 시험: `RemoveOrphans`, 대소문자가 다른 경로의 같은 object 이름, 실제 엔진의 안내 문구, 경로 표시와 `ROCKS_REQUIRE_VS_MSBUILD`, 남의 연결을 심은 등록·해제, shim 회귀(`%`·`!`·공백 경로, SDK·dotnet 없음) |
 | 22 | 2026-11-22 | 루트에 `GenerateProjectFiles.ps1`을 더했다(12절, PJD27). bat과 같은 진입점을 PowerShell에서 쓰도록 `Build/GenerateProjectFiles.ps1`에 인자를 그대로 넘기고 종료 코드를 돌려준다. 정책 `build-file-english` 루트 목록에 더했고, IntegrationTests가 인자 전달·종료 코드·5.1 거부를 확인한다 |
+| 23 | 2026-12-15 | 최상위 `Intermediate/`를 게임 입력에서 뺀다(10.6절, PJD19). 편집기가 실행 중에 그 아래 Sparks 사전·에셋 DB 잠금·색인 캐시를 써서, Strata를 연 채 `game`을 돌리면 끝 대조가 가짜로 실패할 수 있었다([ScriptRuntime](ScriptRuntime/33-EI6d.ko.md) 32.91절 f3r-D2). snapshot·규칙 탐색·Sparks 패키지 찾기·템플릿 복사가 같은 `GameProjectLayout.IsExcluded`를 쓴다 |

@@ -768,6 +768,7 @@ Result<void> BuildSkinInEnvironment(const SkinnedMeshBuildInput& input, Allocato
     weld.normalThreshold = settings.thresholdTangentNormal;
     weld.uvThreshold = settings.thresholdUV;
     weld.dropCollapsedTriangles = true;
+    weld.sameGroupOnly = true;
     weld.sameExtra = &SameSkin;
     weld.context = &skin;
     const Vec3 unit(UnitScale, UnitScale, UnitScale);
@@ -782,6 +783,11 @@ Result<void> BuildSkinInEnvironment(const SkinnedMeshBuildInput& input, Allocato
                                                scratch, mesh);
         !built) {
         return built;
+    }
+
+    // 섹션별 연속 정점(6.5절 18): 섹션 순서·처음 쓰는 순서로 다시 매기고 안 쓰는 정점을 버린다.
+    if (auto compacted = mesh_build::CompactSectionVertices(scratch, buffers, mesh); !compacted) {
+        return compacted;
     }
 
     mesh.bounds = mesh_build::ComputeBounds(mesh.positions.View(), input.positiveBoundsExtension,

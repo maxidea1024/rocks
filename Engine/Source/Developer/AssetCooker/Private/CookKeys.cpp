@@ -25,7 +25,9 @@ public:
     }
 
     Result<void> Run() noexcept {
-        auto typeTable = HashTypeTable(allocator_, *request_.types);
+        auto typeTable = request_.typeTable != nullptr
+                             ? Result<ContentHash>::Success(*request_.typeTable)
+                             : HashTypeTable(allocator_, *request_.types);
         if (!typeTable) {
             return Result<void>::Failure(typeTable.Error());
         }

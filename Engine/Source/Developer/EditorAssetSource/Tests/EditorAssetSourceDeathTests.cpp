@@ -1,4 +1,4 @@
-#include "EditorAssetSourceDeliverSupport.h"
+#include "EditorAssetSourceThreadSupport.h"
 
 #include <Base/InitializerList.h>
 #include <EditorAssetSource/EditorAssetSourceClient.h>
@@ -17,7 +17,8 @@
 // Status·Release·DestroyClient·접근자, listener 계약(22.4.1 AS5e1 — 모르는 토큰·Initialize 전·다른
 // 스레드의 RemoveListener, listener가 남은 원천 파괴, listener 안 Release·DestroyClient·
 // RemoveListener), 서비스 계약(22.4.1 AS5e2 — Initialize 전 원천, 내주지 않은 준비자 놓기, 준비자가
-// 남은 서비스 파괴). 자식 프로세스 probe가 Fatal로 끝나고 stderr에 그 문구가 있는지 본다.
+// 남은 서비스 파괴), Thread 방식에서 일이 있는 동안 Record 읽기(22.4.2 9 AS5f3b). 자식 프로세스
+// probe가 Fatal로 끝나고 stderr에 그 문구가 있는지 본다.
 namespace rocks::test {
 bool RegisterProcessProbe(const char* mode,
                           int (*function)(int, const char* const*) noexcept) noexcept;
@@ -40,6 +41,7 @@ constexpr const char* ForeignPreparer =
     "AssetPackagePreparer was not created by this EditorAssetSourceService";
 constexpr const char* PreparersRemain =
     "EditorAssetSourceService destroyed while 1 preparers remain";
+constexpr const char* RecordWhilePreparing = "EditorAssetSource record read while preparing";
 constexpr StringView ListenerPrefix = "listener-";
 constexpr StringView ServicePrefix = "service-";
 // 모르는 토큰을 만들 때 칸 번호에 더하는 값이다.
@@ -245,6 +247,41 @@ int RunServiceScenario(SourceScene& scene, StringView scenario) noexcept {
     return 0;
 }
 
+// Thread 방식에서 준비 스레드가 gate에 멈춘 동안 Record를 읽는다(Fatal로 끝난다). 돌아오면 검출이
+// 빠졌으므로 gate를 풀고 정리한 뒤 0이다.
+int ReadRecordWhilePreparing(AssetEnv& env) noexcept {
+    ThreadScene thread(env, "source-death-thread");
+    if (!thread.scene.ready) {
+        return 3;
+    }
+
+    PrepareGate gate;
+    thread.processor.Arm(1, &gate);
+    EditorAssetSource source;
+    PrepareGateGuard openGate(gate);
+    if (!source.Initialize(thread.Config())) {
+        return 4;
+    }
+
+    auto made = source.CreateClient();
+    if (!made) {
+        return 4;
+    }
+
+    EditorAssetSourceClient& client = *made.Value();
+    auto begun = client.Begin(FixedId(LeafId), LoadPriority::Normal);
+    if (!begun || !source.Tick() || gate.entered.Wait() != platform::WaitResult::Signaled) {
+        gate.release.Signal();
+        return 4;
+    }
+
+    (void)source.Record();
+    gate.release.Signal();
+    client.Release(begun.Value());
+    source.DestroyClient(client);
+    return 0;
+}
+
 // 시나리오를 원천 하나·client 둘로 돈다. 돌아오면 검출이 빠졌다는 뜻이다.
 int RunScenario(SourceScene& scene, StringView scenario) noexcept {
     if (scenario == StringView("thread-source")) {
@@ -340,6 +377,11 @@ int SourceFatalProbe(int argc, const char* const* argv) noexcept {
     AssetEnv env;
     if (!env.Ready()) {
         return 2;
+    }
+
+    // Thread 장면은 자기 원천 장면을 만든다(같은 env에 장면 둘을 만들지 않는다).
+    if (StringView(argv[ScenarioArgument]) == StringView("thread-record")) {
+        return ReadRecordWhilePreparing(env);
     }
 
     SourceScene scene(env, "source-death");
@@ -466,6 +508,16 @@ TEST(EditorAssetSource_ServiceViolationIsFatal) {
 
     CHECK(SourceProbeFails("service-remain", PreparersRemain));
     CHECK(SourceProbeFails("service-thread", OtherThread));
+}
+
+// Thread 방식에서 일이 있는 동안 Record를 읽으면 Fatal이다(준비 스레드가 기록을 쓴다).
+TEST(EditorAssetSource_ThreadRecordWhilePreparingIsFatal) {
+    if (!rocks::test::ProcessSpawnExpected()) {
+        return;
+    }
+
+    REQUIRE(SourceProbeRegistered);
+    CHECK(SourceProbeFails("thread-record", RecordWhilePreparing));
 }
 
 } // namespace rocks::test::editor_asset_source_death_tests_file

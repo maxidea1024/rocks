@@ -5,19 +5,20 @@ namespace Rocks.Build.Cli;
 /// <list type="bullet">
 /// <item>기본 출력: <c>&lt;project&gt;/out/&lt;platform&gt;-&lt;target&gt;-&lt;configuration&gt;</c>(소문자) — 타깃이 둘 이상이어도 겹치지 않고 clean이 지울
 /// 곳이 하나로 정해진다.</item>
-/// <item>입력에서 빼는 곳: 깊이와 무관한 점 디렉터리(<c>.git</c>·<c>.vs</c>·<c>.vscode</c>·<c>.idea</c>), 최상위 <c>out/</c>·<c>Saved/</c>,
+/// <item>입력에서 빼는 곳: 깊이와 무관한 점 디렉터리(<c>.git</c>·<c>.vs</c>·<c>.vscode</c>·<c>.idea</c>), 최상위 <c>out/</c>·<c>Saved/</c>·<c>Intermediate/</c>,
 /// 최상위 <c>*.slnx</c>(세 이름은 대소문자 무관). 게임 입력 snapshot과 규칙 파일 탐색이 같은 규칙을 쓴다.</item>
 /// </list>
 /// </summary>
 internal static class GameProjectLayout
 {
-    // 프로젝트 루트 바로 아래에서 입력이 아닌 디렉터리다(빌드·IDE 출력, 실행 중 크래시 수집).
-    private static readonly string[] ExcludedTopDirectories = ["out", "Saved"];
+    // 프로젝트 루트 바로 아래에서 입력이 아닌 디렉터리다(빌드·IDE 출력, 실행 중 크래시 수집, 편집기가 실행 중에 쓰는 Intermediate — Sparks 사전·에셋 DB
+    // 잠금·색인 캐시, Docs/Design/ProjectFiles.ko.md 개정 23).
+    private static readonly string[] ExcludedTopDirectories = ["out", "Saved", "Intermediate"];
 
     // 프로젝트 루트 바로 아래에서 입력이 아닌 파일의 확장자다(생성 솔루션).
     private const string SolutionExtension = ".slnx";
 
-    // out·Saved·.slnx는 호스트와 무관하게 대소문자를 가리지 않는다(macOS APFS 기본 볼륨도 가리지 않아 saved/·OUT/가 같은 디렉터리다).
+    // out·Saved·Intermediate·.slnx는 호스트와 무관하게 대소문자를 가리지 않는다(macOS APFS 기본 볼륨도 가리지 않아 saved/·OUT/가 같은 디렉터리다).
     private const StringComparison NameComparison = StringComparison.OrdinalIgnoreCase;
 
     /// <summary>호스트의 게임 출력 플랫폼 이름이다(엔진 출력 이름과 같은 철자).</summary>
@@ -62,7 +63,7 @@ internal static class GameProjectLayout
             }
         }
 
-        // 최상위 out/·Saved/ 아래(그 디렉터리 자신 포함)와 최상위 *.slnx 파일이다.
+        // 최상위 out/·Saved/·Intermediate/ 아래(그 디렉터리 자신 포함)와 최상위 *.slnx 파일이다.
         if ((segments.Length > 1 || directory) && ExcludedTopDirectories.Any(name => string.Equals(segments[0], name, NameComparison)))
         {
             return true;

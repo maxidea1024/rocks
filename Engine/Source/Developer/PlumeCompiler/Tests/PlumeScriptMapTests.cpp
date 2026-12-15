@@ -91,7 +91,8 @@ TEST(PlumeCompiler_ScriptMapReadsAttributeWrittenLater) {
 }
 
 TEST(PlumeCompiler_ScriptMapWriteNamespaces) {
-    // 외부 상수(Engine.·User.)·부모 이름공간(System.·Emitter.)·엔진 관리 속성은 쓸 수 없다.
+    // 외부 상수(Engine.·User.)·입자 단계의 부모 이름공간(System.·Emitter. — UE
+    // IsExternalConstantNamespace)·엔진 관리 속성은 쓸 수 없다.
     ScriptEnv env;
     ScriptDoc doc(env);
     const Guid map = MapInputNode(doc);
@@ -106,8 +107,8 @@ TEST(PlumeCompiler_ScriptMapWriteNamespaces) {
     const PlumeCompiledScript compiled = doc.Compile(output, PlumeScriptRole::ParticleUpdate);
     CHECK(!compiled.succeeded);
     CHECK(compiled.messages.Size() == 5);
-    CHECK(CountMessages(compiled, PlumeCompileMessageCode::ExternalConstantWrite) == 2);
-    CHECK(CountMessages(compiled, PlumeCompileMessageCode::InvalidWriteNamespace) == 2);
+    CHECK(CountMessages(compiled, PlumeCompileMessageCode::ExternalConstantWrite) == 4);
+    CHECK(CountMessages(compiled, PlumeCompileMessageCode::InvalidWriteNamespace) == 0);
     CHECK(CountMessages(compiled, PlumeCompileMessageCode::EngineManagedWrite) == 1);
     // 막힌 쓰기는 layout에 들어가지 않는다.
     CHECK(compiled.attributesWritten.IsEmpty());
@@ -209,15 +210,15 @@ TEST(PlumeCompiler_ScriptMapSpawnReadsDefaults) {
     CHECK(run.OutFloat("Particles.Age", 0, 0) == MapDefaultLifetime);
 }
 
-TEST(PlumeCompiler_ScriptMapUnsupportedReads) {
-    // 생성 단계의 Particles.ID는 아직 없다(PU4c). Initial.·Previous. 수식은
-    // PlumeScriptModifierTests가 맡는다.
+TEST(PlumeCompiler_ScriptMapIdNeedsPersistentIds) {
+    // 속성 목록에 Particles.ID가 없으면(영속 ID 꺼짐) 읽기는 PersistentIdsRequired다(06.12.11
+    // PU4e2). 배정·갱신은 PlumeScriptPersistentIdTests가 맡는다.
     ScriptEnv env;
     ScriptDoc doc(env);
     const MapAgeGraph graph =
         MapReadIntoAge(doc, "Particles.ID", "id", PlumeScriptRole::ParticleSpawn);
     const PlumeCompiledScript compiled = doc.Compile(graph.output, PlumeScriptRole::ParticleSpawn);
-    CHECK(CountMessages(compiled, PlumeCompileMessageCode::UnsupportedFeature) == 1);
+    CHECK(CountMessages(compiled, PlumeCompileMessageCode::PersistentIdsRequired) == 1);
     CHECK(!compiled.succeeded);
 }
 
