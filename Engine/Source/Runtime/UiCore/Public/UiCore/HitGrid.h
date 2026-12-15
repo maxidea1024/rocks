@@ -79,6 +79,12 @@ private:
     Array<Link> links_;
     Array<usize> broad_;
     Array<Candidate> candidates_;
+    // 기록 중 만난 지연 요소(단계별 — 내용·팝업 층)와 지금 기록하는 지연 요소다(48.3절 — 루트
+    // 걸음 뒤 그리기와 같은 두 단계 순서로 창 수준 clip으로 기록해 내용 위에 둔다). Update가
+    // 끝나면 비운다.
+    Array<SharedPtr<Element>> deferred_;
+    Array<SharedPtr<Element>> deferredPopups_;
+    const Element* resolvingDeferred_ = nullptr;
     WeakPtr<Element> root_;
     // 마지막으로 걸은 루트의 창 영역과 축별 셀 수다. 셀 좌표는 이 범위로 자른다(UE
     // FHittestGrid::GetCellCoordinate — 창 밖 요소는 가장자리 셀에 들어간다).

@@ -1,4 +1,6 @@
 // 병합 법선 시험(Docs/Design/Terrain 12.1절 "병합 법선"·12.3절 UE 식 대조, 5.3절 4, 10.1절 TN1b).
+#include <Base/InitializerList.h>
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -13,8 +15,7 @@ namespace {
 
 constexpr uint16 Mid = 32768;
 
-// ---- UE 식 참조 계산(LandscapeEditLayersHeightmaps.usf GenerateNormalsPS를 줄마다 옮김)
-// ----------
+// UE 식 참조 계산(LandscapeEditLayersHeightmaps.usf GenerateNormalsPS를 줄마다 옮김).
 
 // float4 표본: xyz 위치, w 있음(1)·없음(0).
 struct ReferenceSample {
@@ -31,7 +32,8 @@ struct ReferenceNormal {
 };
 
 // ExtractSampleInfo(:79–86): 격자 밖이나 component 없는 칸은 w = 0. 위치는
-// float3((좌표 + 0.5) * LandscapeGridScale.xy, ScaleHeight(높이))이다.
+// float3((좌표 + 0.5) * LandscapeGridScale.xy, ScaleHeight(높이))이고, 좌표는 지형 전체 정점 좌표
+// (격자 원점 + 격자 안 좌표 — Rocks 5.3절 4)다.
 ReferenceSample ReferenceExtractSampleInfo(const TerrainNormalGrid& grid, int32 x,
                                            int32 y) noexcept {
     const bool inside = x >= 0 && y >= 0 && x < grid.width && y < grid.height;
@@ -40,8 +42,8 @@ ReferenceSample ReferenceExtractSampleInfo(const TerrainNormalGrid& grid, int32 
     // 격자 밖 표본의 높이는 w = 0이라 결과에 들어가지 않는다(UE는 clamp 표본을 읽는다).
     const float packedHeight = inside ? static_cast<float>(grid.heights[index]) : 32768.0f;
     ReferenceSample sample;
-    sample.x = (static_cast<float>(x) + 0.5f) * static_cast<float>(grid.scale.x);
-    sample.y = (static_cast<float>(y) + 0.5f) * static_cast<float>(grid.scale.y);
+    sample.x = (static_cast<float>(grid.originX + x) + 0.5f) * static_cast<float>(grid.scale.x);
+    sample.y = (static_cast<float>(grid.originY + y) + 0.5f) * static_cast<float>(grid.scale.y);
     // ScaleHeight(:69–72): (InHeight − LANDSCAPE_MID_VALUE) * InLandscapeGridScale.z *
     // TERRAIN_ZSCALE.
     sample.z = (packedHeight - 32768.0f) * static_cast<float>(grid.scale.z) * (1.0f / 128.0f);
@@ -108,7 +110,12 @@ uint8 ReferenceUnorm(float component) noexcept {
     return static_cast<uint8>(math::Floor(value * 255.0f + 0.5f));
 }
 
-// ---- 도우미 -------------------------------------------------------------------------------------
+// 도우미.
+
+// float == 는 +0과 −0을 같게 보므로 bit로 비교한다.
+bool SameFloatBits(float a, float b) noexcept {
+    return platform::BitCast<uint32>(a) == platform::BitCast<uint32>(b);
+}
 
 struct NormalTestRandom {
     uint32 state = 0x2545F491u;
@@ -138,6 +145,8 @@ TEST(TerrainTools_EncodeNormalComponent) {
     CHECK(TerrainMerge::EncodeNormalComponent(0.0f) == 128);
     CHECK(TerrainMerge::EncodeNormalComponent(-2.0f) == 0);
     CHECK(TerrainMerge::EncodeNormalComponent(3.0f) == 255);
+    // NaN은 0(D3D float → UNORM).
+    CHECK(TerrainMerge::EncodeNormalComponent(platform::PlatformMath::QuietNaN<float>()) == 0);
     for (int32 step = -1000; step <= 1000; ++step) {
         const float value = static_cast<float>(step) / 1000.0f;
         if (TerrainMerge::EncodeNormalComponent(value) != ReferenceUnorm(value)) {
@@ -241,8 +250,11 @@ TEST(TerrainTools_NormalsMatchReference) {
     Array<uint8> normalY(allocator);
     REQUIRE(heights.TryResize(Count) && valid.TryResize(Count));
     REQUIRE(normalX.TryResize(Count) && normalY.TryResize(Count));
-    const Vec3d scales[] = {Vec3d(100.0, 100.0, 100.0), Vec3d(50.0, 200.0, 37.5),
-                            Vec3d(1.0, 1.0, 1000.0)};
+    // 2진 유한 소수가 아닌 scale·음수 Z·0 아닌 원점을 섞어 위치의 float 반올림이 결과에 드러나게
+    // 한다(texel 중심 0.5·원점·삼각형 인자 순서·합 순서를 bit로 가린다).
+    const Vec3d scales[] = {Vec3d(100.0, 100.0, 100.0), Vec3d(97.3, 101.7, 113.1),
+                            Vec3d(50.0, 200.0, -37.5), Vec3d(1.3, 0.7, 1000.0)};
+    const int32 origins[][2] = {{0, 0}, {64, 190}, {-1, 1023}, {4031, 17}};
     for (int32 trial = 0; trial < Trials; ++trial) {
         // 높이는 32768 둘레 ±4096(가파른 비탈과 완만한 곳이 섞인다), 표본은 열에 하나꼴로 없다.
         for (usize index = 0; index < Count; ++index) {
@@ -253,7 +265,9 @@ TEST(TerrainTools_NormalsMatchReference) {
 
         TerrainNormalGrid grid = MakeGrid(Width, Height, heights);
         grid.valid = Span<const uint8>(valid.Data(), valid.Size());
-        grid.scale = scales[trial % 3];
+        grid.scale = scales[trial % 4];
+        grid.originX = origins[(trial / 4) % 4][0];
+        grid.originY = origins[(trial / 4) % 4][1];
         REQUIRE(TerrainMerge::ComputeNormals(grid, 0, 0, Width, Height, normalX.View(),
                                              normalY.View()));
         for (int32 y = 0; y < Height; ++y) {
@@ -265,6 +279,16 @@ TEST(TerrainTools_NormalsMatchReference) {
                     const ReferenceNormal normal = ReferenceGenerateNormal(grid, x, y);
                     expectedX = ReferenceUnorm(normal.x);
                     expectedY = ReferenceUnorm(normal.y);
+                    // float 값도 bit까지 같다.
+                    const Vec3 computed = TerrainMerge::ComputeNormal(grid, x, y);
+                    if (!SameFloatBits(computed.x, normal.x) ||
+                        !SameFloatBits(computed.y, normal.y) ||
+                        !SameFloatBits(computed.z, normal.z)) {
+                        CHECK(SameFloatBits(computed.x, normal.x));
+                        CHECK(SameFloatBits(computed.y, normal.y));
+                        CHECK(SameFloatBits(computed.z, normal.z));
+                        return;
+                    }
                 }
 
                 if (normalX[index] != expectedX || normalY[index] != expectedY) {
@@ -290,7 +314,8 @@ TEST(TerrainTools_NormalsInnerRectangle) {
         height = static_cast<uint16>(Mid - 2048 + static_cast<int32>(random.Next() % 4097));
     }
 
-    const TerrainNormalGrid grid = MakeGrid(Size, Size, heights);
+    TerrainNormalGrid grid = MakeGrid(Size, Size, heights);
+    grid.scale = Vec3d(97.3, 101.7, 113.1);
     uint8 fullX[Size * Size] = {};
     uint8 fullY[Size * Size] = {};
     REQUIRE(TerrainMerge::ComputeNormals(grid, 0, 0, Size, Size, Span<uint8>(fullX),
@@ -304,6 +329,52 @@ TEST(TerrainTools_NormalsInnerRectangle) {
             const usize inner = static_cast<usize>(y * Inner + x);
             const usize full = static_cast<usize>((y + 1) * Size + (x + 1));
             CHECK(innerX[inner] == fullX[full] && innerY[inner] == fullY[full]);
+        }
+    }
+}
+
+// 같은 지형 정점을 원점이 다른 두 조각에서 구해도 float bit까지 같다(이웃 component가 공유하는
+// 경계 정점 — 5.3절 4). 조각마다 격자 안 좌표만 쓰면 비 2진 scale에서 달라진다.
+TEST(TerrainTools_NormalsIndependentOfWindowOrigin) {
+    constexpr int32 TerrainSize = 24;
+    constexpr int32 Window = 14;
+    constexpr int32 SecondOriginX = 9;
+    constexpr int32 SecondOriginY = 7;
+    SystemAllocator allocator;
+    NormalTestRandom random;
+    Array<uint16> terrain(allocator);
+    Array<uint16> first(allocator);
+    Array<uint16> second(allocator);
+    REQUIRE(terrain.TryResize(TerrainSize * TerrainSize));
+    REQUIRE(first.TryResize(Window * Window) && second.TryResize(Window * Window));
+    for (uint16& height : terrain) {
+        height = static_cast<uint16>(Mid - 3000 + static_cast<int32>(random.Next() % 6001));
+    }
+
+    for (int32 y = 0; y < Window; ++y) {
+        for (int32 x = 0; x < Window; ++x) {
+            const usize local = static_cast<usize>(y * Window + x);
+            first[local] = terrain[static_cast<usize>(y * TerrainSize + x)];
+            second[local] = terrain[static_cast<usize>((y + SecondOriginY) * TerrainSize +
+                                                       (x + SecondOriginX))];
+        }
+    }
+
+    TerrainNormalGrid firstGrid = MakeGrid(Window, Window, first);
+    TerrainNormalGrid secondGrid = MakeGrid(Window, Window, second);
+    for (TerrainNormalGrid* grid : {&firstGrid, &secondGrid}) {
+        grid->scale = Vec3d(97.3, 101.7, 113.1);
+    }
+
+    secondGrid.originX = SecondOriginX;
+    secondGrid.originY = SecondOriginY;
+    // 두 조각 모두에서 둘레 한 줄 안쪽인 정점만 비교한다.
+    for (int32 y = SecondOriginY + 1; y < Window - 1; ++y) {
+        for (int32 x = SecondOriginX + 1; x < Window - 1; ++x) {
+            const Vec3 a = TerrainMerge::ComputeNormal(firstGrid, x, y);
+            const Vec3 b =
+                TerrainMerge::ComputeNormal(secondGrid, x - SecondOriginX, y - SecondOriginY);
+            CHECK(SameFloatBits(a.x, b.x) && SameFloatBits(a.y, b.y) && SameFloatBits(a.z, b.z));
         }
     }
 }
@@ -349,6 +420,36 @@ TEST(TerrainTools_NormalsRejectInvalidArguments) {
     TerrainNormalGrid infiniteScale = grid;
     infiniteScale.scale = Vec3d(100.0, 100.0, platform::PlatformMath::Infinity<double>());
     expectRejected(infiniteScale, 0, 0, 3, 3, 9);
+
+    // double로는 유한해도 float로 바꾸면 무한이다.
+    TerrainNormalGrid floatInfiniteScale = grid;
+    floatInfiniteScale.scale = Vec3d(1.0e39, 100.0, 100.0);
+    expectRejected(floatInfiniteScale, 0, 0, 3, 3, 9);
+
+    // 원점에 (격자 크기 − 1)을 더하면 int32를 넘는다(3 × 3 격자).
+    TerrainNormalGrid farOrigin = grid;
+    farOrigin.originX = NumericLimits<int32>::Max() - 1;
+    expectRejected(farOrigin, 0, 0, 3, 3, 9);
+    farOrigin.originX = 0;
+    farOrigin.originY = NumericLimits<int32>::Max() - 1;
+    expectRejected(farOrigin, 0, 0, 3, 3, 9);
+
+    // 마지막 정점이 정확히 int32 최대값이면 받는다.
+    TerrainNormalGrid edgeOrigin = grid;
+    edgeOrigin.originX = NumericLimits<int32>::Max() - 2;
+    edgeOrigin.originY = NumericLimits<int32>::Min();
+    uint8 edgeX[9] = {};
+    uint8 edgeY[9] = {};
+    CHECK(TerrainMerge::ComputeNormals(edgeOrigin, 0, 0, 3, 3, Span<uint8>(edgeX),
+                                       Span<uint8>(edgeY)));
+
+    // 음수 scale Z(뒤집힌 지형)는 받는다.
+    TerrainNormalGrid flipped = grid;
+    flipped.scale = Vec3d(100.0, 100.0, -100.0);
+    uint8 flippedX[9] = {};
+    uint8 flippedY[9] = {};
+    CHECK(TerrainMerge::ComputeNormals(flipped, 0, 0, 3, 3, Span<uint8>(flippedX),
+                                       Span<uint8>(flippedY)));
 }
 
 } // namespace rocks::test::terrain_merge_normal_tests_file

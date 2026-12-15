@@ -41,7 +41,7 @@ uint64 CellKey(int32 x, int32 y) noexcept {
 
 HitGrid::HitGrid(Allocator& allocator) noexcept
     : entries_(allocator), cells_(allocator), links_(allocator), broad_(allocator),
-      candidates_(allocator) {
+      candidates_(allocator), deferred_(allocator), deferredPopups_(allocator) {
 }
 
 void HitGrid::Reset() noexcept {
@@ -87,6 +87,32 @@ Result<void> HitGrid::Update(const SharedPtr<Element>& root) noexcept {
         return result;
     }
 
+    // 지연 요소를 그린 순서대로 내용 위에 기록한다(48.3절 — 그리기와 같은 두 단계: 내용 항목을
+    // 먼저 다, 비면 다음 팝업 층 하나). 기록 중 만난 지연은 단계별 끝에 붙는다. 대기열이 자라므로
+    // 원소를 복사해 쓴다.
+    usize nextContent = 0;
+    usize nextPopup = 0;
+    while (true) {
+        SharedPtr<Element> deferred;
+        if (nextContent < next.deferred_.Size()) {
+            deferred = next.deferred_[nextContent++];
+        } else if (nextPopup < next.deferredPopups_.Size()) {
+            deferred = next.deferredPopups_[nextPopup++];
+        } else {
+            break;
+        }
+
+        next.resolvingDeferred_ = deferred.Get();
+        auto recorded = next.Record(deferred, ClipChain{}, ClipChain{});
+        if (!recorded) {
+            return recorded;
+        }
+    }
+
+    next.deferred_.Clear();
+    next.deferredPopups_.Clear();
+    next.resolvingDeferred_ = nullptr;
+
     next.root_ = WeakPtr<Element>(root);
     next.plan_ = root->planRevision_;
     // 판은 옛 grid에서 이어 센다(새 grid는 0에서 시작한다).
@@ -105,6 +131,13 @@ Result<void> HitGrid::Record(const SharedPtr<Element>& element, const ClipChain&
         return Result<void>::Success();
     }
 
+    // 지연 요소는 제자리에 두지 않고 루트 걸음 뒤에 기록한다(48.3절).
+    if (element->IsPaintDeferred() && element.Get() != resolvingDeferred_) {
+        return element->GetPaintDeferral() == PaintDeferral::Popup
+                   ? deferredPopups_.TryPushBack(element)
+                   : deferred_.TryPushBack(element);
+    }
+
     const auto& geometry = element->GetGeometry();
     auto bounds = geometry.WindowBounds();
     if (!bounds) {
@@ -121,8 +154,9 @@ Result<void> HitGrid::Record(const SharedPtr<Element>& element, const ClipChain&
     const bool intersects = overlapsChain(clip, bounds.Value());
     // culling: 자르는 요소가 들어온 clip 밖이거나 넓이가 없으면 하위 트리를 등록하지 않는다. Rocks
     // 그리기에는 culling이 없으므로, 하위 트리(자신 포함)에 교차 없는 요소가 있으면 하지 않는다(그
-    // 아래 교차 없는 자손은 장벽 ∩ 자기 자리에 그려진다 — 48.2.4절).
-    if (clips && element->subtreeWithoutIntersecting_ == 0 &&
+    // 아래 교차 없는 자손은 장벽 ∩ 자기 자리에 그려진다 — 48.2.4절). 지연 요소가 있어도 하지
+    // 않는다(clip 밖이어도 창 위에 그려진다 — 48.3절).
+    if (clips && element->subtreeWithoutIntersecting_ == 0 && element->subtreeDeferred_ == 0 &&
         (!intersects || geometry.size.x <= 0 || geometry.size.y <= 0)) {
         return Result<void>::Success();
     }

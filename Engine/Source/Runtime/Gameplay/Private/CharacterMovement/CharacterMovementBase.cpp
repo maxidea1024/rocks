@@ -676,35 +676,14 @@ void CharacterMovementComponent::UpdateBasedMovement(double) noexcept {
             deltaPosition.y = 0.0;
         }
 
-        // base Actor와의 충돌은 무시한다(UE MOVECOMP_IgnoreBases — 직접 base Actor만, 35.13절 5).
+        // base 관계 Actor와의 막는 충돌은 무시한다(UE TGuardValue MOVECOMP_IgnoreBases,
+        // 물리 11.4.1절).
         HitResult moveOnBaseHit;
         const Vec3d oldLocation = UpdatedLocation();
-        auto baseOwner = world.With<SceneComponent>(
-            movementBase_, [](SceneComponent& scene) noexcept { return scene.GetOwner(); });
-        const ObjectHandle baseActor = baseOwner ? baseOwner.Value() : ObjectHandle{};
-        bool addedIgnore = false;
-        if (!baseActor.IsNull()) {
-            (void)world.With<PrimitiveComponent>(
-                UpdatedComponent(), [&](PrimitiveComponent& primitive) noexcept {
-                    bool already = false;
-                    for (const ObjectHandle ignored : primitive.MoveIgnoreActors()) {
-                        already = already || ignored == baseActor;
-                    }
-
-                    addedIgnore =
-                        !already && primitive.IgnoreActorWhenMoving(baseActor, true).IsOk();
-                });
-        }
-
-        (void)MoveUpdatedComponent(deltaPosition, finalQuat, true, &moveOnBaseHit,
-                                   TeleportMode::None);
-        if (addedIgnore) {
-            (void)world.With<PrimitiveComponent>(
-                UpdatedComponent(), [&](PrimitiveComponent& primitive) noexcept {
-                    (void)primitive.IgnoreActorWhenMoving(baseActor, false);
-                });
-        }
-
+        MoveOptions baseMoveOptions;
+        baseMoveOptions.ignoreBases = true;
+        (void)MoveUpdatedComponentWith(deltaPosition, finalQuat, true, &moveOnBaseHit,
+                                       baseMoveOptions);
         if (!(UpdatedLocation() - (oldLocation + deltaPosition)).IsNearlyZero(KindaSmallNumber)) {
             OnUnableToFollowBaseMove(deltaPosition, oldLocation, moveOnBaseHit);
         }

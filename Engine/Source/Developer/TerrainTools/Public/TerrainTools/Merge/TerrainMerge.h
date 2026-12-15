@@ -5,6 +5,8 @@
 #include <Core/Result.h>
 #include <TerrainTools/Merge/TerrainHeightMergeLayer.h>
 #include <TerrainTools/Merge/TerrainNormalGrid.h>
+#include <TerrainTools/Merge/TerrainWeightMergeLayer.h>
+#include <Terrain/Layers/TerrainPaintLayerBlend.h>
 
 namespace rocks {
 
@@ -26,35 +28,68 @@ struct ROCKS_TERRAINTOOLS_API TerrainMerge {
     // previous는 앞 layer들의 병합 값, current는 이 layer 값, heightAlpha는 이 layer
     // alpha·표지(Additive면 읽지 않는다), alpha는 edit layer 높이 alpha다. 결과는 32768을 더해 [0,
     // 65535]로 자르고 반올림한 16 bit 값이다(layer마다 양자화 — UE PackHeight). alpha는 유한해야
-    // 한다(Debug assert).
+    // 한다(어기면 assert로 멈춘다 — 모든 빌드).
     static uint16 BlendHeight(uint16 previous, uint16 current, uint16 heightAlpha,
                               TerrainHeightBlendMode blendMode, float alpha) noexcept;
 
-    // 보이는 layer를 아래부터 차례로 섞어 output에 쓴다(5.3절 2). 첫 layer 앞의 값은
-    // 32768이다(보이는 layer가 없으면 output이 모두 32768). 실패: 평면 길이가 output과 다름·alpha
-    // 섞기 방식인데 heightAlpha 길이가 다름·유한하지 않은 alpha는 InvalidArgument(output은 바뀌지
-    // 않는다).
+    // 보이고 alpha가 0이 아닌 layer를 아래부터 차례로 섞어 output에 쓴다(5.3절 2). 첫 layer 앞의
+    // 값은 32768이다(섞을 layer가 없으면 output이 모두 32768). output은 어느 입력 평면과도 겹치면
+    // 안 된다(먼저 32768로 채운다 — 제자리 병합 금지).
+    // 실패: 섞는 layer의 평면 길이가 output과 다름·alpha 섞기 방식인데 heightAlpha 길이가 다름·
+    // alpha가 [−1, 1] 밖(NaN 포함 — UE HeightmapAlpha 범위)·평면이 output과 겹침은
+    // InvalidArgument(output은 바뀌지 않는다). 건너뛰는 layer는 보지 않는다.
     static Result<void> MergeHeights(Span<const TerrainHeightMergeLayer> layers,
                                      Span<uint16> output) noexcept;
 
+    // 칠 layer weight를 병합해 최종 8 bit weight를 쓴다(5.3절 3 — UE MergeEditLayerPS·
+    // PerformFinalWeightBlendingPS·PackWeightmapPS, LandscapeEditLayersWeightmaps.usf:140–420).
+    // 보이는 edit layer를 아래부터 섞고(edit layer마다 16 bit 양자화, 첫 값 0), 모든 edit layer 뒤
+    // FinalWeightBlending 칠 layer를 정규화한 뒤 8 bit로 바꾼다.
+    //
+    // paintLayers는 칠 layer 목록이다(순서가 합의 float 순서를 정한다). editLayers의 보이는 layer는
+    // planes가 paintLayers와 같은 수여야 한다. output은 칠 layer마다 vertexCount개씩 paintLayers
+    // 순서로 이어 둔다(칠 layer i의 정점 v는 output[i · vertexCount + v]).
+    //
+    // 사용 예(칠 layer 둘, 표준 edit layer 하나):
+    //   const TerrainWeightMergePlane planes[2] = {{grass.weights.View()}, {rock.weights.View()}};
+    //   TerrainWeightMergeLayer layer;
+    //   layer.planes = Span<const TerrainWeightMergePlane>(planes);
+    //   auto merged = TerrainMerge::MergeWeights(Span<const TerrainPaintLayerBlend>(blends),
+    //                                            Span<const TerrainWeightMergeLayer>(&layer, 1),
+    //                                            vertexCount, output.View());
+    //
+    // 실패: 알 수 없는 칠 layer 섞기 방식(blendMethod)·output 길이가 칠 layer 수 × vertexCount가
+    // 아님(곱이 넘침 포함)은 InvalidArgument다. 보이는 edit layer만 더 본다: planes 수가 다름·
+    // 평면 길이가 0도 vertexCount도 아님·weights 없이 alpha만 있음·알 수 없는 평면 섞기 방식·
+    // alpha가 [0, 1] 밖(NaN 포함 — UE WeightmapAlpha 범위)·평면이 output과 겹침(제자리 병합)도
+    // InvalidArgument다. 작업 공간 할당 실패는 OutOfMemory다. 실패하면 output은 바뀌지 않는다.
+    // 작업 공간은 Terrain 모듈 할당기(TerrainAllocator)에서 칠 layer 수의 두 배만큼 잡는다.
+    static Result<void> MergeWeights(Span<const TerrainPaintLayerBlend> paintLayers,
+                                     Span<const TerrainWeightMergeLayer> editLayers,
+                                     usize vertexCount, Span<uint8> output) noexcept;
+
     // 정점 하나의 법선을 구한다(UE GenerateNormalsPS — LandscapeEditLayersHeightmaps.usf:165–238):
     // 둘레 여섯 삼각형(N0–N5) 가운데 세 표본이 모두 있는 것의 단위 법선을 N0부터 더해 정규화한다.
-    // 위치는 texel 중심 X·Y((x + 0.5) · scaleX, (y + 0.5) · scaleY)와
-    // 높이 (h − 32768) · scaleZ / 128이다(UE ExtractSampleInfo).
-    // 계산은 32 bit float다. x·y는 격자 안이어야 하고 그 정점의 표본은 있어야 한다.
-    // 쓸 삼각형이 하나도 없으면(한 변이 정점 하나인 퇴화 격자) (0, 0, 1)이다.
+    // 위치는 지형 전체 정점 좌표의 texel 중심 X·Y((originX + x + 0.5) · scaleX, …)와
+    // 높이 (h − 32768) · scaleZ / 128이다(UE ExtractSampleInfo — 원점은 Rocks가 지형에 고정한다).
+    // 계산은 32 bit float다. 쓸 삼각형이 하나도 없으면 (0, 0, 1)이다(한 변이 정점 하나인 격자,
+    // 둘레 표본이 모두 없는 정점).
+    // 전제(검사하지 않는다 — ComputeNormals가 검사한다): 격자 평면 길이가 width × height,
+    // scale을 float로 바꾼 값이 유한하고 X·Y가 0보다 큼, x·y가 격자 안, 그 정점의 표본이 있음,
+    // originX + width − 1·originY + height − 1이 int32 안.
     static Vec3 ComputeNormal(const TerrainNormalGrid& grid, int32 x, int32 y) noexcept;
 
     // 격자 안 사각형 [x0, x0 + width) × [y0, y0 + height)의 정점 법선을 X·Y byte로 쓴다(5.3절 4 —
     // (n + 1) / 2를 floor(v · 255 + 0.5)로, render target unorm 쓰기). 출력은 사각형 크기의 행 우선
     // 평면이다. 표본이 없는 정점은 기본 법선 byte 127·127을 쓴다. 실패: 격자 평면 길이가 width ×
-    // height와 다름·사각형이 격자 밖·출력 길이가 다름·scale이 유한하지 않거나 X·Y가 0 이하면
-    // InvalidArgument.
+    // height와 다름·사각형이 격자 밖·출력 길이가 다름·scale을 float로 바꾼 값이 유한하지 않거나
+    // X·Y가 0 이하·원점에 (격자 크기 − 1)을 더하면 int32를 넘음은 InvalidArgument.
     static Result<void> ComputeNormals(const TerrainNormalGrid& grid, int32 x0, int32 y0,
                                        int32 width, int32 height, Span<uint8> normalX,
                                        Span<uint8> normalY) noexcept;
 
     // 법선 성분 하나(−1–1)를 unorm 8 bit로 바꾼다(floor(((v + 1) / 2) · 255 + 0.5), 0–255로 자름).
+    // NaN은 0이다(D3D float → UNORM 규칙).
     static uint8 EncodeNormalComponent(float component) noexcept;
 };
 

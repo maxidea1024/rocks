@@ -1,5 +1,5 @@
 #include "PrefabLayeredTestScene.h"
-#include "PrefabPlacementTestScene.h"
+#include "PrefabPlacementPairSupport.h"
 
 #include <AssetRuntime/AssetDuplicateGroup.h>
 #include <ContentHashing/DeriveGuid.h>
@@ -84,43 +84,6 @@ public:
     AssetDiagnosticCode warned = AssetDiagnosticCode::None;
 };
 
-// 인스턴스 하나의 펼친 Actor 둘이다(SubobjectActor·SaveActor).
-struct ExpandedPair {
-    ObjectHandle subobject{};
-    ObjectHandle save{};
-};
-
-ExpandedPair PairOf(EditorSide& side, PrefabInstanceId id) noexcept {
-    ExpandedPair pair;
-    const PrefabInstanceRecord* record = side.prefabs->FindInstance(id);
-    if (record == nullptr) {
-        return pair;
-    }
-
-    for (const ObjectHandle actor : record->actors) {
-        if (side.world->With<SaveActor>(actor, [](SaveActor&) noexcept {})) {
-            pair.save = actor;
-        } else if (side.world->With<SubobjectActor>(actor, [](SubobjectActor&) noexcept {})) {
-            pair.subobject = actor;
-        }
-    }
-
-    return pair;
-}
-
-bool SetTarget(World& world, ObjectHandle actor, Guid entity) noexcept {
-    return world
-        .With<SaveActor>(actor,
-                         [entity](SaveActor& value) noexcept { value.target.entity = entity; })
-        .IsOk();
-}
-
-Guid TargetOf(World& world, ObjectHandle actor) noexcept {
-    auto target =
-        world.With<SaveActor>(actor, [](SaveActor& value) noexcept { return value.target.entity; });
-    return target ? target.Value() : Guid{};
-}
-
 // 인스턴스 instance의 펼친 Actor ID가 모두 DerivePrefabEntityId(instance, prefab 원형 노드)인지다.
 bool EntitiesDerivedFrom(EditorSide& side, PrefabInstanceId id, Guid instance,
                          uint64 prefab = PrefabId) noexcept {
@@ -145,26 +108,6 @@ bool EntitiesDerivedFrom(EditorSide& side, PrefabInstanceId id, Guid instance,
     }
 
     return true;
-}
-
-// 원형을 SubobjectActor·SaveActor 두 root로 다시 저장한다.
-bool SavePairPrefab(PlacementScene& scene) noexcept {
-    auto level = scene.author->GetActorLevel(scene.authored);
-    if (!level) {
-        return false;
-    }
-
-    SpawnParams params;
-    params.level = level.Value();
-    auto save = scene.author->SpawnActor<SaveActor>(params);
-    if (!save) {
-        return false;
-    }
-
-    const ObjectHandle roots[] = {scene.authored, save.Value()};
-    return SavePrefab(scene.env.allocator, *scene.set, scene.lock, *scene.author,
-                      MakePrefabBodySaveInput(roots), FixedId(PrefabId))
-        .IsOk();
 }
 
 // 묶음 원본 찾기다(세션과 같은 꼴 — 열린 패키지의 대표 객체).
@@ -690,7 +633,7 @@ TEST(PrefabPlacement_GroupDuplicateCrossLevel) {
         REQUIRE(actor);
         referrerEntity = side.world->GetEntityId(actor.Value());
         REQUIRE(SetTarget(*side.world, actor.Value(), expandedEntity));
-        // A의 SaveActor override(payload — 저장이 행을 만들지 않는다)가 R Actor를 가리킨다.
+        // A의 SaveActor override(payload — 저장이 행을 만든다, PA1f3c4)가 R Actor를 가리킨다.
         REQUIRE(SetTarget(*side.world, pairA.save, referrerEntity));
         REQUIRE(side.Save());
         REQUIRE(SaveLevel(scene.env.allocator, *scene.set, scene.lock, *side.world,
@@ -699,7 +642,8 @@ TEST(PrefabPlacement_GroupDuplicateCrossLevel) {
 
     const FirstRow saved = FirstRowOf(*scene.set, ReferrerId);
     CHECK(saved.entity == expandedEntity && saved.level == FixedId(LevelId));
-    CHECK(FirstRowOf(*scene.set, LevelId).entity == Guid{});
+    const FirstRow payloadRow = FirstRowOf(*scene.set, LevelId);
+    CHECK(payloadRow.entity == referrerEntity && payloadRow.level == FixedId(ReferrerId));
     REQUIRE(scene.set->Open(FixedId(LevelId)));
     REQUIRE(scene.set->Open(FixedId(PrefabId)));
     const ObjectAccessContext access = scene.set->Access();
@@ -758,10 +702,12 @@ TEST(PrefabPlacement_GroupDuplicateCrossLevel) {
         const ObjectHandle actor = side.world->FindActorByEntityId(referrerCopy);
         REQUIRE(!actor.IsNull());
         CHECK(TargetOf(*side.world, actor) == target);
-        // 행 없는 payload 값도 R 사본 Actor를 가리킨다.
+        // payload 값도 R 사본 Actor를 가리키고 그 행이 (R 사본 Actor, R 사본)이다.
         CHECK(TargetOf(*side.world, pair.save) == referrerCopy);
         const FirstRow row = FirstRowOf(*scene.set, referrer);
         CHECK(row.entity == target && row.level == FixedId(referred));
+        const FirstRow placedRow = FirstRowOf(*scene.set, referred);
+        CHECK(placedRow.entity == referrerCopy && placedRow.level == FixedId(referrer));
     };
     check(ReferredCopyId, ReferrerCopyId, PrefabId);
     check(ReferredWithPrefabId, ReferrerWithPrefabId, ReferredPrefabCopyId);

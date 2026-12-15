@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Hash/ContentHash.h>
 #include <Core/Memory/SharedPtr.h>
@@ -12,7 +13,7 @@
 #include <ShaderCore/ShaderFormatFacts.h>
 
 // 에디터 패키지 원천의 머티리얼 셰이더 묶음 구독자다(Docs/Design/MaterialSystem 11.6절 SP-AS6
-// "MDS-2 구현 세부", 개정 134). 원천이 패키지를 준비하면 처음 보는 (AssetId, cookKey)의 머티리얼
+// "MDS-2 구현 세부", 개정 136). 원천이 패키지를 준비하면 처음 보는 (AssetId, cookKey)의 머티리얼
 // 묶음을 쿠킹과 같은 규칙(CollectMaterialShaderBundles)으로 읽어 후보로 두고, 어느 AssetManager
 // (로더)가 그 항목을 받아 쥐는 동안 그 묶음을 개발 묶음 표(DevelopmentMaterialBundles)에 올린다.
 // 보유 수는 후보와 따로 센다. 후보 없이 넘겨진 항목은 다시 읽을 목록에 두고 다음 준비가 읽어
@@ -39,8 +40,11 @@
 // Stats().failures다. Prepared·EntriesChanged가 돌려주는 실패는 처음 단계의 할당 실패·잘못된
 // 인자뿐이고, listener 함수가 그것을 Error로 남긴다.
 //
-// 스레드: 원천 스레드(Game)에서만 부른다(Stats 포함). 올린 snapshot은 바꾸지 않으므로 공급자 스레드가
-// 함께 읽는다.
+// 스레드(개정 136 — AssetSystem 22.4.2 AS5f): 원천이 Thread 방식이면 OnPrepared는 준비 스레드,
+// OnEntriesChanged는 Game 스레드에서 오고 둘이 동시에 돌 수 있다. 상태는 잠금 하나로 지키고,
+// Prepared의 Collect·닫기는 잠금 밖에서 하므로 프레임 안의 OnEntriesChanged가 Collect를 기다리지
+// 않는다. 모든 공개 함수는 어느 스레드에서나 부른다(Prepared끼리는 겹치지 않는다 — 원천 계약). 올린
+// snapshot은 바꾸지 않으므로 공급자 스레드가 함께 읽는다. 잠금 순서는 구독자 → 묶음 표다.
 //
 // 수명: desc가 가리키는 것은 모두 이 객체보다 오래 산다. 묶음 객체·snapshot은 MaterialCook 모듈의
 // 프로세스 수명 allocator에서 잡으므로 이 객체가 먼저 파괴돼도 공급자가 쥔 snapshot은 유효하다.
@@ -48,6 +52,8 @@
 // 올리기가 밀려 있으면 파괴가 한 번 더 올린다(실패는 Error 로그).
 namespace rocks {
 
+// table·rebuilder는 원천 전용 처리기 인스턴스여야 한다(원천이 Thread 방식이면 준비 스레드의
+// OnPrepared가 쓴다 — 셸 쿠킹과 같이 쓰면 데이터 경합이다, AssetSystem 22.4.2 2절).
 struct EditorSourceMaterialBundlesDesc {
     // 원천 처리기 표의 머티리얼 처리기가 Record를 쓰는 실행 안 표다(MaterialCookProcessor::
     // SetBundleTable로 건 것). null이면 너겟·rebuilder만 본다.
@@ -109,15 +115,20 @@ public:
                           Span<const CookedManifestEntry* const> removed,
                           Span<const CookedManifestEntry* const> added) noexcept override;
 
-    // (asset, cookKey) 후보의 묶음이다(후보가 없거나 묶음이 없으면 빈 Span — 다음 변경 함수
-    // 호출까지 유효하다).
-    Span<const SharedPtr<const shader::DevelopmentMaterialBundle>>
-    CandidateBundles(AssetId asset, const ContentHash& cookKey) const noexcept;
+    // (asset, cookKey) 후보의 묶음 공유 사본을 out에 담는다(out은 먼저 비운다 — 후보가 없거나
+    // 묶음이 없으면 빈 채). 오류: 할당 실패.
+    Result<void> CandidateBundles(AssetId asset, const ContentHash& cookKey,
+                                  Array<SharedPtr<const shader::DevelopmentMaterialBundle>>& out)
+        const noexcept;
 
     // (asset, cookKey)가 후보인가.
     bool HasCandidate(AssetId asset, const ContentHash& cookKey) const noexcept;
 
     EditorSourceMaterialBundlesStats Stats() const noexcept;
+
+    // 시험 전용: 내부 잠금이 지금 비어 있는가(TryLock — 잠갔으면 바로 푼다). 다른 스레드의 Prepared가
+    // Collect 안에 멈춘 동안 잠금 밖인지 멈추지 않고 단언하는 데 쓴다.
+    bool GateFreeForTest() const noexcept;
 
     // 내부 상태(후보 표·binding)다. 정의는 cpp에 있다.
     struct State;

@@ -127,6 +127,18 @@ enum class ElementClipping : uint8 {
     OnDemand
 };
 
+// 요소 하위 트리를 창 그리기 끝으로 미루는 단계다(Docs/Design/UiToolkit 48.3절 두 단계 — UE
+// SPopup·창 안 메뉴). 풀기는 Content 항목을 먼저 다 풀고, 비었을 때만 다음 Popup 항목 하나를
+// 푼다. 그래서 팝업 층은 늘 창 내용의 지연 장식 위이고, 팝업 안의 장식은 그 팝업 바로 뒤에 풀린다.
+//   - None: 제자리에 그린다(기본).
+//   - Content: 부모 clip·layer를 벗어나 창 내용 위에 그리는 장식(DeferredBox).
+//   - Popup: 팝업 층(Overlay가 받은 메뉴·툴팁 층에 켠다).
+enum class PaintDeferral : uint8 {
+    None,
+    Content,
+    Popup
+};
+
 enum class PointerEventType : uint8 {
     Down,
     Up,
@@ -482,12 +494,29 @@ public:
     virtual Result<void> OnPaintOverlay(PaintList&, int32) const noexcept;
 
     // 창 그리기 진입이다. 부모를 먼저 기록하고 자식을 순서대로 기록한 뒤, 이 그리기 중 들어온 지연
-    // 요소(SetPaintDeferred·PaintList::QueueDeferredPaint)를 넣은 순서대로 그 위 layer에 clip
-    // 없이 그린다(Docs/Design/UiToolkit 48.3절 — UE SWindow::PaintWindow의 PaintDeferred). 진입
-    // 전에 목록에 있던 지연 항목은 풀지 않는다. 실패 시 이미 기록된 명령은 유지한다. 지연 요소가
-    // 이 요소의 하위 트리가 아니면 InvalidArgument다.
+    // 요소(SetPaintDeferral·PaintList::QueueDeferredPaint)를 두 단계 순서(PaintDeferral)로 그 위
+    // layer에 진입 때 목록의 clip 상태로 그린다(Docs/Design/UiToolkit 48.3절 — UE
+    // SWindow::PaintWindow의 PaintDeferred). 진입 전에 목록에 있던 지연 항목은 풀지 않는다. 실패
+    // 시 이미 기록된 명령은 유지하고 지연 목록은 진입 때 길이로 되돌린다. 지연 요소가 이 요소의
+    // 하위 트리가 아니면 InvalidArgument다.
     Result<void> Paint(PaintList& list, int32 layer) const noexcept;
-    // 지연 표시(SetPaintDeferred)가 켜졌는지다.
+    // 이 요소의 하위 트리째 창 그리기 끝으로 미룬다(Docs/Design/UiToolkit 48.3절 — UE SPopup).
+    // DeferredBox가 생성 때 Content로 켠다. 그리기는 자리에서 PaintList::QueueDeferredPaint로
+    // 넣고, 창 그리기 진입(Paint)·창 CacheRoot가 내용 위에 clip 없이 그린다. hit도 그린 자리·
+    // 순서대로 맞는다. 실제 단계는 GetPaintDeferral이다(팝업 층 표시가 켜지면 Popup). 실제 단계가
+    // 바뀌면 그리기 계획과 입력 경로를 무효화한다.
+    //   DeferredBox::DeferredBox(Allocator& allocator) noexcept : SizeBox(allocator) {
+    //       SetPaintDeferral(PaintDeferral::Content);
+    //   }
+    void SetPaintDeferral(PaintDeferral deferral) noexcept;
+    // 팝업 층 호스트(Overlay::AttachPopupLayer)가 붙인 층에 켜는 표시다. 켜져 있으면 자기 값과
+    // 관계없이 Popup 단계로 지연한다(48.3절 두 단계 — 팝업 층이 늘 내용 지연 장식 위). 자기 값은
+    // 건드리지 않으므로 되돌릴 것이 없고, 부모에서 떼이면(RemoveChild·부모 소멸) 저절로 꺼진다.
+    //   popup.layer->SetHostedPopupLayer(true);   // 호스트 Overlay가 층을 붙인 뒤
+    void SetHostedPopupLayer(bool hosted) noexcept;
+    // 실제 지연 단계다: 팝업 층 표시가 켜져 있으면 Popup, 아니면 SetPaintDeferral 값.
+    PaintDeferral GetPaintDeferral() const noexcept;
+    // 실제 지연 단계가 None이 아닌지다.
     bool IsPaintDeferred() const noexcept;
 
     // 활성 자식이나 배치가 바뀔 때만 렌더 호스트가 표면 소유자 목록을 다시 찾는다.
@@ -690,20 +719,16 @@ protected:
     //       SetClipBarrier(true);
     //   }
     void SetClipBarrier(bool barrier) noexcept;
-    // 이 요소의 하위 트리째 창 그리기 끝으로 미룬다(Docs/Design/UiToolkit 48.3절 — UE SPopup).
-    // 부모 clip·layer를 벗어나 창 맨 위에 그려야 하는 작은 장식(DeferredBox)이 생성 때 켠다.
-    // 그리기는 자리에서 PaintList::QueueDeferredPaint로 넣고, 창 그리기 진입(Paint)·창 CacheRoot가
-    // 내용 위에 clip 없이 그린다. 바꾸면 그리기 계획과 입력 경로를 무효화한다.
-    //   DeferredBox::DeferredBox(Allocator& allocator) noexcept : SizeBox(allocator) {
-    //       SetPaintDeferred(true);
-    //   }
-    void SetPaintDeferred(bool deferred) noexcept;
     // 자식 기록을 안쪽 cache(지역 cache·보관 표면)로 대신 그리는 요소가, 그 기록 대신 이 하위
-    // 트리의 지연 요소를 받는 목록에 넣는다(48.3절). 숨거나 접히지 않은 hit 자식을 순서대로 걸어
-    // 지연 요소에서 멈춘다(그 안의 지연은 풀 때 들어간다). 지연 요소가 없는 가지는 건너뛴다.
-    // 메모리가 없으면 실패한다.
+    // 트리의 지연 요소를 받는 목록에 넣는다(48.3절). 숨거나 접히지 않은 DeferredPaintChildren을
+    // 순서대로 걸어 지연 요소에서 멈춘다(그 안의 지연은 풀 때 들어간다). 지연 요소가 없는 가지는
+    // 건너뛴다. 메모리가 없으면 실패한다.
     //   if (auto queued = QueueDeferredDescendants(list); !queued) { return queued; }
     Result<void> QueueDeferredDescendants(PaintList& list) const noexcept;
+    // QueueDeferredDescendants가 걷는 자식이다 — 안쪽 기록에 그려진 자식(기본 PaintChildren).
+    // 표면 합성으로 자식을 대신 그리는 요소(OffscreenLayer)는 PaintChildren이 비어도 자식이 표면에
+    // 그려졌으므로 활성 자식을 돌려준다.
+    virtual Span<const SharedPtr<Element>> DeferredPaintChildren() const noexcept;
     // 기존 자식 위치에 빈 배치 노드를 삽입한다. 슬롯 순서와 포커스, 입력 캡처는 그대로 이어진다.
     static Result<void> WrapAttachedChild(Element& child,
                                           const SharedPtr<Element>& wrapper) noexcept;
@@ -716,13 +741,16 @@ protected:
     // (OffscreenLayer)는 활성 자식을 돌려준다. 돌려주는 목록이 바뀌면 plan revision을 올려야 한다.
     virtual Span<const SharedPtr<Element>> HitTestChildren() const noexcept;
     // 보이기·clip만 보는 hit 판정이다(HitTest가 자르기 전에 쓴다). 이 요소 위 조상의 clip은 보지
-    // 않는다.
+    // 않는다. 지연 요소(SetPaintDeferral)는 그린 자리·순서대로 먼저 시험한다(48.3절 — 그리기와
+    // 같은 두 단계 대기열, 뒤에서부터).
     Element* HitTestVisible(Vec2 position) noexcept;
     // hit 판정이 내려보내는 clip 상태다(48.2.4절 — HitGrid::Record와 같은 규칙). 점이 들어온
     // clip 안인지, 장벽(가장 가까운 ClipToBoundsAlways 조상의 clip) 안인지다.
+    // deferredRoot는 지금 시험하는 지연 요소다(그 요소만 제자리 건너뛰기에서 빠진다).
     struct HitClip {
         bool insideClip = true;
         bool insideBarrier = true;
+        const Element* deferredRoot = nullptr;
     };
     Element* HitTestWithin(Vec2 position, const HitClip& clip) noexcept;
     void InvalidatePaintPlan() noexcept;
@@ -814,13 +842,27 @@ private:
     // 요소가 root의 하위 트리가 아니면(root 자신 포함 안 됨) InvalidArgument다.
     Result<InheritedPaint> InheritedPaintFrom(const Element& root, const InheritedPaint& base,
                                               const ThemeColors& theme) const noexcept;
-    // 이 요소(창 그리기 진입)가 list의 지연 항목 [first, 끝)을 넣은 순서대로 그 위 layer에 그린다.
-    // 풀다가 들어온 항목도 이어 푼다. cache가 있으면 그 cache의 항목으로 기록한다(창 CacheRoot).
-    // base는 이 요소가 위에서 받은 상태다. highest는 그린 최고 layer로 갱신된다.
-    Result<void> PaintDeferredQueue(PaintList& list, usize first, int32& highest, CacheRoot* cache,
+    // 이 요소(창 그리기 진입)가 list의 지연 항목(내용 [firstContent, 끝), 팝업 층 [firstPopup,
+    // 끝))을 두 단계 순서로 그 위 layer에 그린다. 풀다가 들어온 항목도 이어 푼다. cache가 있으면 그
+    // cache의 항목으로 기록한다(창 CacheRoot). base는 이 요소가 위에서 받은 상태다. highest는 그린
+    // 최고 layer로 갱신된다. 성공·실패 모두 두 목록을 진입 길이로 되돌린다.
+    Result<void> PaintDeferredQueue(PaintList& list, usize firstContent, usize firstPopup,
+                                    int32& highest, CacheRoot* cache,
                                     const InheritedPaint& base) const noexcept;
+    // 지연 요소 하나를 풀 때 그린다(PaintDeferredQueue의 한 항목).
+    Result<void> PaintDeferredEntry(PaintList& list, const Element& element, int32& highest,
+                                    CacheRoot* cache, const InheritedPaint& base) const noexcept;
     // 자기 몫의 지연 수를 조상 사슬(자신 포함)에 더하거나 뺀다.
     void AdjustDeferredCount(bool added) noexcept;
+    // 실제 지연 단계가 before에서 바뀌었으면 지연 수·그리기 계획·입력 경로를 맞춘다.
+    void NotePaintDeferralChanged(PaintDeferral before) noexcept;
+    // hit 자식을 순서대로 걸어 지연 요소를 단계별 목록 끝에 넣는다(지연 요소에서 멈춘다). 숨거나
+    // 접히거나 HitTestInvisible인 요소 아래는 맞지 않으므로 내려가지 않는다(48.3절).
+    Result<void> CollectDeferredHits(Array<Element*>& content,
+                                     Array<Element*>& popups) const noexcept;
+    // 단계에 맞는 목록 끝에 넣는다.
+    static Result<void> PushDeferredHit(Element& element, Array<Element*>& content,
+                                        Array<Element*>& popups) noexcept;
 
     Array<SharedPtr<Element>> children_;
     Element* parent_ = nullptr;
@@ -858,8 +900,9 @@ private:
     bool clipOverflow_ = false;
     // SetClipBarrier 값이다.
     bool clipBarrier_ = false;
-    // SetPaintDeferred 값이다.
-    bool paintDeferred_ = false;
+    // SetPaintDeferral 값과 SetHostedPopupLayer 표시다(실제 단계는 GetPaintDeferral).
+    PaintDeferral paintDeferral_ = PaintDeferral::None;
+    bool hostedPopup_ = false;
     // 초점 외곽선을 켠 사용자 수다.
     uint8 focusOutlines_ = 0;
 };

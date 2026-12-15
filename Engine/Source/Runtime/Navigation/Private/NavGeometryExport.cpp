@@ -13,6 +13,10 @@
 #include <Navigation/NavModifierVolume.generated.h>
 #include <Navigation/NavModifierVolume.h>
 #include <Navigation/NavCollectWarnings.h>
+#include <Navigation/NavModifierAreas.h>
+#include <Navigation/NavModifierCollectContext.h>
+#include <Navigation/NavRelevantComponent.generated.h>
+#include <Navigation/NavRelevantComponent.h>
 #include <Navigation/NavigationAllocator.h>
 #include <Physics/PhysicsElementSurface.h>
 #include <Physics/PhysicsSettings.h>
@@ -639,27 +643,24 @@ Result<void> CollectObstacle(const ShapeComponent& shape, const PhysicsSettings&
 Result<void> CollectModifierVolume(World& world, const NavModifierVolume& volume,
                                    const NavAreaTable& areas, NavGeometry& out,
                                    const NavWarnTarget& target) noexcept {
-    const Name areaName = volume.Area();
-    const Name replaceName = volume.AreaToReplace();
-    const int area = areaName.IsNone() ? static_cast<int>(NavAreaNull) : areas.Find(areaName);
-    const int replace = replaceName.IsNone() ? NavNoReplaceArea : areas.Find(replaceName);
-    if (area < 0 || (!replaceName.IsNone() && replace < 0)) {
+    Result<NavModifierAreas> resolved =
+        ResolveNavModifierAreas(areas, volume.Area(), volume.AreaToReplace());
+    if (!resolved) {
         (void)SkipModifier(target,
-                           "the modifier volume names an area that is not in the navigation area "
-                           "table",
-                           ErrorCode::NotFound);
+                           resolved.Error() == ErrorCode::NotFound
+                               ? "the modifier volume names an area that is not in the navigation "
+                                 "area table"
+                               : "the modifier volume replaces Null or LowHeight",
+                           resolved.Error());
         return Result<void>::Success();
     }
 
-    if (replace == static_cast<int>(NavAreaNull) || replace == static_cast<int>(NavAreaLowHeight)) {
-        (void)SkipModifier(target, "the modifier volume replaces Null or LowHeight",
-                           ErrorCode::InvalidArgument);
+    if (!resolved.Value().emits) {
         return Result<void>::Success();
     }
 
-    if (area == static_cast<int>(NavAreaDefault) && replace == NavNoReplaceArea) {
-        return Result<void>::Success();
-    }
+    const uint8 area = resolved.Value().area;
+    const int replace = resolved.Value().replaceArea;
 
     Result<void> added = Result<void>::Success();
     (void)world.With<BoxComponent>(volume.VolumeComponentHandle(), [&](BoxComponent& box) noexcept {
@@ -679,13 +680,42 @@ Result<void> CollectModifierVolume(World& world, const NavModifierVolume& volume
         added =
             ModifierAdded(target,
                           out.AddConvexModifier(Span<const Vec3d>(corners, NavExportBoxVertices),
-                                                toWorld, static_cast<uint8>(area), replace),
+                                                toWorld, area, replace),
                           "the modifier volume box was rejected");
     });
     if (!added && added.Error() == ErrorCode::OutOfMemory) {
         return added;
     }
 
+    return Result<void>::Success();
+}
+
+// nav 관여 컴포넌트 하나의 modifier를 더한다(2.7.1절). OutOfMemory가 아닌 오류면 낸 것을 되돌리고
+// 그 컴포넌트를 뺀다(Warning). 할당 실패만 돌려준다.
+Result<void> CollectRelevant(World& world, const NavRelevantComponent& component,
+                             const PhysicsSettings& physics, const NavAreaTable& areas,
+                             NavGeometry& out, const NavWarnTarget& target) noexcept {
+    if (!component.IsRegistered() || !component.navigationRelevant) {
+        return Result<void>::Success();
+    }
+
+    const usize modifiers = out.modifiers.Size();
+    const usize points = out.modifierPoints.Size();
+    const NavModifierCollectContext context{world, areas, physics, target.warnings};
+    Result<void> appended = component.AppendNavigationModifiers(context, out);
+    if (appended) {
+        return appended;
+    }
+
+    (void)out.modifiers.TryResize(modifiers);
+    (void)out.modifierPoints.TryResize(points);
+    if (appended.Error() == ErrorCode::OutOfMemory) {
+        return appended;
+    }
+
+    // 원인은 오류 이름이다(area 이름·바꾸기 규칙·failsafe 크기·파생 규칙 — 2.7.1절).
+    (void)SkipModifier(target, "the nav relevant component's modifiers were rejected",
+                       appended.Error());
     return Result<void>::Success();
 }
 
@@ -706,6 +736,22 @@ Result<void> CollectNavElements(World& world, const PhysicsSettings& physics,
         auto owner = world.With<Component>(
             component, [](Component& value) noexcept { return value.GetOwner(); });
         if (!owner) {
+            continue;
+        }
+
+        // nav 관여 컴포넌트는 스스로 낸 area modifier다(2.7.1절).
+        bool relevant = false;
+        Result<void> relevantAdded = Result<void>::Success();
+        (void)world.With<NavRelevantComponent>(
+            component, [&](NavRelevantComponent& value) noexcept {
+                relevant = true;
+                relevantAdded = CollectRelevant(world, value, physics, areas, out, target);
+            });
+        if (!relevantAdded) {
+            return relevantAdded;
+        }
+
+        if (relevant) {
             continue;
         }
 

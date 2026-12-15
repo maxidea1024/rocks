@@ -20,6 +20,7 @@
 #include <PrefabEditor/PrefabEditing.h>
 #include <PrefabEditor/PrefabEditorArchetypes.h>
 #include <PrefabEditor/PrefabExplicitOverrides.h>
+#include <PrefabEditor/PrefabPlacementEntityValues.h>
 #include <PrefabEditor/PrefabPlacementRemap.h>
 #include <PrefabEditor/PrefabPlacementSoftValues.h>
 #include <PrefabEditor/PrefabPlacementTypes.h>
@@ -139,8 +140,11 @@ struct PlacementScene {
         // 레벨 저장의 배치 추가 노드 타입 hook이다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B5
         // — 제품 등록과 같다).
         auto typeHooks = RegisterPrefabPlacementTypes(hooks);
+        // 레벨 저장·쿠킹의 배치 override Entity 값 hook이다(31-GroupDuplicate.ko.md 16.39.2절
+        // PA1f3c4 — 제품 등록과 같다).
+        auto entityHooks = RegisterPrefabPlacementEntityValues(hooks);
         ready = prefabHooks.IsOk() && levelHooks.IsOk() && remapHooks.IsOk() && softHooks.IsOk() &&
-                typeHooks.IsOk();
+                typeHooks.IsOk() && entityHooks.IsOk();
         if (!ready) {
             return;
         }
@@ -150,6 +154,7 @@ struct PlacementScene {
         remapRegistration = Move(remapHooks.Value());
         softRegistration = Move(softHooks.Value());
         typesRegistration = Move(typeHooks.Value());
+        entityRegistration = Move(entityHooks.Value());
         EditorPackageSetConfig config = Config(env, project);
         config.hooks = &hooks;
         auto made = UniquePtr<EditorPackageSet>::TryMake(env.allocator, env.allocator, config);
@@ -260,6 +265,7 @@ struct PlacementScene {
     AssetTypeHookRegistration remapRegistration;
     AssetTypeHookRegistration softRegistration;
     AssetTypeHookRegistration typesRegistration;
+    AssetTypeHookRegistration entityRegistration;
     UniquePtr<EditorPackageSet> set;
     AssetDatabaseLock lock;
     NamePool names;

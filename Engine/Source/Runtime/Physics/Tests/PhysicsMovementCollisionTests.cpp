@@ -762,6 +762,83 @@ TEST(MovementCollision_ProjectileBounceHandlerDestroysOwner) {
     CHECK(destroy.bounces == 1);
 }
 
+namespace {
+
+// componentHit이 날 때 발사체 구의 x를 적는다(알림이 언제 나는지 본다).
+struct HitPlaces {
+    static constexpr int MaxPlaces = 8;
+
+    World* world = nullptr;
+    int count = 0;
+    double x[MaxPlaces] = {};
+};
+
+bool WatchHitPlaces(World& world, ObjectHandle sphere, HitPlaces* places) noexcept {
+    places->world = &world;
+    return Apply<PrimitiveComponent>(
+        world, sphere, [places](PrimitiveComponent& primitive) noexcept {
+            CHECK(
+                primitive.componentHit
+                    .TryAddLambda([places](WeakObjectRef<PrimitiveComponent> self,
+                                           WeakObjectRef<Actor>, WeakObjectRef<PrimitiveComponent>,
+                                           Vec3d, const HitResult&) noexcept {
+                        auto x = places->world->With<SceneComponent>(
+                            self.Handle(),
+                            [](SceneComponent& scene) noexcept { return scene.WorldLocation().x; });
+                        if (x && places->count < HitPlaces::MaxPlaces) {
+                            places->x[places->count] = x.Value();
+                        }
+
+                        ++places->count;
+                    })
+                    .IsOk());
+        });
+}
+
+} // namespace
+
+// PhysicsModule 11.3.8절 11: simulationUseScopedMovement(UE bSimulationUseScopedMovement)가 참이면
+// 한 Tick 안 여러 번 튄 막는 hit 알림이 시뮬레이션 끝에 차례로 나온다(모두 끝 자리에서). 거짓이면
+// 튈 때마다 그 자리에서 나온다.
+TEST(MovementCollision_ProjectileScopedSimulation) {
+    constexpr double PlaceTolerance = 1.0e-6;
+    MoveWorld plain;
+    REQUIRE(plain.started);
+    ObjectHandle sphere;
+    ObjectHandle shot;
+    MoveRecord record;
+    REQUIRE(SpawnCorridorProjectile(plain, sphere, shot, &record));
+    HitPlaces places;
+    REQUIRE(WatchHitPlaces(plain.GetWorld(), sphere, &places));
+    plain.fixture.Step(1);
+    REQUIRE(record.bounces >= 2);
+    CHECK(places.count == record.bounces);
+    CHECK(Near(places.x[0], ContactX, StopTolerance));
+    CHECK(Near(places.x[1], CorridorFarWallX - WallHalf - MoverRadius, StopTolerance));
+    const double plainEnd = plain.Location(sphere).x;
+
+    MoveWorld scoped;
+    REQUIRE(scoped.started);
+    MoveRecord scopedRecord;
+    REQUIRE(SpawnCorridorProjectile(scoped, sphere, shot, &scopedRecord));
+    CHECK(Apply<ProjectileMovementComponent>(scoped.GetWorld(), shot,
+                                             [](ProjectileMovementComponent& p) noexcept {
+                                                 CHECK(!p.SimulationUsesScopedMovement());
+                                                 p.SetSimulationUseScopedMovement(true);
+                                             }));
+    HitPlaces scopedPlaces;
+    REQUIRE(WatchHitPlaces(scoped.GetWorld(), sphere, &scopedPlaces));
+    scoped.fixture.Step(1);
+    REQUIRE(scopedRecord.bounces == record.bounces);
+    REQUIRE(scopedPlaces.count == scopedRecord.bounces);
+    const double end = scoped.Location(sphere).x;
+    for (int index = 0; index < scopedPlaces.count && index < HitPlaces::MaxPlaces; ++index) {
+        CHECK(Near(scopedPlaces.x[index], end, PlaceTolerance));
+    }
+
+    CHECK(Near(end, plainEnd, PlaceTolerance));
+}
+
 // 34.4절: OneShotReverse는 앞으로 가다 막히면 반전하고, 돌아오다 막히면 그 hit로 한 번 멈춘다.
 TEST(MovementCollision_PathReverseThenStops) {
     constexpr int ReturnFrames = 30;

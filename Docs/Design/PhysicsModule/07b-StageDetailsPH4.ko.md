@@ -34,7 +34,7 @@ PH4는 다섯으로 나눈다(크기 — "순서대로"). 각 하위 단계는 �
    - 무시 목록 `moveIgnoreActors`·`moveIgnoreComponents`(UE `MoveIgnoreActors`·`MoveIgnoreComponents` — `InitSweepCollisionParams`)를 질의 무시 목록으로 넘긴다.
    - 자기 `generateOverlapEvents`가 거짓이면 겹침을 무시한다(`ignoreTouches` — `:3351`).
    - pullback(`PullBackHit` — `:3095–3099`): 모든 hit의 `time`에서 clamp(0.1, 0.1/D, 1/D) + 0.001을 빼고 [0, 1]로 자른다(D = 이동 거리 cm). 5.1절의 "약 0.1 cm"는 틀렸다: D가 10 cm를 넘으면 1/D + 0.001이라 거리로 1 cm + 0.001·D다(D = 500 cm면 1.5 cm). 이름 있는 상수 `PullbackTime`(0.1)·`PullbackTimeSlack`(0.001)로 둔다.
-   - 막는 hit 고르기(`:3380–3398`, `ShouldIgnoreHitResult` `:3115–3165`): 막는 hit 가운데 시작 겹침(또는 거리 < `HitDistanceTolerance` 0)이고 `impactNormal · 이동 방향 > InitialOverlapTolerance`(0)인 것은 빠져나가는 중이라 무시한다(`neverIgnoreBlockingOverlaps`면 무시하지 않는다). 남은 시작 겹침 중 `impactNormal · delta`가 가장 작은 것, 없으면 첫 시작 겹침 아닌 막음이다. UE `MOVECOMP_IgnoreBases`는 쓰는 곳(캐릭터 이동 CM13)이 생길 때 더한다.
+   - 막는 hit 고르기(`:3380–3398`, `ShouldIgnoreHitResult` `:3115–3165`): 막는 hit 가운데 시작 겹침(또는 거리 < `HitDistanceTolerance` 0)이고 `impactNormal · 이동 방향 > InitialOverlapTolerance`(0)인 것은 빠져나가는 중이라 무시한다(`neverIgnoreBlockingOverlaps`면 무시하지 않는다). 남은 시작 겹침 중 `impactNormal · delta`가 가장 작은 것, 없으면 첫 시작 겹침 아닌 막음이다. UE `MOVECOMP_IgnoreBases`는 PH12c `MoveOptions::ignoreBases`다([11.4.1절](11-CharacterMovementHooks.ko.md)).
    - 도착: 막음이 없으면 끝, 있으면 시작 + time·delta다. 시작에서 도착까지 제곱 거리가 최소 이동 이하면 시작에 머물고 time 0이다(`:3434–3456`).
    - 질의 충돌이 꺼져 있으면 sweep 없이 delta만큼 옮긴다(`:3480–3485`).
    - 겹침 수집(`:3399–3420`)은 PH4b다.
@@ -50,7 +50,7 @@ PH4는 다섯으로 나눈다(크기 — "순서대로"). 각 하위 단계는 �
 **PH4a 리뷰 반영(2026-11-27).** 치명 0, 중요 2, 경미 5.
 - 움직이지 않은 이동은 transform을 설정하지 않는다(위 5 — UE). 전에는 막혀 시작에 머무는 이동마다 자손 body·Render·bounds 갱신과 상대 값 재계산(반올림 누적)이 있었다.
 - 시험을 보강했다: query 없는 PhysicsOnly 컴포넌트, `skipPhysicsMove`(자기 body는 그대로, 자식 body는 따라감), 회전만 바뀌는 sweep, pullback으로 time이 0이 되는 가까운 벽, Static 이동의 오류 코드.
-- 한계: sweep 이동마다 hit 배열을 할당한다(UE `TArray`와 같다). 한 프레임에 여러 번 부르는 캐릭터 이동(CM13)에서 재사용 저장소로 바꾼다. 이동 범위의 teleport 방식은 범위 안의 다른 setter 이동에도 적용된다(코드 주석).
+- 한계: sweep 이동마다 hit 배열을 할당한다(UE `TArray`와 같다). 재사용 저장소는 PH12c다([11.4.3절](11-CharacterMovementHooks.ko.md)). 이동 범위의 teleport 방식은 범위 안의 다른 setter 이동에도 적용된다(코드 주석).
 
 **시험**(`PhysicsMoveTests.cpp`):
 - 벽으로 sweep하면 pullback만큼 앞에 멈추고 `outHit`가 막음이다(수치는 UE 식). sweep 없는 이동은 지나간다.

@@ -164,10 +164,6 @@ ObjectHandle NodeIn(const PrefabArchetype& archetype, Span<const ObjectHandle> n
     return found ? nodes[found.Value()] : ObjectHandle{};
 }
 
-} // namespace prefab_layered_tests_file
-
-using namespace prefab_layered_tests_file;
-
 // 층 원형 모양(15.29.15절 2–5): 기준 + 같은 prefab Inner를 두 번(G1·G2 — 경로로 갈림) + 구성 prefab
 // Mid(G3 — 층 경로 [G3, M]). 노드 = 기준 → 층 순서, NodeEntity = 주소 Entity, 층 경로 행 transform
 // = G의 transform, Asset()·ResolvedRevision() = 기준, LayeredNested() = 층 표, 진단 없음. 캐시
@@ -692,3 +688,5 @@ TEST(PrefabSpawn_LayeredArchetypeContract) {
     REQUIRE(spawnedTwo);
     CHECK(spawnedTwo.Value().actors.Size() == 3);
 }
+
+} // namespace prefab_layered_tests_file

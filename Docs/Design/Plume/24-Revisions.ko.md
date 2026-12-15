@@ -360,3 +360,34 @@
 | 7 | 낮음 | `asfloat(bool)` 결과 미기록 | 스펙에 `asfloat(true)`는 가장 작은 비정규 수(bit 1), 시험 |
 | 8 | 낮음 | 연산 표 줄 낮추기 실패가 위치 없이 끝남 | 메모리 부족이 아니면 호출 자리 `InternalError`(subject 연산 이름 — 번역기 결함) |
 | 9 | 낮음(문서) | 지원하지 않는 HLSL 내장 함수 목록 없음 | 스펙에 `log10`·`sinh`·`cosh`·`tanh`·`fma` 등 목록과 후속 후보 |
+
+## 24.18 PU4d4b2 구현 리뷰
+
+같은 리뷰어가 Plume 코드 난수·해시 내장 함수(`CodeCallRandom`·`CodeCallHash`, 인자 수 범위 줄 고르기)와 시험을 6.12.9절 PU4d4b2·UE `NiagaraEmitterInstanceShader.usf`(`rand3`·`rand4`·`rand`·`rand_float`·`rand_int`·`hash_single`·`hash`·`hash_float`)·그래프 `OpSeededRandom`·`OpHash`와 대조했다. seed 난수·해시 bit, int x 범위, seed 없는 판 `random`·`randomi`, float 첫 인자 `hash_float`, 호출 번호 c 공유·번역마다 다시 셈, `random` 합치기 제외는 맞았다.
+
+| # | 심각도 | 지적 | 조치 |
+|---|---|---|---|
+| 1 | 중간(시험) | 한 식 안 형제 인자·이항 피연산자 차례 시험이 없어 차례가 바뀌어도 통과 | golden `rand(1.0, …) - rand(2.0, …)`, `hash(rand(5, …), rand(7, …))`, seed 자리 호출 `rand(1.0, rand(5, …), 2, 3)` |
+| 2 | 낮음(문서) | 왼쪽부터 차례의 근거를 DXC로 듦(언어 보장 없음) | 근거를 UE CPU VM hlslcc `process_parameters`(앞에서부터)로, GPU 경로 DXC 차례는 PU9에서 확인 |
+| 3 | 낮음(문서) | `if` 두 쪽 셈 차이를 "UE GPU만"으로 적음 — UE CPU VM도 분기를 select로 펴서 지난 쪽만 셀 수 있음 | UE CPU 경로(`ir_vm_flatten_branches_to_selects_visitor.cpp`) 가능성을 적고 PU4d4d 설계에서 확인 |
+| 4 | 낮음 | bool 인자 거부가 HLSL 암시 변환·PUD76(수치 함수는 bool을 int로)과 어긋남 | `rand(bool)`만 거부(int·float 판 모호), `rand_float`은 float으로, `rand_int`·seed·해시는 int로 받음, 양성·음성 시험 |
+| 5 | 낮음(문서) | "그래프 핀도 int만"이 연산 표(`numericsCanBeFloats`)와 다름 — 거부는 낮추기 | "그래프 낮추기도 int만", 표·낮추기 어긋남과 `Hash Float` 첫 입력 float은 PUO11 |
+| 6 | 낮음(문서) | 해시 인자 수 상한 8의 근거 없음 | 8은 코드 호출 상한, 9개 이상은 중첩으로 같은 값(시험 있음) |
+| 7 | 낮음(시험) | 그래프 대조·카운터·seed 없는 판·오류 조합 부족 | `rand_float(float4, …)`·음수 x `rand_int`·`hash`·`hash_float` 4입력 그래프 대조, seed 판 int3 x = float3 x, 코드 노드가 그래프보다 먼저 c = 1·한 코드 노드 두 번 써도 한 번 셈(`CodeRandomCounterOrder` — 스펙에 노드 출력은 한 번 낮춤), `rand(int3)` 범위, 같은 원문 `rand(1.0)` 둘 다른 값, 오류 `rand(true, …)`·`rand_int(1.5, …)`·`rand_float(m)`·`hash_float(float2, 3)` |
+
+## 24.19 PU4d4c1 구현 리뷰
+
+같은 리뷰어가 Plume 코드 노드 맵 읽기(`CodeIsMapPath`·`CodeMapRead`·`CodeMapKnownType`, 모은 읽기 타입, 모으기 재실행)와 시험을 6.12.9절 PU4d4c1·UE `HandleCustomHlslNode`(`NiagaraHlslTranslator.cpp` — 맵 핀이 있을 때만 점 낱말을 풂, `ResolveAliases`, 이력 밖 이름 "hasn't been encountered yet", `SearchArrayForPartialNameMatch`)와 대조했다. 맵 경로 판정, 별칭, 즉시 상수 후보 조건, static 읽기 길, 모르는 이름 메시지, 재실행이 필요한 까닭(오류 값 쓰기는 커밋하지 않는다)은 맞았다.
+
+| # | 심각도 | 지적 | 조치 |
+|---|---|---|---|
+| 1 | 중간 | 타입 근원 "이미 만든 uniform"이 낮추는 차례에 좌우됨(Input 노드 `User.*`를 코드가 먼저 읽으면 모르는 이름), 재실행도 MapGet 표만 넘김 | 모은 표에 Plume.Input 이름도 담고 uniform 근원은 뺌, Input 노드와 코드의 차례를 뒤집은 두 판 시험 |
+| 2 | 중간 | 코드의 즉시 상수·static·떨어진 값 읽기에 기본값이 없어 코드가 먼저 낮춰지면 uniform 기본값·굽기 값·static 값이 0 | 모은 표에 저장 기본값 byte·static 기본값을 담고(`FrontGatheredTable`) 코드 읽기가 그것을 넘김, 차례 × 편집기·굽기, 저장 기본값 `Local.*`, static 값·기본값 시험. 핀 연결 기본값은 담지 못해 PUO12 |
+| 3 | 중간 | 재실행이 한 번뿐이고 요청 속성만으로 layout을 만들어, 다른 사슬 MapSet만 쓴 속성을 코드가 읽으면 코드 출력 속성 쓰기가 메시지 없이 버려질 수 있음 | 모으기를 요청 속성 + 모은 쓰기 layout으로 되풀이(아는 이름 수가 늘 때만), 마지막 번역의 layout 밖 속성 쓰기는 `InternalError`, 요청 속성 없이 차례를 뒤집은 두 판 시험 |
+| 4 | 낮음 | 모은 표가 MapGet 읽기만 담음 — UE는 다른 사슬 쓰기 이력도 찾음 | MapSet 쓰기도 모은 표에 담음, 다른 사슬 `Local.*` 쓰기 이름 읽기 시험 |
+| 5 | 낮음 | 끝 마디 하나만 swizzle — UE는 가장 긴 접두 이름 뒤 꼬리를 HLSL에 둠(`Particles.Color.rgb.x`) | 끝에서 swizzle 꼴 마디를 떼며 가장 긴 알려진 앞부분(두 마디 이상)을 찾고 뗀 마디를 안쪽부터 차례로 swizzle, struct 멤버는 Plume 코드 타입에 없어 swizzle만(스펙 근거 정정), `.zy.x`·`M.`·`.xy.yx`·멈춤 음성 시험 |
+| 6 | 낮음 | 읽기 규칙 메시지(`AttributeNotWritten`·`TypeMismatch`·`StaticNotResolved`·`InvalidPinValue`)에 코드 위치 없음 | 별칭·읽기 규칙이 남긴 그 노드의 위치 없는 메시지에 경로 첫 낱말 자리(`CodeMapPlaceMessages`), `AttributeNotWritten` 자리 시험 |
+| 7 | 낮음 | `rapidIterationValues` 근원이 모드에 좌우(편집기 모드는 빈 목록일 수 있음) | 근원에서 뺌(두 모드 같은 근원 — UE도 이력 밖 이름은 받지 않음), 스펙에 근거 |
+| 8 | 낮음(문서) | 스펙 근원 순서(속성, 수식)가 코드(수식 먼저)와 다르고 재실행 근거가 c2 쓰기만 말함, `DataInstance.Alive` 근원 없음 | 순서·근거 정정(코드 출력을 받은 그래프 MapSet 쓰기), `DataInstance.Alive`(bool)를 근원에 더함, `Engine.ExecIndex`는 엔진 상수 표, 두 이름 읽기 시험 |
+| 9 | 낮음 | 오타 같은 진짜 모르는 이름에도 재실행, `again` 번역기를 늘 만듦 | 모르는 이름(별칭 뒤)을 모아 그중 하나가 모은 표나 쓴 속성에 생길 때만 다시 함, 번역기는 반복 안에서 만듦 |
+| 10 | 낮음(시험) | 시험 빠짐(호출 틀 별칭, 즉시 상수 두 모드, static, `UnsupportedType`, Initial, 생성 단계 기본값, 맵 이름 쓰기, 차례 회귀 등) | 위 시험에 더해 `UnsupportedType`(id 모은 이름), 생성 단계 `Particles.Age`·`Particles.Initial.Age`가 MapGet과 같은 값, 맵 이름 쓰기는 아직 `CodeUnknownName`. 호출 틀 안 `Module.` 별칭 읽기는 별칭 함수(`AliasName`)가 MapGet과 같아 PU4d4c2 호출 틀 시험에 함께 둠, 맵 입력 오류 무메시지는 오류 맵을 만드는 노드가 PU4e 합성이라 그때 |

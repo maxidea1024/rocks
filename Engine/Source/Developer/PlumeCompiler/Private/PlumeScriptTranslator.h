@@ -11,6 +11,7 @@
 #include "PlumeFrontAttribute.h"
 #include "PlumeFrontModifier.h"
 #include "PlumeFrontCodeContext.h"
+#include "PlumeFrontGatheredTable.h"
 #include "PlumeFrontCodeFunction.h"
 #include "PlumeFrontCodeTarget.h"
 #include "PlumeFrontCodeType.h"
@@ -80,6 +81,20 @@ public:
 
     Span<const Name> Read() const noexcept {
         return read_.View();
+    }
+
+    // 그래프가 다룬 맵 이름·타입·저장 기본값이다(6.12.9절 PU4d4c1 — 모은 표). 다음 번역에 넘긴다.
+    const FrontGatheredTable& Gathered() const noexcept {
+        return gathered_;
+    }
+
+    // 앞선 번역의 모은 표를 받는다(Translate 전). 할당 실패면 false다.
+    bool SetGathered(const FrontGatheredTable& gathered) noexcept;
+
+    // 모으기 번역에서 코드 노드가 타입을 모른 맵 이름(별칭을 푼 이름)이다. 그중 하나가 모은 표나
+    // 쓴 속성에 생기면 모으기를 다시 한다(6.12.9절 PU4d4c1).
+    Span<const Name> CodeUnknownNames() const noexcept {
+        return codeUnknownNames_.View();
     }
 
     bool HasErrors() const noexcept;
@@ -364,6 +379,27 @@ private:
     FrontCodeValue CodeCombine(FrontCodeContext& context, uint32 node,
                                Span<const FrontCodeValue> children) noexcept;
     FrontCodeValue CodeName(FrontCodeContext& context, const PlumeCodeNode& node) noexcept;
+    // 맵 이름 읽기(PlumeScriptTranslatorCodeMap.cpp — 6.12.9절 PU4d4c1). index가 맵 경로(뿌리가
+    // 지역·값 핀이 아닌 멤버 사슬, 맵 핀이 있는 노드)인가.
+    bool CodeIsMapPath(const FrontCodeContext& context, uint32 index) const noexcept;
+    // 맵 경로 값이다(가장 긴 알려진 앞부분 이름과 남은 마디의 차례 swizzle).
+    FrontCodeValue CodeMapRead(FrontCodeContext& context, uint32 index) noexcept;
+    // 경로 이름 text의 타입을 알면 읽어 out에 두고 true(읽기 결함은 오류 값), 모르면 false다.
+    bool CodeMapReadPath(FrontCodeContext& context, const PlumeCodeNode& at, StringView text,
+                         FrontCodeValue& out) noexcept;
+    // CodeMapReadPath 본체다(별칭을 푼 뒤).
+    uint32 CodeMapReadValue(FrontCodeContext& context, Name name, Name original, PlumeTypeId type,
+                            bool isStatic) noexcept;
+    // 맵 이름의 타입 근원(사슬 쓰기·수식·속성·모은 표·남김 mask·엔진 상수 순)이다. 모르면 무효
+    // 타입, 근원 값이 오류면 erroneous가 참이다.
+    PlumeTypeId CodeMapKnownType(FrontCodeContext& context, Name name, StringView text,
+                                 bool& isStatic, bool& erroneous) noexcept;
+    // first부터 새로 남은 이 노드의 위치 없는 메시지에 at의 시작 자리를 붙인다(읽기 규칙 메시지).
+    void CodeMapPlaceMessages(const FrontCodeContext& context, usize first,
+                              const PlumeCodeNode& at) noexcept;
+    // 맵 이름을 모은 표에 더한다(같은 이름은 처음 것 — defaultBytes는 저장 기본값).
+    bool NoteGathered(Name name, PlumePinTypeRef type, Span<const uint8> defaultBytes,
+                      int32 staticFallback) noexcept;
     FrontCodeValue CodeSwizzle(FrontCodeContext& context, const PlumeCodeNode& at,
                                const FrontCodeValue& value) noexcept;
     // swizzle 글자를 성분 번호로 바꾼다(width 안). 결함이면 메시지를 남기고 0개다.
@@ -378,7 +414,8 @@ private:
     FrontCodeValue CodeConstruct(FrontCodeContext& context, const PlumeCodeNode& at,
                                  Span<const FrontCodeValue> arguments) noexcept;
 
-    // Plume 코드 내장 함수(PlumeScriptTranslatorCodeCalls.cpp — 6.12.9절 내장 함수 표, PU4d4b1).
+    // Plume 코드 내장 함수(PlumeScriptTranslatorCodeCalls.cpp — 6.12.9절 내장 함수 표, PU4d4b1·
+    // PU4d4b2).
     // 표에 없으면 CodeUnknownFunction, 인자가 맞지 않으면 CodeArgumentMismatch(오류 값)다.
     FrontCodeValue CodeCall(FrontCodeContext& context, const PlumeCodeNode& at,
                             Span<const FrontCodeValue> arguments) noexcept;
@@ -390,6 +427,16 @@ private:
                                FrontCodeType shape, PlumeIrType base) noexcept;
     FrontCodeValue CodeCallMul(FrontCodeContext& context, const PlumeCodeNode& at,
                                Span<const FrontCodeValue> arguments) noexcept;
+    // 난수 rand·rand_float·rand_int(seed 없는 판은 성분마다, seed 판은 그래프 SeededRand
+    // 낮추기 — 호출 번호 c가 는다)다.
+    FrontCodeValue CodeCallRandom(FrontCodeContext& context, const PlumeCodeNode& at,
+                                  FrontCodeFunction kind, StringView opName,
+                                  Span<const FrontCodeValue> arguments,
+                                  FrontCodeType shape) noexcept;
+    // 해시 hash·hash_float(인자 2–8개를 왼쪽부터 접는 그래프 Hash 낮추기)다.
+    FrontCodeValue CodeCallHash(FrontCodeContext& context, const PlumeCodeNode& at,
+                                FrontCodeFunction kind, StringView opName,
+                                Span<const FrontCodeValue> arguments) noexcept;
     // 4×4 행렬의 전치다(성분 재배치 — 성분 형 그대로).
     FrontCodeValue CodeTranspose(const FrontCodeValue& matrix) noexcept;
     // 연산 표 줄 opName을 성분마다 스칼라 값(성분 형 base, 결과 result)으로 부른다.
@@ -444,6 +491,9 @@ private:
     const PlumeScriptCompileRequest& request_;
     Allocator& allocator_;
     bool collect_ = false;
+    // 모은 표·모으기 번역에서 코드가 모른 맵 이름(PU4d4c1).
+    FrontGatheredTable gathered_;
+    Array<Name> codeUnknownNames_;
     bool spawn_ = false;
     PlumeIrBuilder builder_;
     Array<PlumeCompileMessage> messages_;

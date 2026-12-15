@@ -37,6 +37,8 @@ Element::~Element() noexcept {
     UnbindVisibility();
     for (usize i = 0; i < children_.Size(); ++i) {
         children_[i]->parent_ = nullptr;
+        // 밖에서 쥔 팝업 층(툴팁 루트 등)이 다음 호스트에 표시를 남기지 않게 끈다(48.3절).
+        children_[i]->SetHostedPopupLayer(false);
     }
 
     if (!children_.IsEmpty()) {
@@ -167,6 +169,9 @@ bool Element::RemoveChild(Element& child) noexcept {
 
             auto detached = Move(children_[i]);
             child.parent_ = nullptr;
+            // 팝업 층 표시는 붙어 있는 동안만이다(48.3절). 떼인 뒤 끄므로 지연 수는 자기 것만
+            // 바뀐다.
+            child.SetHostedPopupLayer(false);
             AdvanceFlowDirectionRevision();
             (void)children_.TryRemoveAt(i);
             InvalidateLayout();
@@ -547,28 +552,51 @@ Result<void> Element::OnPaintOverlay(PaintList&, int32) const noexcept {
 
 Result<void> Element::Paint(PaintList& list, int32 layer) const noexcept {
     // 이 그리기 전에 들어온 지연 항목은 바깥 진입이 푼다(UE BeginDeferredGroup).
-    const usize first = list.deferred_.Size();
+    const usize firstContent = list.deferred_.Size();
+    const usize firstPopup = list.deferredPopups_.Size();
     const InheritedPaint base{list.opacity_, list.foreground_, list.disabled_, false};
     int32 highest = layer;
     auto painted = PaintSubtree(list, layer, highest, nullptr, false);
     if (!painted) {
+        // 다음 그리기에 이 그리기의 항목이 남지 않게 되돌린다(48.3절).
+        (void)list.deferred_.TryResize(firstContent);
+        (void)list.deferredPopups_.TryResize(firstPopup);
         return painted;
     }
 
-    return PaintDeferredQueue(list, first, highest, nullptr, base);
+    return PaintDeferredQueue(list, firstContent, firstPopup, highest, nullptr, base);
 }
 
 bool Element::IsPaintDeferred() const noexcept {
-    return paintDeferred_;
+    return GetPaintDeferral() != PaintDeferral::None;
 }
 
-void Element::SetPaintDeferred(bool deferred) noexcept {
-    if (paintDeferred_ == deferred) {
+PaintDeferral Element::GetPaintDeferral() const noexcept {
+    return hostedPopup_ ? PaintDeferral::Popup : paintDeferral_;
+}
+
+void Element::SetPaintDeferral(PaintDeferral deferral) noexcept {
+    const PaintDeferral before = GetPaintDeferral();
+    paintDeferral_ = deferral;
+    NotePaintDeferralChanged(before);
+}
+
+void Element::SetHostedPopupLayer(bool hosted) noexcept {
+    const PaintDeferral before = GetPaintDeferral();
+    hostedPopup_ = hosted;
+    NotePaintDeferralChanged(before);
+}
+
+void Element::NotePaintDeferralChanged(PaintDeferral before) noexcept {
+    const PaintDeferral after = GetPaintDeferral();
+    if (before == after) {
         return;
     }
 
-    paintDeferred_ = deferred;
-    AdjustDeferredCount(deferred);
+    if ((before == PaintDeferral::None) != (after == PaintDeferral::None)) {
+        AdjustDeferredCount(after != PaintDeferral::None);
+    }
+
     InvalidatePaintPlan();
     NoteInputPathChanged();
 }
@@ -584,15 +612,15 @@ void Element::AdjustDeferredCount(bool added) noexcept {
 }
 
 Result<void> Element::QueueDeferredDescendants(PaintList& list) const noexcept {
-    for (const auto& child : HitTestChildren()) {
+    for (const auto& child : DeferredPaintChildren()) {
         const Visibility visibility = child->visibility_;
         if (child->subtreeDeferred_ == 0 || visibility == Visibility::Hidden ||
             visibility == Visibility::Collapsed) {
             continue;
         }
 
-        auto queued = child->paintDeferred_ ? list.QueueDeferredPaint(*child)
-                                            : child->QueueDeferredDescendants(list);
+        auto queued = child->IsPaintDeferred() ? list.QueueDeferredPaint(*child)
+                                               : child->QueueDeferredDescendants(list);
         if (!queued) {
             return queued;
         }
@@ -627,54 +655,75 @@ Element::InheritedPaintFrom(const Element& root, const InheritedPaint& base,
     return Result<InheritedPaint>::Success(state);
 }
 
-Result<void> Element::PaintDeferredQueue(PaintList& list, usize first, int32& highest,
-                                         CacheRoot* cache,
+Result<void> Element::PaintDeferredQueue(PaintList& list, usize firstContent, usize firstPopup,
+                                         int32& highest, CacheRoot* cache,
                                          const InheritedPaint& base) const noexcept {
-    // 크기를 매 회 다시 읽는다 — 풀다가 들어온 지연이 끝에 붙어 이어 풀린다(UE PaintDeferred).
-    for (usize i = first; i < list.deferred_.Size(); ++i) {
-        const Element& element = *list.deferred_[i];
-        // 진입 요소 자신이 지연 요소면 위에서 받은 상태 그대로다.
-        auto inherited = &element == this ? Result<InheritedPaint>::Success(base)
-                                          : element.InheritedPaintFrom(*this, base, list.Theme());
-        if (!inherited) {
-            Log::Error(LogElementPaint,
-                       "Deferred paint of a {Type} element is not inside the painted tree",
-                       element.GetType().name);
-            return Result<void>::Failure(inherited.Error());
+    // 두 단계다(48.3절): 내용 항목을 먼저 다 풀고, 비었을 때만 다음 팝업 층 하나를 푼다. 크기를
+    // 매 회 다시 읽는다 — 풀다가 들어온 지연이 끝에 붙어 이어 풀린다(UE PaintDeferred).
+    usize content = firstContent;
+    usize popup = firstPopup;
+    Result<void> result = Result<void>::Success();
+    while (result) {
+        const Element* element = nullptr;
+        if (content < list.deferred_.Size()) {
+            element = list.deferred_[content++];
+        } else if (popup < list.deferredPopups_.Size()) {
+            element = list.deferredPopups_[popup++];
+        } else {
+            break;
         }
 
-        if (highest == NumericLimits<int32>::Max()) {
-            return Result<void>::Failure(ErrorCode::Overflow);
-        }
-
-        const InheritedPaint& state = inherited.Value();
-        const float opacity = list.opacity_;
-        const LinearColor foreground = list.foreground_;
-        const bool disabled = list.disabled_;
-        list.opacity_ = state.opacity;
-        list.foreground_ = state.foreground;
-        list.disabled_ = state.disabled;
-        list.resolvingDeferred_ = &element;
-        const usize entry = cache ? cache->next_.Size() : 0;
-        int32 painted = highest + 1;
-        auto result = element.PaintSubtree(list, highest + 1, painted, cache, state.everyFrame);
-        list.resolvingDeferred_ = nullptr;
-        list.opacity_ = opacity;
-        list.foreground_ = foreground;
-        list.disabled_ = disabled;
-        if (!result) {
-            return result;
-        }
-
-        // 지연 뿌리 항목은 부모 본문이 없다 — CacheRoot가 상속 상태를 조상 사슬로 다시 구한다.
-        if (cache && cache->next_.Size() > entry) {
-            cache->MarkDeferredRoot(entry);
-        }
-
-        highest = highest > painted ? highest : painted;
+        result = PaintDeferredEntry(list, *element, highest, cache, base);
     }
 
-    (void)list.deferred_.TryResize(first);
+    // 성공·실패 모두 진입 길이로 되돌린다 — 다음 그리기에 옛 항목이 남지 않는다.
+    (void)list.deferred_.TryResize(firstContent);
+    (void)list.deferredPopups_.TryResize(firstPopup);
+    return result;
+}
+
+Result<void> Element::PaintDeferredEntry(PaintList& list, const Element& element, int32& highest,
+                                         CacheRoot* cache,
+                                         const InheritedPaint& base) const noexcept {
+    // 진입 요소 자신이 지연 요소면 위에서 받은 상태 그대로다.
+    auto inherited = &element == this ? Result<InheritedPaint>::Success(base)
+                                      : element.InheritedPaintFrom(*this, base, list.Theme());
+    if (!inherited) {
+        Log::Error(LogElementPaint,
+                   "Deferred paint of a {Type} element is not inside the painted tree",
+                   element.GetType().name);
+        return Result<void>::Failure(inherited.Error());
+    }
+
+    if (highest == NumericLimits<int32>::Max()) {
+        return Result<void>::Failure(ErrorCode::Overflow);
+    }
+
+    const InheritedPaint& state = inherited.Value();
+    const float opacity = list.opacity_;
+    const LinearColor foreground = list.foreground_;
+    const bool disabled = list.disabled_;
+    list.opacity_ = state.opacity;
+    list.foreground_ = state.foreground;
+    list.disabled_ = state.disabled;
+    list.resolvingDeferred_ = &element;
+    const usize entry = cache ? cache->next_.Size() : 0;
+    int32 painted = highest + 1;
+    auto result = element.PaintSubtree(list, highest + 1, painted, cache, state.everyFrame);
+    list.resolvingDeferred_ = nullptr;
+    list.opacity_ = opacity;
+    list.foreground_ = foreground;
+    list.disabled_ = disabled;
+    if (!result) {
+        return result;
+    }
+
+    // 지연 뿌리 항목은 부모 본문이 없다 — CacheRoot가 상속 상태를 조상 사슬로 다시 구한다.
+    if (cache && cache->next_.Size() > entry) {
+        cache->MarkDeferredRoot(entry);
+    }
+
+    highest = highest > painted ? highest : painted;
     return Result<void>::Success();
 }
 
@@ -694,7 +743,7 @@ Result<void> Element::PaintSubtree(PaintList& list, int32 layer, int32& highest,
     }
 
     // 지연 요소는 자리에서 넣기만 하고, 창 그리기 진입이 풀 때 그린다(48.3절).
-    if (paintDeferred_) {
+    if (IsPaintDeferred()) {
         if (list.resolvingDeferred_ != this) {
             return list.QueueDeferredPaint(*this);
         }
@@ -775,6 +824,10 @@ Result<void> Element::PaintSubtree(PaintList& list, int32 layer, int32& highest,
 
 Span<const SharedPtr<Element>> Element::PaintChildren() const noexcept {
     return ActiveChildren();
+}
+
+Span<const SharedPtr<Element>> Element::DeferredPaintChildren() const noexcept {
+    return PaintChildren();
 }
 
 Span<const SharedPtr<Element>> Element::HitTestChildren() const noexcept {
@@ -1340,13 +1393,87 @@ Element* Element::HitTest(Vec2 position, bool ignoreEnabled) noexcept {
     return highest == this ? nullptr : highest->parent_;
 }
 
+Result<void> Element::PushDeferredHit(Element& element, Array<Element*>& content,
+                                      Array<Element*>& popups) noexcept {
+    return element.GetPaintDeferral() == PaintDeferral::Popup ? popups.TryPushBack(&element)
+                                                              : content.TryPushBack(&element);
+}
+
+Result<void> Element::CollectDeferredHits(Array<Element*>& content,
+                                          Array<Element*>& popups) const noexcept {
+    for (const auto& child : HitTestChildren()) {
+        const Visibility visibility = child->visibility_;
+        if (child->subtreeDeferred_ == 0 || visibility == Visibility::Hidden ||
+            visibility == Visibility::Collapsed || visibility == Visibility::HitTestInvisible) {
+            continue;
+        }
+
+        auto collected = child->IsPaintDeferred() ? PushDeferredHit(*child, content, popups)
+                                                  : child->CollectDeferredHits(content, popups);
+        if (!collected) {
+            return collected;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Element* Element::HitTestVisible(Vec2 position) noexcept {
+    // 지연 요소는 창 내용 위에 그린 순서대로 그려진다(48.3절). 그리기와 같은 두 단계 대기열(내용
+    // 항목을 먼저 다, 비면 다음 팝업 층 하나 — 그 안에서 만난 것은 단계별 끝에)로 그린 순서를
+    // 만들어 뒤에서부터(위부터) 시험한 뒤 보통 재귀를 한다. 보통 재귀는 지연 요소를 제자리에서
+    // 건너뛴다.
+    if (subtreeDeferred_ != 0) {
+        Allocator& allocator = children_.GetAllocator();
+        Array<Element*> content(allocator);
+        Array<Element*> popups(allocator);
+        Array<Element*> queue(allocator);
+        auto collected = IsPaintDeferred() ? PushDeferredHit(*this, content, popups)
+                                           : CollectDeferredHits(content, popups);
+        usize nextContent = 0;
+        usize nextPopup = 0;
+        while (collected) {
+            Element* next = nullptr;
+            if (nextContent < content.Size()) {
+                next = content[nextContent++];
+            } else if (nextPopup < popups.Size()) {
+                next = popups[nextPopup++];
+            } else {
+                break;
+            }
+
+            collected = queue.TryPushBack(next);
+            if (collected) {
+                collected = next->CollectDeferredHits(content, popups);
+            }
+        }
+
+        if (!collected) {
+            Log::Error(LogElementPaint,
+                       "Deferred elements are not hit tested; the hit queue failed: {Error}",
+                       ErrorCodeName(collected.Error()));
+        } else {
+            for (usize i = queue.Size(); i > 0; --i) {
+                HitClip clip;
+                clip.deferredRoot = queue[i - 1];
+                if (Element* hit = queue[i - 1]->HitTestWithin(position, clip)) {
+                    return hit;
+                }
+            }
+        }
+    }
+
     return HitTestWithin(position, HitClip{});
 }
 
 Element* Element::HitTestWithin(Vec2 position, const HitClip& clip) noexcept {
     if (visibility_ == Visibility::Hidden || visibility_ == Visibility::Collapsed ||
         visibility_ == Visibility::HitTestInvisible) {
+        return nullptr;
+    }
+
+    // 지연 요소는 제자리가 아니라 대기열에서 시험한다(HitTestVisible — 48.3절).
+    if (IsPaintDeferred() && clip.deferredRoot != this) {
         return nullptr;
     }
 

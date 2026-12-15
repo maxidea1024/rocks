@@ -28,11 +28,16 @@ struct LevelRecodePlacements {
     // 그 오류로 실패한다(진단은 cook이 둔다).
     Result<void> (*cook)(Array<InstancedStruct<>>& placements, void* user) noexcept = nullptr;
     void* user = nullptr;
-    // 주면 고친 배치 원소 payload 안 Soft 값을 이 표의 배치 Soft 값 hook으로 softValues 끝에 모은다
+    // 배치 값 hook 표다(Soft 값·Entity 값 hook을 같이 찾는다). 주면 고친 배치 원소 payload 안 Soft
+    // 값을 이 표의 배치 Soft 값 hook으로 softValues 끝에 모은다
     // (Docs/Design/Prefab/28-Pf7gOverrideMigration.ko.md 16.36.3절 N3 — 표에 hook이 없는 원소
     // 타입은 Warning).
-    const AssetTypeHookTable* softHooks = nullptr;
+    const AssetTypeHookTable* hooks = nullptr;
     Array<SoftObjectRef<>>* softValues = nullptr;
+    // 주면 고친 배치 원소 payload 안 Entity 값(LevelPlacementEntityValue::value)을 hooks 표의
+    // 배치 Entity 값 hook으로 entityValues 끝에 모은다(순서·중복 자유 — 쿠킹이 남길 entityLevels
+    // 행을 고른다, Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 PA1f3c4).
+    Array<Guid>* entityValues = nullptr;
 };
 
 // editorBytes(편집 구성 graph v2 본문, tables는 그 타입 표)를 registry의 타입·이름 pool로 정책 없는
@@ -40,13 +45,14 @@ struct LevelRecodePlacements {
 // 구성으로 다시 인코딩해 out에 둔다. 임시 Registry는 이 호출 안에서 context로 만들고
 // 닫는다(용도마다 다른 값 — 쿠커와 Tryout의 문맥을 나눈다). use는 로그에 쓰는 용도
 // 이름이다("cooking", "tryout"). placements를 주면 Strip 뒤 배치 기록을 꺼내 placements->cook으로
-// 고치고 다시 넣은 뒤 인코딩하고, 고친 원소의 payload 안 Soft 값을 모은다(쿠킹 — 16.37.3절 B2).
+// 고치고 다시 넣은 뒤 인코딩하고, 고친 원소의 payload 안 Soft 값·Entity 값을 모은다(쿠킹 —
+// 16.37.3절 B2, 16.39.2절 PA1f3c4).
 // 소유 스레드(registry 소유) 전용이다.
 //
 // 오류: 본문 해석·검증 오류(report.code에 진단 — CorruptPackage 등, 모르는 타입 NotFound),
 // 쿠킹 검증 위반 InvalidArgument(위반마다 Error 로그, report.violations), Strip·인코딩 오류,
-// 배치 기록 꺼내기·고치기(cook)·Soft 값 모으기 오류(Error 로그), 임시 Registry 닫기 오류, 할당
-// 실패.
+// 배치 기록 꺼내기·고치기(cook)·Soft 값·Entity 값 모으기 오류(Error 로그), 임시 Registry 닫기
+// 오류, 할당 실패.
 Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registry, AssetId asset,
                                    Span<const uint8> editorBytes, const WorldBodyTables& tables,
                                    ContextId context, StringView use, LevelBodyEncodeResult& out,
