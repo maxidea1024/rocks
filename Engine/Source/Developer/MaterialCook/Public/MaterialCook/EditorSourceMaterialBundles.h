@@ -12,9 +12,11 @@
 #include <ShaderCore/ShaderFormatFacts.h>
 
 // 에디터 패키지 원천의 머티리얼 셰이더 묶음 구독자다(Docs/Design/MaterialSystem 11.6절 SP-AS6
-// "MDS-2 구현 세부"). 원천이 패키지를 준비하면 처음 보는 (AssetId, cookKey)의 머티리얼 묶음을
-// 쿠킹과 같은 규칙(CollectMaterialShaderBundles)으로 읽어 후보로 두고, 어느 AssetManager(로더)가
-// 그 항목을 받아 쥐는 동안 그 묶음을 개발 묶음 표(DevelopmentMaterialBundles)에 올린다. 개발
+// "MDS-2 구현 세부", 개정 133). 원천이 패키지를 준비하면 처음 보는 (AssetId, cookKey)의 머티리얼
+// 묶음을 쿠킹과 같은 규칙(CollectMaterialShaderBundles)으로 읽어 후보로 두고, 어느 AssetManager
+// (로더)가 그 항목을 받아 쥐는 동안 그 묶음을 개발 묶음 표(DevelopmentMaterialBundles)에 올린다.
+// 보유 수는 후보와 따로 센다(후보 없이 넘겨진 항목도 — 뒤에 후보가 생기면 그때 올린다). 후보는
+// 저장으로 대체된 판(그 asset의 최신 판이 아님)이고 아무도 쥐지 않을 때만 지운다. 개발
 // 셰이더 공급자가 그 표로 Project 셰이더 라이브러리를 다시 만든다(UE 에디터가 로드한 머티리얼의
 // 셰이더 맵을 비동기 컴파일하는 것에 대응).
 //
@@ -31,9 +33,10 @@
 //   source.RemoveListener(token.Value());                 // 원천을 파괴하기 전
 //   bundles.Value().Reset();
 //
-// 오류 처리: listener 함수(OnPrepared·OnEntriesChanged)는 값을 돌려주지 않으므로 실패를 영어 Log
-// Error로 남기고 Stats().failures를 센다. 같은 일을 하는 Prepared·EntriesChanged는 Result를
-// 돌려준다(시험·진단).
+// 오류 처리: 조용히 빼지 않는다. 묶음 읽기 실패(한꺼번에 실패하면 항목마다 다시 읽는다), 닫기
+// 실패, 올리기 실패(밀림 — 다음 호출이 다시 올린다), 후보 없이 넘겨진 머티리얼은 영어 Log Error와
+// Stats().failures다. Prepared·EntriesChanged가 돌려주는 실패는 처음 단계의 할당 실패·잘못된
+// 인자뿐이고, listener 함수가 그것을 Error로 남긴다.
 //
 // 스레드: 원천 스레드(Game)에서만 부른다(Stats 포함). 올린 snapshot은 바꾸지 않으므로 공급자 스레드가
 // 함께 읽는다.
@@ -41,6 +44,7 @@
 // 수명: desc가 가리키는 것은 모두 이 객체보다 오래 산다. 묶음 객체·snapshot은 MaterialCook 모듈의
 // 프로세스 수명 allocator에서 잡으므로 이 객체가 먼저 파괴돼도 공급자가 쥔 snapshot은 유효하다.
 // 파괴는 표를 비우지 않는다(모든 client를 먼저 파괴하므로 마지막 snapshot은 이미 비어 있다).
+// 올리기가 밀려 있으면 파괴가 한 번 더 올린다(실패는 Error 로그).
 namespace rocks {
 
 struct EditorSourceMaterialBundlesDesc {
@@ -59,7 +63,8 @@ struct EditorSourceMaterialBundlesDesc {
 
 // 지금 상태와 누계다(시험·진단).
 struct EditorSourceMaterialBundlesStats {
-    // 후보 수(처음 본 (AssetId, cookKey) — 묶음이 없는 것 포함)와 그중 어느 client가 쥔 수다.
+    // 후보 수(처음 본 머티리얼 (AssetId, cookKey) — 묶음이 없는 것 포함)와 어느 client가 쥔
+    // 머티리얼 항목 수(후보가 없는 것 포함)다.
     usize candidates = 0;
     usize held = 0;
     // CollectMaterialShaderBundles 호출 수와 거기 넘긴 항목 누계다.
@@ -82,15 +87,16 @@ public:
     EditorSourceMaterialBundles(const EditorSourceMaterialBundles&) = delete;
     EditorSourceMaterialBundles& operator=(const EditorSourceMaterialBundles&) = delete;
 
-    // 준비 하나가 끝났다: request.packages 중 처음 보는 (AssetId, cookKey)만 Collect해 후보로 둔다
-    // (이미 본 항목은 조회 한 번). editorPackages가 있으면 Collect가 연 패키지를 닫는다. snapshot은
-    // 바꾸지 않는다(밀린 올리기만 다시 한다). 오류: request.allocator null InvalidArgument, Collect
-    // 오류(그대로 — 후보를 넣지 않아 다음 준비가 다시 읽는다), 닫기 실패, 할당 실패.
+    // 준비 하나가 끝났다: request.packages의 머티리얼 항목으로 최신 판을 고치고, 처음 보는
+    // (AssetId, cookKey)만 Collect해 후보로 둔다(이미 본 항목은 조회 한 번). editorPackages가
+    // 있으면 Collect가 연 패키지를 닫는다. 대체된 후보를 지우고, 새 후보가 이미 보유 중이거나
+    // 올리기가 밀려 있으면 올린다. 오류: request.allocator null InvalidArgument, 할당 실패(그
+    // 항목들은 후보가 되지 않아 다음 준비가 다시 읽는다).
     Result<void> Prepared(const CookArtifactRequest& request) noexcept;
 
-    // client 하나의 항목이 바뀌었다(removed는 놓은 항목, added는 새로 쥔 항목). 후보의 보유 수를
-    // 고치고, 보유 묶음이 바뀌었으면 snapshot을 올린다. 보유 수가 0이 된 후보는 지운다. 후보가
-    // 없는 항목은 건너뛴다. 오류: 올리기 할당 실패(보유 수는 고친 채 — 다음 호출이 다시 올린다).
+    // client 하나의 항목이 바뀌었다(removed는 놓은 항목, added는 새로 쥔 항목). 머티리얼 항목의
+    // 보유 수를 고치고, 보유 묶음이 바뀌었거나 올리기가 밀려 있으면 snapshot을 올린다. 보유 수가
+    // 0이 된 대체 후보는 지운다. 오류: 보유 수 할당 실패.
     Result<void> EntriesChanged(Span<const CookedManifestEntry* const> removed,
                                 Span<const CookedManifestEntry* const> added) noexcept;
 

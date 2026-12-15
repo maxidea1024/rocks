@@ -167,31 +167,39 @@
 - **스레드·메모리.**
   - 원천 스레드(Game)에서만 부른다(`Stats` 포함). 올린 snapshot은 불변이라 공급자 스레드가 함께 읽는다.
   - allocator는 MaterialCook 모듈이 소유한 프로세스 수명 allocator(비공개 `MaterialCookAllocator`)다. 묶음 객체·snapshot도 거기서 잡으므로 구독자가 먼저 파괴돼도 공급자가 쥔 snapshot은 유효하다. 그래서 파괴 때 표를 `Reset`하지 않는다(모든 client를 먼저 파괴하므로 마지막 snapshot은 이미 비어 있다).
-- **후보 표.** (AssetId, cookKey) → {형식별 묶음 객체 목록, 보유 수}다. 처음 본 키는 Collect 뒤 묶음이 없어도(머티리얼이 아님·Collect가 Report) 넣는다 — 같은 cookKey는 결과가 같으므로 다시 읽지 않는다.
+- **표 셋(개정 133 — 리뷰 반영).** 보유 수를 후보와 따로 둔다(후보 없이 넘겨진 항목도 세어야 뒤에 생긴 후보가 snapshot에 오른다).
+  - 후보: (AssetId, cookKey) → {형식별 묶음 객체 목록, 넘겨진 적 있음}이다. 처음 본 키는 Collect 뒤 묶음이 없어도(Collect가 Report) 넣는다 — 같은 cookKey는 결과가 같으므로 다시 읽지 않는다.
+  - 보유 수: (AssetId, cookKey) → 그 항목을 쥔 client 수다. 머티리얼·머티리얼 인스턴스 타입 항목만 센다. 0이 되면 지운다.
+  - 최신 판: AssetId → 마지막 준비에 나온 cookKey다(준비 `packages`의 머티리얼 항목마다 — 이미 본 항목 포함).
+  - 후보 지우기: 보유 수가 0이고, 넘겨진 적 있고, 그 asset의 최신 판이 아닌(저장으로 대체된) 후보만 지운다. 보유 수가 0이 될 때와 최신 판이 바뀔 때 본다. 그래서 다른 client가 막 준비해 넘길 판(최신 판)은 남고, 넘겨진 적 없는 후보(Held로 빠진 새 판)도 남는다. 남는 양은 asset마다 지금 판 하나와 넘겨지지 않은 판이다(측정 먼저 — 한계 절).
 - **`Prepared(request)`**(`OnPrepared`가 부른다).
-  1. `packages`에서 후보 표에 없는 항목만 고른다. 없으면 끝이다.
+  1. `packages`의 머티리얼 항목으로 최신 판을 고친다. 후보 표에 없는 항목만 고른다. 없으면 6으로 간다.
   2. `editorPackages`가 있으면 지금 열린 패키지 id를 적어 둔다.
-  3. request를 복사해 `packages`만 고른 항목으로 바꿔 `CollectMaterialShaderBundles`를 부른다. sink의 `Add`는 묶음을 공유 객체로 복사해 asset별로 모은다. `Report`는 수만 센다(문구는 Collect가 영어 Log로 남긴다).
-  4. `editorPackages`가 있으면 `CloseOpened(적어 둔 id)`다. 실패는 Error 로그다.
-  5. Collect가 성공하면 고른 항목마다 후보를 넣는다(보유 수 0). 실패(sink 할당 실패 등)면 넣지 않고 Error 로그다 — 다음 준비에서 다시 읽는다.
-  - snapshot은 바꾸지 않는다(후보는 넘기기 전이다). 앞선 올리기가 밀려 있으면 여기서 다시 올린다.
+  3. request를 복사해 `packages`만 고른 항목으로 바꿔 `CollectMaterialShaderBundles`를 부른다. sink의 `Add`는 묶음을 공유 객체로 복사한다. `Report`는 수만 센다(문구는 Collect가 영어 Log로 남긴다). Collect는 묶음을 packages 순서로 내므로 항목마다 이어진 묶음을 그 항목의 후보로 나눈다(선형 — 순서가 어긋나면 계약 위반 Error).
+  4. 한꺼번에 읽기가 실패하면(머티리얼 하나의 Record 손상·너겟 읽기 오류가 Collect 전체 실패가 된다) Error 로그 뒤 항목마다 다시 읽는다. 실패한 항목만 후보가 되지 않고 Error 로그다(다음 준비가 다시 읽는다). 레벨의 정상 머티리얼은 그대로 후보가 된다.
+  5. `editorPackages`가 있으면 `CloseOpened(적어 둔 id)`다. 실패는 Error 로그만이고 후보는 넣는다.
+  6. 대체된 후보를 지운다(위 규칙). 새 후보 가운데 이미 보유 중이고 묶음이 있는 것이 있거나 앞선 올리기가 밀려 있으면 올린다. 올리기 실패는 Error 로그와 밀림 표시다(Collect 결과는 버리지 않는다).
 - **`EntriesChanged(removed, added)`**(`OnEntriesChanged`가 부른다 — client는 쓰지 않는다. 같은 항목을 두 client가 쥐면 보유 수가 2다).
-  - removed 항목마다 후보가 있으면 보유 수를 1 내린다. 0이 되면 후보를 지운다(묶음이 있었으면 바뀜).
-  - added 항목마다 후보가 있으면 보유 수를 1 올린다. 0에서 1이 되고 묶음이 있으면 바뀜이다.
-  - 후보가 없는 항목(표에 없음 — 준비 통지 없이 든 항목)은 건너뛴다.
-  - 넘기지 않은 후보(Held로 빠진 새 판)는 지우지 않는다 — 나중 넘기기가 다시 읽지 않고 쓴다. 보유 수가 1에서 0이 될 때만 지운다.
-  - 바뀌었으면 보유 수가 1 이상인 후보의 묶음 포인터를 (AssetId, cookKey) 순으로 모아 새 snapshot을 올린다. 할당 실패면 Error 로그와 "올리기 밀림" 표시를 두고 다음 호출에서 다시 만든다.
-- **`Stats`.** 후보 수, 보유 후보 수, Collect 호출 수, Collect에 넘긴 항목 누계, Report 수, 올린 수, 실패 수다.
+  - removed 머티리얼 항목마다 보유 수를 1 내린다. 0이 되면 보유 수를 지우고, 후보에 묶음이 있었으면 바뀜이고, 대체된 후보면 지운다. 보유 수가 없는 항목의 removed는 내부 불일치라 Error 로그다.
+  - added 머티리얼 항목마다 보유 수를 1 올리고 후보를 "넘겨진 적 있음"으로 둔다. 0에서 1이 되고 후보에 묶음이 있으면 바뀜이다. 후보가 없으면 Error 로그다("Material {Asset} was loaded without prepared shader bundles" — 그 머티리얼은 Unknown이다. 앞선 Collect 실패 등 — 다음 준비가 후보를 만들면 그때 올린다).
+  - 머티리얼이 아닌 항목은 건너뛴다.
+  - 바뀌었거나 밀려 있으면 보유 수가 1 이상이고 묶음이 있는 후보의 묶음 포인터를 (AssetId, cookKey) 순으로 모아 새 snapshot을 올린다. 할당 실패면 Error 로그와 밀림 표시를 두고 다음 호출에서 다시 만든다.
+- **파괴.** 올리기가 밀려 있으면 한 번 더 올린다(실패는 Error 로그 — 낡은 snapshot이 남는다).
+- **오류 보고.** 위의 Error 로그는 구독자가 남기고 `Stats().failures`를 센다. `Prepared`·`EntriesChanged`가 돌려주는 실패는 처음 단계의 할당 실패·잘못된 인자뿐이고 listener 함수가 그것을 Error로 남긴다.
+- **`Stats`.** 후보 수, 보유 항목 수, Collect 호출 수, Collect에 넘긴 항목 누계, Report 수, 올린 수, 실패 수다.
 - **snapshot 형식 바꿈(ShaderCompiler).** `DevelopmentMaterialBundleSnapshot`은 `SharedPtr<const DevelopmentMaterialBundle>` 목록이다. `MakeDevelopmentMaterialBundle(allocator, bundle)`이 공유 사본을 만들고, `AddShared(bundle)`(null `InvalidArgument`)가 포인터를 더한다. `Add(view)`는 사본을 만들어 더한다. `Bundles()`는 포인터 목록이다.
 - **시험(MDS-2).** Collect 입력은 MaterialCook 처리기 시험 장면이 쿠킹한 실행 안 표다(Collect는 진짜). 원천 대신 구독자 함수(`Prepared`·`EntriesChanged`)를 직접 부른다 — 원천이 그 자리에서 부르는 것은 AS5e1 시험이 보고, 실제 원천과의 끝 연결은 MDS-4가 본다.
   - 준비 → 후보 묶음 = 같은 항목을 binding Collect한 결과(byte 같음), snapshot은 아직 없음.
   - 같은 준비 다시 → Collect를 부르지 않음.
   - added → snapshot에 그 묶음. 다른 client가 같은 항목 added → 세대 그대로.
-  - 저장 뒤 준비(새 cookKey·바뀐 traits) → 한 client만 덮기(removed 옛·added 새) → snapshot에 옛·새 둘.
-  - 다른 client도 덮기 → 옛 묶음 빠짐.
-  - client 파괴(그 client 항목 전부 removed) → 그 client만 쥔 묶음 빠짐.
-  - 후보 없는 항목 added·removed → 세대 그대로. 넘기지 않은 후보는 남아 뒤 added에 쓰임.
-  - 전역 원천이 Bind된 동안 `Prepared`가 돎. `TryCreate` 오류 둘.
+  - 저장 뒤 준비(새 cookKey·바뀐 traits) → 한 client만 덮기(removed 옛·added 새) → snapshot에 옛·새 둘((AssetId, cookKey) 순).
+  - 다른 client도 덮기 → 옛 묶음 빠짐(대체된 후보 지움).
+  - client 파괴(그 client 항목 전부 removed) → 그 client만 쥔 묶음 빠짐. 최신 판 후보는 남음.
+  - 회귀(리뷰 결함 1): client A가 쥔 판을 B가 준비(Collect 없음) → A가 놓음 → B가 받음 → snapshot에 그 묶음.
+  - 회귀(리뷰 결함 2): 후보 없이 added(Error 로그) → 뒤 준비가 후보를 만듦 → 그때 올림 → 다른 client가 added 뒤 첫 client가 removed → 그대로 남음.
+  - Record 없는 머티리얼 → Report 수, 후보는 묶음 없음, added에 Error 없음.
+  - Collect 전체 실패(잘못된 렌더 경로 설정) → 후보 없음·실패 수, 다음 준비가 다시 읽음.
+  - 머티리얼이 아닌 항목 added·removed → 세대 그대로. 전역 원천이 Bind된 동안 `Prepared`가 돎. `TryCreate` 오류 둘.
 
 **MDS-3 세부(렌더 — 개정 131).** MRB10·MRD19를 RenderBase·Renderer·WorldIntegration에 놓는다. 이름은 렌더 쪽 이름이다(머티리얼 세션 동의 — `DevelopmentMaterialBundleState`는 계약 쪽 enum으로 옮긴다).
 - **계약(RenderBase `ShaderSet.h`).**
