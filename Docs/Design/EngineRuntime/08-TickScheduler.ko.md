@@ -16,7 +16,7 @@
   | (없음) | `TG_LastDemotable`·`TG_NewlySpawned` | 같은 프레임에 새로 생긴 항목은 시작 큐 규칙(7.2절)대로 다음 프레임이다 |
 
   - 애니메이션 pose 평가는 skeletal mesh의 PrePhysics Tick에서 한다. 병렬 평가(병렬 Tick과 함께, 후속)를 들이면 물리 body가 있는 mesh는 PrePhysics 끝에서 합류하고, 없는 mesh는 PostPhysics 끝까지 합류를 늦출 수 있다(UE end tick group — `SkeletalMeshComponent.cpp:2084–2086`).
-  - cloth는 스펙이 없다. UE는 PrePhysics에서 시작해 PostPhysics에서 끝나는 병렬 작업이다(`SkeletalMeshComponent.cpp:457–458`). cloth 스펙이 같은 자리로 정한다.
+  - cloth: UE는 PrePhysics에서 시작해 PostPhysics에서 끝나는 병렬 작업이다(`SkeletalMeshComponent.cpp:457–458`). [천 시뮬레이션](../ClothSimulation/04-Component.ko.md) 4.2절이 같은 관찰 순서로 정했다 — PrePhysics 시작 항목 + worker 작업, 합류는 PostPhysics 처음(기다림 켬) 또는 PreRender 렌더 상태 보내기 전.
   - UE DuringPhysics의 "물리와 병렬" 등록 종류는 물리를 비동기(Jolt job)로 돌리고 병렬 Tick을 들일 때 다시 본다.
 - 등록 기반이다. 등록 단위는 `(대상 핸들, 종류, hook, phase, priority, interval, pause 정책)`이며 `TickHandle`(slot+generation)로 식별한다.
 - 단계 순서(열거 순서 = 실행 순서)는 `PrePhysics → Physics(고정 스텝 수만큼) → PostPhysics → LateUpdate → PreRender`다. LateUpdate(카메라 추적 등 후처리)가 PreRender(렌더 추출 준비)보다 먼저 와야 같은 프레임 렌더에 반영된다.

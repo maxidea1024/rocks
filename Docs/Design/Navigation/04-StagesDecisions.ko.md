@@ -481,4 +481,6 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
 - 개정 82(2026-12-15): AI6a 구현 리뷰 반영(6.11.6절) — 등록·해제 칠하기 모음, 바꿀 것 없으면 질의 안 멈춤, 편입 끝 Warning, commit 일부 실패 칠하기, crowd hook 맡음 여부(차이 58), 레벨 인스턴스 한계(차이 59), 시험 보강.
 - 개정 87(2026-12-15): CM16a2 비Primitive nav 요소(2.7절) — `ComponentModifier` 종류·subsystem 접점 셋(ND56)·Tick 처음 묶기(ND57)·주인 Primitive 따라가기(ND58)·`includeAgentHeight`와 `UseAgentHeight`(ND59)·World `SceneComponent::transformUpdated`(ND60), 차이 17 갱신·25–27.
 - 개정 88(2026-12-15): 개정 87 설계 리뷰 반영 — 주인 따라가기 범위를 줄임(표지 0 상대 이동은 UE와 같은 한계), 통지 안 const 판정 `FollowsChangeOf`·모든 출구·대기 넣기만, 해제 관문, ND57 이유, 구독자 계약, Tick 처음 구독 맞추기, 표지 OR, spline 통지 이름 `NotifyNavigationDataChanged`, 시험 보강.
+- 개정 91(2026-12-15): CM16b `NavPathQuery::skipStringPulling`(3.2절).
+- 개정 90(2026-12-15): CM16a2b 세부 — 수집 Warning 종류 `OwnerElement`·`Source`(2.7.1절), spline 통지 자리 `FinishEdit(false)`(2.7.3절).
 - 개정 89(2026-12-15): CM16a2a 구현 리뷰 반영 — 전체 빌드 뒤 구독 맞추기, component 안 주인 Primitive·원소 실패 격리와 Warning(문맥 `warnings`), 수집 거부는 OutOfMemory 아닌 모든 오류, 차이 28(agent 높이 넓힘 순서).

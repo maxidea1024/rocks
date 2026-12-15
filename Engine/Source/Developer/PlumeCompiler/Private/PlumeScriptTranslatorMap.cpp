@@ -302,8 +302,10 @@ uint32 PlumeScriptTranslator::ReadAttribute(Name name, StringView text, PlumeTyp
     // 갱신 단계: 데이터셋 입력이다.
     const FrontAttribute* attribute = FindAttribute(name);
     if (attribute == nullptr) {
-        if (collect_) {
-            // 처음 번역은 쓰는 속성을 아직 모른다(두 번째 번역이 판정한다).
+        // 처음 번역은 쓰는 속성을 아직 모른다(두 번째 번역이 판정한다). if 합치기의 쓰지 않은
+        // 쪽은 사용자 읽기가 아니고, 어느 커밋도 쓰지 않은 속성이라 그 값은 커밋 출력에 닿지
+        // 않는다(닿으면 쓴 속성이다 — PU4d4d).
+        if (collect_ || codeMergeRead_) {
             return ZeroValue(PlumePinTypeRef{type, false}, node, pin);
         }
 

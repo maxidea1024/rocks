@@ -4,6 +4,11 @@
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetRuntime/CookedManifest.h>
 
+namespace rocks::platform {
+template <class T>
+class Atomic;
+} // namespace rocks::platform
+
 // 쿠킹 실행이다(Docs/Design/AssetSystem 10.2절 결정 7, "A4c 구현 세부" — A4c2). 키가 있는
 // 대상을 Hard SCC 역위상(의존 먼저, SCC 안은 AssetId 순)으로 열고 처리기로 쿠킹해 출력 sink에
 // 하나씩 넘긴다. 열린 집합은 이번 쿠킹이 연 패키지 수가 상한을 넘으면 한꺼번에 닫는다(UE가 메모리
@@ -90,6 +95,17 @@ struct CookRunRequest {
     WorkerScheduler* scheduler = nullptr;
     Allocator* scratch = nullptr;
     CookOutputSink* output = nullptr;
+    // 취소 표지다(Docs/Design/AssetSystem 22.4.2절 5 — AS5f). null이면 취소가 없다. 어느 스레드든
+    // true로 세우면 CookPackages가 다음 패키지를 시작하기 전에 보고 Cancelled로 끝낸다. 처리기 한
+    // 번 안은 끊지 않는다(그 패키지는 끝까지 쿠킹해 sink에 넘긴다). 표지는 CookPackages가 돌아올
+    // 때까지 살아 있어야 한다.
+    //
+    // 사용 예(준비 스레드가 쿠킹하고 Game 스레드가 취소 — 쓰는 쪽은 <Platform/Atomics.h>를
+    // include한다):
+    //   platform::Atomic<bool> cancel{false};
+    //   request.cancel = &cancel;
+    //   cancel.Store<platform::MemoryOrder::Release>(true);   // 다른 스레드
+    const platform::Atomic<bool>* cancel = nullptr;
 };
 
 struct CookRunResult {
@@ -129,6 +145,12 @@ struct CookRunResult {
 // 연 패키지는 닫는다(닫기 오류는 원래 오류 뒤에 묻힌다). 닫기 자체가 할당에 실패하면 패키지가 열린
 // 채 남고 OutOfMemory다 — 호출자가 시작 때 열린 목록으로 EditorPackageSet::CloseOpened를 다시
 // 부른다.
+//
+// 취소(request.cancel이 섰음 — 오류 아닌 끝): 다음 패키지를 시작하기 전에 Cancelled다. 쿠킹할
+// 패키지가 남지 않았으면 표지를 보지 않고 성공한다. 그때까지 sink에 넘긴 패키지는 그대로
+// 남는다(게시본 매니페스트는 호출자가 Finish하지 않아 바뀌지 않는다). 이번 쿠킹이 연 패키지는
+// 닫는다. result의 수(cooked·opens·releases)는 그때까지의 값이고 진단은 정렬하지 않는다(다른 오류로
+// 멈출 때와 같다). Cancelled는 그때까지 모인 진단 오류보다 먼저고, 닫기 오류는 그 뒤에 묻힌다.
 ROCKS_ASSETCOOKER_API Result<void> CookPackages(Allocator& allocator, const CookRunRequest& request,
                                                 CookRunResult& result) noexcept;
 

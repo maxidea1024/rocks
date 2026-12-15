@@ -46,8 +46,8 @@ PlumeScriptTranslator::PlumeScriptTranslator(const PlumeScriptCompileRequest& re
       messages_(allocator), uniforms_(allocator), uniformValues_(allocator), written_(allocator),
       read_(allocator), attributes_(allocator), frames_(allocator), nodes_(allocator),
       outputs_(allocator), values_(allocator), components_(allocator), entries_(allocator),
-      implicit_(allocator), stack_(allocator), codeVariables_(allocator), codeWork_(allocator),
-      codeValues_(allocator), codePinNames_(allocator) {
+      implicit_(allocator), stack_(allocator), codeVariables_(allocator), codeMapWrites_(allocator),
+      codeWork_(allocator), codeValues_(allocator), codePinNames_(allocator) {
     NamePool& names = request.registry.Names();
     sourcePin_ = TranslatorFindName(names, PlumeSourcePinName);
     destPin_ = TranslatorFindName(names, PlumeDestPinName);
