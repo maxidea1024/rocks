@@ -1353,6 +1353,12 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "PrefabDependencyBudget";
     case AssetDiagnosticCode::PrefabCookedRevisionMismatch:
         return "PrefabCookedRevisionMismatch";
+    case AssetDiagnosticCode::ClothFeatureUnsupported:
+        return "ClothFeatureUnsupported";
+    case AssetDiagnosticCode::ClothBoneMissing:
+        return "ClothBoneMissing";
+    case AssetDiagnosticCode::ClothMappingDegenerate:
+        return "ClothMappingDegenerate";
     }
 
     return "Unknown";
@@ -1415,6 +1421,9 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::AliasSearchTruncated:
     case AssetDiagnosticCode::OrphanedOutput:
     case AssetDiagnosticCode::AbsoluteSourcePath:
+    case AssetDiagnosticCode::ClothFeatureUnsupported:
+    case AssetDiagnosticCode::ClothBoneMissing:
+    case AssetDiagnosticCode::ClothMappingDegenerate:
         return true;
     default:
         return false;

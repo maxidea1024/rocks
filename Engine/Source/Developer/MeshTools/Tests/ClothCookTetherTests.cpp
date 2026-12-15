@@ -169,6 +169,9 @@ TEST(ClothCookTether_IslandReuseSwapAndGeodesicSort) {
     // 1을 비우고, 7이 3·4를 합쳐 섬 3을 비우고(빈 번호 [1, 3]), 8은 마지막 빈 번호 3을 다시 쓴다.
     // 끝에 빈 섬 1을 끝 섬(5)과 바꿔 지우므로 섬 순서는 {1, 2, 6}, {5}, {3, 4, 7}, {8}이다(그냥
     // 지우거나 번호를 다시 쓰지 않으면 {5}와 {8}의 자리가 바뀐다).
+    // 퇴화 삼각형 (k, 0, 0)은 정점 0을 자기 이웃으로 만든다(UE FindOrAdd도 같다). UE 개발 빌드는
+    // geodesic 큐의 check(NeighborNode != ParentNode)에서 이 입력으로 멈춘다 — Rocks는 거리 +0이
+    // 엄격히 작지 않아 그 이웃을 건너뛰고, 출시 빌드 UE와 같은 값을 낸다.
     Array<Vec3> positions(allocator);
     for (const Vec3& point :
          {Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 0.0f, 0.0f), Vec3(0.0f, 3.0f, 0.0f),
