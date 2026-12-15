@@ -108,14 +108,14 @@ public:
     }
 
     // 편집 원천을 넘겨받는다(있던 것은 해제). 오류: 원천의 componentSizeQuads가 이 component와
-    // 다르면 InvalidArgument, 할당 실패 OutOfMemory(둘 다 넘긴 값은 바뀌지 않는다).
+    // 다르면 InvalidArgument, 할당 실패 OutOfMemory(둘 다 넘긴 값은 바뀌지 않는다). 지형 색인에
+    // 든 component면 그 지형의 World 질의 묶음을 버린다(2.7절 TN2c2b — 다음 질의가 새 원천으로
+    // 다시 만든다).
     // 예: (void)component.SetEditData(Move(created.Value()));
     Result<void> SetEditData(TerrainComponentEditData&& data) noexcept;
 
-    // 편집 원천을 해제한다.
-    void ResetEditData() noexcept {
-        editData_.Reset();
-    }
+    // 편집 원천을 해제한다(World 질의 묶음은 SetEditData와 같이 버린다).
+    void ResetEditData() noexcept;
 #endif
 
 protected:
@@ -127,6 +127,11 @@ protected:
     void OnUnregister() noexcept override;
 
 private:
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집 원천이 바뀌었음을 지형 subsystem에 알린다(World 밖 객체는 할 일이 없다).
+    void NotifyEditDataReplaced() noexcept;
+#endif
+
     // 리플렉션 선언은 조건 블록에 둘 수 없으므로(RMC2501) 자리는 모든 빌드에 있다. 넣고 읽는 API가
     // 에디터 데이터 빌드에만 있어 다른 빌드에서는 늘 null이다.
     ROCKS_NATIVE() UniquePtr<TerrainComponentEditData> editData_;
