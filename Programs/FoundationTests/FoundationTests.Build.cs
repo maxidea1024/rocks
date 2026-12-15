@@ -225,6 +225,9 @@ public abstract class TestsModule : ModuleRules
         ["TargetProfiles"] = ["AssetDatabase"],
         ["Texture"] = ["ObjectSerialization"],
         ["TextureTools"] = ["AssetTestFixtures", "Compression", "CoreTypeBindings", "Curves"],
+        // The font text distance field tests (Docs/Design/UiToolkit section 49 UO1b) shape and place glyphs of the real Roboto face through the
+        // TextLayoutBackend text libraries (TextLibrariesTestSupport.h); UiWindowHost itself never depends on the backend.
+        ["UiWindowHost"] = ["TextLayoutBackend"],
         // The level body tests save and read the reflection fixture's declared-subobject owner (Docs/Design/LevelPackage 3.1). The WorldBody
         // commit root tests live here too: WorldBody has no World dependency, but its tests use Level objects and the world fixture types.
         ["LevelAssets"] = ["ReflectionTestFixtures", "WorldTestFixtures"],

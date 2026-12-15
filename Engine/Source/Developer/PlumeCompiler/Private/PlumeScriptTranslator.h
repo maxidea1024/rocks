@@ -208,6 +208,8 @@ private:
     bool LatestWrite(uint32 head, Name name, uint32& value) const noexcept;
     int32 FindStatic(Name name, int32 fallback) const noexcept;
     const FrontAttribute* FindAttribute(Name name) const noexcept;
+    // 요청 discardedAttributes에 있는가(다듬기가 버린 속성 — 06.12.11 PU4e2b).
+    bool Discarded(Name name) const noexcept;
     bool Commit(uint32 head, Guid node) noexcept;
 
     // 수식 속성(PlumeScriptTranslatorModifiers.cpp — 6.12.9절 PU4d2).

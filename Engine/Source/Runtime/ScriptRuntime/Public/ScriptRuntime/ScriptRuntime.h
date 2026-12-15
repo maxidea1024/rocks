@@ -238,6 +238,34 @@ public:
     Result<const sparks::VmLinkedModule*> AddModule(const sparks::BytecodeModule& module,
                                                     StringBuilderBase& reason) noexcept;
 
+    // 서로 import하는 모듈 묶음(순환 묶음 — 각 모듈은 이 runtime보다 오래 산다)을 한꺼번에 더한다
+    // (Docs/Design/ScriptRuntime/34-EI6e.ko.md 32.92절 e-D8). 묶음 모듈을 모두 링크한 뒤 그 다른
+    // 모듈 참조를 묶음과 지금까지 더한 모듈 안에서 푼다. VM과 모듈 표에는 모듈 단위 타입 의존
+    // 순(타입이 필요한 모듈이 먼저, 의존이 허락하는 한 목록 순 — RegisterClasses(span)가 같은
+    // 순서로 등록한다) 으로 넣고, linked가 그 순서의 링크 모듈이다(runtime 수명 동안 유효).
+    // 하나짜리는 AddModule과 같다.
+    //   Array<const sparks::VmLinkedModule*> linked(allocator);
+    //   if (runtime.AddModules(group, linked, reason)) {
+    //       (void)runtime.RegisterClasses(linked.View(), reason);
+    //   }
+    // 실패(reason에 영어 한 줄 — 실패하면 아무것도 더하지 않는다): 빈 묶음·null 모듈
+    // InvalidArgument, 모듈 단위 타입 의존 순환 Unsupported(순환의 모듈마다 증거), 링크·풀기
+    // 거부는 그 오류, 같은 경로의 모듈 InvalidArgument, 할당 실패 OutOfMemory.
+    Result<void> AddModules(Span<const sparks::BytecodeModule* const> modules,
+                            Array<const sparks::VmLinkedModule*>& linked,
+                            StringBuilderBase& reason) noexcept;
+
+    // 마지막 AddModule·AddModules가 더한 묶음(linked — 그 호출이 준 순서)을 runtime에서 뺀다: VM
+    // session에서 빼고 그 호출이 더한 host 묶음·클래스 ID를 자른다(34장 32.92절 e-D8 — 등록에
+    // 실패한 묶음을 고쳐 같은 runtime에 다시 더할 수 있게). 등록하지 않았거나 RegisterClasses가
+    // 되돌린 묶음에만 쓴다.
+    //   if (!runtime.RegisterClasses(linked.View(), reason)) {
+    //       runtime.RemoveAddedModules(linked.View());
+    //   }
+    // linked가 마지막으로 더한 묶음이 아니거나, 그 뒤 다른 모듈·host 묶음·클래스 ID가 더해졌거나,
+    // 그 모듈이 등록되어 있으면 계약 위반이다(Fatal — 자르기가 남의 것까지 자른다).
+    void RemoveAddedModules(Span<const sparks::VmLinkedModule* const> linked) noexcept;
+
     // 새 프로그램 modules(모듈 전체 — 경로 집합이 지금 모듈과 같다, 이 runtime보다 오래 산다)로
     // reload를 한다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.4절 a-D1–a-D5·32.7절).
     // bytecode가 바뀐 모듈(원문 hash 또는 함수 본문 hash가 다르다)과 그것을 함수 import로
@@ -323,11 +351,50 @@ public:
     Result<void> RegisterClasses(const sparks::VmLinkedModule& linked,
                                  StringBuilderBase& reason) noexcept;
 
+    // AddModules가 준 묶음(그 순서)의 타입을 모듈마다 위 함수로 등록하고, 모두 등록한 뒤 기본값
+    // 대조(탐침)를 한다(앞 모듈 클래스의 기본값이 뒤 모듈 클래스 객체를 만들 수 있다 — 32.92절
+    // e-D8). 하나라도 실패하면 이 호출이 등록한 모듈을 모두 역순으로 되돌린다(등록 기록·공유 모듈
+    // 항목 포함). 하나짜리는 위 함수와 같다. 실패: 빈 묶음 InvalidArgument, 그 밖은 위 함수의 오류.
+    Result<void> RegisterClasses(Span<const sparks::VmLinkedModule* const> group,
+                                 StringBuilderBase& reason) noexcept;
+
     // 등록한 클래스를 파생 먼저 해제하고 캡처를 놓은 뒤, Sparks struct·enum을 그 순서로 등록 역순
     // 해제한다(종료 순서 (2)). 객체가 남은 타입·다른 쪽이 lease·의존으로 쥔 struct·enum은
     // TypeRegistry가 Busy를 돌려주고 그것과 아직 남은 것을 그대로 둔다(원인 로그 — 쥔 쪽을 푼 뒤
     // 다시 부르면 이어서 해제한다).
     Result<void> UnregisterClasses() noexcept;
+
+    // 더한 모듈 수와 index번(더한 순 — 묶음은 타입 의존 순, 34장 32.92절 e-D8) 모듈의 bytecode다
+    // (시험·진단). index는 ModuleCount() 미만이어야 한다.
+    usize ModuleCount() const noexcept {
+        return modules_.Size();
+    }
+
+    const sparks::BytecodeModule& ModuleAt(usize index) const noexcept {
+        return modules_[index]->Module();
+    }
+
+    // ---- 기본값 탐침 주입(시험 전용 — 34장 32.92절 e-D8 리뷰 S3) ----
+
+    // 탐침 주입 종류다. Fail은 탐침 대조가 어긋난 것으로 보고(InvalidArgument), Hold는 탐침 객체를
+    // 회수하지 못한 것으로 둔다(파괴만 요청하고 수집하지 않는다 — 수집 실패와 같은 상태).
+    enum class ProbeInjection : uint8 {
+        None,
+        Fail,
+        Hold
+    };
+
+    // 이 호출 뒤 nth번째로 대조하는 탐침(1부터)에 kind를 주입한다. 0이면 주입하지 않는다.
+    void InjectProbe(uint32 nth, ProbeInjection kind) noexcept {
+        probeInjectAt_ = nth;
+        probeInjection_ = kind;
+        probeCount_ = 0;
+    }
+
+    // 마지막 InjectProbe 뒤 대조한 탐침 수다(건너뛴 대조는 세지 않는다).
+    uint32 InjectedProbeCount() const noexcept {
+        return probeCount_;
+    }
 
     // 등록한 클래스 수다.
     usize ClassCount() const noexcept {
@@ -801,6 +868,26 @@ private:
     bool joining_ = false;
     // reload가 추가 모듈을 등록하는 중인지다(32.26절 b6-D2 — 탐침 대조를 하지 않는다, 32.8절).
     bool reloadRegistering_ = false;
+    // 묶음 등록 중인지다(34장 32.92절 e-D8 — 탐침 대조는 묶음을 모두 등록한 뒤에 한다).
+    bool groupRegistering_ = false;
+    // 이번 등록의 탐침 객체 하나를 회수하지 못했는지다(34장 32.92절 e-D8 리뷰 S3 — 그 타입은 객체가
+    // 남아 등록을 되돌릴 수 없으므로 남은 탐침 대조를 건너뛰고 되돌리지 않는다).
+    bool probeHeld_ = false;
+    // 탐침 주입(시험 전용)과 InjectProbe 뒤 대조한 탐침 수다.
+    uint32 probeInjectAt_ = 0;
+    ProbeInjection probeInjection_ = ProbeInjection::None;
+    uint32 probeCount_ = 0;
+    // 마지막 AddModule·AddModules가 더한 묶음이다(RemoveAddedModules의 계약 확인 — 시작 모듈
+    // 번호·수, 그 호출 앞뒤의 host 묶음·클래스 ID 수).
+    struct AddedGroup {
+        usize begin = 0;
+        usize count = 0;
+        usize bindingsBefore = 0;
+        usize scriptClassesBefore = 0;
+        usize bindingsAfter = 0;
+        usize scriptClassesAfter = 0;
+    };
+    AddedGroup lastAdded_;
     ScriptHost host_;
     Array<UniquePtr<sparks::VmLinkedModule>> modules_;
     // reload로 바뀐 옛 revision이다(32.4절 a-D5 — VM과 클래스 기록의 캡처가 참조하지 않으면

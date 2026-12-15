@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
@@ -135,7 +136,7 @@ public:
 
     // face를 연 FontFaceDesc의 거리장 설정이다(Docs/Design/UiToolkit 49.2절 UO1b1 — 글자 경로가
     // 셰이핑 결과의 face로 래스터 방식을 고른다). 이 글꼴이 연 face가 아니면 null이다. 돌려준
-    // 포인터는 이 객체가 사는 동안 유효하다.
+    // 포인터는 이 객체가 사는 동안 유효하다. 만들 때 세운 표에서 찾는다(글리프마다 불러도 된다).
     const FontDistanceFieldSettings* DistanceFieldSettings(const BackendFace* face) const noexcept;
 
 private:
@@ -153,8 +154,15 @@ private:
     Array<CompositeFontSubTypeface> subTypefaces_;
     Array<CompositeFontRange> priorityRanges_;
     Array<CompositeFontRange> generalRanges_;
+    // face 주소 해시다.
+    struct FaceHash {
+        uint64 operator()(const BackendFace* face) const noexcept;
+    };
+
     UniquePtr<BackendFace> lastResort_;
-    FontDistanceFieldSettings lastResortDistanceField_;
+    // 이 글꼴이 연 모든 face(마지막 fallback 포함)의 거리장 설정이다. TryCreate가 한 번 채우고
+    // 바꾸지 않는다(찾은 포인터가 객체 수명 동안 유효하다).
+    HashMap<const BackendFace*, FontDistanceFieldSettings, FaceHash> faceDistanceFields_;
     String culture_;
 };
 

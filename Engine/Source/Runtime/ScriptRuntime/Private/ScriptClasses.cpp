@@ -6913,7 +6913,10 @@ Result<void> ScriptRuntime::RegisterClasses(const sparks::VmLinkedModule& linked
     // 레코드 대조(SR-D13): 등록한 클래스마다 탐침 객체로 본다 — 어긋나면 등록을 되돌린다. 합류는
     // 등록 runtime이 이미 보았다(같은 bytecode). reload의 추가 모듈은 탐침하지 않는다(29장 32.26절
     // b6-D2 — 탐침은 수집 전까지 instance로 남는다, 32.8절).
-    for (usize at = first; at < classes_.Size() && !joining_ && !reloadRegistering_; ++at) {
+    probeHeld_ = false;
+    for (usize at = first; at < classes_.Size() && !joining_ && !reloadRegistering_ &&
+                           !groupRegistering_ && !probeHeld_;
+         ++at) {
         if (auto probed = ProbeDefaults(*classes_[at], reason); !probed) {
             return undo(probed.Error());
         }

@@ -50,6 +50,7 @@
 #include <World/Spline/SplineComponent.generated.h>
 #include <World/Spline/SplineComponent.h>
 #include <World/SceneComponent.h>
+#include <World/ScopedMovementUpdate.h>
 #include <World/World.h>
 #include <string.h>
 
@@ -80,6 +81,16 @@ constexpr double SplineEnd = 900.0;
 constexpr const char* DynamicLayer = R"({ "Navigation": { "runtimeGeneration": "Dynamic" } })";
 constexpr const char* ModifiersOnlyLayer =
     R"({ "Navigation": { "runtimeGeneration": "DynamicModifiersOnly" } })";
+// 키가 다른 agent 둘이다(바닥 위 140–160 cm 상자는 큰 agent 높이 안에만 든다).
+constexpr const char* TwoHeightsLayer = R"({
+  "Navigation": {
+    "runtimeGeneration": "Dynamic",
+    "supportedAgents": [
+      { "name": "Short", "agent": { "radius": 34, "height": 100 } },
+      { "name": "Tall", "agent": { "radius": 34, "height": 200 } }
+    ]
+  }
+})";
 
 class NavModifierTestActor final : public Actor {
     ROCKS_NATIVE_TYPE(NavModifierTestActor, Actor, 0x6e61766d6f646163ull, 0x51d7a3c20e9b4f18ull)
@@ -1424,6 +1435,103 @@ TEST(SplineNavModifier_NegativeScaleSplinePaints) {
     CHECK(scene.AreaAtXY(Clear, 0.0) == HoleArea);
     CHECK(scene.AreaAtXY(Right, 0.0) == HoleArea);
     CHECK(scene.AreaAtXY(Clear, SplineAside) == DefaultArea);
+    CHECK(scene.MatchesFullBuild());
+}
+
+// 42.12절: 색인을 채우기 전(BeginPlay 전) 등록은 첫 빌드 훑기에 들고 대기는 버린다 — 다음 Tick에
+// 다시 모으지 않는다.
+TEST(NavModifierComponent_RegisteredBeforeIndexFill) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    ObjectHandle modifier;
+    REQUIRE(!scene.AddOwner(Vec3d(Left, 0.0, 50.0), true, modifier).IsNull());
+    REQUIRE(scene.world->BeginPlay());
+    NavigationWorldSubsystem& navigation = *scene.Navigation();
+    CHECK(scene.AreaAt(Left) == HoleArea);
+    CHECK(navigation.PendingNavRelevantCount() == 0u);
+    const uint32 collected = navigation.NavRelevantCollectCount();
+    REQUIRE(scene.world->Tick(TickSeconds));
+    CHECK(navigation.NavRelevantCollectCount() == collected);
+    CHECK(navigation.PendingTileCount() == 0u);
+}
+
+// Navigation 2.7.2절: agent 높이 포함 modifier는 agent마다 그 키로 넓힌다 — 바닥 위 140–160 cm에 뜬
+// 상자는 키 200 agent 바닥만 칠하고 키 100 agent 바닥은 그대로다.
+TEST(NavModifierComponent_AgentHeightsDiffer) {
+    ModifierScene scene{StringView(TwoHeightsLayer)};
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    ObjectHandle modifier;
+    REQUIRE(!scene.AddOwner(Vec3d(Left, 0.0, FloatingZ), false, modifier).IsNull());
+    REQUIRE(scene.On(modifier, [](NavModifierComponent& value) noexcept {
+        value.failsafeExtent = FloatingExtent;
+    }));
+    REQUIRE(scene.world->BeginPlay());
+    NavigationWorldSubsystem& navigation = *scene.Navigation();
+    REQUIRE(navigation.AgentCount() == 2u);
+    CHECK(navigation.AgentNavMesh(0).ProjectPoint(Vec3d(Left, 0.0, 0.0)).IsOk());
+    CHECK(!navigation.AgentNavMesh(1).ProjectPoint(Vec3d(Left, 0.0, 0.0)).IsOk());
+    CHECK(navigation.AgentNavMesh(1).ProjectPoint(Vec3d(Clear, 0.0, 0.0)).IsOk());
+}
+
+// Navigation 2.7.3절·물리 PH12b: 미루는 이동 범위 안의 주인 이동은 범위가 끝날 때 한 번 따르고,
+// 되돌린 범위는 따르지 않는다.
+TEST(NavModifierComponent_ScopedMovementDefersFollow) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    ObjectHandle modifier;
+    const ObjectHandle root = scene.AddOwner(Vec3d(Left, 0.0, 50.0), true, modifier);
+    REQUIRE(!root.IsNull());
+    REQUIRE(scene.world->BeginPlay());
+    NavigationWorldSubsystem& navigation = *scene.Navigation();
+    CHECK(scene.AreaAt(Left) == HoleArea);
+    {
+        const ScopedMovementUpdate scope(*scene.world, root);
+        REQUIRE(scene.MoveRoot(root, Vec3d(Clear, 0.0, 50.0)));
+        REQUIRE(scene.MoveRoot(root, Vec3d(Right, 0.0, 50.0)));
+        CHECK(navigation.PendingNavRelevantCount() == 0u);
+    }
+
+    CHECK(navigation.PendingNavRelevantCount() == 1u);
+    REQUIRE(scene.Settle());
+    CHECK(scene.AreaAt(Left) == DefaultArea);
+    CHECK(scene.AreaAt(Right) == HoleArea);
+    const uint32 collected = navigation.NavRelevantCollectCount();
+    {
+        ScopedMovementUpdate scope(*scene.world, root);
+        REQUIRE(scene.MoveRoot(root, Vec3d(Left, 0.0, 50.0)));
+        scope.RevertMove();
+    }
+
+    CHECK(navigation.PendingNavRelevantCount() == 0u);
+    REQUIRE(scene.Settle());
+    CHECK(navigation.NavRelevantCollectCount() == collected);
+    CHECK(scene.AreaAt(Right) == HoleArea);
+    CHECK(scene.MatchesFullBuild());
+}
+
+// 42.4.3절: Editor World에서도 spline modifier가 첫 Rebuild에 들고 spline 점 바꿈을 따른다(ERD144).
+TEST(SplineNavModifier_EditorWorldPaintsAndFollows) {
+    ModifierScene scene(StringView(DynamicLayer), WorldKind::Editor);
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    const Vec3d points[] = {Vec3d(-SplineEnd, 0.0, 0.0), Vec3d(SplineEnd, 0.0, 0.0)};
+    ObjectHandle modifier;
+    const ObjectHandle spline =
+        scene.AddSplineOwner(Vec3d::Zero(), Span<const Vec3d>(points), false, modifier);
+    REQUIRE(!spline.IsNull());
+    REQUIRE(scene.Navigation()->Rebuild());
+    CHECK(scene.AreaAtXY(Clear, 0.0) == HoleArea);
+    CHECK(scene.AreaAtXY(Clear, SplineAside) == DefaultArea);
+    const Vec3d moved[] = {Vec3d(-SplineEnd, SplineAside, 0.0), Vec3d(SplineEnd, SplineAside, 0.0)};
+    REQUIRE(scene.WithSpline(spline, [&](SplineComponent& value) noexcept {
+        return value.SetSplinePoints(Span<const Vec3d>(moved), SplineCoordinateSpace::Local).IsOk();
+    }));
+    REQUIRE(scene.Settle());
+    CHECK(scene.AreaAtXY(Clear, 0.0) == DefaultArea);
+    CHECK(scene.AreaAtXY(Clear, SplineAside) == HoleArea);
     CHECK(scene.MatchesFullBuild());
 }
 

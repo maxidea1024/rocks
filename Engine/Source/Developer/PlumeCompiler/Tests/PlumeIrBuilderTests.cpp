@@ -1,6 +1,7 @@
 #include "PlumeCompilerTestEnv.h"
 #include "PlumeCompilerTestLogs.h"
 
+#include <Base/InitializerList.h>
 #include <PlumeCompiler/PlumeIrSignature.h>
 
 // IR 조립기·형 표 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.3절 조립기 줄).
@@ -393,15 +394,14 @@ TEST(PlumeCompiler_BuilderRejectsDeclarations) {
         CHECK(static_cast<bool>(ir.Finish()));
     }
 
-    // 외부 함수 flags: RequiresSerial 말고 다른 bit.
+    // 외부 함수 flags: RequiresSerial·Pure 말고 다른 bit.
     CHECK(FinishFails([](PlumeIrBuilder& ir) {
-        constexpr uint8 UnknownFlag = 0x02;
+        constexpr uint8 UnknownFlag = 0x04;
         ir.AddExternal(0, "F", Span<const PlumeIrType>(), Span<const PlumeIrType>(), UnknownFlag);
     }));
-    {
+    for (const uint8 flags : {PlumeVmExternalRequiresSerial, PlumeVmExternalPure}) {
         PlumeIrBuilder ir;
-        ir.AddExternal(0, "F", Span<const PlumeIrType>(), Span<const PlumeIrType>(),
-                       PlumeVmExternalRequiresSerial);
+        ir.AddExternal(0, "F", Span<const PlumeIrType>(), Span<const PlumeIrType>(), flags);
         CHECK(static_cast<bool>(ir.Finish()));
     }
 
