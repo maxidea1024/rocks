@@ -9,6 +9,15 @@ namespace rocks::ui {
 
 namespace {
 
+// 거리장 명령을 이어 묶어도 되는지다. 셰이더가 쓰는 값만 본다(UE ElementBatcher 3504행 —
+// EmSpread·PixelSpread·Bias). emSize는 기록 쪽 외곽선 계산용이라 묶인 명령은 첫 상자 값을 든다.
+bool SameDistanceFieldBatch(const PaintDistanceField& last,
+                            const PaintDistanceField& next) noexcept {
+    return last.mode == next.mode && last.multichannel == next.multichannel &&
+           last.pixelSpread == next.pixelSpread && last.emSpread == next.emSpread &&
+           last.bias == next.bias;
+}
+
 // 사각형 하나는 정점 넷·index 여섯(삼각형 둘)이다.
 constexpr usize QuadVertexCount = 4;
 constexpr uint32 QuadIndexCount = 6;
@@ -395,7 +404,8 @@ Result<void> DrawBatch::Build(const PaintList& list) noexcept {
             (zoneCount == 0 || commands[commands.Size() - 1].clipZoneFirst == zoneFirst) &&
             sameRoundedBox(commands[commands.Size() - 1]) &&
             sameLine(commands[commands.Size() - 1]) &&
-            commands[commands.Size() - 1].distanceField == box.distanceField) {
+            SameDistanceFieldBatch(commands[commands.Size() - 1].distanceField,
+                                   box.distanceField)) {
             commands[commands.Size() - 1].indexCount += indexCount;
         } else {
             DrawCommand command;

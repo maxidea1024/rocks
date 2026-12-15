@@ -26,7 +26,8 @@ ObjectHandle WorldRegenerationRemap(void* user, ObjectHandle old) noexcept {
 }
 
 // 옮김 표를 만들지 못했을 때의 옛 → 새다(32장 32.81절 c6c2-D5 — 쌍 목록을 선형으로 찾는다, 할당
-// 없음). 짝 없는 옛 Actor root → 새 root 항목은 없다.
+// 없음). 짝 없는 옛 Actor root → 새 root 항목은 없다. 할당 실패 경로라 handle마다 O(쌍 수)를
+// 받는다(32.82절 nit 3).
 ObjectHandle WorldRegenerationPairRemap(void* user, ObjectHandle old) noexcept {
     for (const ScriptRegenerationPair& pair :
          *static_cast<const Span<const ScriptRegenerationPair>*>(user)) {

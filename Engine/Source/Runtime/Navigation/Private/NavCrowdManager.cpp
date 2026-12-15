@@ -1455,6 +1455,21 @@ uint32 NavCrowdManager::AgentIndex() const noexcept {
     return 0;
 }
 
+bool NavCrowdManager::IsRebuildPending() const noexcept {
+    // EnsureCrowd가 다음 Tick에 다시 만드는 조건이다(7.3절 개정 92).
+    if (recreateRequested_) {
+        return true;
+    }
+
+    const NavMesh::State* state = CurrentState();
+    const bool hasMesh = state != nullptr && state->mesh != nullptr;
+    if (crowd_ == nullptr) {
+        return hasMesh;
+    }
+
+    return !hasMesh || state->detourMeshSerial != crowdMeshSerial_;
+}
+
 uint64 NavCrowdManager::BuildSerial() const noexcept {
     if (owner_.AgentCount() == 0) {
         return 0;

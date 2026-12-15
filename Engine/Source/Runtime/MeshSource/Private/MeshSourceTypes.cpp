@@ -312,6 +312,30 @@ const char* MeshIssueName(MeshIssue issue) noexcept {
         return "RenderMorphVertex";
     case MeshIssue::RenderInverseBind:
         return "RenderInverseBind";
+    case MeshIssue::ClothName:
+        return "ClothName";
+    case MeshIssue::ClothLodMap:
+        return "ClothLodMap";
+    case MeshIssue::ClothBones:
+        return "ClothBones";
+    case MeshIssue::ClothSharedConfig:
+        return "ClothSharedConfig";
+    case MeshIssue::ClothSimMeshLayout:
+        return "ClothSimMeshLayout";
+    case MeshIssue::ClothSimMeshIndex:
+        return "ClothSimMeshIndex";
+    case MeshIssue::ClothWeightMap:
+        return "ClothWeightMap";
+    case MeshIssue::ClothBoneData:
+        return "ClothBoneData";
+    case MeshIssue::ClothTether:
+        return "ClothTether";
+    case MeshIssue::ClothSelfCollision:
+        return "ClothSelfCollision";
+    case MeshIssue::ClothTransition:
+        return "ClothTransition";
+    case MeshIssue::ClothNonFinite:
+        return "ClothNonFinite";
     }
 
     return "Unknown";

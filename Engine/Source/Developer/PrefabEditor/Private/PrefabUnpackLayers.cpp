@@ -1567,6 +1567,9 @@ Result<void> UnpackLayerBuilder::BuildPart(Layer& layer) noexcept {
             continue;
         }
 
+        // 여기 오는 선언 subobject는 merged에 DeclaredSubobject 추가 항목이 없다(있으면 추가 항목
+        // 루프가 짝짓고 잃은 표시를 세운다). 그래서 재생성이 이 노드를 잃었어도 그 주소의 값·키가
+        // 없고 J 원형 노드도 아니라 J로 옮길 잃은 표시가 없다(32장 32.82절 nit 1).
         const uint32 outer = instanceTable[node].outer;
         const bool subobject = archetype_.NodeInfo()[node].kind == PrefabNodeKind::ClassSubobject;
         if (!subobject || outer == 0 || outer > node || adopted[outer - 1] == 0) {
