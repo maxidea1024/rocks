@@ -20,6 +20,7 @@ inline constexpr usize GameBudgetElementsPerCell = 5;
 // CPU 목표(p95, ms)다(21.5절 — 게임 lane UI CPU·렌더 lane UI CPU).
 inline constexpr double GameBudgetGameUiTarget = 1.0;
 inline constexpr double GameBudgetLaneUiTarget = 1.0;
+inline constexpr double GameBudgetGpuTarget = 0.75;
 // 초당 모델 갱신 수다(엔진 구현 계획 21.5절).
 inline constexpr uint64 GameBudgetUpdatesPerSecond = 100;
 
