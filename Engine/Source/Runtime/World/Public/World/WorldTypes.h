@@ -387,6 +387,21 @@ struct LevelAdoptOptions {
 };
 
 // 레벨 편입 결과다(World::AdoptLevel — Docs/Design/EngineRuntime 29절).
+// 구조 되살리기(World::RestoreActor·RestoreComponent)가 노드를 로드해 검사를 마친 뒤·편입(등록·
+// FinishSpawning) 전에 부르는 콜백이다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.5절
+// 개정 22 — 리플렉션 밖 native 편집 데이터를 등록 전에 되읽어 등록이 만드는 렌더·물리 상태가 그
+// 데이터로 만들어지게 한다, UE PreEditUndo → Serialize → PostEditUndo 순서). 실패를 돌려주지
+// 않는다 — 콜백이 자기 실패를 기록하고 되살리기는 계속한다. 콜백 안에서 World 구조(Spawn·파괴·
+// 부착)를 바꾸지 않는다. function이 null이면 부르지 않는다.
+//
+// 사용 예:
+//   WorldRestoreLoaded loaded{+[](void* user) noexcept { ... }, &state};
+//   auto restored = world.RestoreActor(level, snapshot, imports, hold, position, loaded);
+struct WorldRestoreLoaded {
+    void (*function)(void* user) noexcept = nullptr;
+    void* user = nullptr;
+};
+
 struct LevelAdoption {
     ObjectHandle level;
     // 장부에 넣은 Actor 수다(실패한 Actor 포함).

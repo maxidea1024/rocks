@@ -1856,6 +1856,15 @@ internal static partial class CppEmitter
         Line("static_assert((requires(Self& self, ::rocks::NativeEditDataWriter& value) { self.WriteNativeEditData(value); }) ==");
         Line("              (requires(Self& self, ::rocks::NativeEditDataReader& value) { self.ReadNativeEditData(value); }),");
         Line("              \"native edit data hooks WriteNativeEditData and ReadNativeEditData are declared together (RMC2906)\");");
+        // 둘 다 보여도 선언한 클래스가 같아야 한다(파생이 한쪽만 다시 선언하면 파생 형식으로 쓴 byte를 기반 reader가 읽는다 — 40장 개정 7).
+        Line("if constexpr (requires {");
+        Line("                  static_cast<::rocks::Result<void> (Self::*)(::rocks::NativeEditDataWriter&) const noexcept>(&Self::WriteNativeEditData);");
+        Line("                  static_cast<::rocks::Result<void> (Self::*)(::rocks::NativeEditDataReader&) noexcept>(&Self::ReadNativeEditData);");
+        Line("              }) {");
+        Line("static_assert(::rocks::IsSameV<decltype(::rocks::detail::NativeEditWriteOwner(&Self::WriteNativeEditData)),");
+        Line("                               decltype(::rocks::detail::NativeEditReadOwner(&Self::ReadNativeEditData))>,");
+        Line("              \"native edit data hooks WriteNativeEditData and ReadNativeEditData are declared by the same class (RMC2906)\");");
+        Line("}");
         Line("return hooks;");
         Line("}");
         Line("#endif");
