@@ -889,15 +889,19 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
         return Result<void>::Success();
     }
 
-    // Registry 밖 객체(Raw)에는 객체 밖 필드의 instance가 없고, 기본값은 참조를 담지 못한다.
+    // Registry 밖 객체(Raw)에는 객체 밖 필드의 instance가 없고, 기본값은 참조를 담지 못한다 —
+    // 상자 붙이기(Attach)도 값을 바꾸는 쓰기다(참조를 담은 struct·컨테이너 상자).
     if (cursor.root_ == PathTarget::Kind::Raw) {
         const bool external = cursor.topOps_ && cursor.topOps_->external != nullptr;
         const ValueKind target = FieldTargetType(*end.field).kind;
+        const ValueKind key = FieldKeyType(*end.field).kind;
         const bool reference =
             target == ValueKind::ObjectReference || target == ValueKind::WeakObjectReference ||
+            key == ValueKind::ObjectReference || key == ValueKind::WeakObjectReference ||
             (!end.target.IsEmpty() &&
              (end.target.ContainsStrongReference() || end.target.ContainsWeakReference()));
-        if (external || (IsMutation(operation) && reference)) {
+        const bool writes = IsMutation(operation) || operation == PathOperation::Attach;
+        if (external || (writes && reference)) {
             return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::NoPathAccess);
         }
     }

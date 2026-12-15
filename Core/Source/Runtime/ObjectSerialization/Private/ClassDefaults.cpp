@@ -497,7 +497,8 @@ public:
         }
 
         return ApplySubobjectDefaults(types, ownerType, owner_.GetMutable(),
-                                      Span<Object* const>(objects_, created_));
+                                      Span<Object* const>(objects_, created_), nullptr,
+                                      Span<const ObjectHandle>(), types_);
     }
 
     const Object& Get(usize index) const noexcept {

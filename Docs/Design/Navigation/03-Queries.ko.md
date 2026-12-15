@@ -75,19 +75,19 @@ AI 런타임 12장(EQS 내비·물리)이 쓰는 질의 넷이다. 모두 `Navig
 - 검색(UE `findPolysInPathDistance`와 같은 Dijkstra, 게임 스레드 질의 context의 node pool — 상한 `maxSearchNodes`): 시작 node 위치 = origin, 거리 0, 열림. 가장 작은 거리 node를 닫고 link마다:
   - 무효 ref·부모로 되돌아가기는 건너뛴다. filter를 지나지 않는 다각형도 건너뛴다.
   - portal 점(`getPortalPoints`)이 없으면 건너뛴다. origin과 portal 선분의 2차원 거리² > distance²면 건너뛴다.
-  - node를 얻는다(pool이 모자라면 `outOfNodes` 뒤 건너뛴다). 닫혔으면 건너뛴다. 처음 얻은 node의 위치는 portal 가운데다.
+  - node를 얻는다(pool이 모자라면 `outOfNodes` 뒤 건너뛴다). 닫혔으면 건너뛴다. 아직 열린 적 없는 node(flags 0)는 시도마다 위치를 이번 portal 가운데로 다시 쓴다(UE — 개정 84).
   - 후보 거리 = 부모 거리 + \|부모 위치 − node 위치\|(3차원). 열린 node보다 나쁘면 건너뛴다.
-  - 후보² ≥ distance²면 펼치지 않는다. 한 번도 연 적 없는 node면 지금까지 거절된 가장 작은 후보 거리와 그 부모를 남긴다(Rocks — UE는 node를 비용 0으로 둔다, 3.7.4절).
+  - 후보² ≥ distance²면 펼치지 않는다. 한 번도 연 적 없는 node면 거절된 가장 작은 후보 거리를 node의 `cost` 칸에 남긴다(Rocks — flags·total·부모는 UE처럼 0으로 두어 집합과 위치 규칙이 UE와 같다. UE는 그 거리를 남기지 않는다, 3.7.4절).
   - 아니면 거리·부모를 쓰고 열거나(처음) 열린 목록에서 고친다.
-- 결과 node는 pool 차례 전부다(닿았으나 펼치지 않은 node 포함 — UE `HasPath`가 pool 전체를 본다). `expanded`는 한 번이라도 열렸는지다. `distance`는 node의 거리(UE `TotalCost` — 비용이 아니라 portal 가운데를 잇는 거리다, UE도 같다), 길이는 같은 값이다(UE는 부모 사슬을 pool 차례로 다시 더해 부모가 뒤인 node가 0이 된다 — 3.7.4절).
+- 결과 node는 pool 차례 전부다(닿았으나 펼치지 않은 node 포함 — UE `HasPath`가 pool 전체를 본다). `expanded`는 한 번이라도 열렸는지다. 펼치지 않은 node의 `distance`는 `cost` 칸(거절된 가장 작은 거리)이고 위치는 마지막으로 닿은 portal 가운데다. `distance`는 node의 거리(UE `TotalCost` — 비용이 아니라 portal 가운데를 잇는 거리다, UE도 같다), 길이는 같은 값이다(UE는 부모 사슬을 pool 차례로 다시 더해 부모가 뒤인 node가 0이 된다 — 3.7.4절).
 - backtracking이 없다(4.4절 17번): 한 방향 off-mesh link는 정방향으로만 지난다.
 
 #### 3.7.3 시험(`Navigation/Tests/NavEqsQueryTests.cpp`)
 
 - raycast: 시작점이 navmesh 밖이면 `startNotNavigable`·hit·start, 안이면 거짓.
-- batch 투영: 바닥 위 점, 범위 밖 점, 상자 밖이지만 구 안인 점(단일 `ProjectPoint`는 NotFound — 두 확인의 차이), 비유한 점 항목, 빈 work, navmesh 없음 NotReady, 잘못된 범위.
+- batch 투영: filter가 뺀 area 위 점(개정 84), 바닥 위 점, 범위 밖 점, 상자 밖이지만 구 안인 점(단일 `ProjectPoint`는 NotFound — 두 확인의 차이), 비유한 점 항목, 빈 work, navmesh 없음 NotReady, 잘못된 범위.
 - 여러 높이 투영: 두 층(바닥·다리)이 겹친 자리 두 결과(높이 golden), 높이 범위로 한 층만, 바닥 밖 빈 결과, minZ > maxZ.
-- 경로 거리 검색: 통로 바닥에서 거리 안 다각형 집합, 벽 너머(수평으로 가깝지만 돌아가야 하는) 다각형은 펼치지 않음(`expanded` 거짓·거리 ≥ distance), 다른 섬 다각형 없음, `Find`, 시작 다각형 없음 빈 결과, node 상한 `outOfNodes`(작은 `maxSearchNodes`).
+- 경로 거리 검색: 두 부모에서 닿는 node(먼저 거절된 뒤 다른 portal로 열림 — 위치·거리 golden, 개정 84), filter가 뺀 다각형, 통로 바닥에서 거리 안 다각형 집합, 벽 너머(수평으로 가깝지만 돌아가야 하는) 다각형은 펼치지 않음(`expanded` 거짓·거리 ≥ distance), 다른 섬 다각형 없음, `Find`, 시작 다각형 없음 빈 결과, node 상한 `outOfNodes`(작은 `maxSearchNodes`).
 
 #### 3.7.4 UE와 다른 점
 
