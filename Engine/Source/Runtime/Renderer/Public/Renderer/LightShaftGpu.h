@@ -11,7 +11,9 @@
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/FullscreenPixelShader.h>
+#include <Core/Math/Matrix4.h>
 #include <Renderer/LightShaft.h>
+#include <Renderer/Upscaler.h>
 
 // 광선 축 pass의 그래프 쪽이다(Docs/Design/Renderer 40.5g절 LS1b — UE LightShaftRendering.cpp).
 // 엔진 셰이더 FullscreenTriangleVertex·LightShaft*Pixel로 다운샘플(view 크기 ÷ 배율, RGBA16Float) →
@@ -59,6 +61,15 @@ struct LightShaftInputs {
     IntVec2 renderSize;
     // View 상수가 묶인 공유 상수 묶음이다(값으로 잡는다).
     const SharedConstantBindings* bindings = nullptr;
+    // 광선 축 TAA(40.5h절 LS1c — temporal이 null이면 끈다): 열린 TAA CS(PostChainShaders
+    // temporalLightShaft), 이전 결과(없으면 null — 섞기 1)와 그 크기, 현재 jitter 없는 clip → 이전
+    // clip, jitter(다운샘플 texel)다. TAA 결과(다음 프레임 history)는 temporalResult에 돌려준다.
+    const TemporalUpscalerShaders* temporal = nullptr;
+    GraphTexture history;
+    IntVec2 historySize;
+    Mat4d clipToPrevClip = Mat4d::Identity();
+    Vec2d jitter;
+    GraphTexture* temporalResult = nullptr;
 };
 
 // 엔진 집합에서 광선 축 셰이더를 연다. 실패: 타입·FullscreenTriangleVertex가 집합에 없음(엔진

@@ -250,4 +250,26 @@ TEST(Renderer_LightShaftFinishOcclusion) {
     CHECK(open);
 }
 
+// 광선 축 TAA 섞기(40.5h절 LS1c — UE AA_LERP 64): 이웃 범위 안 history는 1/64로 현재 값 쪽으로
+// 가고, 범위 밖 history는 이웃 최대(YCoCg)로 잘린 뒤 섞이며, reset이면 현재 값이다.
+TEST(Renderer_LightShaftTemporalBlend) {
+    const Vec3d neighbors[] = {Vec3d(0.8, 0.8, 0.8), Vec3d(1.0, 1.0, 1.0), Vec3d(1.2, 1.2, 1.2),
+                               Vec3d(0.9, 0.9, 0.9), Vec3d(1.1, 1.1, 1.1)};
+    const Span<const Vec3d> around(neighbors, 5);
+    const Vec3d filtered(1.0, 1.0, 1.0);
+    const Vec3d inside =
+        render::LightShaftTemporalBlend(filtered, Vec3d(1.1, 1.1, 1.1), around, false);
+    CHECK(ShaftNear(inside.x, 1.1 + (1.0 - 1.1) / 64.0));
+    const Vec3d outside =
+        render::LightShaftTemporalBlend(filtered, Vec3d(10.0, 10.0, 10.0), around, false);
+    CHECK(ShaftNear(outside.y, 1.2 + (1.0 - 1.2) / 64.0));
+    const Vec3d reset =
+        render::LightShaftTemporalBlend(filtered, Vec3d(10.0, 10.0, 10.0), around, true);
+    CHECK(ShaftNear(reset.x, 1.0) && ShaftNear(reset.z, 1.0));
+    // 색이 다르면 YCoCg 축마다 자른다: 빨간 history는 회색 이웃의 Co 범위(0)로 잘린다.
+    const Vec3d red =
+        render::LightShaftTemporalBlend(filtered, Vec3d(1.0, 0.0, 0.0), around, false);
+    CHECK(ShaftNear(red.x, red.z));
+}
+
 } // namespace rocks::test

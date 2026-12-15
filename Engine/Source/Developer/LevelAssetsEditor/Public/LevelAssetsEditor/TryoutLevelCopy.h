@@ -56,8 +56,9 @@ struct TryoutLevelAdoption {
     // 뺀 EditorOnly Actor·Component 수다.
     uint32 removedActors = 0;
     uint32 removedComponents = 0;
-    // native 편집 데이터를 읽은 노드 수와 첫 오류다(40.8절 6 — None이면 모두 읽었다). native 실패는
-    // 편입 실패가 아니다: 객체는 있고 native 상태만 형이 정한 빈 상태이며 원인은 Error 로그다.
+    // native 편집 데이터 본문의 노드 수(nativeNodes 수 — 찾지 못하거나 읽기에 실패한 노드도 센다)와
+    // 첫 오류다(40.8절 6 — None이면 모두 읽었다). native 실패는 편입 실패가 아니다: 객체는 있고
+    // native 상태만 형이 정한 빈 상태이며 원인은 Error 로그다.
     uint32 nativeDataNodes = 0;
     ErrorCode nativeDataError = ErrorCode::None;
 };

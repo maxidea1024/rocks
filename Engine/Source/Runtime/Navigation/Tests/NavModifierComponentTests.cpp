@@ -82,6 +82,9 @@ constexpr double SplineAside = 500.0;
 constexpr double SplineEnd = 900.0;
 
 constexpr const char* DynamicLayer = R"({ "Navigation": { "runtimeGeneration": "Dynamic" } })";
+// 과대 dirty 영역 Warning 문턱을 modifier 상자보다 작게 둔 Dynamic이다(정리 중 해제 관문 시험).
+constexpr const char* SmallDirtyWarningLayer =
+    R"({ "Navigation": { "runtimeGeneration": "Dynamic", "dirtyAreaWarningSizeThreshold": 1 } })";
 constexpr const char* ModifiersOnlyLayer =
     R"({ "Navigation": { "runtimeGeneration": "DynamicModifiersOnly" } })";
 // 키가 다른 agent 둘이다(바닥 위 140–160 cm 상자는 큰 agent 높이 안에만 든다).
@@ -104,6 +107,36 @@ class NavModifierTestActor final : public Actor {
 public:
     explicit NavModifierTestActor(Allocator& allocator) noexcept : Actor(allocator) {
     }
+};
+
+// 정리 hook에서 다른 Actor를 파괴하는 Actor다(게임을 끝내는 중 해제 시험 — 42.12절).
+class NavDestroyerActor final : public Actor {
+    ROCKS_NATIVE_TYPE(NavDestroyerActor, Actor, 0x6e61766465737472ull, 0x9a24c6e1b07d3f58ull)
+
+public:
+    explicit NavDestroyerActor(Allocator& allocator) noexcept : Actor(allocator) {
+    }
+
+    void OnDestroy(EndPlayReason) noexcept override {
+        // 파괴 전 살아 있는 modifier를 새로 고친다(바뀜 통지 — 게임을 끝내는 중 관문에 닿는다).
+        if (!refresh.IsNull()) {
+            (void)GetWorld().With<NavModifierComponent>(
+                refresh,
+                [](NavModifierComponent& value) noexcept { value.RefreshNavigationModifiers(); });
+        }
+
+        if (!target.IsNull()) {
+            const bool destroyed = GetWorld().DestroyActor(target).IsOk();
+            if (destroyedOut != nullptr) {
+                *destroyedOut = destroyed;
+            }
+        }
+    }
+
+    ObjectHandle target;
+    ObjectHandle refresh;
+    // 정리 hook의 파괴 결과를 받을 시험 쪽 칸이다(Actor는 정리 뒤 사라진다).
+    bool* destroyedOut = nullptr;
 };
 
 // body 형상을 늘 거부하는 상자다(주인 Primitive 하나의 실패 격리 시험 — 42.13절 M-2).
@@ -214,7 +247,12 @@ struct ModifierScene {
             auto token = RegisterNativeClass<NavModifierTestActor>(types);
             auto failing = RegisterNativeClass<NavFailingBodyComponent>(types);
             auto convex = RegisterNativeClass<NavConvexBodyComponent>(types);
-            registered = token.IsOk() && failing.IsOk() && convex.IsOk();
+            auto destroyer = RegisterNativeClass<NavDestroyerActor>(types);
+            registered = token.IsOk() && failing.IsOk() && convex.IsOk() && destroyer.IsOk();
+            if (destroyer) {
+                destroyerToken = destroyer.Value();
+            }
+
             if (convex) {
                 convexToken = convex.Value();
             }
@@ -261,6 +299,7 @@ struct ModifierScene {
     ~ModifierScene() {
         world.Reset();
         if (registered) {
+            CHECK(types.Unregister(destroyerToken).IsOk());
             CHECK(types.Unregister(convexToken).IsOk());
             CHECK(types.Unregister(failingToken).IsOk());
             CHECK(types.Unregister(actorToken).IsOk());
@@ -491,6 +530,7 @@ struct ModifierScene {
     TypeRegistrationToken actorToken{};
     TypeRegistrationToken failingToken{};
     TypeRegistrationToken convexToken{};
+    TypeRegistrationToken destroyerToken{};
     bool registered = false;
     bool ready = false;
     rocks::test::config::ConfigFixture settings;
@@ -1476,6 +1516,79 @@ TEST(NavModifierComponent_EndPlayLeavesNoDirtyAreas) {
     REQUIRE(scene.world->EndPlay(EndPlayReason::Quit));
     CHECK(navigation.PendingNavRelevantCount() == 0u);
     CHECK(navigation.PendingTileCount() == 0u);
+}
+
+// 42.12절: 게임을 끝내는 중(EndingPlay) 다른 Actor의 정리 hook이 modifier를 새로 고치고 그 주인을
+// 파괴해도 바뀜·해제 통지는 관문에서 버려진다. 끝난 뒤 상태는 OnWorldEndPlay가 dirty 영역·대기를
+// 비워 관문이 없어도 같으므로 로그로 가린다: Dynamic 해제가 영역을 쌓으면 과대 dirty 영역
+// Warning(문턱 1)이, Static 바뀜이 관문을 지나면 "빌드 뒤 바뀜" Info가 끝내는 동안 나온다.
+TEST(NavModifierComponent_UnregisterDuringEndingPlay) {
+    // 정리 hook이 modifier를 새로 고치고 주인을 파괴하게 하고 게임을 끝낸다. 먼저 만든 Actor가 먼저
+    // 정리된다. 끝내는 동안 나온 로그 수를 돌려준다(시작에서 나온 로그는 빼고).
+    auto endWithDestroyer = [](ModifierScene& scene, bool& destroyedTarget,
+                               usize& endingLogs) noexcept {
+        auto destroyer = scene.world->SpawnActor<NavDestroyerActor>();
+        if (!destroyer) {
+            return false;
+        }
+
+        ObjectHandle modifier;
+        if (scene.AddOwner(Vec3d(Left, 0.0, 0.0), false, modifier).IsNull()) {
+            return false;
+        }
+
+        auto owner = scene.world->With<Component>(
+            modifier, [](Component& value) noexcept { return value.GetOwner(); });
+        if (!owner) {
+            return false;
+        }
+
+        auto linked = scene.world->With<NavDestroyerActor>(
+            destroyer.Value(), [&](NavDestroyerActor& value) noexcept {
+                value.target = owner.Value();
+                value.refresh = modifier;
+                value.destroyedOut = &destroyedTarget;
+            });
+        if (!linked || !scene.world->BeginPlay() || scene.AreaAt(Left) != HoleArea) {
+            return false;
+        }
+
+        const usize before = scene.Logged();
+        if (!scene.world->EndPlay(EndPlayReason::Quit)) {
+            return false;
+        }
+
+        endingLogs = scene.Logged() - before;
+        return true;
+    };
+
+    {
+        // Dynamic: 해제 관문이 없으면 영역을 쌓으며 과대 dirty 영역 Warning이 나온다.
+        bool destroyedTarget = false;
+        usize endingLogs = 0;
+        ModifierScene scene(StringView(SmallDirtyWarningLayer), WorldKind::Game,
+                            "Adding an oversized navigation dirty area");
+        REQUIRE(scene.ready);
+        REQUIRE(scene.AddFloorAndBounds());
+        REQUIRE(endWithDestroyer(scene, destroyedTarget, endingLogs));
+        CHECK(destroyedTarget);
+        CHECK(endingLogs == 0u);
+        NavigationWorldSubsystem& navigation = *scene.Navigation();
+        CHECK(navigation.PendingNavRelevantCount() == 0u);
+        CHECK(navigation.PendingTileCount() == 0u);
+    }
+    {
+        // Static: 바뀜 관문이 없으면 새로 고침이 빌드 뒤 바뀜 Info를 낸다.
+        bool destroyedTarget = false;
+        usize endingLogs = 0;
+        ModifierScene scene(StringView(), WorldKind::Game, "runtimeGeneration is Static",
+                            LogLevel::Info);
+        REQUIRE(scene.ready);
+        REQUIRE(scene.AddFloorAndBounds());
+        REQUIRE(endWithDestroyer(scene, destroyedTarget, endingLogs));
+        CHECK(destroyedTarget);
+        CHECK(endingLogs == 0u);
+    }
 }
 
 // 42.4.3절: 따르던 spline(주인 root)이 사라지면 다시 모아 관이 지워지고, 못 찾음 Warning은

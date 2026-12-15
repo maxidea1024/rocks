@@ -471,6 +471,80 @@ TEST(TryoutSession_RunsSparksProgram) {
     }
 }
 
+// RunFrame 안에서 세션의 FindEngineSubsystem을 불러 결과를 남기는 시험 Engine Subsystem이다.
+class TryoutFindProbeSubsystem final : public EngineSubsystem {
+public:
+    static EngineSubsystemType Type() noexcept {
+        EngineSubsystemType type;
+        type.key = SubsystemKeyOf<TryoutFindProbeSubsystem>();
+        type.name = "TryoutFindProbe";
+        type.create = [](Allocator& allocator) noexcept -> Result<UniquePtr<EngineSubsystem>> {
+            auto created = UniquePtr<TryoutFindProbeSubsystem>::TryMake(allocator);
+            if (!created) {
+                return Result<UniquePtr<EngineSubsystem>>::Failure(created.Error());
+            }
+
+            return Result<UniquePtr<EngineSubsystem>>::Success(
+                UniquePtr<EngineSubsystem>(Move(created.Value())));
+        };
+        return type;
+    }
+
+    void OnFrameBegin(Engine&) noexcept override {
+        if (session != nullptr) {
+            auto found = session->FindEngineSubsystem<TryoutFindProbeSubsystem>();
+            inFrame = found ? ErrorCode::None : found.Error();
+            ++frames;
+        }
+    }
+
+    // 프레임 안에서 부를 세션과 그 결과다(시험 한 개가 쓴다).
+    inline static TryoutSession* session = nullptr;
+    inline static ErrorCode inFrame = ErrorCode::None;
+    inline static uint32 frames = 0;
+};
+
+// 셸이 세션 Engine의 Subsystem을 찾는다(32.93절 f-D4): 시작 전 WrongContext, Running이면 찾음·없는
+// 키 NotFound, RunFrame 안 Busy, 끝난 뒤 WrongContext.
+TEST(TryoutSession_FindEngineSubsystem) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    EditScene scene(env);
+    REQUIRE(scene.ready);
+    EngineGroupHold group;
+    REQUIRE(group.held);
+
+    TryoutSession session(env.allocator);
+    auto early = session.FindEngineSubsystem<TryoutFindProbeSubsystem>();
+    CHECK(!early && early.Error() == ErrorCode::WrongContext);
+
+    const EngineSubsystemType engineSubsystems[] = {TryoutFindProbeSubsystem::Type()};
+    TryoutStartArgs args = SessionArgs(10);
+    args.subsystems = Span<const EngineSubsystemType>(engineSubsystems);
+    TryoutLevelBody body(env.allocator);
+    REQUIRE(scene.Copy(body));
+    REQUIRE(session.Start(Move(args), Move(body)));
+    auto found = session.FindEngineSubsystem<TryoutFindProbeSubsystem>();
+    REQUIRE(found);
+    CHECK(found.Value() == session.GetEngine()->GetSubsystem<TryoutFindProbeSubsystem>());
+    auto missing = session.FindEngineSubsystem(SubsystemKeyOf<ScriptGameSubsystem>());
+    CHECK(!missing && missing.Error() == ErrorCode::NotFound);
+
+    TryoutFindProbeSubsystem::session = &session;
+    TryoutFindProbeSubsystem::inFrame = ErrorCode::None;
+    TryoutFindProbeSubsystem::frames = 0;
+    REQUIRE(session.Step());
+    TryoutFindProbeSubsystem::session = nullptr;
+    CHECK(TryoutFindProbeSubsystem::frames == 1);
+    CHECK(TryoutFindProbeSubsystem::inFrame == ErrorCode::Busy);
+
+    session.RequestStop();
+    REQUIRE(session.Step());
+    CHECK(session.State() == TryoutState::Stopped);
+    auto late = session.FindEngineSubsystem<TryoutFindProbeSubsystem>();
+    CHECK(!late && late.Error() == ErrorCode::WrongContext);
+}
+
 // 설정한 목록을 읽지 못하면 Tryout이 시작하지 않는다(ScriptGameSubsystem Initialize 실패 — e-D6,
 // 32.93절 f-D1 "깨진 목록").
 TEST(TryoutSession_BrokenSparksProgramFailsTheStart) {

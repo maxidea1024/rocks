@@ -1,6 +1,7 @@
 #include <PlumeCompiler/PlumeLiveConstantValues.h>
 
 #include "PlumeCompilerLog.h"
+#include "PlumeLiveConstantValuesRead.h"
 #include <Base/InitializerList.h>
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Move.h>
@@ -175,13 +176,14 @@ bool LiveValuesReads(const PlumeCompiledScriptData& script, uint32 element) noex
 }
 
 // 메시지 자리다: 즉시 상수 element를 근원으로 가진 첫 스크립트(ParameterLayouts 순서 — 시스템
-// 생성·갱신, 활성 이미터의 입자 생성·갱신)의 role과 이미터 id(06.12.11 PU4e5).
-void LiveValuesPlace(const PlumeCompiledSystemData& data, uint32 element,
+// 생성·갱신, 활성 이미터의 입자 생성·갱신)의 role과 이미터 id(06.12.11 PU4e5). 읽는 스크립트가
+// 없으면 거짓이다(형식 모순 — 결합이 읽는 uniform에서만 즉시 상수를 만든다).
+bool LiveValuesPlace(const PlumeCompiledSystemData& data, uint32 element,
                      PlumeCompileMessage& message) noexcept {
     for (const PlumeCompiledScriptData* script : {&data.systemSpawn, &data.systemUpdate}) {
         if (LiveValuesReads(*script, element)) {
             message.role = script->role;
-            return;
+            return true;
         }
     }
 
@@ -195,10 +197,12 @@ void LiveValuesPlace(const PlumeCompiledSystemData& data, uint32 element,
             if (LiveValuesReads(*script, element)) {
                 message.role = script->role;
                 message.emitter = emitter.id;
-                return;
+                return true;
             }
         }
     }
+
+    return false;
 }
 
 } // namespace
@@ -206,6 +210,12 @@ void LiveValuesPlace(const PlumeCompiledSystemData& data, uint32 element,
 Result<void> ApplyPlumeLiveConstantValues(Span<uint8> format,
                                           Span<const PlumeCompileConstant> values,
                                           Array<PlumeCompileMessage>& messages) noexcept {
+    return detail::ApplyPlumeLiveConstantValuesRead(format, values, nullptr, messages);
+}
+
+Result<void> detail::ApplyPlumeLiveConstantValuesRead(
+    Span<uint8> format, Span<const PlumeCompileConstant> values,
+    const PlumeCompiledSystemData* compiled, Array<PlumeCompileMessage>& messages) noexcept {
     if (auto registered = RegisterPlumeEngineTypes(); !registered) {
         return registered;
     }
@@ -281,15 +291,20 @@ Result<void> ApplyPlumeLiveConstantValues(Span<uint8> format,
     // 메시지가 있을 때만 형식 전체를 읽어 자리를 정한다(읽기 실패는 쓰기 전 CorruptData — 읽기가
     // 원인 Error 로그를 남긴다).
     if (!added.IsEmpty()) {
-        PlumeCompiledSystemData data;
-        if (auto parsed =
-                ReadPlumeCompiledSystemData(Span<const uint8>(format.Data(), format.Size()), data);
-            !parsed) {
-            return parsed;
+        PlumeCompiledSystemData parsedData;
+        if (compiled == nullptr) {
+            if (auto parsed = ReadPlumeCompiledSystemData(
+                    Span<const uint8>(format.Data(), format.Size()), parsedData);
+                !parsed) {
+                return parsed;
+            }
         }
 
+        const PlumeCompiledSystemData& data = compiled != nullptr ? *compiled : parsedData;
         for (usize index = 0; index < added.Size(); ++index) {
-            LiveValuesPlace(data, addedElements[index], added[index]);
+            if (!LiveValuesPlace(data, addedElements[index], added[index])) {
+                return LiveValuesCorrupt("a live constant is not read by any script");
+            }
         }
     }
 

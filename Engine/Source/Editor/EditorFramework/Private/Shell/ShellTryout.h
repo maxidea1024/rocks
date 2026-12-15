@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ShellTryoutSettings.h"
+#include "ShellTryoutSparks.h"
 
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
@@ -37,6 +38,7 @@ namespace rocks::editor {
 class EditorNotifications;
 class ShellAssetSource;
 class ShellLevels;
+class ShellSparksSave;
 
 // 셸 Tryout 재료다(Docs/Design/RocksStrata 35.13절 — ST10b3, UE PlayLevel.cpp
 // RequestPlaySession·StartQueuedPlaySessionRequest·RequestEndPlayMap). Tryout 세션 하나(ST10d 전)와
@@ -60,15 +62,6 @@ class ShellLevels;
 // 수명: 로더·레벨·알림·원천은 이 객체보다 오래 산다(레벨 재료 뒤에 만들어 먼저 부순다). 소멸은
 // 세션을 그 자리에서 끝내고(Shutdown) Tryout 설정 문맥과 엔진 묶음을 놓는다. UI 스레드(로더 스레드)
 // 전용이다.
-// Tryout이 돌릴 Sparks 프로그램의 프로젝트 재료다(Docs/Design/ScriptRuntime/35-EI6f.ko.md 32.93절
-// f-D1 — 프로젝트 Editor 타깃 출력의 목록). 하나라도 비면 스크립트 없이 돈다(엔진 전용 Strata·시험
-// 셸). 문자열은 ShellTryout보다 오래 산다.
-struct ShellTryoutScripts {
-    StringView projectDirectory{};
-    StringView projectName{};
-    StringView configuration{};
-};
-
 // Tryout Engine의 EngineSubsystem 칸 수다(EngineAssets·ScriptGame).
 inline constexpr usize TryoutEngineSubsystemCapacity = 2;
 
@@ -91,6 +84,12 @@ public:
 
     ShellTryout(const ShellTryout&) = delete;
     ShellTryout& operator=(const ShellTryout&) = delete;
+
+    // Sparks 저장 compile을 단다(없으면 null — Play가 원천을 훑는다). 이 객체보다 오래 산다
+    // (ScriptRuntime 35장 32.97절 b-D8·b-D9).
+    void SetSparksSave(const ShellSparksSave* save) noexcept {
+        sparksSave_ = save;
+    }
 
     // Strata.PlayWorld 명령 목록을 만들고 레벨 세션 관찰을 시작한다(단축키는 bindings의 지금 값).
     // 셋· bindings는 이 객체보다 오래 산다. 두 번 부르면 AlreadyExists, 그 밖은 매핑·할당 오류다.
@@ -168,13 +167,9 @@ private:
     void StartSession() noexcept;
     // 시작 실패 알림이다(Show Log).
     void NotifyStartFailed(ErrorCode error) noexcept;
-    // 이 시작이 Sparks 프로그램을 돌릴지 정한다(ScriptRuntime 35장 32.93절 f-D1): 참이면
-    // programFile에 목록 경로가 있다. 재료 없음은 조용히, 패키지 없음은 Info, 패키지가 있는데
-    // 목록이 없거나 훑지 못함은 Warning과 알림으로 거짓이다. 목록이 원천보다 오래됐으면
-    // Warning·알림 뒤 참이다(앞 목록으로 돈다).
-    bool PlanSparks(StringBuilderBase& programFile) noexcept;
-    // Sparks 경고 알림이다(Show Log — detail은 부제).
-    void NotifySparks(const TextLiteral& text, StringView detail) noexcept;
+    // Sparks 경고 알림이다(Show Log — detail은 부제, ShellTryoutSparks의 알림 함수 — state는 이
+    // 객체).
+    static void NotifySparks(const TextLiteral& text, StringView detail, void* state) noexcept;
     // 세션·게임 시작 설명·Tryout 설정 문맥을 이 순서로 놓는다(Engine이 문맥을 빌린다).
     void ReleaseSession() noexcept;
     // pause를 바꾼다(Pause·Resume 공용).
@@ -199,6 +194,8 @@ private:
     ShellTryoutSettings tryoutSettings_;
     // Sparks 프로그램 재료다(f-D1).
     ShellTryoutScripts scripts_;
+    // Sparks 저장 compile이다(없으면 null — b-D8).
+    const ShellSparksSave* sparksSave_ = nullptr;
     // Tryout Engine의 EngineSubsystem 목록 저장소다(EngineAssets·ScriptGame — 세션 동안 Engine이
     // 가리킨다).
     EngineSubsystemType engineSubsystems_[TryoutEngineSubsystemCapacity]{};

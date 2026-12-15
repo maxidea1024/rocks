@@ -101,6 +101,9 @@ public:
         return configuration == ClassDefaultsConfiguration::Editor ? editor_ : cooked_;
     }
 
+    // 그 구성 레코드의 지문이다(레코드 byte·구성·그래프 형식 버전의 ContentHash). 레코드 header가
+    // 만든 형의 TypeId를 담으므로 선언 subobject 표 항목 형을 SubobjectClass로 바꾸면 지문도 바뀐다
+    // (Docs/Design/Prefab 16.40절 SC7).
     const ContentHash& Fingerprint(ClassDefaultsConfiguration configuration) const noexcept {
         return configuration == ClassDefaultsConfiguration::Editor ? editorFingerprint_
                                                                    : cookedFingerprint_;

@@ -1,4 +1,5 @@
 #include <ContentHashing/ContentHasher.h>
+#include <Core/Time/DateTime.h>
 #include <Core/Text/Json.h>
 #include <SparksVm/Bytecode.h>
 #include <SparksVm/BytecodeFile.h>
@@ -51,6 +52,8 @@ constexpr StringView ProgramUtil = "fn Base(): int {\n    return 1;\n}\n";
 constexpr StringView ProgramZedFirst = "fn Alone(): int {\n    return 3;\n}\n";
 constexpr StringView ProgramZedSecond = "fn Alone(): int {\n    return 4;\n}\n";
 constexpr StringView ProgramZedThird = "fn Alone(): int {\n    return 5;\n}\n";
+// 목록 시각을 옛날로 둔다(같은 내용 build가 시각을 지금으로 바꾸는지 본다 — 7.5절 개정 25).
+constexpr int64 ProgramOldTicks = 630822816000000000ll; // 2000-01-01 UTC
 
 // Use는 Lib.Const의 상수를 쓴다. 상수 값만 바꾸면 Use 원문은 그대로인데 byte가 바뀐다.
 constexpr StringView ProgramUse = R"(import Lib.Const;
@@ -324,13 +327,23 @@ TEST(SparksTools_BuildWritesProgramList) {
             {"Game", "Main", "Game/Main", ProgramNoCycle},
         };
         constexpr usize ZedEntry = 2;
+        // 목록 시각은 명령 시작 시각이다(개정 26): 실행 전 시각 이상, 실행 뒤 시각 이하.
+        const auto checkListTime = [&](int64 before, int64 after) noexcept {
+            platform::FileInfo info;
+            REQUIRE(platform::PhysicalFileSystem().Stat(program.Data(), program.ByteCount(), info));
+            CHECK(info.modifiedTicks >= before);
+            CHECK(info.modifiedTicks <= after);
+        };
         {
             BufferOutput output(allocator);
+            const int64 before = DateTime::UtcNow().Ticks();
             CHECK(ProgramRun(allocator, arguments, output) == ExitSuccess);
+            const int64 after = DateTime::UtcNow().Ticks();
             CHECK(output.output.View() ==
                   "0 errors in 5 modules\nwrote 5 of 5 modules\nprogram changed\n");
             CHECK(output.error.IsEmpty());
             CHECK(!ProgramExists(temp.PathOf("Out/.lock").View()));
+            checkListTime(before, after);
         }
 
         Array<String> files(allocator);
@@ -339,12 +352,21 @@ TEST(SparksTools_BuildWritesProgramList) {
         Array<uint8> first(allocator);
         REQUIRE(ProgramReadBytes(program.View(), first));
 
-        // 같은 입력: 목록·모듈을 다시 쓰지 않는다.
+        // 같은 입력: 목록·모듈을 다시 쓰지 않는다. 목록 시각만 이번 시작 시각으로 바뀐다(개정 25·26
+        // — 마지막 성공한 compile).
+        REQUIRE(platform::PhysicalFileSystem().SetModifiedTime(program.Data(), program.ByteCount(),
+                                                               ProgramOldTicks));
         {
             BufferOutput output(allocator);
+            const int64 before = DateTime::UtcNow().Ticks();
             CHECK(ProgramRun(allocator, arguments, output) == ExitSuccess);
+            const int64 after = DateTime::UtcNow().Ticks();
             CHECK(output.output.View() ==
                   "0 errors in 5 modules\nwrote 0 of 5 modules\nprogram unchanged\n");
+            checkListTime(before, after);
+            Array<uint8> same(allocator);
+            REQUIRE(ProgramReadBytes(program.View(), same));
+            CHECK(ProgramSameBytes(same, first));
         }
 
         // 두 세대 목록 밖 `.sparkc`만 지운다(다른 파일은 둔다).

@@ -106,8 +106,8 @@ Result<void> BuildStiffnessIndices(const ClothSolverLod& lod, const Array<float>
                                    const Array<uint32>& particles, uint32 valence,
                                    ClothStiffness& stiffness, Array<uint8>& outIndices) noexcept;
 
-// 9.4절–9.6절: LOD 하나의 가장자리·굽힘 spring·굽힘 요소·면적·tether·최대 거리·backstop·anim drive
-// 구속을 만든다(켜짐·weight map 번호 포함). 실패는 할당 오류다.
+// 9.4절–9.7절: LOD 하나의 가장자리·굽힘 spring·굽힘 요소·면적·tether·최대 거리·backstop·anim drive
+// 구속과 압력 속도장을 만든다(켜짐·weight map 번호 포함). 실패는 할당 오류다.
 Result<void> BuildLodConstraints(const ClothSolverState& state, ClothSolverLod& lod,
                                  const ClothConfig& config, const ClothSimMesh& mesh,
                                  Allocator& allocator) noexcept;
@@ -169,5 +169,16 @@ void ApplyBackstop(ClothSolverState& state, const ClothSolverLod& lod, float mes
 
 // 9.6.7절: anim drive다. dt는 substep dt다.
 void ApplyAnimDrive(ClothSolverState& state, const ClothSolverLod& lod, float dt) noexcept;
+
+// 9.7.2절: LOD 하나의 압력 속도장 배열(요소 힘·입자 가속도)을 잡고, Pressure map이 있으면 요소
+// 평균 w_t를 만든다. 실패는 할당 오류다.
+Result<void> BuildLodPressure(ClothSolverLod& lod, const ClothSimMesh& mesh) noexcept;
+
+// 9.7.1절·9.7.3절·9.7.4절: 압력이 켜져 있으면 substep 시작 x·v로 요소 힘을 계산하고 LOD 입자마다
+// 가속도(baseAcceleration + 요소 번호 순 invM × 힘)를 lod.pressure.accelerations에 쓴 뒤 참을
+// 돌려준다. baseAcceleration은 중력 + 외력 자리다. 꺼져 있으면 아무것도 쓰지 않고 거짓이다.
+bool UpdatePressureAccelerations(const ClothSolverState& state, ClothSolverLod& lod,
+                                 const ClothWeightedValue& pressure,
+                                 const Vec3& baseAcceleration) noexcept;
 
 } // namespace rocks::cloth_solver

@@ -2,6 +2,7 @@
 
 #include "PlumeCompilerAllocator.h"
 #include "PlumeCompilerLog.h"
+#include "PlumeLiveConstantValuesRead.h"
 #include <Core/Move.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 #include <Plume/PlumeCompiledFormat.h>
@@ -60,8 +61,9 @@ Result<bool> CachedFinish(const PlumeSystemCompileRequest& request, PlumeCompile
 
     // 영속 저장소의 손상 원소가 같은 키로 계속 적중하지 않게 형식 전체를 읽어 본다(새 결과는
     // 쓰기가 이미 같은 읽기로 확인했다).
-    if (fromCache && !entry.format.IsEmpty()) {
-        PlumeCompiledSystemData data;
+    PlumeCompiledSystemData data;
+    const bool readWhole = fromCache && !entry.format.IsEmpty();
+    if (readWhole) {
         if (auto read = ReadPlumeCompiledSystemData(entry.format.View(), data); !read) {
             if (read.Error() == ErrorCode::OutOfMemory) {
                 return Result<bool>::Failure(ErrorCode::OutOfMemory);
@@ -73,8 +75,9 @@ Result<bool> CachedFinish(const PlumeSystemCompileRequest& request, PlumeCompile
     }
 
     if (!entry.format.IsEmpty()) {
-        if (auto applied = ApplyPlumeLiveConstantValues(entry.format.View(),
-                                                        request.rapidIterationValues, messages);
+        if (auto applied = detail::ApplyPlumeLiveConstantValuesRead(
+                entry.format.View(), request.rapidIterationValues, readWhole ? &data : nullptr,
+                messages);
             !applied) {
             if (applied.Error() == ErrorCode::OutOfMemory) {
                 return Result<bool>::Failure(ErrorCode::OutOfMemory);

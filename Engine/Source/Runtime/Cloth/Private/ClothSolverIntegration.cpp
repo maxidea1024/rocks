@@ -218,9 +218,21 @@ void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth, 
         dampingIntegrated = (dampingPowDt - 1.0f) / logValueByFrequency;
     }
 
+    // 9.7.4절: 동적 입자 가속도는 중력 → 외력 자리(UE legacy가 Update마다 늘 설치하는 ForceRule —
+    // 외력 × invM) → 압력 차례다. CX4·CX6a 전 외력은 0이라 +0을 더한다(중력 성분 −0이 +0이 된다).
+    const Vec3 externalAcceleration(0.0f, 0.0f, 0.0f);
+    const Vec3 baseAcceleration = cloth.gravity + externalAcceleration;
+    // 9.7절: 압력 힘은 적분 전에 substep 시작 x·v로 모두 계산한다(UE UpdateForces —
+    // PreIterationUpdate 맨 앞). 고정 입자의 v는 지난 substep 끝 (p − x) / dt다.
+    const bool pressureEnabled =
+        UpdatePressureAccelerations(state, lod, config.pressure, baseAcceleration);
+    const Array<Vec3>& pressureAccelerations = lod.pressure.accelerations;
+
     for (uint32 i = begin; i < end; ++i) {
         if (state.invM[i] != 0.0f) {
-            state.v[i] += cloth.gravity * dt;
+            const Vec3& acceleration =
+                pressureEnabled ? pressureAccelerations[i - begin] : baseAcceleration;
+            state.v[i] += acceleration * dt;
             if (localDampingEnabled) {
                 const Vec3 r = state.x[i] - center;
                 const Vec3 dv =

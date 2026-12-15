@@ -253,6 +253,12 @@ TEST(TextServiceWatch_RelevantChanges) {
         MakeChange(Kind::Modified, "ja/Edit.json5"),
         MakeChange(Kind::Modified, "ko/Old/Edit.json5"),
         MakeChange(Kind::Modified, "ko/Edit.json5.bak"),
+        MakeChange(Kind::Modified, "ko/Assets/Edit.json5"),
+        MakeChange(Kind::Modified, "ko/Meta/Old/Edit.json5"),
+        MakeChange(Kind::Modified, "ko/Meta/Edit.txt"),
+        MakeChange(Kind::Modified, "ko/Metadata/Edit.json5"),
+        MakeChange(Kind::Modified, "ja/Meta/Edit.json5"),
+        MakeChange(Kind::Added, "ja/Meta"),
         MakeChange(Kind::Added, "ja"),
         MakeChange(Kind::Added, "kor"),
         MakeChange(Kind::Renamed, "ja/A.json5", "ja/B.json5"),
@@ -275,6 +281,10 @@ TEST(TextServiceWatch_RelevantChanges) {
         MakeChange(Kind::Renamed, "ko/Edit.json5", "ja/Edit.json5"),
         MakeChange(Kind::Renamed, "ko-KR", "Draft"),
         MakeChange(Kind::Modified, "ko-KP/Edit.json5"),
+        // Meta 하위 폴더 자체와 그 바로 아래 번역 파일(LZ5a2b — 폴더 이름은 대소문자 무시).
+        MakeChange(Kind::Modified, "ko/Meta/Engine.json5"),
+        MakeChange(Kind::Added, "en/meta/Engine.json5"),
+        MakeChange(Kind::Removed, "ko/Meta"),
         MakeChange(Kind::Overflow, ""),
         MakeChange(Kind::RootRemoved, ""),
     };

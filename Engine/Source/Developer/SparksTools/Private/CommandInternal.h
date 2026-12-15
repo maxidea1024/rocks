@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Text/StringBuilder.h>
+#include <Core/Time/DateTime.h>
 #include <Platform/File.h>
 #include <SparksCompiler/Compilation.h>
 #include <SparksCompiler/Diagnostic.h>
@@ -49,7 +50,7 @@ struct CommandContext {
         : allocator(allocator), files(files), arguments(arguments), output(output),
           workspace(allocator), sources(allocator), diagnostics(allocator),
           compilation(allocator, sources), modules(allocator), packages(allocator),
-          moduleFolder(allocator) {
+          moduleFolder(allocator), startedTicks(DateTime::UtcNow().Ticks()) {
     }
 
     Allocator& allocator;
@@ -65,6 +66,8 @@ struct CommandContext {
     // `--out`의 목록 폴더 기준 상대 경로(`/` 구분, 같으면 빈 값 — `--program`일 때만, 7.5절 개정
     // 24)
     String moduleFolder;
+    // 명령을 시작한 시각이다(작업 공간을 읽기 전 — 관리 출력 목록의 수정 시각, 7.5절 개정 26).
+    int64 startedTicks = 0;
 };
 
 // 발급한 manifest로 한 확인 컴파일이다(`build --issue-ids`가 다시 컴파일하지 않고 그 결과로 쓴다).

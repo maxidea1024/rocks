@@ -266,7 +266,8 @@ Result<String> BuildAbsolutePath(Allocator& allocator, StringView path) noexcept
     return Path::MakeAbsolute(allocator, StringView(working.Data(), bytes), path);
 }
 
-// 프로그램 목록을 쓴다(내용이 같으면 쓰지 않는다). 값은 종료 코드, changed는 쓴 여부다.
+// 프로그램 목록을 쓴다(내용이 같으면 쓰지 않는다). 목록의 수정 시각은 명령 시작 시각이다(7.5절
+// 개정 26 — compile 도중 저장한 원천이 목록보다 늦게 남는다). 값은 종료 코드, changed는 쓴 여부다.
 int32 WriteProgram(CommandContext& context, const Compilation& compilation,
                    Span<const ProgramModule> modules, bool& changed) noexcept {
     changed = false;
@@ -306,24 +307,29 @@ int32 WriteProgram(CommandContext& context, const Compilation& compilation,
         return ReportProblem(context, target, "cannot read the file", ExitError);
     }
 
-    if (compared.Value().same) {
-        return ExitSuccess;
+    if (!compared.Value().same) {
+        auto replaced = ReplaceFile(context.allocator, context.files, target, BytesOf(list.View()));
+        if (!replaced) {
+            return ExitError;
+        }
+
+        if (!replaced.Value()) {
+            return ReportProblem(context, target,
+                                 replaced.Value().code == platform::FileCode::NotDurable
+                                     ? NotDurableMessage
+                                     : StringView("cannot write the file"),
+                                 ExitError);
+        }
+
+        changed = true;
     }
 
-    auto replaced = ReplaceFile(context.allocator, context.files, target, BytesOf(list.View()));
-    if (!replaced) {
-        return ExitError;
+    // 내용이 같아도 시각은 찍는다(목록 시각 = 마지막 성공한 compile의 시작 — 7.5절 개정 25·26,
+    // 편집기의 원천보다 오래됨 판정).
+    if (!context.files.SetModifiedTime(target.Data(), target.ByteCount(), context.startedTicks)) {
+        return ReportProblem(context, target, "cannot update the file time", ExitError);
     }
 
-    if (!replaced.Value()) {
-        return ReportProblem(context, target,
-                             replaced.Value().code == platform::FileCode::NotDurable
-                                 ? NotDurableMessage
-                                 : StringView("cannot write the file"),
-                             ExitError);
-    }
-
-    changed = true;
     return ExitSuccess;
 }
 
