@@ -715,6 +715,17 @@ private:
     // 재생성 표지를 켠다(c5-D3). 실패(할당·읽기)는 표지를 켠 부분까지 item에 남긴다(호출자가
     // DropRegeneration으로 지운다).
     Result<void> ListRegenerationParts(detail::ScriptRegenerationItem& item) noexcept;
+    // item.parts의 cursor부터 각 부분의 선언 subobject를 너비 우선으로 잇는다(표지는 위와 같다).
+    Result<void> ExpandRegenerationParts(detail::ScriptRegenerationItem& item,
+                                         usize cursor) noexcept;
+    // owner의 선언 subobject를 parent 부분 아래로 item.parts에 더한다(한 단계).
+    Result<void> AppendDeclaredParts(detail::ScriptRegenerationItem& item, ObjectHandle owner,
+                                     uint32 parent) noexcept;
+    // 재생성 집합의 item마다 처리기의 실행 중 부분을 부분으로 더한다(32.62절 c5c3-D2): 자기
+    // item이던 부분은 집합에서 빼 옮기고, 더한 부분의 선언 subobject를 잇는다. 실패는 reason과
+    // 오류다(표지를 켠 것은 work에 남는다 — 호출자의 거부 정리가 지운다).
+    Result<void> AbsorbRuntimeParts(detail::ScriptRegeneration& work,
+                                    StringBuilderBase& reason) noexcept;
     // 새 뿌리 item.fresh의 선언 subobject를 옛 부분과 짝 짓고 Sparks 부분의 VM 값을 되쓴다(c5-D4).
     // 짝은 pairs에 더하고(예약했다) 버린 부분은 dropped에 센다. 부분 하나의 실패는 그 값만 잃는다.
     void CarryRegenerationParts(detail::ScriptRegenerationItem& item,

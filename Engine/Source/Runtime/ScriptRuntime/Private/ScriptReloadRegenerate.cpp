@@ -97,54 +97,151 @@ Result<ObjectHandle> ScriptRuntime::RegenerationRoot(ObjectHandle object) noexce
 }
 
 Result<void> ScriptRuntime::ListRegenerationParts(detail::ScriptRegenerationItem& item) noexcept {
+    // 너비 우선: 뿌리 아래를 먼저 담고 담은 부분마다 그 아래를 잇는다.
+    if (auto appended = AppendDeclaredParts(item, item.old, detail::NoRegenerationParent);
+        !appended) {
+        return appended;
+    }
+
+    return ExpandRegenerationParts(item, 0);
+}
+
+Result<void> ScriptRuntime::ExpandRegenerationParts(detail::ScriptRegenerationItem& item,
+                                                    usize cursor) noexcept {
+    for (; cursor < item.parts.Size(); ++cursor) {
+        const ObjectHandle owner = item.parts[cursor].old;
+        if (auto appended = AppendDeclaredParts(item, owner, static_cast<uint32>(cursor));
+            !appended) {
+            return appended;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ScriptRuntime::AppendDeclaredParts(detail::ScriptRegenerationItem& item,
+                                                ObjectHandle owner, uint32 parent) noexcept {
     ObjectRegistry& registry = host_.Registry();
     DeclaredSubobjectValue declared[MaxClassSubobjects];
-    // 너비 우선: 뿌리 아래를 먼저 담고 담은 부분마다 그 아래를 잇는다.
-    uint32 parent = detail::NoRegenerationParent;
-    ObjectHandle owner = item.old;
-    usize cursor = 0;
-    while (true) {
-        auto read = registry.ReadDeclaredSubobjects(host_.Access(), owner, declared);
-        if (!read) {
-            return Result<void>::Failure(read.Error());
+    auto read = registry.ReadDeclaredSubobjects(host_.Access(), owner, declared);
+    if (!read) {
+        return Result<void>::Failure(read.Error());
+    }
+
+    for (usize index = 0; index < read.Value(); ++index) {
+        if (declared[index].object.IsNull()) {
+            continue;
         }
 
-        for (usize index = 0; index < read.Value(); ++index) {
-            if (declared[index].object.IsNull()) {
-                continue;
+        auto type = registry.AcquireType(host_.Access(), declared[index].object);
+        auto encoded = host_.ToVm(declared[index].object);
+        if (!type || !encoded) {
+            return Result<void>::Failure(!type ? type.Error() : encoded.Error());
+        }
+
+        detail::ScriptRegenerationPart part(*allocator_);
+        part.parent = parent;
+        part.id = declared[index].id;
+        part.type = type.Value().Id();
+        part.old = declared[index].object;
+        part.vm = encoded.Value();
+        InstanceState* const state = instances_.Find(part.vm);
+        part.script = state != nullptr;
+        if (!item.parts.TryPushBack(Move(part))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        if (state != nullptr) {
+            state->regenerating = true;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ScriptRuntime::AbsorbRuntimeParts(detail::ScriptRegeneration& work,
+                                               StringBuilderBase& reason) noexcept {
+    if (regenerationHandler_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    ObjectRegistry& registry = host_.Registry();
+    Array<ObjectHandle> runtime(*allocator_);
+    // 다른 item의 부분으로 옮긴 item 표지다(끝에 집합에서 뺀다).
+    Array<uint8> absorbed(*allocator_);
+    if (!absorbed.TryResize(work.items.Size())) {
+        reason.Append("the regeneration set could not be extended with run-time components "
+                      "(OutOfMemory)");
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (uint8& mark : absorbed) {
+        mark = 0;
+    }
+
+    const auto failed = [&](const detail::ScriptRegenerationItem& item, const char* step,
+                            ErrorCode error) noexcept {
+        reason.AppendFormat("the components added at run time to a Sparks object of class '{}' "
+                            "could not be {} for regeneration ({})",
+                            item.record != nullptr ? item.record->name.View() : StringView("?"),
+                            step, ErrorCodeName(error));
+        return Result<void>::Failure(error);
+    };
+    for (usize at = 0; at < work.items.Size(); ++at) {
+        if (absorbed[at] != 0) {
+            continue;
+        }
+
+        runtime.Clear();
+        if (auto listed = regenerationHandler_->ListRuntimeParts(work.items[at].old, runtime);
+            !listed) {
+            return failed(work.items[at], "listed", listed.Error());
+        }
+
+        for (const ObjectHandle old : runtime) {
+            // 자기 클래스가 바뀌어 단독 뿌리였던 component는 소유 Actor의 부분으로 옮긴다.
+            for (usize other = 0; other < work.items.Size(); ++other) {
+                if (other != at && work.items[other].old == old) {
+                    absorbed[other] = 1;
+                }
             }
 
-            auto type = registry.AcquireType(host_.Access(), declared[index].object);
-            auto encoded = host_.ToVm(declared[index].object);
+            auto type = registry.AcquireType(host_.Access(), old);
+            auto encoded = host_.ToVm(old);
             if (!type || !encoded) {
-                return Result<void>::Failure(!type ? type.Error() : encoded.Error());
+                return failed(work.items[at], "read", !type ? type.Error() : encoded.Error());
             }
 
             detail::ScriptRegenerationPart part(*allocator_);
-            part.parent = parent;
-            part.id = declared[index].id;
             part.type = type.Value().Id();
-            part.old = declared[index].object;
+            part.old = old;
             part.vm = encoded.Value();
+            part.runtime = true;
             InstanceState* const state = instances_.Find(part.vm);
             part.script = state != nullptr;
-            if (!item.parts.TryPushBack(Move(part))) {
-                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            const usize first = work.items[at].parts.Size();
+            if (!work.items[at].parts.TryPushBack(Move(part))) {
+                return failed(work.items[at], "listed", ErrorCode::OutOfMemory);
             }
 
             if (state != nullptr) {
                 state->regenerating = true;
             }
-        }
 
-        if (cursor >= item.parts.Size()) {
-            return Result<void>::Success();
+            if (auto expanded = ExpandRegenerationParts(work.items[at], first); !expanded) {
+                return failed(work.items[at], "listed", expanded.Error());
+            }
         }
-
-        parent = static_cast<uint32>(cursor);
-        owner = item.parts[cursor].old;
-        ++cursor;
     }
+
+    // 옮긴 item을 뒤에서부터 뺀다(그 부분의 표지는 새 부분 목록이 다시 켰다).
+    for (usize at = work.items.Size(); at > 0; --at) {
+        if (absorbed[at - 1] != 0) {
+            static_cast<void>(work.items.TryRemoveAt(at - 1)); // 줄이기는 실패하지 않는다
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 void ScriptRuntime::CarryRegenerationParts(detail::ScriptRegenerationItem& item,
@@ -168,18 +265,24 @@ void ScriptRuntime::CarryRegenerationParts(detail::ScriptRegenerationItem& item,
         const ObjectHandle owner = part.parent == detail::NoRegenerationParent
                                        ? item.fresh
                                        : item.parts[part.parent].fresh;
-        // 새 owner의 같은 SubobjectGuid·같은 타입 subobject가 짝이다(c5-D4).
-        auto read = owner.IsNull()
-                        ? Result<usize>::Success(0)
-                        : registry.ReadDeclaredSubobjects(host_.Access(), owner, declared);
-        for (usize index = 0; read && index < read.Value() && part.fresh.IsNull(); ++index) {
-            if (declared[index].id != part.id || declared[index].object.IsNull()) {
-                continue;
-            }
+        if (part.runtime) {
+            // 실행 중 부분은 처리기가 새 뿌리에 다시 만든 객체가 짝이다(32.62절 c5c3-D6).
+            part.fresh =
+                owner.IsNull() ? ObjectHandle{} : regenerationHandler_->FreshRuntimePart(part.old);
+        } else {
+            // 새 owner의 같은 SubobjectGuid·같은 타입 subobject가 짝이다(c5-D4).
+            auto read = owner.IsNull()
+                            ? Result<usize>::Success(0)
+                            : registry.ReadDeclaredSubobjects(host_.Access(), owner, declared);
+            for (usize index = 0; read && index < read.Value() && part.fresh.IsNull(); ++index) {
+                if (declared[index].id != part.id || declared[index].object.IsNull()) {
+                    continue;
+                }
 
-            auto type = registry.AcquireType(host_.Access(), declared[index].object);
-            if (type && type.Value().Id() == part.type) {
-                part.fresh = declared[index].object;
+                auto type = registry.AcquireType(host_.Access(), declared[index].object);
+                if (type && type.Value().Id() == part.type) {
+                    part.fresh = declared[index].object;
+                }
             }
         }
 

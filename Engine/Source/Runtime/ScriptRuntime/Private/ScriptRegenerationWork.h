@@ -26,6 +26,8 @@ struct ScriptRegenerationPart {
     TypeId type{};
     ObjectHandle old;
     bool script = false;
+    // 처리기가 알려 준 실행 중 부분이다(32.62절 c5c3-D2 — 새 객체는 FreshRuntimePart로 짝 짓는다).
+    bool runtime = false;
     uint64 vm = 0;
     sparks::VmSavedValues saved;
     ObjectHandle fresh;

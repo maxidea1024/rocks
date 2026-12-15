@@ -875,7 +875,7 @@ TEST(ActorRegeneration_ComponentChecksLeaveWorldUnchanged) {
     REQUIRE(world.Shutdown());
 }
 
-// component와 Actor를 함께 끝낸다(ScriptRuntime 28장 32.62절 c5b5-D1): 두 목록을 먼저 모두 검사해
+// component와 Actor를 함께 끝낸다(ScriptRuntime 28장 32.61절 c5b5-D1): 두 목록을 먼저 모두 검사해
 // 하나라도 틀리면 아무것도 끝내지 않고, 끝나는 component의 hook이 묶음의 Actor에 파괴를 요청해도
 // 그 Actor까지 끝낸다.
 TEST(ActorRegeneration_EndsComponentsAndActorsTogether) {

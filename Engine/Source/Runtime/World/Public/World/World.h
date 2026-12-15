@@ -814,7 +814,7 @@ public:
     Result<void> EndComponentsForRegeneration(Span<const ObjectHandle> components) noexcept;
 
     // components와 actors를 함께 끝낸다(component 먼저 — 남는 Actor의 component 단독 재생성과 Actor
-    // 재생성을 한 묶음으로, ScriptRuntime 28장 32.62절 c5b5-D1). 두 목록을 먼저 모두 검사하므로
+    // 재생성을 한 묶음으로, ScriptRuntime 28장 32.61절 c5b5-D1). 두 목록을 먼저 모두 검사하므로
     // 끝나는 component의 hook이 묶음의 Actor에 파괴를 요청해도 그 Actor까지 끝낸다(실패하지
     // 않는다). 허용 자리·검사·오류는 위 두 함수와 같다(하나라도 틀리면 아무것도 바꾸지 않는다).
     Result<void> EndForRegeneration(Span<const ObjectHandle> actors,
