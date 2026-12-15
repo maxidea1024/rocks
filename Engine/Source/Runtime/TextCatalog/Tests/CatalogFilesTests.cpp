@@ -775,6 +775,38 @@ TEST(TextCatalog_ItemCheckRejectsMissingPluralCategories) {
                            "text 'A.Short' has no 'many' case") == 1);
 }
 
+// 규칙 14(LZ4d2b): 다른 문자 체계의 번역은 경고만 하고 넣는다.
+TEST(TextCatalog_ItemCheckWarnsScriptMismatch) {
+    SystemAllocator allocator;
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    StringBuilder<1024> entries(allocator);
+    AppendAcceptedEntry(entries, "A.Open", "파일 열기", "Open file");
+    // 검수 끝 항목은 경고하지 않는다(다른 문자 체계의 이름을 일부러 둔 글).
+    entries
+        .Append("    \"A.Name\": { text: \"김철수\", translatedFrom: \"Kim\", state: \"reviewed\", "
+                "accepted: \"")
+        .Append(TextAcceptanceHash("김철수").View())
+        .Append("\" },\n");
+    REQUIRE(WritePair(folder, "Engine", "ja", "Check",
+                      "    \"A.Open\": { source: \"Open file\" },\n"
+                      "    \"A.Name\": { source: \"Kim\" },\n",
+                      entries.View()));
+
+    const String engine = CatalogRootPath(folder, "Engine");
+    const StringView roots[] = {engine.View()};
+    auto read = ReadCatalog(Span<const StringView>(roots), "ja", TextCatalogReadMode::Preview);
+    REQUIRE(read);
+    const TextCatalogReadResult& result = read.Value();
+    CHECK(result.catalog.EntryCount() == 2);
+    CHECK(result.errorCount == 0);
+    CHECK(result.diagnostics.Size() == 1);
+    CHECK(CountDiagnostics(result, TextCatalogSeverity::Warning,
+                           "text 'A.Open' has 4 letters in other scripts (most in Hang)") == 1);
+    CHECK(CountDiagnostics(result, TextCatalogSeverity::Warning, "A.Name") == 0);
+    CHECK(ShowText(result.catalog, "A.Open", "Open file").value.View() == "파일 열기");
+}
+
 TEST(TextCatalog_RejectsSourcePatternErrors) {
     SystemAllocator allocator;
     CatalogScratchDirectory folder;
