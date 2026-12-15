@@ -21,11 +21,13 @@ inline constexpr StringView KoreanUi = "Engine/Content/Localization/ko/Ui.json5"
 // text-export 형식 인자다.
 inline constexpr StringView ExportPoFormat = "--format=po";
 inline constexpr StringView ExportCsvFormat = "--format=csv";
+inline constexpr StringView ExportXliffFormat = "--format=xliff";
 
 // 조립 버퍼 크기다.
 inline constexpr usize ImportTextBytes = 4096;
 
-// ko를 scratch의 name으로 format(ExportPoFormat·ExportCsvFormat) 내보내고 내보내기 id를 돌려준다.
+// ko를 scratch의 name으로 format(ExportPoFormat·ExportCsvFormat·ExportXliffFormat) 내보내고
+// 내보내기 id를 돌려준다.
 inline String ExportKorean(const CommandScratch& scratch, const String& root, StringView name,
                            StringView format) {
     const String out = RootArgument(scratch, "--out=", name);

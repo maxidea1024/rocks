@@ -18,6 +18,8 @@ inline constexpr StringView TranslatorConstantsNamespace = "Constants";
 // 엔진이 배정하는 입자 id 속성이다(UE AcquireID·UniqueID 계수기 — 배정은 합성 PU4e).
 inline constexpr StringView TranslatorParticleIdName = "Particles.ID";
 inline constexpr StringView TranslatorParticleUniqueIdName = "Particles.UniqueID";
+// 남김 mask 이름이다(쓰기가 bool만 받고 커밋이 행을 남길지 정한다).
+inline constexpr StringView TranslatorDataInstanceAlive = "DataInstance.Alive";
 
 // text의 첫 마디가 segment와 같은가(대소문자 무시 — PUD67). 같으면 rest는 첫 점 뒤다. 점이 없으면
 // false다.

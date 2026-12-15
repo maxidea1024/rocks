@@ -34,7 +34,7 @@ public:
     // 기록 목록들의 기록 공간(PaintList::SetRecordSpace)이다. 값이 바뀌면 기록을 모두 버린다(옛
     // 기록은 옛 공간 좌표다). 같은 값이면 아무것도 하지 않는다.
     void SetRecordSpace(const AffineTransform2D& space) noexcept;
-    // 기록 중 들어온 지연 그리기(Element::SetPaintDeferred)를 이 cache가 푸는지다(Docs/Design/
+    // 기록 중 들어온 지연 그리기(Element::SetPaintDeferral)를 이 cache가 푸는지다(Docs/Design/
     // UiToolkit 48.3절). 기본은 참이다 — 창 cache는 루트 기록 뒤 지연 요소를 내용 위 layer에 clip
     // 없이 기록해 항목 끝에 두고, 재사용 프레임에도 그 항목을 그대로 쓴다. 자식 기록을 다른 목록에
     // 붙이는 안쪽 cache(지역 cache·보관 표면 내용)는 거짓으로 두고, 주인이 붙인 뒤

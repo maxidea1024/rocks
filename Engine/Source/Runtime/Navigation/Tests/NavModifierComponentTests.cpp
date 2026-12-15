@@ -1,0 +1,667 @@
+// nav 관여·modifier 컴포넌트 시험이다(Docs/Design/EngineRuntime 42.4.1·42.4.2절, Navigation 2.7절):
+// 주인 body 원소 상자·failsafe 상자, area·바꾸기 규칙, 주인 root 변환·주인 Primitive 따라가기,
+// 한 프레임 묶기, 관여 끄기·파괴, 갱신 방식별 규칙, agent 높이 포함 칠하기, 변환 사건.
+#include <Base/NumericLimits.h>
+#include <Collision/BodySettings.generated.h>
+#include <Collision/CollisionSettings.generated.h>
+#include <Collision/CollisionTypes.generated.h>
+#include <Config/Tests/ConfigTestSupport.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
+#include <Core/Math/Rotator.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Move.h>
+#include <Core/Text/NamePool.h>
+#include <Navigation/NavAreaDefinition.generated.h>
+#include <Navigation/NavGeometryExport.h>
+#include <Navigation/NavMeshBoundsVolume.generated.h>
+#include <Navigation/NavMeshBoundsVolume.h>
+#include <Navigation/NavMeshBuilder.h>
+#include <Navigation/NavMeshTileBytes.h>
+#include <Navigation/NavModifierCollectContext.h>
+#include <Navigation/NavModifierComponent.generated.h>
+#include <Navigation/NavModifierComponent.h>
+#include <Navigation/NavRelevantComponent.generated.h>
+#include <Navigation/NavRelevantComponent.h>
+#include <Navigation/NavigationSettings.generated.h>
+#include <Navigation/NavigationSettings.h>
+#include <Navigation/NavigationModule.h>
+#include <Navigation/NavigationWorldSubsystem.h>
+#include <Physics/PhysicsSettings.generated.h>
+#include <Physics/PhysicsSettings.h>
+#include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/Actor.h>
+#include <World/Component.generated.h>
+#include <World/Primitives/BoxComponent.generated.h>
+#include <World/Primitives/BoxComponent.h>
+#include <World/Primitives/CapsuleComponent.generated.h>
+#include <World/Primitives/CapsuleComponent.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/Primitives/ShapeComponent.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/SceneComponent.h>
+#include <World/World.h>
+#include <string.h>
+
+namespace rocks::test::nav_modifier_component_tests_file {
+
+namespace {
+
+constexpr double FloorHalf = 1200.0;       // cm(바닥 반 크기)
+constexpr double SlabHalfZ = 10.0;         // cm(윗면 z = 0)
+const Vec3d VolumeScale(15.0, 15.0, 3.0);  // 기본 반 크기 100 → 3000 × 3000 × 600
+const Vec3d OwnerHalf(60.0, 60.0, 50.0);   // cm(주인 상자)
+constexpr double Left = -700.0;            // cm(왼쪽 자리 x)
+constexpr double Right = 700.0;            // cm(오른쪽 자리 x)
+constexpr double Clear = 0.0;              // cm(늘 걸을 수 있는 가운데 x)
+constexpr double TickSeconds = 1.0 / 60.0; // 초
+constexpr int MaxSettleTicks = 64;
+// 바닥 위 agent 높이(144) 안에 뜬 failsafe 상자다(z 140–160).
+constexpr double FloatingZ = 150.0;
+const Vec3d FloatingExtent(100.0, 100.0, 10.0);
+
+constexpr const char* DynamicLayer = R"({ "Navigation": { "runtimeGeneration": "Dynamic" } })";
+constexpr const char* ModifiersOnlyLayer =
+    R"({ "Navigation": { "runtimeGeneration": "DynamicModifiersOnly" } })";
+
+class NavModifierTestActor final : public Actor {
+    ROCKS_NATIVE_TYPE(NavModifierTestActor, Actor, 0x6e61766d6f646163ull, 0x51d7a3c20e9b4f18ull)
+
+public:
+    explicit NavModifierTestActor(Allocator& allocator) noexcept : Actor(allocator) {
+    }
+};
+
+bool Contains(StringView text, const char* needle) noexcept {
+    const usize length = strlen(needle);
+    if (length > text.ByteCount()) {
+        return false;
+    }
+
+    for (usize i = 0; i + length <= text.ByteCount(); ++i) {
+        if (memcmp(text.Data() + i, needle, length) == 0) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 이 문구가 든 level 로그 수다.
+class LogCounter final : public RuntimeLogSink {
+public:
+    LogCounter(LogLevel level, const char* needle) noexcept : level_(level), needle_(needle) {
+    }
+
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.level == level_ && Contains(event.message, needle_)) {
+            ++count;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 count = 0;
+
+private:
+    LogLevel level_;
+    const char* needle_;
+};
+
+LogSystemConfig ManualLogs() noexcept {
+    LogSystemConfig config;
+    config.mode = LogMode::Manual;
+    config.globalMinimum = LogLevel::Debug;
+    return config;
+}
+
+// 바닥 하나·경계 volume 하나의 navigation 장면이다. layer가 비면 Static이다.
+struct ModifierScene {
+    explicit ModifierScene(StringView layer = StringView(DynamicLayer),
+                           WorldKind kind = WorldKind::Game, const char* needle = "",
+                           LogLevel level = LogLevel::Warning) noexcept
+        : counter(level, needle), logs(logAllocator, ManualLogs()), types(allocator),
+          modules(types, allocator) {
+        ready = logs.Start().IsOk() && logs.AddSink(counter).IsOk();
+        if (RegisterWorldTypes(modules).IsOk() && RegisterNavigationTypes(modules).IsOk()) {
+            auto token = RegisterNativeClass<NavModifierTestActor>(types);
+            registered = token.IsOk();
+            if (token) {
+                actorToken = token.Value();
+            }
+        }
+
+        rocks::config::ConfigContext& context = settings.Context();
+        if (!layer.IsEmpty()) {
+            ready = ready && registered && RegisterWorldTypes(settings.registration).IsOk() &&
+                    RegisterNavigationTypes(settings.registration).IsOk() &&
+                    context.RegisterSettings<NavigationSettings>().IsOk() &&
+                    context
+                        .AddLayerText(rocks::config::ConfigLayer::Engine, "Engine.json5", "Engine",
+                                      "<engine>", layer)
+                        .IsOk() &&
+                    context.Sync().IsOk();
+        }
+
+        subsystemTypes[0] = NavigationWorldSubsystem::Type();
+        WorldDesc desc;
+        desc.name = "NavModifierComponent";
+        desc.context = {0x4e4d4f44ull, 1};
+        desc.timeStep = {TickSeconds, 0.25, 8};
+        desc.kind = kind;
+        desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes);
+        desc.settings = layer.IsEmpty() ? nullptr : &context;
+        desc.objects.names = &settings.names;
+        auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
+        if (created) {
+            world = Move(created.Value());
+        }
+
+        ready =
+            ready && registered && world && world->Initialize().IsOk() && Navigation() != nullptr;
+    }
+
+    ~ModifierScene() {
+        world.Reset();
+        if (registered) {
+            CHECK(types.Unregister(actorToken).IsOk());
+        }
+
+        CHECK(modules.Unregister().IsOk());
+    }
+
+    NavigationWorldSubsystem* Navigation() noexcept {
+        return world ? world->GetSubsystem<NavigationWorldSubsystem>() : nullptr;
+    }
+
+    uint32 Logged() noexcept {
+        (void)logs.Pump();
+        return counter.count;
+    }
+
+    // 바닥과 경계 volume이다.
+    bool AddFloorAndBounds() noexcept {
+        auto floor = world->SpawnActor<NavModifierTestActor>();
+        if (!floor) {
+            return false;
+        }
+
+        auto box = world->AddComponent<BoxComponent>(floor.Value());
+        if (!box) {
+            return false;
+        }
+
+        auto placed = world->With<BoxComponent>(box.Value(), [](BoxComponent& value) noexcept {
+            return value.SetBoxExtent(Vec3d(FloorHalf, FloorHalf, SlabHalfZ)).IsOk() &&
+                   value.SetRelativeLocation(Vec3d(0.0, 0.0, -SlabHalfZ)).IsOk();
+        });
+        auto volume = world->SpawnActor<NavMeshBoundsVolume>(
+            SpawnParams::At(Transform(Quatd::Identity(), Vec3d::Zero(), VolumeScale)));
+        return placed && placed.Value() && volume.IsOk();
+    }
+
+    // location에 주인 Actor를 둔다. withBox면 root가 반 크기 OwnerHalf 상자(형상)이고 아니면 일반
+    // SceneComponent다. modifier(NavModifierComponent)를 out에 돌려준다.
+    ObjectHandle AddOwner(const Vec3d& location, bool withBox, ObjectHandle& modifier) noexcept {
+        auto actor = world->SpawnActor<NavModifierTestActor>();
+        if (!actor) {
+            return {};
+        }
+
+        Result<ObjectHandle> root = withBox ? world->AddComponent<BoxComponent>(actor.Value())
+                                            : world->AddComponent<SceneComponent>(actor.Value());
+        if (!root) {
+            return {};
+        }
+
+        auto rooted = world->With<Actor>(actor.Value(), [&](Actor& value) noexcept {
+            return value.SetRootComponent(root.Value()).IsOk();
+        });
+        if (!rooted || !rooted.Value()) {
+            return {};
+        }
+
+        if (withBox) {
+            auto sized = world->With<BoxComponent>(root.Value(), [](BoxComponent& value) noexcept {
+                return value.SetBoxExtent(OwnerHalf).IsOk();
+            });
+            if (!sized || !sized.Value()) {
+                return {};
+            }
+        }
+
+        auto moved = world->With<SceneComponent>(root.Value(), [&](SceneComponent& value) noexcept {
+            return value.SetRelativeLocation(location).IsOk();
+        });
+        auto added = world->AddComponent<NavModifierComponent>(actor.Value());
+        if (!moved || !moved.Value() || !added) {
+            return {};
+        }
+
+        modifier = added.Value();
+        return root.Value();
+    }
+
+    template <class Function>
+    auto On(ObjectHandle modifier, Function&& function) noexcept {
+        return world->With<NavModifierComponent>(modifier, Forward<Function>(function));
+    }
+
+    bool MoveRoot(ObjectHandle root, const Vec3d& location) noexcept {
+        auto moved = world->With<SceneComponent>(root, [&](SceneComponent& value) noexcept {
+            return value.SetRelativeLocation(location).IsOk();
+        });
+        return moved && moved.Value();
+    }
+
+    // 대기 tile이 빌 때까지 Tick한다(적어도 한 번).
+    bool Settle() noexcept {
+        NavigationWorldSubsystem& navigation = *Navigation();
+        for (int i = 0; i < MaxSettleTicks; ++i) {
+            if (!world->Tick(TickSeconds)) {
+                return false;
+            }
+
+            // 파괴 요청은 그 프레임 정리 단계에서 등록을 풀고 dirty는 다음 Tick에 tile이 된다 —
+            // 적어도 두 번 Tick한다.
+            if (i > 0 && navigation.PendingTileCount() == 0u &&
+                navigation.PendingNavRelevantCount() == 0u) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // x 자리 바닥 위 점 아래 poly area다(투영 실패 — 구멍이면 -1).
+    int AreaAt(double x) noexcept {
+        NavMesh& navMesh = Navigation()->AgentNavMesh(0);
+        Result<NavLocation> projected = navMesh.ProjectPoint(Vec3d(x, 0.0, 0.0));
+        if (!projected) {
+            return -1;
+        }
+
+        Result<uint8> area = navMesh.PolyArea(projected.Value().polyRef);
+        return area ? static_cast<int>(area.Value()) : -1;
+    }
+
+    // 지금 navmesh tile byte가 지금 World 전체 빌드와 같은지다(증분 = 전체).
+    bool MatchesFullBuild() noexcept {
+        NavigationWorldSubsystem& navigation = *Navigation();
+        SystemAllocator data;
+        Array<Box<double>> bounds(data);
+        NavGeometry geometry;
+        if (!CollectNavBounds(*world, bounds) ||
+            !CollectNavGeometry(*world, PhysicsSettings{}, navigation.Areas(), geometry)) {
+            return false;
+        }
+
+        const NavAgentConfig& agent = navigation.AgentConfig(0);
+        Result<NavMesh> full = NavMeshBuilder::Build(geometry, bounds.View(), agent.agent,
+                                                     agent.generation, navigation.Areas());
+        Array<uint8> expected(data);
+        Array<uint8> actual(data);
+        if (!full || !navigation::AppendTileBytes(full.Value(), expected) ||
+            !navigation::AppendTileBytes(navigation.AgentNavMesh(0), actual) ||
+            expected.Size() != actual.Size()) {
+            return false;
+        }
+
+        return memcmp(expected.Data(), actual.Data(), expected.Size()) == 0;
+    }
+
+    LogCounter counter;
+    SystemAllocator logAllocator;
+    LogSystem logs;
+    LogInstallScope installed{logs};
+    SystemAllocator allocator;
+    TypeRegistry types;
+    ModuleRegistration modules;
+    TypeRegistrationToken actorToken{};
+    bool registered = false;
+    bool ready = false;
+    rocks::test::config::ConfigFixture settings;
+    WorldSubsystemType subsystemTypes[1];
+    UniquePtr<World> world;
+};
+
+constexpr int HoleArea = -1;
+constexpr int DefaultArea = static_cast<int>(NavAreaDefault);
+
+} // namespace
+
+// 42.4.2절: 주인 상자 둘레를 Null로 칠하고(구멍), 상자 root를 옮기면 따라간다. 증분 tile = 전체.
+TEST(NavModifierComponent_HoleFollowsOwnerBox) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    ObjectHandle modifier;
+    const ObjectHandle root = scene.AddOwner(Vec3d(Left, 0.0, 50.0), true, modifier);
+    REQUIRE(!root.IsNull());
+    REQUIRE(scene.world->BeginPlay());
+    CHECK(scene.AreaAt(Left) == HoleArea);
+    CHECK(scene.AreaAt(Clear) == DefaultArea);
+    CHECK(scene.MatchesFullBuild());
+
+    REQUIRE(scene.MoveRoot(root, Vec3d(Right, 0.0, 50.0)));
+    REQUIRE(scene.Settle());
+    CHECK(scene.AreaAt(Left) == DefaultArea);
+    CHECK(scene.AreaAt(Right) == HoleArea);
+    CHECK(scene.MatchesFullBuild());
+}
+
+// 42.4.2절: 원소 없는 주인(일반 SceneComponent root)은 failsafe 상자다. root는 navigation 입력이
+// 아니어도 변환 사건으로 따라간다(Navigation 2.7.3절). 한 프레임 여러 이동은 수집 한 번이다(ND57).
+TEST(NavModifierComponent_FailsafeFollowsPlainRoot) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    ObjectHandle modifier;
+    const ObjectHandle root = scene.AddOwner(Vec3d(Left, 0.0, 0.0), false, modifier);
+    REQUIRE(!root.IsNull());
+    REQUIRE(scene.world->BeginPlay());
+    NavigationWorldSubsystem& navigation = *scene.Navigation();
+    CHECK(scene.AreaAt(Left) == HoleArea);
+
+    const uint64 collected = navigation.NavRelevantCollectCount();
+    REQUIRE(scene.MoveRoot(root, Vec3d(Clear, 300.0, 0.0)));
+    REQUIRE(scene.MoveRoot(root, Vec3d(Clear, -300.0, 0.0)));
+    REQUIRE(scene.MoveRoot(root, Vec3d(Right, 0.0, 0.0)));
+    CHECK(navigation.PendingNavRelevantCount() == 1u);
+    REQUIRE(scene.world->Tick(TickSeconds));
+    CHECK(navigation.NavRelevantCollectCount() == collected + 1u);
+    REQUIRE(scene.Settle());
+    CHECK(scene.AreaAt(Left) == DefaultArea);
+    CHECK(scene.AreaAt(Right) == HoleArea);
+    CHECK(scene.MatchesFullBuild());
+}
+
+// 42.4.1·42.4.2절: area Obstacle, 관여 끄기·켜기, RefreshNavigationModifiers 여러 번은 한 번,
+// component 파괴 → 지워짐.
+TEST(NavModifierComponent_AreaRelevancyAndDestroy) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    ObjectHandle modifier;
+    REQUIRE(!scene.AddOwner(Vec3d(Left, 0.0, 0.0), false, modifier).IsNull());
+    auto obstacle = scene.settings.names.TryIntern(NavAreaObstacleName);
+    REQUIRE(obstacle);
+    REQUIRE(scene.On(
+        modifier, [&](NavModifierComponent& value) noexcept { value.SetArea(obstacle.Value()); }));
+    REQUIRE(scene.world->BeginPlay());
+    NavigationWorldSubsystem& navigation = *scene.Navigation();
+    CHECK(scene.AreaAt(Left) == static_cast<int>(NavAreaObstacle));
+
+    REQUIRE(scene.On(modifier, [](NavModifierComponent& value) noexcept {
+        value.SetNavigationRelevancy(false);
+    }));
+    REQUIRE(scene.Settle());
+    CHECK(scene.AreaAt(Left) == DefaultArea);
+
+    const uint64 collected = navigation.NavRelevantCollectCount();
+    REQUIRE(scene.On(modifier, [](NavModifierComponent& value) noexcept {
+        value.SetNavigationRelevancy(true);
+        value.RefreshNavigationModifiers();
+        value.RefreshNavigationModifiers();
+    }));
+    REQUIRE(scene.Settle());
+    CHECK(navigation.NavRelevantCollectCount() == collected + 1u);
+    CHECK(scene.AreaAt(Left) == static_cast<int>(NavAreaObstacle));
+
+    REQUIRE(scene.world->DestroyComponent(modifier));
+    REQUIRE(scene.Settle());
+    CHECK(scene.AreaAt(Left) == DefaultArea);
+    CHECK(scene.MatchesFullBuild());
+}
+
+// Navigation 2.7.1절: 같은 프레임 등록 → 해제는 대기·수집이 없다.
+TEST(NavModifierComponent_RegisterThenDestroySameFrame) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    REQUIRE(scene.world->BeginPlay());
+    NavigationWorldSubsystem& navigation = *scene.Navigation();
+    const uint64 collected = navigation.NavRelevantCollectCount();
+    ObjectHandle modifier;
+    REQUIRE(!scene.AddOwner(Vec3d(Left, 0.0, 0.0), false, modifier).IsNull());
+    CHECK(navigation.PendingNavRelevantCount() == 1u);
+    REQUIRE(scene.world->DestroyComponent(modifier));
+    REQUIRE(scene.Settle());
+    CHECK(navigation.NavRelevantCollectCount() == collected);
+    CHECK(scene.AreaAt(Left) == DefaultArea);
+}
+
+// 42.4.2절: 모르는 area 이름·Null 바꾸기는 Warning 한 번 뒤 그 컴포넌트를 빼고 다른 컴포넌트는
+// 칠한다. Default·바꾸기 없음은 아무것도 칠하지 않는다.
+TEST(NavModifierComponent_RejectedAreasLeftOut) {
+    ModifierScene scene(StringView(DynamicLayer), WorldKind::Game, "nav relevant component");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    ObjectHandle unknown;
+    ObjectHandle replacesNull;
+    ObjectHandle defaultArea;
+    ObjectHandle hole;
+    REQUIRE(!scene.AddOwner(Vec3d(Left, 0.0, 0.0), false, unknown).IsNull());
+    REQUIRE(!scene.AddOwner(Vec3d(Right, 0.0, 0.0), false, replacesNull).IsNull());
+    REQUIRE(!scene.AddOwner(Vec3d(Clear, 700.0, 0.0), false, defaultArea).IsNull());
+    REQUIRE(!scene.AddOwner(Vec3d(Clear, -700.0, 0.0), false, hole).IsNull());
+    auto missing = scene.settings.names.TryIntern("NoSuchArea");
+    auto nullName = scene.settings.names.TryIntern(NavAreaNullName);
+    auto defaultName = scene.settings.names.TryIntern(NavAreaDefaultName);
+    REQUIRE(missing);
+    REQUIRE(nullName);
+    REQUIRE(defaultName);
+    REQUIRE(scene.On(
+        unknown, [&](NavModifierComponent& value) noexcept { value.SetArea(missing.Value()); }));
+    REQUIRE(scene.On(replacesNull, [&](NavModifierComponent& value) noexcept {
+        value.SetAreaToReplace(nullName.Value());
+    }));
+    REQUIRE(scene.On(defaultArea, [&](NavModifierComponent& value) noexcept {
+        value.SetArea(defaultName.Value());
+    }));
+    REQUIRE(scene.world->BeginPlay());
+    CHECK(scene.AreaAt(Left) == DefaultArea);
+    CHECK(scene.AreaAt(Right) == DefaultArea);
+    NavMesh& navMesh = scene.Navigation()->AgentNavMesh(0);
+    Result<NavLocation> top = navMesh.ProjectPoint(Vec3d(Clear, 700.0, 0.0));
+    CHECK(top.IsOk());
+    Result<NavLocation> bottom = navMesh.ProjectPoint(Vec3d(Clear, -700.0, 0.0));
+    CHECK(!bottom.IsOk());
+    CHECK(scene.Logged() == 2u);
+    // 다시 모아도 같은 대상은 다시 알리지 않는다(대상마다 한 번).
+    REQUIRE(scene.On(
+        unknown, [](NavModifierComponent& value) noexcept { value.RefreshNavigationModifiers(); }));
+    REQUIRE(scene.Settle());
+    CHECK(scene.Logged() == 2u);
+}
+
+// Navigation 2.7.2절: 바닥 위 agent 높이 안에 뜬 상자는 includeAgentHeight면 바닥을 칠하고 아니면
+// 칠하지 않는다.
+TEST(NavModifierComponent_IncludeAgentHeight) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    ObjectHandle withHeight;
+    ObjectHandle withoutHeight;
+    const ObjectHandle floating = scene.AddOwner(Vec3d(Left, 0.0, FloatingZ), false, withHeight);
+    REQUIRE(!floating.IsNull());
+    REQUIRE(!scene.AddOwner(Vec3d(Right, 0.0, FloatingZ), false, withoutHeight).IsNull());
+    REQUIRE(scene.On(withHeight, [](NavModifierComponent& value) noexcept {
+        value.failsafeExtent = FloatingExtent;
+    }));
+    REQUIRE(scene.On(withoutHeight, [](NavModifierComponent& value) noexcept {
+        value.failsafeExtent = FloatingExtent;
+        value.includeAgentHeight = false;
+    }));
+    REQUIRE(scene.world->BeginPlay());
+    CHECK(scene.AreaAt(Left) == HoleArea);
+    CHECK(scene.AreaAt(Right) == DefaultArea);
+    CHECK(scene.MatchesFullBuild());
+
+    // 떠 있는 상자를 옮기면 바닥 구멍이 따라간다(dirty 영역 UseAgentHeight).
+    REQUIRE(scene.MoveRoot(floating, Vec3d(Clear, 700.0, FloatingZ)));
+    REQUIRE(scene.Settle());
+    CHECK(scene.AreaAt(Left) == DefaultArea);
+    NavMesh& navMesh = scene.Navigation()->AgentNavMesh(0);
+    CHECK(!navMesh.ProjectPoint(Vec3d(Clear, 700.0, 0.0)).IsOk());
+    CHECK(scene.MatchesFullBuild());
+}
+
+// 42.4.2절: 주인 상자 크기 바뀜(DataChanged)도 따른다(Navigation ND58).
+TEST(NavModifierComponent_FollowsOwnerPrimitiveData) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    ObjectHandle modifier;
+    const ObjectHandle root = scene.AddOwner(Vec3d(Left, 0.0, 50.0), true, modifier);
+    REQUIRE(!root.IsNull());
+    REQUIRE(scene.world->BeginPlay());
+    constexpr double Widened = 300.0;
+    CHECK(scene.AreaAt(Left + 250.0) == DefaultArea);
+    REQUIRE(scene.world->With<BoxComponent>(root, [](BoxComponent& value) noexcept {
+        return value.SetBoxExtent(Vec3d(Widened, OwnerHalf.y, OwnerHalf.z)).IsOk();
+    }));
+    REQUIRE(scene.Settle());
+    CHECK(scene.AreaAt(Left + 250.0) == HoleArea);
+    CHECK(scene.MatchesFullBuild());
+}
+
+// Navigation 2.7.1절: DynamicModifiersOnly도 modifier 이동을 따른다. Static은 처음 빌드에만 들고
+// 빌드 뒤 바뀜은 Info 한 번이다.
+TEST(NavModifierComponent_GenerationModes) {
+    {
+        ModifierScene scene{StringView(ModifiersOnlyLayer)};
+        REQUIRE(scene.ready);
+        REQUIRE(scene.AddFloorAndBounds());
+        ObjectHandle modifier;
+        const ObjectHandle root = scene.AddOwner(Vec3d(Left, 0.0, 0.0), false, modifier);
+        REQUIRE(!root.IsNull());
+        REQUIRE(scene.world->BeginPlay());
+        CHECK(scene.AreaAt(Left) == HoleArea);
+        REQUIRE(scene.MoveRoot(root, Vec3d(Right, 0.0, 0.0)));
+        REQUIRE(scene.Settle());
+        CHECK(scene.AreaAt(Left) == DefaultArea);
+        CHECK(scene.AreaAt(Right) == HoleArea);
+    }
+    {
+        ModifierScene scene(StringView(), WorldKind::Game, "runtimeGeneration is Static",
+                            LogLevel::Info);
+        REQUIRE(scene.ready);
+        REQUIRE(scene.AddFloorAndBounds());
+        ObjectHandle modifier;
+        const ObjectHandle root = scene.AddOwner(Vec3d(Left, 0.0, 0.0), false, modifier);
+        REQUIRE(!root.IsNull());
+        REQUIRE(scene.world->BeginPlay());
+        NavigationWorldSubsystem& navigation = *scene.Navigation();
+        CHECK(scene.AreaAt(Left) == HoleArea);
+        REQUIRE(scene.MoveRoot(root, Vec3d(Right, 0.0, 0.0)));
+        CHECK(navigation.PendingNavRelevantCount() == 0u);
+        REQUIRE(scene.world->Tick(TickSeconds));
+        CHECK(scene.AreaAt(Left) == HoleArea);
+        CHECK(scene.Logged() == 1u);
+    }
+}
+
+// 42.4.2절 원소 규칙: 캡슐은 (R, R, 원통 길이) — 반구만인 캡슐은 높이 0, 돌린 주인은 Convex,
+// 축 정렬 회전은 AABB다.
+TEST(NavModifierComponent_ElementBoxes) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    auto actor = scene.world->SpawnActor<NavModifierTestActor>();
+    REQUIRE(actor);
+    auto capsule = scene.world->AddComponent<CapsuleComponent>(actor.Value());
+    auto modifier = scene.world->AddComponent<NavModifierComponent>(actor.Value());
+    REQUIRE(capsule);
+    REQUIRE(modifier);
+    REQUIRE(scene.world->With<Actor>(actor.Value(), [&](Actor& value) noexcept {
+        return value.SetRootComponent(capsule.Value()).IsOk();
+    }));
+    NavigationWorldSubsystem& navigation = *scene.Navigation();
+    const PhysicsSettings physics;
+    auto collect = [&](NavGeometry& geometry) noexcept {
+        auto appended = scene.On(modifier.Value(), [&](NavModifierComponent& value) noexcept {
+            const NavModifierCollectContext context{*scene.world, navigation.Areas(), physics};
+            return value.AppendNavigationModifiers(context, geometry);
+        });
+        return appended.IsOk();
+    };
+    auto setCapsule = [&](float radius, float halfHeight) noexcept {
+        auto set = scene.world->With<CapsuleComponent>(
+            capsule.Value(), [&](CapsuleComponent& value) noexcept {
+                return value.SetCapsuleSize(radius, halfHeight).IsOk();
+            });
+        return set && set.Value();
+    };
+
+    REQUIRE(setCapsule(30.0f, 80.0f));
+    NavGeometry tall;
+    REQUIRE(collect(tall));
+    REQUIRE(tall.modifiers.Size() == 1u);
+    CHECK(tall.modifiers[0].shape == NavAreaShape::Box);
+    CHECK(tall.modifiers[0].includeAgentHeight);
+    CHECK(tall.modifiers[0].area == NavAreaNull);
+    CHECK(tall.modifiers[0].bounds.min.z == -100.0);
+    CHECK(tall.modifiers[0].bounds.max.z == 100.0);
+    CHECK(tall.modifiers[0].bounds.max.x == 30.0);
+
+    REQUIRE(setCapsule(30.0f, 30.0f));
+    NavGeometry round;
+    REQUIRE(collect(round));
+    REQUIRE(round.modifiers.Size() == 1u);
+    CHECK(round.modifiers[0].bounds.min.z == 0.0);
+    CHECK(round.modifiers[0].bounds.max.z == 0.0);
+
+    REQUIRE(
+        scene.world->With<CapsuleComponent>(capsule.Value(), [](CapsuleComponent& value) noexcept {
+            return value.SetRelativeRotation(Rotator<double>(0.0, 45.0, 0.0).ToQuaternion()).IsOk();
+        }));
+    NavGeometry turned;
+    REQUIRE(collect(turned));
+    REQUIRE(turned.modifiers.Size() == 1u);
+    CHECK(turned.modifiers[0].shape == NavAreaShape::Convex);
+}
+
+// Navigation 2.7.3절: transformUpdated는 루트와 자손이 각자 낸다.
+TEST(NavModifierComponent_TransformUpdatedEvent) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    auto actor = scene.world->SpawnActor<NavModifierTestActor>();
+    REQUIRE(actor);
+    auto root = scene.world->AddComponent<SceneComponent>(actor.Value());
+    auto child = scene.world->AddComponent<SceneComponent>(actor.Value());
+    REQUIRE(root);
+    REQUIRE(child);
+    REQUIRE(scene.world->With<Actor>(actor.Value(), [&](Actor& value) noexcept {
+        return value.SetRootComponent(root.Value()).IsOk();
+    }));
+    REQUIRE(scene.world->With<SceneComponent>(child.Value(), [&](SceneComponent& value) noexcept {
+        return value.AttachTo(root.Value()).IsOk();
+    }));
+    uint32 rootEvents = 0;
+    uint32 childEvents = 0;
+    ObjectHandle seen;
+    auto subscribe = [&](ObjectHandle component, uint32& count) noexcept {
+        auto added =
+            scene.world->With<SceneComponent>(component, [&](SceneComponent& value) noexcept {
+                return value.transformUpdated.TryAddLambda(
+                    [&count, &seen](WeakObjectRef<SceneComponent> moved) noexcept {
+                        ++count;
+                        seen = moved.Handle();
+                    });
+            });
+        return added.IsOk();
+    };
+    REQUIRE(subscribe(root.Value(), rootEvents));
+    REQUIRE(subscribe(child.Value(), childEvents));
+    REQUIRE(scene.MoveRoot(root.Value(), Vec3d(100.0, 0.0, 0.0)));
+    CHECK(rootEvents == 1u);
+    CHECK(childEvents == 1u);
+    REQUIRE(scene.MoveRoot(child.Value(), Vec3d(0.0, 50.0, 0.0)));
+    CHECK(rootEvents == 1u);
+    CHECK(childEvents == 2u);
+    CHECK(seen == child.Value());
+}
+
+} // namespace rocks::test::nav_modifier_component_tests_file

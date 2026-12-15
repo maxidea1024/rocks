@@ -12,7 +12,6 @@ namespace rocks {
 namespace {
 
 constexpr usize NormalTriangleCount = 6;
-constexpr float NormalByteMax = 255.0f;
 constexpr float NormalHalf = 0.5f;
 // UE ExtractSampleInfo는 texel 중심((좌표 + 0.5) · scale)을 위치로 쓴다.
 constexpr float NormalTexelCenter = 0.5f;
@@ -148,9 +147,7 @@ uint8 TerrainMerge::EncodeNormalComponent(float component) noexcept {
         return 0;
     }
 
-    const float unit = (component + 1.0f) * NormalHalf;
-    const float scaled = math::Clamp(unit, 0.0f, 1.0f) * NormalByteMax;
-    return static_cast<uint8>(math::Floor(scaled + NormalHalf));
+    return terrain_shader_math::UnormToByte((component + 1.0f) * NormalHalf);
 }
 
 Result<void> TerrainMerge::ComputeNormals(const TerrainNormalGrid& grid, int32 x0, int32 y0,

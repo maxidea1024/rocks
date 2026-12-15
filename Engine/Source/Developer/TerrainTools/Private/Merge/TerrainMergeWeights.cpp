@@ -18,8 +18,6 @@ namespace {
 constexpr float WeightFullScale = 65535.0f;
 // 8 bit weight w의 16 bit 값은 w · 257이다(UE PackWeight(w / 255) — 65535 / 255 = 257).
 constexpr uint32 WeightByteExpand = 257;
-constexpr float WeightByteMax = 255.0f;
-constexpr float WeightUnormHalf = 0.5f;
 // 구멍 layer는 edit layer alpha 대신 1을 쓴다(UE GetDefaultAdditiveBlendParams).
 constexpr float HoleEditLayerAlpha = 1.0f;
 // edit layer weight alpha 범위다(UE WeightmapAlpha ClampMin·ClampMax — LandscapeEditLayer.h).
@@ -213,8 +211,7 @@ void FinalizeBlendedWeights(Span<const TerrainPaintLayerBlend> paintLayers,
 
 // UE PackWeightmapPS: UnpackWeight 값을 RGBA8 unorm으로 쓴다(floor(clamp(f) · 255 + 0.5)).
 uint8 WeightToByte(uint16 value) noexcept {
-    const float weight = math::Clamp(ReadMergedWeight(value), 0.0f, 1.0f);
-    return static_cast<uint8>(math::Floor(weight * WeightByteMax + WeightUnormHalf));
+    return terrain_shader_math::UnormToByte(ReadMergedWeight(value));
 }
 
 bool IsWeightPlaneSize(usize size, usize vertexCount) noexcept {

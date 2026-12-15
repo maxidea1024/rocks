@@ -263,21 +263,27 @@ Result<void> CacheRoot::Rebuild(const Element& root, int32 layer) noexcept {
     const uint64 paint = root.subtreePaintRevision_;
     const uint64 volatility = root.volatilityRevision_;
     int32 highest = layer;
+    // 안쪽 cache의 루트가 자기도 지연이면, 받는 목록에서 지연 여부가 이미 정해졌으므로 기록
+    // 안에서는 제자리로 그린다(48.3절 — 아니면 루트가 이 기록의 지연 목록에 들어가 버려져 내용이
+    // 빈다).
+    if (!resolvesDeferred_ && root.IsPaintDeferred()) {
+        scratch_.resolvingDeferred_ = &root;
+    }
+
     auto recorded = root.PaintSubtree(scratch_, layer, highest, this, false);
     if (!recorded) {
         return recorded;
     }
 
     // 창 cache는 지연 요소를 내용 위에 항목으로 기록한다(48.3절). root_는 아래 Publish 전이라
-    // 아직 옛 값일 수 있어 지연 뿌리 상속은 root를 직접 쓴다.
+    // 아직 옛 값일 수 있어 지연 뿌리 상속은 root를 직접 쓴다. 안쪽 cache가 받은 지연은 Publish가
+    // 버린다(주인이 QueueDeferredDescendants로 받는 목록에 넣는다).
     if (resolvesDeferred_) {
         const Element::InheritedPaint base{1.0f, rootForeground_, rootDisabled_, false};
-        auto resolved = root.PaintDeferredQueue(scratch_, 0, highest, this, base);
+        auto resolved = root.PaintDeferredQueue(scratch_, 0, 0, highest, this, base);
         if (!resolved) {
             return resolved;
         }
-    } else {
-        scratch_.deferred_.Clear();
     }
 
     if (plan != root.planRevision_) {
@@ -540,6 +546,11 @@ Result<void> CacheRoot::Refresh(const Element& root, int32 layer) noexcept {
 }
 
 void CacheRoot::Publish() noexcept {
+    // 공개 기록에는 지연 항목이 없다 — 창 cache는 풀어서 항목으로 두었고, 안쪽 cache와 Refresh의
+    // 재기록 중 들어온 지연은 버린다(48.3절).
+    scratch_.deferred_.Clear();
+    scratch_.deferredPopups_.Clear();
+    scratch_.resolvingDeferred_ = nullptr;
     auto previous = Move(list_);
     list_ = Move(scratch_);
     scratch_ = Move(previous);

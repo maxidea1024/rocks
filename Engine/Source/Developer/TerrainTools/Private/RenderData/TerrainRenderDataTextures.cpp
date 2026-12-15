@@ -1,6 +1,7 @@
 // 공유 heightmap 텍스처 조립(Docs/Design/Terrain 2.4절 렌더 데이터 규칙 4 — UE 병합 뒤 mip 복사,
 // LandscapeEditLayers.cpp:4700–4728).
 #include <Base/Checked.h>
+#include <Core/Assert.h>
 #include <Platform/Memory.h>
 #include <TerrainTools/RenderData/TerrainRenderData.h>
 
@@ -9,6 +10,8 @@ namespace rocks {
 namespace {
 
 constexpr usize TextureBytesPerTexel = TerrainComponentTexels::BytesPerTexel;
+// int32 크기를 오른쪽으로 미는 mip 수 상한이다(31을 넘으면 shift가 정의되지 않는다).
+constexpr int32 TextureMaxMipCount = 31;
 
 bool IsTexturePowerOfTwo(int32 value) noexcept {
     return value > 0 && IsPowerOfTwo(static_cast<usize>(value));
@@ -22,8 +25,12 @@ usize TextureMipBytes(IntVec2 textureSize, int32 mip) noexcept {
 } // namespace
 
 usize TerrainRenderData::TextureMipChainByteSize(IntVec2 textureSize, int32 mipCount) noexcept {
+    // 전제(헤더): 양의 2의 거듭제곱 크기, mip 수 0 이상, 마지막 mip도 1 texel 이상.
+    ROCKS_ASSERT(IsTexturePowerOfTwo(textureSize.x) && IsTexturePowerOfTwo(textureSize.y));
+    ROCKS_ASSERT(mipCount >= 0 && mipCount <= TextureMaxMipCount);
     usize size = 0;
     for (int32 mip = 0; mip < mipCount; ++mip) {
+        ROCKS_ASSERT((textureSize.x >> mip) >= 1 && (textureSize.y >> mip) >= 1);
         size += TextureMipBytes(textureSize, mip);
     }
 
