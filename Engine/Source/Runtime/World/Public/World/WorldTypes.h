@@ -35,7 +35,7 @@ inline uint32 RemapRegenerationHandle(ObjectHandle& handle, ActorRegenerationRem
 }
 
 // 재생성 handle 옮기기의 World 장부 밖 객체 listener다(World::AddRegenerationHandleListener —
-// ScriptRuntime 28장 32.65절 c5d2-D3). owner는 등록할 때 준 값, remap·user는 옮김 표다. 자기가
+// ScriptRuntime 31장 32.65절 c5d2-D3). owner는 등록할 때 준 값, remap·user는 옮김 표다. 자기가
 // 가진 handle마다 RemapRegenerationHandle을 부르고 바꾼 수를 돌려준다.
 using RegenerationHandleListener = uint32 (*)(void* owner, ActorRegenerationRemap remap,
                                               void* user) noexcept;

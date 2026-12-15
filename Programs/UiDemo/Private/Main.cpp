@@ -794,6 +794,23 @@ int Run(launch::ApplicationContext& context) noexcept {
             return 7;
         }
 
+        // 키 보기 장면(Docs/Design/Localization 7.8절 — Widgets 탭 레이블 위 Ctrl+Alt+K 툴팁)을
+        // 찍는다(Gallery-TextKeyViewer.ppm).
+        if constexpr (!IsReleaseBuild) {
+            auto keyShaper = gallery.MakeTextShaper();
+            auto captured = keyShaper
+                                ? gallery::CaptureTextKeyViewer(
+                                      allocator, renderer, area.Value(), icons, font,
+                                      Span<const StringView>(gallery::GalleryWindow::TopLevelTabs),
+                                      keyShaper.Value(), GalleryWidth, snapshotHeight)
+                                : Result<void>::Failure(keyShaper.Error());
+            if (!captured) {
+                Log::Error(LogUiDemo, "The text key viewer snapshot failed: {Error}",
+                           ErrorCodeName(captured.Error()));
+                return 7;
+            }
+        }
+
         // 대화상자(41.3절 a3b — 모달 창 내용, 내용에 맞춘 크기)를
         // 찍는다(Gallery-Dialog-<이름>.ppm).
         if (gallery::DialogsSample* dialogs = gallery.EditorParts().dialogs.Get()) {
@@ -937,6 +954,15 @@ int Run(launch::ApplicationContext& context) noexcept {
                 }));
         windows.SetFrameStats(frameStats);
         windows.SetFontText(&font);
+        // 개발 빌드는 모든 창에 키 보기(Ctrl+Alt+K — Docs/Design/Localization 7.8절)를 건다.
+        if constexpr (!IsReleaseBuild) {
+            if (auto attached = windows.SetTextKeyViewer(shaper); !attached) {
+                Log::Error(LogUiDemo, "The text key viewer could not be attached: {Error}",
+                           ErrorCodeName(attached.Error()));
+                return 1;
+            }
+        }
+
         windows.SetWindowImages(windowIcons.Images(), eyeDropperCursor.Images(),
                                 EyeDropperCursorHotspot);
         // 에셋 brush 해석기를 모든 창에 단다(Docs/Design/UiToolkit 41.16절 10항 — 쿠킹이 없으면

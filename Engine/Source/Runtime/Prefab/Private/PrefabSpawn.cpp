@@ -1589,7 +1589,7 @@ Result<UniquePtr<PrefabWorld>> PrefabWorld::Create(Allocator& allocator,
         return Out::Failure(bound.Error());
     }
 
-    // 재생성이 추적 항목의 handle을 옮긴다(ScriptRuntime 28장 32.79절 c6b-D2).
+    // 재생성이 추적 항목의 handle을 옮긴다(ScriptRuntime 32장 32.79절 c6b-D2).
     if (auto listening = desc.world->AddRegenerationHandleListener(
             &PrefabWorld::OnRegenerationRemap, made.Value().Get());
         !listening) {

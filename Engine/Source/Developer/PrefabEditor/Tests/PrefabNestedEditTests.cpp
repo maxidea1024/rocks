@@ -21,6 +21,9 @@ constexpr const char* CyclePath = "/Game/Prefabs/Cycle";
 // 세션이 더한 Actor의 score다.
 constexpr int32 SessionScore = 23;
 
+// 세 번째 추가 중첩의 NodeGuid다(잃은 노드 번호 시험).
+constexpr Guid ThirdLayer{0x4c415945ull, 3};
+
 // 두 번째 층 원점이다.
 Transform SecondAt() noexcept {
     return At(0.0, SecondY, FirstX);
@@ -103,6 +106,24 @@ ObjectHandle StrongOf(World& world, ObjectHandle link) noexcept {
 }
 
 // 주소가 G(LayerNode) 층 안이거나 G 자신인지다.
+ObjectHandle NestedEditKeepRemap(void*, ObjectHandle old) noexcept {
+    return old;
+}
+
+// actor를 스크립트 재생성으로 끝내고 다시 만들지 못한다(Capture → End → 참조 교체 → 자리 놓기 —
+// Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.79절 c6b).
+bool NestedEditLoseByRegeneration(World& world, Allocator& allocator, ObjectHandle actor) noexcept {
+    ActorRegenerationRecord record(allocator);
+    const ObjectHandle batch[] = {actor};
+    if (!world.CaptureActorRegeneration(actor, record) || !world.EndActorsForRegeneration(batch) ||
+        !world.RemapRegeneratedHandles(&NestedEditKeepRemap, nullptr)) {
+        return false;
+    }
+
+    world.ReleaseRegenerationSlot(actor);
+    return true;
+}
+
 bool UnderLayerPath(const PrefabNodeAddress& address) noexcept {
     return address.node == LayerNode ||
            (!address.instancePath.IsEmpty() && address.instancePath[0] == LayerNode);
@@ -981,6 +1002,60 @@ TEST(PrefabEditing_RemoveNestedCarriesOutsideLayer) {
     for (const PrefabNodeAddress& kept : saved.addresses) {
         CHECK(!UnderLayerPath(kept));
     }
+}
+
+// 빼기의 잃은 노드 번호(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.80절 c6c-D5·32.81절): Duo
+// 층 셋(더한 순 — 첫 층·둘째 층·셋째 층)에서 둘째 층 extra의 score를 셋째 층을 더하는 다시
+// spawn으로 기록한 뒤 그 Actor를 스크립트 재생성으로 잃고 첫 층을 빼면, 수집이 잃은 노드를 다음
+// 원형 번호로 본다(첫 층이 빠져 번호가 바뀐다). 빼기가 성공하고 다시 spawn한 둘째 층 extra가 그
+// score를 받는다 (사용자 삭제로 적히지 않았다).
+TEST(PrefabEditing_RemoveNestedKeepsLostNode) {
+    SaveScene save("prefab-nested-edit-lost");
+    REQUIRE(save.ready);
+    Authored nodes;
+    REQUIRE(AuthorPairAndDuo(save, nodes));
+    REQUIRE(SaveVariant(save, PairId));
+    OpenWorld open(save);
+    REQUIRE(open.ready);
+    World& other = *open.side.world;
+    PrefabWorld& opened = *open.side.prefabs;
+    Allocator& allocator = save.scene.env.allocator;
+    PrefabEditSession session(allocator);
+    REQUIRE(open.Open(session, VariantId));
+    REQUIRE(AddPrefabAddedNested(session, EditInput(save, open, session, session.Variant()),
+                                 LayerNode, FixedId(DuoId), LayerAt()));
+    REQUIRE(AddPrefabAddedNested(session, EditInput(save, open, session, session.Variant()),
+                                 SecondLayer, FixedId(DuoId), SecondAt()));
+    auto scored = LayerNodeOf(opened, session.Variant(), nodes.extra, SecondLayer);
+    REQUIRE(scored);
+    REQUIRE(SetScore(other, scored.Value(), LayerScore));
+    // 셋째 층을 더하는 다시 spawn이 둘째 층 score를 추적 집합에 기록한다.
+    REQUIRE(AddPrefabAddedNested(session, EditInput(save, open, session, session.Variant()),
+                                 ThirdLayer, FixedId(DuoId), LayerAt()));
+    const PrefabInstanceId both = session.Variant();
+    auto doomed = LayerNodeOf(opened, both, nodes.extra, SecondLayer);
+    REQUIRE(doomed);
+    CHECK(ScoreOf(other, doomed.Value()) == LayerScore);
+    REQUIRE(NestedEditLoseByRegeneration(other, allocator, doomed.Value()));
+    const PrefabInstanceRecord* before = RecordOf(open, both);
+    REQUIRE(before != nullptr);
+    REQUIRE(before->lostNodes.Size() == 1);
+    const uint32 lostBefore = before->lostNodes[0];
+
+    Array<PrefabOverrideIssue> issues(allocator);
+    auto removed =
+        RemovePrefabAddedNested(session, EditInput(save, open, session, both, &issues), LayerNode);
+    REQUIRE(removed);
+    const PrefabInstanceRecord* after = RecordOf(open, removed.Value());
+    REQUIRE(after != nullptr);
+    // 첫 층이 빠져 둘째 층 extra의 번호가 바뀐다(번호를 옮기지 않으면 가려낸다).
+    const Guid secondPath[] = {SecondLayer};
+    auto lostAfter = after->archetype->FindNode(Span<const Guid>(secondPath, 1), nodes.extra);
+    REQUIRE(lostAfter);
+    CHECK(lostAfter.Value() != lostBefore);
+    auto again = LayerNodeOf(opened, removed.Value(), nodes.extra, SecondLayer);
+    REQUIRE(again);
+    CHECK(ScoreOf(other, again.Value()) == LayerScore);
 }
 
 } // namespace rocks::prefab_placement_test::nested_edit_file

@@ -4777,6 +4777,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::NavCrowdAvoidanceQuality",
+      "id": "62871b1847b74d2095159e47b6ce9055",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::NavFilterArea",
       "id": "7e5edd6783464b2d8ef0de08977db2ec",
       "aliases": [],

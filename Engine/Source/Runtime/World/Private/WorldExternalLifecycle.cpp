@@ -31,7 +31,7 @@ TickPhase ExternalTickPhaseOf(ExternalTickPhase phase) noexcept {
 }
 
 // 클래스 지정이 만드는 phase·interval·priority다: 지정하지 않은 값은 TickSettings 기본값이다
-// (ScriptRuntime 28장 32.9절 b2-D3 — 엔진 C++ 클래스는 이 세 기본값을 바꾸지 않는다).
+// (ScriptRuntime 29장 32.9절 b2-D3 — 엔진 C++ 클래스는 이 세 기본값을 바꾸지 않는다).
 TickSettings ExternalRevisionTicksOf(const ExternalTickDefaults& defaults) noexcept {
     TickSettings settings;
     if ((defaults.set & ExternalTickPhaseSet) != 0) {

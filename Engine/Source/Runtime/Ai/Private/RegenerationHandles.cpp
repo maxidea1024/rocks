@@ -1,4 +1,4 @@
-// 재생성 뒤 Ai native handle 옮기기다(Docs/Design/EngineRuntime 41장 — ScriptRuntime 28장 32.63절
+// 재생성 뒤 Ai native handle 옮기기다(Docs/Design/EngineRuntime 41장 — ScriptRuntime 31장 32.63절
 // c5d-D4·32.65절 c5d2-D1).
 #include "AiLog.h"
 

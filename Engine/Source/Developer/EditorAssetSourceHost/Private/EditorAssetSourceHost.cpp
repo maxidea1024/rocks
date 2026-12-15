@@ -147,9 +147,9 @@ void HostLogConfigFailure(const CookConfigFailure& failure,
                           ErrorCode error) noexcept {
     Log::Error(detail::LogEditorAssetSourceHost,
                "The editor asset source configuration was rejected: {File}, field {Field} "
-               "(index {Index}, line {Line}, column {Column}) ({Error})",
+               "(index {Index}, item {Item}, line {Line}, column {Column}) ({Error})",
                HostConfigFileName(failure.file), HostConfigFieldName(failure.field), failure.index,
-               failure.line, failure.column, ErrorCodeName(error));
+               failure.item, failure.line, failure.column, ErrorCodeName(error));
     for (usize index = 0; index < diagnostics.Count(); ++index) {
         const reflection_text::TextDiagnostic item = diagnostics.Get(index);
         Log::Error(detail::LogEditorAssetSourceHost,
@@ -170,10 +170,15 @@ CookConfigFailure HostProfileFailure(const TargetProfileFailure& failure) noexce
     return converted;
 }
 
+// 원천 프로필 만들기(MakeEditorSourceProfile)와 같이 미리보기 backend도 받는다.
 bool HostProfileHasBackend(const TargetProfile& profile, StringView backend) noexcept {
-    for (const String& name : profile.graphicsBackends) {
-        if (name.View() == backend) {
-            return true;
+    const Array<String>* const lists[] = {&profile.graphicsBackends,
+                                          &profile.previewGraphicsBackends};
+    for (const Array<String>* list : lists) {
+        for (const String& name : *list) {
+            if (name.View() == backend) {
+                return true;
+            }
         }
     }
 
@@ -381,6 +386,14 @@ Result<void> HostOpenNuggets(EditorAssetSourceHost::Impl& impl) noexcept {
     }
 
     if (auto opened = impl.nuggets.Open(settings.Value(), root); !opened) {
+        // 해석한 로컬 경로를 남긴다(asset-cook과 같은 정보 — 경로를 풀지 못하면 그 오류만).
+        String resolved(impl.allocator);
+        const bool pathMade =
+            static_cast<bool>(ResolveNuggetLocalPath(settings.Value(), root, resolved));
+        Log::Error(detail::LogEditorAssetSourceHost,
+                   "The nugget cache at '{Path}' could not open for the editor asset source "
+                   "({Error})",
+                   pathMade ? resolved.View() : root, ErrorCodeName(opened.Error()));
         return opened;
     }
 
@@ -660,6 +673,11 @@ Result<void> EditorAssetSourceHost::Start(const EditorAssetSourceHostDesc& desc)
 void EditorAssetSourceHost::Tick() noexcept {
     if (impl_ == nullptr) {
         return;
+    }
+
+    // 구독자는 Tick 안에서 등록부를 읽는다(STD214 — 첫 Tick 전 Freeze가 호출자 계약이다).
+    if (impl_->bundles && !impl_->desc.shaderTypes->IsFrozen()) {
+        platform::Fatal("EditorAssetSourceHost::Tick needs a frozen shader type registry");
     }
 
     const Result<void> ticked = impl_->source->Tick();
