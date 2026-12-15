@@ -82,6 +82,9 @@ constexpr double SplineAside = 500.0;
 constexpr double SplineEnd = 900.0;
 
 constexpr const char* DynamicLayer = R"({ "Navigation": { "runtimeGeneration": "Dynamic" } })";
+// 과대 dirty 영역 Warning 문턱을 modifier 상자보다 작게 둔 Dynamic이다(정리 중 해제 관문 시험).
+constexpr const char* SmallDirtyWarningLayer =
+    R"({ "Navigation": { "runtimeGeneration": "Dynamic", "dirtyAreaWarningSizeThreshold": 1 } })";
 constexpr const char* ModifiersOnlyLayer =
     R"({ "Navigation": { "runtimeGeneration": "DynamicModifiersOnly" } })";
 // 키가 다른 agent 둘이다(바닥 위 140–160 cm 상자는 큰 agent 높이 안에만 든다).
@@ -115,6 +118,13 @@ public:
     }
 
     void OnDestroy(EndPlayReason) noexcept override {
+        // 파괴 전 살아 있는 modifier를 새로 고친다(바뀜 통지 — 게임을 끝내는 중 관문에 닿는다).
+        if (!refresh.IsNull()) {
+            (void)GetWorld().With<NavModifierComponent>(
+                refresh,
+                [](NavModifierComponent& value) noexcept { value.RefreshNavigationModifiers(); });
+        }
+
         if (!target.IsNull()) {
             const bool destroyed = GetWorld().DestroyActor(target).IsOk();
             if (destroyedOut != nullptr) {
@@ -124,6 +134,7 @@ public:
     }
 
     ObjectHandle target;
+    ObjectHandle refresh;
     // 정리 hook의 파괴 결과를 받을 시험 쪽 칸이다(Actor는 정리 뒤 사라진다).
     bool* destroyedOut = nullptr;
 };
@@ -1507,13 +1518,15 @@ TEST(NavModifierComponent_EndPlayLeavesNoDirtyAreas) {
     CHECK(navigation.PendingTileCount() == 0u);
 }
 
-// 42.12절: 게임을 끝내는 중(EndingPlay) 다른 Actor의 정리 hook이 modifier 주인을 파괴해도 nav
-// 관여 대기·tile 대기가 남지 않고, Static은 "빌드 뒤 바뀜" Info를 내지 않는다(정리 중 파괴 연기
-// 시험). 해제의 EndingPlay 관문(dirty 영역 쌓지 않기)은 가려내지 못한다 — OnWorldEndPlay가 Actor
-// 정리 뒤 dirty 영역·tile 대기를 비우고 Static 해제는 관문 전에 돌아가므로 관문을 빼도 결과가 같다.
+// 42.12절: 게임을 끝내는 중(EndingPlay) 다른 Actor의 정리 hook이 modifier를 새로 고치고 그 주인을
+// 파괴해도 바뀜·해제 통지는 관문에서 버려진다. 끝난 뒤 상태는 OnWorldEndPlay가 dirty 영역·대기를
+// 비워 관문이 없어도 같으므로 로그로 가린다: Dynamic 해제가 영역을 쌓으면 과대 dirty 영역
+// Warning(문턱 1)이, Static 바뀜이 관문을 지나면 "빌드 뒤 바뀜" Info가 끝내는 동안 나온다.
 TEST(NavModifierComponent_UnregisterDuringEndingPlay) {
-    // 정리 hook이 주인을 파괴하게 하고 게임을 끝낸다. 먼저 만든 Actor가 먼저 정리된다.
-    auto endWithDestroyer = [](ModifierScene& scene, bool& destroyedTarget) noexcept {
+    // 정리 hook이 modifier를 새로 고치고 주인을 파괴하게 하고 게임을 끝낸다. 먼저 만든 Actor가 먼저
+    // 정리된다. 끝내는 동안 나온 로그 수를 돌려준다(시작에서 나온 로그는 빼고).
+    auto endWithDestroyer = [](ModifierScene& scene, bool& destroyedTarget,
+                               usize& endingLogs) noexcept {
         auto destroyer = scene.world->SpawnActor<NavDestroyerActor>();
         if (!destroyer) {
             return false;
@@ -1533,33 +1546,48 @@ TEST(NavModifierComponent_UnregisterDuringEndingPlay) {
         auto linked = scene.world->With<NavDestroyerActor>(
             destroyer.Value(), [&](NavDestroyerActor& value) noexcept {
                 value.target = owner.Value();
+                value.refresh = modifier;
                 value.destroyedOut = &destroyedTarget;
             });
-        return linked.IsOk() && scene.world->BeginPlay().IsOk() && scene.AreaAt(Left) == HoleArea &&
-               scene.world->EndPlay(EndPlayReason::Quit).IsOk();
+        if (!linked || !scene.world->BeginPlay() || scene.AreaAt(Left) != HoleArea) {
+            return false;
+        }
+
+        const usize before = scene.Logged();
+        if (!scene.world->EndPlay(EndPlayReason::Quit)) {
+            return false;
+        }
+
+        endingLogs = scene.Logged() - before;
+        return true;
     };
 
     {
-        ModifierScene scene;
+        // Dynamic: 해제 관문이 없으면 영역을 쌓으며 과대 dirty 영역 Warning이 나온다.
+        bool destroyedTarget = false;
+        usize endingLogs = 0;
+        ModifierScene scene(StringView(SmallDirtyWarningLayer), WorldKind::Game,
+                            "Adding an oversized navigation dirty area");
         REQUIRE(scene.ready);
         REQUIRE(scene.AddFloorAndBounds());
-        bool destroyedTarget = false;
-        REQUIRE(endWithDestroyer(scene, destroyedTarget));
+        REQUIRE(endWithDestroyer(scene, destroyedTarget, endingLogs));
         CHECK(destroyedTarget);
+        CHECK(endingLogs == 0u);
         NavigationWorldSubsystem& navigation = *scene.Navigation();
         CHECK(navigation.PendingNavRelevantCount() == 0u);
         CHECK(navigation.PendingTileCount() == 0u);
     }
     {
-        // Static: 정리 중 해제가 빌드 뒤 바뀜 Info를 내지 않는다.
+        // Static: 바뀜 관문이 없으면 새로 고침이 빌드 뒤 바뀜 Info를 낸다.
+        bool destroyedTarget = false;
+        usize endingLogs = 0;
         ModifierScene scene(StringView(), WorldKind::Game, "runtimeGeneration is Static",
                             LogLevel::Info);
         REQUIRE(scene.ready);
         REQUIRE(scene.AddFloorAndBounds());
-        bool destroyedTarget = false;
-        REQUIRE(endWithDestroyer(scene, destroyedTarget));
+        REQUIRE(endWithDestroyer(scene, destroyedTarget, endingLogs));
         CHECK(destroyedTarget);
-        CHECK(scene.Logged() == 0u);
+        CHECK(endingLogs == 0u);
     }
 }
 
