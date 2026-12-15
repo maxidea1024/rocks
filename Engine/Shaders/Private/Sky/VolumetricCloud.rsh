@@ -11,6 +11,8 @@ float4 SkyCloudIntegrate(float3 origin, float3 ray, float start, float end, floa
     const float extinction = atmosphereCloudLayer.w;
     const float3 sun = atmosphereLight0Direction.xyz;
     const float stride = spacing / abs(axisDirection);
+    // 가장 작은 무늬도 시선 방향으로 충분히 표본화되는 범위에서만 사용한다.
+    const float fineResponse = 1.0 - smoothstep(0.42, 0.86, stride * 7.1 / thickness);
     const float entry = (axisOrigin * thickness + axisDirection * start) * sign(axisDirection);
     const float first = start - frac(entry / spacing) * stride;
     const int steps = int(ceil((end - first) / stride));
@@ -22,8 +24,9 @@ float4 SkyCloudIntegrate(float3 origin, float3 ray, float start, float end, floa
         const float segment = first + float(i) * stride;
         const float begin = max(segment, start);
         const float lengthM = min(segment + stride, end) - begin;
+        // 경계에서 반올림된 첫 구간의 길이가 0이어도 나머지 광선은 계속 적분한다.
         if (lengthM <= 0.0) {
-            break;
+            continue;
         }
         const float distanceM = begin + 0.5 * lengthM;
         const float3 p = origin + ray * (distanceM / thickness);
@@ -31,7 +34,7 @@ float4 SkyCloudIntegrate(float3 origin, float3 ray, float start, float end, floa
         const float distanceInLayers = distanceM / thickness;
         const float fade = 1.0 - smoothstep(5.0, 10.0, distanceInLayers);
         const float detail = 1.0 - smoothstep(5.0, 9.0, distanceInLayers);
-        const float fine = 0.90 * (1.0 - smoothstep(3.0, 7.0, distanceInLayers));
+        const float fine = fineResponse * (1.0 - smoothstep(3.0, 7.0, distanceInLayers));
         const float mass = SkyCloudMass(p, coverage, detail, fine) * fade;
         if (mass > 0.0) {
             // 태양 방향의 두 구간에서 광학 두께를 근사한다.
@@ -82,7 +85,7 @@ float4 SkyCloudLayer(float3 ray, float sceneDistance, out float meanDistance) {
     const float3 alignment = abs(ray);
     const float largest = max(alignment.x, max(alignment.y, alignment.z));
     const float3 weights = smoothstep(0.90, 1.0, alignment / largest);
-    const float spacing = 0.080 * thickness;
+    const float spacing = 0.060 * thickness;
     float4 integrated = 0.0;
     float firstMoment = 0.0;
     [loop]
