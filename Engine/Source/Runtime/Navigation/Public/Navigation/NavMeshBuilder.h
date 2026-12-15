@@ -106,10 +106,13 @@ public:
     // area(월드 cm — dirty 영역)가 바꿀 수 있는 tile 좌표를 (y, x) 순서·중복 없이 out 뒤에 더한다
     // (4.10절 NV4a3a — UE MarkDirtyTiles·GrowDirtyBounds): area Z가 빌드 높이 범위(± cellHeight)와
     // 겹치고, area가 TileInputBounds와 겹치며(XY를 borderSize·cs와 같은 여유만큼 넓힘), 어떤 빌드
-    // 경계 tile 범위 안인 좌표다. 실패: NotReady(빈 navmesh), InvalidArgument(유효하지 않은 상자 —
-    // Warning), OutOfMemory(out은 그대로).
+    // 경계 tile 범위 안인 좌표다. includeAgentHeight면 area 아래를 그 navmesh의 agent 높이만큼
+    // 넓혀 본다(UE GrowDirtyBounds의 UseAgentHeight — Docs/Design/Navigation 2.7.2절). 실패:
+    // NotReady(빈 navmesh), InvalidArgument(유효하지 않은 상자 — Warning), OutOfMemory(out은
+    // 그대로).
     static Result<void> AppendDirtyTiles(const NavMesh& navMesh, const Box<double>& area,
-                                         Array<NavTileCoord>& out) noexcept;
+                                         Array<NavTileCoord>& out,
+                                         bool includeAgentHeight = false) noexcept;
 
     // navMesh 빌드 경계와 겹치는 tile 좌표를 (y, x) 순서로 out 뒤에 더한다(겹친 경계는 한 번).
     // 실패: NotReady(빈 navmesh), OutOfMemory.

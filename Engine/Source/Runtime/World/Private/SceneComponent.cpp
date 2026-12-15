@@ -376,6 +376,13 @@ void SceneComponent::PropagateTransformUpdated() noexcept {
     // Render 상태는 다시 만들지 않는다 — 변환은 OnTransformUpdated가 보낸다(UE
     // UpdateComponentToWorld → MarkRenderTransformDirty, Docs/Design/Renderer 23.7절 RS0b4b).
     OnTransformUpdated();
+    // 구독이 있으면 바뀐 자기를 알린다(UE TransformUpdated.Broadcast — 자손도 각자).
+    if (transformUpdated.IsBound() && HasWorld()) {
+        World& world = GetWorld();
+        transformUpdated.Broadcast({world.Objects(), world.Access(), Handle()},
+                                   WeakObjectRef<SceneComponent>(Handle()));
+    }
+
     if (children_.Size() == 0 || !HasWorld()) {
         return;
     }

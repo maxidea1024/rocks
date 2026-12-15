@@ -141,8 +141,8 @@ public:
     static constexpr uint32 MaxHierarchyDepth = 4096;
 
     explicit SceneComponent(Allocator& allocator) noexcept
-        : Component(allocator), physicsVolumeChanged(allocator), children_(allocator),
-          attachSocket_(allocator), scopedMovements_(allocator) {
+        : Component(allocator), physicsVolumeChanged(allocator), transformUpdated(allocator),
+          children_(allocator), attachSocket_(allocator), scopedMovements_(allocator) {
     }
 
     const Transform& RelativeTransform() const noexcept {
@@ -402,6 +402,17 @@ public:
     //       [](WeakObjectRef<Actor> newVolume) noexcept { ... });
     ROCKS_PROPERTY(Category = "PhysicsVolume", Params = "newVolume")
     Event<WeakObjectRef<Actor>> physicsVolumeChanged;
+
+    // 월드 transform이 바뀌었다(UE USceneComponent::TransformUpdated — Docs/Design/Navigation
+    // 2.7.3절). 인자는 바뀐 컴포넌트(자기)다. 부모 바뀜으로 전해진 자손도 각자 낸다. 미루는 이동
+    // 범위 안이면 범위 끝 통지 때 낸다. 구독자는 변환 전파 도중에 불린다 — 이동·파괴·구독 바꾸기를
+    // 하지 말고 할 일을 미룬다.
+    //
+    // 사용 예:
+    //   (void)root.transformUpdated.TryAddLambda(
+    //       [](WeakObjectRef<SceneComponent> moved) noexcept { ... });
+    ROCKS_PROPERTY(Category = "Transform", Params = "component")
+    Event<WeakObjectRef<SceneComponent>> transformUpdated;
 
 private:
     friend class World;
