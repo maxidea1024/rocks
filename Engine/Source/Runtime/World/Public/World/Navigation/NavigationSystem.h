@@ -90,6 +90,14 @@ public:
                                  const NavAgentProperties& agent = {},
                                  const NavQueryFilter* filter = nullptr) noexcept = 0;
 
+    // agent가 고르는 navmesh가 있는지다(Docs/Design/Navigation 3.7절 ND55 — UE GetNavDataForProps가
+    // null이 아님). 질의 전에 nav 일을 건너뛸지 정하는 쪽(EQS)이 부른다. 기본 구현은 거짓이다.
+    // 예: if (navigation->HasNavMesh(agent)) { ... }
+    virtual bool HasNavMesh(const NavAgentProperties& agent = {}) noexcept {
+        (void)agent;
+        return false;
+    }
+
     // 점들을 한 번에 투영한다(Docs/Design/Navigation 3.7절 ND52 — UE BatchProjectPoints). 범위는
     // 질의 범위 규칙(없으면 agent 기본 범위, 높이에 수직 보정)이고, 항목마다 3차원 가장 가까운
     // 다각형의 점이 범위 상자 대각의 구 안이면 projected다(단일 ProjectPoint는 상자 확인 — 다르다).

@@ -77,9 +77,9 @@ AI 런타임 12장(EQS 내비·물리)이 쓰는 질의 넷이다. 모두 `Navig
   - portal 점(`getPortalPoints`)이 없으면 건너뛴다. origin과 portal 선분의 2차원 거리² > distance²면 건너뛴다.
   - node를 얻는다(pool이 모자라면 `outOfNodes` 뒤 건너뛴다). 닫혔으면 건너뛴다. 아직 열린 적 없는 node(flags 0)는 시도마다 위치를 이번 portal 가운데로 다시 쓴다(UE — 개정 84).
   - 후보 거리 = 부모 거리 + \|부모 위치 − node 위치\|(3차원). 열린 node보다 나쁘면 건너뛴다.
-  - 후보² ≥ distance²면 펼치지 않는다. 한 번도 연 적 없는 node면 거절된 가장 작은 후보 거리를 node의 `cost` 칸에 남긴다(Rocks — flags·total·부모는 UE처럼 0으로 두어 집합과 위치 규칙이 UE와 같다. UE는 그 거리를 남기지 않는다, 3.7.4절).
+  - 후보² ≥ distance²면 펼치지 않는다. 한 번도 연 적 없는 node면 거절된 가장 작은 후보 거리를 node의 `cost` 칸에, 그 시도의 portal 가운데를 위치에 남긴다(Rocks 개정 86 — flags·total·부모는 UE처럼 0으로 두어 집합 규칙이 UE와 같다. 열 때의 위치는 그때 portal 가운데라 UE와 같다. UE는 거리를 남기지 않는다, 3.7.4절).
   - 아니면 거리·부모를 쓰고 열거나(처음) 열린 목록에서 고친다.
-- 결과 node는 pool 차례 전부다(닿았으나 펼치지 않은 node 포함 — UE `HasPath`가 pool 전체를 본다). `expanded`는 한 번이라도 열렸는지다. 펼치지 않은 node의 `distance`는 `cost` 칸(거절된 가장 작은 거리)이고 위치는 마지막으로 닿은 portal 가운데다. `distance`는 node의 거리(UE `TotalCost` — 비용이 아니라 portal 가운데를 잇는 거리다, UE도 같다), 길이는 같은 값이다(UE는 부모 사슬을 pool 차례로 다시 더해 부모가 뒤인 node가 0이 된다 — 3.7.4절).
+- 결과 node는 pool 차례 전부다(닿았으나 펼치지 않은 node 포함 — UE `HasPath`가 pool 전체를 본다). `expanded`는 한 번이라도 열렸는지다. 펼치지 않은 node의 `distance`는 `cost` 칸(거절된 가장 작은 거리)이고 위치는 그 시도의 portal 가운데다. `distance`는 node의 거리(UE `TotalCost` — 비용이 아니라 portal 가운데를 잇는 거리다, UE도 같다), 길이는 같은 값이다(UE는 부모 사슬을 pool 차례로 다시 더해 부모가 뒤인 node가 0이 된다 — 3.7.4절).
 - backtracking이 없다(4.4절 17번): 한 방향 off-mesh link는 정방향으로만 지난다.
 
 #### 3.7.3 시험(`Navigation/Tests/NavEqsQueryTests.cpp`)
@@ -103,3 +103,9 @@ AI 런타임 12장(EQS 내비·물리)이 쓰는 질의 넷이다. 모두 `Navig
 - Detour: `dtNavMeshQuery::findPolysWithinPathDistance`(`Rocks.patch`)가 주 node pool에 쓰고, `NavMesh::SearchPathingDistance`가 pool 차례(1..`getNodeCount`)로 읽는다. 펼침 = flags에 OPEN·CLOSED가 있음, 거리 = 펼쳤으면 `total`, 아니면 `cost`(거절된 가장 작은 거리). patch 재생성은 upstream 복원(현재 파일에 patch 역적용) → 고친 파일 복사 → `git diff --cached`로 하고, `ThirdParty.json`의 두 파일 해시·이유를 고친다.
 - 여러 높이 투영은 `queryPolygons`(256칸) 뒤 지면 다각형만 `getPolyHeight`(점을 수평으로 품을 때만 성공)로 높이를 얻는다.
 - 시험 조정: batch 투영의 "상자 밖이지만 구 안" 점은 질의 상자로 이미 걸러져 BV 부정확이 있을 때만 생겨 장면으로 만들 수 없다 — 두 확인의 식(구 반경² = 범위 길이²)만 코드로 둔다. 두 부모 node golden 대신 같은 장면에서 거리를 50 cm 간격으로 넓혀 가며 모든 결과의 불변식(펼친 node 거리 < 검색 거리 ≤ 펼치지 않은 node 거리, `Find` 일치)과 펼치지 않은 node가 생김을 단언한다.
+
+#### 3.7.6 리뷰 반영(개정 86)
+
+- **ND55 navmesh 있음 질의**: `virtual bool NavigationSystem::HasNavMesh(agent = {})`(기본 구현 거짓, `NavigationWorldSubsystem`은 고른 agent navmesh의 `IsValid()`). UE `GetNavDataForProps`가 null인 경우를 질의 전에 가르는 쪽(EQS — AI 런타임 12.3절)이 쓴다. NotReady·Warning 없이 묻는다.
+- 펼치지 않은 node 위치는 가장 작은 거절 거리를 낸 시도의 portal 가운데다(3.7.2절 — 거리와 위치가 같은 시도에서 온다).
+- 시험: 거리를 넓혀 가며 펼치지 않은 node마다 Detour 이웃(펼친 node, 원에 닿는 portal)의 후보 = 이웃 거리 + |이웃 위치 − portal 가운데|를 다시 계산해 가장 작은 후보와 그 위치가 결과와 같은지 본다. 시험 파일은 Navigation 내부(NavMeshState)를 보므로 BD29 예외 목록(`FoundationTests.Build.cs` GlobalStateDirectSources)에 있다.

@@ -2446,6 +2446,10 @@ NavRaycastResult NavigationWorldSubsystem::Raycast(const Vec3d& start, const Vec
     return Selected(agent).Raycast(start, end, filter);
 }
 
+bool NavigationWorldSubsystem::HasNavMesh(const NavAgentProperties& agent) noexcept {
+    return Selected(agent).IsValid();
+}
+
 Result<void> NavigationWorldSubsystem::BatchProjectPoints(Span<NavProjectionWork> work,
                                                           const Optional<Vec3d>& extent,
                                                           const NavAgentProperties& agent,

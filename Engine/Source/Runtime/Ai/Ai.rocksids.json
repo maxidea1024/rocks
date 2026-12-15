@@ -1760,6 +1760,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::EnvQueryGeneratorPerceivedActors::allowedActorClass",
+      "id": "af4b127487a54b45a28e2151d7de93bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorPerceivedActors::includeKnownActors",
+      "id": "ccd34005e61143a0b2be86e6d9b454a8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorPerceivedActors::listenerContext",
+      "id": "bd33565af5fd46c38d7a75366ac07978",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorPerceivedActors::searchRadius",
+      "id": "52420068c61e4bf28faf61bc54d2c2dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorPerceivedActors::senseToUse",
+      "id": "01c8f83cd3374e9d8c1ca273ce195ccf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::EnvQueryGeneratorProjectedPoints::navDataOverrideContext",
       "id": "fb8fb92977964420ba31f783289d949d",
       "aliases": [],
@@ -1970,6 +2005,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::EnvQueryTestOverlap::overlapData",
+      "id": "d95ffe45d36043928a2315c4b22cd059",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::EnvQueryTestPathfinding::context",
       "id": "9f308169963c4d358ba9395ffd1ef25b",
       "aliases": [],
@@ -2028,6 +2070,69 @@
       "kind": "field",
       "name": "rocks::EnvQueryTestProject::projectionData",
       "id": "bd02637699bf4f7d96659668f4641439",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryTestTrace::context",
+      "id": "4060de6a0e144dd6bc1665c6334211e0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryTestTrace::contextHeightOffset",
+      "id": "75d74cca40b84d86951ae22b56a10be6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryTestTrace::itemHeightOffset",
+      "id": "b46757fcfe5e4f83b8e8b0186bef6716",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryTestTrace::traceData",
+      "id": "172670e5bb8543a886931c23c7780d31",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryTestTrace::traceFromContext",
+      "id": "486aee7d14514ca889c8b63aca79ff83",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryTestVolume::doComplexVolumeTest",
+      "id": "98e7bb5968314bf9947166fd918c0108",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryTestVolume::skipTestIfNoVolumes",
+      "id": "8b87f9dddb774a77a860378551d1e9ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryTestVolume::volumeClass",
+      "id": "29e027f893ca44d19e63edd366f0321e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryTestVolume::volumeContext",
+      "id": "f4b4b69e1d454e9f8631d49392a9976d",
       "aliases": [],
       "retired": false
     },
@@ -3104,6 +3209,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::EnvQueryGeneratorPerceivedActors",
+      "id": "a03e2d4383ba4558bd455042a745951c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::EnvQueryGeneratorProjectedPoints",
       "id": "550b19ddfff94fea9234e0261011bee7",
       "aliases": [],
@@ -3195,6 +3307,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::EnvQueryTestOverlap",
+      "id": "539349189b8045a5aa5b76820398cbdb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::EnvQueryTestPathfinding",
       "id": "c008225074894c538ccc8323776bc1df",
       "aliases": [],
@@ -3211,6 +3330,20 @@
       "kind": "type",
       "name": "rocks::EnvQueryTestProject",
       "id": "e28c8d35c725435dabee70289c9a2977",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EnvQueryTestTrace",
+      "id": "634cdde375e44582a4d6293b464f6eb0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EnvQueryTestVolume",
+      "id": "6aacc4af7534469493c61b702731370d",
       "aliases": [],
       "retired": false
     },
