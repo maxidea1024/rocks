@@ -5,6 +5,7 @@
 
 #include <Collision/CollisionShape.h>
 #include <World/Physics/HitResult.h>
+#include <World/Physics/MtdResult.h>
 #include <World/Physics/QueryParams.h>
 
 using namespace rocks;
@@ -26,6 +27,8 @@ constexpr double PointY = 20.0;
 // weld 시험: 루트 구(반경 SphereRadius) 위 z = 100의 자식 상자다.
 constexpr double ChildOffset = 100.0;
 constexpr double AboveZ = 200.0;
+// 자식 윗면에 구가 박히는 깊이(cm)다.
+constexpr double ChildProbeDepth = 2.0;
 constexpr double TimeTolerance = 1.0e-3;
 constexpr double DistanceTolerance = 0.05; // cm(Jolt float·GJK)
 constexpr double NormalTolerance = 1.0e-3;
@@ -210,6 +213,31 @@ TEST(PhysicsPrimitiveQuery_WeldChildUsesOwnPart) {
     CHECK(!Ask(fixture, root, [&](PrimitiveComponent& primitive) noexcept {
         return primitive.OverlapComponent(atChild, Quatd(), CollisionShape::Sphere(SweepRadius));
     }));
+
+    // 자식 윗면에 박힌 구의 MTD는 자식 원소만 본다(+Z로 ChildProbeDepth).
+    const Vec3d onChildTop(0.0, 0.0, ChildOffset + BoxHalf + SweepRadius - ChildProbeDepth);
+    MtdResult childMtd;
+    CHECK(Ask(fixture, child, [&](PrimitiveComponent& primitive) noexcept {
+        return primitive.ComputePenetration(childMtd, CollisionShape::Sphere(SweepRadius),
+                                            onChildTop, Quatd());
+    }));
+    CHECK(NearVec(childMtd.direction, Vec3d(0.0, 0.0, 1.0), NormalTolerance));
+    CHECK(Near(childMtd.distance, ChildProbeDepth, DistanceTolerance));
+    MtdResult rootMtd;
+    CHECK(!Ask(fixture, root, [&](PrimitiveComponent& primitive) noexcept {
+        return primitive.ComputePenetration(rootMtd, CollisionShape::Sphere(SweepRadius),
+                                            onChildTop, Quatd());
+    }));
+
+    // 최근접점도 weld 자식은 자기 원소만 본다(UE GetClosestPointOnCollision — 11.2.5절 1).
+    Vec3d onChild;
+    double childClosest = -1.0;
+    CHECK(Ask(fixture, child, [&](PrimitiveComponent& primitive) noexcept {
+        childClosest = primitive.GetClosestPointOnCollision(above, onChild);
+        return true;
+    }));
+    CHECK(Near(childClosest, AboveZ - ChildOffset - BoxHalf, DistanceTolerance));
+    CHECK(NearVec(onChild, Vec3d(0.0, 0.0, ChildOffset + BoxHalf), DistanceTolerance));
 }
 
 } // namespace physics_primitive_query_tests_file

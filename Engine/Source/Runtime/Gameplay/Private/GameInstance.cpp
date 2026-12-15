@@ -453,12 +453,65 @@ uint32 GameInstance::RemapLocalPlayers(void* owner, ActorRegenerationRemap remap
                                        void* user) noexcept {
     GameInstance& instance = *static_cast<GameInstance*>(owner);
     uint32 changed = 0;
+    uint32 unvisited = 0;
+    ErrorCode firstError = ErrorCode::None;
     for (ObjectHandle player : instance.localPlayers_.View()) {
+        // 새 PlayerController는 새로 만든 객체라 LocalPlayer 쪽 칸(입력 원천 등)이 비었다 —
+        // LoginPlayer 처럼 SetPlayer로 다시 잇는다(UE APlayerController::Player는 반사 참조라 새
+        // 객체에 옮는다).
+        ObjectHandle relinked;
+        const input::InputState* input = nullptr;
+        uint32 gamepad = 0;
+        input::InputUserSettings* settings = nullptr;
         auto moved = instance.WithLocalPlayer(player, [&](LocalPlayer& local) noexcept {
-            return RemapRegenerationHandle(local.owner_, remap, user) +
-                   RemapRegenerationHandle(local.playerController_, remap, user);
+            const uint32 ownerMoved = RemapRegenerationHandle(local.owner_, remap, user);
+            const uint32 controllerMoved =
+                RemapRegenerationHandle(local.playerController_, remap, user);
+            if (controllerMoved != 0) {
+                relinked = local.playerController_;
+                input = local.input_;
+                settings = &local.inputSettings_;
+                gamepad = local.ControllerId() > 0 ? static_cast<uint32>(local.ControllerId()) : 0;
+            }
+
+            return ownerMoved + controllerMoved;
         });
-        changed += moved ? moved.Value() : 0u;
+        if (!moved) {
+            if (unvisited++ == 0) {
+                firstError = moved.Error();
+            }
+
+            continue;
+        }
+
+        changed += moved.Value();
+        if (relinked.IsNull()) {
+            continue;
+        }
+
+        World* const world = instance.currentWorld_;
+        Result<void> linked = Result<void>::Failure(ErrorCode::NotReady);
+        if (world != nullptr) {
+            linked = world->With<PlayerController>(
+                relinked, [player, input, gamepad, settings](PlayerController& value) noexcept {
+                    value.SetPlayer(player, input, gamepad, settings);
+                });
+        }
+
+        if (!linked) {
+            Log::Warning(LogGameplay,
+                         "Local player could not link its regenerated player controller ({Error}); "
+                         "the controller has no player input",
+                         ErrorCodeName(linked.Error()));
+        }
+    }
+
+    // 빌리지 못한 LocalPlayer는 옛 객체를 가리킬 수 있다(World 장부 순회와 같은 규칙 — c5d2-D4).
+    if (unvisited != 0) {
+        Log::Warning(LogGameplay,
+                     "Regeneration could not visit {Count} local players to move their native "
+                     "handles; those handles may still point at ended objects ({Error})",
+                     unvisited, ErrorCodeName(firstError));
     }
 
     return changed;

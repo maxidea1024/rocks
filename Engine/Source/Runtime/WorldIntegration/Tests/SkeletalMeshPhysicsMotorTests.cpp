@@ -6,8 +6,7 @@
 #include "RagdollTestSupport.h"
 
 #include <Core/Math/Rotator.h>
-
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 namespace rocks::test::skeletal_mesh_physics_motor_tests_file {
 

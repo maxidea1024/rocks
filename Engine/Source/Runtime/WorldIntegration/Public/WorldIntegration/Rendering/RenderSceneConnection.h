@@ -11,9 +11,14 @@
 #include <RenderBase/RenderLane.h>
 #include <RenderData/RendererFramePacket.h>
 #include <WorldIntegration/Rendering/RenderSceneResources.h>
+#include <WorldIntegration/Rendering/RenderSceneShaderReadiness.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 namespace rocks {
+
+namespace render {
+class EngineShaderHost;
+}
 
 class RenderSceneSubsystem;
 class World;
@@ -65,6 +70,9 @@ using RenderSceneViewSource = uint32 (*)(void* user, World& world,
 // - 엔진 기본 머티리얼(EngineDefaultSurfaceMaterialId)을 Start에서 요청하고 Ready 전에는 packet을
 //   만들지 않는다(엔진 시작 gate 대용). Failed면 Log::Fatal이다(쿠킹 필수 항목 — 계약 위반). 각
 //   월드의 첫 packet에 engineDefaultMaterial을 싣는다.
+// - 셰이더 호스트(AttachShaderHost)가 있고 원천 실행(공급자 Project 집합 — MaterialSystem 11.6절
+//   MDS-3c)이면 기본 머티리얼의 셰이더 묶음이 렌더 lane 게시에 들어올 때까지도 packet을 만들지
+//   않는다. 공급자가 그 묶음을 Failed·Unknown으로 답하거나 게시 형식 artifact가 없으면 Fatal이다.
 //
 // 사용 예(호스트 — 게임 lane, 프레임 끝):
 //   connection.Update();                         // 자원 캐시 Update 뒤
@@ -86,6 +94,19 @@ public:
 
     // 엔진 기본 머티리얼을 요청한다. 오류: 자원 요청 오류.
     Result<void> Start() noexcept;
+
+    // 엔진 셰이더 호스트(호스트 서비스 EngineShaderHost)를 붙인다 — 원천 실행의 기본 묶음 게시를
+    // 읽는다. null이면 뗀다(지금 규칙만 본다). host는 이 객체보다 오래 살거나 떼어진 뒤 파괴된다.
+    //
+    // 사용 예(호스트):
+    //   connection.AttachShaderHost(modules.Services().Find<render::EngineShaderHost>());
+    void AttachShaderHost(const render::EngineShaderHost* host) noexcept {
+        shaderHost_ = host;
+    }
+
+    // 기본 머티리얼 셰이더 묶음 판정이다(JudgeRenderSceneShaderReadiness — 호스트가 없으면
+    // NotSource).
+    RenderSceneShaderReadiness ShaderReadiness() const noexcept;
 
     // --- 월드(RenderSceneSubsystem이 부른다) ---
     Result<render::RenderSceneId> AddWorld(RenderSceneSubsystem& world) noexcept;
@@ -120,9 +141,11 @@ public:
     bool FindTexture(AssetId texture, TextureRenderInfo& out) const noexcept;
 
     // --- 프레임 ---
-    // 표지가 도달한 Release 대기 자원을 놓는다. 기본 머티리얼이 Failed면 Fatal이다.
+    // 표지가 도달한 Release 대기 자원을 놓는다. 기본 머티리얼이 Failed거나 셰이더 묶음 판정이 Fatal
+    // 갈래(IsRenderSceneShaderFatal)면 Fatal이다.
     void Update() noexcept;
-    // 기본 머티리얼이 Ready인가다(아니면 BuildFrame은 빈 프레임).
+    // 기본 머티리얼이 Ready이고 원천 실행이면 그 셰이더 묶음도 게시됐는가다(아니면 BuildFrame은 빈
+    // 프레임).
     bool IsReady() const noexcept;
     // 모든 월드의 packet을 arena에 만든다(쌓인 변경을 싣는다 — Commit 전까지 지우지 않는다).
     // 오류: arena 할당 실패, 월드 변경 만들기 오류.
@@ -285,6 +308,8 @@ private:
     uint32 nextSceneIndex_ = 1;
     bool started_ = false;
     bool defaultFatalReported_ = false;
+    bool shaderFatalReported_ = false;
+    const render::EngineShaderHost* shaderHost_ = nullptr;
     bool buildOpen_ = false;
     uint32 notReadyFrames_ = 0;
     bool notReadyReported_ = false;

@@ -789,8 +789,20 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
         }
     }
 
+    // 집합 lease를 잡는다(MaterialSystem 11.6절 MDS-3 세부 — 다른 처리기가 교체한 옛 집합이 Close·
+    // ReplaceProjectShaders 전에 파괴되지 않게).
+    if (!shaders.TryAcquireLease()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (projectShaders != nullptr && !projectShaders->TryAcquireLease()) {
+        shaders.ReleaseLease();
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
     shaders_ = &shaders;
     project_ = projectShaders;
+    projectEpoch_ = projectShaders != nullptr ? projectShaders->Epoch() : 0;
     msaaResolve_ = msaaResolve;
     msaaResolveOpen_ = msaaResolveOpen;
     msaaSamples_ = 1;
@@ -1003,6 +1015,19 @@ Result<void> RendererGpu::InstallMaterialContext(RenderHandleTable& handles,
         return MaterialBundlePasses(*self->project_, bundleId, StaticMeshVertexInputName.hash,
                                     traits);
     };
+    // 묶음 공급 상태(MaterialSystem 11.6절 MDS-3 세부): 지금 Project 집합에 있는 묶음은 지금
+    // 규칙(Unknown), 없는 묶음만 공급자에 묻는다.
+    context_.bundleProvision = [](void* user, uint64 bundleId) noexcept {
+        const RendererGpu* self = static_cast<const RendererGpu*>(user);
+        if (self->hooks_.provider == nullptr || self->project_ == nullptr ||
+            self->project_->ContainsBundle(bundleId)) {
+            return MaterialBundleProvision::Unknown;
+        }
+
+        return self->hooks_.provider->BundleProvision(self->context_.format.FormatId(), bundleId);
+    };
+    provisionGeneration_ =
+        hooks_.provider != nullptr ? hooks_.provider->BundleProvisionGeneration() : 0;
     context_.textureState = [](void* user, RenderTextureRef texture) noexcept {
         const RendererGpu* self = static_cast<const RendererGpu*>(user);
         auto state = self->contextHandles_->State(RenderHandle{texture.slot});
@@ -1018,6 +1043,65 @@ Result<void> RendererGpu::InstallMaterialContext(RenderHandleTable& handles,
     renderer_->SetMaterialContext(&context_);
     contextInstalled_ = true;
     return Result<void>::Success();
+}
+
+Result<void> RendererGpu::ReplaceProjectShaders(PipelineCache& cache,
+                                                ShaderSet* projectShaders) noexcept {
+    const uint64 epoch = projectShaders != nullptr ? projectShaders->Epoch() : 0;
+    if (projectShaders == project_ && epoch == projectEpoch_) {
+        return Result<void>::Success();
+    }
+
+    // 옛 머티리얼 GPU 자원(머티리얼 pass·묶기 지도)은 놓을 목록으로 옮긴다(이번 프레임 그래프가
+    // 아직 가리키지 않는다 — 프레임 첫머리에서 부른다).
+    if (!retiringMaterials_.TryEnsureCapacity(retiringMaterials_.Size() + materials_.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (projectShaders != nullptr && !projectShaders->TryAcquireLease()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (project_ != nullptr) {
+        cache.RetireSet(*project_);
+        project_->ReleaseLease();
+    }
+
+    for (UniquePtr<MaterialGpu>& material : materials_) {
+        RetireMaterial(Move(material));
+    }
+
+    materials_.Clear();
+    project_ = projectShaders;
+    projectEpoch_ = epoch;
+    Log::Info(LogRenderer,
+              "Renderer project shader set replaced (epoch {Epoch}, {Entries} entries)", epoch,
+              static_cast<uint64>(project_ != nullptr ? project_->EntryCount() : 0));
+    // 판정 문맥은 새 집합으로 다시 건다(모든 머티리얼 다시 판정). 집합이 없으면 뗀다(모든 머티리얼
+    // Wait).
+    if (contextInstalled_ && project_ != nullptr) {
+        context_.format = project_->Library().Facts();
+        renderer_->SetMaterialContext(&context_);
+    } else if (contextInstalled_) {
+        renderer_->SetMaterialContext(nullptr);
+        contextInstalled_ = false;
+    }
+
+    return Result<void>::Success();
+}
+
+void RendererGpu::RefreshBundleProvision() noexcept {
+    if (!contextInstalled_ || hooks_.provider == nullptr) {
+        return;
+    }
+
+    // 공급자 묶음 상태 세대(MaterialSystem 11.6절 MDS-3 세부): 바뀌면 모든 머티리얼을 다시
+    // 판정한다(revision 없이 Failed로 넘어간 묶음도 본다).
+    const uint64 generation = hooks_.provider->BundleProvisionGeneration();
+    if (generation != provisionGeneration_) {
+        provisionGeneration_ = generation;
+        renderer_->SetMaterialContext(&context_);
+    }
 }
 
 void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
@@ -1654,8 +1738,17 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     shadowCacheCopy_ = FullscreenPixelShader{};
     shadowCacheCopyVertex_ = NoShaderSetEntry;
     translucencyCompose_ = TranslucencyComposeShaders{};
+    if (shaders_ != nullptr) {
+        shaders_->ReleaseLease();
+    }
+
+    if (project_ != nullptr) {
+        project_->ReleaseLease();
+    }
+
     shaders_ = nullptr;
     project_ = nullptr;
+    projectEpoch_ = 0;
 }
 
 void RendererGpu::RemoveScene(graphics::Device& device, RenderSceneId scene,

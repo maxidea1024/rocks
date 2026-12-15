@@ -1,6 +1,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/Csv.h>
+#include <Core/Text/StringBuilder.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <stdio.h>
@@ -8,7 +9,7 @@
 
 // CSV 읽기 시험이다(Core/Text/Csv.h, Docs/Design/CurveAssets 5.2절): UE FCsvParser와 같은 규칙의
 // 대조표(빈 줄·공백 줄·따옴표 위치·`""`·닫힌 뒤 글자·닫히지 않은 따옴표·줄 끝 셋·끝 쉼표·NUL),
-// 물리 줄 번호, 할당 실패 때 out 그대로.
+// 물리 줄 번호, 여러 byte 글자, 할당 실패 때 out 그대로. 칸 쓰기(AppendCsvField)와 되읽기 왕복.
 using namespace rocks;
 
 namespace csv_tests_file {
@@ -82,6 +83,10 @@ TEST(Csv_UeParserRules) {
     static constexpr ExpectedRow quotedCrLf[] = {{"a\r\nb|c", 1}, {"d", 3}};
     static constexpr ExpectedRow quotedCr[] = {{"a\rb", 1}, {"e", 3}};
     static constexpr ExpectedRow nulFirst[] = {{"", 1}};
+    static constexpr ExpectedRow koreanEscaped[] = {{"한\"글|가", 1}};
+    static constexpr ExpectedRow koreanAfterClose[] = {{"a한|나", 1}};
+    static constexpr ExpectedRow koreanUnterminated[] = {{"x|한글,다\n라", 1}};
+    static constexpr ExpectedRow koreanQuoted[] = {{"한,글|마바", 1}, {"사", 2}};
     const CsvCase cases[] = {
         {"simple", "a,b,c\n1,2,3\n", simple},
         {"blankLines", "\na\n\nb\n\n", blankLines},
@@ -103,6 +108,12 @@ TEST(Csv_UeParserRules) {
         {"quotedCr", "\"a\rb\"\ne", quotedCr},
         // 비지 않은 입력은 첫 byte가 NUL이어도 빈 칸 하나짜리 행이다(UE와 같다).
         {"nulFirst", StringView("\0a", 2), nulFirst},
+        // 여러 byte 글자가 따옴표·`""`·닫힌 뒤 글자·닫히지 않은 따옴표에 맞닿아도 글자 단위로
+        // 붙는다.
+        {"koreanEscaped", "\"한\"\"글\",가", koreanEscaped},
+        {"koreanAfterClose", "\"a\"한,나", koreanAfterClose},
+        {"koreanUnterminated", "x,\"한글,다\n라", koreanUnterminated},
+        {"koreanQuoted", "\"한,글\",마바\r\n사", koreanQuoted},
     };
     usize failures = 0;
     for (const CsvCase& item : cases) {
@@ -146,6 +157,74 @@ TEST(Csv_AppendAndAllocationFailure) {
     }
 
     CHECK(sawFailure > 0);
+}
+
+// 칸 쓰기: 따옴표가 필요한 값(`,`·`"`·CR·LF·앞뒤 공백·탭)만 감싸고 `"`는 `""`다. 쓴 행을
+// TryParseCsv가 같은 칸으로 되읽는다.
+TEST(Csv_AppendFieldRoundTrip) {
+    struct FieldCase {
+        StringView value;
+        StringView written;
+    };
+
+    const FieldCase cases[] = {
+        {"", ""},
+        {"plain", "plain"},
+        {"a,b", "\"a,b\""},
+        {"say \"hi\"", "\"say \"\"hi\"\"\""},
+        {"\"", "\"\"\"\""},
+        {"line\nbreak", "\"line\nbreak\""},
+        {"cr\rhere", "\"cr\rhere\""},
+        {"crlf\r\nhere", "\"crlf\r\nhere\""},
+        {" lead", "\" lead\""},
+        {"trail ", "\"trail \""},
+        {"\ttab", "\"\ttab\""},
+        {"in side", "in side"},
+        {"한국어", "한국어"},
+        {"'=SUM(A1)", "'=SUM(A1)"},
+    };
+    SystemAllocator allocator;
+    StringBuilder<1024> line(allocator);
+    for (usize index = 0; index < sizeof(cases) / sizeof(cases[0]); ++index) {
+        StringBuilder<64> one(allocator);
+        AppendCsvField(one, cases[index].value);
+        CHECK(one.View() == cases[index].written);
+        if (index != 0) {
+            line.Append(",");
+        }
+
+        AppendCsvField(line, cases[index].value);
+    }
+
+    line.Append("\r\n");
+    REQUIRE(line.Status());
+    Array<CsvRow> rows(allocator);
+    REQUIRE(TryParseCsv(line.View(), rows));
+    REQUIRE(rows.Size() == 1);
+    REQUIRE(rows[0].cells.Size() == sizeof(cases) / sizeof(cases[0]));
+    for (usize index = 0; index < sizeof(cases) / sizeof(cases[0]); ++index) {
+        CHECK(rows[0].cells[index].View() == cases[index].value);
+    }
+
+    // 앞붙임은 이은 값과 같은 규칙이다(이은 값의 첫 글자·끝 글자, 둘 중 어디의 특수 글자든).
+    const FieldCase prefixed[] = {
+        {"x", "'x"}, {"a,b", "\"'a,b\""}, {"", "'"}, {"\t", "\"'\t\""}, {"q\"", "\"'q\"\"\""},
+    };
+    for (const FieldCase& test : prefixed) {
+        StringBuilder<64> one(allocator);
+        AppendCsvField(one, "'", test.value);
+        CHECK(one.View() == test.written);
+    }
+
+    // 칸이 UTF-8이 아니면 InvalidArgument이고 out은 그대로다.
+    Array<CsvRow> invalid(allocator);
+    auto rejected = TryParseCsv("a,\xFF\n", invalid);
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+    CHECK(invalid.Size() == 0);
+
+    StringBuilder<64> blankPrefix(allocator);
+    AppendCsvField(blankPrefix, " ", "x");
+    CHECK(blankPrefix.View() == "\" x\"");
 }
 
 } // namespace csv_tests_file

@@ -9,7 +9,8 @@
 // 한도·상태·발견·보조 지문·쓰인 자리(최대 5개, 같은 자리 한 번, 공백 경로), fuzzy·이전 원문,
 // 이스케이프(`\ooo` 포함)·여러 줄, 기록 내용과 id(같은 날 같은 내용이면 같은 id, 충돌은 거부),
 // 기록 루트, 언어·--out 폴더가 없으면 쓰지 않음, --only, Exports 폴더를 읽지 않음, lexer 오류·원문
-// 합치기 실패면 쓰지 않음, 사용법 오류.
+// 합치기 실패면 쓰지 않음, 사용법 오류. CSV(10.3절 "text-export CSV(LZ3j3a)"): 주석 행·머리·열
+// 열하나·따옴표·수식 막기, PO와 같은 id.
 using namespace rocks;
 
 namespace text_export_command_tests_file {
@@ -210,6 +211,8 @@ constexpr StringView LinesSource =
     "{Gender, select, female {She} other {They}} said \"q\"\n\tTwo\\";
 constexpr StringView FilesSource = "{Count, plural, one {# file} other {# files}}";
 constexpr StringView FilesText = "{Count, plural, other {파일 #개}}";
+constexpr StringView CalcFile = "Engine/Source/Runtime/Calc/Private/Calc.cpp";
+constexpr StringView TwoSource = "{Count, plural, other {#}} {Gender, select, other {x}}";
 
 } // namespace
 
@@ -319,6 +322,163 @@ TEST(TextExport_PoAndRecordGolden) {
         .Append(id.View())
         .Append(")\n");
     ExpectText(captured.out.View(), line.View(), captured);
+}
+
+// CSV 한 행의 base 칸이다.
+String CsvBase(StringView source, StringView text, bool hasText) {
+    StringBuilder<64> base(TextAllocator());
+    base.Append(Revision(source).View())
+        .Append(" ")
+        .Append(hasText ? StringView(TextAcceptanceHash(text).View()) : StringView("-"));
+    String out(TextAllocator());
+    CHECK(out.TryAssign(base.View()));
+    return out;
+}
+
+// CSV 전체: BOM·CRLF, 주석 행 둘·머리, 상태 일곱과 열 열하나(메모만·발견만·메모와 오류·경고,
+// 인자 하나·둘, 한도, 쓰인 자리, 이전 원문, 보조 지문), 따옴표가 필요한 칸(`,`·`"`·줄바꿈·CR),
+// 수식 막기(`=`·`@`·`-`·탭으로 시작하는 값, `'=`로 시작하는 번역문, 막지 않는 `'quoted'`). 기록과
+// id는 PO와 같다. --only도 CSV에 같다.
+TEST(TextExport_CsvGolden) {
+    CommandScratch scratch;
+    const String root = RootArgument(scratch);
+    scratch.Write("Engine/Source/Runtime/Calc/Calc.Build.cs", "// rules\n");
+    scratch.Write("Engine/Source/Runtime/Calc/Private/Calc.cpp",
+                  "auto a = Loc(\"Calc.At\", \"@home\");\n"
+                  "auto q = Loc(\"Calc.Quote\", \"'quoted'\");\n"
+                  "auto s = Loc(\"Calc.Sum\", \"=SUM(A1)\");\n"
+                  "auto t = Loc(\"Calc.Tab\", \"\\tTab\");\n"
+                  "auto w = Loc(\"Calc.Two\", \"{Count, plural, other {#}} {Gender, select, other "
+                  "{x}}\", {.note = \"Two.\"});\n");
+    MakeExportRepository(scratch, root);
+    StringBuilder<1024> calc(TextAllocator());
+    AppendAccepted(calc, "Calc.At", "-집", "@home");
+    AppendAccepted(calc, "Calc.Quote", "'인용'", "'quoted'");
+    AppendAccepted(calc, "Calc.Sum", "'=합계", "=SUM(A1)");
+    calc.Append("    \"Calc.Two\": { text: \"{Count, plural, other {#}} {Nom}\", translatedFrom: "
+                "\"{Count, plural, other {#}} {Gender, select, other {x}}\" },\n");
+    WriteKorean(scratch, "Calc", calc.View());
+    const String out = RootArgument(scratch, "--out=", "ko.csv");
+    const String po = RootArgument(scratch, "--out=", "ko.po");
+
+    const StringView args[] = {root.View(), "--culture=ko", out.View(), ExportDate, "--format=csv"};
+    CapturedOutput captured;
+    CHECK(RunExport(Span<const StringView>(args), captured) == TextExportCommandSuccess);
+    const String id = ExportedId(captured);
+    const StringView poArgs[] = {root.View(), "--culture=ko", po.View(), ExportDate};
+    CapturedOutput poCaptured;
+    CHECK(RunExport(Span<const StringView>(poArgs), poCaptured) == TextExportCommandSuccess);
+    CHECK(ExportedId(poCaptured).View() == id.View());
+
+    StringBuilder<ExportGoldenBytes> csv(TextAllocator());
+    csv.Append("\xEF\xBB\xBF# Language: ko\r\n# X-Rocks-Export-Id: ")
+        .Append(id.View())
+        .Append("\r\nkey,area,source,translation,state,note,args,maxChars,used,previousSource,"
+                "base\r\n");
+    csv.Append("Alpha.Bye,Alpha,Bye,잘 가,translated,,,,")
+        .Append(AlphaFile)
+        .Append(":2,,")
+        .Append(CsvBase("Bye", "잘 가", true).View())
+        .Append("\r\n");
+    csv.Append("Alpha.Files,Alpha,\"{Count, plural, one {# file} other {# files}}\","
+               "\"{Count, plural, other {파일 #개}}\",stale,,Count: number,,")
+        .Append(AlphaFile)
+        .Append(":4,\"Old\x01\nnew\x7f\",")
+        .Append(CsvBase(FilesSource, FilesText, true).View())
+        .Append("\r\n");
+    csv.Append("Alpha.Hello,Alpha,Hello {Name},안녕 {Name},reviewed,"
+               "\"Greets\r the player.\n\nShown once.\",,20,")
+        .Append(AlphaFile)
+        .Append(":1,,")
+        .Append(CsvBase("Hello {Name}", "안녕 {Name}", true).View())
+        .Append("\r\n");
+    csv.Append("Alpha.Lines,Alpha,\"{Gender, select, female {She} other {They}} said "
+               "\"\"q\"\"\n\tTwo\\\",,new,,Gender: text,,")
+        .Append(AlphaFile)
+        .Append(":3,,")
+        .Append(CsvBase(LinesSource, StringView(), false).View())
+        .Append("\r\n");
+    csv.Append("Beta.Bad,Beta,Bad,,rejected,,,,")
+        .Append(BetaFile)
+        .Append(":3,,")
+        .Append(CsvBase("Bad", StringView(), false).View())
+        .Append("\r\n");
+    csv.Append("Beta.Go,Beta,Go home,집에 가,unaccepted,,,,")
+        .Append(BetaFile)
+        .Append(":1,,")
+        .Append(CsvBase("Go home", "집에 가", true).View())
+        .Append("\r\n");
+    csv.Append("Beta.Stop,Beta,Stop,멈춤 {Nom},rejected,error: text 'Beta.Stop' uses argument "
+               "'Nom' that the source text does not have,,,")
+        .Append(BetaFile)
+        .Append(":2,,")
+        .Append(CsvBase("Stop", "멈춤 {Nom}", true).View())
+        .Append("\r\n");
+    csv.Append("Calc.At,Calc,'@home,'-집,translated,,,,")
+        .Append(CalcFile)
+        .Append(":1,,")
+        .Append(CsvBase("@home", "-집", true).View())
+        .Append("\r\n");
+    csv.Append("Calc.Quote,Calc,'quoted','인용',translated,,,,")
+        .Append(CalcFile)
+        .Append(":2,,")
+        .Append(CsvBase("'quoted'", "'인용'", true).View())
+        .Append("\r\n");
+    csv.Append("Calc.Sum,Calc,'=SUM(A1),''=합계,translated,,,,")
+        .Append(CalcFile)
+        .Append(":3,,")
+        .Append(CsvBase("=SUM(A1)", "'=합계", true).View())
+        .Append("\r\n");
+    csv.Append("Calc.Tab,Calc,'\tTab,,new,,,,")
+        .Append(CalcFile)
+        .Append(":4,,")
+        .Append(CsvBase("\tTab", StringView(), false).View())
+        .Append("\r\n");
+    csv.Append("Calc.Two,Calc,\"")
+        .Append(TwoSource)
+        .Append("\",\"{Count, plural, other {#}} {Nom}\",rejected,\"Two.\n"
+                "error: text 'Calc.Two' uses argument 'Nom' that the source text does not have\n"
+                "warning: text 'Calc.Two' does not use argument 'Gender' of the source text\","
+                "\"Count: number\nGender: text\",,")
+        .Append(CalcFile)
+        .Append(":5,,")
+        .Append(CsvBase(TwoSource, "{Count, plural, other {#}} {Nom}", true).View())
+        .Append("\r\n");
+    csv.Append("Common.Ok,Common,OK,확인,needs-review,,,,"
+               "\"Engine/Source/Runtime/Ui/Private/My Panel/Panel.cpp:1\n")
+        .Append(UiFile)
+        .Append(":1\n")
+        .Append(UiFile)
+        .Append(":2\n")
+        .Append(UiFile)
+        .Append(":3\n")
+        .Append(UiFile)
+        .Append(":4\",,")
+        .Append(CsvBase("OK", "확인", true).View())
+        .Append("\r\n");
+    CHECK(csv.Status());
+    ExpectText(scratch.Read("ko.csv").View(), csv.View(), captured);
+
+    StringBuilder<256> line(TextAllocator());
+    line.Append("text-export ko: 13 texts to ")
+        .Append(scratch.View())
+        .Append("/ko.csv (export ")
+        .Append(id.View())
+        .Append(")\n");
+    ExpectText(captured.out.View(), line.View(), captured);
+
+    // --only는 CSV에도 같다: new 둘만 행이 된다.
+    const String onlyOut = RootArgument(scratch, "--out=", "new.csv");
+    const StringView onlyArgs[] = {root.View(), "--culture=ko", onlyOut.View(),
+                                   ExportDate,  "--format=csv", "--only=new"};
+    CapturedOutput only;
+    CHECK(RunExport(Span<const StringView>(onlyArgs), only) == TextExportCommandSuccess);
+    CHECK(only.out.View().Contains("text-export ko: 2 texts to ", StringComparison::CaseSensitive));
+    const String onlyCsv = scratch.Read("new.csv");
+    CHECK(onlyCsv.View().Contains("base\r\nAlpha.Lines,", StringComparison::CaseSensitive));
+    CHECK(onlyCsv.View().Contains("\r\nCalc.Tab,", StringComparison::CaseSensitive));
+    CHECK(!onlyCsv.View().Contains("Calc.Sum", StringComparison::CaseSensitive));
+    CHECK(!onlyCsv.View().Contains("Alpha.Bye", StringComparison::CaseSensitive));
 }
 
 // 같은 날 같은 내용이면 같은 id·같은 byte이고, 날짜가 다르면 id가 다르다. 빈 내보내기(넣을 항목
@@ -630,12 +790,8 @@ TEST(TextExport_UsageErrors) {
         {{"--culture=!!", out.View()}, 2, "--culture has an invalid culture tag"},
         {{"--culture=ko", "--culture=ja", out.View()}, 3, "an option is given twice"},
         {{"--culture=ko", out.View(), "--only="}, 3, "an option has an empty value"},
-        {{"--culture=ko", out.View(), "--format=xliff"},
-         3,
-         "--format xliff and csv are not supported yet"},
-        {{"--culture=ko", out.View(), "--format=csv"},
-         3,
-         "--format xliff and csv are not supported yet"},
+        {{"--culture=ko", out.View(), "--format=xliff"}, 3, "--format xliff is not supported yet"},
+        {{"--culture=ko", out.View(), "--format=CSV"}, 3, "--format must be po, xliff or csv"},
         {{"--culture=ko", out.View(), "--format=mo"}, 3, "--format must be po, xliff or csv"},
         {{"--culture=ko", out.View(), "--only=bogus"}, 3, "--only names an unknown state"},
         {{"--culture=ko", out.View(), "--only=new,"}, 3, "--only names an unknown state"},

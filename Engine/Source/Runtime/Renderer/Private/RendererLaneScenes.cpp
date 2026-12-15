@@ -24,7 +24,30 @@ Result<void> RendererLaneScenes::Open(RenderHandleTable& handles, ShaderSet& sha
         }
     }
 
+    handles_ = &handles;
+    hooks_ = hooks;
     open_ = true;
+    return Result<void>::Success();
+}
+
+Result<void> RendererLaneScenes::SetProjectShaders(PipelineCache& cache,
+                                                   ShaderSet* projectShaders) noexcept {
+    if (!open_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (auto replaced = gpu_.ReplaceProjectShaders(cache, projectShaders); !replaced) {
+        Log::Error(LogRenderer,
+                   "Renderer could not take the new project shader set: {Error}; the current "
+                   "one stays",
+                   ErrorCodeName(replaced.Error()));
+        return replaced;
+    }
+
+    if (projectShaders != nullptr && !gpu_.MaterialContextInstalled()) {
+        return gpu_.InstallMaterialContext(*handles_, hooks_);
+    }
+
     return Result<void>::Success();
 }
 
@@ -39,6 +62,8 @@ Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTa
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    // 공급자 묶음 상태가 바뀌었으면 다시 판정한다(MaterialSystem 11.6절 MDS-3 세부).
+    gpu_.RefreshBundleProvision();
     for (const RenderSceneId scene : removedScenes) {
         gpu_.RemoveScene(device, scene, retired);
         (void)renderer_.RemoveScene(scene);

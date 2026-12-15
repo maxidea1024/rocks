@@ -5,7 +5,6 @@
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeExecutionState.h>
 #include <PlumeSchema/PlumeConvertConnection.generated.h>
-#include <PlumeSchema/PlumeCustomCodeNodeProperties.generated.h>
 
 // 분기·변환·순회 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.4절 노드 규칙):
 // static 분기·단계·대상 선택(고르지 않은 쪽은 낮추지 않는다), Select·If의 static 입력(모든 경우를
@@ -581,15 +580,17 @@ TEST(PlumeCompiler_ScriptOpTypeRules) {
 }
 
 TEST(PlumeCompiler_ScriptUnsupportedNodes) {
-    // 사용자 코드 노드는 PU4d다(연산 100개는 PU4b2가 모두 낮춘다 — PlumeScriptOpTests).
+    // 맵 반복 노드는 시뮬레이션 단계(PU10)다. 사용자 코드 노드는 PU4d4가 낮춘다
+    // (PlumeScriptCodeTests).
     ScriptEnv env;
     ScriptDoc doc(env);
-    PlumeCustomCodeNodeProperties properties(env.allocator);
-    env.Pins(properties.outputs, {{"Value", "float"}});
-    const Guid custom = doc.Add(PlumeNodeKind::CustomCode, properties);
-    const FlowAgeGraph graph = FlowWriteAge(doc, custom, "Value");
-    REQUIRE(OnlyMessage(FlowCompile(doc, graph.output), PlumeCompileMessageCode::UnsupportedNode,
-                        PlumeNodeTypeName(PlumeNodeKind::CustomCode)));
+    const Guid map = FlowMapInput(doc);
+    const Guid loop = doc.Add(PlumeNodeKind::MapFor, PlumePinListProperties(env.allocator));
+    const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
+    doc.Connect(map, "Output", loop, "Source");
+    doc.Connect(loop, "Dest", output, "Source");
+    REQUIRE(OnlyMessage(FlowCompile(doc, output), PlumeCompileMessageCode::UnsupportedNode,
+                        PlumeNodeTypeName(PlumeNodeKind::MapFor)));
 }
 
 TEST(PlumeCompiler_ScriptInvalidPinValue) {

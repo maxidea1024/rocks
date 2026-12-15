@@ -10,6 +10,12 @@
 #include "PlumeFrontSource.h"
 #include "PlumeFrontAttribute.h"
 #include "PlumeFrontModifier.h"
+#include "PlumeFrontCodeContext.h"
+#include "PlumeFrontCodeTarget.h"
+#include "PlumeFrontCodeType.h"
+#include "PlumeFrontCodeValue.h"
+#include "PlumeFrontCodeVariable.h"
+#include "PlumeFrontCodeWork.h"
 #include "PlumeOpDomainForms.h"
 #include "PlumeOpLowering.h"
 
@@ -77,8 +83,10 @@ public:
 
     bool HasErrors() const noexcept;
 
-    // 메시지를 남긴다(같은 code·node·pin·subject는 한 번).
+    // 메시지를 남긴다(같은 code·node·pin·subject·위치는 한 번). Report는 위치 없음(0)이다.
     void Report(PlumeCompileMessageCode code, Guid node, Name pin, StringView subject) noexcept;
+    void ReportAt(PlumeCompileMessageCode code, Guid node, Name pin, StringView subject,
+                  uint32 line, uint32 column) noexcept;
 
     // 이름 글이다(빌린 view — lease가 살아 있는 동안). 찾지 못하면 빈 문자열이다.
     StringView NameText(Name name, NameLease& lease) const noexcept;
@@ -317,6 +325,90 @@ private:
     uint32 OpMatrix(const PlumeOpLowering& lowering, Span<const uint32> inputs,
                     PlumeTypeId outputType, Guid node, Name pin) noexcept;
 
+    // Plume 코드 노드(PlumeScriptTranslatorCode.cpp — 6.12.9절 PU4d4 노드 틀·문장).
+    bool LowerCustomCode(uint32 node) noexcept;
+    // 핀을 이름으로 둔다(입력 핀 사본·출력 핀 0). 출력 핀 변수 자리는 outputs에, 맵 출력 핀
+    // 값은 mapValue에 둔다. 식 꼴 검사(첫 입력이 맵 핀인지·출력 수)를 위해 firstInputIsMap·
+    // outputCount를 센다. 할당 실패면 false.
+    bool CodeBindPins(uint32 node, FrontCodeContext& context, Array<int32>& outputs,
+                      uint32& mapValue, bool& firstInputIsMap, uint32& outputCount) noexcept;
+    // 노드 출력 핀 값을 낸다(결함이 있으면 모두 오류 값).
+    void CodeFinishOutputs(uint32 node, const FrontCodeContext& context, Span<const int32> outputs,
+                           uint32 mapValue) noexcept;
+    void CodeStatement(FrontCodeContext& context, uint32 statement) noexcept;
+    void CodeBlock(FrontCodeContext& context, uint32 block) noexcept;
+    void CodeDeclaration(FrontCodeContext& context, uint32 declaration) noexcept;
+    void CodeAssign(FrontCodeContext& context, uint32 assign) noexcept;
+    void CodeStep(FrontCodeContext& context, uint32 step) noexcept;
+    // 대입 대상(Name·Member·Index 사슬)을 푼다. 실패면 메시지를 남기고 false.
+    bool CodeTarget(FrontCodeContext& context, uint32 target, FrontCodeTarget& out) noexcept;
+    FrontCodeValue CodeTargetValue(const FrontCodeTarget& target) noexcept;
+    void CodeWriteTarget(const FrontCodeTarget& target, const FrontCodeValue& value) noexcept;
+    // 안쪽 범위부터 찾은 이름의 codeVariables_ 자리다(없으면 -1).
+    int32 CodeFindVariable(StringView name) const noexcept;
+    // 마디 자리에 메시지를 남긴다(subject — 마디 text, 없으면 연산자 글). 자리는 연산 기호
+    // 자리(symbolLine·symbolColumn)가 있으면 그것, 없으면 마디 첫 낱말이다. Error면 failed다.
+    void CodeReport(FrontCodeContext& context, PlumeCompileMessageCode code,
+                    const PlumeCodeNode& at) noexcept;
+    void CodeReportSubject(FrontCodeContext& context, PlumeCompileMessageCode code,
+                           const PlumeCodeNode& at, StringView subject) noexcept;
+    const PlumeCodeNode& CodeNode(const FrontCodeContext& context, uint32 node) const noexcept;
+    // 식 전체(첫 낱말)를 가리키는 마디 사본이다(연산 기호 자리를 지운다 — 값 식 변환 결함).
+    static PlumeCodeNode CodeStartOf(const PlumeCodeNode& node) noexcept;
+    uint32 CodeChild(const FrontCodeContext& context, uint32 node, uint32 index) const noexcept;
+
+    // Plume 코드 식(PlumeScriptTranslatorCodeExpr.cpp — 명시 stack 후위 순회).
+    FrontCodeValue CodeEvaluate(FrontCodeContext& context, uint32 expression) noexcept;
+    // 펼친 마디 하나의 값을 자식 값(children)으로 만든다.
+    FrontCodeValue CodeCombine(FrontCodeContext& context, uint32 node,
+                               Span<const FrontCodeValue> children) noexcept;
+    FrontCodeValue CodeName(FrontCodeContext& context, const PlumeCodeNode& node) noexcept;
+    FrontCodeValue CodeSwizzle(FrontCodeContext& context, const PlumeCodeNode& at,
+                               const FrontCodeValue& value) noexcept;
+    // swizzle 글자를 성분 번호로 바꾼다(width 안). 결함이면 메시지를 남기고 0개다.
+    uint32 CodeSwizzleIndices(FrontCodeContext& context, const PlumeCodeNode& at,
+                              FrontCodeType type, uint8 (&out)[FrontCodeMaxComponents]) noexcept;
+    FrontCodeValue CodeIndex(FrontCodeContext& context, const PlumeCodeNode& at,
+                             const FrontCodeValue& value, const FrontCodeValue& index) noexcept;
+    // index 값의 성분 번호들이다(벡터는 하나, 행렬은 행 넷). 결함이면 메시지를 남기고 0개다.
+    uint32 CodeIndexIndices(FrontCodeContext& context, const PlumeCodeNode& at, FrontCodeType type,
+                            const FrontCodeValue& index,
+                            uint8 (&out)[FrontCodeMaxComponents]) noexcept;
+    FrontCodeValue CodeConstruct(FrontCodeContext& context, const PlumeCodeNode& at,
+                                 Span<const FrontCodeValue> arguments) noexcept;
+
+    // Plume 코드 타입·연산(PlumeScriptTranslatorCodeTypes.cpp — HLSL 규칙, PUD76).
+    // 타입 낱말("float3"·"half"·"float4x4")의 타입이다(모르면 오류 타입).
+    static FrontCodeType CodeTypeOfWord(StringView word) noexcept;
+    // 핀 타입의 코드 타입이다(6.12.9절 핀 타입 대응, 없으면 오류 타입).
+    static FrontCodeType CodeTypeOfPin(PlumeTypeId type) noexcept;
+    FrontCodeValue CodeMake(FrontCodeType type, Span<const PlumeIrValue> components) noexcept;
+    FrontCodeValue CodeConstantInt(int32 value) noexcept;
+    FrontCodeValue CodeZero(FrontCodeType type) noexcept;
+    PlumeIrValue CodeComponent(const FrontCodeValue& value, uint32 index) const noexcept;
+    // 성분 형 변환(HLSL — bool로는 0이 아니면 참)이다.
+    PlumeIrValue CodeConvertBase(PlumeIrValue value, PlumeIrType to) noexcept;
+    // 값을 type으로 바꾼다. cast면 줄임에 Warning이 없다. 어긋나면 CodeTypeMismatch.
+    FrontCodeValue CodeConvert(FrontCodeContext& context, const FrontCodeValue& value,
+                               FrontCodeType type, const PlumeCodeNode& at, bool cast) noexcept;
+    FrontCodeValue CodeUnary(FrontCodeContext& context, const PlumeCodeNode& at,
+                             const FrontCodeValue& value) noexcept;
+    FrontCodeValue CodeBinary(FrontCodeContext& context, const PlumeCodeNode& at,
+                              PlumeCodeOperator operation, const FrontCodeValue& left,
+                              const FrontCodeValue& right) noexcept;
+    FrontCodeValue CodeConditional(FrontCodeContext& context, const PlumeCodeNode& at,
+                                   const FrontCodeValue& condition, const FrontCodeValue& whenTrue,
+                                   const FrontCodeValue& whenFalse) noexcept;
+    // 두 모양을 맞춘 결과 모양이다(스칼라 퍼짐, 다른 길이 벡터는 짧은 쪽 + Warning). 행렬과
+    // 벡터는 CodeTypeMismatch이고 오류 타입이다.
+    FrontCodeType CodeShape(FrontCodeContext& context, const PlumeCodeNode& at, FrontCodeType left,
+                            FrontCodeType right) noexcept;
+    // 값을 모양 shape(성분 형은 base)으로 맞춘다(퍼짐·줄임 — 모양은 CodeShape가 정했다).
+    FrontCodeValue CodeFit(const FrontCodeValue& value, FrontCodeType shape,
+                           PlumeIrType base) noexcept;
+    PlumeIrValue CodeOperate(PlumeCodeOperator operation, PlumeIrType base, PlumeIrValue left,
+                             PlumeIrValue right) noexcept;
+
     const PlumeScriptCompileRequest& request_;
     Allocator& allocator_;
     bool collect_ = false;
@@ -339,6 +431,13 @@ private:
     // 쓰지 않은 읽기가 기본값으로 정한 값이다(떨어진 값 기록 — PUD62, parent는 쓰지 않음).
     Array<FrontMapEntry> implicit_;
     Array<uint32> stack_;
+    // Plume 코드 노드 낮추기 상태(노드마다 비운다 — 6.12.9절 PU4d4).
+    Array<FrontCodeVariable> codeVariables_;
+    Array<FrontCodeWork> codeWork_;
+    Array<FrontCodeValue> codeValues_;
+    // 노드 낮추기 동안의 핀 이름 글(FrontCodeVariable::name이 빌린다 — 미리 크기를 잡아 옮기지
+    // 않는다).
+    String codePinNames_;
     uint32 pendingNode_ = FrontNone;
     bool outOfMemory_ = false;
     // 인라인 노드 상태 상한을 넘었다(ScriptTooLarge는 한 번 — 6.12.7절).

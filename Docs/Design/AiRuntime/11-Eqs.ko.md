@@ -79,7 +79,7 @@ UE `FAIDataProvider*Value`(기본값 + `Instanced` provider 객체 + 속성 이�
 
 UE item 형식은 `UClass` 계층이고 CDO가 값 크기와 읽기 함수를 가진다. Rocks item 형식은 리플렉션하지 않은 C++ 서술자 단일 객체다(AID65).
 
-- `EnvQueryItemType`(abstract): `Parent()`(계층 — `IsChildOf(const EnvQueryItemType&)`), `ValueSize()`(uint16), `Name()`(설명·로그), `Description(world, raw) → String`(기본 `item`), `StoreInBlackboard(BlackboardComponent&, const BlackboardKeySelector&, raw) → bool`(기본 거짓). UE `AddBlackboardFilters`는 UE도 부르지 않아 들이지 않는다(13.8절).
+- `EnvQueryItemType`(abstract): `Parent()`(계층 — `IsChildOf(const EnvQueryItemType&)`), `ValueSize()`(uint16), `Name()`(설명·로그), `Description(world, raw) → String`(기본 `item`), `StoreInBlackboard(World&, BlackboardComponent&, BlackboardKey, raw) → bool`(기본 거짓). UE `AddBlackboardFilters`는 UE도 부르지 않아 들이지 않는다(13.8절).
 - `EnvQueryItemTypeVectorBase`(abstract): `ItemLocation(world, raw) → Vec3d`(기본 0), `ItemRotation(world, raw) → Rotator<double>`(기본 0). blackboard: Vector key면 위치를 쓴다. 설명 `(X=%.0f,Y=%.0f,Z=%.0f)`.
 - `EnvQueryItemTypeActorBase : VectorBase`(abstract): `ItemActor(world, raw) → ObjectHandle`. blackboard: 부모가 못 쓰면 Object key에 Actor를 쓴다. 설명은 Actor 이름(null은 `None`).
 - 구체 셋(`Get()` 정적 단일 객체):

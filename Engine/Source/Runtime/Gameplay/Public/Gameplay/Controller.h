@@ -243,6 +243,8 @@ private:
 
     ROCKS_NATIVE() ObjectHandle pawn_;
     ROCKS_NATIVE() ObjectHandle playerState_;
+    // Tick 간선을 건 Pawn 이동 component다(재생성 때 간선을 다시 건다 — EngineRuntime 41.2절).
+    ROCKS_NATIVE() ObjectHandle tickMovement_;
     ROCKS_NATIVE() Rotator<double> controlRotation_;
     ROCKS_NATIVE() ControllerState state_ = ControllerState::Spectating;
     // 이동 입력 무시 수다(UE IgnoreMoveInput — uint8, 영속하지 않음).

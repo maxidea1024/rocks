@@ -32,7 +32,6 @@ constexpr StringView StatusFormatCsv = "csv";
 
 // 합계 줄의 영역 이름이다(괄호는 키 문법 밖이라 영역 이름과 겹치지 않는다).
 constexpr StringView StatusTotalArea = "(total)";
-constexpr char StatusAreaSeparator = '.';
 constexpr StringView StatusAreaHeader = "area";
 constexpr StringView StatusColumnGap = "  ";
 constexpr StringView StatusPadding = " ";
@@ -99,17 +98,6 @@ usize StatusClassOffset(TextSourceState state) noexcept {
     }
 
     platform::Fatal("A text source state is outside TextSourceState");
-}
-
-// 키의 첫 segment다(첫 `.` 앞 — 없으면 키 전체).
-StringView StatusArea(StringView key) noexcept {
-    for (usize index = 0; index < key.ByteCount(); ++index) {
-        if (key.Data()[index] == StatusAreaSeparator) {
-            return key.SliceBytes(0, index);
-        }
-    }
-
-    return key;
 }
 
 usize StatusDigits(usize value) noexcept {
@@ -402,7 +390,7 @@ private:
         StatusRow total;
         total.area = StatusTotalArea;
         for (usize index = 0; index < inspection.sources.Size(); ++index) {
-            const StringView area = StatusArea(inspection.sources[index].key);
+            const StringView area = TextKeyArea(inspection.sources[index].key);
             const usize position = algo::LowerBound(
                 rows_.View(), area, [](const StatusRow& row, StringView wanted) noexcept {
                     return StringView::CompareBytes(row.area, wanted) < 0;

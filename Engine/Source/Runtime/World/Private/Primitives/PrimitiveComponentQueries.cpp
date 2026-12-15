@@ -17,31 +17,63 @@ const PhysicsScene* QueryScene(const PrimitiveComponent& component) noexcept {
     return component.HasWorld() ? component.GetWorld().GetPhysicsScene() : nullptr;
 }
 
-// 장면 대상 trace 한 번이다. 비유한 값·0 회전(InvalidArgument)은 부르는 쪽 입력이라 hit 없음이다.
-// 컴포넌트가 쥔 body handle이 장면에 없는 것(StaleHandle)은 엔진 계약 위반이라 Error를 남긴다.
-bool TraceOneBody(const PrimitiveComponent& component, const PhysicsScene& scene,
-                  PhysicsBodyHandle body, ObjectHandle part, const Vec3d& start, const Vec3d& end,
-                  const Quatd& rotation, const CollisionShape& shape, const QueryParams& params,
-                  HitResult& out) noexcept {
-    auto traced = scene.TraceAgainstBody(body, part, start, end, rotation, shape, params, out);
-    if (traced) {
-        return traced.Value();
+// QueryBodies가 아닌 컴포넌트의 대상이다(11.2.2절 1): weld 자식은 weld body의 자기 부분, 아니면
+// 컴포넌트 body(UE GetBodyInstance() — 9.5절 8의 루트 body 경로, GetBodyHandle(None))의 루트
+// 부분이다. per-poly skeletal은 루트 body가 없어 빈 handle이다(UE Bodies가 비어 GetBodyInstance()가
+// null — 네 질의가 모두 거짓, 9.9.1절 PH9e2b2).
+PhysicsBodyHandle TargetBody(const PrimitiveComponent& component, ObjectHandle& part) noexcept {
+    if (component.IsWelded()) {
+        part = component.Handle();
+        return component.PhysicsBody();
     }
 
-    if (traced.Error() != ErrorCode::InvalidArgument) {
+    part = ObjectHandle{};
+    return component.GetBodyHandle(Name());
+}
+
+// 장면 대상 질의의 오류를 거른다. 비유한 값·0 회전·Line overlap(InvalidArgument)은 부르는 쪽
+// 입력이라 결과 없음이다. 컴포넌트가 쥔 (body, 부분)이 장면에 없는 것(StaleHandle)은 엔진 장부가
+// 어긋난 계약 위반이라 Error를 남긴다.
+bool QueryFound(const PrimitiveComponent& component, PhysicsBodyHandle body, ObjectHandle part,
+                const Result<bool>& queried) noexcept {
+    if (queried) {
+        return queried.Value();
+    }
+
+    if (queried.Error() != ErrorCode::InvalidArgument) {
         Log::Error(LogWorld,
-                   "Component #{Slot} has physics body #{Body} that its scene does not know; the "
-                   "component query found no hit ({Code})",
+                   "Component #{Slot} query target is not in its physics scene (body #{Body}, "
+                   "part #{Part}); the query found nothing ({Code})",
                    component.Handle().slot, static_cast<uint64>(body.index),
-                   static_cast<int32>(traced.Error()));
+                   static_cast<uint64>(part.slot), static_cast<int32>(queried.Error()));
     }
 
     return false;
 }
 
+bool TraceOneBody(const PrimitiveComponent& component, const PhysicsScene& scene,
+                  PhysicsBodyHandle body, ObjectHandle part, const Vec3d& start, const Vec3d& end,
+                  const Quatd& rotation, const CollisionShape& shape, const QueryParams& params,
+                  HitResult& out) noexcept {
+    return QueryFound(component, body, part,
+                      scene.TraceAgainstBody(body, part, start, end, rotation, shape, params, out));
+}
+
+bool OverlapOneBody(const PrimitiveComponent& component, const PhysicsScene& scene,
+                    PhysicsBodyHandle body, ObjectHandle part, const CollisionShape& shape,
+                    const Vec3d& position, const Quatd& rotation, MtdResult& out) noexcept {
+    return QueryFound(component, body, part,
+                      scene.ComputePenetration(body, part, shape, position, rotation, out));
+}
+
+bool DistanceOneBody(const PrimitiveComponent& component, const PhysicsScene& scene,
+                     PhysicsBodyHandle body, ObjectHandle part, const Vec3d& point,
+                     BodyPointDistance& out) noexcept {
+    return QueryFound(component, body, part, scene.DistanceToBody(body, part, point, out));
+}
+
 // LineTraceComponent·SweepComponent의 공통 경로다(11.2.2절 2): skeletal은 뼈 body마다 하고 time이
-// 가장 작은 hit(같으면 먼저 본 body — UE SMP:2998-3011·3041-3052), 아니면 자기 body의 자기
-// 부분이다.
+// 가장 작은 hit(같으면 먼저 본 body — UE SMP:2998-3011·3041-3052), 아니면 대상 body의 그 부분이다.
 bool TraceComponent(const PrimitiveComponent& component, HitResult& out, const Vec3d& start,
                     const Vec3d& end, const Quatd& rotation, const CollisionShape& shape,
                     const QueryParams& params) noexcept {
@@ -72,13 +104,10 @@ bool TraceComponent(const PrimitiveComponent& component, HitResult& out, const V
         return found;
     }
 
-    const PhysicsBodyHandle body = component.PhysicsBody();
-    if (body.IsNull()) {
-        return false;
-    }
-
-    const ObjectHandle part = component.IsWelded() ? component.Handle() : ObjectHandle{};
-    return TraceOneBody(component, *scene, body, part, start, end, rotation, shape, params, out);
+    ObjectHandle part;
+    const PhysicsBodyHandle body = TargetBody(component, part);
+    return !body.IsNull() &&
+           TraceOneBody(component, *scene, body, part, start, end, rotation, shape, params, out);
 }
 
 } // namespace
@@ -86,17 +115,13 @@ bool TraceComponent(const PrimitiveComponent& component, HitResult& out, const V
 bool PrimitiveComponent::ComputePenetration(MtdResult& out, const CollisionShape& shape,
                                             const Vec3d& position,
                                             const Quatd& rotation) const noexcept {
-    // UE: 컴포넌트 body(GetBodyInstance — 9.5절 8의 루트 body 경로)가 없으면 거짓이다. per-poly
-    // skeletal은 루트 body가 없어 거짓이다(9.9.1절 PH9e2b2). weld 자식은 weld body의 자기 부분이다
-    // (11.2.4절).
+    // UE: 컴포넌트 body가 없으면 거짓이다(per-poly skeletal 포함). weld 자식은 weld body의 자기
+    // 부분이다(11.2.4절).
     const PhysicsScene* scene = QueryScene(*this);
-    const PhysicsBodyHandle body = IsWelded() ? PhysicsBody() : RootPhysicsBody();
-    if (scene == nullptr || body.IsNull()) {
-        return false;
-    }
-
-    const ObjectHandle part = IsWelded() ? Handle() : ObjectHandle{};
-    return scene->ComputePenetration(body, part, shape, position, rotation, out);
+    ObjectHandle part;
+    const PhysicsBodyHandle body = TargetBody(*this, part);
+    return scene != nullptr && !body.IsNull() &&
+           OverlapOneBody(*this, *scene, body, part, shape, position, rotation, out);
 }
 
 bool PrimitiveComponent::LineTraceComponent(HitResult& out, const Vec3d& start, const Vec3d& end,
@@ -124,8 +149,8 @@ bool PrimitiveComponent::OverlapComponent(const Vec3d& position, const Quatd& ro
     Span<const PhysicsBodyHandle> bodies;
     if (QueryBodies(bodies)) {
         for (const PhysicsBodyHandle body : bodies) {
-            if (!body.IsNull() && scene->ComputePenetration(body, ObjectHandle{}, shape, position,
-                                                            rotation, ignored)) {
+            if (!body.IsNull() && OverlapOneBody(*this, *scene, body, ObjectHandle{}, shape,
+                                                 position, rotation, ignored)) {
                 return true;
             }
         }
@@ -133,10 +158,10 @@ bool PrimitiveComponent::OverlapComponent(const Vec3d& position, const Quatd& ro
         return false;
     }
 
-    const PhysicsBodyHandle body = PhysicsBody();
-    const ObjectHandle part = IsWelded() ? Handle() : ObjectHandle{};
+    ObjectHandle part;
+    const PhysicsBodyHandle body = TargetBody(*this, part);
     return !body.IsNull() &&
-           scene->ComputePenetration(body, part, shape, position, rotation, ignored);
+           OverlapOneBody(*this, *scene, body, part, shape, position, rotation, ignored);
 }
 
 bool PrimitiveComponent::GetSquaredDistanceToCollision(const Vec3d& point,
@@ -161,7 +186,8 @@ bool PrimitiveComponent::GetSquaredDistanceToCollision(const Vec3d& point,
         bool found = false;
         for (const PhysicsBodyHandle body : bodies) {
             BodyPointDistance distance;
-            if (body.IsNull() || !scene->DistanceToBody(body, ObjectHandle{}, point, distance)) {
+            if (body.IsNull() ||
+                !DistanceOneBody(*this, *scene, body, ObjectHandle{}, point, distance)) {
                 continue;
             }
 
@@ -178,10 +204,10 @@ bool PrimitiveComponent::GetSquaredDistanceToCollision(const Vec3d& point,
         return found;
     }
 
-    const PhysicsBodyHandle body = PhysicsBody();
-    const ObjectHandle part = IsWelded() ? Handle() : ObjectHandle{};
+    ObjectHandle part;
+    const PhysicsBodyHandle body = TargetBody(*this, part);
     BodyPointDistance distance;
-    if (body.IsNull() || !scene->DistanceToBody(body, part, point, distance)) {
+    if (body.IsNull() || !DistanceOneBody(*this, *scene, body, part, point, distance)) {
         return false;
     }
 
@@ -200,7 +226,7 @@ double PrimitiveComponent::GetDistanceToCollision(const Vec3d& point,
 double PrimitiveComponent::GetClosestPointOnCollision(const Vec3d& point, Vec3d& outPointOnBody,
                                                       Name bone) const noexcept {
     // UE PCP:1285-1295: 뼈 body(GetBodyInstance(BoneName, bGetWelded 거짓)) 하나다. weld 자식은
-    // weld body의 자기 부분이다(11.2.5절 1).
+    // weld body의 자기 부분이다(UE도 자식 원래 BodyInstance의 형상만 본다 — 11.2.5절 1).
     outPointOnBody = point;
     const PhysicsScene* scene = QueryScene(*this);
     const PhysicsBodyHandle body = GetBodyHandle(bone);
@@ -210,7 +236,7 @@ double PrimitiveComponent::GetClosestPointOnCollision(const Vec3d& point, Vec3d&
 
     const ObjectHandle part = IsWelded() && body == PhysicsBody() ? Handle() : ObjectHandle{};
     BodyPointDistance distance;
-    if (!scene->DistanceToBody(body, part, point, distance)) {
+    if (!DistanceOneBody(*this, *scene, body, part, point, distance)) {
         return -1.0;
     }
 
