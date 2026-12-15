@@ -137,9 +137,9 @@ void TerrainProxy::AfterEdit(const EditChange& change) noexcept {
         return;
     }
 
-    // 주인의 LOD 그룹 키가 바뀌었으면 지형 색인을 고친다(2.7절 TN2c1).
+    // 주인의 LOD 그룹 키·칠 layer 사용 표가 바뀌었으면 지형 색인을 고친다(2.7절 TN2c1·TN2c2a).
     if (auto* subsystem = GetWorld().GetSubsystem<TerrainWorldSubsystem>()) {
-        subsystem->RefreshLodGroupKey(*this);
+        subsystem->RefreshOwnerSettings(*this);
     }
 
     if (auto pushed = PushSharedRenderSettings(); !pushed) {
@@ -157,7 +157,7 @@ void TerrainProxy::AfterUndo(const UndoEvent& event) noexcept {
     }
 
     if (auto* subsystem = GetWorld().GetSubsystem<TerrainWorldSubsystem>()) {
-        subsystem->RefreshLodGroupKey(*this);
+        subsystem->RefreshOwnerSettings(*this);
     }
 
     if (auto pushed = PushSharedRenderSettings(); !pushed) {

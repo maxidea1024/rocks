@@ -418,6 +418,17 @@ Result<void> HostSettings::AddFile(config::ConfigLayer layer, StringView branch,
     return added;
 }
 
+Result<void> HostSettings::AddSessionAssignment(StringView source, StringView target,
+                                                StringView value) noexcept {
+    auto added = Context().AddAssignment(config::ConfigLayer::Session, source, target, value);
+    if (!added) {
+        // 진단(출처 source·경로·원인)과 함께 한 번 기록한다.
+        ReportRejected(target, added.Error());
+    }
+
+    return added;
+}
+
 Result<void> HostSettings::ApplyCommandLine(Span<const StringView> arguments) noexcept {
     // 모양이 틀린 인자(대상 뒤 `=` 없음)는 문맥 진단이 없으므로 여기서 인자를 적어 남긴다.
     for (const StringView argument : arguments) {

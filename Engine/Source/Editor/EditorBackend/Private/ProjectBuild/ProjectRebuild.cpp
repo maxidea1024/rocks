@@ -9,8 +9,10 @@
 namespace rocks::editor {
 namespace {
 
-// 빌드 도구 하위 명령과 선택지 이름이다(Rocks.Build.Cli `game` — Docs/Design/RocksStrata 30.4절 7).
+// 빌드 도구 하위 명령과 선택지 이름이다(Rocks.Build.Cli `game` — Docs/Design/RocksStrata 30.4절 7,
+// `sparks` — ScriptRuntime 33장 e2-D9).
 constexpr StringView GameCommand = "game";
+constexpr StringView SparksCommand = "sparks";
 constexpr StringView SdkOption = "--sdk";
 constexpr StringView ProjectOption = "--project";
 constexpr StringView TargetOption = "--target";
@@ -36,9 +38,21 @@ void ReplaceInvalidUtf8(char* text, usize bytes) noexcept {
     }
 }
 
+// 명령의 하위 명령 이름이다.
+StringView ProjectToolCommandName(ProjectToolCommand command) noexcept {
+    return command == ProjectToolCommand::Sparks ? SparksCommand : GameCommand;
+}
+
+// 로그 문장의 일 이름이다("The {Work} succeeded").
+StringView ProjectToolWorkName(ProjectToolCommand command) noexcept {
+    return command == ProjectToolCommand::Sparks ? StringView("Sparks compile")
+                                                 : StringView("project rebuild");
+}
+
 } // namespace
 
-ProjectRebuild::ProjectRebuild(ProjectBuildProcess& process) noexcept : process_(process) {
+ProjectRebuild::ProjectRebuild(ProjectBuildProcess& process) noexcept
+    : process_(process), log_(&LogProjectBuild) {
 }
 
 StringView ProjectRebuild::Argument(usize index) const noexcept {
@@ -74,8 +88,8 @@ Result<void> ProjectRebuild::Start(const ProjectRebuildRequest& request) noexcep
         StringView second;
     };
 
-    const Piece pieces[ArgumentCount] = {
-        {.first = GameCommand, .second = {}},
+    const Piece pieces[CommandArgumentCount] = {
+        {.first = ProjectToolCommandName(request.command), .second = {}},
         {.first = SdkOption, .second = {}},
         {.first = request.sdkRoot, .second = {}},
         {.first = ProjectOption, .second = {}},
@@ -96,7 +110,7 @@ Result<void> ProjectRebuild::Start(const ProjectRebuildRequest& request) noexcep
     }
 
     used = 0;
-    for (usize index = 0; index < ArgumentCount; ++index) {
+    for (usize index = 0; index < CommandArgumentCount; ++index) {
         argumentStarts_[index] = used;
         for (const StringView part : {pieces[index].first, pieces[index].second}) {
             for (usize offset = 0; offset < part.ByteCount(); ++offset) {
@@ -107,7 +121,9 @@ Result<void> ProjectRebuild::Start(const ProjectRebuildRequest& request) noexcep
         argumentBytes_[index] = used - argumentStarts_[index];
     }
 
-    argumentCount_ = ArgumentCount;
+    argumentCount_ = CommandArgumentCount;
+    command_ = request.command;
+    log_ = request.log != nullptr ? request.log : &LogProjectBuild;
 
     cancelRequested_ = false;
     readFailed_ = false;
@@ -120,15 +136,21 @@ Result<void> ProjectRebuild::Start(const ProjectRebuildRequest& request) noexcep
     lastLineCount_ = 0;
     failureBytes_ = 0;
 
-    StringView arguments[ArgumentCount];
-    for (usize index = 0; index < ArgumentCount; ++index) {
+    StringView arguments[ArgumentCapacity];
+    for (usize index = 0; index < argumentCount_; ++index) {
         arguments[index] = Argument(index);
     }
 
-    Log::Info(LogProjectBuild, "Rebuilding {Target} ({Configuration}) with {Tool}",
-              Argument(TargetArgumentIndex), request.configuration, request.tool);
+    if (command_ == ProjectToolCommand::Sparks) {
+        Log::Info(*log_, "Compiling the Sparks scripts of {Target} ({Configuration}) with {Tool}",
+                  Argument(TargetArgumentIndex), request.configuration, request.tool);
+    } else {
+        Log::Info(*log_, "Rebuilding {Target} ({Configuration}) with {Tool}",
+                  Argument(TargetArgumentIndex), request.configuration, request.tool);
+    }
+
     const platform::FileStatus status =
-        process_.Start(request.tool, Span<const StringView>(arguments, ArgumentCount));
+        process_.Start(request.tool, Span<const StringView>(arguments, argumentCount_));
     if (!status) {
         char text[FailureTextBytes];
         FixedStringBuilder builder{Span<char>(text)};
@@ -137,7 +159,7 @@ Result<void> ProjectRebuild::Start(const ProjectRebuildRequest& request) noexcep
                                       status.nativeError);
         SetFailure(builder.View());
         state_ = ProjectRebuildState::Failed;
-        Log::Error(LogProjectBuild, "{Reason}", FailureText());
+        Log::Error(*log_, "{Reason}", FailureText());
         return Result<void>::Failure(FileErrorCode(status));
     }
 
@@ -164,7 +186,7 @@ void ProjectRebuild::Cancel() noexcept {
     }
 
     cancelRequested_ = true;
-    Log::Info(LogProjectBuild, "Cancelling the project rebuild");
+    Log::Info(*log_, "Cancelling the {Work}", ProjectToolWorkName(command_));
     process_.Terminate();
 }
 
@@ -196,7 +218,7 @@ bool ProjectRebuild::ReadAvailable(ProjectRebuildListener& listener) noexcept {
                                           ErrorCodeName(FileErrorCode(read.status)),
                                           read.status.nativeError);
             SetFailure(builder.View());
-            Log::Error(LogProjectBuild, "{Reason}", FailureText());
+            Log::Error(*log_, "{Reason}", FailureText());
             process_.Terminate();
         }
 
@@ -251,9 +273,9 @@ void ProjectRebuild::EmitLine(ProjectRebuildListener& listener) noexcept {
     }
 
     if (truncated) {
-        Log::Info(LogProjectBuild, "{Line} [truncated]", line);
+        Log::Info(*log_, "{Line} [truncated]", line);
     } else {
-        Log::Info(LogProjectBuild, "{Line}", line);
+        Log::Info(*log_, "{Line}", line);
     }
 
     listener.OnOutputLine(line, truncated);
@@ -273,21 +295,21 @@ void ProjectRebuild::Finish(ProjectRebuildListener& listener) noexcept {
         state_ = ProjectRebuildState::Failed;
     } else if (cancelRequested_) {
         state_ = ProjectRebuildState::Cancelled;
-        Log::Info(LogProjectBuild, "The project rebuild was cancelled");
+        Log::Info(*log_, "The {Work} was cancelled", ProjectToolWorkName(command_));
     } else if (exit_.exited && exit_.code == 0) {
         state_ = ProjectRebuildState::Succeeded;
-        Log::Info(LogProjectBuild, "The project rebuild succeeded");
+        Log::Info(*log_, "The {Work} succeeded", ProjectToolWorkName(command_));
     } else if (exit_.exited) {
         exitCode_ = exit_.code;
         (void)builder.TryAppendFormat("The build tool exited with code {}", exit_.code);
         SetFailure(builder.View());
         state_ = ProjectRebuildState::Failed;
-        Log::Error(LogProjectBuild, "{Reason}", FailureText());
+        Log::Error(*log_, "{Reason}", FailureText());
     } else {
         (void)builder.TryAppendFormat("The build tool ended abnormally (code {})", exit_.code);
         SetFailure(builder.View());
         state_ = ProjectRebuildState::Failed;
-        Log::Error(LogProjectBuild, "{Reason}", FailureText());
+        Log::Error(*log_, "{Reason}", FailureText());
     }
 
     listener.OnFinished(*this);
