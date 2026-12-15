@@ -1228,3 +1228,19 @@
 - **c5e4-D4 Engine Components 재정의 접수:** Gameplay·Ai·Navigation의 `RemapRegenerationHandles` 재정의와 GameInstance의 LocalPlayer listener가 들어왔다(EngineRuntime 41장, 6bceadb9b — ERD137–ERD139). c5d2-D1 setter 경로 예외는 PathFollowing actorHit 구독, CMC 접촉 구독·movementBase Tick 간선이고, BehaviorTree 실행 중 blackboard 재생성은 관찰자를 잃는다는 Warning이다. c5d2-D3 목록의 LocalPlayer 항목이 이로써 끝났다.
 - **시험:** `ScriptWorld_ShareRegeneration*`에 Sparks component `Counter`와 Walker `let Gear`(성공 — 두 World 부분 짝 2·main Gear 값 42 이동·side 기본값; 거부 되돌리기 — 다시 만든 Walker의 새 Gear 값 42), `ScriptWorld_RegenerationMovesEnginePartReferences`에 Lamp를 갱신 대상으로 둔 ProjectileMovementComponent(새 Lamp로), `ScriptWorld_RegenerationKeepsAttachmentWhenParentRegenerates`를 두 만든 순서(부모 먼저·자식 먼저)로, 새 부모 root의 옛 자리 (10,0,0), `ScriptEventBind_RefusesSparksOwner`에 대조(Sparks 클래스로 더하기 전에는 묶이고, 더한 뒤 같은 요청은 묶음 재사용보다 먼저 거부), `ActorRegeneration_MovementFollowsRegeneratedComponent`를 반대 구성으로(이동 설정 꺼짐·게임이 대상 추적을 켬 — 편집 데이터 빌드는 켜짐 이동, 없는 빌드는 꺼짐).
 - **남은 시험(다음 묶음):** 중첩 엔진 선언 subobject, 거부 경로(Sparks 아닌 root·목록 밖 subobject — 지금 API로 만들 수 있는지 확인), 부분 값 되쓰기 실패·할당 실패 표지 정리(`$init` 잃음 포함), 엔진 배치 변경 재생성, 종료 hook 이벤트 구독, 편집 데이터 없는 빌드 문구, c4a golden 오류, 물리(Constraint·Handle)·`physicsVolume_`·Navigation 재정의.
+
+### 32.72 EI6c5e5 — 종료 hook 이벤트 연결 시험, c5e4 리뷰 반영, 남은 시험 정리(개정 306)
+
+2026-12-15 리뷰(c9d0e03b2 — must·should 없음, nit 2·누락 시험)와 32.71절 남은 시험:
+
+- **c5e5-D1 종료 hook의 이벤트 연결:** 재생성의 종료 hook(Disable)이 `on Source.X` 원천 필드를 다른 발행자로 바꿔도 끝난 instance의 연결은 Detach와 함께 지워진다(남는 엔진 구독 없음). 새 객체는 종료 앞에 보관한 원천 값으로 생성 끝에 다시 연결한다. 코드 변경은 없고 시험으로 확인한다.
+- **c5e5-D2 디버그 계약 단언 범위(c5e4-D2 보강):** 표를 만든 뒤 첫 재사용에서 한 번만 쌍마다 확인하므로 1번째와 2번째 `Restore` 사이의 변경만 잡는다. 그 뒤로는 probe 한 쌍만 본다. 이 단언을 근거로 계약(같은 pairs)을 넓히지 않는다.
+- **c5e5-D3 시험 구성:** 볼륨 추적 시험은 빌드마다 새 대상 기본값(꺼짐)과 다른 값을 쓴다. 편집 데이터 빌드는 게임이 켠 대상 값을 옮기고, 없는 빌드는 이동 설정 켜짐을 다시 둔다. 엔진 부분 Lamp를 갱신 대상으로 둔 이동은 새 Lamp의 `physicsVolumeChanged` 구독과 다음 Tick 뒤 유지까지 본다.
+- **c5e5-D4 남은 시험 정리(EI6c5 시험 묶음 끝):** 지금 닿지 않거나 다른 단계의 기반이 필요한 항목은 그 단계로 넘긴다.
+  - 중첩 엔진 선언 subobject: 선언 subobject를 가진 엔진 component 클래스가 아직 없다. 그런 클래스가 생기면(엔진 component 카탈로그) 시험한다.
+  - 거부 경로(Sparks 아닌 소유자·목록 밖 subobject): 공개 API로는 만들 수 없다(ClassSubobject origin은 클래스 생성만 주고 선언 필드는 ReadOnly다). 방어 경로로 두고 문구만 유지한다.
+  - 부분 값 되쓰기 실패·할당 실패 표지 정리(`$init` 잃음 포함): runtime 안쪽까지 닿는 실패 주입이 필요하다. VM 실패 주입 기반이 생기면 한 묶음으로 한다.
+  - 엔진 배치 변경 재생성: 실행 중에는 엔진 C++ 타입이 바뀌지 않는다(바뀌면 "Tryout 재시작" — EI6f). 시험용 엔진 schema revision 등록 경로가 생기면 한다.
+  - 편집 데이터 없는 빌드 문구: 그 구성의 시험 빌드가 없다(빌드 구성이 생길 때).
+  - c4a golden 오류·물리(Constraint·Handle)·`physicsVolume_`·Navigation 재정의: 물리 장면·PhysicsVolume·Navigation 시험 기반이 있는 각 모듈 시험 묶음에서 한다(Engine Components가 Gameplay·Ai·Navigation 재정의 시험을 이미 더했다 — c5e4-D4).
+- **시험:** `ScriptWorld_RegenerationEndingHookRewiresNoStaleEvent`(새 파일 ScriptWorldEventRegenerationTests — Disable이 Source를 far로 바꿔도 재생성 뒤 구독 1·Source는 near, far 발행은 받지 않고 near 발행은 새 Listener가 받음, Total 3→7), `ActorRegeneration_MovementFollowsRegeneratedComponent` 빌드별 구성, `ScriptWorld_RegenerationMovesEnginePartReferences`에 새 Lamp 구독·다음 Tick 뒤 유지.

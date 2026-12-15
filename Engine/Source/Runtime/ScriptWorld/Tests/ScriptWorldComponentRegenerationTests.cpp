@@ -16,6 +16,7 @@
 #include <World/Component.generated.h>
 #include <World/Movement/ProjectileMovementComponent.generated.h>
 #include <World/Movement/ProjectileMovementComponent.h>
+#include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
 // 소유 component(`let` 선언 subobject)가 있는 Actor의 reload 시험이다(Docs/Design/ScriptRuntime/
@@ -543,9 +544,21 @@ TEST(ScriptWorld_RegenerationMovesEnginePartReferences) {
         projectile.Value(),
         [](ProjectileMovementComponent& movement) noexcept { return movement.UpdatedComponent(); });
     CHECK(updated && updated.Value() == freshLamp);
+    auto subscribed =
+        fixture.world->With<SceneComponent>(freshLamp, [](SceneComponent& scene) noexcept {
+            return scene.physicsVolumeChanged.IsBound();
+        });
+    CHECK(subscribed && subscribed.Value());
     CHECK(fixture.Int(fixture.Declared(rig, GearId), ValueId) == 42);
     CHECK(fixture.Int(fixture.Declared(rig, BoltId), ValueId) == 1);
     CHECK(!logs.Contains("were lost"));
+
+    // 다음 Tick 뒤에도 갱신 대상은 새 Lamp다(끝난 대상 해제 경로가 새 대상에 걸리지 않는다).
+    REQUIRE(fixture.Tick());
+    auto kept = fixture.world->With<ProjectileMovementComponent>(
+        projectile.Value(),
+        [](ProjectileMovementComponent& movement) noexcept { return movement.UpdatedComponent(); });
+    CHECK(kept && kept.Value() == freshLamp);
 }
 
 // 소유 component를 지우면 Rig을 새로 만들고 옛 Gear는 짝이 없어 버린다.
