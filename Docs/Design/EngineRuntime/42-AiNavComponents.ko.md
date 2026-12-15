@@ -349,4 +349,32 @@ CM16a2b: Core `CubicBezierTessellate`(직선 → 끝점 하나, 곡선 → 문�
 - 더한 시험 넷: 색인 채우기 전(BeginPlay 전) 등록 — 첫 빌드에 들고 대기 0·다음 Tick 다시 모으지 않음, 키가 다른 agent 둘 — 바닥 위 140–160 cm 상자는 키 200 agent navmesh만 칠함(agent마다 자기 키로 넓힌다), 미루는 이동 범위(`ScopedMovementUpdate`) — 범위 안 두 번 이동은 끝날 때 한 번 따르고 되돌린 범위는 따르지 않음, spline modifier Editor World — 첫 `Rebuild`에 들고 점 바꿈을 따름(시험 NavModifierComponent 19·SplineNavModifier 15).
 - 더한 시험(convex 원소 위치): 시험용 Primitive가 원소 하나를 convex로 낸다 — 점 x 0–20·y ±5·z ±3(AABB 중심 (10, 0, 0)), 원소 center (40, 0, 0)·yaw 90°. 칠한 상자는 center + rotation · AABB 중심 = (40, 10, 0)이고 축 정렬 AABB 반크기 (5, 10, 3)이다 — center나 AABB 중심 어느 쪽을 빼먹어도(UE는 원소 위치를 빼먹는다 — 차이 7) 실패한다.
 - 더한 시험(`EndingPlay` 중 해제): 정리 hook에서 살아 있는 modifier를 새로 고치고 그 주인을 파괴하는 시험 Actor로 게임을 끝낸다 — 파괴 성공, Dynamic은 nav 관여 대기·tile 대기 0. 끝난 뒤 상태는 `OnWorldEndPlay`가 Actor 정리 뒤 dirty 영역·대기를 비워 관문이 없어도 같으므로, 끝내는 동안 나온 로그로 두 관문을 가린다: Dynamic은 과대 dirty 영역 Warning(설정 `dirtyAreaWarningSizeThreshold` 1 — `PushElementDirty`가 영역을 쌓기 전에 낸다) 0번, Static은 "빌드 뒤 바뀜" Info(`AcceptsRelevantChange`) 0번. 해제·바뀜의 `EndingPlay` 관문을 빼면 두 갈래가 모두 실패함을 확인했다.
-- 남은 미룬 시험(42.12·42.14절): link 주인 Primitive 통지에서 따라감, 수집 OutOfMemory 재시도.
+- 더한 시험(link 주인 통지): 주인 root가 `NavLinkComponent`인 Actor의 modifier — `SetLink`(값 바뀜, 이동 아님 — root 변환 구독이 끼지 않음) 뒤 수집이 한 번 는다. 주인 따라가기(`QueueOwnerRelevant`)를 link 갈래 뒤로 옮기면 실패함을 확인했다.
+- 남은 미룬 시험(42.12절): 수집 OutOfMemory 재시도.
+
+### 42.23 CM16b3 crowd AI 컨트롤러
+
+Prefab 16.40절(PF1f — 상속 subobject 형 교체, `SubobjectClass` 지정자)이 끝나 ERD145의 대기가 풀렸다.
+
+- **형**: `Gameplay/Ai/CrowdAiController.h` `CrowdAiController : AiController`(UE `ADetourCrowdAIController` —
+  생성자의 `SetDefaultSubobjectClass<UCrowdFollowingComponent>(TEXT("PathFollowingComponent"))`가 전부다).
+  선언은 `ROCKS_CLASS(WorldOnly, SubobjectClass(pathFollowing = "::rocks::CrowdFollowingComponent"))`이고
+  `CrowdFollowingComponent.h`를 클래스보다 먼저 include한다(16.40절 철자 규칙). 파생을 막지 않는다(UE도 Blueprint
+  파생을 받는다). 형 id는 `ids add --type rocks::CrowdAiController`.
+- **동작**: 새 코드는 없다. `AiController`는 빙의 때 자기 `pathFollowing`에 `Initialize`, 빙의 해제 때 `Cleanup`을
+  부르고(둘 다 virtual) 이동(`MoveTo`·`MoveToLocation`·`MoveToActor`, BT `MoveTo`, `AiTaskMoveTo`)과
+  `IsFollowingAPath`를 그 필드로 한다. 생성 형이 `CrowdFollowingComponent`이므로 빙의하면 crowd에 등록하고 이동은
+  crowd 조향으로, 빙의 해제는 crowd에서 뺀다. 다시 빙의하면 다시 등록한다(42.19절 미룬 시험 "다시 빙의 → 다시
+  등록"). Pawn 이동 하나를 경로 추종 하나가 가지므로 b1의 `SetNavMovement` 넘겨받기 Warning은 나지 않는다.
+- **42.5절 b2 쓰임 정리**: AI 이동을 crowd로 보내려면 `CrowdAiController`(또는 그 파생)를 쓴다. Pawn 소유
+  `CrowdFollowingComponent`(b2)는 AI가 아닌 이동·시험·도구용으로 남는다.
+- **시험**(`Gameplay/Tests/CrowdFollowingComponentTests.cpp` — 같은 navmesh 장면):
+  - 생성한 컨트롤러의 `pathFollowing` 실제 형이 `CrowdFollowingComponent`다.
+  - 빙의 → crowd agent 하나 늚, `MoveToLocation`이 crowd로 목표에 닿는다(crowd 시뮬레이션 상태 `Enabled`·
+    넘겨받기 Warning 0번).
+  - 빙의 해제 → agent 줄어듦, 다시 빙의 → 다시 늚.
+- **리뷰 반영**:
+  - crowd를 거쳤다는 관찰은 이동 중 crowd 이동 방향(`CrowdAgentMoveDirection` — crowd 갱신 hook `UpdateCachedDirections`만 정한다)이 목표 쪽인지로 한다. 직접 이동 속도 수는 부모 경로 추종도 쓰므로 증거가 아니다.
+  - BT `MoveTo`(→ `AiTaskMoveTo`) 시험(`Ai/Tests/BtMoveNodeTests.cpp` `BtTaskMoveTo_CrowdAiController` — `SpawnMoveAgent<CrowdAiController>`): crowd 등록·이동 중 crowd 방향·목표 도착·task 끝. crowd는 navmesh를 지은 다음 Tick에 생기므로 빙의 전에 frame을 흘린다.
+  - 바꾼 subobject의 저장·다시 읽기는 이 클래스로 따로 시험하지 않는다. 메커니즘은 World 시험(`SubobjectClass_LevelRoundTripKeepsTypeAndDerivedValues` 등)이 덮고, 이 클래스만의 위험(교체 형 철자·include 순서)은 빌드 검사와 생성 형 확인(위 시험의 crowd 형 변환)이 잡는다.
+- ERD145는 풀렸다(대기 끝).

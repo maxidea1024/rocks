@@ -10,6 +10,7 @@
 #include <Terrain/World/TerrainWorldSubsystem.h>
 
 #include "../TerrainLog.h"
+#include "TerrainObjectGone.h"
 
 #include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
@@ -59,17 +60,6 @@ bool TerrainWorldRegionBefore(IntVec2 left, IntVec2 right) noexcept {
     }
 
     return left.y < right.y;
-}
-
-// object가 해제 hook 없이 사라졌는지다(World API 밖 파괴 — 회수됐거나 파괴 요청 상태). 조회가
-// 다른 이유(Busy 등)로 실패하면 사라졌다고 보지 않는다(색인을 바꾸지 않는다).
-bool TerrainWorldIsGone(World& world, ObjectHandle object) noexcept {
-    auto lifecycle = world.Objects().InspectLifecycle(world.Access(), object);
-    if (!lifecycle) {
-        return lifecycle.Error() == ErrorCode::StaleHandle;
-    }
-
-    return lifecycle.Value() != ObjectLifecycle::Alive;
 }
 
 } // namespace
@@ -248,7 +238,7 @@ void TerrainWorldSubsystem::RegisterProxy(TerrainProxy& proxy) noexcept {
     bool becameOwner = false;
     if (owner != nullptr) {
         // 앞 주인이 해제 hook 없이 사라졌으면 그 자리를 비운다.
-        if (!info.owner_.IsNull() && TerrainWorldIsGone(world, info.owner_)) {
+        if (!info.owner_.IsNull() && terrain::IsObjectGone(world, info.owner_)) {
             (void)PurgeGone(info);
         }
 
@@ -380,6 +370,7 @@ void TerrainWorldSubsystem::DropProxy(TerrainInfo& info, ObjectHandle proxy) noe
         });
     if (erased && erased.Value() != 0) {
         info.RecomputeBounds();
+        info.ComponentsChanged();
     }
 
     (void)proxies_.Erase(proxy);
@@ -419,7 +410,7 @@ bool TerrainWorldSubsystem::PurgeGone(TerrainInfo& info) noexcept {
     bool purged = false;
     for (usize index = 0; index < info.proxies_.Size();) {
         const ObjectHandle proxy = info.proxies_[index];
-        if (!TerrainWorldIsGone(world, proxy)) {
+        if (!terrain::IsObjectGone(world, proxy)) {
             ++index;
             continue;
         }
@@ -436,7 +427,7 @@ bool TerrainWorldSubsystem::PurgeGone(TerrainInfo& info) noexcept {
 
     auto erased = info.components_.EraseIf(
         [&](const uint64, const TerrainInfo::ComponentEntry& value) noexcept {
-            if (!TerrainWorldIsGone(world, value.component)) {
+            if (!terrain::IsObjectGone(world, value.component)) {
                 return false;
             }
 
@@ -457,6 +448,7 @@ bool TerrainWorldSubsystem::PurgeGone(TerrainInfo& info) noexcept {
         });
     if (erased && erased.Value() != 0) {
         info.RecomputeBounds();
+        info.ComponentsChanged();
         purged = true;
     }
 
@@ -522,7 +514,7 @@ void TerrainWorldSubsystem::AddComponent(TerrainInfo& info, ObjectHandle proxy,
     const TerrainInfo::ComponentEntry* existing = info.components_.Find(packed);
     // 칸을 가진 component가 해제 hook 없이 사라졌으면 비운다(찾은 항목은 지워졌을 수 있다).
     if (existing != nullptr && existing->component != component &&
-        TerrainWorldIsGone(world, existing->component)) {
+        terrain::IsObjectGone(world, existing->component)) {
         (void)PurgeGone(info);
         existing = info.components_.Find(packed);
     }
@@ -577,6 +569,7 @@ void TerrainWorldSubsystem::AddComponent(TerrainInfo& info, ObjectHandle proxy,
         ++entry->components;
     }
 
+    info.ComponentsChanged();
     if (!info.hasBounds_) {
         info.boundsMin_ = key;
         info.boundsMax_ = key;
@@ -618,6 +611,7 @@ void TerrainWorldSubsystem::RemoveComponent(TerrainInfo& info, ObjectHandle comp
 
     // 칸을 빼면 범위를 다시 구한다(UE와 같다).
     info.RecomputeBounds();
+    info.ComponentsChanged();
 }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -638,7 +632,7 @@ Result<void> TerrainWorldSubsystem::RequestMerge(const Guid& terrainGuid, Object
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    if (TerrainWorldIsGone(*world_, component)) {
+    if (terrain::IsObjectGone(*world_, component)) {
         (void)PurgeGone(*info);
         return Result<void>::Failure(ErrorCode::NotFound);
     }

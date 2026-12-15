@@ -11,8 +11,14 @@
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/World/TerrainInfo.h>
 #if ROCKS_WITH_EDITOR_DATA
+#include <Core/Math/IntVector.h>
+#include <Core/Math/Transform.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Optional.h>
+#include <Object/AssetId.h>
 #include <Terrain/World/TerrainMergeBatch.h>
 #include <Terrain/World/TerrainMergeKind.h>
+#include <Terrain/World/TerrainWorldRayHit.h>
 #endif
 #include <World/World.h>
 
@@ -87,6 +93,82 @@ public:
     // 지형에 남은 예약이 있는지다(없는 지형은 거짓). 할당하지 않는다. 스레드: World의 게임
     // 스레드 전용이다(이 subsystem의 모든 함수와 같다).
     bool HasMergeRequests(const Guid& terrainGuid) const noexcept;
+
+    // World 질의다(2.7절 TN2c2b·4.4절 — UE ULandscapeInfo·ALandscapeProxy 질의). 지금 높이 원천은
+    // component 편집 원천의 병합 높이라 에디터 데이터 빌드에만 있다(쿠킹 원천과 게임 빌드는 TN3).
+    // "지형 정점 공간"은 x·y가 지형 정점 좌표(quad 단위), z가 로컬 높이(cm, Actor scale 전)다
+    // (4.4절 TN1f). world와는 TerrainToWorld로 바꾼다.
+    //
+    // 높이 질의 묶음(component 병합 높이 사본·구멍 칸 — 칸 왼쪽 위 정점의 구멍 layer weight >
+    // TerrainHoleWeightThreshold)은 지형마다 첫 질의 때 만들고, 칸 표나 component 편집 원천
+    // (SetEditData·ResetEditData)이 바뀌면 버린다. 병합 결과를 고쳤으면 NotifyMergedDataChanged로
+    // 알린다(안 하면 옛 사본 값으로 답한다). 묶음에서 빠진 component(편집 원천 없음·평면 길이
+    // 틀림·빌릴 수 없음)는 묶음을 만들 때 Warning으로 알린다. 묶음을 만들 때 component를 빌리므로
+    // 질의 함수는 const가 아니다(Borrow는 겹칠 수 있어 terrain component의 With 안에서 불러도
+    // 된다).
+    //
+    // 사용 예:
+    //   if (auto z = subsystem->HeightAtLocation(guid, Vec3d(1200.0, 350.0, 0.0))) {
+    //       actor.SetHeight(*z);   // world Z(cm)
+    //   }
+    //   if (auto hit = subsystem->RayCast(guid, eye, forward, 100000.0)) {
+    //       brush.Move(hit->position);
+    //   }
+    //
+    // 지형이 없거나 점을 가진 component가 없으면 비움이다(오류 아님). 계약 위반(assert)은
+    // TerrainHeightQuery와 같다(비유한 좌표, 0·비유한 방향, 음수·NaN maxDistance).
+
+    // 지형 정점 공간 → world 변환이다(UE LandscapeActorToWorld): 주인(없으면 region 목록 첫
+    // 항목) root의 world 변환에서 이동만 TransformVector((−sectionBase.x, −sectionBase.y, 0))만큼
+    // 옮긴다. 지형이 없으면 비움, root를 읽지 못하면 Warning과 비움.
+    // 예: const Vec3d world = subsystem->TerrainToWorld(guid)->TransformPoint(Vec3d(x, y, h));
+    Optional<Transform> TerrainToWorld(const Guid& terrainGuid) noexcept;
+
+    // 정수 정점의 로컬 높이(cm)다.
+    Optional<float> SampleHeight(const Guid& terrainGuid, IntVec2 vertex) noexcept;
+
+    // 칸 삼각형 보간 로컬 높이(cm)다(대각선 (x, y)–(x + 1, y + 1), 구멍 칸도 값을 준다).
+    Optional<double> SampleHeightAt(const Guid& terrainGuid, double x, double y) noexcept;
+
+    // 같은 삼각형의 world 단위 법선이다(frame scale을 적용한 법선을 frame 회전으로 돌린다).
+    Optional<Vec3d> SampleNormalAt(const Guid& terrainGuid, double x, double y) noexcept;
+
+    // world 점을 frame 역변환한 로컬 (x, y)의 표면 점(로컬 z = 보간 높이)의 world Z(cm)다(UE
+    // GetHeightAtLocation — 지형 로컬 위쪽 축을 따른 투영이라 기울인 지형에서는 world 수직선 위의
+    // 점이 아니고 UE와도 값이 다르다, 2.7절). frame 역변환이 안 되면(0 scale) Warning과 비움.
+    Optional<double> HeightAtLocation(const Guid& terrainGuid, const Vec3d& worldLocation) noexcept;
+
+    // world ray worldOrigin + t · worldDirection(t ∈ [0, maxDistance])과 가장 가까운 지형
+    // 삼각형의 교차다. 양면이고 구멍 칸은 지나간다. maxDistance는 +Inf일 수 있다. frame 역변환이
+    // 안 되면 Warning과 비움.
+    Optional<TerrainWorldRayHit> RayCast(const Guid& terrainGuid, const Vec3d& worldOrigin,
+                                         const Vec3d& worldDirection, double maxDistance) noexcept;
+
+    // 점(지형 정점 공간)의 칠 weight(0–1)다: 칸 네 정점 weight의 쌍선형 보간(UE
+    // GetLayerWeightAtLocation). 그 component에 그 layer가 없으면 0, 점을 가진 component가 없으면
+    // 비움, 그 component의 weight 평면을 읽지 못하면 Warning과 비움. null layerInfo는 계약
+    // 위반(assert)이다.
+    // 예: const float grass = subsystem->GetLayerWeightAt(guid,
+    // grassLayerId, 10.5, 3.0).ValueOr(0.0f);
+    Optional<float> GetLayerWeightAt(const Guid& terrainGuid, const AssetId& layerInfo, double x,
+                                     double y) noexcept;
+
+    // component의 병합 결과를 고쳤다는 알림이다(TN2d 병합·도구가 부른다). Heightmap이면 높이
+    // 사본을 다시 복사하고 높이 범위를 다시 구하며, Weightmap이면 구멍 칸을 다시 구한다. 그
+    // component를 더는 읽을 수 없거나 묶음에서 빠졌던 component면 묶음을 버린다(다음 질의가 다시
+    // 만든다). 묶음이 없으면 할 일이 없다. 그 component의 With 안에서 불러도 된다.
+    //
+    // 예(도구가 병합 높이를 고친 뒤 — 그 component를 빌린 채):
+    //   (void)world.With<TerrainComponent>(handle, [&](TerrainComponent& component) noexcept {
+    //       component.EditData()->merged.heights[vertex] = height;
+    //       return subsystem->NotifyMergedDataChanged(guid, handle, TerrainMergeKind::Heightmap);
+    //   });
+    //
+    // 오류: 지형이 없거나 component가 그 지형 칸 표에 없으면 NotFound(World API 밖 파괴로 사라진
+    // component도 — 정리한다), kind가 None이거나 모르는 표지면 InvalidArgument, component를 빌리지
+    // 못하면 그 오류(묶음은 버린다), 사본 임시 배열 할당 실패는 OutOfMemory(묶음은 버린다).
+    Result<void> NotifyMergedDataChanged(const Guid& terrainGuid, ObjectHandle component,
+                                         TerrainMergeKind kind) noexcept;
 #endif
 
 private:
@@ -133,6 +215,21 @@ private:
                     TerrainRegion* borrowedRegion, ObjectHandle region) noexcept;
     // 칠 layer 사용 표를 주인 targetLayers로 다시 만든다(owner가 null이면 비운다).
     void RebuildLayers(TerrainInfo& info, const TerrainProxy* owner) noexcept;
+
+    // component의 편집 원천이 바뀌었다(TerrainComponent::SetEditData·ResetEditData — 그
+    // component가 든 지형의 질의 묶음을 버린다).
+    void ComponentEditDataReplaced(TerrainComponent& component) noexcept;
+    // 질의 함수가 쓰는 지형의 높이 질의 묶음이다(없으면 만든다). 지형이 없거나 만들기가 실패하면
+    // (Error 로그) nullptr이다. info 포인터는 정리로 바뀌지 않는다.
+    const TerrainHeightQuery* EnsureHeightQuery(TerrainInfo& info) noexcept;
+    // 묶음을 한 번 만들어 본다. World API 밖 파괴로 사라진 component를 만나면 거짓(부르는 쪽이
+    // 정리하고 다시 부른다).
+    bool BuildHeightQuery(TerrainInfo& info) noexcept;
+    Optional<Transform> FrameOf(TerrainInfo& info) noexcept;
+    // 묶음의 component 사본을 다시 복사한다(알림이 묶음이 있을 때 부른다). 묶음에 없었거나 읽을 수
+    // 없게 됐으면 묶음을 버린다.
+    Result<void> RefreshQueryCopy(TerrainInfo& info, const TerrainComponent& component,
+                                  TerrainMergeKind kind) noexcept;
 #endif
 
     World* world_ = nullptr;

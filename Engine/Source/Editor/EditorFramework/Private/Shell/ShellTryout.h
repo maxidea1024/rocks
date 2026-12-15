@@ -38,6 +38,7 @@ namespace rocks::editor {
 class EditorNotifications;
 class ShellAssetSource;
 class ShellLevels;
+class ShellSparksSave;
 
 // 셸 Tryout 재료다(Docs/Design/RocksStrata 35.13절 — ST10b3, UE PlayLevel.cpp
 // RequestPlaySession·StartQueuedPlaySessionRequest·RequestEndPlayMap). Tryout 세션 하나(ST10d 전)와
@@ -83,6 +84,12 @@ public:
 
     ShellTryout(const ShellTryout&) = delete;
     ShellTryout& operator=(const ShellTryout&) = delete;
+
+    // Sparks 저장 compile을 단다(없으면 null — Play가 원천을 훑는다). 이 객체보다 오래 산다
+    // (ScriptRuntime 35장 32.97절 b-D8·b-D9).
+    void SetSparksSave(const ShellSparksSave* save) noexcept {
+        sparksSave_ = save;
+    }
 
     // Strata.PlayWorld 명령 목록을 만들고 레벨 세션 관찰을 시작한다(단축키는 bindings의 지금 값).
     // 셋· bindings는 이 객체보다 오래 산다. 두 번 부르면 AlreadyExists, 그 밖은 매핑·할당 오류다.
@@ -187,6 +194,8 @@ private:
     ShellTryoutSettings tryoutSettings_;
     // Sparks 프로그램 재료다(f-D1).
     ShellTryoutScripts scripts_;
+    // Sparks 저장 compile이다(없으면 null — b-D8).
+    const ShellSparksSave* sparksSave_ = nullptr;
     // Tryout Engine의 EngineSubsystem 목록 저장소다(EngineAssets·ScriptGame — 세션 동안 Engine이
     // 가리킨다).
     EngineSubsystemType engineSubsystems_[TryoutEngineSubsystemCapacity]{};

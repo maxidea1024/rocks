@@ -9,7 +9,9 @@
 #include <Object/ObjectHandle.h>
 #include <Terrain/TerrainAllocator.h>
 #if ROCKS_WITH_EDITOR_DATA
+#include <Core/Optional.h>
 #include <Core/Text/Name.h>
+#include <Terrain/Query/TerrainHeightQuery.h>
 #include <Terrain/World/TerrainInfoLayer.h>
 #include <Terrain/World/TerrainMergeKind.h>
 #endif
@@ -145,6 +147,11 @@ private:
     static uint64 PackKey(IntVec2 key) noexcept;
     static IntVec2 UnpackKey(uint64 packed) noexcept;
     void RecomputeBounds() noexcept;
+    // 칸 표가 바뀌었다(넣기·빼기). 에디터 데이터 빌드에서는 World 질의 묶음을 버린다.
+    void ComponentsChanged() noexcept;
+#if ROCKS_WITH_EDITOR_DATA
+    void DiscardHeightQuery() noexcept;
+#endif
 
     Guid guid_{};
     ObjectHandle owner_{};
@@ -167,6 +174,18 @@ private:
     // 병합 예약 표다(component → 종류, 지형 전체 종류 — 2.7절 TN2c2a).
     HashMap<ObjectHandle, TerrainMergeKind> mergeRequests_{TerrainAllocator()};
     TerrainMergeKind fullMerge_ = TerrainMergeKind::None;
+    // World 질의 묶음이다(2.7절 TN2c2b — 첫 질의 때 만들고 칸 표·편집 원천이 바뀌면 버린다). 입력
+    // 번호마다 component handle, 병합 높이 사본 (CSQ + 1)²개, 구멍 칸 CSQ²개를 둔다. 질의 객체가
+    // 사본 배열을 빌리므로 묶음을 만든 뒤에는 두 배열의 크기를 바꾸지 않는다(값만 고친다).
+    Optional<TerrainHeightQuery> heightQuery_;
+    Array<ObjectHandle> queryComponents_{TerrainAllocator()};
+    HashMap<ObjectHandle, int32> queryIndices_{TerrainAllocator()};
+    Array<uint16> queryHeights_{TerrainAllocator()};
+    Array<uint8> queryHoles_{TerrainAllocator()};
+    // 빌리지 못한 component를 빼고 만든 묶음이다(그 질의에만 쓰고 다음 질의가 다시 만든다).
+    bool queryPartial_ = false;
+    // 만들기가 실패했다(칸 표·편집 원천이 바뀌어 묶음을 버릴 때까지 다시 시도하지 않는다).
+    bool queryFailed_ = false;
 #endif
 };
 

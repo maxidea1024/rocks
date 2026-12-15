@@ -19,6 +19,12 @@ namespace rocks {
 Result<void> CollectSourceLiterals(StringView source, RichTextMarkup& markup,
                                    Array<char32_t>& out) noexcept;
 
+// 글자 그대로의 문구(메타데이터 원문 — 서식이 아니다, 7.7절 "LZ5a2c1 구현 규칙")의 글자를 out에
+// 담는다(out을 먼저 비운다): 리치 텍스트 태그만 벗기고 나머지는 모두 글자다(`{`도). markup은
+// 재사용할 분석기다. 오류: text가 잘못된 UTF-8이면 InvalidArgument, 할당 실패.
+Result<void> CollectPlainLiterals(StringView text, RichTextMarkup& markup,
+                                  Array<char32_t>& out) noexcept;
+
 // 문자·숫자(L*·N*)가 하나라도 있는지다.
 bool HasLetterOrDigit(Span<const char32_t> literals) noexcept;
 

@@ -7,6 +7,7 @@
 #include <Core/Text/Json.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
+#include <Localization/MetadataTextId.h>
 #include <Localization/TextKey.h>
 #include <Platform/Fatal.h>
 #include <TextCatalog/CatalogFiles.h>
@@ -23,7 +24,8 @@ namespace {
 
 constexpr StringView AcceptName = "text-accept";
 constexpr StringView AcceptUsageText =
-    "usage: text-accept --culture=<tag> (--key=<text key> | --all-unaccepted) "
+    "usage: text-accept --culture=<tag> (--key=<text key or metadata text id> | "
+    "--all-unaccepted) "
     "[--root=<repository folder>] [--project=<project folder>]\n";
 constexpr StringView AcceptCultureOption = "--culture=";
 constexpr StringView AcceptKeyOption = "--key=";
@@ -146,8 +148,9 @@ private:
 
             if (key) {
                 keyGiven = true;
-                if (!IsValidTextKey(value)) {
-                    return tool_.Usage("--key is not a text key");
+                // 코드 문구 키나 메타데이터 키(TextId 표준형 — 7.7절 "LZ5a2c1 구현 규칙")다.
+                if (!IsValidTextKey(value) && !TryParseMetadataTextKey(value)) {
+                    return tool_.Usage("--key is not a text key or a metadata text id");
                 }
 
                 if (auto assigned = key_.TryAssign(value); !assigned) {

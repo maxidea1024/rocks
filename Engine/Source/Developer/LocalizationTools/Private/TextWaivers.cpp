@@ -6,6 +6,7 @@
 #include <Core/FileRead.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/StringBuilder.h>
+#include <Localization/MetadataTextId.h>
 #include <Localization/TextKey.h>
 
 namespace rocks {
@@ -100,48 +101,16 @@ public:
           items_(TextAllocator()) {
     }
 
+    // 루트마다 언어 폴더의 Waivers 다음 그 Meta 하위 폴더의 Waivers를 읽는다(7.7절 "LZ5a2c1 구현
+    // 규칙" — 키 공간이 겹치지 않아 한 집합으로 합친다).
     Result<void> Read(Span<const StringView> folders, const CultureTag& culture) noexcept {
         for (const StringView folder : folders) {
-            String path(TextAllocator());
-            if (auto built = BuildPath(folder, culture.View(), path); !built) {
-                return built;
+            if (auto read = ReadOne(folder, culture, false); !read) {
+                return read;
             }
 
-            bool existed = false;
-            bool tooLarge = false;
-            if (auto loaded =
-                    ReadWholeFile(files_, path.View(), MaxTextCatalogFileBytes, bytes_, existed);
-                !loaded) {
-                if (loaded.Error() != ErrorCode::CapacityExceeded) {
-                    out_.failedPath = Move(path);
-                    return loaded;
-                }
-
-                tooLarge = true;
-            }
-
-            if (!tooLarge && !existed) {
-                continue;
-            }
-
-            const usize file = out_.files.Size();
-            if (auto pushed = out_.files.TryPushBack(Move(path)); !pushed) {
-                return pushed;
-            }
-
-            if (tooLarge) {
-                if (auto reported =
-                        Diagnose(file, WaiverWholeFile, WaiverWholeFile,
-                                 "the file is larger than {} bytes", MaxTextCatalogFileBytes);
-                    !reported) {
-                    return reported;
-                }
-
-                continue;
-            }
-
-            if (auto parsed = ReadFile(file, culture); !parsed) {
-                return parsed;
+            if (auto read = ReadOne(folder, culture, true); !read) {
+                return read;
             }
         }
 
@@ -149,9 +118,56 @@ public:
     }
 
 private:
-    static Result<void> BuildPath(StringView folder, StringView culture, String& path) noexcept {
-        const StringView parts[] = {
-            folder, "/", culture, "/", TextCatalogWaiversStem, TextCatalogFileExtension};
+    // folder의 언어 폴더(metadata면 그 Meta 하위 폴더) Waivers 파일 하나를 읽는다. 없으면 건너뛴다.
+    Result<void> ReadOne(StringView folder, const CultureTag& culture, bool metadata) noexcept {
+        String path(TextAllocator());
+        if (auto built = BuildPath(folder, culture.View(), metadata, path); !built) {
+            return built;
+        }
+
+        bool existed = false;
+        bool tooLarge = false;
+        if (auto loaded =
+                ReadWholeFile(files_, path.View(), MaxTextCatalogFileBytes, bytes_, existed);
+            !loaded) {
+            if (loaded.Error() != ErrorCode::CapacityExceeded) {
+                out_.failedPath = Move(path);
+                return loaded;
+            }
+
+            tooLarge = true;
+        }
+
+        if (!tooLarge && !existed) {
+            return Result<void>::Success();
+        }
+
+        const usize file = out_.files.Size();
+        if (auto pushed = out_.files.TryPushBack(Move(path)); !pushed) {
+            return pushed;
+        }
+
+        if (tooLarge) {
+            return Diagnose(file, WaiverWholeFile, WaiverWholeFile,
+                            "the file is larger than {} bytes", MaxTextCatalogFileBytes);
+        }
+
+        metadata_ = metadata;
+        return ReadFile(file, culture);
+    }
+
+    static Result<void> BuildPath(StringView folder, StringView culture, bool metadata,
+                                  String& path) noexcept {
+        const StringView meta = metadata ? StringView("/") : StringView();
+        const StringView metaFolder = metadata ? TextCatalogMetadataFolder : StringView();
+        const StringView parts[] = {folder,
+                                    "/",
+                                    culture,
+                                    meta,
+                                    metaFolder,
+                                    "/",
+                                    TextCatalogWaiversStem,
+                                    TextCatalogFileExtension};
         path.Clear();
         for (const StringView part : parts) {
             if (auto appended = path.TryAppend(part); !appended) {
@@ -323,7 +339,14 @@ private:
 
     // 키 하나의 승인들을 읽는다.
     Result<void> ReadKey(usize file, StringView key, const JsonValue& kinds) noexcept {
-        if (!IsValidTextKey(key)) {
+        // 키 규칙은 폴더를 따른다(Meta는 메타데이터 TextId 표준형, 언어 폴더는 코드 문구 키).
+        if (metadata_ && !TryParseMetadataTextKey(key)) {
+            return DiagnoseAt(file, kinds.Position(),
+                              "the waiver key '{}' is not a metadata text id in the standard form",
+                              key);
+        }
+
+        if (!metadata_ && !IsValidTextKey(key)) {
             return DiagnoseAt(file, kinds.Position(), "the waiver key '{}' is not a text key", key);
         }
 
@@ -511,6 +534,8 @@ private:
     JsonDocument document_;
     Array<uint8> bytes_;
     Array<WaiverItem> items_;
+    // 지금 읽는 파일이 Meta 하위 폴더의 것이다(키 규칙).
+    bool metadata_ = false;
 };
 
 } // namespace

@@ -49,7 +49,7 @@ DescribeLevelBody(Allocator& allocator, ObjectRegistry& registry, TypeRegistry& 
 struct LevelBodyEncodeResult {
     explicit LevelBodyEncodeResult(Allocator& allocator) noexcept
         : bytes(allocator), description(allocator), softUses(allocator),
-          crossLevelEntities(allocator) {
+          crossLevelEntities(allocator), nodes(allocator) {
     }
 
     // graph v2 본문(2.3절 — NodeTable, 노드 1 = Level).
@@ -63,6 +63,9 @@ struct LevelBodyEncodeResult {
     Array<Guid> crossLevelEntities;
     // Level actors의 Actor 수다.
     uint32 actorCount = 0;
+    // 본문에 쓴 노드의 handle이다(WorldBodyEncodeResult::nodes — local ID − 1 위치, 첫 노드가
+    // Level). 인코딩한 Registry의 handle이다.
+    Array<ObjectHandle> nodes;
 };
 
 // level(World registry 또는 쿠커 임시 Registry의 Level)을 config 구성으로 인코딩한다(3.1절). 노드는
