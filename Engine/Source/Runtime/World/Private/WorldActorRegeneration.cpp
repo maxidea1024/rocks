@@ -326,6 +326,11 @@ void RegenerationAssignFields(ObjectRegistry& registry, const ObjectAccessContex
 }
 #endif
 
+// 붙이려던 자식이 이미 끝났다는 오류다(묶음에서 잃은 item의 옛 객체 — 28장 32.67절 c5d3-D1).
+bool RegenerationChildEnded(ErrorCode error) noexcept {
+    return error == ErrorCode::StaleHandle || error == ErrorCode::Destroyed;
+}
+
 } // namespace
 
 Result<void> World::CaptureActorRegeneration(ObjectHandle actor,
@@ -474,7 +479,8 @@ Result<uint32> World::RemapRegeneratedHandles(ActorRegenerationRemap remap, void
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (!RegenerationPlaceAllowed()) {
+    // listener 안에서 다시 부르면 바깥 목록 순회가 깨진다(c5d3-D5).
+    if (!RegenerationPlaceAllowed() || remappingHandles_) {
         return Result<uint32>::Failure(ErrorCode::Busy);
     }
 
@@ -786,7 +792,11 @@ Result<void> World::RestoreActorRegeneration(ObjectHandle actor, ActorRegenerati
     // 되쓰기가 root·자리를 둔다(ScriptRuntime 28장 32.64절 c5c4-D2).
     const ObjectHandle root = actorRestored.Value();
     const ObjectHandle movedRoot = map(record.root);
-    const bool rootElsewhere = movedRoot != record.root && movedRoot != root;
+    // 새 실행 중 root가 SceneComponent가 아니면 그 되쓰기가 root를 두지 않으므로 클래스 root를 옛
+    // 자리에 둔다(c5d3-D4).
+    const bool rootElsewhere =
+        movedRoot != record.root && movedRoot != root &&
+        static_cast<bool>(With<SceneComponent>(movedRoot, [](SceneComponent&) noexcept {}));
     if (!root.IsNull() && !record.root.IsNull() && !rootElsewhere) {
         const ObjectHandle parent = map(record.parent);
         auto placed = With<SceneComponent>(root, [&](SceneComponent& scene) noexcept {
@@ -823,9 +833,22 @@ Result<void> World::RestoreActorRegeneration(ObjectHandle actor, ActorRegenerati
             return scene.RestoreAttachment(parent, attachment.socket.View(), attachment.relative,
                                            attachment.index);
         });
-        if (!attached) {
+        if (attached) {
+            continue;
+        }
+
+        // 함께 재생성하다 잃은 자식(쌍에 없다 — 옛 객체는 끝났다)은 이 Actor를 잃게 하지 않는다.
+        if (!RegenerationChildEnded(attached.Error())) {
             return attached;
         }
+
+        LogContextScope context("World", Name());
+        Log::Warning(LogWorld,
+                     "Component #{Child} that was attached to #{Parent} ended with the "
+                     "regeneration and was not made again; regenerated Actor #{Actor} keeps no "
+                     "child there ({Error})",
+                     attachment.child.slot, attachment.parent.slot, actor.slot,
+                     ErrorCodeName(attached.Error()));
     }
 
     return Result<void>::Success();
@@ -1140,7 +1163,7 @@ Result<void> World::RestoreComponentRegeneration(ObjectHandle component,
             continue;
         }
 
-        if (child == attachment.child) {
+        if (child == attachment.child && !RegenerationChildEnded(attached.Error())) {
             return attached;
         }
 
