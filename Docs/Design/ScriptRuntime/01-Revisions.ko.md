@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 314(2026-12-15): 32.80절 EI6c6c 상세 — R3 재생성 결과에 (옛, 새) 쌍과 짝 없이 끝난 객체 목록(`ScriptRegenerationOutcome` — `ScriptRuntime::LastRegeneration`, `ScriptSessionReload.regeneration`), 할당 실패는 `incomplete`·Error 로그, 재생성 없는 reload는 빈 결과(EI6f 선택·거래 handle 교체 입력). c6b 리뷰 반영: 짝 없는 묶음·옮김 표 할당 실패에도 handle listener를 부른다(must 1), 펼치기 계열의 잃은 노드는 c6c2.
 - 개정 313(2026-12-15): 32.79절 EI6c6b 상세 — World가 재생성으로 끝낸 객체를 기억(`IsEndedForRegeneration`), PrefabWorld 재생성 handle listener, 잃은 노드(`lostNodes`)와 그 override의 고아 보존, 수집이 잃은 노드를 삭제로 적지 않음, 할당 실패 표시.
 - 개정 312(2026-12-15): 32.78절 EI6c6a4 — c6a3 리뷰 반영: 버리기 묶음은 자리 용량을 확보하지 않고 실패하면 아무것도 바꾸지 않음, 자리가 채운 새 Actor handle을 앎, ScriptWorld 전수의 잃은 부분·열린 자리 확인, 버리기·잃기 섞인 순서 시험.
 - 개정 311(2026-12-15): 32.77절 EI6c6a3 — 재생성 끝내기가 Constructed Actor(버린 새 Actor)에 자리를 만들지 않음(버그: Error 로그·Shutdown까지 열린 자리), World allocator 전수 두 구성(편집 World 순서·게임 World 장부), 실행 중 부분 잃은 수·처리기 경로 장부 전수.

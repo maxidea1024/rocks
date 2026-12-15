@@ -269,13 +269,23 @@ Result<ObjectHandle> ScriptWorldRegeneration::Spawn(ObjectHandle old) noexcept {
 }
 
 void ScriptWorldRegeneration::ReplaceHandles(Span<const ScriptRegenerationPair> pairs) noexcept {
-    if (world_ == nullptr || pairs.IsEmpty()) {
+    if (world_ == nullptr) {
         return;
     }
 
-    auto built = BuildMoves(pairs, nullptr);
-    auto remapped = built ? world_->RemapRegeneratedHandles(&WorldRegenerationRemap, &moves_)
-                          : Result<uint32>::Failure(built.Error());
+    // 쌍이 비어도(묶음을 모두 잃음) 옮기기를 부른다 — 장부 밖 listener가 끝난 객체를 가린다(28장
+    // 32.80절 c6c-D5). 옮김 표를 만들지 못하면 빈 표(항등)로 부른다: handle은 옮기지 못하지만
+    // listener가 끝난 객체를 잃은 것으로 남기고 World의 끝낸 객체 표가 비워진다.
+    if (auto built = BuildMoves(pairs, nullptr); !built) {
+        Log::Error(LogScriptWorld,
+                   "Native handles to regenerated objects in World {World} were not moved to the "
+                   "new objects ({Error}); they still point at the ended objects",
+                   world_->Name(), ErrorCodeName(built.Error()));
+        moves_.Clear();
+        movesReady_ = false;
+    }
+
+    auto remapped = world_->RemapRegeneratedHandles(&WorldRegenerationRemap, &moves_);
     if (!remapped) {
         Log::Error(LogScriptWorld,
                    "Native handles to regenerated objects in World {World} were not moved to the "

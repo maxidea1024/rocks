@@ -556,6 +556,75 @@ ObjectHandle RuntimeCounterOf(Fixture& fixture, ObjectHandle rig) noexcept {
 
 // 구성이 같으면 소유 component가 있어도 제자리 R2다: 같은 Actor·같은 component, 값 그대로, 새
 // 필드는 기본값이다.
+namespace {
+
+// reload 관찰자가 받은 재생성 결과의 사본이다(28장 32.80절 c6c — span은 다음 적용까지만 유효하다).
+struct OutcomeSeen {
+    explicit OutcomeSeen(Allocator& allocator) noexcept : pairs(allocator), ended(allocator) {
+    }
+
+    Array<ScriptRegenerationPair> pairs;
+    Array<ObjectHandle> ended;
+    uint32 calls = 0;
+    bool incomplete = false;
+};
+
+void OutcomeObserve(void* context, const ScriptSessionReload& result) noexcept {
+    auto& seen = *static_cast<OutcomeSeen*>(context);
+    ++seen.calls;
+    seen.pairs.Clear();
+    seen.ended.Clear();
+    CHECK(seen.pairs.TryAppend(result.regeneration.pairs).IsOk());
+    CHECK(seen.ended.TryAppend(result.regeneration.ended).IsOk());
+    seen.incomplete = result.regeneration.incomplete;
+}
+
+bool OutcomeSamePairs(Span<const ScriptRegenerationPair> left,
+                      Span<const ScriptRegenerationPair> right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize at = 0; at < left.Size(); ++at) {
+        if (left[at].old != right[at].old || left[at].fresh != right[at].fresh) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool OutcomeHasPair(Span<const ScriptRegenerationPair> pairs, ObjectHandle old,
+                    ObjectHandle fresh) noexcept {
+    for (const ScriptRegenerationPair& pair : pairs) {
+        if (pair.old == old && pair.fresh == fresh) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool OutcomeHasEnded(Span<const ObjectHandle> ended, ObjectHandle old) noexcept {
+    for (const ObjectHandle handle : ended) {
+        if (handle == old) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// World 장부 밖 handle listener가 불린 수다(28장 32.80절 c6c-D5 — 묶음을 끝내면 늘 한 번).
+uint32 OutcomeCountRemap(void* owner, ActorRegenerationRemap remap, void* user) noexcept {
+    static_cast<void>(remap);
+    static_cast<void>(user);
+    ++*static_cast<uint32*>(owner);
+    return 0;
+}
+
+} // namespace
+
 TEST(ScriptWorld_ReloadKeepsOwnedComponentsInPlace) {
     Logs logs;
     Fixture fixture;
@@ -712,12 +781,17 @@ TEST(ScriptWorld_RegenerationAllocationFailures) {
         bool reached = false;
         uint64 refused = 0;
         uint64 partValuesLost = 0;
+        uint64 incomplete = 0;
+        uint64 unpaired = 0;
         for (uint64 attempt = 1; !reached && attempt < MaxRegenerationAllocations; ++attempt) {
             Logs logs;
             REQUIRE(fixture.Restart(fixture.failing));
             REQUIRE(fixture.Open());
             Scene scene;
             REQUIRE(Populate(fixture, scene));
+            // World 장부 밖 handle listener(28장 32.80절 c6c-D5): 객체를 끝낸 시도마다 한 번이다.
+            uint32 remaps = 0;
+            REQUIRE(fixture.world->AddRegenerationHandleListener(&OutcomeCountRemap, &remaps));
             REQUIRE(fixture.Request(revision));
             fixture.failing.FailOnAttempt(attempt);
             (void)fixture.world->Tick(Frame);
@@ -728,6 +802,27 @@ TEST(ScriptWorld_RegenerationAllocationFailures) {
             REQUIRE((result.error == ErrorCode::None || result.error == ErrorCode::OutOfMemory) ||
                     FailWith("reload", result.reason));
             CHECK(fixture.session->Runtime()->RegenerationMarkers() == 0);
+            // 재생성 결과(c6c-D2): 못 담았으면 incomplete·Error 로그다.
+            const ScriptRegenerationOutcome outcome = result.regeneration;
+            if (outcome.incomplete) {
+                ++incomplete;
+                CHECK(outcome.pairs.IsEmpty() && outcome.ended.IsEmpty());
+                CHECK(logs.Contains("could not be recorded"));
+            }
+
+            const ObjectHandle now = fixture.world->FindActorByEntityId(scene.entity);
+            const bool ended = result.error == ErrorCode::None || now != scene.rig;
+            CHECK(remaps == (ended ? 1u : 0u));
+            // 짝 0개로 끝난 시도(옮기기 전 잃음 — must 1 경로)도 listener가 한 번 불렸다.
+            if (ended && !outcome.incomplete && outcome.pairs.IsEmpty()) {
+                ++unpaired;
+            }
+            if (!outcome.incomplete && ended) {
+                CHECK(now.IsNull() ? OutcomeHasEnded(outcome.ended, scene.rig)
+                                   : OutcomeHasPair(outcome.pairs, scene.rig, now));
+            }
+
+            REQUIRE(fixture.world->RemoveRegenerationHandleListener(&OutcomeCountRemap, &remaps));
             REQUIRE(fixture.Tick());
             if (result.error == ErrorCode::OutOfMemory) {
                 ++refused;
@@ -773,6 +868,8 @@ TEST(ScriptWorld_RegenerationAllocationFailures) {
 
         CHECK(reached);
         CHECK(refused > 0);
+        CHECK(incomplete > 0);
+        CHECK(unpaired > 0);
         // Grow에는 부분 값만 잃는 시도가 있다(그 경로를 밟았다).
         CHECK(revision != Revision::Grow || partValuesLost > 0);
     }
@@ -960,6 +1057,79 @@ TEST(ScriptWorld_RegenerationDropsEngineFieldsOfRemovedComponent) {
     CHECK(result.report.regenerationFieldsDropped == ComponentEngineFields);
     CHECK(result.report.regenerationFieldsLost == 0);
     CHECK(!logs.Contains("were not carried"));
+}
+
+// 재생성 쌍 보고(28장 32.80절 c6c-D1·D3): Grow reload의 관찰자가 (옛 Rig→새 Rig), (옛 Gear→새
+// Gear)를 이 순서로 받고 ended는 비었다. LastReload·runtime LastRegeneration도 같다. 같은
+// 프로그램을 다시 요청하면(할 일 없음) 빈 결과다.
+TEST(ScriptWorld_RegenerationReportsPairs) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Open());
+    Scene scene;
+    REQUIRE(Populate(fixture, scene));
+    OutcomeSeen seen(fixture.allocator);
+    fixture.session->SetReloadObserver(&OutcomeObserve, &seen);
+
+    REQUIRE(fixture.Request(Revision::Grow));
+    REQUIRE(fixture.Tick());
+    const ScriptSessionReload& result = fixture.session->LastReload();
+    REQUIRE(result.error == ErrorCode::None || FailWith("reload", result.reason));
+    REQUIRE(result.report.regenerated == 1);
+    const ObjectHandle rig = fixture.world->FindActorByEntityId(scene.entity);
+    const ObjectHandle gear = fixture.Declared(rig, GearId);
+    REQUIRE(!rig.IsNull() && !gear.IsNull());
+    CHECK(seen.calls == 1);
+    CHECK(!seen.incomplete);
+    REQUIRE(seen.pairs.Size() == 2);
+    CHECK(seen.pairs[0].old == scene.rig);
+    CHECK(seen.pairs[0].fresh == rig);
+    CHECK(seen.pairs[1].old == scene.gear);
+    CHECK(seen.pairs[1].fresh == gear);
+    CHECK(seen.ended.IsEmpty());
+    CHECK(OutcomeSamePairs(result.regeneration.pairs, seen.pairs.View()));
+    CHECK(result.regeneration.ended.IsEmpty());
+    const ScriptRegenerationOutcome kept = fixture.session->Runtime()->LastRegeneration();
+    CHECK(OutcomeSamePairs(kept.pairs, seen.pairs.View()));
+    CHECK(kept.ended.IsEmpty());
+    CHECK(!kept.incomplete);
+
+    REQUIRE(fixture.Request(Revision::Grow));
+    REQUIRE(fixture.Tick());
+    const ScriptSessionReload& again = fixture.session->LastReload();
+    REQUIRE(again.error == ErrorCode::None || FailWith("again", again.reason));
+    CHECK(again.report.modules == 0);
+    CHECK(seen.calls == 2);
+    CHECK(seen.pairs.IsEmpty());
+    CHECK(seen.ended.IsEmpty());
+    CHECK(again.regeneration.pairs.IsEmpty());
+    CHECK(fixture.session->Runtime()->LastRegeneration().pairs.IsEmpty());
+    fixture.session->SetReloadObserver(nullptr, nullptr);
+}
+
+// 짝 없이 끝난 부분(c6c-D1): Shrink reload는 (옛 Rig→새 Rig) 하나와 ended {옛 Gear}다.
+TEST(ScriptWorld_RegenerationReportsEndedPart) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Open());
+    Scene scene;
+    REQUIRE(Populate(fixture, scene));
+
+    REQUIRE(fixture.Request(Revision::Shrink));
+    REQUIRE(fixture.Tick());
+    const ScriptSessionReload& result = fixture.session->LastReload();
+    REQUIRE(result.error == ErrorCode::None || FailWith("reload", result.reason));
+    REQUIRE(result.report.regenerationDroppedParts == 1);
+    const ObjectHandle rig = fixture.world->FindActorByEntityId(scene.entity);
+    REQUIRE(!rig.IsNull());
+    REQUIRE(result.regeneration.pairs.Size() == 1);
+    CHECK(result.regeneration.pairs[0].old == scene.rig);
+    CHECK(result.regeneration.pairs[0].fresh == rig);
+    REQUIRE(result.regeneration.ended.Size() == 1);
+    CHECK(result.regeneration.ended[0] == scene.gear);
+    CHECK(!result.regeneration.incomplete);
 }
 
 } // namespace script_world_component_regeneration_tests_file
