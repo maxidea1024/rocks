@@ -4,6 +4,7 @@
 #include <Base/Types.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Gameplay/Ai/AiRequestId.h>
 #include <Meta/Annotations.h>
 
 // EQS(환경 질의) 공용 형식이다(UE EnvQueryTypes.h — Docs/Design/AiRuntime 11.2절). 값과 기본값은
@@ -178,6 +179,26 @@ enum class EnvTestDotMode : uint8 {
 
 // 무효 질의 id다(UE INDEX_NONE).
 inline constexpr int32 EnvQueryInvalidId = -1;
+
+// manager가 id 다음에 줄 질의 id다(Docs/Design/AiRuntime 13.6절 — 0부터 int32 최댓값까지 주고 그
+// 다음은 0이다, 음수는 0).
+//
+// 사용 예:
+//   instance.queryId = nextQueryId_;
+//   nextQueryId_ = NextEnvQueryId(nextQueryId_);
+constexpr int32 NextEnvQueryId(int32 queryId) noexcept {
+    return queryId < 0 || queryId >= NumericLimits<int32>::Max() ? 0 : queryId + 1;
+}
+
+// 질의 id를 AI 메시지 요청 id로 바꾼다(13.6절 — 질의 id 0이 와일드카드 요청 id Current와 겹치지
+// 않게 1을 더한다, uint32로 더해 넘치지 않는다). 무효(음수) id는 AiRequestId::Invalid()다.
+//
+// 사용 예:
+//   (void)task.WaitForMessage(owner, queryFinished, EqsQueryRequestId(queryId));
+constexpr AiRequestId EqsQueryRequestId(int32 queryId) noexcept {
+    return queryId < 0 ? AiRequestId::Invalid()
+                       : AiRequestId::FromValue(static_cast<uint32>(queryId) + 1u);
+}
 
 // 조건 검사로 건너뛴 item의 시험 값이다(UE UEnvQueryTypes::SkippedItemValue = -MAX_flt).
 inline constexpr float EnvQuerySkippedItemValue = -NumericLimits<float>::Max();

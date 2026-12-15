@@ -17,6 +17,7 @@
 #include <Ai/BehaviorTree/Runtime/BtRuntimeService.h>
 #include <Ai/BehaviorTree/Runtime/BtRuntimeTask.h>
 #include <Ai/Blackboard/BlackboardKeySelector.h>
+#include <Ai/Eqs/EnvQueryTemplate.h>
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
 #include <Core/Text/String.h>
@@ -200,7 +201,7 @@ public:
     BehaviorTreeTemplateBuilder(ObjectRegistry& assets, const ObjectAccessContext& access,
                                 Allocator& allocator) noexcept
         : assets_(assets), access_(access), allocator_(allocator), trees_(allocator),
-          boardAssets_(allocator), boardLayouts_(allocator) {
+          boardAssets_(allocator), boardLayouts_(allocator), queries_(allocator) {
     }
 
     Result<SharedPtr<const BehaviorTreeTemplateSet>> Build(ObjectHandle tree) noexcept;
@@ -239,8 +240,9 @@ private:
     struct TreeBuild {
         TreeBuild(BehaviorTreeTemplate& made, ObjectRegistry& assets,
                   const ObjectAccessContext& access, Allocator& allocator,
-                  const Array<ObjectHandle>& trees) noexcept
-            : output(made), context(assets, access, allocator, trees), texts(allocator),
+                  const Array<ObjectHandle>& trees,
+                  Array<BtBuildContext::BuiltQuery>& queries) noexcept
+            : output(made), context(assets, access, allocator, trees, queries), texts(allocator),
               ranges(allocator) {
         }
 
@@ -310,6 +312,8 @@ private:
     // 묶음 안에서 한 번만 만든 blackboard 사본이다(3.7절 2).
     Array<ObjectHandle> boardAssets_;
     Array<SharedPtr<const BlackboardLayout>> boardLayouts_;
+    // 묶음 안에서 한 번만 만든 질의 template이다(Docs/Design/AiRuntime 13.4절).
+    Array<BtBuildContext::BuiltQuery> queries_;
 };
 
 void BehaviorTreeTemplateBuilder::AppendTreeLabel(ObjectHandle tree, String& out) noexcept {
@@ -482,7 +486,7 @@ Result<void> BehaviorTreeTemplateBuilder::BuildTemplate(usize index) noexcept {
         return Result<void>::Success();
     }
 
-    TreeBuild build(output, assets_, access_, allocator_, trees_);
+    TreeBuild build(output, assets_, access_, allocator_, trees_, queries_);
     build.context.blackboard_ = output.blackboard_.Get();
     build.context.treeName_ = output.AssetName();
     {
@@ -1138,6 +1142,14 @@ Result<void> BehaviorTreeTemplateBuilder::CopyBaseFields(TreeBuild& build, const
         service.interval_ = asset.interval;
         service.randomDeviation_ = asset.randomDeviation;
         service.callTickOnSearchStart_ = asset.callTickOnSearchStart;
+        if (asset.callTickOnSearchStart && !asset.CanTickOnSearchStart()) {
+            Log::Warning(LogBehaviorTree,
+                         "Behavior tree ({Asset}) service ({Node}) can't tick on search start; "
+                         "ignoring it",
+                         build.output.AssetName(), NodeNameView(build, runtime.executionIndex_));
+            service.callTickOnSearchStart_ = false;
+        }
+
         service.restartTimerOnEachActivation_ = asset.restartTimerOnEachActivation;
         break;
     }
@@ -1283,6 +1295,38 @@ Result<void> BtBuildContext::ResolveKeySelector(const BlackboardKeySelector& sel
 
     (void)resolved.ResolveSelectedKey(*blackboard_, Types());
     return Result<void>::Success();
+}
+
+Result<SharedPtr<const EnvQueryTemplate>>
+BtBuildContext::AcquireEnvQueryTemplate(ObjectHandle query) noexcept {
+    using Acquired = Result<SharedPtr<const EnvQueryTemplate>>;
+    if (query.IsNull()) {
+        return Acquired::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const BuiltQuery& built : queries_) {
+        if (built.query == query) {
+            return Acquired::Success(built.made);
+        }
+    }
+
+    auto made = BuildEnvQueryTemplate(assets_, access_, query, allocator_);
+    if (!made) {
+        // 이름을 얻지 못하면 빈 이름으로 남긴다(원인은 오류 이름이다).
+        String name(allocator_);
+        (void)assets_.GetName(access_, query, name);
+        Log::Error(LogBehaviorTree,
+                   "Behavior tree ({Tree}) node ({Node}): EQS query {Query} can't be built: "
+                   "{Error}",
+                   treeName_, nodeName_, name.View(), ErrorCodeName(made.Error()));
+        return Acquired::Failure(made.Error());
+    }
+
+    if (auto kept = queries_.TryPushBack(BuiltQuery{query, made.Value()}); !kept) {
+        return Acquired::Failure(kept.Error());
+    }
+
+    return Acquired::Success(Move(made.Value()));
 }
 
 BtTemplateIndex BtBuildContext::TemplateIndex(ObjectHandle tree) const noexcept {

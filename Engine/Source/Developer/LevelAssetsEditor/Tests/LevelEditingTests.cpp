@@ -846,6 +846,16 @@ TEST(LevelEditing_GroupDuplicateSoftAndRows) {
     REQUIRE(!target.IsNull());
     auto targetLevel = world->GetActorLevel(target);
     CHECK(targetLevel && targetLevel.Value() == otherOpened.Value().level);
+    // Other 없이 복사한 Row 사본 본문 값은 원본 Other Actor 값 그대로다.
+    auto aloneOpened = OpenLevel(env.allocator, set, *world, FixedId(RowAloneId));
+    REQUIRE(aloneOpened);
+    auto aloneActor = world->With<Level>(aloneOpened.Value().level, [&](Level& value) noexcept {
+        return value.Actors().Size() == 1 ? value.Actors()[0] : ObjectHandle{};
+    });
+    REQUIRE(aloneActor && !aloneActor.Value().IsNull());
+    CHECK(world->With<SaveActor>(aloneActor.Value(), [&](SaveActor& actor) noexcept {
+        return actor.target.entity == otherEntity;
+    }));
     REQUIRE(world->Shutdown());
 }
 

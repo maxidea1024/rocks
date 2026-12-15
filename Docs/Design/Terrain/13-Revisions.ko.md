@@ -13,3 +13,7 @@
   - **결정 추가.** TND16(LOD 그룹), TND17(쿠킹 heightmap 저장은 무손실 압축·GPU 무압축, UE delta 전처리는 TN12 측정).
   - **참조 정리.** grass 참조 6장, 선택 영역 mask 8.1절, 대각선 규칙 4.4절, 가장자리 9.3절, 런타임 edge fixup 대응표 행 "들이지 않음", subsystem Tick에서 런타임 가장자리 보정 뺌, Mirror 문구 "Mirror Terrain", 5.5절 표에 `ChangeGridSize`·edit layer 조작 표, 2.3절 표에 `neighborEdges`.
   - **다른 문서.** 엔진 셰이더 개정 12(05장 지형 컴포넌트 이름), 카탈로그 개정 15 보강(8.3절 폐기 표 `TerrainCollisionComponent`), 10.4절에 레벨 패키지·텍스처 스트리밍·렌더러/WorldIntegration·머티리얼 19.5절 접두 규칙 개정 항목.
+- 개정 2(2026-12-15): TN1 착수 전 구현 세부(스펙 먼저). 10.1절에 TN1 세부 단계 TN1a–TN1f(모듈·형식 → 높이 병합 → weight 병합 → 렌더 데이터 → `TerrainEditData` → 질의·측정), 2.3절에 편집 원천 byte 형식 판 1과 읽기 오류 규칙·weight alpha 평면 형식, 2.6절에 TN1 섞기 값(`TerrainLayerBlendMethod`·`TerrainPaintLayerBlend`). `ChangeGridSize`는 TN12b로.
+- 개정 3(2026-12-15): TN1b 착수 전 병합 세부(스펙 먼저). 5.3절 2에 첫 layer 앞 값 32768·float 계산·정수 16 bit 읽기·round 규칙·`TerrainAlphaCodec`·layer 종류별 섞기 방식, 5.3절 4에 Actor scale 위치 식·중복 경계 없는 정점 격자·component 없는 표본·법선 byte 반올림(unorm 쓰기). 11.2절에 정수 16 bit 읽기 차이. 2.4절 weightmap mip을 UE 5.8 병합 경로의 GPU `GenerateMipsPS`로 바로잡음(개정 1의 `GenerateMipsTempl`은 CPU 대체 경로).
+- 개정 4(2026-12-15): TN1a 리뷰 반영. 2.3절 읽기 오류에 판 0·null `layerGuid`·`layerInfo`·병합 결과 안 겹친 `layerInfo`를 적고 다른 layer끼리 같은 `layerInfo`는 정상, 겹침 검사는 정렬 O(n log n). 2.1절 7에 법선 복원 Z의 double 계산(UE `FVector`). 5.3절 2 round 규칙을 HLSL `round`(정확히 반이면 짝수 쪽 — DXIL `Round_ne`)로 바로잡음.
+- 개정 5(2026-12-15): TN1b 구현 중 대조. 5.3절 4 법선 위치를 UE `ExtractSampleInfo`대로 texel 중심((x + 0.5) · scale)으로 바로잡고, 삼각형 법선 식·합 순서와 쓸 삼각형이 없는 퇴화 입력의 결과((0, 0, 1) — UE는 NaN → byte 0)를 적음.

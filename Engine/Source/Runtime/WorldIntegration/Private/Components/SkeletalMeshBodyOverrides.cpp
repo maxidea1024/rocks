@@ -29,7 +29,7 @@ enum class BodyOverrideState : uint8 {
     Failed = 2,
 };
 
-constexpr uint8 StateValue(BodyOverrideState state) noexcept {
+constexpr uint8 BodyOverrideStateValue(BodyOverrideState state) noexcept {
     return static_cast<uint8>(state);
 }
 
@@ -88,7 +88,8 @@ void SkeletalMeshComponent::SyncBodyOverrides() noexcept {
                 // 용량을 앞에서 잡았다.
                 (void)bodyOverrideAssets_.TryPushBack(reference.asset);
                 (void)bodyOverrideValues_.TryPushBack(BodyMaterial{});
-                (void)bodyOverrideStates_.TryPushBack(StateValue(BodyOverrideState::Pending));
+                (void)bodyOverrideStates_.TryPushBack(
+                    BodyOverrideStateValue(BodyOverrideState::Pending));
             } else if (found == NoBodyOverride) {
                 Log::Warning(LogSkeletalBodyOverride,
                              "Skeletal mesh component #{Slot} body {Body} physical material "
@@ -121,7 +122,7 @@ void SkeletalMeshComponent::SyncBodyOverrides() noexcept {
                              Handle().slot, bodyOverrideAssets_[index], DiagPhysMaterialUnresolved);
             }
 
-            bodyOverrideStates_[index] = StateValue(BodyOverrideState::Failed);
+            bodyOverrideStates_[index] = BodyOverrideStateValue(BodyOverrideState::Failed);
             continue;
         }
 
@@ -135,7 +136,7 @@ void SkeletalMeshComponent::SyncBodyOverrides() noexcept {
                          "could not be requested: {Error} ({Code})",
                          Handle().slot, bodyOverrideAssets_[index],
                          ErrorCodeName(requested.Error()), DiagPhysMaterialUnresolved);
-            bodyOverrideStates_[index] = StateValue(BodyOverrideState::Failed);
+            bodyOverrideStates_[index] = BodyOverrideStateValue(BodyOverrideState::Failed);
         }
     }
 }
@@ -164,7 +165,7 @@ bool SkeletalMeshComponent::IsBodyOverrideLoadPending() const noexcept {
     }
 
     for (const uint8 state : bodyOverrideStates_) {
-        if (state == StateValue(BodyOverrideState::Pending)) {
+        if (state == BodyOverrideStateValue(BodyOverrideState::Pending)) {
             return true;
         }
     }
@@ -185,8 +186,8 @@ SkeletalMeshComponent::ApplyBodyOverrideMaterial(usize index, AssetId requested,
         return component_checks::Invalid();
     }
 
-    bodyOverrideStates_[index] =
-        StateValue(material != nullptr ? BodyOverrideState::Resolved : BodyOverrideState::Failed);
+    bodyOverrideStates_[index] = BodyOverrideStateValue(
+        material != nullptr ? BodyOverrideState::Resolved : BodyOverrideState::Failed);
     bodyOverrideValues_[index] = material != nullptr ? *material : BodyMaterial{};
     if (HasSystemState(SystemStateKind::Physics)) {
         // 물리 상태가 이미 있으면(실패 뒤 늦은 값) 모든 body 재질을 다시 넣는다(UE
@@ -207,8 +208,8 @@ const BodyMaterial* SkeletalMeshComponent::BodyOverrideMaterial(usize body) cons
     }
 
     const int32 index = bodyOverrideIndices_[body];
-    if (index == NoBodyOverride ||
-        bodyOverrideStates_[static_cast<usize>(index)] != StateValue(BodyOverrideState::Resolved)) {
+    if (index == NoBodyOverride || bodyOverrideStates_[static_cast<usize>(index)] !=
+                                       BodyOverrideStateValue(BodyOverrideState::Resolved)) {
         return nullptr;
     }
 

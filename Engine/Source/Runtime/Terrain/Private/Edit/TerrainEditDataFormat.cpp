@@ -1,0 +1,333 @@
+// component 편집 원천의 byte 형식(Docs/Design/Terrain 2.3절 "byte 형식(판 1)").
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include <Base/NumericLimits.h>
+#include <Core/Encoding/ByteReader.h>
+#include <Core/Encoding/ByteWriter.h>
+#include <Core/Move.h>
+#include <Terrain/Edit/TerrainEditDataFormat.h>
+#include <Terrain/TerrainSizing.h>
+
+namespace rocks {
+
+namespace {
+
+constexpr usize EditDataMagicSize = 4;
+constexpr uint8 EditDataMagic[EditDataMagicSize] = {'T', 'N', 'E', 'D'};
+constexpr uint16 EditDataReserved = 0;
+
+// 평면 표지 bit다(edit layer: height alpha 있음, 칠 layer: alpha 있음).
+constexpr uint8 EditPlaneHasAlpha = 1u << 0;
+constexpr uint8 EditPlaneKnownFlags = EditPlaneHasAlpha;
+
+bool EditDataCountFits(usize count) noexcept {
+    return count <= static_cast<usize>(NumericLimits<uint32>::Max());
+}
+
+void WriteEditDataGuid(ByteWriter& writer, const Guid& value) noexcept {
+    writer.WriteU64LE(value.high);
+    writer.WriteU64LE(value.low);
+}
+
+Guid ReadEditDataGuid(ByteReader& reader) noexcept {
+    Guid value;
+    value.high = reader.ReadU64LE();
+    value.low = reader.ReadU64LE();
+    return value;
+}
+
+void WriteEditPlane16(ByteWriter& writer, const Array<uint16>& plane) noexcept {
+    for (const uint16 value : plane) {
+        writer.WriteU16LE(value);
+    }
+}
+
+void WriteEditPlane8(ByteWriter& writer, const Array<uint8>& plane) noexcept {
+    writer.WriteBytes(plane.View());
+}
+
+// count개의 uint16을 plane에 읽는다. 모자라면 CorruptData, 할당 실패는 OutOfMemory다.
+Result<void> ReadEditPlane16(ByteReader& reader, usize count, Array<uint16>& plane) noexcept {
+    if (!reader.CanRead(count * sizeof(uint16))) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    if (auto resized = plane.TryResize(count); !resized) {
+        return resized;
+    }
+
+    for (usize index = 0; index < count; ++index) {
+        plane[index] = reader.ReadU16LE();
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ReadEditPlane8(ByteReader& reader, usize count, Array<uint8>& plane) noexcept {
+    if (!reader.CanRead(count)) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    if (auto resized = plane.TryResize(count); !resized) {
+        return resized;
+    }
+
+    reader.ReadInto(plane.View());
+    return Result<void>::Success();
+}
+
+// 평면 표지 byte를 읽는다. 알 수 없는 bit가 있으면 CorruptData다.
+Result<bool> ReadEditPlaneFlags(ByteReader& reader) noexcept {
+    const uint8 flags = reader.ReadU8();
+    if (reader.Failed() || (flags & ~EditPlaneKnownFlags) != 0) {
+        return Result<bool>::Failure(ErrorCode::CorruptData);
+    }
+
+    return Result<bool>::Success((flags & EditPlaneHasAlpha) != 0);
+}
+
+Result<void> ReadEditLayerWeights(ByteReader& reader, usize vertexCount,
+                                  TerrainEditLayerData& layer) noexcept {
+    const uint32 count = reader.ReadU32LE();
+    for (uint32 index = 0; index < count && !reader.Failed(); ++index) {
+        TerrainEditLayerWeights entry;
+        entry.layerInfo.value = ReadEditDataGuid(reader);
+        auto hasAlpha = ReadEditPlaneFlags(reader);
+        if (!hasAlpha) {
+            return Result<void>::Failure(hasAlpha.Error());
+        }
+
+        if (auto read = ReadEditPlane8(reader, vertexCount, entry.weights); !read) {
+            return read;
+        }
+
+        if (hasAlpha.Value()) {
+            if (auto read = ReadEditPlane16(reader, vertexCount, entry.alpha); !read) {
+                return read;
+            }
+        }
+
+        if (auto pushed = layer.weights.TryPushBack(Move(entry)); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ReadEditLayers(ByteReader& reader, usize vertexCount,
+                            TerrainComponentEditData& data) noexcept {
+    const uint32 count = reader.ReadU32LE();
+    for (uint32 index = 0; index < count && !reader.Failed(); ++index) {
+        TerrainEditLayerData layer;
+        layer.layerGuid = ReadEditDataGuid(reader);
+        auto hasAlpha = ReadEditPlaneFlags(reader);
+        if (!hasAlpha) {
+            return Result<void>::Failure(hasAlpha.Error());
+        }
+
+        if (auto read = ReadEditPlane16(reader, vertexCount, layer.heights); !read) {
+            return read;
+        }
+
+        if (hasAlpha.Value()) {
+            if (auto read = ReadEditPlane16(reader, vertexCount, layer.heightAlpha); !read) {
+                return read;
+            }
+        }
+
+        if (auto read = ReadEditLayerWeights(reader, vertexCount, layer); !read) {
+            return read;
+        }
+
+        if (auto pushed = data.layers.TryPushBack(Move(layer)); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ReadEditMerged(ByteReader& reader, usize vertexCount,
+                            TerrainMergedData& merged) noexcept {
+    if (auto read = ReadEditPlane16(reader, vertexCount, merged.heights); !read) {
+        return read;
+    }
+
+    if (auto read = ReadEditPlane8(reader, vertexCount, merged.normalX); !read) {
+        return read;
+    }
+
+    if (auto read = ReadEditPlane8(reader, vertexCount, merged.normalY); !read) {
+        return read;
+    }
+
+    const uint32 count = reader.ReadU32LE();
+    for (uint32 index = 0; index < count && !reader.Failed(); ++index) {
+        TerrainMergedWeights entry;
+        entry.layerInfo.value = ReadEditDataGuid(reader);
+        if (auto read = ReadEditPlane8(reader, vertexCount, entry.weights); !read) {
+            return read;
+        }
+
+        if (auto pushed = merged.weights.TryPushBack(Move(entry)); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ReadEditNeighbors(ByteReader& reader, int32 componentSizeQuads,
+                               TerrainNeighborEdges& edges) noexcept {
+    const uint8 mask = reader.ReadU8();
+    for (usize direction = 0; direction < TerrainNeighborEdges::DirectionCount; ++direction) {
+        if ((mask & (1u << direction)) == 0) {
+            continue;
+        }
+
+        const usize length = TerrainNeighborEdges::EdgeLength(direction, componentSizeQuads);
+        if (auto read = ReadEditPlane16(reader, length, edges.directions[direction].heights);
+            !read) {
+            return read;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
+Result<void> TerrainEditDataFormat::TryWrite(const TerrainComponentEditData& data,
+                                             Array<uint8>& output) noexcept {
+    if (auto valid = data.Validate(); !valid) {
+        return valid;
+    }
+
+    // 모든 수를 쓰기 전에 검사해 실패해도 output이 그대로 남게 한다.
+    if (!EditDataCountFits(data.layers.Size()) || !EditDataCountFits(data.merged.weights.Size())) {
+        return Result<void>::Failure(ErrorCode::Overflow);
+    }
+
+    for (const TerrainEditLayerData& layer : data.layers) {
+        if (!EditDataCountFits(layer.weights.Size())) {
+            return Result<void>::Failure(ErrorCode::Overflow);
+        }
+    }
+
+    ByteWriter writer(output);
+    writer.WriteBytes(Span<const uint8>(EditDataMagic));
+    writer.WriteU16LE(Version);
+    writer.WriteU16LE(EditDataReserved);
+    writer.WriteU32LE(static_cast<uint32>(data.componentSizeQuads));
+    writer.WriteU32LE(static_cast<uint32>(data.layers.Size()));
+    for (const TerrainEditLayerData& layer : data.layers) {
+        WriteEditDataGuid(writer, layer.layerGuid);
+        const bool hasHeightAlpha = !layer.heightAlpha.IsEmpty();
+        writer.WriteU8(hasHeightAlpha ? EditPlaneHasAlpha : uint8{0});
+        WriteEditPlane16(writer, layer.heights);
+        if (hasHeightAlpha) {
+            WriteEditPlane16(writer, layer.heightAlpha);
+        }
+
+        writer.WriteU32LE(static_cast<uint32>(layer.weights.Size()));
+        for (const TerrainEditLayerWeights& entry : layer.weights) {
+            WriteEditDataGuid(writer, entry.layerInfo.value);
+            const bool hasAlpha = !entry.alpha.IsEmpty();
+            writer.WriteU8(hasAlpha ? EditPlaneHasAlpha : uint8{0});
+            WriteEditPlane8(writer, entry.weights);
+            if (hasAlpha) {
+                WriteEditPlane16(writer, entry.alpha);
+            }
+        }
+    }
+
+    WriteEditPlane16(writer, data.merged.heights);
+    WriteEditPlane8(writer, data.merged.normalX);
+    WriteEditPlane8(writer, data.merged.normalY);
+    writer.WriteU32LE(static_cast<uint32>(data.merged.weights.Size()));
+    for (const TerrainMergedWeights& entry : data.merged.weights) {
+        WriteEditDataGuid(writer, entry.layerInfo.value);
+        WriteEditPlane8(writer, entry.weights);
+    }
+
+    uint8 mask = 0;
+    for (usize direction = 0; direction < TerrainNeighborEdges::DirectionCount; ++direction) {
+        if (!data.neighborEdges.directions[direction].heights.IsEmpty()) {
+            mask = static_cast<uint8>(mask | (1u << direction));
+        }
+    }
+
+    writer.WriteU8(mask);
+    for (const TerrainNeighborEdge& edge : data.neighborEdges.directions) {
+        WriteEditPlane16(writer, edge.heights);
+    }
+
+    return writer.Status();
+}
+
+Result<TerrainComponentEditData> TerrainEditDataFormat::TryRead(Span<const uint8> bytes) noexcept {
+    using ReadResult = Result<TerrainComponentEditData>;
+    ByteReader reader(bytes);
+    const Span<const uint8> magic = reader.Take(EditDataMagicSize);
+    if (reader.Failed()) {
+        return ReadResult::Failure(ErrorCode::CorruptData);
+    }
+
+    for (usize index = 0; index < EditDataMagicSize; ++index) {
+        if (magic[index] != EditDataMagic[index]) {
+            return ReadResult::Failure(ErrorCode::CorruptData);
+        }
+    }
+
+    const uint16 version = reader.ReadU16LE();
+    const uint16 reserved = reader.ReadU16LE();
+    const int32 componentSizeQuads = static_cast<int32>(reader.ReadU32LE());
+    if (reader.Failed() || version == 0) {
+        return ReadResult::Failure(ErrorCode::CorruptData);
+    }
+
+    if (version > Version) {
+        return ReadResult::Failure(ErrorCode::Unsupported);
+    }
+
+    if (reserved != EditDataReserved ||
+        !TerrainSizing::IsValidComponentSizeQuads(componentSizeQuads)) {
+        return ReadResult::Failure(ErrorCode::CorruptData);
+    }
+
+    TerrainComponentEditData data;
+    data.componentSizeQuads = componentSizeQuads;
+    const usize vertexCount = data.VertexCount();
+    if (auto read = ReadEditLayers(reader, vertexCount, data); !read) {
+        return ReadResult::Failure(read.Error());
+    }
+
+    if (auto read = ReadEditMerged(reader, vertexCount, data.merged); !read) {
+        return ReadResult::Failure(read.Error());
+    }
+
+    if (auto read = ReadEditNeighbors(reader, componentSizeQuads, data.neighborEdges); !read) {
+        return ReadResult::Failure(read.Error());
+    }
+
+    if (reader.Failed() || !reader.AtEnd()) {
+        return ReadResult::Failure(ErrorCode::CorruptData);
+    }
+
+    // 길이는 위에서 맞췄으므로 남는 위반은 null·겹친 GUID·layerInfo다. 겹침 검사의 할당 실패는
+    // 데이터 손상이 아니므로 OutOfMemory 그대로 낸다.
+    if (auto valid = data.Validate(); !valid) {
+        return ReadResult::Failure(valid.Error() == ErrorCode::OutOfMemory
+                                       ? ErrorCode::OutOfMemory
+                                       : ErrorCode::CorruptData);
+    }
+
+    return ReadResult::Success(Move(data));
+}
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

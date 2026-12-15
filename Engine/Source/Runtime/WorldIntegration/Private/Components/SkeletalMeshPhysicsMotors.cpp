@@ -18,8 +18,7 @@
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 #include <WorldIntegration/Physics/PhysicsAssetShared.h>
-
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // SkeletalMeshComponent joint motor다(Docs/Design/PhysicsModule 9.9.4절 PH9e5 — UE PhysAnim.cpp
 // UpdateRBJointMotors, SkeletalMeshComponentPhysics.cpp SetAllMotors*·SetNamedMotors*).
