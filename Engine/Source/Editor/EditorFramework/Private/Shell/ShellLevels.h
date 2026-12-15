@@ -192,6 +192,12 @@ public:
         return session_;
     }
 
+    // 셸 이름 pool이다(에셋 타입 세션 pool — 편집 World와 같다, 40.12절 SN1a). Tryout Engine이
+    // 빌린다.
+    NamePool& Names() noexcept {
+        return assets_.Names();
+    }
+
     // 열린 레벨의 짧은 이름(경로 마지막 칸)이다. 없으면 빈 문자열이다(창 제목·Tryout 맵 이름).
     Result<void> LevelName(String& out) const noexcept;
 

@@ -60,6 +60,10 @@ struct TryoutStartArgs {
     uint32 sessionId = 1;
     // 맵 이름이다(비면 TryoutDefaultMapName).
     StringView mapName;
+    // 선택 — Engine이 빌릴 이름 pool이다(EngineConfig::sharedNames —
+    // Docs/Design/RocksStrata 40.12절 SN1a, 셸 pool). 빌림이고 세션보다 오래 산다. 없으면 Engine이
+    // 자기 pool을 연다.
+    NamePool* names = nullptr;
 };
 
 // Tryout 세션 하나다(Docs/Design/RocksStrata/35-Tryout.ko.md STD175 — 세션 = Engine 하나, UE

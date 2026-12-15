@@ -283,6 +283,8 @@ TEST(TryoutSession_RunsSparksProgram) {
         TryoutSession session(env.allocator);
         TryoutStartArgs args = SessionArgs(7);
         args.settings = &settings.Context();
+        // 셸처럼 설정 pool을 Engine이 빌린다(Docs/Design/RocksStrata 40.12절 SN1a).
+        args.names = settings.Context().Names();
         args.subsystems = Span<const EngineSubsystemType>(engineSubsystems);
         args.game.moduleSubsystems = true;
         TryoutLevelBody body(env.allocator);
@@ -290,6 +292,7 @@ TEST(TryoutSession_RunsSparksProgram) {
         REQUIRE(session.Start(Move(args), Move(body)));
         Engine* engine = session.GetEngine();
         REQUIRE(engine != nullptr);
+        CHECK(&engine->Names() == settings.Context().Names());
         auto* script = engine->GetSubsystem<ScriptGameSubsystem>();
         REQUIRE(script != nullptr);
         CHECK(script->ProgramFile() == program.File());

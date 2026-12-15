@@ -345,6 +345,25 @@ Result<void> ScriptSourceTextFail(AssetImportContext& context, ErrorCode error,
     return ScriptSourceFail(context, "a text property value is not valid text", detail);
 }
 
+// 의존 설명 키의 이름 조각을 쓴다. `\`·`#`·`]` 앞에 `\`를 붙여 이름에 든 `#n`·`]`가 다른 의존의
+// 키(같은 이름 n번째 `#n`)와 겹치지 않게 한다(UTF-8 다중 byte는 이 ASCII byte를 담지 않는다).
+Result<void> ScriptSourceAppendDependencyId(StringBuilderBase& field, StringView id) noexcept {
+    for (usize index = 0; index < id.ByteCount(); ++index) {
+        const char symbol = id.Data()[index];
+        if (symbol == '\\' || symbol == '#' || symbol == ']') {
+            if (auto escaped = field.TryAppend(StringView("\\", 1)); !escaped) {
+                return escaped;
+            }
+        }
+
+        if (auto appended = field.TryAppend(StringView(id.Data() + index, 1)); !appended) {
+            return appended;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 원본 Text 칸을 버전 값에 쓰고, 대입으로 Invariant가 된 안쪽
 // Text(moduleDependencies[<의존 id>].description — asset-set은 Text를 Invariant로 둔다)도 같은
 // 규칙의 Localized로 바꾼다(06.12.13 원본 형식 규칙 — 같은 이름 n번째 의존은 #n 키).
@@ -389,7 +408,7 @@ Result<void> ScriptSourceWriteTexts(AssetImportContext& context, PlumeScriptVers
                                             lease.Error());
             }
 
-            formatted = field.TryAppendFormat("{}", lease.Value().View());
+            formatted = ScriptSourceAppendDependencyId(field, lease.Value().View());
         }
 
         if (formatted && occurrence > 1) {
@@ -786,8 +805,10 @@ void ScriptSourceDiscardCreated(AssetImportContext& context, ObjectHandle create
 }
 
 // 버전 단계다: 계획 → (새 버전) → 버전 칸 대입·Text·그래프 옮기기 → 에셋 칸 게시 → 확정(역할).
-// 확정 전 실패는 새로 만든 버전만 지운다(옛 버전·에셋 칸은 그대로 — 실패한 재가져오기가 에셋을
-// 망가뜨리지 않는다).
+// 확정 전 실패는 새로 만든 버전만 지운다(옛 버전·에셋 칸은 그대로 — 원본 때문에 실패한
+// 재가져오기는 에셋을 망가뜨리지 않는다). 확정(Registry 참조 연산) 자체의 실패도 새 버전을
+// 지우지만 이미 게시한 에셋 칸과 이미 뗀 옛 참조는 남는다(06.12.13절 — 같은 원본을 다시
+// 가져오면 바로잡힌다).
 Result<void> ScriptSourceApplyVersion(AssetImportContext& context, ObjectHandle asset, Guid id,
                                       AssetId assetId, PlumeScriptRole role,
                                       Span<const reflection_text::TextAssignment> scriptAssignments,

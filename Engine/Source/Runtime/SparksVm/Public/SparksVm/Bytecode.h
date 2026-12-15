@@ -361,9 +361,16 @@ inline constexpr uint8 BytecodeEditMinSet = 1u << 0;
 inline constexpr uint8 BytecodeEditMaxSet = 1u << 1;
 inline constexpr uint8 BytecodeEditRangeMask = BytecodeEditMinSet | BytecodeEditMaxSet;
 
+// float32 최근접 짝수 반올림이 무한대가 되는 절댓값(2^128 - 2^103)이다. 이보다 작은 유한 값은
+// float32로 반올림해도 유한하다 — 언어의 float32 상수 변환, `@edit` 범위 검사, verifier가 같은
+// 한계를 쓴다.
+inline constexpr double Float32RoundingLimit = 340282356779733661637539395458142568448.0;
+
 // `@edit(Min:, Max:)` 필드 하나의 편집 범위다(형식 20 — ScriptRuntime 35장 32.107절 f3b-D1, CLAS
 // 구역 끝). 편집기 Inspector의 값 범위로 host가 등록 편집 블록에 옮긴다. 범위를 쓴 `@edit` 필드마다
-// 하나, owner(ClassField 먼저) 다음 field 번호 오름차순이다. 표지 없는 칸은 0이다.
+// 하나, owner(ClassField 먼저) 다음 field 번호 오름차순이다. 표지 없는 칸은 0이다. kind는 필드 타입
+// 표기(int8–int64·int → Int, uint8–uint64 → UInt, float32·float64·float → Float)와 같고 값은 그
+// 타입에 든다(정수는 비트 폭, float32는 Float32RoundingLimit 미만의 크기 — f3b-D1 개정).
 struct BytecodeEditRange {
     BytecodeEditOwner owner = BytecodeEditOwner::ClassField;
     BytecodeEditNumberKind kind = BytecodeEditNumberKind::Int;

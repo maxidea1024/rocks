@@ -21,6 +21,7 @@
 #include <Renderer/LightGrid.h>
 #include <Renderer/LightShaft.h>
 #include <Renderer/LocalFogVolume.h>
+#include <Renderer/VolumetricCloud.h>
 #include <Renderer/VolumetricFog.h>
 #include <Renderer/LightProfileAtlas.h>
 #include <Renderer/RectLightAtlas.h>
@@ -173,6 +174,8 @@ struct RendererDesc {
     LocalFogVolumeSettings localFogVolume{};
     // 광선 축 설정(40.5g절 LS1 — render.light_shaft.*)이다.
     LightShaftSettings lightShaft{};
+    // 볼륨 구름 설정(44.5a절 VC1 — VolumetricCloudSettingsFromCVars)이다.
+    VolumetricCloudSettings volumetricCloud{};
 };
 
 // 그림자 view 하나의 묶음 범위(ShadowFrame::batches 안)다. local view(spot·point 면)는 정적 시전
@@ -650,6 +653,7 @@ private:
     VolumetricFogSettings volumetricFog_;
     LocalFogVolumeSettings localFogVolume_;
     LightShaftSettings lightShaft_;
+    VolumetricCloudSettings volumetricCloud_;
     // light grid pixel size를 장치 상한에 맞춰 올렸음을 알렸는가(Warning 한 번 — 24.4절).
     bool lightGridRaiseLogged_ = false;
     // local 광원을 상한으로 잘랐음을 알렸는가(Warning 한 번 — 24.4절)다.

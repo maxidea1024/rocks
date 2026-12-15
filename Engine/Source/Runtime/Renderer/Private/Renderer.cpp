@@ -36,7 +36,7 @@ bool HasSceneChanges(const SceneChangeList& changes) noexcept {
            !changes.localFogVolumeRemoves.IsEmpty() || !changes.localFogVolumeAdds.IsEmpty() ||
            !changes.localFogVolumeUpdates.IsEmpty() || !changes.skinPoses.IsEmpty() ||
            changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
-           !changes.engineDefaultMaterial.IsNull();
+           changes.volumetricCloudChanged || !changes.engineDefaultMaterial.IsNull();
 }
 
 } // namespace
@@ -48,8 +48,9 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       gpuSceneCapacity_(desc.gpuSceneCapacity), maxInstanceIndices_(desc.maxInstanceIndices),
       maxSimpleElementVertices_(desc.maxSimpleElementVertices), lightGrid_(desc.lightGrid),
       maxLightGridEntries_(desc.maxLightGridEntries), volumetricFog_(desc.volumetricFog),
-      localFogVolume_(desc.localFogVolume), lightShaft_(desc.lightShaft), views_(allocator),
-      history_(allocator), shadowSettings_(desc.shadows), occlusion_(desc.occlusion),
+      localFogVolume_(desc.localFogVolume), lightShaft_(desc.lightShaft),
+      volumetricCloud_(desc.volumetricCloud), views_(allocator), history_(allocator),
+      shadowSettings_(desc.shadows), occlusion_(desc.occlusion),
       shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), shadows_(allocator), capturePlan_(allocator),
       reflectionCaptures_(allocator), rectLightAtlasSources_(allocator), rectLightAtlas_(allocator),
       rectLightAtlasSlotOfRow_(allocator), lightProfileAtlas_(allocator),
