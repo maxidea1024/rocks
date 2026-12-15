@@ -340,7 +340,8 @@ CM16a2b: Core `CubicBezierTessellate`(직선 → 끝점 하나, 곡선 → 문�
 
 - 더한 시험 넷(26개): 떨어지는 중 crowd 속도 무시·`affectFallingVelocity`면 넣음·move focus는 이동 대상 전방(시험 이동의 `IsFalling` 흉내), navmesh 경로 마지막 조각의 움직이는 목표 Actor(`CrowdTrackMovingGoal`이 목표 이동만큼 옮고 `OnCrowdMovingGoalUpdated`가 목적지, 직선 경로는 쓰지 않음), 멈춘 동안 navmesh 다시 짓기(다시 찾기 질의 — 멈춘 채 남고 재개하면 새 경로로 도착), 제외 area filter로 찾은 경로(가운데 Obstacle volume을 지나지 않고 도착).
 - 제외 area 시험은 이 장면에서 crowd 통로 다듬기가 질러가지 않아 filter를 crowd에 넘기지 않아도 통과한다(임시로 빼 보고 확인) — filter를 넘기는지 가르는 장면(가시 최적화가 질러가는 통로)은 아직 없다. crowd가 받은 filter로 비용·제외를 적용하는 것은 Navigation `NavCrowdManagerTests`의 filter 칸 시험이 본다.
-- 남은 미룬 시험: `CharacterMovementComponent` 장면의 두 agent 회피(그룹 bit), filter를 가르는 crowd 장면, link 앞뒤 조각 끝 조정(연달은 두 link → 끝 − 3, 시작 link − 1), custom link 시작·끝(`OnAgentFinishedCustomLink`), 통로 ≤ 2 → 다음 조각(긴 통로 시험이 조각 넘김은 본다), 다시 빙의 → 다시 등록(b3), Preview World 조용.
+- 더한 시험(2026-12-16): crowd 없는 Preview World는 조용하다(`CrowdFollowing_NoCrowdWarnsOnce`의 Preview 갈래 — 등록 없음·실효 Disabled·Warning 늘지 않음). 다시 빙의 → 다시 등록은 CM16b3 시험(42.23절)이 본다.
+- 남은 미룬 시험: `CharacterMovementComponent` 장면의 두 agent 회피(그룹 bit), filter를 가르는 crowd 장면, link 앞뒤 조각 끝 조정(연달은 두 link → 끝 − 3, 시작 link − 1), custom link 시작·끝(`OnAgentFinishedCustomLink`), 통로 ≤ 2 → 다음 조각(긴 통로 시험이 조각 넘김은 본다).
 
 ### 42.22 CM16a2 미룬 시험 보강
 
