@@ -9,6 +9,7 @@
 #include <Meta/Annotations.h>
 #include <Terrain/Components/TerrainWeightmapAllocation.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
+#include <Terrain/TerrainSizing.h>
 #include <World/Primitives/PrimitiveComponent.h>
 
 namespace rocks {
@@ -17,10 +18,15 @@ namespace rocks {
 // L/Classes/LandscapeComponent.h). TerrainProxy(주인 Terrain 또는 TerrainRegion)의 root 아래
 // (sectionBase − proxy sectionBase) quad 자리에 놓인다. 렌더 표현은 TN4, 충돌은 TN3이 더한다.
 //
+// 생성 기본은 UE 생성자와 같다: Mobility Static, occluder, cull distance volume 무시, 반투명 정렬
+// −1, overlap 사건 없음(충돌 profile은 TN3).
+//
 // 등록(OnRegister) 규칙: 주인이 TerrainProxy가 아니거나 크기 셋이 TerrainSizing 검사를 못 넘거나
-// 주인과 다르면 InvalidArgument(Error 로그)로 거부한다. 상대 transform이 (sectionBase − proxy
+// 주인과 다르면 InvalidArgument(Error 로그)로 거부한다. 부모가 없으면 주인 root에 붙이고, 다른
+// 부모에 붙어 있으면 InvalidArgument(Error 로그)로 거부한다. 상대 transform이 (sectionBase − proxy
 // sectionBase, 0)·회전 0·scale 1이 아니면 고치고 Warning을 남긴다. 에디터 데이터 빌드에서는 주인의
-// 렌더 값(TerrainSharedRenderSettings)을 넣는다.
+// 렌더 값(TerrainSharedRenderSettings)을 넣는다 — 값 하나가 거부되면 Error 로그만 남기고 등록은
+// 계속한다. 거부된 component는 World가 파괴 대기로 둔다(Actor spawn은 성공한다).
 //
 // 편집 원천(TerrainComponentEditData)은 리플렉션 밖 소유 값이고 에디터 데이터 빌드에서만 채워진다
 // (2.3절) — component가 없어지면 함께 해제된다.
@@ -28,7 +34,8 @@ namespace rocks {
 // 사용 예(sectionBase를 등록 전에 정하려면 주인을 지연 spawn한다):
 //   auto terrain = world.SpawnActorDeferred<Terrain>();
 //   auto component = world.AddComponent<TerrainComponent>(terrain.Value());
-//   // component의 sectionBase를 정하고 주인 root에 붙인 뒤 world.FinishSpawning(terrain.Value())
+//   // component의 sectionBase를 정한 뒤 world.FinishSpawning(terrain.Value()) — 등록이 root에
+//   붙인다
 //
 // 스레드: World의 게임 스레드 전용이다.
 ROCKS_CLASS()
@@ -45,13 +52,13 @@ public:
 
     // 크기 셋이다(UE ComponentSizeQuads·SubsectionSizeQuads·NumSubsections — 주인과 같아야 한다).
     ROCKS_PROPERTY()
-    int32 componentSizeQuads = 63;
+    int32 componentSizeQuads = TerrainSizing::DefaultComponentSizeQuads;
 
     ROCKS_PROPERTY()
-    int32 subsectionSizeQuads = 63;
+    int32 subsectionSizeQuads = TerrainSizing::DefaultSubsectionSizeQuads;
 
     ROCKS_PROPERTY()
-    int32 numSubsections = 1;
+    int32 numSubsections = TerrainSizing::DefaultNumSubsections;
 
     // 칠 layer의 weightmap 자리다(UE WeightmapLayerAllocations — 2.4절 렌더 데이터 규칙 6).
     ROCKS_PROPERTY()
@@ -101,7 +108,7 @@ public:
     }
 
     // 편집 원천을 넘겨받는다(있던 것은 해제). 오류: 원천의 componentSizeQuads가 이 component와
-    // 다르면 InvalidArgument(넘긴 값은 그대로 해제된다), 할당 실패 OutOfMemory.
+    // 다르면 InvalidArgument, 할당 실패 OutOfMemory(둘 다 넘긴 값은 바뀌지 않는다).
     // 예: (void)component.SetEditData(Move(created.Value()));
     Result<void> SetEditData(TerrainComponentEditData&& data) noexcept;
 

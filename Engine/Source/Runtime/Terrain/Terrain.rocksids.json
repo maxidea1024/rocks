@@ -220,6 +220,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainProxy::affectDistanceFieldLighting",
+      "id": "4cd405a804de4755875560adc6c0c967",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::affectDynamicIndirectLighting",
+      "id": "18257a49d4994e8ebcb651f9ad23bba0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainProxy::castContactShadow",
       "id": "c3fc2cfceec244f79f5a6cb0ebd3220c",
       "aliases": [],
@@ -262,6 +276,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainProxy::castStaticShadow",
+      "id": "f537f98244644afe97474142a693ec80",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainProxy::componentSizeQuads",
       "id": "c0286f84bf894e98acf9377caa234e86",
       "aliases": [],
@@ -278,6 +299,13 @@
       "kind": "field",
       "name": "rocks::TerrainProxy::customDepthStencilWriteMask",
       "id": "352039a05d854915a7225ce7c6a4d269",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::holdout",
+      "id": "1f4c67b05d7041aea22dc2e6f5f8e519",
       "aliases": [],
       "retired": false
     },

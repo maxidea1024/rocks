@@ -10,8 +10,10 @@
 #include <Meta/Annotations.h>
 #include <Object/EditChange.h>
 #include <Object/ObjectRefs.h>
+#include <Object/SubobjectDefaultsContext.h>
 #include <Terrain/Actors/TerrainSharedRenderSettings.h>
 #include <Terrain/Actors/TerrainTargetLayerSettings.h>
+#include <Terrain/TerrainSizing.h>
 #include <World/Actor.h>
 #include <World/Lights/LightingChannels.h>
 #include <World/Primitives/PrimitiveTypes.h>
@@ -28,13 +30,15 @@ namespace rocks {
 // 않은 2.5절 값(머티리얼·충돌·내비게이션·grass·쿠킹 빼기)은 쓰는 단계가 더한다.
 //
 // component 목록은 따로 두지 않는다 — Actor의 소유 component 목록에서 TerrainComponent만 고른다
-// (TerrainComponents). 그림자·custom depth·조명 채널·최대 그리기 거리 값은 component에 그대로
-// 들어간다 (등록 때와, 에디터 데이터 빌드에서 이 Actor를 편집하거나 undo·redo한 뒤 — UE
-// UpdatedSharedPropertiesFromActor).
+// (TerrainComponents). 그림자·조명·holdout·custom depth·조명 채널·최대 그리기 거리 값은
+// component에 그대로 들어간다(에디터 데이터 빌드에서 등록 때와, 이 Actor를 편집·편집 취소하거나
+// undo·redo한 뒤 — UE UpdatedSharedPropertiesFromActor). root는 UE처럼 Mobility Static이다(UE의
+// root scale (128, 128, 256)은 옛 기본이라 들이지 않는다 — scale 1).
 //
-// 사용 예:
-//   auto terrain = world.SpawnActor<Terrain>();
+// 사용 예(component는 Actor 초기화 전에 더한다 — 초기화된 Actor에는 AddComponent가 실패한다):
+//   auto terrain = world.SpawnActorDeferred<Terrain>();
 //   auto component = world.AddComponent<TerrainComponent>(terrain.Value());
+//   (void)world.FinishSpawning(terrain.Value()); // 등록이 component를 root에 붙인다
 //
 // 스레드: World의 게임 스레드 전용이다.
 ROCKS_CLASS(Abstract)
@@ -42,11 +46,6 @@ class ROCKS_TERRAIN_API TerrainProxy : public Actor {
     ROCKS_GENERATED_BODY()
 
 public:
-    // 새 지형의 크기 기본이다(UE 새 지형 화면 기본 — 63 quad·subsection 하나).
-    static constexpr int32 DefaultComponentSizeQuads = 63;
-    static constexpr int32 DefaultSubsectionSizeQuads = 63;
-    static constexpr int32 DefaultNumSubsections = 1;
-
     explicit TerrainProxy(Allocator& allocator) noexcept;
     ~TerrainProxy() noexcept override;
 
@@ -61,13 +60,13 @@ public:
     // component 크기다(UE ComponentSizeQuads·SubsectionSizeQuads·NumSubsections — 상속,
     // TerrainSizing 규칙).
     ROCKS_PROPERTY()
-    int32 componentSizeQuads = DefaultComponentSizeQuads;
+    int32 componentSizeQuads = TerrainSizing::DefaultComponentSizeQuads;
 
     ROCKS_PROPERTY()
-    int32 subsectionSizeQuads = DefaultSubsectionSizeQuads;
+    int32 subsectionSizeQuads = TerrainSizing::DefaultSubsectionSizeQuads;
 
     ROCKS_PROPERTY()
-    int32 numSubsections = DefaultNumSubsections;
+    int32 numSubsections = TerrainSizing::DefaultNumSubsections;
 
     // 쓸 수 있는 가장 낮은 LOD다(UE MaxLODLevel — −1은 제한 없음, 상속).
     ROCKS_PROPERTY(Edit, Category = "LOD", DisplayName = "Max LOD Level",
@@ -99,35 +98,56 @@ public:
                    Max = 1, Help = "Blend range between LODs.")
     float lodBlendRange = 0.1f;
 
-    // 칠 layer 이름 → 설정이다(UE TargetLayers — 상속).
-    ROCKS_PROPERTY(Edit, Category = "Target Layers",
+    // 칠 layer 이름 → 설정이다(UE TargetLayers — 상속, 칠 도구가 고치므로 세부 창에서는 보기만).
+    ROCKS_PROPERTY(DisplayOnly, Category = "Target Layers",
                    Help = "Paint layers of this terrain, by name.")
     OrderedMap<Name, TerrainTargetLayerSettings> targetLayers;
 
-    // 그림자를 드리우는지다(UE CastShadow — 덮어쓰기 가능). 아래 다섯은 이것이 참일 때만 뜻이 있다.
+    // 그림자를 드리우는지다(UE CastShadow — 덮어쓰기 가능). 아래 여섯은 이것이 참일 때만 뜻이 있다.
     ROCKS_PROPERTY(Edit, Category = "Lighting",
                    Help = "Whether the terrain components cast a shadow.")
     bool castShadow = true;
 
-    ROCKS_PROPERTY(Edit, Category = "Lighting", Advanced, DisplayName = "Dynamic Shadow",
+    ROCKS_PROPERTY(Edit, Category = "Lighting", Advanced, EnableIf = "castShadow",
+                   DisplayName = "Dynamic Shadow",
                    Help = "Whether the terrain casts shadows from dynamic shadowing.")
     bool castDynamicShadow = true;
 
-    ROCKS_PROPERTY(Edit, Category = "Lighting", Advanced, DisplayName = "Contact Shadow",
+    // 구운 조명에 그림자를 드리우는지다(UE bCastStaticShadow — 덮어쓰기 가능).
+    ROCKS_PROPERTY(Edit, Category = "Lighting", Advanced, EnableIf = "castShadow",
+                   DisplayName = "Static Shadow",
+                   Help = "Whether the terrain casts shadows into baked lighting.")
+    bool castStaticShadow = true;
+
+    ROCKS_PROPERTY(Edit, Category = "Lighting", Advanced, EnableIf = "castShadow",
+                   DisplayName = "Contact Shadow",
                    Help = "Whether the terrain casts contact shadows.")
     bool castContactShadow = true;
 
-    ROCKS_PROPERTY(Edit, Category = "Lighting", Advanced, DisplayName = "Far Shadow",
+    ROCKS_PROPERTY(Edit, Category = "Lighting", Advanced, EnableIf = "castShadow",
+                   DisplayName = "Far Shadow",
                    Help = "Whether the terrain renders into the far shadow cascades.")
     bool castFarShadow = true;
 
-    ROCKS_PROPERTY(Edit, Category = "Lighting", Advanced, DisplayName = "Hidden Shadow",
+    ROCKS_PROPERTY(Edit, Category = "Lighting", Advanced, EnableIf = "castShadow",
+                   DisplayName = "Hidden Shadow",
                    Help = "Whether the terrain casts shadows even when hidden.")
     bool castHiddenShadow = false;
 
-    ROCKS_PROPERTY(Edit, Category = "Lighting", Advanced, DisplayName = "Shadow Two Sided",
+    ROCKS_PROPERTY(Edit, Category = "Lighting", Advanced, EnableIf = "castShadow",
+                   DisplayName = "Shadow Two Sided",
                    Help = "Whether the terrain casts shadows as if its material were two sided.")
     bool castShadowAsTwoSided = false;
+
+    // distance field 조명·그림자에 기여하는지다(UE bAffectDistanceFieldLighting — 덮어쓰기 가능).
+    ROCKS_PROPERTY(Edit, Category = "Lighting", Advanced,
+                   Help = "Whether the terrain contributes to distance field lighting and shadows.")
+    bool affectDistanceFieldLighting = true;
+
+    // 동적 간접 조명에 기여하는지다(UE bAffectDynamicIndirectLighting — 덮어쓰기 가능).
+    ROCKS_PROPERTY(Edit, Category = "Lighting", Advanced,
+                   Help = "Whether the terrain contributes to dynamic indirect lighting.")
+    bool affectDynamicIndirectLighting = true;
 
     // 조명 채널이다(UE LightingChannels — 덮어쓰기 가능).
     ROCKS_PROPERTY(Edit, Category = "Lighting", Advanced,
@@ -148,6 +168,11 @@ public:
                    DisplayName = "CustomDepth Stencil Value", Min = 0, Max = 255,
                    Help = "Stencil value written in the custom depth pass.")
     int32 customDepthStencilValue = 0;
+
+    // 장면에서 뚫린 자리(holdout)로 그리는지다(UE bHoldout — 덮어쓰기 가능).
+    ROCKS_PROPERTY(Edit, Category = "Rendering", Advanced,
+                   Help = "Whether the terrain is rendered as a holdout.")
+    bool holdout = false;
 
     // 설계 최대 그리기 거리(cm, 0 = 제한 없음)다(UE LDMaxDrawDistance — 덮어쓰기 가능).
     ROCKS_PROPERTY(Edit, Category = "Rendering", Advanced,
@@ -179,26 +204,31 @@ public:
         return sceneRoot.Handle();
     }
 
-    // component에 넣을 렌더 값이다(위 그림자·조명 채널·custom depth·최대 그리기 거리).
+    // component에 넣을 렌더 값이다(위 그림자·조명·조명 채널·custom depth·holdout·최대 그리기 거리).
     TerrainSharedRenderSettings SharedRenderSettings() const noexcept;
 
     // 소유 component 중 파괴 대기가 아닌 TerrainComponent를 소유 순서로 out에 담는다(먼저 비운다 —
     // 등록을 거부당한 component는 파괴 대기라 빠진다). 이 Actor의 Borrow 범위(World::With 안)에서
-    // 부른다. 오류: World에 붙지 않음 InvalidArgument, 할당 실패 OutOfMemory(out은 빈다).
-    // 예: Array<ObjectHandle> components(allocator); (void)proxy.TerrainComponents(components);
+    // 부른다. 오류: World에 붙지 않음 InvalidArgument, component를 빌리지 못함(형이 다른 것은
+    // 오류가 아니라 건너뛴다)은 그 오류, 할당 실패 OutOfMemory(오류면 out은 빈다). 예:
+    // Array<ObjectHandle> components(allocator); (void)proxy.TerrainComponents(components);
     Result<void> TerrainComponents(Array<ObjectHandle>& out) const noexcept;
 
     // 렌더 값을 모든 TerrainComponent에 넣는다(UE PostEditChangeProperty의 component 갱신). 이
-    // Actor의 Borrow 범위에서 부른다. 오류: TerrainComponents의 오류, 첫 넣기
-    // 실패(TerrainSharedRenderSettings:: ApplyTo — 나머지 component에도 넣어 본다).
+    // Actor의 Borrow 범위에서 부른다. 오류: TerrainComponents의 오류, 첫 넣기 실패
+    // (TerrainSharedRenderSettings::ApplyTo — 나머지 component에도 넣어 본다).
     Result<void> PushSharedRenderSettings() noexcept;
+
+    // 선언 subobject 기본이다(root Mobility Static — UE ALandscapeProxy 생성자).
+    static Result<void> InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept;
 
 protected:
     ROCKS_PROPERTY(Subobject, Root) ObjectRef<SceneComponent> sceneRoot;
 
 private:
 #if ROCKS_WITH_EDITOR_DATA
-    // 편집·undo 뒤 렌더 값을 component에 다시 넣는다(component 값은 Transaction이 기록하지 않는다).
+    // 편집(취소 포함)·undo 뒤 렌더 값을 component에 다시 넣는다(component 값은 Transaction이
+    // 기록하지 않는다).
     void AfterEdit(const EditChange& change) noexcept;
     void AfterUndo(const UndoEvent& event) noexcept;
 #endif

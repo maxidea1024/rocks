@@ -50,7 +50,7 @@ TN2는 여덟 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b는 T
 | 묶음 | 모듈 | 내용 | 시험 |
 | --- | --- | --- | --- |
 | TN2a | `Terrain` | 에셋·설정·edit layer 타입. 의존 추가(공개 AssetRuntime·PhysicsAssets·Texture·CoreTypeBindings, 비공개 Config·ContentHashing). `TerrainLayerInfo` 에셋(2.6절 필드 전부, `Validate` — `hardness`·`minimumCollisionRelevanceWeight` 0–1, 병합 입력 값 `TerrainPaintLayerBlend`로 바꾸기). `TerrainSettings`(설정 struct `Settings(Branch = "Engine", Section = "Terrain")` — 7.5절 끝 값과 UE 기본값). edit layer 클래스 `TerrainEditLayer`(추상)·`TerrainStandardLayer`·`TerrainSplineLayer`·`TerrainProceduralLayer`(추상)와 필드·능력 질의 일곱(5.2절), `TerrainHeightBlendMode`를 `Terrain`으로 옮김, TN1e 입력 `TerrainEditLayerState`로 바꾸기(`TerrainTools` `MakeTerrainEditLayerState`). 구멍 layer 엔진 콘텐츠 `/Engine/Terrain/HoleLayer`(`asset-new`로 만든 에디터 패키지 커밋, 고정 id 상수 `EngineTerrainHoleLayerId`. 지형이 Hard로 참조하므로 `EngineContent.json5`의 `requiredAssets`에는 넣지 않는다 — 지형 없는 게임에 들지 않게. 같은 id로 다시 만드는 `asset-new --asset-id`는 TNR16). 새 리플렉션 타입·필드의 안정 ID 등록 | 에셋 저장·읽기 왕복(필드 전부), `Validate` 경계, 설정 기본값 UE 대조, 고정 id 상수와 저장소 에셋 대조, 능력 질의 UE 값, 상태 변환 |
-| TN2b1 | `Terrain` | Actor·component 클래스와 필드, component 등록 규칙, 주인 렌더 값을 component에 넣기(2.2절 TN2b 세부). 의존 추가(World). 렌더 표현은 TN4, 충돌은 TN3 | World 시험: Actor spawn·`AddComponent`·등록 순서, 주인이 아니거나 크기가 다른 component 등록 거부, 상대 위치 맞춤과 Warning, 주인 렌더 값 → component(등록 때·바뀔 때), 필드 기본값 UE 대조, 저장 왕복, 편집 원천 수명(component가 없어지면 해제) |
+| TN2b1 | `Terrain` | Actor·component 클래스와 필드, component 등록 규칙, 주인 렌더 값을 component에 넣기(2.2절 TN2b 세부). 의존 추가(World). 렌더 표현은 TN4, 충돌은 TN3 | World 시험: Actor spawn·`AddComponent`·등록 순서·root 붙이기, 주인이 아니거나 크기가 다르거나 다른 부모에 붙은 component 등록 거부, 상대 transform 맞춤과 Warning(위치·회전·scale·Z 각각), 주인 렌더 값 → component(등록 때·바뀔 때·편집 취소 뒤, 주인과 region), 필드 기본값 UE 생성자 대조, 저장 왕복, 편집 원천 수명(component가 없어지면 해제) |
 | TN2b2a | `Terrain` | 공유 속성 표(TNR6 전 — meta 이름 `TerrainInherited`·`TerrainOverridable`은 TNR6 뒤)·복사(`TerrainSharedProperties`, 에디터 데이터 빌드만 — `EditObjects` 한 번(origin `Propagation`)이라 Transaction 하나, 덮어쓴 이름은 건너뜀, `AfterUndo`에서는 다시 복사하지 않음), region transform 맞춤(2.2절 TN2b 세부) | 표와 스키마 대조, 상속 복사와 덮어쓰기 유지(같은 값 region 빠짐), 복사 뒤 region component 렌더 값, 복사 undo 한 번에 되돌림, transform 맞춤과 Info 로그 |
 | TN2b2b | `Terrain` | 덮어쓰기 표지(TNR17 뒤 — region `AfterEdit`가 동반 필드 `overriddenSharedProperties`에 이름을 넣음, 2.2절) | 사용자 편집·drag는 표지, 복사·undo는 표지 없음, undo가 표지도 되돌림 |
 | TN2c | `Terrain` | `TerrainWorldSubsystem`(모듈 객체가 World subsystem catalog에 제공 — Navigation 선례, 의존 추가 ModuleLoader)과 `TerrainInfo`(2.7절 — 선택 영역 mask는 TN8). proxy·component 등록·해제(`OnRegister`·`OnUnregister`. region이 주인보다 먼저 와도 같은 결과), GUID 표, LOD 그룹 표(TND16), `(componentX, componentY)` → component, 칠 layer 사용 표, 같은 `sectionBase` 두 번은 등록하지 않고 Error 로그. 병합 예약 표(5.4절 — `#if ROCKS_WITH_EDITOR_DATA`). World 질의(4.4절 — World 좌표 → 주인 로컬 → `TerrainHeightQuery`, 묶음이 바뀌면 다시 만들고 높이가 바뀌면 `RefreshBounds`). TN2의 높이 원천은 편집 원천의 병합 높이(에디터)이고, 쿠킹 원천은 TN3(충돌 높이)이 더한다 | 12.1절 "등록·질의" |
@@ -70,7 +70,7 @@ TN2는 여덟 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b는 T
 | 물리 PA07(heightfield 형상) | TN3 | 계획 — TNR8 |
 | 레벨 패키지 component별 bulk(TNR13) | TN2e·TN12 | 접수(방식 (가) — `LevelAsset` 옆 표), 담당 세션이 SP-AS5 나머지 뒤 착수 |
 | 편집 World subsystem(TNR14) | TN6 | 끝(Strata WS1 624924c9f) |
-| 편집 동반 필드(TNR17) | TN2b2b | 요청 |
+| 편집 동반 필드(TNR17) | TN2b2b | 접수(Strata — NP1·NP2 뒤, TN2b2b가 먼저 필요하면 앞당김) |
 | 구조 스냅샷·복제 부가 byte(TNR15) | TN2f | 요청 |
 | 텍스처 스트리밍 시스템 | 지형 mip 스트리밍(TNR3) | 설계만, 착수 전([텍스처 스트리밍](../TextureStreaming.ko.md) `:15`) — 그 전까지 mip 전체 상주 |
 | Polyte·RVT·render target·Sparks 스크립트 brush | TN15 | 각 문서 |

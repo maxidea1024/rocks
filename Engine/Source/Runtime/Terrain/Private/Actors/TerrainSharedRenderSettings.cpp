@@ -8,21 +8,29 @@ namespace rocks {
 Result<void> TerrainSharedRenderSettings::ApplyTo(PrimitiveComponent& component) const noexcept {
     component.SetCastShadow(castShadow);
     component.SetCastDynamicShadow(castDynamicShadow);
+    component.SetCastStaticShadow(castStaticShadow);
     component.SetCastContactShadow(castContactShadow);
     component.SetCastFarShadow(castFarShadow);
     component.SetCastHiddenShadow(castHiddenShadow);
     component.SetCastShadowAsTwoSided(castShadowAsTwoSided);
+    component.SetAffectDistanceFieldLighting(affectDistanceFieldLighting);
+    component.SetAffectDynamicIndirectLighting(affectDynamicIndirectLighting);
     component.SetLightingChannels(lightingChannels);
     component.SetRenderCustomDepth(renderCustomDepth);
-    if (auto mask = component.SetCustomDepthStencilWriteMask(customDepthStencilWriteMask); !mask) {
-        return mask;
+    component.SetHoldout(holdout);
+    // 검사가 있는 setter 셋은 모두 부르고 첫 오류만 돌려준다.
+    const Result<void> applied[] = {
+        component.SetCustomDepthStencilWriteMask(customDepthStencilWriteMask),
+        component.SetCustomDepthStencilValue(customDepthStencilValue),
+        component.SetDesiredMaxDrawDistance(maxDrawDistance),
+    };
+    for (const Result<void>& result : applied) {
+        if (!result) {
+            return Result<void>::Failure(result.Error());
+        }
     }
 
-    if (auto value = component.SetCustomDepthStencilValue(customDepthStencilValue); !value) {
-        return value;
-    }
-
-    return component.SetDesiredMaxDrawDistance(maxDrawDistance);
+    return Result<void>::Success();
 }
 
 } // namespace rocks

@@ -21,19 +21,24 @@ class PrimitiveComponent;
 struct ROCKS_TERRAIN_API TerrainSharedRenderSettings {
     bool castShadow = true;
     bool castDynamicShadow = true;
+    bool castStaticShadow = true;
     bool castContactShadow = true;
     bool castFarShadow = true;
     bool castHiddenShadow = false;
     bool castShadowAsTwoSided = false;
+    bool affectDistanceFieldLighting = true;
+    bool affectDynamicIndirectLighting = true;
     LightingChannels lightingChannels{};
     bool renderCustomDepth = false;
     RendererStencilMask customDepthStencilWriteMask = RendererStencilMask::Default;
     int32 customDepthStencilValue = 0;
     float maxDrawDistance = 0.0f;
+    bool holdout = false;
 
-    // component에 값을 넣는다(maxDrawDistance는 desiredMaxDrawDistance — UE SetCullDistance). 오류:
-    // PrimitiveComponent setter의 오류(custom depth stencil 값 0–255 밖·알 수 없는 mask·음수나
-    // 비유한 거리 — InvalidArgument). 실패하면 앞서 넣은 값은 남는다(같은 값을 다시 넣으면 된다).
+    // component에 값을 모두 넣는다(maxDrawDistance는 desiredMaxDrawDistance — UE SetCullDistance).
+    // 한 setter가 거부해도 나머지는 넣고 첫 오류를 돌려준다(UE는 대입이라 실패가 없다 — 거부된 값만
+    // component의 이전 값이 남는다). 오류: PrimitiveComponent setter의 오류(custom depth stencil 값
+    // 0–255 밖·알 수 없는 mask·음수나 비유한 거리 — InvalidArgument).
     Result<void> ApplyTo(PrimitiveComponent& component) const noexcept;
 };
 

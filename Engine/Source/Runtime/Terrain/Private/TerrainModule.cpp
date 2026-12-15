@@ -23,10 +23,6 @@ public:
     }
 };
 
-} // namespace
-
-namespace {
-
 SystemAllocator& TerrainSystemAllocator() noexcept {
     // 소멸하지 않는 정적 저장소다(프로세스 종료 때 남은 편집 원천이 있어도 할당기가 먼저 사라지지
     // 않게).
