@@ -20,6 +20,11 @@ struct StrataSettingsInput {
     Allocator* allocator = nullptr;
     // 프로세스 모듈 로더다(필수 — 모든 모듈의 설정 등록).
     ModuleLoader* modules = nullptr;
+    // 거짓이면 둘째 호스트 문맥이다(HostSettingsOptions::processDefault — Tryout 설정 문맥, 39장
+    // STD218).
+    bool processDefault = true;
+    // 사람 실행의 설정 파일 hot reload를 켤지다(Tryout 설정 문맥은 끈다 — Play 때 고정, 39.6절 7).
+    bool hotReload = true;
 };
 
 // Strata의 설정 문맥을 세운다: Initialize(엔진 폴더 FindEngineDirectory, 프로젝트 폴더·이름, 사람
@@ -34,5 +39,14 @@ struct StrataSettingsInput {
 //       return SettingsFailed;
 //   }
 bool BootStrataSettings(HostSettings& settings, const StrataSettingsInput& input) noexcept;
+
+// Tryout 설정 문맥을 세운다(EditorShellArgs::bootTryoutSettings — 39장 STD218). state는 셸 부트에
+// 준 StrataSettingsInput이고, 같은 입력에 processDefault·hotReload를 거짓으로 바꿔
+// BootStrataSettings를 부른다. state가 null이면 Error와 거짓이다.
+//
+// 사용 예(Strata Run):
+//   args.bootTryoutSettings = &BootStrataTryoutSettings;
+//   args.bootTryoutState = &settingsInput;   // 셸이 끝날 때까지 산다
+bool BootStrataTryoutSettings(HostSettings& settings, void* state) noexcept;
 
 } // namespace rocks::editor

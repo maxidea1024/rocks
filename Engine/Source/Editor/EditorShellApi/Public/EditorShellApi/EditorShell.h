@@ -11,6 +11,7 @@
 
 namespace rocks {
 
+class HostSettings;
 class LogSystem;
 class ModuleLoader;
 class TextService;
@@ -109,6 +110,13 @@ struct EditorShellArgs {
     // 호스트가 세운 설정 문맥(엔진·프로젝트·사용자 층 — 30.4절 9 ST7e1)이다. 호스트가 소유하고
     // RunShell이 끝날 때까지 산다. 없으면(시험 호스트) 설정을 읽는 셸 기능은 기본값을 쓴다.
     config::ConfigContext* settings = nullptr;
+    // Tryout 설정 문맥을 세우는 호스트 함수다(Docs/Design/RocksStrata 39장 STD218 — 셸이 Play마다
+    // 부른다). 셸 부트와 같은 입력(엔진·프로젝트·플랫폼·사용자 층, 명령줄 `--set`)에
+    // processDefault 거짓·hot reload 없음으로 settings를 세운다. 실패는 그 함수가 Error로 남기고
+    // 거짓이다(셸은 Tryout을 시작하지 않고 알림을 띄운다). null이면(시험 호스트) Tryout은 자기 설정
+    // 문맥 없이 돈다. state는 bootTryoutState이고 RunShell이 끝날 때까지 산다.
+    bool (*bootTryoutSettings)(HostSettings& settings, void* state) noexcept = nullptr;
+    void* bootTryoutState = nullptr;
     // 호스트가 세운 번역 서비스다(Docs/Design/Localization 8.3절 — StartHostTextService). 호스트가
     // 소유하고 RunShell이 끝날 때까지 산다. 셸은 번역 파일 거부를 알림으로 보인다(LZ3f2). 없으면
     // (시험 호스트) 거부는 로그로만 남는다.
