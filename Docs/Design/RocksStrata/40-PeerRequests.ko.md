@@ -1,6 +1,6 @@
 ## 40. 다른 세션 요청(편집 World subsystem·native 부가 byte)
 
-상태: 개정 9(2026-12-16 — NP2 리뷰 반영: 노드는 Tryout에 실리는 본문 노드에서 고름, 이름 경로 되찾기 확인, 40.8절). 개정 8(2026-12-16 — NP2 세부, 40.8절). 개정 7(2026-12-16 — NP1 리뷰 반영: 짝은 같은 클래스 선언, 되살리기는 등록 전에 읽음, native 실패는 구조 실패와 따로). 개정 6(2026-12-16 — NP1 세부, 40.6절). 개정 5(2026-12-16 — WS1 리뷰 반영: ComponentAssetLoader·BodyMaterialResolver 기본 판정, 40.2절 순서, 공용 pool 후속 SN1. 지형 TNR17 접수, 단계 EF1). 개정 4(2026-12-16 — WS1 구현: Audio는 둘 다, BodyMaterialResolver는 게임 전용, 호스트 폐포 사실, 편집 World 이름 pool). 개정 3(2026-12-15 — WS1 세부, STD221). 개정 2(2026-12-15 — 지형 답: 시작 묶음 요구). 개정 1(2026-12-15 — 지형 TNR14·TNR15 접수, 방향과 단계만. 세부는 단계 착수 때 이 장에 먼저 적는다).
+상태: 개정 10(2026-12-16 — EF1 세부, 40.9절). 개정 9(2026-12-16 — NP2 리뷰 반영: 노드는 Tryout에 실리는 본문 노드에서 고름, 이름 경로 되찾기 확인, 40.8절). 개정 8(2026-12-16 — NP2 세부, 40.8절). 개정 7(2026-12-16 — NP1 리뷰 반영: 짝은 같은 클래스 선언, 되살리기는 등록 전에 읽음, native 실패는 구조 실패와 따로). 개정 6(2026-12-16 — NP1 세부, 40.6절). 개정 5(2026-12-16 — WS1 리뷰 반영: ComponentAssetLoader·BodyMaterialResolver 기본 판정, 40.2절 순서, 공용 pool 후속 SN1. 지형 TNR17 접수, 단계 EF1). 개정 4(2026-12-16 — WS1 구현: Audio는 둘 다, BodyMaterialResolver는 게임 전용, 호스트 폐포 사실, 편집 World 이름 pool). 개정 3(2026-12-15 — WS1 세부, STD221). 개정 2(2026-12-15 — 지형 답: 시작 묶음 요구). 개정 1(2026-12-15 — 지형 TNR14·TNR15 접수, 방향과 단계만. 세부는 단계 착수 때 이 장에 먼저 적는다).
 
 ### 40.1 받은 요청
 
@@ -40,7 +40,7 @@
 | NP1 | native 부가 byte hook 표(STD220)와 구조 삭제 undo 스냅샷: 세부는 40.6절(개정 6) | 시험 fixture 형으로 삭제 → undo 왕복이 부가 byte 그대로, 읽기 실패 `CorruptData` |
 | NP2 | Tryout World 복제(`EncodeLevelForTryout`)의 부가 byte: 세부는 40.8절(개정 8 — TNR13 bulk를 기다리지 않는다, 저장하지 않은 편집도 가야 한다) | Tryout 복제 왕복·등록 전 읽기·EditorOnly 제외·읽기 실패 |
 | NP3 | Actor 복제·복사·붙여넣기 명령이 생길 때 같은 hook을 부른다 | 그 명령의 시험에 같이 |
-| EF1 | 편집 동반 필드(TNR17): 세부는 착수 때 이 장에 먼저 적는다(ChangeNotification 편집 형식·hook 쪽은 그 스펙 개정과 함께 — CU5 담당 세션은 몫을 끝냈고 기록·undo가 EditorBackend 소관이라 Strata가 맡는다) | 동반 필드를 hook이 쓰는 편집 → undo가 둘 다 되돌림(`AfterUndo` fields 포함), Interactive(drag) 경로도 같음 |
+| EF1 | 편집 동반 필드(TNR17): 세부는 40.9절(개정 10 — ChangeNotification CN-D31·15장 개정 6과 함께. CU5 담당 세션은 몫을 끝냈고 기록·undo가 EditorBackend 소관이라 Strata가 맡는다) | 동반 필드를 hook이 쓰는 편집 → undo가 둘 다 되돌림(`AfterUndo` fields 포함), Interactive(drag) 경로도 같음 |
 | SN1 | 공용 이름 pool(40.2절 11): 호스트 설정 문맥(`HostSettings`)과 셸 에셋 타입 세션이 이름 pool 하나를 나눈다 — 편집 World의 Navigation "different name pool" Warning을 없앤다(Tryout·게임 World 쪽은 엔진 pool과 설정 pool의 같은 문제라 함께 본다). 세부는 착수 때 | 셸 편집 World 열기에 그 Warning 없음(self-test 로그), 설정 Name과 World Name 직접 비교 |
 
 순서: ES4b 뒤 WS1 → NP1 → NP2 → EF1 → SN1. NP3은 복제 명령 단계와 같이 간다. 지형 쪽이 먼저 필요하면(TN2b2b·TN2f·TN6 착수) 그 단계를 앞으로 당긴다.
@@ -93,6 +93,7 @@ UE 근거: `FTransaction::FObjectRecord`는 객체를 `Serialize`로 통째로 �
 | 8 | 2026-12-16 | NP2 세부(40.8절): writer·reader 용도(`NativeEditDataPurpose` Undo·Tryout·Duplicate), 공용 판정 `HasNativeEditData`·`IsUnderEditorOnlyClass`, Apply null 노드 NotFound, Tryout 본문 `nativeData`·`nativeNodes`(EntityRef), 본문 Actor만(배치 펼친 Actor 제외), `AdoptLevelBody` 편입 전 콜백 `LevelBodyLoaded`, `TryoutLevelAdoption::nativeDataError`, 시험 |
 | 9 | 2026-12-16 | NP2 리뷰 반영(40.8절): 노드는 Tryout에 실리는 본문 노드에서 고름(편집 본문 노드 `LevelBodyEncodeResult::nodes`·`WorldBodyEncodeResult::nodes`에서 후보, hook 객체가 있을 때만 Tryout과 같은 다시 쓰기로 실리는지 확인 — `LevelRecodeNodeCheck`, 노드 찾기 공용 `BuildLevelEntityTable`·`FindLevelEntityNode`), `World::MakeEntityRef` 다단 경로 이름이 이어 붙던 버그 수정(되찾기 확인이 잡음), 이름 경로가 노드로 돌아오는지 확인(지금 이름 규칙으로는 늘 돌아옴 — 바뀌면 InvalidArgument), 판정 오류 로그에 노드, `nativeDataNodes`는 본문 노드 수, 시험 보강 |
 | 7 | 2026-12-16 | NP1 리뷰 반영(40.6절): 짝은 같은 클래스가 선언(파생 한쪽 다시 선언·이름 가림으로 짝이 깨지면 RMC2906), read hook은 되살리기에서 등록 전(`WorldRestoreLoaded`), native 실패는 구조 실패와 따로(`LastNativeData`·`nativeDataFailed`), 블록 색인은 늘 올라감·`Reserve` 넘침, 오류 목록 보강, 시험 추가 |
+| 10 | 2026-12-16 | EF1 세부(40.9절): 타입 hook `CollectEditCompanions(EditCompanions&)`(CN-D31), 편집 진입점 (1b) 모으기·검사, `EditBatch::companions`, Interactive 시작 값·Cancel 되쓰기, Transaction 첫 기록 규칙 기록(15장 개정 6), 시험 |
 
 ### 40.8 NP2 세부(개정 8)
 
@@ -122,3 +123,22 @@ UE 근거: PIE World는 `UEditorEngine::CreatePIEWorldByDuplication`이 편집 W
    - LevelAssets(EngineTests): `LevelBodyLoaded`가 Commit 뒤 한 번, 그때 Level은 아직 편입 전(`IsAdopted` 거짓)이고 handle이 넘어옴, 허가·Commit(Validate 전 stage)이 실패하면 불리지 않음(쿠킹 본문 검사 실패는 시험하지 않는다 — `CookedLoad`는 지금 늘 성공이다, LD5는 LevelScript 단계), 편입이 AlreadyExists로 실패해도 콜백은 그 전에 불림(개정 9). `LevelBodyEncodeResult::nodes`가 graph 노드 수와 같고 첫 노드가 Level.
    - LevelAssetsEditor(`TryoutLevelCopyTests`): native payload component(`WorldTestFixtures` `NativePayloadComponent` — hook 때 용도·등록 상태를 기록)를 단 Actor·Inner가 있는 편집 레벨을 Tryout World에 복제하면 payload 그대로, read hook은 등록 전·용도 Tryout. EditorOnly Actor 안과 EditorOnly Component 아래의 hook 객체는 노드에 없음(EditorOnly Actor의 entityGuid가 `nativeNodes`에 없음). 읽기 실패 형(poison)은 편입 성공·`nativeDataError` CorruptData·payload 빈 상태. 쓰기 실패 형은 Encode 실패. native 노드가 없으면 블록·노드가 비고 콜백을 넘기지 않음. 개정 9: hook 있는 Actor 자신(빈 경로)·Component 아래 이름 있는 Inner(다단 경로 — Component 이름 `.` Inner 이름 그대로)가 본문 노드 순서로 실리고 payload 그대로, Outer만 있는 Inner·EditorOnly 필드로만 닿는 Inner는 노드가 아님, 본문의 노드 경로를 바꾸면 그 노드만 NotFound·Error 로그이고 다른 노드는 읽힘. 배치로 펼친 Actor 제외는 본문 graph가 펼친 Actor를 담지 않는 것(`EncodeLevelBody` — Level `spawnedActors`는 Transient 필드라 graph가 따라가지 않는다)에 기대며 따로 시험하지 않는다(Prefab 배치 fixture가 이 시험 모듈에 없다 — 배치 native 데이터 후속 때 함께).
    - 회귀: Tryout 세션 시험·self-test Tryout.
+
+### 40.9 EF1 세부(개정 10)
+
+UE 근거: `UObject::Modify`(`Runtime/CoreUObject/Private/UObject/Obj.cpp`)가 `GUndo->SaveObject`로 객체 전체를 기록한다(`Editor/UnrealEd/Private/EditorTransaction.cpp` `FTransaction::SaveObject` — 객체의 첫 `Modify`만). 그래서 `PostEditChangeProperty`가 편집 속성 말고 다른 속성(지형 `ALandscapeStreamingProxy`의 덮어쓰기 표지)을 써도 undo가 함께 되돌린다. Rocks Transaction은 편집 항목의 최상위 필드만 기록하고(15장 15.4절 — ChangeNotification CN-D28 (b)) hook 안에서 다시 부른 `EditObjects`는 Interactive 편집 중 Busy라, 형이 함께 쓰는 필드를 편집 전에 알리게 한다(TNR17).
+
+1. **타입 hook(ChangeNotification CN-D31).** `Result<void> CollectEditCompanions(EditCompanions& out) const noexcept`. 매개변수 형식 `EditCompanions`(ObjectRuntime `Object/EditChange.h` — 형식은 모든 빌드, 감지·호출은 에디터 데이터 빌드)는 입력 `Change()`(그 편집 항목의 `EditChange` — 같은 편집의 `BeforeEdit`가 받는 값과 같다: object·memberField·path·pathIndex·kind·origin·objectIndex·batchSize, write 이하 칸은 뜻이 없다)와 `Result<void> Add(Guid field)`(함께 쓰는 최상위 FieldId를 더한다 — 할당 실패 OutOfMemory)를 준다. 감지·모양 검사·상속은 CN-D17·CN-D27과 같다(RMC2906, `RuntimeTypeOps::editHooks`의 새 칸 `collectEditCompanions`, 빈 칸은 기반 레코드에서 물려받는다). hook은 알리기만 한다(const — 편집·Registry 구조 변경을 하지 않는다). 무엇을 알릴지는 형이 정한다 — origin·kind로 거른다(지형: 덮어쓰기 가능 필드를 origin User·Tool이 바꾸면 `overriddenSharedProperties`).
+2. **모으기(`EditObjects`·`EditField`·`InteractiveEdit::Begin` — CN-D19 새 단계 (1b)).** (0) 같은 값 제외·(1) `CanEdit` 뒤, (2) 관찰자 `OnBeforeEdit` 전에 객체마다 항목 순서로 hook을 부른다(hook 없는 형은 건너뛴다). 객체마다 모은 필드는:
+   - 그 객체 형의 최상위 필드여야 한다(스키마 — 기반 필드 포함). 아니면 InvalidArgument와 Error("Edit companions of {Type} name field {Field}, which is not a top-level field of the type")다.
+   - 같은 객체 안의 중복과, 이번 편집 항목의 최상위 필드(이미 기록된다)는 뺀다.
+   - hook 오류는 그 오류와 Error 로그(형 이름·객체 slot)다.
+   - 실패하면 편집은 아무것도 하지 않는다(관찰자·`BeforeEdit`를 부르지 않는다 — `CanEdit` 거부와 같은 자리, 반환은 Failure).
+   `ApplyUndo`(origin Undo — 기록 그대로 되쓴다)는 모으지 않는다.
+3. **싣기.** `EditBatch::companions`(`Span<const EditCompanion>`, `struct EditCompanion { uint32 objectIndex; Guid field; }` — objectIndex는 `batch.objects` 색인, objectIndex 순, 객체 안은 처음 알린 순)다. 그 편집의 Before·After·Cancelled batch가 모두 같은 목록이고(Interactive는 Begin부터 Commit·Cancel까지), `OnUndoApplied` batch는 비어 있다. 관찰자는 쓰지 않아도 된다(지금 편집 관찰자는 `TransactionRecorder`뿐이다).
+4. **Interactive.** Begin이 한 번 모은다(Update·Commit은 다시 모으지 않는다 — drag 동안 집합이 고정이다, UE도 drag 시작의 `Modify` 한 번이 기록이다). 객체마다 항목 최상위 필드와 그 객체의 동반 필드의 시작 값(메모리 값)을 상자로 둔다(강한 참조를 담은 동반 필드는 항목 필드처럼 Unsupported). Cancel은 그 객체의 항목 필드와 동반 필드를 한 묶음으로 되쓴다(원자 — `ApplyUndo`와 같은 되쓰기).
+5. **기록(EditorBackend `TransactionHistory` — 15장 15.4절 개정 6).** `RecordBefore`가 객체마다 항목 필드 다음에 그 객체의 동반 필드를 같은 첫 기록 규칙·같은 기록 방식(값 상자, 강한 참조는 참조 기록, 실패는 "기록 불완전")으로 기록한다. `ResolveAfter`의 "이번 편집이 쓴 칸"에 그 객체의 동반 필드를 넣는다(재진입 같은 칸 규칙도 같다). 철회(`WithdrawEdit`·쓰지 못한 객체)는 편집 번호로 하므로 그대로 된다. undo·redo는 대상 필드를 되쓰므로 동반 필드도 되쓰고 `AfterUndo`·`OnUndoApplied`의 fields에 들어간다.
+6. **시험.**
+   - ObjectRuntime(FoundationTests — fixture `ReflectionTestFixtures/EditFixture.h`의 새 형 `EditCompanionTarget`: `value`를 origin User·Tool이 바꾸면 `marker`를 알리고 AfterEdit가 쓰인 편집마다 marker를 올린다, hook 실패·최상위 필드 아님 모드): `EditField`의 Before·After batch에 companions, origin Propagation이면 없음, 항목에 marker가 있으면 빠짐·중복 빠짐, hook 오류는 편집 실패·관찰자 호출 0·값 그대로, 최상위 필드 아님 InvalidArgument·Error 로그, 파생 형이 hook을 물려받음, Interactive Begin batch에 companions·Cancel이 marker를 시작 값으로 되돌림.
+   - meta(ToolTests `Meta.EditHooks`): hook 감지·두 빌드 조합 컴파일, 모양 어긋남 RMC2906.
+   - EditorBackend(EditorTests): Transaction 안 `EditField` → undo가 value·marker 둘 다 되돌리고 `AfterUndo` fields에 marker → redo, drag Begin·Update·Commit → undo가 둘 다, drag Cancel → marker 시작 값·기록 없음, 한 Transaction의 두 편집 → marker는 첫 값 하나만 기록, 쓰지 못한 객체(NotWritten)의 동반 기록 철회.
