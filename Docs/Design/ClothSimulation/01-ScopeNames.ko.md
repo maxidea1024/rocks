@@ -23,7 +23,7 @@ UE 동작이 기준이다. 애매하면 UE 방식으로 하고, UE와 다른 점
 |---|---|---|
 | 데이터 | SkeletalMesh에 천 데이터 배열(UE `UClothingAssetCommon` — 메시가 소유), 천 LOD·시뮬레이션 메시·weight map·bone 가중치·tether·자기 충돌 정점, 천 설정(UE `UChaosClothConfig`)·공유 설정(`UChaosClothSharedSimConfig`), 충돌용 physics asset 참조, 섹션 바인딩·렌더 매핑(UE `FMeshToMeshVertData`) | 2 |
 | 쿠킹 | tether·자기 충돌 정점·LOD 전환 skin 데이터·렌더 매핑을 쿠킹이 계산(역질량은 실행 때 — CXD4), 너겟·로드 검증 | 2 |
-| solver | Chaos cloth와 같은 PBD solver(자체 구현 — 3.1절): 가장자리·굽힘·면적·장거리 부착(tether)·최대 거리·backstop·anim drive·감쇠·중력·압력·공기역학·자기 충돌, 시간 의존 반복·substep, 프레임 delta 자르기와 hitch 자동 teleport, 지역 공간 시뮬레이션·관성 비율, teleport, 극단 변형 reset, LOD 전환 | 3 |
+| solver | Chaos cloth와 같은 PBD solver(자체 구현 — 3.1절): 가장자리·굽힘·면적·장거리 부착(tether)·최대 거리·backstop·anim drive·감쇠·중력·압력·공기역학·자기 충돌, 시간 의존 반복·substep, 프레임 delta 자르기와 hitch 자동 teleport, 지역 공간 시뮬레이션·관성 비율, teleport, LOD 전환(극단 변형 reset은 UE skeletal 경로에서 생기지 않아 두지 않는다 — 9.3절) | 3 |
 | 충돌 | 천 데이터의 physics asset 원소(구·캡슐·테이퍼드 캡슐·상자·convex), 충돌 원천(다른 skeletal mesh — 구·캡슐·테이퍼드 캡슐), 환경 충돌(WorldStatic 단순 형상 — UE 상한 32개) | 3.8 |
 | 컴포넌트 | SkeletalMeshComponent의 천 칸·API(UE 칸 전부 — 4.1절), 천 tick·worker 작업·합류, 결과 되돌림, bounds 더하기, 일시 정지·재개, leader pose 바인딩, interactor, CVar | 4 |
 | 렌더 | 천 정점 입력·시뮬레이션 결과 공급·섞기 무게(렌더 세션에 요청 — 구현은 렌더) | 5 |

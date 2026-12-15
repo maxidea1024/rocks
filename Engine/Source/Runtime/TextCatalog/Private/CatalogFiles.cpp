@@ -1494,10 +1494,11 @@ TextAcceptance TextAcceptanceHash(StringView text) noexcept {
 
 namespace {
 
-// 언어 하나를 읽는 함수의 인자가 맞는지다(빈 언어·원문 언어 폴더·빈 루트는 InvalidArgument).
+// 언어 하나를 읽는 함수의 인자가 맞는지다(빈 언어·원문 언어 폴더·pseudo 언어·빈 루트는
+// InvalidArgument — pseudo 글은 원문에서 만들고 번역 파일이 없다, 8.5절).
 bool CatalogHasValidReadArguments(Span<const StringView> roots,
                                   const CultureTag& culture) noexcept {
-    if (culture.IsEmpty() || culture.View() == SourceCultureFolder) {
+    if (culture.IsEmpty() || culture.View() == SourceCultureFolder || IsPseudoCulture(culture)) {
         return false;
     }
 

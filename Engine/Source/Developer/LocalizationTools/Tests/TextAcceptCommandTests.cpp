@@ -451,6 +451,8 @@ TEST(TextAccept_UsageErrors) {
     const Misuse misuses[] = {
         {"--key=Alpha.Hello", "", "", "--culture is required"},
         {"--culture=en", "--key=Alpha.Hello", "", "--culture must not name the source language en"},
+        {"--culture=en-XA", "--key=Alpha.Hello", "",
+         "--culture must not name the pseudo culture en-XA"},
         {"--culture=k!", "--key=Alpha.Hello", "", "--culture has an invalid culture tag"},
         {"--culture=ko", "", "", "give exactly one of --key and --all-unaccepted"},
         {"--culture=ko", "--key=Alpha.Hello", "--all-unaccepted",

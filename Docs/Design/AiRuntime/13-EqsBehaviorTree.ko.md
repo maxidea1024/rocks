@@ -205,4 +205,8 @@ UE 에셋에 남은 `bUseBBKey`(쓰지 않는 필드)와 item 형식 `AddBlackbo
 
 - **시험 더함**(`Ai/Tests/EqsBehaviorTreeTests.cpp`): SimpleParallel(배경 기다림)의 main·배경 가지가 각자 질의 task를 돌려 각자 key에 결과(첫 질의 id 0 — 요청 id 1), Actor item 결과를 Object key에 그 Actor로 저장(ActorsOfClass 생성기), 질의 중 AI 컨트롤러 파괴 — 질의 중단·완료가 죽은 component에 닿지 않음(정리·대기 아님 Error 0번).
 - 시험에서 본 것: 두 단계 질의를 만드는 시험 값(`SlowValue` 1.0)은 Filter 기본 범위(`Range` 0–0)를 벗어나 질의가 끝나면 실패한다 — 그 값을 쓰는 시험은 모두 끝나기 전에 중단하는 장면이라 성공 저장을 보지 않는다. 또 main task가 배경 가지를 시작하는 미룬 탐색보다 먼저 끝나면 배경 가지는 돌지 않는다(main 활성 표시가 내려가 부모로 돌아간다 — UE `NotifyChildExecution`과 같다). 병렬 시험은 시간 조각에서 main 질의를 두 단계(생성·통과하는 `Minimum` Filter)로, 배경 질의를 한 단계로 두고 배경을 기다리는 finishMode를 쓴다.
+- **리뷰 반영(개정 59)**:
+  - 병렬 시험은 main task가 배경 질의의 끝 메시지를 받는지 가린다 — main 질의는 네 단계(생성·점수 시험 둘·통과 못 하는 Filter)라 결과 없이 끝나고 배경 질의는 한 단계다. 배경 가지가 질의를 낸 뒤 시계를 멈추면 manager가 두 질의를 번갈아(breadth) 돌려 배경 질의가 먼저 성공한다. 요청 id가 질의 id 0 그대로면 main이 그 성공을 받아 After가 돌고, 제대로면 main이 실패해 Fallback이 돈다. 요청 id를 질의 id 그대로 쓰게 바꾸면 이 시험이 실패함을 확인했다.
+  - 컨트롤러 파괴 시험은 `DestroyActor` 뒤 `Settle` 직후(manager Tick 전 — 질의가 스스로 끝날 수 없음) 질의가 중단됐는지 보고, 다음 Tick에 목록에서 빠지는지 본다. 정리·대기 아님 Error 확인은 service 경로 문구라 task 시험에서 뺐다.
+  - Actor item 시험은 찾는 클래스(AiController)의 Actor가 AI 컨트롤러 하나뿐이고 질의 주인(Pawn)과 더 가까운 다른 Actor가 있는 장면에서 key 값이 그 컨트롤러인지 본다.
 - **남은 시험**: 재귀 하위 트리 service, service relevant 끝 → 다시 relevant, 완료 메시지 대기 중 중단, 다른 Controller가 Pawn을 가진 경우, manager 정리 때 component가 살아 있는 대기 질의(World 끝).

@@ -776,6 +776,9 @@ TEST(TextSync_BrokenLanguageFilesAreErrorsAndLeftAlone) {
                   "{format: 1, culture: 'fr', domain: 'Other', texts: {'A.B': {state: 'new'}}}");
     scratch.Write("Loc/es/Retired.json5", "{format: 1, culture: 'es', retired: {'A.B': {}}}");
     scratch.MakeFolder("Loc/ko_KR");
+    // 의사 culture 폴더는 읽지 않고 경고한다(LZ4d1 — 그 글은 원문에서 만든다).
+    constexpr StringView pseudo = "{ not a catalog file }";
+    scratch.Write("Loc/en-XA/Shell.json5", pseudo);
     TextSyncRoot root = MakeRoot(scratch, "Loc");
     AddText(AddDomain(root, "Shell"), "A.B", "Text");
     TextSyncResult result;
@@ -785,13 +788,14 @@ TEST(TextSync_BrokenLanguageFilesAreErrorsAndLeftAlone) {
     CHECK(result.errorCount == 6);
     CHECK(result.changes.IsEmpty());
     CHECK(scratch.Read("Loc/ko/Shell.json5").View() == broken);
+    CHECK(scratch.Read("Loc/en-XA/Shell.json5").View() == pseudo);
     CHECK(scratch.Read("Loc/en/Shell.json5").View() == "<missing>");
     usize warnings = 0;
     for (const TextSyncDiagnostic& diagnostic : result.diagnostics) {
         warnings += diagnostic.severity == TextSyncSeverity::Warning ? 1 : 0;
     }
 
-    CHECK(warnings == 1);
+    CHECK(warnings == 2);
 }
 
 TEST(TextSync_RuntimeReadSkipsRetiredAndWaivers) {

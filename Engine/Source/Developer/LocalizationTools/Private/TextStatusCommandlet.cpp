@@ -220,8 +220,9 @@ private:
                 return tool_.Usage("--culture has an invalid culture tag");
             }
 
-            if (tag.Value().View() == SourceCultureFolder) {
-                return tool_.Usage("--culture must not name the source language en");
+            if (auto checked = tool_.CheckTranslationCulture("--culture", tag.Value());
+                !checked || checked.Value() != TextToolExitSuccess) {
+                return checked;
             }
 
             if (auto pushed = cultures_.TryPushBack(Move(tag.Value())); !pushed) {
@@ -235,8 +236,19 @@ private:
     // 셀 언어 목록이다(--culture가 없을 때). 이름이 정규화한 태그가 아닌 폴더는 경고한다.
     Result<void> ListCultures() noexcept {
         Array<String> skipped(tool_.TextMemory());
-        if (auto listed = tool_.ListCultures(cultures_, skipped); !listed) {
+        Array<String> pseudoFolders(tool_.TextMemory());
+        if (auto listed = tool_.ListCultures(cultures_, skipped, pseudoFolders); !listed) {
             return listed;
+        }
+
+        for (const String& folder : pseudoFolders) {
+            if (auto reported = tool_.PrintDiagnostic(
+                    false, folder.View(), 0, 0,
+                    "the folder is a pseudo culture; pseudo text is generated from the source "
+                    "text, so it is not counted (and not read at run time)");
+                !reported) {
+                return reported;
+            }
         }
 
         for (const String& folder : skipped) {

@@ -617,6 +617,68 @@ TEST(World_PauseRunsOnlyPausedTickersAndSingleStepRunsGameplay) {
     REQUIRE(world.Shutdown());
 }
 
+// 디버그 pause(에디터 Tryout)는 게임 pause와 따로 있어 에디터 Resume이 게임 pause를 풀지 않는다.
+// 단일 스텝 프레임은 두 pause가 모두 켜져 있어도 일반 Tick을 실행한다(엔진 런타임 5.1절).
+TEST(World_DebugPauseKeepsGamePauseAndSingleStepIgnoresBoth) {
+    Fixture fixture;
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.BeginPlay());
+    auto normal = world.SpawnActor<PhaseActor>();
+    auto ticker = world.SpawnActor<PausedTicker>();
+    REQUIRE(normal && ticker);
+    // 값마다 따로 CHECK해 실패한 값이 보이게 한다.
+    const auto counts = [&fixture, &normal, &ticker](uint32 updates, uint32 fixedUpdates,
+                                                     uint32 ticks) noexcept {
+        Borrow<PhaseActor> phaseBorrow;
+        Borrow<PausedTicker> tickerBorrow;
+        PhaseActor* phase = fixture.Pointer(normal.Value(), phaseBorrow);
+        PausedTicker* paused = fixture.Pointer(ticker.Value(), tickerBorrow);
+        REQUIRE(phase != nullptr && paused != nullptr);
+        CHECK(phase->updates == updates);
+        CHECK(phase->fixedUpdates == fixedUpdates);
+        CHECK(paused->ticks == ticks);
+        // pause 중 실행 Tick은 늘 unscaled delta를 받는다(디버그 pause도 같다).
+        CHECK(paused->lastDelta > 0.0159);
+    };
+
+    REQUIRE(world.Tick(0.016));
+    counts(1, 0, 1);
+    world.SetDebugPaused(true);
+    CHECK(world.IsPaused() && world.IsDebugPaused() && !world.IsGamePaused());
+    REQUIRE(world.Tick(0.016));
+    counts(1, 0, 2);
+
+    // 게임이 스스로 pause한 뒤 에디터가 Resume해도 게임 pause는 남는다.
+    world.SetPaused(true);
+    world.SetDebugPaused(false);
+    CHECK(world.IsPaused() && world.IsGamePaused() && !world.IsDebugPaused());
+    REQUIRE(world.Tick(0.016));
+    counts(1, 0, 3);
+
+    // 두 pause가 모두 켜져 있어도 단일 스텝 프레임은 일반 Tick과 고정 스텝 한 번을 실행하고,
+    // 다음 프레임은 다시 멈춘다.
+    world.SetDebugPaused(true);
+    REQUIRE(world.Clock().RequestSingleStep());
+    REQUIRE(world.Tick(0.016));
+    counts(2, 1, 4);
+    REQUIRE(world.Tick(0.016));
+    counts(2, 1, 5);
+    CHECK(world.IsGamePaused() && world.IsDebugPaused());
+
+    // 두 pause를 모두 풀어야 일반 Tick이 돈다.
+    world.SetPaused(false);
+    REQUIRE(world.Tick(0.016));
+    counts(2, 1, 6);
+    // 첫 프레임의 누적 0.016초에 이번 0.016초가 더해져 고정 스텝이 한 번 돈다(단일 스텝은 누적을
+    // 바꾸지 않는다).
+    world.SetDebugPaused(false);
+    REQUIRE(world.Tick(0.016));
+    counts(3, 2, 7);
+
+    REQUIRE(world.Shutdown());
+}
+
 TEST(World_DisabledActorStopsTickingAndGetsEnableHooks) {
     ResetEvents();
     Fixture fixture;
