@@ -116,7 +116,7 @@
 | MDS12 | **머티리얼 에디터(MS5)와의 관계.** 에디터 미리보기(11.2·11.4절 `CompileCoordinator`)는 편집 중 그래프의 번역 결과를 따로 컴파일한다. 이 공급은 저장된 디스크 상태(원천)만 본다. MS5가 오면 미리보기 결과도 같은 표에 올릴지 그때 정한다 | 원천은 디스크 상태를 읽는다(EPS2). 저장하지 않은 편집이 Tryout에 보이지 않는 것은 EPS2 한계와 같다 |
 
 **나눔과 담당.**
-- **MaterialCook(머티리얼 세션):** 원천 구독자(`EditorSourceMaterialBundles` — 준비 통지 → 이번 패키지 Collect → 에셋별 표 → 로더 항목 기준 유지 → snapshot), binding을 받는 `CollectMaterialShaderBundles`(MDS3). 모듈 수명 객체가 원천 서비스가 있을 때만 구독한다.
+- **MaterialCook(머티리얼 세션):** 원천 구독자(`EditorSourceMaterialBundles` — 준비 통지 → 이번 패키지 Collect → 에셋별 표 → 로더 항목 기준 유지 → snapshot), binding을 받는 `CollectMaterialShaderBundles`(MDS3). 원천을 만드는 셸이 구독자를 만들어 첫 client 전에 붙인다(개정 132 — listener는 첫 client 전에만 붙고 그 때는 원천을 만드는 쪽만 안다).
 - **ShaderCompiler·DevelopmentShaderProvider(셰이더 시스템 MSR21):** `DevelopmentMaterialBundles` 표, reloader 묶음 다시 만들기 `Rebuild(format, bundles)`·실패 묶음 빼고 다시 묶기, 공급자 다시 만들기 스레드·묶음 상태. 머티리얼 세션이 구현한다(렌더 세션 확인 뒤 — 셰이더 시스템 문서 개정은 렌더 세션).
 - **RenderBase(MRB10)·Renderer·WorldIntegration(MRD19, 렌더 세션):** 공급자 경로의 `Project` 집합 열기·교체와 채택 묶음 id 게시, `MaterialBundleState` 계약, `RendererGpu`의 `Project` 교체, Pending 규칙(MDS7), `RenderSceneConnection::IsReady()`의 기본 묶음 조건과 Fatal(MDS6).
 - **AssetSystem(MAS14, 엔진 런타임 세션):** 원천 준비 통지와 로더 항목 변화(교체·로더 파괴), 원천 설정(렌더 경로 전체, 장치 형식).
@@ -153,6 +153,45 @@
 - **`OnPrepared(request)`**(Game 스레드, Engine 프레임 밖): `packages`는 늘 폐포 전체이고 재사용만인 준비에도 온다. 구독자는 (AssetId, cookKey)로 이미 읽은 묶음 표를 두고, 처음 보는 (AssetId, cookKey)의 머티리얼만 골라 `CollectMaterialShaderBundles`에 넘긴다 — 레벨 요청마다 폐포를 다시 읽지 않는다(이미 아는 머티리얼은 조회 한 번). 열린 `editorPackages`는 Collect 뒤 `CloseOpened`로 닫는다. 이 표는 후보다(넘기기에서 빠질 수 있다).
 - **`OnEntriesChanged(client, removed, added)`**(client Pump 안 — Engine 프레임 안일 수 있다): client마다 보유 항목 (AssetId, cookKey) 집합을 고치고, 어느 client도 갖지 않은 후보 묶음은 표에서 지운다(MDS8 — 로더 파괴는 그 client 항목 전부가 removed다). 보유 묶음이 바뀌었으면 snapshot을 바로 올린다. snapshot을 싸게 만들기 위해 snapshot은 묶음 사본이 아니라 공유 묶음 객체(`SharedPtr<const DevelopmentMaterialBundle>`)의 목록으로 바꾼다 — 다시 올리기는 포인터 복사다(프레임 안에서 무거운 복사를 하지 않는다).
 - 보유 항목인데 묶음 표에 없는 머티리얼(후보로 Collect하지 못한 것 — Record 없음 등)은 Collect가 이미 Error·Report를 남겼다. snapshot에 없으므로 공급자 상태는 Unknown이고 렌더러는 지금 규칙대로 그린다.
+
+**MDS-2 구현 세부(개정 132).**
+- **형식.** MaterialCook 공개 헤더 `MaterialCook/EditorSourceMaterialBundles.h`의 `EditorSourceMaterialBundles`(final, `EditorAssetSourceListener` 구현)다. MaterialCook은 EditorAssetSource를 공개 의존으로 둔다(EditorAssetSource는 머티리얼을 모른다 — 반대 방향 의존은 없다).
+- **만들기.** `EditorSourceMaterialBundles::TryCreate(desc)` → `Result<UniquePtr<EditorSourceMaterialBundles>>`다. `EditorSourceMaterialBundlesDesc` 칸은 모두 빌린 값이고 구독자보다 오래 산다.
+  - `table`: 원천 처리기 표의 머티리얼 처리기가 Record를 쓰는 실행 안 표(`MaterialCookProcessor::SetBundleTable`로 건 것)다. null이면 너겟·rebuilder만 본다.
+  - `rebuilder`: 원천 처리기의 `MaterialEditorShaderSetRebuilder`다(null 가능).
+  - `formats`: 처리기와 같은 `LoadMaterialCookFormats` 표다(필수).
+  - `shaderTypes`: Freeze된 셰이더 타입 등록부다(필수).
+  - `output`: 올릴 표다. null이면 프로세스 표 `DevelopmentMaterialBundles()`다(시험은 따로 둔다).
+  - 오류: `formats`가 빔·`shaderTypes` null `InvalidArgument`, 할당 실패.
+- **붙이기.** 원천을 만드는 셸이 원천 `Initialize` 직후, 첫 `CreateClient` 전에 `AddListener`한다. 원천을 파괴하기 전에 `RemoveListener`하고 구독자를 파괴한다. 셸 연결은 원천을 만드는 셸 단계(Strata·Sandbox — MDS-4)에서 한다.
+- **스레드·메모리.**
+  - 원천 스레드(Game)에서만 부른다(`Stats` 포함). 올린 snapshot은 불변이라 공급자 스레드가 함께 읽는다.
+  - allocator는 MaterialCook 모듈이 소유한 프로세스 수명 allocator(비공개 `MaterialCookAllocator`)다. 묶음 객체·snapshot도 거기서 잡으므로 구독자가 먼저 파괴돼도 공급자가 쥔 snapshot은 유효하다. 그래서 파괴 때 표를 `Reset`하지 않는다(모든 client를 먼저 파괴하므로 마지막 snapshot은 이미 비어 있다).
+- **후보 표.** (AssetId, cookKey) → {형식별 묶음 객체 목록, 보유 수}다. 처음 본 키는 Collect 뒤 묶음이 없어도(머티리얼이 아님·Collect가 Report) 넣는다 — 같은 cookKey는 결과가 같으므로 다시 읽지 않는다.
+- **`Prepared(request)`**(`OnPrepared`가 부른다).
+  1. `packages`에서 후보 표에 없는 항목만 고른다. 없으면 끝이다.
+  2. `editorPackages`가 있으면 지금 열린 패키지 id를 적어 둔다.
+  3. request를 복사해 `packages`만 고른 항목으로 바꿔 `CollectMaterialShaderBundles`를 부른다. sink의 `Add`는 묶음을 공유 객체로 복사해 asset별로 모은다. `Report`는 수만 센다(문구는 Collect가 영어 Log로 남긴다).
+  4. `editorPackages`가 있으면 `CloseOpened(적어 둔 id)`다. 실패는 Error 로그다.
+  5. Collect가 성공하면 고른 항목마다 후보를 넣는다(보유 수 0). 실패(sink 할당 실패 등)면 넣지 않고 Error 로그다 — 다음 준비에서 다시 읽는다.
+  - snapshot은 바꾸지 않는다(후보는 넘기기 전이다). 앞선 올리기가 밀려 있으면 여기서 다시 올린다.
+- **`EntriesChanged(removed, added)`**(`OnEntriesChanged`가 부른다 — client는 쓰지 않는다. 같은 항목을 두 client가 쥐면 보유 수가 2다).
+  - removed 항목마다 후보가 있으면 보유 수를 1 내린다. 0이 되면 후보를 지운다(묶음이 있었으면 바뀜).
+  - added 항목마다 후보가 있으면 보유 수를 1 올린다. 0에서 1이 되고 묶음이 있으면 바뀜이다.
+  - 후보가 없는 항목(표에 없음 — 준비 통지 없이 든 항목)은 건너뛴다.
+  - 넘기지 않은 후보(Held로 빠진 새 판)는 지우지 않는다 — 나중 넘기기가 다시 읽지 않고 쓴다. 보유 수가 1에서 0이 될 때만 지운다.
+  - 바뀌었으면 보유 수가 1 이상인 후보의 묶음 포인터를 (AssetId, cookKey) 순으로 모아 새 snapshot을 올린다. 할당 실패면 Error 로그와 "올리기 밀림" 표시를 두고 다음 호출에서 다시 만든다.
+- **`Stats`.** 후보 수, 보유 후보 수, Collect 호출 수, Collect에 넘긴 항목 누계, Report 수, 올린 수, 실패 수다.
+- **snapshot 형식 바꿈(ShaderCompiler).** `DevelopmentMaterialBundleSnapshot`은 `SharedPtr<const DevelopmentMaterialBundle>` 목록이다. `MakeDevelopmentMaterialBundle(allocator, bundle)`이 공유 사본을 만들고, `AddShared(bundle)`(null `InvalidArgument`)가 포인터를 더한다. `Add(view)`는 사본을 만들어 더한다. `Bundles()`는 포인터 목록이다.
+- **시험(MDS-2).** Collect 입력은 MaterialCook 처리기 시험 장면이 쿠킹한 실행 안 표다(Collect는 진짜). 원천 대신 구독자 함수(`Prepared`·`EntriesChanged`)를 직접 부른다 — 원천이 그 자리에서 부르는 것은 AS5e1 시험이 보고, 실제 원천과의 끝 연결은 MDS-4가 본다.
+  - 준비 → 후보 묶음 = 같은 항목을 binding Collect한 결과(byte 같음), snapshot은 아직 없음.
+  - 같은 준비 다시 → Collect를 부르지 않음.
+  - added → snapshot에 그 묶음. 다른 client가 같은 항목 added → 세대 그대로.
+  - 저장 뒤 준비(새 cookKey·바뀐 traits) → 한 client만 덮기(removed 옛·added 새) → snapshot에 옛·새 둘.
+  - 다른 client도 덮기 → 옛 묶음 빠짐.
+  - client 파괴(그 client 항목 전부 removed) → 그 client만 쥔 묶음 빠짐.
+  - 후보 없는 항목 added·removed → 세대 그대로. 넘기지 않은 후보는 남아 뒤 added에 쓰임.
+  - 전역 원천이 Bind된 동안 `Prepared`가 돎. `TryCreate` 오류 둘.
 
 **MDS-3 세부(렌더 — 개정 131).** MRB10·MRD19를 RenderBase·Renderer·WorldIntegration에 놓는다. 이름은 렌더 쪽 이름이다(머티리얼 세션 동의 — `DevelopmentMaterialBundleState`는 계약 쪽 enum으로 옮긴다).
 - **계약(RenderBase `ShaderSet.h`).**

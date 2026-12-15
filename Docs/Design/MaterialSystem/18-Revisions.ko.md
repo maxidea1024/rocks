@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 132(초안) | 2026-12-15 | 11.6절 MDS-2 구현 세부: `EditorSourceMaterialBundles`(MaterialCook, 셸이 첫 client 전에 붙임 — 모듈 수명 객체 구독을 바꿈)·desc·후보 표 (AssetId, cookKey)·보유 수·넘기지 않은 후보 유지·모듈 소유 allocator, snapshot을 공유 묶음 객체 목록(`MakeDevelopmentMaterialBundle`·`AddShared`), 시험 |
 | 131(초안) | 2026-12-15 | 11.6절 MDS-3 세부(렌더): 계약 `MaterialBundleProvision`·`ShaderProvider::BundleProvision`·`BundleProvisionGeneration`, `ShaderSet::ContainsBundle`, 공급자 경로 `Project` 열기·교체, 채택 묶음 게시 `EngineShaderHost::ProjectBundles`, RendererGpu lease·`ReplaceProjectShaders`, 묶음 상태 판정(Compiling·CompileFailed), 장면 연결 원천 조건·Fatal, 나눔 MDS-3a–c |
 | 130(초안) | 2026-12-15 | 11.6절 MDS-1 구현 기록(b330d626f), MDS-2 세부 — AssetSystem 22장 EPS11 listener(`OnPrepared`는 (AssetId, cookKey) 처음 보는 머티리얼만 Collect, `OnEntriesChanged`가 보유 기준 snapshot을 공유 묶음 객체 목록으로 바로 올림) |
 | 129(초안) | 2026-12-15 | 11.6절 MDS-1 세부: `DevelopmentMaterialBundles` 표 API, reloader `Rebuild`·빼기 규칙·`ReadyBundles`, 공급자 다시 만들기 스레드·`MaterialBundleState`, MDS3을 binding 함수 `CollectMaterialShaderBundles`로(셰이더 시스템 Collect 서명·원천 표는 그대로), 시험 |
