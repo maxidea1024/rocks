@@ -2,6 +2,7 @@
 
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <World/EntityRemap.h>
@@ -92,6 +93,26 @@ Result<bool> RemapGroupAddressNode(const EntityRemapAssets& assets, AssetDuplica
 // 바꾼 주소 수를 준다. 오류: 층 찾기·기록 오류.
 Result<usize> RemapGroupSetAddresses(const EntityRemapAssets& assets, AssetDuplicateGroup& group,
                                      AssetId start, PrefabOverrideSet& set) noexcept;
+
+// 원본 assetReferences에서 닿는 열린 PrefabAsset 표다(16.34.2절 D3 — 구성 걷기의 prefab 찾기).
+struct PrefabCopyLookup {
+    explicit PrefabCopyLookup(Allocator& allocator) noexcept : objects(allocator) {
+    }
+
+    HashMap<Guid, ObjectHandle> objects;
+};
+
+// lookup의 원본 대표 객체 찾기다(EntityRemapAssets::find 꼴 — user는 PrefabCopyLookup, 없으면
+// NotFound).
+Result<ObjectHandle> FindPrefabCopyAsset(void* user, AssetId asset) noexcept;
+
+// start에서 PrefabAsset의 assetReferences를 따라 닿는 열린 PrefabAsset을 lookup에 모은다(구성
+// 대상은 Hard 의존이라 assetReferences에 있다). 못 연 의존(null 칸)과 대표가 PrefabAsset이 아닌
+// 것은 건너뛴다. 오류: 객체 접근 오류, 할당 실패.
+Result<void> CollectPrefabCopyAssets(Allocator& allocator, ObjectRegistry& registry,
+                                     const ObjectAccessContext& access,
+                                     Span<const ObjectHandle> start,
+                                     PrefabCopyLookup& lookup) noexcept;
 
 } // namespace prefab_editor_detail
 

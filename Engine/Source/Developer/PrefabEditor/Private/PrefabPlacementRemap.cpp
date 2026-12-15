@@ -419,6 +419,75 @@ AssetDuplicateGroup* GroupOf(const EntityRemapAssets* assets) noexcept {
     return assets != nullptr ? static_cast<AssetDuplicateGroup*>(assets->group) : nullptr;
 }
 
+// 배치 걷기의 prefab 찾기다(16.39.2절 G9 PA1f3c1 리뷰): 레벨 찾기(레벨 Hard 의존 — 배치 prefab·
+// 집합 추가 중첩만 담고 그 기준·중첩은 담지 않는다)에서 닿는 prefab의 Hard 닫힘이고, 닫힘에 없으면
+// 레벨 찾기 결과다.
+struct PlacementPrefabs {
+    explicit PlacementPrefabs(Allocator& allocator) noexcept : closure(allocator) {
+    }
+
+    const EntityRemapAssets* level = nullptr;
+    prefab_editor_detail::PrefabCopyLookup closure;
+    EntityRemapAssets assets;
+};
+
+Result<ObjectHandle> FindPlacementPrefab(void* user, AssetId asset) noexcept {
+    const auto& prefabs = *static_cast<const PlacementPrefabs*>(user);
+    if (const ObjectHandle* found = prefabs.closure.objects.Find(asset.value); found != nullptr) {
+        return Result<ObjectHandle>::Success(*found);
+    }
+
+    return prefabs.level->find(prefabs.level->user, asset);
+}
+
+// placement 걷기의 찾기를 out에 만들어 준다(assets에 찾기가 없으면 assets 그대로 — 걷기가 그
+// 까닭을 Warning·Error로 남긴다). 레벨 찾기가 못 찾는 뿌리는 닫힘에서 빠진다(걷기가 같은 찾기로
+// 다시 물어 그 오류를 남긴다). 만든 찾기는 Soft 값 바꾸기를 하지 않는다(softAsset null). 오류: 객체
+// 접근 오류, 할당 실패.
+Result<const EntityRemapAssets*> MakePlacementPrefabs(Allocator& allocator,
+                                                      const EntityRemapAssets* assets,
+                                                      const PrefabPlacement& placement,
+                                                      PlacementPrefabs& out) noexcept {
+    using Out = Result<const EntityRemapAssets*>;
+    if (assets == nullptr || assets->find == nullptr || assets->registry == nullptr ||
+        assets->access == nullptr) {
+        return Out::Success(assets);
+    }
+
+    Array<ObjectHandle> roots(allocator);
+    auto addRoot = [&](AssetId prefab) noexcept -> bool {
+        if (prefab.IsNull()) {
+            return true;
+        }
+
+        auto found = assets->find(assets->user, prefab);
+        return !found || roots.TryPushBack(found.Value()).IsOk();
+    };
+    bool added = addRoot(placement.prefab.asset);
+    for (const PrefabAddedNode& node : placement.overrides.added) {
+        if (node.kind == PrefabAddedNodeKind::NestedInstance) {
+            added = added && addRoot(node.prefab.asset);
+        }
+    }
+
+    if (!added) {
+        return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (auto collected = prefab_editor_detail::CollectPrefabCopyAssets(
+            allocator, *assets->registry, *assets->access, roots.View(), out.closure);
+        !collected) {
+        return Out::Failure(collected.Error());
+    }
+
+    out.level = assets;
+    out.assets = *assets;
+    out.assets.find = &FindPlacementPrefab;
+    out.assets.softAsset = nullptr;
+    out.assets.user = &out;
+    return Out::Success(&out.assets);
+}
+
 Result<void> Derive(const EntityRemapAssets* assets, const InstancedStruct<>& element, Guid fresh,
                     Array<EntityRemap>& out) noexcept {
     const PrefabPlacement* placement = element.Get<PrefabPlacement>();
@@ -426,11 +495,18 @@ Result<void> Derive(const EntityRemapAssets* assets, const InstancedStruct<>& el
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
 
+    PlacementPrefabs prefabs(out.GetAllocator());
+    auto walkAssets = MakePlacementPrefabs(out.GetAllocator(), assets, *placement, prefabs);
+    if (!walkAssets) {
+        return Result<void>::Failure(walkAssets.Error());
+    }
+
     // 펼친 노드 주소 Entity 상위 집합(구성 걷기)과 배치 override 주소(원형에서 사라진 노드를
     // 가리키던 값도 대응한다)다. 묶음 복제면 묶음 prefab 층이 기록 대응을 따른다(16.39.2절 G9
     // PA1f3c1 — 평범한 복제는 모든 쌍이 v → v).
     Array<EntityRemap> nodes(out.GetAllocator());
-    if (auto added = AddExpandedEntities(assets, GroupOf(assets), *placement, nodes); !added) {
+    if (auto added = AddExpandedEntities(walkAssets.Value(), GroupOf(assets), *placement, nodes);
+        !added) {
         return added;
     }
 
@@ -548,13 +624,20 @@ Result<void> Apply(Allocator& scratch, const EntityRemapAssets* assets, Instance
     // 묶음 복제면 값(옛 주소로 센 걷기 쌍) → 주소 → baseRevision 차례로 묶음 사본을
     // 따른다(16.39.2절 G9 PA1f3c1). 걷기 로그가 옛 instanceGuid를 쓰도록 새 값을 쓰기 전에 한다.
     if (AssetDuplicateGroup* group = GroupOf(assets); group != nullptr) {
-        if (auto values = RemapGroupPlacementValues(scratch, assets, *group, *placement, table);
+        PlacementPrefabs prefabs(scratch);
+        auto walkAssets = MakePlacementPrefabs(scratch, assets, *placement, prefabs);
+        if (!walkAssets) {
+            return Result<void>::Failure(walkAssets.Error());
+        }
+
+        if (auto values =
+                RemapGroupPlacementValues(scratch, walkAssets.Value(), *group, *placement, table);
             !values) {
             return values;
         }
 
         if (auto moved = prefab_editor_detail::RemapGroupSetAddresses(
-                *assets, *group, placement->prefab.asset, placement->overrides);
+                *walkAssets.Value(), *group, placement->prefab.asset, placement->overrides);
             !moved) {
             return Result<void>::Failure(moved.Error());
         }
@@ -943,6 +1026,71 @@ Result<usize> RemapGroupSetAddresses(const EntityRemapAssets& assets, AssetDupli
     }
 
     return Result<usize>::Success(changed);
+}
+
+Result<ObjectHandle> FindPrefabCopyAsset(void* user, AssetId asset) noexcept {
+    const auto* lookup = static_cast<const PrefabCopyLookup*>(user);
+    const ObjectHandle* found = lookup->objects.Find(asset.value);
+    if (found == nullptr) {
+        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+    }
+
+    return Result<ObjectHandle>::Success(*found);
+}
+
+// start(원본 assetReferences)에서 PrefabAsset의 assetReferences를 따라 닿는 열린 PrefabAsset을
+// 모은다(구성 대상은 Hard 의존이라 assetReferences에 있다). 못 연 의존(null 칸)과 대표가
+// PrefabAsset이 아닌 import는 건너뛴다. 오류: 객체 접근 오류, 할당 실패.
+Result<void> CollectPrefabCopyAssets(Allocator& allocator, ObjectRegistry& registry,
+                                     const ObjectAccessContext& access,
+                                     Span<const ObjectHandle> start,
+                                     PrefabCopyLookup& lookup) noexcept {
+    Array<ObjectHandle> pending(allocator);
+    if (!pending.TryAppend(start)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    while (!pending.IsEmpty()) {
+        auto popped = pending.TryPopBack();
+        if (!popped) {
+            return Result<void>::Failure(popped.Error());
+        }
+
+        const ObjectHandle handle = popped.Value();
+        if (handle.IsNull()) {
+            continue;
+        }
+
+        auto asset = registry.Resolve<PrefabAsset>(access, handle);
+        if (!asset) {
+            if (asset.Error() == ErrorCode::TypeMismatch) {
+                continue;
+            }
+
+            return Result<void>::Failure(asset.Error());
+        }
+
+        auto pointer = asset.Value().Get();
+        if (!pointer) {
+            return Result<void>::Failure(pointer.Error());
+        }
+
+        const PrefabAsset& prefab = *pointer.Value();
+        auto inserted = lookup.objects.Insert(prefab.Id().value, handle);
+        if (!inserted) {
+            return Result<void>::Failure(inserted.Error());
+        }
+
+        if (inserted.Value() == InsertOutcome::AlreadyPresent) {
+            continue;
+        }
+
+        if (!pending.TryAppend(prefab.assetReferences.View())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace prefab_editor_detail
