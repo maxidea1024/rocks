@@ -157,8 +157,9 @@ double VolumetricCloudSampleCountMax(const VolumetricCloudSettings& settings,
         math::Min(static_cast<double>(VolumetricCloudBaseViewRaySampleCount) * scale, maximum));
 }
 
-uint32 VolumetricCloudSampleCount(double rangeCm, const VolumetricCloudSettings& settings,
-                                  double sampleCountMax) noexcept {
+VolumetricCloudSampleCounts VolumetricCloudSampleCount(double rangeCm,
+                                                       const VolumetricCloudSettings& settings,
+                                                       double sampleCountMax) noexcept {
     // UE는 거리 km × 1e5를 1 이상으로 자른 역수를 곱한다.
     const double distanceCm = math::Max(VolumetricCloudMinDistanceToSampleMaxCountCm,
                                         VolumetricCloudKilometersToCentimeters *
@@ -168,8 +169,10 @@ uint32 VolumetricCloudSampleCount(double rangeCm, const VolumetricCloudSettings&
         math::Max(static_cast<float>(settings.sampleMinCount),
                   static_cast<float>(sampleCountMax) *
                       static_cast<float>(CloudSaturate(rangeCm * (1.0 / distanceCm))));
-    const uint32 count = static_cast<uint32>(evaluated);
-    return math::Min(count, settings.sampleClampCount);
+    VolumetricCloudSampleCounts counts;
+    counts.evaluated = static_cast<uint32>(evaluated);
+    counts.traced = math::Min(counts.evaluated, settings.sampleClampCount);
+    return counts;
 }
 
 double VolumetricCloudPhase(double cosTheta, double g, double g2, double blend) noexcept {
@@ -221,8 +224,11 @@ EvaluateVolumetricCloudSlab(const VolumetricCloudSlabInput& input) noexcept {
         input.multiScatteringExtinction, input.multiScatteringPhase, input.octaveCount, phase);
     const double stepCm = (input.tMaxCm - input.tMinCm) / static_cast<double>(input.sampleCount);
     const double stepMeters = stepCm * VolumetricCloudCentimetersToMeters;
+    const uint32 traced = input.tracedSampleCount == 0
+                              ? input.sampleCount
+                              : math::Min(input.tracedSampleCount, input.sampleCount);
     double t = input.tMinCm + 0.5 * stepCm;
-    for (uint32 sample = 0; sample < input.sampleCount; ++sample, t += stepCm) {
+    for (uint32 sample = 0; sample < traced; ++sample, t += stepCm) {
         const Vec3d position = input.originCm + input.direction * t;
         if (position.z < input.bottomCm || position.z > input.topCm) {
             continue;
@@ -246,9 +252,9 @@ EvaluateVolumetricCloudSlab(const VolumetricCloudSlabInput& input) noexcept {
                           platform::PlatformMath::Exp(-extinction.z * lightMeters));
             }
 
-            const Vec3d emissive = index == 0 ? input.emissive : Vec3d();
             const Vec3d scattered =
-                lightTransmittance * input.lightIlluminance * octave.phase * scattering + emissive;
+                lightTransmittance * input.lightIlluminance * octave.phase * scattering +
+                input.emissive;
             const Vec3d safe(math::Max(VolumetricCloudSafeExtinction, extinction.x),
                              math::Max(VolumetricCloudSafeExtinction, extinction.y),
                              math::Max(VolumetricCloudSafeExtinction, extinction.z));

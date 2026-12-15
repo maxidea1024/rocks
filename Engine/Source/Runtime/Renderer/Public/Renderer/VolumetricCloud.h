@@ -14,7 +14,7 @@
 //   const VolumetricCloudTraceRange range = ComputeVolumetricCloudTraceRange(
 //       layer, cameraKm, direction, true, depthCm);
 //   if (range.trace) {
-//       const uint32 samples = VolumetricCloudSampleCount(
+//       const VolumetricCloudSampleCounts samples = VolumetricCloudSampleCount(
 //           range.tMaxCm - range.tMinCm, settings,
 //           VolumetricCloudSampleCountMax(settings, lights.VolumetricCloud(), false));
 //   }
@@ -97,11 +97,17 @@ ROCKS_RENDERER_API double VolumetricCloudSampleCountMax(const VolumetricCloudSet
                                                         const RenderVolumetricCloudDesc& cloud,
                                                         bool reflection) noexcept;
 
-// 구간 rangeCm의 표본 수다: max(최소, 최대 × saturate(구간 ÷ max(1, 거리 km × 1e5)))를 내리고
-// clamp 수로 자른다(UE VolumetricCloud.usf:709–716).
-ROCKS_RENDERER_API uint32 VolumetricCloudSampleCount(double rangeCm,
-                                                     const VolumetricCloudSettings& settings,
-                                                     double sampleCountMax) noexcept;
+// 구간 하나의 표본 수다: evaluated는 step(= 구간 ÷ evaluated)을 정하고, traced는 루프가 멈추는
+// 수(clamp 뒤 — 걸리면 구간 앞부분만 추적한다)다(UE VolumetricCloud.usf:709–716).
+struct VolumetricCloudSampleCounts {
+    uint32 evaluated = 0;
+    uint32 traced = 0;
+};
+
+// 구간 rangeCm의 표본 수다: evaluated = max(최소, 최대 × saturate(구간 ÷ max(1, 거리 km × 1e5)))를
+// 내린 값, traced = min(evaluated, clamp 수)다.
+ROCKS_RENDERER_API VolumetricCloudSampleCounts VolumetricCloudSampleCount(
+    double rangeCm, const VolumetricCloudSettings& settings, double sampleCountMax) noexcept;
 
 // 이중 Henyey–Greenstein 위상이다(UE SamplePhaseFunction): g·g2를 [−0.999, 0.999]로, blend를
 // [0, 1]로 자르고 HG(g, −cosθ)와 HG(g2, −cosθ)를 blend로 섞는다. cosTheta는 광원 쪽 방향과 광선
@@ -148,12 +154,14 @@ struct VolumetricCloudSlabInput {
     double multiScatteringExtinction = 1.0;
     double multiScatteringPhase = 1.0;
     uint32 octaveCount = 0;
-    // 광선(world cm·단위 방향)과 추적 구간(cm)·표본 수, 투과율 멈춤 문턱이다.
+    // 광선(world cm·단위 방향)과 추적 구간(cm)·표본 수(step을 정하는 수 — 평가 수), 루프가 멈추는
+    // 수(추적 수 — 0이면 표본 수), 투과율 멈춤 문턱이다.
     Vec3d originCm;
     Vec3d direction;
     double tMinCm = 0.0;
     double tMaxCm = 0.0;
     uint32 sampleCount = 1;
+    uint32 tracedSampleCount = 0;
     double stopTracingTransmittanceThreshold = 0.0;
     // 광원 쪽 단위 벡터와 조도다.
     Vec3d toLight;
@@ -167,8 +175,9 @@ struct VolumetricCloudSlabResult {
 };
 
 // 층 하나를 지나는 광선의 휘도·투과율이다(UE 추적 루프 — 표본 t = TMin + (i + 0.5)·StepT, 에너지
-// 보존 적분 (S − S·T)/max(σt, 1e-6)). 광원 쪽 투과율은 표본에서 층 꼭대기까지의 해석
-// 해(exp(−σt,i·거리))이고, 광원이 수평 아래면 0이다. 층 밖 표본은 건너뛴다(UE 보수 밀도 0 —
+// 보존 적분 (S − S·T)/max(σt, 1e-6), 발광은 모든 항에 더한다). 주의: UE 주 view는 blue noise
+// jitter이고 0.5는 반사 추적 값이다(Renderer 44.5a절). 광원 쪽 투과율은 표본에서 층 꼭대기까지의
+// 해석 해(exp(−σt,i·거리))이고, 광원이 수평 아래면 0이다. 층 밖 표본은 건너뛴다(UE 보수 밀도 0 —
 // 건너뛰기 1).
 ROCKS_RENDERER_API VolumetricCloudSlabResult
 EvaluateVolumetricCloudSlab(const VolumetricCloudSlabInput& input) noexcept;
