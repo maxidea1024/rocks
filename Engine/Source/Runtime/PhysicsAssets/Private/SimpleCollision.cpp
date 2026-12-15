@@ -21,9 +21,10 @@ bool FiniteRotator(const Rotator<double>& value) noexcept {
     return AllFinite(value.pitch, value.yaw, value.roll);
 }
 
-Result<void> Fail(CollisionDiagnostic* failure, AssetDiagnosticCode code, ErrorCode error,
-                  CollisionIssue issue, SimpleCollisionShapeKind shape, uint32 index,
-                  uint32 related = CollisionNoIndex) noexcept {
+Result<void> FailSimpleCollision(CollisionDiagnostic* failure, AssetDiagnosticCode code,
+                                 ErrorCode error, CollisionIssue issue,
+                                 SimpleCollisionShapeKind shape, uint32 index,
+                                 uint32 related = CollisionNoIndex) noexcept {
     if (failure != nullptr) {
         CollisionDiagnostic diagnostic;
         diagnostic.code = code;
@@ -41,8 +42,8 @@ Result<void> Fail(CollisionDiagnostic* failure, AssetDiagnosticCode code, ErrorC
 Result<void> Invalid(CollisionDiagnostic* failure, CollisionIssue issue,
                      SimpleCollisionShapeKind shape, uint32 index,
                      uint32 related = CollisionNoIndex) noexcept {
-    return Fail(failure, AssetDiagnosticCode::InvalidCollisionData, ErrorCode::InvalidArgument,
-                issue, shape, index, related);
+    return FailSimpleCollision(failure, AssetDiagnosticCode::InvalidCollisionData,
+                               ErrorCode::InvalidArgument, issue, shape, index, related);
 }
 
 // 형상 하나의 검사 결과다(첫 위반 규칙과 관련 성분).
@@ -271,9 +272,9 @@ CollisionDiagnostic MakeUnsupportedCollisionWarning(UnsupportedCollisionFeature 
 Result<void> ValidateSimpleCollision(const SimpleCollision& collision,
                                      CollisionDiagnostic* failure) noexcept {
     if (collision.ElementCount() > CollisionMaxElements) {
-        return Fail(failure, AssetDiagnosticCode::InvalidCollisionData, ErrorCode::CapacityExceeded,
-                    CollisionIssue::TooManyElements, SimpleCollisionShapeKind::None,
-                    CollisionNoIndex);
+        return FailSimpleCollision(failure, AssetDiagnosticCode::InvalidCollisionData,
+                                   ErrorCode::CapacityExceeded, CollisionIssue::TooManyElements,
+                                   SimpleCollisionShapeKind::None, CollisionNoIndex);
     }
 
     if (auto checked = CheckShapes(collision.spheres, SimpleCollisionShapeKind::Sphere, failure);
@@ -315,9 +316,9 @@ Result<void> ValidateConvexGeometry(const ConvexGeometry& geometry,
     }
 
     if (vertices > CollisionConvexMaxVertices) {
-        return Fail(failure, AssetDiagnosticCode::InvalidCollisionData, ErrorCode::CapacityExceeded,
-                    CollisionIssue::TooManyVertices, SimpleCollisionShapeKind::Convex,
-                    CollisionNoIndex);
+        return FailSimpleCollision(failure, AssetDiagnosticCode::InvalidCollisionData,
+                                   ErrorCode::CapacityExceeded, CollisionIssue::TooManyVertices,
+                                   SimpleCollisionShapeKind::Convex, CollisionNoIndex);
     }
 
     for (uint32 at = 0; at < vertices; ++at) {
@@ -408,16 +409,16 @@ Result<Span<const uint8>> ReadConvexBulk(Read&& read, const BulkDataRef& ref, us
                                          uint32 component, CollisionDiagnostic* failure) noexcept {
     auto bytes = read(ref);
     if (!bytes) {
-        (void)Fail(failure, AssetDiagnosticCode::CorruptPackage, bytes.Error(),
-                   CollisionIssue::BulkUnreadable, SimpleCollisionShapeKind::Convex,
-                   CollisionNoIndex, component);
+        (void)FailSimpleCollision(failure, AssetDiagnosticCode::CorruptPackage, bytes.Error(),
+                                  CollisionIssue::BulkUnreadable, SimpleCollisionShapeKind::Convex,
+                                  CollisionNoIndex, component);
         return bytes;
     }
 
     if (bytes.Value().Size() % element != 0) {
-        (void)Fail(failure, AssetDiagnosticCode::CorruptPackage, ErrorCode::CorruptData,
-                   CollisionIssue::BulkLength, SimpleCollisionShapeKind::Convex, CollisionNoIndex,
-                   component);
+        (void)FailSimpleCollision(failure, AssetDiagnosticCode::CorruptPackage,
+                                  ErrorCode::CorruptData, CollisionIssue::BulkLength,
+                                  SimpleCollisionShapeKind::Convex, CollisionNoIndex, component);
         return Result<Span<const uint8>>::Failure(ErrorCode::CorruptData);
     }
 
@@ -470,11 +471,12 @@ Result<void> DecodeConvexGeometry(const CollisionConvex& convex, Read&& read, Co
     CollisionDiagnostic validation;
     if (auto valid = ValidateConvexGeometry(loaded, &validation); !valid) {
         // 형식 위반은 손상, 한도 초과는 그대로다(AssetSystem 19장).
-        return Fail(failure, AssetDiagnosticCode::CorruptPackage,
-                    valid.Error() == ErrorCode::CapacityExceeded ? ErrorCode::CapacityExceeded
-                                                                 : ErrorCode::CorruptData,
-                    validation.issue, SimpleCollisionShapeKind::Convex, CollisionNoIndex,
-                    validation.related);
+        return FailSimpleCollision(failure, AssetDiagnosticCode::CorruptPackage,
+                                   valid.Error() == ErrorCode::CapacityExceeded
+                                       ? ErrorCode::CapacityExceeded
+                                       : ErrorCode::CorruptData,
+                                   validation.issue, SimpleCollisionShapeKind::Convex,
+                                   CollisionNoIndex, validation.related);
     }
 
     out = Move(loaded);
