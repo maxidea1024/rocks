@@ -11,6 +11,7 @@
 #include <ScriptWorld/ScriptWorldModule.h>
 #include <ScriptWorld/ScriptWorldSubsystem.h>
 #include <ScriptWorld/Tests/ScriptWorldTestSupport.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -18,6 +19,8 @@
 #include <World/Movement/ProjectileMovementComponent.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+
+#include <initializer_list>
 
 // 소유 component(`let` 선언 subobject)가 있는 Actor의 reload 시험이다(Docs/Design/ScriptRuntime/
 // 28-EI6-Plan.ko.md 32.47절 EI6c5a): 구성이 같으면 제자리 R2, 구성이 바뀌면 Actor graph를 새로
@@ -234,27 +237,52 @@ enum class Revision : uint32 {
 
 const WorldSubsystemType ScriptOnly[] = {ScriptWorldSubsystem::Type()};
 
-// 타입·컴파일(첫 revision과 바꾼 revision 넷)·session·World 하나다.
+// 할당 실패 전수의 시도 상한이다(상한 안에서 실패 없이 끝나는 시도에 이른다).
+constexpr uint64 MaxRegenerationAllocations = 6000;
+
+// 타입·컴파일(첫 revision과 바꾼 revision 다섯)·session·World 하나다. session은 Restart로 다른
+// allocator(할당 실패 전수의 failing)에 다시 만들 수 있다 — 컴파일은 한 번이다.
 struct Fixture {
     Fixture() noexcept
         : types(allocator), modules(types, allocator), schema(allocator), first(allocator),
           field(allocator), grow(allocator), shrink(allocator), rebase(allocator),
-          growMore(allocator), session(allocator), reason(allocator) {
-        prepared = Prepare();
+          growMore(allocator), reason(allocator) {
+        prepared = Prepare() && Restart(allocator);
     }
 
     ~Fixture() {
+        Stop();
+        CHECK(modules.Unregister().IsOk());
+    }
+
+    // World와 session을 닫는다(Shutdown → EndWorld → World 소멸 → session Close).
+    void Stop() noexcept {
         if (world) {
             CHECK(world->Shutdown().IsOk());
-            if (session.BoundWorld() == world.Get()) {
-                CHECK(session.EndWorld(*world).IsOk());
+            if (session && session->BoundWorld() == world.Get()) {
+                CHECK(session->EndWorld(*world).IsOk());
             }
 
             world.Reset();
         }
 
-        CHECK(session.Close().IsOk());
-        CHECK(modules.Unregister().IsOk());
+        if (session) {
+            CHECK(session->Close().IsOk());
+            session.Reset();
+        }
+    }
+
+    // 앞 World·session을 닫고 sessionAllocator로 새 session을 만들어 첫 revision 모듈을 넣는다
+    // (Open은 따로 부른다).
+    bool Restart(Allocator& sessionAllocator) noexcept {
+        Stop();
+        auto made = UniquePtr<ScriptSession>::TryMake(allocator, sessionAllocator);
+        if (!made) {
+            return FailWith("session", ErrorCodeName(made.Error()));
+        }
+
+        session = Move(made.Value());
+        return session->AddModule(*v1, reason) || FailWith("module", reason.View());
     }
 
     bool Prepare() noexcept {
@@ -288,7 +316,7 @@ struct Fixture {
             }
         }
 
-        return session.AddModule(*v1, reason) || FailWith("module", reason.View());
+        return true;
     }
 
     bool Open() noexcept {
@@ -297,7 +325,7 @@ struct Fixture {
         desc.context = {0x52454743ull, 1};
         desc.timeStep = {Frame, 0.25, 8};
         desc.subsystems = ScriptOnly;
-        desc.outerSubsystems = {&FindSession, &session};
+        desc.outerSubsystems = {&FindSession, session.Get()};
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (!created) {
             return FailWith("world", "create");
@@ -314,7 +342,7 @@ struct Fixture {
     bool Request(Revision revision) noexcept {
         const sparks::BytecodeModule* const program[] = {revisions[static_cast<uint32>(revision)]};
         return static_cast<bool>(
-                   session.RequestReload(program, sparks::VmReloadExecutions::Cancel)) ||
+                   session->RequestReload(program, sparks::VmReloadExecutions::Cancel)) ||
                FailWith("reload", "request");
     }
 
@@ -374,6 +402,8 @@ struct Fixture {
     }
 
     SystemAllocator allocator;
+    // 할당 실패 전수가 session에 준다(꺼 두면 allocator 그대로 — session보다 오래 산다).
+    test::NFailAllocator failing{allocator};
     TypeRegistry types;
     ModuleRegistration modules;
     StringBuilder<1024> schema;
@@ -385,7 +415,7 @@ struct Fixture {
     Compiled growMore;
     const sparks::BytecodeModule* v1 = nullptr;
     const sparks::BytecodeModule* revisions[static_cast<uint32>(Revision::Count)] = {};
-    ScriptSession session;
+    UniquePtr<ScriptSession> session;
     UniquePtr<World> world;
     StringBuilder<256> reason;
     bool prepared = false;
@@ -433,7 +463,7 @@ TEST(ScriptWorld_ReloadKeepsOwnedComponentsInPlace) {
 
     REQUIRE(fixture.Request(Revision::Field));
     REQUIRE(fixture.Tick());
-    const ScriptSessionReload& result = fixture.session.LastReload();
+    const ScriptSessionReload& result = fixture.session->LastReload();
     REQUIRE(result.error == ErrorCode::None || FailWith("reload", result.reason));
     CHECK(result.report.regenerated == 0);
     CHECK(result.report.regeneratedParts == 0);
@@ -463,7 +493,7 @@ TEST(ScriptWorld_RegenerationAddsOwnedComponent) {
 
     REQUIRE(fixture.Request(Revision::Grow));
     REQUIRE(fixture.Tick());
-    const ScriptSessionReload& result = fixture.session.LastReload();
+    const ScriptSessionReload& result = fixture.session->LastReload();
     REQUIRE(result.error == ErrorCode::None || FailWith("reload", result.reason));
     CHECK(result.report.regenerated == 1);
     CHECK(result.report.regenerationLost == 0);
@@ -508,7 +538,7 @@ TEST(ScriptWorld_RegenerationMovesEnginePartReferences) {
 
     REQUIRE(fixture.Request(Revision::Grow));
     REQUIRE(fixture.Tick());
-    REQUIRE(fixture.session.LastReload().error == ErrorCode::None);
+    REQUIRE(fixture.session->LastReload().error == ErrorCode::None);
     const ObjectHandle grown = fixture.world->FindActorByEntityId(scene.entity);
     REQUIRE(!grown.IsNull());
     const ObjectHandle lamp = fixture.Declared(grown, LampId);
@@ -526,7 +556,7 @@ TEST(ScriptWorld_RegenerationMovesEnginePartReferences) {
 
     REQUIRE(fixture.Request(Revision::GrowMore));
     REQUIRE(fixture.Tick());
-    const ScriptSessionReload& result = fixture.session.LastReload();
+    const ScriptSessionReload& result = fixture.session->LastReload();
     REQUIRE(result.error == ErrorCode::None || FailWith("reload", result.reason));
     CHECK(result.report.regenerated == 1);
     CHECK(result.report.regenerationLost == 0);
@@ -544,11 +574,12 @@ TEST(ScriptWorld_RegenerationMovesEnginePartReferences) {
         projectile.Value(),
         [](ProjectileMovementComponent& movement) noexcept { return movement.UpdatedComponent(); });
     CHECK(updated && updated.Value() == freshLamp);
+    // 새 Lamp의 볼륨 구독은 정확히 하나다(갱신 대상 재설정이 옛 구독을 풀고 하나만 더한다).
     auto subscribed =
         fixture.world->With<SceneComponent>(freshLamp, [](SceneComponent& scene) noexcept {
-            return scene.physicsVolumeChanged.IsBound();
+            return scene.physicsVolumeChanged.BoundCount();
         });
-    CHECK(subscribed && subscribed.Value());
+    CHECK(subscribed && subscribed.Value() == 1);
     CHECK(fixture.Int(fixture.Declared(rig, GearId), ValueId) == 42);
     CHECK(fixture.Int(fixture.Declared(rig, BoltId), ValueId) == 1);
     CHECK(!logs.Contains("were lost"));
@@ -559,6 +590,89 @@ TEST(ScriptWorld_RegenerationMovesEnginePartReferences) {
         projectile.Value(),
         [](ProjectileMovementComponent& movement) noexcept { return movement.UpdatedComponent(); });
     CHECK(kept && kept.Value() == freshLamp);
+    auto keptSubscription =
+        fixture.world->With<SceneComponent>(freshLamp, [](SceneComponent& scene) noexcept {
+            return scene.physicsVolumeChanged.BoundCount();
+        });
+    CHECK(keptSubscription && keptSubscription.Value() == 1);
+}
+
+// 할당 실패 전수(28장 32.74절 c5e6-D1): 소유 component를 더하는(Grow)·지우는(Shrink) R3 reload의
+// n번째 session 할당(runtime·VM·재생성 처리기)이 실패해도 결과는 성공이거나 OutOfMemory 거부다.
+// 거부면 옛 Rig·값이 그대로이고 같은 reload를 다시 하면 재생성한다. 성공이면 재생성했거나 잃은
+// 객체를 수로 알린다. 어느 쪽이든 재생성 표지가 남지 않고 다음 Tick이 정상이다. 상한 안에서 실패가
+// 닿지 않는 시도(실패 없는 reload)에 이른다.
+TEST(ScriptWorld_RegenerationAllocationFailures) {
+    for (const Revision revision : {Revision::Grow, Revision::Shrink}) {
+        Fixture fixture;
+        REQUIRE(fixture.prepared);
+        bool reached = false;
+        uint64 refused = 0;
+        uint64 partValuesLost = 0;
+        for (uint64 attempt = 1; !reached && attempt < MaxRegenerationAllocations; ++attempt) {
+            Logs logs;
+            REQUIRE(fixture.Restart(fixture.failing));
+            REQUIRE(fixture.Open());
+            Scene scene;
+            REQUIRE(Populate(fixture, scene));
+            REQUIRE(fixture.Request(revision));
+            fixture.failing.FailOnAttempt(attempt);
+            (void)fixture.world->Tick(Frame);
+            reached = fixture.failing.Attempts() < attempt;
+            fixture.failing.DisableFailure();
+
+            const ScriptSessionReload& result = fixture.session->LastReload();
+            REQUIRE((result.error == ErrorCode::None || result.error == ErrorCode::OutOfMemory) ||
+                    FailWith("reload", result.reason));
+            CHECK(fixture.session->Runtime()->RegenerationMarkers() == 0);
+            REQUIRE(fixture.Tick());
+            if (result.error == ErrorCode::OutOfMemory) {
+                ++refused;
+                // 옛 Rig 그대로거나(종료 앞 거부) 옛 revision으로 다시 만든 Rig이다(종료 뒤 거부 —
+                // 32.42절 c4b-D6). 어느 쪽이든 값이 그대로다.
+                const ObjectHandle kept = fixture.world->FindActorByEntityId(scene.entity);
+                REQUIRE(!kept.IsNull());
+                CHECK(fixture.Int(kept, HitsId) == 4);
+                CHECK(fixture.Int(fixture.Declared(kept, GearId), ValueId) == 42);
+                REQUIRE(fixture.Request(revision));
+                REQUIRE(fixture.Tick());
+                const ScriptSessionReload& again = fixture.session->LastReload();
+                REQUIRE(again.error == ErrorCode::None || FailWith("again", again.reason));
+                CHECK(again.report.regenerated == 1);
+                CHECK(again.report.regenerationLost == 0);
+                CHECK(fixture.session->Runtime()->RegenerationMarkers() == 0);
+                continue;
+            }
+
+            CHECK(result.report.regenerated + result.report.regenerationLost == 1);
+            const ObjectHandle rig = fixture.world->FindActorByEntityId(scene.entity);
+            if (result.report.regenerationLost != 0) {
+                CHECK(logs.Contains("was lost while it was regenerated"));
+                continue;
+            }
+
+            REQUIRE(!rig.IsNull());
+            CHECK(rig != scene.rig);
+            CHECK(fixture.Int(rig, HitsId) == 4);
+            if (revision == Revision::Grow) {
+                const ObjectHandle gear = fixture.Declared(rig, GearId);
+                REQUIRE(!gear.IsNull());
+                // 옮기지 못한 Gear 값은 잃은 값으로 센다(32.74절 c5e6-D2 — 조용히 기본값이 되지
+                // 않는다).
+                if (fixture.Int(gear, ValueId) != 42) {
+                    ++partValuesLost;
+                    CHECK(fixture.Int(gear, ValueId) == 1);
+                    CHECK(result.report.regenerationValues.lost >= 1);
+                    CHECK(logs.Contains("of a regenerated Sparks object of class"));
+                }
+            }
+        }
+
+        CHECK(reached);
+        CHECK(refused > 0);
+        // Grow에는 부분 값만 잃는 시도가 있다(그 경로를 밟았다).
+        CHECK(revision != Revision::Grow || partValuesLost > 0);
+    }
 }
 
 // 소유 component를 지우면 Rig을 새로 만들고 옛 Gear는 짝이 없어 버린다.
@@ -572,7 +686,7 @@ TEST(ScriptWorld_RegenerationDropsRemovedComponent) {
 
     REQUIRE(fixture.Request(Revision::Shrink));
     REQUIRE(fixture.Tick());
-    const ScriptSessionReload& result = fixture.session.LastReload();
+    const ScriptSessionReload& result = fixture.session->LastReload();
     REQUIRE(result.error == ErrorCode::None || FailWith("reload", result.reason));
     CHECK(result.report.regenerated == 1);
     CHECK(result.report.regenerationLost == 0);
@@ -599,7 +713,7 @@ TEST(ScriptWorld_RegenerationRebasesComponentClass) {
 
     REQUIRE(fixture.Request(Revision::Rebase));
     REQUIRE(fixture.Tick());
-    const ScriptSessionReload& result = fixture.session.LastReload();
+    const ScriptSessionReload& result = fixture.session->LastReload();
     REQUIRE(result.error == ErrorCode::None || FailWith("reload", result.reason));
     CHECK(result.report.regenerated == 1);
     CHECK(result.report.regenerationLost == 0);
@@ -639,7 +753,7 @@ TEST(ScriptWorld_RegenerationCarriesEngineFields) {
 
     REQUIRE(fixture.Request(Revision::Grow));
     REQUIRE(fixture.Tick());
-    const ScriptSessionReload& result = fixture.session.LastReload();
+    const ScriptSessionReload& result = fixture.session->LastReload();
     REQUIRE(result.error == ErrorCode::None || FailWith("reload", result.reason));
     CHECK(result.report.regenerated == 1);
     CHECK(result.report.regenerationFields == ActorEngineFields + ComponentEngineFields);
@@ -676,7 +790,7 @@ TEST(ScriptWorld_RegenerationDropsEngineFieldsOfRemovedComponent) {
 
     REQUIRE(fixture.Request(Revision::Shrink));
     REQUIRE(fixture.Tick());
-    const ScriptSessionReload& result = fixture.session.LastReload();
+    const ScriptSessionReload& result = fixture.session->LastReload();
     REQUIRE(result.error == ErrorCode::None || FailWith("reload", result.reason));
     CHECK(result.report.regenerated == 1);
     CHECK(result.report.regenerationDroppedParts == 1);
