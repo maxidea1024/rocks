@@ -304,6 +304,14 @@ TEST(Light_ComponentDefaultsMatchUe) {
             CHECK(light.IsAtmosphereSunLight() && light.AtmosphereSunLightIndex() == 0);
             CHECK(light.AtmosphereSunDiskColorScale() == LinearColor::White());
             CHECK(light.IntensityUnits() == LightUnits::Unitless);
+            // 광선 축(Renderer 40.5g절 LS1 — UE DirectionalLightComponent.cpp:1033–1034,
+            // LightComponent.cpp:492–495).
+            CHECK(!light.IsLightShaftOcclusionEnabled() && !light.IsLightShaftBloomEnabled());
+            CHECK(light.OcclusionMaskDarkness() == 0.05f &&
+                  light.OcclusionDepthRange() == 100000.0f);
+            CHECK(light.LightShaftOverrideDirection() == Vec3d());
+            CHECK(light.BloomScale() == 0.2f && light.BloomThreshold() == 0.0f);
+            CHECK(light.BloomMaxBrightness() == 100.0f && light.BloomTint() == Color::White());
         });
     CHECK(directionalChecked);
     auto skyChecked = world.With<SkyLightComponent>(sky, [](SkyLightComponent& light) noexcept {
@@ -444,6 +452,20 @@ TEST(Light_SettersValidateValues) {
                   ErrorCode::InvalidArgument);
             CHECK(light.AtmosphereSunDiskColorScale() == LinearColor::White());
             CHECK(light.FarShadowCascadeCount() == 0 && light.CascadeTransitionFraction() == 0.1f);
+            // 광선 축 값 검증(Renderer 40.5g절 LS1): 어둡기 [0, 1], 깊이 범위 > 0, bloom 값 ≥ 0,
+            // 덮어쓰기 방향은 유한이다.
+            CHECK(ErrorOf(light.SetOcclusionMaskDarkness(1.5f)) == ErrorCode::InvalidArgument);
+            CHECK(ErrorOf(light.SetOcclusionDepthRange(0.0f)) == ErrorCode::InvalidArgument);
+            CHECK(ErrorOf(light.SetBloomScale(-1.0f)) == ErrorCode::InvalidArgument);
+            CHECK(ErrorOf(light.SetBloomThreshold(nan)) == ErrorCode::InvalidArgument);
+            CHECK(ErrorOf(light.SetBloomMaxBrightness(-0.5f)) == ErrorCode::InvalidArgument);
+            CHECK(ErrorOf(light.SetLightShaftOverrideDirection(Vec3d(nan, 0.0, 0.0))) ==
+                  ErrorCode::InvalidArgument);
+            CHECK(light.SetOcclusionMaskDarkness(0.3f) && light.SetOcclusionDepthRange(5000.0f));
+            CHECK(light.SetEnableLightShaftOcclusion(true) && light.SetEnableLightShaftBloom(true));
+            CHECK(light.SetBloomTint(Color(128, 64, 255)));
+            CHECK(light.OcclusionMaskDarkness() == 0.3f && light.OcclusionDepthRange() == 5000.0f);
+            CHECK(light.IsLightShaftOcclusionEnabled() && light.BloomTint() == Color(128, 64, 255));
             CHECK(light.CascadeDistributionExponent() == 3.0f && light.ShadowAmount() == 1.0f);
             // 방향광 그림자 편향은 [0, 10]이다(UE DirectionalLightComponent.cpp:1107).
             CHECK(ErrorOf(light.SetShadowBias(10.5f)) == ErrorCode::InvalidArgument);
@@ -976,20 +998,20 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
 
     // 필드 수는 상속분을 포함한다(SceneComponent 15 — 물리 볼륨 35.14절·transformUpdated 사건
     // CM16a2a 포함, Actor 9 — 영속 Entity ID·태그 ER 31.4절·hit·overlap 이벤트 PH4e 포함). 광원
-    // 클래스가 더하는 수는 LightComponentBase 11·LightComponent 19(IES 셋 — Renderer 32.14.6절,
-    // contact shadow 세기 둘 — RS10e1)·LocalLight 3·Point 5·Spot 2·Rect 7(source texture 셋
-    // — 32.14.5절)·Directional 16·Sky 8, 광원 Actor 1(선언 root — Prefab 10.7절)이다. 에디터 데이터
-    // 빌드는 Actor에 편집 전용 label 필드가 하나 더 있다(Docs/Design/LevelPackage/
-    // 06-World.ko.md 6.1절 LP-W2).
+    // 클래스가 더하는 수는 LightComponentBase 11·LightComponent 24(IES 셋 — Renderer 32.14.6절,
+    // contact shadow 세기 둘 — RS10e1, 광선 축 bloom 다섯 — 40.5g절 LS1)·LocalLight 3·Point 5·Spot
+    // 2·Rect 7(source texture 셋 — 32.14.5절)·Directional 20(광선 축 가림 넷 — LS1)·Sky 8, 광원
+    // Actor 1(선언 root — Prefab 10.7절)이다. 에디터 데이터 빌드는 Actor에 편집 전용 label 필드가
+    // 하나 더 있다(Docs/Design/LevelPackage/ 06-World.ko.md 6.1절 LP-W2).
     constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
         {ObjectTypeIdOf<LightComponentBase>(), ObjectTypeIdOf<SceneComponent>(), 26, true},
-        {ObjectTypeIdOf<LightComponent>(), ObjectTypeIdOf<LightComponentBase>(), 49, true},
-        {ObjectTypeIdOf<LocalLightComponent>(), ObjectTypeIdOf<LightComponent>(), 52, true},
-        {ObjectTypeIdOf<PointLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(), 57, false},
-        {ObjectTypeIdOf<SpotLightComponent>(), ObjectTypeIdOf<PointLightComponent>(), 59, false},
-        {ObjectTypeIdOf<RectLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(), 60, false},
-        {ObjectTypeIdOf<DirectionalLightComponent>(), ObjectTypeIdOf<LightComponent>(), 65, false},
+        {ObjectTypeIdOf<LightComponent>(), ObjectTypeIdOf<LightComponentBase>(), 54, true},
+        {ObjectTypeIdOf<LocalLightComponent>(), ObjectTypeIdOf<LightComponent>(), 57, true},
+        {ObjectTypeIdOf<PointLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(), 62, false},
+        {ObjectTypeIdOf<SpotLightComponent>(), ObjectTypeIdOf<PointLightComponent>(), 64, false},
+        {ObjectTypeIdOf<RectLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(), 65, false},
+        {ObjectTypeIdOf<DirectionalLightComponent>(), ObjectTypeIdOf<LightComponent>(), 74, false},
         {ObjectTypeIdOf<SkyLightComponent>(), ObjectTypeIdOf<LightComponentBase>(), 35, false},
         {ObjectTypeIdOf<Light>(), ObjectTypeIdOf<Actor>(), 9 + ActorEditorFields, true},
         {ObjectTypeIdOf<PointLight>(), ObjectTypeIdOf<Light>(), 10 + ActorEditorFields, false},

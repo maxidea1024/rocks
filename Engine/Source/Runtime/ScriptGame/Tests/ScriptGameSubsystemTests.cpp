@@ -1,0 +1,440 @@
+#include <Config/Tests/ConfigTestSupport.h>
+#include <ContentHashing/ContentHasher.h>
+#include <Core/Error.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
+#include <Engine/Engine.h>
+#include <Gameplay/GameInstance.generated.h>
+#include <Gameplay/GameInstanceClient.h>
+#include <Object/ModuleRegistration.h>
+#include <Object/PropertyPath.h>
+#include <Platform/File.h>
+#include <Platform/Process.h>
+#include <ScriptGame/ScriptGameSubsystem.h>
+#include <ScriptRuntime/ScriptRuntime.h>
+#include <ScriptRuntime/Tests/ScriptRuntimeTestSupport.h>
+#include <ScriptWorld/ScriptWorldModule.h>
+#include <ScriptWorld/ScriptWorldSubsystem.h>
+#include <ScriptWorld/Tests/ScriptWorldTestSupport.h>
+#include <SparksVm/BytecodeFile.h>
+#include <TestSupport/Test.h>
+#include <World/World.h>
+#include <stdio.h>
+
+// ScriptGameSubsystem 시험이다(Docs/Design/ScriptRuntime/34-EI6e.ko.md 32.92절 e-D1·e-D5–e-D9,
+// EI6e3b): 실제 Engine과 GameInstance(World Subsystem은 ScriptWorldSubsystem)로 돈다. 프로그램은
+// 시험 폴더(`rocks-script-game-<tag>-<pid>`)에 실제 컴파일러 모듈과 목록을 써서
+// `script.program_file` 로 가리킨다. 기본 경로의 빈 프로그램, 설정한 목록 없음·깨진 목록의 초기화
+// 실패, travel을 넘는 session, ReloadProgram 적용과 세대 놓기, 섞인 읽기 거부를 본다.
+namespace rocks::test {
+ModuleLoader& ProcessModules() noexcept;
+} // namespace rocks::test
+
+using namespace rocks;
+using namespace rocks::test::script_runtime;
+using namespace rocks::test::script_world;
+namespace script_game_subsystem_tests_file {
+
+namespace {
+
+constexpr double Frame = 1.0 / 60.0;
+
+constexpr StringView SchemaText =
+    R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
+{ "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true }
+] })";
+
+// Tick마다 Trace에 Step을 더한다(revision 둘 — reload가 본문을 바꾼다).
+constexpr StringView FirstProgram = R"(class Walker : Actor {
+    var Trace: int = 0;
+
+    on Tick() {
+        Trace = Trace + 1;
+    }
+}
+)";
+
+constexpr StringView SecondProgram = R"(class Walker : Actor {
+    var Trace: int = 0;
+
+    on Tick() {
+        Trace = Trace + 10;
+    }
+}
+)";
+
+constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Walker", "id": "00000000000000000000000000000b01", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Walker.Trace", "id": "00000000000000000000000000000b11", "aliases": [], "retired": false }
+] })json";
+
+constexpr TypeId WalkerType{0, 0xb01};
+constexpr Guid WalkerTraceId{0, 0xb11};
+
+constexpr StringView ListName = "Program.sparkprogram.json";
+constexpr StringView ModuleFile = "Modules/Main.sparkc";
+
+const WorldSubsystemType ScriptWorldOnly[] = {ScriptWorldSubsystem::Type()};
+const EngineSubsystemType ScriptGameOnly[] = {ScriptGameSubsystem::Type()};
+
+// 맵 populate가 만든 Walker다(맵마다 다시 쓴다).
+ObjectHandle spawnedWalker;
+
+Result<void> SpawnWalker(World& world, void*) noexcept {
+    auto spawned = world.SpawnActor(WalkerType);
+    if (!spawned) {
+        return Result<void>::Failure(spawned.Error());
+    }
+
+    spawnedWalker = spawned.Value();
+    return Result<void>::Success();
+}
+
+// 시험 폴더와 그 안의 목록·모듈 파일이다. 모듈 byte는 실제 컴파일러로 만든다(Walker 한 클래스).
+struct ProgramFolder {
+    explicit ProgramFolder(const char* tag) noexcept
+        : types(allocator), modules(types, allocator), schema(allocator), listPath(allocator) {
+        const int count = snprintf(root, sizeof(root), "rocks-script-game-%s-%u", tag,
+                                   static_cast<unsigned>(platform::CurrentProcessId()));
+        rootBytes = count > 0 ? static_cast<usize>(count) : 0;
+        char modulesFolder[160];
+        const int folderCount = snprintf(modulesFolder, sizeof(modulesFolder), "%s/Modules", root);
+        made = rootBytes != 0 && rootBytes < sizeof(root) && folderCount > 0 &&
+               platform::MakeDirectoryTree(platform::PhysicalFileSystem(), modulesFolder,
+                                           static_cast<usize>(folderCount));
+        listPath.AppendFormat("{}/{}", StringView(root, rootBytes), ListName);
+        registered = RegisterWorldTypes(modules).IsOk() &&
+                     ExpandSchema(types, Span<const NamedTypeId>(), SchemaText, schema);
+    }
+
+    ~ProgramFolder() noexcept {
+        if (made) {
+            CHECK(platform::DeleteDirectoryTree(platform::PhysicalFileSystem(), root, rootBytes));
+        }
+
+        CHECK(modules.Unregister().IsOk());
+    }
+
+    // program을 컴파일해 모듈 파일과 목록을 쓴다. hashOf가 있으면 목록의 fileHash는 그 byte의
+    // hash다(섞인 읽기 장면).
+    bool Write(StringView program, Span<const uint8> hashOf = {}) noexcept {
+        if (!made || !registered) {
+            return FailWith("folder", schema.View());
+        }
+
+        Compiled compiled(allocator);
+        const sparks::BytecodeModule* module =
+            compiled.Build(schema.View(), program, "Main.spark", Manifest);
+        if (module == nullptr) {
+            return FailWith("compile", compiled.FirstDiagnostic());
+        }
+
+        Array<uint8> bytes(allocator);
+        if (!WriteBytecodeFile(*module, bytes).IsOk()) {
+            return FailWith("bytecode", "write");
+        }
+
+        StringBuilder<192> modulePath(allocator);
+        modulePath.AppendFormat("{}/{}", StringView(root, rootBytes), ModuleFile);
+        char hex[ContentHash::HexBytes + 1];
+        ContentHasher::Hash(hashOf.Size() != 0 ? hashOf : bytes.View()).ToHex(hex);
+        StringBuilder<512> list(allocator);
+        list.AppendFormat("{{\"format\": 1, \"modules\": [{{\"package\": \"Game\", \"path\": "
+                          "\"{}\", \"file\": \"{}\", \"fileHash\": \"{}\"}}]}}\n",
+                          module->String(module->path), ModuleFile,
+                          StringView(hex, ContentHash::HexBytes));
+        if (!WriteBytes(modulePath.View(), bytes.View()) || !WriteList(list.View())) {
+            return false;
+        }
+
+        // 다음 Write의 섞인 읽기 장면이 쓸 byte다(hash는 위에서 이미 셌다).
+        lastBytes = Move(bytes);
+        return true;
+    }
+
+    // 목록 자리에 text를 쓴다(깨진 목록).
+    bool WriteList(StringView text) noexcept {
+        return WriteBytes(
+            listPath.View(),
+            Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount()));
+    }
+
+    static bool WriteBytes(StringView path, Span<const uint8> bytes) noexcept {
+        platform::File file;
+        if (!file.Open(platform::PhysicalFileSystem(), path.Data(), path.ByteCount(),
+                       platform::FileOpenMode::CreateAlways)) {
+            return FailWith("open", path);
+        }
+
+        auto written = file.WriteAll(bytes.Data(), bytes.Size());
+        return written.status && written.bytes == bytes.Size() && file.Close();
+    }
+
+    SystemAllocator allocator;
+    TypeRegistry types;
+    ModuleRegistration modules;
+    StringBuilder<1024> schema;
+    StringBuilder<192> listPath;
+    Array<uint8> lastBytes{allocator};
+    char root[96]{};
+    usize rootBytes = 0;
+    bool made = false;
+    bool registered = false;
+};
+
+// Engine·GameInstance 한 벌이다. settings가 있으면 `script.program_file`을 programFile로 둔다
+// (비면 설정 문맥 없이 — 기본 경로).
+struct GameHarness {
+    explicit GameHarness(StringView programFile = {}, bool withSettings = true) noexcept {
+        spawnedWalker = ObjectHandle();
+        game.worldSubsystems = ScriptWorldOnly;
+        game.timeStep = {Frame, 0.25, 8};
+        game.defaultMap.name = "Arena";
+        game.defaultMap.populate = &SpawnWalker;
+        nextMap.name = "Harbor";
+        nextMap.populate = &SpawnWalker;
+        engineConfig.modules = &rocks::test::ProcessModules();
+        engineConfig.subsystems = ScriptGameOnly;
+        engineConfig.fixedFrameDeltaSeconds = Frame;
+        if (withSettings) {
+            auto made = UniquePtr<rocks::test::config::ConfigFixture>::TryMake(
+                allocator, rocks::test::config::DevelopmentRules());
+            configured = made.IsOk();
+            if (configured) {
+                settings = Move(made.Value());
+                rocks::config::ConfigContext& context = settings->Context();
+                configured = RegisterScriptGameSettings(context).IsOk() &&
+                             (programFile.IsEmpty() ||
+                              context
+                                  .AddAssignment(rocks::config::ConfigLayer::Session, "test",
+                                                 "script.program_file", programFile)
+                                  .IsOk()) &&
+                             context.Sync().IsOk() && context.CompleteStartup().IsOk();
+                engineConfig.settings = &context;
+            }
+        }
+    }
+
+    ~GameHarness() {
+        if (started) {
+            CHECK(engine->Shutdown().IsOk());
+        }
+
+        engine.Reset();
+        client.Reset();
+    }
+
+    Result<void> Start() noexcept {
+        auto madeClient = UniquePtr<GameInstanceClient>::TryMake(allocator, allocator, game);
+        auto madeEngine = UniquePtr<Engine>::TryMake(allocator, allocator);
+        if (!madeClient || !madeEngine) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        client = Move(madeClient.Value());
+        engine = Move(madeEngine.Value());
+        engineConfig.client = client.Get();
+        auto initialized = engine->Initialize(engineConfig);
+        started = initialized.IsOk();
+        return initialized;
+    }
+
+    ScriptGameSubsystem& Script() noexcept {
+        return *engine->GetSubsystem<ScriptGameSubsystem>();
+    }
+
+    // session이 묶인 World다(GameInstance의 현재 World 포인터는 With 밖으로 꺼내지 않는다).
+    World* Current() noexcept {
+        return Script().Session().BoundWorld();
+    }
+
+    // GameInstance의 현재 World가 name 맵인지다.
+    bool CurrentMapIs(StringView name) noexcept {
+        auto same = client->WithInstance([name](GameInstance& instance) noexcept {
+            return instance.CurrentWorld() != nullptr && instance.CurrentWorld()->Name() == name;
+        });
+        return same && same.Value();
+    }
+
+    bool Frames(uint32 count) noexcept {
+        for (uint32 at = 0; at < count; ++at) {
+            if (!engine->RunFrame()) {
+                return FailWith("frame", "RunFrame");
+            }
+        }
+
+        return true;
+    }
+
+    // Walker의 Trace를 out에 읽는다.
+    bool ReadTrace(int64& out) noexcept {
+        World* world = Current();
+        if (world == nullptr) {
+            return FailWith("trace", "no current World");
+        }
+
+        FieldValue value(allocator);
+        const PathStep step{WalkerTraceId};
+        if (auto read = PathRead(world->Objects(), world->Access(), spawnedWalker,
+                                 PropertyPath{Span<const PathStep>(&step, 1)}, value);
+            !read) {
+            return FailWith("read", ErrorCodeName(read.Error()));
+        }
+
+        out = value.signedInteger;
+        return true;
+    }
+
+    bool TraceIs(int64 expected) noexcept {
+        int64 actual = 0;
+        if (!ReadTrace(actual)) {
+            return false;
+        }
+
+        if (actual != expected) {
+            char text[64];
+            snprintf(text, sizeof(text), "actual %lld", static_cast<long long>(actual));
+            return FailWith("trace", StringView(text));
+        }
+
+        return true;
+    }
+
+    SystemAllocator allocator;
+    UniquePtr<rocks::test::config::ConfigFixture> settings;
+    GameInstanceConfig game;
+    MapDesc nextMap;
+    EngineConfig engineConfig;
+    UniquePtr<GameInstanceClient> client;
+    UniquePtr<Engine> engine;
+    bool configured = true;
+    bool started = false;
+};
+
+} // namespace
+
+// 설정이 비고 기본 경로(`<실행 파일 폴더>/../Sparks/Program.sparkprogram.json`)에 목록이 없으면
+// 모듈 없는 빈 프로그램으로 시작한다(Sparks 패키지 없는 게임 — Warning 없음). session은 게임
+// World에 묶인다.
+TEST(ScriptGame_EmptyProgramAtDefaultPath) {
+    Logs logs;
+    GameHarness harness;
+    REQUIRE(harness.configured);
+    // 빈 프로그램에는 Walker 클래스가 없다.
+    harness.game.defaultMap.populate = nullptr;
+    REQUIRE(harness.Start());
+    ScriptGameSubsystem& script = harness.Script();
+    REQUIRE(script.CurrentProgram() != nullptr);
+    CHECK(script.CurrentProgram()->ModuleCount() == 0);
+    CHECK(script.ProgramFile().EndsWith("Sparks/Program.sparkprogram.json",
+                                        StringComparison::CaseSensitive) ||
+          script.ProgramFile().EndsWith("Sparks\\Program.sparkprogram.json",
+                                        StringComparison::CaseSensitive));
+    CHECK(script.Session().BoundWorld() != nullptr);
+    CHECK(harness.CurrentMapIs("Arena"));
+    CHECK(harness.engine->FindOuterObject(SubsystemKeyOf<ScriptSession>()) == &script.Session());
+    CHECK(script.ReloadProgram().Error() == ErrorCode::NotFound);
+    CHECK(logs.Warnings() == 1);
+}
+
+// 엔진 설정 문맥이 없으면 초기화 실패(InvalidArgument)다(프로그램 위치를 알 수 없다).
+TEST(ScriptGame_NeedsEngineSettings) {
+    Logs logs;
+    GameHarness harness({}, false);
+    CHECK(!harness.Start());
+    CHECK(logs.Contains("ScriptGame requires an engine config context"));
+}
+
+// 설정한 경로에 목록이 없으면 초기화 실패(NotFound)다. 목록이 JSON이 아니면 읽기 오류로 실패한다.
+TEST(ScriptGame_ConfiguredProgramMustLoad) {
+    Logs logs;
+    ProgramFolder folder("missing");
+    REQUIRE(folder.made);
+    {
+        GameHarness harness(folder.listPath.View());
+        REQUIRE(harness.configured);
+        CHECK(!harness.Start());
+        CHECK(logs.Contains("Sparks program could not be loaded (NotFound)"));
+    }
+
+    REQUIRE(folder.WriteList("not json"));
+    {
+        GameHarness harness(folder.listPath.View());
+        REQUIRE(harness.configured);
+        CHECK(!harness.Start());
+        CHECK(logs.Contains("Sparks program could not be loaded (CorruptData)"));
+    }
+}
+
+// 프로그램이 게임 World에서 돌고 travel(OpenWorld)을 넘어 같은 runtime이 다음 World에 묶인다.
+TEST(ScriptGame_ProgramRunsAcrossTravel) {
+    Logs logs;
+    ProgramFolder folder("travel");
+    REQUIRE(folder.Write(FirstProgram));
+    GameHarness harness(folder.listPath.View());
+    REQUIRE(harness.configured);
+    REQUIRE(harness.Start());
+    ScriptGameSubsystem& script = harness.Script();
+    CHECK(script.CurrentProgram()->ModuleCount() == 1);
+    CHECK(script.ProgramFile() == folder.listPath.View());
+    ScriptRuntime* runtime = script.Session().Runtime();
+    REQUIRE(runtime != nullptr);
+    REQUIRE(harness.Frames(3));
+    CHECK(harness.TraceIs(3));
+
+    auto opened = harness.client->WithInstance(
+        [&](GameInstance& instance) noexcept { return instance.OpenWorld(harness.nextMap); });
+    REQUIRE(opened);
+    REQUIRE(harness.Frames(1));
+    // 옛 World 자리에 새 World가 올 수 있으므로 포인터가 아니라 맵 이름으로 본다.
+    World* second = harness.Current();
+    REQUIRE(second != nullptr);
+    CHECK(second->Name() == "Harbor");
+    CHECK(harness.CurrentMapIs("Harbor"));
+    CHECK(script.Session().Runtime() == runtime);
+    // 열기를 처리한 프레임에 새 World도 한 번 tick한다(OnEngineTick의 열기 → World tick).
+    REQUIRE(harness.Frames(2));
+    CHECK(harness.TraceIs(3));
+    CHECK(logs.Warnings() == 0);
+}
+
+// ReloadProgram은 목록을 다시 읽어 reload를 요청하고(적용은 프레임 끝) 옛 세대는 보유가 끝난
+// 프레임에 놓인다. 섞인 읽기(목록 hash와 다른 모듈 파일)는 요청하지 않고 앞 프로그램을 유지한다.
+TEST(ScriptGame_ReloadProgramAppliesAndReleasesGenerations) {
+    Logs logs;
+    ProgramFolder folder("reload");
+    REQUIRE(folder.Write(FirstProgram));
+    GameHarness harness(folder.listPath.View());
+    REQUIRE(harness.configured);
+    REQUIRE(harness.Start());
+    ScriptGameSubsystem& script = harness.Script();
+    const ScriptProgram* first = script.CurrentProgram();
+    REQUIRE(harness.Frames(1));
+    CHECK(harness.TraceIs(1));
+
+    REQUIRE(folder.Write(SecondProgram));
+    REQUIRE(script.ReloadProgram());
+    CHECK(script.ProgramGenerationCount() == 2);
+    CHECK(script.CurrentProgram() == first);
+    REQUIRE(harness.Frames(2));
+    CHECK(script.CurrentProgram() != first);
+    CHECK(script.ProgramGenerationCount() == 1);
+    CHECK(!script.Session().HoldsReplacedBytecode());
+    const ScriptProgram* second = script.CurrentProgram();
+    // 새 revision 본문이 돈다(Tick마다 10).
+    int64 before = 0;
+    REQUIRE(harness.ReadTrace(before));
+    REQUIRE(harness.Frames(1));
+    CHECK(harness.TraceIs(before + 10));
+
+    // 목록의 hash는 앞 byte(SecondProgram)의 것인데 모듈 파일은 다른 revision이다(섞인 읽기).
+    REQUIRE(folder.Write(FirstProgram, folder.lastBytes.View()));
+    CHECK(script.ReloadProgram().Error() == ErrorCode::Busy);
+    CHECK(script.CurrentProgram() == second);
+    CHECK(script.ProgramGenerationCount() == 1);
+    CHECK(logs.Contains("Sparks program reload was not requested (Busy)"));
+}
+
+} // namespace script_game_subsystem_tests_file

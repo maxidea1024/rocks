@@ -345,6 +345,36 @@ constinit CVar<float> LocalFogVolumeMaxDensityIntoVolumetricFogVar =
               "r.LocalFogVolume.MaxDensityIntoVolumetricFog).")
         .Range(0.0f, 100000000.0f);
 
+// 광선 축(Renderer 40.5g절 LS1 — UE r.LightShaft* 기본값, LightShaftRendering.cpp:18–75)이다.
+constinit CVar<int32> LightShaftQualityVar =
+    cvar::Var("render.light_shaft.quality", 1)
+        .Help("Light shaft occlusion and bloom of directional lights (UE r.LightShaftQuality).")
+        .Range(0, 1);
+
+constinit CVar<int32> LightShaftAllowTaaVar =
+    cvar::Var("render.light_shaft.allow_taa", 1)
+        .Help("Temporal filtering of light shafts in temporal anti-aliasing views (UE "
+              "r.LightShaftAllowTAA).")
+        .Range(0, 1);
+
+constinit CVar<int32> LightShaftDownsampleFactorVar =
+    cvar::Var("render.light_shaft.downsample_factor",
+              static_cast<int32>(LightShaftDefaultDownsampleFactor))
+        .Help("Downsample factor of the light shaft textures (UE r.LightShaftDownSampleFactor).")
+        .Range(static_cast<int32>(LightShaftMinDownsampleFactor),
+               static_cast<int32>(LightShaftMaxDownsampleFactor));
+
+constinit CVar<int32> LightShaftBlurPassesVar =
+    cvar::Var("render.light_shaft.blur_passes", static_cast<int32>(LightShaftDefaultBlurPasses))
+        .Help("Number of light shaft radial blur passes (UE r.LightShaftBlurPasses).")
+        .Range(0, static_cast<int32>(LightShaftMaxBlurPasses));
+
+constinit CVar<float> LightShaftFirstPassDistanceVar =
+    cvar::Var("render.light_shaft.first_pass_distance", LightShaftDefaultFirstPassDistance)
+        .Help("Fraction of the distance to the light blurred by the first radial blur pass (UE "
+              "r.LightShaftFirstPassDistance).")
+        .Range(0.0f, 1.0f);
+
 // whole-scene 그림자 캐시(Renderer 43.5c절 BW3a — UE r.Shadow.CacheWholeSceneShadows·
 // r.Shadow.WholeSceneShadowCacheMb 기본값, ShadowSetup.cpp:125–157)다.
 constinit CVar<int32> ShadowCacheWholeSceneVar =
@@ -560,6 +590,11 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::LocalFogVolumeTileMaxInstanceCountVar,
         renderer_settings_detail::LocalFogVolumeRenderIntoVolumetricFogVar,
         renderer_settings_detail::LocalFogVolumeMaxDensityIntoVolumetricFogVar,
+        renderer_settings_detail::LightShaftQualityVar,
+        renderer_settings_detail::LightShaftAllowTaaVar,
+        renderer_settings_detail::LightShaftDownsampleFactorVar,
+        renderer_settings_detail::LightShaftBlurPassesVar,
+        renderer_settings_detail::LightShaftFirstPassDistanceVar,
         renderer_settings_detail::ShadowCacheWholeSceneVar,
         renderer_settings_detail::ShadowWholeSceneCacheMbVar,
         renderer_settings_detail::ShadowCsmCachingVar,
@@ -617,6 +652,17 @@ LocalFogVolumeSettings LocalFogVolumeSettingsFromCVars() noexcept {
         static_cast<uint32>(LocalFogVolumeTileMaxInstanceCountVar.Get());
     settings.renderIntoVolumetricFog = LocalFogVolumeRenderIntoVolumetricFogVar.Get() != 0;
     settings.maxDensityIntoVolumetricFog = LocalFogVolumeMaxDensityIntoVolumetricFogVar.Get();
+    return settings;
+}
+
+LightShaftSettings LightShaftSettingsFromCVars() noexcept {
+    using namespace renderer_settings_detail;
+    LightShaftSettings settings;
+    settings.enabled = LightShaftQualityVar.Get() != 0;
+    settings.allowTemporalAntiAliasing = LightShaftAllowTaaVar.Get() != 0;
+    settings.downsampleFactor = static_cast<uint32>(LightShaftDownsampleFactorVar.Get());
+    settings.blurPasses = static_cast<uint32>(LightShaftBlurPassesVar.Get());
+    settings.firstPassDistance = LightShaftFirstPassDistanceVar.Get();
     return settings;
 }
 

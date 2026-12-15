@@ -11,9 +11,12 @@ public sealed class ScriptGame : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
-    // SparksVm: the bytecode modules the program owns and hands out.
-    protected override string[] PublicDependencies => ["Core", "SparksVm"];
+    // SparksVm: the bytecode modules the program owns and hands out. Engine and ScriptWorld: ScriptGameSubsystem is an engine subsystem
+    // that owns the script session (section 32.92 e-D1).
+    protected override string[] PublicDependencies => ["Core", "SparksVm", "Engine", "ScriptWorld"];
 
-    // ContentHashing: the BLAKE3 file hash of each module file (the list's fileHash).
-    protected override string[] PrivateDependencies => ["ContentHashing"];
+    // ContentHashing: the BLAKE3 file hash of each module file (the list's fileHash). Config: the script.program_file boot variable
+    // (e-D5). The four bridges and their engine subsystems (EngineAssets, EngineAudio): the session extensions (e-D6).
+    protected override string[] PrivateDependencies =>
+        ["ContentHashing", "Config", "ScriptAssets", "ScriptInput", "ScriptAudio", "ScriptPrefab", "EngineAssets", "EngineAudio"];
 }

@@ -4,6 +4,7 @@
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
 
 #include "../../Common/MeshRenderLodChecks.h"
+#include "SkeletalClothingRefs.h"
 
 // 스킨 메시 천 데이터 로드 검증이다(Docs/Design/ClothSimulation 7.4절). 규칙 순서는 문서 표 순서다:
 // 메시 단위(이름·공유 설정), 천 단위(LOD 표·본), LOD마다 구조(레이아웃·index·map·bone·tether·자기
@@ -372,6 +373,32 @@ Result<void> ValidateClothLodTransitions(const ClothingData& data, uint32 dataIn
                                    failure);
 }
 
+// 메시 단위 천 규칙(이름·공유 설정)이다.
+Result<void> ValidateClothingSetRefs(const SkeletalClothingRefs& clothing,
+                                     MeshDiagnostic* failure) noexcept {
+    for (usize index = 0; index < clothing.Size(); ++index) {
+        const ClothingData& data = clothing[index];
+        const uint32 dataIndex = static_cast<uint32>(index);
+        if (data.name.IsNone()) {
+            return ClothCorrupt(failure, MeshIssue::ClothName, dataIndex, MeshNoAttribute, 0);
+        }
+
+        for (usize earlier = 0; earlier < index; ++earlier) {
+            if (clothing[earlier].name == data.name) {
+                return ClothCorrupt(failure, MeshIssue::ClothName, dataIndex, MeshNoAttribute,
+                                    earlier);
+            }
+        }
+
+        if (!(data.sharedConfig == clothing[0].sharedConfig)) {
+            return ClothCorrupt(failure, MeshIssue::ClothSharedConfig, dataIndex, MeshNoAttribute,
+                                0);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<void> ValidateClothingData(const ClothingData& data, uint32 dataIndex, usize boneCount,
@@ -429,26 +456,14 @@ Result<void> ValidateSkeletalMeshClothing(const SkeletalMesh& mesh,
 #endif
     }
 
+    if (auto valid = ValidateClothingSet(mesh.clothing, failure); !valid) {
+        return valid;
+    }
+
     const usize boneCount = mesh.bones.bones.Size();
     for (usize index = 0; index < mesh.clothing.Size(); ++index) {
         const ClothingData& data = mesh.clothing[index];
         const uint32 dataIndex = static_cast<uint32>(index);
-        if (data.name.IsNone()) {
-            return ClothCorrupt(failure, MeshIssue::ClothName, dataIndex, MeshNoAttribute, 0);
-        }
-
-        for (usize earlier = 0; earlier < index; ++earlier) {
-            if (mesh.clothing[earlier].name == data.name) {
-                return ClothCorrupt(failure, MeshIssue::ClothName, dataIndex, MeshNoAttribute,
-                                    earlier);
-            }
-        }
-
-        if (!(data.sharedConfig == mesh.clothing[0].sharedConfig)) {
-            return ClothCorrupt(failure, MeshIssue::ClothSharedConfig, dataIndex, MeshNoAttribute,
-                                0);
-        }
-
         if (auto valid = ValidateClothingData(data, dataIndex, boneCount, meshLodCount, failure);
             !valid) {
             return valid;
@@ -456,7 +471,26 @@ Result<void> ValidateSkeletalMeshClothing(const SkeletalMesh& mesh,
     }
 
 #if ROCKS_WITH_EDITOR_DATA
-    // 원본 LOD 천 바인딩(7.7.6절 — 진단 index = 원본 LOD, count = 바인딩 위치).
+    return ValidateSkeletalMeshClothBindings(mesh, failure);
+#else
+    return Result<void>::Success();
+#endif
+}
+
+Result<void> ValidateClothingSet(const StructRefArray<ClothingData>& clothing,
+                                 MeshDiagnostic* failure) noexcept {
+    return ValidateClothingSetRefs(SkeletalClothingRefs(clothing), failure);
+}
+
+Result<void> ValidateClothingSet(Span<const ClothingData* const> clothing,
+                                 MeshDiagnostic* failure) noexcept {
+    return ValidateClothingSetRefs(SkeletalClothingRefs(clothing), failure);
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> ValidateSkeletalMeshClothBindings(const SkeletalMesh& mesh,
+                                               MeshDiagnostic* failure) noexcept {
+    // 진단 index = 원본 LOD, count = 바인딩 위치다(7.7.6절).
     for (usize lod = 0; lod < mesh.sourceLods.Size(); ++lod) {
         const Array<SkeletalMeshClothBinding>& bindings = mesh.sourceLods[lod].clothBindings;
         for (usize position = 0; position < bindings.Size(); ++position) {
@@ -479,9 +513,9 @@ Result<void> ValidateSkeletalMeshClothing(const SkeletalMesh& mesh,
             }
         }
     }
-#endif
 
     return Result<void>::Success();
 }
+#endif
 
 } // namespace rocks

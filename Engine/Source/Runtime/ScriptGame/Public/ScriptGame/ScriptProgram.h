@@ -79,6 +79,11 @@ public:
 
     Span<const sparks::BytecodeModule* const> Group(usize index) const noexcept;
 
+    // 모든 모듈이다(목록 순 — reload 요청 `ScriptSession::RequestReload`에 그대로 넘긴다).
+    Span<const sparks::BytecodeModule* const> Modules() const noexcept {
+        return pointers_.View();
+    }
+
 private:
     Array<UniquePtr<sparks::BytecodeModule>> modules_;
     Array<const sparks::BytecodeModule*> pointers_; // modules_와 같은 순서(묶음 span)
