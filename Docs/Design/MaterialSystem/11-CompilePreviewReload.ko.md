@@ -154,6 +154,64 @@
 - **`OnEntriesChanged(client, removed, added)`**(client Pump 안 — Engine 프레임 안일 수 있다): client마다 보유 항목 (AssetId, cookKey) 집합을 고치고, 어느 client도 갖지 않은 후보 묶음은 표에서 지운다(MDS8 — 로더 파괴는 그 client 항목 전부가 removed다). 보유 묶음이 바뀌었으면 snapshot을 바로 올린다. snapshot을 싸게 만들기 위해 snapshot은 묶음 사본이 아니라 공유 묶음 객체(`SharedPtr<const DevelopmentMaterialBundle>`)의 목록으로 바꾼다 — 다시 올리기는 포인터 복사다(프레임 안에서 무거운 복사를 하지 않는다).
 - 보유 항목인데 묶음 표에 없는 머티리얼(후보로 Collect하지 못한 것 — Record 없음 등)은 Collect가 이미 Error·Report를 남겼다. snapshot에 없으므로 공급자 상태는 Unknown이고 렌더러는 지금 규칙대로 그린다.
 
+**MDS-3 세부(렌더 — 개정 131).** MRB10·MRD19를 RenderBase·Renderer·WorldIntegration에 놓는다. 이름은 렌더 쪽 이름이다(머티리얼 세션 동의 — `DevelopmentMaterialBundleState`는 계약 쪽 enum으로 옮긴다).
+- **계약(RenderBase `ShaderSet.h`).**
+  - `MaterialBundleProvision`(Unknown·Pending·Ready·Failed)과 이름 함수를 둔다. 뜻은 MDS7과 같다.
+  - `ShaderProvider::BundleProvision(formatId, bundleId)`(가상, 기본 Unknown)와 `ShaderProvider::BundleProvisionGeneration()`(가상, 기본 0)을 둔다. 세대는 묶음 상태가 바뀌었을 수 있을 때마다 오른다(공급자가 다시 만들기 하나를 끝낼 때 — `ProcessedMaterialGeneration`).
+  - 둘 다 어느 스레드에서나 부르고 짧은 잠금만 잡는다.
+  - `DevelopmentShaderProvider`는 두 함수를 override하고 자기 enum을 지운다(시험은 계약 enum을 쓴다).
+  - `ShaderSet::ContainsBundle(bundleId)`는 그 묶음 id의 항목이 하나라도 있는가다(Ready일 때, 항목 키 순 이진 탐색).
+- **EngineRenderResources(MRB10).**
+  - 공급자 경로 `Open`은 엔진 집합 다음에 `Project` 집합도 공급자로 연다(`LibraryRevision(format, Project)`를 열기 전에 읽는다 — 엔진과 같다). 첫 요청은 빈 묶음 라이브러리다(MDS5).
+  - `Project` 실패(공급 실패·검사 실패)는 Open 실패가 아니다. Error 한 줄을 남기고 `Project` 집합 없이 연다. 쿠킹 경로는 지금 규칙 그대로다.
+  - `ApplyShaderUpdates(cache)`는 공급자 경로에서 `Project` revision도 본다. 엔진과 같은 규칙이다: 새 revision이면 후보를 `projectSlot_`에 Propose하고, `ApplyPending(cache)`이 교체하며(현재가 없으면 그대로 현재), 거부는 Error와 함께 그 revision을 다시 열지 않는다. 반환값은 지금처럼 엔진 교체 여부다.
+  - `Project` 교체는 `ProjectShaders()`의 집합 epoch가 바뀌는 것으로 드러난다. 다른 cache를 쓰는 장면 렌더러는 다음 프레임 첫머리에 epoch를 보고 자기 cache 항목을 회수한다(아래). 옛 집합은 lease가 풀릴 때까지 산다(9.8절).
+- **채택 묶음 게시(MDS6 — RenderBase).**
+  - `EngineShaderHost::ProjectBundles()`가 `ProjectBundlePublication`을 돌려준다(호스트가 소유, 짧은 잠금, 어느 스레드에서나).
+  - 게시 내용: 상태 None·Cooked·Provider, 형식 id, 오름차순 묶음 id 목록이다.
+  - `EngineRenderResources`가 게시한다: `Open` 성공 뒤(쿠킹이면 Cooked, 공급자면 Provider — 집합이 없으면 빈 목록), `Project` 교체 뒤, `Retire`(None).
+  - 묶음 id 목록은 집합 항목 키의 0이 아닌 묶음 id다.
+  - 주의: 호스트 하나에 게시 하나다. 렌더 장치(lane) 하나를 가정한다. 장치를 둘 연 실행은 마지막 게시가 이긴다.
+- **RendererGpu 교체(MRD19 1).**
+  - `RendererGpu`는 `Open` 때 엔진·`Project` 집합의 lease를 잡고 `Close` 때 놓는다. 지금은 날 포인터라, 다른 lane 처리기가 교체한 옛 집합이 파괴되면 매달린다.
+  - `ReplaceProjectShaders(cache, project)`: epoch가 같으면 아무 일도 하지 않는다.
+    1. 옛 집합의 cache 항목을 `RetireSet`한다.
+    2. 머티리얼 GPU 자원(머티리얼 pass·묶기 지도)을 모두 놓는다. 다음 그리기에서 다시 만든다.
+    3. lease를 바꿔 잡는다.
+    4. 판정 문맥이 걸려 있으면 새 집합으로 다시 건다(`context_.format`, `Renderer::SetMaterialContext` — 모든 머티리얼 다시 판정). 새 집합이 null이면 문맥을 뗀다(모든 머티리얼 Wait).
+    5. 처음으로 집합이 생기면 저장한 hook으로 문맥을 설치한다.
+  - `RendererLaneScenes`·`SceneLaneRenderer`:
+    - `Open`이 `EngineRenderResources*`를 받는 판을 더한다(집합 둘·공급자를 거기서 읽는다).
+    - `Record`·`Render` 첫머리에 `ProjectShaders()` epoch를 보고 바뀌었으면 `ReplaceProjectShaders`를 부른다.
+    - 교체 적용(`ApplyShaderUpdates`)은 지금처럼 자원 주인이 프레임 맨 앞에서 한 번 한다.
+    - 주의: 엔진 집합 교체는 이 단계에서 장면 렌더러가 따르지 않는다(SH4 감시 교체 뒤 장면 pass는 lease로 붙잡은 옛 엔진 집합으로 그린다 — 후속).
+- **묶음 상태 규칙(MRD19 2, MDS7 — Renderer).**
+  - `RendererMaterialContext::bundleProvision(user, bundleId)`를 둔다(null이면 Unknown). RendererGpu는 다음처럼 답한다.
+    - 지금 `Project` 집합에 그 묶음이 있으면(`ContainsBundle`) Unknown이다 — 있는 묶음은 지금 규칙 그대로다.
+    - 없으면 공급자의 `BundleProvision(format, bundleId)`다. 공급자는 `RendererGpuMaterialHooks::provider`로 받는다.
+  - 판정에서 묶음 완결이 아니면:
+    - Pending·Ready → Skip `Compiling`이다. 영역 기본 머티리얼로 그리고 로그가 없다.
+    - Failed → Skip `CompileFailed`이다. 머티리얼마다 Error 한 번이고, job 진단은 공급자가 남긴다.
+    - Unknown → 지금처럼 `Incomplete`(Warning)다.
+  - `RendererLaneScenes::Record` 첫머리에서 공급자 `BundleProvisionGeneration`이 바뀌었으면 모든 머티리얼을 다시 판정한다. 다시 만들기가 라이브러리 byte를 바꾸지 않은 실패(묶음 하나만 빠짐)도 revision 없이 Failed로 넘어간다.
+- **장면 연결(MRD19 3, MDS6 — WorldIntegration).**
+  - `RenderSceneConnection`은 호스트 서비스 `EngineShaderHost`의 게시를 읽는다(서비스가 없으면 지금 규칙).
+  - 원천 판정: 게시가 Provider면 원천 모드다. 게시가 None(lane이 아직 안 열림)이면, 호스트에 공급자가 있고 쿠킹 원천이 없을 때만 원천 모드로 보고 기다린다. 나머지는 지금 규칙이다.
+  - 원천 모드의 `IsReady()`는 지금 조건에 더해, 기본 머티리얼 desc에서 게시 형식으로 고른 artifact(`SelectMaterialArtifact`, 품질 None — 렌더러와 같은 규칙)의 묶음 id가 게시 목록에 있을 때 참이다.
+  - 기다리는 동안은 지금의 긴 대기 Info와 같다.
+  - Fatal(`Update`):
+    - 원천 모드에서 기본 묶음의 공급자 상태가 Failed면 Fatal이다.
+    - 기본 머티리얼 렌더 상태가 Ready이고 게시가 Provider인데 공급자 상태가 Unknown이면 Fatal이다(무한 대기 금지).
+    - 게시 형식에 맞는 artifact가 없으면 Fatal이다(쿠킹 필수 항목 계약 위반 — 지금 Failed와 같은 무게).
+- **나눔.**
+  - MDS-3a(RenderBase·공급자): 계약 enum·함수, `ContainsBundle`, 공급자 경로 `Project` 열기·교체, 게시, `DevelopmentShaderProvider` override.
+    - 시험: 가짜 공급자로 Project 빈 집합 → revision 올림 → `ApplyShaderUpdates`가 교체·게시 목록 바뀜. Project 공급 실패 → Open 성공·집합 없음·Error. 쿠킹 경로 게시 Cooked. Retire → None. `ContainsBundle`.
+  - MDS-3b(Renderer): lease, `ReplaceProjectShaders`, 묶음 상태 규칙, lane 연결.
+    - 단위: 판정 표(있는 묶음은 공급자를 묻지 않음, Pending·Ready → Compiling 무로그, Failed → CompileFailed Error 한 번, Unknown → Incomplete), 세대 변화 → 다시 판정.
+    - Sandbox 장면 PR(형식 넷): 장면 X를 쿠킹 `Project` 집합으로 그리고, null로 교체(머티리얼 Wait — 메시 없음)한 뒤 같은 byte로 새로 연 집합(다른 epoch)으로 교체하면 처음과 byte 같다. 옛 집합 lease가 풀려 파괴된다.
+  - MDS-3c(WorldIntegration): `IsReady` 원천 조건.
+    - 단위(가짜 호스트·게시): Provider·기본 묶음 없음 → 거짓, 있음 → 참. Cooked → 지금 규칙. None이고 공급자만 → 거짓. Fatal 두 갈래는 로그 sink로 Fatal 직전 판정 함수를 시험한다(판정은 함수로 나눈다).
+
 **단계.**
 
 | 단계 | 내용 | 선행 |
