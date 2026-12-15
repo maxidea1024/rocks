@@ -23,6 +23,13 @@
 #include <Gameplay/Pawn.generated.h>
 #include <Gameplay/Pawn.h>
 #include <Navigation/NavMeshBoundsVolume.generated.h>
+#include <Navigation/NavLink.h>
+#include <Navigation/NavLinkComponent.generated.h>
+#include <Navigation/NavLinkComponent.h>
+#include <Navigation/NavLinkCustomComponent.generated.h>
+#include <Navigation/NavLinkCustomComponent.h>
+#include <Navigation/NavLinkProxy.generated.h>
+#include <Navigation/NavLinkProxy.h>
 #include <Navigation/NavMeshBoundsVolume.h>
 #include <Navigation/NavAreaTable.h>
 #include <Navigation/NavModifierVolume.generated.h>
@@ -99,8 +106,24 @@ constexpr int32 ShortCorridorSwitch = 2;
 constexpr int64 ShortCorridorFinalMargin = 2;
 // 통로 hook 시험의 바닥 반길이·경계 volume 배율이다(긴 경로 시험의 두 배 — 첫 넘김 뒤에도 조각이
 // 남는 통로 길이).
-constexpr double ShortCorridorFloorHalf = 2.0 * LongHalf;
-const Vec3d ShortCorridorVolumeScale(182.0, 4.0, 3.0);
+constexpr double PartSwitchFloorHalf = 2.0 * LongHalf;
+const Vec3d PartSwitchVolumeScale(182.0, 4.0, 3.0);
+// link 조각 조정 시험: 틈 반폭, 긴 왼쪽·짧은 오른쪽 바닥 반길이, link 끝점 x·높이, 두 바닥을 덮는
+// 경계 volume 가운데 x·배율(volume 기본 반크기 100 cm)이다.
+constexpr double LinkGapHalf = 150.0;
+constexpr double LinkLeftHalf = 2.0 * LongHalf;
+constexpr double LinkRightHalf = LongHalf;
+constexpr double LinkPointX = 250.0;
+constexpr double LinkPointZ = 10.0;
+constexpr double LinkVolumeCenterX = -LinkLeftHalf + LinkRightHalf;
+const Vec3d LinkVolumeScale((LinkLeftHalf + LinkRightHalf + LinkGapHalf) / 100.0 + 2.0, 4.0, 3.0);
+// custom link 시험: 틈(±150)으로 나뉜 두 바닥 가운데 x·반길이, 걷는 시작·목표 x, 기다리는 frame
+// 수와 그동안 움직임 허용(cm)이다.
+constexpr double CustomLinkFloorCenterX = 600.0;
+constexpr double CustomLinkFloorHalf = 450.0;
+constexpr double CustomLinkWalkX = 900.0;
+constexpr int CustomLinkWaitFrames = 30;
+constexpr double CustomLinkStillTolerance = 5.0;
 // crowd 반경 상한(maxAgentRadius)을 넘는 반경이다(Navigation crowd 시험과 같은 값).
 constexpr float OversizedRadius = 150.0f;
 // 막힘 감지 시험 간격·표본 수다(3 프레임마다 표본).
@@ -1087,12 +1110,12 @@ TEST(CrowdFollowing_ShortCorridorSwitchesPart) {
     Fixture fixture;
     REQUIRE(fixture.Start());
     World& world = fixture.Current();
-    SpawnFloor(world, Vec3d(), Vec3d(ShortCorridorFloorHalf, LongHalfWidth, SlabHalfZ));
-    NavigationWorldSubsystem* const navigation = BuildNavmesh(world, ShortCorridorVolumeScale);
+    SpawnFloor(world, Vec3d(), Vec3d(PartSwitchFloorHalf, LongHalfWidth, SlabHalfZ));
+    NavigationWorldSubsystem* const navigation = BuildNavmesh(world, PartSwitchVolumeScale);
     REQUIRE(navigation != nullptr);
     fixture.Frames(SettleFrames);
-    const Vec3d start(-ShortCorridorFloorHalf + 300.0, LineY, 0.0);
-    const Vec3d goal(ShortCorridorFloorHalf - 300.0, LineY, 0.0);
+    const Vec3d start(-PartSwitchFloorHalf + 300.0, LineY, 0.0);
+    const Vec3d goal(PartSwitchFloorHalf - 300.0, LineY, 0.0);
     const Walker walker = SpawnWalker(world, start);
     REQUIRE(!walker.crowd.IsNull());
     Initialize(world, walker);
@@ -1154,6 +1177,184 @@ TEST(CrowdFollowing_ShortCorridorSwitchesPart) {
     notify(last - 1, ShortCorridorSwitch);
     CHECK(state().lastPoly == last - 1);
     CHECK(state().start == finalStart);
+}
+
+// 42.5.4절: 조각을 걸 때 link 앞뒤를 고친다(UE SetMoveSegment) — 조각 끝이 link면 끝 − 1, 끝 바로
+// 앞이 link면 끝 − 2(목표는 그 poly 중심), 조각 시작이 link면 시작 − 1. 긴 왼쪽 바닥과 짧은 오른쪽
+// 바닥 사이 틈을 link가 건너 통로 L번이 link다. hook을 직접 불러 조각 시작을 L − 15, L − 14, L로
+// 옮긴다(통로 hook 시험과 같은 방식 — 판정 논리만 본다).
+TEST(CrowdFollowing_LinkAdjustsPartEnds) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    NavigationWorldSubsystem* const navigation = world.GetSubsystem<NavigationWorldSubsystem>();
+    REQUIRE(navigation != nullptr);
+    SpawnFloor(world, Vec3d(-LinkGapHalf - LinkLeftHalf, 0.0, 0.0),
+               Vec3d(LinkLeftHalf, LongHalfWidth, SlabHalfZ));
+    SpawnFloor(world, Vec3d(LinkGapHalf + LinkRightHalf, 0.0, 0.0),
+               Vec3d(LinkRightHalf, LongHalfWidth, SlabHalfZ));
+    auto proxy = world.SpawnActor<NavLinkProxy>();
+    REQUIRE(proxy);
+    auto linkComponent = world.With<NavLinkProxy>(
+        proxy.Value(), [](NavLinkProxy& value) noexcept { return value.LinkComponentHandle(); });
+    REQUIRE(linkComponent);
+    NavLink gap;
+    gap.left = Vec3d(-LinkPointX, LineY, LinkPointZ);
+    gap.right = Vec3d(LinkPointX, LineY, LinkPointZ);
+    gap.maxFallDownLength = 0.0;
+    REQUIRE(
+        world.With<NavLinkComponent>(linkComponent.Value(), [&](NavLinkComponent& value) noexcept {
+            return value.SetLinks(Span<const NavLink>(&gap, 1)).IsOk();
+        }));
+    auto volume = world.SpawnActor<NavMeshBoundsVolume>(SpawnParams::At(
+        Transform(Quatd::Identity(), Vec3d(LinkVolumeCenterX, 0.0, 0.0), LinkVolumeScale)));
+    REQUIRE(volume);
+    fixture.Frames(SettleFrames);
+    REQUIRE(navigation->Rebuild());
+    fixture.Frames(SettleFrames);
+
+    const Vec3d start(-LinkGapHalf - 2.0 * LinkLeftHalf + 300.0, LineY, 0.0);
+    const Vec3d goal(LinkGapHalf + LinkRightHalf, LineY, 0.0);
+    const Walker walker = SpawnWalker(world, start);
+    REQUIRE(!walker.crowd.IsNull());
+    Initialize(world, walker);
+    fixture.Frames(1);
+    NavPath path = FindCrowdPath(world, *navigation, walker, start, goal);
+    const uint32 agentIndex = path.agentIndex;
+    const int64 last = static_cast<int64>(path.corridor.Size()) - 1;
+    int64 link = -1;
+    for (int64 index = 0; index <= last && link < 0; ++index) {
+        Vec3d linkStart;
+        Vec3d linkEnd;
+        if (navigation->LinkEndPoints(agentIndex, path.corridor[static_cast<usize>(index)],
+                                      linkStart, linkEnd)) {
+            link = index;
+        }
+    }
+
+    constexpr int64 partSize = CrowdFollowingComponent::CrowdPathPartSize;
+    // 조각 시작 L − 15가 0 이상이고, L + 1 조각 끝이 마지막이 아니다.
+    REQUIRE(link >= partSize);
+    REQUIRE(link + 2 < last);
+    Array<NavPolyRef> polys(fixture.allocator);
+    REQUIRE(polys.TryAppend(path.corridor.View()));
+    auto centerOf = [&](int64 index) noexcept {
+        Result<Vec3d> center = navigation->PolyCenter(agentIndex, polys[static_cast<usize>(index)]);
+        CHECK(center);
+        return center ? center.Value() : Vec3d();
+    };
+    const Vec3d beforeLink = centerOf(link - 1);
+    REQUIRE(Request(world, walker, goal, Move(path)).IsValid());
+    auto partTarget = [&]() noexcept {
+        auto target = WithCrowd(world, walker, [](CrowdFollowingComponent& value) noexcept {
+            return value.CurrentTargetLocation();
+        });
+        return target && target.Value().HasValue() ? target.Value().Value() : Vec3d();
+    };
+    auto partStart = [&]() noexcept {
+        auto read = WithCrowd(world, walker, [](CrowdFollowingComponent& value) noexcept {
+            return value.PathPartStartIndex();
+        });
+        return read ? read.Value() : int64{-1};
+    };
+    auto switchAt = [&](int64 index) noexcept {
+        CHECK(WithCrowd(world, walker, [&](CrowdFollowingComponent& value) noexcept {
+            value.OnCrowdPolyChanged(polys[static_cast<usize>(index)], polys[0],
+                                     ShortCorridorSwitch);
+        }));
+    };
+
+    // 끝이 link(L) — 끝 − 1, 목표는 L − 1 중심.
+    switchAt(link - partSize);
+    CHECK(partStart() == link - partSize);
+    CHECK(partTarget().Equals(beforeLink, Tolerance));
+    // 끝 바로 앞이 link(끝 L + 1) — 끝 − 2, 목표는 L − 1 중심.
+    switchAt(link - partSize + 1);
+    CHECK(partStart() == link - partSize + 1);
+    CHECK(partTarget().Equals(beforeLink, Tolerance));
+    // 시작이 link — 시작 − 1.
+    switchAt(link);
+    CHECK(partStart() == link - 1);
+}
+
+// 42.5.4절: crowd가 smart link에 닿으면 경로 추종이 그 link를 맡고(처리기가 한 번 불리고 지금
+// custom link가 그 link) crowd는 기다린다. FinishUsingCustomLink가 crowd에 끝을 알리면(UE
+// OnAgentFinishedCustomLink) link를 지나 목표에 닿는다.
+TEST(CrowdFollowing_CustomLinkStartAndFinish) {
+    FinishRecord record;
+    // link 처리기가 참조로 잡는다 — World(fixture)보다 오래 산다.
+    uint32 reached = 0;
+    ObjectHandle reachedBy;
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    SpawnFloor(world, Vec3d(-CustomLinkFloorCenterX, 0.0, 0.0),
+               Vec3d(CustomLinkFloorHalf, LongHalfWidth, SlabHalfZ));
+    SpawnFloor(world, Vec3d(CustomLinkFloorCenterX, 0.0, 0.0),
+               Vec3d(CustomLinkFloorHalf, LongHalfWidth, SlabHalfZ));
+    auto proxy = world.SpawnActor<NavLinkProxy>();
+    REQUIRE(proxy);
+    ObjectHandle simple;
+    ObjectHandle smart;
+    REQUIRE(world.With<NavLinkProxy>(proxy.Value(), [&](NavLinkProxy& value) noexcept {
+        simple = value.LinkComponentHandle();
+        smart = value.SmartLinkComponentHandle();
+    }));
+    REQUIRE(world.With<NavLinkComponent>(
+        simple, [](NavLinkComponent& value) noexcept { return value.SetLinks({}).IsOk(); }));
+    REQUIRE(world.With<NavLinkCustomComponent>(smart, [&](NavLinkCustomComponent& link) noexcept {
+        link.SetLinkData(Vec3d(-LinkPointX, LineY, LinkPointZ),
+                         Vec3d(LinkPointX, LineY, LinkPointZ), NavLinkDirection::BothWays);
+        link.SetNavigationRelevancy(true);
+        link.SetMoveReachedLink(NavMoveReachedLinkDelegate::CreateLambda(
+            [&](NavLinkCustomComponent&, ObjectHandle pathFollowing, const Vec3d&) noexcept {
+                ++reached;
+                reachedBy = pathFollowing;
+            }));
+    }));
+    NavigationWorldSubsystem* const navigation = BuildNavmesh(world, VolumeScale);
+    REQUIRE(navigation != nullptr);
+    fixture.Frames(SettleFrames);
+
+    const Vec3d start(-CustomLinkWalkX, LineY, 0.0);
+    const Vec3d goal(CustomLinkWalkX, LineY, 0.0);
+    const Walker walker = SpawnWalker(world, start);
+    REQUIRE(!walker.crowd.IsNull());
+    Initialize(world, walker);
+    Record(world, walker, record);
+    fixture.Frames(1);
+    NavPath path = FindCrowdPath(world, *navigation, walker, start, goal);
+    REQUIRE(!path.partial);
+    REQUIRE(Request(world, walker, goal, Move(path)).IsValid());
+
+    // link에 닿으면 처리기가 한 번 불리고 crowd 경로 추종이 그 link를 맡는다.
+    for (int frame = 0; frame < MaxMoveFrames && reached == 0u; ++frame) {
+        fixture.Frames(1);
+    }
+
+    REQUIRE(reached == 1u);
+    CHECK(reachedBy == walker.crowd);
+    auto current = WithCrowd(world, walker, [](CrowdFollowingComponent& value) noexcept {
+        return value.CurrentCustomLink();
+    });
+    REQUIRE(current);
+    CHECK(current.Value() == smart);
+    // 맡은 동안 crowd는 기다린다 — 움직이지 않고 끝나지 않는다.
+    const Vec3d waiting = FeetOf(world, walker);
+    fixture.Frames(CustomLinkWaitFrames);
+    CHECK(Distance2D(FeetOf(world, walker), waiting) < CustomLinkStillTolerance);
+    CHECK(StatusOf(world, walker) == PathFollowingStatus::Moving);
+    CHECK(record.count == 0);
+    CHECK(reached == 1u);
+
+    // 끝을 알리면 link를 지나 목표에 닿는다.
+    CHECK(WithCrowd(world, walker, [&](CrowdFollowingComponent& value) noexcept {
+        value.FinishUsingCustomLink(smart);
+    }));
+    CHECK(RunUntilIdle(fixture, world, walker) < MaxMoveFrames);
+    REQUIRE(record.count == 1);
+    CHECK(record.last.code == PathFollowingResultCode::Success);
+    CHECK(Distance2D(FeetOf(world, walker), goal) < ArriveTolerance);
 }
 
 // 42.5.5절·차이 18: crowd가 받지 않는 경로(다른 nav agent, 옛 navmesh 빌드)는 Warning 뒤

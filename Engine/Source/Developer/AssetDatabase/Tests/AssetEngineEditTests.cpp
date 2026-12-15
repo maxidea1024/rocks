@@ -9,6 +9,7 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetDatabase/TemporaryFiles.h>
 #include <AssetRuntime/AssetTypeHooks.h>
+#include <AssetRuntime/PackageReader.h>
 #include <Core/Time/DateTime.h>
 #include <string.h>
 
@@ -392,6 +393,51 @@ TEST(AssetSources_EngineRootReserved) {
     REQUIRE(plainRoots.Load(scene.files));
     CHECK(plainRoots.Roots().Size() == 1 &&
           plainRoots.Roots()[0].name.View() == ProjectSourceRootName);
+}
+
+// id 지정 asset-new의 `/Engine`(Docs/Design/AssetSystem 7.1절 27 A2l — 엔진 콘텐츠를 같은 id로
+// 다시 만드는 쓸모, Terrain TNR16): 하위 폴더까지 만들어 저장하고 파일 헤더·색인 경로가 지정 id다.
+// 엔진 에셋의 id는 마운트가 달라도 점유이고, 지운 뒤에는 같은 id로 다시 만든다.
+TEST(AssetEdit_EngineNewFixedId) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    EngineEditScene scene(env, sources, "engine-new-fixed-id");
+    REQUIRE(scene.ready);
+    AssetService service(env.allocator, scene.layout, scene.Config(env));
+    REQUIRE(service.Initialize());
+    TextDiagnostics diagnostics(env.allocator);
+    const AssetId hole = FixedId(0xA2F7);
+    auto made = service.New(scene.lock, "TestAsset", "/Engine/Terrain/HoleLayer", hole, {},
+                            diagnostics, nullptr, nullptr);
+    REQUIRE(made);
+    CHECK(made.Value() == hole);
+    auto file = ReadPackage(
+        env.allocator, scene.files.Bytes("Engine/Content/Terrain/HoleLayer.rasset"), ReadOptions());
+    REQUIRE(file);
+    CHECK(file.Value().header.assetId == hole);
+    auto entry = service.Index().FindById(hole);
+    REQUIRE(entry);
+    CHECK(entry.Value()->path.View() == "/Engine/Terrain/HoleLayer" &&
+          scene.Matches(env, service.Index()));
+
+    // 다른 마운트에서도 점유다(`/Game` 경로에 엔진 Leaf의 id).
+    const AssetId leaf = FixedId(LeafId);
+    AssetDiagnostic failure;
+    CHECK(!service.New(scene.lock, "TestAsset", "/Game/Other", leaf, {}, diagnostics, nullptr,
+                       &failure) &&
+          failure.code == AssetDiagnosticCode::DuplicateAssetId && failure.related == leaf &&
+          !scene.files.Has("Content/Other.rasset"));
+
+    // 지운 뒤 같은 경로·같은 id로 다시 만든다(패키지 형식 판을 올린 뒤의 흐름).
+    REQUIRE(service.Packages().Close(hole));
+    AssetDeleteResult deleted(env.allocator);
+    REQUIRE(service.Delete(scene.lock, "/Engine/Terrain/HoleLayer", true, deleted));
+    auto again = service.New(scene.lock, "TestAsset", "/Engine/Terrain/HoleLayer", hole, {},
+                             diagnostics, nullptr, nullptr);
+    REQUIRE(again);
+    CHECK(again.Value() == hole && scene.Matches(env, service.Index()));
 }
 
 } // namespace asset_engine_edit_tests_file

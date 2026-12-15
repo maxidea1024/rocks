@@ -58,6 +58,10 @@ constexpr char DeferredDecalGBufferSource[] = "/Engine/Private/Decal/DeferredDec
 constexpr char LightFunctionAtlasRenderSource[] =
     "/Engine/Private/Lighting/LightFunctionAtlasRender.rsf";
 constexpr char DBufferDecalSource[] = "/Engine/Private/Decal/DBufferDecal.rsf";
+constexpr char VolumetricFogVoxelizeVertexSource[] =
+    "/Engine/Private/Fog/VolumetricFogVoxelizeVertex.rsf";
+constexpr char VolumetricFogVoxelizePixelSource[] =
+    "/Engine/Private/Fog/VolumetricFogVoxelizePixel.rsf";
 constexpr char DeferredDecalEmissiveSource[] = "/Engine/Private/Decal/DeferredDecalEmissive.rsf";
 constexpr char DeferredDecalAmbientOcclusionSource[] =
     "/Engine/Private/Decal/DeferredDecalAmbientOcclusion.rsf";
@@ -1056,6 +1060,48 @@ constexpr shader::ShaderTypeDesc MakeLightFunctionAtlasPixel() noexcept {
 
 constexpr shader::ShaderTypeDesc LightFunctionAtlasPixelDesc = MakeLightFunctionAtlasPixel();
 
+// 볼륨 머티리얼 voxel화(40.5i절 VF5)다: 엔진 VS와 Volume 영역 전용 머티리얼 PS(정점 입력 축 없음,
+// 경로 무관), 파라미터는 메시 pass 넷과 Fog(격자 — HeightFogConstants)다.
+constexpr shader::ShaderParameterLayout VolumetricFogVoxelizeLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<HeightFogConstants>()};
+
+bool VolumetricFogVoxelizeShouldCompile(Span<const uint8> traitsBytes, shader::VertexInputTypeId,
+                                        uint32, const shader::ShaderFormatFacts& format) noexcept {
+    material::MaterialShaderTraitsFixed traits;
+    if (!ReadTraits(traitsBytes, traits) || !VolumetricFogVoxelizePassNeeded(traits)) {
+        return false;
+    }
+
+    return static_cast<uint8>(material::MaterialCapabilityTierOf(format)) >=
+           static_cast<uint8>(traits.minimumTier);
+}
+
+constexpr shader::ShaderTypeDesc MakeVolumetricFogVoxelizeVertex() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        VolumetricFogVoxelizeVertexType, VolumetricFogVoxelizeVertexSource,
+        "VolumetricFogVoxelizeVertex", shader::ShaderStageVertex, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = VolumetricFogVoxelizeLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc MakeVolumetricFogVoxelizePixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        VolumetricFogVoxelizePixelType, VolumetricFogVoxelizePixelSource,
+        "VolumetricFogVoxelizePixel", shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.flags = shader::ShaderTypeMaterialShader | shader::ShaderTypeDomainSpecific;
+    desc.materialShouldCompile = &VolumetricFogVoxelizeShouldCompile;
+    desc.parameterLayouts = VolumetricFogVoxelizeLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc VolumetricFogVoxelizeVertexDesc =
+    MakeVolumetricFogVoxelizeVertex();
+constexpr shader::ShaderTypeDesc VolumetricFogVoxelizePixelDesc = MakeVolumetricFogVoxelizePixel();
+
 // 굴절 적용 PS(28.4절 — 정점 입력 축 없음, 두 렌더 경로)다.
 constexpr shader::ShaderParameterLayout DistortionApplyLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
@@ -1395,6 +1441,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &DeferredDecalEmissivePixelDesc,
                                                    &DeferredDecalAmbientOcclusionPixelDesc,
                                                    &LightFunctionAtlasPixelDesc,
+                                                   &VolumetricFogVoxelizeVertexDesc,
+                                                   &VolumetricFogVoxelizePixelDesc,
                                                    &SkyTransmittanceLutComputeDesc,
                                                    &SkyMultiScatteringLutComputeDesc,
                                                    &SkyViewLutComputeDesc,
@@ -1469,6 +1517,12 @@ bool RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
         return formatFits;
     }
 
+    // Volume은 볼륨 안개 voxel화만 쓴다(40.5i절 VF5 — albedo·extinction·emissive, shading model
+    // 무관).
+    if (traits.domain == MaterialDomain::Volume) {
+        return formatFits;
+    }
+
     if (traits.domain != MaterialDomain::Surface ||
         (traits.blendMode != BlendMode::Opaque && traits.blendMode != BlendMode::Masked &&
          !TranslucentPassNeeded(traits))) {
@@ -1485,6 +1539,10 @@ bool RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
 
 bool LightFunctionAtlasPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return traits.domain == MaterialDomain::LightFunction && traits.lightFunctionAtlasCompatible;
+}
+
+bool VolumetricFogVoxelizePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::Volume;
 }
 
 bool TranslucentPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
@@ -1596,6 +1654,16 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
         const bool complete =
             !needed || !shader::ShaderTypeAvailableInFormat(LightFunctionAtlasPixelDesc, facts) ||
             set.FindMaterialEntry(bundleId, LightFunctionAtlasPixelDesc.nameHash,
+                                  shader::NoVertexInputType)
+                .IsOk();
+        return complete ? MaterialBundleState::Complete : MaterialBundleState::Incomplete;
+    }
+
+    // Volume 영역은 볼륨 안개 voxel화 PS가 있어야 한다(40.5i절 VF5 — 정점 입력 축 없음).
+    if (traits.domain == MaterialDomain::Volume) {
+        const bool complete =
+            !shader::ShaderTypeAvailableInFormat(VolumetricFogVoxelizePixelDesc, facts) ||
+            set.FindMaterialEntry(bundleId, VolumetricFogVoxelizePixelDesc.nameHash,
                                   shader::NoVertexInputType)
                 .IsOk();
         return complete ? MaterialBundleState::Complete : MaterialBundleState::Incomplete;

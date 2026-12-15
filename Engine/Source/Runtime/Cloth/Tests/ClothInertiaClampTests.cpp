@@ -145,29 +145,42 @@ uint64 ClampTestBits(double value) noexcept {
 
 } // namespace
 
-// 선속도(10.3.2절 3): 성분마다 maxV × s로 자르고, FLT_MAX 성분과 음수 상한은 자르지 않는다. 남는
-// 몫 (D − V × dt) / s가 그룹 이동이다. D = (60, 30, −90), dt = 1/64면 V = (3840, 1920, −5760)이다.
+// 선속도(10.3.2절 3): 성분마다 maxV × s로 자르고(음수 성분은 −k), FLT_MAX 성분과 음수 상한은 자르지
+// 않는다. 남는 몫 (D − V × dt) / s가 그룹 이동이다. D = (60, 30, −90), dt = 1/64면
+// V = (3840, 1920, −5760)이다.
 TEST(ClothInertiaClamp_LinearVelocity) {
     SystemAllocator allocator;
     const double scales[] = {1.0, 2.0};
     // x 한계 1000 × s, 남는 몫 (60 − 1000 × s / 64) / s다.
     const double expectedX[] = {1000.0, 2000.0};
     const float expectedGroupX[] = {44.375f, 14.375f};
+    // z는 (−90 + 1000 × s / 64) / s다.
+    const float expectedGroupZ[] = {-74.375f, -29.375f};
     for (usize index = 0; index < 2; ++index) {
         ClothSolverState state(allocator);
         state.deltaTime = ClampTestDelta;
         state.solverScale = scales[index];
         ClothSolverCloth cloth(allocator);
         cloth_solver::ClothReferenceMotion motion = ClampTestFullMotion();
-        motion.maxLinearVelocity = Vec3(1000.0f, NumericLimits<float>::Max(), -1.0f);
+        motion.maxLinearVelocity = Vec3(1000.0f, NumericLimits<float>::Max(), 1000.0f);
         ClampTestApply(state, cloth, ClampTestPlace(Quatd::Identity(), Vec3d(0.0, 0.0, 0.0)),
                        ClampTestPlace(Quatd::Identity(), Vec3d(60.0, 30.0, -90.0)), motion);
-        CHECK(
-            ClampTestExact(cloth.appliedLinearVelocity, Vec3d(expectedX[index], 1920.0, -5760.0)));
+        CHECK(ClampTestExact(cloth.appliedLinearVelocity,
+                             Vec3d(expectedX[index], 1920.0, -expectedX[index])));
         CHECK(cloth.groupTranslation.x == expectedGroupX[index]);
         CHECK(cloth.groupTranslation.y == 0.0f);
-        CHECK(cloth.groupTranslation.z == 0.0f);
+        CHECK(cloth.groupTranslation.z == expectedGroupZ[index]);
     }
+
+    // 음수 상한은 자르지 않는다.
+    ClothSolverState state(allocator);
+    state.deltaTime = ClampTestDelta;
+    ClothSolverCloth cloth(allocator);
+    cloth_solver::ClothReferenceMotion motion = ClampTestFullMotion();
+    motion.maxLinearVelocity = Vec3(-1.0f, -1.0f, -1.0f);
+    ClampTestApply(state, cloth, ClampTestPlace(Quatd::Identity(), Vec3d(0.0, 0.0, 0.0)),
+                   ClampTestPlace(Quatd::Identity(), Vec3d(60.0, 30.0, -90.0)), motion);
+    CHECK(ClampTestExact(cloth.appliedLinearVelocity, Vec3d(3840.0, 1920.0, -5760.0)));
 }
 
 // 보관(10.2.4절 7, 10.3.2절 4): 자르기가 없으면 V = A_T / dt를 월드로 돌려 보관하고 A_T = V × dt로
@@ -426,6 +439,15 @@ TEST(ClothInertiaClamp_Golden) {
     ClampTestApply(state, fresh, ClampTestPlace(Quatd::Identity(), Vec3d(0.0, 0.0, 0.0)),
                    ClampTestPlace(Quatd(0.0, 0.0, 1.0, 0.0), Vec3d(0.0, 0.0, 0.0)), speed);
     CHECK(ClampTestBits(fresh.appliedAngularVelocity.z) == 0x4008CCCCC0000000ull);
+
+    // 성분이 여럿인 ω: 축 (0.6, 0, 0.28) 180°, maxAV = 3.1f다. maxAV × (1/√n)이고 maxAV / √n이면
+    // x·z가 1 ulp 갈린다(…2EA4·…B412). float 제곱 비교와 double 제곱 비교는 경계에서만 갈린다.
+    ClothSolverCloth spread(allocator);
+    ClampTestApply(state, spread, ClampTestPlace(Quatd::Identity(), Vec3d(0.0, 0.0, 0.0)),
+                   ClampTestPlace(Quatd(0.6, 0.0, 0.28, 0.0), Vec3d(0.0, 0.0, 0.0)), speed);
+    CHECK(ClampTestBits(spread.appliedAngularVelocity.x) == 0x4006792CE33A2EA5ull);
+    CHECK(spread.appliedAngularVelocity.y == 0.0);
+    CHECK(ClampTestBits(spread.appliedAngularVelocity.z) == 0x3FF4F9A15C9CB413ull);
 }
 
 // 검사(10.3.1절): 전역 상한이 음수·NaN·무한이면 InvalidArgument이고 상태가 그대로다.

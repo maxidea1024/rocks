@@ -47,29 +47,46 @@ bool JudgeBudgetCase(const BudgetTargets& targets, const BudgetCaseResult& resul
         passed = false;
     }
 
+    if (targets.gpu > 0.0 && result.gpuBusy.p95 > targets.gpu) {
+        Log::Error(LogUiDemo,
+                   "Budget case {Case}: GPU busy time p95 {Value:.3f} ms exceeds {Target:.3f} ms",
+                   result.name, result.gpuBusy.p95, targets.gpu);
+        passed = false;
+    }
+
     return passed;
 }
 
-bool JudgeBudgetCounts(const BudgetCaseResult& result) noexcept {
+bool JudgeBudgetCounts(const BudgetCaseResult& result, uint32 frames) noexcept {
     const ListViewStats& stats = result.listStats;
-    if (stats.refreshes == 0 && stats.topRebuilds == 0 && stats.hierarchyRebuilds == 0) {
-        return true;
+    bool passed = true;
+    // 보기가 움직이지 않으면 세 크기가 모두 0으로 같아 통과해 버리므로 먼저 본다(50.2절).
+    if (stats.rowsReused < frames || stats.rowsCreated != 0) {
+        Log::Error(LogUiDemo,
+                   "Budget case {Case}: the view did not scroll by reusing rows (reused {Reused} "
+                   "for {Frames} frames, created {Created})",
+                   result.name, stats.rowsReused, frames, stats.rowsCreated);
+        passed = false;
     }
 
-    Log::Error(LogUiDemo,
-               "Budget case {Case}: scrolling ran item-count work (Refresh {Refreshes}, "
-               "RebuildTops {Tops}, RebuildHierarchy {Hierarchy})",
-               result.name, stats.refreshes, stats.topRebuilds, stats.hierarchyRebuilds);
-    return false;
+    if (stats.refreshes != 0 || stats.topRebuilds != 0 || stats.hierarchyRebuilds != 0) {
+        Log::Error(LogUiDemo,
+                   "Budget case {Case}: scrolling ran item-count work (Refresh {Refreshes}, "
+                   "RebuildTops {Tops}, RebuildHierarchy {Hierarchy})",
+                   result.name, stats.refreshes, stats.topRebuilds, stats.hierarchyRebuilds);
+        passed = false;
+    }
+
+    return passed;
 }
 
 // 묶음(같은 보기, 크기 오름차순)의 횟수가 크기마다 같고 시간이 크기에 비례하지 않는지 본다.
-bool JudgeBudgetGroup(Span<const BudgetCaseResult> group) noexcept {
+bool JudgeBudgetGroup(Span<const BudgetCaseResult> group, uint32 frames) noexcept {
     bool passed = true;
     const BudgetCaseResult& smallest = group[0];
     const BudgetCaseResult& largest = group[group.Size() - 1];
     for (const BudgetCaseResult& result : group) {
-        passed = JudgeBudgetCounts(result) && passed;
+        passed = JudgeBudgetCounts(result, frames) && passed;
         if (result.listStats.rowsCreated != smallest.listStats.rowsCreated ||
             result.listStats.rowsReused != smallest.listStats.rowsReused ||
             result.allocations != smallest.allocations) {
@@ -118,6 +135,7 @@ void WriteBudgetCase(JsonWriter& writer, const BudgetCaseResult& result) noexcep
     (void)writer.Key("expectedPaintingElements");
     (void)writer.UInt64(result.expectedPaintingElements);
     WriteBudgetPercentiles(writer, "gameUi", result.gameUi);
+    WriteBudgetPercentiles(writer, "modelUpdate", result.modelUpdate);
     (void)writer.Key("stages");
     (void)writer.BeginObject();
     for (usize stage = 0; stage < FrameStageCount; ++stage) {
@@ -126,7 +144,36 @@ void WriteBudgetCase(JsonWriter& writer, const BudgetCaseResult& result) noexcep
 
     (void)writer.EndObject();
     WriteBudgetPercentiles(writer, "laneUi", result.laneUi);
+    WriteBudgetPercentiles(writer, "laneBuild", result.laneBuild);
     WriteBudgetPercentiles(writer, "laneResidual", result.laneResidual);
+    (void)writer.Key("laneFrames");
+    (void)writer.BeginObject();
+    (void)writer.Key("first");
+    (void)writer.UInt64(result.frames.first);
+    (void)writer.Key("last");
+    (void)writer.UInt64(result.frames.last);
+    (void)writer.EndObject();
+    (void)writer.Key("gpu");
+    (void)writer.BeginObject();
+    WriteBudgetPercentiles(writer, "busy", result.gpuBusy);
+    WriteBudgetPercentiles(writer, "span", result.gpuSpan);
+    (void)writer.Key("recordingsPerFrame");
+    (void)writer.Double(result.recordingsPerFrame);
+    (void)writer.Key("timestampInvalid");
+    (void)writer.UInt64(result.timestampInvalid);
+    (void)writer.Key("passes");
+    (void)writer.BeginArray();
+    for (usize index = 0; index < result.gpuPassCount; ++index) {
+        (void)writer.BeginObject();
+        (void)writer.Key("name");
+        (void)writer.String(result.gpuPasses[index].name);
+        (void)writer.Key("p95");
+        (void)writer.Double(result.gpuPasses[index].p95);
+        (void)writer.EndObject();
+    }
+
+    (void)writer.EndArray();
+    (void)writer.EndObject();
     if (result.counted) {
         const ListViewStats& stats = result.listStats;
         (void)writer.Key("list");
@@ -165,7 +212,7 @@ bool JudgeBudget(const BudgetRunInfo& info, const BudgetTargets& targets,
     const usize group = info.comparisonGroup;
     if (group != 0) {
         for (usize first = 0; first + group <= cases.Size(); first += group) {
-            passed = JudgeBudgetGroup(cases.Slice(first, group)) && passed;
+            passed = JudgeBudgetGroup(cases.Slice(first, group), info.frames) && passed;
         }
     }
 
@@ -177,13 +224,28 @@ void LogBudget(const BudgetRunInfo& info, Span<const BudgetCaseResult> cases) no
         Log::Info(LogUiDemo,
                   "Budget {Scene}/{Case}: game lane UI CPU p50 {GameP50:.3f} p95 {GameP95:.3f} max "
                   "{GameMax:.3f} ms, slot wait p95 {WaitP95:.3f} ms, render lane UI CPU p50 "
-                  "{LaneP50:.3f} p95 {LaneP95:.3f} max {LaneMax:.3f} ms, submit/present p95 "
-                  "{ResidualP95:.3f} ms, painting elements {Elements}",
+                  "{LaneP50:.3f} p95 {LaneP95:.3f} max {LaneMax:.3f} ms, painting elements "
+                  "{Elements}",
                   info.scene, result.name, result.gameUi.p50, result.gameUi.p95,
                   result.gameUi.maximum,
                   result.stages[static_cast<usize>(FrameStage::SlotWait)].p95, result.laneUi.p50,
-                  result.laneUi.p95, result.laneUi.maximum, result.laneResidual.p95,
-                  result.paintingElements);
+                  result.laneUi.p95, result.laneUi.maximum, result.paintingElements);
+        Log::Info(LogUiDemo,
+                  "Budget {Scene}/{Case}: model update p95 {ModelP95:.3f} ms, render lane build "
+                  "p95 {BuildP95:.3f} ms, submit/present p95 {ResidualP95:.3f} ms, GPU busy p50 "
+                  "{GpuP50:.3f} p95 {GpuP95:.3f} max {GpuMax:.3f} ms, GPU frame span p95 "
+                  "{SpanP95:.3f} ms, device recordings per frame {Recordings:.2f}, invalid "
+                  "timestamps {Invalid}",
+                  info.scene, result.name, result.modelUpdate.p95, result.laneBuild.p95,
+                  result.laneResidual.p95, result.gpuBusy.p50, result.gpuBusy.p95,
+                  result.gpuBusy.maximum, result.gpuSpan.p95, result.recordingsPerFrame,
+                  result.timestampInvalid);
+        for (usize index = 0; index < result.gpuPassCount; ++index) {
+            Log::Info(LogUiDemo, "Budget {Scene}/{Case}: GPU pass {Pass} p95 {P95:.3f} ms",
+                      info.scene, result.name, result.gpuPasses[index].name,
+                      result.gpuPasses[index].p95);
+        }
+
         if (result.counted) {
             const ListViewStats& stats = result.listStats;
             Log::Info(LogUiDemo,
@@ -234,6 +296,8 @@ Result<void> WriteBudgetReport(Allocator& allocator, StringView directory, Strin
     (void)writer.Double(targets.gameUi);
     (void)writer.Key("laneUiP95");
     (void)writer.Double(targets.laneUi);
+    (void)writer.Key("gpuP95");
+    (void)writer.Double(targets.gpu);
     (void)writer.EndObject();
     (void)writer.Key("judged");
     (void)writer.Bool(info.threadLane);

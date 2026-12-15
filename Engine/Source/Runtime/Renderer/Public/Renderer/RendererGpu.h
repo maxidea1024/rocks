@@ -1139,7 +1139,7 @@ private:
               wireframe(allocator), voxel(allocator), translucent(allocator), distortion(allocator),
               water(allocator), waterGBuffer(allocator), decalGBuffer(allocator),
               decalDBuffer(allocator), decalEmissive(allocator), decalAmbientOcclusion(allocator),
-              lightFunction(allocator), textures(allocator) {
+              lightFunction(allocator), volumetricFogVoxelize(allocator), textures(allocator) {
         }
 
         RenderMaterialId id;
@@ -1190,6 +1190,11 @@ private:
         MaterialPassShaders lightFunction;
         bool hasLightFunction = false;
         bool lightFunctionFailureReported = false;
+        // 볼륨 머티리얼 voxel화(40.5i절 VF5 — Volume 영역만)와 없다고 알렸는가(revision마다 한
+        // 번)다.
+        MaterialPassShaders volumetricFogVoxelize;
+        bool hasVolumetricFogVoxelize = false;
+        bool volumetricFogVoxelizeFailureReported = false;
         // 텍스처 slot k의 렌더 handle이다(Material::referencedTextures → RenderTextureRef).
         Array<RenderHandle> textures;
         // 그리기 기록 실패(텍스처 import 등)를 알렸는가(revision마다 한 번).
@@ -1279,6 +1284,17 @@ private:
     // RendererLightFunctionAtlas.cpp, 호환 아닌 머티리얼은 열지 않는다). 실패면 영어 이유다.
     const char* PrepareLightFunctionPass(const RenderMaterial& material, uint32 textureCount,
                                          MaterialGpu& entry) noexcept;
+    // Volume 머티리얼의 voxel화 PS를 연다(40.5i절 VF5 — RendererVolumetricFogVoxelize.cpp). 실패면
+    // 영어 이유다.
+    const char* PrepareVolumetricFogVoxelizePass(const RenderMaterial& material,
+                                                 uint32 textureCount, MaterialGpu& entry) noexcept;
+    // view의 볼륨 머티리얼 묶음을 atlas 둘에 그린다(40.5i절 VF5 — bindings는 View·Scene·Fog).
+    // 그린 묶음이 없으면 null atlas다.
+    Result<VolumetricFogVoxelTargets> AddVolumetricFogVoxelizePasses(
+        graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
+        PipelineCache& cache, Array<ImportedTexture>& importedTextures,
+        const MeshPassParameters* sceneParameters, const SharedConstantBindings& bindings,
+        Span<const InstanceBatch> batches, IntVec3 grid) noexcept;
     // 렌더러 광원 함수 slot마다 광원 profile atlas slice의 왼쪽 위 slot을 그린다(32.14.7절 RS9e4 —
     // view 0 상수, 장면 메시 pass 파라미터). PS가 없거나 기록하지 못한 slot은 1(광원 함수
     // 없음)이다. renderTarget이 거짓(CPU로 올린 배열)이면 그리지 않는다.

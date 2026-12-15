@@ -61,6 +61,7 @@ EditorLevelSession::~EditorLevelSession() {
 }
 
 Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noexcept {
+    CheckNotInWorldEndHook("Open");
     if (config_.assets == nullptr || config_.types == nullptr || !config_.assets->IsOpen()) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -96,7 +97,7 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
         }
 
         document_.Reset();
-        world_.Reset();
+        ReleaseWorld();
         subsystemTypes_.Clear();
         if (auto closed = set.CloseOpened(before.View()); !closed) {
             Log::Warning(LogEditorBackend,
@@ -128,6 +129,7 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
     desc.objects.names = config_.names;
     desc.subsystems = subsystemTypes_.View();
     desc.settings = config_.settings;
+    desc.outerSubsystems = config_.outerSubsystems;
     auto madeWorld = UniquePtr<World>::TryMake(allocator_, allocator_, *config_.types, desc);
     if (!madeWorld) {
         return fail(Result<void>::Failure(madeWorld.Error()));
@@ -184,6 +186,7 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
 }
 
 Result<void> EditorLevelSession::Close(bool discard) noexcept {
+    CheckNotInWorldEndHook("Close");
     if (!IsOpen()) {
         return Result<void>::Success();
     }
@@ -284,6 +287,7 @@ void EditorLevelSession::RemoveListener(EditorLevelSessionListener& listener) no
 }
 
 Result<void> EditorLevelSession::ClosePackage(AssetId id, bool discard) noexcept {
+    CheckNotInWorldEndHook("ClosePackage");
     if (IsOpen() && id == levelId_) {
         if (IsDirty() && !discard) {
             return Result<void>::Failure(ErrorCode::Busy);
@@ -347,7 +351,7 @@ Result<void> EditorLevelSession::Teardown() noexcept {
 
     documents_.Unregister(*document_);
     document_.Reset();
-    world_.Reset();
+    ReleaseWorld();
     subsystemTypes_.Clear();
     const AssetId id = levelId_;
     levelId_ = AssetId{};
@@ -363,6 +367,35 @@ Result<void> EditorLevelSession::Teardown() noexcept {
     }
 
     return closed;
+}
+
+void EditorLevelSession::ReleaseWorld() noexcept {
+    if (world_ == nullptr) {
+        return;
+    }
+
+    if (auto finished = world_->Shutdown(); !finished) {
+        Log::Fatal(LogEditorBackend,
+                   "The editor World could not shut down ({Error}); the level session cannot keep "
+                   "or retry it",
+                   ErrorCodeName(finished.Error()));
+    }
+
+    // Log::Fatal은 돌아오지 않는다 — 여기 오면 Shutdown이 끝났다.
+    if (config_.worldEnded.ended != nullptr) {
+        inWorldEndHook_ = true;
+        config_.worldEnded.ended(config_.worldEnded.context, *world_);
+        inWorldEndHook_ = false;
+    }
+
+    world_.Reset();
+}
+
+void EditorLevelSession::CheckNotInWorldEndHook(StringView call) const noexcept {
+    if (inWorldEndHook_) {
+        Log::Fatal(LogEditorBackend,
+                   "EditorLevelSession::{Call} was called from the editor World end hook", call);
+    }
 }
 
 void EditorLevelSession::ForgetAutosaved(AssetId id) noexcept {

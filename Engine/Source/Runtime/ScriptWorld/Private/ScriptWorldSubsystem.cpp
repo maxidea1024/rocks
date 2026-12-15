@@ -19,13 +19,13 @@ namespace rocks {
 
 namespace {
 
-// 서비스를 만드는 World다: Game·Tryout 종류(WorldSubsystemGameOnly — 편집·미리보기 World는
-// runtime을 공유하지 않는다, SR-D2)이고 바깥 계층이 스크립트 session을 내놓는다(35장 32.93절
-// f-D1 — catalog로 올리므로 스크립트 session 소유자가 없는 호스트·프로그램 없는 Tryout의 World에는
-// 생기지 않는다).
+// 서비스를 만드는 World다: Game·Tryout 종류(WorldSubsystemGameOnly)나 레벨 편집 World(Editor —
+// 35장 32.102절 f3-D3, 편집 모드)이고 바깥 계층이 스크립트 session을 내놓는다(32.93절 f-D1 —
+// catalog로 올리므로 스크립트 session 소유자가 없는 호스트·프로그램 없는 Tryout의 World에는 생기지
+// 않는다). 미리보기·프리팹 편집 World는 session을 받지 않는다(f3-D3).
 bool WantsScripts(const void* owner) noexcept {
     const World& world = *static_cast<const World*>(owner);
-    return WorldSubsystemGameOnly(owner) &&
+    return (WorldSubsystemGameOnly(owner) || world.Kind() == WorldKind::Editor) &&
            world.FindOuterSubsystem(SubsystemKeyOf<ScriptSession>()) != nullptr;
 }
 
@@ -111,8 +111,32 @@ Result<void> ScriptWorldSubsystem::Initialize(World& world) noexcept {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
+    // 레벨 편집 World는 편집 모드다(35장 32.104절 f3-D10·f3-D11).
+    const bool editing = world.Kind() == WorldKind::Editor;
     StringBuilder<256> reason(allocator_);
     if (auto bound = session->BindWorld(world, reason); !bound) {
+        // 편집 World는 스크립트 없이 연다(f3-D11 — 레벨을 열어야 스크립트를 고친다). 등록되지
+        // 않은 Sparks 형의 Actor는 레벨 읽기가 건너뛰고 패키지를 읽기 전용으로 연다(LP9).
+        if (editing) {
+            Log::Error(LogScriptWorld,
+                       "The level editor World {World} opens without Sparks scripts ({Error}): "
+                       "{Reason}",
+                       world.Name(), ErrorCodeName(bound.Error()), reason.View());
+            // 다시 묶기 실패면 runtime이 남아 형이 등록돼 있다: 닫아서 내린다(32.105절 — 레벨
+            // 읽기가 그 Actor를 LP9로 건너뛰게). 모듈 목록은 남고 다음 묶기가 새 runtime에
+            // 처음부터 등록한다.
+            if (session->Runtime() != nullptr && session->BoundWorld() == nullptr) {
+                if (auto closed = session->Close(); !closed) {
+                    Log::Error(LogScriptWorld,
+                               "The Sparks classes of World {World} stay registered after a "
+                               "failed bind ({Error}); their actors cannot be created",
+                               world.Name(), ErrorCodeName(closed.Error()));
+                }
+            }
+
+            return Result<void>::Success();
+        }
+
         Log::Error(LogScriptWorld,
                    "World {World} could not bind its script session ({Error}): {Reason}",
                    world.Name(), ErrorCodeName(bound.Error()), reason.View());
@@ -123,13 +147,17 @@ Result<void> ScriptWorldSubsystem::Initialize(World& world) noexcept {
     session_ = session;
     world_ = &world;
     pendingReported_ = false;
-    // service handle을 가로채는 관찰자다(f2b-D4 — service Awake·Enable보다 먼저 둔다).
-    session->Runtime()->SetStartObserver(&OnStartDone, this);
-    session->Runtime()->SetTickStateObserver(&OnTickState, this);
+    session->Runtime()->SetEditMode(editing);
+    // revision 관찰자는 편집 World에도 둔다(R2 제자리 교체 — f3-D10).
     session->Runtime()->SetRevisionObserver(&OnRevision, this);
-    // 물리 통지 관찰자다(f3-D5 — 레벨 Actor의 시작 겹침도 받게 자리보다 먼저 둔다).
-    physicsQueue_.Clear();
-    world.SetExternalPhysicsObserver(&OnPhysicsNotice, this);
+    if (!editing) {
+        // service handle을 가로채는 관찰자다(f2b-D4 — service Awake·Enable보다 먼저 둔다).
+        session->Runtime()->SetStartObserver(&OnStartDone, this);
+        session->Runtime()->SetTickStateObserver(&OnTickState, this);
+        // 물리 통지 관찰자다(f3-D5 — 레벨 Actor의 시작 겹침도 받게 자리보다 먼저 둔다).
+        physicsQueue_.Clear();
+        world.SetExternalPhysicsObserver(&OnPhysicsNotice, this);
+    }
     // `World` 문맥 객체(19.1절 f1-D3): 레벨 Actor의 Awake·Enable이 맺는 `on World.X` 연결이
     // 처음부터 원천을 찾도록 자리보다 먼저 둔다.
     auto made = world.Objects().NewObject<ScriptWorldContext>(world.Access(),
@@ -173,6 +201,12 @@ Result<void> ScriptWorldSubsystem::Initialize(World& world) noexcept {
                    world.Name(), failed, ErrorCodeName(placed.Error()));
         Unwind(world);
         return placed;
+    }
+
+    // 편집 World에는 WorldService·스크립트 단계가 없다(f3-D10 — 수명 hook·Tick이 돌지 않는다).
+    // 문맥 객체는 둔다(초기화자가 부르는 World host 함수의 문맥).
+    if (editing) {
+        return Result<void>::Success();
     }
 
     // WorldService(19.5절 f2b-D2·D3): 문맥 뒤(service가 `World`를 읽는다), 자리 앞.

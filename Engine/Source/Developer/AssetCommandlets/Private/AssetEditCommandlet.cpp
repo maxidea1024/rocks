@@ -31,12 +31,14 @@ constexpr StringView ReimportName = "asset-reimport";
 
 constexpr StringView NewUsage =
     "usage: asset-new <Type> <path> [<property>=<value>...] [--unset=<paths>] [--erase=<paths>]\n"
-    "                 [--project=<dir>] [--wait=<seconds>]\n"
+    "                 [--asset-id=<AssetId>] [--project=<dir>] [--wait=<seconds>]\n"
     "  Create the editor package <path> (a logical path such as /Game/Characters/Hero) with a\n"
     "  representative asset of <Type> (a type tool name), apply the assignments and save it.\n"
     "  Prints '<logical path> <AssetId>'. Values use the ReflectionText notation; references\n"
     "  are logical paths or AssetIds ('none' is null). Takes the project write lock; --wait\n"
-    "  waits up to that many seconds (0-86400) for it.\n";
+    "  waits up to that many seconds (0-86400) for it. --asset-id keeps a fixed id for the new\n"
+    "  asset, to rebuild it with the same id after a format change; the id must not be in use\n"
+    "  (index, open package, unreadable package).\n";
 
 constexpr StringView SetUsage =
     "usage: asset-set <path|AssetId> <property>=<value>... [--unset=<paths>] [--erase=<paths>]\n"
@@ -161,6 +163,8 @@ struct EditArgs {
     bool all = false;
     bool import = false;
     bool help = false;
+    // 지정 id(`--asset-id=` — asset-new, Docs/Design/AssetSystem 7.1절 27 A2l)다. 0이면 새 id다.
+    AssetId assetId{};
     Array<StringView> positional;
     Array<TextAssignment> assignments;
 };
@@ -173,6 +177,8 @@ struct EditGrammar {
     bool resets = false;
     bool force = false;
     bool infoFlags = false;
+    // `--asset-id=<AssetId>`(asset-new — 7.1절 27 A2l)을 받는지다.
+    bool assetId = false;
 };
 
 // list[start, end)를 kind 대입 하나로 붙인다(빈 항목은 false).
@@ -271,6 +277,21 @@ bool ParseEdit(Span<const StringView> args, const EditGrammar& grammar, EditArgs
                 }
 
                 *flag = true;
+                continue;
+            }
+
+            // 지정 id다(asset-import의 `--asset-id=`와 같은 규칙 — 이름은 대소문자 무시, 값은 0이
+            // 아닌 AssetId, 같은 인자 둘은 사용법 오류).
+            constexpr StringView AssetIdName = "--asset-id=";
+            if (grammar.assetId &&
+                argument.StartsWith(AssetIdName, StringComparison::IgnoreAsciiCase)) {
+                auto id = AssetId::TryParse(argument.SliceBytes(
+                    AssetIdName.ByteCount(), argument.ByteCount() - AssetIdName.ByteCount()));
+                if (!out.assetId.IsNull() || !id || id.Value().IsNull()) {
+                    return false;
+                }
+
+                out.assetId = id.Value();
                 continue;
             }
 
@@ -479,6 +500,7 @@ Result<int32> RunAssetNewCommand(void* context, Span<const StringView> args,
     EditGrammar grammar;
     grammar.positionalCount = 2;
     grammar.assignments = true;
+    grammar.assetId = true;
     bool done = false;
     auto usage = CheckUsage(output, ParseEdit(args, grammar, parsed), parsed, NewUsage, done);
     if (done) {
@@ -508,7 +530,7 @@ Result<int32> RunAssetNewCommand(void* context, Span<const StringView> args,
 
     AssetDiagnostic diagnostic;
     auto made = session.service->New(session.lock, parsed.positional[0], parsed.positional[1],
-                                     parsed.assignments.View(), session.diagnostics,
+                                     parsed.assetId, parsed.assignments.View(), session.diagnostics,
                                      &session.warnings, &diagnostic);
     if (auto warned = WriteWarnings(output, allocator, NewName, session.warnings); !warned) {
         return warned;

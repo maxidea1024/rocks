@@ -157,7 +157,7 @@ bool CheckRevision(const CommandHeader& header, const EditDocument& document,
 
 bool CheckField(const EditDocument& document, ObjectRegistry& registry,
                 const ObjectAccessContext& access, Allocator& allocator,
-                Span<const ObjectHandle> targets, PropertyPath path,
+                Span<const ObjectHandle> targets, PropertyPath path, EditOrigin origin,
                 CommandResult& result) noexcept {
     // 노출·ReadOnly는 대상마다 자기 스키마로 본다(파생 타입이 섞여도 같은 필드 ID는 같은 선언이다).
     PathFieldChain first;
@@ -184,7 +184,7 @@ bool CheckField(const EditDocument& document, ObjectRegistry& registry,
         }
     }
 
-    auto refused = CanEditTargets(registry, access, targets, path);
+    auto refused = CanEditTargets(registry, access, targets, path, origin);
     if (!refused) {
         Reject(result, TargetErrorIssue(refused.Error()), NoTargetIndex, refused.Error());
         return false;

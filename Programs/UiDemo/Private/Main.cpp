@@ -39,6 +39,7 @@
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <GraphicsTypes/GraphicsBackend.h>
 #include <HostConfig/HostSettings.h>
+#include <RenderBase/GpuTrace.h>
 #include <MetalGraphics/MetalDevice.h>
 #include <VulkanGraphics/VulkanDevice.h>
 #include <Launch/EntryPoint.h>
@@ -542,7 +543,15 @@ int Run(launch::ApplicationContext& context) noexcept {
 
     // 장치는 렌더 lane이 소유하고 UI는 LaneUiRenderer로만 그린다(Docs/Design/UiToolkit 18.5절).
     // --lane=inline은 lane 작업을 이 스레드에서 돌린다(Thread 모드와 같은 결과인지 비교할 때).
+    // 예산 측정의 GPU 장부다(Docs/Design/UiToolkit 50.2절 "GPU 측정"). lane보다 먼저 만들어 lane
+    // 종료 뒤·장치보다 먼저 부순다. --budget일 때만 lane 시작 전에 UI 렌더러에 넣는다(lane이 도는
+    // 동안 바꾸지 않는다).
+    render::GpuTrace budgetGpu(allocator, budget::BudgetGpuTraceSettings());
     StandaloneUiLaneProcessor processor(allocator);
+    if (!budgetScene.IsEmpty()) {
+        processor.Ui().SetGpuTrace(&budgetGpu);
+    }
+
     render::RenderLane lane(allocator, *created.Value());
     render::RenderLaneConfig laneConfig;
     laneConfig.mode = inlineLane ? render::RenderLaneMode::Inline : render::RenderLaneMode::Thread;
@@ -711,7 +720,9 @@ int Run(launch::ApplicationContext& context) noexcept {
         const graphics::DeviceInfo device = created.Value()->Info();
         const budget::BudgetRunDesc desc{.allocator = allocator,
                                          .renderer = renderer,
+                                         .laneRenderer = processor.Ui(),
                                          .lane = lane,
+                                         .gpu = budgetGpu,
                                          .device = device,
                                          .icons = icons,
                                          .font = font,

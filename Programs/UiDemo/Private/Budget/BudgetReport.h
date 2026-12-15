@@ -26,10 +26,10 @@ struct BudgetRunInfo {
 };
 
 // cases를 목표와 대조한다(threadLane일 때만 — 아니면 참). 넘은 항목마다 Error를 남기고 하나라도
-// 넘으면 거짓이다. 판정 항목: 그리기 Element 수(기대값이 있을 때), 게임 lane·렌더 lane UI CPU
-// p95(목표가 0이 아닐 때), 비교 묶음의 횟수(만든 줄·다시 쓴 줄·할당이 크기마다 같고 Refresh·
-// RebuildTops·RebuildHierarchy가 0)와 상대 시간(가장 큰 크기 p95 ≤ 가장 작은 크기 p95 × 1.25 +
-// 0.05 ms).
+// 넘으면 거짓이다. 판정 항목: 그리기 Element 수(기대값이 있을 때), 게임 lane·렌더 lane UI CPU·GPU
+// 바쁜 시간 p95(목표가 0이 아닐 때), 비교 묶음의 횟수(경우마다 다시 쓴 줄 ≥ 측정 프레임 수·만든
+// 줄 0, 만든 줄·다시 쓴 줄·할당이 크기마다 같고 Refresh·RebuildTops·RebuildHierarchy가 0)와 상대
+// 시간(가장 큰 크기 p95 ≤ 가장 작은 크기 p95 × 1.25 + 0.05 ms).
 bool JudgeBudget(const BudgetRunInfo& info, const BudgetTargets& targets,
                  Span<const BudgetCaseResult> cases) noexcept;
 

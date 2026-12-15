@@ -92,7 +92,8 @@ CommandResult EditCommands::SetInstancedType(const CommandHeader& header,
     PathStep fieldSteps[MaxPropertyPathSteps];
     const PathStep last = path.steps[path.steps.Size() - 1];
     const PropertyPath fieldPath = FieldPath(path, fieldSteps);
-    if (!CheckField(*document, registry, access, allocator_, targets, fieldPath, result)) {
+    if (!CheckField(*document, registry, access, allocator_, targets, fieldPath,
+                    ToEditOrigin(header.origin), result)) {
         return result;
     }
 

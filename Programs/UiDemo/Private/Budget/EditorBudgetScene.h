@@ -23,6 +23,7 @@ inline constexpr uint32 EditorBudgetToolBarButtons = 30;
 // CPU 목표(p95, ms)다(50.2절 "목표" — 60 Hz 프레임의 1/4 이하, 20.12절).
 inline constexpr double EditorBudgetGameUiTarget = 4.0;
 inline constexpr double EditorBudgetLaneUiTarget = 2.0;
+inline constexpr double EditorBudgetGpuTarget = 1.5;
 // 프레임마다 값을 바꾸는 PropertyGrid 숫자 칸 수다.
 inline constexpr uint32 EditorBudgetValueUpdates = 3;
 
