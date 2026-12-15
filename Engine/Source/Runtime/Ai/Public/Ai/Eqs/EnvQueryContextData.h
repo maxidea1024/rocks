@@ -3,6 +3,8 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Optional.h>
+#include <World/Navigation/NavAgentProperties.h>
 
 namespace rocks {
 
@@ -21,6 +23,9 @@ struct EnvQueryContextData {
     const EnvQueryItemType* valueType = nullptr;
     int32 numValues = 0;
     Array<uint8> rawData;
+    // navigation data 고르기 값이다(Docs/Design/AiRuntime 12.3절 — UE NavigationData context의
+    // Actor 대신 agent 값). 있으면 값이 0개여도 준비가 참이다.
+    Optional<NavAgentProperties> navigationData;
 };
 
 } // namespace rocks

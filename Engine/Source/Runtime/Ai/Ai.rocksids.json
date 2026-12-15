@@ -1389,6 +1389,69 @@
     },
     {
       "kind": "field",
+      "name": "rocks::EnvOverlapData::extentX",
+      "id": "785ab563b64b443ebbaf2702e4ebc1df",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvOverlapData::extentY",
+      "id": "d924449fdeb54cb8a0d1b71f5b3fe496",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvOverlapData::extentZ",
+      "id": "47140cbb95474bc8ad826a710651cc88",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvOverlapData::onlyBlockingHits",
+      "id": "4ebd074ff01640ff8ca5f35e17b9c572",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvOverlapData::overlapChannel",
+      "id": "5486423eb4884cce98ea9a3dd2dceb02",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvOverlapData::overlapComplex",
+      "id": "cfc9d0653f2f4abc8e1390177b77311e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvOverlapData::overlapShape",
+      "id": "6ab06ecc85da4329884d83c7c180fc77",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvOverlapData::shapeOffset",
+      "id": "fa91b5efecd94fafb3b281246088ccb6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvOverlapData::skipOverlapQuerier",
+      "id": "24e89bd8f90843b18cd7e162c2da02df",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::EnvQuery::options",
       "id": "605e52a08d9e4907ab62ecd464a5902c",
       "aliases": [],
@@ -1662,6 +1725,55 @@
     },
     {
       "kind": "field",
+      "name": "rocks::EnvQueryGeneratorOnCircle::traceData",
+      "id": "127195bebafb45ef86f767b973141dad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorPathingGrid::navigationFilter",
+      "id": "e51ad9fc0dd548e9be788e5a98465329",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorPathingGrid::pathToItem",
+      "id": "00df1e4f468d40d6a9b7b3cc94a980c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorPathingGrid::scanRangeMultiplier",
+      "id": "22e73a4651274a57b656de4e233d7ee2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorPathingGrid::useNavigationFilter",
+      "id": "b13e85107d8f4020a9e15e127e53ccf2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorProjectedPoints::navDataOverrideContext",
+      "id": "fb8fb92977964420ba31f783289d949d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorProjectedPoints::projectionData",
+      "id": "9f2bbe874b9045b6b23dd8d93dd92b30",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::EnvQueryGeneratorSimpleGrid::generateAround",
       "id": "fee70d3dca6d475293721a0550e50722",
       "aliases": [],
@@ -1853,6 +1965,195 @@
       "kind": "field",
       "name": "rocks::EnvQueryTestDot::testMode",
       "id": "2bcbed1d475d4698bfe08dc7804e5602",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryTestPathfinding::context",
+      "id": "9f308169963c4d358ba9395ffd1ef25b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryTestPathfinding::navDataOverrideContext",
+      "id": "16a2e4129df74c5b9040a02c4e91575f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryTestPathfinding::navigationFilter",
+      "id": "97ec24239fb14766bf9edd69b4989363",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryTestPathfinding::pathFromContext",
+      "id": "a19d0d9b27c940ceb8613c4f133898eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryTestPathfinding::skipUnreachable",
+      "id": "607b003c03c249bf9b9bfe3aa590af15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryTestPathfinding::testMode",
+      "id": "a85770defc394e1a864a34e946988bbe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryTestPathfinding::useNavigationFilter",
+      "id": "e4f0d6e1c3fa405e837c7e0856f89b1a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryTestPathfindingBatch::scanRangeMultiplier",
+      "id": "a96fe48c2a154359a51740b695dd7b37",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryTestProject::projectionData",
+      "id": "bd02637699bf4f7d96659668f4641439",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvTraceData::canDisableTrace",
+      "id": "f5608df5c592453ab479fdefcc9e8f4f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvTraceData::canProjectDown",
+      "id": "3fbfdf38709744928b0b85ca64ebd730",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvTraceData::canTraceOnGeometry",
+      "id": "81d62854cdaa470fb12c2dc2470a9e19",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvTraceData::canTraceOnNavMesh",
+      "id": "687ca4abc41b454fabe4f93c8f6aaaaf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvTraceData::extentX",
+      "id": "6a56a887ec704d4e98b42f9f39d262ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvTraceData::extentY",
+      "id": "845fbfc60a9040ba9a89b3578aab96a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvTraceData::extentZ",
+      "id": "885592e114974d838dcc22975dd97044",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvTraceData::navigationFilter",
+      "id": "84e4932b0da54f1993462637a7526d5c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvTraceData::onlyBlockingHits",
+      "id": "749cf7e7879b475caa4cdd9fca1380e0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvTraceData::postProjectionVerticalOffset",
+      "id": "8f2a56d91b8040798c8f3fc25d973b70",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvTraceData::projectDown",
+      "id": "1930ab4960c449f8b279a61d584fcde4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvTraceData::projectUp",
+      "id": "6f1f6877f80546c599d7ef53a8232a45",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvTraceData::traceChannel",
+      "id": "90db230222b7484e8c23a422ae07fabc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvTraceData::traceComplex",
+      "id": "d8482195558649069651d190b0c4aad4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvTraceData::traceMode",
+      "id": "d174a74f85654457b80fa736beed7f7a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvTraceData::traceProfileName",
+      "id": "d47ccba7c7574a7fa9637660718417a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvTraceData::traceShape",
+      "id": "1bd9cc672bea4ee4a0cb2a0a8259165b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvTraceData::useNavigationFilter",
+      "id": "ea943172517f464a89f6335240709836",
       "aliases": [],
       "retired": false
     },
@@ -2698,6 +2999,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::EnvOverlapData",
+      "id": "3f9a9e50875f4aa6b8e7b4ac46f95008",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EnvOverlapShape",
+      "id": "deb8a287fb9841728fc3ed5bc6650b9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::EnvQuery",
       "id": "b21a7f6aaf5142aeb58336da097a80fd",
       "aliases": [],
@@ -2714,6 +3029,13 @@
       "kind": "type",
       "name": "rocks::EnvQueryContextItem",
       "id": "938147b1250c4c1087206880d34a85b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EnvQueryContextNavigationData",
+      "id": "8d0ddbeb397b4d9bb0d6fc59230aa29c",
       "aliases": [],
       "retired": false
     },
@@ -2770,6 +3092,13 @@
       "kind": "type",
       "name": "rocks::EnvQueryGeneratorOnCircle",
       "id": "ecd181482d3e47b592a7ed4d739b277f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EnvQueryGeneratorPathingGrid",
+      "id": "ff40dd4cff9141aa9f1be093c852ea4e",
       "aliases": [],
       "retired": false
     },
@@ -2866,6 +3195,34 @@
     },
     {
       "kind": "type",
+      "name": "rocks::EnvQueryTestPathfinding",
+      "id": "c008225074894c538ccc8323776bc1df",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EnvQueryTestPathfindingBatch",
+      "id": "dbc3f604c100440db1da6eeed6d92995",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EnvQueryTestProject",
+      "id": "e28c8d35c725435dabee70289c9a2977",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EnvQueryTrace",
+      "id": "9341c5a513024681b6f75e8dae0cf8eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::EnvTestCost",
       "id": "6ade24da5cfd49908ae551aa9fb7f7c1",
       "aliases": [],
@@ -2901,6 +3258,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::EnvTestPathfinding",
+      "id": "5b7873495ac544eeb59e87006d28202a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::EnvTestPurpose",
       "id": "c243a7e8420842aeb1850e23592a3988",
       "aliases": [],
@@ -2917,6 +3281,20 @@
       "kind": "type",
       "name": "rocks::EnvTestScoreOperator",
       "id": "d70f0ba56ae54c82929918d83a44468e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EnvTraceData",
+      "id": "ac3b1c78595b47069c35e71ff27d7823",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EnvTraceShape",
+      "id": "316a9388f1bc4c01bebbdfa7405d3637",
       "aliases": [],
       "retired": false
     },
