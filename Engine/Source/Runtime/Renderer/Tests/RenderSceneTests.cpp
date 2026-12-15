@@ -652,9 +652,12 @@ TEST(RenderScene_DrawItemCacheAndWorldBounds) {
     REQUIRE(scene != nullptr);
     // 추가 한 번 + 머티리얼 추가 뒤 다시 만들기 한 번(23.4절 — 바뀐 머티리얼을 쓰는 행).
     CHECK(scene->DrawItemRebuilds() == 2);
-    // Draw section 하나: 위치 전용 depth·velocity·base pass·그림자 depth 순(23.4절 개정
-    // 32, 26.5절).
-    REQUIRE(scene->DrawItems(0).Size() == 4);
+    // Draw section 하나: 위치 전용 depth·velocity·base pass·그림자 depth·Wireframe 순(23.4절
+    // 개정 32, 26.5절, 42.5c절 RN6c — WPO가 아니라 머티리얼 없음·컬 없음).
+    REQUIRE(scene->DrawItems(0).Size() == 5);
+    CHECK(scene->DrawItems(0)[4] ==
+          (render::DrawItemKey{
+              render::MeshPass::Wireframe, MeshId(0), graphics::CullMode::None, {}, 0}));
     CHECK(scene->DrawItems(0)[3].pass == render::MeshPass::ShadowDepth);
     CHECK(scene->DrawItems(0)[0] ==
           (render::DrawItemKey{

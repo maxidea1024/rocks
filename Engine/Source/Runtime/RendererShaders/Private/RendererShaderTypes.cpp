@@ -87,6 +87,8 @@ constexpr char ShadowDepthMaterialSource[] = "/Engine/Private/Shadow/ShadowDepth
 constexpr char ShadowDepthPositionOnlySource[] =
     "/Engine/Private/Shadow/ShadowDepthPositionOnly.rsf";
 constexpr char PositionOnlyDepthSource[] = "/Engine/Private/BasePass/PositionOnlyDepth.rsf";
+constexpr char WireframeSource[] = "/Engine/Private/BasePass/WireframePass.rsf";
+constexpr char WireframeMaterialSource[] = "/Engine/Private/BasePass/WireframeMaterialPass.rsf";
 constexpr char VelocitySource[] = "/Engine/Private/BasePass/VelocityPass.rsf";
 constexpr char HzbBuildSource[] = "/Engine/Private/Scene/BuildHzb.rsf";
 constexpr char LightGridCountSource[] = "/Engine/Private/Lighting/LightGridCount.rsf";
@@ -261,6 +263,17 @@ constexpr shader::ShaderTypeDesc VelocityPositionOnlyVertexDesc =
 constexpr shader::ShaderTypeDesc VelocityPositionOnlyPixelDesc =
     MakeEngineMeshPass(VelocityPositionOnlyPixelType, VelocitySource, "VelocityPositionOnlyPixel",
                        shader::ShaderStagePixel);
+// 편집 Wireframe(42.5c절 RN6c)이다: 엔진 타입 둘(정점 입력 축)과 WPO 머티리얼 타입 둘이다.
+constexpr shader::ShaderTypeDesc WireframeVertexDesc = MakeEngineMeshPass(
+    WireframeVertexType, WireframeSource, "WireframeVertex", shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc WireframePixelDesc = MakeEngineMeshPass(
+    WireframePixelType, WireframeSource, "WireframePixel", shader::ShaderStagePixel);
+constexpr shader::ShaderTypeDesc WireframeMaterialVertexDesc = MakeMaterialPass(
+    WireframeMaterialVertexType, WireframeMaterialSource, "WireframeMaterialVertex",
+    shader::ShaderStageVertex, &MaterialPassShouldCompile<&WireframeMaterialNeeded>, 0);
+constexpr shader::ShaderTypeDesc WireframeMaterialPixelDesc = MakeMaterialPass(
+    WireframeMaterialPixelType, WireframeMaterialSource, "WireframeMaterialPixel",
+    shader::ShaderStagePixel, &MaterialPassShouldCompile<&WireframeMaterialNeeded>, 0);
 
 // 그림자 depth 타입(26.6절 RS3b): 메시 pass 파라미터 넷 + ShadowDepth다.
 constexpr shader::ShaderParameterLayout ShadowPassLayouts[] = {
@@ -1286,6 +1299,10 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &DepthPositionOnlyVertexDesc,
                                                    &VelocityPositionOnlyVertexDesc,
                                                    &VelocityPositionOnlyPixelDesc,
+                                                   &WireframeVertexDesc,
+                                                   &WireframePixelDesc,
+                                                   &WireframeMaterialVertexDesc,
+                                                   &WireframeMaterialPixelDesc,
                                                    &HzbBuildComputeDesc,
                                                    &LightGridCountComputeDesc,
                                                    &LightGridScanGroupComputeDesc,
@@ -1496,6 +1513,10 @@ bool DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) no
            (traits.usesWpo || traits.usesPdo || traits.usesOpacityMask);
 }
 
+bool WireframeMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::Surface && traits.usesWpo;
+}
+
 bool DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return !TranslucentPassNeeded(traits) && !SingleLayerWaterPassNeeded(traits) &&
            (traits.usesOpacityMask || traits.usesPdo);
@@ -1568,7 +1589,9 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
         present(DepthPassVertexDesc, all || DepthPassVertexNeeded(traits)) &&
         present(DepthPassPixelDesc, all || DepthPassPixelNeeded(traits)) &&
         present(ShadowDepthVertexDesc, all || ShadowDepthMaterialNeeded(traits)) &&
-        present(ShadowDepthPixelDesc, all || ShadowDepthMaterialNeeded(traits));
+        present(ShadowDepthPixelDesc, all || ShadowDepthMaterialNeeded(traits)) &&
+        present(WireframeMaterialVertexDesc, WireframeMaterialNeeded(traits)) &&
+        present(WireframeMaterialPixelDesc, WireframeMaterialNeeded(traits));
     return complete ? MaterialBundleState::Complete : MaterialBundleState::Incomplete;
 }
 

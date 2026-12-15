@@ -1,0 +1,21 @@
+// WPO 머티리얼의 편집 보기 모드 Wireframe pass다(머티리얼 셰이더 타입 WireframeMaterialVertex·
+// WireframeMaterialPixel — Docs/Design/Renderer 42.5c절 RN6c). UE는 위치를 바꾸는 머티리얼을 원래
+// 머티리얼에 색만 바꿔 그린다(FOverrideSelectionColorMaterialRenderProxy — 정점 변형과 마스크가 남는다,
+// PrimitiveDrawingUtils.cpp:1640–1650). 경로를 가리지 않는 pass라 렌더 경로 조건은 둘 다 거짓이다.
+
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 0
+#include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Private/BasePass/WireframeColor.rsh"
+
+VertexInputVaryings WireframeMaterialVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+    return MeshPassMaterialVertex(input, instanceId);
+}
+
+// 마스크면 버리고 인스턴스 Wireframe 색을 쓴다.
+float4 WireframeMaterialPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
+#if MATERIAL_USES_OPACITY_MASK
+    MeshPassClipMask(MeshPassMaterialPixelInputs(varyings, isFrontFace));
+#endif
+    return float4(WireframeLinearColor(varyings.instanceIndex), 1.0);
+}
