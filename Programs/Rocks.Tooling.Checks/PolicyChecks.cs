@@ -34,6 +34,14 @@ public static partial class PolicyChecks
         // msdfgen 원본 브랜치에서 옮긴 approximateSDF glue다. 원본 알고리즘의 우선순위 큐만 허용한다(msdfgen 자체가
         // std::vector를 쓰는 C++ 서드파티 — Docs/Design/Font/08-ThirdParty.ko.md 8.2절).
         ["Engine/Source/ThirdParty/Msdfgen/RocksApproximateSdf.cpp"] = Pattern("\\bstd\\s*::\\s*priority_queue\\b"),
+        // Plume 시험 fixture(시험 실행 파일만 링크 — Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.13-BasicModules.ko.md PU4f1c)의
+        // 그래프 조립 도움 함수는 핀·값 목록을 중괄호 목록 인자로 받는다(Tests 폴더에 있던 시험 도움을 옮긴 것).
+        ["Engine/Source/Developer/PlumeTestFixtures/Public/PlumeTestFixtures/PlumeScriptCallTestEnv.h"] = Pattern("\\bstd\\s*::\\s*initializer_list(?![A-Za-z0-9_])"),
+        ["Engine/Source/Developer/PlumeTestFixtures/Public/PlumeTestFixtures/PlumeScriptOpTestEnv.h"] = Pattern("\\bstd\\s*::\\s*initializer_list(?![A-Za-z0-9_])"),
+        ["Engine/Source/Developer/PlumeTestFixtures/Public/PlumeTestFixtures/PlumeScriptStageTestEnv.h"] = Pattern("\\bstd\\s*::\\s*initializer_list(?![A-Za-z0-9_])"),
+        ["Engine/Source/Developer/PlumeTestFixtures/Public/PlumeTestFixtures/PlumeScriptTestEnv.h"] = Pattern("\\bstd\\s*::\\s*initializer_list(?![A-Za-z0-9_])"),
+        ["Engine/Source/Developer/PlumeTestFixtures/Public/PlumeTestFixtures/PlumeSystemBindTestEnv.h"] = Pattern("\\bstd\\s*::\\s*initializer_list(?![A-Za-z0-9_])"),
+        ["Engine/Source/Developer/PlumeTestFixtures/Public/PlumeTestFixtures/PlumeSystemTestEnv.h"] = Pattern("\\bstd\\s*::\\s*initializer_list(?![A-Za-z0-9_])"),
     };
 
     // OS별 전처리기 분기다(C++23 #elifdef·#elifndef 포함). Base/Compiler.h만 ROCKS_PLATFORM_* 정의·검증을 위해 쓸 수 있다.

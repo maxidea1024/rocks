@@ -15,6 +15,9 @@ struct NamePoolConfig {
     // 기본값은 모든 bit(축소 없음)다. 기본값을 성능/보안 보장으로 해석하지 않는다. hash와 id는
     // 공개 저장 형식이 아니다.
     uint64 hashMask = NumericLimits<uint64>::Max();
+
+    // 모든 필드가 같은지다(필드가 늘어도 빠지지 않게 기본 비교).
+    bool operator==(const NamePoolConfig&) const noexcept = default;
 };
 
 // gate에서 복사한 bookkeeping snapshot이다. pending은 실제 할당 전 예약도 포함한다.

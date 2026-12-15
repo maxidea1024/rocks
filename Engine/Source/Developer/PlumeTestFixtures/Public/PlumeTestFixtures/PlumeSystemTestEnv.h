@@ -1,6 +1,6 @@
 #pragma once
 
-#include "PlumeScriptStageTestEnv.h"
+#include <PlumeTestFixtures/PlumeScriptStageTestEnv.h>
 
 #include <Base/InitializerList.h>
 #include <Plume/PlumeEngineTypes.h>

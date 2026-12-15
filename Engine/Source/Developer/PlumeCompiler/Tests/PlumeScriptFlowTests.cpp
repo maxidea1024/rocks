@@ -1,10 +1,11 @@
-#include "PlumeScriptTestEnv.h"
+#include <PlumeTestFixtures/PlumeScriptTestEnv.h>
 
 #include <Base/InitializerList.h>
 
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeExecutionState.h>
 #include <PlumeSchema/PlumeConvertConnection.generated.h>
+#include <TestSupport/Test.h>
 
 // 분기·변환·순회 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.4절 노드 규칙):
 // static 분기·단계·대상 선택(고르지 않은 쪽은 낮추지 않는다), Select·If의 static 입력(모든 경우를

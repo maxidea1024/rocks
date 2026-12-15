@@ -1,4 +1,5 @@
-#include "PlumeScriptTestEnv.h"
+#include <PlumeTestFixtures/PlumeScriptTestEnv.h>
+#include <TestSupport/Test.h>
 
 // 수식 속성(Particles.Initial.·Particles.Previous.) 시험이다(Docs/Design/Plume/
 // 06-ScriptGraphAndCompile/06.12.9-OptimizeAndCode.ko.md PU4d2, 06.12.10절 PU4d2 목록, UE

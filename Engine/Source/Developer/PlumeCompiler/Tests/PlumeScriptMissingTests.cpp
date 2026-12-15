@@ -1,8 +1,9 @@
-#include "PlumeSystemTestEnv.h"
+#include <PlumeTestFixtures/PlumeSystemTestEnv.h>
 
 #include <Base/InitializerList.h>
 #include <PlumeCompiler/PlumeCompilerVersion.h>
 #include <PlumeCompiler/PlumeMissingAttribute.h>
+#include <TestSupport/Test.h>
 
 // PU4f1b 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.14-Pu4fTests.ko.md): 갱신이
 // 쓰기보다 먼저 읽는 입자 속성(UE BuildMissingDefaults·HandleReadUnknownMissingDefault) — 단일
@@ -163,6 +164,13 @@ void MissingCounterChain(ScriptDoc& doc, Guid map, Guid output) noexcept {
 // spawnRead면 입자 생성이 Mass를 기본값 4로 읽어 Particles.Seen에 씀), 입자 갱신은 Mass(저장
 // 기본값 1 — linked면 Engine.DeltaTime 연결)·SpriteSize(기본값 없음)·Custom(기본값 없음, 표에도
 // 없음)·Position(근원 값)을 읽어 Age·Probe·Copy·Where에 쓴다. 갱신 get 노드 id다.
+// 입자 생성이 지역 이름 Local.Value를 어떻게 다루는가(binding 풀기 시험).
+enum class MissingLocal : uint8 {
+    Reads,
+    Writes,
+    None
+};
+
 enum class MissingSpawn : uint8 {
     Pass,
     WritesMass,
@@ -310,8 +318,25 @@ TEST(PlumeCompiler_ScriptMissingDefaultRules) {
     // UE HandleReadUnknownMissingDefault 순회: 지역 맵 읽기 연결은 그 이름을 binding으로 두고 그
     // 기본값 핀을 따라간다(안쪽 핀부터 저장 값), 외부 상수 연결은 binding에서 멈추고(byte 없음 —
     // 읽기 값은 그 외부 값), 연산 노드 연결은 핀 자신의 저장 값(없으면 빈 byte)이다. 메시지는
-    // 없다. 같은 이름 두 읽기는 처음 낮춘 읽기, 타입이 다른 두 읽기는 TypeMismatch다.
+    // 없다. 같은 이름 두 읽기는 처음 낮춘 읽기, 타입이 다른 두 읽기는 TypeMismatch다. 표에 근원이
+    // 있는 속성(Position)은 UE Binding 모드처럼 핀을 보지 않는다(저장 값이 있어도 bindings·byte
+    // 없음 — 커밋이 근원 값).
     ScriptEnv env;
+    {
+        ScriptDoc doc(env);
+        doc.deferMissingAttributes = true;
+        const Array<uint8> stored = FloatBytes({MissingOwner[0], MissingOwner[1], MissingOwner[2]});
+        const MissingGraph graph =
+            MissingReadInto(doc, "Particles.Position", "position", "Particles.Where",
+                            PlumeScriptRole::ParticleUpdate, "Particles.Position Default", &stored);
+        const PlumeCompiledScript compiled =
+            doc.Compile(graph.output, PlumeScriptRole::ParticleUpdate);
+        REQUIRE(compiled.succeeded);
+        REQUIRE(compiled.attributesMissing.Size() == 1);
+        CHECK(compiled.attributesMissing[0].bindings.IsEmpty());
+        CHECK(compiled.attributesMissing[0].defaultValue.IsEmpty());
+    }
+
     {
         ScriptDoc doc(env);
         doc.deferMissingAttributes = true;
@@ -589,8 +614,10 @@ TEST(PlumeCompiler_ScriptSpawnCommitsMissingDefaults) {
         CHECK(run.OutFloat(MissingMass, 0, 0) == MissingDeltaTime);
     }
 
-    for (const bool written : {true, false}) {
-        // 지역 binding: 생성 사슬이 그 이름을 썼으면 그 값, 아니면 다음(byte)이다.
+    for (const MissingLocal local :
+         {MissingLocal::Reads, MissingLocal::Writes, MissingLocal::None}) {
+        // 지역 binding: 생성이 그 이름을 쓰기 전에 읽었으면 그 첫 읽기 기본값(UE
+        // UniqueVarToChunk), 쓰기만 했거나 쓰지 않았으면 다음(byte)이다.
         const PlumeMissingAttribute given[] = {MissingEntry(env, MissingMass, PlumeTypes::Float,
                                                             FloatBytes({MissingOtherDefault}),
                                                             {"Local.Value"})};
@@ -598,10 +625,18 @@ TEST(PlumeCompiler_ScriptSpawnCommitsMissingDefaults) {
         doc.missingDefaults = given;
         const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
         const Guid output = doc.Output(PlumeScriptRole::ParticleSpawn);
-        if (written) {
+        if (local == MissingLocal::Writes) {
             const Guid set = doc.MapSet({{"Local.Value", "float"}});
             doc.SetValue(set, "Local.Value", FloatBytes({MissingLocalWritten}));
             doc.Connect(map, "Output", set, "Source");
+            doc.Connect(set, "Dest", output, "Source");
+        } else if (local == MissingLocal::Reads) {
+            const Guid get = doc.MapGet({{"Local.Value", "float"}});
+            doc.SetValue(get, "Local.Value Default", FloatBytes({MissingLocalWritten}));
+            const Guid set = doc.MapSet({{"Local.Other", "float"}});
+            doc.Connect(map, "Output", get, "Source");
+            doc.Connect(map, "Output", set, "Source");
+            doc.Connect(get, "Local.Value", set, "Local.Other");
             doc.Connect(set, "Dest", output, "Source");
         } else {
             doc.Connect(map, "Output", output, "Source");
@@ -613,7 +648,7 @@ TEST(PlumeCompiler_ScriptSpawnCommitsMissingDefaults) {
         ScriptRun run(compiled, MissingRows);
         run.Execute();
         CHECK(run.OutFloat(MissingMass, 0, 0) ==
-              (written ? MissingLocalWritten : MissingOtherDefault));
+              (local == MissingLocal::Reads ? MissingLocalWritten : MissingOtherDefault));
     }
 
     {

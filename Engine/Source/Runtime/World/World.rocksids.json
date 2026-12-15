@@ -4293,6 +4293,181 @@
       "retired": false
     },
     {
+      "kind": "subobject",
+      "name": "rocks::VolumetricCloud::volumetricCloudComponent",
+      "id": "ed9cccac11c14fc6b81720aefe74ce9a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumetricCloudComponent::aerialPerspectiveMieScatteringFadeDistance_",
+      "id": "3b5b0acfa7aa481fb0c5a581500c4c20",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumetricCloudComponent::aerialPerspectiveMieScatteringStartDistance_",
+      "id": "902bbe5fe76f47609617514c51ce0e6d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumetricCloudComponent::aerialPerspectiveRayleighScatteringFadeDistance_",
+      "id": "39336ffd275a414f8c15c4f3cb586a49",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumetricCloudComponent::aerialPerspectiveRayleighScatteringStartDistance_",
+      "id": "c5797433ab7742a9b3f69287592b3526",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumetricCloudComponent::groundAlbedo_",
+      "id": "b2566ed4aabc4cd9bc847dbbb304d5ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumetricCloudComponent::holdout_",
+      "id": "48d0341dd517473289c5135e5a6f8923",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumetricCloudComponent::layerBottomAltitude_",
+      "id": "881941e734544d519a9093f6df705b63",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumetricCloudComponent::layerHeight_",
+      "id": "6093c114e02a46c6b1c14e86cee723e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumetricCloudComponent::material_",
+      "id": "38da85813d0641aab7fee32f6898d98f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumetricCloudComponent::planetRadius_",
+      "id": "13918afeffc8400287db32352ca62c70",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumetricCloudComponent::reflectionViewSampleCountScale_",
+      "id": "ce76a68a76344382b308bbadbd792d0e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumetricCloudComponent::renderInMainPass_",
+      "id": "7ae9262336cf4ffda26d95c32bd5cce9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumetricCloudComponent::shadowReflectionViewSampleCountScale_",
+      "id": "248ad402651e4bf09059aba84bb14042",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumetricCloudComponent::shadowTracingDistance_",
+      "id": "ac784b1eba7e4b7ba8c2348c6948abc8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumetricCloudComponent::shadowViewSampleCountScale_",
+      "id": "aa3386775fcc493ca4914f5adb2598e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumetricCloudComponent::skyLightCloudBottomOcclusion_",
+      "id": "21b21b94b8ca44009c6119789a1a2a87",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumetricCloudComponent::stopTracingTransmittanceThreshold_",
+      "id": "f8d97669b13a4266bc775b28edcd2ffc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumetricCloudComponent::tracingMaxDistanceMode_",
+      "id": "556e6b4ea6c04ee5947774bd177f37ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumetricCloudComponent::tracingMaxDistance_",
+      "id": "bdb6a6dce91c431ab78a8211b85e00f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumetricCloudComponent::tracingStartDistanceFromCamera_",
+      "id": "348d1d0e8af94deea1220604b45a727d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumetricCloudComponent::tracingStartMaxDistance_",
+      "id": "4a56348ab3fa4d968a1ed8d6c97f6dfe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumetricCloudComponent::usePerSampleAtmosphericLightTransmittance_",
+      "id": "82828129a1874a35a0d1c383a3cf2622",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumetricCloudComponent::viewSampleCountScale_",
+      "id": "8f51eb63a89f45b48b762eca8feef647",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumetricCloudComponent::visibleInRealTimeSkyCaptures_",
+      "id": "cb7970f5f1fb49e8b59dcaf129507755",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "function",
       "name": "rocks::Actor::RequestDestroy",
       "id": "68359cc00eb444f6b73ebc0ff2c5e993",
@@ -5276,6 +5451,27 @@
       "kind": "type",
       "name": "rocks::Volume",
       "id": "31d00a092a0a4d08a20eda2e254b0c48",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::VolumetricCloud",
+      "id": "1fff48172ad840379cd5a33183d7eeb3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::VolumetricCloudComponent",
+      "id": "70178be2a66749cdadf37bef9ec567c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::VolumetricCloudTracingMaxDistanceMode",
+      "id": "bddb0710630a4011b8ef4cccba081512",
       "aliases": [],
       "retired": false
     }

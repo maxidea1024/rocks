@@ -29,6 +29,8 @@ enum class RenderLightRole : uint8 {
     ReflectionCapture,
     // 지역 안개 볼륨(Renderer 40.5e절 LFV1 — RenderLocalFogVolumeDesc로 보낸다).
     LocalFogVolume,
+    // 볼륨 구름(장면에 하나 — 가장 최근 것, Renderer 44.5a절 VC1).
+    VolumetricCloud,
     // 보내지 않는다(rect — RS9, Plane 반사 capture — RS-T18).
     Unsupported,
     // 광원 컴포넌트가 아니거나 사라졌다.
@@ -44,6 +46,7 @@ struct RenderLightRead {
     render::RenderSkyAtmosphereDesc atmosphere;
     render::RenderReflectionCaptureDesc capture;
     render::RenderLocalFogVolumeDesc localFogVolume;
+    render::RenderVolumetricCloudDesc cloud;
     // Unsupported가 Plane 반사 capture인가다(거짓이면 rect — 알림 문구가 다르다).
     bool planeReflectionCapture = false;
     // 광원이 지정 texture를 쓰는가, 그 에셋과 요구 차원이다: Sky·ReflectionCapture의 지정 cube
@@ -55,9 +58,10 @@ struct RenderLightRead {
     // local 광원(point·spot·rect)의 IES profile 에셋이다(Renderer 32.14.6절 RS9e3 — 없으면 null,
     // 장면 연결이 TextureLightProfile만 쓴다).
     AssetId profileTexture{};
-    // 광원 함수 머티리얼 에셋이다(Renderer 32.14.7절 RS9e4 — 없으면 null, 장면 연결이 LightFunction
-    // 영역 Ready 머티리얼만 desc.lightFunctionMaterial에 싣는다).
-    AssetId lightFunctionMaterial{};
+    // 머티리얼 에셋이다(없으면 null): local 광원의 광원 함수 머티리얼(Renderer 32.14.7절 RS9e4 —
+    // 장면 연결이 LightFunction 영역 Ready 머티리얼만 desc.lightFunctionMaterial에 싣는다)과 볼륨
+    // 구름 머티리얼(44.5a절 VC1 — Ready 머티리얼만 cloud.material에 싣는다)이다.
+    AssetId material{};
 };
 
 // component를 읽어 역할과 셰이더 값을 채운다(24.3절 desc 계산 — 단위 변환·온도 색·원뿔·source

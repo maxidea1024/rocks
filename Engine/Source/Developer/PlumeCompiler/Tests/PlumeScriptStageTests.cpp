@@ -1,7 +1,8 @@
-#include "PlumeScriptStageTestEnv.h"
+#include <PlumeTestFixtures/PlumeScriptStageTestEnv.h>
 
 #include <Base/InitializerList.h>
 #include <Core/Guid.h>
+#include <TestSupport/Test.h>
 
 // PU4e1 시스템·이미터 단계 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
 // 06.12.11-Composition.ko.md, 시험 목록 06.12.12절): 인스턴스 데이터셋 실행, Plume.EmitterRef

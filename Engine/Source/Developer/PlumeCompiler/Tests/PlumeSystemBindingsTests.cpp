@@ -1,10 +1,11 @@
 #include "../Private/PlumeSystemBindings.h"
-#include "PlumeScriptCallTestEnv.h"
-#include "PlumeSystemBindTestEnv.h"
-#include "PlumeSystemTestEnv.h"
+#include <PlumeTestFixtures/PlumeScriptCallTestEnv.h>
+#include <PlumeTestFixtures/PlumeSystemBindTestEnv.h>
+#include <PlumeTestFixtures/PlumeSystemTestEnv.h>
 
 #include <Base/InitializerList.h>
 #include <Plume/PlumeEngineConstants.h>
+#include <TestSupport/Test.h>
 
 // PU4e2c 결합 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md PU4e2
 // uniform 근원 결합·즉시 상수 값·이미터 제어 결합, 시험 목록 06.12.12절): 인스턴스 열, 엔진

@@ -260,11 +260,11 @@ ObjectRegistry& Engine::Objects() noexcept {
 }
 
 NamePool& Engine::Names() noexcept {
-    if (!names_) {
+    if (activeNames_ == nullptr) {
         Log::Fatal(LogEngine, "Engine::Names called before initialization");
     }
 
-    return *names_;
+    return *activeNames_;
 }
 
 const tags::TagDictionary& Engine::Tags() const noexcept {
@@ -338,6 +338,21 @@ Result<void> Engine::Initialize(const EngineConfig& config) noexcept {
         return Result<void>::Failure(error);
     };
 
+    // 바깥 이름 pool 계약이다(31.2절 바깥 pool — 단계를 시작하기 전에 값싸게 거부한다). 한도는 pool
+    // 소유자가 정했고, 닫힌 pool은 나중 intern 실패로 엉뚱한 단계에서 드러난다.
+    if (config_.sharedNames != nullptr) {
+        if (!(config_.names == NamePoolConfig{})) {
+            Log::Error(LogEngine, "EngineConfig::names cannot set limits when "
+                                  "EngineConfig::sharedNames borrows a name pool");
+            return fail(InitStage::ObjectRegistry, ErrorCode::InvalidArgument);
+        }
+
+        if (!config_.sharedNames->Stats().accepting) {
+            Log::Error(LogEngine, "EngineConfig::sharedNames is not an open name pool");
+            return fail(InitStage::ObjectRegistry, ErrorCode::InvalidArgument);
+        }
+    }
+
     // 시작 화면 진행(Docs/Design/SplashScreen 8.1절): 엔진 단계 모듈 → Registry·Subsystem → 마무리.
     ProgressScope progress(EngineInitTotalWork);
     EnterEngineInitStep(progress, EngineInitModulesWork, EngineInitModulesText);
@@ -405,20 +420,27 @@ Result<void> Engine::Initialize(const EngineConfig& config) noexcept {
         }
 
         // 엔진 이름 pool을 Registry보다 먼저 연다(31.2절 — Registry·World가 빌린다).
-        auto names = UniquePtr<NamePool>::TryMake(allocator_, allocator_);
-        if (!names) {
-            return fail(InitStage::ObjectRegistry, names.Error());
+        // 바깥 pool이면 만들지 않는다(31.2절 바깥 pool — 계약은 맨 앞에서 보았다).
+        if (config_.sharedNames != nullptr) {
+            activeNames_ = config_.sharedNames;
+        } else {
+            auto names = UniquePtr<NamePool>::TryMake(allocator_, allocator_);
+            if (!names) {
+                return fail(InitStage::ObjectRegistry, names.Error());
+            }
+
+            if (auto opened = names.Value()->Initialize(config_.names); !opened) {
+                return fail(InitStage::ObjectRegistry, opened.Error());
+            }
+
+            names_ = Move(names.Value());
+            activeNames_ = names_.Get();
         }
 
-        if (auto opened = names.Value()->Initialize(config_.names); !opened) {
-            return fail(InitStage::ObjectRegistry, opened.Error());
-        }
-
-        names_ = Move(names.Value());
         // 서브시스템 초기화 동안 만든 객체는 영구 영역에 둔다(GC 표식·sweep 비용 없음 — GC 설계
         // 13.7절, Docs/Design/GarbageCollectionScale.ko.md). 초기화 뒤 닫는다.
         auto objects = UniquePtr<ObjectRegistry>::TryMake(
-            allocator_, allocator_, *types_, config_.context, EngineRegistryOptions(*names_));
+            allocator_, allocator_, *types_, config_.context, EngineRegistryOptions(*activeNames_));
         if (!objects) {
             return fail(InitStage::ObjectRegistry, objects.Error());
         }
@@ -627,6 +649,8 @@ void Engine::Teardown(uint32 completedSteps, const char* stage) noexcept {
         names_.Reset();
     }
 
+    activeNames_ = nullptr;
+
     if (tags_) {
         tags::UnbindNativeTags(*tags_);
         tags_.Reset();
@@ -834,7 +858,7 @@ Result<World*> Engine::CreateWorld(const WorldCreateDesc& desc) noexcept {
     worldDesc.objects = desc.objects;
     // 호출자가 pool을 주지 않으면 엔진 이름 pool이다(31.2절).
     if (worldDesc.objects.names == nullptr) {
-        worldDesc.objects.names = names_.Get();
+        worldDesc.objects.names = activeNames_;
     }
     worldDesc.gcBudget = desc.gcBudget;
     worldDesc.gcSchedule = desc.gcSchedule;
@@ -1363,6 +1387,9 @@ Result<void> Engine::Shutdown() noexcept {
 
         names_.Reset();
     }
+
+    // 바깥 pool은 닫지 않는다(소유자 몫 — 31.2절).
+    activeNames_ = nullptr;
 
     if (tags_) {
         tags::UnbindNativeTags(*tags_);

@@ -6,7 +6,8 @@ using Rocks.Build.Rules;
 // the import commands and asset-cook. Developer module: the RocksCommandlet program registers these commands, and EngineTests calls the command
 // functions in process with test importers (the product executable registers real importers only).
 // ModuleLoader: the commands start the asset type module. Task: the index scan worker scheduler. AssetCooker: asset-cook (cook flow,
-// settings and the nugget cache).
+// settings and the nugget cache). LevelAssetsEditor (private): level-data-drop matches and drops level component data rows
+// (Docs/Design/LevelPackage section 7.3).
 public sealed class AssetCommandlets : EngineModuleRules
 {
     protected override string Group => "Developer";
@@ -14,4 +15,6 @@ public sealed class AssetCommandlets : EngineModuleRules
     protected override string ModuleName => "AssetCommandlets";
 
     protected override string[] PublicDependencies => ["AssetCooker", "AssetDatabase", "HostConfig", "ModuleLoader", "Projects", "Task"];
+
+    protected override string[] PrivateDependencies => ["LevelAssetsEditor"];
 }
