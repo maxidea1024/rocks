@@ -6,6 +6,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <EditorAssetSource/EditorAssetSource.h>
 #include <Object/ObjectAccessContext.h>
 #include <ShaderCore/ShaderFormatFacts.h>
 
@@ -125,6 +126,9 @@ struct EditorAssetSourceHostDesc {
     // 원천이 소유하는 메모리의 allocator다(null이면 원천 모듈 기본 — 시험의 실패 주입용,
     // EditorAssetSourceConfig::allocator).
     Allocator* sourceAllocator = nullptr;
+    // 원천 준비 방식이다(EditorAssetSourceConfig::prepareMode로 넘긴다 — 기본 Thread, 시험은
+    // 메모리 파일 시스템이라 Inline. Docs/Design/AssetSystem 22.4.2 9 AS5f3c).
+    EditorPrepareMode prepareMode = EditorPrepareMode::Thread;
 };
 
 } // namespace rocks

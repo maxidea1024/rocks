@@ -2,6 +2,7 @@
 #include "../../AssetDatabase/Tests/AssetDatabaseTestSupport.h"
 #include "SkinnedMeshTestSupport.h"
 
+#include <Mesh/Tests/NoClothingTestData.h>
 #include <AssetNugget/NuggetCache.h>
 #include <AssetNugget/NuggetCacheSettings.h>
 #include <AssetNugget/NuggetScc.h>
@@ -41,13 +42,6 @@ using rocks::test::mesh_cook_nugget_test::NuggetScene;
 using graphics::VertexFormat;
 using rocks::asset_database_test::TempProject;
 using namespace rocks::skinned_mesh_test;
-
-// 천 없는 메시의 천 데이터다(렌더 검증 인자 — Docs/Design/ClothSimulation 7.7.4절).
-const StructRefArray<ClothingData>& NoClothing() noexcept {
-    static SystemAllocator allocator;
-    static const StructRefArray<ClothingData> empty(allocator);
-    return empty;
-}
 
 namespace {
 
@@ -325,7 +319,8 @@ const SkeletalMesh* CookAndLoad(CookScene& scene, const SkeletalMeshCookProcesso
             bytes = read.Value();
         }
 
-        if (!ValidateSkinnedRenderLodBulk(lod, static_cast<uint32>(index), NoClothing(), bytes)) {
+        if (!ValidateSkinnedRenderLodBulk(lod, static_cast<uint32>(index), mesh_test::NoClothing(),
+                                          bytes)) {
             return nullptr;
         }
     }
@@ -714,8 +709,8 @@ TEST(SkeletalMeshCook_NuggetKeys) {
           graphics::VertexFormatNumber(VertexFormat::UShort4Unorm));
 }
 
-// 너겟 머리 왕복(프로필·morph 이름 원문·stream, bone map·필요 본, 영향 칸)과 손상(버전·LOD 수·남는
-// byte·빠진 byte·이름 길이).
+// 너겟 머리 왕복(프로필·morph 이름 원문·stream, bone map·필요 본, 영향 칸, 천 섹션)과 손상(버전·LOD
+// 수·남는 byte·빠진 byte·이름 길이·천 섹션 수).
 TEST(SkeletalMeshCook_NuggetHeader) {
     SystemAllocator allocator;
     NamePool names(allocator);
@@ -743,6 +738,13 @@ TEST(SkeletalMeshCook_NuggetHeader) {
     section.triangleCount = 2;
     section.forceOpaque = true;
     REQUIRE(lod.sections.TryPushBack(section));
+    SkinnedClothSection cloth;
+    cloth.sectionIndex = 0;
+    cloth.dataIndex = 3;
+    cloth.clothLod = 1;
+    cloth.influenceCount = ClothRenderInfluencesMultiple;
+    cloth.mappings = MeshRenderStream{MeshRenderStreamNone, 224, 4 * 5 * ClothRenderMappingBytes};
+    REQUIRE(lod.clothSections.TryPushBack(cloth));
     REQUIRE(data.lods.TryPushBack(Move(lod)));
     data.box = Box<double>(Vec3d(-1.0, -2.0, -3.0), Vec3d(1.0, 2.0, 3.0));
     data.sphereRadius = 4.0;
@@ -769,6 +771,12 @@ TEST(SkeletalMeshCook_NuggetHeader) {
           back.skinWeightProfiles[0].boneWeights.offset == 160);
     CHECK(back.morphTargets[0].name == other.TryFind("Smile").Value() &&
           back.morphTargets[0].deltaCount == 2 && back.morphTargets[0].deltas.byteSize == 40);
+    REQUIRE(back.clothSections.Size() == 1);
+    const SkinnedClothSection& backCloth = back.clothSections[0];
+    CHECK(backCloth.sectionIndex == 0 && backCloth.dataIndex == 3 && backCloth.clothLod == 1 &&
+          backCloth.influenceCount == ClothRenderInfluencesMultiple &&
+          backCloth.mappings.offset == 224 &&
+          backCloth.mappings.byteSize == 4 * 5 * ClothRenderMappingBytes);
 
     auto rejects = [&](auto&& mutate) noexcept {
         Array<uint8> broken(allocator);
@@ -804,9 +812,14 @@ TEST(SkeletalMeshCook_NuggetHeader) {
         CHECK(read.IsOk() || read.Error() == ErrorCode::CorruptData);
     }
 
-    // morph 이름 byte 수(끝에서 이름 5 + 수 4 + stream 20 + 앞 4)를 크게 한다.
+    // 끝은 천 섹션(수 4 + 항목 36)이다. 천 섹션 수를 크게 하고, morph 이름 byte 수(그 앞에서 이름 5
+    // + 수 4 + stream 20 + 앞 4)를 크게 한다.
+    constexpr usize ClothTailBytes = 4 + 4 * 4 + 20;
     CHECK(rejects([](Array<uint8>& b) noexcept {
-        StoreLittleEndian<uint32>(b.Data() + b.Size() - 20 - 4 - 5 - 4, 0xffffu);
+        StoreLittleEndian<uint32>(b.Data() + b.Size() - ClothTailBytes, 2u);
+    }));
+    CHECK(rejects([](Array<uint8>& b) noexcept {
+        StoreLittleEndian<uint32>(b.Data() + b.Size() - ClothTailBytes - 20 - 4 - 5 - 4, 0xffffu);
     }));
     // LOD 수 초과는 쓰기에서 막는다.
     SkeletalMeshRenderData many(allocator);

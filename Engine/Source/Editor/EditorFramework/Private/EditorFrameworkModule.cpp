@@ -6,6 +6,7 @@
 #include "Shell/ShellAssetEditing.h"
 #include "Shell/ShellAssetWindows.h"
 #include "Shell/ShellAssetKinds.h"
+#include "Shell/ShellAssetSource.h"
 #include "Shell/ShellAssets.h"
 #include "Shell/AutosaveRestoreWindow.h"
 #include "Shell/ShellAutosave.h"
@@ -73,6 +74,7 @@
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiWindowHost/Text/FontText.h>
 #include <UiWindowHost/Text/FontTextShaper.h>
+#include <UiWindowHost/Text/UiFontSettings.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
 
 namespace rocks::editor {
@@ -323,6 +325,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::ProjectOpenFailed);
     }
 
+    // 에디터 에셋 원천이다(39.3절 4 ES4a): 에셋 재료 바로 뒤, 레벨 재료(편집 World)·Tryout보다 먼저
+    // 만들어 그 둘보다 나중에 부순다. 시작은 셸 알림 서비스가 붙은 뒤다(실패 알림이 보이게).
+    ShellAssetSource assetSource(allocator, *args.modules, assets.Session(), assets.Types(),
+                                 assets.Names(), notifications);
+
     // 패널 글자 셰이퍼다(셸 글꼴 — Output Log·확장 패널이 함께 쓴다).
     auto shaper = SharedPtr<ui::FontTextShaper>::TryMake(allocator, allocator, font);
     if (!shaper) {
@@ -355,7 +362,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 셸 Tryout 재료다(35.13절 2 — 레벨 세션을 관찰하므로 레벨 재료 뒤에 만들어 먼저 부순다).
     // 소멸이 세션을 끝내고 엔진 묶음을 놓는다(창 집합보다 나중에 부서진다).
     ShellTryout tryout(allocator, *args.modules, levels, notifications, args.settings,
-                       assets.Session().Layout(), args.previewTextService);
+                       assets.Session().Layout(), &assetSource,
+                       {args.bootTryoutSettings, args.bootTryoutState}, args.previewTextService);
     if (auto initialized = tryout.Initialize(shellCommands.PlayWorld(), commands.Bindings());
         !initialized) {
         Log::Error(LogEditorFramework, "The Tryout commands could not be made ({Error})",
@@ -596,17 +604,27 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         ShellLevels* levels;
         ShellProgress* progress;
         const ShellTryout* tryout;
+        const ShellAssetSource* assetSource;
     };
     BackgroundTargets backgroundTargets{.settings = &settingsSync,
                                         .assets = &assets,
                                         .levels = &levels,
                                         .progress = &progress,
-                                        .tryout = &tryout};
+                                        .tryout = &tryout,
+                                        .assetSource = &assetSource};
     BackgroundTargets* background = &backgroundTargets;
     ui::UiWindowSet windows(allocator, renderer, {}, icons,
                             MakeLabelFactory(allocator, labelShaper));
     windows.SetFrameStats(args.frameStats);
     windows.SetFontText(&font);
+    // 글자 거리장 정책은 ui.font.* 설정이다(Docs/Design/UiToolkit 49.2절 UO1b1 — 콘솔에서 바꾼 값이
+    // 다음 그리기부터 반영된다). 설정 문맥이 없는 셸(시험 호스트)은 읽을 수 없어 기본 정책
+    // 그대로다.
+    if (args.settings != nullptr) {
+        windows.SetFontRasterPolicySource(
+            Delegate<text::FontRasterPolicy()>::CreateStatic(&ui::ReadUiFontRasterPolicy));
+    }
+
     // 개발 빌드는 모든 창에 키 보기(Ctrl+Alt+K — Docs/Design/Localization 7.8절)를 건다.
     if constexpr (!IsReleaseBuild) {
         if (auto attached = windows.SetTextKeyViewer(labelShaper); !attached) {
@@ -641,7 +659,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         background->assets->Tick();
         background->levels->Tick();
         const bool progressPending = background->progress->Pull();
-        return progressPending || background->tryout->NeedsFrames();
+        // 원천에 준비 기록이 남았으면 유휴 대기를 줄인다(39.3절 4 — 프레임 갱신이 거둔다).
+        return progressPending || background->tryout->NeedsFrames() ||
+               background->assetSource->HasPendingWork();
     }));
     // 진행 창은 창 집합을 바꿔도 되는 프레임 갱신에서 열고 닫는다(28.5절 5 — 백그라운드 갱신은
     // live resize 바로 그리기에서도 불린다). 창 집합이 부서지기 전에 창을 닫고 뗀다. 다시 빌드
@@ -652,6 +672,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 프레임 갱신 대상이다(포인터가 많아 delegate 안에 직접 담지 않는다 — 이 함수가 끝날 때까지
     // 산다).
     struct FrameTargets {
+        ShellAssetSource* assetSource;
         ShellTryout* tryout;
         ShellProgress* progress;
         ProjectRebuildWindow* rebuild;
@@ -664,7 +685,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         // 셸 프레임 번호다(로그 프레임 칸 — STD180 3, 1부터).
         uint64 shellFrame = 0;
     };
-    FrameTargets frameTargets{.tryout = &tryout,
+    FrameTargets frameTargets{.assetSource = &assetSource,
+                              .tryout = &tryout,
                               .progress = &progress,
                               .rebuild = rebuildWindow.Get(),
                               .autosave = autosave.Get(),
@@ -679,6 +701,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         // 로그 프레임 번호는 셸 것이다(STD180 3 — Tryout Engine은 알리지 않는다). 그 뒤 Tryout
         // 시작·RunFrame·끝이다(STD179·STD180 — 셸 프레임 경계).
         Log::SetFrame(++frame->shellFrame);
+        // 원천 준비를 Tryout 프레임 앞에서 거둔다(39.3절 4 — Tryout Engine이 같은 프레임에 받는다).
+        frame->assetSource->Tick();
         frame->tryout->Tick();
         frame->progress->SyncWindow();
         frame->assetWindows->Tick();
@@ -921,6 +945,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         notifications.Detach();
     };
 
+    // 에디터 에셋 원천을 시작한다(39.3절 4 ES4a — 알림 서비스가 붙은 뒤, 루프 전. Tryout Play는
+    // 루프 안에서만 일어나 원천이 먼저 선다). 실패해도 셸은 계속 뜬다(STD215 — 알림과 Error 로그).
+    assetSource.Start(args.settings, args.graphicsBackend);
+
     // 번역 파일 거부를 알림으로 보인다(Localization 8.3절 "화면 알림", LZ3f2). 에디터 UI
     // 서비스(엔진 번역)와 게임 미리보기 서비스(엔진·프로젝트 번역 — 8.4절 LZ3f3) 모두다. 알림
     // 서비스보다 먼저 부서진다.
@@ -1052,7 +1080,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                 autosave.Get(), args.selfTestType, scratchProject, shaper.Value(),
                                 kinds, assetEditing.IsStarted() ? &assetWindows : nullptr, drawers,
                                 toolBar, exits, assetEditing.IsStarted() ? &saveContent : nullptr,
-                                sparksDictionary, tryout);
+                                sparksDictionary, tryout, assetSource, *args.modules);
     }
 
     if (args.snapshot) {

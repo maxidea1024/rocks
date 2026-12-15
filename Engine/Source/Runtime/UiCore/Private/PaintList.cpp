@@ -62,18 +62,10 @@ bool IsDrawableDistanceField(const PaintDistanceField& field) noexcept {
            field.bias < 1 && math::IsFinite(field.emSize) && field.emSize > 0;
 }
 
-// 거리장 외곽선 pass의 값이다(UE ElementBatcher 3441–3461·3530–3532행). 외곽선 두께를 em으로
-// 바꿔 bias를 그만큼 낮춘다. UE는 외곽선 두께를 화소로 반올림하므로 축 정렬 등배율 변환이면 그
-// 배율의 화소로 반올림한다. MTSDF는 외곽선 모서리가 mitered가 아니면 실제 거리 채널(Sdf)을 쓴다.
-PaintDistanceField DistanceFieldOutline(const PaintDistanceField& fill,
-                                        const AffineTransform2D& render,
-                                        const PaintGlyphOutline& outline) noexcept {
-    const bool uniform =
-        IsGlyphSnapTransform(render) &&
-        math::Abs(render.m00 - render.m11) <= render.m00 * GlyphUniformScaleTolerance;
-    const float emOutline =
-        uniform ? math::Round(outline.size * render.m00) / (fill.emSize * render.m00)
-                : outline.size / fill.emSize;
+// 외곽선 em을 bias에 반영한 거리장 외곽선 값이다(UE ElementBatcher 3441–3461·3530–3532행). MTSDF는
+// 외곽선 모서리가 mitered가 아니면 실제 거리 채널(Sdf)을 쓴다.
+PaintDistanceField OutlinedDistanceField(const PaintDistanceField& fill, float emOutline,
+                                         const PaintGlyphOutline& outline) noexcept {
     PaintDistanceField field = fill;
     field.bias = fill.bias - emOutline / fill.emSpread;
     if (fill.multichannel && !outline.mitered) {
@@ -83,7 +75,71 @@ PaintDistanceField DistanceFieldOutline(const PaintDistanceField& fill,
     return field;
 }
 
+// resolver 없는 거리장 글리프의 외곽선 값이다. UE는 외곽선 두께를 화소로 반올림하므로 축 정렬
+// 등배율 변환이면 그 배율의 화소로 반올림한다(49.2절 UO1a).
+PaintDistanceField DistanceFieldOutline(const PaintDistanceField& fill,
+                                        const AffineTransform2D& render,
+                                        const PaintGlyphOutline& outline) noexcept {
+    const bool uniform =
+        IsGlyphSnapTransform(render) &&
+        math::Abs(render.m00 - render.m11) <= render.m00 * GlyphUniformScaleTolerance;
+    const float emOutline =
+        uniform ? math::Round(outline.size * render.m00) / (fill.emSize * render.m00)
+                : outline.size / fill.emSize;
+    return OutlinedDistanceField(fill, emOutline, outline);
+}
+
+// resolver가 scale 배율·외곽선으로 만든 거리장 글리프의 외곽선 값이다. 같은 배율로 반올림하므로
+// UE RoundToFloat(OutlineSize × FontScale) ÷ TargetPpem과 같다(emSize × scale = 목표 ppem —
+// 49.2절 UO1b2).
+PaintDistanceField DistanceFieldOutlineAtScale(const PaintDistanceField& fill, float scale,
+                                               const PaintGlyphOutline& outline) noexcept {
+    return OutlinedDistanceField(fill, math::Round(outline.size * scale) / (fill.emSize * scale),
+                                 outline);
+}
+
+// 거리장 글리프 상자의 배치 변환이다. skew가 있으면 기준선(펜 위치 y)을 축으로 shear한다(UE
+// ElementBatcher 3793–3801행 — x += skew × 기준선 위 높이, Docs/Design/UiToolkit 49.2절 UO1b3).
+// 거리장은 기울이지 않고 만들므로 정점이 기울인다.
+AffineTransform2D DistanceFieldGlyphPlacement(Vec2 position, float baseline, float skew) noexcept {
+    return {1, -skew, 0, 1, position.x + skew * (baseline - position.y), position.y};
+}
+
 constexpr LogCategory LogUiPaintList{"UiCore.PaintList"};
+
+// 거리장 계약 위반 누계다(프로세스 전체). 같은 글자를 프레임마다 다시 기록하므로 첫 위반만 Error로
+// 남기고, 기록 거절(InvalidArgument)은 매번 한다.
+platform::Atomic<uint64> distanceFieldRejections{0};
+
+bool IsFirstDistanceFieldRejection() noexcept {
+    return distanceFieldRejections.FetchAdd<platform::MemoryOrder::Relaxed>(1) == 0;
+}
+
+// resolver가 그릴 수 없는 거리장 값을 돌려줬다(계약 위반 — 원인을 남기고 기록을 거절한다).
+Result<void> RejectResolvedDistanceField(float outlineSize) noexcept {
+    if (IsFirstDistanceFieldRejection()) {
+        Log::Error(LogUiPaintList,
+                   "A glyph resolver returned a distance field that cannot be drawn (outline "
+                   "{Size} units); check its spread, bias and em size (further distance field "
+                   "rejections are not logged)",
+                   outlineSize);
+    }
+
+    return Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+// 외곽선이 거리장 바깥 spread보다 두껍다(계약 위반 — 외곽선이 든 키로 만든 거리장이어야 한다).
+Result<void> RejectThickDistanceFieldOutline(float outlineSize) noexcept {
+    if (IsFirstDistanceFieldRejection()) {
+        Log::Error(LogUiPaintList,
+                   "A distance field glyph outline of {Size} units is wider than the field's "
+                   "outer spread; the glyph must come from a field made with that outline "
+                   "(further distance field rejections are not logged)",
+                   outlineSize);
+    }
+
+    return Result<void>::Failure(ErrorCode::InvalidArgument);
+}
 
 // 외곽선 글리프 resolve 실패 누계다(프로세스 전체 — 여러 창이 다른 스레드에서 기록한다).
 platform::Atomic<uint64> glyphOutlineFailures{0};
@@ -240,16 +296,31 @@ Result<void> PaintList::TryAddBox(const PaintBox& box) noexcept {
 Result<void> PaintList::TryAddGlyphRun(const Geometry& geometry, Span<const PaintGlyph> glyphs,
                                        LinearColor color, int32 layer,
                                        bool useGlyphColor) noexcept {
+    // 중간 글리프에서 실패하면(resolver 계약 위반 등) 앞서 기록한 글리프도 되돌린다(run 전체가
+    // 기록되거나 하나도 기록되지 않는다).
+    const RecordMark mark = Mark();
     Geometry spaced;
-    return RecordGlyphRun(Spaced(geometry, spaced), glyphs, color, layer, useGlyphColor);
+    auto recorded = RecordGlyphRun(Spaced(geometry, spaced), glyphs, color, layer, useGlyphColor);
+    if (!recorded) {
+        Rewind(mark);
+    }
+
+    return recorded;
 }
 
 Result<void> PaintList::TryAddGlyphOutlineRun(const Geometry& geometry,
                                               Span<const PaintGlyph> glyphs,
                                               const PaintGlyphOutline& outline, LinearColor color,
                                               int32 layer, GlyphOutlineMissing missing) noexcept {
+    const RecordMark mark = Mark();
     Geometry spaced;
-    return RecordGlyphOutlineRun(Spaced(geometry, spaced), glyphs, outline, color, layer, missing);
+    auto recorded =
+        RecordGlyphOutlineRun(Spaced(geometry, spaced), glyphs, outline, color, layer, missing);
+    if (!recorded) {
+        Rewind(mark);
+    }
+
+    return recorded;
 }
 
 Result<void> PaintList::TryAddBrushRegion(const Geometry& geometry, const Brush& brush,
@@ -386,7 +457,8 @@ Result<void> PaintList::RecordGlyphRun(const Geometry& geometry, Span<const Pain
     for (const PaintGlyph& glyph : glyphs) {
         if (!glyph.position.IsFinite() || !glyph.size.IsFinite() || glyph.size.x < 0 ||
             glyph.size.y < 0 || !glyph.uv.IsValid() || !tint(glyph.tint).IsFinite() ||
-            !IsDrawableDistanceField(glyph.distanceField)) {
+            !IsDrawableDistanceField(glyph.distanceField) || !glyph.source.penOffset.IsFinite() ||
+            !math::IsFinite(glyph.source.skew)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -422,12 +494,12 @@ Result<void> PaintList::RecordGlyphRun(const Geometry& geometry, Span<const Pain
         Vec2 size = glyph.size;
         SlotHandle resource = glyph.resource;
         Box2<float> uv = glyph.uv;
-        // 거리장 글리프는 맞추지도 다시 래스터하지도 않는다(UE는 거리장 정점을 반올림하지 않는다
-        // — ElementBatcher 3793–3806행, 49.2절 UO1a).
-        const bool distanceField = glyph.distanceField.mode != PaintDistanceFieldMode::None;
-        bool placed = distanceField;
-        if (!placed && rasterScale > 0 && glyph.source.resolver != nullptr) {
-            // 펜 위치를 창 픽셀에 맞추고 그 배율 래스터의 정수 bearing을 더한다(UE와 같다).
+        PaintDistanceField field = glyph.distanceField;
+        // 거리장 글리프는 화소에 맞추지 않는다(UE는 거리장 정점을 반올림하지 않는다 —
+        // ElementBatcher 3793–3806행, 49.2절 UO1a). 그리는 배율이 1이 아니면 resolver가 그 배율의
+        // 거리장을 준다(UE는 FontScale로 spread를 정한다 — 49.2절 UO1b2).
+        bool placed = field.mode != PaintDistanceFieldMode::None;
+        if (rasterScale > 0 && glyph.source.resolver != nullptr) {
             auto resolved = glyph.source.resolver->Resolve(glyph.source, rasterScale, {});
             if (resolved) {
                 const ResolvedGlyph& raster = resolved.Value();
@@ -436,14 +508,27 @@ Result<void> PaintList::RecordGlyphRun(const Geometry& geometry, Span<const Pain
                 }
 
                 const Vec2 pen = position + glyph.source.penOffset;
-                const Vec2 window = render.Apply(pen);
-                position.x =
-                    pen.x + (math::Round(window.x) - window.x + raster.offset.x) / render.m00;
-                position.y =
-                    pen.y + (math::Round(window.y) - window.y + raster.offset.y) / render.m11;
-                size = {raster.size.x / render.m00, raster.size.y / render.m11};
+                if (raster.distanceField.mode != PaintDistanceFieldMode::None) {
+                    if (!IsDrawableDistanceField(raster.distanceField)) {
+                        return RejectResolvedDistanceField(0);
+                    }
+
+                    position = pen + raster.offset / rasterScale;
+                    size = raster.size / rasterScale;
+                } else {
+                    // 펜 위치를 창 픽셀에 맞추고 그 배율 래스터의 정수 bearing을 더한다(UE와
+                    // 같다).
+                    const Vec2 window = render.Apply(pen);
+                    position.x =
+                        pen.x + (math::Round(window.x) - window.x + raster.offset.x) / render.m00;
+                    position.y =
+                        pen.y + (math::Round(window.y) - window.y + raster.offset.y) / render.m11;
+                    size = {raster.size.x / render.m00, raster.size.y / render.m11};
+                }
+
                 resource = raster.resource;
                 uv = raster.uv;
+                field = raster.distanceField;
                 placed = true;
             }
         }
@@ -454,12 +539,18 @@ Result<void> PaintList::RecordGlyphRun(const Geometry& geometry, Span<const Pain
             position.y += (math::Round(window.y) - window.y) / render.m11;
         }
 
-        const AffineTransform2D offset{1, 0, 0, 1, position.x, position.y};
+        // 거리장 글리프는 기울임을 정점 shear로 넣는다. 비트맵은 skew로 래스터되어 왔으므로
+        // 그대로 놓는다(두 번 기울지 않게 — 49.2절 UO1b3).
+        const AffineTransform2D offset =
+            field.mode != PaintDistanceFieldMode::None
+                ? DistanceFieldGlyphPlacement(position, (glyph.position + glyph.source.penOffset).y,
+                                              glyph.source.skew)
+                : AffineTransform2D{1, 0, 0, 1, position.x, position.y};
         PaintBox box{geometry.MakeChild(size, offset, {}, {}), tint(glyph.tint), layer};
         box.resource = resource;
         box.uvStart = uv.min;
         box.uvEnd = uv.max;
-        box.distanceField = glyph.distanceField;
+        box.distanceField = field;
         auto added = RecordBox(box);
         if (!added) {
             return added;
@@ -483,7 +574,7 @@ Result<void> PaintList::RecordGlyphOutlineRun(const Geometry& geometry,
     for (const PaintGlyph& glyph : glyphs) {
         if (!glyph.position.IsFinite() || !glyph.size.IsFinite() || glyph.size.x < 0 ||
             glyph.size.y < 0 || !glyph.source.penOffset.IsFinite() ||
-            !IsDrawableDistanceField(glyph.distanceField)) {
+            !math::IsFinite(glyph.source.skew) || !IsDrawableDistanceField(glyph.distanceField)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -495,15 +586,13 @@ Result<void> PaintList::RecordGlyphOutlineRun(const Geometry& geometry,
         }
 
         // 외곽선이 거리장 바깥 spread보다 두꺼우면 그릴 수 없다(계약 위반 — 외곽선이 든 키로
-        // 만든 거리장이어야 한다, 49.2절 UO1a 리뷰 반영).
-        if (distanceField && glyph.size.x > 0 && glyph.size.y > 0 && outline.size > 0 &&
+        // 만든 거리장이어야 한다, 49.2절 UO1a 리뷰 반영). resolver가 있으면 외곽선이 든 거리장을
+        // 받으므로 그 값을 받은 뒤 본다. 그리지 않는 외곽선(투명)은 보지 않는다.
+        if (distanceField && glyph.source.resolver == nullptr && glyph.size.x > 0 &&
+            glyph.size.y > 0 && outline.size > 0 && color.a != 0 &&
             !IsDrawableDistanceField(
                 DistanceFieldOutline(glyph.distanceField, geometry.render, outline))) {
-            Log::Error(LogUiPaintList,
-                       "A distance field glyph outline of {Size} units is wider than the field's "
-                       "outer spread; the glyph must come from a field made with that outline",
-                       outline.size);
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
+            return RejectThickDistanceFieldOutline(outline.size);
         }
 
         if (glyph.size.x > 0 && glyph.size.y > 0 &&
@@ -544,9 +633,12 @@ Result<void> PaintList::RecordGlyphOutlineRun(const Geometry& geometry,
             continue;
         }
 
-        if (glyph.distanceField.mode != PaintDistanceFieldMode::None) {
+        if (glyph.distanceField.mode != PaintDistanceFieldMode::None &&
+            glyph.source.resolver == nullptr) {
             // 외곽선은 따로 래스터하지 않고 같은 사각형에 낮춘 bias로 그린다(UE EmOutlineSize).
-            const AffineTransform2D offset{1, 0, 0, 1, glyph.position.x, glyph.position.y};
+            // 채움과 같은 shear다.
+            const AffineTransform2D offset = DistanceFieldGlyphPlacement(
+                glyph.position, (glyph.position + glyph.source.penOffset).y, glyph.source.skew);
             PaintBox box{geometry.MakeChild(glyph.size, offset, {}, {}), color, layer};
             box.resource = glyph.resource;
             box.uvStart = glyph.uv.min;
@@ -569,8 +661,8 @@ Result<void> PaintList::RecordGlyphOutlineRun(const Geometry& geometry,
             continue;
         }
 
-        auto resolved = glyph.source.resolver->Resolve(
-            glyph.source, rasterScale > 0 ? rasterScale : 1.0f, outline);
+        const float resolveScale = rasterScale > 0 ? rasterScale : 1.0f;
+        auto resolved = glyph.source.resolver->Resolve(glyph.source, resolveScale, outline);
         if (!resolved) {
             // 실패는 세고, 외곽선 그림자(Fill)는 실루엣으로라도 그려 그림자가 빠지지 않게 한다.
             ReportGlyphOutlineFailure(resolved.Error());
@@ -594,6 +686,32 @@ Result<void> PaintList::RecordGlyphOutlineRun(const Geometry& geometry,
 
         // 펜 위치를 기준으로 놓는다(외곽선 bearing이 외곽선만큼 바깥이라 채움과 맞는다).
         const Vec2 pen = glyph.position + glyph.source.penOffset;
+        if (raster.distanceField.mode != PaintDistanceFieldMode::None) {
+            // 외곽선이 든 키의 거리장이다(바깥 spread에 외곽선이 든다 — UE FontCache 1349행).
+            // 반올림하지 않고 놓고, bias를 같은 배율로 반올림한 외곽선 em만큼 낮춘다.
+            const PaintDistanceField ring =
+                DistanceFieldOutlineAtScale(raster.distanceField, resolveScale, outline);
+            if (!IsDrawableDistanceField(raster.distanceField) || !IsDrawableDistanceField(ring)) {
+                return RejectResolvedDistanceField(outline.size);
+            }
+
+            const Vec2 position = pen + raster.offset / resolveScale;
+            const AffineTransform2D offset =
+                DistanceFieldGlyphPlacement(position, pen.y, glyph.source.skew);
+            PaintBox box{geometry.MakeChild(raster.size / resolveScale, offset, {}, {}), color,
+                         layer};
+            box.resource = raster.resource;
+            box.uvStart = raster.uv.min;
+            box.uvEnd = raster.uv.max;
+            box.distanceField = ring;
+            auto added = RecordBox(box);
+            if (!added) {
+                return added;
+            }
+
+            continue;
+        }
+
         Vec2 position;
         Vec2 size;
         if (rasterScale > 0) {

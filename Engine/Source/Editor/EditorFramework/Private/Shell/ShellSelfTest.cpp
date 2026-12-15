@@ -7,6 +7,7 @@
 #include "../Projects/ProjectsView.h"
 #include "ProjectsWindow.h"
 #include "../Projects/RecentProjects.h"
+#include "ShellAssetSource.h"
 #include "ShellAssetWindows.h"
 #include "ShellCommandSets.h"
 #include "ShellDrawers.h"
@@ -44,11 +45,13 @@
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetRuntime/AssetPrepareService.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Time/DateTime.h>
 #include <Config/ConfigContext.h>
 #include <Localization/Loc.h>
+#include <ModuleLoader/ModuleLoader.h>
 #include <Progress/ProgressHub.h>
 #include <ToolElements/Controls/CommandBindingTable.h>
 #include <ToolElements/Dialogs/CustomDialog.h>
@@ -2388,6 +2391,15 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
            "the Tool Parts window closes after its panel");
 }
 
+// 에디터 에셋 원천 검사다(39.3절 4 ES4a): self-test 프로젝트에서 원천이 돌고 서비스 표에 준비
+// 서비스가 있다(Tryout Engine의 EngineAssets가 찾는 자리).
+void CheckAssetSource(const ShellAssetSource& assetSource, ModuleLoader& modules,
+                      const auto& expect) noexcept {
+    expect(assetSource.IsRunning(), "the editor asset source runs on the self-test project");
+    expect(modules.Services().Find<AssetPrepareService>() != nullptr,
+           "the service table has the editor asset prepare service");
+}
+
 // Sparks 리터럴 사전 검사다(34장 34.4절): 사람 없는 실행은 파일을 쓰지 않고, 메모리에 지은 글자에
 // format·tags·actions 절이 있다. 설정 문맥이 있으면 cvars 절에 셸 CVar(내보내는 타입의 첫 변수)
 // 이름이 들어 있다.
@@ -2443,7 +2455,7 @@ int32 RunShellSelfTest(
     bool scratchProject, const SharedPtr<ui::TextShaper>& shaper, AssetKindRegistry& kinds,
     ShellAssetWindows* assetWindows, ShellDrawers& drawers, ShellToolBar& toolBar,
     ShellExitPrompts& exits, ShellSaveContent* saveContent, ShellSparksDictionary& sparksDictionary,
-    ShellTryout& tryout) noexcept {
+    ShellTryout& tryout, const ShellAssetSource& assetSource, ModuleLoader& modules) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -2506,8 +2518,11 @@ int32 RunShellSelfTest(
     if (scratchProject) {
         CheckProjects(allocator, windows, primary, menus, recent, projectSwitch, projectsWindow,
                       expect);
+        // 에디터 에셋 원천이 self-test 프로젝트에서 돈다(39.3절 4 ES4a — 사용자 프로젝트는 프로필에
+        // 따라 실패할 수 있어 보지 않는다).
+        CheckAssetSource(assetSource, modules, expect);
         // Tryout 검사는 레벨을 만들므로 self-test 프로젝트에서만 한다(35.13절 6).
-        expect(RunTryoutSelfTest(allocator, windows, primary, assets, levels, tryout),
+        expect(RunTryoutSelfTest(allocator, windows, primary, assets, levels, tryout, settings),
                "the Tryout checks pass");
         CheckNewLevelCreate(allocator, windows, levels, expect);
     } else {

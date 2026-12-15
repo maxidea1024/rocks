@@ -1,6 +1,6 @@
 # 설정 계층과 콘솔 설정 설계
 
-기준일: 2026-12-07, 개정 17(사람이 고치는 설정 파일을 JSON5·`.json5`로 — 4.1절, D1). 엔진·프로젝트·플랫폼·기기·사용자·세션·콘솔에서 오는 설정 값을 하나의 우선순위로 합치는 **설정 계층**과, 실행 중 이름으로 읽고 바꾸는 **콘솔 설정**(변수·명령)을 정한다.
+기준일: 2026-12-15, 개정 18(둘째 호스트 문맥 — `HostSettingsOptions::processDefault`, 5.4절). 개정 17(사람이 고치는 설정 파일을 JSON5·`.json5`로 — 4.1절, D1). 엔진·프로젝트·플랫폼·기기·사용자·세션·콘솔에서 오는 설정 값을 하나의 우선순위로 합치는 **설정 계층**과, 실행 중 이름으로 읽고 바꾸는 **콘솔 설정**(변수·명령)을 정한다.
 
 [렌더 기반](RenderBase/README.ko.md)의 선행 작업 CP8(Config 계층)·CP4(콘솔 설정)이며, [엔진 구현 계획](EngineImplementationPlan.ko.md)의 다음 요구를 구현 스펙으로 옮긴다.
 - 24.1절 표의 "Device Profile / Scalability / CVar" 행
@@ -183,7 +183,7 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 
 - **문맥 하나.** 프로세스의 설정 문맥은 호스트(게임·에디터 main, Sandbox, RocksCommandlet)가 하나만 만든다. Core 모듈 `HostConfig`의 `HostSettings`가 문맥과 그 문맥이 쓰는 타입 등록·모듈 등록·객체 Registry를 소유한다(로그가 엔진보다 먼저 준비돼야 하므로 엔진 Registry와 따로 둔다). 엔진은 `EngineConfig::settings`로 빌려 쓰고 만들거나 파괴하지 않는다.
 - **부트 순서**(`HostSettings`):
-  1. 등록: 모듈 타입(TraceControl + 호스트 콜백) → 설정(`log.*` 핸들 — LogHost, `trace.*` 핸들·`TracePresets` 설정 struct — TraceControl, 호스트 콜백). 파일을 읽기 전이다(모르는 섹션·설정은 오류이기 때문이다). 문맥을 만든 뒤 프로세스 기본 문맥으로 정한다(`MakeProcessDefault` — 묶음 없는 스레드의 `Set`이 쓴다, CVar 6.2절, 개정 15).
+  1. 등록: 모듈 타입(TraceControl + 호스트 콜백) → 설정(`log.*` 핸들 — LogHost, `trace.*` 핸들·`TracePresets` 설정 struct — TraceControl, 호스트 콜백). 파일을 읽기 전이다(모르는 섹션·설정은 오류이기 때문이다). 문맥을 만든 뒤 프로세스 기본 문맥으로 정한다(`MakeProcessDefault` — 묶음 없는 스레드의 `Set`이 쓴다, CVar 6.2절, 개정 15). `HostSettingsOptions::processDefault`(기본 참)가 거짓이면 이 단계를 건너뛴다 — 한 프로세스의 둘째 호스트 문맥(Strata Tryout 설정 문맥 — [Rocks Strata](RocksStrata/39-EditorAssetSourceHost.ko.md) STD218)이 쓴다. 그 문맥은 명시 묶음(`cvar::SnapshotBinding`)으로만 읽고, 묶음 없는 스레드의 쓰기는 계속 첫 문맥으로 간다(개정 18).
   2. `LoadConfigFiles`: 엔진·프로젝트(·플랫폼·사용자) 층 파일. 엔진 폴더는 호스트가 정한다. Sandbox·RocksCommandlet은 실행 파일 위쪽에서 `Engine/Config`를 가진 첫 폴더를 찾는다(`FindEngineDirectory`).
   3. 호스트의 추가 파일(Sandbox `--config` — Project 층).
   4. 명령줄 `--set=<target>=<value>`(`AddCommandLineAssignments` — Session 층, 태그 `--set`, 값은 첫 `=` 뒤 전부)와 `--device-profile=<이름>`(기억만 한다).
@@ -321,6 +321,7 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 
 ## 12. 개정 이력
 
+- 개정 18(2026-12-15): 5.4절 `HostSettingsOptions::processDefault`(둘째 호스트 문맥은 프로세스 기본이 되지 않는다 — Strata STD218).
 - 개정 17(2026-12-07): D1을 JSON5로 바꿨다(2026-11-18 사용자 결정 — 쉼표·주석 실수로 설정 읽기가 깨지지 않게). 4.1절: 사람이 고치는 설정 파일 목록과 `.json5` 이름, 도구가 다시 쓰는 엄격 JSON 파일 목록(`.rocksproject`·`.rocksplugin` 포함 — `associate`가 다시 쓴다). 줄 주석 옵션(`allowLineComments`) 대신 `JsonSyntax::Json5`로 읽는다.
 - 개정 16(2026-11-19): 8절 시험에 출시 규칙 기본값과 fixture의 `releaseRules` 명시 규칙(`DevelopmentRules`)을 적었다(CVar 개정 18 — Release 구성 확인).
 - 개정 15(2026-11-19): CVar CVR7. 5절 머리(CF2 대체 완료), 5.1절 등록(`RegisterDynamic`·enum 닫힌 값 집합)·값 표기(필드 `ConsoleName`은 설정 struct 저장소)·부팅 값 규칙(CF2 플래그 이관 뒤), 5.3절 구독 없앰, 5.4절 등록 내용·프로세스 기본 문맥·종료 순서.

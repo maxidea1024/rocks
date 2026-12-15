@@ -17,8 +17,8 @@
 namespace rocks {
 
 // 스킨 패킹·LOD 입력 규칙의 버전이다(StaticMeshBuildVersion과 같은 역할 — 바뀌면 올린다. 너겟 키에
-// 들어간다).
-inline constexpr uint32 SkinnedMeshBuildVersion = 1;
+// 들어간다). 2: 섹션별 연속 정점(Docs/Design/MeshAnimationAssets 6.5절 18).
+inline constexpr uint32 SkinnedMeshBuildVersion = 2;
 
 // 쿠킹 패키지 bulk 정렬의 하한이다(LOD 덩어리 시작 4 KiB — 정적 메시와 같다. inverse-bind bulk의
 // 16 byte 요구도 이것으로 맞는다). 프로파일 정렬이 더 크면 그것을 쓴다.
@@ -30,9 +30,10 @@ inline constexpr NuggetProcessorId SkeletalMeshCookProcessorId{
     Guid{0x524f434b534b4d56ull, 0x0000000000000001ull}};
 
 // 너겟 키 머리의 정체성이다(너겟 값 — 머리·inverse-bind·LOD byte — 의 뜻이 바뀌면 버전을 올린다).
+// 2: 머리 버전 2·LOD 덩어리의 천 매핑 stream(Docs/Design/ClothSimulation 8.10절).
 inline constexpr NuggetProcessorId SkeletalMeshNuggetProcessorId{
     Guid{0x524f434b534b4d43ull, 0x0000000000000001ull},
-    Guid{0x524f434b534b4d4eull, 0x0000000000000001ull}};
+    Guid{0x524f434b534b4d4eull, 0x0000000000000002ull}};
 
 // 스킨 메시 쿠킹 처리기다(TypeIdOf<SkeletalMesh>()에 등록). 한 스레드에서 쓴다(쿠킹 실행기와 같다).
 // Cook 오류: SkeletalMesh가 아님 TypeMismatch, 원본 LOD 수가 SkeletalMeshMaxLods를 넘음

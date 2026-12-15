@@ -415,16 +415,21 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     // 설정 문맥을 세운다(30.4절 9 ST7e1 — 프로젝트 설정 층, 셸보다 오래 산다). 시작 화면보다
     // 먼저다(ui.splash.* 자리). 실패는 BootStrataSettings가 기록했다.
     rocks::HostSettings settings(context.DefaultAllocator());
-    if (!rocks::editor::BootStrataSettings(settings, {.unattended = args.selfTest || args.snapshot,
-                                                      .projectDirectory = project.directory,
-                                                      .projectName = project.name,
-                                                      .arguments = arguments,
-                                                      .allocator = &context.DefaultAllocator(),
-                                                      .modules = &context.Modules()})) {
+    // Tryout 설정 문맥도 같은 입력으로 세운다(39장 STD218 — 셸이 Play마다 부른다, 셸보다 오래
+    // 산다).
+    rocks::editor::StrataSettingsInput settingsInput{.unattended = args.selfTest || args.snapshot,
+                                                     .projectDirectory = project.directory,
+                                                     .projectName = project.name,
+                                                     .arguments = arguments,
+                                                     .allocator = &context.DefaultAllocator(),
+                                                     .modules = &context.Modules()};
+    if (!rocks::editor::BootStrataSettings(settings, settingsInput)) {
         return SettingsFailed;
     }
 
     args.settings = &settings.Context();
+    args.bootTryoutSettings = &rocks::editor::BootStrataTryoutSettings;
+    args.bootTryoutState = &settingsInput;
     // 에디터 UI 언어와 게임 미리보기 언어(Docs/Design/Localization 8.3절 "호스트 연결"·8.4절): 설정
     // 뒤, 시작 화면 전에 만든다. 에디터 UI 서비스만 기본 공급자로 설치한다(범위는 서비스보다 먼저
     // 닫힌다). 게임 미리보기 서비스는 셸이 Tryout 동안만 설치한다.

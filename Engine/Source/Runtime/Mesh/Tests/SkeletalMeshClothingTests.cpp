@@ -732,6 +732,12 @@ TEST(SkeletalMeshClothing_NoClothingPasses) {
     CHECK(rig.mesh->clothing.IsEmpty());
     CHECK(ValidateSkeletalMeshClothing(*rig.mesh));
     CHECK(ValidateSkeletalMesh(*rig.mesh, scratch));
+    // 천이 없으면 원본 바인딩도 없어야 한다(7.7.6절).
+    REQUIRE(rig.mesh->sourceLods[0].clothBindings.TryPushBack(SkeletalMeshClothBinding{}));
+    MeshDiagnostic failure;
+    CHECK(!ValidateSkeletalMeshClothing(*rig.mesh, &failure));
+    CHECK(failure.issue == MeshIssue::ClothSourceBinding && failure.index == 0 &&
+          failure.count == 0 && failure.code == AssetDiagnosticCode::CorruptPackage);
 }
 
 // 에디터·쿠킹 패키지 왕복: 천 값이 보존되고 physics asset 참조가 읽은 객체를 가리키며, 쿠킹에서는
@@ -1067,6 +1073,18 @@ TEST(SkeletalMeshClothing_RenderAcceptsClothSections) {
     CHECK(ValidateSkinnedRenderLodBulk(lod, 0, rig.Clothing(), {}));
 }
 
+// 7.7.4절 6: 삼각형 없는 섹션은 구간 겹침에서 빼고 본다(섹션 0을 천 섹션으로 쓰고 빈 섹션 (0, 0)을
+// 더한다 — 정점 0이 겹치지만 통과).
+TEST(SkeletalMeshClothing_RenderIgnoresEmptySectionOverlap) {
+    ClothRenderRig rig;
+    REQUIRE(rig.Make());
+    rig.Lod().clothSections[0].sectionIndex = 0;
+    REQUIRE(rig.Lod().sections.TryPushBack(MeshRenderSection{}));
+    MeshDiagnostic failure;
+    CHECK(ValidateSkeletalMeshRenderData(rig.data, SampleBoneCount, rig.Clothing(), &failure));
+    CHECK(ValidateSkinnedRenderLodBulk(rig.Lod(), 0, rig.Clothing(), rig.bytes.View(), &failure));
+}
+
 // 7.7.4절 규칙마다 하나씩(진단 attribute = 천 섹션 위치).
 TEST(SkeletalMeshClothing_RenderRejectsClothSections) {
     auto fails = [](auto mutate, MeshIssue issue, uint32 attribute) {
@@ -1115,6 +1133,8 @@ TEST(SkeletalMeshClothing_RenderRejectsClothSections) {
                 0));
     // 6. 정점 구간이 다른 섹션과 겹침.
     CHECK(fails([](ClothRenderRig& rig) { rig.Lod().sections[0].maxVertex = 4; }, Section, 0));
+    // 천 섹션끼리 겹침(섹션 2가 정점 7부터 — 천 섹션 0의 구간 [4, 7]과 겹친다).
+    CHECK(fails([](ClothRenderRig& rig) { rig.Lod().sections[2].minVertex = 7; }, Section, 0));
     // 7. 매핑 stream 크기·형식.
     CHECK(fails(
         [](ClothRenderRig& rig) {

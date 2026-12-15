@@ -152,7 +152,8 @@ Result<void> ScriptSession::ApplyPendingReload() noexcept {
     // 묶기가 import 순으로 등록한다).
     const bool bound = runtime_ && world_ != nullptr;
     Array<const sparks::BytecodeModule*> next(*allocator_);
-    if (!next.TryReserve(program.Size())) {
+    // 경계 배열은 적용 뒤 다시 만든다(ResetGroupEnds — 모듈마다 하나 + 꼬리 하나까지).
+    if (!next.TryReserve(program.Size()) || !groupEnds_.TryReserve(program.Size() + 1)) {
         return outOfMemory();
     }
 
@@ -240,6 +241,7 @@ Result<void> ScriptSession::ApplyPendingReload() noexcept {
 
     modules_ = Move(next);
     registered_ = registered;
+    ResetGroupEnds();
     return FinishReload(ErrorCode::None, report, runtime_.Get() != nullptr);
 }
 

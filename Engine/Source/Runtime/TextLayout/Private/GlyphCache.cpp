@@ -7,6 +7,7 @@
 #include <Core/Hash/TypeHash.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/Memory.h>
+#include <Platform/PlatformMath.h>
 #include <string.h>
 
 namespace rocks::text {
@@ -22,6 +23,12 @@ uint32 ClampAtlasSize(uint32 size) noexcept {
 
 uint64 FloatBits(float value) noexcept {
     return platform::BitCast<uint32>(value);
+}
+
+// 비슷한 spread가 한 거리장을 함께 쓰게 하는 범주다(UE FSdfGlyphEntryKey::GetSpreadCategory —
+// 안쪽 spread는 쓰지 않는다).
+int32 GlyphCacheSpreadCategory(float emOuterSpread) noexcept {
+    return math::FloorToInt32(platform::PlatformMath::Log(emOuterSpread));
 }
 
 } // namespace
@@ -45,8 +52,7 @@ uint64 GlyphCache::DistanceFieldKeyHash::operator()(const DistanceFieldKey& key)
     hash = HashCombine(hash, MixHash(key.glyphIndex));
     hash = HashCombine(hash, MixHash(key.multichannel ? 1u : 0u));
     hash = HashCombine(hash, MixHash(key.ppem));
-    hash = HashCombine(hash, MixHash(FloatBits(key.emOuterSpread)));
-    return HashCombine(hash, MixHash(FloatBits(key.emInnerSpread)));
+    return HashCombine(hash, MixHash(static_cast<uint64>(static_cast<uint32>(key.spreadCategory))));
 }
 
 uint64 GlyphCache::GeometryKeyHash::operator()(const GeometryKey& key) const noexcept {
@@ -175,12 +181,10 @@ Result<CachedGlyph> GlyphCache::FindOrAddDistanceField(const GlyphKey& key) noex
     };
 
     const bool multichannel = key.mode == FontRasterMode::Msdf;
-    const DistanceFieldKey fieldKey{key.face,
-                                    key.glyphIndex,
-                                    multichannel,
-                                    key.distanceFieldPpem,
-                                    ceilHalfSpread(emOuter),
-                                    ceilHalfSpread(emInner)};
+    float outerSpread = ceilHalfSpread(emOuter);
+    float innerSpread = ceilHalfSpread(emInner);
+    const DistanceFieldKey fieldKey{key.face, key.glyphIndex, multichannel, key.distanceFieldPpem,
+                                    GlyphCacheSpreadCategory(outerSpread)};
 
     const auto finalize = [scale](const CachedGlyph& stored) noexcept {
         // 가장자리 반 화소를 뺀 사각형이다(UE FinalizeEntry).
@@ -192,13 +196,30 @@ Result<CachedGlyph> GlyphCache::FindOrAddDistanceField(const GlyphKey& key) noex
         return glyph;
     };
 
+    // 같은 범주에 그릴 수 있는 거리장이 있는데 더 넓게 만드는 중인지다. 넓히다 실패하면(생성
+    // 실패·텍스처 상한) 있던 항목을 두고 이번 요청만 실패로 돌려준다(UE FontCache 1570–1574행은
+    // 상한에서 항목을 건드리지 않는다 — 다음 요청이 다시 시도한다).
+    bool widening = false;
     if (const DistanceFieldEntry* found = distanceFields_.Find(fieldKey)) {
+        // geometry가 없는 글리프는 spread와 무관하게 비트맵이다.
         if (!found->supported) {
             return FindOrAddBitmap(key);
         }
 
-        return Result<CachedGlyph>::Success(found->glyph.valid ? finalize(found->glyph)
-                                                               : found->glyph);
+        // 배치에 실패한 글리프(valid 거짓)도 다시 시도하지 않는다(텍스처 상한 — flush까지).
+        if (!found->glyph.valid) {
+            return Result<CachedGlyph>::Success(found->glyph);
+        }
+
+        if (found->glyph.emOuterSpread >= outerSpread &&
+            found->glyph.emInnerSpread >= innerSpread) {
+            return Result<CachedGlyph>::Success(finalize(found->glyph));
+        }
+
+        // 모자라면 둘의 큰 spread로 새로 만든다(같은 범주라 키는 그대로다).
+        outerSpread = math::Max(outerSpread, found->glyph.emOuterSpread);
+        innerSpread = math::Max(innerSpread, found->glyph.emInnerSpread);
+        widening = true;
     }
 
     auto geometry = GeometryOf(*key.face, key.glyphIndex);
@@ -210,8 +231,8 @@ Result<CachedGlyph> GlyphCache::FindOrAddDistanceField(const GlyphKey& key) noex
     request.multichannel = multichannel;
     request.approximate = true;
     request.ppem = key.distanceFieldPpem;
-    request.emOuterSpread = fieldKey.emOuterSpread;
-    request.emInnerSpread = fieldKey.emInnerSpread;
+    request.emOuterSpread = outerSpread;
+    request.emInnerSpread = innerSpread;
     GlyphBitmap placeholder(allocator_);
     DistanceFieldEntry entry;
     if (geometry.Value().Get() != nullptr) {
@@ -224,10 +245,13 @@ Result<CachedGlyph> GlyphCache::FindOrAddDistanceField(const GlyphKey& key) noex
     }
 
     if (!entry.supported) {
-        if (auto inserted =
-                distanceFields_.Insert(DistanceFieldKey(fieldKey), DistanceFieldEntry(entry));
-            !inserted) {
-            return Result<CachedGlyph>::Failure(inserted.Error());
+        // 넓힌 거리장만 만들 수 없으면 좁은 항목은 그대로 쓰고 이번 요청은 비트맵으로 그린다.
+        if (!widening) {
+            if (auto inserted = distanceFields_.InsertOrAssign(DistanceFieldKey(fieldKey),
+                                                               DistanceFieldEntry(entry));
+                !inserted) {
+                return Result<CachedGlyph>::Failure(inserted.Error());
+            }
         }
 
         return FindOrAddBitmap(key);
@@ -239,10 +263,14 @@ Result<CachedGlyph> GlyphCache::FindOrAddDistanceField(const GlyphKey& key) noex
     }
 
     CachedGlyph glyph = placed.Value();
+    if (!glyph.valid && widening) {
+        return Result<CachedGlyph>::Success(glyph);
+    }
+
     glyph.distanceField = true;
     glyph.supportsOutline = true;
-    glyph.emOuterSpread = fieldKey.emOuterSpread;
-    glyph.emInnerSpread = fieldKey.emInnerSpread;
+    glyph.emOuterSpread = outerSpread;
+    glyph.emInnerSpread = innerSpread;
     if (glyph.valid && glyph.texture < textures_.Size() &&
         textures_[glyph.texture].page.Get() != nullptr) {
         // 거리장은 여백을 뺀 칸과 거리장 bearing을 쓴다(UE TryAddToAtlas).
@@ -271,7 +299,7 @@ Result<CachedGlyph> GlyphCache::FindOrAddDistanceField(const GlyphKey& key) noex
 
     entry.glyph = glyph;
     if (auto inserted =
-            distanceFields_.Insert(DistanceFieldKey(fieldKey), DistanceFieldEntry(entry));
+            distanceFields_.InsertOrAssign(DistanceFieldKey(fieldKey), DistanceFieldEntry(entry));
         !inserted) {
         if (glyph.pending) {
             (void)pendingJobs_.TryPopBack();
@@ -311,11 +339,8 @@ Result<uint32> GlyphCache::RunPendingDistanceFields(uint32 maxJobs) noexcept {
             continue;
         }
 
-        DistanceFieldEntry* entry = distanceFields_.Find(job.key);
-        if (entry == nullptr) {
-            continue;
-        }
-
+        // 칸은 flush 전까지 이 작업 것이라 항목이 더 큰 spread로 바뀌었어도 채운다(이미 기록된
+        // 그리기가 옛 칸을 쓸 수 있다).
         if (generated && static_cast<uint32>(field.width) == job.inner.width &&
             static_cast<uint32>(field.height) == job.inner.height &&
             job.texture < textures_.Size() && textures_[job.texture].page.Get() != nullptr) {
@@ -326,8 +351,13 @@ Result<uint32> GlyphCache::RunPendingDistanceFields(uint32 maxJobs) noexcept {
             }
         }
 
-        // 실패해도 자리표시를 그대로 쓴다(UE와 같이 다시 시도하지 않는다).
-        entry->glyph.pending = false;
+        // 실패해도 자리표시를 그대로 쓴다(UE와 같이 다시 시도하지 않는다). 항목이 지금도 이 칸을
+        // 가리킬 때만 pending을 푼다(바뀐 항목은 제 작업이 푼다).
+        DistanceFieldEntry* entry = distanceFields_.Find(job.key);
+        if (entry != nullptr && entry->glyph.texture == job.texture &&
+            entry->glyph.rect == job.inner) {
+            entry->glyph.pending = false;
+        }
     }
 
     return Result<uint32>::Success(done);

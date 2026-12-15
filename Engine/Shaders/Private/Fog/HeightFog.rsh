@@ -11,6 +11,7 @@
 #define ROCKS_HEIGHT_FOG_RSH
 
 #include "/Engine/Generated/RendererShaders/HeightFogConstants.rsh"
+#include "/Engine/Private/Fog/HeightFogInscattering.rsh"
 
 // UE FLT_EPSILON2(line integral Taylor 분기 경계)다.
 #define HEIGHT_FOG_LINE_INTEGRAL_EPSILON 0.01
@@ -96,9 +97,8 @@ float4 EvaluateHeightFogExcluding(float3 cameraToReceiver, float excludeDistance
         directional = float3(0.0, 0.0, 0.0);
     }
 
-    // 하늘 ambient(UE GetInscatteringColor SkyAmbient — 먼 하늘빛 LUT, 대기가 없으면 상수 0)다.
-    const float3 inscatteringColor =
-        exponentialFogColorParameter.xyz + skyAtmosphereAmbient.xyz * skyDistantLightLut.Load(int3(0, 0, 0)).xyz;
+    // 안개 색 + 하늘 ambient(UE ComputeInscatteringColor — Fog/HeightFogInscattering.rsh)다.
+    const float3 inscatteringColor = HeightFogInscatteringColor();
     return float4(inscatteringColor * (1.0 - factor) + directional, factor);
 }
 

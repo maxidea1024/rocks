@@ -1,0 +1,784 @@
+#include "PlumeCompilerAllocator.h"
+#include "PlumeEmitterNameRules.h"
+
+#include <Base/InitializerList.h>
+#include <Core/Move.h>
+#include <Core/Text/NamePool.h>
+#include <Core/Text/StringBuilder.h>
+#include <Plume/PlumeTypeId.h>
+#include <PlumeCompiler/PlumeIrAttributeDependencies.h>
+#include <PlumeCompiler/PlumeScriptCompiler.h>
+#include <PlumeCompiler/PlumeStageEmitter.h>
+#include <PlumeCompiler/PlumeSystemCompiler.h>
+
+// 시스템 합성 입구다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md PU4e2).
+// PU4e2a 골격: 이미터 검사, 속성 모으기, 컴파일 순서·메시지. 다듬기·압축(PU4e2b)과 uniform 근원·
+// 즉시 상수·이미터 제어 결합(PU4e2c)은 뒤 단계가 더한다.
+namespace rocks {
+
+namespace {
+
+constexpr StringView SystemCompileUniqueIdName = "Particles.UniqueID";
+constexpr StringView SystemCompileIdName = "Particles.ID";
+// 보간 생성 거부 메시지의 subject다(보간 생성 스크립트는 PU5 — PUD84).
+constexpr StringView SystemCompileInterpolatedSubject = "InterpolatedSpawn";
+// 수식 속성 이름 머리와 원 속성 이름 머리다(6.12.9절 — 다듬기의 수식 → 원 속성 규칙).
+constexpr StringView SystemCompilePreviousPrefix = "Particles.Previous.";
+constexpr StringView SystemCompileInitialPrefix = "Particles.Initial.";
+constexpr StringView SystemCompileParticlesPrefix = "Particles.";
+// 압축 예외 이름이다(UE ConvertFloatToHalf ConvertExceptions — 이름이 같거나 이름 + "."로 시작하면
+// 압축하지 않는다, 대소문자 무시).
+constexpr StringView SystemCompileHalfExceptions[] = {
+    "Engine.InverseDeltaTime",
+    "Engine.Time",
+    "Engine.RealTime",
+    "Engine.System.Age",
+    "Engine.System.NumEmittersAlive",
+    "Engine.System.NumEmitters",
+    "Engine.System.RandomSeed",
+    "Engine.System.NumTimeSteps",
+    "Engine.System.TimeStepFraction",
+    "Engine.System.NumParticles",
+    "Engine.NumSystemInstances",
+    "Engine.Emitter.NumParticles",
+    "Engine.Emitter.TotalSpawnedParticles",
+    "Particles.UniqueID",
+    "Particles.ID",
+    "Emitter.Age",
+    "Emitter.RandomSeed",
+    "Engine.Emitter.InstanceSeed",
+    "Particles.Lifetime",
+};
+// 다듬기 판정 실패(컴파일러 결함) 메시지의 subject다.
+constexpr StringView SystemCompileTrimSubject = "attribute trimming";
+
+bool SystemCompileAddMessage(PlumeCompiledSystem& result, PlumeCompileMessageCode code,
+                             StringView subject) noexcept {
+    PlumeCompileMessage message(detail::PlumeCompilerAllocator());
+    message.severity = PlumeCompileMessageSeverity(code);
+    message.code = code;
+    return message.subject.TryAppend(subject) && result.messages.TryPushBack(Move(message));
+}
+
+// 단계 결과 메시지를 시스템 결과 끝에 복사한다. false는 할당 실패뿐이다.
+bool SystemCompileCopyMessages(const PlumeCompiledScript& compiled,
+                               PlumeCompiledSystem& result) noexcept {
+    for (const PlumeCompileMessage& source : compiled.messages) {
+        PlumeCompileMessage message(detail::PlumeCompilerAllocator());
+        message.severity = source.severity;
+        message.code = source.code;
+        message.node = source.node;
+        message.pin = source.pin;
+        message.line = source.line;
+        message.column = source.column;
+        if (!message.subject.TryAppend(source.subject.View()) ||
+            !result.messages.TryPushBack(Move(message))) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 이미터 검사다(PU4e2 순서 1): 이름 꼴·겹침(PU4e1 — 비활성 포함), 활성 이미터의 문서 없음·Gpu·
+// 보간 생성. 오류가 있으면 valid가 거짓이다. false는 할당 실패뿐이다.
+bool SystemCompileCheckEmitters(const PlumeSystemCompileRequest& request,
+                                PlumeCompiledSystem& result, bool& valid) noexcept {
+    valid = true;
+    for (usize index = 0; index < request.emitters.Size(); ++index) {
+        const PlumeSystemCompileEmitter& emitter = request.emitters[index];
+        if (!plume_compiler_detail::PlumeValidEmitterName(emitter.name)) {
+            valid = false;
+            if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::InvalidEmitterName,
+                                         emitter.name)) {
+                return false;
+            }
+
+            continue;
+        }
+
+        bool duplicate = false;
+        for (usize earlier = 0; earlier < index; ++earlier) {
+            duplicate = duplicate || request.emitters[earlier].id == emitter.id ||
+                        EqualsIgnoringAsciiCase(request.emitters[earlier].name, emitter.name);
+        }
+
+        if (duplicate) {
+            valid = false;
+            if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::DuplicateEmitter,
+                                         emitter.name)) {
+                return false;
+            }
+        }
+
+        if (!emitter.enabled) {
+            continue;
+        }
+
+        if (emitter.document == nullptr) {
+            valid = false;
+            if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::OutputNodeMissing,
+                                         emitter.name)) {
+                return false;
+            }
+        }
+
+        if (emitter.simTarget != PlumeSimTarget::Cpu) {
+            valid = false;
+            if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::UnsupportedTarget,
+                                         emitter.name)) {
+                return false;
+            }
+        }
+
+        if (emitter.interpolatedSpawn == PlumeInterpolatedSpawnMode::Interpolation) {
+            valid = false;
+            if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::UnsupportedFeature,
+                                         SystemCompileInterpolatedSubject)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+// 시스템 단계 요청이다(시스템 그래프, slot 순서 이미터).
+PlumeScriptCompileRequest SystemCompileStageRequest(const PlumeSystemCompileRequest& request,
+                                                    Guid output, PlumeScriptRole role,
+                                                    Span<const PlumeStageEmitter> emitters,
+                                                    Span<const PlumeScriptAttribute> attributes,
+                                                    bool optimize) noexcept {
+    PlumeScriptCompileRequest stage{request.document, request.registry};
+    stage.outputNode = output;
+    stage.role = role;
+    stage.attributes = attributes;
+    stage.staticValues = request.staticValues;
+    stage.scripts = request.scripts;
+    stage.emitters = emitters;
+    stage.rapidIteration = request.rapidIteration;
+    stage.rapidIterationValues = request.rapidIterationValues;
+    stage.optimize = optimize;
+    return stage;
+}
+
+// 입자 단계 요청이다(이미터 그래프, 이미터 이름·표지).
+PlumeScriptCompileRequest SystemCompileParticleRequest(const PlumeSystemCompileRequest& request,
+                                                       const PlumeSystemCompileEmitter& emitter,
+                                                       Guid output, PlumeScriptRole role,
+                                                       Span<const PlumeScriptAttribute> attributes,
+                                                       Span<const Name> discarded,
+                                                       bool optimize) noexcept {
+    PlumeScriptCompileRequest stage{*emitter.document, request.registry};
+    stage.outputNode = output;
+    stage.role = role;
+    stage.target = emitter.simTarget;
+    stage.attributes = attributes;
+    stage.discardedAttributes = discarded;
+    stage.staticValues = request.staticValues;
+    stage.scripts = request.scripts;
+    stage.emitterName = emitter.name;
+    stage.localSpace = emitter.localSpace;
+    stage.determinism = emitter.determinism;
+    stage.interpolatedSpawn =
+        emitter.interpolatedSpawn != PlumeInterpolatedSpawnMode::NoInterpolation;
+    stage.rapidIteration = request.rapidIteration;
+    stage.rapidIterationValues = request.rapidIterationValues;
+    stage.optimize = optimize;
+    return stage;
+}
+
+// 모으기 컴파일(attributes 없이) 결과의 쓴 속성을 attributes에 더한다(이미 있는 이름은 그대로 —
+// 타입 충돌은 최종 컴파일이 알린다). 쓴 속성이 layout에 없으면(컴파일러 결함) InternalError
+// 메시지다. 오류는 할당 실패뿐이다.
+Result<void> SystemCompileGatherWritten(NamePool& names, const PlumeCompiledScript& compiled,
+                                        Array<PlumeScriptAttribute>& attributes,
+                                        PlumeCompiledSystem& result) noexcept {
+    for (const Name& name : compiled.attributesWritten) {
+        bool known = false;
+        for (const PlumeScriptAttribute& attribute : attributes) {
+            known = known || attribute.name == name;
+        }
+
+        if (known) {
+            continue;
+        }
+
+        auto lease = names.Acquire(name);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        // attributes 없는 컴파일의 layout은 쓴 속성 전부다.
+        auto found = compiled.particleLayout.FindVariable(lease.Value().View());
+        if (!found) {
+            if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::InternalError,
+                                         lease.Value().View())) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            continue;
+        }
+
+        const PlumeScriptAttribute attribute{name,
+                                             compiled.particleLayout.Variable(found.Value()).type};
+        if (!attributes.TryPushBack(attribute)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    // 읽은 Particles.Initial.X는 원 속성 타입으로 더한다(생성이 커밋한다 — UE 초기값 처리). 원
+    // 속성을 아직 모르면 다음 바퀴에 더한다.
+    for (const Name& name : compiled.attributesRead) {
+        bool known = false;
+        for (const PlumeScriptAttribute& attribute : attributes) {
+            known = known || attribute.name == name;
+        }
+
+        auto lease = names.Acquire(name);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        const StringView text = lease.Value().View();
+        if (known || !text.StartsWith(SystemCompileInitialPrefix)) {
+            continue;
+        }
+
+        StringBuilder<> sourceText(detail::PlumeCompilerAllocator());
+        const usize prefix = SystemCompileInitialPrefix.ByteCount();
+        if (!sourceText.TryAppend(SystemCompileParticlesPrefix) ||
+            !sourceText.TryAppend(text.SliceBytes(prefix, text.ByteCount() - prefix))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        auto source = names.TryFind(sourceText.View());
+        if (!source) {
+            continue;
+        }
+
+        for (const PlumeScriptAttribute& attribute : attributes) {
+            if (attribute.name == source.Value()) {
+                if (!attributes.TryPushBack(PlumeScriptAttribute{name, attribute.type})) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
+
+                break;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// text 속성이 없으면 type으로 더한다. 오류는 할당 실패뿐이다.
+Result<void> SystemCompileEnsure(NamePool& names, StringView text, PlumeTypeId type,
+                                 Array<PlumeScriptAttribute>& attributes) noexcept {
+    auto name = names.TryIntern(text);
+    if (!name) {
+        return Result<void>::Failure(name.Error());
+    }
+
+    for (const PlumeScriptAttribute& attribute : attributes) {
+        if (attribute.name == name.Value()) {
+            return Result<void>::Success();
+        }
+    }
+
+    if (!attributes.TryPushBack(PlumeScriptAttribute{name.Value(), type})) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<void>::Success();
+}
+
+// 이름 글 순(byte 순)으로 정렬한다.
+Result<void> SystemCompileSort(NamePool& names, Array<PlumeScriptAttribute>& attributes) noexcept {
+    for (usize index = 1; index < attributes.Size(); ++index) {
+        const PlumeScriptAttribute key = attributes[index];
+        auto keyLease = names.Acquire(key.name);
+        if (!keyLease) {
+            return Result<void>::Failure(keyLease.Error());
+        }
+
+        usize slot = index;
+        while (slot > 0) {
+            auto lease = names.Acquire(attributes[slot - 1].name);
+            if (!lease) {
+                return Result<void>::Failure(lease.Error());
+            }
+
+            if (StringView::CompareBytes(lease.Value().View(), keyLease.Value().View()) <= 0) {
+                break;
+            }
+
+            attributes[slot] = attributes[slot - 1];
+            --slot;
+        }
+
+        attributes[slot] = key;
+    }
+
+    return Result<void>::Success();
+}
+
+// 결과 layout을 attributes 순서로 만든다. 더할 수 없는 속성(타입·겹침)은 최종 컴파일이 이미
+// 알렸으므로 건너뛴다. 오류는 할당 실패뿐이다.
+Result<void> SystemCompileLayout(NamePool& names, Span<const PlumeScriptAttribute> attributes,
+                                 PlumeDataSetLayout& layout) noexcept {
+    for (const PlumeScriptAttribute& attribute : attributes) {
+        auto lease = names.Acquire(attribute.name);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        auto added = layout.AddVariable(lease.Value().View(), attribute.storageType.IsValid()
+                                                                  ? attribute.storageType
+                                                                  : attribute.type);
+        if (!added && added.Error() == ErrorCode::OutOfMemory) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 남길 속성 씨앗 하나를 표지한다(입자 속성에 없는 이름은 무시 — UE도 이름만 넘긴다).
+void SystemCompileSeed(Span<const PlumeScriptAttribute> particles, Name name,
+                       Array<uint8>& kept) noexcept {
+    for (usize index = 0; index < particles.Size(); ++index) {
+        if (particles[index].name == name) {
+            kept[index] = 1;
+        }
+    }
+}
+
+// 남은 수식 속성(Particles.Previous.X·Particles.Initial.X)의 원 속성 X를 남긴다. 더했으면 grew가
+// 참이다. 오류는 할당 실패뿐이다.
+Result<void> SystemCompileKeepSources(const PlumeDataSetLayout& layout, Array<uint8>& kept,
+                                      bool& grew) noexcept {
+    for (int32 index = 0; index < layout.VariableCount(); ++index) {
+        if (kept[static_cast<usize>(index)] == 0) {
+            continue;
+        }
+
+        const StringView text = layout.Variable(index).name;
+        usize prefix = 0;
+        if (text.StartsWith(SystemCompilePreviousPrefix)) {
+            prefix = SystemCompilePreviousPrefix.ByteCount();
+        } else if (text.StartsWith(SystemCompileInitialPrefix)) {
+            prefix = SystemCompileInitialPrefix.ByteCount();
+        } else {
+            continue;
+        }
+
+        StringBuilder<> source(detail::PlumeCompilerAllocator());
+        if (!source.TryAppend(SystemCompileParticlesPrefix) ||
+            !source.TryAppend(text.SliceBytes(prefix, text.ByteCount() - prefix))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        auto found = layout.FindVariable(source.View());
+        if (found && kept[static_cast<usize>(found.Value())] == 0) {
+            kept[static_cast<usize>(found.Value())] = 1;
+            grew = true;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 압축 저장 타입이다(UE ConvertFloatToHalf 표 — 바꾸지 않는 타입이면 무효).
+PlumeTypeId SystemCompileHalfOf(PlumeTypeId type) noexcept {
+    if (type == PlumeTypes::Float) {
+        return PlumeTypes::Half;
+    }
+
+    if (type == PlumeTypes::Vec2) {
+        return PlumeTypes::HalfVec2;
+    }
+
+    if (type == PlumeTypes::Vec3) {
+        return PlumeTypes::HalfVec3;
+    }
+
+    if (type == PlumeTypes::Vec4 || type == PlumeTypes::Color || type == PlumeTypes::Quat) {
+        return PlumeTypes::HalfVec4;
+    }
+
+    return PlumeTypeId();
+}
+
+// 압축 예외 이름과 부분 이름이 맞는가(UE SearchArrayForPartialNameMatch — 같거나 예외 + "."로
+// 시작).
+bool SystemCompileHalfException(StringView text) noexcept {
+    for (const StringView exception : SystemCompileHalfExceptions) {
+        if (EqualsIgnoringAsciiCase(text, exception)) {
+            return true;
+        }
+
+        if (text.ByteCount() > exception.ByteCount() && text.StartsWith(exception) &&
+            text.Data()[exception.ByteCount()] == '.') {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 압축이다(PU4e2b — UE ConvertFloatToHalf): 입자 속성의 float 계열을 half 저장 타입으로 둔다.
+// 예외 이름(부분 이름)과 Previous 수식 속성의 원 이름이 예외인 것은 두지 않는다(Initial은 원
+// 이름으로 보지 않는다 — UE). 바꾼 것이 있으면 참이다. 오류는 할당 실패뿐이다.
+Result<bool> SystemCompileCompress(NamePool& names,
+                                   Array<PlumeScriptAttribute>& attributes) noexcept {
+    bool changed = false;
+    for (PlumeScriptAttribute& attribute : attributes) {
+        const PlumeTypeId storage = SystemCompileHalfOf(attribute.type);
+        if (!storage.IsValid()) {
+            continue;
+        }
+
+        auto lease = names.Acquire(attribute.name);
+        if (!lease) {
+            return Result<bool>::Failure(lease.Error());
+        }
+
+        const StringView text = lease.Value().View();
+        if (SystemCompileHalfException(text)) {
+            continue;
+        }
+
+        if (text.StartsWith(SystemCompilePreviousPrefix)) {
+            StringBuilder<> source(detail::PlumeCompilerAllocator());
+            const usize prefix = SystemCompilePreviousPrefix.ByteCount();
+            if (!source.TryAppend(SystemCompileParticlesPrefix) ||
+                !source.TryAppend(text.SliceBytes(prefix, text.ByteCount() - prefix))) {
+                return Result<bool>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            if (SystemCompileHalfException(source.View())) {
+                continue;
+            }
+        }
+
+        attribute.storageType = storage;
+        changed = true;
+    }
+
+    return Result<bool>::Success(changed);
+}
+
+// 다듬기 판정이다(PU4e2b — 06.12.11 다듬기 1–4). 단계 4의 두 입자 스크립트 IR에서 남길 속성을
+// 정해 kept(순서 유지)와 discarded(이름 순 — particles가 이름 순)에 나눈다. 버릴 것이 없으면
+// false다. 오류는 할당 실패와 IR·layout 불일치(InvalidArgument — 컴파일러 결함)다.
+Result<bool> SystemCompileTrim(NamePool& names, const PlumeSystemCompileEmitter& emitter,
+                               const PlumeCompiledEmitter& slot,
+                               Span<const PlumeScriptAttribute> particles,
+                               Array<PlumeScriptAttribute>& kept, Array<Name>& discarded) noexcept {
+    const PlumeDataSetLayout& layout = slot.particleSpawn.particleLayout;
+    if (static_cast<usize>(layout.VariableCount()) != particles.Size()) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Array<uint8> flags(detail::PlumeCompilerAllocator());
+    if (!flags.TryResize(particles.Size())) {
+        return Result<bool>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (uint8& flag : flags) {
+        flag = 0;
+    }
+
+    // 씨앗: UniqueID, 영속 ID면 ID(UE AttributesToPreserve 고정 둘), 보존 목록, 렌더러 binding.
+    for (const StringView fixed : {SystemCompileUniqueIdName, SystemCompileIdName}) {
+        if (fixed == SystemCompileIdName && !emitter.persistentIds) {
+            continue;
+        }
+
+        auto name = names.TryIntern(fixed);
+        if (!name) {
+            return Result<bool>::Failure(name.Error());
+        }
+
+        SystemCompileSeed(particles, name.Value(), flags);
+    }
+
+    for (const Span<const Name> list : {emitter.attributesToPreserve, emitter.rendererAttributes}) {
+        for (const Name name : list) {
+            SystemCompileSeed(particles, name, flags);
+        }
+    }
+
+    const PlumeIrScript* scripts[] = {&slot.particleSpawn.ir, &slot.particleUpdate.ir};
+    bool grew = true;
+    while (grew) {
+        if (auto marked = MarkPlumeIrAttributeDependencies(scripts, layout, flags.View());
+            !marked) {
+            return Result<bool>::Failure(marked.Error());
+        }
+
+        grew = false;
+        if (auto sources = SystemCompileKeepSources(layout, flags, grew); !sources) {
+            return Result<bool>::Failure(sources.Error());
+        }
+    }
+
+    bool trimmed = false;
+    for (usize index = 0; index < particles.Size(); ++index) {
+        const bool keep = flags[index] != 0;
+        trimmed = trimmed || !keep;
+        if (keep ? !kept.TryPushBack(particles[index])
+                 : !discarded.TryPushBack(particles[index].name)) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<bool>::Success(trimmed);
+}
+
+// 두 단계(생성·갱신)를 지금까지 모은 attributes로 컴파일해 쓴 속성을 더하고, 더 늘지 않을 때까지
+// 되풀이한 뒤 이름 순으로 정렬한다(PU4e2 순서 2·3 — 메시지는 버린다). 한 번만 모으면 갱신이 읽는
+// 생성 쓰기 속성(예: Previous.Age의 원본 Age)이 없어 그 읽기가 오류 값이 되고, 그 값에 매인 다른
+// 쓰기가 빠진다(UE는 모든 스크립트의 맵 이력 쓰기를 모은다). attributes는 늘기만 하므로 끝난다.
+template <typename MakeRequest>
+Result<void> SystemCompileGather(NamePool& names, MakeRequest makeRequest,
+                                 Array<PlumeScriptAttribute>& attributes,
+                                 PlumeCompiledSystem& result) noexcept {
+    while (true) {
+        const usize before = attributes.Size();
+        for (const bool spawn : {true, false}) {
+            auto gathered = CompilePlumeScript(makeRequest(spawn, attributes.View()));
+            if (!gathered) {
+                return Result<void>::Failure(gathered.Error());
+            }
+
+            if (auto added =
+                    SystemCompileGatherWritten(names, gathered.Value(), attributes, result);
+                !added) {
+                return added;
+            }
+        }
+
+        if (attributes.Size() == before) {
+            break;
+        }
+    }
+
+    return SystemCompileSort(names, attributes);
+}
+
+} // namespace
+
+PlumeCompiledEmitter::PlumeCompiledEmitter() noexcept
+    : name(detail::PlumeCompilerAllocator()), trimmedAttributes(detail::PlumeCompilerAllocator()),
+      spawnInfos(detail::PlumeCompilerAllocator()) {
+}
+
+PlumeCompiledSystem::PlumeCompiledSystem() noexcept
+    : messages(detail::PlumeCompilerAllocator()), emitters(detail::PlumeCompilerAllocator()) {
+}
+
+Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& request) noexcept {
+    using Out = Result<PlumeCompiledSystem>;
+    Allocator& allocator = detail::PlumeCompilerAllocator();
+    NamePool& names = request.registry.Names();
+    PlumeCompiledSystem result;
+    for (const PlumeSystemCompileEmitter& emitter : request.emitters) {
+        PlumeCompiledEmitter slot;
+        slot.id = emitter.id;
+        slot.enabled = emitter.enabled;
+        slot.persistentIds = emitter.persistentIds;
+        if (!slot.name.TryAppend(emitter.name) || !result.emitters.TryPushBack(Move(slot))) {
+            return Out::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    bool valid = true;
+    if (!SystemCompileCheckEmitters(request, result, valid)) {
+        return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (!valid) {
+        return Out::Success(Move(result));
+    }
+
+    Array<PlumeStageEmitter> stageEmitters(allocator);
+    for (const PlumeSystemCompileEmitter& emitter : request.emitters) {
+        PlumeStageEmitter stage;
+        stage.id = emitter.id;
+        stage.name = emitter.name;
+        stage.enabled = emitter.enabled;
+        stage.document = emitter.document;
+        stage.spawnOutput = emitter.emitterSpawnOutput;
+        stage.updateOutput = emitter.emitterUpdateOutput;
+        stage.localSpace = emitter.localSpace;
+        stage.determinism = emitter.determinism;
+        stage.interpolatedSpawn =
+            emitter.interpolatedSpawn != PlumeInterpolatedSpawnMode::NoInterpolation;
+        if (!stageEmitters.TryPushBack(stage)) {
+            return Out::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    // 인스턴스 속성 모으기 → 시스템 생성·갱신 컴파일.
+    Array<PlumeScriptAttribute> instance(allocator);
+    const auto systemRequest = [&](bool spawn, Span<const PlumeScriptAttribute> attributes,
+                                   bool optimize) noexcept {
+        return SystemCompileStageRequest(
+            request, spawn ? request.spawnOutput : request.updateOutput,
+            spawn ? PlumeScriptRole::SystemSpawn : PlumeScriptRole::SystemUpdate,
+            stageEmitters.View(), attributes, optimize);
+    };
+    if (auto gathered = SystemCompileGather(
+            names,
+            [&](bool spawn, Span<const PlumeScriptAttribute> attributes) noexcept {
+                return systemRequest(spawn, attributes, false);
+            },
+            instance, result);
+        !gathered) {
+        return Out::Failure(gathered.Error());
+    }
+
+    for (const bool spawn : {true, false}) {
+        auto compiled = CompilePlumeScript(systemRequest(spawn, instance.View(), request.optimize));
+        if (!compiled) {
+            return Out::Failure(compiled.Error());
+        }
+
+        if (!SystemCompileCopyMessages(compiled.Value(), result)) {
+            return Out::Failure(ErrorCode::OutOfMemory);
+        }
+
+        (spawn ? result.systemSpawn : result.systemUpdate) = Move(compiled.Value());
+    }
+
+    if (auto built = SystemCompileLayout(names, instance.View(), result.instanceLayout); !built) {
+        return Out::Failure(built.Error());
+    }
+
+    // 이미터마다 입자 속성 모으기 → 입자 생성·갱신 컴파일(slot 순서).
+    for (usize index = 0; index < request.emitters.Size(); ++index) {
+        const PlumeSystemCompileEmitter& emitter = request.emitters[index];
+        if (!emitter.enabled) {
+            continue;
+        }
+
+        const auto particleRequest = [&](bool spawn, Span<const PlumeScriptAttribute> attributes,
+                                         Span<const Name> discarded, bool optimize) noexcept {
+            return SystemCompileParticleRequest(
+                request, emitter,
+                spawn ? emitter.particleSpawnOutput : emitter.particleUpdateOutput,
+                spawn ? PlumeScriptRole::ParticleSpawn : PlumeScriptRole::ParticleUpdate,
+                attributes, discarded, optimize);
+        };
+        // UE는 Particles.UniqueID를 늘 넣고, 영속 ID면 Particles.ID를 넣는다(모으기 앞 — ID 읽기가
+        // PersistentIdsRequired 오류 값이 되지 않게).
+        Array<PlumeScriptAttribute> particles(allocator);
+        if (auto ensured =
+                SystemCompileEnsure(names, SystemCompileUniqueIdName, PlumeTypes::Int, particles);
+            !ensured) {
+            return Out::Failure(ensured.Error());
+        }
+
+        if (emitter.persistentIds) {
+            if (auto ensured =
+                    SystemCompileEnsure(names, SystemCompileIdName, PlumeTypes::Id, particles);
+                !ensured) {
+                return Out::Failure(ensured.Error());
+            }
+        }
+
+        if (auto gathered = SystemCompileGather(
+                names,
+                [&](bool spawn, Span<const PlumeScriptAttribute> attributes) noexcept {
+                    return particleRequest(spawn, attributes, Span<const Name>(), false);
+                },
+                particles, result);
+            !gathered) {
+            return Out::Failure(gathered.Error());
+        }
+
+        PlumeCompiledEmitter& slot = result.emitters[index];
+        const auto compileParticles = [&](Span<const Name> discarded) noexcept -> Result<void> {
+            for (const bool spawn : {true, false}) {
+                auto compiled = CompilePlumeScript(
+                    particleRequest(spawn, particles.View(), discarded, request.optimize));
+                if (!compiled) {
+                    return Result<void>::Failure(compiled.Error());
+                }
+
+                (spawn ? slot.particleSpawn : slot.particleUpdate) = Move(compiled.Value());
+            }
+
+            return Result<void>::Success();
+        };
+        if (auto compiled = compileParticles(Span<const Name>()); !compiled) {
+            return Out::Failure(compiled.Error());
+        }
+
+        // 다듬기(두 스크립트가 모두 성공했을 때만 — 오류가 있으면 그대로).
+        bool recompile = false;
+        if (request.trimAttributes && slot.particleSpawn.succeeded &&
+            slot.particleUpdate.succeeded) {
+            Array<PlumeScriptAttribute> kept(allocator);
+            auto trimmed = SystemCompileTrim(names, emitter, slot, particles.View(), kept,
+                                             slot.trimmedAttributes);
+            if (!trimmed && trimmed.Error() == ErrorCode::OutOfMemory) {
+                return Out::Failure(ErrorCode::OutOfMemory);
+            }
+
+            if (!trimmed) {
+                // IR·layout 불일치는 컴파일러 결함이다(다듬지 않고 알린다).
+                slot.trimmedAttributes.Clear();
+                if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::InternalError,
+                                             SystemCompileTrimSubject)) {
+                    return Out::Failure(ErrorCode::OutOfMemory);
+                }
+            } else if (trimmed.Value()) {
+                particles = Move(kept);
+                recompile = true;
+            } else {
+                slot.trimmedAttributes.Clear();
+            }
+        }
+
+        // 압축(다듬은 뒤, 두 스크립트가 모두 성공했을 때만).
+        if (request.compressAttributes && slot.particleSpawn.succeeded &&
+            slot.particleUpdate.succeeded) {
+            auto compressed = SystemCompileCompress(names, particles);
+            if (!compressed) {
+                return Out::Failure(compressed.Error());
+            }
+
+            recompile = recompile || compressed.Value();
+        }
+
+        if (recompile) {
+            if (auto compiled = compileParticles(slot.trimmedAttributes.View()); !compiled) {
+                return Out::Failure(compiled.Error());
+            }
+        }
+
+        if (!SystemCompileCopyMessages(slot.particleSpawn, result) ||
+            !SystemCompileCopyMessages(slot.particleUpdate, result)) {
+            return Out::Failure(ErrorCode::OutOfMemory);
+        }
+
+        slot.particleLayout.SetRequiresPersistentIds(emitter.persistentIds);
+        slot.particleLayout.SetSimTarget(emitter.simTarget);
+        if (auto built = SystemCompileLayout(names, particles.View(), slot.particleLayout);
+            !built) {
+            return Out::Failure(built.Error());
+        }
+    }
+
+    // 어느 단계든 Error가 있으면 거짓이다(모으기의 InternalError 포함).
+    result.succeeded = true;
+    for (const PlumeCompileMessage& message : result.messages) {
+        result.succeeded = result.succeeded && message.severity != PlumeCompileSeverity::Error;
+    }
+
+    return Out::Success(Move(result));
+}
+
+} // namespace rocks

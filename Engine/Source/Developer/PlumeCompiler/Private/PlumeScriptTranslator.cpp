@@ -82,6 +82,7 @@ PlumeScriptTranslator::PlumeScriptTranslator(const PlumeScriptCompileRequest& re
     outputPin_ = TranslatorFindName(names, PlumeInputNodeOutputPinName);
     defaultPin_ = TranslatorFindName(names, PlumeInputNodeDefaultPinName);
     dataInstanceAlive_ = TranslatorFindName(names, TranslatorDataInstanceAlive);
+    particleIdName_ = TranslatorFindName(names, TranslatorParticleIdName);
     inputMapPin_ = TranslatorFindName(names, PlumeInputMapPinName);
     outputMapPin_ = TranslatorFindName(names, PlumeOutputMapPinName);
     for (uint32 index = 0; index < PlumeNodeKindCount; ++index) {
@@ -144,6 +145,8 @@ PlumeScriptTranslator::Translate(const PlumeDataSetLayout& layout,
         FrontAttribute attribute;
         attribute.name = attributes[index].name;
         attribute.type = attributes[index].type;
+        attribute.storage = attributes[index].storageType.IsValid() ? attributes[index].storageType
+                                                                    : attributes[index].type;
         attribute.floatStart = variable.floatStart;
         attribute.intStart = variable.int32Start;
         attribute.halfStart = variable.halfStart;

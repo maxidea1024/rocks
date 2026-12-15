@@ -11,7 +11,6 @@
 #include <Core/Algorithms.h>
 #include <Core/AtomicFileWrite.h>
 #include <Core/Move.h>
-#include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 
 // 원천 쿠킹 한 번이다(Docs/Design/AssetSystem 22.4절 5 "쿠킹 한 번"·"AS5d2b 쿠킹 세부").
@@ -23,11 +22,6 @@ namespace {
 
 // Info 로그의 ms 환산이다.
 inline constexpr uint64 EditorCookNanosecondsPerMillisecond = 1'000'000;
-
-uint64 EditorCookNow(const EditorAssetSource::Impl& impl) noexcept {
-    return impl.config.clock != nullptr ? impl.config.clock(impl.config.clockContext)
-                                        : platform::MonotonicNanoseconds();
-}
 
 // handle 하나만 실패로 둔다(쿠킹 1단계 — asset = 그 에셋).
 void FailEditorCookHandle(EditorPrepareHandleSlot& slot, ErrorCode error,
@@ -199,7 +193,7 @@ Result<void> RunEditorCook(EditorAssetSource::Impl& impl) noexcept {
     // 2. 대상·키.
     CookTargetRequest targetRequest;
     targetRequest.mode = CookTargetMode::EditorSource;
-    targetRequest.index = config.index;
+    targetRequest.index = impl.cookIndex;
     targetRequest.types = config.types;
     targetRequest.settings = &impl.settings;
     targetRequest.engineContent = config.engineContent;
@@ -210,8 +204,19 @@ Result<void> RunEditorCook(EditorAssetSource::Impl& impl) noexcept {
     }
 
     job.targets = targets.targets.Size();
+    // 해시 돌려주기의 대상 id다(Thread만 — Inline은 셸 색인이 곧 쿠킹 쪽 색인, 22.4.2 9 AS5f3c).
+    if (detail::EditorPrepareThreaded(impl)) {
+        if (auto reserved = job.targetIds.TryReserve(targets.targets.Size()); !reserved) {
+            return reserved;
+        }
+
+        for (const CookTarget& target : targets.targets) {
+            (void)job.targetIds.TryPushBack(target.id);
+        }
+    }
+
     CookKeyRequest keyRequest;
-    keyRequest.index = config.index;
+    keyRequest.index = impl.cookIndex;
     keyRequest.files = config.files;
     keyRequest.types = config.types;
     keyRequest.processors = config.processors;
@@ -220,6 +225,7 @@ Result<void> RunEditorCook(EditorAssetSource::Impl& impl) noexcept {
     keyRequest.projectGeneration = config.nuggets->ProjectGeneration();
     keyRequest.cookerVersion = impl.header.cookerVersion;
     keyRequest.classDefaults = &impl.classDefaults;
+    keyRequest.typeTable = &job.typeTable;
     CookKeySet keys(allocator);
     if (auto computed = ComputeCookKeys(allocator, keyRequest, keys); !computed) {
         return computed;
@@ -261,7 +267,7 @@ Result<void> RunEditorCook(EditorAssetSource::Impl& impl) noexcept {
 
         // 대상은 이 색인의 고유 항목이다(ComputeCookTargets).
         const CookTarget& target = targets.targets[at];
-        const AssetIndexEntry& entry = *config.index->FindById(target.id).Value();
+        const AssetIndexEntry& entry = *impl.cookIndex->FindById(target.id).Value();
         if (auto reused = publisher.Reuse(*reuse.entries[at], target, entry.path.View()); !reused) {
             return reused;
         }
@@ -271,7 +277,7 @@ Result<void> RunEditorCook(EditorAssetSource::Impl& impl) noexcept {
     }
 
     CookRunRequest runRequest;
-    runRequest.index = config.index;
+    runRequest.index = impl.cookIndex;
     runRequest.packages = impl.packages.Get();
     runRequest.processors = config.processors;
     runRequest.targets = &targets;
@@ -385,7 +391,7 @@ void NotifyEditorJobPrepared(EditorAssetSource::Impl& impl) noexcept {
     request.nuggets = config.nuggets;
     request.packages = Span<const CookedManifestEntry* const>(prepared.Data(), prepared.Size());
     request.editorPackages = impl.packages.Get();
-    request.index = config.index;
+    request.index = impl.cookIndex;
     detail::NotifyEditorPrepared(impl, job.listeners.View(), request);
 }
 
@@ -425,13 +431,14 @@ bool PrepareEditorJob(EditorAssetSource::Impl& impl, uint32 recordIndex) noexcep
     job.error = ErrorCode::None;
     job.diagnostic = AssetDiagnostic{};
     job.entries.Clear();
+    job.targetIds.Clear();
     job.targets = 0;
     job.cooked = 0;
     job.reused = 0;
     job.finished = 0;
     job.listenerNanoseconds = 0;
     job.closeError = ErrorCode::None;
-    job.started = EditorCookNow(impl);
+    job.started = detail::EditorSourceNow(impl);
     // 1. 뿌리(경로는 일에 복사한다 — 셸 색인 항목을 쥐지 않는다).
     Array<AssetId> rootIds(impl.allocator);
     Array<StringView> rootPaths(impl.allocator);
@@ -462,6 +469,35 @@ bool PrepareEditorJob(EditorAssetSource::Impl& impl, uint32 recordIndex) noexcep
         return false;
     }
 
+    // 타입 표 지문은 Game이 구해 넘긴다(TypeRegistry 전체 목록은 소유 스레드 전용 — 22.4.2 2).
+    auto typeTable = HashTypeTable(impl.allocator, *impl.config.types);
+    if (!typeTable) {
+        Log::Error(detail::LogEditorAssetSource,
+                   "Editor source preparation of {Root} failed: {Error}", job.root,
+                   ErrorCodeName(typeTable.Error()));
+        FailEditorJob(job, typeTable.Error(), AssetDiagnosticCode::None, job.root, {});
+        return false;
+    }
+
+    job.typeTable = typeTable.Value();
+    // 스냅숏(Thread): 셸 색인이 바뀌었으면 넘기기 전에 복사한다. 준비 스레드가 쉬고 원천 집합은
+    // CloseOpened 뒤라 스냅숏 항목을 쥐지 않는다(22.4.2 4). 실패하면 옛 스냅숏으로 쿠킹하지 않고
+    // 그 기록이 실패다(스냅숏은 옛 판 그대로). 같은 layout이라 복사 실패는 할당 실패뿐이다.
+    if (detail::EditorPrepareThreaded(impl) &&
+        impl.snapshot->Revision() != impl.config.index->Revision()) {
+        const uint64 copying = detail::EditorSourceNow(impl);
+        if (auto copied = impl.config.index->CopyTo(*impl.snapshot); !copied) {
+            Log::Error(detail::LogEditorAssetSource,
+                       "Editor source preparation of {Root} failed: {Error}", job.root,
+                       ErrorCodeName(copied.Error()));
+            FailEditorJob(job, copied.Error(), AssetDiagnosticCode::None, job.root, {});
+            return false;
+        }
+
+        ++impl.totals.snapshotCopies;
+        impl.totals.lastSnapshotNanoseconds = detail::EditorSourceNow(impl) - copying;
+    }
+
     // 용량은 AddListener가 잡았다(listener는 첫 client 전에만 더해진다).
     for (const uint32 slot : impl.listenerOrder) {
         (void)job.listeners.TryPushBack(impl.listeners[slot].listener);
@@ -471,9 +507,9 @@ bool PrepareEditorJob(EditorAssetSource::Impl& impl, uint32 recordIndex) noexcep
     return true;
 }
 
-// 일을 한다(준비 쪽 — 쿠킹 2–5, Cooked면 OnPrepared, 원천 집합이 연 패키지 닫기). 결과는 일 칸에만
-// 쓴다. 놓여 취소된 쿠킹은 Error를 찍지 않는다(사용자가 놓은 정상 동작 — 거두기가 Info로 남긴다).
-void RunEditorJob(EditorAssetSource::Impl& impl) noexcept {
+// 일 본문이다(detail::RunEditorJob). 놓여 취소된 쿠킹은 Error를 찍지 않는다(사용자가 놓은 정상
+// 동작 — 거두기가 Info로 남긴다).
+void PerformEditorJob(EditorAssetSource::Impl& impl) noexcept {
     EditorPrepareJob& job = impl.job;
     if (auto ran = RunEditorCook(impl); !ran) {
         const bool cancelled = ran.Error() == ErrorCode::Cancelled &&
@@ -489,15 +525,15 @@ void RunEditorJob(EditorAssetSource::Impl& impl) noexcept {
 
     // listener 시간은 쿠킹 시간과 따로 잰다(OnPrepared가 셰이더 묶음을 만들면 길다).
     if (job.state == EditorPrepareRecordState::Cooked && !job.listeners.IsEmpty()) {
-        const uint64 notified = EditorCookNow(impl);
+        const uint64 notified = detail::EditorSourceNow(impl);
         NotifyEditorJobPrepared(impl);
-        job.listenerNanoseconds = EditorCookNow(impl) - notified;
+        job.listenerNanoseconds = detail::EditorSourceNow(impl) - notified;
     }
 
     // 원천 집합은 쿠킹 밖에서 패키지를 열지 않는다 — 빈 목록이면 이번에 연 것 전부다.
     const Result<void> closed = impl.packages->CloseOpened(Span<const AssetId>());
     job.closeError = closed ? ErrorCode::None : closed.Error();
-    job.finished = EditorCookNow(impl);
+    job.finished = detail::EditorSourceNow(impl);
 }
 
 // 거두기 본문이다(Game): 결과를 기록에 옮기고(놓인 기록이면 버리고 칸을 놓는다) 누계·로그를 한다.
@@ -508,6 +544,12 @@ Result<void> ApplyEditorJob(EditorAssetSource::Impl& impl) noexcept {
     const bool abandoned = record.abandoned;
     job.active = false;
     record.cooking = false;
+    // 해시 돌려주기(Thread — 22.4.2 4·9): 준비 스레드가 스냅숏에 계산한 해시를 셸 색인에 옮긴다.
+    // 해시는 크기·수정 시각과 함께 가므로 버린 일·Failed 일도 맞다. 준비 스레드는 쉬고 있다.
+    if (detail::EditorPrepareThreaded(impl)) {
+        impl.config.index->AdoptContentHashes(*impl.snapshot, job.targetIds.View());
+    }
+
     EditorAssetSourceStats& totals = impl.totals;
     ++totals.preparations;
     totals.cookedPackages += job.cooked;
@@ -567,6 +609,7 @@ Result<void> HarvestEditorJob(EditorAssetSource::Impl& impl) noexcept {
     Result<void> applied = ApplyEditorJob(impl);
     impl.job.entries.Clear();
     impl.job.prepared.Clear();
+    impl.job.targetIds.Clear();
     return applied;
 }
 
@@ -574,11 +617,39 @@ Result<void> HarvestEditorJob(EditorAssetSource::Impl& impl) noexcept {
 
 namespace detail {
 
+void RunEditorJob(EditorAssetSource::Impl& impl) noexcept {
+    PerformEditorJob(impl);
+}
+
+Result<void> HarvestDoneEditorJob(EditorAssetSource::Impl& impl) noexcept {
+    if (!impl.job.active || !EditorJobDone(impl)) {
+        return Result<void>::Success();
+    }
+
+    return HarvestEditorJob(impl);
+}
+
+Result<void> FinishEditorJob(EditorAssetSource::Impl& impl) noexcept {
+    if (!impl.job.active) {
+        return Result<void>::Success();
+    }
+
+    WaitEditorJob(impl);
+    return HarvestEditorJob(impl);
+}
+
 Result<void> CookEditorRecord(EditorAssetSource::Impl& impl, uint32 recordIndex) noexcept {
+    // 다른 기록의 일이 있으면 먼저 끝을 기다려 거둔다(22.4.2 5 — 그 거두기가 고장 상태를 만들면 이
+    // 기록도 Failed가 되어 넘기지 않는다).
+    if (auto finished = FinishEditorJob(impl); !finished) {
+        return finished;
+    }
+
     if (PrepareEditorJob(impl, recordIndex)) {
-        RunEditorJob(impl);
+        StartEditorJob(impl);
+        WaitEditorJob(impl);
     } else {
-        impl.job.finished = EditorCookNow(impl);
+        impl.job.finished = EditorSourceNow(impl);
     }
 
     return HarvestEditorJob(impl);
@@ -590,8 +661,18 @@ void AbandonEditorRecord(EditorAssetSource::Impl& impl, EditorPrepareRecord& rec
 }
 
 Result<void> TickEditorSource(EditorAssetSource::Impl& impl) noexcept {
+    // 1. 끝난 일을 먼저 거둔다(닫기 오류면 고장 상태와 그 오류).
+    if (auto harvested = HarvestDoneEditorJob(impl); !harvested) {
+        return harvested;
+    }
+
     if (impl.broken != ErrorCode::None) {
         return Result<void>::Failure(impl.broken);
+    }
+
+    // 일은 한 번에 하나다 — 아직 있으면 넘기지 않고 돌아온다.
+    if (impl.job.active) {
+        return Result<void>::Success();
     }
 
     const EditorPrepareRecord* best = nullptr;
@@ -614,7 +695,18 @@ Result<void> TickEditorSource(EditorAssetSource::Impl& impl) noexcept {
         return Result<void>::Success();
     }
 
-    return CookEditorRecord(impl, index);
+    if (!PrepareEditorJob(impl, index)) {
+        impl.job.finished = EditorSourceNow(impl);
+        return HarvestEditorJob(impl);
+    }
+
+    // Thread는 넘기고 돌아온다(완료는 다음 Tick·Pump가 거둔다). Inline은 그 자리에서 했다.
+    StartEditorJob(impl);
+    if (EditorPrepareThreaded(impl)) {
+        return Result<void>::Success();
+    }
+
+    return HarvestEditorJob(impl);
 }
 
 } // namespace detail

@@ -9,7 +9,7 @@
 | LZ1 | Localization 핵심: `Loc.h`(`TextLiteral`·`Loc`·`Invariant`·`LocInfo`, 컴파일 때 검사), intern 표, TextId v2, 서식 문법 파서(constexpr 하나 — 5.2절, `{{`·`}}` 폐지, 인자 없는 문구도 패턴), `TextArgumentValue`, `Format`이 `Text`를 돌려줌, 문구 allocator와 allocator 인자 삭제·`DeepClone` 삭제·`Text::Invariant` → `FromValue`(쓰는 곳 전수 — 4.7절), 영속 형태 CodeLiteral(키 참조, 리플렉션 쪽과 함께), 코드 문구 등록부(개발 중 원문 언어 JSON5), 음성 컴파일 시험 자리, `TextContextProvider`·`SourceTextContextProvider`. 복수형·숫자는 임시 영어 규칙(5.5절) | 10.1절 LZ1 행, 저장소 전체 빌드·바뀐 시험 통과, 컴파일 시간·변환·`Format` 비용 측정 기록 |
 | LZ2 | UI 연결: UI API `Text` 전환(9.1절), `TextLabel`의 Text 보관과 revision 캐시(9.2절), 레이블 factory 전환, 셸 이전(`ShellTexts`·`LocalizedTextDesc`·`ResolveLocalizedText` 삭제), ToolElements·UiFramework·EditorFramework 문자열 이전, LZ1의 `FromValue` 바꾼 자리 전수 검토(LZ1a 뒤 StringView를 받는 UI API — `ShapePlainLabel`·`DragDecorator::SetText`·`HeaderRow` 열 이름·`SearchBox`·`TextEntryPopup` 안내문·`MenuContext`·`ControlCaption`·`TextShaper::ShapeRuns`·`Breadcrumb` — 는 잘못된 UTF-8이면 InvalidArgument 대신 Fatal이다. 지금 호출원은 모두 검사된 `String`이나 리터럴이고, Text로 바뀔 때 외부 입력 경계에서 검사한다), `CommonText`, LP1·LP2·LP3 정책 검사(켜기 전 위반 수 측정), `ProgressHub` 미리 풀기 제거 | LP 위반 0(허용 목록 제외), UiDemo 갤러리 self-test·화면 확인, 해석 호출 시험 |
 | LZ3 | 번역 데이터(하위 단계 LZ3a–LZ3k — 표 아래): `TextCatalog`(언어 고르기·정규화·사슬·`TextService`·`OnTextRevisionChanged`·부트 TextService·창 단위 서비스), 메모리 안 catalog 재구성(7.6절), JSON5 읽기·감시, `LocalizationTools`(sync·check·accept·status·fix-ids, C++ lexer, PO·XLIFF·CSV 내보내기·가져오기, 7.9절 항목 검사), UI 언어 변경(9.3절), pseudo 언어, 시작 화면·진행 표시 연결 | 10.2·10.3·10.4절 해당 행, 엔진 `en` 원문 파일 생성, pseudo로 갤러리 확인, PO를 번역 도구 하나(Poedit 또는 Weblate)에 넣어 왕복 |
-| LZ4 | 서식 규칙: CLDR 데이터 vendoring과 생성기, `CultureRules`(복수형·서수·숫자), `josa`, 번역문 범주 검사 | 10.1절 서식·CLDR·josa 행, 생성 표 크기 기록 |
+| LZ4 | 서식 규칙(하위 단계 LZ4a–LZ4d — 표 아래): CLDR 데이터 vendoring과 생성기, `CultureRules`(복수형·서수·숫자), `josa`, 번역문 범주 검사 | 10.1절 서식·CLDR·josa 행, 생성 표 크기 기록 |
 | LZ5 | 에셋·쿠킹: 메타데이터 Text(6.2절), 에셋 Text id 규칙(6.4절)과 인스펙터 Text 편집기, 이진 catalog와 쿠킹(7.6절), 언어별 에셋 판(6.5절), 에디터 미리보기 언어(8.4절) | 10.3절 메타데이터·에셋·쿠킹 행, 쿠킹 결정성, Tryout 미리보기 언어 확인 |
 | LZ6 | Sparks: `Loc` 꼴 변경과 컴파일 때 인자 대조(6.3절), 스크립트 수집 | Sparks 규칙별 양성·음성·golden |
 
@@ -81,7 +81,16 @@ LZ3도 하위 단계로 나눈다(2026-12-12). LZ3a·LZ3b는 Localization(Core) 
 | LZ3k2a | 키 보기 데이터(7.8절 "키 보기 구현 규칙"): Localization `CollectTextKeyParts`·`TextKeyState`·`DescribeTextKeyPart`·`TextKeyStateName`·`TextKeyArea`(LocalizationTools에서 옮김), `CatalogEntry::unaccepted`와 해석의 `unacceptedTranslations`, `ReadCultureCatalog` 미리보기 읽기의 확정 전 표시 |
 | LZ3k2b | 키 보기 UI: `TextLabel::BoundText`, `Application::ShowToolTipAt`, `DescribeTextKeyLines`, `TextKeyViewer` 전처리기(마지막 포인터 위치·`Ctrl+Alt+K`·가장 안쪽 묶인 레이블·줄 만들기), 개발 빌드 UiDemo·Strata 연결과 화면 확인 |
 | LZ3k3a | pseudo로 갤러리 확인(8.5절 "갤러리 확인"): UiDemo `--snapshot --culture=pseudo` 스냅샷에서 대괄호 없는 글자를 찾아 분류·결정을 기록하고, 창 테두리 스냅샷 제목을 대화상자 제목 Text로 그림 |
-| LZ3k3b | 단축키 글자 현지화(8.5절 "LZ3k3b 구현 규칙" — UE `FInputChord::GetInputText`): UiCore `KeyChordText`·`KeyChordModifierText`·키·마우스·패드 표시 이름 표(`Loc`), UE 수정키 순서, `FormatKeyChord` 제거, 호출처(UiFramework `MenuBuilder`·`MenuRow`·`InputKeySelector`, ToolElements `ToolBarButton`·`CommandBindingTable`(검색 포함)·`ChordEditBox`(누른 수정키 글자 포함), LevelEditor self-test 둘) Text로, 문자열 비교 시험(ToolElements `MenuBarTests`, Editor `GraphCanvasArrangeTests`·`GraphCanvasEditTests`), 허용 목록 정리, en catalog 갱신(`text-sync`) |
+| LZ3k3b | 단축키 글자 현지화(8.5절 "LZ3k3b 구현 규칙" — UE `FInputChord::GetInputText`): UiCore `KeyChordText`·`KeyChordModifierText`·키·마우스·패드 표시 이름 표(`Loc`), UE 수정키 순서, `FormatKeyChord` 제거, 호출처(UiFramework `MenuBuilder`·`MenuRow`·`InputKeySelector`(캡션 콜백 `const Text&` — UiWidget `ControlCaption`·UiDemo `WidgetsPage`), ToolElements `ToolBarButton`·`CommandBindingTable`(검색 포함)·`ChordEditBox`(누른 수정키 글자 포함), LevelEditor self-test 둘) Text로, 문자열 비교 시험(ToolElements `MenuBarTests`, Editor `GraphCanvasArrangeTests`·`GraphCanvasEditTests`), 허용 목록 정리, en catalog 갱신(`text-sync`) |
+
+LZ4도 하위 단계로 나눈다(2026-12-15). 모두 Localization·TextCatalog 안이다. LZ4b부터 해석 결과(숫자 표기·복수형)가 언어를 따라 바뀌므로 그 단계를 병합할 때 공지한다.
+
+| 하위 단계 | 내용 |
+|---|---|
+| LZ4a | CLDR 복수·숫자 데이터와 `CultureRules`(5.5절 "LZ4a 구현 규칙"): `plurals.json`·`ordinals.json`·`numberingSystems.json`·`coverageLevels.json`·`availableLocales.json`과 modern 언어 locale의 `numbers.json` vendoring, 생성기 확장(복수 규칙 함수·숫자 profile·locale 표 — 정책 `cldr-tables`), `Localization/CultureRules.h`(`PluralCategory`·`TextNumber`·`CultureRules::Find`·`Root`·`Cardinal`·`Ordinal`·`FormatNumber`·범주 목록), 생성 표 크기 기록. 해석은 아직 임시 영어 규칙이다 |
+| LZ4b | 해석 연결: `TextContextSnapshot::Rules()`, `ResolveText`의 임시 영어 규칙을 `CultureRules`로 바꿈, CLDR 숫자 데이터가 없는 언어는 root 규칙과 경고(TextService), pseudo는 원문 언어 규칙, 언어 전환 재해석 시험 |
+| LZ4c | josa 받침 판정(5.4절): 한글 음절·숫자 읽는 소리·그 밖 두 형태, 건너뛰는 닫는 글자 |
+| LZ4d | 번역문 항목 검사의 LZ4 몫(7.9절): 그 언어에 필요한 복수 범주 빠짐 거부, 문자 체계 비율 경고 |
 
 ### 11.2 순서와 선행
 

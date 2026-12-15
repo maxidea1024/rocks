@@ -33,47 +33,6 @@ enum class PaintOperation : uint8 {
 // 나눠 기록한다).
 inline constexpr usize MaxPaintLinePoints = 65536;
 
-// 거리장 글자의 픽셀 모드다(Docs/Design/UiToolkit 49.2절 — UE ESlateShader SdfFont·MsdfFont).
-enum class PaintDistanceFieldMode : uint8 {
-    // 거리장이 아니다(비트맵·이미지).
-    None,
-    // 한 채널 거리장이다. multichannel이면 MTSDF의 실제 거리 채널(a)을, 아니면 Alpha 페이지의 r을
-    // 읽는다(UE ShaderParams2.x로 고르는 것과 같다).
-    Sdf,
-    // MTSDF의 rgb 중앙값이다(multichannel 텍스처에만).
-    Msdf
-};
-
-// 거리장 글리프를 그릴 값이다(Docs/Design/UiToolkit 49.2절 UO1a — UE ElementBatcher 3447–3461·
-// 3586–3599행). 글자 쪽(UiWindowHost FontText)이 글리프 캐시 값에서 채운다. 같은 값인 그리기
-// 명령끼리만 묶인다(명령 단위 상수).
-//
-// 사용 예(em 안 0.1·바깥 0.15 spread, 거리장 ppem 32, 외곽선 없음, MTSDF):
-//   PaintDistanceField field;
-//   field.mode = PaintDistanceFieldMode::Msdf;
-//   field.multichannel = true;
-//   field.emSpread = 0.25f;                 // 안 + 바깥
-//   field.pixelSpread = 0.25f * 32;         // emSpread × 거리장 ppem
-//   field.bias = 0.15f / 0.25f;             // (바깥 − 외곽선 em) ÷ emSpread
-//   field.emSize = 16;                      // 로컬 단위 em 크기(외곽선 bias 계산용)
-//
-// 잘못된 값(유한하지 않음, spread·emSize가 0 이하, bias가 (0, 1) 밖, 모드 범위 밖, Msdf인데
-// multichannel 아님)은 PaintList 기록(글리프 run·TryAddBox)이 InvalidArgument로 거절한다.
-struct PaintDistanceField {
-    PaintDistanceFieldMode mode = PaintDistanceFieldMode::None;
-    // 텍스처 내용이 MTSDF(linear RGBA8)인지다. 거짓이면 Alpha 페이지(R8) 한 채널 거리장이다.
-    bool multichannel = false;
-    // 거리장 텍셀로 잰 전체 spread다(emSpread × 거리장 ppem).
-    float pixelSpread = 0.0f;
-    // em 단위 전체 spread다(안 + 바깥).
-    float emSpread = 0.0f;
-    // 거리 0(가장자리)의 정규 값이다. 외곽선은 이 값을 외곽선 em ÷ emSpread만큼 낮춘다.
-    float bias = 0.0f;
-    // 글리프 em 크기(Element 로컬 단위, 배율 1 ppem)다. 외곽선 두께를 em으로 바꿀 때 쓴다.
-    float emSize = 0.0f;
-    bool operator==(const PaintDistanceField&) const noexcept = default;
-};
-
 // 창 좌표로 변환 가능한 사각형 하나다. 같은 layer에서는 추가 순서를 유지한다. 선·삼각형
 // 기록(kind)은 같은 순서 규칙을 따르고 점은 PaintList 점 풀에 있다.
 struct PaintBox {
@@ -212,6 +171,9 @@ public:
     // 글리프 왼쪽 위를 창 픽셀에 맞춘다. 축 정렬 변환의 배율이 1이 아니고 글리프에 원본(source)이
     // 있으면 그 배율로 다시 래스터한 자리를 그린다(UE FontScale — Retina·고 DPI에서 늘린 글자가
     // 뿌옇게 보이지 않게, Docs/Design/UiToolkit 19.2절). 다시 래스터하지 못한 글리프는 늘려 그린다.
+    // 거리장 글리프는 source.skew만큼 펜 위치 기준선을 축으로 상자를 shear한다(49.2절 UO1b3).
+    // 실패하면 이 run의 글리프는 하나도 기록되지 않는다(글리프 값 오류·resolver가 그릴 수 없는
+    // 거리장을 줌 InvalidArgument, 할당 실패).
     Result<void> TryAddGlyphRun(const Geometry& geometry, Span<const PaintGlyph> glyphs,
                                 LinearColor color, int32 layer, bool useGlyphColor = true) noexcept;
     // glyphs의 외곽선 글리프를 color 한 색으로 기록한다(Docs/Design/UiToolkit 45.2절 6항 — UE
@@ -222,7 +184,7 @@ public:
     // 알파 실루엣으로 그린다(외곽선 그림자 — 45.2절 9항). resolve 실패는 GlyphOutlineFailures()에
     // 세고(프로세스 첫 실패만 Warning) missing대로 건너뛰거나 실루엣으로 그린다.
     // outline.size가 0이거나 color 알파가 0이면 아무것도 기록하지 않는다. 색·두께·글리프 값이
-    // 그릴 수 없는 값이면 InvalidArgument다.
+    // 그릴 수 없는 값이면 InvalidArgument다. 실패하면 이 run의 글리프는 하나도 기록되지 않는다.
     //
     // 사용 예(외곽선 → 채움 순):
     //   (void)list.TryAddGlyphOutlineRun(area, glyphs, {.size = 2}, outlineColor, layer);

@@ -727,6 +727,15 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
             break;
         }
 
+        // 다른 모듈 Sparks 클래스 필드(`<경로>:Class.Field`)는 컴파일러가 안정 ID를 싣지 않아 아직
+        // 묶을 수 없다(34장 32.92절 EI6e1 발견 — EI6e4). 엔진 필드의 ID 누락과 구별해 알린다. ':'는
+        // Sparks 모듈 경로 접두만 쓴다(엔진 타입·필드 이름은 schema 식별자라 ':'가 없다).
+        if (request.id.IsZero() && request.owner.IsZero() && request.name.Contains(":")) {
+            return refuse(ErrorCode::Unsupported,
+                          "fields of a Sparks class in another module cannot be used yet; call a "
+                          "function of that module instead");
+        }
+
         if (request.id.IsZero() || request.owner.IsZero()) {
             return refuse(ErrorCode::InvalidArgument, "the engine field has no stable ID");
         }

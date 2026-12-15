@@ -10,13 +10,15 @@
 // 쓴다).
 namespace rocks {
 
-// 너겟 값 머리(part 0)의 형식 버전이다(배치가 바뀌면 올린다 — 너겟 정체성 버전도 바꾼다).
-inline constexpr uint32 SkeletalMeshNuggetHeaderVersion = 1;
+// 너겟 값 머리(part 0)의 형식 버전이다(배치가 바뀌면 올린다 — 너겟 정체성 버전도 바꾼다). 2:
+// LOD마다 천 섹션(Docs/Design/ClothSimulation 8.10절).
+inline constexpr uint32 SkeletalMeshNuggetHeaderVersion = 2;
 
 // 너겟 머리(part 0)를 out에 쓴다(out을 비우고 채운다 — little-endian 고정 배치). 정적 머리
 // (StaticMeshNuggetHeader.h)의 항목에 LOD마다 영향 칸 수·영향 stream 둘(색 다음), bone map·필요
 // 본(수와 uint16), 프로필(수와 이름 원문 UTF-8(byte 수 uint32 + byte)·stream 둘), morph target(수와
-// 이름 원문·항목 수·stream)을 더한다. renderData의 data·inverseBindMatrices·screenSize·
+// 이름 원문·항목 수·stream), 천 섹션(수와 섹션마다 sectionIndex·dataIndex·clothLod·
+// influenceCount·매핑 stream)을 더한다. renderData의 data·inverseBindMatrices·screenSize·
 // lodHysteresis는 쓰지 않는다(너겟 밖 값과 다른 part). names는 프로필·morph 이름의 원문을 얻는
 // pool이다.
 //
@@ -24,7 +26,8 @@ inline constexpr uint32 SkeletalMeshNuggetHeaderVersion = 1;
 //   Array<uint8> head(allocator);
 //   if (auto written = WriteSkeletalMeshNuggetHeader(shape, warnings, names, head); !written) {...}
 //
-// 오류: LOD 수가 SkeletalMeshMaxLods를 넘거나 목록 수가 머리 상한을 넘음 InvalidArgument, 이름
+// 오류: LOD 수가 SkeletalMeshMaxLods를 넘거나 목록 수(천 섹션 포함)가 머리 상한을 넘음
+// InvalidArgument, 이름
 // pool의 오류, 할당 실패. 실패하면 out은 비어 있다.
 ROCKS_MESHTOOLS_API Result<void>
 WriteSkeletalMeshNuggetHeader(const SkeletalMeshRenderData& renderData,

@@ -66,6 +66,12 @@ public:
     // Open 전 NotReady, RendererGpu::ReplaceProjectShaders·InstallMaterialContext의 오류.
     Result<void> SetProjectShaders(PipelineCache& cache, ShaderSet* projectShaders) noexcept;
 
+    // 엔진 집합을 바꾼다(Docs/Design/Renderer 23.10절 RS0b6 — 호스트가 교체한
+    // EngineRenderResources::Shaders()를 프레임 첫머리, SetProjectShaders보다 먼저 넘긴다). 같은
+    // 집합이면 아무 일도 하지 않는다. 오류: Open 전 NotReady, RendererGpu::ReplaceEngineShaders의
+    // 오류(Error 로그 — 지금 집합 유지).
+    Result<void> SetEngineShaders(PipelineCache& cache, ShaderSet& shaders) noexcept;
+
     // 모든 장면 GPU 자원을 놓는다(handle은 retired). 그 뒤 Open 전 상태다.
     void Close(graphics::Device& device, Array<RenderHandle>& retired) noexcept;
 

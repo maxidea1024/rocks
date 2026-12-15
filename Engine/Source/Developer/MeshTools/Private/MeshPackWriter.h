@@ -3,6 +3,7 @@
 #include <Base/Endian.h>
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Mesh/Common/MeshRenderStream.h>
 #include <Platform/Memory.h>
@@ -45,6 +46,11 @@ public:
 
     void PutByte(uint8 value) noexcept {
         bytes_[cursor_++] = value;
+    }
+
+    void PutBytes(Span<const uint8> values) noexcept {
+        platform::MemoryCopy(bytes_.Data() + cursor_, values.Data(), values.Size());
+        cursor_ += values.Size();
     }
 
 private:

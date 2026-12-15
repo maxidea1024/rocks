@@ -1,7 +1,18 @@
 #include <UiFramework/Controls/InputKeySelector.h>
-#include <Core/Text/StringBuilder.h>
+#include <Localization/Loc.h>
 
 namespace rocks::ui {
+
+namespace {
+
+// UE SInputKeySelector 기본 문구다(DefaultKeySelectionText "..."·DefaultEmptyText "Empty").
+constexpr TextLiteral KeySelectorSelectingText =
+    Loc("InputKeySelector.Selecting", "...",
+        {.note = "Shown in a key selector while it waits for a key press."});
+constexpr TextLiteral KeySelectorEmptyText =
+    Loc("InputKeySelector.Empty", "Empty", {.note = "Shown in a key selector with no key."});
+
+} // namespace
 
 Result<void> InputKeySelector::Construct(Args&& args) noexcept {
     // 모양은 UE SInputKeySelector처럼 핵심 스타일 "Button"이다. 크기는 내용에서 나온다(고정 크기
@@ -29,7 +40,7 @@ Result<void> InputKeySelector::Construct(Args&& args) noexcept {
 }
 
 InputKeySelector::InputKeySelector(Allocator& allocator) noexcept
-    : Button(allocator), allocator_(allocator) {
+    : Button(allocator) {
     // 키 이름은 가운데다(UE SInputKeySelector의 ETextJustify::Center).
     SetContentAlignment(StackAlignment::Center, StackAlignment::Center);
 }
@@ -40,20 +51,19 @@ Result<void> InputKeySelector::RefreshCaption(KeyChord chord, bool selecting) no
     }
 
     if (selecting) {
-        return caption_.Execute("...");
+        return caption_.Execute(KeySelectorSelectingText);
     }
 
     if (chord == KeyChord{}) {
-        return caption_.Execute("None");
+        return caption_.Execute(KeySelectorEmptyText);
     }
 
-    String label(allocator_);
-    auto result = FormatKeyChord(chord, label);
-    if (!result) {
-        return result;
+    auto label = KeyChordText(chord);
+    if (!label) {
+        return Result<void>::Failure(label.Error());
     }
 
-    return caption_.Execute(label.View());
+    return caption_.Execute(label.Value());
 }
 
 Result<void> InputKeySelector::SetSelectedKey(KeyChord chord) noexcept {
@@ -98,7 +108,7 @@ void InputKeySelector::SetOnSelected(Delegate<void(KeyChord)>&& callback) noexce
     selectedEvent_ = Move(callback);
 }
 
-Result<void> InputKeySelector::SetCaption(Delegate<Result<void>(StringView)>&& callback) noexcept {
+Result<void> InputKeySelector::SetCaption(Delegate<Result<void>(const Text&)>&& callback) noexcept {
     caption_ = Move(callback);
     return RefreshCaption(selected_, selecting_);
 }

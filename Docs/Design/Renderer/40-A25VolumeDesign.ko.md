@@ -208,6 +208,12 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
     - (7) sky run: 켬 run에 sky light(CapturedScene, real-time 아님, 색 (0.8, 1.0, 1.2), volumetric 배율 1.5)를 더한다. 첫 프레임 capture 뒤 `LatestSkyLight` 조도 SH를 읽는다. 그림자 밖 하늘 픽셀 = CPU 열(skyLighting = 색 × `colorScale` × `SkyShDiffuse(SH, −g·광선)` × 1.5) + 해석 안개다(상대 5%). 시간 재투영은 끈다(capture 전 프레임의 history가 섞이지 않게).
     - (8) 덮어쓰기 run: (7)에 `overrideLightColorsWithFogInscatteringColors`와 안개 방향성 inscattering 색 (0.5, 0.4, 0.3)을 더한다. CPU는 광원 색 = 방향성 색 × 해 휘도 × Luminance(광원 색), skyLighting = (1/(2√π)) × 안개 색 × 1.5(장면 Y는 대기가 없어 ambient 0)이다.
   - 셰이더에 남은 빈 주석 한 줄(`SkyLighting.rsh`의 옛 `SkyLightingShDiffuse` 머리)도 이 단계에서 지운다.
+  - **구현 기록(개정 404, push 328dec384).**
+    - 안개 inscattering 색은 `Fog/HeightFogInscattering.rsh`의 `HeightFogInscatteringColor()` 하나다. 해석 안개(`HeightFog.rsh`)와 덮어쓰기 sky가 같이 쓴다. 볼륨 안개 자원 `skyDistantLightLut`는 height fog pass와 같은 LUT다(대기가 없으면 검은 LUT). 볼륨 안개 입력에 LUT가 없으면 Error와 InvalidArgument다.
+    - 덮어쓰기 directional 조건의 "주 directional"은 셰이더 루프의 첫 항목(`item == 0` — 광원 데이터의 첫 directional)이다.
+    - 장면 Y sky light는 아래 반구 회색 0.5를 둔다(capture SH가 0 근처가 되지 않게). capture 위치는 카메라다.
+    - 형식 넷 PASS(D3D12·D3D11·GL ES·Vulkan software), 같은 값: sky run 그림자 밖 하늘 0.2070(CPU 0.2069, sky 없는 켬 run 0.1184), 덮어쓰기 run 0.2756(CPU 0.2755). 기존 장면 Y·LF 값은 그대로다.
+    - 단위 시험 `VolumetricFog_SkyLightingColumnMatchesAnalytic`(sky만 있는 균일 열 = 해석 해)을 더했다.
 
 #### 40.5c VF3 세부(개정 358)
 
@@ -325,5 +331,47 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
     - run 넷: 기본, `render.local_fog_volume` 0, 우선순위 바꿈, height fog 켬.
     - 형식 넷 PASS(D3D12·D3D11·GL ES·Vulkan software), 같은 값: 볼륨 A 0.2139, A·B 겹침 파랑 0.2200(CPU 0.2200), 우선순위 바꿈 0.2927(CPU 0.2929), 볼륨 밖 tile 37개(LFV 없는 run과 byte 같음), height fog 켬 0.2139.
   - **D3D11 첫 컴파일 시간(주의).** 쿠킹 캐시를 비운 뒤 D3D11 self-test는 런타임 셰이더 컴파일(FXC)이 25분 제한을 두 번 넘겼다. 원인은 교착이 아니다. `DeferredLightingPixel` 같은 큰 job이 worker 하나에 몰려 차례로 돌았다(단독 FXC /O3 44초, 나머지 worker 9개는 대기). 캐시가 찬 뒤 실행은 255초에 PASS했다. 작업 분배는 셰이더 컴파일 시간 단축 과제로 넘긴다.
+
+#### 40.5f LFV2 세부(개정 406)
+
+근거(UE 5.8): S/VolumetricFog.usf:184–283(`MaterialSetupCS`의 `USE_LOCAL_FOG_VOLUMES` 구간), S/LocalFogVolumes/LocalFogVolumeCommon.ush:355–383(`GetLFVInstanceContribution` 볼륨 구간 제외), R/LocalFogVolumeRendering.cpp:30–40·94–97·134–141(CVar·조건), R/DeferredShadingRenderer.cpp:2276–2282·3823–3833(fog pass 합성 조건), R/VolumetricFog.cpp:1462(`VolumetricFogMaxDistance`), R/SceneCore.cpp:430(시작 + 거리).
+
+- **켜는 조건.** view에 지역 안개 볼륨이 하나 이상 있고, 그 view에서 볼륨 안개를 그리고, `render.local_fog_volume.render_into_volumetric_fog`(1)가 켜져 있어야 한다(UE `ShouldRenderLocalFogVolumeInVolumetricFog`). 이 조건을 "LFV 볼륨 주입"이라 부른다.
+- **fog pass 합성 순서(LFV1 주의 정정).** UE도 볼륨 주입이면 지역 안개를 height fog pass 안에서 합성한다(`bFogComposeLocalFogVolumes` = 볼륨 주입 && 볼륨 안개, 또는 fog pass 합성 CVar). 순서는 HeightFog → LFV → VF로 Rocks LFV1과 같다. 그래서 LFV1 절의 "UE splat은 볼륨 안개 위에 LFV를 얹는다"는 볼륨 주입이 꺼진 경우에만 맞다. 볼륨 주입이 켜지면 Rocks와 UE의 합성 순서가 같다.
+- **CVar.**
+  - `render.local_fog_volume.render_into_volumetric_fog`(1, 0/1 — UE `r.LocalFogVolume.RenderIntoVolumetricFog`).
+  - `render.local_fog_volume.max_density_into_volumetric_fog`(0.01, ≥ 0 — UE `r.LocalFogVolume.MaxDensityIntoVolumetricFog`, 음수는 0으로 자른다).
+- **프레임 데이터.** 머리를 float4 다섯으로 늘린다(`LocalFogVolumeHeaderFloat4Count` 5). 다섯째는 (볼륨 주입 1/0, 최대 밀도, 세로 tile 수, 0)이다. MaterialSetup이 tile 좌표를 [0, tile 수 − 1]로 자르려면 세로 수가 필요하다. 볼륨 값·tile 목록 upload는 볼륨 안개 pass 앞으로 옮긴다. 같은 그래프 buffer를 MaterialSetup CS와 fog pass PS가 읽는다(view마다 한 번). 볼륨 안개는 켜져 있고 height fog가 없는 view도 볼륨 주입이 있으면 upload한다.
+- **MaterialSetup voxel화(UE 식 그대로).** 볼륨 주입이면 froxel마다 height fog 매질에 지역 안개 매질을 더한다.
+  - 위치: 깊이 제약을 적용한 셀 offset(jitter 없음 — 지금 MaterialSetup과 같다)의 translated world 위치 P를 쓴다. 앞·뒤 거리는 같은 xy offset에서 z offset 0·1인 위치까지의 카메라 거리다.
+  - 뒤 거리 ≤ 전역 시작 거리면 건너뛴다. tile은 P를 view 사각형 픽셀로 투영해 `tile 픽셀 크기`로 나누고 [0, tile 수 − 1]로 자른다.
+  - tile 목록의 볼륨마다:
+    - 시작 = max(전역 시작 거리, 볼륨 시작 거리). 뒤 거리 < 시작이면 건너뛴다.
+    - 앞 거리 < 시작 < 뒤 거리면 부드러운 배율 s = (뒤 − 시작)/max(1e-4, 뒤 − 앞), 아니면 1이다.
+    - 단위 구 위치 u = R⁻¹(P − c)/반경, fade = saturate(1 − |u|)다.
+    - 높이 소멸 = fade ≤ 0이면 0, 아니면 σh·exp(−falloff·(u.z − offset))다. 반경 소멸 = fade ≤ 0이면 0, 아니면 σr·fade^0.82다(UE 보정 지수 — 상수 `LocalFogVolumeFroxelRadialExponent`).
+    - 합친 소멸 = max(0, −ln(A − A·B + B)), A = exp(−높이), B = exp(−반경)이다. × 0.01(1/m → 1/cm)이다. min(최대 밀도, ·) × s다.
+    - 산란 += 소멸 × albedo, 소멸 += 소멸이다. 발광은 `render.volumetric_fog.emissive`가 켜져 있을 때만 += 소멸 × 볼륨 발광이다(UE `USE_EMISSIVE`).
+  - UE는 쓰지 않는 `FogInstanceSoftDensityScale`도 계산한다. Rocks는 두지 않는다(결과 같음).
+- **해석 평가의 볼륨 구간 제외.** fog pass의 `LocalFogVolumeContribution`이 제외 거리를 인자로 받는다. 볼륨 주입이면 그 값은 볼륨 안개 제외 거리(`VolumetricFogExcludeDistance` — 볼륨 원평면 거리 ÷ cos)다. 아니면 0이다.
+  - 구간은 시작·깊이로 자른 뒤 max(구간, 제외 거리/반경)로 민다(UE와 같은 순서 — 깊이가 제외 거리보다 가까우면 길이 0).
+  - UE는 cos ≤ 1e-4면 제외 거리를 0으로 둔다. Rocks 볼륨 안개 제외 함수는 cos ≤ 0이면 0이다. 해석 height fog와 같은 함수를 쓰려고 그대로 둔다(주의 — 화면 가장자리 90°에 가까운 광선만 다르다).
+  - 투명 물체에는 여전히 해석 LFV를 적용하지 않는다(LFV1과 같다). 투명 물체가 받는 볼륨 안개에는 지역 안개가 들어간다(UE와 같다).
+- **CPU 참조.**
+  - `EvaluateLocalFogVolume`(·`EvaluateLocalFogVolumes`)에 제외 거리 인자를 더한다.
+  - `LocalFogVolumeFroxelMedium(view, P, 앞 거리, 뒤 거리, 최대 밀도, 발광 켬)`이 froxel 하나의 (산란, 소멸, 발광) 합을 셰이더와 같은 식(fp64)으로 계산한다. tile은 쓰지 않고 목록 전체를 본다(셰이더는 tile 목록이 컬링한 결과라 같은 값이다).
+  - `VolumetricFogColumnInputs`에 `const LocalFogVolumeView* localFogVolumes`(없으면 null)와 최대 밀도를 더한다. `EvaluateVolumetricFogColumn`이 slice마다 height fog 매질에 위 매질을 더한다.
+- **시험.**
+  - 단위(Renderer):
+    - 머리 다섯째 칸(볼륨 주입·최대 밀도·세로 tile 수).
+    - froxel 매질: 구 중심(fade 1)은 해석 값, 구 밖은 0, 최대 밀도로 잘림, 뒤 거리 < 시작이면 0, 앞 < 시작 < 뒤면 부드러운 배율, 발광 끔이면 발광 0.
+    - 제외 거리: 볼륨 전체가 제외 구간 안이면 (0, 1), 일부면 남은 구간의 해석 값과 같다.
+    - 볼륨 안개 열: 지역 안개만 있는 균일 열이 slice 적분 손계산과 같다.
+  - Sandbox 장면 LF에 볼륨 안개 run 셋을 더한다(형식 넷). 볼륨 안개 거리는 볼륨 A·B가 볼륨 원평면 안에 들어오게 둔다.
+    - (7) 볼륨 안개 켬, 지역 안개 없음: 기준이다.
+    - (8) 볼륨 안개 켬, 볼륨 주입 켬: 볼륨 A 중심 픽셀이 CPU 열 참조(지역 안개 매질 포함)와 같다(장면 Y와 같은 허용치). 볼륨 밖 tile 픽셀은 (7)과 같다(±1 — 볼륨 바깥 froxel은 매질이 같다).
+    - (9) `max_density_into_volumetric_fog` 0: 볼륨 A가 볼륨 구간 안이라 해석 평가도 빠진다. 화면이 (7)과 같다(±1).
+    - (10) `render_into_volumetric_fog` 0: LFV1 경로다. 볼륨 A 중심 픽셀이 CPU(해석 LFV를 볼륨 안개 아래에 합성)와 같고 (8)과 다르다.
+- **UE와 다른 점(주의).** 제외 거리 cos 문턱(위)만 다르다. 인스턴스 값 fp32는 LFV1과 같다.
 
 (그 뒤 단계는 구현 전에 덧붙인다.)

@@ -1,5 +1,7 @@
 #include <MeshTools/SkinnedMeshPacking.h>
 
+#include <Mesh/SkeletalMesh/Clothing/ClothRenderMappingCodec.h>
+
 #include "MeshLodPacking.h"
 
 // 스킨 메시 쿠킹 LOD 패킹이다(Docs/Design/MeshAnimationAssets 6.7.2절 1·7). 정적과 같은 단계는
@@ -75,6 +77,29 @@ Result<void> PutInfluences(mesh_packing::PackWriter& writer, const SkinnedMeshBu
     return Result<void>::Success();
 }
 
+// 천 섹션 값이 빌드 섹션과 맞는지다(번호 오름차순·범위, 영향 수, 매핑 수 — 쓰기 전에 본다).
+bool ClothSectionsFit(const StaticMeshBuildResult& mesh,
+                      Span<const SkinnedClothSectionPack> cloth) noexcept {
+    for (usize index = 0; index < cloth.Size(); ++index) {
+        const SkinnedClothSection& section = cloth[index].section;
+        if (section.sectionIndex >= mesh.sections.Size() ||
+            (index > 0 && section.sectionIndex <= cloth[index - 1].section.sectionIndex) ||
+            (section.influenceCount != ClothRenderInfluencesSingle &&
+             section.influenceCount != ClothRenderInfluencesMultiple)) {
+            return false;
+        }
+
+        const MeshBuildSection& build = mesh.sections[section.sectionIndex];
+        if (build.triangleCount == 0 || build.maxVertex < build.minVertex ||
+            cloth[index].mappings.Size() !=
+                (uint64{build.maxVertex} - build.minVertex + 1) * section.influenceCount) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 void PutHalf4(mesh_packing::PackWriter& writer, const Vec3& value) noexcept {
     writer.Put<uint16>(Float16::FromFloat(value.x).bits);
     writer.Put<uint16>(Float16::FromFloat(value.y).bits);
@@ -84,19 +109,19 @@ void PutHalf4(mesh_packing::PackWriter& writer, const Vec3& value) noexcept {
 
 } // namespace
 
-Result<void> PackSkinnedMeshLod(const SkinnedMeshBuildResult& built,
-                                const MeshBuildSettings& settings,
-                                Span<const MeshSectionInfo> sections,
-                                Span<const int32> lodMaterialMap, uint32 slotCount,
-                                MeshColorFormat colorFormat, Span<const Name> profileNames,
-                                Span<const Name> morphNames, Array<uint8>& bytes,
-                                SkinnedRenderLod& lod) noexcept {
+Result<void>
+PackSkinnedMeshLod(const SkinnedMeshBuildResult& built, const MeshBuildSettings& settings,
+                   Span<const MeshSectionInfo> sections, Span<const int32> lodMaterialMap,
+                   uint32 slotCount, MeshColorFormat colorFormat, Span<const Name> profileNames,
+                   Span<const Name> morphNames, Span<const SkinnedClothSectionPack> clothSections,
+                   Array<uint8>& bytes, SkinnedRenderLod& lod) noexcept {
     const StaticMeshBuildResult& mesh = built.mesh;
     if (profileNames.Size() != built.profiles.Size() ||
         morphNames.Size() != built.morphTargets.Size() ||
         (built.influencesPerVertex != MeshCookedInfluencesLow &&
          built.influencesPerVertex != MeshCookedInfluencesHigh) ||
-        (built.weightTotal != SkinWeightTotal8 && built.weightTotal != BoneWeightTotal)) {
+        (built.weightTotal != SkinWeightTotal8 && built.weightTotal != BoneWeightTotal) ||
+        !ClothSectionsFit(mesh, clothSections)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -111,6 +136,7 @@ Result<void> PackSkinnedMeshLod(const SkinnedMeshBuildResult& built,
     lod.requiredBones.Clear();
     lod.morphTargets.Clear();
     lod.skinWeightProfiles.Clear();
+    lod.clothSections.Clear();
     if (auto streams = mesh_packing::PackVertexStreams(mesh, settings, colorFormat, writer, lod);
         !streams) {
         return streams;
@@ -175,6 +201,33 @@ Result<void> PackSkinnedMeshLod(const SkinnedMeshBuildResult& built,
         }
 
         (void)lod.morphTargets.TryPushBack(target);
+    }
+
+    // 천 매핑(섹션마다 stream 하나 — 정점 순서·영향 순서, 64 byte씩).
+    if (auto reserved = lod.clothSections.TryReserve(clothSections.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const SkinnedClothSectionPack& cloth : clothSections) {
+        uint64 size = 0;
+        if (!mesh_packing::Multiply(cloth.mappings.Size(), ClothRenderMappingBytes, size)) {
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        auto start = writer.Begin(size);
+        if (!start) {
+            return Result<void>::Failure(start.Error());
+        }
+
+        SkinnedClothSection section = cloth.section;
+        section.mappings = MeshRenderStream{MeshRenderStreamNone, start.Value(), size};
+        uint8 mappingBytes[ClothRenderMappingBytes];
+        for (const ClothRenderMapping& mapping : cloth.mappings) {
+            WriteClothRenderMapping(mapping, mappingBytes);
+            writer.PutBytes(Span<const uint8>(mappingBytes, ClothRenderMappingBytes));
+        }
+
+        (void)lod.clothSections.TryPushBack(section);
     }
 
     if (auto packed = mesh_packing::PackIndicesAndSections(mesh, sections, writer, lod); !packed) {

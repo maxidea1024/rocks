@@ -456,6 +456,16 @@ public:
     // 실패 NotReady(Retired·Ready 아님 — 지금 집합 유지), 할당 실패 OutOfMemory.
     Result<void> ReplaceProjectShaders(PipelineCache& cache, ShaderSet* projectShaders) noexcept;
 
+    // 엔진 집합을 바꾼다(Docs/Design/Renderer 23.10절 RS0b6 — 프레임 첫머리, 그래프 기록 전,
+    // ReplaceProjectShaders보다 먼저). 같은 집합(포인터·epoch)이면 아무 일도 하지 않는다. 옛 집합의
+    // cache 항목을 RetireSet하고, 엔진 pass 셰이더·지도를 새 집합으로 다시 열어 lease를 옮기며,
+    // 늦게 만드는 파이프라인(HZB·light grid·인스턴스 culling·후처리·메시 pass)을 비우고, 머티리얼
+    // GPU 자원을 모두 놓을 목록으로 옮겨 판정 문맥을 다시 건다. 장면별 GPU 자원은 그대로다. 예:
+    // EngineRenderResources::ApplyShaderUpdates가 참이면 ReplaceEngineShaders(cache,
+    // *resources.Shaders()). 오류: Open 전 NotReady, 새 집합 열기 실패(항목 없음 NotFound·지도
+    // 실패 — Log Error, 지금 상태 유지), 할당 실패 OutOfMemory.
+    Result<void> ReplaceEngineShaders(PipelineCache& cache, ShaderSet& shaders) noexcept;
+
     // 공급자 묶음 상태 세대가 바뀌었으면 모든 머티리얼을 다시 판정한다(프레임 첫머리).
     void RefreshBundleProvision() noexcept;
 
@@ -1348,6 +1358,11 @@ private:
     Result<void> PrepareSceneDepth(graphics::Device& device) noexcept;
 
     Result<void> PrepareHzb(graphics::Device& device, PipelineCache& cache) noexcept;
+    // 엔진 집합의 pass 셰이더·지도를 열고 그 집합 lease를 잡는다(지금 집합이 있으면 그 lease를
+    // 놓는다 — 23.10절 RS0b6). 늦게 만드는 파이프라인을 비운다. Open과 ReplaceEngineShaders가
+    // 부른다. 실패하면 멤버를 바꾸지 않는다.
+    Result<void> OpenEngineShaders(ShaderSet& shaders,
+                                   const SharedConstantSlotTable& slots) noexcept;
     const SceneBuffers* FindScene(RenderSceneId scene) const noexcept;
     void ReportMeshState(RenderMeshId mesh, RenderResourceState state) noexcept;
 
@@ -1362,6 +1377,8 @@ private:
     bool contextInstalled_ = false;
     // Project 집합 epoch와 마지막으로 본 공급자 묶음 상태 세대다(MDS-3 세부).
     uint64 projectEpoch_ = 0;
+    // 엔진 집합 epoch다(23.10절 RS0b6 — 같은 집합 교체를 건너뛴다).
+    uint64 engineEpoch_ = 0;
     uint64 provisionGeneration_ = 0;
     const SharedConstantSlotTable* slots_ = nullptr;
     PassShaders depthShaders_;

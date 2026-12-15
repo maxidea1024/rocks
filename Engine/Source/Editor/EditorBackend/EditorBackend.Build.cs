@@ -21,5 +21,6 @@ public sealed class EditorBackend : EngineModuleRules
 
     // LevelAssets: asset documents refuse level packages, which only the World document edits (section 19.4).
     // HostConfig: the asset session finds the engine folder when the host gives none (section 22.3).
-    protected override string[] PrivateDependencies => ["ObjectSerialization", "LevelAssets", "HostConfig"];
+    // EngineAssets: a Tryout session warns only when its engine does not read the editor asset source (section 39.3 item 4, ES4b).
+    protected override string[] PrivateDependencies => ["ObjectSerialization", "LevelAssets", "HostConfig", "EngineAssets"];
 }
