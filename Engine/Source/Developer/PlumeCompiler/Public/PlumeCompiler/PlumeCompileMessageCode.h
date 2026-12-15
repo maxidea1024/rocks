@@ -69,10 +69,16 @@ enum class PlumeCompileMessageCode : uint16 {
     // 결과 크기(VM 레지스터·상수·명령 한도를 넘었다).
     ScriptTooLarge,
     // 컴파일러 결함(IR 조립기·VM 백엔드 거부 — 그 로그가 함께 남는다).
-    InternalError
+    InternalError,
+    // Plume 코드 구문(06.12.9절 PU4d3): 문법 결함, 받지 않는 꼴·낱말, 대입이 아닌 식 문장, 중첩
+    // 깊이 초과.
+    CodeSyntax,
+    CodeUnsupported,
+    CodeExpressionStatement,
+    CodeTooDeep
 };
 
-inline constexpr uint32 PlumeCompileMessageCodeCount = 43;
+inline constexpr uint32 PlumeCompileMessageCodeCount = 47;
 
 // code의 영어 문구 틀이다. 모르는 값이면 빈 문자열이다.
 ROCKS_PLUMECOMPILER_API StringView PlumeCompileMessageText(PlumeCompileMessageCode code) noexcept;

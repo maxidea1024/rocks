@@ -1,5 +1,3 @@
-#include "ClipWithoutIntersecting.h"
-
 #include <UiCore/HitGrid.h>
 
 namespace rocks::ui {
@@ -122,9 +120,9 @@ Result<void> HitGrid::Record(const SharedPtr<Element>& element, const ClipChain&
     const bool withoutIntersecting = clipping == ElementClipping::ClipToBoundsWithoutIntersecting;
     const bool intersects = overlapsChain(clip, bounds.Value());
     // culling: 자르는 요소가 들어온 clip 밖이거나 넓이가 없으면 하위 트리를 등록하지 않는다. Rocks
-    // 그리기에는 culling이 없으므로, 교차 없는 요소가 하나라도 있으면 하지 않는다(그 아래 교차
-    // 없는 자손은 장벽 ∩ 자기 자리에 그려진다 — 48.2.4절).
-    if (clips && !AnyElementClipsWithoutIntersecting() &&
+    // 그리기에는 culling이 없으므로, 하위 트리(자신 포함)에 교차 없는 요소가 있으면 하지 않는다(그
+    // 아래 교차 없는 자손은 장벽 ∩ 자기 자리에 그려진다 — 48.2.4절).
+    if (clips && element->subtreeWithoutIntersecting_ == 0 &&
         (!intersects || geometry.size.x <= 0 || geometry.size.y <= 0)) {
         return Result<void>::Success();
     }
