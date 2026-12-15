@@ -33,7 +33,8 @@ Application::Application(Allocator& allocator) noexcept
       timers_(allocator), toolTips_(allocator), hover_(allocator), pointerMemory_(allocator),
       captures_(allocator), pointerButtons_(allocator), focus_(allocator), windowFocus_(allocator),
       modifiers_(allocator), commandScopes_(allocator), pressObservers_(allocator),
-      pendingPressObservers_(allocator), inputPreprocessors_(allocator), windowCommands_(allocator),
+      pendingPressObservers_(allocator), inputPreprocessors_(allocator),
+      pendingInputPreprocessors_(allocator), windowCommands_(allocator),
       navigationConfigs_(allocator), appStyleName_(allocator), deferredFocus_(allocator),
       deferredCaptures_(allocator) {
     cache_.SetTheme(&theme_);
@@ -1494,8 +1495,11 @@ Result<bool> Application::RouteKeyWithin(uint32 userId, const input::InputEvent&
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 입력 전처리기가 먼저 본다(44.2절 — 소비하면 수정키·툴팁·명령 상태도 바꾸지 않는다).
-    if (PreviewInput(InputPreview{.pointer = nullptr, .key = &event, .user = userId})) {
+    // 입력 전처리기가 먼저 본다(44.2절 — 소비하면 수정키·툴팁·명령 상태도 바꾸지 않는다). Text
+    // 사건은 보이지 않는다(48.4절 — UE IInputProcessor에 문자 처리기가 없어 입력란 글자를 가로챌
+    // 수 없다).
+    if (event.type != input::InputEventType::Text &&
+        PreviewInput(InputPreview{.pointer = nullptr, .key = &event, .user = userId})) {
         return Result<bool>::Success(true);
     }
 

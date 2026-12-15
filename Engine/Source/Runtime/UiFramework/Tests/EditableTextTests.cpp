@@ -1397,12 +1397,14 @@ public:
     }
 
     void Process(uint32) noexcept override {
+        ++processed;
     }
 
     TextInputContext* active = nullptr;
     uint32 activations = 0;
     uint32 deactivations = 0;
     uint32 cancels = 0;
+    uint32 processed = 0;
 };
 
 } // namespace
@@ -1503,6 +1505,67 @@ TEST(UiFramework_EditableTextDisabledHolderStopsTextInput) {
     REQUIRE(app.PrepareLayout(area, 1));
     CHECK(service.Value()->active == &editor && service.Value()->activations == 2);
     CHECK(app.GetFocus(EditUser) == bench.editor);
+    app.Shutdown();
+}
+
+// 조합 중인 입력란 앞에서 게임 구간 전처리기는 키 누름·뗌만 보고 IME 기록과 Text 사건은 보지
+// 않는다(48.4절 UV3 — UE IInputProcessor에 문자 처리기가 없다). 그래서 모든 것을 소비하는
+// 전처리기도 입력란 글자를 가로채지 못한다.
+TEST(UiFramework_GamePreprocessorDoesNotSeeTextOrComposition) {
+    SystemAllocator allocator;
+    EditBench bench(allocator);
+    REQUIRE(MakeEditor(allocator, bench));
+    EditableText& editor = *bench.editor;
+    REQUIRE(editor.Initialize("ab", EditFontSize));
+    auto service = SharedPtr<CompletingTextInput>::TryMake(allocator);
+    REQUIRE(service);
+    Application app(allocator);
+    REQUIRE(app.SetTextInputService(service.Value()));
+    app.SetRoot(bench.editor);
+    const Geometry area = Geometry::Root({400, 40}, {});
+    REQUIRE(app.PrepareLayout(area, 1));
+    REQUIRE(app.SetFocus(EditUser, bench.editor));
+    REQUIRE(service.Value()->active == &editor);
+    editor.MoveCaret(2, false);
+    const char16_t composing[] = {u'x', u'y'};
+    editor.BeginComposition();
+    editor.SetText(2, 0, composing);
+    editor.UpdateCompositionRange(2, 2);
+    REQUIRE(editor.IsComposing());
+
+    uint32 keys = 0;
+    uint32 others = 0;
+    auto game = app.AddInputPreprocessor(
+        Application::InputPreprocessor::CreateLambda([&](const InputPreview& preview) noexcept {
+            const bool key = preview.key && (preview.key->type == input::InputEventType::KeyDown ||
+                                             preview.key->type == input::InputEventType::KeyUp);
+            ++(key ? keys : others);
+            return true;
+        }));
+    REQUIRE(game);
+
+    // IME 기록은 전처리기를 거치지 않고 서비스로 간다. 조합은 그대로다.
+    REQUIRE(app.ProcessTextInput(0));
+    CHECK(service.Value()->processed == 1);
+    CHECK(editor.IsComposing());
+    CHECK(keys == 0 && others == 0);
+
+    // 키 누름·뗌은 본다(UE처럼 — 조합 중 OS가 보내는 키도 키로 온다).
+    auto down = app.RouteKey(EditUser, input::InputEvent::KeyDown(input::Key::A));
+    REQUIRE(down);
+    CHECK(down.Value());
+    auto up = app.RouteKey(EditUser, input::InputEvent::KeyUp(input::Key::A));
+    REQUIRE(up);
+    CHECK(keys == 2 && others == 0);
+
+    // 조합을 확정한 뒤 친 글자는 전처리기를 거치지 않고 입력란에 들어간다.
+    editor.EndComposition();
+    REQUIRE(!editor.IsComposing());
+    editor.MoveCaret(4, false);
+    REQUIRE(app.RouteKey(EditUser, input::InputEvent::Text(u'z')));
+    CHECK(others == 0);
+    CHECK(editor.GetText() == "abxyz");
+    app.RemoveInputPreprocessor(game.Value());
     app.Shutdown();
 }
 

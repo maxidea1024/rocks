@@ -870,15 +870,17 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ROCKS_ON_SCOPE_EXIT {
         assetWindows.Detach();
     };
-    // 주 창 입력은 자동 저장의 조작이다(32장 세부 4 — 소비하지 않는다). 주 창 Application이 자동
-    // 저장보다 먼저 부서진다.
+    // 주 창 입력은 자동 저장의 조작이다(32장 세부 4 — 소비하지 않는다). 다른 전처리기가 소비하기
+    // 전에 모든 입력을 보도록 Overlay 구간이다(UiToolkit 48.4절). 주 창 Application이 자동 저장보다
+    // 먼저 부서진다.
     if (shellAutosave != nullptr) {
         auto preprocessor = primary.Value()->App().AddInputPreprocessor(
             ui::Application::InputPreprocessor::CreateLambda(
                 [shellAutosave](const ui::InputPreview&) noexcept {
                     shellAutosave->NoteInteraction(DateTime::UtcNow());
                     return false;
-                }));
+                }),
+            {.stage = ui::InputPreprocessorStage::Overlay});
         if (!preprocessor) {
             Log::Warning(LogEditorFramework,
                          "The autosave input watch could not be added ({Error}); autosave does not "
