@@ -17,6 +17,7 @@
 
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/VolumetricFogParameters.rsh"
+#include "/Engine/Private/Sky/CloudShadow.rsh"
 #include "/Engine/Private/Fog/VolumetricFogCommon.rsh"
 #include "/Engine/Private/Common/DeviceDepth.rsh"
 #include "/Engine/Private/Math/LowDiscrepancy.rsh"
@@ -207,6 +208,10 @@ float3 VolumetricFogInscattering(uint3 cell, float3 P, float viewDepth, float bi
         float shadow = 1.0;
         if (light.castsVolumetricShadow && light.castsShadows) {
             shadow = ForwardLightShadow(light, P, L, viewDepth, 1.0, ShadowNoSubsurfaceDensity, noTransmission, false).x;
+        }
+
+        if (light.kind == ForwardLightKindDirectional) {
+            shadow *= CloudSunVisibility(P, L);
         }
 
         // 광원 함수(40.5d절 VF4 — UE GetLocalLightFunctionCommon·GetDirectionalLightFunction, 표면과 같은 atlas)를

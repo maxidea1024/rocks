@@ -19,6 +19,9 @@
 
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/DeferredLightingParameters.rsh"
+#include "/Engine/Private/Sky/CloudShadow.rsh"
+
+#define DIRECT_LIGHTING_CLOUD_SHADOWS 1
 
 #define DIRECT_LIGHTING_LIGHT_DATA forwardLight_lightData
 #define DIRECT_LIGHTING_LIGHT_GRID forwardLight_lightGrid

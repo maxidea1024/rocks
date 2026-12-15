@@ -231,6 +231,8 @@ void FillVolumetricFogLighting(const DeferredLightingInputs& lighting,
     parameters.forwardLight.lightData.view = lighting.lightData;
     parameters.forwardLight.lightGrid.view = lighting.lightGrid;
     parameters.forwardLight.shadowAtlas.texture = lighting.shadowAtlas;
+    parameters.cloudShadow.texture =
+        lighting.cloudShadow.IsNull() ? lighting.screenAmbientOcclusion : lighting.cloudShadow;
     parameters.forwardLight.skyLightCube.texture = lighting.skyLightCube;
     parameters.forwardLight.skyIrradiance.texture = lighting.skyIrradiance;
     parameters.forwardLight.preintegratedGf.texture = lighting.preintegratedGf;

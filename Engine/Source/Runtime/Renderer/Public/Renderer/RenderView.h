@@ -38,6 +38,7 @@ struct RenderView {
     ViewId id;
     // 에디터 view(ViewDesc::editorView — 39.5b절 RS13b)다.
     bool editorView = false;
+    bool cloudShadows = true;
     ViewProjection projection = ViewProjection::Perspective;
     Vec3d cameraLocation;
     Mat4d translatedWorldToView;

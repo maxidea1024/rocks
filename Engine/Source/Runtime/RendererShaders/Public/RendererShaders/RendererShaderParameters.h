@@ -394,6 +394,10 @@ struct alignas(16) SkyAtmosphereConstants {
     shader::ShaderFloat4 atmosphereLight1DiskLuminance;
     // 월드 밑면 높이와 두께(cm), 운량, 소광계수(1/m)다. 두께 0은 구름이 없는 view다.
     shader::ShaderFloat4 atmosphereCloudLayer;
+    // 수평 바람(m/s, xy), 구름 그림자 강도(z, 0이면 끔), 그림자 맵 한 변의 texel 수(w)다.
+    shader::ShaderFloat4 atmosphereCloudMotion;
+    // 구름 좌표계의 맵 중심과 카메라 투영점의 중심 상대 위치(m)다.
+    shader::ShaderFloat4 atmosphereCloudProjection;
 };
 
 // 그리기 flag bit: 이 base pass 묶음의 인스턴스가 decal을 받는다(Renderer 30.5절 RS7d3 — UE
@@ -603,6 +607,8 @@ struct alignas(16) DeferredLightingParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferC;
     // GBuffer D(RGBA8Unorm — Renderer 32.3절 RS9a1, D를 쓰는 그리기가 없는 view는 1×1 0 텍스처)다.
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
+    // 태양 방향 누적 광학 깊이(구름층 아래부터 1/4 간격 네 높이)다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> cloudShadow;
     // 화면 AO(R — Renderer 30.4절 RS7c1, 꺼지면 1×1 흰 텍스처)다.
     GraphTextureParameter<shader::ShaderTexture2D<>> screenAmbientOcclusion;
     // screen-space 반사(34.2절 RS10b — 반사 합성 PS만 읽는다, 없으면 1×1 0)다.
@@ -853,15 +859,17 @@ struct alignas(16) VolumetricFogParameters {
     GraphTextureParameter<shader::ShaderTexture2D<float>> prevConservativeDepth;
     GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
     GraphTextureParameter<shader::ShaderTexture3D<>> lightScatteringHistory;
+    GraphTextureParameter<shader::ShaderTexture2D<>> cloudShadow;
     ForwardLightResources forwardLight;
 };
 
-// sky atmosphere LUT CS 다섯의 파라미터 구조체다(Renderer 28.5절 RS5d2·28.8절 RS5g — 엔진 타입
-// SkyTransmittanceLut·SkyMultiScatteringLut·SkyViewLut·SkyAerialPerspectiveVolume·SkyDistantLightLut
+// sky atmosphere LUT CS 여섯의 파라미터 구조체다(Renderer 28.5절 RS5d2·28.8절 RS5g — 엔진 타입
+// SkyTransmittanceLut·SkyMultiScatteringLut·SkyViewLut·SkyAerialPerspectiveVolume·SkyDistantLightLut·SkyCloudShadow
 // Compute). 입력 LUT는 Load로 읽고(짝 샘플러는 쓰지 않는다), 타입마다 쓰기 대상 하나(2D는
 // lutTarget, AP는 volumeTarget)만 쓴다.
 ROCKS_SHADER_PARAMETERS(Name = "SkyAtmosphereLuts")
 struct alignas(16) SkyAtmosphereLutParameters {
+    GraphTextureParameter<shader::ShaderTexture3D<>> cloudNoise;
     // transmittance LUT(√ 인코딩)와 다중 산란 LUT다(RGBA16Float).
     GraphTextureParameter<shader::ShaderTexture2D<>> transmittanceLut;
     GraphTextureParameter<shader::ShaderTexture2D<>> multiScatteringLut;

@@ -35,20 +35,24 @@ enum class SkyAtmosphereLut : uint8 {
     MultiScattering = 1,
     SkyView = 2,
     AerialPerspective = 3,
-    DistantSkyLight = 4
+    DistantSkyLight = 4,
+    CloudShadow = 5
 };
 
-inline constexpr uint32 SkyAtmosphereLutCount = 5;
+inline constexpr uint32 SkyAtmosphereLutCount = 6;
+inline constexpr uint32 SkyCloudShadowSize = 384;
 
 // 열린 sky atmosphere 셰이더다.
 struct SkyAtmosphereShaders {
-    uint32 lutEntries[SkyAtmosphereLutCount] = {
-        NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry};
+    uint32 lutEntries[SkyAtmosphereLutCount] = {NoShaderSetEntry, NoShaderSetEntry,
+                                                NoShaderSetEntry, NoShaderSetEntry,
+                                                NoShaderSetEntry, NoShaderSetEntry};
     SharedConstantSlotMap lutSlotMaps[SkyAtmosphereLutCount];
     UniquePtr<ShaderResourceMap> lutResourceMaps[SkyAtmosphereLutCount];
     uint32 vertexEntry = NoShaderSetEntry;
     // 하늘 pass PS(1표본 SkyAtmospherePixel과 표본별 SkyAtmosphereMsaaPixel — 31.9절 RS8b1)다.
     SampledFullscreenPixelShaders pass;
+    FullscreenPixelShader cloudVelocity;
 };
 
 // 장면 LUT 셋이다(대기가 있는 장면마다 프레임에 한 번). 먼 하늘빛 LUT는 1×1 RGBA16Float이고
@@ -77,6 +81,8 @@ struct SkyAtmospherePassInputs {
     SkyAtmosphereViewLuts viewLuts;
     // 주 view의 구름에 쓰는 3D Perlin 시스템 텍스처다. 없으면 구름층 두께가 0이어야 한다.
     GraphTexture cloudNoise;
+    // 단일 표본 TAA에서만 사용한다. 불투명 물체와 맑은 하늘의 값은 보존한다.
+    GraphTexture velocity;
     // view 사각형(픽셀)이다.
     IntVec2 viewRectMin;
     IntVec2 renderSize;
@@ -86,12 +92,19 @@ struct SkyAtmospherePassInputs {
 
 // 엔진 집합에서 sky atmosphere 셰이더를 연다(파이프라인 binding 이름은 쓰기 대상 하나 — LUT CS는
 // lutTarget 또는 volumeTarget, 하늘 pass 표본별 판은 장치에 표본 빈도 shading이 있을 때만 —
-// FullscreenPixelShader.h). 실패: LUT CS 다섯·SkyAtmospherePixel·SkyAtmosphereMsaaPixel·
-// FullscreenTriangleVertex가 없음(엔진 셰이더 쿠킹이 오래됨) NotFound, 공유 상수·자원 지도를 만들
-// 수 없음 — 모두 Log Error와 그 오류다.
+// FullscreenPixelShader.h). 실패: LUT CS
+// 여섯·SkyAtmospherePixel·SkyCloudVelocityPixel·SkyAtmosphereMsaaPixel· FullscreenTriangleVertex가
+// 없음(엔진 셰이더 쿠킹이 오래됨) NotFound, 공유 상수·자원 지도를 만들 수 없음 — 모두 Log Error와
+// 그 오류다.
 ROCKS_RENDERER_API Result<void> OpenSkyAtmosphere(Allocator& allocator, ShaderSet& shaders,
                                                   const SharedConstantSlotTable& slots,
                                                   SkyAtmosphereShaders& out) noexcept;
+
+// 주 대기 광원 방향을 따라 적분한 광학 깊이다. Deferred 직사광과 안개 산란이 공유한다.
+ROCKS_RENDERER_API Result<GraphTexture>
+AddSkyCloudShadowPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                      const SkyAtmosphereShaders& opened, const SharedConstantBindings& bindings,
+                      GraphTexture noise) noexcept;
 
 // 장면 LUT 셋(transmittance → 다중 산란 → 먼 하늘빛)을 compute pass로 넣는다. bindings는
 // View·SkyAtmosphere가 묶인 묶음(장면 첫 view 것 — LUT는 대기 값만 읽는다)이다. 실패: 그래프

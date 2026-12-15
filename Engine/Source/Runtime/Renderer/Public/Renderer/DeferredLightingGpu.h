@@ -55,6 +55,7 @@ struct DeferredLightingInputs {
     GraphBufferView lightGrid;
     // 장면 그림자 atlas(26.7절)다.
     GraphTexture shadowAtlas;
+    GraphTexture cloudShadow;
     // sky light cube·SH 텍스처·PreintegratedGF(30.2절 RS7a2 — sky light가 없으면 검은 cube·0
     // 버퍼)다.
     GraphTexture skyLightCube;

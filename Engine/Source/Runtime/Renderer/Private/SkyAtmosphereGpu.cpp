@@ -24,6 +24,7 @@ TraceScopeName SkyTransmittanceLutPassName("Renderer.SkyTransmittanceLut");
 TraceScopeName SkyMultiScatteringLutPassName("Renderer.SkyMultiScatteringLut");
 TraceScopeName SkyViewLutPassName("Renderer.SkyViewLut");
 TraceScopeName SkyAerialPerspectivePassName("Renderer.SkyAerialPerspective");
+TraceScopeName SkyCloudShadowPassName("Renderer.SkyCloudShadow");
 TraceScopeName SkyDistantLightLutPassName("Renderer.SkyDistantLightLut");
 TraceScopeName SkyAtmospherePassName("Renderer.SkyAtmosphere");
 TraceScopeName SkyEmptyVolumePassName("Renderer.SkyEmptyVolume");
@@ -33,11 +34,13 @@ constexpr graphics::PixelFormat SkyLutFormat = graphics::PixelFormat::RGBA16Floa
 
 // LUT CS 타입 이름과 쓰기 대상 이름(SkyAtmosphereLut 순)이다.
 constexpr shader::ShaderTypeName SkyLutTypes[SkyAtmosphereLutCount] = {
-    SkyTransmittanceLutComputeType, SkyMultiScatteringLutComputeType, SkyViewLutComputeType,
-    SkyAerialPerspectiveVolumeComputeType, SkyDistantLightLutComputeType};
+    SkyTransmittanceLutComputeType, SkyMultiScatteringLutComputeType,
+    SkyViewLutComputeType,          SkyAerialPerspectiveVolumeComputeType,
+    SkyDistantLightLutComputeType,  SkyCloudShadowComputeType};
 
-constexpr const char* SkyLutTargets[SkyAtmosphereLutCount] = {
-    SkyLutTargetName, SkyLutTargetName, SkyLutTargetName, SkyVolumeTargetName, SkyLutTargetName};
+constexpr const char* SkyLutTargets[SkyAtmosphereLutCount] = {SkyLutTargetName, SkyLutTargetName,
+                                                              SkyLutTargetName, SkyVolumeTargetName,
+                                                              SkyLutTargetName, SkyLutTargetName};
 
 // UE 하늘 블렌드다(TStaticBlendState<CW_RGB, BO_Add, BF_One, BF_SourceAlpha> — 안개와 같다).
 constexpr graphics::ColorTargetBlend SkyAtmosphereBlend() noexcept {
@@ -99,8 +102,8 @@ Result<void> AddSkyLutPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& 
                            const SkyAtmosphereShaders& opened, SkyAtmosphereLut lut,
                            const SharedConstantBindings& bindings,
                            const SkyAtmosphereSceneLuts& inputs, GraphTexture target,
-                           ComputeGroupCount groups, TraceScopeName& name,
-                           const char* what) noexcept {
+                           ComputeGroupCount groups, TraceScopeName& name, const char* what,
+                           GraphTexture cloudNoise = {}) noexcept {
     const uint32 index = static_cast<uint32>(lut);
     ComputePipelineRequest request;
     request.set = &shaders;
@@ -131,9 +134,11 @@ Result<void> AddSkyLutPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& 
         parameters->lutTarget.view = write.Value();
     }
 
-    // transmittance LUT CS는 입력 LUT가 없다(다른 넷은 transmittance, view LUT·먼 하늘빛 LUT는 다중
-    // 산란도 읽는다 — UE MULTISCATTERING_APPROX_SAMPLING_ENABLED 1).
-    if (lut != SkyAtmosphereLut::Transmittance) {
+    // 구름 그림자는 주 view의 구름과 동일한 3D 격자를 쓰고 대기 LUT에는 의존하지 않는다.
+    if (lut == SkyAtmosphereLut::CloudShadow) {
+        parameters->cloudNoise.texture = cloudNoise;
+        accesses.Texture(cloudNoise, graphics::ResourceAccess::SrvCompute);
+    } else if (lut != SkyAtmosphereLut::Transmittance) {
         parameters->transmittanceLut.texture = inputs.transmittance;
         accesses.Texture(inputs.transmittance, graphics::ResourceAccess::SrvCompute);
     }
@@ -246,9 +251,49 @@ Result<void> OpenSkyAtmosphere(Allocator& allocator, ShaderSet& shaders,
         return pixels;
     }
 
+    auto velocity = shaders.FindEntry(SkyCloudVelocityPixelType.hash, shader::NoVertexInputType);
+    if (!velocity) {
+        Log::Error(LogRenderer,
+                   "Missing SkyCloudVelocityPixel (recook the engine shaders): {Error}",
+                   ErrorCodeName(velocity.Error()));
+        return Result<void>::Failure(velocity.Error());
+    }
+
+    if (auto result =
+            OpenFullscreenPixelShader(allocator, shaders, slots, vertex.Value(), velocity.Value(),
+                                      single.layout, "cloud velocity", opened.cloudVelocity);
+        !result) {
+        return result;
+    }
+
     opened.vertexEntry = vertex.Value();
     out = Move(opened);
     return Result<void>::Success();
+}
+
+Result<GraphTexture> AddSkyCloudShadowPass(RenderGraph& graph, PipelineCache& cache,
+                                           ShaderSet& shaders, const SkyAtmosphereShaders& opened,
+                                           const SharedConstantBindings& bindings,
+                                           GraphTexture noise) noexcept {
+    if (noise.IsNull()) {
+        return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto map = CreateSkyLut(graph, SkyCloudShadowSize, SkyCloudShadowSize, 1, "SkyCloudShadow");
+    if (!map) {
+        return map;
+    }
+
+    const auto groups =
+        GroupCountFor(SkyCloudShadowSize, SkyCloudShadowSize, SkyLutGroupSide, SkyLutGroupSide);
+    if (auto added =
+            AddSkyLutPass(graph, cache, shaders, opened, SkyAtmosphereLut::CloudShadow, bindings,
+                          {}, map.Value(), groups, SkyCloudShadowPassName, "cloud shadow", noise);
+        !added) {
+        return Result<GraphTexture>::Failure(added.Error());
+    }
+
+    return map;
 }
 
 Result<SkyAtmosphereSceneLuts>
@@ -398,7 +443,9 @@ Result<void> AddSkyAtmospherePass(RenderGraph& graph, PipelineCache& cache, Shad
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const FullscreenPixelShader* pixel = opened.pass.For(inputs.sampleCount);
+    const bool writeVelocity = inputs.sampleCount == 1 && !inputs.velocity.IsNull();
+    const FullscreenPixelShader* pixel =
+        writeVelocity ? &opened.cloudVelocity : opened.pass.For(inputs.sampleCount);
     // 렌더러는 표본 수 판정에서 sampleRateShading과 열린 표본별 판을 요구하므로(31.9절 RS8b2) 이
     // Error는 호출 계약 위반에서만 난다(프레임마다 반복되지 않는다).
     if (pixel == nullptr) {
@@ -417,6 +464,11 @@ Result<void> AddSkyAtmospherePass(RenderGraph& graph, PipelineCache& cache, Shad
     GraphicsPipelineRequest pipeline = request.Value();
     pipeline.vertexEntry = opened.vertexEntry;
     pipeline.state.sampleCount = inputs.sampleCount;
+    if (writeVelocity) {
+        pipeline.state.colorTargetCount = 2;
+        pipeline.state.colorFormats[1] = RendererSceneVelocityFormat;
+    }
+
     SetBlend(pipeline.state, SkyAtmosphereBlend());
     auto handle = cache.FindOrCreate(pipeline);
     if (!handle) {
@@ -458,6 +510,13 @@ Result<void> AddSkyAtmospherePass(RenderGraph& graph, PipelineCache& cache, Shad
         .Texture(inputs.sceneLuts.multiScattering, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.viewLuts.skyView, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.viewLuts.aerialPerspective, graphics::ResourceAccess::SrvGraphics);
+    if (writeVelocity) {
+        GraphColorTarget velocity;
+        velocity.texture = inputs.velocity;
+        velocity.load = GraphLoadAction::Load;
+        accesses.ColorTarget(velocity);
+    }
+
     if (!inputs.cloudNoise.IsNull()) {
         accesses.Texture(inputs.cloudNoise, graphics::ResourceAccess::SrvGraphics);
     }

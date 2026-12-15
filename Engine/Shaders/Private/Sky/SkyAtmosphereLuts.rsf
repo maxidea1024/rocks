@@ -1,5 +1,5 @@
-// sky atmosphere LUT CS 다섯이다(엔진 셰이더 타입 SkyTransmittanceLutCompute·SkyMultiScatteringLutCompute·
-// SkyViewLutCompute·SkyAerialPerspectiveVolumeCompute·SkyDistantLightLutCompute — Docs/Design/Renderer 28.5절
+// sky atmosphere LUT CS 여섯이다(엔진 셰이더 타입 SkyTransmittanceLutCompute·SkyMultiScatteringLutCompute·
+// SkyViewLutCompute·SkyAerialPerspectiveVolumeCompute·SkyDistantLightLutCompute·SkyCloudShadowCompute — Docs/Design/Renderer 28.5절
 // RS5d2·28.8절 RS5g, UE SkyAtmosphere.usf RenderTransmittanceLutCS·RenderMultiScatteredLuminanceLutCS·
 // RenderSkyViewLutCS·RenderCameraAerialPerspectiveVolumeCS·RenderDistantSkyLightLutCS의 기본 경로). 모두
 // RGBA16Float에 쓴다: transmittance는 √ 인코딩(a 0), 다중 산란은 (휘도, 0), sky view·AP는 (휘도, 회색
@@ -214,4 +214,41 @@ void SkyDistantLightLutCompute(uint3 id : SV_GroupThreadID) {
         const float sampleCount = float(SKY_DISTANT_LIGHT_GROUP * SKY_DISTANT_LIGHT_GROUP);
         lutTarget[uint2(0, 0)] = float4(SkyDistantLightSamples[0] / sampleCount, 0.0);
     }
+}
+
+#include "/Engine/Private/Sky/CloudCoordinates.rsh"
+#include "/Engine/Private/Sky/CloudDensity.rsh"
+
+// 태양 방향으로 네 구간을 적분한다. 3m 폭의 열에는 미세한 난류를 제외한 같은 밀도장을 쓴다.
+// 광학 깊이를 저장하므로 그림자 경계와 층 내부의 수광점에서 지수 변환 전에 보간할 수 있다.
+[numthreads(8, 8, 1)]
+void SkyCloudShadowCompute(uint3 id : SV_DispatchThreadID) {
+    const float size = atmosphereCloudMotion.w;
+    if (any(id.xy >= uint(size))) {
+        return;
+    }
+
+    const float2 center = atmosphereCloudProjection.xy;
+    const float2 base = center + (float2(id.xy) + 0.5 - 0.5 * size) * CloudTexelMeters;
+    const float thickness = atmosphereCloudLayer.y * 0.01;
+    const float2 origin = base / thickness;
+    const float2 slope = CloudSunSlope();
+    const float stepLength = thickness / (12.0 * max(atmosphereLight0Direction.z, 0.025));
+    float4 segments = 0.0;
+    [unroll]
+    for (int band = 0; band < 4; ++band) {
+        float density = 0.0;
+        [unroll]
+        for (int tap = 0; tap < 3; ++tap) {
+            const float h = (float(3 * band + tap) + 0.5) / 12.0;
+            const float3 p = float3(origin + slope * h, h);
+            density += SkyCloudMass(p, saturate(atmosphereCloudLayer.z), 1.0, 0.0);
+        }
+        segments[band] = density * stepLength * atmosphereCloudLayer.w;
+    }
+
+    segments.z += segments.w;
+    segments.y += segments.z;
+    segments.x += segments.y;
+    lutTarget[id.xy] = segments;
 }

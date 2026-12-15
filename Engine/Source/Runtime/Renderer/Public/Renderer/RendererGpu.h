@@ -358,6 +358,10 @@ struct VolumetricCloudSettings {
     float thicknessCm = 0.0f;
     float coverage = 0.5f;
     float extinctionPerMeter = 0.11f;
+    float windXMetersPerSecond = 0.94f;
+    float windYMetersPerSecond = 0.32f;
+    // 태양 직사광과 안개 산란에만 적용한다. 0이면 그림자 맵을 만들지 않는다.
+    float shadowStrength = 0.0f;
 };
 
 // RendererGpu 설정이다(23.5절 개정 33).
@@ -710,6 +714,20 @@ private:
         IntVec2 extent;
     };
 
+    // 구름을 따라 움직이는 격자다. 카메라의 셀 내부 위치와 시각은 수광점 투영에만 쓰인다.
+    struct CloudShadowKey {
+        float centerX = 0;
+        float centerY = 0;
+        float sunX = 0;
+        float sunY = 0;
+        float sunZ = 0;
+        float thicknessCm = 0;
+        float coverage = 0;
+        float extinctionPerMeter = 0;
+
+        bool operator==(const CloudShadowKey&) const noexcept = default;
+    };
+
     struct SceneBuffers {
         explicit SceneBuffers(Allocator& allocator) noexcept
             : viewConstants(allocator), shadowConstants(allocator),
@@ -727,6 +745,8 @@ private:
 
         RenderSceneId scene;
         RenderHandle instanceData;
+        RenderHandle cloudShadowMap;
+        CloudShadowKey cloudShadowKey;
         RenderHandle fixedShadowAtlas;
         uint64 fixedShadowRevision = 0;
         uint32 fixedShadowSize = 0;

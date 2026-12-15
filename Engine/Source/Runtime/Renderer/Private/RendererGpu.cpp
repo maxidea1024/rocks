@@ -973,6 +973,13 @@ Result<void> RendererGpu::InstallMaterialContext(RenderHandleTable& handles,
 
 void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
                                Array<RenderHandle>& retired) noexcept {
+    if (!scene.cloudShadowMap.IsNull()) {
+        if (auto pushed = retired.TryPushBack(scene.cloudShadowMap); !pushed) {
+            Log::Error(LogRenderer, "Failed to retire cloud shadow map");
+        }
+        scene.cloudShadowMap = {};
+    }
+
     if (!scene.fixedShadowAtlas.IsNull()) {
         if (auto pushed = retired.TryPushBack(scene.fixedShadowAtlas); !pushed) {
             Log::Error(LogRenderer, "Failed to retire fixed shadow atlas");
@@ -6570,9 +6577,115 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
+        // 구름의 광학 깊이는 직사광과 안개가 공유한다. 대기 상수는 두 pass 전에 한 번만 채운다.
+        const bool translucentDraws = drawMaterials && !view.translucentBatches.IsEmpty();
+        GraphTexture cloudShadow;
+        bool writeCloudVelocity = false;
+        if (drawMaterials && (view.skyAtmosphere || deferred || view.fog || translucentDraws)) {
+            auto skyBlock = SkyAtmosphereConstantBlock(buffers, viewIndex);
+            if (!skyBlock) {
+                return Result<void>::Failure(skyBlock.Error());
+            }
+
+            auto skyValues = view.skyAtmosphereConstants;
+            const auto& clouds = desc_.volumetricClouds;
+            const auto noise = parameters->systemTextures.perlinNoise3D.texture;
+            const bool hasClouds = view.skyAtmosphere && view.skyAtmosphereMainPass &&
+                                   !noise.IsNull() && clouds.thicknessCm > 0.0f &&
+                                   clouds.extinctionPerMeter > 0.0f && clouds.coverage > 0.0f;
+            const bool castCloudShadow = hasClouds && view.view.cloudShadows && deferred &&
+                                         clouds.shadowStrength > 0.0f &&
+                                         skyValues.atmosphereLight0Illuminance.w > 0.0f &&
+                                         skyValues.atmosphereLight0Direction.z > 0.0f;
+            if (hasClouds) {
+                writeCloudVelocity = view.view.temporalAA && viewSamples == 1;
+                skyValues.atmosphereCloudLayer = {clouds.baseHeightCm, clouds.thicknessCm,
+                                                  clouds.coverage, clouds.extinctionPerMeter};
+                skyValues.atmosphereCloudMotion = {clouds.windXMetersPerSecond,
+                                                   clouds.windYMetersPerSecond,
+                                                   castCloudShadow ? clouds.shadowStrength : 0.0f,
+                                                   static_cast<float>(SkyCloudShadowSize)};
+            }
+
+            // 구름 좌표에서 태양과 나란한 한 열의 밀도는 시간에 따라 변하지 않는다.
+            // 격자 중심을 16 texel 단위로만 옮기고 나머지는 수광점이 매 프레임 이동한다.
+            CloudShadowKey cloudKey;
+            if (castCloudShadow) {
+                const auto& sun = skyValues.atmosphereLight0Direction;
+                const auto& camera = view.view.cameraLocation;
+                const double distance =
+                    (clouds.baseHeightCm - camera.z) * 0.01 / math::Max(sun.z, 0.025f);
+                const double x = camera.x * 0.01 + distance * sun.x -
+                                 clouds.windXMetersPerSecond * view.view.time;
+                const double y = camera.y * 0.01 + distance * sun.y -
+                                 clouds.windYMetersPerSecond * view.view.time;
+                constexpr double Step = 16.0 * 3.0;
+                const auto centerX = static_cast<float>(math::Floor(x / Step + 0.5) * Step);
+                const auto centerY = static_cast<float>(math::Floor(y / Step + 0.5) * Step);
+                cloudKey = {centerX,         centerY,
+                            sun.x,           sun.y,
+                            sun.z,           clouds.thicknessCm,
+                            clouds.coverage, clouds.extinctionPerMeter};
+                skyValues.atmosphereCloudProjection = {centerX, centerY,
+                                                       static_cast<float>(x - centerX),
+                                                       static_cast<float>(y - centerY)};
+            }
+
+            if (auto set = skyBlock.Value()->SetStruct(skyValues); !set) {
+                return set;
+            }
+
+            if (auto committed = skyBlock.Value()->Commit(device); !committed) {
+                return committed;
+            }
+
+            if (!bindings.Bind("SkyAtmosphere", skyBlock.Value())) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            // 한 장면에서 첫 주 view만 보존한다. 반사 캡처와 분할 화면은 독립적으로 그린다.
+            const bool cacheCloudShadow = viewIndex == 0 && packetViews != 0;
+            if (cacheCloudShadow && !buffers.cloudShadowMap.IsNull()) {
+                if (castCloudShadow && cloudKey == buffers.cloudShadowKey) {
+                    auto imported = graph.ImportTexture(buffers.cloudShadowMap, "SkyCloudShadow");
+                    if (!imported) {
+                        return Result<void>::Failure(imported.Error());
+                    }
+
+                    cloudShadow = imported.Value();
+                } else {
+                    if (auto pushed = retired.TryPushBack(buffers.cloudShadowMap); !pushed) {
+                        return pushed;
+                    }
+
+                    buffers.cloudShadowMap = {};
+                }
+            }
+
+            if (castCloudShadow && cloudShadow.IsNull()) {
+                auto shadow =
+                    AddSkyCloudShadowPass(graph, cache, *shaders_, skyAtmosphere_, bindings, noise);
+                if (!shadow) {
+                    return Result<void>::Failure(shadow.Error());
+                }
+
+                cloudShadow = shadow.Value();
+                if (cacheCloudShadow) {
+                    auto exported = graph.ExportTexture(cloudShadow);
+                    if (!exported) {
+                        return Result<void>::Failure(exported.Error());
+                    }
+
+                    buffers.cloudShadowMap = exported.Value();
+                    buffers.cloudShadowKey = cloudKey;
+                }
+            }
+        }
+
         // Deferred 조명(25.4절 — 두 prepass 순서 모두 velocity 뒤, HZB·화면 AO 뒤)이다.
         if (drawMaterials && deferred) {
             DeferredLightingInputs lighting;
+            lighting.cloudShadow = cloudShadow;
             lighting.screenAmbientOcclusion = screenAo;
             lighting.screenIndirectIrradiance = viewIrradiance;
             lighting.screenVoxelSpecular = viewSpecular;
@@ -7047,49 +7160,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 번), view LUT 둘, 하늘 pass(renderInMainPass일 때)다. SkyAtmosphere 상수는 투명 pass도
         // 쓰고(대기 없는 view는 0 상수), 투명 pass는 AP 볼륨(대기가 없으면 빈 볼륨 — RS5d3)을
         // 읽는다. 안개·투명 pass는 먼 하늘빛 LUT(28.8절 RS5g — 대기가 없으면 1×1 검정)를 읽는다.
-        const bool translucentDraws = drawMaterials && !view.translucentBatches.IsEmpty();
-        ConstantBlock* skyConstants = nullptr;
         GraphTexture skyAerialPerspective{};
         GraphTexture skyDistantLight{};
-        if (drawMaterials && (view.skyAtmosphere || translucentDraws)) {
-            auto skyBlock = SkyAtmosphereConstantBlock(buffers, viewIndex);
-            if (!skyBlock) {
-                return Result<void>::Failure(skyBlock.Error());
-            }
-
-            auto skyValues = view.skyAtmosphereConstants;
-            const auto& clouds = desc_.volumetricClouds;
-            const auto noise = parameters->systemTextures.perlinNoise3D.texture;
-            if (!noise.IsNull() && clouds.thicknessCm > 0.0f && clouds.extinctionPerMeter > 0.0f &&
-                clouds.coverage > 0.0f) {
-                skyValues.atmosphereCloudLayer = {clouds.baseHeightCm, clouds.thicknessCm,
-                                                  clouds.coverage, clouds.extinctionPerMeter};
-            }
-
-            if (auto set = skyBlock.Value()->SetStruct(skyValues); !set) {
-                return set;
-            }
-
-            if (auto committed = skyBlock.Value()->Commit(device); !committed) {
-                return committed;
-            }
-
-            skyConstants = skyBlock.Value();
-        }
-
         if (drawMaterials && view.skyAtmosphere) {
-            auto skyCopy = graph.Arena().TryNew<SharedConstantBindings>(bindings);
-            if (!skyCopy) {
-                return Result<void>::Failure(skyCopy.Error());
-            }
-
-            if (!skyCopy.Value()->Bind("SkyAtmosphere", skyConstants)) {
-                return Result<void>::Failure(ErrorCode::InvalidArgument);
-            }
-
             if (!skySceneLutsReady) {
                 auto sceneLuts = AddSkyAtmosphereSceneLutPasses(graph, cache, *shaders_,
-                                                                skyAtmosphere_, *skyCopy.Value());
+                                                                skyAtmosphere_, bindings);
                 if (!sceneLuts) {
                     return Result<void>::Failure(sceneLuts.Error());
                 }
@@ -7099,7 +7175,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             auto viewLuts = AddSkyAtmosphereViewLutPasses(graph, cache, *shaders_, skyAtmosphere_,
-                                                          skySceneLuts, *skyCopy.Value());
+                                                          skySceneLuts, bindings);
             if (!viewLuts) {
                 return Result<void>::Failure(viewLuts.Error());
             }
@@ -7116,12 +7192,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 skyInputs.sceneColor = output.sceneColor;
                 skyInputs.depth = depthAttachment;
                 skyInputs.cloudNoise = parameters->systemTextures.perlinNoise3D.texture;
+                if (writeCloudVelocity) {
+                    skyInputs.velocity = output.velocity;
+                }
+
                 skyInputs.sampleCount = viewSamples;
                 skyInputs.sceneLuts = skySceneLuts;
                 skyInputs.viewLuts = viewLuts.Value();
                 skyInputs.viewRectMin = view.view.viewRectMin;
                 skyInputs.renderSize = view.view.renderSize;
-                skyInputs.bindings = skyCopy.Value();
+                skyInputs.bindings = &bindings;
                 if (auto added =
                         AddSkyAtmospherePass(graph, cache, *shaders_, skyAtmosphere_, skyInputs);
                     !added) {
@@ -7247,8 +7327,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(fogCopy.Error());
             }
 
-            if (!fogCopy.Value()->Bind("Fog", fogBlock.Value()) ||
-                (translucentDraws && !fogCopy.Value()->Bind("SkyAtmosphere", skyConstants))) {
+            if (!fogCopy.Value()->Bind("Fog", fogBlock.Value())) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
@@ -7260,6 +7339,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         GraphTexture volumetricFogIntegrated;
         if (volumetricFogDrawn) {
             DeferredLightingInputs fogLighting;
+            fogLighting.cloudShadow = cloudShadow;
             fogLighting.screenAmbientOcclusion = aoWhite;
             fogLighting.screenIndirectIrradiance = viewTranslucencyVolume;
             fogLighting.lightData = lightGridOutput.lightDataView;

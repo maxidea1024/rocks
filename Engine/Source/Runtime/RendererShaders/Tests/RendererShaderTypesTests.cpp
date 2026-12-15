@@ -89,8 +89,20 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 하나(32.14.6절 RS9e3), 광원 함수 atlas slot PS(32.14.7절 RS9e4), SSR PS·SSR 시간 필터
     // PS(34.2절 RS10b·RS10c)가 더해졌다. morph gather CS(38.5c절 RS12c)가 더해졌다.
     // 단순 요소 VS·PS(39.5a절 RS13a)가 더해졌다. 볼륨 안개 CS 셋(40.5b절 VF2)이 더해졌다.
-    // DefaultLit 전용 직접광 PS가 더해졌다.
-    REQUIRE(types.Size() == 111);
+    // DefaultLit 전용 직접광 PS와 구름의 태양 방향 광학 깊이 CS가 더해졌다.
+    REQUIRE(types.Size() == 113);
+    const auto* cloudVelocity = FindType("SkyCloudVelocityPixel");
+    REQUIRE(cloudVelocity != nullptr);
+    CHECK(cloudVelocity->stage == shader::ShaderStagePixel);
+    CHECK(cloudVelocity->parameterLayouts.Size() == 3);
+    const auto* cloudShadow = FindType("SkyCloudShadowCompute");
+    REQUIRE(cloudShadow != nullptr);
+    CHECK(cloudShadow->stage == shader::ShaderStageCompute);
+    CHECK(cloudShadow->parameterLayouts.Size() == 3);
+    CHECK(cloudShadow->permutation.dimensions.IsEmpty());
+    const auto* fogLighting = FindType("VolumetricFogLightScatteringCompute");
+    REQUIRE(fogLighting != nullptr);
+    CHECK(fogLighting->parameterLayouts.Size() == 5);
     // StaticMesh·SkinnedMesh(38.5a절 RS12a)·SkinnedMeshMorph(38.5c절 RS12c)다.
     REQUIRE(inputs.Size() == 3);
 
@@ -153,7 +165,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     REQUIRE(deferredLighting != nullptr);
     CHECK(deferredLighting->renderPaths == shader::ShaderRenderPathDeferred);
     CHECK(deferredLighting->stage == shader::ShaderStagePixel && deferredLighting->flags == 0);
-    CHECK(deferredLighting->parameterLayouts.Size() == 3);
+    CHECK(deferredLighting->parameterLayouts.Size() == 4);
     // ClearCoat 아래 법선·Eye 홍채 법선 Bool 차원 둘이다(32.4절 RS9a2·32.10.4절 RS9b5b — 모든 값
     // 출시, 퍼뮤테이션 id 비트 1·2).
     REQUIRE(deferredLighting->permutation.dimensions.Size() == 2);
@@ -340,9 +352,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize HeightFogTypeCount = 1;
         // 굴절 적용 PS와 합성판(28.4.1절 RS5c2)이다.
         constexpr usize DistortionApplyTypeCount = 2;
-        // sky atmosphere LUT CS 다섯(28.5절 RS5d2, 먼 하늘빛 LUT 28.8절 RS5g)과 하늘 pass PS
-        // 하나다.
-        constexpr usize SkyAtmosphereTypeCount = 6;
+        // 대기 LUT 다섯, 구름 그림자 CS, 하늘 pass PS 둘이다.
+        constexpr usize SkyAtmosphereTypeCount = 8;
         // 후처리 사슬 CS 여덟(histogram·노출·CombineLUT·bloom 둘·TAA 둘·TAA 뒤 AfterMotionBlur
         // 합성 — 28.4.2절 RS5c3)과 PS 셋(tone map·FXAA·spatial upscale)이다(29장 RS6a–d).
         constexpr usize PostChainTypeCount = 11;
@@ -395,6 +406,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
                        combination.type == FindType("DistortionApplyCompositePixel") ||
                        combination.type == FindType("DeferredDecalVertex") ||
                        combination.type == FindType("SkyAtmospherePixel") ||
+                       combination.type == FindType("SkyCloudVelocityPixel") ||
                        combination.type == FindType("HeightFogMsaaPixel") ||
                        combination.type == FindType("SkyAtmosphereMsaaPixel") ||
                        combination.type == FindType("DistortionApplyMsaaPixel") ||

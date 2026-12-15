@@ -1341,6 +1341,11 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
         // DeferredLightPixelShaders ComputeLightProfileMultiplier — Direction 인자는 −Direction, 32.14.6절 RS9e3).
         mask *= ComputeLightProfileMultiplier(P, light.position, -light.direction, light.tangent, light.iesSlice);
     }
+#if defined(DIRECT_LIGHTING_CLOUD_SHADOWS)
+    else {
+        mask *= CloudSunVisibility(P, light.direction);
+    }
+#endif
 
     // 광원 함수는 모든 광원 색에 곱한다(UE DeferredLightingCommon.ush:412 GetLocalLightFunctionCommon — 32.14.7절
     // RS9e4).

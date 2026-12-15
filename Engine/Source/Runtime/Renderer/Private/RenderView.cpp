@@ -225,6 +225,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.subsurfaceBurleyBilateralNormal = desc.subsurfaceBurleyBilateralNormal;
     view.translucencyStandardSeparated = desc.translucencyStandardSeparated;
     view.editorView = desc.editorView;
+    view.cloudShadows = desc.cloudShadows;
     view.translucencySeparate = desc.translucencySeparate;
     view.cameraLocation = desc.cameraLocation;
     view.translatedWorldToView = translatedWorldToView;

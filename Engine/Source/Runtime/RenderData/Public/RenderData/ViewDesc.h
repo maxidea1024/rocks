@@ -68,6 +68,8 @@ struct ViewDesc {
     // 에디터 view인가다(Renderer 39.5b절 RS13b — 참이면 편집 단순 요소를 PC9a로 합성한다, UE
     // ShouldCompositeEditorPrimitives).
     bool editorView = false;
+    // 태양 직사광에 대한 구름 그림자다. 하늘의 구름과 독립적으로 비교할 수 있다.
+    bool cloudShadows = true;
     Vec3d cameraLocation;
     // UE pitch·yaw·roll(도)이다.
     Rotator<double> cameraRotation;

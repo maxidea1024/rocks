@@ -421,6 +421,7 @@ constexpr shader::ShaderTypeDesc MorphGatherComputeDesc = MakeMorphGatherCompute
 
 // 볼륨 안개 CS 셋(40.5b절 VF2 — 퍼뮤테이션 없음, 모든 경로)이다.
 constexpr shader::ShaderParameterLayout VolumetricFogLayouts[] = {
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<HeightFogConstants>(),
     shader::ShaderParameterLayoutOf<VolumetricFogParameters>(),
@@ -483,6 +484,7 @@ constexpr shader::ShaderTypeDesc SimpleElementCompositePixelDesc =
 
 // Deferred 조명 PS다(25.4절 RS2b — 정점 입력 축 없음, 렌더 경로 Deferred일 때만).
 constexpr shader::ShaderParameterLayout DeferredLightingLayouts[] = {
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<DeferredLightingParameters>(),
     shader::ShaderParameterLayoutOf<SkyLightConstants>()};
@@ -1045,7 +1047,7 @@ constexpr shader::ShaderTypeDesc MakeSceneColorCopyMsaaPixel() noexcept {
 constexpr shader::ShaderTypeDesc SceneColorCopyPixelDesc = MakeSceneColorCopyPixel();
 constexpr shader::ShaderTypeDesc SceneColorCopyMsaaPixelDesc = MakeSceneColorCopyMsaaPixel();
 
-// sky atmosphere LUT CS 다섯과 하늘 pass PS(28.5절 RS5d2·28.8절 RS5g — 정점 입력 축·퍼뮤테이션
+// sky atmosphere LUT CS 여섯과 하늘 pass PS(28.5절 RS5d2·28.8절 RS5g — 정점 입력 축·퍼뮤테이션
 // 없음, 모든 형식)다.
 constexpr shader::ShaderParameterLayout SkyAtmosphereLutLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
@@ -1070,6 +1072,8 @@ constexpr shader::ShaderTypeDesc SkyViewLutComputeDesc =
 constexpr shader::ShaderTypeDesc SkyAerialPerspectiveVolumeComputeDesc =
     MakeSkyAtmosphereLutCompute(SkyAerialPerspectiveVolumeComputeType,
                                 "SkyAerialPerspectiveVolumeCompute");
+constexpr shader::ShaderTypeDesc SkyCloudShadowComputeDesc =
+    MakeSkyAtmosphereLutCompute(SkyCloudShadowComputeType, "SkyCloudShadowCompute");
 constexpr shader::ShaderTypeDesc SkyDistantLightLutComputeDesc =
     MakeSkyAtmosphereLutCompute(SkyDistantLightLutComputeType, "SkyDistantLightLutCompute");
 
@@ -1111,15 +1115,18 @@ constexpr shader::ShaderParameterLayout SkyAtmospherePassLayouts[] = {
     shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
     shader::ShaderParameterLayoutOf<SkyAtmospherePassParameters>()};
 
-constexpr shader::ShaderTypeDesc MakeSkyAtmospherePixel() noexcept {
-    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
-        SkyAtmospherePixelType, SkyAtmospherePassSource, "SkyAtmospherePixel",
-        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+constexpr shader::ShaderTypeDesc MakeSkyAtmospherePixel(shader::ShaderTypeName name) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, SkyAtmospherePassSource, name.name,
+                                   shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
     desc.parameterLayouts = SkyAtmospherePassLayouts;
     return desc;
 }
 
-constexpr shader::ShaderTypeDesc SkyAtmospherePixelDesc = MakeSkyAtmospherePixel();
+constexpr shader::ShaderTypeDesc SkyAtmospherePixelDesc =
+    MakeSkyAtmospherePixel(SkyAtmospherePixelType);
+constexpr shader::ShaderTypeDesc SkyCloudVelocityPixelDesc =
+    MakeSkyAtmospherePixel(SkyCloudVelocityPixelType);
 
 // 표본별 판(31.9절 RS8b1 — 하늘·안개·굴절 적용, 정점 입력 축 없음, 두 렌더 경로)이다. 1표본 판과
 // 같은 원문이고 퍼뮤테이션 MSAA_SAMPLE_COUNT {4, 2}(RenderBase MSAA resolve와 같은 번호), 요구 기능
@@ -1315,7 +1322,9 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &SkyViewLutComputeDesc,
                                                    &SkyAerialPerspectiveVolumeComputeDesc,
                                                    &SkyDistantLightLutComputeDesc,
+                                                   &SkyCloudShadowComputeDesc,
                                                    &SkyAtmospherePixelDesc,
+                                                   &SkyCloudVelocityPixelDesc,
                                                    &HeightFogMsaaPixelDesc,
                                                    &SkyAtmosphereMsaaPixelDesc,
                                                    &DistortionApplyMsaaPixelDesc,
