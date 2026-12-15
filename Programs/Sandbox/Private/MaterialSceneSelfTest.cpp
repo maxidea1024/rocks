@@ -6637,6 +6637,243 @@ void RunWireframeScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
+// 장면 PR(Project 집합 교체 — MaterialSystem 11.6절 MDS-3 세부 MRD19)이다: M_LitConstant 상자
+// 하나를 Lit view로 프레임 셋 그린다. 1 = 쿠킹 Project 집합, 2 = null로 교체(판정 문맥이 떨어져
+// 머티리얼이 Wait이고, Project 집합이 없는 view는 머티리얼 pass를 그리지 않아 장면 색·표시 색이
+// 없다 — 25.4절), 3 = 같은 쿠킹 byte로 새로 연 집합(다른 epoch)으로 교체하고 문맥을 다시 건다.
+// 3은 1과 같은 화면(±1)이다. 교체가 lease를 옮기는지도 본다.
+constexpr render::RenderSceneId ProjectSwapSceneId{22, 1, 0};
+constexpr uint64 ProjectSwapFrameCount = 3;
+
+void RunProjectSwapScene(graphics::Device& device, Allocator& allocator,
+                         render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                         render::ShaderSet& projectShaders, const render::EngineShaderHost& host,
+                         StringView formatId, LoadedContent& content, const MaterialMesh& cube,
+                         Array<render::RenderHandle>& removals) noexcept {
+    // 같은 쿠킹 byte로 두 번째 Project 집합을 연다(다른 epoch).
+    Array<uint8> bytes(allocator);
+    render::CookedShaderLibrarySource* source = host.CookedLibraries();
+    const bool read =
+        source != nullptr &&
+        source->ReadLibrary(formatId, shader::ShaderLibraryKind::Project, bytes).IsOk();
+    render::ShaderSetDesc setDesc;
+    setDesc.allocator = &allocator;
+    setDesc.device = &device;
+    setDesc.registry = &host.Registry();
+    setDesc.library = shader::ShaderLibraryKind::Project;
+    setDesc.formatId = formatId;
+    render::ShaderSet second(setDesc);
+    const bool secondReady = read && second.OpenCooked(Move(bytes)).IsOk() &&
+                             second.WaitUntilSettled() == render::ShaderSetState::Ready &&
+                             second.Epoch() != projectShaders.Epoch();
+    Check(secondReady, "scene PR opens a second project shader set from the same cooked bytes");
+    if (!secondReady) {
+        second.Retire();
+        return;
+    }
+
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const render::RendererGpuMaterialHooks hooks{&content, &TextureExtentOf};
+    const uint32 leasesBefore = projectShaders.LeaseCount();
+    const bool opened =
+        gpu.Open(engineShaders, &projectShaders, host.SharedConstantSlots()).IsOk() &&
+        gpu.InstallMaterialContext(handles, hooks).IsOk();
+    Check(opened && projectShaders.LeaseCount() == leasesBefore + 1,
+          "the scene PR renderer opens and holds a project shader set lease");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        cache.Clear();
+        second.Retire();
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId boxMaterial = MaterialIdOf(TestMaterial::LitConstant);
+    render::RenderInstanceAdd instance;
+    instance.id = render::RenderInstanceId{SlotHandle{0, 1}};
+    instance.desc.mesh = meshAdds[0].id;
+    instance.desc.localToWorld = Mat4d::Translation(SimpleSceneCubeCenter);
+    instance.desc.actorWorldPosition = SimpleSceneCubeCenter;
+    instance.desc.flags = render::RenderInstanceVisible;
+    instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&boxMaterial, 1);
+    render::RenderLightDesc sun;
+    sun.kind = render::RenderLightKind::Directional;
+    sun.direction = ViewOverrideSceneToLight.TryNormalize().Value();
+    sun.tangent = (Vec3d(0.0, 0.0, 1.0) - sun.direction * Dot(Vec3d(0.0, 0.0, 1.0), sun.direction))
+                      .TryNormalize()
+                      .Value();
+    sun.color = Vec3d(ViewOverrideSceneLightLevel, ViewOverrideSceneLightLevel,
+                      ViewOverrideSceneLightLevel);
+    const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}}, sun};
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    view.renderSize = IntVec2(SceneSize, SceneSize);
+    view.bufferSize = view.renderSize;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    view.post.screenSpaceReflectionIntensity = 0.0f;
+    view.post.exposureMethod = render::AutoExposureMethod::Manual;
+    view.post.applyPhysicalCameraExposure = false;
+    view.post.quantizationDither = false;
+    Array<uint8> images[ProjectSwapFrameCount] = {Array<uint8>(allocator), Array<uint8>(allocator),
+                                                  Array<uint8>(allocator)};
+    bool ok = true;
+    for (uint64 index = 0; ok && index < ProjectSwapFrameCount; ++index) {
+        const uint64 frame = FirstFrame + index;
+        // 프레임 첫머리 교체다(RendererLaneScenes::SetProjectShaders와 같은 순서).
+        if (index == 1) {
+            ok = gpu.ReplaceProjectShaders(cache, nullptr).IsOk() &&
+                 !gpu.MaterialContextInstalled() && projectShaders.LeaseCount() == leasesBefore;
+            Check(ok, "scene PR replaces the project set with null and drops the material context");
+        } else if (index == 2) {
+            ok = gpu.ReplaceProjectShaders(cache, &second).IsOk() &&
+                 gpu.InstallMaterialContext(handles, hooks).IsOk() && second.LeaseCount() >= 1;
+            Check(ok, "scene PR replaces the project set with a new one and installs the context");
+        }
+
+        render::RendererFramePacket packet;
+        packet.scene = ProjectSwapSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (index == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(&instance, 1);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            // 실패한 단계와 오류를 남긴다(어느 단계인지 모르면 원인을 못 찾는다).
+            const char* step = "replace";
+            Result<void> stepResult = Result<void>::Success();
+            if (ok) {
+                step = "apply";
+                stepResult = renderer.ApplyFrame(packet, frame);
+            }
+
+            if (ok && stepResult) {
+                step = "upload";
+                stepResult = gpu.UploadScene(device, handles, ProjectSwapSceneId);
+            }
+
+            if (ok && stepResult) {
+                step = "passes";
+                stepResult = gpu.AddScenePasses(device, handles, graph, cache, ProjectSwapSceneId,
+                                                outputs, frameRetired);
+            }
+
+            // null 집합 프레임은 view 출력 하나에 장면 색·표시 색이 없어야 한다.
+            const bool nullFrame = index == 1;
+            const bool outputsMatch =
+                outputs.Size() == 1 &&
+                (nullFrame ? outputs[0].sceneColor.IsNull() && outputs[0].displayColor.IsNull()
+                           : !outputs[0].displayColor.IsNull());
+            if (ok && stepResult && !outputsMatch) {
+                step = "outputs";
+                stepResult = Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            if (ok && stepResult && !nullFrame) {
+                step = "export";
+                auto handle = graph.ExportTexture(outputs[0].displayColor);
+                exported = handle ? handle.Value() : render::RenderHandle{};
+                stepResult =
+                    handle ? Result<void>::Success() : Result<void>::Failure(handle.Error());
+            }
+
+            if (ok && stepResult) {
+                step = "execute";
+                stepResult = graph.Execute();
+            }
+
+            ok = ok && stepResult.IsOk();
+            if (!ok) {
+                printf("    scene PR frame %llu failed at %s: %s\n",
+                       static_cast<unsigned long long>(index), step,
+                       stepResult ? "earlier check" : ErrorCodeName(stepResult.Error()));
+            }
+
+            Check(ok, "scene PR frame records and executes");
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene PR frame");
+        const usize bytesPerImage = static_cast<usize>(SceneSize) * SceneSize * 4;
+        if (index != 1) {
+            ok = ok && ReadExported(device, handles, exported, bytesPerImage, images[index]);
+            RetireHandle(device, handles, exported, removals);
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    }
+
+    if (ok) {
+        uint32 worstSame = 0;
+        uint32 litBytes = 0;
+        for (usize byte = 0; byte < images[0].Size(); ++byte) {
+            const uint32 same = static_cast<uint32>(math::Abs(static_cast<int32>(images[0][byte]) -
+                                                              static_cast<int32>(images[2][byte])));
+            worstSame = math::Max(worstSame, same);
+            litBytes += images[0][byte] != 0 ? 1u : 0u;
+        }
+
+        printf("    scene PR: swapped set worst difference %u, first frame non-zero bytes %u, null "
+               "set frame without scene color\n",
+               worstSame, litBytes);
+        Check(worstSame <= 1 && litBytes > 0,
+              "scene PR draws the same image after swapping to a new project set");
+    }
+
+    close();
+    Check(second.LeaseCount() == 0 && projectShaders.LeaseCount() == leasesBefore,
+          "scene PR releases the project shader set leases");
+}
+
 // 장면 SC(whole-scene 그림자 캐시 — 43.5c절 BW3a·43.5d절 BW3b)다: 수신 벽(정적), 정적 상자 A(spot
 // 근처 — point 영향 밖), Movable 상자 B, 그림자 spot·point·directional을 프레임 여덟로 그린다(추가,
 // 변경 없음, B 이동, A 이동, 변경 없음, directional 방향 변경, 변경 없음 둘). cacheEnabled가
@@ -15141,6 +15378,10 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                   *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
                                   content, cube, removals, wireframeRun);
                 CheckWireframeScene(wireframeRun, &Check);
+                // 장면 PR(Project 집합 교체 — MaterialSystem 11.6절 MDS-3 세부).
+                RunProjectSwapScene(device, allocator, handles, *resources.Shaders(),
+                                    *resources.ProjectShaders(), cooked.Host(),
+                                    resources.FormatId(), content, cube, removals);
             }
 
             // 장면 SC(whole-scene 그림자 캐시 — 43.5c절 BW3a): 캐시 켬·끔 run의 atlas·화면이 같다.

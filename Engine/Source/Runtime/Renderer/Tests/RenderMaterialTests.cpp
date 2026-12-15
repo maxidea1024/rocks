@@ -273,6 +273,39 @@ TEST(RenderMaterial_VerdictsAndSectionStates) {
     CHECK(bench.scene.SectionStates(0)[1].reason == RenderMaterialReason::NoMaterial);
 }
 
+// 묶음 공급 상태(MaterialSystem 11.6절 MDS-3 세부 MDS7): 묶음이 완결이면 공급자 상태와 무관하게
+// Draw다. 불완전이면 공급자가 Pending·Ready일 때 Compiling, Failed일 때 CompileFailed, Unknown일 때
+// 지금 규칙 Incomplete다(모두 Skip — section은 엔진 기본 머티리얼).
+TEST(RenderMaterial_BundleProvisionRules) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterial unlit(bench.allocator, {});
+    REQUIRE(bench.AddMaterial(Material(0), unlit));
+    const auto judged = [&](render::MaterialBundleProvision provision) noexcept {
+        bench.context.provision = provision;
+        bench.materials.SetContext(&bench.context.context);
+        return bench.materials.Find(Material(0));
+    };
+    CHECK(judged(render::MaterialBundleProvision::Failed)->verdict == RenderMaterialVerdict::Draw);
+    bench.context.bundle = render::MaterialBundleState::Incomplete;
+    for (const render::MaterialBundleProvision compiling :
+         {render::MaterialBundleProvision::Pending, render::MaterialBundleProvision::Ready}) {
+        const render::RenderMaterial* material = judged(compiling);
+        CHECK(material->verdict == RenderMaterialVerdict::Skip &&
+              material->reason == RenderMaterialReason::Compiling);
+    }
+
+    const render::RenderMaterial* failed = judged(render::MaterialBundleProvision::Failed);
+    CHECK(failed->verdict == RenderMaterialVerdict::Skip &&
+          failed->reason == RenderMaterialReason::CompileFailed);
+    CHECK(judged(render::MaterialBundleProvision::Unknown)->reason ==
+          RenderMaterialReason::Incomplete);
+    CHECK(StringView(render::RenderMaterialReasonName(RenderMaterialReason::Compiling)) ==
+          StringView("Compiling"));
+    bench.context.bundle = render::MaterialBundleState::Complete;
+    CHECK(judged(render::MaterialBundleProvision::Unknown)->verdict == RenderMaterialVerdict::Draw);
+}
+
 // 시험 3: section 머티리얼 수가 메시 section 수와 다르거나 살아 있지 않은 머티리얼이면 그 추가를
 // 거부한다(계약 위반). 범위 밖 section 배정도 거부한다.
 TEST(RenderMaterial_SectionContractViolations) {
