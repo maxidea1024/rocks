@@ -1069,12 +1069,20 @@ TEST(EqsBt_RecursiveSubtreeService) {
     REQUIRE(setup.ready);
     World& current = setup.world.Current();
     const Vec3d point[] = {Vec3d(-40.0, -30.0, 0.0)};
-    ObjectHandle test;
-    const ObjectHandle query =
-        setup.MakeQuery(20, Span<const Vec3d>(point, 1), Span<const float>(SlowValue, 1), &test);
-    auto* testData = setup.scene.TestData(test);
-    REQUIRE(testData != nullptr);
-    testData->filterType = EnvTestFilterType::Minimum;
+    // 질의는 세 단계(생성·점수 시험·통과하는 Filter)다 — 새 질의가 나는 frame에 앞 질의가 끝나지
+    // 않아 frame 사이에 두 instance의 질의가 함께 보인다.
+    const ObjectHandle query = setup.scene.Query(20);
+    const ObjectHandle option =
+        setup.scene.AddOption(query, setup.scene.Points(query, Span<const Vec3d>(point, 1)));
+    REQUIRE(!option.IsNull());
+    REQUIRE(
+        !setup.scene.AddTest(query, option, EnvTestPurpose::Score, Span<const float>(SlowValue, 1))
+             .IsNull());
+    const ObjectHandle filter =
+        setup.scene.AddTest(query, option, EnvTestPurpose::Filter, Span<const float>(SlowValue, 1));
+    auto* filterData = setup.scene.TestData(filter);
+    REQUIRE(filterData != nullptr);
+    filterData->filterType = EnvTestFilterType::Minimum;
     // T: Root(selector, service → Target) [Deeper(→ T, decorator Gate), Wait]
     const ObjectHandle tree = setup.scene.Tree(20);
     const ObjectHandle root = setup.scene.Node<BtSelector>(tree, "Root");
@@ -1082,6 +1090,10 @@ TEST(EqsBt_RecursiveSubtreeService) {
     auto* serviceData = setup.scene.Get<BtServiceRunEqs>(service);
     REQUIRE(serviceData != nullptr);
     serviceData->blackboardKey.selectedKeyName = setup.scene.N("Target");
+    // frame마다 tick해 앞 질의가 끝나면 바로 다시 질의한다 — manager가 Tick에 한 단계만 돌리므로
+    // 두 instance의 질의가 함께 기다리는 frame이 생긴다.
+    serviceData->interval = static_cast<float>(FrameSeconds);
+    serviceData->randomDeviation = 0.0f;
     REQUIRE(asset_test::WithBorrow<BtServiceRunEqs>(
         setup.scene.registry, service, [&](BtServiceRunEqs& value) noexcept {
             return setup.scene.registry
@@ -1121,6 +1133,19 @@ TEST(EqsBt_RecursiveSubtreeService) {
     }));
     REQUIRE(stackSize() == RecursiveInstances);
 
+    // 두 instance의 service가 각자 질의한다 — 끝나지 않은 질의 둘이 함께 있는 frame이 있다.
+    CHECK(setup.RunUntil([&]() noexcept {
+        usize running = 0;
+        for (int32 id = 0; id <= RecursiveQueryCount; ++id) {
+            const EnvQueryInstance* const instance = setup.world.Manager().FindQuery(id);
+            if (instance != nullptr && !instance->IsFinished()) {
+                ++running;
+            }
+        }
+
+        return running >= RecursiveInstances;
+    }));
+
     // 두 instance의 service가 여러 번 질의해 끝을 받는다 — 둘째 instance의 끝도 제 memory를 찾는다.
     CHECK(setup.RunUntil([&]() noexcept {
         return setup.world.Manager().FindQuery(RecursiveQueryCount) != nullptr;
@@ -1128,6 +1153,40 @@ TEST(EqsBt_RecursiveSubtreeService) {
     CHECK(setup.Target() == point[0]);
     CHECK(stackSize() == RecursiveInstances);
     CHECK(setup.logs.Count(LogLevel::Error, NotWaiting) == 0);
+}
+
+// 13.13절(manager 정리): 질의 중 World가 끝나면 Actor 정리(BT 멈춤 — task·service 질의 중단)가
+// Subsystem 정리보다 앞이라 manager 정리 때 살아 있는 component의 대기 질의는 없다. 끝내기에서
+// Error가 없다.
+TEST(EqsBt_WorldShutdownWhileQuerying) {
+    Setup setup;
+    REQUIRE(setup.ready);
+    const Vec3d point[] = {Vec3d(120.0, 0.0, 0.0)};
+    const ObjectHandle query =
+        setup.MakeQuery(21, Span<const Vec3d>(point, 1), Span<const float>(SlowValue, 1));
+    const ObjectHandle tree = setup.MakeTaskTree(21, setup.MakeBoard(21), query);
+    REQUIRE(!tree.IsNull());
+    auto built = setup.scene.Build(tree);
+    REQUIRE(built);
+
+    ResetClock(SliceClockStep);
+    REQUIRE(RunBehaviorTree(setup.world.Current(), setup.ai, built.Value()));
+    REQUIRE(
+        setup.RunUntil([&]() noexcept { return setup.world.Manager().FindQuery(0) != nullptr; }));
+    REQUIRE(!setup.world.Manager().FindQuery(0)->IsFinished());
+    CHECK(setup.world.engine->Shutdown().IsOk());
+    setup.world.engine.Reset();
+
+    (void)setup.logs.Count(LogLevel::Error, RunningCleanup);
+    uint32 errors = 0;
+    for (uint32 index = 0; index < setup.logs.capture.count; ++index) {
+        if (setup.logs.capture.levels[index] == LogLevel::Error) {
+            ++errors;
+        }
+    }
+
+    CHECK(errors == 0);
+    CHECK(setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) == 0);
 }
 
 } // namespace rocks::eqs_test::behavior_tree_file
