@@ -263,6 +263,15 @@ uint32 PlumeCodeParser::AddAt(PlumeCodeNodeKind kind, const PlumeCodeToken& toke
     return Add(kind, operation, token.line, token.column, token.text);
 }
 
+uint32 PlumeCodeParser::Mark(uint32 node, const PlumeCodeToken& token) noexcept {
+    if (node != PlumeCodeNoNode) {
+        tree_.nodes[node].symbolLine = token.line;
+        tree_.nodes[node].symbolColumn = token.column;
+    }
+
+    return node;
+}
+
 void PlumeCodeParser::Pend(uint32 node) noexcept {
     if (node == PlumeCodeNoNode || Stopped()) {
         return;
@@ -415,7 +424,7 @@ uint32 PlumeCodeParser::Update() noexcept {
     if (start.kind == PlumeCodeTokenKind::Operator && ParserIsStep(start.operation)) {
         Take();
         Pend(Target());
-        const uint32 node = AddAt(PlumeCodeNodeKind::Step, start, start.operation);
+        const uint32 node = Mark(AddAt(PlumeCodeNodeKind::Step, start, start.operation), start);
         Adopt(node, mark);
         return Stopped() ? PlumeCodeNoNode : node;
     }
@@ -435,8 +444,9 @@ uint32 PlumeCodeParser::Update() noexcept {
     if (operation.kind == PlumeCodeTokenKind::Operator && ParserIsAssignment(operation.operation)) {
         Take();
         Pend(Expression());
-        const uint32 node = Add(PlumeCodeNodeKind::Assign, operation.operation, start.line,
-                                start.column, operation.text);
+        const uint32 node = Mark(Add(PlumeCodeNodeKind::Assign, operation.operation, start.line,
+                                     start.column, operation.text),
+                                 operation);
         Adopt(node, mark);
         return Stopped() ? PlumeCodeNoNode : node;
     }
@@ -450,8 +460,9 @@ uint32 PlumeCodeParser::Update() noexcept {
             return PlumeCodeNoNode;
         }
 
-        const uint32 node = Add(PlumeCodeNodeKind::Step, operation.operation, start.line,
-                                start.column, operation.text);
+        const uint32 node = Mark(Add(PlumeCodeNodeKind::Step, operation.operation, start.line,
+                                     start.column, operation.text),
+                                 operation);
         Adopt(node, mark);
         return Stopped() ? PlumeCodeNoNode : node;
     }
@@ -561,8 +572,9 @@ uint32 PlumeCodeParser::Target() noexcept {
             const PlumeCodeToken& member = Take();
             const usize mark = pending_.Size();
             Pend(node);
-            node = Add(PlumeCodeNodeKind::Member, PlumeCodeOperator::None, start.line, start.column,
-                       member.text);
+            node = Mark(Add(PlumeCodeNodeKind::Member, PlumeCodeOperator::None, start.line,
+                            start.column, member.text),
+                        member);
             Adopt(node, mark);
             continue;
         }
@@ -581,8 +593,9 @@ uint32 PlumeCodeParser::Target() noexcept {
         Pend(Expression());
         Expect(PlumeCodeTokenKind::RightBracket);
         Leave();
-        node = Add(PlumeCodeNodeKind::Index, PlumeCodeOperator::None, start.line, start.column,
-                   open.text);
+        node = Mark(Add(PlumeCodeNodeKind::Index, PlumeCodeOperator::None, start.line, start.column,
+                        open.text),
+                    open);
         Adopt(node, mark);
     }
 
@@ -613,8 +626,9 @@ uint32 PlumeCodeParser::Expression() noexcept {
     }
 
     Leave();
-    const uint32 node = Add(PlumeCodeNodeKind::Conditional, PlumeCodeOperator::None, start.line,
-                            start.column, question.text);
+    const uint32 node = Mark(Add(PlumeCodeNodeKind::Conditional, PlumeCodeOperator::None,
+                                 start.line, start.column, question.text),
+                             question);
     Adopt(node, mark);
     return Stopped() ? PlumeCodeNoNode : node;
 }
@@ -642,8 +656,9 @@ uint32 PlumeCodeParser::Binary() noexcept {
         const usize mark = pending_.Size();
         Pend(left);
         Pend(right);
-        const uint32 node = Add(PlumeCodeNodeKind::Binary, operation.operation, first.line,
-                                first.column, operation.text);
+        const uint32 node = Mark(Add(PlumeCodeNodeKind::Binary, operation.operation, first.line,
+                                     first.column, operation.text),
+                                 operation);
         Adopt(node, mark);
         operands[operandCount++] = node;
     };
@@ -749,8 +764,9 @@ uint32 PlumeCodeParser::Postfix() noexcept {
             const PlumeCodeToken& member = Take();
             const usize mark = pending_.Size();
             Pend(node);
-            node = Add(PlumeCodeNodeKind::Member, PlumeCodeOperator::None, start.line, start.column,
-                       member.text);
+            node = Mark(Add(PlumeCodeNodeKind::Member, PlumeCodeOperator::None, start.line,
+                            start.column, member.text),
+                        member);
             Adopt(node, mark);
             continue;
         }
@@ -766,8 +782,9 @@ uint32 PlumeCodeParser::Postfix() noexcept {
             Pend(Expression());
             Expect(PlumeCodeTokenKind::RightBracket);
             Leave();
-            node = Add(PlumeCodeNodeKind::Index, PlumeCodeOperator::None, start.line, start.column,
-                       token.text);
+            node = Mark(Add(PlumeCodeNodeKind::Index, PlumeCodeOperator::None, start.line,
+                            start.column, token.text),
+                        token);
             Adopt(node, mark);
             continue;
         }

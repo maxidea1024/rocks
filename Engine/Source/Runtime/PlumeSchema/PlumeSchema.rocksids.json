@@ -150,6 +150,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeCustomCodeNodeProperties::expression",
+      "id": "bd198f6e964c4db38c702619f114563f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeCustomCodeNodeProperties::gpuOnly",
       "id": "853496b6efe741e284611d418b309c88",
       "aliases": [],
