@@ -79,7 +79,7 @@ PBD 강성은 Chaos 방식(반복 수에 덜 매이도록 0–1 값을 반복 �
 
 ### 3.5 지역 공간·관성 비율(UE `ApplyPreSimulationTransforms`)
 
-- 늘 solver 공간(1.5절 — 컴포넌트 위치·회전이 원점·축)에서 진행한다(원점 멀리서 float 떨림 방지). 원점은 double, 입자는 float 상대 좌표다(Rocks 대형 월드 규칙과 같은 생각 — 물리 10장). `useLocalSpaceSimulation` 칸은 UE처럼 결과에 닿지 않는다(2.5절).
+- 늘 solver 공간(1.5절 — 원점은 컴포넌트 위치, 축은 월드 축 — 9.8.1절)에서 진행한다(원점 멀리서 float 떨림 방지). 원점은 double, 입자는 float 상대 좌표다(Rocks 대형 월드 규칙과 같은 생각 — 물리 10장). `useLocalSpaceSimulation` 칸은 UE처럼 결과에 닿지 않는다(2.5절).
 - `velocityScaleSpace`(기본 기준 본 공간)의 이번 프레임 이동 중 `linearVelocityScale`(축별 0.75)·`angularVelocityScale`(0.75)만큼만 입자에 관성으로 전해지고 나머지는 입자를 같이 옮긴다. 여기에 문맥의 관성 비율(4.3절 — `clothVelocityScale`을 CVar 상한으로 자르고 hitch 비율을 곱한 값, teleport 프레임은 0)이 곱해진다(UE `p.ChaosCloth.Solver.UseVelocityScale` 기본 참 — `ChaosClothingSimulationSolver.cpp:66, 1155`. Rocks는 이 스위치를 두지 않고 늘 곱한다).
 - 속도·가속도 자르기(설정 켬일 때), 가상 힘(원심·Coriolis — `fictitiousForcesModel`별, `fictitiousAngularScale`).
 - 식과 순서는 Chaos 원본을 옮긴다(CX4 세부 절).

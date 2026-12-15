@@ -773,8 +773,36 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::NativeInnerComponent::editorInner",
+      "id": "b687d996974b4fd3879a3d42b57850b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::NativeInnerComponent::inner",
+      "id": "59960f73718f4f8cb8215d114e861895",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::NativePayloadActor::level",
+      "id": "2a58a05d26c54ac8a6fc7f59bf0f311e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::NativePayloadComponent::level",
       "id": "d52167b3cbe940f985358c8663ce9a27",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::NativePayloadObject::level",
+      "id": "4d337b9dce0e4d6a9302aaef33d10155",
       "aliases": [],
       "retired": false
     },
@@ -1510,6 +1538,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::SubobjectFancySceneComponent::shine",
+      "id": "ce7f69e59cd64e23b20f62a92551dcbf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::SubobjectLogicComponent::level",
       "id": "28d8a168f3bd4366b741d53769ba9437",
       "aliases": [],
@@ -1881,8 +1916,29 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::NativeInnerComponent",
+      "id": "83af1c4e88bb4cc8a896605cd2b18647",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::NativePayloadActor",
+      "id": "677ebbd7a0ce440a84c145c0cf58c727",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::NativePayloadComponent",
       "id": "2181d1da4c1548ce82b1bfc144e4c028",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::NativePayloadObject",
+      "id": "c510995f78e34189939b868293c6da73",
       "aliases": [],
       "retired": false
     },
@@ -2168,6 +2224,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::SubobjectFancySceneComponent",
+      "id": "8071cdd849ea4e0b9846697b300b34c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::SubobjectLogicComponent",
       "id": "df180f93b02e4b509535f97813c2196f",
       "aliases": [],
@@ -2177,6 +2240,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::SubobjectLongNamedComponent",
       "id": "c8e90e7ea9cc4b2ab8c2c19809d6624d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::SubobjectQuietLogicComponent",
+      "id": "b4ad7b7c420c4697bf2e636cea24c158",
       "aliases": [],
       "retired": false
     },
@@ -2196,8 +2266,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::SubobjectSwapActor",
+      "id": "aae9df4590c14089b12346454a648189",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::SubobjectUniqueComponent",
       "id": "1134c93b83aa40a9a0c2328a1f29902b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::SubobjectUnswappedActor",
+      "id": "92dd02ef43dc4d0faa8f12b583852a2e",
       "aliases": [],
       "retired": false
     },

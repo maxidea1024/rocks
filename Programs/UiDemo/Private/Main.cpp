@@ -677,7 +677,7 @@ int Run(launch::ApplicationContext& context) noexcept {
             .software = device.software,
             .adapter = device.adapterName,
             .lane = inlineLane ? PixelCheckInlineLane : PixelCheckThreadLane};
-        return RunPixelCheck(allocator, renderer, icons, font, options);
+        return RunPixelCheck(allocator, renderer, icons, font, fonts.Spec(), options);
     }
 
     if (selfTest) {

@@ -1,4 +1,5 @@
 #include "PlumeCompilerAllocator.h"
+#include "PlumeCompilerLog.h"
 #include "PlumeCompileMessageRules.h"
 #include <Plume/PlumeEmitterNameRules.h>
 #include "PlumeSystemBindings.h"
@@ -160,21 +161,35 @@ bool SystemCompileCheckEmitters(const PlumeSystemCompileRequest& request,
 // 모른다): User 매개변수·static 값은 같은 이름, 굽기 즉시 상수 값은 같은 이름·타입이면
 // DuplicateParameter다(uniform 때 값은 키에 없고 입히기가 요청마다 고른다). 오류가 있으면 valid가
 // 거짓이다. false는 할당 실패뿐이다.
-bool SystemCompileCheckParameters(const PlumeSystemCompileRequest& request,
-                                  PlumeCompiledSystem& result, bool& valid) noexcept {
+Result<void> SystemCompileCheckParameters(const PlumeSystemCompileRequest& request,
+                                          PlumeCompiledSystem& result, bool& valid) noexcept {
     NamePool& names = request.registry.Names();
+    // 이름 글을 얻지 못하면(등록표 pool의 이름이 아님 — 키와 같게 InvalidArgument, 할당 실패) 그
+    // 오류다.
+    ErrorCode failure = ErrorCode::OutOfMemory;
     const auto report = [&](Name name) noexcept {
         valid = false;
         auto lease = names.Acquire(name);
-        return SystemCompileAddMessage(result, PlumeCompileMessageCode::DuplicateParameter,
-                                       lease ? lease.Value().View() : StringView());
+        if (!lease) {
+            failure = lease.Error() == ErrorCode::OutOfMemory ? ErrorCode::OutOfMemory
+                                                              : ErrorCode::InvalidArgument;
+            if (failure == ErrorCode::InvalidArgument) {
+                Log::Error(LogPlumeCompiler,
+                           "Plume system compile request names a parameter outside the registry "
+                           "name pool ({Error})",
+                           ErrorCodeName(lease.Error()));
+            }
+        }
+
+        return lease && SystemCompileAddMessage(result, PlumeCompileMessageCode::DuplicateParameter,
+                                                lease.Value().View());
     };
 
     for (usize index = 0; index < request.userParameters.Size(); ++index) {
         for (usize earlier = 0; earlier < index; ++earlier) {
             if (request.userParameters[earlier].name == request.userParameters[index].name) {
                 if (!report(request.userParameters[index].name)) {
-                    return false;
+                    return Result<void>::Failure(failure);
                 }
 
                 break;
@@ -186,7 +201,7 @@ bool SystemCompileCheckParameters(const PlumeSystemCompileRequest& request,
         for (usize earlier = 0; earlier < index; ++earlier) {
             if (request.staticValues[earlier].name == request.staticValues[index].name) {
                 if (!report(request.staticValues[index].name)) {
-                    return false;
+                    return Result<void>::Failure(failure);
                 }
 
                 break;
@@ -195,7 +210,7 @@ bool SystemCompileCheckParameters(const PlumeSystemCompileRequest& request,
     }
 
     if (request.rapidIteration) {
-        return true;
+        return Result<void>::Success();
     }
 
     for (usize index = 0; index < request.rapidIterationValues.Size(); ++index) {
@@ -206,7 +221,7 @@ bool SystemCompileCheckParameters(const PlumeSystemCompileRequest& request,
                 valid = false;
                 if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::DuplicateParameter,
                                              value.name)) {
-                    return false;
+                    return Result<void>::Failure(failure);
                 }
 
                 break;
@@ -214,7 +229,7 @@ bool SystemCompileCheckParameters(const PlumeSystemCompileRequest& request,
         }
     }
 
-    return true;
+    return Result<void>::Success();
 }
 
 // 시스템 단계 요청이다(시스템 그래프, slot 순서 이미터).
@@ -666,9 +681,12 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
     }
 
     bool valid = true;
-    if (!SystemCompileCheckEmitters(request, result, valid) ||
-        !SystemCompileCheckParameters(request, result, valid)) {
+    if (!SystemCompileCheckEmitters(request, result, valid)) {
         return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (auto checked = SystemCompileCheckParameters(request, result, valid); !checked) {
+        return Out::Failure(checked.Error());
     }
 
     if (!valid) {

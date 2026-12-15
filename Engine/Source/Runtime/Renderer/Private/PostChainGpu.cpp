@@ -506,6 +506,14 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
         return Result<void>::Failure(temporalMain.Error());
     }
 
+    uint32 temporalLightShaftEntry = 0;
+    auto temporalLightShaft =
+        OpenCompute(shaders, cache, PostTemporalAALightShaftComputeType, PostTemporalTargetName,
+                    sizeof(PostTemporalAAConstants), temporalLightShaftEntry);
+    if (!temporalLightShaft) {
+        return Result<void>::Failure(temporalLightShaft.Error());
+    }
+
     uint32 composeEntry = 0;
     auto compose =
         OpenCompute(shaders, cache, PostTranslucencyComposeComputeType, PostComposeTargetName,
@@ -548,12 +556,19 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
     auto mainHistory = FindSlot(shaders, temporalMainEntry, PostHistoryName, "PostTemporalAAMain");
     auto mainExposure =
         FindSlot(shaders, temporalMainEntry, PostExposureName, "PostTemporalAAMain");
+    auto shaftScene =
+        FindSlot(shaders, temporalLightShaftEntry, PostSceneColorName, "PostTemporalAALightShaft");
+    auto shaftDepth =
+        FindSlot(shaders, temporalLightShaftEntry, PostSceneDepthName, "PostTemporalAALightShaft");
+    auto shaftHistory =
+        FindSlot(shaders, temporalLightShaftEntry, PostHistoryName, "PostTemporalAALightShaft");
     const Result<uint32>* slots[] = {
         &histogramScene,   &eyeHistogram,    &eyePrevious,      &tonemapScene,  &tonemapExposure,
         &tonemapLut,       &tonemapBloom,    &bloomInput,       &bloomExposure, &bloomFilter,
         &bloomAdditive,    &fxaaInput,       &upscaleInput,     &temporalScene, &temporalDepth,
         &temporalVelocity, &temporalHistory, &temporalExposure, &mainScene,     &mainDepth,
-        &mainVelocity,     &mainHistory,     &mainExposure};
+        &mainVelocity,     &mainHistory,     &mainExposure,     &shaftScene,    &shaftDepth,
+        &shaftHistory};
     for (const Result<uint32>* slot : slots) {
         if (!*slot) {
             return Result<void>::Failure(slot->Error());
@@ -600,6 +615,10 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
     out.temporalMain.velocitySlot = mainVelocity.Value();
     out.temporalMain.historySlot = mainHistory.Value();
     out.temporalMain.exposureSlot = mainExposure.Value();
+    out.temporalLightShaft.pipeline = temporalLightShaft.Value();
+    out.temporalLightShaft.sceneColorSlot = shaftScene.Value();
+    out.temporalLightShaft.depthSlot = shaftDepth.Value();
+    out.temporalLightShaft.historySlot = shaftHistory.Value();
     out.translucencyCompose = compose.Value();
     out.translucencyComposeSceneSlot = composeScene.Value();
     out.translucencyComposeColorSlot = composeColor.Value();

@@ -28,6 +28,26 @@ uint8 PixelByteDifference(uint8 a, uint8 b) noexcept {
     return a > b ? static_cast<uint8>(a - b) : static_cast<uint8>(b - a);
 }
 
+// out의 offset 화소를 표시 화소(빨강)나 actual을 1/4 밝기 회색으로 쓴다(알파는 불투명).
+void WritePixelMark(Span<const uint8> actual, usize offset, bool marked,
+                    Array<uint8>& out) noexcept {
+    if (marked) {
+        out[offset] = PixelDifferenceMarkRed;
+        out[offset + 1] = 0;
+        out[offset + 2] = 0;
+    } else {
+        const uint32 luma = (actual[offset] * PixelLumaRed + actual[offset + 1] * PixelLumaGreen +
+                             actual[offset + 2] * PixelLumaBlue) >>
+                            PixelLumaShift;
+        const uint8 dim = static_cast<uint8>(luma / PixelDimDivisor);
+        out[offset] = dim;
+        out[offset + 1] = dim;
+        out[offset + 2] = dim;
+    }
+
+    out[offset + PixelAlphaChannel] = PixelOpaqueAlpha;
+}
+
 // 화소 하나의 가장 큰 색(RGB) 채널 차이다.
 uint8 PixelColorDifference(Span<const uint8> actual, Span<const uint8> expected,
                            usize offset) noexcept {
@@ -110,22 +130,25 @@ Result<void> MakePixelDifferenceImage(Span<const uint8> actual, Span<const uint8
     }
 
     for (usize offset = 0; offset < actual.Size(); offset += PixelRgbaBytes) {
-        if (PixelChannelDifference(actual, expected, offset) > tolerance) {
-            out[offset] = PixelDifferenceMarkRed;
-            out[offset + 1] = 0;
-            out[offset + 2] = 0;
-        } else {
-            const uint32 luma =
-                (actual[offset] * PixelLumaRed + actual[offset + 1] * PixelLumaGreen +
-                 actual[offset + 2] * PixelLumaBlue) >>
-                PixelLumaShift;
-            const uint8 dim = static_cast<uint8>(luma / PixelDimDivisor);
-            out[offset] = dim;
-            out[offset + 1] = dim;
-            out[offset + 2] = dim;
-        }
+        WritePixelMark(actual, offset, PixelChannelDifference(actual, expected, offset) > tolerance,
+                       out);
+    }
 
-        out[offset + PixelAlphaChannel] = PixelOpaqueAlpha;
+    return Result<void>::Success();
+}
+
+Result<void> MakePixelMarkImage(Span<const uint8> actual, Span<const uint8> marks,
+                                Array<uint8>& out) noexcept {
+    if (actual.Size() != marks.Size() * PixelRgbaBytes) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto sized = out.TryResize(actual.Size()); !sized) {
+        return sized;
+    }
+
+    for (usize index = 0; index < marks.Size(); ++index) {
+        WritePixelMark(actual, index * PixelRgbaBytes, marks[index] != 0, out);
     }
 
     return Result<void>::Success();

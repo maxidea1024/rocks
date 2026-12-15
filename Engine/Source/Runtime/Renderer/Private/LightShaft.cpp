@@ -53,6 +53,19 @@ double LightShaftOriginDistance(const LightShaftParameters& parameters, const Ve
     return (parameters.blurOrigin - corrected).Length();
 }
 
+// 셰이더 TemporalRgbToYCoCg·TemporalYCoCgToRgb(× 4 배율 그대로)다.
+Vec3d LightShaftRgbToYCoCg(const Vec3d& rgb) noexcept {
+    return Vec3d(rgb.x + 2.0 * rgb.y + rgb.z, 2.0 * rgb.x - 2.0 * rgb.z,
+                 -rgb.x + 2.0 * rgb.y - rgb.z);
+}
+
+Vec3d LightShaftYCoCgToRgb(const Vec3d& ycocg) noexcept {
+    const double y = ycocg.x * 0.25;
+    const double co = ycocg.y * 0.25;
+    const double cg = ycocg.z * 0.25;
+    return Vec3d(y + co - cg, y + cg, y - co - cg);
+}
+
 Result<void> LightShaftResize(LightShaftImage& out, IntVec2 size) noexcept {
     out.size = size;
     out.texels.Clear();
@@ -248,6 +261,33 @@ Result<void> LightShaftFinishOcclusion(const LightShaftParameters& parameters,
     }
 
     return Result<void>::Success();
+}
+
+Vec3d LightShaftTemporalBlend(const Vec3d& filtered, const Vec3d& history,
+                              Span<const Vec3d> neighbors, bool reset) noexcept {
+    Vec3d low = LightShaftRgbToYCoCg(filtered);
+    Vec3d high = low;
+    // 이웃이 없으면 현재 값으로만 자른다.
+    if (!neighbors.IsEmpty()) {
+        low = LightShaftRgbToYCoCg(neighbors[0]);
+        high = low;
+        for (const Vec3d& neighbor : neighbors) {
+            const Vec3d value = LightShaftRgbToYCoCg(neighbor);
+            low = Vec3d(math::Min(low.x, value.x), math::Min(low.y, value.y),
+                        math::Min(low.z, value.z));
+            high = Vec3d(math::Max(high.x, value.x), math::Max(high.y, value.y),
+                         math::Max(high.z, value.z));
+        }
+    }
+
+    const Vec3d current = LightShaftRgbToYCoCg(filtered);
+    const Vec3d previous = LightShaftRgbToYCoCg(history);
+    const Vec3d clamped(math::Clamp(previous.x, low.x, high.x),
+                        math::Clamp(previous.y, low.y, high.y),
+                        math::Clamp(previous.z, low.z, high.z));
+    const double blend = reset ? 1.0 : LightShaftTemporalBlendWeight;
+    const Vec3d rgb = LightShaftYCoCgToRgb(clamped + (current - clamped) * blend);
+    return Vec3d(math::Max(rgb.x, 0.0), math::Max(rgb.y, 0.0), math::Max(rgb.z, 0.0));
 }
 
 } // namespace rocks::render

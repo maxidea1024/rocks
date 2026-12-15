@@ -4,6 +4,8 @@
 //   크기 history에 쓴다.
 // - PostTemporalAAMainCompute(RS6d2, Main — TAA_PASS_CONFIG 0): 출력 = render 크기, AA_CROSS 2·AA_SAMPLES 5(+ 모양
 //   Gaussian)·MIN_MAX + 상자다. 비율은 사슬이 tone map 뒤 spatial upscale로 맞춘다.
+// - PostTemporalAALightShaftCompute(Renderer 40.5h절 LS1c, LightShaft — TAA_PASS_CONFIG 4): TemporalAALightShaftPixel이
+//   따로 한다(아래).
 // 공통: AA_BICUBIC·AA_DYNAMIC·AA_DYNAMIC_ANTIGHOST·AA_MANUALLY_CLAMP_HISTORY_UV·AA_TONE·AA_YCOCG·AA_FILTERED·AA_CLAMP·
 // AA_NAN. 새 history(TemporalTarget — 원점 사각형 RGBA16Float)가 그 뒤 사슬의 장면 색이다. 알파는 가운데 표본의 동적
 // 여부(1·0)다 — 다음 프레임 antighost가 읽는다. history 알파 밖의 알파 계산은 결과에 들어가지 않으므로 하지 않는다.
@@ -336,6 +338,61 @@ void TemporalAAOutputPixel(uint3 id, bool upsampling) {
     TemporalTarget[id.xy] = result;
 }
 
+// 광선 축 TAA다(Renderer 40.5h절 LS1c — UE TAA_PASS_CONFIG 4: AA_FILTERED·AA_LERP 64·AA_YCOCG·
+// AA_LOWER_RESOLUTION·AA_MANUALLY_CLAMP_HISTORY_UV, AA_DYNAMIC·AA_TONE·AA_BICUBIC·AA_CROSS 없음, AA_SAMPLES 5).
+// SceneColor는 광선 축 다운샘플 텍스처(원점 사각형 = 출력 크기), SceneDepth는 장면 깊이(inputRect — 장면 view
+// 사각형, 출력 UV로 읽는다)다. jitter는 다운샘플 texel 단위다. history는 bilinear이고 + 모양 이웃 최소·최대로
+// 자르며, 섞기는 1/64 고정(cut·화면 밖이면 현재 값)이다. 알파는 0이다. CPU 짝은 Renderer/LightShaft.h
+// LightShaftTemporalBlend다.
+static const float TemporalLightShaftBlend = 1.0 / 64.0;
+
+void TemporalAALightShaftPixel(uint3 id) {
+    const int2 outputSize = PostTemporalAA.extents.zw;
+    if (any(int2(id.xy) >= outputSize)) {
+        return;
+    }
+
+    const float2 outputSizeF = float2(outputSize);
+    const float2 jitter = PostTemporalAA.jitterExposure.xy;
+    const bool cut = (uint(PostTemporalAA.history.w) & TemporalFlagCut) != 0u;
+    const float2 viewportUv = (float2(id.xy) + 0.5) / outputSizeF;
+    const float2 screenPos = float2(viewportUv.x * 2.0 - 1.0, 1.0 - viewportUv.y * 2.0);
+    const int2 sceneMin = PostTemporalAA.inputRect.xy;
+    const int2 sceneSize = PostTemporalAA.inputRect.zw;
+    const int2 depthTexel = clamp(sceneMin + int2(viewportUv * float2(sceneSize)), sceneMin, sceneMin + sceneSize - 1);
+    const float deviceZ = SceneDepth.Load(int3(depthTexel, 0));
+    // 카메라 이동분 재투영이다(velocity 없음 — UE AA_DYNAMIC 0).
+    const float4 prevClip = mul(float4(screenPos, deviceZ, 1.0), PostTemporalAA.clipToPrevClip);
+    const float2 historyScreenPosition = prevClip.xy / prevClip.w;
+    const bool offScreen = max(abs(historyScreenPosition.x), abs(historyScreenPosition.y)) >= 1.0;
+
+    // + 모양 다섯(원점 사각형 clamp, YCoCg): Gaussian 필터 현재 값과 이웃 최소·최대다.
+    float3 neighborMin = float3(TemporalMaxHalf, TemporalMaxHalf, TemporalMaxHalf);
+    float3 neighborMax = -neighborMin;
+    float3 filteredSum = float3(0.0, 0.0, 0.0);
+    float weightSum = 0.0;
+    for (uint plus = 0; plus < 5; ++plus) {
+        const uint tap = TemporalPlusIndexes[plus];
+        const int2 coord = clamp(int2(id.xy) + TemporalOffsets[tap], int2(0, 0), outputSize - 1);
+        const float3 value = TemporalRgbToYCoCg(SceneColor.Load(int3(coord, 0)).rgb);
+        neighborMin = min(neighborMin, value);
+        neighborMax = max(neighborMax, value);
+        const float2 delta = float2(TemporalOffsets[tap]) - jitter;
+        const float weight = exp(-TemporalMainGaussianScale * dot(delta, delta));
+        filteredSum += weight * value;
+        weightSum += weight;
+    }
+
+    const float3 filtered = filteredSum * (1.0 / weightSum);
+    const float2 historySize = PostTemporalAA.history.xy;
+    const float2 historyUv = clamp(historyScreenPosition * float2(0.5, -0.5) + 0.5, 0.5 / historySize,
+                                   (historySize - 0.5) / historySize);
+    const float3 history =
+        clamp(TemporalRgbToYCoCg(PostLoadBilinear(History, historySize, historyUv).rgb), neighborMin, neighborMax);
+    const float blend = cut || offScreen ? 1.0 : TemporalLightShaftBlend;
+    TemporalTarget[id.xy] = float4(TemporalPositive(TemporalYCoCgToRgb(lerp(history, filtered, blend))), 0.0);
+}
+
 [numthreads(8, 8, 1)]
 void PostTemporalAAUpsampleCompute(uint3 id : SV_DispatchThreadID) {
     TemporalAAOutputPixel(id, true);
@@ -344,4 +401,9 @@ void PostTemporalAAUpsampleCompute(uint3 id : SV_DispatchThreadID) {
 [numthreads(8, 8, 1)]
 void PostTemporalAAMainCompute(uint3 id : SV_DispatchThreadID) {
     TemporalAAOutputPixel(id, false);
+}
+
+[numthreads(8, 8, 1)]
+void PostTemporalAALightShaftCompute(uint3 id : SV_DispatchThreadID) {
+    TemporalAALightShaftPixel(id);
 }

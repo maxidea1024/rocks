@@ -1,12 +1,11 @@
 #include "DistanceFieldTextSample.h"
 
 #include "../DemoLog.h"
+#include "../DistanceFieldFont.h"
 #include "GalleryCapture.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
-#include <TextLayoutBackend/TextLayoutBackend.h>
-#include <UiCore/Styles/Typeface.h>
 #include <UiFramework/Layout/ScaleLayer.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/VerticalStack.h>
@@ -44,59 +43,6 @@ AffineTransform2D DistanceFieldSampleRotation(float turns) noexcept {
     return {c, -s, s, c, 0, 0};
 }
 
-// 도구 글꼴 묶음에서 typeface의 face다(없으면 null).
-const text::CompositeTypefaceEntry* FindDistanceFieldSampleFace(const text::CompositeFontSpec& spec,
-                                                                StringView name) noexcept {
-    for (const text::CompositeTypefaceEntry& entry : spec.defaultTypeface) {
-        if (entry.name == name) {
-            return &entry;
-        }
-    }
-
-    return nullptr;
-}
-
-// 견본 글꼴을 준비한다: Regular는 거리장(Msdf), Light는 같은 face를 Msdf → Sdf로 바꾼다.
-Result<void> InitializeDistanceFieldSampleFont(Allocator& allocator, FontText& font,
-                                               const text::CompositeFontSpec& toolFonts) noexcept {
-    const StringView regularName = TypefaceName(Typeface::Regular);
-    const text::CompositeTypefaceEntry* regular =
-        FindDistanceFieldSampleFace(toolFonts, regularName);
-    if (regular == nullptr) {
-        Log::Error(LogUiDemo,
-                   "The tool font set has no {Typeface} typeface for the distance "
-                   "field sample",
-                   regularName);
-        return Result<void>::Failure(ErrorCode::NotFound);
-    }
-
-    text::FontFaceDesc msdf = regular->face;
-    msdf.distanceField.enabled = true;
-    text::FontFaceDesc sdf = msdf;
-    sdf.distanceField.overrideModes = true;
-    sdf.distanceField.modeOverride.msdf = text::FontRasterMode::Sdf;
-    const text::CompositeTypefaceEntry entries[] = {
-        {.name = regularName, .face = msdf}, {.name = TypefaceName(Typeface::Light), .face = sdf}};
-
-    auto backend = text::CreateTextBackend({.allocator = &allocator});
-    if (!backend) {
-        return Result<void>::Failure(backend.Error());
-    }
-
-    if (auto initialized =
-            font.Initialize(Move(backend.Value()),
-                            {.defaultTypeface = entries, .lastResort = toolFonts.lastResort});
-        !initialized) {
-        return initialized;
-    }
-
-    // 정책은 견본이 정한다(거리장 설정이 켜진 face만 거리장이다).
-    text::FontRasterPolicy policy;
-    policy.mode = text::FontRasterMode::Msdf;
-    font.SetRasterPolicy(policy);
-    return Result<void>::Success();
-}
-
 Result<SharedPtr<TextLabel>> MakeDistanceFieldSampleLabel(Allocator& allocator, FontText& font,
                                                           StringView value,
                                                           const FontStyle& style) noexcept {
@@ -130,8 +76,8 @@ Result<SharedPtr<Element>> BuildDistanceFieldSample(Allocator& allocator, FontTe
                                                .alignment = StackAlignment::Start});
     };
 
-    const FontStyle msdf{.typeface = Typeface::Regular, .size = SampleFontSize};
-    const FontStyle sdf{.typeface = Typeface::Light, .size = SampleFontSize};
+    const FontStyle msdf{.typeface = DistanceFieldMsdfTypeface, .size = SampleFontSize};
+    const FontStyle sdf{.typeface = DistanceFieldSdfTypeface, .size = SampleFontSize};
     FontStyle skewed = msdf;
     skewed.skew = SampleSkew;
 
@@ -139,9 +85,9 @@ Result<SharedPtr<Element>> BuildDistanceFieldSample(Allocator& allocator, FontTe
         MakeDistanceFieldSampleLabel(allocator, font, "Msdf - The quick brown fox", msdf);
     auto sdfRow = MakeDistanceFieldSampleLabel(allocator, font, "Sdf - The quick brown fox", sdf);
     auto outlined = MakeDistanceFieldSampleLabel(allocator, font, "Msdf - outline 2", msdf);
-    auto scaled =
-        MakeDistanceFieldSampleLabel(allocator, font, "Msdf - scale layer 2x",
-                                     {.typeface = Typeface::Regular, .size = ScaledFontSize});
+    auto scaled = MakeDistanceFieldSampleLabel(
+        allocator, font, "Msdf - scale layer 2x",
+        {.typeface = DistanceFieldMsdfTypeface, .size = ScaledFontSize});
     auto rotated = MakeDistanceFieldSampleLabel(allocator, font, "Msdf - rotated 15 degrees", msdf);
     auto skewRow = MakeDistanceFieldSampleLabel(allocator, font, "Msdf - skew 0.3", skewed);
     const Result<SharedPtr<TextLabel>>* const labels[] = {&msdfRow, &sdfRow,  &outlined,
@@ -229,8 +175,7 @@ Result<void> CaptureDistanceFieldText(Allocator& allocator, UiRenderer& renderer
                                       VectorImageAtlas& icons,
                                       const text::CompositeFontSpec& toolFonts) noexcept {
     FontText font(allocator, renderer);
-    if (auto initialized = InitializeDistanceFieldSampleFont(allocator, font, toolFonts);
-        !initialized) {
+    if (auto initialized = InitializeDistanceFieldFont(allocator, font, toolFonts); !initialized) {
         Log::Error(LogUiDemo, "The distance field sample font could not be initialized ({Error})",
                    ErrorCodeName(initialized.Error()));
         return initialized;
