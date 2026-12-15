@@ -45,6 +45,11 @@ public:
         return types_.Types();
     }
 
+    // 타입 세션의 이름 pool이다(에디터 에셋 원천 — 39.3절 4).
+    NamePool& Names() noexcept {
+        return types_.Names();
+    }
+
 private:
     AssetTypeSession types_;
     AssetTypeHookTable hooks_;

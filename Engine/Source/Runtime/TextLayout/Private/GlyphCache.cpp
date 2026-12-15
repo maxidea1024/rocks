@@ -196,6 +196,10 @@ Result<CachedGlyph> GlyphCache::FindOrAddDistanceField(const GlyphKey& key) noex
         return glyph;
     };
 
+    // 같은 범주에 그릴 수 있는 거리장이 있는데 더 넓게 만드는 중인지다. 넓히다 실패하면(생성
+    // 실패·텍스처 상한) 있던 항목을 두고 이번 요청만 실패로 돌려준다(UE FontCache 1570–1574행은
+    // 상한에서 항목을 건드리지 않는다 — 다음 요청이 다시 시도한다).
+    bool widening = false;
     if (const DistanceFieldEntry* found = distanceFields_.Find(fieldKey)) {
         // geometry가 없는 글리프는 spread와 무관하게 비트맵이다.
         if (!found->supported) {
@@ -215,6 +219,7 @@ Result<CachedGlyph> GlyphCache::FindOrAddDistanceField(const GlyphKey& key) noex
         // 모자라면 둘의 큰 spread로 새로 만든다(같은 범주라 키는 그대로다).
         outerSpread = math::Max(outerSpread, found->glyph.emOuterSpread);
         innerSpread = math::Max(innerSpread, found->glyph.emInnerSpread);
+        widening = true;
     }
 
     auto geometry = GeometryOf(*key.face, key.glyphIndex);
@@ -240,10 +245,13 @@ Result<CachedGlyph> GlyphCache::FindOrAddDistanceField(const GlyphKey& key) noex
     }
 
     if (!entry.supported) {
-        if (auto inserted = distanceFields_.InsertOrAssign(DistanceFieldKey(fieldKey),
-                                                           DistanceFieldEntry(entry));
-            !inserted) {
-            return Result<CachedGlyph>::Failure(inserted.Error());
+        // 넓힌 거리장만 만들 수 없으면 좁은 항목은 그대로 쓰고 이번 요청은 비트맵으로 그린다.
+        if (!widening) {
+            if (auto inserted = distanceFields_.InsertOrAssign(DistanceFieldKey(fieldKey),
+                                                               DistanceFieldEntry(entry));
+                !inserted) {
+                return Result<CachedGlyph>::Failure(inserted.Error());
+            }
         }
 
         return FindOrAddBitmap(key);
@@ -255,6 +263,10 @@ Result<CachedGlyph> GlyphCache::FindOrAddDistanceField(const GlyphKey& key) noex
     }
 
     CachedGlyph glyph = placed.Value();
+    if (!glyph.valid && widening) {
+        return Result<CachedGlyph>::Success(glyph);
+    }
+
     glyph.distanceField = true;
     glyph.supportsOutline = true;
     glyph.emOuterSpread = outerSpread;

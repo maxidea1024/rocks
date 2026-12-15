@@ -115,6 +115,19 @@ public:
     Result<void> AddModule(const sparks::BytecodeModule& module,
                            StringBuilderBase& reason) noexcept;
 
+    // 서로 import하는 모듈 묶음(순환 묶음 — 각 모듈은 session보다 오래 산다)을 더한다
+    // (Docs/Design/ScriptRuntime/34-EI6e.ko.md 32.92절 e-D8): 묶였으면 바로 runtime에 한꺼번에
+    // 링크하고 모듈 단위 타입 의존 순으로 등록하며(ScriptRuntime::AddModules·RegisterClasses),
+    // 아니면 목록에 묶음으로 넣는다(새 runtime의 BindWorld는 목록 전체를, travel 뒤 묶기는 등록하지
+    // 않은 꼬리를 묶음 경계대로 등록한다). 하나짜리는 AddModule과 같다. 실패하면 목록에 남기지
+    // 않는다.
+    //   const sparks::BytecodeModule* const group[] = {&ai, &combat};
+    //   if (!session.AddModules(group, reason)) { /* reason: 원인 */ }
+    // 실패: 빈 묶음·null 모듈 InvalidArgument, 수명 진입 안 WrongContext, 링크·등록 거부는 그
+    // 오류와 reason(모듈 단위 타입 의존 순환 Unsupported 포함), 할당 실패 OutOfMemory.
+    Result<void> AddModules(Span<const sparks::BytecodeModule* const> modules,
+                            StringBuilderBase& reason) noexcept;
+
     // 확장 상한이다.
     static constexpr usize MaxSessionExtensions = 8;
 
@@ -264,8 +277,13 @@ private:
     static void OnEntryEnd(void* user) noexcept;
     static bool QueryPendingDestroy(void* user, ObjectHandle object) noexcept;
     static ObjectHandle QueryOwningActor(void* user, ObjectHandle object) noexcept;
-    // runtime에 module을 링크하고 클래스를 등록한다.
-    Result<void> Register(const sparks::BytecodeModule& module, StringBuilderBase& reason) noexcept;
+    // runtime에 묶음 group을 링크하고 클래스를 등록한다(모듈마다 `@cvar` 등록이 먼저다).
+    Result<void> RegisterGroup(Span<const sparks::BytecodeModule* const> group,
+                               StringBuilderBase& reason) noexcept;
+    // 목록에서 [begin, end) 묶음을 뺀다(begin·end는 묶음 경계 — 뒤 묶음 끝 번호를 당긴다).
+    void RemoveGroup(usize begin, usize end) noexcept;
+    // reload가 목록을 바꾼 뒤 경계를 다시 만든다: 등록한 앞부분은 하나짜리, 꼬리는 한 묶음이다.
+    void ResetGroupEnds() noexcept;
     // travel 뒤 남은 runtime을 world에 다시 묶고 아직 등록하지 않은 모듈을 등록한다(g1-D4·D5).
     Result<void> Rebind(World& world, StringBuilderBase& reason) noexcept;
     // runtime의 World 콜백(진입 경계·파괴 대기·수명 묶음·Start·Tick 관찰자)을 world로 두거나 푼다.
@@ -280,6 +298,9 @@ private:
     Allocator* allocator_;
     ScriptTypeShare* share_ = nullptr;
     Array<const sparks::BytecodeModule*> modules_;
+    // 묶음마다 modules_ 끝 번호다(오름차순, 마지막은 modules_.Size() — 32.92절 e-D8). registered_는
+    // 늘 묶음 경계다.
+    Array<usize> groupEnds_;
     // Actor 물리 이벤트 넷을 runtime에 정의한다(모듈 등록 전 — f3e-D5).
     Result<void> DefineActorEvents() noexcept;
 

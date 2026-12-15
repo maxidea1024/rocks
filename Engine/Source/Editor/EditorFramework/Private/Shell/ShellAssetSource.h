@@ -1,0 +1,73 @@
+#pragma once
+
+#include <EditorAssetSourceHost/EditorAssetSourceHost.h>
+#include <GraphicsTypes/GraphicsBackend.h>
+
+namespace rocks {
+
+class Allocator;
+class ModuleLoader;
+class NamePool;
+class TypeRegistry;
+
+namespace config {
+class ConfigContext;
+} // namespace config
+
+} // namespace rocks
+
+namespace rocks::editor {
+
+class EditorAssetSession;
+class EditorNotifications;
+
+// 셸의 에디터 에셋 원천이다(Docs/Design/RocksStrata/39-EditorAssetSourceHost.ko.md 39.3절 4 ES4a,
+// STD215·STD216). 원천 호스트(EditorAssetSourceHost)를 쥐고 셸 에셋 세션 재료로 시작한다. Tryout
+// Engine의 EngineAssets가 이 원천의 준비 서비스로 에셋을 읽는다(ES4b).
+// RunWindows가 셸 에셋 재료(ShellAssets)를 연 바로 뒤, 레벨 재료보다 먼저 만든다 — 편집 World·
+// Tryout Engine이 먼저 부서지고 원천이 뒤에 부서진다(에셋 재료보다는 먼저).
+//
+// 사용 예:
+//   ShellAssetSource source(allocator, modules, assets.Session(), assets.Types(), assets.Names(),
+//                           notifications);
+//   source.Start(args.settings, args.graphicsBackend);   // 실패해도 셸은 계속 뜬다
+//   ... 프레임 갱신마다 source.Tick() ...
+//
+// 수명: 생성자 인자와 Start에 준 설정 문맥은 이 객체보다 오래 산다. 스레드: UI 스레드 전용이다.
+class ShellAssetSource {
+public:
+    ShellAssetSource(Allocator& allocator, ModuleLoader& modules, EditorAssetSession& session,
+                     TypeRegistry& types, NamePool& names,
+                     EditorNotifications& notifications) noexcept;
+    ShellAssetSource(const ShellAssetSource&) = delete;
+    ShellAssetSource& operator=(const ShellAssetSource&) = delete;
+
+    // 원천을 시작한다. 프로젝트(Game 마운트)가 없거나 settings가 null이면 Info("The editor asset
+    // source is off: {Reason}") 뒤 끝이다(STD216). 장치 backend는 셸 창 장치의 것이고 그 엔진
+    // 셰이더 형식으로 쿠킹한다. 셰이더 타입 등록부는 장면 렌더러(ST9b4) 전까지 없다(머티리얼 묶음
+    // 구독자 없음 — STD214). 실패하면 호스트가 단계와 오류를 Error로 남기고 이 객체가 알림(오류
+    // 이름은 부가 글)을 띄운다(STD215 — 셸은 계속 뜨고 Tryout은 에셋 없이 돈다).
+    void Start(config::ConfigContext* settings, graphics::Backend backend) noexcept;
+
+    // 원천 준비를 거둔다(실행 중이 아니면 무동작 — 셸 프레임 갱신, Tryout 프레임 앞).
+    void Tick() noexcept;
+
+    // 원천에 쿠킹할 준비 기록이 있는지다(셸 background update가 유휴 대기를 줄인다).
+    bool HasPendingWork() const noexcept;
+
+    bool IsRunning() const noexcept;
+
+private:
+    // 시작 실패 알림을 띄운다(오류 이름은 부가 글).
+    void NotifyStartFailed(ErrorCode error) noexcept;
+
+    Allocator& allocator_;
+    ModuleLoader& modules_;
+    EditorAssetSession& session_;
+    TypeRegistry& types_;
+    NamePool& names_;
+    EditorNotifications& notifications_;
+    EditorAssetSourceHost host_;
+};
+
+} // namespace rocks::editor

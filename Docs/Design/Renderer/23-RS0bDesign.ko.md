@@ -239,7 +239,7 @@
 | RB7 | RS0b의 velocity는 위치 전용 그대로, 마스크·WPO·PDO section은 velocity에서 뺀다(머티리얼 velocity 타입은 뒤) | Unlit 단계, 틀린 velocity 대신 표지 |
 | RB8 | 법선·tangent는 머티리얼 pass 필수, 색·UV는 공용 기본 stream | VERTEX 공급 tangent 기저, UE `FLocalVertexFactory` |
 
-### 23.10 RS0b6 — 엔진 셰이더 집합 교체(개정 403)
+### 23.10 RS0b6 — 엔진 셰이더 집합 교체(개정 403, 구현 기록 개정 405)
 
 머티리얼 세션 MDS-4b(원천 모드 `SandboxSource`) 보고: 공급자 경로에서 엔진 집합이 교체되면 장면 renderer가 옛 집합을 계속 쥐어 장면이 한 번도 그려지지 않는다. `RendererGpu`는 Open 때 엔진 집합 lease를 잡고 sub-pass 셰이더·지도를 그 집합 항목으로 연다. 교체된 옛 집합은 Retired라 `FindEntry`가 NotReady다(첫 증상은 매 프레임 `PrepareHzb` Error). 쿠킹 실행은 교체가 없고, 쿠킹 없는 공급자 실행은 장면 내용이 없어 지금까지 드러나지 않았다. 감시 재컴파일(엔진 셰이더 편집) 뒤에도 같다.
 
@@ -258,3 +258,8 @@
   - Sandbox 장면 ES(형식 넷 — 장면 PR과 같은 꼴): M_LitConstant 상자 하나를 Lit view(Forward+·Deferred)로 프레임 셋 그린다. 1 = 쿠킹 엔진 집합이다. 2 = 같은 쿠킹 byte로 새로 연 엔진 집합으로 `ReplaceEngineShaders`를 하고 옛 집합을 Retire한다(호스트 교체와 같은 순서). 3 = 2와 같다. 2·3의 장면 pass가 성공하고(HZB·light grid·후처리·머티리얼 pass를 새 집합으로 다시 만든다) 장면 색이 1과 같다(±1). 같은 집합으로 교체하면 아무 일도 하지 않는다(로그 없음). 옛 집합 lease가 풀렸는지도 본다.
   - 단위(RenderBase): 공급자 경로로 연 `EngineRenderResources`의 첫 `ApplyShaderUpdates`가 교체하지 않는다(revision 1 기록).
   - 화면: 머티리얼 세션 MDS-4b `check_source_mode.py` 캡처(원천 모드 장면이 그려짐)는 머티리얼 세션이 다시 돌린다.
+- **구현 기록(개정 405, push 3a40a8226).**
+  - `RendererGpu::Open`은 Project lease를 먼저 잡고 엔진 부분은 `OpenEngineShaders`로 연다(실패하면 Project lease를 놓는다). `ReplaceEngineShaders`는 같은 함수를 새 집합으로 다시 부른다. 열린 엔진 집합 epoch는 `engineEpoch_`에 둔다.
+  - 시작 직후 헛교체 고침은 `EngineShaderHost.cpp`에 있다. 첫 열기에서 읽은 revision이 0이면 1로 기록한다(`FirstProvidedShaderLibraryRevision`). Project 집합은 첫 공급이 있을 때만 그렇다.
+  - 장면 ES의 "같은 집합 교체" 판정은 lease 수가 교체 전후로 같은지 본다. 파이프라인 cache 항목도 집합 lease를 잡으므로 renderer 하나만 세면(1) 틀린다.
+  - 형식 넷 PASS(D3D12·D3D11·GL ES·Vulkan software): 교체한 집합·같은 집합 모두 첫 프레임과 최대 차이 0이다. 단위 시험 `RenderBase_EngineRenderResourcesFirstBuildIsNotSwapped`를 더했다.

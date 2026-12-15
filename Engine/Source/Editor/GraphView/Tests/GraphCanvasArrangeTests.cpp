@@ -260,22 +260,11 @@ struct ArrangeBench {
         return count;
     }
 
-    // row에 chord 단축키 글자가 보이는지다.
+    // row의 단축키 칸이 chord의 단축키 Text인지다(Docs/Design/Localization 8.5절 LZ3k3b).
     bool ShortcutIs(ui::MenuRow& row, ui::KeyChord chord) noexcept {
-        String expected(bench.env.allocator);
-        if (!ui::FormatKeyChord(chord, expected)) {
-            return false;
-        }
-
-        for (usize index = 0; index < row.ChildCount(); ++index) {
-            ui::Element* child = row.ChildAt(index);
-            if (child != nullptr && child->IsA<ui::TextLabel>() &&
-                ui::StaticElementCast<ui::TextLabel>(*child).GetText() == expected.View()) {
-                return true;
-            }
-        }
-
-        return false;
+        auto expected = ui::KeyChordText(chord);
+        return expected && !expected.Value().IsEmpty() &&
+               row.KeybindingText().IsIdentical(expected.Value());
     }
 
     // prefix 뒤에 node 제목과 " (핀 이름)"을 붙인 이름이다(노드 내용에서 — 구현과 따로 짓는다).

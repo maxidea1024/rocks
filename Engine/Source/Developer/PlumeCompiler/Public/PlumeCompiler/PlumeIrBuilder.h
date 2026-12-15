@@ -61,7 +61,8 @@ public:
     // - AddUniform: PlumeIrMaxUniforms를 넘으면 CapacityExceeded.
     // - AddExternal: PlumeVmMaxExternals를 넘거나 입출력 수가 PlumeIrMaxExternalArity를
     //   넘거나 이름이 PlumeIrMaxNameBytes를 넘으면 CapacityExceeded. 이름이 비었거나 UTF-8이
-    //   아니거나 flags에 PlumeVmExternalRequiresSerial 말고 다른 bit가 있으면 InvalidArgument.
+    //   아니거나 flags에 PlumeVmExternalKnownFlags(RequiresSerial·Pure) 말고 다른 bit가 있으면
+    //   InvalidArgument.
     // - AddStatScope: PlumeVmMaxStatScopes를 넘거나 이름이 PlumeIrMaxNameBytes를 넘으면
     //   CapacityExceeded. 이름이 비었거나 UTF-8이 아니면 InvalidArgument.
     uint16 AddDataSet(const PlumeVmDataSetLayout& layout) noexcept;

@@ -15,6 +15,7 @@
 #include <EditorFramework/Shell/ShellMenuNames.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
 #include <LevelEditor/LevelEditorIds.h>
+#include <Localization/TextContext.h>
 #include <ToolElements/Menus/MenuBar.h>
 #include <ToolElements/Menus/MenuBarButton.h>
 #include <UiCore/KeyEvent.h>
@@ -169,8 +170,7 @@ ui::MenuBar* FindSelectMenuSelfTestBar(ui::Element* root) noexcept {
 }
 
 // row의 단축키 칸이 그 명령의 지금 바인딩 글과 같은지다(표에 없는 행은 거짓).
-bool SelectMenuSelfTestShortcutMatches(Allocator& allocator, EditorCommands& commands,
-                                       const ui::MenuRow& row) noexcept {
+bool SelectMenuSelfTestShortcutMatches(EditorCommands& commands, const ui::MenuRow& row) noexcept {
     for (const SelectMenuSelfTestShortcut& shortcut : SelectMenuSelfTestShortcuts) {
         if (shortcut.label != row.LabelText()) {
             continue;
@@ -178,11 +178,19 @@ bool SelectMenuSelfTestShortcutMatches(Allocator& allocator, EditorCommands& com
 
         const ui::CommandSet* set = commands.FindSet(shortcut.set);
         const ui::CommandInfo* info = set != nullptr ? set->Find(shortcut.id) : nullptr;
-        String expected(allocator);
-        return info != nullptr &&
-               ui::FormatKeyChord(ui::FirstValidChord(commands.Bindings().Chords(*info)),
-                                  expected) &&
-               row.KeybindingText() == expected.View();
+        if (info == nullptr) {
+            return false;
+        }
+
+        // 단축키 칸이 지금 바인딩의 단축키 Text인지다(Docs/Design/Localization 8.5절 LZ3k3b).
+        auto expected = ui::KeyChordText(ui::FirstValidChord(commands.Bindings().Chords(*info)));
+        if (!expected) {
+            return false;
+        }
+
+        // 바인딩이 없으면 단축키 칸도 없다.
+        return expected.Value().IsEmpty() ? row.KeybindingText().IsEmpty()
+                                          : row.KeybindingText().IsIdentical(expected.Value());
     }
 
     return false;
@@ -246,8 +254,8 @@ bool OutlinerView::CheckSelectCommands(ObjectHandle parent, ObjectHandle child) 
     for (usize i = 0; sameItems && i < items.Size(); ++i) {
         sameItems = SelectMenuSelfTestItemText(items[i]) == SelectMenuSelfTestItems[i];
         if (items[i].row != nullptr && !items[i].row->HasSubMenu()) {
-            sameShortcuts = sameShortcuts && SelectMenuSelfTestShortcutMatches(
-                                                 allocator_, *shellCommands_, *items[i].row);
+            sameShortcuts =
+                sameShortcuts && SelectMenuSelfTestShortcutMatches(*shellCommands_, *items[i].row);
         }
     }
 
@@ -271,7 +279,7 @@ bool OutlinerView::CheckSelectCommands(ObjectHandle parent, ObjectHandle child) 
         const SelectMenuSelfTestItem& item = subItems[i + 1];
         sameSub = item.row != nullptr &&
                   item.row->LabelText() == SelectMenuSelfTestHierarchyRows[i] &&
-                  SelectMenuSelfTestShortcutMatches(allocator_, *shellCommands_, *item.row);
+                  SelectMenuSelfTestShortcutMatches(*shellCommands_, *item.row);
     }
 
     // 실패하면 무엇이 보였는지 남긴다(조용한 실패 금지).
@@ -279,9 +287,19 @@ bool OutlinerView::CheckSelectCommands(ObjectHandle parent, ObjectHandle child) 
         Log::Info(LogLevelEditor, "The Hierarchy submenu opened {Opened} with {Count} items",
                   subOpened, subItems.Size());
         for (const SelectMenuSelfTestItem& item : subItems) {
+            // 단축키 칸은 원문 문맥으로 풀어 남긴다(진단 로그는 영어).
+            const Text keys = item.row != nullptr ? item.row->KeybindingText() : Text();
+            auto shown = keys.IsEmpty() ? Result<ResolvedText>::Success(ResolvedText())
+                                        : ResolveText(keys, TextContextSnapshot::Source());
+            if (!shown) {
+                Log::Info(LogLevelEditor,
+                          "Hierarchy submenu item '{Text}' shortcut could not be resolved: {Error}",
+                          SelectMenuSelfTestItemText(item), ErrorCodeName(shown.Error()));
+                continue;
+            }
+
             Log::Info(LogLevelEditor, "Hierarchy submenu item '{Text}' shortcut '{Shortcut}'",
-                      SelectMenuSelfTestItemText(item),
-                      item.row != nullptr ? item.row->KeybindingText() : StringView());
+                      SelectMenuSelfTestItemText(item), shown.Value().value.View());
         }
     }
 

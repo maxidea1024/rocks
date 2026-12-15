@@ -21,7 +21,8 @@
 //   request.role = PlumeScriptRole::ParticleUpdate;
 //   auto compiled = CompilePlumeScript(request);
 //
-// 수명: 문서·등록표·attributes·staticValues·scripts·emitterName·emitters·rapidIterationValues는
+// 수명:
+// 문서·등록표·attributes·discardedAttributes·staticValues·scripts·emitterName·emitters·rapidIterationValues는
 // CompilePlumeScript 호출 동안 살아 있고 바뀌지 않는다.
 namespace rocks {
 
@@ -44,6 +45,10 @@ struct PlumeScriptCompileRequest {
     // 데이터셋 0의 속성 전체다(입자 단계는 이미터 입자 속성, 시스템·이미터 단계는 인스턴스
     // 속성). 비면 이 스크립트가 쓰는 속성만 쓴다.
     Span<const PlumeScriptAttribute> attributes;
+    // 다듬기가 버린 입자 속성이다(06.12.11 PU4e2b — attributes에 없다). 갱신 단계 읽기(데이터셋
+    // 입력·Previous 원본·Initial 열)는 타입 0 값이고, 쓰기·수식 커밋은 쓴 속성에 넣지 않는다.
+    // 생성 단계 읽기는 그대로다(쓴 값·기본값).
+    Span<const Name> discardedAttributes;
     Span<const PlumeStaticValue> staticValues;
     // Plume.Call이 부르는 스크립트 문서를 찾는다(6.12.7절). null이면 호출은 ScriptNotFound다.
     const PlumeScriptResolver* scripts = nullptr;
