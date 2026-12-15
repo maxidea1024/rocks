@@ -181,8 +181,9 @@ Result<void> ReadPlumeCompileMessages(Span<const uint8> bytes, NamePool& names,
             return MessageBytesCorrupt("a script role is not known");
         }
 
-        // 수를 믿기 전에 남은 byte로 확인한다(손상 수가 큰 할당이 되지 않게).
-        if (!cursor.reader.CanRead(static_cast<usize>(pathCount) * MessageBytesGuidBytes)) {
+        // 수를 믿기 전에 남은 byte로 확인한다(손상 수가 큰 할당이 되지 않게 — 곱은 32비트 usize에서
+        // 넘칠 수 있어 나눗셈으로 비교한다).
+        if (pathCount > cursor.reader.Remaining() / MessageBytesGuidBytes) {
             return MessageBytesCorrupt("a call path runs past the bytes");
         }
 

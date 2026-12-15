@@ -1307,6 +1307,9 @@ constexpr shader::ShaderTypeDesc PostTemporalAAUpsampleComputeDesc = MakePostCha
 constexpr shader::ShaderTypeDesc PostTemporalAAMainComputeDesc = MakePostChainType(
     PostTemporalAAMainComputeType, PostTemporalAASource, "PostTemporalAAMainCompute",
     shader::ShaderStageCompute, PostTemporalAALayouts);
+constexpr shader::ShaderTypeDesc PostTemporalAALightShaftComputeDesc = MakePostChainType(
+    PostTemporalAALightShaftComputeType, PostTemporalAASource, "PostTemporalAALightShaftCompute",
+    shader::ShaderStageCompute, PostTemporalAALayouts);
 constexpr shader::ShaderTypeDesc PostFxaaPixelDesc = MakePostChainType(
     PostFxaaPixelType, PostFxaaSource, "PostFxaaPixel", shader::ShaderStagePixel, PostFxaaLayouts);
 constexpr shader::ShaderTypeDesc PostUpscalePixelDesc =
@@ -1420,6 +1423,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &PostUpscalePixelDesc,
                                                    &PostTemporalAAUpsampleComputeDesc,
                                                    &PostTemporalAAMainComputeDesc,
+                                                   &PostTemporalAALightShaftComputeDesc,
                                                    &PostTranslucencyComposeComputeDesc,
                                                    &ShadowDepthVertexDesc,
                                                    &ShadowDepthPixelDesc,

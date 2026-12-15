@@ -91,8 +91,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 단순 요소 VS·PS(39.5a절 RS13a)가 더해졌다. 볼륨 안개 CS 셋(40.5b절 VF2)이 더해졌다.
     // DefaultLit 전용 Deferred 조명 PS(43.5b절 BW2)·그림자 캐시 복사 PS(43.5c절 BW3a)가 더해졌다.
     // 편집 Wireframe 엔진 VS·PS와 WPO 머티리얼 VS·PS(42.5c절 RN6c)가 더해졌다. 광선 축 PS
-    // 다섯(40.5g절 LS1b)이 더해졌다.
-    REQUIRE(types.Size() == 122);
+    // 다섯(40.5g절 LS1b)·광선 축 TAA CS(40.5h절 LS1c)가 더해졌다.
+    REQUIRE(types.Size() == 123);
     // StaticMesh·SkinnedMesh(38.5a절 RS12a)·SkinnedMeshMorph(38.5c절 RS12c)다.
     REQUIRE(inputs.Size() == 3);
 
@@ -349,7 +349,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize SkyAtmosphereTypeCount = 6;
         // 후처리 사슬 CS 여덟(histogram·노출·CombineLUT·bloom 둘·TAA 둘·TAA 뒤 AfterMotionBlur
         // 합성 — 28.4.2절 RS5c3)과 PS 셋(tone map·FXAA·spatial upscale)이다(29장 RS6a–d).
-        constexpr usize PostChainTypeCount = 11;
+        // 광선 축 TAA CS 하나(40.5h절 LS1c)를 더한다.
+        constexpr usize PostChainTypeCount = 12;
         // sky light capture CS 넷(30.2절 RS7a1), 반사 capture face·복사 CS 둘(30.3절 RS7b)과 지정
         // cube 복사 CS 하나(RS7b5b)다.
         constexpr usize SkyLightCaptureTypeCount = 7;

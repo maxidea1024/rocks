@@ -575,6 +575,12 @@ public:
         return lastFrameDebugComposites_;
     }
 
+    // 마지막 AddScenePasses에서 이어 쓴 광선 축 TAA history 수다(40.5h절 LS1c — 가림·bloom 광원마다
+    // 하나, 시험·진단).
+    uint32 LastFrameLightShaftHistories() const noexcept {
+        return lastFrameLightShaftHistories_;
+    }
+
     // 마지막 AddScenePasses에서 볼륨 안개 history를 이어 쓴 view 수다(40.5c절 VF3 — 시험·진단).
     uint32 LastFrameVolumetricFogHistoryViews() const noexcept {
         return lastFrameVolumetricFogHistoryViews_;
@@ -734,6 +740,16 @@ private:
 
     // view 하나의 export한 볼륨 안개 history다(40.5c절 VF3 — 산란 볼륨·보수 깊이(없으면 null)와 그
     // 프레임 격자·Z 분포·노출 전 배율. historyReset이면 버리고, 격자·Z가 바뀌면 쓰지 않는다).
+    // view 하나의 export한 광선 축 TAA 결과다(40.5h절 LS1c — 가림은 광원 id가 null, bloom은 광원
+    // id). historyReset이면 버리고, 다운샘플 크기가 바뀌면 쓰지 않는다.
+    struct LightShaftHistoryEntry {
+        ViewId view;
+        RenderLightId light;
+        bool bloom = false;
+        RenderHandle handle;
+        IntVec2 size;
+    };
+
     struct VolumetricFogHistoryEntry {
         ViewId view;
         RenderHandle scattering;
@@ -778,7 +794,8 @@ private:
               previousGtaoHistory(allocator), latestSsrHistory(allocator),
               previousSsrHistory(allocator), latestSubsurfaceHistory(allocator),
               previousSubsurfaceHistory(allocator), latestVolumetricFog(allocator),
-              previousVolumetricFog(allocator), rectLightAtlasLayout(allocator),
+              previousVolumetricFog(allocator), latestLightShaft(allocator),
+              previousLightShaft(allocator), rectLightAtlasLayout(allocator),
               lightProfileAtlasLayout(allocator), voxelViews(allocator) {
         }
 
@@ -828,6 +845,8 @@ private:
         // 마지막 AddScenePasses가 export한 볼륨 안개 history와 이어 쓸 직전 history다(40.5c절 VF3).
         Array<VolumetricFogHistoryEntry> latestVolumetricFog;
         Array<VolumetricFogHistoryEntry> previousVolumetricFog;
+        Array<LightShaftHistoryEntry> latestLightShaft;
+        Array<LightShaftHistoryEntry> previousLightShaft;
         // sky light(30.2절 RS7a2): 셰이딩 상수 블록(장면마다 하나), capture용
         // View(0)·SkyAtmosphere· Fog 상수 블록(capture 위치 값), 마지막 capture 결과(convolved
         // cube·SH — export handle)와 그 크기·찍은 desc다.
@@ -1414,6 +1433,7 @@ private:
     uint32 lastFrameEditorComposites_ = 0;
     uint32 lastFrameDebugComposites_ = 0;
     uint32 lastFrameVolumetricFogHistoryViews_ = 0;
+    uint32 lastFrameLightShaftHistories_ = 0;
     // skin 레코드가 장치 typed buffer 상한을 넘었다고 알렸는가(한 번)다.
     bool skinCapacityReported_ = false;
     // 이번 장면 기록의 skin 레코드(장면 행 → 머리 원소 번호, 그래프 arena — 38.5a절 RS12a)다.

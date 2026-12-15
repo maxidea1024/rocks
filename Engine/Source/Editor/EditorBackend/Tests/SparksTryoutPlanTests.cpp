@@ -36,8 +36,9 @@ bool PlanProgramRelative(char (&out)[256]) noexcept {
 
 Result<SparksTryoutState> PlanProject(const SparksScanProject& project,
                                       StringBuilderBase& programFile) noexcept {
+    SparksTryoutStep failed = SparksTryoutStep::Scan;
     return PlanSparksTryout(platform::PhysicalFileSystem(), project.Root(), PlanProjectName,
-                            PlanConfiguration, programFile);
+                            PlanConfiguration, programFile, failed);
 }
 
 } // namespace
@@ -92,9 +93,11 @@ TEST(SparksTryoutPlan_ReportsScanAndPathErrors) {
 
     // 프로젝트 폴더가 없으면 훑기의 NotFound다.
     programFile.Append("stale");
+    SparksTryoutStep failed = SparksTryoutStep::ProgramPath;
     auto missing = PlanSparksTryout(platform::PhysicalFileSystem(), "rocks-sparks-plan-missing",
-                                    PlanProjectName, PlanConfiguration, programFile);
+                                    PlanProjectName, PlanConfiguration, programFile, failed);
     CHECK(!missing && missing.Error() == ErrorCode::NotFound);
+    CHECK(failed == SparksTryoutStep::Scan);
     CHECK(programFile.View().IsEmpty());
 
     // 패키지가 있어 경로를 지을 때 ASCII 밖 이름은 InvalidArgument다.
@@ -102,9 +105,11 @@ TEST(SparksTryoutPlan_ReportsScanAndPathErrors) {
     REQUIRE(project.made);
     REQUIRE(project.Write("Scripts/SparksPackage.json5", SourceTicks));
     programFile.Append("stale");
+    failed = SparksTryoutStep::Scan;
     auto badName = PlanSparksTryout(platform::PhysicalFileSystem(), project.Root(), "Cave\xC3\xA9",
-                                    PlanConfiguration, programFile);
+                                    PlanConfiguration, programFile, failed);
     CHECK(!badName && badName.Error() == ErrorCode::InvalidArgument);
+    CHECK(failed == SparksTryoutStep::ProgramPath);
     CHECK(programFile.View().IsEmpty());
 }
 

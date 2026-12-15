@@ -40,6 +40,8 @@ inline constexpr float LightShaftDefaultFirstPassDistance = 0.1f;
 // WORLD_MAX)다.
 inline constexpr uint32 LightShaftBlurSampleCount = 12;
 inline constexpr double LightShaftWorldMax = 2097152.0;
+// 광선 축 TAA 섞기(UE AA_LERP 64 — 40.5h절 LS1c)다.
+inline constexpr double LightShaftTemporalBlendWeight = 1.0 / 64.0;
 
 // 설정(render.light_shaft.*)이다.
 struct LightShaftSettings {
@@ -70,6 +72,8 @@ struct LightShaftParameters {
     Vec3d bloomTint;
     double bloomThreshold = 0.0;
     double bloomMaxBrightness = 0.0;
+    // 광원 id다(광선 축 TAA history 열쇠 — 40.5h절 LS1c).
+    RenderLightId light;
 };
 
 // 광선 축 광원 쪽 단위 벡터다: 덮어쓰기(lightShaftOverrideToLight)가 0이 아니면 그것, 아니면
@@ -120,5 +124,11 @@ ROCKS_RENDERER_API Result<void> LightShaftRadialBlur(const LightShaftParameters&
 ROCKS_RENDERER_API Result<void> LightShaftFinishOcclusion(const LightShaftParameters& parameters,
                                                           const LightShaftImage& source,
                                                           LightShaftImage& out) noexcept;
+
+// 광선 축 TAA 한 texel이다(40.5h절 LS1c — 셰이더 TemporalAALightShaftPixel의 섞기): history를 이웃
+// 다섯의 YCoCg 최소·최대로 자르고 현재 필터 값과 1/64로 섞는다(reset이면 현재 값). 색은 rgb다.
+// 예: 정지 장면에서 history = 현재 값이면 결과도 같다.
+ROCKS_RENDERER_API Vec3d LightShaftTemporalBlend(const Vec3d& filtered, const Vec3d& history,
+                                                 Span<const Vec3d> neighbors, bool reset) noexcept;
 
 } // namespace rocks::render

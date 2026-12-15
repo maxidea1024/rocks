@@ -26,7 +26,8 @@
 //                          CVar `Set`이 간다 — CVarSystem 6.2절).
 //   2) LoadFiles           엔진·프로젝트(·플랫폼·사용자) 층 파일(LoadConfigFiles)
 //   3) AddFile             호스트가 받은 추가 파일(예: Sandbox --config, Project 층)
-//   4) ApplyCommandLine    --set=<target>=<value>(Session 층), --device-profile=<이름> 기억
+//   4) AddSessionAssignment 호스트 코드 대입(Session 층 — 선택, 명령줄 앞)
+//      ApplyCommandLine    --set=<target>=<value>(Session 층), --device-profile=<이름> 기억
 //   5) CompleteStartup     Sync → 기기 프로필 적용 → Sync → 시작 완료
 //                          (부팅 값 — BootCVar인 log.mode·log.file.*·trace.pool.* 등 — 고정)
 //   그다음 LogHost 설치 → trace 세션 → 엔진 루프(프레임마다 Sync).
@@ -120,7 +121,18 @@ public:
     // AddLayerText의 오류(진단을 기록한다).
     Result<void> AddFile(config::ConfigLayer layer, StringView branch, const char* path) noexcept;
 
-    // 4) 명령줄 --set을 넣고 --device-profile=<이름>을 기억한다(5단계가 쓴다). 오류:
+    // 4a) 호스트가 코드로 주는 Session 층 대입 하나다(Docs/Design/ConfigSystem.ko.md 5.4절 개정 20
+    // — 명령줄 앞, 봉인 전이어야 부팅 값에 들어간다). source는 쓰는 쪽 이름(진단·덤프 출처)이고
+    // target·value는 --set과 같은 표기다. 오류: AddAssignment의 오류(target·원인을 기록한다).
+    //
+    // 사용 예(Strata Tryout 설정 문맥):
+    //   REQUIRE(settings.LoadFiles());
+    //   REQUIRE(settings.AddSessionAssignment("strata.shell", "script.program_file", path));
+    //   REQUIRE(settings.ApplyCommandLine(arguments));
+    Result<void> AddSessionAssignment(StringView source, StringView target,
+                                      StringView value) noexcept;
+
+    // 4b) 명령줄 --set을 넣고 --device-profile=<이름>을 기억한다(5단계가 쓴다). 오류:
     // AddCommandLineAssignments의 오류(진단을 기록한다).
     Result<void> ApplyCommandLine(Span<const StringView> arguments) noexcept;
 

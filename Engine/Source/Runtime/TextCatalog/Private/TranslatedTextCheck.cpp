@@ -317,12 +317,13 @@ usize CheckCountTagShapes(StringView plain) noexcept {
 }
 
 // 서식 밖 글자(중괄호 깊이가 짝수인 자리 — 0은 문구, 2는 case 본문)에 문자(L*)가 있는지다.
-bool CheckHasLiteralLetter(StringView text) noexcept {
+// pattern이 거짓이면(글자 그대로의 문구) 중괄호도 글자라 깊이를 세지 않는다.
+bool CheckHasLiteralLetter(StringView text, bool pattern) noexcept {
     usize depth = 0;
     for (const char32_t point : text.TryCodePoints().Value()) {
-        if (point == U'{') {
+        if (pattern && point == U'{') {
             ++depth;
-        } else if (point == U'}') {
+        } else if (pattern && point == U'}') {
             depth = depth == 0 ? 0 : depth - 1;
         } else if (depth % 2 == 0 && CheckIsLetter(point)) {
             return true;
@@ -436,13 +437,20 @@ Result<void> TranslatedTextChecker::Check(const TranslatedTextSource& source, St
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        auto sourceRead = sourceOutline_.Read(source.text);
-        if (!sourceRead) {
-            return Result<void>::Failure(sourceRead.Error());
+        // 글자 그대로의 문구(메타데이터)는 서식이 없다 — 인자 선언·글자 수 한도도 없다.
+        if (!source.pattern && (!source.args.IsEmpty() || source.maxChars != 0)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        if (sourceRead.Value().Failed() || !AreDeclarationsConsistent(source)) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        if (source.pattern) {
+            auto sourceRead = sourceOutline_.Read(source.text);
+            if (!sourceRead) {
+                return Result<void>::Failure(sourceRead.Error());
+            }
+
+            if (sourceRead.Value().Failed() || !AreDeclarationsConsistent(source)) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
         }
 
         if (const usize invalid = text.FindInvalidUtf8(); invalid != IndexNone) {
@@ -459,37 +467,40 @@ Result<void> TranslatedTextChecker::Check(const TranslatedTextSource& source, St
             return characters;
         }
 
-        auto textRead = textOutline_.Read(text);
-        if (!textRead) {
-            return Result<void>::Failure(textRead.Error());
-        }
-
-        const TextPatternFailure failure = textRead.Value();
-        if (failure.Failed()) {
-            if (auto added = Add(TranslatedTextIssue::PatternSyntax,
-                                 "has a text pattern error ({} at byte {})",
-                                 TextPatternErrorName(failure.error), failure.offset);
-                !added) {
-                return added;
-            }
-        } else {
-            if (auto arguments = CheckArguments(source); !arguments) {
-                return arguments;
+        TextPatternFailure failure;
+        if (source.pattern) {
+            auto textRead = textOutline_.Read(text);
+            if (!textRead) {
+                return Result<void>::Failure(textRead.Error());
             }
 
-            if (auto selectors = CheckSelectors(); !selectors) {
-                return selectors;
-            }
-
-            if (auto braces = CheckFullwidthBraces(source.text, text); !braces) {
-                return braces;
-            }
-
-            if (textOutline_.UsesJosa() && culture.Language() != CheckJosaLanguage) {
-                if (auto added = Add(TranslatedTextIssue::JosaOutsideKorean,
-                                     "uses josa, which only Korean (ko) text can use");
+            failure = textRead.Value();
+            if (failure.Failed()) {
+                if (auto added = Add(TranslatedTextIssue::PatternSyntax,
+                                     "has a text pattern error ({} at byte {})",
+                                     TextPatternErrorName(failure.error), failure.offset);
                     !added) {
                     return added;
+                }
+            } else {
+                if (auto arguments = CheckArguments(source); !arguments) {
+                    return arguments;
+                }
+
+                if (auto selectors = CheckSelectors(); !selectors) {
+                    return selectors;
+                }
+
+                if (auto braces = CheckFullwidthBraces(source.text, text); !braces) {
+                    return braces;
+                }
+
+                if (textOutline_.UsesJosa() && culture.Language() != CheckJosaLanguage) {
+                    if (auto added = Add(TranslatedTextIssue::JosaOutsideKorean,
+                                         "uses josa, which only Korean (ko) text can use");
+                        !added) {
+                        return added;
+                    }
                 }
             }
         }
@@ -502,7 +513,7 @@ Result<void> TranslatedTextChecker::Check(const TranslatedTextSource& source, St
             return spaces;
         }
 
-        if (!reviewed && CheckHasLiteralLetter(sourceMarkup_.Plain()) &&
+        if (!reviewed && CheckHasLiteralLetter(sourceMarkup_.Plain(), source.pattern) &&
             CheckIsSameIgnoringCaseAndSpace(source.text, text)) {
             if (auto added = Add(TranslatedTextIssue::UntranslatedCopy,
                                  "is the same as the source text (untranslated copy; set "
@@ -510,6 +521,14 @@ Result<void> TranslatedTextChecker::Check(const TranslatedTextSource& source, St
                 !added) {
                 return added;
             }
+        }
+
+        if (!source.pattern) {
+            if (reviewed) {
+                return Result<void>::Success();
+            }
+
+            return CheckScripts(culture, false);
         }
 
         if (!failure.Failed() && source.maxChars != 0 &&
@@ -535,7 +554,7 @@ Result<void> TranslatedTextChecker::Check(const TranslatedTextSource& source, St
             return Result<void>::Success();
         }
 
-        return CheckScripts(culture);
+        return CheckScripts(culture, true);
     }();
 
     if (!result) {
@@ -973,7 +992,7 @@ Result<void> TranslatedTextChecker::FindScriptExpectation(const CultureTag& cult
     return Result<void>::Success();
 }
 
-Result<void> TranslatedTextChecker::CheckScripts(const CultureTag& culture) noexcept {
+Result<void> TranslatedTextChecker::CheckScripts(const CultureTag& culture, bool pattern) noexcept {
     if (!scriptsKnown_ || !(scriptsCulture_ == culture)) {
         if (auto found = FindScriptExpectation(culture); !found) {
             return found;
@@ -991,18 +1010,19 @@ Result<void> TranslatedTextChecker::CheckScripts(const CultureTag& culture) noex
     }
 
     // 서식 밖 글자(태그를 벗기고 중괄호 깊이가 짝수인 자리 — 규칙 11과 같다)의 문자를 센다.
+    // 글자 그대로의 문구(pattern이 거짓)는 중괄호도 글자라 깊이를 세지 않는다.
     usize matching = 0;
     usize foreign = 0;
     CheckForeignScript named[CheckMaxForeignScripts];
     usize namedCount = 0;
     usize depth = 0;
     for (const char32_t point : textMarkup_.Plain().TryCodePoints().Value()) {
-        if (point == U'{') {
+        if (pattern && point == U'{') {
             ++depth;
             continue;
         }
 
-        if (point == U'}') {
+        if (pattern && point == U'}') {
             depth = depth == 0 ? 0 : depth - 1;
             continue;
         }

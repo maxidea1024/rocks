@@ -537,15 +537,25 @@ Result<RecordReader> OpenRecord(Allocator& allocator, Span<const uint8> source, 
     return record;
 }
 
+// Record를 열고 버전을 판정하는 형이다. 선언 subobject 노드의 header 형이 표 형과 다르면 저장
+// 형(recordLease)이고, 아니면 노드 형이다(Docs/Design/Prefab 16.40.5절).
+TypeId RecordType(const LoadNode& node) noexcept {
+    return node.recordLease.IsValid() ? node.recordLease.Schema().id : node.type;
+}
+
+const TypeLease& RecordLease(const LoadNode& node) noexcept {
+    return node.recordLease.IsValid() ? node.recordLease : node.lease;
+}
+
 // 노드의 저장 Record를 연다(Record 버전이 저장 당시 스키마 버전이다 — graph v2 envelope는 버전을
-// 따로 쓰지 않는다). Record의 schema가 노드 타입과 다르면 InvalidArgument다(파일 손상 —
+// 따로 쓰지 않는다). Record의 schema가 RecordType과 다르면 CorruptData다(파일 손상 —
 // Docs/Design/ObjectFoundations.ko.md 5.1절. Record 계층은 TypeMismatch로 알린다). 버전은
 // node.version에 둔다.
 Result<RecordReader> OpenStoredRecord(Allocator& allocator, LoadNode& node,
                                       Budget& budget) noexcept {
     auto record =
-        RecordReader::Open(allocator, node.source, node.type, 1, NumericLimits<uint32>::Max(),
-                           budget.Record(), budget.Shared());
+        RecordReader::Open(allocator, node.source, RecordType(node), 1,
+                           NumericLimits<uint32>::Max(), budget.Record(), budget.Shared());
     if (!record) {
         return Result<RecordReader>::Failure(
             record.Error() == ErrorCode::TypeMismatch ? ErrorCode::CorruptData : record.Error());
@@ -568,7 +578,7 @@ Result<RecordReader> CurrentRecord(Allocator& allocator, LoadNode& node, Budget&
         return record;
     }
 
-    const uint32 target = node.lease.Schema().version;
+    const uint32 target = RecordLease(node).Schema().version;
     if (node.version == target) {
         return record;
     }
@@ -589,7 +599,7 @@ Result<RecordReader> CurrentRecord(Allocator& allocator, LoadNode& node, Budget&
 
     // 로드 옵션 override를 먼저 묻고 Unsupported거나 없으면 타입이 등록한 마이그레이션을 쓴다
     // (Docs/Design/Prefab/27-Pf7g0ClassMigrate.ko.md G5 — struct의 migrateStruct와 같은 순서).
-    const RecordMigration own = node.lease.Ops().migrate;
+    const RecordMigration own = RecordLease(node).Ops().migrate;
     if (options.migrate == nullptr && own == nullptr) {
         return Result<RecordReader>::Failure(ErrorCode::Unsupported);
     }
@@ -601,12 +611,12 @@ Result<RecordReader> CurrentRecord(Allocator& allocator, LoadNode& node, Budget&
 
     Result<Array<uint8>> migrated = Result<Array<uint8>>::Failure(ErrorCode::Unsupported);
     if (options.migrate) {
-        migrated = options.migrate(allocator, node.type, node.version, target, node.source,
+        migrated = options.migrate(allocator, RecordType(node), node.version, target, node.source,
                                    options.migrationUser);
     }
 
     if (!migrated && migrated.Error() == ErrorCode::Unsupported && own) {
-        migrated = own(allocator, node.type, node.version, target, node.source);
+        migrated = own(allocator, RecordType(node), node.version, target, node.source);
     }
 
     if (!migrated) {
@@ -626,7 +636,35 @@ Result<RecordReader> CurrentRecord(Allocator& allocator, LoadNode& node, Budget&
     budget.migrationBytes += migrated.Value().Size();
     node.migrated = Move(migrated.Value());
     // 콜백 결과는 trusted schema 값으로 간주하지 않는다. 새 envelope와 모든 TLV를 다시 검사한다.
-    return OpenRecord(allocator, node.migrated.View(), node.type, target, budget);
+    return OpenRecord(allocator, node.migrated.View(), RecordType(node), target, budget);
+}
+
+// 선언 subobject 노드의 Record header 형(저장 형)이 표 형과 다르면 저장 형 lease를 recordLease에
+// 둔다(Docs/Design/Prefab 16.40.5절 — 그 사이 소유 클래스의 SubobjectClass 교체가 바뀌었다).
+// 저장 형이 미등록이면 NotFound, 소유 필드 선언 형 T의 파생이 아니면 CorruptData다(그 필드에
+// 저장될 수 없던 형). header 자체의 손상은 여기서 거르지 않고 OpenStoredRecord가 알린다. 객체
+// 노드는 무동작이다(header 형이 노드 형과 같아야 한다).
+Result<bool> BindStoredSubobjectType(TypeRegistry& types, LoadNode& node) noexcept {
+    if (node.kind != NodeKindDeclaredSubobject) {
+        return Result<bool>::Success(false);
+    }
+
+    auto header = ReadRecordHeader(node.source);
+    if (!header || header.Value().schema == node.type) {
+        return Result<bool>::Success(false);
+    }
+
+    auto stored = types.Acquire(header.Value().schema);
+    if (!stored) {
+        return Result<bool>::Failure(stored.Error());
+    }
+
+    if (!stored.Value().IsA(node.fieldType)) {
+        return Result<bool>::Failure(ErrorCode::CorruptData);
+    }
+
+    node.recordLease = Move(stored.Value());
+    return Result<bool>::Success(true);
 }
 
 // 1단계: 선언 subobject 노드(graph 형식 3 — Docs/Design/Prefab 10.4절)의 타입·이름을 소유 노드
@@ -660,6 +698,7 @@ Result<void> ResolveDeclaredSubobjectNode(Array<LoadNode>& nodes, usize index) n
             if (field.id == node.subobjectId) {
                 const Span<const char> name = EffectiveToolName(field);
                 node.name = StringView(name.Data(), name.Size());
+                node.fieldType = field.value.type;
             }
         }
 
@@ -707,7 +746,20 @@ Result<void> DecodeNode(Allocator& allocator, TypeRegistry& types, LoadNode& nod
         return identified;
     }
 
+    auto changed = BindStoredSubobjectType(types, node);
+    if (!changed) {
+        return Result<void>::Failure(changed.Error());
+    }
+
     context.BeginNode(node, nullptr, index);
+    if (changed.Value()) {
+        if (auto reported = context.Report(FieldDiagnosticKind::SubobjectTypeChanged, 0,
+                                           node.recordLease.Schema().id);
+            !reported) {
+            return reported;
+        }
+    }
+
     auto record = CurrentRecord(allocator, node, budget, options, context);
     if (!record) {
         return Result<void>::Failure(record.Error());

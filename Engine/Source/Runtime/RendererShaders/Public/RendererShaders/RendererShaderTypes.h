@@ -265,6 +265,9 @@ ROCKS_SHADER_TYPE_NAME(TranslucencyComposeMsaaPixelType, "TranslucencyComposeMsa
 ROCKS_SHADER_TYPE_NAME(PostTemporalAAUpsampleComputeType, "PostTemporalAAUpsampleCompute");
 // TAA Main CS(29.9절 RS6d2 — 같은 소스·상수·slot, 출력 = render 크기)다.
 ROCKS_SHADER_TYPE_NAME(PostTemporalAAMainComputeType, "PostTemporalAAMainCompute");
+// 광선 축 TAA CS(40.5h절 LS1c — UE TAA_PASS_CONFIG 4, 같은 원문·상수, 읽기
+// SceneColor·SceneDepth·History)다.
+ROCKS_SHADER_TYPE_NAME(PostTemporalAALightShaftComputeType, "PostTemporalAALightShaftCompute");
 inline constexpr char PostTemporalTargetName[] = "TemporalTarget";
 inline constexpr char PostSceneDepthName[] = "SceneDepth";
 inline constexpr char PostSceneVelocityName[] = "SceneVelocity";
