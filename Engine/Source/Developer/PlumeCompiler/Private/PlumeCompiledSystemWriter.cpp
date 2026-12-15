@@ -5,6 +5,7 @@
 
 #include <Core/Encoding/ByteWriter.h>
 #include <Plume/PlumeCompiledFormat.h>
+#include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeEngineConstants.h>
 #include <Plume/PlumeTypeRegistry.h>
 
@@ -202,8 +203,10 @@ Result<void> CompiledWriteEmitters(const PlumeCompiledSystem& compiled,
         scripts.WriteU64LE(emitter.id.high);
         scripts.WriteU64LE(emitter.id.low);
         CompiledWriteText(scripts, emitter.name.View());
-        const uint32 flags = (emitter.enabled ? CompiledWriteEnabledFlag : 0) |
-                             (emitter.persistentIds ? CompiledWritePersistentIdsFlag : 0);
+        // 정규 꼴: 비활성 이미터는 영속 ID 표지를 쓰지 않는다(읽기가 거부한다).
+        const uint32 flags =
+            (emitter.enabled ? CompiledWriteEnabledFlag : 0) |
+            (emitter.enabled && emitter.persistentIds ? CompiledWritePersistentIdsFlag : 0);
         scripts.WriteU32LE(flags);
         scripts.WriteU32LE(emitter.enabled ? CompiledWriteEmitterScripts : 0);
         if (emitter.enabled) {
@@ -338,7 +341,25 @@ Result<void> WritePlumeCompiledSystemData(const PlumeCompiledSystem& compiled,
         {PlumeCompiledSection::ParameterLayouts, sections.parameterLayouts.View()},
         {PlumeCompiledSection::LiveConstants, sections.liveConstants.View()},
         {PlumeCompiledSection::Stats, sections.stats.View()}};
-    return WritePlumeCompiledSystem(Span<const PlumeCompiledSectionView>(views), out);
+    if (auto written = WritePlumeCompiledSystem(Span<const PlumeCompiledSectionView>(views), out);
+        !written) {
+        return written;
+    }
+
+    // 쓴 byte를 같은 읽기로 확인한다(컴파일러 결함이 런타임 로드가 아니라 쿠킹 때 드러난다).
+    PlumeCompiledSystemData check;
+    if (auto read = ReadPlumeCompiledSystemData(out.View(), check); !read) {
+        out.Clear();
+        if (read.Error() == ErrorCode::OutOfMemory) {
+            return read;
+        }
+
+        Log::Error(LogPlumeCompiler, "Plume compiled system was not written: {Cause}",
+                   "the written bytes failed the read check");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks

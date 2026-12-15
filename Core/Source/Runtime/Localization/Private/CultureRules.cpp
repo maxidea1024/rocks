@@ -324,6 +324,31 @@ Result<CultureRules> CultureRules::FindWithRootNumbers(const CultureTag& culture
     return WithPlurals(culture, CultureRulesRootIndex);
 }
 
+Result<CultureRules> CultureRules::FindForText(const CultureTag& culture,
+                                               bool& rootNumbers) noexcept {
+    auto found = Find(culture);
+    if (found) {
+        rootNumbers = false;
+        return found;
+    }
+
+    if (found.Error() == ErrorCode::NotFound) {
+        auto plurals = FindWithRootNumbers(culture);
+        if (plurals) {
+            rootNumbers = true;
+        }
+
+        return plurals;
+    }
+
+    if (found.Error() == ErrorCode::Unsupported) {
+        rootNumbers = true;
+        return Result<CultureRules>::Success(Root());
+    }
+
+    return found;
+}
+
 CultureRules CultureRules::Root() noexcept {
     return CultureRules(CultureRulesRootIndex, CultureRulesRootIndex, CultureRulesRootIndex);
 }

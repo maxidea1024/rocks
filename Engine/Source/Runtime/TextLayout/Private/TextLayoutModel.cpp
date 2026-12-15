@@ -82,6 +82,8 @@ Result<void> TextLayoutModel::Layout(Span<const TextCluster> clusters, float wra
     // 줄마다 기준선 위·아래 최대다(UE FTextLayout MaxAboveBaseline·MaxBelowBaseline).
     Array<ClusterExtent> extents(*allocator_);
     float widest = 0;
+    // 줄마다 "끝 공백을 뺀 폭 + 첫 끝 공백"의 최대다(UE WrappedWidth — TextLayout.cpp 475행).
+    double wrappedWidest = 0;
     usize begin = 0;
     for (;;) {
         usize end = begin;
@@ -119,12 +121,15 @@ Result<void> TextLayoutModel::Layout(Span<const TextCluster> clusters, float wra
             trailingWidth += clusters[trailing].advance;
         }
 
-        // 줄바꿈 폭이 있으면 줄 폭은 내용 + 첫 줄 끝 공백이다(UE WrappedLineWidth — TextLayout.cpp
-        // 753–757행). 나머지 걸친 공백은 정렬·원하는 크기에 넣지 않는다.
+        // 줄바꿈 폭에서 나뉜 줄(soft line)은 끝 공백을 빼고 정렬한다(UE JustifiedLineWidth —
+        // TextLayout.cpp 766–773행). 강제 줄바꿈 앞·마지막 줄의 끝 공백은 명시한 글자라 넣는다.
+        const bool softWrapped = end < clusters.Size() && !clusters[end].hardBreak;
         const double content = width - trailingWidth;
-        const double lineWidth =
-            wrapWidth > 0 && trailing < end ? content + clusters[trailing].advance : width;
-        const float measured = static_cast<float>(lineWidth);
+        const double justify = softWrapped ? content : width;
+        // 원하는 크기용 폭은 내용 + 첫 끝 공백이다(UE WrappedLineWidth — 753–757행).
+        const double wrapped = trailing < end ? content + clusters[trailing].advance : width;
+        wrappedWidest = math::Max(wrappedWidest, wrapped);
+        const float measured = static_cast<float>(width);
         widest = math::Max(widest, measured);
         const usize first = visual.Size();
 
@@ -203,7 +208,8 @@ Result<void> TextLayoutModel::Layout(Span<const TextCluster> clusters, float wra
             return pushed;
         }
 
-        lines[lines.Size() - 1].contentWidth = static_cast<float>(content);
+        lines[lines.Size() - 1].justifyWidth = static_cast<float>(justify);
+        lines[lines.Size() - 1].hangingCount = softWrapped ? end - trailing : 0;
 
         if (end == clusters.Size()) {
             break;
@@ -228,10 +234,17 @@ Result<void> TextLayoutModel::Layout(Span<const TextCluster> clusters, float wra
             return Result<void>::Failure(ErrorCode::Overflow);
         }
 
-        const double spare = math::Max(0.0, extent - line.width);
-        const double shift = alignment == TextAlignment::Right
-                                 ? spare
-                                 : (alignment == TextAlignment::Center ? spare * 0.5 : 0.0);
+        // 보이는 부분(justifyWidth)을 정렬하고 soft line 끝에 걸친 공백은 그 바깥에 둔다(UE
+        // JustifyLayout — TextLayout.cpp 495–527행: LTR 오른쪽 정렬은 JustificationWidth, 걸친
+        // 공백이 시각 앞인 RTL은 그만큼 민다). 걸친 공백은 문단 방향의 시각 끝이다(UAX #9 L1 —
+        // RTL 문단이면 왼쪽). 범위는 줄바꿈 폭(또는 정렬 폭)이다. UE는 max(그리기 폭, 보기 폭)이라
+        // 한 줄의 끝 공백이 다른 줄의 정렬까지 보기 밖으로 민다(20.12절 의도한 차이).
+        const double hangingLeft = rightToLeft ? line.width - line.justifyWidth : 0.0;
+        const double spare = math::Max(0.0, extent - line.justifyWidth);
+        const double placed = alignment == TextAlignment::Right
+                                  ? spare
+                                  : (alignment == TextAlignment::Center ? spare * 0.5 : 0.0);
+        const double shift = placed - hangingLeft;
         line.x = static_cast<float>(metrics.margin.x + shift);
         line.y = static_cast<float>(y);
         line.height = static_cast<float>(lineStride);
@@ -245,8 +258,10 @@ Result<void> TextLayoutModel::Layout(Span<const TextCluster> clusters, float wra
     }
 
     const double height = y + metrics.margin.w;
-    const double width = horizontal + widest;
-    if (height > NumericLimits<float>::Max() || width > NumericLimits<float>::Max()) {
+    const double drawWidth = horizontal + widest;
+    const double width =
+        horizontal + (wrapWidth > 0 && widest > innerWrap ? wrappedWidest : widest);
+    if (height > NumericLimits<float>::Max() || drawWidth > NumericLimits<float>::Max()) {
         return Result<void>::Failure(ErrorCode::Overflow);
     }
 
@@ -254,12 +269,17 @@ Result<void> TextLayoutModel::Layout(Span<const TextCluster> clusters, float wra
     lines_ = Move(lines);
     visual_ = Move(visual);
     size_ = {static_cast<float>(width), static_cast<float>(height)};
+    drawWidth_ = static_cast<float>(drawWidth);
     rightToLeft_ = rightToLeft;
     return Result<void>::Success();
 }
 
 Vec2 TextLayoutModel::DesiredSize() const noexcept {
     return size_;
+}
+
+float TextLayoutModel::DrawWidth() const noexcept {
+    return drawWidth_;
 }
 
 Span<const TextLine> TextLayoutModel::Lines() const noexcept {

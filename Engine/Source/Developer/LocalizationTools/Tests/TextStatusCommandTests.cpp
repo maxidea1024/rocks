@@ -149,6 +149,7 @@ TEST(TextStatus_EveryCultureFolder) {
     Sync(root);
     scratch.MakeFolder("Engine/Content/Localization/ja");
     scratch.MakeFolder("Engine/Content/Localization/ko_KR");
+    scratch.MakeFolder("Engine/Content/Localization/en-XA");
     const StringView english = "Engine/Content/Localization/en/Alpha.json5";
     String bytes = scratch.Read(english);
     auto replaced = bytes.TryReplace("\"source\": \"Bye\"", "\"note\": \"Bye\"",
@@ -187,6 +188,10 @@ TEST(TextStatus_EveryCultureFolder) {
     const StringView err = captured.err.View();
     CHECK(err.Contains("Engine/Content/Localization/ko_KR: warning: the folder name is not a "
                        "normalized culture tag; it is not counted (and not read at run time)\n",
+                       StringComparison::CaseSensitive));
+    CHECK(err.Contains("Engine/Content/Localization/en-XA: warning: the folder is a pseudo "
+                       "culture; pseudo text is generated from the source text, so it is not "
+                       "counted (and not read at run time)\n",
                        StringComparison::CaseSensitive));
     const StringView rejected = "text 'Alpha.Bye' has no 'source'";
     const usize first = err.Find(rejected, StringComparison::CaseSensitive);
@@ -364,6 +369,7 @@ TEST(TextStatus_UsageErrors) {
     };
     const Misuse misuses[] = {
         {"--culture=en", "", "--culture must not name the source language en"},
+        {"--culture=en-XA", "", "--culture must not name the pseudo culture en-XA"},
         {"--culture=k!", "", "--culture has an invalid culture tag"},
         {"--culture=ko", "--culture=ja", "an option is given twice"},
         {"--format=xml", "", "--format must be table or csv"},

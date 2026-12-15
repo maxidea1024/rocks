@@ -195,8 +195,8 @@ Result<void> TextLabel::PlanElision() noexcept {
     const bool markHidden = overflow_ != TextOverflow::End && visible < lines.Size();
     for (usize row = 0; row < visible; ++row) {
         const auto& line = lines[row];
-        // 줄 끝에 걸친 공백은 보이는 글자가 아니므로 넘침에서 뺀다(49.3절 UO2a).
-        const bool wide = line.contentWidth > width;
+        // 넘침은 정렬 폭으로 본다(soft line 끝에 걸친 공백은 보이는 글자가 아니다 — 49.3절 UO2a).
+        const bool wide = line.justifyWidth > width;
         const bool hiddenAfter = markHidden && row + 1 == visible;
         if (!wide && !hiddenAfter) {
             auto added = visibleRuns_.TryPushBack({row, 0, line.visualCount, 0});
@@ -211,8 +211,12 @@ Result<void> TextLabel::PlanElision() noexcept {
             continue;
         }
 
-        const Span<const text::VisualCluster> clusters{visual.Data() + line.firstVisual,
-                                                       line.visualCount};
+        // soft line 끝에 걸친 공백은 자르기 후보에서 뺀다(문단 방향의 시각 끝 — LTR 문단이면
+        // 오른쪽, RTL 문단이면 왼쪽).
+        const usize skip = rightToLeft_ ? line.hangingCount : 0;
+        const usize count = line.visualCount - line.hangingCount;
+        const Span<const text::VisualCluster> clusters{visual.Data() + line.firstVisual + skip,
+                                                       count};
         const LineCut cut =
             CutLine(clusters, width - markerWidth, hiddenAfter ? lastSide : wideSide);
         const float total = cut.leftWidth + markerWidth + cut.rightWidth;
@@ -225,7 +229,8 @@ Result<void> TextLabel::PlanElision() noexcept {
         }
 
         if (cut.leftCount != 0) {
-            auto added = visibleRuns_.TryPushBack({row, 0, cut.leftCount, anchor - clusters[0].x});
+            auto added =
+                visibleRuns_.TryPushBack({row, skip, cut.leftCount, anchor - clusters[0].x});
             if (!added) {
                 return added;
             }
@@ -233,9 +238,9 @@ Result<void> TextLabel::PlanElision() noexcept {
 
         const float markerX = anchor + cut.leftWidth;
         if (cut.rightCount != 0) {
-            const usize first = line.visualCount - cut.rightCount;
+            const usize first = count - cut.rightCount;
             auto added = visibleRuns_.TryPushBack(
-                {row, first, cut.rightCount, markerX + markerWidth - clusters[first].x});
+                {row, skip + first, cut.rightCount, markerX + markerWidth - clusters[first].x});
             if (!added) {
                 return added;
             }

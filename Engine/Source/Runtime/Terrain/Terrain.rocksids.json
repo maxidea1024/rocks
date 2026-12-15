@@ -3,6 +3,90 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::Terrain::editLayers",
+      "id": "71a104dd8e864bec9b41b0a7dab4566f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainComponent::cachedLocalBox",
+      "id": "38edb5465b4846209b731b39a9a30833",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainComponent::componentSizeQuads",
+      "id": "57be8d7354f54e5ab3e316a927cbefd4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainComponent::forcedLod",
+      "id": "c219bb8bfc3d45099f197057f8ab558a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainComponent::lodBias",
+      "id": "e6677177ac24463cbebcf8b4aa22a385",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainComponent::mipToMipMaxDeltas",
+      "id": "90078f95f0bf47dab732af9bb80967cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainComponent::negativeZBoundsExtension",
+      "id": "ef00497f229a4c5386e62efd4e6b3af7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainComponent::numSubsections",
+      "id": "1dc7576e371c4eb0926374690bc58aec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainComponent::positiveZBoundsExtension",
+      "id": "06de53b3f669478d938f3408fb966d98",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainComponent::sectionBase",
+      "id": "45a96ad153034b73924059e3fe7c5ad0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainComponent::subsectionSizeQuads",
+      "id": "a74d585b87fe4ddb966340f9c336efab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainComponent::weightmapLayerAllocations",
+      "id": "53e5dc47da494e82b563b75d8acfef72",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainEditLayer::guid",
       "id": "82b8b8a88d604b708eb8817c6a665fee",
       "aliases": [],
@@ -136,6 +220,230 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainProxy::affectDistanceFieldLighting",
+      "id": "4cd405a804de4755875560adc6c0c967",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::affectDynamicIndirectLighting",
+      "id": "18257a49d4994e8ebcb651f9ad23bba0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::castContactShadow",
+      "id": "c3fc2cfceec244f79f5a6cb0ebd3220c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::castDynamicShadow",
+      "id": "9a210987d4734247825d14ed24b64361",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::castFarShadow",
+      "id": "efeab4df0f794127aa0e47853d3701f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::castHiddenShadow",
+      "id": "29e3a4e646d44309b70440265bc6ff70",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::castShadow",
+      "id": "5cb09e222d3047e8b56ee0e34e4d12bd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::castShadowAsTwoSided",
+      "id": "16469e52d3534d66941e9335dc4686d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::castStaticShadow",
+      "id": "f537f98244644afe97474142a693ec80",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::componentSizeQuads",
+      "id": "c0286f84bf894e98acf9377caa234e86",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::customDepthStencilValue",
+      "id": "78041c72d6b64a678af20de4cd1e2bb2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::customDepthStencilWriteMask",
+      "id": "352039a05d854915a7225ce7c6a4d269",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::holdout",
+      "id": "1f4c67b05d7041aea22dc2e6f5f8e519",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::lightingChannels",
+      "id": "7f472937cb694a3d966efd1df56938af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::lod0DistributionSetting",
+      "id": "688711effcfb49eb964a839f60f4a05e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::lod0ScreenSize",
+      "id": "b63140def9b245dabbdd750033b79b3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::lodBlendRange",
+      "id": "7378f98c8dac44efb1d051f2e2d6696f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::lodDistributionSetting",
+      "id": "b51188c33c8349a181817721ea95baf0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::lodGroupKey",
+      "id": "4ddd56501e0d4b838988fde0df9d1b11",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::maxDrawDistance",
+      "id": "b6e00b2ca09d42d4b66d6751a44d3577",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::maxLodLevel",
+      "id": "ed222c13e8584feb8f551cdcb8d82234",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::maxPaintedLayersPerComponent",
+      "id": "1edb79a65f1740de8ef9f6a6f4e52439",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::negativeZBoundsExtension",
+      "id": "cddbdb19b2bd475093c9e6408be5acec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::numSubsections",
+      "id": "0db272bc27634fa181ab5448db2cf4ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::positiveZBoundsExtension",
+      "id": "cf5af8ec0e7d432bae7bad9a9b491280",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::renderCustomDepth",
+      "id": "a95ec9818ad643d3ae5036c5297382bd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::sectionBase",
+      "id": "c41ecb0f8dfa4c58a3530f2cdb66ab39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::subsectionSizeQuads",
+      "id": "8011cf35aaad48b1af1f94f74b498ba7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::targetLayers",
+      "id": "9fee8dc8af8c4e5caf19617a985881b9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::terrainGuid",
+      "id": "56ce907f013a479fbb0cad4abeced178",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainRegion::overriddenSharedProperties",
+      "id": "393712be9e6f44faa5f9368b366fedd5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainRegion::terrain",
+      "id": "4d4ec2eb51ec43deb3b56863dfc3c0e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainSettings::brushSizeClampMax",
       "id": "6c3feaea04c34271a283734ff76acc09",
       "aliases": [],
@@ -254,6 +562,55 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::TerrainTargetLayerSettings::layerInfo",
+      "id": "d19fb4699e2e420281a34c03eb2c7a93",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainWeightmapAllocation::channel",
+      "id": "681e78e378e44316a20447eb8394eb85",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainWeightmapAllocation::layerInfo",
+      "id": "f6a6d38e2213492e8d081a71b8bf529f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainWeightmapAllocation::textureIndex",
+      "id": "ecd44b2d0442456c88186c939220b4fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::TerrainProxy::sceneRoot",
+      "id": "5018d09864b14056b3c91026693ccc5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::Terrain",
+      "id": "efe5b6cab9ef45d981ab67246c2cdfb4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainComponent",
+      "id": "a85328f667b94243891ab72bd4df7466",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::TerrainEditLayer",
       "id": "5c72b3db39384a6d8f375f04a903fa6f",
@@ -283,6 +640,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::TerrainProxy",
+      "id": "d2f33d57500d4f85bd15787d593b26f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainRegion",
+      "id": "8ff80927778f499ebe7e8104bf3b72ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::TerrainSettings",
       "id": "992e1e1c22314d1bb697b7c65f6730d8",
       "aliases": [],
@@ -306,6 +677,20 @@
       "kind": "type",
       "name": "rocks::TerrainStandardLayer",
       "id": "d45d42a591b1467ca692a1c73e6d52e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainTargetLayerSettings",
+      "id": "18b85de0611d459a8a1b404ab828e39c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainWeightmapAllocation",
+      "id": "0df44c24cb234d429d758e72da4b7906",
       "aliases": [],
       "retired": false
     }

@@ -90,7 +90,9 @@ LZ4도 하위 단계로 나눈다(2026-12-15). 모두 Localization·TextCatalog 
 | LZ4a | CLDR 복수·숫자 데이터와 `CultureRules`(5.5절 "LZ4a 구현 규칙"): `plurals.json`·`ordinals.json`·`numberingSystems.json`·`coverageLevels.json`·`availableLocales.json`과 modern 언어 locale의 `numbers.json` vendoring, 생성기 확장(복수 규칙 함수·숫자 profile·locale 표 — 정책 `cldr-tables`), `Localization/CultureRules.h`(`PluralCategory`·`TextNumber`·`CultureRules::Find`·`Root`·`Cardinal`·`Ordinal`·`FormatNumber`·범주 목록), 생성 표 크기 기록. 해석은 아직 임시 영어 규칙이다 |
 | LZ4b | 해석 연결(5.6절 "LZ4b 구현 규칙"): `TextContextSnapshot::Rules()`·`UsesRootNumbers()`, `CultureRules::FindWithRootNumbers`, `ResolveText`의 임시 영어 규칙을 `CultureRules`로 바꿈, CLDR 숫자 데이터가 없는 언어는 root 숫자 표기·그 언어 복수 규칙과 경고(TextService — culture 태그마다 처음 게시할 때 한 번), pseudo는 원문 언어 규칙, 언어 전환 재해석 시험. 병합 때 공지 |
 | LZ4c | josa 받침 판정(5.4절 "LZ4c 구현 규칙"): 인자 값으로 고름(Text는 푼 결과의 끝 글자, Number는 보이는 값의 한국어 읽기 — 만·억·조 단위), 한글 음절·조합형 자모·숫자 묶음·그 밖 두 형태, 건너뛰는 글자(공백·닫는 괄호·따옴표·보이지 않는 글자), 쌍 표의 ㄹ 규칙(`rieulTakesVowel`). 병합 때 공지 |
-| LZ4d | 번역문 항목 검사의 LZ4 몫(7.9절): 그 언어에 필요한 복수 범주 빠짐 거부, 문자 체계 비율 경고 |
+| LZ4d1 | 번역문 항목 검사 규칙 13(7.9절): 그 언어에 필요한 복수 범주 빠짐 거부(`missing-plural-category`), 그 언어가 고르지 않는 범주 경고(`unused-plural-category`), 언어 규칙은 해석과 같은 함수(`CultureRules::FindForText` — `Find` → `FindWithRootNumbers` → `Root`, 해석 문맥도 이것을 쓴다) |
+| LZ4d2a | Core Unicode Script 속성(CoreDataFoundations 1.1·1.3·1.4절 — 2026-12-16): UCD 18.0.0 `Scripts.txt`·`PropertyValueAliases.txt`를 같은 `UCD.zip`(manifest SHA-256)에서 꺼내 vendoring, 생성기 레코드에 Script 색인(bit 17–24)과 ISO 15924 code 표, `GetScript`·`IsScriptCode`, 생성기 버전 2 |
+| LZ4d2b | 번역문 항목 검사 규칙 14(7.9절 — 문자 체계, `script-mismatch` 경고): 기대 문자 체계는 likely subtags 확장형의 Script를 UCD Script 집합으로 푼 것(Kore·Jpan·Hrkt·Hans·Hant·Hanb 묶음), 서식 밖 문자의 맞음·다름 셈(기대에 Latn이 없으면 Latn은 세지 않음), 다름 ≥ 2이고 맞음 이상이면 경고, 검수 끝은 하지 않음. `Check`는 빈 culture·pseudo culture를 내용과 상관없이 InvalidArgument로 |
 
 ### 11.2 순서와 선행
 
