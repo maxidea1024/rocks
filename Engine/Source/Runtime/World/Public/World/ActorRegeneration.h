@@ -6,6 +6,8 @@
 #include <Core/Text/String.h>
 #include <Meta/TypeSchema.h>
 #include <Object/ObjectHandle.h>
+#include <Object/ObjectOrigin.h>
+#include <World/ComponentAnchorFrame.h>
 #include <World/WorldTypes.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -115,6 +117,9 @@ struct ActorRegenerationRecord {
         parentSocket.Clear();
         parentIndex = 0;
         children.Clear();
+        rootAnchored = false;
+        rootAnchor = Transform();
+        rootAnchorFrame = ComponentAnchorFrame();
 #if ROCKS_WITH_EDITOR_DATA
         fields.Clear();
         unrecordedFields = 0;
@@ -139,6 +144,12 @@ struct ActorRegenerationRecord {
     usize parentIndex = 0;
     // 이 Actor의 component에 붙은 다른 Actor의 component다(부모 component 순서, 자식 목록 순서).
     Array<ActorChildAttachment> children;
+    // 옛 root의 앵커와 앵커 frame이다(추적 prefab 인스턴스 원점 —
+    // Docs/Design/Prefab 14.6절·15.27절, ScriptRuntime 28장 32.75절 c6a-D3). rootAnchored가
+    // 거짓이면 앵커가 없었다.
+    bool rootAnchored = false;
+    Transform rootAnchor;
+    ComponentAnchorFrame rootAnchorFrame;
 #if ROCKS_WITH_EDITOR_DATA
     // Actor와 그 선언 subobject(너비 우선)의 옮길 엔진 필드다(값이 기준과 다른 필드만 — 32.52절
     // c5b-D2, 옮길 필드가 없는 객체는 빠진다). unrecordedFields는 분리할 수 없는 모양(강한 참조를
@@ -158,7 +169,7 @@ struct ActorRegenerationRecord {
 //   if (auto captured = world.CaptureComponentRegeneration(component, record); !captured) { ... }
 struct ComponentRegenerationRecord {
     explicit ComponentRegenerationRecord(Allocator& allocator) noexcept
-        : parentSocket(allocator), children(allocator)
+        : name(allocator), parentSocket(allocator), children(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
           fields(allocator)
@@ -176,6 +187,11 @@ struct ComponentRegenerationRecord {
         component = {};
         type = {};
         actor = {};
+        name.Clear();
+        origin = ObjectOrigin::Default;
+        anchored = false;
+        anchor = Transform();
+        anchorFrame = ComponentAnchorFrame();
         position = 0;
         enabled = true;
         root = false;
@@ -196,6 +212,14 @@ struct ComponentRegenerationRecord {
     TypeId type;
     ObjectHandle actor;
     usize position = 0;
+    // 옛 이름과 생성 출처다(편집 World의 이름은 저장 값이고 prefab override 경로가 쓴다 — 32.75절
+    // c6a-D5). AddComponentForRegeneration이 같은 이름·출처로 만든다.
+    String name;
+    ObjectOrigin origin = ObjectOrigin::Default;
+    // 앵커와 앵커 frame이다(anchored가 거짓이면 없었다 — c6a-D3).
+    bool anchored = false;
+    Transform anchor;
+    ComponentAnchorFrame anchorFrame;
     // 켜짐과 소유 Actor의 root였는지다.
     bool enabled = true;
     bool root = false;

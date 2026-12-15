@@ -44,9 +44,10 @@ bool QueryFound(const PrimitiveComponent& component, PhysicsBodyHandle body, Obj
     if (queried.Error() != ErrorCode::InvalidArgument) {
         Log::Error(LogWorld,
                    "Component #{Slot} query target is not in its physics scene (body #{Body}, "
-                   "part #{Part}); the query found nothing ({Code})",
+                   "part #{Part}); the query found nothing ({Error}; {Code})",
                    component.Handle().slot, static_cast<uint64>(body.index),
-                   static_cast<uint64>(part.slot), static_cast<int32>(queried.Error()));
+                   static_cast<uint64>(part.slot), queried.Error(),
+                   DiagComponentQueryTargetMissing);
     }
 
     return false;
@@ -179,8 +180,9 @@ bool PrimitiveComponent::ComponentOverlapComponent(ObjectHandle other, const Vec
     bool placedMultiBody = false;
     auto borrowed = GetWorld().With<PrimitiveComponent>(
         other, [&](const PrimitiveComponent& component) noexcept {
+            // UE는 skeletal 종류만 보고 거른다(PC:3829-3833 — per-poly도 Warning).
             Span<const PhysicsBodyHandle> bodies;
-            placedMultiBody = component.QueryBodies(bodies);
+            placedMultiBody = component.UsesBoneBodies() || component.QueryBodies(bodies);
             if (!placedMultiBody) {
                 placed = TargetBody(component, placedPart);
             }
@@ -210,9 +212,10 @@ bool PrimitiveComponent::ComponentOverlapComponent(ObjectHandle other, const Vec
             Log::Error(LogWorld,
                        "Component overlap of #{Other} (body #{Placed}) against component #{Slot} "
                        "(body #{Target}) found a body missing from the physics scene; the test "
-                       "found nothing ({Code})",
+                       "found nothing ({Error}; {Code})",
                        other.slot, static_cast<uint64>(placed.index), Handle().slot,
-                       static_cast<uint64>(target.index), static_cast<int32>(queried.Error()));
+                       static_cast<uint64>(target.index), queried.Error(),
+                       DiagComponentQueryTargetMissing);
             return false;
         }
 

@@ -21,6 +21,9 @@ struct ScopedMovementRecord {
     // 범위 시작 때 컴포넌트의 미룬 겹침·hit 목록 길이다(RevertMove가 이 범위 몫만 자른다).
     usize overlapMark = 0;
     usize hitMark = 0;
+    // 컴포넌트가 범위를 열 때마다 늘리는 번호(1부터)다. 스택 범위가 기억해, 파괴가 기록을 비운 뒤
+    // 같은 깊이에 열린 새 범위의 기록을 옛 범위가 건드리지 않는다(11.3.2절).
+    uint64 serial = 0;
 };
 
 } // namespace rocks

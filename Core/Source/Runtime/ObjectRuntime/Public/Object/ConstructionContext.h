@@ -74,6 +74,16 @@ public:
     //   }
     Result<void> SetCreationOrigin(ObjectOrigin origin) noexcept;
 
+    // 재생성 대체 객체의 생성 출처를 정한다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.76절
+    // c6a2-D6). SetCreationOrigin과 같지만 ClassSubobject도 받는다. hot reload 재생성이 옛 선언
+    // subobject를 같은 소유 객체·같은 선언 칸의 새 객체로 바꿀 때만 쓴다(World
+    // AddComponentForRegeneration — 재생성 되쓰기가 새 객체를 그 칸에 넣는다). 다른 용도로 쓰면
+    // 선언 칸에 없는 ClassSubobject 객체가 생긴다(저장·수집이 클래스 기본 부분으로 본다).
+    //
+    // 오류: 트랜잭션 상태(CheckOpen 규칙), 모르는 값(InvalidArgument). 실패해도 트랜잭션을
+    // 오류로 고정하지 않는다.
+    Result<void> SetRegenerationOrigin(ObjectOrigin origin) noexcept;
+
     // 이 트랜잭션의 일반 Create가 쓰는 생성 출처다(SetCreationOrigin — 기본 Default).
     ObjectOrigin CreationOrigin() const noexcept {
         return creationOrigin_;

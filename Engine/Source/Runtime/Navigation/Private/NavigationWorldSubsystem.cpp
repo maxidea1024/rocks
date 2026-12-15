@@ -59,6 +59,9 @@ bool WantsNavigation(const void* owner) noexcept {
 
 using NavKind = navigation::NavElementKind;
 
+// 주인 Actor 컴포넌트를 스택에서 읽는 수다(넘으면 힙 — 42.13절 L-1).
+constexpr usize NavOwnerComponentInlineCapacity = 16;
+
 // Tick마다 agent 하나가 다시 짓는 대기 tile 수다(4.10절 NV4a3a — 동기 처리 상한).
 constexpr usize NavMaxSyncTileRebuildsPerTick = 8;
 
@@ -2324,6 +2327,10 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
             !filled) {
             return filled;
         }
+
+        // 색인 채우기 전에 등록된 nav 관여 컴포넌트는 그 뒤 root가 정해졌을 수 있다 — 변환 구독을
+        // 지금 맞춘다(42.13절 M-1).
+        SyncRelevantSubscriptions();
     } else if (auto collected = CollectNavElements(world, physics, areas_, components.View(),
                                                    geometry, &collectWarnings_);
                !collected) {
@@ -2740,33 +2747,69 @@ void NavigationWorldSubsystem::PushElementDirty(const navigation::NavIndexedElem
     }
 }
 
+template <class Visit>
+bool NavigationWorldSubsystem::ForEachOwnerRelevant(ObjectHandle owner, Visit&& visit) noexcept {
+    // 보통 Actor는 컴포넌트가 몇 개라 스택 버퍼로 한 번에 읽는다(42.13절 L-1).
+    World& world = *world_;
+    ObjectHandle inlineComponents[NavOwnerComponentInlineCapacity];
+    auto count = world.GetComponents(
+        owner, Span<ObjectHandle>(inlineComponents, NavOwnerComponentInlineCapacity));
+    if (!count) {
+        return true;
+    }
+
+    const ObjectHandle* first = inlineComponents;
+    usize size = count.Value();
+    Array<ObjectHandle> heap(NavigationAllocator());
+    if (size > NavOwnerComponentInlineCapacity) {
+        if (!heap.TryResize(size)) {
+            return false;
+        }
+
+        (void)world.GetComponents(owner, heap.View());
+        first = heap.Data();
+    }
+
+    for (usize i = 0; i < size; ++i) {
+        const ObjectHandle component = first[i];
+        (void)world.With<NavRelevantComponent>(component,
+                                               [&](NavRelevantComponent& relevant) noexcept {
+                                                   if (relevant.navigationRegistered_) {
+                                                       visit(relevant);
+                                                   }
+                                               });
+    }
+
+    return true;
+}
+
 void NavigationWorldSubsystem::QueueOwnerRelevant(const PrimitiveComponent& primitive) noexcept {
     const ObjectHandle owner = primitive.GetOwner();
     if (relevantOwners_.Find(owner) == nullptr) {
         return;
     }
 
-    World& world = *world_;
-    auto count = world.GetComponents(owner, Span<ObjectHandle>());
-    if (!count || count.Value() == 0) {
-        return;
-    }
-
-    Array<ObjectHandle> components(NavigationAllocator());
-    if (!components.TryResize(count.Value())) {
-        RequestFullRebuild("nav relevant owner", ErrorCode::OutOfMemory);
-        return;
-    }
-
-    (void)world.GetComponents(owner, components.View());
     const ObjectHandle source = primitive.Handle();
-    for (const ObjectHandle component : components) {
-        (void)world.With<NavRelevantComponent>(
-            component, [&](NavRelevantComponent& relevant) noexcept {
-                if (relevant.navigationRegistered_ && relevant.FollowsChangeOf(source)) {
-                    QueueRelevant(relevant.Handle());
-                }
-            });
+    if (!ForEachOwnerRelevant(owner, [&](NavRelevantComponent& relevant) noexcept {
+            if (relevant.FollowsChangeOf(source)) {
+                QueueRelevant(relevant.Handle());
+            }
+        })) {
+        RequestFullRebuild("nav relevant owner", ErrorCode::OutOfMemory);
+    }
+}
+
+void NavigationWorldSubsystem::SyncRelevantSubscriptions() noexcept {
+    for (auto [owner, registered] : relevantOwners_) {
+        (void)registered;
+        if (!ForEachOwnerRelevant(owner, [](NavRelevantComponent& relevant) noexcept {
+                relevant.SyncTransformSubscription();
+            })) {
+            Log::Warning(navigation::LogNavigation,
+                         "Nav relevant components of Actor #{Slot} could not be listed "
+                         "(OutOfMemory); they follow their owner after their next refresh",
+                         owner.slot);
+        }
     }
 }
 

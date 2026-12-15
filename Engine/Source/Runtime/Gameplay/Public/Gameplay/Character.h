@@ -46,6 +46,12 @@ public:
     }
 
     // 캐릭터 이동의 MovementBase다(UE ACharacter BasedMovement.MovementBase — Pawn 이동 base).
+    // 걷는 중 바닥 컴포넌트, 떨어지는 중이거나 캐릭터 이동이 없으면 null이다.
+    //
+    // 사용 예:
+    //   if (character.MovementBaseComponent() == elevator) {
+    //       // 승강기 위에 서 있다
+    //   }
     ObjectHandle MovementBaseComponent() const noexcept override;
 
     // capsule 크기·profile·step-up 금지를 정한다(UE ACharacter 생성자 — SpawnActor가 부른다).
