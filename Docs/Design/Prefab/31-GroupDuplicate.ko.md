@@ -157,10 +157,10 @@ UE 5.8(로컬 클론 release, commit f45729c0b6f097038e72b52d366a62baeca3275b)�
   - variant V와 기준 B를 함께 복사한다. V' 기준은 B', B 노드 주소·값 override가 B' 노드에 적용된다.
   - 집합이 더한 중첩 X를 함께 복사한다. 그 층 값·주소가 X' 기준이다.
   - 셋 사슬(O → I → J)과 I만 빠진 묶음(O·J — O의 중첩 I는 원본 그대로, I 안의 J도 원본 그대로).
-  - O'·V'를 열어 다시 저장해도 revision이 그대로이고, 다시 복제할 수 있다. 원본 배치 `baseRevision`이 이미 낡았으면 사본도 옛 값이다.
+  - O'·V'를 평범하게 다시 복제할 수 있다(복제가 사본 본문·구성으로 revision을 다시 세어 저장 값과 대조한다 — 다시 저장과 같은 계산). 원본 배치 `baseRevision`이 이미 낡았으면 사본도 옛 값이다.
   - 기록 `resolvedRevision`이 사본을 연 뒤 원형 키(편집기 원형 캐시)와 같다. 바꿀 것이 없는 variant 기록의 키는 원본 키와 같다.
-- Prefab `PrefabResolve_ChainKeys`(PA1f3b3): 기준과 중첩 둘(같은 prefab 두 번 포함)·추가 중첩을 가진 뿌리를 걸으면 `keys`의 뿌리 키가 원형 조회 키와 같고 자식 행이 키 참조 차례(기준 표지 포함)이며 각 키가 그 prefab의 원형 키다. 실패하면 비었다.
-- LevelAssetsEditor `LevelEditing_GroupDuplicatePrefabRefused`(PA1f3b3): 레벨이 prefab P를 놓고 둘을 한 묶음으로 복사하면 레벨은 `Unsupported`(Error 로그)이고 사본이 없다. P 사본은 쓴다.
+- PrefabEditor `PrefabResolve_ChainKeys`(PA1f3b3): 기준과 중첩 둘(같은 prefab 두 번 포함)·추가 중첩을 가진 뿌리를 걸으면 `keys`의 뿌리 키가 원형 조회 키와 같고 자식 행이 키 참조 차례(기준 표지 포함)이며 각 키가 그 prefab의 원형 키다. 실패하면 비었다.
+- PrefabEditor `PrefabAsset_GroupDuplicateLevelRefused`(PA1f3b3): 레벨이 prefab P를 놓고 둘을 한 묶음으로 복사하면 레벨은 `Unsupported`(Error 로그)이고 사본이 없다. P 사본은 쓴다.
 - LevelAssetsEditor·PrefabEditor `LevelDuplicate_Group*`(PA1f3c):
   - 레벨 L이 P를 놓고 본문 값이 P 인스턴스 안을 가리킨다. L·P를 함께 복사하면 L'를 열었을 때 배치가 P'를 펼치고(원형 바뀜 Warning 없음), 값·주소 override가 P' 인스턴스 객체에 적용된다. P만 빠지면 지금 동작이다.
   - L1이 L2의 Actor와 펼친 노드를 가리키고 둘을 함께 복사한다(서로 가리키는 순환 포함). L1' 값이 L2' 사본 Actor·펼친 노드를 가리키고 `entityLevels` 행이 L2'다. L2만 빠지면 지금 동작이다.
