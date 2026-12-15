@@ -359,9 +359,6 @@ bool ChangeManagerBase(SourceScene& scene, StringView version) noexcept {
     return scene.AddAsset<BaseGameAsset>(BasePathText, BaseId, tags) && scene.Reindex();
 }
 
-} // namespace editor_asset_source_manager_tests_file
-
-using namespace editor_asset_source_manager_tests_file;
 
 // RequestAsset: 티켓은 준비 중(Preparing)이고 원천 Tick → Pump가 폐포를 넘겨 로드한다.
 // LoadBlocking은 Tick 없이 CookAndDeliver로 로드하고 대기를 센다. 내린 뒤 같은 판을 다시 요청하면
@@ -580,3 +577,5 @@ TEST(EditorAssetSource_ManagerBrokenSource) {
         leaf.leases.Clear();
     }
 }
+
+} // namespace editor_asset_source_manager_tests_file

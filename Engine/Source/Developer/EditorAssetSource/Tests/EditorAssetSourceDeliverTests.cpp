@@ -424,9 +424,6 @@ struct SpotScene {
     LinkedAsset fresh;
 };
 
-} // namespace editor_asset_source_deliver_tests_file
-
-using namespace editor_asset_source_deliver_tests_file;
 
 // 넘기기: 쿠킹을 마친 기록의 폐포를 한 번의 AddEntries(id 오름차순, remove 없음)로 올리고 handle은
 // Ready다(복사본 3, deliveries 1). 넘긴 뒤 Pump는 아무것도 하지 않는다. 같은 판의 새 준비는 같은
@@ -1169,3 +1166,5 @@ TEST(EditorAssetSource_DeliverBrokenSource) {
         rig.client->Release(villain.Value());
     }
 }
+
+} // namespace editor_asset_source_deliver_tests_file
