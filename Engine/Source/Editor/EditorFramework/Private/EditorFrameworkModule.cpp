@@ -365,9 +365,18 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     // 셸 Tryout 재료다(35.13절 2 — 레벨 세션을 관찰하므로 레벨 재료 뒤에 만들어 먼저 부순다).
     // 소멸이 세션을 끝내고 엔진 묶음을 놓는다(창 집합보다 나중에 부서진다).
+    // Tryout이 돌릴 Sparks 프로그램은 연 프로젝트의 Editor 타깃 출력이다(ScriptRuntime 35장 32.93절
+    // f-D1). self-test가 새로 만든 프로젝트·엔진 전용은 재료가 없다(스크립트 없음).
+    const ShellTryoutScripts tryoutScripts =
+        scratchProject || projectDirectory.IsEmpty()
+            ? ShellTryoutScripts{}
+            : ShellTryoutScripts{.projectDirectory = projectDirectory,
+                                 .projectName = args.projectName,
+                                 .configuration = args.buildConfiguration};
     ShellTryout tryout(allocator, *args.modules, levels, notifications, args.settings,
                        assets.Session().Layout(), &assetSource,
-                       {args.bootTryoutSettings, args.bootTryoutState}, args.previewTextService);
+                       {args.bootTryoutSettings, args.bootTryoutState}, tryoutScripts,
+                       args.previewTextService);
     if (auto initialized = tryout.Initialize(shellCommands.PlayWorld(), commands.Bindings());
         !initialized) {
         Log::Error(LogEditorFramework, "The Tryout commands could not be made ({Error})",

@@ -213,6 +213,12 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 9.6.2절(CXD22): 배율은 유한하고 meshScale > 0, maxDistanceScale ≥ 0이어야 한다.
+    if (!math::IsFinite(frame.meshScale) || !(frame.meshScale > 0.0f) ||
+        !math::IsFinite(frame.maxDistanceScale) || frame.maxDistanceScale < 0.0f) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (!state_) {
         return Result<void>::Success();
     }
@@ -234,6 +240,7 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
     SwapClothArrays(state.oldAnimNormals, state.animNormals);
 
     for (ClothSolverCloth& cloth : state.cloths) {
+        cloth_solver::UpdateClothScales(cloth, frame);
         if (cloth.activeLod == ClothNoLod) {
             cloth.steppedLod = ClothNoLod;
             continue;

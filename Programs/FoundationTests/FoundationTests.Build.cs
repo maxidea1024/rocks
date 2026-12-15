@@ -188,7 +188,8 @@ public abstract class TestsModule : ModuleRules
         // The structural edit tests build an editor world with the world fixture actors and components (Docs/Design/RocksStrata section 17.11).
         // The asset editing tests open test asset packages in an editor package set (Docs/Design/RocksStrata section 19.10).
         // The asset session group copy test (Docs/Design/Prefab/31-GroupDuplicate.ko.md section 16.39 PA1f3c3) includes the prefab and product hook headers.
-        ["EditorBackend"] = ["ObjectSerialization", "ReflectionTestFixtures", "WorldTestFixtures", "AssetTestFixtures", "ContentHashing", "Prefab", "PrefabEditor", "ProductAssetHooks"],
+        // The Tryout Sparks test (Docs/Design/ScriptRuntime/35-EI6f.ko.md section 32.93 f-D1) starts the script game service and checks the world service.
+        ["EditorBackend"] = ["ObjectSerialization", "ReflectionTestFixtures", "WorldTestFixtures", "AssetTestFixtures", "ContentHashing", "Prefab", "PrefabEditor", "ProductAssetHooks", "ScriptGame", "ScriptWorld"],
         // The graph screen session model tests open a graph test asset in an editor package set like the EditorBackend graph editing tests
         // (Docs/Design/NodeGraph section 11.4 NG5a).
         ["GraphView"] = ["ObjectSerialization", "AssetTestFixtures", "ContentHashing"],

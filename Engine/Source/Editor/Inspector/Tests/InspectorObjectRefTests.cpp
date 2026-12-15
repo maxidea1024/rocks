@@ -2,6 +2,7 @@
 
 #include "../Private/InspectorBuilder.h"
 
+#include <Base/Compiler.h>
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <ToolElements/Controls/SearchableComboBox.h>
@@ -95,7 +96,7 @@ String TypeName(Fixture& fixture, ObjectHandle object) noexcept {
     auto lease = fixture.world->Objects().AcquireType(fixture.world->Access(), object);
     CHECK(lease.IsOk());
     if (lease) {
-        CHECK(TypeDisplayName(lease.Value().Schema(), name).IsOk());
+        CHECK(TypeDisplayNameSource(lease.Value().Schema(), name).IsOk());
     }
 
     return name;

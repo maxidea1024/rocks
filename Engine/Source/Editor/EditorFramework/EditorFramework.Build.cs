@@ -30,10 +30,12 @@ public sealed class EditorFramework : EngineModuleRules
     // TextCatalog: the shell shows rejected translation files as notifications (Localization section 8.3, LZ3f2).
     // EditorAssetSourceHost: the shell runs the editor asset source for Tryout (Docs/Design/RocksStrata section 39.3 item 4, ES4a).
     // EngineAssets: the Tryout engine gets the EngineAssets subsystem when the editor asset source runs (section 39.3 item 4, ES4b).
+    // ScriptGame and ScriptWorld: Tryout runs the project's Sparks program through the ScriptGame engine subsystem, and ScriptWorld offers the
+    // script World service to the World catalog of the host closure (Docs/Design/ScriptRuntime/35-EI6f.ko.md section 32.93 f-D1).
     protected override string[] PrivateDependencies =>
         [
             "EditorAssetSourceHost", "EngineAssets", "ToolFontSet", "UiWindowHost", "TextLayoutBackend", "RenderBase", "Graphics", "ModuleLoader", "AssetDatabase", "HostConfig",
             "EditorBackend", "ProductAssetHooks", "ProductAssetImporters", "TextureTools", "AssetRuntime", "LevelAssets", "Progress",
-            "Projects", "DesktopDialogs", "SparksDictionaryExport", "Tags", "InputActions", "TextCatalog", "Gameplay",
+            "Projects", "DesktopDialogs", "SparksDictionaryExport", "Tags", "InputActions", "TextCatalog", "Gameplay", "ScriptGame", "ScriptWorld",
         ];
 }

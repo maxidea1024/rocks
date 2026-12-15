@@ -14,6 +14,8 @@ namespace {
 constexpr uint32 ClothSpringValence = 2;
 constexpr uint32 ClothAreaValence = 3;
 constexpr uint32 ClothTriangleCornerCount = 3;
+// 인접 요소(e0, e1, p, q)의 꼭짓점 수다.
+constexpr uint32 ClothAdjacentElementValence = 4;
 // UE UE_SMALL_NUMBER다(면적 결합 역질량 제거·거리 하한).
 constexpr float ClothConstraintSmallNumber = 1.0e-8f;
 // Chaos TVector::SafeNormalize 기본 epsilon(제곱 길이)이다.
@@ -29,11 +31,6 @@ constexpr float ClothWeightMapRangeThreshold = 1.0e-4f;
 // 색칠 사용 색 bitset 한 word의 bit 수다.
 constexpr uint32 ClothColorWordBits = 64;
 constexpr uint64 ClothColorWordFull = NumericLimits<uint64>::Max();
-
-// UE FMath::Clamp(v, 0, 1)다(v < 0 ? 0 : (v < 1 ? v : 1) — NaN은 1).
-float ClothConstraintClamp01(float value) noexcept {
-    return value < 0.0f ? 0.0f : (value < 1.0f ? value : 1.0f);
-}
 
 bool ClothTupleLess(const Array<uint32>& tuples, uint32 valence, uint32 left,
                     uint32 right) noexcept {
@@ -182,11 +179,7 @@ void ClothOrderOppositePoints(const ClothCrossEdgeEntry& first, const ClothCross
 float ClothFindBary(const ClothSolverState& state, uint32 i1, uint32 i2, uint32 i3) noexcept {
     const Vec3 p32 = state.x[i3] - state.x[i2];
     const float bary = Dot(p32, state.x[i3] - state.x[i1]) / p32.LengthSquared();
-    return ClothConstraintClamp01(bary);
-}
-
-float ClothAbs(float value) noexcept {
-    return value < 0.0f ? -value : value;
+    return ClothClamp(bary, 0.0f, 1.0f);
 }
 
 // UE FPBDStiffness::ApplyPBDValues의 SimulationValue다.
@@ -199,9 +192,9 @@ float ClothStiffnessValue(float value, float logBase, float exponent) noexcept {
         return 1.0f;
     }
 
-    const float fit = (Exp(logBase * value) - 1.0f) / (ClothStiffnessFitBase - 1.0f);
-    const float logValue = Loge(1.0f - fit);
-    return 1.0f - Exp(logValue * exponent);
+    const float fit = (ClothExp(logBase * value) - 1.0f) / (ClothStiffnessFitBase - 1.0f);
+    const float logValue = ClothLoge(1.0f - fit);
+    return 1.0f - ClothExp(logValue * exponent);
 }
 
 // 9.4.2절: 구속마다 강성 표 번호다. weight map이 있고 구속이 있으면 표 16칸, 아니면 1칸이다. 번호는
@@ -226,7 +219,7 @@ Result<void> ClothBuildStiffnessIndices(const ClothSolverLod& lod, const Array<f
     for (usize c = 0; c < count; ++c) {
         float weight = 0.0f;
         for (uint32 k = 0; k < valence; ++k) {
-            weight += ClothConstraintClamp01((*weightMap)[particles[c * valence + k] - lod.offset]);
+            weight += ClothClamp((*weightMap)[particles[c * valence + k] - lod.offset], 0.0f, 1.0f);
         }
 
         weight /= static_cast<float>(valence);
@@ -239,10 +232,6 @@ Result<void> ClothBuildStiffnessIndices(const ClothSolverLod& lod, const Array<f
 float ClothStiffnessAt(const ClothStiffness& stiffness, const Array<uint8>& indices,
                        usize constraint, bool usesMap) noexcept {
     return usesMap ? stiffness.table[indices[constraint]] : stiffness.table[0];
-}
-
-bool ClothWeightedEnabled(const ClothWeightedValue& value) noexcept {
-    return value.low > 0.0f || value.high > 0.0f;
 }
 
 // 가장자리·굽힘 spring 묶음 하나를 만든다. UE는 굽힘 spring을 두 번 색칠하지만 탐욕 색칠은 두
@@ -307,8 +296,8 @@ Result<void> CollectEdgePairs(const ClothSolverState& state, const ClothSolverLo
     return ClothUniqueTuples(candidates, ClothSpringValence, allocator, outPairs);
 }
 
-Result<void> CollectCrossEdgePairs(const ClothSolverState& state, const ClothSolverLod& lod,
-                                   Allocator& allocator, Array<uint32>& outPairs) noexcept {
+Result<void> CollectAdjacentElements(const ClothSolverLod& lod, Allocator& allocator,
+                                     Array<uint32>& outElements) noexcept {
     Array<ClothCrossEdgeEntry> entries(allocator);
     if (auto reserved = entries.TryReserve(lod.triangles.Size()); !reserved) {
         return reserved;
@@ -369,7 +358,6 @@ Result<void> CollectCrossEdgePairs(const ClothSolverState& state, const ClothSol
         return left.firstSequence < right.firstSequence;
     });
 
-    Array<uint32> candidates(allocator);
     Array<uint32> unique(allocator);
     for (const ClothCrossEdgeGroup& group : groups) {
         unique.Clear();
@@ -395,14 +383,44 @@ Result<void> CollectCrossEdgePairs(const ClothSolverState& state, const ClothSol
                 uint32 p = 0;
                 uint32 q = 0;
                 ClothOrderOppositePoints(entries[unique[i]], entries[unique[j]], p, q);
-                if (auto pushed = ClothPushSpringCandidate(state, p, q, candidates); !pushed) {
+                const uint32 element[ClothAdjacentElementValence] = {
+                    entries[unique[i]].edge0, entries[unique[i]].edge1, p, q};
+                if (auto pushed = outElements.TryAppend(
+                        Span<const uint32>(element, ClothAdjacentElementValence));
+                    !pushed) {
                     return pushed;
                 }
             }
         }
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> CollectCrossEdgePairs(const ClothSolverState& state, const ClothSolverLod& lod,
+                                   Allocator& allocator, Array<uint32>& outPairs) noexcept {
+    Array<uint32> elements(allocator);
+    if (auto collected = CollectAdjacentElements(lod, allocator, elements); !collected) {
+        return collected;
+    }
+
+    // UE GetUniqueCrossEdges: 인접 요소마다 맞은편 점 (p, q)다.
+    Array<uint32> candidates(allocator);
+    for (usize e = 0; e * ClothAdjacentElementValence < elements.Size(); ++e) {
+        const uint32 p = elements[e * ClothAdjacentElementValence + 2];
+        const uint32 q = elements[e * ClothAdjacentElementValence + 3];
+        if (auto pushed = ClothPushSpringCandidate(state, p, q, candidates); !pushed) {
+            return pushed;
+        }
+    }
+
     return ClothUniqueTuples(candidates, ClothSpringValence, allocator, outPairs);
+}
+
+Result<void> BuildStiffnessIndices(const ClothSolverLod& lod, const Array<float>* weightMap,
+                                   const Array<uint32>& particles, uint32 valence,
+                                   ClothStiffness& stiffness, Array<uint8>& outIndices) noexcept {
+    return ClothBuildStiffnessIndices(lod, weightMap, particles, valence, stiffness, outIndices);
 }
 
 Result<void> CollectAreaConstraints(const ClothSolverState& state, const ClothSolverLod& lod,
@@ -668,6 +686,14 @@ Result<void> BuildLodConstraints(const ClothSolverState& state, ClothSolverLod& 
         }
     }
 
+    // 9.5.1절: 굽힘 요소는 굽힘·buckling 강성 어느 쪽이든 0보다 크면 켠다.
+    if (config.useBendingElements && (ClothWeightedEnabled(config.bendingStiffnessWeighted) ||
+                                      ClothWeightedEnabled(config.bucklingStiffnessWeighted))) {
+        if (auto built = BuildBendingElements(state, lod, config, mesh, allocator); !built) {
+            return built;
+        }
+    }
+
     if (ClothWeightedEnabled(config.areaStiffnessWeighted)) {
         lod.areas.enabled = true;
         if (auto collected = CollectAreaConstraints(state, lod, allocator, lod.areas); !collected) {
@@ -690,13 +716,14 @@ Result<void> BuildLodConstraints(const ClothSolverState& state, ClothSolverLod& 
         }
     }
 
-    return Result<void>::Success();
+    // 9.6절: tether·최대 거리·backstop·anim drive다.
+    return BuildLodAttachments(lod, config, mesh);
 }
 
 void PrepareStiffness(ClothStiffness& stiffness, const ClothWeightedValue& value, float dt,
                       uint32 iterationCount) noexcept {
-    const float low = ClothConstraintClamp01(value.low);
-    const float high = ClothConstraintClamp01(value.high);
+    const float low = ClothClamp(value.low, 0.0f, 1.0f);
+    const float high = ClothClamp(value.high, 0.0f, 1.0f);
     if (stiffness.prepared && stiffness.low == low && stiffness.high == high &&
         stiffness.preparedDt == dt && stiffness.preparedIterations == iterationCount) {
         return;
@@ -708,7 +735,7 @@ void PrepareStiffness(ClothStiffness& stiffness, const ClothWeightedValue& value
     stiffness.preparedIterations = iterationCount;
     stiffness.prepared = true;
 
-    const float logBase = Loge(ClothStiffnessFitBase);
+    const float logBase = ClothLoge(ClothStiffnessFitBase);
     const float exponent = dt * ClothStiffnessFrequency / static_cast<float>(iterationCount);
     const float range = high - low;
     const float increment =

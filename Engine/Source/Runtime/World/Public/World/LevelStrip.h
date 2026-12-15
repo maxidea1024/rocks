@@ -18,6 +18,19 @@ struct LevelStripResult {
     uint32 removedReferences = 0;
 };
 
+// node 자신이나 그 Outer 사슬에 EditorOnly 클래스(ROCKS_CLASS(EditorOnly) — LP-W5) 객체가 있는지다
+// — 쿠킹이 빼는 객체인지다(StripEditorOnlyLevelObjects와 같은 규칙, Docs/Design/Prefab/
+// 29-Pf8Cook.ko.md 16.37.2절 C5 3). Tryout 복제가 native 편집 데이터 노드를 고를 때도
+// 쓴다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.8절 2). 오류: 객체 접근 오류(StaleHandle
+// 등).
+//
+// 사용 예:
+//   auto stripped = IsUnderEditorOnlyClass(registry, access, component);
+//   if (stripped && !stripped.Value()) { ... }   // 쿠킹·Tryout에 남는다
+ROCKS_WORLD_API Result<bool> IsUnderEditorOnlyClass(ObjectRegistry& registry,
+                                                    const ObjectAccessContext& access,
+                                                    ObjectHandle node) noexcept;
+
 // 편입하지 않은 level에서 EditorOnly 클래스(ROCKS_CLASS(EditorOnly) — 클래스 플래그 하나, LP-W5)
 // 객체를 뺀다(Docs/Design/LevelPackage/06-World.ko.md 6.2절 LP-W6 — 쿠킹 전처리, UE
 // AActor::IsEditorOnly로 쿠킹에서 빼는 것과 같은 몫). Level actors에서 EditorOnly Actor를, 남은

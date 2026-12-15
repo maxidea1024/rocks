@@ -1,6 +1,8 @@
 #include "../Private/Shell/ShellTryoutSettings.h"
+#include "ShellTryoutSettingsTestSupport.h"
 
 #include <Config/CVarAccess.h>
+#include <Config/CVarHandle.h>
 #include <Config/ConfigContext.h>
 #include <Config/ConfigSnapshot.h>
 #include <Core/Diagnostics/LogSystem.h>
@@ -8,6 +10,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/NamePool.h>
+#include <Core/Text/String.h>
 #include <HostConfig/HostSettings.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
@@ -22,11 +25,10 @@ namespace shell_tryout_settings_tests_file {
 
 using namespace rocks;
 using namespace rocks::editor;
+using namespace rocks::shell_tryout_settings_test;
 
 namespace {
 
-// 셸 설정 문맥의 Registry 문맥 ID다(시험 전용 고정 값).
-constexpr ContextId TryoutSettingsShellContext{0x5354525953455454ull, 1};
 // 셸 문맥에 등록하는 동적 변수와 그 기본값이다.
 constexpr StringView TryoutSettingsShellVar = "game.tryout_settings_shell";
 constexpr StringView TryoutSettingsShellValue = "1";
@@ -39,59 +41,6 @@ constexpr int32 TryoutSettingsLaneNumber = 9;
 constexpr int32 TryoutSettingsMissing = -1;
 // 기대하는 로그다.
 constexpr StringView TryoutSettingsNoBootInfo = "Tryout runs without its own settings context";
-
-// 초기화한 셸 설정 문맥 하나다. 소멸 순서: 문맥 → Registry → pool → 형식.
-struct TryoutSettingsShellScene {
-    TryoutSettingsShellScene() noexcept
-        : types(allocator), names(allocator),
-          objects(allocator, types, TryoutSettingsShellContext, MakeOptions(names)) {
-        REQUIRE(names.Initialize());
-        auto made = UniquePtr<config::ConfigContext>::TryMake(allocator, allocator, objects,
-                                                              config::ConfigContextOptions{});
-        REQUIRE(made);
-        config = Move(made.Value());
-        REQUIRE(config->Initialize());
-    }
-
-    ~TryoutSettingsShellScene() noexcept {
-        config = nullptr;
-        CHECK(objects.Shutdown(objects.OwnerAccess()));
-        CHECK(names.Shutdown());
-        CHECK(types.Shutdown());
-    }
-
-    static RegistryOptions MakeOptions(NamePool& pool) noexcept {
-        RegistryOptions options;
-        options.names = &pool;
-        return options;
-    }
-
-    SystemAllocator allocator;
-    TypeRegistry types;
-    NamePool names;
-    ObjectRegistry objects;
-    UniquePtr<config::ConfigContext> config;
-};
-
-// boot 함수의 상태다(부른 수, 거짓을 돌려줄지).
-struct TryoutSettingsBootProbe {
-    uint32 calls = 0;
-    bool fail = false;
-};
-
-// 시험 boot 함수다: 둘째 호스트 문맥(processDefault 거짓)으로 Initialize·CompleteStartup한다.
-bool BootTryoutSettingsProbe(HostSettings& settings, void* state) noexcept {
-    auto* probe = static_cast<TryoutSettingsBootProbe*>(state);
-    ++probe->calls;
-    if (probe->fail) {
-        return false;
-    }
-
-    HostSettingsOptions options;
-    options.modules = &test::ProcessModules();
-    options.processDefault = false;
-    return settings.Initialize(options).IsOk() && settings.CompleteStartup().IsOk();
-}
 
 // EditorFramework Info·Error 로그를 센다.
 class TryoutSettingsLogSink final : public RuntimeLogSink {
@@ -236,6 +185,36 @@ TEST(ShellTryoutSettings_RunFollowsTryoutAndReturnsToShell) {
     settings.Release();
     CHECK(settings.Context() == nullptr);
     CHECK(probe.calls == 1);
+}
+
+TEST(ShellTryoutSettings_AssignmentsReachBootValues) {
+    // 셸이 준 Session 대입은 봉인 전에 들어가 부팅 값(`script.program_file` — ScriptRuntime 35장
+    // 32.93절 f-D1, 설계 리뷰 M1)으로 Tryout 문맥에 보인다. 대입 없는 Boot는 그 값을 두지 않는다.
+    TryoutSettingsShellScene scene;
+    TryoutSettingsBootProbe probe;
+    ShellTryoutSettings settings(scene.allocator, scene.config.Get(),
+                                 ShellTryoutSettingsBoot{&BootTryoutSettingsProbe, &probe});
+    constexpr StringView ProgramFile = "C:/Games/Cave/out/windows-caveeditor-debug/Sparks/"
+                                       "Program.sparkprogram.json";
+    const ShellSettingAssignment assignments[] = {{"script.program_file", ProgramFile}};
+    REQUIRE(settings.Boot(Span<const ShellSettingAssignment>(assignments)));
+    CHECK(probe.assignments == 1);
+    config::ConfigContext* tryout = settings.Context();
+    REQUIRE(tryout != nullptr);
+    // 등록된 부팅 변수이고(ScriptGame 모듈 설정 등록), 봉인 뒤 snapshot의 부팅 블록이 대입 값이다.
+    auto variable = tryout->FindVariable("script.program_file");
+    REQUIRE(variable);
+    CHECK(cvar::ReadDynamic<String>(*tryout->Acquire(), variable.Value(), StringView()) ==
+          ProgramFile);
+
+    REQUIRE(settings.Boot());
+    CHECK(probe.assignments == 0);
+    REQUIRE(settings.Context() != nullptr);
+    auto again = settings.Context()->FindVariable("script.program_file");
+    REQUIRE(again);
+    CHECK(cvar::ReadDynamic<String>(*settings.Context()->Acquire(), again.Value(), StringView())
+              .IsEmpty());
+    settings.Release();
 }
 
 } // namespace shell_tryout_settings_tests_file

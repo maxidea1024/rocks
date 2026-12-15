@@ -2,7 +2,7 @@
 
 15장 Transaction에 World 구조 변경을 더한다. 대상 연산은 Actor 생성·삭제, Component 추가·삭제, 부모 바꾸기다. 15.4절·15.6절이 ST4c로 미룬 두 가지도 여기서 정한다. 하나는 강한 참조 기록(15.6 (c))이고, 다른 하나는 삭제 취소로 다시 만든 객체의 handle(15.6 (e))이다.
 
-상태: 개정 21(2026-12-16 — 17.5절 부가 byte 블록, 40장 NP1). 개정 20(2026-12-09 — 루트 없는 Actor의 AddComponent 루트 지정 `RootRecord`). 개정 19(2026-12-08 — ST4c3c c3 재확인 반영, 15.4절 대상 순서, 17.11절).
+상태: 개정 22(2026-12-16 — 17.5절 부가 byte는 등록 전에 읽음, 40장 개정 7). 개정 21(2026-12-16 — 17.5절 부가 byte 블록, 40장 NP1). 개정 20(2026-12-09 — 루트 없는 Actor의 AddComponent 루트 지정 `RootRecord`). 개정 19(2026-12-08 — ST4c3c c3 재확인 반영, 15.4절 대상 순서, 17.11절).
 
 UE 근거는 5.8 소스다.
 - `Editor/UnrealEd/Private/EditorTransaction.cpp`
@@ -108,7 +108,7 @@ Rocks 파괴의 끝은 `RequestDestroy`다. 메모리 반환과 generation 증�
   - weak 외부 import 켬
   - `UnsaveablePolicy::Keep`
   - 에디터 데이터·`entityGuid` 포함
-  - 리플렉션 밖 데이터는 graph 뒤 부가 byte 블록(형 hook 짝 — 40장 40.6절 NP1, 개정 21)
+  - 리플렉션 밖 데이터는 graph 뒤 부가 byte 블록(형 hook 짝 — 40장 40.6절 NP1, 개정 21). 되살리기는 로드 뒤·편입 전 콜백(`WorldRestoreLoaded`)에서 읽는다(개정 22)
 - **외부 참조:** handle 목록으로 기록에 둔다. 강한 외부는 17.3 1·2단계 뒤라 늘 살아 있는 객체다. weak 외부는 `Held`일 수 있다.
 - **메모리 전용:** 파일로 쓰지 않으므로 형식 판·안정 ID 이주가 없다(STD20). 같은 프로세스·같은 타입 등록 안에서만 유효하다. 타입 등록이 바뀌면(모듈 재적재 — 지금은 없음) 기록부를 비운다.
 - **hold 목록:** 스냅샷 노드 목록을 그대로 `HoldSlots`에 준다(열쇠 없는 Actor의 되살리기 순서 — 17.4절).
@@ -473,6 +473,7 @@ UE 기준(5.8): 편집 Actor 삭제는 `UWorld::DestroyActor`가 붙은 자식 A
 | 개정 | 날짜 | 내용 |
 |---|---|---|
 | 21 | 2026-12-16 | 17.5절: 스냅샷이 리플렉션 graph 뒤 native 부가 byte 블록을 함께 쥔다(40장 40.6절 NP1) |
+| 22 | 2026-12-16 | 17.5절: 부가 byte는 `World::RestoreActor`·`RestoreComponent`의 로드 뒤·편입 전 콜백에서 읽는다(40장 개정 7 — UE 등록 전 순서) |
 | 20 | 2026-12-09 | 17.11절 c3: 루트 없는 Actor에 SceneComponent를 더하면 루트로 둔다(UE `AddNewSubobject`), 기록 `RootRecord`(Rocks Strata 24장 STD70 — Outliner self-test의 부착) |
 | 19 | 2026-12-08 | ST4c3c c3 재확인(17.11절): 되돌린 `Detach` 실패의 옮긴 수 0, 승격 자리 없음 `InvalidArgument`, 건너뛴 항목 뒤 형제 순서 한계, World 시험. 15.4절 대상 순서(값 단계 대상을 Outer 깊이 순으로 안정 정렬) 구현 |
 | 18 | 2026-12-08 | ST4c3c c3 리뷰(17.11절): 부착 옮기기는 World `SceneComponent::RestoreAttachment`(생성 setter를 지나지 않는 되쓰기 — 직접 setter도 값 기록을 남기지 않음을 확인), 부착 상태의 형제 색인·`ReorderChild`·UE 승격 색인 넣기, 부분 트리 안 자식 순서 기록, 살아 있지 않은 대상 항목 건너뜀, `Detach` 스냅샷 실패 때 부착 되돌림, 부모 없는 비루트 Component는 떼기만 |

@@ -94,6 +94,24 @@ LZ4도 하위 단계로 나눈다(2026-12-15). 모두 Localization·TextCatalog 
 | LZ4d2a | Core Unicode Script 속성(CoreDataFoundations 1.1·1.3·1.4절 — 2026-12-16): UCD 18.0.0 `Scripts.txt`·`PropertyValueAliases.txt`를 같은 `UCD.zip`(manifest SHA-256)에서 꺼내 vendoring, 생성기 레코드에 Script 색인(bit 17–24)과 ISO 15924 code 표, `GetScript`·`IsScriptCode`, 생성기 버전 2 |
 | LZ4d2b | 번역문 항목 검사 규칙 14(7.9절 — 문자 체계, `script-mismatch` 경고): 기대 문자 체계는 likely subtags 확장형의 Script를 UCD Script 집합으로 푼 것(Kore·Jpan·Hrkt·Hans·Hant·Hanb 묶음), 서식 밖 문자의 맞음·다름 셈(기대에 Latn이 없으면 Latn은 세지 않음), 다름 ≥ 2이고 맞음 이상이면 경고, 검수 끝은 하지 않음. `Check`는 빈 culture·pseudo culture를 내용과 상관없이 InvalidArgument로 |
 
+LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지화·리플렉션·에디터 안이라 먼저 한다. 이진 catalog와 쿠킹(LZ5b)·언어별 에셋 판(LZ5d)은 에셋·쿠킹 세션과 맞추며 한다(11.2절). 화면에 닿는 단계(LZ5a3·LZ5c1·LZ5e)는 push 전에 스냅샷으로 직접 확인한다.
+
+| 하위 단계 | 내용 |
+|---|---|
+| LZ5a1 | 메타데이터 Text 기반(6.2절 "LZ5a1 구현 규칙"): `Text::Metadata`(패턴 아닌 Localized — 해석은 번역을 글자 그대로, 저장 Unsupported, pattern으로 쓰면 Fatal), `Localization/MetadataTextId.h`(`MetadataTextId`·`MetadataTextKind`·`CategoryTextId`), ObjectRuntime 조회의 원문 함수 `…Source` 개명과 Text 함수(필드·타입·enum·열거자 표시 이름·도움말, 범주) |
+| LZ5a2a | 메타데이터 동기화 핵심(7.3절 "LZ5a2a 구현 규칙"): `SyncTextFiles`의 `Meta` 범위(`en/Meta/<모듈>.json5` — 키 TextId 표준형, `source`·`context`, 언어 파일·`Meta/Retired.json5`), `TextSyncMetadata`(Keep·Sync), `TryParseMetadataTextKey` |
+| LZ5a2b | 메타데이터 catalog 읽기: `ReadCultureCatalog`가 `en/Meta`·`<언어>/Meta`를 읽어 TextId로 넣는다(TextService가 에디터 메타데이터 번역을 보인다), 원문 등록부(`ReadSourceTexts`)는 읽지 않는다 |
+| LZ5a2c | 도구의 `Meta` 항목: `text-check`(패턴 검사 없음, `Meta/Waivers.json5`)·`text-status`·`text-accept`·내보내기·가져오기(PO·CSV·XLIFF의 문맥은 `context`) |
+| LZ5a2d | 리플렉션에서 모으기와 명령 연결: 모듈마다 자기 타입의 메타데이터 문구(context 경로 규칙), 모든 리플렉션 모듈을 가진 호스트에서 `text-sync`가 `Sync`로 부름(빠진 모듈이 있으면 메타데이터 범위는 오류), 엔진 `en/Meta` 생성·커밋과 `--check` 시험 |
+| LZ5a3 | 메타데이터 표시 연결: PropertyGrid 항목의 이름·툴팁을 Text로, Inspector 이름·도움말·범주 행·enum 콤보, 배치 목록·설정 화면 절 이름, LP1·LP2 허용 목록의 해당 기준선 항목 정리, pseudo 언어 스냅샷 확인 |
+| LZ5b1 | 이진 catalog(7.6절 `.textcat` "RTXC"): 쓰기·읽기(검사·한도), 원문 언어 catalog의 코드 문구 등록부, TextService가 쿠킹한 catalog를 읽음 |
+| LZ5b2 | 쿠킹: 대상 타깃 링크 폐포의 코드 문구·에셋 문구로 언어별 `.textcat`, 에디터 `<언어>.editor.textcat`, 쿠킹 결정성(쿠킹 세션과 맞춤) |
+| LZ5c1 | 인스펙터 Text 편집기(6.4절): 원문 편집(번역은 옆에 읽기 전용), 코드 문구 고르기·번역하지 않음, 확정 때 서식 검사와 무작위 id 발급, 같은 에셋 안 같은 id 원문 편집의 새 id |
+| LZ5c2 | 에셋 문구 재발급: 복제·Save As·다른 에셋 붙여 넣기(클립보드 출처 에셋 id), Prefab 덮어쓰기, 재발급하지 않는 경우 시험 |
+| LZ5c3 | 에셋 문구 수집(`en/Assets/`)·`text-check`의 에셋 간 같은 id 오류·CodeLiteral 키 없음 오류·`text-fix-ids`(미리보기·`--apply`·`--keep`) |
+| LZ5d | 언어별 에셋 판(6.5절): `Content/Localized/<언어>/` 경로 해석기(언어 사슬 순, 언어를 바꾸면 해석 cache만 다시), 형식 불일치 쿠킹 오류, `text-check --assets`, 지정 언어 판만 쿠킹(에셋 세션과 맞춤) |
+| LZ5e | 에디터 미리보기 언어 메뉴(8.4절): 게임 미리보기 언어 고르기 UI, Tryout 창 subtree 연결(ST10e) |
+
 ### 11.2 순서와 선행
 
 - LZ2에서 함께 맞출 쓰는 곳(다른 세션 알림, 2026-12-05): UI 알림(`NotificationInfo` — UW4u-a2)은 표시 글자가 `Text`이고 고정 문구가 `Loc`이지만 만들 때 `shaper->Resolve`로 한 번 풀어 셰이핑하므로 언어가 바뀌어도 다시 풀지 않는다 — 9.2절 revision 캐시로 다시 풀게 한다. 필터 막대(UW4u-a1)의 메뉴·툴팁 문구는 메뉴 빌더가 StringView를 받아 영어 원문 상수다 — 메뉴 API Text 전환과 함께 옮긴다.
@@ -102,7 +120,7 @@ LZ4도 하위 단계로 나눈다(2026-12-15). 모두 Localization·TextCatalog 
 - LZ1의 영속 형태 CodeLiteral과 `valueAllocator` 정리는 리플렉션·ObjectSerialization 쪽과 함께 정한다.
 - LZ3은 LZ2 뒤. LZ4는 LZ3과 병행할 수 있다(Localization 안).
 - LZ5의 에셋 판·쿠킹은 에셋 시스템·쿠킹 담당 세션과 함께 정한다.
-- LZ5의 편집 메타데이터 문구: 리플렉션 CU1a(engine-runtime c64d7c53d)가 표시 문자열 조회를 `Object/EditorDisplayText.h`(`FieldDisplayName`·`FieldHelpText`·`FieldCategoryText`)에 모았고 지금은 원문을 돌려준다. LZ5에서 이 함수들이 `Text`를 돌려주게 바꾼다. TextId 파생(6장 메타데이터 행)은 수집기와 byte 배치가 맞아야 하므로 현지화가 정한다. 키의 TypeId는 선언한 타입이다(상속 필드도 기반 타입 — EditorMetadata 1.3절). 원문은 필드 `editor->help`·`editor->category`, 타입 `TypeSchema::editor`, enum `EnumSchema::editor`에 있다.
+- LZ5의 편집 메타데이터 문구: 리플렉션 CU1a(engine-runtime c64d7c53d)가 표시 문자열 조회를 `Object/EditorDisplayText.h`에 모았다. LZ5a1에서 원문 함수는 `…Source`로 이름을 바꾸고(`FieldDisplayNameSource`·`FieldHelpSource`·`FieldCategorySource` 등) 번역 `Text`를 돌려주는 함수를 더했다(6.2절 "LZ5a1 구현 규칙"). 표시하는 곳을 Text로 바꾸는 것은 LZ5a3이다. TextId 파생(6장 메타데이터 행)은 수집기와 byte 배치가 맞아야 하므로 현지화가 정한다. 키의 TypeId는 선언한 타입이다(상속 필드도 기반 타입 — EditorMetadata 1.3절). 원문은 필드 `editor->help`·`editor->category`, 타입 `TypeSchema::editor`, enum `EnumSchema::editor`에 있다.
 - LZ5 검토 목록에 LP1·LP2 허용 목록의 기준선 항목(LZ2d6 — LP1 238·LP2 70, 이유가 "baseline (LZ2d6)")을 더한다: 표시 문구인 것은 Text로 바꾸고 항목을 지우며, 아닌 것은 범주 이유로 고친다. 그 전에도 해당 API를 고치는 세션은 그 자리를 함께 가른다.
 - LZ6은 Sparks 세션의 EI 진행에 맞춘다(SparksLanguage 3.5절 개정이 먼저).
 

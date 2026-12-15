@@ -1,12 +1,19 @@
 #include "EditorAssetSessionTestSupport.h"
+#include <Base/Compiler.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/Tryout/TryoutSession.h>
 #include <Gameplay/GameInstanceClient.h>
+#include <HostConfig/HostSettings.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <LevelAssetsEditor/TryoutLevelCopy.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <Platform/CrashReporting.h>
+#include <Platform/File.h>
+#include <Platform/Process.h>
+#include <ScriptGame/ScriptGameSubsystem.h>
+#include <ScriptWorld/ScriptSession.h>
+#include <ScriptWorld/ScriptWorldSubsystem.h>
 #include <TestSupport/Test.h>
 #include <World/Level.generated.h>
 #include <World/World.h>
@@ -344,6 +351,232 @@ TEST(TryoutSession_StartFailuresClean) {
     }
 
     CHECK(test::ProcessModules().EngineGroupUsers() == users);
+}
+
+namespace {
+
+// 모듈 없는 Sparks 프로그램 목록이다(목록 읽기·Subsystem 연결만 본다 — 모듈 실행은 ScriptGame
+// 시험).
+constexpr StringView EmptySparksProgram = "{\"format\": 1, \"modules\": []}\n";
+// 읽지 못하는 목록이다(형식 번호 없음).
+constexpr StringView BrokenSparksProgram = "{\"modules\": []}\n";
+
+// 시험 프로그램 목록 파일이다(현재 폴더 아래 `rocks-tryout-sparks-<tag>-<pid>/
+// Program.sparkprogram.json` — 끝나면 지운다).
+struct TryoutSparksProgram {
+    TryoutSparksProgram(const char* tag, StringView content) noexcept {
+        const int rootCount = snprintf(root, sizeof(root), "rocks-tryout-sparks-%s-%u", tag,
+                                       static_cast<unsigned>(platform::CurrentProcessId()));
+        rootBytes = rootCount > 0 ? static_cast<usize>(rootCount) : 0;
+        const int fileCount = snprintf(file, sizeof(file), "%s/Program.sparkprogram.json", root);
+        fileBytes = fileCount > 0 ? static_cast<usize>(fileCount) : 0;
+        platform::FileSystem& files = platform::PhysicalFileSystem();
+        if (rootBytes == 0 || rootBytes >= sizeof(root) || fileBytes == 0 ||
+            fileBytes >= sizeof(file) || !platform::MakeDirectoryTree(files, root, rootBytes)) {
+            return;
+        }
+
+        made = true;
+        platform::File list;
+        written = list.Open(files, file, fileBytes, platform::FileOpenMode::CreateAlways) &&
+                  list.WriteAll(content.Data(), content.ByteCount()).status && list.Close();
+    }
+
+    ~TryoutSparksProgram() noexcept {
+        if (made) {
+            CHECK(platform::DeleteDirectoryTree(platform::PhysicalFileSystem(), root, rootBytes));
+        }
+    }
+
+    StringView File() const noexcept {
+        return StringView(file, fileBytes);
+    }
+
+    char root[96] = {};
+    usize rootBytes = 0;
+    char file[160] = {};
+    usize fileBytes = 0;
+    bool made = false;
+    bool written = false;
+};
+
+} // namespace
+
+// Tryout이 Sparks 프로그램을 돌리는 연결이다(Docs/Design/ScriptRuntime/35-EI6f.ko.md 32.93절 f-D1):
+// 봉인 전 Session 대입으로 넣은 `script.program_file`을 ScriptGameSubsystem이 읽고, ScriptWorld
+// 모듈이 World catalog로 준 서비스가 모듈 Subsystem을 쓰는 Tryout World에 생겨 session에 묶인다.
+// ScriptGame이 없는 Tryout(같은 catalog)에는 서비스가 생기지 않는다.
+TEST(TryoutSession_RunsSparksProgram) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    EditScene scene(env);
+    REQUIRE(scene.ready);
+    EngineGroupHold group;
+    REQUIRE(group.held);
+    TryoutSparksProgram program("empty", EmptySparksProgram);
+    REQUIRE(program.written);
+
+    HostSettings settings(env.allocator);
+    HostSettingsOptions options;
+    options.modules = &test::ProcessModules();
+    options.processDefault = false;
+    REQUIRE(settings.Initialize(options));
+    REQUIRE(settings.Context().AddAssignment(config::ConfigLayer::Session, "tryout-sparks-test",
+                                             "script.program_file", program.File()));
+    REQUIRE(settings.CompleteStartup());
+
+    const EngineSubsystemType engineSubsystems[] = {ScriptGameSubsystem::Type()};
+    {
+        TryoutSession session(env.allocator);
+        TryoutStartArgs args = SessionArgs(7);
+        args.settings = &settings.Context();
+        args.subsystems = Span<const EngineSubsystemType>(engineSubsystems);
+        args.game.moduleSubsystems = true;
+        TryoutLevelBody body(env.allocator);
+        REQUIRE(scene.Copy(body));
+        REQUIRE(session.Start(Move(args), Move(body)));
+        Engine* engine = session.GetEngine();
+        REQUIRE(engine != nullptr);
+        auto* script = engine->GetSubsystem<ScriptGameSubsystem>();
+        REQUIRE(script != nullptr);
+        CHECK(script->ProgramFile() == program.File());
+        REQUIRE(script->CurrentProgram() != nullptr);
+        REQUIRE(engine->WorldCount() == 1);
+        World* world = engine->WorldAt(0);
+        REQUIRE(world != nullptr);
+        CHECK(world->GetSubsystem<ScriptWorldSubsystem>() != nullptr);
+        CHECK(script->Session().BoundWorld() == world);
+        REQUIRE(session.Step());
+        session.RequestStop();
+        REQUIRE(session.Step());
+        CHECK(session.State() == TryoutState::Stopped);
+    }
+
+    // ScriptGame 없는 Tryout은 같은 catalog에서도 스크립트 서비스를 만들지 않는다(바깥 session
+    // 없음).
+    {
+        TryoutSession session(env.allocator);
+        TryoutStartArgs args = SessionArgs(8);
+        args.settings = &settings.Context();
+        args.game.moduleSubsystems = true;
+        TryoutLevelBody body(env.allocator);
+        REQUIRE(scene.Copy(body));
+        REQUIRE(session.Start(Move(args), Move(body)));
+        REQUIRE(session.GetEngine() != nullptr);
+        REQUIRE(session.GetEngine()->WorldCount() == 1);
+        CHECK(session.GetEngine()->WorldAt(0)->GetSubsystem<ScriptWorldSubsystem>() == nullptr);
+        session.RequestStop();
+        REQUIRE(session.Step());
+        CHECK(session.State() == TryoutState::Stopped);
+    }
+}
+
+// RunFrame 안에서 세션의 FindEngineSubsystem을 불러 결과를 남기는 시험 Engine Subsystem이다.
+class TryoutFindProbeSubsystem final : public EngineSubsystem {
+public:
+    static EngineSubsystemType Type() noexcept {
+        EngineSubsystemType type;
+        type.key = SubsystemKeyOf<TryoutFindProbeSubsystem>();
+        type.name = "TryoutFindProbe";
+        type.create = [](Allocator& allocator) noexcept -> Result<UniquePtr<EngineSubsystem>> {
+            auto created = UniquePtr<TryoutFindProbeSubsystem>::TryMake(allocator);
+            if (!created) {
+                return Result<UniquePtr<EngineSubsystem>>::Failure(created.Error());
+            }
+
+            return Result<UniquePtr<EngineSubsystem>>::Success(
+                UniquePtr<EngineSubsystem>(Move(created.Value())));
+        };
+        return type;
+    }
+
+    void OnFrameBegin(Engine&) noexcept override {
+        if (session != nullptr) {
+            auto found = session->FindEngineSubsystem<TryoutFindProbeSubsystem>();
+            inFrame = found ? ErrorCode::None : found.Error();
+            ++frames;
+        }
+    }
+
+    // 프레임 안에서 부를 세션과 그 결과다(시험 한 개가 쓴다).
+    inline static const TryoutSession* session = nullptr;
+    inline static ErrorCode inFrame = ErrorCode::None;
+    inline static uint32 frames = 0;
+};
+
+// 셸이 세션 Engine의 Subsystem을 찾는다(32.93절 f-D4): 시작 전 WrongContext, Running이면 찾음·없는
+// 키 NotFound, RunFrame 안 Busy, 끝난 뒤 WrongContext.
+TEST(TryoutSession_FindEngineSubsystem) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    EditScene scene(env);
+    REQUIRE(scene.ready);
+    EngineGroupHold group;
+    REQUIRE(group.held);
+
+    TryoutSession session(env.allocator);
+    auto early = session.FindEngineSubsystem<TryoutFindProbeSubsystem>();
+    CHECK(!early && early.Error() == ErrorCode::WrongContext);
+
+    const EngineSubsystemType engineSubsystems[] = {TryoutFindProbeSubsystem::Type()};
+    TryoutStartArgs args = SessionArgs(10);
+    args.subsystems = Span<const EngineSubsystemType>(engineSubsystems);
+    TryoutLevelBody body(env.allocator);
+    REQUIRE(scene.Copy(body));
+    REQUIRE(session.Start(Move(args), Move(body)));
+    auto found = session.FindEngineSubsystem<TryoutFindProbeSubsystem>();
+    REQUIRE(found);
+    CHECK(found.Value() == session.GetEngine()->GetSubsystem<TryoutFindProbeSubsystem>());
+    auto missing = session.FindEngineSubsystem(SubsystemKeyOf<ScriptGameSubsystem>());
+    CHECK(!missing && missing.Error() == ErrorCode::NotFound);
+
+    TryoutFindProbeSubsystem::session = &session;
+    TryoutFindProbeSubsystem::inFrame = ErrorCode::None;
+    TryoutFindProbeSubsystem::frames = 0;
+    REQUIRE(session.Step());
+    TryoutFindProbeSubsystem::session = nullptr;
+    CHECK(TryoutFindProbeSubsystem::frames == 1);
+    CHECK(TryoutFindProbeSubsystem::inFrame == ErrorCode::Busy);
+
+    session.RequestStop();
+    REQUIRE(session.Step());
+    CHECK(session.State() == TryoutState::Stopped);
+    auto late = session.FindEngineSubsystem<TryoutFindProbeSubsystem>();
+    CHECK(!late && late.Error() == ErrorCode::WrongContext);
+}
+
+// 설정한 목록을 읽지 못하면 Tryout이 시작하지 않는다(ScriptGameSubsystem Initialize 실패 — e-D6,
+// 32.93절 f-D1 "깨진 목록").
+TEST(TryoutSession_BrokenSparksProgramFailsTheStart) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    EditScene scene(env);
+    REQUIRE(scene.ready);
+    EngineGroupHold group;
+    REQUIRE(group.held);
+    TryoutSparksProgram program("broken", BrokenSparksProgram);
+    REQUIRE(program.written);
+
+    HostSettings settings(env.allocator);
+    HostSettingsOptions options;
+    options.modules = &test::ProcessModules();
+    options.processDefault = false;
+    REQUIRE(settings.Initialize(options));
+    REQUIRE(settings.Context().AddAssignment(config::ConfigLayer::Session, "tryout-sparks-test",
+                                             "script.program_file", program.File()));
+    REQUIRE(settings.CompleteStartup());
+
+    const EngineSubsystemType engineSubsystems[] = {ScriptGameSubsystem::Type()};
+    TryoutSession session(env.allocator);
+    TryoutStartArgs args = SessionArgs(9);
+    args.settings = &settings.Context();
+    args.subsystems = Span<const EngineSubsystemType>(engineSubsystems);
+    args.game.moduleSubsystems = true;
+    TryoutLevelBody body(env.allocator);
+    REQUIRE(scene.Copy(body));
+    CHECK(!session.Start(Move(args), Move(body)));
+    CHECK(session.GetEngine() == nullptr);
+    CHECK(session.State() != TryoutState::Running);
 }
 
 // 게임이 Engine::RequestExit를 부르면 세션이 끝내기 요청으로 보고 다음 Step이 끝낸다(UE PIE

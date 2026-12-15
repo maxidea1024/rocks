@@ -19,6 +19,9 @@
 | 14 | 2026-12-16 | PU4e2d 자산 → 요청 결정(06.12.11절), PU4e3 구현 결정(런타임 타입을 Plume으로, `PlumeCompiledSystemData`, 이름 표·읽기 검사 더함, `ParticleLayouts` 이미터 수), PU4e2 구현 리뷰 반영(24.24절 — 쿠킹 선택 실효 값을 UE와 같게, 스펙 문장 맞춤, 출력 노드 property 손상 `CorruptData`). 24장 리뷰 기록을 절 파일로 나눔 |
 | 15 | 2026-12-16 | PU4e3 구현 리뷰 반영(24.25절 — 근원 타입·slot 끝·실행 상태 열 타입·이미터 값 엔진 이름 읽기 검사, 정규 꼴, 쓰기 뒤 읽기 확인, 엔진 타입 등록), PU4e2 리뷰 반영 2(버린 속성 타입을 코드 맵 근원에), PU4e4 구현 결정(키 byte 차례·타입 모으기·나눔 PU4e4a·b) |
 | 16 | 2026-12-16 | PU4e4a 키 구현(시험 목록 맞춤), PU4e4b 구현 결정(06.12.11절 — 캐시 원소는 값 없이 컴파일, 값 메시지는 `ApplyPlumeLiveConstantValues`가 `messages`에, `PlumeCachedCompile` 칸, 손상 원소·키 실패 처리, 메모리 캐시 LRU, 메시지 byte 꼴), 키 타입 모으기 정정(rapidIteration이면 값의 타입도 키에 없음) |
+| 17 | 2026-12-16 | PU4e4 구현 리뷰 반영(24.26절 — 같은 이름 입력 `DuplicateParameter`, 이름 글 실패 `InvalidArgument`, 적중 원소 형식 전체 읽기, 키 머리에 메시지 판, 입히기 이름 겹침 검사, 새 결과 손상은 Error, pin 글은 검사 뒤), PU4e5 구현 결정(06.12.11절 — 메시지 위치·메시지 byte 판 2·`Text`) |
+| 18 | 2026-12-16 | PU4e5a 메시지 위치 구현(`emitter`·`role`·`callPath`, 결합 메시지는 같은 code·subject 한 번, 메시지 byte 판 2·`PlumeCompilerVersion` 2), 시험 목록 맞춤 |
+| 19 | 2026-12-16 | PU4e5b 메시지 문구 구현(code마다 `Loc("Plume.Compile.<code>")`, `FormatPlumeCompileMessage`, Localization 공개 의존, text-sync) — PU4e5 끝 |
 
 ## 리뷰 기록
 
@@ -47,3 +50,4 @@
 - [24.23 PU4e1 구현 리뷰](24-Revisions/24.23-Pu4e1Review.ko.md)
 - [24.24 PU4e2 구현 리뷰](24-Revisions/24.24-Pu4e2Review.ko.md)
 - [24.25 PU4e3 구현 리뷰](24-Revisions/24.25-Pu4e3Review.ko.md)
+- [24.26 PU4e4 구현 리뷰](24-Revisions/24.26-Pu4e4Review.ko.md)

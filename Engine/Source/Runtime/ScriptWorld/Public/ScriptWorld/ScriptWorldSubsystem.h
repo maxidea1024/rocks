@@ -38,11 +38,13 @@ class ScriptSession;
 // TriggerEnter·TriggerExit·CollisionEnter·CollisionExit hook을 부른다(전달 중 생긴 통지는 다음
 // batch다).
 //
-// 만드는 World: Game·Tryout 종류만(편집·미리보기 World의 Sparks runtime은 EI6·Strata 단계).
-// runtime의 해제는 소유 계층이 World::Shutdown 뒤 ScriptSession::EndWorld로 한다(Deinitialize는
-// 자리와 관찰자만 정리한다).
+// 만드는 World: Game·Tryout 종류이고 바깥 계층(`SubsystemKeyOf<ScriptSession>()`)이 session을
+// 내놓을 때만이다(편집·미리보기 World의 Sparks runtime은 EI6f3 — Docs/Design/ScriptRuntime/
+// 35-EI6f.ko.md 32.93절 f-D1). runtime의 해제는 소유 계층이 World::Shutdown 뒤
+// ScriptSession::EndWorld로 한다(Deinitialize는 자리와 관찰자만 정리한다).
 //
-// 호스트가 World Subsystem 목록에 넣는다:
+// ScriptWorld 모듈이 시작 때 World catalog에 올린다(모듈 Subsystem을 쓰는 호스트 — 게임 실행
+// 파일·Tryout). catalog 없이 World를 만드는 호스트(시험)는 목록에 넣는다:
 //   config.worldSubsystems.TryPushBack(ScriptWorldSubsystem::Type());
 //
 // 스레드: World의 게임 스레드 전용이다.
@@ -51,11 +53,14 @@ public:
     explicit ScriptWorldSubsystem(Allocator& allocator) noexcept;
     ~ScriptWorldSubsystem() override;
 
-    // World Subsystem 목록에 넣을 생성 정보다(이름 "Script", Game·Tryout World만).
+    // World Subsystem 목록에 넣을 생성 정보다(이름 "Script", 바깥 session이 있는 Game·Tryout
+    // World만).
     static WorldSubsystemType Type() noexcept;
 
-    // session을 찾아 묶고 `World` 문맥 객체를 만들어 둔 뒤 자리 넷에 콜백을 둔다. 오류: 창에
-    // session 없음 NotFound(원인 로그 — 서비스를 넣고 session을 주지 않은 설정 오류), 묶기 실패는
+    // session을 찾아 묶고 `World` 문맥 객체를 만들어 둔 뒤 자리 넷에 콜백을 둔다. 생성 판정(Type의
+    // shouldCreate)이 바깥 session을 요구하므로 session 없는 World에는 이 객체가 없다(ScriptRuntime
+    // 35장 32.93절 f-D1). 오류: 판정 뒤 창이 session을 주지 않음 NotFound(원인 로그 — 조회 창이
+    // 판정과 초기화 사이에 달라진 호스트 오류), 묶기 실패는
     // 그 오류(원인 로그), 문맥 객체 생성 실패는 그 오류(원인 로그), 자리를 다른 쪽이 이미 씀
     // AlreadyExists. 묶은 뒤의 실패는 문맥·자리를 비운다(묶음은 남고 소유 계층이 Shutdown →
     // EndWorld로 푼다).

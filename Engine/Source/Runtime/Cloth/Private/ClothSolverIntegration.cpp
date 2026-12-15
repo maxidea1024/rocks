@@ -26,8 +26,12 @@ Vec3 ClothDivide(const Vec3& value, float divisor) noexcept {
     return Vec3(value.x * reciprocal, value.y * reciprocal, value.z * reciprocal);
 }
 
-float ClothClamp(float value, float low, float high) noexcept {
-    return value < low ? low : (value < high ? value : high);
+// UE FPBDLongRangeConstraints::ApplyProperties(Dt, 1) — tether 강성은 반복 1로 준비한다(9.6.3절).
+constexpr uint32 ClothTetherIterationCount = 1;
+
+// 둘 다 NaN이면 같은 값으로 본다(dirty 판정이 NaN 때문에 매번 참이 되지 않게).
+bool ClothSameScaleValue(float a, float b) noexcept {
+    return a == b || (a != a && b != b);
 }
 
 int32 ClothClampInt(int32 value, int32 low, int32 high) noexcept {
@@ -114,11 +118,11 @@ void ComputeClothLocalDamping(const ClothSolverState& state, const ClothSolverLo
 } // namespace
 
 // UE CRT 값과는 마지막 비트가 다를 수 있다(8.1절과 같은 규칙).
-float Loge(float value) noexcept {
+float ClothLoge(float value) noexcept {
     return static_cast<float>(deterministic::Log2(static_cast<double>(value)) * ClothLn2);
 }
 
-float Exp(float value) noexcept {
+float ClothExp(float value) noexcept {
     return static_cast<float>(deterministic::Exp2(static_cast<double>(value) * ClothLog2E));
 }
 
@@ -169,6 +173,24 @@ void InterpolateAnimation(ClothSolverState& state, const ClothSolverLod& lod,
     }
 }
 
+void UpdateClothScales(ClothSolverCloth& cloth, const ClothSolverFrame& frame) noexcept {
+    cloth.meshScale = frame.meshScale;
+    cloth.maxDistanceScale = frame.maxDistanceScale;
+    // UE는 delta 0 프레임에 Update를 하지 않아 dirty가 남는다(Simulate_AnyThread 조기 반환).
+    if (!(frame.deltaTime > 0.0f)) {
+        return;
+    }
+
+    const ClothWeightedValue& tetherScale = cloth.data->config.tetherScale;
+    if (!cloth.tetherScaleObserved ||
+        !ClothSameScaleValue(cloth.observedTetherScale.low, tetherScale.low) ||
+        !ClothSameScaleValue(cloth.observedTetherScale.high, tetherScale.high)) {
+        cloth.tetherScaleObserved = true;
+        cloth.observedTetherScale = tetherScale;
+        cloth.tetherMeshScale = frame.meshScale;
+    }
+}
+
 void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth, ClothSolverLod& lod,
                         float dt, uint32 iterationCount) noexcept {
     const ClothConfig& config = cloth.data->config;
@@ -191,8 +213,8 @@ void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth, 
         dampingPowDt = 0.0f;
         dampingIntegrated = 0.0f;
     } else if (damping > ClothDampingZeroThreshold) {
-        const float logValueByFrequency = Loge(1.0f - damping) * ClothSolverFrequency;
-        dampingPowDt = Exp(logValueByFrequency * dt);
+        const float logValueByFrequency = ClothLoge(1.0f - damping) * ClothSolverFrequency;
+        dampingPowDt = ClothExp(logValueByFrequency * dt);
         dampingIntegrated = (dampingPowDt - 1.0f) / logValueByFrequency;
     }
 
@@ -217,6 +239,7 @@ void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth, 
     // 구속 init: 켜진 구속의 강성 표를 이번 dt·반복 수로 준비한다(9.4.4절).
     ClothSpringConstraints& edgeSprings = lod.edgeSprings;
     ClothSpringConstraints& bendingSprings = lod.bendingSprings;
+    ClothBendingElements& bendingElements = lod.bendingElements;
     ClothAreaConstraints& areas = lod.areas;
     if (edgeSprings.enabled) {
         PrepareStiffness(edgeSprings.stiffness, config.edgeStiffnessWeighted, dt, iterationCount);
@@ -227,8 +250,33 @@ void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth, 
                          iterationCount);
     }
 
+    // 9.5.4절: 굽힘·buckling 강성 표와 buckling 비율을 준비하고 요소마다 buckled를 x로 정한다.
+    if (bendingElements.enabled) {
+        PrepareStiffness(bendingElements.stiffness, config.bendingStiffnessWeighted, dt,
+                         iterationCount);
+        PrepareStiffness(bendingElements.bucklingStiffness, config.bucklingStiffnessWeighted, dt,
+                         iterationCount);
+        bendingElements.bucklingRatio = ClothClamp(config.bucklingRatio, 0.0f, 1.0f);
+        InitBendingElements(state, bendingElements);
+    }
+
     if (areas.enabled) {
         PrepareStiffness(areas.stiffness, config.areaStiffnessWeighted, dt, iterationCount);
+    }
+
+    // 9.6.7절: anim drive 강성·감쇠 표를 이번 dt·반복 수로 준비한다.
+    ClothAnimDriveConstraint& animDrive = lod.animDrive;
+    if (animDrive.enabled) {
+        PrepareStiffness(animDrive.stiffness, config.animDriveStiffness, dt, iterationCount);
+        PrepareStiffness(animDrive.damping, config.animDriveDamping, dt, iterationCount);
+    }
+
+    // 9.6.4절: tether는 init 마지막에 강성 표(반복 1)·배율 표를 준비하고 한 번 적용한다.
+    ClothTetherConstraints& tethers = lod.tethers;
+    if (tethers.enabled) {
+        PrepareStiffness(tethers.stiffness, config.tetherStiffness, dt, ClothTetherIterationCount);
+        PrepareTetherScale(tethers.scale, config.tetherScale, cloth.tetherMeshScale);
+        ApplyTethers(state, lod);
     }
 
     // 반복마다 구속 규칙이다(9.3절 순서). 충돌·충돌 뒤 규칙·후처리는 CX5·CX6b가 끼운다.
@@ -241,8 +289,24 @@ void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth, 
             ApplySprings(state, bendingSprings);
         }
 
+        if (bendingElements.enabled) {
+            ApplyBendingElements(state, bendingElements);
+        }
+
         if (areas.enabled) {
             ApplyAreas(state, areas);
+        }
+
+        if (lod.maxDistance.enabled) {
+            ApplyMaxDistance(state, lod, cloth.meshScale * cloth.maxDistanceScale);
+        }
+
+        if (lod.backstop.enabled) {
+            ApplyBackstop(state, lod, cloth.meshScale);
+        }
+
+        if (animDrive.enabled) {
+            ApplyAnimDrive(state, lod, dt);
         }
     }
 

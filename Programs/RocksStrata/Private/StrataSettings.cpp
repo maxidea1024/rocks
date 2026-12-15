@@ -15,6 +15,8 @@ namespace {
 constexpr usize StrataSettingsEngineDirectoryBytes = 4096;
 // 프로젝트·엔진 폴더 아래 Saved 폴더 이름이다(ConfigSystem 4.3절 경로 이름 값).
 constexpr StringView StrataSavedFolderName = "Saved";
+// 셸이 준 Session 층 대입의 출처 태그다(config 출처 스택 — 명령줄 `--set`과 가른다).
+constexpr StringView StrataShellAssignmentTag = "strata.shell";
 
 } // namespace
 
@@ -68,8 +70,20 @@ bool BootStrataSettings(HostSettings& settings, const StrataSettingsInput& input
     options.modules = input.modules;
     options.processDefault = input.processDefault;
     // 단계마다 실패는 HostSettings가 진단과 함께 기록한다(여기서 다시 남기지 않는다).
-    if (!settings.Initialize(options) || !settings.LoadFiles() ||
-        !settings.ApplyCommandLine(input.arguments) || !settings.CompleteStartup()) {
+    if (!settings.Initialize(options) || !settings.LoadFiles()) {
+        return false;
+    }
+
+    // 셸이 준 대입은 명령줄 앞이다(같은 Session 층 — 사람이 준 `--set`이 뒤에 들어가 이긴다).
+    for (const ShellSettingAssignment& assignment : input.sessionAssignments) {
+        // 거부는 HostSettings가 target·원인과 함께 기록한다.
+        if (!settings.AddSessionAssignment(StrataShellAssignmentTag, assignment.target,
+                                           assignment.value)) {
+            return false;
+        }
+    }
+
+    if (!settings.ApplyCommandLine(input.arguments) || !settings.CompleteStartup()) {
         return false;
     }
 
@@ -90,7 +104,9 @@ bool BootStrataSettings(HostSettings& settings, const StrataSettingsInput& input
     return true;
 }
 
-bool BootStrataTryoutSettings(HostSettings& settings, void* state) noexcept {
+bool BootStrataTryoutSettings(HostSettings& settings,
+                              Span<const ShellSettingAssignment> assignments,
+                              void* state) noexcept {
     if (state == nullptr) {
         Log::Error(LogRocksStrata, "The Tryout settings boot has no shell settings input");
         return false;
@@ -99,6 +115,7 @@ bool BootStrataTryoutSettings(HostSettings& settings, void* state) noexcept {
     StrataSettingsInput input = *static_cast<const StrataSettingsInput*>(state);
     input.processDefault = false;
     input.hotReload = false;
+    input.sessionAssignments = assignments;
     return BootStrataSettings(settings, input);
 }
 

@@ -13,6 +13,10 @@ namespace {
 constexpr usize MessageBytesTextAlignment = 4;
 // 아는 가장 큰 severity 값이다.
 constexpr uint32 MessageBytesMaxSeverity = static_cast<uint32>(PlumeCompileSeverity::Error);
+// 아는 가장 큰 role 값이다.
+constexpr uint32 MessageBytesMaxRole = static_cast<uint32>(PlumeScriptRole::SystemUpdate);
+// callPath Guid 하나의 byte 수다(high·low uint64).
+constexpr usize MessageBytesGuidBytes = 16;
 
 void MessageBytesPad(ByteWriter& writer) noexcept {
     const usize rest = writer.Size() % MessageBytesTextAlignment;
@@ -123,6 +127,14 @@ Result<void> WritePlumeCompileMessages(Span<const PlumeCompileMessage> messages,
 
         writer.WriteU32LE(message.line);
         writer.WriteU32LE(message.column);
+        writer.WriteU64LE(message.emitter.high);
+        writer.WriteU64LE(message.emitter.low);
+        writer.WriteU32LE(static_cast<uint32>(message.role));
+        writer.WriteU32LE(static_cast<uint32>(message.callPath.Size()));
+        for (const Guid& opener : message.callPath) {
+            writer.WriteU64LE(opener.high);
+            writer.WriteU64LE(opener.low);
+        }
     }
 
     return writer.Status();
@@ -132,6 +144,8 @@ Result<void> ReadPlumeCompileMessages(Span<const uint8> bytes, NamePool& names,
                                       Array<PlumeCompileMessage>& out) noexcept {
     Allocator& allocator = out.GetAllocator();
     Array<PlumeCompileMessage> read(allocator);
+    // pin 글은 모든 검사를 마친 뒤 pool에 넣는다(손상 byte의 글이 pool에 쌓이지 않게).
+    Array<StringView> pins(allocator);
     MessageBytesCursor cursor(bytes);
     uint32 version = 0;
     uint32 count = 0;
@@ -152,10 +166,24 @@ Result<void> ReadPlumeCompileMessages(Span<const uint8> bytes, NamePool& names,
         StringView pin;
         uint32 line = 0;
         uint32 column = 0;
+        uint64 emitterHigh = 0;
+        uint64 emitterLow = 0;
+        uint32 role = 0;
+        uint32 pathCount = 0;
         if (!cursor.U32(severity) || !cursor.U32(code) || !cursor.Text(subject) ||
             !cursor.U64(high) || !cursor.U64(low) || !cursor.Text(pin) || !cursor.U32(line) ||
-            !cursor.U32(column)) {
+            !cursor.U32(column) || !cursor.U64(emitterHigh) || !cursor.U64(emitterLow) ||
+            !cursor.U32(role) || !cursor.U32(pathCount)) {
             return MessageBytesCorrupt(cursor.cause);
+        }
+
+        if (role > MessageBytesMaxRole) {
+            return MessageBytesCorrupt("a script role is not known");
+        }
+
+        // 수를 믿기 전에 남은 byte로 확인한다(손상 수가 큰 할당이 되지 않게).
+        if (!cursor.reader.CanRead(static_cast<usize>(pathCount) * MessageBytesGuidBytes)) {
+            return MessageBytesCorrupt("a call path runs past the bytes");
         }
 
         if (severity > MessageBytesMaxSeverity) {
@@ -178,26 +206,49 @@ Result<void> ReadPlumeCompileMessages(Span<const uint8> bytes, NamePool& names,
         message.node = Guid{high, low};
         message.line = line;
         message.column = column;
-        if (!pin.IsEmpty()) {
-            auto interned = names.TryIntern(pin);
-            if (!interned) {
-                if (interned.Error() == ErrorCode::OutOfMemory) {
-                    return Result<void>::Failure(ErrorCode::OutOfMemory);
-                }
-
-                return MessageBytesCorrupt("a pin name cannot be a name");
-            }
-
-            message.pin = interned.Value();
+        message.emitter = Guid{emitterHigh, emitterLow};
+        message.role = static_cast<PlumeScriptRole>(role);
+        if (!message.callPath.TryReserve(pathCount)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
-        if (!message.subject.TryAppend(subject) || !read.TryPushBack(Move(message))) {
+        for (uint32 step = 0; step < pathCount; ++step) {
+            uint64 openerHigh = 0;
+            uint64 openerLow = 0;
+            if (!cursor.U64(openerHigh) || !cursor.U64(openerLow)) {
+                return MessageBytesCorrupt(cursor.cause);
+            }
+
+            if (!message.callPath.TryPushBack(Guid{openerHigh, openerLow})) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        if (!message.subject.TryAppend(subject) || !pins.TryPushBack(pin) ||
+            !read.TryPushBack(Move(message))) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
     }
 
     if (!cursor.reader.AtEnd()) {
         return MessageBytesCorrupt("bytes remain after the messages");
+    }
+
+    for (usize index = 0; index < read.Size(); ++index) {
+        if (pins[index].IsEmpty()) {
+            continue;
+        }
+
+        auto interned = names.TryIntern(pins[index]);
+        if (!interned) {
+            if (interned.Error() == ErrorCode::OutOfMemory) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            return MessageBytesCorrupt("a pin name cannot be a name");
+        }
+
+        read[index].pin = interned.Value();
     }
 
     out = Move(read);

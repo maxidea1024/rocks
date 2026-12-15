@@ -1,178 +1,376 @@
 #include <PlumeCompiler/PlumeCompileMessageCode.h>
 
-// 컴파일 메시지 영어 문구 틀이다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.4절). UE에
-// 같은 결함 문구가 있으면 그 문구를 따른다.
+#include <Core/Optional.h>
+#include <Localization/Loc.h>
+#include <PlumeCompiler/PlumeCompileMessageFormat.h>
+
+// 컴파일 메시지 문구다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.4절, 06.12.11 PU4e5).
+// code마다 Loc 하나이고 원문은 영어 틀이다. UE에 같은 결함 문구가 있으면 그 문구를 따른다.
 namespace rocks {
 
-StringView PlumeCompileMessageText(PlumeCompileMessageCode code) noexcept {
+namespace {
+
+// 문구 틀의 subject 자리다.
+constexpr StringView CompileMessageNameArgument = "{Name}";
+
+// code의 문구다(키 Plume.Compile.<code>, 원문은 영어 틀 — ICU 서식이라 '{Name}'은 ''{Name}''로
+// 쓴다). 모르는 code면 빈 값이다.
+Optional<TextLiteral> CompileMessageLiteral(PlumeCompileMessageCode code) noexcept {
     switch (code) {
     case PlumeCompileMessageCode::UnsupportedRole:
-        return "This script usage can't be compiled from a stage graph yet";
+        return Loc("Plume.Compile.UnsupportedRole",
+                   "This script usage can't be compiled from a stage graph yet");
     case PlumeCompileMessageCode::UnsupportedTarget:
-        return "This simulation target isn't supported yet";
+        return Loc("Plume.Compile.UnsupportedTarget", "This simulation target isn't supported yet");
     case PlumeCompileMessageCode::OutputNodeMissing:
-        return "The script has no output node for this stage";
+        return Loc("Plume.Compile.OutputNodeMissing",
+                   "The script has no output node for this stage");
     case PlumeCompileMessageCode::GraphCycle:
-        return "The graph contains a cycle";
+        return Loc("Plume.Compile.GraphCycle", "The graph contains a cycle");
     case PlumeCompileMessageCode::DisabledNodeUsed:
-        return "A disabled node's output is used but the node can't pass it through";
+        return Loc("Plume.Compile.DisabledNodeUsed",
+                   "A disabled node's output is used but the node can't pass it through");
     case PlumeCompileMessageCode::UnsupportedNode:
-        return "Node {Name} can't be compiled yet";
+        return Loc("Plume.Compile.UnsupportedNode", "Node {Name} can't be compiled yet",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::UnsupportedType:
-        return "Cannot handle type {Name}";
+        return Loc("Plume.Compile.UnsupportedType", "Cannot handle type {Name}",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::UnsupportedFeature:
-        return "{Name} isn't supported here yet";
+        return Loc("Plume.Compile.UnsupportedFeature", "{Name} isn't supported here yet",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::InvalidNodeProperties:
-        return "The node's properties can't be read {Name}";
+        return Loc("Plume.Compile.InvalidNodeProperties",
+                   "The node's properties can't be read {Name}",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::InvalidPinValue:
-        return "The pin value doesn't match its type {Name}";
+        return Loc("Plume.Compile.InvalidPinValue", "The pin value doesn't match its type {Name}",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::InvalidReadNamespace:
-        return "Variable {Name} is in a namespace that isn't valid for reading";
+        return Loc("Plume.Compile.InvalidReadNamespace",
+                   "Variable {Name} is in a namespace that isn't valid for reading",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::ConstantTypeMismatch:
-        return "Variable {Name} is a system constant, but its type is different!";
+        return Loc("Plume.Compile.ConstantTypeMismatch",
+                   "Variable {Name} is a system constant, but its type is different!",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::AttributeNotWritten:
-        return "Variable {Name} is read but no script writes it";
+        return Loc("Plume.Compile.AttributeNotWritten",
+                   "Variable {Name} is read but no script writes it",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::ExternalConstantWrite:
-        return "Variable {Name} is an external constant and can't be written";
+        return Loc("Plume.Compile.ExternalConstantWrite",
+                   "Variable {Name} is an external constant and can't be written",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::InvalidWriteNamespace:
-        return "Variable {Name} is in a namespace that isn't valid for writing in this stage; the "
-               "write is ignored";
+        return Loc(
+            "Plume.Compile.InvalidWriteNamespace",
+            "Variable {Name} is in a namespace that isn't valid for writing in this stage; the "
+            "write is ignored",
+            {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                     "operation name."});
     case PlumeCompileMessageCode::EngineManagedWrite:
-        return "Variable {Name} is managed by the engine and can't be written";
+        return Loc("Plume.Compile.EngineManagedWrite",
+                   "Variable {Name} is managed by the engine and can't be written",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::TypeMismatch:
-        return "Variable {Name} is used with a different type";
+        return Loc("Plume.Compile.TypeMismatch", "Variable {Name} is used with a different type",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::IncompatiblePinType:
-        return "A {Name} value can't be converted to this pin's type";
+        return Loc("Plume.Compile.IncompatiblePinType",
+                   "A {Name} value can't be converted to this pin's type",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::UnresolvedConversion:
-        return "The conversion types can't be resolved. Connect both sides";
+        return Loc("Plume.Compile.UnresolvedConversion",
+                   "The conversion types can't be resolved. Connect both sides");
     case PlumeCompileMessageCode::InvalidComponent:
-        return "The conversion component {Name} doesn't exist";
+        return Loc("Plume.Compile.InvalidComponent",
+                   "The conversion component {Name} doesn't exist",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::UnresolvedNumeric:
-        return "A numeric pin was not resolved to a known type.  Numeric pins must be connected or "
-               "must be converted to an explicitly typed pin in order to compile.";
+        return Loc(
+            "Plume.Compile.UnresolvedNumeric",
+            "A numeric pin was not resolved to a known type.  Numeric pins must be connected or "
+            "must be converted to an explicitly typed pin in order to compile.");
     case PlumeCompileMessageCode::IncompatibleOperandTypes:
-        return "The operand type {Name} doesn't match the other operands";
+        return Loc("Plume.Compile.IncompatibleOperandTypes",
+                   "The operand type {Name} doesn't match the other operands",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::StaticNotResolved:
-        return "The static value can't be resolved at compile time";
+        return Loc("Plume.Compile.StaticNotResolved",
+                   "The static value can't be resolved at compile time");
     case PlumeCompileMessageCode::FloatNumericInput:
-        return "The {Name} node cannot have float based numeric input pins.";
+        return Loc("Plume.Compile.FloatNumericInput",
+                   "The {Name} node cannot have float based numeric input pins.",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::IntegerNumericInput:
-        return "The {Name} node cannot have integer based numeric input pins.";
+        return Loc("Plume.Compile.IntegerNumericInput",
+                   "The {Name} node cannot have integer based numeric input pins.",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::ScriptNotFound:
-        return "Function call missing FunctionScript and invalid signature ({Name})";
+        return Loc("Plume.Compile.ScriptNotFound",
+                   "Function call missing FunctionScript and invalid signature ({Name})",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::CallCycle:
-        return "Function call {Name} calls a script that is already being called";
+        return Loc("Plume.Compile.CallCycle",
+                   "Function call {Name} calls a script that is already being called",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::CallInterfaceMismatch:
-        return "Function call is stale and needs to be refreshed.";
+        return Loc("Plume.Compile.CallInterfaceMismatch",
+                   "Function call is stale and needs to be refreshed.");
     case PlumeCompileMessageCode::StaticSwitchSetDirectly:
-        return "A switch node pin exists but is being set directly using Set node! Please use the "
-               "stack UI to resolve the conflict. Output Pin: {Name}";
+        return Loc(
+            "Plume.Compile.StaticSwitchSetDirectly",
+            "A switch node pin exists but is being set directly using Set node! Please use the "
+            "stack UI to resolve the conflict. Output Pin: {Name}",
+            {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                     "operation name."});
     case PlumeCompileMessageCode::RapidIterationType:
-        return "Variable: {Name} cannot be a RapidIterationParameter input node because it isn't "
-               "a supported type";
+        return Loc(
+            "Plume.Compile.RapidIterationType",
+            "Variable: {Name} cannot be a RapidIterationParameter input node because it isn't "
+            "a supported type",
+            {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                     "operation name."});
     case PlumeCompileMessageCode::RapidIterationFunctionParameter:
-        return "Variable: {Name} cannot be a function parameter because it is a "
-               "RapidIterationParameter type.";
+        return Loc("Plume.Compile.RapidIterationFunctionParameter",
+                   "Variable: {Name} cannot be a function parameter because it is a "
+                   "RapidIterationParameter type.",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::StaticSwitchOutOfRange:
-        return "The static switch value {Name} has no matching case; the nearest case is used";
+        return Loc("Plume.Compile.StaticSwitchOutOfRange",
+                   "The static switch value {Name} has no matching case; the nearest case is used",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::PositionOperand:
-        return "This operation cannot be used to for position types, as it would break large "
-               "world coordinates. To resolve this error, you can explicitly truncate the "
-               "position to vectors first.";
+        return Loc("Plume.Compile.PositionOperand",
+                   "This operation cannot be used to for position types, as it would break large "
+                   "world coordinates. To resolve this error, you can explicitly truncate the "
+                   "position to vectors first.");
     case PlumeCompileMessageCode::AddPositions:
-        return "The add operation cannot be used to add two positions. If this is intended, "
-               "convert one or all of them to vectors first.";
+        return Loc("Plume.Compile.AddPositions",
+                   "The add operation cannot be used to add two positions. If this is intended, "
+                   "convert one or all of them to vectors first.");
     case PlumeCompileMessageCode::SubtractPositions:
-        return "The subtract operation cannot be used for more than two positions.";
+        return Loc("Plume.Compile.SubtractPositions",
+                   "The subtract operation cannot be used for more than two positions.");
     case PlumeCompileMessageCode::MultiplyAddPositions:
-        return "The MultiplyAdd operation can only use positions for the addition, not the "
-               "multiplication part.";
+        return Loc("Plume.Compile.MultiplyAddPositions",
+                   "The MultiplyAdd operation can only use positions for the addition, not the "
+                   "multiplication part.");
     case PlumeCompileMessageCode::LerpPositions:
-        return "The Lerp operation can only lerp between two positions, not between a "
-               "position and another type.";
+        return Loc("Plume.Compile.LerpPositions",
+                   "The Lerp operation can only lerp between two positions, not between a "
+                   "position and another type.");
     case PlumeCompileMessageCode::ClampPositions:
-        return "The clamp operation can only clamp between positions, not between a "
-               "position and another type.";
+        return Loc("Plume.Compile.ClampPositions",
+                   "The clamp operation can only clamp between positions, not between a "
+                   "position and another type.");
     case PlumeCompileMessageCode::MinPositions:
-        return "The min operation cannot be used for a position and a non-position type.";
+        return Loc("Plume.Compile.MinPositions",
+                   "The min operation cannot be used for a position and a non-position type.");
     case PlumeCompileMessageCode::MaxPositions:
-        return "The max operation cannot be used for a position and a non-position type.";
+        return Loc("Plume.Compile.MaxPositions",
+                   "The max operation cannot be used for a position and a non-position type.");
     case PlumeCompileMessageCode::ComparePositions:
-        return "The comparison operation cannot be used for a position and a non-position "
-               "type.";
+        return Loc("Plume.Compile.ComparePositions",
+                   "The comparison operation cannot be used for a position and a non-position "
+                   "type.");
     case PlumeCompileMessageCode::ScriptTooLarge:
-        return "The script is too large for the VM ({Name})";
+        return Loc("Plume.Compile.ScriptTooLarge", "The script is too large for the VM ({Name})",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::InternalError:
-        return "Internal compiler error in {Name}";
+        return Loc("Plume.Compile.InternalError", "Internal compiler error in {Name}",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::CodeSyntax:
-        return "Plume code syntax error near '{Name}'";
+        return Loc("Plume.Compile.CodeSyntax", "Plume code syntax error near ''{Name}''",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::CodeUnsupported:
-        return "'{Name}' is not supported in Plume code";
+        return Loc("Plume.Compile.CodeUnsupported", "''{Name}'' is not supported in Plume code",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::CodeExpressionStatement:
-        return "The statement starting at '{Name}' is an expression, not an assignment or "
-               "declaration";
+        return Loc("Plume.Compile.CodeExpressionStatement",
+                   "The statement starting at ''{Name}'' is an expression, not an assignment or "
+                   "declaration",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::CodeTooDeep:
-        return "Plume code is nested too deeply at '{Name}'";
+        return Loc("Plume.Compile.CodeTooDeep", "Plume code is nested too deeply at ''{Name}''",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::CodeUnknownName:
-        return "Unknown name '{Name}' in Plume code";
+        return Loc("Plume.Compile.CodeUnknownName", "Unknown name ''{Name}'' in Plume code",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::CodeUnknownFunction:
-        return "Unknown function '{Name}' in Plume code";
+        return Loc("Plume.Compile.CodeUnknownFunction", "Unknown function ''{Name}'' in Plume code",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::CodeArgumentMismatch:
-        return "Function '{Name}' does not accept these arguments";
+        return Loc("Plume.Compile.CodeArgumentMismatch",
+                   "Function ''{Name}'' does not accept these arguments",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::CodeTypeMismatch:
-        return "Plume code type mismatch at '{Name}'";
+        return Loc("Plume.Compile.CodeTypeMismatch", "Plume code type mismatch at ''{Name}''",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::CodeNotAssignable:
-        return "'{Name}' cannot be assigned";
+        return Loc("Plume.Compile.CodeNotAssignable", "''{Name}'' cannot be assigned",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::CodeDuplicateName:
-        return "'{Name}' is already declared";
+        return Loc("Plume.Compile.CodeDuplicateName", "''{Name}'' is already declared",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::CodeLoopNotConstant:
-        return "Loop variable '{Name}' must have constant bounds";
+        return Loc("Plume.Compile.CodeLoopNotConstant",
+                   "Loop variable ''{Name}'' must have constant bounds",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::CodeLoopLimit:
-        return "Loop unrolls {Name} iterations, more than the limit";
+        return Loc("Plume.Compile.CodeLoopLimit",
+                   "Loop unrolls {Name} iterations, more than the limit",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::CodeUnknownParameterType:
-        return "Cannot determine the type of parameter '{Name}'";
+        return Loc("Plume.Compile.CodeUnknownParameterType",
+                   "Cannot determine the type of parameter ''{Name}''",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::CodeMapWriteWithoutOutput:
-        return "'{Name}' is written but the node has no parameter map output";
+        return Loc("Plume.Compile.CodeMapWriteWithoutOutput",
+                   "''{Name}'' is written but the node has no parameter map output",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::CodeGpuOnly:
-        return "Custom code node {Name} is GPU only and cannot run on the CPU";
+        return Loc("Plume.Compile.CodeGpuOnly",
+                   "Custom code node {Name} is GPU only and cannot run on the CPU",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::CustomHlslDynamicInputMissingOutputs:
-        return "Custom hlsl dynamic input signature should have one and only one output.";
+        return Loc("Plume.Compile.CustomHlslDynamicInputMissingOutputs",
+                   "Custom hlsl dynamic input signature should have one and only one output.");
     case PlumeCompileMessageCode::CustomHlslDynamicInputMissingInputs:
-        return "Custom hlsl dynamic input signature should have at least one input (a parameter "
-               "map).";
+        return Loc(
+            "Plume.Compile.CustomHlslDynamicInputMissingInputs",
+            "Custom hlsl dynamic input signature should have at least one input (a parameter "
+            "map).");
     case PlumeCompileMessageCode::CodeImplicitTruncation:
-        return "Implicit truncation of vector type at '{Name}'";
+        return Loc("Plume.Compile.CodeImplicitTruncation",
+                   "Implicit truncation of vector type at ''{Name}''",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::InvalidEmitterName:
-        return "Emitter name {Name} isn't valid";
+        return Loc("Plume.Compile.InvalidEmitterName", "Emitter name {Name} isn't valid",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::DuplicateEmitter:
-        return "Emitter {Name} appears more than once in the system";
+        return Loc("Plume.Compile.DuplicateEmitter",
+                   "Emitter {Name} appears more than once in the system",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::EmitterNotFound:
-        return "Emitter node refers to an emitter that isn't in the system ({Name})";
+        return Loc("Plume.Compile.EmitterNotFound",
+                   "Emitter node refers to an emitter that isn't in the system ({Name})",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::DuplicateEmitterRef:
-        return "Emitter {Name} is placed more than once in the same system stage";
+        return Loc("Plume.Compile.DuplicateEmitterRef",
+                   "Emitter {Name} is placed more than once in the same system stage",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::EmitterRefMissing:
-        return "Emitter {Name} has no emitter node in the system stage; the system graph needs "
-               "to be rebuilt";
+        return Loc("Plume.Compile.EmitterRefMissing",
+                   "Emitter {Name} has no emitter node in the system stage; the system graph needs "
+                   "to be rebuilt",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::DuplicateOutputNode:
-        return "More than one output node has the role {Name}; only the first is compiled";
+        return Loc("Plume.Compile.DuplicateOutputNode",
+                   "More than one output node has the role {Name}; only the first is compiled",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::StaticSwitchConstantUnresolved:
-        return "Unable to determine constant value {Name} for static switch";
+        return Loc("Plume.Compile.StaticSwitchConstantUnresolved",
+                   "Unable to determine constant value {Name} for static switch",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::PersistentIdsRequired:
-        return "Before the Particles.ID parameter can be used, the 'Requires persistent IDs' "
-               "option has to be activated in the emitter properties. Note that this comes with "
-               "additional memory and CPU costs.";
+        return Loc(
+            "Plume.Compile.PersistentIdsRequired",
+            "Before the Particles.ID parameter can be used, the 'Requires persistent IDs' "
+            "option has to be activated in the emitter properties. Note that this comes with "
+            "additional memory and CPU costs.");
     case PlumeCompileMessageCode::ParameterNotProvided:
-        return "Parameter {Name} is read but nothing provides its value; it will be zero";
+        return Loc("Plume.Compile.ParameterNotProvided",
+                   "Parameter {Name} is read but nothing provides its value; it will be zero",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::EmitterStateNotWritten:
-        return "Emitter {Name} has no execution state written by the system; it will not run";
+        return Loc("Plume.Compile.EmitterStateNotWritten",
+                   "Emitter {Name} has no execution state written by the system; it will not run",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     case PlumeCompileMessageCode::SystemStateNotWritten:
-        return "The system has no execution state written by its scripts; it will not run";
+        return Loc("Plume.Compile.SystemStateNotWritten",
+                   "The system has no execution state written by its scripts; it will not run");
     case PlumeCompileMessageCode::LiveConstantTypeMismatch:
-        return "Value for {Name} has a different type than the compiled parameter; the default "
-               "value is used";
+        return Loc("Plume.Compile.LiveConstantTypeMismatch",
+                   "Value for {Name} has a different type than the compiled parameter; the default "
+                   "value is used",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
+    case PlumeCompileMessageCode::DuplicateParameter:
+        return Loc("Plume.Compile.DuplicateParameter", "Parameter {Name} is given more than once",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     }
 
-    return StringView();
+    return Optional<TextLiteral>();
+}
+
+} // namespace
+
+StringView PlumeCompileMessageText(PlumeCompileMessageCode code) noexcept {
+    const Optional<TextLiteral> literal = CompileMessageLiteral(code);
+    return literal.HasValue() ? literal->Source() : StringView();
+}
+
+Text FormatPlumeCompileMessage(const PlumeCompileMessage& message) noexcept {
+    const Optional<TextLiteral> literal = CompileMessageLiteral(message.code);
+    if (!literal.HasValue()) {
+        return Text();
+    }
+
+    if (literal->Source().Contains(CompileMessageNameArgument, StringComparison::CaseSensitive)) {
+        return literal->Format({{"Name", Text::FromValue(message.subject.View())}});
+    }
+
+    return *literal;
 }
 
 PlumeCompileSeverity PlumeCompileMessageSeverity(PlumeCompileMessageCode code) noexcept {

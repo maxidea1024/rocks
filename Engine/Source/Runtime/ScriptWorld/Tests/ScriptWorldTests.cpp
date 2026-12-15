@@ -1016,8 +1016,9 @@ TEST(ScriptWorld_SparksSubobjectDestroyedWithOwner) {
     CHECK(logs.Warnings() == 0);
 }
 
-// 묶기·풀기 오류: session 없는 World NotFound, 묶인 session 다시 묶기 InvalidArgument, Shutdown 전
-// EndWorld WrongContext, 다른 World EndWorld InvalidArgument.
+// 묶기·풀기 오류: 바깥 session 없는 World에는 서비스가 생기지 않는다(35장 32.93절 f-D1 — catalog
+// 호스트의 스크립트 없는 World), 묶인 session 다시 묶기 InvalidArgument, Shutdown 전 EndWorld
+// WrongContext, 다른 World EndWorld InvalidArgument.
 TEST(ScriptWorld_BindErrors) {
     Logs logs;
     Fixture fixture;
@@ -1025,8 +1026,10 @@ TEST(ScriptWorld_BindErrors) {
     {
         UniquePtr<World> lonely = fixture.Make(3, ScriptOnly, WorldKind::Game, false);
         REQUIRE(lonely);
-        CHECK(lonely->Initialize().Error() == ErrorCode::NotFound);
+        REQUIRE(lonely->Initialize());
+        CHECK(lonely->GetSubsystem<ScriptWorldSubsystem>() == nullptr);
         CHECK(fixture.session.Runtime() == nullptr);
+        CHECK(lonely->Shutdown());
     }
 
     REQUIRE(fixture.Start());
@@ -1038,7 +1041,6 @@ TEST(ScriptWorld_BindErrors) {
     CHECK(fixture.session.EndWorld(world).Error() == ErrorCode::WrongContext);
     CHECK(fixture.session.EndWorld(*fixture.other).Error() == ErrorCode::InvalidArgument);
     CHECK(fixture.session.Runtime() != nullptr);
-    CHECK(logs.Contains("give no script session"));
     CHECK(logs.Contains("already bound"));
     CHECK(logs.Contains("before World"));
 }

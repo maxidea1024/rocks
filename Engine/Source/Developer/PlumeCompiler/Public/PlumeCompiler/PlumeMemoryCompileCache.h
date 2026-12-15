@@ -16,7 +16,9 @@
 //
 // 인자: byteBudget은 원소 크기 합의 상한이다.
 // 오류: Store에서 byteBudget보다 큰 원소는 저장하지 않고 CapacityExceeded, 할당 실패 OutOfMemory.
-// 스레드: 모든 함수를 여러 스레드가 함께 불러도 된다(잠금 하나로 지킨다).
+// 스레드: 모든 함수를 여러 스레드가 함께 불러도 된다(잠금 하나로 지킨다 — Find의 원소 사본도
+// 잠금 안에서 만든다). 버리기는 원소마다 모두 훑으므로(O(n)) 편집기 시스템 수(수백) 규모를
+// 전제한다.
 namespace rocks {
 
 class ROCKS_PLUMECOMPILER_API PlumeMemoryCompileCache final : public PlumeCompileCache {

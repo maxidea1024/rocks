@@ -17,6 +17,21 @@
 // ClothSolverSetup.cpp, 진행 쪽은 ClothSolverIntegration.cpp다.
 namespace rocks::cloth_solver {
 
+// UE FMath::Clamp(v, low, high)다(v < low ? low : (v < high ? v : high) — NaN은 high).
+inline float ClothClamp(float value, float low, float high) noexcept {
+    return value < low ? low : (value < high ? value : high);
+}
+
+// UE FMath::Abs(float)다.
+inline float ClothAbs(float value) noexcept {
+    return value < 0.0f ? -value : value;
+}
+
+// legacy 설정 변환의 켜짐 규칙이다: low > 0 또는 high > 0.
+inline bool ClothWeightedEnabled(const ClothWeightedValue& value) noexcept {
+    return value.low > 0.0f || value.high > 0.0f;
+}
+
 // 9.2.2절: sim 메시 indices를 복사하고 같은 정점을 둘 이상 가진 삼각형을 뒤에서부터
 // RemoveAtSwap으로 지운다. out은 비어 있어야 한다. 실패는 할당 오류다(out은 비어 있다).
 Result<void> BuildSimTriangles(const ClothSimMesh& mesh, Array<uint32>& out) noexcept;
@@ -56,8 +71,8 @@ void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth, 
                         float dt, uint32 iterationCount) noexcept;
 
 // UE FMath::Loge·Exp(float) 자리다. DeterministicMath double 계산을 float로 돌린다(9.2.6절 2).
-float Loge(float value) noexcept;
-float Exp(float value) noexcept;
+float ClothLoge(float value) noexcept;
+float ClothExp(float value) noexcept;
 
 // LOD sim 메시에서 대상이 target인 첫 weight map이다. 길이가 vertexCount와 다르면 없음(nullptr)이다
 // (UE FPBDWeightMap·FPBDFlatWeightMapView 규칙).
@@ -69,6 +84,10 @@ const Array<float>* FindWeightMap(const ClothSimMesh& mesh, ClothWeightTarget ta
 // 2), 정리 뒤 — 색칠 전)이다.
 Result<void> CollectEdgePairs(const ClothSolverState& state, const ClothSolverLod& lod,
                               Allocator& allocator, Array<uint32>& outPairs) noexcept;
+// 9.5.2절 인접 요소다: 가장자리를 공유하는 두 삼각형마다 (e0, e1, p, q) 넷(UE
+// GetUniqueAdjacentElements 순서, 고정 정리 전)이다.
+Result<void> CollectAdjacentElements(const ClothSolverLod& lod, Allocator& allocator,
+                                     Array<uint32>& outElements) noexcept;
 // 굽힘 spring 후보 쌍(건너 가장자리, 정리 뒤 — 색칠 전)이다.
 Result<void> CollectCrossEdgePairs(const ClothSolverState& state, const ClothSolverLod& lod,
                                    Allocator& allocator, Array<uint32>& outPairs) noexcept;
@@ -76,14 +95,19 @@ Result<void> CollectCrossEdgePairs(const ClothSolverState& state, const ClothSol
 Result<void> CollectAreaConstraints(const ClothSolverState& state, const ClothSolverLod& lod,
                                     Allocator& allocator, ClothAreaConstraints& out) noexcept;
 // 구속마다 valence개 입자 번호를 가진 목록을 UE 탐욕 색칠 순서로 다시 늘어놓는다(같은 목록을 다시
-// 칠하면 순서가 그대로다). 같은 자리의
-// 기준 길이·bary(없으면 nullptr)도 같이 옮긴다.
+// 칠하면 순서가 그대로다). 같은 자리의 기준 길이·rest angle·bary(없으면 nullptr)도 같이 옮긴다.
 Result<void> ColorConstraints(const ClothSolverState& state, const ClothSolverLod& lod,
                               uint32 valence, Allocator& allocator, Array<uint32>& particles,
                               Array<float>* restLengths, Array<float>* barys) noexcept;
 
-// 9.4절: LOD 하나의 가장자리·굽힘 spring·면적 구속을 만든다(켜짐·weight map 번호 포함). 실패는 할당
-// 오류다.
+// 9.4.2절: 구속마다 강성 표 번호를 만든다(weightMap이 있고 구속이 있으면 표 16칸). stiffness는 처음
+// 값으로 되돌린다. 실패는 할당 오류다.
+Result<void> BuildStiffnessIndices(const ClothSolverLod& lod, const Array<float>* weightMap,
+                                   const Array<uint32>& particles, uint32 valence,
+                                   ClothStiffness& stiffness, Array<uint8>& outIndices) noexcept;
+
+// 9.4절–9.6절: LOD 하나의 가장자리·굽힘 spring·굽힘 요소·면적·tether·최대 거리·backstop·anim drive
+// 구속을 만든다(켜짐·weight map 번호 포함). 실패는 할당 오류다.
 Result<void> BuildLodConstraints(const ClothSolverState& state, ClothSolverLod& lod,
                                  const ClothConfig& config, const ClothSimMesh& mesh,
                                  Allocator& allocator) noexcept;
@@ -98,5 +122,52 @@ bool UsesWeightMap(const ClothStiffness& stiffness) noexcept;
 // 9.4.4절: 구속 묶음 하나를 색칠 순서대로 p에 한 번 적용한다.
 void ApplySprings(ClothSolverState& state, const ClothSpringConstraints& springs) noexcept;
 void ApplyAreas(ClothSolverState& state, const ClothAreaConstraints& areas) noexcept;
+
+// 9.5.3절: 두 삼각형 (p1, p2, p3)·(p2, p1, p4) 사이 각도(공유 가장자리 p1–p2, [−π, π])와 네 입자의
+// 기울기다(UE CalcAngle·CalcGradients).
+float BendingAngle(const Vec3& p1, const Vec3& p2, const Vec3& p3, const Vec3& p4) noexcept;
+void BendingGradients(const Vec3& p1, const Vec3& p2, const Vec3& p3, const Vec3& p4,
+                      Vec3 (&gradients)[4]) noexcept;
+
+// 9.5.2절: 굽힘 요소를 만든다(정리·평평함 rest angle·색칠·강성 번호). x·invM은 시작 pose다. 실패는
+// 할당 오류다.
+Result<void> BuildBendingElements(const ClothSolverState& state, ClothSolverLod& lod,
+                                  const ClothConfig& config, const ClothSimMesh& mesh,
+                                  Allocator& allocator) noexcept;
+
+// 9.5.4절: substep init — 요소마다 x로 buckled를 정한다(bucklingRatio는 미리 넣는다).
+void InitBendingElements(const ClothSolverState& state, ClothBendingElements& elements) noexcept;
+
+// 9.5.4절: 굽힘 요소를 색칠 순서대로 p에 한 번 적용한다.
+void ApplyBendingElements(ClothSolverState& state, const ClothBendingElements& elements) noexcept;
+
+// 9.6.1절: LOD 하나의 tether·최대 거리·backstop·anim drive를 켜고 입자 표 번호를 만든다(map은 천
+// 데이터를 가리킨다). 실패는 할당 오류다.
+Result<void> BuildLodAttachments(ClothSolverLod& lod, const ClothConfig& config,
+                                 const ClothSimMesh& mesh) noexcept;
+
+// 9.6.2절·9.6.3절: 이번 Step의 frame 배율을 천에 넣고, delta > 0인 첫 Step이거나 천 설정
+// tetherScale이 바뀐 delta > 0 Step이면 tether 배율 표에 쓸 메시 배율도 바꾼다(delta 0 Step은 세지
+// 않는다).
+void UpdateClothScales(ClothSolverCloth& cloth, const ClothSolverFrame& frame) noexcept;
+
+// 9.6.3절: tether 배율 표를 clamp(low·high, 0.01, 10) × meshScale로 준비한다(값이 바뀌었을 때만).
+void PrepareTetherScale(ClothWeightTable& scale, const ClothWeightedValue& value,
+                        float meshScale) noexcept;
+
+// 9.6.3절 HasWeightMap: 표가 1칸보다 크고 |low′ − high′| > 1e-4다.
+bool UsesWeightTable(const ClothWeightTable& table) noexcept;
+
+// 9.6.4절: tether를 목록 순서대로 p에 한 번 적용한다(init 마지막).
+void ApplyTethers(ClothSolverState& state, const ClothSolverLod& lod) noexcept;
+
+// 9.6.5절: 최대 거리다. scale = meshScale × maxDistanceScale이다.
+void ApplyMaxDistance(ClothSolverState& state, const ClothSolverLod& lod, float scale) noexcept;
+
+// 9.6.6절: backstop이다.
+void ApplyBackstop(ClothSolverState& state, const ClothSolverLod& lod, float meshScale) noexcept;
+
+// 9.6.7절: anim drive다. dt는 substep dt다.
+void ApplyAnimDrive(ClothSolverState& state, const ClothSolverLod& lod, float dt) noexcept;
 
 } // namespace rocks::cloth_solver

@@ -19,11 +19,14 @@ namespace rocks {
 
 namespace {
 
-// 서비스를 만드는 World 종류다(Game·Tryout — 편집·미리보기 World는 runtime을 공유하지 않는다,
-// SR-D2).
+// 서비스를 만드는 World다: Game·Tryout 종류(WorldSubsystemGameOnly — 편집·미리보기 World는
+// runtime을 공유하지 않는다, SR-D2)이고 바깥 계층이 스크립트 session을 내놓는다(35장 32.93절
+// f-D1 — catalog로 올리므로 스크립트 session 소유자가 없는 호스트·프로그램 없는 Tryout의 World에는
+// 생기지 않는다).
 bool WantsScripts(const void* owner) noexcept {
-    const WorldKind kind = static_cast<const World*>(owner)->Kind();
-    return kind == WorldKind::Game || kind == WorldKind::Tryout;
+    const World& world = *static_cast<const World*>(owner);
+    return WorldSubsystemGameOnly(owner) &&
+           world.FindOuterSubsystem(SubsystemKeyOf<ScriptSession>()) != nullptr;
 }
 
 constexpr EngineStage ScriptStages[] = {EngineStage::ScriptInput, EngineStage::ScriptFixedResume,

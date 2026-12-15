@@ -40,6 +40,8 @@ constexpr TextId KeyViewerAssetId{0x00000000000000abULL, 0x0123456789abcdefULL};
 constexpr uint64 KeyViewerAssetRevision = 5;
 // 키 없는 Localized 줄이다(TextId는 Core Guid "{}" 표준형).
 constexpr char KeyViewerAssetLine[] = "id 00000000-0000-00ab-0123-456789abcdef  (missing)";
+// 메타데이터 문구 줄이다(Text::Metadata — 키 없이 meta와 TextId).
+constexpr char KeyViewerMetadataLine[] = "meta 00000000-0000-00ab-0123-456789abcdef  (missing)";
 // 넘침 시험의 부분 수다(TextKeyViewMaxParts보다 하나 많다).
 constexpr usize KeyViewerOverflowParts = TextKeyViewMaxParts + 1;
 // 키 보기 무대 버튼의 내용 여백이다(여백을 가리켜도 버튼의 레이블을 찾는다).
@@ -248,6 +250,14 @@ TEST(TextKeyViewer_DescribesLines) {
     const Text asset =
         MakeTestLocalizedText(KeyViewerAssetId, KeyViewerAssetRevision, "Asset title");
     CHECK(KeyViewerLines(allocator, asset, context).View() == KeyViewerAssetLine);
+
+    // 메타데이터 문구(저장 형태가 없다 — 6.2절)는 meta와 id다. Format 인자로 들어가도 줄이 된다.
+    auto metadata = Text::Metadata(KeyViewerAssetId, "Max Health");
+    REQUIRE(metadata);
+    CHECK(KeyViewerLines(allocator, metadata.Value(), context).View() == KeyViewerMetadataLine);
+    const Text labelled =
+        Text::Format(Text::FromValue("{Name}:"), {{"Name", metadata.Value().Clone()}});
+    CHECK(KeyViewerLines(allocator, labelled, context).View() == KeyViewerMetadataLine);
 
     // 부분이 없으면 한 줄 안내다.
     CHECK(KeyViewerLines(allocator, Text::FromValue("42"), context).View() ==

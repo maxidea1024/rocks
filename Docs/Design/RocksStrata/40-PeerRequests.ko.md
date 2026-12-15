@@ -1,6 +1,6 @@
 ## 40. 다른 세션 요청(편집 World subsystem·native 부가 byte)
 
-상태: 개정 6(2026-12-16 — NP1 세부, 40.6절). 개정 5(2026-12-16 — WS1 리뷰 반영: ComponentAssetLoader·BodyMaterialResolver 기본 판정, 40.2절 순서, 공용 pool 후속 SN1. 지형 TNR17 접수, 단계 EF1). 개정 4(2026-12-16 — WS1 구현: Audio는 둘 다, BodyMaterialResolver는 게임 전용, 호스트 폐포 사실, 편집 World 이름 pool). 개정 3(2026-12-15 — WS1 세부, STD221). 개정 2(2026-12-15 — 지형 답: 시작 묶음 요구). 개정 1(2026-12-15 — 지형 TNR14·TNR15 접수, 방향과 단계만. 세부는 단계 착수 때 이 장에 먼저 적는다).
+상태: 개정 8(2026-12-16 — NP2 세부, 40.8절). 개정 7(2026-12-16 — NP1 리뷰 반영: 짝은 같은 클래스 선언, 되살리기는 등록 전에 읽음, native 실패는 구조 실패와 따로). 개정 6(2026-12-16 — NP1 세부, 40.6절). 개정 5(2026-12-16 — WS1 리뷰 반영: ComponentAssetLoader·BodyMaterialResolver 기본 판정, 40.2절 순서, 공용 pool 후속 SN1. 지형 TNR17 접수, 단계 EF1). 개정 4(2026-12-16 — WS1 구현: Audio는 둘 다, BodyMaterialResolver는 게임 전용, 호스트 폐포 사실, 편집 World 이름 pool). 개정 3(2026-12-15 — WS1 세부, STD221). 개정 2(2026-12-15 — 지형 답: 시작 묶음 요구). 개정 1(2026-12-15 — 지형 TNR14·TNR15 접수, 방향과 단계만. 세부는 단계 착수 때 이 장에 먼저 적는다).
 
 ### 40.1 받은 요청
 
@@ -38,7 +38,7 @@
 |---|---|---|
 | WS1 | 편집 World subsystem(STD219·STD221): 세부는 40.5절(개정 3 — 시작 묶음은 이미 셸 앞, 40.2절 7) | EditorBackend 시험(catalog 형이 편집 World에 생김·게임 전용은 생략·생략 이유·설정 문맥), World 시험(공용 판정), self-test, Tryout 회귀 |
 | NP1 | native 부가 byte hook 표(STD220)와 구조 삭제 undo 스냅샷: 세부는 40.6절(개정 6) | 시험 fixture 형으로 삭제 → undo 왕복이 부가 byte 그대로, 읽기 실패 `CorruptData` |
-| NP2 | Tryout World 복제(`EncodeLevelForTryout`)의 부가 byte — 레벨 패키지가 같은 데이터를 bulk로 싣는다면(지형 TNR13) 그 길을 따르고 이 단계는 확인만 | Tryout 복제 왕복 |
+| NP2 | Tryout World 복제(`EncodeLevelForTryout`)의 부가 byte: 세부는 40.8절(개정 8 — TNR13 bulk를 기다리지 않는다, 저장하지 않은 편집도 가야 한다) | Tryout 복제 왕복·등록 전 읽기·EditorOnly 제외·읽기 실패 |
 | NP3 | Actor 복제·복사·붙여넣기 명령이 생길 때 같은 hook을 부른다 | 그 명령의 시험에 같이 |
 | EF1 | 편집 동반 필드(TNR17): 세부는 착수 때 이 장에 먼저 적는다(ChangeNotification 편집 형식·hook 쪽은 그 스펙 개정과 함께 — CU5 담당 세션은 몫을 끝냈고 기록·undo가 EditorBackend 소관이라 Strata가 맡는다) | 동반 필드를 hook이 쓰는 편집 → undo가 둘 다 되돌림(`AfterUndo` fields 포함), Interactive(drag) 경로도 같음 |
 | SN1 | 공용 이름 pool(40.2절 11): 호스트 설정 문맥(`HostSettings`)과 셸 에셋 타입 세션이 이름 pool 하나를 나눈다 — 편집 World의 Navigation "different name pool" Warning을 없앤다(Tryout·게임 World 쪽은 엔진 pool과 설정 pool의 같은 문제라 함께 본다). 세부는 착수 때 | 셸 편집 World 열기에 그 Warning 없음(self-test 로그), 설정 Name과 World Name 직접 비교 |
@@ -65,19 +65,20 @@
 UE 근거: `FTransaction::FObjectRecord`는 객체를 `Serialize`로 통째로 기록하므로 `ULandscapeComponent`의 편집 원천(리플렉션 밖 데이터 포함 — `Serialize`가 직접 쓴다)이 삭제 undo·복제에 함께 실린다. Rocks 스냅샷은 리플렉션 graph(`SaveObjectGraphSet`)라 리플렉션 밖 데이터를 형이 직접 써야 한다(STD220).
 
 1. **타입 hook(ChangeNotification CN-D30 — 편집 hook 묶음).** 클래스가 `Result<void> WriteNativeEditData(NativeEditDataWriter&) const noexcept`와 `Result<void> ReadNativeEditData(NativeEditDataReader&) noexcept`를 둘 다 선언하면 생성 코드가 감지해 `RuntimeTypeOps::editHooks`의 새 칸 `writeNativeEditData`·`readNativeEditData`에 싣는다(에디터 데이터 빌드만 — CN-D26, 감지·모양 검사는 CN-D17·CN-D27과 같은 방식, 어긋난 모양은 RMC2906). 매개변수 형식 `NativeEditDataWriter`·`NativeEditDataReader`(ObjectRuntime `Object/NativeEditData.h` — 늘 컴파일)가 편집 전용이라 이름이 같은 다른 함수는 hook이 아니다.
-   - **짝:** 둘 중 하나만 선언하면 생성 코드가 RMC2906 문구로 거부한다. 등록은 클래스 자신의 짝을 보고 하나만 있으면 InvalidArgument다(손 함수표 — 등록 오류는 부르는 쪽이 알린다). 둘 다 없으면 기반의 짝을 함께 물려받는다(한쪽만 물려받지 않는다 — 기반 형식과 파생 형식이 섞이지 않게).
-   - **writer:** `Write(Span<const uint8>)`·`Reserve(usize)`·`Size()`. 끝에 붙이기만 한다. 형식과 판 번호는 형이 정해 자기 byte 안에 둔다(지형 2.3절 판 1).
+   - **짝:** 둘 중 하나만 보이거나, 둘이 보이지만 선언한 클래스가 다르면(파생이 한쪽만 다시 선언 — 개정 7) 생성 코드가 RMC2906 문구로 거부한다. 이름 가림도 같다: 파생이 다른 매개변수의 같은 이름 함수로 기반 hook 한쪽을 가려 짝이 깨지면 거부한다(가리는 함수 자체는 hook이 아니지만 짝을 깨므로 — 둘 다 가리면 오류 없이 짝이 없는 형이다). 등록은 클래스 자신의 짝을 보고 하나만 있으면 InvalidArgument다(손 함수표 — 등록 오류는 부르는 쪽이 알린다). 둘 다 없으면 기반의 짝을 함께 물려받는다(한쪽만 물려받지 않는다 — 기반 형식과 파생 형식이 섞이지 않게).
+   - **writer:** `Write(Span<const uint8>)`·`Reserve(usize)`(크기 합이 넘치면 CapacityExceeded)·`Size()`. 끝에 붙이기만 한다. 형식과 판 번호는 형이 정해 자기 byte 안에 둔다(지형 2.3절 판 1).
    - **reader:** `Bytes()`(그 형이 쓴 byte 전체). 읽기 실패는 형이 고른 오류(손상이면 `CorruptData`)이고, 실패한 객체의 native 상태는 형이 정한 빈 상태로 둔다 — 부르는 쪽이 Error 로그를 남기고 실패를 돌려주므로 조용한 빈 데이터가 아니다.
    - hook은 객체 소유 스레드·접근 문맥에서 부른다(`ObjectAccessScope`). hook 안에서 Registry 구조(만들기·파괴)를 바꾸지 않는다.
+   - **읽는 때(개정 7):** 구조 되살리기에서는 객체를 로드한 뒤·World 편입(등록·FinishSpawning) 전에 read hook을 부른다(UE 순서 — `UActorComponent::PreEditUndo`가 등록을 풀고 `FTransaction`이 `Serialize`로 되돌린 뒤 `PostEditUndo`가 다시 등록한다, `ActorComponent.cpp`). 그래서 등록이 만드는 파생 상태(렌더 proxy·물리 형상)는 되읽은 데이터로 만들어진다. read hook은 자기 데이터만 되돌리고 World·등록 상태를 가정하지 않는다.
 2. **블록(ObjectRuntime, 에디터 데이터 빌드).** 노드 목록 하나에 대한 부가 byte 블록이다.
-   - `AppendNativeEditData(registry, access, nodes, out)`: 노드 순서대로 write hook이 있는 객체마다 레코드를 `out` 끝에 붙인다. hook 있는 노드가 없으면 아무것도 붙이지 않는다(빈 블록 = byte 0). 오류: hook 오류(형 이름·객체 handle과 Error 로그 — `out`은 호출 전 크기로 되돌린다), 레코드 크기가 `uint32`를 넘음 CapacityExceeded, 할당 실패.
-   - `ApplyNativeEditData(registry, access, nodes, block)`: 빈 블록은 성공이다. 레코드마다 `nodes[index]`의 read hook을 부른다. 형식 오류(판·길이 잘림·남는 byte)·색인이 범위 밖·지금 형 이름이 기록과 다름·read hook 없음은 `CorruptData`와 Error 로그다. hook 실패는 Error 로그와 그 오류다. 한 레코드가 실패해도 나머지 레코드를 계속 읽고 첫 오류를 돌려준다(다른 객체의 데이터는 살린다). 블록 머리가 깨졌으면 아무것도 읽지 않는다.
+   - `AppendNativeEditData(registry, access, nodes, out)`: 노드 순서대로 write hook이 있는 객체마다 레코드를 `out` 끝에 붙인다. hook 있는 노드가 없으면 아무것도 붙이지 않는다(빈 블록 = byte 0). 오류: 타입 조회·Resolve의 오류(StaleHandle·Destroyed 등), hook 오류(형 이름·객체 handle과 Error 로그), 노드 색인·형 이름 길이·데이터 길이가 `uint32`를 넘음 CapacityExceeded(Error 로그), 할당 실패. 실패하면 `out`은 호출 전 크기로 되돌린다.
+   - `ApplyNativeEditData(registry, access, nodes, block)`: 빈 블록은 성공이다. 레코드마다 `nodes[index]`의 read hook을 부른다. 형식 오류(판·길이 잘림·남는 byte·노드 색인이 앞 레코드보다 크지 않음 — Append는 늘 올라가게 쓴다, 개정 7)·색인이 범위 밖·지금 형 이름이 기록과 다름·read hook 없음은 `CorruptData`와 Error 로그다. 타입 조회·Resolve의 오류와 hook 실패는 Error 로그와 그 오류다. 레코드가 잘리면 그 앞 레코드는 읽었고 거기서 멈춘다. 한 레코드가 실패해도 나머지 레코드를 계속 읽고 첫 오류를 돌려준다(다른 객체의 데이터는 살린다). 블록 머리가 깨졌으면 아무것도 읽지 않는다.
    - **형식 판 1(little-endian, 메모리·같은 프로세스 전용 — 파일로 쓰지 않는다):** `uint32 판(1)`, `uint32 레코드 수`, 레코드마다 `uint32 노드 색인`, `uint32 형 이름 길이` + 형 이름(UTF-8 — `TypeSchema::name`), `uint32 데이터 길이` + 데이터. 형 이름은 되살린 객체가 같은 형인지 대조한다.
-3. **구조 스냅샷(EditorBackend `SubtreeRecord`, 17장 17.5절).** `Snapshot`이 리플렉션 graph 뒤에 `AppendNativeEditData(entry.nodes)`로 항목의 `nativeData`를 채운다(실패는 스냅샷 실패 — 삭제는 아무것도 지우지 않고 끊기를 되돌린다, 17.3절). `RestoreAll`은 항목을 되살리고 자식 순서를 맞춘 뒤 `ApplyNativeEditData(entry.nodes, nativeData)`다. 실패하면 Error("Native edit data of {Kind} #{Slot} could not be restored") 뒤 그 오류를 첫 오류로 두지만 항목은 되살아난 채다(객체는 있고 native 상태만 형이 정한 빈 상태 — 적용 실패는 TransactionHistory가 알린다). `SnapshotBytes`에 `nativeData` 크기를 더한다. 생성 기록(Spawn)의 undo 쪽 스냅샷도 같은 길이다.
+3. **구조 스냅샷(EditorBackend `SubtreeRecord`, 17장 17.5절).** `Snapshot`이 리플렉션 graph 뒤에 `AppendNativeEditData(entry.nodes)`로 항목의 `nativeData`를 채운다(실패는 스냅샷 실패 — 삭제는 아무것도 지우지 않고 끊기를 되돌린다, 17.3절). `RestoreAll`은 `World::RestoreActor`·`RestoreComponent`에 로드 뒤 콜백(`WorldRestoreLoaded` — 개정 7, 편입 전)을 넘겨 그 안에서 `ApplyNativeEditData(entry.nodes, nativeData)`를 부른다(1의 읽는 때). 실패하면 Error("Native edit data of {Kind} #{Slot} could not be restored ({Error})")를 남기고 되살리기는 계속한다 — 항목은 되살아나고 hold를 놓으며(객체는 있고 native 상태만 형이 정한 빈 상태) 구조 실패가 아니다(개정 7 — 구조 실패로 세면 Cancel이 이미 되돌린 Transaction을 닫힌 채 남긴다). 단계는 마지막 적용의 native 실패 수와 첫 오류를 `StructuralStep::LastNativeData()`로 내고, TransactionHistory가 `TransactionOutcome::nativeDataFailed`·`nativeDataError`에 더하며, EditCommands undo·redo는 그 오류로 Failed를 알린다(구조 실패가 없을 때). `SnapshotBytes`에 `nativeData` 크기를 더한다. 생성 기록(Spawn)의 undo 쪽 스냅샷도 같은 길이다.
 4. **시험.**
-   - ObjectRuntime(FoundationTests — fixture `ReflectionTestFixtures/NativeEditFixture.h`의 hook 있는 형): 왕복(hook 있는 형·없는 형 섞인 노드 — 레코드는 hook 있는 것만), 빈 블록, 손상(판·잘림·남는 byte·색인 범위·형 이름 다름·read hook 없음 → `CorruptData`), hook 쓰기 실패(`out` 크기 그대로)·읽기 실패(나머지 레코드는 읽음·첫 오류), 상속(파생 함수표 짝이 비면 기반 짝을 물려받음 — 생성 코드는 모든 `GeneratedType`이 friend라 파생도 기반 private 짝을 찾아 채우므로 손 함수표로 본다), 손 함수표 짝 하나 InvalidArgument.
-   - meta(ToolTests `Meta.EditHooks`): 두 hook 감지·두 빌드 조합 컴파일, 모양 어긋남·짝 하나 RMC2906 거부.
-   - EditorBackend(EditorTests — fixture `WorldTestFixtures`의 native 데이터 component): Actor 삭제 → undo → redo → undo, Component 삭제 → undo에서 native byte 그대로, 읽기 실패 형은 undo 결과(`TransactionOutcome`)가 구조 실패 1·`structuralError` `CorruptData`이고 Error 로그(항목·블록), 객체는 되살아나고 native 상태만 빈 상태.
+   - ObjectRuntime(FoundationTests — fixture `ReflectionTestFixtures/NativeEditFixture.h`의 hook 있는 형): 왕복(hook 있는 형·없는 형 섞인 노드 — 레코드는 hook 있는 것만), 빈 블록, 손상(판·잘림 — 둘째 레코드가 잘리면 첫째는 읽음·남는 byte·색인 범위·색인 중복·형 이름 다름·read hook 없음 → `CorruptData`), writer `Reserve` 넘침 CapacityExceeded, hook 쓰기 실패(`out` 크기 그대로)·읽기 실패(나머지 레코드는 읽음·첫 오류), 상속(파생 함수표 짝이 비면 기반 짝을 물려받음 — 생성 코드는 모든 `GeneratedType`이 friend라 파생도 기반 private 짝을 찾아 채우므로 손 함수표로 본다), 손 함수표 짝 하나 InvalidArgument.
+   - meta(ToolTests `Meta.EditHooks`): 두 hook 감지·두 빌드 조합 컴파일, 모양 어긋남·짝 하나·파생이 한쪽만 다시 선언·이름 가림으로 짝이 깨짐 RMC2906 거부.
+   - EditorBackend(EditorTests — fixture `WorldTestFixtures`의 native 데이터 component): Actor 삭제 → undo → redo → undo, Component 삭제 → undo에서 native byte 그대로, 읽기 실패 형은 undo 결과(`TransactionOutcome`)가 구조 실패 0·`nativeDataFailed` 1·`nativeDataError` `CorruptData`이고 Error 로그(항목·블록), 객체는 되살아나고 native 상태만 빈 상태, Cancel이면 Transaction이 남지 않음(개정 7). 쓰기 실패 형은 Actor·Component 삭제가 실패하고 아무것도 지우지 않음. read hook이 등록 전에 불림(fixture가 hook 때 등록 상태를 기록). Spawn 기록 undo·redo 왕복. `SnapshotBytes`가 payload 차이만큼 늘어남.
 
 ### 40.7 개정 이력
 
@@ -89,3 +90,34 @@ UE 근거: `FTransaction::FObjectRecord`는 객체를 `Serialize`로 통째로 �
 | 4 | 2026-12-16 | WS1 구현 중 정정(40.5절 2·3·6): `AudioWorldSubsystem`은 둘 다(오디오 시험이 편집 World 재생을 본다), `BodyMaterialResolverSubsystem`은 게임 전용(편집 World마다 의존 누락 Warning을 막는다), 호스트 폐포 사실(40.2절 10 — RenderScene은 ST9b), 편집 World 이름 pool(40.2절 11 — `EditorLevelSessionConfig::names`), self-test 항목 |
 | 5 | 2026-12-16 | WS1 리뷰 반영: `ComponentAssetLoader`·`BodyMaterialResolverSubsystem`은 기본 판정(EngineRuntime 33장 계약 — 편집 World 컴포넌트 에셋 읽기, ST9b4), 40.2절 9를 WS1 전 사실로 표시·순서, ST9b3 `outerSubsystems` 메모, 배열 수명 문구, 후속 SN1(공용 이름 pool). 지형 TNR17(편집 동반 필드) 접수, 단계 EF1(NP2 뒤) |
 | 6 | 2026-12-16 | NP1 세부(40.6절): 타입 hook 짝 `WriteNativeEditData`·`ReadNativeEditData`(ChangeNotification CN-D30), ObjectRuntime 블록 `AppendNativeEditData`·`ApplyNativeEditData`(형식 판 1), `SubtreeRecord` 스냅샷·되살리기, 시험. 개정 이력은 40.7절로 |
+| 8 | 2026-12-16 | NP2 세부(40.8절): writer·reader 용도(`NativeEditDataPurpose` Undo·Tryout·Duplicate), 공용 판정 `HasNativeEditData`·`IsUnderEditorOnlyClass`, Apply null 노드 NotFound, Tryout 본문 `nativeData`·`nativeNodes`(EntityRef), 본문 Actor만(배치 펼친 Actor 제외), `AdoptLevelBody` 편입 전 콜백 `LevelBodyLoaded`, `TryoutLevelAdoption::nativeDataError`, 시험 |
+| 7 | 2026-12-16 | NP1 리뷰 반영(40.6절): 짝은 같은 클래스가 선언(파생 한쪽 다시 선언·이름 가림으로 짝이 깨지면 RMC2906), read hook은 되살리기에서 등록 전(`WorldRestoreLoaded`), native 실패는 구조 실패와 따로(`LastNativeData`·`nativeDataFailed`), 블록 색인은 늘 올라감·`Reserve` 넘침, 오류 목록 보강, 시험 추가 |
+
+### 40.8 NP2 세부(개정 8)
+
+UE 근거: PIE World는 `UEditorEngine::CreatePIEWorldByDuplication`이 편집 World 패키지를 `StaticDuplicateObject`(`PPF_DuplicateForPIE`)로 복제해 만든다. 객체 `Serialize`가 리플렉션 밖 데이터도 쓰므로 `ULandscapeComponent` 편집 원천이 따라가고, 컴포넌트 등록(`UWorld::InitializeActorsForPlay` → `RegisterAllComponents`)은 복제가 끝난 뒤다. Rocks Tryout 복제는 리플렉션 본문(편집 구성 본문 → 쿠킹 다시 쓰기 — 35장 STD176)이라 native 데이터를 따로 싣는다. 지형 TNR13(레벨 패키지 bulk)을 기다리지 않는다: 그 길은 디스크 패키지이고 Tryout 본문(`EncodeLevelBody`)에는 bulk가 없다. TNR13 뒤에도 저장하지 않은 편집은 이 길로만 Tryout에 간다.
+
+1. **용도(ObjectRuntime `Object/NativeEditData.h`).** `enum class NativeEditDataPurpose : uint8 { Undo, Tryout, Duplicate }`(UE `PPF_DuplicateForPIE`·`PPF_Duplicate` 대응). `NativeEditDataWriter(out, purpose)`·`NativeEditDataReader(bytes, purpose)`가 싣고 hook은 `Purpose()`로 본다. `AppendNativeEditData`·`ApplyNativeEditData`는 마지막 인자 `purpose`(기본 `Undo` — 구조 스냅샷 NP1)를 받아 넘긴다. 형은 용도마다 다른 byte를 써도 되지만 같은 용도의 write·read가 짝이다(블록은 용도를 적지 않는다 — 쓰는 쪽과 읽는 쪽이 같은 용도를 넘긴다). Duplicate는 NP3(복제·붙여넣기)의 몫이다.
+2. **노드 목록 공용 판정.**
+   - ObjectRuntime `Result<bool> HasNativeEditData(registry, access, node)`: 그 객체의 형에 write hook이 있는지다(에디터 데이터 빌드가 아니면 늘 거짓). 오류: Resolve·타입 조회의 오류.
+   - World `World/LevelStrip.h` `Result<bool> IsUnderEditorOnlyClass(registry, access, node)`: 자신이나 Outer 사슬에 EditorOnly 클래스 객체가 있는지다(쿠킹 Strip과 같은 규칙 — LevelStrip 안의 판정을 공개로 옮긴다). 오류: 객체 접근 오류.
+   - `ApplyNativeEditData`는 null 노드를 가리키는 레코드를 `NotFound`와 Error로 건너뛴다(복제 쪽이 노드를 찾지 못했다 — 형 대조보다 먼저).
+3. **본문(`LevelAssetsEditor/TryoutLevelCopy.h` `TryoutLevelBody`).** 새 칸 `nativeData`(블록 판 1 — 용도 Tryout)와 `nativeNodes`(`Array<EntityRef>` — 블록 노드 목록, 레코드 색인이 가리킨다). 둘 다 값이다(Registry에 묶이지 않는다 — 본문을 다른 스레드로 옮겨도 된다).
+4. **쓰기(`EncodeLevelForTryout`).** 본문 인코딩 뒤 Level의 본문 Actor(`Level::Actors()`)마다:
+   - Actor가 EditorOnly 클래스면 건너뛴다(쿠킹이 Actor째 뺀다).
+   - Actor 자신과 `CollectInners(actor, DepthFirst)`의 객체 중 write hook이 있고(`HasNativeEditData`) `IsUnderEditorOnlyClass`가 거짓인 것을 노드로 모은다(Actor 순서, 그 안 깊이 우선 — 늘 같은 순서).
+   - 배치로 펼친 Actor(`Level::SpawnedActors()`)는 본문에 없고 Tryout이 배치 기록으로 다시 펼치므로 노드에 넣지 않는다(저장·불러오기와 같다 — 배치 노드의 native 데이터는 배치 기록이 싣지 않는다, Prefab 후속).
+   - 노드마다 `World::MakeEntityRef(allocator, node, level)`(같은 레벨 값 entityGuid와 Actor 아래 이름 경로 — WE-D19)을 `nativeNodes`에 넣고, 블록은 `AppendNativeEditData(..., Tryout)`다.
+   - 오류(Encode 실패 — Tryout 시작 실패, `out`은 빈 본문): 판정·`MakeEntityRef`의 오류(이름 없는 Inner InvalidArgument 등 — 노드와 함께 Error 로그), `AppendNativeEditData`의 오류(hook 실패 등). 조용히 노드를 빼지 않는다.
+5. **편입 전 콜백(LevelAssets `LevelAssets/LevelAdopt.h`).** `struct LevelBodyLoaded { void (*function)(void* user, ObjectHandle level) noexcept; void* user; }`를 `AdoptLevelBody`의 마지막 인자(기본 비움)로 받는다. Commit·쿠킹 본문 검사 뒤·`World::AdoptLevel`(장부·등록·FinishSpawning) 전에 한 번 부른다(NP1 읽는 때와 같다 — 40.6절 1). 실패를 돌려주지 않는다 — 콜백이 자기 실패를 기록한다. 콜백 안에서 World 구조(Spawn·파괴·부착)를 바꾸지 않는다. Commit·검사가 실패하면 부르지 않는다.
+6. **읽기(`AdoptTryoutLevel`).** `nativeNodes`가 있으면 `LevelBodyLoaded`를 넘긴다. 콜백은:
+   - Level의 `Actors()`에서 entityGuid(`Actor::GetEntityGuid` — 같은 레벨 값) 표를 만들고, `nativeNodes`마다 Actor를 찾아 subPath를 Registry `FindChild`로 이름마다 내려간다(World 장부 전이라 `World::Resolve`를 쓰지 않는다).
+   - 찾지 못한 노드는 Error("Native edit data node {Index} ({Entity} {Path}) is not in the tryout level")이고 null로 둔다(2 — Apply가 그 레코드를 NotFound로 건너뛴다).
+   - `ApplyNativeEditData(..., Tryout)`를 부른다.
+   - 결과는 `TryoutLevelAdoption::nativeDataError`(첫 오류 — None이면 모두 읽음)와 `nativeDataNodes`(노드 수)다. native 실패는 편입 실패가 아니다(NP1과 같다 — 객체는 있고 native 상태만 형이 정한 빈 상태, 원인은 Error 로그). Tryout 세션은 결과를 그대로 둔다(로그가 알린다).
+7. **시험.**
+   - ObjectRuntime(FoundationTests): writer·reader `Purpose()`가 넘긴 용도(Append·Apply 기본 Undo), null 노드 레코드 NotFound(뒤 레코드는 읽음), `HasNativeEditData`(hook 있는 형·없는 형·파생 물려받음).
+   - World(EngineTests): `IsUnderEditorOnlyClass`(자신·Outer가 EditorOnly·아님).
+   - LevelAssets(EngineTests): `LevelBodyLoaded`가 Commit 뒤 한 번, 그때 Level은 아직 편입 전(`IsAdopted` 거짓)이고 handle이 넘어옴, Commit 실패면 불리지 않음.
+   - LevelAssetsEditor(`TryoutLevelCopyTests`): native payload component(`WorldTestFixtures` `NativePayloadComponent` — hook 때 용도·등록 상태를 기록)를 단 Actor·Inner가 있는 편집 레벨을 Tryout World에 복제하면 payload 그대로, read hook은 등록 전·용도 Tryout. EditorOnly Actor 안과 EditorOnly Component 아래의 hook 객체는 노드에 없음(`nativeNodes` 수). 읽기 실패 형(poison)은 편입 성공·`nativeDataError` CorruptData·payload 빈 상태. 쓰기 실패 형은 Encode 실패. native 노드가 없으면 블록·노드가 비고 콜백을 넘기지 않음.
+   - 회귀: Tryout 세션 시험·self-test Tryout.

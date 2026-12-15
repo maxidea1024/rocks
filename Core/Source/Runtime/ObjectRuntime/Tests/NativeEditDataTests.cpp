@@ -1,4 +1,5 @@
 #include <Base/Compiler.h>
+#include <Base/NumericLimits.h>
 #include <ReflectionTestFixtures/EditFixture.generated.h>
 #include <ReflectionTestFixtures/NativeEditFixture.generated.h>
 #include <Core/Containers/Array.h>
@@ -277,8 +278,8 @@ TEST(NativeEditData_CorruptBlocksAreRejected) {
     CHECK(fixture.Errors() == 4);
 }
 
-// 레코드가 노드와 맞지 않음: 색인 범위 밖·지금 형 이름이 기록과 다름·같은 이름이지만 read hook
-// 없음은 CorruptData이고 그 레코드만 건너뛴다(뒤 레코드는 읽는다).
+// 레코드가 노드와 맞지 않음: 같은 이름이지만 read hook 없음·지금 형 이름이 기록과 다름·색인 범위
+// 밖은 CorruptData이고 그 레코드만 건너뛴다(다른 레코드는 읽는다).
 TEST(NativeEditData_MismatchedRecordsAreSkipped) {
     SystemAllocator allocator;
     NativeEditFixture fixture(allocator);
@@ -293,7 +294,7 @@ TEST(NativeEditData_MismatchedRecordsAreSkipped) {
     const StringView plainName = fixture.TypeName<EditTarget>();
     REQUIRE(!holderName.IsEmpty() && !plainName.IsEmpty());
     const HandRecord records[] = {
-        {7, holderName, good}, {2, holderName, good}, {0, plainName, good}, {1, holderName, last}};
+        {0, plainName, good}, {1, holderName, last}, {2, holderName, good}, {7, holderName, good}};
     Array<uint8> block(allocator);
     REQUIRE(BuildBlock(block, records));
     CHECK(ErrorOf(ApplyNativeEditData(fixture.registry, fixture.access, nodes, block.View())) ==
@@ -303,6 +304,139 @@ TEST(NativeEditData_MismatchedRecordsAreSkipped) {
     CHECK(Equal(fixture.Holder(holder.Handle())->payload.View(),
                 Span<const uint8>(last + 1, sizeof(last) - 1)));
     CHECK(fixture.Errors() == 3);
+}
+
+// 색인이 늘지 않는 레코드(같은 노드 두 번·뒤로 감)는 CorruptData와 Error이고 건너뛴다(처음 것은
+// 읽는다). 둘째 레코드가 잘리면 첫 레코드는 이미 읽었고 CorruptData다.
+TEST(NativeEditData_OutOfOrderAndTruncatedRecords) {
+    SystemAllocator allocator;
+    NativeEditFixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    auto first = fixture.Make<NativeEditHolder>();
+    auto second = fixture.Make<NativeEditHolder>();
+    const ObjectHandle nodes[] = {first.Handle(), second.Handle()};
+    const uint8 one[] = {NativeEditHolderVersion, 1};
+    const uint8 two[] = {NativeEditHolderVersion, 2};
+    const StringView holderName = fixture.TypeName<NativeEditHolder>();
+    REQUIRE(!holderName.IsEmpty());
+
+    const HandRecord duplicate[] = {
+        {1, holderName, one}, {1, holderName, two}, {0, holderName, two}};
+    Array<uint8> block(allocator);
+    REQUIRE(BuildBlock(block, duplicate));
+    CHECK(ErrorOf(ApplyNativeEditData(fixture.registry, fixture.access, nodes, block.View())) ==
+          ErrorCode::CorruptData);
+    CHECK(fixture.Holder(second.Handle())->reads == 1);
+    CHECK(Equal(fixture.Holder(second.Handle())->payload.View(), Span<const uint8>(one + 1, 1)));
+    CHECK(fixture.Holder(first.Handle())->reads == 0);
+    CHECK(fixture.Errors() == 2);
+
+    const HandRecord ordered[] = {{0, holderName, one}, {1, holderName, two}};
+    Array<uint8> truncated(allocator);
+    REQUIRE(BuildBlock(truncated, ordered));
+    CHECK(ErrorOf(ApplyNativeEditData(fixture.registry, fixture.access, nodes,
+                                      truncated.View().Slice(0, truncated.Size() - 1))) ==
+          ErrorCode::CorruptData);
+    CHECK(fixture.Holder(first.Handle())->reads == 1);
+    CHECK(Equal(fixture.Holder(first.Handle())->payload.View(), Span<const uint8>(one + 1, 1)));
+    CHECK(fixture.Holder(second.Handle())->reads == 1);
+    CHECK(fixture.Errors() == 3);
+}
+
+// Writer::Reserve가 크기 범위를 넘기면 CapacityExceeded이고 out은 그대로다.
+TEST(NativeEditData_WriterReserveOverflow) {
+    SystemAllocator allocator;
+    Array<uint8> out(allocator);
+    REQUIRE(out.TryPushBack(7));
+    NativeEditDataWriter writer(out);
+    CHECK(ErrorOf(writer.Reserve(NumericLimits<usize>::Max())) == ErrorCode::CapacityExceeded);
+    CHECK(out.Size() == 1 && writer.Size() == 0);
+    REQUIRE(writer.Reserve(16));
+    const uint8 bytes[] = {1, 2};
+    REQUIRE(writer.Write(Span<const uint8>(bytes, sizeof(bytes))));
+    CHECK(writer.Size() == 2 && out.Size() == 3);
+}
+
+// 용도(40.8절 1): Append·Apply가 넘긴 용도를 writer·reader가 싣는다(기본 Undo).
+TEST(NativeEditData_PurposeReachesHooks) {
+    SystemAllocator allocator;
+    NativeEditFixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    auto holder = fixture.Make<NativeEditHolder>();
+    const uint8 payload[] = {9};
+    REQUIRE(fixture.Fill(holder.Handle(), payload));
+    fixture.Holder(holder.Handle())->writePurpose = true;
+    const ObjectHandle nodes[] = {holder.Handle()};
+
+    Array<uint8> tryout(allocator);
+    REQUIRE(AppendNativeEditData(fixture.registry, fixture.access, nodes, tryout,
+                                 NativeEditDataPurpose::Tryout));
+    REQUIRE(ApplyNativeEditData(fixture.registry, fixture.access, nodes, tryout.View(),
+                                NativeEditDataPurpose::Tryout));
+    const uint8 tryoutBytes[] = {static_cast<uint8>(NativeEditDataPurpose::Tryout), 9};
+    CHECK(Equal(fixture.Holder(holder.Handle())->payload.View(), tryoutBytes));
+    CHECK(fixture.Holder(holder.Handle())->readPurpose == NativeEditDataPurpose::Tryout);
+
+    REQUIRE(fixture.Fill(holder.Handle(), payload));
+    Array<uint8> undo(allocator);
+    REQUIRE(AppendNativeEditData(fixture.registry, fixture.access, nodes, undo));
+    REQUIRE(ApplyNativeEditData(fixture.registry, fixture.access, nodes, undo.View()));
+    const uint8 undoBytes[] = {static_cast<uint8>(NativeEditDataPurpose::Undo), 9};
+    CHECK(Equal(fixture.Holder(holder.Handle())->payload.View(), undoBytes));
+    CHECK(fixture.Holder(holder.Handle())->readPurpose == NativeEditDataPurpose::Undo);
+
+    Array<uint8> out(allocator);
+    NativeEditDataWriter writer(out, NativeEditDataPurpose::Duplicate);
+    CHECK(writer.Purpose() == NativeEditDataPurpose::Duplicate);
+    NativeEditDataReader reader(out.View(), NativeEditDataPurpose::Duplicate);
+    CHECK(reader.Purpose() == NativeEditDataPurpose::Duplicate);
+    CHECK(fixture.Errors() == 0);
+}
+
+// 복제 쪽이 찾지 못한 노드(null handle)를 가리키는 레코드는 NotFound와 Error로 건너뛰고 다른
+// 레코드는 읽는다(40.8절 2).
+TEST(NativeEditData_NullNodeRecordIsNotFound) {
+    SystemAllocator allocator;
+    NativeEditFixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    auto first = fixture.Make<NativeEditHolder>();
+    auto second = fixture.Make<NativeEditHolder>();
+    const uint8 one[] = {1};
+    const uint8 two[] = {2};
+    REQUIRE(fixture.Fill(first.Handle(), one));
+    REQUIRE(fixture.Fill(second.Handle(), two));
+    const ObjectHandle nodes[] = {first.Handle(), second.Handle()};
+    Array<uint8> block(allocator);
+    REQUIRE(AppendNativeEditData(fixture.registry, fixture.access, nodes, block));
+    fixture.Holder(first.Handle())->payload.Clear();
+    fixture.Holder(second.Handle())->payload.Clear();
+
+    const ObjectHandle copy[] = {ObjectHandle{}, second.Handle()};
+    CHECK(ErrorOf(ApplyNativeEditData(fixture.registry, fixture.access, copy, block.View())) ==
+          ErrorCode::NotFound);
+    CHECK(fixture.Holder(first.Handle())->reads == 0);
+    CHECK(Equal(fixture.Holder(second.Handle())->payload.View(), two));
+    CHECK(fixture.Errors() == 1);
+}
+
+// HasNativeEditData(40.8절 2): hook 있는 형·파생(기반 짝 물려받음)은 참, 없는 형은 거짓이고 죽은
+// handle은 그 오류다.
+TEST(NativeEditData_HasNativeEditDataFollowsHooks) {
+    SystemAllocator allocator;
+    NativeEditFixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    auto plain = fixture.Make<EditTarget>();
+    auto holder = fixture.Make<NativeEditHolder>();
+    auto child = fixture.Make<NativeEditHolderChild>();
+    auto hooked = [&](ObjectHandle node) noexcept {
+        auto result = HasNativeEditData(fixture.registry, fixture.access, node);
+        return result ? (result.Value() ? 1 : 0) : -1;
+    };
+
+    CHECK(hooked(plain.Handle()) == 0);
+    CHECK(hooked(holder.Handle()) == 1);
+    CHECK(hooked(child.Handle()) == 1);
+    CHECK(hooked(ObjectHandle{}) == -1);
 }
 
 // write hook 실패: 오류를 돌려주고 out은 호출 전 크기다(앞 레코드·머리·실패한 hook이 붙인 byte 모두

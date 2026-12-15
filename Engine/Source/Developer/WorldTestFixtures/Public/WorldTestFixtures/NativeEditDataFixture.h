@@ -31,9 +31,21 @@ public:
     ROCKS_PROPERTY() int32 level = 0;
 
     ROCKS_NATIVE() Array<uint8> payload;
+    // None이 아니면 write hook이 이 오류로 실패한다(스냅샷 실패 시험 — 쓸 때는 객체가 있다).
+    ROCKS_NATIVE() ErrorCode failWrite = ErrorCode::None;
+    // read hook이 불린 수와, 마지막으로 불렸을 때 이미 World에 등록되어 있었는지다(40.6절 3 —
+    // 읽기는 등록 전이다).
+    ROCKS_NATIVE() uint32 reads = 0;
+    ROCKS_NATIVE() bool readWhileRegistered = false;
+    // 마지막 read hook이 받은 용도다(40.8절 1 — Tryout 복제는 Tryout).
+    ROCKS_NATIVE() NativeEditDataPurpose readPurpose = NativeEditDataPurpose::Undo;
 
 #if ROCKS_WITH_EDITOR_DATA
     Result<void> WriteNativeEditData(NativeEditDataWriter& out) const noexcept {
+        if (failWrite != ErrorCode::None) {
+            return Result<void>::Failure(failWrite);
+        }
+
         const uint8 header[] = {NativePayloadVersion};
         if (auto written = out.Write(Span<const uint8>(header, sizeof(header))); !written) {
             return written;
@@ -44,6 +56,9 @@ public:
 
     Result<void> ReadNativeEditData(NativeEditDataReader& in) noexcept {
         const Span<const uint8> bytes = in.Bytes();
+        ++reads;
+        readWhileRegistered = IsRegistered();
+        readPurpose = in.Purpose();
         payload.Clear();
         if (bytes.Size() == 0 || bytes[0] != NativePayloadVersion ||
             (bytes.Size() > 1 && bytes[1] == NativePayloadPoison)) {

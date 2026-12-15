@@ -6,7 +6,7 @@
 
 // 그래프 앞단 컴파일 메시지 종류다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.4절).
 // 문구는 PlumeCompileMessageText(code)의 영어 틀이고 {Name} 자리에 메시지 subject가 들어간다(UE
-// 문구를 따른다). 편집기 현지화(PU17)는 code로 Loc 키를 고른다.
+// 문구를 따른다). 화면 문구는 FormatPlumeCompileMessage(Loc 키 Plume.Compile.<code>)로 만든다.
 //
 // 사용 예:
 //   const StringView text = PlumeCompileMessageText(PlumeCompileMessageCode::AttributeNotWritten);
@@ -105,12 +105,15 @@ enum class PlumeCompileMessageCode : uint16 {
     ParameterNotProvided,
     EmitterStateNotWritten,
     SystemStateNotWritten,
-    LiveConstantTypeMismatch
+    LiveConstantTypeMismatch,
+    // 같은 이름 매개변수가 요청에 둘 이상(PU4e4 리뷰 반영 — 입력 순서가 결과를 바꾸지 않게).
+    DuplicateParameter
 };
 
-inline constexpr uint32 PlumeCompileMessageCodeCount = 73;
+inline constexpr uint32 PlumeCompileMessageCodeCount = 74;
 
-// code의 영어 문구 틀이다. 모르는 값이면 빈 문자열이다.
+// code의 영어 문구 틀(Loc 원문 — ICU 서식이라 따옴표로 싼 '{Name}'은 ''{Name}''로 쓰여 있다)이다.
+// 모르는 값이면 빈 문자열이다.
 ROCKS_PLUMECOMPILER_API StringView PlumeCompileMessageText(PlumeCompileMessageCode code) noexcept;
 
 // code의 수준이다: StaticSwitchOutOfRange와 위치 검사 code 아홉(PositionOperand부터
