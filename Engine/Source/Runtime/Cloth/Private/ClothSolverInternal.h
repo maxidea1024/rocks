@@ -1,9 +1,11 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Result.h>
+#include <Mesh/SkeletalMesh/Clothing/ClothSimulationSpace.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothWeightTarget.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
 
@@ -79,8 +81,38 @@ uint32 SubstepCount(const ClothSharedConfig& config) noexcept;
 uint32 IterationCount(const ClothSharedConfig& config, float delta,
                       bool timeDependentIterations) noexcept;
 
-// 9.2.5절 3: p = x, animVelocities = (anim − oldAnim) / delta다. delta는 0보다 크다.
-void PreSimulation(ClothSolverState& state, const ClothSolverLod& lod, float delta) noexcept;
+// 10.2.4절 입력의 천 쪽 값이다(UE SetReferenceVelocityScale 인자 — 공간, 선·각 비율, 최대 비율).
+struct ClothReferenceMotion {
+    ClothSimulationSpace space = ClothSimulationSpace::ReferenceBoneSpace;
+    Vec3 linearScale{0.0f, 0.0f, 0.0f};
+    float angularScale = 0.0f;
+    float maxVelocityScale = 1.0f;
+    // 자르기 값이다(10.3.1절). FLT_MAX인 성분·값과 음수는 자르지 않는다.
+    Vec3 maxLinearVelocity{NumericLimits<float>::Max(), NumericLimits<float>::Max(),
+                           NumericLimits<float>::Max()};
+    Vec3 maxLinearAcceleration{NumericLimits<float>::Max(), NumericLimits<float>::Max(),
+                               NumericLimits<float>::Max()};
+    float maxAngularVelocity = NumericLimits<float>::Max();
+    float maxAngularAcceleration = NumericLimits<float>::Max();
+};
+
+// 10.3.1절: 천 설정의 자르기 값에 frame 전역 상한을 건다(reset·teleport가 아닌 갈래만).
+void SetReferenceClamps(const ClothConfig& config, const ClothSolverFrame& frame,
+                        ClothReferenceMotion& motion) noexcept;
+
+// 10.2.4절: 지난 기준 공간 oldReference에서 천의 지금 기준 공간(cloth.referenceSpace)으로의 변화를
+// 비율로 나눠 천의 그룹 변환(groupRotation·groupTranslation)을 만든다. 상태 deltaTime > 0이면 적용
+// 속도를 motion의 자르기 값으로 자르고(10.3.2절) appliedLinearVelocity·appliedAngularVelocity에
+// 보관한다. 컴포넌트 공간은 상태
+// componentRotation을 쓴다. reset이어도 같은 식으로 계산한다(항등으로 특수 처리하지 않는다).
+void SetReferenceVelocityScale(const ClothSolverState& state, ClothSolverCloth& cloth,
+                               const Transform3d& oldReference,
+                               const ClothReferenceMotion& motion) noexcept;
+
+// 10.2.5절: 활성 LOD가 있는 천마다 그룹 변환과 원점 이동(oldSolverOrigin → solverOrigin)을 x·p·v·
+// oldAnimPositions에 걸고, 상태 deltaTime > 0이면 animVelocities와 상대 속도 자르기를 한다.
+// maxRelativeVelocity는 frame 값(0 = 끔)이다.
+void ApplyPreSimulationTransforms(ClothSolverState& state, float maxRelativeVelocity) noexcept;
 
 // 9.2.5절 4: substep 보간 위치·법선이다.
 void InterpolateAnimation(ClothSolverState& state, const ClothSolverLod& lod, float alpha) noexcept;

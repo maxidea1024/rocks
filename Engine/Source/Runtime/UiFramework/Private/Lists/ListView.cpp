@@ -426,6 +426,7 @@ Result<void> ListView::NavigateToIndex(uint32 index, uint32 user) noexcept {
 }
 
 void ListView::Refresh() noexcept {
+    ++stats_.refreshes;
     if (arranging_) {
         refreshDeferred_ = true;
         return;
@@ -462,6 +463,18 @@ uint32 ListView::ItemCount() const noexcept {
 
 TableItem ListView::ItemAt(uint32 index) const noexcept {
     return {.key = source_.RootKey(index), .listIndex = index};
+}
+
+const ListViewStats& ListView::Stats() const noexcept {
+    return stats_;
+}
+
+void ListView::NoteHierarchyRebuild() noexcept {
+    ++stats_.hierarchyRebuilds;
+}
+
+void ListView::ResetStats() noexcept {
+    stats_ = {};
 }
 
 usize ListView::RowCount() const noexcept {
@@ -526,11 +539,13 @@ Result<void> ListView::AttachRow(uint32 index, bool prepend) noexcept {
             return Result<void>::Failure(made.Error());
         }
 
+        ++stats_.rowsCreated;
         row = Move(made.Value());
         if (!row || row->Parent()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     } else {
+        ++stats_.rowsReused;
         row = Move(spare_[spare]);
         (void)spare_.TryRemoveAt(spare);
         (void)spareKinds_.TryRemoveAt(spare);
@@ -1043,6 +1058,7 @@ float ListView::MeasuredHeight(uint32 index, float estimate) const noexcept {
 }
 
 Result<void> ListView::RebuildTops(uint32 count) noexcept {
+    ++stats_.topRebuilds;
     if (auto sized = tops_.TryResize(static_cast<usize>(count) + 1); !sized) {
         return sized;
     }

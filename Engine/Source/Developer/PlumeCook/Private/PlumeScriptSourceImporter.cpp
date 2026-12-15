@@ -8,13 +8,17 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <ContentHashing/DeriveGuid.h>
+#include <Core/Error.h>
 #include <Core/Guid.h>
 #include <Core/Lifetime/ModuleLease.h>
+#include <Core/Text/StringView.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/NamePool.h>
+#include <Core/Text/StringBuilder.h>
 #include <Localization/CodeTextId.h>
 #include <Localization/Text.h>
 #include <NodeGraph/GraphDiagnostic.h>
+#include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/GraphReadView.h>
 #include <NodeGraph/GraphValidation.h>
 #include <NodeGraph/NodePropertyReader.h>
@@ -48,33 +52,20 @@ constexpr StringView ScriptSourceVersionKeys[] = {"id", "properties"};
 // 임포터가 정하고, 즉시 상수는 단계 스크립트 칸이다.
 constexpr StringView ScriptSourceReservedScript[] = {"versions", "exposedVersion",
                                                      "versioningEnabled", "liveConstants"};
-// 버전 속성 칸에서 쓸 수 없는 PlumeScriptVersion 칸이다. 그래프·배치는 "graph" 칸이, 버전 id는
-// "version.id"가 정한다(version.major·minor는 받는다).
+// 버전 속성 칸에서 쓸 수 없는 PlumeScriptVersion 칸이다. 그래프·배치는 "graph" 칸이 정한다(첫 경로
+// 조각). 버전 id는 "version.id" 칸과 version 칸 전체 대입(struct 기본값으로 되돌리면 id가 0이
+// 된다)을 막는다 — version.major·minor는 받는다.
 constexpr StringView ScriptSourceReservedVersion[] = {"graph", "graphLayout"};
-constexpr StringView ScriptSourceVersionIdPath = "version.id";
-// Text 칸이다(PlumeScriptVersion의 Text 필드 전부 — 결정적 id의 Localized로 둔다).
+constexpr StringView ScriptSourceVersionPaths[] = {"version", "version.id"};
+// Text 칸이다(PlumeScriptVersion의 최상위 Text 필드 전부 — 결정적 id의 Localized로 둔다).
 constexpr StringView ScriptSourceTextFields[] = {"category", "description", "keywords",
                                                  "changeNote"};
-// 버전 하위 객체 이름이다(옛 버전을 Discard한 뒤 만들므로 이름이 겹치지 않는다).
-constexpr StringView ScriptSourceVersionObjectName = "Version";
-
-bool ScriptSourceEqualsIgnoreCase(StringView left, StringView right) noexcept {
-    if (left.ByteCount() != right.ByteCount()) {
-        return false;
-    }
-
-    for (usize index = 0; index < left.ByteCount(); ++index) {
-        char a = left.Data()[index];
-        char b = right.Data()[index];
-        a = a >= 'A' && a <= 'Z' ? static_cast<char>(a - 'A' + 'a') : a;
-        b = b >= 'A' && b <= 'Z' ? static_cast<char>(b - 'A' + 'a') : b;
-        if (a != b) {
-            return false;
-        }
-    }
-
-    return true;
-}
+// 안쪽 Text 칸(모듈 의존 설명)의 필드 경로 조각이다: moduleDependencies[i].description.
+constexpr StringView ScriptSourceDependencyField = "moduleDependencies";
+constexpr StringView ScriptSourceDependencyText = "description";
+// 새 버전 하위 객체 이름의 앞부분이다(뒤에 버전 id 32자리 16진수 — 옛 버전과 이름이 겹치지 않아
+// 옛 버전을 모든 검사가 끝난 뒤에 지울 수 있다).
+constexpr StringView ScriptSourceVersionObjectPrefix = "Version_";
 
 // 경로의 첫 조각(`.`·`[` 앞)이다.
 StringView ScriptSourceHead(StringView path) noexcept {
@@ -88,7 +79,7 @@ StringView ScriptSourceHead(StringView path) noexcept {
 
 bool ScriptSourceInList(StringView value, Span<const StringView> list) noexcept {
     for (const StringView item : list) {
-        if (ScriptSourceEqualsIgnoreCase(value, item)) {
+        if (EqualsIgnoringAsciiCase(value, item)) {
             return true;
         }
     }
@@ -101,17 +92,18 @@ bool ScriptSourceScriptReserved(StringView path) noexcept {
                               Span<const StringView>(ScriptSourceReservedScript));
 }
 
-// 버전 칸 path가 쓸 수 없는 칸인가(graph·graphLayout 아래 전부, version.id — 대소문자 무시).
+// 버전 칸 path가 쓸 수 없는 칸인가(graph·graphLayout 아래 전부, version 전체·version.id — 대소문자
+// 무시).
 bool ScriptSourceVersionReserved(StringView path) noexcept {
     return ScriptSourceInList(ScriptSourceHead(path),
                               Span<const StringView>(ScriptSourceReservedVersion)) ||
-           ScriptSourceEqualsIgnoreCase(path, ScriptSourceVersionIdPath);
+           ScriptSourceInList(path, Span<const StringView>(ScriptSourceVersionPaths));
 }
 
-// path가 Text 칸이면 그 필드 이름(정해진 철자)이다. 아니면 빈 값이다.
+// path가 최상위 Text 칸이면 그 필드 이름(정해진 철자)이다. 아니면 빈 값이다.
 StringView ScriptSourceTextField(StringView path) noexcept {
     for (const StringView field : ScriptSourceTextFields) {
-        if (ScriptSourceEqualsIgnoreCase(path, field)) {
+        if (EqualsIgnoringAsciiCase(path, field)) {
             return field;
         }
     }
@@ -148,6 +140,17 @@ Result<void> ScriptSourceFail(AssetImportContext& context, StringView reason,
     return context.Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument, detail);
 }
 
+// 원본과 무관한 실패(Registry·등록표 — 할당 실패 밖은 영어 Log)다. 진단 code는 없다.
+Result<void> ScriptSourceStepFail(AssetImportContext& context, StringView step,
+                                  ErrorCode error) noexcept {
+    if (error != ErrorCode::OutOfMemory) {
+        Log::Error(LogPlumeCook, "Plume script source {Path}: {Step} failed ({Error})",
+                   context.Sources()[0].path, step, ErrorCodeName(error));
+    }
+
+    return context.Fail(AssetDiagnosticCode::None, error, 0);
+}
+
 bool ScriptSourceKnownKeys(const JsonValue& object, Span<const StringView> keys) noexcept {
     for (usize index = 0; index < object.Size(); ++index) {
         bool known = false;
@@ -163,17 +166,19 @@ bool ScriptSourceKnownKeys(const JsonValue& object, Span<const StringView> keys)
     return true;
 }
 
-// T 객체를 쓰기로 빌려 fn(T&)를 부른다(fn은 Result<void>를 돌려준다).
+// T 객체를 쓰기로 빌려 fn(T&)를 부른다(fn은 Result<void>를 돌려준다). 빌리지 못하면 step 이름으로
+// 로그를 남긴다.
 template <class T, class Fn>
-Result<void> ScriptSourceWith(AssetImportContext& context, ObjectHandle handle, Fn&& fn) noexcept {
+Result<void> ScriptSourceWith(AssetImportContext& context, ObjectHandle handle, StringView step,
+                              Fn&& fn) noexcept {
     auto borrowed = context.Registry().ResolveForWrite<T>(context.Access(), handle);
     if (!borrowed) {
-        return Result<void>::Failure(borrowed.Error());
+        return ScriptSourceStepFail(context, step, borrowed.Error());
     }
 
     auto pointer = borrowed.Value().Get();
     if (!pointer) {
-        return Result<void>::Failure(pointer.Error());
+        return ScriptSourceStepFail(context, step, pointer.Error());
     }
 
     return fn(*pointer.Value());
@@ -260,134 +265,80 @@ Result<void> ScriptSourceAssign(AssetImportContext& context, ObjectHandle object
     }
 
     if (auto published = prepared.Value().Publish(); !published) {
-        return Result<void>::Failure(published.Error());
+        return ScriptSourceStepFail(context, "publishing the property assignments",
+                                    published.Error());
     }
 
     return Result<void>::Success();
 }
 
-// Text 칸을 버전 객체에 쓴다(id = DeriveGuid(도메인, [에셋 id, "", 필드 경로]), revision = 원문
-// 파생 값 — Localization 6.4절).
-Result<void> ScriptSourceWriteTexts(AssetImportContext& context, ObjectHandle version,
-                                    AssetId asset, Span<const ScriptSourceText> texts) noexcept {
-    if (texts.IsEmpty()) {
-        return Result<void>::Success();
+// 원문 source의 Text다: 빈 원문은 빈 Text(asset-set과 같다), 아니면 id = DeriveGuid(도메인,
+// [에셋 id, "", 필드 경로])·revision = 원문 파생 값의 Localized(Localization 6.4절). Text 노드는
+// Localization 전역 allocator에서 온다(가져오기 allocator 밖).
+Result<Text> ScriptSourceLocalized(AssetId asset, StringView field, StringView source) noexcept {
+    if (source.IsEmpty()) {
+        return Result<Text>::Success(Text());
     }
 
     const GuidByteArray assetBytes = GuidBytes(asset.value);
-    return ScriptSourceWith<PlumeScriptVersion>(
-        context, version, [&](PlumeScriptVersion& value) noexcept -> Result<void> {
-            for (const ScriptSourceText& text : texts) {
-                const Span<const uint8> parts[] = {
-                    assetBytes.View(), Span<const uint8>(),
-                    Span<const uint8>(reinterpret_cast<const uint8*>(text.field.Data()),
-                                      text.field.ByteCount())};
-                const TextId id =
-                    DeriveGuid(PlumeScriptSourceTextDomain, Span<const Span<const uint8>>(parts));
-                auto made = Text::Localized(id, CodeTextSourceRevision(text.source), text.source);
-                if (!made) {
-                    if (made.Error() == ErrorCode::OutOfMemory) {
-                        return Result<void>::Failure(made.Error());
-                    }
-
-                    return ScriptSourceFail(context, "a text property value is not valid text",
-                                            text.detail);
-                }
-
-                Text* target = text.field == "category"      ? &value.category
-                               : text.field == "description" ? &value.description
-                               : text.field == "keywords"    ? &value.keywords
-                                                             : &value.changeNote;
-                *target = Move(made.Value());
-            }
-
-            return Result<void>::Success();
-        });
+    const Span<const uint8> parts[] = {
+        assetBytes.View(), Span<const uint8>(),
+        Span<const uint8>(reinterpret_cast<const uint8*>(field.Data()), field.ByteCount())};
+    const TextId id = DeriveGuid(PlumeScriptSourceTextDomain, Span<const Span<const uint8>>(parts));
+    return Text::Localized(id, CodeTextSourceRevision(source), source);
 }
 
-// 버전 하위 객체를 정한다: 같은 id 버전이 있으면 그것을 두고 나머지를 떼어 버린다. 없으면 모두
-// 떼어 버리고 기본값에서 새로 만든다. 끝나면 versions는 그 하나, exposedVersion은 id,
-// versioningEnabled는 거짓이다.
-Result<ObjectHandle> ScriptSourceVersion(AssetImportContext& context, ObjectHandle asset,
-                                         Guid id) noexcept {
-    ObjectRegistry& registry = context.Registry();
-    const ObjectAccessContext& access = context.Access();
-    ObjectHandle kept{};
-    Array<ObjectHandle> stale(registry.ObjectAllocator());
-    auto listed = ScriptSourceWith<PlumeScript>(
-        context, asset, [&](PlumeScript& script) noexcept -> Result<void> {
-            for (usize index = 0; index < script.versions.Size(); ++index) {
-                const ObjectHandle handle = script.versions[index];
-                bool same = false;
-                if (kept.IsNull() && !handle.IsNull()) {
-                    auto version = registry.Resolve<PlumeScriptVersion>(access, handle);
-                    if (version) {
-                        auto pointer = version.Value().Get();
-                        same = pointer && pointer.Value()->version.id == id;
-                    }
-                }
-
-                if (same) {
-                    kept = handle;
-                } else if (auto pushed = stale.TryPushBack(handle); !pushed) {
-                    return pushed;
-                }
-            }
-
-            for (const ObjectHandle handle : stale) {
-                if (auto removed = registry.RemoveReference(access, asset, script.versions, handle);
-                    !removed) {
-                    return removed;
-                }
-            }
-
-            script.exposedVersion = id;
-            script.versioningEnabled = false;
-            return Result<void>::Success();
-        });
-    if (!listed) {
-        return Result<ObjectHandle>::Failure(listed.Error());
+// Text 만들기 실패다(할당 실패는 그대로, 그 밖은 원문 오류).
+Result<void> ScriptSourceTextFail(AssetImportContext& context, ErrorCode error,
+                                  uint64 detail) noexcept {
+    if (error == ErrorCode::OutOfMemory) {
+        return Result<void>::Failure(error);
     }
 
-    for (const ObjectHandle handle : stale) {
-        if (handle.IsNull()) {
+    return ScriptSourceFail(context, "a text property value is not valid text", detail);
+}
+
+// 원본 Text 칸을 버전 값에 쓰고, 대입으로 Invariant가 된 안쪽
+// Text(moduleDependencies[i].description — asset-set은 Text를 Invariant로 둔다)도 같은 규칙의
+// Localized로 바꾼다(06.12.13 원본 형식 규칙).
+Result<void> ScriptSourceWriteTexts(AssetImportContext& context, PlumeScriptVersion& value,
+                                    AssetId asset, Span<const ScriptSourceText> texts) noexcept {
+    for (const ScriptSourceText& text : texts) {
+        auto made = ScriptSourceLocalized(asset, text.field, text.source);
+        if (!made) {
+            return ScriptSourceTextFail(context, made.Error(), text.detail);
+        }
+
+        Text* target = text.field == "category"      ? &value.category
+                       : text.field == "description" ? &value.description
+                       : text.field == "keywords"    ? &value.keywords
+                                                     : &value.changeNote;
+        *target = Move(made.Value());
+    }
+
+    for (usize index = 0; index < value.moduleDependencies.Size(); ++index) {
+        Text& description = value.moduleDependencies[index].description;
+        TextPersistentView view;
+        if (!description.TryGetPersistentForm(view) || view.form != TextPersistentForm::Invariant) {
             continue;
         }
 
-        if (auto discarded = registry.Discard(access, handle); !discarded) {
-            return Result<ObjectHandle>::Failure(discarded.Error());
+        StringBuilder<> field(context.Registry().ObjectAllocator());
+        if (auto formatted = field.TryAppendFormat("{}[{}].{}", ScriptSourceDependencyField, index,
+                                                   ScriptSourceDependencyText);
+            !formatted) {
+            return formatted;
         }
+
+        auto made = ScriptSourceLocalized(asset, field.View(), view.source);
+        if (!made) {
+            return ScriptSourceTextFail(context, made.Error(), 0);
+        }
+
+        description = Move(made.Value());
     }
 
-    if (!kept.IsNull()) {
-        return Result<ObjectHandle>::Success(kept);
-    }
-
-    auto made = registry.NewObject<PlumeScriptVersion>(
-        access, GeneratedType<PlumeScriptVersion>::Id(), asset, ScriptSourceVersionObjectName);
-    if (!made) {
-        return Result<ObjectHandle>::Failure(made.Error());
-    }
-
-    const ObjectHandle version = made.Value().Handle();
-    auto set = ScriptSourceWith<PlumeScriptVersion>(
-        context, version, [&](PlumeScriptVersion& value) noexcept -> Result<void> {
-            value.version.id = id;
-            return Result<void>::Success();
-        });
-    if (!set) {
-        return Result<ObjectHandle>::Failure(set.Error());
-    }
-
-    auto added = ScriptSourceWith<PlumeScript>(
-        context, asset, [&](PlumeScript& script) noexcept -> Result<void> {
-            return registry.AddReference(access, asset, script.versions, version);
-        });
-    if (!added) {
-        return Result<ObjectHandle>::Failure(added.Error());
-    }
-
-    return Result<ObjectHandle>::Success(version);
+    return Result<void>::Success();
 }
 
 // 그래프 진단을 영어 Log로 남기고 오류가 있었는지 돌려준다.
@@ -491,119 +442,302 @@ Result<void> ScriptSourceCheckRole(AssetImportContext& context,
     return Result<void>::Success();
 }
 
-// 원본 graph 칸을 버전의 그래프·배치로 읽고(정규 순서로 맞춘다) 공통 불변식·PlumeSchema로 검증한 뒤
-// 종류·역할을 검사한다(오류 진단이 있으면 InvalidSource — 경고는 Log만).
+// 원본 graph 칸을 document·layout(임시 — 에셋은 아직 바꾸지 않는다)으로 읽고(정규 순서로 맞춘다)
+// 공통 불변식·PlumeSchema로 검증한 뒤 종류·역할을 검사한다(오류 진단이 있으면 InvalidSource —
+// 경고는 Log만).
 Result<void> ScriptSourceReadGraph(AssetImportContext& context,
                                    const nodegraph::NodeTypeRegistry& types, const JsonValue& graph,
-                                   ObjectHandle version, PlumeScriptRole role) noexcept {
+                                   PlumeScriptRole role, nodegraph::GraphDocument& document,
+                                   nodegraph::GraphDocumentLayout& layout) noexcept {
     ObjectRegistry& registry = context.Registry();
     Allocator& allocator = registry.ObjectAllocator();
-    NamePool& names = types.Names();
-    return ScriptSourceWith<PlumeScriptVersion>(
-        context, version, [&](PlumeScriptVersion& value) noexcept -> Result<void> {
-            nodegraph::GraphTextContext textContext(allocator, names, registry, context.Access());
-            nodegraph::GraphTextDiagnostics textDiagnostics(allocator);
-            if (auto read = nodegraph::ReadGraphDocumentJsonValue(
-                    textContext, graph, value.graph, value.graphLayout, textDiagnostics);
-                !read) {
-                if (read.Error() != ErrorCode::InvalidArgument) {
-                    return read;
-                }
+    nodegraph::GraphTextContext textContext(allocator, types.Names(), registry, context.Access());
+    nodegraph::GraphTextDiagnostics textDiagnostics(allocator);
+    if (auto read = nodegraph::ReadGraphDocumentJsonValue(textContext, graph, document, layout,
+                                                          textDiagnostics);
+        !read) {
+        if (read.Error() != ErrorCode::InvalidArgument) {
+            return read;
+        }
 
-                for (const nodegraph::GraphTextDiagnostic& item : textDiagnostics.items) {
-                    Log::Error(LogPlumeCook,
-                               "Plume script source {Path} graph line {Line} column {Column}: "
-                               "{Message}",
-                               context.Sources()[0].path, item.line, item.column,
-                               item.message.View());
-                }
+        for (const nodegraph::GraphTextDiagnostic& item : textDiagnostics.items) {
+            Log::Error(LogPlumeCook,
+                       "Plume script source {Path} graph line {Line} column {Column}: {Message}",
+                       context.Sources()[0].path, item.line, item.column, item.message.View());
+        }
 
-                return context.Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument,
-                                    0);
-            }
+        return context.Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument, 0);
+    }
 
-            nodegraph::GraphViolationList violations(allocator);
-            nodegraph::GraphDiagnosticList diagnostics(allocator);
-            if (auto valid = nodegraph::ValidateGraphDocument(value.graph, &value.graphLayout,
-                                                              types, allocator, violations);
-                !valid) {
-                if (valid.Error() != ErrorCode::InvalidArgument) {
-                    return valid;
-                }
+    nodegraph::GraphViolationList violations(allocator);
+    nodegraph::GraphDiagnosticList diagnostics(allocator);
+    if (auto valid =
+            nodegraph::ValidateGraphDocument(document, &layout, types, allocator, violations);
+        !valid) {
+        if (valid.Error() != ErrorCode::InvalidArgument) {
+            return valid;
+        }
 
-                if (auto appended =
-                        nodegraph::AppendViolationDiagnostics(violations, Guid{}, diagnostics);
-                    !appended) {
-                    return appended;
-                }
-            }
+        if (auto appended = nodegraph::AppendViolationDiagnostics(violations, Guid{}, diagnostics);
+            !appended) {
+            return appended;
+        }
+    }
 
-            const nodegraph::GraphSchema* schema = types.FindSchema(value.graph.domain);
-            if (schema == nullptr) {
-                return ScriptSourceFail(context, "the graph domain is not Plume");
-            }
+    const nodegraph::GraphSchema* schema = types.FindSchema(document.domain);
+    if (schema == nullptr) {
+        return ScriptSourceFail(context, "the graph domain is not Plume");
+    }
 
-            if (diagnostics.items.IsEmpty()) {
-                const nodegraph::GraphReadView view(value.graph, types);
-                if (auto validated = schema->Validate(view, diagnostics); !validated) {
-                    return validated;
-                }
-            }
+    if (diagnostics.items.IsEmpty()) {
+        const nodegraph::GraphReadView view(document, types);
+        if (auto validated = schema->Validate(view, diagnostics); !validated) {
+            return validated;
+        }
+    }
 
-            if (ScriptSourceLogDiagnostics(context, diagnostics)) {
-                return context.Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument,
-                                    0);
-            }
+    if (ScriptSourceLogDiagnostics(context, diagnostics)) {
+        return context.Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument, 0);
+    }
 
-            if (auto known = ScriptSourceCheckTypes(context, value.graph, types); !known) {
-                return known;
-            }
+    if (auto known = ScriptSourceCheckTypes(context, document, types); !known) {
+        return known;
+    }
 
-            return ScriptSourceCheckRole(context, value.graph, types, role);
-        });
+    return ScriptSourceCheckRole(context, document, types, role);
 }
 
-// 그래프 단계다: 노드 등록표와 Plume schema를 이 호출 동안 등록하고 읽기·검증·역할 검사를 한다.
+// 그래프 단계다: 노드 등록표와 Plume schema를 이 호출 동안 등록하고 읽기·검증·종류·역할 검사를
+// 한다.
 Result<void> ScriptSourceGraph(AssetImportContext& context, NamePool& names, const JsonValue& graph,
-                               ObjectHandle version, PlumeScriptRole role) noexcept {
+                               PlumeScriptRole role, nodegraph::GraphDocument& document,
+                               nodegraph::GraphDocumentLayout& layout) noexcept {
     Allocator& allocator = context.Registry().ObjectAllocator();
     nodegraph::NodeTypeRegistry types(allocator, names);
     if (auto initialized = types.Initialize(); !initialized) {
-        return initialized;
+        return ScriptSourceStepFail(context, "the node type registry", initialized.Error());
     }
 
     PlumeSchemaCatalog catalog(allocator);
     if (auto registered = catalog.Register(types, ModuleLease()); !registered) {
-        return registered;
+        return ScriptSourceStepFail(context, "registering the Plume schema", registered.Error());
     }
 
-    auto result = ScriptSourceReadGraph(context, types, graph, version, role);
+    auto result = ScriptSourceReadGraph(context, types, graph, role, document, layout);
     auto unregistered = catalog.Unregister(types);
     if (!result) {
         return result;
     }
 
-    return unregistered;
+    if (!unregistered) {
+        return ScriptSourceStepFail(context, "unregistering the Plume schema",
+                                    unregistered.Error());
+    }
+
+    return Result<void>::Success();
 }
 
-#endif
+// 버전 교체 계획이다: kept는 같은 id 버전(없으면 null), removals는 versions에서 뗄 원소(kept의 첫
+// 자리 밖 전부 — 같은 handle이 두 번이면 두 번), discards는 지울 옛 버전(Outer가 이 에셋인 살아
+// 있는 객체만 — 다른 객체는 참조만 뗀다).
+struct ScriptSourceVersionPlan {
+    explicit ScriptSourceVersionPlan(Allocator& allocator) noexcept
+        : removals(allocator), discards(allocator) {
+    }
 
-} // namespace
+    ObjectHandle kept{};
+    Array<ObjectHandle> removals;
+    Array<ObjectHandle> discards;
+};
 
-PlumeScriptSourceImporter::PlumeScriptSourceImporter() noexcept {
-    info_.id = ScriptSourceImporterId;
-    info_.name = PlumeScriptSourceImporterName;
-    info_.version = PlumeScriptSourceImporterVersion;
-    info_.outputType = GeneratedType<PlumeScript>::Id();
-    info_.extensions = Span<const StringView>(ScriptSourceExtensions);
+// 지금 versions를 읽어 계획을 만든다(아무것도 바꾸지 않는다).
+Result<void> ScriptSourcePlanVersions(AssetImportContext& context, ObjectHandle asset, Guid id,
+                                      ScriptSourceVersionPlan& plan) noexcept {
+    ObjectRegistry& registry = context.Registry();
+    const ObjectAccessContext& access = context.Access();
+    return ScriptSourceWith<PlumeScript>(
+        context, asset, "reading the script versions",
+        [&](PlumeScript& script) noexcept -> Result<void> {
+            for (usize index = 0; index < script.versions.Size(); ++index) {
+                const ObjectHandle handle = script.versions[index];
+                bool same = false;
+                if (plan.kept.IsNull() && !handle.IsNull()) {
+                    auto version = registry.Resolve<PlumeScriptVersion>(access, handle);
+                    auto pointer = version ? version.Value().Get()
+                                           : Result<PlumeScriptVersion*>::Failure(version.Error());
+                    same = pointer && pointer.Value()->version.id == id;
+                }
+
+                if (same) {
+                    plan.kept = handle;
+                    continue;
+                }
+
+                if (auto pushed = plan.removals.TryPushBack(handle); !pushed) {
+                    return pushed;
+                }
+            }
+
+            for (const ObjectHandle handle : plan.removals) {
+                if (handle.IsNull() || handle == plan.kept) {
+                    continue;
+                }
+
+                bool listed = false;
+                for (const ObjectHandle discard : plan.discards) {
+                    listed = listed || discard == handle;
+                }
+
+                auto outer = registry.GetOuter(access, handle);
+                if (listed || !outer || !(outer.Value() == asset)) {
+                    continue;
+                }
+
+                if (auto pushed = plan.discards.TryPushBack(handle); !pushed) {
+                    return pushed;
+                }
+            }
+
+            return Result<void>::Success();
+        });
 }
 
-Result<void> PlumeScriptSourceImporter::Import(AssetImportContext& context) noexcept {
-#if ROCKS_WITH_EDITOR_DATA
+// 새 버전 하위 객체(이름 Version_<id 16진수>, version.id = id)를 만든다. 아직 versions에 넣지
+// 않는다.
+Result<ObjectHandle> ScriptSourceNewVersion(AssetImportContext& context, ObjectHandle asset,
+                                            Guid id) noexcept {
+    ObjectRegistry& registry = context.Registry();
+    StringBuilder<> name(registry.ObjectAllocator());
+    if (auto formatted = name.TryAppendFormat("{}{:016x}{:016x}", ScriptSourceVersionObjectPrefix,
+                                              id.high, id.low);
+        !formatted) {
+        return Result<ObjectHandle>::Failure(formatted.Error());
+    }
+
+    auto made = registry.NewObject<PlumeScriptVersion>(
+        context.Access(), GeneratedType<PlumeScriptVersion>::Id(), asset, name.View());
+    if (!made) {
+        (void)ScriptSourceStepFail(context, "creating the version object", made.Error());
+        return Result<ObjectHandle>::Failure(made.Error());
+    }
+
+    return Result<ObjectHandle>::Success(made.Value().Handle());
+}
+
+// 버전 교체를 확정한다: removals를 떼고 새 버전을 넣고 exposedVersion·versioningEnabled를 둔 뒤
+// discards를 지운다.
+Result<void> ScriptSourceCommitVersions(AssetImportContext& context, ObjectHandle asset, Guid id,
+                                        const ScriptSourceVersionPlan& plan,
+                                        ObjectHandle created) noexcept {
+    ObjectRegistry& registry = context.Registry();
+    const ObjectAccessContext& access = context.Access();
+    if (auto listed = ScriptSourceWith<PlumeScript>(
+            context, asset, "updating the script versions",
+            [&](PlumeScript& script) noexcept -> Result<void> {
+                for (const ObjectHandle handle : plan.removals) {
+                    if (auto removed =
+                            registry.RemoveReference(access, asset, script.versions, handle);
+                        !removed) {
+                        return ScriptSourceStepFail(context, "removing an old version",
+                                                    removed.Error());
+                    }
+                }
+
+                if (!created.IsNull()) {
+                    if (auto added = registry.AddReference(access, asset, script.versions, created);
+                        !added) {
+                        return ScriptSourceStepFail(context, "adding the version", added.Error());
+                    }
+                }
+
+                script.exposedVersion = id;
+                script.versioningEnabled = false;
+                return Result<void>::Success();
+            });
+        !listed) {
+        return listed;
+    }
+
+    for (const ObjectHandle handle : plan.discards) {
+        if (auto discarded = registry.Discard(access, handle); !discarded) {
+            return ScriptSourceStepFail(context, "discarding an old version", discarded.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 버전 단계다: 계획 → (새 버전) → 버전 칸 대입·Text·그래프 옮기기 → 확정. 확정 전 실패는 새로 만든
+// 버전만 지운다(옛 버전은 그대로 — 실패한 재가져오기가 에셋을 망가뜨리지 않는다).
+Result<void> ScriptSourceApplyVersion(AssetImportContext& context, ObjectHandle asset, Guid id,
+                                      AssetId assetId,
+                                      Span<const reflection_text::TextAssignment> assignments,
+                                      Span<const ScriptSourceText> texts,
+                                      nodegraph::GraphDocument& document,
+                                      nodegraph::GraphDocumentLayout& layout) noexcept {
+    ScriptSourceVersionPlan plan(context.Registry().ObjectAllocator());
+    if (auto planned = ScriptSourcePlanVersions(context, asset, id, plan); !planned) {
+        return planned;
+    }
+
+    ObjectHandle created{};
+    ObjectHandle target = plan.kept;
+    if (target.IsNull()) {
+        auto made = ScriptSourceNewVersion(context, asset, id);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        created = made.Value();
+        target = created;
+    }
+
+    auto applied = ScriptSourceAssign(context, target, assignments);
+    if (applied) {
+        applied = ScriptSourceWith<PlumeScriptVersion>(
+            context, target, "writing the version",
+            [&](PlumeScriptVersion& value) noexcept -> Result<void> {
+                value.version.id = id;
+                if (auto written = ScriptSourceWriteTexts(context, value, assetId, texts);
+                    !written) {
+                    return written;
+                }
+
+                value.graph = Move(document);
+                value.graphLayout = Move(layout);
+                return Result<void>::Success();
+            });
+    }
+
+    if (!applied) {
+        if (!created.IsNull()) {
+            if (auto discarded = context.Registry().Discard(context.Access(), created);
+                !discarded) {
+                Log::Error(LogPlumeCook,
+                           "Plume script source {Path}: the unfinished version could not be "
+                           "discarded ({Error})",
+                           context.Sources()[0].path, ErrorCodeName(discarded.Error()));
+            }
+        }
+
+        return applied;
+    }
+
+    return ScriptSourceCommitVersions(context, asset, id, plan, created);
+}
+
+Result<void> ScriptSourceImport(AssetImportContext& context) noexcept {
     ObjectRegistry& registry = context.Registry();
     NamePool* names = registry.Names();
-    if (names == nullptr || context.Sources().Size() != 1) {
+    if (context.Sources().Size() != 1) {
+        Log::Error(LogPlumeCook, "Plume script source import needs exactly one source, got {Count}",
+                   context.Sources().Size());
         return context.Fail(AssetDiagnosticCode::None, ErrorCode::InvalidArgument, 0);
+    }
+
+    if (names == nullptr) {
+        return ScriptSourceStepFail(context, "finding the registry name pool",
+                                    ErrorCode::InvalidArgument);
     }
 
     Allocator& allocator = registry.ObjectAllocator();
@@ -637,8 +771,11 @@ Result<void> PlumeScriptSourceImporter::Import(AssetImportContext& context) noex
 
     const JsonValue format = root.Find("format");
     const JsonValue formatVersion = root.Find("formatVersion");
-    if (!format.IsString() || !(format.GetString() == PlumeScriptSourceFormat) ||
-        !formatVersion.IsNumber() || !(formatVersion.RawNumber() == StringView("1"))) {
+    auto versionNumber = formatVersion.IsNumber()
+                             ? formatVersion.TryGetUInt64()
+                             : Result<uint64>::Failure(ErrorCode::InvalidArgument);
+    if (!format.IsString() || !(format.GetString() == PlumeScriptSourceFormat) || !versionNumber ||
+        versionNumber.Value() != PlumeScriptSourceFormatVersion) {
         return ScriptSourceFail(context, "format must be rocks.plume-script-source version 1");
     }
 
@@ -691,9 +828,8 @@ Result<void> PlumeScriptSourceImporter::Import(AssetImportContext& context) noex
 
     const AssetId assetId = context.MemberAsset(context.GroupIndex());
     if (assetId.IsNull()) {
-        Log::Error(LogPlumeCook, "Plume script source {Path}: the import has no output asset id",
-                   context.Sources()[0].path);
-        return context.Fail(AssetDiagnosticCode::None, ErrorCode::InvalidArgument, 0);
+        return ScriptSourceStepFail(context, "finding the output asset id",
+                                    ErrorCode::InvalidArgument);
     }
 
     // Output의 실패 진단은 서비스가 남긴다(덮어쓰지 않는다).
@@ -702,31 +838,14 @@ Result<void> PlumeScriptSourceImporter::Import(AssetImportContext& context) noex
         return Result<void>::Failure(output.Error());
     }
 
-    // 재임포트는 기존 에셋을 제자리 갱신하므로 원본에 없는 칸은 지금 값을 둔다(임포터 공통 계약).
+    // 재가져오기는 기존 에셋을 제자리 갱신하므로 원본에 없는 칸은 지금 값을 둔다(임포터 공통 계약).
     const ObjectHandle asset = output.Value();
     if (auto assigned = ScriptSourceAssign(context, asset, scriptAssignments.View()); !assigned) {
         return assigned;
     }
 
-    auto versionHandle = ScriptSourceVersion(context, asset, id.Value());
-    if (!versionHandle) {
-        return Result<void>::Failure(versionHandle.Error());
-    }
-
-    if (auto assigned =
-            ScriptSourceAssign(context, versionHandle.Value(), versionAssignments.View());
-        !assigned) {
-        return assigned;
-    }
-
-    if (auto written =
-            ScriptSourceWriteTexts(context, versionHandle.Value(), assetId, texts.View());
-        !written) {
-        return written;
-    }
-
     PlumeScriptRole role = PlumeScriptRole::Module;
-    if (auto read = ScriptSourceWith<PlumeScript>(context, asset,
+    if (auto read = ScriptSourceWith<PlumeScript>(context, asset, "reading the script role",
                                                   [&](PlumeScript& script) noexcept {
                                                       role = script.role;
                                                       return Result<void>::Success();
@@ -735,7 +854,32 @@ Result<void> PlumeScriptSourceImporter::Import(AssetImportContext& context) noex
         return read;
     }
 
-    return ScriptSourceGraph(context, *names, graph, versionHandle.Value(), role);
+    // 그래프를 임시 문서로 읽고 모든 검사를 마친 뒤에야 버전을 바꾼다.
+    nodegraph::GraphDocument document(allocator);
+    nodegraph::GraphDocumentLayout layout(allocator);
+    if (auto read = ScriptSourceGraph(context, *names, graph, role, document, layout); !read) {
+        return read;
+    }
+
+    return ScriptSourceApplyVersion(context, asset, id.Value(), assetId, versionAssignments.View(),
+                                    texts.View(), document, layout);
+}
+
+#endif
+
+} // namespace
+
+PlumeScriptSourceImporter::PlumeScriptSourceImporter() noexcept {
+    info_.id = ScriptSourceImporterId;
+    info_.name = PlumeScriptSourceImporterName;
+    info_.version = PlumeScriptSourceImporterVersion;
+    info_.outputType = GeneratedType<PlumeScript>::Id();
+    info_.extensions = Span<const StringView>(ScriptSourceExtensions);
+}
+
+Result<void> PlumeScriptSourceImporter::Import(AssetImportContext& context) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    return ScriptSourceImport(context);
 #else
     Log::Error(LogPlumeCook, "Plume script source {Path} needs editor data to import",
                context.Sources().IsEmpty() ? StringView() : context.Sources()[0].path);

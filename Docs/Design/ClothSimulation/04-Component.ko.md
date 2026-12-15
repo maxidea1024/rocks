@@ -87,9 +87,11 @@ Rocks에는 끝 단계(end tick group)·병렬 tick이 없다. 같은 순서를 
 | `physics.cloth.maxVelocityScale` | `p.Cloth.MaxVelocityScale`(같은 파일 `:23–28` — 0이면 관성 없음) | 1 |
 | `physics.cloth.disableTimeDependentIterations` | `p.ChaosCloth.Solver.DisableTimeDependentNumIterations`(`ChaosClothingSimulationSolver.cpp:65, 83`) | 0 |
 | `physics.cloth.gravityMultiplier` | `p.ChaosCloth.GravityMultiplier`(`ChaosClothingSimulationCloth.cpp:59–62` — 천 중력에 곱함, 9.2.6절) | 1 |
-| `physics.cloth.maxVelocity` | `p.ChaosCloth.Solver.MaxVelocity`(`ChaosClothingSimulationSolver.cpp:67, 85` — skin 대비 상대 속도 상한, 0 = 끔, CX4) | 0 |
+| `physics.cloth.maxVelocity` | `p.ChaosCloth.Solver.MaxVelocity`(`ChaosClothingSimulationSolver.cpp:67, 85` — skin 대비 상대 속도 상한, 0 = 끔, CX4a — 10.2절) | 0 |
+| `physics.cloth.timeStepSmoothing` | `p.ChaosCloth.UseTimeStepSmoothing`(`ChaosClothingSimulation.cpp:66–67` — solver delta smoothing, CX4a) | 1 |
+| `physics.cloth.globalMaxLinearVelocity`·`globalMaxLinearAcceleration`·`globalMaxAngularVelocity`·`globalMaxAngularAcceleration` | `p.ChaosCloth.MaxLinearVelocity` 외 셋(`ChaosClothingSimulationCloth.cpp:64–94` — 천 자르기 값의 전역 상한, 0 = 끔, CX4b — 10.3절) | 0 |
 
-UE `p.ClothPhysics.UseEndTickWait`(끝 tick 대신 end-of-frame 기다림 끄기 스위치)·`TickWithMontages`(옛 동작)는 들이지 않는다 — Rocks 합류 자리는 하나다(4.2절). `p.ChaosCloth.UseLegacyEvolution`(legacy 경로만 — CXD13)·`p.ChaosCloth.Solver.UseVelocityScale`(늘 곱함 — 3.5절)도 들이지 않는다. 품질 묶음(CVarGroup) 연결은 CVar 체계 규칙대로.
+UE `p.ClothPhysics.UseEndTickWait`(끝 tick 대신 end-of-frame 기다림 끄기 스위치)·`TickWithMontages`(옛 동작)는 들이지 않는다 — Rocks 합류 자리는 하나다(4.2절). `p.ChaosCloth.UseLegacyEvolution`(legacy 경로만 — CXD13)·`p.ChaosCloth.Solver.UseVelocityScale`(늘 곱함 — 3.5절)·`p.ChaosCloth.Solver.BrokenAccelerationClampingHack`(옛 잘못된 동작 — 10.3.2절)도 들이지 않는다. 품질 묶음(CVarGroup) 연결은 CVar 체계 규칙대로.
 
 ### 4.6 interactor(UE `UClothingSimulationInteractor`·`UChaosClothingSimulationInteractor`·`UChaosClothingInteractor`)
 

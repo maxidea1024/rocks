@@ -55,6 +55,14 @@ void ShellSparksReload::OnSessionStarted(TryoutSession& session, bool scripts) n
 }
 
 void ShellSparksReload::OnSessionEnded() noexcept {
+    if (pending_ && pendingError_ == ErrorCode::Unsupported) {
+        pending_ = false;
+        Log::Info(LogSparksSave,
+                  "The Sparks changes will apply when Tryout starts again ({Reason})",
+                  pendingReason_.View());
+    }
+
+    Flush();
     sessionScripts_ = false;
     pending_ = false;
     pendingReason_.Clear();
@@ -121,6 +129,12 @@ void ShellSparksReload::Flush() noexcept {
 
     if (pendingError_ != ErrorCode::None) {
         Notify(SparksReloadRejectedText, pendingReason_.View(), true, false);
+        return;
+    }
+
+    // 바뀐 모듈이 없는 적용(주석만 고친 저장·같은 목록)은 알림 없이 한 줄이다(32.101절 N4).
+    if (pendingReport_.modules == 0) {
+        Log::Info(LogSparksSave, "The Sparks program did not change; nothing was reloaded");
         return;
     }
 

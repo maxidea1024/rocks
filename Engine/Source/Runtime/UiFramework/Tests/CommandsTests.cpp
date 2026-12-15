@@ -1,3 +1,5 @@
+#include "RichTextTestSupport.h"
+
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Guid.h>
@@ -5,12 +7,18 @@
 #include <Core/Text/StringBuilder.h>
 #include <Localization/Loc.h>
 #include <TestSupport/Test.h>
+
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
+#include <UiFramework/Controls/EditableText.h>
+#include <UiFramework/Layout/VerticalStack.h>
 
 namespace rocks::ui {
 
 namespace {
+
+// 편집 칸 시험 글꼴 크기다.
+constexpr float CommandEditFontSize = 12.0f;
 
 // 명령 경고를 센다(겹친 단축키·설정 파일 오류 — 34.5절).
 class CommandWarningSink final : public RuntimeLogSink {
@@ -87,6 +95,48 @@ TEST(UiFramework_CommandsBubbleBeforeGlobalAndIsolatePlayerModifiers) {
     REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::F8)).Value());
     CHECK(globalCalls == 2);
     REQUIRE(!app.RouteKey(0, input::InputEvent::KeyDown(input::Key::F4)).Value());
+}
+
+// 초점 Element가 키를 처리하면 같은 키에 묶인 전역 명령은 돌지 않는다(Docs/Design/UiToolkit 50.1절
+// UV9 — UE SlateApplication.cpp 5047행 bubble OnKeyDown 뒤 5071행 미처리 키만 전역 처리기). caret을
+// 글자 앞에 둔 EditableText가 Delete로 한 글자를 지우면 전역 Delete 명령은 부르지 않고, 키를
+// 처리하지 않는 Button에 초점이 있으면 같은 Delete가 전역 명령으로 간다.
+TEST(UiFramework_CommandsHandledKeyBlocksGlobal) {
+    SystemAllocator allocator;
+    CommandSet set(allocator);
+    BindingManager bindings(allocator);
+    constexpr Guid id{3, 4};
+    REQUIRE(set.Add(id, Invariant("지우기"), {}, {{input::Key::Delete}, {}}));
+    auto global = SharedPtr<CommandList>::TryMake(allocator, allocator, set, bindings);
+    auto root = SharedPtr<VerticalStack>::TryMake(allocator, allocator);
+    auto shaper = SharedPtr<RichTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(global && root && shaper);
+    auto editor =
+        SharedPtr<EditableText>::TryMake(allocator, allocator, shaper.Value(), Platform{}, false);
+    auto button = SharedPtr<Button>::TryMake(allocator, allocator);
+    REQUIRE(editor && button);
+    int globalCalls = 0;
+    REQUIRE(global.Value()->Map(
+        id, {.execute = Delegate<void()>::CreateLambda([&]() noexcept { ++globalCalls; })}));
+    REQUIRE(root.Value()->TryAddChild(editor.Value()));
+    REQUIRE(root.Value()->TryAddChild(button.Value()));
+    REQUIRE(editor.Value()->Initialize("ab", CommandEditFontSize));
+    editor.Value()->MoveCaret(0, false);
+    Application app(allocator);
+    app.SetRoot(root.Value());
+    REQUIRE(app.SetCommands({}, global.Value()));
+    REQUIRE(app.SetFocus(0, editor.Value()));
+    auto handled = app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Delete));
+    REQUIRE(handled);
+    CHECK(handled.Value());
+    CHECK(editor.Value()->GetText() == "b");
+    CHECK(globalCalls == 0);
+    REQUIRE(app.SetFocus(0, button.Value()));
+    handled = app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Delete));
+    REQUIRE(handled);
+    CHECK(handled.Value() && globalCalls == 1);
+    CHECK(editor.Value()->GetText() == "b");
+    app.SetRoot({});
 }
 
 // 명령 동작이 읽는 마지막 입력 사용자다(Docs/Design/RocksStrata 26장 STD88): 처음엔 0, 키 누름·

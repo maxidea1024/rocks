@@ -6,6 +6,8 @@
 #include <Core/Math/Vector3.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothConfig.h>
 
+#include <Cloth/ClothTeleportMode.h>
+
 // 천 solver 한 번 진행(또는 천 더하기)의 입력이다(Docs/Design/ClothSimulation 9.2.1절). 컴포넌트
 // 연결(CX7)에서는 시뮬레이션 문맥이 채우고, 시험·도구는 직접 채운다.
 //
@@ -23,9 +25,28 @@
 namespace rocks {
 
 struct ClothSolverFrame {
-    // 진행 시간(초)이다. 0이면 진행하지 않는다(활성 LOD가 바뀐 천이 있을 때만 skin·reset한다 —
-    // 9.8.3절). 음수·비유한은 오류다.
+    // 진행 시간(초 — 문맥 delta)이다. solver가 smoothing한 값으로 진행한다(10.2.2절). 0이면
+    // 진행하지 않는다(활성 LOD가 바뀐 천이 있을 때만 skin·reset한다 — 9.8.3절). 음수·비유한은
+    // 오류다.
     float deltaTime = 0.0f;
+    // 문맥 teleport 모드다(UE Context->TeleportMode — 10.2.1절). delta > 0 Step에서만 읽는다.
+    ClothTeleportMode teleportMode = ClothTeleportMode::None;
+    // 문맥 관성 비율이다(UE Context->VelocityScale). 유한하고 ≥ 0이어야 한다.
+    float velocityScale = 1.0f;
+    // solver delta smoothing을 쓰는가다(CVar physics.cloth.timeStepSmoothing).
+    bool timeStepSmoothing = true;
+    // skin 대비 상대 속도 상한(cm/s)이다(CVar physics.cloth.maxVelocity, 0 = 끔). 유한하고 ≥
+    // 0이어야 한다.
+    float maxRelativeVelocity = 0.0f;
+    // 천 설정 기준 공간 자르기 값에 거는 전역 상한이다(10.3.1절 — CVar
+    // physics.cloth.globalMaxLinearVelocity·globalMaxLinearAcceleration·globalMaxAngularVelocity·
+    // globalMaxAngularAcceleration, UE p.ChaosCloth.MaxLinearVelocity 등). 0이면 끔이고 > 0이면 천
+    // 설정이 꺼져 있어도 이 값으로 자른다. 선 값은 cm/s·cm/s², 각 값은 rad/s·rad/s²다. 유한하고
+    // ≥ 0이어야 한다.
+    float globalMaxLinearVelocity = 0.0f;
+    float globalMaxLinearAcceleration = 0.0f;
+    float globalMaxAngularVelocity = 0.0f;
+    float globalMaxAngularAcceleration = 0.0f;
     // 메시 본마다 기준 pose → 컴포넌트 행렬이다(UE RefToLocals). 천의 usedBoneIndices가 이
     // 번호를 가리킨다.
     Span<const Mat4> boneMatrices;
@@ -36,10 +57,10 @@ struct ClothSolverFrame {
     // 컴포넌트 → 월드다(UE Context->ComponentToWorld). IsValid(성분 유한 ∧ 회전 정규화)여야 한다.
     Transform componentToWorld;
     // solver 공간의 월드 원점 L과 길이 배율 s다(월드 = s × solver 위치 + L, 축은 월드 축 — UE
-    // LocalSpaceLocation·LocalSpaceScale, 9.8.1절). 첫 AddCloth가 정하고 뒤 AddCloth는 같은
-    // 값이어야 한다. delta > 0 Step에서 원점이 바뀌면 CX4 전까지 Unsupported, 배율은 solver 수명
-    // 동안 상수라 바뀌면 InvalidArgument다. delta 0 Step은 읽지 않는다. 유한하고 solverScale >
-    // 1e-8f(UE UE_SMALL_NUMBER)여야 한다.
+    // LocalSpaceLocation·LocalSpaceScale, 9.8.1절). 첫 AddCloth가 정하고 뒤 AddCloth는 지금
+    // 값과 같아야 한다. delta > 0 Step이 원점을 옮기면 입자를 그만큼 옮겨 월드 위치를 지킨다
+    // (10.2.5절). 배율은 solver 수명 동안 상수라 바뀌면 InvalidArgument다. delta 0 Step은 읽지
+    // 않는다. 유한하고 solverScale > 1e-8f(UE UE_SMALL_NUMBER)여야 한다.
     Vec3d solverOrigin{0.0, 0.0, 0.0};
     double solverScale = 1.0;
     // solver 중력(cm/s², solver 공간)이다. interactor override면 그 값, 아니면 World 중력이다.

@@ -7,6 +7,10 @@
     "Plume.Compile.AddPositions": {
       "source": "The add operation cannot be used to add two positions. If this is intended, convert one or all of them to vectors first."
     },
+    "Plume.Compile.AttributeDefaultNotConstant": {
+      "source": "Particle attribute {Name} is read only by the update script and its default input is not a constant; the attribute default is used",
+      "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
+    },
     "Plume.Compile.AttributeNotWritten": {
       "source": "Variable {Name} is read but no script writes it",
       "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."

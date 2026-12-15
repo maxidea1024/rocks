@@ -17,6 +17,7 @@
 #include <UiFramework/Text/TextShaper.h>
 #include <UiRender/VectorImageAtlas.h>
 #include <UiWindowHost/Text/FontText.h>
+#include <UiWindowHost/Window/FrameSamples.h>
 #include <UiWindowHost/Window/FrameStats.h>
 #include <UiWindowHost/Window/UiWindow.h>
 #include <UiWindowHost/Window/UiWindowSetListener.h>
@@ -59,6 +60,11 @@ public:
 
     // 창마다 단계별 프레임 시간을 로그로 남긴다(--frame-stats, 19.5절). 창을 더하기 전에 부른다.
     void SetFrameStats(bool enabled) noexcept;
+    // Step마다 프레임 표본 한 행(창 단계 합 + 제출·slot 대기)을 samples에
+    // 더한다(Docs/Design/UiToolkit 50.2절 — 예산 측정). samples가 차면 더하지 않는다. nullptr이면
+    // 뗀다. samples는 단 동안 살아 있어야 한다. 제출이 없는 Step(그릴 창이 없음)도 행
+    // 하나다(drawnWindows 0 — 측정하는 쪽이 거른다).
+    void SetFrameSamples(FrameSamples* samples) noexcept;
 
     // 머티리얼 시간의 시계다(초, 줄지 않는 값 — Docs/Design/UiToolkit 41.15절 개정 22 1항). 비우면
     // 단조 시계다. 그리는 프레임마다 한 번 원점(이 집합을 만들거나 시계를 바꾼 때) 기준 초를
@@ -353,6 +359,8 @@ public:
     Result<void> UploadPaintResources() noexcept;
 
 private:
+    // 창·제출 FrameStats의 켜짐·로그를 --frame-stats와 표본 연결에 맞춘다.
+    void ApplyFrameStats() noexcept;
     // Custom 창이면 제목 막대와 테두리를 만들어 루트로 둔다(창 버튼은 그 창의 동작에 건다). OS
     // 테두리 주 창은 내용 위 줄에 주 메뉴를 둔다.
     // modal이면 제목 막대의 최소화·최대화 단추를 끈다(41.3절 — UE SWindowTitleBar IsEnabled).
@@ -492,6 +500,9 @@ private:
     double lastMaterialTime_ = -1;
     Array<SlotHandle> closed_;
     bool frameStats_ = false;
+    // 예산 측정 표본과 이번 Step에 모으는 행이다(50.2절).
+    FrameSamples* frameSamples_ = nullptr;
+    FrameSampleRow pendingSample_;
     Span<const platform::WindowIconImage> windowIcons_{};
     Span<const platform::WindowIconImage> eyeDropperCursor_{};
     Vec2 eyeDropperHotspot_{};

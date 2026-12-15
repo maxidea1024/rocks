@@ -38,7 +38,7 @@ struct SparksReloadNotice {
 //   reload.OnSessionStarted(session, sparks.Scripts());     // 세션 시작 뒤(lane 안)
 //   reload.OnCompileFinished(save.LastResult(), &session);  // compile 수가 늘면(lane 안)
 //   reload.Flush();                                         // 셸 Tick
-//   reload.OnSessionEnded();                                // 세션을 놓을 때
+//   reload.OnSessionEnded();                                // 세션을 놓을 때(남은 결과 알림)
 //
 // 수명: 알림 상태는 이 객체보다 오래 산다. 세션 ScriptSession에 건 관찰자는 이 객체를 가리키므로
 // 이 객체는 세션 Engine보다 오래 산다. UI 스레드 전용이다(관찰자는 같은 스레드의 Tryout 프레임
@@ -56,14 +56,17 @@ public:
     // Warning — 적용 결과를 알리지 못한다).
     void OnSessionStarted(TryoutSession& session, bool scripts) noexcept;
 
-    // 세션을 놓는다(칸·스크립트 여부를 비운다).
+    // 세션을 놓는다: 칸에 남은 적용 결과를 알리고(같은 Step에서 끝난 세션 — 32.101절 N1) 칸·
+    // 스크립트 여부를 비운다. 재시작 알림(Unsupported)은 띄우지 않는다 — 세션이 끝났고 다음
+    // Play가 새 목록을 읽는다(32.102절 리뷰 nit).
     void OnSessionEnded() noexcept;
 
     // 저장 compile 하나가 끝났다(c-D2). session은 셸의 Tryout 세션이다(없으면 null — Running이
     // 아니면 할 일이 없다).
     void OnCompileFinished(ProjectRebuildState result, TryoutSession* session) noexcept;
 
-    // 칸에 든 적용 결과를 알린다(셸 Tick — c-D3).
+    // 칸에 든 적용 결과를 알린다(셸 Tick — c-D3). 바뀐 모듈이 없는 적용은 알림 없이 Info 한
+    // 줄이다(32.101절 N4).
     void Flush() noexcept;
 
     // 적용 결과 관찰자다(ScriptSession::SetReloadObserver — context는 이 객체). 결과를 한 칸에만

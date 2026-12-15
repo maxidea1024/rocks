@@ -9,6 +9,10 @@ bool UiRenderer::IsDeviceLost() const noexcept {
     return false;
 }
 
+double UiRenderer::LastDrawWaitMilliseconds() const noexcept {
+    return 0.0;
+}
+
 Result<bool> UiRenderer::IsInitialUploadComplete(UiTextureId) const noexcept {
     return Result<bool>::Failure(ErrorCode::Unsupported);
 }

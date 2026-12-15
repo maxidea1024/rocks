@@ -128,6 +128,7 @@ void TreeView::CollapseAll() noexcept {
 }
 
 Result<void> TreeView::RebuildHierarchy(bool expandAll) noexcept {
+    NoteHierarchyRebuild();
     struct Cursor {
         uint64 parent;
         uint32 next;

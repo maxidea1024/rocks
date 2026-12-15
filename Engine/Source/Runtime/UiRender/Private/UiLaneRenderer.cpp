@@ -27,6 +27,12 @@ constexpr LogCategory LogUiLane{"UiRender"};
 // 배경 흐림 캡처 텍스처 cache 크기다(대상 크기마다 하나 — 창·보관 표면 크기 수만큼 생긴다).
 constexpr usize MaxBackdropTextures = 8;
 
+// 렌더 lane UI CPU 구간이다(Docs/Design/UiToolkit 50.2절 — 예산 측정이 trace에서 읽는다): 프레임
+// 전체, 대상마다 그래프 짓기, 그래프 실행(pass 기록 구간은 RenderGraph가 그 아래에 남기고, 나머지는
+// 장치 프레임 시작·제출·present다).
+TraceScopeName UiLaneRenderName("UiLaneRender");
+TraceScopeName UiLaneBuildName("UiLaneBuild");
+TraceScopeName UiLaneExecuteName("UiLaneExecute");
 TraceScopeName UiSurfacePassName("UiSurface");
 TraceScopeName UiTargetPassName("UiTarget");
 TraceScopeName UiSceneClearName("UiSceneClear");
@@ -2420,6 +2426,7 @@ Result<void> UiLaneRenderer::AddBatchToScene(UiScenePassContext& scene,
 }
 
 void UiLaneRenderer::Render(render::RenderFrameContext& context, UiFramePacket& packet) noexcept {
+    CpuScope frameScope(UiLaneRenderName);
     if (!IsOpen()) {
         context.ReportFailure(ErrorCode::NotReady);
         return;
@@ -2449,8 +2456,14 @@ void UiLaneRenderer::Render(render::RenderFrameContext& context, UiFramePacket& 
     for (UiFrameTarget& target : packet.Targets()) {
         // 대상마다 그래프 하나다: 한 대상의 실패가 다른 대상(창)을 멈추지 않는다(18.2절).
         render::RenderGraph graph(render::MakeRenderGraphDesc(context, *pool_));
-        auto executed = AddPasses(graph, context, target);
+        Result<void> executed = Result<void>::Success();
+        {
+            CpuScope buildScope(UiLaneBuildName);
+            executed = AddPasses(graph, context, target);
+        }
+
         if (executed) {
+            CpuScope executeScope(UiLaneExecuteName);
             executed = graph.Execute();
         }
 
