@@ -10,7 +10,7 @@ namespace rocks {
 struct ClothMappingInput {
     // 대상 메시(매핑을 받는 쪽 — 렌더 섹션 정점이나 전환의 이 천 LOD)다. normals는 positions와 같은
     // 길이, tangents는 비거나(없으면 법선의 FindBestAxisVectors 첫 축) 같은 길이다. targetIndices는
-    // 삼각형이고 최대 변 길이(후보 상자)에만 쓴다.
+    // 삼각형이고 범위 검증에만 쓴다(UE 인자 그대로 — 후보는 원천 삼각형에서 고른다).
     Span<const Vec3> targetPositions;
     Span<const Vec3> targetNormals;
     Span<const Vec3> targetTangents;

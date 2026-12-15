@@ -1,8 +1,13 @@
 #include <UiWindowHost/Text/FontText.h>
 
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Platform/Fatal.h>
+#include <PlatformWindow/Window.h>
+#include <Task/WorkerScheduler.h>
 #include <TextLayout/TextParagraphShaper.h>
 #include <TextLayout/TextShaper.h>
+#include <UiWindowHost/WindowHostLog.h>
 
 namespace rocks::ui {
 
@@ -18,6 +23,18 @@ constexpr char LineFeed = '\n';
 
 // 기준 글자(줄 metric을 읽을 face를 고른다)다.
 constexpr uint32 MetricsCodePoint = 'A';
+
+// 생성 Task 하나가 만드는 거리장 수다(한 Task가 오래 걸리지 않게 나눠 다음 Pump가 이어 띄운다).
+constexpr uint32 DistanceFieldJobBudget = 16;
+// 생성 worker 수와 동시에 둘 Task 수다(한 번에 Task 하나 — 49.2절 UO1b4).
+constexpr uint32 DistanceFieldWorkerCount = 1;
+constexpr uint32 DistanceFieldMaxInFlight = 1;
+
+// 끝난(더 바뀌지 않는) Task 상태인지다.
+bool IsFontTextTaskDone(WorkerTaskState state) noexcept {
+    return state == WorkerTaskState::Succeeded || state == WorkerTaskState::Failed ||
+           state == WorkerTaskState::Cancelled;
+}
 
 // 정렬된 경계 목록에서 byte 위치가 경계인지 본다.
 bool IsBoundary(Span<const usize> boundaries, usize offset) noexcept {
@@ -106,11 +123,22 @@ bool PlaceFontField(const text::CachedGlyph& entry, const text::FontTextureInfo&
 
 } // namespace
 
+struct FontText::DistanceFieldWorker {
+    explicit DistanceFieldWorker(Allocator& allocator) noexcept : scheduler(allocator) {
+    }
+
+    WorkerScheduler scheduler;
+    // 진행 중(또는 끝났지만 아직 거두지 않은) 생성 Task다.
+    WorkerTaskHandle task;
+};
+
 FontText::FontText(Allocator& allocator, UiRenderer& renderer) noexcept
     : allocator_(allocator), textures_(allocator, renderer), culture_(allocator) {
 }
 
 FontText::~FontText() noexcept {
+    // 생성 Task가 cache를 쓰므로 worker를 먼저 멈춘다.
+    StopDistanceFieldWorker();
     // 텍스처를 먼저 놓고 cache·글꼴·backend 순으로 파괴한다(cache가 face를 가리킨다).
     textures_.Reset();
     cache_ = UniquePtr<text::GlyphCache>();
@@ -144,10 +172,37 @@ Result<void> FontText::Initialize(UniquePtr<text::TextBackend> backend,
         return Result<void>::Failure(cache.Error());
     }
 
+    // 거리장 생성 worker다(49.2절 UO1b4).
+    auto worker = UniquePtr<DistanceFieldWorker>::TryMake(allocator_, allocator_);
+    if (!worker) {
+        return Result<void>::Failure(worker.Error());
+    }
+
+    if (auto started = worker.Value()->scheduler.Start(
+            {.workerCount = DistanceFieldWorkerCount, .maxInFlight = DistanceFieldMaxInFlight});
+        !started) {
+        return started;
+    }
+
     backend_ = Move(backend);
     font_ = Move(font.Value());
     cache_ = Move(cache.Value());
+    worker_ = Move(worker.Value());
     return Result<void>::Success();
+}
+
+void FontText::StopDistanceFieldWorker() noexcept {
+    if (worker_.Get() == nullptr) {
+        return;
+    }
+
+    // 실패하면 Task가 cache를 쥔 채 남아 해제 후 사용이 되므로 Fatal이다.
+    worker_->task.Reset();
+    if (auto stopped = worker_->scheduler.Shutdown(WorkerShutdownMode::Cancel); !stopped) {
+        platform::Fatal("The font distance field worker could not be shut down");
+    }
+
+    worker_ = UniquePtr<DistanceFieldWorker>();
 }
 
 Result<void> FontText::SetCulture(StringView culture) noexcept {
@@ -425,6 +480,108 @@ Result<void> FontText::Upload() noexcept {
     }
 
     return textures_.Upload(*cache_);
+}
+
+Result<bool> FontText::PumpDistanceFields() noexcept {
+    if (cache_.Get() == nullptr || worker_.Get() == nullptr) {
+        return Result<bool>::Success(false);
+    }
+
+    // 끝난 Task를 거둔다(실패는 남기고 다음 Task가 남은 작업을 다시 한다).
+    WorkerTaskHandle& task = worker_->task;
+    if (task.IsValid()) {
+        auto status = task.Status();
+        if (!status) {
+            return Result<bool>::Failure(status.Error());
+        }
+
+        if (IsFontTextTaskDone(status.Value().state)) {
+            if (status.Value().state == WorkerTaskState::Failed) {
+                Log::Error(LogUiWindowHost, "A font distance field task failed ({Error})",
+                           ErrorCodeName(status.Value().error));
+            }
+
+            task.Reset();
+        }
+    }
+
+    // 만든 거리장을 칸에 쓴다(페이지 쓰기는 이 스레드만 — Task는 생성만 한다).
+    const uint32 committed = cache_->CommitDistanceFields();
+    if (!task.IsValid() && cache_->PendingDistanceFieldCount() > 0) {
+        text::GlyphCache* const cache = cache_.Get();
+        auto body = Function<void(WorkerTaskContext&)>::TryCreate(
+            allocator_, [cache](WorkerTaskContext& context) noexcept {
+                if (auto made = cache->GenerateDistanceFields(DistanceFieldJobBudget); !made) {
+                    context.Fail(made.Error());
+                }
+
+                // 게임 lane의 대기를 깨워 다음 Step의 Pump가 결과를 반영하게 한다.
+                platform::WakeMessageWait();
+            });
+        if (!body) {
+            return Result<bool>::Failure(body.Error());
+        }
+
+        auto submitted = worker_->scheduler.Submit(Move(body.Value()));
+        if (!submitted) {
+            return Result<bool>::Failure(submitted.Error());
+        }
+
+        task = Move(submitted.Value());
+    }
+
+    return Result<bool>::Success(committed > 0);
+}
+
+Result<void> FontText::FinishPendingDistanceFields() noexcept {
+    if (cache_.Get() == nullptr || worker_.Get() == nullptr) {
+        return Upload();
+    }
+
+    // 진행 중 Task의 완료를 기다린다(Task 대기 — 시간 대기 없음).
+    if (auto waited = WaitDistanceFieldTask(); !waited) {
+        return waited;
+    }
+
+    WorkerTaskHandle& task = worker_->task;
+    if (task.IsValid()) {
+        auto status = task.Status();
+        if (status && status.Value().state == WorkerTaskState::Failed) {
+            Log::Error(LogUiWindowHost, "A font distance field task failed ({Error})",
+                       ErrorCodeName(status.Value().error));
+        }
+
+        task.Reset();
+    }
+
+    // 남은 작업은 이 스레드에서 만들고 반영한다.
+    while (cache_->PendingDistanceFieldCount() > 0) {
+        if (auto ran = cache_->RunPendingDistanceFields(DistanceFieldJobBudget); !ran) {
+            return Result<void>::Failure(ran.Error());
+        }
+    }
+
+    return Upload();
+}
+
+Result<void> FontText::WaitDistanceFieldTask() noexcept {
+    if (worker_.Get() == nullptr || !worker_->task.IsValid()) {
+        return Result<void>::Success();
+    }
+
+    auto waited = worker_->task.Wait();
+    if (!waited) {
+        return Result<void>::Failure(waited.Error());
+    }
+
+    // 무한 대기가 신호 없이 돌아오면 Task가 아직 끝나지 않은 것이다.
+    return waited.Value() == platform::WaitResult::Signaled
+               ? Result<void>::Success()
+               : Result<void>::Failure(ErrorCode::Busy);
+}
+
+uint32 FontText::PendingDistanceFieldCount() const noexcept {
+    return cache_.Get() != nullptr ? cache_->PendingDistanceFieldCount() : 0;
 }
 
 Result<ResolvedGlyph> FontText::Resolve(const PaintGlyphSource& source, float scale,

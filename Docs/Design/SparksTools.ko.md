@@ -2,6 +2,7 @@
 
 이 문서는 Sparks 언어 코어의 LC8(도구)을 정한다: CLI `sparks`(`check`·`dump`·`build`·`ids`·`fmt`·`test`), 공식 formatter, `@test` 실행기, 언어 서버 `sparks-lsp`(진단·의미 강조 → 자동완성·hover·정의 이동·빠른 수정·서식). 언어 의미·진단 형식은 SparksLanguage(SL) §8.1·§13이 정본이고, 이 문서는 그것을 어떤 모듈·프로그램·형식으로 실현하는지 정한다. 선행은 표준 입출력 API(SparksEngineIntegration SE-B7)뿐이며 LC8a가 함께 만든다.
 
+- 개정 24(2026-12-15): 7.5절 — 목록 항목의 `file`은 목록 파일 폴더 기준 상대 경로이고 `--out`은 목록 폴더이거나 그 아래여야 한다(적재 쪽이 목록 하나로 모듈을 찾는다 — ScriptRuntime 34장 32.92절 EI6e2).
 - 개정 23(2026-12-15): 7.5절 — 관리 출력 모드의 `build`는 경로 없이도 돈다(빈 프로그램 — 패키지를 모두 지운 프로젝트의 출력을 비운다, ScriptRuntime 33장 32.86절 EI6d2).
 - 개정 22(2026-12-15): 7.5절 관리 출력 모드(`build --program` — 내용 주소 모듈 이름, 프로그램 목록, 두 세대 정리, 출력 잠금)와 발급 대기 거부·`--issue-ids`(ScriptRuntime 33장 32.83절 EI6d1). 7.1절의 "대기가 있어도 ID 0으로 쓴다"를 바꾼다.
 - 개정 21(2026-12-14): 다른 시스템 요청 PUR7(Plume — 효과 자산 User 매개변수 자동완성·형 검사)을 13절에 받아 적음.
@@ -140,11 +141,12 @@ Rocks.Build compile action(ScriptRuntime 33장 32.83절)이 쓰는 모드다. �
 - **`--program <파일>`(관리 출력 모드):** `build`만, 한 번.
   - 모듈 이름은 내용 주소 `<out>/<패키지>/<모듈 경로>.<h>.sparkc`(`h`는 파일 byte BLAKE3의 앞 32 hex)다.
   - 모듈을 모두 쓴 뒤 프로그램 목록(`{"format": 1, "modules": [...]}` — 적재 순서, `package`·`path`·`file`·`fileHash`·`contentHash`·`interfaceHash`, 순환 묶음 `cycle`)을 원자적으로 교체한다.
+  - `file`은 목록 파일 폴더 기준 상대 경로(`/` 구분 — 예: 목록 `<출력>/Sparks/Program.sparkprogram.json`, `--out` `<출력>/Sparks/Modules`이면 `Modules/<패키지>/<모듈 경로>.<h>.sparkc`)다(개정 24). 그래서 `--out`은 목록 폴더이거나 그 아래여야 한다. 두 경로는 작업 폴더 기준으로 절대 경로로 만든 뒤 구간 단위로 비교한다(링크를 따라가지 않는다). Windows는 ASCII 대소문자를 가리지 않는다(호출자마다 표기가 다를 수 있다 — `file` 앞 폴더는 `--out` 표기를 따른다). 경로로 쓸 수 없는 값(형식 거부)은 사용법 오류가 아니라 실패 1과 "the '--out' and '--program' paths could not be compared (<오류>)"다(EI6e2 리뷰 반영).
   - 새 목록과 바로 앞 목록 어디에도 없는 `.sparkc`를 파일 이름으로 비교해 지운다.
   - `<out>/.lock`을 CreateNew로 잡고 끝에 지운다(있으면 1).
   - 출력 줄: `wrote K of M modules` 다음에 `program changed`·`program unchanged`, 지운 것이 있으면 `removed N modules that are not in the program`.
   - 경로가 없으면(개정 23) 작업 공간을 읽지 않고 빈 프로그램(`"modules": []`)을 쓰고 정리한다(`0 errors in 0 modules`). 경로를 줬는데 패키지가 없으면 지금처럼 오류다(`no package found`). 관리 출력이 아닌 명령은 지금처럼 `no path given`이다.
-- **사용법 오류:** `'--program' is only for 'build'`, `'build' takes one --program`, `'--program' needs a file`, `'--issue-ids' is only for 'build'`, `'--issue-ids' is given twice`.
+- **사용법 오류:** `'--program' is only for 'build'`, `'build' takes one --program`, `'--program' needs a file`, `'--issue-ids' is only for 'build'`, `'--issue-ids' is given twice`, `'--out' must be the folder of the --program file or a folder below it`(개정 24 — 작업 공간을 읽기 전에 본다).
 
 ## 8. LC8c 설계(개정 5)
 

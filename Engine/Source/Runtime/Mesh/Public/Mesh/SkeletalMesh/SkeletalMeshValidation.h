@@ -38,6 +38,13 @@ ValidateSkeletalMeshRenderData(const SkeletalMeshRenderData& renderData, usize b
                                const StructRefArray<ClothingData>& clothing,
                                MeshDiagnostic* failure = nullptr) noexcept;
 
+// 위와 같고 천 데이터를 포인터 목록으로 받는다(쿠킹 처리기 — 쿠킹 LOD 번호로 옮긴 쿠킹 천 값,
+// Docs/Design/ClothSimulation 8.9절 5). 포인터는 null이 아니어야 한다.
+ROCKS_MESH_API Result<void>
+ValidateSkeletalMeshRenderData(const SkeletalMeshRenderData& renderData, usize boneCount,
+                               Span<const ClothingData* const> clothing,
+                               MeshDiagnostic* failure = nullptr) noexcept;
+
 // lod의 bulk 값을 본다: index 값 < 정점 수, 영향 번호 < bone map 크기(기본·프로필), 정점마다 가중치
 // 합 = 255(UByte4Unorm) 또는 65535(UShort4Unorm), morph 항목 정점 번호 < 정점 수이고 엄격 증가, 천
 // 섹션 index가 섹션 정점 구간 안, 매핑의 천 정점 번호 < 천 LOD 정점 수(skin만인 칸 제외)·float
@@ -53,6 +60,12 @@ ValidateSkeletalMeshRenderData(const SkeletalMeshRenderData& renderData, usize b
 ROCKS_MESH_API Result<void>
 ValidateSkinnedRenderLodBulk(const SkinnedRenderLod& lod, uint32 lodIndex,
                              const StructRefArray<ClothingData>& clothing, Span<const uint8> data,
+                             MeshDiagnostic* failure = nullptr) noexcept;
+
+// 위와 같고 천 데이터를 포인터 목록으로 받는다(쿠킹 처리기 — 포인터는 null이 아니어야 한다).
+ROCKS_MESH_API Result<void>
+ValidateSkinnedRenderLodBulk(const SkinnedRenderLod& lod, uint32 lodIndex,
+                             Span<const ClothingData* const> clothing, Span<const uint8> data,
                              MeshDiagnostic* failure = nullptr) noexcept;
 
 // mesh의 본 계층(ValidateBoneHierarchy — 위반은 issue InvalidBoneHierarchy, index = 본, code

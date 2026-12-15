@@ -164,6 +164,8 @@ public:
         const bool found = GetGameInstanceSubsystem<RecordingGameSubsystem>(world) != nullptr &&
                            GetEngineSubsystem<RecordingEngineSubsystem>(world) != nullptr;
         Record(found ? "ws.init:lookup" : "ws.init:none");
+        dictionaryAtInitialize =
+            world.FindOuterSubsystem(SubsystemKeyOf<input::ActionNameDictionary>());
         return Result<void>::Success();
     }
 
@@ -183,6 +185,8 @@ public:
     }
 
     void Deinitialize(World& world) noexcept override {
+        dictionaryAtDeinitialize =
+            world.FindOuterSubsystem(SubsystemKeyOf<input::ActionNameDictionary>());
         // GameInstance Subsystem 조회 창은 EndPlay 끝에 닫혔다(16.3절).
         Record(GetGameInstanceSubsystem<RecordingGameSubsystem>(world) == nullptr
                    ? "ws.deinit"
@@ -190,6 +194,9 @@ public:
     }
 
     static inline bool reenter = false;
+    // 창이 액션 이름 사전 키에 돌려준 값이다(Docs/Design/EngineRuntime 16.7절).
+    static inline void* dictionaryAtInitialize = nullptr;
+    static inline void* dictionaryAtDeinitialize = nullptr;
 };
 
 Result<void> PopulateRecord(World& world, void* context) noexcept {
@@ -722,6 +729,22 @@ TEST(GameInstance_ActionNamesBuiltFromFoldersBeforeInit) {
         REQUIRE(empty.Start());
         CHECK(actionNamesAtInit == 0);
     }
+}
+
+// 16.7절(ScriptRuntime 34장 e-D3): GameInstance 창이 액션 이름 사전 키에 ActionNames()를 돌려준다.
+// World 창은 정리(Deinitialize) 때 닫혀 있다(사전도 보이지 않는다).
+TEST(GameInstance_OuterWindowOffersActionNames) {
+    Fixture fixture;
+    LookupWorldSubsystem::dictionaryAtInitialize = nullptr;
+    LookupWorldSubsystem::dictionaryAtDeinitialize = &fixture;
+    REQUIRE(fixture.Start());
+    auto offered = fixture.With([](TestGameInstance& game) noexcept {
+        return LookupWorldSubsystem::dictionaryAtInitialize ==
+               static_cast<const void*>(&game.ActionNames());
+    });
+    CHECK(offered.Value());
+    REQUIRE(fixture.engine->Shutdown());
+    CHECK(LookupWorldSubsystem::dictionaryAtDeinitialize == nullptr);
 }
 
 // InputActions 8.5절: 원천 오류는 GameInstance를 만들기 전 초기화 실패(InvalidArgument)다.

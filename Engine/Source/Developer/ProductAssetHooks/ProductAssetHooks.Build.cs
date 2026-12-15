@@ -14,7 +14,8 @@ public sealed class ProductAssetHooks : EngineModuleRules
     // AssetRuntime: the type hook table in the public signature.
     protected override string[] PublicDependencies => ["Core", "AssetRuntime"];
 
-    // The modules that define the hooks.
+    // The modules that define the hooks. Terrain defines no hook yet: it is linked so that every host of the asset type module list
+    // (AssetTypeSession AssetTypeModules — the command-line tool and the editor shell) links the terrain asset types.
     protected override string[] PrivateDependencies =>
-        ["AnimationTools", "AudioAssets", "CurveAtlasTools", "LevelAssetsEditor", "Material", "MeshTools", "PrefabEditor", "SoundGraph", "TextureTools"];
+        ["AnimationTools", "AudioAssets", "CurveAtlasTools", "LevelAssetsEditor", "Material", "MeshTools", "PrefabEditor", "SoundGraph", "Terrain", "TextureTools"];
 }

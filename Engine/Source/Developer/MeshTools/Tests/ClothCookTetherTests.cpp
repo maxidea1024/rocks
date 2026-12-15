@@ -1,5 +1,6 @@
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothConfig.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothTethers.h>
@@ -146,18 +147,88 @@ TEST(ClothCookTether_UeSortQuicksortPath) {
 }
 
 TEST(ClothCookTether_UeSortDepthLimitHeapSort) {
-    // 같은 키 20개: 분할마다 하나씩만 줄어 깊이 한도 5(⌊ln 20 × 2⌋)에서 heap sort로 넘어간다.
+    // 깊이 한도 5(⌊ln 20 × 2⌋)를 다 쓰고 남은 구간이 heap sort로 넘어가는 키 20개다(tag = 원래
+    // 위치). 기대 순서는 UE IntroSort를 옮긴 참조 계산(heap 분기 한 번)과 같다.
+    const int32 keys[20] = {1, 0, 2, 0, 3, 3, 3, 3, 1, 0, 3, 0, 3, 3, 0, 3, 2, 1, 0, 2};
     KeyTag values[20];
     for (int32 index = 0; index < 20; ++index) {
-        values[index] = KeyTag{7, index};
+        values[index] = KeyTag{keys[index], index};
     }
 
     cloth_ue_algo::IntroSort(Span<KeyTag>(values, 20), KeyLess);
-    const int32 expected[20] = {10, 1,  2,  3,  4,  5,  6,  7,  8,  9,
-                                0,  11, 12, 13, 14, 15, 16, 17, 18, 19};
+    const int32 expected[20] = {9,  1,  3, 18, 14, 11, 0,  8,  17, 2,
+                                19, 16, 5, 15, 6,  7,  12, 13, 4,  10};
     for (usize index = 0; index < 20; ++index) {
         CHECK(values[index].tag == expected[index]);
     }
+}
+
+TEST(ClothCookTether_IslandReuseSwapAndGeodesicSort) {
+    SystemAllocator allocator;
+    // 동적 0과 고정 1–8이다. 삼각형 (k, 0, 0)이 고정 1–5를 따로 들이고(섬 0–4), 6이 1·2를 합쳐 섬
+    // 1을 비우고, 7이 3·4를 합쳐 섬 3을 비우고(빈 번호 [1, 3]), 8은 마지막 빈 번호 3을 다시 쓴다.
+    // 끝에 빈 섬 1을 끝 섬(5)과 바꿔 지우므로 섬 순서는 {1, 2, 6}, {5}, {3, 4, 7}, {8}이다(그냥
+    // 지우거나 번호를 다시 쓰지 않으면 {5}와 {8}의 자리가 바뀐다).
+    // 퇴화 삼각형 (k, 0, 0)은 정점 0을 자기 이웃으로 만든다(UE FindOrAdd도 같다). UE 개발 빌드는
+    // geodesic 큐의 check(NeighborNode != ParentNode)에서 이 입력으로 멈춘다 — Rocks는 거리 +0이
+    // 엄격히 작지 않아 그 이웃을 건너뛰고, 출시 빌드 UE와 같은 값을 낸다.
+    Array<Vec3> positions(allocator);
+    for (const Vec3& point :
+         {Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 0.0f, 0.0f), Vec3(0.0f, 3.0f, 0.0f),
+          Vec3(2.0f, 0.0f, 0.0f), Vec3(0.0f, 5.0f, 0.0f), Vec3(3.0f, 0.0f, 0.0f),
+          Vec3(0.0f, 0.0f, 4.0f), Vec3(0.0f, 0.0f, 6.0f), Vec3(0.0f, -4.0f, 0.0f)}) {
+        REQUIRE(positions.TryPushBack(point));
+    }
+
+    Array<uint32> indices(allocator);
+    for (const uint32 index : {1u, 0u, 0u, 2u, 0u, 0u, 3u, 0u, 0u, 4u, 0u, 0u, 5u, 0u, 0u,
+                               6u, 1u, 0u, 6u, 2u, 0u, 7u, 3u, 0u, 7u, 4u, 0u, 8u, 0u, 0u}) {
+        REQUIRE(indices.TryPushBack(index));
+    }
+
+    Array<ClothTargetWeights> maps(allocator);
+    REQUIRE(AddWeights(maps, ClothWeightTarget::MaxDistance,
+                       {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f}));
+    ClothTethers euclidean(allocator);
+    ClothTethers geodesic(allocator);
+    // Euclidean은 섬이 4개 이하라 정렬하지 않는다 — 섬 순서 그대로(섬마다 가장 가까운 고정 노드).
+    REQUIRE(BuildClothTethers(positions.View(), indices.View(), maps.View(), TetherConfig(false),
+                              allocator, euclidean, geodesic));
+    const Array<ClothTether> byIsland = TethersOf(euclidean, 0, allocator);
+    REQUIRE(byIsland.Size() == 4);
+    CHECK(SameTether(byIsland[0], 1, 0, 1.0f));
+    CHECK(SameTether(byIsland[1], 5, 0, 3.0f));
+    CHECK(SameTether(byIsland[2], 3, 0, 2.0f));
+    CHECK(SameTether(byIsland[3], 8, 0, 4.0f));
+
+    // geodesic은 섬 수와 상관없이 거리로 정렬한다(고정 노드가 모두 0과 곧바로 이어져 거리가
+    // 직선 거리와 같다).
+    REQUIRE(BuildClothTethers(positions.View(), indices.View(), maps.View(), TetherConfig(true),
+                              allocator, euclidean, geodesic));
+    const Array<ClothTether> byDistance = TethersOf(geodesic, 0, allocator);
+    REQUIRE(byDistance.Size() == 4);
+    CHECK(SameTether(byDistance[0], 1, 0, 1.0f));
+    CHECK(SameTether(byDistance[1], 3, 0, 2.0f));
+    CHECK(SameTether(byDistance[2], 5, 0, 3.0f));
+    CHECK(SameTether(byDistance[3], 8, 0, 4.0f));
+}
+
+TEST(ClothCookTether_RejectsNonFinitePositions) {
+    SystemAllocator allocator;
+    ClothTetherGrid grid(allocator);
+    Array<ClothTargetWeights> maps(allocator);
+    REQUIRE(AddWeights(maps, ClothWeightTarget::MaxDistance,
+                       {0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f}));
+    ClothTethers euclidean(allocator);
+    ClothTethers geodesic(allocator);
+    grid.positions[4].y = platform::PlatformMath::Infinity<float>();
+    CHECK(BuildClothTethers(grid.positions.View(), grid.indices.View(), maps.View(),
+                            TetherConfig(false), allocator, euclidean, geodesic)
+              .Error() == ErrorCode::InvalidArgument);
+    grid.positions[4].y = platform::PlatformMath::QuietNaN<float>();
+    CHECK(BuildClothTethers(grid.positions.View(), grid.indices.View(), maps.View(),
+                            TetherConfig(true), allocator, euclidean, geodesic)
+              .Error() == ErrorCode::InvalidArgument);
 }
 
 TEST(ClothCookTether_GridEuclideanAndGeodesic) {

@@ -64,6 +64,36 @@ public:
     virtual void OnFrameEnd(Engine&) noexcept {
     }
 
+    // World가 정리(EndPlay·Shutdown)를 마치고 저장소를 놓기 직전이다(UE
+    // FWorldDelegates::OnPreWorldFinishDestroy 자리 — Docs/Design/EngineRuntime 16.7절). client
+    // OnWorldDestroyed 다음에 초기화된 Subsystem마다 초기화 순으로 온다(누가 DestroyWorld를 불렀든,
+    // 엔진 종료 포함). 생성이 끝나지 않은 World(CreateWorld의 Initialize·BeginPlay 실패)에도 온다 —
+    // 어느 계층의 현재 World가 아닐 수 있다. World 포인터를 든 쪽이 여기서 비운다(World는
+    // Destroyed이고 저장소는 아직 유효하다). 이 안의 DestroyWorld는 5단계로 미뤄진다.
+    virtual void OnWorldDestroyed(Engine&, World&) noexcept {
+    }
+
+    // World 창(바깥 계층 조회 — 16.3절 ERD10)에 내놓는 계약 키다(16.7절): Subsystem이 아닌 객체를
+    // 그 타입 키로 World 쪽에 내놓는다(예: ScriptGame의 ScriptSession). Engine이 Subsystem 초기화
+    // 직후 한 번 모아 중복을 거부한다(다른 Subsystem과 같은 계약 키, EngineSubsystem 키와 같은
+    // 키 — 초기화 AlreadyExists). span은 이 Subsystem이 정리될 때까지 유효해야 한다(보통 정적
+    // 배열).
+    //
+    //   Span<const SubsystemKey> OuterObjectKeys() const noexcept override {
+    //       static const SubsystemKey keys[] = {SubsystemKeyOf<ScriptSession>()};
+    //       return keys;
+    //   }
+    virtual Span<const SubsystemKey> OuterObjectKeys() const noexcept {
+        return {};
+    }
+
+    // OuterObjectKeys에 적은 key의 객체다(그 키 계약의 타입 포인터를 void*로 — 없으면 nullptr).
+    // Engine::FindOuterObject가 부른다.
+    virtual void* FindOuterObject(SubsystemKey key) noexcept {
+        static_cast<void>(key);
+        return nullptr;
+    }
+
     // 종료 1단계(계획 3.2절 "신규 요청 차단")다. 새 작업 제출을 막는다. 종료 중 한 번만 불린다.
     virtual void BeginShutdown(Engine&) noexcept {
     }
@@ -179,7 +209,9 @@ public:
 
     // World가 정리(EndPlay·Shutdown)를 마치고 저장소를 놓기 직전이다(UE
     // FWorldDelegates::OnPreWorldFinishDestroy 자리 — 누가 DestroyWorld를 불렀든, 엔진 종료
-    // 포함). World 포인터를 든 쪽이 여기서 비운다. 이 안의 DestroyWorld는 5단계로 미뤄진다.
+    // 포함). Engine Subsystem의 OnWorldDestroyed보다 먼저 온다. 생성이 끝나지 않은 World(생성
+    // 실패)에도 온다 — 현재 World가 아닐 수 있다. World 포인터를 든 쪽이 여기서 비운다. 이 안의
+    // DestroyWorld는 5단계로 미뤄진다.
     virtual void OnWorldDestroyed(Engine&, World&) noexcept {
     }
 
@@ -531,7 +563,16 @@ public:
         return pendingWork_;
     }
 
-    // 엔진이 World에 넣는 기본 바깥 조회 창이다(EngineSubsystem만).
+    // 키로 바깥 계층 객체를 찾는다(World 창 — 16.3절 ERD10·16.7절): EngineSubsystem 키면 그
+    // Subsystem(Base 포인터 — GetEngineSubsystem이 되돌린다), 아니면 그 키를 OuterObjectKeys에 적은
+    // Subsystem의 FindOuterObject다. 계약 키는 Subsystem 초기화가 모두 끝난 뒤부터 Subsystem 정리
+    // 직전까지 보인다. 없으면 nullptr이다.
+    //
+    //   auto* session = static_cast<ScriptSession*>(
+    //       engine.FindOuterObject(SubsystemKeyOf<ScriptSession>()));
+    void* FindOuterObject(SubsystemKey key) const noexcept;
+
+    // 엔진이 World에 넣는 기본 바깥 조회 창이다(FindOuterObject — EngineSubsystem과 그 계약 키).
     OuterSubsystemLookup SubsystemLookup() const noexcept;
 
     // --- 진단(Docs/Design/EngineRuntime 22.1절) ---
@@ -576,6 +617,12 @@ private:
     // failedStage는 첫 실패가 난 종료 단계 이름을 받는다(실패가 없으면 그대로).
     Result<void> CloseAfterSubsystems(const char*& failedStage) noexcept;
     Result<void> DestroyWorldNow(usize index) noexcept;
+    // 정리를 마친 World를 client와 초기화된 Engine Subsystem에 알린다(저장소 해제 전 — 16.7절). 그
+    // 동안 DestroyWorld는 5단계로 미룬다.
+    void NotifyWorldDestroyed(World& world) noexcept;
+    // Subsystem의 계약 키(OuterObjectKeys)를 모은다. null 키 InvalidArgument, 중복·Subsystem 키와
+    // 같음 AlreadyExists(원인 Error 로그), 할당 실패. 실패하면 표는 빈다.
+    Result<void> CollectOuterObjectKeys() noexcept;
     void ProcessDeferred() noexcept;
     // 미룬 파괴가 WorldDestroyWarnFrames를 넘도록 남으면 한 번 경고한다.
     void WarnLongDeferredDestroy(WorldContext& context) noexcept;
@@ -621,6 +668,15 @@ private:
     // 엔진 묶음을 시작한 뒤 찾고 묶음을 놓기 전에 비운다.
     PendingWorkRegistry* pendingWork_ = nullptr;
     SubsystemCollection<EngineSubsystem, Engine> subsystems_;
+    // 계약 키 하나와 그 주인 Subsystem이다(FindOuterObject — 16.7절).
+    struct OuterObjectOwner {
+        SubsystemKey key = nullptr;
+        EngineSubsystem* owner = nullptr;
+        const char* name = "";
+    };
+
+    // Subsystem 초기화 뒤 모은 계약 키다. Subsystem 정리 직전에 비운다.
+    Array<OuterObjectOwner> outerObjects_;
     Array<WorldContext> worlds_;
     EngineTime time_;
     EngineState state_ = EngineState::Uninitialized;

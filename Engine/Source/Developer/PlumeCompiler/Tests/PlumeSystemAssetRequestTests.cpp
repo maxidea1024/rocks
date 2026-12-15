@@ -1,0 +1,452 @@
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "PlumeCompilerTestLogs.h"
+#include "PlumeSystemTestEnv.h"
+
+#include <AssetRuntime/Package.generated.h>
+#include <AssetRuntime/Tests/AssetTestSupport.h>
+#include <Base/InitializerList.h>
+#include <Platform/Memory.h>
+#include <Plume/PlumeEmitter.generated.h>
+#include <Plume/PlumeEmitterVersion.generated.h>
+#include <Plume/PlumeModule.h>
+#include <Plume/PlumeScript.generated.h>
+#include <Plume/PlumeSystem.generated.h>
+#include <PlumeCompiler/PlumeSystemAssetRequest.h>
+
+// PU4e2d 자산 → 요청 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md
+// PU4e2d, 시험 목록 06.12.12절): 시스템 그래프 출력 노드 찾기, 이미터 노출·고른 버전,
+// liveConstants의 static·즉시 상수 나눔(position double → float), 이름 겹침 Warning 로그, 쿠킹 선택
+// 실효 값, 버전 없음·모르는 타입·손상 값 오류, 만든 요청으로 컴파일.
+namespace rocks::plume_compiler_test {
+
+namespace {
+
+constexpr uint64 AssetRequestPackageId = 0x9500;
+constexpr float AssetRequestAccel = 3.0f;
+constexpr double AssetRequestPosition[] = {1.5, -2.25, 1.0e6};
+constexpr StringView AssetRequestBuiltError =
+    "Plume system compile request was not built: the {What} could not be resolved ({Error})";
+constexpr StringView AssetRequestDuplicateWarning =
+    "Plume live constant {Name} is stored more than once; the first value is used";
+
+constexpr uint64 AssetRequestGuidHigh = 0x504C554D45524551ull;
+constexpr StringView AssetRequestUnknownTypeError =
+    "Plume system compile request was not built: parameter {Name} has unknown type {Type}";
+constexpr StringView AssetRequestCorruptError =
+    "Plume system compile request was not built: stored value of {Name} is corrupt ({Reason})";
+constexpr StringView AssetRequestNoVersionError =
+    "Plume system compile request was not built: the emitter of a slot has no version {Version}";
+
+Guid AssetRequestGuid(uint64 value) noexcept {
+    Guid guid;
+    guid.high = AssetRequestGuidHigh;
+    guid.low = value;
+    return guid;
+}
+
+// 시스템 자산 하나(시스템·이미터·버전 둘·단계 스크립트)를 만드는 환경이다. Name 필드는 컴파일
+// 등록표 pool(ScriptEnv)의 이름이다.
+struct AssetRequestScene {
+    AssetRequestScene() noexcept {
+        ready = assets.Ready() && RegisterPlumeTypes(assets.modules).IsOk();
+        if (!ready) {
+            return;
+        }
+
+        ObjectRegistry& registry = Objects();
+        auto made = NewPackage(registry, registry.OwnerAccess(),
+                               asset_test::FixedId(AssetRequestPackageId), PackageKind::Editor);
+        ready = static_cast<bool>(made);
+        if (ready) {
+            package = made.Value().Handle();
+            packageRoot = Move(made.Value());
+        }
+    }
+
+    ObjectRegistry& Objects() noexcept {
+        return *assets.source;
+    }
+
+    template <class T>
+    ObjectHandle NewAsset() noexcept {
+        return asset_test::Make<Asset>(Objects(), TypeIdOf<T>(), package, "");
+    }
+
+    template <class T>
+    ObjectHandle NewInner(ObjectHandle outer, StringView name) noexcept {
+        return asset_test::Make<Object>(Objects(), TypeIdOf<T>(), outer, name);
+    }
+
+    template <class T>
+    T* At(ObjectHandle handle) noexcept {
+        return asset_test::Pointer<T>(Objects(), handle);
+    }
+
+    template <class Owner, class Field>
+    bool SetRef(ObjectHandle owner, Field Owner::* field, ObjectHandle target) noexcept {
+        return asset_test::WithBorrow<Owner>(Objects(), owner, [&](Owner& value) noexcept {
+            return Objects()
+                .SetReference(Objects().OwnerAccess(), owner, value.*field, target)
+                .IsOk();
+        });
+    }
+
+    template <class Owner, class Field>
+    bool AddRef(ObjectHandle owner, Field Owner::* field, ObjectHandle target) noexcept {
+        return asset_test::WithBorrow<Owner>(Objects(), owner, [&](Owner& value) noexcept {
+            return Objects()
+                .AddReference(Objects().OwnerAccess(), owner, value.*field, target)
+                .IsOk();
+        });
+    }
+
+    asset_test::AssetEnv assets;
+    RootRef<Package> packageRoot;
+    ObjectHandle package{};
+    bool ready = false;
+};
+
+// 저장 매개변수다.
+PlumeStoredParameter AssetRequestParameter(ScriptEnv& env, StringView name, StringView type,
+                                           bool isStatic, Span<const uint8> value) noexcept {
+    PlumeStoredParameter parameter(TestAllocator());
+    parameter.name = env.Intern(name);
+    parameter.type = env.Intern(type);
+    parameter.isStatic = isStatic;
+    Need(parameter.value.TryAppend(value).IsOk(), "parameter value failed");
+    return parameter;
+}
+
+// 만든 자산의 handle들이다.
+struct AssetRequestHandles {
+    ObjectHandle system;
+    ObjectHandle emitter;
+    ObjectHandle exposed;
+    ObjectHandle other;
+    ObjectHandle particleUpdate;
+    ObjectHandle particleSpawn;
+};
+
+// 이미터 A(노출 버전 V1 — 이미터 그래프, 다른 버전 V2)와 시스템 그래프를 가진 시스템 자산이다.
+// V1의 입자 갱신 스크립트에 즉시 상수 Accel·static Flag·position Pos, 입자 생성 스크립트에 같은
+// 이름 Accel(겹침)을 둔다. User.Scale은 float다.
+AssetRequestHandles AssetRequestBuildAsset(AssetRequestScene& scene, ScriptEnv& env,
+                                           SystemEmitterDoc& emitterDoc,
+                                           SystemDoc& systemDoc) noexcept {
+    AssetRequestHandles handles;
+    handles.system = scene.NewAsset<PlumeSystem>();
+    handles.emitter = scene.NewInner<PlumeEmitter>(handles.system, "A");
+    handles.exposed = scene.NewInner<PlumeEmitterVersion>(handles.emitter, "V1");
+    handles.other = scene.NewInner<PlumeEmitterVersion>(handles.emitter, "V2");
+    const ObjectHandle systemSpawn = scene.NewInner<PlumeScript>(handles.system, "SystemSpawn");
+    handles.particleSpawn = scene.NewInner<PlumeScript>(handles.exposed, "ParticleSpawn");
+    handles.particleUpdate = scene.NewInner<PlumeScript>(handles.exposed, "ParticleUpdate");
+    Need(!handles.system.IsNull() && !handles.emitter.IsNull() && !handles.exposed.IsNull() &&
+             !handles.other.IsNull() && !systemSpawn.IsNull() && !handles.particleSpawn.IsNull() &&
+             !handles.particleUpdate.IsNull(),
+         "asset objects failed");
+    Need(scene.AddRef(handles.emitter, &PlumeEmitter::versions, handles.exposed) &&
+             scene.AddRef(handles.emitter, &PlumeEmitter::versions, handles.other) &&
+             scene.SetRef(handles.system, &PlumeSystem::systemSpawn, systemSpawn) &&
+             scene.SetRef(handles.exposed, &PlumeEmitterVersion::particleSpawn,
+                          handles.particleSpawn) &&
+             scene.SetRef(handles.exposed, &PlumeEmitterVersion::particleUpdate,
+                          handles.particleUpdate),
+         "asset references failed");
+
+    scene.At<PlumeEmitter>(handles.emitter)->exposedVersion = AssetRequestGuid(1);
+    scene.At<PlumeEmitterVersion>(handles.exposed)->version.id = AssetRequestGuid(1);
+    scene.At<PlumeEmitterVersion>(handles.other)->version.id = AssetRequestGuid(2);
+    PlumeEmitterVersion* version = scene.At<PlumeEmitterVersion>(handles.exposed);
+    version->persistentIds = true;
+    version->localSpace = true;
+    Need(version->attributesToPreserve.TryPushBack(env.Intern("Particles.Age")).IsOk(),
+         "preserve failed");
+    emitterDoc.doc.Canonicalize();
+    version->graph = Move(emitterDoc.doc.document);
+
+    const Array<uint8> accel = FloatBytes({AssetRequestAccel});
+    const Array<uint8> other = FloatBytes({AssetRequestAccel + 1.0f});
+    const Array<uint8> flag = IntBytes({-1});
+    uint8 position[sizeof(AssetRequestPosition)] = {};
+    platform::MemoryCopy(position, AssetRequestPosition, sizeof(position));
+    PlumeScript* update = scene.At<PlumeScript>(handles.particleUpdate);
+    Need(update->liveConstants
+                 .TryPushBack(AssetRequestParameter(env, "Constants.A.Gravity.Accel", "float",
+                                                    false, accel.View()))
+                 .IsOk() &&
+             update->liveConstants
+                 .TryPushBack(
+                     AssetRequestParameter(env, "Constants.A.Flag", "bool", true, flag.View()))
+                 .IsOk() &&
+             update->liveConstants
+                 .TryPushBack(AssetRequestParameter(env, "Constants.A.Pos", "position", false,
+                                                    Span<const uint8>(position, sizeof(position))))
+                 .IsOk(),
+         "update constants failed");
+    PlumeScript* spawn = scene.At<PlumeScript>(handles.particleSpawn);
+    Need(spawn->liveConstants
+             .TryPushBack(AssetRequestParameter(env, "Constants.A.Gravity.Accel", "float", false,
+                                                other.View()))
+             .IsOk(),
+         "spawn constants failed");
+
+    PlumeSystem* system = scene.At<PlumeSystem>(handles.system);
+    const Array<uint8> scale = FloatBytes({1.0f});
+    Need(system->userParameters
+             .TryPushBack(AssetRequestParameter(env, "User.Scale", "float", false, scale.View()))
+             .IsOk(),
+         "user parameter failed");
+    systemDoc.doc.Canonicalize();
+    system->graph = Move(systemDoc.doc.document);
+    Need(asset_test::WithBorrow<PlumeSystem>(
+             scene.Objects(), handles.system,
+             [&](PlumeSystem& value) noexcept {
+                 auto added = scene.Objects().AddElement(scene.Objects().OwnerAccess(),
+                                                         handles.system, value.emitters);
+                 if (!added) {
+                     return false;
+                 }
+
+                 PlumeEmitterSlot& slot = value.emitters[added.Value()];
+                 slot.id = StageEmitterId(0);
+                 slot.name = env.Intern(SystemEmitterA);
+                 return scene.Objects()
+                     .SetElementReference(scene.Objects().OwnerAccess(), handles.system,
+                                          value.emitters, added.Value(), slot.emitter,
+                                          handles.emitter)
+                     .IsOk();
+             }),
+         "slot failed");
+    return handles;
+}
+
+bool AssetRequestBytesAre(Span<const uint8> bytes, const Array<uint8>& expected) noexcept {
+    if (bytes.Size() != expected.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < bytes.Size(); ++index) {
+        if (bytes[index] != expected[index]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+} // namespace
+
+TEST(PlumeCompiler_SystemAssetRequest) {
+    // 자산에서 만든 요청: 시스템·이미터 출력 노드, 노출 버전의 그래프·설정·보존 속성, User 선언,
+    // static 값(bool 참 → 1)·즉시 상수(position double → float), 겹친 이름은 앞(입자 생성은 slot
+    // 안 단계 순서로 갱신보다 앞)과 Warning 로그 하나. 편집 컴파일은 즉시 상수 uniform·다듬기 끔,
+    // 쿠킹은 굽기·다듬기 켬. 만든 요청은 컴파일에 성공한다.
+    ScriptEnv env;
+    SystemEmitterDoc emitterDoc(env);
+    SystemDefaultChains(emitterDoc);
+    const Guid emitterOutputs[] = {emitterDoc.emitterSpawn, emitterDoc.emitterUpdate,
+                                   emitterDoc.particleSpawn, emitterDoc.particleUpdate};
+    SystemDoc systemDoc(env);
+    const Guid systemSpawn = systemDoc.spawn;
+    const Guid systemUpdate = systemDoc.update;
+    AssetRequestScene scene;
+    REQUIRE(scene.ready);
+    const AssetRequestHandles handles = AssetRequestBuildAsset(scene, env, emitterDoc, systemDoc);
+
+    for (const bool forCook : {false, true}) {
+        PlumeCompilerTestLogs logs;
+        LogInstallScope installed(logs.logs);
+        PlumeSystemCompileInputs inputs(env.registry);
+        REQUIRE(static_cast<bool>(
+            BuildPlumeSystemCompileRequest(scene.Objects(), handles.system, forCook, inputs)));
+        CHECK(logs.Count(LogLevel::Warning, AssetRequestDuplicateWarning) == 1);
+        CHECK(inputs.spawnOutput == systemSpawn);
+        CHECK(inputs.updateOutput == systemUpdate);
+        CHECK(inputs.rapidIteration == !forCook);
+        CHECK(inputs.trimAttributes == forCook);
+        CHECK(!inputs.compressAttributes);
+        REQUIRE(inputs.emitters.Size() == 1);
+        const PlumeSystemCompileEmitter& emitter = inputs.emitters[0];
+        CHECK(emitter.id == StageEmitterId(0));
+        CHECK(emitter.name == SystemEmitterA);
+        CHECK(emitter.enabled);
+        CHECK(emitter.document == &scene.At<PlumeEmitterVersion>(handles.exposed)->graph);
+        CHECK(emitter.emitterSpawnOutput == emitterOutputs[0]);
+        CHECK(emitter.emitterUpdateOutput == emitterOutputs[1]);
+        CHECK(emitter.particleSpawnOutput == emitterOutputs[2]);
+        CHECK(emitter.particleUpdateOutput == emitterOutputs[3]);
+        CHECK(emitter.persistentIds && emitter.localSpace);
+        REQUIRE(emitter.attributesToPreserve.Size() == 1);
+        CHECK(emitter.attributesToPreserve[0] == env.Intern("Particles.Age"));
+        REQUIRE(inputs.userParameters.Size() == 1);
+        CHECK(inputs.userParameters[0].name == env.Intern("User.Scale"));
+        CHECK(inputs.userParameters[0].type == PlumeTypes::Float);
+        REQUIRE(inputs.staticValues.Size() == 1);
+        CHECK(inputs.staticValues[0].name == env.Intern("Constants.A.Flag"));
+        CHECK(inputs.staticValues[0].value == 1);
+
+        REQUIRE(inputs.rapidIterationValues.Size() == 2);
+        const PlumeCompileConstant& accel = inputs.rapidIterationValues[0];
+        CHECK(accel.name == "Constants.A.Gravity.Accel");
+        CHECK(accel.type == PlumeTypes::Float);
+        CHECK(AssetRequestBytesAre(accel.value, FloatBytes({AssetRequestAccel + 1.0f})));
+        const PlumeCompileConstant& position = inputs.rapidIterationValues[1];
+        CHECK(position.name == "Constants.A.Pos");
+        CHECK(position.type == PlumeTypes::Position);
+        CHECK(AssetRequestBytesAre(position.value,
+                                   FloatBytes({static_cast<float>(AssetRequestPosition[0]),
+                                               static_cast<float>(AssetRequestPosition[1]),
+                                               static_cast<float>(AssetRequestPosition[2])})));
+
+        // 옮겨도 요청이 같은 값을 가리킨다.
+        PlumeSystemCompileInputs moved = Move(inputs);
+        const PlumeSystemCompileRequest request = moved.Request();
+        CHECK(request.emitters[0].name == SystemEmitterA);
+        CHECK(request.rapidIterationValues[1].name == "Constants.A.Pos");
+        auto compiled = CompilePlumeSystem(request);
+        REQUIRE(static_cast<bool>(compiled));
+        CHECK(compiled.Value().succeeded);
+    }
+}
+
+TEST(PlumeCompiler_SystemAssetRequestCookOptions) {
+    // 쿠킹 선택 실효 값: bakeLiveConstants·trimAttributes는 늘, OnCook 값은 쿠킹 때만, 압축은
+    // 그대로.
+    ScriptEnv env;
+    SystemEmitterDoc emitterDoc(env);
+    SystemDefaultChains(emitterDoc);
+    SystemDoc systemDoc(env);
+    AssetRequestScene scene;
+    REQUIRE(scene.ready);
+    const AssetRequestHandles handles = AssetRequestBuildAsset(scene, env, emitterDoc, systemDoc);
+    PlumeCookOptions& cook = scene.At<PlumeSystem>(handles.system)->cookOptions;
+    cook.bakeLiveConstants = true;
+    cook.trimAttributes = true;
+    cook.trimAttributesOnCook = false;
+    cook.bakeLiveConstantsOnCook = false;
+    cook.compressAttributes = true;
+    for (const bool forCook : {false, true}) {
+        PlumeCompilerTestLogs logs;
+        LogInstallScope installed(logs.logs);
+        PlumeSystemCompileInputs inputs(env.registry);
+        REQUIRE(static_cast<bool>(
+            BuildPlumeSystemCompileRequest(scene.Objects(), handles.system, forCook, inputs)));
+        CHECK(!inputs.rapidIteration);
+        CHECK(inputs.trimAttributes);
+        CHECK(inputs.compressAttributes);
+    }
+
+    PlumeCookOptions& off = scene.At<PlumeSystem>(handles.system)->cookOptions;
+    off.bakeLiveConstants = false;
+    off.trimAttributes = false;
+    off.compressAttributes = false;
+    PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    PlumeSystemCompileInputs inputs(env.registry);
+    REQUIRE(static_cast<bool>(
+        BuildPlumeSystemCompileRequest(scene.Objects(), handles.system, true, inputs)));
+    CHECK(inputs.rapidIteration);
+    CHECK(!inputs.trimAttributes);
+    CHECK(!inputs.compressAttributes);
+}
+
+TEST(PlumeCompiler_SystemAssetRequestVersions) {
+    // slot이 고른 버전(V2)을 쓰고, 없는 버전은 NotFound와 Error 로그다. 이미터 출력 노드가 없는
+    // 그래프(V2)는 빈 id다. 시스템이 아닌 handle은 NotFound다. 실패하면 out은 그대로다.
+    ScriptEnv env;
+    SystemEmitterDoc emitterDoc(env);
+    SystemDefaultChains(emitterDoc);
+    SystemDoc systemDoc(env);
+    AssetRequestScene scene;
+    REQUIRE(scene.ready);
+    const AssetRequestHandles handles = AssetRequestBuildAsset(scene, env, emitterDoc, systemDoc);
+    scene.At<PlumeSystem>(handles.system)->emitters[0].emitterVersion = AssetRequestGuid(2);
+    {
+        PlumeCompilerTestLogs logs;
+        LogInstallScope installed(logs.logs);
+        PlumeSystemCompileInputs inputs(env.registry);
+        REQUIRE(static_cast<bool>(
+            BuildPlumeSystemCompileRequest(scene.Objects(), handles.system, false, inputs)));
+        REQUIRE(inputs.emitters.Size() == 1);
+        CHECK(inputs.emitters[0].document == &scene.At<PlumeEmitterVersion>(handles.other)->graph);
+        CHECK(inputs.emitters[0].particleSpawnOutput == Guid{});
+        CHECK(inputs.rapidIterationValues.IsEmpty());
+        CHECK(inputs.staticValues.IsEmpty());
+        auto compiled = CompilePlumeSystem(inputs.Request());
+        REQUIRE(static_cast<bool>(compiled));
+        CHECK(!compiled.Value().succeeded);
+        CHECK(SystemCount(compiled.Value(), PlumeCompileMessageCode::OutputNodeMissing) > 0);
+    }
+
+    scene.At<PlumeSystem>(handles.system)->emitters[0].emitterVersion = AssetRequestGuid(9);
+    {
+        PlumeCompilerTestLogs logs;
+        LogInstallScope installed(logs.logs);
+        PlumeSystemCompileInputs inputs(env.registry);
+        auto built = BuildPlumeSystemCompileRequest(scene.Objects(), handles.system, false, inputs);
+        REQUIRE(!built);
+        CHECK(built.Error() == ErrorCode::NotFound);
+        CHECK(logs.Count(LogLevel::Error, AssetRequestNoVersionError) == 1);
+        CHECK(inputs.emitters.IsEmpty());
+        CHECK(inputs.systemGraph == nullptr);
+    }
+
+    PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    PlumeSystemCompileInputs inputs(env.registry);
+    auto built = BuildPlumeSystemCompileRequest(scene.Objects(), handles.emitter, false, inputs);
+    REQUIRE(!built);
+    CHECK(built.Error() == ErrorCode::NotFound);
+    CHECK(logs.Count(LogLevel::Error, AssetRequestBuiltError) == 1);
+}
+
+TEST(PlumeCompiler_SystemAssetRequestBadValues) {
+    // 모르는 타입 NotFound, static 값 타입이 int32 기반이 아님·길이 4가 아님·position 24 byte가
+    // 아님 CorruptData(모두 Error 로그).
+    struct BadCase {
+        StringView type;
+        bool isStatic;
+        usize bytes;
+        ErrorCode error;
+        StringView log;
+    };
+    const BadCase cases[] = {
+        {"NoSuchType", false, 4, ErrorCode::NotFound, AssetRequestUnknownTypeError},
+        {"float", true, 4, ErrorCode::CorruptData, AssetRequestCorruptError},
+        {"int", true, 8, ErrorCode::CorruptData, AssetRequestCorruptError},
+        {"position", false, 12, ErrorCode::CorruptData, AssetRequestCorruptError}};
+    for (const BadCase& bad : cases) {
+        ScriptEnv env;
+        SystemEmitterDoc emitterDoc(env);
+        SystemDefaultChains(emitterDoc);
+        SystemDoc systemDoc(env);
+        AssetRequestScene scene;
+        REQUIRE(scene.ready);
+        const AssetRequestHandles handles =
+            AssetRequestBuildAsset(scene, env, emitterDoc, systemDoc);
+        uint8 zeros[24] = {};
+        PlumeScript* update = scene.At<PlumeScript>(handles.particleUpdate);
+        REQUIRE(
+            update->liveConstants
+                .TryPushBack(AssetRequestParameter(env, "Constants.A.Bad", bad.type, bad.isStatic,
+                                                   Span<const uint8>(zeros, bad.bytes)))
+                .IsOk());
+        PlumeCompilerTestLogs logs;
+        LogInstallScope installed(logs.logs);
+        PlumeSystemCompileInputs inputs(env.registry);
+        auto built = BuildPlumeSystemCompileRequest(scene.Objects(), handles.system, false, inputs);
+        REQUIRE(!built);
+        CHECK(built.Error() == bad.error);
+        CHECK(logs.Count(LogLevel::Error, bad.log) == 1);
+        CHECK(inputs.emitters.IsEmpty());
+        CHECK(inputs.systemGraph == nullptr);
+    }
+}
+
+} // namespace rocks::plume_compiler_test
+
+#endif

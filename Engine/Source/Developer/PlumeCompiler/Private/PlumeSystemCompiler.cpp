@@ -1,5 +1,6 @@
 #include "PlumeCompilerAllocator.h"
 #include "PlumeEmitterNameRules.h"
+#include "PlumeSystemBindings.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
@@ -12,8 +13,8 @@
 #include <PlumeCompiler/PlumeSystemCompiler.h>
 
 // 시스템 합성 입구다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md PU4e2).
-// PU4e2a 골격: 이미터 검사, 속성 모으기, 컴파일 순서·메시지. 다듬기·압축(PU4e2b)과 uniform 근원·
-// 즉시 상수·이미터 제어 결합(PU4e2c)은 뒤 단계가 더한다.
+// 이미터 검사, 속성 모으기, 컴파일 순서·메시지(PU4e2a), 다듬기·압축(PU4e2b), uniform 근원·즉시
+// 상수·이미터 제어 결합(PU4e2c — PlumeSystemBindings).
 namespace rocks {
 
 namespace {
@@ -51,6 +52,17 @@ constexpr StringView SystemCompileHalfExceptions[] = {
 };
 // 다듬기 판정 실패(컴파일러 결함) 메시지의 subject다.
 constexpr StringView SystemCompileTrimSubject = "attribute trimming";
+
+// Error 메시지가 없는가.
+bool SystemCompileNoErrors(const PlumeCompiledSystem& result) noexcept {
+    for (const PlumeCompileMessage& message : result.messages) {
+        if (message.severity == PlumeCompileSeverity::Error) {
+            return false;
+        }
+    }
+
+    return true;
+}
 
 bool SystemCompileAddMessage(PlumeCompiledSystem& result, PlumeCompileMessageCode code,
                              StringView subject) noexcept {
@@ -575,7 +587,8 @@ PlumeCompiledEmitter::PlumeCompiledEmitter() noexcept
 }
 
 PlumeCompiledSystem::PlumeCompiledSystem() noexcept
-    : messages(detail::PlumeCompilerAllocator()), emitters(detail::PlumeCompilerAllocator()) {
+    : messages(detail::PlumeCompilerAllocator()), emitters(detail::PlumeCompilerAllocator()),
+      liveConstants(detail::PlumeCompilerAllocator()) {
 }
 
 Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& request) noexcept {
@@ -772,11 +785,15 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
         }
     }
 
-    // 어느 단계든 Error가 있으면 거짓이다(모으기의 InternalError 포함).
-    result.succeeded = true;
-    for (const PlumeCompileMessage& message : result.messages) {
-        result.succeeded = result.succeeded && message.severity != PlumeCompileSeverity::Error;
+    // 결합은 모든 단계가 성공했을 때만 한다(오류 결과의 스크립트는 비어 있다).
+    if (SystemCompileNoErrors(result)) {
+        if (auto bound = plume_compiler_detail::BindPlumeSystem(request, result); !bound) {
+            return Out::Failure(bound.Error());
+        }
     }
+
+    // 어느 단계든 Error가 있으면 거짓이다(모으기의 InternalError·결합 TypeMismatch 포함).
+    result.succeeded = SystemCompileNoErrors(result);
 
     return Out::Success(Move(result));
 }

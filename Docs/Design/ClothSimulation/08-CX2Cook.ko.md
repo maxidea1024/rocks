@@ -41,6 +41,7 @@
 - `useGeodesicDistance`면 geodesic, 아니면 Euclidean 한쪽만 만든다.
 - map 고르기(UE `CalculateTethers` — `ClothPhysicalMeshData.cpp:238–274`): TetherEndsMask가 있으면 그것을, 없고 MaxDistance가 있으면 그것을 쓴다. UE는 TetherEndsMask를 MaxDistance 자리에 넣는 4인자 함수를 부른다 — 고정 판정도 그 map으로 한다.
 - 둘 다 없거나 고른 map의 값 수 ≠ 정점 수면 tether가 없다(`:64–68`).
+- 위치에 유한하지 않은 성분이 있으면 `InvalidArgument`다. UE는 거리가 모두 FLT_MAX 이상이면 `check`로 멈춘다(`:449`) — Rocks는 입구에서 거부한다(리뷰 반영).
 
 **입력 정리**(`:207–252`). 문턱 τ = 0.1(`KinematicDistanceThreshold` — `ClothTetherData.h`).
 
@@ -103,6 +104,8 @@ UE `ClothingMeshUtils::GenerateMeshToMeshVertData`(`CRC/Private/Utils/ClothingMe
 
 **원천 index가 비었거나 대상 위치가 비면** 빈 결과다(`:692–695`). 대상 삼각형이 없어도 계산은 진행된다(최대 변 길이가 모두 0).
 
+**입력 검증.** 대상 위치·법선·tangent와 원천 위치에 유한하지 않은 성분이 있으면 `InvalidArgument`다. UE는 최근접 삼각형을 못 찾으면 `check`로 멈춘다(`:296·784`) — Rocks는 입구에서 거부한다(리뷰 반영).
+
 **준비**
 
 - **평균 법선**(`ComputeAveragedNormals` — `:178–209`).
@@ -111,18 +114,20 @@ UE `ClothingMeshUtils::GenerateMeshToMeshVertData`(`CRC/Private/Utils/ClothingMe
 - **대상 tangent가 없으면** 법선의 `FindBestAxisVectors` 첫 축이다(`Core/Public/Math/Vector.h:2278–`).
   - |z|가 |x|와 |y| 둘보다 크면 (1, 0, 0), 아니면 (0, 0, 1)이다.
   - 거기서 법선 방향을 빼고 `GetSafeNormal`한다.
-- **대상 정점별 최대 변 길이**(`GetMaxEdgeLengths` — `:147–176`).
+- **대상 정점별 최대 변 길이**(`GetMaxEdgeLengths` — `:147–176`). UE BVH 후보 상자에만 쓰이므로 영향 하나를 전수로 찾는 Rocks는 계산하지 않는다(대상 삼각형은 범위 검증만 한다).
 
 **가장 가까운 삼각형**(`GetBestTriangleBaseIndex` — `:293–327`)
 
 - 모든 원천 삼각형을 번호 오름차순으로 본다.
 - `ClosestPointOnTriangleToPoint`(double — `Core/Private/Math/UnrealMath.cpp:2183`)까지 거리²가 엄격히 작을 때 바꾼다.
 - UE는 삼각형이 100개를 넘으면 BVH 후보(`FindCandidateTriangles` — `:93–145`, 처음 상자 반 크기는 그 정점의 최대 변 길이 — `:783`·FixZero `:637`)만 본다. 후보 상자를 가장 가까운 후보 거리만큼 늘리므로 전역 최근접은 늘 후보 안에 들어 결과는 전수와 같다. 같은 거리일 때의 순서만 다를 수 있다(CXD16).
+- 이 동률은 드물지 않다. UE sim 메시는 렌더 정점을 용접해 만들므로, 렌더 정점이 sim 정점 자리에 있으면 이웃 삼각형 4–6개가 거리 0으로 같다. 위치는 같게 복원되지만 고른 삼각형(번호·법선·tangent 칸)은 UE와 다를 수 있다. 그래서 UE 대조(8.8절)는 원천 삼각형이 100개를 넘으면 이 칸의 번호를 비교하지 않고 복원 결과를 비교한다(리뷰 반영).
+- 탐색은 결과를 바꾸지 않는 공간 격자로 한다(CX2c — 8.12절).
 
 **영향 하나**(`SingleSkinningDataForVertex` — `:440–486`)
 
 - 삼각형 (A, B, C), 평균 법선 (NA, NB, NC)를 쓴다.
-- |(B − A) × (C − A)|² < 1e-8(float)이면 퇴화다. 그 정점의 매핑은 모든 칸 0으로 남고 Warning `ClothMappingDegenerate`(detail = 천 번호, 한 번)를 낸다. UE도 0 칸을 남기고 알림만 띄운다(CXD15). 0 칸은 번호 (0, 0, 0)·무게중심 (0, 0, 0)이라 셰이더가 (0, 0, 1)로 읽어 정점이 sim 정점 0에 붙는다 — 로그 문구에 이 결과를 적는다(UE와 같은 한계).
+- |(B − A) × (C − A)|² < 1e-8(float)이면 퇴화다. 그 정점의 매핑은 모든 칸 0으로 남고 Warning `ClothMappingDegenerate`(detail = 천 번호, 한 번)를 낸다. UE도 0 칸을 남기고 알림만 띄운다(CXD15). 0 칸은 번호 (0, 0, 0)·무게중심 (0, 0, 0)이라 셰이더가 (0, 0, 1)로 읽어 정점이 sim 정점 0에 붙는다 — 로그 문구에 이 결과를 적는다(UE와 같은 한계). 단 sim 정점 0이 고정(MaxDistance ≤ 0.1)이면 세 번호가 모두 고정이라 비율 칸이 0xFFFF(skin만 — `:765·821`)이고, 정점은 sim이 아니라 skin 위치를 쓴다.
 - 위치·위치 + 법선·위치 + tangent를 `GetPointBaryAndDistWithNormals`(아래)로 바꾼다.
 - 번호 셋은 삼각형 정점, 넷째는 0, `weight` 1이다.
 
@@ -263,41 +268,53 @@ UE 수학 옮김은 내부 헤더 `MeshTools/Private/Clothing/ClothMath.h`에 �
 `SkeletalMeshCookProcessor`(MeshAnimationAssets 6.7.2절)에 더한다.
 
 1. **쿠킹 천 값**(적중이어도 매번 — 원본 bulk가 아니라 객체 값이라 싸다).
-   - 천마다 원본 `ClothingData`를 깊은 복사한다(`CopyClothingData` — `ObjectRef`는 복사).
+   - 천마다 원본 `ClothingData`를 깊은 복사한다(내부 `MeshTools/Private/SkeletalMeshClothCook.h` — `ClothingData`는 `ObjectRef`를 담아 nothrow 이동이 아니므로 `UniquePtr`로 쥔다). `physicsAsset`은 쓰기에서 바꾸지 않으므로 복사하지 않는다. 비싼 칸(자기 충돌·tether·전환)은 비워 둔다(개정 11).
    - `lodMap`을 쿠킹 LOD로 옮긴다: 쿠킹 LOD k의 값 = 원본 `lodMap[원본 LOD 번호]`. 원본이 없어 뺀 LOD는 쿠킹 LOD가 아니므로 빠진다.
    - 8.3절 1–5를 계산한다.
    - 공유 설정은 맞추지 않는다. 로드 검증(7.4절 `ClothSharedConfig`)이 어긋난 값을 이미 막으므로 쿠킹은 늘 같은 값을 받는다. UE `PropagateSharedConfigs`(`ClothingAsset.cpp:1334·1564` — PostLoad·편집 때 조용히 퍼뜨림)에 대응하는 일은 편집 경로(CX9 — 한 천의 공유 설정을 바꾸면 모든 천에 퍼뜨림)가 한다(리뷰 반영 — 2.2절 정정).
    - 미사용 칸이면 Warning `ClothFeatureUnsupported`를 낸다(7.5절, 천마다 한 번).
+   - 경고 순서는 `ClothBoneMissing`(8.3절 3) 다음 `ClothFeatureUnsupported`다.
+   - 오류(detail = 천 번호): 켠 map 값 수 오류 `InvalidSetting`, 원본 `lodMap`이 원본 LOD보다 짧음·bone 영향 수·기준 본 번호 위반 `InvalidSource`(모두 `InvalidArgument`).
 2. **비싼 계산**(미적중·verify만): tether·자기 충돌 정점·LOD 전환 자료(8.4–8.7절). 적중이면 너겟 part 2에서 읽는다.
+   - 적중 판정이 part 2를 읽다 실패하면 앞 천의 비싼 칸이 바뀐 채 남는다. 다시 빌드는 다섯 칸을 모두 비우고 다시 채우며, 퇴화 여부도 거짓에서 다시 모은다(읽은 값은 버린다 — 개정 11).
+   - sim 메시 위반(계산 함수의 `InvalidArgument`)은 `InvalidSource`(detail = 천 번호)다.
 3. **섹션 바인딩.** 쿠킹 LOD k(원본 LOD s)의 `sourceLods[s].clothBindings`마다 다음을 한다.
    - `section` < 빌드 섹션 수이고 그 섹션 삼각형 수 > 0이어야 한다. 아니면 `InvalidSetting`(detail = 쿠킹 LOD — 7.7.2절).
-   - 렌더 매핑을 계산한다(8.7절).
+   - `dataIndex`·`clothLod`가 범위 밖이면 `InvalidSource`(detail = 쿠킹 LOD — 로드 검증 7.7.6절이 막으므로 방어다).
+   - 렌더 매핑을 계산한다(8.7절). 영향 다섯의 퇴화 원천 삼각형은 `InvalidSetting`, 그 밖의 매핑 위반은 `InvalidSource`다(detail = 천 번호).
    - 매핑과 함께 `SkinnedClothSection{sectionIndex = section, dataIndex, clothLod, influenceCount = useMultipleInfluences ? 5 : 1}`을 패킹에 넘긴다.
    - 생성·baked LOD도 같은 규칙이다(바인딩은 그 원본 LOD 항목).
 4. **패킹.** `PackSkinnedMeshLod`에 인자 `Span<const SkinnedClothSectionPack>`(섹션 값 + 매핑 `Span<const ClothRenderMapping>`)을 더한다. 매핑 stream은 morph 다음, index 앞이고 천 섹션 순서다(7.7.4절). byte는 `WriteClothRenderMapping`이고 16 byte 정렬이다.
    - 패킹은 다음을 확인한다(위반 `InvalidArgument`): 섹션 번호 오름차순, 매핑 수 = (`maxVertex` − `minVertex` + 1) × 영향 수.
    - 장치 없는 프로파일: `StripStreams`가 매핑 stream도 비운다(천 섹션 값은 남는다 — 7.7.4절).
-5. **검증.** 쿠킹 천 값으로 `ValidateClothingData`(천 단위 7.4절 규칙)와 `ValidateSkeletalMeshRenderData`·`ValidateSkinnedRenderLodBulk`를 부른다. 위반은 쿠킹 오류다. 쿠킹 계산 버그를 저장 전에 잡는다.
+5. **검증.** 쿠킹 천 값으로 `ValidateClothingData`(천 단위 7.4절 규칙, 메시 LOD 수 = 쿠킹 LOD 수)와 `ValidateSkeletalMeshRenderData`·`ValidateSkinnedRenderLodBulk`를 부른다. 위반은 쿠킹 오류다. 쿠킹 계산 버그를 저장 전에 잡는다.
+   - 렌더 검증은 천 목록을 포인터로 받는 오버로드(`Span<const ClothingData* const>`)를 쓴다. 쿠킹 천 값은 객체 밖에 있고, `lodMap`이 쿠킹 LOD 번호라 객체의 `clothing`(원본 LOD 번호)으로는 규칙 4를 볼 수 없다(개정 11).
+   - 다시 빌드의 위반은 진단 `None`(그 오류, detail = 위반 위치)이다. 적중 판정의 위반은 미적중이다.
 6. **쓰기와 되돌리기.** 객체의 천 칸 가운데 쿠킹 값이 바뀌는 것을 쿠킹 값과 바꿔(`Move` 교환) 패키지를 쓰고, 성공·실패 모두 되돌린다(renderData와 같은 규칙).
-   - 바뀌는 칸: `lodMap`·`usedBoneIndices`·`referenceBoneIndex`·`sharedConfig`, LOD마다 `simMesh`의 `weightMaps`·`boneData`·`selfCollisionVertices`·tether 둘·`fixedVertexCount`, 전환 자료 둘.
+   - 바뀌는 칸: `lodMap`·`usedBoneIndices`·`referenceBoneIndex`, LOD마다 `simMesh`의 `weightMaps`·`boneData`·`selfCollisionVertices`·tether 둘·`fixedVertexCount`, 전환 자료 둘. `sharedConfig`는 쿠킹이 바꾸지 않으므로 빠진다(1 — 개정 11).
+   - 맞바꾸기는 같은 인자로 두 번 하면 제자리다. 쓰기 Borrow에서 맞바꾸고, 되돌리기(`Restore`)에서 다시 맞바꾼다. 맞바꾸기 전에 실패하면 되돌리기도 맞바꾸지 않는다.
    - EditorOnly `ClothingLod::weightMaps`는 쿠킹 패키지에 저장되지 않는다.
 7. **경고 순서.** 메시 경고(쿠킹 LOD 순서) 다음에 천 경고를 천 번호 순서로 낸다. 천 하나 안에서는 1의 경고, 그다음 2–3의 경고 순서다. detail = 천 번호다. 새 `AssetDiagnosticCode`는 다음 셋이다: `ClothFeatureUnsupported`·`ClothBoneMissing`·`ClothMappingDegenerate`.
+   - 셋은 열거 끝에 더한다(값이 너겟 머리 경고에 저장되므로 가운데에 넣지 않는다). 모두 경고다.
+   - 천 경고는 너겟 머리에 넣지 않는다. 1의 경고는 매번 다시 계산하고, 퇴화 여부는 part 2에 있다.
 
 ### 8.10 너겟
 
 - **part.** 0 머리, 1 inverse-bind, 2 천 계산 값(천이 없으면 0 byte), 3.. LOD 덩어리. LOD 시작 part 번호가 2 → 3으로 바뀐다.
+- **정체성.** `SkeletalMeshNuggetProcessorId` 버전 3(part 2 — CX2b1 너겟은 LOD가 part 2라 part 수만으로 가려지지 않는다), `SkeletalMeshCookProcessorId` 버전 2(쿠킹 천 값·천 섹션 — 개정 11).
 - **머리.** `SkeletalMeshNuggetHeaderVersion` 2. LOD마다 morph 다음에 천 섹션(수, 섹션마다 `sectionIndex`·`dataIndex`·`clothLod`·`influenceCount`·매핑 stream)을 둔다.
 - **천 계산 값 byte**(`ClothCookedValuesCodec`, little endian). 버전 `ClothCookedValuesVersion` 1, 천 수, 그리고 천마다:
   - 천 LOD 수.
   - LOD마다: 자기 충돌 정점(수, int32), Euclidean·geodesic tether(각각 tether 수, (int32, int32, float), 묶음 수, uint32), 위·아래 전환 자료(각각 수, 64 byte 매핑).
   - 그 천의 매핑 퇴화 Warning 여부(uint8 — 렌더 매핑 포함, 적중이면 다시 계산하지 않으므로).
 - **지역 키**(6.7.2절 키에 더한다).
-  - `ClothCookVersion`(MeshTools/Clothing — 1)과 천 수.
+  - `ClothCookVersion`(내부 `SkeletalMeshClothCook.h` — 1)과 천 수.
   - 천마다: sim 위치·법선·index 비트, 켜진 원본 weight map(순서·대상·값 비트), LOD 세 값, `useGeodesicDistance`, `tetherStiffness` low·high 비트, 자기 충돌 켜짐·반경·cull 배수 비트.
-  - 원본 LOD마다 `clothBindings`(섹션·천·천 LOD).
+  - 쿠킹 LOD마다 그 원본 LOD의 `clothBindings`(섹션·천·천 LOD). 빠진 원본 LOD의 바인딩은 출력에 닿지 않아 키 밖이다(개정 11).
+  - 실수는 `NuggetKeyWriter::WriteF32`다(비트 — NaN은 하나로, −0과 +0은 다르다). 켠 map은 대상 None도 넣는다(밀어 넣기가 건너뛰므로 출력은 같고 키만 바뀐다).
   - 1에서 매번 계산하는 값의 입력(본 이름·bone 가중치·공유 설정)은 비싼 계산에 닿지 않아 키 밖이다.
   - 모든 배열은 길이를 앞에 넣는다(천 LOD 수·map 수·값 수·바인딩 수 — 비트를 이어 붙일 때 경계가 모호하지 않게).
-- **적중 판정.** part 수(3 + 장치면 LOD 수), 천 계산 값 읽기(천 수·LOD 수가 원본과 같음, 번호 범위는 5의 검증이 본다), 머리 읽기, 5의 검증이다.
+- **적중 판정.** part 수(3 + 장치면 LOD 수), 천 계산 값 읽기(천 수·LOD 수가 원본과 같음, 번호 범위는 5의 검증이 본다 — 천이 없으면 byte가 비어야 한다), 머리 읽기, 5의 검증이다.
 - **verify.** 천 계산 값 byte도 비교한다.
 
 ### 8.11 CX2b 시험
@@ -318,3 +335,56 @@ UE 수학 옮김은 내부 헤더 `MeshTools/Private/Clothing/ClothMath.h`에 �
   - 영향 1·5.
   - 섹션 순서·수 오류.
 - **머리 왕복**(버전 2)과 천 계산 값 codec 왕복, 잘린 byte 거부.
+
+### 8.12 CX2c 탐색 가속
+
+8.6절의 가까운 삼각형 탐색을 결과를 바꾸지 않고 빠르게 한다. 대상 정점 × 원천 삼각형 전수는 큰 천(삼각형 수만 개)에서 쿠킹 시간의 대부분이다.
+
+**격자**(`ClothTriangleGrid` — 내부 `MeshTools/Private/Clothing/ClothTriangleGrid.h`, 매핑 호출마다 한 번 만든다).
+
+- 원천 삼각형마다 AABB를 만든다(float 꼭짓점을 double로).
+- AABB를 여유 ε = 1e-6 × (1 + 원천 좌표의 최대 절댓값)만큼 넓혀 겹치는 칸 모두에 넣는다. ε는 double 최근접점 계산의 반올림(상대 1e-16 수준)보다 훨씬 크다.
+- 칸 크기는 칸 수가 삼각형 수쯤 되게 정한다.
+  - 길이가 0이 아닌 축 k개의 길이 곱을 삼각형 수로 나눈 값의 k제곱근이 칸 한 변이다.
+  - 축마다 칸 수는 1–1024이다. 평면 천은 두께 축이 칸 하나다.
+- 칸 목록은 삼각형 번호 오름차순이다(CSR — 칸별 시작 위치와 번호 배열).
+
+**최근접 삼각형**(영향 하나·0 가중 고치기 — `GetBestTriangleBaseIndex` 대응).
+
+- 전수 결과는 "float 거리²가 `FLT_MAX`보다 작은 것 가운데 가장 작고, 같으면 번호가 가장 작은 삼각형"이다(엄격히 작을 때만 바꾸므로). 그런 삼각형이 없으면 0이다.
+- **면 법선이 0인 삼각형은 늘 본다.**
+  - UE `ClosestPointOnTriangleToPoint`는 면 평면 법선을 `((B − A) ^ (C − A)).GetSafeNormal()`로 만든다. 외적 제곱합이 `UE_SMALL_NUMBER`(1e-8) 미만이면 법선이 0이다.
+  - 그러면 세 변 평면 안쪽(퇴화 삼각형은 모든 점)에서 투영이 점 자신이라 거리가 0이다. 세 반공간이 모두 바깥(코드 7)일 때도 점 자신이다.
+  - 이 거리는 AABB와 상관이 없어 가지치기 전제가 깨진다. 그래서 만들 때 이런 삼각형을 번호 오름차순으로 따로 모으고, 질의마다 고리보다 먼저 본다.
+  - 법선이 0이 아닌 삼각형의 결과 점은 삼각형 위(반올림 안)라 넓힌 AABB 안이다.
+- 격자는 점의 칸(격자 밖이면 가장 가까운 칸)에서 시작해 체비셰프 고리 r = 0, 1, 2 …의 칸을 본다.
+  - 삼각형마다 한 번만 거리를 계산한다(호출 번호 표지).
+  - (float 거리², 번호) 사전순 최소를 고른다. 거리 계산은 전수와 같은 함수라 값이 같다.
+- **멈춤.** 다음 둘 중 하나면 멈춘다.
+  - 모든 칸을 보았다.
+  - 고리 r 뒤, 본 상자 밖 칸까지의 거리 L에서 (L − ε)² > 최소 × (1 + 1e-5)다. L은 격자 끝과 맞닿지 않은 상자 면까지 점의 거리 가운데 최솟값이다.
+- **같은 결과인 까닭.**
+  - 보지 않은 삼각형은 법선이 0이 아니고 넓힌 AABB가 본 상자 밖에 있다. 그래서 double 거리는 L − ε 이상이다.
+  - 그 float 거리²는 최소 × (1 + 1e-5)보다 크다. float 반올림은 상대 6e-8이라 최소보다 엄격히 크다.
+  - 따라서 최소와 같은 거리의 모든 삼각형(더 낮은 번호 포함)을 본다.
+
+**후보 상자**(영향 다섯, 삼각형 > 100 — `FindCandidateTriangles` 대응).
+
+- 상자와 겹치는 칸의 삼각형을 표지로 한 번씩 모은다.
+- 넓히지 않은 double AABB로 경계 포함 판정(8.6절 그대로)을 한다.
+- 번호 오름차순으로 정렬한다. 전수와 같은 집합·같은 순서다.
+
+**바뀌지 않는 곳.**
+
+- 영향 다섯에서 삼각형 ≤ 100이거나 후보가 5개 미만이면 모든 삼각형을 번호 순서로 본다. heap 결과가 처리 순서에 달리므로 전수 그대로다.
+- 평균 법선·영향 하나 식·비율 칸은 그대로다.
+
+**시험**(`MeshTools/Tests/ClothCookMappingGridTests.cpp` — 내부 헤더를 쓰고, 전수 참조는 시험 쪽 사본).
+
+- 결정적 무작위 메시마다 격자 최근접 = 전수 최근접, 격자 후보 = 전수 후보(집합·순서)를 확인한다.
+  - 삼각형 1·7·150·3000개.
+  - 평면(두께 0)·입체.
+  - 격자 밖의 먼 점.
+  - 같은 거리가 많은 점(격자 정점 위 — 이웃 삼각형 4–6개가 거리 0).
+  - 퇴화 삼각형 섞음(어디서든 거리 0 — 가장 낮은 번호의 퇴화 삼각형이 이긴다).
+- 기존 매핑 golden(8.8절) 시험이 그대로 통과한다.

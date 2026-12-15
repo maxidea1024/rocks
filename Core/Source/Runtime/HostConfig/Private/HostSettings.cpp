@@ -438,6 +438,8 @@ Result<void> HostSettings::ApplyCommandLine(Span<const StringView> arguments) no
 
     if (auto copied = profileArgument_.TryAssign(config::FindDeviceProfileArgument(arguments));
         !copied) {
+        Log::Error(LogHostConfig, "The device profile argument could not be kept: {Error}",
+                   ErrorCodeName(copied.Error()));
         return copied;
     }
 

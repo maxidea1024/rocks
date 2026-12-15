@@ -1,143 +1,27 @@
 #include "LocalizationInternal.h"
 #include "PseudoText.h"
+#include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
-#include <Core/Text/StringBuilder.h>
 #include <Localization/CultureRules.h>
 
 // 문구 해석이다(Docs/Design/Localization 5.2·5.6절). Localized(코드·에셋 문구)와 번역은 서식
 // 문법(TextPattern.h)으로 읽고, Invariant·Integer는 글자 그대로다. Format은 pattern을 서식으로 읽어
-// 인자를 넣는다. 숫자·복수형은 임시 영어 규칙이다(5.5절 — LZ4b가 CultureRules로 바꾼다).
-// PluralCategory는 CultureRules.h의 것이다(LZ4a).
+// 인자를 넣는다. 숫자 표기·복수형은 문맥의 CultureRules다(5.6절 "LZ4b 구현 규칙").
 namespace rocks::detail {
 
 namespace {
 
-// 숫자 표기의 버퍼 크기다(double의 가장 큰 고정 소수점 표기 309자리 + 소수 3자리 + 부호·점).
-constexpr usize NumberTextBytes = 400;
-
-// 숫자를 표기 직전의 조각으로 나눈 것이다(정수부 숫자열, 소수부 숫자열, 부호). 복수 범주와 =N
-// 비교가 표시되는 값(CLDR 피연산자 i·v)으로 고르도록 같은 조각을 쓴다.
-struct NumberParts {
-    char storage[NumberTextBytes];
-    StringView integer;  // 부호 없는 정수부 숫자
-    StringView fraction; // 끝 0을 뗀 소수부 숫자(없으면 비어 있음)
-    bool negative = false;
-    bool finite = true;
-    bool nan = false;
-};
-
-void SplitNumber(const TextNode& number, NumberParts& parts) noexcept {
-    FixedStringBuilder text{Span<char>(parts.storage)};
-    bool formatted = true;
+// 숫자 인자 노드의 서식 숫자다(소수 자리는 TextNumber 기본 — 실수 최소 0·최대 3).
+TextNumber ResolveTextNumber(const TextNode& number) noexcept {
     if (number.numberKind == TextNumberKind::Signed) {
-        formatted = static_cast<bool>(text.TryAppendFormat("{}", number.signedValue));
-    } else if (number.numberKind == TextNumberKind::Unsigned) {
-        formatted = static_cast<bool>(text.TryAppendFormat("{}", number.unsignedValue));
-    } else {
-        const double value = number.realValue;
-        if (value != value) {
-            parts.finite = false;
-            parts.nan = true;
-            return;
-        }
-
-        if (value > 1.7976931348623157e308 || value < -1.7976931348623157e308) {
-            parts.finite = false;
-            parts.negative = value < 0;
-            return;
-        }
-
-        // 소수 자리는 최소 0·최대 3이다(5.5절 TextNumber 기본 — 끝 0은 아래에서 뗀다).
-        formatted = static_cast<bool>(text.TryAppendFormat("{:.3f}", value));
+        return TextNumber::Signed(number.signedValue);
     }
 
-    if (!formatted) {
-        platform::Fatal("Text number argument could not be formatted");
+    if (number.numberKind == TextNumberKind::Unsigned) {
+        return TextNumber::Unsigned(number.unsignedValue);
     }
 
-    StringView view = text.View();
-    if (!view.IsEmpty() && view.Data()[0] == '-') {
-        parts.negative = true;
-        view = StringView(view.Data() + 1, view.ByteCount() - 1);
-    }
-
-    usize point = view.ByteCount();
-    for (usize index = 0; index < view.ByteCount(); ++index) {
-        if (view.Data()[index] == '.') {
-            point = index;
-            break;
-        }
-    }
-
-    parts.integer = StringView(view.Data(), point);
-    if (point < view.ByteCount()) {
-        usize end = view.ByteCount();
-        while (end > point + 1 && view.Data()[end - 1] == '0') {
-            --end;
-        }
-
-        parts.fraction = StringView(view.Data() + point + 1, end - point - 1);
-    }
-
-    // 반올림으로 0이 된 음수(-0.0001 → -0)는 부호를 떼지 않는다(CLDR 표기와 같다).
-}
-
-// 정수부 끝 두 자리의 값이다(서수 규칙 n % 10·n % 100).
-uint32 LastTwoDigits(StringView integer) noexcept {
-    const usize count = integer.ByteCount();
-    const uint32 ones = count >= 1 ? static_cast<uint32>(integer.Data()[count - 1] - '0') : 0;
-    const uint32 tens = count >= 2 ? static_cast<uint32>(integer.Data()[count - 2] - '0') : 0;
-    return tens * 10 + ones;
-}
-
-// 영어 기수 규칙(임시): one = 정수 1(소수 자리가 보이지 않을 때 — i = 1, v = 0).
-PluralCategory EnglishCardinal(const NumberParts& parts) noexcept {
-    return parts.finite && parts.fraction.IsEmpty() && parts.integer == StringView("1")
-               ? PluralCategory::One
-               : PluralCategory::Other;
-}
-
-// 영어 서수 규칙(임시): one(n%10=1, n%100≠11)·two(2, 12)·few(3, 13)·other.
-PluralCategory EnglishOrdinal(const NumberParts& parts) noexcept {
-    if (!parts.finite || !parts.fraction.IsEmpty()) {
-        return PluralCategory::Other;
-    }
-
-    const uint32 lastTwo = LastTwoDigits(parts.integer);
-    const uint32 last = lastTwo % 10;
-    if (last == 1 && lastTwo != 11) {
-        return PluralCategory::One;
-    }
-
-    if (last == 2 && lastTwo != 12) {
-        return PluralCategory::Two;
-    }
-
-    if (last == 3 && lastTwo != 13) {
-        return PluralCategory::Few;
-    }
-
-    return PluralCategory::Other;
-}
-
-// =N과 비교할 표시 값이다. 표시되는 값이 음이 아닌 정수(-0 포함)이고 uint64에 들면 참이다.
-bool ExactValue(const NumberParts& parts, uint64& value) noexcept {
-    if (!parts.finite || !parts.fraction.IsEmpty() ||
-        (parts.negative && parts.integer != StringView("0"))) {
-        return false;
-    }
-
-    value = 0;
-    for (usize index = 0; index < parts.integer.ByteCount(); ++index) {
-        const uint64 digit = static_cast<uint64>(parts.integer.Data()[index] - '0');
-        if (value > (NumericLimits<uint64>::Max() - digit) / 10) {
-            return false;
-        }
-
-        value = value * 10 + digit;
-    }
-
-    return true;
+    return TextNumber::Real(number.realValue);
 }
 
 } // namespace
@@ -249,11 +133,12 @@ private:
                 return true;
             }
 
-            NumberParts parts;
-            SplitNumber(value, parts);
+            // 범주와 =N은 보이는 값(FormatNumber와 같은 반올림)으로 고른다. =N은 언어와 무관하다.
+            const TextNumber number = ResolveTextNumber(value);
+            const CultureRules& rules = resolver_.rules_;
             target.keyword = PluralCategoryName(
-                kind == TextPatternChoice::Plural ? EnglishCardinal(parts) : EnglishOrdinal(parts));
-            target.exactComparable = ExactValue(parts, target.exactValue);
+                kind == TextPatternChoice::Plural ? rules.Cardinal(number) : rules.Ordinal(number));
+            target.exactComparable = ShownTextNumberInteger(number, target.exactValue);
             return true;
         }
 
@@ -350,7 +235,7 @@ private:
     TextResolver(Allocator& allocator, const TextContextData& context, TextResolveLimits limits,
                  TextResolveDiagnostics& diagnostics) noexcept
         : allocator_(allocator), context_(context), limits_(limits), remaining_(limits.maxWork),
-          diagnostics_(diagnostics), pseudo_(context.pseudo) {
+          diagnostics_(diagnostics), rules_(context.rules), pseudo_(context.pseudo) {
     }
 
     // 뺄셈 방식으로 budget을 소비해 검사 전에 누적 계수가 wrap하지 않는다.
@@ -371,44 +256,14 @@ private:
         return output.TryAppend(text);
     }
 
-    // 숫자를 임시 영어 표기로 붙인다: 정수부 3자리마다 ,(grouping일 때), 소수점 ., 실수는 소수
-    // 3자리까지(끝 0은 뗀다), NaN·∞.
+    // 숫자를 문맥 언어 표기로 붙인다(CultureRules::FormatNumber — grouping이 거짓이면 묶음 없음).
+    // 표기는 임시 String에 쓴 뒤 출력 한도·작업량을 지켜 붙인다. 임시 String은 기본 문구
+    // allocator다(FormatNumber의 할당 실패는 Fatal이라 시험 override의 실패 주입을 받지 않게 —
+    // 기본 allocator 실패는 어차피 Fatal이다, 4.8절).
     Result<void> AppendNumber(const TextNode& number, bool grouping, String& output) noexcept {
-        NumberParts parts;
-        SplitNumber(number, parts);
-        if (!parts.finite) {
-            if (parts.nan) {
-                return Append(output, "NaN");
-            }
-
-            // U+221E INFINITY.
-            return Append(output, parts.negative ? StringView("-\xE2\x88\x9E")
-                                                 : StringView("\xE2\x88\x9E"));
-        }
-
-        char storage[NumberTextBytes + NumberTextBytes / 3 + 4];
-        usize length = 0;
-        if (parts.negative) {
-            storage[length++] = '-';
-        }
-
-        const usize digits = parts.integer.ByteCount();
-        for (usize index = 0; index < digits; ++index) {
-            if (grouping && index != 0 && (digits - index) % 3 == 0) {
-                storage[length++] = ',';
-            }
-
-            storage[length++] = parts.integer.Data()[index];
-        }
-
-        if (!parts.fraction.IsEmpty()) {
-            storage[length++] = '.';
-            for (usize index = 0; index < parts.fraction.ByteCount(); ++index) {
-                storage[length++] = parts.fraction.Data()[index];
-            }
-        }
-
-        return Append(output, StringView(storage, length));
+        String shown(DefaultTextAllocator());
+        rules_.FormatNumber(ResolveTextNumber(number), grouping, shown);
+        return Append(output, shown.View());
     }
 
     // 사슬 앞에서부터 보며 revision이 맞는 첫 번역을 고른다(Docs/Design/Localization 8.2절 — 앞
@@ -686,6 +541,8 @@ private:
     TextResolveLimits limits_;
     uint64 remaining_;
     TextResolveDiagnostics& diagnostics_;
+    // 숫자 표기·복수형 규칙이다(문맥의 것 — pseudo는 원문 언어 규칙).
+    CultureRules rules_;
     // pseudo 문맥이면 참이다(select의 selector를 풀 동안만 끈다).
     bool pseudo_;
 };

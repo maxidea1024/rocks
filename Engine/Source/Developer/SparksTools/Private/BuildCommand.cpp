@@ -235,6 +235,37 @@ int32 RemoveStale(CommandContext& context, Span<const ProgramModule> modules, Ar
     return ExitSuccess;
 }
 
+// path를 작업 폴더 기준 절대 경로로 만든다(절대 경로는 정규화만 한다).
+Result<String> BuildAbsolutePath(Allocator& allocator, StringView path) noexcept {
+    auto root = Path::Root(path);
+    if (!root) {
+        return Result<String>::Failure(root.Error());
+    }
+
+    if (root.Value() != PathRoot::Relative) {
+        return Path::Normalize(allocator, path);
+    }
+
+    usize bytes = 0;
+    const platform::FileStatus sized =
+        platform::GetStandardDirectory(platform::StandardDirectory::Working, nullptr, 0, bytes);
+    if (sized.code != platform::FileCode::Overflow) {
+        return Result<String>::Failure(sized ? ErrorCode::InvalidArgument : ErrorCode::NotFound);
+    }
+
+    Array<char> working(allocator);
+    if (!working.TryResize(bytes + 1)) {
+        return Result<String>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (!platform::GetStandardDirectory(platform::StandardDirectory::Working, working.Data(),
+                                        working.Size(), bytes)) {
+        return Result<String>::Failure(ErrorCode::NotFound);
+    }
+
+    return Path::MakeAbsolute(allocator, StringView(working.Data(), bytes), path);
+}
+
 // 프로그램 목록을 쓴다(내용이 같으면 쓰지 않는다). 값은 종료 코드, changed는 쓴 여부다.
 int32 WriteProgram(CommandContext& context, const Compilation& compilation,
                    Span<const ProgramModule> modules, bool& changed) noexcept {
@@ -246,7 +277,8 @@ int32 WriteProgram(CommandContext& context, const Compilation& compilation,
     }
 
     StringBuilder<OutputInlineBytes> list(context.allocator);
-    if (auto appended = AppendProgramList(list, compilation, modules, order.View(), cycles.View());
+    if (auto appended = AppendProgramList(list, compilation, modules, order.View(), cycles.View(),
+                                          context.moduleFolder.View());
         !appended) {
         return ExitError; // 이름은 컴파일러가 검사한 UTF-8이라 할당 실패만 남는다
     }
@@ -504,6 +536,77 @@ int32 WithOutputLock(CommandContext& context, Body&& body) noexcept {
 }
 
 } // namespace
+
+Result<bool> ProgramModuleFolder(Allocator& allocator, StringView out, StringView program,
+                                 String& folder) noexcept {
+    folder.Clear();
+    auto absoluteOut = BuildAbsolutePath(allocator, out);
+    if (!absoluteOut) {
+        return Result<bool>::Failure(absoluteOut.Error());
+    }
+
+    auto absoluteProgram = BuildAbsolutePath(allocator, program);
+    if (!absoluteProgram) {
+        return Result<bool>::Failure(absoluteProgram.Error());
+    }
+
+    auto parent = Path::Parent(absoluteProgram.Value().View());
+    if (!parent) {
+        return Result<bool>::Failure(parent.Error());
+    }
+
+    // Windows 경로는 대소문자를 가리지 않는다(Path는 드라이브 글자만 가린다). ASCII 소문자 사본으로
+    // 비교한다 — 소문자로 바꿔도 byte 길이가 같으므로 상대 경로는 원래 out 절대 경로의 끝부분이다.
+    String base(allocator);
+    String target(allocator);
+    if (auto assigned = base.TryAssign(parent.Value()); !assigned) {
+        return Result<bool>::Failure(assigned.Error());
+    }
+
+    if (auto assigned = target.TryAssign(absoluteOut.Value().View()); !assigned) {
+        return Result<bool>::Failure(assigned.Error());
+    }
+
+    if (Path::HostStyle() == PathStyle::Windows) {
+        base.ToLowerAscii();
+        target.ToLowerAscii();
+    }
+
+    auto relative = Path::MakeRelative(allocator, base.View(), target.View());
+    if (!relative) {
+        // 서로 다른 루트(다른 드라이브)는 목록 폴더 밖이다.
+        return relative.Error() == ErrorCode::InvalidArgument
+                   ? Result<bool>::Success(false)
+                   : Result<bool>::Failure(relative.Error());
+    }
+
+    const StringView text = relative.Value().View();
+    if (text == ".") {
+        return Result<bool>::Success(true);
+    }
+
+    // 첫 구간이 `..`이면 목록 폴더 밖이다.
+    if (text == ".." || text.StartsWith("../") || text.StartsWith("..\\")) {
+        return Result<bool>::Success(false);
+    }
+
+    const StringView original = absoluteOut.Value().View();
+    if (text.ByteCount() > original.ByteCount()) {
+        return Result<bool>::Success(false);
+    }
+
+    const StringView tail =
+        original.SliceBytes(original.ByteCount() - text.ByteCount(), text.ByteCount());
+    if (auto assigned = folder.TryAssign(tail); !assigned) {
+        return Result<bool>::Failure(assigned.Error());
+    }
+
+    if (auto replaced = folder.TryReplace("\\", "/", StringComparison::CaseSensitive); !replaced) {
+        return Result<bool>::Failure(replaced.Error());
+    }
+
+    return Result<bool>::Success(true);
+}
 
 int32 RunBuild(CommandContext& context, StringBuilderBase& text) noexcept {
     AppendSummary(text, context);
