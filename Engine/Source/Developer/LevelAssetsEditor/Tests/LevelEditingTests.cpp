@@ -629,7 +629,7 @@ PackageDependencyKind GroupDependencyOf(Project& project, uint64 id, uint64 targ
 // 한 묶음으로 복제한다. LazyLoad·Required Soft 값으로 Other를 가리키는 레벨과 보통 Soft 값으로
 // Other를 가리키는 레벨은 사본 값이 Other 사본이다(레벨 대상은 쓰임과 관계없이 Soft 의존 — 대표
 // 규칙이라 집합이 받는다, 의존 표도 Other 사본). 다른 레벨 Entity 값으로 Other 행을 가진 레벨은
-// 아직 Unsupported이고 사본이 없다(PA1f3c 전 — 레벨 복제 hook Error 로그). Other 사본은 그대로다.
+// 아직 Unsupported이고 사본이 없다(PA1f3c2 전 — 레벨 복제 hook Error 로그). Other 사본은 그대로다.
 TEST(LevelEditing_GroupDuplicateSoftAndRows) {
     constexpr uint64 LazyId = 5410;
     constexpr uint64 HardId = 5411;

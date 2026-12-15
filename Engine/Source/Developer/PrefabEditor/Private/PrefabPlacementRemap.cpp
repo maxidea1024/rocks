@@ -178,13 +178,16 @@ Result<void> AddPrefabStep(const EntityRemapAssets* assets, const RemapWalkItem&
     const PrefabPlacement& placement = walk.placement;
     const AssetId prefab = item.prefab;
     const bool root = item.depth == 0 && item.baseDepth == 0;
+    // 사본 안 묶음 prefab 층은 G2가 열어 두므로 못 읽으면 불변식 위반이다(16.39.2절 G9 PA1f3c1 —
+    // Warning 대신 Error와 실패).
+    const bool strict = walk.strict || (item.copied && InDuplicateGroup(walk.group, prefab));
     // 가지 일의 조회 오류는 Warning 뒤 건너뛴다(뿌리 일이면 error를 그대로 돌려준다).
     auto branchFailure = [&](ErrorCode error) noexcept -> Result<void> {
         if (root) {
             return Result<void>::Failure(error);
         }
 
-        if (walk.strict) {
+        if (strict) {
             Log::Error(LogPrefabPlacementRemap,
                        "Prefab {Nested} nested in prefab {Prefab} of placement "
                        "{InstanceHigh}:{InstanceLow} could not be read ({Error}); its expanded "
@@ -217,7 +220,7 @@ Result<void> AddPrefabStep(const EntityRemapAssets* assets, const RemapWalkItem&
         }
     }
 
-    if (missing != nullptr && walk.strict) {
+    if (missing != nullptr && strict) {
         Log::Error(LogPrefabPlacementRemap,
                    "Prefab {Prefab} of placement {InstanceHigh}:{InstanceLow} cannot be read "
                    "({Reason}); its expanded entity ids cannot be renumbered",
@@ -411,6 +414,11 @@ Result<void> AddExpandedEntities(const EntityRemapAssets* assets, AssetDuplicate
     return Result<void>::Success();
 }
 
+// 묶음 복제 문맥이다(EntityRemapAssets::group — 불투명, null이면 평범한 복제).
+AssetDuplicateGroup* GroupOf(const EntityRemapAssets* assets) noexcept {
+    return assets != nullptr ? static_cast<AssetDuplicateGroup*>(assets->group) : nullptr;
+}
+
 Result<void> Derive(const EntityRemapAssets* assets, const InstancedStruct<>& element, Guid fresh,
                     Array<EntityRemap>& out) noexcept {
     const PrefabPlacement* placement = element.Get<PrefabPlacement>();
@@ -419,10 +427,10 @@ Result<void> Derive(const EntityRemapAssets* assets, const InstancedStruct<>& el
     }
 
     // 펼친 노드 주소 Entity 상위 집합(구성 걷기)과 배치 override 주소(원형에서 사라진 노드를
-    // 가리키던 값도 대응한다)다. 레벨 복제는 아직 묶음을 따르지 않는다(모든 쌍이 v → v — 묶음
-    // 레벨 사본은 16.39.3절 PA1f3c).
+    // 가리키던 값도 대응한다)다. 묶음 복제면 묶음 prefab 층이 기록 대응을 따른다(16.39.2절 G9
+    // PA1f3c1 — 평범한 복제는 모든 쌍이 v → v).
     Array<EntityRemap> nodes(out.GetAllocator());
-    if (auto added = AddExpandedEntities(assets, nullptr, *placement, nodes); !added) {
+    if (auto added = AddExpandedEntities(assets, GroupOf(assets), *placement, nodes); !added) {
         return added;
     }
 
@@ -446,6 +454,90 @@ Result<void> Derive(const EntityRemapAssets* assets, const InstancedStruct<>& el
     return Result<void>::Success();
 }
 
+bool LocalPairLess(const EntityRemap& left, const EntityRemap& right) noexcept {
+    return GuidLess(left.from, right.from);
+}
+
+// 묶음 복제의 배치 자기 집합 값이다(16.39.2절 G9 PA1f3c1): 집합 안에서 배치 자신을 가리키는 값은
+// 배치 지역 꼴(v — 틀 없음)이라 걷기 쌍 중 바뀐 것(v → v')을 table(레벨 꼴 대응)과 합친 표로
+// 고친다(prefab 중첩 배치의 RemapPrefabCopySets와 같은 규칙). 오류: 걷기·합치기 오류, 합친 표의
+// from 겹침 InvalidArgument(Error 로그 — 원본에 이미 frame 겹침이 있다), 값 바꾸기 오류, 할당 실패.
+Result<void> RemapGroupPlacementValues(Allocator& scratch, const EntityRemapAssets* assets,
+                                       AssetDuplicateGroup& group, PrefabPlacement& placement,
+                                       Span<const EntityRemap> table) noexcept {
+    Array<EntityRemap> local(scratch);
+    if (auto added = AddExpandedEntities(assets, &group, placement, local); !added) {
+        return added;
+    }
+
+    if (auto merged = prefab_editor_detail::MergePrefabEntityPairs(local); !merged) {
+        return merged;
+    }
+
+    usize kept = 0;
+    for (usize index = 0; index < local.Size(); ++index) {
+        if (!(local[index].from == local[index].to)) {
+            local[kept] = local[index];
+            ++kept;
+        }
+    }
+
+    if (kept == 0) {
+        return prefab_editor_detail::RemapPrefabOverrideSetEntities(scratch, placement.overrides,
+                                                                    table);
+    }
+
+    Array<EntityRemap> merged(scratch);
+    if (!merged.TryReserve(table.Size() + kept) || !merged.TryAppend(table) ||
+        !merged.TryAppend(Span<const EntityRemap>(local.Data(), kept))) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    algo::Sort(merged.View(), &LocalPairLess);
+    for (usize at = 1; at < merged.Size(); ++at) {
+        if (merged[at - 1].from == merged[at].from) {
+            Log::Error(LogPrefabPlacementRemap,
+                       "Placement {InstanceHigh}:{InstanceLow} has a local entity id {High}:{Low} "
+                       "equal to a level entity id; the original already has overlapping entity "
+                       "frames",
+                       placement.instanceGuid.high, placement.instanceGuid.low,
+                       merged[at].from.high, merged[at].from.low);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    return prefab_editor_detail::RemapPrefabOverrideSetEntities(scratch, placement.overrides,
+                                                                merged.View());
+}
+
+// 묶음 복제의 배치 baseRevision이다(16.39.2절 G9 PA1f3c1): 배치 prefab이 묶음에 있고 원본 값이
+// 기록 sourceRevision(원본의 지금 키)과 같으면 사본 키로 쓴다(낡았으면 그대로 — 원형 바뀜 Warning을
+// 지킨다). 오류: 기록 오류(Error 로그).
+Result<void> RemapGroupPlacementBase(AssetDuplicateGroup& group,
+                                     PrefabPlacement& placement) noexcept {
+    const AssetId prefab = placement.prefab.asset;
+    if (group.CopyOf(prefab).IsNull()) {
+        return Result<void>::Success();
+    }
+
+    auto found = group.Record(prefab, PrefabDuplicateRecordKind);
+    if (!found) {
+        Log::Error(LogPrefabPlacementRemap,
+                   "Prefab {Prefab} of placement {InstanceHigh}:{InstanceLow} has no group "
+                   "duplicate record ({Error}); its base revision cannot follow the copy",
+                   prefab.value, placement.instanceGuid.high, placement.instanceGuid.low,
+                   ErrorCodeName(found.Error()));
+        return Result<void>::Failure(found.Error());
+    }
+
+    const auto& record = static_cast<const PrefabDuplicateRecord&>(*found.Value());
+    if (placement.baseRevision == record.sourceRevision) {
+        placement.baseRevision = record.resolvedRevision;
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> Apply(Allocator& scratch, const EntityRemapAssets* assets, InstancedStruct<>& element,
                    Guid fresh, Span<const EntityRemap> table) noexcept {
     PrefabPlacement* placement = element.Get<PrefabPlacement>();
@@ -453,13 +545,31 @@ Result<void> Apply(Allocator& scratch, const EntityRemapAssets* assets, Instance
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
 
-    placement->instanceGuid = fresh;
-    placement->entityFrame.Clear();
-    if (auto remapped = prefab_editor_detail::RemapPrefabOverrideSetEntities(
-            scratch, placement->overrides, table);
-        !remapped) {
+    // 묶음 복제면 값(옛 주소로 센 걷기 쌍) → 주소 → baseRevision 차례로 묶음 사본을
+    // 따른다(16.39.2절 G9 PA1f3c1). 걷기 로그가 옛 instanceGuid를 쓰도록 새 값을 쓰기 전에 한다.
+    if (AssetDuplicateGroup* group = GroupOf(assets); group != nullptr) {
+        if (auto values = RemapGroupPlacementValues(scratch, assets, *group, *placement, table);
+            !values) {
+            return values;
+        }
+
+        if (auto moved = prefab_editor_detail::RemapGroupSetAddresses(
+                *assets, *group, placement->prefab.asset, placement->overrides);
+            !moved) {
+            return Result<void>::Failure(moved.Error());
+        }
+
+        if (auto based = RemapGroupPlacementBase(*group, *placement); !based) {
+            return based;
+        }
+    } else if (auto remapped = prefab_editor_detail::RemapPrefabOverrideSetEntities(
+                   scratch, placement->overrides, table);
+               !remapped) {
         return remapped;
     }
+
+    placement->instanceGuid = fresh;
+    placement->entityFrame.Clear();
 
     // 복제면 payload 안 Soft 값도 사본 id로 고친다(16.39.2절 G5).
     if (assets == nullptr || assets->softAsset == nullptr) {
@@ -763,6 +873,76 @@ Result<PrefabAddressLayer> FindPrefabAddressLayer(const EntityRemapAssets& asset
         current = child;
         currentCopied = nextCopied;
     }
+}
+
+// 묶음 prefab 층 노드 node의 사본 NodeGuid다(16.39.2절 G7 — 기록 nodes, 없으면 그대로). 오류: 기록
+// 오류(Error 로그).
+Result<Guid> MapGroupPrefabNode(AssetDuplicateGroup& group, AssetId prefab,
+                                const Guid& node) noexcept {
+    auto found = group.Record(prefab, PrefabDuplicateRecordKind);
+    if (!found) {
+        Log::Error(prefab_placement_remap::LogPrefabPlacementRemap,
+                   "Prefab {Prefab} has no group duplicate record ({Error}); override addresses "
+                   "into it cannot follow the copy",
+                   prefab.value, ErrorCodeName(found.Error()));
+        return Result<Guid>::Failure(found.Error());
+    }
+
+    const Span<const EntityRemap> nodes =
+        static_cast<const PrefabDuplicateRecord&>(*found.Value()).nodes.View();
+    const usize low =
+        algo::LowerBound(nodes, node, [](const EntityRemap& pair, const Guid& key) noexcept {
+            return GuidLess(pair.from, key);
+        });
+    return Result<Guid>::Success(low < nodes.Size() && nodes[low].from == node ? nodes[low].to
+                                                                               : node);
+}
+
+// (path, node) 주소의 node를 그 층이 사본 안 묶음 prefab이면 사본 NodeGuid로 바꾼다(16.39.2절 G7
+// 주소 node). start는 path가 시작하는 층, set은 그 층 집합(추가 중첩 걸음 — null 가능)이다.
+// 바꿨으면 true다. 오류: 층 찾기·기록 오류.
+Result<bool> RemapGroupAddressNode(const EntityRemapAssets& assets, AssetDuplicateGroup& group,
+                                   AssetId start, const PrefabOverrideSet* set,
+                                   Span<const Guid> path, Guid& node) noexcept {
+    auto layer = FindPrefabAddressLayer(assets, &group, start, true, set, path);
+    if (!layer) {
+        return Result<bool>::Failure(layer.Error());
+    }
+
+    const PrefabAddressLayer& found = layer.Value();
+    if (!found.found || !found.copied || group.CopyOf(found.prefab).IsNull()) {
+        return Result<bool>::Success(false);
+    }
+
+    auto mapped = MapGroupPrefabNode(group, found.prefab, node);
+    if (!mapped) {
+        return Result<bool>::Failure(mapped.Error());
+    }
+
+    const bool changed = !(mapped.Value() == node);
+    node = mapped.Value();
+    return Result<bool>::Success(changed);
+}
+
+// set(층 start에 놓인 사본 집합)의 원형 노드 주소 node를 묶음 층 대응으로 바꾼다(16.39.2절 G7 —
+// 추가 노드 행은 추가 노드 Guid라 그대로). 바꾼 주소 수를 준다. 오류: 층 찾기·기록 오류.
+Result<usize> RemapGroupSetAddresses(const EntityRemapAssets& assets, AssetDuplicateGroup& group,
+                                     AssetId start, PrefabOverrideSet& set) noexcept {
+    usize changed = 0;
+    const usize archetype = set.archetypeNodes < set.addresses.Size() ? usize{set.archetypeNodes}
+                                                                      : set.addresses.Size();
+    for (usize index = 0; index < archetype; ++index) {
+        PrefabNodeAddress& address = set.addresses[index];
+        auto moved = RemapGroupAddressNode(assets, group, start, &set, address.instancePath.View(),
+                                           address.node);
+        if (!moved) {
+            return Result<usize>::Failure(moved.Error());
+        }
+
+        changed += moved.Value() ? 1 : 0;
+    }
+
+    return Result<usize>::Success(changed);
 }
 
 } // namespace prefab_editor_detail

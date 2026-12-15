@@ -204,6 +204,7 @@ public:
                              const NavAgentProperties& agent = {},
                              const NavQueryFilter* filter = nullptr) noexcept override;
     // EQS 질의 보조다(Docs/Design/Navigation 3.7절 — 고른 agent의 NavMesh 함수).
+    bool HasNavMesh(const NavAgentProperties& agent = {}) noexcept override;
     Result<void> BatchProjectPoints(Span<NavProjectionWork> work,
                                     const Optional<Vec3d>& extent = {},
                                     const NavAgentProperties& agent = {},

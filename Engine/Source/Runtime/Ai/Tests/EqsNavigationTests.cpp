@@ -5,6 +5,7 @@
 #include <Ai/Eqs/Contexts/EnvQueryContextRegistry.h>
 #include <Ai/Eqs/Contexts/EnvQueryNavigationDataRuntimeContext.h>
 #include <Ai/Eqs/EnvNamedValue.generated.h>
+#include <Ai/Eqs/EnvQueryInstance.h>
 #include <Ai/Eqs/EnvQueryTestPathfinding.generated.h>
 #include <Ai/Eqs/EnvQueryTestPathfinding.h>
 #include <Ai/Eqs/EnvQueryTestPathfindingBatch.generated.h>
@@ -22,6 +23,7 @@
 #include <AiTestFixtures/TestEqsContext.h>
 #include <Navigation/NavMeshBoundsVolume.generated.h>
 #include <Navigation/NavMeshBoundsVolume.h>
+#include <Navigation/NavigationWorldSubsystem.h>
 #include <TestSupport/Test.h>
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/BoxComponent.h>
@@ -44,6 +46,10 @@ constexpr double ObstacleHalfZ = 100.0;
 constexpr double HeightSlack = 25.0; // cm(navmesh 높이 근사)
 const Vec3d VolumeCenter(700.0, 0.0, 0.0);
 const Vec3d VolumeScale(19.0, 12.0, 3.0);
+// NavigationData context가 고르는 agent 크기다(querier 기본값 −1과 다르다).
+constexpr float NavigationContextRadius = 80.0f;
+constexpr float NavigationContextHeight = 200.0f;
+constexpr const char* EmptyNavMeshWarning = "Navmesh {Query} on an empty navmesh";
 constexpr const char* MissingValuesInfo =
     "Query [{Query}] is missing values for context [{Context}], skipping test "
     "{Option}:{Test} [{TestName}]";
@@ -51,8 +57,8 @@ constexpr const char* MissingValuesInfo =
 // 큰 agent 고르기 context다(값 없이 navigationData만 — 12.3절).
 Result<UniquePtr<EnvQueryRuntimeContext>> MakeNavigationContext(Allocator& allocator) noexcept {
     NavAgentProperties agent;
-    agent.radius = 34.0f;
-    agent.height = 144.0f;
+    agent.radius = NavigationContextRadius;
+    agent.height = NavigationContextHeight;
     auto made = UniquePtr<EnvQueryNavigationDataRuntimeContext>::TryMake(allocator, agent);
     if (!made) {
         return Result<UniquePtr<EnvQueryRuntimeContext>>::Failure(made.Error());
@@ -112,9 +118,11 @@ bool AddSlab(World& world, double x, double y, double halfX, double halfY, doubl
 }
 
 struct Scene {
-    Scene() noexcept : world(true) {
+    explicit Scene(bool buildNavMesh = true,
+                   WorldSubsystemType navigation = NavigationWorldSubsystem::Type()) noexcept
+        : navigationType(navigation), world(Span<const WorldSubsystemType>(&navigationType, 1)) {
         ResetClock(0.0);
-        ready = contexts.registered && world.Start().IsOk() && Build();
+        ready = contexts.registered && world.Start().IsOk() && (!buildNavMesh || Build());
         if (ready) {
             owner = world.ActorAt(Vec3d(-500.0, -500.0, 0.0));
         }
@@ -178,10 +186,135 @@ struct Scene {
     LogInstallScope installed{logs.logs};
     NavigationContextRegistration contexts;
     EqsScene scene;
+    WorldSubsystemType navigationType;
     EqsWorld world;
     ObjectHandle owner;
     ObjectHandle option;
     bool ready = false;
+};
+
+// 경로 질의가 받은 agent를 적는 시험 navigation이다(모든 경로가 성공, navmesh 있음).
+class RecordingEqsNavigation final : public WorldSubsystem, public NavigationSystem {
+public:
+    static WorldSubsystemType Type() noexcept {
+        WorldSubsystemType type;
+        type.key = SubsystemKeyOf<RecordingEqsNavigation>();
+        type.name = "RecordingEqsNavigation";
+        type.create = [](Allocator& allocator) noexcept -> Result<UniquePtr<WorldSubsystem>> {
+            auto created = UniquePtr<RecordingEqsNavigation>::TryMake(allocator, allocator);
+            if (!created) {
+                return Result<UniquePtr<WorldSubsystem>>::Failure(created.Error());
+            }
+
+            return Result<UniquePtr<WorldSubsystem>>::Success(
+                UniquePtr<WorldSubsystem>(Move(created.Value())));
+        };
+        return type;
+    }
+
+    explicit RecordingEqsNavigation(Allocator& allocator) noexcept : allocator_(allocator) {
+    }
+
+    Result<void> Initialize(World& world) noexcept override {
+        return world.SetNavigationSystem(this);
+    }
+
+    void Deinitialize(World& world) noexcept override {
+        (void)world.SetNavigationSystem(nullptr);
+    }
+
+    bool HasNavMesh(const NavAgentProperties& agent) noexcept override {
+        (void)agent;
+        return true;
+    }
+
+    NavPathResult FindPath(const NavPathQuery& query,
+                           const NavAgentProperties& agent) noexcept override {
+        (void)query;
+        lastAgent = agent;
+        ++paths;
+        NavPathResult result(allocator_);
+        result.result = NavQueryResult::Success;
+        return result;
+    }
+
+    Result<NavLocation> ProjectPoint(const Vec3d&, const Optional<Vec3d>&,
+                                     const NavAgentProperties&,
+                                     const NavQueryFilter*) noexcept override {
+        return Result<NavLocation>::Failure(ErrorCode::NotFound);
+    }
+
+    NavRaycastResult Raycast(const Vec3d&, const Vec3d& end, const NavAgentProperties&,
+                             const NavQueryFilter*) noexcept override {
+        NavRaycastResult result;
+        result.result = NavQueryResult::Success;
+        result.hitLocation = end;
+        return result;
+    }
+
+    Result<NavLocation> RandomReachablePointInRadius(const Vec3d&, double, RandomStream&,
+                                                     const NavAgentProperties&,
+                                                     const NavQueryFilter*) noexcept override {
+        return Result<NavLocation>::Failure(ErrorCode::NotFound);
+    }
+
+    Result<NavLocation> RandomPointInNavigableRadius(const Vec3d&, double, RandomStream&,
+                                                     const NavAgentProperties&,
+                                                     const NavQueryFilter*) noexcept override {
+        return Result<NavLocation>::Failure(ErrorCode::NotFound);
+    }
+
+    NavPathWatchId WatchPath(const NavPath&, NavPathWatchDelegate,
+                             const NavPathQuery*) noexcept override {
+        return 0;
+    }
+
+    bool UnwatchPath(NavPathWatchId) noexcept override {
+        return false;
+    }
+
+    bool SetWatchedPathStart(NavPathWatchId, const Vec3d&) noexcept override {
+        return false;
+    }
+
+    bool SetWatchedPathEnd(NavPathWatchId, const Vec3d&) noexcept override {
+        return false;
+    }
+
+    Result<double> HeuristicScale(const NavAgentProperties&,
+                                  const NavQueryFilter*) noexcept override {
+        return Result<double>::Success(1.0);
+    }
+
+    NavPathRequestId FindPathAsync(const NavPathQuery&, NavPathRequestDelegate,
+                                   const NavAgentProperties&) noexcept override {
+        return 0;
+    }
+
+    bool AbortFindPathAsync(NavPathRequestId) noexcept override {
+        return false;
+    }
+
+    Result<Vec3d> PolyCenter(uint32, NavPolyRef) noexcept override {
+        return Result<Vec3d>::Failure(ErrorCode::NotReady);
+    }
+
+    bool LinkEndPoints(uint32, NavPolyRef, Vec3d&, Vec3d&) noexcept override {
+        return false;
+    }
+
+    Result<Vec3d> ClosestPointOnPoly(uint32, NavPolyRef, const Vec3d&) noexcept override {
+        return Result<Vec3d>::Failure(ErrorCode::NotReady);
+    }
+
+    void OnNavigationElementChanged(PrimitiveComponent&, NavElementChange) noexcept override {
+    }
+
+    NavAgentProperties lastAgent;
+    usize paths = 0;
+
+private:
+    Allocator& allocator_;
 };
 
 bool Has(const Array<Vec3d>& points, double x, double y) noexcept {
@@ -433,6 +566,138 @@ TEST(Eqs_ProjectTestNavigation) {
     REQUIRE(outside);
     REQUIRE(outside->items.Size() == 1u);
     CHECK(Has(s.Locations(*outside), 5000.0, 0.0));
+}
+
+TEST(Eqs_NavigationWithoutNavMesh) {
+    // navigation은 있으나 navmesh가 없다(bounds volume 없음): UE처럼 nav 일을 건너뛴다(12.3절).
+    Scene s(false);
+    REQUIRE(s.ready);
+    auto grid = s.Run(s.Query<EnvQueryGeneratorSimpleGrid>(60, [](auto& data) {
+        data.gridSize.defaultValue = 200.0f;
+        data.spaceBetween.defaultValue = 100.0f;
+    }));
+    REQUIRE(grid);
+    CHECK(grid->items.Size() == 25u);
+
+    const Vec3d points[] = {Vec3d(500.0, -500.0, 0.0), Vec3d(5000.0, 0.0, 0.0)};
+    const ObjectHandle projectQuery = s.PointsQuery(61, Span<const Vec3d>(points, 2));
+    REQUIRE(AddTestNode<EnvQueryTestProject>(s.scene, projectQuery, s.option) != nullptr);
+    auto projected = s.Run(projectQuery);
+    REQUIRE(projected);
+    CHECK(projected->items.Size() == 2u);
+
+    const ObjectHandle pathQuery = s.PointsQuery(62, Span<const Vec3d>(points, 2));
+    REQUIRE(AddTestNode<EnvQueryTestPathfinding>(s.scene, pathQuery, s.option) != nullptr);
+    auto paths = s.Run(pathQuery);
+    REQUIRE(paths);
+    CHECK(paths->items.Size() == 2u);
+    CHECK(s.logs.Count(LogLevel::Warning, EmptyNavMeshWarning) == 0);
+}
+
+TEST(Eqs_NavigationDataContextChoosesAgent) {
+    // 경로 질의가 받은 agent를 적는 navigation으로 고르기를 본다.
+    Scene s(false, RecordingEqsNavigation::Type());
+    REQUIRE(s.ready);
+    auto* recorder = s.world.Current().GetSubsystem<RecordingEqsNavigation>();
+    REQUIRE(recorder != nullptr);
+    const Vec3d points[] = {Vec3d(500.0, -500.0, 0.0)};
+
+    // querier는 nav agent가 아니라 기본 값(크기 모름)이다.
+    const ObjectHandle plainQuery = s.PointsQuery(70, Span<const Vec3d>(points, 1));
+    REQUIRE(AddTestNode<EnvQueryTestPathfinding>(s.scene, plainQuery, s.option) != nullptr);
+    REQUIRE(s.Run(plainQuery));
+    CHECK(recorder->paths == 1u);
+    CHECK(recorder->lastAgent.radius == NavAgentProperties::UnknownSize);
+
+    // NavigationData context가 준 agent를 쓴다.
+    const ObjectHandle chosenQuery = s.PointsQuery(71, Span<const Vec3d>(points, 1));
+    auto* chosen = AddTestNode<EnvQueryTestPathfinding>(s.scene, chosenQuery, s.option);
+    REQUIRE(chosen != nullptr);
+    chosen->navDataOverrideContext = GeneratedType<ai_fixture::TestEqsContext>::Id();
+    REQUIRE(s.Run(chosenQuery));
+    CHECK(recorder->paths == 2u);
+    CHECK(recorder->lastAgent.radius == NavigationContextRadius);
+    CHECK(recorder->lastAgent.height == NavigationContextHeight);
+    CHECK(s.logs.Count(LogLevel::Info, MissingValuesInfo) == 0);
+}
+
+TEST(Eqs_PathfindingValuesMatchNavigation) {
+    Scene s;
+    REQUIRE(s.ready);
+    NavigationWorldSubsystem* navigation =
+        s.world.Current().GetSubsystem<NavigationWorldSubsystem>();
+    REQUIRE(navigation != nullptr);
+    const Vec3d querier(-500.0, -500.0, 0.0);
+    const Vec3d points[] = {Vec3d(500.0, -500.0, 0.0), Vec3d(-500.0, 500.0, 0.0),
+                            Vec3d(1900.0, 0.0, 0.0)};
+
+    // 같은 장면을 Navigation 공개 질의로 다시 계산한다(Batch: 거리 검색 + 기본 범위 투영).
+    double farthest = 0.0;
+    for (const Vec3d& point : points) {
+        farthest = math::Max(farthest, DistanceSquared(point, querier));
+    }
+
+    NavPathingDistanceResult reach(s.world.allocator);
+    REQUIRE(navigation->SearchPathingDistance(querier, math::Sqrt(farthest) * 1.5, reach));
+    const auto expected = [&](const Vec3d& item, EnvTestPathfinding mode, bool batch) noexcept {
+        if (!batch) {
+            NavPathQuery query;
+            query.start = querier;
+            query.end = item;
+            query.allowPartialPaths = false;
+            const NavPathResult path = navigation->FindPath(query);
+            if (path.result != NavQueryResult::Success) {
+                return static_cast<double>(EnvQueryBigNumber);
+            }
+
+            return mode == EnvTestPathfinding::PathLength ? path.path.Length() : path.path.cost;
+        }
+
+        NavProjectionWork work;
+        work.point = item;
+        (void)navigation->BatchProjectPoints(Span<NavProjectionWork>(&work, 1));
+        const NavPathingDistanceNode* node =
+            work.projected ? reach.Find(work.location.polyRef) : nullptr;
+        if (node == nullptr) {
+            return static_cast<double>(EnvQueryBigNumber);
+        }
+
+        return mode == EnvTestPathfinding::PathLength
+                   ? node->distance + Distance(node->position, work.location.location)
+                   : node->distance;
+    };
+
+    const EnvTestPathfinding modes[] = {EnvTestPathfinding::PathCost,
+                                        EnvTestPathfinding::PathLength};
+    uint64 id = 80;
+    for (int batch = 0; batch < 2; ++batch) {
+        for (const EnvTestPathfinding mode : modes) {
+            const ObjectHandle query = s.PointsQuery(id++, Span<const Vec3d>(points, 3));
+            EnvQueryTestPathfinding* test =
+                batch != 0
+                    ? static_cast<EnvQueryTestPathfinding*>(
+                          AddTestNode<EnvQueryTestPathfindingBatch>(s.scene, query, s.option))
+                    : AddTestNode<EnvQueryTestPathfinding>(s.scene, query, s.option);
+            REQUIRE(test != nullptr);
+            test->testMode = mode;
+            test->testPurpose = EnvTestPurpose::Score;
+            auto result = s.Run(query);
+            REQUIRE(result);
+            // Score 목적은 닿지 않는 점(섬 B)도 버리지 않는다(UE — 강제 Failed는 거르기만 뺀다).
+            REQUIRE(result->items.Size() == 3u);
+            const auto& instance = static_cast<const EnvQueryInstance&>(*result);
+            for (usize index = 0; index < result->items.Size(); ++index) {
+                const Vec3d item = result->ItemAsLocation(s.world.Current(), index);
+                const double want = expected(item, mode, batch != 0);
+                if (want >= static_cast<double>(EnvQueryBigNumber)) {
+                    continue;
+                }
+
+                const double got = static_cast<double>(instance.ItemTestResult(index, 0));
+                CHECK(math::Abs(got - want) <= math::Max(1.0e-3, want * 1.0e-5));
+            }
+        }
+    }
 }
 
 } // namespace rocks::eqs_test::navigation_file

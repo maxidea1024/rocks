@@ -517,77 +517,6 @@ Result<void> RemapPrefabCopySets(Allocator& allocator, Array<PrefabPlacement>& n
     return Result<void>::Success();
 }
 
-// 묶음 prefab 층 노드 node의 사본 NodeGuid다(16.39.2절 G7 — 기록 nodes, 없으면 그대로). 오류: 기록
-// 오류(Error 로그).
-Result<Guid> MapGroupPrefabNode(AssetDuplicateGroup& group, AssetId prefab,
-                                const Guid& node) noexcept {
-    auto found = group.Record(prefab, PrefabDuplicateRecordKind);
-    if (!found) {
-        Log::Error(LogPrefabDuplicate,
-                   "Prefab {Prefab} has no group duplicate record ({Error}); override addresses "
-                   "into it cannot follow the copy",
-                   prefab.value, ErrorCodeName(found.Error()));
-        return Result<Guid>::Failure(found.Error());
-    }
-
-    const Span<const EntityRemap> nodes =
-        static_cast<const PrefabDuplicateRecord&>(*found.Value()).nodes.View();
-    const usize low =
-        algo::LowerBound(nodes, node, [](const EntityRemap& pair, const Guid& key) noexcept {
-            return GuidLess(pair.from, key);
-        });
-    return Result<Guid>::Success(low < nodes.Size() && nodes[low].from == node ? nodes[low].to
-                                                                               : node);
-}
-
-// (path, node) 주소의 node를 그 층이 사본 안 묶음 prefab이면 사본 NodeGuid로 바꾼다(16.39.2절 G7
-// 주소 node). start는 path가 시작하는 층, set은 그 층 집합(추가 중첩 걸음 — null 가능)이다.
-// 바꿨으면 true다. 오류: 층 찾기·기록 오류.
-Result<bool> RemapGroupAddressNode(const EntityRemapAssets& assets, AssetDuplicateGroup& group,
-                                   AssetId start, const PrefabOverrideSet* set,
-                                   Span<const Guid> path, Guid& node) noexcept {
-    auto layer =
-        prefab_editor_detail::FindPrefabAddressLayer(assets, &group, start, true, set, path);
-    if (!layer) {
-        return Result<bool>::Failure(layer.Error());
-    }
-
-    const prefab_editor_detail::PrefabAddressLayer& found = layer.Value();
-    if (!found.found || !found.copied || group.CopyOf(found.prefab).IsNull()) {
-        return Result<bool>::Success(false);
-    }
-
-    auto mapped = MapGroupPrefabNode(group, found.prefab, node);
-    if (!mapped) {
-        return Result<bool>::Failure(mapped.Error());
-    }
-
-    const bool changed = !(mapped.Value() == node);
-    node = mapped.Value();
-    return Result<bool>::Success(changed);
-}
-
-// set(층 start에 놓인 사본 집합)의 원형 노드 주소 node를 묶음 층 대응으로 바꾼다(16.39.2절 G7 —
-// 추가 노드 행은 추가 노드 Guid라 그대로). 바꾼 주소 수를 준다. 오류: 층 찾기·기록 오류.
-Result<usize> RemapGroupSetAddresses(const EntityRemapAssets& assets, AssetDuplicateGroup& group,
-                                     AssetId start, PrefabOverrideSet& set) noexcept {
-    usize changed = 0;
-    const usize archetype = set.archetypeNodes < set.addresses.Size() ? usize{set.archetypeNodes}
-                                                                      : set.addresses.Size();
-    for (usize index = 0; index < archetype; ++index) {
-        PrefabNodeAddress& address = set.addresses[index];
-        auto moved = RemapGroupAddressNode(assets, group, start, &set, address.instancePath.View(),
-                                           address.node);
-        if (!moved) {
-            return Result<usize>::Failure(moved.Error());
-        }
-
-        changed += moved.Value() ? 1 : 0;
-    }
-
-    return Result<usize>::Success(changed);
-}
-
 // 사본 칸의 묶음 층 주소를 바꾼다(16.39.2절 G7): 중첩 집합 주소(층 = 그 중첩 prefab), variant 자기
 // 집합 주소(층 = base), crossReferences 대상·노드 별칭 to(경로가 있을 때 — 층 = 복제하는 prefab
 // 자신, 빈 경로는 D5가 바꾼다). 바꾼 수를 준다. 오류: 층 찾기·기록 오류.
@@ -596,7 +525,8 @@ Result<usize> RemapGroupCopyAddresses(const EntityRemapAssets& assets, AssetDupl
                                       PrefabCopyFields& copy) noexcept {
     usize changed = 0;
     if (!base.IsNull()) {
-        auto own = RemapGroupSetAddresses(assets, group, base, copy.overrides);
+        auto own =
+            prefab_editor_detail::RemapGroupSetAddresses(assets, group, base, copy.overrides);
         if (!own) {
             return own;
         }
@@ -605,8 +535,8 @@ Result<usize> RemapGroupCopyAddresses(const EntityRemapAssets& assets, AssetDupl
     }
 
     for (PrefabPlacement& placement : copy.nested) {
-        auto inner =
-            RemapGroupSetAddresses(assets, group, placement.prefab.asset, placement.overrides);
+        auto inner = prefab_editor_detail::RemapGroupSetAddresses(
+            assets, group, placement.prefab.asset, placement.overrides);
         if (!inner) {
             return inner;
         }
@@ -619,8 +549,8 @@ Result<usize> RemapGroupCopyAddresses(const EntityRemapAssets& assets, AssetDupl
             continue;
         }
 
-        auto moved = RemapGroupAddressNode(assets, group, original, nullptr,
-                                           row.target.instancePath.View(), row.target.node);
+        auto moved = prefab_editor_detail::RemapGroupAddressNode(
+            assets, group, original, nullptr, row.target.instancePath.View(), row.target.node);
         if (!moved) {
             return Result<usize>::Failure(moved.Error());
         }
@@ -633,8 +563,8 @@ Result<usize> RemapGroupCopyAddresses(const EntityRemapAssets& assets, AssetDupl
             continue;
         }
 
-        auto moved =
-            RemapGroupAddressNode(assets, group, original, nullptr, alias.toPath.View(), alias.to);
+        auto moved = prefab_editor_detail::RemapGroupAddressNode(assets, group, original, nullptr,
+                                                                 alias.toPath.View(), alias.to);
         if (!moved) {
             return Result<usize>::Failure(moved.Error());
         }
@@ -989,6 +919,8 @@ struct PrefabCopyPlan {
     Array<EntityRemap> entities;
     // 사본 해석 키다(묶음이 있을 때만 센다 — G6 기록 resolvedRevision).
     ContentHash resolvedRevision{};
+    // 원본 해석 키다(묶음이 있을 때만 — 기록 sourceRevision).
+    ContentHash sourceRevision{};
 };
 
 // PrefabAsset 복제 계산이다(16.34.2절 D8 — 쓰기는 부르는 쪽이 한다). 원본 본문을 정책 없는 임시
@@ -1218,10 +1150,22 @@ Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBu
             return DuplicateFailed(original, "walking the composition keys", walked.Error());
         }
 
+        out.sourceRevision = chain.root;
+
         // 중첩 배치 baseRevision(G7): 원본 값이 원형의 지금 키와 같으면 기록 키로 쓴다(낡았으면
         // 옛 값 그대로 — 원형 바뀜 Warning을 지킨다). writer가 바꾸지 않는 값이라 칸에 바로 쓴다.
         const usize firstNested = base.IsNull() ? 0 : 1;
         for (usize index = 0; index < copy.nested.Size(); ++index) {
+            // 걷기 결과와 구성이 어긋나면 불변식 위반이다(행이 모자람·다른 prefab).
+            if (index >= nested.Size() || firstNested + index >= chain.children.Size() ||
+                !(chain.children[firstNested + index].asset == nested[index].prefab.asset)) {
+                Log::Error(LogPrefabDuplicate,
+                           "Prefab {Prefab} composition keys do not match nested instance "
+                           "{Index}; the duplicate is refused",
+                           original.value, static_cast<uint64>(index));
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
             const PrefabChainChild& row = chain.children[firstNested + index];
             if (group->CopyOf(row.asset).IsNull() || !(nested[index].baseRevision == row.key)) {
                 continue;
@@ -1633,6 +1577,7 @@ MakePrefabDuplicateRecord(const AssetTypeHookContext& context, Guid kind) noexce
     record.Value()->nodes = Move(plan.nodes);
     record.Value()->entities = Move(plan.entities);
     record.Value()->resolvedRevision = plan.resolvedRevision;
+    record.Value()->sourceRevision = plan.sourceRevision;
     return Result<Out>::Success(Out(Move(record.Value())));
 }
 
