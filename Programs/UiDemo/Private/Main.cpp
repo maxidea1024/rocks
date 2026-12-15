@@ -154,18 +154,19 @@ constexpr usize DemoEngineDirectoryBytes = 4096;
 
 // 스냅샷용 직접 그린 창 테두리다(제목 막대 + content — 모달 창처럼 최소화·최대화 단추 없음). 실제
 // 창의 UiWindowSet::AttachChrome과 같은 부품·스타일이다(Docs/Design/UiToolkit 19.6절 — 아이콘 칸
-// 확인).
-Result<SharedPtr<Element>> MakeSnapshotChrome(Allocator& allocator, FontText& font,
+// 확인). 제목은 실제 창처럼 shaper로 묶은 레이블이다(언어를 따른다 — Localization 8.5절 LZ3k3a).
+Result<SharedPtr<Element>> MakeSnapshotChrome(Allocator& allocator,
+                                              const SharedPtr<TextShaper>& shaper,
                                               const SharedPtr<Element>& content,
-                                              StringView title) noexcept {
+                                              const Text& title) noexcept {
     auto bar = SharedPtr<WindowTitleBar>::TryMake(allocator, allocator);
     auto chrome = SharedPtr<WindowChrome>::TryMake(allocator, allocator);
-    auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
-    if (!bar || !chrome || !label) {
+    auto label = MakeStyledLabel(allocator, shaper, title, DefaultWindowStyle().title.font);
+    if (!bar || !chrome) {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
     }
 
-    auto built = font.SetText(*label.Value(), title, DefaultWindowStyle().title.font);
+    Result<void> built = label ? Result<void>::Success() : Result<void>::Failure(label.Error());
     if (built) {
         built = bar.Value()->Construct(
             {.title = label.Value(), .canMinimize = false, .canMaximize = false});
@@ -833,8 +834,12 @@ int Run(launch::ApplicationContext& context) noexcept {
             // 직접 그린 창 테두리(제목 막대 — 앱 아이콘·제목·닫기)도 찍는다
             // (Gallery-Window-Message.ppm — 19.6절 아이콘 칸 여백 확인).
             auto dialog = dialogs->MakeSnapshotDialog(gallery::DialogsSnapshots[0]);
-            auto chrome = dialog ? MakeSnapshotChrome(allocator, font, dialog.Value(), "Message")
-                                 : Result<SharedPtr<Element>>::Failure(dialog.Error());
+            auto titleShaper = gallery.MakeTextShaper();
+            auto chrome = !dialog ? Result<SharedPtr<Element>>::Failure(dialog.Error())
+                          : !titleShaper
+                              ? Result<SharedPtr<Element>>::Failure(titleShaper.Error())
+                              : MakeSnapshotChrome(allocator, titleShaper.Value(), dialog.Value(),
+                                                   gallery::DialogsMessageTitle);
             auto captured = chrome
                                 ? gallery::CaptureElement(allocator, renderer, chrome.Value(),
                                                           icons, font, "Gallery-Window-Message.ppm")
