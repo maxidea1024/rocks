@@ -13,8 +13,6 @@
 
 namespace rocks {
 
-namespace {} // namespace
-
 Result<TerrainEditData> TerrainEditData::Create(int32 componentSizeQuads,
                                                 Span<const TerrainEditComponent> components,
                                                 Span<const TerrainEditLayerState> layers,

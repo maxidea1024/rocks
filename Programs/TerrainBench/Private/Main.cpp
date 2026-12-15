@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Error.h>
+#include <Core/Hash/Fnv1a.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector3.h>
@@ -95,7 +96,8 @@ constexpr double ObliqueStartLift = 10.0;
 constexpr double GrazingStartLift = 1.0;
 constexpr double ObliqueDownward = 1.0;
 constexpr double GrazingDownward = 0.02;
-constexpr double TwoPi = 6.283185307179586;
+constexpr double MicrosecondsPerMillisecond = 1000.0;
+constexpr double Percent = 100.0;
 constexpr uint32 DefaultBrushRounds = 200;
 constexpr uint32 DefaultMergeRounds = 10;
 constexpr uint32 DefaultLayoutRounds = 5;
@@ -535,10 +537,8 @@ Result<void> MergeRegion(BenchTerrain& terrain, int32 cx0, int32 cy0, int32 coun
 // 병합 결과(높이·법선·weight) 전체의 FNV-1a 32 bit 값이다. 병합 구현을 바꿔도 결과가 같은지
 // 측정 사이에 비교한다.
 uint32 MergedChecksum(const BenchTerrain& terrain) noexcept {
-    constexpr uint32 FnvOffset = 2166136261u;
-    constexpr uint32 FnvPrime = 16777619u;
-    uint32 hash = FnvOffset;
-    const auto mix = [&hash](uint32 value) noexcept { hash = (hash ^ value) * FnvPrime; };
+    uint32 hash = Fnv1a32OffsetBasis;
+    const auto mix = [&hash](uint32 value) noexcept { hash = (hash ^ value) * Fnv1a32Prime; };
 
     for (const TerrainComponentEditData& data : terrain.components) {
         for (const uint16 height : data.merged.heights) {
@@ -837,13 +837,20 @@ BenchStatus MeasureLayout(uint32 rounds) noexcept {
     return BenchStatus::Ok;
 }
 
-// 측정 입력용 64 bit LCG다(같은 seed면 늘 같은 ray).
+// 측정 입력용 64 bit LCG다(같은 seed면 늘 같은 ray). 곱수·증분은 Knuth MMIX 값이고, 위 53 bit를
+// [0, 1) double로 옮긴다.
+constexpr uint64 BenchRandomSeed = 0x9E3779B97F4A7C15ull;
+constexpr uint64 BenchRandomMultiplier = 6364136223846793005ull;
+constexpr uint64 BenchRandomIncrement = 1442695040888963407ull;
+constexpr uint32 BenchRandomDiscardBits = 11;
+constexpr double BenchRandomUnitScale = 1.0 / 9007199254740992.0; // 2⁻⁵³
+
 struct BenchRandom {
-    uint64 state = 0x9E3779B97F4A7C15ull;
+    uint64 state = BenchRandomSeed;
 
     double NextUnit() noexcept {
-        state = state * 6364136223846793005ull + 1442695040888963407ull;
-        return static_cast<double>(state >> 11) * (1.0 / 9007199254740992.0);
+        state = state * BenchRandomMultiplier + BenchRandomIncrement;
+        return static_cast<double>(state >> BenchRandomDiscardBits) * BenchRandomUnitScale;
     }
 };
 
@@ -898,7 +905,7 @@ BenchStatus MeasureRayCast(uint32 rounds, uint32 raysPerRound) noexcept {
         usize hits = 0;
         for (uint32 round = 0; round < rounds; ++round) {
             for (uint32 index = 0; index < raysPerRound; ++index) {
-                const double angle = random.NextUnit() * TwoPi;
+                const double angle = random.NextUnit() * math::TwoPi<double>;
                 const double x = random.NextUnit() * extent;
                 const double y = random.NextUnit() * extent;
                 double z = static_cast<double>(top) + ObliqueStartLift;
@@ -927,10 +934,10 @@ BenchStatus MeasureRayCast(uint32 rounds, uint32 raysPerRound) noexcept {
             }
         }
 
-        const double perRayMicroseconds =
-            MedianMilliseconds(samples) * 1000.0 / static_cast<double>(raysPerRound);
+        const double perRayMicroseconds = MedianMilliseconds(samples) * MicrosecondsPerMillisecond /
+                                          static_cast<double>(raysPerRound);
         printf("  %s: median=%.3f us/ray hits=%.1f%%\n", names[kind], perRayMicroseconds,
-               100.0 * static_cast<double>(hits) / (static_cast<double>(rounds) * raysPerRound));
+               Percent * static_cast<double>(hits) / (static_cast<double>(rounds) * raysPerRound));
     }
 
     return BenchStatus::Ok;

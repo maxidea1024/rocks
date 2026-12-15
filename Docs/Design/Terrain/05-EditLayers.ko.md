@@ -56,11 +56,12 @@
 5. **렌더 데이터.** 바뀐 component의 heightmap 텍스처 영역(subsection 경계 중복 배치)과 mip(5.1절 6 규칙), weightmap과 mip을 다시 만든다. 렌더 데이터 생성 함수도 `TerrainTools`에 있고 쿠커가 같은 함수를 쓴다(9.4절).
 6. **결과 반영.** 병합 높이·weight 배열 갱신 → 렌더 부분 갱신(3.2절) → 편집 충돌 형상(4.2절) → bounds·`mipToMipMaxDeltas` → grass map 무효화(6.6절) → 내비 dirty 영역(4.5절).
 - **병렬.** component마다 독립이라 Task로 나눈다. 같은 입력이면 결과 byte가 같다(쿠킹 재현 — 12장 시험).
-- **GPU 경로를 두지 않는 이유와 조건.** UE는 GPU로 병합하고 다시 읽는다. CPU 병합은 GPU readback 지연이 없고 쿠커·서버 프로세스에서 그대로 돈다. 붓 적용마다 병합하므로(5.4절) 예산은 **적용 한 번**에 걸린다: 브러시 반경 2048 cm(기본 — scale 100이면 지름 약 41 quad)가 63 quad component에 걸치는 최대 4개, 합성 읽기(5.1절 10)와 layer마다 양자화를 포함한 한 번 적용이 Development 빌드에서 4 ms 이하. 지형 전체(505×505 정점, layer 4개, 칠 layer 8개) 재병합이 200 ms 이하. TN1에서 재서(12.5절) 넘으면 GPU 병합(UE 셰이더와 같은 식)을 그 단계에서 더하고, CPU 결과와 byte 비교 시험을 둔다. TN1f 측정은 모두 예산 안이라(조각 붓 1.6 ms·칠 붓 1.9 ms·지형 전체 52 ms — 12.5절) GPU 병합은 두지 않는다. 조각 붓은 heightmap만, 칠 붓은 weightmap만 다시 병합한다(UE `ELandscapeLayerUpdateMode`의 `Update_Heightmap_*`·`Update_Weightmap_*`와 같다 — 5.4절이 예약할 때 나눈다). 절차 layer(TN15)는 GPU 렌더가 본질이라 그 layer만 GPU에서 그려 CPU로 읽는다(UE `PerformSelectiveRenderEditLayersHeightmapsRT` 대응).
+- **GPU 경로를 두지 않는 이유와 조건.** UE는 GPU로 병합하고 다시 읽는다. CPU 병합은 GPU readback 지연이 없고 쿠커·서버 프로세스에서 그대로 돈다. 붓 적용마다 병합하므로(5.4절) 예산은 **적용 한 번**에 걸린다: 브러시 반경 2048 cm(기본 — scale 100이면 지름 약 41 quad)가 63 quad component에 걸치는 최대 4개, 합성 읽기(5.1절 10)와 layer마다 양자화를 포함한 한 번 적용이 Development 빌드에서 4 ms 이하. 지형 전체(505×505 정점, layer 4개, 칠 layer 8개) 재병합이 200 ms 이하. TN1에서 재서(12.5절) 넘으면 GPU 병합(UE 셰이더와 같은 식)을 그 단계에서 더하고, CPU 결과와 byte 비교 시험을 둔다. TN1f 측정은 모두 예산 안이라(조각 붓 1.6 ms·칠 붓 1.9 ms·지형 전체 52 ms — 12.5절) GPU 병합은 두지 않는다. 조각 붓은 heightmap만, 칠 붓은 weightmap만 다시 병합한다(UE `ELandscapeLayerUpdateMode`의 `Update_Heightmap_*`·`Update_Weightmap_*`와 같다 — 5.4절). 절차 layer(TN15)는 GPU 렌더가 본질이라 그 layer만 GPU에서 그려 CPU로 읽는다(UE `PerformSelectiveRenderEditLayersHeightmapsRT` 대응).
 
 ### 5.4 갱신 시점
 
 - 에디터에서 도구가 적용될 때마다 바뀐 영역을 병합한다(UE와 같다 — 획 중에도 화면이 최종 결과다).
+- 붓 적용은 바뀐 쪽만 병합한다. 높이를 바꾸는 도구(조각·평탄·침식 등)는 heightmap 병합과 법선만, weight를 바꾸는 도구(칠)는 weightmap 병합만 예약한다(UE `ULandscapeComponent::RequestHeightmapUpdate`·`RequestWeightmapUpdate` — `LandscapeEditLayers.cpp:6868`·`:6895`가 `Update_Heightmap_Editing`·`Update_Weightmap_Editing`을 따로 건다). layer 속성 변경·layer 더하기·빼기는 둘 다 예약한다.
 - layer 속성 변경(보임·alpha·순서·빼기 표지)은 지형 전체 병합을 예약한다. `TerrainWorldSubsystem` Tick이 처리한다(UE `TickLayers`). 속성을 끌어 바꾸는 동안(alpha 슬라이더 등)은 `TerrainSettings::updateEditLayersDuringInteractiveChanges`(기본 끔, UE와 같음)가 켜져 있을 때만 병합하고, 꺼져 있으면 놓을 때 한 번 병합한다.
 - 저장 전에 남은 병합을 끝낸다(UE `OnPreSave`).
 

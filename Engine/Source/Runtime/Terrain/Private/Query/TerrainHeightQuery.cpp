@@ -9,7 +9,8 @@ namespace rocks {
 
 namespace {
 
-// int32 밖 좌표는 어느 component에도 없다(정수 변환 전에 거른다).
+// 크기가 이 값(2³²) 이상인 좌표는 어느 component에도 없다(sectionBase가 int32라 그 안에 든다).
+// int64 변환이 넘치지 않게 변환 전에 거른다.
 constexpr double QueryCoordinateLimit = 4294967296.0;
 
 // 음수 쪽으로 내리는 나눗셈이다(sectionBase는 음수일 수 있다).

@@ -202,6 +202,160 @@ bool NearVector(const Vec3d& left, const Vec3d& right, double tolerance) noexcep
            Near(left.z, right.z, tolerance);
 }
 
+// 지형 정점 (x, y)의 scale 공간 점이다.
+Vec3d ScaledVertex(int32 x, int32 y, const Vec3d& scale, uint32 seed) noexcept {
+    return Vec3d(x, y, LocalHeight(QueryHeight(x, y, seed))) * scale;
+}
+
+// Chaos GetHeightNormalAt 식의 참조 법선이다: fx < fy이면 cross(P3 − P0, P2 − P0), 아니면
+// cross(P1 − P0, P3 − P0)를 정규화한다.
+Vec3d ReferenceNormalAt(double x, double y, const Vec3d& scale, uint32 seed) noexcept {
+    const int32 qx = static_cast<int32>(math::Floor(x));
+    const int32 qy = static_cast<int32>(math::Floor(y));
+    const Vec3d p0 = ScaledVertex(qx, qy, scale, seed);
+    const Vec3d p1 = ScaledVertex(qx + 1, qy, scale, seed);
+    const Vec3d p2 = ScaledVertex(qx, qy + 1, scale, seed);
+    const Vec3d p3 = ScaledVertex(qx + 1, qy + 1, scale, seed);
+    const Vec3d normal = x - qx < y - qy ? Cross(p3 - p0, p2 - p0) : Cross(p1 - p0, p3 - p0);
+    return normal.TryNormalize().Value();
+}
+
+// 큰 component(CSQ 31)다. component마다 4×4 칸 블록이 8×8이고 마지막 블록은 3칸이라, 바깥 DDA가
+// 블록 여러 개를 지나고 꽉 찬 블록 뒤에 덜 찬 블록이 온다.
+constexpr int32 LargeSize = 31;
+constexpr int32 LargeSide = LargeSize + 1;
+constexpr usize LargeVertexCount = static_cast<usize>(LargeSide) * LargeSide;
+constexpr usize LargeQuadCount = static_cast<usize>(LargeSize) * LargeSize;
+constexpr int32 LargeComponentCount = 3;
+constexpr int32 LargeHoledComponent = 1;
+
+// L자로 놓은 큰 component 셋(칸 (1, 1)은 비었다)과 구멍 없는 같은 묶음이다. 구멍은 둘째
+// component에만 둔다.
+struct LargeQueryFixture {
+    LargeQueryFixture(uint32 seed, QueryTestRandom& random) noexcept {
+        const IntVec2 cells[LargeComponentCount] = {IntVec2(0, 0), IntVec2(1, 0), IntVec2(0, 1)};
+        for (int32 index = 0; index < LargeComponentCount; ++index) {
+            const IntVec2 base(cells[index].x * LargeSize, cells[index].y * LargeSize);
+            for (int32 y = 0; y < LargeSide; ++y) {
+                for (int32 x = 0; x < LargeSide; ++x) {
+                    heights[index][static_cast<usize>(y * LargeSide + x)] =
+                        QueryHeight(base.x + x, base.y + y, seed);
+                }
+            }
+
+            solid[index].sectionBase = base;
+            solid[index].heights = Span<const uint16>(heights[index], LargeVertexCount);
+            holed[index] = solid[index];
+        }
+
+        for (uint8& hole : holes) {
+            hole = random.Next() % 8 == 0 ? 1 : 0;
+        }
+
+        holed[LargeHoledComponent].holes = Span<const uint8>(holes, LargeQuadCount);
+    }
+
+    uint16 heights[LargeComponentCount][LargeVertexCount] = {};
+    uint8 holes[LargeQuadCount] = {};
+    TerrainHeightQueryComponent solid[LargeComponentCount];
+    TerrainHeightQueryComponent holed[LargeComponentCount];
+};
+
+// Chaos처럼 허용 오차 1e-8로 이음매를 덮는 양면 삼각형 시험이다(Möller–Trumbore 꼴 — 구현이 옮긴
+// Chaos 식과 다른 길로 같은 양을 구한다). dir은 단위 벡터, time은 거리다.
+bool ToleranceRayTriangle(const Vec3d& start, const Vec3d& dir, double length, const Vec3d& a,
+                          const Vec3d& b, const Vec3d& c, double& time) noexcept {
+    constexpr double ParallelTolerance = 1e-8;
+    constexpr double BaryTolerance = 1e-8;
+    const Vec3d edge1 = b - a;
+    const Vec3d edge2 = c - a;
+    const Vec3d along = Cross(dir, edge2);
+    const double determinant = Dot(edge1, along);
+    if (math::Abs(determinant) < ParallelTolerance) {
+        return false;
+    }
+
+    const Vec3d offset = start - a;
+    const double u = Dot(offset, along) / determinant;
+    const Vec3d across = Cross(offset, edge1);
+    const double v = Dot(dir, across) / determinant;
+    if (u < -BaryTolerance || v < -BaryTolerance || u + v > 1.0 + BaryTolerance) {
+        return false;
+    }
+
+    const double hitTime = Dot(edge2, across) / determinant;
+    if (hitTime < 0.0 || hitTime > length) {
+        return false;
+    }
+
+    time = hitTime;
+    return true;
+}
+
+// 모든 component·칸·삼각형을 허용 오차 시험으로 보는 무차별 참조다(크기 상관없음, t만).
+ReferenceHit ToleranceReferenceRayCast(Span<const TerrainHeightQueryComponent> components,
+                                       int32 size, const Vec3d& origin, const Vec3d& direction,
+                                       double maxDistance, const Vec3d& scale,
+                                       uint32 seed) noexcept {
+    ReferenceHit best;
+    const Vec3d scaledDirection = direction * scale;
+    const double length = scaledDirection.Length();
+    const Vec3d unit = scaledDirection / length;
+    const Vec3d start = origin * scale;
+    for (const TerrainHeightQueryComponent& component : components) {
+        for (int32 qy = 0; qy < size; ++qy) {
+            for (int32 qx = 0; qx < size; ++qx) {
+                if (!component.holes.IsEmpty() &&
+                    component.holes[static_cast<usize>(qy * size + qx)] != 0) {
+                    continue;
+                }
+
+                const int32 x = component.sectionBase.x + qx;
+                const int32 y = component.sectionBase.y + qy;
+                const Vec3d p0 = ScaledVertex(x, y, scale, seed);
+                const Vec3d p1 = ScaledVertex(x + 1, y, scale, seed);
+                const Vec3d p2 = ScaledVertex(x, y + 1, scale, seed);
+                const Vec3d p3 = ScaledVertex(x + 1, y + 1, scale, seed);
+                const Vec3d triangles[2][3] = {{p0, p1, p3}, {p0, p3, p2}};
+                for (const auto& triangle : triangles) {
+                    double time = 0.0;
+                    if (ToleranceRayTriangle(start, unit, maxDistance * length, triangle[0],
+                                             triangle[1], triangle[2], time) &&
+                        (!best.hit || time / length < best.t)) {
+                        best.hit = true;
+                        best.t = time / length;
+                        best.quad = IntVec2(x, y);
+                    }
+                }
+            }
+        }
+    }
+
+    return best;
+}
+
+// normal이 칸 quad의 두 삼각형 가운데 하나의 scale 공간 단위 법선(ray 쪽으로 뒤집음)과 같은가.
+bool MatchesQuadNormal(const Vec3d& normal, IntVec2 quad, const Vec3d& scaledDirection,
+                       const Vec3d& scale, uint32 seed) noexcept {
+    const Vec3d p0 = ScaledVertex(quad.x, quad.y, scale, seed);
+    const Vec3d p1 = ScaledVertex(quad.x + 1, quad.y, scale, seed);
+    const Vec3d p2 = ScaledVertex(quad.x, quad.y + 1, scale, seed);
+    const Vec3d p3 = ScaledVertex(quad.x + 1, quad.y + 1, scale, seed);
+    const Vec3d faces[2] = {Cross(p1 - p0, p3 - p0), Cross(p3 - p0, p2 - p0)};
+    for (const Vec3d& face : faces) {
+        Vec3d expected = face.TryNormalize().Value();
+        if (Dot(expected, scaledDirection) > 0.0) {
+            expected = -expected;
+        }
+
+        if (NearVector(normal, expected, 1e-7)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
 // 칸 색인: 행 우선 순서, 칸 찾기(음수 칸), 입력 오류.
@@ -467,6 +621,118 @@ TEST(Terrain_HeightQueryRayCastCases) {
     REQUIRE(raised);
     CHECK(Near(raised->distance, 50.0, Tolerance));
     CHECK(raised->component == 3);
+}
+
+// 법선을 무작위 지형에서 Chaos 식 참조와 비교한다(대각선 위 점 포함). 음수 scale도 본다: 법선 z의
+// 부호는 scale.x · scale.y의 부호이고 scale.z와 상관없다(4.4절).
+TEST(Terrain_HeightQueryNormalMatchesReference) {
+    constexpr uint32 Seed = 41;
+    constexpr int32 SamplesPerScale = 2000;
+    const IntVec2 cells[] = {IntVec2(0, 0), IntVec2(1, 0)};
+    QueryFixture fixture(cells, Seed);
+    auto query = fixture.Create();
+    REQUIRE(query);
+    const Vec3d scales[] = {Vec3d(100.0, 100.0, 100.0), Vec3d(-100.0, 100.0, 100.0),
+                            Vec3d(100.0, -50.0, 100.0), Vec3d(100.0, 100.0, -80.0),
+                            Vec3d(-100.0, -37.5, -200.0)};
+    QueryTestRandom random;
+    for (const Vec3d& scale : scales) {
+        const double upward = scale.x * scale.y > 0.0 ? 1.0 : -1.0;
+        for (int32 sample = 0; sample < SamplesPerScale; ++sample) {
+            const double x = random.Uniform(0.0, 2.0 * Size);
+            double y = random.Uniform(0.0, Size);
+            if (sample % 3 == 1) {
+                y = math::Floor(y) + (x - math::Floor(x)); // 대각선 위(fx = fy)
+            }
+
+            const Optional<Vec3d> normal = query.Value().SampleNormalAt(x, y, scale);
+            REQUIRE(normal);
+            CHECK(NearVector(normal.Value(), ReferenceNormalAt(x, y, scale, Seed), Tolerance));
+            CHECK(normal->z * upward > 0.0);
+        }
+    }
+}
+
+// 큰 component(CSQ 31)에서 RayCast를 허용 오차 무차별 참조와 비교한다: 지형을 가로지르는 긴
+// ray(바깥 DDA가 블록 여러 개와 덜 찬 마지막 블록을 지난다 — 구멍 있음), xy에서 축에 평행하게 정수
+// 선 위를 가는 ray, 정점을 정확히 지나는 대각선 ray(칸 경계를 x·y 동시에 넘는다). 선 위 ray는 구멍
+// 없는 묶음에서 본다(구멍 칸과 아닌 칸의 경계선 위 맞음은 어느 칸을 보느냐에 달렸다). 같은 t의
+// 삼각형이 여럿이면 어느 것이든 되므로 t·위치와, 맞은 칸이 위치를 덮는지, 법선이 그 칸 삼각형
+// 하나의 것인지 본다.
+TEST(Terrain_HeightQueryRayCastLargeComponents) {
+    constexpr uint32 Seed = 53;
+    constexpr int32 Rays = 1600;
+    constexpr int32 RayKinds = 4;
+    constexpr double Extent = 2.0 * LargeSize;
+    constexpr double Outside = 3.0;
+    constexpr double QuadSlack = 1e-7;
+    QueryTestRandom random;
+    LargeQueryFixture fixture(Seed, random);
+    const Span<const TerrainHeightQueryComponent> holed(fixture.holed, LargeComponentCount);
+    const Span<const TerrainHeightQueryComponent> solid(fixture.solid, LargeComponentCount);
+    auto holedQuery = TerrainHeightQuery::Create(LargeSize, holed);
+    auto solidQuery = TerrainHeightQuery::Create(LargeSize, solid);
+    REQUIRE(holedQuery);
+    REQUIRE(solidQuery);
+    usize hits = 0;
+    for (int32 ray = 0; ray < Rays; ++ray) {
+        const Vec3d scale = ray % 3 == 0   ? Vec3d(100.0, 100.0, 100.0)
+                            : ray % 3 == 1 ? Vec3d(-100.0, 37.5, 100.0)
+                                           : Vec3d(100.0, 100.0, -80.0);
+        const double forward = random.Next() % 2 == 0 ? 1.0 : -1.0;
+        const double sideways = random.Next() % 2 == 0 ? 1.0 : -1.0;
+        const double line = math::Floor(random.Uniform(0.0, Extent + 1.0));
+        const double z = random.Uniform(-20.0, 20.0);
+        Vec3d origin;
+        Vec3d direction;
+        switch (ray % RayKinds) {
+        case 0: // 지형을 가로지르는 긴 거의 수평 ray
+            origin =
+                Vec3d(forward > 0.0 ? -Outside : Extent + Outside, random.Uniform(0.0, Extent), z);
+            direction = Vec3d(forward, random.Uniform(-0.5, 0.5), random.Uniform(-0.05, 0.05));
+            break;
+        case 1: // y가 정수인 선 위를 x 방향으로
+            origin = Vec3d(forward > 0.0 ? -Outside : Extent + Outside, line, z);
+            direction = Vec3d(forward, 0.0, random.Uniform(-0.1, 0.1));
+            break;
+        case 2: // x가 정수인 선 위를 y 방향으로
+            origin = Vec3d(line, forward > 0.0 ? -Outside : Extent + Outside, z);
+            direction = Vec3d(0.0, forward, random.Uniform(-0.1, 0.1));
+            break;
+        default: // 정점에서 출발해 정점을 지나는 대각선
+            origin = Vec3d(line, math::Floor(random.Uniform(0.0, Extent + 1.0)), 20.0);
+            direction = Vec3d(forward, sideways, -random.Uniform(0.05, 0.5));
+            break;
+        }
+
+        const double maxDistance = ray % 5 == 0 ? random.Uniform(1.0, 40.0) : Infinity;
+        const Span<const TerrainHeightQueryComponent> components =
+            ray % RayKinds == 0 ? holed : solid;
+        const TerrainHeightQuery& query =
+            ray % RayKinds == 0 ? holedQuery.Value() : solidQuery.Value();
+        const ReferenceHit expected = ToleranceReferenceRayCast(
+            components, LargeSize, origin, direction, maxDistance, scale, Seed);
+        const Optional<TerrainRayHit> actual = query.RayCast(origin, direction, maxDistance, scale);
+        REQUIRE(actual.HasValue() == expected.hit);
+        if (!actual) {
+            continue;
+        }
+
+        ++hits;
+        CHECK(Near(actual->distance, expected.t, Tolerance));
+        const Vec3d position = origin + direction * actual->distance;
+        CHECK(NearVector(actual->position, position, 1e-7));
+        CHECK(position.x >= actual->quad.x - QuadSlack &&
+              position.x <= actual->quad.x + 1 + QuadSlack);
+        CHECK(position.y >= actual->quad.y - QuadSlack &&
+              position.y <= actual->quad.y + 1 + QuadSlack);
+        CHECK(MatchesQuadNormal(actual->normal, actual->quad, direction * scale, scale, Seed));
+        const IntVec2 base = components[static_cast<usize>(actual->component)].sectionBase;
+        CHECK(actual->quad.x >= base.x && actual->quad.x < base.x + LargeSize);
+        CHECK(actual->quad.y >= base.y && actual->quad.y < base.y + LargeSize);
+    }
+
+    CHECK(hits > Rays / 4);
 }
 
 // 입력 오류는 InvalidArgument다.
