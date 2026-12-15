@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Guid.h>
+#include <Base/NumericLimits.h>
 #include <Core/Text/StringView.h>
 #include <MaterialCompiler/MaterialAggregateSnapshot.h>
 #include <MaterialCompiler/MaterialIrType.h>
@@ -11,7 +12,7 @@
 namespace rocks::material::detail {
 
 // 배치 없음 표지다(해석 실패·중첩이 아닌 칸).
-inline constexpr uint32 NoAggregateLayout = 0xFFFFFFFFu;
+inline constexpr uint32 NoAggregateLayout = NumericLimits<uint32>::Max();
 
 // 중첩 aggregate 깊이 상한이다(순환이 아닌 사슬도 이보다 깊으면 V9 — 번역 재귀가 C++ 스택을
 // 쓴다).

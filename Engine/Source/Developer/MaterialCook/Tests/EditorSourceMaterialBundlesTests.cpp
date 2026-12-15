@@ -1,6 +1,7 @@
 #include "MaterialCookProcessorTestSupport.h"
 
 #include <AssetCooker/CookConfig.h>
+#include <Base/Compiler.h>
 #include <MaterialCook/EditorSourceMaterialBundles.h>
 #include <MaterialCook/MaterialShaderBundles.h>
 #include <ShaderCompiler/DevelopmentMaterialBundles.h>
