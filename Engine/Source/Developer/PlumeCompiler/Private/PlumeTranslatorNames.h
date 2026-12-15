@@ -21,12 +21,6 @@ inline constexpr StringView TranslatorEmitterNamespace = "Emitter";
 inline constexpr StringView TranslatorEngineNamespace = "Engine";
 // 이미터 시뮬레이션 위치 엔진 이름이다(입자 위치 기본값 근원·컴파일 상수).
 inline constexpr StringView TranslatorSimulationPositionName = "Engine.Emitter.SimulationPosition";
-// 호출 이름·이미터 이름으로 쓸 수 없는 첫 마디다(5.2절 예약 이름공간 — 별칭 뒤 Module.X나
-// Emitter.X가 외부 상수·속성·지역 이름이 되지 않게). 비교는 대소문자 무시다.
-inline constexpr StringView TranslatorReservedNamespaces[] = {
-    "Engine", "User",         "System",           "Emitter",        "Particles", "Module",
-    "Local",  "Output",       "Transient",        "StackContext",   "Constants", "NPC",
-    "Array",  "DataInstance", "ScriptPersistent", "ScriptTransient"};
 // 즉시 상수 이름 첫 마디다(UE CreateRapidIterationConstantName).
 inline constexpr StringView TranslatorConstantsNamespace = "Constants";
 // 엔진이 배정하는 입자 id 속성이다(UE AcquireID·UniqueID 계수기 — 생성 단계 배정은 06.12.11

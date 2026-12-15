@@ -759,6 +759,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeScript::liveConstants",
+      "id": "75a2e917ab7349cf913d057bf0c2e06f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeScript::role",
       "id": "4b6a11eb1cd34136bf294b8efcddc65c",
       "aliases": [],
@@ -899,6 +906,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeStoredParameter::isStatic",
+      "id": "89e5c55431794ccab86bf0b5a3b7b794",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeStoredParameter::name",
       "id": "3616e4d2f8f745428763dd4ebc93f85d",
       "aliases": [],
@@ -957,6 +971,20 @@
       "kind": "field",
       "name": "rocks::PlumeSystem::fixedTick",
       "id": "f7498f80d8a049d2ab7fedd619bd74e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSystem::graph",
+      "id": "f3b8392056044b759833dbf645124d13",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSystem::graphLayout",
+      "id": "2e7cafb2e64e4b54a290d3e3fac597da",
       "aliases": [],
       "retired": false
     },

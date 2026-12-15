@@ -375,8 +375,9 @@ TEST(Renderer_LocalFogVolumeTilesCull) {
     CHECK(countAt(3, 3) == 0 && countAt(3, 0) == 0);
 }
 
-// 안개 pass buffer 값: 머리 넷(tile 값·볼륨 수, 광원 색·전역 시작 거리, 광원 방향, sky 색) 뒤에
-// 볼륨마다 일곱이다(PackLocalFogVolumeInstance와 같다).
+// 안개 pass buffer 값: 머리 다섯(tile 값·볼륨 수, 광원 색·전역 시작 거리, 광원 방향, sky 색, 볼륨
+// 주입·최대 밀도·세로 tile 수·발광 — 40.5f절 LFV2) 뒤에 볼륨마다
+// 일곱이다(PackLocalFogVolumeInstance와 같다).
 TEST(Renderer_LocalFogVolumePacksData) {
     SystemAllocator allocator;
     LocalFogVolumeView view(allocator);
@@ -384,6 +385,9 @@ TEST(Renderer_LocalFogVolumePacksData) {
     view.tiles = IntVec2(3, 2);
     view.tileStride = 5;
     view.globalStartDistance = 1500.0f;
+    view.intoVolumetricFog = true;
+    view.maxDensityIntoVolumetricFog = 0.02f;
+    view.volumetricFogEmissive = false;
     LocalFogVolumeInstance first = UnitAligned(Vec3d(100.0, 200.0, 300.0), 400.0);
     first.emissive = Vec3d(0.5, 0.25, 0.125);
     REQUIRE(view.instances.TryPushBack(first));
@@ -398,6 +402,7 @@ TEST(Renderer_LocalFogVolumePacksData) {
     CHECK(data[0].x == 64.0f && data[0].y == 3.0f && data[0].z == 5.0f && data[0].w == 2.0f);
     CHECK(data[1].y == 2.0f && data[1].w == 1500.0f && data[2].z == 1.0f);
     CHECK(data[3].x == 0.1f && data[3].z == 0.3f);
+    CHECK(data[4].x == 1.0f && data[4].y == 0.02f && data[4].z == 2.0f && data[4].w == 0.0f);
     Vec4 packed[render::LocalFogVolumeInstanceFloat4Count];
     render::PackLocalFogVolumeInstance(first, packed);
     for (uint32 slot = 0; slot < render::LocalFogVolumeInstanceFloat4Count; ++slot) {
@@ -406,7 +411,93 @@ TEST(Renderer_LocalFogVolumePacksData) {
               value.w == packed[slot].w);
     }
 
-    CHECK(data[4].w == 400.0f && data[10].x == 0.5f);
+    CHECK(data[5].w == 400.0f && data[11].x == 0.5f);
+    // 볼륨 주입이 아니면 4.x는 0이다(셰이더는 매질도 제외 구간도 쓰지 않는다).
+    view.intoVolumetricFog = false;
+    REQUIRE(render::PackLocalFogVolumeData(view, lighting, Vec3d(0.1, 0.2, 0.3), data));
+    CHECK(data[4].x == 0.0f);
+}
+
+// 볼륨 안개 구간 제외(40.5f절 LFV2): 볼륨 전체가 제외 구간 안이면 (0, 1)이고, 일부면 남은 구간의
+// 해석 값과 같다. 깊이가 제외 거리보다 가까우면 기여가 없다.
+TEST(Renderer_LocalFogVolumeExcludesVolumetricFogRange) {
+    const LocalFogVolumeInstance volume = UnitAligned(Vec3d(5000.0, 0.0, 0.0), 1000.0);
+    LocalFogVolumeLighting lighting;
+    lighting.directionalColor = Vec3d(2.0, 2.0, 2.0);
+    lighting.directionalDirection = Vec3d::UnitZ();
+    const double globalStart = render::LocalFogVolumeDefaultGlobalStartDistance;
+    const LocalFogVolumeSample covered = render::EvaluateLocalFogVolume(
+        volume, Vec3d::UnitX(), 1.0e6, globalStart, lighting, 7000.0);
+    CHECK(covered.transmittance == 1.0 && covered.luminance.x == 0.0);
+    // 5000 cm부터면 뒤 반(τr = 0.5, 중심에서 시작하는 수평 높이 적분)만 남는다.
+    const double backHeight = render::LocalFogVolumeHeightOpticalDepth(
+        Vec3d(), Vec3d::UnitX(), 1.0, volume.heightExtinction, volume.heightFalloff, 0.0);
+    const LocalFogVolumeSample back = render::EvaluateLocalFogVolume(volume, Vec3d::UnitX(), 1.0e6,
+                                                                     globalStart, lighting, 5000.0);
+    CHECK(NearRelative(back.transmittance, CombinedTransmittance(0.5, backHeight, 1000.0), 1.0e-9));
+    // 깊이(4500 cm)가 제외 거리(5000 cm)보다 가까우면 효과가 없다.
+    const LocalFogVolumeSample blocked = render::EvaluateLocalFogVolume(
+        volume, Vec3d::UnitX(), 4500.0, globalStart, lighting, 5000.0);
+    CHECK(blocked.transmittance == 1.0);
+    // 제외 거리가 볼륨 앞이면 결과가 바뀌지 않는다.
+    const LocalFogVolumeSample whole =
+        render::EvaluateLocalFogVolume(volume, Vec3d::UnitX(), 1.0e6, globalStart, lighting);
+    const LocalFogVolumeSample early = render::EvaluateLocalFogVolume(
+        volume, Vec3d::UnitX(), 1.0e6, globalStart, lighting, 3000.0);
+    CHECK(early.transmittance == whole.transmittance);
+}
+
+// froxel 매질(40.5f절 LFV2 — UE MaterialSetupCS): 구 중심(fade 1)은 0.01·(−ln(A − AB + B)),
+// A = e^(−σh), B = e^(−σr)다. 최대 밀도로 잘리고, 구 밖·시작 거리 앞·전역 시작 거리 앞은 0이며,
+// 시작 면이 froxel 안이면 뒤 몫만큼 줄고, 발광 끔이면 발광 0이다.
+TEST(Renderer_LocalFogVolumeFroxelMedium) {
+    LocalFogVolumeInstance volume = UnitAligned(Vec3d(5000.0, 0.0, 0.0), 1000.0);
+    volume.albedo = Vec3d(0.5, 0.25, 1.0);
+    volume.emissive = Vec3d(2.0, 0.0, 0.0);
+    const Span<const LocalFogVolumeInstance> volumes(&volume, 1);
+    const double globalStart = render::LocalFogVolumeDefaultGlobalStartDistance;
+    const double e = platform::PlatformMath::Exp(-1.0);
+    const double expected = 0.01 * -platform::PlatformMath::Log(e - e * e + e);
+    const render::LocalFogVolumeMedium center = render::EvaluateLocalFogVolumeFroxelMedium(
+        volumes, volume.center, 4990.0, 5010.0, globalStart, 1.0, true);
+    CHECK(NearRelative(center.extinction, expected, 1.0e-12));
+    CHECK(NearRelative(center.scattering.y, 0.25 * expected, 1.0e-12));
+    CHECK(NearRelative(center.emissive.x, 2.0 * expected, 1.0e-12));
+    const render::LocalFogVolumeMedium clamped = render::EvaluateLocalFogVolumeFroxelMedium(
+        volumes, volume.center, 4990.0, 5010.0, globalStart, 1.0e-4, false);
+    CHECK(clamped.extinction == 1.0e-4 && clamped.emissive.x == 0.0);
+    const render::LocalFogVolumeMedium outside = render::EvaluateLocalFogVolumeFroxelMedium(
+        volumes, Vec3d(7000.0, 0.0, 0.0), 6990.0, 7010.0, globalStart, 1.0, true);
+    CHECK(outside.extinction == 0.0);
+    const render::LocalFogVolumeMedium beforeGlobal = render::EvaluateLocalFogVolumeFroxelMedium(
+        volumes, volume.center, 4990.0, 5010.0, 6000.0, 1.0, true);
+    CHECK(beforeGlobal.extinction == 0.0);
+    LocalFogVolumeInstance late = volume;
+    late.startDistance = 6000.0;
+    CHECK(render::EvaluateLocalFogVolumeFroxelMedium(Span<const LocalFogVolumeInstance>(&late, 1),
+                                                     late.center, 4990.0, 5010.0, globalStart, 1.0,
+                                                     true)
+              .extinction == 0.0);
+    // 시작 면 5005 cm가 froxel [4990, 5010] 안이면 (5010 − 5005)/20 = 0.25배다.
+    LocalFogVolumeInstance straddle = volume;
+    straddle.startDistance = 5005.0;
+    const render::LocalFogVolumeMedium soft = render::EvaluateLocalFogVolumeFroxelMedium(
+        Span<const LocalFogVolumeInstance>(&straddle, 1), straddle.center, 4990.0, 5010.0,
+        globalStart, 1.0, true);
+    CHECK(NearRelative(soft.extinction, 0.25 * expected, 1.0e-12));
+    // 반경 밀도는 fade^0.82다: 중심에서 반경 절반(fade 0.5, 높이 u.z = 0)이면 B = e^(−0.5^0.82)다.
+    // 높이 소멸이 0이면 coverage 곱이라 매질도 0이다(UE와 같다).
+    const render::LocalFogVolumeMedium half = render::EvaluateLocalFogVolumeFroxelMedium(
+        volumes, Vec3d(5500.0, 0.0, 0.0), 5490.0, 5510.0, globalStart, 1.0, true);
+    const double halfB = platform::PlatformMath::Exp(-platform::PlatformMath::Pow(0.5, 0.82));
+    CHECK(NearRelative(half.extinction, 0.01 * -platform::PlatformMath::Log(e - e * halfB + halfB),
+                       1.0e-12));
+    LocalFogVolumeInstance radialOnly = volume;
+    radialOnly.heightExtinction = 0.0;
+    CHECK(render::EvaluateLocalFogVolumeFroxelMedium(
+              Span<const LocalFogVolumeInstance>(&radialOnly, 1), radialOnly.center, 4990.0, 5010.0,
+              globalStart, 1.0, true)
+              .extinction == 0.0);
 }
 
 // 위상은 UE HenyeyGreensteinPhase(−g, dot(광선, 광원 쪽))다: 광원을 보는 광선은 앞 산란 g로 밝다.

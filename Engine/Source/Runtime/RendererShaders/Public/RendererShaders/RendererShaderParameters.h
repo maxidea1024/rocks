@@ -867,6 +867,9 @@ struct alignas(16) VolumetricFogParameters {
     // 먼 하늘빛 LUT(1×1 — 덮어쓰기 sky의 대기 ambient, 40.5b절 VF2r — LightScattering만 Load로
     // 읽는다)다.
     GraphTextureParameter<shader::ShaderTexture2D<>> skyDistantLightLut;
+    // 지역 안개 볼륨(40.5f절 LFV2 — 안개 pass와 같은 buffer, MaterialSetup만 읽는다)이다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> localFogVolumeData;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> localFogVolumeTiles;
     ForwardLightResources forwardLight;
 };
 

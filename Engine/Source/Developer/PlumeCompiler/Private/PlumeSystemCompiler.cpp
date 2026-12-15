@@ -1,5 +1,5 @@
 #include "PlumeCompilerAllocator.h"
-#include "PlumeEmitterNameRules.h"
+#include <Plume/PlumeEmitterNameRules.h>
 #include "PlumeSystemBindings.h"
 
 #include <Base/InitializerList.h>
@@ -99,7 +99,7 @@ bool SystemCompileCheckEmitters(const PlumeSystemCompileRequest& request,
     valid = true;
     for (usize index = 0; index < request.emitters.Size(); ++index) {
         const PlumeSystemCompileEmitter& emitter = request.emitters[index];
-        if (!plume_compiler_detail::PlumeValidEmitterName(emitter.name)) {
+        if (!PlumeIsValidEmitterName(emitter.name)) {
             valid = false;
             if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::InvalidEmitterName,
                                          emitter.name)) {

@@ -60,6 +60,10 @@ struct VolumetricFogInputs {
     // 먼 하늘빛 LUT(1×1 — 덮어쓰기 sky의 대기 ambient, 40.5b절 VF2r; 대기가 없으면 검은 LUT)다.
     // 없으면 InvalidArgument다.
     GraphTexture distantSkyLightLut;
+    // 지역 안개 볼륨(40.5f절 LFV2 — PackLocalFogVolumeData를 올린 RGBA32Float view와 tile 목록
+    // R32Uint view, 안개 pass와 같은 buffer)이다. 필수다(볼륨이 없으면 머리만 — 수 0).
+    GraphBufferView localFogVolumeData;
+    GraphBufferView localFogVolumeTiles;
 };
 
 // pass 결과다: 적분 볼륨, 이번 산란 볼륨(history로 export), 보수 깊이(켬일 때만 — 아니면 null).

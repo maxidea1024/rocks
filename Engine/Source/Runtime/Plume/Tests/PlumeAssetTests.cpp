@@ -425,6 +425,15 @@ TEST(Plume_SystemPackageRoundTrip) {
     value->cookOptions.compressAttributes = true;
     value->cookOptions.trimAttributesOnCook = false;
     value->libraryVisibility = PlumeLibraryVisibility::Library;
+    // 시스템 그래프(PU4e2d 필드) — 도메인·main graph·그래프 하나·배치 하나.
+    value->graph.domain = scene.Of("Plume");
+    value->graph.mainGraph = MakeGuid(70);
+    nodegraph::Graph main(scene.env.allocator);
+    main.id = MakeGuid(70);
+    REQUIRE(static_cast<bool>(value->graph.graphs.TryPushBack(Move(main))));
+    nodegraph::GraphLayout mainLayout(scene.env.allocator);
+    mainLayout.graph = MakeGuid(70);
+    REQUIRE(static_cast<bool>(value->graphLayout.graphs.TryPushBack(Move(mainLayout))));
 #endif
 
     const ObjectHandle loaded = scene.RoundTrip();
@@ -484,6 +493,12 @@ TEST(Plume_SystemPackageRoundTrip) {
     CHECK(copy->cookOptions.compressAttributes);
     CHECK(!copy->cookOptions.trimAttributesOnCook);
     CHECK(copy->libraryVisibility == PlumeLibraryVisibility::Library);
+    CHECK(copy->graph.domain == scene.Of("Plume"));
+    CHECK(copy->graph.mainGraph == MakeGuid(70));
+    REQUIRE(copy->graph.graphs.Size() == 1);
+    CHECK(copy->graph.graphs[0].id == MakeGuid(70));
+    REQUIRE(copy->graphLayout.graphs.Size() == 1);
+    CHECK(copy->graphLayout.graphs[0].graph == MakeGuid(70));
 #endif
 
     // 읽은 매개변수로 실행 저장소를 다시 만들면 값이 같다.
@@ -631,6 +646,17 @@ TEST(Plume_EmitterAndScriptPackageRoundTrip) {
     String token(scripts.env.allocator);
     REQUIRE(token.TryAppend(StringView("{Strength}")).IsOk());
     REQUIRE(data->inlineFormat.TryPushBack(Move(token)).IsOk());
+    // 즉시 상수·static 값(PU4e2d 필드 — isStatic 포함).
+    scriptValue = scripts.At<PlumeScript>(script);
+    for (const bool isStatic : {false, true}) {
+        PlumeStoredParameter parameter(scripts.env.allocator);
+        parameter.name = scripts.Of(isStatic ? "Constants.Wind.UseGusts" : "Constants.Wind.Speed");
+        parameter.type = scripts.Of(isStatic ? "bool" : "float");
+        parameter.isStatic = isStatic;
+        const uint8 bytes[] = {0x00, 0x00, 0x80, 0x3F};
+        REQUIRE(parameter.value.TryAppend(Span<const uint8>(bytes, sizeof(bytes))).IsOk());
+        REQUIRE(scriptValue->liveConstants.TryPushBack(Move(parameter)).IsOk());
+    }
 #endif
 
     const ObjectHandle loadedScript = scripts.RoundTrip();
@@ -641,6 +667,15 @@ TEST(Plume_EmitterAndScriptPackageRoundTrip) {
 #if ROCKS_WITH_EDITOR_DATA
     CHECK(scriptCopy->exposedVersion == MakeGuid(5));
     CHECK(scriptCopy->versioningEnabled);
+    REQUIRE(scriptCopy->liveConstants.Size() == 2);
+    CHECK(scriptCopy->liveConstants[0].name == scripts.Of("Constants.Wind.Speed"));
+    CHECK(scriptCopy->liveConstants[0].type == scripts.Of("float"));
+    CHECK(!scriptCopy->liveConstants[0].isStatic);
+    CHECK(scriptCopy->liveConstants[0].value.Size() == 4);
+    CHECK(scriptCopy->liveConstants[1].name == scripts.Of("Constants.Wind.UseGusts"));
+    CHECK(scriptCopy->liveConstants[1].isStatic);
+    CHECK(scriptCopy->liveConstants[1].value.Size() == 4 &&
+          scriptCopy->liveConstants[1].value[3] == 0x3F);
     REQUIRE(scriptCopy->versions.Size() == 1);
     const PlumeScriptVersion* dataCopy =
         scripts.Loaded<PlumeScriptVersion>(scriptCopy->versions[0]);

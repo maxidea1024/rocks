@@ -21,6 +21,9 @@ struct PlumeStoredParameter {
 
     ROCKS_PROPERTY() Name name;
     ROCKS_PROPERTY() Name type;
+    // static 값이다(UE static 타입 정의 — 단계 스크립트 liveConstants의 static 모듈 입력, int32
+    // 기반 타입만). User 매개변수는 늘 거짓이다.
+    ROCKS_PROPERTY() bool isStatic = false;
     ROCKS_PROPERTY() Array<uint8> value;
 };
 
