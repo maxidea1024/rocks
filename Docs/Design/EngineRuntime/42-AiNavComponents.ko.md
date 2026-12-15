@@ -350,7 +350,8 @@ CM16a2b: Core `CubicBezierTessellate`(직선 → 끝점 하나, 곡선 → 문�
 - 더한 시험(convex 원소 위치): 시험용 Primitive가 원소 하나를 convex로 낸다 — 점 x 0–20·y ±5·z ±3(AABB 중심 (10, 0, 0)), 원소 center (40, 0, 0)·yaw 90°. 칠한 상자는 center + rotation · AABB 중심 = (40, 10, 0)이고 축 정렬 AABB 반크기 (5, 10, 3)이다 — center나 AABB 중심 어느 쪽을 빼먹어도(UE는 원소 위치를 빼먹는다 — 차이 7) 실패한다.
 - 더한 시험(`EndingPlay` 중 해제): 정리 hook에서 살아 있는 modifier를 새로 고치고 그 주인을 파괴하는 시험 Actor로 게임을 끝낸다 — 파괴 성공, Dynamic은 nav 관여 대기·tile 대기 0. 끝난 뒤 상태는 `OnWorldEndPlay`가 Actor 정리 뒤 dirty 영역·대기를 비워 관문이 없어도 같으므로, 끝내는 동안 나온 로그로 두 관문을 가린다: Dynamic은 과대 dirty 영역 Warning(설정 `dirtyAreaWarningSizeThreshold` 1 — `PushElementDirty`가 영역을 쌓기 전에 낸다) 0번, Static은 "빌드 뒤 바뀜" Info(`AcceptsRelevantChange`) 0번. 해제·바뀜의 `EndingPlay` 관문을 빼면 두 갈래가 모두 실패함을 확인했다.
 - 더한 시험(link 주인 통지): 주인 root가 `NavLinkComponent`인 Actor의 modifier — `SetLink`(값 바뀜, 이동 아님 — root 변환 구독이 끼지 않음) 뒤 수집이 한 번 는다. 주인 따라가기(`QueueOwnerRelevant`)를 link 갈래 뒤로 옮기면 실패함을 확인했다.
-- 남은 미룬 시험(42.12절): 수집 OutOfMemory 재시도.
+- 더한 시험(수집 OutOfMemory 재시도): 첫 수집만 `OutOfMemory`인 시험 modifier를 게임 중 등록 — Warning "nav relevant collection" 한 번, 다음 Tick 전체 다시 짓기의 두 번째 수집이 칠한다. 다시 짓기 요청을 빼면 실패함을 확인했다.
+- CM16a2 미룬 시험은 끝났다.
 
 ### 42.23 CM16b3 crowd AI 컨트롤러
 
