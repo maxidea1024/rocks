@@ -1036,6 +1036,12 @@ uint PointShadowFace(float3 direction) {
     return face;
 }
 
+float4 ShadowViewClip(uint base, float3 P) {
+    const float4x4 toClip = float4x4(DIRECT_LIGHTING_LIGHT_DATA[base], DIRECT_LIGHTING_LIGHT_DATA[base + 1u],
+                                     DIRECT_LIGHTING_LIGHT_DATA[base + 2u], DIRECT_LIGHTING_LIGHT_DATA[base + 3u]);
+    return mul(float4(P, 1.0), toClip);
+}
+
 #if DIRECT_LIGHTING_TRANSMISSION
 // 그림자 view 하나의 부호화 광학 깊이다(UE CalculateEncodedOpticalDepth — 32.6.19절): 축소 위치의 자르지 않은 선형
 // 깊이 + 깊이 bias(칸 8 w)를 수신 깊이로, Poisson 16 표본(× atlas texel — 칸 8 y, 타일 경계로 자름)의 저장 깊이(point
@@ -1047,9 +1053,7 @@ float ShadowViewOpticalDepth(uint base, ForwardLight light, ForwardProfileTransm
         return 1.0;
     }
 
-    const float4x4 toClip = float4x4(DIRECT_LIGHTING_LIGHT_DATA[base], DIRECT_LIGHTING_LIGHT_DATA[base + 1u],
-                                     DIRECT_LIGHTING_LIGHT_DATA[base + 2u], DIRECT_LIGHTING_LIGHT_DATA[base + 3u]);
-    const float4 clip = mul(float4(transmission.shrunkPosition, 1.0), toClip);
+    const float4 clip = ShadowViewClip(base, transmission.shrunkPosition);
     if (!(clip.w > 0.0)) {
         return 1.0;
     }
@@ -1149,9 +1153,7 @@ float2 ShadowViewPcfVisibility(uint base, float3 P, ForwardLight light, float No
         return float2(1.0, 1.0);
     }
 
-    const float4x4 toClip = float4x4(DIRECT_LIGHTING_LIGHT_DATA[base], DIRECT_LIGHTING_LIGHT_DATA[base + 1u],
-                                     DIRECT_LIGHTING_LIGHT_DATA[base + 2u], DIRECT_LIGHTING_LIGHT_DATA[base + 3u]);
-    const float4 clip = mul(float4(P, 1.0), toClip);
+    const float4 clip = ShadowViewClip(base, P);
     // 저장 깊이와 같은 선형 깊이다(directional은 근평면 pancaking과 같게 0 아래는 0 — SSS는 자르지 않는다).
     const float unclampedDepth = parameters.x > 0.5 ? clip.z : (clip.w - parameters.y) * parameters.z;
     float linearDepth = parameters.x > 0.5 ? max(clip.z, 0.0) : unclampedDepth;
@@ -1216,7 +1218,7 @@ float2 ShadowViewVisibility(uint base, float3 P, ForwardLight light, float NoL, 
     return visibility;
 }
 
-// 광원의 그림자 가시도다(26.7절 — x 표면, y SSS). directional은 view 깊이로 단을 고르고 전환 구간은 다음 단과
+// 광원의 그림자 가시도다(26.7절 — x 표면, y SSS). directional은 view 깊이 또는 고정 투영 경계로 단을 고르고 다음 단과
 // 섞으며(두 단 모두 sharpen·제곱·fade를 마친 값 — UE BlendFactor, SSS 값도 같은 섞기) 마지막 단은 FadePlane부터
 // 1로 사라진다. point는 주축으로 면을 고르고 SSS 값은 표면 그림자다(UE MainOnePassPointLightPS — point 광원
 // SSS 그림자 없음, ShadowProjectionPixelShader.usf:564–566). 면 순서 −X, +X, −Y, +Y, −Z, +Z. opticalDepth면
@@ -1243,17 +1245,33 @@ float2 ForwardLightShadow(ForwardLight light, float3 P, float3 N, float viewDept
         return shadow;
     }
 
-    // spot은 view 하나, directional은 view 깊이로 고른 단과 전환 구간이면 다음 단이다. 둘 다 한 호출 자리에서
+    // spot은 view 하나, directional은 선택한 단과 전환 구간이면 다음 단이다. 둘 다 한 호출 자리에서
     // 읽는다(FXC가 호출 자리마다 PCF·광학 깊이 표본을 펼친다 — 컴파일 시간, 32.7.9절).
     uint view = light.shadowFirst;
     uint views = 1u;
     float blend = 0.0;
     if (light.kind == ForwardLightKindDirectional) {
         uint cascade = light.shadowCount;
-        for (uint index = 0u; index < light.shadowCount; ++index) {
-            const float4 split = DIRECT_LIGHTING_LIGHT_DATA[light.shadowFirst + index * ShadowViewFloat4Count + 7u];
-            if (cascade == light.shadowCount && viewDepth < split.y) {
+        [loop] for (uint index = 0u; index < light.shadowCount; ++index) {
+            const uint base = light.shadowFirst + index * ShadowViewFloat4Count;
+            const float4 split = DIRECT_LIGHTING_LIGHT_DATA[base + 7u];
+            float distanceToCenter = viewDepth;
+            if (split.x < 0.0) {
+                // 고정 다단 투영은 실제 타일의 안쪽 경계와 깊이를 함께 검사한다. 카메라가 돌아도
+                // 같은 위치에서는 같은 단을 쓰며 바깥쪽 픽셀에 타일 끝의 깊이를 늘여 쓰지 않는다.
+                const float3 clip = ShadowViewClip(base, P).xyz;
+                const float edge = max(abs(clip.x), abs(clip.y)) * -split.x;
+                distanceToCenter = max(edge, abs(2.0 * clip.z - 1.0));
+            }
+
+            if (distanceToCenter < split.y) {
                 cascade = index;
+                blend = split.w > 0.0 ? saturate((distanceToCenter - split.z) / split.w) : 0.0;
+                if (split.x < 0.0) {
+                    blend = smoothstep(0.0, 1.0, blend);
+                }
+
+                break;
             }
         }
 
@@ -1262,8 +1280,6 @@ float2 ForwardLightShadow(ForwardLight light, float3 P, float3 N, float viewDept
         }
 
         view = light.shadowFirst + cascade * ShadowViewFloat4Count;
-        const float4 split = DIRECT_LIGHTING_LIGHT_DATA[view + 7u];
-        blend = split.w > 0.0 ? saturate((viewDepth - split.z) / split.w) : 0.0;
         // 마지막 단의 전환은 1(그림자 없음)과 섞는다.
         views = blend > 0.0 && cascade + 1u < light.shadowCount ? 2u : 1u;
     }

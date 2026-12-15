@@ -1,4 +1,5 @@
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
@@ -134,21 +135,40 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             CsmCascade cascades[MaxShadowCascades];
             uint32 count =
                 ComputeCsmCascades(views[viewIndex].view, sun, shadowSettings_, cascades);
+            const uint32 outerTile = shadowSettings_.csmResolution / 4;
+            const bool nested = fixed && count > 1 && outerTile > 2 * ShadowBorder &&
+                                shadowSettings_.fixedFarRadius > shadowSettings_.fixedRadius;
             if (fixed && count > 0) {
                 const double farPlane = cascades[count - 1].splitFar;
-                cascades[0] = CsmCascade{};
-                cascades[0].splitFar = farPlane;
-                cascades[0].fadePlane = farPlane;
-                cascades[0].center = shadowSettings_.fixedCenter;
-                cascades[0].radius = shadowSettings_.fixedRadius;
-                count = 1;
+                count = nested ? count : 1u;
+                for (uint32 index = 0; index < count; ++index) {
+                    CsmCascade& split = cascades[index];
+                    split = CsmCascade{};
+                    split.splitFar = farPlane;
+                    split.fadePlane = farPlane;
+                    split.center = shadowSettings_.fixedCenter;
+                    split.radius = shadowSettings_.fixedRadius;
+                    if (index > 0) {
+                        const double ratio = shadowSettings_.fixedFarRadius / split.radius;
+                        const double t = static_cast<double>(index) / (count - 1);
+                        split.radius *= platform::PlatformMath::Pow(ratio, t);
+                    }
+                }
             }
 
             for (uint32 cascade = 0; cascade < count; ++cascade) {
-                if (auto pushed = shadows_.views.TryPushBack(
-                        MakeCascadeShadow(sun, chosen, static_cast<uint32>(viewIndex), cascade,
-                                          cascades[cascade], shadowSettings_));
-                    !pushed) {
+                // 큰 타일 옆과 아래의 빈 줄에 원경 단을 넣어 단일 투영의 atlas 크기를 지킨다.
+                ShadowSettings settings = shadowSettings_;
+                if (nested) {
+                    settings.csmResolution =
+                        cascade == 0 ? settings.csmResolution - outerTile : outerTile;
+                }
+
+                ShadowViewSetup setup =
+                    MakeCascadeShadow(sun, chosen, static_cast<uint32>(viewIndex), cascade,
+                                      cascades[cascade], settings);
+                setup.projectionSplit = nested;
+                if (auto pushed = shadows_.views.TryPushBack(setup); !pushed) {
                     return pushed;
                 }
             }

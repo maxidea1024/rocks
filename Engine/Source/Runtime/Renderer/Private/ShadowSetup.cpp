@@ -499,7 +499,15 @@ void PackShadowViewData(const ShadowViewSetup& setup, const RenderLightDesc& lig
     // 단 분할은 배치와 관계없이 채운다 — 빠진 단이 단 선택을 다음 단으로 넘기지 않고 그 범위는
     // 가시도 1이다(26.7절).
     const bool cascade = setup.kind == ShadowViewKind::Cascade;
-    if (cascade) {
+    if (cascade && setup.projectionSplit) {
+        // 음수 첫 칸으로 투영 분할을 표시하고 실제 타일의 border 배율을 되돌린다.
+        // 안쪽 투영의 경계가 1이다. 배치되지 않은 단은 범위가 없어 다음 단으로 넘어간다.
+        const float fade = static_cast<float>(
+            Clamp(light.cascadeTransitionFraction * Clamp(settings.csmTransitionScale, 0.0, 2.0),
+                  0.0, 1.0));
+        out[7] = shader::ShaderFloat4{-static_cast<float>(1.0 / TileScale(setup)),
+                                      setup.placed ? 1.0f : 0.0f, 1.0f - fade, fade};
+    } else if (cascade) {
         out[7] = shader::ShaderFloat4{static_cast<float>(setup.cascade.splitNear),
                                       static_cast<float>(setup.cascade.splitFar),
                                       static_cast<float>(setup.cascade.fadePlane),

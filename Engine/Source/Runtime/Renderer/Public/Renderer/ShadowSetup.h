@@ -89,10 +89,12 @@ struct ShadowSettings {
     // 그림자 local 광원 상한과 atlas 한 변 상한(26.2·26.4절).
     uint32 maxLocalLights = 64;
     uint32 atlasMaxSize = 8192;
-    // 시간에 따라 변형되지 않는 단일 뷰 실내 전용이다. 반경이 양수이면 카메라와
-    // 독립적인 투영을 쓰고 장면이 바뀔 때까지 깊이 지도를 보존한다.
+    // 단일 주 화면에서 반경이 양수이면 카메라와 독립적인 투영으로 정적 깊이를 보존한다.
     Vec3d fixedCenter{};
     double fixedRadius = 0;
+    // fixedRadius보다 크고 단이 둘 이상이면 같은 중심에 등비로 단을 펼친다(cm).
+    // csmResolution 한 변의 3/4을 첫 단, 나머지 단은 각각 1/4을 쓴다.
+    double fixedFarRadius = 0;
 };
 
 // CSM 단 하나의 분할이다(view 깊이 cm — 26.3절).
@@ -143,6 +145,8 @@ struct ShadowViewSetup {
     float fadeAlpha = 1.0f;
     // cascade 분할(view 깊이)이다.
     CsmCascade cascade;
+    // 고정 다단 투영은 view 깊이 대신 각 단의 직교 투영 경계에서 전환한다.
+    bool projectionSplit = false;
     // atlas 타일 왼쪽 위(texel)와 배치 여부다.
     uint32 atlasX = 0;
     uint32 atlasY = 0;
@@ -224,7 +228,8 @@ ROCKS_RENDERER_API bool ShadowCasterOverlaps(const ShadowViewSetup& setup, const
 // atlas uv 사상 (u 배율, u offset, v 배율, v offset — uv = clip.xy/w·배율 + offset), 5 표본 uv
 // clamp 사각형 (안쪽 영역 — u min, v min, u max, v max), 6 (directional 1·local 0, near, 1/(far −
 // near), 전이 배율 1/TransitionSize — 배치되지 않으면 0), 7 단 분할 (splitNear, splitFar,
-// fadePlane, fadeLength — cascade만, 배치되지 않아도 채운다 — 배치된 local view는 (1/안쪽 해상도 —
+// fadePlane, fadeLength — 고정 다단 투영은 첫 칸이 −tile/inner이고 나머지는 정규화 투영 단위다.
+// 배치되지 않아도 채운다 — 배치된 local view는 (1/안쪽 해상도 —
 // point 투과 표본 반경, Renderer 32.7절, point 면이면 수신 쪽 depth bias·slope bias(장치 깊이
 // 단위)· point 표지 1, spot은 0 셋 — 32.7.6절)), 8 (atlas 한 변, 역수, Deferred 수신자 bias lerp
 // 하한 z, 저장 깊이 bias w — point 면은 저장 깊이에 bias가 없어 SSS 수신 깊이에만 쓴다).

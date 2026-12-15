@@ -387,9 +387,17 @@ Result<void> Lighting(World& world, ObjectHandle& fogHandle, Scene scene) noexce
                 if (auto tint = value.SetLightColor(LinearColor(1.0f, 0.959f, 0.895f)); !tint) {
                     return tint;
                 }
-                if (auto depth = value.SetDynamicShadowDistanceMovableLight(18500); !depth) {
+
+                // 마을과 외곽 절벽, 산 능선을 각각 한 단에 담는다. 시점 기준 투영에서도
+                // 마을 반대편에서 바라본 원경까지 포함한다.
+                if (auto count = value.SetDynamicShadowCascades(3); !count) {
+                    return count;
+                }
+
+                if (auto depth = value.SetDynamicShadowDistanceMovableLight(60000.0f); !depth) {
                     return depth;
                 }
+
                 if (auto exponent = value.SetCascadeDistributionExponent(1.4f); !exponent) {
                     return exponent;
                 }

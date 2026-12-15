@@ -29,7 +29,8 @@ render::RendererDesc DescribeRenderer(WorkerScheduler& scheduler, Scene scene) n
     // 마을은 정적인 지형과 건물로 구성된다. 전체 비행 경로와 성을 포함한다.
     if (scene == Scene::Citadel) {
         desc.shadows.fixedCenter = Vec3d(-800, 0, 2200);
-        desc.shadows.fixedRadius = 13500;
+        desc.shadows.fixedRadius = 10000;
+        desc.shadows.fixedFarRadius = 48000;
         desc.shadows.csmResolution = 4096;
     }
 

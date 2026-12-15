@@ -221,6 +221,88 @@ TEST(RendererShadows_FrameSelectsLightsAndPacks) {
     }
 }
 
+// 고정 다단 투영은 원경까지 한 장에 넣고, 화면이 움직여도 월드에서 같은 위치를 가리킨다.
+TEST(RendererShadows_FixedCascadesCoverDistantReceivers) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc{&scheduler, render::DefaultFrameSlots};
+    desc.shadows.fixedCenter = Vec3d(-800.0, 0.0, 2200.0);
+    desc.shadows.fixedRadius = 10000.0;
+    desc.shadows.fixedFarRadius = 48000.0;
+    desc.shadows.csmResolution = 4096;
+    render::Renderer renderer(allocator, desc);
+    RenderLightDesc sun = Sun(0, true);
+    sun.dynamicShadowCascades = 3;
+    sun.dynamicShadowDistance = 60000.0f;
+    const RenderLightAdd adds[] = {{Light(0), sun}};
+    render::ViewDesc views[] = {View(0, 0)};
+    render::RendererFramePacket packet;
+    packet.scene = render::RenderSceneId{26, 1, 0};
+    packet.views = views;
+    packet.changes.lightAdds = adds;
+    REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
+    const render::ShadowFrame& shadows = renderer.Shadows();
+    REQUIRE(shadows.fixedProjection && shadows.views.Size() == 3);
+    CHECK(shadows.atlas.size == 4096 && shadows.atlas.demoted == 0 && shadows.atlas.dropped == 0);
+    CHECK(shadows.views[0].tileResolution == 3072 && shadows.views[1].tileResolution == 1024 &&
+          shadows.views[2].tileResolution == 1024);
+    CHECK(shadows.views[0].halfWidth == desc.shadows.fixedRadius);
+    CHECK(math::Abs(shadows.views[2].halfWidth - desc.shadows.fixedFarRadius) < 1.0e-6);
+
+    // 첫 단의 텍셀 밀도는 단일 4096 타일에 반폭 135 m였을 때보다 떨어지지 않는다.
+    const auto& nearView = shadows.views[0];
+    CHECK(nearView.halfWidth / nearView.innerResolution <=
+          13500.0 / (4096 - 2 * render::ShadowBorder));
+    const Vec3d nearOrigin = nearView.origin;
+
+    render::RendererFramePacket again;
+    again.scene = packet.scene;
+    views[0].cameraLocation = Vec3d(-11000.0, 3000.0, 900.0);
+    again.views = views;
+    REQUIRE(renderer.ApplyFrame(again, renderer.FrameNumber() + 1));
+    const auto& moved = renderer.Shadows().views;
+    REQUIRE(moved.Size() == 3);
+    CHECK(moved[0].origin.x == nearOrigin.x && moved[0].origin.y == nearOrigin.y &&
+          moved[0].origin.z == nearOrigin.z);
+
+    const auto& data = renderer.Views()[0].lightGrid.forwardLightData;
+    REQUIRE(data.Size() >= render::ForwardLightFloat4Count);
+    REQUIRE(data[6].y == 3.0f);
+    const usize first = static_cast<usize>(data[6].x);
+    REQUIRE(first + 3 * render::ShadowViewFloat4Count <= data.Size());
+    // 태양의 그림자 Y축은 월드 X축이다. 중심에서 360 m 떨어진 점은 마지막 단에서만 읽는다.
+    const Vec3d p = desc.shadows.fixedCenter + Vec3d(36000.0, 0.0, 0.0) - views[0].cameraLocation;
+    for (uint32 index = 0; index < 3; ++index) {
+        const usize base = first + index * render::ShadowViewFloat4Count;
+        const auto& split = data[base + 7];
+        CHECK(split.x < 0.0f && split.y == 1.0f && split.z < split.y && split.w > 0.0f);
+        const double clipY =
+            p.x * data[base].y + p.y * data[base + 1].y + p.z * data[base + 2].y + data[base + 3].y;
+        CHECK((math::Abs(clipY) * -split.x < split.y) == (index == 2));
+    }
+}
+
+// 원경 반경을 지정하지 않은 단일 실내 투영은 기존 해상도와 깊이 분할을 쓴다.
+TEST(RendererShadows_FixedSingleProjectionKeepsFullTile) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc{&scheduler, render::DefaultFrameSlots};
+    desc.shadows.fixedRadius = 880.0;
+    render::Renderer renderer(allocator, desc);
+    const RenderLightAdd adds[] = {{Light(0), Sun(0, true)}};
+    const render::ViewDesc views[] = {View(0, 0)};
+    render::RendererFramePacket packet;
+    packet.scene = render::RenderSceneId{27, 1, 0};
+    packet.views = views;
+    packet.changes.lightAdds = adds;
+    REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
+    const auto& shadows = renderer.Shadows();
+    REQUIRE(shadows.fixedProjection && shadows.views.Size() == 1);
+    CHECK(!shadows.views[0].projectionSplit);
+    CHECK(shadows.views[0].tileResolution == desc.shadows.csmResolution);
+    CHECK(shadows.views[0].cascade.splitFar == adds[0].desc.dynamicShadowDistance);
+}
+
 // local 상한: 화면 반지름 큰 것(가까운 것)부터 남기고 나머지는 계수한다.
 TEST(RendererShadows_LocalLimit) {
     SystemAllocator allocator;
