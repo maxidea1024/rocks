@@ -197,7 +197,7 @@ UE `EFontRasterizationMode`(`SlateCore/Public/Fonts/FontRasterizationMode.h`)·`
         - `DistanceFieldTransforms`(256×160): 배율 층 2배(10pt — 그리는 배율로 다시 resolve), 15도 회전(가운데 피벗 render 변환), 기울임 0.3.
         - `BitmapBesideDistanceField`(288×80): 같은 face의 비트맵과 Msdf를 11pt·20pt 두 행에 나란히.
     - UO3c 측정(2026-12-16, 13장면): D3D11 WARP·D3D12 WARP × lane Thread·inline은 기준과 같다(다른 화소 0). Vulkan lavapipe × Thread·inline은 clip 누수 0, 기준과는 색 차이 최대 1(그리기 장면 — 혼합 반올림, 장면마다 42–3070 화소)·글자 장면 최대 3(`DistanceFieldModes` 1628·`DistanceFieldTransforms` 1228(최대 2)·`BitmapBesideDistanceField` 665 화소 — 글리프 표본 필터 반올림)이고 알파 차이는 0이다. 두 lane의 결과는 같다. 장치: Mesa 26.2.7 llvmpipe(LLVM 23.1.5, 256 bits). 실패 경로(표면 pass 없음, 사각형 마스크 1화소 줄임 → 누수 108 화소와 `-leaks.png`)도 확인했다.
-    - UO3c 측정 2(개정 16 — 장면마다 새 거리장 글꼴, `DistanceFieldTransforms` 기준을 다시 씀): OpenGL 하드웨어(NVIDIA GeForce GTX 1060 3GB, OpenGL ES 3.2 WGL ES profile) × Thread·inline은 clip 누수 0, 기준과는 색 차이 최대 4(`DistanceFieldModes` 한 화소)·나머지 장면 0–3, 알파 차이 0이다. 허용치는 소프트웨어 D3D11·D3D12 0(WARP — 비트 일치), 다른 장치 4, 비율 0, 누수 0이다. 이 값으로 여덟 조합(D3D11·D3D12·Vulkan·OpenGL × Thread·inline) 104건이 모두 통과한다. 거리장 설정을 끈 빌드에서 세 글자 장면이 "drew no distance field glyph"로 실패하는 것을 확인했다. 새 하드웨어 장치가 4를 넘으면 재서 값과 이 절을 함께 고친다.
+    - UO3c 측정 2(개정 16 — 장면마다 새 거리장 글꼴, `DistanceFieldTransforms` 기준을 다시 씀): OpenGL 하드웨어(NVIDIA GeForce GTX 1060 3GB, 드라이버 560.94, OpenGL ES 3.2 WGL ES profile) × Thread·inline은 clip 누수 0, 기준과는 색 차이 최대 4(`DistanceFieldModes` 한 화소)·나머지 장면 0–3, 알파 차이 0이다. 허용치는 소프트웨어 D3D11·D3D12 0(WARP — 비트 일치), 다른 장치 4, 비율 0, 누수 0이다. 이 값으로 여덟 조합(D3D11·D3D12·Vulkan·OpenGL × Thread·inline) 104건이 모두 통과한다. 거리장 설정을 끈 빌드에서 세 글자 장면이 "drew no distance field glyph"로 실패하는 것을 확인했다. 새 하드웨어 장치가 4를 넘으면 재서 값과 이 절을 함께 고친다.
 
 ### 49.5 단계
 

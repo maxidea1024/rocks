@@ -340,7 +340,8 @@ CM16a2b: Core `CubicBezierTessellate`(직선 → 끝점 하나, 곡선 → 문�
 
 - 더한 시험 넷(26개): 떨어지는 중 crowd 속도 무시·`affectFallingVelocity`면 넣음·move focus는 이동 대상 전방(시험 이동의 `IsFalling` 흉내), navmesh 경로 마지막 조각의 움직이는 목표 Actor(`CrowdTrackMovingGoal`이 목표 이동만큼 옮고 `OnCrowdMovingGoalUpdated`가 목적지, 직선 경로는 쓰지 않음), 멈춘 동안 navmesh 다시 짓기(다시 찾기 질의 — 멈춘 채 남고 재개하면 새 경로로 도착), 제외 area filter로 찾은 경로(가운데 Obstacle volume을 지나지 않고 도착).
 - 제외 area 시험은 이 장면에서 crowd 통로 다듬기가 질러가지 않아 filter를 crowd에 넘기지 않아도 통과한다(임시로 빼 보고 확인) — filter를 넘기는지 가르는 장면(가시 최적화가 질러가는 통로)은 아직 없다. crowd가 받은 filter로 비용·제외를 적용하는 것은 Navigation `NavCrowdManagerTests`의 filter 칸 시험이 본다.
-- 남은 미룬 시험: `CharacterMovementComponent` 장면의 두 agent 회피(그룹 bit), filter를 가르는 crowd 장면, link 앞뒤 조각 끝 조정(연달은 두 link → 끝 − 3, 시작 link − 1), custom link 시작·끝(`OnAgentFinishedCustomLink`), 통로 ≤ 2 → 다음 조각(긴 통로 시험이 조각 넘김은 본다), 다시 빙의 → 다시 등록(b3), Preview World 조용.
+- 더한 시험(2026-12-16): crowd 없는 Preview World는 조용하다(`CrowdFollowing_NoCrowdWarnsOnce`의 Preview 갈래 — 등록 없음·실효 Disabled·Warning 늘지 않음). 다시 빙의 → 다시 등록은 CM16b3 시험(42.23절)이 본다.
+- 남은 미룬 시험: `CharacterMovementComponent` 장면의 두 agent 회피(그룹 bit), filter를 가르는 crowd 장면, link 앞뒤 조각 끝 조정(연달은 두 link → 끝 − 3, 시작 link − 1), custom link 시작·끝(`OnAgentFinishedCustomLink`), 통로 ≤ 2 → 다음 조각(긴 통로 시험이 조각 넘김은 본다).
 
 ### 42.22 CM16a2 미룬 시험 보강
 
@@ -350,7 +351,8 @@ CM16a2b: Core `CubicBezierTessellate`(직선 → 끝점 하나, 곡선 → 문�
 - 더한 시험(convex 원소 위치): 시험용 Primitive가 원소 하나를 convex로 낸다 — 점 x 0–20·y ±5·z ±3(AABB 중심 (10, 0, 0)), 원소 center (40, 0, 0)·yaw 90°. 칠한 상자는 center + rotation · AABB 중심 = (40, 10, 0)이고 축 정렬 AABB 반크기 (5, 10, 3)이다 — center나 AABB 중심 어느 쪽을 빼먹어도(UE는 원소 위치를 빼먹는다 — 차이 7) 실패한다.
 - 더한 시험(`EndingPlay` 중 해제): 정리 hook에서 살아 있는 modifier를 새로 고치고 그 주인을 파괴하는 시험 Actor로 게임을 끝낸다 — 파괴 성공, Dynamic은 nav 관여 대기·tile 대기 0. 끝난 뒤 상태는 `OnWorldEndPlay`가 Actor 정리 뒤 dirty 영역·대기를 비워 관문이 없어도 같으므로, 끝내는 동안 나온 로그로 두 관문을 가린다: Dynamic은 과대 dirty 영역 Warning(설정 `dirtyAreaWarningSizeThreshold` 1 — `PushElementDirty`가 영역을 쌓기 전에 낸다) 0번, Static은 "빌드 뒤 바뀜" Info(`AcceptsRelevantChange`) 0번. 해제·바뀜의 `EndingPlay` 관문을 빼면 두 갈래가 모두 실패함을 확인했다.
 - 더한 시험(link 주인 통지): 주인 root가 `NavLinkComponent`인 Actor의 modifier — `SetLink`(값 바뀜, 이동 아님 — root 변환 구독이 끼지 않음) 뒤 수집이 한 번 는다. 주인 따라가기(`QueueOwnerRelevant`)를 link 갈래 뒤로 옮기면 실패함을 확인했다.
-- 남은 미룬 시험(42.12절): 수집 OutOfMemory 재시도.
+- 더한 시험(수집 OutOfMemory 재시도): 첫 수집만 `OutOfMemory`인 시험 modifier를 게임 중 등록 — Warning "nav relevant collection" 한 번, 다음 Tick 전체 다시 짓기의 두 번째 수집이 칠한다. 다시 짓기 요청을 빼면 실패함을 확인했다.
+- CM16a2 미룬 시험은 끝났다.
 
 ### 42.23 CM16b3 crowd AI 컨트롤러
 

@@ -40,6 +40,9 @@ struct ScanState {
     // 프로젝트 폴더 경로의 byte 수다(상대 경로는 그 뒤 '/' 다음부터).
     usize rootBytes = 0;
     SparksSourceScan* out = nullptr;
+    // 원천 폴더 알림이다(없으면 null).
+    SparksSourceFolderVisitor visitor = nullptr;
+    void* visitorContext = nullptr;
     // 내려간 폴더에서 난 오류다(Descend가 열거를 멈출 때 둔다).
     ErrorCode error = ErrorCode::None;
 };
@@ -151,10 +154,20 @@ bool Descend(const platform::DirectoryEntry& entry, void* context) noexcept {
 
 Result<void> ScanFolder(ScanState& state) noexcept {
     FolderVisit visit{.state = &state};
+    const uint32 before = state.out->packages + state.out->sources;
     if (const platform::FileStatus listed =
             state.files->EnumerateDirectory(state.path, state.pathBytes, &VisitFiles, &visit);
         !listed) {
         return Result<void>::Failure(FileErrorCode(listed));
+    }
+
+    if (state.visitor != nullptr && state.out->packages + state.out->sources != before) {
+        // 프로젝트 폴더 뒤 '/'를 뺀 상대 경로다(프로젝트 폴더 자신은 빈 문자열).
+        const StringView relative = state.pathBytes > state.rootBytes
+                                        ? StringView(state.path + state.rootBytes + 1,
+                                                     state.pathBytes - state.rootBytes - 1)
+                                        : StringView();
+        state.visitor(relative, state.visitorContext);
     }
 
     if (visit.folders == 0) {
@@ -216,6 +229,12 @@ bool IsSparksExcludedPath(StringView relative, bool directory) noexcept {
 
 Result<void> ScanSparksSources(platform::FileSystem& files, StringView projectDirectory,
                                SparksSourceScan& out) noexcept {
+    return ScanSparksSources(files, projectDirectory, out, nullptr, nullptr);
+}
+
+Result<void> ScanSparksSources(platform::FileSystem& files, StringView projectDirectory,
+                               SparksSourceScan& out, SparksSourceFolderVisitor visitor,
+                               void* context) noexcept {
     out = SparksSourceScan{};
     if (projectDirectory.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -239,6 +258,8 @@ Result<void> ScanSparksSources(platform::FileSystem& files, StringView projectDi
     state.rootBytes = bytes;
     state.files = &files;
     state.out = &out;
+    state.visitor = visitor;
+    state.visitorContext = context;
     if (auto scanned = ScanFolder(state); !scanned) {
         out = SparksSourceScan{};
         return scanned;
