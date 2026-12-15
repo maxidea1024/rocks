@@ -887,7 +887,7 @@ Result<uint32> ScriptHost::DefaultImage(usize layout) noexcept {
         return Result<uint32>::Success(structLayouts_[layout].defaults);
     }
 
-    // 대체된 배치(28장 32.15절 b4b-D5)는 지금 revision의 값으로 그림을 만들 수 없다(모양이 다르다).
+    // 대체된 배치(29장 32.15절 b4b-D5)는 지금 revision의 값으로 그림을 만들 수 없다(모양이 다르다).
     if (structLayouts_[layout].superseded) {
         return Result<uint32>::Failure(ErrorCode::StaleHandle);
     }

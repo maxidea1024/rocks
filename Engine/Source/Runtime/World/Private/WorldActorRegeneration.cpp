@@ -31,7 +31,7 @@ usize RegenerationChildPosition(Span<const ObjectHandle> children, ObjectHandle 
 }
 
 #if ROCKS_WITH_EDITOR_DATA
-// 재생성이 옮기는 엔진 필드인지다(ScriptRuntime 28장 32.50절 c5b-D1·32.52절 정정): 스크립트 외부
+// 재생성이 옮기는 엔진 필드인지다(ScriptRuntime 31장 32.50절 c5b-D1·32.52절 정정): 스크립트 외부
 // 필드(VM이 옮긴다)·Transient·이벤트·소유 구조 필드(선언 subobject 소유·목록·Root·부착 — 새
 // graph가 만든다)·엔진이 유지하는 상태 필드(ReadOnly이고 편집 노출이 Edit가 아님)는 뺀다.
 bool RegenerationCarriesField(const TypeLease& lease, usize index) noexcept {
@@ -326,7 +326,7 @@ void RegenerationAssignFields(ObjectRegistry& registry, const ObjectAccessContex
 }
 #endif
 
-// 붙이려던 자식이 이미 끝났다는 오류다(묶음에서 잃은 item의 옛 객체 — 28장 32.67절 c5d3-D1).
+// 붙이려던 자식이 이미 끝났다는 오류다(묶음에서 잃은 item의 옛 객체 — 31장 32.67절 c5d3-D1).
 bool RegenerationChildEnded(ErrorCode error) noexcept {
     return error == ErrorCode::StaleHandle || error == ErrorCode::Destroyed;
 }
@@ -484,7 +484,7 @@ Result<void> World::CaptureActorRegeneration(ObjectHandle actor,
 
 bool World::RegenerationPlaceAllowed() const noexcept {
     // 스크립트 프레임 끝 단계(그 단계의 hook 깊이 — 안의 hook은 더 깊다)는 Tick 안이어도 된다
-    // (프레임의 파괴 정리 뒤 hook 밖 — hot reload 적용 자리, ScriptRuntime 28장 32.40절).
+    // (프레임의 파괴 정리 뒤 hook 밖 — hot reload 적용 자리, ScriptRuntime 30장 32.40절).
     const bool frameEnd = frameEndHookDepth_ != NoFrameEndStage && hookDepth_ == frameEndHookDepth_;
     return frameEnd || (!inTick_ && hookDepth_ == 0);
 }
@@ -710,7 +710,7 @@ Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) no
 
     // 같은 Entity의 놓지 않은 자리는 앞 묶음이 놓지 않은 것이다(계약 위반 — 크게 알리고 놓는다).
     // 끝내는 Actor가 그 자리를 채운 새 Actor이고 Constructed면 처리기가 그 Actor를 버리는 것이다
-    // (기록할 수 없는 Actor라 다시 만들 대상이 아니다 — 28장 32.77절 c6a3-D1): 레코드 삭제가 자리를
+    // (기록할 수 없는 Actor라 다시 만들 대상이 아니다 — 32장 32.77절 c6a3-D1): 레코드 삭제가 자리를
     // 채우지 않음으로 되돌리고(UnfillRegenerationSlot — 그 Actor가 목록에서 다시 빠진다) 새 자리는
     // 만들지 않는다. 장부 칸은 새 레코드에 있어 레코드 삭제가 보통처럼 release를 한 번 부른다.
     for (const ObjectHandle actor : actors) {
@@ -1134,7 +1134,7 @@ Result<void> World::RestoreActorRegeneration(ObjectHandle actor, ActorRegenerati
 
     // 새 root를 옛 root 자리(옮긴 부모·socket·상대 transform·자리)에 둔다. 부모가 없으면 상대 값이
     // 월드 값이다. 옛 root가 새 root가 아닌 객체로 옮으면(실행 중 root — 짝 지은 부분) 그 부분의
-    // 되쓰기가 root·자리를 둔다(ScriptRuntime 28장 32.64절 c5c4-D2).
+    // 되쓰기가 root·자리를 둔다(ScriptRuntime 31장 32.64절 c5c4-D2).
     const ObjectHandle root = actorRestored.Value();
     const ObjectHandle movedRoot = map(record.root);
     // 새 실행 중 root가 SceneComponent가 아니면 그 되쓰기가 root를 두지 않으므로 클래스 root를 옛
@@ -1543,7 +1543,7 @@ Result<void> World::RestoreComponentRegeneration(ObjectHandle component,
     for (const ActorChildAttachment& attachment : record.children) {
         // 같이 재생성되는 자식도 새 자식을 이 자리에 붙인다 — 선언 component(클래스 root 등)는
         // 자기 기록이 없어 여기 말고 되쓸 곳이 없다. 자기 기록이 있는 자식은 같은 값을 다시 쓴다
-        // (ScriptRuntime 28장 32.64절 c5c4-D3).
+        // (ScriptRuntime 31장 32.64절 c5c4-D3).
         const ObjectHandle child = map(attachment.child);
         auto attached = With<SceneComponent>(child, [&](SceneComponent& value) noexcept {
             return value.RestoreAttachment(component, attachment.socket.View(), attachment.relative,

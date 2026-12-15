@@ -37,7 +37,7 @@ constexpr StringView SchemaText =
 ] })";
 
 // 첫 revision: Walker는 Actor에서 바로 나온다. Gone은 다음 revision이 지운다(거부 시험). 종료
-// hook(Disable)은 다음 revision이 바꾸는 struct Pace 값을 자기 필드에 쓴다(28장 32.66절 c5e-D1 —
+// hook(Disable)은 다음 revision이 바꾸는 struct Pace 값을 자기 필드에 쓴다(31장 32.66절 c5e-D1 —
 // 값 타입 새 revision이 등록된 동안의 종료 hook과 거부 되돌리기).
 constexpr StringView ProgramV1 = R"(struct Pace {
     var Step: int = 1;

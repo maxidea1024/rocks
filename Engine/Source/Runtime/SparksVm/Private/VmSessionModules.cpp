@@ -2,7 +2,7 @@
 #include <Platform/Fatal.h>
 #include <SparksVm/VmSession.h>
 
-// 모듈 목록 변경의 VM 쪽이다(Docs/Design/SparksReload.ko.md 6절 LC7d — ScriptRuntime 28장 32.26절
+// 모듈 목록 변경의 VM 쪽이다(Docs/Design/SparksReload.ko.md 6절 LC7d — ScriptRuntime 29장 32.26절
 // EI6b6): 제거 검사·자리 잡기·확정 뒤 제거와 방금 더한 모듈 되돌리기.
 namespace rocks::sparks {
 

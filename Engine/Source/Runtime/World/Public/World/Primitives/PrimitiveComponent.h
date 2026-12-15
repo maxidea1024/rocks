@@ -1196,7 +1196,7 @@ public:
     }
 
 protected:
-    // 재생성 뒤 native handle 옮기기(ScriptRuntime 28장 32.65절 c5d2-D2 표).
+    // 재생성 뒤 native handle 옮기기(ScriptRuntime 31장 32.65절 c5d2-D2 표).
     uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
 
     // 바뀌면 대입하고 Render 다시 보내기를 표시한다.

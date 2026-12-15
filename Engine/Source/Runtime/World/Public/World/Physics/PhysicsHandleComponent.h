@@ -153,7 +153,7 @@ public:
     void OnTick(const TickContext& context) noexcept override;
 
 protected:
-    // 재생성 뒤 native handle 옮기기(ScriptRuntime 28장 32.65절 c5d2-D2 표).
+    // 재생성 뒤 native handle 옮기기(ScriptRuntime 31장 32.65절 c5d2-D2 표).
     uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
 
     void OnUnregister() noexcept override;

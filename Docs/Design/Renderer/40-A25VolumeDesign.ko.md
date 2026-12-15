@@ -94,6 +94,7 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
 | VF2 | MaterialSetup(height fog 매질)·LightScattering(directional + CSM 그림자, 그림자 없는 local 광원 — light grid, sky light SH)·FinalIntegration, height fog pass 결합·투명 적용, 장면 시험(형식 넷) | VF1 |
 | VF3 | 시간 재투영·jitter·history miss supersample·conservative depth | VF2 |
 | VF4 | 광원 함수(directional — 광원 함수 atlas, local) | VF3 |
+| VF2r | sky 항·덮어쓰기 색 UE 정정(skyLightColor 곱, sky 배율 조건, 덮어쓰기 sky SH 계수·대기 ambient, 덮어쓰기 directional 휘도·대상), CPU 참조 sky 입력, 장면 Y sky run 둘 | VF4·LFV1 |
 | LFV1 | `LocalFogVolumeComponent`(CM11)·렌더 데이터·해석 평가(height fog pass 안 합성)·tile 컬링 | VF2 |
 | LFV2 | 볼륨 안개 안 voxel화 | LFV1·VF3 |
 | LS1 | 광선 축 가림(안개 내산란 곱)·bloom(가산) | VF2 |
@@ -165,8 +166,8 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
     - 위상은 HG(g, dot(L, −V))다(V = 카메라 → froxel).
     - directional·local 광원은 light grid 셀(`ForwardLightGridCell` — froxel 화면 위치·깊이)의 광원이다. 각 광원은 색 × 감쇠(역제곱 거리 bias = max(froxel 반경 × 배율, 1)²) × 원뿔 × volumetric 배율이다.
     - `ForwardLightFlagVolumetricShadow`면 그림자 atlas(`ForwardLightShadow`, NoL 1)를 곱한다.
-    - sky는 `SkyLightingShDiffuse(−g·V)` × sky volumetric 배율이다(sky 가림 없음 — DFAO 없음, 주의).
-    - `overrideLightColorsWithFogInscatteringColors`면 directional은 방향성 inscattering 색 × 휘도, sky는 inscattering 색이다.
+    - sky는 sky volumetric 배율 > 0일 때 `skyLightColor` × `SkyLightingShDiffuse(−g·V)` × 배율이다(sky 가림 없음 — DFAO 없음, 주의). 개정 402(VF2r)에서 `skyLightColor` 곱을 바로잡았다.
+    - `overrideLightColorsWithFogInscatteringColors`면 주 directional은 방향성 inscattering 색 × Luminance(광원 색)이고, sky는 (1/(2√π)) × 안개 inscattering 색(대기 ambient 포함)이다. 자세한 조건은 VF2r(개정 402)이다.
     - 출력 = (preExposure × (산란광 × VBufferA.rgb + VBufferB.rgb), 소멸)이다.
   - `VolumetricFogFinalIntegrationCS`(8×8×1)는 Z 순서로 T = exp(−σt·Δs), L += fade·(S − S·T)/max(σt, 1e-5)·T누적, T누적 *= lerp(1, T, fade)를 누적한다. fade = saturate(누적 깊이 × 근접 fade 역수)다. 출력은 (내산란, 투과율)이다.
   - 자원은 모두 3D RGBA16F(A·B·LightScattering·Integrated)다. 그래프 일시 자원이고, VF3에서 history를 extract한다.
@@ -195,6 +196,18 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
     - 상자는 x 600–2400, |y| ≤ 100, z 300–500이다. 광원은 바로 위 directional(색 5, CSM 5000 cm)이다. 투명 판(M_Translucent, opacity 0.35)은 view 깊이 1200 cm다.
     - (4)는 "다르다" 대신 참조식으로 대조한다: 판 픽셀 = opacity × (C·F.a + F.rgb) + (1 − opacity) × 뒤 하늘. 켠 run의 F는 판 깊이 볼륨 열 위에 해석 안개를 얹은 값이다.
     - 형식 넷 PASS, 두 경로 같은 값(격자 16×16×64): 그림자 밖 하늘 0.1179(CPU 0.1178), 그림자 비 0.610, 끈 run 하늘 0.0200(CPU 0.0200), 판 파랑 켬 0.1212(CPU 0.1212)·끔 0.0585(CPU 0.0586).
+
+- **VF2r 정정(개정 402).** LFV1 구현 중 UE 5.8 `VolumetricFog.usf` LightScatteringCS(:930–1040)와 다시 맞춰 보니 sky 항과 덮어쓰기 색이 다섯 군데 달랐다. 모두 UE대로 고친다.
+  - **sky 배율 조건.** 셰이더에 넘기는 sky volumetric 배율(`volumetricFogControls.w`)은 sky light가 있을 때만 desc 값이고, 없으면 0이다(UE SceneRendering.cpp:2110–2118 `SkyLightVolumetricScatteringIntensity`). 지금은 sky light가 없어도 desc 기본값 1을 넘긴다.
+  - **sky 적용 조건.** sky 항은 배율 > 0일 때 더한다(UE :997·:1017). 일반 경로는 sky capture가 있을 때만 값이 있다(`SkyLightingPresent()` — UE `SampleSkyLightDiffuseEnvMap`). 덮어쓰기 경로는 capture가 없어도 더한다. 지금은 두 경로 모두 capture 여부로만 가른다.
+  - **일반 sky 색.** sky = `skyLightColor.rgb` × `SkyLightingShDiffuse(−g·V)`다(UE :1035 `View.SkyLightColor.rgb × GetSkySHDiffuseSimple`). 지금은 `skyLightColor`를 곱하지 않는다(real-time capture의 2⁴ 보정·색·세기가 빠진다).
+  - **덮어쓰기 sky.** sky = (1/(2√π)) × 안개 inscattering 색이다(UE :1021–1030 — 상수 SH (s·c, 0, 0, 0)와 HG zonal (1, g·V)의 내적 = c/(2√π)). 안개 inscattering 색은 UE `ComputeInscatteringColor`처럼 안개 색 + 대기 하늘 ambient × 먼 하늘빛 LUT다(inscattering cubemap은 Rocks 높이 안개에 없다). 해석 안개와 같은 식이라 `Fog/HeightFogInscattering.rsh`의 `HeightFogInscatteringColor()` 하나로 모으고 `HeightFog.rsh`도 그 함수를 쓴다. LightScattering 자원에 `skyDistantLightLut`(height fog pass와 같은 LUT)를 더한다. 지금은 계수 없이 안개 색만 쓴다.
+  - **덮어쓰기 directional.** 주 directional(광원 데이터의 첫 directional — UE `ForwardLightStruct.DirectionalLight`) 하나만, 안개 방향성 inscattering이 쓰일 때(`inscatteringLightDirection.w` ≥ 0 — UE `bUseDirectionalInscattering`, 해가 있음)만 바꾼다. 색 = `directionalInscatteringColor.xyz`(안개 방향성 색 × 해 휘도) × Luminance(광원 색)이다(UE :982–986 — volumetric 배율은 뒤에서 곱한다). 지금은 모든 directional을 휘도 없이 바꾼다.
+  - **CPU 참조.** `VolumetricFogColumnInputs`에 `skyLighting`(Vec3d — 위 sky 항 값, 위상 없이 열 전체에 같다)을 더한다. froxel 산란광 = 광원 색 × 위상 + `skyLighting`이다. 단위 시험: 균일 밀도에서 sky만 있는 열이 해석 해(skyLighting × albedo·(1 − e^(−σt·d)))와 같다.
+  - **장면 Y run 둘(형식 넷).**
+    - (7) sky run: 켬 run에 sky light(CapturedScene, real-time 아님, 색 (0.8, 1.0, 1.2), volumetric 배율 1.5)를 더한다. 첫 프레임 capture 뒤 `LatestSkyLight` 조도 SH를 읽는다. 그림자 밖 하늘 픽셀 = CPU 열(skyLighting = 색 × `colorScale` × `SkyShDiffuse(SH, −g·광선)` × 1.5) + 해석 안개다(상대 5%). 시간 재투영은 끈다(capture 전 프레임의 history가 섞이지 않게).
+    - (8) 덮어쓰기 run: (7)에 `overrideLightColorsWithFogInscatteringColors`와 안개 방향성 inscattering 색 (0.5, 0.4, 0.3)을 더한다. CPU는 광원 색 = 방향성 색 × 해 휘도 × Luminance(광원 색), skyLighting = (1/(2√π)) × 안개 색 × 1.5(장면 Y는 대기가 없어 ambient 0)이다.
+  - 셰이더에 남은 빈 주석 한 줄(`SkyLighting.rsh`의 옛 `SkyLightingShDiffuse` 머리)도 이 단계에서 지운다.
 
 #### 40.5c VF3 세부(개정 358)
 

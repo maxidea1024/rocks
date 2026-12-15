@@ -70,7 +70,7 @@ class RigChild : Rig {
 }
 )";
 
-// 소유 component를 더한 revision이다(28장 32.30절 EI6c1 — Rig에 Lamp, 새 소유 클래스 Kit).
+// 소유 component를 더한 revision이다(30장 32.30절 EI6c1 — Rig에 Lamp, 새 소유 클래스 Kit).
 constexpr StringView ProgramGrown = R"(open class Rig : SubobjectOwner {
     let Gear = SubobjectScenePart(Count: 7);
     let Badge = SubobjectLabeledPart(Label: "tag", Weight: 1.5, Next: null,
@@ -744,7 +744,7 @@ TEST(ScriptOwnedComponent_RejectsWithCause) {
     REQUIRE(scene.types.Shutdown());
 }
 
-// R3 모양 변경 — instance 없음(28장 32.30절 EI6c1): 소유 component를 더한 revision과 새 소유
+// R3 모양 변경 — instance 없음(30장 32.30절 EI6c1): 소유 component를 더한 revision과 새 소유
 // 클래스는 instance가 없으면 새 revision으로 등록된다(새 객체가 새 subobject 표로 생긴다). 소유
 // 클래스에 instance가 있으면 Unsupported이고 이전 revision이 남는다.
 TEST(ScriptOwnedComponent_ReloadWithoutInstances) {

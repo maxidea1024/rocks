@@ -35,6 +35,12 @@ struct ScriptSessionReload {
     ScriptReloadReport report{};
     // 거부 원인(영어 한 줄 — session이 다음 적용까지 쥔다). 적용했으면 비었다.
     StringView reason;
+    // 이 session runtime의 R3 재생성 handle 결과다(32.80절 c6c-D3 — 쌍과 짝 없이 끝난 객체,
+    // 성공·종료 뒤 거부 모두). runtime에 닿기 전 거부와 runtime 없는 적용은 비었다. session이
+    // 복사해 쥐므로(32.81절 c6c2-D5 — 공유 reload가 runtime 결과를 바꿔도 그대로) span은 다음
+    // ApplyPendingReload까지 유효하고 EndWorld·Close가 비운다. 복사 할당이 실패하면 비운 채
+    // incomplete다. 공유 사슬의 다른 runtime 몫은 그 runtime의 LastRegeneration에 있다.
+    ScriptRegenerationOutcome regeneration{};
 };
 
 // 내장 host 정의 엔진 함수 `World.SpawnActor(type: Class<Actor>, at: Transform): Result<Actor>`의
@@ -246,7 +252,7 @@ public:
     // 밖의 거부는 Warning 로그다.
     static void OnTickState(void* user, ObjectHandle handle, bool stopped) noexcept;
     // OnRevision: R2 reload가 revision을 바꾼 객체의 외부 통로 상태(hook 비트·`@tick` 기본값·Tick
-    // 등록)를 World::ApplyExternalRevision으로 맞춘다(28장 32.9절 b2-D3). 이미 파괴·회수된 객체와
+    // 등록)를 World::ApplyExternalRevision으로 맞춘다(29장 32.9절 b2-D3). 이미 파괴·회수된 객체와
     // Actor·Component가 아닌 객체는 조용히 넘기고 그 밖의 거부는 Warning 로그다.
     static void OnRevision(void* user, ObjectHandle handle,
                            const ExternalTickDefaults& previous) noexcept;
@@ -264,8 +270,12 @@ private:
     Result<void> Rebind(World& world, StringBuilderBase& reason) noexcept;
     // runtime의 World 콜백(진입 경계·파괴 대기·수명 묶음·Start·Tick 관찰자)을 world로 두거나 푼다.
     void SetWorldCallbacks(World* world) noexcept;
-    // 적용 결과를 기록하고 관찰자에 알린다(ScriptSessionReload.cpp).
-    Result<void> FinishReload(ErrorCode error, const ScriptReloadReport& report) noexcept;
+    // 적용 결과를 기록하고 관찰자에 알린다(ScriptSessionReload.cpp). ranRuntime이면 runtime의
+    // 재생성 결과를 담는다(c6c-D3).
+    Result<void> FinishReload(ErrorCode error, const ScriptReloadReport& report,
+                              bool ranRuntime) noexcept;
+    // lastReload_.regeneration과 그 사본을 비운다(EndWorld·Close — c6c2-D5).
+    void ClearReloadRegeneration() noexcept;
 
     Allocator* allocator_;
     ScriptTypeShare* share_ = nullptr;
@@ -276,7 +286,7 @@ private:
     // 내장 CVar 지원이다(21-EI5d 25절 d-D3 — 처음 BindWorld가 만든다). runtime이 이 객체를 함수
     // 문맥으로 쥐므로 runtime보다 먼저 선언한다(runtime이 먼저 소멸한다).
     UniquePtr<detail::ScriptCVarSupport> cvars_;
-    // R3 재생성 처리기다(28장 32.42절 c4b-D5 — 처음 World에 묶을 때 만든다). runtime이 쥐므로
+    // R3 재생성 처리기다(30장 32.42절 c4b-D5 — 처음 World에 묶을 때 만든다). runtime이 쥐므로
     // runtime보다 먼저 선언한다.
     UniquePtr<detail::ScriptWorldRegeneration> regeneration_;
     UniquePtr<ScriptRuntime> runtime_;
@@ -295,6 +305,9 @@ private:
     bool reloadPending_ = false;
     ScriptSessionReload lastReload_{};
     StringBuilder<256> reloadReason_;
+    // lastReload_.regeneration이 가리키는 session 사본이다(c6c2-D5).
+    Array<ScriptRegenerationPair> reloadPairs_;
+    Array<ObjectHandle> reloadEnded_;
     ReloadObserver reloadObserver_ = nullptr;
     void* reloadObserverContext_ = nullptr;
 };

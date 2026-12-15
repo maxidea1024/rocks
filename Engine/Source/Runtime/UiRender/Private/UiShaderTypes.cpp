@@ -17,6 +17,7 @@ constexpr char GlassPath[] = "/Engine/Private/Ui/UiGlass.rsf";
 constexpr char PlanePath[] = "/Engine/Private/Ui/UiWorldPlane.rsf";
 constexpr char RoundedBoxPath[] = "/Engine/Private/Ui/UiRoundedBox.rsf";
 constexpr char LinesPath[] = "/Engine/Private/Ui/UiLines.rsf";
+constexpr char DistanceFieldTextPath[] = "/Engine/Private/Ui/UiDistanceFieldText.rsf";
 constexpr char MaterialPath[] = "/Engine/Private/Ui/UiMaterial.rsf";
 
 constexpr LogCategory LogUiShaderTypes{"UiRender"};
@@ -74,6 +75,12 @@ constexpr shader::ShaderTypeDesc RoundedBoxVertexDesc =
 constexpr shader::ShaderTypeDesc RoundedBoxPixelDesc = Pixel(UiRoundedBoxPixelType, RoundedBoxPath);
 constexpr shader::ShaderTypeDesc LineVertexDesc = Vertex(UiLineVertexType, LinesPath);
 constexpr shader::ShaderTypeDesc LinePixelDesc = Pixel(UiLinePixelType, LinesPath);
+constexpr shader::ShaderTypeDesc DistanceFieldTextVertexDesc =
+    Vertex(UiDistanceFieldTextVertexType, DistanceFieldTextPath);
+constexpr shader::ShaderTypeDesc SdfTextPixelDesc =
+    Pixel(UiSdfTextPixelType, DistanceFieldTextPath);
+constexpr shader::ShaderTypeDesc MsdfTextPixelDesc =
+    Pixel(UiMsdfTextPixelType, DistanceFieldTextPath);
 constexpr shader::ShaderTypeDesc PlaneVertexDesc = Vertex(UiWorldPlaneVertexType, PlanePath);
 constexpr shader::ShaderTypeDesc PlanePixelDesc = Pixel(UiWorldPlanePixelType, PlanePath);
 constexpr shader::ShaderTypeDesc PlaneVelocityPixelDesc =
@@ -82,13 +89,31 @@ constexpr shader::ShaderTypeDesc MaterialVertexDesc =
     MaterialPass(UiMaterialVertexType, shader::ShaderStageVertex);
 constexpr shader::ShaderTypeDesc MaterialPixelDesc = MaterialPixelPass();
 
-constexpr const shader::ShaderTypeDesc* Types[] = {
-    &SolidVertexDesc,     &SolidPixelDesc,        &ImageVertexDesc,        &ImagePixelDesc,
-    &MaskPixelDesc,       &RetainedPixelDesc,     &BlurVertexDesc,         &BlurPixelDesc,
-    &PlaneVertexDesc,     &PlanePixelDesc,        &PlaneVelocityPixelDesc, &RoundedBoxVertexDesc,
-    &RoundedBoxPixelDesc, &LineVertexDesc,        &LinePixelDesc,          &MaterialVertexDesc,
-    &MaterialPixelDesc,   &BlurResamplePixelDesc, &BlurUpsamplePixelDesc,  &GlassVertexDesc,
-    &GlassPixelDesc,      &AlphaMaskPixelDesc};
+constexpr const shader::ShaderTypeDesc* Types[] = {&SolidVertexDesc,
+                                                   &SolidPixelDesc,
+                                                   &ImageVertexDesc,
+                                                   &ImagePixelDesc,
+                                                   &MaskPixelDesc,
+                                                   &RetainedPixelDesc,
+                                                   &BlurVertexDesc,
+                                                   &BlurPixelDesc,
+                                                   &PlaneVertexDesc,
+                                                   &PlanePixelDesc,
+                                                   &PlaneVelocityPixelDesc,
+                                                   &RoundedBoxVertexDesc,
+                                                   &RoundedBoxPixelDesc,
+                                                   &LineVertexDesc,
+                                                   &LinePixelDesc,
+                                                   &MaterialVertexDesc,
+                                                   &MaterialPixelDesc,
+                                                   &BlurResamplePixelDesc,
+                                                   &BlurUpsamplePixelDesc,
+                                                   &GlassVertexDesc,
+                                                   &GlassPixelDesc,
+                                                   &AlphaMaskPixelDesc,
+                                                   &DistanceFieldTextVertexDesc,
+                                                   &SdfTextPixelDesc,
+                                                   &MsdfTextPixelDesc};
 
 Result<graphics::ShaderHandle> DeviceShader(render::ShaderSet& shaders,
                                             const shader::ShaderTypeName& type) noexcept {

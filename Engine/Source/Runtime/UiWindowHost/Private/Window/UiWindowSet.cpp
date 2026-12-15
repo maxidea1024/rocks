@@ -100,6 +100,41 @@ void UiWindowSet::SetTextContextProvider(TextContextProvider* provider) noexcept
     }
 }
 
+Result<void> UiWindowSet::SetTextKeyViewer(const SharedPtr<TextShaper>& shaper) noexcept {
+    textKeyShaper_ = shaper;
+    Result<void> first = Result<void>::Success();
+    for (usize index = 0; index < windows_.SlotCount(); ++index) {
+        const SlotHandle handle = windows_.HandleAt(index);
+        if (handle.IsNull()) {
+            continue;
+        }
+
+        UiWindow& window = *windows_[handle];
+        if (!shaper) {
+            window.textKeyViewer_.Reset();
+            continue;
+        }
+
+        // 새 viewer를 먼저 건 뒤 바꾼다(실패하면 그 창은 앞 viewer를 그대로 쓴다). 바꿀 때 앞
+        // viewer가 버려지며 전처리기를 떼므로 단축키를 두 번 보지 않는다.
+        auto viewer = TextKeyViewer::Attach(window.App(), allocator_, shaper);
+        if (!viewer) {
+            Log::Error(LogUiWindowHost,
+                       "The text key viewer could not be attached to a window ({Error})",
+                       ErrorCodeName(viewer.Error()));
+            if (first) {
+                first = Result<void>::Failure(viewer.Error());
+            }
+
+            continue;
+        }
+
+        window.textKeyViewer_ = Move(viewer.Value());
+    }
+
+    return first;
+}
+
 void UiWindowSet::SetFontText(FontText* font) noexcept {
     font_ = font;
     SyncFontCulture();
@@ -479,6 +514,15 @@ Result<UiWindow*> UiWindowSet::AddWindow(UniquePtr<platform::Window> window,
 
     if (auto attached = host.App().SetAssetResolver(assetResolver_); !attached) {
         return Result<UiWindow*>::Failure(attached.Error());
+    }
+
+    if (textKeyShaper_) {
+        auto viewer = TextKeyViewer::Attach(host.App(), allocator_, textKeyShaper_);
+        if (!viewer) {
+            return Result<UiWindow*>::Failure(viewer.Error());
+        }
+
+        host.textKeyViewer_ = Move(viewer.Value());
     }
 
     auto slot = windows_.TryAdd(Move(created.Value()));

@@ -490,6 +490,9 @@ Result<uint32> ScriptRuntime::ReleaseWorld() noexcept {
         return Result<uint32>::Failure(ErrorCode::WrongContext);
     }
 
+    // 재생성 결과의 handle은 놓는 World의 것이다(32.80절 c6c-D1).
+    ClearRegenerationOutcome();
+
     const uint32 attached = session_.AttachedCount();
     if (instances_.Count() != attached) {
         Log::Error(LogScriptLifecycle,
