@@ -1,10 +1,10 @@
+#include "EditorAssetSourceDeathSupport.h"
 #include "EditorAssetSourceThreadSupport.h"
 
 #include <Base/InitializerList.h>
 #include <EditorAssetSource/EditorAssetSourceClient.h>
 #include <EditorAssetSource/EditorAssetSourceListener.h>
 #include <EditorAssetSource/EditorAssetSourceService.h>
-#include <Platform/Process.h>
 #include <Platform/Thread.h>
 #include <TestSupport/HostFailure.h>
 #include <TestSupport/ProcessProbe.h>
@@ -19,11 +19,6 @@
 // RemoveListener), 서비스 계약(22.4.1 AS5e2 — Initialize 전 원천, 내주지 않은 준비자 놓기, 준비자가
 // 남은 서비스 파괴), Thread 방식에서 일이 있는 동안 Record 읽기(22.4.2 9 AS5f3b). 자식 프로세스
 // probe가 Fatal로 끝나고 stderr에 그 문구가 있는지 본다.
-namespace rocks::test {
-bool RegisterProcessProbe(const char* mode,
-                          int (*function)(int, const char* const*) noexcept) noexcept;
-} // namespace rocks::test
-
 namespace rocks::test::editor_asset_source_death_tests_file {
 
 using namespace rocks::editor_source_test;
@@ -32,7 +27,7 @@ constexpr const char* UnknownHandle = "EditorAssetSourceClient got an unknown pr
 constexpr const char* HandlesRemain = "prepare handles remain";
 constexpr const char* ForeignClient = "does not belong to this EditorAssetSource";
 constexpr const char* ClientsRemain = "EditorAssetSource destroyed while 1 clients remain";
-constexpr const char* OtherThread = "EditorAssetSource used from another thread";
+constexpr const char* OtherThread = OtherThreadFatal;
 constexpr const char* UnknownToken = "EditorAssetSource got an unknown listener token";
 constexpr const char* BeforeInitialize = "EditorAssetSource used before Initialize";
 constexpr const char* ListenersRemain = "EditorAssetSource destroyed while 1 listeners remain";
@@ -398,33 +393,7 @@ const bool SourceProbeRegistered =
     rocks::test::RegisterProcessProbe("editor-asset-source", &SourceFatalProbe);
 
 bool SourceProbeFails(const char* scenario, const char* message) noexcept {
-    char executable[4096];
-    usize executableBytes = 0;
-    if (!platform::GetExecutablePath(executable, sizeof(executable), executableBytes)) {
-        return false;
-    }
-
-    const platform::ProcessArgument arguments[] = {
-        {"--process-probe", 15}, {"editor-asset-source", 19}, {scenario, strlen(scenario)}};
-    platform::ProcessStartInfo info;
-    info.executable = executable;
-    info.executableBytes = executableBytes;
-    info.arguments = arguments;
-    info.argumentCount = 3;
-    info.output = platform::ProcessStreamMode::Null;
-    info.error = platform::ProcessStreamMode::Pipe;
-    static char error[4096];
-    platform::ProcessRunOptions options;
-    options.error = error;
-    options.errorCapacity = sizeof(error) - 1;
-    const platform::ProcessRunResult run = platform::RunProcess(info, options);
-    if (!run.status || run.timedOut) {
-        return false;
-    }
-
-    error[run.errorBytes < sizeof(error) ? run.errorBytes : sizeof(error) - 1] = '\0';
-    const bool abnormal = run.exit.kind != platform::ProcessExitKind::Exited || run.exit.code != 0;
-    return abnormal && strstr(error, message) != nullptr;
+    return ProbeFails("editor-asset-source", scenario, message);
 }
 
 // 모르는 handle은 Status·Release 모두 Fatal이다(범위 밖·놓은 칸·세대 다름·다른 client·두 번 놓기).

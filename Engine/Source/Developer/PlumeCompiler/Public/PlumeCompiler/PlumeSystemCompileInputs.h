@@ -30,7 +30,8 @@
 //   }
 //
 // 수명: 옮길 수 있고 복사할 수 없다(옮겨도 요청의 가리킴은 그대로다). 자산 Registry보다 먼저
-// 없앤다. Registry의 소유 스레드 전용이다.
+// 없앤다. Registry의 소유 스레드 전용이다. 요청은 자산 필드(시스템·이미터 버전 그래프, 보존 속성
+// 목록)를 직접 가리키고 Borrow는 GC만 막으므로, 입력이 살아 있는 동안 그 자산을 고치지 않는다.
 namespace rocks {
 
 struct ROCKS_PLUMECOMPILER_API PlumeSystemCompileInputs {
