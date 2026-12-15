@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <Base/Guid.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
@@ -36,6 +37,14 @@ ROCKS_TERRAIN_API Span<const TerrainSharedProperty> TerrainSharedProperties() no
 // FindTerrainSharedProperty("castShadow");
 ROCKS_TERRAIN_API const TerrainSharedProperty* FindTerrainSharedProperty(StringView name) noexcept;
 
+// 최상위 필드 id로 표 항목을 찾는다(Docs/Design/Terrain 2.2절 TN2b2b2 — TerrainRegion::CanEdit가
+// EditQuery::memberField로 쓴다). TerrainProxy 생성 스키마에서 그 id의 필드 이름을 찾아 표에서
+// 고른다. 없으면 nullptr이다(공유 속성이 아닌 필드·TerrainProxy 밖 필드·빈 id). 예:
+//   const TerrainSharedProperty* found = FindTerrainSharedPropertyByField(query.memberField);
+//   if (found && found->kind == TerrainSharedPropertyKind::Inherited) { /* region은 잠근다 */ }
+ROCKS_TERRAIN_API const TerrainSharedProperty*
+FindTerrainSharedPropertyByField(Guid field) noexcept;
+
 #if ROCKS_WITH_EDITOR_DATA
 // 주인 terrain의 공유 값을 regions에 쓴다(UE SynchronizeSharedProperties — 모든 값을 같은 값
 // 검사 없이 쓰는 CopySharedProperties와 다르다). region마다 상속 필드 모두와, 덮어쓰기 가능 필드 중
@@ -63,11 +72,14 @@ CopyTerrainSharedProperties(World& world, ObjectHandle terrain,
 // 고른 proxy 모두를 트랜잭션 하나에서 바꾼다). 붙인 필드는 복사(CopyTerrainSharedProperties·
 // SyncTerrainRegionWithOwner)가 건너뛰어 region 값이 남는다. 떼면 표지와 관계없이 주인 값을 그
 // 필드에 깊은 복사로 쓴 뒤 이름을 뺀다(같은 Name이 여럿이면 모두 — 대소문자만 다른 이름도 같은
-// 이름이다). 표지와 값 필드를 편집 항목으로 함께 쓰는 EditObjects 한 번이라 열린 Transaction 하나에
-// 남고 undo가 둘을 함께 되돌린다. 바뀔 것이 없는 region은 빠진다(outcome unchanged — 붙이기는 이미
-// 표시됨, 떼기는 표지가 없고 값이 주인과 같음). 쓰인 region은 자기 AfterEdit로 component 렌더 값을
-// 다시 넣는다. 붙이는 이름은 공유 속성 표 순서 자리에 넣는다(표 순서·중복 없음 — 표에 없는 이름은
-// 맨 뒤로 본다).
+// 이름이다). 붙이기는 EditObjects 한 번이다. 떼기는 표지 있는 region의 표지·값 필드 편집(받은
+// origin)과 표지 없는 region의 값 필드 편집(origin Propagation — UE CopyProperty처럼
+// TerrainRegion::CanEdit 잠금을 거치지 않는다) 둘이고 빈 쪽은 부르지 않는다. 모두 열린
+// Transaction 하나에 남고 undo가 표지와 값을 함께 되돌린다. outcome은 두 편집의 region 수를
+// 더한다(firstError는 앞 편집 먼저). 바뀔 것이 없는 region은 빠진다(outcome unchanged — 붙이기는
+// 이미 표시됨, 떼기는 표지가 없고 값이 주인과 같음). 쓰인 region은 자기 AfterEdit로 component 렌더
+// 값을 다시 넣는다. 붙이는 이름은 공유 속성 표 순서 자리에 넣는다(표 순서·중복 없음 — 표에 없는
+// 이름은 맨 뒤로 본다).
 //
 // 인자: terrain은 Terrain Actor, regions는 그 지형의 TerrainRegion Actor들(지형 GUID가 같아야 한다
 // — 비면 검사만 하고 빈 결과), name은 표의 덮어쓰기 가능 필드 이름(ASCII 대소문자 무시 — 표지에는
@@ -77,7 +89,8 @@ CopyTerrainSharedProperties(World& world, ObjectHandle terrain,
 // 않는다), 이름 pool이 없거나 이름을 넣거나 찾지 못함(Error 로그 — 떼기의 NotFound는 표시한
 // region이 없다는 뜻이라 오류가 아니다), 할당 실패 OutOfMemory, EditObjects 오류(Busy 등). region
 // 쓰기 실패(주인 값 복사·표지 넣기)는 그 region을 쓰지 않은 채 Success이고
-// outcome.failed·firstError가 알린다. 예:
+// outcome.failed·firstError가 알린다. 떼기의 뒤 편집(표지 없는 region)이 오류면 앞 편집의 쓰기는
+// Transaction에 남은 채 그 오류다(호출자가 Transaction을 취소한다). 예:
 //   const ObjectHandle selected[] = {region};
 //   auto marked = SetTerrainSharedPropertyOverride(world, terrain, selected, "castShadow", true,
 //                                                  EditOrigin::User);

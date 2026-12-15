@@ -1,10 +1,14 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
 #include <Terrain/Actors/TerrainProxy.h>
 #include <World/SoftEntityId.h>
+#if ROCKS_WITH_EDITOR_DATA
+#include <Object/EditChange.h>
+#endif
 
 namespace rocks {
 
@@ -32,6 +36,18 @@ public:
     TerrainRegion* AsRegion() noexcept override {
         return this;
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집 가능 판정 hook이다(Docs/Design/Terrain 2.2절 TN2b2b2 — UE ALandscapeProxy·
+    // ALandscapeStreamingProxy::CanEditChange, LandscapeEdit.cpp:5941·6323). 출처가 User·Tool인
+    // 편집만 본다: 상속 공유 속성은 거짓, 덮어쓰기 가능 공유 속성은 overriddenSharedProperties에
+    // 이름이 있을 때만 참, 그 밖의 필드는 참이다. 주인 → region 복사(Propagation)·undo는 늘 참이고
+    // World에 없는 region(prefab 원형 등 — UE IsTemplate)도 참이다. 표지 이름을 World 이름 pool에서
+    // 찾지 못하면(NotFound 밖) 거짓과 Error 로그다. 편집 진입점(EditObjects·EditField·
+    // InteractiveEdit)과 CanEditTargets가 부른다 — 직접 부를 일은 시험뿐이다. 예:
+    //   bool editable = region.CanEdit(EditQuery{castShadowField, path, EditOrigin::User});
+    bool CanEdit(const EditQuery& query) const noexcept;
+#endif
 
     // 주인 Terrain이다(UE LandscapeActorRef).
     ROCKS_PROPERTY(Edit, Category = "Terrain", DisplayName = "Terrain Actor",

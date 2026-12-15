@@ -17,6 +17,8 @@
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
+#include <Meta/GeneratedType.h>
+#include <Meta/TypeSchema.h>
 #include <Object/PropertyPath.h>
 #include <Object/ValueCopy.h>
 #include <Object/ValueSame.h>
@@ -373,6 +375,17 @@ EditWrite TerrainSharedOverrideWrite(void* user, ObjectHandle object, uint32 obj
     return written.Value();
 }
 
+// 편집 결과를 더한다(firstError는 먼저 난 것).
+void TerrainSharedAddOutcome(EditOutcome& total, const EditOutcome& part) noexcept {
+    total.written += part.written;
+    total.partial += part.partial;
+    total.failed += part.failed;
+    total.unchanged += part.unchanged;
+    if (total.firstError == ErrorCode::None) {
+        total.firstError = part.firstError;
+    }
+}
+
 // 지형 Actor root의 상대 transform이다(부모가 있으면 InvalidArgument).
 Result<Transform> TerrainSharedRootTransform(World& world, ObjectHandle root) noexcept {
     return world.With<SceneComponent>(
@@ -412,6 +425,20 @@ struct TerrainSharedPlacement {
 Span<const TerrainSharedProperty> TerrainSharedProperties() noexcept {
     return Span<const TerrainSharedProperty>(TerrainSharedPropertyTable,
                                              TerrainSharedPropertyCount);
+}
+
+const TerrainSharedProperty* FindTerrainSharedPropertyByField(Guid field) noexcept {
+    if (field == Guid{}) {
+        return nullptr;
+    }
+
+    for (const FieldSchema& schema : GeneratedType<TerrainProxy>::Schema().fields) {
+        if (schema.id == field) {
+            return FindTerrainSharedProperty(StringView(schema.name.Data(), schema.name.Size()));
+        }
+    }
+
+    return nullptr;
 }
 
 const TerrainSharedProperty* FindTerrainSharedProperty(StringView name) noexcept {
@@ -597,11 +624,61 @@ Result<EditOutcome> SetTerrainSharedPropertyOverride(World& world, ObjectHandle 
     // 붙이기는 표지만, 떼기는 표지와 그 값 필드를 쓴다(undo가 둘을 함께 되돌린다).
     const EditItem items[TerrainSharedOverrideItems] = {
         {paths[0].View(), EditChangeKind::Committed}, {paths[1].View(), EditChangeKind::Committed}};
-    const usize itemCount = overridden ? 1 : TerrainSharedOverrideItems;
-    const EditRequest request{
-        .objects = regions, .items = Span<const EditItem>(items, itemCount), .origin = origin};
-    return EditObjects(registry, world.Access(), request, &TerrainSharedOverrideWrite, &state,
-                       &TerrainSharedOverrideDiffers);
+    if (overridden) {
+        const EditRequest request{
+            .objects = regions, .items = Span<const EditItem>(items, 1), .origin = origin};
+        return EditObjects(registry, world.Access(), request, &TerrainSharedOverrideWrite, &state,
+                           &TerrainSharedOverrideDiffers);
+    }
+
+    // 떼기는 region을 표지로 나눈다. 표지 없는 region의 값 쓰기는 주인 값 복사라 Propagation이다
+    // (TerrainRegion::CanEdit는 표지 없는 필드의 User·Tool 편집을 잠근다 — UE CopyProperty도
+    // CanEditChange를 거치지 않는다).
+    Array<ObjectHandle> markedRegions(TerrainAllocator());
+    Array<ObjectHandle> unmarkedRegions(TerrainAllocator());
+    for (const ObjectHandle region : regions) {
+        auto marked = world.With<TerrainRegion>(region, [&](TerrainRegion& value) noexcept {
+            return TerrainSharedIsOverridden(value, state.name);
+        });
+        if (!marked) {
+            return Result<EditOutcome>::Failure(marked.Error());
+        }
+
+        auto pushed = marked.Value() ? markedRegions.TryPushBack(region)
+                                     : unmarkedRegions.TryPushBack(region);
+        if (!pushed) {
+            return Result<EditOutcome>::Failure(pushed.Error());
+        }
+    }
+
+    EditOutcome outcome;
+    if (!markedRegions.IsEmpty()) {
+        const EditRequest request{.objects = markedRegions.View(),
+                                  .items = Span<const EditItem>(items, TerrainSharedOverrideItems),
+                                  .origin = origin};
+        auto edited = EditObjects(registry, world.Access(), request, &TerrainSharedOverrideWrite,
+                                  &state, &TerrainSharedOverrideDiffers);
+        if (!edited) {
+            return edited;
+        }
+
+        TerrainSharedAddOutcome(outcome, edited.Value());
+    }
+
+    if (!unmarkedRegions.IsEmpty()) {
+        const EditRequest request{.objects = unmarkedRegions.View(),
+                                  .items = Span<const EditItem>(items + 1, 1),
+                                  .origin = EditOrigin::Propagation};
+        auto edited = EditObjects(registry, world.Access(), request, &TerrainSharedOverrideWrite,
+                                  &state, &TerrainSharedOverrideDiffers);
+        if (!edited) {
+            return edited;
+        }
+
+        TerrainSharedAddOutcome(outcome, edited.Value());
+    }
+
+    return Result<EditOutcome>::Success(outcome);
 }
 #endif
 

@@ -15,6 +15,7 @@
 #include <Terrain/Actors/Terrain.generated.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Actors/TerrainRegion.generated.h>
+#include <Terrain/Actors/TerrainSharedProperties.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainSizing.h>
@@ -707,6 +708,10 @@ TEST(Terrain_RegionEditReachesItsComponents) {
     auto regional = world.AddComponent<TerrainComponent>(region.Value());
     REQUIRE(owned && regional);
 
+    // holdout은 덮어쓰기 가능 공유 속성이라 표지를 붙여야 region에서 고친다(TN2b2b2).
+    const ObjectHandle selected[] = {region.Value()};
+    REQUIRE(SetTerrainSharedPropertyOverride(world, terrain.Value(), selected, "holdout", true,
+                                             EditOrigin::User));
     auto regionType = fixture.types.Acquire(ObjectTypeIdOf<TerrainRegion>());
     REQUIRE(regionType);
     PropertyPathBuffer path;

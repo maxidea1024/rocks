@@ -277,48 +277,36 @@ PlumeScriptCompileRequest SystemCompileParticleRequest(const PlumeSystemCompileR
     return stage;
 }
 
-// 갱신 모으기 결과의 attributesMissing 중 아직 속성이 아닌 것을 attributes와 missing에 더하고 그
-// 이름의 AttributeDefaultNotConstant Warning을 결과에 옮긴다(SystemCompileGatherWritten). 오류는
-// 할당 실패뿐이다.
-Result<void> SystemCompileGatherMissing(NamePool& names, const PlumeCompiledScript& compiled,
+// 갱신 모으기 결과의 attributesMissing을 missing에 남기고(같은 이름은 처음 것 — 아는 속성도:
+// 갱신이 먼저 읽고 나중에 쓰는 속성의 생성 기본값) 그중 아직 속성이 아닌 것을 attributes에
+// 더한다(SystemCompileGatherWritten — 6.12.13절 PU4f1b). 오류는 할당 실패뿐이다.
+Result<void> SystemCompileGatherMissing(const PlumeCompiledScript& compiled,
                                         Array<PlumeScriptAttribute>& attributes,
-                                        Array<PlumeMissingAttribute>& missing, Guid emitter,
-                                        PlumeCompiledSystem& result) noexcept {
+                                        Array<PlumeMissingAttribute>& missing) noexcept {
     for (const PlumeMissingAttribute& entry : compiled.attributesMissing) {
+        bool kept = false;
+        for (const PlumeMissingAttribute& earlier : missing) {
+            kept = kept || earlier.name == entry.name;
+        }
+
+        if (!kept) {
+            PlumeMissingAttribute copy(detail::PlumeCompilerAllocator());
+            copy.name = entry.name;
+            copy.type = entry.type;
+            if (!copy.bindings.TryAppend(entry.bindings.View()) ||
+                !copy.defaultValue.TryAppend(entry.defaultValue.View()) ||
+                !missing.TryPushBack(Move(copy))) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
         bool known = false;
         for (const PlumeScriptAttribute& attribute : attributes) {
             known = known || attribute.name == entry.name;
         }
 
-        if (known) {
-            continue;
-        }
-
-        PlumeMissingAttribute kept(detail::PlumeCompilerAllocator());
-        kept.name = entry.name;
-        kept.type = entry.type;
-        if (!attributes.TryPushBack(PlumeScriptAttribute{entry.name, entry.type}) ||
-            !kept.defaultValue.TryAppend(entry.defaultValue.View()) ||
-            !missing.TryPushBack(Move(kept))) {
+        if (!known && !attributes.TryPushBack(PlumeScriptAttribute{entry.name, entry.type})) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        auto lease = names.Acquire(entry.name);
-        if (!lease) {
-            return Result<void>::Failure(lease.Error());
-        }
-
-        for (const PlumeCompileMessage& message : compiled.messages) {
-            if (message.code != PlumeCompileMessageCode::AttributeDefaultNotConstant ||
-                message.subject.View() != lease.Value().View()) {
-                continue;
-            }
-
-            if (!detail::PlumeAppendCompileMessage(message, result.messages)) {
-                return Result<void>::Failure(ErrorCode::OutOfMemory);
-            }
-
-            result.messages.Last().emitter = emitter;
         }
     }
 
@@ -327,12 +315,12 @@ Result<void> SystemCompileGatherMissing(NamePool& names, const PlumeCompiledScri
 
 // 모으기 컴파일(attributes 없이) 결과의 쓴 속성을 attributes에 더한다(이미 있는 이름은 그대로 —
 // 타입 충돌은 최종 컴파일이 알린다). 쓴 속성이 layout에 없으면(컴파일러 결함) InternalError
-// 메시지다. missing이 있으면(입자 모으기) 갱신만 읽는 속성(attributesMissing)도 더하고 그 원소를
-// missing에 남기며, 그 이름의 AttributeDefaultNotConstant Warning을 결과에 옮긴다(emitter id —
-// 최종 갱신은 데이터셋에서 읽어 다시 나지 않는다, 6.12.13절 PU4f1b). 오류는 할당 실패뿐이다.
+// 메시지다. missing이 있으면(입자 모으기) 갱신이 쓰기보다 먼저 읽은 속성(attributesMissing)의
+// 생성 기본값을 missing에 남기고 모르는 이름은 속성에 더한다(6.12.13절 PU4f1b). 오류는 할당
+// 실패뿐이다.
 Result<void> SystemCompileGatherWritten(NamePool& names, const PlumeCompiledScript& compiled,
                                         Array<PlumeScriptAttribute>& attributes,
-                                        Array<PlumeMissingAttribute>* missing, Guid emitter,
+                                        Array<PlumeMissingAttribute>* missing,
                                         PlumeCompiledSystem& result) noexcept {
     for (const Name& name : compiled.attributesWritten) {
         bool known = false;
@@ -408,9 +396,8 @@ Result<void> SystemCompileGatherWritten(NamePool& names, const PlumeCompiledScri
         }
     }
 
-    return missing != nullptr
-               ? SystemCompileGatherMissing(names, compiled, attributes, *missing, emitter, result)
-               : Result<void>::Success();
+    return missing != nullptr ? SystemCompileGatherMissing(compiled, attributes, *missing)
+                              : Result<void>::Success();
 }
 
 // text 속성이 없으면 type으로 더한다. 오류는 할당 실패뿐이다.
@@ -693,7 +680,7 @@ Result<bool> SystemCompileTrim(NamePool& names, const PlumeSystemCompileEmitter&
 template <typename MakeRequest>
 Result<void> SystemCompileGather(NamePool& names, MakeRequest makeRequest,
                                  Array<PlumeScriptAttribute>& attributes,
-                                 Array<PlumeMissingAttribute>* missing, Guid emitter,
+                                 Array<PlumeMissingAttribute>* missing,
                                  PlumeCompiledSystem& result) noexcept {
     while (true) {
         const usize before = attributes.Size();
@@ -704,7 +691,7 @@ Result<void> SystemCompileGather(NamePool& names, MakeRequest makeRequest,
             }
 
             if (auto added = SystemCompileGatherWritten(names, gathered.Value(), attributes,
-                                                        missing, emitter, result);
+                                                        missing, result);
                 !added) {
                 return added;
             }
@@ -780,7 +767,7 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
             [&](bool spawn, Span<const PlumeScriptAttribute> attributes) noexcept {
                 return systemRequest(spawn, attributes, false);
             },
-            instance, nullptr, Guid(), result);
+            instance, nullptr, result);
         !gathered) {
         return Out::Failure(gathered.Error());
     }
@@ -848,7 +835,7 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
                     stage.deferMissingAttributes = true;
                     return stage;
                 },
-                particles, &missing, emitter.id, result);
+                particles, &missing, result);
             !gathered) {
             return Out::Failure(gathered.Error());
         }
