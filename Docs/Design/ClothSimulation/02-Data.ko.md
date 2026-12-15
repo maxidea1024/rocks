@@ -17,7 +17,7 @@
 | `name` | Name | 에셋 객체 이름 | 남음 |
 | `physicsAsset` | `ObjectRef<PhysicsAsset>`(Hard) | `PhysicsAsset` — "The physics asset to extract collisions from when building a simulation" | 남음 |
 | `config` | `ClothConfig` | `ClothConfigs`의 `UChaosClothConfig` | 남음 |
-| `sharedConfig` | `ClothSharedConfig` | `ClothConfigs`의 `UChaosClothSharedSimConfig` — 메시의 모든 천이 같은 값을 쓴다(`PropagateSharedConfigs` — 첫 천 값을 나머지에 퍼뜨림) | 남음. 2.7절 검증이 모든 천의 값이 같음을 본다(쿠킹이 첫 값으로 맞추고 Warning — UE 퍼뜨리기와 같은 결과) |
+| `sharedConfig` | `ClothSharedConfig` | `ClothConfigs`의 `UChaosClothSharedSimConfig` — 메시의 모든 천이 같은 값을 쓴다(`PropagateSharedConfigs` — 첫 천 값을 나머지에 퍼뜨림) | 남음. 2.7절 검증이 모든 천의 값이 같음을 본다. UE 퍼뜨리기(`PropagateSharedConfigs`)는 편집 경로(CX9)가 한다 — 쿠킹은 맞추지 않는다(개정 9 정정, 8.9절) |
 | `lods` | `Array<ClothingLod>` | `LodData` | 남음 |
 | `lodMap` | `Array<int32>` | `LodMap`(메시 LOD → 천 LOD, 없으면 −1) | 쿠킹 LOD 번호로 옮김(메시 `minLod` 자르기와 함께) |
 | `usedBoneNames` | `Array<Name>` | `UsedBoneNames` | 남음 |
