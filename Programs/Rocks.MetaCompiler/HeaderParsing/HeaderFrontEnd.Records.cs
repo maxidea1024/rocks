@@ -95,6 +95,7 @@ internal sealed partial class HeaderFrontEnd
             SubobjectListSpelling = classSpec?.SubobjectList ?? "",
             SubobjectRootSpelling = classSpec?.SubobjectRoot ?? "",
             SubobjectAttachSpelling = classSpec?.SubobjectAttach ?? "",
+            SubobjectClassSpellings = classSpec?.SubobjectClasses ?? [],
             Header = input.Include,
             Private = input.Private,
             IsStruct = isStruct,
@@ -126,6 +127,9 @@ internal sealed partial class HeaderFrontEnd
         {
             model.WithinResolved = Normalize(model.WithinSpelling);
         }
+
+        // 상속 subobject 교체 형(Docs/Design/Prefab 16.40절)도 Within과 같은 완전 한정 철자 규칙이다.
+        model.SubobjectClassResolved = [.. model.SubobjectClassSpellings.Select(entry => Normalize(entry.Spelling))];
 
         bool generatedBody = type.GeneratedBodyLines.Count != 0;
         model.HasGeneratedBody = generatedBody;

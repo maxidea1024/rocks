@@ -943,10 +943,35 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
                 }
             }
 
-            // 파생 스키마는 base의 선언 subobject 표를 앞부분으로 그대로 싣고 소유 구조 지정자를
-            // 이어받는다(Prefab 10.2절 — 펼친 표).
-            if (!detail::InheritsSubobjects(base->schema, schema)) {
+            // 파생 스키마는 base의 선언 subobject 표를 앞부분으로 싣고 소유 구조 지정자를
+            // 이어받는다 (Prefab 10.2절 — 펼친 표). 상속 항목의 형은 base 항목 형의 엄격한
+            // 파생으로만 바뀐다 (16.40절 — 교체 형이 아직 등록되지 않았으면 NotFound, 파생이 아니면
+            // TypeMismatch).
+            if (!detail::InheritsSubobjectShape(base->schema, schema)) {
                 return Result<TypeRegistrationToken>::Failure(ErrorCode::TypeMismatch);
+            }
+
+            for (usize index = 0; index < base->schema.subobjects.Size(); ++index) {
+                const TypeId inherited = base->schema.subobjects[index].type;
+                const TypeId replacement = schema.subobjects[index].type;
+                if (replacement == inherited) {
+                    continue;
+                }
+
+                const Record* replaced = FindLocked(replacement);
+                if (replaced == nullptr) {
+                    return Result<TypeRegistrationToken>::Failure(ErrorCode::NotFound);
+                }
+
+                bool derives = false;
+                for (const Record* chain = replaced->base; chain != nullptr && !derives;
+                     chain = chain->base) {
+                    derives = chain->schema.id == inherited;
+                }
+
+                if (!derives) {
+                    return Result<TypeRegistrationToken>::Failure(ErrorCode::TypeMismatch);
+                }
             }
 
             // interface 구현 표도 base 표를 앞부분으로 그대로 싣는다(IR-D4 — Object와 interface
@@ -955,6 +980,13 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
                 return Result<TypeRegistrationToken>::Failure(ErrorCode::TypeMismatch);
             }
         } else if (ops.nativeBaseType != nullptr) {
+            return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 자기 항목(base 표 뒤)의 형은 소유 필드의 T 그 자체다 — 형 교체는 상속 항목만
+        // 한다(16.40절).
+        if (!detail::OwnSubobjectTypesMatchFields(schema,
+                                                  base ? base->schema.subobjects.Size() : 0)) {
             return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
         }
 
