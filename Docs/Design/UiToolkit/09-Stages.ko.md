@@ -18,12 +18,12 @@ UiCore·UiFramework는 창·GPU 없이 시험할 수 있으므로 에디터 일�
 
 UI 코드 일부가 9절 순서(UT0·CB2 선행)보다 먼저, 글꼴 시스템이 없던 때 만들어졌다. UT1·UT3 상당 부분, UT2 일부(UiRender), UT5·UT6 일부가 섞여 있다. 2026-11-25 리뷰(영역별 리뷰어 4명 + policy·format 검사)의 결론은 "동작은 하지만 병합 불가, 기반 품질은 좋아 다시 쓰지 않고 경계를 옮긴다"이다. 이 절은 그 편차와 해소 단계다. UW가 끝나면 UT1 완료 판정(UV1–UV4, UV6 CPU)으로 넘어간다. UV1·UV3·UV4의 UE 실행 기준값은 47장 UP0–UP4로 받는다.
 
-**UT1 판정(47장 UP4c, 2026-12-15).** UV1·UV2·UV4는 통과다. UV3·UV6 CPU는 빈자리가 있어 48장 UC1–UC3 뒤에 완료로 고친다.
+**UT1 판정(47장 UP4c, 2026-12-15) — 완료(48장 UC3 뒤, 2026-12-15).** UV1·UV2·UV4는 UP4c에서 통과했다. UV3·UV6 CPU의 빈자리는 48장 UC1–UC3로 채워 통과다. UT1은 완료다.
 - **UV1 레이아웃 — 통과.** 47장 Layout 덤프 장면(stack의 Auto·Fill·FillContent·최소·최대·축소, 흐름 방향 반전, AnchorCanvas, Grid span·layer, Wrap, Fit 방식 전부, ScaleLayer, DPI·앱 배율·장면 중 DPI 바꿈)이 EngineTests `UeParity`에서 통과한다. 남은 차이는 47.6절 표(의도한 차이와 근거 절)뿐이다.
 - **UV2 무효화 — 통과.** `BehaviorParityTests`(같은 값, 보이기 바꿈 — UE 부모 Layout과 사유를 맞춰 비교해 통과, 크기 불변 Layout, RenderTransform — 47장 UP4b 의도한 차이(원하는 크기 재계산 없이 배치만), cache root 재사용, volatile, 기본 경로)와 `VisibilityBindingTests`다. 근거는 20.12절이다.
-- **UV3 입력 라우팅 — 빈자리 하나.** 47장 Routing 덤프(전처리기 처리·미처리, capture, tunnel·bubble, 보이기 5종, 겹친 layer, 비활성 경로 자름, 팝업 바깥 클릭)와 modal 창 시험(`UiWindowHost_ModalWindowBlocksOwnerInputAndStacks` 등 — 41.3절)이 통과한다. 빈자리: IME 조합 중 게임 전처리기. Rocks 전처리기는 등록 구간이 없고 Text 이벤트도 본다(48장 UC3).
+- **UV3 입력 라우팅 — 통과.** 47장 Routing 덤프(전처리기 처리·미처리, capture, tunnel·bubble, 보이기 5종, 겹친 layer, 비활성 경로 자름, 팝업 바깥 클릭)와 modal 창 시험(`UiWindowHost_ModalWindowBlocksOwnerInputAndStacks` 등 — 41.3절)이 통과한다. UP4c의 빈자리(IME 조합 중 게임 전처리기 — 등록 구간이 없고 Text 사건도 봄)는 48장 UC3(6b20b2eb9)가 채웠다: 전처리기 구간·구간 안 위치·처리 중 등록 미룸(`UiFramework_InputPreprocessorStagesAndSlots`·`UiFramework_InputPreprocessorAddedWhilePreviewingWaits`), 조합 중 게임 구간 전처리기가 키 누름·뗌만 봄(`UiFramework_GamePreprocessorDoesNotSeeTextOrComposition`).
 - **UV4 focus·navigation — 통과.** 47장 Focus 덤프(tab 순서, bubble 중 변환, 기하 탐색, 규칙 6종, 사용자 2명, 비활성·접힘 건너뜀, 창 초점과 창 단계)가 통과한다.
-- **UV6 CPU — 빈자리 둘.** 회전 render 변환(UiCore `RotatedClip*`), Overlay layer(`HitGridFollowsOverlayPaintOrder`), batch 수(`DrawBatch*`)는 통과한다. 빈자리: clip 방식 5종 중 셋(교차 없는 경계·항상·필요 시)과 지연 그리기(48장 UC1·UC2).
+- **UV6 CPU — 통과.** 회전 render 변환(UiCore `RotatedClip*`), Overlay layer(`HitGridFollowsOverlayPaintOrder`), batch 수(`DrawBatch*`)가 통과한다. UP4c의 빈자리 둘(clip 방식 5종 중 셋 — 교차 없는 경계·항상·필요 시, 지연 그리기)은 48장 UC1a·UC1b(clip, 48.5절 clip 시험)와 UC2a·UC2b(지연 그리기·hit, 48.5절 지연 그리기 시험)가 채웠다.
 - 덤프 기준값과 다른 항목은 모두 47.6절 표에 근거와 함께 있고, policy 규칙 `ue-ui-parity-differences`가 시험 헤더의 차이 항목과 짝을 맞춘다.
 
 **편차(리뷰 결과 요약).**

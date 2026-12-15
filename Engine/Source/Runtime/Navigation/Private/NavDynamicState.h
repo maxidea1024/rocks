@@ -19,10 +19,12 @@
 
 namespace rocks::navigation {
 
-// dirty 영역 표지다(UE ENavigationDirtyFlag — UseAgentHeight는 원천이 없다, 차이 17).
+// dirty 영역 표지다(UE ENavigationDirtyFlag — UseAgentHeight는 agent 높이 포함 modifier를 낸
+// 요소다, Docs/Design/Navigation 2.7.2절).
 inline constexpr uint8 NavDirtyGeometry = 1u << 0;
 inline constexpr uint8 NavDirtyDynamicModifier = 1u << 1;
 inline constexpr uint8 NavDirtyNavigationBounds = 1u << 2;
+inline constexpr uint8 NavDirtyUseAgentHeight = 1u << 3;
 
 // 한 Tick에 쌓인 바뀐 영역이다(월드 AABB, 표지).
 struct NavDirtyArea {
@@ -97,8 +99,9 @@ struct NavDynamicState {
     NavDynamicState() noexcept
         : dirtyAreas(NavigationAllocator()), pending(NavigationAllocator()),
           frozenRanges(NavigationAllocator()), frozenByLevel(NavigationAllocator()),
-          adoptingLevels(NavigationAllocator()), jobs(NavigationAllocator()),
-          seeds(NavigationAllocator()), invokerSamples(NavigationAllocator()) {
+          adoptingLevels(NavigationAllocator()), relevantPending(NavigationAllocator()),
+          jobs(NavigationAllocator()), seeds(NavigationAllocator()),
+          invokerSamples(NavigationAllocator()) {
     }
 
     // 실행 중 따라가는 요소다(Dynamic은 None이 아닌 모든 종류, DynamicModifiersOnly는 형상 밖).
@@ -119,6 +122,8 @@ struct NavDynamicState {
     bool geometryPending = false;
     // 편입 창 레벨이다(OnLevelAdopting부터 다음 Tick 처음까지 — NV5d 통지 소속 판정).
     HashSet<ObjectHandle> adoptingLevels;
+    // 다음 Tick 처음에 다시 모을 nav 관여 컴포넌트다(2.7.1절 ND57 — 한 프레임 바뀜 합침).
+    HashSet<ObjectHandle> relevantPending;
     // 경계 volume 바뀜이 쌓였다(다음 Tick이 경계를 다시 모아 바꾼다 — 4.10절 NV4a3b).
     bool boundsChanged = false;
     // 고정 범위를 넘은 경계의 지연 전체 다시 짓기를 세는 중이다(남은 초).

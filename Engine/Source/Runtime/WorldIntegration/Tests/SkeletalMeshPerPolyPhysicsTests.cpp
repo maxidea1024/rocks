@@ -194,6 +194,9 @@ TEST(SkeletalPerPoly_NoSelfOverlap) {
 // (UE GetBodyInstance null — 삼각형 body는 뼈 body 경로도 루트 body도 아니다). 장면 trace는 같은
 // 자리에서 이 body를 맞힌다.
 TEST(SkeletalPerPoly_ComponentTargetQueriesFindNothing) {
+    PerPolyLogs logs("(ComponentOverlapUnsupported)");
+    REQUIRE(logs.started);
+    LogInstallScope installed(logs.logs);
     Ragdoll rig;
     REQUIRE(rig.ready);
     const ObjectHandle mesh = SpawnPerPoly(rig, true, rig.MakePhysics());
@@ -219,6 +222,20 @@ TEST(SkeletalPerPoly_ComponentTargetQueriesFindNothing) {
         CHECK(component.GetClosestPointOnCollision(start, closest) == -1.0);
         CHECK(closest == start);
     });
+
+    // 놓는 쪽 per-poly skeletal은 뼈 body가 없어도 skeletal 종류라 Warning
+    // ComponentOverlapUnsupported와 거짓이다(PhysicsModule 11.4.2절 — UE 종류 검사).
+    World& world = *rig.fixture.world;
+    auto holder = world.SpawnActor<EmptyActor>(SpawnParams{});
+    REQUIRE(holder);
+    auto receiver = world.AddComponent<BoxComponent>(holder.Value());
+    REQUIRE(receiver);
+    auto placed = world.With<BoxComponent>(receiver.Value(), [&](BoxComponent& box) noexcept {
+        return box.ComponentOverlapComponent(mesh, onPlane, Quatd());
+    });
+    REQUIRE(placed);
+    CHECK(!placed.Value());
+    CHECK(logs.Count() == 1u);
 }
 
 // 9.9.1절 PH9e2b2: per-poly 컴포넌트는 자동 weld·WeldTo 모두 하지 않고 Warning

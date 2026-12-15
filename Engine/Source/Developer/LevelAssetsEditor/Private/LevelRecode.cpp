@@ -56,7 +56,7 @@ Result<void> CollectRecodedPlacementValues(Allocator& allocator, ObjectRegistry&
 
     const Span<const InstancedStruct<>> held = owner.Value()->Placements();
     if (placements.softValues != nullptr) {
-        if (auto collected = CollectLevelPlacementSoftValues(allocator, placements.softHooks, held,
+        if (auto collected = CollectLevelPlacementSoftValues(allocator, placements.hooks, held,
                                                              *placements.softValues);
             !collected) {
             return collected;
@@ -66,7 +66,7 @@ Result<void> CollectRecodedPlacementValues(Allocator& allocator, ObjectRegistry&
     if (placements.entityValues != nullptr) {
         Array<LevelPlacementEntityValue> values(allocator);
         if (auto collected =
-                CollectLevelPlacementEntityValues(allocator, placements.softHooks, held, values);
+                CollectLevelPlacementEntityValues(allocator, placements.hooks, held, values);
             !collected) {
             return collected;
         }

@@ -365,14 +365,18 @@ public:
 
     // 요소를 창 그리기 끝에 그리도록 넣는다(UE FSlateWindowElementList::QueueDeferredPainting —
     // Docs/Design/UiToolkit 48.3절). 지금 clip은 옮기지 않는다. 풀 때 요소는 자기 geometry로
-    // 그리고, 상속 그리기 상태(불투명도·전경색·비활성)는 조상 사슬로 다시 구한다. 지연 표시가 켜진
-    // 요소(Element::SetPaintDeferred)는 그리기가 대신 부르므로 직접 부를 일은 드물다. 푸는 쪽은 창
-    // 그리기 진입(Element::Paint)과 창 CacheRoot다. 요소는 풀 때까지 살아 있어야 한다(같은 그리기
-    // 안에서 푼다). 메모리가 없으면 실패한다.
+    // 그리고, 상속 그리기 상태(불투명도·전경색·비활성)는 조상 사슬로 다시 구한다. 요소의 지연
+    // 단계(Element::SetPaintDeferral)에 맞는 목록 끝에 넣는다. 그리기가 지연 요소를 만나면 대신
+    // 부르므로 직접 부를 일은 드물다(안쪽 cache 주인은 Element::QueueDeferredDescendants). 푸는
+    // 쪽은 창 그리기 진입(Element::Paint)과 창 CacheRoot다. 목록은 요소를 소유하지 않으므로 넣은
+    // 요소는 같은 그리기 안에서만 유효하다(넣고 풀기 전에 트리를 바꾸지 않는다). 지연 표시가 없는
+    // 요소는 InvalidArgument다(받으면 제자리와 창 끝에 두 번 그려진다). 메모리가 없으면 실패한다.
     //   if (auto queued = list.QueueDeferredPaint(*marker); !queued) { return queued; }
     Result<void> QueueDeferredPaint(const Element& element) noexcept;
-    // 아직 풀지 않은 지연 요소다(넣은 순서).
+    // 아직 풀지 않은 내용 단계 지연 요소다(넣은 순서).
     Span<const Element* const> DeferredPaints() const noexcept;
+    // 아직 풀지 않은 팝업 층 단계 지연 요소다(넣은 순서 — 내용 항목을 다 푼 뒤 하나씩 푼다).
+    Span<const Element* const> DeferredPopupLayers() const noexcept;
 
     void Clear() noexcept;
 
@@ -483,9 +487,10 @@ private:
     Array<ClipZone> zones_;
     Array<PaintPoint> points_;
     Array<GlassPaint> glass_;
-    // 지연 그리기 대기열과 지금 푸는 요소다(48.3절 — 그 요소의 PaintSubtree는 다시 넣지 않고
-    // 그린다).
+    // 지연 그리기 대기열(단계별 — 내용·팝업 층)과 지금 푸는 요소다(48.3절 — 그 요소의
+    // PaintSubtree는 다시 넣지 않고 그린다).
     Array<const Element*> deferred_;
+    Array<const Element*> deferredPopups_;
     const Element* resolvingDeferred_ = nullptr;
 };
 

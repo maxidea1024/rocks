@@ -486,6 +486,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::NavModifierComponent::area",
+      "id": "1f2cbc78a78e438e98ebf21d13dc1d90",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavModifierComponent::areaToReplace",
+      "id": "30e5e58b55f94cdbba08c8f811c716a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavModifierComponent::failsafeExtent",
+      "id": "5de2ed1b170440f6a9c0fc5ad08ccb41",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavModifierComponent::includeAgentHeight",
+      "id": "85e7d68633e24d8cb465f6418c48a049",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::NavModifierVolume::area",
       "id": "810a9c50089f4f18a1fece4e01e3dbee",
       "aliases": [],
@@ -495,6 +523,13 @@
       "kind": "field",
       "name": "rocks::NavModifierVolume::areaToReplace",
       "id": "26219cb9f335403db793703334a2bd49",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavRelevantComponent::navigationRelevant",
+      "id": "ce03f51f38214e059d32a2efbbd54481",
       "aliases": [],
       "retired": false
     },
@@ -703,6 +738,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::NavModifierComponent",
+      "id": "b3b1274c71b94575861fe11380b1d60e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::NavModifierVolume",
       "id": "4c21ce7b15c644fc92411c65dab27dde",
       "aliases": [],
@@ -712,6 +754,13 @@
       "kind": "type",
       "name": "rocks::NavRegionPartitioning",
       "id": "3ef859600b4148bb972e39a5f390a65d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavRelevantComponent",
+      "id": "a2fe12477f344c50a85decd834709923",
       "aliases": [],
       "retired": false
     },

@@ -527,6 +527,7 @@ void SkeletalMeshComponent::PushBonesToBodies(TeleportMode mode, bool moveSimula
     // 않는다).
     const bool uniformScale = componentWorld.HasUniformScale(math::KindaSmallNumber<double>);
     Span<const Transform3f> pose = ComponentSpaceTransforms();
+    bool pushed = false;
     for (usize body = 0; body < bodies_.Size(); ++body) {
         const PhysicsBodyHandle handle = bodies_[body];
         if (handle.IsNull() || (!moveSimulating && IsBodySimulating(static_cast<int32>(body)))) {
@@ -559,7 +560,19 @@ void SkeletalMeshComponent::PushBonesToBodies(TeleportMode mode, bool moveSimula
         scene->SetBodyTransform(handle, Transform(boneWorld.rotation, boneWorld.translation, scale),
                                 mode);
         bodyScales_[body] = scale;
+        pushed = true;
     }
+
+    // body가 이 컴포넌트 자세를 받았다(PhysicsModule 11.3.3절 — 하나도 옮기지 않았으면 기준도
+    // 그대로다).
+    if (pushed) {
+        RecordBodyReferencePose();
+    }
+}
+
+void SkeletalMeshComponent::RecordBodyReferencePose() noexcept {
+    bodyReferenceLocation_ = WorldLocation();
+    bodyReferenceRotation_ = WorldQuaternion();
 }
 
 void SkeletalMeshComponent::OnPoseTick(const TickContext& context) noexcept {
@@ -666,6 +679,8 @@ void SkeletalMeshComponent::SyncComponentToRootBody() noexcept {
     // UE FTransform::EqualsNoScale(기본 KINDA_SMALL_NUMBER)다.
     if (SameLocation(target.translation, location, math::KindaSmallNumber<double>) &&
         SameRotation(target.rotation, WorldQuaternion(), math::KindaSmallNumber<double>)) {
+        // 이미 body 자리다(기준이 body와 맞는다 — PhysicsModule 11.3.3절).
+        RecordBodyReferencePose();
         return;
     }
 
@@ -677,7 +692,11 @@ void SkeletalMeshComponent::SyncComponentToRootBody() noexcept {
         Log::Warning(LogSkeletalPhysicsBlend,
                      "Skeletal mesh component #{Slot} could not follow its root body: {Error}",
                      Handle().slot, ErrorCodeName(moved.Error()));
+        return;
     }
+
+    // 컴포넌트가 body를 따라 옮겨졌다(PhysicsModule 11.3.3절 — 기준이 body와 맞는다).
+    RecordBodyReferencePose();
 }
 
 bool SkeletalMeshComponent::BlendPhysicsBones() noexcept {

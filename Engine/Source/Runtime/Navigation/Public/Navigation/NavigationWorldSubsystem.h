@@ -22,6 +22,7 @@ class NavTileData;
 class WorkerScheduler;
 struct NavDroppedLink;
 struct NavLevelAgent;
+class NavRelevantComponent;
 
 namespace navigation {
 struct NavDynamicState;
@@ -33,6 +34,7 @@ struct NavCustomLinkTable;
 struct NavLinkPaint;
 struct NavPathWatchList;
 struct NavAsyncPathList;
+struct NavIndexedElement;
 class NavCrowdManager;
 } // namespace navigation
 
@@ -186,6 +188,31 @@ public:
     const NavInvokerSettings* FindNavigationInvoker(ObjectHandle actor) const noexcept {
         const InvokerEntry* entry = invokers_.Find(actor);
         return entry != nullptr ? &entry->settings : nullptr;
+    }
+
+    // nav 관여 컴포넌트를 등록한다(Docs/Design/Navigation 2.7.1절 —
+    // NavRelevantComponent::OnRegister가 부른다, UE FNavigationSystem::OnComponentRegistered). 주인
+    // 표를 올리고 다음 Tick 처음에 모은다(Static·색인 채우기 전·게임 끝 중은 대기에 넣지 않는다 —
+    // 첫 빌드 훑기가 덮는다). 오류: 할당 실패(OutOfMemory — Warning, 등록 안 됨).
+    //
+    // 사용 예:
+    //   (void)navigation.RegisterNavRelevant(component);
+    Result<void> RegisterNavRelevant(NavRelevantComponent& component) noexcept;
+
+    // nav 관여 컴포넌트 값·위치 바뀜이다(UE UpdateComponentData). 다음 Tick 처음에 한 번 모은다
+    // (같은 프레임 여러 번은 하나). 등록과 같은 관문이다.
+    void UpdateNavRelevant(NavRelevantComponent& component) noexcept;
+
+    // nav 관여 컴포넌트 등록을 푼다(UE OnComponentUnregistered). 대기·주인 표는 바로 고치고,
+    // 색인에서 빼며 게임 끝 중이 아니면 이전 상자를 dirty로 쌓는다.
+    void UnregisterNavRelevant(NavRelevantComponent& component) noexcept;
+
+    // 다음 Tick 처음에 모을 nav 관여 컴포넌트 수다(시험·진단).
+    usize PendingNavRelevantCount() const noexcept;
+
+    // nav 관여 컴포넌트를 다시 모은 횟수다(시험·진단 — 한 프레임 묶기 확인).
+    uint64 NavRelevantCollectCount() const noexcept {
+        return relevantCollectCount_;
     }
 
     // agent의 coord가 활성 tile인지다(활성 tile 모드가 아니거나 agent가 범위 밖이면 거짓).
@@ -414,6 +441,25 @@ private:
     void CompactFrozenGeometryIfWasteful() noexcept;
     // 컴포넌트 소유 Actor의 레벨이다(없으면 null).
     ObjectHandle LevelOfComponent(const PrimitiveComponent& primitive) const noexcept;
+    // 요소 상자를 dirty 영역으로 쌓는다(받는 종류만 — 경계 volume은 경계 비교, agent 높이 포함은
+    // UseAgentHeight 표지).
+    void PushElementDirty(const navigation::NavIndexedElement& element, ObjectHandle handle,
+                          ObjectHandle dataLevel) noexcept;
+    // primitive 주인의 nav 관여 컴포넌트를 대기에 넣는다(2.7.1절 ND58 — 판정·대기 넣기만).
+    void QueueOwnerRelevant(const PrimitiveComponent& primitive) noexcept;
+    // owner의 등록된 nav 관여 컴포넌트마다 visit(NavRelevantComponent&)다. 목록 할당 실패면 거짓.
+    template <class Visit>
+    bool ForEachOwnerRelevant(ObjectHandle owner, Visit&& visit) noexcept;
+    // 등록된 모든 nav 관여 컴포넌트의 변환 구독을 맞춘다(색인 채운 뒤 — root가 늦게 정해진 것).
+    void SyncRelevantSubscriptions() noexcept;
+    // 대기에 넣는다(실패는 다음 Tick 전체 다시 짓기).
+    void QueueRelevant(ObjectHandle component) noexcept;
+    // nav 관여 컴포넌트 바뀜을 대기에 넣을지다(게임 끝 중·Static·색인 채우기 전은 거짓).
+    bool AcceptsRelevantChange() noexcept;
+    // 대기의 nav 관여 컴포넌트를 handle 순으로 다시 모은다(Tick 처음 — ND57).
+    void ProcessPendingRelevant() noexcept;
+    // nav 관여 컴포넌트 하나를 다시 모아 색인·dirty를 고친다.
+    void RecollectRelevant(NavRelevantComponent& component) noexcept;
     // 붙이기·떼기가 agent의 짓는 중 job 결과를 무효로 한다.
     void BumpAttachStamp(usize agent) noexcept;
     // 떼기로 되돌린 좌표를 대기에 넣는다(ModifiersOnly — 저장 당시 tile이다).
@@ -498,6 +544,10 @@ private:
     bool warnedUnknownSize_ = false;
     // 등록된 invoker다(actor → 입력 값 — 4.10절 NV4c).
     HashMap<ObjectHandle, InvokerEntry> invokers_;
+    // nav 관여 컴포넌트를 가진 주인 Actor → 등록 수다(2.7.1절 — 갱신 방식과 상관없이 쥔다).
+    HashMap<ObjectHandle, uint32> relevantOwners_;
+    // nav 관여 컴포넌트를 다시 모은 횟수다.
+    uint64 relevantCollectCount_ = 0;
     // 설정 generateOnlyAroundInvokers와 그것이 실제로 켠 활성 tile 모드다.
     bool generateOnlyAroundInvokers_ = false;
     bool activeTiles_ = false;

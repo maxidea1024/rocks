@@ -547,6 +547,98 @@ TEST(SkeletalQuery_ScopedMovementSweepsFromBodyPose) {
     CHECK(Near(rig.Read(hand).location.x, HandX));
 }
 
+// PhysicsModule 11.3.8절 9: body 기준 자세는 body와 맞춘 때(생성·뼈 넘김) 기록한 값이라, 범위가
+// 부착 부모에만 열려 부모가 움직여도(자기 통지가 미뤄져 body가 옛 자세), 자기 범위 안에서 body를
+// 다시 만들어도(새 body는 지금 자세), 범위 밖에서 skipPhysicsMove로 옮겨도(body가 따라가지 않음)
+// body별 sweep이 범위 밖 sweep과 같은 자리에서 막힌다.
+TEST(SkeletalQuery_ScopedBodyReferenceRecorded) {
+    constexpr double Lead = 10.0;
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    World& world = *rig.fixture.world;
+    const ObjectHandle obstacle = SpawnObstacle(rig, Vec3d(HandX, FarObstacle, 0.0));
+    REQUIRE(!obstacle.IsNull());
+
+    // 부착 부모에만 범위를 연다.
+    const ObjectHandle mesh = SpawnQueryRagdoll(rig);
+    REQUIRE(!mesh.IsNull());
+    auto holder = world.SpawnActor<EmptyActor>(SpawnParams{});
+    REQUIRE(holder);
+    auto parent = world.AddComponent<SceneComponent>(holder.Value());
+    REQUIRE(parent);
+    const ObjectHandle parentHandle = parent.Value();
+    REQUIRE(world.With<SceneComponent>(mesh, [parentHandle](SceneComponent& scene) noexcept {
+        return scene.AttachTo(parentHandle, AttachmentRules::KeepWorldTransform());
+    }));
+    {
+        const ScopedMovementUpdate scope(world, parentHandle);
+        REQUIRE(scope.IsDeferringUpdates());
+        REQUIRE(world.With<SceneComponent>(parentHandle, [](SceneComponent& scene) noexcept {
+            return scene.SetRelativeLocation(Vec3d(0.0, Lead, 0.0));
+        }));
+        rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+            CHECK(!component.IsDeferringMovementUpdates());
+            HitResult hit;
+            auto moved = component.MoveComponent(Vec3d(0.0, SweepDistance, 0.0), Quatd(), true,
+                                                 &hit, MoveOptions{});
+            CHECK(moved && moved.Value());
+            CHECK(hit.blockingHit);
+            CHECK(hit.component == obstacle);
+            CHECK(component.WorldLocation().y < ContactDistance(FarObstacle));
+            CHECK(component.WorldLocation().y > ContactDistance(FarObstacle) - BodyRadius);
+        });
+    }
+
+    // 자기 범위 안에서 body를 다시 만든다(앞 메시와 떨어진 높이에서).
+    const ObjectHandle rebuilt = SpawnQueryRagdoll(rig);
+    const ObjectHandle raised = SpawnObstacle(rig, Vec3d(HandX, FarObstacle, QueryHeight));
+    REQUIRE(!rebuilt.IsNull() && !raised.IsNull());
+    REQUIRE(world.With<SceneComponent>(rebuilt, [](SceneComponent& scene) noexcept {
+        return scene.SetWorldLocationAndRotation(Vec3d(0.0, 0.0, QueryHeight), Quatd());
+    }));
+    {
+        const ScopedMovementUpdate scope(world, rebuilt);
+        REQUIRE(scope.IsDeferringUpdates());
+        rig.Inspect(rebuilt, [&](SkeletalMeshComponent& component) noexcept {
+            auto led = component.MoveComponent(Vec3d(0.0, Lead, 0.0), component.WorldQuaternion(),
+                                               false, nullptr, MoveOptions{});
+            CHECK(led && led.Value());
+            CHECK(component.RecreateSystemStateNow(SystemStateKind::Physics));
+            HitResult hit;
+            auto moved = component.MoveComponent(Vec3d(0.0, SweepDistance, 0.0), Quatd(), true,
+                                                 &hit, MoveOptions{});
+            CHECK(moved && moved.Value());
+            CHECK(hit.blockingHit);
+            CHECK(hit.component == raised);
+            CHECK(component.WorldLocation().y < ContactDistance(FarObstacle));
+            CHECK(component.WorldLocation().y > ContactDistance(FarObstacle) - BodyRadius);
+        });
+    }
+
+    // 범위 밖 skipPhysicsMove 이동은 body에 넘기지 않으므로 기준도 그대로다(앞 둘과 떨어진 높이).
+    const ObjectHandle skipped = SpawnQueryRagdoll(rig);
+    const ObjectHandle lowered = SpawnObstacle(rig, Vec3d(HandX, FarObstacle, -QueryHeight));
+    REQUIRE(!skipped.IsNull() && !lowered.IsNull());
+    REQUIRE(world.With<SceneComponent>(skipped, [](SceneComponent& scene) noexcept {
+        return scene.SetWorldLocationAndRotation(Vec3d(0.0, 0.0, -QueryHeight), Quatd());
+    }));
+    rig.Inspect(skipped, [&](SkeletalMeshComponent& component) noexcept {
+        MoveOptions skip;
+        skip.skipPhysicsMove = true;
+        auto led = component.MoveComponent(Vec3d(0.0, Lead, 0.0), component.WorldQuaternion(),
+                                           false, nullptr, skip);
+        CHECK(led && led.Value());
+        HitResult hit;
+        auto moved = component.MoveComponent(Vec3d(0.0, SweepDistance, 0.0), Quatd(), true, &hit,
+                                             MoveOptions{});
+        CHECK(moved && moved.Value());
+        CHECK(hit.blockingHit);
+        CHECK(hit.component == lowered);
+        CHECK(component.WorldLocation().y < ContactDistance(FarObstacle));
+        CHECK(component.WorldLocation().y > ContactDistance(FarObstacle) - BodyRadius);
+    });
+}
+
 // PhysicsModule 11.4.4절 3: 받는 쪽 skeletal은 뼈 body마다 재고 하나라도 겹치면 참이다(UE SMP
 // OverlapTestForBodies). 놓는 쪽 skeletal(여러 body)은 Warning ComponentOverlapUnsupported와
 // 거짓이다 (UE ComponentOverlapComponentImpl).
