@@ -751,6 +751,7 @@ Result<void> LaneUiRenderer::DrawWindows(UiDrawBuffer& buffer) noexcept {
         return Result<void>::Failure(ticket.Error());
     }
 
+    const uint64 frameNumber = ticket.Value().FrameNumber();
     auto packet = RecordWindows(lane_.Arena(ticket.Value()), buffer);
     if (!packet) {
         lane_.AbandonFrame(Move(ticket.Value()));
@@ -767,6 +768,7 @@ Result<void> LaneUiRenderer::DrawWindows(UiDrawBuffer& buffer) noexcept {
     }
 
     ++framesSubmitted_;
+    lastFrameNumber_ = frameNumber;
     return Result<void>::Success();
 }
 

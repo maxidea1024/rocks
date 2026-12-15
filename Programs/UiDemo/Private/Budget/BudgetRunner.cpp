@@ -2,7 +2,6 @@
 
 #include "../DemoLog.h"
 #include "BudgetCountingAllocator.h"
-#include "BudgetLaneFrames.h"
 #include "BudgetReport.h"
 #include "EditorBudgetScene.h"
 #include "GameBudgetScene.h"
@@ -14,16 +13,22 @@
 #include <Core/ScopeExit.h>
 #include <Graphics/DeviceTypes.h>
 #include <Localization/Loc.h>
+#include <Platform/Clock.h>
 #include <Platform/File.h>
 #include <PlatformWindow/Window.h>
+#include <RenderBase/GpuTrace.h>
 #include <RenderBase/RenderLane.h>
 #include <TraceAnalysis/TraceModel.h>
 #include <TraceCapture/TraceCpuScope.h>
 #include <TraceCapture/TraceSession.h>
+#include <UiBudgetAnalysis/BudgetGpuFrames.h>
+#include <UiBudgetAnalysis/BudgetLaneFrames.h>
 #include <UiCore/PaintList.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Lists/ListView.h>
+#include <UiRender/LaneUiRenderer.h>
+#include <UiRender/UiLaneRenderer.h>
 #include <UiRender/VectorImageAtlas.h>
 #include <UiWindowHost/Text/FontText.h>
 #include <UiWindowHost/Text/FontTextShaper.h>
@@ -38,6 +43,7 @@ namespace {
 constexpr StringView BudgetDirectory = "Saved/UiDemo/Budget";
 constexpr TextLiteral BudgetWindowTitle = Invariant("Rocks UI Budget");
 constexpr float BudgetRequiredScale = 1.0f;
+constexpr double BudgetMillisecondsPerNanosecond = 1.0e-6;
 // trace 파일 읽기 상한이다(600프레임 × 경우 9의 CPU 구간은 수십 MB 아래다).
 constexpr uint64 BudgetTraceFileLimit = 1024ull * 1024 * 1024;
 // 측정 프레임을 감싸는 게임 lane 구간이다(BudgetMeasureScope와 같은 이름).
@@ -147,20 +153,79 @@ struct BudgetRun {
     FrameSamples& samples;
     BudgetCountingAllocator& counted;
     SharedPtr<TextShaper> shaper;
+    // 프레임마다 가져가는 lane 통지와 측정 프레임의 장면 갱신 시간(ms)이다.
+    Array<render::RenderNotice>& notices;
+    Array<double>& modelTimes;
 };
 
-Result<void> StepBudgetFrames(BudgetRun& run, uint64 first, uint32 count) noexcept {
+// lane 통지를 모두 가져가 GPU 장부에 넘긴다(timestamp 통지가 GPU 구간이 된다). 이 실행기가 유일한
+// 소비자다.
+Result<void> ConsumeBudgetNotices(BudgetRun& run) noexcept {
+    run.notices.Clear();
+    if (auto taken = run.desc.lane.Notices().TakeAll(run.notices); !taken) {
+        return taken;
+    }
+
+    run.desc.gpu.Consume(run.notices.View());
+    return Result<void>::Success();
+}
+
+// 측정 프레임의 GPU 완료를 기다려 timestamp 통지를 모두 장부에 넘긴다(50.2절 "완료 통지" —
+// 시간으로 기다리지 않는다). slot은 fence 통지 때 비지만 timestamp 통지는 lane이 inbox의 완료를
+// 처리할 때 나오므로 marker를 한 번 더 기다린다(marker 작업이 inbox를 먼저 처리한다).
+Result<void> FinishBudgetGpu(BudgetRun& run, const BudgetCaseResult& result) noexcept {
+    if (auto idle = run.desc.lane.WaitFramesIdle(); !idle) {
+        return idle;
+    }
+
+    if (auto drained = DrainBudgetLane(run.desc.lane); !drained) {
+        return drained;
+    }
+
+    if (auto consumed = ConsumeBudgetNotices(run); !consumed) {
+        return consumed;
+    }
+
+    const uint64 pending = run.desc.gpu.Stats().pending;
+    if (pending != 0) {
+        Log::Error(LogUiDemo,
+                   "The budget case {Case} still waits for {Pending} GPU timestamp scopes after "
+                   "the frames went idle",
+                   result.name, pending);
+        return Result<void>::Failure(ErrorCode::DependencyFailed);
+    }
+
+    return Result<void>::Success();
+}
+
+// 장면 갱신과 창 프레임을 count번 돈다. measuring이면 장면 갱신 시간을 modelTimes에 쌓는다(미리
+// 잡은 칸 — 측정 중 할당 없음, 50.2절 "모델 갱신").
+Result<void> StepBudgetFrames(BudgetRun& run, uint64 first, uint32 count, bool measuring) noexcept {
     for (uint64 frame = first; frame < first + count; ++frame) {
+        const uint64 updateStart = platform::MonotonicNanoseconds();
         if (auto updated = run.scene.Update(frame); !updated) {
             Log::Error(LogUiDemo, "The budget scene update failed at frame {Frame} ({Error})",
                        frame, ErrorCodeName(updated.Error()));
             return updated;
         }
 
+        if (measuring) {
+            const double milliseconds =
+                static_cast<double>(platform::MonotonicNanoseconds() - updateStart) *
+                BudgetMillisecondsPerNanosecond;
+            if (auto added = run.modelTimes.TryPushBack(milliseconds); !added) {
+                return added;
+            }
+        }
+
         if (auto stepped = run.windows.Step(); !stepped) {
             Log::Error(LogUiDemo, "The budget window frame failed at frame {Frame} ({Error})",
                        frame, ErrorCodeName(stepped.Error()));
             return Result<void>::Failure(stepped.Error());
+        }
+
+        if (auto consumed = ConsumeBudgetNotices(run); !consumed) {
+            return consumed;
         }
     }
 
@@ -212,7 +277,7 @@ Result<void> MeasureBudgetCase(BudgetRun& run, uint32 caseIndex,
     ROCKS_ON_SCOPE_EXIT {
         (void)run.host.RemoveChild(*content.Value());
     };
-    if (auto warmed = StepBudgetFrames(run, 0, BudgetWarmupFrames); !warmed) {
+    if (auto warmed = StepBudgetFrames(run, 0, BudgetWarmupFrames, false); !warmed) {
         return warmed;
     }
 
@@ -237,6 +302,24 @@ Result<void> MeasureBudgetCase(BudgetRun& run, uint32 caseIndex,
         return drained;
     }
 
+    // 데움 프레임이 장부를 거쳤으므로 GPU 시간을 잴 수 있는지 안다(채널·설정·장치 지원).
+    if (!run.desc.gpu.Stats().timing) {
+        Log::Error(LogUiDemo,
+                   "--budget needs GPU timestamps and clock calibration; '{Adapter}' "
+                   "does not provide them",
+                   run.desc.device.adapterName);
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    run.modelTimes.Clear();
+    if (auto reserved = run.modelTimes.TryReserve(run.desc.frames); !reserved) {
+        return reserved;
+    }
+
+    // lane이 쉬는 동안 기준을 읽는다(UiLaneRenderer 수는 렌더 lane 값이다).
+    const uint64 firstFrame = run.desc.renderer.LastFrameNumber() + 1;
+    const uint64 recordingsBefore = run.desc.laneRenderer.Statistics().recordings;
+    const uint64 invalidBefore = run.desc.gpu.Stats().invalid;
     ListView* view = run.scene.CountedView();
     if (view) {
         view->ResetStats();
@@ -245,7 +328,8 @@ Result<void> MeasureBudgetCase(BudgetRun& run, uint32 caseIndex,
     const uint64 allocationsBefore = run.counted.Allocations();
     {
         CpuScope measure(BudgetMeasureName);
-        if (auto measured = StepBudgetFrames(run, BudgetWarmupFrames, run.desc.frames); !measured) {
+        if (auto measured = StepBudgetFrames(run, BudgetWarmupFrames, run.desc.frames, true);
+            !measured) {
             return measured;
         }
 
@@ -255,9 +339,37 @@ Result<void> MeasureBudgetCase(BudgetRun& run, uint32 caseIndex,
         }
     }
 
-    if (run.samples.Count() != run.desc.frames) {
-        Log::Error(LogUiDemo, "The budget case {Case} recorded {Count} of {Frames} frames",
-                   result.name, run.samples.Count(), run.desc.frames);
+    if (auto finished = FinishBudgetGpu(run, result); !finished) {
+        return finished;
+    }
+
+    result.frames = {firstFrame, run.desc.renderer.LastFrameNumber()};
+    if (result.frames.last + 1 - result.frames.first != run.desc.frames) {
+        Log::Error(LogUiDemo,
+                   "The budget case {Case} submitted render lane frames {First}..{Last} for "
+                   "{Frames} measured frames",
+                   result.name, result.frames.first, result.frames.last, run.desc.frames);
+        return Result<void>::Failure(ErrorCode::DependencyFailed);
+    }
+
+    result.recordingsPerFrame =
+        static_cast<double>(run.desc.laneRenderer.Statistics().recordings - recordingsBefore) /
+        static_cast<double>(run.desc.frames);
+    result.timestampInvalid = run.desc.gpu.Stats().invalid - invalidBefore;
+    if (result.timestampInvalid != 0) {
+        Log::Error(
+            LogUiDemo,
+            "The budget case {Case} dropped {Invalid} GPU timestamp scopes ({Recordings:.2f} "
+            "device recordings per frame); the device timestamp slots ran out",
+            result.name, result.timestampInvalid, result.recordingsPerFrame);
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    if (run.samples.Count() != run.desc.frames || run.modelTimes.Size() != run.desc.frames) {
+        Log::Error(LogUiDemo,
+                   "The budget case {Case} recorded {Count} frames and {Updates} model updates of "
+                   "{Frames} frames",
+                   result.name, run.samples.Count(), run.modelTimes.Size(), run.desc.frames);
         return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
 
@@ -276,7 +388,14 @@ Result<void> MeasureBudgetCase(BudgetRun& run, uint32 caseIndex,
         result.stages[stage] = run.samples.Stage(static_cast<FrameStage>(stage));
     }
 
-    result.gameUi = run.samples.UiCpu();
+    result.modelUpdate = ComputeFramePercentiles(run.modelTimes.View());
+    // 게임 lane UI CPU = 단계 합(SlotWait 제외) + 장면 갱신이다(50.2절 "모델 갱신"). 표본 배열을
+    // 갱신 시간 칸에 덮어 쓴다(백분위를 낸 뒤라 더 쓰지 않는다).
+    for (usize index = 0; index < run.modelTimes.Size(); ++index) {
+        run.modelTimes[index] += FrameSamples::UiCpuOf(run.samples.Row(index));
+    }
+
+    result.gameUi = ComputeFramePercentiles(run.modelTimes.View());
     if (view) {
         result.counted = true;
         result.listStats = view->Stats();
@@ -286,8 +405,65 @@ Result<void> MeasureBudgetCase(BudgetRun& run, uint32 caseIndex,
     return Result<void>::Success();
 }
 
+// 경우의 GPU 값을 frames 범위로 읽는다(바쁜 시간·간격 백분위, pass별 p95).
+Result<void> ReadBudgetGpuCase(const BudgetRunDesc& desc, const TraceModel& model, uint64 frequency,
+                               BudgetCaseResult& result) noexcept {
+    Array<BudgetGpuFrame> frames(desc.allocator);
+    if (auto read = ReadBudgetGpuFrames(model.GpuScopes().View(), model.GpuFrames().View(),
+                                        BudgetGpuQueueId, result.frames, frequency, frames);
+        !read) {
+        Log::Error(LogUiDemo,
+                   "The GPU frames {First}..{Last} of budget case {Case} could not be read "
+                   "({Error})",
+                   result.frames.first, result.frames.last, result.name,
+                   ErrorCodeName(read.Error()));
+        return read;
+    }
+
+    Array<double> busy(desc.allocator);
+    Array<double> span(desc.allocator);
+    for (const BudgetGpuFrame& frame : frames) {
+        if (!busy.TryPushBack(frame.busy) || !span.TryPushBack(frame.span)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    result.gpuBusy = ComputeFramePercentiles(busy.View());
+    result.gpuSpan = ComputeFramePercentiles(span.View());
+    Array<uint32> names(desc.allocator);
+    if (auto listed = ListBudgetGpuPassNames(model.GpuScopes().View(), BudgetGpuQueueId,
+                                             result.frames, names);
+        !listed) {
+        return listed;
+    }
+
+    if (names.Size() > BudgetMaxGpuPasses) {
+        Log::Error(LogUiDemo,
+                   "The budget case {Case} has {Count} GPU pass names; the report keeps at most "
+                   "{Limit}",
+                   result.name, names.Size(), BudgetMaxGpuPasses);
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    result.gpuPassCount = names.Size();
+    for (usize index = 0; index < names.Size(); ++index) {
+        if (auto read = ReadBudgetGpuPassFrames(model.GpuScopes().View(), BudgetGpuQueueId,
+                                                names[index], result.frames, frequency, busy);
+            !read) {
+            return read;
+        }
+
+        result.gpuPasses[index] = {model.ScopeName(names[index]),
+                                   ComputeFramePercentiles(busy.View()).p95};
+    }
+
+    return Result<void>::Success();
+}
+
+// trace 파일을 model로 읽어 경우마다 렌더 lane·GPU 값을 채운다. 결과의 pass 이름은 model을
+// 가리킨다(결과를 쓸 때까지 model이 산다).
 Result<void> ReadBudgetTrace(const BudgetRunDesc& desc, const BudgetSceneEntry& entry,
-                             Span<BudgetCaseResult> results) noexcept {
+                             TraceModel& model, Span<BudgetCaseResult> results) noexcept {
     Array<uint8> bytes(desc.allocator);
     bool existed = false;
     if (auto read = ReadWholeFile(platform::PhysicalFileSystem(), StringView(entry.tracePath),
@@ -299,19 +475,23 @@ Result<void> ReadBudgetTrace(const BudgetRunDesc& desc, const BudgetSceneEntry& 
         return Result<void>::Failure(read ? ErrorCode::NotFound : read.Error());
     }
 
-    TraceModel model(desc.allocator);
     if (auto built = model.Build(bytes.View()); !built) {
         Log::Error(LogUiDemo, "The budget trace '{Path}' could not be analyzed ({Error})",
                    StringView(entry.tracePath), ErrorCodeName(built.Error()));
         return built;
     }
 
+    const uint64 frequency = model.Decoder().Header().tickFrequency;
+    const BudgetLaneScopeIds ids = FindBudgetLaneScopeIds(model);
     Array<BudgetLaneFrame> frames(desc.allocator);
     Array<double> ui(desc.allocator);
+    Array<double> build(desc.allocator);
     Array<double> residual(desc.allocator);
     for (usize index = 0; index < results.Size(); ++index) {
         BudgetCaseResult& result = results[index];
-        if (auto read = ReadBudgetLaneFrames(model, static_cast<uint32>(index), frames); !read) {
+        if (auto read = ReadBudgetLaneFrames(model.Threads().View(), ids,
+                                             static_cast<uint32>(index), frequency, frames);
+            !read) {
             Log::Error(LogUiDemo,
                        "The render lane scopes of budget case {Case} could not be read ({Error})",
                        result.name, ErrorCodeName(read.Error()));
@@ -327,15 +507,21 @@ Result<void> ReadBudgetTrace(const BudgetRunDesc& desc, const BudgetSceneEntry& 
         }
 
         ui.Clear();
+        build.Clear();
         residual.Clear();
         for (const BudgetLaneFrame& frame : frames) {
-            if (!ui.TryPushBack(frame.ui) || !residual.TryPushBack(frame.residual)) {
+            if (!ui.TryPushBack(frame.ui) || !build.TryPushBack(frame.build) ||
+                !residual.TryPushBack(frame.residual)) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
         }
 
         result.laneUi = ComputeFramePercentiles(ui.View());
+        result.laneBuild = ComputeFramePercentiles(build.View());
         result.laneResidual = ComputeFramePercentiles(residual.View());
+        if (auto gpu = ReadBudgetGpuCase(desc, model, frequency, result); !gpu) {
+            return gpu;
+        }
     }
 
     return Result<void>::Success();
@@ -426,8 +612,10 @@ Result<void> MeasureBudgetScene(const BudgetRunDesc& desc, BudgetScene& scene,
         return Result<void>::Failure(added.Error());
     }
 
-    BudgetRun run{desc,          scene,   windows, *added.Value(),
-                  *host.Value(), samples, counted, shaper.Value()};
+    Array<render::RenderNotice> notices(desc.allocator);
+    Array<double> modelTimes(desc.allocator);
+    BudgetRun run{desc,    scene,   windows,        *added.Value(), *host.Value(),
+                  samples, counted, shaper.Value(), notices,        modelTimes};
     for (uint32 caseIndex = 0; caseIndex < scene.CaseCount(); ++caseIndex) {
         if (!results.TryPushBack(BudgetCaseResult{})) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -437,6 +625,11 @@ Result<void> MeasureBudgetScene(const BudgetRunDesc& desc, BudgetScene& scene,
             !measured) {
             return measured;
         }
+
+        // 측정 중에 잠겼다 풀린 경우를 경우마다 잡는다(50.2절 "실행 조건").
+        if (!BudgetSessionUnlocked("after a measured case")) {
+            return Result<void>::Failure(ErrorCode::NotReady);
+        }
     }
 
     // 창을 닫기 전에 lane이 창 표면을 다 쓰게 한다.
@@ -444,6 +637,14 @@ Result<void> MeasureBudgetScene(const BudgetRunDesc& desc, BudgetScene& scene,
 }
 
 } // namespace
+
+render::GpuTraceSettings BudgetGpuTraceSettings() noexcept {
+    render::GpuTraceSettings settings;
+    settings.markers = false;
+    settings.timestamps = true;
+    settings.queueId = BudgetGpuQueueId;
+    return settings;
+}
 
 int RunUiBudget(const BudgetRunDesc& desc) noexcept {
     BudgetSceneId id = BudgetSceneId::Game;
@@ -484,6 +685,15 @@ int RunUiBudget(const BudgetRunDesc& desc) noexcept {
                         : Result<void>::Failure(output.Error());
     }
 
+    // GPU 채널은 이 세션에 등록해 켠다(장부가 세션마다 queue 정의를 다시 쓴다).
+    if (traced) {
+        traced = render::RegisterGpuTraceTypes(trace);
+    }
+
+    if (traced) {
+        traced = trace.SetChannelEnabled(render::GpuTraceChannel, true);
+    }
+
     if (!traced) {
         Log::Error(LogUiDemo, "The budget trace session could not start ({Error})",
                    ErrorCodeName(traced.Error()));
@@ -493,8 +703,9 @@ int RunUiBudget(const BudgetRunDesc& desc) noexcept {
     Array<BudgetCaseResult> results(desc.allocator);
     const bool measured = static_cast<bool>(MeasureBudgetScene(desc, *scene.Value(), results));
     trace.Stop();
-    if (!measured || !BudgetSessionUnlocked("after measuring") ||
-        !ReadBudgetTrace(desc, *entry, results.View())) {
+    // 결과의 GPU pass 이름이 이 모델을 가리킨다 — 결과를 쓸 때까지 산다.
+    TraceModel model(desc.allocator);
+    if (!measured || !ReadBudgetTrace(desc, *entry, model, results.View())) {
         return BudgetFailedExitCode;
     }
 

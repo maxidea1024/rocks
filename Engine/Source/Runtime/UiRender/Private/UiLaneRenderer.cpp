@@ -2425,6 +2425,10 @@ Result<void> UiLaneRenderer::AddBatchToScene(UiScenePassContext& scene,
     return added;
 }
 
+void UiLaneRenderer::SetGpuTrace(render::GpuTrace* trace) noexcept {
+    gpuTrace_ = trace;
+}
+
 void UiLaneRenderer::Render(render::RenderFrameContext& context, UiFramePacket& packet) noexcept {
     CpuScope frameScope(UiLaneRenderName);
     if (!IsOpen()) {
@@ -2455,7 +2459,7 @@ void UiLaneRenderer::Render(render::RenderFrameContext& context, UiFramePacket& 
 
     for (UiFrameTarget& target : packet.Targets()) {
         // 대상마다 그래프 하나다: 한 대상의 실패가 다른 대상(창)을 멈추지 않는다(18.2절).
-        render::RenderGraph graph(render::MakeRenderGraphDesc(context, *pool_));
+        render::RenderGraph graph(render::MakeRenderGraphDesc(context, *pool_, gpuTrace_));
         Result<void> executed = Result<void>::Success();
         {
             CpuScope buildScope(UiLaneBuildName);
@@ -2466,6 +2470,8 @@ void UiLaneRenderer::Render(render::RenderFrameContext& context, UiFramePacket& 
             CpuScope executeScope(UiLaneExecuteName);
             executed = graph.Execute();
         }
+
+        stats_.recordings += graph.Stats().recordings;
 
         if (!executed) {
             ++stats_.targetsFailed;
