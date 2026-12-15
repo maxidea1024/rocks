@@ -180,6 +180,22 @@ Result<void> CacheRoot::Record(const Element& element, int32 layer, bool overlay
 
             entry.clip.zoneFirst = static_cast<uint32>(first);
         }
+
+        // 장벽 zone 목록도 값으로 둔다(48.2.2절 — 다시 기록할 때 PushRecordedClip이 옮긴다).
+        if (entry.clip.hasBarrier && entry.clip.barrier.zoneCount != 0) {
+            const usize first = nextZones_.Size();
+            if (first > NumericLimits<uint32>::Max() - entry.clip.barrier.zoneCount) {
+                return Result<void>::Failure(ErrorCode::Overflow);
+            }
+
+            auto copied = nextZones_.TryAppend(scratch_.zones_.View().Slice(
+                entry.clip.barrier.zoneFirst, entry.clip.barrier.zoneCount));
+            if (!copied) {
+                return copied;
+            }
+
+            entry.clip.barrier.zoneFirst = static_cast<uint32>(first);
+        }
     }
 
     entry.first = scratch_.Boxes().Size();
@@ -303,7 +319,10 @@ Result<void> CacheRoot::Refresh(const Element& root, int32 layer) noexcept {
         const Entry& entry = entries_[i];
         if (entry.clipped) {
             auto pushed = scratch_.PushRecordedClip(
-                entry.clip, entryZones_.View().Slice(entry.clip.zoneFirst, entry.clip.zoneCount));
+                entry.clip, entryZones_.View().Slice(entry.clip.zoneFirst, entry.clip.zoneCount),
+                entry.clip.hasBarrier ? entryZones_.View().Slice(entry.clip.barrier.zoneFirst,
+                                                                 entry.clip.barrier.zoneCount)
+                                      : Span<const ClipZone>{});
             if (!pushed) {
                 return pushed;
             }

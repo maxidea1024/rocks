@@ -259,8 +259,12 @@ Result<void> PaintList::TryAddGlass(const Geometry& geometry, const GlassPaint& 
 }
 
 Result<void> PaintList::PushClip(const Geometry& geometry) noexcept {
+    return PushClip(geometry, ClipOptions{});
+}
+
+Result<void> PaintList::PushClip(const Geometry& geometry, ClipOptions options) noexcept {
     Geometry spaced;
-    return RecordClip(Spaced(geometry, spaced));
+    return RecordClip(Spaced(geometry, spaced), options);
 }
 
 Result<void> PaintList::RecordBox(const PaintBox& box, const ClipZone* directZone) noexcept {
@@ -863,7 +867,7 @@ Result<void> PaintList::RecordBrushRegion(const Geometry& geometry, const Brush&
     return Result<void>::Success();
 }
 
-Result<void> PaintList::RecordClip(const Geometry& geometry) noexcept {
+Result<void> PaintList::RecordClip(const Geometry& geometry, ClipOptions options) noexcept {
     if (!geometry.size.IsFinite() || geometry.size.x < 0 || geometry.size.y < 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -873,8 +877,23 @@ Result<void> PaintList::RecordClip(const Geometry& geometry) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const bool hasParent = !clips_.IsEmpty();
-    const ClipState parent = hasParent ? clips_[clips_.Size() - 1] : ClipState{};
+    // 교차하는 clip은 바로 위 상태가, 교차 없는 clip은 그 상태의 장벽이 부모다(48.2.2절 — UE
+    // GetPreviousClippingState). 장벽이 없으면 부모 없이 시작한다.
+    const bool hasTop = !clips_.IsEmpty();
+    const ClipState top = hasTop ? clips_[clips_.Size() - 1] : ClipState{};
+    ClipState parent = top;
+    bool hasParent = hasTop;
+    if (!options.intersect) {
+        hasParent = hasTop && top.hasBarrier;
+        parent = ClipState{};
+        if (hasParent) {
+            parent.bounds = top.barrier.bounds;
+            parent.empty = top.barrier.empty;
+            parent.zoneFirst = top.barrier.zoneFirst;
+            parent.zoneCount = top.barrier.zoneCount;
+        }
+    }
+
     const usize zoneMark = zones_.Size();
     ClipState state;
     if (IsAxisAlignedZone(zone)) {
@@ -903,6 +922,26 @@ Result<void> PaintList::RecordClip(const Geometry& geometry) noexcept {
     // clip이다.
     if (geometry.size.x == 0 || geometry.size.y == 0) {
         state.empty = true;
+    }
+
+    // 바깥 범위(48.2.3절 — UE Clipping.cpp 236–258행): 교차 없는 clip은 장벽 위 clip을 모두
+    // 건너뛰므로 장벽의 값(장벽이 없으면 "장벽만")을, 그 밖은 always여도 위 상태의 값을 갖는다.
+    if (!options.intersect) {
+        state.outerBarrierOnly = hasTop && top.hasBarrier ? top.barrierOuterBarrierOnly : true;
+    } else {
+        state.outerBarrierOnly = hasTop && top.outerBarrierOnly;
+    }
+
+    // 장벽: always면 자기 결과, 아니면 위 상태의 장벽을 물려받는다.
+    state.always = options.always;
+    if (options.always) {
+        state.hasBarrier = true;
+        state.barrierOuterBarrierOnly = state.outerBarrierOnly;
+        state.barrier = ClipRegion{state.bounds, state.empty, state.zoneFirst, state.zoneCount};
+    } else if (hasTop) {
+        state.hasBarrier = top.hasBarrier;
+        state.barrierOuterBarrierOnly = top.barrierOuterBarrierOnly;
+        state.barrier = top.barrier;
     }
 
     auto pushed = clips_.TryPushBack(state);
@@ -981,8 +1020,8 @@ Result<PaintList::ClipState> PaintList::MakeZoneState(const ClipState* parent,
     return Result<ClipState>::Success(state);
 }
 
-Result<void> PaintList::PushRecordedClip(const ClipState& state,
-                                         Span<const ClipZone> zones) noexcept {
+Result<void> PaintList::PushRecordedClip(const ClipState& state, Span<const ClipZone> zones,
+                                         Span<const ClipZone> barrierZones) noexcept {
     ClipState pushed = state;
     const usize zoneMark = zones_.Size();
     if (!zones.IsEmpty()) {
@@ -993,6 +1032,18 @@ Result<void> PaintList::PushRecordedClip(const ClipState& state,
     } else {
         pushed.zoneFirst = 0;
         pushed.zoneCount = 0;
+    }
+
+    if (pushed.hasBarrier && !barrierZones.IsEmpty()) {
+        auto appended =
+            AppendZoneList(0, 0, barrierZones, pushed.barrier.zoneFirst, pushed.barrier.zoneCount);
+        if (!appended) {
+            (void)zones_.TryResize(zoneMark);
+            return appended;
+        }
+    } else {
+        pushed.barrier.zoneFirst = 0;
+        pushed.barrier.zoneCount = 0;
     }
 
     auto added = clips_.TryPushBack(pushed);
