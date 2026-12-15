@@ -127,6 +127,38 @@ Result<void> LightComponent::SetDisabledBrightness(float brightness) noexcept {
     return ChangeLightData(disabledBrightness_, brightness, "disabledBrightness", true);
 }
 
+Result<void> LightComponent::SetEnableLightShaftBloom(bool enable) noexcept {
+    return ChangeLightData(enableLightShaftBloom_, enable, "enableLightShaftBloom");
+}
+
+Result<void> LightComponent::SetBloomScale(float scale) noexcept {
+    if (!component_checks::NonNegative(scale)) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(bloomScale_, scale, "bloomScale");
+}
+
+Result<void> LightComponent::SetBloomThreshold(float threshold) noexcept {
+    if (!component_checks::NonNegative(threshold)) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(bloomThreshold_, threshold, "bloomThreshold");
+}
+
+Result<void> LightComponent::SetBloomMaxBrightness(float brightness) noexcept {
+    if (!component_checks::NonNegative(brightness)) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(bloomMaxBrightness_, brightness, "bloomMaxBrightness");
+}
+
+Result<void> LightComponent::SetBloomTint(Color tint) noexcept {
+    return ChangeLightData(bloomTint_, tint, "bloomTint");
+}
+
 Result<void> LightComponent::SetTemperature(float kelvin) noexcept {
     if (!math::IsFinite(kelvin)) {
         return component_checks::Invalid();
