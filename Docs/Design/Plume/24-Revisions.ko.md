@@ -344,3 +344,19 @@
 | 12 | 낮음(문서) | "노드마다 한 번 파싱"이 두 번 번역과 맞지 않음 | "낮출 때마다 파싱" |
 | 13 | 낮음 | 메모리 부족 경로가 출력 없이 돌아가 뒤 노드가 근원 없음 | 출력을 오류 값으로(`FailOutputs`), 낮추는 도중 부족도 출력 전체 오류 |
 | 14 | 중간(시험) | 임시 `if`·`for`·맵 이름, 실패 노드 뒤 조용함, 키워드 핀 이름, 출력 핀 받지 않는 타입, `m._m00`, `~true`, bool 벡터 비교·bit, int/bool 삼항, 벡터 조건 스칼라 쪽, 메시지 문구·수준 표 시험 없음 | 시험 더함. 키워드·타입 낱말·이름 아닌 글 핀 이름은 `CodeSyntax`(subject 핀 이름 — 스펙에 적음) |
+
+## 24.17 PU4d4b1 구현 리뷰
+
+같은 리뷰어가 Plume 코드 내장 함수 틀·수학·행렬(`PlumeScriptTranslatorCodeCalls.cpp`, `PlumeFrontCodeFunction.h`)과 시험을 6.12.9절 PU4d4b1·HLSL(DXC) 내장 함수 규칙·UE `NiagaraHlslTranslator`·`NiagaraShaderFunctions.ush`와 대조했다. 함수 표·인자 꼴 규칙, 연산 표 줄 호출, 성분별 낮추기, dot·cross·mul(행 벡터) 전개, 메시지 위치는 맞았다.
+
+| # | 심각도 | 지적 | 조치 |
+|---|---|---|---|
+| 1 | 중간 | int·bool 행렬 `transpose`가 연산 표 줄(float 행렬)로 가 `InternalError` | `transpose`는 연산 표 줄 없이 성분 순서만 바꾸고 성분 형을 지킴(`CodeTranspose`, `mul(m, v)`도 같이 씀), 시험 `transpose(sign(m))`·`transpose(m > 0)`·`mul(sign(m), v)` |
+| 2 | 낮음(문서) | `mul` 표 줄의 행렬·벡터 핀 순서와 식 표기가 연산 표(`MatrixVectorMultiply` 핀 (M, V), R[j] = Σk V[k]·M[k][j])와 어긋남 | 표 줄을 핀 순서 (m, v)와 그 식으로, transpose는 성분 재배치로 적음 |
+| 3 | 낮음(문서) | `sign` 결과 int(DXC)가 UE CPU VM 경로(hlslcc genType — float)와 다름 | 차이 줄 더함(`sign(-2.5) / 2`가 UE CPU −0.5, Plume 0 — GPU 경로와 같게 둠) |
+| 4 | 낮음 | `smoothstep` 곱 순서가 DXC 전개(`t*t*(3-2t)`)와 달라 마지막 bit가 다를 수 있음 | `t*(t*(3-2t))`로 DXC 순서, 스펙에 `smoothstep(a, a, x)` = 0(VM 0 나눗셈)·lerp 전개 차이 적음 |
+| 5 | 중간(시험) | float `sign`·`saturate`·`distance`의 그래프 비교 없음 | `Numeric::Sign`(float 둘)·`Numeric::Clamp(x, 0, 1)`·`Numeric::DistancePos`(position 인자) 비교. `lerp(matrix)`는 그래프 `Numeric::Lerp`가 행렬을 받지 않아(`IncompatibleOperandTypes`) golden, int 벡터는 그래프 int 벡터 타입이 없어 golden |
+| 6 | 중간(시험) | 스칼라 판·VM 안전값·bool 벡터·int 벡터·행렬 거절 golden·오류 시험 부족 | `normalize(-4)`·`distance(1, 4)`·`length`·`normalize` 0 벡터·`smoothstep(2, 2, 5)`·`any`·`all`·NaN `any`·`isnan(1)`·`asint(true)`·`step` 벡터·`abs`·`min`·`max` int 벡터, 오류 `normalize`·`reflect`·`distance`·`all`·`isnan`(행렬)·`clamp` 인자 둘·`mul(m, float3)`·`transpose(float4)` |
+| 7 | 낮음 | `asfloat(bool)` 결과 미기록 | 스펙에 `asfloat(true)`는 가장 작은 비정규 수(bit 1), 시험 |
+| 8 | 낮음 | 연산 표 줄 낮추기 실패가 위치 없이 끝남 | 메모리 부족이 아니면 호출 자리 `InternalError`(subject 연산 이름 — 번역기 결함) |
+| 9 | 낮음(문서) | 지원하지 않는 HLSL 내장 함수 목록 없음 | 스펙에 `log10`·`sinh`·`cosh`·`tanh`·`fma` 등 목록과 후속 후보 |
