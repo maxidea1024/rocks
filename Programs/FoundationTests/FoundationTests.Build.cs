@@ -329,6 +329,9 @@ public abstract class TestsModule : ModuleRules
         ["Plume"] = ["AssetTestFixtures", "ContentHashing"],
         // The Plume schema tests write node property records (Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md section 6.11.6).
         ["PlumeSchema"] = ["ObjectSerialization"],
+        // The Plume compiler tests build the system compile request from a system asset made with the asset test rig
+        // (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md PU4e2d).
+        ["PlumeCompiler"] = ["AssetTestFixtures", "ContentHashing"],
         ["ShaderCompiler"] = ["DeterministicMath", "RenderBase", "ShaderParameterTestFixtures"],
         ["SparksCompiler"] = ["Config", "HostConfig", "MetaSchema", "ModuleLoader", "ObjectRuntime", "ReflectionText"],
         // The literal dictionary export tests build a settings context with the config test support and read the written file back with the

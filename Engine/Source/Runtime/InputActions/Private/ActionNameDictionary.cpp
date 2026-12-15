@@ -59,3 +59,5 @@ Guid ActionNameDictionary::IdOf(ActionNameIndex index) const noexcept {
 }
 
 } // namespace rocks::input
+
+ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::input::ActionNameDictionary)

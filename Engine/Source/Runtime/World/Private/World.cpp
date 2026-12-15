@@ -754,6 +754,8 @@ Result<void> World::Shutdown(EndPlayReason reason) noexcept {
         return Result<void>::Success();
     }
 
+    // 끝내기를 미루는 Busy 경로도 요청으로 센다(ShutdownRequested).
+    shutdownRequested_ = true;
     if (inTick_ || hookDepth_ != 0) {
         return Result<void>::Failure(ErrorCode::Busy);
     }

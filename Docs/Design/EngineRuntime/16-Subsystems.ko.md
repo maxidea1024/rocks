@@ -66,3 +66,11 @@
 - **World 생성 실패 경로:** `CreateWorld`의 `Initialize`·`BeginPlay` 실패 분기도 `Shutdown`이 성공하면 버리기 전에 같은 통지(client → Engine Subsystem)를 한다. World Subsystem 하나가 바깥 계층 객체에 이미 묶인 뒤 다른 Subsystem이 실패하는 경우다. 두 통지의 공개 주석에 "생성이 끝나지 않은 World에도 온다"를 적는다. 이 분기에서 `Shutdown`까지 실패하면 Fatal이다(표에 없는 World라 다시 시도할 길이 없다).
 - **미룬 파괴 중 새 World:** 외부 보유로 파괴가 미뤄진 World는 통지가 없으므로 그 World에 묶인 바깥 객체도 묶인 채다. 새 World 생성은 기다리지 않는다. 묶인 쪽이 새 World 초기화를 원인 문장과 함께 실패시킨다(ScriptRuntime 34장 e-D7).
 - **시험:** 13절 목록에 더한다 — 계약 키 조회(Subsystem 키 우선, 적은 Subsystem, 정리 뒤 null, 중복 `AlreadyExists`), 액션 사전 키, `OnWorldDestroyed` 시점(World 포인터 유효, `Shutdown` 뒤, 생성 실패 경로).
+
+**16.7 구현 기록(ScriptRuntime EI6e3a, 2026-12-15):**
+
+- `EngineSubsystem::OuterObjectKeys`·`FindOuterObject`·`OnWorldDestroyed`, `Engine::FindOuterObject`. 계약 키는 Subsystem 초기화가 모두 끝난 직후(초기화 단계 `Subsystems` 안) 모으고 Subsystem 정리 직전에 비운다(정리 중·뒤의 창은 계약 키를 보지 않는다). 중복 문장은 "Engine subsystem {Second} offers an outer object key that engine subsystem {First} already offers; an outer object key has one owner", Subsystem 키와 같으면 "… that is the key of engine subsystem {Subsystem}", null 키는 `InvalidArgument`다.
+- `Engine::SubsystemLookup`(GameInstance 없이 만든 World의 기본 창)도 `FindOuterObject`다 — GameInstance 없는 호스트의 World도 계약 키 객체를 본다.
+- 통지는 private `NotifyWorldDestroyed`(client → Engine Subsystem 초기화 순, 그동안 `DestroyWorld`는 5단계로)를 `DestroyWorldNow`와 `CreateWorld` 실패 분기가 같이 쓴다. 생성 실패 분기의 `Shutdown` 실패는 Fatal "World {World} could not shut down after its creation failed ({Error}); the engine cannot keep or retry it"이다.
+- GameInstance 창: GameInstance Subsystem → (`visible`이면) `SubsystemKeyOf<input::ActionNameDictionary>()`에 `ActionNames()` → `Engine::FindOuterObject`. `ActionNameDictionary`에 `ROCKS_DECLARE_NATIVE_TYPE_KEY`(InputActions export).
+- 시험: `Engine_OuterObjectKeysFindContractObjects`·`Engine_OuterObjectKeyConflictsFailInitialization`·`Engine_WorldDestroyedNotifiesSubsystems`(`EngineOuterObjectTests.cpp`), `GameInstance_OuterWindowOffersActionNames`.
