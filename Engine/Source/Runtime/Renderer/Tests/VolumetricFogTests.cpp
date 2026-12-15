@@ -1,5 +1,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Renderer/LocalFogVolume.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/VolumetricFog.h>
 #include <TestSupport/Test.h>
@@ -123,6 +125,55 @@ TEST(VolumetricFog_SkyLightingColumnMatchesAnalytic) {
     CHECK(math::Abs(column.x - 0.5 * covered) <= FogTolerance);
     CHECK(math::Abs(column.y - 1.0 * covered) <= FogTolerance);
     CHECK(math::Abs(column.z - 1.5 * covered) <= FogTolerance);
+}
+
+// 지역 안개 볼륨 주입(40.5f절 LFV2): height fog 밀도 0, 열 전체를 덮는 큰 볼륨(최대 밀도로 잘려
+// 균일 σ)만 있는 열은 해석 해 2·위상·(1 − e^(−σ·d))와 같다. 주입이 꺼지면 열은 비어 있다.
+TEST(VolumetricFog_LocalFogVolumeColumnMatchesAnalytic) {
+    SystemAllocator allocator;
+    const render::RenderHeightFogDesc fog = UniformFog(0.0);
+    const render::VolumetricFogSettings settings;
+    const render::VolumetricFogView volume =
+        render::ComputeVolumetricFogView(fog, settings, TestView());
+    REQUIRE(volume.enabled);
+    render::LocalFogVolumeView local(allocator);
+    render::LocalFogVolumeInstance instance;
+    instance.radius = 1.0e6;
+    instance.axisX = Vec3d(1.0, 0.0, 0.0);
+    instance.axisY = Vec3d(0.0, 1.0, 0.0);
+    instance.axisZ = Vec3d(0.0, 0.0, 1.0);
+    instance.radialExtinction = 100.0;
+    instance.heightExtinction = 1.0;
+    instance.heightFalloff = 1.0;
+    instance.albedo = Vec3d(1.0, 1.0, 1.0);
+    instance.emissive = Vec3d(1.0, 0.0, 0.0);
+    REQUIRE(local.instances.TryPushBack(instance));
+    local.globalStartDistance = 0.0f;
+    local.maxDensityIntoVolumetricFog = 1.0e-4f;
+    local.intoVolumetricFog = true;
+    render::VolumetricFogColumnInputs inputs;
+    inputs.rayDirection = Vec3d(1.0, 0.0, 0.0);
+    inputs.cosToForward = 1.0;
+    inputs.lightColor = Vec3d(2.0, 2.0, 2.0);
+    inputs.toLight = Vec3d(0.0, 0.0, 1.0);
+    inputs.emissive = false;
+    inputs.localFogVolumes = &local;
+    const Vec4d column = render::EvaluateVolumetricFogColumn(fog, volume, inputs);
+    const double sigma = static_cast<double>(local.maxDensityIntoVolumetricFog);
+    const double distance =
+        render::VolumetricFogDepthFromZSlice(volume.grid.z - 0.5, volume.zParams) -
+        render::VolumetricFogDepthFromZSlice(0.0, volume.zParams);
+    const double transmittance = platform::PlatformMath::Exp(-sigma * distance);
+    const double phase = render::VolumetricFogPhase(0.2, 0.0);
+    CHECK(math::Abs(column.w - transmittance) <= FogTolerance);
+    CHECK(math::Abs(column.x - 2.0 * phase * (1.0 - transmittance)) <= FogTolerance);
+    // 발광 켬이면 볼륨 발광(σ·발광)이 더해져 빨강만 밝아진다.
+    inputs.emissive = true;
+    const Vec4d glowing = render::EvaluateVolumetricFogColumn(fog, volume, inputs);
+    CHECK(glowing.x > column.x && math::Abs(glowing.y - column.y) <= FogTolerance);
+    local.intoVolumetricFog = false;
+    const Vec4d empty = render::EvaluateVolumetricFogColumn(fog, volume, inputs);
+    CHECK(empty.w == 1.0 && empty.x == 0.0);
 }
 
 // 깊이 읽기: slice i 중심 깊이(좌표 i + 0.5)는 slice i 누적 값 그대로이고, 두 중심 사이는 선형

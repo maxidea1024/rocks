@@ -41,6 +41,9 @@
 #define REFLECTION_CAPTURES_CUBE_ARRAY_SAMPLER forwardLight_reflectionCubeArraySampler
 #include "/Engine/Private/Lighting/SkyLighting.rsh"
 #include "/Engine/Private/Fog/HeightFogInscattering.rsh"
+#define LOCAL_FOG_VOLUME_DATA localFogVolumeData
+#define LOCAL_FOG_VOLUME_TILES localFogVolumeTiles
+#include "/Engine/Private/Fog/LocalFogVolumeCommon.rsh"
 
 // height fog 밀도를 볼륨 안개 소멸에 맞추는 배율(UE MatchHeightFogFactor)과 적분 σt 하한이다.
 static const float VolumetricFogHeightFogMatchFactor = 0.5;
@@ -128,8 +131,25 @@ void VolumetricFogMaterialSetupCompute(uint3 cell : SV_DispatchThreadID) {
         exponentialFogParameters3.x * exp2(-exponentialFogParameters.y * (worldZ - exponentialFogParameters3.y)) +
         exponentialFogParameters2.z * exp2(-exponentialFogParameters2.y * (worldZ - exponentialFogParameters2.w));
     const float extinction = density * VolumetricFogHeightFogMatchFactor * volumetricFogAlbedo.w;
-    vBufferATarget[cell] = float4(volumetricFogAlbedo.rgb * extinction, extinction);
-    vBufferBTarget[cell] = float4(volumetricFogEmissive.rgb, 0.0);
+    float3 scattering = volumetricFogAlbedo.rgb * extinction;
+    float totalExtinction = extinction;
+    float3 emissive = volumetricFogEmissive.rgb;
+    // 지역 안개 볼륨 주입(40.5f절 LFV2 — UE MaterialSetupCS USE_LOCAL_FOG_VOLUMES)이다. 앞·뒤 거리는 같은 xy
+    // offset의 slice 면 위치까지다.
+    if (LocalFogVolumeInVolumetricFog()) {
+        float faceDepth;
+        const float3 front = VolumetricFogCellPositionAt(cell, float3(offset.xy, 0.0), faceDepth);
+        const float3 back = VolumetricFogCellPositionAt(cell, float3(offset.xy, 1.0), faceDepth);
+        const float4 clip = mul(float4(position, 1.0), translatedWorldToClip);
+        const float2 viewPixel = (clip.xy / clip.w * float2(0.5, -0.5) + 0.5) * renderSize;
+        const LocalFogVolumeMedium local = LocalFogVolumeFroxelMedium(viewPixel, position, length(front), length(back));
+        scattering += local.scattering;
+        totalExtinction += local.extinction;
+        emissive += local.emissive;
+    }
+
+    vBufferATarget[cell] = float4(scattering, totalExtinction);
+    vBufferBTarget[cell] = float4(emissive, 0.0);
 }
 
 // UE HenyeyGreensteinPhase다(Common/HenyeyGreenstein.rsh — 지역 안개 볼륨과 같은 함수).
