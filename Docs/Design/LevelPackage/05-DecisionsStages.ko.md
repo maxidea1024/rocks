@@ -24,6 +24,15 @@
 | LP-D14 | PrimaryAsset 타입 이름 `Level` | UE 이름 `Map` — Rocks 이름 규칙 |
 | LP-D15 | World 타입의 Soft 필드는 기본이 "레벨과 함께 읽음"(Hard)이고, 지연 의미는 필드 지정자 `LazyLoad`로 연다 | 기본 Soft — AS 6.3절(World 데이터의 Soft는 Hard 의미)과 어긋나고 메시·머티리얼이 편입 뒤 늦게 뜬다 |
 | LP-D16 | 모르는 노드 타입이면 열기·로드가 `NotFound`(TypeId 목록 진단). 건너뛰고 여는 지원은 후속(LP9) | 지금 건너뛰기 — graph Validate에 부분 트리 건너뛰기와 소유 배열 정리가 필요해 범위가 크다. UE는 경고 후 그 Actor를 뺀다 |
+| LP-D17 | Actor 아래 객체(Actor 자신 포함)의 큰 byte는 `LevelAsset.componentData` 표(키 (entity, subPath) — 노드의 영속 식별)에 행마다 bulk 하나로 둔다(7.2절 — Terrain TNR13 방식 (가)) | (나) 본문 노드 안 `BulkDataRef` — writer가 export 리플렉션만 돌므로 writer·로더·쿠커가 본문 graph를 알아야 한다. (다) 레벨에 bulk 하나로 묶음(navigationData 꼴) — component 하나만 바뀌어도 전체를 다시 staging·쿠킹하고 나중의 component 단위 스트리밍(CR22·TNR3)을 막는다. 키로 노드 번호 — 쿠킹 Strip이 번호를 바꾼다 |
+| LP-D18 | 에디터 행 byte는 기존 타입 hook 짝 `WriteNativeEditData`·`ReadNativeEditData`(용도 `LevelSave`)로 얻고 넣는다(7.3절) | 레벨 저장 전용 hook — 구조 스냅샷·복제와 같은 데이터에 hook 짝이 둘이 되고 형이 같은 byte 형식을 두 번 잇는다 |
+| LP-D19 | 저장은 행 byte의 BLAKE3가 이전 행과 같으면 bulk를 다시 staging하지 않는다 | 늘 다시 staging — 큰 지형에서 component 하나 고친 저장이 전체 bulk를 다시 압축한다 |
+| LP-D20 | hook 있는 본문 노드는 늘 행이 있다(0 byte 포함). 열기의 행 대조 실패(노드 없음·타입 다름·hook 없음·읽기·hook 실패)는 Warning·`failedComponentData`·읽기 전용이고, hook 있는 노드의 행 없음은 Info만(옛 레벨에 hook을 더한 경우 — 잃을 데이터가 없다), 형식 손상(키 중복·정렬·상한)은 `CorruptPackage` | 행 없음 = 빈 상태로 손상과 구별하지 않음 — 지운 bulk가 조용히 빈 지형이 된다. 행 없음도 읽기 전용 — hook을 새로 더한 타입의 옛 레벨을 풀 길이 없다. 대조 실패를 열기 실패로 — 데이터 하나 때문에 레벨을 못 연다(LP3d와 같은 이유) |
+| LP-D21 | 쿠킹 행은 노드 타입부터 base 사슬로 찾은 쿠커(`AddComponentDataCooker` — 배치 쿠커와 같은 꼴)가 Cooked 인코딩 뒤 임시 Registry에서 만든다(`RecodeLevelBodyCooked` 콜백). Cooked 본문에 실리지 않은 노드의 행과 쿠커 없는 타입의 행(Info)은 버리고, 쿠커가 있는데 런타임 hook이 없으면 쿠킹 `Unsupported` | 에디터 byte 그대로 — 쿠킹 패키지에 편집 원천이 남는다. 정확한 TypeId로만 찾기 — 파생 지형 component의 쿠킹 데이터가 조용히 사라진다. 쿠커 없는 타입을 오류로 — native 편집 데이터는 정의상 편집 전용이라 쿠킹 데이터가 필요 없는 타입도 막힌다. Strip 뒤 노드로 거르기 — graph Exclude가 빼는 노드의 행이 남아 로드가 `CorruptPackage`가 된다 |
+| LP-D22 | 행마다 너겟(키 = 처리기·노드 타입·프로필 설정·쿠커 키 입력 — 지형은 이웃 가장자리 해시 포함)으로 component 단위 증분 쿠킹(7.5절) | 레벨 단위 cookKey만 — component 하나 고쳐도 모든 행 쿠킹을 다시 한다 |
+| LP-D23 | 런타임은 타입 hook `ReadCookedLevelData`(ObjectRuntime·MetaCompiler 함수표 칸, base에서 물려받음)를 `LevelBodyLoaded` 콜백(Commit 뒤·편입 전 — `Result`를 돌려주게 바꾼다)에서 부르고, 대조·읽기·hook 실패는 레벨 로드 실패다(편입하지 않는다). 다만 LP9로 건너뛴 노드의 행은 버리고 Warning이다. 풀기는 worker에서 한다 | 모듈별 함수 등록 표 — World·LevelAssets 의존 방향과 등록 시점(모듈 로드 순서)을 형마다 맞춰야 한다. 실패한 행만 빼고 편입 — 쿠킹 데이터 없는 지형이 보이지도 충돌하지도 않은 채 남는다. 콜백 void 그대로 — 실패해도 편입이 돈다 |
+| LP-D24 | 쿠커는 같은 레벨 행만 본다(다른 레벨의 같은 LOD 그룹 이웃은 "없음"으로 키·가장자리에 든다 — Terrain TN12 한계). 레벨 사이 조회는 CR22가 키 입력을 넓힌다 | 지금 레벨 사이 조회 — 셀 경계·로드 단위가 아직 없고, 다른 레벨 행을 의존으로 열면 레벨끼리 쿠킹이 묶인다 |
+| LP-D25 | 타입이 달라진 행(형 교체 등)은 명시로 버리는 길(`DropLevelComponentData`·명령 `level-data-drop --mismatched`)로 읽기 전용을 푼다. 배치 prefab이 펼친 객체의 native 편집 데이터는 레벨에 저장하지 않고 Warning이다 | 열기가 자동으로 버림 — 데이터를 조용히 잃는다. 펼친 객체 행 저장 — 원형은 prefab 패키지이고 다시 펼치면 원형 값으로 돌아간다 |
 
 ## 5.2 단계
 
@@ -38,6 +47,9 @@
 | LP4 | 쿠킹 처리기(Cooked 재인코딩·EditorOnly 제외·검증·bulk 배치·cookKey), 쿠커 `WorldObjectSoftReference`, sidecar 무압축 비용 측정 | 에셋 | LP3 |
 | LP5 | `LevelLoader`·`LoadedLevel`·`UnloadLevel`, 취소·종료, 서버 프로필, 단계 측정 Trace | 에셋 | LP4 |
 | LP6 | `entityLevels` 채우기·검증·쿠킹 확인 | 에셋 | LP3 |
+| TNR13a | Actor·Component 데이터 형식과 에디터 저장·열기(7.3절) | 에셋 | LP3·Strata NP1 |
+| TNR13b | Actor·Component 데이터 쿠킹 쿠커·sidecar와 런타임 hook·로드(7.4·7.6절) | 에셋 | TNR13a·LP5 |
+| TNR13c | 행 너겟 — component 단위 증분 쿠킹(7.5절) | 에셋 | TNR13b |
 | LP7w | World: `RemapEntities`(6.10절 — WE1b `ReissueEntityGuids`와 공용) | World | LP3w |
 | LP7 | 복제 hook 칸과 `LevelAsset` 복제 hook | 에셋 | LP3·LP7w |
 | LP8 | Sparks 클래스 Actor(스크립트 에셋 Hard 의존, 임시 Registry session) | 에셋 + Sparks(EI3) | LP5·EI3 |
@@ -83,10 +95,13 @@
 | [WorldEditing](../WorldEditing.ko.md) 4장·2.5절 | 막힌 이유 (a)–(d)의 답(1.2절), WE4 = 이 문서. 4장의 "레벨 에셋 복제의 `ReissueEntityGuids`"를 WE-D17(쓰기 시점 결정적 변환)로, 2.5절의 "PackageWriter 진단"을 4.3절 자리로, "대상 레벨 힌트"를 `entityLevels`로 | 끝(WorldEditing 개정 6) |
 | [Rocks Strata](../RocksStrata/08-Prerequisites.ko.md) 8.5절 | SP-AS2 = 이 문서 | 끝 |
 | [LevelScript](../LevelScript.ko.md) 544행 표 | 레벨 패키지 단계 = 이 문서 | LP3 |
+| [ChangeNotification](../ChangeNotification.ko.md) CN-D30, [Strata](../RocksStrata/40-PeerRequests.ko.md) 40.8절 1 | `NativeEditDataPurpose::LevelSave`(레벨 저장·열기 — 7.3절) | TNR13a |
+| [Terrain](../Terrain/10-StagesRequests.ko.md) 10.2절 TNR13 행·2.3절 | 표 필드 이름 `componentData`, 편집 원천 저장 = `WriteNativeEditData`(용도 `LevelSave`), 쿠커 `LevelComponentDataCooker`, 런타임 hook `ReadCookedLevelData` — Terrain 담당에 알림 | TNR13a 착수 전 |
 
 ## 5.5 개정 기록
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 5 | 2026-12-16 | 7장 Actor·Component 데이터(Terrain TNR13 — 방식 (가)): `LevelAsset.componentData` 표, 에디터 byte = native 편집 데이터 hook(용도 `LevelSave`·노드 하나용 함수), 저장 hash 재사용·사본 저장, 열기 대조 실패는 읽기 전용·행 버리기 명령, 쿠커(base 사슬·Cooked 노드만)·행 너겟(이웃 가장자리 키), 런타임 hook `ReadCookedLevelData`·`LevelBodyLoaded` Result·LP9 행 버림. 결정 LP-D17–LP-D25, 단계 TNR13a–c. 설계 교차 검증 1회(필수 5·권장 12·사소 5) 반영 |
 | 2 | 2026-12-04 | World 몫 6장(rocks-e8 — 교차 검증 1회 반영): 결정 LP-W1–LP-W15, 2.3·3.1·3.2·3.3·3.5·4.1·5.3절의 맞물린 문장 정정, World 단계 LP1w–LP3w·LP7w. WorldEditing 개정 6·Strata 8.5절 반영 |
 | 1 | 2026-12-04 | 에셋 몫 초안(rocks-73). 설계 교차 검증 1차(필수 9·권장 14·참고 9)와 2차(필수 2·권장 3·참고 6)를 반영했다. World 몫 6장은 rocks-e8 |
