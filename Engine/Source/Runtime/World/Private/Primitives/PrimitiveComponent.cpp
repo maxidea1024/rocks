@@ -1979,4 +1979,20 @@ void PrimitiveComponent::OnUnregister() noexcept {
     SceneComponent::OnUnregister();
 }
 
+uint32 PrimitiveComponent::RemapRegenerationHandles(ActorRegenerationRemap remap,
+                                                    void* user) noexcept {
+    // 이동 무시 목록만 옮긴다. overlap 목록은 끝나는 component의 등록 해제가 비우고 새 component의
+    // 등록이 다시 재며, 용접은 끝나는 root가 푼다(c5d2-D2 표).
+    uint32 changed = SceneComponent::RemapRegenerationHandles(remap, user);
+    for (ObjectHandle& actor : moveIgnoreActors_) {
+        changed += RemapRegenerationHandle(actor, remap, user);
+    }
+
+    for (ObjectHandle& component : moveIgnoreComponents_) {
+        changed += RemapRegenerationHandle(component, remap, user);
+    }
+
+    return changed;
+}
+
 } // namespace rocks

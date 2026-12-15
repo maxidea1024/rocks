@@ -3607,11 +3607,15 @@ dtStatus dtNavMeshQuery::findPolysWithinPathDistance(dtPolyRef startRef, const f
 			if (neighbourNode->flags & DT_NODE_CLOSED)
 				continue;
 
-			// Until the node is opened its position follows the latest portal (Unreal Engine).
+			// Until the node is opened its position is the middle of the portal of this attempt (Unreal Engine
+			// rewrites it on every attempt).
+			float position[3];
 			if (neighbourNode->flags == 0)
-				dtVlerp(neighbourNode->pos, va, vb, 0.5f);
+				dtVlerp(position, va, vb, 0.5f);
+			else
+				dtVcopy(position, neighbourNode->pos);
 
-			const float total = bestNode->total + dtVdist(bestNode->pos, neighbourNode->pos);
+			const float total = bestNode->total + dtVdist(bestNode->pos, position);
 
 			// The node is already in open list and the new result is worse, skip.
 			if ((neighbourNode->flags & DT_NODE_OPEN) && total >= neighbourNode->total)
@@ -3619,14 +3623,18 @@ dtStatus dtNavMeshQuery::findPolysWithinPathDistance(dtPolyRef startRef, const f
 
 			if (dtSqr(total) >= pathDistanceSqr)
 			{
-				// A node that was never opened keeps the smallest rejected distance in cost (a fresh node has
-				// cost 0; Unreal Engine keeps nothing).
+				// A node that was never opened keeps the smallest rejected distance in cost and the position of
+				// that attempt (a fresh node has cost 0; Unreal Engine keeps no distance).
 				if (neighbourNode->flags == 0 && (neighbourNode->cost == 0 || total < neighbourNode->cost))
+				{
 					neighbourNode->cost = total;
+					dtVcopy(neighbourNode->pos, position);
+				}
 				continue;
 			}
 
 			neighbourNode->id = neighbourRef;
+			dtVcopy(neighbourNode->pos, position);
 			neighbourNode->pidx = m_nodePool->getNodeIdx(bestNode);
 			neighbourNode->total = total;
 
