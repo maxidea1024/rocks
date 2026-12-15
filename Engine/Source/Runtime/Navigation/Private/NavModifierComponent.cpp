@@ -144,12 +144,12 @@ bool NavModifierOutOfMemory(ErrorCode error) noexcept {
     return error == ErrorCode::OutOfMemory || error == ErrorCode::Overflow;
 }
 
-// 주인 Primitive·원소 하나를 건너뛴 Warning이다. 컴포넌트는 형상을 내지 않으므로 수집 Warning 표의
-// Geometry 칸을 "주인 원소 건너뜀"에 쓴다(컴포넌트마다 다음 전체 빌드까지 한 번).
+// 주인 Primitive·원소 하나를 건너뛴 Warning이다(수집 Warning 표 OwnerElement 칸 — 컴포넌트마다 다음
+// 전체 빌드까지 한 번, 표가 없으면 매번).
 void NavModifierWarnSkipped(const NavModifierCollectContext& context, ObjectHandle component,
                             ObjectHandle skipped, ErrorCode error) noexcept {
     if (context.warnings != nullptr &&
-        !context.warnings->MarkWarned(component, NavCollectWarningKind::Geometry)) {
+        !context.warnings->MarkWarned(component, NavCollectWarningKind::OwnerElement)) {
         return;
     }
 

@@ -103,7 +103,7 @@ PF8a만 있을 때의 한계(PF8b가 푼다):
 2. 편집기 해석: 쿠커 공급(`MakeCookPrefabResolveSources(context)`)으로 `GetPrefabArchetypeById(Editor)`를 부른다.
    - 공급은 대상 자신은 열린 패키지를, 기준·중첩은 `context.dependencies->Open`을 쓴다. 기준·중첩은 편집기 Hard 의존이라 열린다.
    - 원형 캐시(Editor 구성)는 처리기가 쥔다. 같은 명령의 다른 prefab이 같은 중첩을 다시 해석하지 않는다.
-     - 처리기 수명이 곧 명령 수명이다. 호스트가 명령마다 처리기를 만든다(`ProductAssetSetup`이 명령 동안 쥐는 처리기 묶음 — 레벨 처리기의 지문 기억과 같다). 그래서 명령 시작·끝 hook을 따로 두지 않는다.
+     - 처리기 수명이 곧 명령 수명이다. 호스트가 명령마다 처리기를 만든다(`ProductCookProcessors` — 명령이 명령 동안 쥐는 처리기 묶음 — 레벨 처리기의 지문 기억과 같다). 그래서 명령 시작·끝 hook을 따로 두지 않는다.
      - 처리기는 한 스레드에서 쓴다(쿠킹 실행기 계약 — 레벨 처리기와 같다). 캐시는 `mutable` 멤버이고 잠금이 없다. 실행기가 처리기를 여러 스레드에서 부르게 되면 그때 캐시를 대상별로 나누거나 잠근다.
      - 공급의 `memoRevisionsMayChange`는 참이다. 캐시가 다른 명령까지 살아도 키(contentRevision 포함)가 낡은 원형을 막는다.
      - 등록이 다른 TypeRegistry를 걸면 캐시를 비운다(레벨 처리기 지문 기억과 같다).

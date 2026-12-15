@@ -95,7 +95,7 @@
 - `DevelopmentShaderProvider`는 이미 종류마다(Engine·Project) `ShaderLibraryReloader`를 만든다. `Project` reloader에는 머티리얼 묶음이 없다(`DevelopmentShaderProvider.cpp` 준비 — `desc.renderPaths = AllShaderRenderPaths`).
 - `ShaderLibraryReloader`는 desc가 고정이다(묶음 칸 없음). `Build`는 형식마다 한 번이다. `Reload`는 원문 의존이 없으면 바로 끝난다. job 하나가 실패하면 형식 전체가 옛 라이브러리로 남는다(`ShaderLibraryCook.h` JobsFailed).
 - `EngineRenderResources::Open`은 공급자 경로에서 `Project` 집합을 열지 않는다. `ApplyShaderUpdates`는 Engine 집합만 본다. `RendererGpu`는 `Project` 집합을 Open 때 날 포인터로 한 번 쥔다. 머티리얼 문맥은 그 집합이 있을 때만 설치된다.
-- 전역 묶음 원천(`MaterialCookShaderBundles()`)은 형식 사실·실행 안 표·rebuilder를 Bind해야 쓴다. commandlet은 제품 처리기 표가 사는 동안 Bind를 쥔다(`ProductAssetSetup`). Bind는 배타적이고(Busy), 다시 만든 수·job 수(`rebuilt_`·`jobs_`)는 Collect 뒤 호스트가 읽는다. 쿠킹 단계의 원천 사용 수(`uses_`)는 ShaderCompiler 안에 있고 원자적이지 않다.
+- 전역 묶음 원천(`MaterialCookShaderBundles()`)은 형식 사실·실행 안 표·rebuilder를 Bind해야 쓴다. commandlet은 제품 처리기 표가 사는 동안 Bind를 쥔다(명령 실행 파일의 `CommandletCookProcessors` — 공용 묶음 `ProductCookProcessors`는 Bind하지 않는다, RocksStrata 39장 STD212). Bind는 배타적이고(Busy), 다시 만든 수·job 수(`rebuilt_`·`jobs_`)는 Collect 뒤 호스트가 읽는다. 쿠킹 단계의 원천 사용 수(`uses_`)는 ShaderCompiler 안에 있고 원자적이지 않다.
 - 시작 순서: `RenderSceneConnection` Start가 기본 머티리얼을 요청하고, `IsReady()`는 게임 쪽 머티리얼 렌더 상태(에셋·텍스처)만 본 뒤 첫 packet에 `engineDefaultMaterial`을 싣는다. 셰이더 준비는 보지 않는다.
 
 **결정.**

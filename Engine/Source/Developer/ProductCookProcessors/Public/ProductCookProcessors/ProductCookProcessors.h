@@ -63,10 +63,8 @@ struct ProductCookProcessors {
     // 레벨(LevelPackage 4.1절 — 등록이 처리기 표의 TypeRegistry를 건다).
     LevelCookProcessor level;
     // 프리팹(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37절 — 쿠킹 평탄화, 등록이 처리기 표의
-    // TypeRegistry를 건다). 레벨 처리기의 PrefabPlacement 배치 쿠커이기도 하다(16.37.3절 B1 — 첫
-    // 등록이 한 번 건다).
+    // TypeRegistry를 건다). 레벨 처리기의 PrefabPlacement 배치 쿠커이기도 하다(16.37.3절 B1).
     PrefabCookProcessor prefab;
-    bool prefabPlacementLinked = false;
     MaterialCookProcessor material;
     // 실행 안 표·너겟에 Record가 없는 재사용 머티리얼의 묶음을 에디터 패키지로 다시 만든다(MS3d4b).
     MaterialEditorShaderSetRebuilder rebuilder{material};
@@ -75,6 +73,8 @@ struct ProductCookProcessors {
     // 머티리얼 처리기가 빌리는 형식 사실과 실행 안 셰이더 묶음 표다.
     Array<shader::ShaderFormatFacts> formats;
     MaterialShaderBundleTable bundles;
+    // 등록했는지다(묶음 하나는 표 하나에 한 번만 등록한다 — RegisterProductCookProcessors).
+    bool registered = false;
 };
 
 // state(ProductCookProcessors*)의 처리기를 table에 차례로 등록한다(머티리얼은 형식 정의를 읽고
@@ -82,7 +82,8 @@ struct ProductCookProcessors {
 // PhysicsModule 7.1.30절 PH6e3c·9.9.3절 PH9e4). 오류: null state InvalidArgument,
 // ConfigureStaticMeshCookPhysics·ConfigurePhysicsAssetCookPhysics의 오류(settings null
 // InvalidArgument·PhysicsSettings 미등록 NotFound·검증 거부 InvalidArgument — Error 로그), 형식
-// 정의 읽기 오류, 처음 실패한 등록의 오류.
+// 정의 읽기 오류, 처음 실패한 등록의 오류. 한 state는 한 번만 등록한다. 다시 부르면(실패한 뒤도)
+// InvalidArgument다 — 형식 표를 다시 읽으면 앞 등록에 건 형식 view·전역 binding이 낡는다.
 ROCKS_PRODUCTCOOKPROCESSORS_API Result<void>
 RegisterProductCookProcessors(void* state, CookProcessorTable& table) noexcept;
 

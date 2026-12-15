@@ -10,8 +10,8 @@ struct PhysicsSettings;
 // nav 관여 컴포넌트가 area modifier를 낼 때 받는 수집 문맥이다(Docs/Design/Navigation 2.7.1절 —
 // NavRelevantComponent::AppendNavigationModifiers). world는 컴포넌트의 World, areas는 그
 // navigation의 area 표(이름 → 번호), physics는 쿠킹 convex 표면 정점을 꺼낼 물리 설정이다.
-// warnings가 있으면 컴포넌트가 남기는 건너뜀 Warning을 대상마다 한 번으로 줄인다(없으면 매번).
-// warnings가 있으면 컴포넌트가 남기는 건너뜀 Warning을 대상마다 한 번으로 줄인다(없으면 매번).
+// warnings가 있으면 컴포넌트가 남기는 건너뜀 Warning을 대상마다 한 번으로 줄인다. null이면(시험·
+// 도구가 AppendNavigationModifiers를 바로 부를 때) 건너뜀마다 Warning을 낸다.
 //
 // 사용 예:
 //   Result<NavModifierAreas> resolved = ResolveNavModifierAreas(context.areas, area, replace);
