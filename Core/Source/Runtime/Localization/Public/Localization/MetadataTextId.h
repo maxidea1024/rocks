@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Result.h>
 #include <Localization/Catalog.h>
 
 namespace rocks {
@@ -43,5 +44,21 @@ constexpr Guid MetadataEnumeratorItem(int64 value) noexcept {
 // 사용 예:
 //   const TextId id = CategoryTextId("Rendering|Lighting");
 ROCKS_LOCALIZATION_API TextId CategoryTextId(StringView path) noexcept;
+
+// 메타데이터 번역 파일 키의 글자 수다(Core Guid "{}" 표준형 — 소문자 16진수 32자와 하이픈 넷).
+inline constexpr usize MetadataTextKeyChars = 36;
+
+// 메타데이터 번역 파일(`<언어>/Meta/<모듈>.json5`)의 항목 키를 TextId로 읽는다(Docs/Design/
+// Localization 7.3절 "LZ5a2a 구현 규칙"). 키는 Core Guid "{}" 표준형만 받는다 — 소문자 16진수,
+// 8-4-4-4-12 자리의 하이픈. 파일 키의 표기가 하나라야 diff·찾기가 흔들리지 않으므로 대문자·
+// 하이픈 없는 32자·중괄호 표기는 받지 않는다. text-sync가 쓰고 catalog 읽기·검사 도구가 읽는다.
+// 할당하지 않는다.
+//
+// 사용 예:
+//   auto id = TryParseMetadataTextKey("3f2a9c1e-7b4d-4e8f-9a01-2c3d4e5f6a7b");
+//   if (!id) { /* 표준형이 아니다 — 그 항목을 거부한다 */ }
+//
+// 오류: 표준형이 아니거나 0 id(빈 Guid — 메타데이터 문구가 아니다)면 InvalidArgument.
+ROCKS_LOCALIZATION_API Result<TextId> TryParseMetadataTextKey(StringView key) noexcept;
 
 } // namespace rocks

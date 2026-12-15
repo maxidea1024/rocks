@@ -48,8 +48,8 @@ Result<void> JoinCluster(ConstructionContext& transaction, Span<const ObjectHand
 } // namespace
 
 Result<LevelAdoption> AdoptLevelBody(Allocator& allocator, World& world, WorldBodyStage& stage,
-                                     LevelAdoptOptions&& options,
-                                     LevelBodyAdoptChecks checks) noexcept {
+                                     LevelAdoptOptions&& options, LevelBodyAdoptChecks checks,
+                                     LevelBodyLoaded loaded) noexcept {
     auto permit = world.BeginExternalCreation();
     if (!permit) {
         return Result<LevelAdoption>::Failure(permit.Error());
@@ -92,6 +92,11 @@ Result<LevelAdoption> AdoptLevelBody(Allocator& allocator, World& world, WorldBo
             LogLevelDiagnostics(checks.level, LevelCheckPoint::CookedLoad, found.View());
             return Result<LevelAdoption>::Failure(ErrorCode::CorruptData);
         }
+    }
+
+    // 편입(등록) 전 콜백이다(40.8절 5 — 리플렉션 밖 데이터를 등록 전에 읽는다).
+    if (loaded.function != nullptr) {
+        loaded.function(loaded.user, root.Handle());
     }
 
     auto adopted = world.AdoptLevel(Move(root), Move(options));

@@ -2,6 +2,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Platform/Atomics.h>
 #include <Platform/Fatal.h>
 #include <PlatformWindow/Window.h>
 #include <Task/WorkerScheduler.h>
@@ -150,6 +151,9 @@ struct FontText::DistanceFieldWorker {
     WorkerScheduler scheduler;
     // 진행 중(또는 끝났지만 아직 거두지 않은) 생성 Task다.
     WorkerTaskHandle task;
+    // Task 본문이 일을 마쳤으면 1이다(본문이 깨우기 직전에 release로 쓰고, Task를 거둘 때 0으로
+    // 되돌린다). 깨움이 scheduler의 완료 게시보다 먼저 오므로 Pump가 이 값을 보고 게시를 기다린다.
+    uint32 bodyFinished = 0;
     // 마지막으로 남긴 Task 실패 오류다.
     ErrorCode reportedError = ErrorCode::None;
 };
@@ -518,6 +522,15 @@ Result<bool> FontText::PumpDistanceFields() noexcept {
     // 끝난 Task를 거둔다(실패는 남기고 다음 Task가 남은 작업을 다시 한다).
     WorkerTaskHandle& task = worker_->task;
     if (task.IsValid()) {
+        // 본문은 끝났는데 scheduler가 아직 완료를 게시하지 않았으면 게시를 기다린다 — 본문의
+        // 깨움으로 온 Pump가 Running을 보고 다음 Task를 띄우지 않으면 남은 작업이 대기 상한까지
+        // 멈춘다(UO2c 리뷰 L2). 본문이 이미 돌아왔으므로 기다림은 scheduler의 마무리뿐이다.
+        if (platform::AtomicLoad<platform::MemoryOrder::Acquire>(&worker_->bodyFinished) != 0) {
+            if (auto waited = WaitDistanceFieldTask(); !waited) {
+                return Result<bool>::Failure(waited.Error());
+            }
+        }
+
         auto status = task.Status();
         if (!status) {
             return Result<bool>::Failure(status.Error());
@@ -526,6 +539,7 @@ Result<bool> FontText::PumpDistanceFields() noexcept {
         if (IsFontTextTaskDone(status.Value().state)) {
             worker_->Report(status.Value().state, status.Value().error);
             task.Reset();
+            platform::AtomicStore<platform::MemoryOrder::Relaxed>(&worker_->bodyFinished, 0u);
         }
     }
 
@@ -533,9 +547,12 @@ Result<bool> FontText::PumpDistanceFields() noexcept {
     const uint32 committed = cache_->CommitDistanceFields();
     if (!task.IsValid() && cache_->PendingDistanceFieldCount() > 0) {
         text::GlyphCache* const cache = cache_.Get();
+        uint32* const bodyFinished = &worker_->bodyFinished;
         auto body = Function<void(WorkerTaskContext&)>::TryCreate(
-            allocator_, [cache](WorkerTaskContext& context) noexcept {
+            allocator_, [cache, bodyFinished](WorkerTaskContext& context) noexcept {
                 if (auto made = cache->GenerateDistanceFields(DistanceFieldJobBudget); !made) {
+                    context.Fail(made.Error());
+                    platform::AtomicStore<platform::MemoryOrder::Release>(bodyFinished, 1u);
                     // 실패 전에 만든 결과가 있을 때만 깨운다: 메모리 부족이 이어질 때 Step이 쉬지
                     // 않고 Task를 다시 띄우지 않게, 반영할 것이 없으면 다음 시도는 다른 일로
                     // 깨거나 Run의 대기 상한 뒤다(리뷰 L4). 반영하면 그 수가 0이 되므로 깨움이
@@ -544,11 +561,12 @@ Result<bool> FontText::PumpDistanceFields() noexcept {
                         platform::WakeMessageWait();
                     }
 
-                    context.Fail(made.Error());
                     return;
                 }
 
-                // 게임 lane의 대기를 깨워 다음 Step의 Pump가 결과를 반영하게 한다.
+                // 게임 lane의 대기를 깨워 다음 Step의 Pump가 결과를 반영하게 한다. 끝남 표시를
+                // 먼저 써서 깨어난 Pump가 이 Task를 거두고 다음 Task를 띄우게 한다.
+                platform::AtomicStore<platform::MemoryOrder::Release>(bodyFinished, 1u);
                 platform::WakeMessageWait();
             });
         if (!body) {
@@ -585,6 +603,7 @@ Result<void> FontText::FinishPendingDistanceFields() noexcept {
 
         worker_->Report(status.Value().state, status.Value().error);
         task.Reset();
+        platform::AtomicStore<platform::MemoryOrder::Relaxed>(&worker_->bodyFinished, 0u);
     }
 
     // 남은 작업은 이 스레드에서 만들고 반영한다.

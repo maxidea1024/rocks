@@ -7,15 +7,16 @@
 #include <Cloth/ClothSolver.h>
 #include "../Private/ClothSolverInternal.h"
 
-// 천 solver CX3c 시험이다(Docs/Design/ClothSimulation 9.5.5절): 각도·기울기, 요소 목록, rest
-// angle, 색칠, buckled, 적용 golden, 강성 번호, 켜짐, 진행. Atan2 다항식은 Core 시험이 본다.
+// 천 solver CX3c 시험이다(Docs/Design/ClothSimulation 9.5.5절): 각도·기울기(독립 float32 모사
+// golden·중심 차분), 요소 목록, rest angle, 색칠, buckled, 적용 golden, 강성 번호, 켜짐, 진행.
 using namespace rocks;
 namespace cloth_bending_tests_file {
 
 namespace {
 
 constexpr float BendingTestDelta = 1.0f / 60.0f;
-constexpr float BendingTestFree = 1.0f;
+// 동적 입자의 MaxDistance 값이다(최대 거리 구속이 닿지 않게 크다).
+constexpr float BendingTestFree = 1000.0f;
 constexpr float BendingTestPi = 3.1415926535897932f;
 constexpr float BendingTestHalfPi = 1.5707963267948966f;
 // 공유 가장자리 중점에서 맞은편 점까지 거리(5√2)다 — 이 높이로 세우면 90° 접힘이다.
@@ -29,6 +30,17 @@ const Vec3 BendingTestFlat[] = {Vec3(0.0f, 0.0f, 0.0f), Vec3(10.0f, 0.0f, 0.0f),
 const Vec3 BendingTestFolded[] = {Vec3(0.0f, 0.0f, 0.0f), Vec3(10.0f, 0.0f, 0.0f),
                                   Vec3(0.0f, 10.0f, 0.0f), Vec3(5.0f, 5.0f, BendingTestFoldHeight)};
 const uint32 BendingTestSquareIndices[] = {0, 1, 2, 2, 1, 3};
+// 공유 가장자리 p1–p2가 축과 나란하지 않은 일반 도형이다(p1, p2, p3, p4 순서). 기울기 네 개의
+// 성분이 모두 다르다.
+const Vec3 BendingTestSkew[] = {Vec3(10.0f, 7.0f, 3.0f), Vec3(1.0f, 2.0f, 1.0f),
+                                Vec3(4.0f, 9.0f, 8.0f), Vec3(3.0f, -2.0f, 6.0f)};
+// 판별 golden 도형이다(입자 0..3, 요소 (1, 2, 0, 3)). 역질량 (0, 0.7, 0.3, 0.6)과 k = 1·rest 0에서
+// S·(invM·g), 분모 a + (b + (c + d)), Δ·(1/분모) 세 대안이 모두 다른 bit를 낸다.
+const Vec3 BendingTestGolden[] = {Vec3(0.0f, 0.0f, 0.0f), Vec3(10.0f, 0.0f, 0.0f),
+                                  Vec3(0.0f, 10.0f, 0.0f), Vec3(7.0f, 8.0f, 5.0f)};
+// 중심 차분 간격·허용치다(float 모사에서 오차 2e-6, 기울기 크기 0.09–0.15).
+constexpr float BendingTestDifferenceStep = 0.03f;
+constexpr float BendingTestDifferenceTolerance = 1.0e-4f;
 
 // 단계 함수 시험용 입자 상태와 LOD 하나다(앞 offset칸은 원점·역질량 1).
 struct BendingTestDirect {
@@ -185,6 +197,17 @@ ClothSolverFrame BendingTestFrame(Span<const Mat4> bones) noexcept {
     return frame;
 }
 
+// 네 입자 중 하나라도 actual과 expected가 다르면 참이다.
+bool BendingTestAnyDiffers(const Vec3* actual, const Vec3* expected, usize count) noexcept {
+    for (usize i = 0; i < count; ++i) {
+        if (!(actual[i] == expected[i])) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 float BendingTestSolverAngle(const ClothSolver& solver) noexcept {
     const Span<const Vec3> positions = solver.Positions(0);
     return cloth_solver::BendingAngle(positions[1], positions[2], positions[0], positions[3]);
@@ -206,6 +229,9 @@ TEST(ClothBending_AngleAndGradients) {
     CHECK(cloth_solver::BendingAngle(folded[1], folded[2], Vec3(5.0f, 5.0f, 0.0f), folded[3]) ==
           0.0f);
     CHECK(cloth_solver::BendingAngle(folded[1], folded[2], folded[0], folded[0]) == BendingTestPi);
+    // 일반 p = q: sin 성분이 −0이어도 UE Atan2(−0, −1)처럼 +π다.
+    const Vec3* skew = BendingTestSkew;
+    CHECK(cloth_solver::BendingAngle(skew[0], skew[1], skew[2], skew[2]) == BendingTestPi);
 
     // |C1| = 1e-6: GetSafeNormal은 0이고 SafeDivide는 단위 법선이다.
     const Vec3 tiny[] = {Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0e-3f, 0.0f, 0.0f),
@@ -236,6 +262,45 @@ TEST(ClothBending_AngleAndGradients) {
     }
 
     CHECK(!(direct.state.p[3] == tiny[3]));
+}
+
+// 일반 도형의 각도·기울기 bit golden(독립 numpy float32 모사)과 float 중심 차분 비교다. 각도는
+// double 기준값 −1.7232791723748764와 3.1e-7 차이다.
+TEST(ClothBending_GradientGolden) {
+    const Vec3* skew = BendingTestSkew;
+    const float angle = cloth_solver::BendingAngle(skew[0], skew[1], skew[2], skew[3]);
+    CHECK(angle == -0x1.b928d8p+0f);
+    CHECK(BendingTestNear(angle, -1.7232791723748764, 1.0e-6));
+    Vec3 gradients[4];
+    cloth_solver::BendingGradients(skew[0], skew[1], skew[2], skew[3], gradients);
+    const Vec3 expected[] = {Vec3(0x1.4b8ae8p-6f, -0x1.0008a8p-4f, 0x1.0b1968p-4f),
+                             Vec3(-0x1.bd0c5p-5f, 0x1.9ffeacp-5f, 0x1.e15d56p-4f),
+                             Vec3(-0x1.2d03f8p-5f, 0x1.988562p-4f, -0x1.580488p-4f),
+                             Vec3(0x1.222568p-4f, -0x1.687c1p-4f, -0x1.947234p-4f)};
+    for (usize k = 0; k < 4; ++k) {
+        CHECK(gradients[k] == expected[k]);
+    }
+
+    for (usize k = 0; k < 4; ++k) {
+        for (usize axis = 0; axis < 3; ++axis) {
+            const float h = BendingTestDifferenceStep;
+            const Vec3 offset(axis == 0 ? h : 0.0f, axis == 1 ? h : 0.0f, axis == 2 ? h : 0.0f);
+            Vec3 plus[4];
+            Vec3 minus[4];
+            for (usize i = 0; i < 4; ++i) {
+                plus[i] = skew[i];
+                minus[i] = skew[i];
+            }
+
+            plus[k] = plus[k] + offset;
+            minus[k] = minus[k] - offset;
+            const float difference =
+                (cloth_solver::BendingAngle(plus[0], plus[1], plus[2], plus[3]) -
+                 cloth_solver::BendingAngle(minus[0], minus[1], minus[2], minus[3])) /
+                (2.0f * BendingTestDifferenceStep);
+            CHECK(BendingTestNear(difference, gradients[k][axis], BendingTestDifferenceTolerance));
+        }
+    }
 }
 
 // 정사각형 요소 (1, 2, 0, 3), 비다양체 가장자리의 모든 쌍, 반대 감기 삼각형 둘의 p = q 요소. 네
@@ -401,13 +466,15 @@ TEST(ClothBending_Buckled) {
     CHECK(!(direct.state.p[3] == BendingTestFolded[3]));
 }
 
-// 요소 하나의 네 입자 이동(같은 float 식), Δ의 π/4 자르기, 분모 0이면 그대로, 고정 입자는 비트가
-// 그대로다.
+// 요소 하나의 네 입자 이동 bit golden(독립 float32 모사)과 Δ의 π/4 자르기, 분모 0이면 그대로,
+// 고정 입자는 비트가 그대로다. 자른 경우에서 대안 셋(S·(invM·g), 분모 오른쪽 결합, 역수 곱)이 다른
+// bit임을 시험 안에서 보인다.
 TEST(ClothBending_ApplyGolden) {
     SystemAllocator allocator;
     BendingTestDirect direct(allocator);
-    REQUIRE(direct.Init(Span<const Vec3>(BendingTestFolded, 4), {}));
-    const float inverseMasses[] = {0.0f, 1.0f, 0.5f, 0.3f};
+    const Vec3* start = BendingTestGolden;
+    REQUIRE(direct.Init(Span<const Vec3>(start, 4), {}));
+    const float inverseMasses[] = {0.0f, 0.7f, 0.3f, 0.6f};
     for (usize i = 0; i < 4; ++i) {
         direct.state.invM[i] = inverseMasses[i];
     }
@@ -419,26 +486,15 @@ TEST(ClothBending_ApplyGolden) {
     REQUIRE(elements.buckled.TryPushBack(0));
     elements.stiffness.table[0] = 0.3f;
 
-    const Vec3* start = BendingTestFolded;
-    Vec3 gradients[4];
-    cloth_solver::BendingGradients(start[1], start[2], start[0], start[3], gradients);
-    const float angle = cloth_solver::BendingAngle(start[1], start[2], start[0], start[3]);
-    const float denominator = ((inverseMasses[1] * gradients[0].LengthSquared() +
-                                inverseMasses[2] * gradients[1].LengthSquared()) +
-                               inverseMasses[0] * gradients[2].LengthSquared()) +
-                              inverseMasses[3] * gradients[3].LengthSquared();
-
     cloth_solver::ApplyBendingElements(direct.state, elements);
-    const float scale = (0.3f * (angle - 0.2f)) / denominator;
-    for (usize k = 0; k < 4; ++k) {
-        const uint32 particle = element[k];
-        CHECK(direct.state.p[particle] ==
-              start[particle] - (scale * inverseMasses[particle]) * gradients[k]);
+    const Vec3 golden[] = {start[0], Vec3(0x1.399746p+3f, -0x1.9a2e42p-3f, 0x1.11742ap-1f),
+                           Vec3(-0x1.adb69p-4f, 0x1.3ca492p+3f, 0x1.fbd7cp-3f),
+                           Vec3(0x1.d86a6p+2f, 0x1.0c353p+3f, 0x1.2795ap+2f)};
+    for (usize i = 0; i < 4; ++i) {
+        CHECK(direct.state.p[i] == golden[i]);
     }
 
-    CHECK(direct.state.p[0] == start[0]);
-
-    // k = 1·rest 0이면 Δ = π/2가 π/4로 잘린다.
+    // k = 1·rest 0이면 Δ = 0.955가 π/4로 잘린다.
     for (usize i = 0; i < 4; ++i) {
         direct.state.p[i] = start[i];
     }
@@ -446,12 +502,41 @@ TEST(ClothBending_ApplyGolden) {
     elements.restAngles[0] = 0.0f;
     elements.stiffness.table[0] = 1.0f;
     cloth_solver::ApplyBendingElements(direct.state, elements);
-    const float clamped = (BendingTestPi * 0.25f) / denominator;
+    const Vec3 clamped[] = {start[0], Vec3(0x1.29c91cp+3f, -0x1.636e4p-1f, 0x1.d9e85p+0f),
+                            Vec3(-0x1.745b1ep-2f, 0x1.345d28p+3f, 0x1.b80e98p-1f),
+                            Vec3(0x1.0a502cp+3f, 0x1.2a502cp+3f, 0x1.d6bf5p+1f)};
+    for (usize i = 0; i < 4; ++i) {
+        CHECK(direct.state.p[i] == clamped[i]);
+    }
+
+    Vec3 gradients[4];
+    cloth_solver::BendingGradients(start[1], start[2], start[0], start[3], gradients);
+    float terms[4];
+    for (usize k = 0; k < 4; ++k) {
+        terms[k] = inverseMasses[element[k]] * gradients[k].LengthSquared();
+    }
+
+    const float delta = BendingTestPi * 0.25f;
+    const float denominator = ((terms[0] + terms[1]) + terms[2]) + terms[3];
+    const float rightDenominator = terms[0] + (terms[1] + (terms[2] + terms[3]));
+    const float scale = delta / denominator;
+    const float rightScale = delta / rightDenominator;
+    const float reciprocalScale = delta * (1.0f / denominator);
+    Vec3 grouped[4];
+    Vec3 right[4];
+    Vec3 reciprocal[4];
     for (usize k = 0; k < 4; ++k) {
         const uint32 particle = element[k];
-        CHECK(direct.state.p[particle] ==
-              start[particle] - (clamped * inverseMasses[particle]) * gradients[k]);
+        const float mass = inverseMasses[particle];
+        CHECK(clamped[particle] == start[particle] - (scale * mass) * gradients[k]);
+        grouped[particle] = start[particle] - scale * (mass * gradients[k]);
+        right[particle] = start[particle] - (rightScale * mass) * gradients[k];
+        reciprocal[particle] = start[particle] - (reciprocalScale * mass) * gradients[k];
     }
+
+    CHECK(BendingTestAnyDiffers(clamped, grouped, 4));
+    CHECK(BendingTestAnyDiffers(clamped, right, 4));
+    CHECK(BendingTestAnyDiffers(clamped, reciprocal, 4));
 
     // 네 점이 한 자리면 기울기·분모가 0이라 움직이지 않는다.
     const Vec3 same(1.0f, 2.0f, 3.0f);
@@ -645,6 +730,39 @@ TEST(ClothBending_RuntimeChanges) {
 
         REQUIRE(solver.Step(frame));
         CHECK(BendingTestSolverAngle(solver) < BendingTestHalfPi - MovedMargin);
+    }
+}
+
+// Step은 bucklingRatio를 [0, 1]로 자른다(UE FMath::Clamp): −1은 0, 2와 NaN은 1과 같은 bit다.
+// 자르지 않으면 NaN 비교가 거짓이라 buckled가 되지 않는다.
+TEST(ClothBending_BucklingRatioClamp) {
+    SystemAllocator allocator;
+    const Mat4 bones[] = {Mat4::Identity()};
+    const ClothSolverFrame frame = BendingTestFrame(Span<const Mat4>(bones, 1));
+    const float ratios[] = {0.0f, 1.0f, -1.0f, 2.0f, platform::PlatformMath::QuietNaN<float>()};
+    const usize same[] = {0, 1, 0, 1, 1};
+    constexpr usize RatioCount = sizeof(ratios) / sizeof(ratios[0]);
+    Vec3 results[RatioCount][4];
+    for (usize r = 0; r < RatioCount; ++r) {
+        ClothingData data(allocator);
+        REQUIRE(BendingTestFoldedCloth(data, allocator));
+        data.config.flatnessRatio = ClothWeightedValue{0.5f, 0.5f};
+        data.config.bendingStiffnessWeighted = ClothWeightedValue{0.0f, 0.0f};
+        data.config.bucklingStiffnessWeighted = ClothWeightedValue{1.0f, 1.0f};
+        data.config.bucklingRatio = ratios[r];
+        ClothSolver solver(allocator);
+        REQUIRE(solver.AddCloth(data, frame));
+        REQUIRE(solver.SetActiveLod(0, 0));
+        REQUIRE(solver.Step(frame));
+        for (usize i = 0; i < 4; ++i) {
+            results[r][i] = solver.Positions(0)[i];
+        }
+    }
+
+    CHECK(!BendingTestAnyDiffers(results[0], BendingTestFolded, 4));
+    CHECK(BendingTestAnyDiffers(results[1], BendingTestFolded, 4));
+    for (usize r = 2; r < RatioCount; ++r) {
+        CHECK(!BendingTestAnyDiffers(results[r], results[same[r]], 4));
     }
 }
 
