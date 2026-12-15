@@ -625,11 +625,24 @@ TEST(PlumeVm_VerifierRejectsExternalDeclarations) {
     }
 
     {
-        // 정의되지 않은 flag bit.
+        // 정의되지 않은 flag bit(RequiresSerial·Pure 밖).
+        constexpr uint8 UnknownFlag = 0x04;
         PlumeVmProgramBuilder builder;
-        builder.AddExternal(0, "Flags", 0, 0, 0x02);
+        builder.AddExternal(0, "Flags", 0, 0, UnknownFlag);
         builder.Emit(PlumeVmOp::Done, {});
         CHECK(Rejected(TryLoadBuilt(builder), PlumeVmLoadError::BadExternal));
+    }
+
+    {
+        // 순수 표지는 받는다(실행은 보지 않는다 — 직렬 실행 아님).
+        PlumeVmProgramBuilder builder;
+        builder.AddExternal(0, "Pure", 0, 0, PlumeVmExternalPure);
+        builder.Emit(PlumeVmOp::Done, {});
+        const Array<uint8> bytes = Assemble(builder);
+        PlumeVmProgram program;
+        PlumeVmLoadRejection rejection;
+        REQUIRE(static_cast<bool>(PlumeVmProgram::Load(bytes.View(), program, rejection)));
+        CHECK(!program.RequiresSerial());
     }
 
     {

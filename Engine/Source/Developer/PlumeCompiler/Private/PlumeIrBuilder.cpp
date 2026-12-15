@@ -245,7 +245,7 @@ uint32 PlumeIrBuilder::AddExternal(uint16 portSlot, StringView name, Span<const 
         return index;
     }
 
-    if ((flags & ~PlumeVmExternalRequiresSerial) != 0) {
+    if ((flags & ~PlumeVmExternalKnownFlags) != 0) {
         Fail(ErrorCode::InvalidArgument, "external function flags are not valid");
         return index;
     }

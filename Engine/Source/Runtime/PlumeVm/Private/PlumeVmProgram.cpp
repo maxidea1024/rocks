@@ -561,7 +561,7 @@ Result<void> PlumeVmProgram::Load(Span<const uint8> bytes, PlumeVmProgram& out,
             return fail();
         }
 
-        if (!nameOk || reserved != 0 || (entry.flags & ~PlumeVmExternalRequiresSerial) != 0) {
+        if (!nameOk || reserved != 0 || (entry.flags & ~PlumeVmExternalKnownFlags) != 0) {
             failure = Reject(PlumeVmLoadError::BadExternal, start);
             return fail();
         }
