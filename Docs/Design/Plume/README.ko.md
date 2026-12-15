@@ -1,6 +1,6 @@
 # Plume — VFX 시스템 설계
 
-기준일: 2026-12-15 · 개정 12 · 상태: **PU4e 설계**(결정 PUD1–PUD85 권장안으로 확정, PU4b1 구현 리뷰 반영 — 24.7절). PU0 끝, PU1 `PlumeVm` 구현·시험 끝(개정 3에 구현 정정 반영), PU2 `Plume` 뼈대(5.8절) 완료, PU3a 자산 클래스(4.11절) 완료, PU3b 스크립트 그래프 스키마(6.11절) 완료, PU4a 컴파일러 IR·VM 백엔드(6.12절) 완료, PU4b1 그래프 앞단 틀(6.12.4절) 완료, PU4b2 연산 낮추기(6.12.5절) 완료(구현 리뷰 반영 — 24.8절), PU4c 호출과 즉시 상수 설계(6.12.7절), PU4c1 호출 인라인·별칭·static 전파 완료(구현 리뷰 반영 — 24.10절), PU4c2 즉시 상수·`Plume.Assignment`·번역기 상수 완료(구현 리뷰 반영 — 24.11절, 메시지 code 43개), PU4d 최적화·이전 값·Plume 코드 설계(6.12.9절 — PU4d1–PU4d4, 설계 리뷰 반영 — 24.12절). PU4d1 IR 최적화(조립기 공통식·VM 접기·상수 조건 select·리터럴 한도) 완료(구현 리뷰 반영 — 24.13절). PU4d2 `Particles.Initial.`·`Particles.Previous.` 완료(구현 리뷰 반영 — 24.14절). PU4d3 Plume 코드 구문(어휘·파서·나무 글, 메시지 code 47개) 완료(구현 리뷰 반영 — 24.15절). PU4d4a Plume 코드 노드 틀(위치 메시지·`expression`·핀·지역·타입·연산·식 꼴, 메시지 code 61개) 완료(구현 리뷰 반영 — 24.16절). PU4d4b1 Plume 코드 내장 함수(함수 틀·수학·행렬) 완료(구현 리뷰 반영 — 24.17절). PU4d4b2 Plume 코드 난수·해시(`rand`·`rand_float`·`rand_int` seed 판 포함·`hash`·`hash_float`) 완료(구현 리뷰 반영 — 24.18절, PUO11). PU4d4c1 Plume 코드 맵 읽기(가장 긴 앞부분 이름·모은 표·모으기 반복) 완료(구현 리뷰 반영 — 24.19절, PUO12). PU4d4c2 Plume 코드 맵 쓰기(아는 이름만·성분·복합 대입·맵 출력 사슬) 완료(구현 리뷰 반영 — 24.20절). PU4d4d Plume 코드 `if`·`for`(두 쪽 select 합치기·seed 호출 번호 실행 값·상수 펼침·중첩 곱 상한 256) 완료(구현 리뷰 반영 — 24.21절). PUO12 닫음(PUD80 — 코드 읽기는 떨어진 값을 기록하지 않음). PU4e 합성·결과 형식·캐시·메시지 설계(6.12.11절 — PU4e1–PU4e5).
+기준일: 2026-12-15 · 개정 13 · 상태: **PU4e 설계·리뷰 반영(24.22절)**(결정 PUD1–PUD93 권장안으로 확정, PU4b1 구현 리뷰 반영 — 24.7절). PU0 끝, PU1 `PlumeVm` 구현·시험 끝(개정 3에 구현 정정 반영), PU2 `Plume` 뼈대(5.8절) 완료, PU3a 자산 클래스(4.11절) 완료, PU3b 스크립트 그래프 스키마(6.11절) 완료, PU4a 컴파일러 IR·VM 백엔드(6.12절) 완료, PU4b1 그래프 앞단 틀(6.12.4절) 완료, PU4b2 연산 낮추기(6.12.5절) 완료(구현 리뷰 반영 — 24.8절), PU4c 호출과 즉시 상수 설계(6.12.7절), PU4c1 호출 인라인·별칭·static 전파 완료(구현 리뷰 반영 — 24.10절), PU4c2 즉시 상수·`Plume.Assignment`·번역기 상수 완료(구현 리뷰 반영 — 24.11절, 메시지 code 43개), PU4d 최적화·이전 값·Plume 코드 설계(6.12.9절 — PU4d1–PU4d4, 설계 리뷰 반영 — 24.12절). PU4d1 IR 최적화(조립기 공통식·VM 접기·상수 조건 select·리터럴 한도) 완료(구현 리뷰 반영 — 24.13절). PU4d2 `Particles.Initial.`·`Particles.Previous.` 완료(구현 리뷰 반영 — 24.14절). PU4d3 Plume 코드 구문(어휘·파서·나무 글, 메시지 code 47개) 완료(구현 리뷰 반영 — 24.15절). PU4d4a Plume 코드 노드 틀(위치 메시지·`expression`·핀·지역·타입·연산·식 꼴, 메시지 code 61개) 완료(구현 리뷰 반영 — 24.16절). PU4d4b1 Plume 코드 내장 함수(함수 틀·수학·행렬) 완료(구현 리뷰 반영 — 24.17절). PU4d4b2 Plume 코드 난수·해시(`rand`·`rand_float`·`rand_int` seed 판 포함·`hash`·`hash_float`) 완료(구현 리뷰 반영 — 24.18절, PUO11). PU4d4c1 Plume 코드 맵 읽기(가장 긴 앞부분 이름·모은 표·모으기 반복) 완료(구현 리뷰 반영 — 24.19절, PUO12). PU4d4c2 Plume 코드 맵 쓰기(아는 이름만·성분·복합 대입·맵 출력 사슬) 완료(구현 리뷰 반영 — 24.20절). PU4d4d Plume 코드 `if`·`for`(두 쪽 select 합치기·seed 호출 번호 실행 값·상수 펼침·중첩 곱 상한 256) 완료(구현 리뷰 반영 — 24.21절). PUO12 닫음(PUD80 — 코드 읽기는 떨어진 값을 기록하지 않음). PU4e 합성·결과 형식·캐시·메시지 설계(6.12.11절 — PU4e1–PU4e5).
 
 Plume은 Rocks의 VFX(입자 효과) 시스템이다. UE 5.8 Niagara에 대응한다(사용자 결정 2026-12-14: "언리얼의 나이아가라 시스템을 도입해야함. 이름은 Plume임"). 범위는 런타임만이 아니라 Rocks Strata 안의 편집기까지 완성하는 것이다. 이 문서는 UE 5.8.4 원본 조사(2장)를 바탕으로 Plume의 데이터 모델·실행 모델·렌더·게임 연결·편집기·단계를 정한다.
 
@@ -10,7 +10,7 @@ Plume은 Rocks의 VFX(입자 효과) 시스템이다. UE 5.8 Niagara에 대응�
 | UE 기준 | 로컬 클론 `C:\github\UnrealEngine` 5.8.4 `release`(commit `f45729c0b6f0`) |
 | 코드 기준 | `origin/feature/engine-runtime` `48ef381d7`(2026-12-14) |
 | 이름 | 시스템 이름 **Plume**. 모듈·타입 접두 `Plume`. 효과 컴포넌트는 CD16의 `EffectComponent` 그대로. UE 이름은 3장 대응표와 근거 열에만 적는다 |
-| 식별자 | 단계 PU0–PU24(20장), 결정 PUD1–PUD85(21장), 다른 문서 개정 요청 PUR1–PUR15(23장), 열린 항목 PUO1–PUO12(23장) |
+| 식별자 | 단계 PU0–PU24(20장), 결정 PUD1–PUD93(21장), 다른 문서 개정 요청 PUR1–PUR15(23장), 열린 항목 PUO1–PUO12(23장) |
 
 ## UE 경로 약어
 
@@ -63,7 +63,7 @@ Plume은 Rocks의 VFX(입자 효과) 시스템이다. UE 5.8 Niagara에 대응�
 | [18-EditorTools](18-EditorTools.ko.md) | 개요 그래프, 매개변수 패널, 타임라인, 커브, 디버거, 굽기·기록 화면, 규모 모드, 검증, 마법사 |
 | [19-ContentLibrary](19-ContentLibrary.ko.md) | 기본 모듈·동적 입력·함수·템플릿 라이브러리 |
 | [20-Stages](20-Stages.ko.md) | 단계 PU0–PU24, 선행, 완료 기준 |
-| [21-Decisions](21-Decisions.ko.md) | 결정 PUD1–PUD85, 버린 대안 |
+| [21-Decisions](21-Decisions.ko.md) | 결정 PUD1–PUD93, 버린 대안 |
 | [22-Testing](22-Testing.ko.md) | 시험·검증 방법 |
 | [23-OpenItemsAndRequests](23-OpenItemsAndRequests.ko.md) | 다른 문서 개정 요청, 열린 항목, 미확인 |
 | [24-Revisions](24-Revisions.ko.md) | 개정 기록 |
