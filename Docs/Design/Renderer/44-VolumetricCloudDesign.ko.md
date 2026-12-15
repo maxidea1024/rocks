@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 44. 볼륨 구름 설계(2026-12-16, 개정 414·VC1 세부 415·416)
+## 44. 볼륨 구름 설계(2026-12-16, 개정 414·VC1 세부 415·416·기록 417)
 
 UE 볼륨 구름(UVolumetricCloudComponent·VolumetricCloudRendering)을 들인다. 40.2절이 "구름(VC)은 설계 장을 따로 둔다"고 정했고, 머티리얼 볼륨 domain(VF5 — 40.5i절)과 `VolumetricAdvancedOutput` 노드가 이미 있어 선행이 갖춰졌다. 이 장은 범위·결정·단계를 정한다. 단계마다 세부(식·시험)는 구현 전에 덧붙인다(40장과 같다).
 
@@ -72,4 +72,9 @@ UE 볼륨 구름(UVolumetricCloudComponent·VolumetricCloudRendering)을 들인�
   - 단위(WorldIntegration): 읽기(km 그대로, albedo sRGB → 선형, 숨김이면 present 거짓).
   - 단위(Renderer): 층 기하(대기 있음·없음), 추적 구간(층 아래·안·위 카메라, 층 아래에서 위로·수평으로 보는 광선, 시작 최대 거리 넘김, 두 최대 거리 방식, 시작 거리, 깊이 버퍼 앞·자르기), 표본 수(최소·최대·배율·반사·clamp), 이중 HG(blend 0·1에서 단일 HG), octave(배율 제곱), 층 적분(octave 하나·상수 밀도 = 해석 해 단일 산란), 설정 CVar 기본값.
   - 개정 416: UE 대조로 표본 수 최대(96 × 배율과 CVar 최대의 작은 값, 2 이상)와 층 중심(대기가 있으면 대기 행성)을 바로잡고 `sample_clamp_count`를 더했다.
+- **VC1 구현 기록(개정 417).** 설계대로다.
+  - 구름 머티리얼은 광원 함수 머티리얼과 같은 사용자 자리(`Light::material`·`ResolveLightMaterial`)로 잡는다. 적재 중이면 구름 값을 보내지 않고 `pendingLoads`에 센다. 장면에 구름이 둘 이상이면 Warning 한 번이고 먼저 들어온 것을 쓴다. 숨긴 구름은 장면에 들어가지 않는다(UE `ShouldComponentAddToScene`).
+  - 렌더러 검사(`RenderLightTable::ValidateVolumetricCloud`)는 present일 때만 본다. 바닥 고도는 음수도 받는다(UE와 같다 — 범위는 UI뿐).
+  - 배치 목록의 "VolumetricCloud" 항목이 이제 나타난다(빠진 항목 Info는 둘).
+  - 시험: Renderer `VolumetricCloud` 7(층 기하·추적 구간·표본 수·이중 HG·octave·층 참조 — 해석 해 P/e와 상대 1e-6·검사·CVar), World 2, WorldIntegration 1, 배치 5 통과. 셰이더·백엔드 변경이 없어 장면 run은 VC2부터다.
 
