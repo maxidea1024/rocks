@@ -1,4 +1,4 @@
-#include "../../AssetDatabase/Tests/EditorPackageSetTestSupport.h"
+#include "CookRunScene.h"
 
 #include <AssetCooker/CookBulkSource.h>
 #include <AssetCooker/CookRun.h>
@@ -26,97 +26,10 @@ using namespace rocks::editor_set_test;
 
 namespace {
 
-// 읽기 전용(모르는 커스텀 버전) 패키지의 id다.
-constexpr uint64 ReadOnlyId = 2810;
-// Soft 장면: NeverCook X, SoftA(Soft → Leaf, bundle Ui = Leaf), SoftB(Soft → X)다.
-constexpr uint64 NeverXId = 2812;
-constexpr uint64 SoftAId = 2813;
-constexpr uint64 SoftBId = 2814;
 // Zstd 프로파일의 bulk 정렬이다.
 constexpr uint32 ZstdAlignment = 8192;
 // 열린 집합 상한 시험의 작은 상한이다.
 constexpr usize TinyOpenLimit = 1;
-const uint64 AllIds[] = {BaseId, DerivedId, HeroId, VillainId, LeafId, CycleAId, CycleBId, HubId};
-
-// 출력 하나의 사본이다.
-struct OutputRecord {
-    explicit OutputRecord(Allocator& allocator) noexcept
-        : bytes(allocator), sidecar(allocator), optional(allocator), path(allocator),
-          dependencies(allocator) {
-    }
-
-    AssetId asset{};
-    TypeId type{};
-    Array<uint8> bytes;
-    ContentHash hash{};
-    ContentHash cookKey{};
-    uint64 bulkRawBytes = 0;
-    Array<uint8> sidecar;
-    ContentHash sidecarHash{};
-    Array<uint8> optional;
-    ContentHash optionalHash{};
-    uint32 flags = 0;
-    String path;
-    Array<CookedManifestDependency> dependencies;
-    usize bundles = 0;
-};
-
-// 메모리 출력이다(failAt번째 Put이 실패 — 0은 끔).
-class MemoryOutput final : public CookOutputSink {
-public:
-    explicit MemoryOutput(Allocator& allocator) noexcept : records(allocator) {
-    }
-
-    Result<void> Put(const CookedPackage& package) noexcept override {
-        ++puts;
-        if (puts == failAt) {
-            return Result<void>::Failure(ErrorCode::Busy);
-        }
-
-        OutputRecord record(records.GetAllocator());
-        record.asset = package.asset;
-        record.type = package.type;
-        record.hash = package.hash;
-        record.cookKey = package.cookKey;
-        record.bulkRawBytes = package.bulkRawBytes;
-        record.sidecarHash = package.sidecarHash;
-        record.optionalHash = package.optionalSidecarHash;
-        record.flags = package.flags;
-        record.bundles = package.bundles.Size();
-        if (!record.bytes.TryAppend(package.bytes) || !record.sidecar.TryAppend(package.sidecar) ||
-            !record.optional.TryAppend(package.optionalSidecar) ||
-            !record.path.TryAssign(package.pathHint) ||
-            !record.dependencies.TryAppend(package.dependencies)) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        return records.TryPushBack(Move(record));
-    }
-
-    const OutputRecord* Of(uint64 id) const noexcept {
-        for (const OutputRecord& record : records) {
-            if (record.asset == FixedId(id)) {
-                return &record;
-            }
-        }
-
-        return nullptr;
-    }
-
-    usize PositionOf(uint64 id) const noexcept {
-        for (usize index = 0; index < records.Size(); ++index) {
-            if (records[index].asset == FixedId(id)) {
-                return index;
-            }
-        }
-
-        return records.Size();
-    }
-
-    Array<OutputRecord> records;
-    uint32 puts = 0;
-    uint32 failAt = 0;
-};
 
 // 대표 타입이 BaseGameAsset 계열이면 실패하는 처리기다(진단 InvalidSetting).
 class FailingProcessor final : public CookProcessor {
@@ -272,149 +185,7 @@ private:
     bool withOutput_;
 };
 
-// 실행 장면이다: 메모리 프로젝트(Sources 여덟 + 선택 읽기 전용 패키지)·색인·집합·처리기 표·대상·키.
-struct RunScene {
-    // fallback이 있으면 기본 처리기 대신 표의 fallback으로 쓴다.
-    explicit RunScene(AssetEnv& sceneEnv, bool withReadOnly = false,
-                      const CookProcessor* fallback = nullptr, bool withSoft = false) noexcept
-        : env(sceneEnv), sources(env.allocator), project(env.allocator),
-          set(env.allocator, Config(env, project)), settings(env.allocator),
-          engineContent(env.allocator),
-          table(env.allocator, env.types, fallback != nullptr ? *fallback : defaultProcessor),
-          targets(env.allocator), keys(env.allocator), profile(env.allocator) {
-        ready = MakeSources(env, sources) && project.ready && project.files.Ready() &&
-                project.files.AddFile("Base.rasset", sources.base.View()) &&
-                project.files.AddFile("Derived.rasset", sources.derived.View()) &&
-                project.files.AddDirectory("Characters") &&
-                project.files.AddFile("Characters/Hero.rasset", sources.hero.View()) &&
-                project.files.AddFile("Characters/Villain.rasset", sources.villain.View()) &&
-                project.files.AddFile("Leaf.rasset", sources.leaf.View()) &&
-                project.files.AddFile("CycleA.rasset", sources.cycleA.View()) &&
-                project.files.AddFile("CycleB.rasset", sources.cycleB.View()) &&
-                project.files.AddFile("Hub.rasset", sources.hub.View()) &&
-                (!withReadOnly || AddReadOnly()) && (!withSoft || AddSoft()) && project.Rebuild() &&
-                set.Initialize() && profile.id.TryAssign("Windows") && Push("/Game/");
-    }
-
-    bool AddReadOnly() noexcept {
-        RootRef<Package> package;
-        if (MakeAsset<TestAsset>(*env.source, ReadOnlyId, package).IsNull()) {
-            return false;
-        }
-
-        PackageWriteOptions options = EditorOptions();
-        options.customVersions = UnknownCustomVersions;
-        const Array<uint8> bytes = Write(env.allocator, *env.source, package.Handle(), options);
-        return !bytes.IsEmpty() && project.files.AddFile("ReadOnly.rasset", bytes.View());
-    }
-
-    // soft 참조 하나와 태그를 가진 TestAsset 패키지를 file에 쓴다(softTarget 0이면 참조 없음).
-    bool AddSoftAsset(StringView file, uint64 id, uint64 softTarget,
-                      Span<const PackageTagInput> tags) noexcept {
-        RootRef<Package> package;
-        const ObjectHandle asset = MakeAsset<TestAsset>(*env.source, id, package);
-        TestAsset* value = Pointer<TestAsset>(*env.source, asset);
-        if (value == nullptr ||
-            (softTarget != 0 && !value->soft.TryAssign(FixedId(softTarget), ""))) {
-            return false;
-        }
-
-        auto tagBytes = WritePackageTags(env.allocator, tags);
-        if (!tagBytes) {
-            return false;
-        }
-
-        PackageWriteOptions options = EditorOptions();
-        options.tags = tagBytes.Value().View();
-        const Array<uint8> bytes = Write(env.allocator, *env.source, package.Handle(), options);
-        return !bytes.IsEmpty() && project.files.AddFile(file, bytes.View());
-    }
-
-    bool AddSoft() noexcept {
-        auto leafText = TryFormat(env.allocator, "{}", FixedId(LeafId));
-        if (!leafText) {
-            return false;
-        }
-
-        const PackageTagInput bundle[] = {{"Bundle.Ui", leafText.Value().View()}};
-        return project.files.AddDirectory("Never") && project.files.AddDirectory("Soft") &&
-               AddSoftAsset("Never/X.rasset", NeverXId, 0, {}) &&
-               AddSoftAsset("Soft/SoftA.rasset", SoftAId, LeafId, bundle) &&
-               AddSoftAsset("Soft/SoftB.rasset", SoftBId, NeverXId, {});
-    }
-
-    bool Push(StringView path) noexcept {
-        String value(env.allocator);
-        return value.TryAssign(path) && settings.alwaysCook.TryPushBack(Move(value));
-    }
-
-    // 대상과 키를 계산한다(키 오류 없음을 요구하지 않는다 — 시험이 본다).
-    bool Prepare() noexcept {
-        CookTargetRequest targetRequest;
-        targetRequest.index = &project.index;
-        targetRequest.types = &env.types;
-        targetRequest.settings = &settings;
-        targetRequest.engineContent = &engineContent;
-        if (!ComputeCookTargets(env.allocator, targetRequest, targets)) {
-            return false;
-        }
-
-        CookKeyRequest keyRequest;
-        keyRequest.index = &project.index;
-        keyRequest.files = &project.files;
-        keyRequest.types = &env.types;
-        keyRequest.processors = &table;
-        keyRequest.targets = &targets;
-        keyRequest.profileSettings = ProfileHash();
-        return static_cast<bool>(ComputeCookKeys(env.allocator, keyRequest, keys));
-    }
-
-    static ContentHash ProfileHash() noexcept {
-        return ContentHasher::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("Windows"), 7));
-    }
-
-    CookRunRequest Request(CookOutputSink& output) noexcept {
-        CookRunRequest request;
-        request.index = &project.index;
-        request.packages = &set;
-        request.processors = &table;
-        request.targets = &targets;
-        request.keys = &keys;
-        request.profile = &profile;
-        request.profileSettings = ProfileHash();
-        request.output = &output;
-        return request;
-    }
-
-    AssetEnv& env;
-    Sources sources;
-    Project project;
-    EditorPackageSet set;
-    CookSettings settings;
-    EngineContentSettings engineContent;
-    DefaultCookProcessor defaultProcessor;
-    CookProcessorTable table;
-    CookTargetSet targets;
-    CookKeySet keys;
-    TargetProfile profile;
-    bool ready = false;
-};
-
-bool SameBytes(const Array<uint8>& left, const Array<uint8>& right) noexcept {
-    if (left.Size() != right.Size()) {
-        return false;
-    }
-
-    for (usize index = 0; index < left.Size(); ++index) {
-        if (left[index] != right[index]) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-bool HasDependency(const OutputRecord& record, uint64 id, PackageDependencyKind kind) noexcept {
+bool HasDependency(const CookRunRecord& record, uint64 id, PackageDependencyKind kind) noexcept {
     for (const CookedManifestDependency& dependency : record.dependencies) {
         if (dependency.asset == FixedId(id) && dependency.kind == kind) {
             return true;
@@ -434,15 +205,15 @@ bool HasDependency(const OutputRecord& record, uint64 id, PackageDependencyKind 
 TEST(CookRun_CooksAllTargets) {
     AssetEnv env;
     REQUIRE(env.Ready());
-    RunScene scene(env);
+    CookRunScene scene(env, false, nullptr, false);
     REQUIRE(scene.ready && scene.Prepare());
     REQUIRE(scene.targets.targets.Size() == 8);
     for (usize index = 0; index < 8; ++index) {
-        CHECK(scene.targets.targets[index].id == FixedId(AllIds[index]));
+        CHECK(scene.targets.targets[index].id == FixedId(CookRunAllIds[index]));
     }
 
     REQUIRE(!scene.keys.HasErrors());
-    MemoryOutput output(env.allocator);
+    CookRunOutput output(env.allocator);
     CookRunResult result(env.allocator);
     REQUIRE(result.diagnostics.TryPushBack(CookDiagnostic{}));
     REQUIRE(CookPackages(env.allocator, scene.Request(output), result));
@@ -461,7 +232,7 @@ TEST(CookRun_CooksAllTargets) {
         CHECK(output.PositionOf(id) < output.PositionOf(HubId));
     }
 
-    for (const OutputRecord& record : output.records) {
+    for (const CookRunRecord& record : output.records) {
         PackageReadOptions read;
         read.expectedKind = PackageKind::Cooked;
         auto contents = ReadPackage(env.allocator, record.bytes.View(), read);
@@ -483,7 +254,7 @@ TEST(CookRun_CooksAllTargets) {
         }
     }
 
-    const OutputRecord* hero = output.Of(HeroId);
+    const CookRunRecord* hero = output.Of(HeroId);
     REQUIRE(hero != nullptr);
     CHECK(hero->path.View() == "/Game/Characters/Hero" && hero->type == TestAssetType());
     // Hard → Base와 색인에 없는 Soft → SoftOnly(로드가 NotFound)다. EditorOnly → Derived는 없다.
@@ -499,7 +270,7 @@ TEST(CookRun_CooksAllTargets) {
         CHECK(!(import.asset == FixedId(DerivedId)));
     }
 
-    const OutputRecord* villain = output.Of(VillainId);
+    const CookRunRecord* villain = output.Of(VillainId);
     REQUIRE(villain != nullptr);
     CHECK(HasDependency(*villain, HeroId, PackageDependencyKind::Hard));
 
@@ -511,7 +282,7 @@ TEST(CookRun_CooksAllTargets) {
         REQUIRE(partial.keys.TryPushBack(copy));
     }
 
-    MemoryOutput skipped(env.allocator);
+    CookRunOutput skipped(env.allocator);
     CookRunRequest request = scene.Request(skipped);
     request.keys = &partial;
     REQUIRE(CookPackages(env.allocator, request, result));
@@ -524,7 +295,7 @@ TEST(CookRun_CooksAllTargets) {
         reuse[index] = scene.targets.targets[index].id == FixedId(HeroId) ? 1 : 0;
     }
 
-    MemoryOutput reused(env.allocator);
+    CookRunOutput reused(env.allocator);
     request = scene.Request(reused);
     request.reuse = reuse.View();
     REQUIRE(CookPackages(env.allocator, request, result));
@@ -538,7 +309,7 @@ TEST(CookRun_CooksAllTargets) {
 TEST(CookRun_ManifestInputsAndProfile) {
     AssetEnv env;
     REQUIRE(env.Ready());
-    RunScene scene(env, false, nullptr, true);
+    CookRunScene scene(env, false, nullptr, true);
     REQUIRE(scene.ready);
     String never(env.allocator);
     REQUIRE(never.TryAssign("/Game/Never/") && scene.settings.neverCook.TryPushBack(Move(never)));
@@ -551,15 +322,16 @@ TEST(CookRun_ManifestInputsAndProfile) {
     scene.profile.bulkCodec = CookBulkCodec::Zstd;
     scene.profile.bulkAlignment = ZstdAlignment;
     REQUIRE(scene.Prepare());
-    REQUIRE(scene.targets.excluded.Size() == 1 && scene.targets.excluded[0] == FixedId(NeverXId));
-    MemoryOutput output(env.allocator);
+    REQUIRE(scene.targets.excluded.Size() == 1 &&
+            scene.targets.excluded[0] == FixedId(CookRunNeverXId));
+    CookRunOutput output(env.allocator);
     CookRunResult result(env.allocator);
     REQUIRE(CookPackages(env.allocator, scene.Request(output), result));
     CHECK(result.diagnostics.IsEmpty());
 
-    const OutputRecord* softA = output.Of(SoftAId);
-    const OutputRecord* softB = output.Of(SoftBId);
-    const OutputRecord* hero = output.Of(HeroId);
+    const CookRunRecord* softA = output.Of(CookRunSoftAId);
+    const CookRunRecord* softB = output.Of(CookRunSoftBId);
+    const CookRunRecord* hero = output.Of(HeroId);
     REQUIRE(softA != nullptr && softB != nullptr && hero != nullptr);
     CHECK(softA->dependencies.Size() == 1 &&
           HasDependency(*softA, LeafId, PackageDependencyKind::Soft));
@@ -567,10 +339,10 @@ TEST(CookRun_ManifestInputsAndProfile) {
           softA->bundles == 1);
     // NeverCook으로 제외된 Soft 대상도 의존 목록에 남는다(쿠킹 패키지와 같아야 한다).
     CHECK(softB->dependencies.Size() == 1 &&
-          HasDependency(*softB, NeverXId, PackageDependencyKind::Soft) &&
+          HasDependency(*softB, CookRunNeverXId, PackageDependencyKind::Soft) &&
           softB->flags == static_cast<uint32>(CookedManifestFlags::PrimaryAsset));
     CHECK(HasDependency(*hero, SoftOnlyId, PackageDependencyKind::Soft));
-    CHECK(output.Of(NeverXId) == nullptr);
+    CHECK(output.Of(CookRunNeverXId) == nullptr);
 
     PackageReadOptions read;
     read.expectedKind = PackageKind::Cooked;
@@ -587,11 +359,11 @@ TEST(CookRun_ManifestInputsAndProfile) {
 TEST(CookRun_DeterministicBytes) {
     AssetEnv env;
     REQUIRE(env.Ready());
-    RunScene scene(env);
+    CookRunScene scene(env, false, nullptr, false);
     REQUIRE(scene.ready && scene.Prepare());
-    MemoryOutput first(env.allocator);
-    MemoryOutput second(env.allocator);
-    MemoryOutput tiny(env.allocator);
+    CookRunOutput first(env.allocator);
+    CookRunOutput second(env.allocator);
+    CookRunOutput tiny(env.allocator);
     CookRunResult result(env.allocator);
     REQUIRE(CookPackages(env.allocator, scene.Request(first), result));
     REQUIRE(CookPackages(env.allocator, scene.Request(second), result));
@@ -601,11 +373,11 @@ TEST(CookRun_DeterministicBytes) {
     CHECK(result.releases > 0);
     REQUIRE(first.records.Size() == 8 && second.records.Size() == 8 && tiny.records.Size() == 8);
     for (usize index = 0; index < first.records.Size(); ++index) {
-        const OutputRecord& a = first.records[index];
-        const OutputRecord* b = second.Of(a.asset.value.low);
-        const OutputRecord* c = tiny.Of(a.asset.value.low);
+        const CookRunRecord& a = first.records[index];
+        const CookRunRecord* b = second.Of(a.asset.value.low);
+        const CookRunRecord* c = tiny.Of(a.asset.value.low);
         REQUIRE(b != nullptr && c != nullptr);
-        CHECK(SameBytes(a.bytes, b->bytes) && SameBytes(a.bytes, c->bytes));
+        CHECK(CookRunSameBytes(a.bytes, b->bytes) && CookRunSameBytes(a.bytes, c->bytes));
     }
 }
 
@@ -615,10 +387,10 @@ TEST(CookRun_DeterministicBytes) {
 TEST(CookRun_OpenSetManagement) {
     AssetEnv env;
     REQUIRE(env.Ready());
-    RunScene scene(env);
+    CookRunScene scene(env, false, nullptr, false);
     REQUIRE(scene.ready && scene.Prepare());
     REQUIRE(scene.set.Open(FixedId(LeafId)));
-    MemoryOutput output(env.allocator);
+    CookRunOutput output(env.allocator);
     CookRunResult result(env.allocator);
     const uint32 opensBefore = scene.project.files.opens;
     REQUIRE(CookPackages(env.allocator, scene.Request(output), result));
@@ -628,7 +400,7 @@ TEST(CookRun_OpenSetManagement) {
     CHECK(result.opens < 8);
     CHECK(scene.project.files.opens - opensBefore <= 8);
 
-    MemoryOutput tiny(env.allocator);
+    CookRunOutput tiny(env.allocator);
     CookRunRequest small = scene.Request(tiny);
     small.maxOpenPackages = TinyOpenLimit;
     CookRunResult tinyResult(env.allocator);
@@ -644,14 +416,14 @@ TEST(CookRun_OpenSetManagement) {
 TEST(CookRun_ErrorsContinue) {
     AssetEnv env;
     REQUIRE(env.Ready());
-    RunScene scene(env, true);
+    CookRunScene scene(env, true, nullptr, false);
     REQUIRE(scene.ready);
     FailingProcessor failing;
     REQUIRE(scene.table.Register(IdOf<BaseGameAsset>(), failing));
     REQUIRE(scene.Prepare());
     REQUIRE(!scene.keys.HasErrors());
     scene.project.files.Remove("Leaf.rasset");
-    MemoryOutput output(env.allocator);
+    CookRunOutput output(env.allocator);
     CookRunResult result(env.allocator);
     REQUIRE(CookPackages(env.allocator, scene.Request(output), result));
     CHECK(result.HasErrors());
@@ -660,7 +432,7 @@ TEST(CookRun_ErrorsContinue) {
     bool unresolved = false;
     usize processorFailures = 0;
     for (const CookDiagnostic& diagnostic : result.diagnostics) {
-        readOnly = readOnly || (diagnostic.asset == FixedId(ReadOnlyId) &&
+        readOnly = readOnly || (diagnostic.asset == FixedId(CookRunReadOnlyId) &&
                                 diagnostic.code == AssetDiagnosticCode::UnsupportedVersion);
         missingFile = missingFile || (diagnostic.asset == FixedId(LeafId) &&
                                       diagnostic.code == AssetDiagnosticCode::MissingFile &&
@@ -688,9 +460,9 @@ TEST(CookRun_ErrorsContinue) {
     AssetEnv junkEnv;
     REQUIRE(junkEnv.Ready());
     JunkProcessor junk;
-    RunScene junkScene(junkEnv, false, &junk);
+    CookRunScene junkScene(junkEnv, false, &junk, false);
     REQUIRE(junkScene.ready && junkScene.Prepare());
-    MemoryOutput junkOutput(junkEnv.allocator);
+    CookRunOutput junkOutput(junkEnv.allocator);
     CookRunResult junkResult(junkEnv.allocator);
     REQUIRE(CookPackages(junkEnv.allocator, junkScene.Request(junkOutput), junkResult));
     CHECK(junkOutput.records.IsEmpty() && junkResult.diagnostics.Size() == 8);
@@ -704,9 +476,9 @@ TEST(CookRun_ErrorsContinue) {
     AssetEnv wrongEnv;
     REQUIRE(wrongEnv.Ready());
     WrongProfileProcessor wrong;
-    RunScene wrongScene(wrongEnv, false, &wrong);
+    CookRunScene wrongScene(wrongEnv, false, &wrong, false);
     REQUIRE(wrongScene.ready && wrongScene.Prepare());
-    MemoryOutput wrongOutput(wrongEnv.allocator);
+    CookRunOutput wrongOutput(wrongEnv.allocator);
     CookRunResult wrongResult(wrongEnv.allocator);
     REQUIRE(CookPackages(wrongEnv.allocator, wrongScene.Request(wrongOutput), wrongResult));
     CHECK(wrongOutput.records.IsEmpty() && wrongResult.diagnostics.Size() == 8);
@@ -722,16 +494,16 @@ TEST(CookRun_ProcessorWarnings) {
     AssetEnv env;
     REQUIRE(env.Ready());
     WarningProcessor warning(false);
-    RunScene scene(env, false, &warning);
+    CookRunScene scene(env, false, &warning, false);
     REQUIRE(scene.ready && scene.Prepare());
-    MemoryOutput output(env.allocator);
+    CookRunOutput output(env.allocator);
     CookRunResult result(env.allocator);
     REQUIRE(CookPackages(env.allocator, scene.Request(output), result));
     CHECK(!result.HasErrors() && result.cooked == 8 && output.records.Size() == 8);
     CHECK(result.diagnostics.Size() == 8);
     for (const CookDiagnostic& diagnostic : result.diagnostics) {
         bool cooked = false;
-        for (const OutputRecord& record : output.records) {
+        for (const CookRunRecord& record : output.records) {
             cooked = cooked || record.asset == diagnostic.asset;
         }
 
@@ -741,12 +513,12 @@ TEST(CookRun_ProcessorWarnings) {
 
     AssetEnv failEnv;
     REQUIRE(failEnv.Ready());
-    RunScene failScene(failEnv);
+    CookRunScene failScene(failEnv, false, nullptr, false);
     REQUIRE(failScene.ready);
     WarningProcessor failing(true);
     REQUIRE(failScene.table.Register(IdOf<BaseGameAsset>(), failing));
     REQUIRE(failScene.Prepare());
-    MemoryOutput failOutput(failEnv.allocator);
+    CookRunOutput failOutput(failEnv.allocator);
     CookRunResult failResult(failEnv.allocator);
     REQUIRE(CookPackages(failEnv.allocator, failScene.Request(failOutput), failResult));
     CHECK(failResult.HasErrors());
@@ -768,9 +540,9 @@ TEST(CookRun_ProcessorWarnings) {
 TEST(CookRun_Rejects) {
     AssetEnv env;
     REQUIRE(env.Ready());
-    RunScene scene(env);
+    CookRunScene scene(env, false, nullptr, false);
     REQUIRE(scene.ready && scene.Prepare());
-    MemoryOutput output(env.allocator);
+    CookRunOutput output(env.allocator);
     CookRunResult result(env.allocator);
     REQUIRE(result.diagnostics.TryPushBack(CookDiagnostic{}));
     result.cooked = 9;
@@ -823,7 +595,7 @@ TEST(CookRun_Rejects) {
     TypeRegistry closed(env.allocator);
     REQUIRE(closed.Shutdown());
     CookProcessorTable closedTable(env.allocator, closed, scene.defaultProcessor);
-    MemoryOutput fresh(env.allocator);
+    CookRunOutput fresh(env.allocator);
     request = scene.Request(fresh);
     request.processors = &closedTable;
     CHECK(CookPackages(env.allocator, request, result).Error() == ErrorCode::ShuttingDown);
@@ -838,13 +610,13 @@ TEST(CookRun_SidecarPlacement) {
     AssetEnv env;
     REQUIRE(env.Ready());
     const SidecarProcessor streamed(true);
-    RunScene scene(env, false, &streamed);
+    CookRunScene scene(env, false, &streamed, false);
     REQUIRE(scene.ready && scene.Prepare());
-    MemoryOutput output(env.allocator);
+    CookRunOutput output(env.allocator);
     CookRunResult result(env.allocator);
     REQUIRE(CookPackages(env.allocator, scene.Request(output), result));
     CHECK(result.diagnostics.IsEmpty());
-    const OutputRecord* hero = output.Of(HeroId);
+    const CookRunRecord* hero = output.Of(HeroId);
     REQUIRE(hero != nullptr);
     CHECK(hero->bulkRawBytes == 0 && !hero->sidecar.IsEmpty());
     CHECK(hero->sidecarHash == ContentHasher::Hash(hero->sidecar.View()));
@@ -863,29 +635,30 @@ TEST(CookRun_SidecarPlacement) {
     CHECK(
         VerifySidecarFile(sidecarReader, contents.Value(), Span<uint8>(scratch, sizeof(scratch))));
     // bulk 없는 대상은 sidecar도 없다.
-    const OutputRecord* leaf = output.Of(LeafId);
+    const CookRunRecord* leaf = output.Of(LeafId);
     REQUIRE(leaf != nullptr);
     CHECK(leaf->sidecar.IsEmpty() && leaf->sidecarHash == ContentHash{});
 
     // 두 번째 쿠킹은 같은 byte다.
-    RunScene again(env, false, &streamed);
+    CookRunScene again(env, false, &streamed, false);
     REQUIRE(again.ready && again.Prepare());
-    MemoryOutput second(env.allocator);
+    CookRunOutput second(env.allocator);
     CookRunResult secondResult(env.allocator);
     REQUIRE(CookPackages(env.allocator, again.Request(second), secondResult));
-    const OutputRecord* heroAgain = second.Of(HeroId);
+    const CookRunRecord* heroAgain = second.Of(HeroId);
     REQUIRE(heroAgain != nullptr);
-    CHECK(SameBytes(hero->bytes, heroAgain->bytes) && SameBytes(hero->sidecar, heroAgain->sidecar));
+    CHECK(CookRunSameBytes(hero->bytes, heroAgain->bytes) &&
+          CookRunSameBytes(hero->sidecar, heroAgain->sidecar));
 
     // 출력 없음: 패키지 안.
     const SidecarProcessor packaged(false);
-    RunScene server(env, false, &packaged);
+    CookRunScene server(env, false, &packaged, false);
     REQUIRE(server.ready && server.Prepare());
-    MemoryOutput serverOutput(env.allocator);
+    CookRunOutput serverOutput(env.allocator);
     CookRunResult serverResult(env.allocator);
     REQUIRE(CookPackages(env.allocator, server.Request(serverOutput), serverResult));
     CHECK(serverResult.diagnostics.IsEmpty());
-    const OutputRecord* serverHero = serverOutput.Of(HeroId);
+    const CookRunRecord* serverHero = serverOutput.Of(HeroId);
     REQUIRE(serverHero != nullptr);
     CHECK(serverHero->sidecar.IsEmpty() && serverHero->bulkRawBytes == PixelBytes);
 }
@@ -898,13 +671,13 @@ TEST(CookRun_OptionalPlacement) {
     AssetEnv env;
     REQUIRE(env.Ready());
     const OptionalProcessor optional(true, true);
-    RunScene scene(env, false, &optional);
+    CookRunScene scene(env, false, &optional, false);
     REQUIRE(scene.ready && scene.Prepare());
-    MemoryOutput output(env.allocator);
+    CookRunOutput output(env.allocator);
     CookRunResult result(env.allocator);
     REQUIRE(CookPackages(env.allocator, scene.Request(output), result));
     CHECK(result.diagnostics.IsEmpty());
-    const OutputRecord* hero = output.Of(HeroId);
+    const CookRunRecord* hero = output.Of(HeroId);
     REQUIRE(hero != nullptr);
     CHECK(hero->bulkRawBytes == 0 && hero->sidecar.IsEmpty() && !hero->optional.IsEmpty());
     CHECK(hero->optionalHash == ContentHasher::Hash(hero->optional.View()));
@@ -926,13 +699,13 @@ TEST(CookRun_OptionalPlacement) {
     // 선택 출력 없음 → Sidecar, 둘 다 없음 → 패키지 안.
     for (int fallback = 0; fallback < 2; ++fallback) {
         const OptionalProcessor processor(false, fallback == 0);
-        RunScene other(env, false, &processor);
+        CookRunScene other(env, false, &processor, false);
         REQUIRE(other.ready && other.Prepare());
-        MemoryOutput otherOutput(env.allocator);
+        CookRunOutput otherOutput(env.allocator);
         CookRunResult otherResult(env.allocator);
         REQUIRE(CookPackages(env.allocator, other.Request(otherOutput), otherResult));
         CHECK(otherResult.diagnostics.IsEmpty());
-        const OutputRecord* otherHero = otherOutput.Of(HeroId);
+        const CookRunRecord* otherHero = otherOutput.Of(HeroId);
         REQUIRE(otherHero != nullptr);
         CHECK(otherHero->optional.IsEmpty());
         if (fallback == 0) {
@@ -975,9 +748,9 @@ TEST(CookRun_AllocationFailures) {
     // sidecar 처리기다(Hero의 sidecar sink 할당 지점도 지난다 — AS 20.5 3, bulk 없는 대상은 기본과
     // 같다).
     const SidecarProcessor streamed(true);
-    RunScene scene(env, false, &streamed);
+    CookRunScene scene(env, false, &streamed, false);
     REQUIRE(scene.ready && scene.Prepare());
-    MemoryOutput baseline(env.allocator);
+    CookRunOutput baseline(env.allocator);
     CookRunResult result(env.allocator);
     REQUIRE(CookPackages(env.allocator, scene.Request(baseline), result));
     REQUIRE(baseline.records.Size() == 8);
@@ -985,7 +758,7 @@ TEST(CookRun_AllocationFailures) {
     test::NFailAllocator failing(env.allocator);
     uint32 failures = 0;
     for (uint64 attempt = 1;; ++attempt) {
-        MemoryOutput output(env.allocator);
+        CookRunOutput output(env.allocator);
         CookRunResult run(failing);
         failing.FailOnAttempt(attempt);
         auto cooked = CookPackages(failing, scene.Request(output), run);
@@ -996,8 +769,9 @@ TEST(CookRun_AllocationFailures) {
             REQUIRE(cooked);
             REQUIRE(output.records.Size() == baseline.records.Size());
             for (usize index = 0; index < output.records.Size(); ++index) {
-                CHECK(SameBytes(output.records[index].bytes, baseline.records[index].bytes));
-                CHECK(SameBytes(output.records[index].sidecar, baseline.records[index].sidecar));
+                CHECK(CookRunSameBytes(output.records[index].bytes, baseline.records[index].bytes));
+                CHECK(CookRunSameBytes(output.records[index].sidecar,
+                                       baseline.records[index].sidecar));
             }
 
             break;
@@ -1018,7 +792,7 @@ TEST(CookRun_AllocationFailures) {
     uint32 setFailures = 0;
     uint32 closeFailures = 0;
     for (uint64 attempt = 1;; ++attempt) {
-        MemoryOutput output(env.allocator);
+        CookRunOutput output(env.allocator);
         CookRunRequest request = scene.Request(output);
         request.packages = &failingSet;
         CookRunResult run(env.allocator);
@@ -1055,21 +829,21 @@ TEST(CookRun_AllocationFailures) {
     AssetEnv errorEnv;
     REQUIRE(errorEnv.Ready());
     FailingProcessor failingProcessor;
-    RunScene errors(errorEnv, true);
+    CookRunScene errors(errorEnv, true, nullptr, false);
     REQUIRE(errors.ready);
     REQUIRE(errors.table.Register(IdOf<BaseGameAsset>(), failingProcessor));
     REQUIRE(errors.Prepare());
     errors.project.files.Remove("Leaf.rasset");
     REQUIRE(errors.set.Open(FixedId(CycleAId)));
     const usize openBefore = errors.set.Count();
-    MemoryOutput errorBaseline(errorEnv.allocator);
+    CookRunOutput errorBaseline(errorEnv.allocator);
     CookRunResult errorResult(errorEnv.allocator);
     REQUIRE(CookPackages(errorEnv.allocator, errors.Request(errorBaseline), errorResult));
     REQUIRE(errorResult.diagnostics.Size() == 5);
     test::NFailAllocator errorFailing(errorEnv.allocator);
     uint32 errorFailures = 0;
     for (uint64 attempt = 1;; ++attempt) {
-        MemoryOutput output(errorEnv.allocator);
+        CookRunOutput output(errorEnv.allocator);
         CookRunResult run(errorFailing);
         errorFailing.FailOnAttempt(attempt);
         auto cooked = CookPackages(errorFailing, errors.Request(output), run);

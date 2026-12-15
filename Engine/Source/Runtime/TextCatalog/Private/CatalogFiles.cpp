@@ -107,6 +107,8 @@ struct CatalogLanguageRecord {
     bool reviewed = false;
     // Included이고 지금 원문 기준이다(항목 검사 대상 — 낡은 확정 항목은 원문이 보인다).
     bool current = false;
+    // Included이고 확정 전이다(Preview 읽기 — 7.8절, CatalogEntry::unaccepted로 간다).
+    bool unaccepted = false;
     CatalogVerdict verdict = CatalogVerdict::Rejected;
     uint64 revision = 0;
     // Duplicate면 같은 키가 있는 다른 파일이다.
@@ -409,10 +411,16 @@ public:
         }
 
         for (const CatalogLanguageRecord& record : languages_) {
-            if (record.verdict == CatalogVerdict::Included) {
-                (void)entries.TryPushBack(CatalogEntry{CodeKeyTextId(View(record.key)),
-                                                       record.revision, View(record.text)});
+            if (record.verdict != CatalogVerdict::Included) {
+                continue;
             }
+
+            CatalogEntry entry;
+            entry.id = CodeKeyTextId(View(record.key));
+            entry.sourceRevision = record.revision;
+            entry.translation = View(record.text);
+            entry.unaccepted = record.unaccepted;
+            (void)entries.TryPushBack(entry);
         }
 
         const uint64 revision =
@@ -1301,6 +1309,7 @@ private:
             record.revision = CodeTextSourceRevision(View(source->source));
             record.verdict = CatalogVerdict::Included;
             record.current = true;
+            record.unaccepted = true;
         } else {
             record.verdict = CatalogVerdict::NotAccepted;
         }

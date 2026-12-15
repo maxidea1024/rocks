@@ -1,6 +1,6 @@
 ## 38. 시작 레벨·새 레벨(SL 상세 설계)
 
-상태: 개정 4(2026-12-14 — SL2 세부: 경로 선택기 재료·확장·대화상자 인자, 폴더 행 공용화, 이름 검사 문구, 만들기 전 점유 확인, Tryout 판정). 개정 3(2026-12-14 — SL1 구현: `lastLevel`은 별도 struct `EditorStartupSettings`, 시작 레벨은 별도 셸 재료 `ShellStartupLevel`, 시험 이름). 개정 2(2026-12-14 — 설계 리뷰 반영: 설정 섹션 합침·맵 설정은 런타임 Engine branch, 자동 저장 복구 뒤에 시작 레벨, New Level 순서·이름 겹침, 호출 자리·건너뛰기, 별칭·lastLevel 정리, 경로 대화상자는 `ShellAssetBrowsing` 확장, 모르는 옵션은 SL4로). 개정 1(2026-12-14 — 첫 설계).
+상태: 개정 8(2026-12-15 — SL4는 AppInfoCommandLine CL4 대기). 개정 4(2026-12-14 — SL2 세부: 경로 선택기 재료·확장·대화상자 인자, 폴더 행 공용화, 이름 검사 문구, 만들기 전 점유 확인, Tryout 판정). 개정 3(2026-12-14 — SL1 구현: `lastLevel`은 별도 struct `EditorStartupSettings`, 시작 레벨은 별도 셸 재료 `ShellStartupLevel`, 시험 이름). 개정 2(2026-12-14 — 설계 리뷰 반영: 설정 섹션 합침·맵 설정은 런타임 Engine branch, 자동 저장 복구 뒤에 시작 레벨, New Level 순서·이름 겹침, 호출 자리·건너뛰기, 별칭·lastLevel 정리, 경로 대화상자는 `ShellAssetBrowsing` 확장, 모르는 옵션은 SL4로). 개정 1(2026-12-14 — 첫 설계).
 
 프로젝트를 열면 레벨이 하나도 열리지 않는다. Outliner·Inspector는 "No level is open"이고 Actor를 놓을 곳이 없다. UE는 프로젝트를 열면 늘 레벨이 있다. 시작 맵을 열거나, 없으면 Untitled 빈 World가 남는다. 이 장은 다음을 정한다.
 
@@ -134,9 +134,9 @@
 | SL1 | 설정 둘(STD205 — `LoadingSavingSettings` 이름 바꾸기·Startup 필드, LevelAssets `MapsSettings`), 시작 순서(STD204·세부 1 — 복구 뒤, 건너뛰기, 별칭), lastLevel(세부 2), `EditorShellArgs::startupLevel`·`--level=`, 프로젝트 전환 인자(세부 8) | EditorTests |
 | SL2 | `ShellAssetBrowsing::OpenPathDialog`·`PathPickerExtension`(STD208·세부 5), File › New Level(STD206·세부 4), Open Level Tryout 꺼짐 | EditorTests, self-check, snapshot |
 | SL3 | `PanelContext::mainFrameCommands`, Outliner 빈 화면 단추(STD207·세부 6) | self-check, snapshot |
-| SL4 | 모르는 옵션 Warning·`--help`(STD209·세부 7 — AppInfoCommandLine 14장) | LaunchTests·EditorTests |
+| SL4 | 모르는 옵션 Warning·`--help`(STD209·세부 7 — AppInfoCommandLine 14장). **대기**: AppInfoCommandLine CL1–CL4(MetaCompiler `Command` 생성·런타임 파서·`CommandLineTools`·HostConfig `HostCommandLineOptions`)가 구현되지 않았다. 착수 시점은 그 설계 18절대로 사용자가 정한다 | LaunchTests·EditorTests |
 
-순서: SL1 → SL2 → SL3 → 36장 PA3 → PA4 → SL4. Import Content 경로 고르기(PA3)는 SL2 대화상자를 쓴다.
+순서: SL1 → SL2 → SL3 → 36장 PA3 → PA4 → SL4. Import Content 경로 고르기(PA3)는 SL2 대화상자를 쓴다. SL4는 AppInfoCommandLine CL4 뒤에 한다. 그때까지 `Main.cpp`는 지금처럼 아는 옵션만 보고 나머지를 버린다(38.1절 Rocks 10). 표를 `Main.cpp`에 미리 두지 않는다(STD209 대안 — 다른 모듈 옵션을 빠뜨리면 거짓 Warning이 난다).
 
 ### 38.6 UE와 다른 점
 
@@ -162,3 +162,4 @@
 | 5 | 2026-12-14 | SL2 리뷰 반영: 점유 확인은 `IsPathAvailable`(숫자만인 이름 — `FindFreePath` 첫 후보가 `_2`), OK 때·물음 뒤 두 번, 조회 실패 문구 따로, 기본 폴더(열린 레벨이 `/Game` 아래일 때만·`/Game/Maps` 색인 확인), 닫기 실패 오류 대화상자, 폴더 두 번 누르기는 펼침(UE), 폴더 모드는 오류 줄 없음, 닫힌 선택기 알림 세대로 무시, 38.6절 10 |
 | 6 | 2026-12-14 | SL3 세부: `PanelServices::mainFrameCommands`, 빈 화면 단추 글·툴팁은 명령 정의 문구, 정의가 없으면 Error 뒤 그 단추만 빠짐, self-check 단추 수, 코드는 `OutlinerViewEmpty.cpp` |
 | 7 | 2026-12-14 | SL3 리뷰 반영: 간격 문구(`CustomDialog.ButtonGap`), 빈 자리 `SelfHitTestInvisible`, self-check는 보일 때만 켜짐 값 비교, 목록은 `Initialize` 전에만, 로그에 명령 id, 셸 안 목록 없음 Warning |
+| 8 | 2026-12-15 | SL4 대기: AppInfoCommandLine CL1–CL4(파서·`HostCommandLineOptions`)가 없어 SL4는 CL4 뒤로 미룸(38.5) |

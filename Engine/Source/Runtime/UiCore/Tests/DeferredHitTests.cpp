@@ -271,6 +271,44 @@ TEST(UiCore_FocusSearchReachesADeferredElementOutsideTheClip) {
     CHECK(clipped.target.Get() != mark.Get());
 }
 
+// 보호된 WrapAttachedChild를 시험에서 부르는 요소다.
+class DeferredWrapProbe final : public Element {
+    ROCKS_UI_ELEMENT(DeferredWrapProbe, Element)
+
+public:
+    explicit DeferredWrapProbe(Allocator& allocator) noexcept : Element(allocator) {
+    }
+
+    static Result<void> Wrap(Element& child, const SharedPtr<Element>& wrapper) noexcept {
+        return WrapAttachedChild(child, wrapper);
+    }
+};
+
+// 팝업 층 표시가 켜진 층은 감쌀 수 없다(호스트 층 기록이 층을 가리킨다 — 48.3절, UC3 리뷰 L4).
+// 거절하면 트리와 표시가 그대로이고, 표시가 꺼진 뒤에는 감쌀 수 있다.
+TEST(UiCore_WrappingAHostedPopupLayerIsRejected) {
+    SystemAllocator allocator;
+    auto root = MakeWindow(allocator);
+    REQUIRE(root);
+    auto layer = AddTo<DeferredHitBox>(allocator, *root, At({80, 80}, {60, 60}));
+    REQUIRE(layer);
+    layer->SetHostedPopupLayer(true);
+
+    auto made = SharedPtr<Element>::TryMake(allocator, allocator);
+    REQUIRE(made);
+    SharedPtr<Element> wrapper = made.Value();
+    wrapper->SetGeometry(At({80, 80}, {60, 60}));
+    CHECK(DeferredWrapProbe::Wrap(*layer, wrapper).Error() == ErrorCode::InvalidArgument);
+    CHECK(layer->Parent() == root.Get() && wrapper->Parent() == nullptr);
+    CHECK(layer->GetPaintDeferral() == PaintDeferral::Popup);
+    CHECK(!wrapper->IsPaintDeferred());
+    CHECK(HitBoth(allocator, root, {120, 120}) == layer.Get());
+
+    layer->SetHostedPopupLayer(false);
+    REQUIRE(DeferredWrapProbe::Wrap(*layer, wrapper));
+    CHECK(layer->Parent() == wrapper.Get() && !wrapper->IsPaintDeferred());
+}
+
 } // namespace deferred_hit_tests_file
 
 } // namespace rocks::ui

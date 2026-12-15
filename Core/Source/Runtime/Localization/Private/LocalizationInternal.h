@@ -80,14 +80,18 @@ struct TextNode {
 };
 
 // catalog 항목 하나의 revision과 번역 묶음 안 위치다(CatalogData::ids와 같은 순서).
+// length의 위 한 비트는 확정 전 표시(CatalogEntry::unaccepted)다 — 항목이 백만 개까지라 slot을
+// 16 byte로 둔다.
 struct CatalogSlot {
     uint64 sourceRevision = 0;
     uint32 offset = 0;
-    uint32 length = 0;
+    uint32 length : 31 = 0;
+    uint32 unaccepted : 1 = 0;
 };
 
-static_assert(MaxCatalogBytes <= NumericLimits<uint32>::Max(),
-              "Catalog slot offsets must address every translation byte");
+static_assert(MaxCatalogBytes <= NumericLimits<uint32>::Max() / 2,
+              "Catalog slot offsets and lengths must address every translation byte");
+static_assert(sizeof(CatalogSlot) == 16, "Catalog slots stay two words");
 
 // 불변 catalog 데이터다(Docs/Design/Localization 7.6절). ids는 GuidLess 순으로 정렬했고 중복이
 // 없다. slots[i]는 ids[i] 번역의 revision과 translations 안 byte 범위다.

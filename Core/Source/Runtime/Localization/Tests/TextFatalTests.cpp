@@ -5,6 +5,7 @@
 #include <Localization/Loc.h>
 #include <Localization/Text.h>
 #include <Localization/TextContext.h>
+#include <Localization/TextKeyView.h>
 #include <Platform/Process.h>
 #include <TestSupport/ProcessProbe.h>
 #include <string.h>
@@ -103,6 +104,10 @@ int FatalProbe(int argc, const char* const* argv) noexcept {
         auto* innerScope = InitializeAt<TextContextProviderScope>(inner, &second);
         DestroyAt(outerScope);
         DestroyAt(innerScope);
+    } else if (scenario == "key-state-name-out-of-range") {
+        // 열거 밖 값이다(마지막 상태 다음).
+        (void)TextKeyStateName(
+            static_cast<TextKeyState>(static_cast<uint8>(TextKeyState::Invalid) + 1));
     } else if (scenario == "format-not-source") {
         Text formatted = Text::Format(pattern, {{"Name", value}});
         (void)Text::Format(formatted, {{"Name", value}});
@@ -184,6 +189,11 @@ TEST(TextFormatCodePatternMismatchesAreFatal) {
 
 TEST(LocInvalidUtf8IsFatalOnFirstConversion) {
     CheckFatal("loc-invalid-utf8", "A Loc or Invariant literal is not valid UTF-8");
+}
+
+TEST(TextKeyStateNameOutsideTheEnumerationIsFatal) {
+    CheckFatal("key-state-name-out-of-range",
+               "TextKeyStateName got a state outside the enumeration");
 }
 
 TEST(TextContextProviderScopesClosedOutOfOrderAreFatal) {

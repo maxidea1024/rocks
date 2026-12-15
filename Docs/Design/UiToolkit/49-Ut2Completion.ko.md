@@ -1,0 +1,88 @@
+## 49. UT2 판정과 마무리: 거리장 글자·텍스트 장면·GPU 픽셀 비교(UO)
+
+- 상태: 개정 4(2026-12-15 — UO1 구현 규칙: UO1a 그리기 경로(`PaintDistanceField`를 글리프·상자·명령에, 명령 단위 상수, `UiDistanceFieldText.rsf`)와 UO1b 글자 쪽(CVar·face 설정·모드 선택·생성 일정)으로 나눔). 개정 3(2026-12-15 — 재리뷰 반영: IME 후보 경계 세로는 시작 줄 위~끝 줄 아래(UE 식은 한 줄 위로 어긋남 — 20.12절 의도한 차이), 게임 스타일 글꼴은 typeface 이름만 대조하고 파일 구성은 FT7로). 개정 2(2026-12-15 — 설계 리뷰 반영: 줄바꿈은 문맥 culture로 구하고 바뀌면 다시 나눔(UE는 OS 기본 culture를 한 번 — 20.12절 의도한 차이), IME 후보 경계는 UE 규칙(여러 줄이면 글 영역 전체 폭), 거리장 그리기 종류는 내용 종류·거리장 표시·외곽선 모서리로(UE `ElementBatcher`), 픽셀 비교 전 명시 gate, UV8 글꼴 구성 대조를 빈자리로, 거리장을 만들 수 없는 글리프는 비트맵(의도한 차이), clip 누수는 장면 마스크로, OpenGL·lane 두 방식 비교, 조합 밑줄 조건, 거리장 켜기 CVar). 개정 1(2026-12-15 — 48장 UC1–UC3로 UT1이 끝난 뒤 9장 UT2 완료 조건(UV5, UV6 픽셀 비교, UV8 핵심·게임 스타일, 한국어 IME 조합)과 범위(PW1–PW7, TextLayout, UiRender, SVG, 기본 스타일)를 지금 코드·시험과 맞춰 본 판정과 빈자리의 설계). 설계만 있다.
+- 근거: 9장 UT2 행, 8장 UV5·UV6·UV8, 7.2절 PW1–PW7, [글꼴 설계](../Font/06-TextLayoutCore.ko.md) 6.5절 래스터·[10장](../Font/10-Stages.ko.md) FT6·FV15. UE 기준은 5.8(`C:\github\UnrealEngine`, 읽기만)이다.
+
+### 49.1 판정(2026-12-15)
+
+UT2 범위와 완료 조건을 항목마다 근거와 맞췄다. "통과"는 근거 시험이 지금 EngineTests·EditorTests·UiDemo self-test에서 통과한다는 뜻이다.
+
+| 항목 | 판정 | 근거 |
+|---|---|---|
+| PW1–PW7(Win64) | 통과 | 9.1절 UW7a–UW7h(19장)·33장 창 호스트. 시험 PlatformWindow `WindowTests`·`CustomFrameTests`(PW7)·`PumpWaitTests`·`PointerLockTests`·`RawMouseDeltaTests`(PW5)·`OsFileDragSessionTests`·`OsFileDropTargetTests`(PW6)·`TextInputDocumentTests`·`TextInputSessionTests`(PW3 TSF), UiWindowHost 시험 30건(다중 창·DPI·modal) |
+| PW1–PW7(Mac·iOS·Android) | 미확인 | 코드와 입력 대응 시험(`MacInputMappingTests`·`IosInputMappingTests`)은 있으나 기기 빌드·실행 확인이 없다(Mac 미빌드). UT2 판정은 Win64로 하고 49.6절에 남긴다 |
+| TextLayout(FreeType·HarfBuzz·ICU·msdfgen) | 통과(거리장 그리기 제외) | 글꼴 FT1·FT2. 시험 TextLayout·TextLayoutBackend(shaping·BiDi·조합 글꼴·거리장 생성 `GlyphCacheTests`) |
+| FT6 GPU atlas·거리장 셰이더 | **빈자리** | `GlyphCacheTextures`가 거리장 텍스처를 RGBA8 Image로 올릴 뿐 거리장 셰이더가 없다(`UiElements.rsf`는 Image·Mask·Alpha·Color 표본만). UI 경로는 거리장 글리프를 요청하지 않는다(49.2절 UO1) |
+| UiRender(Render lane 제출·atlas·render target·viewport 합성) | 통과 | 9.1절 UW6(18장). 시험 UiRender `LaneUiRendererTests`·`ClipStencilPassTests`·`VectorImageAtlasTests`, UiDemo self-test(lane Thread·Inline 두 방식) |
+| SVG | 통과 | 17장. nanosvg 연결(`NanoSvgHooks.cpp`)·`VectorImageAtlas`, 시험 `VectorImageAtlasTests` |
+| 기본 핵심·게임 스타일(4.2절)·UV8 테마 색·글꼴 크기·여백·brush | 통과 | UiCore `CoreStyles.cpp`·`GameWidgetStyles.cpp`. 시험 `UiCore_DefaultButtonStyleMatchesUe`·`UiCore_PrimaryAndSimpleButtonStylesMatchUe`·`UiCore_TextStylesMatchUe`·`UiCore_PaintListThemeDefaultsToUeDark`·`UiCore_GameWidgetStylesMatchUmgCoreStyle`·`UiCore_GameWidgetStyleSetHasNoParentAndOnlyPortableKeys`(값마다 UE 출처 행). UV8의 "UE 에디터와 같은 구성 화면 비교 캡처"는 에디터 스타일이라 UT4다 |
+| UV8 글꼴 구성 | **빈자리** | 스타일 시험은 `FontStyle{typeface, 크기}`만 본다. 조합 글꼴의 typeface 목록·파일·보조 글꼴(`ToolFontSet.cpp` 16–43행 — UE `LegacySlateFontInfoCache.cpp` 111–122행 대응)을 UE 출처와 대조하는 시험이 없다(49.3절 UO2) |
+| UV5 glyph advance·BiDi 순서·culture별 보조 글꼴·culture 변경 무효화 | 통과 | `TextLayoutBackend_ShapeArabicAndMixedFaces`·`TextLayoutBackend_BidiRunsInVisualOrder`·`TextLayout_CompositeCulturePriority`·`UiWindowHost_FontCultureFollowsTheProviderLanguage`·`UiFramework_BoundLabelIsResolvedAgainWhenTheHostContextChanges`·`FontLanguageReshapeTests` |
+| UV5 grapheme 커서 | 통과 | `TextLayoutBackend_ParagraphRunBoundaryInsideGraphemeMovesToItsStart`·`UiWidget_EditableTextUsesClusterBoundariesAndPersistsInput` |
+| UV5 IME 조합 범위(한 줄) | 통과 | `PlatformWindow_TextInputDocumentFlushesCompositionAsTsfRecords`·`PlatformWindow_TextInputDocumentCancelledCompositionRestoresText`·`PlatformWindow_TextInputDocumentOverflowRestoresTheTextBeforeComposition`·`UiFramework_EditableTextPressCommitsCompositionAndDrawsDottedUnderline` |
+| UV5 줄바꿈 위치 | **빈자리** | 줄 경계 시험은 `"hello world"` 하나(`TextShapingTests`)이고, `UiWidget_AutoWrapReflowsClustersAtTheAllottedWidth`는 가짜 cluster로 줄을 나눈다. 한국어·영문·아랍어 혼합을 고정 글꼴로 실제 shaping 경로에 흘린 장면이 없다. 또 `FontText`가 줄 경계를 빈 culture로 구한다(49.3절 UO2) |
+| UV5·한국어 IME 조합 중 줄바꿈 | **빈자리** | 여러 줄 편집에서 조합 범위가 줄을 넘는 장면이 없고, `EditableText::GetTextBounds`가 여러 줄 범위를 두 caret의 x 범위로만 감싼다(UE와 다름 — 49.3절 UO2) |
+| UV6 픽셀 비교(GPU job) | **빈자리** | UV6 CPU 부분은 9.1절에서 통과. 같은 장면을 offscreen으로 그려 픽셀을 비교하는 GPU 시험이 없다(스냅샷 비교는 손으로 하는 확인이다 — 49.4절 UO3) |
+| 글리프 텍스처 영역 갱신(FV15 갱신 사각형) | 렌더 대기 | `GlyphCacheTextures::Upload`는 바뀐 텍스처 전체를 올린다. `graphics::Device::UpdateTexture`가 mip 전체만 받으므로 영역 업로드는 Graphics API(렌더 세션 GX8 업로드 ring) 뒤다. 결과 픽셀은 같아 UT2 판정을 막지 않는다(49.6절) |
+
+빈자리를 UO1–UO3으로 채우면 9장 UT2를 완료로 적는다.
+
+### 49.2 거리장 글자 그리기(UO1 — FT6)
+
+UE `EFontRasterizationMode`(`SlateCore/Public/Fonts/FontRasterizationMode.h`)·`FFontRasterizationSettings`(`CompositeFont.h` 134행, 기본 Bitmap·ppem 0), `ElementBatcher.cpp`의 글자 셰이더 고르기(3438–3460·3504·3524–3536·3793–3806행), `SlateElementPixelShader.usf`의 `ST_SdfFont`·`ST_MsdfFont` 경로(327·334·350–382·552–559·603행)를 옮긴다. 거리장 생성(msdfgen MTSDF·단일 채널, 자리표시 뒤 교체)과 모드·ppem 선택은 글꼴 설계 6.5절이 정했고 `text::GlyphCache`(`FindOrAddDistanceField`·`RunPendingDistanceFields`)가 구현했다. UO1은 UI 쪽 연결이다.
+
+- **모드 고르기.** UI 텍스트 경로(`FontText`)가 글꼴 설계 6.5절 규칙대로 `GlyphKey::mode`·`distanceFieldPpem`을 채운다: `ui.font.distance_field_enable`(UE `UI.SlateSDFText.Enable`, `FontCache.cpp` 78–93행)이 꺼져 있으면 Bitmap, 켜져 있으면 face 설정의 모드와 `ui.font.distance_field_mode`·`ui.font.distance_field_level`. 기본은 UE처럼 Bitmap이다. face 설정을 든 Font 자산은 FT3이므로, 그 전에는 조합 글꼴 항목의 face 설정을 쓴다(글꼴 설계가 정한 이름을 따른다).
+- **그리기 종류.** 글리프 내용 종류는 Alpha·Color·DistanceField 셋이고, 단일 채널 거리장(Sdf·SdfApproximation)은 Alpha에 들어가 `CachedGlyph::distanceField`로 구분된다(`GlyphRaster.h`·`GlyphCache.cpp`). UiRender는 UE `ElementBatcher.cpp` 3524–3536행대로 고른다.
+  - Alpha이고 거리장 표시가 없으면 글자 Alpha(지금 경로), Color면 컬러 글자.
+  - Alpha이고 거리장 표시가 있으면 `Sdf` 픽셀 모드.
+  - DistanceField(MTSDF)면 `Msdf` 픽셀 모드. 단 외곽선이 있고 외곽선 모서리가 mitered가 아니면 MTSDF의 실제 거리 채널을 쓰는 `Sdf` 모드.
+  - 외곽선 글리프는 별도 래스터가 아니라 같은 거리장에 외곽선 bias(UE `EmOutlineSize`, 3441–3460행)를 정점에 실어 그린다.
+  - 정점은 UE `SdfData`와 같은 값(화면 픽셀당 거리 범위 — spread·배율·bias)을 싣는다. spread·pixel spread·bias가 다르면 batch를 나눈다(3504행). 기울임 글리프는 정점 shear로 기울이고(3793–3801행), 거리장 정점은 픽셀 반올림을 하지 않는다(3804–3806행).
+  - 셰이더는 `UiElements.rsf`에 UE `SampleFontSignedDistance`·`GetFontSignedDistanceData`·`GetFontSignedDistanceOpacity`(같은 `SlateElementPixelShader.usf`) 대응 함수와 `Sdf`·`Msdf` 픽셀 모드를 둔다.
+- **거리장을 만들 수 없는 글리프.** UE는 `bSupportsSdf`가 거짓이면 그 글리프를 그리지 않는다(`FontCache.cpp` 1480–1484행, `ElementBatcher.cpp` 3438–3439행). Rocks는 비트맵으로 대신 그린다(`GlyphCache.cpp` — 글자가 사라지지 않게). 20.12절 의도한 차이다.
+- **생성 일정.** 자리표시 글리프는 바로 그리고, 생성 작업은 Task에서 `RunPendingDistanceFields(예산)`로 돈다. 바뀐 텍스처는 다음 `GlyphCacheTextures::Upload`가 올리고 텍스트 요소는 다시 그린다(무효화 — 자리표시와 metric이 같아 배치는 바뀌지 않는다).
+- **구현 규칙(UO1).** 둘로 나눈다.
+  - **UO1a 그리기 경로.** UiCore `PaintDistanceField { mode(None·Sdf·Msdf), pixelSpread, emSpread, bias, multichannel }`를 `PaintGlyph`·`PaintBox`·`DrawCommand`에 둔다. 값은 글자 쪽이 `CachedGlyph`(em 안·바깥 spread, 거리장 ppem)와 외곽선 크기에서 채운다: emSpread = 안 + 바깥, pixelSpread = emSpread × ppem, bias = (바깥 − 외곽선 em) ÷ emSpread(UE 3447–3461행). `multichannel`은 텍스처 내용이 MTSDF인지다(단일 채널 거리장은 Alpha 페이지 R8, MTSDF는 linear RGBA8 — `GlyphCacheTextures`가 이미 그렇게 만든다). `TryAddGlyphRun`은 거리장 글리프를 화소에 맞추지 않고 다시 래스터하지도 않는다(크기와 무관). `DrawBatch`는 거리장 값이 같은 명령끼리만 묶는다(UE 3504행 batch 나눔과 같다 — 둥근 상자처럼 명령 단위 상수). UiRender는 `UiDistanceFieldText.rsf`의 `UiSdfTextPixel`·`UiMsdfTextPixel`을 고르고 상수를 (0.5 × pixelSpread ÷ 텍스처 너비, 0.5 × pixelSpread ÷ 텍스처 높이, bias, emSpread)와 채널 선택(multichannel이면 1 — UE `ShaderParams2.x`)으로 채운다(UE 3586–3599행). 시험은 batch 나눔·상수 계산·pipeline 선택·거리장 글리프 화소 맞춤 없음이다.
+  - **UO1b 글자 쪽.** `ui.font.distance_field_enable`·`ui.font.distance_field_mode`·`ui.font.distance_field_level` CVar(UiWindowHost — 글자 경로가 있는 모듈), 조합 글꼴 항목의 거리장 설정(글꼴 설계 4장 `FontDistanceFieldSettings` 모양 — FT3 Font 자산이 오면 그쪽이 채운다), `FontText`의 모드 선택과 `GlyphKey` 채우기·`PaintDistanceField` 계산·기울임 shear, 생성 작업 일정과 교체 뒤 다시 그리기, 갤러리 견본.
+- **시험(CPU).** 모드 선택(켜기 CVar 꺼짐 → Bitmap, 기본 Bitmap, 설정·CVar 우선순위), 내용 종류·거리장 표시·외곽선 모서리 → 픽셀 모드, batch 나눔 조건, 기울임 shear, 자리표시 → 교체 뒤 다시 그리기, 거리장을 만들 수 없는 글리프는 비트맵. **시험(GPU).** UO3 장면에 거리장 글자(Msdf·Sdf, 외곽선, 확대·회전·기울임)를 넣는다(FV15 거리장 셰이더 픽셀 비교).
+
+### 49.3 텍스트 장면(UO2 — UV5 나머지·UV8 글꼴 구성)
+
+- **줄바꿈 culture.** `FontText`는 줄 경계를 이미 든 문맥 culture(`culture_` — 앱 TextContext 언어 사슬)로 구하고, culture가 바뀌면 있는 문맥 갱신 무효화(`UiFramework_BoundLabelIsResolvedAgainWhenTheHostContextChanges`와 같은 길)로 다시 줄을 나눈다. UE는 OS 기본 culture(`GetDefaultCulture` — `Internationalization.h` 117–123행)의 ICU 반복자를 복제하고(`ICUBreakIterator.cpp` 60행), `FTextLayout`이 처음 줄을 나눌 때 한 번 만들어 계속 쓴다(`TextLayout.cpp` 1173–1177행). 그래서 UE는 앱 언어를 바꿔도 줄 규칙이 OS 언어 그대로다. Rocks는 표시 언어의 줄 규칙을 쓴다 — 20.12절 의도한 차이(개선)다.
+- **줄바꿈 위치 장면.** 고정 시험 글꼴(글꼴 FT1e 시험 글꼴 — 한글·라틴·아랍 글리프)로 폭을 바꿔 가며 실제 shaping 경로(TextLabel 자동 줄바꿈)의 줄 시작 위치를 기록한다. 문장은 한국어만, 영문만, 한국어·영문 혼합, 영문·아랍어 혼합(시각 순서와 줄 경계), 공백 없는 긴 단어(강제 나눔)다. 기대값은 ICU 줄 규칙(UAX #14 — Rocks와 UE가 같은 ICU)에 근거해 적고, culture에 따라 달라지는 경우(한국어 `ko`와 빈 culture) 한 장면을 둔다.
+- **IME 조합 중 줄바꿈.** 여러 줄 `EditableText`에서 조합 문자열이 줄 끝을 넘는 장면.
+  - 후보 창 경계(`GetTextBounds`)는 UE `FSlateEditableTextLayout::FTextInputMethodContext::GetTextBounds`(`SlateEditableTextLayout.cpp` 4176·4201–4211행)를 따른다: 범위가 한 줄이면 두 caret 사이, 여러 줄이면 x는 0·너비는 글 영역 전체(`GetDrawSize().X`)다. 세로는 Rocks가 시작 줄 위부터 끝 줄 아래까지로 둔다. UE 식(`Position.Y = BeginPosition.Y - BeginLineHeight`, `Size.Y = EndPosition.Y - Position.Y` — 4198–4211행)은 `GetLocationAt`이 줄 위쪽을 돌려주므로(`TextLayout.cpp` 1632–1664행, `SlateTextRun.cpp` 246–256행) 시작 줄 한 줄 위부터 끝 줄 위까지가 되어 후보 창이 조합 글자를 덮을 수 있다 — 20.12절 의도한 차이. 지금 Rocks `EditableText::GetTextBounds`는 여러 줄도 두 caret의 x 범위만 감싸므로 고친다.
+  - 조합 밑줄은 UE 조건(`SlateEditableTextLayout.cpp` 2788–2797행)을 따른다: 조합이 한 hard line 안에 있고 커서가 조합 범위 안일 때만 그리며, soft wrap으로 나뉜 줄마다 밑줄이 나온다. 장면: soft wrap을 넘는 조합(줄마다 밑줄), hard line을 넘는 조합(밑줄 없음), 커서가 조합 범위 밖(밑줄 없음).
+  - 커서는 조합 끝이고, 확정 뒤 줄바꿈이 다시 계산된다.
+- **UV8 글꼴 구성 대조.** 핵심 스타일(도구 프로그램)이 쓰는 조합 글꼴(`ToolFontSet` — Developer 모듈)의 typeface 이름·파일·보조 typeface·fallback을 UE `LegacySlateFontInfoCache.cpp` 111–122행과 `StarshipCoreStyle.cpp`의 글꼴 정의에 대조하는 시험을 둔다(4.2절 글꼴 항목). 게임 스타일은 typeface 이름(UE `UMGCoreStyle.cpp` `DEFAULT_FONT`)만 대조한다. 게임 실행의 조합 글꼴 파일은 Font 자산과 기본 글꼴 콘텐츠(글꼴 FT3·FT7)에서 오므로 파일 구성 대조는 FT7로 미룬다(49.6절).
+
+### 49.4 GPU 픽셀 비교(UO3 — UV6)
+
+- **장면.** UV6 장면 전부: clip 5종(48장), 회전 render 변환, 겹친 Overlay layer, 지연 그리기(내용·팝업 층), OffscreenLayer, 거리장 글자(UO1), 모서리 둥근 상자·선·SVG 아이콘. 장면은 코드로 짓고 크기는 고정(예: 256×256)이다.
+- **실행.** UiDemo `--pixel-check`가 각 장면을 offscreen render target에 그리고 읽어 와(UiLaneRenderer 읽기 — `WorldWidgetSelfTest`와 같은 길) 기준 이미지와 비교한다. 창 없이 돈다.
+  - backend: 빌드에 들어간 장치마다(`--graphics` — D3D11·Vulkan, OpenGL이 링크된 빌드는 OpenGL도) 같은 기준 이미지와 비교한다.
+  - lane: 렌더 lane Thread와 `--lane=inline` 두 방식이 같은 결과인지도 본다.
+  - 읽기 형식: 모든 backend에서 같은 형식(sRGB 8비트 RGBA)으로 읽어 비교한다.
+- **캡처 전 gate.** 캡처는 결과가 정해진 뒤에만 한다(시간 대기 금지).
+  - 거리장: `PendingDistanceFieldCount() == 0`까지 `RunPendingDistanceFields`를 돌리고, 그 뒤 `GlyphCacheTextures::Upload`가 끝난 프레임을 그린다.
+  - SVG atlas: 래스터 대기열이 빈 뒤 업로드한 프레임을 그린다.
+  - 시간: 주입 시계를 고정해 caret 깜박임·애니메이션·툴팁 지연을 정한 상태로 둔다.
+- **기준 이미지.** `Programs/UiDemo/Content/PixelReference/<장면>.png`. PNG 읽기·쓰기는 공용 RasterCodec을 쓴다. 처음 만들 때는 `--pixel-check --write-reference`로 쓰고, 쓴 이미지를 직접 열어 장면 의도대로인지 확인한 뒤 확정한다(사람 확인 단계를 두지 않는다 — 스냅샷 확인과 같다). 장면을 바꾸면 기준을 다시 쓴다.
+- **허용치.** 채널 차이 상한과 다른 픽셀 비율 상한을 이름 있는 상수로 둔다(백엔드 래스터 차이 — 가장자리 AA). 넘으면 장면 이름·다른 픽셀 수·최대 차이·첫 위치를 로그로 남기고 차이 이미지를 `Saved/UiDemo/PixelCheck/`에 쓴다. 실패는 종료 코드 1이다.
+- **clip 누수 셈.** 이미지 비교와 별도로 clip 장면은 장면마다 허용 영역 마스크(회전 clip·장벽 zone 포함, 의도적으로 clip을 벗어나는 지연 그리기·교차 없는 clip의 영역은 허용)를 두고, 마스크 밖 픽셀이 배경과 같은지를 센다. 마스크 경계의 AA 띠(이름 있는 상수 폭)는 세지 않는다. 기준 이미지가 잘못 확정돼도 clip 누수는 잡는다.
+
+### 49.5 단계
+
+| 단계 | 범위 | 완료 판정 |
+|---|---|---|
+| UO1a·UO1b | 거리장 글자(UO1a 그리기 경로, UO1b 글자 쪽): 켜기·모드 선택, 그리기 종류 고르기(내용 종류·거리장 표시·외곽선 모서리), `UiElements.rsf` `Sdf`·`Msdf` 모드, 정점 값·batch 나눔·shear, 생성 Task·교체 다시 그리기 | 49.2절 CPU 시험 통과, UiDemo 거리장 글자 견본 스냅샷 확인 |
+| UO2 | 줄바꿈 culture, 줄바꿈 위치 장면, IME 조합 중 줄바꿈(후보 경계·밑줄 조건), UV8 글꼴 구성 대조 | 49.3절 시험 통과 |
+| UO3 | `--pixel-check`·캡처 전 gate·기준 이미지·허용치·clip 누수 셈, backend·lane 비교 | 빌드의 모든 backend와 lane 두 방식 통과, 기준 이미지 확인 |
+
+순서는 UO1 → UO2 → UO3이다(UO3이 UO1 글자 장면을 쓴다). 단계마다 리뷰어 하나가 확인한다. 셋이 끝나면 9장 UT2를 완료로 적는다.
+
+### 49.6 UT2 밖으로 남기는 것
+
+- **Mac·iOS·Android PW 확인.** 기기 빌드·실행 확인은 플랫폼 단계(Mac 빌드 환경)에서 한다. UT2 판정은 Win64 기준이다.
+- **게임 글꼴 파일 구성 대조.** 게임 실행의 조합 글꼴 파일·보조 글꼴은 Font 자산·기본 글꼴 콘텐츠(글꼴 FT3·FT7)가 생긴 뒤 UE `UMGCoreStyle.cpp` 글꼴 정의와 대조한다.
+- **글리프 영역 업로드.** Graphics에 텍스처 영역 업로드가 생기면(렌더 세션 GX8) `GlyphCacheTextures::Upload`가 바뀐 사각형만 올린다(FV15 갱신 사각형). 그때까지는 텍스처 전체 업로드로 결과가 같다.
