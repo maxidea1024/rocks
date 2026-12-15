@@ -29,10 +29,11 @@ class ROCKS_NAVIGATION_API NavigationInvokerComponent final : public Component {
 public:
     explicit NavigationInvokerComponent(Allocator& allocator) noexcept;
 
-    // 두 반경(cm)을 바꾼다(UE SetGenerationRadii). 켜져 있으면 새 값으로 다시 등록한다(다음
-    // 갱신부터 — UE는 다시 켤 때까지 옛 값이다, 42.7절 차이 1). 잘못된 반경은 등록이 Warning 뒤
-    // 거부한다.
-    void SetGenerationRadii(float generationRadius, float removalRadius) noexcept;
+    // 두 반경(cm)을 바꾼다(UE SetGenerationRadii). 등록된 동안이면 새 값으로 다시 등록한다(다음
+    // 갱신부터 — UE는 다시 켤 때까지 옛 값이다, 42.7절 차이 1). 반경이 유한한 0 이상
+    // NavInvokerMaxRadius 이하가 아니면 Warning 뒤 값을 바꾸지 않고 InvalidArgument다(UE는 clamp —
+    // Navigation 4.4절 차이 23).
+    Result<void> SetGenerationRadii(float generationRadius, float removalRadius) noexcept;
 
     // tile을 짓는 반경이다(UE GetGenerationRadius).
     float GenerationRadius() const noexcept {
@@ -65,10 +66,13 @@ protected:
     void OnDisable() noexcept override;
 
 private:
-    // 지금 값으로 등록한다(navigation이 없으면 한 번 Warning).
+    // 지금 값으로 등록한다(navigation이 없으면 Game·Tryout World에서만 한 번 Warning).
     void RegisterInvoker() noexcept;
 
     ROCKS_NATIVE() bool missingNavigationWarned_ = false;
+    // OnEnable이 등록에 성공했고 OnDisable 전이다(반경 바꾸기는 이때만 다시 등록한다 — 꺼진
+    // Actor·Editor World에서 풀 쪽 없는 등록을 남기지 않는다).
+    ROCKS_NATIVE() bool invokerRegistered_ = false;
 };
 
 } // namespace rocks
