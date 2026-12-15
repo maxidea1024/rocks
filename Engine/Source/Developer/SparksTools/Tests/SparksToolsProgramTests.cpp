@@ -52,6 +52,17 @@ constexpr StringView ProgramZedFirst = "fn Alone(): int {\n    return 3;\n}\n";
 constexpr StringView ProgramZedSecond = "fn Alone(): int {\n    return 4;\n}\n";
 constexpr StringView ProgramZedThird = "fn Alone(): int {\n    return 5;\n}\n";
 
+// Use는 Lib.Const의 상수를 쓴다. 상수 값만 바꾸면 Use 원문은 그대로인데 byte가 바뀐다.
+constexpr StringView ProgramUse = R"(import Lib.Const;
+
+fn Read(): int {
+    return Seed;
+}
+)";
+constexpr StringView ProgramConstFirst = "const Seed: int = 1;\n";
+constexpr StringView ProgramConstSecond = "const Seed: int = 2;\n";
+constexpr StringView ProgramConstThird = "const Seed: int = 3;\n";
+
 // 관리 출력 모듈 이름의 hash hex 글자 수다.
 constexpr usize ProgramNameHashDigits = 32;
 
@@ -199,6 +210,26 @@ int32 ProgramRun(Allocator& allocator, Span<const StringView> arguments,
     return RunCommand(allocator, platform::PhysicalFileSystem(), arguments, output);
 }
 
+// Game.Use가 Lib.Const를 import하는 두 패키지를 쓴다.
+bool ProgramWriteConstSources(TempFolder& temp) noexcept {
+    return temp.Write("Src/Game/SparksPackage.json5", ProgramGameManifest) &&
+           temp.Write("Src/Game/Use.spark", ProgramUse) &&
+           temp.Write("Src/Lib/SparksPackage.json5", ProgramLibManifest) &&
+           temp.Write("Src/Lib/Const.spark", ProgramConstFirst);
+}
+
+// 목록의 Game.Use 항목(둘째 — Lib.Const 뒤)의 모듈 파일 경로다.
+String ProgramUseFile(Allocator& allocator, TempFolder& temp, StringView program) noexcept {
+    const ProgramExpected order[] = {
+        {"Lib", "Const", "Lib/Const", ProgramNoCycle},
+        {"Game", "Use", "Game/Use", ProgramNoCycle},
+    };
+    Array<String> files(allocator);
+    ProgramCheckList(allocator, temp, program, order, files);
+    CHECK(files.Size() == 2);
+    return files.Size() == 2 ? ProgramOutPath(allocator, temp, files[1].View()) : String(allocator);
+}
+
 } // namespace
 
 TEST(SparksTools_BuildWritesProgramList) {
@@ -258,6 +289,8 @@ TEST(SparksTools_BuildWritesProgramList) {
             CHECK(!ProgramExists(temp.PathOf("Out/Game/Old.sparkc").View()));
             CHECK(!ProgramExists(temp.PathOf("Out/Gone/Deep/Older.sparkc").View()));
             CHECK(ProgramExists(temp.PathOf("Out/Game/Notes.txt").View()));
+            CHECK(!ProgramFolderExists(temp.PathOf("Out/Gone").View()));
+            CHECK(ProgramFolderExists(temp.PathOf("Out/Game").View()));
         }
 
         // 바뀐 모듈은 새 이름으로 쓰고, 바로 앞 세대 파일은 남긴다(옛 목록을 막 읽은 쪽).
@@ -341,6 +374,135 @@ TEST(SparksTools_BuildWritesProgramList) {
             {"Game", "Main", "Game/Main", ProgramNoCycle},
         };
         ProgramCheckList(allocator, temp, program.View(), kept, files);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// import한 모듈의 상수만 바뀌면 원문이 그대로인 모듈도 새 이름으로 쓰고(내용 주소 — 섞여 읽히지
+// 않는다), 그 앞 세대 파일은 한 세대 남았다가 지워진다(32.83절 d-D3, 리뷰 M1).
+TEST(SparksTools_BuildRenamesModuleOnImportedConst) {
+    SystemAllocator allocator;
+    {
+        TempFolder temp(allocator);
+        REQUIRE(ProgramWriteConstSources(temp));
+        const String source = temp.PathOf("Src");
+        const String out = temp.PathOf("Out");
+        const String program = temp.PathOf("Out/Program.sparkprogram.json");
+        const StringView arguments[] = {"build",     "--out",        out.View(),
+                                        "--program", program.View(), source.View()};
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, arguments, output) == ExitSuccess);
+            CHECK(output.output.View() ==
+                  "0 errors in 2 modules\nwrote 2 of 2 modules\nprogram changed\n");
+        }
+
+        const String useFirst = ProgramUseFile(allocator, temp, program.View());
+        REQUIRE(temp.Write("Src/Lib/Const.spark", ProgramConstSecond));
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, arguments, output) == ExitSuccess);
+            CHECK(output.output.View() ==
+                  "0 errors in 2 modules\nwrote 2 of 2 modules\nprogram changed\n");
+            CHECK(ProgramExists(useFirst.View()));
+        }
+
+        const String useSecond = ProgramUseFile(allocator, temp, program.View());
+        CHECK(useSecond.View() != useFirst.View());
+        REQUIRE(temp.Write("Src/Lib/Const.spark", ProgramConstThird));
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, arguments, output) == ExitSuccess);
+            CHECK(output.output.View() ==
+                  "0 errors in 2 modules\nwrote 2 of 2 modules\nprogram changed\n"
+                  "removed 2 modules that are not in the program\n");
+            CHECK(!ProgramExists(useFirst.View()));
+            CHECK(ProgramExists(useSecond.View()));
+        }
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 바로 앞 목록을 읽지 못하면(깨진 JSON·다른 형식) 표준 오류에 한 줄을 쓰고 새 목록 밖 모듈을 모두
+// 지운다. 성공이다(목록이 커밋 지점이다).
+TEST(SparksTools_BuildPreviousProgramUnreadable) {
+    SystemAllocator allocator;
+    {
+        TempFolder temp(allocator);
+        REQUIRE(ProgramWriteConstSources(temp));
+        const String source = temp.PathOf("Src");
+        const String out = temp.PathOf("Out");
+        const String program = temp.PathOf("Out/Program.sparkprogram.json");
+        const StringView arguments[] = {"build",     "--out",        out.View(),
+                                        "--program", program.View(), source.View()};
+        const StringView previous[] = {
+            "{ \"format\": 1, \"modules\": [",
+            "{ \"format\": 2, \"modules\": [] }\n",
+            "[]\n",
+        };
+        const StringView seeds[] = {ProgramConstSecond, ProgramConstThird, ProgramConstFirst};
+        for (usize at = 0; at < 3; ++at) {
+            {
+                BufferOutput output(allocator);
+                CHECK(ProgramRun(allocator, arguments, output) == ExitSuccess);
+            }
+
+            const String useBefore = ProgramUseFile(allocator, temp, program.View());
+            REQUIRE(temp.Write("Out/Program.sparkprogram.json", previous[at]));
+            REQUIRE(temp.Write("Src/Lib/Const.spark", seeds[at]));
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, arguments, output) == ExitSuccess);
+            CHECK(output.error.View().EndsWith(": cannot read the previous program\n"));
+            CHECK(output.output.View().EndsWith(
+                "program changed\nremoved 2 modules that are not in the program\n"));
+            CHECK(!ProgramExists(useBefore.View()));
+            const String useAfter = ProgramUseFile(allocator, temp, program.View());
+            CHECK(ProgramExists(useAfter.View()));
+        }
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 잠금 파일을 지우지 못하면 body의 성공·실패와 무관하게 한 줄을 쓴다(남은 잠금이 다음 실행을 막는
+// 까닭). body가 성공이었으면 3이다.
+TEST(SparksTools_BuildLockDeleteFailure) {
+    SystemAllocator allocator;
+    {
+        TempFolder temp(allocator);
+        REQUIRE(ProgramWriteConstSources(temp));
+        const String source = temp.PathOf("Src");
+        const String out = temp.PathOf("Out");
+        const String program = temp.PathOf("Out/Program.sparkprogram.json");
+        const String lock = temp.PathOf("Out/.lock");
+        const StringView arguments[] = {"build",     "--out",        out.View(),
+                                        "--program", program.View(), source.View()};
+        {
+            HookedFileSystem files;
+            files.failLockDelete = true;
+            BufferOutput output(allocator);
+            CHECK(RunCommand(allocator, files, arguments, output) == ExitError);
+            CHECK(output.output.View() ==
+                  "0 errors in 2 modules\nwrote 2 of 2 modules\nprogram changed\n");
+            CHECK(output.error.View().EndsWith(".lock: cannot delete the lock file\n"));
+            CHECK(ProgramExists(lock.View()));
+        }
+
+        REQUIRE(platform::PhysicalFileSystem().Delete(lock.Data(), lock.ByteCount()));
+        REQUIRE(temp.Write("Src/Lib/Const.spark", ProgramConstSecond));
+        {
+            HookedFileSystem files;
+            files.failLockDelete = true;
+            files.failReplace = true;
+            BufferOutput output(allocator);
+            CHECK(RunCommand(allocator, files, arguments, output) == ExitError);
+            CHECK(output.error.View().Contains(": cannot write the file\n",
+                                               StringComparison::CaseSensitive));
+            CHECK(output.error.View().EndsWith(".lock: cannot delete the lock file\n"));
+            CHECK(ProgramExists(lock.View()));
+        }
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
