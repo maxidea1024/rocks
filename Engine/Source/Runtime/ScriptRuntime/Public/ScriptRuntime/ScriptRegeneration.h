@@ -85,6 +85,13 @@ public:
         static_cast<void>(oldPart);
         return ObjectHandle{};
     }
+
+    // 엔진 반사 밖 참조(native handle)를 묶음의 (옛, 새) 쌍으로 옮긴다(28장 32.63절 c5d-D3 —
+    // 모든 Restore 뒤 참조 교체 단계, 모든 빌드에서 부른다). 실패는 처리기가 원인을 로그로
+    // 남긴다(옮기지 못한 handle은 끝난 객체를 가리킨다). 기본은 없음이다.
+    virtual void ReplaceHandles(Span<const ScriptRegenerationPair> pairs) noexcept {
+        static_cast<void>(pairs);
+    }
 };
 
 } // namespace rocks

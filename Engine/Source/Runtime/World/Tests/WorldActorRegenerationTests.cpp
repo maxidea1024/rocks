@@ -72,6 +72,14 @@ public:
     explicit RegenActor(Allocator& allocator) noexcept : Actor(allocator) {
     }
 
+    // 반사 밖 시험 handle이다(재생성 handle 옮기기 재정의 — 28장 32.63절 c5d-D1).
+    ObjectHandle buddy;
+
+    uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override {
+        const uint32 changed = RemapRegenerationHandle(buddy, remap, user);
+        return changed + Actor::RemapRegenerationHandles(remap, user);
+    }
+
     void OnDisable() noexcept override {
         regenHooks.Add(RegenHook::Disable, Handle());
     }
@@ -872,6 +880,60 @@ TEST(ActorRegeneration_ComponentChecksLeaveWorldUnchanged) {
     CHECK(fixture.ComponentStateOf(late.Value()) == ComponentState::Constructed);
     REQUIRE(world.FinishSpawning(deferred.Value()));
     CHECK(fixture.ComponentStateOf(late.Value()) == ComponentState::Initialized);
+    REQUIRE(world.Shutdown());
+}
+
+// 재생성 묶음의 native handle 옮기기(ScriptRuntime 28장 32.63절 c5d-D2): 모든 Actor의 owner·
+// instigator와 재정의 handle이 짝의 새 객체로 가고, 짝 밖 handle은 그대로다.
+struct HandleMove {
+    ObjectHandle from;
+    ObjectHandle to;
+
+    static ObjectHandle Map(void* user, ObjectHandle old) noexcept {
+        const HandleMove& move = *static_cast<const HandleMove*>(user);
+        return old == move.from ? move.to : old;
+    }
+};
+
+TEST(ActorRegeneration_RemapsNativeHandles) {
+    RegenFixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+
+    auto follower = world.SpawnActor<RegenActor>();
+    auto old = world.SpawnActor<RegenActor>();
+    auto fresh = world.SpawnActor<RegenActor>();
+    auto bystander = world.SpawnActor<RegenActor>();
+    REQUIRE(follower && old && fresh && bystander);
+    const ObjectHandle oldHandle = old.Value();
+    const ObjectHandle followerHandle = follower.Value();
+    REQUIRE(world.With<RegenActor>(followerHandle, [oldHandle](RegenActor& actor) noexcept {
+        actor.buddy = oldHandle;
+        return actor.SetOwner(oldHandle).IsOk() && actor.SetInstigator(oldHandle).IsOk();
+    }));
+    REQUIRE(world.With<RegenActor>(bystander.Value(), [followerHandle](RegenActor& actor) noexcept {
+        actor.buddy = followerHandle;
+    }));
+
+    CHECK(world.RemapRegeneratedHandles(nullptr, nullptr).Error() == ErrorCode::InvalidArgument);
+    HandleMove move{oldHandle, fresh.Value()};
+    auto changed = world.RemapRegeneratedHandles(&HandleMove::Map, &move);
+    REQUIRE(changed);
+    CHECK(changed.Value() == 3);
+    auto links = world.With<RegenActor>(followerHandle, [&](RegenActor& actor) noexcept {
+        return actor.Owner() == move.to && actor.Instigator() == move.to && actor.buddy == move.to;
+    });
+    CHECK(links && links.Value());
+    auto kept = world.With<RegenActor>(bystander.Value(), [&](RegenActor& actor) noexcept {
+        return actor.buddy == followerHandle && actor.Owner().IsNull();
+    });
+    CHECK(kept && kept.Value());
+
+    // 다시 부르면 바꿀 것이 없다.
+    auto again = world.RemapRegeneratedHandles(&HandleMove::Map, &move);
+    REQUIRE(again);
+    CHECK(again.Value() == 0);
     REQUIRE(world.Shutdown());
 }
 

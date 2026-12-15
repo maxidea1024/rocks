@@ -32,6 +32,7 @@ public:
     void Reset() noexcept override;
     Result<void> ListRuntimeParts(ObjectHandle root, Array<ObjectHandle>& parts) noexcept override;
     ObjectHandle FreshRuntimePart(ObjectHandle oldPart) noexcept override;
+    void ReplaceHandles(Span<const ScriptRegenerationPair> pairs) noexcept override;
 
 private:
     // component 하나의 기록과 만든 새 component다(만들기 전엔 null). owner가 null이면 단독

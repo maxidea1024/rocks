@@ -477,6 +477,12 @@ TEST(ScriptWorld_RegenerationCarriesRuntimeComponents) {
     REQUIRE(fixture.Open());
     RigScene rig;
     REQUIRE(PopulateRig(fixture, rig));
+    // native Actor가 Rig을 owner로 가리킨다(반사 밖 handle — 32.63절 c5d).
+    auto follower = fixture.world->SpawnActor(ObjectTypeIdOf<Actor>());
+    REQUIRE(follower);
+    const ObjectHandle owner = rig.scene.host;
+    REQUIRE(fixture.world->With<Actor>(
+        follower.Value(), [owner](Actor& actor) noexcept { return actor.SetOwner(owner); }));
 
     REQUIRE(fixture.Request(Revision::Rig));
     REQUIRE(fixture.Tick());
@@ -487,9 +493,13 @@ TEST(ScriptWorld_RegenerationCarriesRuntimeComponents) {
     CHECK(result.report.regeneratedParts == 3);
     CHECK(result.report.regenerationDroppedParts == 0);
     CHECK(!logs.Contains("could not be made again"));
+    CHECK(!logs.Contains("Native handles"));
     const ObjectHandle fresh = fixture.world->FindActorByEntityId(rig.entity);
     REQUIRE(!fresh.IsNull());
     CheckCarried(fixture, rig, fresh);
+    auto followed = fixture.world->With<Actor>(follower.Value(),
+                                               [](Actor& actor) noexcept { return actor.Owner(); });
+    CHECK(followed && followed.Value() == fresh);
 
     REQUIRE(fixture.Tick());
     CHECK(fixture.Int(fixture.ComponentAt(fresh, CounterPosition), ValueId) == 42);
