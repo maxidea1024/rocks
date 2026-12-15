@@ -1,7 +1,11 @@
 #include <AssetRuntime/Tests/AssetTestSupport.h>
+#include <Base/Endian.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <GraphicsTypes/IndexFormat.h>
+#include <GraphicsTypes/VertexFormat.h>
 #include <Mesh/MeshBuildSettings.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothConfig.generated.h>
+#include <Mesh/SkeletalMesh/Clothing/ClothRenderMappingCodec.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothUnsupportedSettings.h>
 #include <Mesh/SkeletalMesh/Clothing/SkeletalMeshClothingValidation.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
@@ -14,7 +18,7 @@
 // 스킨 메시 천 데이터 시험이다(Docs/Design/ClothSimulation 7.6절): UE 기본값, 정상 천(LOD 둘·map·
 // tether·자기 충돌·전환 자료), 7.4절 규칙마다 모든 갈래 어기기, 비유한 float, UE 미사용 칸 판정,
 // 메시 단위 규칙(이름·공유 설정·LOD 표 길이), 에디터·쿠킹 패키지 왕복(EditorOnly map 빠짐·physics
-// asset 참조 보존).
+// asset 참조 보존), CX1b 렌더 바인딩(7.7.7절 — 매핑 byte, 천 섹션 구조·bulk 규칙, 원본 바인딩).
 using namespace rocks;
 namespace skeletal_mesh_clothing_tests_file {
 
@@ -761,6 +765,15 @@ TEST(SkeletalMeshClothing_PackageRoundTrip) {
                 (void)painted.values.TryPushBack(1.0f);
                 (void)data.lods[0].weightMaps.TryPushBack(Move(painted));
                 data.usedBoneNames[0] = rig.Intern("spine");
+                SkeletalMeshClothBinding binding;
+                binding.section = 1;
+                (void)value.sourceLods[0].clothBindings.TryPushBack(binding);
+                SkinnedRenderLod streamless(env.allocator);
+                SkinnedClothSection cloth;
+                cloth.sectionIndex = 2;
+                cloth.influenceCount = ClothRenderInfluencesMultiple;
+                (void)streamless.clothSections.TryPushBack(cloth);
+                (void)value.renderData.lods.TryPushBack(Move(streamless));
                 return static_cast<bool>(registry.SetElementReference(registry.OwnerAccess(),
                                                                       rig.handle, value.clothing, 0,
                                                                       data.physicsAsset, physics));
@@ -821,7 +834,406 @@ TEST(SkeletalMeshClothing_PackageRoundTrip) {
         CHECK(lod0.weightMaps.Size() == (kind == PackageKind::Editor ? 1u : 0u));
         CHECK(data.lodMap.Size() == 2 && data.lodMap[1] == 1 && data.usedBoneIndices[0] == 1 &&
               data.usedBoneNames[0] == rig.Intern("spine") && data.referenceBoneIndex == 1);
+        // 천 섹션은 두 패키지에, 원본 바인딩은 에디터 패키지에만 있다.
+        REQUIRE(loaded->renderData.lods.Size() == 1 &&
+                loaded->renderData.lods[0].clothSections.Size() == 1);
+        const SkinnedClothSection& cloth = loaded->renderData.lods[0].clothSections[0];
+        CHECK(cloth.sectionIndex == 2 && cloth.dataIndex == 0 &&
+              cloth.influenceCount == ClothRenderInfluencesMultiple);
+        if (kind == PackageKind::Editor) {
+            REQUIRE(loaded->sourceLods.Size() == SampleMeshLods &&
+                    loaded->sourceLods[0].clothBindings.Size() == 1);
+            CHECK(loaded->sourceLods[0].clothBindings[0].section == 1);
+        } else {
+            CHECK(loaded->sourceLods.IsEmpty());
+        }
     }
+}
+
+// ---- CX1b 렌더 바인딩(Docs/Design/ClothSimulation 7.7절) ----
+
+// 렌더 LOD 시험 배치의 정점·섹션이다: 섹션 0(몸 0–3), 섹션 1(천 Cape 4–7), 섹션 2(천 Skirt 8–11),
+// 섹션마다 삼각형 둘.
+constexpr uint32 RenderSectionCount = 3;
+constexpr uint32 RenderSectionVertices = 4;
+constexpr uint32 RenderSectionTriangles = 2;
+constexpr uint32 RenderVertexCount = RenderSectionCount * RenderSectionVertices;
+constexpr uint32 RenderIndicesPerSection = RenderSectionTriangles * 3;
+constexpr uint32 RenderInfluenceSlots = 4;
+constexpr uint8 RenderFullWeight = 255;
+// 천 LOD 0 정점 수(Lod0Side 격자)다 — 매핑 번호 상한.
+constexpr uint16 ClothLod0Vertices = Lod0Side * Lod0Side;
+
+uint64 RenderAlign(uint64 value) noexcept {
+    return (value + MeshRenderStreamAlignment - 1) & ~(MeshRenderStreamAlignment - 1);
+}
+
+uint32 RenderFormat(graphics::VertexFormat format) noexcept {
+    return graphics::VertexFormatNumber(format);
+}
+
+// 정상 렌더 LOD를 lod에, 그 byte를 bytes에 채운다. 천 섹션 둘: 섹션 1 → 천 0(영향 1), 섹션 2 →
+// 천 1(영향 5). 매핑은 모두 천 정점 (0, 1, 3) 삼각형이다.
+void FillClothRenderLod(SkinnedRenderLod& lod, Array<uint8>& bytes) noexcept {
+    uint64 offset = 0;
+    auto place = [&](MeshRenderStream& stream, uint32 format, uint64 size) noexcept {
+        offset = RenderAlign(offset);
+        stream.vertexFormat = format;
+        stream.offset = offset;
+        stream.byteSize = size;
+        offset += size;
+    };
+    const uint64 vertices = RenderVertexCount;
+    lod.vertexCount = RenderVertexCount;
+    lod.influencesPerVertex = RenderInfluenceSlots;
+    place(lod.positions, RenderFormat(graphics::VertexFormat::Float3), vertices * 12);
+    place(lod.tangentBasis, RenderFormat(graphics::VertexFormat::Byte4Snorm), vertices * 8);
+    place(lod.boneIndices, RenderFormat(graphics::VertexFormat::UByte4), vertices * 4);
+    place(lod.boneWeights, RenderFormat(graphics::VertexFormat::UByte4Unorm), vertices * 4);
+    const uint32 influences[] = {ClothRenderInfluencesSingle, ClothRenderInfluencesMultiple};
+    for (uint32 cloth = 0; cloth < 2; ++cloth) {
+        SkinnedClothSection section;
+        section.sectionIndex = cloth + 1;
+        section.dataIndex = cloth;
+        section.clothLod = 0;
+        section.influenceCount = influences[cloth];
+        place(section.mappings, MeshRenderStreamNone,
+              uint64{RenderSectionVertices} * influences[cloth] * ClothRenderMappingBytes);
+        (void)lod.clothSections.TryPushBack(section);
+    }
+
+    lod.indexFormat = graphics::IndexFormatNumber(graphics::IndexFormat::UInt16);
+    place(lod.indices, MeshRenderStreamNone,
+          uint64{RenderSectionCount} * RenderIndicesPerSection * sizeof(uint16));
+    lod.data.bulkId = 1;
+    lod.data.rawBytes = offset;
+    for (uint32 index = 0; index < RenderSectionCount; ++index) {
+        MeshRenderSection section;
+        section.firstIndex = index * RenderIndicesPerSection;
+        section.triangleCount = RenderSectionTriangles;
+        section.minVertex = index * RenderSectionVertices;
+        section.maxVertex = section.minVertex + RenderSectionVertices - 1;
+        (void)lod.sections.TryPushBack(section);
+    }
+
+    (void)lod.boneMap.TryPushBack(0);
+    (void)lod.boneMap.TryPushBack(1);
+    (void)lod.requiredBones.TryPushBack(0);
+    (void)bytes.TryResize(offset);
+    for (uint32 vertex = 0; vertex < RenderVertexCount; ++vertex) {
+        bytes[lod.boneWeights.offset + vertex * RenderInfluenceSlots] = RenderFullWeight;
+    }
+
+    const uint16 quad[] = {0, 1, 2, 0, 2, 3};
+    for (uint32 index = 0; index < RenderSectionCount * RenderIndicesPerSection; ++index) {
+        const auto vertex =
+            static_cast<uint16>((index / RenderIndicesPerSection) * RenderSectionVertices +
+                                quad[index % RenderIndicesPerSection]);
+        StoreLittleEndian<uint16>(bytes.Data() + lod.indices.offset + index * sizeof(uint16),
+                                  vertex);
+    }
+
+    for (const SkinnedClothSection& section : lod.clothSections) {
+        for (uint64 at = 0; at < section.mappings.byteSize / ClothRenderMappingBytes; ++at) {
+            WriteClothRenderMapping(Mapping(0, 1, 3, 0), bytes.Data() + section.mappings.offset +
+                                                             at * ClothRenderMappingBytes);
+        }
+    }
+}
+
+// 천 둘(Cape·Skirt — lodMap {0, 1})이 있는 메시와 렌더 데이터 하나(LOD 0 = FillClothRenderLod)다.
+struct ClothRenderRig {
+    ClothRenderRig() noexcept : data(rig.env.allocator), bytes(rig.env.allocator) {
+    }
+
+    bool Make() {
+        if (!rig.Make(0x5e4, PackageKind::Editor, 2)) {
+            return false;
+        }
+
+        data.box = Box<double>(Vec3d(-1.0, -1.0, 0.0), Vec3d(1.0, 1.0, 0.0));
+        data.sphereRadius = 1.5;
+        if (!data.lods.TryPushBack(SkinnedRenderLod(rig.env.allocator))) {
+            return false;
+        }
+
+        FillClothRenderLod(data.lods[0], bytes);
+        return true;
+    }
+
+    SkinnedRenderLod& Lod() noexcept {
+        return data.lods[0];
+    }
+
+    // cloth번 천 섹션의 at번 매핑 byte다.
+    uint8* MappingBytes(uint32 cloth, uint64 at) noexcept {
+        return bytes.Data() + Lod().clothSections[cloth].mappings.offset +
+               at * ClothRenderMappingBytes;
+    }
+
+    const StructRefArray<ClothingData>& Clothing() const noexcept {
+        return rig.mesh->clothing;
+    }
+
+    ClothMeshRig rig;
+    SkeletalMeshRenderData data;
+    Array<uint8> bytes;
+};
+
+// 렌더 구조 검증 실패의 issue·attribute(천 섹션 위치 — 공통 규칙은 MeshNoAttribute)·count다.
+bool RenderFails(ClothRenderRig& rig, MeshIssue issue, uint32 attribute) noexcept {
+    MeshDiagnostic failure;
+    auto checked =
+        ValidateSkeletalMeshRenderData(rig.data, SampleBoneCount, rig.Clothing(), &failure);
+    return !checked && failure.code == AssetDiagnosticCode::CorruptPackage &&
+           failure.issue == issue && failure.index == 0 && failure.attribute == attribute &&
+           failure.count == 0;
+}
+
+bool BulkFails(ClothRenderRig& rig, MeshIssue issue, uint32 attribute, uint64 count) noexcept {
+    MeshDiagnostic failure;
+    auto checked =
+        ValidateSkinnedRenderLodBulk(rig.Lod(), 0, rig.Clothing(), rig.bytes.View(), &failure);
+    return !checked && failure.code == AssetDiagnosticCode::CorruptPackage &&
+           failure.issue == issue && failure.index == 0 && failure.attribute == attribute &&
+           failure.count == count;
+}
+
+TEST(SkeletalMeshClothing_RenderDefaultsAndCodec) {
+    const SkinnedClothSection section;
+    CHECK(section.sectionIndex == 0 && section.dataIndex == 0 && section.clothLod == 0 &&
+          section.influenceCount == ClothRenderInfluencesSingle &&
+          section.mappings.vertexFormat == MeshRenderStreamNone && section.mappings.byteSize == 0);
+    CHECK(ClothRenderMappingBytes == 64 && ClothRenderInfluencesSingle == 1 &&
+          ClothRenderInfluencesMultiple == 5);
+    const SkeletalMeshClothBinding binding;
+    CHECK(binding.section == 0 && binding.dataIndex == 0 && binding.clothLod == 0);
+
+    ClothRenderMapping mapping;
+    mapping.positionBaryCoordsAndDist = Vec4(0.25f, 0.5f, 0.25f, -1.5f);
+    mapping.normalBaryCoordsAndDist = Vec4(0.125f, 0.75f, 0.125f, 2.0f);
+    mapping.tangentBaryCoordsAndDist = Vec4(0.5f, 0.25f, 0.25f, 3.0f);
+    const uint16 indices[] = {7, 0x1234, 3, 0x8000};
+    for (uint32 slot = 0; slot < ClothRenderMappingIndexSlots; ++slot) {
+        mapping.sourceIndices[slot] = indices[slot];
+    }
+
+    mapping.weight = 0.75f;
+    uint8 bytes[ClothRenderMappingBytes];
+    platform::MemorySet(bytes, 0xAB, sizeof(bytes));
+    WriteClothRenderMapping(mapping, bytes);
+    // 손으로 정한 위치: 위치 0, 법선 16, tangent 32, 번호 48(넷), weight 56, 채움 60.
+    CHECK(LoadLittleEndian<uint32>(bytes + 0) == platform::BitCast<uint32>(0.25f));
+    CHECK(LoadLittleEndian<uint32>(bytes + 12) == platform::BitCast<uint32>(-1.5f));
+    CHECK(LoadLittleEndian<uint32>(bytes + 16) == platform::BitCast<uint32>(0.125f));
+    CHECK(LoadLittleEndian<uint32>(bytes + 44) == platform::BitCast<uint32>(3.0f));
+    CHECK(bytes[48] == 7 && bytes[49] == 0 && bytes[50] == 0x34 && bytes[51] == 0x12);
+    CHECK(LoadLittleEndian<uint16>(bytes + 54) == 0x8000);
+    CHECK(LoadLittleEndian<uint32>(bytes + 56) == platform::BitCast<uint32>(0.75f));
+    CHECK(LoadLittleEndian<uint32>(bytes + 60) == 0 && IsClothRenderMappingPaddingZero(bytes));
+    const ClothRenderMapping read = ReadClothRenderMapping(bytes);
+    CHECK(read.positionBaryCoordsAndDist.w == -1.5f && read.normalBaryCoordsAndDist.y == 0.75f &&
+          read.tangentBaryCoordsAndDist.x == 0.5f && read.sourceIndices[1] == 0x1234 &&
+          read.sourceIndices[3] == 0x8000 && read.weight == 0.75f);
+    bytes[63] = 1;
+    CHECK(!IsClothRenderMappingPaddingZero(bytes));
+}
+
+// 정상: 천 섹션 둘(영향 1·5), skin만인 칸은 번호를 보지 않음, data 빈 LOD(값만 남음).
+TEST(SkeletalMeshClothing_RenderAcceptsClothSections) {
+    ClothRenderRig rig;
+    REQUIRE(rig.Make());
+    MeshDiagnostic failure;
+    CHECK(ValidateSkeletalMeshRenderData(rig.data, SampleBoneCount, rig.Clothing(), &failure));
+    CHECK(ValidateSkinnedRenderLodBulk(rig.Lod(), 0, rig.Clothing(), rig.bytes.View(), &failure));
+    WriteClothRenderMapping(Mapping(ClothLod0Vertices, 0xFFFE, 0, ClothRenderMappingSkinOnly),
+                            rig.MappingBytes(1, 3));
+    CHECK(ValidateSkinnedRenderLodBulk(rig.Lod(), 0, rig.Clothing(), rig.bytes.View()));
+    CHECK(rig.Clothing().Size() == 2);
+
+    SkinnedRenderLod& lod = rig.Lod();
+    lod.data = BulkDataRef{};
+    lod.positions = MeshRenderStream{};
+    lod.tangentBasis = MeshRenderStream{};
+    lod.boneIndices = MeshRenderStream{};
+    lod.boneWeights = MeshRenderStream{};
+    lod.indices = MeshRenderStream{};
+    lod.influencesPerVertex = 0;
+    for (SkinnedClothSection& section : lod.clothSections) {
+        section.mappings = MeshRenderStream{};
+    }
+
+    CHECK(ValidateSkeletalMeshRenderData(rig.data, SampleBoneCount, rig.Clothing()));
+    CHECK(ValidateSkinnedRenderLodBulk(lod, 0, rig.Clothing(), {}));
+}
+
+// 7.7.4절 규칙마다 하나씩(진단 attribute = 천 섹션 위치).
+TEST(SkeletalMeshClothing_RenderRejectsClothSections) {
+    auto fails = [](auto mutate, MeshIssue issue, uint32 attribute) {
+        ClothRenderRig rig;
+        if (!rig.Make()) {
+            return false;
+        }
+
+        mutate(rig);
+        return RenderFails(rig, issue, attribute);
+    };
+    constexpr MeshIssue Section = MeshIssue::RenderClothSection;
+    // 1. 섹션 번호 범위·엄격 증가.
+    CHECK(fails([](ClothRenderRig& rig) { rig.Lod().clothSections[1].sectionIndex = 3; }, Section,
+                1));
+    CHECK(fails([](ClothRenderRig& rig) { rig.Lod().clothSections[1].sectionIndex = 1; }, Section,
+                1));
+    // 2. 삼각형 없는 섹션.
+    CHECK(fails(
+        [](ClothRenderRig& rig) {
+            MeshRenderSection empty;
+            (void)rig.Lod().sections.TryPushBack(empty);
+            rig.Lod().clothSections[1].sectionIndex = RenderSectionCount;
+        },
+        Section, 1));
+    // 3. 천 번호 범위·LOD 안 중복.
+    CHECK(fails([](ClothRenderRig& rig) { rig.Lod().clothSections[1].dataIndex = 2; }, Section, 1));
+    CHECK(fails([](ClothRenderRig& rig) { rig.Lod().clothSections[1].dataIndex = 0; }, Section, 1));
+    // 4. lodMap 일치·천 LOD 범위·위치 수 = 법선 수.
+    CHECK(fails([](ClothRenderRig& rig) { rig.Lod().clothSections[0].clothLod = 1; }, Section, 0));
+    CHECK(fails([](ClothRenderRig& rig) { rig.rig.mesh->clothing[0].lodMap[0] = ClothNoLod; },
+                Section, 0));
+    CHECK(fails(
+        [](ClothRenderRig& rig) {
+            rig.rig.mesh->clothing[0].lodMap[0] = 2;
+            rig.Lod().clothSections[0].clothLod = 2;
+        },
+        Section, 0));
+    CHECK(fails(
+        [](ClothRenderRig& rig) {
+            (void)rig.rig.mesh->clothing[0].lods[0].simMesh.normals.TryPopBack();
+        },
+        Section, 0));
+    // 5. 영향 수 {1, 5}.
+    CHECK(fails([](ClothRenderRig& rig) { rig.Lod().clothSections[0].influenceCount = 2; }, Section,
+                0));
+    // 6. 정점 구간이 다른 섹션과 겹침.
+    CHECK(fails([](ClothRenderRig& rig) { rig.Lod().sections[0].maxVertex = 4; }, Section, 0));
+    // 7. 매핑 stream 크기·형식.
+    CHECK(fails(
+        [](ClothRenderRig& rig) {
+            rig.Lod().clothSections[0].mappings.byteSize -= ClothRenderMappingBytes;
+        },
+        Section, 0));
+    CHECK(fails(
+        [](ClothRenderRig& rig) {
+            rig.Lod().clothSections[1].mappings.vertexFormat =
+                RenderFormat(graphics::VertexFormat::Float4);
+        },
+        Section, 1));
+    // 배치 순서: 매핑이 index 뒤면 구간 위반이다.
+    CHECK(fails(
+        [](ClothRenderRig& rig) {
+            SkinnedRenderLod& lod = rig.Lod();
+            MeshRenderStream& mappings = lod.clothSections[1].mappings;
+            mappings.offset = RenderAlign(lod.indices.offset + lod.indices.byteSize);
+            lod.data.rawBytes = mappings.offset + mappings.byteSize;
+        },
+        MeshIssue::RenderStreamRange, MeshNoAttribute));
+    // data 빈 LOD에 매핑 stream이 남음.
+    CHECK(fails(
+        [](ClothRenderRig& rig) {
+            SkinnedRenderLod& lod = rig.Lod();
+            const MeshRenderStream kept = lod.clothSections[0].mappings;
+            lod.data = BulkDataRef{};
+            lod.positions = MeshRenderStream{};
+            lod.tangentBasis = MeshRenderStream{};
+            lod.boneIndices = MeshRenderStream{};
+            lod.boneWeights = MeshRenderStream{};
+            lod.indices = MeshRenderStream{};
+            lod.influencesPerVertex = 0;
+            for (SkinnedClothSection& section : lod.clothSections) {
+                section.mappings = MeshRenderStream{};
+            }
+
+            lod.clothSections[0].mappings = kept;
+        },
+        Section, 0));
+}
+
+// 7.7.5절 bulk: 섹션 밖 index, 천 정점 번호 범위, 비유한 float, 채움 byte.
+TEST(SkeletalMeshClothing_RenderRejectsClothValues) {
+    auto fails = [](auto mutate, MeshIssue issue, uint32 attribute, uint64 count) {
+        ClothRenderRig rig;
+        if (!rig.Make() ||
+            !ValidateSkeletalMeshRenderData(rig.data, SampleBoneCount, rig.Clothing())) {
+            return false;
+        }
+
+        mutate(rig);
+        return BulkFails(rig, issue, attribute, count);
+    };
+    // 천 섹션 1(index 6–11)의 첫 index가 몸 정점을 가리킨다.
+    CHECK(fails(
+        [](ClothRenderRig& rig) {
+            StoreLittleEndian<uint16>(rig.bytes.Data() + rig.Lod().indices.offset +
+                                          RenderIndicesPerSection * sizeof(uint16),
+                                      0);
+        },
+        MeshIssue::RenderClothSection, 0, RenderIndicesPerSection));
+    auto write = [](uint32 cloth, uint64 at, const ClothRenderMapping& mapping) {
+        return [=](ClothRenderRig& rig) {
+            WriteClothRenderMapping(mapping, rig.MappingBytes(cloth, at));
+        };
+    };
+    constexpr MeshIssue Value = MeshIssue::RenderClothMapping;
+    CHECK(fails(write(0, 2, Mapping(ClothLod0Vertices, 1, 3, 0)), Value, 0, 2));
+    CHECK(fails(write(1, 7, Mapping(0, 1, ClothLod0Vertices, 0x8000)), Value, 1, 7));
+    ClothRenderMapping nan = Mapping(0, 1, 3, 0);
+    nan.weight = Nan;
+    CHECK(fails(write(0, 0, nan), Value, 0, 0));
+    ClothRenderMapping infinite = Mapping(0, 1, 3, 0);
+    infinite.tangentBaryCoordsAndDist.w = Infinity;
+    CHECK(fails(write(1, 19, infinite), Value, 1, 19));
+    CHECK(
+        fails([](ClothRenderRig& rig) { rig.MappingBytes(0, 1)[ClothRenderMappingBytes - 1] = 1; },
+              Value, 0, 1));
+}
+
+// 7.7.6절 원본 바인딩: 섹션 엄격 증가, 천 번호 범위·LOD 안 유일, clothLod = lodMap[LOD].
+TEST(SkeletalMeshClothing_SourceBindings) {
+    ClothMeshRig rig;
+    REQUIRE(rig.Make(0x5e5, PackageKind::Editor, 2));
+    SkeletalMesh& mesh = *rig.mesh;
+    auto bind = [&](usize lod, uint32 section, uint32 dataIndex, uint32 clothLod) {
+        SkeletalMeshClothBinding binding;
+        binding.section = section;
+        binding.dataIndex = dataIndex;
+        binding.clothLod = clothLod;
+        REQUIRE(mesh.sourceLods[lod].clothBindings.TryPushBack(binding));
+    };
+    bind(0, 1, 0, 0);
+    bind(0, 2, 1, 0);
+    bind(1, 1, 0, 1);
+    CHECK(ValidateSkeletalMeshClothing(mesh));
+    MeshDiagnostic failure;
+    auto failsAt = [&](uint32 lod, uint64 position) {
+        auto checked = ValidateSkeletalMeshClothing(mesh, &failure);
+        return !checked && failure.issue == MeshIssue::ClothSourceBinding && failure.index == lod &&
+               failure.attribute == MeshNoAttribute && failure.count == position &&
+               failure.code == AssetDiagnosticCode::CorruptPackage;
+    };
+    SkeletalMeshClothBinding& second = mesh.sourceLods[0].clothBindings[1];
+    second.section = 1;
+    CHECK(failsAt(0, 1));
+    second.section = 2;
+    second.dataIndex = 2;
+    CHECK(failsAt(0, 1));
+    second.dataIndex = 0;
+    CHECK(failsAt(0, 1));
+    second.dataIndex = 1;
+    CHECK(ValidateSkeletalMeshClothing(mesh));
+    mesh.sourceLods[1].clothBindings[0].clothLod = 0;
+    CHECK(failsAt(1, 0));
+    mesh.sourceLods[1].clothBindings[0].clothLod = 1;
+    mesh.clothing[0].lodMap[1] = ClothNoLod;
+    CHECK(failsAt(1, 0));
 }
 
 } // namespace skeletal_mesh_clothing_tests_file
