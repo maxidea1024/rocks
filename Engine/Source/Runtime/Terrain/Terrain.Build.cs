@@ -24,6 +24,7 @@ public sealed class Terrain : EngineModuleRules
     protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "AssetRuntime", "PhysicsAssets", "Texture", "CoreTypeBindings", "World"];
 
     // Config: the settings registration of the module object (TerrainSettings). ContentHashing: the engine content hash that picks the
-    // usage debug color of a new layer info.
-    protected override string[] PrivateDependencies => ["Config", "ContentHashing"];
+    // usage debug color of a new layer info. ModuleLoader: the module object offers its World subsystem (TerrainWorldSubsystem) in the
+    // World subsystem catalog (Docs/Design/EngineRuntime chapter 40 ERD135).
+    protected override string[] PrivateDependencies => ["Config", "ContentHashing", "ModuleLoader"];
 }
