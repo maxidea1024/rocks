@@ -2,7 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
-#include <TerrainTools/Merge/TerrainHeightBlendMode.h>
+#include <Terrain/EditLayers/TerrainHeightBlendMode.h>
 
 namespace rocks {
 
