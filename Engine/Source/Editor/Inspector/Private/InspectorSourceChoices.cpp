@@ -153,7 +153,7 @@ private:
 
         // 빈 label은 타입 표시 이름이다(Outliner와 같다).
         if (label.IsEmpty()) {
-            if (auto named = TypeDisplayName(lease.Value().Schema(), label); !named) {
+            if (auto named = TypeDisplayNameSource(lease.Value().Schema(), label); !named) {
                 return named;
             }
         }
@@ -190,7 +190,7 @@ private:
 
             String typeName(allocator);
             if (named) {
-                named = TypeDisplayName(type.Value().Schema(), typeName);
+                named = TypeDisplayNameSource(type.Value().Schema(), typeName);
             }
 
             if (named) {
@@ -293,7 +293,7 @@ Result<void> InspectorSource::TypeChoices(uint64 key, ValueKind kind,
 
         InspectorTypeChoice choice(out.GetAllocator());
         choice.type = entry.type;
-        if (auto named = TypeDisplayName(candidate.Schema(), choice.displayName); !named) {
+        if (auto named = TypeDisplayNameSource(candidate.Schema(), choice.displayName); !named) {
             return named;
         }
 
@@ -426,7 +426,7 @@ Result<void> InspectorSource::TargetName(String& out) const noexcept {
 
     // 빈 label·Actor가 아닌 대상은 형식 표시 이름이다.
     if (out.IsEmpty()) {
-        return TypeDisplayName(base_.Schema(), out);
+        return TypeDisplayNameSource(base_.Schema(), out);
     }
 
     return Result<void>::Success();

@@ -255,11 +255,11 @@ Result<void> PlacementCatalog::Append(const TypeLease& lease, Array<PlacementIte
         return named;
     }
 
-    if (auto shown = TypeDisplayName(schema, item.displayName); !shown) {
+    if (auto shown = TypeDisplayNameSource(schema, item.displayName); !shown) {
         return shown;
     }
 
-    if (auto helped = item.help.TryAssign(TypeHelpText(schema)); !helped) {
+    if (auto helped = item.help.TryAssign(TypeHelpSource(schema)); !helped) {
         return helped;
     }
 

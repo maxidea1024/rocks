@@ -46,8 +46,9 @@ struct ROCKS_PLUMECOMPILER_API PlumeCachedCompile {
 //   if (compiled && compiled.Value().succeeded) { asset.compiled = compiled.Value().format; }
 //
 // 캐시 실패(Find·Store 오류, 손상 원소 — 메시지 byte 읽기 실패·형식이 빈 것과 Error가 어긋남·
-// 즉시 상수 구역 손상)와 키 실패(할당 실패 밖)는 Warning 로그를 남기고 컴파일로 이어간다(결과는
-// 같다).
+// 형식 읽기 검사 실패·즉시 상수 구역 손상)와 키 실패(할당 실패 밖)는 Warning 로그를 남기고
+// 컴파일로 이어간다(결과는 같다). 같은 키를 두 worker가 함께 놓치면 둘 다 컴파일한다(결과가 같아
+// 정확성 문제는 아니다 — 진행 중 컴파일 묶기는 편집기 PU16 몫).
 // 오류: 할당 실패 OutOfMemory, 새 결과 쓰기 실패(컴파일러 결함 — WritePlumeCompiledSystemData의
 // InvalidArgument)는 그 오류다.
 // 스레드: CompilePlumeSystem과 같다(cache는 함께 불러도 되는 구현이어야 한다).

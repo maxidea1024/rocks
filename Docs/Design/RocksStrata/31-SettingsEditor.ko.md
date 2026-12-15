@@ -87,7 +87,7 @@ Engine/Source/Editor/SettingsEditor/          (새 Editor 모듈 — UE Develope
     SettingsView               왼쪽 범주 트리 + 절 머리 + Inspector 보기
     SettingsPanels             패널 둘 등록·Edit 메뉴 항목·self-check
 Core: Config  ConfigContext::GetSettingsTypes·ClearPath, SettingsTypeInfo::schema, ConfigContext::ProjectDirectory, UserConfigDirectory export
-      ObjectRuntime  TypeDisplayName·TypeHelpText(EditorDisplayText 공용화), InstancedStruct::Data
+      ObjectRuntime  TypeDisplayNameSource·TypeHelpSource(EditorDisplayText 공용화), InstancedStruct::Data
       Core/Text Json5Edit, Core `WriteFileAtomically`(AssetDatabase에서 옮김 — 사용자 설정 저장·설정 화면 프로젝트 파일·AssetDatabase가 같은 원자 쓰기를 쓴다)
 Editor: Inspector  FlattenStruct InstancedStruct, 다름·되돌리기 원본 hook
         EditorFramework  PanelContext settings·modules, 프레임 Sync, hot reload 켜기

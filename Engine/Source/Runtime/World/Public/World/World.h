@@ -1579,7 +1579,8 @@ public:
     // 가능)이다. hold(DestroyActor(actor, hold)가 붙잡은 슬롯)에 로드해 Level 배열의 position에
     // 넣고(범위 밖이면 끝 + Warning) 편입 규칙(레코드·Entity 색인·클러스터·부착
     // 재구성·FinishSpawning — 편집 World는 등록까지)대로 진행한다. 묶음 밖 부모가 이 World의
-    // SceneComponent면 다시 붙인다.
+    // SceneComponent면 다시 붙인다. onLoaded가 있으면 로드·검사 뒤 Level 배열에 넣기 전(편입·등록
+    // 전)에 한 번 부른다(17.5절 개정 22 — native 편집 데이터).
     //
     // 오류: 편집 World가 아니면 Unsupported, Created World InvalidArgument·종료 중 ShuttingDown·
     // hook 안 Busy, 모르거나 파괴 대기인 Level StaleHandle, 로드 오류(이름 점유 AlreadyExists,
@@ -1594,7 +1595,7 @@ public:
     //                                      record.hold, record.position);
     Result<ObjectHandle> RestoreActor(ObjectHandle level, Span<const uint8> snapshot,
                                       Span<const ObjectHandle> imports, const ObjectSlotHold& hold,
-                                      uint32 position) noexcept;
+                                      uint32 position, WorldRestoreLoaded onLoaded = {}) noexcept;
 
     // 편입할 레벨 본문을 만드는 트랜잭션에서(Commit 전 — 레벨 로더의 prepare 콜백) nodes를 Spawn과
     // 같은 규칙으로 GC 클러스터에 넣는다(Docs/Design/LevelPackage/06-World.ko.md 6.9절 LP-W14):
@@ -1765,6 +1766,8 @@ public:
     // position에 넣고(범위 밖이면 끝 + Warning) AddComponent의 등록 경로(타입 규칙·클러스터·등록·
     // 시스템 상태)를 탄다. 저장된 부착 부모가 이 World 장부의 파괴 대기 아닌 SceneComponent이고
     // Mobility 규칙에 맞으면 다시 붙이고, 아니면 Warning(DiagRestoreParentDropped)과 함께 비운다.
+    // onLoaded가 있으면 로드·타입 규칙 검사 뒤 장부에 넣기 전(등록 전)에 한 번 부른다(17.5절 개정
+    // 22).
     //
     // 오류: 편집 World가 아니면 Unsupported, 모르는 Actor StaleHandle, 파괴 대기 Actor Destroyed,
     // 로드 오류(이름 점유 AlreadyExists 등), 되살린 Component가 hold에 없거나 노드 1이 Component가
@@ -1774,7 +1777,8 @@ public:
     // 같이 그 오류를 돌려주고 Component는 World에 남는다(원인은 로그에 있다).
     Result<ObjectHandle> RestoreComponent(ObjectHandle actor, Span<const uint8> snapshot,
                                           Span<const ObjectHandle> imports,
-                                          const ObjectSlotHold& hold, uint32 position) noexcept;
+                                          const ObjectSlotHold& hold, uint32 position,
+                                          WorldRestoreLoaded onLoaded = {}) noexcept;
 
     Result<ComponentState> GetComponentState(ObjectHandle component) noexcept;
 
