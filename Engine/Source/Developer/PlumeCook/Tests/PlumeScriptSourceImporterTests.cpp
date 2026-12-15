@@ -329,7 +329,8 @@ TEST(PlumeCook_ScriptSourceTexts) {
             CHECK(SourceTextId(value.moduleDependencies[1].description) == forces);
         }));
 
-    // UE처럼 이름이 겹치거나 빈 의존도 받는다: 같은 이름 두 번째는 #2 키, 빈 이름은 [] 키다.
+    // UE처럼 이름이 겹치거나 빈 의존도 받는다: 같은 이름 두 번째는 #2 키, 빈 이름은 [] 키다. 이름에
+    // 든 `#`·`]`·`\`는 `\`로 이스케이프해 다른 의존의 #n 키와 겹치지 않는다.
     const AssetId shared = SourceAssetId(SourceTextAsset + 2);
     const String repeated =
         SourceText(env.system, "", SourceVersionA,
@@ -338,13 +339,15 @@ TEST(PlumeCook_ScriptSourceTexts) {
                    "\"moduleDependencies[1]\": \"{}\", \"moduleDependencies[1].id\": \"A\", "
                    "\"moduleDependencies[1].description\": \"Second\", "
                    "\"moduleDependencies[2]\": \"{}\", "
-                   "\"moduleDependencies[2].description\": \"Unnamed\"}",
+                   "\"moduleDependencies[2].description\": \"Unnamed\", "
+                   "\"moduleDependencies[3]\": \"{}\", \"moduleDependencies[3].id\": \"A#2\", "
+                   "\"moduleDependencies[3].description\": \"Hash\"}",
                    graph.View());
     SourceRun same(env, repeated.View(), shared);
     REQUIRE(same.result);
     CHECK(env.With<PlumeScriptVersion>(
         env.FirstVersion(same.context.output), [&](PlumeScriptVersion& value) noexcept {
-            REQUIRE(value.moduleDependencies.Size() == 3);
+            REQUIRE(value.moduleDependencies.Size() == 4);
             CHECK(SourceTextIs(value.moduleDependencies[0].description, shared,
                                "moduleDependencies[A].description", "First"));
             CHECK(SourceTextIs(value.moduleDependencies[1].description, shared,
@@ -352,6 +355,10 @@ TEST(PlumeCook_ScriptSourceTexts) {
             CHECK(value.moduleDependencies[2].id.IsNone());
             CHECK(SourceTextIs(value.moduleDependencies[2].description, shared,
                                "moduleDependencies[].description", "Unnamed"));
+            CHECK(SourceTextIs(value.moduleDependencies[3].description, shared,
+                               "moduleDependencies[A\\#2].description", "Hash"));
+            CHECK(SourceTextId(value.moduleDependencies[3].description) !=
+                  SourceTextId(value.moduleDependencies[1].description));
         }));
 }
 

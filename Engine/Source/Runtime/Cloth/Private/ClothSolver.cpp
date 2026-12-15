@@ -67,8 +67,8 @@ ClothSolver::ClothSolver(Allocator& allocator) noexcept : allocator_(&allocator)
 
 ClothSolver::~ClothSolver() noexcept = default;
 
-Result<uint32> ClothSolver::AddCloth(const ClothingData& data,
-                                     const ClothSolverFrame& frame) noexcept {
+Result<uint32> ClothSolver::AddCloth(const ClothingData& data, const ClothSolverFrame& frame,
+                                     const ClothCollisionData* collision) noexcept {
     if (data.lods.Size() == 0) {
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
     }
@@ -106,6 +106,15 @@ Result<uint32> ClothSolver::AddCloth(const ClothingData& data,
     // 천 LOD마다 구간 길이와 sim 삼각형 목록을 먼저 만든다(실패하면 solver는 그대로다).
     ClothSolverCloth cloth(*allocator_);
     cloth.data = &data;
+    // 11.2.3절: 충돌 형상 목록(배율은 이 frame의 컴포넌트 scale·solver 배율)이다.
+    if (collision != nullptr) {
+        if (auto built = cloth_solver::BuildClothCollisionShapes(
+                *collision, frame.componentToWorld.scale, frame.solverScale, cloth.collisionShapes);
+            !built) {
+            return Result<uint32>::Failure(built.Error());
+        }
+    }
+
     if (auto reserved = cloth.lods.TryReserve(data.lods.Size()); !reserved) {
         return Result<uint32>::Failure(reserved.Error());
     }

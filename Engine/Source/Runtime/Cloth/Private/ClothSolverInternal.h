@@ -9,6 +9,7 @@
 #include <Mesh/SkeletalMesh/Clothing/ClothWeightTarget.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
 
+#include <Cloth/ClothCollisionData.h>
 #include <Cloth/ClothSolverFrame.h>
 
 #include "ClothSolverCloth.h"
@@ -265,5 +266,12 @@ Result<void> BuildLodPressure(ClothSolverLod& lod, const ClothSimMesh& mesh) noe
 bool UpdatePressureAccelerations(const ClothSolverState& state, ClothSolverLod& lod,
                                  const ClothWeightedValue& pressure, const Vec3& gravity,
                                  const ClothFictitiousForce& fictitious = {}) noexcept;
+
+// 11.2.3절: 충돌 원천으로 천 형상 목록을 만든다(UE FLODData::Add). scale3D는 AddCloth frame
+// componentToWorld의 scale, solverScale은 solver 공간 배율이다. 비균등 scale이면 Warning 한 번.
+// 연결 번호가 범위 밖이거나 같은 구이거나 두 구의 body가 다르면 InvalidArgument다.
+Result<void> BuildClothCollisionShapes(const ClothCollisionData& collision, const Vec3d& scale3D,
+                                       double solverScale,
+                                       Array<ClothCollisionShape>& out) noexcept;
 
 } // namespace rocks::cloth_solver

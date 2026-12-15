@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 44. 볼륨 구름 설계(2026-12-16, 개정 414·VC1 세부 415·416)
+## 44. 볼륨 구름 설계(2026-12-16, 개정 414·VC1 세부 415·416·기록 417·VC2 세부 418)
 
 UE 볼륨 구름(UVolumetricCloudComponent·VolumetricCloudRendering)을 들인다. 40.2절이 "구름(VC)은 설계 장을 따로 둔다"고 정했고, 머티리얼 볼륨 domain(VF5 — 40.5i절)과 `VolumetricAdvancedOutput` 노드가 이미 있어 선행이 갖춰졌다. 이 장은 범위·결정·단계를 정한다. 단계마다 세부(식·시험)는 구현 전에 덧붙인다(40장과 같다).
 
@@ -22,18 +22,18 @@ UE 볼륨 구름(UVolumetricCloudComponent·VolumetricCloudRendering)을 들인�
 ### 44.2 Rocks 결정(권장안)
 
 - **데이터.** `VolumetricCloudComponent`(World)와 배치 actor `VolumetricCloud`(UE `AVolumetricCloud`)를 둔다. 장면에는 하나만 쓴다(UE와 같다 — 처음 것). 렌더 데이터 `RenderVolumetricCloudDesc`는 sky atmosphere처럼 장면 단일 값이다.
-- **추적.** 머티리얼 셰이더 타입 CS 하나(`VolumetricCloudTraceCompute` — Volume 영역 + 구름 추적 표지 머티리얼, 정점 입력 축 없음)가 추적 해상도 텍스처 둘(휘도·투과율 RGBA16Float, 깊이 R32Float — 앞 깊이·평균 깊이)에 쓴다. VF5의 voxel화 PS와 같은 Volume 머티리얼을 다른 타입으로 컴파일한다.
+- **추적.** 머티리얼 셰이더 타입 PS 하나(`VolumetricCloudTracePixel` — Volume 영역, 정점 입력 축 없음, UE PS 경로 `FRenderVolumetricCloudRenderViewPs`)가 추적 해상도 텍스처 둘(휘도·투과율 RGBA16Float, 깊이 R32Float)에 쓴다. VF5의 voxel화 PS와 같은 Volume 머티리얼을 다른 타입으로 컴파일한다. 개정 418에서 CS를 PS로 바꿨다: Rocks 머티리얼 원문은 픽셀 문맥에서 하드웨어 미분 샘플을 내고 compute 단계 머티리얼 문맥이 없다. UE도 PS 경로를 두고 거기서 강제 mip(`USE_FORCE_TEXTURE_MIP`)으로 루프 안 평가를 한다(44.5b절).
 - **볼륨 렌더 타깃.** 첫 단계는 Mode 1(1/2 해상도 추적 + 업샘플)이다. 시간 재구성(Mode 0·2)은 다음 단계다. 합성은 투명 앞(UE `ComposeVolumetricRenderTargetOverScene` — 구름 앞 불투명 깊이 시험), 투명은 구름 뒤면 구름 위에 그린다(UE와 같다).
 - **조명.** 대기 광원 두 개(directional — sky atmosphere 광원 번호)만 첫 단계에 넣는다. sky light는 SH(VF2r의 `SkyLightingShDiffuse`)다. local 광원(UE 기본 끔)·빈 공간 건너뛰기(UE 기본 끔)는 마지막 단계다.
 - **그림자 맵·sky AO.** 각각 단계를 둔다. 그림자 맵은 볼륨 안개 directional 그림자(40.5b)와 표면 directional 그림자(26장)에 곱한다.
-- **GLES.** compute 추적이라 형식 넷 공통이다(UE `DisableCompute` PS 경로는 두지 않는다 — 주의).
+- **GLES.** PS 추적이라 형식 넷 공통이다(UE CS 경로는 두지 않는다 — 주의: UE 기본은 SM5에서 CS다).
 
 ### 44.3 단계
 
 | 단계 | 내용 | 선행 |
 |---|---|---|
 | VC1 | 데이터: 컴포넌트·actor·렌더 데이터·장면 단일 값·CVar, CPU 기하(행성·층 교차, 추적 구간)와 CPU 참조(상수 밀도 층 하나 — 단일 산란·octave) | — |
-| VC2 | 추적 CS(머티리얼 타입)·1/2 해상도 추적·업샘플 합성, 대기 광원·sky SH·대기 투과율, 장면 CL(형식 넷 — CPU 참조 대조) | VC1·VF5 |
+| VC2 | 추적 PS(머티리얼 타입)·1/2 해상도 추적·업샘플 합성, 대기 광원·sky SH·volume 그림자 ray march, 장면 CL(형식 넷 — CPU 참조 대조) | VC1·VF5 |
 | VC3 | 볼륨 렌더 타깃 시간 재구성(Mode 0 기본)·history | VC2 |
 | VC4 | 구름 그림자 맵(생성·공간·시간 필터)과 적용(볼륨 안개·표면 directional·대기) | VC2 |
 | VC5 | sky AO 맵과 sky light 가림 | VC4 |
@@ -72,4 +72,31 @@ UE 볼륨 구름(UVolumetricCloudComponent·VolumetricCloudRendering)을 들인�
   - 단위(WorldIntegration): 읽기(km 그대로, albedo sRGB → 선형, 숨김이면 present 거짓).
   - 단위(Renderer): 층 기하(대기 있음·없음), 추적 구간(층 아래·안·위 카메라, 층 아래에서 위로·수평으로 보는 광선, 시작 최대 거리 넘김, 두 최대 거리 방식, 시작 거리, 깊이 버퍼 앞·자르기), 표본 수(최소·최대·배율·반사·clamp), 이중 HG(blend 0·1에서 단일 HG), octave(배율 제곱), 층 적분(octave 하나·상수 밀도 = 해석 해 단일 산란), 설정 CVar 기본값.
   - 개정 416: UE 대조로 표본 수 최대(96 × 배율과 CVar 최대의 작은 값, 2 이상)와 층 중심(대기가 있으면 대기 행성)을 바로잡고 `sample_clamp_count`를 더했다.
+- **VC1 구현 기록(개정 417).** 설계대로다.
+  - 구름 머티리얼은 광원 함수 머티리얼과 같은 사용자 자리(`Light::material`·`ResolveLightMaterial`)로 잡는다. 적재 중이면 구름 값을 보내지 않고 `pendingLoads`에 센다. 장면에 구름이 둘 이상이면 Warning 한 번이고 먼저 들어온 것을 쓴다. 숨긴 구름은 장면에 들어가지 않는다(UE `ShouldComponentAddToScene`).
+  - 렌더러 검사(`RenderLightTable::ValidateVolumetricCloud`)는 present일 때만 본다. 바닥 고도는 음수도 받는다(UE와 같다 — 범위는 UI뿐).
+  - 배치 목록의 "VolumetricCloud" 항목이 이제 나타난다(빠진 항목 Info는 둘).
+  - 시험: Renderer `VolumetricCloud` 7(층 기하·추적 구간·표본 수·이중 HG·octave·층 참조 — 해석 해 P/e와 상대 1e-6·검사·CVar), World 2, WorldIntegration 1, 배치 5 통과. 셰이더·백엔드 변경이 없어 장면 run은 VC2부터다.
 
+#### 44.5b VC2 세부(개정 418)
+
+근거(UE 5.8): R/VolumetricCloudRendering.cpp:820–880(PS 타입 — `SHADER_RENDERVIEW_PS`, `CLOUD_LAYER_PIXEL_SHADER`, `USE_FORCE_TEXTURE_MIP` 1), :1747–1800(공통 매개변수), :2340–2380(view 매개변수 — `OpaqueIntersectionMode` 2), :2870–2905(추적 좌표 → 깊이 좌표, Mode 1은 `HalfResolutionDepthCheckerboardMinMax`), S/VolumetricCloud.usf:520–1500(추적 루프 — 표본 위치 TMin + 0.5·StepT, 보수 밀도 건너뛰기, 그림자 ray march x² 분포 :1066–1148, 먼 sky light :723–740, 적분 :1356–1440, 출력 :1480–1520), S/Common.ush:166–420(강제 mip 샘플), S/DownsampleDepthPixelShader.usf:90–100(checkerboard min/max), R/VolumetricRenderTarget.cpp:20–75·999–1030(Mode 1 — 1/2 추적 + 업샘플, 합성 `UpsamplingMode` 4), E/Classes/Components/DirectionalLightComponent.h:241(`CloudScatteredLuminanceScale`).
+
+- **강제 mip(MaterialSystem 셰이더 몫).** `Material/MaterialTexture.rsh`에 `MATERIAL_FORCE_TEXTURE_MIP`(기본 0 — UE `USE_FORCE_TEXTURE_MIP`)를 둔다. 1이면 `MaterialSample*`(암묵 미분)은 `SampleLevel(0)`, 2D `…Bias`는 `SampleLevel(bias)`, 3D·Cube·배열 `…Bias`는 `SampleLevel(0)`이다(UE Common.ush와 같다 — ray cone LOD·전역 mip bias는 0). Level·Grad·Gather·Decal은 그대로다. 구름 추적 PS가 1로 정의한다. 번역 결과는 바뀌지 않는다(셰이더 include만 — 다시 쿠킹).
+- **머티리얼 타입.** `VolumetricCloudTracePixel`(머티리얼 셰이더·영역 전용, 정점 입력 축 없음). 거르기는 Volume 영역(VF5 voxel화와 같은 판정)이다. 주의: UE는 사용 플래그 `bUsedWithVolumetricCloud`로 더 거른다. Rocks 사용 대상(MaterialSystem 8.4절)은 정점 입력 이름 집합이라 pass 사용 대상이 없다 — Volume 머티리얼마다 PS 하나가 늘어난다. pass 사용 대상은 후속이다(19.10절 TODO 그대로). VS는 엔진 `FullscreenTriangleVertex`다. 파라미터는 View·SkyLight(SH)·`VolumetricCloud`(새 상수 slot)·`VolumetricCloudTrace`(1/2 깊이 텍스처)다. 머티리얼 공급은 view·volume(`MATERIAL_SUPPLY_VOLUME` — `MaterialPassCloudSample*`·`MaterialPassVolumeSampleConservativeDensity`)이고 primitive는 없다(구름은 인스턴스가 아니다 — local 위치 = world 위치, UE와 같다).
+- **`VolumetricCloud` 상수(`VolumetricCloudConstants` — CPU `ComputeVolumetricCloudConstants`).** 층 중심(translated world km — 카메라 위치를 뺀다)·행성·바닥·꼭대기 반지름(km), 추적 거리 셋(cm), 최대 거리 방식, 표본 수 최소·최대·clamp, 거리 역수(1/cm), 그림자 표본 수 최대(`max(2, min(10 × 그림자 배율, 그림자 view 최대))` — UE `BaseShadowRaySampleCount` 10)·그림자 추적 거리(cm, ≥ 0.1 km), 멈춤 문턱, 지면 albedo, sky light 바닥 가시성(1 − 가림), 대기 광원 둘의 방향·조도(지면 투과율 뒤 — `AtmosphereLightIlluminanceOnGround`) × 광원 `cloudScatteredLuminanceScale`, 먼 sky light 휘도(아래), 추적 크기·1/2 깊이 좌표 배율, 보수 밀도 0 건너뛰기 표본 수다.
+  - 새 CVar `render.volumetric_cloud.shadow.view_ray_sample_max_count`(80 — UE `Shadow.ViewRaySampleMaxCount`)와 `.enable_distant_sky_light_sampling`(1)·`.enable_atmospheric_lights_sampling`(1)이다(UE 기본).
+  - 광원 속성: `DirectionalLightComponent::cloudScatteredLuminanceScale`(LinearColor 흰색 — UE)과 `RenderLightDesc::cloudScatteredLuminanceScale`을 더한다.
+  - 먼 sky light(UE :723–740): 대기가 있으면 `ComputeSkyDistantLight`(UE `GetViewDistanceSkyLightColor`), 없고 sky light가 있으면 SH 확산의 방향 없는 값(UE `GetSkySHDiffuseSimple(0)`), 둘 다 없으면 0이다. 표본마다 lerp(바닥 가시성, 1, 층 안 정규 고도)를 곱한다(UE와 같다).
+- **1/2 깊이(`VolumetricCloudDepthDownsamplePixel` — 엔진 PS).** 장면 깊이 2×2의 device Z 최소·최대를 checkerboard로 고른다(UE CBMINMAX: 대상 픽셀 (x, y)의 x 홀짝과 y 홀짝이 다르면 최대, 같으면 최소). R32Float, 크기 = ceil(view / 2)다.
+- **추적 PS.** 추적 텍스처 크기 = ceil(view / 2)다(Mode 1). 픽셀마다 UE :529–716 그대로(VC1 CPU `ComputeVolumetricCloudTraceRange`와 같은 식 — 셰이더 `Fog/VolumetricCloudCommon.rsh`) 구간을 정하고 표본마다 머티리얼을 평가한다.
+  - 매질은 UE `SampleExtinctionCoefficients`(subsurface color = 소멸 1/m)·albedo(base color)·발광과 `VolumetricAdvancedMaterialOutput`(위상 g·g2·blend, MS 산란·소멸·위상 배율, octave 수, 보수 밀도)다. 위상은 픽셀마다(PERPIXEL) 또는 표본마다(PERSAMPLE)다.
+  - 광원 쪽 투과율은 volume 그림자 ray march다(UE `MATERIAL_VOLUMETRIC_ADVANCED_RAYMARCH_VOLUME_SHADOW` 경로 — 그림자 맵은 VC4가 들인 뒤 UE처럼 머티리얼이 ray march를 요청할 때만): 표본 수 N, x² 분포(구간 [((i−1)/N)², (i/N)²], 위치는 jitter 0.5), 층 밖(정규 고도 ≤ 0 또는 ≥ 1)이면 멈춤, 보수 밀도 0이면 건너뜀, 투과율 = exp(−Σ σt,octave × Δ × 거리 m)다.
+  - 적분·멈춤 문턱은 VC1 CPU와 같다. 출력 RT0 = (휘도, 회색 투과율 — UE `dot(T, 1/3)`), RT1 = 투과율 가중 앞 깊이 km(UE tAP — 구름 없으면 65504)다. 구간이 없으면 (0, 0, 0, 1)·65504다.
+  - 대기 투과율 표본마다(`usePerSampleAtmosphericLightTransmittance`)·공중 원근·지면 기여·local 광원은 VC6·VC7이다(켜져 있으면 Warning 한 번 — 무시함을 알린다).
+- **합성(`VolumetricCloudComposePixel` — 엔진 PS, 전체 해상도).** 대상 픽셀의 장면 깊이 거리(km)와 이웃 추적 텍셀 넷의 앞 깊이로 UE `UpsamplingMode` 4(bilateral — R/VolumetricRenderTarget.cpp·S/VolumetricRenderTarget.usf `ComposeVolumetricRTOverScenePS`)를 그대로 따른다. 혼합은 장면 색 × 투과율 + 휘도(One·SrcAlpha — 출력 a = 투과율)다. 자리: 하늘 pass 뒤·height fog 앞(두 경로 — `ApplyFogLate`는 VC6). 투명은 그 뒤에 그린다.
+- **조건.** 장면에 구름이 있고(present·`renderInMainPass`), `render.volumetric_cloud` 1, 머티리얼 Ready·Volume, view가 조명 view이며 반사·capture view가 아니면 그린다(반사·sky capture는 VC6). 아니면 기존 결과와 byte 같다(44.4 (a)).
+- **CPU 참조(VC1 넓힘).** `EvaluateVolumetricCloudLayerReference(층, 광선, 설정, 매질, 광원)`: 구 층(정규 고도로 안팎), 구간·표본 수는 VC1 함수, 그림자는 위 ray march와 같은 x² 분포, 상수 매질(층 안 상수 — 시험 머티리얼)이다. `EvaluateVolumetricCloudSlab`은 그대로 둔다.
+- **단계.**
+  - VC2a: 강제 mip·타입 셋(추적·1/2 깊이·합성)·상수 slot·CPU 상수·CPU 층 참조·CVar 셋·광원 속성, 단위 시험(타입 수, 상수 배치, 층 참조 = VC1 slab과 수평 근사 대조, 그림자 x² 합 = 해석 해 근사).
+  - VC2b: 렌더러 pass 셋(두 경로), Sandbox 시험 머티리얼 `M_CloudConstant`(Volume, 상수 소멸·albedo, octave 0, 위상 0)와 장면 CL — 구름 없음 run(기존과 같음), 위를 보는 카메라·태양 위·대기·sky light 없음 run에서 추적 텍스처 표본 픽셀을 CPU 층 참조와 대조, 합성 픽셀 = 배경 × T + L 대조, 깊이 앞 물체 픽셀은 구름 없음(형식 넷).

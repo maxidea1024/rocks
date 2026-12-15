@@ -1,0 +1,314 @@
+#include <Config/ConfigContext.h>
+#include <Config/Tests/ConfigTestSupport.h>
+#include <Core/Math/MathUtility.h>
+#include <Platform/PlatformMath.h>
+#include <Renderer/RenderLightTable.h>
+#include <Renderer/RendererSettings.h>
+#include <Renderer/VolumetricCloud.h>
+#include <Renderer/VolumetricFog.h>
+#include <TestSupport/Test.h>
+
+// VC1 시험이다(Docs/Design/Renderer 44.5a절): 층 기하(대기 있음·없음), 추적 구간(UE
+// VolumetricCloud.usf:529–705), 표본 수, 이중 HG, 다중 산란 항, 상수 밀도 층 CPU 참조(해석 해),
+// 렌더러 검사, CVar 기본값.
+namespace rocks::test {
+namespace volumetric_cloud_tests_file {
+
+// km → cm다.
+constexpr double CloudKm = 100000.0;
+
+bool CloudNear(double value, double expected, double tolerance = 1.0e-6) noexcept {
+    return math::Abs(value - expected) <= tolerance;
+}
+
+bool CloudNearRelative(double value, double expected, double tolerance) noexcept {
+    return math::Abs(value - expected) <= tolerance * math::Abs(expected);
+}
+
+// UE 기본 구름(바닥 5 km, 두께 10 km, 행성 6360 km)이다.
+render::RenderVolumetricCloudDesc DefaultCloud() noexcept {
+    render::RenderVolumetricCloudDesc cloud;
+    cloud.present = true;
+    cloud.groundAlbedo = Vec3d(0.4, 0.4, 0.4);
+    return cloud;
+}
+
+render::VolumetricCloudLayer DefaultLayer() noexcept {
+    return render::VolumetricCloudLayerOf(DefaultCloud(), render::RenderSkyAtmosphereDesc{});
+}
+
+} // namespace volumetric_cloud_tests_file
+
+using namespace volumetric_cloud_tests_file;
+
+// 대기가 없으면 중심 (0, 0, −6360)·구름 행성 반지름, 있으면 대기 중심·바닥 반지름이다. 거리는
+// km × 1e5 cm다.
+TEST(Renderer_VolumetricCloudLayer) {
+    render::VolumetricCloudLayer layer = DefaultLayer();
+    CHECK(CloudNear(layer.centerKm.z, -6360.0) && CloudNear(layer.centerKm.x, 0.0));
+    CHECK(CloudNear(layer.bottomRadiusKm, 6365.0) && CloudNear(layer.topRadiusKm, 6375.0));
+    CHECK(CloudNear(layer.tracingStartMaxDistanceCm, 350.0 * CloudKm));
+    CHECK(CloudNear(layer.tracingMaxDistanceCm, 50.0 * CloudKm));
+    CHECK(CloudNear(layer.tracingStartDistanceFromCameraCm, 0.0));
+
+    render::RenderSkyAtmosphereDesc atmosphere;
+    atmosphere.present = true;
+    atmosphere.bottomRadiusKm = 6000.0f;
+    atmosphere.planetCenterKm = Vec3d(1.0, 2.0, -6000.0);
+    layer = render::VolumetricCloudLayerOf(DefaultCloud(), atmosphere);
+    CHECK(CloudNear(layer.planetRadiusKm, 6000.0) && CloudNear(layer.centerKm.y, 2.0));
+    CHECK(CloudNear(layer.bottomRadiusKm, 6005.0) && CloudNear(layer.topRadiusKm, 6015.0));
+}
+
+// 층 아래·안·위 카메라와 수평 광선, 시작 최대 거리, 최대 거리 방식 둘, 시작 거리, 깊이 시험이다.
+TEST(Renderer_VolumetricCloudTraceRange) {
+    const Vec3d up(0.0, 0.0, 1.0);
+    const Vec3d down(0.0, 0.0, -1.0);
+    const Vec3d horizontal(1.0, 0.0, 0.0);
+    render::VolumetricCloudLayer layer = DefaultLayer();
+
+    // 층 아래에서 위로: 바닥 5 km에서 꼭대기 15 km까지다.
+    render::VolumetricCloudTraceRange range =
+        render::ComputeVolumetricCloudTraceRange(layer, Vec3d(), up, false, 0.0);
+    CHECK(range.trace);
+    CHECK(CloudNear(range.tMinCm, 5.0 * CloudKm, 1.0e-3) &&
+          CloudNear(range.tMaxCm, 15.0 * CloudKm, 1.0e-3));
+    // 층 안(10 km)에서 위로: 카메라에서 꼭대기 5 km까지다.
+    range = render::ComputeVolumetricCloudTraceRange(layer, Vec3d(0.0, 0.0, 10.0), up, false, 0.0);
+    CHECK(range.trace && CloudNear(range.tMinCm, 0.0) &&
+          CloudNear(range.tMaxCm, 5.0 * CloudKm, 1.0e-3));
+    // 층 위(20 km)에서 아래로: 꼭대기 5 km에서 바닥 15 km까지다.
+    range =
+        render::ComputeVolumetricCloudTraceRange(layer, Vec3d(0.0, 0.0, 20.0), down, false, 0.0);
+    CHECK(range.trace && CloudNear(range.tMinCm, 5.0 * CloudKm, 1.0e-3) &&
+          CloudNear(range.tMaxCm, 15.0 * CloudKm, 1.0e-3));
+
+    // 지면에서 수평: 바닥 구 √(6365² − 6360²) km에서 들어가 층 진입점 + 50 km로 자른다.
+    const double horizontalEntry =
+        platform::PlatformMath::Sqrt(6365.0 * 6365.0 - 6360.0 * 6360.0) * CloudKm;
+    range = render::ComputeVolumetricCloudTraceRange(layer, Vec3d(), horizontal, false, 0.0);
+    CHECK(range.trace && CloudNearRelative(range.tMinCm, horizontalEntry, 1.0e-9));
+    CHECK(CloudNearRelative(range.tMaxCm, horizontalEntry + 50.0 * CloudKm, 1.0e-9));
+    // 진입이 시작 최대 거리(200 km)보다 멀면 그리지 않는다.
+    render::RenderVolumetricCloudDesc cloud = DefaultCloud();
+    cloud.tracingStartMaxDistanceKm = 200.0f;
+    layer = render::VolumetricCloudLayerOf(cloud, render::RenderSkyAtmosphereDesc{});
+    CHECK(!render::ComputeVolumetricCloudTraceRange(layer, Vec3d(), horizontal, false, 0.0).trace);
+
+    // 카메라 기준 최대 거리: 수평은 진입(252 km)이 50 km보다 멀어 구간 0이라 그리지 않고, 위로는
+    // 최대 거리(10 km)에서 자른다.
+    cloud = DefaultCloud();
+    cloud.tracingMaxDistanceMode =
+        render::RenderVolumetricCloudTracingMaxDistanceMode::DistanceFromPointOfView;
+    layer = render::VolumetricCloudLayerOf(cloud, render::RenderSkyAtmosphereDesc{});
+    CHECK(!render::ComputeVolumetricCloudTraceRange(layer, Vec3d(), horizontal, false, 0.0).trace);
+    cloud.tracingMaxDistanceKm = 10.0f;
+    layer = render::VolumetricCloudLayerOf(cloud, render::RenderSkyAtmosphereDesc{});
+    range = render::ComputeVolumetricCloudTraceRange(layer, Vec3d(), up, false, 0.0);
+    CHECK(range.trace && CloudNear(range.tMinCm, 5.0 * CloudKm, 1.0e-3) &&
+          CloudNear(range.tMaxCm, 10.0 * CloudKm, 1.0e-3));
+    // 층 위에서 아래로 보며 먼 바닥 해가 최대 거리 안이면(작은 행성 — 반지름 1 km) 꼭대기 먼
+    // 해까지 다시 들어가 추적한다.
+    cloud = DefaultCloud();
+    cloud.planetRadiusKm = 1.0f;
+    cloud.layerBottomAltitudeKm = 1.0f;
+    cloud.layerHeightKm = 1.0f;
+    cloud.tracingMaxDistanceMode =
+        render::RenderVolumetricCloudTracingMaxDistanceMode::DistanceFromPointOfView;
+    layer = render::VolumetricCloudLayerOf(cloud, render::RenderSkyAtmosphereDesc{});
+    // 중심 (0, 0, −1), 바닥 반지름 2, 꼭대기 3이다. z = 3(중심에서 4)에서 아래로: 꼭대기 1·7,
+    // 바닥 2·6 km다.
+    range = render::ComputeVolumetricCloudTraceRange(layer, Vec3d(0.0, 0.0, 3.0), down, false, 0.0);
+    CHECK(range.trace && CloudNear(range.tMinCm, 1.0 * CloudKm, 1.0e-3) &&
+          CloudNear(range.tMaxCm, 7.0 * CloudKm, 1.0e-3));
+
+    // 시작 거리 7 km면 TMin이 7 km다.
+    cloud = DefaultCloud();
+    cloud.tracingStartDistanceFromCameraKm = 7.0f;
+    layer = render::VolumetricCloudLayerOf(cloud, render::RenderSkyAtmosphereDesc{});
+    range = render::ComputeVolumetricCloudTraceRange(layer, Vec3d(), up, false, 0.0);
+    CHECK(range.trace && CloudNear(range.tMinCm, 7.0 * CloudKm, 1.0e-3) &&
+          CloudNear(range.tMaxCm, 15.0 * CloudKm, 1.0e-3));
+
+    // 깊이 시험: 층 앞(3 km)이면 그리지 않고, 층 안(8 km)이면 그 거리에서 자른다.
+    layer = DefaultLayer();
+    CHECK(!render::ComputeVolumetricCloudTraceRange(layer, Vec3d(), up, true, 3.0 * CloudKm).trace);
+    range = render::ComputeVolumetricCloudTraceRange(layer, Vec3d(), up, true, 8.0 * CloudKm);
+    CHECK(range.trace && CloudNear(range.tMaxCm, 8.0 * CloudKm, 1.0e-3));
+    // 깊이 시험을 끄면 깊이를 보지 않는다.
+    range = render::ComputeVolumetricCloudTraceRange(layer, Vec3d(), up, false, 3.0 * CloudKm);
+    CHECK(range.trace && CloudNear(range.tMaxCm, 15.0 * CloudKm, 1.0e-3));
+
+    // 꼭대기 구와 만나지 않으면 그리지 않는다.
+    CHECK(!render::ComputeVolumetricCloudTraceRange(layer, Vec3d(0.0, 0.0, 20000.0), horizontal,
+                                                    false, 0.0)
+               .trace);
+}
+
+// 최대 = max(2, min(96 × 배율, CVar 최대)), 수 = max(최소, 최대 × saturate(구간 ÷ 15 km))를 내리고
+// clamp 수로 자른다.
+TEST(Renderer_VolumetricCloudSampleCount) {
+    render::VolumetricCloudSettings settings;
+    render::RenderVolumetricCloudDesc cloud = DefaultCloud();
+    CHECK(CloudNear(render::VolumetricCloudSampleCountMax(settings, cloud, false), 96.0));
+    CHECK(CloudNear(render::VolumetricCloudSampleCountMax(settings, cloud, true), 80.0));
+    cloud.viewSampleCountScale = 10.0f;
+    CHECK(CloudNear(render::VolumetricCloudSampleCountMax(settings, cloud, false), 768.0));
+    cloud.viewSampleCountScale = 0.01f;
+    CHECK(CloudNear(render::VolumetricCloudSampleCountMax(settings, cloud, false), 2.0));
+    cloud.reflectionViewSampleCountScale = 0.5f;
+    CHECK(CloudNear(render::VolumetricCloudSampleCountMax(settings, cloud, true), 48.0));
+
+    CHECK(render::VolumetricCloudSampleCount(0.0, settings, 96.0) == 2);
+    CHECK(render::VolumetricCloudSampleCount(7.5 * CloudKm, settings, 96.0) == 48);
+    CHECK(render::VolumetricCloudSampleCount(30.0 * CloudKm, settings, 96.0) == 96);
+    // 내림이다(96 × 0.3 = 28.8 → 28).
+    CHECK(render::VolumetricCloudSampleCount(4.5 * CloudKm, settings, 96.0) == 28);
+    settings.sampleClampCount = 10;
+    CHECK(render::VolumetricCloudSampleCount(30.0 * CloudKm, settings, 96.0) == 10);
+    settings.sampleClampCount = render::VolumetricCloudDefaultSampleClampCount;
+    settings.sampleMinCount = 60;
+    CHECK(render::VolumetricCloudSampleCount(7.5 * CloudKm, settings, 96.0) == 60);
+}
+
+// blend 0·1은 단일 HG(−cosθ)이고, g는 ±0.999로 자르며, 반은 평균이다.
+TEST(Renderer_VolumetricCloudPhase) {
+    const double cosTheta = 0.3;
+    const double first = render::VolumetricFogPhase(0.6, -cosTheta);
+    const double second = render::VolumetricFogPhase(-0.2, -cosTheta);
+    CHECK(CloudNear(render::VolumetricCloudPhase(cosTheta, 0.6, -0.2, 0.0), first, 1.0e-12));
+    CHECK(CloudNear(render::VolumetricCloudPhase(cosTheta, 0.6, -0.2, 1.0), second, 1.0e-12));
+    CHECK(CloudNear(render::VolumetricCloudPhase(cosTheta, 0.6, -0.2, 0.5), 0.5 * (first + second),
+                    1.0e-12));
+    CHECK(CloudNear(render::VolumetricCloudPhase(cosTheta, 0.6, -0.2, 3.0), second, 1.0e-12));
+    CHECK(CloudNear(render::VolumetricCloudPhase(cosTheta, 2.0, 0.0, 0.0),
+                    render::VolumetricFogPhase(render::VolumetricCloudMaxPhaseG, -cosTheta),
+                    1.0e-9));
+    // 광원 쪽을 보면(cos 1 — 빛이 광선 반대로 온다) 앞 산란이라 위상이 가장 크다.
+    CHECK(render::VolumetricCloudPhase(1.0, 0.6, 0.6, 0.0) >
+          render::VolumetricCloudPhase(-1.0, 0.6, 0.6, 0.0));
+}
+
+// 항 i는 앞 항 × 배율(배율은 항마다 제곱), 위상은 lerp(등방, 기본, 위상 배율^(2^(i−1)))이다.
+TEST(Renderer_VolumetricCloudOctaves) {
+    const double iso = 1.0 / (4.0 * 3.14159265358979323846);
+    const double base = 0.3;
+    render::VolumetricCloudOctaves octaves = render::ComputeVolumetricCloudOctaves(
+        Vec3d(0.5, 0.5, 0.5), Vec3d(2.0, 4.0, 2.0), 0.5, 0.25, 0.5, 2, base);
+    REQUIRE(octaves.count == 3);
+    CHECK(CloudNear(octaves.octaves[0].scattering.x, 1.0) &&
+          CloudNear(octaves.octaves[0].scattering.y, 2.0));
+    CHECK(CloudNear(octaves.octaves[0].extinction.y, 4.0) &&
+          CloudNear(octaves.octaves[0].phase, base));
+    CHECK(CloudNear(octaves.octaves[1].scattering.x, 0.5) &&
+          CloudNear(octaves.octaves[1].extinction.x, 0.5));
+    CHECK(CloudNear(octaves.octaves[1].phase, iso + (base - iso) * 0.5, 1.0e-12));
+    CHECK(CloudNear(octaves.octaves[2].scattering.x, 0.5 * 0.25) &&
+          CloudNear(octaves.octaves[2].extinction.x, 0.5 * 0.0625));
+    CHECK(CloudNear(octaves.octaves[2].phase, iso + (base - iso) * 0.25, 1.0e-12));
+    // octave 수는 둘까지다.
+    octaves = render::ComputeVolumetricCloudOctaves(Vec3d(1.0, 1.0, 1.0), Vec3d(1.0, 1.0, 1.0), 1.0,
+                                                    1.0, 1.0, 5, base);
+    CHECK(octaves.count == render::VolumetricCloudMaxOctaveCount);
+    octaves = render::ComputeVolumetricCloudOctaves(Vec3d(1.0, 1.0, 1.0), Vec3d(1.0, 1.0, 1.0), 1.0,
+                                                    1.0, 1.0, 0, base);
+    CHECK(octaves.count == 1);
+}
+
+// 상수 밀도 층(두께 1 km, σt 0.001/m, albedo 1)을 아래에서 위로, 광원도 위: 단일 산란 해석 해 L =
+// σs·E·P·H·e^(−σt·H) = P/e, 투과율 e^(−1)이다. 광원이 수평 아래면 0이고, 멈춤 문턱이 넘으면 일찍
+// 멈춘다.
+TEST(Renderer_VolumetricCloudSlabReference) {
+    render::VolumetricCloudSlabInput input;
+    input.bottomCm = 0.0;
+    input.topCm = 100000.0;
+    input.albedo = Vec3d(1.0, 1.0, 1.0);
+    input.extinction = Vec3d(0.001, 0.001, 0.001);
+    input.originCm = Vec3d(0.0, 0.0, -1000.0);
+    input.direction = Vec3d(0.0, 0.0, 1.0);
+    input.tMinCm = 1000.0;
+    input.tMaxCm = 101000.0;
+    input.sampleCount = 768;
+    input.toLight = Vec3d(0.0, 0.0, 1.0);
+    input.lightIlluminance = Vec3d(1.0, 2.0, 3.0);
+    const double phase = render::VolumetricCloudPhase(1.0, 0.0, 0.0, 0.0);
+    const double inverseE = platform::PlatformMath::Exp(-1.0);
+    render::VolumetricCloudSlabResult result = render::EvaluateVolumetricCloudSlab(input);
+    CHECK(CloudNearRelative(result.transmittance.x, inverseE, 1.0e-9));
+    CHECK(CloudNearRelative(result.luminance.x, phase * inverseE, 1.0e-6));
+    CHECK(CloudNearRelative(result.luminance.z, 3.0 * phase * inverseE, 1.0e-6));
+
+    // 층 밖에서 시작해도(아래 10 m부터) 층 안 표본만 센다 — 투과율이 e^(−1)에 가깝다.
+    input.tMinCm = 0.0;
+    result = render::EvaluateVolumetricCloudSlab(input);
+    CHECK(CloudNearRelative(result.transmittance.x, inverseE, 2.0e-3));
+
+    // 광원이 수평 아래면 휘도 0, 투과율은 그대로다.
+    input.tMinCm = 1000.0;
+    input.toLight = Vec3d(0.0, 0.0, -1.0);
+    result = render::EvaluateVolumetricCloudSlab(input);
+    CHECK(CloudNear(result.luminance.x, 0.0, 1.0e-15));
+    CHECK(CloudNearRelative(result.transmittance.x, inverseE, 1.0e-9));
+
+    // 멈춤 문턱 0.9: 모든 채널이 0.9 아래로 내려간 표본에서 멈춘다.
+    input.toLight = Vec3d(0.0, 0.0, 1.0);
+    input.stopTracingTransmittanceThreshold = 0.9;
+    result = render::EvaluateVolumetricCloudSlab(input);
+    CHECK(result.transmittance.x < 0.9 && result.transmittance.x > 0.89);
+}
+
+// 렌더러 검사는 present일 때만 값을 보고(유한·양수·[0, 1]·알려진 방식), 어긋나면 이유를 준다.
+TEST(Renderer_VolumetricCloudValidation) {
+    render::RenderVolumetricCloudDesc cloud = DefaultCloud();
+    CHECK(render::RenderLightTable::ValidateVolumetricCloud(cloud) == nullptr);
+    cloud.layerHeightKm = 0.0f;
+    CHECK(render::RenderLightTable::ValidateVolumetricCloud(cloud) != nullptr);
+    cloud.present = false;
+    CHECK(render::RenderLightTable::ValidateVolumetricCloud(cloud) == nullptr);
+    cloud = DefaultCloud();
+    cloud.stopTracingTransmittanceThreshold = 1.5f;
+    CHECK(render::RenderLightTable::ValidateVolumetricCloud(cloud) != nullptr);
+    cloud = DefaultCloud();
+    cloud.tracingStartDistanceFromCameraKm = -1.0f;
+    CHECK(render::RenderLightTable::ValidateVolumetricCloud(cloud) != nullptr);
+    cloud = DefaultCloud();
+    cloud.layerBottomAltitudeKm = -2.0f;
+    CHECK(render::RenderLightTable::ValidateVolumetricCloud(cloud) == nullptr);
+    cloud.groundAlbedo = Vec3d(-0.1, 0.0, 0.0);
+    CHECK(render::RenderLightTable::ValidateVolumetricCloud(cloud) != nullptr);
+    cloud = DefaultCloud();
+    cloud.tracingMaxDistanceMode =
+        static_cast<render::RenderVolumetricCloudTracingMaxDistanceMode>(9);
+    CHECK(render::RenderLightTable::ValidateVolumetricCloud(cloud) != nullptr);
+}
+
+// CVar 기본값은 UE 기본이고 설정 층 값을 따른다.
+TEST(Renderer_VolumetricCloudSettingsFromCVars) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        const render::VolumetricCloudSettings cloud = render::VolumetricCloudSettingsFromCVars();
+        CHECK(cloud.enabled);
+        CHECK(cloud.distanceToSampleMaxCount == 15.0f && cloud.sampleMinCount == 2);
+        CHECK(cloud.sampleClampCount == render::VolumetricCloudDefaultSampleClampCount);
+        CHECK(cloud.viewRaySampleMaxCount == 768.0f && cloud.reflectionRaySampleMaxCount == 80.0f);
+        CHECK(cloud.stepSizeOnZeroConservativeDensity == 1);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", "render.volumetric_cloud",
+                                  "0"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.volumetric_cloud.view_ray_sample_max_count", "256"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    const render::VolumetricCloudSettings cloud = render::VolumetricCloudSettingsFromCVars();
+    CHECK(!cloud.enabled && cloud.viewRaySampleMaxCount == 256.0f);
+}
+
+} // namespace rocks::test

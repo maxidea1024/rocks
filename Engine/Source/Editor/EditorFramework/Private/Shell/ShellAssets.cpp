@@ -8,10 +8,11 @@
 
 namespace rocks::editor {
 
-ShellAssets::ShellAssets(Allocator& allocator, ModuleLoader& modules) noexcept
-    : types_(allocator, modules), hooks_(allocator, types_.Types()), hookTokens_(allocator),
-      importers_(allocator, types_.Types()), importerTokens_(allocator), session_(allocator),
-      events_(allocator) {
+ShellAssets::ShellAssets(Allocator& allocator, ModuleLoader& modules,
+                         NamePool* sharedNames) noexcept
+    : types_(allocator, modules, {}, sharedNames), hooks_(allocator, types_.Types()),
+      hookTokens_(allocator), importers_(allocator, types_.Types()), importerTokens_(allocator),
+      session_(allocator), events_(allocator) {
 }
 
 Result<void> ShellAssets::Open(StringView projectDirectory) noexcept {
