@@ -58,14 +58,21 @@ Result<void> SyncCaptureCulture(Application& app, FontText& font) noexcept {
 Result<void> RecordAndCapture(Allocator& allocator, UiRenderer& renderer, UiTextureId target,
                               Application& app, const SharedPtr<Element>& root,
                               VectorImageAtlas& icons, FontText& font, uint32 width, uint32 height,
-                              uint64 frame, LinearColor clear, Array<uint8>& rgba) noexcept {
+                              uint64 frame, LinearColor clear, Array<uint8>& rgba,
+                              bool recordSurfaces, usize* surfacePasses) noexcept {
     // 캡처마다 새 표면 기록기로 그린다(보관 표면을 매번 처음부터 채운다).
     SurfaceRecorder surfaces(allocator, renderer);
     surfaces.SetVectorImages(&icons);
     UiDrawBuffer buffer(allocator);
-    auto prepared = surfaces.Record(root, frame, width, height, buffer);
-    if (!prepared) {
-        return Result<void>::Failure(prepared.Error());
+    if (recordSurfaces) {
+        auto prepared = surfaces.Record(root, frame, width, height, buffer);
+        if (!prepared) {
+            return Result<void>::Failure(prepared.Error());
+        }
+    }
+
+    if (surfacePasses != nullptr) {
+        *surfacePasses = buffer.Passes().Size();
     }
 
     auto cache = app.UpdateArrangedPaintCache();

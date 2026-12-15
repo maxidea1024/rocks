@@ -2,7 +2,6 @@
 
 #include "StrataLog.h"
 
-#include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/Path.h>
 #include <Core/Text/String.h>
@@ -77,12 +76,9 @@ bool BootStrataSettings(HostSettings& settings, const StrataSettingsInput& input
 
     // 셸이 준 대입은 명령줄 앞이다(같은 Session 층 — 사람이 준 `--set`이 뒤에 들어가 이긴다).
     for (const ShellSettingAssignment& assignment : input.sessionAssignments) {
-        if (auto added = settings.Context().AddAssignment(config::ConfigLayer::Session,
-                                                          StrataShellAssignmentTag,
-                                                          assignment.target, assignment.value);
-            !added) {
-            Log::Error(LogRocksStrata, "The setting {Target} could not be assigned ({Error})",
-                       assignment.target, ErrorCodeName(added.Error()));
+        // 거부는 HostSettings가 target·원인과 함께 기록한다.
+        if (!settings.AddSessionAssignment(StrataShellAssignmentTag, assignment.target,
+                                           assignment.value)) {
             return false;
         }
     }

@@ -858,7 +858,18 @@ internal static class CompilerDriver
                     "Use the supported Clang/toolchain; add a reviewed parser case before accepting a new AST shape.").At(entries[index].Model.Site);
             }
 
-            entries[index].Model.SubobjectClassResolved.Add(ClangAstParser.CleanType(canonical));
+            // 철자는 리플렉션 클래스의 완전한 이름이어야 한다. header 앞단은 글자만 다듬으므로 C++ 별칭·namespace 별칭을 풀면 두 앞단이
+            // 갈린다(Docs/Design/Prefab 16.40.3절 — 개정 173). 그래서 정규 이름이 다듬은 철자와 다르면 여기서도 거부한다.
+            string cleaned = ClangAstParser.CleanType(canonical);
+            string written = entries[index].Entry.Spelling.Trim().TrimStart(':').Replace(" ", "", StringComparison.Ordinal);
+            if (!string.Equals(cleaned, written, StringComparison.Ordinal))
+            {
+                throw new MetadataException($"{entries[index].Model.Name}: SubobjectClass {entries[index].Entry.Field} = \"{entries[index].Entry.Spelling}\" " +
+                    $"is an alias of {cleaned}", "RMC3002", $"Spell the reflected class's full name (\"::{cleaned}\") instead of a C++ alias.")
+                    .At(entries[index].Model.Site);
+            }
+
+            entries[index].Model.SubobjectClassResolved.Add(cleaned);
         }
     }
 

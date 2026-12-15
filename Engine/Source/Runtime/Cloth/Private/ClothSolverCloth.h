@@ -27,8 +27,8 @@ struct ClothSolverCloth {
     // 이번 Step의 frame 메시 배율과 최대 거리 배율이다(9.6.2절).
     float meshScale = 1.0f;
     float maxDistanceScale = 1.0f;
-    // tether 배율 표에 쓰는 메시 배율과 그때 본 천 설정 tetherScale이다. 첫 Step과 tetherScale이
-    // 바뀐 Step에서만 frame 값으로 바꾼다(9.6.3절 — UE dirty 규칙).
+    // tether 배율 표에 쓰는 메시 배율과 그때 본 천 설정 tetherScale이다. delta > 0인 첫 Step과
+    // tetherScale이 바뀐 Step에서만 frame 값으로 바꾼다(9.6.3절 — UE dirty 규칙).
     float tetherMeshScale = 1.0f;
     ClothWeightedValue observedTetherScale{};
     bool tetherScaleObserved = false;

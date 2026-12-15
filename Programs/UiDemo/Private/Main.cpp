@@ -144,9 +144,6 @@ constexpr StringView FrameStatsArgument = "--frame-stats";
 constexpr StringView PixelCheckArgument = "--pixel-check";
 // --pixel-check가 비교 대신 기준 PNG를 쓴다(D3D11 WARP·Thread lane에서 쓰고 눈으로 확인한다).
 constexpr StringView WriteReferenceArgument = "--write-reference";
-// 픽셀 비교 로그·출력 이름의 lane 이름이다.
-constexpr StringView ThreadLaneName = "Thread";
-constexpr StringView InlineLaneName = "Inline";
 constexpr uint32 MaxSnapshotHeight = 8192;
 // 탭 캡처 밀도다(compact·default·comfortable — Docs/Design/UiToolkit 42.7절 UWS5).
 constexpr StringView DensityArgument = "--density=";
@@ -672,11 +669,15 @@ int Run(launch::ApplicationContext& context) noexcept {
     // 픽셀 비교(UV6 — Docs/Design/UiToolkit 49.4절 UO3a)는 글꼴·아이콘만 쓰고 갤러리를 만들지
     // 않는다.
     if (pixelCheck) {
+        // adapter 이름은 장치가 사는 동안 유효하다.
+        const graphics::DeviceInfo device = created.Value()->Info();
         const PixelCheckOptions options{
             .writeReference = writeReference,
-            .backend = StringView(graphics::BackendName(created.Value()->Info().backend)),
-            .lane = inlineLane ? InlineLaneName : ThreadLaneName};
-        return RunPixelCheck(allocator, renderer, icons, font, options);
+            .backend = StringView(graphics::BackendName(device.backend)),
+            .software = device.software,
+            .adapter = device.adapterName,
+            .lane = inlineLane ? PixelCheckInlineLane : PixelCheckThreadLane};
+        return RunPixelCheck(allocator, renderer, icons, font, fonts.Spec(), options);
     }
 
     if (selfTest) {

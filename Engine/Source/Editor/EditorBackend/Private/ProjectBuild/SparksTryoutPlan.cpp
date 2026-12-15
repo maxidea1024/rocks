@@ -9,10 +9,12 @@ namespace rocks::editor {
 
 Result<SparksTryoutState> PlanSparksTryout(platform::FileSystem& files, StringView projectDirectory,
                                            StringView projectName, StringView configuration,
-                                           StringBuilderBase& programFile) noexcept {
+                                           StringBuilderBase& programFile,
+                                           SparksTryoutStep& failedStep) noexcept {
     programFile.Clear();
     SparksSourceScan scan;
     if (auto scanned = ScanSparksSources(files, projectDirectory, scan); !scanned) {
+        failedStep = SparksTryoutStep::Scan;
         return Result<SparksTryoutState>::Failure(scanned.Error());
     }
 
@@ -22,6 +24,7 @@ Result<SparksTryoutState> PlanSparksTryout(platform::FileSystem& files, StringVi
 
     if (auto made = SparksProgramFile(projectDirectory, projectName, configuration, programFile);
         !made) {
+        failedStep = SparksTryoutStep::ProgramPath;
         return Result<SparksTryoutState>::Failure(made.Error());
     }
 

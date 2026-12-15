@@ -40,13 +40,16 @@ struct BindScript {
     usize firstMessage = 0;
 };
 
-// 결합 메시지다. 자리는 그 메시지를 처음 낸 스크립트(결합 순서)이고, 같은 code·subject는 한 번
-// 남긴다(uniform 읽기는 스크립트 단위라 callPath는 빔). false는 할당 실패뿐이다.
+// 결합 메시지다. 자리는 그 메시지를 낸 스크립트(role·이미터 — uniform 읽기는 스크립트 단위라
+// callPath는 빔)이고, 같은 자리의 같은 메시지는 한 번이다. ParameterNotProvided는 원인이 선언
+// 하나라 subject당 하나(처음 읽은 스크립트 자리)다. false는 할당 실패뿐이다.
 bool BindAddMessage(PlumeCompiledSystem& result, PlumeCompileMessageCode code, StringView subject,
                     const BindScript& at) noexcept {
+    const bool perSubject = code == PlumeCompileMessageCode::ParameterNotProvided;
     for (usize index = at.firstMessage; index < result.messages.Size(); ++index) {
-        if (result.messages[index].code == code &&
-            result.messages[index].subject.View() == subject) {
+        const PlumeCompileMessage& earlier = result.messages[index];
+        if (earlier.code == code && earlier.subject.View() == subject &&
+            (perSubject || (earlier.role == at.role && earlier.emitter == at.emitterId))) {
             return true;
         }
     }

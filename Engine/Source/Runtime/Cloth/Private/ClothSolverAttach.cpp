@@ -20,19 +20,6 @@ constexpr float ClothAttachLegacyRange = 1.0f;
 // UE UE_SMALL_NUMBER(구 dead zone 제곱 반지름)다.
 constexpr float ClothAttachDeadZoneSquared = 1.0e-8f;
 
-// UE FMath::Clamp(v, low, high)다(v < low ? low : (v < high ? v : high) — NaN은 high).
-float ClothAttachClamp(float value, float low, float high) noexcept {
-    return value < low ? low : (value < high ? value : high);
-}
-
-float ClothAttachAbs(float value) noexcept {
-    return value < 0.0f ? -value : value;
-}
-
-bool ClothAttachEnabled(const ClothWeightedValue& value) noexcept {
-    return value.low > 0.0f || value.high > 0.0f;
-}
-
 // 9.6.3절: map이 있으면 입자마다 (uint8)(clamp01(m) × 15) 번호와 16칸, 없으면 1칸이다.
 Result<void> ClothAttachParticleIndices(const Array<float>* weightMap, uint32 count,
                                         uint32 tableCapacity, uint32& outTableSize,
@@ -49,8 +36,7 @@ Result<void> ClothAttachParticleIndices(const Array<float>* weightMap, uint32 co
 
     const float tableScale = static_cast<float>(tableCapacity - 1);
     for (uint32 i = 0; i < count; ++i) {
-        outIndices[i] =
-            static_cast<uint8>(ClothAttachClamp((*weightMap)[i], 0.0f, 1.0f) * tableScale);
+        outIndices[i] = static_cast<uint8>(ClothClamp((*weightMap)[i], 0.0f, 1.0f) * tableScale);
     }
 
     outTableSize = tableCapacity;
@@ -66,7 +52,7 @@ float ClothAttachStiffnessAt(const ClothStiffness& stiffness, const Array<uint8>
 
 Result<void> BuildLodAttachments(ClothSolverLod& lod, const ClothConfig& config,
                                  const ClothSimMesh& mesh) noexcept {
-    if (ClothAttachEnabled(config.tetherStiffness)) {
+    if (ClothWeightedEnabled(config.tetherStiffness)) {
         ClothTetherConstraints& tethers = lod.tethers;
         tethers.enabled = true;
         tethers.tethers =
@@ -107,7 +93,7 @@ Result<void> BuildLodAttachments(ClothSolverLod& lod, const ClothConfig& config,
         lod.backstop.legacy = config.useLegacyBackstop;
     }
 
-    if (ClothAttachEnabled(config.animDriveStiffness)) {
+    if (ClothWeightedEnabled(config.animDriveStiffness)) {
         ClothAnimDriveConstraint& animDrive = lod.animDrive;
         animDrive.enabled = true;
         animDrive.stiffness = ClothStiffness{};
@@ -130,10 +116,8 @@ Result<void> BuildLodAttachments(ClothSolverLod& lod, const ClothConfig& config,
 
 void PrepareTetherScale(ClothWeightTable& scale, const ClothWeightedValue& value,
                         float meshScale) noexcept {
-    const float low =
-        ClothAttachClamp(value.low, ClothTetherMinScale, ClothTetherMaxScale) * meshScale;
-    const float high =
-        ClothAttachClamp(value.high, ClothTetherMinScale, ClothTetherMaxScale) * meshScale;
+    const float low = ClothClamp(value.low, ClothTetherMinScale, ClothTetherMaxScale) * meshScale;
+    const float high = ClothClamp(value.high, ClothTetherMinScale, ClothTetherMaxScale) * meshScale;
     if (scale.prepared && scale.low == low && scale.high == high) {
         return;
     }
@@ -152,7 +136,7 @@ void PrepareTetherScale(ClothWeightTable& scale, const ClothWeightedValue& value
 
 bool UsesWeightTable(const ClothWeightTable& table) noexcept {
     return table.tableSize > 1 &&
-           ClothAttachAbs(table.low - table.high) > ClothAttachWeightMapRangeThreshold;
+           ClothAbs(table.low - table.high) > ClothAttachWeightMapRangeThreshold;
 }
 
 void ApplyTethers(ClothSolverState& state, const ClothSolverLod& lod) noexcept {

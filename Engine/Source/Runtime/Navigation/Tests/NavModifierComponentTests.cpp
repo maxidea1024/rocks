@@ -28,6 +28,7 @@
 #include <Navigation/NavRelevantComponent.h>
 #include <Navigation/NavigationSettings.generated.h>
 #include <Navigation/NavigationSettings.h>
+#include <Navigation/NavigationAllocator.h>
 #include <Navigation/NavigationModule.h>
 #include <Navigation/NavigationWorldSubsystem.h>
 #include <Navigation/SplineNavModifierComponent.generated.h>
@@ -39,6 +40,8 @@
 #include <World/Actor.h>
 #include <World/Component.generated.h>
 #include <World/Physics/BodyGeometry.h>
+#include <World/Physics/BodyShapeElement.h>
+#include <World/Physics/ConvexHullPoints.h>
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/BoxComponent.h>
 #include <World/Primitives/CapsuleComponent.generated.h>
@@ -79,6 +82,9 @@ constexpr double SplineAside = 500.0;
 constexpr double SplineEnd = 900.0;
 
 constexpr const char* DynamicLayer = R"({ "Navigation": { "runtimeGeneration": "Dynamic" } })";
+// 과대 dirty 영역 Warning 문턱을 modifier 상자보다 작게 둔 Dynamic이다(정리 중 해제 관문 시험).
+constexpr const char* SmallDirtyWarningLayer =
+    R"({ "Navigation": { "runtimeGeneration": "Dynamic", "dirtyAreaWarningSizeThreshold": 1 } })";
 constexpr const char* ModifiersOnlyLayer =
     R"({ "Navigation": { "runtimeGeneration": "DynamicModifiersOnly" } })";
 // 키가 다른 agent 둘이다(바닥 위 140–160 cm 상자는 큰 agent 높이 안에만 든다).
@@ -92,12 +98,45 @@ constexpr const char* TwoHeightsLayer = R"({
   }
 })";
 
+// convex 원소 위치 시험의 좌표 허용 오차(cm)다(90° 회전의 반올림).
+constexpr double ConvexPositionTolerance = 1e-6;
+
 class NavModifierTestActor final : public Actor {
     ROCKS_NATIVE_TYPE(NavModifierTestActor, Actor, 0x6e61766d6f646163ull, 0x51d7a3c20e9b4f18ull)
 
 public:
     explicit NavModifierTestActor(Allocator& allocator) noexcept : Actor(allocator) {
     }
+};
+
+// 정리 hook에서 다른 Actor를 파괴하는 Actor다(게임을 끝내는 중 해제 시험 — 42.12절).
+class NavDestroyerActor final : public Actor {
+    ROCKS_NATIVE_TYPE(NavDestroyerActor, Actor, 0x6e61766465737472ull, 0x9a24c6e1b07d3f58ull)
+
+public:
+    explicit NavDestroyerActor(Allocator& allocator) noexcept : Actor(allocator) {
+    }
+
+    void OnDestroy(EndPlayReason) noexcept override {
+        // 파괴 전 살아 있는 modifier를 새로 고친다(바뀜 통지 — 게임을 끝내는 중 관문에 닿는다).
+        if (!refresh.IsNull()) {
+            (void)GetWorld().With<NavModifierComponent>(
+                refresh,
+                [](NavModifierComponent& value) noexcept { value.RefreshNavigationModifiers(); });
+        }
+
+        if (!target.IsNull()) {
+            const bool destroyed = GetWorld().DestroyActor(target).IsOk();
+            if (destroyedOut != nullptr) {
+                *destroyedOut = destroyed;
+            }
+        }
+    }
+
+    ObjectHandle target;
+    ObjectHandle refresh;
+    // 정리 hook의 파괴 결과를 받을 시험 쪽 칸이다(Actor는 정리 뒤 사라진다).
+    bool* destroyedOut = nullptr;
 };
 
 // body 형상을 늘 거부하는 상자다(주인 Primitive 하나의 실패 격리 시험 — 42.13절 M-2).
@@ -111,6 +150,45 @@ public:
 
     Result<void> BuildBodyGeometry(BodyGeometry&) const noexcept override {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+};
+
+// 원소 하나가 원점에서 떨어진 convex인 상자다(원소 center·rotation과 점 AABB 중심을 모두 옮기는지
+// — 42.4.2절, 차이 7). 점은 x 0–20·y ±5·z ±3(AABB 중심 (10, 0, 0)), 원소 center (40, 0, 0)·yaw
+// 90°다.
+class NavConvexBodyComponent final : public BoxComponent {
+    ROCKS_NATIVE_TYPE(NavConvexBodyComponent, BoxComponent, 0x6e6176636f6e7662ull,
+                      0x3f81c2d7a64e5b09ull)
+
+public:
+    explicit NavConvexBodyComponent(Allocator& allocator) noexcept : BoxComponent(allocator) {
+    }
+
+    Result<void> BuildBodyGeometry(BodyGeometry& out) const noexcept override {
+        auto points =
+            SharedPtr<ConvexHullPoints>::TryMake(NavigationAllocator(), NavigationAllocator());
+        if (!points) {
+            return Result<void>::Failure(points.Error());
+        }
+
+        const double xs[] = {0.0, 20.0};
+        const double ys[] = {-5.0, 5.0};
+        const double zs[] = {-3.0, 3.0};
+        for (const double x : xs) {
+            for (const double y : ys) {
+                for (const double z : zs) {
+                    if (auto appended = points.Value()->points.TryPushBack(Vec3d(x, y, z));
+                        !appended) {
+                        return appended;
+                    }
+                }
+            }
+        }
+
+        BodyShapeElement element = BodyShapeElement::Convex(Move(points.Value()));
+        element.center = Vec3d(40.0, 0.0, 0.0);
+        element.rotation = Rotator<double>(0.0, 90.0, 0.0).ToQuaternion();
+        return out.Add(element);
     }
 };
 
@@ -168,7 +246,17 @@ struct ModifierScene {
         if (RegisterWorldTypes(modules).IsOk() && RegisterNavigationTypes(modules).IsOk()) {
             auto token = RegisterNativeClass<NavModifierTestActor>(types);
             auto failing = RegisterNativeClass<NavFailingBodyComponent>(types);
-            registered = token.IsOk() && failing.IsOk();
+            auto convex = RegisterNativeClass<NavConvexBodyComponent>(types);
+            auto destroyer = RegisterNativeClass<NavDestroyerActor>(types);
+            registered = token.IsOk() && failing.IsOk() && convex.IsOk() && destroyer.IsOk();
+            if (destroyer) {
+                destroyerToken = destroyer.Value();
+            }
+
+            if (convex) {
+                convexToken = convex.Value();
+            }
+
             if (token) {
                 actorToken = token.Value();
             }
@@ -211,6 +299,8 @@ struct ModifierScene {
     ~ModifierScene() {
         world.Reset();
         if (registered) {
+            CHECK(types.Unregister(destroyerToken).IsOk());
+            CHECK(types.Unregister(convexToken).IsOk());
             CHECK(types.Unregister(failingToken).IsOk());
             CHECK(types.Unregister(actorToken).IsOk());
         }
@@ -439,6 +529,8 @@ struct ModifierScene {
     ModuleRegistration modules;
     TypeRegistrationToken actorToken{};
     TypeRegistrationToken failingToken{};
+    TypeRegistrationToken convexToken{};
+    TypeRegistrationToken destroyerToken{};
     bool registered = false;
     bool ready = false;
     rocks::test::config::ConfigFixture settings;
@@ -740,6 +832,43 @@ TEST(NavModifierComponent_ElementBoxes) {
     REQUIRE(collect(turned));
     REQUIRE(turned.modifiers.Size() == 1u);
     CHECK(turned.modifiers[0].shape == NavAreaShape::Convex);
+}
+
+// 42.4.2절(차이 7): convex 원소의 상자는 원소 center·rotation과 점 AABB 중심을 모두 옮긴다 — 중심
+// center + rotation · (10, 0, 0) = (40, 10, 0), yaw 90°라 축 정렬 AABB 반크기 (5, 10, 3)이다. UE는
+// 원소 위치를 빼먹는다.
+TEST(NavModifierComponent_ConvexElementPosition) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    auto actor = scene.world->SpawnActor<NavModifierTestActor>();
+    REQUIRE(actor);
+    auto convex = scene.world->AddComponent<NavConvexBodyComponent>(actor.Value());
+    auto modifier = scene.world->AddComponent<NavModifierComponent>(actor.Value());
+    REQUIRE(convex);
+    REQUIRE(modifier);
+    REQUIRE(scene.world->With<Actor>(actor.Value(), [&](Actor& value) noexcept {
+        return value.SetRootComponent(convex.Value()).IsOk();
+    }));
+    NavigationWorldSubsystem& navigation = *scene.Navigation();
+    const PhysicsSettings physics;
+    NavGeometry geometry;
+    auto appended = scene.On(modifier.Value(), [&](NavModifierComponent& value) noexcept {
+        const NavModifierCollectContext context{*scene.world, navigation.Areas(), physics};
+        return value.AppendNavigationModifiers(context, geometry);
+    });
+    REQUIRE(appended.IsOk());
+    REQUIRE(geometry.modifiers.Size() == 1u);
+    CHECK(geometry.modifiers[0].shape == NavAreaShape::Box);
+    const Box<double>& bounds = geometry.modifiers[0].bounds;
+    auto isNear = [](double value, double expected) noexcept {
+        return math::Abs(value - expected) <= ConvexPositionTolerance;
+    };
+    CHECK(isNear(bounds.min.x, 35.0));
+    CHECK(isNear(bounds.max.x, 45.0));
+    CHECK(isNear(bounds.min.y, 0.0));
+    CHECK(isNear(bounds.max.y, 20.0));
+    CHECK(isNear(bounds.min.z, -3.0));
+    CHECK(isNear(bounds.max.z, 3.0));
 }
 
 // Navigation 2.7.3절: transformUpdated는 루트와 자손이 각자 낸다.
@@ -1387,6 +1516,79 @@ TEST(NavModifierComponent_EndPlayLeavesNoDirtyAreas) {
     REQUIRE(scene.world->EndPlay(EndPlayReason::Quit));
     CHECK(navigation.PendingNavRelevantCount() == 0u);
     CHECK(navigation.PendingTileCount() == 0u);
+}
+
+// 42.12절: 게임을 끝내는 중(EndingPlay) 다른 Actor의 정리 hook이 modifier를 새로 고치고 그 주인을
+// 파괴해도 바뀜·해제 통지는 관문에서 버려진다. 끝난 뒤 상태는 OnWorldEndPlay가 dirty 영역·대기를
+// 비워 관문이 없어도 같으므로 로그로 가린다: Dynamic 해제가 영역을 쌓으면 과대 dirty 영역
+// Warning(문턱 1)이, Static 바뀜이 관문을 지나면 "빌드 뒤 바뀜" Info가 끝내는 동안 나온다.
+TEST(NavModifierComponent_UnregisterDuringEndingPlay) {
+    // 정리 hook이 modifier를 새로 고치고 주인을 파괴하게 하고 게임을 끝낸다. 먼저 만든 Actor가 먼저
+    // 정리된다. 끝내는 동안 나온 로그 수를 돌려준다(시작에서 나온 로그는 빼고).
+    auto endWithDestroyer = [](ModifierScene& scene, bool& destroyedTarget,
+                               usize& endingLogs) noexcept {
+        auto destroyer = scene.world->SpawnActor<NavDestroyerActor>();
+        if (!destroyer) {
+            return false;
+        }
+
+        ObjectHandle modifier;
+        if (scene.AddOwner(Vec3d(Left, 0.0, 0.0), false, modifier).IsNull()) {
+            return false;
+        }
+
+        auto owner = scene.world->With<Component>(
+            modifier, [](Component& value) noexcept { return value.GetOwner(); });
+        if (!owner) {
+            return false;
+        }
+
+        auto linked = scene.world->With<NavDestroyerActor>(
+            destroyer.Value(), [&](NavDestroyerActor& value) noexcept {
+                value.target = owner.Value();
+                value.refresh = modifier;
+                value.destroyedOut = &destroyedTarget;
+            });
+        if (!linked || !scene.world->BeginPlay() || scene.AreaAt(Left) != HoleArea) {
+            return false;
+        }
+
+        const usize before = scene.Logged();
+        if (!scene.world->EndPlay(EndPlayReason::Quit)) {
+            return false;
+        }
+
+        endingLogs = scene.Logged() - before;
+        return true;
+    };
+
+    {
+        // Dynamic: 해제 관문이 없으면 영역을 쌓으며 과대 dirty 영역 Warning이 나온다.
+        bool destroyedTarget = false;
+        usize endingLogs = 0;
+        ModifierScene scene(StringView(SmallDirtyWarningLayer), WorldKind::Game,
+                            "Adding an oversized navigation dirty area");
+        REQUIRE(scene.ready);
+        REQUIRE(scene.AddFloorAndBounds());
+        REQUIRE(endWithDestroyer(scene, destroyedTarget, endingLogs));
+        CHECK(destroyedTarget);
+        CHECK(endingLogs == 0u);
+        NavigationWorldSubsystem& navigation = *scene.Navigation();
+        CHECK(navigation.PendingNavRelevantCount() == 0u);
+        CHECK(navigation.PendingTileCount() == 0u);
+    }
+    {
+        // Static: 바뀜 관문이 없으면 새로 고침이 빌드 뒤 바뀜 Info를 낸다.
+        bool destroyedTarget = false;
+        usize endingLogs = 0;
+        ModifierScene scene(StringView(), WorldKind::Game, "runtimeGeneration is Static",
+                            LogLevel::Info);
+        REQUIRE(scene.ready);
+        REQUIRE(scene.AddFloorAndBounds());
+        REQUIRE(endWithDestroyer(scene, destroyedTarget, endingLogs));
+        CHECK(destroyedTarget);
+        CHECK(endingLogs == 0u);
+    }
 }
 
 // 42.4.3절: 따르던 spline(주인 root)이 사라지면 다시 모아 관이 지워지고, 못 찾음 Warning은

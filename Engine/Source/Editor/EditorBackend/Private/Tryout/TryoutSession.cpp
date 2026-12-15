@@ -183,6 +183,24 @@ void TryoutSession::RequestStop() noexcept {
     }
 }
 
+Result<EngineSubsystem*> TryoutSession::FindEngineSubsystem(SubsystemKey key) const noexcept {
+    if (state_ != TryoutState::Running || engine_.Get() == nullptr) {
+        return Result<EngineSubsystem*>::Failure(ErrorCode::WrongContext);
+    }
+
+    // RunFrame 안(hook·callback)이면 Subsystem이 프레임 중간 상태다(STD180 4).
+    if (engine_->IsInFrame()) {
+        return Result<EngineSubsystem*>::Failure(ErrorCode::Busy);
+    }
+
+    EngineSubsystem* found = engine_->FindSubsystem(key);
+    if (found == nullptr) {
+        return Result<EngineSubsystem*>::Failure(ErrorCode::NotFound);
+    }
+
+    return Result<EngineSubsystem*>::Success(found);
+}
+
 Result<void> TryoutSession::Step() noexcept {
     // RunFrame 안(hook·callback)에서 부르면 Engine을 끝내거나 다시 돌릴 수 없다(STD180 4).
     if (engine_.Get() != nullptr && engine_->IsInFrame()) {

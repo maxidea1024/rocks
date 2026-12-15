@@ -12,6 +12,8 @@
 #include <Core/Text/StringBuilder.h>
 #include <Localization/CodeTextId.h>
 #include <Localization/Loc.h>
+#include <Localization/MetadataTextId.h>
+#include <Localization/Text.h>
 #include <Localization/TextKey.h>
 #include <Platform/Atomics.h>
 #include <Platform/Memory.h>
@@ -36,6 +38,9 @@ constexpr StringView CatalogAssetField = "asset";
 constexpr StringView CatalogFieldField = "field";
 constexpr StringView CatalogArgNumber = "number";
 constexpr StringView CatalogArgText = "text";
+
+// 메타데이터 원문 항목만 갖는 필드다(LZ5a2b — 원문은 CatalogSourceField).
+constexpr StringView CatalogContextField = "context";
 
 // 언어 항목 필드와 state 값이다.
 constexpr StringView CatalogTextField = "text";
@@ -63,6 +68,14 @@ struct CatalogTextRange {
     usize length = 0;
 };
 
+// 읽는 폴더 하나다. culture는 파일 머리가 가리켜야 하는 바깥 언어 폴더 태그이고(Meta 하위
+// 폴더도 바깥 태그), metadata면 root/culture/Meta를 읽는다(7.2절 "LZ5a2b 구현 규칙").
+struct CatalogFolder {
+    StringView culture;
+    bool source = false;
+    bool metadata = false;
+};
+
 // 원문 항목 args 선언 하나다.
 struct CatalogArgumentRecord {
     CatalogTextRange name;
@@ -78,6 +91,8 @@ struct CatalogSourceRecord {
     usize firstArgument = 0;
     usize argumentCount = 0;
     uint64 maxChars = 0;
+    // Meta 폴더의 항목이다(서식이 아니다 — 항목 검사는 글자 규칙만 본다).
+    bool metadata = false;
     usize file = 0;
     JsonPosition position;
 };
@@ -111,6 +126,9 @@ struct CatalogLanguageRecord {
     bool unaccepted = false;
     CatalogVerdict verdict = CatalogVerdict::Rejected;
     uint64 revision = 0;
+    // Meta 폴더의 항목이면 참이고 metadataId가 키를 읽은 TextId다(catalog의 id).
+    bool metadata = false;
+    TextId metadataId;
     // Duplicate면 같은 키가 있는 다른 파일이다.
     usize otherFile = 0;
     // 원문 항목(sources_ 색인)이다. Decide가 원문을 찾았을 때만 뜻이 있다.
@@ -161,10 +179,10 @@ public:
 
     // 모든 루트의 원문 언어 폴더를 읽어 키로 합치고, culture가 비어 있지 않으면 모든 루트의 그
     // 언어 폴더를 읽는다(ReadCultureCatalog·ReadSourceTexts·InspectCultureFiles가 같은 순서로
-    // 읽는다).
+    // 읽는다). SetReadsMetadata 뒤면 루트마다 각 폴더 다음에 그 Meta 하위 폴더도 읽는다.
     Result<void> ReadRoots(Span<const StringView> roots, StringView culture) noexcept {
         for (const StringView root : roots) {
-            if (auto read = ReadFolder(root, SourceCultureFolder, true); !read) {
+            if (auto read = ReadCultureFolders(root, SourceCultureFolder, true); !read) {
                 return read;
             }
         }
@@ -178,7 +196,7 @@ public:
         }
 
         for (const StringView root : roots) {
-            if (auto read = ReadFolder(root, culture, false); !read) {
+            if (auto read = ReadCultureFolders(root, culture, false); !read) {
                 return read;
             }
         }
@@ -186,8 +204,26 @@ public:
         return Result<void>::Success();
     }
 
+    // 실행 중 catalog 읽기로 쓴다(ReadRoots 전에 부른다): Meta 하위 폴더도 읽는다.
+    void SetReadsMetadata() noexcept {
+        readsMetadata_ = true;
+    }
+
+    // root/culture와 (SetReadsMetadata 뒤면) root/culture/Meta를 읽는다.
+    Result<void> ReadCultureFolders(StringView root, StringView culture, bool source) noexcept {
+        if (auto read = ReadFolder(root, CatalogFolder{culture, source, false}); !read) {
+            return read;
+        }
+
+        if (!readsMetadata_) {
+            return Result<void>::Success();
+        }
+
+        return ReadFolder(root, CatalogFolder{culture, source, true});
+    }
+
     // root/folder의 번역 파일을 이름 순으로 읽는다. 폴더가 없으면 아무것도 하지 않는다.
-    Result<void> ReadFolder(StringView root, StringView folder, bool sourceFolder) noexcept {
+    Result<void> ReadFolder(StringView root, const CatalogFolder& folder) noexcept {
         StringBuilder<256> directory(allocator_);
         directory.Append(root);
         if (!root.EndsWith("/", StringComparison::CaseSensitive) &&
@@ -195,7 +231,12 @@ public:
             directory.Append("/");
         }
 
-        directory.Append(folder);
+        directory.Append(folder.culture);
+        if (folder.metadata) {
+            directory.Append("/");
+            directory.Append(TextCatalogMetadataFolder);
+        }
+
         if (auto built = directory.Status(); !built) {
             return built;
         }
@@ -208,19 +249,19 @@ public:
             return listed;
         }
 
-        if (sourceFolder) {
+        if (folder.source) {
             sourceFiles_ += paths.Size();
         }
 
         for (String& path : paths) {
             const StringView stem = CatalogFileStem(path.View());
             // 예약 파일은 대소문자를 가리지 않는다(그런 파일 시스템에서 같은 파일이다).
-            if (!sourceFolder && (EqualsIgnoringAsciiCase(stem, TextCatalogRetiredStem) ||
-                                  EqualsIgnoringAsciiCase(stem, TextCatalogWaiversStem))) {
+            if (!folder.source && (EqualsIgnoringAsciiCase(stem, TextCatalogRetiredStem) ||
+                                   EqualsIgnoringAsciiCase(stem, TextCatalogWaiversStem))) {
                 continue;
             }
 
-            if (auto read = ReadFile(Move(path), folder, sourceFolder); !read) {
+            if (auto read = ReadFile(Move(path), folder); !read) {
                 return read;
             }
         }
@@ -416,7 +457,7 @@ public:
             }
 
             CatalogEntry entry;
-            entry.id = CodeKeyTextId(View(record.key));
+            entry.id = record.metadata ? record.metadataId : CodeKeyTextId(View(record.key));
             entry.sourceRevision = record.revision;
             entry.translation = View(record.text);
             entry.unaccepted = record.unaccepted;
@@ -663,7 +704,7 @@ private:
         return result_.diagnostics.TryPushBack(Move(diagnostic));
     }
 
-    Result<void> ReadFile(String&& path, StringView culture, bool sourceFolder) noexcept {
+    Result<void> ReadFile(String&& path, const CatalogFolder& folder) noexcept {
         const usize file = paths_.Size();
         if (auto pushed = paths_.TryPushBack(Move(path)); !pushed) {
             return pushed;
@@ -697,7 +738,7 @@ private:
                 return reported;
             }
         } else if (auto parsed = ParseFile(file, Span<const uint8>(bytes_.Data(), bytes_.Size()),
-                                           culture, texts);
+                                           folder.culture, texts);
                    !parsed) {
             return parsed;
         }
@@ -711,7 +752,7 @@ private:
                 }
             }
 
-            return ReadEntries(file, texts, sourceFolder);
+            return ReadEntries(file, texts, folder);
         }
 
         if (auto pushed = rejectedFiles_.TryPushBack(file); !pushed) {
@@ -739,12 +780,12 @@ private:
 
         // 기억한 내용은 같은 경로·같은 폴더 언어로 머리를 통과했던 것이다.
         if (auto parsed = ParseFile(file, Span<const uint8>(previous->Data(), previous->Size()),
-                                    culture, texts);
+                                    folder.culture, texts);
             !parsed || !texts.IsValid()) {
             return parsed;
         }
 
-        return ReadEntries(file, texts, sourceFolder);
+        return ReadEntries(file, texts, folder);
     }
 
     // bytes를 JSON5로 읽고 파일 머리를 검사한다. 통과하면 texts가 항목 객체이고, 거부하면(진단을
@@ -755,6 +796,9 @@ private:
         JsonReadOptions options;
         options.syntax = JsonSyntax::Json5;
         options.maxInputBytes = MaxTextCatalogFileBytes;
+        // 실행 중 문구 원문의 상한이다(더 긴 문자열이 든 파일은 문법 오류로 거부한다 — 메타데이터
+        // 원문이 Text::Metadata의 한도를 넘지 않는다).
+        options.maxStringBytes = MaxTextSourceBytes;
         const JsonError parsed = document_.Parse(
             StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size()), options);
         if (!parsed.Succeeded()) {
@@ -770,11 +814,13 @@ private:
     }
 
     // 머리를 통과한 파일의 항목을 읽는다.
-    Result<void> ReadEntries(usize file, const JsonValue& texts, bool sourceFolder) noexcept {
+    Result<void> ReadEntries(usize file, const JsonValue& texts,
+                             const CatalogFolder& folder) noexcept {
         for (usize index = 0; index < texts.Size(); ++index) {
-            auto entry = sourceFolder
-                             ? ReadSourceEntry(file, texts.KeyAt(index), texts.ValueAt(index))
-                             : ReadLanguageEntry(file, texts.KeyAt(index), texts.ValueAt(index));
+            const StringView key = texts.KeyAt(index);
+            const JsonValue value = texts.ValueAt(index);
+            auto entry = folder.source ? ReadSourceEntry(file, key, value, folder.metadata)
+                                       : ReadLanguageEntry(file, key, value, folder.metadata);
             if (!entry) {
                 return entry;
             }
@@ -888,11 +934,49 @@ private:
         return Result<void>::Success();
     }
 
-    // 원문 항목 하나를 읽는다. 거부하면 진단만 내고 넣지 않는다.
-    Result<void> ReadSourceEntry(usize file, StringView key, const JsonValue& entry) noexcept {
+    // 키가 그 폴더의 키 공간에 맞는지다(Meta는 TextId 표준형, 다른 폴더는 표준형이 아닌 키 —
+    // 7.2절 "LZ5a2b 구현 규칙"). 맞지 않으면 Error 진단을 내고 거짓이다. Meta 키이고 id가 있으면
+    // 읽은 TextId를 담는다.
+    Result<bool> FitsKeySpace(usize file, StringView key, const JsonValue& entry, bool metadata,
+                              TextId* id) noexcept {
+        auto parsed = TryParseMetadataTextKey(key);
+        if (metadata == static_cast<bool>(parsed)) {
+            if (metadata && id != nullptr) {
+                *id = parsed.Value();
+            }
+
+            return Result<bool>::Success(true);
+        }
+
+        if (auto reported =
+                Diagnose(TextCatalogSeverity::Error, file, entry.Position(),
+                         metadata ? StringView("metadata text key '{}' is not a text id in the "
+                                               "standard form")
+                                  : StringView("text key '{}' is a metadata text id; metadata "
+                                               "texts belong in the Meta folder"),
+                         key);
+            !reported) {
+            return Result<bool>::Failure(reported.Error());
+        }
+
+        return Result<bool>::Success(false);
+    }
+
+    // 원문 항목 하나를 읽는다. 거부하면 진단만 내고 넣지 않는다. metadata면 Meta 폴더의 항목이다.
+    Result<void> ReadSourceEntry(usize file, StringView key, const JsonValue& entry,
+                                 bool metadata) noexcept {
         if (key.IsEmpty()) {
             return Diagnose(TextCatalogSeverity::Error, file, entry.Position(),
                             "a text key must not be empty");
+        }
+
+        auto fits = FitsKeySpace(file, key, entry, metadata, nullptr);
+        if (!fits) {
+            return Result<void>::Failure(fits.Error());
+        }
+
+        if (!fits.Value()) {
+            return RememberRejectedSource(key);
         }
 
         if (!entry.IsObject()) {
@@ -913,8 +997,23 @@ private:
             const StringView field = entry.KeyAt(index);
             const JsonValue value = entry.ValueAt(index);
             bool valid = true;
+            if (metadata && field != CatalogSourceField && field != CatalogContextField) {
+                usable = false;
+                if (auto reported = Diagnose(TextCatalogSeverity::Error, file, value.Position(),
+                                             "metadata text '{}' has unknown field '{}' (a "
+                                             "metadata text has only 'source' and 'context')",
+                                             key, field);
+                    !reported) {
+                    return reported;
+                }
+
+                continue;
+            }
+
             if (field == CatalogSourceField) {
                 source = value;
+                valid = value.IsString();
+            } else if (metadata && field == CatalogContextField) {
                 valid = value.IsString();
             } else if (field == CatalogNoteField) {
                 note = value;
@@ -961,7 +1060,11 @@ private:
             }
         }
 
-        if (usable) {
+        if (usable && metadata) {
+            if (auto checked = CheckMetadataSource(file, key, source, usable); !checked) {
+                return checked;
+            }
+        } else if (usable) {
             auto outlined = outline_.Read(source.GetString());
             if (!outlined) {
                 return Result<void>::Failure(outlined.Error());
@@ -1007,6 +1110,7 @@ private:
         record.file = file;
         record.position = entry.Position();
         record.maxChars = maxChars;
+        record.metadata = metadata;
         if (args.IsValid()) {
             record.firstArgument = arguments_.Size();
             record.argumentCount = args.Size();
@@ -1048,6 +1152,20 @@ private:
         record.key = storedKey.Value();
         record.source = storedSource.Value();
         return sources_.TryPushBack(record);
+    }
+
+    // 메타데이터 원문이 Text::Metadata가 받는 원문인지 본다(비지 않음 — 길이는 JSON5 읽기의
+    // 문자열 한도 MaxTextSourceBytes가 지킨다, 서식이 아니므로 서식 문법은 보지 않는다). 아니면
+    // Error 진단을 내고 usable을 끈다.
+    Result<void> CheckMetadataSource(usize file, StringView key, const JsonValue& source,
+                                     bool& usable) noexcept {
+        if (!source.GetString().IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        usable = false;
+        return Diagnose(TextCatalogSeverity::Error, file, source.Position(),
+                        "metadata text '{}' has an empty 'source'", key);
     }
 
     // 거부한 원문 항목의 키를 남긴다(그 키의 번역 진단이 원인을 가리키게).
@@ -1097,14 +1215,27 @@ private:
         return true;
     }
 
-    // 언어 항목 하나를 읽는다. 거부한 항목도 키는 남긴다(언어 파일 사이 중복을 보려고).
-    Result<void> ReadLanguageEntry(usize file, StringView key, const JsonValue& entry) noexcept {
+    // 언어 항목 하나를 읽는다. 거부한 항목도 키는 남긴다(언어 파일 사이 중복을 보려고). 키 공간이
+    // 틀린 항목은 남기지 않는다(다른 범위의 옳은 항목과 중복으로 묶지 않게). metadata면 Meta
+    // 폴더의 항목이다.
+    Result<void> ReadLanguageEntry(usize file, StringView key, const JsonValue& entry,
+                                   bool metadata) noexcept {
         if (key.IsEmpty()) {
             return Diagnose(TextCatalogSeverity::Error, file, entry.Position(),
                             "a text key must not be empty");
         }
 
         CatalogLanguageRecord record;
+        auto fits = FitsKeySpace(file, key, entry, metadata, &record.metadataId);
+        if (!fits) {
+            return Result<void>::Failure(fits.Error());
+        }
+
+        if (!fits.Value()) {
+            return Result<void>::Success();
+        }
+
+        record.metadata = metadata;
         record.file = file;
         record.position = entry.Position();
         auto storedKey = Store(key);
@@ -1329,8 +1460,8 @@ private:
             }
         }
 
-        const TranslatedTextSource original{View(source.source), declarations_.View(),
-                                            source.maxChars};
+        TranslatedTextSource original{View(source.source), declarations_.View(), source.maxChars};
+        original.pattern = !source.metadata;
         return checker_.Check(original, View(record.text), culture, record.reviewed);
     }
 
@@ -1413,6 +1544,8 @@ private:
     usize sourceFiles_ = 0;
     // 검사용 읽기다(SetInspecting).
     bool inspecting_ = false;
+    // Meta 하위 폴더도 읽는다(SetReadsMetadata).
+    bool readsMetadata_ = false;
     Array<uint8> bytes_;
     JsonDocument document_;
     // 항목 검사의 원문 서식 검사·대조에 다시 쓴다.
@@ -1525,6 +1658,7 @@ Result<TextCatalogReadResult> ReadCultureCatalog(platform::FileSystem& files,
     TextCatalogReadResult result;
     {
         CatalogFileReader reader(files, result, memory);
+        reader.SetReadsMetadata();
         if (auto loaded = reader.ReadRoots(roots, culture.View()); !loaded) {
             return Result<TextCatalogReadResult>::Failure(loaded.Error());
         }

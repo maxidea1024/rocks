@@ -20,20 +20,56 @@ bool PixelSizeMatches(Span<const uint8> actual, Span<const uint8> expected, uint
     return actual.Size() == bytes && expected.Size() == bytes;
 }
 
-// 화소 하나의 가장 큰 채널 차이다.
-uint8 PixelChannelDifference(Span<const uint8> actual, Span<const uint8> expected,
-                             usize offset) noexcept {
+// 알파 채널 번호다(RGBA8).
+constexpr usize PixelAlphaChannel = 3;
+
+// 두 byte의 차이다.
+uint8 PixelByteDifference(uint8 a, uint8 b) noexcept {
+    return a > b ? static_cast<uint8>(a - b) : static_cast<uint8>(b - a);
+}
+
+// out의 offset 화소를 표시 화소(빨강)나 actual을 1/4 밝기 회색으로 쓴다(알파는 불투명).
+void WritePixelMark(Span<const uint8> actual, usize offset, bool marked,
+                    Array<uint8>& out) noexcept {
+    if (marked) {
+        out[offset] = PixelDifferenceMarkRed;
+        out[offset + 1] = 0;
+        out[offset + 2] = 0;
+    } else {
+        const uint32 luma = (actual[offset] * PixelLumaRed + actual[offset + 1] * PixelLumaGreen +
+                             actual[offset + 2] * PixelLumaBlue) >>
+                            PixelLumaShift;
+        const uint8 dim = static_cast<uint8>(luma / PixelDimDivisor);
+        out[offset] = dim;
+        out[offset + 1] = dim;
+        out[offset + 2] = dim;
+    }
+
+    out[offset + PixelAlphaChannel] = PixelOpaqueAlpha;
+}
+
+// 화소 하나의 가장 큰 색(RGB) 채널 차이다.
+uint8 PixelColorDifference(Span<const uint8> actual, Span<const uint8> expected,
+                           usize offset) noexcept {
     uint8 largest = 0;
-    for (usize channel = 0; channel < PixelRgbaBytes; ++channel) {
-        const uint8 a = actual[offset + channel];
-        const uint8 b = expected[offset + channel];
-        const uint8 difference = a > b ? static_cast<uint8>(a - b) : static_cast<uint8>(b - a);
+    for (usize channel = 0; channel < PixelAlphaChannel; ++channel) {
+        const uint8 difference =
+            PixelByteDifference(actual[offset + channel], expected[offset + channel]);
         if (difference > largest) {
             largest = difference;
         }
     }
 
     return largest;
+}
+
+// 화소 하나의 가장 큰 채널 차이다(색·알파).
+uint8 PixelChannelDifference(Span<const uint8> actual, Span<const uint8> expected,
+                             usize offset) noexcept {
+    const uint8 color = PixelColorDifference(actual, expected, offset);
+    const uint8 alpha = PixelByteDifference(actual[offset + PixelAlphaChannel],
+                                            expected[offset + PixelAlphaChannel]);
+    return color > alpha ? color : alpha;
 }
 
 } // namespace
@@ -48,10 +84,18 @@ Result<PixelDifference> ComparePixels(Span<const uint8> actual, Span<const uint8
     for (uint32 y = 0; y < height; ++y) {
         for (uint32 x = 0; x < width; ++x) {
             const usize offset = (static_cast<usize>(y) * width + x) * PixelRgbaBytes;
-            const uint8 difference = PixelChannelDifference(actual, expected, offset);
-            if (difference > result.maxChannelDifference) {
-                result.maxChannelDifference = difference;
+            const uint8 color = PixelColorDifference(actual, expected, offset);
+            const uint8 alpha = PixelByteDifference(actual[offset + PixelAlphaChannel],
+                                                    expected[offset + PixelAlphaChannel]);
+            if (color > result.maxColorDifference) {
+                result.maxColorDifference = color;
             }
+
+            if (alpha > result.maxAlphaDifference) {
+                result.maxAlphaDifference = alpha;
+            }
+
+            const uint8 difference = color > alpha ? color : alpha;
 
             if (difference <= tolerance) {
                 continue;
@@ -86,22 +130,25 @@ Result<void> MakePixelDifferenceImage(Span<const uint8> actual, Span<const uint8
     }
 
     for (usize offset = 0; offset < actual.Size(); offset += PixelRgbaBytes) {
-        if (PixelChannelDifference(actual, expected, offset) > tolerance) {
-            out[offset] = PixelDifferenceMarkRed;
-            out[offset + 1] = 0;
-            out[offset + 2] = 0;
-        } else {
-            const uint32 luma =
-                (actual[offset] * PixelLumaRed + actual[offset + 1] * PixelLumaGreen +
-                 actual[offset + 2] * PixelLumaBlue) >>
-                PixelLumaShift;
-            const uint8 dim = static_cast<uint8>(luma / PixelDimDivisor);
-            out[offset] = dim;
-            out[offset + 1] = dim;
-            out[offset + 2] = dim;
-        }
+        WritePixelMark(actual, offset, PixelChannelDifference(actual, expected, offset) > tolerance,
+                       out);
+    }
 
-        out[offset + 3] = PixelOpaqueAlpha;
+    return Result<void>::Success();
+}
+
+Result<void> MakePixelMarkImage(Span<const uint8> actual, Span<const uint8> marks,
+                                Array<uint8>& out) noexcept {
+    if (actual.Size() != marks.Size() * PixelRgbaBytes) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto sized = out.TryResize(actual.Size()); !sized) {
+        return sized;
+    }
+
+    for (usize index = 0; index < marks.Size(); ++index) {
+        WritePixelMark(actual, index * PixelRgbaBytes, marks[index] != 0, out);
     }
 
     return Result<void>::Success();

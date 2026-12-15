@@ -18,15 +18,6 @@ constexpr float ClothBendingStepLimit = ClothBendingPi * 0.25f;
 // UE SafeDivide의 SMALL_NUMBER다.
 constexpr float ClothBendingSmallNumber = 1.0e-8f;
 
-// UE FMath::Clamp(v, low, high)다(v < low ? low : (v < high ? v : high) — NaN은 high).
-float ClothBendingClamp(float value, float low, float high) noexcept {
-    return value < low ? low : (value < high ? value : high);
-}
-
-float ClothBendingAbs(float value) noexcept {
-    return value < 0.0f ? -value : value;
-}
-
 // UE SafeDivide: 분모가 1e-8보다 크면 성분마다 나누고 아니면 0이다.
 Vec3 ClothBendingSafeDivide(const Vec3& numerator, float denominator) noexcept {
     return denominator > ClothBendingSmallNumber ? numerator / denominator : Vec3(0.0f, 0.0f, 0.0f);
@@ -47,8 +38,8 @@ float BendingAngle(const Vec3& p1, const Vec3& p2, const Vec3& p3, const Vec3& p
     const Vec3 normal1 = cloth_math::GetSafeNormal(Cross(p1 - p3, p2 - p3));
     const Vec3 normal2 = cloth_math::GetSafeNormal(Cross(p2 - p4, p1 - p4));
     const Vec3 sharedEdge = cloth_math::GetSafeNormal(p2 - p1);
-    const float cosine = ClothBendingClamp(Dot(normal1, normal2), -1.0f, 1.0f);
-    const float sine = ClothBendingClamp(Dot(Cross(normal2, normal1), sharedEdge), -1.0f, 1.0f);
+    const float cosine = ClothClamp(Dot(normal1, normal2), -1.0f, 1.0f);
+    const float sine = ClothClamp(Dot(Cross(normal2, normal1), sharedEdge), -1.0f, 1.0f);
     // UE FMath::Atan2(float) 다항식이다(Core 공용 — CXD21).
     return math::Atan2(sine, cosine);
 }
@@ -63,8 +54,8 @@ void BendingGradients(const Vec3& p1, const Vec3& p2, const Vec3& p3, const Vec3
     const float length2 = cross2.Length();
     const Vec3 normal2 = ClothBendingSafeDivide(cross2, length2);
     const Vec3 normalCross = Cross(normal2, normal1);
-    const float cosine = ClothBendingClamp(Dot(normal1, normal2), -1.0f, 1.0f);
-    const float sine = ClothBendingClamp(Dot(normalCross, sharedEdge), -1.0f, 1.0f);
+    const float cosine = ClothClamp(Dot(normal1, normal2), -1.0f, 1.0f);
+    const float sine = ClothClamp(Dot(normalCross, sharedEdge), -1.0f, 1.0f);
     const Vec3 d1 =
         ClothBendingSafeDivide(cosine * Cross(sharedEdge, normal2) - sine * normal2, length1);
     const Vec3 d2 =
@@ -137,13 +128,13 @@ Result<void> BuildBendingElements(const ClothSolverState& state, ClothSolverLod&
                 value = low + ((high - low) * (m0 + m1)) * 0.5f;
             }
 
-            const float flatness = ClothBendingClamp(value, 0.0f, 1.0f);
+            const float flatness = ClothClamp(value, 0.0f, 1.0f);
             const float angle = BendingAngle(ClothBendingCorner(state.x, elements.particles, e, 0),
                                              ClothBendingCorner(state.x, elements.particles, e, 1),
                                              ClothBendingCorner(state.x, elements.particles, e, 2),
                                              ClothBendingCorner(state.x, elements.particles, e, 3));
             elements.restAngles[e] =
-                ClothBendingClamp((1.0f - flatness) * angle, -ClothBendingPi, ClothBendingPi);
+                ClothClamp((1.0f - flatness) * angle, -ClothBendingPi, ClothBendingPi);
         }
     }
 
@@ -194,8 +185,8 @@ void InitBendingElements(const ClothSolverState& state, ClothBendingElements& el
                                          ClothBendingCorner(state.x, elements.particles, e, 1),
                                          ClothBendingCorner(state.x, elements.particles, e, 2),
                                          ClothBendingCorner(state.x, elements.particles, e, 3));
-        const bool buckled = ClothBendingPi - ClothBendingAbs(angle) <
-                             ratio * (ClothBendingPi - ClothBendingAbs(elements.restAngles[e]));
+        const bool buckled = ClothBendingPi - ClothAbs(angle) <
+                             ratio * (ClothBendingPi - ClothAbs(elements.restAngles[e]));
         elements.buckled[e] = buckled ? 1 : 0;
     }
 }
@@ -226,8 +217,8 @@ void ApplyBendingElements(ClothSolverState& state, const ClothBendingElements& e
                                  : elements.stiffness.table[0];
         }
 
-        const float delta = ClothBendingClamp(k * (angle - elements.restAngles[e]),
-                                              -ClothBendingStepLimit, ClothBendingStepLimit);
+        const float delta = ClothClamp(k * (angle - elements.restAngles[e]), -ClothBendingStepLimit,
+                                       ClothBendingStepLimit);
         const float scale = ClothBendingSafeDivide(delta, denominator);
         for (uint32 corner = 0; corner < ClothBendingValence; ++corner) {
             state.p[corners[corner]] -= (scale * state.invM[corners[corner]]) * gradients[corner];
