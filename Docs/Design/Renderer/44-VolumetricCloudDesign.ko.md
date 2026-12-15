@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 44. 볼륨 구름 설계(2026-12-16, 개정 414·VC1 세부 415)
+## 44. 볼륨 구름 설계(2026-12-16, 개정 414·VC1 세부 415·416)
 
 UE 볼륨 구름(UVolumetricCloudComponent·VolumetricCloudRendering)을 들인다. 40.2절이 "구름(VC)은 설계 장을 따로 둔다"고 정했고, 머티리얼 볼륨 domain(VF5 — 40.5i절)과 `VolumetricAdvancedOutput` 노드가 이미 있어 선행이 갖춰졌다. 이 장은 범위·결정·단계를 정한다. 단계마다 세부(식·시험)는 구현 전에 덧붙인다(40장과 같다).
 
@@ -49,24 +49,27 @@ UE 볼륨 구름(UVolumetricCloudComponent·VolumetricCloudRendering)을 들인�
 
 ### 44.5 단계 세부
 
-#### 44.5a VC1 세부(개정 415)
+#### 44.5a VC1 세부(개정 415·416)
 
-근거(UE 5.8): E/Classes/Components/VolumetricCloudComponent.h:15–145(속성·범위·enum), E/Private/Components/VolumetricCloudComponent.cpp:38–72(기본값), R/VolumetricCloudRendering.cpp:40–80(표본 CVar), S/VolumetricCloud.usf:229–245(`RayIntersectSphereSolution`), :520–580(층 교차 → TMin·TMax, `TracingStartMaxDistance` 거르기), :660–712(최대 거리 방식·시작 거리·표본 수), :327–335(이중 HG 위상), :374–430(다중 산란 octave).
+근거(UE 5.8): E/Classes/Components/VolumetricCloudComponent.h:15–145(속성·범위·enum), E/Private/Components/VolumetricCloudComponent.cpp:38–72(기본값), R/VolumetricCloudRendering.cpp:40–80(표본 CVar)·:1747–1777(층 중심·거리 cm·표본 수 매개변수)·:2350–2361(반사 view 표본 수), S/VolumetricCloud.usf:229–245(`RayIntersectSphereSolution`), :520–580(층 교차 → TMin·TMax, `TracingStartMaxDistance` 거르기), :660–712(최대 거리 방식·시작 거리·표본 수), :327–335(이중 HG 위상), :374–430(다중 산란 octave).
 
 - **컴포넌트(World — `VolumetricCloudComponent`, SceneComponent).** 속성·기본값·범위는 UE와 같다. 거리 단위는 UE처럼 km다(속성 이름에 Km를 붙이지 않는다 — UE 이름 그대로, 표시 단위 Kilometers).
   - `layerBottomAltitude` 5(UI 0–20), `layerHeight` 10(≥ 0.1), `tracingStartMaxDistance` 350(≥ 1), `tracingStartDistanceFromCamera` 0(≥ 0), `tracingMaxDistanceMode`(`VolumetricCloudTracingMaxDistanceMode` — DistanceFromCloudLayerEntryPoint 기본, DistanceFromPointOfView), `tracingMaxDistance` 50(≥ 0.1), `planetRadius` 6360([0.1, 10000]), `groundAlbedo` (170, 170, 170)(sRGB 8 bit), `material`(Volume 머티리얼 참조 — 기본은 비움, UE 기본 `m_SimpleVolumetricCloud_Inst`는 엔진 콘텐츠가 생기면 넣는다, 주의), `usePerSampleAtmosphericLightTransmittance` 거짓, `skyLightCloudBottomOcclusion` 0.5([0, 1]), `viewSampleCountScale`·`reflectionViewSampleCountScale`·`shadowViewSampleCountScale`·`shadowReflectionViewSampleCountScale` 1(≥ 0.05), `shadowTracingDistance` 15(≥ 0.01), `stopTracingTransmittanceThreshold` 0.005([0, 1]), 공중 원근 Rayleigh·Mie 시작·fade 거리 0(≥ 0), `holdout` 거짓, `renderInMainPass` 참, `visibleInRealTimeSkyCaptures` 참.
   - setter는 범위 밖 값을 거부한다(Rocks 규칙). `_DEPRECATED` 속성은 두지 않는다.
   - 배치 actor `VolumetricCloud`(UE `AVolumetricCloud` — Info actor, 루트가 이 컴포넌트)와 배치 목록 항목을 둔다.
 - **렌더 데이터(`RenderVolumetricCloudDesc` — RenderData).** 위 값 그대로(km·선형 지면 albedo)와 머티리얼(`RenderMaterialId` — 없으면 null), `present`다. 장면 단일 값이다: `SceneChangeList`에 `volumetricCloudChanged`·`volumetricCloud`를 sky atmosphere 다음에 둔다. 렌더러는 장면 광원 표(`RenderLightTable`)에 함께 둔다(sky atmosphere와 같은 자리). 게임 lane 광원 읽기가 장면의 첫 보이는 컴포넌트를 읽는다(UE — 장면에 하나).
-- **CVar(UE 기본값 — 이 단계 몫).** `render.volumetric_cloud`(1), `.distance_to_sample_max_count`(15 km), `.sample_min_count`(2), `.view_ray_sample_max_count`(768), `.reflection_ray_sample_max_count`(80), `.step_size_on_zero_conservative_density`(1)다. 나머지는 쓰는 단계가 더한다.
+- **CVar(UE 기본값 — 이 단계 몫).** `render.volumetric_cloud`(1), `.distance_to_sample_max_count`(15 km), `.sample_min_count`(2), `.sample_clamp_count`(int32 최대 — UE `SampleClampCount`), `.view_ray_sample_max_count`(768), `.reflection_ray_sample_max_count`(80), `.step_size_on_zero_conservative_density`(1)다. 렌더러 설정 `VolumetricCloudSettings`(`RendererDesc::volumetricCloud`, `VolumetricCloudSettingsFromCVars`)로 받는다(볼륨 안개와 같다). 나머지는 쓰는 단계가 더한다.
 - **CPU 몫(`Renderer/VolumetricCloud.h`).**
-  - `ComputeVolumetricCloudTraceRange(desc, 카메라 위치 km(층 중심 기준), 광선 단위 방향, 깊이 버퍼 거리 cm)`: UE :520–712 그대로다. 층 중심은 (0, 0, −행성 반지름) km(world 원점이 지면), 바닥 반지름 = 행성 반지름 + 바닥 고도, 꼭대기 = 바닥 + 두께다. 결과는 (그릴까, TMin cm, TMax cm)다. 깊이 버퍼 자르기도 UE와 같은 자리다.
-  - `VolumetricCloudSampleCount(구간 cm, 설정, view 표본 배율)`: max(최소, 최대 × saturate(구간 × 1/(DistanceToSampleMaxCount km)))이다. 최대는 view 최대 × 배율(반사 view는 반사 최대 × 반사 배율)이다.
+  - `VolumetricCloudLayerOf(desc, 대기)`: 층 기하다(UE :1747–1768). 대기가 있으면 행성 중심·반지름은 대기 것(`planetCenterKm`·`bottomRadiusKm` — 구름 `planetRadius`는 쓰지 않는다), 없으면 중심 (0, 0, −행성 반지름) km(world 원점이 지면)·구름 행성 반지름이다. 바닥 반지름 = 행성 반지름 + 바닥 고도, 꼭대기 = 바닥 + 두께, 추적 거리 셋(시작 최대·시작 거리·최대)은 max(0, km × 1e5) cm다.
+  - `ComputeVolumetricCloudTraceRange(층, 최대 거리 방식, 광선 시작 km, 광선 단위 방향, 깊이 시험, 깊이 버퍼 거리 cm)`: UE :529–712 그대로다(구 교차 → TMin·TMax, `TracingStartMaxDistance` 거르기, 깊이 앞이면 그리지 않음·뒤면 자름 — 깊이 시험은 UE `OpaqueIntersectionMode` ≥ 2, 최대 거리 방식, 시작 거리). 결과는 (그릴까, TMin cm, TMax cm)다.
+  - `VolumetricCloudSampleCountMax(설정, desc, 반사 view)`: max(2, min(96 × view 배율, view 최대))다(UE `BaseViewRaySampleCount` 96 — 반사 view는 반사 배율·반사 최대).
+  - `VolumetricCloudSampleCount(구간 cm, 설정, 최대)`: max(최소, 최대 × saturate(구간 ÷ max(1, DistanceToSampleMaxCount × 1e5)))를 정수로 내린 값을 clamp 수로 자른다(UE :709–716 — 내림은 HLSL uint 변환).
   - `VolumetricCloudPhase(cosθ, g, g2, blend)`: UE 이중 HG(g·g2를 [−0.999, 0.999]로, blend를 [0, 1]로 자른다).
   - `VolumetricCloudOctaves(albedo, 소멸, MS 산란·소멸·위상 배율, octave 수, 기본 위상)`: octave i의 산란·소멸·위상이다(배율을 octave마다 곱하고 제곱한다 — UE :374–430).
   - CPU 참조 `EvaluateVolumetricCloudSlab`: 수평 무한 상수 밀도 층(곡률 무시 — 시험 기하) 하나를 지나는 한 광선의 (휘도, 투과율)을 셰이더와 같은 단계 적분(UE 에너지 보존 적분 — 40.1.1의 FinalIntegration 식)으로 계산한다. 광원 쪽 투과율은 층 꼭대기까지 해석 해(exp(−σ·거리))다. VC2 장면 CL의 기준이다.
 - **시험.**
   - 단위(World): 기본값·setter 범위, actor 루트.
   - 단위(WorldIntegration): 읽기(km 그대로, albedo sRGB → 선형, 숨김이면 present 거짓).
-  - 단위(Renderer): 추적 구간(층 아래·안·위 카메라, 층 아래에서 위로·수평으로 보는 광선, 시작 최대 거리 넘김, 두 최대 거리 방식, 시작 거리, 깊이 버퍼 자르기), 표본 수(최소·최대·배율), 이중 HG(blend 0·1에서 단일 HG), octave(배율 제곱), 층 적분(octave 하나·상수 밀도 = 해석 해 단일 산란).
+  - 단위(Renderer): 층 기하(대기 있음·없음), 추적 구간(층 아래·안·위 카메라, 층 아래에서 위로·수평으로 보는 광선, 시작 최대 거리 넘김, 두 최대 거리 방식, 시작 거리, 깊이 버퍼 앞·자르기), 표본 수(최소·최대·배율·반사·clamp), 이중 HG(blend 0·1에서 단일 HG), octave(배율 제곱), 층 적분(octave 하나·상수 밀도 = 해석 해 단일 산란), 설정 CVar 기본값.
+  - 개정 416: UE 대조로 표본 수 최대(96 × 배율과 CVar 최대의 작은 값, 2 이상)와 층 중심(대기가 있으면 대기 행성)을 바로잡고 `sample_clamp_count`를 더했다.
 
