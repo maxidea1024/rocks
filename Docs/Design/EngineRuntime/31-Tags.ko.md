@@ -25,7 +25,7 @@
   - `Engine::Initialize`가 엔진 Registry를 만들기 전에 pool을 `Initialize`한다(기본 `NamePoolConfig`). 실패하면 초기화 실패다(그 오류).
   - `Engine::Shutdown`이 World·Subsystem·엔진 Registry를 모두 정리한 뒤 마지막에 pool을 `Shutdown`한다. `Busy`(남은 lease)면 다른 Registry 종료 실패와 같이 실패를 기록하고(`LogShutdownFailure`) 그 오류를 돌려준다. 다시 부르면 pool 닫기만 다시 한다. 끝내 닫지 못한 채 Engine을 파괴하면 Fatal이다.
 - 엔진 Registry: `RegistryOptions.names = &names_`.
-- 바깥 pool(2026-12-16 — RocksStrata 40.12절 SN1a): `EngineConfig::sharedNames`(빌림, Engine보다 오래 살고 `Initialize`된 pool)가 있으면 Engine은 pool을 만들지·닫지 않고 그것을 `Names()`·엔진 Registry·`CreateWorld` 기본으로 쓴다. 호스트 설정·에셋 세션·Engine이 한 pool을 나눠 Name 값을 그대로 옮기게 하려는 것이다(UE 전역 FName 표와 같은 결과). 그때 `names`(한도)가 기본값이 아니면 `Initialize`가 InvalidArgument다(한도는 pool 소유자가 정했다).
+- 바깥 pool(2026-12-16 — RocksStrata 40.12절 SN1a): `EngineConfig::sharedNames`(빌림, Engine보다 오래 살고 `Initialize`된 pool)가 있으면 Engine은 pool을 만들지·닫지 않고 그것을 `Names()`·엔진 Registry·`CreateWorld` 기본으로 쓴다. 호스트 설정·에셋 세션·Engine이 한 pool을 나눠 Name 값을 그대로 옮기게 하려는 것이다(UE 전역 FName 표와 같은 결과). 그때 `names`(한도)가 기본값이 아니거나 pool이 닫혀 있으면 `Initialize`가 단계를 시작하기 전에 Error 뒤 InvalidArgument다(한도는 pool 소유자가 정했다 — 닫힌 pool은 나중 intern 실패로 엉뚱한 단계에서 드러나므로 앞에서 거부한다).
 - World: `Engine::CreateWorld`는 `WorldCreateDesc::objects.names`가 null이면 엔진 pool을 넣는다. 호출자가 준 pool은 그대로 쓴다(시험 — 그 pool은 World보다 오래 살아야 한다).
 - 다른 Subsystem(EngineAssets의 에셋 객체 Registry 등)은 `Engine::Names()`를 빌려 쓸 수 있다. EngineAssets 연결은 에셋 세션 몫이다(알림).
 - 스레드: `NamePool`은 스레드 안전하다(gate — 엔진 allocator가 스레드 안전하다는 전제). `Engine::Names()`는 엔진 수명 동안 어느 스레드에서도 부를 수 있다.

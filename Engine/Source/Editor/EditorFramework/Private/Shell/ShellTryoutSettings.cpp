@@ -30,7 +30,8 @@ bool ShellTryoutSettings::Boot(Span<const ShellSettingAssignment> assignments) n
         return true;
     }
 
-    auto made = UniquePtr<HostSettings>::TryMake(allocator_, allocator_);
+    // 셸 설정 pool을 나눈다(40.12절 SN1a — Tryout 설정 Name과 Tryout World Name을 그대로 견준다).
+    auto made = UniquePtr<HostSettings>::TryMake(allocator_, allocator_, shellSettings_->Names());
     if (!made) {
         Log::Error(LogEditorFramework, "The Tryout settings could not be made ({Error})",
                    ErrorCodeName(made.Error()));

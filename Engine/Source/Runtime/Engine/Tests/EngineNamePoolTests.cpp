@@ -61,4 +61,47 @@ TEST(Engine_NamePoolSharedByRegistryAndWorlds) {
     CHECK(own.Shutdown());
 }
 
+// SN1a(EngineRuntime 31.2절 바깥 pool, RocksStrata 40.12절): EngineConfig::sharedNames는 엔진
+// Registry·CreateWorld 기본 pool이 되고, Shutdown이 닫지 않는다. 한도와 함께 주면
+// InvalidArgument다.
+TEST(Engine_SharedNamePoolIsBorrowed) {
+    SystemAllocator allocator;
+    NamePool shared(allocator);
+    REQUIRE(shared.Initialize());
+    {
+        EngineConfig config;
+        config.modules = &test::ProcessModules();
+        config.sharedNames = &shared;
+        Engine engine(allocator);
+        REQUIRE(engine.Initialize(config));
+        CHECK(&engine.Names() == &shared && engine.Objects().Names() == &shared);
+        auto world = engine.CreateWorld({});
+        REQUIRE(world);
+        CHECK(world.Value()->Objects().Names() == &shared);
+        REQUIRE(engine.Shutdown());
+        CHECK(shared.Stats().accepting);
+        CHECK(shared.TryIntern("AfterEngineShutdown").IsOk());
+    }
+
+    {
+        EngineConfig config;
+        config.modules = &test::ProcessModules();
+        config.sharedNames = &shared;
+        config.names.maxEntries = 16;
+        Engine engine(allocator);
+        CHECK(engine.Initialize(config).Error() == ErrorCode::InvalidArgument);
+        CHECK(shared.Stats().accepting);
+    }
+
+    CHECK(shared.Shutdown());
+    // 닫힌 pool은 계약 위반이다.
+    {
+        EngineConfig config;
+        config.modules = &test::ProcessModules();
+        config.sharedNames = &shared;
+        Engine engine(allocator);
+        CHECK(engine.Initialize(config).Error() == ErrorCode::InvalidArgument);
+    }
+}
+
 } // namespace engine_name_pool_tests_file

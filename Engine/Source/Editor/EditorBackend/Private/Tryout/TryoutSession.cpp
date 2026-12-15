@@ -126,6 +126,7 @@ Result<void> TryoutSession::Start(TryoutStartArgs&& args, TryoutLevelBody&& body
     config.modules = args.modules;
     config.registerModuleTypes = args.registerModuleTypes;
     config.settings = args.settings;
+    config.sharedNames = args.names;
     config.fixedFrameDeltaSeconds = args.fixedFrameDeltaSeconds;
     config.gcWorkers = args.gcWorkers;
     // 로그 프레임 번호·크래시 기록 단계는 프로세스에 하나라 셸이 알린다(STD180 3).

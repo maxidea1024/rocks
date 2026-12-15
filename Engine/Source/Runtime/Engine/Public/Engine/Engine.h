@@ -241,6 +241,12 @@ struct EngineConfig {
     // 엔진 이름 pool 한도다(Docs/Design/EngineRuntime 31.2절 — 엔진 Registry·모든 World가 함께 쓰고
     // entry는 엔진 종료까지 회수하지 않는다. 한도에 닿으면 새 이름 intern이 CapacityExceeded다).
     NamePoolConfig names;
+    // 선택 — 바깥 이름 pool이다(Docs/Design/EngineRuntime 31.2절 바깥 pool, RocksStrata 40.12절
+    // SN1a — 호스트 설정·에셋 세션과 pool 하나를 나눈다). 빌림이고 Engine보다 오래 살며 이미
+    // Initialize된 pool이어야 한다. 있으면 Engine은 pool을 만들지·닫지 않고 Names()·엔진
+    // Registry·CreateWorld 기본으로 쓴다. 그때 names(한도)가 기본값이 아니면 Initialize가
+    // InvalidArgument다(한도는 pool 소유자가 정했다).
+    NamePool* sharedNames = nullptr;
     // 엔진 태그 사전의 원천 폴더다(Docs/Design/TagDictionary.ko.md 7절 — 보통
     // 엔진·프로젝트·플러그인 `Config/Tags`). Initialize가 엔진 Registry 전에 폴더마다 `*.json5`를
     // 이름 순으로 읽어 등록된 C++ 선언(ROCKS_DEFINE_TAG)과 함께 사전을 빌드하고 C++ 선언 번호를
@@ -651,8 +657,11 @@ private:
     ModuleLoader* attachedModules_ = nullptr;
     // 이 Engine이 로더의 엔진 묶음 사용자다(StartEngineGroup 성공).
     bool engineGroupStarted_ = false;
-    // 엔진 이름 pool이다(31.2절). Registry·World보다 먼저 선언해 나중에 소멸시킨다.
+    // 엔진이 연 이름 pool이다(31.2절 — EngineConfig::sharedNames가 없을 때만). Registry·World보다
+    // 먼저 선언해 나중에 소멸시킨다.
     UniquePtr<NamePool> names_;
+    // 쓰는 이름 pool이다(names_ 또는 EngineConfig::sharedNames — Initialize 전·Shutdown 뒤 null).
+    NamePool* activeNames_ = nullptr;
     // 엔진 태그 사전이다(Tags — 엔진 Registry보다 먼저 빌드하고 이름 pool 다음에 버린다).
     UniquePtr<tags::TagDictionary> tags_;
     UniquePtr<TypeRegistry> types_;
