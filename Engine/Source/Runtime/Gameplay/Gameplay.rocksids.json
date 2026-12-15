@@ -1473,6 +1473,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::CrowdAiController",
+      "id": "225b8f9e24a040e4b2901e6a1a72b6d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::CrowdFollowingComponent",
       "id": "55c1178b9169436f86f2700041d22eeb",
       "aliases": [],
