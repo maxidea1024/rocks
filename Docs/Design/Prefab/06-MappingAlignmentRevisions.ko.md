@@ -12,7 +12,7 @@
 | `FObjectInstancingGraph` | graph v2 노드 번호 재연결 + 그래프 사이 참조 표 + `PrefabInstanceMap` | |
 | `StaticDuplicateObject`·`FDuplicateDataWriter` | graph v2 전부 저장 + 제외 정책(RX 9.1절) | spawn 복원이 같은 제외 정책을 쓴다 |
 | `CreateDefaultSubobject`(생성자, 이름) | 선언형 subobject 표(`ROCKS_PROPERTY(Subobject)`, SubobjectGuid = 소유 필드 FieldId), ObjectRuntime instancing이 생성 | 생성자는 객체를 만들지 않는다 |
-| `SetDefaultSubobjectClass` | 파생 클래스의 subobject 타입 교체(base 타입의 파생만) | |
+| `SetDefaultSubobjectClass` | 파생 클래스의 subobject 타입 교체(base 타입의 파생만) — `ROCKS_CLASS(SubobjectClass(필드 = "형"))`, PF1f(16.40절) | |
 | `DoNotCreateDefaultSubobject` | (1차 없음 — `enabled` 덮기) | |
 | `USimpleConstructionScript`·`USCS_Node` | subobject 표(C++ 지정자·Sparks `let`) + prefab 노드 표 | Blueprint는 도입하지 않음(EIP 20.4절) |
 | `USCS_Node::VariableGuid` | SubobjectGuid·NodeGuid | |
