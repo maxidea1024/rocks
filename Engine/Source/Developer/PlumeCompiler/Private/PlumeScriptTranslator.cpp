@@ -46,7 +46,8 @@ PlumeScriptTranslator::PlumeScriptTranslator(const PlumeScriptCompileRequest& re
       uniforms_(allocator), uniformValues_(allocator), written_(allocator), read_(allocator),
       attributes_(allocator), frames_(allocator), nodes_(allocator), outputs_(allocator),
       values_(allocator), components_(allocator), entries_(allocator), implicit_(allocator),
-      stack_(allocator) {
+      stack_(allocator), codeVariables_(allocator), codeWork_(allocator), codeValues_(allocator),
+      codePinNames_(allocator) {
     NamePool& names = request.registry.Names();
     sourcePin_ = TranslatorFindName(names, PlumeSourcePinName);
     destPin_ = TranslatorFindName(names, PlumeDestPinName);
@@ -171,9 +172,14 @@ bool PlumeScriptTranslator::HasErrors() const noexcept {
 
 void PlumeScriptTranslator::Report(PlumeCompileMessageCode code, Guid node, Name pin,
                                    StringView subject) noexcept {
+    ReportAt(code, node, pin, subject, 0, 0);
+}
+
+void PlumeScriptTranslator::ReportAt(PlumeCompileMessageCode code, Guid node, Name pin,
+                                     StringView subject, uint32 line, uint32 column) noexcept {
     for (const PlumeCompileMessage& message : messages_) {
         if (message.code == code && message.node == node && message.pin == pin &&
-            message.subject.View() == subject) {
+            message.subject.View() == subject && message.line == line && message.column == column) {
             return;
         }
     }
@@ -183,6 +189,8 @@ void PlumeScriptTranslator::Report(PlumeCompileMessageCode code, Guid node, Name
     message.code = code;
     message.node = node;
     message.pin = pin;
+    message.line = line;
+    message.column = column;
     if (!message.subject.TryAppend(subject) || !messages_.TryPushBack(Move(message))) {
         outOfMemory_ = true;
     }

@@ -47,6 +47,8 @@ private:
                StringView text, uint32 literal = 0) noexcept;
     uint32 AddAt(PlumeCodeNodeKind kind, const PlumeCodeToken& token,
                  PlumeCodeOperator operation = PlumeCodeOperator::None) noexcept;
+    // 마디 node의 연산 기호 자리를 token으로 둔다(node를 그대로 돌려준다).
+    uint32 Mark(uint32 node, const PlumeCodeToken& token) noexcept;
     void Pend(uint32 node) noexcept;
     void Adopt(uint32 node, usize mark) noexcept;
 

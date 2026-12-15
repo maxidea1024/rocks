@@ -7,7 +7,10 @@
 #include <Core/Guid.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
+#include <LevelAssetsEditor/LevelDuplicateRecord.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Object/ConstructionContext.h>
+#include <Platform/Fatal.h>
 #include <World/EntityRemap.h>
 #include <World/Level.generated.h>
 #include <World/World.h>
@@ -207,9 +210,21 @@ struct DuplicateRemap {
     // Soft 값 바꾸기 표다(from 정렬 — 묶음 복제는 묶음 표, 평범한 복제는 원본 → 사본 하나,
     // Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G3·G5).
     Span<const PackageAssetRemap> soft;
+    // 더할 다른 레벨 값 대응이다(from 정렬 — 묶음 레벨 행, Prefab 16.39.2절 G9 PA1f3c2).
+    Span<const EntityRemap> crossLevel;
     // AssetId 순이다.
     Array<DuplicateAsset> assets;
 };
+
+// 다시 매기기에 다른 레벨 값 대응을 더한다(RemapEntities deriveExpanded — 리플렉션 SoftEntityId
+// 값과 배치 원소 payload 값이 같은 표로 바뀐다).
+Result<void> AddCrossLevelRemaps(void* user, Array<EntityRemap>& out) noexcept {
+    if (!out.TryAppend(static_cast<const DuplicateRemap*>(user)->crossLevel)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<void>::Success();
+}
 
 // 배치 원소 payload 안 Soft 값의 사본 id다(EntityRemapAssets::softAsset — G5).
 AssetId RemapDuplicateSoftAsset(void* user, AssetId asset) noexcept {
@@ -258,77 +273,91 @@ Result<ObjectHandle> FindDuplicateAsset(void* user, AssetId asset) noexcept {
     return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
 }
 
-// LevelAsset 복제 hook이다(4.2절 LP7): 원본 본문을 정책 없는 임시 Registry로 해석해 Entity ID를
-// 다시 매기고(World RemapEntities — 같은 Level SoftEntityId 값도) 원본 자신을 가리키는 Soft 값을
-// 사본 id로 바꿔 Editor 구성으로 다시 인코딩한 뒤 사본의 본문 bulk를 바꾼다. 원본 패키지·메모리
-// 객체는 바뀌지 않는다. 모르는 타입은 건너뛰지 않는다(복제가 데이터를 잃지 않게 — NotFound).
-Result<void> DuplicateLevel(const AssetTypeHookContext& context,
-                            AssetDuplicateSink& sink) noexcept {
-    ObjectRegistry& registry = context.registry;
-    Allocator& allocator = registry.ObjectAllocator();
-    BulkDataRef body{};
-    AssetId original{};
-    Array<WorldBodyType> types(allocator);
-    Array<WorldBodySubobject> subobjects(allocator);
-    Array<Guid> rowEntities(allocator);
-    Array<ObjectHandle> references(allocator);
-    uint32 objectCount = 0;
-    {
-        auto asset = registry.Resolve<LevelAsset>(context.access, context.object);
-        if (!asset) {
-            return Result<void>::Failure(asset.Error());
-        }
-
-        auto value = asset.Value().Get();
-        if (!value) {
-            return Result<void>::Failure(value.Error());
-        }
-
-        // 에디터 본문은 패키지 bulk codec이 압축한다(본문 codec None — 2.6절).
-        if (value.Value()->bodyCodec != WorldBodyCodec::None) {
-            return Result<void>::Failure(ErrorCode::Unsupported);
-        }
-
-        body = value.Value()->body;
-        original = value.Value()->Id();
-        objectCount = value.Value()->objectCount;
-        if (!types.TryAppend(value.Value()->bodyTypes.View()) ||
-            !subobjects.TryAppend(value.Value()->bodySubobjects.View()) ||
-            !rowEntities.TryReserve(value.Value()->entityLevels.Size())) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        for (const LevelEntityLevel& row : value.Value()->entityLevels) {
-            (void)rowEntities.TryPushBack(row.entity);
-            // 다른 레벨 값의 대상 레벨이 묶음에 있으면 그 레벨 사본의 Entity로 바꿔야 한다 — 레벨
-            // 기록(16.39.2절 G9, PA1f3c2) 전에는 받지 않는다.
-            if (context.group != nullptr && !context.group->CopyOf(row.level.asset).IsNull()) {
-                Log::Error(LogLevelDuplicate,
-                           "Level {Level} references actors of level {Target}, which is copied "
-                           "in the same group; group copies of cross-level references are not "
-                           "supported yet",
-                           value.Value()->Id().value, row.level.asset.value);
-                return Result<void>::Failure(ErrorCode::Unsupported);
-            }
-        }
-
-        if (!references.TryAppend(value.Value()->assetReferences.View())) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
+// 레벨 복제 계산이 읽는 원본 칸이다(복제·기록 hook이 같이 쓴다 — 쓰기 없음, Prefab 16.39.2절 G9
+// PA1f3c2).
+struct LevelCopySource {
+    explicit LevelCopySource(Allocator& allocator) noexcept
+        : types(allocator), subobjects(allocator), rows(allocator), references(allocator) {
     }
 
+    BulkDataRef body{};
+    AssetId original{};
+    uint32 objectCount = 0;
+    Array<WorldBodyType> types;
+    Array<WorldBodySubobject> subobjects;
+    // entityLevels 행 사본이다((high, low) 정렬 — 복제 hook이 묶음 레벨 행의 entity를 바꾼다).
+    Array<LevelEntityLevel> rows;
+    Array<ObjectHandle> references;
+};
+
+// 원본 레벨 대표 칸을 out에 옮긴다. 오류: 객체 접근 오류, 에디터 본문이 아닌 codec Unsupported,
+// 할당 실패.
+Result<void> ReadLevelCopySource(const AssetTypeHookContext& context,
+                                 LevelCopySource& out) noexcept {
+    auto asset = context.registry.Resolve<LevelAsset>(context.access, context.object);
+    if (!asset) {
+        return Result<void>::Failure(asset.Error());
+    }
+
+    auto value = asset.Value().Get();
+    if (!value) {
+        return Result<void>::Failure(value.Error());
+    }
+
+    const LevelAsset& level = *value.Value();
+    // 에디터 본문은 패키지 bulk codec이 압축한다(본문 codec None — 2.6절).
+    if (level.bodyCodec != WorldBodyCodec::None) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    out.body = level.body;
+    out.original = level.Id();
+    out.objectCount = level.objectCount;
+    Array<LevelEntityLevel> rows(level.entityLevels.GetAllocator());
+    if (!out.types.TryAppend(level.bodyTypes.View()) ||
+        !out.subobjects.TryAppend(level.bodySubobjects.View()) ||
+        !out.references.TryAppend(level.assetReferences.View()) ||
+        !rows.TryReserve(level.entityLevels.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const LevelEntityLevel& row : level.entityLevels) {
+        LevelEntityLevel copy(rows.GetAllocator());
+        copy.entity = row.entity;
+        if (auto assigned = copy.level.TryAssign(row.level); !assigned) {
+            return assigned;
+        }
+
+        (void)rows.TryPushBack(Move(copy));
+    }
+
+    out.rows = Move(rows);
+    return Result<void>::Success();
+}
+
+// 원본 본문 bytes를 정책 없는 임시 Registry로 해석해 Entity ID를 다시 매긴다(World RemapEntities —
+// 같은 Level SoftEntityId 값도, 쓰기 없음 — 복제·기록 hook이 같이 쓴다). crossLevel(from 정렬)은
+// 더할 다른 레벨 값 대응이다. encoded가 null이 아니면 다시 매긴 본문을 Editor 구성으로 다시
+// 인코딩한다 (Soft 값은 묶음 표, 평범한 복제는 원본 → 사본 하나). issued에 Entity 대응표를
+// 담는다(from 정렬). 모르는 타입은 건너뛰지 않는다(복제가 데이터를 잃지 않게 — NotFound).
+Result<void> RemapLevelCopy(const AssetTypeHookContext& context, const LevelCopySource& source,
+                            Span<const uint8> bytes, Span<const EntityRemap> crossLevel,
+                            LevelBodyEncodeResult* encoded, Array<EntityRemap>& issued) noexcept {
+    ObjectRegistry& registry = context.registry;
+    Allocator& allocator = registry.ObjectAllocator();
     // 배치 hook의 원형 조회 표(Prefab 14.9절): 원본 레벨이 연 Hard 의존 대표 객체(못 연 의존은 null
     // 칸 — 표에 없다. 묶음 복제에서 그 대상이 묶음 prefab이면 배치 hook이 원형을 못 찾아 실패한다 —
     // Prefab 16.39.2절 G9 PA1f3c1).
     // 원본 자신을 가리키는 Soft 값은 사본 id로 쓴다(평범한 복제 — 원소 하나인 표). 묶음 복제는
     // 묶음 표 전체다.
-    const PackageAssetRemap selfRewrite[] = {{original, context.asset}};
+    const PackageAssetRemap selfRewrite[] = {{source.original, context.asset}};
     DuplicateRemap remap(allocator);
     remap.fresh = context.asset;
     remap.table = &context.table;
     remap.soft = context.group != nullptr ? context.group->Table()
                                           : Span<const PackageAssetRemap>(selfRewrite);
-    for (const ObjectHandle reference : references) {
+    remap.crossLevel = crossLevel;
+    for (const ObjectHandle reference : source.references) {
         if (reference.IsNull()) {
             continue;
         }
@@ -364,7 +393,192 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
     // 묶음 복제면 배치 hook이 묶음 prefab 사본의 기록을 따른다(Prefab 16.39.2절 G9 PA1f3c1).
     assets.group = context.group;
 
-    auto bytes = sink.ReadBulk(body);
+    ErrorCode error = ErrorCode::None;
+    RegistryOptions options;
+    options.names = registry.Names();
+    ObjectRegistry temporary(allocator, context.types, NewLevelRegistryContext, options);
+    const ObjectAccessContext access = temporary.OwnerAccess();
+    {
+        WorldBodyLoadOptions load;
+        load.configuration = ClassDefaultsConfiguration::Editor;
+        load.keepUnresolvedEventBindings = true;
+        auto stage =
+            BeginLevelBody(allocator, temporary, context.types, access, bytes,
+                           WorldBodyTables{source.types.View(), source.subobjects.View()}, load);
+        if (!stage) {
+            error = stage.Error();
+        } else if (auto valid = ValidateWorldBody(*stage.Value()); !valid) {
+            error = valid.Error();
+        } else {
+            ConstructionContext transaction(temporary, access);
+            auto root = CommitLevelBody(*stage.Value(), transaction, {});
+            EntityRemapCallbacks callbacks;
+            callbacks.issue = &IssueDuplicatedEntity;
+            callbacks.issueInstance = &IssueDuplicatedPlacement;
+            callbacks.placement = &FindPlacementRemap;
+            callbacks.deriveExpanded = crossLevel.IsEmpty() ? nullptr : &AddCrossLevelRemaps;
+            callbacks.assets = &assets;
+            callbacks.user = &remap;
+            if (!root) {
+                error = root.Error();
+            } else if (auto remapped = RemapEntities(temporary, context.types, access,
+                                                     stage.Value()->Nodes(), callbacks, issued);
+                       !remapped) {
+                error = remapped.Error();
+            } else if (encoded != nullptr) {
+                if (auto made = EncodeLevelBody(allocator, temporary, context.types, access,
+                                                root.Value().Handle(), LevelSaveConfig::Editor,
+                                                *encoded, WorldBodySoftRewrite{remap.soft});
+                    !made) {
+                    error = made.Error();
+                }
+            }
+        }
+    }
+
+    if (auto closed = temporary.Shutdown(access); !closed && error == ErrorCode::None) {
+        error = closed.Error();
+    }
+
+    if (error != ErrorCode::None) {
+        return Result<void>::Failure(error);
+    }
+
+    return Result<void>::Success();
+}
+
+// 대응표(from (high, low) 정렬)에서 value의 대응이다(없으면 null).
+const EntityRemap* FindLevelCopyRemap(Span<const EntityRemap> table, const Guid& value) noexcept {
+    usize low = 0;
+    usize high = table.Size();
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        if (level_entity_order::Less(table[middle].from, value)) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return low < table.Size() && table[low].from == value ? &table[low] : nullptr;
+}
+
+bool LevelCopyRemapLess(const EntityRemap& left, const EntityRemap& right) noexcept {
+    return level_entity_order::Less(left.from, right.from);
+}
+
+bool LevelCopyRowLess(const LevelEntityLevel& left, const LevelEntityLevel& right) noexcept {
+    return level_entity_order::Less(left.entity, right.entity);
+}
+
+// 묶음 레벨 행의 다른 레벨 값 대응을 out에 모으고(from 정렬) 행 entity를 그 레벨 사본의 값으로
+// 바꾼다(Prefab 16.39.2절 G9 PA1f3c2). 기록에 없는 값(지워진 Actor — 낡은 행)과 지우기 대응은
+// 그대로다. changed에 바꾼 행 수를 담는다. 오류: 행 레벨 기록의 오류(Error 로그), 할당 실패.
+Result<void> MapCrossLevelRows(const AssetTypeHookContext& context, Array<LevelEntityLevel>& rows,
+                               Array<EntityRemap>& out, usize& changed) noexcept {
+    changed = 0;
+    if (context.group == nullptr) {
+        return Result<void>::Success();
+    }
+
+    for (LevelEntityLevel& row : rows) {
+        if (context.group->CopyOf(row.level.asset).IsNull()) {
+            continue;
+        }
+
+        auto found = context.group->Record(row.level.asset, LevelDuplicateRecordKind);
+        if (!found) {
+            Log::Error(LogLevelDuplicate,
+                       "Duplicate {Copy} could not read the group record of level {Target} for "
+                       "its cross-level entity references: {Error}",
+                       context.asset.value, row.level.asset.value, ErrorCodeName(found.Error()));
+            return Result<void>::Failure(found.Error());
+        }
+
+        const auto& record = static_cast<const LevelDuplicateRecord&>(*found.Value());
+        const EntityRemap* mapped = FindLevelCopyRemap(record.entities.View(), row.entity);
+        if (mapped == nullptr || mapped->to == Guid{}) {
+            continue;
+        }
+
+        if (!out.TryPushBack(*mapped)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        row.entity = mapped->to;
+        ++changed;
+    }
+
+    algo::Sort(out.View(), &LevelCopyRemapLess);
+    return Result<void>::Success();
+}
+
+// 레벨 사본의 entityLevels 칸이다(묶음 레벨 행의 entity를 바꾼 표 — Prefab 16.39.2절 G9 PA1f3c2).
+// Write·Restore가 원본 대표 칸과 맞바꾼다(할당 없음 — Restore가 실패하지 않게).
+class LevelDuplicateFields final : public AssetDuplicateFields {
+public:
+    explicit LevelDuplicateFields(Allocator& allocator) noexcept : entityLevels(allocator) {
+    }
+
+    Result<void> Write(ObjectRegistry& registry, const ObjectAccessContext& access,
+                       ObjectHandle asset) noexcept override {
+        return SwapWithAsset(registry, access, asset);
+    }
+
+    void Restore(ObjectRegistry& registry, const ObjectAccessContext& access,
+                 ObjectHandle asset) noexcept override {
+        // 되돌리지 못하면 원본 메모리에 사본 칸이 남아 다음 저장이 원본을 덮는다 — 계약 위반이다.
+        if (auto swapped = SwapWithAsset(registry, access, asset); !swapped) {
+            Log::Error(LogLevelDuplicate,
+                       "Level duplicate could not restore the original level fields after writing "
+                       "the copy: {Error}",
+                       ErrorCodeName(swapped.Error()));
+            platform::Fatal("Level duplicate left copy fields on the original level");
+        }
+    }
+
+    Array<LevelEntityLevel> entityLevels;
+
+private:
+    // 칸을 asset과 맞바꾼다. asset을 쓰기로 얻지 못하면 아무것도 바꾸지 않는다.
+    Result<void> SwapWithAsset(ObjectRegistry& registry, const ObjectAccessContext& access,
+                               ObjectHandle asset) noexcept {
+        auto borrowed = registry.ResolveForWrite<LevelAsset>(access, asset);
+        if (!borrowed) {
+            return Result<void>::Failure(borrowed.Error());
+        }
+
+        auto pointer = borrowed.Value().Get();
+        if (!pointer) {
+            return Result<void>::Failure(pointer.Error());
+        }
+
+        Array<LevelEntityLevel> held = Move(pointer.Value()->entityLevels);
+        pointer.Value()->entityLevels = Move(entityLevels);
+        entityLevels = Move(held);
+        return Result<void>::Success();
+    }
+};
+
+// LevelAsset 복제 hook이다(4.2절 LP7): 원본 본문을 다시 매기고(RemapLevelCopy) 원본 자신·묶음을
+// 가리키는 Soft 값을 사본 id로 바꿔 다시 인코딩한 뒤 사본의 본문 bulk를 바꾼다. 묶음 복제면 묶음
+// 레벨 행의 다른 레벨 값을 그 레벨 사본의 Entity로 바꾸고 바꾼 entityLevels를 사본 칸으로 준다
+// (Prefab 16.39.2절 G9 PA1f3c2). 원본 패키지·메모리 객체는 바뀌지 않는다.
+Result<void> DuplicateLevel(const AssetTypeHookContext& context,
+                            AssetDuplicateSink& sink) noexcept {
+    Allocator& allocator = context.registry.ObjectAllocator();
+    LevelCopySource source(allocator);
+    if (auto read = ReadLevelCopySource(context, source); !read) {
+        return read;
+    }
+
+    Array<EntityRemap> crossLevel(allocator);
+    usize changedRows = 0;
+    if (auto mapped = MapCrossLevelRows(context, source.rows, crossLevel, changedRows); !mapped) {
+        return mapped;
+    }
+
+    auto bytes = sink.ReadBulk(source.body);
     if (!bytes) {
         return Result<void>::Failure(bytes.Error());
     }
@@ -372,71 +586,49 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
     LevelBodyEncodeResult encoded(allocator);
     // 다시 매긴 Entity 대응표다(미해결 경고에서 펼친 노드 파생 값을 같은 Level 값으로 센다).
     Array<EntityRemap> issued(allocator);
-    ErrorCode error = ErrorCode::None;
-    {
-        RegistryOptions options;
-        options.names = registry.Names();
-        ObjectRegistry temporary(allocator, context.types, NewLevelRegistryContext, options);
-        const ObjectAccessContext access = temporary.OwnerAccess();
-        {
-            WorldBodyLoadOptions load;
-            load.configuration = ClassDefaultsConfiguration::Editor;
-            load.keepUnresolvedEventBindings = true;
-            auto stage = BeginLevelBody(allocator, temporary, context.types, access, bytes.Value(),
-                                        WorldBodyTables{types.View(), subobjects.View()}, load);
-            if (!stage) {
-                error = stage.Error();
-            } else if (auto valid = ValidateWorldBody(*stage.Value()); !valid) {
-                error = valid.Error();
-            } else {
-                ConstructionContext transaction(temporary, access);
-                auto root = CommitLevelBody(*stage.Value(), transaction, {});
-                EntityRemapCallbacks callbacks;
-                callbacks.issue = &IssueDuplicatedEntity;
-                callbacks.issueInstance = &IssueDuplicatedPlacement;
-                callbacks.placement = &FindPlacementRemap;
-                callbacks.assets = &assets;
-                callbacks.user = &remap;
-                if (!root) {
-                    error = root.Error();
-                } else if (auto remapped = RemapEntities(temporary, context.types, access,
-                                                         stage.Value()->Nodes(), callbacks, issued);
-                           !remapped) {
-                    error = remapped.Error();
-                } else if (auto made = EncodeLevelBody(
-                               allocator, temporary, context.types, access, root.Value().Handle(),
-                               LevelSaveConfig::Editor, encoded, WorldBodySoftRewrite{remap.soft});
-                           !made) {
-                    error = made.Error();
-                }
-            }
-        }
-
-        if (auto closed = temporary.Shutdown(access); !closed && error == ErrorCode::None) {
-            error = closed.Error();
-        }
-    }
-
-    if (error != ErrorCode::None) {
-        return Result<void>::Failure(error);
+    if (auto remapped =
+            RemapLevelCopy(context, source, bytes.Value(), crossLevel.View(), &encoded, issued);
+        !remapped) {
+        return remapped;
     }
 
     // 클래스 배치·기본값이 저장 뒤 바뀌었으면 다시 인코딩한 본문(새 선언 subobject 노드·새 지문)과
     // 원본에서 옮기는 표가 어긋나 사본이 열리지 않는다. 원본을 먼저 다시 저장하게 한다.
-    if (!SameTables(encoded.description, types.View(), subobjects.View(), objectCount)) {
+    if (!SameTables(encoded.description, source.types.View(), source.subobjects.View(),
+                    source.objectCount)) {
         Log::Error(LogLevelDuplicate,
                    "Level {Level} was saved with class layouts or defaults that changed since; "
                    "save it again before duplicating it",
-                   original.value);
+                   source.original.value);
         return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 바꾼 행은 entity 순으로 다시 정렬한다. 겹침은 행 표가 이미 어긋난 데이터다.
+    if (changedRows != 0) {
+        algo::Sort(source.rows.View(), &LevelCopyRowLess);
+        for (usize index = 1; index < source.rows.Size(); ++index) {
+            if (source.rows[index - 1].entity == source.rows[index].entity) {
+                Log::Error(LogLevelDuplicate,
+                           "Duplicate {Copy} of level {Level} maps two cross-level entity "
+                           "references to entity {High}:{Low}",
+                           context.asset.value, source.original.value,
+                           source.rows[index].entity.high, source.rows[index].entity.low);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
     }
 
     // 사본 Actor도 아니고 entityLevels 행도 없는 값(지워진 같은 Level Actor·대상 레벨을 모르는 다른
     // Level 값)은 옛 값으로 남는다 — 경고(값 수, 4.2절 한계). 다시 매긴 값(펼친 노드 파생 값 —
     // 임시 Registry에는 펼친 Actor가 없어 인코딩이 다른 Level 값으로 낸다)은 같은 Level 값이다.
+    Array<Guid> rowEntities(allocator);
     Array<Guid> remapped(allocator);
-    if (!remapped.TryReserve(issued.Size())) {
+    if (!rowEntities.TryReserve(source.rows.Size()) || !remapped.TryReserve(issued.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const LevelEntityLevel& row : source.rows) {
+        (void)rowEntities.TryPushBack(row.entity);
     }
 
     for (const EntityRemap& entry : issued) {
@@ -452,8 +644,22 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
         }
     }
 
-    if (auto replaced = sink.ReplaceBulk(body, Move(encoded.bytes)); !replaced) {
+    if (auto replaced = sink.ReplaceBulk(source.body, Move(encoded.bytes)); !replaced) {
         return replaced;
+    }
+
+    // 행 level은 원본 값이다 — writer가 묶음 표로 사본 id를 쓴다.
+    if (changedRows != 0) {
+        auto fields = UniquePtr<LevelDuplicateFields>::TryMake(allocator, allocator);
+        if (!fields) {
+            return Result<void>::Failure(fields.Error());
+        }
+
+        fields.Value()->entityLevels = Move(source.rows);
+        if (auto given = sink.ReplaceFields(UniquePtr<AssetDuplicateFields>(Move(fields.Value())));
+            !given) {
+            return given;
+        }
     }
 
     if (unresolved == 0) {
@@ -464,8 +670,55 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
                  "Duplicate {Copy} of level {Level} keeps {Count} entity references whose target "
                  "is neither in the copy nor in a known level; they may resolve to actors of the "
                  "original level",
-                 context.asset.value, original.value, unresolved);
+                 context.asset.value, source.original.value, unresolved);
     return sink.Warn(AssetDiagnosticCode::UnresolvedEntityReference, unresolved);
+}
+
+// LevelAsset 묶음 복제 기록 hook이다(Prefab 16.39.2절 G9 PA1f3c2): 복제 hook과 같은 다시 매기기로
+// Entity 대응을 센다(다시 인코딩·쓰기 없음, 다른 레벨 값 대응 없음 — 레벨 기록끼리 서로 찾지
+// 않는다). 본문은 묶음의 원본 bulk 읽기로 읽는다. 오류: 모르는 kind NotFound, 묶음 없음
+// InvalidArgument(Error 로그), 계산 오류(Error 로그), 할당 실패.
+Result<UniquePtr<AssetDuplicateRecord>>
+MakeLevelDuplicateRecord(const AssetTypeHookContext& context, Guid kind) noexcept {
+    using Out = UniquePtr<AssetDuplicateRecord>;
+    if (!(kind == LevelDuplicateRecordKind)) {
+        return Result<Out>::Failure(ErrorCode::NotFound);
+    }
+
+    if (context.group == nullptr) {
+        Log::Error(LogLevelDuplicate,
+                   "Level duplicate record for copy {Copy} was requested without a group",
+                   context.asset.value);
+        return Result<Out>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Allocator& allocator = context.registry.ObjectAllocator();
+    LevelCopySource source(allocator);
+    Array<EntityRemap> issued(allocator);
+    ErrorCode error = ErrorCode::None;
+    if (auto read = ReadLevelCopySource(context, source); !read) {
+        error = read.Error();
+    } else if (auto bytes = context.group->ReadSourceBulk(source.original, source.body); !bytes) {
+        error = bytes.Error();
+    } else if (auto remapped = RemapLevelCopy(context, source, bytes.Value(), {}, nullptr, issued);
+               !remapped) {
+        error = remapped.Error();
+    }
+
+    // 묶음 Record는 hook 오류를 로그하지 않고 sink 진단도 없으므로 여기서 남긴다.
+    if (error != ErrorCode::None) {
+        Log::Error(LogLevelDuplicate, "Level duplicate record for copy {Copy} failed: {Error}",
+                   context.asset.value, ErrorCodeName(error));
+        return Result<Out>::Failure(error);
+    }
+
+    auto record = UniquePtr<LevelDuplicateRecord>::TryMake(allocator, allocator);
+    if (!record) {
+        return Result<Out>::Failure(record.Error());
+    }
+
+    record.Value()->entities = Move(issued);
+    return Result<Out>::Success(Out(Move(record.Value())));
 }
 
 } // namespace
@@ -488,6 +741,7 @@ Result<AssetTypeHookRegistration> RegisterLevelAssetHooks(AssetTypeHookTable& ta
     AssetTypeHooks hooks;
     hooks.tags = &LevelTags;
     hooks.duplicate = &DuplicateLevel;
+    hooks.duplicateRecord = &MakeLevelDuplicateRecord;
     hooks.valueGraphRepresentative = true;
     return table.Register(GeneratedType<LevelAsset>::Id(), hooks);
 }

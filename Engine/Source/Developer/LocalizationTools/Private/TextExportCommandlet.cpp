@@ -1,5 +1,6 @@
 #include <LocalizationTools/TextExportCommandlet.h>
 
+#include "TextCsvFormat.h"
 #include "TextExportRecord.h"
 #include "TextPoFormat.h"
 #include "TextSourceStates.h"
@@ -246,13 +247,15 @@ private:
                 return tool_.Failed(assigned.Error());
             }
         } else if (option == ExportFormatOption) {
-            if (value == ExportFormatXliff || value == ExportFormatCsv) {
-                return tool_.Usage("--format xliff and csv are not supported yet");
+            if (value == ExportFormatXliff) {
+                return tool_.Usage("--format xliff is not supported yet");
             }
 
-            if (value != ExportFormatPo) {
+            if (value != ExportFormatPo && value != ExportFormatCsv) {
                 return tool_.Usage("--format must be po, xliff or csv");
             }
+
+            csv_ = value == ExportFormatCsv;
         } else if (option == ExportOnlyOption) {
             return ReadOnly(value);
         } else if (auto assigned = date_.TryAssign(value); !assigned) {
@@ -470,12 +473,12 @@ private:
             return Result<int32>::Success(TextExportCommandFailed);
         }
 
-        StringBuilder<ExportFileBytes> po(tool_.TextMemory());
-        if (auto built = BuildPo(po); !built) {
+        StringBuilder<ExportFileBytes> file(tool_.TextMemory());
+        if (auto built = csv_ ? BuildCsv(file) : BuildPo(file); !built) {
             return Result<int32>::Failure(built.Error());
         }
 
-        if (auto written = tool_.WriteFile(out_.View(), po.View(), false); !written) {
+        if (auto written = tool_.WriteFile(out_.View(), file.View(), false); !written) {
             return Result<int32>::Failure(written.Error());
         }
 
@@ -778,16 +781,8 @@ private:
             }
         }
 
-        po.Append(TextPoExtracted)
-            .Append(TextPoBaseLabel)
-            .Append(FormatTextWaiverRevision(CodeTextSourceRevision(source.source)).View())
-            .Append(ExportPoSpaceText);
-        if (entry != nullptr) {
-            po.Append(TextAcceptanceHash(entry->text).View());
-        } else {
-            po.Append(TextPoNoTranslation);
-        }
-
+        po.Append(TextPoExtracted).Append(TextPoBaseLabel);
+        AppendBase(po, source, entry);
         po.Append(ExportPoLineEnd);
         WriteReferences(po, source.key);
         if (entry != nullptr && ExportIsFuzzy(state)) {
@@ -805,17 +800,26 @@ private:
                       entry != nullptr ? entry->text : StringView());
     }
 
+    // key의 쓰인 자리 구간(references_ 색인 [first, end) — 경로·행 순, 최대
+    // ExportMaxReferences)이다.
+    void FindReferences(StringView key, usize& first, usize& end) const noexcept {
+        first = algo::LowerBound(references_.View(), key,
+                                 [](const ExportReference& reference, StringView wanted) noexcept {
+                                     return StringView::CompareBytes(reference.key, wanted) < 0;
+                                 });
+        end = first;
+        while (end < references_.Size() && references_[end].key == key &&
+               end - first < ExportMaxReferences) {
+            ++end;
+        }
+    }
+
     // 쓰인 자리(경로·행 순, 최대 ExportMaxReferences)다.
     void WriteReferences(StringBuilderBase& po, StringView key) const noexcept {
-        const usize first =
-            algo::LowerBound(references_.View(), key,
-                             [](const ExportReference& reference, StringView wanted) noexcept {
-                                 return StringView::CompareBytes(reference.key, wanted) < 0;
-                             });
-        usize written = 0;
-        for (usize index = first; index < references_.Size() && references_[index].key == key &&
-                                  written < ExportMaxReferences;
-             ++index, ++written) {
+        usize first = 0;
+        usize end = 0;
+        FindReferences(key, first, end);
+        for (usize index = first; index < end; ++index) {
             const ExportReference& reference = references_[index];
             if (ExportHasWhitespace(reference.path)) {
                 po.Append(TextPoExtracted).Append(ExportPoUsedComment);
@@ -830,12 +834,148 @@ private:
         }
     }
 
+    // 보조 지문 값(`<16 hex> <8 hex 또는 ->`)을 붙인다(PO `rocks-base`·CSV `base`).
+    static void AppendBase(StringBuilderBase& out, const TextSourceInspection& source,
+                           const TextEntryInspection* entry) noexcept {
+        out.Append(FormatTextWaiverRevision(CodeTextSourceRevision(source.source)).View())
+            .Append(ExportPoSpaceText);
+        if (entry != nullptr) {
+            out.Append(TextAcceptanceHash(entry->text).View());
+        } else {
+            out.Append(TextPoNoTranslation);
+        }
+    }
+
+    // CSV 파일이다(7.7절 "CSV 쓰기").
+    Result<void> BuildCsv(StringBuilderBase& csv) noexcept {
+        csv.Append(TextCsvBom);
+        const StringView comments[][2] = {{TextCsvLanguageName, culture_.View()},
+                                          {TextCsvExportIdName, id_.View()}};
+        for (const auto& comment : comments) {
+            csv.Append(TextCsvCommentPrefix)
+                .Append(comment[0])
+                .Append(TextCsvNameEnd)
+                .Append(comment[1])
+                .Append(TextCsvRowEnd);
+        }
+
+        for (usize column = 0; column < TextCsvColumnCount; ++column) {
+            if (column != 0) {
+                csv.Append(TextCsvSeparator);
+            }
+
+            csv.Append(TextCsvColumnNames[column]);
+        }
+
+        csv.Append(TextCsvRowEnd);
+        for (const usize index : exported_) {
+            if (auto written = WriteCsvRow(csv, index); !written) {
+                return written;
+            }
+        }
+
+        return csv.Status();
+    }
+
+    // 항목 하나의 행이다(열 차례는 TextCsvColumn).
+    Result<void> WriteCsvRow(StringBuilderBase& csv, usize index) noexcept {
+        const TextSourceInspection& source = inspection_.sources[index];
+        const usize entryIndex = textEntries_[index];
+        const TextEntryInspection* entry =
+            entryIndex == IndexNone ? nullptr : &inspection_.entries[entryIndex];
+        StringBuilder<ExportLineBytes> note(tool_.TextMemory());
+        note.Append(source.note);
+        if (entry != nullptr) {
+            for (usize at = entry->firstFinding; at < entry->firstFinding + entry->findingCount;
+                 ++at) {
+                const TextFindingInspection& finding = inspection_.findings[at];
+                if (!note.IsEmpty()) {
+                    note.Append(TextCsvLineBreak);
+                }
+
+                note.Append(finding.severity == TextCatalogSeverity::Error ? ExportPoError
+                                                                           : ExportPoWarning)
+                    .Append(ExportPoLabelEnd)
+                    .Append(finding.message.View());
+            }
+        }
+
+        StringBuilder<ExportLineBytes> arguments(tool_.TextMemory());
+        for (usize argument = 0; argument < source.argumentCount; ++argument) {
+            const TextArgumentInspection& declared =
+                inspection_.arguments[source.firstArgument + argument];
+            if (argument != 0) {
+                arguments.Append(TextCsvLineBreak);
+            }
+
+            arguments.Append(declared.name)
+                .Append(ExportPoLabelEnd)
+                .Append(declared.kind == TextArgumentKind::Number ? ExportPoNumber : ExportPoText);
+        }
+
+        StringBuilder<ExportLineBytes> maxChars(tool_.TextMemory());
+        if (source.maxChars != 0) {
+            maxChars.AppendFormat("{}", source.maxChars);
+        }
+
+        StringBuilder<ExportLineBytes> used(tool_.TextMemory());
+        usize first = 0;
+        usize end = 0;
+        FindReferences(source.key, first, end);
+        for (usize at = first; at < end; ++at) {
+            if (at != first) {
+                used.Append(TextCsvLineBreak);
+            }
+
+            used.Append(references_[at].path)
+                .Append(ExportPoLineSeparator)
+                .AppendFormat("{}", references_[at].line);
+        }
+
+        StringBuilder<ExportLineBytes> base(tool_.TextMemory());
+        AppendBase(base, source, entry);
+        const StringBuilderBase* parts[] = {&note, &arguments, &maxChars, &used, &base};
+        for (const StringBuilderBase* part : parts) {
+            if (auto built = part->Status(); !built) {
+                return built;
+            }
+        }
+
+        const bool previous = entry != nullptr && !entry->translatedFrom.IsEmpty() &&
+                              entry->translatedFrom != source.source;
+        const StringView cells[TextCsvColumnCount] = {
+            source.key,
+            TextKeyArea(source.key),
+            source.source,
+            entry != nullptr ? entry->text : StringView(),
+            TextSourceStateName(states_[index]),
+            note.View(),
+            arguments.View(),
+            maxChars.View(),
+            used.View(),
+            previous ? entry->translatedFrom : StringView(),
+            base.View(),
+        };
+        for (usize column = 0; column < TextCsvColumnCount; ++column) {
+            if (column != 0) {
+                csv.Append(TextCsvSeparator);
+            }
+
+            AppendTextCsvCell(csv, cells[column]);
+        }
+
+        csv.Append(TextCsvRowEnd);
+        return Result<void>::Success();
+    }
+
     TextToolCommand tool_;
     CultureTag culture_;
     // 기록을 쓸 루트(tool_.Roots() 색인 — FindTargets)다.
     usize recordRoot_ = IndexNone;
     String out_;
     bool outGiven_ = false;
+    // --format=csv다(아니면 PO).
+    bool csv_ = false;
     String date_;
     String id_;
     // 내보낼 상태다(TextSourceState 값 차례).

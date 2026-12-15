@@ -643,7 +643,8 @@ public:
     // SetClipping으로 정한 값이다(OnDemand는 OnDemand 그대로).
     ElementClipping GetClipping() const noexcept;
     // 이 프레임에 실제로 쓰는 방식이다. OnDemand를 지난 배치의 넘침 판정으로 ClipToBounds나
-    // Inherit 중 하나로 푼다. 그리기·hit 판정·hit grid가 이 값을 쓴다.
+    // Inherit 중 하나로 푼다. 장벽 요소(SetClipBarrier — OffscreenLayer)는 설정과 관계없이
+    // ClipToBoundsAlways다. 그리기·hit 판정·hit grid가 이 값을 쓴다.
     ElementClipping GetEffectiveClipping() const noexcept;
     // SetClipping의 줄임이다. 참이면 ClipToBounds, 거짓이면 Inherit다.
     void SetClipToBounds(bool enabled) noexcept;
@@ -674,6 +675,15 @@ protected:
     // 보이기를 바꾸지 않고 활성 자식 집합을 바꾸는 요소(전환기·도킹 탭·넘침 줄)는 바꿀 때 직접
     // 부른다. 호스트가 없는 떨어진 트리에서는 아무것도 하지 않는다.
     void NoteInputPathChanged() const noexcept;
+    // 자손 clip의 장벽인지다(Docs/Design/UiToolkit 48.2.3절). 자식을 자기 표면에 그리는
+    // 요소(OffscreenLayer)가 생성 때 켠다 — 표면 밖은 그려지지 않으므로 교차 없는 자손 clip도
+    // 자기 경계를 넘지 못한다. 켜면 GetEffectiveClipping()이 SetClipping 값과 관계없이
+    // ClipToBoundsAlways라 그리기와 hit 두 경로가 함께 따른다. 바꾸면 그리기 계획과 입력 경로를
+    // 무효화한다.
+    //   OffscreenLayer::OffscreenLayer(Allocator& allocator) noexcept : SizeBox(allocator) {
+    //       SetClipBarrier(true);
+    //   }
+    void SetClipBarrier(bool barrier) noexcept;
     // 기존 자식 위치에 빈 배치 노드를 삽입한다. 슬롯 순서와 포커스, 입력 캡처는 그대로 이어진다.
     static Result<void> WrapAttachedChild(Element& child,
                                           const SharedPtr<Element>& wrapper) noexcept;
@@ -802,6 +812,8 @@ private:
     ElementClipping clipping_ = ElementClipping::Inherit;
     // OnDemand의 지난 배치 넘침 판정이다(원하는 크기가 할당보다 1 넘게 큰 축이 있음).
     bool clipOverflow_ = false;
+    // SetClipBarrier 값이다.
+    bool clipBarrier_ = false;
     // 초점 외곽선을 켠 사용자 수다.
     uint8 focusOutlines_ = 0;
 };

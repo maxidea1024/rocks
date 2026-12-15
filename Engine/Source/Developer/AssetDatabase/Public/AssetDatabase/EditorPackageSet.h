@@ -541,8 +541,8 @@ public:
     // 따른다), remap은 group 표와 같고 newId는 그 표의 source 사본 id여야 한다(다르면
     // InvalidArgument와 Error 로그, 진단 None). 묶음이 없으면 값 그래프 사본이 함께 복사한 에셋을
     // 가리킬 때 Unsupported(진단 related = 그 사본 id)다. 묶음이 있으면 집합은 거부하지 않고
-    // 복사하는 대표의 복제 hook이 판정한다(prefab 중첩·레벨 배치는 묶음 기록으로 바꾸고, 레벨은
-    // 묶음 레벨 행을 16.39.3절 PA1f3c2까지 hook 오류 Unsupported로 거부한다 — 진단 None).
+    // 복사하는 대표의 복제 hook이 판정한다(prefab 중첩·레벨 배치·다른 레벨 값은 묶음 기록으로
+    // 바꾼다 — hook 오류의 진단은 None).
     //
     // 사용 예:
     //   const PackageAssetRemap remap[] = {{texture, textureCopy}};
