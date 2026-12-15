@@ -31,8 +31,9 @@ class World;
 // 예: usize count = TerrainSharedProperties().Size();
 ROCKS_TERRAIN_API Span<const TerrainSharedProperty> TerrainSharedProperties() noexcept;
 
-// 이름으로 표 항목을 찾는다(없으면 nullptr — 공유 속성이 아닌 필드).
-// 예: const TerrainSharedProperty* found = FindTerrainSharedProperty("castShadow");
+// 이름으로 표 항목을 찾는다(ASCII 대소문자 무시 — 덮어쓰기 표지의 Name 비교와 같다, 없으면 nullptr
+// — 공유 속성이 아닌 필드). 예: const TerrainSharedProperty* found =
+// FindTerrainSharedProperty("castShadow");
 ROCKS_TERRAIN_API const TerrainSharedProperty* FindTerrainSharedProperty(StringView name) noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -46,7 +47,8 @@ ROCKS_TERRAIN_API const TerrainSharedProperty* FindTerrainSharedProperty(StringV
 // root scale 맞춤은 AlignTerrainRegionTransform이 맡으므로 함께 부른다.
 //
 // 인자: terrain은 Terrain Actor, regions는 TerrainRegion Actor들(비면 주인 형만 확인하고 빈
-// 결과다). 오류: terrain·region이 그 형이 아니면 그 조회 오류(TypeMismatch·StaleHandle 등 —
+// 결과다). 지형 GUID도 상속 필드라 복사되므로 region이 그 지형의 것인지는 호출자(지형 색인)가
+// 정한다. 오류: terrain·region이 그 형이 아니면 그 조회 오류(TypeMismatch·StaleHandle 등 —
 // 아무것도 쓰지 않는다), 덮어쓰기 표지 이름을 이름 pool에서 찾지 못함(NotFound 밖 — 그 오류와 Error
 // 로그), 할당 실패 OutOfMemory, EditObjects 오류(Busy 등). 일부 region만 실패하면 Success이고
 // EditOutcome이 알린다. 예:
@@ -55,6 +57,35 @@ ROCKS_TERRAIN_API const TerrainSharedProperty* FindTerrainSharedProperty(StringV
 ROCKS_TERRAIN_API Result<EditOutcome>
 CopyTerrainSharedProperties(World& world, ObjectHandle terrain,
                             Span<const ObjectHandle> regions) noexcept;
+
+// regions의 공유 속성 덮어쓰기 표지를 붙이거나 뗀다(Docs/Design/Terrain 2.2절 TN2b2b1 — UE
+// ALandscapeStreamingProxy::SetSharedPropertyOverride, Landscape.cpp:5429–5456, Details 체크 칸은
+// 고른 proxy 모두를 트랜잭션 하나에서 바꾼다). 붙인 필드는 복사(CopyTerrainSharedProperties·
+// SyncTerrainRegionWithOwner)가 건너뛰어 region 값이 남는다. 떼면 표지와 관계없이 주인 값을 그
+// 필드에 깊은 복사로 쓴 뒤 이름을 뺀다(같은 Name이 여럿이면 모두 — 대소문자만 다른 이름도 같은
+// 이름이다). 표지와 값 필드를 편집 항목으로 함께 쓰는 EditObjects 한 번이라 열린 Transaction 하나에
+// 남고 undo가 둘을 함께 되돌린다. 바뀔 것이 없는 region은 빠진다(outcome unchanged — 붙이기는 이미
+// 표시됨, 떼기는 표지가 없고 값이 주인과 같음). 쓰인 region은 자기 AfterEdit로 component 렌더 값을
+// 다시 넣는다. 붙이는 이름은 공유 속성 표 순서 자리에 넣는다(표 순서·중복 없음 — 표에 없는 이름은
+// 맨 뒤로 본다).
+//
+// 인자: terrain은 Terrain Actor, regions는 그 지형의 TerrainRegion Actor들(지형 GUID가 같아야 한다
+// — 비면 검사만 하고 빈 결과), name은 표의 덮어쓰기 가능 필드 이름(ASCII 대소문자 무시 — 표지에는
+// 표의 이름을 쓴다), overridden은 붙일지(참)·뗄지(거짓), origin은 User(Inspector 체크 칸)·
+// Tool(명령). 오류: 표의 덮어쓰기 가능 필드가 아님·origin이 User·Tool이 아님·지형 GUID가 다른
+// region은 InvalidArgument(Error 로그), terrain·region이 그 형이 아니면 그 조회 오류(아무것도 쓰지
+// 않는다), 이름 pool이 없거나 이름을 넣거나 찾지 못함(Error 로그 — 떼기의 NotFound는 표시한
+// region이 없다는 뜻이라 오류가 아니다), 할당 실패 OutOfMemory, EditObjects 오류(Busy 등). region
+// 쓰기 실패(주인 값 복사·표지 넣기)는 그 region을 쓰지 않은 채 Success이고
+// outcome.failed·firstError가 알린다. 예:
+//   const ObjectHandle selected[] = {region};
+//   auto marked = SetTerrainSharedPropertyOverride(world, terrain, selected, "castShadow", true,
+//                                                  EditOrigin::User);
+//   if (marked && marked.Value().written == 1) { /* region이 castShadow를 덮어쓴다 */ }
+ROCKS_TERRAIN_API Result<EditOutcome>
+SetTerrainSharedPropertyOverride(World& world, ObjectHandle terrain,
+                                 Span<const ObjectHandle> regions, StringView name, bool overridden,
+                                 EditOrigin origin) noexcept;
 
 // region Actor의 transform을 주인에 맞춘다(UE ULandscapeInfo::FixupProxiesTransform —
 // Landscape.cpp:6168–6185, WITH_EDITOR). 주인 root transform M, region sectionBase s, 주인

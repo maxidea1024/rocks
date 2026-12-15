@@ -148,7 +148,9 @@ usize GameBudgetScene::ExpectedPaintingElements() const noexcept {
 }
 
 BudgetTargets GameBudgetScene::Targets() const noexcept {
-    return {.gameUi = GameBudgetGameUiTarget, .laneUi = GameBudgetLaneUiTarget};
+    return {.gameUi = GameBudgetGameUiTarget,
+            .laneUi = GameBudgetLaneUiTarget,
+            .gpu = GameBudgetGpuTarget};
 }
 
 } // namespace rocks::ui::budget

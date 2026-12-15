@@ -395,6 +395,8 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
             motion.linearScale = config.linearVelocityScale;
             motion.angularScale = config.angularVelocityScale;
             cloth_solver::SetReferenceClamps(config, frame, motion);
+            motion.fictitiousModel = config.fictitiousForcesModel;
+            motion.fictitiousAngularScale = config.fictitiousAngularScale;
         }
 
         cloth_solver::SetReferenceVelocityScale(state, cloth, previousReference, motion);

@@ -11,7 +11,8 @@ namespace rocks::ui {
 // 프레임 하나의 단계별 CPU 시간(ms)이다. 창이 여럿이면 창 단계는 창마다 더한 값이다.
 struct FrameSampleRow {
     double stages[FrameStageCount]{};
-    // 이번 프레임에 배치·기록까지 끝낸 창 수다(그리지 않은 창은 세지 않는다).
+    // 이번 프레임에 다시 그린(그리기 대상을 낸) 창 수다. 배치·기록을 했어도 바뀐 것이 없어 다시
+    // 그리지 않은 창은 세지 않는다.
     uint32 drawnWindows = 0;
 };
 
