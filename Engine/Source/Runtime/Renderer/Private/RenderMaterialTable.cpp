@@ -66,6 +66,10 @@ const char* RenderMaterialReasonName(RenderMaterialReason reason) noexcept {
         return "NoMaterial";
     case RenderMaterialReason::NotSurfaceDomain:
         return "NotSurfaceDomain";
+    case RenderMaterialReason::Compiling:
+        return "Compiling";
+    case RenderMaterialReason::CompileFailed:
+        return "CompileFailed";
     }
 
     return "Unknown";
@@ -624,7 +628,27 @@ void RenderMaterialTable::Evaluate(uint32 row, bool texturesChanged) noexcept {
     } else if (context_.bundleState == nullptr ||
                context_.bundleState(context_.user, material.bundleId, material.traits) !=
                    MaterialBundleState::Complete) {
-        SetVerdict(row, RenderMaterialVerdict::Skip, RenderMaterialReason::Incomplete);
+        // 공급자 상태(MaterialSystem 11.6절 MDS7): 컴파일 중이면 조용히 기본 머티리얼, 빠졌으면
+        // Error 한 번, 모르면 지금 규칙(Incomplete)이다.
+        const MaterialBundleProvision provision =
+            context_.bundleProvision != nullptr
+                ? context_.bundleProvision(context_.user, material.bundleId)
+                : MaterialBundleProvision::Unknown;
+        if (provision == MaterialBundleProvision::Pending ||
+            provision == MaterialBundleProvision::Ready) {
+            SetVerdict(row, RenderMaterialVerdict::Skip, RenderMaterialReason::Compiling);
+        } else if (provision == MaterialBundleProvision::Failed) {
+            if (oldReason != RenderMaterialReason::CompileFailed) {
+                Log::Error(LogRenderer,
+                           "Render material {Index}:{Generation} shaders were left out by the "
+                           "shader provider; it draws with the engine default material",
+                           row, generations_[row]);
+            }
+
+            SetVerdict(row, RenderMaterialVerdict::Skip, RenderMaterialReason::CompileFailed);
+        } else {
+            SetVerdict(row, RenderMaterialVerdict::Skip, RenderMaterialReason::Incomplete);
+        }
     } else if (pending) {
         SetVerdict(row, RenderMaterialVerdict::Wait, RenderMaterialReason::PendingTexture);
     } else {

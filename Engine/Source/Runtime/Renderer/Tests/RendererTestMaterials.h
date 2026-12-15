@@ -165,6 +165,9 @@ struct TestMaterialContext {
                        ? render::MaterialBundleState::Complete
                        : self.bundle;
         };
+        context.bundleProvision = [](void* user, uint64) noexcept {
+            return static_cast<TestMaterialContext*>(user)->provision;
+        };
         context.textureState = [](void* user, render::RenderTextureRef) noexcept {
             return static_cast<TestMaterialContext*>(user)->texture;
         };
@@ -180,6 +183,8 @@ struct TestMaterialContext {
     render::MaterialBundleState bundle = render::MaterialBundleState::Complete;
     // bundle과 상관없이 늘 Complete인 묶음 id다(0이면 없음 — 엔진 기본 머티리얼 시험).
     uint64 completeBundle = 0;
+    // 묶음 불완전일 때 공급자 상태다(MaterialSystem 11.6절 MDS-3 세부 — 기본 Unknown).
+    render::MaterialBundleProvision provision = render::MaterialBundleProvision::Unknown;
     render::RenderResourceState texture = render::RenderResourceState::Ready;
     material::MaterialTextureExtent extent;
 };
