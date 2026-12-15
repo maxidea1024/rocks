@@ -217,45 +217,48 @@ Result<void> InitializeEditorAssetSource(EditorAssetSource::Impl& impl) noexcept
         return held;
     }
 
-    EditorPackageSetConfig packageConfig;
-    packageConfig.types = config.types;
-    packageConfig.files = config.files;
-    packageConfig.layout = config.layout;
-    packageConfig.index = config.index;
-    packageConfig.hooks = config.hooks;
-    packageConfig.registryContext = config.registryContext;
-    packageConfig.registryOptions.names = config.names;
-    auto packages = UniquePtr<EditorPackageSet>::TryMake(allocator, allocator, packageConfig);
-    if (!packages) {
-        return Result<void>::Failure(packages.Error());
-    }
-
-    impl.packages = Move(packages.Value());
-    if (auto ready = impl.packages->Initialize(); !ready) {
-        return ready;
-    }
-
-    if (auto built = BuildCookClassDefaults(allocator, *config.types, impl.classDefaults); !built) {
-        return built;
-    }
-
+    // PrimaryAsset 판정기는 Game 것이다(Begin 폐포·PrimaryInfo — 준비 스레드 시작 전에 만든다).
     if (auto judged = impl.judge.Initialize(*config.types, impl.settings); !judged) {
         return judged;
     }
 
-    const CookConfigContext context{&allocator,
-                                    config.files,
-                                    &impl.packages->Registry(),
-                                    impl.packages->Access(),
-                                    config.types,
-                                    config.engineConfigDirectory,
-                                    config.projectConfigDirectory};
-    if (auto made = MakeEditorSourceManifest(context, impl.profile, impl.settings,
-                                             *config.engineContent, impl.header);
-        !made) {
-        return made;
+    // 클래스 기본값 표도 Game이 만든다(TypeRegistry 전체 목록은 소유 스레드 전용 — 22.4.2 2). 그
+    // 뒤 준비 쪽은 읽기만 한다.
+    if (auto built = BuildCookClassDefaults(allocator, *config.types, impl.classDefaults); !built) {
+        return built;
     }
 
+    if (detail::EditorPrepareThreaded(impl)) {
+        // 셸 색인을 스냅숏으로 복사하고 준비 스레드가 원천 집합·머리를 만들기를
+        // 기다린다(22.4.2 3 — 1·2·3단계).
+        auto snapshot =
+            UniquePtr<AssetIndex>::TryMake(allocator, allocator, *config.layout, nullptr);
+        if (!snapshot) {
+            return Result<void>::Failure(snapshot.Error());
+        }
+
+        impl.snapshot = Move(snapshot.Value());
+        const uint64 copying = detail::EditorSourceNow(impl);
+        // 스냅숏은 같은 layout으로 만들었으므로 복사 실패는 할당 실패뿐이다.
+        if (auto copied = config.index->CopyTo(*impl.snapshot); !copied) {
+            return copied;
+        }
+
+        impl.totals.snapshotCopies = 1;
+        impl.totals.lastSnapshotNanoseconds = detail::EditorSourceNow(impl) - copying;
+        impl.cookIndex = impl.snapshot.Get();
+        if (auto started = detail::StartEditorPrepareThread(impl); !started) {
+            return started;
+        }
+    } else {
+        impl.cookIndex = config.index;
+        if (auto built = detail::BuildEditorSourceSet(impl); !built) {
+            return built;
+        }
+    }
+
+    // 4단계(Game — 셸 색인): 머리 cookedBy·기록 읽기·거르기·머리 맞추기·루트 정리. 그 뒤 기록은
+    // 준비 쪽 것이다(첫 일 넘기기가 소유를 넘긴다).
     if (!config.cookedBy.IsEmpty()) {
         impl.header.cookedBy = config.cookedBy;
     }
@@ -287,6 +290,38 @@ RequireInitialized(const UniquePtr<EditorAssetSource::Impl>& impl) noexcept {
 }
 
 } // namespace
+
+Result<void> detail::BuildEditorSourceSet(EditorAssetSource::Impl& impl) noexcept {
+    const EditorAssetSourceConfig& config = impl.config;
+    Allocator& allocator = impl.allocator;
+    EditorPackageSetConfig packageConfig;
+    packageConfig.types = config.types;
+    packageConfig.files = config.files;
+    packageConfig.layout = config.layout;
+    packageConfig.index = impl.cookIndex;
+    packageConfig.hooks = config.hooks;
+    packageConfig.registryContext = config.registryContext;
+    packageConfig.registryOptions.names = config.names;
+    auto packages = UniquePtr<EditorPackageSet>::TryMake(allocator, allocator, packageConfig);
+    if (!packages) {
+        return Result<void>::Failure(packages.Error());
+    }
+
+    impl.packages = Move(packages.Value());
+    if (auto ready = impl.packages->Initialize(); !ready) {
+        return ready;
+    }
+
+    const CookConfigContext context{&allocator,
+                                    config.files,
+                                    &impl.packages->Registry(),
+                                    impl.packages->Access(),
+                                    config.types,
+                                    config.engineConfigDirectory,
+                                    config.projectConfigDirectory};
+    return MakeEditorSourceManifest(context, impl.profile, impl.settings, *config.engineContent,
+                                    impl.header);
+}
 
 CookPublishConfig detail::EditorPublishConfigOf(const EditorAssetSource::Impl& impl) noexcept {
     const CookedManifest& header = impl.header;
@@ -324,6 +359,12 @@ EditorAssetSource::~EditorAssetSource() {
         Log::Fatal(detail::LogEditorAssetSource,
                    "EditorAssetSource destroyed while {Count} listeners remain",
                    impl_->listenerOrder.Size());
+    }
+
+    // 진행 중 일에 취소를 요청한다. impl_ 파괴가 준비 스레드를 멈추고 join하며(worker가 마지막
+    // 멤버), 남은 결과는 거두지 않고 버린다(22.4.2 3).
+    if (impl_->job.active) {
+        impl_->job.cancel.Store<platform::MemoryOrder::Release>(true);
     }
 }
 
@@ -463,7 +504,13 @@ StringView EditorAssetSource::CookedRoot() const noexcept {
 }
 
 const CookedManifest& EditorAssetSource::Record() const noexcept {
-    return RequireInitialized(impl_).record;
+    const Impl& impl = RequireInitialized(impl_);
+    if (detail::EditorPrepareThreaded(impl) && impl.job.active) {
+        // 일이 있는 동안 기록은 준비 스레드가 쓴다(22.4.2 2).
+        platform::Fatal("EditorAssetSource record read while preparing");
+    }
+
+    return impl.record;
 }
 
 } // namespace rocks
