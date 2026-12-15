@@ -327,6 +327,16 @@ public:
     // 예: const ObjectHandle agent = actor.PathFollowingAgent();
     virtual ObjectHandle PathFollowingAgent() const noexcept;
 
+    // 자기 root가 other의 root에 (부모 사슬 어디서든) 붙었는지다(UE AActor::IsAttachedTo). 어느
+    // 쪽이든 root가 없거나 other가 없는 Actor면 거짓이다.
+    // 예: if (rider.IsAttachedTo(vehicle)) { ... }
+    bool IsAttachedTo(ObjectHandle other) const noexcept;
+
+    // other와 base 관계인지다(UE AActor::IsBasedOnActor — 기본은 IsAttachedTo). 이동의 base 무시
+    // (MoveOptions::ignoreBases — Docs/Design/PhysicsModule 11.4.1절)가 두 방향으로 묻는다.
+    // Gameplay Pawn은 이동 base도 본다.
+    virtual bool IsBasedOnActor(ObjectHandle other) const noexcept;
+
     // 대표 SceneComponent다. 없으면 null handle이다.
     ObjectHandle RootComponent() const noexcept {
         return rootComponent_.Handle();

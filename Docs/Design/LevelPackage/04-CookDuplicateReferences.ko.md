@@ -69,6 +69,7 @@ WorldEditing 2.5절이 이 문서에 넘긴 결정이다(LP-D9). `SoftEntityId` 
 
 - **표**: `LevelAsset.entityLevels`는 본문에서 다른 Level을 가리키는 `SoftEntityId` 값마다 (entity, 대상 레벨) 한 행이다(entity 정렬, 같은 entity는 하나). 안의 `SoftObjectRef<LevelAsset>`이라 writer Soft 수집이 Soft 의존으로 쓰고(로드 대조와 맞다), 쿠킹은 `cookSoftReferences` 규칙으로 따라가며(UE 액터 Soft 경로가 맵 패키지를 따라가는 것과 같은 효과), 레벨을 함께 읽지는 않는다.
 - **채우기**(저장 5단계): `EncodeLevelBody`가 다른 Level 값의 entity 목록(`crossLevelEntities`)을 낸다. 저장이 entity마다 World에서 대상 Actor를 찾아(Entity ID 색인) 그 Level의 레벨 패키지 AssetId(편입이 남긴 값 — 6장)를 담는다. 대상이 상주하지 않으면 이전 `entityLevels`의 같은 entity 행을 이어 쓴다. 둘 다 없으면 행을 두지 않고 경고(대상 레벨을 모름 — 값 수)를 낸다.
+  - 배치 원소 payload 안 `SoftEntityId` 값(인코딩이 보지 못한다 — 2026-12-15, Prefab 16.39절 PA1f3c4): 배치 Entity 값 hook(`LevelPlacementEntityValuesExtension`, 원소 타입 모듈이 등록)이 (`value`, `placed`)를 낸다. `placed` 또는 `value` Actor가 이 Level에 있으면 같은 Level 값이라 빼고, 나머지 `value`를 `crossLevelEntities`와 합쳐 위 규칙으로 행을 만든다. 쿠킹은 Cooked 본문 `crossLevelEntities`나 쿠킹한 배치 payload 값에 남은 entity의 행만 둔다. hook이 없는 원소 타입은 타입마다 경고다.
 - **정체성이 아니다**: `World::Resolve`는 보지 않는다. 대상 Actor를 다른 레벨로 옮겨 표가 낡아도 풀기는 맞다 — 낡은 행은 쿠킹 폐포·편집기 "대상 레벨 열기"에만 영향이고, 대상이 상주한 채 다시 저장하면 고쳐진다. 저장은 World를 바꾸지 않는다.
 - **검증**: 행의 레벨 대표 타입이 `LevelAsset`이 아니면 저장 `TypeMismatch`다(색인 판정). LP6 구현(2026-12-04): `SaveLevel`이 행마다 색인 항목 타입을 보고(아직 색인에 없는 새 레벨은 건너뛴다 — 그 레벨을 저장한 뒤의 저장에서 본다) 틀리면 오류 로그와 `TypeMismatch`(related = 그 대상)다.
 - **범위**: 데이터 에셋(에셋 Registry 객체)의 `SoftEntityId` 필드는 이 표가 없다 — 그 에셋 저장은 World를 모른다. 데이터 에셋에서 다른 레벨 Actor를 가리키는 쓰임이 생기면(게임 데이터 단계) 같은 꼴의 표를 그 에셋 저장 hook이 채운다.

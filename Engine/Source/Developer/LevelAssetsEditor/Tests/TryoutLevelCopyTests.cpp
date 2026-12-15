@@ -146,10 +146,6 @@ int32 ScoreOf(World& world, Guid entity) noexcept {
 }
 
 } // namespace
-} // namespace tryout_level_copy_tests_file
-
-using namespace tryout_level_copy_tests_file;
-
 TEST(TryoutLevelCopy_CopiesAcrossTypeRegistries) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -312,3 +308,5 @@ TEST(TryoutLevelCopy_FailuresLeaveNoLevel) {
 
     REQUIRE(edit->Shutdown());
 }
+
+} // namespace tryout_level_copy_tests_file

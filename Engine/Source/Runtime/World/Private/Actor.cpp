@@ -260,6 +260,30 @@ ObjectHandle Actor::PathFollowingAgent() const noexcept {
     return world_->FindComponent<PathFollowingAgentComponent>(Handle());
 }
 
+bool Actor::IsAttachedTo(ObjectHandle other) const noexcept {
+    // UE AActor::IsAttachedTo(Actor.cpp:2193): 두 root가 모두 있으면 root 부모 사슬을 본다.
+    const ObjectHandle root = RootComponent();
+    if (world_ == nullptr || root.IsNull() || other.IsNull()) {
+        return false;
+    }
+
+    auto otherRoot =
+        world_->With<Actor>(other, [](Actor& actor) noexcept { return actor.RootComponent(); });
+    if (!otherRoot || otherRoot.Value().IsNull()) {
+        return false;
+    }
+
+    const ObjectHandle target = otherRoot.Value();
+    auto attached = world_->With<SceneComponent>(
+        root, [target](SceneComponent& scene) noexcept { return scene.IsAttachedTo(target); });
+    return attached && attached.Value();
+}
+
+bool Actor::IsBasedOnActor(ObjectHandle other) const noexcept {
+    // UE AActor::IsBasedOnActor(Actor.cpp:2198).
+    return IsAttachedTo(other);
+}
+
 Result<void> Actor::SetRootComponent(ObjectHandle component) noexcept {
     // World 장부 밖 Actor(그래프 로드 등)는 대표 간선을 바꿀 Registry 문맥이 없다.
     if (world_ == nullptr) {
