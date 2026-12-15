@@ -63,6 +63,7 @@ class ROCKS_GAMEPLAY_API CrowdAiController : public AiController {
 
 - base 상속 비교(`TypeRegistryRegister.cpp:948`)는 형만 완화한 새 함수로 바꾼다. 형이 같거나, 파생 항목 형이 base 항목 형의 파생이면 통과다. 형 사슬은 잠금 안에서 Registry 타입 기록으로 본다.
 - 오류 순서: 지금 상속 비교는 항목 형 찾기(`FindLocked` — `:972–975`, 없으면 `NotFound`)보다 앞에 있다. 완화 비교가 교체 형을 찾지 못하면 `TypeMismatch`가 아니라 `NotFound`를 돌려준다(항목 형 찾기를 상속 비교 앞으로 옮긴다). 파생이 아니면 `TypeMismatch`다.
+- 잠금 밖 표 모양 검사 `ValidateSubobjectList`의 "표 형 = 소유 필드 T 그 자체" 조건은 base 표를 모르므로 잠금 안으로 옮긴다(`OwnSubobjectTypesMatchFields` — 구현 때 찾은 지점, 개정 170). 자기 항목(base 표 뒤)은 여전히 T 그 자체여야 하고(`InvalidArgument`), 상속 항목은 위 사슬 비교가 본다. 상속 항목은 base 항목이 귀납적으로 T 그 자체이거나 그 파생이므로 T의 파생이다.
 - `InheritsSubobjects`(`TypeRegistrySubobjects.cpp:171`)는 정확히 같음 비교로 남긴다. 잠금 밖에서 두 lease만 보는 배치 비교 `HasSameObjectLayout`(`TypeLease.cpp:815–824`)이 쓰고, 그 함수는 Sparks 재적재 판정(`ScriptReloadClasses.cpp:749·752`)과 `ObjectRegistryRevision.cpp:67`이 쓴다. 배치가 같은 두 revision 사이에서 subobject 형이 바뀌면 다른 배치다.
 - 교체 형 레코드는 소유 클래스의 의존이 된다. 지금도 표의 모든 형을 의존으로 잡으므로 바뀌는 것이 없다.
 

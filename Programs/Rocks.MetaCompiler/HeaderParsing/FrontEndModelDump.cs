@@ -68,6 +68,8 @@ internal static class FrontEndModelDump
         ["atomic"] = type.Atomic,
         ["within"] = type.WithinSpelling,
         ["withinResolved"] = type.WithinResolved,
+        ["subobjectClasses"] = new JsonArray([.. type.SubobjectClassSpellings.Select((entry, index) => (JsonNode?)JsonValue.Create(
+            $"{entry.Field}={entry.Spelling}=>{(index < type.SubobjectClassResolved.Count ? type.SubobjectClassResolved[index] : "")}"))]),
         ["subobjectList"] = type.SubobjectListSpelling,
         ["subobjectRoot"] = type.SubobjectRootSpelling,
         ["subobjectAttach"] = type.SubobjectAttachSpelling,
