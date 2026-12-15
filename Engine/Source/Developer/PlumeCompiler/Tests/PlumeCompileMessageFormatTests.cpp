@@ -1,0 +1,66 @@
+#include "PlumeCompilerTestEnv.h"
+
+#include <Localization/TextContext.h>
+#include <PlumeCompiler/PlumeCompileMessageFormat.h>
+
+// PU4e5b 메시지 문구 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md
+// PU4e5 구현 결정, 시험 목록 06.12.12절): code마다 Loc 문구가 있고 {Name} 자리에 subject가 글자
+// 그대로 들어가며, 따옴표로 싼 자리는 따옴표 하나로 보인다. 모르는 code는 빈 Text다.
+namespace rocks::plume_compiler_test {
+
+namespace {
+
+constexpr StringView FormatSubject = "Subject";
+constexpr StringView FormatNameArgument = "{Name}";
+
+// code·subject 메시지를 원문 문맥으로 푼 글이다(풀지 못하면 빈 글).
+String FormatResolved(PlumeCompileMessageCode code, StringView subject) noexcept {
+    PlumeCompileMessage message(TestAllocator());
+    message.code = code;
+    message.severity = PlumeCompileMessageSeverity(code);
+    Need(message.subject.TryAppend(subject).IsOk(), "subject failed");
+    SourceTextContextProvider source;
+    auto resolved = ResolveText(FormatPlumeCompileMessage(message), source.Acquire());
+    String text(TestAllocator());
+    if (resolved) {
+        Need(text.TryAppend(resolved.Value().value.View()).IsOk(), "text failed");
+    }
+
+    return text;
+}
+
+} // namespace
+
+TEST(PlumeCompiler_CompileMessageFormatAllCodes) {
+    // code마다 문구가 있고, 틀에 {Name}이 있으면 subject가 들어가며 푼 글에 서식 자리가 남지
+    // 않는다.
+    for (uint32 index = 0; index < PlumeCompileMessageCodeCount; ++index) {
+        const auto code = static_cast<PlumeCompileMessageCode>(index);
+        const String text = FormatResolved(code, FormatSubject);
+        CHECK(!text.IsEmpty());
+        CHECK(!text.View().Contains(FormatNameArgument, StringComparison::CaseSensitive));
+        const bool named = PlumeCompileMessageText(code).Contains(FormatNameArgument,
+                                                                  StringComparison::CaseSensitive);
+        CHECK(text.View().Contains(FormatSubject, StringComparison::CaseSensitive) == named);
+    }
+}
+
+TEST(PlumeCompiler_CompileMessageFormatText) {
+    // 따옴표로 싼 자리(''{Name}'')는 따옴표 하나로 보이고, subject의 중괄호·따옴표는 글자 그대로다.
+    // 인자 없는 틀은 원문 그대로, 모르는 code는 빈 Text다.
+    using Code = PlumeCompileMessageCode;
+    CHECK(PlumeCompileMessageText(Code::CodeSyntax) == "Plume code syntax error near ''{Name}''");
+    CHECK(FormatResolved(Code::CodeSyntax, "+").View() == "Plume code syntax error near '+'");
+    CHECK(FormatResolved(Code::CodeUnknownName, "a{b}'c").View() ==
+          "Unknown name 'a{b}'c' in Plume code");
+    CHECK(FormatResolved(Code::UnsupportedNode, "Foo").View() == "Node Foo can't be compiled yet");
+    CHECK(FormatResolved(Code::GraphCycle, "Ignored").View() == "The graph contains a cycle");
+    CHECK(FormatResolved(Code::PersistentIdsRequired, "Ignored")
+              .View()
+              .Contains("the 'Requires persistent IDs' option", StringComparison::CaseSensitive));
+    PlumeCompileMessage unknown(TestAllocator());
+    unknown.code = static_cast<PlumeCompileMessageCode>(PlumeCompileMessageCodeCount);
+    CHECK(FormatPlumeCompileMessage(unknown).IsEmpty());
+}
+
+} // namespace rocks::plume_compiler_test

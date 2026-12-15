@@ -357,6 +357,88 @@ TEST(NativeEditData_WriterReserveOverflow) {
     CHECK(writer.Size() == 2 && out.Size() == 3);
 }
 
+// 용도(40.8절 1): Append·Apply가 넘긴 용도를 writer·reader가 싣는다(기본 Undo).
+TEST(NativeEditData_PurposeReachesHooks) {
+    SystemAllocator allocator;
+    NativeEditFixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    auto holder = fixture.Make<NativeEditHolder>();
+    const uint8 payload[] = {9};
+    REQUIRE(fixture.Fill(holder.Handle(), payload));
+    fixture.Holder(holder.Handle())->writePurpose = true;
+    const ObjectHandle nodes[] = {holder.Handle()};
+
+    Array<uint8> tryout(allocator);
+    REQUIRE(AppendNativeEditData(fixture.registry, fixture.access, nodes, tryout,
+                                 NativeEditDataPurpose::Tryout));
+    REQUIRE(ApplyNativeEditData(fixture.registry, fixture.access, nodes, tryout.View(),
+                                NativeEditDataPurpose::Tryout));
+    const uint8 tryoutBytes[] = {static_cast<uint8>(NativeEditDataPurpose::Tryout), 9};
+    CHECK(Equal(fixture.Holder(holder.Handle())->payload.View(), tryoutBytes));
+    CHECK(fixture.Holder(holder.Handle())->readPurpose == NativeEditDataPurpose::Tryout);
+
+    REQUIRE(fixture.Fill(holder.Handle(), payload));
+    Array<uint8> undo(allocator);
+    REQUIRE(AppendNativeEditData(fixture.registry, fixture.access, nodes, undo));
+    REQUIRE(ApplyNativeEditData(fixture.registry, fixture.access, nodes, undo.View()));
+    const uint8 undoBytes[] = {static_cast<uint8>(NativeEditDataPurpose::Undo), 9};
+    CHECK(Equal(fixture.Holder(holder.Handle())->payload.View(), undoBytes));
+    CHECK(fixture.Holder(holder.Handle())->readPurpose == NativeEditDataPurpose::Undo);
+
+    Array<uint8> out(allocator);
+    NativeEditDataWriter writer(out, NativeEditDataPurpose::Duplicate);
+    CHECK(writer.Purpose() == NativeEditDataPurpose::Duplicate);
+    NativeEditDataReader reader(out.View(), NativeEditDataPurpose::Duplicate);
+    CHECK(reader.Purpose() == NativeEditDataPurpose::Duplicate);
+    CHECK(fixture.Errors() == 0);
+}
+
+// 복제 쪽이 찾지 못한 노드(null handle)를 가리키는 레코드는 NotFound와 Error로 건너뛰고 다른
+// 레코드는 읽는다(40.8절 2).
+TEST(NativeEditData_NullNodeRecordIsNotFound) {
+    SystemAllocator allocator;
+    NativeEditFixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    auto first = fixture.Make<NativeEditHolder>();
+    auto second = fixture.Make<NativeEditHolder>();
+    const uint8 one[] = {1};
+    const uint8 two[] = {2};
+    REQUIRE(fixture.Fill(first.Handle(), one));
+    REQUIRE(fixture.Fill(second.Handle(), two));
+    const ObjectHandle nodes[] = {first.Handle(), second.Handle()};
+    Array<uint8> block(allocator);
+    REQUIRE(AppendNativeEditData(fixture.registry, fixture.access, nodes, block));
+    fixture.Holder(first.Handle())->payload.Clear();
+    fixture.Holder(second.Handle())->payload.Clear();
+
+    const ObjectHandle copy[] = {ObjectHandle{}, second.Handle()};
+    CHECK(ErrorOf(ApplyNativeEditData(fixture.registry, fixture.access, copy, block.View())) ==
+          ErrorCode::NotFound);
+    CHECK(fixture.Holder(first.Handle())->reads == 0);
+    CHECK(Equal(fixture.Holder(second.Handle())->payload.View(), two));
+    CHECK(fixture.Errors() == 1);
+}
+
+// HasNativeEditData(40.8절 2): hook 있는 형·파생(기반 짝 물려받음)은 참, 없는 형은 거짓이고 죽은
+// handle은 그 오류다.
+TEST(NativeEditData_HasNativeEditDataFollowsHooks) {
+    SystemAllocator allocator;
+    NativeEditFixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    auto plain = fixture.Make<EditTarget>();
+    auto holder = fixture.Make<NativeEditHolder>();
+    auto child = fixture.Make<NativeEditHolderChild>();
+    auto hooked = [&](ObjectHandle node) noexcept {
+        auto result = HasNativeEditData(fixture.registry, fixture.access, node);
+        return result ? (result.Value() ? 1 : 0) : -1;
+    };
+
+    CHECK(hooked(plain.Handle()) == 0);
+    CHECK(hooked(holder.Handle()) == 1);
+    CHECK(hooked(child.Handle()) == 1);
+    CHECK(hooked(ObjectHandle{}) == -1);
+}
+
 // write hook 실패: 오류를 돌려주고 out은 호출 전 크기다(앞 레코드·머리·실패한 hook이 붙인 byte 모두
 // 되돌림).
 TEST(NativeEditData_WriteFailureRestoresOutput) {

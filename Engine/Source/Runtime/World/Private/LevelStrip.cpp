@@ -55,31 +55,6 @@ Result<bool> IsEditorOnlyObject(ObjectRegistry& registry, const ObjectAccessCont
     return Result<bool>::Success(HasFlag(type.Schema().flags, TypeFlags::EditorOnly));
 }
 
-// handle 자신이나 그 Outer 사슬에 EditorOnly 클래스 객체가 있는지다(쿠킹 검증의 EditorOnly 노드
-// 집합과 같은 규칙 — Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C5 3).
-Result<bool> IsUnderEditorOnly(ObjectRegistry& registry, const ObjectAccessContext& access,
-                               ObjectHandle handle) noexcept {
-    for (ObjectHandle current = handle; !current.IsNull();) {
-        auto editorOnly = IsEditorOnlyObject(registry, access, current);
-        if (!editorOnly) {
-            return editorOnly;
-        }
-
-        if (editorOnly.Value()) {
-            return Result<bool>::Success(true);
-        }
-
-        auto outer = registry.GetOuter(access, current);
-        if (!outer) {
-            return Result<bool>::Failure(outer.Error());
-        }
-
-        current = outer.Value();
-    }
-
-    return Result<bool>::Success(false);
-}
-
 // actor의 components에서 EditorOnly Component(자신이나 Outer 사슬이 EditorOnly 클래스)를
 // 뺀다(뒤에서부터 — 순서 유지).
 Result<uint32> StripComponents(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -106,7 +81,7 @@ Result<uint32> StripComponents(ObjectRegistry& registry, const ObjectAccessConte
             continue;
         }
 
-        auto editorOnly = IsUnderEditorOnly(registry, access, component);
+        auto editorOnly = IsUnderEditorOnlyClass(registry, access, component);
         if (!editorOnly) {
             return Result<uint32>::Failure(editorOnly.Error());
         }
@@ -214,6 +189,30 @@ Result<void> MarkDroppedReferences(ObjectRegistry& registry, const ObjectAccessC
 }
 
 } // namespace
+
+Result<bool> IsUnderEditorOnlyClass(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                    ObjectHandle node) noexcept {
+    ObjectAccessScope scope(access);
+    for (ObjectHandle current = node; !current.IsNull();) {
+        auto editorOnly = IsEditorOnlyObject(registry, access, current);
+        if (!editorOnly) {
+            return editorOnly;
+        }
+
+        if (editorOnly.Value()) {
+            return Result<bool>::Success(true);
+        }
+
+        auto outer = registry.GetOuter(access, current);
+        if (!outer) {
+            return Result<bool>::Failure(outer.Error());
+        }
+
+        current = outer.Value();
+    }
+
+    return Result<bool>::Success(false);
+}
 
 Result<LevelStripResult> StripEditorOnlyLevelObjects(ObjectRegistry& registry,
                                                      const ObjectAccessContext& access,

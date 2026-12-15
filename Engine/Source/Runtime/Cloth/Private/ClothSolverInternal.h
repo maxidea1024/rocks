@@ -17,6 +17,21 @@
 // ClothSolverSetup.cpp, 진행 쪽은 ClothSolverIntegration.cpp다.
 namespace rocks::cloth_solver {
 
+// UE FMath::Clamp(v, low, high)다(v < low ? low : (v < high ? v : high) — NaN은 high).
+inline float ClothClamp(float value, float low, float high) noexcept {
+    return value < low ? low : (value < high ? value : high);
+}
+
+// UE FMath::Abs(float)다.
+inline float ClothAbs(float value) noexcept {
+    return value < 0.0f ? -value : value;
+}
+
+// legacy 설정 변환의 켜짐 규칙이다: low > 0 또는 high > 0.
+inline bool ClothWeightedEnabled(const ClothWeightedValue& value) noexcept {
+    return value.low > 0.0f || value.high > 0.0f;
+}
+
 // 9.2.2절: sim 메시 indices를 복사하고 같은 정점을 둘 이상 가진 삼각형을 뒤에서부터
 // RemoveAtSwap으로 지운다. out은 비어 있어야 한다. 실패는 할당 오류다(out은 비어 있다).
 Result<void> BuildSimTriangles(const ClothSimMesh& mesh, Array<uint32>& out) noexcept;
@@ -131,8 +146,9 @@ void ApplyBendingElements(ClothSolverState& state, const ClothBendingElements& e
 Result<void> BuildLodAttachments(ClothSolverLod& lod, const ClothConfig& config,
                                  const ClothSimMesh& mesh) noexcept;
 
-// 9.6.2절·9.6.3절: 이번 Step의 frame 배율을 천에 넣고, 첫 Step이거나 천 설정 tetherScale이
-// 바뀌었으면 tether 배율 표에 쓸 메시 배율도 바꾼다.
+// 9.6.2절·9.6.3절: 이번 Step의 frame 배율을 천에 넣고, delta > 0인 첫 Step이거나 천 설정
+// tetherScale이 바뀐 delta > 0 Step이면 tether 배율 표에 쓸 메시 배율도 바꾼다(delta 0 Step은 세지
+// 않는다).
 void UpdateClothScales(ClothSolverCloth& cloth, const ClothSolverFrame& frame) noexcept;
 
 // 9.6.3절: tether 배율 표를 clamp(low·high, 0.01, 10) × meshScale로 준비한다(값이 바뀌었을 때만).

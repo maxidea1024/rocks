@@ -3,6 +3,7 @@
 #include <Core/Move.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/Path.h>
+#include <Core/Time/DateTime.h>
 #include <SparksVm/BytecodeFile.h>
 #include "CommandInternal.h"
 #include "ProgramList.h"
@@ -307,6 +308,13 @@ int32 WriteProgram(CommandContext& context, const Compilation& compilation,
     }
 
     if (compared.Value().same) {
+        // 내용은 그대로 두고 시각만 지금으로 바꾼다(목록 시각 = 마지막 성공한 compile — 7.5절
+        // 개정 25, 편집기의 원천보다 오래됨 판정).
+        if (!context.files.SetModifiedTime(target.Data(), target.ByteCount(),
+                                           DateTime::UtcNow().Ticks())) {
+            return ReportProblem(context, target, "cannot update the file time", ExitError);
+        }
+
         return ExitSuccess;
     }
 

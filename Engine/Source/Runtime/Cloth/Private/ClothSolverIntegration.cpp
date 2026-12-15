@@ -26,10 +26,6 @@ Vec3 ClothDivide(const Vec3& value, float divisor) noexcept {
     return Vec3(value.x * reciprocal, value.y * reciprocal, value.z * reciprocal);
 }
 
-float ClothClamp(float value, float low, float high) noexcept {
-    return value < low ? low : (value < high ? value : high);
-}
-
 // UE FPBDLongRangeConstraints::ApplyProperties(Dt, 1) — tether 강성은 반복 1로 준비한다(9.6.3절).
 constexpr uint32 ClothTetherIterationCount = 1;
 
@@ -180,6 +176,11 @@ void InterpolateAnimation(ClothSolverState& state, const ClothSolverLod& lod,
 void UpdateClothScales(ClothSolverCloth& cloth, const ClothSolverFrame& frame) noexcept {
     cloth.meshScale = frame.meshScale;
     cloth.maxDistanceScale = frame.maxDistanceScale;
+    // UE는 delta 0 프레임에 Update를 하지 않아 dirty가 남는다(Simulate_AnyThread 조기 반환).
+    if (!(frame.deltaTime > 0.0f)) {
+        return;
+    }
+
     const ClothWeightedValue& tetherScale = cloth.data->config.tetherScale;
     if (!cloth.tetherScaleObserved ||
         !ClothSameScaleValue(cloth.observedTetherScale.low, tetherScale.low) ||
