@@ -31,7 +31,7 @@ UE `AssetGuid`는 두지 않는다(2.1절). UE 옛 칸(`*_DEPRECATED`·`ClothCon
 `ClothingLod`(UE `FClothLODDataCommon` — `CRC/Public/ClothLODData.h`):
 
 - `simMesh` `ClothSimMesh`, `useMultipleInfluences` bool(거짓), `skinningKernelRadius` float(100), `smoothTransition` bool(거짓) — 세 값은 렌더 매핑 만들기 입력이다(2.6절).
-- `weightMaps` `Array<ClothWeightMap>`(EditorOnly — UE `PointWeightMaps`, 칠한 원본·이름·대상·켜짐). 쿠킹이 켜진 map을 대상별로 `simMesh.weightMaps`에 밀어 넣는다(UE `PushWeightsToMesh`).
+- `weightMaps` `Array<ClothWeightMap>`(EditorOnly — UE `PointWeightMaps`, 칠한 원본·이름·대상·켜짐). 쿠킹이 켜진 map을 대상별로 `simMesh.weightMaps`에 밀어 넣는다(UE `PushWeightsToMesh` — 같은 대상의 켜진 map이 여럿이면 뒤 것이 이긴다, `ClothLODData.cpp:70–81`). UE `ClearWeightMaps`는 MaxDistance·BackstopDistance·BackstopRadius·AnimDriveStiffness를 빈 값 배열로 늘 넣지만(`ClothPhysicalMeshData.cpp:83–93`) Rocks 쿠킹은 빈 map을 넣지 않는다(없음 = 값 0과 같은 뜻 — 2.4절 "map이 없으면 low"). 그래서 쿠킹 결과에서 "값 수 = 정점 수"·"대상 엄격 증가" 검증 규칙이 늘 성립한다.
 - `transitionUpSkinData`·`transitionDownSkinData` `Array<ClothRenderMapping>` — LOD 전환 때 들어오는 LOD 입자를 나가는 LOD 메시에 skin하는 자료(UE `BuildLodTransitionData` — 렌더 매핑과 같은 형식). 쿠킹이 계산한다.
 
 `ClothSimMesh`(UE `FClothPhysicalMeshData` — `CRC/Public/ClothPhysicalMeshData.h`):
@@ -46,10 +46,10 @@ UE `AssetGuid`는 두지 않는다(2.1절). UE 옛 칸(`*_DEPRECATED`·`ClothCon
 | `boneData` `Array<ClothVertexBones>` | `BoneData` | 정점마다 영향 수·본 번호(`usedBoneIndices` 안 번호)·가중치. UE 상한 12(`FClothVertBoneData::MaxTotalInfluences`) |
 | `selfCollisionVertices` `Array<int32>` | `SelfCollisionVertexSet`·`SelfCollisionIndices` | 쿠킹 계산(자기 충돌 구 반경 × cull 배수 — UE `BuildSelfCollisionData`). 정렬 |
 | `euclideanTethers`·`geodesicTethers` `ClothTethers` | `EuclideanTethers`·`GeodesicTethers` | 쿠킹 계산(`CalculateTethers`) — 설정 `useGeodesicDistance`가 고른 쪽만 굽는다(다른 쪽 빈 값) |
-| `maxBoneWeights` int32 | `MaxBoneWeights` | |
-| `fixedVertexCount` int32 | `NumFixedVerts` | 최대 거리 map 값 ≤ 0.1(UE `IsBelowThreshold` 기본 문턱)인 정점 수 |
+| `maxBoneWeights` int32 | `MaxBoneWeights` | 원천 렌더 섹션의 정점당 영향 상한(UE 섹션 `MaxBoneInfluences` — `ClothingAssetFactory.cpp:469`. 정점 영향 수의 최댓값이 아니다) |
+| `fixedVertexCount` int32 | `NumFixedVerts` | 최대 거리 map 값 ≤ 0.1(UE `IsBelowThreshold` 기본 문턱 — 이하)인 정점 수. UE는 `CalculateInverseMasses`에서만 세는데 Chaos가 부르지 않아 낡을 수 있다 — Rocks 쿠킹이 늘 다시 센다. tether 고정 판정 문턱은 0.1 **미만**(`ClothTetherData.h` `KinematicDistanceThreshold`)이라 서로 다르다(CX2가 각 문턱을 그대로 쓴다) |
 
-`ClothWeightTarget`(uint8 — UE `EWeightMapTargetCommon`(`CRC/Public/PointWeightMap.h`)과 `EChaosWeightMapTarget`(`CC/Private/ChaosCloth/ChaosWeightMapTarget.h:10–36`)의 값을 그대로 하나로): `None` 0, `MaxDistance` 1, `BackstopDistance` 2, `BackstopRadius` 3, `AnimDriveStiffness` 4, `AnimDriveDamping` 5, `TetherStiffness` 6(= UE `FirstUserTarget`), `TetherScale` 7, `Drag` 8, `Lift` 9, `EdgeStiffness` 10, `BendingStiffness` 11, `AreaStiffness` 12, `BucklingStiffness` 13, `Pressure` 14, `FlatnessRatio` 15, `OuterDrag` 16, `OuterLift` 17, `TetherEndsMask` 202(UE `LastUserTarget` 200 다음 둘째). 값을 UE와 같게 두는 이유는 가져오기(2.8절)가 번호를 그대로 옮기게 하려고다.
+`ClothWeightTarget`(uint8 — UE `EWeightMapTargetCommon`(`CRC/Public/PointWeightMap.h`)과 `EChaosWeightMapTarget`(`CC/Private/ChaosCloth/ChaosWeightMapTarget.h:10–36`)의 값을 그대로 하나로): `None` 0, `MaxDistance` 1, `BackstopDistance` 2, `BackstopRadius` 3, `AnimDriveStiffness` 4, `AnimDriveDamping` 5, `TetherStiffness` 6(= UE `FirstUserTarget`), `TetherScale` 7, `Drag` 8, `Lift` 9, `EdgeStiffness` 10, `BendingStiffness` 11, `AreaStiffness` 12, `BucklingStiffness` 13, `Pressure` 14, `FlatnessRatio` 15, `OuterDrag` 16, `OuterLift` 17, `TetherEndsMask` 201(UE `LastUserTarget` 200 바로 다음 — `PointWeightMap.h:21–23`). 값을 UE와 같게 두는 이유는 가져오기(2.8절)가 번호를 그대로 옮기게 하려고다.
 
 `ClothTethers`(UE `FClothTetherData`): 묶음 배열 — 묶음마다 (고정 입자, 동적 입자, 기준 거리) 목록. UE는 병렬 적용을 위해 독립 묶음으로 나눈다(`CRC/Public/ClothTetherData.h`). Rocks도 같은 묶음 규칙이다(CX2 세부 — 결정성: 묶음 안 순서 고정).
 
@@ -98,11 +98,15 @@ UE 기본값 그대로다. `ClothWeightedValue{low, high}`(UE `FChaosClothWeight
 ### 2.8 원천 — 작성과 가져오기
 
 - **UE 가져오기.** UnrealExchange 번들(스킨 메시 표 — UnrealExchange 6장)에 천 데이터를 더한다: 천마다 이름·physics asset 경로·설정 두 개(위 칸 이름 그대로)·LOD별 시뮬레이션 메시·칠한 weight map(대상 번호 그대로)·bone 데이터·`LodMap`·섹션 바인딩(메시 LOD, 섹션, 천 LOD). 렌더 매핑·tether·자기 충돌 정점은 옮기지 않고 Rocks 쿠킹이 다시 만든다(UE 결과와 대조 시험 — 6.4절). UnrealExchange 문서 개정 요청 CXR5.
+- **가져오기 정규화**(검증 7.4절이 성립하도록 — 조용한 대체가 아니라 UE 데이터 표현을 Rocks 표현으로 옮기는 정의된 변환):
+  - bone 영향: UE 가져오기는 12칸을 모두 채우고 안 쓰는 칸에 유효 번호·가중치 0을 둔다(`ClothingAssetFactory.cpp:441–457`). Rocks는 UE `CalculateNumInfluences`(`ClothPhysicalMeshData.cpp:215–235` — 처음 가중치 0이거나 번호 없는 칸 앞까지)로 `influenceCount`를 세고, 그 뒤 칸을 (0xFFFF, 0)으로 쓴다.
+  - `lodMap`: UE는 바인딩한 가장 높은 메시 LOD + 1까지만 늘이고 메시 LOD를 지워도 줄이지 않는다(`ClothingAsset.cpp:711–718` — 런타임은 `IsValidIndex`로 읽음). Rocks는 원본 LOD 수에 맞춰 모자라면 −1로 채우고 넘치면 자른다(잘린 칸이 −1이 아니면 Warning `ClothLodMapTrimmed`).
+  - 시뮬레이션 메시 정점 수 > 65536(매핑 번호 uint16)이면 가져오기 오류다(UE는 검사하지 않는다).
 - **Strata 작성.** UE "Create Clothing Data from Section"(`UClothingAssetFactory` — 섹션 렌더 메시를 용접해 시뮬레이션 메시로)·weight map 칠하기·LOD 바인딩은 Strata skeletal mesh 편집기 단계(CX9)다. 그 전까지 시험은 코드로 만든 천 데이터를 쓴다(6.4절).
 - FBX·glTF에는 천 데이터가 없다(UE도 FBX 가져오기로 천을 만들지 않는다).
 
 ### 2.9 쿠킹
 
-- SkeletalMesh 쿠킹 처리기(MeshAnimationAssets 6.7.2절)가 천을 함께 굽는다: weight map 밀어 넣기 → 본 번호 굽기 → 기준 본 → tether → 자기 충돌 정점 → 고정 정점 수 → LOD 전환 skin 자료 → 섹션 렌더 매핑. 계산 함수는 `MeshTools/Clothing/`(순수 함수 — 시험 대상)다.
+- SkeletalMesh 쿠킹 처리기(MeshAnimationAssets 6.7.2절)가 천을 함께 굽는다: weight map 밀어 넣기 → 본 번호 굽기 → 기준 본 → tether → 자기 충돌 정점 → 고정 정점 수 → LOD 전환 skin 자료 → 섹션 렌더 매핑. `lodMap`은 `minLod` 자르기 뒤 쿠킹 LOD 수로 맞춘다(앞을 잘라 옮기고 모자라면 −1). bone 영향 정규화(2.8절)를 쿠킹도 다시 한다(에디터에서 고친 값 대비). 계산 함수는 `MeshTools/Clothing/`(순수 함수 — 시험 대상)다.
 - 너겟 키에 천 원천 전체(시뮬레이션 메시 비트·켜진 weight map·설정 중 쿠킹 계산에 닿는 값 — `useGeodesicDistance`·자기 충돌 반경 둘·tether 켜짐 판정·LOD 세 값)와 `ClothCookVersion`을 더한다. 설정의 나머지 값은 너겟 밖(쿠킹 결과에 그대로 복사)이다.
 - 장치 없는 프로파일(서버): 천은 서버에서 돌지 않으므로(1.3절) 천 데이터·매핑을 뺀다 — 전용 서버 판정이 생길 때 그 프로파일에서 뺀다(CXD11). 그 전에는 굽는다.
