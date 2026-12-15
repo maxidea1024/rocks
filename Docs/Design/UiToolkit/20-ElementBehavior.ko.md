@@ -82,7 +82,7 @@
     - 활성 조상 중 아무도 키를 처리하지 않으면 창 단계(20.7절)가 navigation으로 바꾼다. UE에서는 초점 경로 맨 위의 `SWindow`가 같은 일을 한다.
     - `SetFocus`가 비활성 하위 트리를 거절하는 규칙은 그대로다. 쥐는 것은 이미 가진 초점뿐이다. UE `SetUserFocus`는 비활성 위젯에도 초점을 준다(47.6절 차이 표 `FocusDisabledDirect`).
     - 비활성 Element의 초점 외곽선은 그리지 않는다(활성이 돌아오면 원인대로 다시 그린다). Application이 배치 전 정리(`ReleaseInactiveTargets`)에서 끄고 켠다.
-    - 보유자에게 활성 변화를 알린다(UP3b 리뷰 M1). 키는 막힌 부분을 건너뛰지만 키 밖에서 오는 입력(IME 기록 — 19.2절)은 문맥으로 바로 간다. 그래서 같은 정리에서 바뀔 때마다 사용자별로 한 번 `Element::OnFocusHolderEnabledChanged(user, enabled)`를 부른다(같은 대상에 `SetFocus`를 다시 해 활성으로 돌아와도 부른다). IME 기록을 적용하는 `ProcessTextInput`은 적용 전에 이 정리를 앞당겨, 같은 메시지 펌프에서 비활성이 된 보유자가 기록보다 먼저 멈춘다(UP3b 재리뷰 L2). 알림 안의 `SetFocus`는 Busy다. `EditableText`는 비활성이 되면 조합을 버리고(값을 바꾸지 않는다 — 확정하지 않는다) IME를 끄며, 다시 활성이 되면 켠다. UE는 비활성 편집 상자에도 IME 문맥이 남는다 — 비활성 입력란이 값을 바꾸지 않게 하는 Rocks 결정이다.
+    - 보유자에게 활성 변화를 알린다(UP3b 리뷰 M1). 키는 막힌 부분을 건너뛰지만 키 밖에서 오는 입력(IME 기록 — 19.2절)은 문맥으로 바로 간다. 그래서 같은 정리에서 바뀔 때마다 사용자별로 한 번 `Element::OnFocusHolderEnabledChanged(user, enabled)`를 부른다(같은 대상에 `SetFocus`를 다시 해 활성으로 돌아와도 부른다). IME 기록을 적용하는 `ProcessTextInput`은 적용 전에 이 정리를 앞당겨, 같은 메시지 펌프에서 비활성이 된 보유자가 기록보다 먼저 멈춘다(UP3b 재리뷰 L2). 활성을 속성 묶음(`BindEnabled`)으로 정한 요소는 프레임의 묶음 평가에서 값이 바뀌므로, 그 전까지는 아직 활성이고 그 사이의 IME 기록을 받는다(값이 바뀌는 시점이 프레임이라는 묶음의 뜻 그대로다 — 즉시 막으려면 `SetEnabled`를 쓴다). 알림 안의 `SetFocus`는 Busy다. `EditableText`는 비활성이 되면 조합을 버리고(값을 바꾸지 않는다 — 확정하지 않는다) IME를 끄며, 다시 활성이 되면 켠다. UE는 비활성 편집 상자에도 IME 문맥이 남는다 — 비활성 입력란이 값을 바꾸지 않게 하는 Rocks 결정이다.
     - Tab 순서 목록에 없는 초점(비활성 보유자, Tab 멈춤이 아닌 초점 요소)은 Tab 순서 자리(활성 자식 앞 순회)에 끼워 거기서 출발한다. UE `ToNextFocusedPath`도 초점 위젯 자리에서 출발한다.
 
 ### 20.6 속성 갱신과 보이기 묶기(UW8d)
