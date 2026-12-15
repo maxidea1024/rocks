@@ -23,10 +23,9 @@
 #include <WorldTestFixtures/SubobjectFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
-// 에디터 에셋 세션의 레벨·prefab 묶음 Advanced Copy
-// 시험이다(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39절 PA1f3c3): 제품 hook을 건 세션에서
-// prefab을 놓은 레벨과 그 prefab을 한 묶음으로 복사하면 레벨 사본의 배치가 prefab 사본을 따르고,
-// undo·redo가 두 사본을 함께 지우고 되살린다.
+// 에디터 에셋 세션 시험이다(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39절 PA1f3c3): 제품
+// hook을 건 세션에서 prefab을 놓은 레벨과 그 prefab을 한 묶음으로 Advanced Copy하면 레벨 사본의
+// 배치가 prefab 사본을 따르고, undo·redo가 두 사본을 함께 지우고 되살린다.
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -34,11 +33,17 @@ using namespace rocks;
 namespace editor_asset_session_group_tests_file {
 
 using namespace rocks::editor_session_test;
+using editor::AssetDeleteMode;
 using editor::AssetOperationKind;
 using editor::AssetOperationReport;
 using world_fixture::SubobjectActor;
 
 namespace {
+
+template <class T>
+ErrorCode GroupErrorOf(const Result<T>& result) noexcept {
+    return result ? ErrorCode::None : result.Error();
+}
 
 constexpr uint64 GroupPrefabId = 5881;
 constexpr uint64 GroupLevelId = 5882;
@@ -57,6 +62,10 @@ constexpr uint64 CopyCheckSalt = 3;
 constexpr uint64 RedoCheckSalt = 4;
 // 배치 원점(cm)이다.
 constexpr double GroupPlaceX = 100.0;
+// World 고정 걸음(초)·한 프레임 최대 경과(초)·한 프레임 최대 걸음 수다(배치 시험 장면과 같다).
+constexpr double GroupFixedStep = 1.0 / 60.0;
+constexpr double GroupMaxFrameSeconds = 0.25;
+constexpr uint32 GroupMaxSteps = 8;
 
 UniquePtr<World> MakeGroupWorld(AssetEnv& env, const char* name, uint64 salt) noexcept {
     WorldDesc desc;
@@ -65,7 +74,7 @@ UniquePtr<World> MakeGroupWorld(AssetEnv& env, const char* name, uint64 salt) no
     desc.context = {GroupWorldContext, salt};
     // 패키지 집합과 같은 이름 pool이다(prefab 저장이 요구한다).
     desc.objects.names = &env.names;
-    desc.timeStep = {1.0 / 60.0, 0.25, 8};
+    desc.timeStep = {GroupFixedStep, GroupMaxFrameSeconds, GroupMaxSteps};
     auto made = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
     if (!made || !made.Value()->Initialize()) {
         return UniquePtr<World>();
@@ -130,10 +139,11 @@ struct PlacedWorld {
         return true;
     }
 
-    // asset 원형의 지금 revision이다(찾지 못하면 빈 값).
+    // asset 원형의 지금 revision이다(찾지 못하면 시험 실패와 빈 값).
     ContentHash Revision(AssetId asset) noexcept {
         const PrefabPlacementArchetypes archetypes = MakePrefabPlacementArchetypes(source);
         auto archetype = archetypes.resolve(asset, nullptr, archetypes.user);
+        CHECK(archetype);
         return archetype ? archetype.Value().archetype->ResolvedRevision() : ContentHash{};
     }
 
@@ -265,9 +275,10 @@ struct GroupScene {
         return found.Size() == 1 && found[0]->asset == expected;
     }
 
-    // level 사본을 편집 World에 열어 배치가 prefab 원형(지금 revision)을 펼치는지 보고, 이 확인이
-    // 연 패키지(레벨·prefab)를 닫는다.
-    bool CopyPlacesPrefab(AssetEnv& env, AssetId level, AssetId prefab, uint64 salt) noexcept {
+    // level 사본을 편집 World에 열어 배치가 prefab 원형(지금 revision — 원본 original의 키와
+    // 다르다)을 펼치는지 보고, 이 확인이 연 패키지(레벨·prefab·원본 prefab)를 닫는다.
+    bool CopyPlacesPrefab(AssetEnv& env, AssetId level, AssetId prefab, AssetId original,
+                          uint64 salt) noexcept {
         bool placed = false;
         {
             PlacedWorld side(env, base.session.Packages());
@@ -285,13 +296,16 @@ struct GroupScene {
             const GroupPlacedRecord record = FirstGroupPlacement(*side.world, opened.Value().level);
             CHECK(opened.Value().failedPlacements == 0 && !opened.Value().readOnly);
             CHECK(record.prefab == prefab);
-            CHECK(record.baseRevision == side.Revision(prefab));
+            const ContentHash revision = side.Revision(prefab);
+            const ContentHash originalRevision = side.Revision(original);
+            CHECK(record.baseRevision == revision && revision != originalRevision);
             placed = opened.Value().failedPlacements == 0 && record.prefab == prefab &&
-                     record.baseRevision == side.Revision(prefab);
+                     record.baseRevision == revision && revision != originalRevision;
         }
 
         const bool closed = base.session.Packages().Close(level).IsOk() &&
-                            base.session.Packages().Close(prefab).IsOk();
+                            base.session.Packages().Close(prefab).IsOk() &&
+                            base.session.Packages().Close(original).IsOk();
         CHECK(closed);
         return placed && closed;
     }
@@ -336,11 +350,22 @@ TEST(EditorAssetSession_AdvancedCopyLevelPrefab) {
     REQUIRE(history.UndoCount() == before + 1 && history.PeekUndo()->steps.Size() == 2);
     CHECK(history.PeekUndo()->steps[0].kind == AssetOperationKind::Duplicate &&
           history.PeekUndo()->steps[1].kind == AssetOperationKind::Duplicate);
+    // 단계는 요청 차례(L' 다음 P')라 undo가 L'가 가리키는 P'를 먼저 지운다(peers 길).
+    CHECK(history.PeekUndo()->steps[0].id == levelCopy &&
+          history.PeekUndo()->steps[1].id == prefabCopy);
 
     CHECK(scene.HardTargetIs(env, levelCopy, prefabCopy));
     CHECK(scene.HardTargetIs(env, level, prefab));
-    CHECK(scene.CopyPlacesPrefab(env, levelCopy, prefabCopy, CopyCheckSalt));
+    CHECK(scene.CopyPlacesPrefab(env, levelCopy, prefabCopy, prefab, CopyCheckSalt));
     CHECK(session.Packages().Count() == openBefore);
+
+    // 대조: P'만 Normal로 지우면 L'가 참조해 거부된다(undo는 peers라 지운다).
+    CHECK(GroupErrorOf(session.Delete(GroupPrefabCopyPath, AssetDeleteMode::Normal, report)) ==
+              ErrorCode::InvalidArgument &&
+          report.diagnostic.code == AssetDiagnosticCode::ReferencedBy);
+    CHECK(report.referencerPaths.Size() == 1 &&
+          report.referencerPaths[0].View() == GroupLevelCopyPath);
+    CHECK(scene.base.Entry(GroupPrefabCopyPath) != nullptr && history.UndoCount() == before + 1);
 
     // undo: 두 사본이 없고 원본은 그대로다.
     REQUIRE(session.Undo(report));
@@ -357,7 +382,8 @@ TEST(EditorAssetSession_AdvancedCopyLevelPrefab) {
     REQUIRE(levelEntry != nullptr && prefabEntry != nullptr);
     CHECK(levelEntry->id == levelCopy && prefabEntry->id == prefabCopy);
     CHECK(scene.HardTargetIs(env, levelCopy, prefabCopy));
-    CHECK(scene.CopyPlacesPrefab(env, levelCopy, prefabCopy, RedoCheckSalt));
+    CHECK(scene.CopyPlacesPrefab(env, levelCopy, prefabCopy, prefab, RedoCheckSalt));
+    CHECK(session.Packages().Count() == openBefore);
 
     // 레벨만 복사한 사본은 원본 P를 가리킨다.
     const editor::AssetCopyRequest alone[] = {{GroupLevelPath, AloneLevelCopyPath}};

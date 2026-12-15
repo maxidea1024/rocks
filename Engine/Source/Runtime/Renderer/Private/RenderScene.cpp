@@ -45,7 +45,7 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       shapeFrame_(allocator), transformFrame_(allocator), teleportFrame_(allocator),
       rows_(allocator), kind_(allocator), skins_(allocator), dirtyRows_(allocator),
       removedRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
-      lights_(allocator), captures_(allocator), decals_(allocator) {
+      lights_(allocator), captures_(allocator), decals_(allocator), localFogVolumes_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -58,6 +58,10 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     }
 
     if (auto reserved = decals_.Reserve(changes); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = localFogVolumes_.Reserve(changes); !reserved) {
         return reserved;
     }
 
