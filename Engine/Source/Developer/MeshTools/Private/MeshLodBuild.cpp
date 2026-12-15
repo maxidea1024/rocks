@@ -224,6 +224,25 @@ uint32 MatchSlot(const MeshSource& source, uint32 slotAttribute, uint32 group,
     return MeshNoIndex;
 }
 
+// values를 새 번호 순서 order(새 번호 → 옛 번호)로 다시 놓는다(6.5절 18). 새 배열은 values와 같은
+// 할당기다.
+template <typename T>
+Result<void> PermuteCompactedValues(Array<T>& values, Span<const uint32> order) noexcept {
+    Array<T> permuted(values.GetAllocator());
+    if (auto reserved = permuted.TryReserve(order.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (uint32 from : order) {
+        if (auto pushed = permuted.TryPushBack(values[from]); !pushed) {
+            return pushed;
+        }
+    }
+
+    values = Move(permuted);
+    return Result<void>::Success();
+}
+
 } // namespace
 
 uint32 WorkAttributes::ToSource(uint32 attribute) const noexcept {
@@ -374,8 +393,11 @@ Result<void> BuildRenderVertices(const MeshSource& work, const CornerBasis& basi
 
     const Span<const Vec3> positions = work.Positions();
     const Span<const uint32> cornerVertices = work.CornerVertices();
+    const Span<const uint32> polygonGroups = work.PolygonGroups();
+    const Span<const uint32> trianglePolygons = work.TrianglePolygons();
     for (uint32 triangle = 0; triangle < triangles; ++triangle) {
         const MeshTriangleCorners& corners = work.TriangleCorners()[triangle];
+        const uint32 group = polygonGroups[trianglePolygons[triangle]];
         Vec3 points[3];
         for (uint32 slot = 0; slot < 3; ++slot) {
             points[slot] = positions[cornerVertices[corners.corners[slot]]];
@@ -423,6 +445,10 @@ Result<void> BuildRenderVertices(const MeshSource& work, const CornerBasis& basi
             for (uint32 other : overlaps.Row(wedge)) {
                 if (other >= wedge) {
                     break;
+                }
+
+                if (weld.sameGroupOnly && polygonGroups[trianglePolygons[other / 3]] != group) {
+                    continue;
                 }
 
                 const uint32 candidate = buffers.wedgeVertices[other];
@@ -544,6 +570,86 @@ Result<void> BuildSections(const MeshSource& source, Span<const StringView> slot
         }
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> CompactSectionVertices(Allocator& scratch, VertexBuffers& buffers,
+                                    StaticMeshBuildResult& result) noexcept {
+    const uint32 vertices = result.VertexCount();
+    Array<uint32> remap(scratch);
+    Array<uint32> order(scratch);
+    if (auto resized = remap.TryResize(vertices); !resized) {
+        return resized;
+    }
+
+    for (uint32& entry : remap) {
+        entry = NoRenderVertex;
+    }
+
+    for (uint32& index : result.indices) {
+        if (remap[index] == NoRenderVertex) {
+            remap[index] = static_cast<uint32>(order.Size());
+            if (auto pushed = order.TryPushBack(index); !pushed) {
+                return pushed;
+            }
+        }
+
+        index = remap[index];
+    }
+
+    for (MeshBuildSection& section : result.sections) {
+        for (uint32 at = 0; at < 3 * section.triangleCount; ++at) {
+            const uint32 vertex = result.indices[section.firstIndex + at];
+            section.minVertex = at == 0 || vertex < section.minVertex ? vertex : section.minVertex;
+            section.maxVertex = at == 0 || vertex > section.maxVertex ? vertex : section.maxVertex;
+        }
+    }
+
+    for (uint32& vertex : buffers.wedgeVertices) {
+        vertex = vertex == NoRenderVertex ? NoRenderVertex : remap[vertex];
+    }
+
+    if (auto permuted = PermuteCompactedValues(result.positions, order.View()); !permuted) {
+        return permuted;
+    }
+
+    if (auto permuted = PermuteCompactedValues(result.normals, order.View()); !permuted) {
+        return permuted;
+    }
+
+    if (auto permuted = PermuteCompactedValues(result.tangents, order.View()); !permuted) {
+        return permuted;
+    }
+
+    if (auto permuted = PermuteCompactedValues(result.binormalSigns, order.View()); !permuted) {
+        return permuted;
+    }
+
+    if (!result.colors.IsEmpty()) {
+        if (auto permuted = PermuteCompactedValues(result.colors, order.View()); !permuted) {
+            return permuted;
+        }
+    }
+
+    if (auto permuted = PermuteCompactedValues(buffers.vertexCorners, order.View()); !permuted) {
+        return permuted;
+    }
+
+    // UV는 채널 우선(texCoords[c × 정점 수 + v])이다.
+    const uint32 channels = result.texCoordChannels;
+    Array<Vec2> uvs(result.texCoords.GetAllocator());
+    if (auto resized = uvs.TryResize(static_cast<usize>(channels) * order.Size()); !resized) {
+        return resized;
+    }
+
+    for (uint32 channel = 0; channel < channels; ++channel) {
+        for (usize vertex = 0; vertex < order.Size(); ++vertex) {
+            uvs[channel * order.Size() + vertex] =
+                result.texCoords[static_cast<usize>(channel) * vertices + order[vertex]];
+        }
+    }
+
+    result.texCoords = Move(uvs);
     return Result<void>::Success();
 }
 

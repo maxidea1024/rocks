@@ -1,3 +1,4 @@
+#include <Mesh/Tests/NoClothingTestData.h>
 #include <Base/Endian.h>
 #include <Core/Math/Float16.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -15,13 +16,6 @@
 // 0), LOD 머티리얼 맵 굽기, 인자 오류, 결정성, 로드 검증 통과.
 using namespace rocks;
 namespace skinned_mesh_packing_tests_file {
-
-// 천 없는 메시의 천 데이터다(렌더 검증 인자 — Docs/Design/ClothSimulation 7.7.4절).
-const StructRefArray<ClothingData>& NoClothing() noexcept {
-    static SystemAllocator allocator;
-    static const StructRefArray<ClothingData> empty(allocator);
-    return empty;
-}
 
 using graphics::VertexFormat;
 
@@ -123,8 +117,8 @@ bool Validates(Allocator& allocator, const SkinnedRenderLod& lod, Span<const uin
         return false;
     }
 
-    return ValidateSkeletalMeshRenderData(data, boneCount, NoClothing()).IsOk() &&
-           ValidateSkinnedRenderLodBulk(data.lods[0], 0, NoClothing(), bytes).IsOk();
+    return ValidateSkeletalMeshRenderData(data, boneCount, mesh_test::NoClothing()).IsOk() &&
+           ValidateSkinnedRenderLodBulk(data.lods[0], 0, mesh_test::NoClothing(), bytes).IsOk();
 }
 
 } // namespace
