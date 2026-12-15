@@ -13,6 +13,7 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogElementText{"UiCore.ElementText"};
+constexpr LogCategory LogElementPaint{"UiCore.ElementPaint"};
 // OnDemand가 자르는 넘침의 최소 폭이다(UE SWidget::CalculateCullingAndClippingRules의
 // OverflowEpsilon).
 constexpr float ClipOverflowEpsilon = 1.0f;
@@ -92,9 +93,10 @@ Result<void> Element::TryInsertChild(usize index, const SharedPtr<Element>& chil
         }
     }
 
-    if (child->subtreeWithoutIntersecting_) {
+    if (child->subtreeWithoutIntersecting_ || child->subtreeDeferred_) {
         for (auto* ancestor = this; ancestor; ancestor = ancestor->parent_) {
             ancestor->subtreeWithoutIntersecting_ += child->subtreeWithoutIntersecting_;
+            ancestor->subtreeDeferred_ += child->subtreeDeferred_;
         }
     }
 
@@ -156,9 +158,10 @@ bool Element::RemoveChild(Element& child) noexcept {
                 }
             }
 
-            if (child.subtreeWithoutIntersecting_) {
+            if (child.subtreeWithoutIntersecting_ || child.subtreeDeferred_) {
                 for (auto* ancestor = this; ancestor; ancestor = ancestor->parent_) {
                     ancestor->subtreeWithoutIntersecting_ -= child.subtreeWithoutIntersecting_;
+                    ancestor->subtreeDeferred_ -= child.subtreeDeferred_;
                 }
             }
 
@@ -200,10 +203,12 @@ Result<void> Element::WrapAttachedChild(Element& child,
         for (auto* ancestor = parent; ancestor; ancestor = ancestor->parent_) {
             ancestor->subtreeBindings_ += wrapper->subtreeBindings_;
             ancestor->subtreeWithoutIntersecting_ += wrapper->subtreeWithoutIntersecting_;
+            ancestor->subtreeDeferred_ += wrapper->subtreeDeferred_;
         }
 
         wrapper->subtreeBindings_ += child.subtreeBindings_;
         wrapper->subtreeWithoutIntersecting_ += child.subtreeWithoutIntersecting_;
+        wrapper->subtreeDeferred_ += child.subtreeDeferred_;
         child.parent_ = wrapper.Get();
         wrapper->parent_ = parent;
         AdvanceFlowDirectionRevision();
@@ -541,8 +546,136 @@ Result<void> Element::OnPaintOverlay(PaintList&, int32) const noexcept {
 }
 
 Result<void> Element::Paint(PaintList& list, int32 layer) const noexcept {
+    // 이 그리기 전에 들어온 지연 항목은 바깥 진입이 푼다(UE BeginDeferredGroup).
+    const usize first = list.deferred_.Size();
+    const InheritedPaint base{list.opacity_, list.foreground_, list.disabled_, false};
     int32 highest = layer;
-    return PaintSubtree(list, layer, highest, nullptr, false);
+    auto painted = PaintSubtree(list, layer, highest, nullptr, false);
+    if (!painted) {
+        return painted;
+    }
+
+    return PaintDeferredQueue(list, first, highest, nullptr, base);
+}
+
+bool Element::IsPaintDeferred() const noexcept {
+    return paintDeferred_;
+}
+
+void Element::SetPaintDeferred(bool deferred) noexcept {
+    if (paintDeferred_ == deferred) {
+        return;
+    }
+
+    paintDeferred_ = deferred;
+    AdjustDeferredCount(deferred);
+    InvalidatePaintPlan();
+    NoteInputPathChanged();
+}
+
+void Element::AdjustDeferredCount(bool added) noexcept {
+    for (auto* current = this; current; current = current->parent_) {
+        if (added) {
+            ++current->subtreeDeferred_;
+        } else {
+            --current->subtreeDeferred_;
+        }
+    }
+}
+
+Result<void> Element::QueueDeferredDescendants(PaintList& list) const noexcept {
+    for (const auto& child : HitTestChildren()) {
+        const Visibility visibility = child->visibility_;
+        if (child->subtreeDeferred_ == 0 || visibility == Visibility::Hidden ||
+            visibility == Visibility::Collapsed) {
+            continue;
+        }
+
+        auto queued = child->paintDeferred_ ? list.QueueDeferredPaint(*child)
+                                            : child->QueueDeferredDescendants(list);
+        if (!queued) {
+            return queued;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<Element::InheritedPaint>
+Element::InheritedPaintFrom(const Element& root, const InheritedPaint& base,
+                            const ThemeColors& theme) const noexcept {
+    if (!parent_ || this == &root) {
+        return Result<InheritedPaint>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    InheritedPaint state = base;
+    if (parent_ != &root) {
+        auto above = parent_->InheritedPaintFrom(root, base, theme);
+        if (!above) {
+            return above;
+        }
+
+        state = above.Value();
+    }
+
+    // 부모가 자식에게 물려주는 값이다(PaintSubtree와 같은 규칙).
+    const Element& parent = *parent_;
+    state.opacity *= parent.renderOpacity_;
+    state.disabled = state.disabled || !parent.enabled_;
+    state.foreground = parent.ResolveForeground(theme, state.foreground, state.disabled);
+    state.everyFrame = state.everyFrame || parent.IsVolatile();
+    return Result<InheritedPaint>::Success(state);
+}
+
+Result<void> Element::PaintDeferredQueue(PaintList& list, usize first, int32& highest,
+                                         CacheRoot* cache,
+                                         const InheritedPaint& base) const noexcept {
+    // 크기를 매 회 다시 읽는다 — 풀다가 들어온 지연이 끝에 붙어 이어 풀린다(UE PaintDeferred).
+    for (usize i = first; i < list.deferred_.Size(); ++i) {
+        const Element& element = *list.deferred_[i];
+        // 진입 요소 자신이 지연 요소면 위에서 받은 상태 그대로다.
+        auto inherited = &element == this ? Result<InheritedPaint>::Success(base)
+                                          : element.InheritedPaintFrom(*this, base, list.Theme());
+        if (!inherited) {
+            Log::Error(LogElementPaint,
+                       "Deferred paint of a {Type} element is not inside the painted tree",
+                       element.GetType().name);
+            return Result<void>::Failure(inherited.Error());
+        }
+
+        if (highest == NumericLimits<int32>::Max()) {
+            return Result<void>::Failure(ErrorCode::Overflow);
+        }
+
+        const InheritedPaint& state = inherited.Value();
+        const float opacity = list.opacity_;
+        const LinearColor foreground = list.foreground_;
+        const bool disabled = list.disabled_;
+        list.opacity_ = state.opacity;
+        list.foreground_ = state.foreground;
+        list.disabled_ = state.disabled;
+        list.resolvingDeferred_ = &element;
+        const usize entry = cache ? cache->next_.Size() : 0;
+        int32 painted = highest + 1;
+        auto result = element.PaintSubtree(list, highest + 1, painted, cache, state.everyFrame);
+        list.resolvingDeferred_ = nullptr;
+        list.opacity_ = opacity;
+        list.foreground_ = foreground;
+        list.disabled_ = disabled;
+        if (!result) {
+            return result;
+        }
+
+        // 지연 뿌리 항목은 부모 본문이 없다 — CacheRoot가 상속 상태를 조상 사슬로 다시 구한다.
+        if (cache && cache->next_.Size() > entry) {
+            cache->MarkDeferredRoot(entry);
+        }
+
+        highest = highest > painted ? highest : painted;
+    }
+
+    (void)list.deferred_.TryResize(first);
+    return Result<void>::Success();
 }
 
 bool Element::StartsPaintLayer(usize, usize) const noexcept {
@@ -558,6 +691,15 @@ Result<void> Element::PaintSubtree(PaintList& list, int32 layer, int32& highest,
     highest = layer;
     if (visibility_ == Visibility::Hidden || visibility_ == Visibility::Collapsed) {
         return Result<void>::Success();
+    }
+
+    // 지연 요소는 자리에서 넣기만 하고, 창 그리기 진입이 풀 때 그린다(48.3절).
+    if (paintDeferred_) {
+        if (list.resolvingDeferred_ != this) {
+            return list.QueueDeferredPaint(*this);
+        }
+
+        list.resolvingDeferred_ = nullptr;
     }
 
     // 지역 캐시는 창 좌표(항등 기록 공간) 목록에서만 쓴다. 보관 표면 공간 기록(45.7절 SH-F2)은
@@ -579,13 +721,21 @@ Result<void> Element::PaintSubtree(PaintList& list, int32 layer, int32& highest,
             // 프레임 시각도 바깥 목록의 것이다(20.3절).
             local->SetFrameTime(list.GetFrameTime());
 
+            // 지역 cache는 지연을 풀지 않는다. 기록을 붙인 뒤 하위 트리의 지연 요소를 받는 목록에
+            // 넣는다(48.3절 — cache를 재사용하는 프레임에도).
+            local->SetResolvesDeferred(false);
             auto updated = local->Update(*this, layer, list.foreground_, list.disabled_);
             if (!updated) {
                 return updated;
             }
 
             highest = local->HighestLayer();
-            return list.TryAppendRecorded(local->List().Boxes(), local->List().Pools());
+            auto appended = list.TryAppendRecorded(local->List().Boxes(), local->List().Pools());
+            if (!appended || subtreeDeferred_ == 0) {
+                return appended;
+            }
+
+            return QueueDeferredDescendants(list);
         }
     }
 
@@ -676,7 +826,8 @@ Result<void> Element::PaintContents(PaintList& list, int32 layer, int32& highest
             return result;
         }
 
-        if (cache) {
+        // 지연한 자식은 항목을 남기지 않는다(풀 때 기록된다).
+        if (cache && cache->next_.Size() > childBody) {
             cache->next_[childBody].parentBody = body;
             cache->next_[cache->next_.Size() - 1].parentBody = body;
         }

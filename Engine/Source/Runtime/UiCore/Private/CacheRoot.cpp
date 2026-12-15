@@ -55,6 +55,29 @@ void CacheRoot::SetRecordSpace(const AffineTransform2D& space) noexcept {
     Reset();
 }
 
+void CacheRoot::SetResolvesDeferred(bool resolves) noexcept {
+    if (resolvesDeferred_ == resolves) {
+        return;
+    }
+
+    resolvesDeferred_ = resolves;
+    Reset();
+}
+
+void CacheRoot::MarkDeferredRoot(usize body) noexcept {
+    next_[body].deferredRoot = true;
+    next_[next_.Size() - 1].deferredRoot = true;
+}
+
+Result<Element::InheritedPaint> CacheRoot::DeferredInheritance(const Entry& entry) const noexcept {
+    const Element::InheritedPaint base{1.0f, rootForeground_, rootDisabled_, false};
+    if (entry.element == root_) {
+        return Result<Element::InheritedPaint>::Success(base);
+    }
+
+    return entry.element->InheritedPaintFrom(*root_, base, scratch_.Theme());
+}
+
 const PaintList& CacheRoot::List() const noexcept {
     return list_;
 }
@@ -141,7 +164,16 @@ Result<void> CacheRoot::RemarkVolatile() noexcept {
     // 항목은 트리 앞 순서라 부모 본문이 언제나 먼저 온다. 본문·전경 항목 모두 기록 때와 같은
     // 규칙(자기 volatile 또는 물려받은 volatile — Element::PaintSubtree)을 쓴다.
     for (Entry& entry : entries_) {
-        const bool inherited = entry.parentBody != MaxSize && entries_[entry.parentBody].everyFrame;
+        bool inherited = entry.parentBody != MaxSize && entries_[entry.parentBody].everyFrame;
+        if (entry.deferredRoot) {
+            auto chain = DeferredInheritance(entry);
+            if (!chain) {
+                return Result<void>::Failure(chain.Error());
+            }
+
+            inherited = chain.Value().everyFrame;
+        }
+
         entry.everyFrame = inherited || entry.element->IsVolatile();
     }
 
@@ -236,6 +268,18 @@ Result<void> CacheRoot::Rebuild(const Element& root, int32 layer) noexcept {
         return recorded;
     }
 
+    // 창 cache는 지연 요소를 내용 위에 항목으로 기록한다(48.3절). root_는 아래 Publish 전이라
+    // 아직 옛 값일 수 있어 지연 뿌리 상속은 root를 직접 쓴다.
+    if (resolvesDeferred_) {
+        const Element::InheritedPaint base{1.0f, rootForeground_, rootDisabled_, false};
+        auto resolved = root.PaintDeferredQueue(scratch_, 0, highest, this, base);
+        if (!resolved) {
+            return resolved;
+        }
+    } else {
+        scratch_.deferred_.Clear();
+    }
+
     if (plan != root.planRevision_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
@@ -264,12 +308,23 @@ Result<void> CacheRoot::Refresh(const Element& root, int32 layer) noexcept {
     if (paint != paint_) {
         for (usize i = 0; i < entries_.Size(); ++i) {
             Entry& entry = entries_[i];
-            const float inherited =
+            float inherited =
                 entry.parentBody == MaxSize ? 1.0f : entries_[entry.parentBody].nextOpacity;
+            LinearColor inheritedForeground = entry.parentBody == MaxSize
+                                                  ? rootForeground_
+                                                  : entries_[entry.parentBody].nextForeground;
+            // 지연 뿌리는 부모 본문이 없어 조상 사슬로 다시 구한다(48.3절).
+            if (entry.deferredRoot) {
+                auto chain = DeferredInheritance(entry);
+                if (!chain) {
+                    return Result<void>::Failure(chain.Error());
+                }
+
+                inherited = chain.Value().opacity;
+                inheritedForeground = chain.Value().foreground;
+            }
+
             entry.nextOpacity = inherited * entry.element->GetRenderOpacity();
-            const LinearColor inheritedForeground = entry.parentBody == MaxSize
-                                                        ? rootForeground_
-                                                        : entries_[entry.parentBody].nextForeground;
             entry.nextForeground = entry.element->ResolveForeground(
                 scratch_.Theme(), inheritedForeground, entry.disabled);
             const bool inheritedChanged =
