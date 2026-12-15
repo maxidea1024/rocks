@@ -63,6 +63,15 @@ inline constexpr uint32 ScriptInputMaxContextHolds = 4096;
 //   (void)session.AddExtension(assets.Extension());   // 에셋 bridge 먼저
 //   (void)session.AddExtension(input.Extension());    // session BindWorld 전에
 //
+// 창 사전 방식(Docs/Design/ScriptRuntime/34-EI6e.ko.md e-D3·e3-D8): 사전을 직접 주지 않고 install
+// 때 묶는 World(`session.SettingsWorld()`)의 바깥 창에서
+// `SubsystemKeyOf<input::ActionNameDictionary>()`로 찾는다(GameInstance가 연 World면
+// `GameInstance::ActionNames()`). 엔진 수명 소유자(ScriptGame)가 GameInstance보다 먼저 bridge를
+// 만들 때 쓴다. 창에 사전이 없으면 install(첫 BindWorld)이 NotFound다.
+//
+// 사용 예:
+//   ScriptInputBridge input(ScriptInputBridge::WindowActions, &assets);
+//
 // 수명: 사전·에셋 bridge와 이 bridge는 session보다 오래 산다. 한 bridge는 session 하나 전용이다
 // (다른 session의 install은 InvalidArgument — 같은 session의 다시 묶기는 된다). 스레드: session과
 // 같은 게임 스레드 전용이다.
@@ -71,18 +80,28 @@ public:
     // session 확장 이름이다(ScriptSessionExtension::name).
     static constexpr StringView ExtensionName = "ScriptInput";
 
+    // 창 사전 방식 생성자의 표지 타입·값이다.
+    struct WindowActionsTag {};
+    static constexpr WindowActionsTag WindowActions{};
+
     // actions가 null이면 사전이 없다(액션 리터럴·`InputAction.Value`를 쓰는 모듈의 링크가
     // WrongContext로 실패한다 — 원인 사유). assets가 null이면 에셋 bridge가
     // 없다(`Input.StartContext`를 쓰는 모듈의 링크가 WrongContext로 실패한다). 있으면 같은
     // session에 먼저 install해야 한다.
     explicit ScriptInputBridge(const input::ActionNameDictionary* actions,
                                ScriptAssetBridge* assets = nullptr) noexcept;
+
+    // 창 사전 방식이다(e3-D8): runtime을 새로 만드는 install마다 묶는 World의 바깥 창에서 사전을
+    // 찾는다. 없으면 install이 NotFound와 "the World's outer window has no input action dictionary;
+    // open Game Worlds through a GameInstance"다. assets는 위 생성자와 같다.
+    explicit ScriptInputBridge(WindowActionsTag, ScriptAssetBridge* assets = nullptr) noexcept;
     ScriptInputBridge(const ScriptInputBridge&) = delete;
     ScriptInputBridge& operator=(const ScriptInputBridge&) = delete;
 
     // ScriptSession::AddExtension에 넘길 확장이다(context = 이 bridge).
     ScriptSessionExtension Extension() noexcept;
 
+    // 쓰는 사전이다(창 사전 방식이면 install이 찾은 사전 — 그 전에는 null).
     const input::ActionNameDictionary* Actions() const noexcept {
         return actions_;
     }
@@ -166,6 +185,8 @@ private:
 
     const input::ActionNameDictionary* actions_ = nullptr;
     ScriptAssetBridge* assets_ = nullptr;
+    // 창 사전 방식이다(install이 actions_를 찾는다).
+    bool windowActions_ = false;
     ScriptSession* session_ = nullptr;
     Array<PhaseBinding> bindings_;
     Array<ContextHold> holds_;

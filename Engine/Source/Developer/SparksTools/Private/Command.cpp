@@ -1,4 +1,5 @@
 #include <Core/Algorithms.h>
+#include <Core/Error.h>
 #include <Core/Move.h>
 #include <SparksCompiler/SyntaxTree.h>
 #include <SparksTestHost/TestRunner.h>
@@ -378,6 +379,18 @@ int32 RunCommand(Allocator& allocator, platform::FileSystem& files,
         auto inside =
             detail::ProgramModuleFolder(allocator, parsed.out, parsed.program, moduleFolder);
         if (!inside) {
+            if (inside.Error() == ErrorCode::OutOfMemory) {
+                return ExitError;
+            }
+
+            StringBuilder<OutputInlineBytes> text(allocator);
+            text.AppendFormat("sparks: the '--out' and '--program' paths could not be compared "
+                              "({})\n",
+                              ErrorCodeName(inside.Error()));
+            if (!text.HasFailed()) {
+                static_cast<void>(output.WriteError(text.View()));
+            }
+
             return ExitError;
         }
 

@@ -1,5 +1,6 @@
 #include "../Private/PlumeSystemBindings.h"
 #include "PlumeScriptCallTestEnv.h"
+#include "PlumeSystemBindTestEnv.h"
 #include "PlumeSystemTestEnv.h"
 
 #include <Base/InitializerList.h>
@@ -14,38 +15,8 @@ namespace rocks::plume_compiler_test {
 
 namespace {
 
-constexpr float BindDefault = 2.0f;
 constexpr float BindValue = 3.0f;
 constexpr int32 BindIntValue = 4;
-
-// 읽기 하나 → 쓰기 하나다.
-struct BindRead {
-    StringView read;
-    StringView type;
-    StringView write;
-};
-
-// output 사슬 앞(이미터 생성이면 실행 상태 쓰기) → set{write ← get(read)} → output이다.
-void BindReads(SystemEmitterDoc& emitter, Guid output,
-               std::initializer_list<BindRead> reads) noexcept {
-    ScriptDoc& doc = emitter.doc;
-    Guid node;
-    StringView pin;
-    emitter.Front(output, node, pin);
-    Guid previous = node;
-    StringView previousPin = pin;
-    for (const BindRead& entry : reads) {
-        const Guid get = doc.MapGet({{entry.read, entry.type}});
-        const Guid set = doc.MapSet({{entry.write, entry.type}});
-        doc.Connect(emitter.map, "Output", get, "Source");
-        doc.Connect(previous, previousPin, set, "Source");
-        doc.Connect(get, entry.read, set, entry.write);
-        previous = set;
-        previousPin = "Dest";
-    }
-
-    doc.Connect(previous, previousPin, output, "Source");
-}
 
 int32 BindEngineIndex(StringView name) noexcept {
     const PlumeEngineConstant* constant = FindPlumeEngineConstant(name);
@@ -88,35 +59,6 @@ int32 BindVariable(const PlumeDataSetLayout& layout, StringView name) noexcept {
     return index.Value();
 }
 
-bool BindSameBytes(const Array<uint8>& bytes, const Array<uint8>& expected) noexcept {
-    if (bytes.Size() != expected.Size()) {
-        return false;
-    }
-
-    for (usize index = 0; index < bytes.Size(); ++index) {
-        if (bytes[index] != expected[index]) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-// Module.Accel(타입 type, float면 기본값 BindDefault)을 Particles.<write>에 쓰는 모듈이다.
-void BindAccelModule(ScriptDoc& callee, StringView type, StringView write) noexcept {
-    const ModuleShell shell = MakeModuleShell(callee);
-    const Guid get = callee.MapGet({{"Module.Accel", type}});
-    const Guid set = callee.MapSet({{write, type}});
-    if (type == "float") {
-        callee.SetValue(get, "Module.Accel Default", FloatBytes({BindDefault}));
-    }
-
-    callee.Connect(shell.map, "Output", get, "Source");
-    callee.Connect(shell.map, "Output", set, "Source");
-    callee.Connect(get, "Module.Accel", set, write);
-    callee.Connect(set, "Dest", shell.output, "Source");
-}
-
 } // namespace
 
 TEST(PlumeCompiler_SystemUniformSources) {
@@ -125,18 +67,18 @@ TEST(PlumeCompiler_SystemUniformSources) {
     // ParameterNotProvided Warning이고 컴파일은 성공한다.
     ScriptEnv env;
     SystemEmitterDoc emitterA(env);
-    BindReads(emitterA, emitterA.emitterSpawn,
-              {{"Engine.DeltaTime", "float", "Emitter.P1"},
-               {"Engine.Emitter.NumParticles", "int", "Emitter.P2"},
-               {"Emitter.Age", "float", "Emitter.P3"},
-               {"User.Scale", "float", "Emitter.P4"},
-               {"User.Missing", "float", "Emitter.P5"}});
+    SystemReads(emitterA, emitterA.emitterSpawn,
+                {{"Engine.DeltaTime", "float", "Emitter.P1"},
+                 {"Engine.Emitter.NumParticles", "int", "Emitter.P2"},
+                 {"Emitter.Age", "float", "Emitter.P3"},
+                 {"User.Scale", "float", "Emitter.P4"},
+                 {"User.Missing", "float", "Emitter.P5"}});
     emitterA.Pass(emitterA.emitterUpdate);
-    BindReads(emitterA, emitterA.particleSpawn, {{"Engine.DeltaTime", "float", "Particles.Q1"}});
-    BindReads(emitterA, emitterA.particleUpdate,
-              {{"Emitter.P1", "float", "Particles.Q2"},
-               {"User.Scale", "float", "Particles.Q3"},
-               {"Emitter.Age", "float", "Particles.Q4"}});
+    SystemReads(emitterA, emitterA.particleSpawn, {{"Engine.DeltaTime", "float", "Particles.Q1"}});
+    SystemReads(emitterA, emitterA.particleUpdate,
+                {{"Emitter.P1", "float", "Particles.Q2"},
+                 {"User.Scale", "float", "Particles.Q3"},
+                 {"Emitter.Age", "float", "Particles.Q4"}});
     SystemDoc system(env, true, "Engine.Emitter.SpawnCountScale");
     const PlumeUserParameterDecl users[] = {{env.Intern("User.Scale"), PlumeTypes::Float}};
     system.userParameters = users;
@@ -178,11 +120,12 @@ TEST(PlumeCompiler_SystemUniformTypeMismatch) {
     // 단계 읽기와 다르면(A.P1 float ← int 읽기) TypeMismatch 오류다(UE는 조용히 0).
     ScriptEnv env;
     SystemEmitterDoc emitterA(env);
-    BindReads(emitterA, emitterA.emitterSpawn,
-              {{"Engine.DeltaTime", "float", "Emitter.P1"}, {"User.Typed", "float", "Emitter.P2"}});
+    SystemReads(
+        emitterA, emitterA.emitterSpawn,
+        {{"Engine.DeltaTime", "float", "Emitter.P1"}, {"User.Typed", "float", "Emitter.P2"}});
     emitterA.Pass(emitterA.emitterUpdate);
     emitterA.Pass(emitterA.particleSpawn);
-    BindReads(emitterA, emitterA.particleUpdate, {{"Emitter.P1", "int", "Particles.Q1"}});
+    SystemReads(emitterA, emitterA.particleUpdate, {{"Emitter.P1", "int", "Particles.Q1"}});
     SystemDoc system(env);
     const PlumeUserParameterDecl users[] = {{env.Intern("User.Typed"), PlumeTypes::Int}};
     system.userParameters = users;
@@ -203,7 +146,7 @@ TEST(PlumeCompiler_SystemLiveConstants) {
     // Warning이다. 굽기면 비어 있다.
     ScriptEnv env;
     ScriptDoc accel(env);
-    BindAccelModule(accel, "float", "Particles.Age");
+    SystemAccelModule(accel, "float", "Particles.Age");
     ScriptLibrary scripts;
     scripts.Add(CallScriptId(1), accel);
     const Array<uint8> value = FloatBytes({BindValue});
@@ -239,16 +182,16 @@ TEST(PlumeCompiler_SystemLiveConstants) {
         CHECK(BindHas(compiled, PlumeCompileMessageCode::LiveConstantTypeMismatch,
                       "Constants.A.Drag.Accel"));
         REQUIRE(compiled.liveConstants.Size() == 2);
-        const Array<uint8> defaultBytes = FloatBytes({BindDefault});
+        const Array<uint8> defaultBytes = FloatBytes({SystemAccelDefault});
         const PlumeLiveConstant& first = compiled.liveConstants[0];
         CHECK(first.name.View() == "Constants.A.Gravity.Accel");
         CHECK(first.type == PlumeTypes::Float);
-        CHECK(BindSameBytes(first.defaultValue, defaultBytes));
-        CHECK(BindSameBytes(first.value, value));
+        CHECK(SystemSameBytes(first.defaultValue, defaultBytes));
+        CHECK(SystemSameBytes(first.value, value));
         const PlumeLiveConstant& second = compiled.liveConstants[1];
         CHECK(second.name.View() == "Constants.A.Drag.Accel");
-        CHECK(BindSameBytes(second.defaultValue, defaultBytes));
-        CHECK(BindSameBytes(second.value, defaultBytes));
+        CHECK(SystemSameBytes(second.defaultValue, defaultBytes));
+        CHECK(SystemSameBytes(second.value, defaultBytes));
 
         using Kind = PlumeUniformSourceKind;
         const PlumeCompiledEmitter& a = compiled.emitters[0];
@@ -270,7 +213,7 @@ TEST(PlumeCompiler_SystemLiveConstantTypeConflict) {
     const PlumeCompileConstant values[] = {{"Constants.X", PlumeTypes::Float, shortValue.View()}};
     request.rapidIterationValues = values;
     PlumeCompiledSystem compiled;
-    const Array<uint8> floatDefault = FloatBytes({BindDefault});
+    const Array<uint8> floatDefault = FloatBytes({SystemAccelDefault});
     const Array<uint8> intDefault = IntBytes({BindIntValue});
     for (const bool spawn : {true, false}) {
         PlumeCompiledUniform uniform(TestAllocator());
@@ -290,7 +233,7 @@ TEST(PlumeCompiler_SystemLiveConstantTypeConflict) {
         BindHas(compiled, PlumeCompileMessageCode::SystemStateNotWritten, "System.ExecutionState"));
     CHECK(compiled.messages.Size() == 3);
     REQUIRE(compiled.liveConstants.Size() == 1);
-    CHECK(BindSameBytes(compiled.liveConstants[0].value, floatDefault));
+    CHECK(SystemSameBytes(compiled.liveConstants[0].value, floatDefault));
     CHECK(BindSourceIs(compiled.systemSpawn, "Constants.X", PlumeUniformSourceKind::LiveConstant, 0,
                        -1));
     CHECK(BindSourceIs(compiled.systemUpdate, "Constants.X", PlumeUniformSourceKind::Unbound, -1,

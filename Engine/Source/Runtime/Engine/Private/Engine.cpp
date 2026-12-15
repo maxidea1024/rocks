@@ -234,7 +234,7 @@ void Engine::RequestExit() noexcept {
 }
 
 Engine::Engine(Allocator& allocator) noexcept
-    : allocator_(allocator), subsystems_(allocator), worlds_(allocator) {
+    : allocator_(allocator), subsystems_(allocator), outerObjects_(allocator), worlds_(allocator) {
 }
 
 Engine::~Engine() {
@@ -482,6 +482,11 @@ Result<void> Engine::Initialize(const EngineConfig& config) noexcept {
         }
 
         initializedSteps_ = StepSubsystems;
+        // 계약 키(16.7절)는 모든 Subsystem이 초기화된 뒤 모은다. 실패하면 Teardown이 Subsystem을
+        // 정리한다.
+        if (auto collected = CollectOuterObjectKeys(); !collected) {
+            return fail(InitStage::Subsystems, collected.Error());
+        }
     }
 
     {
@@ -567,6 +572,7 @@ void Engine::Teardown(uint32 completedSteps, const char* stage) noexcept {
     // 정리했다.
     if (completedSteps >= StepSubsystems && objects_) {
         ObjectAccessScope scope(objects_->OwnerAccess());
+        outerObjects_.Clear();
         subsystems_.Deinitialize(*this);
     }
 
@@ -715,14 +721,98 @@ Result<void> Engine::DumpTickGraphs(String& out, StringView world) noexcept {
     return found ? Result<void>::Success() : Result<void>::Failure(ErrorCode::NotFound);
 }
 
+void* Engine::FindOuterObject(SubsystemKey key) const noexcept {
+    // Subsystem 키는 EngineSubsystem*를 void*로 넘긴다(GetEngineSubsystem이 되돌린다).
+    if (EngineSubsystem* subsystem = FindSubsystem(key)) {
+        return subsystem;
+    }
+
+    for (const OuterObjectOwner& entry : outerObjects_) {
+        if (entry.key == key) {
+            return entry.owner->FindOuterObject(key);
+        }
+    }
+
+    return nullptr;
+}
+
+Result<void> Engine::CollectOuterObjectKeys() noexcept {
+    outerObjects_.Clear();
+    auto refuse = [this](ErrorCode error) noexcept {
+        outerObjects_.Clear();
+        return Result<void>::Failure(error);
+    };
+
+    for (usize index = 0; index < subsystems_.Count(); ++index) {
+        EngineSubsystem* owner = subsystems_.At(index);
+        const char* name = subsystems_.NameAt(index);
+        for (SubsystemKey key : owner->OuterObjectKeys()) {
+            if (key == nullptr) {
+                Log::Error(LogEngine, "Engine subsystem {Owner} offers a null outer object key",
+                           name);
+                return refuse(ErrorCode::InvalidArgument);
+            }
+
+            if (const EngineSubsystem* same = subsystems_.Find(key)) {
+                const char* sameName = "";
+                for (usize other = 0; other < subsystems_.Count(); ++other) {
+                    if (subsystems_.At(other) == same) {
+                        sameName = subsystems_.NameAt(other);
+                    }
+                }
+
+                Log::Error(LogEngine,
+                           "Engine subsystem {Owner} offers an outer object key that is the key "
+                           "of engine subsystem {Subsystem}",
+                           name, sameName);
+                return refuse(ErrorCode::AlreadyExists);
+            }
+
+            for (const OuterObjectOwner& existing : outerObjects_) {
+                if (existing.key == key) {
+                    Log::Error(LogEngine,
+                               "Engine subsystem {Second} offers an outer object key that engine "
+                               "subsystem {First} already offers; an outer object key has one "
+                               "owner",
+                               name, existing.name);
+                    return refuse(ErrorCode::AlreadyExists);
+                }
+            }
+
+            if (!outerObjects_.TryPushBack(OuterObjectOwner{key, owner, name})) {
+                return refuse(ErrorCode::OutOfMemory);
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 OuterSubsystemLookup Engine::SubsystemLookup() const noexcept {
     OuterSubsystemLookup lookup;
     lookup.context = this;
     lookup.find = [](const void* context, SubsystemKey key) noexcept -> void* {
-        // 조회 창은 EngineSubsystem* 를 void*로 넘긴다(GetEngineSubsystem이 되돌린다).
-        return static_cast<const Engine*>(context)->FindSubsystem(key);
+        // EngineSubsystem과 그 계약 키다(16.7절 — e3-D2: GameInstance 없는 World도 계약 키를 본다).
+        return static_cast<const Engine*>(context)->FindOuterObject(key);
     };
     return lookup;
+}
+
+void Engine::NotifyWorldDestroyed(World& world) noexcept {
+    const bool deferring = deferWorldDestroy_;
+    deferWorldDestroy_ = true;
+    ObjectAccessScope scope(objects_->OwnerAccess());
+    if (config_.client != nullptr) {
+        config_.client->OnWorldDestroyed(*this, world);
+    }
+
+    if (initializedSteps_ >= StepSubsystems) {
+        for (usize index = 0; index < subsystems_.Count(); ++index) {
+            subsystems_.At(index)->OnWorldDestroyed(*this, world);
+        }
+    }
+
+    deferWorldDestroy_ = deferring;
 }
 
 Result<World*> Engine::CreateWorld(const WorldCreateDesc& desc) noexcept {
@@ -781,8 +871,19 @@ Result<World*> Engine::CreateWorld(const WorldCreateDesc& desc) noexcept {
     }
 
     if (!initialized) {
+        // 정리는 끝까지 해야 한다: 이 World는 아직 Engine 표에 없어 미룬 파괴로 다시 시도할 길이
+        // 없고, 버리면 바깥 계층(예: World 서비스가 묶은 session)이 해제된 World를 가리킨 채
+        // 남는다(16.7절).
         auto finished = world->Shutdown();
-        (void)finished;
+        if (!finished) {
+            Log::Fatal(LogEngine,
+                       "World {World} could not shut down after its creation failed ({Error}); "
+                       "the engine cannot keep or retry it",
+                       world->Name(), ErrorCodeName(finished.Error()));
+        }
+
+        // Log::Fatal은 돌아오지 않는다 — 여기 오면 Shutdown이 끝났다.
+        NotifyWorldDestroyed(*world);
         return Result<World*>::Failure(initialized.Error());
     }
 
@@ -803,11 +904,11 @@ Result<void> Engine::DestroyWorldNow(usize index) noexcept {
     auto ended = target->EndPlay(reason);
     (void)ended;
     auto finished = target->Shutdown(reason);
-    // 저장소를 놓기 직전에 client에 알린다(UE OnPreWorldFinishDestroy 자리 — World 포인터를 든
-    // GameInstance가 비운다, Docs/Design/EngineRuntime 18.6절). 이 안의 DestroyWorld도 미룬다.
-    if (finished && config_.client != nullptr) {
-        ObjectAccessScope scope(objects_->OwnerAccess());
-        config_.client->OnWorldDestroyed(*this, *target);
+    // 저장소를 놓기 직전에 client와 Engine Subsystem에 알린다(UE OnPreWorldFinishDestroy 자리 —
+    // World 포인터를 든 GameInstance·ScriptGame이 비운다, Docs/Design/EngineRuntime 18.6절·16.7절).
+    // 이 안의 DestroyWorld도 미룬다.
+    if (finished) {
+        NotifyWorldDestroyed(*target);
     }
 
     deferWorldDestroy_ = deferring;
@@ -1212,6 +1313,8 @@ Result<void> Engine::Shutdown() noexcept {
 
     if (initializedSteps_ >= StepSubsystems) {
         ObjectAccessScope scope(objects_->OwnerAccess());
+        // 정리 중·뒤의 창은 계약 키를 보지 않는다(16.7절).
+        outerObjects_.Clear();
         subsystems_.Deinitialize(*this);
         initializedSteps_ = StepObjects;
     }

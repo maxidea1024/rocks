@@ -303,7 +303,8 @@ double LocalFogVolumeHeightOpticalDepth(const Vec3d& startU, const Vec3d& dirU, 
 LocalFogVolumeSample EvaluateLocalFogVolume(const LocalFogVolumeInstance& instance,
                                             const Vec3d& rayDirection, double depthDistance,
                                             double globalStartDistance,
-                                            const LocalFogVolumeLighting& lighting) noexcept {
+                                            const LocalFogVolumeLighting& lighting,
+                                            double excludeDistance) noexcept {
     LocalFogVolumeSample sample;
     const double inverseRadius = 1.0 / instance.radius;
     const Vec3d toCamera = -instance.center;
@@ -334,6 +335,10 @@ LocalFogVolumeSample EvaluateLocalFogVolume(const LocalFogVolumeInstance& instan
         return sample;
     }
 
+    // 볼륨 안개 구간을 뺀다(40.5f절 LFV2 — UE TsU = max(TsU, ExcludeDistance)).
+    const double excludeU = excludeDistance * inverseRadius;
+    t0 = math::Max(t0, excludeU);
+    t1 = math::Max(t1, excludeU);
     const double length = math::Max(0.0, math::Abs(t1 - t0));
     if (!(length > 0.0)) {
         return sample;
@@ -383,6 +388,9 @@ Result<void> PackLocalFogVolumeData(const LocalFogVolumeView& view,
         shader::ShaderFloat4{f(lighting.directionalDirection.x), f(lighting.directionalDirection.y),
                              f(lighting.directionalDirection.z), 0.0f};
     out[3] = shader::ShaderFloat4{f(skyColor.x), f(skyColor.y), f(skyColor.z), 0.0f};
+    out[4] = shader::ShaderFloat4{
+        view.intoVolumetricFog ? 1.0f : 0.0f, view.maxDensityIntoVolumetricFog,
+        static_cast<float>(view.tiles.y), view.volumetricFogEmissive ? 1.0f : 0.0f};
     for (usize index = 0; index < view.instances.Size(); ++index) {
         Vec4 packed[LocalFogVolumeInstanceFloat4Count];
         PackLocalFogVolumeInstance(view.instances[index], packed);
@@ -399,16 +407,73 @@ Result<void> PackLocalFogVolumeData(const LocalFogVolumeView& view,
 LocalFogVolumeSample EvaluateLocalFogVolumes(Span<const LocalFogVolumeInstance> backToFront,
                                              const Vec3d& rayDirection, double depthDistance,
                                              double globalStartDistance,
-                                             const LocalFogVolumeLighting& lighting) noexcept {
+                                             const LocalFogVolumeLighting& lighting,
+                                             double excludeDistance) noexcept {
     LocalFogVolumeSample total;
     for (const LocalFogVolumeInstance& instance : backToFront) {
         const LocalFogVolumeSample sample = EvaluateLocalFogVolume(
-            instance, rayDirection, depthDistance, globalStartDistance, lighting);
+            instance, rayDirection, depthDistance, globalStartDistance, lighting, excludeDistance);
         total.luminance = total.luminance * sample.transmittance + sample.luminance;
         total.transmittance *= sample.transmittance;
     }
 
     return total;
+}
+
+LocalFogVolumeMedium EvaluateLocalFogVolumeFroxelMedium(Span<const LocalFogVolumeInstance> volumes,
+                                                        const Vec3d& position, double frontDistance,
+                                                        double backDistance,
+                                                        double globalStartDistance,
+                                                        double maxDensity, bool emissive) noexcept {
+    LocalFogVolumeMedium medium;
+    if (!(backDistance > globalStartDistance)) {
+        return medium;
+    }
+
+    const double thickness =
+        math::Max(LocalFogVolumeFroxelMinThickness, backDistance - frontDistance);
+    for (const LocalFogVolumeInstance& instance : volumes) {
+        const double start = math::Max(globalStartDistance, instance.startDistance);
+        if (backDistance < start) {
+            continue;
+        }
+
+        // 시작 면이 froxel 안이면 그 뒤 몫만큼 밀도를 줄인다(UE SoftDensityScale).
+        const double soft = frontDistance < start && start < backDistance
+                                ? (backDistance - start) / thickness
+                                : 1.0;
+        const Vec3d offset = position - instance.center;
+        const Vec3d unitPosition = Vec3d(Dot(offset, instance.axisX), Dot(offset, instance.axisY),
+                                         Dot(offset, instance.axisZ)) *
+                                   (1.0 / instance.radius);
+        const double fade = math::Clamp(1.0 - unitPosition.Length(), 0.0, 1.0);
+        double heightExtinction = 0.0;
+        double radialExtinction = 0.0;
+        if (fade > 0.0) {
+            heightExtinction =
+                instance.heightExtinction *
+                platform::PlatformMath::Exp(-instance.heightFalloff *
+                                            (unitPosition.z - instance.heightOffset));
+            radialExtinction =
+                instance.radialExtinction *
+                platform::PlatformMath::Pow(fade, LocalFogVolumeFroxelRadialExponent);
+        }
+
+        // 두 투과율을 coverage 곱으로 합친 소멸이다(UE −log(A − A·B + B)).
+        const double factorA = platform::PlatformMath::Exp(-heightExtinction);
+        const double factorB = platform::PlatformMath::Exp(-radialExtinction);
+        const double combined =
+            math::Max(0.0, -platform::PlatformMath::Log(factorA - factorA * factorB + factorB));
+        const double extinction =
+            math::Min(maxDensity, combined * LocalFogVolumeCentimeterToMeter) * soft;
+        medium.scattering = medium.scattering + instance.albedo * extinction;
+        medium.extinction += extinction;
+        if (emissive) {
+            medium.emissive = medium.emissive + instance.emissive * extinction;
+        }
+    }
+
+    return medium;
 }
 
 } // namespace rocks::render
