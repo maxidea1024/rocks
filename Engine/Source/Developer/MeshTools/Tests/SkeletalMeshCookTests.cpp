@@ -421,8 +421,19 @@ void CapePaint(ClothingLod& lod, Allocator& allocator, ClothWeightTarget target,
     (void)lod.weightMaps.TryPushBack(Move(map));
 }
 
-// 천 Cape 하나를 더하고 원본 LOD마다 섹션 0을 바인딩한다. lodMap은 마지막 원본 LOD만 천 LOD 1이다
-// (원본 LOD가 하나면 0). LOD 0은 영향 다섯, 켠 MaxDistance map과 꺼진 TetherStiffness map이고, 자기
+// AddCape가 원본 LOD lod(전체 lodCount)에 넣는 lodMap 값이다: 첫 LOD는 천 LOD 0, 마지막 LOD는 천
+// LOD 1(LOD가 하나면 0), 그 사이는 ClothNoLod(바인딩 없음 — 천 LOD 하나를 메시 LOD 둘에 묶지
+// 않는다).
+int32 CapeLodMapValue(usize lod, usize lodCount) noexcept {
+    if (lod == 0) {
+        return 0;
+    }
+
+    return lod + 1 == lodCount ? 1 : ClothNoLod;
+}
+
+// 천 Cape 하나를 더하고 lodMap 값이 ClothNoLod가 아닌 원본 LOD마다 섹션 0을 바인딩한다(lodMap은
+// CapeLodMapValue). LOD 0은 영향 다섯, 켠 MaxDistance map과 꺼진 TetherStiffness map이고, 자기
 // 충돌 구를 켠다. 쓰는 본은 본 1과 없는 이름(Warning ClothBoneMissing)이다. degenerate면 LOD 1이
 // 퇴화 삼각형 하나다.
 bool AddCape(CookScene& scene, bool degenerate = false) noexcept {
@@ -461,13 +472,20 @@ bool AddCape(CookScene& scene, bool degenerate = false) noexcept {
 
         const usize lodCount = value.sourceLods.Size();
         for (usize lod = 0; lod < lodCount; ++lod) {
-            const int32 clothLod = lodCount > 1 && lod + 1 == lodCount ? 1 : 0;
+            const int32 clothLod = CapeLodMapValue(lod, lodCount);
+            if (!cloth.lodMap.TryPushBack(clothLod)) {
+                return false;
+            }
+
+            if (clothLod == ClothNoLod) {
+                continue;
+            }
+
             SkeletalMeshClothBinding binding;
             binding.section = 0;
             binding.dataIndex = static_cast<uint32>(added.Value());
             binding.clothLod = static_cast<uint32>(clothLod);
-            if (!cloth.lodMap.TryPushBack(clothLod) ||
-                !value.sourceLods[lod].clothBindings.TryPushBack(binding)) {
+            if (!value.sourceLods[lod].clothBindings.TryPushBack(binding)) {
                 return false;
             }
         }
@@ -489,7 +507,7 @@ bool CapeUntouched(CookScene& scene) noexcept {
         bool same = cloth.usedBoneIndices.IsEmpty() && cloth.referenceBoneIndex == 0 &&
                     cloth.lodMap.Size() == lodCount;
         for (usize lod = 0; same && lod < lodCount; ++lod) {
-            same = cloth.lodMap[lod] == (lodCount > 1 && lod + 1 == lodCount ? 1 : 0);
+            same = cloth.lodMap[lod] == CapeLodMapValue(lod, lodCount);
         }
 
         for (const ClothingLod& lod : cloth.lods) {
@@ -1430,7 +1448,7 @@ TEST(SkeletalMeshCook_ClothServerProfile) {
     CHECK(processor.Builds() == 4 && SameBytes(miss.sink.Bytes(), hit.sink.Bytes()));
 }
 
-// 원본 LOD 빼기: 원본 LOD 셋(lodMap 0, 0, 1)에서 LOD 1을 빼면 쿠킹 lodMap은 0, 1이고 쿠킹 LOD 1의
+// 원본 LOD 빼기: 원본 LOD 셋(lodMap 0, −1, 1)에서 LOD 1을 빼면 쿠킹 lodMap은 0, 1이고 쿠킹 LOD 1의
 // 천 섹션은 원본 LOD 2의 바인딩(천 LOD 1)이다.
 TEST(SkeletalMeshCook_ClothLodDrop) {
     CookScene scene;
@@ -1439,7 +1457,7 @@ TEST(SkeletalMeshCook_ClothLodDrop) {
     REQUIRE(AddCape(scene));
     REQUIRE(scene.Edit([](SkeletalMesh& value) noexcept {
         value.sourceLods[1].hasSource = false;
-        return value.clothing[0].lodMap[1] == 0 && value.clothing[0].lodMap[2] == 1;
+        return value.clothing[0].lodMap[1] == ClothNoLod && value.clothing[0].lodMap[2] == 1;
     }));
     SkeletalMeshCookProcessor processor;
     CookOut out(scene.allocator);
@@ -1456,9 +1474,9 @@ TEST(SkeletalMeshCook_ClothLodDrop) {
 
 // 천 실패: 섹션 범위 밖·삼각형 0 섹션 바인딩 InvalidSetting(detail = 쿠킹 LOD), 켠 map 값 수 오류
 // InvalidSetting(detail = 천), 영향 다섯 퇴화 InvalidSetting(detail = 천), bone 영향 수·원본 lodMap
-// 짧음 InvalidSource(detail = 천), 원본 바인딩 위반 InvalidSource(detail = 원본 LOD), 이름·공유
-// 설정 InvalidSource(detail = 천), 쓰기 실패(LOD 빼기 장면, 미적중·적중) — 모두 에디터 객체(천 칸
-// 포함)가 그대로다.
+// 길이·범위·중복(뺀 LOD 포함)·천 단위 검사 InvalidSource(detail = 천), 원본 바인딩 위반
+// InvalidSource(detail = 원본 LOD), 이름·공유 설정 InvalidSource(detail = 천), 쓰기 실패(LOD 빼기
+// 장면, 미적중·적중) — 모두 에디터 객체(천 칸 포함)가 그대로다.
 TEST(SkeletalMeshCook_ClothFailures) {
     CookScene scene;
     REQUIRE(scene.ready);
@@ -1498,7 +1516,8 @@ TEST(SkeletalMeshCook_ClothFailures) {
           count.failure.code == AssetDiagnosticCode::InvalidSetting && count.failure.detail == 0);
     CHECK(scene.EditorUntouched() && CapeUntouched(scene));
 
-    // 실패 하나를 만들고 진단을 본다(에디터 객체 되돌림 포함 — single이면 천 칸도).
+    // 실패 하나를 만들고 진단을 본다. 에디터 객체가 그대로인지도 본다(모두 객체 천 칸을 맞바꾸기
+    // 전에 실패한다).
     auto expectFailure = [&](uint64 id, auto&& edit, AssetDiagnosticCode code, uint64 detail,
                              bool second = false) noexcept {
         CHECK(scene.Make(id, 2) && AddCape(scene, true));
@@ -1572,8 +1591,40 @@ TEST(SkeletalMeshCook_ClothFailures) {
             return true;
         },
         AssetDiagnosticCode::InvalidSource, 1, true);
+    // 바인딩 없는 원본 LOD의 lodMap 값이 다른 LOD와 겹친다: 바인딩 검사는 지나고 Prepare 끝의 천
+    // 단위 검사가 원본 위반으로 낸다(detail = 천).
+    expectFailure(
+        48,
+        [](SkeletalMesh& value) noexcept {
+            value.sourceLods[1].clothBindings.Clear();
+            value.clothing[0].lodMap[1] = value.clothing[0].lodMap[0];
+            return true;
+        },
+        AssetDiagnosticCode::InvalidSource, 0);
+    // 원본 lodMap이 원본 LOD 수보다 길다(남는 값을 조용히 버리지 않는다).
+    expectFailure(
+        49,
+        [](SkeletalMesh& value) noexcept {
+            return value.clothing[0].lodMap.TryPushBack(ClothNoLod).IsOk();
+        },
+        AssetDiagnosticCode::InvalidSource, 0);
 
-    // 원본 LOD 셋에서 LOD 1을 빼면 쿠킹 lodMap(0, 1)과 원본(0, 0, 1)이 다르다 — 쓰기 실패 뒤 원본
+    // 뺀 원본 LOD에만 있는 lodMap 중복: 쿠킹 lodMap(0, 1)에서는 사라지지만 원본 검사가 LOD를 빼기
+    // 전에 낸다(detail = 천).
+    REQUIRE(scene.Make(50, 3));
+    REQUIRE(AddCape(scene));
+    REQUIRE(scene.Edit([](SkeletalMesh& value) noexcept {
+        value.sourceLods[1].hasSource = false;
+        value.clothing[0].lodMap[1] = 0;
+        return true;
+    }));
+    CookOut dropped(scene.allocator);
+    CHECK(!scene.Cook(processor, dropped) &&
+          dropped.failure.code == AssetDiagnosticCode::InvalidSource &&
+          dropped.failure.detail == 0);
+    CHECK(scene.EditorUntouched());
+
+    // 원본 LOD 셋에서 LOD 1을 빼면 쿠킹 lodMap(0, 1)과 원본(0, −1, 1)이 다르다 — 쓰기 실패 뒤 원본
     // 값으로 돌아와야 한다(미적중·적중 둘 다).
     NuggetScene nuggets(scene.allocator, "skeletal-mesh-cook-cloth-write");
     REQUIRE(nuggets.ready);

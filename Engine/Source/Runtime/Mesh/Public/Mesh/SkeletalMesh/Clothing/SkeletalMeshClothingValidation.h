@@ -35,6 +35,23 @@ ROCKS_MESH_API Result<void> ValidateClothingData(const ClothingData& data, uint3
                                                  usize boneCount, usize meshLodCount,
                                                  MeshDiagnostic* failure = nullptr) noexcept;
 
+// 천 하나의 메시 LOD → 천 LOD 표다(7.4절 표 ClothLodMap): lods가 비지 않음, lodMap 길이 ≤
+// SkeletalMeshMaxLods이고 meshLodCount와 같음(ClothUncheckedLodCount면 길이를 보지 않는다), 값이
+// ClothNoLod 또는 lods 범위 안, ClothNoLod가 아닌 값이 앞 칸과 겹치지 않음. ValidateClothingData가
+// 먼저 부르고, 쿠킹 처리기는 원본 lodMap을 원본 LOD 수로 LOD를 빼기 전에 본다(ClothSimulation 8.9절
+// 1).
+//
+// 사용 예:
+//   MeshDiagnostic failure;
+//   if (!ValidateClothLodMap(cloth, index, mesh.sourceLods.Size(), &failure)) { /* 원본 위반 */ }
+//
+// 오류: 위반은 failure->code CorruptPackage, error CorruptData, issue ClothLodMap, index =
+// dataIndex, attribute = MeshNoAttribute, count = lodMap 위치(빈 lods·길이는 0). 스레드: 읽기만
+// 한다.
+ROCKS_MESH_API Result<void> ValidateClothLodMap(const ClothingData& data, uint32 dataIndex,
+                                                usize meshLodCount,
+                                                MeshDiagnostic* failure = nullptr) noexcept;
+
 // 메시 단위 천 규칙이다(7.4절 표 ClothName·ClothSharedConfig): 천마다 이름이 None이 아니고 앞
 // 천과 다름, 공유 설정이 0번 천과 같음. clothing은 객체의 천 목록 또는 쿠킹 천 값 포인터다(쿠킹
 // 처리기가 원본 검사와 저장 전 검증에 부른다 — ClothSimulation 8.9절 1·5).
@@ -55,6 +72,10 @@ ROCKS_MESH_API Result<void> ValidateClothingSet(Span<const ClothingData* const> 
 // 원본 LOD마다 clothBindings를 본다(7.7.6절): section 엄격 증가, dataIndex < 천 수·LOD 안 유일,
 // clothLod = lodMap[원본 LOD]. 천이 없으면 바인딩도 없어야 성공이다(쿠킹 처리기의 원본 검사도
 // 부른다 — ClothSimulation 8.9절 1).
+//
+// 사용 예:
+//   MeshDiagnostic invalid;
+//   if (!ValidateSkeletalMeshClothBindings(mesh, &invalid)) { /* invalid.index = 원본 LOD */ }
 //
 // 오류: 위반은 failure->code CorruptPackage, error CorruptData, issue ClothSourceBinding, index =
 // 원본 LOD, attribute = MeshNoAttribute, count = 바인딩 위치. 스레드: 읽기만 한다.

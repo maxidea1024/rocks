@@ -20,6 +20,9 @@ namespace rocks {
 
 class ClothTriangleGrid {
 public:
+    // 칸 항목 예산(삼각형마다)이다. 넘으면 칸을 굵게 다시 나눈다(8.12절).
+    static constexpr uint64 EntriesPerTriangle = 64;
+
     explicit ClothTriangleGrid(Allocator& allocator) noexcept;
 
     // positions·indices(삼각형 목록 — 번호는 positions 범위 안, 위치는 유한)로 격자를 만든다.
@@ -37,6 +40,15 @@ public:
 
     // 삼각형 하나까지 float 거리²다(double 최근접점 거리²를 float로 — 전수 탐색과 같은 식).
     float DistanceSquared(const Vec3d& point, usize triangle) const noexcept;
+
+    // 칸 나눔 확인용이다(시험이 고리 배치·굵게 다시 나누기를 확인한다): axis(0–2) 축의 칸 수와
+    // 칸 항목 수(삼각형마다 겹치는 칸 수의 합)다. Build 전에는 칸 하나·항목 0이다.
+    uint32 CellCount(usize axis) const noexcept {
+        return dims_[axis];
+    }
+    usize EntryCount() const noexcept {
+        return cellTriangles_.Size();
+    }
 
 private:
     // 칸 번호 범위다(축마다 포함 구간).

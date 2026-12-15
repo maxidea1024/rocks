@@ -1,6 +1,6 @@
 ## 37. 레벨 viewport(ST9b 상세 설계)
 
-상태: 개정 4(2026-12-15 — 원천 호스트는 39장 ES로). 개정 3(2026-12-15 — SP-AS5 설계 확정에 맞춤). 개정 2(2026-12-14 — 설계 리뷰 반영). 개정 1(2026-12-14 — 첫 설계). 렌더 RS14(Renderer 41장 — `ViewDesc::outputTarget`, World당 view 목록, `SceneLaneRenderer`·`LaneSceneRenderer`)가 끝나 시작한다.
+상태: 개정 5(2026-12-16 — 37.2절 편집 World 사실에 40장 WS1 표시). 개정 4(2026-12-15 — 원천 호스트는 39장 ES로). 개정 3(2026-12-15 — SP-AS5 설계 확정에 맞춤). 개정 2(2026-12-14 — 설계 리뷰 반영). 개정 1(2026-12-14 — 첫 설계). 렌더 RS14(Renderer 41장 — `ViewDesc::outputTarget`, World당 view 목록, `SceneLaneRenderer`·`LaneSceneRenderer`)가 끝나 시작한다.
 
 이 장은 셸 가운데의 레벨 viewport 자리("The level viewport will appear here.", 20장 STD157)를 실제 장면 화면으로 바꾼다. 범위는 다음과 같다.
 
@@ -45,7 +45,7 @@ picking·gizmo·격자·선택 외곽선·끌어서 배치는 ST9c(SP-RN2)다.
 
 - 셸 렌더 lane 처리기는 UI 전용 `ui::StandaloneUiLaneProcessor`이고 lane 모드는 Thread다(EditorFrameworkModule.cpp — `RunShell`).
 - 셸 프레임은 `UiWindowSet::Step`이다: BackgroundUpdate·FrameUpdate → PumpMessages → 창마다 Update(배치·그리기) → DrawFrame. live resize 바로 그리기 `RenderNow`는 BackgroundUpdate만 부른다. 그린 창이 없으면 DrawFrame은 present 없이 돌아간다. `NeedsFrames`(BackgroundUpdate 반환)는 유휴 대기를 16 ms로 줄일 뿐이다.
-- 편집 World(`EditorLevelSession` — `WorldKind::Editor`)는 World Subsystem 없이 만들어진다. 컴포넌트는 `OpenLevel` 안에서 Render 상태를 만들고, 관찰자 통지는 그 뒤다.
+- 편집 World(`EditorLevelSession` — `WorldKind::Editor`)는 World Subsystem 없이 만들어진다(설계 때 사실 — 40장 WS1부터 호스트 catalog의 subsystem·셸 설정 문맥으로 만든다, 40.5절). 컴포넌트는 `OpenLevel` 안에서 Render 상태를 만들고, 관찰자 통지는 그 뒤다.
 - `RenderSceneSubsystem::AttachConnection`은 늦게 붙여도 이미 있는 프리미티브를 다시 넣지 않는다. `WorldDesc::outerSubsystems`에 `RenderSceneEngineSubsystem`이 있으면 Initialize가 자동으로 붙인다(Engine 밖 World도 이 길을 쓸 수 있다).
 - 렌더 장면 연결(`RenderSceneConnection`)은 `Start`에서 `/Engine` 기본 머티리얼을 요청하고 Ready 전에는 packet을 만들지 않는다. 자원 캐시(`RenderSceneCaches`)는 `AssetManager&`와 호스트 `TextureRenderCache`를 받는다.
 - 에디터에는 에디터 패키지를 읽는 `AssetManager`가 없다(SP-AS5 — 런타임 세션, PF8a 시험 → PF8b → PF8c → SP-GM1 뒤, 2026-12-14 회신). 그래서 **SP-AS5 전에는 편집 World의 어떤 장면도 렌더러에 가지 않는다**(하늘도 없음).
@@ -151,6 +151,7 @@ ST9b와 함께 정리할 다른 장 항목: 36장 STD187 (3) viewport로 끌어 
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 5 | 2026-12-16 | 37.2절 "편집 World는 World Subsystem 없이" 사실을 설계 때 사실로 표시(40장 WS1이 catalog subsystem·셸 설정 문맥으로 바꿈). STD194의 subsystem 목록은 catalog 경로, `outerSubsystems`는 ST9b3이 더한다 |
 | 4 | 2026-12-15 | 원천 호스트(만들기·서비스·`Tick`·파괴 순서)는 39장 ES4가 먼저 한다. ST9b4는 호스트 `Start`를 셰이더 타입 등록부 Freeze 뒤로 옮기는 일이 남음 |
 | 3 | 2026-12-15 | SP-AS5 설계 확정(AssetSystem 22장 개정 4)에 맞춤: 37.8절 SP-AS5 — 원천 하나 공유·`AssetManager`는 Engine마다(`CreateEngineAssetManager`), SP-AS6 행(머티리얼 셰이더), ST9b4에 원천 Tick·파괴 순서 |
 | 2 | 2026-12-14 | 설계 리뷰 반영. 장면 프레임은 배치 뒤·그리기 앞 hook(STD199 — `Step`·`RenderNow`). Realtime은 `InvalidatePaint`와 연결 변경 다시 그리기, Tryout 중 꺼짐(STD197), Realtime 자리는 Performance and Scalability·Ctrl+R, 저장 키·EditorTests(STD203). 편집 World는 `outerSubsystems`로 만들 때 연결(STD194). view 토큰·handle 다시 읽기·World 수명(STD192·STD200), 종료 순서(STD201), 건너뛰기(STD202). Path Tracing 항목 뺌. 렌더 타깃은 서비스가 소유. view 채우기에 `frameIndex`·`cut`·`editorView` 호출자 결정, 공용 `FillEditorViewSettings`. 처리기 재료·셰이더 등록 시점 바로잡음. UE 조작·속도 사실 바로잡음(아무 단추 비행, R·F·Z·C, 휠 96 cm, 직교 marquee, Frame Selected). 시험 절(37.5) 새로 둠, ST9b1 시험은 Thread lane·캡처·프레임마다 색. 선행 SP-RN7, SP-AS5 파생 데이터 확인 |

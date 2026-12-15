@@ -157,7 +157,8 @@ bool IsClothFinite(const ClothingLod& lod) noexcept {
            IsClothFinite(lod.transitionUpSkinData) && IsClothFinite(lod.transitionDownSkinData);
 }
 
-// 메시 LOD → 천 LOD 표와 LOD 존재다(데이터 단위).
+} // namespace
+
 Result<void> ValidateClothLodMap(const ClothingData& data, uint32 dataIndex, usize meshLodCount,
                                  MeshDiagnostic* failure) noexcept {
     const usize mapSize = data.lodMap.Size();
@@ -184,6 +185,8 @@ Result<void> ValidateClothLodMap(const ClothingData& data, uint32 dataIndex, usi
 
     return Result<void>::Success();
 }
+
+namespace {
 
 // 쓰는 본 목록과 기준 본이다(데이터 단위).
 Result<void> ValidateClothBones(const ClothingData& data, uint32 dataIndex, usize boneCount,
