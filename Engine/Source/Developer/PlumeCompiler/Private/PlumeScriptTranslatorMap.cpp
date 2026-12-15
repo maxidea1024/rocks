@@ -421,7 +421,7 @@ uint32 PlumeScriptTranslator::SpawnIdentity(Name name, StringView text, PlumeTyp
 }
 
 uint32 PlumeScriptTranslator::AttributeInput(const FrontAttribute& attribute) noexcept {
-    const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(attribute.type);
+    const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(attribute.storage);
     Array<PlumeIrType> types(allocator_);
     if (layout == nullptr || !ComponentTypes(attribute.type, types)) {
         return ErrorValue();
@@ -659,7 +659,7 @@ bool PlumeScriptTranslator::Commit(uint32 head, Guid node) noexcept {
             idValue = value;
         }
 
-        const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(attribute.type);
+        const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(attribute.storage);
         const Span<const PlumeIrValue> components = Components(value);
         if (layout == nullptr) {
             continue;

@@ -146,6 +146,8 @@ struct HostScene {
         desc.cookProcessors.registerProcessors = &HostFixtureProcessors;
         desc.cookProcessors.state = &fixture;
         desc.cookProcessors.materialParts = &HostFixtureParts;
+        // 메모리 파일 시스템이고 그 자리 Tick 결과를 단언한다(22.4.2 9 AS5f3c).
+        desc.prepareMode = EditorPrepareMode::Inline;
         return desc;
     }
 

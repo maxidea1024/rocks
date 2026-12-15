@@ -11,6 +11,9 @@ namespace {
 // 경로 없는 모듈의 표시다(다른 모듈이 경로 접두로 참조할 수 없다).
 constexpr StringView NoModulePath = "(no path)";
 
+// 모듈 쌍 키(dependent, needed)의 dependent 자리 이동 bit 수다.
+constexpr uint32 GroupPairShift = 32;
+
 // 묶음 모듈이 선언한 타입 하나다(클래스 또는 선언 표지 struct·enum).
 struct GroupDeclaredType {
     uint32 module = 0;
@@ -22,12 +25,16 @@ Guid GroupTypeGuid(const sparks::BytecodeStableId& id) noexcept {
     return Guid{id.high, id.low};
 }
 
-// 의존 증거를 모으는 작업이다(모듈 쌍마다 처음 본 증거 하나).
+uint64 GroupPairKey(uint32 dependent, uint32 needed) noexcept {
+    return (uint64{dependent} << GroupPairShift) | needed;
+}
+
+// 의존 증거를 모으는 작업이다(모듈 쌍마다 처음 본 증거 하나 — 쌍은 hash로 거른다).
 struct GroupEdgeWork {
-    Span<const sparks::BytecodeModule* const> modules;
     const HashMap<Guid, GroupDeclaredType>* declared = nullptr;
+    const HashMap<StringView, uint32>* paths = nullptr;
+    HashMap<uint64, uint32>* pairs = nullptr;
     Array<ScriptModuleTypeEdge>* edges = nullptr;
-    Array<uint32>* matrix = nullptr;
 
     Result<void> Note(uint32 dependent, uint32 needed, StringView dependentType,
                       StringView neededType) const noexcept {
@@ -35,8 +42,13 @@ struct GroupEdgeWork {
             return Result<void>::Success();
         }
 
-        uint32& slot = (*matrix)[dependent * modules.Size() + needed];
-        if (slot != 0) {
+        auto inserted =
+            pairs->Insert(GroupPairKey(dependent, needed), static_cast<uint32>(edges->Size()));
+        if (!inserted) {
+            return Result<void>::Failure(inserted.Error());
+        }
+
+        if (inserted.Value() == InsertOutcome::AlreadyPresent) {
             return Result<void>::Success();
         }
 
@@ -45,12 +57,7 @@ struct GroupEdgeWork {
         edge.needed = needed;
         edge.dependentType = dependentType;
         edge.neededType = neededType;
-        if (auto pushed = edges->TryPushBack(edge); !pushed) {
-            return pushed;
-        }
-
-        slot = static_cast<uint32>(edges->Size());
-        return Result<void>::Success();
+        return edges->TryPushBack(edge);
     }
 
     // id가 다른 묶음 모듈의 선언이면 증거로 남긴다. classTarget이면 클래스만(소유 component),
@@ -69,28 +76,28 @@ struct GroupEdgeWork {
         return Note(dependent, found->module, dependentType, found->name);
     }
 
+    // 다른 모듈의 기반은 `<경로>:<클래스>`다(클래스 이름에는 ':'가 없다 — 마지막 ':'가 경계).
     Result<void> NoteBase(uint32 dependent, StringView base,
                           StringView dependentType) const noexcept {
-        for (uint32 other = 0; other < modules.Size(); ++other) {
-            const sparks::BytecodeModule& module = *modules[other];
-            if (module.path == sparks::NoBytecodeIndex) {
-                continue;
-            }
-
-            const StringView path = module.String(module.path);
-            if (base.ByteCount() > path.ByteCount() + 1 && base.StartsWith(path) &&
-                base.Data()[path.ByteCount()] == ':') {
-                const usize offset = path.ByteCount() + 1;
-                return Note(dependent, other, dependentType,
-                            base.SliceBytes(offset, base.ByteCount() - offset));
-            }
+        usize colon = base.ByteCount();
+        while (colon > 0 && base.Data()[colon - 1] != ':') {
+            --colon;
         }
 
-        return Result<void>::Success();
+        if (colon <= 1 || colon == base.ByteCount()) {
+            return Result<void>::Success();
+        }
+
+        const uint32* owner = paths->Find(StringView(base.Data(), colon - 1));
+        if (owner == nullptr) {
+            return Result<void>::Success();
+        }
+
+        return Note(dependent, *owner, dependentType,
+                    base.SliceBytes(colon, base.ByteCount() - colon));
     }
 
-    Result<void> Collect(uint32 index) const noexcept {
-        const sparks::BytecodeModule& module = *modules[index];
+    Result<void> Collect(uint32 index, const sparks::BytecodeModule& module) const noexcept {
         for (const sparks::BytecodeClass& entry : module.classes) {
             const StringView name = module.String(entry.name);
             if (entry.baseName != sparks::NoBytecodeIndex) {
@@ -135,15 +142,115 @@ struct GroupEdgeWork {
     }
 };
 
-// 남은 모듈 사이의 순환 하나를 reason에 적는다(remaining[at] != 0인 모듈만 — 모두 남은 의존이
-// 있다).
+// 간선을 모듈마다 모은 인접 목록(CSR)이다: dependent마다, needed마다 간선 번호다.
+struct GroupAdjacency {
+    explicit GroupAdjacency(Allocator& allocator) noexcept
+        : dependentStart(allocator), dependentEdges(allocator), neededStart(allocator),
+          neededEdges(allocator) {
+    }
+
+    Array<uint32> dependentStart;
+    Array<uint32> dependentEdges;
+    Array<uint32> neededStart;
+    Array<uint32> neededEdges;
+};
+
+// keyOf(edge)로 나눈 CSR을 채운다.
+template <typename KeyOf>
+Result<void> GroupFillCsr(usize count, const Array<ScriptModuleTypeEdge>& edges, KeyOf keyOf,
+                          Array<uint32>& start, Array<uint32>& items) noexcept {
+    Array<uint32> cursor(start.GetAllocator());
+    if (!start.TryResize(count + 1) || !items.TryResize(edges.Size()) || !cursor.TryResize(count)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (uint32& value : start) {
+        value = 0;
+    }
+
+    for (const ScriptModuleTypeEdge& edge : edges) {
+        ++start[keyOf(edge) + 1];
+    }
+
+    for (usize at = 0; at < count; ++at) {
+        start[at + 1] += start[at];
+        cursor[at] = start[at];
+    }
+
+    for (uint32 at = 0; at < edges.Size(); ++at) {
+        items[cursor[keyOf(edges[at])]++] = at;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> GroupBuildAdjacency(usize count, const Array<ScriptModuleTypeEdge>& edges,
+                                 GroupAdjacency& adjacency) noexcept {
+    if (auto filled = GroupFillCsr(
+            count, edges, [](const ScriptModuleTypeEdge& edge) noexcept { return edge.dependent; },
+            adjacency.dependentStart, adjacency.dependentEdges);
+        !filled) {
+        return filled;
+    }
+
+    return GroupFillCsr(
+        count, edges, [](const ScriptModuleTypeEdge& edge) noexcept { return edge.needed; },
+        adjacency.neededStart, adjacency.neededEdges);
+}
+
+// 준비된 모듈 번호의 최소 heap이다(안정 위상 정렬 — 목록 순서가 앞인 것 먼저).
+void GroupHeapPush(Array<uint32>& heap, uint32 value) noexcept {
+    static_cast<void>(heap.TryPushBack(value)); // 모듈 수만큼 예약했다
+    usize at = heap.Size() - 1;
+    while (at > 0) {
+        const usize parent = (at - 1) / 2;
+        if (heap[parent] <= heap[at]) {
+            break;
+        }
+
+        const uint32 swapped = heap[parent];
+        heap[parent] = heap[at];
+        heap[at] = swapped;
+        at = parent;
+    }
+}
+
+uint32 GroupHeapPop(Array<uint32>& heap) noexcept {
+    const uint32 top = heap[0];
+    heap[0] = heap[heap.Size() - 1];
+    static_cast<void>(heap.TryPopBack());
+    usize at = 0;
+    for (;;) {
+        const usize left = at * 2 + 1;
+        const usize right = left + 1;
+        usize smallest = at;
+        if (left < heap.Size() && heap[left] < heap[smallest]) {
+            smallest = left;
+        }
+
+        if (right < heap.Size() && heap[right] < heap[smallest]) {
+            smallest = right;
+        }
+
+        if (smallest == at) {
+            return top;
+        }
+
+        const uint32 swapped = heap[smallest];
+        heap[smallest] = heap[at];
+        heap[at] = swapped;
+        at = smallest;
+    }
+}
+
+// 남은 모듈 사이의 순환 하나를 reason에 적는다(placed가 0인 모듈은 모두 남은 모듈 하나에 의존한다).
 void AppendGroupCycle(Span<const sparks::BytecodeModule* const> modules,
-                      const Array<ScriptModuleTypeEdge>& edges, const Array<uint32>& matrix,
+                      const Array<ScriptModuleTypeEdge>& edges, const GroupAdjacency& adjacency,
                       const Array<uint8>& placed, StringBuilderBase& reason) noexcept {
     const usize count = modules.Size();
     constexpr uint32 NotVisited = ~uint32(0);
-    Array<uint32> visit(matrix.GetAllocator());
-    Array<uint32> path(matrix.GetAllocator());
+    Array<uint32> visit(placed.GetAllocator());
+    Array<uint32> path(placed.GetAllocator()); // 걸은 간선 번호
     reason.Append("Sparks modules depend on each other's types: ");
     if (!visit.TryResize(count) || !path.TryReserve(count)) {
         reason.Append("(the cycle could not be listed: out of memory); move the shared types into "
@@ -160,32 +267,81 @@ void AppendGroupCycle(Span<const sparks::BytecodeModule* const> modules,
         ++current;
     }
 
-    // 남은 모듈은 늘 남은 모듈 하나에 의존하므로 따라가면 순환에 닿는다(경로 예약 안이다).
+    // 따라가면 순환에 닿는다(경로 예약 안이다).
     while (visit[current] == NotVisited) {
         visit[current] = static_cast<uint32>(path.Size());
-        static_cast<void>(path.TryPushBack(current));
-        for (uint32 other = 0; other < count; ++other) {
-            if (placed[other] == 0 && matrix[current * count + other] != 0) {
-                current = other;
+        for (uint32 at = adjacency.dependentStart[current];
+             at < adjacency.dependentStart[current + 1]; ++at) {
+            const uint32 edge = adjacency.dependentEdges[at];
+            if (placed[edges[edge].needed] == 0) {
+                static_cast<void>(path.TryPushBack(edge));
+                current = edges[edge].needed;
                 break;
             }
         }
     }
 
     for (usize at = visit[current]; at < path.Size(); ++at) {
-        const uint32 from = path[at];
-        const uint32 to = at + 1 < path.Size() ? path[at + 1] : current;
-        const ScriptModuleTypeEdge& edge = edges[matrix[from * count + to] - 1];
+        const ScriptModuleTypeEdge& edge = edges[path[at]];
         if (at != visit[current]) {
             reason.Append("; ");
         }
 
         reason.AppendFormat("'{}' type '{}' needs '{}' type '{}'",
-                            ScriptModuleOrderPath(*modules[from]), edge.dependentType,
-                            ScriptModuleOrderPath(*modules[to]), edge.neededType);
+                            ScriptModuleOrderPath(*modules[edge.dependent]), edge.dependentType,
+                            ScriptModuleOrderPath(*modules[edge.needed]), edge.neededType);
     }
 
     reason.Append("; move the shared types into one module");
+}
+
+// 모은 간선으로 안정 위상 정렬을 한다(OrderScriptModuleGroup 참고 — 모듈·간선 수에 n log n).
+Result<void> GroupOrderEdges(Span<const sparks::BytecodeModule* const> modules,
+                             const Array<ScriptModuleTypeEdge>& edges, Array<uint32>& order,
+                             StringBuilderBase& reason) noexcept {
+    const usize count = modules.Size();
+    Allocator& allocator = order.GetAllocator();
+    GroupAdjacency adjacency(allocator);
+    if (auto built = GroupBuildAdjacency(count, edges, adjacency); !built) {
+        return built;
+    }
+
+    Array<uint32> pending(allocator);
+    Array<uint8> placed(allocator);
+    Array<uint32> ready(allocator);
+    order.Clear();
+    if (!pending.TryResize(count) || !placed.TryResize(count) || !ready.TryReserve(count) ||
+        !order.TryReserve(count)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (uint32 at = 0; at < count; ++at) {
+        pending[at] = adjacency.dependentStart[at + 1] - adjacency.dependentStart[at];
+        placed[at] = 0;
+        if (pending[at] == 0) {
+            GroupHeapPush(ready, at);
+        }
+    }
+
+    while (!ready.IsEmpty()) {
+        const uint32 next = GroupHeapPop(ready);
+        placed[next] = 1;
+        static_cast<void>(order.TryPushBack(next)); // 예약했다
+        for (uint32 at = adjacency.neededStart[next]; at < adjacency.neededStart[next + 1]; ++at) {
+            const uint32 dependent = edges[adjacency.neededEdges[at]].dependent;
+            if (--pending[dependent] == 0) {
+                GroupHeapPush(ready, dependent);
+            }
+        }
+    }
+
+    if (order.Size() < count) {
+        AppendGroupCycle(modules, edges, adjacency, placed, reason);
+        order.Clear();
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace
@@ -195,36 +351,37 @@ StringView ScriptModuleOrderPath(const sparks::BytecodeModule& module) noexcept 
 }
 
 Result<void> CollectScriptModuleTypeEdges(Span<const sparks::BytecodeModule* const> modules,
-                                          Array<ScriptModuleTypeEdge>& edges,
-                                          Array<uint32>& matrix) noexcept {
+                                          Array<ScriptModuleTypeEdge>& edges) noexcept {
     const usize count = modules.Size();
+    Allocator& allocator = edges.GetAllocator();
     edges.Clear();
-    if (!matrix.TryResize(count * count)) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    for (usize at = 0; at < matrix.Size(); ++at) {
-        matrix[at] = 0;
-    }
-
     usize total = 0;
     for (const sparks::BytecodeModule* module : modules) {
         total += module->classes.Size() + module->types.Size();
     }
 
-    HashMap<Guid, GroupDeclaredType> declared(matrix.GetAllocator());
-    if (!declared.Reserve(total)) {
+    HashMap<Guid, GroupDeclaredType> declared(allocator);
+    HashMap<StringView, uint32> paths(allocator);
+    HashMap<uint64, uint32> pairs(allocator);
+    if (!declared.Reserve(total) || !paths.Reserve(count)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     for (uint32 index = 0; index < count; ++index) {
         const sparks::BytecodeModule& module = *modules[index];
+        // 같은 경로가 둘이면 처음 것이다(session·runtime이 같은 경로를 따로 거부한다).
+        if (module.path != sparks::NoBytecodeIndex &&
+            !paths.Insert(module.String(module.path), index)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
         for (const sparks::BytecodeClass& entry : module.classes) {
             if (entry.id.IsZero()) {
                 continue;
             }
 
-            // 같은 ID가 둘이면 처음 것이다(manifest가 ID를 하나씩 발급한다 — 링크가 따로 거부한다).
+            // 같은 ID가 둘이면 처음 것이다(manifest가 ID를 하나씩 발급한다 — 순서를 정한 뒤 둘째
+            // 클래스의 TypeRegistry 등록이 같은 TypeId를 거부하고 묶음 전체가 되돌려진다).
             if (!declared.Insert(GroupTypeGuid(entry.id),
                                  GroupDeclaredType{index, module.String(entry.name), true})) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -244,12 +401,12 @@ Result<void> CollectScriptModuleTypeEdges(Span<const sparks::BytecodeModule* con
     }
 
     GroupEdgeWork work;
-    work.modules = modules;
     work.declared = &declared;
+    work.paths = &paths;
+    work.pairs = &pairs;
     work.edges = &edges;
-    work.matrix = &matrix;
     for (uint32 index = 0; index < count; ++index) {
-        if (auto collected = work.Collect(index); !collected) {
+        if (auto collected = work.Collect(index, *modules[index]); !collected) {
             return collected;
         }
     }
@@ -259,54 +416,12 @@ Result<void> CollectScriptModuleTypeEdges(Span<const sparks::BytecodeModule* con
 
 Result<void> OrderScriptModuleGroup(Span<const sparks::BytecodeModule* const> modules,
                                     Array<uint32>& order, StringBuilderBase& reason) noexcept {
-    const usize count = modules.Size();
     Array<ScriptModuleTypeEdge> edges(order.GetAllocator());
-    Array<uint32> matrix(order.GetAllocator());
-    if (auto collected = CollectScriptModuleTypeEdges(modules, edges, matrix); !collected) {
+    if (auto collected = CollectScriptModuleTypeEdges(modules, edges); !collected) {
         return collected;
     }
 
-    // 남은 의존 수가 0인 모듈 중 목록 순서가 가장 앞인 것을 둔다(안정 위상 정렬).
-    Array<uint32> pending(order.GetAllocator());
-    Array<uint8> placed(order.GetAllocator());
-    order.Clear();
-    if (!pending.TryResize(count) || !placed.TryResize(count) || !order.TryReserve(count)) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    for (usize at = 0; at < count; ++at) {
-        pending[at] = 0;
-        placed[at] = 0;
-    }
-
-    for (const ScriptModuleTypeEdge& edge : edges) {
-        ++pending[edge.dependent];
-    }
-
-    while (order.Size() < count) {
-        uint32 ready = static_cast<uint32>(count);
-        for (uint32 at = 0; at < count && ready == count; ++at) {
-            if (placed[at] == 0 && pending[at] == 0) {
-                ready = at;
-            }
-        }
-
-        if (ready == count) {
-            AppendGroupCycle(modules, edges, matrix, placed, reason);
-            order.Clear();
-            return Result<void>::Failure(ErrorCode::Unsupported);
-        }
-
-        placed[ready] = 1;
-        static_cast<void>(order.TryPushBack(ready)); // 예약했다
-        for (uint32 other = 0; other < count; ++other) {
-            if (matrix[other * count + ready] != 0) {
-                --pending[other];
-            }
-        }
-    }
-
-    return Result<void>::Success();
+    return GroupOrderEdges(modules, edges, order, reason);
 }
 
 Result<void> OrderScriptReloadModules(Span<const sparks::BytecodeModule* const> table,
@@ -328,34 +443,38 @@ Result<void> OrderScriptReloadModules(Span<const sparks::BytecodeModule* const> 
         static_cast<void>(all.TryPushBack(module)); // 예약했다
     }
 
-    // 순환이 먼저다(순환이면 표 순서 문장보다 순환 문장이 원인이다).
-    Array<uint32> order(allocator);
-    if (auto ordered = OrderScriptModuleGroup(all.View(), order, reason); !ordered) {
-        return ordered;
-    }
-
+    // 간선은 한 번 모은다. 순환이 먼저다(순환이면 표 순서 문장보다 순환 문장이 원인이다).
     Array<ScriptModuleTypeEdge> edges(allocator);
-    Array<uint32> matrix(allocator);
-    if (auto collected = CollectScriptModuleTypeEdges(all.View(), edges, matrix); !collected) {
+    if (auto collected = CollectScriptModuleTypeEdges(all.View(), edges); !collected) {
         return collected;
     }
 
-    const usize count = all.Size();
-    for (usize at = 0; at < table.Size(); ++at) {
-        for (usize later = at + 1; later < count; ++later) {
-            const uint32 slot = matrix[at * count + later];
-            if (slot == 0) {
-                continue;
-            }
+    Array<uint32> order(allocator);
+    if (auto ordered = GroupOrderEdges(all.View(), edges, order, reason); !ordered) {
+        return ordered;
+    }
 
-            const ScriptModuleTypeEdge& edge = edges[slot - 1];
-            reason.AppendFormat("the type dependency order of Sparks modules changed: '{}' type "
-                                "'{}' now needs '{}' type '{}'; restart the script session to "
-                                "load the new order",
-                                ScriptModuleOrderPath(*all[at]), edge.dependentType,
-                                ScriptModuleOrderPath(*all[later]), edge.neededType);
-            return Result<void>::Failure(ErrorCode::Unsupported);
+    // 표 모듈이 표 뒤 모듈(남는 모듈이나 추가 모듈)을 쓰는 간선 중 (앞, 뒤) 번호가 가장 작은 것을
+    // 알린다(같은 입력이면 같은 문장).
+    const ScriptModuleTypeEdge* forward = nullptr;
+    for (const ScriptModuleTypeEdge& edge : edges) {
+        if (edge.dependent >= table.Size() || edge.needed < edge.dependent) {
+            continue;
         }
+
+        if (forward == nullptr || edge.dependent < forward->dependent ||
+            (edge.dependent == forward->dependent && edge.needed < forward->needed)) {
+            forward = &edge;
+        }
+    }
+
+    if (forward != nullptr) {
+        reason.AppendFormat("the type dependency order of Sparks modules changed: '{}' type '{}' "
+                            "now needs '{}' type '{}'; restart the script session to load the new "
+                            "order",
+                            ScriptModuleOrderPath(*all[forward->dependent]), forward->dependentType,
+                            ScriptModuleOrderPath(*all[forward->needed]), forward->neededType);
+        return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
     // 남는 모듈은 추가 모듈에 의존하지 않으므로 전체 순서에서 추가 모듈만 고르면 그 사이 순서다.

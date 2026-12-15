@@ -508,6 +508,7 @@ Result<void> HostInitializeSource(EditorAssetSourceHost::Impl& impl) noexcept {
     config.engineConfigDirectory = impl.engineConfig.View();
     config.projectConfigDirectory = desc.layout->ConfigDirectory();
     config.allocator = desc.sourceAllocator;
+    config.prepareMode = desc.prepareMode;
     const Result<void> initialized = impl.source->Initialize(config);
     lock.Release();
     if (!initialized) {

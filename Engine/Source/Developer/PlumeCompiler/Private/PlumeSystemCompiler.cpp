@@ -26,6 +26,29 @@ constexpr StringView SystemCompileInterpolatedSubject = "InterpolatedSpawn";
 constexpr StringView SystemCompilePreviousPrefix = "Particles.Previous.";
 constexpr StringView SystemCompileInitialPrefix = "Particles.Initial.";
 constexpr StringView SystemCompileParticlesPrefix = "Particles.";
+// 압축 예외 이름이다(UE ConvertFloatToHalf ConvertExceptions — 이름이 같거나 이름 + "."로 시작하면
+// 압축하지 않는다, 대소문자 무시).
+constexpr StringView SystemCompileHalfExceptions[] = {
+    "Engine.InverseDeltaTime",
+    "Engine.Time",
+    "Engine.RealTime",
+    "Engine.System.Age",
+    "Engine.System.NumEmittersAlive",
+    "Engine.System.NumEmitters",
+    "Engine.System.RandomSeed",
+    "Engine.System.NumTimeSteps",
+    "Engine.System.TimeStepFraction",
+    "Engine.System.NumParticles",
+    "Engine.NumSystemInstances",
+    "Engine.Emitter.NumParticles",
+    "Engine.Emitter.TotalSpawnedParticles",
+    "Particles.UniqueID",
+    "Particles.ID",
+    "Emitter.Age",
+    "Emitter.RandomSeed",
+    "Engine.Emitter.InstanceSeed",
+    "Particles.Lifetime",
+};
 // 다듬기 판정 실패(컴파일러 결함) 메시지의 subject다.
 constexpr StringView SystemCompileTrimSubject = "attribute trimming";
 
@@ -309,7 +332,9 @@ Result<void> SystemCompileLayout(NamePool& names, Span<const PlumeScriptAttribut
             return Result<void>::Failure(lease.Error());
         }
 
-        auto added = layout.AddVariable(lease.Value().View(), attribute.type);
+        auto added = layout.AddVariable(lease.Value().View(), attribute.storageType.IsValid()
+                                                                  ? attribute.storageType
+                                                                  : attribute.type);
         if (!added && added.Error() == ErrorCode::OutOfMemory) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
@@ -361,6 +386,86 @@ Result<void> SystemCompileKeepSources(const PlumeDataSetLayout& layout, Array<ui
     }
 
     return Result<void>::Success();
+}
+
+// 압축 저장 타입이다(UE ConvertFloatToHalf 표 — 바꾸지 않는 타입이면 무효).
+PlumeTypeId SystemCompileHalfOf(PlumeTypeId type) noexcept {
+    if (type == PlumeTypes::Float) {
+        return PlumeTypes::Half;
+    }
+
+    if (type == PlumeTypes::Vec2) {
+        return PlumeTypes::HalfVec2;
+    }
+
+    if (type == PlumeTypes::Vec3) {
+        return PlumeTypes::HalfVec3;
+    }
+
+    if (type == PlumeTypes::Vec4 || type == PlumeTypes::Color || type == PlumeTypes::Quat) {
+        return PlumeTypes::HalfVec4;
+    }
+
+    return PlumeTypeId();
+}
+
+// 압축 예외 이름과 부분 이름이 맞는가(UE SearchArrayForPartialNameMatch — 같거나 예외 + "."로
+// 시작).
+bool SystemCompileHalfException(StringView text) noexcept {
+    for (const StringView exception : SystemCompileHalfExceptions) {
+        if (EqualsIgnoringAsciiCase(text, exception)) {
+            return true;
+        }
+
+        if (text.ByteCount() > exception.ByteCount() && text.StartsWith(exception) &&
+            text.Data()[exception.ByteCount()] == '.') {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 압축이다(PU4e2b — UE ConvertFloatToHalf): 입자 속성의 float 계열을 half 저장 타입으로 둔다.
+// 예외 이름(부분 이름)과 Previous 수식 속성의 원 이름이 예외인 것은 두지 않는다(Initial은 원
+// 이름으로 보지 않는다 — UE). 바꾼 것이 있으면 참이다. 오류는 할당 실패뿐이다.
+Result<bool> SystemCompileCompress(NamePool& names,
+                                   Array<PlumeScriptAttribute>& attributes) noexcept {
+    bool changed = false;
+    for (PlumeScriptAttribute& attribute : attributes) {
+        const PlumeTypeId storage = SystemCompileHalfOf(attribute.type);
+        if (!storage.IsValid()) {
+            continue;
+        }
+
+        auto lease = names.Acquire(attribute.name);
+        if (!lease) {
+            return Result<bool>::Failure(lease.Error());
+        }
+
+        const StringView text = lease.Value().View();
+        if (SystemCompileHalfException(text)) {
+            continue;
+        }
+
+        if (text.StartsWith(SystemCompilePreviousPrefix)) {
+            StringBuilder<> source(detail::PlumeCompilerAllocator());
+            const usize prefix = SystemCompilePreviousPrefix.ByteCount();
+            if (!source.TryAppend(SystemCompileParticlesPrefix) ||
+                !source.TryAppend(text.SliceBytes(prefix, text.ByteCount() - prefix))) {
+                return Result<bool>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            if (SystemCompileHalfException(source.View())) {
+                continue;
+            }
+        }
+
+        attribute.storageType = storage;
+        changed = true;
+    }
+
+    return Result<bool>::Success(changed);
 }
 
 // 다듬기 판정이다(PU4e2b — 06.12.11 다듬기 1–4). 단계 4의 두 입자 스크립트 IR에서 남길 속성을
@@ -612,6 +717,7 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
         }
 
         // 다듬기(두 스크립트가 모두 성공했을 때만 — 오류가 있으면 그대로).
+        bool recompile = false;
         if (request.trimAttributes && slot.particleSpawn.succeeded &&
             slot.particleUpdate.succeeded) {
             Array<PlumeScriptAttribute> kept(allocator);
@@ -630,11 +736,26 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
                 }
             } else if (trimmed.Value()) {
                 particles = Move(kept);
-                if (auto compiled = compileParticles(slot.trimmedAttributes.View()); !compiled) {
-                    return Out::Failure(compiled.Error());
-                }
+                recompile = true;
             } else {
                 slot.trimmedAttributes.Clear();
+            }
+        }
+
+        // 압축(다듬은 뒤, 두 스크립트가 모두 성공했을 때만).
+        if (request.compressAttributes && slot.particleSpawn.succeeded &&
+            slot.particleUpdate.succeeded) {
+            auto compressed = SystemCompileCompress(names, particles);
+            if (!compressed) {
+                return Out::Failure(compressed.Error());
+            }
+
+            recompile = recompile || compressed.Value();
+        }
+
+        if (recompile) {
+            if (auto compiled = compileParticles(slot.trimmedAttributes.View()); !compiled) {
+                return Out::Failure(compiled.Error());
             }
         }
 

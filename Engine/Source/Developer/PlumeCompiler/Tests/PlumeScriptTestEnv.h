@@ -395,6 +395,11 @@ struct ScriptRun {
             data.AddIntOut();
         }
 
+        for (uint32 index = 0; index < compiled.particleLayout.HalfComponentCount(); ++index) {
+            data.AddHalfIn();
+            data.AddHalfOut();
+        }
+
         Need(static_cast<bool>(uniforms.TryResize(compiled.vm.uniformCount)), "uniforms failed");
         for (uint32& slot : uniforms) {
             slot = 0;
@@ -409,6 +414,15 @@ struct ScriptRun {
 
     void SetFloat(StringView name, uint32 component, usize row, float value) noexcept {
         data.floatIn[Variable(name).floatStart + component][row] = FloatBits(value);
+    }
+
+    // half 열(압축 속성)의 binary16 bit다.
+    void SetHalf(StringView name, uint32 component, usize row, uint16 bits) noexcept {
+        data.halfIn[Variable(name).halfStart + component][row] = bits;
+    }
+
+    uint16 OutHalf(StringView name, uint32 component, usize row) noexcept {
+        return data.halfOut[Variable(name).halfStart + component][row];
     }
 
     void SetInt(StringView name, uint32 component, usize row, int32 value) noexcept {

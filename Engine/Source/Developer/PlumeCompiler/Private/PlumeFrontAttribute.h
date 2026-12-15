@@ -10,6 +10,8 @@ namespace rocks::plume_compiler_detail {
 struct FrontAttribute {
     Name name;
     PlumeTypeId type;
+    // 데이터셋 열 저장 타입이다(압축이면 half 계열, 아니면 type).
+    PlumeTypeId storage;
     uint32 floatStart = 0;
     uint32 intStart = 0;
     uint32 halfStart = 0;
