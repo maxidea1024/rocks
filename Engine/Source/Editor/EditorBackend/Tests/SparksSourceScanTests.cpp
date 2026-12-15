@@ -8,7 +8,7 @@
 // 가장 늦은 수정 시각, 빼는 경로(점 폴더·최상위 out·Saved·Intermediate — 깊은 out은 빼지 않음),
 // 없는 폴더·빈 경로, 경로 규칙(IsSparksExcludedPath), 원천 이름(IsSparksSourceFileName),
 // fingerprint (32.97절 b-D3 — 같은 원천 같음, 크기·시각·이름·빠지는 곳 밖 원천 더함에 다름, 빠지는
-// 곳은 무관)를 본다.
+// 곳은 무관), 원천 폴더 알림(32.98절 c-D8)을 본다.
 namespace sparks_source_scan_tests_file {
 
 using namespace rocks;
@@ -22,6 +22,42 @@ constexpr int64 OlderTicks = 638000000000000000;
 constexpr int64 PackageTicks = 638000000100000000;
 constexpr int64 NewestTicks = 638000000200000000;
 constexpr int64 ExcludedTicks = 638000000900000000;
+// 알림 받은 폴더 칸 수·폴더 경로 byte 칸이다.
+constexpr usize ScanFolderSlots = 8;
+constexpr usize ScanFolderBytes = 64;
+
+// 원천 폴더 알림을 모은다.
+struct ScanFolders {
+    static void Record(StringView relative, void* context) noexcept {
+        auto& self = *static_cast<ScanFolders*>(context);
+        if (self.count >= ScanFolderSlots || relative.ByteCount() >= ScanFolderBytes) {
+            self.overflow = true;
+            return;
+        }
+
+        for (usize at = 0; at < relative.ByteCount(); ++at) {
+            self.names[self.count][at] = relative.Data()[at];
+        }
+
+        self.bytes[self.count] = relative.ByteCount();
+        ++self.count;
+    }
+
+    bool Has(StringView relative) const noexcept {
+        for (usize index = 0; index < count; ++index) {
+            if (StringView(names[index], bytes[index]) == relative) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    char names[ScanFolderSlots][ScanFolderBytes]{};
+    usize bytes[ScanFolderSlots]{};
+    usize count = 0;
+    bool overflow = false;
+};
 
 } // namespace
 
@@ -46,6 +82,27 @@ TEST(SparksSourceScan_CountsSourcesOutsideExcludedFolders) {
     CHECK(scan.packages == 1);
     CHECK(scan.sources == 3);
     CHECK(scan.newestModifiedTicks == NewestTicks);
+
+    // 원천이 든 폴더마다 한 번(원천 없는 Scripts·빠지는 곳은 없음), 같은 결과다.
+    ScanFolders folders;
+    SparksSourceScan visited;
+    REQUIRE(ScanSparksSources(platform::PhysicalFileSystem(), project.Root(), visited,
+                              &ScanFolders::Record, &folders));
+    CHECK(visited.SameSources(scan));
+    CHECK(!folders.overflow);
+    CHECK(folders.count == 3);
+    CHECK(folders.Has("Scripts/Game"));
+    CHECK(folders.Has("Scripts/Game/Sub"));
+    CHECK(folders.Has("Scripts/Game/out"));
+    CHECK(!folders.Has("Scripts"));
+
+    // 프로젝트 폴더 자신의 원천은 빈 상대 경로다.
+    REQUIRE(project.Write("Root.spark", OlderTicks));
+    ScanFolders rooted;
+    REQUIRE(ScanSparksSources(platform::PhysicalFileSystem(), project.Root(), visited,
+                              &ScanFolders::Record, &rooted));
+    CHECK(rooted.count == 4);
+    CHECK(rooted.Has(""));
 }
 
 TEST(SparksSourceScan_FingerprintFollowsSources) {

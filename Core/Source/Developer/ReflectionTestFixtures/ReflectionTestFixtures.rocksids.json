@@ -1693,6 +1693,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::EditCompanionChild::extra",
+      "id": "ee05b2905d76492a9b8d5f5664868cb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditCompanionTarget::marker",
+      "id": "3b3030b7263441c8bc662364630f8eb4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditCompanionTarget::partner",
+      "id": "9d2448a3096a4c66ad6cb0093b124062",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditCompanionTarget::value",
+      "id": "09163a91140f42fdbb474f460514ad5c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::EditTarget::level",
       "id": "5612f60469f44a7f9bab4d0952b3b0c3",
       "aliases": [],
@@ -6926,6 +6954,20 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::DeprecatedThing",
       "id": "be2f1ca481b44af2927458fc1bd8e94e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::EditCompanionChild",
+      "id": "de5b79f266164df688682e2ba3e503c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::EditCompanionTarget",
+      "id": "325f7375f4eb45248e3a38f84ba7735a",
       "aliases": [],
       "retired": false
     },

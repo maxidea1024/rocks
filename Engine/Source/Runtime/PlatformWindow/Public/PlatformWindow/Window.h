@@ -510,6 +510,18 @@ enum class DesktopSessionState : uint8 {
 //   }
 ROCKS_PLATFORMWINDOW_API DesktopSessionState QueryDesktopSessionState() noexcept;
 
+// 이 프로세스의 데스크톱 세션이 잠겨 있는지다(잠금 화면 — Windows LogonUI). 잠긴 동안에는 창
+// present가 막혀 프레임 시간이 늘어나므로 시간을 재는 실행(UiDemo --budget —
+// Docs/Design/UiToolkit 50.2절)이 확인한다. Windows는
+// WTSQuerySessionInformation(WTSSessionInfoEx)의 SessionFlags로 묻는다 (Windows 10 이상의 값 —
+// Windows 7·Server 2008 R2는 잠금·풀림 값이 반대라 지원하지 않는다). 오류: 조회 실패는 IoError,
+// 상태를 알 수 없으면 NotFound, 다른 플랫폼은 Unsupported다. 어느 스레드에서나 부를 수 있다.
+//
+// 사용 예:
+//   auto locked = platform::QueryDesktopSessionLocked();
+//   if (!locked || locked.Value()) { /* 재지 않는다 */ }
+ROCKS_PLATFORMWINDOW_API Result<bool> QueryDesktopSessionLocked() noexcept;
+
 // 이 스레드로 다른 스레드가 보낸(SendMessage) 메시지만 처리한다. 입력 같은 게시 메시지는 큐에 남아
 // 다음 PumpEvents가 처리하므로 창 콜백이 다시 불리지 않는다. 렌더 lane을 기다리는 동안의 펌프로
 // 쓴다 — 렌더 lane의 스왑 체인 크기 변경·present가 창 스레드로 보낸 메시지를 기다리다 교착하지 않게

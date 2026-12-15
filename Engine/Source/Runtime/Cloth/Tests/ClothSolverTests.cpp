@@ -86,6 +86,8 @@ bool SolverTestPrepare(ClothingData& data) noexcept {
 
 ClothSolverFrame SolverTestFrame(const Mat4* bones, usize count, float delta) noexcept {
     ClothSolverFrame frame;
+    // 이 시험 값은 smoothing 없는 delta 기준이다(10.2.2절).
+    frame.timeStepSmoothing = false;
     frame.deltaTime = delta;
     frame.boneMatrices = Span<const Mat4>(bones, count);
     return frame;
@@ -462,6 +464,8 @@ TEST(ClothSolver_GravitySelection) {
     config.gravity = Vec3(0.0f, 0.0f, -500.0f);
     config.gravityScale = 2.0f;
     ClothSolverFrame frame;
+    // 이 시험 값은 smoothing 없는 delta 기준이다(10.2.2절).
+    frame.timeStepSmoothing = false;
     frame.gravity = Vec3(0.0f, 0.0f, -100.0f);
     CHECK(cloth_solver::ClothGravity(config, frame) == Vec3(0.0f, 0.0f, -500.0f));
 
@@ -546,14 +550,14 @@ TEST(ClothSolver_KinematicFollowsInterpolatedSkin) {
     state.invM[0] = 0.0f;
     state.animPositions[0] = Vec3(0.0f, 0.0f, 10.0f);
     ClothSolverLod& lod = direct.cloth.lods[0];
-    // 1/7은 10 / delta(70)와 10 × (1 / delta)(69.99999)가 갈린다 — skin 속도는 성분마다 나눈다.
     const float delta = 1.0f / 7.0f;
     const float substepDelta = delta / 2.0f;
 
-    cloth_solver::PreSimulation(state, lod, delta);
+    // 그룹 변환 항등·원점 이동 0의 시뮬레이션 전 변환(10.2.5절)이다. 성분 나눗셈은
+    // ClothInertia_PreSimulationTransforms가 본다.
+    state.p[0] = state.x[0];
+    state.animVelocities[0] = (state.animPositions[0] - state.oldAnimPositions[0]) / delta;
     const Vec3 skinVelocity = Vec3(0.0f, 0.0f, 10.0f) / delta;
-    CHECK(state.animVelocities[0] == skinVelocity);
-    CHECK(!(state.animVelocities[0] == Vec3(0.0f, 0.0f, 10.0f) * (1.0f / delta)));
     cloth_solver::InterpolateAnimation(state, lod, 0.5f);
     cloth_solver::AdvanceOneTimeStep(state, direct.cloth, lod, substepDelta, 1);
     CHECK(state.x[0] == Vec3(0.0f, 0.0f, 5.0f));

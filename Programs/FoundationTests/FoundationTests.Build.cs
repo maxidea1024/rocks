@@ -194,7 +194,9 @@ public abstract class TestsModule : ModuleRules
         // (Docs/Design/NodeGraph section 11.4 NG5a).
         ["GraphView"] = ["ObjectSerialization", "AssetTestFixtures", "ContentHashing"],
         // The shell autosave tests write copies of test asset packages from an editor package set (Docs/Design/RocksStrata section 32.5).
-        ["EditorFramework"] = ["AssetTestFixtures"],
+        // The shell Sparks reload test (Docs/Design/ScriptRuntime/35-EI6f.ko.md section 32.98) starts a Tryout session with the EditorBackend
+        // session test support and the script game service.
+        ["EditorFramework"] = ["AssetTestFixtures", "ScriptGame", "ScriptWorld"],
         ["Engine"] = ["ConfigTestFixtures", "WorldTestFixtures"],
         // The renderer settings tests register the renderer CVars in a Config test fixture context (Docs/Design/Renderer section 22.9.2).
         // The OS file drop target round trip (Docs/Design/UiToolkit section 36.9).
@@ -268,6 +270,9 @@ public abstract class TestsModule : ModuleRules
         // The terrain asset tests (Docs/Design/Terrain section 12.1, TN2a) use the asset test support, which includes ContentHashing. The
         // terrain actor tests (TN2b1) save and read the terrain actors with the graph codec.
         ["Terrain"] = ["AssetTestFixtures", "ConfigTestFixtures", "ObjectSerialization"],
+        // The terrain tryout copy test (Docs/Design/Terrain section 12.1 "edit source hook", TN2f) encodes an edit World level with
+        // LevelAssetsEditor and adopts it into a Tryout World with types registered by the asset test support.
+        ["TerrainTools"] = ["AssetDatabase", "AssetTestFixtures", "ContentHashing", "LevelAssetsEditor"],
         ["NodeGraph"] = ["ReflectionText"],
         ["NodeGraphTools"] = ["ReflectionTestFixtures"],
         ["ObjectRuntime"] = ["CoreTypeBindings", "GcSoak", "ObjectSerialization", "ReflectionTestFixtures"],

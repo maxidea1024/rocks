@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Math/Quaternion.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 
@@ -9,6 +10,10 @@
 // ClothSolver의 입자·천 목록이다(Docs/Design/ClothSimulation 9.2.1절 — UE PBDEvolution 입자와
 // FClothingSimulationSolver 배열). 모든 천 LOD의 입자를 한 배열에 구간으로 모은다.
 namespace rocks {
+
+// solver delta의 처음 값이다(UE FClothingSimulationSolver DeltaTime = (FSolverReal)(1. / 30.) —
+// ChaosClothingSimulationSolver.cpp:118, 187).
+inline constexpr float ClothInitialDeltaTime = static_cast<float>(1.0 / 30.0);
 
 struct ClothSolverState {
     explicit ClothSolverState(Allocator& allocator) noexcept
@@ -41,6 +46,16 @@ struct ClothSolverState {
     // AddCloth가 정한다).
     Vec3d solverOrigin{0.0, 0.0, 0.0};
     double solverScale = 1.0;
+    // 지난 Update 자리 끝의 원점이다(UE OldLocalSpaceLocation — 10.2.2절).
+    Vec3d oldSolverOrigin{0.0, 0.0, 0.0};
+    // 컴포넌트 공간 관성 비율에 쓰는 컴포넌트 회전이다(UE LocalSpaceRotation — 첫 AddCloth와 delta
+    // > 0 Step에서만 frame componentToWorld 회전으로 바꾼다. delta 0 Update 자리는 이 값을 쓴다).
+    Quatd componentRotation = Quatd::Identity();
+    // 마지막 Update 자리의 delta(smoothing 뒤 — UE DeltaTime)와 관성 비율(UE VelocityScale)이다.
+    float deltaTime = ClothInitialDeltaTime;
+    double velocityScale = 1.0;
+    // delta > 0 Step을 한 번이라도 마쳤는가다(UE PrevSimulationTime ≠ 0 — 아니면 문맥 reset).
+    bool simulated = false;
     // 마지막으로 진행한 Step의 반복·substep 수다(진행하지 않았으면 0).
     uint32 lastIterationCount = 0;
     uint32 lastSubstepCount = 0;

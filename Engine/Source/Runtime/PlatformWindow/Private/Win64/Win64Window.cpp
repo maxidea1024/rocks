@@ -3118,6 +3118,32 @@ DesktopSessionState QueryDesktopSessionState() noexcept {
     return state;
 }
 
+Result<bool> QueryDesktopSessionLocked() noexcept {
+    LPWSTR buffer = nullptr;
+    DWORD bytes = 0;
+    if (!WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION,
+                                     WTSSessionInfoEx, &buffer, &bytes) ||
+        buffer == nullptr) {
+        return Result<bool>::Failure(ErrorCode::IoError);
+    }
+
+    Result<bool> locked = Result<bool>::Failure(ErrorCode::NotFound);
+    if (bytes >= sizeof(WTSINFOEXW)) {
+        const auto* info = reinterpret_cast<const WTSINFOEXW*>(buffer);
+        if (info->Level == 1) {
+            const LONG flags = info->Data.WTSInfoExLevel1.SessionFlags;
+            if (flags == WTS_SESSIONSTATE_LOCK) {
+                locked = Result<bool>::Success(true);
+            } else if (flags == WTS_SESSIONSTATE_UNLOCK) {
+                locked = Result<bool>::Success(false);
+            }
+        }
+    }
+
+    WTSFreeMemory(buffer);
+    return locked;
+}
+
 // 메인 스레드를 나누지 않는 플랫폼이다(Docs/Design/MacPlatform.ko.md 3절).
 int RunMainThreadHost(int (*body)(void*) noexcept, void* context, void (*)(int) noexcept) noexcept {
     return body(context);

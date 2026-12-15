@@ -9,13 +9,15 @@
 #include <Base/PlacementNew.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Guid.h>
 #include <Object/FieldValueSame.h>
 #include <Object/ObjectBatchPublish.h>
 #include <Object/ObjectRegistry.h>
 
 // 편집 진입점(Object/EditObjects.h — Docs/Design/ChangeNotification.ko.md CN-D17–CN-D19·CN-D27)의
-// 구현이다: 관찰자 발행, 다중 선택 순서(같은 값 제외 → CanEdit → Before → 쓰기 → After), 짝
-// 불변식, Interactive 편집, undo 기록·적용(CN-D28)과 그 둘이 함께 쓰는 setter 없는 원자 되쓰기.
+// 구현이다: 관찰자 발행, 다중 선택 순서(같은 값 제외 → CanEdit → 동반 필드 → Before → 쓰기 →
+// After), 짝 불변식, Interactive 편집, undo 기록·적용(CN-D28)과 그 둘이 함께 쓰는 setter 없는 원자
+// 되쓰기.
 namespace rocks {
 
 namespace {
@@ -165,6 +167,8 @@ struct EditRun {
     uint64 limit = 0;
     // 편집 진입점 호출의 번호다(EditBatch::serial).
     uint64 serial = 0;
+    // 편집 동반 필드다(CN-D31 — (1b)에서 모은 뒤 Before·After·Cancelled batch에 싣는다).
+    Span<const EditCompanion> companions{};
 
     EditChange Change(uint32 objectIndex, uint32 itemIndex, EditChangeKind kind) const noexcept {
         const EditItem& item = items[itemIndex];
@@ -181,7 +185,7 @@ struct EditRun {
     }
 
     EditBatch Batch(EditChangeKind kind, Span<const EditObjectResult> results) const noexcept {
-        return EditBatch{objects, items, origin, kind, results, {}, serial};
+        return EditBatch{objects, items, origin, kind, results, {}, serial, companions};
     }
 
     template <class Call>
@@ -313,6 +317,81 @@ struct EditRun {
         return Result<void>::Success();
     }
 };
+
+// (1b) 객체·항목마다 동반 필드 hook이다(Docs/Design/ChangeNotification.ko.md CN-D31): 객체마다 알린
+// 필드를 검사해(그 형의 최상위 필드여야 한다) 같은 객체 안의 중복과 편집 항목의 최상위 필드를 빼고
+// out에 objectIndex 순으로 둔다. hook은 kind로 만든 EditChange를 받는다(같은 편집의 BeforeEdit와
+// 같다). 실패하면 원인을 남기고 그 오류다(out은 그대로 버린다).
+Result<void> CollectCompanions(const EditRun& run, EditChangeKind kind,
+                               Array<EditCompanion>& out) noexcept {
+    Array<Guid> fields(run.registry.ObjectAllocator());
+    for (uint32 objectIndex = 0; objectIndex < run.objects.Size(); ++objectIndex) {
+        const ObjectHandle object = run.objects[objectIndex];
+        auto lease = run.registry.AcquireType(run.access, object);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        const TypeLease& type = lease.Value();
+        const auto collect = type.Ops().editHooks.collectEditCompanions;
+        if (!collect) {
+            continue;
+        }
+
+        auto borrowed = run.registry.Resolve<Object>(run.access, object);
+        if (!borrowed) {
+            return Result<void>::Failure(borrowed.Error());
+        }
+
+        auto target = borrowed.Value().Get();
+        if (!target) {
+            return Result<void>::Failure(target.Error());
+        }
+
+        fields.Clear();
+        for (uint32 item = 0; item < run.items.Size(); ++item) {
+            const EditChange change = run.Change(objectIndex, item, kind);
+            EditCompanions companions(change, fields);
+            ObjectAccessScope scope(run.access);
+            if (auto collected = collect(*target.Value(), companions); !collected) {
+                Log::Error(LogObjectEdit,
+                           "Edit companions of {Type} #{Slot} could not be collected: {Error}",
+                           type.Name(), object.slot, StringView(ErrorCodeName(collected.Error())));
+                return collected;
+            }
+        }
+
+        const usize start = out.Size();
+        for (const Guid& field : fields) {
+            if (type.FieldIndex(field) == TypeLease::NoField) {
+                Log::Error(LogObjectEdit,
+                           "Edit companions of {Type} name field {Field}, which is not a "
+                           "top-level field of the type",
+                           type.Name(), field);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            bool listed = false;
+            for (const EditItem& item : run.items) {
+                listed = listed || item.path.steps[0].fieldId == field;
+            }
+
+            for (usize index = start; !listed && index < out.Size(); ++index) {
+                listed = out[index].field == field;
+            }
+
+            if (listed) {
+                continue;
+            }
+
+            if (auto pushed = out.TryPushBack(EditCompanion{objectIndex, field}); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
 
 // 쓰기 하나를 결과에 더한다.
 void Tally(const EditWrite& write, EditOutcome& outcome) noexcept {
@@ -654,19 +733,25 @@ Result<EditOutcome> EditObjects(ObjectRegistry& registry, const ObjectAccessCont
     }
 
     EditObservers* observers = registry.GetEditObservers();
-    const EditRun run{registry,
-                      access,
-                      request.items,
-                      request.origin,
-                      objects.View(),
-                      requests.View(),
-                      observers,
-                      EditDispatch::Limit(observers),
-                      registry.NextEditSerial()};
+    EditRun run{registry,
+                access,
+                request.items,
+                request.origin,
+                objects.View(),
+                requests.View(),
+                observers,
+                EditDispatch::Limit(observers),
+                registry.NextEditSerial()};
     if (auto allowed = run.CheckCanEdit(); !allowed) {
         return Result<EditOutcome>::Failure(allowed.Error());
     }
 
+    Array<EditCompanion> companions(registry.ObjectAllocator());
+    if (auto collected = CollectCompanions(run, EditChangeKind::General, companions); !collected) {
+        return Result<EditOutcome>::Failure(collected.Error());
+    }
+
+    run.companions = companions.View();
     Array<uint32> succeeded(registry.ObjectAllocator());
     Array<EditObjectResult> results(registry.ObjectAllocator());
     if (auto sized = succeeded.TryResize(objects.Size()); !sized) {
@@ -711,8 +796,9 @@ Result<EditOutcome> EditField(ObjectRegistry& registry, const ObjectAccessContex
                        &FieldWrite, &edit, &FieldDiffers);
 }
 
-// 진행 중인 Interactive 편집이다. 접근 문맥은 복사해 둔다. 시작 값 상자는 객체 × 고유 최상위
-// 필드(tops) 순서다(undo 기록과 같은 상자 — CN-D28). open은 객체마다 열린 짝의 항목 수(Begin의
+// 진행 중인 Interactive 편집이다. 접근 문맥은 복사해 둔다. 시작 값 상자는 객체마다 항목의 고유
+// 최상위 필드 다음에 그 객체의 동반 필드(CN-D31) 순서다(boxFields — 객체 i는 boxStarts[i]부터
+// boxStarts[i + 1] 전, undo 기록과 같은 상자 — CN-D28). open은 객체마다 열린 짝의 항목 수(Begin의
 // BeforeEdit — 다음 갱신이 생략하고 그 갱신의 AfterEdit가 닫는다), succeeded·results·prepared는
 // Begin에서 확보한 갱신·취소용 배열이다(Cancel — 소멸자 포함 — 은 할당하지 않는다).
 struct InteractiveEdit::State {
@@ -720,7 +806,8 @@ struct InteractiveEdit::State {
           const EditRequest& request) noexcept
         : registry(registry_), access(access_), items(request.items), origin(request.origin),
           objects(registry_.ObjectAllocator()), requests(registry_.ObjectAllocator()),
-          tops(registry_.ObjectAllocator()), open(registry_.ObjectAllocator()),
+          companions(registry_.ObjectAllocator()), boxFields(registry_.ObjectAllocator()),
+          boxStarts(registry_.ObjectAllocator()), open(registry_.ObjectAllocator()),
           succeeded(registry_.ObjectAllocator()), results(registry_.ObjectAllocator()),
           prepared(registry_.ObjectAllocator()), boxPointers(registry_.ObjectAllocator()) {
     }
@@ -741,7 +828,16 @@ struct InteractiveEdit::State {
 
     EditRun Run() const noexcept {
         return EditRun{registry,        access,    items, origin, objects.View(),
-                       requests.View(), observers, limit, serial};
+                       requests.View(), observers, limit, serial, companions.View()};
+    }
+
+    // 객체 하나의 시작 값 상자 자리 수와 필드다.
+    usize BoxCount(uint32 object) const noexcept {
+        return boxStarts[object + 1] - boxStarts[object];
+    }
+
+    Span<const Guid> BoxFields(uint32 object) const noexcept {
+        return Span<const Guid>(boxFields.Data() + boxStarts[object], BoxCount(object));
     }
 
     // 갱신·취소가 hook·관찰자를 부르는 동안 켜 둔다(같은 편집의 재진입 Busy).
@@ -775,11 +871,15 @@ struct InteractiveEdit::State {
     Array<ObjectHandle> objects;
     // objects[i]의 Begin 요청 색인이다(갱신·Commit 쓰기 콜백의 objectIndex).
     Array<uint32> requests;
-    Array<Guid> tops;
+    // Begin에서 모은 동반 필드다(Commit·Cancel까지 같은 목록 — EditBatch::companions).
+    Array<EditCompanion> companions;
+    Array<Guid> boxFields;
+    // 객체마다 boxFields 시작 자리다(객체 수 + 1 — 끝은 boxFields 크기).
+    Array<usize> boxStarts;
     Array<uint32> open;
     Array<uint32> succeeded;
     Array<EditObjectResult> results;
-    // Cancel의 원자 교환 준비 자리다(고유 최상위 필드 수 — Begin에서 확보).
+    // Cancel의 원자 교환 준비 자리다(객체 하나의 상자 수 중 가장 큰 수 — Begin에서 확보).
     PreparedSlots prepared;
     DetachedValue* boxes = nullptr;
     // boxes 원소의 주소표다(Cancel이 객체마다 UndoTarget과 같은 포인터 view로 넘긴다).
@@ -799,24 +899,70 @@ struct InteractiveEdit::State {
 
 namespace {
 
-// 객체마다 최상위 필드 시작 값(메모리 — getter를 거치지 않는다)을 상자로 두고 Cancel의 준비 자리를
-// 확보한다.
-Result<void> DetachStartValues(InteractiveEdit::State& state) noexcept {
+// 동반 필드(형이 고른 필드 — 호출자는 원인을 모른다)의 시작 값을 둘 수 없으면 원인을 남긴다(강한
+// 참조는 Unsupported — Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.9절 4). 항목 필드는
+// 호출자가 고른 것이라 남기지 않는다.
+void LogCompanionCaptureFailure(const InteractiveEdit::State& state, uint32 object, usize index,
+                                ErrorCode error) noexcept {
     for (const EditItem& item : state.items) {
-        const Guid field = item.path.steps[0].fieldId;
-        bool seen = false;
-        for (const Guid& top : state.tops) {
-            seen = seen || top == field;
-        }
-
-        if (!seen) {
-            if (auto pushed = state.tops.TryPushBack(field); !pushed) {
-                return pushed;
-            }
+        if (item.path.steps[0].fieldId == state.boxFields[index]) {
+            return;
         }
     }
 
-    const usize count = state.objects.Size() * state.tops.Size();
+    auto lease = state.registry.AcquireType(state.access, state.objects[object]);
+    const StringView type = lease ? lease.Value().Name() : StringView("(unknown type)");
+    Log::Error(LogObjectEdit,
+               "Edit companion {Field} of {Type} #{Slot} cannot keep a start value for an "
+               "interactive edit: {Error}",
+               state.boxFields[index], type, state.objects[object].slot,
+               StringView(ErrorCodeName(error)));
+}
+
+// 객체마다 항목 최상위 필드와 그 객체의 동반 필드(CN-D31)의 시작 값(메모리 — getter를 거치지
+// 않는다)을 상자로 두고 Cancel의 준비 자리를 확보한다.
+Result<void> DetachStartValues(InteractiveEdit::State& state) noexcept {
+    usize widest = 0;
+    usize companion = 0;
+    for (uint32 object = 0; object < state.objects.Size(); ++object) {
+        const usize start = state.boxFields.Size();
+        if (auto pushed = state.boxStarts.TryPushBack(start); !pushed) {
+            return pushed;
+        }
+
+        for (const EditItem& item : state.items) {
+            const Guid field = item.path.steps[0].fieldId;
+            bool seen = false;
+            for (usize index = start; index < state.boxFields.Size(); ++index) {
+                seen = seen || state.boxFields[index] == field;
+            }
+
+            if (!seen) {
+                if (auto pushed = state.boxFields.TryPushBack(field); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        // 동반 필드는 이미 중복·항목 필드를 뺐다(CollectCompanions).
+        for (; companion < state.companions.Size() &&
+               state.companions[companion].objectIndex == object;
+             ++companion) {
+            if (auto pushed = state.boxFields.TryPushBack(state.companions[companion].field);
+                !pushed) {
+                return pushed;
+            }
+        }
+
+        const usize width = state.boxFields.Size() - start;
+        widest = width > widest ? width : widest;
+    }
+
+    if (auto pushed = state.boxStarts.TryPushBack(state.boxFields.Size()); !pushed) {
+        return pushed;
+    }
+
+    const usize count = state.boxFields.Size();
     Allocator& allocator = state.registry.ObjectAllocator();
     auto memory = allocator.Allocate(sizeof(DetachedValue) * count, alignof(DetachedValue));
     if (!memory) {
@@ -836,18 +982,19 @@ Result<void> DetachStartValues(InteractiveEdit::State& state) noexcept {
         state.boxPointers[index] = state.boxes + index;
     }
 
-    for (usize object = 0; object < state.objects.Size(); ++object) {
-        for (usize top = 0; top < state.tops.Size(); ++top) {
-            if (auto captured = CaptureUndoValue(state.registry, state.access,
-                                                 state.objects[object], state.tops[top],
-                                                 state.boxes[object * state.tops.Size() + top]);
+    for (uint32 object = 0; object < state.objects.Size(); ++object) {
+        for (usize index = state.boxStarts[object]; index < state.boxStarts[object + 1]; ++index) {
+            if (auto captured =
+                    CaptureUndoValue(state.registry, state.access, state.objects[object],
+                                     state.boxFields[index], state.boxes[index]);
                 !captured) {
+                LogCompanionCaptureFailure(state, object, index, captured.Error());
                 return captured;
             }
         }
     }
 
-    return state.prepared.Reserve(state.tops.Size());
+    return state.prepared.Reserve(widest);
 }
 
 // 이번 갱신의 객체마다 BeforeEdit다: 짝이 열린 객체는 생략하고(Begin의 BeforeEdit가 이 갱신의
@@ -957,18 +1104,28 @@ Result<InteractiveEdit> InteractiveEdit::Begin(ObjectRegistry& registry,
     state.observers = registry.GetEditObservers();
     state.limit = EditDispatch::Limit(state.observers);
     state.serial = registry.NextEditSerial();
-    const EditRun run = state.Run();
-    if (auto allowed = run.CheckCanEdit(); !allowed) {
+    // hook(CanEdit·동반 필드·BeforeEdit)·관찰자 안의 다른 편집도 Busy다(개정 12 — 진행 중 표시는
+    // Begin의 첫 hook보다 먼저 올린다, Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.9절 4 개정
+    // 11. 실패하면 State 소멸이 내린다).
+    state.counted = true;
+    registry.AdjustInteractiveEdits(1);
+    if (auto allowed = state.Run().CheckCanEdit(); !allowed) {
         return Result<InteractiveEdit>::Failure(allowed.Error());
+    }
+
+    // 동반 필드는 Begin에서 한 번 모은다(갱신·Commit은 다시 모으지 않는다 — UE도 drag 시작의
+    // Modify 한 번이 기록이다).
+    if (auto collected =
+            CollectCompanions(state.Run(), EditChangeKind::Interactive, state.companions);
+        !collected) {
+        return Result<InteractiveEdit>::Failure(collected.Error());
     }
 
     if (auto detached = DetachStartValues(state); !detached) {
         return Result<InteractiveEdit>::Failure(detached.Error());
     }
 
-    // hook·관찰자 안의 다른 편집도 Busy다(개정 12 — 진행 중 표시는 Before보다 먼저 올린다).
-    state.counted = true;
-    registry.AdjustInteractiveEdits(1);
+    const EditRun run = state.Run();
     if (auto before = run.RunBefore(EditChangeKind::Interactive); !before) {
         return Result<InteractiveEdit>::Failure(before.Error());
     }
@@ -1050,17 +1207,17 @@ Result<void> InteractiveEdit::Cancel() noexcept {
         // 되쓰기·Apply·After·관찰자 발행을 한 통지 묶음 안에서 한다(필드 통지는 관찰자 뒤에
         // 나간다).
         NotifyGroup group = OpenNotifyGroup(state.registry, state.access);
-        const usize tops = state.tops.Size();
-        const Span<const Guid> fields = state.tops.View();
         for (uint32 object = 0; object < state.objects.Size(); ++object) {
+            const usize boxes = state.BoxCount(object);
             EditObjectResult& result = state.results[object];
             result = EditObjectResult{};
             result.object = state.objects[object];
             result.cancelled = true;
             auto swapped = SwapTarget(
-                state.registry, state.access, state.objects[object], fields,
-                Span<DetachedValue* const>(state.boxPointers.Data() + object * tops, tops),
-                state.prepared.Fresh(tops));
+                state.registry, state.access, state.objects[object], state.BoxFields(object),
+                Span<DetachedValue* const>(state.boxPointers.Data() + state.boxStarts[object],
+                                           boxes),
+                state.prepared.Fresh(boxes));
             if (swapped) {
                 continue;
             }
@@ -1084,7 +1241,8 @@ Result<void> InteractiveEdit::Cancel() noexcept {
         for (uint32 object = 0; object < state.objects.Size(); ++object) {
             const EditObjectResult& result = state.results[object];
             if (result.cancelled && result.result == ErrorCode::None) {
-                ApplyFields(state.registry, state.access, state.objects[object], fields);
+                ApplyFields(state.registry, state.access, state.objects[object],
+                            state.BoxFields(object));
             }
         }
 
