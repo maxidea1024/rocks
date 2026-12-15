@@ -2,6 +2,7 @@
 
 이 문서는 Sparks 언어 코어의 LC8(도구)을 정한다: CLI `sparks`(`check`·`dump`·`build`·`ids`·`fmt`·`test`), 공식 formatter, `@test` 실행기, 언어 서버 `sparks-lsp`(진단·의미 강조 → 자동완성·hover·정의 이동·빠른 수정·서식). 언어 의미·진단 형식은 SparksLanguage(SL) §8.1·§13이 정본이고, 이 문서는 그것을 어떤 모듈·프로그램·형식으로 실현하는지 정한다. 선행은 표준 입출력 API(SparksEngineIntegration SE-B7)뿐이며 LC8a가 함께 만든다.
 
+- 개정 26(2026-12-16): 7.5절 — 목록 수정 시각은 작업 공간을 읽기 전에 잡은 시각(compile 시작)이다(새로 쓴 목록도 — compile 도중 저장한 원천이 목록보다 늦게 남는다, ScriptRuntime 35장 32.97절 EI6f2a 리뷰).
 - 개정 25(2026-12-16): 7.5절 — 목록 내용이 같아 다시 쓰지 않을 때도 목록의 수정 시각을 지금으로 바꾼다(목록 시각이 "마지막 성공한 compile"을 뜻한다 — 편집기 Tryout의 원천보다 오래됨 판정, ScriptRuntime 35장 32.94절 EI6f1 리뷰 S1).
 - 개정 24(2026-12-15): 7.5절 — 목록 항목의 `file`은 목록 파일 폴더 기준 상대 경로이고 `--out`은 목록 폴더이거나 그 아래여야 한다(적재 쪽이 목록 하나로 모듈을 찾는다 — ScriptRuntime 34장 32.92절 EI6e2).
 - 개정 23(2026-12-15): 7.5절 — 관리 출력 모드의 `build`는 경로 없이도 돈다(빈 프로그램 — 패키지를 모두 지운 프로젝트의 출력을 비운다, ScriptRuntime 33장 32.86절 EI6d2).
@@ -146,7 +147,7 @@ Rocks.Build compile action(ScriptRuntime 33장 32.83절)이 쓰는 모드다. �
   - 새 목록과 바로 앞 목록 어디에도 없는 `.sparkc`를 파일 이름으로 비교해 지운다.
   - `<out>/.lock`을 CreateNew로 잡고 끝에 지운다(있으면 1).
   - 출력 줄: `wrote K of M modules` 다음에 `program changed`·`program unchanged`, 지운 것이 있으면 `removed N modules that are not in the program`.
-  - `program unchanged`여도 목록의 수정 시각은 지금으로 바꾼다(개정 25 — 목록 시각은 마지막 성공한 compile 시각이다. 주석만 고친 저장도 원천보다 오래된 목록으로 보이지 않게). 바꾸지 못하면 "cannot update the file time"과 1이다.
+  - 목록의 수정 시각은 작업 공간을 읽기 전에 잡은 시각으로 찍는다(개정 26 — 새로 쓴 목록도, compile 도중 저장한 원천이 목록보다 늦게 남아 원천보다 오래됨으로 보이게). `program unchanged`여도 그렇다(개정 25 — 목록 시각은 마지막 성공한 compile 시각이다. 주석만 고친 저장도 원천보다 오래된 목록으로 보이지 않게). 바꾸지 못하면 "cannot update the file time"과 1이다.
   - 경로가 없으면(개정 23) 작업 공간을 읽지 않고 빈 프로그램(`"modules": []`)을 쓰고 정리한다(`0 errors in 0 modules`). 경로를 줬는데 패키지가 없으면 지금처럼 오류다(`no package found`). 관리 출력이 아닌 명령은 지금처럼 `no path given`이다.
 - **사용법 오류:** `'--program' is only for 'build'`, `'build' takes one --program`, `'--program' needs a file`, `'--issue-ids' is only for 'build'`, `'--issue-ids' is given twice`, `'--out' must be the folder of the --program file or a folder below it`(개정 24 — 작업 공간을 읽기 전에 본다).
 

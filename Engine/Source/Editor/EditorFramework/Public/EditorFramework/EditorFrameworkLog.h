@@ -11,4 +11,11 @@ namespace rocks::editor {
 //   Log::Error(LogEditorFramework, "The main window could not be created ({Error})", name);
 inline constexpr LogCategory LogEditorFramework{"EditorFramework"};
 
+// Sparks 저장 compile의 로그 카테고리다(Docs/Design/ScriptRuntime/35-EI6f.ko.md 32.93절 f-D8 — 도구
+// 출력 줄, 시작·끝, 감시 경고).
+//
+// 사용 예:
+//   Log::Warning(LogSparksSave, "Sparks sources under {Directory} are not watched", directory);
+inline constexpr LogCategory LogSparksSave{"SparksSave"};
+
 } // namespace rocks::editor

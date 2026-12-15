@@ -9,6 +9,7 @@
 #include <Config/ConfigSnapshot.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/ProjectBuild/SparksProgramFile.h>
+#include <EditorBackend/ProjectBuild/SparksSourceScan.h>
 #include <Localization/Loc.h>
 #include <ScriptGame/ScriptGameSubsystem.h>
 #include <TestSupport/Test.h>
@@ -16,6 +17,8 @@
 // 셸 Tryout Sparks 단계 시험이다(Docs/Design/ScriptRuntime/35-EI6f.ko.md 32.93절 f-D1, 32.95절
 // EI6f1 리뷰 S2): 실제 ShellTryoutSettings boot(호스트와 같은 HostSettings::AddSessionAssignment)로
 // 판정 → 봉인 전 대입 → 부팅 값 → Engine Subsystem 목록을 잇고, 판정마다 알림·스크립트 여부를 본다.
+// 저장 감시가 아는 원천 상태(32.97절 b-D8)를 받으면 훑지 않고 그것으로 판정한다. 시험 프로젝트
+// 폴더 이름에 공백이 있다(32.97절 — 부팅 값 표기).
 // 목록으로 Engine이 ScriptGame·ScriptWorld를 세우는 것은 EditorBackend
 // TryoutSession_RunsSparksProgram이 본다.
 namespace shell_tryout_sparks_tests_file {
@@ -107,7 +110,7 @@ TEST(ShellTryoutSparks_ProgramReachesBootValueAndSubsystems) {
     TryoutSettingsBootProbe probe;
     ShellTryoutSettings settings(scene.allocator, scene.config.Get(),
                                  ShellTryoutSettingsBoot{&BootTryoutSettingsProbe, &probe});
-    SparksScanProject project("shell-ready");
+    SparksScanProject project("shell ready");
     REQUIRE(project.made);
     char relative[256];
     REQUIRE(SparksShellProgramRelative(relative));
@@ -120,7 +123,7 @@ TEST(ShellTryoutSparks_ProgramReachesBootValueAndSubsystems) {
 
     {
         SparksShellNotices notices;
-        ShellTryoutSparks sparks(scene.allocator, SparksShellMaterial(project),
+        ShellTryoutSparks sparks(scene.allocator, SparksShellMaterial(project), nullptr,
                                  &SparksShellNotices::Record, &notices);
         REQUIRE(sparks.Boot(settings));
         CHECK(sparks.Scripts());
@@ -139,7 +142,7 @@ TEST(ShellTryoutSparks_ProgramReachesBootValueAndSubsystems) {
     REQUIRE(project.Write(relative, SparksShellOlderTicks));
     {
         SparksShellNotices notices;
-        ShellTryoutSparks sparks(scene.allocator, SparksShellMaterial(project),
+        ShellTryoutSparks sparks(scene.allocator, SparksShellMaterial(project), nullptr,
                                  &SparksShellNotices::Record, &notices);
         REQUIRE(sparks.Boot(settings));
         CHECK(sparks.Scripts());
@@ -175,8 +178,8 @@ TEST(ShellTryoutSparks_RunsWithoutScripts) {
 
     {
         SparksShellNotices notices;
-        ShellTryoutSparks sparks(scene.allocator, ShellTryoutScripts{}, &SparksShellNotices::Record,
-                                 &notices);
+        ShellTryoutSparks sparks(scene.allocator, ShellTryoutScripts{}, nullptr,
+                                 &SparksShellNotices::Record, &notices);
         REQUIRE(sparks.Boot(settings));
         CHECK(notices.count == 0);
         expectNoScripts(sparks);
@@ -184,7 +187,7 @@ TEST(ShellTryoutSparks_RunsWithoutScripts) {
 
     {
         SparksShellNotices notices;
-        ShellTryoutSparks sparks(scene.allocator, SparksShellMaterial(project),
+        ShellTryoutSparks sparks(scene.allocator, SparksShellMaterial(project), nullptr,
                                  &SparksShellNotices::Record, &notices);
         REQUIRE(sparks.Boot(settings));
         CHECK(notices.count == 0);
@@ -197,7 +200,7 @@ TEST(ShellTryoutSparks_RunsWithoutScripts) {
                               expected));
     {
         SparksShellNotices notices;
-        ShellTryoutSparks sparks(scene.allocator, SparksShellMaterial(project),
+        ShellTryoutSparks sparks(scene.allocator, SparksShellMaterial(project), nullptr,
                                  &SparksShellNotices::Record, &notices);
         REQUIRE(sparks.Boot(settings));
         CHECK(notices.count == 1);
@@ -212,12 +215,51 @@ TEST(ShellTryoutSparks_RunsWithoutScripts) {
     REQUIRE(project.Write(relative, SparksShellNewerTicks));
     ShellTryoutSettings unbooted(scene.allocator, scene.config.Get(), ShellTryoutSettingsBoot{});
     SparksShellNotices notices;
-    ShellTryoutSparks sparks(scene.allocator, SparksShellMaterial(project),
+    ShellTryoutSparks sparks(scene.allocator, SparksShellMaterial(project), nullptr,
                              &SparksShellNotices::Record, &notices);
     REQUIRE(sparks.Boot(unbooted));
     CHECK(!sparks.Scripts());
     CHECK(notices.count == 1);
     CHECK(notices.key == SparksShellMissingKey);
+}
+
+// 저장 감시가 아는 원천 상태를 받으면 훑지 않는다(b-D8): 디스크에 패키지가 있어도 알려진 상태가
+// 패키지 없음이면 스크립트 없이 조용히 가고, 알려진 가장 늦은 원천이 목록보다 늦으면 Stale이다.
+TEST(ShellTryoutSparks_UsesKnownScan) {
+    TryoutSettingsShellScene scene;
+    TryoutSettingsBootProbe probe;
+    ShellTryoutSettings settings(scene.allocator, scene.config.Get(),
+                                 ShellTryoutSettingsBoot{&BootTryoutSettingsProbe, &probe});
+    SparksScanProject project("shell-known");
+    REQUIRE(project.made);
+    char relative[256];
+    REQUIRE(SparksShellProgramRelative(relative));
+    REQUIRE(project.Write("Scripts/Game/SparksPackage.json5", SparksShellSourceTicks));
+    REQUIRE(project.Write(relative, SparksShellNewerTicks));
+
+    SparksSourceScan known;
+    {
+        SparksShellNotices notices;
+        ShellTryoutSparks sparks(scene.allocator, SparksShellMaterial(project), &known,
+                                 &SparksShellNotices::Record, &notices);
+        REQUIRE(sparks.Boot(settings));
+        CHECK(!sparks.Scripts());
+        CHECK(notices.count == 0);
+        settings.Release();
+    }
+
+    known.packages = 1;
+    known.newestModifiedTicks = SparksShellNewerTicks + 1;
+    {
+        SparksShellNotices notices;
+        ShellTryoutSparks sparks(scene.allocator, SparksShellMaterial(project), &known,
+                                 &SparksShellNotices::Record, &notices);
+        REQUIRE(sparks.Boot(settings));
+        CHECK(sparks.Scripts());
+        CHECK(notices.count == 1);
+        CHECK(notices.key == SparksShellStaleKey);
+        settings.Release();
+    }
 }
 
 } // namespace shell_tryout_sparks_tests_file
