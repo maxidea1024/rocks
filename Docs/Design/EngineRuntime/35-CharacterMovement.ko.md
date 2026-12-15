@@ -60,7 +60,7 @@ UE와 같다: `FindFloor`(`CMC` — 캐시 바닥은 `alwaysCheckFloor` 거짓�
 
 ### 35.7 Walking·Falling·Flying
 
-- Walking(UE `PhysWalking`·`MoveAlongFloor`·`ComputeGroundMovementDelta`·`MaintainHorizontalGroundVelocity`·`StepUp`·`CanStepUp`·`CheckFall`·`StartFalling`·`HandleWalkingOffLedge`·`GetLedgeMove`·`CheckLedgeDirection`·`CanWalkOffLedges`·`ShouldCatchAir`·`RevertMove`·`OnCharacterStuckInGeometry`): UE와 같다. CVar 기본(`bLedgeMovementDetectEdgeNormal`·`bLedgeMovementApplyDirectMove`·`bRestoreFloorWhenMissingBaseComponent` 참)의 동작만 들인다. `StepUp`의 되돌리기는 UE `FScopedCapsuleMovementUpdate::RevertMove` 대신 시작 위치·회전으로 sweep 없는 teleport다(35.10절 3).
+- Walking(UE `PhysWalking`·`MoveAlongFloor`·`ComputeGroundMovementDelta`·`MaintainHorizontalGroundVelocity`·`StepUp`·`CanStepUp`·`CheckFall`·`StartFalling`·`HandleWalkingOffLedge`·`GetLedgeMove`·`CheckLedgeDirection`·`CanWalkOffLedges`·`ShouldCatchAir`·`RevertMove`·`OnCharacterStuckInGeometry`): UE와 같다. CVar 기본(`bLedgeMovementDetectEdgeNormal`·`bLedgeMovementApplyDirectMove`·`bRestoreFloorWhenMissingBaseComponent` 참)의 동작만 들인다. `StepUp`의 되돌리기는 UE와 같은 `ScopedMovementUpdate::RevertMove`다(PhysicsModule 11.3.7절 — PH12b, 2026-12-15).
 - Falling(UE `PhysFalling`·`GetFallingLateralAcceleration`·`GetAirControl`·`BoostAirControl`·`ShouldLimitAirControl`·`LimitAirControl`·`NewFallVelocity`·`IsValidLandingSpot`·`ShouldCheckForValidLandingSpot`·`ProcessLanded`·`SetPostLandedPhysics`·`HandleSlopeBoosting`): UE와 같다(CVar `ForceJumpPeakSubstep` 1). 종단 속도·유체 마찰은 지금 물리 볼륨 값이다(35.14절 — 볼륨 밖은 UE 기본 볼륨 값 4000 cm/s·0.3, UE `UPhysicsSettingsCore::DefaultTerminalVelocity`·`DefaultFluidFriction`). 끼인 자리 탈출의 무작위 속도(UE `RandomStream`)는 컴포넌트마다 고정 seed의 Core 난수다(결정성).
 - Flying(UE `PhysFlying`), 점프(UE `DoJump`·`CanAttemptJump`·`NotifyJumpApex`), 충돌 응답 재정의(UE `SlideAlongSurface`·`ComputeSlideVector`·`TwoWallAdjust`·`ResolvePenetrationImpl`·`GetPenetrationAdjustment`)도 UE와 같다. `GetSimulationTimeStep`은 UE와 같다(최대 반복 경고 로그는 Debug).
 - `HandleImpact`의 물리 밀기(`ApplyImpactPhysicsForces`)는 CM13b다. CM13a의 착지는 그 호출 없이 모드만 바꾼다.
@@ -90,14 +90,14 @@ UE와 같다: `FindFloor`(`CMC` — 캐시 바닥은 `alwaysCheckFloor` 거짓�
 
 1. 모드 변경 이벤트·hook은 UE처럼 Character에서 내고(`movementModeChanged`), 착지·점프·꼭대기도 Character 이벤트 필드다(UE delegate).
 2. `OnTeleported`(밖에서 옮긴 뒤 바닥 다시 찾기)는 SceneComponent teleport 통지가 생길 때 붙인다. 그 전까지는 다음 `PerformMovement`의 "밖에서 옮겨짐 → 바닥 검사 강제"가 같은 일을 한다.
-3. `StepUp` 실패의 되돌리기는 시작 위치·회전으로 sweep 없는 teleport다. UE는 지연 갱신을 버려 중간 겹침 통지가 나지 않지만, Rocks는 지연 갱신이 없어 중간 위치의 겹침이 통지될 수 있다.
+3. (2026-12-15 닫음) `StepUp` 실패의 되돌리기는 UE와 같다 — `ScopedMovementUpdate::RevertMove`로 실패한 오르기의 중간 겹침·hit 통지가 나지 않고, `PerformMovement`는 `MaybeUpdateBasedMovement`부터 `OnMovementUpdated`까지 Deferred 범위다(UE `bEnableScopedMovementUpdates` — `CharacterMovementSettings::enableScopedMovementUpdates`, 기본 참, PhysicsModule 11.3절·11.3.7절).
 4. Pawn이 아닌 바닥 판정(`CanStepUp`의 `HitObjectHandle` 없음 = "known good base")은 hit에 컴포넌트가 없을 때다(Rocks hit는 늘 컴포넌트를 가진다 — 같은 결과).
 
 ### 35.11 시험
 
 `Gameplay/Tests/CharacterMovementTests.cpp`(`CharacterMovement_` 접두)는 물리 없는 World의 상태·수식 시험이다: 기본값·setter 범위, 모드 상태 머신(전이·hook·이벤트 순서·None 정리), 중력 방향 변환, `CalcVelocity`·제동(손계산 — 마찰·감속·substep·정지 문턱), 입력 제약·배율·아날로그, 회전(orient·controller·수직 유지·회전 속도), 힘·충격량·launch, 점프 상태 머신(`CanJump`·횟수·hold time·`ClearJumpInput`).
 
-충돌 시험은 같은 파일에서 `GameInstanceConfig.worldSubsystems`에 `PhysicsWorldSubsystem`을 넣어 물리 장면이 있는 Game World를 만든다(시험 호스트 FoundationTests가 Gameplay·Physics를 함께 링크 — BuildTargets BD31). 시험 장면: 평지 걷기(가속·최대 속도·제동 정지), 경사(걷기 가능/불가 각도·`walkableSlope` 덮어쓰기), 계단 오르기(높이 45 이하/초과), 난간(걸어 내려감·`canWalkOffLedges` 거짓이면 멈춤·옆 걸음), 떨어짐(포물선 — 손계산·종단 속도), 점프(높이 = v²/2g, 꼭대기 이벤트·hold time·두 번 점프), 착지(경사·가장자리·perch), 벽 미끄러짐(falling 중 slope boosting 없음), 날기, 중력 방향 바꾸기(옆 중력으로 벽 위 걷기), 끼임 탈출, `positionCorrected`(34.11절에서 미룬 Floating 시험).
+지연 갱신 범위(StepUp 되돌리기·Deferred 범위) 시험은 `Gameplay/Tests/CharacterMovementScopedTests.cpp`다(PH12b — 시험 고정 장치는 `CharacterMovementTestSupport.h`). 충돌 시험은 같은 파일에서 `GameInstanceConfig.worldSubsystems`에 `PhysicsWorldSubsystem`을 넣어 물리 장면이 있는 Game World를 만든다(시험 호스트 FoundationTests가 Gameplay·Physics를 함께 링크 — BuildTargets BD31). 시험 장면: 평지 걷기(가속·최대 속도·제동 정지), 경사(걷기 가능/불가 각도·`walkableSlope` 덮어쓰기), 계단 오르기(높이 45 이하/초과), 난간(걸어 내려감·`canWalkOffLedges` 거짓이면 멈춤·옆 걸음), 떨어짐(포물선 — 손계산·종단 속도), 점프(높이 = v²/2g, 꼭대기 이벤트·hold time·두 번 점프), 착지(경사·가장자리·perch), 벽 미끄러짐(falling 중 slope boosting 없음), 날기, 중력 방향 바꾸기(옆 중력으로 벽 위 걷기), 끼임 탈출, `positionCorrected`(34.11절에서 미룬 Floating 시험).
 
 CM13a에 들어간 시험(2026-12-04): 설정·중력 방향·모드 상태 머신·입력 제약·날기·낙하 포물선·종단 속도·공중 조작·힘·launch·None 모드·회전·Controller 없는 이동·캐릭터 위 오르기 거부, 물리 World의 걷기·제동·계단 경계(44 오름·47 막힘)·난간(떨어짐·멈춤)·점프 높이·이벤트·두 번 점프·hold·옆 중력 착지. 아직 없는 것(CM13b에서 채운다): 경사(걷기 가능·불가 각도, `walkableSlope` 덮어쓰기), perch·가장자리 착지, 떨어지며 벽 미끄러짐과 slope boosting·도랑, 제동 substep 손계산, `useControllerDesiredRotation`·옆 중력 회전, `applyGravityWhileJumping` 거짓, 끼임 탈출, 저장된 중력 방향 로드, 이동 중 갱신 대상 교체, `positionCorrected`.
 

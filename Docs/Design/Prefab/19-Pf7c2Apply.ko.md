@@ -142,7 +142,7 @@ PF7c2c2는 아래 "PF7c2c2 구현 전 확인(개정 117)"에서 정했다. 살�
       PrefabLevelPlacements* scratch = nullptr;       // 적용 전용 편집 World
       ObjectHandle scratchLevel;
       EditorPackageSet* set = nullptr;
-      AssetDatabaseLock* lock = nullptr;
+      const AssetDatabaseLock* lock = nullptr;
       PrefabExplicitOverrides* explicitOverrides = nullptr; // I의 명시 표지(null 가능)
       PrefabRebaseOptions rebase;                     // 전파 선택(before = undo 재료)
   };

@@ -14,6 +14,7 @@
 #include <Renderer/RenderLightTable.h>
 #include <Renderer/ReflectionCaptureTable.h>
 #include <Renderer/RenderDecalTable.h>
+#include <Renderer/RenderLocalFogVolumeTable.h>
 #include <Renderer/RenderMaterialTable.h>
 
 // 렌더러 장면이다(Docs/Design/Renderer 22.3절, 4.2절). 렌더 lane 소유 SoA 표이고 행 =
@@ -290,6 +291,15 @@ public:
         return decals_;
     }
 
+    // 장면 지역 안개 볼륨 표다(40.5e절 LFV1 — 렌더러가 decal 뒤에 Apply한다).
+    RenderLocalFogVolumeTable& LocalFogVolumes() noexcept {
+        return localFogVolumes_;
+    }
+
+    const RenderLocalFogVolumeTable& LocalFogVolumes() const noexcept {
+        return localFogVolumes_;
+    }
+
     // 장면 capture sky light의 계획 값이다(30.3절 RS7b5c2 — Renderer가 쓴다).
     SkySceneCaptureState& SkySceneCapture() noexcept {
         return skySceneCapture_;
@@ -377,6 +387,7 @@ private:
     RenderLightTable lights_;
     ReflectionCaptureTable captures_;
     RenderDecalTable decals_;
+    RenderLocalFogVolumeTable localFogVolumes_;
     SkySceneCaptureState skySceneCapture_;
     uint32 liveCount_ = 0;
     uint64 lastFrame_ = 0;

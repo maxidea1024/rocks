@@ -24,6 +24,8 @@
 #include <World/WorldLog.h>
 #include <World/ComponentValueChecks.h>
 
+#include "../MoveTeleportScope.h"
+
 // PrimitiveComponent다(Docs/Design/EngineRuntime 24.3.3–24.3.5절, D2). 데이터만 있고 렌더·충돌
 // 연결은 RS1·CR16이다.
 namespace rocks {
@@ -147,29 +149,6 @@ constexpr double MoveQuaternionTolerance = 1.0e-8;
 // 움직였는지 보는 위치·회전 허용 오차(UE InternalSetWorldLocationAndRotation의 FVector::Equals·
 // FQuat::Equals 기본값 KINDA_SMALL_NUMBER — SceneComponent.cpp).
 constexpr double MovedTolerance = math::KindaSmallNumber<double>;
-
-// 이동 중 body 이동 방식이다(자손의 OnTransformUpdated도 같은 방식 — UE UpdateComponentToWorld가
-// teleport를 자식에 넘긴다). 이동은 World 게임 thread에서 하므로 thread 범위 값이다. 한계: 범위
-// 안에서 자손의 OnTransformUpdated가 MoveComponent가 아닌 setter로 관계없는 컴포넌트를 옮기면 그
-// body도 이 방식을 받는다(안쪽 MoveComponent는 범위를 저장·복원한다).
-thread_local TeleportMode t_moveTeleport = TeleportMode::None;
-
-class MoveTeleportScope {
-public:
-    explicit MoveTeleportScope(TeleportMode teleport) noexcept : previous_(t_moveTeleport) {
-        t_moveTeleport = teleport;
-    }
-
-    ~MoveTeleportScope() {
-        t_moveTeleport = previous_;
-    }
-
-    MoveTeleportScope(const MoveTeleportScope&) = delete;
-    MoveTeleportScope& operator=(const MoveTeleportScope&) = delete;
-
-private:
-    TeleportMode previous_;
-};
 
 // UE FQuat::Equals: 성분마다 허용 오차 안이면 같고, 부호가 반대인 같은 회전도 같다.
 bool SameMoveRotation(const Quatd& a, const Quatd& b,
@@ -734,7 +713,7 @@ void PrimitiveComponent::SetEnableGravityValue(bool enable) noexcept {
 }
 
 TeleportMode PrimitiveComponent::CurrentMoveTeleport() noexcept {
-    return t_moveTeleport;
+    return detail::t_moveTeleport;
 }
 
 void PrimitiveComponent::SetSimulatePhysics(bool simulate) noexcept {
@@ -1206,9 +1185,9 @@ Result<bool> PrimitiveComponent::MoveComponent(const Vec3d& delta, const Quatd& 
     HitResult blocking;
     bool hasBlocking = false;
     Vec3d newLocation = traceEnd;
-    // sweep이 지나며 만난 겹침이다(UE PendingOverlaps — 7.1.11절). 할당 실패로 빠진 겹침은 끝 위치
+    // sweep이 지나며 만난 겹침이다(UE MovementOverlaps — 7.1.11절). 할당 실패로 빠진 겹침은 끝 위치
     // 갱신이 다시 찾는다(지나치기만 한 겹침의 시작·끝은 잃는다).
-    Array<PendingOverlap> pendingOverlaps(moveIgnoreActors_.GetAllocator());
+    Array<MovementOverlap> pendingOverlaps(moveIgnoreActors_.GetAllocator());
     if (sweep) {
         newLocation = traceStart;
         auto resolved = TryResolveCollision();
@@ -1270,12 +1249,13 @@ Result<bool> PrimitiveComponent::MoveComponent(const Vec3d& delta, const Quatd& 
                     }
 
                     bool known = false;
-                    for (const PendingOverlap& pending : pendingOverlaps) {
+                    for (const MovementOverlap& pending : pendingOverlaps) {
                         known = known || pending.component == hit.component;
                     }
 
                     if (!known) {
-                        (void)pendingOverlaps.TryPushBack(PendingOverlap{hit.component, true, hit});
+                        (void)pendingOverlaps.TryPushBack(
+                            MovementOverlap{hit.component, true, hit});
                     }
                 }
             }
@@ -1311,7 +1291,7 @@ Result<bool> PrimitiveComponent::MoveComponent(const Vec3d& delta, const Quatd& 
         // 않는다 — UE는 인자로만 넘긴다).
         Result<void> placed = Result<void>::Success();
         {
-            MoveTeleportScope teleport(options.teleport);
+            detail::MoveTeleportScope teleport(options.teleport);
             const bool previousSkip = applyingPhysicsResult_;
             const bool previousDeferred = overlapUpdateDeferred_;
             applyingPhysicsResult_ = previousSkip || options.skipPhysicsMove;
@@ -1330,10 +1310,20 @@ Result<bool> PrimitiveComponent::MoveComponent(const Vec3d& delta, const Quatd& 
         UpdateOverlapsWith(pendingOverlaps.View());
     }
 
-    // 막는 hit 발행(:3537-3550): 시작 겹침은 disableBlockingOverlapDispatch면 내지 않는다.
+    // 막는 hit 발행(:3537-3550): 시작 겹침은 disableBlockingOverlapDispatch면 내지 않는다. 미루는
+    // 범위 안이면 범위 끝으로 미룬다(UE AppendBlockingHitAfterMove — PhysicsModule 11.3.3절 3).
     if (hasBlocking && (!blocking.startPenetrating || !options.disableBlockingOverlapDispatch) &&
         GetState() != ComponentState::PendingDestroy) {
-        DispatchBlockingHit(blocking);
+        if (IsDeferringMovementUpdates()) {
+            if (!scopedHits_.TryPushBack(blocking)) {
+                Log::Warning(LogWorld,
+                             "Primitive component #{Slot} dropped a blocking hit deferred by a "
+                             "scoped movement update ({Code})",
+                             Handle().slot, DiagScopedBlockingHitDropped);
+            }
+        } else {
+            DispatchBlockingHit(blocking);
+        }
     }
 
     if (outHit != nullptr && hasBlocking) {
@@ -1457,7 +1447,16 @@ void PrimitiveComponent::UpdatePhysicsVolume(bool notify) noexcept {
     (void)SetPhysicsVolume(best, notify);
 }
 
-void PrimitiveComponent::UpdateOverlapsWith(Span<const PendingOverlap> pending) noexcept {
+void PrimitiveComponent::UpdateOverlapsWith(Span<const MovementOverlap> pending) noexcept {
+    // 미루는 범위 안이면 겹침 후보를 쌓고 범위 끝으로 미룬다(UE ForceOverlapUpdate·
+    // AppendOverlapsAfterMove — PhysicsModule 11.3.3절 2). 쌓지 못한 후보는 끝의 전체 갱신이 다시
+    // 찾는다(지나치기만 한 겹침의 시작·끝은 잃는다 — 7.1.11절과 같다).
+    if (IsDeferringMovementUpdates()) {
+        MarkScopedMovementMoved();
+        (void)scopedOverlaps_.TryAppend(pending);
+        return;
+    }
+
     if (!HasWorld()) {
         return;
     }
@@ -1473,7 +1472,7 @@ void PrimitiveComponent::UpdateOverlapsWith(Span<const PendingOverlap> pending) 
     const bool queryEnabled =
         resolved && CollisionEnabledHasQuery(resolved.Value().collisionEnabled);
     if (generateOverlapEvents_ && queryEnabled && IsRegistered()) {
-        for (const PendingOverlap& overlap : pending) {
+        for (const MovementOverlap& overlap : pending) {
             BeginComponentOverlap(overlap);
         }
 
@@ -1487,6 +1486,88 @@ void PrimitiveComponent::UpdateOverlapsWith(Span<const PendingOverlap> pending) 
     }
 
     SceneComponent::UpdateOverlaps();
+}
+
+void PrimitiveComponent::ScopedMovementListSizes(usize& overlaps, usize& hits) const noexcept {
+    overlaps = scopedOverlaps_.Size();
+    hits = scopedHits_.Size();
+}
+
+void PrimitiveComponent::TruncateScopedMovementLists(usize overlaps, usize hits) noexcept {
+    if (overlaps < scopedOverlaps_.Size()) {
+        (void)scopedOverlaps_.TryResize(overlaps);
+    }
+
+    if (hits < scopedHits_.Size()) {
+        (void)scopedHits_.TryResize(hits);
+    }
+}
+
+namespace {
+
+// 미룬 막는 hit를 아직 Block으로 보는지다(UE GetCollisionResponseToComponent — SC:3070-3092):
+// 상대가 없거나 Primitive가 아니거나 어느 쪽이든 NoCollision이면 Ignore, 아니면 내 응답(상대
+// object type)과 상대 응답(내 object type)의 작은 쪽이다.
+bool ScopedHitStillBlocks(const PrimitiveComponent& self, World& world,
+                          ObjectHandle other) noexcept {
+    auto own = self.TryResolveCollision();
+    if (!own || own.Value().collisionEnabled == CollisionEnabled::NoCollision || other.IsNull()) {
+        return false;
+    }
+
+    auto response =
+        world.With<PrimitiveComponent>(other, [&own](PrimitiveComponent& target) noexcept {
+            auto theirs = target.TryResolveCollision();
+            if (!theirs || theirs.Value().collisionEnabled == CollisionEnabled::NoCollision) {
+                return CollisionResponse::Ignore;
+            }
+
+            const CollisionResponse mine = own.Value().responses.Get(theirs.Value().objectType);
+            const CollisionResponse their = theirs.Value().responses.Get(own.Value().objectType);
+            return mine < their ? mine : their;
+        });
+    if (!response) {
+        if (response.Error() != ErrorCode::StaleHandle &&
+            response.Error() != ErrorCode::TypeMismatch) {
+            Log::Error(LogWorld,
+                       "Primitive component #{Slot} could not read the collision response of "
+                       "#{Other} for a deferred blocking hit; the hit is not dispatched "
+                       "({Error}; {Code})",
+                       self.Handle().slot, other.slot, response.Error(),
+                       DiagScopedMovementContract);
+        }
+
+        return false;
+    }
+
+    return response.Value() == CollisionResponse::Block;
+}
+
+} // namespace
+
+void PrimitiveComponent::FinishScopedMovement(bool updateOverlaps) noexcept {
+    // 알림이 같은 컴포넌트를 다시 옮기거나 새 범위를 열 수 있으므로 목록을 지역으로 옮긴다.
+    Array<MovementOverlap> overlaps(Move(scopedOverlaps_));
+    Array<HitResult> hits(Move(scopedHits_));
+    if (updateOverlaps) {
+        UpdateOverlapsWith(overlaps.View());
+    }
+
+    // 소유 Actor가 없으면 내지 않는다(SC:1314). 앞선 알림이 파괴했으면 멈춘다(SC:1318).
+    if (hits.IsEmpty() || !HasWorld() || GetOwner().IsNull()) {
+        return;
+    }
+
+    World& world = GetWorld();
+    for (const HitResult& hit : hits) {
+        if (GetState() == ComponentState::PendingDestroy) {
+            break;
+        }
+
+        if (ScopedHitStillBlocks(*this, world, hit.component)) {
+            DispatchBlockingHit(hit);
+        }
+    }
 }
 
 void PrimitiveComponent::RefreshOverlaps(World& world) noexcept {
@@ -1564,7 +1645,7 @@ void PrimitiveComponent::RefreshOverlaps(World& world) noexcept {
 
     for (const OverlapResult& entry : current) {
         BeginComponentOverlap(
-            PendingOverlap{entry.component, false, OverlapInfoHit(entry.component, entry.actor)});
+            MovementOverlap{entry.component, false, OverlapInfoHit(entry.component, entry.actor)});
     }
 }
 
@@ -1609,7 +1690,7 @@ bool PrimitiveComponent::CanGenerateOverlapWith(const PrimitiveComponent& other)
     return weaker == CollisionResponse::Overlap;
 }
 
-void PrimitiveComponent::BeginComponentOverlap(const PendingOverlap& overlap) noexcept {
+void PrimitiveComponent::BeginComponentOverlap(const MovementOverlap& overlap) noexcept {
     // UE BeginComponentOverlap(:4100-4172).
     const ObjectHandle other = overlap.component;
     if (!HasWorld() || other.IsNull() || other == Handle() ||
@@ -1919,7 +2000,7 @@ void PrimitiveComponent::OnTransformUpdated() noexcept {
 
     if (PhysicsScene* scene = GetWorld().GetPhysicsScene(); scene != nullptr) {
         // MoveComponent 범위 안이면 그 이동의 teleport 방식이다(자손도 같다 — 7.1.10절).
-        scene->SetBodyTransform(bodyHandle_, BodyWorldTransform(), t_moveTeleport);
+        scene->SetBodyTransform(bodyHandle_, BodyWorldTransform(), detail::t_moveTeleport);
     }
 }
 

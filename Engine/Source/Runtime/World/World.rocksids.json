@@ -1361,6 +1361,69 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LocalFogVolumeComponent::fogAlbedo_",
+      "id": "899531c4bfc543519be433d1f185805a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LocalFogVolumeComponent::fogEmissive_",
+      "id": "b8617e6010e249fb85d5a1f7da58f321",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LocalFogVolumeComponent::fogPhaseG_",
+      "id": "4b251a56f0fe4c59a93ba6b3acb023f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LocalFogVolumeComponent::fogSortPriority_",
+      "id": "e608afd0033d4ae0850ccca88db19ec8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LocalFogVolumeComponent::fogStartDistance_",
+      "id": "0440abbd972847c7adbe7999e36fad7a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LocalFogVolumeComponent::heightFogExtinction_",
+      "id": "dabef067762a45ccad1de5ac089bfe8a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LocalFogVolumeComponent::heightFogFalloff_",
+      "id": "25446b8bb3ee49a0aee577220f2373cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LocalFogVolumeComponent::heightFogOffset_",
+      "id": "cd5dafdcf391496fafd8ca7cb54194ee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LocalFogVolumeComponent::radialFogExtinction_",
+      "id": "88438ffd828e45b3bb116073560d8285",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LocalLightComponent::attenuationRadius_",
       "id": "9d9b9cf7d4164940a06c28ccdadfb9c2",
       "aliases": [],
@@ -3300,6 +3363,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ProjectileMovementComponent::simulationUseScopedMovement_",
+      "id": "71607572bef94308a743856afc2cfc91",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ProjectileMovementComponent::sweepCollision_",
       "id": "d7cab4303d6f49e287dc35e447c7b0e2",
       "aliases": [],
@@ -4252,6 +4322,13 @@
     },
     {
       "kind": "subobject",
+      "name": "rocks::LocalFogVolume::localFogVolumeComponent",
+      "id": "0b46f6b477ba40c79f0ffd3c354a76c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
       "name": "rocks::PhysicsVolume::collisionComponent",
       "id": "a2a74ab6eca94789bc4651e9628c4ecc",
       "aliases": [],
@@ -4618,6 +4695,20 @@
       "kind": "type",
       "name": "rocks::LightingChannels",
       "id": "0138ba673eb140a59e23cdd8dfb1c7bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LocalFogVolume",
+      "id": "abd4d630168849c4b702569c5c869b2c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LocalFogVolumeComponent",
+      "id": "6cd11d3b788c4a8b83e67602e05a1eff",
       "aliases": [],
       "retired": false
     },
