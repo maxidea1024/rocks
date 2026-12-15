@@ -64,6 +64,18 @@ public:
         return ignore;
     }
 
+    void SetAvoidanceGroupMask(uint32 bits) noexcept override {
+        group = bits;
+    }
+
+    void SetGroupsToAvoidMask(uint32 bits) noexcept override {
+        avoid = bits;
+    }
+
+    void SetGroupsToIgnoreMask(uint32 bits) noexcept override {
+        ignore = bits;
+    }
+
     ROCKS_NATIVE() int32 uid = -1;
     ROCKS_NATIVE() float weight = 0.0f;
     ROCKS_NATIVE() Vec3d origin;

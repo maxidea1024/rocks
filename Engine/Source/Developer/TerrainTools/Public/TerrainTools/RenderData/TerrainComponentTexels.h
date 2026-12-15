@@ -60,6 +60,11 @@ public:
     // 정점 수((componentSizeQuads + 1)²)다.
     usize VertexCount() const noexcept;
 
+    // mip 0 texel 좌표 한 축(k · S + i, 0 ≤ i < S)이 가리키는 정점 좌표
+    // k · subsectionSizeQuads + i다(규칙 1 — UE VertexXYToTexelXY의 역).
+    // texel은 0 – T − 1이어야 한다(어기면 assert로 멈춘다).
+    int32 TexelVertex(int32 texel) const noexcept;
+
     // mip의 영역 한 변 texel 수(T >> mip)다. mip은 0 – M − 1이어야 한다(어기면 assert로 멈춘다).
     int32 MipTexels(int32 mip) const noexcept;
 

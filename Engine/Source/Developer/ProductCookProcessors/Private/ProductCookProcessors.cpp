@@ -13,6 +13,11 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
     }
 
     ProductCookProcessors& processors = *static_cast<ProductCookProcessors*>(state);
+    if (processors.registered) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    processors.registered = true;
     // 정적 메시 물리 쿠킹 형상은 실행 중 장면과 같은 프로젝트 물리 설정으로 굽는다(PhysicsModule
     // 7.1.30절 PH6e3c — 설정 부팅 실패·Physics 설정 없음은 기본값으로 굽지 않고 실패).
     if (auto set = ConfigureStaticMeshCookPhysics(processors.staticMesh, processors.settings);
@@ -83,14 +88,10 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
-    // 레벨 쿠킹이 prefab 배치 기록을 쿠킹 prefab에 맞춘다(처리기 상태라 표마다가 아니라 한 번).
-    if (!processors.prefabPlacementLinked) {
-        if (auto linked = RegisterPrefabPlacementCooker(processors.level, processors.prefab);
-            !linked) {
-            return linked;
-        }
-
-        processors.prefabPlacementLinked = true;
+    // 레벨 쿠킹이 prefab 배치 기록을 쿠킹 prefab에 맞춘다(처리기 상태 — 등록이 한 번뿐이라 한 번
+    // 건다).
+    if (auto linked = RegisterPrefabPlacementCooker(processors.level, processors.prefab); !linked) {
+        return linked;
     }
 
     // 머티리얼: 형식 정의 사실(처리기는 프로필 형식을 이 표에서 고른다)과 실행 안 셰이더 묶음 표다.

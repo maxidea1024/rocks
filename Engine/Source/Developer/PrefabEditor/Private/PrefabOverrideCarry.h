@@ -24,6 +24,9 @@ struct PrefabCarryNodes {
     Span<const TypeLease> archetypeTypes{};
     // 지금 원형 노드마다 인스턴스에 살아 있는지(1)다.
     Span<const uint8> alive{};
+    // 지금 원형 노드마다 스크립트 재생성이 잃었는지(1)다(그 노드의 옮긴 항목은 버리지 않는다 —
+    // Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.79절 c6b-D4).
+    Span<const uint8> lost{};
     // 평소 추가 노드마다 타입이다(주소 순 — NestedInstance는 빈 lease).
     Span<const TypeLease> addedTypes{};
 };

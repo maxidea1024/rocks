@@ -222,7 +222,7 @@ World는 형식을 모르고 byte만 넘긴다.
 - 쿠킹 지문 검사(NV5b2):
   - Navigation 모듈 수명 객체가 `NavigationSettings`를 설정 문맥에 등록한다(모듈 `RegisterSettings` — Physics·Input과 같다). 지금까지는 등록하는 모듈이 없어 HostSettings로 부팅한 실행 World가 프로젝트 navigation 설정을 읽지 못하고 기본 agent만 썼다(빠진 등록을 고친다).
   - Navigation 공개 함수 `NavSettingsFingerprints(const NavigationSettings* settings, NamePool& names, Array<NavAgentFingerprint>& out)`: agent마다 (이름 글자, 빌드 지문)을 쓴다. settings가 없거나 agent가 비면 기본 agent 하나(이름 없음)다(subsystem Initialize와 같다). area 표는 names로 만든다(지문은 area 이름 글자로 세므로 pool과 무관하다). 오류: area 표 거부(InvalidArgument), names 오류, OutOfMemory.
-  - LevelAssetsEditor `ConfigureLevelCookNavigation(LevelCookProcessor&, const config::ConfigContext* settings)`: 설정 문맥의 `NavigationSettings`로 지문 표를 처리기에 둔다. settings가 null이면 InvalidArgument, `NavigationSettings` 미등록이면 NotFound다(둘 다 Error 로그 — 물리 쿠킹 설정과 같다). 제품 쿠킹 처리기 등록(`ProductAssetSetup`)이 부른다.
+  - LevelAssetsEditor `ConfigureLevelCookNavigation(LevelCookProcessor&, const config::ConfigContext* settings)`: 설정 문맥의 `NavigationSettings`로 지문 표를 처리기에 둔다. settings가 null이면 InvalidArgument, `NavigationSettings` 미등록이면 NotFound다(둘 다 Error 로그 — 물리 쿠킹 설정과 같다). 제품 쿠킹 처리기 등록(`ProductCookProcessors`)이 부른다.
   - 쿠킹은 표가 있으면 옮길 byte를 `NavLevelData::Open`으로 열어 agent마다 본다. 열지 못하면 Warning("…navigation data is unusable ({Error}); it is dropped at runtime"), 표에 없는 이름이면 Warning("…agent '{Agent}' is not a supported agent of the project…"), 지문이 다르면 Warning("…was built with different navigation settings; rebuild…")이다. 경고는 실행 진단(`CookContext::warnings`)에도 넣는다. byte는 그대로 옮긴다(쿠킹은 다시 짓지 않는다 — 런타임이 버린다).
   - 표가 없으면(처리기만 쓰는 시험·호스트) 검사하지 않고 레벨마다 Debug 로그를 남긴다.
   - 지문 검사는 쿠킹 byte를 바꾸지 않으므로 cookKey에 넣지 않는다. 설정만 바뀌고 재사용된 레벨 쿠킹은 다시 검사하지 않는다(런타임 붙이기가 Warning으로 알린다).
@@ -381,7 +381,7 @@ World는 형식을 모르고 byte만 넘긴다.
   - 시험: `LevelEditing_SavesNavigationData`(새 byte·`NotReady`·OutOfMemory·system 없음은 옛 byte·사본 저장 되돌림과 사본 byte), `LevelLoader_PassesNavigationData`(sidecar Zstd·sidecar None·패키지 안 Zstd 프로필에서 편입이 같은 byte를 받음, 데이터 없는 레벨은 빈 byte). 시험 대역은 `LevelAssetsEditor/Tests/RecordingNavigation.h`다.
   - 남긴 것: 손상 navigation sidecar·풀기 실패의 Warning 경로 시험(본문 손상 시험과 같은 gate IO로 NV5b2에서 더한다).
 - NV5b2(개정 42):
-  - 쿠킹 지문 검사(5.6절) — `NavSettingsFingerprint.h`, `LevelCookProcessor::SetNavigationFingerprints`, `ConfigureLevelCookNavigation`(`ProductAssetSetup`이 물리 설정 뒤에 부른다). 쿠킹 사본: sidecar 밖 None 배치면 빌린 span을 사본으로 둔다(`bulk.Add`가 쓰기 끝까지 빌린다).
+  - 쿠킹 지문 검사(5.6절) — `NavSettingsFingerprint.h`, `LevelCookProcessor::SetNavigationFingerprints`, `ConfigureLevelCookNavigation`(`ProductCookProcessors`가 물리 설정 뒤에 부른다). 쿠킹 사본: sidecar 밖 None 배치면 빌린 span을 사본으로 둔다(`bulk.Add`가 쓰기 끝까지 빌린다).
   - Navigation 모듈 `RegisterSettings`(`NavigationSettings`).
   - 리뷰 반영(개정 41): 영역 없음 표지 레벨은 `levelsWithoutArea`에 두어 BeginPlay 형상 빌드의 "No level navigation data is attached" Warning에서 뺀다(내릴 때 지운다). 붙이기는 데이터에 없는 지원 agent마다 Warning("…has no data for supported agent '{Agent}'…" — 이름 글자)을 낸다(그 agent navmesh는 그 레벨 자리가 빈다). 데이터에 있었지만 버린 agent(지문 다름·붙이기 실패)는 자기 Warning만 낸다. 저장 Info 문구가 원인 둘(이 세션에서 짓지 않음, export 미지원)을 적는다.
   - 레벨 복제 hook(`DuplicateLevel`)은 본문 bulk만 바꾸고 navigation bulk는 원본 byte를 그대로 복사한다(같은 원점·같은 tile — 사본을 옮기면 다시 지어 저장한다).

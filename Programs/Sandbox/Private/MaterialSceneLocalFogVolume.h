@@ -1,0 +1,69 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Memory/Allocator.h>
+#include <RenderData/RenderLightDesc.h>
+#include <RenderData/RenderLocalFogVolumeDesc.h>
+#include <Renderer/LocalFogVolume.h>
+#include <Renderer/RenderView.h>
+#include <RendererShaders/RendererShaderParameters.h>
+
+// 장면 LF(지역 안개 볼륨 — Docs/Design/Renderer 40.5e절 LFV1)다. 카메라(x 100)가 +X를 보고 다른
+// 물체는 없다(하늘 장면 색 0). 볼륨 넷과 바로 위에서 비추는 directional 하나가 있다.
+// - A: 가까운 볼륨(중심 x 4100, 화면 왼쪽)이다.
+// - B: 먼 볼륨(x 6100)이고 높이 소멸·발광이 있다. 화면에서 A 오른쪽 일부와 겹친다.
+// - C: 숨긴 볼륨(오른쪽 위)이다.
+// - D: 시작 거리가 볼륨 뒤 끝보다 먼 볼륨(오른쪽 아래)이다.
+// tile은 32 px라 볼륨 없는 tile이 많다.
+namespace sandbox {
+
+inline constexpr rocks::uint32 LocalFogVolumeSceneViewCount = 2;
+inline constexpr rocks::uint32 LocalFogVolumeSceneVolumeCount = 4;
+inline constexpr rocks::uint32 LocalFogVolumeSceneTilePixelSize = 32;
+
+// run 종류다: 기본, 설정 끔(render.local_fog_volume 0), A 우선순위 −1(A가 B 뒤), 균일 height
+// fog 위.
+enum class LocalFogVolumeSceneMode : rocks::uint8 {
+    Base,
+    Off,
+    PrioritySwap,
+    HeightFog
+};
+
+// 볼륨 넷의 기술이다(index 0 A, 1 B, 2 C, 3 D — mode에 따라 A 우선순위가 다르다).
+rocks::render::RenderLocalFogVolumeDesc
+LocalFogVolumeSceneVolume(rocks::uint32 index, LocalFogVolumeSceneMode mode) noexcept;
+// 바로 위 directional(광원 쪽 (0, 0, 1), 색 3, 그림자 없음)이다.
+rocks::render::RenderLightDesc LocalFogVolumeSceneLight() noexcept;
+// height fog run의 균일 안개(볼륨 안개 끔)다.
+rocks::render::RenderHeightFogDesc LocalFogVolumeSceneFog() noexcept;
+
+// run readback이다: 두 경로 장면 색(RGBA16Float), 첫 view의 view·안개 상수·볼륨 목록·조명이다.
+struct LocalFogVolumeSceneReadback {
+    explicit LocalFogVolumeSceneReadback(rocks::Allocator& allocator) noexcept
+        : colors{rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)},
+          volumes(allocator) {
+    }
+
+    bool present = false;
+    LocalFogVolumeSceneMode mode = LocalFogVolumeSceneMode::Base;
+    rocks::IntVec2 size;
+    rocks::Array<rocks::uint8> colors[LocalFogVolumeSceneViewCount];
+    rocks::render::RenderView view;
+    rocks::render::HeightFogConstants fogConstants{};
+    rocks::render::LocalFogVolumeView volumes;
+    rocks::render::LocalFogVolumeLighting lighting;
+};
+
+using LocalFogVolumeSceneCheck = void (*)(bool, const char*) noexcept;
+
+// 네 run을 CPU 참조(EvaluateLocalFogVolumes — 같은 볼륨 목록·조명, 하늘 깊이)와 대조한다(40.5e절
+// 장면 LF): (1) A만 지나는 픽셀, (2) 볼륨 없는 tile의 픽셀이 0, (3) A·B가 겹친 픽셀과 우선순위를
+// 바꾼 run의 같은 픽셀, (4) 숨긴 볼륨·시작 거리 볼륨 픽셀이 0, (5) height fog 위 합성, (6) 끈 run의
+// 모든 픽셀이 0이다. 두 경로(Forward+·Deferred) 장면 색은 같다.
+void CheckLocalFogVolumeScene(const LocalFogVolumeSceneReadback (&runs)[4],
+                              LocalFogVolumeSceneCheck check) noexcept;
+
+} // namespace sandbox

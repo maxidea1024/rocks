@@ -808,6 +808,12 @@ struct alignas(16) HeightFogParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> skyDistantLightLut;
     // 볼륨 안개 적분 볼륨(RGBA16Float 3D — Renderer 40.5b절 VF2, 꺼지면 1×1×1)이다. Load로 읽는다.
     GraphTextureParameter<shader::ShaderTexture3D<>> volumetricFogIntegrated;
+    // 지역 안개 볼륨(Renderer 40.5e절 LFV1): 머리 float4 넷 + 볼륨마다 일곱(RGBA32Float buffer —
+    // PackLocalFogVolumeData), tile 목록(R32Uint buffer — tile마다 수와 번호), sky 조도 SH(forward
+    // 광원과 같은 텍스처 — sky light가 없으면 0)다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> localFogVolumeData;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> localFogVolumeTiles;
+    GraphTextureParameter<shader::ShaderTexture2D<>> localFogVolumeSkyIrradiance;
 };
 
 // height fog pass의 표본별 판 파라미터 구조체다(Renderer 31.9절 RS8b1 — 엔진 타입
@@ -821,6 +827,10 @@ struct alignas(16) HeightFogMsaaParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> skyDistantLightLut;
     // 볼륨 안개 적분 볼륨(1표본 판과 같다)이다.
     GraphTextureParameter<shader::ShaderTexture3D<>> volumetricFogIntegrated;
+    // 지역 안개 볼륨(1표본 판과 같다)이다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> localFogVolumeData;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> localFogVolumeTiles;
+    GraphTextureParameter<shader::ShaderTexture2D<>> localFogVolumeSkyIrradiance;
 };
 
 // 볼륨 안개 CS 셋의 자원이다(Renderer 40.5b절 VF2 — 엔진 타입 VolumetricFogMaterialSetupCompute·

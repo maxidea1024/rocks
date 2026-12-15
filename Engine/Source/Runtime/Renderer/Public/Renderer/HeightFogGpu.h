@@ -49,6 +49,11 @@ struct HeightFogInputs {
     GraphTexture distantSkyLightLut;
     // 볼륨 안개 적분 볼륨(40.5b절 VF2 — 끄면 1×1×1 빈 볼륨, Fog 상수 적용 표지가 0)이다. 필수다.
     GraphTexture volumetricFogIntegrated;
+    // 지역 안개 볼륨(40.5e절 LFV1 — PackLocalFogVolumeData를 올린 RGBA32Float view, tile 목록
+    // R32Uint view, sky 조도 SH 텍스처)이다. 필수다(볼륨이 없으면 머리만 — 수 0).
+    GraphBufferView localFogVolumeData;
+    GraphBufferView localFogVolumeTiles;
+    GraphTexture localFogVolumeSkyIrradiance;
 };
 
 // 엔진 집합에서 안개 pass 셰이더를 연다(표본별 판은 장치에 표본 빈도 shading이 있을 때만 —

@@ -10,6 +10,7 @@
 #include <Renderer/LocalFogVolume.h>
 #include <Renderer/RenderLocalFogVolumeTable.h>
 #include <Renderer/RenderView.h>
+#include <ShaderCore/ShaderParameterTypes.h>
 #include <TestSupport/Test.h>
 
 // LFV1 시험이다(Docs/Design/Renderer 40.5e절): 장면 지역 안개 볼륨 표, view 목록 정렬·넘침 버림,
@@ -372,6 +373,58 @@ TEST(Renderer_LocalFogVolumeTilesCull) {
     // 왼쪽 위 tile(화면 −y = 왼쪽, +z = 위)에는 볼륨 2만 있다.
     CHECK(countAt(0, 0) == 1 && firstAt(0, 0) == 2);
     CHECK(countAt(3, 3) == 0 && countAt(3, 0) == 0);
+}
+
+// 안개 pass buffer 값: 머리 넷(tile 값·볼륨 수, 광원 색·전역 시작 거리, 광원 방향, sky 색) 뒤에
+// 볼륨마다 일곱이다(PackLocalFogVolumeInstance와 같다).
+TEST(Renderer_LocalFogVolumePacksData) {
+    SystemAllocator allocator;
+    LocalFogVolumeView view(allocator);
+    view.tilePixelSize = 64;
+    view.tiles = IntVec2(3, 2);
+    view.tileStride = 5;
+    view.globalStartDistance = 1500.0f;
+    LocalFogVolumeInstance first = UnitAligned(Vec3d(100.0, 200.0, 300.0), 400.0);
+    first.emissive = Vec3d(0.5, 0.25, 0.125);
+    REQUIRE(view.instances.TryPushBack(first));
+    REQUIRE(view.instances.TryPushBack(UnitAligned(Vec3d(-1.0, 0.0, 0.0), 50.0)));
+    LocalFogVolumeLighting lighting;
+    lighting.directionalColor = Vec3d(1.0, 2.0, 3.0);
+    lighting.directionalDirection = Vec3d::UnitZ();
+    Array<shader::ShaderFloat4> data(allocator);
+    REQUIRE(render::PackLocalFogVolumeData(view, lighting, Vec3d(0.1, 0.2, 0.3), data));
+    REQUIRE(data.Size() == render::LocalFogVolumeHeaderFloat4Count +
+                               2 * render::LocalFogVolumeInstanceFloat4Count);
+    CHECK(data[0].x == 64.0f && data[0].y == 3.0f && data[0].z == 5.0f && data[0].w == 2.0f);
+    CHECK(data[1].y == 2.0f && data[1].w == 1500.0f && data[2].z == 1.0f);
+    CHECK(data[3].x == 0.1f && data[3].z == 0.3f);
+    Vec4 packed[render::LocalFogVolumeInstanceFloat4Count];
+    render::PackLocalFogVolumeInstance(first, packed);
+    for (uint32 slot = 0; slot < render::LocalFogVolumeInstanceFloat4Count; ++slot) {
+        const shader::ShaderFloat4& value = data[render::LocalFogVolumeHeaderFloat4Count + slot];
+        CHECK(value.x == packed[slot].x && value.y == packed[slot].y && value.z == packed[slot].z &&
+              value.w == packed[slot].w);
+    }
+
+    CHECK(data[4].w == 400.0f && data[10].x == 0.5f);
+}
+
+// 위상은 UE HenyeyGreensteinPhase(−g, dot(광선, 광원 쪽))다: 광원을 보는 광선은 앞 산란 g로 밝다.
+TEST(Renderer_LocalFogVolumePhaseFollowsUe) {
+    LocalFogVolumeInstance volume = UnitAligned(Vec3d(5000.0, 0.0, 0.0), 1000.0);
+    volume.phaseG = 0.5;
+    LocalFogVolumeLighting lighting;
+    lighting.directionalColor = Vec3d(1.0, 1.0, 1.0);
+    lighting.directionalDirection = Vec3d::UnitX();
+    const LocalFogVolumeSample toward = render::EvaluateLocalFogVolume(
+        volume, Vec3d::UnitX(), 1.0e6, render::LocalFogVolumeDefaultGlobalStartDistance, lighting);
+    // (1 − g²)/(4π(1 + g² − 2g)^1.5) = 0.75/(4π·0.125)다.
+    const double phase = 0.75 / (4.0 * math::Pi<double> * 0.125);
+    CHECK(NearRelative(toward.luminance.x, phase * (1.0 - toward.transmittance), 1.0e-9));
+    lighting.directionalDirection = -Vec3d::UnitX();
+    const LocalFogVolumeSample away = render::EvaluateLocalFogVolume(
+        volume, Vec3d::UnitX(), 1.0e6, render::LocalFogVolumeDefaultGlobalStartDistance, lighting);
+    CHECK(away.luminance.x < toward.luminance.x);
 }
 
 } // namespace rocks::test

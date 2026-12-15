@@ -156,6 +156,8 @@ void SplineComponent::UpdateSpline() noexcept {
     BuildReparamTable();
     InvalidateBounds();
     MarkRenderStateDirtyIfPresent();
+    // spline modifier가 모양을 다시 모은다(Docs/Design/Navigation 2.7.3절 — 주인 따라가기).
+    NotifyNavigationDataChanged();
 }
 
 void SplineComponent::FinishEdit(bool updateSpline) noexcept {
@@ -164,9 +166,11 @@ void SplineComponent::FinishEdit(bool updateSpline) noexcept {
         return;
     }
 
-    // UE처럼 접선·거리 표는 다음 UpdateSpline까지 그대로다.
+    // UE처럼 접선·거리 표는 다음 UpdateSpline까지 그대로다. 점은 바뀌었으므로 navigation에는
+    // 알린다.
     InvalidateBounds();
     MarkRenderStateDirtyIfPresent();
+    NotifyNavigationDataChanged();
 }
 
 void SplineComponent::OnTransformUpdated() noexcept {

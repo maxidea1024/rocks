@@ -79,7 +79,7 @@ Result<void> OpenSubsurfaceRecombine(Allocator& allocator, ShaderSet& shaders,
     if (auto built = OpenFullscreenPixelShader(
             allocator, shaders, slots, opened.vertexEntry, pixel.Value(),
             shader::ShaderParameterLayoutOf<SubsurfaceRecombineParameters>(),
-            "subsurface recombine", opened.pixel);
+            graphics::PipelineBindingNames{}, "subsurface recombine", opened.pixel);
         !built) {
         return built;
     }

@@ -406,3 +406,21 @@
 | 6 | 낮음 | `CodeMapPlaceMessages` 범위가 같은 노드의 line 0 메시지 전체 | 주석에 불변식(first 뒤 그 노드 메시지는 이 호출의 읽기·쓰기 규칙만 — 노드 핀 메시지는 코드 실행 전) |
 | 7 | 낮음(문서) | 쓰기 거부 때 노드 단위 실패가 MapSet(다른 핀 계속)과 다른데 근거가 없음 | 스펙에 근거(코드 문장은 앞 문장 결과에 기댐) |
 | 8 | 낮음(시험) | 시험 빠짐(호출 틀 `Module.` 별칭, 수식 이름 쓰기, 출력 핀만 있는 노드, 쓰지 않은 맵 출력 통과, 두 뿌리 섞기 등) | 호출 틀 안 `Module.`·`Local.Module.` 읽기·쓰기(깊이 1 — 깊이 2 별칭은 MapGet과 같은 `AliasName`이라 호출 시험), `Particles.Previous.Age = 1` `EngineManagedWrite`, 출력 핀만 있는 노드 쓰기, 쓰지 않은 맵 출력이 입력 사슬 통과, `M.Local.X = 1; Out = MapOut.Local.X`, bool 이름 쓰기. `DataInstance.Alive` 쓰기(입자 죽이기)는 남김 mask 실행이 PU4e 합성과 같이 시험 |
+
+## 24.21 PU4d4d 구현 리뷰
+
+같은 리뷰어가 Plume 코드 노드 `if`·`for`(`CodeIf`·`CodeMergeBranches`·`CodeLoopHead`·`CodeFor`·담기·되돌리기, seed 호출 번호 실행 값)와 시험을 6.12.9절 PU4d4d·UE(`NiagaraEmitterInstanceShader.usf` `RandomCounterDeterministic`, CPU VM `ir_vm_flatten_branches_to_selects_visitor.cpp` — then 대입을 임시값으로, else는 원래 값에서, select로 합침)와 대조했다. 지역 비교(성분 자리 `first`), 맵 쓰기 기록 이름 거르기·중첩 뒤 합친 기록, 실패 때 되돌림, 조건 안 호출을 담기 전에 셈, 번호 select와 rand3·rand4 감김 식, VM 감김 반복 셈·정확한 수 공식의 int64 범위, 머리 계산 동안 상수 아닌 루프 변수, 몸의 모든 쓰기 꼴이 `CodeLoopNotConstant`, 0번 반복 되돌림, 코드 규칙은 맞았다.
+
+| # | 심각도 | 지적 | 조치 |
+|---|---|---|---|
+| 1 | 높음 | 상한 256이 루프 하나 기준이라 중첩 루프는 몸 낮추기 수에 상한이 없음(4중 256이면 2^32번 — 편집기 컴파일 정지), 앞서 실패한 노드는 몸이 실패해도 끝까지 돎 | 상한을 몸 낮추기 수로: 바깥 반복 수의 곱(`codeLoopScale_`) × 이 루프 반복 수가 256을 넘으면 `CodeLoopLimit`(subject 그 곱, 자리 안쪽 `for`). 앞서 실패한 노드도 곱 상한이 양을 묶음. 16×16 받음·16×17 "272"·4×1000 "4000" 시험 |
+| 2 | 중간 | 반복 사이 메시지 거르기를 시험이 검증하지 못함(`ReportAt`이 이미 같은 메시지를 거름 — 나중에 자리가 붙는 맵 규칙 메시지만 대상) | 반복 전용 거르기를 없애고 `CodeMapPlaceMessages`가 자리를 붙일 때 `ReportAt`과 같은 규칙으로 거름(한 곳 규칙). 앞서 실패한 노드의 루프 안 `Engine.DeltaTime = 1.0` `ExternalConstantWrite` 하나 시험 |
+| 3 | 중간 | if 합치기의 쓰지 않은 쪽 읽기가 읽기 규칙을 그대로 돌아, 커밋하지 않는 맵 출력에서 한 쪽만 쓴 새 속성이 `AttributeNotWritten`(사용자가 읽지 않음), 호출 틀 `Module.` 쓰기는 즉시 상수 읽기를 만듦 | 합치기 읽기는 사용자 읽기가 아니므로 갱신 단계에서 어느 커밋도 쓰지 않은 속성은 0(그 값은 커밋 출력에 닿지 않음 — 닿으면 쓴 속성). `Module.` 즉시 상수 읽기는 유지(UE도 코드 원문 맵 이름 낱말을 읽기로 기록해 Context에 실음). 커밋하지 않는 `NewAttr` 한 쪽 쓰기 {0,0,1,1}·사용자 읽기는 `AttributeNotWritten`·호출 틀 if 안 `Module.T` 쓰기 시험 |
+| 4 | 낮음(문서) | 감겨서 끝나는 루프의 subject `unbounded`가 스펙 문구("끝나지 않으면")와 어긋남 | 스펙을 "감김 없이는 끝나지 않으면 `unbounded`"로, 256번 안에서 감겨 끝나는 루프는 VM 의미대로 펼침(2147483600부터 `i > 0; i += 1` 48번 시험), 걸음 0 `unbounded` 시험 |
+| 5 | 낮음 | 몸 가장 바깥에서 루프 변수 이름을 다시 선언해도 받음(DXC는 redefinition) | `CodeDuplicateName`(블록이면 바로 안, 아니면 그 문장) 시험 |
+| 6 | 낮음 | init 초기 식이 새 루프 변수가 아니라 바깥 이름을 봄 | 루프 변수를 초기 식 계산 전에 만듦(일반 선언과 같음 — `int i = i + 1`은 상수가 아님) 시험 |
+| 7 | 낮음 | 머리가 실패하면 몸을 낮추지 않아 몸 결함이 늦게 보임 | 루프 변수를 만든 뒤 머리 결함·상한 넘음·0번 반복은 몸을 한 번 검사하고 되돌림(만들기 전 결함은 이름이 번지지 않게 낮추지 않음 — 스펙). 머리 결함 + 몸 결함 두 메시지 시험 |
+| 8 | 낮음(문서) | cond·update 빈 칸 자리가 스펙에 없음 | 스펙에 "빈 칸이면 `for` 낱말" |
+| 9 | 낮음 | 자식 번호·seed 걸음이 숫자 그대로 | `CodeFlowDeclaratorChild`·`CodeFlowLeftChild` 등·`OpsSeedCounterStep` 상수 |
+| 10 | 낮음 | 이항 비스칼라 조건의 자리(첫 낱말)와 subject(연산자)가 어긋남 | 자리를 조건 뿌리로(이항이면 연산자 — 삼항 결함과 같음) `a > b` 시험 |
+| 11 | 낮음(시험) | 시험 빠짐(float 조건, 조건 안 호출, 두 쪽 실행 값 번호, for 몸 호출 이음, for 안 if 번호, 조건 결함 뒤 두 쪽 메시지, 루프 뒤 루프 변수, 몸의 `i++`·`i += 1`, 선언자 둘, `>`·`>=` 정확한 수, 0번 반복 몸 안 상한·if 맵 되돌림, 반복 k > 1 실패, golden) | 모두 더함. 다른 노드로 이어지는 번호는 번역기 하나의 상태라 그래프 SeededRandom과 같은 차례(PUD60) — 시험은 코드 안 이음으로 갈음. 두 쪽이 같은 이름을 다른 타입으로 쓰는 경우는 코드 쓰기가 아는 타입으로 바꿔 생기지 않음. IR golden(if select 하나, for 펼침 상수 접기) |

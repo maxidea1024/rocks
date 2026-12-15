@@ -1,6 +1,7 @@
 // nav 관여·modifier 컴포넌트 시험이다(Docs/Design/EngineRuntime 42.4.1·42.4.2절, Navigation 2.7절):
 // 주인 body 원소 상자·failsafe 상자, area·바꾸기 규칙, 주인 root 변환·주인 Primitive 따라가기,
-// 한 프레임 묶기, 관여 끄기·파괴, 갱신 방식별 규칙, agent 높이 포함 칠하기, 변환 사건.
+// 한 프레임 묶기, 관여 끄기·파괴, 갱신 방식별 규칙, agent 높이 포함 칠하기, 변환 사건. spline
+// modifier(42.4.3절)의 관 칠하기·닫힌 loop·spline 찾기·따라가기·LOD·퇴화 조각도 여기다.
 #include <Base/NumericLimits.h>
 #include <Collision/BodySettings.generated.h>
 #include <Collision/CollisionSettings.generated.h>
@@ -29,6 +30,8 @@
 #include <Navigation/NavigationSettings.h>
 #include <Navigation/NavigationModule.h>
 #include <Navigation/NavigationWorldSubsystem.h>
+#include <Navigation/SplineNavModifierComponent.generated.h>
+#include <Navigation/SplineNavModifierComponent.h>
 #include <Physics/PhysicsSettings.generated.h>
 #include <Physics/PhysicsSettings.h>
 #include <TestSupport/Test.h>
@@ -42,7 +45,10 @@
 #include <World/Primitives/CapsuleComponent.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/Primitives/ShapeComponent.generated.h>
+#include <Platform/PlatformMath.h>
 #include <World/SceneComponent.generated.h>
+#include <World/Spline/SplineComponent.generated.h>
+#include <World/Spline/SplineComponent.h>
 #include <World/SceneComponent.h>
 #include <World/World.h>
 #include <string.h>
@@ -63,6 +69,13 @@ constexpr int MaxSettleTicks = 64;
 // 바닥 위 agent 높이(144) 안에 뜬 failsafe 상자다(z 140–160).
 constexpr double FloatingZ = 150.0;
 const Vec3d FloatingExtent(100.0, 100.0, 10.0);
+// spline 관 단면(cm — 반 폭 150)이다.
+constexpr double SplineStrokeWidth = 300.0;
+constexpr double SplineStrokeHeight = 400.0;
+// 관 밖 확인 거리(cm)다.
+constexpr double SplineAside = 500.0;
+// 직선 spline 끝 x(cm)다.
+constexpr double SplineEnd = 900.0;
 
 constexpr const char* DynamicLayer = R"({ "Navigation": { "runtimeGeneration": "Dynamic" } })";
 constexpr const char* ModifiersOnlyLayer =
@@ -266,6 +279,73 @@ struct ModifierScene {
         return root.Value();
     }
 
+    // root가 spline(local 점 points, 닫힘 closed)인 주인 Actor를 location에 둔다. spline modifier
+    // (area Null, 단면 SplineStrokeWidth × SplineStrokeHeight)를 modifier에 돌려주고 spline을
+    // 돌려준다.
+    ObjectHandle AddSplineOwner(const Vec3d& location, Span<const Vec3d> points, bool closed,
+                                ObjectHandle& modifier) noexcept {
+        auto actor = world->SpawnActor<NavModifierTestActor>();
+        if (!actor) {
+            return {};
+        }
+
+        auto spline = world->AddComponent<SplineComponent>(actor.Value());
+        if (!spline) {
+            return {};
+        }
+
+        auto rooted = world->With<Actor>(actor.Value(), [&](Actor& value) noexcept {
+            return value.SetRootComponent(spline.Value()).IsOk();
+        });
+        auto shaped =
+            world->With<SplineComponent>(spline.Value(), [&](SplineComponent& value) noexcept {
+                value.SetClosedLoop(closed, false);
+                return value.SetRelativeLocation(location).IsOk() &&
+                       value.SetSplinePoints(points, SplineCoordinateSpace::Local).IsOk();
+            });
+        auto added = world->AddComponent<SplineNavModifierComponent>(actor.Value());
+        if (!rooted || !rooted.Value() || !shaped || !shaped.Value() || !added) {
+            return {};
+        }
+
+        auto stroked = world->With<SplineNavModifierComponent>(
+            added.Value(), [](SplineNavModifierComponent& value) noexcept {
+                return value.SetStrokeSize(SplineStrokeWidth, SplineStrokeHeight).IsOk();
+            });
+        if (!stroked || !stroked.Value()) {
+            return {};
+        }
+
+        modifier = added.Value();
+        return spline.Value();
+    }
+
+    template <class Function>
+    auto OnSpline(ObjectHandle modifier, Function&& function) noexcept {
+        return world->With<SplineNavModifierComponent>(modifier, Forward<Function>(function));
+    }
+
+    template <class Function>
+    auto WithSpline(ObjectHandle spline, Function&& function) noexcept {
+        return world->With<SplineComponent>(spline, Forward<Function>(function));
+    }
+
+    // spline modifier를 바로 모은다(수집 Warning 표 없음). 모은 modifier 수다(실패면 오류).
+    Result<usize> CollectSpline(ObjectHandle modifier) noexcept {
+        NavigationWorldSubsystem& navigation = *Navigation();
+        const PhysicsSettings physics;
+        NavGeometry geometry;
+        auto appended = OnSpline(modifier, [&](SplineNavModifierComponent& value) noexcept {
+            const NavModifierCollectContext context{*world, navigation.Areas(), physics};
+            return value.AppendNavigationModifiers(context, geometry);
+        });
+        if (!appended) {
+            return Result<usize>::Failure(appended.Error());
+        }
+
+        return Result<usize>::Success(geometry.modifiers.Size());
+    }
+
     template <class Function>
     auto On(ObjectHandle modifier, Function&& function) noexcept {
         return world->With<NavModifierComponent>(modifier, Forward<Function>(function));
@@ -299,8 +379,13 @@ struct ModifierScene {
 
     // x 자리 바닥 위 점 아래 poly area다(투영 실패 — 구멍이면 -1).
     int AreaAt(double x) noexcept {
+        return AreaAtXY(x, 0.0);
+    }
+
+    // (x, y) 자리 바닥 위 점 아래 poly area다(구멍이면 -1).
+    int AreaAtXY(double x, double y) noexcept {
         NavMesh& navMesh = Navigation()->AgentNavMesh(0);
-        Result<NavLocation> projected = navMesh.ProjectPoint(Vec3d(x, 0.0, 0.0));
+        Result<NavLocation> projected = navMesh.ProjectPoint(Vec3d(x, y, 0.0));
         if (!projected) {
             return -1;
         }
@@ -772,6 +857,474 @@ TEST(NavModifierComponent_FailsafeUsesRootRotation) {
     // 반 크기 100 상자를 45° 돌리면 x 범위가 중심 ± 100√2다.
     const double reach = NavModifierComponent::DefaultFailsafeExtent * 1.4142135623730951;
     CHECK(math::Abs(geometry.modifiers[0].bounds.max.x - (Left + reach)) < 1e-6);
+}
+
+// 42.4.3절: 직선 spline을 감싼 관이 구멍이고 관 밖은 그대로다. 증분 tile = 전체.
+TEST(SplineNavModifier_StraightSplinePaintsTube) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    const Vec3d points[] = {Vec3d(-SplineEnd, 0.0, 0.0), Vec3d(SplineEnd, 0.0, 0.0)};
+    ObjectHandle modifier;
+    REQUIRE(
+        !scene.AddSplineOwner(Vec3d::Zero(), Span<const Vec3d>(points), false, modifier).IsNull());
+    REQUIRE(scene.world->BeginPlay());
+    CHECK(scene.AreaAtXY(Left, 0.0) == HoleArea);
+    CHECK(scene.AreaAtXY(Clear, 0.0) == HoleArea);
+    CHECK(scene.AreaAtXY(Right, 0.0) == HoleArea);
+    CHECK(scene.AreaAtXY(Clear, SplineAside) == DefaultArea);
+    CHECK(scene.AreaAtXY(Clear, -SplineAside) == DefaultArea);
+    CHECK(scene.MatchesFullBuild());
+    auto count = scene.CollectSpline(modifier);
+    REQUIRE(count);
+    CHECK(count.Value() == 1u);
+}
+
+// 42.4.3절: 닫힌 loop는 마지막 → 처음 구간을 더 칠한다. spline 닫기(UpdateSpline 통지)를 따라간다.
+TEST(SplineNavModifier_ClosedLoopPaintsClosingSegment) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    const Vec3d points[] = {Vec3d(-600.0, -400.0, 0.0), Vec3d(600.0, -400.0, 0.0),
+                            Vec3d(600.0, 400.0, 0.0)};
+    ObjectHandle modifier;
+    const ObjectHandle spline =
+        scene.AddSplineOwner(Vec3d::Zero(), Span<const Vec3d>(points), false, modifier);
+    REQUIRE(!spline.IsNull());
+    REQUIRE(scene.world->BeginPlay());
+    // 닫는 구간(600, 400) → (−600, −400)의 가운데 점(접선 (−600, 0)·(0, −400) — (−75, 50))이다.
+    const double closingX = -75.0;
+    const double closingY = 50.0;
+    CHECK(scene.AreaAtXY(closingX, closingY) == DefaultArea);
+    CHECK(scene.AreaAtXY(Clear, -400.0) == HoleArea);
+
+    REQUIRE(scene.WithSpline(spline,
+                             [](SplineComponent& value) noexcept { value.SetClosedLoop(true); }));
+    CHECK(scene.Navigation()->PendingNavRelevantCount() == 1u);
+    REQUIRE(scene.Settle());
+    CHECK(scene.AreaAtXY(closingX, closingY) == HoleArea);
+    CHECK(scene.MatchesFullBuild());
+}
+
+// 42.4.3절: 점이 2개 미만이면 칠하지 않는다(Warning 없음 — spline은 찾았다).
+TEST(SplineNavModifier_FewerThanTwoPointsPaintsNothing) {
+    ModifierScene scene(StringView(DynamicLayer), WorldKind::Game, "found no spline");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    const Vec3d points[] = {Vec3d(Clear, 0.0, 0.0)};
+    ObjectHandle modifier;
+    REQUIRE(
+        !scene.AddSplineOwner(Vec3d::Zero(), Span<const Vec3d>(points), false, modifier).IsNull());
+    REQUIRE(scene.world->BeginPlay());
+    CHECK(scene.AreaAtXY(Clear, 0.0) == DefaultArea);
+    auto count = scene.CollectSpline(modifier);
+    REQUIRE(count);
+    CHECK(count.Value() == 0u);
+    CHECK(scene.Logged() == 0u);
+}
+
+// 42.4.3절: root가 spline이 아니거나 다른 주인의 spline을 가리키면 칠하지 않고 Warning을
+// 컴포넌트마다 한 번 낸다(다시 모아도 같은 빌드 안에서는 다시 내지 않는다 — Navigation 2.7.1절
+// Source 칸).
+TEST(SplineNavModifier_MissingSplineWarnsOncePerComponent) {
+    ModifierScene scene(StringView(DynamicLayer), WorldKind::Game, "found no spline component");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    ObjectHandle plainModifier;
+    REQUIRE(!scene.AddOwner(Vec3d(Left, 0.0, 0.0), false, plainModifier).IsNull());
+    auto plainActor = scene.world->With<Component>(
+        plainModifier, [](Component& value) noexcept { return value.GetOwner(); });
+    REQUIRE(plainActor);
+    auto splineModifier = scene.world->AddComponent<SplineNavModifierComponent>(plainActor.Value());
+    REQUIRE(splineModifier);
+
+    const Vec3d points[] = {Vec3d(-SplineEnd, 0.0, 0.0), Vec3d(SplineEnd, 0.0, 0.0)};
+    ObjectHandle otherModifier;
+    const ObjectHandle otherSpline = scene.AddSplineOwner(
+        Vec3d(0.0, 2.0 * SplineAside, 0.0), Span<const Vec3d>(points), false, otherModifier);
+    REQUIRE(!otherSpline.IsNull());
+    ObjectHandle borrowerModifier;
+    REQUIRE(!scene.AddOwner(Vec3d(Right, 0.0, 0.0), false, borrowerModifier).IsNull());
+    auto borrowerActor = scene.world->With<Component>(
+        borrowerModifier, [](Component& value) noexcept { return value.GetOwner(); });
+    REQUIRE(borrowerActor);
+    auto borrower = scene.world->AddComponent<SplineNavModifierComponent>(borrowerActor.Value());
+    REQUIRE(borrower);
+    REQUIRE(scene
+                .OnSpline(borrower.Value(),
+                          [&](SplineNavModifierComponent& value) noexcept {
+                              value.SetAttachedSpline(WeakObjectRef<SplineComponent>(otherSpline));
+                              return value.FindSpline().IsNull();
+                          })
+                .Value());
+
+    REQUIRE(scene.world->BeginPlay());
+    CHECK(scene.Logged() == 2u);
+    REQUIRE(scene.OnSpline(splineModifier.Value(), [](SplineNavModifierComponent& value) noexcept {
+        value.RefreshNavigationModifiers();
+    }));
+    REQUIRE(scene.Settle());
+    CHECK(scene.Logged() == 2u);
+    CHECK(scene.AreaAtXY(Clear, 0.0) == DefaultArea);
+}
+
+// 42.4.3절: attachedSpline은 같은 주인의 root 아닌 spline이다. 일반 root를 옮기면 자식 spline 변환
+// 사건으로 따라간다(TransformSource = spline).
+TEST(SplineNavModifier_AttachedChildSplineFollowsRoot) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    auto owner = scene.world->SpawnActor<NavModifierTestActor>();
+    REQUIRE(owner);
+    auto plainRoot = scene.world->AddComponent<SceneComponent>(owner.Value());
+    REQUIRE(plainRoot);
+    const ObjectHandle root = plainRoot.Value();
+    REQUIRE(scene.world
+                ->With<Actor>(
+                    owner.Value(),
+                    [&](Actor& value) noexcept { return value.SetRootComponent(root).IsOk(); })
+                .Value());
+    auto spline = scene.world->AddComponent<SplineComponent>(owner.Value());
+    REQUIRE(spline);
+    const Vec3d points[] = {Vec3d(-SplineEnd, 0.0, 0.0), Vec3d(SplineEnd, 0.0, 0.0)};
+    REQUIRE(
+        scene
+            .WithSpline(spline.Value(),
+                        [&](SplineComponent& value) noexcept {
+                            return value.AttachTo(root).IsOk() &&
+                                   value.SetRelativeLocation(Vec3d(0.0, SplineAside, 0.0)).IsOk() &&
+                                   value
+                                       .SetSplinePoints(Span<const Vec3d>(points),
+                                                        SplineCoordinateSpace::Local)
+                                       .IsOk();
+                        })
+            .Value());
+    auto modifier = scene.world->AddComponent<SplineNavModifierComponent>(owner.Value());
+    REQUIRE(modifier);
+    REQUIRE(scene
+                .OnSpline(
+                    modifier.Value(),
+                    [&](SplineNavModifierComponent& value) noexcept {
+                        value.SetAttachedSpline(WeakObjectRef<SplineComponent>(spline.Value()));
+                        return value.SetStrokeSize(SplineStrokeWidth, SplineStrokeHeight).IsOk() &&
+                               value.FindSpline() == spline.Value() &&
+                               value.TransformSource() == spline.Value();
+                    })
+                .Value());
+    REQUIRE(scene.world->BeginPlay());
+    CHECK(scene.AreaAtXY(Clear, SplineAside) == HoleArea);
+    CHECK(scene.AreaAtXY(Clear, 0.0) == DefaultArea);
+
+    REQUIRE(scene.MoveRoot(root, Vec3d(0.0, -SplineAside, 0.0)));
+    REQUIRE(scene.Settle());
+    CHECK(scene.AreaAtXY(Clear, 0.0) == HoleArea);
+    CHECK(scene.AreaAtXY(Clear, SplineAside) == DefaultArea);
+    CHECK(scene.MatchesFullBuild());
+}
+
+// 42.4.3절: spline 점 바꿈(UpdateSpline 통지)과 spline 이동을 따라간다. 접선을 다시 계산하지 않는
+// 편집(FinishEdit(false))도 알린다(Navigation 2.7.3절).
+TEST(SplineNavModifier_SplineEditAndMoveFollow) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    const Vec3d points[] = {Vec3d(-SplineEnd, 0.0, 0.0), Vec3d(SplineEnd, 0.0, 0.0)};
+    ObjectHandle modifier;
+    const ObjectHandle spline =
+        scene.AddSplineOwner(Vec3d::Zero(), Span<const Vec3d>(points), false, modifier);
+    REQUIRE(!spline.IsNull());
+    REQUIRE(scene.world->BeginPlay());
+    NavigationWorldSubsystem& navigation = *scene.Navigation();
+    CHECK(scene.AreaAtXY(Right, 0.0) == HoleArea);
+
+    // 끝점을 y 1000으로 올리면 x 700의 관은 y ≈ 889로 간다.
+    REQUIRE(scene
+                .WithSpline(spline,
+                            [](SplineComponent& value) noexcept {
+                                return value
+                                    .SetLocationAtSplinePoint(1, Vec3d(SplineEnd, 1000.0, 0.0),
+                                                              SplineCoordinateSpace::Local)
+                                    .IsOk();
+                            })
+                .Value());
+    CHECK(navigation.PendingNavRelevantCount() == 1u);
+    REQUIRE(scene.Settle());
+    CHECK(scene.AreaAtXY(Right, 0.0) == DefaultArea);
+    CHECK(scene.MatchesFullBuild());
+
+    REQUIRE(scene
+                .WithSpline(spline,
+                            [](SplineComponent& value) noexcept {
+                                return value
+                                    .SetLocationAtSplinePoint(1, Vec3d(SplineEnd, 0.0, 0.0),
+                                                              SplineCoordinateSpace::Local, false)
+                                    .IsOk();
+                            })
+                .Value());
+    CHECK(navigation.PendingNavRelevantCount() == 1u);
+    REQUIRE(scene.Settle());
+    CHECK(scene.MatchesFullBuild());
+
+    REQUIRE(
+        scene
+            .WithSpline(spline,
+                        [](SplineComponent& value) noexcept {
+                            value.UpdateSpline();
+                            return value.SetRelativeLocation(Vec3d(0.0, -SplineAside, 0.0)).IsOk();
+                        })
+            .Value());
+    REQUIRE(scene.Settle());
+    CHECK(scene.AreaAtXY(Right, -SplineAside) == HoleArea);
+    CHECK(scene.AreaAtXY(Right, 0.0) == DefaultArea);
+    CHECK(scene.MatchesFullBuild());
+}
+
+// 42.4.3절: updateNavDataOnSplineChange가 거짓이면 spline 점·이동을 따르지 않고
+// UpdateNavigationWithComponentData가 반영한다.
+TEST(SplineNavModifier_IgnoresSplineChangesWhenDisabled) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    const Vec3d points[] = {Vec3d(-SplineEnd, 0.0, 0.0), Vec3d(SplineEnd, 0.0, 0.0)};
+    ObjectHandle modifier;
+    const ObjectHandle spline =
+        scene.AddSplineOwner(Vec3d::Zero(), Span<const Vec3d>(points), false, modifier);
+    REQUIRE(!spline.IsNull());
+    REQUIRE(scene.OnSpline(modifier, [](SplineNavModifierComponent& value) noexcept {
+        value.SetUpdateNavDataOnSplineChange(false);
+    }));
+    REQUIRE(scene.world->BeginPlay());
+    NavigationWorldSubsystem& navigation = *scene.Navigation();
+    CHECK(scene.AreaAtXY(Clear, 0.0) == HoleArea);
+
+    REQUIRE(
+        scene
+            .WithSpline(spline,
+                        [](SplineComponent& value) noexcept {
+                            return value.SetRelativeLocation(Vec3d(0.0, SplineAside, 0.0)).IsOk() &&
+                                   value
+                                       .SetLocationAtSplinePoint(1, Vec3d(SplineEnd, 100.0, 0.0),
+                                                                 SplineCoordinateSpace::Local)
+                                       .IsOk();
+                        })
+            .Value());
+    CHECK(navigation.PendingNavRelevantCount() == 0u);
+    REQUIRE(scene.Settle());
+    CHECK(scene.AreaAtXY(Clear, 0.0) == HoleArea);
+
+    REQUIRE(scene.OnSpline(modifier, [](SplineNavModifierComponent& value) noexcept {
+        value.UpdateNavigationWithComponentData();
+    }));
+    CHECK(navigation.PendingNavRelevantCount() == 1u);
+    REQUIRE(scene.Settle());
+    CHECK(scene.AreaAtXY(Clear, 0.0) == DefaultArea);
+    CHECK(scene.AreaAtXY(Clear, SplineAside) == HoleArea);
+    CHECK(scene.MatchesFullBuild());
+}
+
+// 42.4.3절: 세밀도가 높을수록 휜 spline 조각이 많다. 직선은 조각 하나, 닫힌 직선은 둘이다.
+TEST(SplineNavModifier_SegmentCountsByLod) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    const Vec3d curved[] = {Vec3d(-SplineEnd, 0.0, 0.0), Vec3d(0.0, 600.0, 0.0),
+                            Vec3d(SplineEnd, 0.0, 0.0)};
+    ObjectHandle modifier;
+    REQUIRE(
+        !scene.AddSplineOwner(Vec3d::Zero(), Span<const Vec3d>(curved), false, modifier).IsNull());
+    usize counts[4] = {};
+    const NavSplineSubdivisionLod lods[4] = {
+        NavSplineSubdivisionLod::Low, NavSplineSubdivisionLod::Medium,
+        NavSplineSubdivisionLod::High, NavSplineSubdivisionLod::Ultra};
+    for (usize index = 0; index < 4; ++index) {
+        REQUIRE(scene.OnSpline(modifier, [&](SplineNavModifierComponent& value) noexcept {
+            value.SetSubdivisionLod(lods[index]);
+        }));
+        auto count = scene.CollectSpline(modifier);
+        REQUIRE(count);
+        counts[index] = count.Value();
+    }
+
+    CHECK(counts[0] >= 2u);
+    CHECK(counts[0] <= counts[1]);
+    CHECK(counts[1] <= counts[2]);
+    CHECK(counts[2] <= counts[3]);
+    CHECK(counts[0] < counts[3]);
+
+    const Vec3d straight[] = {Vec3d(-SplineEnd, 0.0, 0.0), Vec3d(SplineEnd, 0.0, 0.0)};
+    ObjectHandle open;
+    REQUIRE(
+        !scene.AddSplineOwner(Vec3d::Zero(), Span<const Vec3d>(straight), false, open).IsNull());
+    ObjectHandle closed;
+    REQUIRE(
+        !scene.AddSplineOwner(Vec3d::Zero(), Span<const Vec3d>(straight), true, closed).IsNull());
+    auto openCount = scene.CollectSpline(open);
+    auto closedCount = scene.CollectSpline(closed);
+    REQUIRE(openCount);
+    REQUIRE(closedCount);
+    CHECK(openCount.Value() == 1u);
+    CHECK(closedCount.Value() == 2u);
+}
+
+// 42.4.3절: 길이 0 조각(구간 경계 점 두 번)과 수직 조각(수평 hull 퇴화)은 그 조각만 건너뛴다.
+TEST(SplineNavModifier_DegenerateSegmentsSkipped) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    const Vec3d points[] = {Vec3d(-300.0, 0.0, 0.0), Vec3d(300.0, 0.0, 0.0),
+                            Vec3d(300.0, 0.0, 300.0)};
+    ObjectHandle modifier;
+    const ObjectHandle spline =
+        scene.AddSplineOwner(Vec3d::Zero(), Span<const Vec3d>(points), false, modifier);
+    REQUIRE(!spline.IsNull());
+    const Vec3d along(600.0, 0.0, 0.0);
+    const Vec3d up(0.0, 0.0, 300.0);
+    REQUIRE(scene
+                .WithSpline(spline,
+                            [&](SplineComponent& value) noexcept {
+                                return value
+                                           .SetTangentsAtSplinePoint(0, along, along,
+                                                                     SplineCoordinateSpace::Local)
+                                           .IsOk() &&
+                                       value
+                                           .SetTangentsAtSplinePoint(1, along, up,
+                                                                     SplineCoordinateSpace::Local)
+                                           .IsOk() &&
+                                       value
+                                           .SetTangentsAtSplinePoint(2, up, up,
+                                                                     SplineCoordinateSpace::Local)
+                                           .IsOk();
+                            })
+                .Value());
+    auto count = scene.CollectSpline(modifier);
+    REQUIRE(count);
+    CHECK(count.Value() == 1u);
+}
+
+// 42.4.3절: stroke는 유한 ≥ 10이다. setter는 InvalidArgument로 값을 지키고, 직접 고친 잘못된 값은
+// 수집이 거부한다.
+TEST(SplineNavModifier_StrokeValidation) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    const Vec3d points[] = {Vec3d(-SplineEnd, 0.0, 0.0), Vec3d(SplineEnd, 0.0, 0.0)};
+    ObjectHandle modifier;
+    REQUIRE(
+        !scene.AddSplineOwner(Vec3d::Zero(), Span<const Vec3d>(points), false, modifier).IsNull());
+    REQUIRE(scene
+                .OnSpline(modifier,
+                          [](SplineNavModifierComponent& value) noexcept {
+                              const double nan = platform::PlatformMath::QuietNaN<double>();
+                              auto small = value.SetStrokeSize(5.0, SplineStrokeHeight);
+                              auto invalid = value.SetStrokeSize(SplineStrokeWidth, nan);
+                              auto minimum =
+                                  value.SetStrokeSize(SplineNavModifierComponent::MinimumStrokeSize,
+                                                      SplineStrokeHeight);
+                              return !small && small.Error() == ErrorCode::InvalidArgument &&
+                                     !invalid && invalid.Error() == ErrorCode::InvalidArgument &&
+                                     minimum.IsOk() &&
+                                     value.strokeWidth ==
+                                         SplineNavModifierComponent::MinimumStrokeSize &&
+                                     value.strokeHeight == SplineStrokeHeight;
+                          })
+                .Value());
+    auto accepted = scene.CollectSpline(modifier);
+    REQUIRE(accepted);
+    CHECK(accepted.Value() == 1u);
+
+    REQUIRE(scene.OnSpline(
+        modifier, [](SplineNavModifierComponent& value) noexcept { value.strokeWidth = 5.0; }));
+    auto rejected = scene.CollectSpline(modifier);
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+}
+
+// 42.15절 L-1: spline 월드 scale X·Y가 0이면 모든 조각이 퇴화하므로 수집이 거부한다(조용히 빠지지
+// 않는다).
+TEST(SplineNavModifier_ZeroHorizontalScaleRejected) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    const Vec3d points[] = {Vec3d(-SplineEnd, 0.0, 0.0), Vec3d(SplineEnd, 0.0, 0.0)};
+    ObjectHandle modifier;
+    const ObjectHandle spline =
+        scene.AddSplineOwner(Vec3d::Zero(), Span<const Vec3d>(points), false, modifier);
+    REQUIRE(!spline.IsNull());
+    REQUIRE(scene
+                .WithSpline(spline,
+                            [](SplineComponent& value) noexcept {
+                                return value.SetRelativeScale(Vec3d(1.0, 0.0, 1.0)).IsOk();
+                            })
+                .Value());
+    auto rejected = scene.CollectSpline(modifier);
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+
+    REQUIRE(scene
+                .WithSpline(spline,
+                            [](SplineComponent& value) noexcept {
+                                return value.SetRelativeScale(Vec3d(1.0, 1.0, 0.0)).IsOk();
+                            })
+                .Value());
+    auto flat = scene.CollectSpline(modifier);
+    REQUIRE(flat);
+    CHECK(flat.Value() == 1u);
+}
+
+// 42.15절 L-2: 관 모양은 spline에만 달렸으므로 주인의 다른 Primitive 이동은 다시 모으지 않는다.
+// spline 자신의 바뀜은 따른다.
+TEST(SplineNavModifier_IgnoresOtherOwnerPrimitives) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    const Vec3d points[] = {Vec3d(-SplineEnd, 0.0, 0.0), Vec3d(SplineEnd, 0.0, 0.0)};
+    ObjectHandle modifier;
+    const ObjectHandle spline =
+        scene.AddSplineOwner(Vec3d::Zero(), Span<const Vec3d>(points), false, modifier);
+    REQUIRE(!spline.IsNull());
+    auto owner = scene.world->With<Component>(
+        modifier, [](Component& value) noexcept { return value.GetOwner(); });
+    REQUIRE(owner);
+    auto box = scene.world->AddComponent<BoxComponent>(owner.Value());
+    REQUIRE(box);
+    REQUIRE(scene.world
+                ->With<BoxComponent>(
+                    box.Value(),
+                    [&](BoxComponent& value) noexcept {
+                        return value.AttachTo(spline).IsOk() &&
+                               value.SetBoxExtent(OwnerHalf).IsOk() &&
+                               value.SetRelativeLocation(Vec3d(Left, SplineAside, 50.0)).IsOk();
+                    })
+                .Value());
+    REQUIRE(scene.world->BeginPlay());
+    NavigationWorldSubsystem& navigation = *scene.Navigation();
+    REQUIRE(scene
+                .OnSpline(modifier,
+                          [&](SplineNavModifierComponent& value) noexcept {
+                              return !value.FollowsChangeOf(box.Value()) &&
+                                     value.FollowsChangeOf(spline);
+                          })
+                .Value());
+
+    const uint64 collected = navigation.NavRelevantCollectCount();
+    REQUIRE(scene.world
+                ->With<BoxComponent>(
+                    box.Value(),
+                    [](BoxComponent& value) noexcept {
+                        return value.SetRelativeLocation(Vec3d(Right, SplineAside, 50.0)).IsOk();
+                    })
+                .Value());
+    CHECK(navigation.PendingNavRelevantCount() == 0u);
+    REQUIRE(scene.Settle());
+    CHECK(navigation.NavRelevantCollectCount() == collected);
+    CHECK(scene.AreaAtXY(Clear, 0.0) == HoleArea);
+    CHECK(scene.MatchesFullBuild());
+
+    REQUIRE(
+        scene
+            .WithSpline(spline,
+                        [](SplineComponent& value) noexcept {
+                            return value.SetRelativeLocation(Vec3d(0.0, -SplineAside, 0.0)).IsOk();
+                        })
+            .Value());
+    CHECK(navigation.PendingNavRelevantCount() == 1u);
+    REQUIRE(scene.Settle());
+    CHECK(navigation.NavRelevantCollectCount() > collected);
+    CHECK(scene.AreaAtXY(Clear, -SplineAside) == HoleArea);
 }
 
 } // namespace rocks::test::nav_modifier_component_tests_file

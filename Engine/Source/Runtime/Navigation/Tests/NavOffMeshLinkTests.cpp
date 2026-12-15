@@ -124,6 +124,17 @@ bool HasLinkPoint(const NavPathResult& path) noexcept {
     return false;
 }
 
+// 경로의 첫 off-mesh link 점 다각형이다(없으면 InvalidNavPolyRef).
+NavPolyRef LinkPointPoly(const NavPathResult& path) noexcept {
+    for (const NavPathPoint& point : path.path.points) {
+        if ((point.flags & NavPathPointOffMeshLink) != 0) {
+            return point.polyRef;
+        }
+    }
+
+    return InvalidNavPolyRef;
+}
+
 bool Rebuild(NavMesh& navMesh, NavTileCoord coord, const NavGeometry& geometry) noexcept {
     Result<NavTileData> tile = NavMeshBuilder::BuildTile(navMesh, coord, geometry);
     if (!tile) {
@@ -662,6 +673,33 @@ TEST(NavOffMeshLink_SkippedLinksReserveNothing) {
     REQUIRE(Rebuild(withLinks.Value(), UpperTile, linked));
     REQUIRE(Rebuild(withLinks.Value(), FarTile, linked));
     CHECK(SameTileBytes(withLinks.Value(), withoutLinks.Value()));
+}
+
+// Navigation 3.2절 개정 91: string pulling을 생략한 경로도 통로에 off-mesh link 다각형이 남고(crowd
+// 조각 나누기·link 무효화가 통로를 본다) 점은 시작·끝 둘이다(link 표지 점 없음).
+TEST(NavOffMeshLink_SkipStringPullingKeepsLinkPoly) {
+    Result<NavMesh> built = BuildScene(SceneGeometry(true, true, SceneLink()));
+    REQUIRE(built);
+    NavMesh& navMesh = built.Value();
+    NavPathQuery query = PathQuery(LowerPoint, UpperPoint);
+    const NavPathResult pulled = navMesh.FindPath(query);
+    REQUIRE(Succeeded(pulled) && !pulled.partial);
+    const NavPolyRef linkPoly = LinkPointPoly(pulled);
+    REQUIRE(linkPoly != InvalidNavPolyRef);
+
+    query.skipStringPulling = true;
+    const NavPathResult skipped = navMesh.FindPath(query);
+    REQUIRE(Succeeded(skipped) && !skipped.partial);
+    REQUIRE(skipped.path.points.Size() == 2u);
+    CHECK(!HasLinkPoint(skipped));
+    REQUIRE(skipped.path.corridor.Size() == pulled.path.corridor.Size());
+    bool linkInCorridor = false;
+    for (usize index = 0; index < skipped.path.corridor.Size(); ++index) {
+        CHECK(skipped.path.corridor[index] == pulled.path.corridor[index]);
+        linkInCorridor = linkInCorridor || skipped.path.corridor[index] == linkPoly;
+    }
+
+    CHECK(linkInCorridor);
 }
 
 } // namespace rocks::test::nav_off_mesh_link_tests_file
