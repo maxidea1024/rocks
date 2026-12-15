@@ -14,6 +14,7 @@
 #include "../TerrainLog.h"
 #include "TerrainObjectGone.h"
 
+#include <Core/Algorithms.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
@@ -28,10 +29,15 @@ namespace rocks {
 
 namespace {
 
-// 묶음 입력 하나에 쓸 component 값이다(빌린 동안 사본 자리에 복사한다).
-struct TerrainWorldQueryCopy {
-    IntVec2 sectionBase{};
-    bool readable = false;
+// 칠 weight byte를 0–1로 바꾸는 분모다(UE GetLayerWeightAtLocation — byte / 255).
+constexpr float TerrainWorldQueryWeightScale = 255.0f;
+// frame을 찾는 시도 수다(World API 밖 파괴로 사라진 proxy를 정리하고 한 번 더).
+constexpr int32 TerrainWorldQueryFrameAttempts = 2;
+
+// 묶음에 넣을 component다(칸 키 행 우선 정렬 — y 다음 x).
+struct TerrainWorldQueryEntry {
+    IntVec2 key{};
+    ObjectHandle component{};
 };
 
 // 병합 결과에서 구멍 layer weight 평면이다. 없으면 빈 span이고, 길이가 틀리면 거짓이다.
@@ -113,8 +119,15 @@ void TerrainWorldSubsystem::ComponentEditDataReplaced(TerrainComponent& componen
 }
 
 const TerrainHeightQuery* TerrainWorldSubsystem::EnsureHeightQuery(TerrainInfo& info) noexcept {
-    if (info.heightQuery_) {
+    // 빌리지 못한 component를 뺀 묶음은 그 질의에만 썼다(다시 만든다).
+    if (info.heightQuery_ && !info.queryPartial_) {
         return &*info.heightQuery_;
+    }
+
+    // 만들기 실패는 칸 표·편집 원천이 바뀔 때까지 다시 시도하지 않는다(질의마다 Error가 쌓이지
+    // 않게 — DiscardHeightQuery가 기억을 지운다).
+    if (info.queryFailed_) {
+        return nullptr;
     }
 
     // World API 밖 파괴로 사라진 component를 만나면 정리하고 한 번 더 만든다(정리가 그 component를
@@ -122,6 +135,12 @@ const TerrainHeightQuery* TerrainWorldSubsystem::EnsureHeightQuery(TerrainInfo& 
     if (!BuildHeightQuery(info)) {
         (void)PurgeGone(info);
         if (!BuildHeightQuery(info)) {
+            info.DiscardHeightQuery();
+            info.queryFailed_ = true;
+            Log::Error(terrain::LogTerrain,
+                       "Terrain {Terrain}: the height query could not be built: a component that "
+                       "was destroyed outside the World API is still in the terrain index",
+                       info.TerrainGuid());
             return nullptr;
         }
     }
@@ -134,17 +153,28 @@ bool TerrainWorldSubsystem::BuildHeightQuery(TerrainInfo& info) noexcept {
     World& world = *world_;
     auto fail = [&](ErrorCode error) noexcept {
         info.DiscardHeightQuery();
+        info.queryFailed_ = true;
         Log::Error(terrain::LogTerrain,
                    "Terrain {Terrain}: the height query could not be built: {Error}",
                    info.TerrainGuid(), ErrorCodeName(error));
         return true;
     };
 
-    Array<ObjectHandle> ordered(TerrainAllocator());
-    if (auto listed = info.ComponentsInRowMajorOrder(ordered); !listed) {
-        return fail(listed.Error());
+    // component 자리는 칸 키 × CSQ다(색인과 같은 출처 — 등록 뒤 sectionBase가 바뀌어도).
+    Array<TerrainWorldQueryEntry> ordered(TerrainAllocator());
+    if (auto reserved = ordered.TryReserve(info.components_.Count()); !reserved) {
+        return fail(reserved.Error());
     }
 
+    info.components_.ForEach(
+        [&](const uint64 packed, const TerrainInfo::ComponentEntry& value) noexcept {
+            (void)ordered.TryPushBack(
+                TerrainWorldQueryEntry{TerrainInfo::UnpackKey(packed), value.component});
+        });
+    algo::Sort(ordered.View(), [](const TerrainWorldQueryEntry& left,
+                                  const TerrainWorldQueryEntry& right) noexcept {
+        return left.key.y != right.key.y ? left.key.y < right.key.y : left.key.x < right.key.x;
+    });
     const int32 size = info.componentSizeQuads_;
     const usize vertices = (static_cast<usize>(size) + 1) * (static_cast<usize>(size) + 1);
     const usize quads = static_cast<usize>(size) * static_cast<usize>(size);
@@ -157,16 +187,14 @@ bool TerrainWorldSubsystem::BuildHeightQuery(TerrainInfo& info) noexcept {
 
     usize unreadable = 0;
     usize skipped = 0;
-    for (const ObjectHandle handle : ordered) {
+    for (const TerrainWorldQueryEntry& entry : ordered) {
+        const ObjectHandle handle = entry.component;
         const usize slot = info.queryComponents_.Size();
         auto copied =
             world.With<TerrainComponent>(handle, [&](TerrainComponent& component) noexcept {
-                TerrainWorldQueryCopy copy;
-                copy.sectionBase = component.sectionBase;
-                copy.readable = TerrainWorldQueryCopyComponent(
-                    component, size, info.queryHeights_.Data() + slot * vertices,
-                    info.queryHoles_.Data() + slot * quads);
-                return copy;
+                return TerrainWorldQueryCopyComponent(component, size,
+                                                      info.queryHeights_.Data() + slot * vertices,
+                                                      info.queryHoles_.Data() + slot * quads);
             });
         if (!copied) {
             if (terrain::IsObjectGone(world, handle)) {
@@ -178,13 +206,13 @@ bool TerrainWorldSubsystem::BuildHeightQuery(TerrainInfo& info) noexcept {
             continue;
         }
 
-        if (!copied.Value().readable) {
+        if (!copied.Value()) {
             ++skipped;
             continue;
         }
 
         (void)info.queryComponents_.TryPushBack(handle);
-        (void)bases.TryPushBack(copied.Value().sectionBase);
+        (void)bases.TryPushBack(IntVec2{entry.key.x * size, entry.key.y * size});
     }
 
     if (skipped != 0) {
@@ -230,12 +258,13 @@ bool TerrainWorldSubsystem::BuildHeightQuery(TerrainInfo& info) noexcept {
     }
 
     info.heightQuery_ = Move(created.Value());
+    info.queryPartial_ = unreadable != 0;
     return true;
 }
 
 Optional<Transform> TerrainWorldSubsystem::FrameOf(TerrainInfo& info) noexcept {
     World& world = *world_;
-    for (int32 attempt = 0; attempt < 2; ++attempt) {
+    for (int32 attempt = 0; attempt < TerrainWorldQueryFrameAttempts; ++attempt) {
         ObjectHandle proxy = info.owner_;
         if (proxy.IsNull() && info.regions_.Size() != 0) {
             proxy = info.regions_[0].proxy;
@@ -253,16 +282,26 @@ Optional<Transform> TerrainWorldSubsystem::FrameOf(TerrainInfo& info) noexcept {
         auto placement = world.With<TerrainProxy>(proxy, [](TerrainProxy& value) noexcept {
             return Placement{value.sectionBase, value.SceneRootHandle()};
         });
-        if (!placement && attempt == 0 && terrain::IsObjectGone(world, proxy)) {
+        if (!placement && attempt + 1 < TerrainWorldQueryFrameAttempts &&
+            terrain::IsObjectGone(world, proxy)) {
             (void)PurgeGone(info);
             continue;
         }
 
-        if (!placement || placement.Value().root.IsNull()) {
+        if (!placement) {
             Log::Warning(terrain::LogTerrain,
-                         "Terrain {Terrain}: the terrain actor (slot {Slot}) has no readable root "
-                         "component, so world queries have no frame",
-                         info.TerrainGuid(), proxy.slot);
+                         "Terrain {Terrain}: the terrain actor (slot {Slot}) could not be borrowed "
+                         "for the world frame: {Error}",
+                         info.TerrainGuid(), proxy.slot, ErrorCodeName(placement.Error()));
+            return NullOpt;
+        }
+
+        if (placement.Value().root.IsNull()) {
+            Log::Warning(
+                terrain::LogTerrain,
+                "Terrain {Terrain}: the terrain actor (slot {Slot}) has no root component, "
+                "so world queries have no frame",
+                info.TerrainGuid(), proxy.slot);
             return NullOpt;
         }
 
@@ -456,7 +495,8 @@ Optional<float> TerrainWorldSubsystem::GetLayerWeightAt(const Guid& terrainGuid,
             const usize x0 = static_cast<usize>(location->quad.x);
             const usize y0 = static_cast<usize>(location->quad.y);
             auto at = [&](usize vx, usize vy) noexcept {
-                return static_cast<float>(layer.weights[vy * side + vx]) / 255.0f;
+                return static_cast<float>(layer.weights[vy * side + vx]) /
+                       TerrainWorldQueryWeightScale;
             };
             const float fx = static_cast<float>(location->fraction.x);
             const float fy = static_cast<float>(location->fraction.y);
@@ -510,15 +550,37 @@ Result<void> TerrainWorldSubsystem::NotifyMergedDataChanged(const Guid& terrainG
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    const int32* found = info->queryIndices_.Find(component);
-    if (!info->heightQuery_ || found == nullptr) {
+    if (!info->heightQuery_) {
+        return Result<void>::Success();
+    }
+
+    // 빌리지 못하거나 다시 복사하지 못하면 묶음을 버리고 오류를 돌려준다(묶음이 옛 값으로 남지
+    // 않게).
+    auto refreshed = world.With<TerrainComponent>(component, [&](TerrainComponent& value) noexcept {
+        return RefreshQueryCopy(*info, value, kind);
+    });
+    if (!refreshed) {
+        info->DiscardHeightQuery();
+        return Result<void>::Failure(refreshed.Error());
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TerrainWorldSubsystem::RefreshQueryCopy(TerrainInfo& info,
+                                                     const TerrainComponent& component,
+                                                     TerrainMergeKind kind) noexcept {
+    // 묶음에서 빠졌던 component는 다시 읽을 수 있게 됐을 수 있으므로 묶음을 버린다.
+    const int32* found = info.queryIndices_.Find(component.Handle());
+    if (found == nullptr) {
+        info.DiscardHeightQuery();
         return Result<void>::Success();
     }
 
     // 높이·구멍 사본을 그 자리에 다시 복사한다(묶음 배열 크기는 그대로다). 읽을 수 없게 됐으면
     // 묶음을 버린다(다음 질의가 Warning과 함께 뺀다).
     const int32 index = *found;
-    const int32 size = info->componentSizeQuads_;
+    const int32 size = info.componentSizeQuads_;
     const usize vertices = (static_cast<usize>(size) + 1) * (static_cast<usize>(size) + 1);
     const usize quads = static_cast<usize>(size) * static_cast<usize>(size);
     const usize slot = static_cast<usize>(index);
@@ -532,29 +594,22 @@ Result<void> TerrainWorldSubsystem::NotifyMergedDataChanged(const Guid& terrainG
         return resized;
     }
 
-    auto copied = world.With<TerrainComponent>(component, [&](TerrainComponent& value) noexcept {
-        return TerrainWorldQueryCopyComponent(value, size, heights.Data(), holes.Data());
-    });
-    if (!copied) {
-        return Result<void>::Failure(copied.Error());
-    }
-
-    if (!copied.Value()) {
-        info->DiscardHeightQuery();
+    if (!TerrainWorldQueryCopyComponent(component, size, heights.Data(), holes.Data())) {
+        info.DiscardHeightQuery();
         return Result<void>::Success();
     }
 
     if (HasTerrainMergeKind(kind, TerrainMergeKind::Heightmap)) {
         for (usize vertex = 0; vertex < vertices; ++vertex) {
-            info->queryHeights_[slot * vertices + vertex] = heights[vertex];
+            info.queryHeights_[slot * vertices + vertex] = heights[vertex];
         }
 
-        info->heightQuery_->RefreshBounds(index);
+        info.heightQuery_->RefreshBounds(index);
     }
 
     if (HasTerrainMergeKind(kind, TerrainMergeKind::Weightmap)) {
         for (usize quad = 0; quad < quads; ++quad) {
-            info->queryHoles_[slot * quads + quad] = holes[quad];
+            info.queryHoles_[slot * quads + quad] = holes[quad];
         }
     }
 

@@ -128,6 +128,8 @@ void TerrainInfo::DiscardHeightQuery() noexcept {
     queryIndices_.Clear();
     queryHeights_.Clear();
     queryHoles_.Clear();
+    queryPartial_ = false;
+    queryFailed_ = false;
 }
 #endif
 

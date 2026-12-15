@@ -182,6 +182,10 @@ private:
     HashMap<ObjectHandle, int32> queryIndices_{TerrainAllocator()};
     Array<uint16> queryHeights_{TerrainAllocator()};
     Array<uint8> queryHoles_{TerrainAllocator()};
+    // 빌리지 못한 component를 빼고 만든 묶음이다(그 질의에만 쓰고 다음 질의가 다시 만든다).
+    bool queryPartial_ = false;
+    // 만들기가 실패했다(칸 표·편집 원천이 바뀌어 묶음을 버릴 때까지 다시 시도하지 않는다).
+    bool queryFailed_ = false;
 #endif
 };
 
