@@ -286,6 +286,12 @@ public:
         return pendingReplacements_.Size();
     }
 
+    // reload 사이에 남은 재생성 표지 수다(28장 32.74절 c5e6-D1): R3 재생성 집합 표지가 선
+    // instance와 캡처·초안 대조가 미뤄진 클래스 기록. reload가 끝나면(성공·거부·할당 실패 모두)
+    // 0이어야 한다 — 남으면 다음 reload가 그 instance를 재생성 중으로 보거나 선언 component 기본값
+    // 요청을 Busy로 돌려준다.
+    usize RegenerationMarkers() const noexcept;
+
     // linked(AddModule 결과)가 선언한 Sparks enum(12절 EI2f8e2)·struct(EI2f8e3d — 멤버 의존 순,
     // 기본 이미지는 기본값 함수를 VM으로 불러 만든다)를 먼저, 그 뒤 클래스를 기반 먼저 런타임
     // 타입으로 등록한다(10절 — TypeSchema·함수표 합성, 스크립트 필드는 객체 밖 필드, 초기값 캡처,

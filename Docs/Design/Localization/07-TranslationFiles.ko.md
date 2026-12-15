@@ -379,21 +379,22 @@ text-sync는 결정적이다(같은 입력 → 같은 파일 byte). 개발자가
     - 파일 오류(위 "파일 오류"와 같은 처리):
       - BOM을 뗀 나머지가 UTF-8이 아니면 `the file is not UTF-8; save it as CSV UTF-8`(Excel의 ANSI 저장), NUL이 있으면 `the file contains NUL`.
       - 따옴표 구조가 RFC 4180을 어기면 문법 오류다(`<파일>:<행>:<열>: error: …`): 따옴표로 시작하지 않은 칸 안의 `"`(`a quote is inside a cell that does not start with a quote`), 닫는 따옴표 뒤가 `,`·줄 끝·파일 끝이 아님(`unexpected text after the closing quote`), 닫히지 않은 따옴표(`the quote is not closed` — 자리는 연 따옴표). 검사를 통과한 파일만 Core `TryParseCsv`로 나눈다(관대한 읽기가 열을 조용히 삼키지 않게).
-      - `# Language:` 행이 없거나 둘, 태그(`_`도 `-`로 받는다)가 `--culture`와 다름, `# X-Rocks-Export-Id:` 행이 둘이거나 id 꼴이 아님: 머리 오류(`<파일>: error: …` — PO와 같은 문구, "header"는 "Language row"·"export id row"로).
-      - 머리 행이 없음, `key`·`translation` 열이 없음(`the header row needs the key and translation columns`), 아는 열이 두 번(`the header row has the column <이름> twice`).
+      - 머리 오류(`<파일>: error: …`): `the file has no Language row`, `the Language row has no value`, `the file has two Language rows`, 태그(`_`도 `-`로 받는다)가 `--culture`와 다름(PO와 같은 `the file is for the language '<값>', not <언어>`), `the file has two export id rows`, `the export id row has '<값>', which is not an export id`.
+      - 머리 행 오류(`<파일>: error: …`): `the file has no header row`, `the header row needs the key and translation columns`(머리 행의 이름 있는 칸이 하나이고 `;`를 담으면 — 로캘이 `;` 구분자인 표 계산기 저장 — 끝에 `; save it with comma separators`를 붙인다), `the header row has the column <이름> twice`(이름은 정해진 표기 — `maxChars`).
+    - 읽기는 `TextCsvReader.h`(`ReadTextCsv`), 항목 목록은 `TextImportFile.h`(PO 읽기 `ReadTextPo`도 같은 목록을 채운다 — 형식 몫은 PO 머리·CSV 주석 값과 항목 표지 `fuzzy`·`plural`·`overflow`·`state`뿐).
     - 행 사이 줄 끝은 CRLF·LF·CR을 받는다.
     - 칸마다 차례대로: 수식 막기의 읽기 규칙(맨 앞 `'` 하나 떼기 — "CSV 쓰기", CR도 수식 글자이므로 먼저), 그다음 칸 안의 CRLF·CR을 LF로 바꾼다(표 계산기가 칸 안 줄바꿈을 바꿔 저장해도 같은 값). 번역문은 항목 검사가 CR을 막으므로 잃는 것이 없다.
-    - 주석 행: 첫 칸이 `#`로 시작하는 행(키는 `#`로 시작할 수 없다). `# <이름>: <값>` 꼴에서 이름(ASCII 대소문자 무시, 앞뒤 공백 무시)이 `Language`·`X-Rocks-Export-Id`인 것만 본다. 다른 주석과 나머지 칸은 무시한다. 주석 행은 어디에 있어도 된다(표 계산기에서 정렬해도).
-    - 빈 행(칸이 모두 빈 값)은 건너뛴다.
-    - 머리 행: 주석·빈 행이 아닌 첫 행. 열 이름은 앞뒤 공백을 떼고 ASCII 대소문자를 무시한다. 모르는 열은 무시한다(번역자가 더한 열). 열 순서는 상관없다.
+    - 주석 행: 첫 칸이 `#`로 시작하는 행이다. 머리 행 뒤에는 key 열이 첫 열이거나(키는 `#`로 시작할 수 없다) key 칸이 빌 때만 주석이다(열 순서를 바꾼 파일에서 첫 열 번역문이 `#`로 시작하는 행을 조용히 버리지 않게 — 그런 파일의 주석 행 안 쉼표는 칸을 나누므로 행이 거부된다). `# <이름>: <값>` 꼴에서 이름(ASCII 대소문자 무시, 앞뒤 공백 무시)이 `Language`·`X-Rocks-Export-Id`인 것만 본다. 다른 주석과 나머지 칸은 무시한다. 주석 행은 어디에 있어도 된다(표 계산기에서 정렬해도).
+    - 빈 행(칸이 모두 빈 값)은 건너뛴다. 공백만 있는 칸은 빈 값이 아니다(키 없는 행으로 거부).
+    - 머리 행: 주석·빈 행이 아닌 첫 행. 열 이름은 앞뒤 공백을 떼고 ASCII 대소문자를 무시한다. 모르는 열은 무시한다(번역자가 더한 열). 열 순서는 상관없다. 머리 폭은 이름이 빈 값이 아닌 마지막 칸까지다(표 계산기가 다시 저장하며 모든 행을 같은 폭으로 채워도 넘친 칸을 잡게).
     - 항목 행: 머리 뒤의 주석·빈 행이 아닌 행. 자리는 `<파일>:<행 시작 물리 줄>:1`이다.
       - `key` 칸이 키, `translation` 칸이 번역문, `source` 칸이 PO `msgid`(열이 없으면 판정 8을 건너뛴다 — 기준 원문 revision 검사 9는 한다), `base` 칸이 보조 지문(꼴이 아니거나 비면 없음 — PO와 같다), `state` 칸이 검토 표지다. 나머지 열은 읽지 않는다.
-      - 칸이 머리보다 적으면 없는 칸은 빈 값이다. 많고 넘친 칸에 빈 값이 아닌 것이 있으면 그 행을 거부한다(`the row has more cells than the header row` — 따옴표 밖 쉼표로 열이 밀린 경우).
+      - 칸이 머리 폭보다 적으면 없는 칸은 빈 값이다. 많고 넘친 칸에 빈 값이 아닌 것이 있으면 그 행을 거부한다(`the row of text '<키>' has more cells than the header row` — 따옴표 밖 쉼표로 열이 밀린 경우).
     - 판정 차이:
-      - 1: 키 칸이 비면 `the row has no key`.
-      - 2: gettext 복수형이 없다(넘친 칸 거부가 여기다).
+      - 1: 키 칸이 비면 `the row has no key`, 키 문법이 아니면 `key '<값>' is not a text key`.
+      - 2: gettext 복수형이 없다(넘친 칸 거부가 여기다 — 중복 다음).
       - 4 대신: `state` 칸이 상태 이름(`translated`·`reviewed`·`needs-review`·`stale`·`unaccepted`·`new`·`rejected`)도 빈 칸도 아니면 거부한다(`text '<키>' has the state '<값>', which is not a text state`). CSV에는 fuzzy가 없다 — 번역문을 고친 것이 확정이다.
-      - 8: 판정 9 뒤에 한다(기준 원문이 지금 원문일 때만 뜻이 있다). 원문 칸과 지금 원문을 같은 줄 끝 정규화(CRLF·CR → LF) 뒤 byte로 비교한다(코드 원문에 CR이 있어도 CSV로 가져올 수 있게). 다르면 `text '<키>' has a source cell that was changed after the export (a spreadsheet may change numbers and dates); export again`이다(Excel이 `1/2`·`00123`을 바꾼 경우도 여기서 막는다).
+      - 8: 판정 9 뒤에 한다(기준 원문이 지금 원문일 때만 뜻이 있다). 원문 칸과 지금 원문을 같은 줄 끝 정규화(CRLF·CR → LF) 뒤 byte로 비교한다(코드 원문에 CR이 있어도 CSV로 가져올 수 있게). 다르면 `text '<키>' has a source cell that was changed after the export (a spreadsheet may change numbers and dates); export again`이다(Excel이 `1/2`·`00123`을 바꾼 경우도 여기서 막는다). `--trust-unbased`로 지금 저장소를 기준으로 한 항목은 `text '<키>' has a source cell that is not the current source text`다.
       - 12: 번역문이 저장소 번역문과 같고 저장소 항목이 확정·지금 원문 기준·`translated`·`reviewed`가 아니면(내보낼 때 낡음·확인 요청·확정 전), `state` 칸이 `translated`·`reviewed`일 때만 쓴다(번역자가 확정을 적은 것 — 경고 없음). 아니면 "검토 안 됨"이다(손대지 않고 돌려준 것 — LD4).
 
 ### 7.8 번역 미리보기

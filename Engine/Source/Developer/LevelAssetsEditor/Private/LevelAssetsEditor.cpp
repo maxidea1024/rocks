@@ -210,7 +210,8 @@ struct DuplicateRemap {
     // Soft 값 바꾸기 표다(from 정렬 — 묶음 복제는 묶음 표, 평범한 복제는 원본 → 사본 하나,
     // Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G3·G5).
     Span<const PackageAssetRemap> soft;
-    // 더할 다른 레벨 값 대응이다(from 정렬 — 묶음 레벨 행, Prefab 16.39.2절 G9 PA1f3c2).
+    // 더할 다른 레벨 값 대응이다(from 정렬 — 묶음의 다른 레벨 기록을 합친 표, Prefab 16.39.2절 G9
+    // PA1f3c2).
     Span<const EntityRemap> crossLevel;
     // AssetId 순이다.
     Array<DuplicateAsset> assets;
@@ -290,9 +291,9 @@ struct LevelCopySource {
     Array<ObjectHandle> references;
 };
 
-// 원본 레벨 대표 칸을 out에 옮긴다. 오류: 객체 접근 오류, 에디터 본문이 아닌 codec Unsupported,
-// 할당 실패.
-Result<void> ReadLevelCopySource(const AssetTypeHookContext& context,
+// 원본 레벨 대표 칸을 out에 옮긴다. withRows가 거짓이면 행은 옮기지 않는다(기록 hook — 행을 쓰지
+// 않는다). 오류: 객체 접근 오류, 에디터 본문이 아닌 codec Unsupported, 할당 실패.
+Result<void> ReadLevelCopySource(const AssetTypeHookContext& context, bool withRows,
                                  LevelCopySource& out) noexcept {
     auto asset = context.registry.Resolve<LevelAsset>(context.access, context.object);
     if (!asset) {
@@ -316,8 +317,15 @@ Result<void> ReadLevelCopySource(const AssetTypeHookContext& context,
     Array<LevelEntityLevel> rows(level.entityLevels.GetAllocator());
     if (!out.types.TryAppend(level.bodyTypes.View()) ||
         !out.subobjects.TryAppend(level.bodySubobjects.View()) ||
-        !out.references.TryAppend(level.assetReferences.View()) ||
-        !rows.TryReserve(level.entityLevels.Size())) {
+        !out.references.TryAppend(level.assetReferences.View())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (!withRows) {
+        return Result<void>::Success();
+    }
+
+    if (!rows.TryReserve(level.entityLevels.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -471,45 +479,96 @@ bool LevelCopyRowLess(const LevelEntityLevel& left, const LevelEntityLevel& righ
     return level_entity_order::Less(left.entity, right.entity);
 }
 
-// 묶음 레벨 행의 다른 레벨 값 대응을 out에 모으고(from 정렬) 행 entity를 그 레벨 사본의 값으로
-// 바꾼다(Prefab 16.39.2절 G9 PA1f3c2). 기록에 없는 값(지워진 Actor — 낡은 행)과 지우기 대응은
-// 그대로다. changed에 바꾼 행 수를 담는다. 오류: 행 레벨 기록의 오류(Error 로그), 할당 실패.
-Result<void> MapCrossLevelRows(const AssetTypeHookContext& context, Array<LevelEntityLevel>& rows,
-                               Array<EntityRemap>& out, usize& changed) noexcept {
+// 다른 레벨 값 대응(from 정렬)을 out에 모으고 묶음 레벨 행의 entity를 그 대응으로 바꾼다(Prefab
+// 16.39.2절 G9 PA1f3c2 리뷰 반영). 대응은 묶음의 다른 레벨(original 아닌 LevelAsset 원본) 기록을
+// 합친 표다 — 저장이 행을 만들지 않는 값(배치 override payload 안 다른 레벨 값)도 바뀌게 행이 아닌
+// 묶음으로 정한다. 지우기 대응은 뺀다. 행은 행 레벨이 묶음에 있고 자기 레벨이 아닐 때만 바꾸고(자기
+// 행은 지역 대응이 바꾼다), 표에 없는 entity(지워진 Actor — 낡은 행)는 그대로다. changed에 바꾼 행
+// 수를 담는다. 오류: 원본 찾기·타입·기록 오류(Error 로그), 두 레벨이 같은 Entity를 가짐
+// InvalidArgument(Error 로그), 할당 실패.
+Result<void> CollectCrossLevelRemaps(const AssetTypeHookContext& context, AssetId original,
+                                     Array<LevelEntityLevel>& rows, Array<EntityRemap>& out,
+                                     usize& changed) noexcept {
     changed = 0;
     if (context.group == nullptr) {
         return Result<void>::Success();
     }
 
-    for (LevelEntityLevel& row : rows) {
-        if (context.group->CopyOf(row.level.asset).IsNull()) {
+    AssetDuplicateGroup& group = *context.group;
+    for (const PackageAssetRemap& entry : group.Table()) {
+        if (entry.from == original) {
             continue;
         }
 
-        auto found = context.group->Record(row.level.asset, LevelDuplicateRecordKind);
+        auto source = group.Source(entry.from);
+        if (!source) {
+            Log::Error(LogLevelDuplicate,
+                       "Duplicate {Copy} could not find the open group source {Source} to look "
+                       "for cross-level entity references: {Error}",
+                       context.asset.value, entry.from.value, ErrorCodeName(source.Error()));
+            return Result<void>::Failure(source.Error());
+        }
+
+        auto level = context.registry.Resolve<LevelAsset>(context.access, source.Value());
+        if (!level) {
+            // 레벨이 아닌 원본(prefab·일반 에셋)은 다른 레벨 값의 대상이 아니다.
+            if (level.Error() == ErrorCode::TypeMismatch) {
+                continue;
+            }
+
+            Log::Error(LogLevelDuplicate,
+                       "Duplicate {Copy} could not read the group source {Source} to look for "
+                       "cross-level entity references: {Error}",
+                       context.asset.value, entry.from.value, ErrorCodeName(level.Error()));
+            return Result<void>::Failure(level.Error());
+        }
+
+        auto found = group.Record(entry.from, LevelDuplicateRecordKind);
         if (!found) {
             Log::Error(LogLevelDuplicate,
                        "Duplicate {Copy} could not read the group record of level {Target} for "
                        "its cross-level entity references: {Error}",
-                       context.asset.value, row.level.asset.value, ErrorCodeName(found.Error()));
+                       context.asset.value, entry.from.value, ErrorCodeName(found.Error()));
             return Result<void>::Failure(found.Error());
         }
 
         const auto& record = static_cast<const LevelDuplicateRecord&>(*found.Value());
-        const EntityRemap* mapped = FindLevelCopyRemap(record.entities.View(), row.entity);
-        if (mapped == nullptr || mapped->to == Guid{}) {
+        if (!out.TryReserve(out.Size() + record.entities.Size())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (const EntityRemap& pair : record.entities) {
+            if (pair.to != Guid{}) {
+                (void)out.TryPushBack(pair);
+            }
+        }
+    }
+
+    algo::Sort(out.View(), &LevelCopyRemapLess);
+    for (usize index = 1; index < out.Size(); ++index) {
+        if (out[index - 1].from == out[index].from) {
+            Log::Error(LogLevelDuplicate,
+                       "Duplicate {Copy} found entity {High}:{Low} in two levels of the group; "
+                       "its cross-level references cannot be mapped to one copy",
+                       context.asset.value, out[index].from.high, out[index].from.low);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    for (LevelEntityLevel& row : rows) {
+        if (row.level.asset == original || group.CopyOf(row.level.asset).IsNull()) {
             continue;
         }
 
-        if (!out.TryPushBack(*mapped)) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        const EntityRemap* mapped = FindLevelCopyRemap(out.View(), row.entity);
+        if (mapped == nullptr) {
+            continue;
         }
 
         row.entity = mapped->to;
         ++changed;
     }
 
-    algo::Sort(out.View(), &LevelCopyRemapLess);
     return Result<void>::Success();
 }
 
@@ -561,20 +620,22 @@ private:
 };
 
 // LevelAsset 복제 hook이다(4.2절 LP7): 원본 본문을 다시 매기고(RemapLevelCopy) 원본 자신·묶음을
-// 가리키는 Soft 값을 사본 id로 바꿔 다시 인코딩한 뒤 사본의 본문 bulk를 바꾼다. 묶음 복제면 묶음
-// 레벨 행의 다른 레벨 값을 그 레벨 사본의 Entity로 바꾸고 바꾼 entityLevels를 사본 칸으로 준다
-// (Prefab 16.39.2절 G9 PA1f3c2). 원본 패키지·메모리 객체는 바뀌지 않는다.
+// 가리키는 Soft 값을 사본 id로 바꿔 다시 인코딩한 뒤 사본의 본문 bulk를 바꾼다. 묶음 복제면 묶음의
+// 다른 레벨 Entity를 가리키는 값을 그 레벨 사본의 Entity로 바꾸고 바꾼 entityLevels를 사본 칸으로
+// 준다(Prefab 16.39.2절 G9 PA1f3c2). 원본 패키지·메모리 객체는 바뀌지 않는다.
 Result<void> DuplicateLevel(const AssetTypeHookContext& context,
                             AssetDuplicateSink& sink) noexcept {
     Allocator& allocator = context.registry.ObjectAllocator();
     LevelCopySource source(allocator);
-    if (auto read = ReadLevelCopySource(context, source); !read) {
+    if (auto read = ReadLevelCopySource(context, true, source); !read) {
         return read;
     }
 
     Array<EntityRemap> crossLevel(allocator);
     usize changedRows = 0;
-    if (auto mapped = MapCrossLevelRows(context, source.rows, crossLevel, changedRows); !mapped) {
+    if (auto mapped =
+            CollectCrossLevelRemaps(context, source.original, source.rows, crossLevel, changedRows);
+        !mapped) {
         return mapped;
     }
 
@@ -696,7 +757,7 @@ MakeLevelDuplicateRecord(const AssetTypeHookContext& context, Guid kind) noexcep
     LevelCopySource source(allocator);
     Array<EntityRemap> issued(allocator);
     ErrorCode error = ErrorCode::None;
-    if (auto read = ReadLevelCopySource(context, source); !read) {
+    if (auto read = ReadLevelCopySource(context, false, source); !read) {
         error = read.Error();
     } else if (auto bytes = context.group->ReadSourceBulk(source.original, source.body); !bytes) {
         error = bytes.Error();
