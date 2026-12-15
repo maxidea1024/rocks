@@ -1282,6 +1282,9 @@ TEST(CrowdFollowing_LinkAdjustsPartEnds) {
 // OnAgentFinishedCustomLink) link를 지나 목표에 닿는다.
 TEST(CrowdFollowing_CustomLinkStartAndFinish) {
     FinishRecord record;
+    // link 처리기가 참조로 잡는다 — World(fixture)보다 오래 산다.
+    uint32 reached = 0;
+    ObjectHandle reachedBy;
     Fixture fixture;
     REQUIRE(fixture.Start());
     World& world = fixture.Current();
@@ -1299,8 +1302,6 @@ TEST(CrowdFollowing_CustomLinkStartAndFinish) {
     }));
     REQUIRE(world.With<NavLinkComponent>(
         simple, [](NavLinkComponent& value) noexcept { return value.SetLinks({}).IsOk(); }));
-    uint32 reached = 0;
-    ObjectHandle reachedBy;
     REQUIRE(world.With<NavLinkCustomComponent>(smart, [&](NavLinkCustomComponent& link) noexcept {
         link.SetLinkData(Vec3d(-LinkPointX, LineY, LinkPointZ),
                          Vec3d(LinkPointX, LineY, LinkPointZ), NavLinkDirection::BothWays);

@@ -147,7 +147,7 @@ Result<void> ScriptWorldSubsystem::Initialize(World& world) noexcept {
     session_ = session;
     world_ = &world;
     pendingReported_ = false;
-    session->Runtime()->SetEditMode(editing);
+    // 편집 모드는 session이 묶을 때 World 종류로 이미 정했다(32.106절).
     // revision 관찰자는 편집 World에도 둔다(R2 제자리 교체 — f3-D10).
     session->Runtime()->SetRevisionObserver(&OnRevision, this);
     if (!editing) {

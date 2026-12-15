@@ -134,7 +134,8 @@ ScriptRuntime::RunLifecycle(ObjectHandle handle, const ExternalLifecycleCall& ca
         return Out::Success(ExternalLifecycleOutcome::Done);
     };
     // 편집 모드(35-EI6f.ko.md 32.104절 f3-D10): 생성 초기화만 돌고 수명 hook은 없다. Destroy는
-    // hook 없이 뗀다.
+    // hook 없이 뗀다 — `$init`은 멈추지 않으므로(필드 초기값은 상수식·component 생성뿐 — SL
+    // 3.11절 S0510) Disable이 취소할 정지 실행이 없고 ForgetInstance로 정리가 끝난다(32.106절).
     if (editMode_) {
         if (call.hook == ExternalLifecycleHook::Awake && call.fresh) {
             return initializeFresh();

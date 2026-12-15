@@ -12,6 +12,8 @@
 namespace rocks {
 
 // 3: 갱신만 읽는 입자 속성을 합성이 모으고 입자 생성이 기본값을 쓴다(06.12.13절 PU4f1b).
-inline constexpr uint32 PlumeCompilerVersion = 3;
+// 4: 갱신만 읽는 속성 기본값이 UE 순회(연결된 맵 읽기 binding)를 따르고, 갱신이 먼저 읽고 나중에
+// 쓰는 속성도 생성 기본값을 쓴다(06.12.13절 PU4f1b 리뷰 반영).
+inline constexpr uint32 PlumeCompilerVersion = 4;
 
 } // namespace rocks

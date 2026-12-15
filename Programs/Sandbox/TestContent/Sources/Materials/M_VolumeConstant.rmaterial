@@ -1,0 +1,131 @@
+// Renderer VF5 self-test material (Docs/Design/Renderer 40.5i): Volume, Albedo = (0.8, 0.6, 0.4), Extinction = 0.002 per cm, Emissive = (0.002, 0, 0).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.domain": "Volume"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-0e4a-0005-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-0e4a-0005-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-0e4a-0005-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-0e4a-0005-000000000002",
+            "type": "Material.SurfaceVolumetricFogCloud",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceVolumetricFogCloudProperties",
+              "value": {
+                "emissiveOnly": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-0e4a-0005-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.8,
+                  "g": 0.6,
+                  "b": 0.4,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-0e4a-0005-000000000004",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.002,
+                  "g": 0.002,
+                  "b": 0.002,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-0e4a-0005-000000000005",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.002,
+                  "g": 0.0,
+                  "b": 0.0,
+                  "a": 1.0
+                }
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-0e4a-0005-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0e4a-0005-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0e4a-0005-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0e4a-0005-000000000002",
+              "Albedo"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0e4a-0005-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0e4a-0005-000000000002",
+              "Extinction"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0e4a-0005-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0e4a-0005-000000000002",
+              "EmissiveColor"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

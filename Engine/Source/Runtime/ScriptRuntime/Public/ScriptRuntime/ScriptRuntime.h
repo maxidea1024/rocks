@@ -611,7 +611,9 @@ public:
     // 묶인 runtime). 켜져 있으면 외부 수명 진입은 새 객체의 생성 초기화(필드 초기화자·`$init`)만
     // 돌리고 수명 hook(Awake·Enable·Start·Tick 계열·Disable·Destroy)은 부르지 않는다(UE 편집
     // World의 Actor도 BeginPlay·Tick이 없다). Destroy는 hook 없이 instance를 뗀다. 묶는 쪽
-    // (ScriptWorldSubsystem)이 World 종류에 맞춰 묶을 때마다 정한다.
+    // (ScriptSession)이 runtime을 만들 때와 다시 묶을 때 World 종류로 정한다(32.106절). 클래스의
+    // hook 표지(Tick 계열 포함)는 바꾸지 않는다 — 형은 다시 묶기(travel)를 넘어 남으므로 모드마다
+    // 줄일 수 없고, 편집 World의 진입은 Done만 돌려준다.
     void SetEditMode(bool editing) noexcept {
         editMode_ = editing;
     }

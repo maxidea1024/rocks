@@ -17,6 +17,11 @@
 //   if (!slices.empty) { /* slices.count 인스턴스로 그린다 */ }
 namespace rocks::render {
 
+// atlas 최대 폭(texel)과 slice 사각형 정점 수다(HLSL Shared/VolumetricFogVoxelizeLayout.h와 같다 —
+// static_assert로 대조).
+inline constexpr uint32 VolumetricFogVoxelAtlasMaxWidth = 4096;
+inline constexpr uint32 VolumetricFogVoxelQuadVertices = 6;
+
 // atlas 배치다: tile 크기(격자 x·y), 한 행 tile 수, atlas 크기(texel)다.
 struct VolumetricFogVoxelAtlas {
     IntVec2 tileSize;

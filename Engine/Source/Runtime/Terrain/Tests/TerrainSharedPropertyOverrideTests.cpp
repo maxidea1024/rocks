@@ -1,7 +1,8 @@
 // 지형 공유 속성 덮어쓰기 표지 토글 시험이다(Docs/Design/Terrain 2.2절 TN2b2b1·10장): 붙이기·떼기·
 // 바뀔 것이 없으면 빠짐, 표 순서 자리(표에 없는 이름은 맨 뒤), 대소문자만 다른 중복 떼기, 떼기 뒤
 // 주인 값과 component 렌더 값, 표지 없는 region 떼기도 주인 값(UE), 붙인 필드는 복사가 건너뜀,
-// region 여럿을 편집 한 번에, 항목 수·origin, undo가 붙이기·떼기를 되돌림, 상속·표 밖 이름·잘못된
+// region 여럿을 편집 한 번에, 항목 수·origin, 표지 없는 region 떼기는 값 필드 하나의 Propagation
+// 편집(TN2b2b2 — 섞이면 편집 둘·outcome 합), undo가 붙이기·떼기를 되돌림, 상속·표 밖 이름·잘못된
 // origin·형·지형 GUID 거부.
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
@@ -33,15 +34,31 @@ constexpr bool OverrideBothDirections[] = {true, false};
 // 붙이기는 표지 항목 하나, 떼기는 표지와 값 필드 둘이다.
 constexpr uint32 OverrideMarkItems = 1;
 constexpr uint32 OverrideUnmarkItems = 2;
+// 표지 없는 region의 떼기는 값 필드 하나다(Propagation — TN2b2b2).
+constexpr uint32 OverrideCopyItems = 1;
 
-// 편집 발행을 기록한다(Before·After 수, origin, 객체·항목 수).
+// 기록하는 편집 batch 수다(시험마다 이보다 적다).
+constexpr uint32 OverrideMaxBatches = 32;
+
+// batch 하나의 발행 값이다.
+struct OverrideBatch {
+    EditOrigin origin = EditOrigin::Propagation;
+    uint32 objects = 0;
+    uint32 items = 0;
+};
+
+// 편집 발행을 기록한다(Before·After 수, 마지막 origin·객체·항목 수, batch마다의 값).
 class OverrideEditRecorder final : public EditObserver {
 public:
     void OnBeforeEdit(const EditBatch& batch) noexcept override {
-        ++befores;
         origin = batch.origin;
         objects = static_cast<uint32>(batch.objects.Size());
         items = static_cast<uint32>(batch.items.Size());
+        if (befores < OverrideMaxBatches) {
+            batches[befores] = OverrideBatch{origin, objects, items};
+        }
+
+        ++befores;
     }
 
     void OnAfterEdit(const EditBatch& batch) noexcept override {
@@ -60,6 +77,7 @@ public:
     uint32 objects = 0;
     uint32 items = 0;
     EditOrigin origin = EditOrigin::Propagation;
+    OverrideBatch batches[OverrideMaxBatches]{};
 };
 
 // region 표지가 expected와 같은 순서·같은 이름인지다.
@@ -211,13 +229,17 @@ TEST(Terrain_SharedPropertyOverrideToggle) {
     CHECK(unmarkedAgain.Value().written == 0 && unmarkedAgain.Value().unchanged == 1);
     CHECK(recorder.befores == beforeUnmark + 1);
 
-    // 표지가 없어도 값이 주인과 다르면 떼기가 주인 값을 쓴다(UE는 표지와 관계없이 복사한다).
+    // 표지가 없어도 값이 주인과 다르면 떼기가 주인 값을 쓴다(UE는 표지와 관계없이 복사한다). 값
+    // 필드 하나의 Propagation 편집이라 region 잠금(TN2b2b2)에 걸리지 않는다.
     REQUIRE(world.With<TerrainRegion>(
         region.Value(), [](TerrainRegion& value) noexcept { value.castDynamicShadow = false; }));
+    const uint32 beforeCopy = recorder.befores;
     auto unmarkedValue = SetTerrainSharedPropertyOverride(
         world, terrain.Value(), selected, "castDynamicShadow", false, EditOrigin::Tool);
     REQUIRE(unmarkedValue);
-    CHECK(unmarkedValue.Value().written == 1);
+    CHECK(unmarkedValue.Value().written == 1 && unmarkedValue.Value().failed == 0);
+    CHECK(recorder.befores == beforeCopy + 1);
+    CHECK(recorder.origin == EditOrigin::Propagation && recorder.items == OverrideCopyItems);
     CHECK(world.With<TerrainRegion>(region.Value(), [&](TerrainRegion& value) noexcept {
         CHECK(value.castDynamicShadow);
         CHECK(OverrideMarksAre(value, afterUnmark));
@@ -293,12 +315,43 @@ TEST(Terrain_SharedPropertyOverrideManyRegions) {
     CHECK(unmarked.Value().written == 3);
     CHECK(recorder.befores == 2 && recorder.objects == 3 && recorder.items == OverrideUnmarkItems);
 
+    // 섞인 떼기: 표시한 region(요청 가운데 — 값도 다름)은 표지·값 편집(받은 origin)이 먼저, 값만
+    // 다른 region은 값 필드 하나의 Propagation 편집이 뒤, 값도 같은 region은 빠진다. outcome은 둘을
+    // 더한다.
+    REQUIRE(SetTerrainSharedPropertyOverride(world, terrain.Value(),
+                                             Span<const ObjectHandle>(selected + 1, 1), "holdout",
+                                             true, EditOrigin::User));
+    for (const ObjectHandle region : Span<const ObjectHandle>(selected, 2)) {
+        REQUIRE(world.With<TerrainRegion>(
+            region, [](TerrainRegion& value) noexcept { value.holdout = true; }));
+    }
+
+    const uint32 beforeMixed = recorder.befores;
+    auto mixed = SetTerrainSharedPropertyOverride(world, terrain.Value(), selected, "holdout",
+                                                  false, EditOrigin::Tool);
+    REQUIRE(mixed);
+    CHECK(mixed.Value().written == 2 && mixed.Value().unchanged == 1);
+    CHECK(mixed.Value().failed == 0 && mixed.Value().firstError == ErrorCode::None);
+    REQUIRE(recorder.befores == beforeMixed + 2);
+    const OverrideBatch& markedBatch = recorder.batches[beforeMixed];
+    const OverrideBatch& copyBatch = recorder.batches[beforeMixed + 1];
+    CHECK(markedBatch.origin == EditOrigin::Tool && markedBatch.objects == 1);
+    CHECK(markedBatch.items == OverrideUnmarkItems);
+    CHECK(copyBatch.origin == EditOrigin::Propagation && copyBatch.objects == 1);
+    CHECK(copyBatch.items == OverrideCopyItems);
+    for (const ObjectHandle region : selected) {
+        CHECK(world.With<TerrainRegion>(region, [](TerrainRegion& value) noexcept {
+            CHECK(!value.holdout);
+            CHECK(value.overriddenSharedProperties.IsEmpty());
+        }));
+    }
+
     // 빈 목록은 검사만 하고 빈 결과다.
     auto none = SetTerrainSharedPropertyOverride(world, terrain.Value(), Span<const ObjectHandle>(),
                                                  "holdout", true, EditOrigin::User);
     REQUIRE(none);
     CHECK(none.Value().written == 0 && none.Value().unchanged == 0);
-    CHECK(recorder.befores == 2);
+    CHECK(recorder.befores == beforeMixed + 2);
     CHECK(logs.Errors() == 0);
 
     world.Objects().SetEditObservers(nullptr);

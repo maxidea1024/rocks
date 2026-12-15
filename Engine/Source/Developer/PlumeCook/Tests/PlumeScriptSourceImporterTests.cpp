@@ -21,6 +21,8 @@ constexpr StringView SourceHead =
     "{\"format\": \"rocks.plume-script-source\", \"formatVersion\": 1, ";
 constexpr StringView SourceVersionA = "5c1e7a20-3b9d-4f62-8a41-0d7e93c5b2f1";
 constexpr StringView SourceVersionB = "9e04b6d3-71c8-4a2e-b5f0-6c3d18a9e047";
+// SourceVersionB 버전 객체 이름(Version_ + id 32자리 16진수)의 golden이다.
+constexpr StringView SourceVersionBObject = "Version_9e04b6d371c84a2eb5f06c3d18a9e047";
 constexpr StringView SourcePath = "Test.rplumescript";
 constexpr StringView SourceInvalidTemplate = "Plume script source {Path} is invalid: {Reason}";
 constexpr StringView SourceSyntaxTemplate =
@@ -239,6 +241,8 @@ TEST(PlumeCook_ScriptSourceOptionalSections) {
     CHECK(imports(PlumeScriptRole::Function, "\"properties\": {\"role\": \"Function\"}, ", 2));
     CHECK(imports(PlumeScriptRole::DynamicInput, "\"properties\": {\"role\": \"DynamicInput\"}, ",
                   3));
+    // 역할 칸 키와 열거자 이름은 대소문자를 무시한다.
+    CHECK(imports(PlumeScriptRole::Function, "\"properties\": {\"ROLE\": \"function\"}, ", 4));
 }
 
 // Text 칸: category·description·keywords·changeNote는 결정적 id의 Localized(원문 같음, 고정 에셋
@@ -287,15 +291,17 @@ TEST(PlumeCook_ScriptSourceTexts) {
             CHECK(SourceTextIs(value.description, asset, "description", "Adds gravity"));
         }));
 
-    // 빈 문자열은 빈 Text, 안쪽 Text(모듈 의존 설명 — asset-set은 Invariant)는 경로 필드의
-    // Localized다.
+    // 빈 문자열은 빈 Text, 안쪽 Text(모듈 의존 설명 — asset-set은 Invariant)는 의존 이름 경로
+    // 필드의 Localized다.
     const AssetId other = SourceAssetId(SourceTextAsset + 1);
     const String inner = SourceText(env.system, "", SourceVersionA,
                                     "{\"description\": \"\", \"moduleDependencies[0]\": \"{}\", "
+                                    "\"moduleDependencies[0].id\": \"Forces\", "
                                     "\"moduleDependencies[0].description\": \"Needs forces\"}",
                                     graph.View());
     SourceRun nested(env, inner.View(), other);
     REQUIRE(nested.result);
+    TextId forces{};
     CHECK(env.With<PlumeScriptVersion>(
         env.FirstVersion(nested.context.output), [&](PlumeScriptVersion& value) noexcept {
             TextPersistentView view;
@@ -303,7 +309,49 @@ TEST(PlumeCook_ScriptSourceTexts) {
             CHECK(view.form == TextPersistentForm::Empty);
             REQUIRE(value.moduleDependencies.Size() == 1);
             CHECK(SourceTextIs(value.moduleDependencies[0].description, other,
-                               "moduleDependencies[0].description", "Needs forces"));
+                               "moduleDependencies[Forces].description", "Needs forces"));
+            forces = SourceTextId(value.moduleDependencies[0].description);
+        }));
+
+    // 의존을 앞에 더해 차례가 바뀌어도 같은 의존 설명의 id는 그대로다.
+    const String reordered =
+        SourceText(env.system, "", SourceVersionA,
+                   "{\"moduleDependencies\": \"\", \"moduleDependencies[0]\": \"{}\", "
+                   "\"moduleDependencies[0].id\": \"Solver\", \"moduleDependencies[1]\": \"{}\", "
+                   "\"moduleDependencies[1].id\": \"Forces\", "
+                   "\"moduleDependencies[1].description\": \"Needs forces\"}",
+                   graph.View());
+    SourceRun moved(env, reordered.View(), other, nested.context.output);
+    REQUIRE(moved.result);
+    CHECK(env.With<PlumeScriptVersion>(
+        env.FirstVersion(nested.context.output), [&](PlumeScriptVersion& value) noexcept {
+            REQUIRE(value.moduleDependencies.Size() == 2);
+            CHECK(SourceTextId(value.moduleDependencies[1].description) == forces);
+        }));
+
+    // UE처럼 이름이 겹치거나 빈 의존도 받는다: 같은 이름 두 번째는 #2 키, 빈 이름은 [] 키다.
+    const AssetId shared = SourceAssetId(SourceTextAsset + 2);
+    const String repeated =
+        SourceText(env.system, "", SourceVersionA,
+                   "{\"moduleDependencies[0]\": \"{}\", \"moduleDependencies[0].id\": \"A\", "
+                   "\"moduleDependencies[0].description\": \"First\", "
+                   "\"moduleDependencies[1]\": \"{}\", \"moduleDependencies[1].id\": \"A\", "
+                   "\"moduleDependencies[1].description\": \"Second\", "
+                   "\"moduleDependencies[2]\": \"{}\", "
+                   "\"moduleDependencies[2].description\": \"Unnamed\"}",
+                   graph.View());
+    SourceRun same(env, repeated.View(), shared);
+    REQUIRE(same.result);
+    CHECK(env.With<PlumeScriptVersion>(
+        env.FirstVersion(same.context.output), [&](PlumeScriptVersion& value) noexcept {
+            REQUIRE(value.moduleDependencies.Size() == 3);
+            CHECK(SourceTextIs(value.moduleDependencies[0].description, shared,
+                               "moduleDependencies[A].description", "First"));
+            CHECK(SourceTextIs(value.moduleDependencies[1].description, shared,
+                               "moduleDependencies[A#2].description", "Second"));
+            CHECK(value.moduleDependencies[2].id.IsNone());
+            CHECK(SourceTextIs(value.moduleDependencies[2].description, shared,
+                               "moduleDependencies[].description", "Unnamed"));
         }));
 }
 
@@ -366,12 +414,16 @@ TEST(PlumeCook_ScriptSourceReimport) {
         SourceReplace(env.system, graph.View(), "\"Plume.MapSet\"", "\"Plume.NoSuch\"").View());
     const String badField =
         SourceText(env.system, "", SourceVersionB, "{\"noSuchField\": 1}", graph.View());
-    const StringView failing[] = {broken.View(), badField.View()};
+    // 역할을 바꾸는 원본이 그래프 역할 검사에서 실패해도 에셋 역할은 그대로다(검사 뒤에 게시).
+    const String roleChange = SourceText(env.system, "\"properties\": {\"role\": \"Function\"}, ",
+                                         SourceVersionB, "", graph.View());
+    const StringView failing[] = {broken.View(), badField.View(), roleChange.View()};
     for (const StringView source : failing) {
         SourceRun failed(env, source, SourceAssetId(1), asset);
         CHECK(!failed.result);
         CHECK(env.FirstVersion(asset) == versionA);
         CHECK(env.With<PlumeScript>(asset, [&](PlumeScript& script) noexcept {
+            CHECK(script.role == PlumeScriptRole::Module);
             CHECK(script.versions.Size() == 1);
             CHECK(script.exposedVersion == SourceGuid(SourceVersionA));
         }));
@@ -379,12 +431,32 @@ TEST(PlumeCook_ScriptSourceReimport) {
             versionA, [&](PlumeScriptVersion& value) noexcept { CHECK(value.deprecated); }));
     }
 
+    // 새 버전 이름 Version_<B>와 Version_<B>_1을 다른 객체가 쓰고 있으면 Version_<B>_2다.
+    String takenName(env.system);
+    REQUIRE(takenName.TryAppend(SourceVersionBObject).IsOk());
+    auto takenFirst = env.objects.NewObject<PlumeScriptVersion>(
+        env.objects.OwnerAccess(), GeneratedType<PlumeScriptVersion>::Id(), asset,
+        takenName.View());
+    REQUIRE(takenName.TryAppend("_1").IsOk());
+    auto takenSecond = env.objects.NewObject<PlumeScriptVersion>(
+        env.objects.OwnerAccess(), GeneratedType<PlumeScriptVersion>::Id(), asset,
+        takenName.View());
+    REQUIRE(takenFirst && takenSecond);
+
     const String other = SourceText(env.system, "", SourceVersionB, "", graph.View());
     SourceRun replaced(env, other.View(), SourceAssetId(1), asset);
     REQUIRE(replaced.result);
     const ObjectHandle versionB = env.FirstVersion(asset);
     REQUIRE(!versionB.IsNull());
     CHECK(!(versionB == versionA));
+    String versionName(env.system);
+    REQUIRE(env.objects.GetName(env.objects.OwnerAccess(), versionB, versionName).IsOk());
+    String expectedName(env.system);
+    REQUIRE(expectedName.TryAppend(SourceVersionBObject).IsOk());
+    REQUIRE(expectedName.TryAppend("_2").IsOk());
+    CHECK(versionName.View() == expectedName.View());
+    CHECK(env.objects.Resolve<PlumeScriptVersion>(env.objects.OwnerAccess(),
+                                                  takenFirst.Value().Handle()));
     CHECK(!env.objects.Resolve<PlumeScriptVersion>(env.objects.OwnerAccess(), versionA));
     CHECK(env.With<PlumeScript>(asset, [&](PlumeScript& script) noexcept {
         CHECK(script.versions.Size() == 1);
@@ -513,16 +585,24 @@ TEST(PlumeCook_ScriptSourceRejectsProperties) {
     CHECK(script("\"properties\": {\"role\": \"Module\", \"noSuchField\": 1}, ", "", 2));
     CHECK(script("\"properties\": {\"role\": \"Module\"}, ", "{\"noSuchField\": 1}", 2));
     CHECK(script("", "{\"deprecated\": true, \"moduleUsageMask\": \"many\"}", 2));
-    CHECK(script("\"properties\": {\"role\": \"Nope\"}, ", "", 1));
-    CHECK(logs.Count(LogLevel::Error, SourcePropertyTemplate) == 4);
+    CHECK(logs.Count(LogLevel::Error, SourcePropertyTemplate) == 3);
     CHECK(logs.CountWith(LogLevel::Error, SourceInvalidTemplate,
-                         SourceReason(a, "a property assignment does not apply").View()) == 4);
+                         SourceReason(a, "a property assignment does not apply").View()) == 3);
 
+    // 역할 칸은 임포터가 읽는다: 문자열이 아니거나 모르는 열거자 이름이면 원본 오류(detail = 키
+    // 번호).
+    CHECK(script("\"properties\": {\"role\": \"Nope\"}, ", "", 1));
+    CHECK(logs.CountWith(LogLevel::Error, SourceInvalidTemplate,
+                         SourceReason(a, "the role is not a script role name").View()) == 1);
     CHECK(script("\"properties\": {\"role\": [1]}, ", "", 1));
+    CHECK(script("\"properties\": {\"role\": 1}, ", "", 1));
+    CHECK(logs.CountWith(LogLevel::Error, SourceInvalidTemplate,
+                         SourceReason(a, "the role is not a string").View()) == 2);
+
     CHECK(script("", "{\"deprecated\": null}", 1));
     CHECK(logs.CountWith(
               LogLevel::Error, SourceInvalidTemplate,
-              SourceReason(a, "a property value is not a string, number or bool").View()) == 2);
+              SourceReason(a, "a property value is not a string, number or bool").View()) == 1);
     CHECK(script("\"properties\": {\"role\": \"Module\"}, ", "{\"description\": 1}", 2));
     CHECK(logs.CountWith(LogLevel::Error, SourceInvalidTemplate,
                          SourceReason(a, "a text property value is not a string").View()) == 1);

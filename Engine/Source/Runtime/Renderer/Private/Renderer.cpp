@@ -1223,6 +1223,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.distortionBatches.Clear();
     result.waterBatches.Clear();
     result.wireframeBatches.Clear();
+    result.volumetricFogVoxelizeBatches.Clear();
     // Wireframe view(42.5c절 RN6c)는 Wireframe 묶음만 만든다(간추리지 않는다 — 투명과 같다). 다른
     // pass 목록이 비어 그 pass들은 그리지 않는다.
     if (result.view.wireframe) {
@@ -1307,6 +1308,19 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     }
 
     skipped += water.Value();
+    // 볼륨 머티리얼 voxel화(40.5i절 VF5)는 볼륨 안개를 그리는 view만이다(간추리지 않는다).
+    if (result.volumetricFog.enabled) {
+        auto voxelize = AppendInstanceBatches(
+            scene, gpuScene, result.visibleRows.View(), MeshPass::VolumetricFogVoxelize,
+            maxInstanceIndices_, *allocator_, instanceIndices_, result.volumetricFogVoxelizeBatches,
+            false, &instanceCandidates_, InstanceCandidateUnculledGroup);
+        if (!voxelize) {
+            return Result<void>::Failure(voxelize.Error());
+        }
+
+        skipped += voxelize.Value();
+    }
+
     return Result<void>::Success();
 }
 
