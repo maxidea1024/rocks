@@ -805,6 +805,12 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // 광선 축(40.5g절 LS1b): 두 경로 모두 쓰는 엔진 타입이다.
+    LightShaftShaders lightShafts;
+    if (auto opened = OpenLightShafts(*allocator_, shaders, slots, lightShafts); !opened) {
+        return opened;
+    }
+
     // sky atmosphere(28.5절 RS5d2): 두 경로 모두 쓰는 엔진 타입이다.
     SkyAtmosphereShaders sky;
     if (auto opened = OpenSkyAtmosphere(*allocator_, shaders, slots, sky); !opened) {
@@ -889,6 +895,7 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     deferredDBufferLookupReported_ = false;
     heightFog_ = Move(fog);
     volumetricFog_ = Move(volumetricFog);
+    lightShafts_ = Move(lightShafts);
     volumetricFogMissingReported_ = false;
     skyAtmosphere_ = Move(sky);
     skyLight_ = Move(skyLight);
@@ -1790,6 +1797,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     subsurfaceBurleyOpen_ = false;
     heightFog_ = HeightFogShaders{};
     volumetricFog_ = VolumetricFogShaders{};
+    lightShafts_ = LightShaftShaders{};
     skyAtmosphere_ = SkyAtmosphereShaders{};
     // PreintegratedGF 형식은 장치 능력으로 골랐으므로 다른 장치로 다시 열면 새로 만든다.
     preintegratedGf_.Clear();
@@ -7829,6 +7837,34 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             volumetricFogIntegrated = empty.Value();
         }
 
+        // 광선 축 가림(40.5g절 LS1b — UE RenderLightShaftOcclusion: 조명 뒤, 안개 pass 앞)이다.
+        // capture view는 그리지 않는다. 가림이 없으면 안개 pass가 1×1 흰색을 읽는다.
+        const bool captureView = view.skyLightCapture || view.reflectionCapture;
+        GraphTexture lightShaftOcclusion;
+        if (drawMaterials && view.fog) {
+            auto occlusion = Result<GraphTexture>::Failure(ErrorCode::NotReady);
+            if (view.lightShaftOcclusion.visible && !captureView) {
+                LightShaftInputs shaft;
+                shaft.parameters = view.lightShaftOcclusion;
+                shaft.blurPasses = view.lightShaftBlurPasses;
+                shaft.firstPassDistance = view.lightShaftFirstPassDistance;
+                shaft.sceneDepth = depth.Value();
+                shaft.viewRectMin = view.view.viewRectMin;
+                shaft.renderSize = view.view.renderSize;
+                shaft.bindings = &bindings;
+                occlusion =
+                    AddLightShaftOcclusionPasses(graph, cache, *shaders_, lightShafts_, shaft);
+            } else {
+                occlusion = CreateLightShaftWhite(graph);
+            }
+
+            if (!occlusion) {
+                return Result<void>::Failure(occlusion.Error());
+            }
+
+            lightShaftOcclusion = occlusion.Value();
+        }
+
         // height fog(28.2절 RS5a — 불투명 조명 뒤, 두 경로)다.
         if (drawMaterials && view.fog) {
             HeightFogInputs fogInputs;
@@ -7844,6 +7880,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             fogInputs.localFogVolumeData = localFogVolumeData;
             fogInputs.localFogVolumeTiles = localFogVolumeTiles;
             fogInputs.localFogVolumeSkyIrradiance = sky.irradiance;
+            fogInputs.lightShaftOcclusion = lightShaftOcclusion;
             if (auto added = AddHeightFogPass(graph, cache, *shaders_, heightFog_, fogInputs);
                 !added) {
                 return added;
@@ -8644,6 +8681,27 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             output.sceneColorMsaa = output.sceneColor;
             output.sceneColor = resolvedColor.Value();
+        }
+
+        // 광선 축 bloom(40.5g절 LS1b — UE RenderLightShaftBloom: 투명 뒤, 후처리 앞)이다. 광원마다
+        // 1표본 장면 색에 더한다. capture view는 그리지 않는다.
+        if (drawMaterials && !output.sceneColor.IsNull() && !captureView) {
+            for (const LightShaftParameters& bloom : view.lightShaftBlooms) {
+                LightShaftInputs shaft;
+                shaft.parameters = bloom;
+                shaft.blurPasses = view.lightShaftBlurPasses;
+                shaft.firstPassDistance = view.lightShaftFirstPassDistance;
+                shaft.sceneDepth = depth.Value();
+                shaft.sceneColor = output.sceneColor;
+                shaft.viewRectMin = view.view.viewRectMin;
+                shaft.renderSize = view.view.renderSize;
+                shaft.bindings = &bindings;
+                if (auto added =
+                        AddLightShaftBloomPasses(graph, cache, *shaders_, lightShafts_, shaft);
+                    !added) {
+                    return added;
+                }
+            }
         }
 
         // 장면 capture sky face view(30.3절 RS7b5c2)는 장면 색을 sky capture cube로 옮기고

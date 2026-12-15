@@ -3,6 +3,7 @@
 #include <Core/Math/Matrix4.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <Cloth/ClothSolver.h>
 #include "../Private/ClothSolverInternal.h"
@@ -307,6 +308,34 @@ TEST(ClothConstraint_AreaBarySelection) {
     const uint32 remaining[] = {6, 7, 8, 3, 4, 5};
     CHECK(ConstraintTestSameIndices(removed.particles, Span<const uint32>(remaining, 6)));
     CHECK(removed.barys.Size() == 2 && removed.restLengths.Size() == 2);
+
+    // 같은 세 정점의 반대 감기 삼각형 둘은 정렬 세 번호가 같아 구속 하나다.
+    const uint32 doubleIndices[] = {0, 1, 2, 1, 0, 2};
+    ConstraintTestDirect doubled(allocator);
+    REQUIRE(doubled.Init(Span<const Vec3>(three, 3), Span<const uint32>(doubleIndices, 6)));
+    ClothAreaConstraints deduped(allocator);
+    REQUIRE(cloth_solver::CollectAreaConstraints(doubled.state, doubled.lod, allocator, deduped));
+    CHECK(deduped.particles.Size() == 3 && deduped.restLengths.Size() == 1);
+
+    // map 번호는 제거 뒤 목록으로 만든다: (6, 7, 8)은 0.7 → 10, (3, 4, 5)는 0.3 → 4다.
+    ClothingData data(allocator);
+    auto lod = data.lods.TryEmplaceBack(allocator);
+    REQUIRE(lod);
+    const float areaWeights[] = {0.0f, 0.0f, 0.0f, 0.3f, 0.3f, 0.3f, 0.7f, 0.7f, 0.7f};
+    REQUIRE(ConstraintTestAddMap(lod.Value()->simMesh, allocator, ClothWeightTarget::AreaStiffness,
+                                 Span<const float>(areaWeights, 9)));
+    data.config.edgeStiffnessWeighted = ClothWeightedValue{0.0f, 0.0f};
+    data.config.bendingStiffnessWeighted = ClothWeightedValue{0.0f, 0.0f};
+    ConstraintTestDirect mapped(allocator);
+    REQUIRE(mapped.Init(Span<const Vec3>(three, 9), Span<const uint32>(threeIndices, 9)));
+    mapped.state.invM[0] = 0.0f;
+    mapped.state.invM[1] = 0.0f;
+    REQUIRE(cloth_solver::BuildLodConstraints(mapped.state, mapped.lod, data.config,
+                                              lod.Value()->simMesh, allocator));
+    CHECK(ConstraintTestSameIndices(mapped.lod.areas.particles, Span<const uint32>(remaining, 6)));
+    REQUIRE(mapped.lod.areas.stiffnessIndices.Size() == 2);
+    CHECK(mapped.lod.areas.stiffnessIndices[0] == 10);
+    CHECK(mapped.lod.areas.stiffnessIndices[1] == 4);
 }
 
 // spring·면적 적용 golden이다. 방향과 Δ는 성분마다 나눈다((1, 1, 3)은 역수 곱과 비트가 갈린다).
@@ -321,20 +350,26 @@ TEST(ClothConstraint_ApplyGolden) {
     REQUIRE(springs.restLengths.TryPushBack(1.0f));
     springs.stiffness.table[0] = 1.0f;
 
-    const Vec3 start(1.0f, 1.0f, 3.0f);
+    // 역질량 (1, 0.5)라 Δ를 1.5로 나눈다. (1, 1, 2)는 Δ 나눗셈을 역수 곱으로 바꾸면 두 입자 모두
+    // 비트가 갈린다.
+    const float halfMass = 0.5f;
+    direct.state.invM[1] = halfMass;
+    const Vec3 start(1.0f, 1.0f, 2.0f);
     direct.state.p[0] = start;
     direct.state.p[1] = Vec3(0.0f, 0.0f, 0.0f);
     cloth_solver::ApplySprings(direct.state, springs);
     const float length = start.Length();
-    const Vec3 correction = (1.0f * ((length - 1.0f) * (start / length))) / (1.0f + 1.0f);
+    const Vec3 delta = (length - 1.0f) * (start / length);
+    const Vec3 correction = (1.0f * delta) / (halfMass + 1.0f);
     CHECK(direct.state.p[0] == start - 1.0f * correction);
-    CHECK(direct.state.p[1] == 1.0f * correction);
-    const Vec3 reciprocal =
-        (1.0f * ((length - 1.0f) * (start * (1.0f / length)))) * (1.0f / (1.0f + 1.0f));
-    CHECK(!(direct.state.p[0] == start - 1.0f * reciprocal));
+    CHECK(direct.state.p[1] == halfMass * correction);
+    const Vec3 reciprocalDelta = (1.0f * delta) * (1.0f / (halfMass + 1.0f));
+    CHECK(!(direct.state.p[0] == start - 1.0f * reciprocalDelta));
+    CHECK(!(direct.state.p[1] == halfMass * reciprocalDelta));
 
     // 늘어난 spring(k = 1, 같은 질량)은 한 번에 기준 길이가 되고, 한쪽이 고정이면 다른 쪽만
     // 움직인다.
+    direct.state.invM[1] = 1.0f;
     direct.state.p[0] = Vec3(3.0f, 0.0f, 0.0f);
     direct.state.p[1] = Vec3(0.0f, 0.0f, 0.0f);
     cloth_solver::ApplySprings(direct.state, springs);
@@ -365,29 +400,44 @@ TEST(ClothConstraint_ApplyGolden) {
     cloth_solver::ApplySprings(direct.state, same);
     CHECK(direct.state.p[0] == Vec3(1.0f, 2.0f, 3.0f));
 
-    // 면적 하나: 점 = (p2 − p3) × 0.5 + p3 = 원점, 기준 길이 1이다.
-    const Vec3 corners[] = {Vec3(1.0f, 1.0f, 3.0f), Vec3(10.0f, 0.0f, 0.0f),
+    // 면적 하나: bary 0.2, 역질량 (0.6, 0.3, 0.3), 기준 길이 1이다. Δ 나눗셈을 역수 곱으로, 계수
+    // 곱 순서 (m·invM)·b를 m·(invM·b)로 바꾸면 각각 비트가 갈린다.
+    const Vec3 corners[] = {Vec3(1.0f, 1.0f, 2.0f), Vec3(10.0f, 0.0f, 0.0f),
                             Vec3(-10.0f, 0.0f, 0.0f)};
+    const float bary = 0.2f;
+    const float inverseMasses[] = {0.6f, 0.3f, 0.3f};
     ConstraintTestDirect area(allocator);
     REQUIRE(area.Init(Span<const Vec3>(corners, 3), {}));
+    for (usize i = 0; i < 3; ++i) {
+        area.state.invM[i] = inverseMasses[i];
+    }
+
     ClothAreaConstraints areas(allocator);
     const uint32 triple[] = {0, 1, 2};
     REQUIRE(areas.particles.TryAppend(Span<const uint32>(triple, 3)));
-    REQUIRE(areas.barys.TryPushBack(0.5f));
+    REQUIRE(areas.barys.TryPushBack(bary));
     REQUIRE(areas.restLengths.TryPushBack(1.0f));
     areas.stiffness.table[0] = 1.0f;
     cloth_solver::ApplyAreas(area.state, areas);
-    const Vec3 difference = corners[0] - ((corners[1] - corners[2]) * 0.5f + corners[2]);
+    const Vec3 difference = corners[0] - ((corners[1] - corners[2]) * bary + corners[2]);
     const float distance = difference.Length();
-    const float combined = (1.0f * 0.5f + 1.0f * 0.5f) + 1.0f;
-    const Vec3 areaCorrection = (1.0f * ((distance - 1.0f) * (difference / distance))) / combined;
-    const float multiplier = 2.0f / (0.5f + 1.0f);
-    CHECK(area.state.p[0] == corners[0] - (multiplier * 1.0f) * areaCorrection);
-    const Vec3 areaReciprocal =
-        (1.0f * ((distance - 1.0f) * (difference * (1.0f / distance)))) * (1.0f / combined);
-    CHECK(!(area.state.p[0] == corners[0] - (multiplier * 1.0f) * areaReciprocal));
-    CHECK(area.state.p[1] == corners[1] + ((multiplier * 1.0f) * 0.5f) * areaCorrection);
-    CHECK(area.state.p[2] == corners[2] + ((multiplier * 1.0f) * 0.5f) * areaCorrection);
+    const float oneMinusBary = 1.0f - bary;
+    const float combined =
+        (inverseMasses[2] * oneMinusBary + inverseMasses[1] * bary) + inverseMasses[0];
+    const Vec3 areaDelta = (distance - 1.0f) * (difference / distance);
+    const Vec3 areaCorrection = (1.0f * areaDelta) / combined;
+    const float multiplier = 2.0f / (oneMinusBary + 1.0f);
+    CHECK(area.state.p[0] == corners[0] - (multiplier * inverseMasses[0]) * areaCorrection);
+    CHECK(area.state.p[1] ==
+          corners[1] + ((multiplier * inverseMasses[1]) * bary) * areaCorrection);
+    CHECK(area.state.p[2] ==
+          corners[2] + ((multiplier * inverseMasses[2]) * oneMinusBary) * areaCorrection);
+    const Vec3 areaReciprocal = (1.0f * areaDelta) * (1.0f / combined);
+    CHECK(!(area.state.p[0] == corners[0] - (multiplier * inverseMasses[0]) * areaReciprocal));
+    CHECK(!(area.state.p[1] ==
+            corners[1] + (multiplier * (inverseMasses[1] * bary)) * areaCorrection));
+    CHECK(!(area.state.p[2] ==
+            corners[2] + (multiplier * (inverseMasses[2] * oneMinusBary)) * areaCorrection));
 }
 
 // 켜짐: 강성 0·0이면 구속이 없고, 굽힘 요소면 굽힘 spring이 없다. weight map 번호는 LOD 정점 번호로
@@ -585,6 +635,121 @@ TEST(ClothConstraint_HangingGridHoldsLength) {
             CHECK(length < Spacing * (1.0f + AllowedStretch));
             CHECK(length > Spacing * (1.0f - AllowedStretch));
         }
+    }
+}
+
+// 실행 중 강성을 0·0으로 바꾸면 구속은 남지만 움직이지 않아 처음부터 0·0인 천과 비트 같다. 다시
+// 1·1로 바꾸면 다음 Step부터 갈린다.
+TEST(ClothConstraint_RuntimeStiffnessChange) {
+    SystemAllocator allocator;
+    const uint8 kinematic[] = {1, 1, 1, 0};
+    const Vec3 lifted[] = {Vec3(0.0f, 0.0f, 0.0f), Vec3(10.0f, 0.0f, 0.0f), Vec3(0.0f, 10.0f, 0.0f),
+                           Vec3(10.0f, 10.0f, 5.0f)};
+    ClothingData changed(allocator);
+    ClothingData unconstrained(allocator);
+    ClothingData* const both[] = {&changed, &unconstrained};
+    for (ClothingData* data : both) {
+        REQUIRE(ConstraintTestPrepare(*data));
+        REQUIRE(ConstraintTestAddLod(*data, allocator, Span<const Vec3>(lifted, 4),
+                                     Span<const uint32>(ConstraintTestSquareIndices, 6),
+                                     Span<const uint8>(kinematic, 4)));
+    }
+
+    const ClothWeightedValue off{0.0f, 0.0f};
+    unconstrained.config.edgeStiffnessWeighted = off;
+    unconstrained.config.bendingStiffnessWeighted = off;
+    unconstrained.config.areaStiffnessWeighted = off;
+    const Mat4 bones[] = {Mat4::Identity()};
+    ClothSolverFrame frame;
+    frame.deltaTime = ConstraintTestDelta;
+    frame.boneMatrices = Span<const Mat4>(bones, 1);
+
+    ClothSolver first(allocator);
+    ClothSolver second(allocator);
+    REQUIRE(first.AddCloth(changed, frame));
+    REQUIRE(second.AddCloth(unconstrained, frame));
+    REQUIRE(first.SetActiveLod(0, 0));
+    REQUIRE(second.SetActiveLod(0, 0));
+    changed.config.edgeStiffnessWeighted = off;
+    changed.config.bendingStiffnessWeighted = off;
+    changed.config.areaStiffnessWeighted = off;
+    constexpr uint32 StepCount = 5;
+    for (uint32 step = 0; step < StepCount; ++step) {
+        REQUIRE(first.Step(frame));
+        REQUIRE(second.Step(frame));
+    }
+
+    for (usize i = 0; i < 4; ++i) {
+        CHECK(first.Positions(0)[i] == second.Positions(0)[i]);
+    }
+
+    changed.config.edgeStiffnessWeighted = ClothWeightedValue{1.0f, 1.0f};
+    REQUIRE(first.Step(frame));
+    REQUIRE(second.Step(frame));
+    CHECK(!(first.Positions(0)[3] == second.Positions(0)[3]));
+}
+
+// AddCloth의 n번째 할당이 실패하면 OutOfMemory이고 solver는 더하기 전 그대로다(천 수·첫 천 위치·
+// 진행). 실패 번호를 늘려 가며 성공할 때까지 모든 할당 자리를 본다.
+TEST(ClothConstraint_AddClothRollback) {
+    SystemAllocator allocator;
+    test::NFailAllocator failing(allocator);
+    const Vec3 lifted[] = {Vec3(0.0f, 0.0f, 0.0f), Vec3(10.0f, 0.0f, 0.0f), Vec3(0.0f, 10.0f, 0.0f),
+                           Vec3(5.0f, 5.0f, 7.0f)};
+    const uint8 kinematic[] = {1, 1, 1, 0};
+    ClothingData data(allocator);
+    REQUIRE(ConstraintTestPrepare(data));
+    REQUIRE(ConstraintTestAddLod(data, allocator, Span<const Vec3>(lifted, 4),
+                                 Span<const uint32>(ConstraintTestSquareIndices, 6),
+                                 Span<const uint8>(kinematic, 4)));
+    ClothingData elements(allocator);
+    REQUIRE(ConstraintTestPrepare(elements));
+    elements.config.useBendingElements = true;
+    REQUIRE(ConstraintTestAddLod(elements, allocator, Span<const Vec3>(lifted, 4),
+                                 Span<const uint32>(ConstraintTestSquareIndices, 6),
+                                 Span<const uint8>(kinematic, 4)));
+    const Mat4 bones[] = {Mat4::Identity()};
+    ClothSolverFrame frame;
+    frame.deltaTime = ConstraintTestDelta;
+    frame.boneMatrices = Span<const Mat4>(bones, 1);
+
+    const ClothingData* const sources[] = {&data, &elements};
+    for (const ClothingData* added : sources) {
+        ClothSolver solver(failing);
+        failing.DisableFailure();
+        REQUIRE(solver.AddCloth(data, frame));
+        REQUIRE(solver.SetActiveLod(0, 0));
+        REQUIRE(solver.Step(frame));
+        Vec3 before[4];
+        for (usize i = 0; i < 4; ++i) {
+            before[i] = solver.Positions(0)[i];
+        }
+
+        constexpr uint64 AttemptLimit = 10000;
+        bool succeeded = false;
+        uint64 failures = 0;
+        for (uint64 attempt = 1; attempt <= AttemptLimit && !succeeded; ++attempt) {
+            failing.FailOnAttempt(attempt);
+            auto result = solver.AddCloth(*added, frame);
+            failing.DisableFailure();
+            if (result) {
+                succeeded = true;
+                break;
+            }
+
+            ++failures;
+            CHECK(result.Error() == ErrorCode::OutOfMemory);
+            CHECK(solver.ClothCount() == 1);
+            for (usize i = 0; i < 4; ++i) {
+                CHECK(solver.Positions(0)[i] == before[i]);
+            }
+        }
+
+        CHECK(succeeded);
+        CHECK(failures > 0);
+        CHECK(solver.ClothCount() == 2);
+        REQUIRE(solver.SetActiveLod(1, 0));
+        REQUIRE(solver.Step(frame));
     }
 }
 

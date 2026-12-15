@@ -45,7 +45,8 @@ public:
     // bytes를 끝에 붙인다. 오류: 할당 실패(OutOfMemory — 붙인 것은 없다).
     Result<void> Write(Span<const uint8> bytes) noexcept;
 
-    // 앞으로 붙일 additional byte 자리를 미리 잡는다. 오류: 할당 실패.
+    // 앞으로 붙일 additional byte 자리를 미리 잡는다. 오류: 지금 크기와 합이 usize를 넘음
+    // CapacityExceeded, 할당 실패.
     Result<void> Reserve(usize additional) noexcept;
 
     // 이 hook이 지금까지 붙인 byte 수다.
@@ -58,7 +59,14 @@ private:
     usize start_ = 0;
 };
 
-// read hook이 받는 byte다(그 형이 write hook으로 쓴 byte 전체). hook 동안만 유효하다.
+// read hook이 받는 byte다(그 형이 write hook으로 쓴 byte 전체). hook 동안만 유효하다 — byte를
+// 붙잡아 두지 말고 hook 안에서 자기 상태로 옮긴다.
+//
+// 사용 예(read hook 안):
+//   const Span<const uint8> bytes = in.Bytes();
+//   if (bytes.Size() == 0 || bytes[0] != FormatVersion) {
+//       return Result<void>::Failure(ErrorCode::CorruptData);
+//   }
 class NativeEditDataReader {
 public:
     explicit NativeEditDataReader(Span<const uint8> bytes) noexcept : bytes_(bytes) {
@@ -67,6 +75,7 @@ public:
     NativeEditDataReader(const NativeEditDataReader&) = delete;
     NativeEditDataReader& operator=(const NativeEditDataReader&) = delete;
 
+    // 그 형이 쓴 byte 전체다(빈 형이면 크기 0 — write hook이 아무것도 붙이지 않았다).
     Span<const uint8> Bytes() const noexcept {
         return bytes_;
     }
@@ -80,8 +89,9 @@ private:
 // nodes 순서대로 write hook이 있는 객체마다 레코드를 out 끝에 붙인다(형식 판 1 — 40.6절 2). hook
 // 있는 노드가 없으면 아무것도 붙이지 않는다(빈 블록). 객체 소유 스레드·접근 문맥에서 부른다.
 //
-// 오류: 타입 조회·Resolve의 오류(StaleHandle 등), hook 오류(형 이름·handle과 Error 로그), 레코드
-// 크기가 uint32를 넘음 CapacityExceeded, 할당 실패. 실패하면 out은 호출 전 크기로 되돌린다.
+// 오류: 타입 조회·Resolve의 오류(StaleHandle 등), hook 오류(형 이름·handle과 Error 로그), 노드
+// 색인·형 이름 길이·데이터 길이가 uint32를 넘음 CapacityExceeded(Error 로그), 할당 실패. 실패하면
+// out은 호출 전 크기로 되돌린다.
 //
 // 사용 예(구조 스냅샷 — 리플렉션 graph 뒤):
 //   Array<uint8> nativeData(allocator);
@@ -95,11 +105,12 @@ ROCKS_OBJECTRUNTIME_API Result<void> AppendNativeEditData(ObjectRegistry& regist
 
 // AppendNativeEditData가 같은 노드 목록(같은 순서 — 되살린 같은 handle 또는 대응하는 새 객체)으로
 // 만든 block을 읽어 레코드마다 nodes[색인]의 read hook을 부른다. 빈 block은 성공이다. 한 레코드가
-// 실패해도 나머지 레코드를 읽고 첫 오류를 돌려준다(블록 머리가 깨졌으면 아무것도 읽지 않는다).
+// 실패해도 나머지 레코드를 읽고 첫 오류를 돌려준다(블록 머리가 깨졌으면 아무것도 읽지 않고,
+// 레코드가 잘리면 그 앞 레코드까지 읽는다).
 //
-// 오류(모두 Error 로그): 형식 오류(판·길이 잘림·남는 byte)·색인 범위 밖·지금 형 이름이 기록과
-// 다름·read hook 없음 CorruptData, 타입 조회·Resolve의 오류, hook의 오류(형이 그 객체를 빈 상태로
-// 둔다).
+// 오류(모두 Error 로그): 형식 오류(판·길이 잘림·남는 byte·노드 색인이 늘 올라가지 않음)·색인 범위
+// 밖·지금 형 이름이 기록과 다름·read hook 없음 CorruptData, 타입 조회·Resolve의 오류, hook의
+// 오류(형이 그 객체를 빈 상태로 둔다).
 //
 // 사용 예(되살린 뒤):
 //   if (auto applied = ApplyNativeEditData(registry, access, nodes, nativeData.View()); !applied) {

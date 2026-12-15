@@ -48,8 +48,8 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       gpuSceneCapacity_(desc.gpuSceneCapacity), maxInstanceIndices_(desc.maxInstanceIndices),
       maxSimpleElementVertices_(desc.maxSimpleElementVertices), lightGrid_(desc.lightGrid),
       maxLightGridEntries_(desc.maxLightGridEntries), volumetricFog_(desc.volumetricFog),
-      localFogVolume_(desc.localFogVolume), views_(allocator), history_(allocator),
-      shadowSettings_(desc.shadows), occlusion_(desc.occlusion),
+      localFogVolume_(desc.localFogVolume), lightShaft_(desc.lightShaft), views_(allocator),
+      history_(allocator), shadowSettings_(desc.shadows), occlusion_(desc.occlusion),
       shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), shadows_(allocator), capturePlan_(allocator),
       reflectionCaptures_(allocator), rectLightAtlasSources_(allocator), rectLightAtlas_(allocator),
       rectLightAtlasSlotOfRow_(allocator), lightProfileAtlas_(allocator),
@@ -1110,6 +1110,42 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             ? skyDesc.color * (static_cast<double>(skyLight_.colorScale) *
                                static_cast<double>(skyDesc.volumetricScatteringIntensity))
             : Vec3d();
+
+    // 광선 축(40.5g절 LS1b — UE ShouldRenderLightShafts·ShouldRenderLightShaftsForLight)이다.
+    result.lightShaftOcclusion = LightShaftParameters{};
+    result.lightShaftBlooms.Clear();
+    result.lightShaftBlurPasses = math::Min(lightShaft_.blurPasses, LightShaftMaxBlurPasses);
+    result.lightShaftFirstPassDistance = lightShaft_.firstPassDistance;
+    if (lightShaft_.enabled && result.view.lighting) {
+        const RenderLightTable& shaftLights = scene.Lights();
+        for (uint32 row = 0; row < shaftLights.RowCount(); ++row) {
+            if (!shaftLights.IsRowAlive(row)) {
+                continue;
+            }
+
+            const RenderLightDesc& light = shaftLights.Desc(row);
+            if (light.kind != RenderLightKind::Directional ||
+                !(light.lightShaftOcclusion || light.lightShaftBloom)) {
+                continue;
+            }
+
+            const LightShaftParameters parameters =
+                ComputeLightShaftParameters(result.view, light, lightShaft_.downsampleFactor);
+            if (!parameters.visible) {
+                continue;
+            }
+
+            if (light.lightShaftOcclusion) {
+                result.lightShaftOcclusion = parameters;
+            }
+
+            if (light.lightShaftBloom) {
+                if (auto pushed = result.lightShaftBlooms.TryPushBack(parameters); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+    }
 
     // sky atmosphere view 값·상수(28.5절 RS5d2 — 대기 광원은 장면 광원 표가 고른다)다.
     const RenderSkyAtmosphereDesc& atmosphere = scene.Lights().SkyAtmosphere();

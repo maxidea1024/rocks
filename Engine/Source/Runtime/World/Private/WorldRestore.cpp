@@ -29,7 +29,8 @@ struct RestoreCluster {
 
 Result<ObjectHandle> World::RestoreActor(ObjectHandle level, Span<const uint8> snapshot,
                                          Span<const ObjectHandle> imports,
-                                         const ObjectSlotHold& hold, uint32 position) noexcept {
+                                         const ObjectSlotHold& hold, uint32 position,
+                                         WorldRestoreLoaded onLoaded) noexcept {
     if (!CanMutate()) {
         return Result<ObjectHandle>::Failure(
             state_ == WorldState::Created ? ErrorCode::InvalidArgument : ErrorCode::ShuttingDown);
@@ -105,6 +106,11 @@ Result<ObjectHandle> World::RestoreActor(ObjectHandle level, Span<const uint8> s
         return discard(ErrorCode::TypeMismatch);
     }
 
+    // 편입(등록) 전 콜백이다(17.5절 개정 22 — native 편집 데이터 되읽기).
+    if (onLoaded.function != nullptr) {
+        onLoaded.function(onLoaded.user);
+    }
+
     usize count = 0;
     (void)With<Level>(level, [&](Level& owner) noexcept { count = owner.actors_.Size(); });
     if (position > count) {
@@ -164,7 +170,8 @@ Result<ObjectHandle> World::RestoreActor(ObjectHandle level, Span<const uint8> s
 
 Result<ObjectHandle> World::RestoreComponent(ObjectHandle actor, Span<const uint8> snapshot,
                                              Span<const ObjectHandle> imports,
-                                             const ObjectSlotHold& hold, uint32 position) noexcept {
+                                             const ObjectSlotHold& hold, uint32 position,
+                                             WorldRestoreLoaded onLoaded) noexcept {
     if (!CanMutate()) {
         return Result<ObjectHandle>::Failure(
             state_ == WorldState::Created ? ErrorCode::InvalidArgument : ErrorCode::ShuttingDown);
@@ -276,6 +283,11 @@ Result<ObjectHandle> World::RestoreComponent(ObjectHandle actor, Span<const uint
     // 타입 규칙·EditorOnly(23.2절) — 등록 전이라 hook을 하나도 부르지 않는다.
     if (auto allowed = CheckComponentRules(actor, component); !allowed) {
         return discard(allowed.Error());
+    }
+
+    // 장부에 넣기(등록) 전 콜백이다(17.5절 개정 22).
+    if (onLoaded.function != nullptr) {
+        onLoaded.function(onLoaded.user);
     }
 
     if (auto recorded = RecordComponent(actor, component); !recorded) {

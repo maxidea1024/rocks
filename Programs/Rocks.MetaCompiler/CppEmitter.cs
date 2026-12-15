@@ -507,6 +507,18 @@ internal static partial class CppEmitter
             Body($"ops.subobjects = Span<const RuntimeSubobjectOps>(subobjects, {type.Subobjects.Count});");
         }
 
+        // 상속 subobject 형 교체(Docs/Design/Prefab 16.40절)는 본 C++ 컴파일로 철자 해석을 다시 확인한다: 교체 형은 소유 필드 ObjectRef<T>의 T의
+        // 파생이다(생성 객체를 그 필드에 넣는다).
+        for (int index = 0; index < type.SubobjectClassSpellings.Count; ++index)
+        {
+            SubobjectModel entry = type.Subobjects.First(candidate => candidate.ToolName == type.SubobjectClassSpellings[index].Field);
+            // 필드를 선언한 클래스(다른 모듈일 수 있다 — import 필드는 대상 이름 없이 id만 싣는다)의 자기 표 항목 형이 필드 T다.
+            string declared = "::" + schema.Find(schema.Find(entry.Owner).Subobjects.First(candidate => candidate.Id == entry.Id).Type).NativeName;
+            string replacement = "::" + schema.Find(type.SubobjectClassTypes[index]).NativeName;
+            Body($"static_assert(IsBaseOfV<{declared}, {replacement}> && !IsSameV<{declared}, {replacement}>, " +
+                $"\"{type.Name} SubobjectClass {entry.ToolName}: {replacement} must derive from {declared} (RMC3002)\");");
+        }
+
         // 소유 구조 지정자 필드 접근자는 그 지정자를 선언한 클래스만 싣는다(필드가 private일 수 있다 — 런타임이 base 사슬을 걷는다).
         foreach ((string spelling, string? id, string slot) in new[]
                  {
@@ -1856,6 +1868,15 @@ internal static partial class CppEmitter
         Line("static_assert((requires(Self& self, ::rocks::NativeEditDataWriter& value) { self.WriteNativeEditData(value); }) ==");
         Line("              (requires(Self& self, ::rocks::NativeEditDataReader& value) { self.ReadNativeEditData(value); }),");
         Line("              \"native edit data hooks WriteNativeEditData and ReadNativeEditData are declared together (RMC2906)\");");
+        // 둘 다 보여도 선언한 클래스가 같아야 한다(파생이 한쪽만 다시 선언하면 파생 형식으로 쓴 byte를 기반 reader가 읽는다 — 40장 개정 7).
+        Line("if constexpr (requires {");
+        Line("                  static_cast<::rocks::Result<void> (Self::*)(::rocks::NativeEditDataWriter&) const noexcept>(&Self::WriteNativeEditData);");
+        Line("                  static_cast<::rocks::Result<void> (Self::*)(::rocks::NativeEditDataReader&) noexcept>(&Self::ReadNativeEditData);");
+        Line("              }) {");
+        Line("static_assert(::rocks::IsSameV<decltype(::rocks::detail::NativeEditWriteOwner(&Self::WriteNativeEditData)),");
+        Line("                               decltype(::rocks::detail::NativeEditReadOwner(&Self::ReadNativeEditData))>,");
+        Line("              \"native edit data hooks WriteNativeEditData and ReadNativeEditData are declared by the same class (RMC2906)\");");
+        Line("}");
         Line("return hooks;");
         Line("}");
         Line("#endif");

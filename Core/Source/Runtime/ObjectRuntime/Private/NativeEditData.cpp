@@ -18,6 +18,10 @@ Result<void> NativeEditDataWriter::Write(Span<const uint8> bytes) noexcept {
 }
 
 Result<void> NativeEditDataWriter::Reserve(usize additional) noexcept {
+    if (additional > NumericLimits<usize>::Max() - out_.Size()) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
     return out_.TryReserve(out_.Size() + additional);
 }
 
@@ -133,6 +137,10 @@ Result<void> AppendNativeEditData(ObjectRegistry& registry, const ObjectAccessCo
         const StringView typeName = NativeEditTypeName(lease.Value());
         if (index > NumericLimits<uint32>::Max() ||
             typeName.ByteCount() > NumericLimits<uint32>::Max()) {
+            Log::Error(LogNativeEditData,
+                       "The native edit data of {Type} #{Slot} cannot be recorded: node {Index} or "
+                       "its type name ({Bytes} bytes) is larger than a block record holds",
+                       typeName, nodes[index].slot, index, typeName.ByteCount());
             return fail(ErrorCode::CapacityExceeded);
         }
 
@@ -216,6 +224,9 @@ Result<void> ApplyNativeEditData(ObjectRegistry& registry, const ObjectAccessCon
         firstError = firstError == ErrorCode::None ? error : firstError;
     };
 
+    // 노드 색인은 늘 올라간다(Append가 노드 순서로 쓴다 — 같은 노드가 두 번이면 손상이다).
+    uint32 previousIndex = 0;
+    bool readAny = false;
     for (uint32 record = 0; record < records; ++record) {
         uint32 index = 0;
         uint32 nameBytes = 0;
@@ -232,6 +243,17 @@ Result<void> ApplyNativeEditData(ObjectRegistry& registry, const ObjectAccessCon
         }
 
         const StringView recorded(reinterpret_cast<const char*>(name.Data()), name.Size());
+        if (readAny && index <= previousIndex) {
+            Log::Error(LogNativeEditData,
+                       "The native edit data record of {Type} names node {Index} after node "
+                       "{Previous}; records must name nodes in increasing order",
+                       recorded, index, previousIndex);
+            note(ErrorCode::CorruptData);
+            continue;
+        }
+
+        readAny = true;
+        previousIndex = index;
         if (index >= nodes.Size()) {
             Log::Error(LogNativeEditData,
                        "The native edit data record of {Type} names node {Index} of {Count}",
