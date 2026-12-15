@@ -628,6 +628,12 @@ TEST(UiWindowHost_FontRasterPolicyFollowsTheSource) {
     CHECK(font.ShapingGeneration() == start + 3);
     CHECK(!font.RasterPolicy().enabled);
 
+    // 꺼진 정책끼리는 모드가 달라도 다시 셰이핑하지 않는다(모든 face가 비트맵이다).
+    policy.mode = text::FontRasterMode::Sdf;
+    REQUIRE(windows.Step());
+    CHECK(font.ShapingGeneration() == start + 3);
+    CHECK(font.RasterPolicy().mode == text::FontRasterMode::Sdf);
+
     // 공급자를 떼면 마지막 정책을 그대로 둔다.
     windows.SetFontRasterPolicySource({});
     policy.enabled = true;

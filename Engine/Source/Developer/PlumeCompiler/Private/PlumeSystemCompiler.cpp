@@ -4,7 +4,9 @@
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
+#include <Core/Text/StringBuilder.h>
 #include <Plume/PlumeTypeId.h>
+#include <PlumeCompiler/PlumeIrAttributeDependencies.h>
 #include <PlumeCompiler/PlumeScriptCompiler.h>
 #include <PlumeCompiler/PlumeStageEmitter.h>
 #include <PlumeCompiler/PlumeSystemCompiler.h>
@@ -20,6 +22,12 @@ constexpr StringView SystemCompileUniqueIdName = "Particles.UniqueID";
 constexpr StringView SystemCompileIdName = "Particles.ID";
 // 보간 생성 거부 메시지의 subject다(보간 생성 스크립트는 PU5 — PUD84).
 constexpr StringView SystemCompileInterpolatedSubject = "InterpolatedSpawn";
+// 수식 속성 이름 머리와 원 속성 이름 머리다(6.12.9절 — 다듬기의 수식 → 원 속성 규칙).
+constexpr StringView SystemCompilePreviousPrefix = "Particles.Previous.";
+constexpr StringView SystemCompileInitialPrefix = "Particles.Initial.";
+constexpr StringView SystemCompileParticlesPrefix = "Particles.";
+// 다듬기 판정 실패(컴파일러 결함) 메시지의 subject다.
+constexpr StringView SystemCompileTrimSubject = "attribute trimming";
 
 bool SystemCompileAddMessage(PlumeCompiledSystem& result, PlumeCompileMessageCode code,
                              StringView subject) noexcept {
@@ -136,12 +144,14 @@ PlumeScriptCompileRequest SystemCompileParticleRequest(const PlumeSystemCompileR
                                                        const PlumeSystemCompileEmitter& emitter,
                                                        Guid output, PlumeScriptRole role,
                                                        Span<const PlumeScriptAttribute> attributes,
+                                                       Span<const Name> discarded,
                                                        bool optimize) noexcept {
     PlumeScriptCompileRequest stage{*emitter.document, request.registry};
     stage.outputNode = output;
     stage.role = role;
     stage.target = emitter.simTarget;
     stage.attributes = attributes;
+    stage.discardedAttributes = discarded;
     stage.staticValues = request.staticValues;
     stage.scripts = request.scripts;
     stage.emitterName = emitter.name;
@@ -191,6 +201,47 @@ Result<void> SystemCompileGatherWritten(NamePool& names, const PlumeCompiledScri
                                              compiled.particleLayout.Variable(found.Value()).type};
         if (!attributes.TryPushBack(attribute)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    // 읽은 Particles.Initial.X는 원 속성 타입으로 더한다(생성이 커밋한다 — UE 초기값 처리). 원
+    // 속성을 아직 모르면 다음 바퀴에 더한다.
+    for (const Name& name : compiled.attributesRead) {
+        bool known = false;
+        for (const PlumeScriptAttribute& attribute : attributes) {
+            known = known || attribute.name == name;
+        }
+
+        auto lease = names.Acquire(name);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        const StringView text = lease.Value().View();
+        if (known || !text.StartsWith(SystemCompileInitialPrefix)) {
+            continue;
+        }
+
+        StringBuilder<> sourceText(detail::PlumeCompilerAllocator());
+        const usize prefix = SystemCompileInitialPrefix.ByteCount();
+        if (!sourceText.TryAppend(SystemCompileParticlesPrefix) ||
+            !sourceText.TryAppend(text.SliceBytes(prefix, text.ByteCount() - prefix))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        auto source = names.TryFind(sourceText.View());
+        if (!source) {
+            continue;
+        }
+
+        for (const PlumeScriptAttribute& attribute : attributes) {
+            if (attribute.name == source.Value()) {
+                if (!attributes.TryPushBack(PlumeScriptAttribute{name, attribute.type})) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
+
+                break;
+            }
         }
     }
 
@@ -265,6 +316,119 @@ Result<void> SystemCompileLayout(NamePool& names, Span<const PlumeScriptAttribut
     }
 
     return Result<void>::Success();
+}
+
+// 남길 속성 씨앗 하나를 표지한다(입자 속성에 없는 이름은 무시 — UE도 이름만 넘긴다).
+void SystemCompileSeed(Span<const PlumeScriptAttribute> particles, Name name,
+                       Array<uint8>& kept) noexcept {
+    for (usize index = 0; index < particles.Size(); ++index) {
+        if (particles[index].name == name) {
+            kept[index] = 1;
+        }
+    }
+}
+
+// 남은 수식 속성(Particles.Previous.X·Particles.Initial.X)의 원 속성 X를 남긴다. 더했으면 grew가
+// 참이다. 오류는 할당 실패뿐이다.
+Result<void> SystemCompileKeepSources(const PlumeDataSetLayout& layout, Array<uint8>& kept,
+                                      bool& grew) noexcept {
+    for (int32 index = 0; index < layout.VariableCount(); ++index) {
+        if (kept[static_cast<usize>(index)] == 0) {
+            continue;
+        }
+
+        const StringView text = layout.Variable(index).name;
+        usize prefix = 0;
+        if (text.StartsWith(SystemCompilePreviousPrefix)) {
+            prefix = SystemCompilePreviousPrefix.ByteCount();
+        } else if (text.StartsWith(SystemCompileInitialPrefix)) {
+            prefix = SystemCompileInitialPrefix.ByteCount();
+        } else {
+            continue;
+        }
+
+        StringBuilder<> source(detail::PlumeCompilerAllocator());
+        if (!source.TryAppend(SystemCompileParticlesPrefix) ||
+            !source.TryAppend(text.SliceBytes(prefix, text.ByteCount() - prefix))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        auto found = layout.FindVariable(source.View());
+        if (found && kept[static_cast<usize>(found.Value())] == 0) {
+            kept[static_cast<usize>(found.Value())] = 1;
+            grew = true;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 다듬기 판정이다(PU4e2b — 06.12.11 다듬기 1–4). 단계 4의 두 입자 스크립트 IR에서 남길 속성을
+// 정해 kept(순서 유지)와 discarded(이름 순 — particles가 이름 순)에 나눈다. 버릴 것이 없으면
+// false다. 오류는 할당 실패와 IR·layout 불일치(InvalidArgument — 컴파일러 결함)다.
+Result<bool> SystemCompileTrim(NamePool& names, const PlumeSystemCompileEmitter& emitter,
+                               const PlumeCompiledEmitter& slot,
+                               Span<const PlumeScriptAttribute> particles,
+                               Array<PlumeScriptAttribute>& kept, Array<Name>& discarded) noexcept {
+    const PlumeDataSetLayout& layout = slot.particleSpawn.particleLayout;
+    if (static_cast<usize>(layout.VariableCount()) != particles.Size()) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Array<uint8> flags(detail::PlumeCompilerAllocator());
+    if (!flags.TryResize(particles.Size())) {
+        return Result<bool>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (uint8& flag : flags) {
+        flag = 0;
+    }
+
+    // 씨앗: UniqueID, 영속 ID면 ID(UE AttributesToPreserve 고정 둘), 보존 목록, 렌더러 binding.
+    for (const StringView fixed : {SystemCompileUniqueIdName, SystemCompileIdName}) {
+        if (fixed == SystemCompileIdName && !emitter.persistentIds) {
+            continue;
+        }
+
+        auto name = names.TryIntern(fixed);
+        if (!name) {
+            return Result<bool>::Failure(name.Error());
+        }
+
+        SystemCompileSeed(particles, name.Value(), flags);
+    }
+
+    for (const Span<const Name> list : {emitter.attributesToPreserve, emitter.rendererAttributes}) {
+        for (const Name name : list) {
+            SystemCompileSeed(particles, name, flags);
+        }
+    }
+
+    const PlumeIrScript* scripts[] = {&slot.particleSpawn.ir, &slot.particleUpdate.ir};
+    bool grew = true;
+    while (grew) {
+        if (auto marked = MarkPlumeIrAttributeDependencies(scripts, layout, flags.View());
+            !marked) {
+            return Result<bool>::Failure(marked.Error());
+        }
+
+        grew = false;
+        if (auto sources = SystemCompileKeepSources(layout, flags, grew); !sources) {
+            return Result<bool>::Failure(sources.Error());
+        }
+    }
+
+    bool trimmed = false;
+    for (usize index = 0; index < particles.Size(); ++index) {
+        const bool keep = flags[index] != 0;
+        trimmed = trimmed || !keep;
+        if (keep ? !kept.TryPushBack(particles[index])
+                 : !discarded.TryPushBack(particles[index].name)) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<bool>::Success(trimmed);
 }
 
 // 두 단계(생성·갱신)를 지금까지 모은 attributes로 컴파일해 쓴 속성을 더하고, 더 늘지 않을 때까지
@@ -395,12 +559,12 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
         }
 
         const auto particleRequest = [&](bool spawn, Span<const PlumeScriptAttribute> attributes,
-                                         bool optimize) noexcept {
+                                         Span<const Name> discarded, bool optimize) noexcept {
             return SystemCompileParticleRequest(
                 request, emitter,
                 spawn ? emitter.particleSpawnOutput : emitter.particleUpdateOutput,
                 spawn ? PlumeScriptRole::ParticleSpawn : PlumeScriptRole::ParticleUpdate,
-                attributes, optimize);
+                attributes, discarded, optimize);
         };
         // UE는 Particles.UniqueID를 늘 넣고, 영속 ID면 Particles.ID를 넣는다(모으기 앞 — ID 읽기가
         // PersistentIdsRequired 오류 값이 되지 않게).
@@ -422,7 +586,7 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
         if (auto gathered = SystemCompileGather(
                 names,
                 [&](bool spawn, Span<const PlumeScriptAttribute> attributes) noexcept {
-                    return particleRequest(spawn, attributes, false);
+                    return particleRequest(spawn, attributes, Span<const Name>(), false);
                 },
                 particles, result);
             !gathered) {
@@ -430,18 +594,53 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
         }
 
         PlumeCompiledEmitter& slot = result.emitters[index];
-        for (const bool spawn : {true, false}) {
-            auto compiled =
-                CompilePlumeScript(particleRequest(spawn, particles.View(), request.optimize));
-            if (!compiled) {
-                return Out::Failure(compiled.Error());
+        const auto compileParticles = [&](Span<const Name> discarded) noexcept -> Result<void> {
+            for (const bool spawn : {true, false}) {
+                auto compiled = CompilePlumeScript(
+                    particleRequest(spawn, particles.View(), discarded, request.optimize));
+                if (!compiled) {
+                    return Result<void>::Failure(compiled.Error());
+                }
+
+                (spawn ? slot.particleSpawn : slot.particleUpdate) = Move(compiled.Value());
             }
 
-            if (!SystemCompileCopyMessages(compiled.Value(), result)) {
+            return Result<void>::Success();
+        };
+        if (auto compiled = compileParticles(Span<const Name>()); !compiled) {
+            return Out::Failure(compiled.Error());
+        }
+
+        // 다듬기(두 스크립트가 모두 성공했을 때만 — 오류가 있으면 그대로).
+        if (request.trimAttributes && slot.particleSpawn.succeeded &&
+            slot.particleUpdate.succeeded) {
+            Array<PlumeScriptAttribute> kept(allocator);
+            auto trimmed = SystemCompileTrim(names, emitter, slot, particles.View(), kept,
+                                             slot.trimmedAttributes);
+            if (!trimmed && trimmed.Error() == ErrorCode::OutOfMemory) {
                 return Out::Failure(ErrorCode::OutOfMemory);
             }
 
-            (spawn ? slot.particleSpawn : slot.particleUpdate) = Move(compiled.Value());
+            if (!trimmed) {
+                // IR·layout 불일치는 컴파일러 결함이다(다듬지 않고 알린다).
+                slot.trimmedAttributes.Clear();
+                if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::InternalError,
+                                             SystemCompileTrimSubject)) {
+                    return Out::Failure(ErrorCode::OutOfMemory);
+                }
+            } else if (trimmed.Value()) {
+                particles = Move(kept);
+                if (auto compiled = compileParticles(slot.trimmedAttributes.View()); !compiled) {
+                    return Out::Failure(compiled.Error());
+                }
+            } else {
+                slot.trimmedAttributes.Clear();
+            }
+        }
+
+        if (!SystemCompileCopyMessages(slot.particleSpawn, result) ||
+            !SystemCompileCopyMessages(slot.particleUpdate, result)) {
+            return Out::Failure(ErrorCode::OutOfMemory);
         }
 
         slot.particleLayout.SetRequiresPersistentIds(emitter.persistentIds);

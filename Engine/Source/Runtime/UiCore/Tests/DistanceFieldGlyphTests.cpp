@@ -419,4 +419,102 @@ TEST(UiCore_DistanceFieldOutlineResolvesWithTheOutline) {
               .Error() == ErrorCode::InvalidArgument);
 }
 
+// 기울인 거리장 글리프는 기울이지 않은 거리장 상자를 펜 위치 기준선을 축으로 shear한다(UE
+// ElementBatcher 3793–3801행 — x += skew × 기준선 위 높이, 49.2절 UO1b3). 외곽선 상자도 같다.
+// resolver가 skew로 래스터한 비트맵을 주면 다시 기울이지 않는다.
+TEST(UiCore_DistanceFieldGlyphSkewShearsAroundTheBaseline) {
+    constexpr float Skew = 0.25f;
+    SystemAllocator allocator;
+    const PaintDistanceField msdf =
+        distance_field_glyph_file::MakeField(PaintDistanceFieldMode::Msdf, true);
+    PaintGlyph glyph = distance_field_glyph_file::MakeFieldGlyph(nullptr, {3, 4}, msdf);
+    glyph.source.skew = Skew;
+    const Geometry label = Geometry::Root({100, 20}, {});
+
+    // 펜 (3 − 1, 4 + 8) = (2, 12)이라 위 끝(y 4)은 기준선 위 8 → x 3 + 2 = 5, 아래 끝(y 14.25)은
+    // 기준선 아래 2.25 → x 3 − 0.5625다.
+    PaintList fill(allocator);
+    REQUIRE(fill.TryAddGlyphRun(label, {&glyph, 1}, {1, 1, 1, 1}, 0));
+    REQUIRE(fill.Boxes().Size() == 1);
+    const AffineTransform2D& sheared = fill.Boxes()[0].geometry.render;
+    const Vec2 top = sheared.Apply({0, 0});
+    const Vec2 bottom = sheared.Apply({0, glyph.size.y});
+    CHECK(distance_field_glyph_file::Near(top.x, 5));
+    CHECK(distance_field_glyph_file::Near(top.y, 4));
+    CHECK(distance_field_glyph_file::Near(bottom.x, 3 - 0.5625f));
+    CHECK(distance_field_glyph_file::Near(bottom.y, 14.25f));
+    // 기준선 위 점은 옮기지 않는다.
+    CHECK(distance_field_glyph_file::Near(sheared.Apply({0, 8}).x, 3));
+
+    PaintList outline(allocator);
+    REQUIRE(outline.TryAddGlyphOutlineRun(label, {&glyph, 1}, {1, false, false}, {0, 0, 0, 1}, 0));
+    REQUIRE(outline.Boxes().Size() == 1);
+    CHECK((outline.Boxes()[0].geometry.render == sheared));
+
+    // resolver가 배율 2의 거리장을 주면 받은 상자를 같은 기준선으로 shear한다: 위치 (2, 12) +
+    // (1.25, −9.5) ÷ 2 = (2.625, 7.25), 기준선 위 4.75 → 로컬 x 2.625 + 1.1875다.
+    distance_field_glyph_file::CountingGlyphs resolver;
+    resolver.field = msdf;
+    glyph.source.resolver = &resolver;
+    const Geometry doubled = Geometry::Root({100, 20}, {2, 0, 0, 2, 0, 0});
+    PaintList scaled(allocator);
+    REQUIRE(scaled.TryAddGlyphRun(doubled, {&glyph, 1}, {1, 1, 1, 1}, 0));
+    REQUIRE(scaled.Boxes().Size() == 1);
+    const Vec2 scaledTop = scaled.Boxes()[0].geometry.render.Apply({0, 0});
+    CHECK(distance_field_glyph_file::Near(scaledTop.x, 2 * (2.625f + 1.1875f)));
+    CHECK(distance_field_glyph_file::Near(scaledTop.y, 2 * 7.25f));
+    CHECK(distance_field_glyph_file::Near(scaled.Boxes()[0].geometry.render.m01, -2 * Skew));
+
+    PaintList scaledOutline(allocator);
+    REQUIRE(scaledOutline.TryAddGlyphOutlineRun(doubled, {&glyph, 1}, {1, false, false},
+                                                {0, 0, 0, 1}, 0));
+    REQUIRE(scaledOutline.Boxes().Size() == 1);
+    CHECK(distance_field_glyph_file::Near(scaledOutline.Boxes()[0].geometry.render.m01, -2 * Skew));
+
+    // 거리장을 만들 수 없어 skew로 래스터한 비트맵이 오면 shear하지 않는다.
+    resolver.field = {};
+    PaintList bitmap(allocator);
+    REQUIRE(bitmap.TryAddGlyphRun(doubled, {&glyph, 1}, {1, 1, 1, 1}, 0));
+    REQUIRE(bitmap.Boxes().Size() == 1);
+    CHECK(bitmap.Boxes()[0].geometry.render.m01 == 0);
+
+    // 유한하지 않은 skew는 두 run 모두 거절한다.
+    glyph.source.skew = platform::PlatformMath::QuietNaN<float>();
+    PaintList rejected(allocator);
+    CHECK(rejected.TryAddGlyphRun(label, {&glyph, 1}, {1, 1, 1, 1}, 0).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(rejected.TryAddGlyphOutlineRun(label, {&glyph, 1}, {1, false, false}, {0, 0, 0, 1}, 0)
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(rejected.Boxes().IsEmpty());
+}
+
+// run 중간 글리프에서 resolver가 그릴 수 없는 거리장을 주면 앞 글리프도 되돌려 run 전체가 기록되지
+// 않는다(49.2절 UO1b2 리뷰 반영). 채움·외곽선 run 모두 같다.
+TEST(UiCore_DistanceFieldRunFailureRecordsNothing) {
+    SystemAllocator allocator;
+    distance_field_glyph_file::CountingGlyphs good;
+    good.field = distance_field_glyph_file::MakeField(PaintDistanceFieldMode::Msdf, true);
+    distance_field_glyph_file::CountingGlyphs broken;
+    broken.field = good.field;
+    broken.field.bias = 0;
+    const PaintDistanceField shaped =
+        distance_field_glyph_file::MakeField(PaintDistanceFieldMode::Msdf, true);
+    const PaintGlyph glyphs[] = {
+        distance_field_glyph_file::MakeFieldGlyph(&good, {3, 4}, shaped),
+        distance_field_glyph_file::MakeFieldGlyph(&broken, {12, 4}, shaped)};
+    const Geometry doubled = Geometry::Root({100, 20}, {2, 0, 0, 2, 0, 0});
+
+    PaintList fill(allocator);
+    CHECK(fill.TryAddGlyphRun(doubled, glyphs, {1, 1, 1, 1}, 0).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(good.calls == 1);
+    CHECK(fill.Boxes().IsEmpty());
+
+    PaintList outline(allocator);
+    CHECK(outline.TryAddGlyphOutlineRun(doubled, glyphs, {1, false, false}, {0, 0, 0, 1}, 0)
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(good.calls == 2);
+    CHECK(outline.Boxes().IsEmpty());
+}
+
 } // namespace rocks::ui

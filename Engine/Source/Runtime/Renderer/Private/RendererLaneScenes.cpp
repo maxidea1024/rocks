@@ -30,6 +30,15 @@ Result<void> RendererLaneScenes::Open(RenderHandleTable& handles, ShaderSet& sha
     return Result<void>::Success();
 }
 
+Result<void> RendererLaneScenes::SetEngineShaders(PipelineCache& cache,
+                                                  ShaderSet& shaders) noexcept {
+    if (!open_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return gpu_.ReplaceEngineShaders(cache, shaders);
+}
+
 Result<void> RendererLaneScenes::SetProjectShaders(PipelineCache& cache,
                                                    ShaderSet* projectShaders) noexcept {
     if (!open_) {

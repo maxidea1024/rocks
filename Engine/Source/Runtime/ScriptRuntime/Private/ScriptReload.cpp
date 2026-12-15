@@ -5,6 +5,7 @@
 #include <Platform/Memory.h>
 #include "ScriptRegenerationWork.h"
 #include "ScriptClasses.h"
+#include "ScriptModuleOrder.h"
 #include "ScriptTraceRecorder.h"
 
 // R1 본문 교체 reload다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.4절 a-D1–a-D5·a-D8): 새
@@ -518,6 +519,48 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
         }
     }
 
+    // 등록 순서(34장 32.92절 e-D8): 남는 등록 모듈은 표 순서 그대로이고 추가 모듈은 그 뒤에 모듈
+    // 단위 타입 의존 순으로 넣는다. 새 revision에서 표 앞 모듈이 뒤 모듈의 타입을 쓰게 되면
+    // 거부한다(표를 다시 정렬할 수 없다). 등록이 바뀌지 않으면 의존도 그대로다.
+    Array<usize> addingOrder(*allocator_); // 추가 모듈의 요청 번호(등록 순)
+    if (!addingOrder.TryReserve(adding)) {
+        return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (anyR2 || adding != 0) {
+        Array<const sparks::BytecodeModule*> table(*allocator_);
+        Array<const sparks::BytecodeModule*> appended(*allocator_);
+        Array<usize> appendedAsk(*allocator_);
+        Array<uint32> appendedOrder(*allocator_);
+        if (!table.TryReserve(count) || !appended.TryReserve(adding) ||
+            !appendedAsk.TryReserve(adding)) {
+            return Out::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (usize at = 0; at < count; ++at) {
+            if (next[at] != NoRequest) {
+                static_cast<void>(table.TryPushBack(modules[next[at]])); // 예약했다
+            }
+        }
+
+        for (usize asked = 0; asked < modules.Size(); ++asked) {
+            if (requested[asked] == 0) {
+                static_cast<void>(appended.TryPushBack(modules[asked])); // 예약했다
+                static_cast<void>(appendedAsk.TryPushBack(asked));       // 예약했다
+            }
+        }
+
+        if (auto ordered = detail::OrderScriptReloadModules(table.View(), appended.View(),
+                                                            appendedOrder, reason);
+            !ordered) {
+            return refuse(ordered.Error());
+        }
+
+        for (const uint32 index : appendedOrder) {
+            static_cast<void>(addingOrder.TryPushBack(appendedAsk[index])); // 예약했다
+        }
+    }
+
     // 새 revision과 추가 모듈 링크(a-D4 1·b6-D2) — 실패하면 더한 모듈을 역순으로 빼고(등록을 떠나고
     // VM 목록에서 뺀다) 더한 host 묶음과 클래스 ID를 자른다. 되돌리기 실패는 계약 위반이다.
     const usize bindings = host_.BindingCount();
@@ -612,11 +655,7 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
         static_cast<void>(fresh.TryPushBack(Move(linked.Value())));
     }
 
-    for (usize asked = 0; asked < modules.Size(); ++asked) {
-        if (requested[asked] != 0) {
-            continue;
-        }
-
+    for (const usize asked : addingOrder) {
         auto linked = UniquePtr<sparks::VmLinkedModule>::TryMake(*allocator_, *allocator_);
         if (!linked) {
             return fail(linked.Error());

@@ -279,7 +279,7 @@ TEST(ScriptWorld_TravelRebindRules) {
         CHECK(refused->Shutdown().IsOk());
     }
 
-    CHECK(logs.Contains("dropped a module added while unbound"));
+    CHECK(logs.Contains("dropped a module group of 1 added while unbound"));
     fixture.world = fixture.Make(6);
     REQUIRE(fixture.world);
     REQUIRE(fixture.world->Initialize());
