@@ -347,7 +347,7 @@ Result<void> ScriptSourceTextFail(AssetImportContext& context, ErrorCode error,
 
 // 원본 Text 칸을 버전 값에 쓰고, 대입으로 Invariant가 된 안쪽
 // Text(moduleDependencies[<의존 id>].description — asset-set은 Text를 Invariant로 둔다)도 같은
-// 규칙의 Localized로 바꾼다(06.12.13 원본 형식 규칙). 의존 id가 비거나 겹치면 원본 오류다.
+// 규칙의 Localized로 바꾼다(06.12.13 원본 형식 규칙 — 같은 이름 n번째 의존은 #n 키).
 Result<void> ScriptSourceWriteTexts(AssetImportContext& context, PlumeScriptVersion& value,
                                     AssetId asset, Span<const ScriptSourceText> texts,
                                     uint64 dependencyDetail) noexcept {
@@ -364,26 +364,9 @@ Result<void> ScriptSourceWriteTexts(AssetImportContext& context, PlumeScriptVers
         *target = Move(made.Value());
     }
 
-    // 의존 설명의 키는 의존 이름이다 — 이름이 비거나 겹치면 원본 오류다(dependencyDetail = 첫
-    // moduleDependencies 키 번호).
+    // 의존 설명의 키는 의존 이름이다(같은 이름 n번째는 #n — UE는 이름이 비거나 겹치는 의존을 막지
+    // 않는다).
     NamePool* names = context.Registry().Names();
-    for (usize index = 0; index < value.moduleDependencies.Size(); ++index) {
-        const Name id = value.moduleDependencies[index].id;
-        bool repeated = false;
-        for (usize earlier = 0; earlier < index; ++earlier) {
-            repeated = repeated || value.moduleDependencies[earlier].id == id;
-        }
-
-        if (id.IsNone() || repeated) {
-            Log::Error(LogPlumeCook,
-                       "Plume script source {Path} module dependency {Index} has {Problem}",
-                       context.Sources()[0].path, index,
-                       id.IsNone() ? StringView("an empty id") : StringView("a repeated id"));
-            return ScriptSourceFail(context, "module dependency ids must be unique and not empty",
-                                    dependencyDetail);
-        }
-    }
-
     for (usize index = 0; index < value.moduleDependencies.Size(); ++index) {
         Text& description = value.moduleDependencies[index].description;
         TextPersistentView view;
@@ -391,16 +374,33 @@ Result<void> ScriptSourceWriteTexts(AssetImportContext& context, PlumeScriptVers
             continue;
         }
 
-        auto lease = names->Acquire(value.moduleDependencies[index].id);
-        if (!lease) {
-            return ScriptSourceStepFail(context, "reading a module dependency id", lease.Error());
+        const Name id = value.moduleDependencies[index].id;
+        usize occurrence = 1;
+        for (usize earlier = 0; earlier < index; ++earlier) {
+            occurrence += value.moduleDependencies[earlier].id == id ? 1u : 0u;
         }
 
         StringBuilder<> field(context.Registry().ObjectAllocator());
-        if (auto formatted =
-                field.TryAppendFormat("{}[{}].{}", ScriptSourceDependencyField,
-                                      lease.Value().View(), ScriptSourceDependencyText);
-            !formatted) {
+        auto formatted = field.TryAppendFormat("{}[", ScriptSourceDependencyField);
+        if (formatted && !id.IsNone()) {
+            auto lease = names->Acquire(id);
+            if (!lease) {
+                return ScriptSourceStepFail(context, "reading a module dependency id",
+                                            lease.Error());
+            }
+
+            formatted = field.TryAppendFormat("{}", lease.Value().View());
+        }
+
+        if (formatted && occurrence > 1) {
+            formatted = field.TryAppendFormat("#{}", occurrence);
+        }
+
+        if (formatted) {
+            formatted = field.TryAppendFormat("].{}", ScriptSourceDependencyText);
+        }
+
+        if (!formatted) {
             return formatted;
         }
 
@@ -771,6 +771,20 @@ Result<void> ScriptSourceCommitVersions(AssetImportContext& context, ObjectHandl
     return Result<void>::Success();
 }
 
+// 실패한 가져오기가 새로 만든 버전 객체(없으면 null)를 지운다(지우지 못하면 영어 로그).
+void ScriptSourceDiscardCreated(AssetImportContext& context, ObjectHandle created) noexcept {
+    if (created.IsNull()) {
+        return;
+    }
+
+    if (auto discarded = context.Registry().Discard(context.Access(), created); !discarded) {
+        Log::Error(LogPlumeCook,
+                   "Plume script source {Path}: the unfinished version could not be discarded "
+                   "({Error})",
+                   context.Sources()[0].path, ErrorCodeName(discarded.Error()));
+    }
+}
+
 // 버전 단계다: 계획 → (새 버전) → 버전 칸 대입·Text·그래프 옮기기 → 에셋 칸 게시 → 확정(역할).
 // 확정 전 실패는 새로 만든 버전만 지운다(옛 버전·에셋 칸은 그대로 — 실패한 재가져오기가 에셋을
 // 망가뜨리지 않는다).
@@ -823,20 +837,18 @@ Result<void> ScriptSourceApplyVersion(AssetImportContext& context, ObjectHandle 
     }
 
     if (!applied) {
-        if (!created.IsNull()) {
-            if (auto discarded = context.Registry().Discard(context.Access(), created);
-                !discarded) {
-                Log::Error(LogPlumeCook,
-                           "Plume script source {Path}: the unfinished version could not be "
-                           "discarded ({Error})",
-                           context.Sources()[0].path, ErrorCodeName(discarded.Error()));
-            }
-        }
-
+        ScriptSourceDiscardCreated(context, created);
         return applied;
     }
 
-    return ScriptSourceCommitVersions(context, asset, id, role, plan, created);
+    // 확정(참조 연산) 실패는 새 버전을 지운다(게시한 에셋 칸·뗀 참조는 남는다 — 06.12.13
+    // 재가져오기 차례).
+    auto committed = ScriptSourceCommitVersions(context, asset, id, role, plan, created);
+    if (!committed) {
+        ScriptSourceDiscardCreated(context, created);
+    }
+
+    return committed;
 }
 
 Result<void> ScriptSourceImport(AssetImportContext& context) noexcept {
@@ -940,7 +952,7 @@ Result<void> ScriptSourceImport(AssetImportContext& context) noexcept {
         }
     }
 
-    // 의존 이름 검사의 detail은 첫 moduleDependencies 키 번호다(없으면 0 — 지금 값의 의존).
+    // 의존 설명 Text 실패의 detail은 첫 moduleDependencies 키 번호다(없으면 0 — 지금 값의 의존).
     uint64 dependencyDetail = 0;
     for (const reflection_text::TextAssignment& assignment : versionAssignments) {
         if (EqualsIgnoringAsciiCase(ScriptSourceHead(assignment.path),

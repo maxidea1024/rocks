@@ -22,9 +22,6 @@ constexpr StringView MapExecIndexName = "Engine.ExecIndex";
 constexpr StringView MapConstantNamespaces[] = {"Engine.", "User.", "NPC.", "Array."};
 // 시스템 틀의 별칭 없는 Emitter.X도 인스턴스 이름공간 이름이다(layout에 없으면 uniform).
 constexpr StringView MapEmitterPrefix = "Emitter.";
-// 갱신만 읽는 속성 기본값 핀의 연결된 맵 읽기를 따라가는 깊이 상한이다(그래프 순환은 검증이
-// 막는다 — 6.12.13절 PU4f1b).
-constexpr uint32 MapMissingDepthLimit = 16;
 constexpr StringView MapSystemPrefix = "System.";
 
 bool MapStartsWithAny(StringView text, Span<const StringView> prefixes) noexcept {
@@ -549,8 +546,16 @@ bool PlumeScriptTranslator::MissingDefaultFrom(uint32 node, Name pin, PlumeTypeI
                 return true;
             }
 
+            // 검증이 순환을 막으므로 깊이는 노드 수를 넘지 못한다(넘으면 계약 위반 — 크게
+            // 알린다).
             const Name inner = MapGetDefaultPin(source.node, source.pin);
-            if (!inner.IsNone() && depth + 1 < MapMissingDepthLimit &&
+            if (!inner.IsNone() && depth + 1 > nodes_.Size()) {
+                Report(PlumeCompileMessageCode::GraphCycle, GraphNodeOf(source.node).id, inner,
+                       StringView());
+                return false;
+            }
+
+            if (!inner.IsNone() &&
                 !MissingDefaultFrom(source.node, inner, boundType, type, depth + 1, missing)) {
                 return false;
             }
@@ -595,12 +600,16 @@ bool PlumeScriptTranslator::RecordMissing(Name name, StringView text, PlumeTypeI
     PlumeMissingAttribute missing(allocator_);
     missing.name = name;
     missing.type = type;
-    if (readDefaultNode_ != FrontNone) {
+    // 읽기 규칙 5 표에 근원이 있는 속성(Position)은 UE Binding 모드처럼 핀을 보지 않는다(빈
+    // bindings·byte — 커밋이 근원 값을 쓴다).
+    const PlumeAttributeDefault* table = FindPlumeAttributeDefault(text);
+    const bool sourced = table != nullptr && table->type == type && !table->source.IsEmpty();
+    if (!sourced && readDefaultNode_ != FrontNone) {
         // 맵 읽기: 기본값 핀부터 UE 순회다.
         if (!MissingDefaultFrom(readDefaultNode_, readDefaultPin_, type, type, 0, missing)) {
             return false;
         }
-    } else if (defaultValue != FrontNone && !values_[defaultValue].IsError()) {
+    } else if (!sourced && defaultValue != FrontNone && !values_[defaultValue].IsError()) {
         // Input 노드 Attribute 용도·코드 노드 맵 읽기: 저장 기본값이다(연결 기본값이 없다).
         const FrontValue& entry = values_[defaultValue];
         if (entry.stored && entry.type == type &&
@@ -652,7 +661,9 @@ bool PlumeScriptTranslator::MissingDefault(const FrontAttribute& attribute, Stri
             uint32 found = FrontNone;
             NameLease lease;
             const StringView bound = NameText(binding.name, lease);
-            if (!LatestWrite(head, binding.name, found) && !FindImplicit(binding.name, found)) {
+            // 생성의 첫 읽기 기본값(떨어진 값 기록)만 쓴다 — 생성이 쓰기만 한 이름은 UE
+            // UniqueVarToChunk에 없어 다음 binding(안쪽 핀)으로 간다.
+            if (!FindImplicit(binding.name, found)) {
                 if (!IsExternalName(bound)) {
                     continue;
                 }

@@ -328,6 +328,31 @@ TEST(PlumeCook_ScriptSourceTexts) {
             REQUIRE(value.moduleDependencies.Size() == 2);
             CHECK(SourceTextId(value.moduleDependencies[1].description) == forces);
         }));
+
+    // UE처럼 이름이 겹치거나 빈 의존도 받는다: 같은 이름 두 번째는 #2 키, 빈 이름은 [] 키다.
+    const AssetId shared = SourceAssetId(SourceTextAsset + 2);
+    const String repeated =
+        SourceText(env.system, "", SourceVersionA,
+                   "{\"moduleDependencies[0]\": \"{}\", \"moduleDependencies[0].id\": \"A\", "
+                   "\"moduleDependencies[0].description\": \"First\", "
+                   "\"moduleDependencies[1]\": \"{}\", \"moduleDependencies[1].id\": \"A\", "
+                   "\"moduleDependencies[1].description\": \"Second\", "
+                   "\"moduleDependencies[2]\": \"{}\", "
+                   "\"moduleDependencies[2].description\": \"Unnamed\"}",
+                   graph.View());
+    SourceRun same(env, repeated.View(), shared);
+    REQUIRE(same.result);
+    CHECK(env.With<PlumeScriptVersion>(
+        env.FirstVersion(same.context.output), [&](PlumeScriptVersion& value) noexcept {
+            REQUIRE(value.moduleDependencies.Size() == 3);
+            CHECK(SourceTextIs(value.moduleDependencies[0].description, shared,
+                               "moduleDependencies[A].description", "First"));
+            CHECK(SourceTextIs(value.moduleDependencies[1].description, shared,
+                               "moduleDependencies[A#2].description", "Second"));
+            CHECK(value.moduleDependencies[2].id.IsNone());
+            CHECK(SourceTextIs(value.moduleDependencies[2].description, shared,
+                               "moduleDependencies[].description", "Unnamed"));
+        }));
 }
 
 // 재가져오기: 같은 에셋을 제자리 갱신하고(원본에 없는 칸은 지금 값), 같은 version.id면 같은 버전
@@ -578,17 +603,6 @@ TEST(PlumeCook_ScriptSourceRejectsProperties) {
     CHECK(logs.CountWith(
               LogLevel::Error, SourceInvalidTemplate,
               SourceReason(a, "a property value is not a string, number or bool").View()) == 1);
-
-    // 의존 이름은 비지 않고 서로 달라야 한다(detail = 첫 moduleDependencies 키 번호).
-    CHECK(script("", "{\"moduleDependencies[0]\": \"{}\"}", 1));
-    CHECK(script("",
-                 "{\"deprecated\": true, \"moduleDependencies[0]\": \"{}\", "
-                 "\"moduleDependencies[0].id\": \"A\", \"moduleDependencies[1]\": \"{}\", "
-                 "\"moduleDependencies[1].id\": \"A\"}",
-                 2));
-    CHECK(logs.CountWith(
-              LogLevel::Error, SourceInvalidTemplate,
-              SourceReason(a, "module dependency ids must be unique and not empty").View()) == 2);
     CHECK(script("\"properties\": {\"role\": \"Module\"}, ", "{\"description\": 1}", 2));
     CHECK(logs.CountWith(LogLevel::Error, SourceInvalidTemplate,
                          SourceReason(a, "a text property value is not a string").View()) == 1);

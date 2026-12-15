@@ -2,6 +2,7 @@
 
 #include <Core/Memory/SystemAllocator.h>
 #include <RenderBase/GpuTrace.h>
+#include <RenderBase/RenderLane.h>
 #include <TestSupport/Test.h>
 #include <TraceAnalysis/TraceModel.h>
 #include <TraceCapture/Tests/TraceCaptureTestSupport.h>
@@ -26,6 +27,10 @@ constexpr uint32 GpuTestWidth = 32;
 constexpr uint32 GpuTestHeight = 16;
 constexpr uint32 GpuTestFrames = 2;
 constexpr uint32 GpuTestMaxWindows = 2;
+
+// Thread lane 시험은 GPU 완료를 붙잡은 채 모든 프레임을 그린다. 프레임 수가 slot 수를 넘으면
+// BeginFrame이 빈 slot을 끝없이 기다린다.
+static_assert(GpuTestFrames <= render::MinFrameSlots);
 
 TraceSessionSettings GpuTestSessionSettings(Allocator& allocator) noexcept {
     TraceSessionSettings settings;
@@ -110,6 +115,7 @@ bool StartGpuTestLane(testing::LaneBench& bench, bool threadLane) noexcept {
 
     render::RenderLaneConfig config;
     config.mode = render::RenderLaneMode::Thread;
+    config.frameSlots = render::MinFrameSlots;
     config.hangTimeoutMs = 0;
     return static_cast<bool>(bench.lane.Start(config));
 }
@@ -193,9 +199,15 @@ bool RunGpuTestFrames(Allocator& allocator, const GpuTestOptions& options, Trace
             bench.device.CompleteAll();
         }
 
-        // 예산 실행기와 같은 순서다: lane 비우기 → GPU 완료 → inbox의 완료 처리(timestamp 통지).
-        ok = ok && bench.Settle() && bench.lane.WaitFramesIdle() && bench.Settle() &&
-             ConsumeGpuTestNotices(bench, options.trace);
+        // 예산 실행기와 같은 순서다. Thread lane은 lane을 이미 비웠으므로 GPU 완료 → marker
+        // 하나(inbox의 완료 처리 — timestamp 통지)만으로 장부가 비어야 한다.
+        if (options.threadLane) {
+            ok = ok && bench.lane.WaitFramesIdle() && bench.Settle();
+        } else {
+            ok = ok && bench.Settle() && bench.lane.WaitFramesIdle() && bench.Settle();
+        }
+
+        ok = ok && ConsumeGpuTestNotices(bench, options.trace);
         if (options.trace) {
             run.stats = options.trace->Stats();
         }
