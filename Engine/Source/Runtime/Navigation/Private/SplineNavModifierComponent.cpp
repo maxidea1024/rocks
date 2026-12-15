@@ -209,11 +209,18 @@ ObjectHandle SplineNavModifierComponent::FindSpline() const noexcept {
 }
 
 bool SplineNavModifierComponent::FollowsChangeOf(ObjectHandle source) const noexcept {
-    if (updateNavDataOnSplineChange || source.IsNull()) {
+    // 관 모양은 spline에만 달렸다: 찾은 spline의 바뀜은 플래그대로, spline이 없으면(주인 바뀜으로
+    // 생겼을 수 있다) 따르고, 다른 주인 Primitive 바뀜은 따르지 않는다(UE와 같다).
+    if (source.IsNull()) {
         return true;
     }
 
-    return source != FindSpline();
+    const ObjectHandle spline = FindSpline();
+    if (spline.IsNull()) {
+        return true;
+    }
+
+    return source == spline ? updateNavDataOnSplineChange : false;
 }
 
 ObjectHandle SplineNavModifierComponent::TransformSource() const noexcept {
@@ -253,7 +260,8 @@ SplineNavModifierComponent::AppendNavigationModifiers(const NavModifierCollectCo
 
             toWorld =
                 Transform(spline.WorldQuaternion(), spline.WorldLocation(), spline.WorldScale3D());
-            if (!toWorld.IsValid()) {
+            // scale X·Y가 0이면 모든 조각의 수평 hull이 퇴화한다 — 조용히 빠지지 않게 거부한다.
+            if (!toWorld.IsValid() || toWorld.scale.x == 0.0 || toWorld.scale.y == 0.0) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 

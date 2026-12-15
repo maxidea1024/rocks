@@ -1235,4 +1235,96 @@ TEST(SplineNavModifier_StrokeValidation) {
     CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
 }
 
+// 42.15절 L-1: spline 월드 scale X·Y가 0이면 모든 조각이 퇴화하므로 수집이 거부한다(조용히 빠지지
+// 않는다).
+TEST(SplineNavModifier_ZeroHorizontalScaleRejected) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    const Vec3d points[] = {Vec3d(-SplineEnd, 0.0, 0.0), Vec3d(SplineEnd, 0.0, 0.0)};
+    ObjectHandle modifier;
+    const ObjectHandle spline =
+        scene.AddSplineOwner(Vec3d::Zero(), Span<const Vec3d>(points), false, modifier);
+    REQUIRE(!spline.IsNull());
+    REQUIRE(scene
+                .WithSpline(spline,
+                            [](SplineComponent& value) noexcept {
+                                return value.SetRelativeScale(Vec3d(1.0, 0.0, 1.0)).IsOk();
+                            })
+                .Value());
+    auto rejected = scene.CollectSpline(modifier);
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+
+    REQUIRE(scene
+                .WithSpline(spline,
+                            [](SplineComponent& value) noexcept {
+                                return value.SetRelativeScale(Vec3d(1.0, 1.0, 0.0)).IsOk();
+                            })
+                .Value());
+    auto flat = scene.CollectSpline(modifier);
+    REQUIRE(flat);
+    CHECK(flat.Value() == 1u);
+}
+
+// 42.15절 L-2: 관 모양은 spline에만 달렸으므로 주인의 다른 Primitive 이동은 다시 모으지 않는다.
+// spline 자신의 바뀜은 따른다.
+TEST(SplineNavModifier_IgnoresOtherOwnerPrimitives) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    const Vec3d points[] = {Vec3d(-SplineEnd, 0.0, 0.0), Vec3d(SplineEnd, 0.0, 0.0)};
+    ObjectHandle modifier;
+    const ObjectHandle spline =
+        scene.AddSplineOwner(Vec3d::Zero(), Span<const Vec3d>(points), false, modifier);
+    REQUIRE(!spline.IsNull());
+    auto owner = scene.world->With<Component>(
+        modifier, [](Component& value) noexcept { return value.GetOwner(); });
+    REQUIRE(owner);
+    auto box = scene.world->AddComponent<BoxComponent>(owner.Value());
+    REQUIRE(box);
+    REQUIRE(scene.world
+                ->With<BoxComponent>(
+                    box.Value(),
+                    [&](BoxComponent& value) noexcept {
+                        return value.AttachTo(spline).IsOk() &&
+                               value.SetBoxExtent(OwnerHalf).IsOk() &&
+                               value.SetRelativeLocation(Vec3d(Left, SplineAside, 50.0)).IsOk();
+                    })
+                .Value());
+    REQUIRE(scene.world->BeginPlay());
+    NavigationWorldSubsystem& navigation = *scene.Navigation();
+    REQUIRE(scene
+                .OnSpline(modifier,
+                          [&](SplineNavModifierComponent& value) noexcept {
+                              return !value.FollowsChangeOf(box.Value()) &&
+                                     value.FollowsChangeOf(spline);
+                          })
+                .Value());
+
+    const uint64 collected = navigation.NavRelevantCollectCount();
+    REQUIRE(scene.world
+                ->With<BoxComponent>(
+                    box.Value(),
+                    [](BoxComponent& value) noexcept {
+                        return value.SetRelativeLocation(Vec3d(Right, SplineAside, 50.0)).IsOk();
+                    })
+                .Value());
+    CHECK(navigation.PendingNavRelevantCount() == 0u);
+    REQUIRE(scene.Settle());
+    CHECK(navigation.NavRelevantCollectCount() == collected);
+    CHECK(scene.AreaAtXY(Clear, 0.0) == HoleArea);
+    CHECK(scene.MatchesFullBuild());
+
+    REQUIRE(
+        scene
+            .WithSpline(spline,
+                        [](SplineComponent& value) noexcept {
+                            return value.SetRelativeLocation(Vec3d(0.0, -SplineAside, 0.0)).IsOk();
+                        })
+            .Value());
+    CHECK(navigation.PendingNavRelevantCount() == 1u);
+    REQUIRE(scene.Settle());
+    CHECK(navigation.NavRelevantCollectCount() > collected);
+    CHECK(scene.AreaAtXY(Clear, -SplineAside) == HoleArea);
+}
+
 } // namespace rocks::test::nav_modifier_component_tests_file

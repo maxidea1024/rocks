@@ -8,8 +8,6 @@ namespace rocks {
 
 namespace {
 
-// 끝점 차이가 이 값 이하(성분별)면 퇴화 곡선이다(UE FVector::IsNearlyZero 기본 KINDA_SMALL_NUMBER).
-constexpr double CubicBezierDegenerateTolerance = 1.0e-4;
 // de Casteljau 반 나누기 매개변수다.
 constexpr double CubicBezierHalf = 0.5;
 
@@ -26,7 +24,8 @@ bool CubicBezierTessellateLevel(Array<Vec3d>& out, const Vec3d& p0, const Vec3d&
     }
 
     const Vec3d chord = p3 - p0;
-    if (chord.IsNearlyZero(CubicBezierDegenerateTolerance)) {
+    // 끝점 차이가 성분별로 KindaSmallNumber 이하면 퇴화 곡선이다(UE FVector::IsNearlyZero 기본값).
+    if (chord.IsNearlyZero(math::KindaSmallNumber<double>)) {
         return out.TryPushBack(p3).IsOk();
     }
 

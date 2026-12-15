@@ -105,11 +105,11 @@ Navigation 몫은 [Navigation](../Navigation/02-Generation.ko.md) 2.7절(개정 
 - setter(값이 바뀌면 `RefreshNavigationModifiers`): `SetAttachedSpline(WeakObjectRef<SplineComponent>)`, `SetStrokeSize(width, height)`(비유한·10 미만이면 `InvalidArgument` — 값 그대로), `SetSubdivisionLod`, `SetUpdateNavDataOnSplineChange`. 필드를 직접 고치면 `RefreshNavigationModifiers`를 부른다. 저장된 stroke가 비유한·10 미만이면 수집이 `InvalidArgument`(component 수집 거부 Warning — Navigation 2.7.1절)다.
 - `UpdateNavigationWithComponentData()`(UE): `RefreshNavigationModifiers`와 같다(UE는 편집기 빌드에서만 한다 — 차이 9).
 - `TransformSource`는 찾은 spline이다(spline이 root이거나 그 자손이면 root 이동도 전해진다).
-- **모양**(UE `GetNavigationData`·`SubdivideSpline`): spline을 찾지 못하면(참조가 null이고 root가 `SplineComponent`가 아님, 참조한 component가 죽었거나 주인이 다름) 낼 것 없음 + Warning `SplineNavModifierComponent #{Slot} found no spline component on its owner; it marks nothing`(수집 Warning 표 `Source` 칸 — component마다 다음 전체 빌드까지 한 번, 표가 없으면 매번. UE는 조용하다 — 차이 10). spline 월드 transform·점·접선이 비유한이면 `InvalidArgument`(수집 거부)다. 점이 2개 미만이면 낼 것 없음(UE는 `Max(점 수, 2)`로 없는 점을 읽는다 — 차이 11).
+- **모양**(UE `GetNavigationData`·`SubdivideSpline`): spline을 찾지 못하면(참조가 null이고 root가 `SplineComponent`가 아님, 참조한 component가 죽었거나 주인이 다름) 낼 것 없음 + Warning `SplineNavModifierComponent #{Slot} found no spline component on its owner; it marks nothing`(수집 Warning 표 `Source` 칸 — component마다 다음 전체 빌드까지 한 번, 표가 없으면 매번. UE는 조용하다 — 차이 10). spline 월드 transform·점·접선이 비유한이거나 월드 scale X·Y가 0이면(모든 조각의 수평 hull이 퇴화한다) `InvalidArgument`(수집 거부 Warning — 42.15절)다. 점이 2개 미만이면 낼 것 없음(UE는 `Max(점 수, 2)`로 없는 점을 읽는다 — 차이 11).
   1. 분할(spline local 공간): 닫힌 loop면 (마지막 → 0) 구간부터, 열리면 (0 → 1)부터 차례로 구간 (a → b)마다 점 a 위치를 넣고 `CubicBezierTessellate(out, Pa, Pa + leave_a / 3, Pb − arrive_b / 3, Pb, 문턱)`(Hermite → Bezier, UE `HermiteToBezierFactor` 3). 점 유형(Linear 등)과 상관없이 저장한 접선을 쓴다(UE와 같다).
   2. 이웃 점 (i − 1, i)마다 관 조각 하나: 방향 d = Pi − Pi−1의 heading θ = atan2(d.y, d.x), 단면 사각형 (0, ±strokeWidth / 2, ±strokeHeight / 2)을 Z축으로 θ 돌린 4점을 두 끝에 놓은 8점 → `AddConvexModifier(8점, spline 월드 transform(scale 포함), area, replace)`. 길이 0 조각(UE는 구간 경계 점을 두 번 넣는다)은 건너뛴다. 수평 길이가 거의 0인 조각(수직 조각 — 합친 hull 점이 3개 미만)도 `AddConvexModifier`의 `InvalidArgument`를 받아 그 조각만 건너뛴다(입력 유한은 위에서 확인했으므로 이 오류는 퇴화 hull뿐이다). UE는 hull 3점 미만 modifier를 만들어 칠하지 않는다 — 결과가 같다. 할당 실패(`OutOfMemory`·`Overflow`)는 수집 실패다.
   3. `includeAgentHeight`는 쓰지 않고(UE와 같다 — 상속 필드지만 spline 조각에 넣지 않는다), failsafe 상자도 없다.
-- **따라가기**: spline 변환(`transformUpdated`)과 spline 값 바뀜(World `SplineComponent`가 `UpdateSpline`·편집 뒤 처리 끝에 `NotifyNavigationDataChanged()`를 부른다 → 주인 따라가기)이 다시 모은다. `updateNavDataOnSplineChange`가 거짓이면 spline에서 온 둘(spline 변환 사건, spline handle의 주인 통지 — `FollowsChangeOf(spline)` 거짓)은 무시하고 `UpdateNavigationWithComponentData`·다른 주인 Primitive 바뀜만 따른다. UE는 편집기 World Tick에서만 spline 판(version)·transform을 비교한다(차이 9).
+- **따라가기**: spline 변환(`transformUpdated`)과 spline 값 바뀜(World `SplineComponent`가 `UpdateSpline`·편집 뒤 처리 끝에 `NotifyNavigationDataChanged()`를 부른다 → 주인 따라가기)이 다시 모은다. `FollowsChangeOf(source)`는 찾은 spline에서 온 바뀜이면 `updateNavDataOnSplineChange`이고, spline을 찾지 못한 상태면 참(주인 바뀜으로 spline이 생겼을 수 있다), 그 밖의 주인 Primitive 바뀜은 거짓이다(관 모양은 spline에만 달렸다 — UE도 따르지 않는다, 42.15절). spline이 해제·파괴되면 찾은 spline이 달라져 따른다. 플래그가 거짓이면 `UpdateNavigationWithComponentData`와 설정 setter만 다시 모은다(플래그 거짓 중 나중에 생긴 spline은 따르지 않는다 — 차이 13). UE는 편집기 World Tick에서만 spline 판(version)·transform을 비교한다(차이 9).
 - **Core**: `Core/Math/CubicBezier.h` `CubicBezierTessellate(Array<Vec3d>& out, p0, p1, p2, p3, double tolerance, int32 maxLevel = CubicBezierMaxTessellateLevel(6)) → Result<void>`(UE `UE::CubicBezier::Tessellate` — 첫 점은 넣지 않는다): 단계 ≥ maxLevel이면 p3, |p3 − p0|가 거의 0(성분 ≤ 1e-4 — UE `IsNearlyZero`)이면 p3, p1·p2의 p0–p3 직선까지 거리 제곱이 둘 다 tolerance² 미만이면 p3, 아니면 반으로 나눠(de Casteljau) 앞·뒤 차례로. 오류: 비유한 점·비유한 tolerance·음수 tolerance·maxLevel < 0·maxLevel > `CubicBezierTessellateLevelLimit`(20 — 재귀 깊이와 구간당 점 수 2^20 상한, UE는 상한이 없다)(`InvalidArgument`), 할당 실패(`OutOfMemory` — out은 부르기 전 크기). UE는 float 계산이고 Rocks는 double이다.
 
 ### 42.5 crowd 따라가기(CM16b 개요)
@@ -142,6 +142,7 @@ Navigation 몫은 [Navigation](../Navigation/02-Generation.ko.md) 2.7절(개정 
 | 10 | spline을 찾지 못하면 조용히 없음 | component마다 한 번 Warning | 설정 오류다 |
 | 11 | 점 1개 spline은 없는 점(색인 1)을 읽음 | 2개 미만이면 없음 | 범위 밖 읽기 |
 | 12 | `AttachedSpline`은 `FComponentReference`(다른 Actor·property 이름·경로) | 같은 주인 component 직접 참조(`WeakObjectRef` — 다른 주인이면 찾지 못함) | 주인 따라가기(ND58)가 주인 Actor 통지만 본다. 형제 참조는 SceneComponent 부모 참조와 같은 저장이다 |
+| 13 | `bUpdateNavDataOnSplineChange` 거짓이어도 spline이 새로 유효해지면 다시 모음(편집기 Tick) | 플래그 거짓 중 나중에 등록된 spline은 `UpdateNavigationWithComponentData`까지 따르지 않음(플래그 참이면 따름) | 통지 판정 `FollowsChangeOf`는 원천만 보고 등록·값 바뀜을 가르지 않는다 |
 
 ### 42.8 시험
 
@@ -196,3 +197,11 @@ CM16a2b: Core `CubicBezierTessellate`(직선 → 끝점 하나, 곡선 → 문�
 - 조각 수집: stroke 검사 → area 해석(Default·바꾸기 없음이면 끝) → spline 찾기(없으면 Warning) → 점 2개 미만이면 끝 → spline 월드 transform 검사 → 펴기 → 조각마다 비유한 점 거부, 길이 0 건너뜀, `AddConvexModifier`의 `InvalidArgument`(퇴화 hull)는 그 조각만 건너뜀.
 - 시험: Core `Core/Tests/MathCubicBezierTests.cpp` 6개(직선 → 끝점 하나, 앞 내용 뒤에 붙임·첫 점 없음·2^maxLevel·가운데 점, 문턱별 점 수·상한 20, 퇴화, 오류 여덟, 할당 실패 되돌림). Navigation `NavModifierComponentTests.cpp`에 `SplineNavModifier_*` 10개(직선 관 칠함·관 밖 그대로·증분 = 전체, 닫힌 loop 닫는 구간·닫기 따라감, 점 1개 없음·Warning 없음, 못 찾음·다른 주인 Warning 컴포넌트마다 한 번, 일반 root 자식 spline 참조·root 이동 따라감, 점 바꿈·`FinishEdit(false)`·spline 이동 따라감, 플래그 거짓 무시·`UpdateNavigationWithComponentData` 반영, LOD별 조각 수·직선 1·닫힌 직선 2, 길이 0·수직 조각 건너뜀, stroke 검사). World `Spline_ReflectionAndSaveRoundTrip` 필드 수 82(CM16a2a `transformUpdated` 반영 누락을 고침).
 - 미룬 시험: spline modifier Editor World, spline 파괴 → 다시 모음, 음수 scale spline.
+
+### 42.15 CM16a2b 구현 리뷰 반영
+
+- L-1: spline 월드 scale X·Y가 0이면 모든 조각의 수평 hull이 퇴화해 조용히 아무것도 칠하지 않았다 — 수집이 `InvalidArgument`로 거부한다(수집 거부 Warning, 42.4.3절).
+- L-2: `FollowsChangeOf`가 플래그 참이면 주인의 모든 Primitive 바뀜을 따랐다(관 모양은 spline에만 달렸다) — 찾은 spline에서 온 바뀜은 플래그대로, spline을 못 찾은 상태면 참, 그 밖은 거짓이다(42.4.3절, 차이 13).
+- L-3: Core 펴기의 퇴화 기준은 공용 `math::KindaSmallNumber<double>`을 쓴다.
+- L-4: 시험 둘을 더했다(scale X·Y 0 거부·Z 0은 칠함, 주인의 다른 상자 이동은 수집 횟수 그대로·spline 이동은 따름 — `SplineNavModifier_*` 12개).
+- 같은 원인 시험 수정: World `Movement_ReflectionAndSaveRoundTrip`의 SpringArm 32(CM16a2a `transformUpdated`)·Projectile 37(물리 PH12b `simulationUseScopedMovement`), `WorldTests` 주석의 SceneComponent 15.

@@ -76,7 +76,8 @@ public:
     Result<void> AppendNavigationModifiers(const NavModifierCollectContext& context,
                                            NavGeometry& out) const noexcept override;
 
-    // updateNavDataOnSplineChange가 거짓이면 spline에서 온 바뀜은 따르지 않는다.
+    // 찾은 spline의 바뀜은 updateNavDataOnSplineChange일 때만, spline을 못 찾은 상태면 모든 바뀜을,
+    // 다른 주인 Primitive 바뀜은 따르지 않는다(관 모양은 spline에만 달렸다).
     bool FollowsChangeOf(ObjectHandle source) const noexcept override;
 
     // 찾은 spline이다(spline이 root이거나 그 자손이면 root 이동도 전해진다).
