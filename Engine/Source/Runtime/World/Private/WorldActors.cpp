@@ -582,6 +582,18 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
         return finish(Result<bool>::Failure(ErrorCode::Destroyed));
     }
 
+    // Component 등록 hook(17.8절 — UE PostRegisterAllComponents). 편집 World도 부른다. 표지를 먼저
+    // 두어 hook 안에서 파괴가 요청돼도 정리 때 해제 hook을 받는다.
+    record->componentsRegistered = true;
+    auto registeredHook =
+        With<Actor>(actor, [](Actor& value) noexcept { value.OnFrameworkComponentsRegistered(); });
+    (void)registeredHook;
+    record = FindActorRecord(actor);
+    if (record == nullptr || record->state == ActorState::PendingDestroy) {
+        // hook 안에서 Actor 파괴가 요청됐다. OnRegister 안 파괴와 같다(OnDestroy 없이 정리).
+        return finish(Result<bool>::Failure(ErrorCode::Destroyed));
+    }
+
     // 편집 World 모드(LevelPackage 6.6절 LP-W9): 등록과 시스템 상태(렌더·물리·오디오 — OnRegister
     // 단계)까지만 하고 게임 hook(PreAwake·OnAwake·PostAwake·OnEnable)은 부르지 않는다. Spawn
     // Transform은 적용한다. 깨어나지 않았으므로 정리 때 OnDestroy도 받지 않는다(OnUnregister만).

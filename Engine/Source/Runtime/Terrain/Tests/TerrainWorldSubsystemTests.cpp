@@ -1,0 +1,545 @@
+// 지형 World 색인 시험이다(Docs/Design/Terrain 2.7절 TN2c1·12.1절 "등록·질의"): 등록 순서와
+// 관계없는 같은 표(region 먼저·주인 나중 — 복사·맞춤 포함), GUID null·크기 다른 proxy, 주인 둘,
+// 겹친·배수 아닌 component, 칸 범위, 나중에 더한·따로 파괴한 component, 해제 뒤 비움, 게임 World,
+// subsystem 없는 World, LOD 그룹.
+#include <Base/Compiler.h>
+#include <Core/Containers/Array.h>
+#include <Core/Math/Rotator.h>
+#include <Core/Math/Transform.h>
+#include <Core/Move.h>
+#include <Object/EditObjects.h>
+#include <Object/PropertyPath.h>
+#include <Terrain/Actors/Terrain.generated.h>
+#include <Terrain/Actors/TerrainProxy.generated.h>
+#include <Terrain/Actors/TerrainRegion.generated.h>
+#include <Terrain/Components/TerrainComponent.generated.h>
+#include <Terrain/TerrainAllocator.h>
+#include <Terrain/TerrainSizing.h>
+#include <Terrain/World/TerrainInfo.h>
+#include <Terrain/World/TerrainWorldSubsystem.h>
+#include <TestSupport/Test.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/World.h>
+
+#include "TerrainWorldTestSupport.h"
+
+namespace rocks::test::terrain_world_subsystem_tests_file {
+
+namespace {
+
+constexpr int32 TerrainIndexQuads = TerrainSizing::DefaultComponentSizeQuads;
+constexpr int32 TerrainIndexLargeQuads = 127;
+constexpr uint64 TerrainIndexGuidHigh = 0x7465727261696e31ull;
+constexpr uint64 TerrainIndexFirstGuidLow = 1;
+constexpr uint64 TerrainIndexSecondGuidLow = 2;
+constexpr uint64 TerrainIndexThirdGuidLow = 3;
+constexpr uint32 TerrainIndexLodGroup = 3;
+constexpr uint32 TerrainIndexOtherLodGroup = 5;
+constexpr double TerrainIndexOwnerX = 1000.0;
+constexpr double TerrainIndexYawDegrees = 30.0;
+constexpr double TerrainIndexScale = 100.0;
+constexpr int32 TerrainIndexUnalignedX = 10;
+constexpr double TerrainIndexStep = 1.0 / 60.0;
+// 표 모양 비교의 칸 범위다(키 0–3 × 0–2).
+constexpr int32 TerrainIndexShapeWidth = 4;
+constexpr int32 TerrainIndexShapeHeight = 3;
+constexpr usize TerrainIndexShapeRegions = 4;
+
+constexpr Guid TerrainIndexGuid(uint64 low) noexcept {
+    return Guid{TerrainIndexGuidHigh, low};
+}
+
+// spawn할 지형 Actor 값이다.
+struct TerrainIndexActor {
+    Guid guid{};
+    IntVec2 sectionBase{};
+    int32 quads = TerrainIndexQuads;
+    uint32 lodGroupKey = 0;
+    bool castShadow = true;
+    Transform root = Transform::Identity();
+};
+
+// 지형 Actor(T)를 지연 spawn해 값을 정하고, bases마다 component를 하나씩(주인 기준 맞는 자리에)
+// 더한 뒤 FinishSpawning한다. 더한 component handle은 components에 담는다(nullptr이면 버린다).
+template <class T>
+Result<ObjectHandle> TerrainIndexSpawn(World& world, const TerrainIndexActor& desc,
+                                       Span<const IntVec2> bases,
+                                       Array<ObjectHandle>* components = nullptr) noexcept {
+    auto spawned = world.SpawnActorDeferred<T>();
+    if (!spawned) {
+        return Result<ObjectHandle>::Failure(spawned.Error());
+    }
+
+    const ObjectHandle actor = spawned.Value();
+    auto root = world.With<TerrainProxy>(actor, [&](TerrainProxy& proxy) noexcept {
+        proxy.terrainGuid = desc.guid;
+        proxy.sectionBase = desc.sectionBase;
+        proxy.componentSizeQuads = desc.quads;
+        proxy.subsectionSizeQuads = desc.quads;
+        proxy.numSubsections = 1;
+        proxy.lodGroupKey = desc.lodGroupKey;
+        proxy.castShadow = desc.castShadow;
+        return proxy.SceneRootHandle();
+    });
+    if (!root) {
+        return Result<ObjectHandle>::Failure(root.Error());
+    }
+
+    if (auto placed = world.With<SceneComponent>(
+            root.Value(),
+            [&](SceneComponent& scene) noexcept { return scene.SetRelativeTransform(desc.root); });
+        !placed) {
+        return Result<ObjectHandle>::Failure(placed.Error());
+    }
+
+    for (const IntVec2 base : bases) {
+        auto added = world.AddComponent<TerrainComponent>(actor);
+        if (!added) {
+            return Result<ObjectHandle>::Failure(added.Error());
+        }
+
+        auto set =
+            world.With<TerrainComponent>(added.Value(), [&](TerrainComponent& value) noexcept {
+                value.sectionBase = base;
+                value.componentSizeQuads = desc.quads;
+                value.subsectionSizeQuads = desc.quads;
+                value.numSubsections = 1;
+                return value.SetRelativeTransform(
+                    Transform(Quatd::Identity(),
+                              TerrainComponent::ExpectedRelativeLocation(base, desc.sectionBase),
+                              Vec3d::One()));
+            });
+        if (!set) {
+            return Result<ObjectHandle>::Failure(set.Error());
+        }
+
+        if (components != nullptr) {
+            (void)components->TryPushBack(added.Value());
+        }
+    }
+
+    if (auto finished = world.FinishSpawning(actor); !finished) {
+        return Result<ObjectHandle>::Failure(finished.Error());
+    }
+
+    return Result<ObjectHandle>::Success(actor);
+}
+
+// 표 모양이다(handle 없이 두 World를 비교한다).
+struct TerrainIndexShape {
+    bool hasOwner = false;
+    usize components = 0;
+    uint32 occupied = 0;
+    IntVec2 boundsMin{};
+    IntVec2 boundsMax{};
+    usize regions = 0;
+    IntVec2 regionBases[TerrainIndexShapeRegions]{};
+
+    bool operator==(const TerrainIndexShape&) const noexcept = default;
+};
+
+TerrainIndexShape TerrainIndexShapeOf(World& world, const TerrainInfo& info) noexcept {
+    TerrainIndexShape shape;
+    shape.hasOwner = !info.Owner().IsNull();
+    shape.components = info.ComponentCount();
+    for (int32 y = 0; y < TerrainIndexShapeHeight; ++y) {
+        for (int32 x = 0; x < TerrainIndexShapeWidth; ++x) {
+            if (!info.FindComponent(IntVec2{x, y}).IsNull()) {
+                shape.occupied |= 1u << static_cast<uint32>(y * TerrainIndexShapeWidth + x);
+            }
+        }
+    }
+
+    (void)info.ComponentBounds(shape.boundsMin, shape.boundsMax);
+    shape.regions = info.RegionCount();
+    for (usize index = 0; index < info.RegionCount() && index < TerrainIndexShapeRegions; ++index) {
+        auto base = world.With<TerrainProxy>(
+            info.RegionAt(index), [](TerrainProxy& proxy) noexcept { return proxy.sectionBase; });
+        shape.regionBases[index] = base ? base.Value() : IntVec2{-1, -1};
+    }
+
+    return shape;
+}
+
+bool TerrainIndexCastsShadow(World& world, ObjectHandle component) noexcept {
+    auto casts = world.With<TerrainComponent>(
+        component, [](TerrainComponent& value) noexcept { return value.CastsShadow(); });
+    return casts && casts.Value();
+}
+
+ObjectHandle TerrainIndexRoot(World& world, ObjectHandle proxy) noexcept {
+    auto root = world.With<TerrainProxy>(
+        proxy, [](TerrainProxy& value) noexcept { return value.SceneRootHandle(); });
+    return root ? root.Value() : ObjectHandle{};
+}
+
+Vec3d TerrainIndexRootLocation(World& world, ObjectHandle proxy) noexcept {
+    auto relative = world.With<SceneComponent>(
+        TerrainIndexRoot(world, proxy),
+        [](SceneComponent& scene) noexcept { return scene.RelativeTransform(); });
+    return relative ? relative.Value().translation : Vec3d::Zero();
+}
+
+Transform TerrainIndexOwnerTransform() noexcept {
+    return Transform(Rotator<double>(0.0, TerrainIndexYawDegrees, 0.0).ToQuaternion(),
+                     Vec3d(TerrainIndexOwnerX, 0.0, 0.0),
+                     Vec3d(TerrainIndexScale, TerrainIndexScale, TerrainIndexScale));
+}
+
+// 순서 시험의 지형 셋을 order 순으로 만든다(0 주인, 1 region A, 2 region B).
+struct TerrainIndexScene {
+    ObjectHandle owner{};
+    ObjectHandle regionA{};
+    ObjectHandle regionB{};
+    Array<ObjectHandle> regionAComponents{TerrainAllocator()};
+};
+
+Result<void> TerrainIndexBuildScene(World& world, const uint32 (&order)[3],
+                                    TerrainIndexScene& scene) noexcept {
+    const IntVec2 ownerBases[] = {IntVec2{0, 0}, IntVec2{TerrainIndexQuads, 0}};
+    const IntVec2 regionABases[] = {IntVec2{2 * TerrainIndexQuads, 0},
+                                    IntVec2{3 * TerrainIndexQuads, 0}};
+    const IntVec2 regionBBases[] = {IntVec2{0, 2 * TerrainIndexQuads}};
+    for (const uint32 which : order) {
+        TerrainIndexActor desc;
+        desc.guid = TerrainIndexGuid(TerrainIndexFirstGuidLow);
+        Result<ObjectHandle> made = Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
+        if (which == 0) {
+            desc.castShadow = false;
+            desc.root = TerrainIndexOwnerTransform();
+            made = TerrainIndexSpawn<Terrain>(world, desc, ownerBases);
+            scene.owner = made ? made.Value() : ObjectHandle{};
+        } else if (which == 1) {
+            desc.sectionBase = regionABases[0];
+            made = TerrainIndexSpawn<TerrainRegion>(world, desc, regionABases,
+                                                    &scene.regionAComponents);
+            scene.regionA = made ? made.Value() : ObjectHandle{};
+        } else {
+            desc.sectionBase = regionBBases[0];
+            made = TerrainIndexSpawn<TerrainRegion>(world, desc, regionBBases);
+            scene.regionB = made ? made.Value() : ObjectHandle{};
+        }
+
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
+// 주인 먼저와 region 먼저가 같은 표를 만든다: region은 sectionBase (x, y) 순, 칸 표·범위가 같다.
+// 편집 World에서는 둘이 만나는 순간 region을 맞춘다 — 다른 공유 값(castShadow)을 쓰고 Warning
+// 하나, transform을 고치고 Info 하나(region마다), component 렌더 값도 따라온다(UE FixupSharedData·
+// FixupProxiesTransform).
+TEST(Terrain_InfoIsTheSameInAnyRegistrationOrder) {
+    TerrainTestLogs logs;
+    const uint32 orders[2][3] = {{0, 1, 2}, {2, 1, 0}};
+    TerrainIndexShape shapes[2];
+    for (usize run = 0; run < 2; ++run) {
+        const uint32 warningsBefore = logs.Warnings();
+        const uint32 infosBefore = logs.Infos();
+        TerrainTestWorld fixture;
+        REQUIRE(fixture.Ready());
+        World& world = *fixture.world;
+        TerrainIndexScene scene;
+        REQUIRE(TerrainIndexBuildScene(world, orders[run], scene));
+        TerrainWorldSubsystem* subsystem = fixture.Subsystem();
+        REQUIRE(subsystem != nullptr);
+        CHECK(subsystem->InfoCount() == 1u);
+        const TerrainInfo* info = subsystem->FindInfo(TerrainIndexGuid(TerrainIndexFirstGuidLow));
+        REQUIRE(info != nullptr);
+        CHECK(info->Owner() == scene.owner);
+        REQUIRE(info->RegionCount() == 2u);
+        // B (0, 126)가 A (126, 0)보다 앞이다(x 먼저).
+        CHECK(info->RegionAt(0) == scene.regionB && info->RegionAt(1) == scene.regionA);
+        CHECK(info->ComponentSizeQuads() == TerrainIndexQuads);
+        CHECK(info->FindComponent(IntVec2{2, 0}) == scene.regionAComponents[0]);
+        CHECK(info->FindComponent(IntVec2{3, 0}) == scene.regionAComponents[1]);
+        shapes[run] = TerrainIndexShapeOf(world, *info);
+        CHECK(shapes[run].components == 5u);
+        CHECK((shapes[run].boundsMin == IntVec2{0, 0} && shapes[run].boundsMax == IntVec2{3, 2}));
+
+        Array<ObjectHandle> ordered(TerrainAllocator());
+        REQUIRE(info->ComponentsInRowMajorOrder(ordered));
+        REQUIRE(ordered.Size() == 5u);
+        CHECK(ordered[2] == scene.regionAComponents[0] && ordered[3] == scene.regionAComponents[1]);
+        CHECK(ordered[4] == info->FindComponent(IntVec2{0, 2}));
+
+#if ROCKS_WITH_EDITOR_DATA
+        auto ownerRoot = world.With<SceneComponent>(
+            TerrainIndexRoot(world, scene.owner),
+            [](SceneComponent& value) noexcept { return value.RelativeTransform(); });
+        REQUIRE(ownerRoot);
+        const Transform owner = ownerRoot.Value();
+        CHECK(world.With<TerrainRegion>(
+            scene.regionA, [](TerrainRegion& region) noexcept { CHECK(!region.castShadow); }));
+        CHECK(!TerrainIndexCastsShadow(world, scene.regionAComponents[0]));
+        CHECK(TerrainIndexRootLocation(world, scene.regionA) ==
+              owner.TransformPoint(Vec3d(2.0 * TerrainIndexQuads, 0.0, 0.0)));
+        CHECK(TerrainIndexRootLocation(world, scene.regionB) ==
+              owner.TransformPoint(Vec3d(0.0, 2.0 * TerrainIndexQuads, 0.0)));
+        CHECK(logs.Warnings() - warningsBefore == 2u);
+        CHECK(logs.Infos() - infosBefore == 2u);
+#else
+        (void)warningsBefore;
+        (void)infosBefore;
+#endif
+        REQUIRE(world.Shutdown());
+    }
+
+    CHECK(shapes[0] == shapes[1]);
+    CHECK(logs.Errors() == 0);
+}
+
+// GUID가 null인 지형은 등록하지 않는다. 크기가 다른 proxy는 Error와 함께 그 proxy와 component를
+// 색인에서 뺀다(UE check).
+TEST(Terrain_InfoSkipsNullGuidAndRejectsOtherSizes) {
+    TerrainTestLogs logs;
+    TerrainTestWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    TerrainWorldSubsystem* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem != nullptr);
+    const IntVec2 origin[] = {IntVec2{0, 0}};
+    REQUIRE(TerrainIndexSpawn<Terrain>(world, TerrainIndexActor{}, origin));
+    CHECK(subsystem->InfoCount() == 0u);
+
+    TerrainIndexActor owner;
+    owner.guid = TerrainIndexGuid(TerrainIndexFirstGuidLow);
+    REQUIRE(TerrainIndexSpawn<Terrain>(world, owner, origin));
+    TerrainIndexActor large;
+    large.guid = owner.guid;
+    large.quads = TerrainIndexLargeQuads;
+    large.sectionBase = IntVec2{TerrainIndexLargeQuads, 0};
+    const IntVec2 largeBases[] = {large.sectionBase};
+    CHECK(logs.Errors() == 0);
+    REQUIRE(TerrainIndexSpawn<TerrainRegion>(world, large, largeBases));
+    CHECK(logs.Errors() == 1);
+    const TerrainInfo* info = subsystem->FindInfo(owner.guid);
+    REQUIRE(info != nullptr);
+    CHECK(info->RegionCount() == 0u);
+    CHECK(info->ComponentCount() == 1u);
+    CHECK(info->ComponentSizeQuads() == TerrainIndexQuads);
+    REQUIRE(world.Shutdown());
+}
+
+// 같은 GUID의 두 번째 주인은 Warning이고 첫 주인이 남지만 그 component는 칸 표에 든다(UE와 같다).
+// 같은 칸의 두 번째 component와 sectionBase가 크기의 배수가 아닌 component는 Error와 함께 넣지
+// 않는다(먼저 온 것이 남는다).
+TEST(Terrain_InfoKeepsTheFirstOwnerAndComponent) {
+    TerrainTestLogs logs;
+    TerrainTestWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    TerrainWorldSubsystem* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem != nullptr);
+    TerrainIndexActor desc;
+    desc.guid = TerrainIndexGuid(TerrainIndexFirstGuidLow);
+    const IntVec2 firstBases[] = {IntVec2{0, 0}};
+    Array<ObjectHandle> firstComponents(TerrainAllocator());
+    auto first = TerrainIndexSpawn<Terrain>(world, desc, firstBases, &firstComponents);
+    REQUIRE(first);
+    const IntVec2 secondBases[] = {IntVec2{TerrainIndexQuads, 0}};
+    Array<ObjectHandle> secondComponents(TerrainAllocator());
+    REQUIRE(TerrainIndexSpawn<Terrain>(world, desc, secondBases, &secondComponents));
+    CHECK(logs.Warnings() == 1);
+    const TerrainInfo* info = subsystem->FindInfo(desc.guid);
+    REQUIRE(info != nullptr);
+    CHECK(info->Owner() == first.Value());
+    CHECK(info->FindComponent(IntVec2{1, 0}) == secondComponents[0]);
+
+    const IntVec2 overlapping[] = {IntVec2{0, 0}};
+    REQUIRE(TerrainIndexSpawn<TerrainRegion>(world, desc, overlapping));
+    CHECK(logs.Errors() == 1);
+    CHECK(info->FindComponent(IntVec2{0, 0}) == firstComponents[0]);
+    const IntVec2 unaligned[] = {IntVec2{TerrainIndexUnalignedX, TerrainIndexQuads}};
+    TerrainIndexActor unalignedDesc = desc;
+    unalignedDesc.sectionBase = unaligned[0];
+    REQUIRE(TerrainIndexSpawn<TerrainRegion>(world, unalignedDesc, unaligned));
+    CHECK(logs.Errors() == 2);
+    CHECK(info->ComponentCount() == 2u);
+    CHECK(info->RegionCount() == 2u);
+    REQUIRE(world.Shutdown());
+}
+
+// 등록된 proxy에 나중에 더한 component는 그 OnRegister가 넣고, 따로 파괴한 component는 그
+// OnUnregister가 뺀다(범위를 다시 구한다). region을 파괴하면 그 component가 빠지고, 마지막 proxy가
+// 빠지면 색인이 사라진다.
+TEST(Terrain_InfoFollowsLaterComponentsAndUnregistration) {
+    TerrainTestLogs logs;
+    TerrainTestWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    TerrainWorldSubsystem* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem != nullptr);
+    TerrainIndexActor ownerDesc;
+    ownerDesc.guid = TerrainIndexGuid(TerrainIndexFirstGuidLow);
+    // 주인의 (0, 0) 칸은 비워 둔다 — 나중 component(AddComponent는 기본 sectionBase (0, 0)으로 바로
+    // 등록한다)가 들어갈 자리다.
+    const IntVec2 ownerBases[] = {IntVec2{TerrainIndexQuads, 0}};
+    auto owner = TerrainIndexSpawn<Terrain>(world, ownerDesc, ownerBases);
+    REQUIRE(owner);
+    TerrainIndexActor regionDesc = ownerDesc;
+    regionDesc.sectionBase = IntVec2{2 * TerrainIndexQuads, 0};
+    const IntVec2 regionBases[] = {regionDesc.sectionBase};
+    auto region = TerrainIndexSpawn<TerrainRegion>(world, regionDesc, regionBases);
+    REQUIRE(region);
+    const TerrainInfo* info = subsystem->FindInfo(ownerDesc.guid);
+    REQUIRE(info != nullptr);
+    CHECK(info->ComponentCount() == 2u);
+    IntVec2 minimum{};
+    IntVec2 maximum{};
+    REQUIRE(info->ComponentBounds(minimum, maximum));
+    CHECK((minimum == IntVec2{1, 0} && maximum == IntVec2{2, 0}));
+
+    auto later = world.AddComponent<TerrainComponent>(owner.Value());
+    REQUIRE(later);
+    CHECK(info->ComponentCount() == 3u);
+    CHECK(info->FindComponent(IntVec2{0, 0}) == later.Value());
+    REQUIRE(info->ComponentBounds(minimum, maximum));
+    CHECK((minimum == IntVec2{0, 0} && maximum == IntVec2{2, 0}));
+    REQUIRE(world.DestroyComponent(later.Value()));
+    REQUIRE(world.Tick(TerrainIndexStep));
+    CHECK(info->ComponentCount() == 2u);
+    CHECK(info->FindComponent(IntVec2{0, 0}).IsNull());
+    REQUIRE(info->ComponentBounds(minimum, maximum));
+    CHECK((minimum == IntVec2{1, 0} && maximum == IntVec2{2, 0}));
+
+    const ObjectHandle regionComponent = info->FindComponent(IntVec2{2, 0});
+    REQUIRE(!regionComponent.IsNull());
+    REQUIRE(world.DestroyComponent(regionComponent));
+    REQUIRE(world.Tick(TerrainIndexStep));
+    CHECK(info->ComponentCount() == 1u);
+    REQUIRE(info->ComponentBounds(minimum, maximum));
+    CHECK((minimum == IntVec2{1, 0} && maximum == IntVec2{1, 0}));
+
+    REQUIRE(world.DestroyActor(region.Value()));
+    REQUIRE(world.Tick(TerrainIndexStep));
+    CHECK(info->RegionCount() == 0u);
+    CHECK(info->ComponentCount() == 1u);
+    REQUIRE(world.DestroyActor(owner.Value()));
+    REQUIRE(world.Tick(TerrainIndexStep));
+    CHECK(subsystem->FindInfo(ownerDesc.guid) == nullptr);
+    CHECK(subsystem->InfoCount() == 0u);
+    CHECK(logs.Warnings() == 0 && logs.Errors() == 0);
+    REQUIRE(world.Shutdown());
+}
+
+// 게임 World도 색인을 만들지만 region을 맞추지 않는다(쿠킹 데이터는 맞춰져 있다).
+TEST(Terrain_InfoGameWorldDoesNotSynchronize) {
+    TerrainTestLogs logs;
+    TerrainTestWorld fixture(WorldKind::Game);
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    TerrainIndexActor ownerDesc;
+    ownerDesc.guid = TerrainIndexGuid(TerrainIndexFirstGuidLow);
+    ownerDesc.castShadow = false;
+    ownerDesc.root = TerrainIndexOwnerTransform();
+    const IntVec2 ownerBases[] = {IntVec2{0, 0}};
+    REQUIRE(TerrainIndexSpawn<Terrain>(world, ownerDesc, ownerBases));
+    TerrainIndexActor regionDesc;
+    regionDesc.guid = ownerDesc.guid;
+    regionDesc.sectionBase = IntVec2{TerrainIndexQuads, 0};
+    const IntVec2 regionBases[] = {regionDesc.sectionBase};
+    auto region = TerrainIndexSpawn<TerrainRegion>(world, regionDesc, regionBases);
+    REQUIRE(region);
+    const TerrainInfo* info = fixture.Subsystem()->FindInfo(ownerDesc.guid);
+    REQUIRE(info != nullptr);
+    CHECK(info->RegionCount() == 1u && info->ComponentCount() == 2u);
+    CHECK(world.With<TerrainRegion>(
+        region.Value(), [](TerrainRegion& value) noexcept { CHECK(value.castShadow); }));
+    CHECK(TerrainIndexRootLocation(world, region.Value()) == Vec3d::Zero());
+    CHECK(logs.Warnings() == 0 && logs.Infos() == 0 && logs.Errors() == 0);
+    REQUIRE(world.Shutdown());
+}
+
+// subsystem이 없는 World(지형 모듈이 시작되지 않은 World)에서는 등록이 조용히 아무것도 하지 않는다.
+TEST(Terrain_InfoWithoutSubsystemIsQuiet) {
+    TerrainTestLogs logs;
+    TerrainTestWorld fixture(WorldKind::Editor, false);
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    CHECK(fixture.Subsystem() == nullptr);
+    TerrainIndexActor desc;
+    desc.guid = TerrainIndexGuid(TerrainIndexFirstGuidLow);
+    const IntVec2 bases[] = {IntVec2{0, 0}};
+    auto owner = TerrainIndexSpawn<Terrain>(world, desc, bases);
+    REQUIRE(owner);
+    REQUIRE(world.DestroyActor(owner.Value()));
+    REQUIRE(world.Tick(TerrainIndexStep));
+    CHECK(logs.Warnings() == 0 && logs.Errors() == 0);
+    REQUIRE(world.Shutdown());
+}
+
+// LOD 그룹 구성원은 GUID 순이고 키 0은 빈 목록이다. 주인의 lodGroupKey 편집과 undo가 표를 고친다.
+TEST(Terrain_InfoLodGroupMembers) {
+    TerrainTestLogs logs;
+    TerrainTestWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    TerrainWorldSubsystem* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem != nullptr);
+    const IntVec2 bases[] = {IntVec2{0, 0}};
+    const uint64 lows[] = {TerrainIndexSecondGuidLow, TerrainIndexFirstGuidLow,
+                           TerrainIndexThirdGuidLow};
+    const uint32 groups[] = {TerrainIndexLodGroup, TerrainIndexLodGroup, 0};
+    ObjectHandle owners[3];
+    for (usize index = 0; index < 3; ++index) {
+        TerrainIndexActor desc;
+        desc.guid = TerrainIndexGuid(lows[index]);
+        desc.lodGroupKey = groups[index];
+        auto made = TerrainIndexSpawn<Terrain>(world, desc, bases);
+        REQUIRE(made);
+        owners[index] = made.Value();
+    }
+
+    CHECK(subsystem->InfoCount() == 3u);
+    CHECK(subsystem->InfoAt(0).TerrainGuid() == TerrainIndexGuid(TerrainIndexFirstGuidLow));
+    Array<Guid> members(TerrainAllocator());
+    REQUIRE(subsystem->LodGroupMembers(TerrainIndexLodGroup, members));
+    REQUIRE(members.Size() == 2u);
+    CHECK(members[0] == TerrainIndexGuid(TerrainIndexFirstGuidLow));
+    CHECK(members[1] == TerrainIndexGuid(TerrainIndexSecondGuidLow));
+    REQUIRE(subsystem->LodGroupMembers(0, members));
+    CHECK(members.IsEmpty());
+
+#if ROCKS_WITH_EDITOR_DATA
+    auto terrainType = fixture.types.Acquire(ObjectTypeIdOf<Terrain>());
+    REQUIRE(terrainType);
+    PropertyPathBuffer path;
+    REQUIRE(ParsePropertyPath(terrainType.Value(), StringView("lodGroupKey"), path));
+    const Guid lodField = path.View().steps[0].fieldId;
+    DetachedValue before(world.Objects().ObjectAllocator());
+    REQUIRE(CaptureUndoValue(world.Objects(), world.Access(), owners[1], lodField, before));
+    FieldValue other(fixture.allocator);
+    other.kind = ValueKind::UInt32;
+    other.unsignedInteger = TerrainIndexOtherLodGroup;
+    const ObjectHandle targets[] = {owners[1]};
+    REQUIRE(EditField(world.Objects(), world.Access(), targets, path.View(), other,
+                      EditChangeKind::Committed, EditOrigin::User));
+    REQUIRE(subsystem->LodGroupMembers(TerrainIndexLodGroup, members));
+    REQUIRE(members.Size() == 1u);
+    CHECK(members[0] == TerrainIndexGuid(TerrainIndexSecondGuidLow));
+    REQUIRE(subsystem->LodGroupMembers(TerrainIndexOtherLodGroup, members));
+    REQUIRE(members.Size() == 1u);
+    CHECK(members[0] == TerrainIndexGuid(TerrainIndexFirstGuidLow));
+
+    const Guid fields[] = {lodField};
+    DetachedValue* const boxes[] = {&before};
+    const UndoTarget undo[] = {
+        {owners[1], Span<const Guid>(fields, 1), Span<DetachedValue* const>(boxes, 1)}};
+    REQUIRE(ApplyUndo(world.Objects(), world.Access(), Span<const UndoTarget>(undo, 1)));
+    REQUIRE(subsystem->LodGroupMembers(TerrainIndexLodGroup, members));
+    CHECK(members.Size() == 2u);
+#else
+    (void)owners;
+#endif
+    CHECK(logs.Errors() == 0);
+    REQUIRE(world.Shutdown());
+}
+
+} // namespace rocks::test::terrain_world_subsystem_tests_file

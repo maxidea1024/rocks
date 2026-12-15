@@ -1,0 +1,107 @@
+#pragma once
+
+#include <Base/Compiler.h>
+#include <Base/Guid.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <Core/TypeKey.h>
+#include <Object/ObjectHandle.h>
+#include <Terrain/TerrainAllocator.h>
+#include <Terrain/World/TerrainInfo.h>
+#include <World/World.h>
+
+namespace rocks {
+
+class Terrain;
+class TerrainComponent;
+class TerrainProxy;
+class TerrainRegion;
+
+// 지형 World subsystem이다(Docs/Design/Terrain 2.7절 TN2c1 — UE ULandscapeSubsystem과
+// ULandscapeInfoMap). GUID → TerrainInfo를 갖고 LOD 그룹 구성원(TND16)을 찾는다. Terrain 모듈
+// 객체가 Startup에서 World subsystem catalog에 올리므로 모듈이 시작된 World(Game·Editor·Tryout)에
+// 생긴다. 지형 Actor와 component가 등록·해제될 때 색인이 바뀐다(EngineRuntime 17.8절 Component 등록
+// hook 짝 — 편집 World도).
+//
+// 사용 예:
+//   if (auto* subsystem = world.GetSubsystem<TerrainWorldSubsystem>()) {
+//       const TerrainInfo* info = subsystem->FindInfo(terrainGuid); // 없으면 nullptr
+//   }
+//
+// 수명: World가 소유한다. 돌려준 TerrainInfo 포인터는 다음 등록·해제 전까지만 유효하다. 스레드:
+// World의 게임 스레드 전용이다.
+class ROCKS_TERRAIN_API TerrainWorldSubsystem final : public WorldSubsystem {
+public:
+    TerrainWorldSubsystem() noexcept;
+    ~TerrainWorldSubsystem() override;
+
+    // catalog·WorldDesc에 넣는 형 설명이다(이름 "Terrain", 생성 판정은 World 기본).
+    static WorldSubsystemType Type() noexcept;
+
+    Result<void> Initialize(World& world) noexcept override;
+    void Deinitialize(World& world) noexcept override;
+
+    // GUID의 색인이다. 없으면 nullptr이다.
+    const TerrainInfo* FindInfo(const Guid& guid) const noexcept;
+
+    // 색인 수와 GUID 순 index의 색인이다. index는 InfoCount()보다 작아야 한다(계약).
+    usize InfoCount() const noexcept {
+        return infos_.Size();
+    }
+
+    const TerrainInfo& InfoAt(usize index) const noexcept {
+        return *infos_[index];
+    }
+
+    // LOD 그룹 키가 key인 지형의 GUID를 GUID 순으로 out에 담는다(먼저 비운다). key 0(그룹 없음)은
+    // 언제나 빈 목록이다. 할당 실패는 OutOfMemory(out은 빈다).
+    Result<void> LodGroupMembers(uint32 key, Array<Guid>& out) const noexcept;
+
+private:
+    friend class TerrainProxy;
+    friend class TerrainComponent;
+
+    // proxy를 등록한다(TerrainProxy::OnFrameworkComponentsRegistered — proxy를 빌린 채). GUID
+    // null은 등록하지 않는다. 크기가 다르면 Error 로그와 함께 등록하지 않는다. 에디터 데이터
+    // 빌드에서는 주인과 region이 둘 다 등록되는 순간 region을 맞춘다(2.7절).
+    void RegisterProxy(TerrainProxy& proxy) noexcept;
+    void UnregisterProxy(TerrainProxy& proxy) noexcept;
+
+    // component를 넣고 뺀다(TerrainComponent의 OnRegister 끝·OnUnregister 처음). proxy가 등록돼
+    // 있지 않으면 아무것도 하지 않는다.
+    void RegisterComponent(TerrainComponent& component) noexcept;
+    void UnregisterComponent(TerrainComponent& component) noexcept;
+
+    // 주인의 LOD 그룹 키가 바뀌었을 수 있다(TerrainProxy의 편집·undo 뒤). proxy가 그 색인의 주인일
+    // 때만 고친다.
+    void RefreshLodGroupKey(TerrainProxy& proxy) noexcept;
+
+    // 등록된 proxy의 색인 GUID와 칸 표에 넣은 그 proxy component 수다(component 등록이 주인을
+    // 빌리지 않고 색인을 찾고, proxy 해제가 남은 칸을 알아챈다).
+    struct ProxyEntry {
+        Guid guid{};
+        uint32 components = 0;
+    };
+
+    TerrainInfo* FindMutableInfo(const Guid& guid) noexcept;
+    Result<TerrainInfo*> FindOrCreateInfo(const Guid& guid) noexcept;
+    void RemoveInfo(const TerrainInfo& info) noexcept;
+    void AddComponent(TerrainInfo& info, ObjectHandle proxy, ObjectHandle component,
+                      IntVec2 sectionBase) noexcept;
+    void RemoveComponent(TerrainInfo& info, ObjectHandle component, IntVec2 sectionBase) noexcept;
+#if ROCKS_WITH_EDITOR_DATA
+    // 주인과 region 하나를 맞춘다(에디터 World만 — 2.7절). 둘 중 등록 hook 안에서 빌린 쪽은
+    // 참조로, 나머지는 handle로 빌린다.
+    void SyncRegion(Terrain* borrowedOwner, ObjectHandle owner, TerrainRegion* borrowedRegion,
+                    ObjectHandle region) noexcept;
+#endif
+
+    World* world_ = nullptr;
+    // GUID 순이다(GuidLess — 순회가 결정적).
+    Array<UniquePtr<TerrainInfo>> infos_{TerrainAllocator()};
+    HashMap<ObjectHandle, ProxyEntry> proxies_{TerrainAllocator()};
+};
+
+} // namespace rocks
