@@ -540,26 +540,44 @@ int32 WithOutputLock(CommandContext& context, Body&& body) noexcept {
 Result<bool> ProgramModuleFolder(Allocator& allocator, StringView out, StringView program,
                                  String& folder) noexcept {
     folder.Clear();
-    auto outside = [] { return Result<bool>::Success(false); };
     auto absoluteOut = BuildAbsolutePath(allocator, out);
+    if (!absoluteOut) {
+        return Result<bool>::Failure(absoluteOut.Error());
+    }
+
     auto absoluteProgram = BuildAbsolutePath(allocator, program);
-    if (!absoluteOut || !absoluteProgram) {
-        const ErrorCode error = !absoluteOut ? absoluteOut.Error() : absoluteProgram.Error();
-        return error == ErrorCode::OutOfMemory || error == ErrorCode::NotFound
-                   ? Result<bool>::Failure(error)
-                   : outside();
+    if (!absoluteProgram) {
+        return Result<bool>::Failure(absoluteProgram.Error());
     }
 
     auto parent = Path::Parent(absoluteProgram.Value().View());
     if (!parent) {
-        return parent.Error() == ErrorCode::OutOfMemory ? Result<bool>::Failure(parent.Error())
-                                                        : outside();
+        return Result<bool>::Failure(parent.Error());
     }
 
-    auto relative = Path::MakeRelative(allocator, parent.Value(), absoluteOut.Value().View());
+    // Windows 경로는 대소문자를 가리지 않는다(Path는 드라이브 글자만 가린다). ASCII 소문자 사본으로
+    // 비교한다 — 소문자로 바꿔도 byte 길이가 같으므로 상대 경로는 원래 out 절대 경로의 끝부분이다.
+    String base(allocator);
+    String target(allocator);
+    if (auto assigned = base.TryAssign(parent.Value()); !assigned) {
+        return Result<bool>::Failure(assigned.Error());
+    }
+
+    if (auto assigned = target.TryAssign(absoluteOut.Value().View()); !assigned) {
+        return Result<bool>::Failure(assigned.Error());
+    }
+
+    if (Path::HostStyle() == PathStyle::Windows) {
+        base.ToLowerAscii();
+        target.ToLowerAscii();
+    }
+
+    auto relative = Path::MakeRelative(allocator, base.View(), target.View());
     if (!relative) {
-        return relative.Error() == ErrorCode::OutOfMemory ? Result<bool>::Failure(relative.Error())
-                                                          : outside();
+        // 서로 다른 루트(다른 드라이브)는 목록 폴더 밖이다.
+        return relative.Error() == ErrorCode::InvalidArgument
+                   ? Result<bool>::Success(false)
+                   : Result<bool>::Failure(relative.Error());
     }
 
     const StringView text = relative.Value().View();
@@ -569,10 +587,17 @@ Result<bool> ProgramModuleFolder(Allocator& allocator, StringView out, StringVie
 
     // 첫 구간이 `..`이면 목록 폴더 밖이다.
     if (text == ".." || text.StartsWith("../") || text.StartsWith("..\\")) {
-        return outside();
+        return Result<bool>::Success(false);
     }
 
-    if (auto assigned = folder.TryAssign(text); !assigned) {
+    const StringView original = absoluteOut.Value().View();
+    if (text.ByteCount() > original.ByteCount()) {
+        return Result<bool>::Success(false);
+    }
+
+    const StringView tail =
+        original.SliceBytes(original.ByteCount() - text.ByteCount(), text.ByteCount());
+    if (auto assigned = folder.TryAssign(tail); !assigned) {
         return Result<bool>::Failure(assigned.Error());
     }
 

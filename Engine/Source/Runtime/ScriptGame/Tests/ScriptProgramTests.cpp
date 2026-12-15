@@ -117,7 +117,7 @@ struct ProgramScene {
 
     Result<UniquePtr<ScriptProgram>> Load() noexcept {
         reason.Clear();
-        return ScriptProgram::Load(files, ListPath, allocator, reason);
+        return ScriptProgram::Load(files, ListPath, reason);
     }
 
     // 목록 원문의 from을 to로 바꿔 쓴다(형식 거부 시험).
@@ -202,6 +202,44 @@ TEST(ScriptProgram_LoadsGroups) {
     }
 }
 
+// 구성원이 하나인 cycle 묶음은 하나짜리 묶음이다(도구는 쓰지 않지만 뜻이 분명하다 — e2-D3).
+TEST(ScriptProgram_SingleMemberCycleIsOneGroup) {
+    ProgramScene scene;
+    const ProgramModuleSpec specs[] = {{"Solo", 7}, {"Next"}};
+    REQUIRE(scene.Prepare(specs));
+    REQUIRE(scene.Write());
+    auto loaded = scene.Load();
+    if (!loaded) {
+        ProgramFail("load", scene.reason.View());
+    }
+
+    REQUIRE(loaded);
+    REQUIRE(loaded.Value()->GroupCount() == 2);
+    CHECK(loaded.Value()->Group(0).Size() == 1);
+    CHECK(PathIs(*loaded.Value()->Group(0)[0], "Solo"));
+    CHECK(loaded.Value()->Group(1).Size() == 1);
+}
+
+// 폴더 없는 목록 경로(작업 폴더의 목록)면 모듈 파일은 항목 file 그대로다.
+TEST(ScriptProgram_ListWithoutFolder) {
+    ProgramScene scene;
+    const ProgramModuleSpec specs[] = {{"Ping"}};
+    REQUIRE(scene.Prepare(specs));
+    Array<uint8> bytes(scene.allocator);
+    REQUIRE(ProgramModuleBytes(scene.allocator, "Ping", bytes));
+    REQUIRE(scene.files.Put("Modules/Ping.sparkc", bytes.View()));
+    constexpr StringView RootList = "Program.sparkprogram.json";
+    REQUIRE(scene.files.PutText(RootList, scene.list.View()));
+    auto loaded = ScriptProgram::Load(scene.files, RootList, scene.reason);
+    if (!loaded) {
+        ProgramFail("load", scene.reason.View());
+    }
+
+    REQUIRE(loaded);
+    REQUIRE(loaded.Value()->ModuleCount() == 1);
+    CHECK(loaded.Value()->ModuleFile(0) == "Modules/Ping.sparkc");
+}
+
 // 빈 목록은 모듈·묶음이 없는 프로그램이다(패키지를 모두 지운 프로젝트).
 TEST(ScriptProgram_EmptyList) {
     ProgramScene scene;
@@ -234,7 +272,10 @@ TEST(ScriptProgram_MixedReadIsBusy) {
     REQUIRE(scene.files.gateAfter.TryAssign(ListPath));
     scene.files.gateRemove = true;
     scene.files.gateApplied = false;
-    CHECK(scene.RefusesWritten(ErrorCode::Busy, "Pong.sparkc is missing"));
+    CHECK(scene.RefusesWritten(ErrorCode::Busy, "the Sparks module file is missing: "));
+    CHECK(scene.reason.View().Contains("Pong.sparkc (the program changed while it was read, or the "
+                                       "output is incomplete)",
+                                       StringComparison::CaseSensitive));
     CHECK(scene.files.gateApplied);
 }
 

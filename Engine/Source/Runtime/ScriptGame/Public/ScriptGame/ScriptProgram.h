@@ -20,12 +20,19 @@ namespace rocks {
 // 준다. 모듈은 이 객체가 소유한다: session·runtime이 모듈을 쥐는 동안 살아 있어야 한다.
 //
 // 사용 예(게임 프로그램 적재 — 묶음 순으로 session에 더한다):
+//
 //   StringBuilder<256> reason(allocator);
-//   auto program = ScriptProgram::Load(platform::PhysicalFileSystem(), listPath, allocator,
-//   reason); if (!program) { /* reason: 영어 한 줄 */ } for (usize at = 0; at <
-//   program.Value()->GroupCount(); ++at) {
-//       (void)session.AddModules(program.Value()->Group(at), reason);
+//   auto program =
+//       ScriptProgram::Load(platform::PhysicalFileSystem(), listPath, reason);
+//   if (!program) {
+//       // reason: 영어 한 줄
 //   }
+//   const ScriptProgram& loaded = *program.Value();
+//   for (usize at = 0; at < loaded.GroupCount(); ++at) {
+//       (void)session.AddModules(loaded.Group(at), reason);
+//   }
+//
+// 저장소는 ScriptGame 모듈의 기본 allocator다(allocator 인자를 받지 않는다).
 //
 // 읽는 동안 목록과 모듈 파일은 바뀌면 안 된다: 읽은 모듈 byte의 BLAKE3가 목록의 `fileHash`와
 // 다르거나 모듈 파일이 없으면 섞인 읽기(Busy)다 — 다음 저장이 목록을 다시 맞추므로 다시 해 볼 수
@@ -37,15 +44,15 @@ public:
     //   - 목록 없음 NotFound, 읽기 실패는 그 원인(FileErrorCode).
     //   - 목록 16 MiB 초과·JSON 아님·형식 위반(항목 키·`fileHash` 소문자 hex 64자·`file` 상대
     //     경로·같은 `path` 둘·떨어진 `cycle`) CorruptData, `format`이 1이 아니면 Unsupported.
-    //   - 모듈 파일 없음·`fileHash`와 다른 byte(섞인 읽기) Busy, 64 MiB 초과·`.sparkc` 거부·
+    //   - 모듈 파일 없음(섞인 읽기이거나 덜 복사된 출력)·`fileHash`와 다른 byte(섞인 읽기) Busy, 64
+    //   MiB 초과·`.sparkc` 거부·
     //     목록 `path`와 다른 모듈 경로 CorruptData, 읽기 실패는 그 원인.
     //   - 할당 실패 OutOfMemory.
-    static Result<UniquePtr<ScriptProgram>> Load(platform::FileSystem& files,
-                                                 StringView programFile, Allocator& allocator,
-                                                 StringBuilderBase& reason) noexcept;
+    static Result<UniquePtr<ScriptProgram>>
+    Load(platform::FileSystem& files, StringView programFile, StringBuilderBase& reason) noexcept;
 
     // 빈 프로그램이다(모듈 없음 — Load가 채운다).
-    explicit ScriptProgram(Allocator& allocator) noexcept;
+    ScriptProgram() noexcept;
 
     ScriptProgram(const ScriptProgram&) = delete;
     ScriptProgram& operator=(const ScriptProgram&) = delete;
