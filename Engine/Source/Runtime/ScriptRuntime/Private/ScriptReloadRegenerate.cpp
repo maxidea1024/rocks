@@ -578,6 +578,11 @@ void ScriptRuntime::FinishRegeneration(detail::ScriptRegeneration& work,
     }
 #endif
 
+    // 반사 밖 native handle(Actor owner 등)은 처리기가 옮긴다(32.63절 c5d-D3).
+    if (!pairs.IsEmpty()) {
+        regenerationHandler_->ReplaceHandles(pairs.View());
+    }
+
     if (!pairs.IsEmpty()) {
         Result<void> remapped = Result<void>::Failure(ErrorCode::OutOfMemory);
         if (remapFull) {

@@ -14,7 +14,7 @@ namespace rocks {
 //   grid.gridSize.defaultValue = 800.0f;
 //   grid.spaceBetween.defaultValue = 200.0f;
 ROCKS_CLASS()
-class ROCKS_AI_API EnvQueryGeneratorSimpleGrid final : public EnvQueryGeneratorProjectedPoints {
+class ROCKS_AI_API EnvQueryGeneratorSimpleGrid : public EnvQueryGeneratorProjectedPoints {
     ROCKS_GENERATED_BODY()
 
 public:

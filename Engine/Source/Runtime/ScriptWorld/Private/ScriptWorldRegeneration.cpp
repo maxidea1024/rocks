@@ -2,6 +2,7 @@
 #include "ScriptWorldLog.h"
 
 #include <Base/NumericLimits.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Error.h>
 #include <Object/ObjectOrigin.h>
 #include <Object/ObjectRegistry.h>
@@ -24,6 +25,13 @@ struct WorldRegenerationMove {
 struct WorldRegenerationTable {
     Span<const WorldRegenerationMove> moves;
 };
+
+// native handle 옮기기의 옛 → 새 표다(모든 Actor·component를 도는 동안 handle마다 찾는다).
+ObjectHandle WorldRegenerationHashRemap(void* user, ObjectHandle old) noexcept {
+    const auto& moves = *static_cast<const HashMap<ObjectHandle, ObjectHandle>*>(user);
+    const ObjectHandle* fresh = moves.Find(old);
+    return fresh != nullptr ? *fresh : old;
+}
 
 ObjectHandle WorldRegenerationRemap(void* user, ObjectHandle old) noexcept {
     const WorldRegenerationTable& table = *static_cast<const WorldRegenerationTable*>(user);
@@ -275,6 +283,34 @@ Result<ObjectHandle> ScriptWorldRegeneration::Spawn(ObjectHandle old) noexcept {
     }
 
     return spawned;
+}
+
+void ScriptWorldRegeneration::ReplaceHandles(Span<const ScriptRegenerationPair> pairs) noexcept {
+    if (world_ == nullptr || pairs.IsEmpty()) {
+        return;
+    }
+
+    HashMap<ObjectHandle, ObjectHandle> moves(*allocator_);
+    ErrorCode failure = ErrorCode::None;
+    if (auto reserved = moves.Reserve(pairs.Size()); !reserved) {
+        failure = reserved.Error();
+    }
+
+    for (usize at = 0; failure == ErrorCode::None && at < pairs.Size(); ++at) {
+        if (auto inserted = moves.Insert(pairs[at].old, pairs[at].fresh); !inserted) {
+            failure = inserted.Error();
+        }
+    }
+
+    auto remapped = failure == ErrorCode::None
+                        ? world_->RemapRegeneratedHandles(&WorldRegenerationHashRemap, &moves)
+                        : Result<uint32>::Failure(failure);
+    if (!remapped) {
+        Log::Error(LogScriptWorld,
+                   "Native handles to regenerated objects in World {World} were not moved to the "
+                   "new objects ({Error}); they still point at the ended objects",
+                   world_->Name(), ErrorCodeName(remapped.Error()));
+    }
 }
 
 ObjectHandle ScriptWorldRegeneration::FreshRuntimePart(ObjectHandle oldPart) noexcept {

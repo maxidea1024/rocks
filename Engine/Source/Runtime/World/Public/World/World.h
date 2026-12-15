@@ -820,6 +820,12 @@ public:
     Result<void> EndForRegeneration(Span<const ObjectHandle> actors,
                                     Span<const ObjectHandle> components) noexcept;
 
+    // 이 World 장부의 모든 Actor(생성 중 포함)와 그 component 목록의 반사 밖 native handle을
+    // remap으로 옮기고 바꾼 수를 돌려준다(Actor·Component::RemapRegenerationHandles — 28장 32.63절
+    // c5d-D2, 재생성 묶음의 참조 교체 단계). 허용 자리는 재생성 끝내기와 같다.
+    // 오류: Tick·hook 안 Busy, remap이 null이면 InvalidArgument.
+    Result<uint32> RemapRegeneratedHandles(ActorRegenerationRemap remap, void* user) noexcept;
+
     // actor에 type의 새 Component를 record.position 자리(목록 끝을 넘으면 끝)에 만들고 hook
     // 단계(등록·OnAwake·OnEnable)는 FinishComponentRegeneration으로 미룬다(Constructed). 이름·출처·
     // 타입 규칙·클러스터는 AddComponent와 같고 오류도 같다. position은 지금 목록 안 번호다 — 같은
@@ -2122,6 +2128,8 @@ private:
     // 단계를 미룬다(AddComponentForRegeneration — Constructed로 남는다).
     Result<ObjectHandle> AddComponentAt(ObjectHandle actor, TypeId type, usize position,
                                         bool advance) noexcept;
+    // 재생성 연산의 허용 자리다(Tick·hook 밖, 또는 스크립트 프레임 끝 단계).
+    bool RegenerationPlaceAllowed() const noexcept;
     // 재생성 끝내기의 허용 자리와 두 목록 검사다(아무것도 바꾸지 않는다 — Busy·StaleHandle·
     // Destroyed).
     Result<void> CheckRegenerationEnd(Span<const ObjectHandle> actors,

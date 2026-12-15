@@ -6,6 +6,7 @@
 #include <Core/Text/String.h>
 #include <Meta/TypeSchema.h>
 #include <Object/ObjectHandle.h>
+#include <World/WorldTypes.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 #include <Core/Memory/UniquePtr.h>
@@ -18,9 +19,6 @@
 // FActorReplacementHelper·ReplaceActorHelper 대응). World::CaptureActorRegeneration이 채우고
 // SpawnActorForRegeneration·RestoreActorRegeneration이 쓴다.
 namespace rocks {
-
-// 같은 재생성 묶음의 옛 → 새 객체(Actor·component)다. 묶음 밖 객체는 그대로 돌려준다.
-using ActorRegenerationRemap = ObjectHandle (*)(void* user, ObjectHandle old) noexcept;
 
 // 재생성하는 Actor의 component에 붙은 다른 Actor의 component 하나다(자식 Actor root 등).
 struct ActorChildAttachment {
