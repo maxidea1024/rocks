@@ -4,7 +4,8 @@ namespace Rocks.Build.Cli;
 /// Sparks 컴파일 단계 하나의 입력이다(Docs/Design/ScriptRuntime/33-EI6d.ko.md 32.86절 e2-D1).
 /// <list type="bullet">
 /// <item><c>Project</c>: 게임 프로젝트 폴더. 그 아래의 <c>SparksPackage.json5</c> 뿌리가 컴파일 입력이다.</item>
-/// <item><c>Output</c>: 게임 출력 폴더. 관리 출력은 <c>&lt;Output&gt;/Sparks/</c> 아래이고 게임 schema는 <c>&lt;Output&gt;/Metadata/</c>다.</item>
+/// <item><c>Output</c>: 게임 출력 폴더. 관리 출력은 <c>&lt;Output&gt;/Sparks/</c> 아래이고 게임 schema는 <c>&lt;Output&gt;/Metadata/</c>다. 사전은
+/// <c>&lt;Project&gt;/Intermediate/Sparks/</c>다(32.89절).</item>
 /// <item><c>Sdk</c>: 설치 SDK 뿌리(패키지 찾기가 그 아래로 내려가지 않는다).</item>
 /// <item><c>Tool</c>: SparksCli 실행 파일. <c>EngineSchema</c>: 그 빌드 변형의 엔진 binding schema 폴더.</item>
 /// <item><c>EditorSave</c>: 편집기 저장 경로(<c>sparks</c> 명령)면 참이다. 게임 schema 폴더가 없으면 오류이고 리터럴 사전을 쓴다.</item>

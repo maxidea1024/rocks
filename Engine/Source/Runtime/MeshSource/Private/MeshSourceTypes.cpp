@@ -336,6 +336,12 @@ const char* MeshIssueName(MeshIssue issue) noexcept {
         return "ClothTransition";
     case MeshIssue::ClothNonFinite:
         return "ClothNonFinite";
+    case MeshIssue::RenderClothSection:
+        return "RenderClothSection";
+    case MeshIssue::RenderClothMapping:
+        return "RenderClothMapping";
+    case MeshIssue::ClothSourceBinding:
+        return "ClothSourceBinding";
     }
 
     return "Unknown";

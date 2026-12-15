@@ -18,7 +18,9 @@ internal static class SparksCompileRunner
     // 게임 출력 아래 Sparks 폴더와 그 안의 이름이다.
     private const string SparksDirectory = "Sparks";
     private const string ModulesDirectory = "Modules";
-    private const string DictionaryDirectory = "Dictionary";
+
+    // 프로젝트의 Intermediate 폴더 이름이다(ProjectLayout::IntermediateDirectory — Strata가 사전을 그 아래 Sparks/에 쓴다).
+    private const string IntermediateDirectory = "Intermediate";
     private const string ProgramFileName = "Program.sparkprogram.json";
 
     // 게임 출력 아래 게임 모듈 binding schema 폴더다(메타 단계 출력).
@@ -29,8 +31,9 @@ internal static class SparksCompileRunner
     private const string ToolName = "SparksCli";
     private const string SchemaDirectory = "Schema";
 
-    // 도구 실행 제한 시간이다(작업 공간 전체 컴파일).
-    private static readonly TimeSpan ToolTimeout = TimeSpan.FromMinutes(10);
+    // 도구 실행 제한 시간이다. 도구는 잠금을 쥐므로 중간에 죽이지 않는다(32.83절 d-D5 — 취소는 끝을 기다린다). 멈춘 도구만 하루 뒤에 끊고, 그
+    // 잠금은 사람이 지운다(비정상 종료와 같다).
+    private static readonly TimeSpan ToolTimeout = TimeSpan.FromDays(1);
 
     // 도구 요약 줄의 앞·뒤 글자다(SparksTools 7.5절).
     private const string WrotePrefix = "wrote ";
@@ -43,8 +46,11 @@ internal static class SparksCompileRunner
     /// <summary>프로그램 목록 파일(<c>--program</c>)이다.</summary>
     public static string ProgramFile(string output) => Path.Combine(output, SparksDirectory, ProgramFileName);
 
-    /// <summary>편집기가 리터럴 사전을 내보내는 폴더다(Strata — EI6f).</summary>
-    public static string DictionaryFolder(string output) => Path.Combine(output, SparksDirectory, DictionaryDirectory);
+    /// <summary>
+    /// Strata가 프로젝트 리터럴 사전(<c>Project.sparkdict.json</c>)을 쓰는 폴더다(<c>&lt;프로젝트&gt;/Intermediate/Sparks/</c> — RocksStrata 34장 STD171,
+    /// 32.89절 f3-D1).
+    /// </summary>
+    public static string DictionaryFolder(string project) => Path.Combine(project, IntermediateDirectory, SparksDirectory);
 
     /// <summary>게임 모듈 binding schema 폴더다.</summary>
     public static string GameSchemaFolder(string output) => Path.Combine(output, MetadataDirectory);
@@ -96,8 +102,15 @@ internal static class SparksCompileRunner
                     throw new IOException("Sparks package discovery cannot follow links: " + child);
                 }
 
-                if (File.Exists(Path.Combine(child, PackageManifestName)))
+                string manifest = Path.Combine(child, PackageManifestName);
+                if (File.Exists(manifest))
                 {
+                    // 링크인 manifest도 거부한다(입력 snapshot과 같다).
+                    if (FileLinks.IsLink(manifest))
+                    {
+                        throw new IOException("Sparks package discovery cannot follow links: " + manifest);
+                    }
+
                     roots.Add(child);
                 }
                 else
@@ -138,12 +151,14 @@ internal static class SparksCompileRunner
     public static async Task<int> RunAsync(SparksCompileRequest request, CancellationToken cancellationToken)
     {
         string gameSchema = GameSchemaFolder(request.Output);
-        if (request.EditorSave && !Directory.Exists(gameSchema))
+        if (request.EditorSave)
         {
-            throw new InvalidOperationException($"{gameSchema} does not exist; build the game target first.");
+            RequireGameSchema(request.Output);
         }
 
+        long discoveryStart = Stopwatch.GetTimestamp();
         IReadOnlyList<string> roots = PackageRoots(request.Project, request.Output, request.Sdk);
+        long discovery = (long)Stopwatch.GetElapsedTime(discoveryStart).TotalMilliseconds;
         var schemas = new List<string>();
         if (roots.Count == 0)
         {
@@ -155,7 +170,7 @@ internal static class SparksCompileRunner
             }
 
             RequireTool(request.Tool);
-            return await RunToolAsync(request, Arguments(request.Output, schemas, false, roots), cancellationToken);
+            return await RunToolAsync(request, Arguments(request.Output, schemas, false, roots), discovery, cancellationToken);
         }
 
         RequireTool(request.Tool);
@@ -171,7 +186,7 @@ internal static class SparksCompileRunner
             schemas.Add(gameSchema);
         }
 
-        string dictionary = DictionaryFolder(request.Output);
+        string dictionary = DictionaryFolder(request.Project);
         if (request.EditorSave && Directory.Exists(dictionary))
         {
             schemas.Add(dictionary);
@@ -182,7 +197,21 @@ internal static class SparksCompileRunner
             Console.WriteLine("Sparks: no literal dictionary; Tag, Action, CVar and Asset literals are checked when the module links");
         }
 
-        return await RunToolAsync(request, Arguments(request.Output, schemas, request.IssueIds, roots), cancellationToken);
+        return await RunToolAsync(request, Arguments(request.Output, schemas, request.IssueIds, roots), discovery, cancellationToken);
+    }
+
+    /// <summary>
+    /// 편집기 저장 경로의 게임 schema 폴더가 있는지 본다(없으면 예외 — 게임 타깃을 먼저 빌드해야 한다). <c>sparks</c> 명령은 기본 출력만 보므로
+    /// <c>game --output</c>으로 빌드한 출력은 찾지 않는다(32.88절).
+    /// </summary>
+    public static void RequireGameSchema(string output)
+    {
+        string gameSchema = GameSchemaFolder(output);
+        if (!Directory.Exists(gameSchema))
+        {
+            throw new InvalidOperationException($"{gameSchema} does not exist; build the game target first (the sparks command reads the default " +
+                "game output, not one given with --output).");
+        }
     }
 
     private static void RequireTool(string tool)
@@ -193,29 +222,32 @@ internal static class SparksCompileRunner
         }
     }
 
-    private static async Task<int> RunToolAsync(SparksCompileRequest request, IReadOnlyList<string> arguments, CancellationToken cancellationToken)
+    // 도구를 끝까지 기다린다: 취소 토큰을 넘기지 않아 잠금을 쥔 도구를 죽이지 않고, 끝난 뒤에 취소를 알린다(d-D5).
+    private static async Task<int> RunToolAsync(SparksCompileRequest request, IReadOnlyList<string> arguments, long discovery,
+        CancellationToken cancellationToken)
     {
         long start = Stopwatch.GetTimestamp();
         ProcessResult result = await ProcessRunner.RunAsync(new(request.Tool, arguments, request.Project, Timeout: ToolTimeout,
-            StandardOutputEncoding: new UTF8Encoding(false), StandardErrorEncoding: new UTF8Encoding(false)), cancellationToken);
+            StandardOutputEncoding: new UTF8Encoding(false), StandardErrorEncoding: new UTF8Encoding(false)), CancellationToken.None);
         long milliseconds = (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         Console.Write(result.StdOut);
         Console.Error.Write(result.StdErr);
+        cancellationToken.ThrowIfCancellationRequested();
         if (result.ExitCode != 0)
         {
             Console.WriteLine($"Sparks: compile failed (exit {result.ExitCode}), {milliseconds} ms");
             return 1;
         }
 
-        Console.WriteLine(StepLine(result.StdOut, milliseconds));
+        Console.WriteLine(StepLine(result.StdOut, milliseconds, discovery));
         return 0;
     }
 
     /// <summary>
-    /// 성공한 도구 출력의 <c>wrote K of M modules</c>·<c>program changed|unchanged</c> 줄로 단계 줄을 만든다(32.83절 d-D8). 두 줄이 없으면 계약
-    /// 위반 예외다.
+    /// 성공한 도구 출력의 <c>wrote K of M modules</c>·<c>program changed|unchanged</c> 줄로 단계 줄을 만든다(32.83절 d-D8). milliseconds는 도구
+    /// 시간, discovery는 패키지 뿌리 찾기 시간이다(2 s 측정의 구간 — 32.88절). 두 줄이 없으면 계약 위반 예외다.
     /// </summary>
-    public static string StepLine(string toolOutput, long milliseconds)
+    public static string StepLine(string toolOutput, long milliseconds, long discovery)
     {
         string? wrote = null;
         string? program = null;
@@ -237,6 +269,6 @@ internal static class SparksCompileRunner
             throw new InvalidOperationException("The Sparks compiler did not report the written modules and the program.");
         }
 
-        return string.Create(CultureInfo.InvariantCulture, $"Sparks: {wrote}, {program}, {milliseconds} ms");
+        return string.Create(CultureInfo.InvariantCulture, $"Sparks: {wrote}, {program}, {milliseconds} ms (package discovery {discovery} ms)");
     }
 }

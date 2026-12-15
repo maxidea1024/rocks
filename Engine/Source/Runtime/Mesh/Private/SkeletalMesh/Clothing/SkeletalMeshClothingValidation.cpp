@@ -455,6 +455,32 @@ Result<void> ValidateSkeletalMeshClothing(const SkeletalMesh& mesh,
         }
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 원본 LOD 천 바인딩(7.7.6절 — 진단 index = 원본 LOD, count = 바인딩 위치).
+    for (usize lod = 0; lod < mesh.sourceLods.Size(); ++lod) {
+        const Array<SkeletalMeshClothBinding>& bindings = mesh.sourceLods[lod].clothBindings;
+        for (usize position = 0; position < bindings.Size(); ++position) {
+            const SkeletalMeshClothBinding& binding = bindings[position];
+            bool valid = (position == 0 || binding.section > bindings[position - 1].section) &&
+                         binding.dataIndex < mesh.clothing.Size();
+            for (usize earlier = 0; valid && earlier < position; ++earlier) {
+                valid = bindings[earlier].dataIndex != binding.dataIndex;
+            }
+
+            if (valid) {
+                const Array<int32>& lodMap = mesh.clothing[binding.dataIndex].lodMap;
+                valid = lod < lodMap.Size() && lodMap[lod] >= 0 &&
+                        static_cast<uint32>(lodMap[lod]) == binding.clothLod;
+            }
+
+            if (!valid) {
+                return mesh_render_checks::Corrupt(failure, MeshIssue::ClothSourceBinding,
+                                                   static_cast<uint32>(lod), position);
+            }
+        }
+    }
+#endif
+
     return Result<void>::Success();
 }
 
