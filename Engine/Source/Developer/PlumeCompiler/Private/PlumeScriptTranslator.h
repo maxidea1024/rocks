@@ -378,7 +378,8 @@ private:
     FrontCodeValue CodeConstruct(FrontCodeContext& context, const PlumeCodeNode& at,
                                  Span<const FrontCodeValue> arguments) noexcept;
 
-    // Plume 코드 내장 함수(PlumeScriptTranslatorCodeCalls.cpp — 6.12.9절 내장 함수 표, PU4d4b1).
+    // Plume 코드 내장 함수(PlumeScriptTranslatorCodeCalls.cpp — 6.12.9절 내장 함수 표, PU4d4b1·
+    // PU4d4b2).
     // 표에 없으면 CodeUnknownFunction, 인자가 맞지 않으면 CodeArgumentMismatch(오류 값)다.
     FrontCodeValue CodeCall(FrontCodeContext& context, const PlumeCodeNode& at,
                             Span<const FrontCodeValue> arguments) noexcept;
@@ -390,6 +391,16 @@ private:
                                FrontCodeType shape, PlumeIrType base) noexcept;
     FrontCodeValue CodeCallMul(FrontCodeContext& context, const PlumeCodeNode& at,
                                Span<const FrontCodeValue> arguments) noexcept;
+    // 난수 rand·rand_float·rand_int(seed 없는 판은 성분마다, seed 판은 그래프 SeededRand
+    // 낮추기 — 호출 번호 c가 는다)다.
+    FrontCodeValue CodeCallRandom(FrontCodeContext& context, const PlumeCodeNode& at,
+                                  FrontCodeFunction kind, StringView opName,
+                                  Span<const FrontCodeValue> arguments,
+                                  FrontCodeType shape) noexcept;
+    // 해시 hash·hash_float(인자 2–8개를 왼쪽부터 접는 그래프 Hash 낮추기)다.
+    FrontCodeValue CodeCallHash(FrontCodeContext& context, const PlumeCodeNode& at,
+                                FrontCodeFunction kind, StringView opName,
+                                Span<const FrontCodeValue> arguments) noexcept;
     // 4×4 행렬의 전치다(성분 재배치 — 성분 형 그대로).
     FrontCodeValue CodeTranspose(const FrontCodeValue& matrix) noexcept;
     // 연산 표 줄 opName을 성분마다 스칼라 값(성분 형 base, 결과 result)으로 부른다.
