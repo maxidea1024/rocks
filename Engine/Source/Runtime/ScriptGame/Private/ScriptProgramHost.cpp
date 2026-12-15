@@ -26,7 +26,15 @@ ScriptProgramHost::ScriptProgramHost(Allocator& allocator) noexcept
     : allocator_(allocator), programs_(allocator), session_(allocator), programFile_(allocator) {
 }
 
-ScriptProgramHost::~ScriptProgramHost() = default;
+ScriptProgramHost::~ScriptProgramHost() {
+    // 열린 session의 등록은 runtime 함수표를 가리킨다(32.104절 리뷰 nit 3 — 계약 위반을 크게).
+    if (IsOpen()) {
+        Log::Fatal(LogScriptGame,
+                   "ScriptProgramHost {Path} was destroyed while open; Close it "
+                   "after the last World ends",
+                   programFile_.View());
+    }
+}
 
 Result<const ScriptProgram*> ScriptProgramHost::Keep(UniquePtr<ScriptProgram> program) noexcept {
     const ScriptProgram* pointer = program.Get();
@@ -80,6 +88,12 @@ Result<void> ScriptProgramHost::Open(StringView programFile, const ScriptProgram
     }
 
     opened_ = true;
+    if (bridges.windowActions && bridges.actions != nullptr) {
+        Log::Error(LogScriptGame, "ScriptProgramHost::Open got both an action dictionary and the "
+                                  "window dictionary mode; give one of them");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (auto assigned = programFile_.TryAssign(programFile); !assigned) {
         return assigned;
     }
@@ -138,6 +152,8 @@ Result<void> ScriptProgramHost::ReloadProgram() noexcept {
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
+    // 적용된 대기 요청이 있으면 그 세대가 기준이다(32.104절 리뷰 S1).
+    SettlePending();
     StringBuilder<HostReasonInlineBytes> reason(allocator_);
     auto loaded = ScriptProgram::Load(platform::PhysicalFileSystem(), programFile_.View(), reason);
     if (!loaded) {
@@ -178,7 +194,7 @@ Result<void> ScriptProgramHost::ReloadProgram() noexcept {
     return Result<void>::Success();
 }
 
-void ScriptProgramHost::Collect() noexcept {
+void ScriptProgramHost::SettlePending() noexcept {
     // 대기 요청이 풀렸으면(적용·거부 — 요청 칸은 하나이고 이 host만 채운다) 세대를 옮긴다.
     if (pending_ != nullptr && !session_.ReloadPending()) {
         if (session_.LastReload().error == ErrorCode::None) {
@@ -187,7 +203,10 @@ void ScriptProgramHost::Collect() noexcept {
 
         pending_ = nullptr;
     }
+}
 
+void ScriptProgramHost::Collect() noexcept {
+    SettlePending();
     // 현재·대기 밖의 세대는 runtime이 옛 bytecode를 놓은 뒤 한꺼번에 놓는다(e-D9 S4).
     const usize held = (current_ != nullptr ? 1 : 0) + (pending_ != nullptr ? 1 : 0);
     if (programs_.Size() <= held || session_.HoldsReplacedBytecode()) {
