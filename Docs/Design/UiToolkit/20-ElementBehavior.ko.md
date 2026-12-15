@@ -233,6 +233,7 @@
   - cache root 빠른 경로를 다시 쓰고, volatile Element만 다시 그린다.
   - volatile 여부 변경(`SetVolatile`·`SetForceVolatile`)은 그 Element만 Paint로 무효화한다(UE `SWidget::Invalidate`가 Volatility를 PaintAndVolatility로 넓히고 fast path는 그 위젯의 `UpdateFastPathVolatility`만 한다 — SWidget.cpp 1317–1359행). 그리기 계획 revision은 올리지 않는다. 대신 자신과 조상의 volatility revision을 올린다. cache root는 계획이 같고 volatility revision만 다르면 다시 기록하지 않고 항목의 `everyFrame`(자기 volatile 또는 부모 본문 항목의 `everyFrame`)과 volatile 목록만 트리 순서로 다시 계산한다. 형제는 다시 그리지 않는다. 다시 비volatile이 된 Element는 Paint 무효화로 한 번 더 기록되어 캐시에 최신 모양이 남는다.
   - 기본 경로(창 전체 cache 꺼짐)의 다시 그린 Element 수를 센다.
+  - **RenderTransform 변경(47장 UP4b에서 정함).** UE는 그 위젯에 `Layout | RenderTransform`을 걸고(`SWidget.cpp` 191행) fast path가 원하는 크기와 상관없이 부모에 Layout을 건다(`WidgetProxy.cpp` 164행 — 자식 기하는 부모 ArrangeChildren으로만 다시 얻는다). Rocks는 원하는 크기를 다시 재지 않고 배치만 다시 한다(`InvalidateArrangement` — 조상 사슬이 다시 배치하고 할당이 같은 형제는 건너뛴다). render 변환은 원하는 크기를 바꾸지 않으므로 결과 기하는 같고 처리 횟수만 다르다(의도한 차이 — 시험 `UiFramework_ParityRenderTransformRearrangesWithoutMeasure`).
   - 보이기 묶음 평가 순서(20.6절)와 Hidden 하위 트리 갱신을 본다.
 - **UV3 입력 라우팅.**
   - 전처리기 구간과 capture를 본다.
@@ -256,7 +257,6 @@
   - 규칙 6종, 사용자 2명, 비활성·접힘 Element 포함 장면을 본다.
 - **구현(UW8i) — 남은 항목.** 시험은 `BehaviorParityTests`(UV2 같은 값·보이기·크기 불변·cache root·volatile·기본 경로, UV3 tunnel·bubble·보이기 5종, UV4 Explicit·Custom·사용자 둘·tab 순서)와 단계별 시험(`FrameClockTests`·`HitOrderTests`·`DisabledHitTests`·`VisibilityBindingTests`·`KeyNavigationTests`·`NavigationSearchTests`·`StyleRegistryTests`)이다. 다음은 이 단계에서 시험하지 못했다.
   - 전처리기 구간과 IME 조합 중 게임 전처리기: 이 단계 때는 전처리기가 없었다. 전처리기는 44장에서 `Application::AddInputPreprocessor`로 들어왔다. 처리·미처리 구간은 47장 UP2 UE 실행 기준값으로 시험한다. IME 조합 중 게임 전처리기는 UE 화면 없는 실행에서 조합을 만들 수 없어 소스 근거 기준값으로 남긴다(47.7절).
-  - RenderTransform 변경: 지금은 자기 배치만 다시 한다(부모 재측정 없음). UE 무효화 사유 정규화(`EInvalidateWidgetReason`)와 대조해 부모 Layout이 맞는지 정한 뒤 시험한다.
   - modal 창: 기능이 생길 때 더한다.
 - **UE 실행 기준값(UD6).** UE 5.8로 빌드한 덤프 프로그램 결과는 UE 빌드 환경이 필요해 이 단계에서 만들지 않는다. 소스 근거 기준값만 둔다. 덤프는 UT1 판정 때 한다(10장 위험 목록에 남긴다). 설계는 47장이다.
 
