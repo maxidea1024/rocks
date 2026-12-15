@@ -2,6 +2,7 @@
 
 #include "PlumeNumericOutput.h"
 #include "PlumeOpLowering.h"
+#include "PlumeVmIntRules.h"
 
 #include <Base/NumericLimits.h>
 #include <Meta/GeneratedType.h>
@@ -71,32 +72,6 @@ constexpr int32 OpsHashMultiplier = 0x27D4EB2D;
 constexpr int32 OpsHashShiftFinal = 15;
 constexpr int32 OpsHashSecondMultiplier = 31;
 
-// 2의 보수 감김 정수 연산이다(HLSL int와 같다).
-int32 OpsWrapAdd(int32 a, int32 b) noexcept {
-    return static_cast<int32>(static_cast<uint32>(a) + static_cast<uint32>(b));
-}
-
-int32 OpsWrapSub(int32 a, int32 b) noexcept {
-    return static_cast<int32>(static_cast<uint32>(a) - static_cast<uint32>(b));
-}
-
-int32 OpsWrapMul(int32 a, int32 b) noexcept {
-    return static_cast<int32>(static_cast<uint32>(a) * static_cast<uint32>(b));
-}
-
-// VM divi 규칙이다(UE VVM_SafeIntDivide — 0으로 나누면 0, INT32_MIN / −1은 INT32_MAX).
-int32 OpsSafeDivide(int32 a, int32 b) noexcept {
-    if (b == 0) {
-        return 0;
-    }
-
-    if (a == NumericLimits<int32>::Min() && b == -1) {
-        return NumericLimits<int32>::Max();
-    }
-
-    return a / b;
-}
-
 // 둘 비교의 접기다(UE: 입력이 둘이 아니면 0).
 int32 OpsFoldCompare(PlumeOpFold fold, Span<const int32> values) noexcept {
     if (values.Size() != OpsBinaryInputs) {
@@ -125,13 +100,13 @@ int32 OpsFoldCompare(PlumeOpFold fold, Span<const int32> values) noexcept {
 int32 OpsFoldStep(PlumeOpFold fold, int32 result, int32 value) noexcept {
     switch (fold) {
     case PlumeOpFold::Add:
-        return OpsWrapAdd(result, value);
+        return VmIntAdd(result, value);
     case PlumeOpFold::Subtract:
-        return OpsWrapSub(result, value);
+        return VmIntSub(result, value);
     case PlumeOpFold::Multiply:
-        return OpsWrapMul(result, value);
+        return VmIntMul(result, value);
     case PlumeOpFold::Divide:
-        return OpsSafeDivide(result, value);
+        return VmIntDivide(result, value);
     case PlumeOpFold::And:
         return result != 0 && value != 0 ? 1 : 0;
     default:
@@ -166,9 +141,9 @@ bool OpsFoldStatic(PlumeOpFold fold, Span<const int32> values, int32& out) noexc
         if (values.Size() != OpsUnaryInputs) {
             out = 0;
         } else if (fold == PlumeOpFold::OneMinus) {
-            out = OpsWrapSub(1, values[0]);
+            out = VmIntSub(1, values[0]);
         } else if (fold == PlumeOpFold::Negate) {
-            out = OpsWrapSub(0, values[0]);
+            out = VmIntSub(0, values[0]);
         } else {
             out = values[0] == 0 ? 1 : 0;
         }
@@ -993,8 +968,8 @@ void PlumeScriptTranslator::OpRand(PlumeIrValue seed1, PlumeIrValue seed2, Plume
     } else {
         // rand4: int4(s4, s1, s2, s3) × 1664525 + 1013904223(s4 항은 컴파일 때 감김 계산).
         lanes = OpsRand4Width;
-        v[0] = builder_.ConstantInt(
-            OpsWrapAdd(OpsWrapMul(counter, OpsRandMultiplier), OpsRandIncrement));
+        v[0] =
+            builder_.ConstantInt(VmIntAdd(VmIntMul(counter, OpsRandMultiplier), OpsRandIncrement));
         v[1] = lcg(seed1);
         v[2] = lcg(seed2);
         v[3] = lcg(seed3);

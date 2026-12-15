@@ -40,8 +40,20 @@ uint32 RemapGameplayHandles(Array<ObjectHandle>& handles, ActorRegenerationRemap
 } // namespace
 
 uint32 Controller::RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept {
-    const uint32 changed = RemapRegenerationHandle(pawn_, remap, user) +
-                           RemapRegenerationHandle(playerState_, remap, user);
+    uint32 changed = RemapRegenerationHandle(pawn_, remap, user) +
+                     RemapRegenerationHandle(playerState_, remap, user);
+    // 이동 component만 재생성되면 그 tick 간선은 옛 component와 함께 사라졌다 — 새 component에
+    // 다시 건다(파생 간선 포함 — AiController의 경로 추종, 41.2절).
+    ObjectHandle movement = tickMovement_;
+    if (RemapRegenerationHandle(movement, remap, user) != 0) {
+        tickMovement_ = {};
+        if (!pawn_.IsNull()) {
+            AddPawnTickDependency(pawn_);
+        }
+
+        ++changed;
+    }
+
     return changed + Actor::RemapRegenerationHandles(remap, user);
 }
 
@@ -78,7 +90,10 @@ uint32 PlayerController::RemapRegenerationHandles(ActorRegenerationRemap remap,
 }
 
 uint32 CameraDirector::RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept {
-    uint32 changed = 0;
+    // 대상 칸과 받은 목록을 함께 옮겨 view target hook 짝을 지킨다(37.3절 — UE ViewTarget·
+    // PendingViewTarget은 반사 참조다).
+    uint32 changed = RemapRegenerationHandle(current_.target, remap, user) +
+                     RemapRegenerationHandle(pending_.target, remap, user);
     for (ObjectHandle& notified : notified_) {
         changed += RemapRegenerationHandle(notified, remap, user);
     }
@@ -87,19 +102,39 @@ uint32 CameraDirector::RemapRegenerationHandles(ActorRegenerationRemap remap, vo
 }
 
 uint32 AiController::RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept {
-    const uint32 changed = RemapRegenerationHandle(brain_, remap, user) +
-                           RemapRegenerationHandle(blackboard_, remap, user) +
-                           RemapRegenerationHandle(perceptionComponent_, remap, user) +
-                           RemapRegenerationHandle(gameplayTasks_, remap, user);
+    // focus 칸은 옮기지 않는다(UE FocusInformation도 반사 밖 약한 참조 — 41.2절).
+    uint32 changed = RemapRegenerationHandle(brain_, remap, user) +
+                     RemapRegenerationHandle(blackboard_, remap, user) +
+                     RemapRegenerationHandle(perceptionComponent_, remap, user);
+    // 주장 Event 구독은 옛 component와 함께 사라졌다 — 새 component에 다시 건다.
+    ObjectHandle tasks = gameplayTasks_;
+    if (RemapRegenerationHandle(tasks, remap, user) != 0) {
+        gameplayTasks_ = tasks;
+        claimedSubscription_ = {};
+        if (!tasks.IsNull()) {
+            AttachGameplayTasks(PawnHandle());
+        }
+
+        ++changed;
+    }
+
     return changed + Controller::RemapRegenerationHandles(remap, user);
 }
 
 uint32 PathFollowingComponent::RemapRegenerationHandles(ActorRegenerationRemap remap,
                                                         void* user) noexcept {
-    uint32 changed = RemapRegenerationHandle(navMovement_, remap, user) +
-                     RemapRegenerationHandle(destinationActor_, remap, user) +
+    uint32 changed = RemapRegenerationHandle(destinationActor_, remap, user) +
                      RemapRegenerationHandle(currentCustomLink_, remap, user) +
                      RemapRegenerationHandle(moveSegmentCustomLink_, remap, user);
+    // 이동 연결은 양방향이다 — 새 이동 component에 이 경로 추종을 다시 알린다(SetNavMovement,
+    // 옛 component는 끝나 풀 것이 없다).
+    ObjectHandle movement = navMovement_;
+    if (RemapRegenerationHandle(movement, remap, user) != 0) {
+        navMovement_ = {};
+        SetNavMovement(movement);
+        ++changed;
+    }
+
     // 부딪힘 구독은 옛 Pawn과 함께 사라졌다 — 새 Pawn에 다시 건다(41.2절).
     ObjectHandle pawn = hitPawn_;
     if (RemapRegenerationHandle(pawn, remap, user) != 0) {
@@ -142,7 +177,8 @@ uint32 CharacterMovementComponent::RemapRegenerationHandles(ActorRegenerationRem
     }
 
     if (rebase) {
-        changed += base != movementBase_ ? 1u : 0u;
+        // base 칸이나 간선 선행이 바뀌었다 — 다시 건 것 하나로 센다.
+        ++changed;
         RemoveBaseTickPrerequisites();
         movementBase_ = base;
         if (!base.IsNull() && IsDynamicBase(base)) {
