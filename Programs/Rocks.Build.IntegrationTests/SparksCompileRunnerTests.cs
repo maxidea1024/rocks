@@ -60,10 +60,12 @@ internal static class SparksCompileRunnerTests
         Write(project, "Saved/Copy/SparksPackage.json5", PackageManifest);
         // Intermediate/는 편집기가 실행 중에 쓰는 곳이라 게임 입력이 아니다(32.91절 f3r-D2).
         Write(project, "Intermediate/Copy/SparksPackage.json5", PackageManifest);
+        // 최상위만 빠진다: 하위 폴더 이름이 Intermediate인 패키지는 찾는다.
+        Write(project, "Content/Intermediate/SparksPackage.json5", PackageManifest);
         Write(project, "Build/Output/Copy/SparksPackage.json5", PackageManifest);
         Write(project, "Sdk/Templates/SparksPackage.json5", PackageManifest);
         IReadOnlyList<string> roots = SparksCompileRunner.PackageRoots(project, output, sdk);
-        string[] expected = [Path.Combine(project, "Content", "Ui"), Path.Combine(project, "Plugins", "Weapons", "Sparks"), Path.Combine(project, "Scripts", "Ai")];
+        string[] expected = [Path.Combine(project, "Content", "Intermediate"), Path.Combine(project, "Content", "Ui"), Path.Combine(project, "Plugins", "Weapons", "Sparks"), Path.Combine(project, "Scripts", "Ai")];
         Require(roots.SequenceEqual(expected.Order(StringComparer.Ordinal)),
             "package roots are " + string.Join(", ", roots) + "; expected " + string.Join(", ", expected));
         Require(SparksCompileRunner.PackageRoots(Path.Combine(project, "Plugins"), output, sdk).Count == 1, "a project folder below the packages finds one root");
