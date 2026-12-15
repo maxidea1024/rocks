@@ -157,7 +157,7 @@ Result<void> PointLight::InitSubobjectDefaults(SubobjectDefaultsContext& context
 
 - 구현(PF1c2): `TypeLease::ResolveSubobjectDefaults`(ObjectRuntime — 타입 레코드의 `subobjectDefaults` 슬롯, `ResolveClassDefaults`와 같은 생성 잠금·게시·실패 기억), `AcquireSubobjectDefaults`(ObjectSerialization ClassDefaults.cpp — builder `BuildSubobjectDefaults`), hook 사슬 호출은 `ApplySubobjectDefaults`(ObjectRuntime — instancing과 공용). 소유 클래스가 추상이거나 subobject 타입이 추상·불완전 배치·손 함수표면 그 이유로 Unsupported이고 그 노드는 기준 없이 전부 쓴다. 소유 클래스 등록은 표의 subobject 타입 레코드를 의존으로 잡는다(먼저 등록돼 있어야 하고 — 아니면 `NotFound`, MetaCompiler가 subobject 타입을 소유 클래스보다 먼저 등록한다 — 소유 클래스가 등록된 동안 해제할 수 없다): subobject 타입을 다시 등록해 캐시된 레코드가 낡는 일이 없다.
 - 키 (소유 TypeId, SubobjectGuid). 소유 타입 하나의 레코드를 한꺼번에 만든다: 임시 소유 인스턴스와 표의 subobject 타입 임시 인스턴스를 생성자로 만들고, 체인을 기록 모드로 부른 뒤 subobject마다 인코딩한다(이벤트 필드는 클래스 레코드처럼 건너뛴다). 두 번 만들어 비교한다(결정성). 소유 타입 레코드와 같은 캐시·실패 기억 규칙(RCM A5a)을 쓴다.
-- 지문 = `ContentHash`(레코드 byte, 구성, codec wire 버전 — `ClassDefaults.cpp:353`) — 클래스 레코드 지문과 같은 구성 규칙. `WorldTypeFingerprints`(`WorldBody.cpp:395–416`)가 모아 본문 쿠킹 유도 키와 PrefabRevision에 넣는다. PF1f부터 항목 형 TypeId도 입력이다([16.40절](32-Pf1fSubobjectClass.ko.md) SC7).
+- 지문 = `ContentHash`(레코드 byte, 구성, codec wire 버전 — `ClassDefaults.cpp:353`) — 클래스 레코드 지문과 같은 구성 규칙. `WorldTypeFingerprints`(`WorldBody.cpp:395–416`)가 모아 본문 쿠킹 유도 키와 PrefabRevision에 넣는다. 레코드 header(schema Guid)가 표 항목 형 TypeId를 담으므로 형 교체(PF1f)도 지문을 바꾼다([16.40절](32-Pf1fSubobjectClass.ko.md) SC7).
 - **노드별 기준**(PF1c2 — 저장): 종류 1로 쓰일 노드는 subobject 기본값 레코드, 그 밖은 클래스 레코드를 기준으로 쓴다(`GraphBaseline` 열거는 그대로 — 구성만 고르고 노드별 선택은 저장이 한다). 되돌리기(`PlanRevert`)와 기본값 조회의 노드별 기준은 쓰는 곳(편집 World의 Actor 편집 — PF5)이 생길 때 원형 기준 일반화(PF4)와 함께 넓힌다.
 
 ### 10.7 World

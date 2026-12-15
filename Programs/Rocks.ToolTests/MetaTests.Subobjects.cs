@@ -207,8 +207,17 @@ internal static partial class MetaTests
             SubobjectClassSource("SubobjectClass(body = \"::probe::EdScene\")", "ROCKS_CLASS(EditorOnly)\nclass EdScene : public ScenePart {\nROCKS_GENERATED_BODY()\n};\n"),
             SubobjectClassSource("SubobjectClass(body = \"::probe::FancyPart\")", otherScene, swap2Specifiers: "SubobjectClass(body = \"::probe::OtherScene\")"),
             SubobjectClassSource("SubobjectClass(body = \"::probe::Nope\")"),
-            SubobjectClassSource("SubobjectClass(body = \"::probe::Unreflected\")", "struct Unreflected : ScenePart {\nusing ScenePart::ScenePart;\n};\n")],
+            SubobjectClassSource("SubobjectClass(body = \"::probe::Unreflected\")", "struct Unreflected : ScenePart {\nusing ScenePart::ScenePart;\n};\n"),
+            // 교체하는 클래스 자신, 리플렉션 struct·enum, C++ 별칭 철자(두 앞단 모두 거부 — 16.40.3).
+            SubobjectClassSource("SubobjectClass(body = \"::probe::Swap\")"),
+            SubobjectClassSource("SubobjectClass(body = \"::probe::Blob\")", "ROCKS_STRUCT()\nstruct Blob {\nROCKS_GENERATED_BODY()\nROCKS_PROPERTY() rocks::int32 value = 0;\n};\n"),
+            SubobjectClassSource("SubobjectClass(body = \"::probe::Tint\")", "ROCKS_ENUM()\nenum class Tint : rocks::uint8 { Dark = 0 };\n"),
+            SubobjectClassSource("SubobjectClass(body = \"::probe::FancyAlias\")", "using FancyAlias = FancyPart;\n")],
             "RMC3002", "SubobjectClass");
+        // 묶음 안 키 중복은 지정자 Parse의 일반 오류다.
+        AddRejectGroup(context, "Meta.SubobjectClassDuplicateKey", [
+            SubobjectClassSource("SubobjectClass(body = \"::probe::FancyPart\", body = \"::probe::FancierPart\")")],
+            "RMC2000", "duplicate specifier");
         // 지정자 모양(RMC3001): 빈 묶음, 문자열이 아닌 값.
         AddRejectGroup(context, "Meta.SubobjectClassSpecifier", [
             SubobjectClassSource("SubobjectClass()"),

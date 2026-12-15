@@ -380,6 +380,17 @@ public:
     // Fatal.
     bool IsNativeA(const void* nativeType) const noexcept;
 
+    // 이 클래스의 펼친 선언 subobject 표 index 항목이 만드는 형(상속 항목이면 SubobjectClass 교체
+    // 형일 수 있다 — Docs/Design/Prefab 16.40절)이 nativeType(NativeTypeKey<U>())의 C++ 타입이거나
+    // 그 파생인지다. 표의 형 기록(등록 때 잡은 의존 레코드)의 base 사슬을 본다. index가 범위 밖이면
+    // false다. 빈 lease는 Fatal이다.
+    //
+    // 사용 예(SubobjectDefaultsContext::With<U>가 쓴다):
+    //   if (!ownerType.SubobjectIsNativeA(index, NativeTypeKey<CrowdFollowingComponent>())) {
+    //       return Result<void>::Failure(ErrorCode::InvalidArgument);
+    //   }
+    bool SubobjectIsNativeA(usize index, const void* nativeType) const noexcept;
+
     bool IsValid() const noexcept {
         return record_ != nullptr;
     }

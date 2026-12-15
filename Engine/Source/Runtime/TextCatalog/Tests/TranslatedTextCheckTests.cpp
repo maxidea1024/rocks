@@ -732,4 +732,84 @@ TEST(TranslatedText_ScriptMismatchCountsOnlyLiteralText) {
     CHECK(checker.Findings().IsEmpty());
 }
 
+// 글자 그대로의 문구(pattern = false — 메타데이터, LZ5a2b)로 검사한다. 실패하면 Fatal이다.
+void CheckLiteral(TranslatedTextChecker& checker, StringView culture, StringView source,
+                  StringView text, bool reviewed = false) noexcept {
+    TranslatedTextSource original{source, {}, 0};
+    original.pattern = false;
+    if (!checker.Check(original, text, MakeCulture(culture), reviewed)) {
+        platform::Fatal("The test check failed");
+    }
+}
+
+// 메타데이터 문구는 서식이 아니므로 규칙 1·2·9·10·11·14만 본다(7.2절 "LZ5a2b 구현 규칙").
+TEST(TranslatedText_LiteralTextKeepsOnlyTextRules) {
+    TranslatedTextChecker checker;
+
+    // 서식 문법 오류인 원문도 글자다(서식 모드면 InvalidArgument).
+    CheckLiteral(checker, "ko", "Use {Name", "{Name 사용");
+    CHECK(checker.Findings().IsEmpty());
+    // 3 문법 오류, 4 인자 이름, 7 전각 괄호, 8 josa를 보지 않는다.
+    CheckLiteral(checker, "en-GB", "Count {Count}", "{Count, plural, other {#}");
+    CHECK(checker.Findings().IsEmpty());
+    CheckLiteral(checker, "ko", "{Count} files", "{Amount} 파일");
+    CHECK(checker.Findings().IsEmpty());
+    CheckLiteral(checker, "ko", "{Count} files",
+                 "\xEF\xBD\x9B"
+                 "Count"
+                 "\xEF\xBD\x9D"
+                 "개");
+    CHECK(checker.Findings().IsEmpty());
+    CheckLiteral(checker, "en-GB", "Open {Name}", "Open {Name, josa, 을}");
+    CHECK(checker.Findings().IsEmpty());
+    // 13 복수 범주도 보지 않는다(서식 모드면 few·many 두 오류).
+    CheckLiteral(checker, "ru", "{Count, plural, one {# file} other {# files}}",
+                 "{Count, plural, one {# файл} other {# файлов}}");
+    CHECK(checker.Findings().IsEmpty());
+
+    // 1 UTF-8·빈 번역, 2 보이지 않는 문자는 오류다.
+    CheckLiteral(checker, "ko", "Open", "열기 \xC3\x28");
+    CHECK(CountIssues(checker, TranslatedTextIssue::InvalidUtf8) == 1);
+    CheckLiteral(checker, "ko", "Open", "");
+    CHECK(CountIssues(checker, TranslatedTextIssue::EmptyText) == 1);
+    CheckLiteral(checker, "ko", "Open",
+                 "열"
+                 "\xE2\x80\x8B"
+                 "기");
+    CHECK(checker.ErrorCount() == 1);
+    // 9 리치 텍스트 태그는 오류, 10 앞뒤 공백·11 원문 복사·14 문자 체계는 경고다.
+    CheckLiteral(checker, "ko", "Press <b>Save</>", "저장을 누르세요");
+    CHECK(CountIssues(checker, TranslatedTextIssue::RichTextTags) == 1);
+    CHECK(checker.ErrorCount() == 1);
+    CheckLiteral(checker, "ko", "Name: ", "이름:");
+    CHECK(CountIssues(checker, TranslatedTextIssue::Whitespace) == 1);
+    CheckLiteral(checker, "ko", "OK", "ok");
+    CHECK(CountIssues(checker, TranslatedTextIssue::UntranslatedCopy) == 1);
+    CheckLiteral(checker, "ja", "Open file", "파일 열기");
+    CHECK(CountIssues(checker, TranslatedTextIssue::ScriptMismatch) == 1);
+    CHECK(checker.ErrorCount() == 0);
+    // 중괄호는 글자다: 짝 없는 `{` 뒤나 `{}` 안의 글자도 11·14가 센다.
+    CheckLiteral(checker, "ko", "{OK}", "{OK}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::UntranslatedCopy) == 1);
+    CheckLiteral(checker, "ja", "{Open file", "{파일 열기");
+    CHECK(CountIssues(checker, TranslatedTextIssue::ScriptMismatch) == 1);
+    // 검수 끝이면 11·14를 끈다.
+    CheckLiteral(checker, "ko", "OK", "ok", true);
+    CHECK(checker.Findings().IsEmpty());
+    CheckLiteral(checker, "ja", "Open file", "파일 열기", true);
+    CHECK(checker.Findings().IsEmpty());
+
+    // args 선언·글자 수 한도는 서식 문구만 갖는다(호출 계약).
+    const TextArgumentDeclaration declared[] = {{"Count", TextArgumentKind::Number}};
+    TranslatedTextSource withArgs{"{Count}", Span<const TextArgumentDeclaration>(declared), 0};
+    withArgs.pattern = false;
+    CHECK(checker.Check(withArgs, "{Count}", MakeCulture("ko"), false).Error() ==
+          ErrorCode::InvalidArgument);
+    TranslatedTextSource limited{"OK", {}, 2};
+    limited.pattern = false;
+    CHECK(checker.Check(limited, "확인", MakeCulture("ko"), false).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(checker.Findings().IsEmpty());
+}
+
 } // namespace translated_text_check_tests_file

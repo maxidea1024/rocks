@@ -21,6 +21,7 @@ namespace {
 // 별칭 등록용 TypeId다(원본 스키마를 복사해 다른 ID로 등록한다 — 도구 이름은 비운다).
 constexpr TypeId AliasType{0x5355424F424A4543ULL, 1};
 constexpr TypeId AliasChildType{0x5355424F424A4543ULL, 2};
+constexpr TypeId AliasGrandChildType{0x5355424F424A4543ULL, 3};
 
 Guid FieldIdOf(const TypeSchema& schema, const char* name) noexcept {
     for (const FieldSchema& field : schema.fields) {
@@ -349,6 +350,48 @@ TEST(DefaultSubobject_RegistrationAllowsDerivedReplacement) {
     CHECK(after.Value().Schema().subobjects[PlainIndex].type == labeled);
     CHECK(!before.Value().HasSameObjectLayout(after.Value()));
     CHECK(!after.Value().HasSameObjectLayout(before.Value()));
+}
+
+// 두 층 교체(16.40.2 SC3): 둘째 층은 첫 층이 바꾼 실효 형을 기준으로 본다. 첫 층(AliasChildType)이
+// plain을 SubobjectLabeledPart로 바꾸면, 그 아래 층(자기 필드·항목 없음 — 필드 목록은 상속을 펼친
+// 것이라 같다)은 그 형을 그대로 이어받을 수 있고, 필드 T(SubobjectPart)로 되돌리면 TypeMismatch다
+// (base 방향).
+TEST(DefaultSubobject_RegistrationReplacementIsMonotonic) {
+    SystemAllocator allocator;
+    const TypeSchema& child = GeneratedType<SubobjectOwnerChild>::Schema();
+    constexpr usize PlainIndex = 2;
+    constexpr usize EntryCount = 4;
+    const TypeId labeled = TypeIdOf<reflection_fixture::SubobjectLabeledPart>();
+    const auto attempt = [&](TypeId grandPlain) noexcept {
+        TypeRegistry types(allocator);
+        if (!RegisterParts(types) || !GeneratedType<SubobjectOwner>::Register(types) ||
+            !GeneratedType<reflection_fixture::ValidRange>::Register(types) ||
+            !GeneratedType<reflection_fixture::SubobjectLabeledPart>::Register(types)) {
+            return SetupFailed;
+        }
+
+        SubobjectSchema middle[EntryCount] = {child.subobjects[0], child.subobjects[1],
+                                              child.subobjects[2], child.subobjects[3]};
+        middle[PlainIndex].type = labeled;
+        TypeSchema middleSchema = Alias(child, AliasChildType);
+        middleSchema.subobjects = Span<const SubobjectSchema>(middle, EntryCount);
+        if (!types.Register(middleSchema, GeneratedType<SubobjectOwnerChild>::Ops())) {
+            return SetupFailed;
+        }
+
+        SubobjectSchema grand[EntryCount] = {middle[0], middle[1], middle[2], middle[3]};
+        grand[PlainIndex].type = grandPlain;
+        TypeSchema grandSchema = Alias(child, AliasGrandChildType);
+        grandSchema.baseType = AliasChildType;
+        grandSchema.subobjects = Span<const SubobjectSchema>(grand, EntryCount);
+        // 아래 층의 native 기반은 중간 층(같은 C++ 형의 별칭)이다.
+        RuntimeTypeOps grandOps = GeneratedType<SubobjectOwnerChild>::Ops();
+        grandOps.nativeBaseType = grandOps.nativeType;
+        return ErrorOf(types.Register(grandSchema, Move(grandOps)));
+    };
+
+    CHECK(attempt(labeled) == ErrorCode::None);
+    CHECK(attempt(TypeIdOf<SubobjectPart>()) == ErrorCode::TypeMismatch);
 }
 
 TEST(DefaultSubobject_StructRejectsSubobjectData) {

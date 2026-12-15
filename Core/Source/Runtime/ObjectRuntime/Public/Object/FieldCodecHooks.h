@@ -76,7 +76,12 @@ enum class FieldDiagnosticKind : uint8 {
     // subobject 노드는 0), objectIndex는 노드 위치, value는 이유(UnknownNodeSkippedType·
     // UnknownNodeSkippedOuter·UnknownNodeSkippedRequiredTarget)다. 그 노드를 가리키던 값은 null로
     // 적용된다.
-    UnknownNodeSkipped
+    UnknownNodeSkipped,
+    // 그래프 로드가 선언 subobject 노드의 Record를 표 형이 아닌 형(저장 형)으로 읽었다 — 그
+    // 사이 소유 클래스의 SubobjectClass 교체가 바뀌었다(Docs/Design/Prefab 16.40.5절). objectType은
+    // 지금 표 형, valueType은 저장 형, objectIndex는 노드 위치다. 버전·migrate는 저장 형 기준이고
+    // 필드는 ID로 표 형에 읽는다(표 형에 없는 필드는 UnknownField). 로드는 실패하지 않는다.
+    SubobjectTypeChanged
 };
 
 // EventBindingDropped 진단의 이유(FieldDiagnostic::value)다.

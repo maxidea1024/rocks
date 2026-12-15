@@ -150,7 +150,8 @@ private:
 
 // 읽기 결과다. catalog의 culture는 언어 폴더 태그, revision은 이 프로세스에서 읽을 때마다 새
 // 값이다. 진단 순서: 원문 파일 읽기(루트 순, 루트 안은 이름 순) → 언어 파일 읽기(같은 순) → 키
-// 판정(원문에 없는 키·언어 파일 사이 중복·확정 전 — 언어 항목을 읽은 순).
+// 판정(원문에 없는 키·언어 파일 사이 중복·확정 전 — 언어 항목을 읽은 순). 루트마다 언어 폴더
+// 다음에 그 Meta 하위 폴더를 읽는다.
 struct TextCatalogReadResult {
     TextCatalogReadResult() noexcept : diagnostics(TextAllocator()) {
     }
@@ -165,10 +166,15 @@ struct TextCatalogReadResult {
 
 // roots(Localization 폴더 목록 — `<루트>/Content/Localization`, 엔진·프로젝트·플러그인 순으로
 // 앞이 먼저)에서 culture 언어 폴더의 catalog를 읽는다. 모든 루트의 `<루트>/en/*.json5`(원문
-// 언어 파일)를 먼저 읽어 키로 합치고, 모든 루트의 `<루트>/<culture>/*.json5`(언어 파일)를 읽는다
-// (폴더 안은 이름 순, 하위 폴더는 읽지 않는다). 폴더가 없는 루트는 그 몫이 빈 것이다. 키는 코드
-// 문구 키다(TextId = CodeKeyTextId(키)). 언어 파일의 culture 필드는 culture와 정규화해 같아야
-// 한다.
+// 언어 파일)와 `<루트>/en/Meta/*.json5`(메타데이터 원문 — TextCatalogMetadataFolder)를 먼저 읽어
+// 키로 합치고, 모든 루트의 `<루트>/<culture>/*.json5`(언어 파일)와 `<루트>/<culture>/Meta/*.json5`
+// 를 읽는다(폴더 안은 이름 순, 다른 하위 폴더는 읽지 않는다). 폴더가 없는 루트는 그 몫이 빈
+// 것이다. Meta 밖의 키는 코드 문구 키이고(TextId = CodeKeyTextId(키)) Meta의 키는 TextId 표준형
+// (TryParseMetadataTextKey — TextId는 읽은 값)이다. 범위가 틀린 키(Meta 밖의 표준형, Meta 안의
+// 표준형이 아닌 키)는 그 항목을 거부한다. 메타데이터 원문 항목은 source·context만 갖고 번역은
+// 글자 그대로 검사한다(서식 아님 — 7.2절 "LZ5a2b 구현 규칙"). 파일의 culture 필드는 바깥 언어
+// 폴더 태그와 정규화해 같아야 한다. Meta를 늘 읽으므로 메타데이터를 넣지 않을 쿠킹(7.6절)은
+// LZ5b2에서 읽기 선택을 더한다.
 //
 // 파일·항목 거부는 실패가 아니라 진단이다(7.2절 — 파일 머리, JSON5 문법, 항목 필드, 원문에 없는
 // 키, 언어 파일 사이 중복 키). 확정 항목의 revision은 translatedFrom의 revision이라 원문이

@@ -107,6 +107,17 @@ Result<void> ReportServiceDiagnostics(Array<TextCatalogDiagnostic>& diagnostics,
     return Result<void>::Success();
 }
 
+// path의 첫 '/' 자리다(없으면 ByteCount — 감시 경로는 루트 기준이고 '/'로 나뉜다).
+usize WatchFirstSlash(StringView path) noexcept {
+    for (usize index = 0; index < path.ByteCount(); ++index) {
+        if (path.Data()[index] == '/') {
+            return index;
+        }
+    }
+
+    return path.ByteCount();
+}
+
 } // namespace
 
 Result<UniquePtr<TextService>> TextService::Create(const TextServiceDesc& desc) noexcept {
@@ -657,14 +668,7 @@ void TextService::OnSettingsSynced(const config::SyncChanges& changes) noexcept 
 }
 
 bool TextService::IsWatchedPath(StringView path) const noexcept {
-    usize slash = path.ByteCount();
-    for (usize index = 0; index < path.ByteCount(); ++index) {
-        if (path.Data()[index] == '/') {
-            slash = index;
-            break;
-        }
-    }
-
+    const usize slash = WatchFirstSlash(path);
     const StringView folder = path.SliceBytes(0, slash);
     bool watched = IsLanguageFolderOf(folder, SourceCultureFolder);
     for (const String& language : languages_) {
@@ -680,26 +684,28 @@ bool TextService::IsWatchedPath(StringView path) const noexcept {
         return true;
     }
 
-    // 폴더 바로 아래 번역 파일만 읽는다(하위 폴더·다른 확장자는 읽지 않는다).
-    const StringView name = path.SliceBytes(slash + 1, path.ByteCount() - slash - 1);
-    for (usize index = 0; index < name.ByteCount(); ++index) {
-        if (name.Data()[index] == '/') {
+    // 폴더 바로 아래 번역 파일과 Meta 하위 폴더(자체와 그 바로 아래 번역 파일 — 7.2절 "LZ5a2b
+    // 구현 규칙")만 읽는다. 다른 하위 폴더·다른 확장자는 읽지 않는다.
+    StringView name = path.SliceBytes(slash + 1, path.ByteCount() - slash - 1);
+    const usize inner = WatchFirstSlash(name);
+    if (inner != name.ByteCount()) {
+        if (!EqualsIgnoringAsciiCase(name.SliceBytes(0, inner), TextCatalogMetadataFolder)) {
             return false;
         }
+
+        name = name.SliceBytes(inner + 1, name.ByteCount() - inner - 1);
+        if (WatchFirstSlash(name) != name.ByteCount()) {
+            return false;
+        }
+    } else if (EqualsIgnoringAsciiCase(name, TextCatalogMetadataFolder)) {
+        return true;
     }
 
     return name.EndsWith(TextCatalogFileExtension, StringComparison::CaseSensitive);
 }
 
 bool TextService::IsSourceTextPath(StringView path) noexcept {
-    usize slash = path.ByteCount();
-    for (usize index = 0; index < path.ByteCount(); ++index) {
-        if (path.Data()[index] == '/') {
-            slash = index;
-            break;
-        }
-    }
-
+    const usize slash = WatchFirstSlash(path);
     if (!EqualsIgnoringAsciiCase(path.SliceBytes(0, slash), SourceCultureFolder)) {
         return false;
     }
@@ -709,10 +715,8 @@ bool TextService::IsSourceTextPath(StringView path) noexcept {
     }
 
     const StringView name = path.SliceBytes(slash + 1, path.ByteCount() - slash - 1);
-    for (usize index = 0; index < name.ByteCount(); ++index) {
-        if (name.Data()[index] == '/') {
-            return false;
-        }
+    if (WatchFirstSlash(name) != name.ByteCount()) {
+        return false;
     }
 
     return name.EndsWith(TextCatalogFileExtension, StringComparison::CaseSensitive);
