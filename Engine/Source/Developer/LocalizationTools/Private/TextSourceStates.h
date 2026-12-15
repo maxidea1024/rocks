@@ -30,6 +30,10 @@ StringView TextSourceStateName(TextSourceState state) noexcept;
 // 이름을 상태로 되돌린다(대소문자 구분). 모르는 이름이면 거짓이다.
 bool TryParseTextSourceState(StringView name, TextSourceState& out) noexcept;
 
+// 키의 영역(첫 segment — 첫 `.` 앞, 없으면 키 전체)이다. text-status의 영역 줄과 CSV `area` 열이
+// 쓴다.
+StringView TextKeyArea(StringView key) noexcept;
+
 // 원문마다(inspection.sources 순) 상태를 고르고(위에서부터 처음 맞는 것: rejected → new →
 // unaccepted → stale → reviewed → needs-review → translated), 번역문을 보일 항목(entries 색인 —
 // 번역문이 있는 첫 항목, 없으면 IndexNone)을 채운다. 원문을 찾지 못한 항목의 상태

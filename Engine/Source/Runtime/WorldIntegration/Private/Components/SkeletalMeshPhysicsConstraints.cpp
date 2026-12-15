@@ -21,8 +21,7 @@
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 #include <WorldIntegration/Physics/PhysicsAssetShared.h>
-
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // SkeletalMeshComponent 래그돌 constraint API와 weld 루트 판정이다(Docs/Design/PhysicsModule 9.5절
 // 9 PH9d3c — UE SkeletalMeshComponentPhysics.cpp FindConstraintIndex·FindConstraintBoneName·

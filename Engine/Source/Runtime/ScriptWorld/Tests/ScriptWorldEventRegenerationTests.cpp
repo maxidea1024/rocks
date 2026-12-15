@@ -35,16 +35,29 @@ constexpr StringView SchemaText =
   { "name": "Scored", "id": @{EventBeacon.scored}, "parameters": [ { "name": "amount", "type": "int32" } ] } ] }
 ] })";
 
-// 첫 revision: Listener는 Source의 Scored를 받고, 종료 hook(Disable)은 Source를 Other로 바꾼다.
-constexpr StringView ProgramV1 = R"(class Listener : Actor {
+// 첫 revision: Listener는 Source의 Scored를 받고, 종료 hook(Disable)은 Source를 Other로 바꾸고
+// Counter(두 revision에서 같은 Tally — 재생성하지 않는다)의 Count를 올린다(hook이 돌았다는 표지).
+constexpr StringView ProgramV1 = R"(class Tally : Actor {
+    var Count: int32 = 0;
+
+    fn Bump() {
+        Count = Count + 1;
+    }
+}
+
+class Listener : Actor {
     var Source: EventBeacon?;
     var Other: EventBeacon?;
+    var Counter: Tally?;
     var Total: int32 = 0;
 
     on Source.Scored(amount: int32) { Total = Total + amount; }
 
     on Disable() {
         Source = Other;
+        if (let tally = Counter) {
+            tally.Bump();
+        }
     }
 }
 )";
@@ -54,15 +67,27 @@ constexpr StringView ProgramRebase = R"(open class Base : Actor {
     var Level: int32 = 7;
 }
 
+class Tally : Actor {
+    var Count: int32 = 0;
+
+    fn Bump() {
+        Count = Count + 1;
+    }
+}
+
 class Listener : Base {
     var Source: EventBeacon?;
     var Other: EventBeacon?;
+    var Counter: Tally?;
     var Total: int32 = 0;
 
     on Source.Scored(amount: int32) { Total = Total + amount; }
 
     on Disable() {
         Source = Other;
+        if (let tally = Counter) {
+            tally.Bump();
+        }
     }
 }
 )";
@@ -71,7 +96,10 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Listener", "id": "00000000000000000000000000000901", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Listener.Source", "id": "00000000000000000000000000000911", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Listener.Other", "id": "00000000000000000000000000000912", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Main.Listener.Total", "id": "00000000000000000000000000000913", "aliases": [], "retired": false }
+{ "kind": "field", "name": "Game/Main.Listener.Total", "id": "00000000000000000000000000000913", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Listener.Counter", "id": "00000000000000000000000000000916", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Tally", "id": "00000000000000000000000000000903", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Tally.Count", "id": "00000000000000000000000000000915", "aliases": [], "retired": false }
 ] })json";
 
 constexpr StringView RebaseManifest = R"json({ "schema": 1, "entries": [
@@ -79,6 +107,9 @@ constexpr StringView RebaseManifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Listener.Source", "id": "00000000000000000000000000000911", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Listener.Other", "id": "00000000000000000000000000000912", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Listener.Total", "id": "00000000000000000000000000000913", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Listener.Counter", "id": "00000000000000000000000000000916", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Tally", "id": "00000000000000000000000000000903", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Tally.Count", "id": "00000000000000000000000000000915", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Main.Base", "id": "00000000000000000000000000000902", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Base.Level", "id": "00000000000000000000000000000914", "aliases": [], "retired": false }
 ] })json";
@@ -87,6 +118,9 @@ constexpr TypeId ListenerType{0, 0x901};
 constexpr Guid SourceId{0, 0x911};
 constexpr Guid OtherId{0, 0x912};
 constexpr Guid TotalId{0, 0x913};
+constexpr TypeId TallyType{0, 0x903};
+constexpr Guid CountId{0, 0x915};
+constexpr Guid CounterId{0, 0x916};
 
 const WorldSubsystemType ScriptOnly[] = {ScriptWorldSubsystem::Type()};
 
@@ -250,20 +284,24 @@ struct Fixture {
 
 } // namespace
 
-// 옛 Listener의 Disable이 Source를 far로 바꿔도(종료 hook — 값 보관 뒤) 끝난 instance의 연결은
-// 남지 않는다: 새 Listener의 Source는 보관한 near이고 구독은 near 하나다. far 발행은 아무도 받지
-// 않고 near 발행은 새 Listener가 받는다(쓴 Total도 이어진다).
+// 옛 Listener의 Disable이 Source를 far로 바꿔도(종료 hook — 값 보관 뒤, Tally Count가 hook이
+// 한 번 돌았음을 보인다) 끝난 instance의 연결은 남지 않는다: 새 Listener의 Source는 보관한 near이고
+// 구독은 reload 직후부터 near 하나다. far 발행은 아무도 받지 않고 near 발행은 새 Listener가 받는다
+// (쓴 Total도 이어진다).
 TEST(ScriptWorld_RegenerationEndingHookRewiresNoStaleEvent) {
     Logs logs;
     Fixture fixture;
     REQUIRE(fixture.prepared);
     World& world = *fixture.world;
+    auto tally = world.SpawnActor(TallyType);
+    REQUIRE(tally);
     auto listener = world.SpawnActorDeferred(ListenerType);
     REQUIRE(listener);
     const ObjectHandle nearBeacon = fixture.near.Handle();
     const ObjectHandle farBeacon = fixture.far.Handle();
     REQUIRE(fixture.WriteRef(listener.Value(), SourceId, nearBeacon));
     REQUIRE(fixture.WriteRef(listener.Value(), OtherId, farBeacon));
+    REQUIRE(fixture.WriteRef(listener.Value(), CounterId, tally.Value()));
     REQUIRE(world.FinishSpawning(listener.Value()));
     const Guid entity = world.GetEntityId(listener.Value());
     CHECK(fixture.Runtime().EngineEventSubscriptions() == 1);
@@ -281,9 +319,13 @@ TEST(ScriptWorld_RegenerationEndingHookRewiresNoStaleEvent) {
     CHECK(fresh != listener.Value());
     CHECK(fixture.Ref(fresh, SourceId) == nearBeacon);
     CHECK(fixture.Int(fresh, TotalId) == 3);
+    CHECK(fixture.Ref(fresh, CounterId) == tally.Value());
+    CHECK(fixture.Int(tally.Value(), CountId) == 1);
+    CHECK(fixture.Runtime().EngineEventSubscriptions() == 1);
 
     REQUIRE(fixture.Tick());
     CHECK(fixture.Runtime().EngineEventSubscriptions() == 1);
+    CHECK(fixture.Int(tally.Value(), CountId) == 1);
     REQUIRE(fixture.Score(farBeacon, 100));
     REQUIRE(fixture.Score(nearBeacon, 4));
     REQUIRE(fixture.Tick());

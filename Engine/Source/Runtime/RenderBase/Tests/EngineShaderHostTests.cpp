@@ -38,6 +38,19 @@ class FakeProvider final : public ShaderProvider {
 public:
     Result<void> RequestLibrary(const ShaderProvisionRequest& request,
                                 ShaderSet& set) noexcept override {
+        // 공급자 경로의 Project 요청(MaterialSystem 11.6절 MDS-3 세부)은 따로 센다(빈 Project
+        // 라이브러리).
+        if (request.library == shader::ShaderLibraryKind::Project) {
+            ++projectRequests;
+            Array<uint8> project(Allocator_());
+            const bool built = RegistryShaderSet::BuildLibrary(Allocator_(), *request.registry,
+                                                               project, request.library);
+            set.CompleteProvision(built ? Result<void>::Success()
+                                        : Result<void>::Failure(ErrorCode::OutOfMemory),
+                                  Move(project), StringView());
+            return Result<void>::Success();
+        }
+
         ++requests;
         lastFormat = request.formatId;
         Array<uint8> bytes(Allocator_());
@@ -52,6 +65,7 @@ public:
     }
 
     uint32 requests = 0;
+    uint32 projectRequests = 0;
     StringView lastFormat;
     bool fail = false;
 };
@@ -361,7 +375,8 @@ TEST(RenderBase_EngineRenderResourcesPreferCookedLibraries) {
         REQUIRE(resources.Open(device, host));
         CHECK(!resources.OpenedFromCookedLibrary() && cooked.reads == 2 && provider.requests == 1);
         CHECK(resources.FormatId() == StringView("D3D12_SM6"));
-        CHECK(resources.ProjectShaders() == nullptr);
+        // 공급자 경로는 Project 집합도 공급자로 연다(MaterialSystem 11.6절 MDS-3 세부).
+        CHECK(resources.ProjectShaders() != nullptr && provider.projectRequests == 1);
         resources.Retire(device);
     }
 
@@ -442,6 +457,13 @@ TEST(RenderBase_EngineRenderResourcesOpenProjectLibrary) {
                                          first.vertexInputType, first.permutationId));
         CHECK(project->FindEntry(first.nameHash, first.vertexInputType, first.permutationId)
                   .Error() == ErrorCode::NotFound);
+        // 묶음 조회와 채택 묶음 게시(MaterialSystem 11.6절 MDS-3 세부 — 쿠킹은 Cooked)다.
+        CHECK(project->ContainsBundle(FakeCookedSource::BundleId) &&
+              !project->ContainsBundle(FakeCookedSource::BundleId + 1) &&
+              !resources.Shaders()->ContainsBundle(FakeCookedSource::BundleId));
+        CHECK(host.ProjectBundles().Source() == ProjectBundleSource::Cooked &&
+              host.ProjectBundles().Contains(FakeCookedSource::BundleId) &&
+              host.ProjectBundles().BundleCount() == 1);
         REQUIRE(project->TryAcquireLease());
         resources.Retire(device);
         REQUIRE(resources.Open(device, host));
@@ -476,6 +498,22 @@ class ReloadingProvider final : public ShaderProvider {
 public:
     Result<void> RequestLibrary(const ShaderProvisionRequest& request,
                                 ShaderSet& set) noexcept override {
+        // Project 요청(MDS-3 세부)은 projectBundle이 0이면 빈 라이브러리, 아니면 그 묶음 항목이다.
+        if (request.library == shader::ShaderLibraryKind::Project) {
+            ++projectRequests;
+            Array<uint8> project(Allocator_());
+            if (projectFail ||
+                !RegistryShaderSet::BuildLibrary(Allocator_(), *request.registry, project,
+                                                 request.library, projectBundle)) {
+                set.CompleteProvision(Result<void>::Failure(ErrorCode::DependencyFailed),
+                                      Array<uint8>(Allocator_()), "fake project failed");
+                return Result<void>::Success();
+            }
+
+            set.CompleteProvision(Result<void>::Success(), Move(project), StringView());
+            return Result<void>::Success();
+        }
+
         ++requests;
         Array<uint8> bytes(Allocator_());
         if (fail || !RegistryShaderSet::BuildLibrary(Allocator_(), *request.registry, bytes)) {
@@ -490,14 +528,22 @@ public:
 
     uint64 LibraryRevision(StringView formatId,
                            shader::ShaderLibraryKind library) const noexcept override {
-        return formatId == StringView("D3D12_SM6") && library == shader::ShaderLibraryKind::Engine
-                   ? revision
-                   : 0;
+        if (formatId != StringView("D3D12_SM6")) {
+            return 0;
+        }
+
+        return library == shader::ShaderLibraryKind::Engine ? revision : projectRevision;
     }
+
+    static constexpr uint64 BundleId = 7;
 
     uint32 requests = 0;
     uint64 revision = 1;
     bool fail = false;
+    uint32 projectRequests = 0;
+    uint64 projectRevision = 1;
+    uint64 projectBundle = 0;
+    bool projectFail = false;
 };
 
 // 감시 재컴파일의 교체 연결(9.8절 "SH4 연결"): revision이 오르면 프레임 경계에서 새 집합으로 바꾸고
@@ -583,6 +629,82 @@ TEST(RenderBase_EngineRenderResourcesSwapProviderRevisions) {
     }
 
     host.DetachCookedLibraries(cooked);
+    host.DetachProvider(provider);
+    CHECK(device.WaitIdle());
+    CHECK(device.PendingRetireCount() == 0);
+}
+
+// 공급자 경로의 Project 집합(MaterialSystem 11.6절 MDS-3 세부 MRB10): Open이 엔진 집합 다음에
+// Project 집합을 공급자로 열고(첫 요청 — 빈 묶음) 채택 묶음을 Provider로 게시한다. Project
+// revision이 오르면 ApplyShaderUpdates가 엔진 교체 없이 Project 집합만 바꾸고(epoch 바뀜) 묶음을
+// 다시 게시한다. 공급 실패 revision은 거부한다. 처음 Project 공급이 실패해도 Open은 성공하고(집합
+// 없음), 다음 revision이 현재로 들어온다. Retire는 게시를 None으로 거둔다.
+TEST(RenderBase_EngineRenderResourcesProvideProjectShaders) {
+    RecordingDevice device(Allocator_());
+    EngineShaderHost host(Allocator_());
+    REQUIRE(RegisterEngine(host.Registry()));
+    REQUIRE(host.Freeze());
+    ReloadingProvider provider;
+    REQUIRE(host.AttachProvider(provider));
+    const ProjectBundlePublication& published = host.ProjectBundles();
+    CHECK(published.Source() == ProjectBundleSource::None && published.Generation() == 0);
+    {
+        EngineRenderResources resources(Allocator_());
+        PipelineCache cache(Allocator_(), device);
+        REQUIRE(resources.Open(device, host));
+        ShaderSet* first = resources.ProjectShaders();
+        REQUIRE(first != nullptr);
+        CHECK(first->EntryCount() == 0 && provider.projectRequests == 1);
+        CHECK(resources.ProjectShaderRevision() == 1);
+        CHECK(published.Source() == ProjectBundleSource::Provider && published.BundleCount() == 0);
+        char format[shader::MaxShaderFormatIdBytes];
+        published.CopyFormatId(format);
+        CHECK(StringView(format) == StringView("D3D12_SM6"));
+        CHECK(!resources.ApplyShaderUpdates(&cache) && provider.projectRequests == 1);
+
+        // 묶음이 든 revision: 엔진은 그대로, Project 집합만 바뀌고 게시에 묶음이 든다.
+        const uint64 generation = published.Generation();
+        provider.projectBundle = ReloadingProvider::BundleId;
+        provider.projectRevision = 2;
+        CHECK(!resources.ApplyShaderUpdates(&cache));
+        ShaderSet* second = resources.ProjectShaders();
+        REQUIRE(second != nullptr);
+        CHECK(second != first && second->Epoch() != first->Epoch());
+        CHECK(second->ContainsBundle(ReloadingProvider::BundleId));
+        CHECK(!second->ContainsBundle(ReloadingProvider::BundleId + 1));
+        CHECK(resources.ProjectShaderRevision() == 2 && resources.ShaderRevision() == 1);
+        CHECK(published.Generation() == generation + 1 &&
+              published.Contains(ReloadingProvider::BundleId) && published.BundleCount() == 1);
+
+        // 공급 실패 revision은 거부하고 지금 집합과 게시를 둔다.
+        provider.projectFail = true;
+        provider.projectRevision = 3;
+        CHECK(!resources.ApplyShaderUpdates(&cache));
+        CHECK(resources.ProjectShaders() == second && resources.ProjectShaderRevision() == 2);
+        CHECK(published.Contains(ReloadingProvider::BundleId));
+        provider.projectFail = false;
+        cache.Clear();
+        resources.Retire(device);
+        CHECK(published.Source() == ProjectBundleSource::None && published.BundleCount() == 0);
+    }
+
+    // 처음 Project 공급이 실패해도 Open은 성공한다(집합 없음 — Error). 다음 revision이 들어온다.
+    provider.projectFail = true;
+    provider.projectRevision = 5;
+    {
+        EngineRenderResources resources(Allocator_());
+        REQUIRE(resources.Open(device, host));
+        CHECK(resources.ProjectShaders() == nullptr);
+        CHECK(published.Source() == ProjectBundleSource::Provider && published.BundleCount() == 0);
+        provider.projectFail = false;
+        provider.projectRevision = 6;
+        CHECK(!resources.ApplyShaderUpdates(nullptr));
+        REQUIRE(resources.ProjectShaders() != nullptr);
+        CHECK(resources.ProjectShaders()->ContainsBundle(ReloadingProvider::BundleId));
+        CHECK(published.Contains(ReloadingProvider::BundleId));
+        resources.Retire(device);
+    }
+
     host.DetachProvider(provider);
     CHECK(device.WaitIdle());
     CHECK(device.PendingRetireCount() == 0);
