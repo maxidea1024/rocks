@@ -98,6 +98,58 @@ Result<bool> CompilerBuildLayout(const plume_compiler_detail::PlumeScriptTransla
     return Result<bool>::Success(true);
 }
 
+// 요청 속성 뒤에 translator가 새로 쓴 속성을 이름 순으로 붙여 out에 둔다. 메모리가 모자라면
+// false다.
+bool CompilerMergeWritten(const plume_compiler_detail::PlumeScriptTranslator& translator,
+                          Span<const PlumeScriptAttribute> requested,
+                          Array<PlumeScriptAttribute>& out) noexcept {
+    Array<Name> added(out.GetAllocator());
+    for (const PlumeScriptAttribute& written : translator.Written()) {
+        bool known = false;
+        for (const PlumeScriptAttribute& attribute : requested) {
+            known = known || attribute.name == written.name;
+        }
+
+        if (!known && !added.TryPushBack(written.name)) {
+            return false;
+        }
+    }
+
+    CompilerSortNames(translator, added);
+    out.Clear();
+    if (!out.TryAppend(requested)) {
+        return false;
+    }
+
+    for (const Name name : added) {
+        for (const PlumeScriptAttribute& written : translator.Written()) {
+            if (written.name == name && !out.TryPushBack(written)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+// 모으기 번역에서 코드가 모른 맵 이름 하나라도 모은 표나 다음 속성(attributes)에 생겼는가.
+bool CompilerLearned(const plume_compiler_detail::PlumeScriptTranslator& collect,
+                     Span<const PlumeScriptAttribute> attributes) noexcept {
+    for (const Name unknown : collect.CodeUnknownNames()) {
+        if (collect.Gathered().Find(unknown) != nullptr) {
+            return true;
+        }
+
+        for (const PlumeScriptAttribute& attribute : attributes) {
+            if (attribute.name == unknown) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
 PlumeCompiledScript::PlumeCompiledScript() noexcept
@@ -127,51 +179,57 @@ Result<PlumeCompiledScript> CompilePlumeScript(const PlumeScriptCompileRequest& 
         return Out::Success(Move(result));
     }
 
-    // 처음 번역: 요청 속성만으로 쓰는 속성을 모은다(메시지는 버린다).
-    plume_compiler_detail::PlumeScriptTranslator collect(request, allocator, true);
-    PlumeDataSetLayout firstLayout;
-    auto firstBuilt = CompilerBuildLayout(collect, request.attributes, firstLayout, result);
-    if (!firstBuilt) {
-        return Out::Failure(firstBuilt.Error());
-    }
-
-    if (!firstBuilt.Value()) {
-        return Out::Success(Move(result));
-    }
-
-    if (auto translated = collect.Translate(firstLayout, request.attributes); !translated) {
-        return Out::Failure(translated.Error());
-    }
-
-    // 새 속성은 이름 순으로 요청 속성 뒤에 붙인다.
-    Array<Name> added(allocator);
-    for (const PlumeScriptAttribute& written : collect.Written()) {
-        bool known = false;
-        for (const PlumeScriptAttribute& attribute : request.attributes) {
-            known = known || attribute.name == written.name;
-        }
-
-        if (!known && !added.TryPushBack(written.name)) {
-            return Out::Failure(ErrorCode::OutOfMemory);
-        }
-    }
-
-    CompilerSortNames(collect, added);
+    // 모으기 번역: 쓰는 속성과 모은 표를 모은다(메시지는 버린다). 코드 노드가 모른 맵 이름이
+    // 모은 표나 쓴 속성에 생기면 그 표와 속성으로 다시 모은다(낮추는 차례에 매이지 않는다 —
+    // 6.12.9절 PU4d4c1). 아는 이름 수가 늘 때만 다시 하므로 끝난다.
     Array<PlumeScriptAttribute> attributes(allocator);
     if (!attributes.TryAppend(request.attributes)) {
         return Out::Failure(ErrorCode::OutOfMemory);
     }
 
-    for (const Name name : added) {
-        for (const PlumeScriptAttribute& written : collect.Written()) {
-            if (written.name == name && !attributes.TryPushBack(written)) {
-                return Out::Failure(ErrorCode::OutOfMemory);
-            }
+    plume_compiler_detail::FrontGatheredTable gathered(allocator);
+    usize mostKnown = 0;
+    while (true) {
+        plume_compiler_detail::PlumeScriptTranslator collect(request, allocator, true);
+        if (!collect.SetGathered(gathered)) {
+            return Out::Failure(ErrorCode::OutOfMemory);
+        }
+
+        PlumeDataSetLayout collectLayout;
+        auto collectBuilt = CompilerBuildLayout(collect, attributes.View(), collectLayout, result);
+        if (!collectBuilt) {
+            return Out::Failure(collectBuilt.Error());
+        }
+
+        if (!collectBuilt.Value()) {
+            return Out::Success(Move(result));
+        }
+
+        if (auto translated = collect.Translate(collectLayout, attributes.View()); !translated) {
+            return Out::Failure(translated.Error());
+        }
+
+        Array<PlumeScriptAttribute> merged(allocator);
+        if (!CompilerMergeWritten(collect, request.attributes, merged) ||
+            !gathered.CopyFrom(collect.Gathered())) {
+            return Out::Failure(ErrorCode::OutOfMemory);
+        }
+
+        attributes = Move(merged);
+        const usize known = gathered.Size() + attributes.Size();
+        const bool again = CompilerLearned(collect, attributes.View()) && known > mostKnown;
+        mostKnown = known > mostKnown ? known : mostKnown;
+        if (!again) {
+            break;
         }
     }
 
-    // 두 번째 번역이 결과다.
+    // 마지막 번역이 결과다(모은 표를 받는다).
     plume_compiler_detail::PlumeScriptTranslator translator(request, allocator, false);
+    if (!translator.SetGathered(gathered)) {
+        return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
     PlumeDataSetLayout layout;
     auto built = CompilerBuildLayout(translator, attributes.View(), layout, result);
     if (!built) {
@@ -184,6 +242,20 @@ Result<PlumeCompiledScript> CompilePlumeScript(const PlumeScriptCompileRequest& 
 
     if (auto translated = translator.Translate(layout, attributes.View()); !translated) {
         return Out::Failure(translated.Error());
+    }
+
+    // layout 밖 속성 쓰기는 커밋되지 않는다(모으기가 모두 모았어야 한다 — 조용히 버리지 않는다).
+    for (const PlumeScriptAttribute& written : translator.Written()) {
+        bool known = false;
+        for (const PlumeScriptAttribute& attribute : attributes) {
+            known = known || attribute.name == written.name;
+        }
+
+        if (!known) {
+            NameLease lease;
+            translator.Report(PlumeCompileMessageCode::InternalError, request.outputNode, Name(),
+                              translator.NameText(written.name, lease));
+        }
     }
 
     if (!translator.HasErrors()) {

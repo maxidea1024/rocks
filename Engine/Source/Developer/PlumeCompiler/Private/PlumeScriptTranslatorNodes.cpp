@@ -252,10 +252,17 @@ bool PlumeScriptTranslator::LowerInput(uint32 node) noexcept {
         defaultValue = BytesValue(type, defaultBytes.Value(), graphNode.id, output->key);
     }
 
+    // 코드 노드 맵 읽기의 타입·기본값 근원이다(6.12.9절 PU4d4c1 — 읽지 못한 기본값은 담지 않는다).
+    int32 fallback = 0;
+    StaticOf(defaultValue, fallback);
+    const bool storedValid = defaultValue != FrontNone && !values_[defaultValue].IsError();
+    if (!NoteGathered(name.Value(), type, storedValid ? defaultBytes.Value() : Span<const uint8>(),
+                      fallback)) {
+        return true;
+    }
+
     uint32 value = FrontNone;
     if (type.isStatic) {
-        int32 fallback = 0;
-        StaticOf(defaultValue, fallback);
         value = MakeStatic(type.type, FindStatic(name.Value(), fallback));
     } else {
         switch (static_cast<PlumeInputUsage>(usage.Value())) {
@@ -338,6 +345,17 @@ bool PlumeScriptTranslator::LowerMapGet(uint32 node) noexcept {
             defaultValue = BytesValue(type, stored, id, defaultPin);
         }
 
+        // 코드 노드 맵 읽기의 타입·기본값 근원이다(6.12.9절 PU4d4c1). 저장 기본값 byte와 static
+        // 기본값을 담는다(연결 기본값의 값은 담지 못한다 — PUO12).
+        int32 fallback = 0;
+        StaticOf(defaultValue, fallback);
+        const bool storedUsable =
+            storedValid && (defaultValue == FrontNone || !values_[defaultValue].IsError());
+        if (!name.IsNone() &&
+            !NoteGathered(name, type, storedUsable ? stored : Span<const uint8>(), fallback)) {
+            return true;
+        }
+
         uint32 value = FrontNone;
         if (mapFailed || name.IsNone()) {
             value = ErrorValue();
@@ -394,6 +412,11 @@ bool PlumeScriptTranslator::LowerMapSet(uint32 node) noexcept {
         const Name name = AliasName(node, pin.key, id, pin.key);
         if (name.IsNone()) {
             continue;
+        }
+
+        // 코드 노드 맵 읽기의 타입 근원이다(UE는 다른 사슬의 쓰기 이력도 찾는다 — PU4d4c1).
+        if (!NoteGathered(name, type, Span<const uint8>(), 0)) {
+            return true;
         }
 
         head = WriteParameter(head, name, value, id, pin.key);

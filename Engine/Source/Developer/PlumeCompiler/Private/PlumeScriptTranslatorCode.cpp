@@ -107,6 +107,7 @@ bool PlumeScriptTranslator::LowerCustomCode(uint32 node) noexcept {
     FrontCodeContext context;
     context.tree = &tree;
     context.node = graphNode.id;
+    context.graphNode = node;
     codeVariables_.Clear();
     Array<int32> outputs(allocator_);
     uint32 mapValue = FrontNone;
@@ -202,11 +203,17 @@ bool PlumeScriptTranslator::CodeBindPins(uint32 node, FrontCodeContext& context,
             // 맵 핀은 방향마다 하나다(어느 사슬인지 정할 수 없다).
             uint32& count = input ? mapInputs : mapOutputs;
             ++count;
+            context.hasMap = true;
             if (count > 1) {
                 Report(PlumeCompileMessageCode::CodeUnsupported, context.node, pin.key, name);
                 context.failed = true;
             } else if (input) {
                 mapValue = InputValue(node, pin.key, type);
+                context.mapInputPin = name;
+                context.mapFailed = values_[mapValue].IsError();
+                context.mapHead = context.mapFailed ? FrontNone : values_[mapValue].map;
+            } else {
+                context.mapOutputPin = name;
             }
 
             firstInputIsMap = firstInputIsMap || (input && firstInput);

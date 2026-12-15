@@ -35,6 +35,17 @@ Character::Character(Allocator& allocator) noexcept
 
 Character::~Character() noexcept = default;
 
+ObjectHandle Character::MovementBaseComponent() const noexcept {
+    const ObjectHandle movement = CharacterMovementHandle();
+    if (movement.IsNull() || !HasWorld()) {
+        return {};
+    }
+
+    auto base = GetWorld().With<CharacterMovementComponent>(
+        movement, [](CharacterMovementComponent& value) noexcept { return value.MovementBase(); });
+    return base ? base.Value() : ObjectHandle{};
+}
+
 Result<void> Character::InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept {
     // UE 생성자: capsule 34 × 88, Pawn profile, 다른 캐릭터가 밟고 서지 못함.
     return context.With(&Character::capsuleComponent, [](CapsuleComponent& capsule) noexcept {

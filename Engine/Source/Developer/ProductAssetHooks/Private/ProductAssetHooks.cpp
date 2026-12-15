@@ -9,6 +9,7 @@
 #include <MeshTools/MeshTypeHooks.h>
 #include <PrefabEditor/PrefabAssetHooks.h>
 #include <PrefabEditor/PrefabPlacementRemap.h>
+#include <PrefabEditor/PrefabPlacementEntityValues.h>
 #include <PrefabEditor/PrefabPlacementSoftValues.h>
 #include <PrefabEditor/PrefabPlacementTypes.h>
 #include <SoundGraph/SoundGraphAssetHooks.h>
@@ -86,6 +87,17 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
     }
 
     if (auto pushed = tokens.TryPushBack(Move(soft.Value())); !pushed) {
+        return pushed;
+    }
+
+    // 레벨 저장·쿠킹의 프리팹 배치 override Entity 값(다른 Level 값의 entityLevels 행 — Docs/
+    // Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 PA1f3c4).
+    auto entities = RegisterPrefabPlacementEntityValues(table);
+    if (!entities) {
+        return Result<void>::Failure(entities.Error());
+    }
+
+    if (auto pushed = tokens.TryPushBack(Move(entities.Value())); !pushed) {
         return pushed;
     }
 
