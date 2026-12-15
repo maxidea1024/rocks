@@ -101,8 +101,8 @@
 #### 7.7.2 섹션 번호 공간
 
 - `sectionIndex`와 `section`은 그 LOD 빌드 섹션 번호다. Rocks 빌드는 다각형 묶음마다 섹션 하나를 만들고 나누지 않으므로(MeshAnimationAssets 5.4절 11) 원본 다각형 묶음 번호와 같다. `lodMaterialMap`·`sectionInfo`도 같은 번호를 쓴다.
-- UE도 원래 섹션 번호(`OriginalDataSectionIndex`)로 바인딩을 갖는다(`LODUtilities.cpp:3505`). UE는 섹션을 나눌 수 있어 렌더 섹션 번호와 다를 수 있지만 Rocks는 같다.
-- 재가져오기: UE는 바인딩을 풀고 다시 빌드한 뒤 같은 원래 섹션 번호로 다시 붙인다(`RestoreClothingFromBackup` — `:3539–3576`). 그 번호의 섹션이 없으면 조용히 빠진다. Rocks 가져오기(CX9)도 같은 번호로 유지하되, 새 원본에 그 섹션이 없으면 바인딩을 빼고 Warning `ClothBindingDropped`(섹션·천 이름)를 낸다.
+- UE도 원래 섹션 번호(`OriginalDataSectionIndex`)로 바인딩을 갖는다(`Dev/SkeletalMeshUtilitiesCommon/Private/LODUtilities.cpp:3505` — `UnbindClothingAndBackup`이 렌더 섹션 번호를 원래 섹션 번호로 바꿔 둔다). UE는 섹션을 나눌 수 있어 렌더 섹션 번호와 다를 수 있지만 Rocks는 같다.
+- 재가져오기·재빌드: UE는 바인딩을 풀고(`UnbindClothingAndBackup` `:3488`) 다시 빌드한 뒤 같은 원래 섹션 번호로 다시 붙인다(`RestoreClothingFromBackup` `:3539–3576` — 호출자 `Dev/MeshBuilder/Private/SkeletalMeshBuilder.cpp:277·485`, `Editor/UnrealEd/Private/FbxMeshUtils.cpp:630·639`). 그 번호의 섹션이 없거나 다시 붙이기가 실패하면(`BindToSkeletalMesh` — lodMap 중복 `ClothingAsset.cpp:585–600`) 조용히 빠진다. Rocks 가져오기(CX9)도 같은 번호로 유지하되, 섹션이 없거나 다시 붙일 수 없으면 바인딩을 빼고 Warning `ClothBindingDropped`(섹션·천 이름·까닭)를 낸다.
 - 원본 섹션 범위(`section` < 빌드 섹션 수)는 원본만 보고는 알 수 없다(생성 LOD·baked 원본). 그래서 쿠킹(CX2)이 보고, 위반은 `InvalidSetting`이다.
 
 #### 7.7.3 매핑 byte
@@ -111,7 +111,8 @@
 - 함수(`Mesh/SkeletalMesh/Clothing/ClothRenderMappingCodec.h`, `ROCKS_MESH_API`):
   - `WriteClothRenderMapping(const ClothRenderMapping&, uint8* out)` — out은 `ClothRenderMappingBytes` byte, 채움도 쓴다.
   - `ReadClothRenderMapping(const uint8* bytes) -> ClothRenderMapping`.
-- 섹션 정점 v(`minVertex` ≤ v ≤ `maxVertex`)의 매핑 k(< `influenceCount`)는 stream 안 ((v − `minVertex`) × `influenceCount` + k) × 64에 있다. UE는 섹션 정점마다 `NumInfluences`개를 잇는다(`ClothingMeshUtils.cpp:594`).
+- 섹션 정점 v(`minVertex` ≤ v ≤ `maxVertex`)의 매핑 k(< `influenceCount`)는 stream 안 ((v − `minVertex`) × `influenceCount` + k) × 64에 있다. UE CPU(`ClothingMeshUtils.cpp:594·607–609`), skin cache(`GpuSkinCacheComputeShader.usf:81–85`), 정점 팩토리(`GpuSkinVertexFactory.ush:136–140` — `MinVertexIndex` = `BaseVertexIndex`, `SkeletalRenderGPUSkin.cpp:2576–2581`)가 같은 방식으로 읽는다.
+- 전제: 섹션 정점은 연속이고 그 섹션 전용이다(`minVertex`…`maxVertex`가 그 섹션 정점 전부, 다른 섹션과 공유 없음). UE는 섹션마다 용접 표가 따로이고 섹션 정점을 `BaseVertexIndex`부터 연속으로 놓아 구조로 보장한다(`Dev/MeshUtilities/Private/SkeletalMeshTools.cpp:116–160`, `MeshUtilities.cpp:858–915`). Rocks 스킨 빌드는 CX1c(MeshAnimationAssets 6.5절 18)가 같게 바꾼다 — 그 전 빌드는 묶음을 가리지 않고 용접해 정점을 섹션 사이에 공유할 수 있다. 렌더 규칙 6과 bulk의 섹션 index 규칙이 이 전제를 로드 때 확인한다.
 
 #### 7.7.4 렌더 구조 검증 — `ValidateSkeletalMeshRenderData(renderData, boneCount, clothing, failure)`
 
@@ -124,7 +125,7 @@
   1. `sectionIndex` < 섹션 수이고, 앞 천 섹션의 값보다 크다.
   2. 그 섹션의 `triangleCount` > 0이다.
   3. `dataIndex` < 천 수이고, 같은 LOD의 앞 천 섹션들과 다르다.
-  4. 그 천의 `lodMap` 길이 > LOD 번호, `lodMap[LOD]` = `clothLod`, `clothLod` < 그 천의 LOD 수다.
+  4. 그 천의 `lodMap` 길이 > LOD 번호, `lodMap[LOD]` = `clothLod`, `clothLod` < 그 천의 LOD 수, 그 천 LOD sim 메시의 위치 수 = 법선 수다(천 렌더러가 둘을 같은 번호로 읽는다 — 값싼 크기 비교라 렌더 검증만 부르는 소비자도 지킨다).
   5. `influenceCount` ∈ {1, 5}다.
   6. 정점 구간이 삼각형 있는 다른 섹션의 구간과 겹치지 않는다.
   7. data가 있으면 `mappings` byte = (`maxVertex` − `minVertex` + 1) × `influenceCount` × 64다.
@@ -139,6 +140,7 @@ index·영향·morph 다음에 천 섹션마다 본다. attribute = 천 섹션 �
   - float 13개가 유한하다.
   - 채움 4 byte가 0이다.
 - 먼저 같은 `clothing`으로 `ValidateSkeletalMeshRenderData`를 통과한 lod여야 한다.
+- 호출자: 쿠킹 적중 판정(`SkeletalMeshCook.cpp` `AcceptHit`), per-poly 원천(`SkinnedMeshPerPolySource.cpp`), 시험. 천 렌더러(CX8)도 LOD마다 이것을 부른 뒤 매핑을 올린다. 천 정점 수는 `simMesh` 위치 수다.
 
 #### 7.7.6 원본 바인딩 검증
 

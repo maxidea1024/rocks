@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Text/Name.h>
 #include <Mesh/MeshBuildSettings.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshClothBinding.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshReductionSettings.h>
 #include <MeshSource/MeshSourceData.h>
 
@@ -37,7 +38,8 @@ struct SkeletalMeshSourceLod {
 
     explicit SkeletalMeshSourceLod(Allocator& allocator) noexcept
         : source(allocator), bakedSource(allocator), screenSize(allocator),
-          lodMaterialMap(allocator), bonesToRemove(allocator), bonesToPrioritize(allocator) {
+          lodMaterialMap(allocator), clothBindings(allocator), bonesToRemove(allocator),
+          bonesToPrioritize(allocator) {
         screenSize.defaultValue = DefaultScreenSize;
     }
 
@@ -55,6 +57,9 @@ struct SkeletalMeshSourceLod {
     // 섹션 번호 → 머티리얼 슬롯 덮어쓰기다(SkeletalMeshNoMaterialRemap = 그대로 — UE
     // LODMaterialMap). 쿠킹이 섹션 materialIndex에 굽는다(6.7.1절 6).
     ROCKS_PROPERTY() Array<int32> lodMaterialMap;
+    // 섹션별 천 바인딩이다(section 엄격 증가, 천 하나는 LOD마다 한 번 — Docs/Design/ClothSimulation
+    // 7.7절, UE FSkelMeshSourceSectionUserData::ClothingData). 쿠킹이 clothSections로 굽는다.
+    ROCKS_PROPERTY() Array<SkeletalMeshClothBinding> clothBindings;
     // 보존(축소 단계): 뺄 본·우선할 본과 우선 가중치(UE BonesToRemove·BonesToPrioritize·
     // WeightOfPrioritization).
     ROCKS_PROPERTY(Edit, Category = "LOD Info") Array<Name> bonesToRemove;

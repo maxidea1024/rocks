@@ -82,6 +82,7 @@ PlumeScriptTranslator::PlumeScriptTranslator(const PlumeScriptCompileRequest& re
     outputPin_ = TranslatorFindName(names, PlumeInputNodeOutputPinName);
     defaultPin_ = TranslatorFindName(names, PlumeInputNodeDefaultPinName);
     dataInstanceAlive_ = TranslatorFindName(names, TranslatorDataInstanceAlive);
+    particleIdName_ = TranslatorFindName(names, TranslatorParticleIdName);
     inputMapPin_ = TranslatorFindName(names, PlumeInputMapPinName);
     outputMapPin_ = TranslatorFindName(names, PlumeOutputMapPinName);
     for (uint32 index = 0; index < PlumeNodeKindCount; ++index) {

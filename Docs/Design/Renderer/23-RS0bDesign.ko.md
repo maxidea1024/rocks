@@ -238,3 +238,23 @@
 | RB6 | Renderer lane 처리기는 Renderer 모듈, 게임 lane 송신은 WorldIntegration | 엔진 층 최소(렌더 쪽·월드 쪽 분리) |
 | RB7 | RS0b의 velocity는 위치 전용 그대로, 마스크·WPO·PDO section은 velocity에서 뺀다(머티리얼 velocity 타입은 뒤) | Unlit 단계, 틀린 velocity 대신 표지 |
 | RB8 | 법선·tangent는 머티리얼 pass 필수, 색·UV는 공용 기본 stream | VERTEX 공급 tangent 기저, UE `FLocalVertexFactory` |
+
+### 23.10 RS0b6 — 엔진 셰이더 집합 교체(개정 403)
+
+머티리얼 세션 MDS-4b(원천 모드 `SandboxSource`) 보고: 공급자 경로에서 엔진 집합이 교체되면 장면 renderer가 옛 집합을 계속 쥐어 장면이 한 번도 그려지지 않는다. `RendererGpu`는 Open 때 엔진 집합 lease를 잡고 sub-pass 셰이더·지도를 그 집합 항목으로 연다. 교체된 옛 집합은 Retired라 `FindEntry`가 NotReady다(첫 증상은 매 프레임 `PrepareHzb` Error). 쿠킹 실행은 교체가 없고, 쿠킹 없는 공급자 실행은 장면 내용이 없어 지금까지 드러나지 않았다. 감시 재컴파일(엔진 셰이더 편집) 뒤에도 같다.
+
+- **`RendererGpu::ReplaceEngineShaders(cache, engine)`.** Project 집합 교체(`ReplaceProjectShaders` — MaterialSystem 11.6절 MDS-3 세부)와 같은 자리(프레임 첫머리, 그래프 기록 전)에서 부른다.
+  - 같은 집합(포인터·epoch)이면 아무 일도 하지 않는다.
+  - 옛 집합의 cache 항목을 `RetireSet`한다(호스트 교체가 이미 했으면 빈 일).
+  - 엔진 쪽 열기(지금 `Open`의 엔진 부분을 `OpenEngineShaders`로 뗀다)를 새 집합으로 다시 한다: 깊이·velocity·그림자·skinned·morph·Wireframe pass, Deferred 조명·반사·SSR, 안개·볼륨 안개·sky·sky light, 굴절·장면 색 복사·반투명 합성·그림자 캐시 복사, 물 합성, rect·광원 profile atlas, AO, subsurface, VCT CS, MSAA resolve다. 새 lease를 잡고 옛 lease를 놓는다.
+  - 늦게 만드는 파이프라인은 비운다(다음 프레임이 새 집합으로 다시 만든다): HZB, light grid, 인스턴스 culling, 후처리 사슬, 메시 pass 파이프라인 표(`pipelines_`).
+  - 머티리얼 GPU 자원은 모두 놓을 목록으로 옮기고 판정 문맥을 다시 건다(모든 머티리얼 다시 판정). 데칼·광원 함수 pass가 엔진 VS(`DeferredDecalVertex`·`FullscreenTriangleVertex`)를 머티리얼마다 들고 있어서다.
+  - 장면별 GPU 자원(GPU Scene·history·그림자 캐시 등)은 그대로 둔다.
+  - 실패(새 집합에 필요한 항목 없음·지도 실패): Error 한 줄, 새 lease를 놓고 옛 상태를 그대로 둔다. 옛 집합은 Retired라 그리기 실패가 이어지며, 조용히 넘어가지 않는다.
+- **`RendererLaneScenes::SetEngineShaders(cache, engine)`.** `SetProjectShaders`와 같은 꼴이다. Sandbox `ScreenRenderer::ApplyShaderSwap`은 엔진 집합이 바뀌면(`ApplyShaderUpdates` 참) Project 집합보다 먼저 이것을 부른다.
+- **시작 직후 헛교체.** `EngineRenderResources::Open`은 공급자 revision을 열기 전에 읽는다. 아직 만들지 않은 형식이면 0인데, 공급자 계약상 처음 만든 라이브러리는 revision 1이다(`ShaderProvider::LibraryRevision` — "1부터", 감시 재컴파일은 첫 라이브러리 뒤부터). 그래서 첫 `ApplyShaderUpdates`가 같은 내용(0 job 빌드)을 revision 1로 다시 열어 교체했다.
+  - 고침: 공급자 경로로 연 집합이 Ready이면 기록 revision은 max(읽은 값, 1)이다. Project 집합도 같다(첫 공급이 실패하면 0 그대로 — 첫 성공 revision을 다음 교체가 연다).
+- **시험.**
+  - Sandbox 장면 ES(형식 넷 — 장면 PR과 같은 꼴): M_LitConstant 상자 하나를 Lit view(Forward+·Deferred)로 프레임 셋 그린다. 1 = 쿠킹 엔진 집합이다. 2 = 같은 쿠킹 byte로 새로 연 엔진 집합으로 `ReplaceEngineShaders`를 하고 옛 집합을 Retire한다(호스트 교체와 같은 순서). 3 = 2와 같다. 2·3의 장면 pass가 성공하고(HZB·light grid·후처리·머티리얼 pass를 새 집합으로 다시 만든다) 장면 색이 1과 같다(±1). 같은 집합으로 교체하면 아무 일도 하지 않는다(로그 없음). 옛 집합 lease가 풀렸는지도 본다.
+  - 단위(RenderBase): 공급자 경로로 연 `EngineRenderResources`의 첫 `ApplyShaderUpdates`가 교체하지 않는다(revision 1 기록).
+  - 화면: 머티리얼 세션 MDS-4b `check_source_mode.py` 캡처(원천 모드 장면이 그려짐)는 머티리얼 세션이 다시 돌린다.

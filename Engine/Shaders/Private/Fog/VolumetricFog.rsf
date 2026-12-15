@@ -6,7 +6,7 @@
 //   1. MaterialSetup(4³): froxel 중심 world 높이의 height fog 매질 — 밀도 Σ 밀도ᵢ·2^(−falloffᵢ·(z − 높이ᵢ)) × 0.5,
 //      소멸 = 밀도 × 소멸 배율, 산란 = albedo × 소멸, 발광은 상수다(VBufferA = (산란, 소멸), VBufferB = 발광).
 //   2. LightScattering(4³): directional 전부 + froxel의 light grid 셀 local 광원의 색 × volumetric 배율 × 감쇠(역제곱은
-//      froxel 반경 bias) × 그림자(볼륨 그림자 광원만 — 그림자 atlas) × HG 위상, sky SH(−g·V) × sky 배율. 출력은
+//      froxel 반경 bias) × 그림자(볼륨 그림자 광원만 — 그림자 atlas) × HG 위상, sky(SH 확산 × sky 색 — 40.5b절 VF2r) × sky 배율. 출력은
 //      (preExposure·(산란광 × 산란 + 발광), 소멸)이다.
 //   3. FinalIntegration(8×8): 열마다 Z 순서로 에너지 보존 적분(Frostbite)한다 — (내산란, 투과율).
 //   LightScattering은 보수 깊이 뒤 셀을 0으로 두고, 지난 프레임 산란을 재투영해 섞으며(history 가중치), history가
@@ -40,10 +40,13 @@
 #define REFLECTION_CAPTURES_CUBE_ARRAY forwardLight_reflectionCubeArray
 #define REFLECTION_CAPTURES_CUBE_ARRAY_SAMPLER forwardLight_reflectionCubeArraySampler
 #include "/Engine/Private/Lighting/SkyLighting.rsh"
+#include "/Engine/Private/Fog/HeightFogInscattering.rsh"
 
 // height fog 밀도를 볼륨 안개 소멸에 맞추는 배율(UE MatchHeightFogFactor)과 적분 σt 하한이다.
 static const float VolumetricFogHeightFogMatchFactor = 0.5;
 static const float VolumetricFogMinExtinction = 0.00001;
+// UE SHAmbientFunction 1/(2√π)다(덮어쓰기 sky — 상수 SH (s·c, 0, 0, 0)와 HG zonal (1, g·V)의 내적, 40.5b절 VF2r).
+static const float VolumetricFogShAmbient = 0.2820947918;
 // 시간 표지 bit(C++ VolumetricFogFlag* — RendererShaderParameters.h)·jitter frame 순환(UE FrameNumber & 1023)·history
 // 거부 문턱(UE HistoryAlpha < .001)이다(40.5c절 VF3).
 static const uint VolumetricFogFlagJitterBit = 1u;
@@ -192,9 +195,11 @@ float3 VolumetricFogInscattering(uint3 cell, float3 P, float viewDepth, float bi
             if (light.kind == ForwardLightKindRect && dot(light.direction, L) < 0.0) {
                 attenuation = 0.0;
             }
-        } else if (volumetricFogLighting.y > 0.0) {
-            // 광원 색을 안개 방향성 inscattering 색으로 바꾼다(UE bOverrideLightColorsWithFogInscatteringColors).
-            color = directionalInscatteringColor.xyz;
+        } else if (volumetricFogLighting.y > 0.0 && item == 0u && inscatteringLightDirection.w >= 0.0) {
+            // 주 directional의 색을 안개 방향성 inscattering 색(안개 색 × 해 휘도) × Luminance(광원 색)으로 바꾼다(UE
+            // bOverrideLightColorsWithFogInscatteringColors·bUseDirectionalInscattering — VolumetricFog.usf:982–986, 40.5b절
+            // VF2r). volumetric 배율은 아래에서 곱한다.
+            color = directionalInscatteringColor.xyz * Luminance(light.color);
         }
 
         if (!(attenuation > 0.0)) {
@@ -213,9 +218,16 @@ float3 VolumetricFogInscattering(uint3 cell, float3 P, float viewDepth, float bi
                              VolumetricFogPhase(g, dot(L, -V)));
     }
 
-    // sky(UE GetSkySHDiffuseSimple(CameraVector × −g) × SkyLightVolumetricScatteringIntensity — 가림 없음).
-    if (SkyLightingPresent()) {
-        const float3 sky = volumetricFogLighting.y > 0.0 ? exponentialFogColorParameter.xyz : SkyLightingShDiffuse(V * -g);
+    // sky(UE LightScatteringCS :1017–1039 — 배율은 sky light가 없으면 0, 가림 없음 — 40.5b절 VF2r)다. 덮어쓰기는 상수 SH의
+    // HG zonal 내적 (1/(2√π)) × 안개 inscattering 색이고, 아니면 skyLightColor × SH 확산(−g·V)이다(capture가 없으면 0).
+    if (volumetricFogControls.w > 0.0) {
+        float3 sky = float3(0.0, 0.0, 0.0);
+        if (volumetricFogLighting.y > 0.0) {
+            sky = VolumetricFogShAmbient * HeightFogInscatteringColor();
+        } else if (SkyLightingPresent()) {
+            sky = skyLightColor.rgb * SkyLightingShDiffuse(V * -g);
+        }
+
         lighting += sky * volumetricFogControls.w;
     }
 

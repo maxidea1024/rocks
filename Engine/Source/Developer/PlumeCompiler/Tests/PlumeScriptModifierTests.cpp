@@ -452,7 +452,8 @@ TEST(PlumeCompiler_ScriptModifierOwnType) {
 }
 
 TEST(PlumeCompiler_ScriptModifierCommitUnsupported) {
-    // attributes로만 받은 수식도 커밋에서 읽기와 같은 검사를 한다: 이중 수식, 생성 단계 id 원본.
+    // attributes로만 받은 수식도 커밋에서 읽기와 같은 검사를 한다: 이중 수식, 영속 ID가 꺼진 id
+    // 원본 (PersistentIdsRequired).
     ScriptEnv env;
     {
         ScriptDoc doc(env);
@@ -475,7 +476,7 @@ TEST(PlumeCompiler_ScriptModifierCommitUnsupported) {
         {env.Intern("Particles.Previous.ID"), PlumeTypes::Id}};
     const PlumeCompiledScript compiled =
         doc.Compile(output, PlumeScriptRole::ParticleSpawn, attributes);
-    CHECK(OnlyMessage(compiled, PlumeCompileMessageCode::UnsupportedFeature, "Particles.ID"));
+    CHECK(OnlyMessage(compiled, PlumeCompileMessageCode::PersistentIdsRequired, "Particles.ID"));
 }
 
 } // namespace rocks::plume_compiler_test

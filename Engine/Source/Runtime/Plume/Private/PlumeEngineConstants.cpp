@@ -2,7 +2,6 @@
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeCompileUsage.h>
 #include <Plume/PlumeExecutionState.h>
-#include <Plume/PlumeFunctionDebugState.h>
 #include <Plume/PlumeScriptContext.h>
 #include <Plume/PlumeSimTarget.h>
 #include <Plume/PlumeTypeRegistry.h>
@@ -103,8 +102,8 @@ constexpr PlumeEnumValue ScriptContextValues[] = {
 };
 
 constexpr PlumeEnumValue FunctionDebugStateValues[] = {
-    {"NoDebug", static_cast<int32>(PlumeFunctionDebugState::NoDebug)},
-    {"Basic", static_cast<int32>(PlumeFunctionDebugState::Basic)},
+    {"NoDebug", PlumeFunctionDebugStateNoDebug},
+    {"Basic", PlumeFunctionDebugStateBasic},
 };
 
 struct EngineEnumEntry {

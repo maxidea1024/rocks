@@ -11,7 +11,7 @@
 | 번호 | 결정 | 대안(버린 까닭) | 상태 |
 | --- | --- | --- | --- |
 | TND1 | **이름은 Terrain이다.** 모듈·타입·노드·CVar·문서 모두 `Terrain`, UE `Landscape`는 대응표(1.4절)와 근거에만 | Landscape 그대로(사용자가 금지) | 확정(사용자 결정) |
-| TND2 | **모듈 넷**: `Terrain`(Runtime — 데이터·질의·런타임 동작), `TerrainTools`(Developer — 병합·편집 데이터·도구 계산·가져오기·쿠킹), `TerrainMaterial`(Developer — 머티리얼 노드), `TerrainEditor`(Editor — 모드·화면·undo 단계). 병합은 편집·쿠킹 코드라 `TerrainTools`에 둔다(게임에는 쿠킹 결과만 있다). 렌더 처리기·셰이더는 렌더 모듈 | 런타임 하나에 모두(UE처럼 — 도구·쿠킹 코드가 게임에 들어간다), 병합만 런타임에(Engine/Source/Runtime엔 핵심만 규칙 위반) | 확정(권장안, 개정 1 보강) |
+| TND2 | **모듈 넷**: `Terrain`(Runtime — 데이터·질의·런타임 동작), `TerrainTools`(Developer — 병합·편집 데이터·edit layer 조작·도구 계산·가져오기·쿠킹), `TerrainMaterial`(Developer — 머티리얼 노드), `TerrainEditor`(Editor — 모드·화면·undo 단계·병합 처리 시점·열기와 저장 전 hook). 병합은 편집·쿠킹 코드라 `TerrainTools`에 둔다(게임에는 쿠킹 결과만 있다). 렌더 처리기·셰이더는 렌더 모듈 | 런타임 하나에 모두(UE처럼 — 도구·쿠킹 코드가 게임에 들어간다), 병합만 런타임에(Engine/Source/Runtime엔 핵심만 규칙 위반) | 확정(권장안, 개정 1 보강) |
 | TND3 | **Actor 셋은 UE와 같다**: 추상 `TerrainProxy`, 주인 `Terrain`, 묶음 `TerrainRegion` | Actor 하나(큰 지형의 저장·스트리밍 단위가 없다) | 확정(권장안) |
 | TND4 | **크기 규칙은 UE와 같다**(subsection quad·수·component 수) | 자유 크기(UE 데이터 교환·LOD 수가 어긋난다) | 확정(권장안) |
 | TND5 | **region transform은 주인에서 계산한 값**(sectionBase 이동 × 주인)이고, 어긋나면 고친다 | region이 자기 transform을 가짐(어긋남이 생긴다) | 확정(권장안) |
