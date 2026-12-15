@@ -87,6 +87,8 @@ struct CatalogSourceRecord {
     CatalogTextRange source;
     // 메모다(검사용 읽기만 담는다 — 실행 중 catalog는 쓰지 않는다).
     CatalogTextRange note;
+    // 메타데이터 원문의 문맥이다(검사용 읽기만 담는다).
+    CatalogTextRange context;
     // args 선언(arguments_의 구간)과 글자 수 한도(0은 없음)다.
     usize firstArgument = 0;
     usize argumentCount = 0;
@@ -165,6 +167,11 @@ StringView CatalogFileStem(StringView path) noexcept {
     return name.SliceBytes(0, name.ByteCount() - TextCatalogFileExtension.ByteCount());
 }
 
+// name이 모듈 이름(코드 문구 키 segment 하나 — [A-Za-z0-9_]+)인지다. Meta 파일 이름 규칙이다.
+bool CatalogIsModuleName(StringView name) noexcept {
+    return IsValidTextKey(name) && TextKeyArea(name).ByteCount() == name.ByteCount();
+}
+
 // 원문 언어 폴더와 언어 폴더의 파일을 읽어 catalog를 만든다. 문구 allocator를 쓴다.
 class CatalogFileReader {
 public:
@@ -204,7 +211,8 @@ public:
         return Result<void>::Success();
     }
 
-    // 실행 중 catalog 읽기로 쓴다(ReadRoots 전에 부른다): Meta 하위 폴더도 읽는다.
+    // 실행 중 catalog 읽기와 검사용 읽기가 쓴다(ReadRoots 전에 부른다): Meta 하위 폴더도 읽는다.
+    // 코드 문구 등록부 읽기(ReadSourceTexts)는 부르지 않는다.
     void SetReadsMetadata() noexcept {
         readsMetadata_ = true;
     }
@@ -497,6 +505,7 @@ public:
             entry.status = InspectedStatus(record);
             entry.source = FindSourcePosition(View(record.key));
             entry.file = record.file;
+            entry.metadata = record.metadata;
             entry.line = record.position.line;
             entry.column = record.position.column;
             entry.hasText = record.hasText;
@@ -554,6 +563,8 @@ public:
             source.key = StoredView(out.storage, record.key);
             source.source = StoredView(out.storage, record.source);
             source.note = StoredView(out.storage, record.note);
+            source.context = StoredView(out.storage, record.context);
+            source.metadata = record.metadata;
             source.maxChars = record.maxChars;
             source.firstArgument = out.arguments.Size();
             source.argumentCount = record.argumentCount;
@@ -738,7 +749,7 @@ private:
                 return reported;
             }
         } else if (auto parsed = ParseFile(file, Span<const uint8>(bytes_.Data(), bytes_.Size()),
-                                           folder.culture, texts);
+                                           folder, texts);
                    !parsed) {
             return parsed;
         }
@@ -780,7 +791,7 @@ private:
 
         // 기억한 내용은 같은 경로·같은 폴더 언어로 머리를 통과했던 것이다.
         if (auto parsed = ParseFile(file, Span<const uint8>(previous->Data(), previous->Size()),
-                                    folder.culture, texts);
+                                    folder, texts);
             !parsed || !texts.IsValid()) {
             return parsed;
         }
@@ -790,7 +801,7 @@ private:
 
     // bytes를 JSON5로 읽고 파일 머리를 검사한다. 통과하면 texts가 항목 객체이고, 거부하면(진단을
     // 냈다) texts는 무효다.
-    Result<void> ParseFile(usize file, Span<const uint8> bytes, StringView culture,
+    Result<void> ParseFile(usize file, Span<const uint8> bytes, const CatalogFolder& folder,
                            JsonValue& texts) noexcept {
         texts = JsonValue();
         JsonReadOptions options;
@@ -810,7 +821,7 @@ private:
                             StringView(JsonErrorMessage(parsed.code, JsonSyntax::Json5)));
         }
 
-        return ReadHeader(file, culture, texts);
+        return ReadHeader(file, folder, texts);
     }
 
     // 머리를 통과한 파일의 항목을 읽는다.
@@ -829,8 +840,10 @@ private:
         return Result<void>::Success();
     }
 
-    // 파일 머리를 검사한다. 통과하면 texts가 항목 객체이고, 거부하면 texts는 무효다.
-    Result<void> ReadHeader(usize file, StringView culture, JsonValue& texts) noexcept {
+    // 파일 머리를 검사한다. 통과하면 texts가 항목 객체이고, 거부하면 texts는 무효다. Meta 파일의
+    // 이름(domain)은 모듈 이름이다(7.2절 "LZ5a2b 구현 규칙" — 도구 영역 `Meta.<모듈>`).
+    Result<void> ReadHeader(usize file, const CatalogFolder& folder, JsonValue& texts) noexcept {
+        const StringView culture = folder.culture;
         const JsonValue root = document_.Root();
         if (!root.IsObject()) {
             return Diagnose(TextCatalogSeverity::Error, file, root.Position(),
@@ -918,6 +931,18 @@ private:
             }
         }
 
+        if (folder.metadata && !CatalogIsModuleName(stem)) {
+            usable = false;
+            if (auto reported =
+                    Diagnose(TextCatalogSeverity::Error, file, root.Position(),
+                             "the metadata file name '{}' is not a module name (letters, digits "
+                             "and '_')",
+                             stem);
+                !reported) {
+                return reported;
+            }
+        }
+
         if (textsValue.IsValid() && !textsValue.IsObject()) {
             usable = false;
             if (auto reported = Diagnose(TextCatalogSeverity::Error, file, textsValue.Position(),
@@ -991,6 +1016,7 @@ private:
         JsonValue source;
         JsonValue args;
         JsonValue note;
+        JsonValue context;
         uint64 maxChars = 0;
         bool usable = true;
         for (usize index = 0; index < entry.Size(); ++index) {
@@ -1014,6 +1040,7 @@ private:
                 source = value;
                 valid = value.IsString();
             } else if (metadata && field == CatalogContextField) {
+                context = value;
                 valid = value.IsString();
             } else if (field == CatalogNoteField) {
                 note = value;
@@ -1147,6 +1174,15 @@ private:
             }
 
             record.note = storedNote.Value();
+        }
+
+        if (inspecting_ && context.IsValid()) {
+            auto storedContext = Store(context.GetString());
+            if (!storedContext) {
+                return Result<void>::Failure(storedContext.Error());
+            }
+
+            record.context = storedContext.Value();
         }
 
         record.key = storedKey.Value();
@@ -1715,6 +1751,7 @@ Result<TextCatalogInspection> InspectCultureFiles(platform::FileSystem& files,
     {
         CatalogFileReader reader(files, read, nullptr);
         reader.SetInspecting();
+        reader.SetReadsMetadata();
         if (auto loaded = reader.ReadRoots(roots, culture.View()); !loaded) {
             return Result<TextCatalogInspection>::Failure(loaded.Error());
         }
