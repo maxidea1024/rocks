@@ -15,6 +15,7 @@
 #include <UiCore/WindowAttentionService.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Application/AccessibleNode.h>
+#include <UiFramework/Application/InputPreprocessorKey.h>
 #include <UiFramework/Application/InputPreview.h>
 #include <UiCore/FocusCause.h>
 #include <UiCore/NavigationConfig.h>
@@ -385,26 +386,37 @@ public:
     Result<uint64> AddPressObserver(PressObserver&& observer) noexcept;
     void RemovePressObserver(uint64 id) noexcept;
 
-    // 입력 전처리기다(Docs/Design/UiToolkit 44.2절 — UE
+    // 입력 전처리기다(Docs/Design/UiToolkit 44.2절·48.4절 — UE
     // FSlateApplication::RegisterInputPreProcessor). RoutePointer(Within)·RouteKey(Within)가
-    // 끌기·hover·명령·포커스 경로보다 먼저 등록 순서로 부르고, 하나라도 true를 돌려주면 그 사건을
-    // 소비한다(라우팅은 처리됨을 돌려주고 아무 상태도 바꾸지 않는다). 알림 중 붙이기는 Busy, 떼기는
-    // 그 사건부터 부르지 않는다. 알림 중 다시 들어온 라우팅은 전처리기를 부르지 않는다. 오류: 빈
-    // delegate InvalidArgument, 할당 실패.
+    // 끌기·hover·명령·포커스 경로보다 먼저 key의 구간 순서, 구간 안에서는 위치 순서로 부르고(빈
+    // 칸은 건너뜀), 하나라도 true를 돌려주면 그 사건을 소비한다(라우팅은 처리됨을 돌려주고 아무
+    // 상태도 바꾸지 않는다). 키는 누름·뗌만 보고 Text 사건과 IME 기록은 보지 않는다(UE
+    // IInputProcessor에 문자 처리기가 없다 — 입력란 글자를 가로채지 못한다).
+    //   - 알림 중 붙이기는 번호를 바로 돌려주고 순회가 끝난 뒤 넣는다(이 사건에는 불리지 않는다).
+    //     그 전에 떼면 넣지 않는다. 그때 넣지 못하면(메모리) 오류를 로그로 남기고 다음 사건
+    //     앞에서 다시 넣는다.
+    //   - 알림 중 떼기는 그 사건부터 부르지 않는다. 알림 중 다시 들어온 라우팅은 전처리기를
+    //     부르지 않는다.
+    //   - 같은 delegate 함수를 두 번 붙이면 서로 다른 두 처리기다(번호로 뗀다 — 20.12절).
+    // 오류: 빈 delegate·Game 밖 구간·배열 크기를 넘치게 하는 위치 InvalidArgument, 할당 실패.
+    // 번호는 Application이 사는 동안 유효하고, 없는 번호를 떼면 아무 일도 없다.
     //
-    // 사용 예(요소 고르기 — 누름을 삼키고 맞은 요소를 고른다):
-    //   auto id = app.AddInputPreprocessor(Application::InputPreprocessor::CreateLambda(
-    //       [&app, this](const InputPreview& input) noexcept {
-    //           if (!input.pointer || input.pointer->type != PointerEventType::Down) {
-    //               return false;
-    //           }
-    //           Pick(app.HitTest(input.pointer->position));
-    //           return true;
-    //       }));
+    // 사용 예(요소 고르기 — 에디터 구간에서 누름을 삼키고 맞은 요소를 고른다):
+    //   auto id = app.AddInputPreprocessor(
+    //       Application::InputPreprocessor::CreateLambda(
+    //           [&app, this](const InputPreview& input) noexcept {
+    //               if (!input.pointer || input.pointer->type != PointerEventType::Down) {
+    //                   return false;
+    //               }
+    //               Pick(app.HitTest(input.pointer->position));
+    //               return true;
+    //           }),
+    //       {.stage = InputPreprocessorStage::Editor});
     //   ...
     //   app.RemoveInputPreprocessor(id.Value());
     using InputPreprocessor = Delegate<bool(const InputPreview&)>;
-    Result<uint64> AddInputPreprocessor(InputPreprocessor&& preprocessor) noexcept;
+    Result<uint64> AddInputPreprocessor(InputPreprocessor&& preprocessor,
+                                        InputPreprocessorKey key = {}) noexcept;
     void RemoveInputPreprocessor(uint64 id) noexcept;
 
     // 진단 강조다(Docs/Design/UiToolkit 44.3절 — UE 반사기 VisualizePickAsRectangles). target의 창
@@ -907,14 +919,31 @@ private:
     Array<PressObserverEntry> pendingPressObservers_;
     uint64 nextPressObserver_ = 1;
     bool notifyingPress_ = false;
+    // 전처리기 칸이다. id 0은 빈 칸이다(48.4절 — 위치 번호가 칸 수를 넘으면 채운다).
     struct InputPreprocessorEntry {
         uint64 id;
+        InputPreprocessorStage stage;
         InputPreprocessor preprocessor;
         bool removed;
     };
+    // 알림 중에 붙인 전처리기다. 순회가 끝나면 넣는다.
+    struct PendingInputPreprocessor {
+        uint64 id;
+        InputPreprocessorKey key;
+        InputPreprocessor preprocessor;
+    };
     // 사건을 전처리기들에 보인다. 하나라도 소비하면 true다(알림 중 재진입은 false).
     bool PreviewInput(const InputPreview& input) noexcept;
+    // 칸 목록에 key 자리로 넣는다(UE InputPreProcessorsHelper::AddInternal). 크기를 먼저
+    // 확보하므로 실패하면 목록은 그대로다.
+    Result<void> InsertInputPreprocessor(uint64 id, InputPreprocessorKey key,
+                                         InputPreprocessor& preprocessor) noexcept;
+    // 미룬 등록을 순서대로 넣는다. 넣지 못하면 오류를 로그로 남기고 그 항목부터 남긴다.
+    void FlushPendingInputPreprocessors() noexcept;
+    // 구간 순서로 정렬된 칸이다(빈 칸 포함).
     Array<InputPreprocessorEntry> inputPreprocessors_;
+    // 알림 중 붙인 전처리기다(실행 중인 delegate가 옮겨지지 않게 따로 둔다).
+    Array<PendingInputPreprocessor> pendingInputPreprocessors_;
     uint64 nextInputPreprocessor_ = 1;
     bool previewingInput_ = false;
     // 진단 강조 층·대상이다(44.3절). 층이 없으면 강조가 없다.

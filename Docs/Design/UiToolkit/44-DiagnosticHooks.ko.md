@@ -13,7 +13,7 @@
 
 1. **`Result<uint64> Application::AddInputPreprocessor(InputPreprocessor&& preprocessor)`**, **`void RemoveInputPreprocessor(uint64 id)`**. `using InputPreprocessor = Delegate<bool(const InputPreview&)>`. `InputPreview{const PointerEvent* pointer; const input::InputEvent* key; uint32 user;}` — 둘 중 하나만 있다.
 2. 부르는 자리: `RoutePointer`·`RoutePointerWithin`(프레임 시작·버튼 추적 뒤, 끌기 라우팅·끌기 감지 전), `RouteKey`·`RouteKeyWithin`(프레임 시작 뒤, 끌기 중 Esc 취소 전 — KeyDown·KeyUp·Text). 등록 순서로 부르고 하나라도 참이면 사건을 소비한다: 라우팅이 참(처리됨)을 돌려주고 hover·툴팁·수정키 상태·명령·포커스 경로 어느 것도 바뀌지 않는다.
-3. 콜백 안에서 자신이나 다른 전처리기를 빼도 된다(뺀 것은 이 사건부터 부르지 않는다). 콜백 안 붙이기는 Busy다(실행 중 delegate 배열을 늘리지 않는다 — 누름 관찰자와 같다). 콜백 안 다시 라우팅(재진입)은 전처리기를 다시 부르지 않는다.
+3. 콜백 안에서 자신이나 다른 전처리기를 빼도 된다(뺀 것은 이 사건부터 부르지 않는다). 콜백 안 붙이기는 순회가 끝난 뒤 들어간다(번호는 바로 받고 이 사건에는 불리지 않는다 — 48.4절 UC3, UE `ProcessorsPendingAddition`). 콜백 안 다시 라우팅(재진입)은 전처리기를 다시 부르지 않는다.
 4. 오류: 빈 delegate InvalidArgument, 할당 실패. 모르는 id 빼기는 아무 일도 없다.
 
 ### 44.3 진단 강조
