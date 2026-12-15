@@ -466,6 +466,15 @@ private:
 
             const CatalogSlot& slot = catalog.slots[index];
             if (slot.sourceRevision == node.sourceRevision) {
+                // 고른 번역이 확정 전이면 센다(7.8절 — 앞 단계의 확정 번역이 가리면 세지 않는다).
+                if (slot.unaccepted != 0) {
+                    if (diagnostics_.unacceptedTranslations == NumericLimits<uint64>::Max()) {
+                        return Result<StringView>::Failure(ErrorCode::Overflow);
+                    }
+
+                    ++diagnostics_.unacceptedTranslations;
+                }
+
                 translated = true;
                 return Result<StringView>::Success(
                     catalog.translations.View().SliceBytes(slot.offset, slot.length));

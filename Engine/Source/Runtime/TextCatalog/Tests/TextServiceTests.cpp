@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Localization/TextAllocatorOverride.h>
+#include <Localization/TextKeyView.h>
 #include <Platform/Atomics.h>
 #include <Platform/Sync.h>
 #include <Platform/Thread.h>
@@ -547,6 +548,113 @@ TEST(TextService_AllocationFailure) {
     }
 
     CHECK(succeeded);
+}
+
+// 키 보기의 상태(7.8절 "키 보기 구현 규칙"): 미리보기 읽기가 확정 전 항목(accepted 없음·손으로
+// 고쳐 기록과 다른 항목)을 catalog에 표시해 넣고, 상태는 지금 게시한 문맥(Acquire)으로 가른다.
+// 사슬 앞 단계의 확정 번역이 뒤 단계의 확정 전을 가리고, 원문 언어·pseudo·다른 언어·엄격 읽기는
+// 확정 전이 아니며, 파일을 고쳐 다시 고르면 바뀐다.
+TEST(TextService_DescribesUnacceptedTexts) {
+    SystemAllocator allocator;
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteCatalog(folder, "Engine", "en", "en", "Menu",
+                         "    \"Menu.Open\": { source: \"Open\" },\n"
+                         "    \"Menu.Save\": { source: \"Save\" },\n"
+                         "    \"Menu.Close\": { source: \"Close\" },\n"
+                         "    \"Menu.Find\": { source: \"Find\" },\n"
+                         "    \"Menu.Edit\": { source: \"Edit\" },\n"
+                         "    \"Menu.Print\": { source: \"Print\" },\n"
+                         "    \"Menu.Quit\": { source: \"Quit\" },\n"));
+    StringBuilder<2048> language(allocator);
+    AppendAcceptedEntry(language, "Menu.Open", "열기", "Open");
+    AppendAcceptedEntry(language, "Menu.Close", "닫기", "Close it");
+    language.Append("    \"Menu.Save\": { text: \"저장\", translatedFrom: \"Save\" },\n");
+    language.Append("    \"Menu.Edit\": { text: \"편집\", translatedFrom: \"Edit\" },\n");
+    language.Append("    \"Menu.Quit\": { text: \"끝내기\", translatedFrom: \"Quit\" },\n");
+    // 손으로 고친 낡은 항목이다(기록은 고치기 전 번역의 것 — 지금 원문으로 보인다).
+    language
+        .Append("    \"Menu.Print\": { text: \"인쇄하기\", translatedFrom: \"Print it\", "
+                "state: \"translated\", accepted: \"")
+        .Append(TextAcceptanceHash("인쇄").View())
+        .Append("\" },\n");
+    REQUIRE(WriteCatalog(folder, "Engine", "ko", "ko", "Menu", language.View()));
+    StringBuilder<1024> region(allocator);
+    region.Append("    \"Menu.Find\": { text: \"찾기\", translatedFrom: \"Find\" },\n");
+    AppendAcceptedEntry(region, "Menu.Edit", "편집(지역)", "Edit");
+    // ko는 확장형 ko-KR로 사슬을 고르므로(ko-KR 폴더가 ko 단독 확인을 가린다) 지역은 ko-KP다.
+    REQUIRE(WriteCatalog(folder, "Engine", "ko-KP", "ko-KP", "Menu", region.View()));
+    StringBuilder<1024> french(allocator);
+    AppendAcceptedEntry(french, "Menu.Save", "Enregistrer", "Save");
+    REQUIRE(WriteCatalog(folder, "Engine", "fr", "fr", "Menu", french.View()));
+    const String engine = CatalogRootPath(folder, "Engine");
+    const StringView roots[] = {engine.View()};
+    UniquePtr<TextService> service = MakeService(Span<const StringView>(roots));
+
+    auto stateIn = [](const TextContextProvider& provider, StringView key, StringView source) {
+        auto part = Text::Localized(CodeKeyTextId(key), CodeTextSourceRevision(source), source);
+        if (!part) {
+            platform::Fatal("The key view test text could not be created");
+        }
+
+        auto described = DescribeTextKeyPart(part.Value(), provider.Acquire());
+        if (!described) {
+            platform::Fatal("The key view test text could not be described");
+        }
+
+        return described.Value();
+    };
+    auto state = [&service, &stateIn](StringView key, StringView source) {
+        return stateIn(*service, key, source);
+    };
+
+    REQUIRE(service->SetCulture("ko"));
+    CHECK(state("Menu.Open", "Open") == TextKeyState::Translated);
+    CHECK(state("Menu.Save", "Save") == TextKeyState::Unaccepted);
+    CHECK(state("Menu.Edit", "Edit") == TextKeyState::Unaccepted);
+    CHECK(state("Menu.Quit", "Quit") == TextKeyState::Unaccepted);
+    CHECK(state("Menu.Print", "Print") == TextKeyState::Unaccepted);
+    CHECK(state("Menu.Close", "Close") == TextKeyState::Stale);
+    CHECK(state("Menu.Find", "Find") == TextKeyState::Missing);
+
+    // 사슬(ko-KP → ko): 두 단계의 확정 전이 다 보이고, 앞 단계의 확정 번역이 뒤 단계의 확정 전을
+    // 가린다.
+    REQUIRE(service->SetCulture("ko-KP"));
+    CHECK(state("Menu.Find", "Find") == TextKeyState::Unaccepted);
+    CHECK(state("Menu.Save", "Save") == TextKeyState::Unaccepted);
+    CHECK(state("Menu.Edit", "Edit") == TextKeyState::Translated);
+    CHECK(state("Menu.Open", "Open") == TextKeyState::Translated);
+
+    // 다른 언어·원문 언어·pseudo는 확정 전이 아니다.
+    REQUIRE(service->SetCulture("fr"));
+    CHECK(state("Menu.Save", "Save") == TextKeyState::Translated);
+    CHECK(state("Menu.Find", "Find") == TextKeyState::Missing);
+    REQUIRE(service->SetCulture("en"));
+    CHECK(state("Menu.Save", "Save") == TextKeyState::Source);
+    if constexpr (!IsReleaseBuild) {
+        REQUIRE(service->SetCulture("pseudo"));
+        CHECK(state("Menu.Save", "Save") == TextKeyState::Pseudo);
+    }
+
+    // 확정하고 다시 고르면 translated다.
+    StringBuilder<1024> accepted(allocator);
+    AppendAcceptedEntry(accepted, "Menu.Open", "열기", "Open");
+    AppendAcceptedEntry(accepted, "Menu.Save", "저장", "Save");
+    REQUIRE(WriteCatalog(folder, "Engine", "ko", "ko", "Menu", accepted.View()));
+    REQUIRE(service->SetCulture("ko"));
+    CHECK(state("Menu.Save", "Save") == TextKeyState::Translated);
+    CHECK(state("Menu.Edit", "Edit") == TextKeyState::Missing);
+
+    // 엄격 읽기는 확정 전 항목을 넣지 않는다(ko-KP의 Find는 없는 번역이다).
+    TextServiceDesc strictDesc;
+    strictDesc.roots = Span<const StringView>(roots);
+    strictDesc.mode = TextCatalogReadMode::Accepted;
+    auto strict = TextService::Create(strictDesc);
+    REQUIRE(strict);
+    REQUIRE(strict.Value()->SetCulture("ko-KP"));
+    CHECK(stateIn(*strict.Value(), "Menu.Find", "Find") == TextKeyState::Missing);
+    CHECK(stateIn(*strict.Value(), "Menu.Edit", "Edit") == TextKeyState::Translated);
+    CHECK(stateIn(*strict.Value(), "Menu.Save", "Save") == TextKeyState::Translated);
 }
 
 } // namespace text_service_tests_file
