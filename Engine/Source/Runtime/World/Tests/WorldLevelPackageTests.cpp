@@ -353,6 +353,34 @@ TEST(LevelPackage_StripRemovesEditorOnlyObjectsInOrder) {
     }
 }
 
+// 쿠킹이 빼는 객체 판정(RocksStrata 40.8절 2 — IsUnderEditorOnlyClass): 자신이 EditorOnly
+// 클래스이거나 Outer 사슬에 EditorOnly 클래스 객체가 있으면 참이다(EditorOnly Actor 아래의 보통
+// Component 포함).
+TEST(LevelPackage_IsUnderEditorOnlyClassFollowsOuters) {
+    PackageFixture fixture(WorldKind::Editor);
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto plain = world.SpawnActor<Actor>();
+    auto marker = world.SpawnActor<world_fixture::EditorMarkerActor>();
+    REQUIRE(plain && marker);
+    auto kept = world.AddComponent<SceneComponent>(plain.Value());
+    auto editorOnly = world.AddComponent<world_fixture::EditorMarkerComponent>(plain.Value());
+    auto underMarker = world.AddComponent<SceneComponent>(marker.Value());
+    REQUIRE(kept && editorOnly && underMarker);
+    auto stripped = [&](ObjectHandle node) noexcept {
+        auto result = IsUnderEditorOnlyClass(world.Objects(), world.Access(), node);
+        return result ? (result.Value() ? 1 : 0) : -1;
+    };
+
+    CHECK(stripped(plain.Value()) == 0);
+    CHECK(stripped(kept.Value()) == 0);
+    CHECK(stripped(editorOnly.Value()) == 1);
+    CHECK(stripped(marker.Value()) == 1);
+    CHECK(stripped(underMarker.Value()) == 1);
+    CHECK(stripped(world.PersistentLevel()) == 0);
+}
+
 TEST(LevelPackage_StripRejectsEditorOnlyRootWithoutChanges) {
     PackageFixture fixture(WorldKind::Editor);
     Array<LevelDiagnostic> stripFound(fixture.allocator);

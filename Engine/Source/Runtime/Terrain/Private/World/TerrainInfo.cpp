@@ -1,4 +1,5 @@
 // 지형 GUID 색인(Docs/Design/Terrain 2.7절 TN2c1 — UE ULandscapeInfo).
+#include <Base/Compiler.h>
 #include <Core/Algorithms.h>
 #include <Terrain/World/TerrainInfo.h>
 
@@ -35,6 +36,18 @@ bool TerrainInfo::IsRegistered(ObjectHandle proxy) const noexcept {
 
     return false;
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+const TerrainInfoLayer* TerrainInfo::FindLayer(Name layerName) const noexcept {
+    for (const TerrainInfoLayer& layer : layers_) {
+        if (layer.layerName == layerName) {
+            return &layer;
+        }
+    }
+
+    return nullptr;
+}
+#endif
 
 ObjectHandle TerrainInfo::FindComponent(IntVec2 key) const noexcept {
     const ComponentEntry* found = components_.Find(PackKey(key));

@@ -99,7 +99,10 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 | 하위 단계 | 내용 |
 |---|---|
 | LZ5a1 | 메타데이터 Text 기반(6.2절 "LZ5a1 구현 규칙"): `Text::Metadata`(패턴 아닌 Localized — 해석은 번역을 글자 그대로, 저장 Unsupported, pattern으로 쓰면 Fatal), `Localization/MetadataTextId.h`(`MetadataTextId`·`MetadataTextKind`·`CategoryTextId`), ObjectRuntime 조회의 원문 함수 `…Source` 개명과 Text 함수(필드·타입·enum·열거자 표시 이름·도움말, 범주) |
-| LZ5a2 | 메타데이터 수집과 catalog: `text-sync`가 리플렉션 등록부를 순회해 `en/Meta/<모듈>.json5`(키 TextId, 문맥 경로 — 7.2·7.3절)를 쓰고, catalog 읽기·`text-check`·`text-status`·내보내기·가져오기가 `Meta` 항목을 다룬다(패턴 검사 없음) |
+| LZ5a2a | 메타데이터 동기화 핵심(7.3절 "LZ5a2a 구현 규칙"): `SyncTextFiles`의 `Meta` 범위(`en/Meta/<모듈>.json5` — 키 TextId 표준형, `source`·`context`, 언어 파일·`Meta/Retired.json5`), `TextSyncMetadata`(Keep·Sync), `TryParseMetadataTextKey` |
+| LZ5a2b | 메타데이터 catalog 읽기: `ReadCultureCatalog`가 `en/Meta`·`<언어>/Meta`를 읽어 TextId로 넣는다(TextService가 에디터 메타데이터 번역을 보인다), 원문 등록부(`ReadSourceTexts`)는 읽지 않는다 |
+| LZ5a2c | 도구의 `Meta` 항목: `text-check`(패턴 검사 없음, `Meta/Waivers.json5`)·`text-status`·`text-accept`·내보내기·가져오기(PO·CSV·XLIFF의 문맥은 `context`) |
+| LZ5a2d | 리플렉션에서 모으기와 명령 연결: 모듈마다 자기 타입의 메타데이터 문구(context 경로 규칙), 모든 리플렉션 모듈을 가진 호스트에서 `text-sync`가 `Sync`로 부름(빠진 모듈이 있으면 메타데이터 범위는 오류), 엔진 `en/Meta` 생성·커밋과 `--check` 시험 |
 | LZ5a3 | 메타데이터 표시 연결: PropertyGrid 항목의 이름·툴팁을 Text로, Inspector 이름·도움말·범주 행·enum 콤보, 배치 목록·설정 화면 절 이름, LP1·LP2 허용 목록의 해당 기준선 항목 정리, pseudo 언어 스냅샷 확인 |
 | LZ5b1 | 이진 catalog(7.6절 `.textcat` "RTXC"): 쓰기·읽기(검사·한도), 원문 언어 catalog의 코드 문구 등록부, TextService가 쿠킹한 catalog를 읽음 |
 | LZ5b2 | 쿠킹: 대상 타깃 링크 폐포의 코드 문구·에셋 문구로 언어별 `.textcat`, 에디터 `<언어>.editor.textcat`, 쿠킹 결정성(쿠킹 세션과 맞춤) |
