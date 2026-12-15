@@ -1,0 +1,23 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+
+// solver 안 천 LOD 하나다(Docs/Design/ClothSimulation 9.2.1절 — UE FLODData). 입자 구간과 sim
+// 삼각형 목록(9.2.2절)을 가진다.
+namespace rocks {
+
+struct ClothSolverLod {
+    explicit ClothSolverLod(Allocator& allocator) noexcept : triangles(allocator) {
+    }
+
+    // solver 입자 배열 안 첫 입자 번호와 입자 수(sim 정점 수)다.
+    uint32 offset = 0;
+    uint32 count = 0;
+    // 역질량 0 입자 수다(질량을 정할 때 센다).
+    uint32 kinematicCount = 0;
+    // 같은 정점을 둘 이상 가진 삼각형을 지운 sim 삼각형 목록이다(LOD 안 정점 번호, 삼각형마다 셋).
+    Array<uint32> triangles;
+};
+
+} // namespace rocks

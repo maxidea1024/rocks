@@ -780,6 +780,10 @@ TEST(EqsBt_ParallelQueryTasks) {
         setup.RunUntil([&]() noexcept { return setup.world.Manager().FindQuery(1) != nullptr; }));
     const EnvQueryInstance* const mainInstance = setup.world.Manager().FindQuery(0);
     REQUIRE((mainInstance != nullptr && !mainInstance->IsFinished()));
+    // 멈춘 Tick은 main 단계부터 돈다 — main에 단계가 둘 이상 남아야(지금 시험 번호 ≤ 1, 시험 셋)
+    // 배경 질의가 먼저 끝난다. 아니면 main이 제 끝을 먼저 받아 시험이 가려내지 못한다.
+    constexpr int32 LatestFreezeTest = 1;
+    REQUIRE(mainInstance->CurrentTest() <= LatestFreezeTest);
 
     // 시계를 멈추면 다음 Tick이 두 질의를 번갈아 돌려 배경 질의가 먼저 끝난다.
     ResetClock(FrozenClockStep);
