@@ -1,6 +1,6 @@
 ## 40. 다른 세션 요청(편집 World subsystem·native 부가 byte)
 
-상태: 개정 8(2026-12-16 — NP2 세부, 40.8절). 개정 7(2026-12-16 — NP1 리뷰 반영: 짝은 같은 클래스 선언, 되살리기는 등록 전에 읽음, native 실패는 구조 실패와 따로). 개정 6(2026-12-16 — NP1 세부, 40.6절). 개정 5(2026-12-16 — WS1 리뷰 반영: ComponentAssetLoader·BodyMaterialResolver 기본 판정, 40.2절 순서, 공용 pool 후속 SN1. 지형 TNR17 접수, 단계 EF1). 개정 4(2026-12-16 — WS1 구현: Audio는 둘 다, BodyMaterialResolver는 게임 전용, 호스트 폐포 사실, 편집 World 이름 pool). 개정 3(2026-12-15 — WS1 세부, STD221). 개정 2(2026-12-15 — 지형 답: 시작 묶음 요구). 개정 1(2026-12-15 — 지형 TNR14·TNR15 접수, 방향과 단계만. 세부는 단계 착수 때 이 장에 먼저 적는다).
+상태: 개정 9(2026-12-16 — NP2 리뷰 반영: 노드는 Tryout에 실리는 본문 노드에서 고름, 이름 경로 되찾기 확인, 40.8절). 개정 8(2026-12-16 — NP2 세부, 40.8절). 개정 7(2026-12-16 — NP1 리뷰 반영: 짝은 같은 클래스 선언, 되살리기는 등록 전에 읽음, native 실패는 구조 실패와 따로). 개정 6(2026-12-16 — NP1 세부, 40.6절). 개정 5(2026-12-16 — WS1 리뷰 반영: ComponentAssetLoader·BodyMaterialResolver 기본 판정, 40.2절 순서, 공용 pool 후속 SN1. 지형 TNR17 접수, 단계 EF1). 개정 4(2026-12-16 — WS1 구현: Audio는 둘 다, BodyMaterialResolver는 게임 전용, 호스트 폐포 사실, 편집 World 이름 pool). 개정 3(2026-12-15 — WS1 세부, STD221). 개정 2(2026-12-15 — 지형 답: 시작 묶음 요구). 개정 1(2026-12-15 — 지형 TNR14·TNR15 접수, 방향과 단계만. 세부는 단계 착수 때 이 장에 먼저 적는다).
 
 ### 40.1 받은 요청
 
@@ -91,6 +91,7 @@ UE 근거: `FTransaction::FObjectRecord`는 객체를 `Serialize`로 통째로 �
 | 5 | 2026-12-16 | WS1 리뷰 반영: `ComponentAssetLoader`·`BodyMaterialResolverSubsystem`은 기본 판정(EngineRuntime 33장 계약 — 편집 World 컴포넌트 에셋 읽기, ST9b4), 40.2절 9를 WS1 전 사실로 표시·순서, ST9b3 `outerSubsystems` 메모, 배열 수명 문구, 후속 SN1(공용 이름 pool). 지형 TNR17(편집 동반 필드) 접수, 단계 EF1(NP2 뒤) |
 | 6 | 2026-12-16 | NP1 세부(40.6절): 타입 hook 짝 `WriteNativeEditData`·`ReadNativeEditData`(ChangeNotification CN-D30), ObjectRuntime 블록 `AppendNativeEditData`·`ApplyNativeEditData`(형식 판 1), `SubtreeRecord` 스냅샷·되살리기, 시험. 개정 이력은 40.7절로 |
 | 8 | 2026-12-16 | NP2 세부(40.8절): writer·reader 용도(`NativeEditDataPurpose` Undo·Tryout·Duplicate), 공용 판정 `HasNativeEditData`·`IsUnderEditorOnlyClass`, Apply null 노드 NotFound, Tryout 본문 `nativeData`·`nativeNodes`(EntityRef), 본문 Actor만(배치 펼친 Actor 제외), `AdoptLevelBody` 편입 전 콜백 `LevelBodyLoaded`, `TryoutLevelAdoption::nativeDataError`, 시험 |
+| 9 | 2026-12-16 | NP2 리뷰 반영(40.8절): 노드는 Tryout에 실리는 본문 노드에서 고름(편집 본문에 hook 객체가 있을 때만 쿠킹 구성 인코딩 한 번 더 — `LevelBodyEncodeResult::nodes`·`WorldBodyEncodeResult::nodes`), 이름 경로가 노드로 돌아오는지 확인(이름 없는 Inner InvalidArgument), 판정 오류 로그에 노드, `nativeDataNodes`는 본문 노드 수, 시험 보강 |
 | 7 | 2026-12-16 | NP1 리뷰 반영(40.6절): 짝은 같은 클래스가 선언(파생 한쪽 다시 선언·이름 가림으로 짝이 깨지면 RMC2906), read hook은 되살리기에서 등록 전(`WorldRestoreLoaded`), native 실패는 구조 실패와 따로(`LastNativeData`·`nativeDataFailed`), 블록 색인은 늘 올라감·`Reserve` 넘침, 오류 목록 보강, 시험 추가 |
 
 ### 40.8 NP2 세부(개정 8)
@@ -103,21 +104,21 @@ UE 근거: PIE World는 `UEditorEngine::CreatePIEWorldByDuplication`이 편집 W
    - World `World/LevelStrip.h` `Result<bool> IsUnderEditorOnlyClass(registry, access, node)`: 자신이나 Outer 사슬에 EditorOnly 클래스 객체가 있는지다(쿠킹 Strip과 같은 규칙 — LevelStrip 안의 판정을 공개로 옮긴다). 오류: 객체 접근 오류.
    - `ApplyNativeEditData`는 null 노드를 가리키는 레코드를 `NotFound`와 Error로 건너뛴다(복제 쪽이 노드를 찾지 못했다 — 형 대조보다 먼저).
 3. **본문(`LevelAssetsEditor/TryoutLevelCopy.h` `TryoutLevelBody`).** 새 칸 `nativeData`(블록 판 1 — 용도 Tryout)와 `nativeNodes`(`Array<EntityRef>` — 블록 노드 목록, 레코드 색인이 가리킨다). 둘 다 값이다(Registry에 묶이지 않는다 — 본문을 다른 스레드로 옮겨도 된다).
-4. **쓰기(`EncodeLevelForTryout`).** 본문 인코딩 뒤 Level의 본문 Actor(`Level::Actors()`)마다:
-   - Actor가 EditorOnly 클래스면 건너뛴다(쿠킹이 Actor째 뺀다).
-   - Actor 자신과 `CollectInners(actor, DepthFirst)`의 객체 중 write hook이 있고(`HasNativeEditData`) `IsUnderEditorOnlyClass`가 거짓인 것을 노드로 모은다(Actor 순서, 그 안 깊이 우선 — 늘 같은 순서).
-   - 배치로 펼친 Actor(`Level::SpawnedActors()`)는 본문에 없고 Tryout이 배치 기록으로 다시 펼치므로 노드에 넣지 않는다(저장·불러오기와 같다 — 배치 노드의 native 데이터는 배치 기록이 싣지 않는다, Prefab 후속).
-   - 노드마다 `World::MakeEntityRef(allocator, node, level)`(같은 레벨 값 entityGuid와 Actor 아래 이름 경로 — WE-D19)을 `nativeNodes`에 넣고, 블록은 `AppendNativeEditData(..., Tryout)`다.
-   - 오류(Encode 실패 — Tryout 시작 실패, `out`은 빈 본문): 판정·`MakeEntityRef`의 오류(이름 없는 Inner InvalidArgument 등 — 노드와 함께 Error 로그), `AppendNativeEditData`의 오류(hook 실패 등). 조용히 노드를 빼지 않는다.
+4. **쓰기(`EncodeLevelForTryout`).** 노드는 Tryout World에 실제로 실리는 객체여야 한다(개정 9 — Outer로 고르면 본문에 없는 객체가 섞여 Tryout을 시작할 때마다 NotFound가 난다). 본문은 graph Include 발견(참조로 닿는 객체·Outer 조상 먼저)이고 저장 불가 객체(Transient·Deprecated 클래스·Runtime 출처 — graph `UnsaveablePolicy::Exclude`)를 빼며, Tryout 다시 쓰기(쿠킹 구성)는 EditorOnly 클래스 객체를 빼고 EditorOnly 필드를 따라가지 않는다. 그래서:
+   - 본문 인코딩 결과의 노드 목록(`LevelBodyEncodeResult::nodes` — `WorldBodyEncodeResult::nodes`, graph 저장 노드 handle, local ID − 1 순, 개정 9에서 더함)에 write hook이 있고(`HasNativeEditData`) `IsUnderEditorOnlyClass`가 거짓인 객체가 없으면 블록·노드를 비운다(대부분의 레벨 — 더 하는 일이 없다).
+   - 있으면 같은 Level을 쿠킹 구성(`LevelSaveConfig::Cooked`, 같은 펼친 노드 참조 행)으로 한 번 더 인코딩해 그 노드 목록에서 같은 조건의 객체를 본문 노드 순서대로 고른다(byte는 버린다 — Tryout 다시 쓰기와 같은 발견 규칙). Outer만 있고 리플렉션 참조로 닿지 않는 Inner, 저장 불가 객체, EditorOnly 필드로만 닿는 Inner, EditorOnly 클래스 아래 객체는 노드가 아니다(Tryout에 없는 객체라 실을 곳이 없다).
+   - 배치로 펼친 Actor(`Level::SpawnedActors()`)는 본문 graph에 없고 Tryout이 배치 기록으로 다시 펼치므로 노드가 아니다(저장·불러오기와 같다 — 배치 노드의 native 데이터는 배치 기록이 싣지 않는다, Prefab 후속).
+   - 노드마다 `World::MakeEntityRef(allocator, node, level)`(같은 레벨 값 entityGuid와 Actor 아래 이름 경로 — WE-D19)을 만들고, 편집 World에서 `World::Resolve(ref, level)`이 같은 노드로 돌아오는지 본다(개정 9 — 이름 없는 Inner는 Actor 바로 아래면 빈 경로라 Actor로, 더 아래면 끝 조각이 빠져 Outer로 풀리고, 이름에 구분자 `.`이 있으면 다른 객체로 풀린다). 돌아오지 않으면 InvalidArgument다. 블록은 `AppendNativeEditData(..., Tryout)`다.
+   - 오류(Encode 실패 — Tryout 시작 실패, `out`은 빈 본문): 판정·두 번째 인코딩·`MakeEntityRef`의 오류, 이름 경로가 노드로 돌아오지 않음 InvalidArgument(모두 노드 slot과 함께 Error 로그), `AppendNativeEditData`의 오류(hook 실패 등). 조용히 노드를 빼지 않는다.
 5. **편입 전 콜백(LevelAssets `LevelAssets/LevelAdopt.h`).** `struct LevelBodyLoaded { void (*function)(void* user, ObjectHandle level) noexcept; void* user; }`를 `AdoptLevelBody`의 마지막 인자(기본 비움)로 받는다. Commit·쿠킹 본문 검사 뒤·`World::AdoptLevel`(장부·등록·FinishSpawning) 전에 한 번 부른다(NP1 읽는 때와 같다 — 40.6절 1). 실패를 돌려주지 않는다 — 콜백이 자기 실패를 기록한다. 콜백 안에서 World 구조(Spawn·파괴·부착)를 바꾸지 않는다. Commit·검사가 실패하면 부르지 않는다.
 6. **읽기(`AdoptTryoutLevel`).** `nativeNodes`가 있으면 `LevelBodyLoaded`를 넘긴다. 콜백은:
    - Level의 `Actors()`에서 entityGuid(`Actor::GetEntityGuid` — 같은 레벨 값) 표를 만들고, `nativeNodes`마다 Actor를 찾아 subPath를 Registry `FindChild`로 이름마다 내려간다(World 장부 전이라 `World::Resolve`를 쓰지 않는다).
    - 찾지 못한 노드는 Error("Native edit data node {Index} ({Entity} {Path}) is not in the tryout level")이고 null로 둔다(2 — Apply가 그 레코드를 NotFound로 건너뛴다).
    - `ApplyNativeEditData(..., Tryout)`를 부른다.
-   - 결과는 `TryoutLevelAdoption::nativeDataError`(첫 오류 — None이면 모두 읽음)와 `nativeDataNodes`(노드 수)다. native 실패는 편입 실패가 아니다(NP1과 같다 — 객체는 있고 native 상태만 형이 정한 빈 상태, 원인은 Error 로그). Tryout 세션은 결과를 그대로 둔다(로그가 알린다).
+   - 결과는 `TryoutLevelAdoption::nativeDataError`(첫 오류 — None이면 모두 읽음)와 `nativeDataNodes`(본문의 노드 수 — `nativeNodes` 수, 찾지 못하거나 읽기에 실패한 노드도 센다)다. 4의 고르기로 노드는 Tryout 본문에 있으므로 찾지 못함은 어긋남이다(Error). native 실패는 편입 실패가 아니다(NP1과 같다 — 객체는 있고 native 상태만 형이 정한 빈 상태, 원인은 Error 로그). Tryout 세션은 결과를 그대로 둔다(로그가 알린다).
 7. **시험.**
    - ObjectRuntime(FoundationTests): writer·reader `Purpose()`가 넘긴 용도(Append·Apply 기본 Undo), null 노드 레코드 NotFound(뒤 레코드는 읽음), `HasNativeEditData`(hook 있는 형·없는 형·파생 물려받음).
    - World(EngineTests): `IsUnderEditorOnlyClass`(자신·Outer가 EditorOnly·아님).
-   - LevelAssets(EngineTests): `LevelBodyLoaded`가 Commit 뒤 한 번, 그때 Level은 아직 편입 전(`IsAdopted` 거짓)이고 handle이 넘어옴, Commit 실패면 불리지 않음.
-   - LevelAssetsEditor(`TryoutLevelCopyTests`): native payload component(`WorldTestFixtures` `NativePayloadComponent` — hook 때 용도·등록 상태를 기록)를 단 Actor·Inner가 있는 편집 레벨을 Tryout World에 복제하면 payload 그대로, read hook은 등록 전·용도 Tryout. EditorOnly Actor 안과 EditorOnly Component 아래의 hook 객체는 노드에 없음(`nativeNodes` 수). 읽기 실패 형(poison)은 편입 성공·`nativeDataError` CorruptData·payload 빈 상태. 쓰기 실패 형은 Encode 실패. native 노드가 없으면 블록·노드가 비고 콜백을 넘기지 않음.
+   - LevelAssets(EngineTests): `LevelBodyLoaded`가 Commit 뒤 한 번, 그때 Level은 아직 편입 전(`IsAdopted` 거짓)이고 handle이 넘어옴, 허가·Commit(이미 Commit한 stage)·쿠킹 본문 검사(CorruptData — EditorOnly 객체가 남은 본문)가 실패하면 불리지 않음, 편입이 AlreadyExists로 실패해도 콜백은 그 전에 불림(개정 9). `LevelBodyEncodeResult::nodes`가 graph 노드 수와 같고 첫 노드가 Level.
+   - LevelAssetsEditor(`TryoutLevelCopyTests`): native payload component(`WorldTestFixtures` `NativePayloadComponent` — hook 때 용도·등록 상태를 기록)를 단 Actor·Inner가 있는 편집 레벨을 Tryout World에 복제하면 payload 그대로, read hook은 등록 전·용도 Tryout. EditorOnly Actor 안과 EditorOnly Component 아래의 hook 객체는 노드에 없음(EditorOnly Actor의 entityGuid가 `nativeNodes`에 없음). 읽기 실패 형(poison)은 편입 성공·`nativeDataError` CorruptData·payload 빈 상태. 쓰기 실패 형은 Encode 실패. native 노드가 없으면 블록·노드가 비고 콜백을 넘기지 않음. 개정 9: hook 있는 Actor 자신(빈 경로)·Component 아래 이름 있는 Inner(다단 경로)가 본문 노드 순서로 실리고 payload 그대로, Outer만 있는 Inner·EditorOnly 필드로만 닿는 Inner는 노드가 아님, 이름 없는 hook Inner는 Encode InvalidArgument, 본문의 노드 경로를 바꾸면 그 노드만 NotFound·Error 로그이고 다른 노드는 읽힘, 배치로 펼친 Actor의 hook Component는 노드가 아님.
    - 회귀: Tryout 세션 시험·self-test Tryout.
