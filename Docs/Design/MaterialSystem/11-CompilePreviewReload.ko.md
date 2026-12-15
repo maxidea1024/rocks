@@ -165,7 +165,9 @@
   - 오류: `formats`가 빔·`shaderTypes` null `InvalidArgument`, 할당 실패.
 - **붙이기.** 원천을 만드는 셸이 원천 `Initialize` 직후, 첫 `CreateClient` 전에 `AddListener`한다. 원천을 파괴하기 전에 `RemoveListener`하고 구독자를 파괴한다. 셸 연결은 원천을 만드는 셸 단계(Strata·Sandbox — MDS-4)에서 한다.
 - **스레드·메모리.**
-  - 원천 스레드(Game)에서만 부른다(`Stats` 포함). 올린 snapshot은 불변이라 공급자 스레드가 함께 읽는다.
+  - (개정 136 — AssetSystem 22.4.2 AS5f) 원천이 `Thread` 방식이면 `OnPrepared`는 준비 스레드, `OnEntriesChanged`는 Game 스레드에서 오고, 다른 기록의 둘은 동시에 돌 수 있다(`OnPrepared`끼리는 겹치지 않는다. 한 기록의 `OnPrepared`는 그 기록의 `OnEntriesChanged`보다 먼저 끝난다). `Inline`은 둘 다 Game 스레드다.
+  - 상태(후보·보유 수·최신 판·다시 읽을 목록·밀림 표시·수)는 잠금 하나로 지킨다. `Prepared`는 잠금 안에서 최신 판을 고치고 읽을 항목(처음 보는 항목, 다시 읽을 목록의 사본)을 고른 뒤, 잠금을 풀고 Collect·`CloseOpened`를 하고(binding·`editorPackages`는 그 호출 스레드의 것이다), 다시 잠가 후보를 넣고 목록을 정리하고 필요하면 올린다. 그래서 프레임 안에서 오는 `OnEntriesChanged`가 Collect를 기다리지 않는다. `EntriesChanged`·`Stats`·후보 조회·파괴의 밀린 올리기는 잠금 안이다. snapshot 올리기는 잠금 안에서 표 `Publish`(짧은 잠금)를 부른다 — 잠금 순서는 구독자 → 표이고 공급자는 구독자를 부르지 않는다.
+  - 후보 조회(`CandidateBundles`)는 공유 사본을 out 배열로 복사한다(잠금 밖에서 표 안을 가리키지 않게).
   - allocator는 MaterialCook 모듈이 소유한 프로세스 수명 allocator(비공개 `MaterialCookAllocator`)다. 묶음 객체·snapshot도 거기서 잡으므로 구독자가 먼저 파괴돼도 공급자가 쥔 snapshot은 유효하다. 그래서 파괴 때 표를 `Reset`하지 않는다(모든 client를 먼저 파괴하므로 마지막 snapshot은 이미 비어 있다).
 - **표 셋(개정 133 — 리뷰 반영).** 보유 수를 후보와 따로 둔다(후보 없이 넘겨진 항목도 세어야 뒤에 생긴 후보가 snapshot에 오른다).
   - 후보: (AssetId, cookKey) → 형식별 묶음 객체 목록이다. 처음 본 키는 Collect 뒤 묶음이 없어도(Collect가 Report) 넣는다 — 같은 cookKey는 결과가 같으므로 다시 읽지 않는다.
@@ -203,6 +205,7 @@
   - Record 없는 머티리얼 → Report 수, 후보는 묶음 없음, added에 Error 없음.
   - 요청 단위 Collect 실패(잘못된 렌더 경로 설정) → `InvalidArgument`·항목마다 다시 읽지 않음·후보 없음, 다음 준비가 다시 읽음.
   - 머티리얼이 아닌 항목 added·removed → 세대 그대로. 전역 원천이 Bind된 동안 `Prepared`가 돎. `TryCreate` 오류 둘.
+  - 스레드(개정 136): 다른 스레드의 `Prepared`가 Collect 안(다시 만들기 hook에서 gate로 멈춤)에 있는 동안 Game 스레드의 `EntriesChanged`·`Stats`가 돌아온다(명시 gate — 시간 기대 없음). gate를 풀면 후보가 들어가고, 그 사이 받은 항목이면 그때 올린다.
 
 **MDS-3 세부(렌더 — 개정 131).** MRB10·MRD19를 RenderBase·Renderer·WorldIntegration에 놓는다. 이름은 렌더 쪽 이름이다(머티리얼 세션 동의 — `DevelopmentMaterialBundleState`는 계약 쪽 enum으로 옮긴다).
 - **계약(RenderBase `ShaderSet.h`).**
