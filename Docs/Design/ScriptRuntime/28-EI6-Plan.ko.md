@@ -1186,3 +1186,13 @@
 - **c5d3-D5 다시 부르기:** listener 안에서 `RemapRegeneratedHandles`를 다시 부르면 Busy다(바깥 listener 순회가 깨지지 않게).
 - **c5d3-D6 문구:** `AdvanceComponents` Warning은 "did not finish spawning"이다(등록 상태 읽기 실패처럼 이 경로가 지우지 않은 경우도 있다).
 - **시험:** `ActorRegeneration_LostChildKeepsParent`(Actor 기록 자식·component 기록 자식이 끝난 채 쌍에 없어도 두 되쓰기 성공), `ActorRegeneration_MovementFollowsRegeneratedComponent`에 게임이 끈 Tick 유지, `ActorRegeneration_RemapsNativeHandles`에 listener 안 재호출 Busy, `ActorRegeneration_RemapsMoveIgnoreLists`(BoxComponent 이동 무시 Actor·component). 물리 장면이 필요한 PhysicsConstraint·PhysicsHandle 재정의, PhysicsVolume Actor가 필요한 `physicsVolume_`, World에 구체 클래스가 없는 NavMovementComponent는 이 단계 시험이 없다(물리·Navigation 시험 묶음에서 — EI6c5e2 목록에 더한다).
+
+### 32.68 EI6c5e2 — 남은 시험 묶음 1(개정 302)
+
+2026-12-15 32.46절 남은 시험 중 엔진 쪽 변경 없이 닿는 것:
+
+- **c5e2-D1 생성 끝 fault 격리:** 새 revision의 Awake가 fault를 내면 그 Actor의 `Finish`가 실패하고 World가 생성 실패처럼 새 Actor를 정리한다(파괴는 프레임 끝). 같은 묶음의 다른 Actor는 새 Actor로 이어진다. 보고는 재생성 1·잃은 수 1, Error 로그는 "was lost while it was regenerated"다. 잃은 Actor를 가리키던 참조는 참조 교체가 생성 끝 앞이라 정리된 새 Actor를 가리킨다(c5d2-D5). 다음 Tick 뒤 그 참조는 산 Actor가 아니다.
+- **c5e2-D2 부모 부착 유지:** 다른 Actor의 component에 소켓·상대 위치로 붙은 Sparks Actor(실행 중 root)를 재생성하면 새 root가 같은 부모·소켓·상대 위치에 붙는다(c5c4-D2 실행 중 root 경로).
+- **c5e2-D3 끝난 owner의 선언 subobject 읽기:** `ReadDeclaredSubobjects`는 끝난 owner에 StaleHandle이고 결과 칸을 건드리지 않는다.
+- **남은 시험(다음 묶음):** 엔진 부분 VM 이동(두 단계 reload), 중첩 엔진 선언 subobject, 거부 경로(Sparks 아닌 root·목록 밖 subobject·부분 있는 되돌리기), owned component가 있는 공유 사슬, 부분 `$init` fault·값 되쓰기 실패, 할당 실패 표지 정리, 엔진 배치 변경 재생성, 종료 hook 이벤트 구독, 편집 데이터 없는 빌드 문구, c4a golden 오류, 물리(Constraint·Handle)·`physicsVolume_`·Navigation 재정의.
+- **시험:** `ScriptWorld_RegenerationIsolatesAwakeFault`(Walker `Fragile` 필드 — 새 revision Awake가 Fragile이면 `Assert(false)`; Watcher Target이 Fragile Walker), `ScriptWorld_RegenerationKeepsParentAttachment`(holder root의 소켓 "Seat"·(0,0,5)에 붙은 Walker root — 재생성 1·부분 1, 새 root의 부모·소켓·상대 위치), `ReferenceSlot_ReadDeclaredSubobjects`에 끝난 owner.

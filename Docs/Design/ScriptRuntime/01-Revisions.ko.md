@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 302(2026-12-15): EI6c5e2 시험 묶음 1(28장 32.68절 — 생성 끝 fault 격리·잃은 수, 실행 중 root 부모 부착 유지, 끝난 owner의 선언 subobject 읽기).
 - 개정 301(2026-12-15): EI6c5d3 리뷰 반영(28장 32.67절 — 잃은 자식 건너뛰기, Movement 좁은 경로, 옮김 표 캐시 내용 확인, 비 Scene 실행 중 root, listener 안 재호출 Busy).
 - 개정 300(2026-12-15): EI6c5e1 값 타입 revision과 종료 확인(28장 32.66절 — 엔진 쪽 장기 lease 경로 없음, 공유 거부 시험에 struct revision·종료 hook 쓰기).
 - 개정 299(2026-12-15): EI6c5d2 리뷰 반영(28장 32.65절 — setter 경로 예외, World 모듈 native handle 표, 장부 밖 객체 listener, protected 가상 함수, 처리기 공용 해시 표).
