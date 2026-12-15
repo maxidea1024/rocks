@@ -534,6 +534,24 @@ bool PopulateTracked(Fixture& fixture, Scene& scene) noexcept {
            fixture.WriteRef(scene.watcher, TargetId, scene.gear) && fixture.Tick();
 }
 
+// rig의 실행 중 Counter(Runtime 출처 — 선언 Gear·Spare가 아닌 것)다(없으면 null).
+ObjectHandle RuntimeCounterOf(Fixture& fixture, ObjectHandle rig) noexcept {
+    World& world = *fixture.world;
+    auto found = world.With<Actor>(rig, [&world](Actor& actor) noexcept {
+        for (const ObjectHandle component : actor.Components()) {
+            auto type = world.Objects().AcquireType(world.Access(), component);
+            auto origin = world.Objects().GetOrigin(world.Access(), component);
+            if (type && origin && type.Value().Id() == CounterType &&
+                origin.Value() == ObjectOrigin::Runtime) {
+                return component;
+            }
+        }
+
+        return ObjectHandle{};
+    });
+    return found ? found.Value() : ObjectHandle{};
+}
+
 } // namespace
 
 // 구성이 같으면 소유 component가 있어도 제자리 R2다: 같은 Actor·같은 component, 값 그대로, 새
@@ -797,17 +815,22 @@ TEST(ScriptWorld_RegenerationWorldAllocationFailures) {
         CHECK(ledger.count + (holds ? 1u : 0u) == 1);
         CHECK(ledger.count == 0 ||
               (ledger.entry == TrackedLedgerEntry && ledger.instance == TrackedLedgerInstance));
-        if (result.error == ErrorCode::OutOfMemory) {
-            ++refused;
-            continue;
+        refused += result.error == ErrorCode::OutOfMemory ? 1 : 0;
+        // 새 Rig에 실행 중 Counter가 없으면 잃은 부분 1과 잃은 값으로 알린다(버림으로 세지 않는다).
+        if (result.error == ErrorCode::None && result.report.regenerated == 1) {
+            const bool carried = !RuntimeCounterOf(fixture, rig).IsNull();
+            CHECK(carried == (result.report.regenerationLostParts == 0));
+            if (!carried) {
+                ++lostParts;
+                CHECK(result.report.regenerationLostParts == 1);
+                CHECK(result.report.regenerationValues.lost >= 1);
+                CHECK(logs.Contains("could not be made again"));
+            }
         }
 
-        if (result.report.regenerationLostParts != 0) {
-            ++lostParts;
-            CHECK(result.report.regenerationLostParts == 1);
-            CHECK(result.report.regenerationValues.lost >= 1);
-            CHECK(logs.Contains("could not be made again"));
-        }
+        // 처리기 Reset이 자리를 모두 놓았으면 종료에 열린 자리 Error가 없다.
+        fixture.Stop();
+        CHECK(!logs.Contains("regeneration slot"));
     }
 
     CHECK(reached);

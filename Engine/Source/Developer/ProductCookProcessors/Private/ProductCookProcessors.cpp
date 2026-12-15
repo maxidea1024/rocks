@@ -1,9 +1,10 @@
-#include "ProductAssetSetup.h"
+#include <ProductCookProcessors/ProductCookProcessors.h>
 
+#include <Core/Module/ModuleEntry.h>
 #include <MaterialCook/MaterialCookFormats.h>
-#include <TextureTools/TextureImport.h>
 
-// 제품 명령 실행 파일의 에셋 처리기·타입 hook 묶음이다(Docs/Design/MeshAnimationAssets 13.1절 1).
+// 제품 에셋 쿠킹 처리기 묶음이다(Docs/Design/MeshAnimationAssets 13.1절 1, RocksStrata 39장
+// STD212).
 namespace rocks {
 
 Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& table) noexcept {
@@ -101,21 +102,6 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
 
     processors.material.SetFormats(processors.formats.View());
     processors.material.SetBundleTable(&processors.bundles);
-    if (!processors.binding) {
-        auto binding = UniquePtr<MaterialCookRunBinding>::TryMake(
-            processors.formats.GetAllocator(), MaterialCookShaderBundles(), &processors.bundles,
-            &processors.rebuilder, processors.formats.View());
-        if (!binding) {
-            return Result<void>::Failure(binding.Error());
-        }
-
-        if (!binding.Value()->Bound()) {
-            return Result<void>::Failure(ErrorCode::Busy);
-        }
-
-        processors.binding = Move(binding.Value());
-    }
-
     if (auto registered = RegisterMaterialCookProcessor(&processors.material, table); !registered) {
         return registered;
     }
@@ -124,3 +110,6 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
 }
 
 } // namespace rocks
+
+// ProductCookProcessors 모듈의 진입점이다(Docs/Design/ModuleLoader 3.2절).
+ROCKS_IMPLEMENT_MODULE(rocks::DefaultModuleImplementation, ProductCookProcessors)
