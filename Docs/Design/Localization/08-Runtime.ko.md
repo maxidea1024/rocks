@@ -221,12 +221,27 @@ LZ3g 구현 규칙:
 - **갤러리 확인(LZ3k3a, 2026-12-15).** UiDemo `--snapshot --culture=pseudo`로 갤러리·대화상자·알림·창 테두리 21장을 찍어 직접 보았다.
   - 대괄호가 붙음(번역 경로를 거침): 툴바·명령 표(분류·명령 이름·새 단축키 칸)·검색 칸·대화상자 문구와 단추·알림(제목·본문·링크·단추)·차트 제목과 범례·Lists 열 머리·변환 입력 축 이름·출력 로그 검색과 콘솔 입력·배열 요소 수·Game UI의 엔진 견본 글자. 잘린 대괄호(넘침)는 없었다.
   - 대괄호 없음 — 번역하지 않는 것으로 정함:
-    - UiDemo 자신의 견본 글자: 행 제목과 API 설명 줄, 견본 데이터(목록 항목·색 이름·글꼴 견본·버튼 이름 등), 갤러리 탭 이름, Project Settings 견본 자료와 안내, 스냅샷 파일 이름. UiDemo는 UI 도구 모음 견본(개발자 도구)이고 제품 화면이 아니므로 번역 대상이 아니다(새 견본도 같다). 엔진 부품의 현지화를 보이려고 UiDemo가 `Loc`로 쓴 견본(대화상자·툴바·알림·명령)은 그대로 둔다.
-    - 출력 로그 줄: 로그 메시지는 영어 진단(값)이다.
-    - 단위 기호(차트 축 `ms`·`s`·`µs`, 각도 `°`): UE 5.8 `FUnitConversion` 표시 문자열(`UnitConversion.cpp`의 TCHAR 표)처럼 번역하지 않는다. 숫자 서식은 LZ4다.
+    - UiDemo 자신의 견본 글자(2.3절 "UI 견본 프로그램" 행): 행 제목과 API 설명 줄, 견본 데이터(목록 항목·색 이름·글꼴 견본·버튼 이름 등), 갤러리 탭 이름, Project Settings 견본 자료와 안내, 스냅샷 파일 이름. 기준은 "엔진 부품의 현지화 경로를 보이는 글자인가"다 — 그런 견본(예: 대화상자·툴바·알림·명령 표·차트 제목과 범례·Lists 열 머리·변환 축 이름)은 `Loc`로 두고, 나머지는 고정 글자면 `Invariant`, 실행 중 값이면 `Text::FromValue`다.
+    - 출력 로그 줄: 로그 메시지는 영어 진단(값 — 2.3절 로그 행)이다.
+    - 단위 기호(차트 축 `ms`·`s`·`µs`, 각도 `°`): 2.3절 "단위 기호 → Invariant"이고, UE 5.8 `FUnitConversion` 표시 문자열(`UnitConversion.cpp` 131–165행 TCHAR 표)도 번역하지 않는다. 숫자 서식은 LZ4다.
   - 대괄호 없음 — 고침:
     - 단축키 글자(명령 표·메뉴·툴팁의 `Ctrl+Y` — UiCore `FormatKeyChord`가 String에 내부 이름을 씀): UE 5.8은 수정키 이름(`InputChord.cpp` `LOCTEXT("KeyName_Control", "Ctrl")` 등)과 키 표시 이름(`FKey::GetDisplayName` — `EKeys` 표의 LOCTEXT)을 현지화한다 → LZ3k3b.
     - 창 테두리 스냅샷의 제목(`Message` — UiDemo `MakeSnapshotChrome`이 StringView 제목을 글꼴로 바로 찍음): 실제 창처럼 대화상자 제목 Text를 묶은 레이블로 그린다(LZ3k3a).
+  - 후속(형식만 — 화면은 같음): UiDemo가 고정 탭 이름을 `Text::FromValue`로 감싼 자리(`DemoProjectSettingsWindow.cpp`의 ProjectSettingsTab, `MainMenu.cpp`의 TopLevelTabs 원소)는 `Invariant`가 맞다(키 보기에서 값과 고정 글자가 다르게 보인다). LP3 검사는 다른 파일의 상수·배열 원소를 잡지 못한다. 탭 표시 이름 API(DockManager가 id를 이름으로 보이는 baseline 항목)가 Text로 바뀔 때 함께 고친다. 게임 쪽 키 표시(InputActions)는 LZ3k3b의 키 표시 이름을 쓰게 하는 것이 후속이다(UE도 같은 `FKey` 표시 이름).
+
+LZ3k3b 구현 규칙(단축키 글자 — UE 5.8 `FInputChord::GetInputText`·`GetModifierText`, `EKeys` 표시 이름):
+
+- **API(UiCore `KeyChord.h`).**
+  - `Result<Text> KeyChordText(const KeyChord& chord)`: `Loc("KeyChord.Format", "{Modifiers}{Key}")`에 수정키 글자와 키 표시 이름을 넣은 Format이다(UE `InputText`). 빈 단축키(`KeyChord{}`)는 빈 Text다. `IsValid`가 아니면 InvalidArgument, 할당 실패.
+  - `Result<Text> KeyChordModifierText(const KeyChord& chord)`: 눌린 수정키마다 이름과 구분자(`Loc("KeyChord.Appender", "+")`)를 `Loc("KeyChord.Modifiers", "{Mod1}{Appender1}{Mod2}{Appender2}{Mod3}{Appender3}{Mod4}{Appender4}")`에 차례로 넣는다(UE `FourModifiers` — 빈 자리는 빈 Text). 키를 누르기 전 단축키 편집 상자(`Ctrl+Shift+`)도 이것을 쓴다. 키·버튼은 보지 않는다.
+  - `Text KeyDisplayName(input::Key)`, `Text MouseButtonDisplayName(input::MouseButton)`, `Text GamepadButtonDisplayName(input::GamepadButton)`: 표시 이름이다(UE 긴 이름 `bLongDisplayName = true`, 메뉴·툴팁이 쓰는 꼴). None·Count·범위 밖은 계약 위반 Fatal이다.
+  - `FormatKeyChord(chord, String&)`는 지운다(하위 호환 없음). `KeyChord::InputName`·`FromInputName`은 설정 파일 식별자로 남고 표시에는 쓰지 않는다.
+- **수정키 순서와 이름.** UE 순서 Ctrl·Cmd·Alt·Shift를 따른다(Rocks `super`가 Cmd 자리 — 지금의 Ctrl·Alt·Shift·Super 순서와 `KeyChord.h` 주석의 "UE 순서"를 바로잡는다). 이름: control `Loc("KeyChord.Control", "Ctrl")`, super `Loc("KeyChord.Command", "Cmd")`(UE `KeyName_Command` — Windows에서도 Cmd), alt `Loc("KeyChord.Alt", "Alt")`(Mac은 `Loc("KeyChord.Option", "Option")` — UE `KeyName_Option`), shift `Loc("KeyChord.Shift", "Shift")`. Rocks는 UE와 달리 Mac에서 control·super 깃발을 바꾸지 않으므로(super가 Command 키) 실제 키 이름을 보인다. Mac에서 Command 묶음이 없는 Ctrl 단축키를 ⌘로도 부르는 것(UiFramework `Commands.cpp` 폴백)의 표시는 Mac 확인 단계에서 정한다(지금 Mac 미빌드).
+- **키 표시 이름 표(원문 — UE `EKeys` 긴 이름, 키 `KeyChord.Key.<Rocks 이름>`).** 글자 `A`–`Z`와 숫자 `Digit0`–`Digit9`, 억음 `Grave`(`` ` ``)는 UE처럼 값(모든 언어에서 같은 글자 — `Invariant`)이다. 그 밖은 `Loc`다: `F1`–`F12`(`F1`…), Escape `Escape`, Enter `Enter`, Tab `Tab`, Backspace `Backspace`, Space `Space Bar`, Insert `Insert`, Delete `Delete`, Home `Home`, End `End`, PageUp `Page Up`, PageDown `Page Down`, Left·Right·Up·Down `Left`·`Right`·`Up`·`Down`, LeftShift `Left Shift`, RightShift `Right Shift`, LeftControl `Left Ctrl`, RightControl `Right Ctrl`, LeftAlt `Left Alt`, RightAlt `Right Alt`, LeftSuper `Left Cmd`, RightSuper `Right Cmd`, Minus `Hyphen`, Equals `Equals`, LeftBracket `Left Bracket`, RightBracket `Right Bracket`, Backslash `Backslash`, Semicolon `Semicolon`, Apostrophe `Apostrophe`, Comma `Comma`, Period `Period`, Slash `Slash`, CapsLock `Caps Lock`, Numpad0–9 `Num 0`…`Num 9`, NumpadAdd `Num +`, NumpadSubtract `Num -`, NumpadMultiply `Num *`, NumpadDivide `Num /`, NumpadDecimal `Num .`, NumpadEnter `Num Enter`(UE에 없는 Rocks 키), Back `Back`(Android 뒤로 — Rocks 키), Pause `Pause`. 마우스(`KeyChord.Mouse.<이름>`): `Left Mouse Button`·`Right Mouse Button`·`Middle Mouse Button`·`Thumb Mouse Button`·`Thumb Mouse Button 2`. 패드(`KeyChord.Gamepad.<이름>` — UE 일반 표지 `EConsoleForGamepadLabels::None`): South `Gamepad Face Button Bottom`, East `…Right`, West `…Left`, North `…Top`, LeftShoulder `Gamepad Left Shoulder`, RightShoulder `Gamepad Right Shoulder`, Back `Gamepad Special Left`, Start `Gamepad Special Right`, LeftThumb `Gamepad Left Thumbstick Button`, RightThumb `Gamepad Right Thumbstick Button`, DPadUp·Down·Left·Right `Gamepad D-pad Up`…. 그래서 예전 내부 이름 글자(`Digit0`·`NumpadEnter`·`GamepadSouth`)와 달라진다 — 같은 꼴은 `Ctrl+Shift+S` 같은 글자 키뿐이다.
+- **호출처는 Text를 받는다.** 메뉴 단축키 칸(`MenuBuilder`·`MenuRow::KeybindingText`가 Text), 툴바 툴팁(단축키를 `Loc` 패턴으로 붙임), 명령 표 칸과 기본값 안내, 단축키 편집 상자(누르고 있는 수정키·대기 단축키), 키 선택기 레이블. 묶인 레이블로 그려 창 언어를 따른다.
+- **명령 표 검색.** 단축키 칸 검색은 표의 호스트 문맥으로 푼 보이는 글자와 맞춘다(3.2절 — 검색 색인용 풀기). 내부 이름은 맞추지 않는다(보이는 글자만 찾는다).
+- **허용 목록.** `FormatKeyChord`·`out` 항목을 지우고, `MenuRow::KeybindingText`는 Text가 되므로 항목을 지운다. `KeyChord::InputName`·`FromInputName`은 "identifier(설정 파일 이름)"로 다시 분류한다.
+- **시험이 비교하는 글자.** 문자열 비교 시험·self-test(ToolElements `MenuBarTests`, Editor `GraphCanvasArrangeTests`·`GraphCanvasEditTests`, LevelEditor `OutlinerViewAssetOptionsSelfTest`·`OutlinerViewSelectSelfTest`)는 같은 문맥으로 푼 `KeyChordText` 글자와 비교한다.
 
 ### 8.6 서버
 

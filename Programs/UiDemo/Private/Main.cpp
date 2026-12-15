@@ -166,12 +166,12 @@ Result<SharedPtr<Element>> MakeSnapshotChrome(Allocator& allocator,
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
     }
 
-    Result<void> built = label ? Result<void>::Success() : Result<void>::Failure(label.Error());
-    if (built) {
-        built = bar.Value()->Construct(
-            {.title = label.Value(), .canMinimize = false, .canMaximize = false});
+    if (!label) {
+        return Result<SharedPtr<Element>>::Failure(label.Error());
     }
 
+    Result<void> built = bar.Value()->Construct(
+        {.title = label.Value(), .canMinimize = false, .canMaximize = false});
     if (built) {
         built = chrome.Value()->Construct({.titleBar = bar.Value(), .content = content});
     }
@@ -834,16 +834,29 @@ int Run(launch::ApplicationContext& context) noexcept {
             // 직접 그린 창 테두리(제목 막대 — 앱 아이콘·제목·닫기)도 찍는다
             // (Gallery-Window-Message.ppm — 19.6절 아이콘 칸 여백 확인).
             auto dialog = dialogs->MakeSnapshotDialog(gallery::DialogsSnapshots[0]);
+            if (!dialog) {
+                Log::Error(LogUiDemo, "The window chrome snapshot dialog failed: {Error}",
+                           ErrorCodeName(dialog.Error()));
+                return 7;
+            }
+
             auto titleShaper = gallery.MakeTextShaper();
-            auto chrome = !dialog ? Result<SharedPtr<Element>>::Failure(dialog.Error())
-                          : !titleShaper
-                              ? Result<SharedPtr<Element>>::Failure(titleShaper.Error())
-                              : MakeSnapshotChrome(allocator, titleShaper.Value(), dialog.Value(),
-                                                   gallery::DialogsMessageTitle);
-            auto captured = chrome
-                                ? gallery::CaptureElement(allocator, renderer, chrome.Value(),
-                                                          icons, font, "Gallery-Window-Message.ppm")
-                                : Result<void>::Failure(chrome.Error());
+            if (!titleShaper) {
+                Log::Error(LogUiDemo, "The window chrome snapshot text shaper failed: {Error}",
+                           ErrorCodeName(titleShaper.Error()));
+                return 7;
+            }
+
+            auto chrome = MakeSnapshotChrome(allocator, titleShaper.Value(), dialog.Value(),
+                                             gallery::DialogsMessageTitle);
+            if (!chrome) {
+                Log::Error(LogUiDemo, "The window chrome snapshot could not be built: {Error}",
+                           ErrorCodeName(chrome.Error()));
+                return 7;
+            }
+
+            auto captured = gallery::CaptureElement(allocator, renderer, chrome.Value(), icons,
+                                                    font, "Gallery-Window-Message.ppm");
             if (!captured) {
                 Log::Error(LogUiDemo, "The window chrome snapshot failed: {Error}",
                            ErrorCodeName(captured.Error()));
