@@ -160,11 +160,10 @@ Result<SharedPtr<MessageDialog>> DialogsSample::MakeMessage(AppMessageType type,
         return Result<SharedPtr<MessageDialog>>::Failure(dialog.Error());
     }
 
-    auto ready =
-        dialog.Value()->Initialize({.category = category,
-                                    .type = type,
-                                    .message = Move(message),
-                                    .title = Loc("Gallery.Dialogs.MessageTitle", "Message")});
+    auto ready = dialog.Value()->Initialize({.category = category,
+                                             .type = type,
+                                             .message = Move(message),
+                                             .title = DialogsMessageTitle});
     return ready ? Result<SharedPtr<MessageDialog>>::Success(dialog.Value())
                  : Result<SharedPtr<MessageDialog>>::Failure(ready.Error());
 }
