@@ -1091,6 +1091,13 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     }
 
     result.fog = result.fog || !result.localFogVolumes.instances.IsEmpty();
+    // 볼륨 주입(40.5f절 LFV2 — UE ShouldRenderLocalFogVolumeInVolumetricFog)이다.
+    result.localFogVolumes.intoVolumetricFog = localFogVolume_.renderIntoVolumetricFog &&
+                                               result.volumetricFog.enabled &&
+                                               !result.localFogVolumes.instances.IsEmpty();
+    result.localFogVolumes.maxDensityIntoVolumetricFog =
+        math::Max(0.0f, localFogVolume_.maxDensityIntoVolumetricFog);
+    result.localFogVolumes.volumetricFogEmissive = volumetricFog_.emissive;
     result.localFogVolumeLighting = LocalFogVolumeLighting{};
     if (const RenderLightDesc* sun = HeightFogSunOf(scene.Lights())) {
         result.localFogVolumeLighting.directionalColor = sun->color;
