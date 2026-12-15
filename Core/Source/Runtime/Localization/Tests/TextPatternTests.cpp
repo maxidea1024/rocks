@@ -157,9 +157,9 @@ TEST(TextPattern_NumberStylesRealsAndSpecialValues) {
     CHECK(Show(Value.Format({{"Value", Text::Integer(1234567)}}), out) == StringView("1234567"));
 }
 
-TEST(TextPattern_JosaWritesBothFormsUntilLanguageRules) {
+TEST(TextPattern_JosaWritesBothFormsAfterLatinLetters) {
     ResolvedText out;
-    // 받침 판정은 LZ4(5.4절)다. 지금은 두 형태를 함께 쓴다.
+    // 라틴 문자 뒤는 받침을 정할 수 없어 두 형태를 함께 쓴다(5.4절 — 받침 판정은 TextJosaTests).
     constexpr TextLiteral Object = Loc(
         "PatternTest.Object", "{Name}{Name, josa, \xEB\xA5\xBC} {Name}{Name, josa, \xEB\xA1\x9C}");
     CHECK(Show(Object.Format({{"Name", Invariant("Rocks")}}), out) ==
@@ -176,8 +176,8 @@ TEST(TextPattern_LocalizedSourcesReadAsPatternsAndInvariantsVerbatim) {
     CHECK(Show(Plain("{Name} ''"), out) == StringView("{Name} ''"));
 
     // Format 없이 쓴 서식 문구의 인자 자리는 원문대로 보이고 진단에 센다.
-    auto bare =
-        ResolveText(Loc("PatternTest.Bare", "Hello {Name}, {Count, plural, other {#}}"), TextContextSnapshot::Source());
+    auto bare = ResolveText(Loc("PatternTest.Bare", "Hello {Name}, {Count, plural, other {#}}"),
+                            TextContextSnapshot::Source());
     REQUIRE(bare);
     CHECK(bare.Value().value.View() == StringView("Hello {Name}, {Count, plural, other {#}}"));
     CHECK(bare.Value().diagnostics.missingArguments == 2);
@@ -195,7 +195,8 @@ TEST(TextPattern_TranslationsAreRenderedAndInvalidOnesFallBack) {
     auto catalog = CatalogSnapshot::Create("de", 1, {good, 1});
     REQUIRE(catalog);
     ResolvedText out;
-    CHECK(Show(text, out, test::localization::ContextOf(catalog.Value())) == StringView("3 Stueck"));
+    CHECK(Show(text, out, test::localization::ContextOf(catalog.Value())) ==
+          StringView("3 Stueck"));
 
     // 문법이 틀린 번역은 원문으로 대신하고 센다(들어오는 문을 거치지 않은 번역).
     const CatalogEntry bad[] = {{id, revision, "{Count, plural, one {#}}"}};
