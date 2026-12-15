@@ -12,10 +12,9 @@
 // 단축키 글자 현지화 시험이다(Docs/Design/Localization 8.5절 "LZ3k3b 구현 규칙", 10장 단축키 글자
 // 행 — UE FInputChord::GetInputText·EKeys 긴 표시 이름). pseudo 문맥은 출시 빌드에 없으므로 그
 // 단언은 IsReleaseBuild에서 건너뛴다.
-namespace key_chord_text_tests_file {
+namespace rocks::ui {
 
-using namespace rocks;
-using namespace rocks::ui;
+namespace {
 
 // text를 context로 푼 글자다(풀지 못하면 시험 실패와 빈 글자).
 ResolvedText ShownKeyText(const Text& text, const TextContextSnapshot& context) {
@@ -44,11 +43,7 @@ TextContextSnapshot PseudoKeyContext() {
     return Move(pseudo.Value());
 }
 
-} // namespace key_chord_text_tests_file
-
-using namespace rocks;
-using namespace rocks::ui;
-using namespace key_chord_text_tests_file;
+} // namespace
 
 // 원문 문맥: UE 순서(Ctrl·Cmd·Alt·Shift)와 "+" 구분자, 이름 있는 키는 UE 긴 이름이다.
 TEST(UiFramework_KeyChordTextFollowsTheUnrealOrderAndNames) {
@@ -169,3 +164,5 @@ TEST(UiFramework_KeyChordTextUsesTheCatalog) {
     CHECK(ShownKeyText(chord.Value(), german).value.View() == "Strg-Shift-Entf");
     CHECK(SourceKeyText(chord.Value()).value.View() == "Ctrl+Shift+Delete");
 }
+
+} // namespace rocks::ui
