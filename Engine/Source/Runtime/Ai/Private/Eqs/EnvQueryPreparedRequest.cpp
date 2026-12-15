@@ -9,7 +9,9 @@
 #include <Ai/Eqs/EnvQueryParamValue.h>
 #include <Ai/Eqs/EnvQueryParametrizedRequest.h>
 #include <Ai/Eqs/EnvQueryPreparedRequest.h>
+#include <Ai/Eqs/EnvQueryManager.h>
 #include <Ai/Eqs/EnvQueryRequest.h>
+#include <World/World.h>
 #include <Core/Text/String.h>
 #include <Core/Text/NamePool.h>
 #include <Object/ObjectRegistry.h>
@@ -179,7 +181,14 @@ int32 EnvQueryPreparedRequest::Execute(World& world, ObjectHandle querier,
         return EnvQueryInvalidId;
     }
 
-    EnvQueryRequest request(params_.GetAllocator(), query_, querier);
+    // 실행 중 할당은 World(manager) 할당기다 — 묶음 할당기는 여러 World가 함께 쓴다.
+    EnvQueryManager* manager = world.GetSubsystem<EnvQueryManager>();
+    if (manager == nullptr) {
+        Log::Warning(LogEqs, "Missing EQS manager!");
+        return EnvQueryInvalidId;
+    }
+
+    EnvQueryRequest request(manager->GetAllocator(), query_, querier);
     for (const Param& param : params_) {
         EnvQueryParamValue value = EnvQueryParamValue::FromFloat(param.value);
         if (param.key != InvalidBlackboardKey && blackboard != nullptr) {

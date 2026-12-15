@@ -5,7 +5,11 @@
 #include <Ai/BehaviorTree/BehaviorTreeComponent.generated.h>
 #include <Ai/BehaviorTree/BehaviorTreeComponent.h>
 #include <Ai/BehaviorTree/Composites/BtSequence.generated.h>
+#include <Ai/BehaviorTree/Composites/BtSelector.generated.h>
+#include <Ai/BehaviorTree/Composites/BtSelector.h>
 #include <Ai/BehaviorTree/Composites/BtSequence.h>
+#include <Ai/BehaviorTree/Decorators/BtDecoratorBlackboard.generated.h>
+#include <Ai/BehaviorTree/Decorators/BtDecoratorBlackboard.h>
 #include <Ai/BehaviorTree/Services/BtServiceRunEqs.generated.h>
 #include <Ai/BehaviorTree/Services/BtServiceRunEqs.h>
 #include <Ai/BehaviorTree/Tasks/BtTaskRunEqsQuery.generated.h>
@@ -21,7 +25,12 @@
 #include <Ai/Eqs/AiDynamicParam.h>
 #include <Ai/Eqs/EnvQueryParamCollect.h>
 #include <Ai/Eqs/EnvQueryParametrizedRequest.generated.h>
+#include <Ai/Eqs/EnvQueryInstance.h>
 #include <Ai/Eqs/EnvQueryResult.h>
+#include <Ai/Eqs/Generators/EnvQueryGeneratorComposite.generated.h>
+#include <Ai/Eqs/Generators/EnvQueryGeneratorComposite.h>
+#include <Ai/Eqs/Generators/EnvQueryGeneratorOnCircle.generated.h>
+#include <Ai/Eqs/Generators/EnvQueryGeneratorOnCircle.h>
 #include <Ai/Tasks/AiTaskRunEqs.h>
 #include <AiTestFixtures/TestTask.generated.h>
 #include <AiTestFixtures/TestTask.h>
@@ -43,6 +52,13 @@ constexpr const char* MissingQuery =
     "Behavior tree ({Tree}) node ({Node}) has no EQS query; it fails at run time";
 constexpr const char* NoSearchTick =
     "Behavior tree ({Asset}) service ({Node}) can't tick on search start; ignoring it";
+constexpr const char* CantRun = "AiTaskRunEqs can't run: {Reason}";
+constexpr const char* RunningCleanup =
+    "Behavior tree ({Asset}) node ({Node}) memory was cleaned up with a running query #{Query}; "
+    "aborting it";
+constexpr const char* NotWaiting =
+    "Behavior tree ({Asset}) node ({Node}) got a finished query #{Query} while it isn't waiting "
+    "for it";
 constexpr const char* NoBlackboardKey =
     "Behavior tree ({Tree}) node ({Node}): dynamic param {Param} doesn't allow a blackboard key "
     "but has one; using its value";
@@ -57,6 +73,10 @@ constexpr int32 LimitFromKey = 25;
 const Vec3d FourPoints[] = {Vec3d(100.0, 0.0, 0.0), Vec3d(200.0, 0.0, 0.0), Vec3d(300.0, 0.0, 0.0),
                             Vec3d(400.0, 0.0, 0.0)};
 const float RankValues[] = {10.0f, 30.0f, 20.0f, 0.0f};
+// 질의를 두 단계(생성·시험)로 만드는 시험 값이다.
+const float SlowValue[] = {1.0f};
+// 정한 시계의 읽기마다 걸음(초)이다 — manager 시간 한도(0.01초)보다 커서 한 Tick에 한 단계만 돈다.
+constexpr double SliceClockStep = 1.0;
 
 struct Setup {
     Setup() noexcept {
@@ -470,14 +490,27 @@ TEST(EqsBt_AiTaskRunsQuery) {
     aborted.Value()->SetNotificationDelegate(EnvQueryFinishedDelegate::CreateLambda(
         [&abortedNotified](const SharedPtr<EnvQueryResult>&) noexcept { ++abortedNotified; }));
     aborted.Value()->ReadyForActivation();
+    // 첫 task가 질의 0번을 썼다 — 이 task의 질의 1번이 돌고 있다.
+    REQUIRE(setup.world.Manager().FindQuery(1) != nullptr);
+    CHECK(!setup.world.Manager().FindQuery(1)->IsFinished());
     aborted.Value()->EndTask();
     CHECK(aborted.Value()->IsFinished());
+    REQUIRE(setup.world.Manager().FindQuery(1) != nullptr);
+    CHECK(setup.world.Manager().FindQuery(1)->IsAborted());
     for (int frame = 0; frame < 2; ++frame) {
         CHECK(setup.world.engine->RunFrame());
     }
 
     CHECK(abortedNotified == 0);
     CHECK(setup.logs.Count(LogLevel::Error, "{Task} OnDestroy called on a finished task") == 0);
+
+    // 질의가 없으면 Warning 뒤 끝난다.
+    auto empty = AiTaskRunEqs::RunEqs(current, setup.ai, made.Value());
+    REQUIRE(empty);
+    empty.Value()->SetQueryTemplate(SharedPtr<const EnvQueryTemplate>());
+    empty.Value()->ReadyForActivation();
+    CHECK(empty.Value()->IsFinished());
+    CHECK(setup.logs.Count(LogLevel::Warning, CantRun) == 1);
 
     // Pawn이 없으면 끝난다(UE는 끝나지 않는다). AiController의 task component는 Pawn에 있어
     // UnPossess 뒤에는 활성화 전에 끝난다 — Activate의 Warning 갈래는 오지 않는다.
@@ -488,6 +521,164 @@ TEST(EqsBt_AiTaskRunsQuery) {
     unpossessed.Value()->ReadyForActivation();
     CHECK(unpossessed.Value()->IsFinished());
     CHECK(unpossessed.Value()->QueryResult() == nullptr);
+}
+
+// 13.7절·M-2: 저장한 key를 관찰하는 decorator가 질의 끝의 저장에서 다시 실행을 요청한다(BT →
+// blackboard → 관찰자가 다시 BT를 빌리는 중첩 — 관찰을 잃지 않는다).
+TEST(EqsBt_StoredKeyWakesObserver) {
+    Setup setup;
+    REQUIRE(setup.ready);
+    const Vec3d point[] = {Vec3d(30.0, 0.0, 0.0)};
+    const ObjectHandle query = setup.MakeQuery(9, Span<const Vec3d>(point, 1), {});
+    // Root(selector) [Found(decorator Target Set, LowerPriority), Search(sequence)[Query, Wait]]
+    const ObjectHandle tree = setup.scene.Tree(9);
+    const ObjectHandle root = setup.scene.Node<BtSelector>(tree, "Root");
+    const ObjectHandle found = setup.scene.Node<ai_fixture::TestTask>(tree, "Found");
+    setup.scene.control.For("Found").result = BtNodeResult::InProgress;
+    const ObjectHandle watch = setup.scene.Node<BtDecoratorBlackboard>(tree, "Watch");
+    auto* watchData = setup.scene.Get<BtDecoratorBlackboard>(watch);
+    REQUIRE(watchData != nullptr);
+    watchData->blackboardKey.selectedKeyName = setup.scene.N("Target");
+    watchData->basicOperation = BasicKeyOperation::Set;
+    watchData->flowAbortMode = BtFlowAbortMode::LowerPriority;
+    const ObjectHandle search = setup.scene.Node<BtSequence>(tree, "Search");
+    const ObjectHandle runEqs = setup.scene.Node<BtTaskRunEqsQuery>(tree, "Query");
+    auto* runData = setup.scene.Get<BtTaskRunEqsQuery>(runEqs);
+    REQUIRE(runData != nullptr);
+    runData->blackboardKey.selectedKeyName = setup.scene.N("Target");
+    REQUIRE(asset_test::WithBorrow<BtTaskRunEqsQuery>(
+        setup.scene.registry, runEqs, [&](BtTaskRunEqsQuery& value) noexcept {
+            return setup.scene.registry
+                .SetReference(setup.scene.access, runEqs, value.eqsRequest.queryTemplate, query)
+                .IsOk();
+        }));
+    const ObjectHandle wait = setup.scene.Node<ai_fixture::TestTask>(tree, "Wait");
+    setup.scene.control.For("Wait").result = BtNodeResult::InProgress;
+    REQUIRE(setup.scene.SetRoot(tree, root));
+    REQUIRE(setup.scene.AddChild(root, found));
+    REQUIRE(setup.scene.AddDecorator<BtTaskNode>(found, watch));
+    REQUIRE(setup.scene.AddChild(root, search));
+    REQUIRE(setup.scene.AddChild(search, runEqs));
+    REQUIRE(setup.scene.AddChild(search, wait));
+    REQUIRE(setup.scene.SetBoard(tree, setup.MakeBoard(9)));
+    auto built = setup.scene.Build(tree);
+    REQUIRE(built);
+
+    REQUIRE(RunBehaviorTree(setup.world.Current(), setup.ai, built.Value()));
+    CHECK(setup.RunUntil([&]() noexcept {
+        return setup.scene.events.CountOf("Found", ai_fixture::TestEventKind::Execute) >= 1;
+    }));
+    CHECK(setup.Target() == point[0]);
+    CHECK(setup.logs.Count(LogLevel::Error, NotWaiting) == 0);
+}
+
+// 13.8절·M-2: 질의 중인 task를 StopTree(Forced)로 멈추면 질의가 중단되고 memory 정리 Error가 없다.
+TEST(EqsBt_ForcedStopAbortsQuery) {
+    Setup setup;
+    REQUIRE(setup.ready);
+    const Vec3d point[] = {Vec3d(40.0, 0.0, 0.0)};
+    const ObjectHandle query =
+        setup.MakeQuery(10, Span<const Vec3d>(point, 1), Span<const float>(SlowValue, 1));
+    const ObjectHandle tree = setup.MakeTaskTree(10, setup.MakeBoard(10), query);
+    REQUIRE(!tree.IsNull());
+    auto built = setup.scene.Build(tree);
+    REQUIRE(built);
+    World& current = setup.world.Current();
+
+    // task가 질의 0번을 내고 끝나기 전에 멈춘다(한 Tick에 한 단계 — 생성 뒤 시험이 남는다).
+    ResetClock(SliceClockStep);
+    REQUIRE(RunBehaviorTree(current, setup.ai, built.Value()));
+    REQUIRE(
+        setup.RunUntil([&]() noexcept { return setup.world.Manager().FindQuery(0) != nullptr; }));
+    REQUIRE(!setup.world.Manager().FindQuery(0)->IsFinished());
+    auto brain = current.With<AiController>(
+        setup.ai, [](AiController& value) noexcept { return value.Brain(); });
+    REQUIRE(brain);
+    REQUIRE(current.With<BehaviorTreeComponent>(
+        brain.Value(),
+        [](BehaviorTreeComponent& value) noexcept { value.StopTree(BtStopMode::Forced); }));
+    REQUIRE(setup.world.Manager().FindQuery(0) != nullptr);
+    CHECK(setup.world.Manager().FindQuery(0)->IsAborted());
+    for (int frame = 0; frame < 2; ++frame) {
+        CHECK(setup.world.engine->RunFrame());
+    }
+
+    CHECK(setup.Target() == AiInvalidLocation);
+    CHECK(setup.logs.Count(LogLevel::Error, RunningCleanup) == 0);
+    CHECK(setup.logs.Count(LogLevel::Error, NotWaiting) == 0);
+}
+
+// 13.13절·M-2: 질의 중 querier Pawn이 파괴되면 OwnerLost로 실패해 key를 지우고 task는 Failed다.
+TEST(EqsBt_QuerierLostFails) {
+    Setup setup;
+    REQUIRE(setup.ready);
+    const Vec3d point[] = {Vec3d(50.0, 0.0, 0.0)};
+    const ObjectHandle query =
+        setup.MakeQuery(11, Span<const Vec3d>(point, 1), Span<const float>(SlowValue, 1));
+    const ObjectHandle tree = setup.MakeTaskTree(11, setup.MakeBoard(11), query);
+    REQUIRE(!tree.IsNull());
+    auto built = setup.scene.Build(tree);
+    REQUIRE(built);
+    World& current = setup.world.Current();
+
+    ResetClock(SliceClockStep);
+    REQUIRE(RunBehaviorTree(current, setup.ai, built.Value()));
+    const Name target = setup.scene.N("Target");
+    REQUIRE(setup.OnBoard([&](BlackboardComponent& blackboard) noexcept {
+        return blackboard.SetValueAsVector(target, Vec3d(1.0, 2.0, 3.0));
+    }));
+    REQUIRE(
+        setup.RunUntil([&]() noexcept { return setup.world.Manager().FindQuery(0) != nullptr; }));
+    REQUIRE(!setup.world.Manager().FindQuery(0)->IsFinished());
+    REQUIRE(current.DestroyActor(setup.pawn));
+    CHECK(setup.RunUntil([&]() noexcept { return setup.Target() == AiInvalidLocation; }));
+    CHECK(setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) == 0);
+}
+
+// 13.5절(L-5): Composite 자식(ObjectRefArray 갈래), Int 기본값은 float 값, Bool은 ±1.
+TEST(EqsBt_CollectCompositeIntBool) {
+    Setup setup;
+    REQUIRE(setup.ready);
+    Allocator& allocator = setup.scene.env.allocator;
+    TypeRegistry& types = setup.scene.registry.Types();
+    const ObjectHandle query = setup.scene.Query(12);
+    const ObjectHandle composite = setup.scene.Node<EnvQueryGeneratorComposite>(query);
+    const ObjectHandle circle = setup.scene.Node<EnvQueryGeneratorOnCircle>(query);
+    REQUIRE(asset_test::WithBorrow<EnvQueryGeneratorComposite>(
+        setup.scene.registry, composite, [&](EnvQueryGeneratorComposite& value) noexcept {
+            return setup.scene.registry
+                .AddReference(setup.scene.access, composite, value.generators, circle)
+                .IsOk();
+        }));
+    auto* circleData = setup.scene.Get<EnvQueryGeneratorOnCircle>(circle);
+    REQUIRE(circleData != nullptr);
+    const Name count = setup.scene.N("Count");
+    circleData->numberOfPoints.defaultValue = 12;
+    REQUIRE(
+        circleData->numberOfPoints.binding.Emplace<AiDataProviderQueryParams>(types, allocator));
+    circleData->numberOfPoints.binding.Get<AiDataProviderQueryParams>()->paramName = count;
+    const ObjectHandle option = setup.scene.AddOption(query, composite);
+    const float one[] = {1.0f};
+    const ObjectHandle test =
+        setup.scene.AddTest(query, option, EnvTestPurpose::Filter, Span<const float>(one, 1));
+    auto* testData = setup.scene.TestData(test);
+    REQUIRE(testData != nullptr);
+    const Name flag = setup.scene.N("Flag");
+    testData->boolValue.defaultValue = false;
+    REQUIRE(testData->boolValue.binding.Emplace<AiDataProviderQueryParams>(types, allocator));
+    testData->boolValue.binding.Get<AiDataProviderQueryParams>()->paramName = flag;
+
+    Array<AiDynamicParam> params(allocator);
+    REQUIRE(CollectEnvQueryParams(setup.scene.registry, setup.scene.access, query, params));
+    const AiDynamicParam* counted = FindParam(params, count);
+    REQUIRE(counted != nullptr);
+    CHECK(counted->paramType == AiParamType::Int);
+    CHECK(counted->value == 12.0f);
+    const AiDynamicParam* flagged = FindParam(params, flag);
+    REQUIRE(flagged != nullptr);
+    CHECK(flagged->paramType == AiParamType::Bool);
+    CHECK(flagged->value == -1.0f);
+    CHECK(flagged->blackboardKey.allowedTypes.Size() == 1);
 }
 
 } // namespace rocks::eqs_test::behavior_tree_file
