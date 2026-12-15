@@ -394,7 +394,8 @@ Result<void> DrawBatch::Build(const PaintList& list) noexcept {
             commands[commands.Size() - 1].clipZoneCount == zoneCount &&
             (zoneCount == 0 || commands[commands.Size() - 1].clipZoneFirst == zoneFirst) &&
             sameRoundedBox(commands[commands.Size() - 1]) &&
-            sameLine(commands[commands.Size() - 1])) {
+            sameLine(commands[commands.Size() - 1]) &&
+            commands[commands.Size() - 1].distanceField == box.distanceField) {
             commands[commands.Size() - 1].indexCount += indexCount;
         } else {
             DrawCommand command;
@@ -420,6 +421,7 @@ Result<void> DrawBatch::Build(const PaintList& list) noexcept {
             command.insideFilterU = insideFilterU;
             command.blurStrength = box.blurStrength;
             command.blurKernel = box.blurKernel;
+            command.distanceField = box.distanceField;
             auto added = commands.TryPushBack(command);
             if (!added) {
                 return added;
