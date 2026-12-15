@@ -341,3 +341,9 @@ CM16a2b: Core `CubicBezierTessellate`(직선 → 끝점 하나, 곡선 → 문�
 - 더한 시험 넷(26개): 떨어지는 중 crowd 속도 무시·`affectFallingVelocity`면 넣음·move focus는 이동 대상 전방(시험 이동의 `IsFalling` 흉내), navmesh 경로 마지막 조각의 움직이는 목표 Actor(`CrowdTrackMovingGoal`이 목표 이동만큼 옮고 `OnCrowdMovingGoalUpdated`가 목적지, 직선 경로는 쓰지 않음), 멈춘 동안 navmesh 다시 짓기(다시 찾기 질의 — 멈춘 채 남고 재개하면 새 경로로 도착), 제외 area filter로 찾은 경로(가운데 Obstacle volume을 지나지 않고 도착).
 - 제외 area 시험은 이 장면에서 crowd 통로 다듬기가 질러가지 않아 filter를 crowd에 넘기지 않아도 통과한다(임시로 빼 보고 확인) — filter를 넘기는지 가르는 장면(가시 최적화가 질러가는 통로)은 아직 없다. crowd가 받은 filter로 비용·제외를 적용하는 것은 Navigation `NavCrowdManagerTests`의 filter 칸 시험이 본다.
 - 남은 미룬 시험: `CharacterMovementComponent` 장면의 두 agent 회피(그룹 bit), filter를 가르는 crowd 장면, link 앞뒤 조각 끝 조정(연달은 두 link → 끝 − 3, 시작 link − 1), custom link 시작·끝(`OnAgentFinishedCustomLink`), 통로 ≤ 2 → 다음 조각(긴 통로 시험이 조각 넘김은 본다), 다시 빙의 → 다시 등록(b3), Preview World 조용.
+
+### 42.22 CM16a2 미룬 시험 보강
+
+- 더한 시험 다섯(Navigation `NavModifierComponentTests.cpp`): Editor World 등록(첫 `Rebuild` 훑기에 듦)·주인 이동 따라감·증분 = 전체, 주인 scale 음수(−1, −1, 1)도 칠한 자리가 같음, `EndPlay` 뒤 nav 관여 대기·tile 대기 0(게임을 끝내는 중 통지는 버림 — 해제가 정리 중에 오는지는 보지 않는다), spline(주인 root) 파괴 → 다시 모아 관이 지워지고 못 찾음 Warning은 컴포넌트마다 한 번(다시 모아도 그대로), spline scale 음수도 관을 칠함.
+- 시험에서 본 것: 시험 도우미의 전체 빌드 비교(`CollectNavGeometry` — 수집 Warning 표 없음)는 못 찾은 spline마다 Warning을 또 낸다(42.14절 — 표가 null이면 매번). Warning 수는 그 비교 전에 센다.
+- 남은 미룬 시험(42.12·42.14절): 색인 채우기 전 등록의 대기 버림 단언, link 주인 Primitive 통지에서 따라감, 수집 OutOfMemory 재시도, 높이 다른 agent 둘, convex 원소 위치, 미루는 이동 범위 안 사건, spline modifier Editor World, `EndingPlay` 중 해제(정리 중 파괴하는 Actor).

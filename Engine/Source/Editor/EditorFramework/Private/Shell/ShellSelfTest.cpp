@@ -7,6 +7,7 @@
 #include "../Projects/ProjectsView.h"
 #include "ProjectsWindow.h"
 #include "../Projects/RecentProjects.h"
+#include "ShellAssetSource.h"
 #include "ShellAssetWindows.h"
 #include "ShellCommandSets.h"
 #include "ShellDrawers.h"
@@ -25,7 +26,6 @@
 #include "ShellSaveContent.h"
 #include "ShellSelfTestProject.h"
 #include "ShellSparksDictionary.h"
-#include "ShellAssetSource.h"
 #include "ShellSelfTestTryout.h"
 #include "ShellToolBar.h"
 #include "ShellTryout.h"
@@ -2391,9 +2391,6 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
            "the Tool Parts window closes after its panel");
 }
 
-// Sparks 리터럴 사전 검사다(34장 34.4절): 사람 없는 실행은 파일을 쓰지 않고, 메모리에 지은 글자에
-// format·tags·actions 절이 있다. 설정 문맥이 있으면 cvars 절에 셸 CVar(내보내는 타입의 첫 변수)
-// 이름이 들어 있다.
 // 에디터 에셋 원천 검사다(39.3절 4 ES4a): self-test 프로젝트에서 원천이 돌고 서비스 표에 준비
 // 서비스가 있다(Tryout Engine의 EngineAssets가 찾는 자리).
 void CheckAssetSource(const ShellAssetSource& assetSource, ModuleLoader& modules,
@@ -2403,6 +2400,9 @@ void CheckAssetSource(const ShellAssetSource& assetSource, ModuleLoader& modules
            "the service table has the editor asset prepare service");
 }
 
+// Sparks 리터럴 사전 검사다(34장 34.4절): 사람 없는 실행은 파일을 쓰지 않고, 메모리에 지은 글자에
+// format·tags·actions 절이 있다. 설정 문맥이 있으면 cvars 절에 셸 CVar(내보내는 타입의 첫 변수)
+// 이름이 들어 있다.
 void CheckSparksDictionary(Allocator& allocator, ShellSparksDictionary& dictionary,
                            const config::ConfigContext* settings, const auto& expect) noexcept {
     expect(dictionary.WriteCount() == 0, "a headless run does not write the Sparks dictionary");
