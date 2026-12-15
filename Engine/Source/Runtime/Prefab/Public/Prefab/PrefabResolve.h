@@ -128,12 +128,33 @@ struct PrefabChainRoot {
     Span<const PrefabPlacement> nested;
 };
 
+// 걷기가 센 뿌리의 직접 자식 하나다(키 참조 차례의 한 행 — CheckPrefabResolveChain keys).
+// base는 기준 자리인지다(아니면 참조 키 — nested·추가 중첩).
+struct PrefabChainChild {
+    AssetId asset{};
+    ContentHash key{};
+    bool base = false;
+};
+
+// 저장 전 판정 걷기가 센 키다(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G6 — 묶음 복제가
+// 사본 키를 셀 때 묶음 밖 자식의 지금 키를 얻는다). root는 뿌리 키다. children은 뿌리의 직접 자식을
+// 키 참조 차례(기준 → nested 차례 → overrides.added NestedInstance 차례 →
+// nested[i].overrides.added NestedInstance — 같은 prefab이 여러 번이면 그만큼)로 담는다.
+struct PrefabChainKeys {
+    explicit PrefabChainKeys(Allocator& allocator) noexcept : children(allocator) {
+    }
+
+    ContentHash root{};
+    Array<PrefabChainChild> children;
+};
+
 // 저장 전 순환·깊이·노드 수 판정이다(Docs/Design/Prefab 15.29.3절 7 — CollectPrefabResolveInput의
 // 1단계 머리 걷기만). 뿌리 머리는 root 값이고(공급으로 읽지 않는다), 자식은 sources로 읽는다.
 // 자식이 root.asset에 다시 닿으면 뿌리가 스택에 있으므로 순환이다(저장할 새 칸으로 판정 — 패키지에
 // 있는 옛 칸이 아니다). 입력 복사(2단계 — 패키지 bulk 읽기)·키 메모·캐시는 없다(호출자 캐시를
 // 바꾸지 않는다). Game 스레드 전용이다(sources). 실패하면 Error 로그를 남긴다. failure는 들어올 때
-// 비운다.
+// 비운다. keys가 있으면 성공할 때 걷기가 센 뿌리 키와 직접 자식 키를 담는다(완료 표를 그대로
+// 읽는다 — 키를 다시 세지 않는다). 실패하면 비운다.
 //
 // 사용 예(편집기 저장):
 //   PrefabChainRoot root{asset, ContentHash{}, objectCount, types, subobjects, base, &overrides,
@@ -152,7 +173,8 @@ ROCKS_PREFAB_API Result<void> CheckPrefabResolveChain(const PrefabResolveSources
                                                       Allocator& allocator, TypeRegistry& types,
                                                       ClassDefaultsConfiguration configuration,
                                                       const PrefabChainRoot& root,
-                                                      AssetDiagnostic* failure = nullptr) noexcept;
+                                                      AssetDiagnostic* failure = nullptr,
+                                                      PrefabChainKeys* keys = nullptr) noexcept;
 
 // 펼치기 결과다(15.16·15.20절). root는 뿌리 원형, resolved는 이 해석이 새로 만든 원형 전부(해석
 // 순서 — 자식 먼저, 뿌리가 마지막, 캐시에 넣을 몫)다. 뿌리가 캐시 원형이면 resolved는 비었다.

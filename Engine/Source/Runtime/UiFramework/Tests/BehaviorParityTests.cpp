@@ -1,6 +1,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiCore/ElementAttribute.h>
+#include <UiCore/HitGrid.h>
 #include <UiFramework/Application/Application.h>
 
 // Element 동작 정렬 시험 묶음이다(Docs/Design/UiToolkit 20.12절 — 8장 UV2 무효화·UV3 입력
@@ -173,6 +174,16 @@ TEST(UiFramework_ParityRenderTransformRearrangesWithoutMeasure) {
     CHECK(child.Value()->GetGeometry().Contains(MovedInside));
     CHECK(!sibling.Value()->GetGeometry().Contains(MovedInside));
     CHECK(sibling.Value()->GetGeometry().render.Apply({}) == Vec2{});
+    // hit 두 경로(재귀·hit grid)와 그리기 기록도 새 변환을 따른다(48장 UC1a — 47장 UP4b 리뷰).
+    CHECK(root.Value()->HitTest(MovedInside) == child.Value().Get());
+    HitGrid grid(allocator);
+    REQUIRE(grid.Update(root.Value()));
+    CHECK(grid.Find(MovedInside, *root.Value()).Get() == child.Value().Get());
+    PaintList list(allocator);
+    REQUIRE(root.Value()->Paint(list, 0));
+    REQUIRE(list.Boxes().Size() == 3);
+    CHECK(list.Boxes()[1].geometry.render.Apply({}) == Offset);
+    CHECK(list.Boxes()[2].geometry.render.Apply({}) == Vec2{});
 }
 
 TEST(UiFramework_ParityCacheRootReusesAndRepaintsOnlyVolatile) {

@@ -293,3 +293,16 @@
 | 9 | 낮음 | `droppedValues`가 원래 죽은 상수 계산도 셈 | 스펙·주석을 "안쪽과 원래 쓰이지 않던 상수 계산"으로 |
 | 10 | 낮음 | 접기 프로그램 거부 로그에 사유 없음 | load error 값과 code word 자리를 로그에 |
 | 11 | 낮음 | 조립기 주석 절 번호 7.4절 | 7.13절 |
+
+## 24.14 PU4d2 구현 리뷰
+
+같은 리뷰어가 수식 속성 번역(`PlumeScriptTranslatorModifiers.cpp`, 맵 읽기·쓰기·커밋 연결)과 시험을 6.12.9절 PU4d2·UE `HandlePreviousValuesForSpawn`·`BuildMissingDefaults`·`GetSourceForInitialValue`와 대조했다. 생성 커밋 값 순서, 갱신 `Previous`·`Initial` 값, 타입 검사 순서, 두 번 번역의 layout 모으기, 메시지 중복 막기, 수식어 위치·대소문자는 맞았다.
+
+| # | 심각도 | 지적 | 조치 |
+|---|---|---|---|
+| 1 | 높음 | Input 노드 `Attribute` 용도 읽기가 수식 처리를 거치지 않아 수식 이름을 보통 속성으로 조용히 읽음(생성 0, 갱신은 수식 열 자체) | `ReadAttribute` 머리에서 수식을 갈라 `ReadModified`로(head 없음), 시험 `ScriptModifierInputAttribute` |
+| 2 | 중간 | 생성 단계 수식 읽기가 읽는 핀의 기본값 입력을 버림 | `ReadModified`가 기본값 입력을 원본 읽기에 넘김, 스펙에 원본 기록(PUD62)과 UE 차이를 적음, 시험 `ScriptModifierSpawnDefaultPin`(뒤 원본 읽기·커밋이 같은 값) |
+| 3 | 중간 | `attributes`로만 받은 수식 속성이 커밋되지만 `attributesWritten`에 없음 | `CommitModified`가 값을 내면 `NoteCommitted`(갱신 `Initial` 통과는 넣지 않음 — 스펙에 적음), 두 시험이 `attributesWritten`을 봄 |
+| 4 | 낮음 | 원본 타입을 모를 때 layout의 수식 속성 타입과 읽는 타입을 견주지 않음 | 읽기에서 수식 속성 자체 타입도 비교, 시험 `ScriptModifierOwnType` |
+| 5 | 낮음 | 커밋 경로에 이중 수식·생성 단계 id 원본 검사가 없어 0으로 커밋 | `ModifierSourceUnsupported`를 읽기·커밋이 같이 씀(한 번만 알림), id 이름 상수를 `PlumeTranslatorNames.h`로, 시험 `ScriptModifierCommitUnsupported` |
+| 6 | 낮음(시험) | 원본이 이 스크립트 쓰기로만 layout에 들어오는 `Previous`, `StackContext.Previous.X` 별칭, `Initial.Position` 생성 기본값 시험 없음 | `ScriptModifierSourceWrittenHere`, `ScriptCallAliasNamespaces`에 `StackContext.Previous.Age`, `ScriptModifierSpawnPosition` |

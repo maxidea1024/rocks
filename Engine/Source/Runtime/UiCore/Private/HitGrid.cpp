@@ -1,3 +1,5 @@
+#include "ClipWithoutIntersecting.h"
+
 #include <UiCore/HitGrid.h>
 
 namespace rocks::ui {
@@ -82,7 +84,7 @@ Result<void> HitGrid::Update(const SharedPtr<Element>& root) noexcept {
 
     next.numCells_[0] = CellCount(next.extent_.max.x);
     next.numCells_[1] = CellCount(next.extent_.max.y);
-    auto result = next.Record(root, IndexNone, nullptr);
+    auto result = next.Record(root, ClipChain{}, ClipChain{});
     if (!result) {
         return result;
     }
@@ -96,8 +98,8 @@ Result<void> HitGrid::Update(const SharedPtr<Element>& root) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> HitGrid::Record(const SharedPtr<Element>& element, usize parentClip,
-                             const Box2<float>* clip) noexcept {
+Result<void> HitGrid::Record(const SharedPtr<Element>& element, const ClipChain& clip,
+                             const ClipChain& barrier) noexcept {
     // 비활성 요소도 등록한다 — 경로 자름이 Find에서 다룬다(20.5절).
     const auto visibility = element->GetVisibility();
     if (visibility == Visibility::HitTestInvisible || visibility == Visibility::Hidden ||
@@ -111,44 +113,84 @@ Result<void> HitGrid::Record(const SharedPtr<Element>& element, usize parentClip
         return Result<void>::Failure(bounds.Error());
     }
 
-    const bool intersects = !clip || clip->Overlaps(bounds.Value());
-    if (element->ClipsToBounds() && (!intersects || geometry.size.x <= 0 || geometry.size.y <= 0)) {
+    // Element::HitTestWithin과 같은 규칙이다(48.2.4절).
+    const auto overlapsChain = [](const ClipChain& chain, const Box2<float>& box) noexcept {
+        return !chain.hasArea || (!chain.emptyArea && chain.area.Overlaps(box));
+    };
+    const ElementClipping clipping = element->GetEffectiveClipping();
+    const bool clips = clipping != ElementClipping::Inherit;
+    const bool withoutIntersecting = clipping == ElementClipping::ClipToBoundsWithoutIntersecting;
+    const bool intersects = overlapsChain(clip, bounds.Value());
+    // culling: 자르는 요소가 들어온 clip 밖이거나 넓이가 없으면 하위 트리를 등록하지 않는다. Rocks
+    // 그리기에는 culling이 없으므로, 교차 없는 요소가 하나라도 있으면 하지 않는다(그 아래 교차
+    // 없는 자손은 장벽 ∩ 자기 자리에 그려진다 — 48.2.4절).
+    if (clips && !AnyElementClipsWithoutIntersecting() &&
+        (!intersects || geometry.size.x <= 0 || geometry.size.y <= 0)) {
         return Result<void>::Success();
     }
 
-    Box2<float> area = bounds.Value();
-    if (clip && intersects) {
-        area = area.TryIntersection(*clip).Value();
-    }
-
-    if (intersects && (visibility == Visibility::Visible || element->ClipsToBounds())) {
+    // 요소 자신은 들어온 clip으로 판정한다(자기 clip은 자식에게만 — UE SWidget::Paint가 hit grid
+    // 등록 뒤 PushClip한다).
+    if (intersects && visibility == Visibility::Visible && geometry.size.x > 0 &&
+        geometry.size.y > 0) {
         const usize index = entries_.Size();
-        auto added = entries_.TryPushBack({WeakPtr<Element>(element), geometry, parentClip});
+        auto added = entries_.TryPushBack({WeakPtr<Element>(element), geometry, clip.entry});
         if (!added) {
             return added;
         }
 
-        if (visibility == Visibility::Visible && geometry.size.x > 0 && geometry.size.y > 0) {
-            auto indexed = Index(index, area);
-            if (indexed) {
-                indexed = candidates_.TryPushBack({index, area});
-            }
+        Box2<float> area = bounds.Value();
+        if (clip.hasArea) {
+            area = area.TryIntersection(clip.area).Value();
+        }
 
-            if (!indexed) {
-                return indexed;
+        auto indexed = Index(index, area);
+        if (indexed) {
+            indexed = candidates_.TryPushBack({index, area});
+        }
+
+        if (!indexed) {
+            return indexed;
+        }
+    }
+
+    ClipChain childClip = clip;
+    ClipChain childBarrier = barrier;
+    if (clips) {
+        const Geometry clipGeometry = element->ClipGeometry();
+        auto clipBounds = clipGeometry.WindowBounds();
+        if (!clipBounds) {
+            return Result<void>::Failure(clipBounds.Error());
+        }
+
+        const ClipChain& base = withoutIntersecting ? barrier : clip;
+        const usize index = entries_.Size();
+        auto added = entries_.TryPushBack({WeakPtr<Element>(element), clipGeometry, base.entry});
+        if (!added) {
+            return added;
+        }
+
+        childClip.entry = index;
+        childClip.hasArea = true;
+        childClip.area = clipBounds.Value();
+        childClip.emptyArea = base.hasArea && base.emptyArea;
+        if (base.hasArea && !base.emptyArea) {
+            auto intersected = clipBounds.Value().TryIntersection(base.area);
+            childClip.emptyArea = !intersected;
+            if (intersected) {
+                childClip.area = intersected.Value();
             }
         }
 
-        if (element->ClipsToBounds()) {
-            parentClip = index;
-            clip = &area;
+        if (clipping == ElementClipping::ClipToBoundsAlways) {
+            childBarrier = childClip;
         }
     }
 
     // 그리기 순서로 걷는다(Docs/Design/UiToolkit 20.4절 — layer가 그리기 순서를 따라 줄지 않아
     // DrawBatch의 (layer, 순번) 순서와 같다).
     for (const auto& child : element->HitTestChildren()) {
-        auto added = Record(child, parentClip, clip);
+        auto added = Record(child, childClip, childBarrier);
         if (!added) {
             return added;
         }
