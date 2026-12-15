@@ -12,7 +12,7 @@ UE 경로 약어: `PC` = `E/Private/Components/PrimitiveComponent.cpp`, `PCP` = 
 |---|---|---|
 | PH12a | 컴포넌트 대상 질의(11.2절): `LineTraceComponent`·`SweepComponent`·`OverlapComponent`·충돌까지 거리, `ComputePenetration`의 부분 원소, 캐릭터 이동 밀어내기의 해석 trace를 바꿈 | 11.2.7절 시험 — 2026-12-15 구현(개정 107), 리뷰 반영(개정 108) |
 | PH12b | 묶은 이동 갱신(11.3절 — UE `FScopedMovementUpdate`), 캐릭터 이동 범위·`StepUp` 되돌리기, 발사체 범위 설정 | 11.3.8절 시험 — 2026-12-15 구현(개정 110) |
-| PH12c | base 무시 이동(UE `MOVECOMP_IgnoreBases`·`IsBasedOnActor`), `ComponentOverlapComponent`, sweep hit 배열 재사용(11.4절) | 11.4.4절 시험 |
+| PH12c | base 무시 이동(UE `MOVECOMP_IgnoreBases`·`IsBasedOnActor`), `ComponentOverlapComponent`, sweep hit 배열 재사용(11.4절) — 구현됨 | 11.4.4절 시험 |
 
 ## 11.2 PH12a 컴포넌트 대상 질의
 
@@ -193,7 +193,7 @@ UE `MOVECOMP_IgnoreBases`(`PC:3115–3131` `ShouldIgnoreHitResult`): 막는 hit 
 - World `Actor` 가상 `bool IsBasedOnActor(ObjectHandle other) const noexcept`(UE `A:2198` — 기본은 `IsAttachedTo(other)`), `bool IsAttachedTo(ObjectHandle other) const noexcept`(UE `A:2193` — 자기 root와 상대 root가 모두 있으면 자기 root의 부모 사슬에 상대 root가 있는지. 자기 자신은 거짓).
 - World `SceneComponent::IsAttachedTo(ObjectHandle other) const noexcept`(UE `USceneComponent::IsAttachedTo` — 부모 사슬을 올라가며 같은지). 사슬은 World에서 조상을 빌려 올라간다. 빌리지 못하면 거짓이다(사슬이 끊긴 것 — 장부 어긋남이라 Error를 남긴다).
 - Gameplay `Pawn` 가상 `ObjectHandle MovementBaseComponent() const noexcept`(UE `GetMovementBaseInterfaceData` — 기본 null)와 `IsBasedOnActor` 재정의(UE `P:1258` — 이동 base 컴포넌트의 소유 Actor가 상대면 참, 아니면 `Actor::IsBasedOnActor`). `Character`는 `MovementBaseComponent`를 캐릭터 이동의 `MovementBase()`로 재정의한다(UE `ACharacter`의 `BasedMovement`).
-- 캐릭터 `UpdateBasedMovement`의 base 따라가기 sweep은 `MoveUpdatedComponentWith(…, MoveOptions{ignoreBases = true})`로 바꾸고, 35.13절 5의 흉내(직접 base Actor를 이동 무시 목록에 잠시 넣기 — 겹침까지 거르고 base의 base·캐릭터 위의 Actor는 못 봄)를 지운다. 35.13절 5는 컴포넌트 세션에 알린다.
+- 캐릭터 `UpdateBasedMovement`의 base 따라가기 sweep은 `MoveUpdatedComponentWith(…, MoveOptions{ignoreBases = true})`로 바꾸고, 35.13절 5의 흉내(직접 base Actor를 이동 무시 목록에 잠시 넣기 — base의 겹침까지 거르고, 캐릭터에 붙은 Actor·캐릭터를 base로 둔 Pawn은 무시하지 못함)를 지운다. 35.13절 5는 컴포넌트 세션에 알린다.
 - UE `MOVECOMP_CheckBlockingRootActorInIgnoreList`(`PC:3222` — `bBasedMovementIgnorePhysicsBase`일 때만)는 35.13절 3에서 `bBasedMovementIgnorePhysicsBase`를 들이지 않아 두지 않는다.
 
 ### 11.4.2 `ComponentOverlapComponent`
@@ -214,15 +214,22 @@ UE `ComponentOverlapComponent(PrimComp, Pos, Rot, Params)`(`PC:3826–3890`, ske
 - 빌리기: 이동이 시작할 때 컴포넌트 저장소를 지역으로 옮겨 오고(컴포넌트 쪽은 빈 배열), 끝나면 비운 뒤 컴포넌트 쪽이 비어 있으면 되돌린다. 이동 중 알림(지나친 겹침 시작 — `UpdateOverlapsWith`)이 같은 컴포넌트를 다시 옮기면 안쪽 이동은 빈 저장소를 받아 따로 할당하므로 바깥 목록과 섞이지 않는다. 되돌릴 때 컴포넌트 쪽이 이미 차 있으면(안쪽 이동이 먼저 돌려놓음) 용량이 큰 쪽을 남긴다.
 - 상한: 되돌리는 배열 용량이 `MoveScratchRetainLimit`(hit·겹침 각 64)을 넘으면 놓는다(드문 큰 이동이 메모리를 계속 쥐지 않게).
 - 할당 실패 규칙은 그대로다(7.1.10·7.1.11절 — hit 수집 실패는 이동 오류, 겹침 후보 실패는 끝 갱신이 다시 찾음).
-- 컴포넌트 파괴(`DetachForDestroy`)는 저장소를 놓는다.
+- 컴포넌트 파괴(`OnDestroy` — 겹침을 끝낸 뒤)는 저장소를 놓는다. 진행 중 이동이 끝에 되돌린 몫은 객체와 함께 풀린다.
+- 구현: `PrimitiveComponent`의 `moveHits_`·`moveOverlaps_`(실행 상태)와 `PrimitiveComponent.cpp` 익명 `MoveScratchLease`(만들 때 옮겨 오고 소멸 때 되돌림 — 이동의 모든 반환 경로). hit 저장소는 sweep 질의 블록 안에서만 빌린다(알림 전에 돌려준다).
 
 ### 11.4.4 시험
 
 `Physics/Tests/PhysicsMoveIgnoreBasesTests.cpp`(`PhysicsMove_` 접두 — 공개 API):
 
-1. `ignoreBases`: 이동 컴포넌트 소유 Actor가 hit Actor에 붙었으면(root 부착 — 조상 사슬 둘째 단계 포함) 그 막는 hit를 지나가고, 반대(hit Actor가 이동 Actor에 붙음)도 지나간다. 관계 없는 Actor는 막는다. `ignoreBases` 거짓이면 붙은 Actor도 막는다. base Actor의 겹침(Overlap 응답)은 그대로 시작 알림이 난다.
-2. `IsAttachedTo`·`IsBasedOnActor`: root 없음·상대 root 없음·자기 자신·조상 둘째 단계.
-3. `ComponentOverlapComponent`: 상자를 다른 자리에 놓아 겹침·안 겹침(다른 컴포넌트 지금 자세 무시), 놓는 쪽 회전, 놓는 쪽 삼각형 메시 원소 무시, 받는 쪽 complex 전용 원소 무시, weld 자식을 놓는 쪽·받는 쪽으로(자기 부분만), null·Primitive 아님 거짓, 놓는 쪽 skeletal은 Warning `ComponentOverlapUnsupported`.
-4. 이동 저장소: 지나친 겹침 시작 알림이 같은 컴포넌트를 다시 sweep 이동해도 두 이동의 겹침 알림이 각각 맞다(섞이지 않음). 같은 이동을 여러 번 해도 결과가 같다.
+1. `ignoreBases`: 이동 컴포넌트 소유 Actor가 hit Actor에 붙었으면(root 부착 — 조상 사슬 둘째 단계 포함) 그 막는 hit를 지나가고, 반대(hit Actor가 이동 Actor에 붙음)도 지나간다. 관계 없는 Actor는 막는다. `ignoreBases` 거짓이면 붙은 Actor도 막는다(`IgnoreBasesSkipsBaseRelatedBlocks`). base Actor의 겹침(Overlap 응답)은 그대로 시작·끝 알림이 한 번씩 난다(`IgnoreBasesKeepsBaseOverlaps`).
+2. `IsAttachedTo`·`IsBasedOnActor`: 조상 둘째 단계, 반대 방향·자기 자신·root 없음·상대 root 없음·null은 거짓, SceneComponent 사슬(`IsAttachedToWalksRootChain`).
+3. `ComponentOverlapComponent`: 다른 컴포넌트를 다른 자리에 놓아 겹침·안 겹침(지금 자세 무시), 받는 쪽·놓는 쪽 바꿈, 놓는 쪽 회전(긴 막대), null·Primitive 아님·비유한 자리·0 회전 거짓(`ComponentOverlapComponentPlacesOther`), weld 자식을 놓는 쪽·받는 쪽으로(자기 원소만 — `ComponentOverlapComponentWeldParts`).
+4. 이동 저장소: 지나친 겹침 시작 알림이 같은 컴포넌트를 다시 sweep 이동해도 두 이동의 겹침 알림이 각각 한 번씩이고, 같은 trigger를 되풀이해 지나가면 지날 때마다 한 번씩이다(`ScratchReuseKeepsMovesApart`).
 
-skeletal 받는 쪽(뼈 body마다)은 `WorldIntegration/Tests/SkeletalMeshComponentQueryTests.cpp`, 캐릭터 base 따라가기(base Actor 위 Actor에 막히지 않음·base의 겹침 알림 유지 — 35.13절 5 흉내 제거)는 `Gameplay/Tests/CharacterMovementScopedTests.cpp` 옆 새 파일 `CharacterMovementBaseTests.cpp`(`CharacterMovement_` 접두)다. 기존 `CharacterMovement_FollowsMovingPlatform`·`JumpFromPlatformImpartsVelocity`가 그대로 통과해야 한다.
+장면 `OverlapBodyWithBody`는 `Physics/Tests/PhysicsComponentQueryTests.cpp`의 `PhysicsComponentQuery_OverlapBodyWithBody`다: 닿음·틈, 받는 쪽 complex 전용 원소 무시, 같은 body, weld 부분(놓는 쪽은 부분 컴포넌트 공간 그대로 — 다른 부분이 따라오지 않음, 받는 쪽은 그 부분 원소만), 놓는 쪽 삼각형 메시 원소 건너뜀(실행 중 메시 형상을 만드는 구성만), 오류(옛 handle 양쪽·없는 부분 양쪽 StaleHandle, 비유한 값·0 회전 InvalidArgument).
+
+skeletal(뼈 body마다 받는 쪽·놓는 쪽 Warning `ComponentOverlapUnsupported`)은 `WorldIntegration/Tests/SkeletalMeshComponentQueryTests.cpp`의 `SkeletalQuery_ComponentOverlapComponentPerBody`다.
+
+캐릭터 base 따라가기는 `Gameplay/Tests/CharacterMovementBaseTests.cpp`의 `CharacterMovement_BaseFollowIgnoresAttachedActor`다: capsule에 붙인 상자가 바닥 이동 방향으로 틈 0.5 cm 앞에 있어도 바닥을 그대로 따라간다(35.13절 5 흉내는 여기서 막혔다). Pawn `IsBasedOnActor`(이동 base Actor면 참)·붙은 Actor의 `IsBasedOnActor(캐릭터)`·Character `MovementBaseComponent`도 본다. base의 겹침 알림 유지는 위 1의 Physics 시험이 본다(캐릭터는 base와 함께 움직여 지나치는 겹침을 만들기 어렵다). 기존 `CharacterMovement_FollowsMovingPlatform`·`JumpFromPlatformImpartsVelocity`가 그대로 통과해야 한다.
+
+AttachChainBroken Error(사슬 중간 조상을 빌리지 못함)는 World 장부가 어긋나야 나서 공개 API로 만들 수 없어 시험하지 않는다.

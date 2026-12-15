@@ -1,5 +1,6 @@
 // 칠 layer weight CPU 병합(Docs/Design/Terrain 5.1절 4·5.3절 3 — UE MergeEditLayerPS·
 // PerformFinalWeightBlendingPS·PackWeightmapPS, LandscapeEditLayersWeightmaps.usf:140–420).
+#include "TerrainMergeSpans.h"
 #include "TerrainShaderMath.h"
 
 #include <Base/NumericLimits.h>
@@ -21,6 +22,11 @@ constexpr float WeightByteMax = 255.0f;
 constexpr float WeightUnormHalf = 0.5f;
 // 구멍 layer는 edit layer alpha 대신 1을 쓴다(UE GetDefaultAdditiveBlendParams).
 constexpr float HoleEditLayerAlpha = 1.0f;
+// edit layer weight alpha 범위다(UE WeightmapAlpha ClampMin·ClampMax — LandscapeEditLayer.h).
+constexpr float MinWeightLayerAlpha = 0.0f;
+constexpr float MaxWeightLayerAlpha = 1.0f;
+// 작업 공간은 정점 하나의 앞 값과 새 값, 두 벌이다.
+constexpr usize WeightScratchPlaneCount = 2;
 
 // edit layer 하나가 칠 layer 하나에 준 정점 값이다(UE CurrentLayerWeightSample을 푼 값).
 struct WeightCurrentSample {
@@ -65,14 +71,14 @@ WeightCurrentSample ReadCurrentWeight(const TerrainWeightMergePlane& plane, usiz
     return sample;
 }
 
-// UE PerformPremultipliedAlphaBlending(usf:129–137).
+// UE PerformPremultipliedAlphaBlending(usf:131–138).
 float PremultipliedWeightBlend(float previous, float current, float groupSum,
                                float editAlpha) noexcept {
     return previous * (1.0f - math::Min(groupSum, 1.0f)) +
            editAlpha * current / math::Max(groupSum, 1.0f);
 }
 
-// AlphaBlend 표지의 lerp·min·max다(UE usf:279–290·325–336 — 표지 0은 부르는 쪽이 다룬다).
+// AlphaBlend 표지의 lerp·min·max다(UE usf:278–289·324–335 — 표지 0은 부르는 쪽이 다룬다).
 float BlendWeightByFlags(float previous, float current, float alpha, uint8 flags) noexcept {
     using terrain_shader_math::ShaderLerp;
     if (flags == TerrainAlphaCodec::FlagAlphaBlend) {
@@ -91,7 +97,7 @@ bool InSamePremultipliedGroup(const TerrainPaintLayerBlend& output,
     return other.IsPremultipliedAlphaBlended() && other.blendGroup == output.blendGroup;
 }
 
-// 묶음 섞기 칠 layer 하나(UE usf:162–313). blendMode는 출력 칠 layer의 방식이고 묶음의 다른 칠
+// 묶음 섞기 칠 layer 하나(UE usf:165–313). blendMode는 출력 칠 layer의 방식이고 묶음의 다른 칠
 // layer도 그 방식으로 센다(UE와 같다). Additive·AlphaBlend만 온다.
 float MergePremultipliedWeight(const WeightEditStep& step, usize target,
                                TerrainWeightBlendMode blendMode) noexcept {
@@ -125,7 +131,7 @@ float MergePremultipliedWeight(const WeightEditStep& step, usize target,
     }
 
     // 둘째 단계: 각 칠 layer 값을 다시 구해 그 합으로 나눈다. 특이 섞기는 edit layer alpha 없이 칠
-    // layer alpha만 쓴다(UE usf:277–297).
+    // layer alpha만 쓴다(UE usf:264–294).
     targetWeight = 0.0f;
     float adjustedSum = 0.0f;
     for (usize other = 0; other < step.paintLayers.Size(); ++other) {
@@ -215,9 +221,14 @@ bool IsWeightPlaneSize(usize size, usize vertexCount) noexcept {
     return size == 0 || size == vertexCount;
 }
 
+// NaN도 거짓이다.
+bool IsWeightLayerAlphaInRange(float alpha) noexcept {
+    return alpha >= MinWeightLayerAlpha && alpha <= MaxWeightLayerAlpha;
+}
+
 bool IsValidWeightMergeLayer(const TerrainWeightMergeLayer& layer, usize paintLayerCount,
-                             usize vertexCount) noexcept {
-    if (!math::IsFinite(layer.alpha) || layer.planes.Size() != paintLayerCount) {
+                             usize vertexCount, Span<const uint8> output) noexcept {
+    if (!IsWeightLayerAlphaInRange(layer.alpha) || layer.planes.Size() != paintLayerCount) {
         return false;
     }
 
@@ -229,9 +240,19 @@ bool IsValidWeightMergeLayer(const TerrainWeightMergeLayer& layer, usize paintLa
                 static_cast<uint8>(TerrainWeightBlendMode::AlphaBlend)) {
             return false;
         }
+
+        if (terrain_merge_spans::PlanesOverlap(output, plane.weights) ||
+            terrain_merge_spans::PlanesOverlap(output, plane.alpha)) {
+            return false;
+        }
     }
 
     return true;
+}
+
+bool IsValidPaintLayerBlend(const TerrainPaintLayerBlend& blend) noexcept {
+    return static_cast<uint8>(blend.blendMethod) <=
+           static_cast<uint8>(TerrainLayerBlendMethod::PremultipliedAlphaBlending);
 }
 
 } // namespace
@@ -248,15 +269,23 @@ Result<void> TerrainMerge::MergeWeights(Span<const TerrainPaintLayerBlend> paint
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    for (const TerrainPaintLayerBlend& blend : paintLayers) {
+        if (!IsValidPaintLayerBlend(blend)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    const Span<const uint8> outputBytes(output.Data(), output.Size());
     for (const TerrainWeightMergeLayer& layer : editLayers) {
-        if (layer.visible && !IsValidWeightMergeLayer(layer, paintLayerCount, vertexCount)) {
+        if (layer.visible &&
+            !IsValidWeightMergeLayer(layer, paintLayerCount, vertexCount, outputBytes)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
 
     // 정점 하나의 앞 값·새 값(칠 layer마다 16 bit)이다.
     Array<uint16> scratch(TerrainAllocator());
-    if (auto resized = scratch.TryResize(paintLayerCount * 2); !resized) {
+    if (auto resized = scratch.TryResize(paintLayerCount * WeightScratchPlaneCount); !resized) {
         return resized;
     }
 

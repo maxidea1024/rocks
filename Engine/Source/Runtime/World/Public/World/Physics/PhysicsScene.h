@@ -188,6 +188,16 @@ public:
                                         const Vec3d& point,
                                         BodyPointDistance& out) const noexcept = 0;
 
+    // placed body 한 부분(placedPart — ComputePenetration과 같다)의 볼록 원소를 그 부분
+    // 컴포넌트가 (location, rotation)에 있다고 보고 놓아 target body 한 부분의 단순 역할 원소와
+    // 겹치는지다(UE FBodyInstance::OverlapTestForBodies — 11.4.2절). placed의 지금 자세는 보지
+    // 않는다. 삼각형 메시 원소는 놓지 않는다(UE IsConvex). 닿기만 해도 겹침이다. 같은 body·부분도
+    // 잰다. 오류: 없는 handle·옛 세대·없는 부분(StaleHandle), 비유한 값·0 회전(InvalidArgument).
+    virtual Result<bool> OverlapBodyWithBody(PhysicsBodyHandle placed, ObjectHandle placedPart,
+                                             const Vec3d& location, const Quatd& rotation,
+                                             PhysicsBodyHandle target,
+                                             ObjectHandle targetPart) const noexcept = 0;
+
     // body의 현재 운동 상태다. 오류: 없는 handle·옛 세대(StaleHandle).
     virtual Result<BodyKinematics> ReadKinematics(PhysicsBodyHandle body) const noexcept = 0;
 
