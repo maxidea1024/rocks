@@ -78,8 +78,10 @@ const char* RenderMaterialReasonName(RenderMaterialReason reason) noexcept {
 SectionMaterialChoice ChooseSectionMaterial(const RenderMaterial* own,
                                             const RenderMaterial* engineDefault,
                                             bool hasContext) noexcept {
-    // 메시는 Surface 영역 머티리얼만 그린다(30.5절 개정 133 — 아니면 Skip처럼 대체).
-    if (own != nullptr && own->traits.domain != MaterialDomain::Surface) {
+    // 메시는 Surface 영역 머티리얼만 그린다(30.5절 개정 133 — 아니면 Skip처럼 대체). Volume 영역은
+    // 볼륨 안개 voxel화로 그린다(40.5i절 VF5 — 대체하지 않는다).
+    if (own != nullptr && own->traits.domain != MaterialDomain::Surface &&
+        own->traits.domain != MaterialDomain::Volume) {
         own = nullptr;
     }
 
