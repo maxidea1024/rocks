@@ -29,6 +29,32 @@ bool RegenerationUnpackLose(World& world, Allocator& allocator, ObjectHandle act
     return true;
 }
 
+// 중첩 배치 O가 더한 최상위 Actor의 NodeGuid다.
+constexpr Guid RegenerationUnpackAddedActor{0x52454741ull, 0x32};
+
+// 중첩 배치에 더한 최상위 Actor 하나와 그 NodeGuid를 주는 저장 입력 fill이다.
+struct RegenerationUnpackAddedFill {
+    PrefabInstanceId instance;
+    ObjectHandle roots[1];
+
+    static Result<Guid> Lookup(ObjectHandle asked, void* user) noexcept {
+        const auto* self = static_cast<const RegenerationUnpackAddedFill*>(user);
+        return Result<Guid>::Success(asked == self->roots[0] ? RegenerationUnpackAddedActor
+                                                             : Guid{});
+    }
+
+    static Result<void> Fill(PrefabInstanceId id, const PrefabInstanceRecord&,
+                             PrefabPlacementCaptureInput& input, void* user) noexcept {
+        auto* self = static_cast<RegenerationUnpackAddedFill*>(user);
+        if (id == self->instance) {
+            input.addedRoots = Span<const ObjectHandle>(self->roots, 1);
+            input.guids = PrefabNodeGuids{&RegenerationUnpackAddedFill::Lookup, self};
+        }
+
+        return Result<void>::Success();
+    }
+};
+
 // record 원형에서 빈 경로 node의 번호다(없으면 NoNode).
 constexpr uint32 RegenerationUnpackNoNode = 0xffffffffu;
 
@@ -171,6 +197,78 @@ TEST(PrefabRegeneration_UnpackOneLevelKeepsLostAdded) {
     }
 
     CHECK(partKept);
+}
+
+// 중첩 배치가 더한 최상위 Actor X를 Outer에 저작하면 X는 인스턴스 원형 노드이고 J에서는 추가
+// 항목이다(넘겨받기 경로 — 32장 32.82절). X를 재생성으로 잃은 뒤 한 층 풀면 J가 X의 추가 항목을
+// unapplied(Added)로 지닌다. J 저장은 removed가 비었고 X 추가 노드를 지닌다.
+TEST(PrefabRegeneration_UnpackOneLevelKeepsLostAdoptedAdded) {
+    SaveScene save("prefab-regeneration-unpack-lost-adopted");
+    REQUIRE(save.ready);
+    OneLevelOuter nodes;
+    REQUIRE(OneLevelAuthorLeaf(save, nodes));
+    World& world = *save.side.world;
+    PrefabWorld& prefabs = *save.side.prefabs;
+    Allocator& allocator = save.scene.env.allocator;
+    auto nested =
+        save.Place(OneLevelNested, OneLevelLeafId, Yawed(NestedYawRadians, At(FirstX, 0.0, 0.0)));
+    REQUIRE(nested);
+    const ObjectHandle added = save.Spawn<SaveActor>();
+    REQUIRE(!added.IsNull());
+    RegenerationUnpackAddedFill fill{nested.Value(), {added}};
+    const PrefabInstanceId ids[] = {nested.Value()};
+    PrefabSaveInput input = save.Input(ids);
+    input.inputs = PrefabPlacementInputs{&RegenerationUnpackAddedFill::Fill, &fill};
+    REQUIRE(save.Save(input, OuterId));
+    REQUIRE(OneLevelDestroyInstance(save, nested.Value()));
+    REQUIRE(world.DestroyActor(added));
+    REQUIRE(world.Settle());
+
+    auto placed = save.Place(OneLevelFirst, OuterId, At(0.0, SecondY, 0.0));
+    REQUIRE(placed);
+    const PrefabInstanceRecord* record = prefabs.FindInstance(placed.Value());
+    REQUIRE(record != nullptr);
+    const Guid layer = OneLevelLayerOf(*record->archetype);
+    const ObjectHandle x =
+        OneLevelNodeOf(prefabs, placed.Value(), layer, RegenerationUnpackAddedActor);
+    REQUIRE(!x.IsNull());
+    REQUIRE(RegenerationUnpackLose(world, allocator, x));
+    record = prefabs.FindInstance(placed.Value());
+    REQUIRE(record != nullptr);
+    REQUIRE(record->lostNodes.Size() == 1);
+
+    PrefabUnpackResult result(allocator);
+    REQUIRE(UnpackPrefabInstance(*save.side.placements, {}, placed.Value(), result, nullptr,
+                                 OneLevelOptions(save)));
+    REQUIRE(result.remaining.Size() == 1);
+    const PrefabInstanceRecord* remaining = prefabs.FindInstance(result.remaining[0]);
+    REQUIRE(remaining != nullptr);
+    CHECK(remaining->lostNodes.IsEmpty());
+    uint32 lostAdded = 0;
+    for (const PrefabOverrideEntryRef& entry : remaining->unapplied) {
+        if (entry.kind != PrefabOverrideEntryKind::Added) {
+            continue;
+        }
+
+        ++lostAdded;
+        const PrefabOverrideSet& set = remaining->overrides;
+        CHECK(set.addresses[set.archetypeNodes + entry.entry].node == RegenerationUnpackAddedActor);
+    }
+
+    CHECK(lostAdded == 1);
+
+    PrefabPlacement placement(allocator);
+    Array<PrefabOverrideIssue> issues(allocator);
+    REQUIRE(CapturePrefabPlacement(prefabs, result.remaining[0], {}, placement, &issues));
+    CHECK(placement.overrides.removed.IsEmpty());
+    bool kept = false;
+    const PrefabOverrideSet& saved = placement.overrides;
+    for (usize index = 0; index < saved.added.Size(); ++index) {
+        kept = kept ||
+               saved.addresses[saved.archetypeNodes + index].node == RegenerationUnpackAddedActor;
+    }
+
+    CHECK(kept);
 }
 
 } // namespace rocks::prefab_placement_test::regeneration_unpack_file
