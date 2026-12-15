@@ -88,6 +88,15 @@ const char* WorldKindName(WorldKind kind) noexcept {
     return "Unknown";
 }
 
+bool WorldSubsystemGameOnly(const void* owner) noexcept {
+    const WorldKind kind = static_cast<const World*>(owner)->Kind();
+    return kind == WorldKind::Game || kind == WorldKind::Tryout;
+}
+
+bool WorldSubsystemEditorOnly(const void* owner) noexcept {
+    return static_cast<const World*>(owner)->Kind() == WorldKind::Editor;
+}
+
 namespace {
 
 // WorldSubsystem 기본 생성 판정이다: Game·Editor·Tryout World(UE DoesSupportWorldType 기본 — Game·

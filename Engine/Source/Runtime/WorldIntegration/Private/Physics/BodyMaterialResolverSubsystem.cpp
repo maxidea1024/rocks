@@ -26,8 +26,11 @@ BodyMaterialResolverSubsystem::~BodyMaterialResolverSubsystem() = default;
 
 WorldSubsystemType BodyMaterialResolverSubsystem::Type() noexcept {
     static const SubsystemKey afterLoader[] = {SubsystemKeyOf<ComponentAssetLoader>()};
+    // 게임 World 전용이다 — 필수 의존 ComponentAssetLoader가 게임 전용이고, 편집 World 물리는
+    // 질의만이라 재질 해석이 없어도 된다(Docs/Design/RocksStrata 40.5절 2). 판정이 없으면 편집
+    // World마다 의존 누락 Warning이 난다.
     return MakeSubsystemType<WorldSubsystem, BodyMaterialResolverSubsystem>(
-        "BodyMaterialResolver", Span<const SubsystemKey>(afterLoader));
+        "BodyMaterialResolver", Span<const SubsystemKey>(afterLoader), {}, &WorldSubsystemGameOnly);
 }
 
 Result<void> BodyMaterialResolverSubsystem::Initialize(World& world) noexcept {
