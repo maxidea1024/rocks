@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 312(2026-12-15): 32.78절 EI6c6a4 — c6a3 리뷰 반영: 버리기 묶음은 자리 용량을 확보하지 않고 실패하면 아무것도 바꾸지 않음, 자리가 채운 새 Actor handle을 앎, ScriptWorld 전수의 잃은 부분·열린 자리 확인, 버리기·잃기 섞인 순서 시험.
 - 개정 311(2026-12-15): 32.77절 EI6c6a3 — 재생성 끝내기가 Constructed Actor(버린 새 Actor)에 자리를 만들지 않음(버그: Error 로그·Shutdown까지 열린 자리), World allocator 전수 두 구성(편집 World 순서·게임 World 장부), 실행 중 부분 잃은 수·처리기 경로 장부 전수.
 - 개정 310(2026-12-15): 32.76절 EI6c6a2 — 재생성 앵커·frame 되쓰기(Constructed라 이동 검사 밖), component 이름·출처 잇기, 겹친 재생성 묶음의 자리 번호 정규화(리뷰 반영), Shutdown이 열린 자리를 Error 뒤 놓음, 문구 정정, 선언 subobject 단독 재생성의 ClassSubobject 출처(`ConstructionContext::SetRegenerationOrigin`).
 - 개정 309(2026-12-15): 32.75절 EI6c6a 구현 상세 — 재생성 새 Actor가 옛 출처·목록을 이음, World가 Entity별 재생성 자리(목록·자리·출처·장부 칸)를 쥐고 `ReleaseRegenerationSlot`으로 묶음 끝 정리, 앵커 frame 헤더 분리, World allocator 전수, component 이름·출처, 실행 중 부분 실패 손실 셈(리뷰 반영), c6a1–c6a3 나눔.

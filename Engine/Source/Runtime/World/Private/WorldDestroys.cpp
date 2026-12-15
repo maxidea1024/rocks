@@ -250,7 +250,7 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
         // 열린 재생성 자리를 채운 새 Actor가 지워지면(버림·생성 끝 실패) 그 Actor는 목록에서 다시
         // 빠진다 — 자리를 채우지 않음으로 되돌려 끼울 번호·기준 번호가 빠진 자리로
         // 센다(ScriptRuntime 28장 32.77절 c6a3-D1).
-        UnfillRegenerationSlot(forgotten->entityId);
+        UnfillRegenerationSlot(actor);
     }
 
     const SlotHandle slot = *actorIndex_.Find(actor.slot);

@@ -626,22 +626,28 @@ Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) no
         return Result<void>::Success();
     }
 
+    // 자리 용량은 자리를 만들 Actor(Constructed가 아닌 것)만큼 먼저 확보한다 — 실패하면 아무것도
+    // 바꾸지 않는다(버리기만 하는 묶음은 할당하지 않는다, 32.78절 c6a4-D1).
+    usize made = 0;
+    for (const ObjectHandle actor : actors) {
+        made += FindActorRecord(actor)->state == ActorState::Constructed ? 0 : 1;
+    }
+
+    if (!regenerationSlots_.TryEnsureCapacity(regenerationSlots_.Size() + made)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
     // 같은 Entity의 놓지 않은 자리는 앞 묶음이 놓지 않은 것이다(계약 위반 — 크게 알리고 놓는다).
-    // 끝내는 Actor가 Constructed면 그 자리를 채운 새 Actor를 처리기가 버리는 것이다(기록할 수 없는
-    // Actor라 다시 만들 대상이 아니다 — 28장 32.77절 c6a3-D1): 자리를 채우지 않음으로 되돌리고(그
-    // Actor가 목록에서 다시 빠진다) 새 자리를 만들지 않는다. 장부 칸은 새 레코드에 있어 레코드
-    // 삭제가 보통처럼 release를 한 번 부른다.
+    // 끝내는 Actor가 그 자리를 채운 새 Actor(Constructed)면 처리기가 그 Actor를 버리는 것이다
+    // (기록할 수 없는 Actor라 다시 만들 대상이 아니다 — 28장 32.77절 c6a3-D1): 레코드 삭제가 자리를
+    // 채우지 않음으로 되돌리고(UnfillRegenerationSlot — 그 Actor가 목록에서 다시 빠진다) 새 자리는
+    // 만들지 않는다. 장부 칸은 새 레코드에 있어 레코드 삭제가 보통처럼 release를 한 번 부른다.
     for (const ObjectHandle actor : actors) {
         const ActorRecord* entry = FindActorRecord(actor);
         for (usize index = 0; index < regenerationSlots_.Size(); ++index) {
             RegenerationSlot& stale = regenerationSlots_[index];
-            if (stale.released || stale.entity != entry->entityId) {
+            if (stale.released || stale.entity != entry->entityId || stale.fresh == actor) {
                 continue;
-            }
-
-            if (entry->state == ActorState::Constructed) {
-                stale.filled = false;
-                break;
             }
 
             LogContextScope context("World", Name());
@@ -652,10 +658,6 @@ Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) no
             ReleaseRegenerationSlotAt(index);
             break;
         }
-    }
-
-    if (!regenerationSlots_.TryEnsureCapacity(regenerationSlots_.Size() + actors.Size())) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     // 먼저 모두 담는다(출처 읽기가 실패하면 담은 것을 지우고 장부 칸은 그대로다).
@@ -731,10 +733,11 @@ uint32 World::OriginalRegenerationPosition(ObjectHandle level, uint32 position,
     }
 }
 
-void World::UnfillRegenerationSlot(Guid entity) noexcept {
+void World::UnfillRegenerationSlot(ObjectHandle fresh) noexcept {
     for (RegenerationSlot& slot : regenerationSlots_) {
-        if (slot.filled && !slot.released && slot.entity == entity) {
+        if (slot.filled && !slot.released && slot.fresh == fresh) {
             slot.filled = false;
+            slot.fresh = ObjectHandle{};
         }
     }
 }
@@ -979,6 +982,7 @@ World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& rec
     filled.ledgerEntry = 0;
     filled.ledgerInstance = 0;
     filled.filled = true;
+    filled.fresh = spawned.Value();
     return spawned;
 }
 
