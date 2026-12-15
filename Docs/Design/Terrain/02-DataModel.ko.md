@@ -41,6 +41,29 @@ TerrainGrassType (에셋)                   grass 종류 목록
 - **크기 규칙은 UE와 같다(TND4).** UE 데이터 교환·가져오기 크기·LOD 수가 같아야 한다. `TerrainSizing`(값)이 검사한다: subsection quad ∈ {7, 15, 31, 63, 127, 255}, subsection 수 ∈ {1, 2}, component 수 1–256(한 변), 그 밖은 `InvalidArgument`.
 - **좌표.** 지형 quad 좌표(정수)에 scale X·Y를 곱한 값이 주인 Actor 로컬 X·Y다. region Actor의 transform은 (주인 로컬에서 region `sectionBase` quad 좌표만큼 옮김) × 주인 transform이다. 어긋나 있으면 `TerrainInfo`가 이 값으로 고치고 Info 로그를 남긴다(UE `ULandscapeInfo`가 proxy를 `FTransform(SectionBase) * LandscapeTM`로 옮기는 것과 같다 — `L/Private/Landscape.cpp:6170–6186`). region을 따로 회전·확대할 수 없다(TND5).
 
+**TN2b 세부.** 근거: `L/Classes/LandscapeProxy.h:480–1003·1682`, `L/Classes/LandscapeStreamingProxy.h:36–39`, `L/Classes/LandscapeComponent.h:437–670`, `L/Private/Landscape.cpp:1327–1395`(component의 공유 값 받기·위치 검사), `L/Private/LandscapeEdit.cpp:6132–6160`(proxy 값 바뀜 → component), `:150–162`(component 초기화).
+
+- **TN2b1 — 클래스와 필드.** `Terrain` 모듈이 `World`에 공개 의존한다. 파일은 `Terrain/Actors/`(`TerrainProxy`·`Terrain`·`TerrainRegion`·`TerrainTargetLayerSettings`)와 `Terrain/Components/`(`TerrainComponent`·`TerrainWeightmapAllocation`)다.
+  - `TerrainProxy`(추상 Actor — UE `ALandscapeProxy`): 선언 root `SceneComponent`(UE `RootComponent`). 자기 필드 `sectionBase`(`IntVec2`, 지형 quad 좌표에서 이 Actor 원점 — UE `SectionBase`, 공유 속성 아님, 주인은 보통 (0, 0)).
+  - component 목록은 따로 두지 않는다. UE `LandscapeComponents`(`LandscapeProxy.h:682`)는 UObject 그래프가 소유 목록을 따로 들고 있어야 해서 있는 배열이다. Rocks Actor는 소유 component 목록(`components`)이 이미 있으므로 `TerrainProxy::TerrainComponents(out)`가 그 목록에서 `TerrainComponent`만 고른다(목록 둘이 어긋날 일이 없다).
+  - TN2b가 들이는 2.5절 공유 속성(이름·기본은 2.5절 표): 상속 — `terrainGuid`, 크기 셋, `maxLodLevel`, LOD 거리 셋, `lodGroupKey`(`uint32`), `lodBlendRange`(0.01–1), `targetLayers`(`OrderedMap<Name, TerrainTargetLayerSettings>` — UE `TMap<FName, FLandscapeTargetLayerSettings>`, 값은 `layerInfo` `SoftObjectRef<TerrainLayerInfo>`. UE 에디터 전용 `ReimportLayerFilePath`는 가져오기 단계 TN11이 더한다). 덮어쓰기 가능 — 그림자 표지 여섯, `lightingChannels`, `renderCustomDepth`·`customDepthStencilWriteMask`·`customDepthStencilValue`, `maxDrawDistance`, `negativeZBoundsExtension`·`positiveZBoundsExtension`, `maxPaintedLayersPerComponent`.
+  - 나머지 2.5절 공유 속성은 쓰는 단계가 더한다(필드만 먼저 두지 않는다): `useScalableLodSettings`·품질별 값·머티리얼 셋·`useDynamicMaterialInstance`·`streamingDistanceMultiplier`는 TN4·TN5, `defaultPhysicalMaterial`·충돌 mip 둘·충돌 body·`generateOverlapEvents`는 TN3, 내비게이션 셋은 TN13, `grassTypeOverrides`는 TN11, 쿠킹 빼기 넷은 TN12.
+  - `Terrain`(주인 — UE `ALandscape`): `editLayers`(edit layer 하위 객체 목록, 아래가 0번 — 에디터 데이터 빌드만, 5.2절 TN2a 세부).
+  - `TerrainRegion`(UE `ALandscapeStreamingProxy`): `terrain`(주인 `SoftEntityId` — UE `LandscapeActorRef`), `overriddenSharedProperties`(덮어쓴 공유 속성 이름 — UE `TSet<FName>`, 모든 빌드. Rocks는 이름 오름차순·중복 없는 `Array<Name>`).
+  - `TerrainComponent`(`PrimitiveComponent` 하위 — UE `ULandscapeComponent`): `sectionBase`, 크기 셋, `weightmapLayerAllocations`(`TerrainWeightmapAllocation` — `layerInfo` `SoftObjectRef<TerrainLayerInfo>`·`textureIndex`·`channel`, TN1d2 도구 출력의 칠 layer 번호를 `layerInfo`로 바꾼 리플렉션 판), `cachedLocalBox`, `mipToMipMaxDeltas`, component 덮어쓰기 중 `forcedLod`(−1)·`lodBias`(0)·`negativeZBoundsExtension`·`positiveZBoundsExtension`(0). 머티리얼 덮어쓰기 셋은 TN4·TN5, 충돌 mip 둘은 TN3, `layerAllowList`는 TN8이 더한다. 편집 원천 `TerrainComponentEditData`는 리플렉션 밖 소유 포인터(`#if ROCKS_WITH_EDITOR_DATA`)이고 component가 없어지면 함께 해제된다.
+- **TN2b1 — 등록 규칙.** `TerrainComponent::OnRegister`:
+  1. 주인 Actor가 `TerrainProxy`가 아니면 `InvalidArgument`와 Error 로그(UE는 `ensure` — Rocks는 등록을 거부한다).
+  2. 크기 셋이 `TerrainSizing` 검사를 통과하고 주인과 같아야 한다. 어기면 `InvalidArgument`와 Error 로그(2.3절 표 "주인과 같아야 한다").
+  3. 상대 위치는 (`sectionBase` − 주인 `sectionBase`) quad(X·Y, Z 0)이고 상대 회전 0·상대 scale 1이다. 다르면 이 값으로 고치고 Warning 로그를 남긴다(UE `:1383–1395` — UE는 앞서 위치에서 `SectionBase`를 거꾸로 고치는 검사도 하지만(`:1369–1380`), Rocks는 `sectionBase`를 원본으로 하는 한 방향만 둔다).
+  4. 에디터 데이터 빌드에서는 주인의 덮어쓰기 가능 렌더 값(그림자 표지 여섯·`lightingChannels`·custom depth 셋·`maxDrawDistance` → `PrimitiveComponent`의 같은 값, `maxDrawDistance` → `desiredMaxDrawDistance`)을 component에 넣는다(UE `UpdatedSharedPropertiesFromActor` — 게임 빌드는 저장된 component 값을 그대로 쓴다).
+- **TN2b1 — 주인 값이 바뀔 때.** `TerrainProxy`의 그 렌더 값 필드는 쓰기 뒤 hook(Apply)이 그 proxy의 모든 `TerrainComponent`에 같은 값을 넣는다(UE `PostEditChangeProperty` — `LandscapeEdit.cpp:6132–6160`).
+- **TN2b2 — 공유 속성 규칙(`TerrainSharedProperties`).** TNR6 전에는 리플렉션에 자유 meta가 없으므로 `Terrain` 모듈이 표(필드 이름 → 상속·덮어쓰기 가능)를 갖고, 시험이 표의 이름이 모두 `TerrainProxy` 스키마에 있고 `TerrainProxy`의 공유 속성 필드가 모두 표에 있는지 본다. TNR6가 생기면 표를 meta `TerrainInherited`·`TerrainOverridable`로 옮긴다.
+  - 복사(에디터 데이터 빌드만 — UE `CopySharedProperties`·`SynchronizeSharedProperties`): 주인과 region 목록을 받아 region마다 상속 필드 모두, 덮어쓰기 가능 필드 중 `overriddenSharedProperties`에 없는 것을 주인 값으로 쓴다. `EditObjects` 한 번(origin Tool)이라 Transaction 하나에 남는다. 같은 값인 region은 빠진다. undo·redo(`AfterUndo`)에서는 다시 복사하지 않는다.
+  - 덮어쓰기 표지: region의 덮어쓰기 가능 필드가 복사가 아닌 편집으로 바뀌면 그 이름을 `overriddenSharedProperties`에 넣는다(같은 편집 안 — UE `ALandscapeStreamingProxy::PostEditChangeProperty`). 이름을 빼는 일(덮어쓰기 되돌리기)은 Inspector override 표지와 함께 TNR6 뒤다.
+  - region의 상속 필드를 직접 편집하지 못하게 막는 일은 Inspector 읽기 전용 표시와 함께 TNR6 뒤다. 그 전에 직접 고친 값은 다음 복사가 주인 값으로 되돌린다.
+  - 언제 복사하는지(주인 편집 뒤 열린 region 모두)는 region 목록을 아는 `TerrainInfo`(TN2c)가 건다. TN2b2는 함수와 그 시험이다.
+- **TN2b2 — region transform.** 주인 transform M, region `sectionBase` s, 주인 `sectionBase` s₀이면 region의 맞는 transform은 (로컬 이동 (s − s₀) quad) × M이다(위 좌표 항목). `AlignTerrainRegionTransform`이 어긋난 region을 이 값으로 고치고 Info 로그(지형·region 이름, 옛·새 위치)를 남긴다. 비교는 위치·회전·scale을 각각 정확히 한다(같은 계산이면 같은 double). 등록 때 부르는 일은 `TerrainInfo`(TN2c)다.
+
 ### 2.3 편집 원천 데이터
 
 UE는 편집 데이터도 GPU 텍스처 객체(`UTexture2D` 하위 객체)로 둔다. Rocks는 편집 원천을 정점 배열로 두고 GPU 텍스처 배치는 만들어 쓴다(TND6).
