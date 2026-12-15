@@ -188,6 +188,37 @@ void UpdateClothScales(ClothSolverCloth& cloth, const ClothSolverFrame& frame,
     }
 }
 
+ClothFictitiousForce MakeClothFictitiousForce(const ClothSolverCloth& cloth) noexcept {
+    const Vec3& omega = cloth.fictitiousAngularVelocity;
+    ClothFictitiousForce force;
+    force.angularVelocity = Vec3d(static_cast<double>(omega.x), static_cast<double>(omega.y),
+                                  static_cast<double>(omega.z));
+    force.center = cloth.referenceLocation;
+    const double tolerance = static_cast<double>(ClothFictitiousTolerance);
+    const Vec3d& wide = force.angularVelocity;
+    force.enabled = !(math::Abs(wide.x) <= tolerance && math::Abs(wide.y) <= tolerance &&
+                      math::Abs(wide.z) <= tolerance);
+    return force;
+}
+
+Vec3 ClothBaseAcceleration(const ClothSolverState& state, uint32 particle, const Vec3& gravity,
+                           const ClothFictitiousForce& fictitious) noexcept {
+    // UE 힘 함수(ChaosClothingSimulationSolver.cpp:1645–1689): Forces는 0에서 시작해 원심력을 뺀다.
+    Vec3d force(0.0, 0.0, 0.0);
+    if (fictitious.enabled) {
+        // UE FSolverVec3 − FVec3는 왼쪽 float 형으로 뺀 뒤 넓힌다(Chaos/Vector.h:502–505).
+        const Vec3 offset = state.x[particle] - fictitious.center;
+        const Vec3d arm(static_cast<double>(offset.x), static_cast<double>(offset.y),
+                        static_cast<double>(offset.z));
+        const Vec3d& omega = fictitious.angularVelocity;
+        force = force - Cross(omega, Cross(omega, arm)) * static_cast<double>(state.m[particle]);
+    }
+
+    const Vec3 narrowed(static_cast<float>(force.x), static_cast<float>(force.y),
+                        static_cast<float>(force.z));
+    return gravity + narrowed * state.invM[particle];
+}
+
 void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth, ClothSolverLod& lod,
                         float dt, uint32 iterationCount) noexcept {
     const ClothConfig& config = cloth.data->config;
@@ -215,20 +246,20 @@ void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth, 
         dampingIntegrated = (dampingPowDt - 1.0f) / logValueByFrequency;
     }
 
-    // 9.7.4절: 동적 입자 가속도는 중력 → 외력 자리(UE legacy가 Update마다 늘 설치하는 ForceRule —
-    // 외력 × invM) → 압력 차례다. CX4·CX6a 전 외력은 0이라 +0을 더한다(중력 성분 −0이 +0이 된다).
-    const Vec3 externalAcceleration(0.0f, 0.0f, 0.0f);
-    const Vec3 baseAcceleration = cloth.gravity + externalAcceleration;
+    // 9.7.4절·10.4.2절: 동적 입자 가속도는 중력 → 외력(UE legacy가 Update마다 설치하는 힘 함수 —
+    // 원심력 × invM, 꺼져 있으면 +0이라 중력 성분 −0이 +0이 된다) → 압력 차례다.
+    const ClothFictitiousForce fictitious = MakeClothFictitiousForce(cloth);
     // 9.7절: 압력 힘은 적분 전에 substep 시작 x·v로 모두 계산한다(UE UpdateForces —
     // PreIterationUpdate 맨 앞). 고정 입자의 v는 지난 substep 끝 (p − x) / dt다.
     const bool pressureEnabled =
-        UpdatePressureAccelerations(state, lod, config.pressure, baseAcceleration);
+        UpdatePressureAccelerations(state, lod, config.pressure, cloth.gravity, fictitious);
     const Array<Vec3>& pressureAccelerations = lod.pressure.accelerations;
 
     for (uint32 i = begin; i < end; ++i) {
         if (state.invM[i] != 0.0f) {
-            const Vec3& acceleration =
-                pressureEnabled ? pressureAccelerations[i - begin] : baseAcceleration;
+            const Vec3 acceleration =
+                pressureEnabled ? pressureAccelerations[i - begin]
+                                : ClothBaseAcceleration(state, i, cloth.gravity, fictitious);
             state.v[i] += acceleration * dt;
             if (localDampingEnabled) {
                 const Vec3 r = state.x[i] - center;
