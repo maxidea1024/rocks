@@ -78,7 +78,7 @@ public:
     // 새 객체 fresh에 old의 기록을 되쓴다. pairs는 지금까지 만든 묶음의 (옛, 새) 쌍 전부다(부모·
     // owner가 같이 재생성됐으면 새 객체를 가리킨다 — 짝 지은 선언 subobject 포함). 엔진 필드를
     // 옮기면 report에 더한다. 실패하면 호출자가 fresh를 Discard한다. 한 묶음의 Restore들은 같은
-    // pairs(같은 버퍼·내용)를 받는다 — 처리기는 그 사이 옮김 표를 다시 쓴다(28장 32.69절 c5d4-D1).
+    // pairs(같은 버퍼·내용)를 받는다 — 처리기는 그 사이 옮김 표를 다시 쓴다(31장 32.69절 c5d4-D1).
     virtual Result<void> Restore(ObjectHandle old, ObjectHandle fresh,
                                  Span<const ScriptRegenerationPair> pairs,
                                  ScriptRegenerationRestoreReport& report) noexcept = 0;
@@ -95,7 +95,7 @@ public:
     virtual void Reset() noexcept = 0;
 
     // 뿌리 root를 다시 만들 때 함께 다시 만들 실행 중 부분(예: World Actor에 실행 중 더한
-    // component — 선언 subobject 아님)을 parts에 목록 순서로 더한다(28장 32.62절 c5c3-D1 — 읽기,
+    // component — 선언 subobject 아님)을 parts에 목록 순서로 더한다(31장 32.62절 c5c3-D1 — 읽기,
     // Capture 전 재생성 집합을 만들 때 부른다). 기본은 없음이다. 오류는 reload 거부다.
     virtual Result<void> ListRuntimeParts(ObjectHandle root, Array<ObjectHandle>& parts) noexcept {
         static_cast<void>(root);
@@ -110,7 +110,7 @@ public:
         return ObjectHandle{};
     }
 
-    // 엔진 반사 밖 참조(native handle)를 묶음의 (옛, 새) 쌍으로 옮긴다(28장 32.63절 c5d-D3 —
+    // 엔진 반사 밖 참조(native handle)를 묶음의 (옛, 새) 쌍으로 옮긴다(31장 32.63절 c5d-D3 —
     // 모든 Restore 뒤 참조 교체 단계, 모든 빌드에서 부른다). 실패는 처리기가 원인을 로그로
     // 남긴다(옮기지 못한 handle은 끝난 객체를 가리킨다). 기본은 없음이다.
     virtual void ReplaceHandles(Span<const ScriptRegenerationPair> pairs) noexcept {

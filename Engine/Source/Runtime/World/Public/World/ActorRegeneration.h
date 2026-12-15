@@ -145,7 +145,7 @@ struct ActorRegenerationRecord {
     // 이 Actor의 component에 붙은 다른 Actor의 component다(부모 component 순서, 자식 목록 순서).
     Array<ActorChildAttachment> children;
     // 옛 root의 앵커와 앵커 frame이다(추적 prefab 인스턴스 원점 —
-    // Docs/Design/Prefab 14.6절·15.27절, ScriptRuntime 28장 32.75절 c6a-D3). rootAnchored가
+    // Docs/Design/Prefab 14.6절·15.27절, ScriptRuntime 32장 32.75절 c6a-D3). rootAnchored가
     // 거짓이면 앵커가 없었다.
     bool rootAnchored = false;
     Transform rootAnchor;

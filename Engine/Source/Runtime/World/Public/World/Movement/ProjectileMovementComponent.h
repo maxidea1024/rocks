@@ -289,7 +289,7 @@ public:
     Event<const HitResult&, Vec3d> projectileBounced;
 
 protected:
-    // 재생성 뒤 native handle 옮기기(ScriptRuntime 28장 32.65절 c5d2-D2 표).
+    // 재생성 뒤 native handle 옮기기(ScriptRuntime 31장 32.65절 c5d2-D2 표).
     uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
 
     // 초기 속도·회전을 정한다(UE InitializeComponent — 26.5절).

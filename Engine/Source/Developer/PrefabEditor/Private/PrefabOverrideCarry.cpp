@@ -785,7 +785,7 @@ Result<void> PrefabCarry::Merge(PrefabOverrideSet& out, const PrefabCarryNodes& 
 
     // 대상이 사라졌거나(사용자가 지움) 지운 원형 노드면 버린다(Warning — 목적 달성). 버린 옮긴 추가
     // 노드(부모가 사라짐·다시 쓸 수 없음)의 항목은 그 노드를 버릴 때 로그를 남겼으므로 조용히 뺀다.
-    // 스크립트 재생성이 잃은 노드는 지운 것이 아니라 옮긴다(ScriptRuntime 28장 32.79절 c6b-D4).
+    // 스크립트 재생성이 잃은 노드는 지운 것이 아니라 옮긴다(ScriptRuntime 32장 32.79절 c6b-D4).
     auto target = [&](uint32 oldAddress) noexcept -> uint32 {
         if (oldAddress > old.archetypeNodes &&
             addedDropped_[oldAddress - old.archetypeNodes - 1] != 0) {

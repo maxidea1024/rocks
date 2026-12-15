@@ -327,7 +327,7 @@ Result<void> Collector::Run(AssetDiagnosticCode& code) noexcept {
         platform::Fatal("Prefab collect: archetype node table differs from node info");
     }
 
-    // 재생성 listener가 고아 override를 다 남기지 못한 인스턴스다(ScriptRuntime 28장 32.79절
+    // 재생성 listener가 고아 override를 다 남기지 못한 인스턴스다(ScriptRuntime 32장 32.79절
     // c6b-D4).
     if (input_.carried.incomplete) {
         Log::Error(LogPrefabCollect,

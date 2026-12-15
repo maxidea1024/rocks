@@ -232,7 +232,7 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
         UndoValueTypes(values);
         return Out::Failure(error);
     };
-    // 옛 기록 record의 instance 수다(one이 있으면 그 하나의 객체 — 28장 32.30절 EI6c1: R3 모양
+    // 옛 기록 record의 instance 수다(one이 있으면 그 하나의 객체 — 30장 32.30절 EI6c1: R3 모양
     // 변경은 instance가 없을 때만 새 revision 등록으로 받는다, 교체할 객체가 없다).
     const auto liveOf = [&](const detail::ScriptClassRecord* record, ObjectHandle* one) noexcept {
         usize live = 0;
@@ -249,7 +249,7 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
         });
         return live;
     };
-    // R3 재생성을 받지 못하는 까닭이다(28장 32.42절 c4b-D7 — 받으면 null).
+    // R3 재생성을 받지 못하는 까닭이다(30장 32.42절 c4b-D7 — 받으면 null).
     const auto regenerationGap = [&]() noexcept -> const char* {
 #if ROCKS_WITH_EDITOR_DATA
         if (regenerationHandler_ == nullptr || regeneration == nullptr) {

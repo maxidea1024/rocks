@@ -202,7 +202,7 @@ struct ScriptClassRecord {
     bool registered = false;
     // 캡처가 있으면 참(NeedsInit이면 거짓 — attach는 0 값, raw load는 Unsupported).
     bool captured = false;
-    // 준비 모드로 등록되어 캡처·초안 대조가 적용 뒤로 미뤄졌으면 참이다(28장 32.60절 c5b4-D1 —
+    // 준비 모드로 등록되어 캡처·초안 대조가 적용 뒤로 미뤄졌으면 참이다(31장 32.60절 c5b4-D1 —
     // 그동안의 선언 component 기본값 레코드 요청은 기억하지 않는 Busy다).
     bool captureDeferred = false;
     // 기반 사슬의 Sparks 필드 수(바뀐 필드 자리 — InstanceState::dirty).
@@ -255,7 +255,7 @@ Result<void> BuildScriptEvents(ScriptClassRecord& record, const sparks::Bytecode
                                Span<const RuntimeEventOps> baseEvents,
                                StringBuilderBase& reason) noexcept;
 
-// R2 reload의 instance 이벤트 블록 이전이다(28장 32.11절 b3-D4 — ScriptClassEvents.cpp).
+// R2 reload의 instance 이벤트 블록 이전이다(29장 32.11절 b3-D4 — ScriptClassEvents.cpp).
 // MakeScriptEventBlock: record(새 revision) 사슬 이벤트의 빈 블록을 만든다(할당 실패).
 // ScriptEventBlockBusy: 블록이 발행 중인지다.
 // MoveScriptEventBlock: from(old 사슬)의 이벤트 상태를 to(fresh 사슬)의 같은 FieldId 이벤트로
@@ -309,7 +309,7 @@ void AcquireScriptStructSelfLeases(TypeRegistry& types, ScriptStructRecord& reco
 Result<void> RegistrationSignature(const sparks::BytecodeModule& module,
                                    Array<uint8>& out) noexcept;
 
-// TypeRegistry 등록을 쥔 기록이다(28장 32.22절 b5-D4): 이 runtime(own)·다른 runtime의 기록이나
+// TypeRegistry 등록을 쥔 기록이다(29장 32.22절 b5-D4): 이 runtime(own)·다른 runtime의 기록이나
 // 공유 객체의 고아 기록(orphanModule — 그 모듈 항목)이다. token·registration은 그 기록의 칸이고
 // record는 기록 주소다(UniquePtr로 따로 할당돼 목록을 옮겨도 그대로다).
 struct ScriptRegistrationHolder {
@@ -373,7 +373,7 @@ struct ScriptReloadStep {
     usize index = 0;
 };
 
-// R2 reload가 준비한 클래스 하나다(28장 32.7절 b-D4 — 클래스 등록의 준비 모드가 만든다). schema·
+// R2 reload가 준비한 클래스 하나다(29장 32.7절 b-D4 — 클래스 등록의 준비 모드가 만든다). schema·
 // ops는 record의 배열을 가리킨다(record는 따로 할당돼 옮겨도 주소가 그대로다).
 struct ScriptStagedClass {
     UniquePtr<ScriptClassRecord> record;
@@ -423,7 +423,7 @@ struct ScriptRevisionStage {
     Span<const uint8> joins;
 };
 
-// R2 reload가 준비한 Sparks enum·struct 새 기록 하나다(28장 32.15절 b4b-D3). slot은 바꿀 지금 기록
+// R2 reload가 준비한 Sparks enum·struct 새 기록 하나다(29장 32.15절 b4b-D3). slot은 바꿀 지금 기록
 // 번호(enums_·structs_ — 새 선언은 NoSlot), module은 새 선언을 넣을 모듈 번호다. previousLease는
 // 되돌리기(RevertRevision)가 쓰는 지금 revision lease(새 선언은 비었다), superseded는 새 배치 앞에
 // 대체한 옛 host 배치 번호(struct — 없으면 NoStructLayout)다.

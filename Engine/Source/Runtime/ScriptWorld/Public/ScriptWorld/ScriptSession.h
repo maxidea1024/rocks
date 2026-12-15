@@ -252,7 +252,7 @@ public:
     // 밖의 거부는 Warning 로그다.
     static void OnTickState(void* user, ObjectHandle handle, bool stopped) noexcept;
     // OnRevision: R2 reload가 revision을 바꾼 객체의 외부 통로 상태(hook 비트·`@tick` 기본값·Tick
-    // 등록)를 World::ApplyExternalRevision으로 맞춘다(28장 32.9절 b2-D3). 이미 파괴·회수된 객체와
+    // 등록)를 World::ApplyExternalRevision으로 맞춘다(29장 32.9절 b2-D3). 이미 파괴·회수된 객체와
     // Actor·Component가 아닌 객체는 조용히 넘기고 그 밖의 거부는 Warning 로그다.
     static void OnRevision(void* user, ObjectHandle handle,
                            const ExternalTickDefaults& previous) noexcept;
@@ -286,7 +286,7 @@ private:
     // 내장 CVar 지원이다(21-EI5d 25절 d-D3 — 처음 BindWorld가 만든다). runtime이 이 객체를 함수
     // 문맥으로 쥐므로 runtime보다 먼저 선언한다(runtime이 먼저 소멸한다).
     UniquePtr<detail::ScriptCVarSupport> cvars_;
-    // R3 재생성 처리기다(28장 32.42절 c4b-D5 — 처음 World에 묶을 때 만든다). runtime이 쥐므로
+    // R3 재생성 처리기다(30장 32.42절 c4b-D5 — 처음 World에 묶을 때 만든다). runtime이 쥐므로
     // runtime보다 먼저 선언한다.
     UniquePtr<detail::ScriptWorldRegeneration> regeneration_;
     UniquePtr<ScriptRuntime> runtime_;

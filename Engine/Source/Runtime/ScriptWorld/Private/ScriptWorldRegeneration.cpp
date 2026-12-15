@@ -25,7 +25,7 @@ ObjectHandle WorldRegenerationRemap(void* user, ObjectHandle old) noexcept {
     return fresh != nullptr ? *fresh : old;
 }
 
-// 옮김 표를 만들지 못했을 때의 옛 → 새다(28장 32.81절 c6c2-D5 — 쌍 목록을 선형으로 찾는다, 할당
+// 옮김 표를 만들지 못했을 때의 옛 → 새다(32장 32.81절 c6c2-D5 — 쌍 목록을 선형으로 찾는다, 할당
 // 없음). 짝 없는 옛 Actor root → 새 root 항목은 없다.
 ObjectHandle WorldRegenerationPairRemap(void* user, ObjectHandle old) noexcept {
     for (const ScriptRegenerationPair& pair :
@@ -475,7 +475,7 @@ Result<void> ScriptWorldRegeneration::BuildMoves(Span<const ScriptRegenerationPa
                                                  const ScriptRegenerationPair* probe) noexcept {
     // 한 묶음의 Restore들은 같은 쌍 목록을 받는다(처리기 계약) — 버퍼·수와 되쓰는 객체의 쌍만
     // 확인한다(Restore마다 O(1)). ReplaceHandles는 runtime이 잃은 item을 빼고 다시 채운 목록이라 늘
-    // 다시 만든다(28장 32.69절 c5d4-D1 — c5d3-D3의 Restore마다 전체 확인을 대신한다).
+    // 다시 만든다(31장 32.69절 c5d4-D1 — c5d3-D3의 Restore마다 전체 확인을 대신한다).
     if (probe != nullptr && movesReady_ && movesFrom_ == pairs.Data() &&
         movesCount_ == pairs.Size()) {
         const ObjectHandle* fresh = moves_.Find(probe->old);

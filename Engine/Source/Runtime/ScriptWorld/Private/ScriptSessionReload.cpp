@@ -50,7 +50,7 @@ Result<void> ScriptSession::FinishReload(ErrorCode error, const ScriptReloadRepo
     lastReload_.error = error;
     lastReload_.report = report;
     lastReload_.reason = error == ErrorCode::None ? StringView() : reloadReason_.View();
-    // 재생성 결과는 session 사본으로 쥔다(28장 32.81절 c6c2-D5 — runtime 배열은 이 runtime에 닿는
+    // 재생성 결과는 session 사본으로 쥔다(32장 32.81절 c6c2-D5 — runtime 배열은 이 runtime에 닿는
     // 공유 reload가 비우거나 다시 할당한다).
     ClearReloadRegeneration();
     if (ranRuntime && runtime_) {
@@ -103,7 +103,7 @@ Result<void> ScriptSession::ApplyPendingReload() noexcept {
         reloadReason_.Append("the reload ran out of memory");
         return FinishReload(ErrorCode::OutOfMemory, ScriptReloadReport{}, false);
     };
-    // 요청은 프로그램의 모듈 전체다(28장 32.26절 b6-D1): 경로가 없거나 겹치면 거부다.
+    // 요청은 프로그램의 모듈 전체다(29장 32.26절 b6-D1): 경로가 없거나 겹치면 거부다.
     for (usize asked = 0; asked < program.Size(); ++asked) {
         const StringView path = SessionReloadPath(*program[asked]);
         if (path.IsEmpty()) {

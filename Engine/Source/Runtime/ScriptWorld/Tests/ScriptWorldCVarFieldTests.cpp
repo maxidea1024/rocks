@@ -100,7 +100,7 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 constexpr StringView Package =
     R"({ name: "Game", sparks: 1, profile: "full", services: ["Main.Warden"] })";
 
-// 모듈 목록 변경(28장 32.29절)에서 더하는 `@cvar` 모듈이다.
+// 모듈 목록 변경(29장 32.29절)에서 더하는 `@cvar` 모듈이다.
 constexpr StringView LanternProgram = R"(class Lantern : WorldService {
     @cvar("game.lantern.level", Help: "Lantern level", Min: 0) var Level: int = 3;
 }
@@ -448,7 +448,7 @@ TEST(ScriptCVarField_TravelMirrorsNewWorld) {
     CHECK(logs.Warnings() == 0);
 }
 
-// 모듈 목록 변경과 `@cvar`(28장 32.29절): 더한 모듈의 변수는 링크 전에 등록되고, 바뀐 모듈(새
+// 모듈 목록 변경과 `@cvar`(29장 32.29절): 더한 모듈의 변수는 링크 전에 등록되고, 바뀐 모듈(새
 // bytecode)의 거울은 새 bytecode를 가리켜 Sync 거울·travel 재등록이 이어진다. 같은 이름·다른
 // 종류의 변수를 선언한 추가는 거부다(이전 목록).
 TEST(ScriptCVarField_ReloadModuleList) {

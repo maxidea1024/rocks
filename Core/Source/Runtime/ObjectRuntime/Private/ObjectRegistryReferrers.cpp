@@ -6,7 +6,7 @@
 
 // ObjectRegistry의 강한 참조자 찾기다(FindStrongReferrers — Docs/Design/RocksStrata/
 // 17-StructuralChanges.ko.md 17.11절 ST4c3c). GC 표식과 같은 강한 간선 방문으로 살아 있는 객체마다
-// 대상 집합에 닿는 간선 수를 센다. 살아 있는 객체 나열(CollectObjects — ScriptRuntime 28장 32.36절
+// 대상 집합에 닿는 간선 수를 센다. 살아 있는 객체 나열(CollectObjects — ScriptRuntime 30장 32.36절
 // c2c-D2)도 같은 순회다.
 namespace rocks {
 

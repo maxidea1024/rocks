@@ -315,7 +315,7 @@ TEST(ReferenceSlot_DeclaredSubobjectInSlot) {
     CHECK(after && after.Value().IsNull());
 }
 
-// 살아 있는 객체의 선언 subobject 읽기(ScriptRuntime 28장 32.47절 c5-D7): 펼친 표 순서의
+// 살아 있는 객체의 선언 subobject 읽기(ScriptRuntime 31장 32.47절 c5-D7): 펼친 표 순서의
 // SubobjectGuid와 소유 필드 값(칸 필드 포함), 비운 필드는 null, 표 없는 타입은 0, out이 모자라면
 // InvalidArgument(out 그대로), null owner는 Resolve 오류다.
 TEST(ReferenceSlot_ReadDeclaredSubobjects) {
@@ -368,7 +368,7 @@ TEST(ReferenceSlot_ReadDeclaredSubobjects) {
     count = fixture.registry.ReadDeclaredSubobjects(fixture.access, ObjectHandle{}, read);
     CHECK(!count);
 
-    // 끝난(회수된) owner는 handle 규칙의 오류다 — out은 그대로다(28장 32.51절 남은 시험).
+    // 끝난(회수된) owner는 handle 규칙의 오류다 — out은 그대로다(31장 32.51절 남은 시험).
     const ObjectHandle ended = owner.Handle();
     owner.Reset();
     REQUIRE(fixture.registry.Collect(fixture.access));

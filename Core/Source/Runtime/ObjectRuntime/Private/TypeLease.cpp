@@ -730,7 +730,7 @@ namespace {
 
 // 레코드 타입 이름(private)은 부르는 TypeLease 멤버(TypeRegistry의 friend)에서 접근 검사된다.
 // 스키마 위치 index 필드가 host 이벤트(연산표 context가 있다 — 상태를 host가 객체 밖에 둔다,
-// ScriptRuntime 13장 d2-D2·28장 32.11절 b3-D1)인지다. 생성 이벤트(Event<> 멤버)는 객체 안이다.
+// ScriptRuntime 13장 d2-D2·29장 32.11절 b3-D1)인지다. 생성 이벤트(Event<> 멤버)는 객체 안이다.
 template <class Record>
 bool IsHostEventAt(const Record& record, usize index) noexcept {
     const FieldSchema& field = record.schema.fields[index];
