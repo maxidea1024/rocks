@@ -268,6 +268,9 @@ public abstract class TestsModule : ModuleRules
         // The terrain asset tests (Docs/Design/Terrain section 12.1, TN2a) use the asset test support, which includes ContentHashing. The
         // terrain actor tests (TN2b1) save and read the terrain actors with the graph codec.
         ["Terrain"] = ["AssetTestFixtures", "ConfigTestFixtures", "ObjectSerialization"],
+        // The terrain tryout copy test (Docs/Design/Terrain section 12.1 "edit source hook", TN2f) encodes an edit World level with
+        // LevelAssetsEditor and adopts it into a Tryout World with types registered by the asset test support.
+        ["TerrainTools"] = ["AssetDatabase", "AssetTestFixtures", "ContentHashing", "LevelAssetsEditor"],
         ["NodeGraph"] = ["ReflectionText"],
         ["NodeGraphTools"] = ["ReflectionTestFixtures"],
         ["ObjectRuntime"] = ["CoreTypeBindings", "GcSoak", "ObjectSerialization", "ReflectionTestFixtures"],

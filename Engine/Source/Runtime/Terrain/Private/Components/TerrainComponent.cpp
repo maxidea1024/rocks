@@ -2,6 +2,7 @@
 // ULandscapeComponent 생성자 L/Private/Landscape.cpp:302–347, 위치 검사 PostLoad :1353–1395).
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
+#include <Terrain/Edit/TerrainEditDataFormat.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainSizing.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
@@ -210,6 +211,40 @@ Result<void> TerrainComponent::SetEditData(TerrainComponentEditData&& data) noex
 void TerrainComponent::ResetEditData() noexcept {
     editData_.Reset();
     NotifyEditDataReplaced();
+}
+
+Result<void> TerrainComponent::WriteNativeEditData(NativeEditDataWriter& out) const noexcept {
+    if (!editData_) {
+        return Result<void>::Success();
+    }
+
+    Array<uint8> bytes(TerrainAllocator());
+    if (auto written = TerrainEditDataFormat::TryWrite(*editData_, bytes); !written) {
+        return written;
+    }
+
+    return out.Write(bytes.View());
+}
+
+Result<void> TerrainComponent::ReadNativeEditData(NativeEditDataReader& in) noexcept {
+    const Span<const uint8> bytes = in.Bytes();
+    if (bytes.Size() == 0) {
+        ResetEditData();
+        return Result<void>::Success();
+    }
+
+    auto read = TerrainEditDataFormat::TryRead(bytes);
+    if (!read) {
+        ResetEditData();
+        return Result<void>::Failure(read.Error());
+    }
+
+    if (auto set = SetEditData(Move(read.Value())); !set) {
+        ResetEditData();
+        return set;
+    }
+
+    return Result<void>::Success();
 }
 
 void TerrainComponent::NotifyEditDataReplaced() noexcept {
