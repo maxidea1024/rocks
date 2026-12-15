@@ -14,6 +14,7 @@
 #include <UiCore/Rendering/UiDrawBuffer.h>
 #include <UiCore/StyleRegistry.h>
 #include <UiCore/SystemModalService.h>
+#include <UiFramework/Text/TextShaper.h>
 #include <UiRender/VectorImageAtlas.h>
 #include <UiWindowHost/Text/FontText.h>
 #include <UiWindowHost/Window/FrameStats.h>
@@ -130,6 +131,21 @@ public:
     // Localization 9.2a절 — Application::SetTextContextProvider). 소유하지 않는다(공급자는 이 집합
     // 보다 오래 산다). nullptr이면 기본 공급자(TextContextProviderScope)를 쓴다.
     void SetTextContextProvider(TextContextProvider* provider) noexcept;
+
+    // 모든 창(이미 있는 창과 이후의 창 — 모달·떼어 낸 창 포함)의 Application에 키 보기
+    // 전처리기(TextKeyViewer — Docs/Design/Localization 7.8절, Ctrl+Alt+K)를 건다. 개발 빌드
+    // 호스트(UiDemo·Strata)가 부른다. shaper는 툴팁 줄을 셰이핑하고 공유로 붙잡는다. 빈 shaper는
+    // 모든 창에서 뗀다. 이미 걸려 있으면 새 shaper로 다시 건다.
+    //
+    // 오류: 할당 실패. 걸지 못한 창은 Error 로그를 남기고 앞 viewer(없었으면 없음)를 그대로
+    // 쓰며, 나머지 창에는 끝까지 걸고 첫 오류를 돌려준다. 이후 창에 걸지 못하면 그 창 더하기
+    // (Add)가 그 오류로 실패한다.
+    //
+    // 사용 예:
+    //   if constexpr (!IsReleaseBuild) {
+    //       if (auto attached = windows.SetTextKeyViewer(shaper); !attached) { return attached; }
+    //   }
+    Result<void> SetTextKeyViewer(const SharedPtr<TextShaper>& shaper) noexcept;
 
     // 모든 창(이미 있는 창과 이후의 창 — 모달·떼어 낸 창 포함)의 Application에 UI 에셋 해석기를
     // 단다(Docs/Design/UiToolkit 41.16절 4항 — Application::SetAssetResolver). 소유하지 않는다.
@@ -419,6 +435,8 @@ private:
     SharedPtr<CommandList> commands_;
     VectorImageAtlas& icons_;
     FontText* font_ = nullptr;
+    // 창마다 거는 키 보기의 shaper다(SetTextKeyViewer — null이면 걸지 않는다).
+    SharedPtr<TextShaper> textKeyShaper_;
     // 글꼴 언어 맞추기가 마지막으로 실패한 문맥 revision이다(같은 문맥의 실패를 한 번만 남긴다).
     uint64 fontCultureFailedRevision_ = 0;
     TitleFactory makeTitle_;

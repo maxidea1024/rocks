@@ -4,6 +4,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <Graphics/ShaderCode.h>
 #include <RenderBase/ShaderResourceMap.h>
 #include <RenderBase/ShaderSet.h>
 #include <RenderBase/SharedConstantSlotMap.h>
@@ -45,19 +46,23 @@ struct SampledFullscreenPixelShaders {
     const FullscreenPixelShader* For(uint32 sampleCount) const noexcept;
 };
 
-// 여는 PS 타입 하나와 그 파라미터 구조체 레이아웃이다.
+// 여는 PS 타입 하나와 그 파라미터 구조체 레이아웃이다. bindings는 PS가 읽는 buffer view의 HLSL
+// 이름(파이프라인 state.bindings와 같은 표 — buffer가 없으면 빈 표)이다.
 struct FullscreenPixelType {
     shader::ShaderTypeName type;
     shader::ShaderParameterLayout layout;
+    graphics::PipelineBindingNames bindings = {};
 };
 
-// 항목 하나의 공유 상수 지도와 자원 지도를 만든다. what은 로그 이름(예: "height fog")이다. 실패:
-// 지도를 만들 수 없음 — Log Error와 그 오류.
+// 항목 하나의 공유 상수 지도와 자원 지도를 만든다. bindings는 buffer view 이름 표(파이프라인
+// state.bindings와 같아야 한다 — buffer가 없으면 빈 표)이고 what은 로그 이름(예: "height fog")이다.
+// 실패: 지도를 만들 수 없음(이름 표에 없는 buffer view 포함) — Log Error와 그 오류.
 ROCKS_RENDERER_API Result<void>
 OpenFullscreenPixelShader(Allocator& allocator, ShaderSet& shaders,
                           const SharedConstantSlotTable& slots, uint32 vertexEntry,
                           uint32 pixelEntry, const shader::ShaderParameterLayout& layout,
-                          const char* what, FullscreenPixelShader& out) noexcept;
+                          const graphics::PipelineBindingNames& bindings, const char* what,
+                          FullscreenPixelShader& out) noexcept;
 
 // 1표본 PS와 표본별 판 퍼뮤테이션 둘을 연다. 표본별 판은 둘 중 하나면 비워 두고 성공이다(For가
 // nullptr — 렌더러 표본 수 판정이 1로 낮춘다, 31.2절): 집합 형식이 그 타입을 쓰지 않음(Deferred만

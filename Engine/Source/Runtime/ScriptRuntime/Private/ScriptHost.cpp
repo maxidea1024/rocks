@@ -1058,7 +1058,7 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
 
         // 안정 ID 있는 이벤트는 C++ 반사 이벤트다(컴파일러는 엔진 이벤트에만 ID를 싣는다). 주인이
         // Sparks 클래스면 계약 위반이다 — 그 struct 인자 lease가 Sparks 값 타입의 staged revision을
-        // 오래 쥘 수 있다(28장 32.66절 c5e1-D1·32.69절 c5d4-D3).
+        // 오래 쥘 수 있다(31장 32.66절 c5e1-D1·32.69절 c5d4-D3).
         if (IsScriptClass(hostOwner)) {
             return refuse(ErrorCode::InvalidArgument,
                           "the owner stable ID names a Sparks class; Sparks events have no stable "

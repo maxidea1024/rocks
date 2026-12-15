@@ -84,6 +84,13 @@ public:
     virtual uint32 AgentIndex() const noexcept = 0;
     // crowd가 쓰는 navmesh의 빌드 번호다(NavPath::navMeshBuildSerial과 견준다, navmesh가 없으면 0).
     virtual uint64 BuildSerial() const noexcept = 0;
+    // navmesh가 바뀌어 다음 crowd Tick에 crowd를 다시 만드는지다(그때까지 이동 요청은 거짓이고,
+    // 넣은 agent는 OnCrowdReset을 받는다 — Docs/Design/Navigation 7.3절 개정 92). 따라가기 쪽이
+    // 요청 실패를 잠깐의 대기와 가를 때 쓴다.
+    //   if (!crowd->SetAgentMovePath(id, path, 0, end, goal) && crowd->IsRebuildPending()) {
+    //       // OnCrowdReset에서 다시 건다
+    //   }
+    virtual bool IsRebuildPending() const noexcept = 0;
 
     // 회피 설정 index(0–7)를 out에 쓴다(UE GetAvoidanceConfig). 여덟 번호는 늘 정해져 있다(설정하지
     // 않은 번호는 NavCrowdDefaultAvoidanceConfig — UE는 설정 배열 밖이면 거짓). 8 이상이면

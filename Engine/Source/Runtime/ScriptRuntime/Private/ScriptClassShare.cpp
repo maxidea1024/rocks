@@ -16,7 +16,7 @@ namespace {
 
 constexpr LogCategory LogScriptClassLeave{"ScriptRuntime"};
 
-// list에서 id 등록을 쥔 기록을 찾아 out에 둔다(28장 32.22절 b5-D4).
+// list에서 id 등록을 쥔 기록을 찾아 out에 둔다(29장 32.22절 b5-D4).
 template <typename Record>
 bool ShareHolderIn(Array<UniquePtr<Record>>& list, TypeId id,
                    detail::ScriptRegistrationHolder& out) noexcept {
@@ -210,7 +210,7 @@ void ScriptRuntime::RollbackClasses(usize first) noexcept {
 }
 
 Result<void> ScriptRuntime::UnregisterClasses() noexcept {
-    // 회수된 옛 revision 기록(자기 것과 떠난 runtime이 공유 객체에 넘긴 것 — 28장 32.44절 c4c-D5)을
+    // 회수된 옛 revision 기록(자기 것과 떠난 runtime이 공유 객체에 넘긴 것 — 30장 32.44절 c4c-D5)을
     // 먼저 놓는다: 그것이 쥔 lease가 등록 해제를 막는다(World가 끝나 객체가 회수됐다).
     static_cast<void>(types_->CollectRetired());
     ReleaseRetiredClasses();
@@ -227,7 +227,7 @@ Result<void> ScriptRuntime::UnregisterClasses() noexcept {
 
 Result<void> ScriptRuntime::UnregisterOrphans(detail::ScriptSharedModule& module,
                                               uint32 phase) noexcept {
-    // 넘길 때 기록의 역순(파생·의존자 먼저)으로 쌓았으므로 앞에서부터 푼다(28장 32.44절 c4c-D6 —
+    // 넘길 때 기록의 역순(파생·의존자 먼저)으로 쌓았으므로 앞에서부터 푼다(30장 32.44절 c4c-D6 —
     // 뒤에서 풀면 기반이 파생보다 먼저라 Busy다).
     TypeRegistry& types = *types_;
     if (phase == 0) {

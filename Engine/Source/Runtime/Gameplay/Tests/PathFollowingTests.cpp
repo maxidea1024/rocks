@@ -1531,11 +1531,17 @@ TEST(PathFollowing_MoveFinishedMessage) {
 // EngineRuntime 42.5.2절(CM16b1): 같은 이동에 다른 경로 추종을 걸면 나중 것이 갖고 옛 것은 연결을
 // 잃는다(Warning — UE는 조용히 나중 것이 이긴다).
 TEST(PathFollowing_SecondFollowerTakesOverMovement) {
+    FinishRecord record;
     Fixture fixture;
     REQUIRE(fixture.Start());
     World& world = fixture.Current();
     Agent agent = SpawnAgent(world, Vec3d(0.0, 0.0, 0.0));
     REQUIRE(!agent.pathFollowing.IsNull() && !agent.movement.IsNull());
+    Record(world, agent, record);
+    const Vec3d end(500.0, 0.0, 0.0);
+    REQUIRE(Request(world, agent, AiMoveRequest::ToLocation(end),
+                    MakePath(fixture.allocator, {Vec3d(0.0, 0.0, 0.0), end}))
+                .IsValid());
     auto second = world.AddComponent<PathFollowingComponent>(agent.pawn);
     REQUIRE(second);
     REQUIRE(world
@@ -1553,6 +1559,28 @@ TEST(PathFollowing_SecondFollowerTakesOverMovement) {
               .Value());
     CHECK(world
               .With<PathFollowingComponent>(agent.pathFollowing,
+                                            [](PathFollowingComponent& value) noexcept {
+                                                return value.NavMovement().IsNull();
+                                            })
+              .Value());
+    // 밀려난 쪽의 진행 중 이동은 다음 Tick에 InvalidPath로 끝난다(42.5.2절).
+    fixture.Frames(1);
+    REQUIRE(record.count == 1);
+    CHECK(record.last.code == PathFollowingResultCode::Aborted);
+    CHECK(record.last.HasFlag(PathFollowingResultFlags::InvalidPath));
+    // 밀려난 쪽이 다시 요청하면 이동을 다시 찾아 되가져간다(새 쪽 연결이 끊긴다).
+    REQUIRE(Request(world, agent, AiMoveRequest::ToLocation(end),
+                    MakePath(fixture.allocator, {FeetOf(world, agent), end}))
+                .IsValid());
+    CHECK(world
+              .With<NavMovementComponent>(agent.movement,
+                                          [&](NavMovementComponent& value) noexcept {
+                                              return value.PathFollowingAgent() ==
+                                                     agent.pathFollowing;
+                                          })
+              .Value());
+    CHECK(world
+              .With<PathFollowingComponent>(second.Value(),
                                             [](PathFollowingComponent& value) noexcept {
                                                 return value.NavMovement().IsNull();
                                             })

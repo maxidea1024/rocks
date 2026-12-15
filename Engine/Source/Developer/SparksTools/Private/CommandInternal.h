@@ -35,8 +35,11 @@ struct CommandArguments {
     DumpKind dump = DumpKind::None;
     StringView out; // build의 `--out`
     bool hasOut = false;
-    bool check = false;   // fmt의 `--check`
-    uint32 maxFrames = 0; // test의 `--max-frames`(없으면 0 — 실행기 기본값)
+    StringView program; // build의 `--program`(Docs/Design/ScriptRuntime/33-EI6d.ko.md 32.83절)
+    bool hasProgram = false;
+    bool issueIds = false; // build의 `--issue-ids`(발급 대기를 먼저 발급한다)
+    bool check = false;    // fmt의 `--check`
+    uint32 maxFrames = 0;  // test의 `--max-frames`(없으면 0 — 실행기 기본값)
 };
 
 // 명령 하나의 작업 공간과 그 컴파일이다.
@@ -60,6 +63,21 @@ struct CommandContext {
     Array<uint32> packages; // 작업 공간 패키지마다 compilation 패키지 번호
 };
 
+// 발급한 manifest로 한 확인 컴파일이다(`build --issue-ids`가 다시 컴파일하지 않고 그 결과로 쓴다).
+// modules·packages는 CommandContext와 같은 뜻이다(작업 공간은 원래 context의 것).
+struct VerifiedCompile {
+    explicit VerifiedCompile(Allocator& allocator) noexcept
+        : sources(allocator), diagnostics(allocator), compilation(allocator, sources),
+          modules(allocator), packages(allocator) {
+    }
+
+    SourceSet sources;
+    DiagnosticList diagnostics;
+    Compilation compilation;
+    Array<uint32> modules;
+    Array<uint32> packages;
+};
+
 // 모듈 파일 번호(Workspace::Files 색인)를 진단 경로 byte 순으로 모은다. selectedOnly면 인자로 고른
 // 모듈(파일 인자 그 자신, 폴더 인자 아래)만. 실패: 할당 실패.
 Result<void> ModuleOrder(const Workspace& workspace, bool selectedOnly,
@@ -72,6 +90,19 @@ void AppendSummary(StringBuilderBase& text, const CommandContext& context) noexc
 // 쓰기·할당 실패면 ExitError).
 int32 ReportProblem(CommandContext& context, StringView path, StringView message,
                     int32 code) noexcept;
+
+// context의 작업 공간을 인자로 읽는다(T3). 값은 계속하면 ExitSuccess, 아니면 종료 코드(배치 오류·
+// 읽기 실패는 이유를 표준 오류에 쓴다).
+int32 LoadContext(CommandContext& context) noexcept;
+
+// 읽은 작업 공간을 stage까지 컴파일하고 진단을 정렬한다. 실패: 할당 실패.
+Result<void> CompileContext(CommandContext& context, CompilationStage stage) noexcept;
+
+// 진단 없는 컴파일의 발급 대기를 manifest에 발급하고 확인 컴파일 뒤 쓴다(`ids` 본문 — 7.2절).
+// text에 manifest마다 `<경로>: N new, R renamed` 줄을 붙인다. verified가 있으면 확인 컴파일을
+// 거기에 남긴다. 종료 코드를 돌려준다.
+int32 IssueIds(CommandContext& context, StringBuilderBase& text,
+               VerifiedCompile* verified) noexcept;
 
 // 명령 본문이다. text에는 진단이 붙어 있고 본문이 표준 출력 내용을 더 붙인다. 종료 코드를
 // 돌려준다.

@@ -14,6 +14,8 @@
 | 9 | 2026-12-15 | PU4b2 연산 낮추기 6.12.5절: 공통 순서(수치 제한·위치 검사·출력 타입·static 접기·계산 꼴·성분 맞춤·더한 입력 접기), 위치 규칙 표(PUD59, 연산 표 `positionRule`), 연산 100개 낮추기 표, seed 난수 호출 번호(PUD60)·해시 전개, 행렬 성분 번호, 메시지 code 37개. PU4b2 구현 리뷰 반영(24.8절): `FModFast` 정수 판(UE `Modulo(int)`), static bool 0·1 정규화, 낮추기 항목의 static 접기 칸(`PlumeOpFold`) |
 | 10 | 2026-12-15 | PU4c 호출과 즉시 상수 6.12.7절: PU4c1(호출 인라인·틀·이름 별칭·override 읽기·static 전파·호출 오류)과 PU4c2(즉시 상수 uniform과 굽기·`Plume.Assignment`·번역기 상수·기본값 틀)로 나눔, 요청 `scripts`·`emitterName`·`rapidIteration`·`rapidIterationValues`, `Plume.Call`·`Plume.Assignment` 속성 `name`, 메시지 code 43개, PUD61–PUD66, PUO10. 설계 리뷰 반영(24.9절): 호출 입력 대응(UE stale·required·optional — PUD65), `RapidIterationParameter`는 단계 틀만, 기본값 핀 연결·`Begin Defaults`는 PUO10, 떨어진 값 기록(PUD62), 깊이 ≤ 1, 빈 이미터 이름 꼴, 굽기 대체(이름·타입), uniform `defaultValue`, position 값 byte, `PlumeAssignmentDefault`, 이름 검사, 노드 상태 상한, 캐시 키, 시험 목록 |
 | 11 | 2026-12-15 | PU4d 세부 6.12.9·6.12.10절(6.12 세부 절은 장 폴더 파일로 나눔): PU4d1 IR 최적화(조립기 공통식, VM 한 행 실행 상수 접기, 상수 조건 select, 요청 `optimize`), PU4d2 `Particles.Initial.`·`Particles.Previous.`(이름·읽기·커밋), PU4d3 Plume 코드 구문(`PlumeCodeParse.h`), PU4d4 Plume 코드 의미·낮추기(맵 접근·HLSL 변환·내장 함수 표·`if`·`for` 펼침·식 꼴), 메시지 위치 칸·code 59개, 속성 다듬기는 PU4e로, 합친 연산은 성능 측정 단계로. 설계 리뷰 반영(24.12절 — 삼각 함수 라디안 판, HLSL bool 변환, 정수 `%`, 난수 자리, 별칭 바퀴, 식 꼴 `expression` 표지, 맵 타입 근원·swizzle 가르기, 난수·해시 내장). PUD68–PUD78 |
+| 12 | 2026-12-15 | PU4e 합성·결과 형식·캐시·메시지 설계 6.12.11·6.12.12절(PU4e1 시스템·이미터 단계 번역, PU4e2 시스템 합성, PU4e3 형식 구역 내용, PU4e4 키·캐시, PU4e5 메시지 위치·`Text`). PUD81–PUD85, 4.11.3절 필드 `PlumeSystem.graph`·`graphLayout`·`PlumeScript.liveConstants`, 6.9절 고침은 스택 검사로 |
+| 13 | 2026-12-15 | PU4e 설계 리뷰 반영(24.22절): 즉시 상수 값 덮어쓰기(캐시 뒤), 컴파일 상수 값표, 이미터 경계 가리기, 쓰기 이름공간 Warning, UE 별칭 차례, 영속 ID 꺼짐 읽기 오류, 형식 읽기 검사 보강·엔진 근원 이름, 키에 타입 정의·환경 표, 이미터 제어 결합·User 타입 검사. PUD86–PUD93 |
 
 ## 24.1 개정 0 리뷰
 
@@ -424,3 +426,39 @@
 | 9 | 낮음 | 자식 번호·seed 걸음이 숫자 그대로 | `CodeFlowDeclaratorChild`·`CodeFlowLeftChild` 등·`OpsSeedCounterStep` 상수 |
 | 10 | 낮음 | 이항 비스칼라 조건의 자리(첫 낱말)와 subject(연산자)가 어긋남 | 자리를 조건 뿌리로(이항이면 연산자 — 삼항 결함과 같음) `a > b` 시험 |
 | 11 | 낮음(시험) | 시험 빠짐(float 조건, 조건 안 호출, 두 쪽 실행 값 번호, for 몸 호출 이음, for 안 if 번호, 조건 결함 뒤 두 쪽 메시지, 루프 뒤 루프 변수, 몸의 `i++`·`i += 1`, 선언자 둘, `>`·`>=` 정확한 수, 0번 반복 몸 안 상한·if 맵 되돌림, 반복 k > 1 실패, golden) | 모두 더함. 다른 노드로 이어지는 번호는 번역기 하나의 상태라 그래프 SeededRandom과 같은 차례(PUD60) — 시험은 코드 안 이음으로 갈음. 두 쪽이 같은 이름을 다른 타입으로 쓰는 경우는 코드 쓰기가 아는 타입으로 바꿔 생기지 않음. IR golden(if select 하나, for 펼침 상수 접기) |
+
+## 24.22 PU4e 설계 리뷰
+
+같은 리뷰어가 6.12.11·6.12.12절(개정 12)을 UE(`NiagaraHlslTranslator.cpp`·`NiagaraParameterMapHistory.cpp`·`NiagaraCommon.cpp`·`NiagaraSystem.cpp`·`NiagaraScript.cpp`)와 대조했다. 이미터 노드 깊이·자리, 비활성 통과, `UniqueID`·`AcquireID` 순서, `UpdateID`, 압축 타입 표, 다듬기 씨앗, 이벤트 다듬기 끔은 맞다고 확인했다.
+
+| # | 심각도 | 지적 | 조치 |
+|---|---|---|---|
+| 1 | 높음 | 즉시 상수 값이 키에 없는데 캐시 원소가 값을 품어, 값만 바꾼 요청이 앞 값을 돌려받음 | `LiveConstants`에 기본값·값을 두고 적중·새 컴파일 모두 `ApplyPlumeLiveConstantValues`로 요청 값을 입힘(PUD93), 값만 바꾼 적중 시험 |
+| 2 | 높음 | 이미터 컴파일 상수(`Emitter.Localspace` 등)·`Script.Usage`·`Script.Context`·`Function.DebugState`가 없어 static 분기가 UE와 다른 쪽을 탐, `A.LocalSpace` uniform 시험이 틀림 | 컴파일 상수 값표(PUD92), 요청·이미터 표지 `localSpace`·`determinism`·`interpolatedSpawn`, enum 타입 셋, 로컬 공간 `SimulationPosition`, 키에 표지, 시험 고침 |
+| 3 | 중간 | 이미터 경계에서 모듈 매개변수·`Transient.`·모듈 출력 쓰기가 다음 이미터로 샘 | 이미터 경계 가리기(열기 전 `Module.`, 닫은 뒤 `Transient.`·`Module.`·틀 안 모듈 이름공간) |
+| 4 | 중간 | 쓰기 이름공간 위반 수준이 UE(기본 Warning·쓰기 건너뜀)와 다름, 시스템 틀 `Emitter.X` 쓰기 규칙 없음 | `InvalidWriteNamespace` Warning·쓰기 버림(PUD86 — 입자 단계 포함), 단계별 금지 이름공간을 UE대로 |
+| 5 | 중간 | 별칭 차례가 UE와 다름(엔진 이름에 표준 별칭, 이미터 대응 뒤 모듈 대응) | UE `ResolveAliases` 차례: 엔진 이름은 둘째 마디만, 표준은 `StackContext` → `Emitter`(아니면 `Module`) → 둘째 마디 `Module`, Assignment 마디 |
+| 6 | 중간 | 다듬기 bit 같음 시험이 씨앗 없는 난수 스크립트에서 깨질 수 있음 | 시험은 씨앗 없는 난수가 없는 스크립트만, 주의에 기록 |
+| 7 | 중간 | 다듬기 시작이 모든 외부 호출이라 UE보다도 넓음, 코드 노드 차이 기록 없음 | 효과가 있는 외부 호출만, 코드 노드는 IR 의존(PUD88) |
+| 8 | 중간 | 영속 ID가 꺼진 `Particles.ID` 읽기가 생성에서 0 — UE는 Error | `PersistentIdsRequired` Error(생성·갱신) |
+| 9 | 중간 | 형식이 엔진 근원을 표 번호로 씀(표가 늘면 깨짐), 읽기 검사 빠짐 | 이름 표로, role 순서·uniform 이름 겹침·slot 크기·겹침·이미터 겹침·바이트 코드 0·즉시 상수 길이 검사 |
+| 10 | 중간 | 키에 타입 정의·엔진 상수 표·외부 함수 표가 없음 | 환경 표 해시·쓰는 타입 정의(이름 순, 타입 번호 제외) |
+| 11 | 중간 | 런타임이 이미터 실행 상태·생성 정보를 찾을 결합이 없음, User 타입 다름 처리 없음 | 이미터 제어 결합 `executionState`·`spawnInfos`(UE 이름 규칙), `EmitterStateNotWritten`(PUD90), `userParameters`·`TypeMismatch` |
+| 12 | 낮음 | `DataInstance.` 읽기를 UE는 받음 | 읽기 받음(`Alive` 참), 쓰기 Warning(PUD87) |
+| 13 | 낮음 | 압축 예외가 부분 이름 맞춤·`Previous`만인 것을 적지 않음 | UE `SearchArrayForPartialNameMatch`·`Previous`만, `Initial` 주의 |
+| 14 | 낮음 | 자기 이미터 파티클 읽기·시뮬레이션 단계 binding이 다듬기 조건에 없음 | 다듬기 끔 조건·씨앗에 더함(PU8·PU10) |
+| 15 | 낮음 | 인스턴스 이미터 이름공간 범위가 모호 | 활성·낮춘 이미터만 |
+| 16 | 낮음 | `Engine.Emitter.ID` 런타임 값 정의 없음 | slot 번호, 이미터 틀은 int 상수 |
+| 17 | 낮음 | 이미터 이름 글자 규칙·모듈 이름과 겹침 | 식별자 꼴(PUD89), 겹침 주의 |
+| 18 | 낮음 | 같은 역할 출력 노드 둘을 조용히 넘김 | `DuplicateOutputNode` Warning(PUD91) |
+| 19 | 낮음 | 다듬기를 끈 요청도 보존·렌더러 목록이 키를 바꿈, 비활성 이미터 문서가 키를 바꿈 | 다듬기 켤 때만, 비활성은 id·이름·활성만 |
+| 20 | 시험 | 위 규칙의 시험 빠짐 | 6.12.12절에 더함 |
+
+반영 확인에서 같은 리뷰어가 넷을 더 지적했다.
+
+| # | 심각도 | 지적 | 조치 |
+|---|---|---|---|
+| 21 | 중간 | 시스템 컴파일 이미터 틀의 `System.X` 쓰기를 받는다고 함 — UE 쓰기 검사는 지금 용도 문맥(`GetCurrentUsageContext`, 이미터 노드 안은 이미터 용도)으로 해 막는다 | 이미터 틀은 혼자 컴파일하는 이미터 단계와 같은 금지 규칙, 시험 고침 |
+| 22 | 중간 | `Engine.<이름>.ID`를 int 상수라 함 — 엔진 상수 표 타입은 `PlumeEmitterId` | 표 타입 상수(`ID` = slot 번호), 시험 |
+| 23 | 낮음 | `System.ExecutionState` 결합 규칙 없음(UE `SystemExecutionStateAccessor`) | `systemExecutionState`·`SystemStateNotWritten` Warning |
+| 24 | 낮음 | 즉시 상수 값 타입 다름을 조용히 기본값으로 | `LiveConstantTypeMismatch` Warning, 덮어쓰기는 Warning 로그 |

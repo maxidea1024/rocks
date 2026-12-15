@@ -441,7 +441,7 @@ bool World::AdvanceComponents(ObjectHandle actor) noexcept {
         }
 
         // 외부 통로 fault는 그 경로가 로그를 낸다. 나머지 실패는 정리된 component다(ScriptRuntime
-        // 28장 32.64절 c5c4-D4 — 조용히 사라지지 않게).
+        // 31장 32.64절 c5c4-D4 — 조용히 사라지지 않게).
         if (!advanced) {
             LogContextScope context("World", Name());
             Log::Warning(LogWorld,

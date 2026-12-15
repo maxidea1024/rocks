@@ -519,6 +519,12 @@ protected:
         return collidedWithGoal_;
     }
 
+    // 경로가 죽었고 다시 찾지 못하는지다(다음 UpdatePathSegment가 InvalidPath로 끝낸다 — 다시 찾기
+    // 대기 중이면 거짓, UE !Path->IsValid() && !IsWaitingForRepath()).
+    bool IsPathInvalid() const noexcept {
+        return pathInvalid_;
+    }
+
     // 도착 판정에 agent 반경을 넣는지다(UE bReachTestIncludesAgentRadius).
     bool ReachTestIncludesAgentRadius() const noexcept {
         return reachTestIncludesAgentRadius_;
@@ -539,9 +545,11 @@ protected:
     Optional<Vec3d> GoalObservedLocation() const noexcept;
     // 감속 구간을 다시 계산한다(UE UpdateDecelerationData).
     void UpdateDecelerationData() noexcept;
-    // 마지막 구간 도착 반경이다(UE GetFinalAcceptanceRadius — 부분 경로는 원래 목표까지 거리를
-    // 뺀다).
-    double FinalAcceptanceRadius() const noexcept;
+    // 마지막 구간 도착 반경이다(UE GetFinalAcceptanceRadius — 부분 경로는 경로 끝에서 원래 목표까지
+    // 거리를 뺀다, 기본 반경 아래로는 내려가지 않는다). pathEnd가 null이 아니면 경로 마지막 점 대신
+    // 그 점을 경로 끝으로 본다(crowd 마지막 조각 목적지 — EngineRuntime 42.5.5절).
+    //   const double radius = FinalAcceptanceRadius(&partDestination);
+    double FinalAcceptanceRadius(const Vec3d* pathEnd = nullptr) const noexcept;
     // 정밀 판정 시작 점이다(UE FindPreciseAcceptanceRadiusTestsStartNodeIndex).
     int64 FindPreciseAcceptanceCheckStartIndex() const noexcept;
     // 간격이 지났으면 발 위치 표본을 넣고 참이다(UE UpdateBlockDetection).

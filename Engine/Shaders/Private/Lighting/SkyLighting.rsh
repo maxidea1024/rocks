@@ -11,6 +11,7 @@
 #define ROCKS_SKY_LIGHTING_RSH
 
 #include "/Engine/Generated/RendererShaders/SkyLightConstants.rsh"
+#include "/Engine/Private/Lighting/SkyLightingSh.rsh"
 #include "/Engine/Private/Shading/AmbientOcclusion.rsh"
 #include "/Engine/Private/Math/ScalarMath.rsh"
 #include "/Engine/Private/Shading/EnvironmentBrdf.rsh"
@@ -33,17 +34,6 @@ bool SkyLightingPresent() {
 }
 
 // UE GetSkySHDiffuse(max(0, ·))다.
-float3 SkyLightingShDiffuse(float3 normal) {
-    const float4 n = float4(normal, 1.0);
-    const float4 b = n.xyzz * n.yzzx;
-    const float c = n.x * n.x - n.y * n.y;
-    const float3 intermediate0 = float3(dot(SKY_LIGHTING_IRRADIANCE.Load(int3(0, 0, 0)), n), dot(SKY_LIGHTING_IRRADIANCE.Load(int3(1, 0, 0)), n),
-                                        dot(SKY_LIGHTING_IRRADIANCE.Load(int3(2, 0, 0)), n));
-    const float3 intermediate1 = float3(dot(SKY_LIGHTING_IRRADIANCE.Load(int3(3, 0, 0)), b), dot(SKY_LIGHTING_IRRADIANCE.Load(int3(4, 0, 0)), b),
-                                        dot(SKY_LIGHTING_IRRADIANCE.Load(int3(5, 0, 0)), b));
-    const float3 intermediate2 = SKY_LIGHTING_IRRADIANCE.Load(int3(6, 0, 0)).xyz * c;
-    return max(float3(0.0, 0.0, 0.0), intermediate0 + intermediate1 + intermediate2);
-}
 
 // UE ComputeReflectionCaptureMipFromRoughness다(cubeMaxMip = skyLightParameters.x — log₂N).
 float SkyLightingMipFromRoughness(float roughness, float cubeMaxMip) {

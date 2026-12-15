@@ -11,7 +11,8 @@
 | 단계 | 내용 | 선행 |
 |---|---|---|
 | CX0 | 이 설계(개정 1·2) | — |
-| CX1 | 데이터 타입(2.2–2.6절)·리플렉션·검증(2.7절), SkeletalMesh `clothing`·`SkinnedRenderSection::clothing`, `ValidateEnumValues` 확인, UE 미사용 칸 Warning | — |
+| CX1a | 데이터 타입(2.2–2.5절)·리플렉션·검증(2.7절), SkeletalMesh `clothing`, UE 미사용 칸 판정(7장) | — |
+| CX1b | 렌더 바인딩(2.6절): `SkinnedRenderLod::clothSections`·매핑 stream·원본 LOD 바인딩·검증(7.7절) | CX1a |
 | CX2 | 쿠킹 계산(`MeshTools/Clothing/` — 기준 본, tether 두 방식, 자기 충돌 정점, 고정 정점 수, LOD 전환 skin 자료, 렌더 매핑), 처리기·너겟·verify | CX1 |
 | CX3 | `Cloth` 모듈 solver 핵심: 입자·질량 방식·적분·중력·감쇠, 가장자리·굽힘(spring·요소)·면적·tether·최대 거리·backstop·anim drive·압력, PBD 강성 식(legacy `FPBDEvolution` 경로), 시간 의존 반복(자른 delta·substep마다 같은 수)·substep, 출력 공간 결과·법선 뒤집기(mirrored 포함) | CX2 |
 | CX4 | solver 공간·관성 비율·가상 힘·속도 자르기, teleport 네 모드, 극단 변형 reset, LOD 전환 | CX3 |
@@ -87,3 +88,5 @@
 
 - 개정 1(2026-12-15): 첫 설계 — UE 5.8 skeletal mesh clothing·ChaosCloth 조사(에셋·설정 기본값·solver 프레임 순서·tick·teleport·충돌 원천·환경 충돌·렌더 매핑), Jolt 5.7 SoftBody 비교, 단계 CX0–CX10, 결정 CXD1–CXD12, 요청 CXR1–CXR8.
 - 개정 2(2026-12-15): 리뷰 반영 — 공간을 solver(컴포넌트 위치·회전)·출력(기준 본)·외부 충돌(scale 뺀 컴포넌트) 셋으로 나눔, `useLocalSpaceSimulation` 미사용, hitch 처리(delta 자르기·자동 teleport·관성 비율, CVar 셋), UE skeletal 경로가 읽지 않는 칸(모양 목표 구속 삭제·Warning), 외부 충돌 다시 모으기 계기(원천 pose 확정), 렌더 상대 행렬·법선 뒤집기·mirrored·LOD 규칙, 선행 늦춤과 CXD14, CXD1 근거 정정, legacy evolution(CXD13), 반복 수 substep 규칙, 결정적 충돌 순서, 공기 밀도 단위, 환경 충돌 game World 조건, `ClothSimulationSpace` 값.
+- 개정 3(2026-12-15): CX1 세부(7장) — 타입·파일, `SkeletalMesh::clothing`, 검증 규칙과 `MeshIssue` 열둘, UE 미사용 칸 판정, 시험, CX1b 렌더 바인딩 방향(2.6절 정정 — 섹션 struct가 아니라 `SkinnedRenderLod` 별도 배열), CX1을 CX1a·CX1b로 나눔, 열거 범위는 리플렉션 로드 규칙.
+- 개정 4(2026-12-15): CX1 세부 리뷰 반영 — `TetherEndsMask` 201(202는 틀림), 가져오기 정규화(bone 빈 칸·`lodMap` 길이·정점 상한 65536), 쿠킹 weight map 규칙(빈 map 안 넣음·같은 대상 뒤 것), `lodMap` 천 LOD 중복 금지, tether 같은 입자·음수 거리, `clothing`은 `StructRefArray`, `maxBoneWeights`·`fixedVertexCount`의 UE 뜻과 두 고정 문턱, `sourceIndices[3]` 비율 뜻, CX1b 규칙(바인딩 ↔ `lodMap` 일치·LOD 안 천 유일·영향 {1, 5}·연속 정점 구간), 검사 순서(이름·공유 설정 먼저).
