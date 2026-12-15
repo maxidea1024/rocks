@@ -54,10 +54,11 @@ void RequireOutsideEditorListener(const EditorAssetSource::Impl& impl) noexcept 
 }
 
 void NotifyEditorPrepared(EditorAssetSource::Impl& impl,
+                          Span<EditorAssetSourceListener* const> listeners,
                           const CookArtifactRequest& request) noexcept {
     EditorListenerCallScope scope(impl);
-    for (const uint32 slot : impl.listenerOrder) {
-        impl.listeners[slot].listener->OnPrepared(request);
+    for (EditorAssetSourceListener* const listener : listeners) {
+        listener->OnPrepared(request);
     }
 }
 
@@ -108,6 +109,11 @@ EditorAssetSource::AddListener(EditorAssetSourceListener& listener) noexcept {
     }
 
     if (auto reserved = impl.listenerOrder.TryReserve(impl.listenerOrder.Size() + 1); !reserved) {
+        return TokenResult::Failure(reserved.Error());
+    }
+
+    // 일의 listener 목록 복사가 할당하지 않게 용량을 같이 잡는다(22.4.2 9).
+    if (auto reserved = impl.job.listeners.TryReserve(impl.listenerOrder.Size() + 1); !reserved) {
         return TokenResult::Failure(reserved.Error());
     }
 
