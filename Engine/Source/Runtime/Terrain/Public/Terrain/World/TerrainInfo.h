@@ -8,6 +8,11 @@
 #include <Core/Result.h>
 #include <Object/ObjectHandle.h>
 #include <Terrain/TerrainAllocator.h>
+#if ROCKS_WITH_EDITOR_DATA
+#include <Core/Text/Name.h>
+#include <Terrain/World/TerrainInfoLayer.h>
+#include <Terrain/World/TerrainMergeKind.h>
+#endif
 
 namespace rocks {
 
@@ -108,6 +113,19 @@ public:
     ObjectHandle ModifiedProxyAt(usize index) const noexcept {
         return modifiedProxies_[index];
     }
+
+    // 칠 layer 사용 표다(2.7절 TN2c2a — UE ULandscapeInfo::Layers): 주인 targetLayers 순서의
+    // 항목이고 주인이 없으면 비어 있다. index는 LayerCount()보다 작아야 한다(계약).
+    usize LayerCount() const noexcept {
+        return layers_.Size();
+    }
+
+    const TerrainInfoLayer& LayerAt(usize index) const noexcept {
+        return layers_[index];
+    }
+
+    // 이름의 항목이다. 없으면 nullptr이다. 포인터는 표를 다시 만들 때까지 유효하다.
+    const TerrainInfoLayer* FindLayer(Name layerName) const noexcept;
 #endif
 
 private:
@@ -142,6 +160,10 @@ private:
     IntVec2 boundsMax_{};
 #if ROCKS_WITH_EDITOR_DATA
     Array<ObjectHandle> modifiedProxies_{TerrainAllocator()};
+    Array<TerrainInfoLayer> layers_{TerrainAllocator()};
+    // 병합 예약 표다(component → 종류, 지형 전체 종류 — 2.7절 TN2c2a).
+    HashMap<ObjectHandle, TerrainMergeKind> mergeRequests_{TerrainAllocator()};
+    TerrainMergeKind fullMerge_ = TerrainMergeKind::None;
 #endif
 };
 
