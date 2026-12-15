@@ -2,6 +2,7 @@
 
 이 문서는 Sparks 언어 코어의 LC8(도구)을 정한다: CLI `sparks`(`check`·`dump`·`build`·`ids`·`fmt`·`test`), 공식 formatter, `@test` 실행기, 언어 서버 `sparks-lsp`(진단·의미 강조 → 자동완성·hover·정의 이동·빠른 수정·서식). 언어 의미·진단 형식은 SparksLanguage(SL) §8.1·§13이 정본이고, 이 문서는 그것을 어떤 모듈·프로그램·형식으로 실현하는지 정한다. 선행은 표준 입출력 API(SparksEngineIntegration SE-B7)뿐이며 LC8a가 함께 만든다.
 
+- 개정 22(2026-12-15): 7.5절 관리 출력 모드(`build --program` — 내용 주소 모듈 이름, 프로그램 목록, 두 세대 정리, 출력 잠금)와 발급 대기 거부·`--issue-ids`(ScriptRuntime 33장 32.83절 EI6d1). 7.1절의 "대기가 있어도 ID 0으로 쓴다"를 바꾼다.
 - 개정 21(2026-12-14): 다른 시스템 요청 PUR7(Plume — 효과 자산 User 매개변수 자동완성·형 검사)을 13절에 받아 적음.
 - 개정 20(2026-12-12): 리터럴 인자 자동완성·태그 redirect 수정(ScriptRuntime 24장 28.8·28.9절) — 11.6절 자리·trigger `"`, 11.7절 표 Q11, 13절 EI 항목에서 뺌.
 - 개정 19(2026-11-26): LC8 묶음 끝 문서 리뷰 반영 — 1절 완료 표시, 2절 T2·T4·T9–T13을 구현에 맞춤(표준 스트림 서명, 취소·arena 없음, 리터럴 자동완성은 EI), 5절 정리, 10.3절 최종 capabilities, 단일 파일 모드 결정을 12.3.2절로, 미룬 것을 13절에 모음, 참조 정정(SL 8.2·1.3·3.6절). SL 18.1 모듈 표·18.2 LC8 행과 SparksEngineIntegration 2.6절에 도구 쪽 연동 항목 안내를 함께 고쳤다.
@@ -128,6 +129,20 @@ LC8은 LC8g의 사람 확인만 남기고 끝났다(2026-11-26 — 묶음 끝 �
 - **build 오류 문장:** `--out`을 경로로 쓸 수 없음(`cannot use the output folder`), 모듈이 `.sparkc` 표 상한을 넘음, 교체 뒤 폴더 기록 실패(NotDurable — `the file was replaced, but the folder could not be flushed to the storage`, 새 내용은 이미 보인다)를 한 줄로 알린다(3). 할당 실패만 문장 없이 3이다.
 - **한계 — 잠금 공유 모드:** PlatformBase `File`은 Windows에서 언제나 읽기·쓰기·삭제 공유로 연다. 그래서 C#(`FileShare.None`)과 달리 `sparks ids`가 잡은 잠금은 다른 프로세스가 지울 수 있다. 사람이 쓰는 중인 잠금을 지우고 두 번째 실행이 잠금을 잡으면 첫 실행이 끝에서 그 잠금을 지울 수 있다(같은 원본에서 시작한 두 쓰기 중 하나의 발급을 잃는다 — 손상은 없다, 잠금 아래 비교가 원본 변경을 잡는다). POSIX에는 공유 모드가 없어 C#도 같은 한계다. 배타 열기 모드는 PlatformBase에 요구가 생기면 더한다.
 - **시험(7.3절 + 리뷰):** `SparksTools_BuildWritesModules`(NotDurable 포함), `SparksTools_IdsIssuesAndRenames`, `SparksTools_IdsSeveralPackages`(기존·새 manifest 섞임, `Game`·`GameX`, 인자 순서와 무관한 결과 순서), `SparksTools_IdsLockAndConcurrentChange`, `SparksTools_BuildIdsAllocationFailure`, `SparksTools_UsageErrors`(build 인자 4가지·알 수 없는 명령 우선), `SparksStableIds_CarriedMemberRetiredOrClaimed`(두 선언 순서), `SparksStableIds_InvalidManifestsS1006`(모르는 키·같은 키), C# `StableIds.SerializationMatchesSparksIds`. 수동 확인(2026-11-23 Windows): `SparksCli`의 `ids`(발급·재실행 `no pending IDs`), `build`(재실행 `wrote 0 of 2`), `--out` 없음(2).
+
+### 7.5 관리 출력 모드와 ID 발급(개정 22 — EI6d1)
+
+Rocks.Build compile action(ScriptRuntime 33장 32.83절)이 쓰는 모드다. 세부 결정은 그 절이 정본이다.
+
+- **발급 대기 거부:** `build`는 발급 대기가 있으면 아무것도 쓰지 않고 1이다(`sparks: N stable IDs are pending; run 'sparks build --issue-ids' or 'sparks ids' to issue them`). 7.1절의 "대기 선언은 ID 0으로 쓴다"를 바꾼다(실행 중 등록이 ID 0을 받지 않게).
+- **`--issue-ids`:** `build`만, 한 번. 대기가 있으면 `ids`와 같은 편집·확인 컴파일·잠금 쓰기를 하고(manifest마다 `<경로>: N new, R renamed` 줄), 확인 컴파일의 결과로 모듈을 쓴다. 대기가 없으면 발급하지 않는다.
+- **`--program <파일>`(관리 출력 모드):** `build`만, 한 번.
+  - 모듈 이름은 내용 주소 `<out>/<패키지>/<모듈 경로>.<h>.sparkc`(`h`는 파일 byte BLAKE3의 앞 32 hex)다.
+  - 모듈을 모두 쓴 뒤 프로그램 목록(`{"format": 1, "modules": [...]}` — 적재 순서, `package`·`path`·`file`·`fileHash`·`contentHash`·`interfaceHash`, 순환 묶음 `cycle`)을 원자적으로 교체한다.
+  - 새 목록과 바로 앞 목록 어디에도 없는 `.sparkc`를 파일 이름으로 비교해 지운다.
+  - `<out>/.lock`을 CreateNew로 잡고 끝에 지운다(있으면 1).
+  - 출력 줄: `wrote K of M modules` 다음에 `program changed`·`program unchanged`, 지운 것이 있으면 `removed N modules that are not in the program`.
+- **사용법 오류:** `'--program' is only for 'build'`, `'build' takes one --program`, `'--program' needs a file`, `'--issue-ids' is only for 'build'`, `'--issue-ids' is given twice`.
 
 ## 8. LC8c 설계(개정 5)
 
