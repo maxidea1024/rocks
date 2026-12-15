@@ -1,7 +1,13 @@
 #include <Ai/Tests/EqsTestSupport.h>
 
+#include <Ai/Eqs/Contexts/EnvQueryContextItem.generated.h>
+#include <Ai/Eqs/Contexts/EnvQueryContextItem.h>
 #include <Ai/Eqs/Contexts/EnvQueryContextQuerier.generated.h>
 #include <Ai/Eqs/Contexts/EnvQueryContextQuerier.h>
+#include <Ai/Eqs/Contexts/EnvQueryContextRegistry.h>
+#include <Ai/Eqs/EnvQueryContextData.h>
+#include <AiTestFixtures/TestEqsContext.generated.h>
+#include <AiTestFixtures/TestEqsContext.h>
 #include <Ai/Eqs/EnvNamedValue.generated.h>
 #include <Ai/Eqs/Generators/EnvQueryGeneratorActorsOfClass.generated.h>
 #include <Ai/Eqs/Generators/EnvQueryGeneratorActorsOfClass.h>
@@ -48,10 +54,69 @@ constexpr const char* SpaceError =
 constexpr const char* OverflowError =
     "Query [{Query}]: attempting to generate {Count} items. That's way more than expected or "
     "supported. Please review the query's config.";
-constexpr const char* ConeError = "Cone generator needs a positive aligned points distance";
+constexpr const char* ConeError =
+    "Query [{Query}]: Cone generator needs a positive aligned points distance";
 constexpr const char* CompositeError =
     "Query [{Query}] composite generator [{Node}] children produce different item types ({First}, "
     "{Second})";
+
+// 시험 context: (0, 0, 0)과 (0, 1000, 0) 두 점이다.
+class GeneratorTestContextRuntime final : public EnvQueryRuntimeContext {
+public:
+    void ProvideContext(EnvQueryInstance& query, EnvQueryContextData& out) const noexcept override {
+        (void)query;
+        const Vec3d centers[] = {Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 1000.0, 0.0)};
+        (void)EnvQueryItemTypePoint::SetContextHelper(out, Span<const Vec3d>(centers, 2));
+    }
+};
+
+Result<UniquePtr<EnvQueryRuntimeContext>> MakeGeneratorTestContext(Allocator& allocator) noexcept {
+    auto made = UniquePtr<GeneratorTestContextRuntime>::TryMake(allocator);
+    if (!made) {
+        return Result<UniquePtr<EnvQueryRuntimeContext>>::Failure(made.Error());
+    }
+
+    return Result<UniquePtr<EnvQueryRuntimeContext>>::Success(
+        UniquePtr<EnvQueryRuntimeContext>(Move(made.Value())));
+}
+
+// 시험 동안 시험 context를 전역 표에 넣는다(실패해도 끝에 뺀다).
+struct GeneratorContextRegistration {
+    GeneratorContextRegistration() noexcept
+        : registered(RegisterEnvQueryContext(GeneratedType<ai_fixture::TestEqsContext>::Id(),
+                                             &MakeGeneratorTestContext)
+                         .IsOk()) {
+    }
+
+    ~GeneratorContextRegistration() {
+        if (registered) {
+            (void)UnregisterEnvQueryContext(GeneratedType<ai_fixture::TestEqsContext>::Id());
+        }
+    }
+
+    bool registered = false;
+};
+
+bool Contains(const Array<Vec3d>& points, const Vec3d& expected) noexcept {
+    for (const Vec3d& point : points) {
+        if (Close(point, expected)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 시험 하나를 option에 더한다.
+template <class T>
+T* AddTestNode(EqsScene& scene, ObjectHandle query, ObjectHandle option) noexcept {
+    const ObjectHandle test = scene.Node<T>(query);
+    const bool added = asset_test::WithBorrow<EnvQueryOption>(
+        scene.registry, option, [&](EnvQueryOption& value) noexcept {
+            return scene.registry.AddReference(scene.access, option, value.tests, test).IsOk();
+        });
+    return added ? scene.Get<T>(test) : nullptr;
+}
 
 struct Scene {
     Scene() noexcept {
@@ -84,6 +149,24 @@ struct Scene {
 
     SharedPtr<EnvQueryResult> Run(ObjectHandle query) noexcept {
         return Run(query, owner);
+    }
+
+    // 만든 차례(dataOffset)의 item 점수다.
+    Array<float> ScoresInOrder(const EnvQueryResult& result) noexcept {
+        Array<usize> order(world.allocator);
+        for (usize index = 0; index < result.items.Size(); ++index) {
+            (void)order.TryPushBack(index);
+        }
+
+        order.Sort([&](usize a, usize b) noexcept {
+            return result.items[a].dataOffset < result.items[b].dataOffset;
+        });
+        Array<float> scores(world.allocator);
+        for (const usize index : order) {
+            (void)scores.TryPushBack(result.items[index].score);
+        }
+
+        return scores;
     }
 
     // 만든 차례(dataOffset)의 item 위치다.
@@ -498,6 +581,185 @@ TEST(Eqs_TestDot) {
     CHECK(Near(score(*absolute, points[2]), 1.0));
     CHECK(Near(score(*absolute, points[1]), 0.0));
     CHECK(Near(score(*absolute, points[3]), half));
+}
+
+TEST(Eqs_GeneratorsFollowQuerierRotation) {
+    Scene s;
+    REQUIRE(s.ready);
+    // querier가 +Y(yaw 90)를 본다.
+    const ObjectHandle turned = s.world.ActorAt(Vec3d(0.0, 0.0, 0.0), 90.0);
+    REQUIRE(!turned.IsNull());
+    const double half = math::Sqrt(0.5);
+
+    // Cone: 첫 각 -45도는 +Y에서 오른쪽 — (70.7, 70.7).
+    auto cone = s.Run(s.Query<EnvQueryGeneratorCone>(100, [](auto&) {}), turned);
+    REQUIRE(cone);
+    const Array<Vec3d> conePoints = s.Generated(*cone);
+    REQUIRE(conePoints.Size() == 90);
+    CHECK(Close(conePoints[0], Vec3d(100.0 * half, 100.0 * half, 0.0)));
+
+    // OnCircle 호(Rotation, offset 0): querier 앞 90도에서 ±45 — 45·75·105도.
+    auto arc = s.Run(
+        s.Query<EnvQueryGeneratorOnCircle>(101,
+                                           [](EnvQueryGeneratorOnCircle& data) {
+                                               data.pointOnCircleSpacingMethod =
+                                                   EnvQueryPointSpacingMethod::ByNumberOfPoints;
+                                               data.numberOfPoints.defaultValue = 3;
+                                               data.arcAngle.defaultValue = 90.0f;
+                                               data.defineArc = true;
+                                               data.arcDirection.mode = EnvDirectionMode::Rotation;
+                                           }),
+        turned);
+    REQUIRE(arc);
+    const Array<Vec3d> bent = s.Generated(*arc);
+    REQUIRE(bent.Size() == 3);
+    const double angles[] = {45.0, 75.0, 105.0};
+    for (usize index = 0; index < 3; ++index) {
+        const double radians = math::DegreesToRadians(angles[index]);
+        CHECK(Close(bent[index],
+                    Vec3d(1000.0 * math::Cos(radians), 1000.0 * math::Sin(radians), 0.0)));
+    }
+
+    // Donut 호(Rotation): 중심 각 90 — 180도 점(-300, 0)이 남는다(중심 0이면 빠진다).
+    auto donut = s.Run(s.Query<EnvQueryGeneratorDonut>(102,
+                                                       [](EnvQueryGeneratorDonut& data) {
+                                                           data.defineArc = true;
+                                                           data.arcAngle.defaultValue = 90.0f;
+                                                           data.arcDirection.mode =
+                                                               EnvDirectionMode::Rotation;
+                                                       }),
+                       turned);
+    REQUIRE(donut);
+    const Array<Vec3d> ring = s.Generated(*donut);
+    CHECK(ring.Size() == 15);
+    CHECK(Contains(ring, Vec3d(-300.0, 0.0, 0.0)));
+    CHECK(!Contains(ring, Vec3d(300.0 * half, -300.0 * half, 0.0)));
+
+    // Dot: querier 앞(+Y)과 querier → item 방향 — (100,0)은 0, (0,100)은 1.
+    const ObjectHandle query = s.scene.Query(103);
+    const Vec3d points[] = {Vec3d(100.0, 0.0, 0.0), Vec3d(0.0, 100.0, 0.0)};
+    const ObjectHandle generator = s.scene.Points(query, Span<const Vec3d>(points, 2));
+    s.scene.Get<ai_fixture::TestEqsGenerator>(generator)->normalization =
+        EnvQueryResultNormalization::Unaltered;
+    const ObjectHandle option = s.scene.AddOption(query, generator);
+    auto* dot = AddTestNode<EnvQueryTestDot>(s.scene, query, option);
+    REQUIRE(dot != nullptr);
+    dot->testPurpose = EnvTestPurpose::Score;
+    auto facing = s.Run(query, turned);
+    REQUIRE(facing);
+    const Array<float> scores = s.ScoresInOrder(*facing);
+    REQUIRE(scores.Size() == 2);
+    CHECK(Near(scores[0], 0.0));
+    CHECK(Near(scores[1], 1.0));
+}
+
+TEST(Eqs_GeneratorsTwoPointsDirection) {
+    Scene s;
+    REQUIRE(s.ready);
+    GeneratorContextRegistration registration;
+    REQUIRE(registration.registered);
+    const TypeId context = GeneratedType<ai_fixture::TestEqsContext>::Id();
+    // querier (0, -1000)에서 시험 context 첫 점 (0, 0)으로 — 방향 +Y.
+    const ObjectHandle below = s.world.ActorAt(Vec3d(0.0, -1000.0, 0.0));
+    auto arc = s.Run(
+        s.Query<EnvQueryGeneratorOnCircle>(110,
+                                           [&](EnvQueryGeneratorOnCircle& data) {
+                                               data.pointOnCircleSpacingMethod =
+                                                   EnvQueryPointSpacingMethod::ByNumberOfPoints;
+                                               data.numberOfPoints.defaultValue = 3;
+                                               data.arcAngle.defaultValue = 90.0f;
+                                               data.defineArc = true;
+                                               data.arcDirection.lineTo = context;
+                                           }),
+        below);
+    REQUIRE(arc);
+    const Array<Vec3d> bent = s.Generated(*arc);
+    REQUIRE(bent.Size() == 3);
+    const double first = math::DegreesToRadians(45.0);
+    CHECK(
+        Close(bent[0], Vec3d(1000.0 * math::Cos(first), -1000.0 + 1000.0 * math::Sin(first), 0.0)));
+
+    auto donut = s.Run(s.Query<EnvQueryGeneratorDonut>(111,
+                                                       [&](EnvQueryGeneratorDonut& data) {
+                                                           data.defineArc = true;
+                                                           data.arcAngle.defaultValue = 90.0f;
+                                                           data.arcDirection.lineTo = context;
+                                                       }),
+                       below);
+    REQUIRE(donut);
+    const Array<Vec3d> ring = s.Generated(*donut);
+    CHECK(ring.Size() == 15);
+    CHECK(Contains(ring, Vec3d(-300.0, -1000.0, 0.0)));
+}
+
+TEST(Eqs_MultipleContextValues) {
+    Scene s;
+    REQUIRE(s.ready);
+    GeneratorContextRegistration registration;
+    REQUIRE(registration.registered);
+    const TypeId context = GeneratedType<ai_fixture::TestEqsContext>::Id();
+    // grid: context 값마다 차례로 9점(반 변 100·간격 100).
+    auto grid =
+        s.Run(s.Query<EnvQueryGeneratorSimpleGrid>(120, [&](EnvQueryGeneratorSimpleGrid& data) {
+            data.gridSize.defaultValue = 100.0f;
+            data.spaceBetween.defaultValue = 100.0f;
+            data.generateAround = context;
+        }));
+    REQUIRE(grid);
+    const Array<Vec3d> points = s.Generated(*grid);
+    REQUIRE(points.Size() == 18);
+    CHECK(Close(points[0], Vec3d(100.0, 100.0, 0.0)));
+    CHECK(Close(points[9], Vec3d(100.0, 1100.0, 0.0)));
+
+    // Distance: 두 context 값의 거리 0·1000과 1000·2000 — Average 500·1500, Min 0·1000.
+    auto run = [&](uint64 id, EnvTestScoreOperator op) noexcept {
+        const ObjectHandle query = s.scene.Query(id);
+        const Vec3d at[] = {Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, -1000.0, 0.0)};
+        const ObjectHandle generator = s.scene.Points(query, Span<const Vec3d>(at, 2));
+        s.scene.Get<ai_fixture::TestEqsGenerator>(generator)->normalization =
+            EnvQueryResultNormalization::Unaltered;
+        const ObjectHandle option = s.scene.AddOption(query, generator);
+        auto* distance = AddTestNode<EnvQueryTestDistance>(s.scene, query, option);
+        distance->testPurpose = EnvTestPurpose::Score;
+        distance->distanceTo = context;
+        distance->multipleContextScoreOp = op;
+        return s.Run(query);
+    };
+    auto average = run(121, EnvTestScoreOperator::AverageScore);
+    auto minimum = run(122, EnvTestScoreOperator::MinScore);
+    REQUIRE((average && minimum));
+    const Array<float> averageScores = s.ScoresInOrder(*average);
+    const Array<float> minimumScores = s.ScoresInOrder(*minimum);
+    CHECK(Near(averageScores[0], 1.0 / 3.0));
+    CHECK(Near(averageScores[1], 1.0));
+    CHECK(Near(minimumScores[0], 0.0));
+    CHECK(Near(minimumScores[1], 1.0));
+}
+
+TEST(Eqs_TestDotItemRotation) {
+    Scene s;
+    REQUIRE(s.ready);
+    // 방향 item (1,0,0)·(0,1,0)·(-1,0,0)의 회전과 querier 앞(+X)의 내적 1·0·-1 → (v+1)/2.
+    const ObjectHandle query = s.scene.Query(130);
+    const Vec3d directions[] = {Vec3d(1.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0), Vec3d(-1.0, 0.0, 0.0)};
+    const ObjectHandle generator = s.scene.Points(query, Span<const Vec3d>(directions, 3));
+    auto* data = s.scene.Get<ai_fixture::TestEqsGenerator>(generator);
+    data->directions = true;
+    data->normalization = EnvQueryResultNormalization::Unaltered;
+    const ObjectHandle option = s.scene.AddOption(query, generator);
+    auto* dot = AddTestNode<EnvQueryTestDot>(s.scene, query, option);
+    REQUIRE(dot != nullptr);
+    dot->testPurpose = EnvTestPurpose::Score;
+    dot->lineA.rotation = TypeIdOf<EnvQueryContextItem>();
+    dot->lineB.mode = EnvDirectionMode::Rotation;
+    dot->lineB.rotation = TypeIdOf<EnvQueryContextQuerier>();
+    auto result = s.Run(query);
+    REQUIRE(result);
+    const Array<float> scores = s.ScoresInOrder(*result);
+    REQUIRE(scores.Size() == 3);
+    CHECK(Near(scores[0], 1.0));
+    CHECK(Near(scores[1], 0.5));
+    CHECK(Near(scores[2], 0.0));
 }
 
 } // namespace rocks::eqs_test::generator_file

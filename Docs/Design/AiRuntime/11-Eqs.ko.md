@@ -289,3 +289,11 @@ AI8a를 둘로 나눠 커밋한다: AI8a1(형식·data provider·item 형식·co
 - **Composite**: 자식 null·무효 item 형식은 무효 생성기(option이 빠진다), 형식이 다르면 만들기 오류(Error 이름은 두 형식).
 - **IsAtLocation**: `useParametrizedRadius`·`parametrizedAcceptableRadius`를 더하고 실행 노드가 binding째 복사한다. 이동 시험 World(`MoveFixture`)에 AiSystem을 더했다(provider가 AiSystem을 쓴다).
 - **시험**(`EqsGeneratorTests.cpp` 9개 + BT IsAtLocation 매개변수 반경 두 경우): CurrentLocation, SimpleGrid(점 차례·간격 0·넘침), OnCircle(기본 127점·점 수·호·offset·Z·방향 Warning·범위 밖), Donut(바퀴살·나선·간격·UE 호 비교·무효), Cone(기본·context 위치·clamp·거리 0 Error), ActorsOfClass(반경 경계·전체·클래스·파괴·Actor 아닌 클래스), Composite(같은 형식·다른 형식 오류·빈 것), Distance 넷, Dot(3D·2D·절대값).
+
+### 11.21 AI8a2 리뷰 반영(개정 47)
+
+- **임시 배열 할당 실패**: 생성기·시험 노드가 점·방향 목록에 더하지 못하면 `EnvQueryInstance::FailStorage`(공개 — Error 한 번 뒤 질의 `Failed`)로 알린다. 일부 점만으로 성공하지 않는다.
+- **context 자기 준비**: 실행 context가 값을 내는 동안 같은 형식을 다시 준비하면 Error `Query [{Query}] context {Context} prepares itself` 뒤 거짓이다(UE는 끝없이 돈다).
+- **Cone 오류 문구**에 질의 이름을 붙인다(`Query [{Query}]: Cone generator needs a positive aligned points distance`).
+- **template 캐시 계약**: 에셋 Registry를 지우는 쪽은 먼저 `ClearTemplateCache`를 부른다(같은 주소의 새 Registry가 옛 template을 받지 않게).
+- **시험 보강**: querier 회전(yaw 90)을 따르는 Cone·OnCircle 호(Rotation)·Donut 호(Rotation 중심 각)·Dot, TwoPoints 성공 방향(OnCircle·Donut), context 값 여럿(SimpleGrid 차례·Distance Average·Min), Dot item 회전(방향 item — fixture 생성기 `directions`), IsAtLocation 정적 binding·QueryParams(질의 밖 0). Pawn 없는 AiController의 IsAtLocation 갈래는 이동 fixture가 늘 Pawn을 두어 미룬다.

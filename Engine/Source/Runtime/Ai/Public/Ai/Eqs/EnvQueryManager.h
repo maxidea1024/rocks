@@ -107,7 +107,8 @@ public:
     // 에셋 handle의 template이다(없으면 만들어 캐시한다 — 11.7절). 열쇠는 (에셋 Registry,
     // handle)이다. 에셋을 고치면 ClearTemplateCache로 비운다(편집기). 에셋 범위에서 부른다. 오류:
     // BuildEnvQueryTemplate 오류, 할당 실패. template·결과는 World 수명 안에서만 쥔다(담은
-    // InstancedStruct가 에셋 TypeRegistry 등록을 쥔다).
+    // InstancedStruct가 에셋 TypeRegistry 등록을 쥔다). 에셋 Registry를 지우는 쪽은 먼저
+    // ClearTemplateCache를 부른다(같은 주소의 새 Registry가 옛 template을 받지 않게 — 계약).
     Result<SharedPtr<const EnvQueryTemplate>> AcquireTemplate(ObjectRegistry& assets,
                                                               const ObjectAccessContext& access,
                                                               ObjectHandle query) noexcept;

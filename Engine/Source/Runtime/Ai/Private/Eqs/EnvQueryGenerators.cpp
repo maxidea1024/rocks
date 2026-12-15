@@ -77,6 +77,17 @@ Result<void> CopyEqs(Allocator& allocator, T& target, const T& source, Rest&... 
     return CopyEqs(allocator, rest...);
 }
 
+// 임시 배열에 하나를 더한다. 할당 실패는 질의 저장 실패로 알린다(질의가 Failed로 끝난다).
+template <class T>
+bool PushEqs(EnvQueryInstance& query, Array<T>& values, const T& value) noexcept {
+    if (auto pushed = values.TryPushBack(value); !pushed) {
+        query.FailStorage(pushed.Error());
+        return false;
+    }
+
+    return true;
+}
+
 // 실행 생성기를 만들고 init으로 값을 채운다(실패면 그 오류).
 template <class T, class Init>
 Result<UniquePtr<EnvQueryRuntimeGenerator>> MakeEqsGenerator(EnvQueryBuildContext& context,
@@ -128,7 +139,7 @@ public:
         (void)query.PrepareContext(context, locations);
         Array<NavLocation> points(query.ScratchAllocator());
         for (const Vec3d& location : locations) {
-            (void)points.TryPushBack(NavLocation{location, InvalidNavPolyRef});
+            (void)PushEqs(query, points, NavLocation{location, InvalidNavPolyRef});
         }
 
         ProjectAndFilterNavPoints(points, query);
@@ -214,7 +225,8 @@ public:
 
         const int32 half = count / 2;
         Array<NavLocation> points(query.ScratchAllocator());
-        if (!points.TryReserve(static_cast<usize>(total))) {
+        if (auto reserved = points.TryReserve(static_cast<usize>(total)); !reserved) {
+            query.FailStorage(reserved.Error());
             return;
         }
 
@@ -223,7 +235,7 @@ public:
                 for (int32 y = 0; y < count; ++y) {
                     const Vec3d offset(density * static_cast<float>(x - half),
                                        density * static_cast<float>(y - half), 0.0);
-                    (void)points.TryPushBack(NavLocation{center - offset, InvalidNavPolyRef});
+                    (void)PushEqs(query, points, NavLocation{center - offset, InvalidNavPolyRef});
                 }
             }
         }
@@ -303,7 +315,7 @@ public:
             for (int32 step = 0; step < steps; ++step) {
                 const Vec3d point =
                     center + RotateEqsAroundUp(start, static_cast<double>(angleStep * step));
-                (void)points.TryPushBack(NavLocation{point, InvalidNavPolyRef});
+                (void)PushEqs(query, points, NavLocation{point, InvalidNavPolyRef});
             }
 
             ProjectAndFilterNavPoints(points, query);
@@ -438,11 +450,11 @@ private:
         return (math::Abs(delta) - EqsDonutAngleSlack) < rangeDegrees;
     }
 
-    void AddRingPoint(const Array<Vec3d>& centers, double ringRadius, double angle,
-                      Array<NavLocation>& points) const noexcept {
+    void AddRingPoint(EnvQueryInstance& query, const Array<Vec3d>& centers, double ringRadius,
+                      double angle, Array<NavLocation>& points) const noexcept {
         const Vec3d ring(ringRadius * math::Cos(angle), ringRadius * math::Sin(angle), 0.0);
         for (const Vec3d& at : centers) {
-            (void)points.TryPushBack(NavLocation{at + ring, InvalidNavPolyRef});
+            (void)PushEqs(query, points, NavLocation{at + ring, InvalidNavPolyRef});
         }
     }
 
@@ -475,7 +487,7 @@ private:
                     if (IsAngleAllowed(sectionAngle, bisect, arcDegrees)) {
                         double ringRadius = inner;
                         for (int32 ring = 0; ring < rings; ++ring, ringRadius += radiusDelta) {
-                            AddRingPoint(centers, ringRadius, sectionAngle, points);
+                            AddRingPoint(query, centers, ringRadius, sectionAngle, points);
                         }
                     }
                 }
@@ -490,7 +502,7 @@ private:
                          ++section, sectionAngle += angleDelta) {
                         const double angle = ringAngle + sectionAngle;
                         if (IsAngleAllowed(angle, bisect, arcDegrees)) {
-                            AddRingPoint(centers, ringRadius, angle, points);
+                            AddRingPoint(query, centers, ringRadius, angle, points);
                         }
                     }
                 }
@@ -509,7 +521,7 @@ private:
                 const double ringAngleDelta = 2.0 * math::Pi<double> / ringPoints;
                 for (int32 point = 0; point < ringPoints; ++point, sectionAngle += ringAngleDelta) {
                     if (IsAngleAllowed(sectionAngle, bisect, arcDegrees)) {
-                        AddRingPoint(centers, ringRadius, sectionAngle, points);
+                        AddRingPoint(query, centers, ringRadius, sectionAngle, points);
                     }
                 }
 
@@ -546,7 +558,9 @@ public:
 
         const float aligned = alignedPointsDistance.Value(bind);
         if (aligned <= 0.0f) {
-            Log::Error(LogEqs, "Cone generator needs a positive aligned points distance");
+            Log::Error(LogEqs,
+                       "Query [{Query}]: Cone generator needs a positive aligned points distance",
+                       query.QueryName());
             return;
         }
 
@@ -570,12 +584,12 @@ public:
                 for (int32 index = 1; index <= perAngle; ++index) {
                     const Vec3d at = origin.Value() + axis * static_cast<double>(index) *
                                                           static_cast<double>(aligned);
-                    (void)points.TryPushBack(NavLocation{at, InvalidNavPolyRef});
+                    (void)PushEqs(query, points, NavLocation{at, InvalidNavPolyRef});
                 }
             }
 
             if (includeContextLocation) {
-                (void)points.TryPushBack(NavLocation{origin.Value(), InvalidNavPolyRef});
+                (void)PushEqs(query, points, NavLocation{origin.Value(), InvalidNavPolyRef});
             }
         }
 
@@ -640,7 +654,7 @@ public:
                 }
             }
 
-            (void)matching.TryPushBack(actor);
+            (void)PushEqs(query, matching, actor);
         });
 
         query.AddItemData<EnvQueryItemTypeActor>(matching.View());

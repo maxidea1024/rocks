@@ -33,9 +33,9 @@ public:
             return Created::Failure(checked.Error());
         }
 
-        auto made = UniquePtr<TestEqsGeneratorRuntime>::TryMake(context.NodeAllocator(),
-                                                                context.NodeAllocator(), invalid,
-                                                                around, generationSeconds, clock);
+        auto made = UniquePtr<TestEqsGeneratorRuntime>::TryMake(
+            context.NodeAllocator(), context.NodeAllocator(), invalid, directions, around,
+            generationSeconds, clock);
         if (!made) {
             return Created::Failure(made.Error());
         }
@@ -51,6 +51,8 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Test") Guid around;
     ROCKS_PROPERTY(Edit, Category = "Test") float generationSeconds = 0.0f;
     ROCKS_PROPERTY(Edit, Category = "Test") bool invalid = false;
+    // 점을 방향 item(Direction)으로 낸다.
+    ROCKS_PROPERTY(Edit, Category = "Test") bool directions = false;
     ROCKS_PROPERTY(Edit, Category = "Test") bool failCreate = false;
     // 생성할 때 미는 시험 시계다(시험이 정한다 — 저장하지 않는다).
     ROCKS_NATIVE() double* clock = nullptr;

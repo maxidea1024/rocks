@@ -401,7 +401,7 @@ UE 기준값과 Rocks 결과가 다르면 다음 순서로 처리한다.
 | UP2a 리뷰 | capture를 잡는 순간의 나감: UE는 capture를 정한 응답을 처리할 때 지난 hover 경로를 잎에서 captor 앞까지 돌며 나감을 보낸다. Rocks는 다음 이동에서야 captor의 자손에 나감을 보냈다(장면 CaptureChild). | `SlateApplication.cpp` 3497–3535행(`ProcessReply`) | `Application::NarrowHoverToCaptor`(capture 저장 직후), 20.12절 |
 | UP1c 리뷰 | Fit 배율 무시의 범위: UE는 `None`·`Fill`과 원하는 크기가 0인 축이 있는 경우에도 배율 1을 부모 배율로 나눈다. Rocks는 사용자 배율과 영역을 보는 방식에만 나눴다(장면 FitIgnoreInheritedModes). | `SScaleBox.cpp` 119–125행, 415–418행 | `FitBox::DesiredFactor`·`Arrange` |
 
-차이 표 본문은 이 절 아래에 함께 둔다. 행마다 장면 칸(`·`로 나눈 장면 이름, 모든 장면이면 `*`)과 항목 칸(backtick으로 감싼 항목 이름)이 가리키는 (장면, 항목) 짝 전부가 `UeParityDifferences.h` 항목과 하나씩 맞아야 한다(UP4a 검사 — 47.8절).
+차이 표 본문은 이 절 아래에 함께 둔다. 행마다 장면 칸(`·`로 나눈 장면 이름 — 이름을 감싼 backtick은 벗겨 보므로 모든 장면은 `*`나 backtick 없는 *로 쓴다)과 항목 칸(backtick으로 감싼 항목 이름)이 가리키는 (장면, 항목) 짝 전부가 `UeParityDifferences.h` 항목과 하나씩 맞아야 한다(UP4a 검사 — 47.8절).
 
 | 장면 | 항목 | UE | Rocks | 사유·근거 |
 |---|---|---|---|---|
@@ -422,7 +422,9 @@ UE 기준값과 Rocks 결과가 다르면 다음 순서로 처리한다.
 | PreprocessorMove | `records.down` | 들어옴 없이 누름 | 누름 앞에 `a`·`root` 들어옴 | 의도한 차이: Rocks는 이동 없이 온 누름에서도 hover를 갱신한다. UE는 다음 프레임 합성 이동에서 갱신한다(47.3절, 20.12절). 전처리기가 이동을 삼켜서 드러난다. |
 | FrameUnchanged | `records.frame` | `a` 이동 | 없음 | 의도한 차이: UE는 깨어 있는 프레임마다 합성 이동을 보낸다. Rocks는 hit grid나 그리기 판이 바뀐 때만 보낸다. 아무것도 바뀌지 않은 프레임에서 빠지는 것은 중복 이동뿐이다(20.14절). |
 | DisableHolder | `records.moveWhile`·`records.up`, `capture.disable.0`·`capture.keyDown.0`·`capture.keyUp.0`·`capture.moveWhile.0` | 비활성이 된 `a`가 capture를 쥐고 이동·뗌을 받는다 | capture가 풀려 이동·뗌은 `root`로 간다 | 의도한 차이: Rocks는 비활성 하위 트리를 포인터에서 막아 쥐고 있던 capture를 놓는다(20.5절). 초점은 UP3b부터 양쪽 모두 쥔다(키는 `a`를 건너뛰어 `root`가 받는다). |
-| CaptureReleaseOver | `records.moveAfter` | `a` 나감, `b` 들어옴·이동 | `b` 들어옴·이동 | 의도한 차이: UE는 capture 중 커서가 captor를 떠날 때 나감을 보내고, 풀린 뒤 첫 이동에서 같은 captor에 나감을 또 보낸다. Rocks는 들어옴·나감을 늘 짝지어 보낸다(20.12절). 같은 원인이 FrameDuringCapture `records.frameAfter`(풀린 뒤 합성 이동)와 DisableHolder `records.frame`(UE는 나감을 받은 `a`에 들어옴 없이 이동을 보낸다)에도 나온다. |
+| CaptureReleaseOver | `records.moveAfter` | `a` 나감, `b` 들어옴·이동 | `b` 들어옴·이동 | 의도한 차이: UE는 capture 중 커서가 captor를 떠날 때 나감을 보내고, 풀린 뒤 첫 이동에서 같은 captor에 나감을 또 보낸다. Rocks는 들어옴·나감을 늘 짝지어 보낸다(20.12절). |
+| FrameDuringCapture | `records.frameAfter` | `a` 나감, `cover` 들어옴·이동 | `cover` 들어옴·이동 | CaptureReleaseOver와 같은 원인: capture가 풀린 뒤의 합성 이동에서 UE는 이미 나감을 받은 captor `a`에 나감을 또 보낸다(20.12절, 20.14절). |
+| DisableHolder | `records.frame` | `a` 이동 | `a` 들어옴·이동 | CaptureReleaseOver와 같은 원인: capture 중 나감을 받은 `a` 위로 돌아온 뒤 UE는 들어옴 없이 이동만 보낸다(`SlateUser.cpp` 299–303행 — 20.12절). Rocks hover 경로에는 들어옴을 받은 요소만 있어 들어옴을 먼저 보낸다. |
 | FocusNonFocusable | `records.focusLeaf`·`records.keyDown`·`records.keyUp`, `focus.focusLeaf.0`·`focus.keyDown.0`·`focus.keyUp.0` | 초점 가능한 조상 `root`가 초점(`Direct`)과 키를 받는다 | 초점 거절(`none None`), 키 기록 없음 | 의도한 차이: UE `SetUserFocus`는 잎에서 루트로 올라가 처음 만나는 초점 가능한 위젯에 준다(`SlateApplication.cpp` 3017–3037행). Rocks는 다른 요소에 조용히 주지 않고 `InvalidArgument`로 거절한다(20.12절). |
 | VWrapRightToLeft | `layout.a`·`layout.b` | `20 0 30 30 1`·`0 0 20 30 1` | `170 0 30 30 1`·`150 0 20 30 1` | 의도한 차이: UE `FinalizeLine`은 오른쪽→왼쪽에서 세로 Wrap도 `x = PreferredSize - x - 폭`으로 뒤집는데, 세로 Wrap의 `PreferredSize`는 높이 한도다(`SWrapBox.cpp` 337–340행). 높이로 가로 자리를 뒤집는 것은 UE 결함으로 보고, Rocks는 세로 Wrap의 열을 자기 폭으로 뒤집는다(47.3.2절). |
 
@@ -477,7 +479,7 @@ UE 기준값과 Rocks 결과가 다르면 다음 순서로 처리한다.
 | UP2c | 팝업 바깥 클릭: `Menu` 마디·`openMenu` 단계·상태 줄 `menu`(47.3.4절), Rocks 메뉴 바깥 누름을 UE 순서로(20.15절 — 누름 관찰자는 라우팅 뒤·소비 없음, 메뉴 층은 hit되지 않음, anchor는 누를 때 활성), 장면 넷(47.7절) | 같음. UV3 장면 전부가 들어갔다 |
 | UP3a | 장면 정의(47.3.5절 — Probe `navigation`·`keyNavigation`, 보조 키 단계, `Navigation` 줄, `focus` 단계 검사). 장면: tab 순서(Shift+Tab, 끝에서), 초점 가능한 부모와 자식의 tab 순서, bubble 중 navigation 변환(초점 가능한 조상이 바꿈), 기하 navigation(엇갈린 배치 네 방향), 규칙 6종(방향과 Next) | 초점 시험 통과 또는 차이 처리 |
 | UP3b | Rocks 창 초점과 창 단계 navigation(20.7절), 비활성이 된 초점 보유자(20.5절). 장면: 빈 곳 누름 뒤 Tab·Shift+Tab·방향키, 초점 조상 없이 변환하지 않는 초점 위젯(창이 바꿈), 누르면 스스로 비활성이 되는 초점 위젯 뒤 Tab·조상 키, 사용자 2명, 비활성·접힌 마디 건너뜀 | 같음. UV4 장면 전부가 들어갔다 |
-| UP4a | 차이 표 대조 검사(`UeUiParityDifferenceTable` — policy `ue-ui-parity-tables` 규칙), 빠진 행 채움 | 헤더 항목과 47.6절 표의 짝이 같다. 도구 자체 시험의 양성·음성 통과 |
+| UP4a | 차이 표 대조 검사(`UeUiParityDifferenceTable` — policy 규칙 `ue-ui-parity-differences`), 빠진 행 채움 | 헤더 항목과 47.6절 표의 짝이 같다. 도구 자체 시험의 양성·음성 통과 |
 | UP4b | UV2 RenderTransform 무효화 결정과 시험(20.12절) | 결정이 20.12절에 있고 시험 통과 |
 | UP4c | 20.12절 남은 항목·10장 UR9 정리, UT1 판정 기록(9.1절), UV6 CPU 빈자리 단계 설계(48장) | 남은 차이가 모두 의도한 차이·기능 없음이고 근거 절이 있다. UV1–UV4, UV6 CPU 판정을 9.1절에 적는다. |
 
@@ -485,7 +487,8 @@ UE 기준값과 Rocks 결과가 다르면 다음 순서로 처리한다.
 
 **UP4 상세.**
 - **UP4a 차이 표 대조.** `Rocks.Tooling.Checks`의 `UeUiParityDifferenceTable.Check(root)`가 `UeParityDifferences.h`의 `ParityDifference` 항목(장면, 항목)과 47.6절 장면 표의 짝을 맞춘다. policy가 `UeUiParityTables.Check` 뒤에 부른다.
-  - 헤더는 `{"장면", "항목",` 으로 시작하는 줄을 읽는다(값 문자열·사유는 보지 않는다). 표는 47.6절의 `| 장면 | 항목 |` 머리 줄 다음부터 표가 끝날 때까지의 행이다.
+  - 헤더는 `KnownDifferenceTable` 본문의 `{"장면", "항목",` 항목을 줄을 넘어서도 읽는다(clang-format이 나눈 항목). 값 문자열·사유는 보지 않는다. 본문에서 `{`로 시작하지만 항목으로 읽지 못한 줄(이어 붙인 문자열 등)은 실패다 — 조용히 빠지지 않는다.
+  - 표는 `### 47.6` 제목부터 다음 `### ` 제목 앞까지에 있는 `| 장면 | 항목 |` 머리 줄 다음부터 표가 끝날 때까지의 행이다. 그 머리 줄은 문서 전체에 하나여야 하고 47.6절 안이어야 한다. 47장을 장별 폴더로 나누면(500줄 기준) 검사의 문서 경로와 47.6절 찾기 규칙을 함께 고친다.
   - 행의 짝은 장면 칸 이름 × 항목 칸 이름 전부다. 이름 사이 구분은 장면 `·`, 항목 backtick이다.
   - 위반: 헤더 항목에 맞는 행이 없음(헤더 줄을 가리킴), 행의 짝에 맞는 항목이 없음(문서 줄), 같은 짝이 헤더나 표에 두 번 나옴. 메시지는 영어다.
   - 이번에 빠진 행을 채운다: FrameDuringCapture `records.frameAfter`, DisableHolder `records.frame`(풀린 뒤 captor 두 번째 나감 — CaptureReleaseOver와 같은 원인).

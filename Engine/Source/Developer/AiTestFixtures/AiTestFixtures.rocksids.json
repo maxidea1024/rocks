@@ -80,6 +80,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ai_fixture::TestEqsGenerator::directions",
+      "id": "6f9b88288d5b4e6f80519f381bd8ab44",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ai_fixture::TestEqsGenerator::failCreate",
       "id": "8673a9d90bc1485995252fb141b12e1b",
       "aliases": [],

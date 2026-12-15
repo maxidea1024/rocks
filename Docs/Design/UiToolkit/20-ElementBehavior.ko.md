@@ -82,7 +82,7 @@
     - 활성 조상 중 아무도 키를 처리하지 않으면 창 단계(20.7절)가 navigation으로 바꾼다. UE에서는 초점 경로 맨 위의 `SWindow`가 같은 일을 한다.
     - `SetFocus`가 비활성 하위 트리를 거절하는 규칙은 그대로다. 쥐는 것은 이미 가진 초점뿐이다. UE `SetUserFocus`는 비활성 위젯에도 초점을 준다(47.6절 차이 표 `FocusDisabledDirect`).
     - 비활성 Element의 초점 외곽선은 그리지 않는다(활성이 돌아오면 원인대로 다시 그린다). Application이 배치 전 정리(`ReleaseInactiveTargets`)에서 끄고 켠다.
-    - 보유자에게 활성 변화를 알린다(UP3b 리뷰 M1). 키는 막힌 부분을 건너뛰지만 키 밖에서 오는 입력(IME 기록 — 19.2절)은 문맥으로 바로 간다. 그래서 같은 정리에서 바뀔 때마다 사용자별로 한 번 `Element::OnFocusHolderEnabledChanged(user, enabled)`를 부른다(같은 대상에 `SetFocus`를 다시 해 활성으로 돌아와도 부른다). IME 기록을 적용하는 `ProcessTextInput`은 적용 전에 이 정리를 앞당겨, 같은 메시지 펌프에서 비활성이 된 보유자가 기록보다 먼저 멈춘다(UP3b 재리뷰 L2). 알림 안의 `SetFocus`는 Busy다. `EditableText`는 비활성이 되면 조합을 버리고(값을 바꾸지 않는다 — 확정하지 않는다) IME를 끄며, 다시 활성이 되면 켠다. UE는 비활성 편집 상자에도 IME 문맥이 남는다 — 비활성 입력란이 값을 바꾸지 않게 하는 Rocks 결정이다.
+    - 보유자에게 활성 변화를 알린다(UP3b 리뷰 M1). 키는 막힌 부분을 건너뛰지만 키 밖에서 오는 입력(IME 기록 — 19.2절)은 문맥으로 바로 간다. 그래서 같은 정리에서 바뀔 때마다 사용자별로 한 번 `Element::OnFocusHolderEnabledChanged(user, enabled)`를 부른다(같은 대상에 `SetFocus`를 다시 해 활성으로 돌아와도 부른다). IME 기록을 적용하는 `ProcessTextInput`은 적용 전에 이 정리를 앞당겨, 같은 메시지 펌프에서 비활성이 된 보유자가 기록보다 먼저 멈춘다(UP3b 재리뷰 L2). 활성을 속성 묶음(`BindEnabled`)으로 정한 요소는 프레임의 묶음 평가에서 값이 바뀌므로, 그 전까지는 아직 활성이고 그 사이의 IME 기록을 받는다(값이 바뀌는 시점이 프레임이라는 묶음의 뜻 그대로다 — 즉시 막으려면 `SetEnabled`를 쓴다). 알림 안의 `SetFocus`는 Busy다. `EditableText`는 비활성이 되면 조합을 버리고(값을 바꾸지 않는다 — 확정하지 않는다) IME를 끄며, 다시 활성이 되면 켠다. UE는 비활성 편집 상자에도 IME 문맥이 남는다 — 비활성 입력란이 값을 바꾸지 않게 하는 Rocks 결정이다.
     - Tab 순서 목록에 없는 초점(비활성 보유자, Tab 멈춤이 아닌 초점 요소)은 Tab 순서 자리(활성 자식 앞 순회)에 끼워 거기서 출발한다. UE `ToNextFocusedPath`도 초점 위젯 자리에서 출발한다.
 
 ### 20.6 속성 갱신과 보이기 묶기(UW8d)
@@ -233,6 +233,7 @@
   - cache root 빠른 경로를 다시 쓰고, volatile Element만 다시 그린다.
   - volatile 여부 변경(`SetVolatile`·`SetForceVolatile`)은 그 Element만 Paint로 무효화한다(UE `SWidget::Invalidate`가 Volatility를 PaintAndVolatility로 넓히고 fast path는 그 위젯의 `UpdateFastPathVolatility`만 한다 — SWidget.cpp 1317–1359행). 그리기 계획 revision은 올리지 않는다. 대신 자신과 조상의 volatility revision을 올린다. cache root는 계획이 같고 volatility revision만 다르면 다시 기록하지 않고 항목의 `everyFrame`(자기 volatile 또는 부모 본문 항목의 `everyFrame`)과 volatile 목록만 트리 순서로 다시 계산한다. 형제는 다시 그리지 않는다. 다시 비volatile이 된 Element는 Paint 무효화로 한 번 더 기록되어 캐시에 최신 모양이 남는다.
   - 기본 경로(창 전체 cache 꺼짐)의 다시 그린 Element 수를 센다.
+  - **RenderTransform 변경(47장 UP4b에서 정함).** UE는 그 위젯에 `Layout | RenderTransform`을 걸고(`SWidget.cpp` 191행) fast path가 원하는 크기와 상관없이 부모에 Layout을 건다(`WidgetProxy.cpp` 164행 — 자식 기하는 부모 ArrangeChildren으로만 다시 얻는다). Rocks는 원하는 크기를 다시 재지 않고 배치만 다시 한다(`InvalidateArrangement` — 조상 사슬이 다시 배치하고 할당이 같은 형제는 건너뛴다). render 변환은 원하는 크기를 바꾸지 않으므로 결과 기하는 같고 처리 횟수만 다르다(의도한 차이 — 시험 `UiFramework_ParityRenderTransformRearrangesWithoutMeasure`).
   - 보이기 묶음 평가 순서(20.6절)와 Hidden 하위 트리 갱신을 본다.
 - **UV3 입력 라우팅.**
   - 전처리기 구간과 capture를 본다.
@@ -256,7 +257,6 @@
   - 규칙 6종, 사용자 2명, 비활성·접힘 Element 포함 장면을 본다.
 - **구현(UW8i) — 남은 항목.** 시험은 `BehaviorParityTests`(UV2 같은 값·보이기·크기 불변·cache root·volatile·기본 경로, UV3 tunnel·bubble·보이기 5종, UV4 Explicit·Custom·사용자 둘·tab 순서)와 단계별 시험(`FrameClockTests`·`HitOrderTests`·`DisabledHitTests`·`VisibilityBindingTests`·`KeyNavigationTests`·`NavigationSearchTests`·`StyleRegistryTests`)이다. 다음은 이 단계에서 시험하지 못했다.
   - 전처리기 구간과 IME 조합 중 게임 전처리기: 이 단계 때는 전처리기가 없었다. 전처리기는 44장에서 `Application::AddInputPreprocessor`로 들어왔다. 처리·미처리 구간은 47장 UP2 UE 실행 기준값으로 시험한다. IME 조합 중 게임 전처리기는 UE 화면 없는 실행에서 조합을 만들 수 없어 소스 근거 기준값으로 남긴다(47.7절).
-  - RenderTransform 변경: 지금은 자기 배치만 다시 한다(부모 재측정 없음). UE 무효화 사유 정규화(`EInvalidateWidgetReason`)와 대조해 부모 Layout이 맞는지 정한 뒤 시험한다.
   - modal 창: 기능이 생길 때 더한다.
 - **UE 실행 기준값(UD6).** UE 5.8로 빌드한 덤프 프로그램 결과는 UE 빌드 환경이 필요해 이 단계에서 만들지 않는다. 소스 근거 기준값만 둔다. 덤프는 UT1 판정 때 한다(10장 위험 목록에 남긴다). 설계는 47장이다.
 

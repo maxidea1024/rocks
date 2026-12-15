@@ -27,6 +27,13 @@ namespace rocks {
 
 namespace {
 
+// 방향·위치 목록에 하나를 더한다. 할당 실패는 질의 저장 실패로 알린다.
+void PushEqsDirection(EnvQueryInstance& query, Array<Vec3d>& values, const Vec3d& value) noexcept {
+    if (auto pushed = values.TryPushBack(value); !pushed) {
+        query.FailStorage(pushed.Error());
+    }
+}
+
 // --- Distance ---
 
 class DistanceRuntime final : public EnvQueryRuntimeTest {
@@ -163,7 +170,7 @@ private:
     static void Locations(EnvQueryInstance& query, const Guid& context, const Vec3d& item,
                           Array<Vec3d>& out) noexcept {
         if (EnvQueryInstance::IsContextPerItem(context)) {
-            (void)out.TryPushBack(item);
+            (void)PushEqsDirection(query, out, item);
         } else {
             (void)query.PrepareContext(context, out);
         }
@@ -175,13 +182,15 @@ private:
         if (line.mode == EnvDirectionMode::Rotation) {
             Array<Rotator<double>> rotations(query.ScratchAllocator());
             if (EnvQueryInstance::IsContextPerItem(line.rotation)) {
-                (void)rotations.TryPushBack(itemRotation);
+                if (auto pushed = rotations.TryPushBack(itemRotation); !pushed) {
+                    query.FailStorage(pushed.Error());
+                }
             } else {
                 (void)query.PrepareContext(line.rotation, rotations);
             }
 
             for (const Rotator<double>& rotation : rotations) {
-                (void)out.TryPushBack(rotation.Vector());
+                (void)PushEqsDirection(query, out, rotation.Vector());
             }
 
             return;
@@ -198,7 +207,7 @@ private:
             Locations(query, line.lineTo, item, to);
             for (const Vec3d& end : to) {
                 if (IsValidAiLocation(end)) {
-                    (void)out.TryPushBack(component_checks::SafeNormal(end - start));
+                    (void)PushEqsDirection(query, out, component_checks::SafeNormal(end - start));
                 }
             }
         }
