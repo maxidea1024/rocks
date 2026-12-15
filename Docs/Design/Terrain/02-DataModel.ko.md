@@ -145,6 +145,14 @@ component 단위 덮어쓰기(UE `ULandscapeComponent` — `LandscapeComponent.h
 
 UE `ULandscapeLayerInfoObject`와 같은 필드: `layerName`, `physicalMaterial`, `hardness`(0–1), `minimumCollisionRelevanceWeight`(0–1), spline 감쇠 변조(`texture`·`colorMask`·`tiling`·`bias`·`scale` — 6.4절), `layerUsageDebugColor`, `blendMethod`(`None`·`FinalWeightBlending`·`PremultipliedAlphaBlending`), `blendGroup`(Name). 새 layer info의 기본은 `TerrainSettings::defaultLayerInfoObject`가 있으면 그 사본이고, 없으면 `blendMethod` = `TerrainSettings::targetLayerDefaultBlendMethod`(None)다(UE `LandscapeSettings.h:128·165`). 구멍 layer는 엔진 콘텐츠 `/Engine/Terrain/HoleLayer`(이름 `Hole`)다(UE `VisibilityLayer` 대응).
 
+**TN2a 세부.**
+
+- 필드 배치는 UE를 따른다(`L/Classes/LandscapeLayerInfoObject.h:64–113·259–263`): `layerName`·`physicalMaterial`(`ObjectRef<PhysicalMaterial>` — UE 강한 참조)·`hardness`·`layerUsageDebugColor`·`blendMethod`·`blendGroup`은 모든 빌드, `minimumCollisionRelevanceWeight`와 spline 감쇠 변조 다섯(`splineFalloffModulationTexture` — `ObjectRef<Texture2D>`, `…ColorMask` — enum `TerrainSplineModulationColorMask` Red·Green·Blue·Alpha, 기본 Red, `…Tiling` 1(0.01 이상)·`…Bias` 0.5(0 이상)·`…Scale` 1(0 이상))은 `#if ROCKS_WITH_EDITOR_DATA` 안이다(UE `WITH_EDITORONLY_DATA` — 충돌 우세 layer 굽기와 spline 래스터가 에디터에서만 읽는다).
+- `Validate`: `hardness`·`minimumCollisionRelevanceWeight`는 유한한 [0, 1], spline 감쇠 변조 `tiling` ≥ 0.01·`bias` ≥ 0·`scale` ≥ 0(유한), `blendMethod`는 알려진 값. 어기면 `InvalidArgument`(UE는 편집기가 자른다 — Rocks는 PhysicalMaterial처럼 읽는 쪽이 거부한다).
+- 병합 입력 값: `MakePaintLayerBlend(out)`이 `layerInfo` = 이 에셋 id, `blendMethod`, `blendGroup`(UE `GetBlendGroup`처럼 PremultipliedAlphaBlending일 때만 값 — 아니면 빈 이름, `LandscapeLayerInfoObject.cpp:56–59`), `hole` = 이 에셋이 구멍 layer(`EngineTerrainHoleLayerId`)인지로 채운다. 대표 에셋이 아니면(id가 null) `InvalidArgument`.
+- 사용 표시 색: UE는 객체 경로 문자열(UTF-16) SHA-1의 앞 세 byte / 255, alpha 1로 만든다(`LandscapeLayerInfoObject.cpp:31–37` — 템플릿이 아닌 새 객체의 생성자). Rocks는 생성자에 경로가 없으므로 함수 `TerrainLayerInfo::MakeUsageDebugColor(path)`가 패키지 경로 UTF-8의 SHA-256(Core `Sha256`) 앞 세 byte / 255, alpha 1을 돌려준다(값은 UE와 다르다 — 해시 함수와 문자열 부호화가 다르고, 색을 고르는 규칙만 같다). 필드 기본은 (0, 0, 0, 0)이고(UE 템플릿 값과 구멍 layer 값 — `L/Private/Landscape.cpp:1807`), 새 layer info를 만드는 곳(TN8 Create Layer Info·새 지형 만들기 TN2d)이 `ApplyNewLayerInfoDefaults(settings, path)`로 이 색과 `blendMethod` 기본을 채운다.
+- 구멍 layer 엔진 콘텐츠: `asset-new TerrainLayerInfo /Engine/Terrain/HoleLayer layerName=Hole`으로 만든 에디터 패키지를 커밋하고 그 id를 상수 `EngineTerrainHoleLayerId`(`Terrain/TerrainEngineAssetIds.h`)로 둔다. 다른 필드는 기본값이다(사용 표시 색 (0, 0, 0, 0)). 패키지 형식 판을 올릴 때는 TNR16(`asset-new --asset-id`)으로 같은 id에 다시 만든다.
+
 섞기 값(리플렉션 enum `TerrainLayerBlendMethod`와 병합 입력 값 `TerrainPaintLayerBlend` — `layerInfo` 에셋 id·`blendMethod`·`blendGroup`·`hole`)은 TN1a에, 에셋 타입(나머지 필드 포함)·구멍 layer 엔진 콘텐츠는 TN2에 둔다. 병합(TN1)·우세 layer(TN3)·구멍 렌더(TN4)가 앞서 쓰기 때문이다. TN8은 TargetLayers 패널과 "Create Layer Info" 화면만 더한다(10.1절).
 
 ### 2.7 `TerrainInfo`와 `TerrainWorldSubsystem`
