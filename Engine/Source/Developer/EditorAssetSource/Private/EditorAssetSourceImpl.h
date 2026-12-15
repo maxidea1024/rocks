@@ -11,6 +11,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <EditorAssetSource/EditorAssetSource.h>
 #include <EditorAssetSource/EditorAssetSourceClient.h>
+#include <EditorAssetSource/EditorAssetSourceListener.h>
 
 // 원천 상태와 준비 표다(Docs/Design/AssetSystem 22.4절 5 "AS5d2 세부").
 namespace rocks {
@@ -65,13 +66,21 @@ struct EditorPrepareHandleSlot {
     bool ready = false;
 };
 
+// listener 표 칸이다(AS5e1 — listener가 null이면 빈 칸).
+struct EditorListenerSlot {
+    // 칸을 쓸 때마다 오른다(NextEditorSlotGeneration).
+    uint32 generation = 0;
+    EditorAssetSourceListener* listener = nullptr;
+};
+
 // 원천 상태다(Initialize가 만들고 원천이 파괴할 때 놓는다). 멤버 순서가 파괴 순서를 정한다: client·
 // 패키지 집합이 루트 잠금보다 먼저 파괴된다(선언의 역순).
 struct EditorAssetSource::Impl {
     explicit Impl(Allocator& owner) noexcept
         : allocator(owner), profile(owner), settings(owner), header(owner), record(owner),
           root(owner), verified(owner), classDefaults(owner), judge(owner), handles(owner),
-          freeHandles(owner), records(owner), freeRecords(owner), clients(owner) {
+          freeHandles(owner), records(owner), freeRecords(owner), listeners(owner),
+          listenerOrder(owner), clients(owner) {
     }
 
     Allocator& allocator;
@@ -100,6 +109,13 @@ struct EditorAssetSource::Impl {
     ErrorCode broken = ErrorCode::None;
     // 누계와 마지막 준비다(Describe).
     EditorAssetSourceStats totals;
+    // listener 칸과 부르는 순서(더한 순서의 칸 번호)다(AS5e1).
+    Array<EditorListenerSlot> listeners;
+    Array<uint32> listenerOrder;
+    // 성공한 CreateClient가 한 번이라도 있었는지다(그 뒤 AddListener 거부).
+    bool clientCreated = false;
+    // listener를 부르는 중인지다(재진입 — 중첩 없음).
+    bool inListener = false;
     CookRootLock cookLock;
     UniquePtr<EditorPackageSet> packages;
     Array<UniquePtr<EditorAssetSourceClient>> clients;
@@ -112,6 +128,24 @@ bool OnEditorSourceThread(const EditorAssetSource::Impl& impl) noexcept;
 
 // 소유 스레드가 아니면 platform::Fatal이다(값을 돌려주지 않는 함수·접근자).
 void RequireEditorSourceThread(const EditorAssetSource::Impl& impl) noexcept;
+
+// listener 호출 중이면 platform::Fatal이다(값을 돌려주지 않는 상태 변경 — 22.4.1 재진입).
+void RequireOutsideEditorListener(const EditorAssetSource::Impl& impl) noexcept;
+
+// 붙은 listener가 있는지다.
+inline bool HasEditorListeners(const EditorAssetSource::Impl& impl) noexcept {
+    return !impl.listenerOrder.IsEmpty();
+}
+
+// listener들에 OnPrepared를 더한 순서로 부른다(호출 중 표지를 세운다).
+void NotifyEditorPrepared(EditorAssetSource::Impl& impl,
+                          const CookArtifactRequest& request) noexcept;
+
+// listener들에 OnEntriesChanged를 더한 순서로 부른다(호출 중 표지를 세운다).
+void NotifyEditorEntriesChanged(EditorAssetSource::Impl& impl,
+                                const EditorAssetSourceClient& client,
+                                Span<const CookedManifestEntry* const> removed,
+                                Span<const CookedManifestEntry* const> added) noexcept;
 
 // client Begin 본문이다(22.4절 5 "AS5d2 세부" Begin 순서).
 Result<AssetPrepareHandle> BeginEditorPrepare(EditorAssetSource::Impl& impl,

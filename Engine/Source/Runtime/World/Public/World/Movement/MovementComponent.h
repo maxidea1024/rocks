@@ -312,6 +312,9 @@ public:
     bool ShouldSkipUpdate() const noexcept;
 
 protected:
+    // 재생성 뒤 native handle 옮기기(ScriptRuntime 28장 32.65절 c5d2-D2 표).
+    uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
+
     Result<void> OnRegister() noexcept override;
     // 갱신 대상의 physicsVolumeChanged 구독을 푼다.
     void OnUnregister() noexcept override;

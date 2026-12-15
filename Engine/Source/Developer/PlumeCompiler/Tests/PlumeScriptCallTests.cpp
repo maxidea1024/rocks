@@ -408,9 +408,24 @@ TEST(PlumeCompiler_ScriptCallAliasNamespaces) {
         CHECK(static_cast<bool>(compiled.particleLayout.FindVariable("Particles.M.T")));
     }
 
-    // StackContext.Age는 입자 단계 Particles.Age다.
+    {
+        // StackContext.Age는 입자 단계 Particles.Age다.
+        ScriptDoc callee(env);
+        CallCopyModule(callee, "StackContext.Age", StringView());
+        ScriptLibrary scripts;
+        scripts.Add(CallScriptId(1), callee);
+        ScriptDoc doc(env);
+        doc.scripts = &scripts;
+        const CallStage stage = CallSimpleStage(doc, "M", CallScriptId(1));
+        const PlumeCompiledScript compiled = CallCompile(doc, stage.output);
+        REQUIRE(compiled.succeeded);
+        CHECK(CallRunAge(compiled, 0) == CallAliasValue);
+    }
+
+    // StackContext.Previous.Age는 수식 속성 Particles.Previous.Age다(PU4d2): 모듈이 앞서 Age를
+    // 써도 읽는 값은 시작 값이다.
     ScriptDoc callee(env);
-    CallCopyModule(callee, "StackContext.Age", StringView());
+    CallCopyModule(callee, "StackContext.Age", "StackContext.Previous.Age");
     ScriptLibrary scripts;
     scripts.Add(CallScriptId(1), callee);
     ScriptDoc doc(env);
@@ -418,7 +433,8 @@ TEST(PlumeCompiler_ScriptCallAliasNamespaces) {
     const CallStage stage = CallSimpleStage(doc, "M", CallScriptId(1));
     const PlumeCompiledScript compiled = CallCompile(doc, stage.output);
     REQUIRE(compiled.succeeded);
-    CHECK(CallRunAge(compiled, 0) == CallAliasValue);
+    CHECK(static_cast<bool>(compiled.particleLayout.FindVariable("Particles.Previous.Age")));
+    CHECK(CallRunAge(compiled, 1) == CallAgeIn(1));
 }
 
 TEST(PlumeCompiler_ScriptCallStageModuleNameIsDefault) {

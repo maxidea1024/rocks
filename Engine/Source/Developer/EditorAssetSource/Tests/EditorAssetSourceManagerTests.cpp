@@ -2,6 +2,7 @@
 
 #include <AssetRuntime/AssetManager.h>
 #include <EditorAssetSource/EditorAssetSourceClient.h>
+#include <EditorAssetSource/EditorAssetSourceListener.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
@@ -146,6 +147,36 @@ AssetRequest ManagerRequestOf(uint64 id) noexcept {
     return request;
 }
 
+// OnEntriesChanged 안에서 AssetManager를 부른다(준비자 Pump 안 — 콜백 표지).
+class ManagerProbeListener final : public EditorAssetSourceListener {
+public:
+    void OnPrepared(const CookArtifactRequest&) noexcept override {
+    }
+
+    void OnEntriesChanged(const EditorAssetSourceClient&, Span<const CookedManifestEntry* const>,
+                          Span<const CookedManifestEntry* const>) noexcept override {
+        ++calls;
+        // client 파괴의 removed는 AssetManager가 끝난 뒤다(manager를 비워 둔다).
+        if (manager == nullptr) {
+            return;
+        }
+
+        requestError = manager->RequestAsset(ManagerRequestOf(LeafId)).Error();
+        blockingError =
+            manager->LoadBlocking(ManagerRequestOf(LeafId), "EditorSource.Listener").Error();
+        auto found = manager->FindByPath(BaseHint);
+        foundBase = found && found.Value() == FixedId(BaseId);
+        typed = static_cast<bool>(manager->AssetType(FixedId(BaseId)));
+    }
+
+    AssetManager* manager = nullptr;
+    uint32 calls = 0;
+    ErrorCode requestError = ErrorCode::None;
+    ErrorCode blockingError = ErrorCode::None;
+    bool foundBase = false;
+    bool typed = false;
+};
+
 // 원천·client·AssetManager 한 벌이다(AssetManager가 먼저 사라진다 — client를 빌린다).
 struct ManagerSourceRig {
     explicit ManagerSourceRig(SourceScene& owner) noexcept
@@ -161,6 +192,10 @@ struct ManagerSourceRig {
             source->DestroyClient(*client);
         }
 
+        if (token.generation != 0) {
+            source->RemoveListener(token);
+        }
+
         source.Reset();
     }
 
@@ -171,6 +206,15 @@ struct ManagerSourceRig {
         }
 
         source = Move(made.Value());
+        if (listener != nullptr) {
+            auto added = source->AddListener(*listener);
+            if (!added) {
+                return false;
+            }
+
+            token = added.Value();
+        }
+
         auto created = source->CreateClient();
         if (!created) {
             return false;
@@ -196,6 +240,10 @@ struct ManagerSourceRig {
         manager = Move(started.Value());
         return manager->Initialize().IsOk();
     }
+
+    // Open 전에 두면 client보다 먼저 붙인다(소멸 때 client 파괴 뒤 뗀다).
+    EditorAssetSourceListener* listener = nullptr;
+    EditorAssetSourceListenerToken token{};
 
     // id를 callback 하나로 요청한다(실패하면 빈 티켓).
     LoadTicket Request(uint64 id, ManagerReady& ready) noexcept {
@@ -573,6 +621,34 @@ TEST(EditorAssetSource_ManagerBrokenSource) {
                   .Error() == ErrorCode::OutOfMemory);
         leaf.leases.Clear();
     }
+}
+
+// listener 안(준비자 Pump 안 — AssetManager 콜백 표지)의 AssetManager 상태 변경(RequestAsset·
+// LoadBlocking)은 WrongContext이고 조회(FindByPath·AssetType)는 된다(22.4.1 재진입).
+TEST(EditorAssetSource_ManagerListenerContext) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SourceScene scene(env, "source-manager-listener");
+    REQUIRE(scene.ready);
+    ManagerProbeListener listener;
+    ManagerSourceRig rig(scene);
+    rig.listener = &listener;
+    REQUIRE(rig.Open(scene.Config()));
+    listener.manager = rig.manager.Get();
+    ManagerReady ready(env.allocator);
+    {
+        LoadTicket ticket = rig.Request(VillainId, ready);
+        REQUIRE(ticket.IsValid());
+        REQUIRE(rig.Drive(ready, true));
+    }
+
+    CHECK(ready.error == ErrorCode::None);
+    CHECK(listener.calls == 1);
+    CHECK(listener.requestError == ErrorCode::WrongContext);
+    CHECK(listener.blockingError == ErrorCode::WrongContext);
+    CHECK(listener.foundBase && listener.typed);
+    CHECK(!rig.HasEntry(LeafId));
+    listener.manager = nullptr;
 }
 
 } // namespace rocks::test::editor_asset_source_manager_tests_file

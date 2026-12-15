@@ -32,12 +32,21 @@ constexpr StringView SchemaText =
 { "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true }
 ] })";
 
-// 첫 revision: Walker는 Actor에서 바로 나온다. Gone은 다음 revision이 지운다(거부 시험).
-constexpr StringView ProgramV1 = R"(class Walker : Actor {
-    var Steps: int = 0;
+// 첫 revision: Walker는 Actor에서 바로 나온다. Gone은 다음 revision이 지운다(거부 시험). 종료
+// hook(Disable)은 다음 revision이 바꾸는 struct Pace 값을 자기 필드에 쓴다(28장 32.66절 c5e-D1 —
+// 값 타입 새 revision이 등록된 동안의 종료 hook과 거부 되돌리기).
+constexpr StringView ProgramV1 = R"(struct Pace {
+    var Step: int = 1;
+}
 
+class Walker : Actor {
+    var Steps: int = 0;
+    var Last = Pace();
     on Tick() {
         Steps += 1;
+    }
+    on Disable() {
+        Last = Pace(Step: Steps + 10);
     }
 }
 
@@ -46,21 +55,33 @@ class Gone : Actor {
 }
 )";
 
-// Walker의 기반을 새 Sparks 클래스 Base로 바꾸고 Gone을 지운 revision이다(R3 — 재생성).
-constexpr StringView ProgramRebase = R"(open class Base : Actor {
+// Walker의 기반을 새 Sparks 클래스 Base로 바꾸고 Gone을 지우고 Pace에 필드를 더한 revision이다(R3
+// — 재생성, 값 타입 새 revision).
+constexpr StringView ProgramRebase = R"(struct Pace {
+    var Step: int = 1;
+    var Gait: int = 2;
+}
+
+open class Base : Actor {
     var Level: int = 7;
 }
 
 class Walker : Base {
     var Steps: int = 0;
-
+    var Last = Pace();
     on Tick() {
         Steps += 1;
+    }
+    on Disable() {
+        Last = Pace(Step: Steps + 10);
     }
 }
 )";
 
 constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Pace", "id": "00000000000000000000000000000f04", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Pace.Step", "id": "00000000000000000000000000000f14", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Walker.Last", "id": "00000000000000000000000000000f15", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Main.Walker", "id": "00000000000000000000000000000f01", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Main.Gone", "id": "00000000000000000000000000000f02", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Walker.Steps", "id": "00000000000000000000000000000f11", "aliases": [], "retired": false },
@@ -68,6 +89,10 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 ] })json";
 
 constexpr StringView RebaseManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Pace", "id": "00000000000000000000000000000f04", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Pace.Step", "id": "00000000000000000000000000000f14", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Pace.Gait", "id": "00000000000000000000000000000f16", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Walker.Last", "id": "00000000000000000000000000000f15", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Main.Walker", "id": "00000000000000000000000000000f01", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Main.Base", "id": "00000000000000000000000000000f03", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Walker.Steps", "id": "00000000000000000000000000000f11", "aliases": [], "retired": false },
@@ -78,6 +103,8 @@ constexpr TypeId WalkerType{0, 0xf01};
 constexpr TypeId GoneType{0, 0xf02};
 constexpr Guid StepsId{0, 0xf11};
 constexpr Guid LevelId{0, 0xf13};
+constexpr Guid StepId{0, 0xf14};
+constexpr Guid LastId{0, 0xf15};
 
 const WorldSubsystemType ScriptOnly[] = {ScriptWorldSubsystem::Type()};
 
@@ -169,6 +196,15 @@ struct Fixture {
         const sparks::BytecodeModule* const program[] = {rebased};
         reason.Clear();
         return share.ReloadModules(program, sparks::VmReloadExecutions::Cancel, reason);
+    }
+
+    // object의 Last.Step이다(없으면 -1).
+    int64 LastStep(Place& place, ObjectHandle object) noexcept {
+        FieldValue value(allocator);
+        const PathStep steps[] = {PathStep{LastId}, PathStep{StepId}};
+        auto read = PathRead(place.world->Objects(), place.world->Access(), object,
+                             PropertyPath{Span<const PathStep>(steps, 2)}, value);
+        return read ? value.signedInteger : -1;
     }
 
     int64 Int(Place& place, ObjectHandle object, Guid id) noexcept {
@@ -276,6 +312,8 @@ TEST(ScriptWorld_ShareRegenerationRollsBackWhenInnerRefuses) {
     CHECK(fixture.Int(fixture.main, again, StepsId) == 1);
     CHECK(fixture.Int(fixture.main, again, LevelId) == -1); // 옛 revision — Base 필드가 없다
     CHECK(fixture.types.Acquire(GoneType).IsOk());
+    // 종료 hook이 쓴 Last는 캡처 뒤라 옮기지 않는다 — 다시 만든 Walker는 캡처 값(기본 1)이다.
+    CHECK(fixture.LastStep(fixture.main, again) == 1);
 
     REQUIRE(fixture.Tick(fixture.main));
     REQUIRE(fixture.Tick(fixture.side));

@@ -1256,8 +1256,8 @@ TEST(AssetDuplicate_RemapRejectsValueGraphBody) {
 // id가 표의 사본 id가 아니면(발급 요청 포함) InvalidArgument이고 hook을 부르지 않으며 아무것도
 // 쓰지 않는다. 값 그래프 대표(TestAsset에 표지)
 // 사본이 함께 복사한 일반 에셋(Base — BaseGameAsset) 사본을 Hard로 가리키면 묶음이 없을 때는
-// Unsupported, 묶음이 있으면 쓴다. 값 그래프 대표 사본(Hero 사본)을 Hard로 가리키면 묶음이 있어도
-// Unsupported(related = 그 사본)다.
+// Unsupported, 묶음이 있으면 쓴다. 값 그래프 대표 사본(Hero 사본)을 Hard로 가리켜도 묶음이 있으면
+// 집합은 거부하지 않는다(PA1f3b3 — 복제 hook이 판정하고, 시험 hook은 받는다).
 TEST(AssetDuplicate_GroupContext) {
     constexpr uint64 BaseCopyId = 0xf71;
     constexpr uint64 HeroCopyId = 0xf72;
@@ -1347,13 +1347,22 @@ TEST(AssetDuplicate_GroupContext) {
 
     CHECK(baseCopied);
 
-    // Villain 사본은 값 그래프 대표 Hero의 사본을 Hard로 가리킨다: 묶음이 있어도 Unsupported.
-    failure = AssetDiagnostic{};
+    // Villain 사본은 값 그래프 대표 Hero의 사본을 Hard로 가리킨다: 묶음이 있으면 집합은 받고 hook이
+    // 묶음을 본다(의존 표도 Hero 사본).
     AssetDuplicateRequest villain{"/Game/Villain", "/Game/Kit/Villain", villainCopy, table};
     villain.group = &group;
-    auto refused = service.Duplicate(scene.lock, villain, result, nullptr, &failure);
-    CHECK(!refused && refused.Error() == ErrorCode::Unsupported && failure.related == heroCopy);
-    CHECK(!scene.files.Has("Content/Kit/Villain.rasset"));
+    REQUIRE(service.Duplicate(scene.lock, villain, result));
+    CHECK(result.id == villainCopy && scene.files.Has("Content/Kit/Villain.rasset"));
+    CHECK(groupHookCalls == 3 && hookedGroup == &group && hookedAsset == villainCopy);
+    auto villainRead = ReadFile(env, scene, "Content/Kit/Villain.rasset");
+    REQUIRE(villainRead);
+    bool heroCopied = false;
+    for (const PackageDependencyEntry& entry : villainRead.Value().dependencies) {
+        heroCopied =
+            heroCopied || (entry.asset == heroCopy && entry.kind == PackageDependencyKind::Hard);
+    }
+
+    CHECK(heroCopied);
     CHECK(Matches(env, scene, service.Index()));
 }
 

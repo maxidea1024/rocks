@@ -318,6 +318,12 @@ EditorAssetSource::~EditorAssetSource() {
                    "EditorAssetSource destroyed while {Count} clients remain",
                    impl_->clients.Size());
     }
+
+    if (!impl_->listenerOrder.IsEmpty()) {
+        Log::Fatal(detail::LogEditorAssetSource,
+                   "EditorAssetSource destroyed while {Count} listeners remain",
+                   impl_->listenerOrder.Size());
+    }
 }
 
 Result<void> EditorAssetSource::Initialize(const EditorAssetSourceConfig& config) noexcept {
@@ -362,6 +368,10 @@ Result<EditorAssetSourceClient*> EditorAssetSource::CreateClient() noexcept {
         return Result<EditorAssetSourceClient*>::Failure(ErrorCode::WrongThread);
     }
 
+    if (impl_->inListener) {
+        return Result<EditorAssetSourceClient*>::Failure(ErrorCode::WrongContext);
+    }
+
     if (auto reserved = impl_->clients.TryReserve(impl_->clients.Size() + 1); !reserved) {
         return Result<EditorAssetSourceClient*>::Failure(reserved.Error());
     }
@@ -374,6 +384,7 @@ Result<EditorAssetSourceClient*> EditorAssetSource::CreateClient() noexcept {
 
     EditorAssetSourceClient* client = made.Value().Get();
     (void)impl_->clients.TryPushBack(Move(made.Value()));
+    impl_->clientCreated = true;
     return Result<EditorAssetSourceClient*>::Success(client);
 }
 
@@ -383,6 +394,7 @@ void EditorAssetSource::DestroyClient(EditorAssetSourceClient& client) noexcept 
     }
 
     detail::RequireEditorSourceThread(*impl_);
+    detail::RequireOutsideEditorListener(*impl_);
     for (usize at = 0; at < impl_->clients.Size(); ++at) {
         if (impl_->clients[at].Get() != &client) {
             continue;
@@ -395,6 +407,7 @@ void EditorAssetSource::DestroyClient(EditorAssetSourceClient& client) noexcept 
                        handles);
         }
 
+        client.ReportDestroyed();
         // 줄이기라 할당하지 않는다.
         (void)impl_->clients.TryRemoveAt(at, 1);
         return;
@@ -410,6 +423,10 @@ Result<void> EditorAssetSource::Tick() noexcept {
 
     if (!detail::OnEditorSourceThread(*impl_)) {
         return Result<void>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (impl_->inListener) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
     return detail::TickEditorSource(*impl_);

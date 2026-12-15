@@ -394,9 +394,18 @@ bool World::AdvanceComponents(ObjectHandle actor) noexcept {
 
         bool externalFault = false;
         auto advanced = AdvanceComponent(actor, slot.component, &externalFault);
-        (void)advanced;
         if (externalFault) {
             return true;
+        }
+
+        // 외부 통로 fault는 그 경로가 로그를 낸다. 나머지 실패는 정리된 component다(ScriptRuntime
+        // 28장 32.64절 c5c4-D4 — 조용히 사라지지 않게).
+        if (!advanced) {
+            LogContextScope context("World", Name());
+            Log::Warning(LogWorld,
+                         "Component #{Component} of Actor #{Actor} could not finish spawning and "
+                         "was removed ({Error})",
+                         slot.component.slot, actor.slot, ErrorCodeName(advanced.Error()));
         }
     }
 }

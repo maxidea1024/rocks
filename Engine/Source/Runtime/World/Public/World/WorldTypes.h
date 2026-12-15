@@ -14,6 +14,32 @@ class World;
 class Actor;
 class Component;
 
+// 같은 재생성 묶음의 옛 → 새 객체(Actor·component)다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md
+// 32.38절·32.63절). 묶음 밖 객체는 그대로 돌려준다.
+using ActorRegenerationRemap = ObjectHandle (*)(void* user, ObjectHandle old) noexcept;
+
+// handle 하나를 remap으로 옮긴다(RemapRegenerationHandles 재정의용 — 바꿨으면 1, 아니면 0).
+inline uint32 RemapRegenerationHandle(ObjectHandle& handle, ActorRegenerationRemap remap,
+                                      void* user) noexcept {
+    if (handle.IsNull()) {
+        return 0;
+    }
+
+    const ObjectHandle mapped = remap(user, handle);
+    if (mapped == handle) {
+        return 0;
+    }
+
+    handle = mapped;
+    return 1;
+}
+
+// 재생성 handle 옮기기의 World 장부 밖 객체 listener다(World::AddRegenerationHandleListener —
+// ScriptRuntime 28장 32.65절 c5d2-D3). owner는 등록할 때 준 값, remap·user는 옮김 표다. 자기가
+// 가진 handle마다 RemapRegenerationHandle을 부르고 바꾼 수를 돌려준다.
+using RegenerationHandleListener = uint32 (*)(void* owner, ActorRegenerationRemap remap,
+                                              void* user) noexcept;
+
 // Actor의 수명 단계다. 존재(Constructed)·초기화 완료(Initialized)·게임플레이 참여(Playing)·파괴
 // 대기(PendingDestroy)를 구분한다. 활성/비활성(enabled)은 이 단계와 별개 플래그다.
 enum class ActorState : uint8 {

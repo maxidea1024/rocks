@@ -918,4 +918,26 @@ double PhysicsConstraintComponent::GetCurrentSwing2() const noexcept {
     return CurrentAngle(Angle::Swing2);
 }
 
+uint32 PhysicsConstraintComponent::RemapRegenerationHandles(ActorRegenerationRemap remap,
+                                                            void* user) noexcept {
+    // 직접 준 대상은 값을 옮기고, 묶인 대상(구독·joint)이 재생성됐으면 다시 찾아 새 body를
+    // 기다린다(UE InitComponentConstraint — 옛 body의 joint는 이어 쓸 수 없다).
+    uint32 changed = SceneComponent::RemapRegenerationHandles(remap, user);
+    for (ObjectHandle& component : overrideComponents_) {
+        changed += RemapRegenerationHandle(component, remap, user);
+    }
+
+    bool moved = false;
+    for (const ObjectHandle target : targets_) {
+        moved = moved || (!target.IsNull() && remap(user, target) != target);
+    }
+
+    if (moved) {
+        InitComponentConstraint();
+        ++changed;
+    }
+
+    return changed;
+}
+
 } // namespace rocks

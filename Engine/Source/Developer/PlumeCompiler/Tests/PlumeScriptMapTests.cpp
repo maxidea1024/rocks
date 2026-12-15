@@ -210,24 +210,9 @@ TEST(PlumeCompiler_ScriptMapSpawnReadsDefaults) {
 }
 
 TEST(PlumeCompiler_ScriptMapUnsupportedReads) {
-    // Particles.Initial.·Previous. 이름공간과 생성 단계의 Particles.ID는 아직 없다(PU4c).
+    // 생성 단계의 Particles.ID는 아직 없다(PU4c). Initial.·Previous. 수식은
+    // PlumeScriptModifierTests가 맡는다.
     ScriptEnv env;
-    {
-        ScriptDoc doc(env);
-        const MapAgeGraph graph =
-            MapReadIntoAge(doc, "Particles.Initial.Age", "float", PlumeScriptRole::ParticleUpdate);
-        CHECK(OnlyMessage(doc.Compile(graph.output, PlumeScriptRole::ParticleUpdate),
-                          PlumeCompileMessageCode::UnsupportedFeature, "Particles.Initial.Age"));
-    }
-
-    {
-        ScriptDoc doc(env);
-        const MapAgeGraph graph =
-            MapReadIntoAge(doc, "Particles.Previous.Age", "float", PlumeScriptRole::ParticleUpdate);
-        CHECK(OnlyMessage(doc.Compile(graph.output, PlumeScriptRole::ParticleUpdate),
-                          PlumeCompileMessageCode::UnsupportedFeature, "Particles.Previous.Age"));
-    }
-
     ScriptDoc doc(env);
     const MapAgeGraph graph =
         MapReadIntoAge(doc, "Particles.ID", "id", PlumeScriptRole::ParticleSpawn);

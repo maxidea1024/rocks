@@ -327,8 +327,20 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
     remap.table = &context.table;
     remap.soft = context.group != nullptr ? context.group->Table()
                                           : Span<const PackageAssetRemap>(selfRewrite);
-    for (const ObjectHandle reference : references) {
+    for (usize slot = 0; slot < references.Size(); ++slot) {
+        const ObjectHandle reference = references[slot];
         if (reference.IsNull()) {
+            // 미해결 import를 null로 저장한 칸이다. 묶음이 있으면 그 대상이 묶음 prefab(배치
+            // 원형)인지 가를 수 없다 — hook은 import id를 보지 못한다(16.39.2절 G4, PA1f3c가
+            // 판정을 배치 원형 id로 옮기며 없앤다).
+            if (context.group != nullptr) {
+                Log::Error(LogLevelDuplicate,
+                           "Level {Level} has an empty hard dependency slot {Slot}; a group copy "
+                           "cannot tell whether it was a prefab copied in the same group",
+                           original.value, static_cast<uint64>(slot));
+                return Result<void>::Failure(ErrorCode::Unsupported);
+            }
+
             continue;
         }
 
@@ -347,8 +359,49 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
             return Result<void>::Failure(pointer.Error());
         }
 
-        if (!remap.assets.TryPushBack(DuplicateAsset{pointer.Value()->Id(), reference})) {
+        const AssetId target = pointer.Value()->Id();
+        if (!remap.assets.TryPushBack(DuplicateAsset{target, reference})) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        // 묶음 값 그래프 대표(prefab — 배치 원형)를 Hard로 가리키면 배치 Entity·주소·baseRevision을
+        // 그 기록으로 바꿔야 한다 — 레벨 배치 기록 잇기(16.39.2절 G9, PA1f3c) 전에는 받지
+        // 않는다(집합은 묶음이 있으면 거부하지 않는다 — G4).
+        if (context.group == nullptr || context.group->CopyOf(target).IsNull()) {
+            continue;
+        }
+
+        TypeId type{};
+        {
+            auto lease = registry.AcquireType(context.access, reference);
+            if (!lease) {
+                Log::Error(LogLevelDuplicate,
+                           "Level {Level} could not read the type of hard dependency {Target}: "
+                           "{Error}",
+                           original.value, target.value, ErrorCodeName(lease.Error()));
+                return Result<void>::Failure(lease.Error());
+            }
+
+            type = lease.Value().Id();
+        }
+
+        auto graph = context.table.IsValueGraphRepresentative(type);
+        if (!graph) {
+            Log::Error(LogLevelDuplicate,
+                       "Level {Level} could not tell whether hard dependency {Target} is a value "
+                       "graph asset: {Error}",
+                       original.value, target.value, ErrorCodeName(graph.Error()));
+            return Result<void>::Failure(graph.Error());
+        }
+
+        if (graph.Value()) {
+            Log::Error(
+                LogLevelDuplicate,
+                "Level {Level} holds asset {Target} as a hard dependency, which is copied in "
+                "the same group; group copies of levels that place copied prefabs are not "
+                "supported yet",
+                original.value, target.value);
+            return Result<void>::Failure(ErrorCode::Unsupported);
         }
     }
 

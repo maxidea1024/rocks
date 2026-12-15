@@ -707,4 +707,26 @@ bool MovementComponent::ShouldSkipUpdate() const noexcept {
     return !movable || !movable.Value();
 }
 
+uint32 MovementComponent::RemapRegenerationHandles(ActorRegenerationRemap remap,
+                                                   void* user) noexcept {
+    // 갱신 대상은 구독·Tick 간선이 묶여 있어 setter로 새 대상에 다시 건다(옛 대상의 구독은 옛
+    // 객체와 함께 사라졌다 — SetUpdatedComponent의 옛 대상 정리는 끝난 객체에 아무것도 하지
+    // 않는다). overlapIgnoreActors_는 OverlapTest마다 다시 채운다.
+    uint32 changed = Component::RemapRegenerationHandles(remap, user);
+    ObjectHandle updated = updatedComponent_;
+    if (RemapRegenerationHandle(updated, remap, user) == 0) {
+        return changed;
+    }
+
+    if (auto set = SetUpdatedComponent(updated); !set) {
+        Log::Warning(LogWorld,
+                     "Movement component #{Movement} could not follow its regenerated updated "
+                     "component #{Updated}; it stops moving ({Error})",
+                     Handle().slot, updated.slot, ErrorCodeName(set.Error()));
+        (void)SetUpdatedComponent({});
+    }
+
+    return changed + 1;
+}
+
 } // namespace rocks
