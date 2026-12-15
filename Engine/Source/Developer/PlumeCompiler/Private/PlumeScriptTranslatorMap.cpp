@@ -50,13 +50,17 @@ int32 PlumeScriptTranslator::FindStatic(Name name, int32 fallback) const noexcep
 }
 
 bool PlumeScriptTranslator::Discarded(Name name) const noexcept {
-    for (const Name discarded : request_.discardedAttributes) {
-        if (discarded == name) {
-            return true;
+    return FindDiscarded(name) != nullptr;
+}
+
+const PlumeScriptAttribute* PlumeScriptTranslator::FindDiscarded(Name name) const noexcept {
+    for (const PlumeScriptAttribute& discarded : request_.discardedAttributes) {
+        if (discarded.name == name) {
+            return &discarded;
         }
     }
 
-    return false;
+    return nullptr;
 }
 
 const FrontAttribute* PlumeScriptTranslator::FindAttribute(Name name) const noexcept {

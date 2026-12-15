@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-ST10(09장)의 기준이다. 편집 World를 복제해 에디터 안에서 게임을 돌리는 Tryout(UE Play In Editor — 전체 계획 22.6절, 이름은 같은 문서 1.15절)을 Strata에 단다. 상태: 개정 15(2026-12-15 — ES4b 리뷰: 문맥 lane 묶음). 개정 14(2026-12-15 — ES4b 맞춤: Tryout 설정 문맥과 EngineAssets). 개정 13(2026-12-15 — Build가 모든 실패를 기록, 셸 기록 뺌). 개정 12(2026-12-15 — SP-AS5 설계 확정에 맞춤: AssetManager는 Engine마다, 원천 하나 공유). 개정 11(2026-12-15 — ST10f 게임 시작 설명 연결). 개정 10(2026-12-12 — 설계와 교차 검증 반영, ST10b1·ST10b2·ST10b3·ST10c 끝).
+ST10(09장)의 기준이다. 편집 World를 복제해 에디터 안에서 게임을 돌리는 Tryout(UE Play In Editor — 전체 계획 22.6절, 이름은 같은 문서 1.15절)을 Strata에 단다. 상태: 개정 16(2026-12-16 — 디버그 pause 분리 반영). 개정 15(2026-12-15 — ES4b 리뷰: 문맥 lane 묶음). 개정 14(2026-12-15 — ES4b 맞춤: Tryout 설정 문맥과 EngineAssets). 개정 13(2026-12-15 — Build가 모든 실패를 기록, 셸 기록 뺌). 개정 12(2026-12-15 — SP-AS5 설계 확정에 맞춤: AssetManager는 Engine마다, 원천 하나 공유). 개정 11(2026-12-15 — ST10f 게임 시작 설명 연결). 개정 10(2026-12-12 — 설계와 교차 검증 반영, ST10b1·ST10b2·ST10b3·ST10c 끝).
 
 ### 35.1 확인한 사실
 
@@ -22,7 +22,7 @@ Rocks:
 - `Engine`(`Engine/Engine.h`)은 자기 TypeRegistry·엔진 Registry·EngineSubsystem·World를 소유한다. 같은 모듈 로더를 쓰는 Engine을 한 프로세스에 여럿 둘 수 있다(`EngineConfig::modules` 설명). `RunFrame`이 한 프레임이고 게임 스레드 전용이다.
 - `GameInstance::OpenWorld(MapDesc)`가 World를 만들어 `populate` → BeginPlay한다. `MapDesc::kind`에 `WorldKind::Tryout`이 있다. Physics·ScriptWorld·Navigation·Gameplay가 Tryout을 Game처럼 다룬다. ScriptWorld는 Tryout World 종료 사유를 `TryoutEnded`로 낸다.
 - 게임이 쓰는 `GameInstanceConfig`(Director 타입·Subsystem 목록)를 만드는 곳은 Sandbox 호스트뿐이다(`Programs/Sandbox/Private/SandboxGame.cpp`). 게임 모듈이 그 설명을 내는 공용 길은 없다.
-- `World::SetPaused`·`Clock().RequestSingleStep()`이 있다(`World/World.h:1642` — pause 중 한 프레임).
+- 게임 pause `World::SetPaused`와 디버그 pause `World::SetDebugPaused`가 따로 있고(런타임 506e80f72 — EngineRuntime 5.1절), `IsPaused`는 둘 중 하나라도 켜졌으면 참이다. `Clock().RequestSingleStep()`은 어느 pause든 그 한 프레임을 돌린다(UE는 디버그 pause만 비킨다 — Rocks는 게임 pause 위에서도 한 프레임이 흐른다).
 - Strata에는 Engine이 없다. `EditorLevelSession`이 셸 타입 Registry(`ShellAssets::Types()`)로 편집 World(WorldKind::Editor)를 홀로 만든다(24장 STD60).
 - 레벨 패키지 6장: Tryout 복제는 "Tryout World의 허가 → `AdoptLevel`" 경로다. EditorOnly 빼기(`StripEditorOnlyLevelObjects`)는 버릴 임시 Registry의 사본에만 쓴다(Tryout World는 EditorOnly Component를 거부한다). 쿠커가 같은 변환을 한다(`LevelAssetsEditor/Private/LevelCook.cpp` — 편집 본문을 임시 Registry로 읽어 Strip → Cooked 인코딩).
 - World 편집 기반 WE-D4: Tryout 복제는 Entity Guid를 유지한다(원본 대응표·Apply Simulation Changes가 쓴다).
@@ -39,7 +39,7 @@ Rocks:
 | PIE GameInstance(같은 UEngine 안 World 문맥) | Tryout 세션 하나 = Engine 하나 + GameInstance 하나 | ST10b2 |
 | `EndPlayMap`·`TeardownPlaySession` | `TryoutSession::Stop`(다음 셸 프레임에 Engine Shutdown) | ST10b2 |
 | `FPlayWorldCommands`(Play Alt+P·Stop Esc·Toggle Play/Pause Pause 키·Skip) | 명령 셋 `Strata.PlayWorld` 같은 이름·키, 주 툴바 Play·Stop | ST10b3·ST10c |
-| `bDebugPauseExecution`·`bDebugFrameStepExecution` | `World::SetPaused`·`Clock().RequestSingleStep()` | ST10c |
+| `bDebugPauseExecution`·`bDebugFrameStepExecution` | `World::SetDebugPaused`·`Clock().RequestSingleStep()` | ST10c |
 | 여러 클라이언트·dedicated server | 세션 여럿(Engine 여럿) | ST10d |
 | Keep Simulation Changes | Apply Simulation Changes(명시 transaction — 22.6절) | ST10d |
 | PIE viewport | ST9b viewport가 Tryout World를 그림 | ST9b 뒤 |
@@ -72,7 +72,7 @@ Rocks:
 2. **시작 순서(ST10b3 — 셸 프레임 맨 앞, 35.13절 3).** 열린 transaction·끌기 취소 → (에셋 색인은 셸 에셋 Tick이 같은 프레임 앞에서 동기로 끝내므로 기다릴 것이 없다 — UE `WaitForCompletion` 대응, 비동기 색인이 생기면 여기서 미룬다) → `SyncLevelsForTryout`(편집 World 정착) → `EncodeLevelForTryout` → `TryoutSession::Start`: Engine 초기화(같은 모듈 로더, 프로젝트 설정 문맥, 게임 시작 설명의 Subsystem 목록, `GameInstanceClient`) → `OpenWorld(MapDesc{name = 레벨 이름, kind = Tryout, populate = AdoptTryoutLevel})` → Running. 어느 단계든 실패하면 만든 것을 거꾸로 정리하고(Engine Shutdown) Error 로그 한 번 + 실패 알림이다. 편집 World는 바뀌지 않는다.
 3. **프레임.** Running·Paused면 셸 프레임마다 `RunFrame` 한 번이다. `RunFrame`이 오류를 돌려주면 세션은 계속 돈다(World Tick 오류는 Engine이 스스로 기록한다 — `Engine.h` 로그 규칙 "World Tick 실패(연속 실패는 첫 번째와 요약 한 번)"). 셸은 다시 기록하지 않는다. 연속 실패로 세션을 자동으로 끝내지 않는다(UE PIE도 끝내지 않는다 — 사람이 Stop한다).
 4. **Stop.** `RequestStop`은 표시만 하고 다음 셸 프레임에 Engine `Shutdown`이다(World EndPlay 사유 Quit, ScriptWorld 종료 사유 `TryoutEnded`). Shutdown이 Busy(외부 Borrow)면 Warning 한 번 뒤 다음 프레임에 다시 한다(Engine 계약). 끝나면 세션을 부수고 툴바를 되돌린다.
-5. **Pause·한 프레임(ST10c).** Pause는 세션 Engine의 모든 World에 `SetPaused(true)`이고 `RunFrame`은 계속 돈다(UI·IO 완료·정리는 계속 — 22.6절). Single Frame Advance는 `RequestSingleStep` 뒤 다음 `RunFrame` 하나가 정확히 한 tick을 돈다.
+5. **Pause·한 프레임(ST10c).** Pause는 세션 Engine의 모든 World에 `SetDebugPaused(true)`이고(게임 스스로의 pause는 건드리지 않는다 — 에디터 Resume 뒤에도 남는다) `RunFrame`은 계속 돈다(UI·IO 완료·정리는 계속 — 22.6절). Single Frame Advance는 `RequestSingleStep` 뒤 다음 `RunFrame` 하나가 정확히 한 tick을 돈다.
 6. **Tryout 중 셸 동작.** 레벨 닫기·다른 레벨 열기·프로젝트 바꾸기는 세션을 끝낸다(묻지 않는다 — UE도 맵이 바뀌면 PIE를 끝낸다): 레벨이 바뀐 뒤 다음 셸 프레임 Tick이 끝낸다(편입한 본문은 편집 World를 가리키지 않아 그동안 안전하다 — 35.13절 4). 나가기는 셸 소멸이 그 자리에서 끝낸다. Outliner·Inspector는 편집 World만 본다(Tryout World 보기는 ST10d).
 7. **에셋 원천(ES4b — 39장 STD218).** 셸 에셋 원천(`ShellAssetSource`, ES4a)이 실행 중이고 Tryout 설정 문맥이 있으면 셸이 Tryout 시작 인자 `subsystems`에 `EngineAssets`를 넣고, Tryout Engine은 원천 모드로 에셋을 읽는다. 세션 Engine에 `EngineAssets`가 없거나 원천 모드가 아니면 시작 때 Warning 한 줄("Tryout session <n> has no editor asset source; asset references stay unloaded")을 남기고 돈다(프로젝트 없음·원천 시작 실패·boot 칸 없음). 에셋 참조 컴포넌트가 시작 준비 hook에서 막히는지는 에셋 참조 레벨 시험과 함께 정하고 이 절에 적는다(ST10b2 시험 레벨에는 에셋 참조가 없다).
 
@@ -92,7 +92,6 @@ Rocks:
 - World 문맥 번호는 프로세스 전체에서 센다(런타임 badfd7315 — EngineRuntime 6장 끝 "한 프로세스의 Engine 여럿"). 세션 둘의 World ContextId가 겹치지 않으므로 세션 사이 Borrow 격리(PI03)는 `ObjectAccessScope` 문맥 비교로 지켜진다. Engine Registry 문맥은 세션이 정한다(`{TryoutEngineContextTag, SessionId}`). 전에 적었던 겹침 위험은 해소됐다.
 - Tryout 묶음 아래에서 도는 셸 코드는 Tryout 설정 snapshot을 읽는다(ES4b): Tryout `RunFrame` 3-1이 프로세스 공용 `PendingWorkRegistry`의 셸 쪽 완료 작업을 적용하는 경우와 중첩 셸 펌프(STD180 5). 두 문맥은 같은 파일·명령줄로 서므로 값은 대개 같지만 셸 실행 중 변경(Console 층)은 보이지 않고, 그 안의 묶인 `CVar::Set`은 Tryout 문맥으로 간다. 셸 작업을 셸 묶음으로 돌리는 것은 ST10d(세션 여럿)에서 PendingWork 소유 나누기와 함께 본다.
 - 게임의 `Engine::RequestExit`는 세션 끝내기 요청이다(UE PIE quit → `RequestEndPlayMap`).
-- **주의(ST10c):** Rocks World pause는 하나다(`GameClock` — 에디터 Pause와 게임 스스로의 pause를 나누지 않는다). 게임이 스스로 pause한 World에 에디터 Pause 뒤 Resume을 하면 게임 pause도 풀린다. UE는 `bDebugPauseExecution`을 게임 pause와 따로 둔다 — 디버그 pause 분리를 런타임 세션에 요청했다(그 전에는 이 한계로 둔다).
 - PendingWork 등록소는 엔진 묶음이 소유한다(런타임 badfd7315 — Engine 모듈 Startup이 만들어 호스트 서비스로 올림, 진행 보고 8장 개정 8). 등록소 Shutdown은 묶음의 마지막 사용자 Engine만 하므로 셸이 묶음을 쥐는 동안 Tryout Stop이 셰이더 일을 취소하지 않는다. Engine이 없는 동안 결과 적용은 셸 몫이다: 세션이 없는 셸 프레임마다 `ShellTryout` Tick이 `ApplyCompleted`(프레임 예산 `PendingWorkFrameBudgetNanoseconds`)를 부른다(세션이 있으면 Tryout Engine 프레임이 부른다 — 두 번 불려도 된다). 전에 적었던 소유 위험은 해소됐다.
 
 ### 35.7 선행
@@ -202,3 +201,4 @@ Rocks:
 | 13 | 2026-12-15 | 35.15절 4: Build가 모든 실패를 기록하게 됨(런타임 a72bf6d84) — 셸 Error 기록 뺌 |
 | 14 | 2026-12-15 | ES4b 구현 맞춤(39장 STD218): 35.5절 7 에셋 원천(셸 원천 실행 중이면 `EngineAssets`, Warning 조건), 35.13절 7 Tryout 설정 문맥(boot 칸·둘째 `HostSettings`·묶음 순서·실패 알림), 35.15절 `settings`는 Tryout 문맥 우선. 개정 이력 12·13 행 순서 맞춤 |
 | 15 | 2026-12-15 | ES4b 리뷰 반영: 35.13절 7 묶음은 `cvar::ContextLaneBinding`(셸 Sync 없앰)·셸 문맥 없음+boot 칸 Error, 35.6절 Tryout 묶음 아래 셸 코드 한계 |
+| 16 | 2026-12-16 | 런타임 디버그 pause 분리(506e80f72) 반영: 35.1절 사실, 대응표 `World::SetDebugPaused`, 35.5절 5 Pause는 디버그 pause(게임 pause는 Resume 뒤에도 남음), 35.6절 pause 하나 주의 지움 |

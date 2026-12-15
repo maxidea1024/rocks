@@ -609,8 +609,12 @@ Result<void> VmSession::ResolvePath(uint32 instance, const VmLinkedModule& modul
                     VmBuffer** buffers = nullptr;
                     uint32 owner = NoBytecodeIndex;
                     uint32 where = 0;
-                    if (!FieldSlots(object, module, local.classIndex, local.bank, local.offset,
-                                    local.slots, values, buffers, owner, where)) {
+                    // 다른 모듈 필드는 주인 링크의 클래스다(EI6e4 e4-D4 — 대상을 다시 링크했으면
+                    // 읽지 않는다).
+                    const VmLinkedModule* fieldModule = module.FieldOwner(ref);
+                    if (fieldModule == nullptr ||
+                        !FieldSlots(object, *fieldModule, local.classIndex, local.bank,
+                                    local.offset, local.slots, values, buffers, owner, where)) {
                         continue;
                     }
 

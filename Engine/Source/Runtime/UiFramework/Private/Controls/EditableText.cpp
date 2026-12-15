@@ -50,6 +50,29 @@ constexpr uint8 LineClickCount = 3;
 constexpr uint32 FirstPrintableCodePoint = 0x20;
 constexpr uint32 DeleteCodePoint = 0x7F;
 
+// 위가 top인 줄의 높이다(caret 위치는 그 줄 위다). 줄이 없으면(빈 배치) emptyHeight다.
+float EditableLineHeightAt(const text::TextLayoutModel& layout, float top,
+                           float emptyHeight) noexcept {
+    for (const text::TextLine& line : layout.Lines()) {
+        if (line.y == top) {
+            return line.height;
+        }
+    }
+
+    return emptyHeight;
+}
+
+// [begin, end)에 강제 줄바꿈이 있는지다(조합은 한 hard line 안에서만 밑줄을 긋는다 — UE).
+bool EditableRangeCrossesHardLine(StringView text, usize begin, usize end) noexcept {
+    for (usize index = begin; index < end && index < text.ByteCount(); ++index) {
+        if (text.Data()[index] == '\n') {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
 EditableText::EditableText(Allocator& allocator, SharedPtr<TextShaper> shaper, Platform platform,
@@ -575,7 +598,9 @@ Result<void> EditableText::Arrange(const Geometry& geometry) noexcept {
         return wrapped;
     }
 
-    const Vec2 laid = label_->Layout().DesiredSize();
+    // 스크롤 내용 폭은 줄 끝 공백까지 모두 든 그리기 폭이다(UE TextLayout GetSize = DrawWidth —
+    // SlateEditableTextLayout.cpp 3636행). 걸친 공백 뒤 caret도 스크롤로 보인다.
+    const Vec2 laid{label_->Layout().DrawWidth(), label_->Layout().DesiredSize().y};
     const float caretWidth = CaretWidth();
     contentSize_ = {laid.x + caretWidth, laid.y};
     viewSize_ = area;
@@ -1017,16 +1042,25 @@ Optional<uint32> EditableText::GetCharacterIndexFromPoint(Vec2 window) const noe
 
 bool EditableText::GetTextBounds(uint32 begin, uint32 length, Box2<float>& window) const noexcept {
     const auto first = label_->CaretPosition(ByteOffset(begin), false);
-    const auto last = label_->CaretPosition(ByteOffset(begin + length), false);
+    // 비지 않은 범위의 끝 caret은 앞 줄 쪽이다(soft line 끝에서 끝나는 범위가 다음 줄로 넘어가
+    // 여러 줄로 보이지 않게 — UE GetLocationAt(End, false)는 다음 줄 시작으로 본다, 20.12절).
+    const auto last = label_->CaretPosition(ByteOffset(begin + length), length != 0);
     if (!first || !last) {
         return false;
     }
 
-    // 범위 끝 두 caret을 감싸는 상자다(여러 줄이면 두 줄을 걸친다).
-    const Vec2 low{math::Min(first.Value().x, last.Value().x),
-                   math::Min(first.Value().y, last.Value().y)};
-    const Vec2 high{math::Max(first.Value().x, last.Value().x),
-                    math::Max(first.Value().y, last.Value().y) + label_->LineHeight()};
+    // UE FTextInputMethodContext::GetTextBounds(SlateEditableTextLayout.cpp 4201–4211행): 한 줄이면
+    // 두 caret 사이, 여러 줄이면 x는 0부터 글 영역 전체 폭이다. 세로는 시작 줄 위부터 끝 줄
+    // 아래까지다(UE 식은 한 줄 위로 어긋나 후보 창이 조합 글자를 덮는다 — 20.12절 의도한 차이).
+    const Vec2 head = first.Value();
+    const Vec2 tail = last.Value();
+    const float top = math::Min(head.y, tail.y);
+    const float bottomTop = math::Max(head.y, tail.y);
+    const float bottom =
+        bottomTop + EditableLineHeightAt(label_->Layout(), bottomTop, label_->LineHeight());
+    const bool singleLine = head.y == tail.y;
+    const Vec2 low{singleLine ? math::Min(head.x, tail.x) : 0.0f, top};
+    const Vec2 high{singleLine ? math::Max(head.x, tail.x) : label_->GetGeometry().size.x, bottom};
     const auto& render = label_->GetGeometry().render;
     const Vec2 a = render.Apply(low);
     const Vec2 b = render.Apply(high);
@@ -1569,6 +1603,13 @@ Result<void> EditableText::OnPaint(PaintList& list, int32 layer) const noexcept 
     // 조합 중에는 조합 범위에 밑줄, 아니면 선택 영역을 칠한다.
     const usize begin = composing_ ? compositionBegin_ : (caret_ < anchor_ ? caret_ : anchor_);
     const usize end = composing_ ? compositionEnd_ : (anchor_ > caret_ ? anchor_ : caret_);
+    // 조합 밑줄은 조합이 한 hard line 안이고 caret이 조합 범위 안(양 끝 포함)일 때만 긋는다(UE
+    // SlateEditableTextLayout.cpp 2788–2797행). soft wrap으로 나뉜 줄마다 아래에서 긋는다.
+    if (composing_ && (begin >= end || caret_ < begin || caret_ > end ||
+                       EditableRangeCrossesHardLine(label_->GetText(), begin, end))) {
+        return Result<void>::Success();
+    }
+
     // 선택 바탕은 스타일 selection(UE SelectionBackgroundColor), 조합 밑줄은 스타일
     // composition이다.
     const LinearColor color = (composing_ ? style_.composition : style_.selection)

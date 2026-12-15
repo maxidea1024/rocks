@@ -1888,14 +1888,39 @@ public:
         return clock_;
     }
 
-    // World pause다. pause 중에는 tickWhenPaused 등록만 unscaled delta로 실행한다. 디버그 단일 스텝
-    // 프레임(Clock().RequestSingleStep())은 예외로 pause가 아닌 것처럼 실행한다.
+    // World 게임 pause다. 게임 코드·스크립트가 쓴다. pause 중에는 tickWhenPaused 등록만 unscaled
+    // delta로 실행한다. 디버그 단일 스텝 프레임(Clock().RequestSingleStep())은 예외로 pause가 아닌
+    // 것처럼 실행한다. 디버그 pause와는 별도 상태다(GameClock::SetPaused, 엔진 런타임 5.1절).
     void SetPaused(bool paused) noexcept {
         clock_.SetPaused(paused);
     }
 
+    // World 디버그 pause다. 에디터 Tryout의 Pause·Resume과 디버거만 쓴다. 게임 pause를 바꾸지
+    // 않으므로 게임이 스스로 건 pause는 Resume 뒤에도 남는다(GameClock::SetDebugPaused).
+    void SetDebugPaused(bool paused) noexcept {
+        clock_.SetDebugPaused(paused);
+    }
+
+    // 실제로 멈췄는가다(게임 pause 또는 디버그 pause).
     bool IsPaused() const noexcept {
         return clock_.IsPaused();
+    }
+
+    // 게임 pause만 본다(UE UGameplayStatics::IsGamePaused의 대응은 IsPaused다).
+    bool IsGamePaused() const noexcept {
+        return clock_.IsGamePaused();
+    }
+
+    // 디버그 pause만 본다.
+    bool IsDebugPaused() const noexcept {
+        return clock_.IsDebugPaused();
+    }
+
+    // 마지막(Tick 안이면 지금) 프레임을 pause로 실행하는가다: IsPaused이고 그 프레임이 디버그
+    // 단일 스텝이 아니다. Tick 프레임·외부 수명 hook·Subsystem Tick이 같은 판정을 쓴다(단일 스텝
+    // 프레임은 pause가 아닌 것처럼 실행 — UE frame step tick 동안 IsPaused가 거짓인 것과 같다).
+    bool IsFramePaused() const noexcept {
+        return clock_.IsPaused() && !lastStep_.singleStep;
     }
 
     TickScheduler& Ticks() noexcept {

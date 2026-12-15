@@ -287,8 +287,9 @@ TEST(ClothCookMappingGrid_TieAcrossRings) {
 }
 
 // 칸 항목 예산(삼각형마다 64)을 넘는 메시: 삼각형 200개가 모두 평면 대부분을 덮어 칸을 굵게
-// 다시 나눈다. 처음 칸 나눔은 축마다 (길이 / 한 변)의 내림 + 1이라 칸 수가 삼각형 수보다 많다 —
-// 칸 수가 삼각형 수보다 적으면 다시 나눈 것이다. 결과는 그대로 전수와 같다.
+// 다시 나눈다. 처음 칸 나눔은 축마다 (길이 / 한 변)의 내림 + 1이라, 어느 축도 칸 상한(1024)에
+// 걸리지 않는 이 데이터에서는 칸 수가 삼각형 수보다 많다 — 칸 수가 삼각형 수보다 적으면 다시 나눈
+// 것이다. 결과는 그대로 전수와 같다.
 TEST(ClothCookMappingGrid_CoarsensOverBudget) {
     constexpr uint32 triangleCount = 200;
     SystemAllocator allocator;

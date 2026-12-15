@@ -439,9 +439,14 @@ PlumeTypeId PlumeScriptTranslator::CodeMapKnownType(FrontCodeContext& context, N
     }
 
     // 데이터셋 이름(입자 단계 Particles., 시스템·이미터 단계 인스턴스 이름 — PU4e1).
+    // 다듬기가 버린 속성도 같은 근원이다(읽기 값은 읽기 규칙 — 갱신은 타입 0 값).
     if (IsDataSetName(text)) {
         if (const FrontAttribute* attribute = FindAttribute(name)) {
             return attribute->type;
+        }
+
+        if (const PlumeScriptAttribute* discarded = FindDiscarded(name)) {
+            return discarded->type;
         }
     }
 
