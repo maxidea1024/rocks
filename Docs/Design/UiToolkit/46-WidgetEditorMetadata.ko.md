@@ -27,7 +27,7 @@ UiWidget·UiScreens·UiWorld의 `ROCKS_PROPERTY`에 편집 지정자를 붙인�
    | Rocks 필드 | 새 enum | Element 층 | UE |
    |---|---|---|---|
    | `Widget.visibility`, `HardwareVisibilityWidget.hiddenMode` | `WidgetVisibility` | `Visibility` | `ESlateVisibility` |
-   | `Widget.clipToBounds` | `WidgetClipping`(UE 5종 — 48장 UC1b) | `Element::SetClipping(ElementClipping)` | `EWidgetClipping` |
+   | `Widget.clipping` | `WidgetClipping`(UE 5종 — 48장 UC1b) | `Element::SetClipping(ElementClipping)` | `EWidgetClipping` |
    | `Widget.cursorOverride` | 토글 `overrideCursor`와 `WidgetMouseCursor` 필드 `cursor`로 나눈다 | `input::MouseCursor` | `bOverride_Cursor`·`EMouseCursor` |
    | `Widget.accessibleBehavior`, `accessibleSummaryBehavior` | `WidgetAccessibleBehavior` | `AccessibleBehavior` | `ESlateAccessibleBehavior` |
    | `WidgetNavigationRule.rule` | `WidgetNavigationRuleKind` | `NavigationRule` | `EUINavigationRule` |

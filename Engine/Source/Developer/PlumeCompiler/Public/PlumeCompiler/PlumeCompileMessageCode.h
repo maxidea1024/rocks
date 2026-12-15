@@ -75,16 +75,33 @@ enum class PlumeCompileMessageCode : uint16 {
     CodeSyntax,
     CodeUnsupported,
     CodeExpressionStatement,
-    CodeTooDeep
+    CodeTooDeep,
+    // Plume 코드 의미(06.12.9절 PU4d4): 이름·함수·인자·타입·대입·선언·루프·맵 결함, GPU 전용,
+    // 식 꼴 신호(UE 문구), 벡터 줄임 Warning.
+    CodeUnknownName,
+    CodeUnknownFunction,
+    CodeArgumentMismatch,
+    CodeTypeMismatch,
+    CodeNotAssignable,
+    CodeDuplicateName,
+    CodeLoopNotConstant,
+    CodeLoopLimit,
+    CodeUnknownParameterType,
+    CodeMapWriteWithoutOutput,
+    CodeGpuOnly,
+    CustomHlslDynamicInputMissingOutputs,
+    CustomHlslDynamicInputMissingInputs,
+    CodeImplicitTruncation
 };
 
-inline constexpr uint32 PlumeCompileMessageCodeCount = 47;
+inline constexpr uint32 PlumeCompileMessageCodeCount = 61;
 
 // code의 영어 문구 틀이다. 모르는 값이면 빈 문자열이다.
 ROCKS_PLUMECOMPILER_API StringView PlumeCompileMessageText(PlumeCompileMessageCode code) noexcept;
 
 // code의 수준이다: StaticSwitchOutOfRange와 위치 검사 code 아홉(PositionOperand부터
-// ComparePositions까지)은 Warning(결과는 성공할 수 있다), 나머지는 Error다.
+// ComparePositions까지)과 CodeImplicitTruncation은 Warning(결과는 성공할 수 있다), 나머지는
+// Error다.
 ROCKS_PLUMECOMPILER_API PlumeCompileSeverity
 PlumeCompileMessageSeverity(PlumeCompileMessageCode code) noexcept;
 

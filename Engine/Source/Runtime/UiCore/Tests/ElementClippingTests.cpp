@@ -6,6 +6,7 @@
 #include <UiCore/Element.h>
 #include <UiCore/HitGrid.h>
 #include <UiCore/PaintList.h>
+#include <UiCore/WidgetSurface.h>
 
 // clip 방식 5종 시험이다(Docs/Design/UiToolkit 48.2절 UC1a — UE EWidgetClipping,
 // FSlateClippingManager::CreateClippingState, SWidget::CalculateCullingAndClippingRules).
@@ -20,7 +21,9 @@
 //     두 hit 경로가 함께 바뀐다.
 //   - CacheRoot 부분 재기록은 회전한 장벽 zone을 그대로 옮긴다.
 //   - 기록을 다른 목록에 붙일 때(48.2.3절) 교차 없는 clip 아래 기록은 받는 쪽 장벽만 입고, 표시가
-//     받는 쪽 값으로 이어진다. LocalPaintCache와 CacheRoot를 거쳐도 직접 그린 것과 같다.
+//     받는 쪽 값으로 이어진다. LocalPaintCache와 CacheRoot를 거쳐도 직접 그린 것과 같다. 불투명도를
+//     곱하는 붙이기도 표시를 지키고, 표시가 다른 상자는 합친 zone 목록을 따로 쓴다.
+//   - 표면 clip(SurfaceClipGeometry)은 소수 크기·배율에서도 표면 화소를 다 덮는다.
 
 namespace rocks::ui {
 
@@ -141,6 +144,27 @@ protected:
 
 private:
     mutable CacheRoot cache_;
+};
+
+// 그릴 때 받아 둔 기록을 붙이는 요소다(불투명도가 곱해지는 붙이기 경로).
+class FadedAppendProbe final : public Element {
+    ROCKS_UI_ELEMENT(FadedAppendProbe, Element)
+
+public:
+    explicit FadedAppendProbe(Allocator& allocator) noexcept : Element(allocator) {
+    }
+
+    // 기록 목록은 이 요소를 그리는 동안 살아 있어야 한다.
+    void SetRecorded(const PaintList& recorded) noexcept {
+        recorded_ = &recorded;
+    }
+
+    Result<void> OnPaint(PaintList& list, int32) const noexcept override {
+        return list.TryAppendRecorded(recorded_->Boxes(), recorded_->Pools());
+    }
+
+private:
+    const PaintList* recorded_ = nullptr;
 };
 
 // 보호된 WrapAttachedChild를 시험에서 부르는 요소다.
@@ -665,6 +689,94 @@ TEST(UiCore_AppendedRecordsUnderClipWithoutIntersectingTakeOnlyTheBarrier) {
     const Box2<float> rotatedBounds = ZoneOf(rotated).Bounds();
     CHECK(zoned.clip == Rect(ComponentMax(Vec2{90, 90}, rotatedBounds.min),
                              ComponentMin(Vec2{140, 140}, rotatedBounds.max)));
+}
+
+// 받는 쪽 clip이 없어도 불투명도가 1이 아니면 붙이기가 상자를 하나씩 옮긴다. 그때도 "장벽만"
+// 표시와 clip은 그대로이고 색만 불투명도를 곱한다(48.2.3절).
+TEST(UiCore_FadedAppendKeepsTheBarrierOnlyMark) {
+    SystemAllocator allocator;
+    PaintList::ClipOptions escape;
+    escape.intersect = false;
+    PaintList::ClipOptions barrier;
+    barrier.always = true;
+    PaintList recorded(allocator);
+    REQUIRE(recorded.PushClip(At({80, 80}, {60, 60}), escape));
+    REQUIRE(recorded.PushClip(At({90, 90}, {60, 60}), barrier));
+    REQUIRE(recorded.TryAddBox({At({110, 110}, {30, 30}), White, 0}));
+    recorded.PopClip();
+    recorded.PopClip();
+
+    constexpr float Faded = 0.5f;
+    auto made = SharedPtr<FadedAppendProbe>::TryMake(allocator, allocator);
+    REQUIRE(made);
+    FadedAppendProbe& faded = *made.Value();
+    faded.SetGeometry(Geometry::Root(ClipWindow, {}));
+    faded.SetRecorded(recorded);
+    REQUIRE(faded.SetRenderOpacity(Faded));
+    PaintList list(allocator);
+    REQUIRE(faded.Paint(list, 0));
+    const PaintBox* box = FirstBox(list);
+    REQUIRE(box && box->hasClip);
+    CHECK(box->clip == Rect({90, 90}, {140, 140}));
+    CHECK(box->outerBarrierOnly);
+    CHECK(box->color.a == Faded);
+}
+
+// 같은 기록 zone 목록을 가진 "장벽만"·"다 입힘" 상자가 연달아 와도 받는 영역이 다르면 합친 zone
+// 목록을 따로 만든다. 기록 zone 목록은 [W 사각형, 회전 장벽]이고(부모가 scissor면 사각형도 zone —
+// UE CreateClippingState), 받는 쪽은 장벽(0..130 scissor) 아래 기운 clip이라 [장벽 사각형, 기운
+// zone]이다. 장벽만 상자는 장벽(zone 없음)만 입어 [기록 zone]이고, 다 입힘 상자는 [받는 쪽 zone,
+// 기록 zone]이다.
+TEST(UiCore_AppendedZoneListsSplitByTheBarrierOnlyMark) {
+    SystemAllocator allocator;
+    PaintList::ClipOptions escape;
+    escape.intersect = false;
+    PaintList::ClipOptions barrier;
+    barrier.always = true;
+    const Geometry rotated = Geometry::Root({200, 60}, {Cosine, Sine, -Sine, Cosine, 60, 40});
+    PaintList recorded(allocator);
+    REQUIRE(recorded.PushClip(At({80, 80}, {60, 60}), escape));
+    REQUIRE(recorded.PushClip(rotated, barrier));
+    REQUIRE(recorded.TryAddBox({At({110, 110}, {30, 30}), White, 0}));
+    recorded.PopClip();
+    recorded.PopClip();
+    REQUIRE(recorded.Boxes().Size() == 1);
+    constexpr uint32 RecordedZones = 2;
+    constexpr uint32 ReceiverZones = 2;
+    REQUIRE(recorded.Boxes()[0].clipZoneCount == RecordedZones);
+    REQUIRE(recorded.Boxes()[0].outerBarrierOnly);
+
+    PaintBox pair[2] = {recorded.Boxes()[0], recorded.Boxes()[0]};
+    pair[1].outerBarrierOnly = false;
+    const Geometry tilted = Geometry::Root({120, 40}, {Cosine, -Sine, Sine, Cosine, 20, 70});
+    PaintList receiver(allocator);
+    REQUIRE(receiver.PushClip(At({0, 0}, {130, 130}), barrier));
+    REQUIRE(receiver.PushClip(tilted));
+    REQUIRE(receiver.TryAppendRecorded({pair, 2}, recorded.Pools()));
+    REQUIRE(receiver.Boxes().Size() == 2);
+    const PaintBox& walled = receiver.Boxes()[0];
+    const PaintBox& covered = receiver.Boxes()[1];
+    REQUIRE(walled.clipZoneCount == RecordedZones);
+    CHECK(receiver.ClipZones()[walled.clipZoneFirst + 1] == ZoneOf(rotated));
+    REQUIRE(covered.clipZoneCount == ReceiverZones + RecordedZones);
+    CHECK(receiver.ClipZones()[covered.clipZoneFirst + 1] == ZoneOf(tilted));
+    CHECK(receiver.ClipZones()[covered.clipZoneFirst + ReceiverZones + 1] == ZoneOf(rotated));
+}
+
+// 표면 clip은 표면 화소 수(크기 × 배율의 올림)를 원점에서 덮는다. 소수 크기·배율에서도 표면 끝
+// 화소를 자르지 않는다. 표면 사각형의 위치는 보지 않는다(기록이 이미 표면 원점 기준이다).
+TEST(UiCore_SurfaceClipGeometryCoversFractionalScaledSurfaces) {
+    constexpr float Scale = 1.5f;
+    // 100.5 × 1.5 = 150.75 → 151, 50.25 × 1.5 = 75.375 → 76이다.
+    constexpr Vec2 ScaledPixels{151, 76};
+    constexpr Vec2 Origin{0, 0};
+    constexpr Vec2 OnePixel{1, 1};
+    constexpr Vec2 WholeSize{100, 100};
+    const Geometry clip = SurfaceClipGeometry(Rect({10, 20}, {110.5f, 70.25f}), Scale);
+    CHECK(clip.size == ScaledPixels);
+    CHECK(clip.render.Apply(Origin) == Origin);
+    CHECK(clip.render.Apply(OnePixel) == OnePixel);
+    CHECK(SurfaceClipGeometry(Rect(Origin, WholeSize), 1).size == WholeSize);
 }
 
 // LocalPaintCache로 기록한 W → K → T도 받는 쪽 스크롤 clip을 입지 않는다. 창 위 always 조상이

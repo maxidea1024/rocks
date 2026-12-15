@@ -90,7 +90,7 @@ Quatd Yaw(double degrees) noexcept {
 }
 
 // 잠든 채 놓아도 떨어지는지 보도록 상자를 재운다(놓기가 깨워야 한다 — 잠듦 시간에 기대지 않는다).
-void Sleep(World& world, ObjectHandle box) noexcept {
+void PutBoxToSleep(World& world, ObjectHandle box) noexcept {
     CHECK(world.With<PrimitiveComponent>(box, [](PrimitiveComponent& value) noexcept {
         value.PutRigidBodyToSleep();
         CHECK(!value.RigidBodyIsAwake());
@@ -241,7 +241,7 @@ TEST(PhysicsHandle_ReleaseAndRegrab) {
     }));
     fixture.Step(HoldSteps);
     CHECK((LocationOf(fixture, a) - first).Length() < PullTolerance);
-    Sleep(world, a);
+    PutBoxToSleep(world, a);
     // b는 그 동안 떨어졌다 — 지금 자리에서 잡는다.
     const Vec3d caught = LocationOf(fixture, b);
     CHECK(caught.z < HangHeight - FreeFallMin);
@@ -252,7 +252,7 @@ TEST(PhysicsHandle_ReleaseAndRegrab) {
     fixture.Step(HoldSteps);
     CHECK(LocationOf(fixture, a).z < HangHeight - FreeFallMin);
     CHECK((LocationOf(fixture, b) - caught).Length() < PullTolerance);
-    Sleep(world, b);
+    PutBoxToSleep(world, b);
     CHECK(WithHandle(world, handle, [](PhysicsHandleComponent& value) noexcept {
         value.ReleaseComponent();
         CHECK(value.GetGrabbedComponent().IsNull());
@@ -330,7 +330,7 @@ TEST(PhysicsHandle_UnregisterReleases) {
     auto owner =
         world.With<Component>(handle, [](Component& value) noexcept { return value.GetOwner(); });
     REQUIRE(owner);
-    Sleep(world, box);
+    PutBoxToSleep(world, box);
     CHECK(world.DestroyActor(owner.Value()));
     fixture.Step(HoldSteps);
     CHECK(LocationOf(fixture, box).z < HangHeight - FreeFallMin);

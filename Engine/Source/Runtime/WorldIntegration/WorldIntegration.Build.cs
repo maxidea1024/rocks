@@ -25,4 +25,8 @@ public sealed class WorldIntegration : EngineModuleRules
     // (Docs/Design/PhysicsModule section 7.1.31, PH7a2). Animation and AnimationRuntime: the skeleton, the PoseSkeleton binding and the
     // skinning outputs of the skinned mesh components (Docs/Design/EngineRuntime chapter 38).
     protected override string[] PublicDependencies => ["World", "Mesh", "Material", "Texture", "RenderBase", "RenderData", "CurveAssets", "EngineAssets", "PhysicsAssets", "Animation", "AnimationRuntime"];
+
+    // MaterialRuntime: the shared material artifact selection the render scene connection uses to find the engine default material bundle
+    // while the project shaders come from the provider (Docs/Design/MaterialSystem section 11.6, MDS-3c). Not used by the public headers.
+    protected override string[] PrivateDependencies => ["MaterialRuntime"];
 }

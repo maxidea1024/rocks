@@ -250,8 +250,11 @@ Result<void> ScreenRenderer::OnLaneStart(render::RenderLaneContext& context) noe
 
     // Renderer 장면 도우미(RS0b4d — Project 머티리얼 집합이 있으면 base pass)다. 열지 못하면 내장
     // 장면만 그린다(원인 Warning).
+    // 머티리얼 묶음 공급 상태는 호스트 공급자에 묻는다(MaterialSystem 11.6절 MDS-3 세부).
+    render::RendererGpuMaterialHooks hooks;
+    hooks.provider = resources_.Provider();
     if (auto scenes = scenes_.Open(context.Handles(), *resources_.Shaders(),
-                                   resources_.ProjectShaders(), host_.SharedConstantSlots());
+                                   resources_.ProjectShaders(), host_.SharedConstantSlots(), hooks);
         !scenes) {
         Log::Warning(LogSandboxScreen,
                      "Renderer scenes are not available; the built-in scene is drawn: {Error}",
@@ -296,7 +299,14 @@ void ScreenRenderer::OnLaneStop(render::RenderLaneContext& context) noexcept {
 bool ScreenRenderer::ApplyShaderSwap(render::RenderFrameContext& context) noexcept {
     // 감시 재컴파일의 셰이더 교체(ShaderSystem 16.3절 SSD76): 프레임 경계에서 새 집합으로 바꾸면
     // 옛 집합의 파이프라인은 캐시에서 회수되었으므로 요청(집합·항목)을 다시 만든다.
-    if (!resources_.ApplyShaderUpdates(cache_.Get())) {
+    const bool swapped = resources_.ApplyShaderUpdates(cache_.Get());
+    // Project 집합 교체(MaterialSystem 11.6절 MDS-3 세부)도 따른다(같은 집합이면 아무 일도 하지
+    // 않는다 — 실패는 RendererLaneScenes가 Error로 남기고 지금 집합으로 그린다).
+    if (scenes_.IsOpen()) {
+        (void)scenes_.SetProjectShaders(*cache_, resources_.ProjectShaders());
+    }
+
+    if (!swapped) {
         return true;
     }
 

@@ -143,15 +143,15 @@ public:
     void SetBodyTriangleMaterials(PhysicsBodyHandle body, ObjectHandle part,
                                   Span<const BodyMaterial> materials) noexcept override;
     // 대상 body 질의다(JoltPhysicsSceneBodyQueries.cpp — 11.2절 PH12a).
-    bool ComputePenetration(PhysicsBodyHandle body, ObjectHandle part, const CollisionShape& shape,
-                            const Vec3d& position, const Quatd& rotation,
-                            MtdResult& out) const noexcept override;
+    Result<bool> ComputePenetration(PhysicsBodyHandle body, ObjectHandle part,
+                                    const CollisionShape& shape, const Vec3d& position,
+                                    const Quatd& rotation, MtdResult& out) const noexcept override;
     Result<bool> TraceAgainstBody(PhysicsBodyHandle body, ObjectHandle part, const Vec3d& start,
                                   const Vec3d& end, const Quatd& rotation,
                                   const CollisionShape& shape, const QueryParams& params,
                                   HitResult& out) const noexcept override;
-    bool DistanceToBody(PhysicsBodyHandle body, ObjectHandle part, const Vec3d& point,
-                        BodyPointDistance& out) const noexcept override;
+    Result<bool> DistanceToBody(PhysicsBodyHandle body, ObjectHandle part, const Vec3d& point,
+                                BodyPointDistance& out) const noexcept override;
     Result<BodyKinematics> ReadKinematics(PhysicsBodyHandle body) const noexcept override;
     void ApplyBodyForce(PhysicsBodyHandle body, const BodyForce& force) noexcept override;
     void SetBodyLinearVelocity(PhysicsBodyHandle body, const Vec3d& velocity,

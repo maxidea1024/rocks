@@ -1,0 +1,47 @@
+#pragma once
+
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include <Core/Containers/Array.h>
+#include <Core/Guid.h>
+#include <Core/Result.h>
+#include <Terrain/Edit/TerrainEditLayerWeights.h>
+#include <Terrain/TerrainAllocator.h>
+
+namespace rocks {
+
+// component 하나에 붙은 edit layer 하나의 데이터다(Docs/Design/Terrain 2.3절 `layers[i]`·5.2절).
+// edit layer 객체(TerrainEditLayer, TN2)와 layerGuid로 이어진다. 평면은 component 정점 V개
+// (V = (CSQ + 1)²)를 행 우선(y 바깥, x 안)으로 둔다.
+//
+// - heights: 그 layer의 16 bit 높이. 표준·spline layer는 상대값이라 32768이 "변화 없음"이다(5.2절).
+// - heightAlpha: 비어 있으면 없음. 있으면 상위 14 bit alpha·하위 2 bit 섞기 표지이고(UE
+//   PackHeightAlpha — LandscapeCommon.ush:43–60) alpha 섞기 layer만 쓴다.
+// - weights: 이 layer가 칠한 칠 layer마다 한 칸(layerInfo가 겹치지 않는다).
+//
+// 에디터 데이터 빌드에만 있다.
+struct ROCKS_TERRAIN_API TerrainEditLayerData {
+    Guid layerGuid;
+    Array<uint16> heights{TerrainAllocator()};
+    Array<uint16> heightAlpha{TerrainAllocator()};
+    Array<TerrainEditLayerWeights> weights{TerrainAllocator()};
+
+    // layerInfo의 weight 평면을 찾는다. 없으면 nullptr다. 포인터는 weights를 바꾸기 전까지
+    // 유효하다.
+    TerrainEditLayerWeights* FindWeights(const AssetId& layerInfo) noexcept;
+    const TerrainEditLayerWeights* FindWeights(const AssetId& layerInfo) const noexcept;
+
+    // layerInfo의 weight 평면을 정점 vertexCount개의 0으로 더한다(alpha 없음). vertexCount는 이
+    // layer를 가진 component의 정점 수(TerrainComponentEditData::VertexCount())여야 한다 — 이
+    // 객체는 component 크기를 모르므로 다른 값은 여기서 잡지 못하고 component Validate가
+    // InvalidArgument로 거른다. 실패: null layerInfo·vertexCount 0은 InvalidArgument, 이미 있으면
+    // AlreadyExists, 할당 실패는 OutOfMemory. 포인터는 weights를 바꾸기 전까지 유효하다.
+    Result<TerrainEditLayerWeights*> TryAddWeights(const AssetId& layerInfo,
+                                                   usize vertexCount) noexcept;
+};
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

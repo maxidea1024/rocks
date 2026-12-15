@@ -381,6 +381,42 @@ Result<uint32> ShaderSet::FindMaterialEntry(uint64 bundleId, uint64 typeNameHash
     return Result<uint32>::Failure(ErrorCode::NotFound);
 }
 
+bool ShaderSet::ContainsBundle(uint64 bundleId) const noexcept {
+    platform::LockGuard lock(gate_);
+    if (state_ != ShaderSetState::Ready) {
+        return false;
+    }
+
+    // 키는 묶음 id가 맨 앞이다(ShaderLibraryKeyLess) — 묶음 id의 첫 항목을 이진 탐색한다.
+    usize low = 0;
+    usize high = entries_.Size();
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        if (entries_[middle].record.key.bundleId < bundleId) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return low < entries_.Size() && entries_[low].record.key.bundleId == bundleId;
+}
+
+const char* MaterialBundleProvisionName(MaterialBundleProvision state) noexcept {
+    switch (state) {
+    case MaterialBundleProvision::Unknown:
+        return "Unknown";
+    case MaterialBundleProvision::Pending:
+        return "Pending";
+    case MaterialBundleProvision::Ready:
+        return "Ready";
+    case MaterialBundleProvision::Failed:
+        return "Failed";
+    }
+
+    return "unknown";
+}
+
 const shader::ShaderLibraryEntry* ShaderSet::Entry(uint32 entry) const noexcept {
     return entry < entries_.Size() ? &entries_[entry].record : nullptr;
 }

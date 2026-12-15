@@ -273,8 +273,8 @@ TEST(PhysicsComponentQuery_IgnoresResponsesAndOtherBodies) {
     CHECK(hit.component == Handle(TargetComponentSlot));
     CHECK(Near(hit.impactPoint.x, BoxHalf, DistanceTolerance));
     MtdResult mtd;
-    CHECK(scene.scene->ComputePenetration(body, {}, CollisionShape::Sphere(ProbeRadius),
-                                          Vec3d(OverlapX, 0.0, 0.0), Quatd::Identity(), mtd));
+    CHECK(Hit(scene.scene->ComputePenetration(body, {}, CollisionShape::Sphere(ProbeRadius),
+                                              Vec3d(OverlapX, 0.0, 0.0), Quatd::Identity(), mtd)));
 }
 
 // weld: 루트 부분 질의는 루트 원소만, 자식 부분 질의는 자식 원소만 본다(UE IsShapeBoundToBody).
@@ -308,10 +308,10 @@ TEST(PhysicsComponentQuery_WeldPartsSeparate) {
     CHECK(Near(upward.impactPoint.z, ChildOffset - BoxHalf, DistanceTolerance));
 
     BodyPointDistance rootDistance;
-    REQUIRE(scene.scene->DistanceToBody(root, {}, above, rootDistance));
+    REQUIRE(Hit(scene.scene->DistanceToBody(root, {}, above, rootDistance)));
     CHECK(NearVec(rootDistance.closestPoint, Vec3d(0.0, 0.0, BoxHalf), DistanceTolerance));
     BodyPointDistance childDistance;
-    REQUIRE(scene.scene->DistanceToBody(root, child, above, childDistance));
+    REQUIRE(Hit(scene.scene->DistanceToBody(root, child, above, childDistance)));
     CHECK(NearVec(childDistance.closestPoint, Vec3d(0.0, 0.0, ChildOffset + BoxHalf),
                   DistanceTolerance));
     const double childGap = AboveZ - ChildOffset - BoxHalf;
@@ -321,9 +321,16 @@ TEST(PhysicsComponentQuery_WeldPartsSeparate) {
     const CollisionShape probe = CollisionShape::Sphere(ProbeRadius * 0.5);
     const Vec3d atChild(0.0, 0.0, ChildOffset);
     MtdResult mtd;
-    CHECK(!scene.scene->ComputePenetration(root, {}, probe, atChild, Quatd::Identity(), mtd));
-    CHECK(scene.scene->ComputePenetration(root, child, probe, atChild, Quatd::Identity(), mtd));
+    CHECK(
+        Missed(scene.scene->ComputePenetration(root, {}, probe, atChild, Quatd::Identity(), mtd)));
+    CHECK(
+        Hit(scene.scene->ComputePenetration(root, child, probe, atChild, Quatd::Identity(), mtd)));
     CHECK(mtd.distance > 0.0);
+    // 이 body의 부분이 아닌 컴포넌트는 StaleHandle이다(11.2.1절).
+    CHECK(scene.scene
+              ->ComputePenetration(root, Handle(BlockerComponentSlot), probe, atChild,
+                                   Quatd::Identity(), mtd)
+              .Error() == ErrorCode::StaleHandle);
 }
 
 // 원소 역할: 단순 질의는 단순 역할 원소, traceComplex는 complex 역할 원소만 맞는다.
@@ -355,9 +362,9 @@ TEST(PhysicsComponentQuery_ElementRoles) {
 
     // overlap(ComputePenetration)은 단순 역할이다: complex 원소 자리의 구는 겹치지 않는다.
     MtdResult mtd;
-    CHECK(!scene.scene->ComputePenetration(body, {}, CollisionShape::Sphere(SweepRadius),
-                                           Vec3d(0.0, 0.0, ComplexElementZ), Quatd::Identity(),
-                                           mtd));
+    CHECK(Missed(scene.scene->ComputePenetration(body, {}, CollisionShape::Sphere(SweepRadius),
+                                                 Vec3d(0.0, 0.0, ComplexElementZ),
+                                                 Quatd::Identity(), mtd)));
 }
 
 // sweep: 구가 상자를 맞히는 time·법선, 크기 0 형상은 line, 길이 0은 시작 겹침(MTD 법선·깊이).
@@ -408,6 +415,92 @@ TEST(PhysicsComponentQuery_SweepAgainstBody) {
     HitResult clear;
     CHECK(Missed(scene.Sweep(body, Vec3d(TraceReach, 0.0, 0.0), Vec3d(TraceReach, 0.0, 0.0),
                              CollisionShape::Sphere(ProbeRadius), clear)));
+
+    // 길이 있는 sweep도 겹쳐 시작하면 time 0 시작 겹침이고 법선·깊이는 MTD다(멀어지는 방향이어도).
+    HitResult leaving;
+    REQUIRE(Hit(scene.Sweep(body, overlapping, Vec3d(TraceReach, 0.0, 0.0),
+                            CollisionShape::Sphere(ProbeRadius), leaving)));
+    CHECK(leaving.startPenetrating);
+    CHECK(leaving.time == 0.0);
+    CHECK(NearVec(leaving.impactNormal, Vec3d(1.0, 0.0, 0.0), NormalTolerance));
+    CHECK(Near(leaving.penetrationDepth, OverlapDepth, DepthTolerance));
+}
+
+// 같은 time에 맞는 원소가 둘이면 원소 번호가 작은 쪽이다(11.2.3절 — 결정적).
+TEST(PhysicsComponentQuery_EqualTimePicksLowerElement) {
+    QueryScene scene;
+    REQUIRE(scene.scene);
+    const BodyShapeElement elements[2] = {BodyShapeElement::Box(Vec3d(BoxHalf, BoxHalf, BoxHalf)),
+                                          BodyShapeElement::Box(Vec3d(BoxHalf, BoxHalf, BoxHalf))};
+    const PhysicsBodyHandle body =
+        scene.Add(Span<const BodyShapeElement>(elements, 2), Handle(TargetComponentSlot),
+                  Handle(TargetActorSlot), Vec3d::Zero());
+    REQUIRE(!body.IsNull());
+
+    // 양쪽에서 쏴 Jolt 방문 순서와 상관없이 0번이다.
+    const Vec3d plusX(TraceReach, 0.0, 0.0);
+    const Vec3d minusX(-TraceReach, 0.0, 0.0);
+    HitResult fromPlus;
+    REQUIRE(Hit(scene.Line(body, {}, plusX, minusX, fromPlus)));
+    CHECK(Near(fromPlus.time, LineHitTime, TimeTolerance));
+    CHECK(fromPlus.elementIndex == 0);
+    HitResult fromMinus;
+    REQUIRE(Hit(scene.Line(body, {}, minusX, plusX, fromMinus)));
+    CHECK(fromMinus.elementIndex == 0);
+    HitResult swept;
+    REQUIRE(Hit(scene.Sweep(body, plusX, minusX, CollisionShape::Sphere(SweepRadius), swept)));
+    CHECK(Near(swept.time, SweepHitTime, TimeTolerance));
+    CHECK(swept.elementIndex == 0);
+}
+
+// 삼각형 메시 뒷면(7.1.29절 PH6d2): 앞면(−X) 쪽 trace는 맞고, 뒤에서 쏜 line·sweep은 단면이면
+// 버리고 양면이면 x = 100에서 맞으며 법선은 trace를 마주 본다(+X).
+TEST(PhysicsComponentQuery_MeshBackFaces) {
+    if constexpr (!RuntimeMeshShapes) {
+        return;
+    }
+
+    constexpr double PlaneX = 100.0;
+    constexpr double BehindX = 200.0;
+    constexpr double InsideTriangle = 2.0;
+    constexpr double MeshProbeRadius = 1.0;
+    const Vec3d front(0.0, InsideTriangle, InsideTriangle);
+    const Vec3d behind(BehindX, InsideTriangle, InsideTriangle);
+    const bool sidedness[] = {false, true};
+    for (const bool doubleSided : sidedness) {
+        QueryScene scene;
+        REQUIRE(scene.scene);
+        BodyShapeElement mesh = BodyShapeElement::TriangleMesh(OneTriangle());
+        REQUIRE(mesh.triangles);
+        mesh.doubleSided = doubleSided;
+        const PhysicsBodyHandle body =
+            scene.Add(Span<const BodyShapeElement>(&mesh, 1), Handle(TargetComponentSlot),
+                      Handle(TargetActorSlot), Vec3d::Zero());
+        REQUIRE(!body.IsNull());
+
+        HitResult frontHit;
+        REQUIRE(Hit(scene.Line(body, {}, front, behind, frontHit)));
+        CHECK(Near(frontHit.impactPoint.x, PlaneX, DistanceTolerance));
+        CHECK(NearVec(frontHit.impactNormal, Vec3d(-1.0, 0.0, 0.0), NormalTolerance));
+
+        HitResult backLine;
+        const Result<bool> line = scene.Line(body, {}, behind, front, backLine);
+        HitResult backSweep;
+        const Result<bool> sweep =
+            scene.Sweep(body, behind, front, CollisionShape::Sphere(MeshProbeRadius), backSweep);
+        if (!doubleSided) {
+            CHECK(Missed(line));
+            CHECK(Missed(sweep));
+            continue;
+        }
+
+        REQUIRE(Hit(line));
+        CHECK(Near(backLine.impactPoint.x, PlaneX, DistanceTolerance));
+        CHECK(NearVec(backLine.impactNormal, Vec3d(1.0, 0.0, 0.0), NormalTolerance));
+        REQUIRE(Hit(sweep));
+        CHECK(Near(backSweep.location.x, PlaneX + MeshProbeRadius, DistanceTolerance));
+        CHECK(backSweep.impactNormal.x > 0.0);
+    }
 }
 
 // 거리: 상자 밖 점의 최근접점·제곱 거리(손계산), 안의 점은 0·점 그대로, 구·캡슐 body, 볼록 원소가
@@ -419,7 +512,7 @@ TEST(PhysicsComponentQuery_DistanceToBody) {
     REQUIRE(!box.IsNull());
 
     BodyPointDistance outside;
-    REQUIRE(scene.scene->DistanceToBody(box, {}, Vec3d(OutsideX, OutsideY, 0.0), outside));
+    REQUIRE(Hit(scene.scene->DistanceToBody(box, {}, Vec3d(OutsideX, OutsideY, 0.0), outside)));
     CHECK(NearVec(outside.closestPoint, Vec3d(BoxHalf, BoxHalf, 0.0), DistanceTolerance));
     const double dx = OutsideX - BoxHalf;
     const double dy = OutsideY - BoxHalf;
@@ -427,7 +520,7 @@ TEST(PhysicsComponentQuery_DistanceToBody) {
 
     BodyPointDistance inside;
     const Vec3d interior(InsideOffset, -InsideOffset, InsideOffset);
-    REQUIRE(scene.scene->DistanceToBody(box, {}, interior, inside));
+    REQUIRE(Hit(scene.scene->DistanceToBody(box, {}, interior, inside)));
     CHECK(inside.squaredDistance == 0.0);
     CHECK(inside.closestPoint == interior);
 
@@ -438,7 +531,8 @@ TEST(PhysicsComponentQuery_DistanceToBody) {
                   Handle(BlockerActorSlot), sphereAt);
     REQUIRE(!ball.IsNull());
     BodyPointDistance toBall;
-    REQUIRE(scene.scene->DistanceToBody(ball, {}, sphereAt + Vec3d(FarPointX, 0.0, 0.0), toBall));
+    REQUIRE(
+        Hit(scene.scene->DistanceToBody(ball, {}, sphereAt + Vec3d(FarPointX, 0.0, 0.0), toBall)));
     const double ballGap = FarPointX - ProbeRadius;
     CHECK(Near(math::Sqrt(toBall.squaredDistance), ballGap, DistanceTolerance));
     CHECK(NearVec(toBall.closestPoint, sphereAt + Vec3d(ProbeRadius, 0.0, 0.0), DistanceTolerance));
@@ -450,18 +544,27 @@ TEST(PhysicsComponentQuery_DistanceToBody) {
                   Handle(BlockerActorSlot), capsuleAt);
     REQUIRE(!pill.IsNull());
     BodyPointDistance toPill;
-    REQUIRE(scene.scene->DistanceToBody(pill, {}, capsuleAt + Vec3d(FarPointX, 0.0, 0.0), toPill));
+    REQUIRE(
+        Hit(scene.scene->DistanceToBody(pill, {}, capsuleAt + Vec3d(FarPointX, 0.0, 0.0), toPill)));
     CHECK(Near(math::Sqrt(toPill.squaredDistance), FarPointX - CapsuleRadius, DistanceTolerance));
     // 위 반구 끝 너머의 점은 반구 꼭대기가 가장 가깝다.
-    REQUIRE(scene.scene->DistanceToBody(pill, {}, capsuleAt + Vec3d(0.0, 0.0, AboveZ), toPill));
+    REQUIRE(
+        Hit(scene.scene->DistanceToBody(pill, {}, capsuleAt + Vec3d(0.0, 0.0, AboveZ), toPill)));
     CHECK(NearVec(toPill.closestPoint, capsuleAt + Vec3d(0.0, 0.0, CapsuleHalfHeight),
                   DistanceTolerance));
 
     BodyPointDistance untouched;
     untouched.squaredDistance = -1.0;
-    CHECK(!scene.scene->DistanceToBody(PhysicsBodyHandle{box.index, box.generation + 1}, {},
-                                       Vec3d::Zero(), untouched));
-    CHECK(!scene.scene->DistanceToBody(box, Handle(ChildComponentSlot), Vec3d::Zero(), untouched));
+    // 옛 handle·없는 부분은 StaleHandle, 비유한 점은 InvalidArgument다(11.2.1절).
+    CHECK(scene.scene
+              ->DistanceToBody(PhysicsBodyHandle{box.index, box.generation + 1}, {}, Vec3d::Zero(),
+                               untouched)
+              .Error() == ErrorCode::StaleHandle);
+    CHECK(scene.scene->DistanceToBody(box, Handle(ChildComponentSlot), Vec3d::Zero(), untouched)
+              .Error() == ErrorCode::StaleHandle);
+    const double infinity = platform::PlatformMath::Infinity<double>();
+    CHECK(scene.scene->DistanceToBody(box, {}, Vec3d(infinity, 0.0, 0.0), untouched).Error() ==
+          ErrorCode::InvalidArgument);
     CHECK(untouched.squaredDistance == -1.0);
 
     if constexpr (RuntimeMeshShapes) {
@@ -471,7 +574,7 @@ TEST(PhysicsComponentQuery_DistanceToBody) {
             scene.Add(Span<const BodyShapeElement>(&mesh, 1), Handle(BlockerComponentSlot),
                       Handle(BlockerActorSlot), Vec3d(0.0, 0.0, AboveZ));
         REQUIRE(!meshBody.IsNull());
-        CHECK(!scene.scene->DistanceToBody(meshBody, {}, Vec3d::Zero(), untouched));
+        CHECK(Missed(scene.scene->DistanceToBody(meshBody, {}, Vec3d::Zero(), untouched)));
         CHECK(untouched.squaredDistance == -1.0);
     }
 }

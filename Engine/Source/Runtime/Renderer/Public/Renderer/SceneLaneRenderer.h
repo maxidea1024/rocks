@@ -4,6 +4,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <RenderBase/EngineShaderHost.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/RenderLane.h>
 #include <RenderGraph/GraphResourcePool.h>
@@ -51,6 +52,14 @@ public:
                       const SharedConstantSlotTable& slots,
                       const RendererGpuMaterialHooks& hooks = {}) noexcept;
 
+    // 엔진 렌더 자원을 따라가는 판이다(MaterialSystem 11.6절 MDS-3 세부): 집합 둘과 공급자(hooks의
+    // provider가 null이면 resources.Provider())를 resources에서 읽고, Render마다 Project 집합
+    // 교체(epoch)를 따른다. 교체 적용(ApplyShaderUpdates)은 자원 주인이 프레임 맨 앞에서 한다.
+    // resources는 Close까지 산다. 오류: Ready가 아님 NotReady, 위 Open의 오류.
+    Result<void> Open(RenderLaneContext& context, EngineRenderResources& resources,
+                      const SharedConstantSlotTable& slots,
+                      const RendererGpuMaterialHooks& hooks = {}) noexcept;
+
     // 캐시 → 장면(회수 handle은 lane Retire) → 풀 순서로 놓는다. 열리지 않았으면 무동작이다.
     void Close(RenderLaneContext& context) noexcept;
 
@@ -80,6 +89,8 @@ private:
     Array<RendererSceneOutput> outputs_;
     Array<RenderHandle> retired_;
     SceneLaneRendererStats stats_;
+    // 따라가는 엔진 렌더 자원이다(자원 판 Open — 없으면 Open의 집합 그대로).
+    EngineRenderResources* resources_ = nullptr;
 };
 
 } // namespace rocks::render

@@ -60,8 +60,9 @@ Result<void> RestorePhysicsAsset(ObjectRegistry& registry, const ObjectAccessCon
 
 // 지역 키다(9.9.3절 PH9e4b — 머리, 타입, 쿠킹 형식 전체, convex마다 점·index bulk 정체성과
 // transform bit). body 경계·다른 형상은 hull byte에 닿지 않아 넣지 않는다.
-Result<ContentHash> LocalKey(const CookContext& context, Span<const PhysicsAssetConvexInput> inputs,
-                             const PhysicsSettings& physics) noexcept {
+Result<ContentHash> PhysicsAssetLocalKey(const CookContext& context,
+                                         Span<const PhysicsAssetConvexInput> inputs,
+                                         const PhysicsSettings& physics) noexcept {
     NuggetKeyWriter writer;
     WriteNuggetKeyHeader(writer, PhysicsAssetNuggetProcessorId,
                          context.nuggets->ProjectGeneration());
@@ -109,8 +110,8 @@ Result<void> WriteNuggetHeader(Span<const Array<uint8>> hulls, Array<uint8>& out
 
 // 적중 값을 받아들일 수 있으면 hull byte를 out에 채운다(머리 판·convex 수·값 수·id·크기가 맞을 때 —
 // 아니면 false). 오류는 할당 실패뿐이다.
-Result<bool> AcceptHit(const NuggetCacheGetResult& got, usize convexCount, Allocator& allocator,
-                       Array<Array<uint8>>& out) noexcept {
+Result<bool> AcceptPhysicsAssetHit(const NuggetCacheGetResult& got, usize convexCount,
+                                   Allocator& allocator, Array<Array<uint8>>& out) noexcept {
     if (got.values.IsEmpty() || got.values[0].id != NuggetSccValueId(0, 0)) {
         return Result<bool>::Success(false);
     }
@@ -255,7 +256,7 @@ Result<void> PhysicsAssetCookProcessor::Cook(CookContext& context) const noexcep
     Array<Array<uint8>> hitHulls(allocator);
     bool hit = false;
     if (nuggets != nullptr) {
-        auto localKey = LocalKey(context, inputs.View(), physics_);
+        auto localKey = PhysicsAssetLocalKey(context, inputs.View(), physics_);
         if (!localKey) {
             return CookFail(context, AssetDiagnosticCode::None, localKey.Error());
         }
@@ -275,7 +276,7 @@ Result<void> PhysicsAssetCookProcessor::Cook(CookContext& context) const noexcep
         }
 
         if (got.status == NuggetStatus::Hit) {
-            auto accepted = AcceptHit(got, inputs.Size(), allocator, hitHulls);
+            auto accepted = AcceptPhysicsAssetHit(got, inputs.Size(), allocator, hitHulls);
             if (!accepted) {
                 return CookFail(context, AssetDiagnosticCode::None, accepted.Error());
             }
