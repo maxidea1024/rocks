@@ -586,6 +586,10 @@ TEST(TextExport_UsageErrors) {
         {{out.View()}, 1, "--culture is required"},
         {{"--culture=ko"}, 1, "--out is required"},
         {{"--culture=en", out.View()}, 2, "--culture must not name the source language en"},
+        {{"--culture=en-XA", out.View()},
+         2,
+         "--culture must not name the pseudo culture en-XA"
+         " (pseudo text is generated from the source text and has no translation files)"},
         {{"--culture=!!", out.View()}, 2, "--culture has an invalid culture tag"},
         {{"--culture=ko", "--culture=ja", out.View()}, 3, "an option is given twice"},
         {{"--culture=ko", out.View(), "--only="}, 3, "an option has an empty value"},

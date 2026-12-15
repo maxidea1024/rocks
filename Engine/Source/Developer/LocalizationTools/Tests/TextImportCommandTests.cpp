@@ -778,6 +778,10 @@ TEST(TextImport_UsageErrors) {
         {{"a.xlf"}, 1, "--culture is required"},
         {{"a.xml", "--culture=ko"}, 2, "the file must end in .po, .csv, .xlf or .xliff"},
         {{"a.po", "--culture=en"}, 2, "--culture must not name the source language en"},
+        {{"a.po", "--culture=en-XA"},
+         2,
+         "--culture must not name the pseudo culture en-XA"
+         " (pseudo text is generated from the source text and has no translation files)"},
         {{"a.po", "--culture=!!"}, 2, "--culture has an invalid culture tag"},
         {{"a.po", "--culture="}, 2, "an option has an empty value"},
         {{"a.po", "--culture=ko", "--culture=ja"}, 3, "an option is given twice"},
