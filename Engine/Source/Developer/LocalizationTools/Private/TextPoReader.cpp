@@ -4,6 +4,7 @@
 #include "TextWaivers.h"
 
 #include <Core/Containers/Span.h>
+#include <Platform/Fatal.h>
 #include <TextCatalog/CatalogFiles.h>
 
 namespace rocks {
@@ -108,7 +109,7 @@ bool PoReadHexDigit(char c, uint32& value) noexcept {
 // 파일 한 번의 읽기다.
 class PoReadParser {
 public:
-    PoReadParser(StringView bytes, TextPoFile& out, TextPoSyntaxError& error) noexcept
+    PoReadParser(StringView bytes, TextImportFile& out, TextPoSyntaxError& error) noexcept
         : bytes_(bytes), out_(out), error_(error) {
     }
 
@@ -323,8 +324,8 @@ private:
             }
 
             Begin(column);
-            entry_.hasContext = true;
-            entry_.context.offset = offset;
+            entry_.hasKey = true;
+            entry_.key.offset = offset;
             Aim(Target::Context, State::Context);
             return Result<bool>::Success(true);
         }
@@ -340,7 +341,7 @@ private:
                 return Fail(line_, column, "msgid must start an entry or follow msgctxt");
             }
 
-            entry_.id.offset = offset;
+            entry_.source.offset = offset;
             Aim(Target::Id, State::Id);
             return Result<bool>::Success(true);
         }
@@ -381,7 +382,8 @@ private:
     }
 
     void Begin(uint32 column) noexcept {
-        entry_ = TextPoEntry();
+        entry_ = TextImportEntry();
+        entry_.hasSource = true;
         entry_.line = line_;
         entry_.column = column;
         entry_.fuzzy = pendingFuzzy_;
@@ -389,7 +391,7 @@ private:
         entry_.hasBase = hasPendingBase_;
         pendingFuzzy_ = false;
         hasPendingBase_ = false;
-        pendingBase_ = TextPoSpan();
+        pendingBase_ = TextImportSpan();
         for (uint32& field : fieldLines_) {
             field = line_;
         }
@@ -444,10 +446,10 @@ private:
         const usize added = out_.storage.Size() - before;
         switch (target_) {
         case Target::Context:
-            entry_.context.length += added;
+            entry_.key.length += added;
             break;
         case Target::Id:
-            entry_.id.length += added;
+            entry_.source.length += added;
             break;
         case Target::Text:
             entry_.text.length += added;
@@ -530,7 +532,7 @@ private:
 
     // 지금 항목을 끝낸다(값 검사, 머리 또는 항목 목록).
     Result<bool> FinishEntry() noexcept {
-        const TextPoSpan* fields[] = {&entry_.context, &entry_.id, &entry_.text};
+        const TextImportSpan* fields[] = {&entry_.key, &entry_.source, &entry_.text};
         const Target targets[] = {Target::Context, Target::Id, Target::Text};
         for (usize index = 0; index < sizeof(fields) / sizeof(fields[0]); ++index) {
             const StringView value = out_.View(*fields[index]);
@@ -548,7 +550,7 @@ private:
 
         state_ = State::Idle;
         target_ = Target::None;
-        if (!entry_.hasContext && entry_.id.length == 0) {
+        if (!entry_.hasKey && entry_.source.length == 0) {
             if (out_.hasHeader) {
                 return Fail(entry_.line, entry_.column, "the file has two header entries");
             }
@@ -566,23 +568,27 @@ private:
     }
 
     StringView bytes_;
-    TextPoFile& out_;
+    TextImportFile& out_;
     TextPoSyntaxError& error_;
     uint32 line_ = 0;
     State state_ = State::Idle;
     Target target_ = Target::None;
-    TextPoEntry entry_;
+    TextImportEntry entry_;
     // 값마다 키워드 줄이다(Target 값 차례 — UTF-8 오류 자리).
     uint32 fieldLines_[PoReadFieldTargets] = {};
     // 다음 항목 몫의 주석 표지다.
     bool pendingFuzzy_ = false;
     bool hasPendingBase_ = false;
-    TextPoSpan pendingBase_;
+    TextImportSpan pendingBase_;
 };
 
 } // namespace
 
-Result<bool> ReadTextPo(StringView bytes, TextPoFile& out, TextPoSyntaxError& error) noexcept {
+Result<bool> ReadTextPo(StringView bytes, TextImportFile& out, TextPoSyntaxError& error) noexcept {
+    if (!out.entries.IsEmpty() || !out.storage.IsEmpty()) {
+        platform::Fatal("ReadTextPo needs an empty TextImportFile");
+    }
+
     PoReadParser parser(bytes, out, error);
     return parser.Run();
 }
